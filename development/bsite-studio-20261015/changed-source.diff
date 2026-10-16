@@ -1,0 +1,233 @@
+--- canonical/desktop/ActorDiagnosticWindow.cs
++++ development/desktop/ActorDiagnosticWindow.cs
+@@ -14,7 +14,7 @@
+  public long CurrentTimeMs=>View?.TimeMs??0;
+  public ActorDiagnosticWindow()
+  {
+-  NameScope.SetNameScope(this,new NameScope());Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("/Valorant-MVM;component/ActorDiagnosticTheme.xaml",UriKind.Relative)});Title="Public replay motion diagnostics";Width=1280;Height=840;MinWidth=1000;MinHeight=680;
++  NameScope.SetNameScope(this,new NameScope());Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("/"+typeof(ActorDiagnosticWindow).Assembly.GetName().Name+";component/ActorDiagnosticTheme.xaml",UriKind.Relative)});Title="Public replay motion diagnostics";Width=1280;Height=840;MinWidth=1000;MinHeight=680;
+   var root=new DockPanel{Background=new SolidColorBrush(Color.FromRgb(28,27,25)),Margin=new(12)};Content=root;
+   var header=new StackPanel();DockPanel.SetDock(header,Dock.Top);root.Children.Add(header);header.Children.Add(new TextBlock{Text="PUBLIC REPLAY MOTION · DIAGNOSTIC GLYPHS",Foreground=ColorBrush(210,164,83),FontSize=16,FontWeight=FontWeights.SemiBold});
+   header.Children.Add(new TextBlock{Text="Captured positions and view direction. Character meshes, body animation and map alignment are unavailable.",Foreground=ColorBrush(154,147,138),FontSize=11,TextWrapping=TextWrapping.Wrap,Margin=new(0,5,0,8)});
+--- canonical/desktop/App.xaml.cs
++++ development/desktop/App.xaml.cs
+@@ -8,6 +8,10 @@
+  {
+   base.OnStartup(e);
+   if(e.Args.Length>0&&e.Args[0].StartsWith("--"))ShutdownMode=ShutdownMode.OnExplicitShutdown;
++  if(e.Args.Length==3&&e.Args[0]=="--verify-bsite")
++  {try{await BsiteMilestoneVerification.RunAsync(e.Args[1],e.Args[2]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[2]);File.WriteAllText(Path.Combine(e.Args[2],"integration-error.txt"),error.ToString());Shutdown(1);}return;}
++  if(e.Args.Length==3&&e.Args[0]=="--verify-bsite-scope")
++  {try{BsiteScopeVerification.Run(e.Args[1],e.Args[2]);Shutdown(0);}catch(Exception error){if(!File.Exists(e.Args[2]))File.WriteAllText(e.Args[2],error.ToString());Shutdown(1);}return;}
+   if(e.Args.Length==2&&e.Args[0]=="--verify-mesh")
+   {if(File.Exists(e.Args[1])||Directory.Exists(e.Args[1])){Shutdown(2);return;}try{var checks=new List<string>();MeshReuseVerification.Run((value,name)=>{if(!value)throw new Exception(name);checks.Add(name);});File.WriteAllText(e.Args[1],System.Text.Json.JsonSerializer.Serialize(new{Passed=true,Checks=checks}));Shutdown(0);}catch(Exception error){File.WriteAllText(e.Args[1],error.ToString());Shutdown(1);}return;}
+   if(e.Args.Length==3&&e.Args[0]=="--profile-render")
+@@ -43,6 +47,16 @@
+    catch(Exception error){try{using var diagnostic=new StreamWriter(new FileStream(e.Args[2]+".error.txt",FileMode.CreateNew,FileAccess.Write));diagnostic.Write(error);}catch(Exception outputError){Console.Error.WriteLine(outputError);}Shutdown(1);}
+    return;
+   }
+-  new MainWindow().Show();
++  var seed=Path.Combine(AppContext.BaseDirectory,"sample-project","B Site static snapshot.mvmproject");
++  try
++  {
++   var path=e.Args.Length==1?Path.GetFullPath(e.Args[0]):seed;
++   if(e.Args.Length==1&&!File.Exists(path))throw new FileNotFoundException("Project file is missing.",path);
++   var project=File.Exists(path)?ProjectSession.Open(path):null;var main=new MainWindow(project){Title="VALORANT MVM - B Site development snapshot"};
++   if(project?.Document.Scene is not null){main.ShowAuthoring();main.Status.Text="Frozen B Site snapshot loaded. Preview scene opens the existing camera studio; the timeline moves only your camera.";}
++   else main.Status.Text="B Site development build. Open the bundled sample project to start; no game connection.";
++   main.Show();
++  }
++  catch(Exception error){MessageBox.Show("Could not open the development project: "+error.Message,"B Site development build",MessageBoxButton.OK,MessageBoxImage.Error);Shutdown(1);}
+  }
+ }
+--- canonical/desktop/BsiteMilestoneVerification.cs
++++ development/desktop/BsiteMilestoneVerification.cs
+@@ -0,0 +1,62 @@
++using System.Security.Cryptography;
++using System.Text.Json;
++using System.Windows;
++using System.Windows.Controls;
++using System.Windows.Media;
++using System.Windows.Media.Imaging;
++using System.Windows.Media.Media3D;
++namespace ValorantMvm;
++static class BsiteMilestoneVerification
++{
++ static void Click(NativeStageWindow window,string name)=>((Button)window.FindName(name)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
++ static byte[] Pixels(BitmapSource bitmap){var data=new byte[bitmap.PixelWidth*bitmap.PixelHeight*4];bitmap.CopyPixels(data,bitmap.PixelWidth*4,0);return data;}
++ static IEnumerable<TextBlock> Texts(DependencyObject root){if(root is TextBlock text)yield return text;for(var i=0;i<VisualTreeHelper.GetChildrenCount(root);i++)foreach(var child in Texts(VisualTreeHelper.GetChild(root,i)))yield return child;}
++ static void Save(BitmapSource bitmap,string path){var writer=new PngBitmapEncoder();writer.Frames.Add(BitmapFrame.Create(bitmap));using var output=new FileStream(path,FileMode.CreateNew,FileAccess.Write);writer.Save(output);}
++ static string PngHash(BitmapSource bitmap){var writer=new PngBitmapEncoder();writer.Frames.Add(BitmapFrame.Create(bitmap));using var output=new MemoryStream();writer.Save(output);return Convert.ToHexString(SHA256.HashData(output.ToArray())).ToLowerInvariant();}
++ public static async Task RunAsync(string sourceProject,string root)
++ {
++  if(Directory.Exists(root)||File.Exists(root))throw new IOException("Verification output must be new.");Directory.CreateDirectory(root);
++  var checks=new List<string>();void Check(bool value,string label){if(!value)throw new Exception("Failed: "+label);checks.Add(label);}
++  Check(File.Exists(sourceProject),"Bundled actual B Site project exists");
++  var source=ProjectSession.Open(sourceProject);var sourceHash=ProjectSession.Hash(sourceProject);var sourceScene=source.ResolveScene();var sourceSceneHash=ProjectSession.Hash(sourceScene);
++  var directory=Path.Combine(root,"editable-project");Directory.CreateDirectory(directory);foreach(var folder in new[]{"scenes","media"}){var destination=Path.Combine(directory,folder);Directory.CreateDirectory(destination);foreach(var file in Directory.GetFiles(Path.Combine(source.Root,folder)))File.Copy(file,Path.Combine(destination,Path.GetFileName(file)));}
++  var manifest=Path.Combine(directory,Path.GetFileName(sourceProject));File.Copy(sourceProject,manifest);var project=ProjectSession.Open(manifest);var scene=await project.LoadImportedSceneAsync();
++  Check(scene.TriangleCount==19075&&scene.TexturedMaterials>=18,"Actual 19075-triangle textured B Site slice loads in the native importer");
++  Check(scene.ScopeNote.Contains("50.834")&&scene.ScopeNote.Contains("Camera timeline only")&&scene.ScopeNote.Contains("poses absent")&&scene.ScopeNote.Contains("VFX"),"Frozen sample, camera-only timeline, absent poses and VFX limits are explicit");
++  Check(project.Document.Scene!.ScopeNote==scene.ScopeNote,"Project preserves the hash-bound asset scope disclosure");
++  var shot=project.Document.Camera.Shots.Single();var expected=new CameraPose(5952.99,4152.73,417.42850426007453,111.9012451171875,-13.524169921875,0,103);
++  Check(CameraMath.Sample(shot,0)==expected,"Initial camera uses the observed sample with the explicit UE-to-native coordinate mapping");
++  var basis=NativeStage.CameraBasis(expected);var y=21.9012451171875*Math.PI/180;var p=-13.524169921875*Math.PI/180;var direction=new Vector3D(Math.Cos(p)*Math.Cos(y),-Math.Cos(p)*Math.Sin(y),Math.Sin(p));
++  Check((basis.Forward-direction).Length<1e-12,"Native view direction agrees with the independently converted observed movement direction");
++  var editor=new ShotEditor();editor.Attach(project,project.Document.SelectedDemoId);var window=new NativeStageWindow(shot,scene,editor.CreatePreviewBridge(shot.Id));
++  try
++  {
++   var initial=window.Stage.CurrentPose;var initialPixels=Pixels(window.Stage.RenderCleanFrame(640,360));
++   window.Stage.RenderFrame(1000,700);Check(Texts(window.Stage).Any(t=>t.Text==scene.ScopeNote),"Actual native viewport visibly retains the scene limitations");
++   Click(window,"MoveForward");var first=window.Stage.CurrentPose;
++   Check(first!=initial&&window.HasUncapturedView&&!initialPixels.SequenceEqual(Pixels(window.Stage.RenderCleanFrame(640,360))),"Existing movement button changes camera position and actual geometry pixels");
++   Check(!((Button)window.FindName("SaveCapturedProject")).IsEnabled&&!((Button)window.FindName("ExportFrames")).IsEnabled,"Uncaptured views cannot silently save or export");
++   Click(window,"CaptureKey");Check(CameraMath.Sample(project.Document.Camera.Shots.Single(),0)==first&&!window.HasUncapturedView,"Existing capture updates the first key with the visible pose");
++   var timeline=(Slider)window.FindName("SceneTimeline");timeline.Value=2000;Click(window,"MoveRight");Click(window,"MoveUp");window.LookCamera(12,-5);((Slider)window.FindName("PreviewFov")).Value=95;var last=window.Stage.CurrentPose;Click(window,"CaptureKey");
++   Check(CameraMath.Sample(project.Document.Camera.Shots.Single(),2000)==last,"Second composed endpoint captures movement, look and lens through existing controls");
++   timeline.Value=1000;var midpoint=window.Stage.CurrentPose;Check(Math.Abs(midpoint.X-(first.X+last.X)/2)<1e-9&&Math.Abs(midpoint.Fov-(first.Fov+last.Fov)/2)<1e-9,"Scrubbed midpoint agrees with the deterministic camera sampler");
++   var same=Pixels(window.Stage.RenderCleanFrame(640,360));timeline.Value=0;timeline.Value=1900;timeline.Value=1000;Check(same.SequenceEqual(Pixels(window.Stage.RenderCleanFrame(640,360))),"Random camera seeks reproduce identical actual-scene pixels");
++   Click(window,"PlayPath");await Task.Delay(90);Click(window,"PausePath");var paused=window.Stage.TimeMs;Check(paused>1000&&paused<2000,"Existing Play/Pause advances and pauses the camera path");await Task.Delay(60);Check(window.Stage.TimeMs==paused,"Pause retains the sampled camera time");
++   Click(window,"SaveCapturedProject");var reopened=ProjectSession.Open(manifest);Check(CameraMath.Sample(reopened.Document.Camera.Shots.Single(),2000)==last&&reopened.Document.Scene!.ScopeNote==scene.ScopeNote,"Saved project round-trip retains captured path and scope limits");
++   timeline.Value=0;Save(window.Stage.RenderCleanFrame(1280,720),Path.Combine(root,"native-initial-clean.png"));
++   var content=(FrameworkElement)window.Content;content.Measure(new Size(1280,840));content.Arrange(new Rect(0,0,1280,840));content.UpdateLayout();var screenshot=new RenderTargetBitmap(1280,840,96,96,PixelFormats.Pbgra32);screenshot.Render(content);Save(screenshot,Path.Combine(root,"native-camera-studio-offscreen.png"));
++   var exports=Path.Combine(root,"exports");Directory.CreateDirectory(exports);var output=await editor.ExportSceneToAsync(exports,24,shot.Id);var repeat=Path.Combine(root,"repeat-export");await NativeStage.ExportSequenceAsync(manifest,repeat,24,shot.Id);
++   using var proof=JsonDocument.Parse(File.ReadAllText(Path.Combine(output,"proof.json")));var q=proof.RootElement;var frames=q.GetProperty("Frames").EnumerateArray().ToArray();
++   Check(q.GetProperty("Complete").GetBoolean()&&frames.Length==49&&q.GetProperty("Width").GetInt32()==1280&&q.GetProperty("Height").GetInt32()==720&&!q.GetProperty("Overlays").GetBoolean(),"Existing exporter writes 49 clean 1280x720 frames at 24 FPS for the two-second path");
++   Check(q.GetProperty("SceneScopeNote").GetString()==scene.ScopeNote,"Export proof retains the frozen-scene disclosure");
++   Check(Directory.GetFiles(output,"frame-*.png").All(f=>ProjectSession.Hash(f)==ProjectSession.Hash(Path.Combine(repeat,Path.GetFileName(f)))),"Repeated actual-scene exports produce identical PNG bytes");
++   Check(frames[0].GetProperty("Sha256").GetString()!=frames[^1].GetProperty("Sha256").GetString(),"Exported geometry pixels change across the actual authored camera path");
++   window.Stage.SetTime(0);Check(PngHash(window.Stage.RenderCleanFrame(1280,720))==frames[0].GetProperty("Sha256").GetString(),"Preview and exported first frame share the same saved camera and renderer");
++   var rejected=false;try{await NativeStage.ExportSequenceAsync(manifest,output,24,shot.Id);}catch(IOException){rejected=true;}Check(rejected,"Existing frame output cannot be overwritten");
++   var scenePath=project.ResolveScene();var bytes=File.ReadAllBytes(scenePath);File.AppendAllText(scenePath,"synthetic verification mutation of this disposable copy");rejected=false;try{project.LoadImportedScene();}catch(InvalidDataException){rejected=true;}File.WriteAllBytes(scenePath,bytes);Check(rejected,"Modified project scene is refused by existing identity checks");
++   Check(ProjectSession.Hash(sourceProject)==sourceHash&&ProjectSession.Hash(sourceScene)==sourceSceneHash,"Verification preserves the bundled source project and original assembled scene");
++   File.WriteAllText(Path.Combine(root,"verification.json"),JsonSerializer.Serialize(new{Passed=true,Checks=checks,NativeRenderer="WPF Viewport3D",Screenshot="Actual WPF controls rendered offscreen; physical mouse/keyboard and folder picker not exercised",Frames=frames.Length,ExportDirectory=output,RepeatExportDirectory=repeat,SceneSha256=sourceSceneHash,ScopeNote=scene.ScopeNote,CompleteReplayPlayback=false},new JsonSerializerOptions{WriteIndented=true}));
++  }
++  finally{window.Close();}
++ }
++}
+--- canonical/desktop/BsiteScopeVerification.cs
++++ development/desktop/BsiteScopeVerification.cs
+@@ -0,0 +1,14 @@
++using System.Text.Json;
++namespace ValorantMvm;
++static class BsiteScopeVerification
++{
++ public static void Run(string scenePath,string report)
++ {
++  if(File.Exists(report))throw new IOException("Report already exists");
++  var scene=GltfScene.Load(scenePath,100);var property=typeof(GltfScene).GetProperty("ScopeNote");
++  if(property is null)throw new Exception("Failed: hash-bound static snapshot scope disclosure is missing from the native scene");
++  var note=property.GetValue(scene) as string;
++  if(note is null||!note.Contains("50.834")||!note.Contains("camera",StringComparison.OrdinalIgnoreCase)||!note.Contains("VFX"))throw new Exception("Failed: frozen sample and reconstruction limits are missing");
++  File.WriteAllText(report,JsonSerializer.Serialize(new{Passed=true,SceneScopeNote=note,scene.TriangleCount,scene.TexturedMaterials}));
++ }
++}
+--- canonical/desktop/GltfScene.cs
++++ development/desktop/GltfScene.cs
+@@ -17,6 +17,7 @@
+  // Beyond this transient cache budget, emit vertices normally. Geometry is never dropped.
+  internal const int MaximumVertexReuseCache=65_536;
+  public string Name {get;private set;}="Imported static scene";
++ public string ScopeNote {get;private set;}="";
+  public const long MaximumBytes=256*1024*1024;
+  public static GltfScene Load(string path,double scale,string? displayName=null)
+  =>LoadCore(path,scale,displayName,null);
+@@ -32,7 +33,7 @@
+   {
+    using var stream=new MemoryStream(bytes,false);var model=ModelRoot.ReadGLB(stream,new ReadSettings{Validation=SharpGLTF.Validation.ValidationMode.Strict});
+    if(model.LogicalSkins.Count>0||model.LogicalAnimations.Count>0)throw new InvalidDataException("This importer supports static scenes; skinning and animation are not supported.");
+-   var scene=model.DefaultScene??model.LogicalScenes.FirstOrDefault()??throw new InvalidDataException("GLB has no scene.");var result=new GltfScene{Name=displayName??Path.GetFileNameWithoutExtension(path)};var visited=new HashSet<Node>();var materials=new Dictionary<SharpGLTF.Schema2.Material,System.Windows.Media.Media3D.Material>();long decodedPixels=0;
++   var scene=model.DefaultScene??model.LogicalScenes.FirstOrDefault()??throw new InvalidDataException("GLB has no scene.");var result=new GltfScene{Name=displayName??Path.GetFileNameWithoutExtension(path),ScopeNote=ReadScopeNote(bytes)};var visited=new HashSet<Node>();var materials=new Dictionary<SharpGLTF.Schema2.Material,System.Windows.Media.Media3D.Material>();long decodedPixels=0;
+    Point3D Point(Vector3 point){var p=new Point3D(point.X*scale,-point.Z*scale,point.Y*scale);if(!double.IsFinite(p.X)||!double.IsFinite(p.Y)||!double.IsFinite(p.Z)||Math.Abs(p.X)>1_000_000||Math.Abs(p.Y)>1_000_000||Math.Abs(p.Z)>1_000_000)throw new InvalidDataException("Transformed scene positions exceed supported bounds.");return p;}
+    Vector3D Normal(Vector3 n)=>new(n.X,-n.Z,n.Y);
+    System.Windows.Media.Media3D.Material MaterialFor(SharpGLTF.Schema2.Material? source)
+@@ -93,6 +94,13 @@
+   }
+   catch(InvalidDataException){throw;}catch(Exception error)when(error is not OutOfMemoryException){throw new InvalidDataException("GLB rejected: "+error.Message,error);}
+  }
++ static string ReadScopeNote(byte[] bytes)
++ {
++  using var document=JsonDocument.Parse(bytes.AsMemory(20,(int)BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(12,4))));
++  if(!document.RootElement.TryGetProperty("asset",out var asset)||!asset.TryGetProperty("extras",out var extras)||extras.ValueKind!=JsonValueKind.Object||!extras.TryGetProperty("mvmScopeNote",out var value))return "";
++  if(value.ValueKind!=JsonValueKind.String)throw new InvalidDataException("Scene scope note must be text.");
++  var note=value.GetString()!;if(note.Length>512||note.Any(char.IsControl))throw new InvalidDataException("Scene scope note exceeds supported text bounds.");return note;
++ }
+  static void Preflight(byte[] bytes)
+  {
+   uint U(int offset)=>BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(offset,4));
+--- canonical/desktop/HandoffVerification.cs
++++ development/desktop/HandoffVerification.cs
+@@ -12,7 +12,7 @@
+  static string PngHash(BitmapSource image){var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(image));using var stream=new MemoryStream();encoder.Save(stream);return Convert.ToHexString(SHA256.HashData(stream.ToArray())).ToLowerInvariant();}
+  static async Task<int> Restart(params string[] args)
+  {
+-  var info=new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory,"Valorant-MVM.exe")){UseShellExecute=false,CreateNoWindow=true};foreach(var arg in args)info.ArgumentList.Add(arg);using var process=Process.Start(info)??throw new IOException("Could not start the original app's offscreen restart check.");using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(45));try{await process.WaitForExitAsync(timeout.Token);}catch(OperationCanceledException){process.Kill();throw new TimeoutException("Own app restart check timed out.");}return process.ExitCode;
++  var info=new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory,typeof(App).Assembly.GetName().Name+".exe")){UseShellExecute=false,CreateNoWindow=true};foreach(var arg in args)info.ArgumentList.Add(arg);using var process=Process.Start(info)??throw new IOException("Could not start the original app's offscreen restart check.");using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(45));try{await process.WaitForExitAsync(timeout.Token);}catch(OperationCanceledException){process.Kill();throw new TimeoutException("Own app restart check timed out.");}return process.ExitCode;
+  }
+  public static async Task RunAsync(ProjectSession fixtures,string root,Action<bool,string> check)
+  {
+--- canonical/desktop/NativeSequenceExport.cs
++++ development/desktop/NativeSequenceExport.cs
+@@ -40,7 +40,7 @@
+  }
+  static void CompleteSequence(SequencePlan plan)
+  {
+-  var source=plan.Source;var proof=new{Complete=true,Provenance=source.Imported?"Local static GLB; authored camera path, not replay reconstruction":"Original authored geometry; not VALORANT assets or replay reconstruction",SceneName=source.Imported?source.Project.Document.Scene!.Name:null,SceneSha256=source.Imported?source.Project.Document.Scene!.Sha256:null,ProjectSha256=source.Project.SavedManifestHash,NativeRenderer="WPF Viewport3D",Width=1280,Height=720,Overlays=false,ShotId=source.Shot.Id,Shot=source.Shot,Fps=source.Fps,Frames=plan.Frames};
++  var source=plan.Source;var proof=new{Complete=true,Provenance=source.Imported?"Local static GLB; authored camera path, not replay reconstruction":"Original authored geometry; not VALORANT assets or replay reconstruction",SceneName=source.Imported?source.Project.Document.Scene!.Name:null,SceneScopeNote=source.Scene?.ScopeNote,SceneSha256=source.Imported?source.Project.Document.Scene!.Sha256:null,ProjectSha256=source.Project.SavedManifestHash,NativeRenderer="WPF Viewport3D",Width=1280,Height=720,Overlays=false,ShotId=source.Shot.Id,Shot=source.Shot,Fps=source.Fps,Frames=plan.Frames};
+   WriteAtomicFile(Path.Combine(source.Directory,"proof.json"),output=>JsonSerializer.Serialize(output,proof,new JsonSerializerOptions{WriteIndented=true}));
+  }
+  public static void ExportSequence(string projectPath,string directory,int fps=12,bool useImported=false)
+--- canonical/desktop/NativeStage.cs
++++ development/desktop/NativeStage.cs
+@@ -25,8 +25,9 @@
+   SceneBounds=imported?.Bounds??new Rect3D(-950,-700,-40,2300,3100,600);
+   sceneLabel=imported is null?"Original stage":"Imported static scene";
+   Background=new SolidColorBrush(Color.FromRgb(0xbf,0xcb,0xd0));
+-  RowDefinitions.Add(new(){Height=new GridLength(32)});RowDefinitions.Add(new(){Height=new GridLength(1,GridUnitType.Star)});RowDefinitions.Add(new(){Height=new GridLength(32)});
+-  var heading=new Border{Background=new SolidColorBrush(Color.FromRgb(28,27,25)),Child=new TextBlock{Text=imported is null?"ORIGINAL COURTYARD STUDY · NOT VALORANT RECONSTRUCTION":"IMPORTED STATIC SCENE · "+imported.Name+" · MANUAL CAMERA PATH / NO GAME CONNECTION",Foreground=new SolidColorBrush(Color.FromRgb(210,164,83)),FontSize=12,Margin=new(12,8,12,0),TextTrimming=TextTrimming.CharacterEllipsis}};Children.Add(heading);
++  RowDefinitions.Add(new(){Height=new GridLength(string.IsNullOrEmpty(imported?.ScopeNote)?32:72)});RowDefinitions.Add(new(){Height=new GridLength(1,GridUnitType.Star)});RowDefinitions.Add(new(){Height=new GridLength(32)});
++  var heading=new Border{Background=new SolidColorBrush(Color.FromRgb(28,27,25)),Child=new TextBlock{Text=imported is null?"ORIGINAL COURTYARD STUDY · NOT VALORANT RECONSTRUCTION":"IMPORTED STATIC SCENE · "+imported.Name+" · MANUAL CAMERA PATH / NO GAME CONNECTION",Foreground=new SolidColorBrush(Color.FromRgb(210,164,83)),FontSize=12,Margin=new(12,8,12,0),TextTrimming=TextTrimming.CharacterEllipsis}};if(!string.IsNullOrEmpty(imported?.ScopeNote))
++  {var title=heading.Child;heading.Child=null;var lines=new StackPanel();lines.Children.Add(title);lines.Children.Add(new TextBlock{Name="SceneScopeNote",Text=imported.ScopeNote,Foreground=new SolidColorBrush(Color.FromRgb(210,164,83)),FontSize=11,TextWrapping=TextWrapping.Wrap,Margin=new(12,3,12,3),ToolTip=imported.ScopeNote});heading.Child=lines;}Children.Add(heading);
+   viewport=new Viewport3D{Camera=camera};renderSurface=new Grid{Width=1280,Height=720,Background=Background};renderSurface.Children.Add(viewport);viewportHost=new Border{Background=Brushes.Black,Child=new Viewbox{Stretch=Stretch.Uniform,Child=renderSurface}};SetRow(viewportHost,1);Children.Add(viewportHost);
+   var world=new Model3DGroup();world.Children.Add(new AmbientLight(Color.FromRgb(90,90,90)));if(imported is null)world.Children.Add(new DirectionalLight(Color.FromRgb(255,243,220),new(-.4,-.7,-1)));else{importedHeadlight=new DirectionalLight(Color.FromRgb(190,190,190),new(0,1,0));world.Children.Add(importedHeadlight);}
+   void Box(double x,double y,double z,double sx,double sy,double sz,byte r,byte g,byte b)=>world.Children.Add(BoxModel(new(x,y,z),new(sx,sy,sz),Color.FromRgb(r,g,b)));
+--- canonical/desktop/SceneStore.cs
++++ development/desktop/SceneStore.cs
+@@ -7,6 +7,7 @@
+  [JsonRequired] public string RelativePath {get;set;}="";
+  [JsonRequired] public double UnitScale {get;set;}=100;
+  public string Format {get;set;}="glTF 2 binary static scene";
++ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public string? ScopeNote {get;set;}
+ }
+ public sealed partial class ProjectSession
+ {
+@@ -14,6 +15,7 @@
+  {
+   var scene=Document.Scene??throw new InvalidDataException("No imported scene.");
+   if(string.IsNullOrWhiteSpace(scene.Name)||scene.Name.Length>256||scene.Sha256 is null||scene.Sha256.Length!=64||scene.Sha256.Any(c=>!"0123456789abcdef".Contains(c))||!double.IsFinite(scene.UnitScale)||scene.UnitScale<=0||scene.UnitScale>10000)throw new InvalidDataException("Invalid scene reference.");
++  if(scene.ScopeNote is { } note&&(note.Length>512||note.Any(char.IsControl)))throw new InvalidDataException("Invalid scene scope note.");
+   var resolved=ResolveScene();var expected=Path.GetFullPath(Path.Combine(Root,"scenes",scene.Sha256+".glb"));if(!string.Equals(resolved,expected,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Scene identity/path mismatch.");
+  }
+  public string ResolveScene()
+@@ -26,8 +28,8 @@
+  }
+  public async Task ImportSceneAsync(string source,double scale)
+  {
+-  await Task.Run(()=>GltfScene.Load(source,scale));var hash=await Task.Run(()=>Hash(source));var size=new FileInfo(source).Length;using var writerLock=AcquireWriterLock();VerifyExpected();
+-  var old=Document.Scene;var next=new SceneReference{Name=Path.GetFileNameWithoutExtension(source),Sha256=hash,RelativePath=Path.Combine("scenes",hash+".glb"),UnitScale=scale};
++  var inspected=await Task.Run(()=>GltfScene.Load(source,scale));var hash=await Task.Run(()=>Hash(source));var size=new FileInfo(source).Length;using var writerLock=AcquireWriterLock();VerifyExpected();
++  var old=Document.Scene;var next=new SceneReference{Name=Path.GetFileNameWithoutExtension(source),Sha256=hash,RelativePath=Path.Combine("scenes",hash+".glb"),UnitScale=scale,ScopeNote=string.IsNullOrEmpty(inspected.ScopeNote)?null:inspected.ScopeNote};
+   Document.Scene=next;string destination;try{ValidateSceneReference();destination=ResolveScene();}finally{Document.Scene=old;}
+   Directory.CreateDirectory(Path.GetDirectoryName(destination)!);var temporary=destination+"."+Guid.NewGuid().ToString("N")+".tmp.glb";
+   try
+--- canonical/desktop/ValorantMvm.csproj
++++ development/desktop/ValorantMvm.csproj
+@@ -2,7 +2,7 @@
+   <PropertyGroup>
+     <OutputType>WinExe</OutputType><TargetFramework>net10.0-windows</TargetFramework>
+     <UseWPF>true</UseWPF><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings>
+-    <AssemblyName>Valorant-MVM</AssemblyName><RootNamespace>ValorantMvm</RootNamespace>
++    <AssemblyName>Valorant-MVM-BSite-Dev</AssemblyName><RootNamespace>ValorantMvm</RootNamespace>
+     <TreatWarningsAsErrors>true</TreatWarningsAsErrors><UseSharedCompilation>false</UseSharedCompilation>
+   </PropertyGroup>
+   <ItemGroup><Content Include="tools\*.py" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>

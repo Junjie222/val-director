@@ -1,0 +1,33 @@
+__pycache__/
+*.pyc
+replays/
+exports/
+assets/
+test-data/public-vrf/*.vrf
+playback/data.json
+desktop/bin/
+desktop/obj/
+release/
+backups/
+verification-*/
+*.vrf
+*.mvmproject
+media/
+scenes/
+
+desktop/diagnostic-fixtures/
+
+
+# Separate source-built decoder development artifacts
+desktop/devtools/decoder-13.08/**/bin/
+desktop/devtools/decoder-13.08/**/obj/
+
+# Original cooked-asset development probe build artifacts
+desktop/devtools/cooked-asset-read/**/bin/
+desktop/devtools/cooked-asset-read/**/obj/
+desktop/devtools/cooked-asset-read/actual-cooked-assets-*/
+
+# Approved private offline asset tool and development build outputs
+tools/fmodel-aug-2026/
+desktop/devtools/fmodel-offline/**/bin/
+desktop/devtools/fmodel-offline/**/obj/

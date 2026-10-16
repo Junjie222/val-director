@@ -1,0 +1,257 @@
+--- bsite-milestone/App.xaml.cs
++++ bsite-first-person/App.xaml.cs
+@@ -8,6 +8,10 @@
+  {
+   base.OnStartup(e);
+   if(e.Args.Length>0&&e.Args[0].StartsWith("--"))ShutdownMode=ShutdownMode.OnExplicitShutdown;
++  if(e.Args.Length==3&&e.Args[0]=="--capture-first-person")
++  {try{await FirstPersonCapture.RunAsync(e.Args[1],e.Args[2]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[2]);File.WriteAllText(Path.Combine(e.Args[2],"capture-error.txt"),error.ToString());Shutdown(1);}return;}
++  if(e.Args.Length==3&&e.Args[0]=="--verify-first-person")
++  {try{await FirstPersonVerification.RunAsync(e.Args[1],e.Args[2]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[2]);File.WriteAllText(Path.Combine(e.Args[2],"integration-error.txt"),error.ToString());Shutdown(1);}return;}
+   if(e.Args.Length==3&&e.Args[0]=="--verify-bsite")
+   {try{await BsiteMilestoneVerification.RunAsync(e.Args[1],e.Args[2]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[2]);File.WriteAllText(Path.Combine(e.Args[2],"integration-error.txt"),error.ToString());Shutdown(1);}return;}
+   if(e.Args.Length==3&&e.Args[0]=="--verify-bsite-scope")
+--- bsite-milestone/BsiteScopeVerification.cs
++++ bsite-first-person/BsiteScopeVerification.cs
+@@ -9,6 +9,10 @@
+   if(property is null)throw new Exception("Failed: hash-bound static snapshot scope disclosure is missing from the native scene");
+   var note=property.GetValue(scene) as string;
+   if(note is null||!note.Contains("50.834")||!note.Contains("camera",StringComparison.OrdinalIgnoreCase)||!note.Contains("VFX"))throw new Exception("Failed: frozen sample and reconstruction limits are missing");
++  if(note.Contains("Compact"))
++  {
++   if(typeof(GltfScene).GetProperty("CameraRelativeModel") is null)throw new Exception("Failed: camera-relative recovered arms/weapon are not separated from the static world");
++  }
+   File.WriteAllText(report,JsonSerializer.Serialize(new{Passed=true,SceneScopeNote=note,scene.TriangleCount,scene.TexturedMaterials}));
+  }
+ }
+--- bsite-milestone/FirstPersonVerification.cs
++++ bsite-first-person/FirstPersonVerification.cs
+@@ -0,0 +1,110 @@
++using System.Diagnostics;
++using System.Runtime.InteropServices;
++using System.Security.Cryptography;
++using System.Text.Json;
++using System.Windows;
++using System.Windows.Controls;
++using System.Windows.Input;
++using System.Windows.Interop;
++using System.Windows.Media;
++using System.Windows.Media.Imaging;
++namespace ValorantMvm;
++static class FirstPersonVerification
++{
++ static void Click(NativeStageWindow w,string n)=>((Button)w.FindName(n)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
++ static byte[] Pixels(BitmapSource b){var p=new byte[b.PixelWidth*b.PixelHeight*4];b.CopyPixels(p,b.PixelWidth*4,0);return p;}
++ static byte[] Png(BitmapSource b){var e=new PngBitmapEncoder();e.Frames.Add(BitmapFrame.Create(b));using var s=new MemoryStream();e.Save(s);return s.ToArray();}
++ public static async Task RunAsync(string manifest,string root)
++ {
++  if(Directory.Exists(root)||File.Exists(root))throw new IOException("First-person evidence output must be new.");Directory.CreateDirectory(root);
++  var checks=new List<string>();void Check(bool x,string label){if(!x)throw new Exception("Failed: "+label);checks.Add(label);}
++  var source=ProjectSession.Open(manifest);var before=ProjectSession.Hash(manifest);var sceneBefore=ProjectSession.Hash(source.ResolveScene());
++  var copy=Path.Combine(root,"editable-project");Directory.CreateDirectory(copy);foreach(var folder in new[]{"media","scenes"}){Directory.CreateDirectory(Path.Combine(copy,folder));foreach(var f in Directory.GetFiles(Path.Combine(source.Root,folder)))File.Copy(f,Path.Combine(copy,folder,Path.GetFileName(f)));}
++  var editable=Path.Combine(copy,Path.GetFileName(manifest));File.Copy(manifest,editable);var project=ProjectSession.Open(editable);var scene=await project.LoadImportedSceneAsync();
++  Check(scene.TriangleCount==36468&&scene.CameraRelativeTriangleCount==17393&&scene.CameraRelativeModel.Children.Count==3,"Actual recovered 17393-triangle arms/weapon are distinct from 19075 world triangles");
++  Check(scene.ScopeNote.Contains("Approximate")&&scene.ScopeNote.Contains("cosmetics missing")&&scene.ScopeNote.Contains("asset fire frame 6"),"Approximate static pose, eye/lens and missing cosmetics remain explicit");
++  var oldScenePath=Path.Combine(source.Root,"baseline-world.glb");var old=GltfScene.Load(oldScenePath,100);
++  Check(scene.Bounds==old.Bounds,"Viewmodel does not enlarge world framing or movement bounds");
++  var shot=project.Document.Camera.Shots.Single();var editor=new ShotEditor();editor.Attach(project,project.Document.SelectedDemoId);var window=new NativeStageWindow(shot,scene,editor.CreatePreviewBridge(shot.Id)){ShowActivated=false};
++  try
++  {
++   Check(window.Stage.HasViewmodel,"Native camera studio renders a separate first-person layer");
++   var world=new NativeStage(shot,old);var a=Pixels(window.Stage.RenderCleanFrame(640,360));var b=Pixels(world.RenderCleanFrame(640,360));var mask=Enumerable.Range(640*180,640*180).Where(i=>!a.AsSpan(i*4,3).SequenceEqual(b.AsSpan(i*4,3))).ToArray();
++   Check(mask.Length>10000,"Recovered arms/weapon visibly change the lower half of the actual map view");
++   var pose=window.Stage.CurrentPose;window.Stage.SetPose(pose with{X=pose.X+300,Yaw=pose.Yaw+40},0);var moved=Pixels(window.Stage.RenderCleanFrame(640,360));var stable=mask.Count(i=>a.AsSpan(i*4,3).SequenceEqual(moved.AsSpan(i*4,3)));
++   Check(stable>mask.Length*.85,"Camera-relative pose stays attached to the view while world position and yaw change");
++   window.Stage.SetPose(pose,0);Click(window,"MoveForward");Check(window.HasUncapturedView,"Movement through the actual native control marks the camera uncaptured");Click(window,"CaptureKey");
++   var timeline=(Slider)window.FindName("SceneTimeline");timeline.Value=2000;Click(window,"MoveRight");window.LookCamera(12,-5);((Slider)window.FindName("PreviewFov")).Value=95;Click(window,"CaptureKey");
++   var last=window.Stage.CurrentPose;Check(CameraMath.Sample(project.Document.Camera.Shots.Single(),2000)==last,"First-person path captures movement, look and horizontal lens at the endpoint");
++   timeline.Value=1000;var mid=Pixels(window.Stage.RenderCleanFrame(640,360));timeline.Value=0;timeline.Value=1900;timeline.Value=1000;Check(mid.SequenceEqual(Pixels(window.Stage.RenderCleanFrame(640,360))),"Random scrubs reproduce identical first-person geometry pixels");
++   Click(window,"SaveCapturedProject");var reopened=ProjectSession.Open(editable);Check(reopened.Document.Scene!.ScopeNote==scene.ScopeNote&&reopened.Document.Camera.Shots.Single().Keys[^1].Fov==95,"Saved project retains the first-person scene, authored path and limits");
++   timeline.Value=0;var preview=Png(window.Stage.RenderCleanFrame(1280,720));File.WriteAllBytes(Path.Combine(root,"first-person-clean.png"),preview);
++   var c=(FrameworkElement)window.Content;c.Measure(new Size(1280,840));c.Arrange(new Rect(0,0,1280,840));c.UpdateLayout();var offscreen=new RenderTargetBitmap(1280,840,96,96,PixelFormats.Pbgra32);offscreen.Render(c);File.WriteAllBytes(Path.Combine(root,"first-person-studio-offscreen.png"),Png(offscreen));
++   var exportParent=Path.Combine(root,"exports");Directory.CreateDirectory(exportParent);var output=await editor.ExportSceneToAsync(exportParent,24,shot.Id);var repeat=Path.Combine(root,"repeat-export");await NativeStage.ExportSequenceAsync(editable,repeat,24,shot.Id);
++   using var proof=JsonDocument.Parse(File.ReadAllText(Path.Combine(output,"proof.json")));var frames=proof.RootElement.GetProperty("Frames").EnumerateArray().ToArray();
++   Check(frames.Length==49&&proof.RootElement.GetProperty("Complete").GetBoolean(),"First-person path exports 49 complete clean 1280x720 frames at 24 FPS");
++   Check(proof.RootElement.GetProperty("SceneScopeNote").GetString()==scene.ScopeNote,"Export proof retains approximation and missing-cosmetic disclosures");
++   Check(Directory.GetFiles(output,"frame-*.png").All(f=>ProjectSession.Hash(f)==ProjectSession.Hash(Path.Combine(repeat,Path.GetFileName(f)))),"Two first-person camera-path exports match byte-for-byte");
++   Check(Convert.ToHexString(SHA256.HashData(preview)).ToLowerInvariant()==frames[0].GetProperty("Sha256").GetString(),"Native first-person preview matches the exported first frame exactly");
++   Check(frames[0].GetProperty("Sha256").GetString()!=frames[^1].GetProperty("Sha256").GetString(),"Authored camera/lens motion changes the first-person export");
++   var denied=false;try{await NativeStage.ExportSequenceAsync(editable,output,24,shot.Id);}catch(IOException){denied=true;}Check(denied,"First-person export refuses an existing output directory");
++   string screenshotKind="Actual WPF controls rendered offscreen",screenBlock="";var nativeKeyboard=false;var nativeWheel=false;
++   if(Process.GetProcesses().Any(p=>p.ProcessName.StartsWith("VALORANT",StringComparison.OrdinalIgnoreCase)))screenBlock="Own-window display/capture skipped because a VALORANT process is running.";
++   else
++   {
++    window.Show();await Task.Delay(150);window.UpdateLayout();
++    var initial=window.Stage.CurrentPose;var inputSource=PresentationSource.FromVisual(window)??throw new Exception("Own-window input source missing.");window.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,inputSource,Environment.TickCount,Key.W){RoutedEvent=Keyboard.PreviewKeyDownEvent});nativeKeyboard=window.Stage.CurrentPose!=initial;
++    var fov=window.Stage.CurrentPose.Fov;window.Stage.NavigationSurface.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice,Environment.TickCount,120){RoutedEvent=Mouse.MouseWheelEvent});nativeWheel=window.Stage.CurrentPose.Fov<fov;
++    Check(nativeKeyboard,"Synthetic W event traverses the real WPF keyboard route in the shown native window");Check(nativeWheel,"Synthetic wheel event traverses the real WPF mouse route in the shown native window");Click(window,"ResetView");
++    try{screenshotKind=NativeWindowCapture.Save(window,Path.Combine(root,"first-person-studio-native-window.png"));}catch(Exception error){screenBlock=error.Message;}
++   }
++   Check(ProjectSession.Hash(manifest)==before&&ProjectSession.Hash(source.ResolveScene())==sceneBefore,"Original bundled project and imported first-person scene remain unchanged");
++   File.WriteAllText(Path.Combine(root,"verification.json"),JsonSerializer.Serialize(new{Passed=true,Checks=checks,ViewmodelPixels=mask.Length,StableViewmodelPixels=stable,Frames=frames.Length,ExportDirectory=output,RepeatExportDirectory=repeat,SceneSha256=sceneBefore,ScopeNote=scene.ScopeNote,ActualAssetPose=true,ReplayPoseVerified=false,CosmeticsVerified=false,CameraRelativeOverlay=true,WorldOcclusionReproduced=false,Screenshot=screenshotKind,NativeScreenshotBlock=screenBlock,SyntheticRoutedKeyboardVerified=nativeKeyboard,SyntheticRoutedWheelVerified=nativeWheel,PhysicalMouseKeyboardVerified=false,FolderPickerVerified=false,DesktopInputBlock="No supported general desktop input/automation tool is exposed in this environment; physical input and interactive folder selection were not attempted."},new JsonSerializerOptions{WriteIndented=true}));
++  }
++  finally{window.Close();}
++ }
++}
++static class NativeWindowCapture
++{
++ [StructLayout(LayoutKind.Sequential)]struct Rect{public int Left,Top,Right,Bottom;}
++ [DllImport("user32.dll")]static extern bool GetWindowRect(nint h,out Rect r);
++ [DllImport("user32.dll")]static extern nint GetWindowDC(nint h);
++ [DllImport("user32.dll")]static extern int ReleaseDC(nint h,nint dc);
++ [DllImport("user32.dll")]static extern bool PrintWindow(nint h,nint dc,uint flags);
++ [DllImport("gdi32.dll")]static extern nint CreateCompatibleDC(nint dc);
++ [DllImport("gdi32.dll")]static extern nint CreateCompatibleBitmap(nint dc,int w,int h);
++ [DllImport("gdi32.dll")]static extern nint SelectObject(nint dc,nint obj);
++ [DllImport("gdi32.dll")]static extern bool DeleteObject(nint obj);
++ [DllImport("gdi32.dll")]static extern bool DeleteDC(nint dc);
++ static bool HasStudioPixels(BitmapSource image)
++ {
++  var converted=new FormatConvertedBitmap(image,PixelFormats.Bgra32,null,0);var p=new byte[converted.PixelWidth*converted.PixelHeight*4];converted.CopyPixels(p,converted.PixelWidth*4,0);var dark=0;var colored=0;for(var i=0;i<p.Length;i+=4){if(p[i]<80&&p[i+1]<80&&p[i+2]<80)dark++;if(Math.Max(p[i],Math.Max(p[i+1],p[i+2]))-Math.Min(p[i],Math.Min(p[i+1],p[i+2]))>20)colored++;}return dark>10000&&colored>10000;
++ }
++ public static string Save(Window window,string path)
++ {
++  if(Process.GetProcesses().Any(p=>p.ProcessName.StartsWith("VALORANT",StringComparison.OrdinalIgnoreCase)))throw new IOException("Own-window screenshot skipped because a VALORANT process is running.");
++  var hwnd=new WindowInteropHelper(window).Handle;if(hwnd==0||!GetWindowRect(hwnd,out var r))throw new IOException("Own native window bounds unavailable.");var dc=GetWindowDC(hwnd);if(dc==0)throw new IOException("Own window capture context unavailable.");var mem=CreateCompatibleDC(dc);var bitmap=CreateCompatibleBitmap(dc,r.Right-r.Left,r.Bottom-r.Top);var old=SelectObject(mem,bitmap);
++  try
++  {
++   var printed=PrintWindow(hwnd,mem,2);var image=Imaging.CreateBitmapSourceFromHBitmap(bitmap,0,Int32Rect.Empty,BitmapSizeOptions.FromEmptyOptions());
++   if(!printed||!HasStudioPixels(image))throw new IOException("Own-window PrintWindow capture has no usable studio pixels. BitBlt fallback was rejected because it cannot reliably target this editor in the execution environment; only the explicitly offscreen render is available.");var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(image));using var file=new FileStream(path,FileMode.CreateNew,FileAccess.Write);png.Save(file);return "Actual shown own WPF window captured with Windows PrintWindow; content requires visual inspection; no foreground activation or game capture";
++  }
++  finally{SelectObject(mem,old);DeleteObject(bitmap);DeleteDC(mem);ReleaseDC(hwnd,dc);}
++ }
++}
++static class FirstPersonCapture
++{
++ public static async Task RunAsync(string manifest,string root)
++ {
++  if(Directory.Exists(root)||File.Exists(root))throw new IOException("Capture output must be new.");Directory.CreateDirectory(root);var project=ProjectSession.Open(manifest);var scene=await project.LoadImportedSceneAsync();var editor=new ShotEditor();editor.Attach(project,project.Document.SelectedDemoId);var window=new NativeStageWindow(project.Document.Camera.Shots.Single(),scene,editor.CreatePreviewBridge(project.Document.Camera.Shots.Single().Id)){ShowActivated=false};
++  try
++  {
++   var c=(FrameworkElement)window.Content;c.Measure(new Size(1280,840));c.Arrange(new Rect(0,0,1280,840));c.UpdateLayout();var bitmap=new RenderTargetBitmap(1280,840,96,96,PixelFormats.Pbgra32);bitmap.Render(c);var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bitmap));using(var output=new FileStream(Path.Combine(root,"first-person-studio-offscreen.png"),FileMode.CreateNew,FileAccess.Write))png.Save(output);
++   var block="";var kind="Actual WPF controls rendered offscreen at the initial saved camera; no physical screen claim";
++   if(Process.GetProcesses().Any(p=>p.ProcessName.StartsWith("VALORANT",StringComparison.OrdinalIgnoreCase)))block="Native capture skipped because VALORANT is running.";
++   else{window.Show();await Task.Delay(150);window.UpdateLayout();try{kind=NativeWindowCapture.Save(window,Path.Combine(root,"first-person-studio-native-window.png"));}catch(Exception error){block=error.Message;}}
++   File.WriteAllText(Path.Combine(root,"capture.json"),JsonSerializer.Serialize(new{Screenshot=kind,NativeScreenshotBlock=block,SceneSha256=project.Document.Scene!.Sha256,InitialPose=window.Stage.CurrentPose,ScopeNote=scene.ScopeNote,PhysicalMouseKeyboardVerified=false,FolderPickerVerified=false},new JsonSerializerOptions{WriteIndented=true}));
++  }
++  finally{window.Close();}
++ }
++}
+--- bsite-milestone/GltfScene.cs
++++ bsite-first-person/GltfScene.cs
+@@ -10,6 +10,8 @@
+ public sealed class GltfScene
+ {
+  public Model3DGroup Model {get;}=new();
++ public Model3DGroup CameraRelativeModel {get;}=new();
++ public int CameraRelativeTriangleCount {get;private set;}
+  public Rect3D Bounds {get;private set;}=Rect3D.Empty;
+  public int TriangleCount {get;private set;}
+  public int TexturedMaterials {get;private set;}
+@@ -33,7 +35,7 @@
+   {
+    using var stream=new MemoryStream(bytes,false);var model=ModelRoot.ReadGLB(stream,new ReadSettings{Validation=SharpGLTF.Validation.ValidationMode.Strict});
+    if(model.LogicalSkins.Count>0||model.LogicalAnimations.Count>0)throw new InvalidDataException("This importer supports static scenes; skinning and animation are not supported.");
+-   var scene=model.DefaultScene??model.LogicalScenes.FirstOrDefault()??throw new InvalidDataException("GLB has no scene.");var result=new GltfScene{Name=displayName??Path.GetFileNameWithoutExtension(path),ScopeNote=ReadScopeNote(bytes)};var visited=new HashSet<Node>();var materials=new Dictionary<SharpGLTF.Schema2.Material,System.Windows.Media.Media3D.Material>();long decodedPixels=0;
++   var scene=model.DefaultScene??model.LogicalScenes.FirstOrDefault()??throw new InvalidDataException("GLB has no scene.");var result=new GltfScene{Name=displayName??Path.GetFileNameWithoutExtension(path),ScopeNote=ReadScopeNote(bytes)};var cameraRelative=ReadCameraRelativeNodes(bytes);var visited=new HashSet<Node>();var materials=new Dictionary<SharpGLTF.Schema2.Material,System.Windows.Media.Media3D.Material>();long decodedPixels=0;
+    Point3D Point(Vector3 point){var p=new Point3D(point.X*scale,-point.Z*scale,point.Y*scale);if(!double.IsFinite(p.X)||!double.IsFinite(p.Y)||!double.IsFinite(p.Z)||Math.Abs(p.X)>1_000_000||Math.Abs(p.Y)>1_000_000||Math.Abs(p.Z)>1_000_000)throw new InvalidDataException("Transformed scene positions exceed supported bounds.");return p;}
+    Vector3D Normal(Vector3 n)=>new(n.X,-n.Z,n.Y);
+    System.Windows.Media.Media3D.Material MaterialFor(SharpGLTF.Schema2.Material? source)
+@@ -56,6 +58,8 @@
+    void Visit(Node node,int depth)
+    {
+     if(depth>128||!visited.Add(node))throw new InvalidDataException("Invalid or excessively deep scene hierarchy.");
++    var relative=cameraRelative.Contains(node.LogicalIndex);
++    if(relative&&(node.Mesh is null||node.VisualChildren.Any()))throw new InvalidDataException("Camera-relative nodes must be static leaf meshes.");
+     if(node.Mesh is Mesh mesh)
+     {
+      var matrix=node.WorldMatrix;if(!Matrix4x4.Invert(matrix,out var inverse))throw new InvalidDataException("Node transform is singular.");var normalMatrix=Matrix4x4.Transpose(inverse);var reversed=matrix.GetDeterminant()<0;
+@@ -71,6 +75,7 @@
+       foreach(var triangle in primitive.GetTriangleIndices())
+       {
+        if(++result.TriangleCount>1_000_000)throw new InvalidDataException("Scene exceeds one million triangles.");
++       if(relative)result.CameraRelativeTriangleCount++;
+        var indices=reversed?new[]{triangle.Item1,triangle.Item3,triangle.Item2}:new[]{triangle.Item1,triangle.Item2,triangle.Item3};var points=indices.Select(index=>Point(Vector3.Transform(positions[index],matrix))).ToArray();var face=Vector3D.CrossProduct(points[1]-points[0],points[2]-points[0]);if(face.LengthSquared<1e-16)continue;face.Normalize();
+        for(var i=0;i<3;i++)
+        {
+@@ -78,19 +83,19 @@
+         var texcoord=new Point();if(uv is not null){var t=uv[index];if(!float.IsFinite(t.X)||!float.IsFinite(t.Y))throw new InvalidDataException("Invalid UV coordinates.");texcoord=new Point(t.X,t.Y);}
+         if(!vertices.TryGetValue((index,n),out var outputIndex))
+         {
+-         outputIndex=geometry.Positions.Count;if(vertices.Count<MaximumVertexReuseCache){vertices.Add((index,n),outputIndex);result.PeakVertexReuseCache=Math.Max(result.PeakVertexReuseCache,vertices.Count);}geometry.Positions.Add(points[i]);geometry.Normals.Add(n);if(uv is not null)geometry.TextureCoordinates.Add(texcoord);var bounds=result.Bounds;bounds.Union(points[i]);result.Bounds=bounds;
++         outputIndex=geometry.Positions.Count;if(vertices.Count<MaximumVertexReuseCache){vertices.Add((index,n),outputIndex);result.PeakVertexReuseCache=Math.Max(result.PeakVertexReuseCache,vertices.Count);}geometry.Positions.Add(points[i]);geometry.Normals.Add(n);if(uv is not null)geometry.TextureCoordinates.Add(texcoord);if(!relative){var bounds=result.Bounds;bounds.Union(points[i]);result.Bounds=bounds;}
+         }
+         geometry.TriangleIndices.Add(outputIndex);
+        }
+       }
+       if(geometry.Positions.Count==0)continue;geometry.Freeze();if(timing is not null)timing.GeometryMilliseconds+=geometryClock!.Elapsed.TotalMilliseconds;
+       var materialClock=timing is null?null:System.Diagnostics.Stopwatch.StartNew();var material=MaterialFor(primitive.Material);if(timing is not null)timing.MaterialMilliseconds+=materialClock!.Elapsed.TotalMilliseconds;
+-      var visual=new GeometryModel3D(geometry,material){BackMaterial=primitive.Material?.DoubleSided==true?material:null};visual.Freeze();result.Model.Children.Add(visual);
++      var visual=new GeometryModel3D(geometry,material){BackMaterial=primitive.Material?.DoubleSided==true?material:null};visual.Freeze();(relative?result.CameraRelativeModel:result.Model).Children.Add(visual);
+      }
+     }
+     foreach(var child in node.VisualChildren)Visit(child,depth+1);
+    }
+-   foreach(var node in scene.VisualChildren)Visit(node,0);if(result.Bounds.IsEmpty||result.Model.Children.Count==0)throw new InvalidDataException("Scene has no renderable triangle geometry.");result.Model.Freeze();return result;
++   foreach(var node in scene.VisualChildren)Visit(node,0);if(cameraRelative.Any(i=>!visited.Any(n=>n.LogicalIndex==i)))throw new InvalidDataException("Camera-relative node is outside the active scene.");if(result.Bounds.IsEmpty||result.Model.Children.Count==0)throw new InvalidDataException("Scene has no renderable world triangle geometry.");result.Model.Freeze();result.CameraRelativeModel.Freeze();return result;
+   }
+   catch(InvalidDataException){throw;}catch(Exception error)when(error is not OutOfMemoryException){throw new InvalidDataException("GLB rejected: "+error.Message,error);}
+  }
+@@ -100,6 +105,13 @@
+   if(!document.RootElement.TryGetProperty("asset",out var asset)||!asset.TryGetProperty("extras",out var extras)||extras.ValueKind!=JsonValueKind.Object||!extras.TryGetProperty("mvmScopeNote",out var value))return "";
+   if(value.ValueKind!=JsonValueKind.String)throw new InvalidDataException("Scene scope note must be text.");
+   var note=value.GetString()!;if(note.Length>512||note.Any(char.IsControl))throw new InvalidDataException("Scene scope note exceeds supported text bounds.");return note;
++ }
++ static HashSet<int> ReadCameraRelativeNodes(byte[] bytes)
++ {
++  using var document=JsonDocument.Parse(bytes.AsMemory(20,(int)BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(12,4))));var root=document.RootElement;
++  if(!root.TryGetProperty("asset",out var asset)||!asset.TryGetProperty("extras",out var extras)||extras.ValueKind!=JsonValueKind.Object||!extras.TryGetProperty("mvmCameraRelativeNodes",out var value))return [];
++  if(value.ValueKind!=JsonValueKind.Array||value.GetArrayLength()>32)throw new InvalidDataException("Camera-relative mesh list must contain at most 32 node indices.");
++  var count=root.GetProperty("nodes").GetArrayLength();var indices=new HashSet<int>();foreach(var item in value.EnumerateArray())if(!item.TryGetInt32(out var index)||index<0||index>=count||!indices.Add(index))throw new InvalidDataException("Invalid camera-relative mesh node index.");return indices;
+  }
+  static void Preflight(byte[] bytes)
+  {
+--- bsite-milestone/NativeStage.cs
++++ bsite-first-person/NativeStage.cs
+@@ -14,6 +14,8 @@
+  readonly string sceneLabel;
+  readonly DirectionalLight? importedHeadlight;
+  readonly PerspectiveCamera camera=new(){NearPlaneDistance=1,FarPlaneDistance=12000};
++ readonly PerspectiveCamera? viewmodelCamera;
++ public bool HasViewmodel=>viewmodelCamera is not null;
+  readonly TextBlock readout=new(){FontFamily=new("Consolas"),FontSize=11,Foreground=Brushes.White,Margin=new(12,6,12,6)};
+  public long TimeMs {get;private set;}
+  public CameraPose CurrentPose {get;private set;}=new(0,0,0,0,0,0,90);
+@@ -45,6 +47,13 @@
+   }
+   else{world.Children.Add(imported.Model);camera.FarPlaneDistance=Math.Max(12000,Math.Sqrt(imported.Bounds.SizeX*imported.Bounds.SizeX+imported.Bounds.SizeY*imported.Bounds.SizeY+imported.Bounds.SizeZ*imported.Bounds.SizeZ)*6);}
+   var visual=new ModelVisual3D{Content=world};viewport.Children.Add(visual);
++  if(imported?.CameraRelativeModel.Children.Count>0)
++  {
++   // Recovered camera-local glTF uses +X forward, +Y up, +Z right.
++   // Import maps this to native +X forward, +Z up, -Y right.
++   viewmodelCamera=new PerspectiveCamera{Position=new(0,0,0),LookDirection=new(1,0,0),UpDirection=new(0,0,1),NearPlaneDistance=.05,FarPlaneDistance=1000};
++   var layer=new Viewport3D{Camera=viewmodelCamera,IsHitTestVisible=false};var model=new Model3DGroup();model.Children.Add(new AmbientLight(Color.FromRgb(90,90,90)));model.Children.Add(new DirectionalLight(Color.FromRgb(190,190,190),new(1,0,0)));model.Children.Add(imported.CameraRelativeModel);layer.Children.Add(new ModelVisual3D{Content=model});renderSurface.Children.Add(layer);
++  }
+   var footer=new Border{Background=new SolidColorBrush(Color.FromRgb(28,27,25)),Child=readout};SetRow(footer,2);Children.Add(footer);SetTime(shot.Keys[0].TimeMs);
+  }
+  static GeometryModel3D BoxModel(Point3D center,Vector3D size,Color color)
+@@ -73,6 +82,7 @@
+  {
+   CameraMath.ValidatePose(pose);if(time<0||time>86_400_000)throw new InvalidDataException("Preview time must be within 24 hours.");
+   var basis=CameraBasis(pose);TimeMs=time;CurrentPose=pose;camera.Position=new(pose.X,pose.Y,pose.Z);camera.LookDirection=basis.Forward;camera.UpDirection=basis.Up;camera.FieldOfView=pose.Fov;
++  if(viewmodelCamera is not null)viewmodelCamera.FieldOfView=pose.Fov;
+   var center=new Point3D(SceneBounds.X+SceneBounds.SizeX/2,SceneBounds.Y+SceneBounds.SizeY/2,SceneBounds.Z+SceneBounds.SizeZ/2);var radius=Math.Sqrt(SceneBounds.SizeX*SceneBounds.SizeX+SceneBounds.SizeY*SceneBounds.SizeY+SceneBounds.SizeZ*SceneBounds.SizeZ)/2;camera.FarPlaneDistance=Math.Max(12000,(camera.Position-center).Length+radius*2);
+   if(importedHeadlight is not null)importedHeadlight.Direction=basis.Forward;
+   readout.Text=FormattableString.Invariant($"{sceneLabel} | t={time} ms | XYZ {pose.X:0.##}, {pose.Y:0.##}, {pose.Z:0.##} | FOV {pose.Fov:0.##} horizontal degrees | no game connection");
+--- bsite-milestone/ValorantMvm.csproj
++++ bsite-first-person/ValorantMvm.csproj
+@@ -2,7 +2,7 @@
+   <PropertyGroup>
+     <OutputType>WinExe</OutputType><TargetFramework>net10.0-windows</TargetFramework>
+     <UseWPF>true</UseWPF><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings>
+-    <AssemblyName>Valorant-MVM-BSite-Dev</AssemblyName><RootNamespace>ValorantMvm</RootNamespace>
++    <AssemblyName>Valorant-MVM-BSite-FirstPerson</AssemblyName><RootNamespace>ValorantMvm</RootNamespace>
+     <TreatWarningsAsErrors>true</TreatWarningsAsErrors><UseSharedCompilation>false</UseSharedCompilation>
+   </PropertyGroup>
+   <ItemGroup><Content Include="tools\*.py" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>

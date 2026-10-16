@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {poseAt} from './seek.mjs';
+const fixture = JSON.parse(readFileSync(new URL('../tests/fixtures/captured-movement-slice.json', import.meta.url), 'utf8'));
+const track = fixture.rows.map(r => [r.time_ms, r.timestamp, r.position.x, r.position.y, r.position.z, r.yaw, r.pitch]);
+assert.deepEqual(poseAt(track, 1121).position, [2182.22, -10517.9, 400.3]);
+const middle = poseAt(track, 1125);
+[2182.17, -10517.82, 400.3].forEach((v, i) => assert.ok(Math.abs(middle.position[i] - v) < 1e-8));
+poseAt(track,1129); poseAt(track,1121);
+assert.deepEqual(poseAt(track,1125),middle);
+assert.equal(poseAt(track,1130),null);
+assert.equal(poseAt([[0,100,0,0,0,350,355],[100,113,100,0,0,10,5]],50).yaw,0);
+assert.equal(poseAt([[0,100,0,0,0,0,0],[100,1,0,0,0,0,0]],50),null);
+assert.equal(poseAt([[0,1,0,0,0,0,0],[500,10,0,0,0,0,0]],250),null);
+console.log('Captured movement browser-seek assertions passed');

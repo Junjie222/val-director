@@ -1,0 +1,48 @@
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+namespace ValorantMvm;
+public partial class App : Application
+{
+ protected override async void OnStartup(StartupEventArgs e)
+ {
+  base.OnStartup(e);
+  if(e.Args.Length>0&&e.Args[0].StartsWith("--"))ShutdownMode=ShutdownMode.OnExplicitShutdown;
+  if(e.Args.Length==2&&e.Args[0]=="--verify-mesh")
+  {if(File.Exists(e.Args[1])||Directory.Exists(e.Args[1])){Shutdown(2);return;}try{var checks=new List<string>();MeshReuseVerification.Run((value,name)=>{if(!value)throw new Exception(name);checks.Add(name);});File.WriteAllText(e.Args[1],System.Text.Json.JsonSerializer.Serialize(new{Passed=true,Checks=checks}));Shutdown(0);}catch(Exception error){File.WriteAllText(e.Args[1],error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length==3&&e.Args[0]=="--profile-render")
+  {try{await RenderProfiling.RunAsync(e.Args[1],e.Args[2]);Shutdown(0);}catch(Exception error){try{File.WriteAllText(e.Args[2]+".error.txt",error.ToString());}catch{}Shutdown(1);}return;}
+  if(e.Args.Length>=3&&e.Args[0]=="--benchmark-scene")
+  {try{await ScenePerformance.RunAsync(e.Args[1],e.Args[2],e.Args.Length>3?int.Parse(e.Args[3]):1280,e.Args.Length>4?int.Parse(e.Args[4]):720,e.Args.Length>5?int.Parse(e.Args[5]):24);Shutdown(0);}catch(Exception error){Console.Error.WriteLine(error);Shutdown(1);}return;}
+  if(e.Args.Length>0&&e.Args[0].StartsWith("--")&&(e.Args.Length<3||e.Args[0] is not ("--verify" or "--render-preview" or "--render-authoring" or "--render-stage-sequence" or "--render-imported-sequence"))){Shutdown(2);return;}
+  if(e.Args.Length>=3&&e.Args[0] is "--verify" or "--render-preview" or "--render-authoring")
+  {var extension=e.Args[0]=="--verify"?".json":".png";if(!string.Equals(Path.GetExtension(e.Args[2]),extension,StringComparison.OrdinalIgnoreCase)||File.Exists(e.Args[2])||Directory.Exists(e.Args[2])){Shutdown(2);return;}}
+  if(e.Args.Length>0&&(e.Args[0]=="--render-stage-sequence"||e.Args[0]=="--render-imported-sequence"))
+  {try{NativeStage.ExportSequence(e.Args[1],e.Args[2],e.Args.Length>3?int.Parse(e.Args[3]):12,e.Args[0]=="--render-imported-sequence");Shutdown(0);}catch(Exception error){Console.Error.WriteLine(error);Shutdown(1);}return;}
+  if(e.Args.Length > 0 && e.Args[0] == "--verify")
+  {
+   try { await Verification.RunAsync(e.Args[1],e.Args[2],e.Args.Length>3?e.Args[3]:null); Shutdown(0); }
+   catch(Exception error) { try{File.WriteAllText(e.Args[2],error.ToString());}catch(Exception outputError){Console.Error.WriteLine(outputError);} Shutdown(1); }
+   return;
+  }
+  if(e.Args.Length > 0 && (e.Args[0] == "--render-preview"||e.Args[0]=="--render-authoring"))
+  {
+   try
+   {
+    var window=new MainWindow(e.Args[1]=="-"?null:ProjectSession.Open(e.Args[1]),true);
+    if(e.Args[0]=="--render-authoring")
+    {window.ShowAuthoring();((System.Windows.Controls.Button)window.CameraEditor.FindName("SampleButton")).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));window.Status.Text="Offscreen actual WPF - public replay metadata with a synthetic manual camera example";}
+    var width=e.Args.Length>3?Math.Max(1000,int.Parse(e.Args[3])):1280;
+    var height=e.Args.Length>4?Math.Max(680,int.Parse(e.Args[4])):800;
+    var root=(FrameworkElement)window.Content;
+    root.Measure(new Size(width,height));root.Arrange(new Rect(0,0,width,height));root.UpdateLayout();
+    var bitmap=new RenderTargetBitmap(width,height,96,96,PixelFormats.Pbgra32);bitmap.Render(root);
+    var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));
+    using var output=File.Create(e.Args[2]);encoder.Save(output);Shutdown(0);
+   }
+   catch(Exception error){try{using var diagnostic=new StreamWriter(new FileStream(e.Args[2]+".error.txt",FileMode.CreateNew,FileAccess.Write));diagnostic.Write(error);}catch(Exception outputError){Console.Error.WriteLine(outputError);}Shutdown(1);}
+   return;
+  }
+  new MainWindow().Show();
+ }
+}
