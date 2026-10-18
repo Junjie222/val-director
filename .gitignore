@@ -31,3 +31,8 @@ desktop/devtools/cooked-asset-read/actual-cooked-assets-*/
 tools/fmodel-aug-2026/
 desktop/devtools/fmodel-offline/**/bin/
 desktop/devtools/fmodel-offline/**/obj/
+
+# Dolly pass source copy: same exclusions as desktop/
+development/*/desktop/bin/
+development/*/desktop/obj/
+development/*/desktop/diagnostic-fixtures/

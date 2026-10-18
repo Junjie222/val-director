@@ -1,0 +1,63 @@
+using System.Text.Json;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+
+namespace ValorantMvm;
+
+// Seven recovered opaque material instances whose source JSON binds a tangent-space normal
+// under the same rule as the verified WallPanelA trial (BlendMode 0, NMINT A 1, top normals,
+// MSM_AresEnvironment). Every file is hash-pinned through the manifest; any mismatch refuses
+// the binding instead of guessing. Roughness/MRA, intensity scaling and lighting stay untouched.
+static class SourceNormalBindings
+{
+ public const string ManifestSha256="fc62e615670582a413b1bf1a2dc83027ef8949f0afa9d0ad5565168bad597de7";
+ public static readonly IReadOnlySet<string> Materials=new HashSet<string>(StringComparer.Ordinal){
+  "Concrete_M7_PouredConcreteWhiteChips_MI","Concrete_M7_PouredConcreteWhiteChips_Dark_MI","StoneBrickWall_B_M0_MI",
+  "Metal_M2_FlatMed_MI","Tile_M0_MosaicA_MI","Wood_M16_DeckA_MI","Gate_2_M0_MI"};
+ public sealed record Binding(string Material,string NormalFile,string NormalSha256,int Width,int Height,byte[] Bgra);
+ public static string Folder=>Path.Combine(AppContext.BaseDirectory,"source-normals");
+ public static IReadOnlyList<Binding> Load()
+ {
+  var manifest=Path.Combine(Folder,"source-normal-bindings.json");
+  if(ProjectSession.Hash(manifest)!=ManifestSha256)throw new InvalidDataException("Source normal binding manifest changed.");
+  using var json=JsonDocument.Parse(File.ReadAllText(manifest));var root=json.RootElement;
+  if(root.GetProperty("SceneSha256").GetString()!=ReplayClip.ExpectedSceneSha256)throw new InvalidDataException("Source normal bindings target a different scene.");
+  var result=new List<Binding>();var decoded=new Dictionary<string,Binding>(StringComparer.Ordinal);
+  foreach(var item in root.GetProperty("Bindings").EnumerateArray())
+  {
+   var name=item.GetProperty("Material").GetString()!;var normal=item.GetProperty("Normal").GetString()!;
+   if(!Materials.Contains(name)||result.Any(x=>x.Material==name))throw new InvalidDataException($"Unexpected source normal binding {name}.");
+   var materialPath=Safe(item.GetProperty("MaterialFile").GetString()!);
+   if(ProjectSession.Hash(materialPath)!=item.GetProperty("MaterialSha256").GetString())throw new InvalidDataException($"Recovered material parameters changed: {name}.");
+   using(var mi=JsonDocument.Parse(File.ReadAllText(materialPath)))
+   {
+    var parameters=mi.RootElement.GetProperty("Parameters");
+    if(mi.RootElement.GetProperty("Textures").GetProperty("Normal").GetString()!=normal||parameters.GetProperty("BlendMode").GetInt32()!=0||
+       parameters.GetProperty("Scalars").GetProperty("NMINT A").GetDouble()!=1||!parameters.GetProperty("HasTopNormals").GetBoolean()||
+       parameters.TryGetProperty("IsTranslucent",out var translucent)&&translucent.GetBoolean()||
+       parameters.GetProperty("Properties").GetProperty("BasePropertyOverrides").GetProperty("ShadingModel").GetString()!="EMaterialShadingModel::MSM_AresEnvironment")
+     throw new InvalidDataException($"Recovered normal material binding no longer meets the WallPanelA rule: {name}.");
+   }
+   var file=item.GetProperty("NormalFile").GetString()!;var hash=item.GetProperty("NormalSha256").GetString()!;
+   if(!decoded.TryGetValue(file,out var texture))
+   {
+    var path=Safe(file);if(ProjectSession.Hash(path)!=hash)throw new InvalidDataException($"Recovered normal texture changed: {file}.");
+    using var stream=File.OpenRead(path);
+    var frame=new PngBitmapDecoder(stream,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad).Frames[0];
+    if(frame.PixelWidth is <16 or >2048||frame.PixelHeight is <16 or >2048)throw new InvalidDataException($"Recovered normal texture size refused: {file}.");
+    BitmapSource bitmap=frame.Format==PixelFormats.Bgra32?frame:new FormatConvertedBitmap(frame,PixelFormats.Bgra32,null,0);
+    var pixels=new byte[bitmap.PixelWidth*bitmap.PixelHeight*4];bitmap.CopyPixels(pixels,bitmap.PixelWidth*4,0);
+    texture=new(name,file,hash,bitmap.PixelWidth,bitmap.PixelHeight,pixels);decoded.Add(file,texture);
+   }
+   else if(texture.NormalSha256!=hash)throw new InvalidDataException($"Conflicting hashes for shared normal texture {file}.");
+   result.Add(texture with{Material=name});
+  }
+  if(result.Count!=Materials.Count)throw new InvalidDataException("Source normal binding manifest is incomplete.");
+  return result;
+ }
+ static string Safe(string file)
+ {
+  if(file.Length==0||Path.IsPathRooted(file)||file!=Path.GetFileName(file))throw new InvalidDataException($"Source normal file name refused: {file}.");
+  return Path.Combine(Folder,file);
+ }
+}

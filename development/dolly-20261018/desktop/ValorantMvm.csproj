@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType><TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>VALORANT-MVM-Dolly-Trial</AssemblyName><RootNamespace>ValorantMvm</RootNamespace>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors><UseSharedCompilation>false</UseSharedCompilation>
+  </PropertyGroup>
+  <ItemGroup><Content Include="tools\*.py" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
+  <ItemGroup><Content Include="Start-VALORANT-MVM-GPU.cmd" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
+  <ItemGroup><PackageReference Include="SharpGLTF.Core" Version="1.0.6"/><Content Include="scene-fixtures\*.glb" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
+  <ItemGroup><PackageReference Include="OpenTK.GLWpfControl" Version="4.3.6" /></ItemGroup>
+  <ItemGroup><Content Include="THIRD_PARTY_NOTICES.txt" CopyToOutputDirectory="PreserveNewest" /><Content Include="GLFW_COPYING.md" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
+  <ItemGroup><Content Include="diagnostic-fixtures\*.json" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
+  <ItemGroup>
+    <Content Include="..\..\..\other-player-source-pass-20261016\actor-968-source-track.json" Link="source-actor\actor-968-source-track.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\..\other-player-source-pass-20261016\smonk-idle-frame0-static.glb" Link="source-actor\smonk-idle-frame0-static.glb" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\..\other-player-source-pass-20261016\smonk-run-8-frames\smonk-run-*.glb" Link="source-actor\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\..\other-player-source-pass-20261016\material-normal-trial-source\Kingdom2_M0_WallPanelA_NM.png" Link="source-materials\Kingdom2_M0_WallPanelA_NM.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\..\other-player-source-pass-20261016\material-normal-trial-source\Kingdom2_M0_WallPanelA_MI.json" Link="source-materials\Kingdom2_M0_WallPanelA_MI.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup><Content Include="..\..\..\material-normal-expansion-20261016\source-normals\*" Link="source-normals\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
+  <ItemGroup><Content Include="..\..\..\sun-lighting-pass-20261016\source-lighting\*" Link="source-lighting\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
+  <ItemGroup><Content Include="..\..\..\mra-pass-20261016\source-mra\*" Link="source-mra\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
+  <ItemGroup><Content Include="..\..\..\fog-pass-20261016\source-fog\*" Link="source-fog\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
+  <ItemGroup><Content Include="..\..\..\glass-pass-20261016\source-alpha\*" Link="source-alpha\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
+  <ItemGroup><Content Include="..\..\..\ibl-pass-20261016\source-ibl\*" Link="source-ibl\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
+  <ItemGroup><Content Include="..\..\..\texture-pass-20261017\source-textures\*" Link="source-textures\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
+  <ItemGroup><Content Include="..\..\..\lightmap-pass-20261017\source-lightmaps\*" Link="source-lightmaps\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
+  <ItemGroup><Content Include="..\..\..\pathtrace-pass-20261017\source-emissive\*" Link="source-emissive\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
+  <ItemGroup><Content Include="..\..\..\pathtrace-pass-20261017\source-lights\*.bin" Link="source-lights\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
+  <ItemGroup><Content Include="..\..\..\volume-lighting-pass-20261017\source-volume\*" Link="source-volume\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
+  <ItemGroup><Content Include="..\..\source-match\*" Link="source-match\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
+  <ItemGroup><Content Include="..\..\research\players-kills\timeline_markers.json;..\..\research\players-kills\kills.csv;..\..\research\players-kills\rounds.csv;..\..\research\players-kills\alive_intervals.csv" Link="timeline-fixture\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
+  <ItemGroup><Compile Remove="devtools\**\*.cs" /></ItemGroup>
+  <ItemGroup>
+    <Content Include="..\..\..\ak-native-pass-20261016\build\bundle\**\*" Link="%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
