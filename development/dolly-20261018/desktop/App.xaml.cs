@@ -7,6 +7,41 @@ public partial class App : Application
  protected override async void OnStartup(StartupEventArgs e)
  {
   base.OnStartup(e);
+  PresentationBindings.Configure();
+  if(e.Args.Length==2&&e.Args[0] is "--verify-iso-scene" or "--verify-scene-environment" or "--verify-iso-materials" or "--verify-pov-sight")
+  {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{if(e.Args[0]=="--verify-iso-scene")await IsoSceneRepairVerification.RunAsync(e.Args[1]);else if(e.Args[0]=="--verify-iso-materials")IsoNativeMaterialVerification.Run(e.Args[1]);else if(e.Args[0]=="--verify-pov-sight")PovSightVerification.Run(e.Args[1]);else SceneEnvironmentVerification.Run(e.Args[1]);Shutdown(0);}catch(Exception error){File.WriteAllText(e.Args[1]+".error.txt",error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length==3&&e.Args[0]=="--verify-inspection-gpu")
+  {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await PovInspectionGpuVerification.RunAsync(e.Args[1],e.Args[2]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"inspection-gpu-error.txt"),error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length==2&&e.Args[0]=="--render-painting-reference")
+  {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await ProductionWorkflowVerification.RenderPaintingsAsync(e.Args[1]);Shutdown(0);}catch(Exception error){File.WriteAllText(e.Args[1]+".error.txt",error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length==2&&e.Args[0] is "--verify-trace-performance" or "--verify-work-area" or "--verify-video" or "--verify-production" or "--verify-inspections" or "--verify-inspection-motion")
+  {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{switch(e.Args[0]){case "--verify-trace-performance":TracePerformanceVerification.Run(e.Args[1]);break;case "--verify-work-area":await ReplayWorkAreaVerification.RunAsync(e.Args[1]);break;case "--verify-video":await VideoExportVerification.RunAsync(e.Args[1]);break;case "--verify-production":await ProductionWorkflowVerification.RunAsync(e.Args[1]);break;case "--verify-inspections":RecordedInspectionVerification.Run(e.Args[1]);break;case "--verify-inspection-motion":PovInspectionVerification.Run(e.Args[1]);break;}Shutdown(0);}catch(Exception error){File.WriteAllText(e.Args[1]+".error.txt",error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length==2&&e.Args[0]=="--verify-cosmetic-rigs")
+  {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{CosmeticRigVerification.Run(e.Args[1]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"cosmetic-rigs-error.txt"),error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length==3&&e.Args[0]=="--verify-cosmetic-gpu")
+  {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await CosmeticGpuVerification.RunAsync(e.Args[1],e.Args[2]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"cosmetic-gpu-error.txt"),error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length==2&&e.Args[0]=="--verify-native-materials")
+  {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{if(File.Exists(e.Args[1]))throw new IOException("Use a new native material report.");File.WriteAllText(e.Args[1],System.Text.Json.JsonSerializer.Serialize(NativeCosmeticMaterials.VerifyConstantRules(),new System.Text.Json.JsonSerializerOptions{WriteIndented=true}));Shutdown(0);}catch(Exception error){File.WriteAllText(e.Args[1]+".error.txt",error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length==2&&e.Args[0] is "--verify-fidelity" or "--render-colour-reference")
+  {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{if(e.Args[0]=="--verify-fidelity")await FidelityFrameVerification.RunAsync(e.Args[1]);else await FidelityFrameVerification.RenderColourAsync(e.Args[1]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"fidelity-error.txt"),error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length==2&&e.Args[0]=="--verify-animation-studio")
+  {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await AnimationStudioVerification.RunAsync(e.Args[1]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"animation-studio-error.txt"),error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length==2&&e.Args[0]=="--verify-source-colour")
+  {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{SourceColourVerification.Run(e.Args[1]);Shutdown(0);}catch(Exception error){File.WriteAllText(e.Args[1]+".error.txt",error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length==2&&e.Args[0]=="--verify-abilities")
+  {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{AbilityVerification.Run(e.Args[1]);Shutdown(0);}catch(Exception error){File.WriteAllText(e.Args[1]+".error.txt",error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length==3&&e.Args[0]=="--verify-cosmetics")
+  {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{if(File.Exists(e.Args[1]))throw new IOException("Use a new cosmetics verification file.");var result=CosmeticDataVerification.Run(CosmeticData.DataDirectory,e.Args[2]);File.WriteAllText(e.Args[1],System.Text.Json.JsonSerializer.Serialize(result,new System.Text.Json.JsonSerializerOptions{WriteIndented=true}));Shutdown(0);}catch(Exception error){File.WriteAllText(e.Args[1]+".error.txt",error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length==2&&e.Args[0] is "--verify-studio-layout" or "--verify-body-animation" or "--verify-shot-effects" or "--verify-composition" or "--verify-pov-rigs" or "--verify-campath-world")
+  {
+   ShutdownMode=ShutdownMode.OnExplicitShutdown;
+   try{switch(e.Args[0]){case "--verify-studio-layout":await StudioLayoutVerification.RunAsync(e.Args[1]);break;case "--verify-body-animation":BodyAnimationVerification.Run(e.Args[1]);break;case "--verify-shot-effects":ShotEffectsVerification.Run(e.Args[1]);break;case "--verify-composition":CompositionVerification.Run(e.Args[1]);break;case "--verify-pov-rigs":PovRigVerification.Run(e.Args[1]);break;case "--verify-campath-world":CampathWorldVerification.Run(e.Args[1]);break;}Shutdown(0);}
+   catch(Exception error){var file=Path.GetFullPath(e.Args[1])+".error.txt";Directory.CreateDirectory(Path.GetDirectoryName(file)!);File.WriteAllText(file,error.ToString());Shutdown(1);}return;
+  }
+  if(e.Args.Length==2&&e.Args[0]=="--verify-pov-weapons")
+  {try{GeneralPovWeaponVerification.Run(e.Args[1]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"pov-weapons-error.txt"),error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length==2&&e.Args[0]=="--verify-player-visibility")
+  {try{await PlayerVisibilityVerification.RunAsync(e.Args[1]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"player-visibility-error.txt"),error.ToString());Shutdown(1);}return;}
   if(e.Args.Length>0&&e.Args[0].StartsWith("--"))ShutdownMode=ShutdownMode.OnExplicitShutdown;
   if(e.Args.Length==2&&e.Args[0]=="--probe-world-brush-mapping")
   {try{WorldBrushMappingProbe.Run(e.Args[1]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"brush-mapping-error.txt"),error.ToString());Shutdown(1);}return;}

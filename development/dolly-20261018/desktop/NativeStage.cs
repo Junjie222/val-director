@@ -114,6 +114,8 @@ public sealed partial class NativeStage : Grid
    viewmodelCamera.FieldOfView=Math.Min(130,frame.Camera.Fov+12);
   // POV/world frames (SeekPov/SeekWorld) carry no first-person weapon: no viewmodel sampling (the samplers refuse times outside the 16 windows).
   if(!frame.FirstPersonWeapon){if(viewmodelVisual is not null)viewmodelVisual.Content=null;ViewmodelAssetSequence=null;ViewmodelAssetFrame=null;ViewmodelFireActive=false;}
+  else if(frame.AnimationRule==GeneralPovWeapon.Rule&&viewmodelVisual is not null)
+  {viewmodelVisual.Content=GeneralPovWeapon.Sample(frame,ImportedScene);ViewmodelAssetSequence=GeneralPovWeapon.SequenceName(frame);ViewmodelAssetFrame=0;ViewmodelFireActive=false;}
   else if(replayAnimation is not null&&viewmodelVisual is not null)
   {
    ViewmodelFireActive=frame.Equipment.StartsWith("AK",StringComparison.Ordinal)&&ak is not null?ak.IsFiring(frame.TimeMs):replayAnimation.IsFiring(frame.TimeMs);

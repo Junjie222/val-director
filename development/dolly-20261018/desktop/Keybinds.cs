@@ -7,7 +7,7 @@ namespace ValorantMvm;
 
 enum KeyAction{AddKey,DeleteKey,PreviousKey,NextKey,SeekBack,SeekForward,PlayPause,PlayPath,ResetToPath,MoveForward,MoveBack,MoveLeft,
  MoveRight,MoveUp,MoveDown,MoveFast,MoveSlow,RollLeft,RollRight,LookLeft,LookRight,LookUp,LookDown,SpeedUp,SpeedDown,ToggleUi,Info,
- Controls,Render,RenderStill,Save,FitTimeline,Undo,Redo,Stop}
+ Controls,Render,RenderStill,Save,FitTimeline,Undo,Redo,Stop,SetWorkAreaStart,SetWorkAreaEnd,ResetWorkArea}
 
 // Input: a canonical WPF Key name (PageUp, OemComma, D1, F12 ...), MiddleMouse / XButton1 / XButton2, or Ctrl / Alt / Shift on its own
 // (either side). Left and right click are never bindable: they belong to the viewport (select / fly-look). "Ctrl" / "Alt" / "Shift" are not
@@ -41,9 +41,12 @@ static class Keybinds
  public static string? LoadWarning{get{Ensure();return loadWarning;}}
  static string? loadWarning;
  public static bool IsHoldAction(KeyAction a)=>a is >=MoveForward and <=LookDown;
+ // Playback shortcuts keep working when focus remains on a player chip, tab or button. Text entry still belongs to the editor field.
+ public static bool IsGlobalCommand(KeyAction a)=>a==PlayPause;
  public static readonly (string Name,KeyAction[] Actions)[] Groups=[
   ("Camera",[MoveForward,MoveBack,MoveLeft,MoveRight,MoveUp,MoveDown,MoveFast,MoveSlow,RollLeft,RollRight,LookLeft,LookRight,LookUp,LookDown,SpeedUp,SpeedDown]),
   ("Playback",[PlayPause,SeekBack,SeekForward]),
+  ("Work area",[SetWorkAreaStart,SetWorkAreaEnd,ResetWorkArea]),
   ("Campaths",[AddKey,DeleteKey,PreviousKey,NextKey,PlayPath,Stop,ResetToPath,Undo,Redo]),
   ("View",[ToggleUi,Info,Controls,FitTimeline]),
   ("File",[KeyAction.Save,Render,RenderStill])];
@@ -53,10 +56,14 @@ static class Keybinds
   [MoveLeft]="Move left",[MoveRight]="Move right",[MoveUp]="Move up",[MoveDown]="Move down",[MoveFast]="Move faster (×4)",[MoveSlow]="Move slower (×0.2)",
   [RollLeft]="Tilt left (roll)",[RollRight]="Tilt right (roll)",[LookLeft]="Look left",[LookRight]="Look right",[LookUp]="Look up",[LookDown]="Look down",
   [SpeedUp]="Fly speed up (×1.25)",[SpeedDown]="Fly speed down (÷1.25)",[ToggleUi]="Hide / show UI",[Info]="Info panel",[Controls]="Controls & keybinds",
-  [Render]="Render…",[RenderStill]="Render still",[KeyAction.Save]="Save project",[FitTimeline]="Fit timeline",[Undo]="Undo",[Redo]="Redo"};
+  [Render]="Render…",[RenderStill]="Render still",[KeyAction.Save]="Save project",[FitTimeline]="Fit timeline",[Undo]="Undo",[Redo]="Redo",
+  [SetWorkAreaStart]="Work area start at playhead",[SetWorkAreaEnd]="Work area end at playhead",[ResetWorkArea]="Work area: whole replay"};
  static readonly Dictionary<KeyAction,string> details=new(){
   [AddKey]="Adds a key at the current replay time with the current view, or replaces the key there. Playback keeps running.",
-  [PlayPause]="Plays or pauses the replay. In the Player camera tab Space always plays / pauses as well; in the Shot camera Space does what it is bound to here.",
+  [PlayPause]="Plays or pauses the timeline in either camera, including when a player chip, tab or button has focus. Text entry keeps its normal typing. In the Player camera tab Space also plays / pauses; in the Shot camera Space keeps its binding.",
+  [SetWorkAreaStart]="Places the render work area's start marker at the playhead. Drag either handle in the Work area lane to adjust it.",
+  [SetWorkAreaEnd]="Places the render work area's end marker at the playhead. The end marker is exclusive; rendering stops just before it.",
+  [ResetWorkArea]="Resets the render work area to the whole replay.",
   [PlayPath]="Plays the replay with the camera following the active campath.",[Stop]="Stops playback and the cinematic and gives the free camera back where it was.",[ResetToPath]="Puts the free camera back on the campath at the current time.",
   [MoveUp]="Straight up in the world, whatever the pitch.",[MoveDown]="Straight down in the world.",[MoveFast]="Hold for ×4 speed.",[MoveSlow]="Hold for ×0.2 speed.",
   [SpeedUp]="Multiplies the fly speed by 1.25.",[SpeedDown]="Divides the fly speed by 1.25."};
@@ -101,7 +108,8 @@ static class Keybinds
   [MoveUp]=[B("Space")],[MoveDown]=[B("Ctrl")],[MoveFast]=[B("Shift")],[MoveSlow]=[B("Alt")],[RollLeft]=[B("Z"),B("Q")],[RollRight]=[B("C"),B("E")],
   [LookLeft]=[B("Left")],[LookRight]=[B("Right")],[LookUp]=[B("Up")],[LookDown]=[B("Down")],[SpeedUp]=[B("OemPlus"),B("Add")],[SpeedDown]=[B("OemMinus"),B("Subtract")],
   [ToggleUi]=[B("Tab")],[Info]=[B("I")],[Controls]=[B("F1")],[Render]=[B("F12")],[RenderStill]=[B("F12",true)],[KeyAction.Save]=[B("S",true)],[FitTimeline]=[B("F")],
-  [Undo]=[B("Z",true)],[Redo]=[B("Y",true),B("Z",true,true)]};
+  [Undo]=[B("Z",true)],[Redo]=[B("Y",true),B("Z",true,true)],
+  [SetWorkAreaStart]=[B("OemOpenBrackets")],[SetWorkAreaEnd]=[B("OemCloseBrackets")],[ResetWorkArea]=[]};
  static Dictionary<KeyAction,IReadOnlyList<InputBinding>> Copy(IReadOnlyDictionary<KeyAction,IReadOnlyList<InputBinding>> source)=>Enum.GetValues<KeyAction>().ToDictionary(a=>a,a=>(IReadOnlyList<InputBinding>)(source.TryGetValue(a,out var l)?l.ToArray():[]));
  static Dictionary<KeyAction,IReadOnlyList<InputBinding>> map=Copy(Defaults);
  static double flySpeed=DefaultFlySpeedCmS,lookSensitivity=DefaultLookSensitivity;static bool loaded;static string? folder,offscreenFolder;

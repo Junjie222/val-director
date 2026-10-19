@@ -8,8 +8,8 @@ using System.Windows.Media.Imaging;
 namespace ValorantMvm;
 
 // *.mvmcine (format mvm-cine-project-1): one camera project over one demo. The demo is identified by SHA-256 only; PathHint is a
-// convenience that is never trusted without the hash. Composition and Weather are reserved for later passes and round-trip
-// untouched. Unknown formats, unknown or missing members and invalid campaths are refused, never repaired.
+// convenience that is never trusted without the hash. Composition stores typed look/lens settings while preserving unknown
+// object members; Weather remains reserved. Unknown formats and invalid campaths are refused, never repaired.
 sealed class CineDemoRef
 {
  [JsonRequired] public string Sha256 {get;set;}="";
@@ -24,6 +24,8 @@ sealed class CineRender
  [JsonRequired] public int Look {get;set;}
  [JsonRequired] public int Focus {get;set;}
  [JsonRequired] public string? OutputFolder {get;set;}
+ public string? FrameRate {get;set;}
+ public bool Video {get;set;}=true;
 }
 sealed class CineCrosshair{[JsonRequired] public bool Enabled {get;set;}=true;}
 sealed class CineProject
@@ -39,9 +41,14 @@ sealed class CineProject
  [JsonRequired] public long PlayheadMs {get;set;}
  [JsonRequired] public string ActiveTab {get;set;}=TabShot;
  [JsonRequired] public int SelectedPlayer {get;set;}=-1;   // MatchPlayer.Index; -1 = the recording player
+ public double PlayerCameraFov {get;set;}=103;             // optional for projects written before independent lens controls
+ public double ShotCameraFov {get;set;}=103;
+ public ReplayWorkArea? WorkArea {get;set;}
+ public ViewportDisplayMode ViewportMode {get;set;}=ViewportDisplayMode.Lit;
+ public ReplayAudioTrack? Audio {get;set;}
  [JsonRequired] public CineRender Render {get;set;}=new();
  [JsonRequired] public CineCrosshair Crosshair {get;set;}=new();
- public JsonElement? Composition {get;set;}                // reserved (composition pass); must be an object when present
+ public JsonElement? Composition {get;set;}                // typed composition plus preserved future members; object when present
  public JsonElement? Weather {get;set;}                    // reserved (weather pass); must be an object when present
  [JsonRequired] public string Notes {get;set;}="";
  // Any offset is accepted and stored as UTC (the file only holds +00:00 times).
@@ -131,12 +138,16 @@ sealed class CineProjectStore(string projectsFolder,string recentFile)
   if(project.PlayheadMs<0||project.PlayheadMs>maxTimeMs)throw new InvalidDataException("The playhead is outside the match.");
   if(project.ActiveTab is not (CineProject.TabShot or CineProject.TabPlayer))throw new InvalidDataException("The active tab must be \"shot\" or \"player\".");
   if(project.SelectedPlayer is < -1 or > 63)throw new InvalidDataException("The selected player is out of range.");
+  if(!double.IsFinite(project.PlayerCameraFov)||project.PlayerCameraFov is <10 or >150||!double.IsFinite(project.ShotCameraFov)||project.ShotCameraFov is <10 or >150)throw new InvalidDataException("Camera fields of view must be between 10 and 150 degrees.");
   var r=project.Render;
   if(r is null||!In(r.Quality,RenderSettings.Qualities.Length)||!In(r.Size,RenderSettings.Sizes.Length)||!In(r.Rate,RenderSettings.Rates.Length)||!In(r.Look,RenderSettings.Looks.Length)||!In(r.Focus,RenderSettings.Focuses.Length))
    throw new InvalidDataException("Render settings are out of range.");
   if(r.OutputFolder is { } output&&(output.Length>1024||output.Any(char.IsControl)||!Path.IsPathFullyQualified(output)))throw new InvalidDataException("The render output folder must be a full local path.");
+  if(r.FrameRate is not null&&!VideoFrameRate.TryParse(r.FrameRate,out _))throw new InvalidDataException("The project frame rate must be 1–240 fps.");
+  project.WorkArea?.Validate(0,maxTimeMs);ViewportDisplayModes.Validate(project.ViewportMode);ReplayAudioTrack.Validate(project.Audio);
   if(project.Crosshair is null)throw new InvalidDataException("Crosshair settings are missing.");
   if(project.Composition is {ValueKind:not JsonValueKind.Object}||project.Weather is {ValueKind:not JsonValueKind.Object})throw new InvalidDataException("Reserved Composition/Weather data must be JSON objects.");
+  _=CompositionState.Read(project.Composition);
   if(project.Notes is null||project.Notes.Length>MaxNotes)throw new InvalidDataException($"Notes are limited to {MaxNotes} characters.");
  }
  public static CineProject Parse(byte[] bytes,long maxTimeMs=MaxTimeMs)

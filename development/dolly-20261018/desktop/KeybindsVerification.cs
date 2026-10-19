@@ -56,12 +56,12 @@ static class KeybindsVerification
   // ---- defaults
   Keybinds.Load();Require(!File.Exists(Keybinds.FilePath)&&Keybinds.LoadWarning is null,"No keybinds.json: defaults load without a warning and nothing is written");
   Require(Keybinds.Validate(Keybinds.Defaults) is null,"Defaults have no conflicts");
-  Require(Enum.GetValues<KeyAction>().All(a=>Keybinds.Defaults.TryGetValue(a,out var l)&&l.Count is 1 or 2),"Every action has one or two default bindings");
-  Require(Keybinds.Groups.SelectMany(g=>g.Actions).Order().SequenceEqual(Enum.GetValues<KeyAction>())&&Keybinds.Groups.Select(g=>g.Name).SequenceEqual(["Camera","Playback","Campaths","View","File"]),"Every action is in exactly one group: Camera, Playback, Campaths, View, File");
+  Require(Enum.GetValues<KeyAction>().All(a=>Keybinds.Defaults.TryGetValue(a,out var l)&&(a==ResetWorkArea?l.Count==0:l.Count is 1 or 2)),"Every action has one or two default bindings; Whole replay is deliberately unbound");
+  Require(Keybinds.Groups.SelectMany(g=>g.Actions).Order().SequenceEqual(Enum.GetValues<KeyAction>())&&Keybinds.Groups.Select(g=>g.Name).SequenceEqual(["Camera","Playback","Work area","Campaths","View","File"]),"Every action is in exactly one group: Camera, Playback, Work area, Campaths, View, File");
   var design=new Dictionary<KeyAction,string>{[AddKey]="Mouse 3 / K",[DeleteKey]="Delete",[PreviousKey]="Page Up",[NextKey]="Page Down",[SeekBack]="Comma",[SeekForward]="Period",[PlayPause]="N",[PlayPath]="Mouse 5",
    [ResetToPath]="Shift+Backspace",[Stop]="Backspace",[MoveForward]="W",[MoveBack]="S",[MoveLeft]="A",[MoveRight]="D",[MoveUp]="Space",[MoveDown]="Ctrl",[MoveFast]="Shift",[MoveSlow]="Alt",[RollLeft]="Z / Q",[RollRight]="C / E",
    [LookLeft]="←",[LookRight]="→",[LookUp]="↑",[LookDown]="↓",[SpeedUp]="Equals / Num +",[SpeedDown]="Minus / Num -",[ToggleUi]="Tab",[Info]="I",[Controls]="F1",[Render]="F12",[RenderStill]="Ctrl+F12",[KeyAction.Save]="Ctrl+S",
-   [FitTimeline]="F",[Undo]="Ctrl+Z",[Redo]="Ctrl+Y / Ctrl+Shift+Z"};
+   [FitTimeline]="F",[Undo]="Ctrl+Z",[Redo]="Ctrl+Y / Ctrl+Shift+Z",[SetWorkAreaStart]="[",[SetWorkAreaEnd]="]",[ResetWorkArea]="Unbound"};
   var mismatches=Enum.GetValues<KeyAction>().Where(a=>Keybinds.Describe(a)!=design[a]).Select(a=>$"{a}: {Keybinds.Describe(a)}").ToArray();
   Require(mismatches.Length==0,"Defaults match the DESIGN.md table (the user's Dolly settings), plus fixed extras as second bindings (Num +/- speed, Ctrl+Shift+Z redo)"+(mismatches.Length>0?": "+string.Join(", ",mismatches):""));
   stats["Defaults"]=Enum.GetValues<KeyAction>().ToDictionary(a=>a.ToString(),a=>Keybinds.Describe(a));

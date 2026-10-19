@@ -30,7 +30,7 @@ static class FrameRender
    var pixels=await gpu.CapturePathTracedFrameAsync(frame,width,height,samples,n=>{try{File.WriteAllText(progress,$"{n}/{samples} {clock.Elapsed.TotalSeconds:F0}s");}catch(IOException){}}).WaitAsync(TimeSpan.FromHours(4));
    var bitmap=BitmapSource.Create(width,height,96,96,PixelFormats.Bgra32,null,pixels,width*4);
    var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));NativeStage.WriteAtomicFile(output,encoder.Save);
-   File.WriteAllText(Path.ChangeExtension(output,".json"),System.Text.Json.JsonSerializer.Serialize(new{TimeMs=timeMs,Width=width,Height=height,Samples=samples,Seconds=clock.Elapsed.TotalSeconds,gpu.TraceTriangles,gpu.TraceBvhNodes,gpu.TraceBuildMs,Gpu=gpu.GpuName},new System.Text.Json.JsonSerializerOptions{WriteIndented=true}));
+   File.WriteAllText(Path.ChangeExtension(output,".json"),System.Text.Json.JsonSerializer.Serialize(new{TimeMs=timeMs,frame.Camera,Width=width,Height=height,Samples=samples,Seconds=clock.Elapsed.TotalSeconds,gpu.TraceTriangles,gpu.TraceBvhNodes,gpu.TraceBuildMs,gpu.TraceMetrics,Gpu=gpu.GpuName,BuildSha256=ProjectSession.Hash(typeof(FrameRender).Assembly.Location),SourceReplaySha256=ReplayClip.ExpectedReplaySha256,SceneSha256=gpu.SourceScene.SourceSha256,Flags=new[]{"MVM_RENDER_NO_VIEWMODEL","MVM_SOURCE_SURFACE_ALPHA_OFF","MVM_TRACE_ADAPTIVE_OFF","MVM_TRACE_FAST_BVH","MVM_TRACE_PACKED_TRIANGLES"}.ToDictionary(n=>n,Environment.GetEnvironmentVariable)},new System.Text.Json.JsonSerializerOptions{WriteIndented=true}));
   }
   finally{viewer.Close();}
  }

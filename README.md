@@ -1,6 +1,10 @@
-See the [handoff](HANDOFF.md) for first use, current formats, recovery and exact evidence.
+Current local build: [Iso materials, sight and Scene repair, October 18](HANDOFF-20261018-ISO-SCENE.md). Restart through `launch.bat` or `launch-pathtraced.bat`. Iso has source-patterned wall/floor materials and the reported hip-fire sight repair. Use the **Scene** tab in the main workspace to author Sun and Fog with presets, camera placement and live feedback. The Scene toolbar duplicate is removed in IsoScene-r2; three targeted copied-candidate checks and the file audit passed. The preceding build passed all 14 suites. MP4/work-area/custom-FPS support is retained. Full native shader animation, gameplay parity and native game sounds remain incomplete; attached WAV recordings are supported.
+
+See the [older handoff](HANDOFF.md) for original formats, recovery and historical evidence.
 
 # VALORANT MVM
+
+The sections below retain earlier development snapshots. The current Iso/Scene handoff above supersedes their old limits and launch paths; [Production](HANDOFF-20261018-PRODUCTION.md) retains the preceding verified workflow checkpoint.
 
 Native Windows camera workspace for local `.vrf` metadata and permitted static GLB
 scenes. Launch `release/desktop-preview/Valorant-MVM.exe` to import verified copies,
@@ -58,7 +62,7 @@ preview FPS and real-map performance remain unverified.
 
 
 
-## Approved offline asset pass — October 14, 2026
+## Approved offline asset pass â€” October 14, 2026
 
 The separately approved August FModel archive is hash-verified. Its managed
 decoder recovered four complete selected cooked packages (1,004,738 bytes).

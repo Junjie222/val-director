@@ -50,13 +50,14 @@ static class DollyVerification
    var match=MatchData.LoadBundled();var rec=match.RecordingPlayer;
    Require(w.Tab==0&&w.TimeMs==460000&&w.Current is {FirstPersonWeapon:false}&&w.Editor.Active.Keys.Count==0,"A new project opens in the Shot camera at 7:40 with an empty campath (no pre-placed keys)");
    w.SeekTo(200000);Require(w.TimeMs==200000&&w.Current?.TimeMs==200000,"The shot camera roams the whole match: 3:20 (formerly a gap) is shown, not snapped");
-   Require(w.Timeline.KillMarksForChecks==70&&w.Timeline.Max==match.DurationMs,"Timeline spans the whole match with all 70 kills");
+   Require(w.Timeline.Max==match.DurationMs&&!w.Timeline.AllKillsVisible&&!w.Timeline.CoverageVisible&&!w.Timeline.PlayersExpanded&&w.Timeline.VisibleKillMarksForChecks==match.Kills.Count(k=>k.Killer==rec||k.Victim==rec),"The whole-match timeline defaults to selected-player kills/deaths with detailed tracks hidden");
+   w.Timeline.AllKillsVisible=true;Require(w.Timeline.KillMarksForChecks==70&&w.Timeline.MatchEventMarksForChecks==70&&w.Timeline.VisibleKillMarksForChecks==match.Kills.Count(k=>k.Killer==rec||k.Victim==rec),"Match events reveals all 70 recorded kills in a separate lane while selected-player events remain focused");w.Timeline.AllKillsVisible=false;
    w.SeekTo(460000);await Settle(w);await CaptureAsync(w,Path.Combine(root,"studio-shot-camera.png"));
    w.SelectTab(1);w.SeekTo(462000);Require(w.Tab==1&&w.Current is {FirstPersonWeapon:true,Pov:PovKind.CameraAndWeapon}&&w.Current.Player==rec,"Player camera at 7:42 shows the recording player's POV with the weapon");
    Require(w.CrosshairShown,"The crosshair shows in the player camera");
-   w.SeekTo(300000);Require(w.Current is {FirstPersonWeapon:false}&&w.Current.Pov!=PovKind.CameraAndWeapon,"Outside the validated spans the player camera is camera-only or no-POV, never a rebuilt weapon");
+   w.SeekTo(300000);Require(w.Current==GeneralPovWeapon.ForPresentation(w.ClipForChecks.SeekPov(match,rec,300000,match.PovHorizontalFov)),"Outside the validated spans the player camera uses the matching reconstructed gun only where source equipment and a model exist");
    var other=Enumerable.Range(0,match.Players.Count).First(i=>i!=rec&&match.PovKindAt(i,300000)==PovKind.CameraOnly);
-   w.SelectPlayer(other);Require(w.SelectedPlayer==other&&w.Current is {Pov:PovKind.CameraOnly,FirstPersonWeapon:false}&&w.Current.Player==other,$"Switching to {match.Players[other].Label} shows their recorded camera (camera only)");
+   w.SelectPlayer(other);Require(w.SelectedPlayer==other&&w.Current is {Pov:PovKind.CameraOnly}&&w.Current.Player==other&&w.Current.FirstPersonWeapon==GeneralPovWeapon.Supports(w.Current.Equipment),$"Switching to {match.Players[other].Label} shows their recorded camera and supported equipped gun");
    var dead=match.Kills.First(k=>k.Victim==other&&match.RoundAt(k.TimeMs+3000)?.Number==match.RoundAt(k.TimeMs)?.Number);w.SeekTo(dead.TimeMs+3000);
    Require(w.Current?.Pov==PovKind.None&&w.BannerText.Contains("dead",StringComparison.Ordinal),"After that player's recorded death the player camera says there is no POV");
    w.SelectPlayer(rec);w.SeekTo(462000);await Settle(w);await CaptureAsync(w,Path.Combine(root,"studio-player-camera.png"));
@@ -87,8 +88,8 @@ static class DollyVerification
    Require(Png(Path.Combine(fromShot!,"frame-0000.png")).Px.SequenceEqual(plain.Px),"A Player POV render started from the Shot camera is pixel-identical to the Player-camera still at 7:42 (weapon drawn)");
    w.SelectTab(1);w.SelectPlayer(other);var job=w.RenderPovAsync(300000,301000,true);w.SelectPlayer(rec);w.SelectTab(0);w.SeekTo(10000);
    Require(w.IsRendering&&w.SelectedPlayer==other&&w.Tab==1,"While a render runs, clicking another player, tab or time is ignored");
-   var pov=await job;Require(pov is not null&&Directory.GetFiles(pov,"frame-*.png").Length==25,"Player POV sequence renders 25 frames for 1 s at 24 fps (another player: camera-only and no-POV frames, never a weapon)");
-   using(var proof=JsonDocument.Parse(File.ReadAllText(Path.Combine(pov!,"proof.json")))){var r=proof.RootElement;Require(r.GetProperty("Player").GetString()==match.Players[other].Label&&r.GetProperty("Frames").EnumerateArray().All(f=>!f.GetProperty("Weapon").GetBoolean()),"Its proof names that player and no weapon frames");}
+   var pov=await job;Require(pov is not null&&Directory.GetFiles(pov,"frame-*.png").Length==25,"Player POV sequence renders 25 frames for 1 s at 24 fps for another player");
+   using(var proof=JsonDocument.Parse(File.ReadAllText(Path.Combine(pov!,"proof.json")))){var r=proof.RootElement;Require(r.GetProperty("Player").GetString()==match.Players[other].Label&&r.GetProperty("Frames").EnumerateArray().All(f=>f.GetProperty("Weapon").GetBoolean()==GeneralPovWeapon.ForPresentation(w.ClipForChecks.SeekPov(match,other,f.GetProperty("TimeMs").GetInt64(),match.PovHorizontalFov)).FirstPersonWeapon),"Its proof names that player and accurately records supported gun presentation on every frame");}
    w.SelectTab(0);w.ProgressOverlay.Begin("Rendering Campath 1","48 frames · 24 fps · 1920×1080 · path traced, High","Frame");w.ProgressOverlay.LiveClock=false;w.ProgressOverlay.Report(19,48,"Frame",TimeSpan.FromSeconds(41),TimeSpan.FromSeconds(62),null,0,0);
    await Settle(w);await CaptureAsync(w,Path.Combine(root,"studio-render-progress.png"));w.ProgressOverlay.End("check",true,false);w.ProgressOverlay.Hide();
    Key(w,System.Windows.Input.Key.Tab);Require(w.PanelsHidden&&w.FlyMode,"Tab hides the panels and enters fly mode in the Shot camera");Key(w,System.Windows.Input.Key.Tab);Require(!w.PanelsHidden&&!w.FlyMode,"Tab again brings the panels back and leaves fly mode");

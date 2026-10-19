@@ -4,6 +4,7 @@ public sealed record ReplayFrame(long TimeMs,CameraPose Camera,int Magazine,int 
  string Equipment="CompactRogue",string AnimationRule="strict_segmented",string AnimationConfidence="source_inferred",bool Reconstructed=false,
  bool FirstPersonWeapon=true,PovKind Pov=PovKind.CameraAndWeapon,int Player=-1,int PovCharacterGuid=-1)
 {
+ public CameraPose? RecordedPovCamera {get;init;}
  // A POV frame never draws the POV player's own body (or its shadow): the camera would sit inside it. Renderers ask this per body.
  public bool IsOwnPovOf(uint characterGuid)=>PovCharacterGuid>0&&(uint)PovCharacterGuid==characterGuid;
 }

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 
@@ -49,28 +50,40 @@ static class TimelineInk
  public static StreamGeometry Poly(params Point[] points){var g=new StreamGeometry();using(var ctx=g.Open()){ctx.BeginFigure(points[0],true,true);for(var i=1;i<points.Length;i++)ctx.LineTo(points[i],true,false);}g.Freeze();return g;}
 }
 
-// UE Sequencer-style timeline over the whole match. Rows under the ruler: Rounds (R1–R9 bands, spike plant/defuse glyphs), Kills (every
-// kill coloured by the killer's team; the selected player's kills ▲ and deaths ✕ emphasised and labelled), one row per player when
+// Timeline over the whole match. The selected-player lane is always scoped to that player; optional global kills have a separate,
+// explicitly named Match events lane. Kill/death ink has the same meaning on either team. One row per player appears only when
 // PlayersExpanded (team bar, agent, K/D; alive bars and markers), Player-camera coverage (POV + weapon solid, camera only hatched, none
 // empty) and shot-camera keys. Left-drag on empty track scrubs; drag a key to retime it; right-drag pans (middle stays free for AddKey);
 // right-click a key for its menu; wheel zooms around the cursor; double-click fits. The playhead, key-drag ghost and hover card are on an
 // overlay visual, so moving the playhead during playback does not redraw the tracks.
 sealed class SequencerTimeline : FrameworkElement
 {
- public const double HeaderWidth=168,RulerHeight=26,RowHeight=28,RoundsHeight=24,KillsHeight=40,PlayerHeight=20,CoverageHeight=32,BottomPad=8;
- enum Lane{Rounds,Kills,Player,Coverage,Keys}
+ public const double HeaderWidth=168,RulerHeight=26,WorkAreaHeight=22,RowHeight=28,RoundsHeight=24,KillsHeight=40,MatchEventsHeight=24,PlayerHeight=20,CoverageHeight=32,BottomPad=8;
+ enum Lane{WorkArea,Rounds,Kills,MatchEvents,Player,Coverage,Keys}
  readonly record struct Row(Lane Kind,double Top,double Height,int Player);
  readonly record struct KillMark(TimelineMarker Marker,int Killer,int Victim);
- enum Gesture{None,Scrub,PendingKey,DragKey,PendingMarker,Pan}
+ enum Gesture{None,Scrub,PendingKey,DragKey,PendingMarker,Pan,WorkStart,WorkEnd}
  sealed record HoverCard(Point At,string[] Lines);
  public long Min {get;private set;}public long Max {get;private set;}=1;
  public double ViewStart {get;private set;}public double ViewEnd {get;private set;}=1;
+ ReplayWorkArea? workArea;
+ public ReplayWorkArea WorkArea=>workArea??ReplayWorkArea.Full(Min,Max);
+ public event Action<ReplayWorkArea>? WorkAreaChanged;
+ public void SetWorkArea(ReplayWorkArea? area,bool notify=false)
+ {
+  var next=area?.ClampTo(Min,Max);if(workArea==next)return;workArea=next;hover=null;InvalidateVisual();if(notify)WorkAreaChanged?.Invoke(WorkArea);
+ }
+ public void SetWorkAreaStart(long ms)=>SetWorkArea(WorkArea.WithStart(ms,Min,Max),true);
+ public void SetWorkAreaEnd(long ms)=>SetWorkArea(WorkArea.WithEnd(ms,Min,Max),true);
+ public void ResetWorkArea()=>SetWorkArea(null,true);
  long playhead;public long Playhead{get=>playhead;set{if(playhead==value)return;playhead=value;RenderOverlay();}}
  IReadOnlyList<TimelineRound> rounds=[];IReadOnlyList<TimelinePlayer> players=[];KillMark[] kills=[];TimelineMarker[] spikes=[],ultimates=[];int selectedPlayer=-1;
  IReadOnlyList<TimelineBand> bands=[];string? coverageLabel;IReadOnlyList<CameraKey> keys=[];int selected=-1;string? cameraLabel;(long Start,long End)? editable;
- bool playersExpanded;
+ bool playersExpanded,coverageVisible,allKillsVisible;
+ public bool CoverageVisible{get=>coverageVisible;set{if(coverageVisible==value)return;coverageVisible=value;hover=null;InvalidateMeasure();InvalidateVisual();}}
+ public bool AllKillsVisible{get=>allKillsVisible;set{if(allKillsVisible==value)return;allKillsVisible=value;hover=null;InvalidateMeasure();InvalidateVisual();}}
  public bool PlayersExpanded{get=>playersExpanded;set{if(playersExpanded==value)return;playersExpanded=value;hover=null;InvalidateMeasure();InvalidateVisual();PlayersExpandedChanged?.Invoke(value);}}
- public int SelectedPlayer{get=>selectedPlayer;set{if(selectedPlayer==value)return;selectedPlayer=value;InvalidateVisual();}}
+ public int SelectedPlayer{get=>selectedPlayer;set{if(selectedPlayer==value)return;selectedPlayer=value;hover=null;selectedLabelHits.Clear();InvalidateVisual();}}
  public event Action<long>? Scrub;public event Action<int>? KeyClicked,KeyContext,PlayerSelected;public event Action<int,long>? KeyMoved;
  public event Action<TimelineMarker>? MarkerClicked;public event Action<bool>? PlayersExpandedChanged;
  static Brush B(uint argb)=>TimelineInk.B(argb);
@@ -78,6 +91,7 @@ sealed class SequencerTimeline : FrameworkElement
  static readonly Brush Back=B(0xFF161616),HeaderBack=B(0xFF1E1E1E),RulerBack=B(0xFF232323),RowAlt=B(0xFF1A1A1A),Tick=B(0xFF3A3A3A),Label=B(0xFF8C8C8C),Text=B(0xFFD4D4D4),
   Segment=B(0xFF24507E),SegmentEdge=B(0xFF3A78B8),KeyFill=B(0xFFF0A330),KeySelected=B(0xFFFFFFFF),CutFill=B(0xFFE05A4A),PlayheadFill=B(0xFFE8622C),Range=B(0x40F0A330),Gap=B(0xFF101010),Dim=B(0x66000000),
   RoundOdd=B(0xFF2B2B2B),RoundEven=B(0xFF242424),Plant=B(0xFFE8B84A),Defused=B(0xFF4CC38A),Card=B(0xF41F1F1F),SelectedRow=B(0xFF1C2734),Keycap=B(0xFFA2ADB4),KeycapInk=B(0xFF12161A),HatchLabelBack=B(0xD8121A24),Hatch=MakeHatch();
+ internal const uint KillArgb=0xFF61C5B5,DeathArgb=0xFFEA7B83;
  static readonly Pen TickPen=P(Tick,1),PlayheadPen=P(PlayheadFill,1.5),KeyPen=P(B(0xFF101010),1),SelectedPen=P(B(0xFFFFFFFF),1.5),RowLine=P(B(0xFF101010),1),GridPen=P(B(0x18FFFFFF),1),
   SegmentPen=P(SegmentEdge,1),HatchPen=P(B(0xFF2D5A8A),1),RoundPen=P(B(0xFF383838),1),InkPen=P(B(0xFF0C0C0C),1.2),CardPen=P(B(0xFF3E3E3E),1),GhostPen=P(KeyFill,1,DashStyles.Dash),LegendPen=P(B(0xFF4A4A4A),1),TeamSplit=P(B(0xFF3A3A3A),1);
  static Brush MakeHatch()
@@ -87,18 +101,21 @@ sealed class SequencerTimeline : FrameworkElement
   var b=new DrawingBrush(d){TileMode=TileMode.Tile,Viewport=new Rect(0,0,6,6),ViewportUnits=BrushMappingMode.Absolute,Viewbox=new Rect(0,0,6,6),ViewboxUnits=BrushMappingMode.Absolute,Stretch=Stretch.Fill};b.Freeze();return b;
  }
  readonly DrawingVisual overlay=new();readonly Dictionary<(string,double,Brush,bool,double,double),FormattedText> texts=[];
+ readonly List<(Rect Bounds,List<TimelineMarker> Markers)> selectedLabelHits=[];
  internal void ScrubForChecks(long ms)=>Scrub?.Invoke(ms);
  internal Func<Point>? PointerForChecks;internal int RenderCount {get;private set;}internal List<string> LabelsDrawn {get;}=[];internal string? HoverText=>hover is null?null:string.Join("\n",hover.Lines);internal string? KillsCaptionForChecks {get;private set;}
- internal double XForChecks(double ms)=>X(ms);internal double MsForChecks(double x)=>Ms(x);internal double TrackWidthForChecks=>Width2;internal int KillMarksForChecks=>kills.Length;
+ internal double XForChecks(double ms)=>X(ms);internal double MsForChecks(double x)=>Ms(x);internal double TrackWidthForChecks=>Width2;internal int KillMarksForChecks=>kills.Length;internal int VisibleKillMarksForChecks=>kills.Count(k=>Emphasis(k)!=0);internal int MatchEventMarksForChecks=>allKillsVisible?kills.Length:0;
+ internal string SelectedHeaderForChecks=>selectedPlayer>=0&&selectedPlayer<players.Count?$"{Short(selectedPlayer)} · {kills.Count(k=>k.Killer==selectedPlayer)} kills · {kills.Count(k=>k.Victim==selectedPlayer)} deaths":"Select a player";
+ internal IReadOnlyList<(long TimeMs,int Killer,int Victim,string Kind,string Label,uint Color)> SelectedEventsForChecks=>[..kills.Where(k=>Emphasis(k)!=0).Select(k=>(k.Marker.TimeMs,k.Killer,k.Victim,Emphasis(k)==1?"Kill":"Death",SelectedLabel(k),Emphasis(k)==1?KillArgb:DeathArgb))];
  internal (double Top,double Height)? LaneForChecks(string lane,int player=-1){var kind=Enum.Parse<Lane>(lane);foreach(var r in Rows())if(r.Kind==kind&&(kind!=Lane.Player||r.Player==player))return(r.Top,r.Height);return null;}
  internal (double Start,double End) FitViewForChecks(double start,double end)=>FitView(start,end);
- public SequencerTimeline(){ClipToBounds=true;Focusable=false;Cursor=Cursors.Arrow;AddVisualChild(overlay);}
+ public SequencerTimeline(){ClipToBounds=true;Focusable=false;Cursor=Cursors.Arrow;ForceCursor=true;VerticalAlignment=VerticalAlignment.Top;AddVisualChild(overlay);}
  protected override int VisualChildrenCount=>1;
  protected override Visual GetVisualChild(int index)=>index==0?overlay:throw new ArgumentOutOfRangeException(nameof(index));
- public void SetRange(long min,long max,bool fit){var same=Min==min&&Max==Math.Max(min+1,max);Min=min;Max=Math.Max(min+1,max);if(fit||ViewStart<Min||ViewEnd>Max||ViewEnd<=ViewStart)Fit(Min,Max);else if(!same)InvalidateVisual();}
+ public void SetRange(long min,long max,bool fit){var same=Min==min&&Max==Math.Max(min+1,max);Min=min;Max=Math.Max(min+1,max);if(workArea is not null)workArea=workArea.ClampTo(Min,Max);if(fit||ViewStart<Min||ViewEnd>Max||ViewEnd<=ViewStart)Fit(Min,Max);else if(!same)InvalidateVisual();}
  public void SetMatch(IReadOnlyList<TimelineRound> matchRounds,IReadOnlyList<TimelinePlayer> matchPlayers,IReadOnlyList<TimelineMarker> markers,int selectedPlayer)
  {
-  rounds=[..matchRounds.OrderBy(r=>r.StartMs)];players=matchPlayers;this.selectedPlayer=selectedPlayer;
+  rounds=[..matchRounds.OrderBy(r=>r.StartMs)];players=matchPlayers;this.selectedPlayer=selectedPlayer;selectedLabelHits.Clear();
   dupAgents=[..matchPlayers.GroupBy(p=>TimelineInk.Agent(p.Label)).Where(g=>g.Count()>1).Select(g=>g.Key)];
   var list=markers.Where(m=>m.Kind==MatchEventKind.Kill).Select(m=>new KillMark(m,m.Player,m.OtherPlayer)).ToList();
   foreach(var m in markers)if(m.Kind==MatchEventKind.Death&&!list.Any(k=>k.Killer==m.OtherPlayer&&k.Victim==m.Player&&Math.Abs(k.Marker.TimeMs-m.TimeMs)<=250))list.Add(new(m,m.OtherPlayer,m.Player));
@@ -124,10 +141,10 @@ sealed class SequencerTimeline : FrameworkElement
  // Pre-dolly API (replay windows + one shot): windows become "POV + weapon" coverage. Kept so the old window compiles until integration.
  public void SetTracks(IReadOnlyList<ReplaySegment> windows,IReadOnlyList<CameraKey> cameraKeys,string? cameraTrack,int selectedKey,(long,long)? editableRange)
  {
-  TimelineBand[] next=[..windows.Select(w=>new TimelineBand(w.StartMs,w.EndMs,PovKind.CameraAndWeapon))];var label=windows.Count>0?"Replay data":null;
+  CoverageVisible=true;TimelineBand[] next=[..windows.Select(w=>new TimelineBand(w.StartMs,w.EndMs,PovKind.CameraAndWeapon))];var label=windows.Count>0?"Replay data":null;
   if(!next.SequenceEqual(bands)||label!=coverageLabel){bands=next;coverageLabel=label;InvalidateMeasure();InvalidateVisual();}ApplyKeys(cameraKeys,cameraTrack,selectedKey,editableRange);
  }
- public void Fit(double start,double end){(ViewStart,ViewEnd)=FitView(start,end);InvalidateVisual();}
+ public void Fit(double start,double end){(ViewStart,ViewEnd)=FitView(start,end);selectedLabelHits.Clear();InvalidateVisual();}
  (double Start,double End) FitView(double start,double end)
  {
   if(Max-Min<=100)return(Min,Max);var pad=Math.Max(50,(end-start)*.03);var a=Math.Max(Min,start-pad);var b=Math.Min(Max,end+pad);
@@ -140,9 +157,11 @@ sealed class SequencerTimeline : FrameworkElement
  List<Row> Rows()
  {
   var list=new List<Row>();var y=RulerHeight;void Add(Lane kind,double height,int player=-1){list.Add(new(kind,y,height,player));y+=height;}
+  Add(Lane.WorkArea,WorkAreaHeight);
   if(rounds.Count>0||spikes.Length>0)Add(Lane.Rounds,RoundsHeight);
   if(players.Count>0||kills.Length>0){Add(Lane.Kills,KillsHeight);if(playersExpanded)foreach(var i in TimelineInk.TeamOrder(players))Add(Lane.Player,PlayerHeight,i);}
-  if(!string.IsNullOrEmpty(coverageLabel))Add(Lane.Coverage,CoverageHeight);
+  if(allKillsVisible&&kills.Length>0)Add(Lane.MatchEvents,MatchEventsHeight);
+  if(coverageVisible&&!string.IsNullOrEmpty(coverageLabel))Add(Lane.Coverage,CoverageHeight);
   if(cameraLabel is not null)Add(Lane.Keys,RowHeight);
   return list;
  }
@@ -170,7 +189,7 @@ sealed class SequencerTimeline : FrameworkElement
  static void DefuseMark(DrawingContext dc,double x,double y,double s){dc.DrawEllipse(Defused,InkPen,new(x,y),5.5*s,5.5*s);var pen=TimelineInk.P(0xFF0C1A12,1.6*s,true);dc.DrawLine(pen,new(x-2.6*s,y+.2*s),new(x-.7*s,y+2.2*s));dc.DrawLine(pen,new(x-.7*s,y+2.2*s),new(x+2.8*s,y-2.3*s));}
  protected override void OnRender(DrawingContext dc)
  {
-  RenderCount++;var w=ActualWidth;var h=ActualHeight;var rows=Rows();LabelsDrawn.Clear();
+  RenderCount++;var w=ActualWidth;var h=ActualHeight;var rows=Rows();LabelsDrawn.Clear();selectedLabelHits.Clear();
   dc.DrawRectangle(Back,null,new Rect(0,0,w,h));dc.DrawRectangle(RulerBack,null,new Rect(0,0,w,RulerHeight));dc.DrawRectangle(HeaderBack,null,new Rect(0,0,HeaderWidth,h));
   for(var r=0;r<rows.Count;r++)
   {
@@ -180,7 +199,10 @@ sealed class SequencerTimeline : FrameworkElement
    DrawHeader(dc,row);
   }
   dc.PushClip(new RectangleGeometry(new Rect(HeaderWidth,0,Math.Max(0,w-HeaderWidth),h)));
-  foreach(var row in rows)switch(row.Kind){case Lane.Rounds:DrawRounds(dc,row,w);break;case Lane.Kills:DrawKills(dc,row,w);break;case Lane.Player:DrawPlayer(dc,row,w);break;case Lane.Coverage:DrawCoverage(dc,row,w);break;case Lane.Keys:DrawKeys(dc,row,w);break;}
+  foreach(var row in rows)switch(row.Kind){case Lane.WorkArea:DrawWorkArea(dc,row,w);break;case Lane.Rounds:DrawRounds(dc,row,w);break;case Lane.Kills:DrawKills(dc,row,w);break;case Lane.MatchEvents:DrawMatchEvents(dc,row,w);break;case Lane.Player:DrawPlayer(dc,row,w);break;case Lane.Coverage:DrawCoverage(dc,row,w);break;case Lane.Keys:DrawKeys(dc,row,w);break;}
+  var area=WorkArea;var rightEdge=Math.Max(HeaderWidth,w);var ax0=Math.Clamp(X(area.StartMs),HeaderWidth,rightEdge);var ax1=Math.Clamp(X(area.EndMs),HeaderWidth,rightEdge);
+  if(ax0>HeaderWidth)dc.DrawRectangle(B(0x42000000),null,new Rect(HeaderWidth,RulerHeight,ax0-HeaderWidth,Math.Max(0,h-RulerHeight)));
+  if(ax1<w)dc.DrawRectangle(B(0x42000000),null,new Rect(ax1,RulerHeight,w-ax1,Math.Max(0,h-RulerHeight)));
   // ruler ticks (seconds when zoomed in, m:ss across the match)
   var span=ViewEnd-ViewStart;double[] steps=[10,20,50,100,200,500,1000,2000,5000,10000,15000,30000,60000,120000,300000,600000];var step=steps.FirstOrDefault(s=>s/span*Width2>=80,600000);
   for(var t=Math.Ceiling(ViewStart/step)*step;t<=ViewEnd;t+=step)
@@ -196,17 +218,16 @@ sealed class SequencerTimeline : FrameworkElement
   var mid=row.Top+row.Height/2;
   switch(row.Kind)
   {
+   case Lane.WorkArea:Mid(dc,T("Work area",11.5,Text,true),10,mid);var duration=T((WorkArea.DurationMs/1000d).ToString("0.###",TimelineInk.Inv)+" s",10,Label);Mid(dc,duration,HeaderWidth-10-duration.Width,mid);break;
    case Lane.Rounds:Mid(dc,Icon("",11,Label),10,mid);Mid(dc,T("Rounds",12,Text),30,mid);if(rounds.Count>0)Mid(dc,T($"R1–R{rounds[^1].Number}",10.5,Label),HeaderWidth-8-T($"R1–R{rounds[^1].Number}",10.5,Label).Width,mid);break;
    case Lane.Kills:
    {
-    // always-visible honesty caption under the title when any label's agent or team is inferred
-    var anyAgent=players.Any(p=>p.AgentInferred);var anyTeam=players.Any(p=>p.TeamInferred);var caption=anyAgent&&anyTeam?"agents & teams inferred":anyAgent?"agent names inferred":anyTeam?"teams inferred":null;
-    var top=caption is null?mid:row.Top+15;KillsCaptionForChecks=caption;
-    Mid(dc,Icon(playersExpanded?"":"",9,players.Count>0?Text:Tick),11,top);Mid(dc,T("Kills",12,Text),30,top);
-    if(selectedPlayer>=0&&selectedPlayer<players.Count){var p=players[selectedPlayer];var kd=T($"{Short(selectedPlayer)}  {p.Kills}/{p.Deaths}",10.5,Label,false,HeaderWidth-72);Mid(dc,kd,HeaderWidth-8-kd.Width,top);}
-    if(caption is not null)Mid(dc,T(caption,9,Label,false,HeaderWidth-38),30,row.Top+30);
+    var caption=selectedPlayer<0?"Select a player":$"{kills.Count(k=>k.Killer==selectedPlayer)} kills · {kills.Count(k=>k.Victim==selectedPlayer)} deaths";KillsCaptionForChecks=caption;
+    Mid(dc,T(selectedPlayer<0?"Player events":Short(selectedPlayer),12,Text,true,HeaderWidth-20),10,row.Top+12);
+    Mid(dc,T(caption,10.5,Label,false,HeaderWidth-20),10,row.Top+29);
     break;
    }
+   case Lane.MatchEvents:Mid(dc,T("Match events",11.5,Text,false,HeaderWidth-45),10,mid);var total=T(kills.Length.ToString(TimelineInk.Inv),10,Label);Mid(dc,total,HeaderWidth-10-total.Width,mid);break;
    case Lane.Player:
    {
     var p=players[row.Player];var sel=row.Player==selectedPlayer;dc.DrawRectangle(B(p.ColorArgb),null,new Rect(0,row.Top+2,3,row.Height-4));
@@ -231,6 +252,16 @@ sealed class SequencerTimeline : FrameworkElement
    }
   }
  }
+ void DrawWorkArea(DrawingContext dc,Row row,double w)
+ {
+  var area=WorkArea;var a=X(area.StartMs);var b=X(area.EndMs);var y=row.Top+5;var hh=row.Height-10;
+  var left=Math.Max(HeaderWidth,a);var right=Math.Min(w,b);if(right>left)dc.DrawRoundedRectangle(B(0x805B91C8),null,new Rect(left,y,right-left,hh),2,2);
+  foreach(var (x,start) in new[]{(a,true),(b,false)})
+  {
+   if(x<HeaderWidth-7||x>w+7)continue;dc.DrawRoundedRectangle(B(0xFF9AC7EF),P(B(0xFF15283B),1),new Rect(x-4,row.Top+2,8,row.Height-4),1,1);dc.DrawLine(P(B(0xFF29465F),1),new Point(x,start?row.Top+5:row.Top+7),new Point(x,row.Top+row.Height-5));
+  }
+  var text=T($"{TimelineInk.Clock(area.StartMs)} – {TimelineInk.Clock(area.EndMs)}",10.5,Text);if(right-left>text.Width+24)Mid(dc,text,left+(right-left-text.Width)/2,row.Top+row.Height/2);
+ }
  void Badge(DrawingContext dc,double x,double mid){var t=T("POV",8.5,KeycapInk,true);var r=new Rect(x,Math.Round(mid-6),t.Width+8,12);dc.DrawRoundedRectangle(Keycap,null,r,3,3);dc.DrawText(t,new Point(x+4,Math.Round(mid-t.Height/2)));}
  void DrawRounds(DrawingContext dc,Row row,double w)
  {
@@ -242,23 +273,27 @@ sealed class SequencerTimeline : FrameworkElement
   }
   foreach(var m in spikes){var x=X(m.TimeMs);if(x<HeaderWidth-8||x>w+8)continue;if(m.Kind==MatchEventKind.SpikePlant)Spike(dc,x,row.Top+row.Height/2,1);else DefuseMark(dc,x,row.Top+row.Height/2,1);}
  }
- const double AllLabelsSpanMs=200000;
  int Emphasis(in KillMark k)=>selectedPlayer<0?0:k.Killer==selectedPlayer?1:k.Victim==selectedPlayer?2:0;
+ string SelectedLabel(in KillMark k)=>Emphasis(k)==1?$"Kill: {Short(k.Victim)}":$"Death: {Short(k.Killer)}";
  void DrawKills(DrawingContext dc,Row row,double w)
  {
-  var top=row.Top;var gy=top+24;var bottom=top+row.Height-4;var plainAlpha=(byte)(selectedPlayer<0?0xE0:0x9A);
-  foreach(var k in kills){if(Emphasis(k)!=0)continue;var x=X(k.Marker.TimeMs);if(x<HeaderWidth-4||x>w+4)continue;dc.DrawLine(TimelineInk.P(TimelineInk.Alpha(PlayerArgb(k.Killer),plainAlpha),1.6,true),new Point(x,top+19),new Point(x,bottom));}
-  foreach(var k in kills)
+  var top=row.Top;var visible=kills.Where(k=>Emphasis(k)!=0&&X(k.Marker.TimeMs)>=HeaderWidth-4&&X(k.Marker.TimeMs)<=w+4).ToArray();
+  foreach(var k in visible)
   {
-   var e=Emphasis(k);if(e==0)continue;var x=X(k.Marker.TimeMs);if(x<HeaderWidth-8||x>w+8)continue;var argb=PlayerArgb(k.Killer);
-   dc.DrawLine(TimelineInk.P(argb,2,true),new Point(x,gy+5),new Point(x,bottom));
-   if(e==1)Triangle(dc,x,gy,5.5,9,B(argb),InkPen);else Cross(dc,x,gy,3.8,argb,2.1);
+   var x=X(k.Marker.TimeMs);dc.DrawLine(TimelineInk.P(Emphasis(k)==1?KillArgb:DeathArgb,2,true),new Point(x,top+24),new Point(x,top+35));
   }
-  // labels: the selected player's events first, then everyone's when the view spans AllLabelsSpanMs (3:20) or less
-  var placed=new List<(double L,double R)>();
-  bool Place(double x,FormattedText t){var l=Math.Clamp(x-t.Width/2,HeaderWidth+2,Math.Max(HeaderWidth+2,w-12-t.Width));var r=l+t.Width;if(placed.Any(q=>l<q.R+8&&r>q.L-8))return false;placed.Add((l,r));dc.DrawText(t,new Point(l,top+2));return true;}
-  foreach(var k in kills){var e=Emphasis(k);if(e==0)continue;var x=X(k.Marker.TimeMs);if(x<HeaderWidth||x>w)continue;var s=$"{Short(k.Killer)} › {Short(k.Victim)}";if(Place(x,T(s,10.5,e==1?Text:B(0xFFB4B4B4))))LabelsDrawn.Add(s);}
-  if(ViewEnd-ViewStart<=AllLabelsSpanMs)foreach(var k in kills){if(Emphasis(k)!=0)continue;var x=X(k.Marker.TimeMs);if(x<HeaderWidth||x>w)continue;var s=$"{Short(k.Killer)} › {Short(k.Victim)}";if(Place(x,T(s,10,Label)))LabelsDrawn.Add(s);}
+  // At overview scale, name a cluster explicitly instead of silently dropping colliding event labels. Every tick keeps its exact time.
+  var groups=new List<List<KillMark>>();foreach(var k in visible){if(groups.Count==0||X(k.Marker.TimeMs)-X(groups[^1][^1].Marker.TimeMs)>=105)groups.Add([]);groups[^1].Add(k);}
+  foreach(var group in groups)
+  {
+   var nKill=group.Count(k=>Emphasis(k)==1);var nDeath=group.Count-nKill;
+   var label=group.Count==1?SelectedLabel(group[0]):nDeath==0?$"Kill: {nKill}":nKill==0?$"Death: {nDeath}":$"Kill: {nKill} · Death: {nDeath}";
+   var x=group.Average(k=>X(k.Marker.TimeMs));var ink=nDeath==0?B(KillArgb):nKill==0?B(DeathArgb):Text;var text=T(label,10.5,ink,false,102);var left=Math.Clamp(x-text.Width/2,HeaderWidth+2,Math.Max(HeaderWidth+2,w-12-text.Width));dc.DrawText(text,new Point(left,top+3));LabelsDrawn.Add(label);selectedLabelHits.Add((new Rect(left,top+2,text.Width,18),[..group.Select(k=>k.Marker)]));
+  }
+ }
+ void DrawMatchEvents(DrawingContext dc,Row row,double w)
+ {
+  foreach(var k in kills){var x=X(k.Marker.TimeMs);if(x<HeaderWidth-2||x>w+2)continue;dc.DrawLine(TimelineInk.P(TimelineInk.Alpha(PlayerArgb(k.Killer),0xA0),1.4,true),new Point(x,row.Top+7),new Point(x,row.Top+row.Height-6));}
  }
  void DrawPlayer(DrawingContext dc,Row row,double w)
  {
@@ -269,7 +304,7 @@ sealed class SequencerTimeline : FrameworkElement
   foreach(var k in kills)
   {
    if(k.Killer!=i&&k.Victim!=i)continue;var x=X(k.Marker.TimeMs);if(x<HeaderWidth-6||x>w+6)continue;
-   if(k.Victim==i)Cross(dc,x,cy,3,PlayerArgb(k.Killer),1.7);else Triangle(dc,x,cy,4,7,B(p.ColorArgb),InkPen);
+   if(k.Victim==i)Cross(dc,x,cy,3,DeathArgb,1.7);else Triangle(dc,x,cy,4,7,B(KillArgb),InkPen);
   }
  }
  void DrawCoverage(DrawingContext dc,Row row,double w)
@@ -324,11 +359,24 @@ sealed class SequencerTimeline : FrameworkElement
   dc.DrawRoundedRectangle(Card,CardPen,new Rect(x,y,cw,ch),4,4);var ty=y+5;foreach(var t in lines){dc.DrawText(t,new Point(x+9,ty));ty+=t.Height;}
  }
  // ---- hit testing
+ int WorkHandleAt(Point p)
+ {
+  if(RowAt(p.Y) is not {Kind:Lane.WorkArea})return 0;var area=WorkArea;var a=Math.Abs(X(area.StartMs)-p.X);var b=Math.Abs(X(area.EndMs)-p.X);
+  return Math.Min(a,b)>7?0:a<=b?1:2;
+ }
+ internal Cursor CursorAtForChecks(Point p)=>CursorAt(p);
+ Cursor CursorAt(Point p)
+ {
+  if(WorkHandleAt(p)!=0)return Cursors.SizeWE;var row=RowAt(p.Y);
+  if(p.X<HeaderWidth)return row is {Kind:Lane.Player}?Cursors.Hand:Cursors.Arrow;
+  return KeyAt(p)>=0||MarkersNear(p).Count>0?Cursors.Hand:Cursors.Arrow;
+ }
  int KeyAt(Point p){if(RowAt(p.Y) is not {Kind:Lane.Keys})return -1;var best=-1;var bd=7.0;for(var i=0;i<keys.Count;i++){var d=Math.Abs(X(keys[i].TimeMs)-p.X);if(d<=bd){bd=d;best=i;}}return best;}
  List<TimelineMarker> MarkersNear(Point p,double radius=6)
  {
   if(p.X<HeaderWidth||RowAt(p.Y) is not { } row)return [];
-  IEnumerable<TimelineMarker> pool=row.Kind switch{Lane.Kills=>kills.Select(k=>k.Marker),Lane.Rounds=>spikes,
+  if(row.Kind==Lane.Kills)foreach(var label in selectedLabelHits)if(label.Bounds.Contains(p))return [..label.Markers.OrderBy(m=>Math.Abs(X(m.TimeMs)-p.X)).ThenBy(m=>m.TimeMs)];
+  IEnumerable<TimelineMarker> pool=row.Kind switch{Lane.Kills=>kills.Where(k=>Emphasis(k)!=0).Select(k=>k.Marker),Lane.MatchEvents=>kills.Select(k=>k.Marker),Lane.Rounds=>spikes,
    Lane.Player=>kills.Where(k=>k.Killer==row.Player||k.Victim==row.Player).Select(k=>k.Marker).Concat(spikes.Where(m=>m.Player==row.Player)).Concat(ultimates.Where(m=>m.Player==row.Player)),_=>[]};
   return [..pool.Select(m=>(m,d:Math.Abs(X(m.TimeMs)-p.X))).Where(c=>c.d<=radius).OrderBy(c=>c.d).ThenBy(c=>c.m.TimeMs).Select(c=>c.m)];
  }
@@ -339,6 +387,7 @@ sealed class SequencerTimeline : FrameworkElement
   MatchEventKind.SpikePlant=>m.Player>=0?$"Spike planted · {PlayerName(m.Player)}":"Spike planted",MatchEventKind.SpikeDefuse=>m.Player>=0?$"Spike defused · {PlayerName(m.Player)}":"Spike defused",
   MatchEventKind.Ultimate=>$"Ultimate · {PlayerName(m.Player)}",_=>m.Kind.ToString()
  };
+ string SelectedHead(TimelineMarker m){var (killer,victim)=Pair(m);return killer==selectedPlayer?$"{Short(selectedPlayer)} killed {PlayerName(victim)}":$"{Short(selectedPlayer)} died to {PlayerName(killer)}";}
  string When(long ms)=>$"{TimelineInk.Clock(ms)}  ·  {TimelineInk.Sec(ms)}{RoundSuffix(ms)}";
  IEnumerable<TimelinePlayer> Involved(TimelineMarker m)=>new[]{m.Player,m.OtherPlayer}.Where(i=>i>=0&&i<players.Count).Distinct().Select(i=>players[i]);
  string Detail(TimelineMarker m)=>TimelineInk.SplitFlag(m.Label).Text;
@@ -351,8 +400,10 @@ sealed class SequencerTimeline : FrameworkElement
   if(RowAt(p.Y) is not { } row)return null;
   if(p.X<HeaderWidth)return row.Kind switch
   {
+   Lane.WorkArea=>["Render work area",$"{TimelineInk.Clock(WorkArea.StartMs)} – {TimelineInk.Clock(WorkArea.EndMs)}","Drag the handles to choose the render start and end",$"{Keybinds.Describe(KeyAction.SetWorkAreaStart)} sets start · {Keybinds.Describe(KeyAction.SetWorkAreaEnd)} sets end · right-click for options","End is exclusive"],
    Lane.Rounds=>["Rounds",$"{rounds.Count} rounds from recorded game-phase changes (phase meanings inferred)","Amber: spike planted · green: defused"],
-   Lane.Kills=>players.Count>0?["Kills","▲ kill · ✕ death of the selected player; colour = killer's team",..(TimelineInk.Basis(players) is { } basis?new[]{basis+" (hover a player row for details)","Person names are not decoded"}:[]),playersExpanded?"Click to hide the player rows":"Click to show one row per player"]:["Kills"],
+   Lane.Kills=>[SelectedHeaderForChecks,"Only this player's kills and deaths","Teal: kill · red: death",..(selectedPlayer>=0&&selectedPlayer<players.Count&&TimelineInk.Basis([players[selectedPlayer]]) is { } basis?new[]{basis,"Person names are not decoded"}:[])],
+   Lane.MatchEvents=>["Match events",$"All {kills.Length} recorded kills; separate from the selected player's events","Tick colour = killer's team"],
    Lane.Player=>[players[row.Player].Label,$"{players[row.Player].Kills} kills · {players[row.Player].Deaths} deaths (whole match)",TimelineInk.AgentNote(players[row.Player]),TimelineInk.TeamNote(players[row.Player]),"Person names are not decoded","Click to select this player"],
    Lane.Coverage=>[coverageLabel??"","Solid: POV + weapon (first-person weapon rebuilt)","Hatched: POV camera only (weapon not rebuilt)","Empty: no POV (dead / between rounds)",PovBasis],
    Lane.Keys=>[$"{cameraLabel} · {keys.Count} keys","Drag a key to retime it · right-click a key for options"],
@@ -360,12 +411,14 @@ sealed class SequencerTimeline : FrameworkElement
   };
   switch(row.Kind)
   {
+   case Lane.WorkArea:return ["Render work area",$"Start {TimelineInk.Clock(WorkArea.StartMs)} · end {TimelineInk.Clock(WorkArea.EndMs)}",$"Duration {WorkArea.DurationMs/1000d:0.###} s","Drag either handle · right-click for work area commands","End is exclusive"];
    case Lane.Keys:{var i=KeyAt(p);if(i<0)return null;var k=keys[i];return [$"Key {i+1} · {TimelineInk.Sec(k.TimeMs)}",$"FOV {k.Fov.ToString("0.#",TimelineInk.Inv)}°{(k.Cut?" · hard cut (older take)":"")}","Drag to retime · right-click for options"];}
-   case Lane.Kills or Lane.Rounds or Lane.Player:
+   case Lane.Kills or Lane.MatchEvents or Lane.Rounds or Lane.Player:
    {
     var near=MarkersNear(p);
-    if(near.Count==1){var m=near[0];return [..new[]{Head(m),Detail(m),When(m.TimeMs),Basis(near),"Click to jump here"}.Where(s=>s.Length>0)];}
-    if(near.Count>1)return [..new[]{$"{near.Count} events here · zoom in to separate"}.Concat(near.Take(5).Select(m=>$"{TimelineInk.Clock(m.TimeMs)}  {Head(m)}{(Detail(m).Length>0?" ("+Detail(m)+")":"")}")).Concat(near.Count>5?[$"+{near.Count-5} more"]:[]).Append(Basis(near)).Where(s=>s.Length>0)];
+    string EventHead(TimelineMarker marker)=>row.Kind==Lane.Kills?SelectedHead(marker):Head(marker);
+    if(near.Count==1){var m=near[0];return [..new[]{EventHead(m),Detail(m),When(m.TimeMs),Basis(near),"Click to jump here"}.Where(s=>s.Length>0)];}
+    if(near.Count>1)return [..new[]{$"{near.Count} events here · zoom in to separate"}.Concat(near.Take(5).Select(m=>$"{TimelineInk.Clock(m.TimeMs)}  {EventHead(m)}{(Detail(m).Length>0?" ("+Detail(m)+")":"")}")).Concat(near.Count>5?[$"+{near.Count-5} more"]:[]).Append(Basis(near)).Where(s=>s.Length>0)];
     var ms=Ms(p.X);
     if(row.Kind==Lane.Rounds&&rounds.FirstOrDefault(r=>r.StartMs<=ms&&ms<=r.EndMs) is { } round)return [$"Round {round.Number}",$"{TimelineInk.Clock(round.StartMs)} – {TimelineInk.Clock(round.EndMs)}  ({TimelineInk.Clock(round.EndMs-round.StartMs,false)})","Double-click to fit this round"];
     if(row.Kind==Lane.Player){var a=players[row.Player].Alive.FirstOrDefault(a=>a.Start<=ms&&ms<=a.End);if(a.End>a.Start)return [..new[]{players[row.Player].Label,$"Alive {TimelineInk.Clock(a.Start)} – {TimelineInk.Clock(a.End)}",TimelineInk.Basis([players[row.Player]])??""}.Where(s=>s.Length>0)];}
@@ -381,24 +434,28 @@ sealed class SequencerTimeline : FrameworkElement
  }
  // ---- input: left = scrub / click / drag key, right = pan / key menu, wheel = zoom, middle = untouched (AddKey belongs to the window)
  // a key gesture remembers the pressed key's Id (gestureKey); gestureIndex is only a cache of where that key is in the list
- const double ClickSlop=3;Gesture gesture;int gestureIndex=-1;string? gestureKey;TimelineMarker? gestureMarker;Point downAt;double panView0,panView1;bool panMoved;long dragMs;HoverCard? hover;
+ const double ClickSlop=3;Gesture gesture;int gestureIndex=-1;string? gestureKey;TimelineMarker? gestureMarker;Point downAt;double panView0,panView1;bool panMoved,panWorkArea;long dragMs;HoverCard? hover;
  Point Pos(MouseEventArgs e)=>PointerForChecks?.Invoke()??e.GetPosition(this);
  protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e){if(LeftDown(Pos(e),e.ClickCount))e.Handled=true;}
  bool LeftDown(Point p,int clicks)
  {
   if(gesture!=Gesture.None)return true;hover=null;
+  if(WorkHandleAt(p) is var handle&&handle!=0)
+  {
+   downAt=p;gesture=handle==1?Gesture.WorkStart:Gesture.WorkEnd;Cursor=Cursors.SizeWE;if(PointerForChecks is null)CaptureMouse();RenderOverlay();return true;
+  }
   if(p.X<HeaderWidth)
   {
    // header clicks act on the first click only, so a double-click toggles / selects once
-   if(RowAt(p.Y) is { } row){if(row.Kind==Lane.Kills&&players.Count>0){if(clicks<2)PlayersExpanded=!PlayersExpanded;return true;}if(row.Kind==Lane.Player){if(clicks<2){SelectedPlayer=row.Player;PlayerSelected?.Invoke(row.Player);}return true;}}
+   if(RowAt(p.Y) is {Kind:Lane.Player} row){if(clicks<2){SelectedPlayer=row.Player;PlayerSelected?.Invoke(row.Player);}return true;}
    RenderOverlay();return false;
   }
   if(clicks==2){FitAt(p);return true;}
   downAt=p;var key=KeyAt(p);
   if(key>=0){gesture=Gesture.PendingKey;gestureIndex=key;gestureKey=keys[key].Id;dragMs=keys[key].TimeMs;}
   else if(MarkersNear(p) is {Count:>0} near){gesture=Gesture.PendingMarker;gestureMarker=near[0];}
-  else{gesture=Gesture.Scrub;Scrub?.Invoke(Clamp(Ms(p.X)));}
-  CaptureMouse();RenderOverlay();return true;
+  else{gesture=Gesture.Scrub;Cursor=Cursors.Arrow;Scrub?.Invoke(Clamp(Ms(p.X)));}
+  if(PointerForChecks is null)CaptureMouse();RenderOverlay();return true;
  }
  long DragTime(double x){var ms=Clamp(Ms(x));var px=X(playhead);if(Math.Abs(x-px)<=5&&(PointerForChecks is not null||!Keyboard.IsKeyDown(Key.LeftAlt))&&playhead>=Min&&playhead<=Max)ms=playhead;return ms;}
  protected override void OnMouseMove(MouseEventArgs e)
@@ -410,17 +467,19 @@ sealed class SequencerTimeline : FrameworkElement
    // a key or marker press moved up to ClickSlop (3 px) is still a click
    case Gesture.PendingKey when Math.Abs(p.X-downAt.X)>ClickSlop:gesture=Gesture.DragKey;dragMs=DragTime(p.X);Cursor=Cursors.SizeWE;InvalidateVisual();break;
    case Gesture.DragKey:dragMs=DragTime(p.X);RenderOverlay();break;
-   case Gesture.PendingMarker when Math.Abs(p.X-downAt.X)>ClickSlop:gesture=Gesture.Scrub;gestureMarker=null;Scrub?.Invoke(Clamp(Ms(p.X)));break;
-   case Gesture.Scrub:Scrub?.Invoke(Clamp(Ms(p.X)));break;
+   case Gesture.WorkStart:SetWorkAreaStart(DragTime(p.X));Cursor=Cursors.SizeWE;break;
+   case Gesture.WorkEnd:SetWorkAreaEnd(DragTime(p.X));Cursor=Cursors.SizeWE;break;
+   case Gesture.PendingMarker when Math.Abs(p.X-downAt.X)>ClickSlop:gesture=Gesture.Scrub;gestureMarker=null;Cursor=Cursors.Arrow;Scrub?.Invoke(Clamp(Ms(p.X)));break;
+   case Gesture.Scrub:Cursor=Cursors.Arrow;Scrub?.Invoke(Clamp(Ms(p.X)));break;
    case Gesture.Pan:
    {
     var dx=p.X-downAt.X;if(Math.Abs(dx)>ClickSlop)panMoved=true;var d=dx/Width2*(panView1-panView0);var a=panView0-d;var b=panView1-d;if(a<Min){b+=Min-a;a=Min;}if(b>Max){a-=b-Max;b=Max;}
-    ViewStart=Math.Max(Min,a);ViewEnd=Math.Min(Max,b);InvalidateVisual();break;
+    ViewStart=Math.Max(Min,a);ViewEnd=Math.Min(Max,b);selectedLabelHits.Clear();InvalidateVisual();break;
    }
    case Gesture.None:
    {
     var lines=Describe(p);hover=lines is null?null:new(p,lines);RenderOverlay();
-    var row=RowAt(p.Y);Cursor=p.X<HeaderWidth?(row is {Kind:Lane.Player}||row is {Kind:Lane.Kills}&&players.Count>0?Cursors.Hand:Cursors.Arrow):p.Y<RulerHeight?Cursors.IBeam:KeyAt(p)>=0||MarkersNear(p).Count>0?Cursors.Hand:Cursors.IBeam;break;
+    Cursor=CursorAt(p);break;
    }
   }
  }
@@ -428,6 +487,7 @@ sealed class SequencerTimeline : FrameworkElement
  bool LeftUp(Point p)
  {
   var g=gesture;if(g is Gesture.None or Gesture.Pan)return false;if(g==Gesture.DragKey)dragMs=DragTime(p.X);
+  if(g==Gesture.WorkStart)SetWorkAreaStart(DragTime(p.X));else if(g==Gesture.WorkEnd)SetWorkAreaEnd(DragTime(p.X));
   var index=GestureKey();var marker=gestureMarker;var ms=dragMs;EndGesture();
   if(g==Gesture.PendingKey&&index>=0)KeyClicked?.Invoke(index);
   else if(g==Gesture.DragKey&&index>=0&&ms!=keys[index].TimeMs)KeyMoved?.Invoke(index,ms);
@@ -436,31 +496,38 @@ sealed class SequencerTimeline : FrameworkElement
  }
  protected override void OnMouseRightButtonDown(MouseButtonEventArgs e)
  {
-  var p=Pos(e);if(p.X<HeaderWidth||gesture!=Gesture.None)return;
-  hover=null;gesture=Gesture.Pan;downAt=p;panView0=ViewStart;panView1=ViewEnd;panMoved=false;gestureIndex=KeyAt(p);gestureKey=gestureIndex>=0?keys[gestureIndex].Id:null;Cursor=Cursors.ScrollWE;CaptureMouse();RenderOverlay();e.Handled=true;
+  var p=Pos(e);panWorkArea=RowAt(p.Y) is {Kind:Lane.WorkArea};if(p.X<HeaderWidth&&!panWorkArea||gesture!=Gesture.None)return;
+  hover=null;gesture=Gesture.Pan;downAt=p;panView0=ViewStart;panView1=ViewEnd;panMoved=false;gestureIndex=KeyAt(p);gestureKey=gestureIndex>=0?keys[gestureIndex].Id:null;Cursor=Cursors.ScrollWE;if(PointerForChecks is null)CaptureMouse();RenderOverlay();e.Handled=true;
  }
  protected override void OnMouseRightButtonUp(MouseButtonEventArgs e)
  {
-  if(gesture!=Gesture.Pan)return;var key=GestureKey();var moved=panMoved;EndGesture();if(!moved&&key>=0)KeyContext?.Invoke(key);e.Handled=true;
+  if(gesture!=Gesture.Pan)return;var key=GestureKey();var moved=panMoved;var work=panWorkArea;var at=Clamp(Ms(Math.Max(HeaderWidth,downAt.X)));EndGesture();if(!moved&&key>=0)KeyContext?.Invoke(key);else if(!moved&&work)OpenWorkAreaMenu(at);e.Handled=true;
+ }
+ void OpenWorkAreaMenu(long at)
+ {
+  var menu=new ContextMenu{PlacementTarget=this};void Add(string title,Action action){var item=new MenuItem{Header=title};item.Click+=(s,e)=>action();menu.Items.Add(item);}
+  Add($"Set start here ({TimelineInk.Clock(at)})",()=>SetWorkAreaStart(at));Add($"Set end here ({TimelineInk.Clock(at)})",()=>SetWorkAreaEnd(at));menu.Items.Add(new Separator());
+  Add("Set start at playhead  "+Keybinds.Describe(KeyAction.SetWorkAreaStart),()=>SetWorkAreaStart(playhead));Add("Set end at playhead  "+Keybinds.Describe(KeyAction.SetWorkAreaEnd),()=>SetWorkAreaEnd(playhead));Add("Fit work area",()=>Fit(WorkArea.StartMs,WorkArea.EndMs));Add("Whole replay",ResetWorkArea);menu.IsOpen=true;
  }
  protected override void OnLostMouseCapture(MouseEventArgs e){base.OnLostMouseCapture(e);if(gesture!=Gesture.None&&PointerForChecks is null)EndGesture();}
  protected override void OnMouseLeave(MouseEventArgs e){base.OnMouseLeave(e);if(gesture==Gesture.None&&hover is not null){hover=null;RenderOverlay();}}
- void EndGesture(){var redraw=gesture==Gesture.DragKey;gesture=Gesture.None;gestureMarker=null;gestureIndex=-1;gestureKey=null;Cursor=Cursors.Arrow;if(IsMouseCaptured)ReleaseMouseCapture();if(redraw)InvalidateVisual();RenderOverlay();}
+ void EndGesture(){var redraw=gesture==Gesture.DragKey;gesture=Gesture.None;gestureMarker=null;gestureIndex=-1;gestureKey=null;panWorkArea=false;Cursor=Cursors.Arrow;if(IsMouseCaptured)ReleaseMouseCapture();if(redraw)InvalidateVisual();RenderOverlay();}
  protected override void OnMouseWheel(MouseWheelEventArgs e){Zoom(Pos(e),e.Delta);e.Handled=true;}
  void Zoom(Point p,int delta)
  {
   if(delta==0||ViewEnd<=ViewStart||Max-Min<=100)return;var px=X(playhead);var at=Math.Abs(p.X-px)<=8&&playhead>=ViewStart&&playhead<=ViewEnd?playhead:Math.Clamp(Ms(Math.Max(HeaderWidth,p.X)),ViewStart,ViewEnd);
   var span=Math.Clamp((ViewEnd-ViewStart)*Math.Pow(1.25,-delta/120d),100,Max-Min);
   var a=at-(at-ViewStart)/(ViewEnd-ViewStart)*span;var b=a+span;if(a<Min){b+=Min-a;a=Min;}if(b>Max){a-=b-Max;b=Max;}ViewStart=Math.Max(Min,a);ViewEnd=Math.Min(Max,b);
-  if(hover is not null){var lines=Describe(p);hover=lines is null?null:new(p,lines);}InvalidateVisual();
+  selectedLabelHits.Clear();if(hover is not null){var lines=Describe(p);hover=lines is null?null:new(p,lines);}InvalidateVisual();
  }
  // double-click: keys row -> the keys; a round (any row) -> that round; a POV band -> that band; again on a fitted target -> whole range
  void FitAt(Point p)
  {
   var row=RowAt(p.Y);var ms=Ms(p.X);(double A,double B) target=(Min,Max);
-  if(row is {Kind:Lane.Keys}&&keys.Count>0)target=keys.Count>1?(keys[0].TimeMs,keys[^1].TimeMs):(keys[0].TimeMs-2000,keys[0].TimeMs+2000);
+  if(row is {Kind:Lane.WorkArea})target=(WorkArea.StartMs,WorkArea.EndMs);
+  else if(row is {Kind:Lane.Keys}&&keys.Count>0)target=keys.Count>1?(keys[0].TimeMs,keys[^1].TimeMs):(keys[0].TimeMs-2000,keys[0].TimeMs+2000);
   else if(row is {Kind:Lane.Coverage}&&bands.FirstOrDefault(b=>b.Kind!=PovKind.None&&b.StartMs<=ms&&ms<=b.EndMs) is { } band)target=(band.StartMs,band.EndMs);
   else if(rounds.FirstOrDefault(r=>r.StartMs<=ms&&ms<=r.EndMs) is { } round)target=(round.StartMs,round.EndMs);
-  var v=FitView(target.A,target.B);if(Math.Abs(v.Start-ViewStart)<1&&Math.Abs(v.End-ViewEnd)<1)v=FitView(Min,Max);(ViewStart,ViewEnd)=v;hover=null;InvalidateVisual();
+  var v=FitView(target.A,target.B);if(Math.Abs(v.Start-ViewStart)<1&&Math.Abs(v.End-ViewEnd)<1)v=FitView(Min,Max);(ViewStart,ViewEnd)=v;hover=null;selectedLabelHits.Clear();InvalidateVisual();
  }
 }

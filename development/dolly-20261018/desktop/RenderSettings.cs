@@ -5,19 +5,27 @@ static class RenderSettings
 {
  // Ranked lowest to highest quality. Time estimates use the measured RTX 5060 path-trace rate (~15 M pixel-samples/s).
  public static readonly (string Label,string Detail,int Samples)[] Qualities=[
-  ("Draft","Live renderer (instant). Same look as the viewport.",0),
-  ("Preview","Path traced, 64 samples, denoised. Quick look at lighting.",64),
-  ("High","Path traced, 256 samples, denoised. Recommended.",256),
-  ("Cinematic","Path traced, 1024 samples, denoised. Best quality.",1024)];
+  ("Draft","Live gameplay renderer. Colour and framing applied; no depth of field.",0),
+  ("Preview","Path traced, up to 64 samples, denoised. Quick look at lighting.",64),
+  ("High","Path traced, up to 256 samples, denoised. Recommended.",256),
+  ("Cinematic","Path traced, up to 1024 samples, denoised. Fixed sampling spends the full budget.",1024)];
  public static readonly (string Label,int Width,int Height)[] Sizes=[("1280 × 720",1280,720),("1920 × 1080",1920,1080),("2560 × 1440",2560,1440),("3840 × 2160 (4K)",3840,2160)];
  public static readonly string[] Looks=["Game","Warm","Cold"];
  public static readonly (string Label,double FStop)[] Focuses=[("Off",0),("f/4 (subtle)",4),("f/1.4 (strong)",1.4)];
  public static readonly int[] Rates=[24,30,60];
  public static int Quality {get;set;}=Initial();
  public static int Size {get;set;}=NativePlacement.Offscreen?0:1;// checks expect 1280x720 exports
- public static int Look {get;set;}=Environment.GetEnvironmentVariable("MVM_TRACE_LOOK") switch{"warm"=>1,"cold"=>2,_=>0};
- public static int Focus {get;set;}
+ static CompositionSettings composition=new(){Temperature=Environment.GetEnvironmentVariable("MVM_TRACE_LOOK") switch{"warm"=>.55,"cold"=>-.55,_=>0}};
+ // Keep the old preset indexes usable by existing projects and the legacy viewer. The composition object is authoritative.
+ public static int Look {get=>composition.Temperature>.1?1:composition.Temperature<-.1?2:0;set{if(value is <0 or >2)throw new ArgumentOutOfRangeException(nameof(value));Composition=composition with{Temperature=value switch{1=>.55,2=>-.55,_=>0}};}}
+ public static int Focus {get=>!composition.DepthOfField?0:composition.ApertureFStop<2?2:1;set{if(value is <0 or >2)throw new ArgumentOutOfRangeException(nameof(value));Composition=composition with{DepthOfField=value>0,ApertureFStop=value==0?composition.ApertureFStop:Focuses[value].FStop};}}
+ public static CompositionSettings Composition {get=>composition;set{ArgumentNullException.ThrowIfNull(value);value.Validate();composition=value;}}
+ public static CompositionSettings CaptureComposition()=>composition with{};
+ public static void RestoreComposition(CompositionSettings? settings)=>Composition=settings is null?new():settings with{};
  public static int Rate {get;set;}
+ public static string? CustomFrameRate {get;set;}
+ public static bool Video {get;set;}=true;
+ public static VideoFrameRate FrameRate=>VideoFrameRate.Parse(CustomFrameRate??Fps.ToString(System.Globalization.CultureInfo.InvariantCulture));
  public static bool OpenFolderWhenDone {get;set;}=!NativePlacement.Offscreen;
  public static readonly string DefaultOutputFolder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"VALORANT Movie Maker","Renders");
  public static string OutputFolder {get;set;}=DefaultOutputFolder;
@@ -30,7 +38,7 @@ static class RenderSettings
  public static int Samples=>Quality==0?0:int.TryParse(Environment.GetEnvironmentVariable("MVM_EXPORT_SPP"),out var n)&&Environment.GetEnvironmentVariable("MVM_EXPORT_PATHTRACE")=="1"&&Quality==Initial()?Math.Clamp(n,1,65536):Qualities[Quality].Samples;
  public static int ExportWidth=>Sizes[Size].Width;public static int ExportHeight=>Sizes[Size].Height;
  public static int Fps=>Rates[Rate];
- public static double FStop=>Focuses[Focus].FStop;
+ public static double FStop=>composition.DepthOfField?composition.ApertureFStop:0;
  public static string? LookName=>Look switch{1=>"warm",2=>"cold",_=>null};
  public static double SecondsPerFrame(int quality,int size){var s=Sizes[size];return quality==0?.15:s.Width*(double)s.Height*Qualities[quality].Samples/15e6+1;}
  public static string Duration(double seconds)=>seconds<60?$"{Math.Max(1,seconds):0} s":seconds<3600?$"{seconds/60:0.#} min":$"{(int)(seconds/3600)} h {(int)(seconds%3600/60)} min";

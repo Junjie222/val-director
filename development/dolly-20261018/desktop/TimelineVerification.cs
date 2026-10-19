@@ -96,32 +96,55 @@ static class TimelineVerification
   var iris=I(1646);Check(iris>=0&&f.Players[iris].CodenameOnly&&f.Players.Count(p=>p.CodenameOnly)==1&&f.Players.All(p=>p.TeamInferred)&&f.Players.Where((p,i)=>i!=iris).All(p=>p.AgentInferred&&p.Codename.Length>0),
    "Fixture flags: 9 agent display names inferred from codenames, Iris #1646 codename only, every team inferred",string.Join(" | ",f.Players.Select(p=>$"{p.Label} agent {(p.CodenameOnly?"codename":p.AgentInferred?"inferred":"recorded")}")));
   var log=new List<string>();
-  var seq=new SequencerTimeline{PointerForChecks=()=>cursor};
+  var seq=new SequencerTimeline{CoverageVisible=true,PointerForChecks=()=>cursor};
   seq.Scrub+=ms=>log.Add($"Scrub:{ms}");seq.KeyClicked+=i=>log.Add($"KeyClicked:{i}");seq.KeyMoved+=(i,ms)=>log.Add($"KeyMoved:{i}:{ms}");seq.KeyContext+=i=>log.Add($"KeyContext:{i}");
   TimelineMarker? clicked=null;seq.MarkerClicked+=m=>{clicked=m;log.Add($"MarkerClicked:{m.TimeMs}");};seq.PlayerSelected+=i=>log.Add($"PlayerSelected:{i}");
   long[] keyTimes=[459000,461500,463000,465200,467000,469500];var keys=keyTimes.Select((t,i)=>Key(t,90+i*2)).ToList();
   seq.SetRange(0,1016006,true);seq.SetMatch(f.Rounds,f.Players,f.Markers,rec);seq.SetCoverage(f.Coverage,"POV · Gekko #1510");seq.SetKeys(keys,"Shot camera",1);seq.Playhead=462000;
   Lay(seq,1600);double Lane(string kind,int player=-1){var l=seq.LaneForChecks(kind,player)??throw new InvalidOperationException("Missing lane "+kind);return l.Top+l.Height/2;}
-  const double collapsed=SequencerTimeline.RulerHeight+SequencerTimeline.RoundsHeight+SequencerTimeline.KillsHeight+SequencerTimeline.CoverageHeight+SequencerTimeline.RowHeight+SequencerTimeline.BottomPad;
+  const double collapsed=SequencerTimeline.RulerHeight+SequencerTimeline.WorkAreaHeight+SequencerTimeline.RoundsHeight+SequencerTimeline.KillsHeight+SequencerTimeline.CoverageHeight+SequencerTimeline.RowHeight+SequencerTimeline.BottomPad;
   Check(Math.Abs(seq.DesiredSize.Height-collapsed)<.01,"MeasureOverride returns the needed height (ruler + Rounds + Kills + coverage + keys)",$"{seq.DesiredSize.Height} vs {collapsed}");
   Check(seq.ViewStart==0&&seq.ViewEnd==1016006,"SetRange(fit) shows the whole match 0–1,016,006 ms",$"{seq.ViewStart}–{seq.ViewEnd}");
   Render(seq,1600,"timeline-match-collapsed.png","Whole match, players collapsed, selected = recording player #1510");
-  Check(seq.KillsCaptionForChecks=="agents & teams inferred","The Kills header always shows the 'agents & teams inferred' caption",seq.KillsCaptionForChecks??"none");
+  Check(seq.KillsCaptionForChecks=="2 kills · 6 deaths"&&seq.SelectedHeaderForChecks.StartsWith("Gekko #1510"),"The selected-player header names the player and spells out their kills/deaths",seq.SelectedHeaderForChecks);
   Move(seq,new Point(40,Lane("Kills")));var killsTip=seq.HoverText??"";
-  Check(killsTip.Contains("Agent names and teams inferred")&&killsTip.Contains("Iris = codename, display name unknown")&&killsTip.Contains("Person names are not decoded"),"Kills header hover says agent names and teams are inferred, Iris is a codename and names are not decoded",killsTip.Replace("\n"," / "));
-  Check(seq.LabelsDrawn.Count>=5&&seq.LabelsDrawn.All(l=>l.Contains("Gekko #1510")),"Whole-match view labels only the selected player's kills/deaths (short 'Agent › Agent' labels)",string.Join(" | ",seq.LabelsDrawn));
-  Check(seq.LabelsDrawn.Contains("Gekko #1510 › Iso")&&seq.LabelsDrawn.Contains("Sova › Gekko #1510"),"Duplicate agents get their #number (two Gekkos/Reynas); kill and death labels drawn","");
-  var byTime=f.Markers.Where(m=>m.Kind==MatchEventKind.Kill).OrderBy(m=>m.TimeMs).ToList();var close=byTime.Zip(byTime.Skip(1)).First(z=>z.Second.TimeMs-z.First.TimeMs<2000);
+  Check(killsTip.Contains("Only this player's kills and deaths")&&killsTip.Contains("Agent names and teams inferred")&&killsTip.Contains("Person names are not decoded"),"Selected-event header explains strict scope and retains the selected player's evidence notes",killsTip.Replace("\n"," / "));
+  Check(seq.LabelsDrawn.Count>=5&&seq.LabelsDrawn.All(l=>l.StartsWith("Kill:")||l.StartsWith("Death:"))&&!seq.LabelsDrawn.Any(l=>l.Contains("›")),"Whole-match labels use selected-perspective Kill/Death text and explicit counts for clusters",string.Join(" | ",seq.LabelsDrawn));
+  Check(seq.SelectedEventsForChecks.Any(e=>e.Label=="Kill: Iso")&&seq.SelectedEventsForChecks.Any(e=>e.Label=="Death: Sova"),"Kill and death labels name the counterparty from the selected player's perspective","");
+  var byTime=f.Markers.Where(m=>m.Kind==MatchEventKind.Kill).OrderBy(m=>m.TimeMs).ToList();var involved=byTime.Where(m=>m.Player==rec||m.OtherPlayer==rec).ToList();var close=involved.Zip(involved.Skip(1)).First(z=>z.Second.TimeMs-z.First.TimeMs<2000);
   Move(seq,new Point(seq.XForChecks((close.First.TimeMs+close.Second.TimeMs)/2d),Lane("Kills")+6));
   Check((seq.HoverText??"").Contains("events here · zoom in to separate"),"Hover over overlapping kill markers lists them and suggests zooming in",seq.HoverText?.Replace("\n"," / ")??"");
   Render(seq,1600,"timeline-match-hover-cluster.png","Whole match, hover over two kills less than 2 s apart");
-  var dedupe=new SequencerTimeline();dedupe.SetMatch(f.Rounds,f.Players,[..f.Markers,..byTime.Select(m=>new TimelineMarker(m.TimeMs+12,m.OtherPlayer,m.Player,MatchEventKind.Death,m.Label))],rec);var withDeaths=dedupe.KillMarksForChecks;
+  var dedupe=new SequencerTimeline{CoverageVisible=true,AllKillsVisible=true};dedupe.SetMatch(f.Rounds,f.Players,[..f.Markers,..byTime.Select(m=>new TimelineMarker(m.TimeMs+12,m.OtherPlayer,m.Player,MatchEventKind.Death,m.Label))],rec);var withDeaths=dedupe.KillMarksForChecks;
   dedupe.SetMatch(f.Rounds,f.Players,[..f.Markers,new TimelineMarker(5000,0,-1,MatchEventKind.Death,"world")],rec);
   Check(withDeaths==70&&dedupe.KillMarksForChecks==71,"A Death marker that repeats a Kill is drawn once; a Death without a Kill (world) is still drawn",$"{withDeaths} / {dedupe.KillMarksForChecks}");
-  // expand players via the Kills header
-  Click(seq,new Point(40,Lane("Kills")));Lay(seq,1600);
-  Check(seq.PlayersExpanded&&Math.Abs(seq.DesiredSize.Height-(collapsed+10*SequencerTimeline.PlayerHeight))<.01,"Clicking the Kills header expands one row per player and MeasureOverride grows by 10 rows",$"{seq.DesiredSize.Height}");
-  Check(log.Count==0,"Header click raises no scrub/marker/key event",string.Join(",",log));
+  // Reproduce the reported Iso 7/6 screenshot with the actual bundled display-name mapping and exact recorded events.
+  var userMatch=MatchData.LoadBundled();var iso=userMatch.Players.Single(p=>p.AgentName=="Iso").Index;var jett=userMatch.Players.Single(p=>p.CharacterGuid==866).Index;
+  var userSeq=new SequencerTimeline{PointerForChecks=()=>cursor};userSeq.SetRange(0,userMatch.DurationMs,true);userSeq.SetMatch(TimelineFeed.Rounds(userMatch),TimelineFeed.Players(userMatch),TimelineFeed.Markers(userMatch),jett);userSeq.SetKeys([],"Campath 1",-1);userSeq.AllKillsVisible=true;userSeq.SelectedPlayer=iso;
+  var isoExpected=userMatch.Kills.Where(k=>k.Killer==iso||k.Victim==iso).ToArray();var isoEvents=userSeq.SelectedEventsForChecks;
+  f.Facts["iso_selected_events"]=isoEvents.Select(e=>new{e.TimeMs,e.Killer,e.Victim,e.Kind,e.Label,ColorArgb=$"{e.Color:X8}"}).ToArray();f.Facts["iso_match_data_sha256"]=MatchData.MatchDataSha256;
+  Check(isoEvents.Count==13&&isoEvents.Count(e=>e.Kind=="Kill")==7&&isoEvents.Count(e=>e.Kind=="Death")==6&&isoEvents.Select(e=>(e.TimeMs,e.Killer,e.Victim)).SequenceEqual(isoExpected.Select(k=>(k.TimeMs,k.Killer,k.Victim))),"All-events on then selecting Iso retains exactly his 7 kills and 6 deaths with original times/participants");
+  Check(userSeq.VisibleKillMarksForChecks==13&&userSeq.MatchEventMarksForChecks==70&&userSeq.LaneForChecks("MatchEvents") is not null&&userSeq.SelectedHeaderForChecks=="Iso · 7 kills · 6 deaths","Global events occupy their own named lane and cannot alter Iso's selected-event count/header");
+  Check(isoEvents.All(e=>e.Label.StartsWith(e.Kind+": ")&&e.Color==(e.Kind=="Kill"?SequencerTimeline.KillArgb:SequencerTimeline.DeathArgb))&&isoEvents.Any(e=>e.TimeMs==77639&&e.Label=="Death: Miks")&&isoEvents.Any(e=>e.TimeMs==248774&&e.Label=="Kill: Jett"),"Iso labels say Kill: Jett / Death: Miks and use teal kills/red deaths independent of team");
+  Lay(userSeq,1600);double UserLane(string kind){var row=userSeq.LaneForChecks(kind)!.Value;return row.Top+row.Height/2;}
+  Move(userSeq,new Point(20,UserLane("MatchEvents")));Check((userSeq.HoverText??"").StartsWith("Match events"),"The separate global lane is explicitly identified as Match events");
+  var unrelated=userMatch.Kills.First(k=>k.Killer!=iso&&k.Victim!=iso&&isoExpected.All(e=>Math.Abs(e.TimeMs-k.TimeMs)>2000));userSeq.Fit(unrelated.TimeMs-1000,unrelated.TimeMs+1000);Lay(userSeq,1600);
+  Move(userSeq,new Point(userSeq.XForChecks(unrelated.TimeMs),UserLane("Kills")));Check(userSeq.HoverText is null,"An unrelated kill is neither rendered nor hit-tested in Iso's lane even with Match events enabled");
+  Move(userSeq,new Point(userSeq.XForChecks(unrelated.TimeMs),UserLane("MatchEvents")));Check(userSeq.HoverText is not null,"The same recorded unrelated kill remains reachable in the separate Match events lane");
+  userSeq.AllKillsVisible=false;userSeq.Fit(0,userMatch.DurationMs);Render(userSeq,1600,"timeline-iso-match-strict.png","Iso's strict 7-kill / 6-death match overview with explicit cluster counts");
+  Check(userSeq.LaneForChecks("MatchEvents") is null&&userSeq.VisibleKillMarksForChecks==13&&userSeq.LabelsDrawn.All(l=>l.StartsWith("Kill:")||l.StartsWith("Death:")),"Disabling Match events removes its lane without changing selected events or their explicit labels");
+  Move(userSeq,new Point(userSeq.XForChecks((508441+525654+535488+540377)/4d),UserLane("Kills")-10));Check(userSeq.LabelsDrawn.Contains("Kill: 4")&&(userSeq.HoverText??"").StartsWith("4 events here")&&!(userSeq.HoverText??"").Contains("›"),"Iso's four clustered Round 4 kills have an explicit count and a hover card listing all four selected-perspective events");Render(userSeq,1600,"timeline-iso-four-kills-cluster.png","Hovering Iso's explicit four-kill overview label");
+  userSeq.Fit(173857,300654);Render(userSeq,1600,"timeline-iso-round2.png","Iso in Round 2: Kill: Jett and Death: Gekko #1510");Check(userSeq.LabelsDrawn.Contains("Kill: Jett")&&userSeq.LabelsDrawn.Contains("Death: Gekko #1510"),"Round view separates Iso's kill of Jett from his death to Gekko");
+  foreach(var expectedEvent in isoEvents)
+  {
+   userSeq.Fit(expectedEvent.TimeMs-1000,expectedEvent.TimeMs+1000);Lay(userSeq,1600);Move(userSeq,new Point(0,0));var eventPixels=Pixels(userSeq,1600);var row=userSeq.LaneForChecks("Kills")!.Value;
+   Check(userSeq.LabelsDrawn.Contains(expectedEvent.Label)&&At(eventPixels,1600,Math.Floor(userSeq.XForChecks(expectedEvent.TimeMs)),row.Top+30)==expectedEvent.Color,$"Iso {expectedEvent.Kind.ToLowerInvariant()} at {expectedEvent.TimeMs} ms renders the exact counterparty label and semantic tick color");
+  }
+  userSeq.Fit(67639,87639);Lay(userSeq,1600);Move(userSeq,new Point(userSeq.XForChecks(77639),UserLane("Kills")));Check((userSeq.HoverText??"").StartsWith("Iso died to Miks")&&!(userSeq.HoverText??"").Contains("›"),"The death hover explicitly says Iso died to Miks without a generic killer/victim arrow");Render(userSeq,1600,"timeline-iso-death-detail.png","20-second view of Iso's recorded death to Miks");
+  userSeq.SelectedPlayer=jett;Check(userSeq.SelectedEventsForChecks.All(e=>e.Color==(e.Kind=="Kill"?SequencerTimeline.KillArgb:SequencerTimeline.DeathArgb)),"Changing to the other team preserves the same kill/death color meanings");
+  // Player rows are explicit detail tracks, never an incidental click on the selected-player header.
+  Click(seq,new Point(40,Lane("Kills")));Lay(seq,1600);Check(!seq.PlayersExpanded&&log.Count==0,"The selected-player header cannot reveal other players or scrub",string.Join(",",log));seq.PlayersExpanded=true;Lay(seq,1600);
+  Check(seq.PlayersExpanded&&Math.Abs(seq.DesiredSize.Height-(collapsed+10*SequencerTimeline.PlayerHeight))<.01,"Explicit player-row toggle grows the timeline by exactly ten rows",$"{seq.DesiredSize.Height}");
   var order=TimelineInk.TeamOrder(f.Players);var rowTops=order.Select(i=>seq.LaneForChecks("Player",i)!.Value.Top).ToList();
   Check(rowTops.SequenceEqual(rowTops.Order())&&order.Take(5).All(i=>f.Players[i].Team=='A'),"Player rows: team A first, then team B, below the Kills row");
   Render(seq,1600,"timeline-match-expanded.png","Whole match, one row per player (team bar, agent, K/D; alive bars, kills ▲, deaths ✕, ultimates ◇, plants)");
@@ -129,7 +152,7 @@ static class TimelineVerification
   seq.Fit(173857,293434);Lay(seq,1600);log.Clear();
   var kill=f.Markers.Single(m=>m.TimeMs==259577&&m.Kind==MatchEventKind.Kill);var death=f.Markers.Single(m=>m.TimeMs==260859&&m.Kind==MatchEventKind.Kill);
   Move(seq,new Point(seq.XForChecks(259577),Lane("Kills")+4));var hover=seq.HoverText??"";
-  Check(hover.Contains("Gekko · B · #1510  ›  Iso · A · #1204")&&hover.Contains("Sheriff · headshot")&&hover.Contains("4:19.577")&&hover.Contains("R2"),"Hover on a kill marker shows killer › victim, weapon, headshot, time and round",hover.Replace("\n"," / "));
+  Check(hover.Contains("Gekko #1510 killed Iso · A · #1204")&&hover.Contains("Sheriff · headshot")&&hover.Contains("4:19.577")&&hover.Contains("R2"),"Hover describes the selected player killing the counterparty, with weapon, headshot, time and round",hover.Replace("\n"," / "));
   Check(hover.Contains("Agent names and teams inferred"),"The kill hover card carries the 'Agent names and teams inferred' line",hover.Replace("\n"," / "));
   Render(seq,1600,"timeline-round2-hover-kill.png","Round 2, hover card on #1510's Sheriff headshot kill");
   Click(seq,new Point(seq.XForChecks(259577)+2,Lane("Kills")));
@@ -152,9 +175,10 @@ static class TimelineVerification
   Check(irisHead.Contains("Iris: recorded agent codename; display name unknown offline")&&irisHead.Contains("Team B: inferred, not recorded")&&!irisHead.Contains("display name inferred"),"Iris's row header hover: recorded codename, display name unknown, team inferred",irisHead.Replace("\n"," / "));
   Move(seq,new Point(60,Lane("Player",I(658))));var sovaHead=seq.HoverText??"";
   Check(sovaHead.Contains("Sova: display name inferred from agent codename Hunter")&&sovaHead.Contains("Team A: inferred, not recorded")&&sovaHead.Contains("Person names are not decoded"),"Sova's row header hover: display name inferred from codename Hunter, team inferred",sovaHead.Replace("\n"," / "));
-  seq.SelectedPlayer=rec;seq.Fit(70000,85000);Lay(seq,1600);Move(seq,new Point(seq.XForChecks(77639),Lane("Kills")+4));var irisKill=seq.HoverText??"";
-  Check(irisKill.Contains("Iris · B · #1646  ›  Iso · A · #1204")&&irisKill.Contains("Agent names and teams inferred · Iris = codename, display name unknown"),"Hover on Iris's kill marks Iris as a codename and the other agent/team as inferred",irisKill.Replace("\n"," / "));
+  seq.SelectedPlayer=I(1204);seq.Fit(70000,85000);Lay(seq,1600);Move(seq,new Point(seq.XForChecks(77639),Lane("Kills")+4));var irisKill=seq.HoverText??"";
+  Check(irisKill.Contains("Iso died to Iris · B · #1646")&&irisKill.Contains("Agent names and teams inferred · Iris = codename, display name unknown"),"Iso's death hover marks the historical fixture's Iris as a codename and the other agent/team as inferred",irisKill.Replace("\n"," / "));
   Render(seq,1600,"timeline-round1-hover-iris-kill.png","Round 1, hover on Iris #1646's kill (codename-only agent, expanded rows)");
+  seq.SelectedPlayer=rec;
   // keys: click, drag, snap, right-click, tiny drag
   seq.Fit(456000,472000);Lay(seq,1600);log.Clear();var ky=Lane("Keys");
   Click(seq,new Point(seq.XForChecks(461500)+3,ky));Check(log.SequenceEqual(["KeyClicked:1"]),"Click on a key raises KeyClicked(index) only",string.Join(",",log));
@@ -224,12 +248,12 @@ static class TimelineVerification
   Check(tipOnly.StartsWith("POV camera only")&&tipOnly.Contains("Weapon not rebuilt")&&tipWeapon.StartsWith("POV + weapon")&&tipWeapon.Contains("weapon rebuilt")&&new[]{tipOnly,tipWeapon,tipHead}.All(t=>t.Contains(basis)&&!t.Contains("Recorded camera",StringComparison.OrdinalIgnoreCase)),
    "Coverage hovers (camera-only band, weapon band, header) say the camera comes from recorded position + view angles with an assumed eye height, not 'recorded camera'",string.Join(" || ",new[]{tipOnly,tipWeapon,tipHead}.Select(t=>t.Replace("\n"," / "))));
   seq.Fit(440000,480000);Lay(seq,1600);
-  Click(seq,new Point(40,Lane("Kills")));Lay(seq,1600);Check(!seq.PlayersExpanded&&Math.Abs(seq.DesiredSize.Height-collapsed)<.01,"Second Kills header click collapses the player rows");
+  seq.PlayersExpanded=false;Lay(seq,1600);Check(Math.Abs(seq.DesiredSize.Height-collapsed)<.01,"Explicitly hiding player rows releases their measured height");
   var toggles=0;seq.PlayersExpandedChanged+=_=>toggles++;var kh=Lane("Kills");Down(seq,MouseButton.Left,new Point(40,kh),1);Up(seq,MouseButton.Left,new Point(40,kh));Down(seq,MouseButton.Left,new Point(40,kh),2);Up(seq,MouseButton.Left,new Point(40,kh));
-  Check(toggles==1&&seq.PlayersExpanded,"Double-click on the Kills header toggles the player rows once (expand, not expand + collapse)",$"{toggles} toggle(s), expanded {seq.PlayersExpanded}");seq.PlayersExpanded=false;
+  Check(toggles==0&&!seq.PlayersExpanded,"Double-clicking the selected-player header never reveals all-player rows",$"{toggles} toggle(s), expanded {seq.PlayersExpanded}");seq.PlayersExpanded=false;
   // pre-dolly API keeps working until integration replaces it
-  var legacy=new SequencerTimeline();legacy.SetRange(458000,472000,true);legacy.SetTracks([new ReplaySegment(458759,470228)],keys,"Shot camera",2,null);Lay(legacy,1600);
-  Check(Math.Abs(legacy.DesiredSize.Height-(SequencerTimeline.RulerHeight+SequencerTimeline.CoverageHeight+SequencerTimeline.RowHeight+SequencerTimeline.BottomPad))<.01&&legacy.LaneForChecks("Coverage") is not null&&legacy.LaneForChecks("Keys") is not null,"Old SetTracks API still renders (windows as POV + weapon coverage, keys row)");
+  var legacy=new SequencerTimeline{CoverageVisible=true,AllKillsVisible=true};legacy.SetRange(458000,472000,true);legacy.SetTracks([new ReplaySegment(458759,470228)],keys,"Shot camera",2,null);Lay(legacy,1600);
+  Check(Math.Abs(legacy.DesiredSize.Height-(SequencerTimeline.RulerHeight+SequencerTimeline.WorkAreaHeight+SequencerTimeline.CoverageHeight+SequencerTimeline.RowHeight+SequencerTimeline.BottomPad))<.01&&legacy.LaneForChecks("Coverage") is not null&&legacy.LaneForChecks("Keys") is not null,"Old SetTracks API still renders (work area, windows as POV + weapon coverage, keys row)");
   Render(legacy,1600,"timeline-legacy-settracks.png","Old SetTracks call (current NativeStageWindow) on the new control");
   var lc=legacy.RenderCount;legacy.SetTracks([new ReplaySegment(458759,470228)],[..keys.Select(Copy)],"Shot camera",2,null);Lay(legacy,1600);var legacySame=legacy.RenderCount-lc;
   legacy.SetTracks([new ReplaySegment(458759,470228)],keys,"Shot camera",2,(460000,466000));Lay(legacy,1600);var legacyRange=legacy.RenderCount-lc;
@@ -237,15 +261,15 @@ static class TimelineVerification
   var threw="";
   try
   {
-   var bare=new SequencerTimeline{PointerForChecks=()=>cursor};Lay(bare,1600);Wheel(bare,new Point(800,20),120);Wheel(bare,new Point(800,20),-120);Pixels(bare,1600);bare.Fit(0,1);
+   var bare=new SequencerTimeline{CoverageVisible=true,AllKillsVisible=true,PointerForChecks=()=>cursor};Lay(bare,1600);Wheel(bare,new Point(800,20),120);Wheel(bare,new Point(800,20),-120);Pixels(bare,1600);bare.Fit(0,1);
    bare.SetRange(0,50,true);Wheel(bare,new Point(800,20),120);Pixels(bare,1600);bare.Fit(10,20);Down(bare,MouseButton.Left,new Point(800,40),2);Up(bare,MouseButton.Left,new Point(800,40));
-   var thin=new SequencerTimeline{PlayersExpanded=true,PointerForChecks=()=>cursor};thin.SetRange(0,1016006,true);thin.SetMatch(f.Rounds,f.Players,f.Markers,rec);thin.SetCoverage(f.Coverage,"POV · Gekko #1510");
+   var thin=new SequencerTimeline{CoverageVisible=true,AllKillsVisible=true,PlayersExpanded=true,PointerForChecks=()=>cursor};thin.SetRange(0,1016006,true);thin.SetMatch(f.Rounds,f.Players,f.Markers,rec);thin.SetCoverage(f.Coverage,"POV · Gekko #1510");
    thin.SetTracks([],keys,"Shot camera",1,(460000,466000));thin.SetCoverage(f.Coverage,"POV · Gekko #1510");Pixels(thin,120);Wheel(thin,new Point(60,40),120);Pixels(thin,60);
    var tinyStrip=new PlayersStrip();tinyStrip.SetPlayers(f.Players,rec);Pixels(tinyStrip,200);
   }
   catch(Exception error){threw=error.GetType().Name+": "+error.Message;}
   Check(threw.Length==0,"No exception before SetRange, with a range under 100 ms, or narrower than the 168 px header (wheel, fit, double-click, render)",threw);
-  var narrow=new SequencerTimeline{PlayersExpanded=true};narrow.SetRange(0,1016006,true);narrow.SetMatch(f.Rounds,f.Players,f.Markers,rec);narrow.SetCoverage(f.Coverage,"POV · Gekko #1510");narrow.SetKeys(keys,"Shot camera",-1);narrow.Playhead=462000;
+  var narrow=new SequencerTimeline{CoverageVisible=true,AllKillsVisible=true,PlayersExpanded=true};narrow.SetRange(0,1016006,true);narrow.SetMatch(f.Rounds,f.Players,f.Markers,rec);narrow.SetCoverage(f.Coverage,"POV · Gekko #1510");narrow.SetKeys(keys,"Shot camera",-1);narrow.Playhead=462000;
   Render(narrow,1100,"timeline-match-expanded-1100.png","Minimum window width (1100 px)");
   // ---- players strip
   var strip=new PlayersStrip{PointerForChecks=()=>cursor};var picked=new List<int>();strip.PlayerSelected+=i=>picked.Add(i);strip.SetPlayers(f.Players,rec);Lay(strip,1600);
@@ -270,7 +294,7 @@ static class TimelineVerification
   strip.SetPlayers(f.Players,rec);Render(strip,1100,"strip-1100.png","Players strip at 1100 px");var nr=Enumerable.Range(0,10).Select(i=>strip.ChipRectForChecks(i)!.Value).ToList();var ar=strip.ArrowRectsForChecks();
   Check(nr.All(r=>r.Left>=ar.Prev.Right&&r.Right<=ar.Next.Left)&&nr.Zip(nr.Skip(1)).All(z=>z.First.Right<=z.Second.Left||z.Second.Right<=z.First.Left),"At 1100 px the chips shrink without overlapping each other or the arrows",$"chip {nr[0].Width:0.#} px");
   // composite as it sits in the timeline panel
-  var composite=new StackPanel{Background=TimelineInk.B(0xFF1C1C1C)};var seq2=new SequencerTimeline{PlayersExpanded=true};seq2.SetRange(0,1016006,false);seq2.Fit(427238,547537);seq2.SetMatch(f.Rounds,f.Players,f.Markers,rec);seq2.SetCoverage(f.Coverage,"POV · Gekko #1510");seq2.SetKeys(keys,"Shot camera",1);seq2.Playhead=462000;
+  var composite=new StackPanel{Background=TimelineInk.B(0xFF1C1C1C)};var seq2=new SequencerTimeline{CoverageVisible=true,AllKillsVisible=true,PlayersExpanded=true};seq2.SetRange(0,1016006,false);seq2.Fit(427238,547537);seq2.SetMatch(f.Rounds,f.Players,f.Markers,rec);seq2.SetCoverage(f.Coverage,"POV · Gekko #1510");seq2.SetKeys(keys,"Shot camera",1);seq2.Playhead=462000;
   var strip2=new PlayersStrip();strip2.SetPlayers(f.Players,rec);composite.Children.Add(strip2);composite.Children.Add(seq2);Render(composite,1600,"composite-strip-timeline-round4.png","Strip above the timeline, round 4, expanded");
   var report=new Dictionary<string,object>{["mode"]="--verify-timeline",["data_folder"]=folder,["fixture_sha256_pinned"]=true,["facts"]=f.Facts,["checks"]=checks,["passed"]=checks.Count-failed,["failed"]=failed,["renders"]=renders,
    ["input_method"]="Synthesized WPF routed events (Mouse.MouseDown/MouseUp/MouseMove/MouseWheel) raised on the controls with no PresentationSource; positions injected through PointerForChecks; ClickCount set through the internal setter for double-clicks.",

@@ -1,0 +1,56 @@
+using System.IO;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Windows.Media.Media3D;
+namespace ValorantMvm;
+
+// Recorded actor lifecycle and equipment only. Cooked visual resources are bound separately;
+// a channel close never invents a damage cause, and a spawn never invents a projectile path.
+internal sealed class AbilityData
+{
+ internal const string DataSha256="48c0f7790b2196bae26c82f12610e3e19fecc652e5c4504f56da37c0f6071dcb";
+ internal sealed record Object(int ActorGuid,string ClassPath,string ArchetypePath,string Kind,long StartMs,long EndMsExclusive,bool EndRecorded,Point3D LocationCm,double YawDeg,int ContextCharacterGuid)
+ {internal bool Active(long timeMs)=>timeMs>=StartMs&&timeMs<EndMsExclusive;}
+ internal sealed record Equipment(int Player,int CharacterGuid,int ActorGuid,string ClassName,long StartMs,long EndMsExclusive)
+ {internal bool Active(long timeMs)=>timeMs>=StartMs&&timeMs<EndMsExclusive;}
+ internal sealed record Realm(int Player,int CharacterGuid,int ArenaGuid,long StartMs,long EndMsInclusive,int RecordedSamples)
+ {internal bool Active(long timeMs)=>timeMs>=StartMs&&timeMs<=EndMsInclusive;}
+ internal IReadOnlyList<Object> WorldObjects {get;}
+ internal IReadOnlyList<Equipment> EquipmentIntervals {get;}
+ internal IReadOnlyList<Realm> RealmIntervals {get;}
+ internal long DurationMs {get;}
+ internal static string DirectoryPath=>Path.Combine(AppContext.BaseDirectory,"source-abilities");
+ internal static bool Available=>Environment.GetEnvironmentVariable("MVM_ABILITIES_OFF")!="1"&&File.Exists(Path.Combine(DirectoryPath,"ability-data.json"));
+ static readonly object gate=new();static AbilityData? bundled;
+ internal static AbilityData LoadBundled(){lock(gate)return bundled??=Load(DirectoryPath);}
+ AbilityData(Object[] objects,Equipment[] equipment,Realm[] realms,long duration){WorldObjects=objects;EquipmentIntervals=equipment;RealmIntervals=realms;DurationMs=duration;}
+ static void Need(bool condition,string message){if(!condition)throw new InvalidDataException("Recorded abilities are inconsistent: "+message);}
+ internal static AbilityData Load(string directory)
+ {
+  var bytes=File.ReadAllBytes(Path.Combine(directory,"ability-data.json"));
+  Need(bytes.Length is >0 and <(8<<20)&&Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()==DataSha256,"data hash changed");
+  using var doc=JsonDocument.Parse(bytes);var d=doc.RootElement;var duration=d.GetProperty("duration_ms").GetInt64();
+  Need(d.GetProperty("schema").GetString()=="mvm-ability-data-1"&&d.GetProperty("source_replay_sha256").GetString()==ReplayClip.ExpectedReplaySha256&&duration==MatchData.ExpectedDurationMs,"source identity");
+  var objects=d.GetProperty("objects").EnumerateArray().Select(x=>
+  {var p=x.GetProperty("location_source_cm");return new Object(x.GetProperty("actor_guid").GetInt32(),x.GetProperty("class_path").GetString()!,x.GetProperty("archetype_path").GetString()!,x.GetProperty("kind").GetString()!,x.GetProperty("start_ms").GetInt64(),x.GetProperty("end_ms_exclusive").GetInt64(),x.GetProperty("end_recorded").GetBoolean(),new(p[0].GetDouble(),-p[1].GetDouble(),p[2].GetDouble()),x.GetProperty("rotation_source_deg").GetProperty("yaw").GetDouble(),x.GetProperty("effect_context_character_guid").GetInt32());}).ToArray();
+  var equipment=d.GetProperty("equipment").EnumerateArray().Select(x=>new Equipment(x.GetProperty("player_index").GetInt32(),x.GetProperty("character_guid").GetInt32(),x.GetProperty("actor_guid").GetInt32(),x.GetProperty("class_name").GetString()!,x.GetProperty("start_ms").GetInt64(),x.GetProperty("end_ms_exclusive").GetInt64())).ToArray();
+  var realms=d.GetProperty("realm_intervals").EnumerateArray().Select(x=>new Realm(x.GetProperty("player_index").GetInt32(),x.GetProperty("character_guid").GetInt32(),x.GetProperty("arena_guid").GetInt32(),x.GetProperty("start_ms").GetInt64(),x.GetProperty("end_ms_inclusive").GetInt64(),x.GetProperty("sample_count").GetInt32())).ToArray();
+  Need(objects.Length==518&&objects.Select(x=>x.ActorGuid).Distinct().Count()==objects.Length,"actor identities");
+  Need(objects.All(x=>x.StartMs>=0&&x.StartMs<x.EndMsExclusive&&x.EndMsExclusive<=duration+1&&double.IsFinite(x.LocationCm.X)&&double.IsFinite(x.LocationCm.Y)&&double.IsFinite(x.LocationCm.Z)),"actor bounds");
+  Need(objects.Count(x=>x.Kind=="iso_orb")==5&&objects.Count(x=>x.Kind=="iso_shield")==8&&objects.Count(x=>x.Kind=="iso_arena")==2,"source Iso object counts");
+  Need(equipment.Length==219&&equipment.All(x=>x.Player is >=0 and <10&&x.StartMs>=0&&x.StartMs<x.EndMsExclusive&&x.EndMsExclusive<=duration+1),"equipment bounds");
+  Need(realms.Length==2&&realms.All(x=>x.StartMs<=x.EndMsInclusive&&x.RecordedSamples>0&&objects.Any(o=>o.ActorGuid==x.ArenaGuid&&o.Kind=="iso_arena")),"realm identity");
+  return new(objects,equipment,realms,duration);
+ }
+ internal IReadOnlyList<Object> At(long timeMs)=>timeMs<0||timeMs>DurationMs?[]:WorldObjects.Where(x=>x.Active(timeMs)).ToArray();
+ internal Equipment? EquippedAt(int player,long timeMs)=>EquipmentIntervals.LastOrDefault(x=>x.Player==player&&x.Active(timeMs));
+ internal bool InRealm(int player,long timeMs)=>RealmIntervals.Any(x=>x.Player==player&&x.Active(timeMs));
+ internal Realm? RealmAt(int player,long timeMs)=>RealmIntervals.FirstOrDefault(x=>x.Player==player&&x.Active(timeMs));
+ internal Point3D? RealmAnchorAt(int player,long timeMs)=>RealmAt(player,timeMs) is { } r?WorldObjects.First(x=>x.ActorGuid==r.ArenaGuid).LocationCm:null;
+ // The arena source sky hemisphere has 42 m radius (source mesh 150 cm * native CDO scale 28).
+ // This detects a camera inside a recorded arena's own space, including authored shot cameras.
+ internal bool CameraInRealm(CameraPose camera)=>WorldObjects.Where(x=>x.Kind=="iso_arena").Any(x=>
+ {var dx=camera.X-x.LocationCm.X;var dy=camera.Y-x.LocationCm.Y;return dx*dx+dy*dy<=4200d*4200&&camera.Z>=x.LocationCm.Z-100&&camera.Z<=x.LocationCm.Z+4200;});
+ internal bool CameraInRealm(CameraPose camera,long timeMs)=>ArenaForCamera(camera) is { } arena&&arena.Active(timeMs);
+ internal Object? ArenaForCamera(CameraPose camera)=>WorldObjects.FirstOrDefault(x=>x.Kind=="iso_arena"&&Math.Pow(camera.X-x.LocationCm.X,2)+Math.Pow(camera.Y-x.LocationCm.Y,2)<=4200d*4200&&camera.Z>=x.LocationCm.Z-100&&camera.Z<=x.LocationCm.Z+4200);
+}

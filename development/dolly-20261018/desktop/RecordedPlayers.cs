@@ -1,0 +1,370 @@
+using System.Buffers.Binary;
+using System.Numerics;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Windows.Media.Media3D;
+using NVector3=System.Numerics.Vector3;
+using NQuaternion=System.Numerics.Quaternion;
+namespace ValorantMvm;
+
+// Recorded roots, life intervals and equipment remain authoritative. Core animation selection,
+// phase, body yaw, attachment and default cosmetics are presentation estimates.
+sealed class RecordedPlayers
+{
+ internal sealed record Part(float[] Vertices,int[] Indices,Material Material,bool DoubleSided,bool Blend,bool OpaqueAlpha);
+ internal sealed record Instance(int Guid,int Player,Point3D Root,double Yaw,IReadOnlyList<Part> Parts,int BodyParts,int GunParts,string Equipment,string Pose,float Opacity=1,bool IsDead=false,long DeathAgeMs=0,string? CosmeticKey=null,string CosmeticStatus="");
+ sealed record Clip(string Name,int Offset,int Frames,float Length,float Rate,string Keyed,bool Additive,string AdditiveType,int Reference,int ReferenceFrame,string Unsafe);
+ internal sealed record AnimationState(int Player,long TimeMs,PlayerSample Sample,string Weapon,BodyMotion.State Motion,bool IsDead,long DeathTimeMs,long DeathAgeMs,string DeathClip,float Opacity);
+ readonly record struct Trs(NQuaternion Rotation,NVector3 Translation,NVector3 Scale)
+ {internal Matrix4x4 Matrix=>Matrix4x4.CreateScale(Scale)*Matrix4x4.CreateFromQuaternion(Rotation)*Matrix4x4.CreateTranslation(Translation);}
+ sealed record Primitive(NVector3[] Positions,NVector3[] Normals,NVector3[] Uv,int[] Joints,float[] Weights,int[] Indices,Appearance Appearance);
+ sealed record Appearance(Material Material,bool DoubleSided,bool Blend,bool OpaqueAlpha);
+ sealed class Rig
+ {
+  internal required string Code;internal required string[] Names;internal required int[] Parents,Joints,Core;internal required Trs[] Bind;
+  internal required Matrix4x4[] InverseBind;internal required string[] Modes;internal required bool[] Face;internal required Primitive[] Primitives;
+  internal readonly Dictionary<string,(Part[] Parts,Matrix4x4 Socket)> Cache=new();internal readonly Queue<string> Order=new();
+ }
+ readonly MatchData match;readonly Dictionary<string,Rig> rigs=new(StringComparer.Ordinal);readonly Dictionary<string,Part[]> weapons=new(StringComparer.Ordinal);readonly Dictionary<string,NVector3> weaponMuzzles=new(StringComparer.Ordinal);
+ readonly RecordedWeaponState? weaponStates;readonly CosmeticData? cosmetics;readonly Dictionary<string,Part[]> cosmeticWeapons=new(StringComparer.Ordinal);readonly Queue<string> cosmeticOrder=new();
+ readonly Dictionary<string,Clip> clips=new(StringComparer.Ordinal);readonly Dictionary<string,bool[]> defaultScaleFaults=new(StringComparer.Ordinal);readonly Dictionary<(string Family,bool Crouched,bool Positive),Clip> aimClips=[];readonly Clip[] clipIndex;readonly string[] coreNames;readonly int[] coreParents;readonly bool[] upperBones;readonly Trs[] coreBind;readonly float[] clipData;readonly BodyMotion motion;readonly MatchKill[][] deaths;readonly ShotEvents shots;
+ static readonly object gate=new();static RecordedPlayers? bundled;
+ internal const int PoseCacheLimitPerAgent=12;
+ internal const int CosmeticCacheLimit=12;
+ internal const double CrouchCapsuleReductionCm=20;
+ internal const long DeathLifetimeMs=8000,DeathFadeMs=2000;
+ internal static bool Available=>Environment.GetEnvironmentVariable("MVM_PLAYERS_OFF")!="1"&&File.Exists(Path.Combine(AppContext.BaseDirectory,"source-players","players-manifest.json"));
+ internal static RecordedPlayers LoadBundled(){lock(gate)return bundled??=new(Path.Combine(AppContext.BaseDirectory,"source-players"),MatchData.LoadBundled());}
+ internal int AgentCount=>rigs.Count;internal int WeaponCount=>weapons.Count;internal int CachedPoses=>rigs.Values.Sum(x=>x.Cache.Count);
+ internal int CorrectedDefaultScaleBones=>defaultScaleFaults.Values.Sum(x=>x.Count(v=>v));
+ internal int CachedCosmeticWeapons=>cosmeticWeapons.Count;
+ internal int LastCosmeticWeaponsDrawn {get;private set;}
+ internal int LastDefaultWeaponFallbacks {get;private set;}
+ internal IReadOnlyList<string> LastCosmeticKeys {get;private set;}=[];
+ internal string Evidence=>"Recorded player roots, life, equipment, raw movement modes, native weapon-state edges, view pitch, shot times and available carried cosmetic tuples; inferred Core graph/phase, UE base-mode candidate interpretation (VALORANT packing unvalidated), distance phase, additive blending and death variant; missing native cosmetics explicitly fall back";
+ static string Pin(string root,JsonElement item)
+ {
+  var relative=item.GetProperty("file").GetString()!;var path=Path.GetFullPath(Path.Combine(root,relative));
+  if(!path.StartsWith(Path.GetFullPath(root)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)||ProjectSession.Hash(path)!=item.GetProperty("sha256").GetString())throw new InvalidDataException("Player asset is missing or changed: "+relative);
+  return path;
+ }
+ internal RecordedPlayers(string root,MatchData source)
+ {
+  match=source;motion=new(source);deaths=source.Players.Select(p=>source.Kills.Where(k=>k.Victim==p.Index).ToArray()).ToArray();shots=ShotEvents.LoadBundled();weaponStates=RecordedWeaponState.Available?RecordedWeaponState.LoadBundled():null;cosmetics=File.Exists(Path.Combine(CosmeticData.DataDirectory,"cosmetic-data.json"))?CosmeticData.LoadBundled():null;using var manifest=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(root,"players-manifest.json")));var m=manifest.RootElement;
+  if(m.GetProperty("schema").GetString()!="mvm-player-assets-1")throw new InvalidDataException("Player asset schema is unsupported.");
+  using var library=JsonDocument.Parse(File.ReadAllBytes(Pin(root,m.GetProperty("clips_json"))));var lib=library.RootElement;
+  var bones=lib.GetProperty("skeleton").GetProperty("bones").EnumerateArray().ToArray();coreNames=bones.Select(x=>x.GetProperty("name").GetString()!).ToArray();
+  coreBind=bones.Select(UeTrs).ToArray();coreParents=bones.Select(x=>x.GetProperty("parent").GetInt32()).ToArray();upperBones=coreNames.Select((_,i)=>{for(var b=i;b>=0;b=coreParents[b])if(coreNames[b] is "Spine1" or "MasterWeaponAim")return true;return false;}).ToArray();
+  var binary=File.ReadAllBytes(Pin(root,m.GetProperty("clips_bin")));
+  if(!binary.AsSpan(0,8).SequenceEqual("MVMCLIPS"u8)||BinaryPrimitives.ReadInt32LittleEndian(binary.AsSpan(8))!=1||coreNames.Length!=121)throw new InvalidDataException("Player animation library header is unsupported.");
+  clipData=new float[binary.Length/4];Buffer.BlockCopy(binary,0,clipData,0,binary.Length);
+  var indexed=new List<Clip>();foreach(var c in lib.GetProperty("clips").EnumerateArray())
+  {
+   var unsafeBones=c.GetProperty("additiveUnreliableBones").GetString()??new string('0',coreNames.Length);var degenerate=c.GetProperty("degenerateBones").GetString()??new string('0',coreNames.Length);unsafeBones=new string(unsafeBones.Select((x,i)=>x=='1'||degenerate[i]=='1'?'1':'0').ToArray());
+   var reference=c.TryGetProperty("refPoseClipIndex",out var referenceValue)&&referenceValue.ValueKind==JsonValueKind.Number?referenceValue.GetInt32():-1;
+   var clip=new Clip(c.GetProperty("name").GetString()!,checked((int)c.GetProperty("byteOffset").GetInt64()/4),c.GetProperty("frameCount").GetInt32(),c.GetProperty("sequenceLengthSeconds").GetSingle(),c.GetProperty("keyRateHz").GetSingle(),c.GetProperty("keyedBones").GetString()!,c.GetProperty("isAdditive").GetBoolean(),c.GetProperty("additiveAnimType").GetString()!,reference,c.GetProperty("refFrameIndex").GetInt32(),unsafeBones);clips.Add(clip.Name,clip);indexed.Add(clip);
+  }
+  clipIndex=indexed.ToArray();
+  IdentifyDefaultScaleFaults();
+  // Some blendspace parameter labels swap Pitch/Yaw. Decoded weapon-master rotation
+  // checks establish N/S as vertical aim across all recovered gun families.
+  foreach(var clip in clipIndex)
+  {
+   var name=clip.Name;if(name.Contains("Alt",StringComparison.Ordinal)||!name.EndsWith("AimN_UB",StringComparison.Ordinal)&&!name.EndsWith("AimS_UB",StringComparison.Ordinal))continue;
+   var fields=name.Split('_');var family=fields.Length>4&&fields[3]=="S0"?fields[2]:"";aimClips.TryAdd((family,name.Contains("Crouch",StringComparison.Ordinal),name.EndsWith("AimN_UB",StringComparison.Ordinal)),clip);
+  }
+  var textureShare=new GltfScene.TextureShare();
+  foreach(var a in m.GetProperty("agents").EnumerateArray())
+  {
+   var code=a.GetProperty("code").GetString()!;var rigPath=Pin(root,a.GetProperty("rig"));var appearancePath=Pin(root,a.GetProperty("appearance"));var skeletonPath=Pin(root,a.GetProperty("skeleton"));
+   rigs.Add(code,ReadRig(code,rigPath,appearancePath,skeletonPath,textureShare));
+  }
+  if(rigs.Count!=8||match.Players.Any(p=>!rigs.ContainsKey(p.AgentCodename)))throw new InvalidDataException("The recorded player roster has no matching body asset.");
+  var weaponRoot=Path.Combine(root,"weapons");
+  var weaponManifest=Path.Combine(weaponRoot,"weapons-manifest.json");
+  using var weaponIndex=JsonDocument.Parse(ActorFixtureCatalog.ReadVerified(weaponManifest,GeneralPovWeapon.ManifestSha256,1<<20));
+  foreach(var weaponEntry in weaponIndex.RootElement.GetProperty("weapons").EnumerateArray())
+  {
+   var file=Pin(weaponRoot,weaponEntry);var weapon=GltfScene.Load(file,100,Path.GetFileNameWithoutExtension(file),textureShare);var parts=new List<Part>();
+   foreach(var model in weapon.Model.Children.OfType<GeometryModel3D>())
+   {if(model.Geometry is not MeshGeometry3D geometry||model.Material is null)continue;var v=new float[geometry.Positions.Count*12];for(var i=0;i<geometry.Positions.Count;i++){var p=geometry.Positions[i];var n=geometry.Normals[i];var uv=geometry.TextureCoordinates.Count>i?geometry.TextureCoordinates[i]:default;var k=i*12;v[k]=(float)p.X;v[k+1]=(float)p.Y;v[k+2]=(float)p.Z;v[k+3]=(float)n.X;v[k+4]=(float)n.Y;v[k+5]=(float)n.Z;v[k+6]=(float)uv.X;v[k+7]=(float)uv.Y;v[k+11]=-1;}parts.Add(new(v,geometry.TriangleIndices.ToArray(),model.Material,model.BackMaterial is not null,weapon.GpuBlendMaterials.Contains(model.Material),weapon.GpuOpaqueAlphaMaterials.Contains(model.Material)));}
+   weapons.Add(Path.GetFileNameWithoutExtension(file),parts.ToArray());
+   var vertices=parts.SelectMany(p=>Enumerable.Range(0,p.Vertices.Length/12).Select(i=>new NVector3(p.Vertices[i*12],p.Vertices[i*12+1],p.Vertices[i*12+2]))).ToArray();var maxX=vertices.Max(v=>v.X);var tip=vertices.Where(v=>v.X>=maxX-.7f).ToArray();var middle=tip.Aggregate(NVector3.Zero,(a,b)=>a+b)/tip.Length;weaponMuzzles.Add(Path.GetFileNameWithoutExtension(file),new NVector3(middle.X,middle.Z,-middle.Y)*.01f);
+  }
+ }
+ static float[] Floats(JsonElement a)=>a.EnumerateArray().Select(x=>x.GetSingle()).ToArray();
+ static NVector3 V(JsonElement a){var f=Floats(a);return new(f[0],f[1],f[2]);}
+ static Trs UeTrs(JsonElement b)
+ {
+  var q=Floats(b.GetProperty("bindRotationUEQuat"));var t=V(b.GetProperty("bindTranslationUECm"));var s=V(b.GetProperty("bindScale"));return new(NQuaternion.Normalize(new(q[0],q[2],q[1],-q[3])),new NVector3(t.X,t.Z,t.Y)*.01f,new(s.X,s.Z,s.Y));
+ }
+ static Trs NodeTrs(JsonElement b)
+ {var q=b.TryGetProperty("rotation",out var r)?Floats(r):[0f,0f,0f,1f];return new(NQuaternion.Normalize(new(q[0],q[1],q[2],q[3])),b.TryGetProperty("translation",out var t)?V(t):NVector3.Zero,b.TryGetProperty("scale",out var s)?V(s):NVector3.One);}
+ sealed class Glb:IDisposable
+ {
+  internal readonly JsonDocument Json;internal readonly byte[] Bytes;readonly int binaryStart;
+  internal JsonElement Root=>Json.RootElement;
+  internal Glb(string path){Bytes=File.ReadAllBytes(path);if(Bytes.Length<28||!Bytes.AsSpan(0,4).SequenceEqual("glTF"u8))throw new InvalidDataException("Body GLB is invalid.");var n=BinaryPrimitives.ReadInt32LittleEndian(Bytes.AsSpan(12));Json=JsonDocument.Parse(Bytes.AsMemory(20,n));binaryStart=28+n;}
+  internal float[][] Access(int index)
+  {
+   var a=Root.GetProperty("accessors")[index];var view=Root.GetProperty("bufferViews")[a.GetProperty("bufferView").GetInt32()];var type=a.GetProperty("componentType").GetInt32();var size=type switch{5121=>1,5123=>2,5125 or 5126=>4,_=>throw new InvalidDataException("Unsupported body accessor type.")};
+   var width=a.GetProperty("type").GetString() switch{"SCALAR"=>1,"VEC2"=>2,"VEC3"=>3,"VEC4"=>4,"MAT4"=>16,_=>throw new InvalidDataException("Unsupported body accessor width.")};var count=a.GetProperty("count").GetInt32();var offset=binaryStart+(view.TryGetProperty("byteOffset",out var o)?o.GetInt32():0)+(a.TryGetProperty("byteOffset",out var ao)?ao.GetInt32():0);var stride=view.TryGetProperty("byteStride",out var bs)?bs.GetInt32():width*size;var normalized=a.TryGetProperty("normalized",out var norm)&&norm.GetBoolean();var result=new float[count][];
+   for(var i=0;i<count;i++){var row=result[i]=new float[width];for(var j=0;j<width;j++){var at=offset+i*stride+j*size;row[j]=type switch{5121=>Bytes[at]/(normalized?255f:1f),5123=>BinaryPrimitives.ReadUInt16LittleEndian(Bytes.AsSpan(at))/(normalized?65535f:1f),5125=>BinaryPrimitives.ReadUInt32LittleEndian(Bytes.AsSpan(at)),_=>BitConverter.ToSingle(Bytes,at)};}}return result;
+  }
+  public void Dispose()=>Json.Dispose();
+ }
+ Rig ReadRig(string code,string file,string appearanceFile,string skeletonFile,GltfScene.TextureShare share)
+ {
+  using var raw=new Glb(file);using var baked=new Glb(appearanceFile);var doc=raw.Root;var nodes=doc.GetProperty("nodes").EnumerateArray().ToArray();var names=nodes.Select(n=>n.TryGetProperty("name",out var name)?name.GetString()!:"").ToArray();var parents=Enumerable.Repeat(-1,nodes.Length).ToArray();
+  for(var i=0;i<nodes.Length;i++)if(nodes[i].TryGetProperty("children",out var children))foreach(var c in children.EnumerateArray())parents[c.GetInt32()]=i;
+  var joints=doc.GetProperty("skins")[0].GetProperty("joints").EnumerateArray().Select(x=>x.GetInt32()).ToArray();var bind=nodes.Select(NodeTrs).ToArray();var ib=raw.Access(doc.GetProperty("skins")[0].GetProperty("inverseBindMatrices").GetInt32()).Select(x=>new Matrix4x4(x[0],x[1],x[2],x[3],x[4],x[5],x[6],x[7],x[8],x[9],x[10],x[11],x[12],x[13],x[14],x[15])).ToArray();
+  using var sk=JsonDocument.Parse(File.ReadAllBytes(skeletonFile));var sn=sk.RootElement.GetProperty("Bones").EnumerateArray().Select(x=>x.GetProperty("Name").GetString()!).ToArray();var sm=sk.RootElement.GetProperty("BoneTranslationRetargeting").EnumerateArray().Select(x=>x.GetString()!).ToArray();var modes=names.Select(n=>{var i=Array.IndexOf(sn,n);return i>=0?sm[i]:"Animation";}).ToArray();
+  var appearance=GltfScene.Load(appearanceFile,100,code,share);var models=appearance.Model.Children.OfType<GeometryModel3D>().ToArray();var bakedPrims=baked.Root.GetProperty("meshes")[0].GetProperty("primitives").EnumerateArray().ToArray();if(models.Length!=bakedPrims.Length)throw new InvalidDataException("Body appearance primitive mapping changed: "+code);
+  var map=new Dictionary<string,Appearance>(StringComparer.Ordinal);for(var i=0;i<models.Length;i++){var mat=models[i].Material!;var name=baked.Root.GetProperty("materials")[bakedPrims[i].GetProperty("material").GetInt32()].GetProperty("name").GetString()!;map[name]=new(mat,models[i].BackMaterial is not null,appearance.GpuBlendMaterials.Contains(mat),appearance.GpuOpaqueAlphaMaterials.Contains(mat));}
+  NVector3[] Vec(float[][] values)=>values.Select(v=>new NVector3(v[0],v[1],v.Length>2?v[2]:0)).ToArray();var primitives=new List<Primitive>();
+  foreach(var p in doc.GetProperty("meshes")[0].GetProperty("primitives").EnumerateArray())
+  {
+   var material=doc.GetProperty("materials")[p.GetProperty("material").GetInt32()].GetProperty("name").GetString()!;if(!map.TryGetValue(material,out var app))continue;// cooked disabled cloth section (Thorne) is absent from the appearance
+   var a=p.GetProperty("attributes");var positions=Vec(raw.Access(a.GetProperty("POSITION").GetInt32()));var normals=Vec(raw.Access(a.GetProperty("NORMAL").GetInt32()));var uv=Vec(raw.Access(a.GetProperty("TEXCOORD_0").GetInt32()));var j=raw.Access(a.GetProperty("JOINTS_0").GetInt32()).SelectMany(v=>v.Select(x=>(int)x)).ToArray();var w=raw.Access(a.GetProperty("WEIGHTS_0").GetInt32()).SelectMany(v=>v).ToArray();var indices=raw.Access(p.GetProperty("indices").GetInt32()).Select(v=>(int)v[0]).ToArray();
+   if(positions.Length*4!=j.Length||j.Any(x=>x<0||x>=joints.Length)||positions.Length!=normals.Length)throw new InvalidDataException("Body skin weights are invalid: "+code);primitives.Add(new(positions,normals,uv,j,w,indices,app));
+  }
+  var face=new bool[nodes.Length];var head=Array.IndexOf(names,"Head");for(var i=0;i<nodes.Length;i++){var at=parents[i];while(at>=0){if(at==head){face[i]=true;break;}at=parents[at];}}
+  return new(){Code=code,Names=names,Parents=parents,Joints=joints,Core=names.Select(n=>Array.IndexOf(coreNames,n)).ToArray(),Bind=bind,InverseBind=ib,Modes=modes,Face=face,Primitives=primitives.ToArray()};
+ }
+ void IdentifyDefaultScaleFaults()
+ {
+  // Same ACL default-scale artifact signature as the independently checked 1P sampler:
+  // only an ALL-frame constant 2x-reference track is corrected. Varying scale is retained.
+  foreach(var c in clipIndex.Where(x=>x.Additive&&x.Reference>=0))
+  {
+   var reference=clipIndex[c.Reference];var faults=new bool[coreNames.Length];
+   for(var bone=0;bone<faults.Length;bone++)
+   {
+    var at=reference.Offset+(Math.Clamp(c.ReferenceFrame,0,reference.Frames-1)*coreNames.Length+bone)*10;var exact=true;
+    for(var frame=0;frame<c.Frames&&exact;frame++){var k=c.Offset+(frame*coreNames.Length+bone)*10;for(var axis=7;axis<10;axis++)if(Math.Abs(clipData[at+axis])<1e-6||Math.Abs(clipData[k+axis]-2*clipData[at+axis])>2e-5){exact=false;break;}}faults[bone]=exact;
+   }
+   if(faults.Any(x=>x))defaultScaleFaults.Add(c.Name,faults);
+  }
+ }
+ Trs Sample(Clip c,int bone,float seconds,bool loop=true)
+ {
+  var t=c.Length>0?(loop?Math.Max(0,seconds)%c.Length:Math.Clamp(seconds,0,c.Length)):0;var at=Math.Clamp(t*c.Rate,0,c.Frames-1);var a=(int)at;var b=Math.Min(a+1,c.Frames-1);var alpha=at-a;
+  Trs Read(int frame){var k=c.Offset+(frame*121+bone)*10;var q=NQuaternion.Normalize(new(clipData[k],clipData[k+2],clipData[k+1],-clipData[k+3]));var scale=new NVector3(clipData[k+7],clipData[k+9],clipData[k+8]);if(defaultScaleFaults.TryGetValue(c.Name,out var faults)&&faults[bone])scale*=.5f;return new(q,new NVector3(clipData[k+4],clipData[k+6],clipData[k+5])*.01f,scale);}
+  var x=Read(a);var y=Read(b);return new(NQuaternion.Normalize(NQuaternion.Slerp(x.Rotation,y.Rotation,alpha)),NVector3.Lerp(x.Translation,y.Translation,alpha),NVector3.Lerp(x.Scale,y.Scale,alpha));
+ }
+ static NVector3 Native(NVector3 v,float scale)=>new(v.X*scale,-v.Z*scale,v.Y*scale);
+ static void Write(float[] output,int i,NVector3 p,NVector3 n,NVector3 uv){var k=i*12;output[k]=p.X;output[k+1]=p.Y;output[k+2]=p.Z;output[k+3]=n.X;output[k+4]=n.Y;output[k+5]=n.Z;output[k+6]=uv.X;output[k+7]=uv.Y;output[k+11]=-1;}
+ static Trs Mix(Trs a,Trs b,float w)=>new(NQuaternion.Normalize(NQuaternion.Slerp(a.Rotation,b.Rotation,w)),NVector3.Lerp(a.Translation,b.Translation,w),NVector3.Lerp(a.Scale,b.Scale,w));
+ static string Family(string weapon)=>weapon switch{"Compact"=>"BasePistol","DMR"=>"Dmr",_=>weapon};
+ Clip? FireClip(string weapon)
+ {
+  var prefix=$"TP_Core_{Family(weapon)}_S0_";
+  // Cooked FXC_BattleRifle_Fire binds 3P_Animation to the AK FireAdd montage.
+  return weapon=="BattleRifle"?clips.GetValueOrDefault("TP_Core_AK_S0_FireAdd"):clips.GetValueOrDefault(prefix+"FireAdd_UB")??clips.GetValueOrDefault(prefix+"FireAdd")??clips.GetValueOrDefault(prefix+"Fire_UB");
+ }
+ (ShotEvents.Shot Shot,float Seconds,float Weight)[] FireLayers(AnimationState state,Clip fire)
+ {
+  var lower=Math.Max(state.Motion.SegmentStartMs,match.EquipmentStartAt(state.Player,state.TimeMs));var current=weaponStates?.At(state.Player,state.TimeMs);var layers=new List<(ShotEvents.Shot Shot,float Seconds,float Weight)>();
+  foreach(var shot in shots.ForPlayer(state.Player))
+  {
+   if(shot.TimeMs>state.TimeMs)break;if(shot.TimeMs<lower||state.TimeMs-shot.TimeMs>=fire.Length*1000||GeneralPovWeapon.EquipmentCode(shot.Weapon)!=state.Weapon||!match.IsAlive(state.Player,shot.TimeMs)||current is not null&&shot.WeaponGuid!=current.WeaponGuid)continue;
+   var weight=(float)BodyMotion.FireImpulseWeight(state.TimeMs-shot.TimeMs,fire.Length);if(weight>0)layers.Add((shot,(state.TimeMs-shot.TimeMs)/1000f,weight));
+  }
+  var total=layers.Sum(x=>x.Weight);if(total>1)for(var i=0;i<layers.Count;i++){var layer=layers[i];layers[i]=(layer.Shot,layer.Seconds,layer.Weight/total);}return layers.ToArray();
+ }
+ internal (string Clip,int Count,double TotalWeight,long[] ShotTimes) FireLayersForChecks(int player,long time)
+ {if(AnimationAt(player,time) is not {IsDead:false} state||FireClip(state.Weapon) is not { } fire)return("",0,0,[]);var layers=FireLayers(state,fire);return(fire.Name,layers.Length,layers.Sum(x=>(double)x.Weight),layers.Select(x=>x.Shot.TimeMs).ToArray());}
+ sealed record WeaponAction(string State,Clip Clip,long Start,long End);
+ WeaponAction? ActionAt(AnimationState state)
+ {
+  if(state.IsDead||weaponStates?.At(state.Player,state.TimeMs) is not { } observed)return null;string? action=null;long start=0,end=0;
+  if(observed.Reload is { } reload){action="Reload";start=reload.StartMs;end=reload.EndMsExclusive;}
+  else if(observed.MainState is {Name:"ReadyingState" or "EquipState"} main){action="Equip";start=main.StartMs;end=main.EndMsExclusive;}
+  if(action is null||start<state.Motion.SegmentStartMs)return null;var family=state.Weapon=="Compact"?"Compact":Family(state.Weapon);var clip=clips.GetValueOrDefault($"TP_Core_{family}_S0_{action}_UB");return clip is null?null:new(action,clip,start,end);
+ }
+ static float ActionWeight(WeaponAction action,long time)=>(float)(BodyMotion.Smooth(0,60,time-action.Start)*(1-BodyMotion.Smooth(Math.Max(action.Start,action.End-90),action.End,time)));
+ internal (string State,string Clip,long StartMs,long EndMsExclusive,double Weight) WeaponActionForChecks(int player,long time)
+ {if(AnimationAt(player,time) is not { } state||ActionAt(state) is not { } action)return("","",0,0,0);return(action.State,action.Clip.Name,action.Start,action.End,ActionWeight(action,time));}
+ bool Valid(Clip c,int bone)=>c.Keyed[bone]=='1'&&c.Unsafe[bone]!='1';
+ Trs[] ClipPose(Clip c,float seconds,bool loop=true)
+ {var result=(Trs[])coreBind.Clone();for(var i=0;i<result.Length;i++)if(Valid(c,i))result[i]=Sample(c,i,seconds,loop);return result;}
+ Matrix4x4[] Rotations(Trs[] pose)
+ {var global=new Matrix4x4[pose.Length];for(var i=0;i<global.Length;i++){var local=Matrix4x4.CreateFromQuaternion(pose[i].Rotation);global[i]=coreParents[i]<0?local:local*global[coreParents[i]];}return global;}
+ void Replace(Trs[] pose,Clip? clip,float seconds,float weight,bool upper,bool loop=true)
+ {if(clip is null||weight<=0)return;for(var i=0;i<pose.Length;i++)if(upperBones[i]==upper&&Valid(clip,i))pose[i]=Mix(pose[i],Sample(clip,i,seconds,loop),weight);}
+ void Add(Trs[] pose,Clip? clip,float seconds,float weight,bool loop=true)
+ {
+  if(clip is null||!clip.Additive||clip.Reference<0||weight<=0)return;
+  var reference=clipIndex[clip.Reference];var referenceSeconds=reference.Rate>0?clip.ReferenceFrame/reference.Rate:0;var basis=ClipPose(reference,referenceSeconds,false);var target=(Trs[])basis.Clone();
+  for(var i=0;i<target.Length;i++)if(Valid(clip,i))target[i]=Sample(clip,i,seconds,loop);
+  var mesh=clip.AdditiveType=="AAT_RotationOffsetMeshSpace";var original=mesh?Rotations(pose):null;var referenceMesh=mesh?Rotations(basis):null;var targetMesh=mesh?Rotations(target):null;var global=mesh?new Matrix4x4[pose.Length]:null;
+  // The converter stores reference-accumulated absolute additives. Recovering the delta
+  // against that exact reference (including mesh-space parent rotations) is inferred.
+  for(var i=0;i<pose.Length;i++)
+  {
+   var current=pose[i];if(upperBones[i]&&Valid(clip,i))
+   {
+    var a=mesh?referenceMesh![i]:Matrix4x4.CreateFromQuaternion(basis[i].Rotation);var b=mesh?targetMesh![i]:Matrix4x4.CreateFromQuaternion(target[i].Rotation);Matrix4x4.Invert(a,out var inverse);
+    var wanted=(mesh?original![i]:Matrix4x4.CreateFromQuaternion(current.Rotation))*inverse*b;
+    if(mesh)
+    {
+     var blended=NQuaternion.Slerp(NQuaternion.CreateFromRotationMatrix(original![i]),NQuaternion.CreateFromRotationMatrix(wanted),weight);wanted=Matrix4x4.CreateFromQuaternion(NQuaternion.Normalize(blended));
+     if(coreParents[i]>=0){Matrix4x4.Invert(global![coreParents[i]],out var parentInverse);wanted*=parentInverse;}
+    }
+    var scale=new NVector3(basis[i].Scale.X!=0?target[i].Scale.X/basis[i].Scale.X:1,basis[i].Scale.Y!=0?target[i].Scale.Y/basis[i].Scale.Y:1,basis[i].Scale.Z!=0?target[i].Scale.Z/basis[i].Scale.Z:1);
+    var changed=new Trs(NQuaternion.Normalize(NQuaternion.CreateFromRotationMatrix(wanted)),current.Translation+target[i].Translation-basis[i].Translation,current.Scale*scale);pose[i]=Mix(current,changed,weight);if(mesh)pose[i]=pose[i] with{Rotation=changed.Rotation};
+   }
+   if(mesh){var local=Matrix4x4.CreateFromQuaternion(pose[i].Rotation);global![i]=coreParents[i]<0?local:local*global[coreParents[i]];}
+  }
+ }
+ static readonly string[] directions=["N","NE","E","SE","S","SW","W","NW"];
+ (string A,string B,float Weight) Direction(double degrees)
+ {var value=(degrees%360+360)%360/45;var index=(int)Math.Floor(value);return(directions[index],directions[(index+1)%8],(float)(value-index));}
+ void Directional(Trs[] pose,string stem,string suffix,double direction,double cycles,float weight,bool additive)
+ {
+  if(weight<=0)return;var (a,b,alpha)=Direction(direction);Clip? Find(string d)=>clips.GetValueOrDefault(stem+d+suffix)??(stem=="TP_Core_CrouchWalkAdd"&&d=="E"?clips.GetValueOrDefault("TP_Core_CrouchWalkE_UB"):null);
+  var ca=Find(a);var cb=Find(b);if(ca is null&&cb is null)return;ca??=cb;cb??=ca;var left=(Trs[])pose.Clone();var right=(Trs[])pose.Clone();
+  if(additive){Add(left,ca,(float)cycles*ca!.Length,weight);Add(right,cb,(float)cycles*cb!.Length,weight);}else{Replace(left,ca,(float)cycles*ca!.Length,weight,false);Replace(right,cb,(float)cycles*cb!.Length,weight,false);}
+  for(var i=0;i<pose.Length;i++)pose[i]=Mix(left[i],right[i],alpha);
+ }
+ internal AnimationState? AnimationAt(int player,long time)
+ {
+  if(time<0||time>match.DurationMs)return null;
+  if(match.Sample(player,time) is {Alive:true} alive)return new(player,time,alive,GeneralPovWeapon.EquipmentCode(match.EquipmentAt(player,time))??"",motion.At(player,time,alive),false,0,0,"",1);
+  // A corpse is anchored to the last supported alive sample; continued dead rows are not motion.
+  var death=deaths[player].LastOrDefault(k=>k.TimeMs<=time);if(death is null)return null;var age=time-death.TimeMs;if(age>=DeathLifetimeMs||match.RoundAt(time)?.Number!=match.RoundAt(death.TimeMs)?.Number||match.AliveIntervals(player).Any(a=>a.Start>death.TimeMs&&a.Start<=time))return null;
+  var at=death.TimeMs-1;if(match.Sample(player,at) is not {Alive:true} sample)return null;
+  var name=DeathClip(death,sample);return new(player,at,sample,GeneralPovWeapon.EquipmentCode(match.EquipmentAt(player,at))??"",motion.At(player,at,sample),true,death.TimeMs,age,name,(float)Math.Clamp((DeathLifetimeMs-age)/(double)DeathFadeMs,0,1));
+ }
+ string DeathClip(MatchKill death,PlayerSample victim)
+ {
+  var side="Front";if(match.Sample(death.Killer,death.TimeMs-1) is {Alive:true} killer)
+  {var v=killer.NativeRootCm-victim.NativeRootCm;var radians=victim.ViewYawDeg*Math.PI/180;var forward=v.X*Math.Cos(radians)-v.Y*Math.Sin(radians);var right=-v.X*Math.Sin(radians)-v.Y*Math.Cos(radians);side=Math.Abs(forward)>=Math.Abs(right)?forward>=0?"Front":"Back":right>=0?"Right":"Left";}
+  var name=$"TP_Core_Death_{(death.Headshot?"Head":"Body")}_{side}_SM";return clips.ContainsKey(name)?name:"TP_Core_Death_BodyN_Small";
+ }
+ Trs[] AlivePose(AnimationState state,bool fireEnabled=true)
+ {
+  var pose=ClipPose(clips["TP_Core_IdlePose"],0);var family=Family(state.Weapon);var prefix=$"TP_Core_{family}_S0_";var seconds=(float)(state.TimeMs-state.Motion.SegmentStartMs)/1000;var crouch=(float)state.Motion.CrouchWeight;
+  var move=(float)BodyMotion.Smooth(12,65,state.Motion.SpeedCmPerSecond);var run=(float)BodyMotion.Smooth(255,440,state.Motion.SpeedCmPerSecond);var cycle=state.Motion.GaitCycles;
+  Replace(pose,clips.GetValueOrDefault("TP_Core_Idle_LB"),seconds,1,false);Replace(pose,clips.GetValueOrDefault("TP_Core_CrouchIdle_LB"),seconds,crouch,false);
+  var standing=(Trs[])pose.Clone();Directional(standing,"TP_Core_Walk","_LB",state.Motion.DirectionDegrees,cycle,move,false);var running=(Trs[])pose.Clone();Directional(running,"TP_Core_Run","_LB",state.Motion.DirectionDegrees,cycle,move,false);
+  for(var i=0;i<pose.Length;i++)pose[i]=Mix(standing[i],running[i],run);Directional(pose,"TP_Core_CrouchWalk","_LB",state.Motion.DirectionDegrees,cycle,crouch*move,false);
+  // Raw mode 3 is only a UE-base falling candidate. Require observed root-height motion
+  // and a continuous source segment; stairs with walking mode never select these clips.
+  var air=state.Motion.AirKind;var airAge=state.TimeMs-state.Motion.AirStartMs;var airWeight=(float)BodyMotion.Smooth(0,50,airAge);
+  if(air is "Jump" or "Falling")
+  {var jumping=(Trs[])pose.Clone();var falling=(Trs[])pose.Clone();Replace(jumping,clips.GetValueOrDefault(crouch>.5?"TP_Core_Crouch_Jump_LB":"TP_Core_Jump_LB"),airAge/1000f,airWeight,false,false);Replace(falling,clips.GetValueOrDefault(crouch>.5?"TP_Core_CrouchFalling_LB":"TP_Core_Falling_LB"),airAge/1000f,airWeight,false,false);var rise=(float)BodyMotion.Smooth(-60,60,state.Motion.VerticalCmPerSecond);for(var i=0;i<pose.Length;i++)pose[i]=Mix(falling[i],jumping[i],rise);}
+  if(air=="Landing")Replace(pose,clips.GetValueOrDefault("TP_Core_JumpLand_LB"),(state.TimeMs-state.Motion.LandStartMs)/1000f,(float)(BodyMotion.Smooth(0,35,state.TimeMs-state.Motion.LandStartMs)*(1-BodyMotion.Smooth(520,667,state.TimeMs-state.Motion.LandStartMs))),false,false);
+  Replace(pose,clips.GetValueOrDefault(prefix+"IdlePose_UB")??clips.GetValueOrDefault("TP_Core_IdlePose_UB"),seconds,1,true);
+  Replace(pose,clips.GetValueOrDefault(prefix+"Crouch_UB")??clips.GetValueOrDefault(prefix+"CrouchPose_UB")??clips.GetValueOrDefault(prefix+"CrouchIdlePose")??clips.GetValueOrDefault("TP_Core_CrouchPose_UB"),seconds,crouch,true);
+  Add(pose,clips.GetValueOrDefault("TP_Core_Idle_UB"),seconds,1-move);
+  var grounded=air is "Jump" or "Falling"?1-airWeight:1;Directional(pose,"TP_Core_WalkAdd","_UB",state.Motion.DirectionDegrees,cycle,move*(1-run)*(1-crouch)*grounded,true);Directional(pose,"TP_Core_RunAdd","_UB",state.Motion.DirectionDegrees,cycle,move*run*(1-crouch)*grounded,true);Directional(pose,"TP_Core_CrouchWalkAdd","_UB",state.Motion.DirectionDegrees,cycle,move*crouch*grounded,true);
+  if(air is "Jump" or "Falling")Add(pose,clips.GetValueOrDefault(state.Weapon=="Melee"?"TP_Core_Melee_S0_Jump_UB":crouch>.5?"TP_Core_Crouch_JumpAdd_UB":"TP_Core_JumpAdd_UB"),airAge/1000f,airWeight,false);
+  if(air=="Landing")Add(pose,clips.GetValueOrDefault(crouch>.5?"TP_Core_Crouch_JumpLandAdd":"TP_Core_JumpLandAdd_UB"),(state.TimeMs-state.Motion.LandStartMs)/1000f,(float)(BodyMotion.Smooth(0,35,state.TimeMs-state.Motion.LandStartMs)*(1-BodyMotion.Smooth(520,667,state.TimeMs-state.Motion.LandStartMs))),false);
+  var action=ActionAt(state);var actionWeight=action is null?0:ActionWeight(action,state.TimeMs);if(action is not null)Replace(pose,action.Clip,(state.TimeMs-action.Start)/1000f,actionWeight,true,false);
+  var pitch=Math.Clamp(state.Sample.ViewPitchDeg,-89,89);aimClips.TryGetValue((family,false,pitch>=0),out var aim);aim??=aimClips.GetValueOrDefault(("",false,pitch>=0));Add(pose,aim,0,(float)Math.Abs(pitch)/89*(1-crouch));var crouchAim=aimClips.GetValueOrDefault((family,true,pitch>=0))??aim;Add(pose,crouchAim,0,(float)Math.Abs(pitch)/89*crouch);
+  if(fireEnabled&&FireClip(state.Weapon) is { } fire)foreach(var layer in FireLayers(state,fire))Add(pose,fire,layer.Seconds,layer.Weight*(1-actionWeight),false);
+  return pose;
+ }
+ Trs[] CorePose(AnimationState state,bool fireEnabled=true)
+ {
+  var pose=AlivePose(state,!state.IsDead&&fireEnabled);if(state.IsDead)
+  {var death=clips[state.DeathClip];var target=ClipPose(death,state.DeathAgeMs/1000f,false);var weight=(float)BodyMotion.Smooth(0,110,state.DeathAgeMs);for(var i=0;i<pose.Length;i++)if(Valid(death,i))pose[i]=Mix(pose[i],target[i],weight);}
+  pose[0]=pose[0] with{Translation=coreBind[0].Translation};pose[1]=pose[1] with{Translation=coreBind[1].Translation};return pose;
+ }
+ internal float[] CorePoseForChecks(int player,long time,bool fireEnabled=true,double? pitch=null)
+ {if(AnimationAt(player,time) is not { } state)return [];if(pitch is { } angle)state=state with{Sample=state.Sample with{ViewPitchDeg=angle}};return CorePose(state,fireEnabled).SelectMany(x=>new[]{x.Rotation.X,x.Rotation.Y,x.Rotation.Z,x.Rotation.W,x.Translation.X,x.Translation.Y,x.Translation.Z,x.Scale.X,x.Scale.Y,x.Scale.Z}).ToArray();}
+ internal double PitchVerticalForChecks(int player,long time,double pitch,string bone="R_WeaponMaster")
+ {
+  if(AnimationAt(player,time) is not {IsDead:false} state)return double.NaN;var index=Array.IndexOf(coreNames,bone);if(index<0)throw new ArgumentOutOfRangeException(nameof(bone));var neutral=state with{Sample=state.Sample with{ViewPitchDeg=0}};var aimed=state with{Sample=state.Sample with{ViewPitchDeg=pitch}};var basis=Rotations(CorePose(neutral,false))[index];var target=Rotations(CorePose(aimed,false))[index];Matrix4x4.Invert(basis,out var inverse);return NVector3.TransformNormal(NVector3.UnitX,inverse*target).Y;
+ }
+ internal double JointScaleForChecks(int player,long time,string bone)
+ {
+  if(AnimationAt(player,time) is not { } state)return double.NaN;var index=Array.IndexOf(coreNames,bone);if(index<0)throw new ArgumentOutOfRangeException(nameof(bone));var pose=CorePose(state);var global=new Matrix4x4[pose.Length];for(var i=0;i<pose.Length;i++)global[i]=coreParents[i]<0?pose[i].Matrix:pose[i].Matrix*global[coreParents[i]];var m=global[index];return Math.Max(NVector3.TransformNormal(NVector3.UnitX,m).Length(),Math.Max(NVector3.TransformNormal(NVector3.UnitY,m).Length(),NVector3.TransformNormal(NVector3.UnitZ,m).Length()));
+ }
+ internal static Point3D PresentationRoot(AnimationState state)
+ {var root=state.Sample.NativeRootCm;return new(root.X,root.Y,root.Z-RecordedSecondActor.CapsuleHalfHeightCm+CrouchCapsuleReductionCm*state.Motion.CapsuleWeight);}
+ // The forward-most recovered gun vertices approximate its barrel tip; the socket and
+ // world root are the same ones used by the visible third-person gun.
+ internal Point3D? MuzzleAt(int guid,long time)
+ {
+  var player=match.IndexOfGuid(guid);if(player<0||AnimationAt(player,time) is not {IsDead:false} state||!weaponMuzzles.TryGetValue(state.Weapon,out var tip))return null;
+  if(cosmetics?.At(player,time)?.AssetTuple is { } tuple&&PovRigAnimation.Available&&PovRigAnimation.LoadBundled().ThirdPersonCosmetic(tuple.Key) is { } nativeModel&&GeneralPovWeapon.MuzzleFor(nativeModel,state.Weapon is "Luger" or "Carbine" or "MP5") is { } sourceTip)
+   tip=new NVector3((float)sourceTip.X,(float)sourceTip.Z,(float)-sourceTip.Y)*.01f;
+  var (_,socket)=Pose(rigs[match.Players[player].AgentCodename],state);var local=Native(NVector3.Transform(tip,socket),100);var radians=-state.Sample.ViewYawDeg*Math.PI/180;var c=Math.Cos(radians);var s=Math.Sin(radians);var root=state.Sample.NativeRootCm;
+  return new(root.X+c*local.X-s*local.Y,root.Y+s*local.X+c*local.Y,PresentationRoot(state).Z+local.Z);
+ }
+ (Part[] Parts,Matrix4x4 Socket) Pose(Rig rig,AnimationState state)
+ {
+  var weapon=state.Weapon;var poseAge=state.IsDead?Math.Min(state.DeathAgeMs,(long)Math.Ceiling(clips[state.DeathClip].Length*1000)):0;var key=$"{state.Player}:{state.TimeMs}:{state.DeathTimeMs}:{poseAge}";if(rig.Cache.TryGetValue(key,out var cached))return cached;
+  var corePose=CorePose(state);var local=new Matrix4x4[rig.Names.Length];var global=new Matrix4x4[local.Length];var visited=new bool[local.Length];
+  for(var i=0;i<local.Length;i++)
+  {
+   var core=rig.Core[i];var bind=rig.Bind[i];if(core<0||rig.Face[i]){local[i]=bind.Matrix;continue;}
+   var t=corePose[core];
+   if(rig.Modes[i]=="Skeleton")t=t with{Translation=bind.Translation};
+   // Preserve each agent's neutral face. Jett's recovered AnimationRelative presentation also preserves her authored proportions.
+   if(rig.Code=="Wushu"){var reference=coreBind[core];var r=Matrix4x4.CreateFromQuaternion(bind.Rotation)*Matrix4x4.Transpose(Matrix4x4.CreateFromQuaternion(reference.Rotation))*Matrix4x4.CreateFromQuaternion(t.Rotation);t=new(NQuaternion.Normalize(NQuaternion.CreateFromRotationMatrix(r)),t.Translation+bind.Translation-reference.Translation,t.Scale*bind.Scale/reference.Scale);}
+   if(rig.Names[i] is "Skeleton" or "Root")t=t with{Translation=bind.Translation};local[i]=t.Matrix;
+  }
+  Matrix4x4 World(int i){if(visited[i])return global[i];visited[i]=true;return global[i]=rig.Parents[i]<0?local[i]:local[i]*World(rig.Parents[i]);}
+  for(var i=0;i<local.Length;i++)World(i);var skin=new Matrix4x4[rig.Joints.Length];for(var i=0;i<skin.Length;i++)skin[i]=rig.InverseBind[i]*global[rig.Joints[i]];
+  var parts=new List<Part>();foreach(var p in rig.Primitives)
+  {
+   var v=new float[p.Positions.Length*12];for(var i=0;i<p.Positions.Length;i++){var point=NVector3.Zero;var normal=NVector3.Zero;for(var j=0;j<4;j++){var at=i*4+j;var w=p.Weights[at];if(w<=0)continue;var matrix=skin[p.Joints[at]];point+=NVector3.Transform(p.Positions[i],matrix)*w;normal+=NVector3.TransformNormal(p.Normals[i],matrix)*w;}normal=normal.LengthSquared()>1e-12f?NVector3.Normalize(normal):NVector3.UnitY;Write(v,i,Native(point,100),Native(normal,1),p.Uv[i]);}
+   parts.Add(new(v,p.Indices,p.Appearance.Material,p.Appearance.DoubleSided,p.Appearance.Blend,p.Appearance.OpaqueAlpha));
+  }
+  var socketIndex=Array.IndexOf(rig.Names,weapon=="Melee"?"R_WeaponPoint":"R_WeaponMaster");if(socketIndex<0)socketIndex=Array.IndexOf(rig.Names,"R_WeaponPoint");
+  // Recovered Core_Skeleton WeaponPoint socket: R_WeaponMaster, UE Pitch 90 / Roll -90, zero translation.
+  var socket=(weapon=="Melee"?Matrix4x4.Identity:Matrix4x4.CreateFromQuaternion(new NQuaternion(.5f,.5f,-.5f,-.5f)))*(socketIndex>=0?global[socketIndex]:Matrix4x4.Identity);
+  cached=(parts.ToArray(),socket);rig.Cache.Add(key,cached);rig.Order.Enqueue(key);while(rig.Order.Count>PoseCacheLimitPerAgent)rig.Cache.Remove(rig.Order.Dequeue());return cached;
+ }
+ static Part[] NativeWeaponParts(Model3D root)
+ {
+  var parts=new List<Part>();
+  void Visit(Model3D node,IReadOnlyList<Transform3D> outer)
+  {
+   var transforms=new List<Transform3D>{node.Transform};transforms.AddRange(outer);if(node is Model3DGroup group){foreach(var child in group.Children)Visit(child,transforms);return;}if(node is not GeometryModel3D model||model.Geometry is not MeshGeometry3D geometry||model.Material is null)return;
+   var vertices=new float[geometry.Positions.Count*12];for(var i=0;i<geometry.Positions.Count;i++)
+   {
+    var point=geometry.Positions[i];var normal=geometry.Normals.Count>i?geometry.Normals[i]:new Vector3D(0,0,1);foreach(var transform in transforms){point=transform.Transform(point);normal=transform.Transform(normal);}if(normal.LengthSquared>1e-12)normal.Normalize();var uv=geometry.TextureCoordinates.Count>i?geometry.TextureCoordinates[i]:default;var at=i*12;
+    vertices[at]=(float)point.X;vertices[at+1]=(float)point.Y;vertices[at+2]=(float)point.Z;vertices[at+3]=(float)normal.X;vertices[at+4]=(float)normal.Y;vertices[at+5]=(float)normal.Z;vertices[at+6]=(float)uv.X;vertices[at+7]=(float)uv.Y;vertices[at+11]=-1;
+   }
+   if(vertices.Any(v=>!float.IsFinite(v)))throw new InvalidDataException("Native third-person cosmetic has nonfinite vertices.");parts.Add(new(vertices,geometry.TriangleIndices.ToArray(),model.Material,model.BackMaterial is not null,false,false));
+  }
+  Visit(root,[]);return parts.ToArray();
+ }
+ (Part[]? Parts,string? Key,string Status) WeaponFor(AnimationState state)
+ {
+  if(!weapons.TryGetValue(state.Weapon,out var fallback))return(null,null,"no supported recorded weapon class");var binding=cosmetics?.At(state.Player,state.TimeMs);var key=binding?.AssetTuple?.Key;
+  if(key is not null)
+  {
+   if(cosmeticWeapons.TryGetValue(key,out var cached))return(cached,key,"native carried cosmetic");
+   if(PovRigAnimation.Available&&PovRigAnimation.LoadBundled().ThirdPersonCosmetic(key) is { } model)
+   {
+    var parts=NativeWeaponParts(model);if(parts.Length>0){cosmeticWeapons.Add(key,parts);cosmeticOrder.Enqueue(key);while(cosmeticWeapons.Count>CosmeticCacheLimit)cosmeticWeapons.Remove(cosmeticOrder.Dequeue());return(parts,key,"native carried cosmetic");}
+   }
+   return(fallback,key,"default fallback: exact carried tuple has no native third-person entry");
+  }
+  return(fallback,null,binding is null?"default fallback: no recorded cosmetic binding":"default fallback: recorded appearance tuple unresolved");
+ }
+ internal (string? Key,string Status,int Parts) CosmeticForChecks(int player,long time)
+ {if(AnimationAt(player,time) is not { } state)return(null,"no body",0);var selected=WeaponFor(state);return(selected.Key,selected.Status,selected.Parts?.Length??0);}
+ internal IReadOnlyList<Instance> Sample(long time,int excludeGuid=-1)
+ {
+  LastCosmeticWeaponsDrawn=LastDefaultWeaponFallbacks=0;var keys=new HashSet<string>(StringComparer.Ordinal);var list=new List<Instance>();foreach(var player in match.Players)
+  {
+   if(player.CharacterGuid==excludeGuid||AnimationAt(player.Index,time) is not { } state)continue;var sample=state.Sample;
+   var rig=rigs[player.AgentCodename];var weapon=state.Weapon;
+   var (body,socket)=Pose(rig,state);var parts=new List<Part>(body);var guns=0;var selected=WeaponFor(state);
+   if(selected.Parts is { } gun)foreach(var p in gun)
+   {
+    var v=new float[p.Vertices.Length];for(var i=0;i<v.Length/12;i++){var k=i*12;var point=NVector3.Transform(new NVector3(p.Vertices[k],p.Vertices[k+2],-p.Vertices[k+1])*.01f,socket);var normal=NVector3.TransformNormal(new(p.Vertices[k+3],p.Vertices[k+5],-p.Vertices[k+4]),socket);normal=normal.LengthSquared()>1e-12f?NVector3.Normalize(normal):NVector3.UnitY;Write(v,i,Native(point,100),Native(normal,1),new(p.Vertices[k+6],p.Vertices[k+7],0));}parts.Add(p with{Vertices=v});guns++;
+   }
+   if(guns>0){if(selected.Status=="native carried cosmetic"){LastCosmeticWeaponsDrawn++;if(selected.Key is { } key)keys.Add(key);}else LastDefaultWeaponFallbacks++;}
+   var action=ActionAt(state);var label=state.IsDead?$"{state.DeathClip} / inferred death variant, nonlooping / {state.DeathAgeMs} ms":$"{(state.Motion.CrouchWeight>.5?"crouch ":"")}{(state.Motion.AirKind.Length>0?state.Motion.AirKind+" (raw-mode candidate)":state.Motion.SpeedCmPerSecond<12?"idle":state.Motion.SpeedCmPerSecond<255?"walk":"walk/run blend")} / {(action is null?"locomotion":action.State+" from recorded weapon state")} / inferred Core graph, phase and additive blending";
+   list.Add(new(player.CharacterGuid,player.Index,PresentationRoot(state),sample.ViewYawDeg,parts,body.Length,guns,weapon,label,state.Opacity,state.IsDead,state.DeathAgeMs,selected.Key,selected.Status));
+  }
+  LastCosmeticKeys=keys.Order(StringComparer.Ordinal).ToArray();return list;
+ }
+}

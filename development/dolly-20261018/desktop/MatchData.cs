@@ -67,6 +67,8 @@ public sealed class MatchData
   var pj=d.GetProperty("players").EnumerateArray().ToArray();Require(pj.Length==10,"10 players");
   var players=pj.Select((p,i)=>new MatchPlayer(p.GetProperty("index").GetInt32(),p.GetProperty("character_guid").GetInt32(),p.GetProperty("player_state_guid").GetInt32(),p.GetProperty("agent_codename").GetString()!,p.GetProperty("agent_name").GetString()!,
    p.GetProperty("agent_name_inferred").GetBoolean(),p.GetProperty("team").GetString()![0],p.GetProperty("team_inferred").GetBoolean(),p.GetProperty("is_recording_player").GetBoolean(),p.GetProperty("color_argb").GetUInt32(),p.GetProperty("label").GetString()!)).ToArray();
+  // Iris is the asset codename. Its cooked Iris_UIData.DisplayName resolves to Miks (agent-display-names-2 evidence).
+  for(var i=0;i<players.Length;i++)if(players[i].AgentCodename=="Iris")players[i]=players[i] with{AgentName="Miks",AgentNameInferred=false,Label=$"Miks · {players[i].Team} · #{players[i].CharacterGuid}"};
   Require(players.Select((p,i)=>p.Index==i).All(x=>x)&&players.Count(p=>p.IsRecordingPlayer)==1&&players.Single(p=>p.IsRecordingPlayer).CharacterGuid==RecordingCharacterGuid&&players.Select(p=>p.CharacterGuid).Distinct().Count()==10&&players.Count(p=>p.Team=='A')==5,"player roster");
   var rounds=d.GetProperty("rounds").EnumerateArray().Select(r=>new MatchRound(r.GetProperty("number").GetInt32(),r.GetProperty("start_ms").GetInt64(),r.GetProperty("end_ms").GetInt64())).ToArray();
   Require(rounds.Length==9&&rounds.Select((r,i)=>r.Number==i+1&&r.StartMs<=r.EndMs&&(i==0||r.StartMs==rounds[i-1].EndMs+1)).All(x=>x)&&rounds[^1].EndMs==duration,"9 contiguous rounds");
@@ -76,6 +78,8 @@ public sealed class MatchData
   var ej=d.GetProperty("events").EnumerateArray().ToArray();
   var events=ej.Select(e=>new MatchEvent(e.GetProperty("time_ms").GetInt64(),Enum.Parse<MatchEventKind>(e.GetProperty("kind").GetString()!),e.GetProperty("player").GetInt32(),e.GetProperty("other_player").GetInt32(),e.GetProperty("label").GetString()!)).ToArray();
   var timeline=Enumerable.Range(0,events.Length).Where(i=>!ej[i].TryGetProperty("timeline_marker",out var shown)||shown.GetBoolean()).Select(i=>ej[i].TryGetProperty("timeline_label",out var l)?events[i] with{Label=l.GetString()!}:events[i]).ToArray();
+  events=events.Select(e=>e with{Label=e.Label.Replace("Iris","Miks",StringComparison.Ordinal)}).ToArray();
+  timeline=timeline.Select(e=>e with{Label=e.Label.Replace("Iris","Miks",StringComparison.Ordinal)}).ToArray();
   Require(Enumerable.Range(0,events.Length).Where(i=>ej[i].TryGetProperty("timeline_marker",out var shown)&&!shown.GetBoolean()).All(i=>events[i].Kind==MatchEventKind.Ultimate&&events.Take(i).LastOrDefault(e=>e.Kind==MatchEventKind.Ultimate&&e.Player==events[i].Player) is { } prev&&events[i].TimeMs-prev.TimeMs<3000),"collapsed ultimate events chain to their marker");
   Require(events.Zip(events.Skip(1)).All(p=>p.First.TimeMs<=p.Second.TimeMs)&&events.All(e=>e.Kind==MatchEventKind.RoundStart?e.Player==-1:Index(e.Player))&&events.Count(e=>e.Kind==MatchEventKind.Kill)==70&&events.Count(e=>e.Kind==MatchEventKind.Death)==70&&events.Count(e=>e.Kind==MatchEventKind.RoundStart)==9,"events");
   // player-tracks.bin: "MVMTRK1\0", version 1, 10 players, then per player struct-of-arrays (see match-data.json player_tracks)
@@ -114,6 +118,7 @@ public sealed class MatchData
  public MatchRound? RoundAt(long timeMs)=>Rounds.FirstOrDefault(r=>timeMs>=r.StartMs&&timeMs<=r.EndMs);
  // Recorded AresInventory current equippable name (parser name or class short name); cosmetics are not resolved.
  public string? EquipmentAt(int player,long timeMs){var p=P(player);var i=Upper(p.EquipT,timeMs)-1;return i>=0?p.EquipName[i]:null;}
+ public long EquipmentStartAt(int player,long timeMs){var p=P(player);var i=Upper(p.EquipT,timeMs)-1;return i>=0?p.EquipT[i]:timeMs;}
  public bool ShotWithin(int player,long timeMs,long windowMs=350){var p=P(player);var i=Upper(p.Shots,timeMs)-1;return i>=0&&timeMs<p.Shots[i]+windowMs;}
  public IReadOnlyList<long> ShotTimes(int player)=>P(player).Shots;
  internal IReadOnlyList<int> SampleTimes(int player)=>P(player).Track.T;

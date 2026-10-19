@@ -45,7 +45,7 @@ static class MatchDataVerification
   numbers["UltimateMarkers"]=new{Raw=ultimates.Select(e=>new{e.TimeMs,e.Label}),Timeline=ultMarkers.Select(e=>new{e.TimeMs,e.Label})};
   var rec=m.RecordingPlayer;var recPlayer=m.Players[rec];
   Check(recPlayer.CharacterGuid==1510&&recPlayer.Team=='B'&&recPlayer.TeamInferred&&recPlayer.AgentName=="Gekko"&&recPlayer.Label=="Gekko · B · #1510","Recording player is #1510 (Gekko, team B, inferred)");
-  Check(m.Players.All(p=>p.Label==$"{p.AgentName} · {p.Team} · #{p.CharacterGuid}"&&p.TeamInferred)&&m.Players.Count(p=>p.Team=='A')==5&&m.Players.Single(p=>p.CharacterGuid==1646).AgentName=="Iris"&&!m.Players.Single(p=>p.CharacterGuid==1646).AgentNameInferred,"Labels are agent / team / net guid (no names); Iris stays a codename");
+  Check(m.Players.All(p=>p.Label==$"{p.AgentName} · {p.Team} · #{p.CharacterGuid}"&&p.TeamInferred)&&m.Players.Count(p=>p.Team=='A')==5&&m.Players.Single(p=>p.CharacterGuid==1646).AgentName=="Miks"&&!m.Players.Single(p=>p.CharacterGuid==1646).AgentNameInferred,"Labels use agent / team / net guid; Iris is displayed as its locally verified name Miks");
   Check(m.Players.All(p=>m.Kills.Count(k=>k.Killer==p.Index)==m.Events.Count(e=>e.Kind==MatchEventKind.Kill&&e.Player==p.Index)&&m.Kills.Count(k=>k.Victim==p.Index)==m.Events.Count(e=>e.Kind==MatchEventKind.Death&&e.Player==p.Index)),"Per-player kill/death events agree with the kill list");
   numbers["KillsDeaths"]=m.Players.Select(p=>new{p.Label,Kills=m.Kills.Count(k=>k.Killer==p.Index),Deaths=m.Kills.Count(k=>k.Victim==p.Index)}).ToArray();
   Check(m.RoundAt(66) is null&&m.RoundAt(67)?.Number==1&&m.RoundAt(173856)?.Number==1&&m.RoundAt(173857)?.Number==2&&m.RoundAt(1016006)?.Number==9,"RoundAt uses contiguous closed rounds from the game-phase starts");
@@ -257,7 +257,7 @@ static class MatchDataVerification
   if(traceSamples>0)Environment.SetEnvironmentVariable("MVM_GL_46","1");// compute + bindless need a 4.3+ context (as --render-pathtraced)
   var match=MatchData.LoadBundled();var clip=await ReplayClip.OpenReplayAsync(ReplayViewerLauncher.BundledReplay);
   if(player<-1||player>=match.Players.Count)throw new ArgumentOutOfRangeException(nameof(player),"Player index must be 0-9, or -1 for the SeekWorld frame.");
-  var frame=player<0?clip.SeekWorld(match,timeMs):clip.SeekPov(match,player,timeMs,match.PovHorizontalFov);var ownBody=frame.IsOwnPovOf(RecordedSecondActor.Guid);
+  var frame=player<0?clip.SeekWorld(match,timeMs):GeneralPovWeapon.ForPresentation(clip.SeekPov(match,player,timeMs,match.PovHorizontalFov));var ownBody=frame.IsOwnPovOf(RecordedSecondActor.Guid);
   var viewer=await ReplayViewerLauncher.CreateAsync(ReplayViewerLauncher.BundledReplay,true);
   try
   {
@@ -277,7 +277,12 @@ static class MatchDataVerification
    var composite=(byte[])pixels.Clone();for(var i=0;i<composite.Length;i+=4){var a=tagPixels[i+3];if(a==0)continue;for(var c=0;c<3;c++)composite[i+c]=(byte)Math.Min(255,tagPixels[i+c]+composite[i+c]*(255-a)/255);}
    Save(composite,tagsPath);
    object? control=null;
-   if(ownBody&&traceSamples>0&&Environment.GetEnvironmentVariable("MVM_TRACE_ACTOR_OFF")=="1")control=new{Skipped="MVM_TRACE_ACTOR_OFF=1: the tracer drops actor 968 everywhere, so this run is the actor-free reference for the own-POV trace"};
+   if(ownBody&&gpu.PlayersEnabled)
+   {
+    if(gpu.LastPlayerGuids.Contains((int)RecordedSecondActor.Guid))throw new InvalidDataException("The selected POV player's body was drawn.");
+    control=new{Check="Selected character GUID excluded from the shared raster/trace player draw list",PlayerBodies=gpu.LastPlayerBodiesDrawn,PlayerGuids=gpu.LastPlayerGuids};
+   }
+   else if(ownBody&&traceSamples>0&&Environment.GetEnvironmentVariable("MVM_TRACE_ACTOR_OFF")=="1")control=new{Skipped="MVM_TRACE_ACTOR_OFF=1: the tracer drops actor 968 everywhere, so this run is the actor-free reference for the own-POV trace"};
    else if(ownBody)
    {
     var shown=frame with{PovCharacterGuid=-1};var controlPixels=await Render(shown);var controlModels=gpu.LastSecondActorModelsDrawn;Save(controlPixels,controlPath);
@@ -294,7 +299,8 @@ static class MatchDataVerification
    NativeStage.WriteAtomicFile(jsonPath,stream=>JsonSerializer.Serialize(stream,new{Player=player<0?null:match.Players[player],Source=player<0?"SeekWorld (shot-camera world frame)":"SeekPov",TimeMs=timeMs,Round=match.RoundAt(timeMs)?.Number,PovKind=frame.Pov.ToString(),frame.FirstPersonWeapon,frame.PovCharacterGuid,frame.Camera,frame.Equipment,frame.Magazine,frame.Reserve,frame.MotionEvidence,frame.ShotOccurred,
     Sample=sample,GpuDrewThisFrame=sameFrame,ViewmodelContentPresent=vmContent,ViewmodelAssetSequence=vmSequence,Width=width,Height=height,Gpu=gpu.GpuName,Renderer=traceSamples>0?$"path traced, {traceSamples} spp":"raster export",RenderSeconds=renderSeconds,
     Actor968Drawn=actorModels>0,OwnBodyHidden=ownBody,OwnBodyControl=control,WpfFallback=new{Accepted=wpfOk,Result=wpf},
-    Tags=overlay.VisibleTags.Select(t=>new{t.Label,t.Screen.X,t.Screen.Y,t.DepthCm}),Note="Other players' bodies are not drawn (only actor 968 inside 458.759-470.228 s, and never in its own POV); tags mark recorded positions, head height estimated; tags are a preview overlay, not part of the export."},indented));
+    PlayerBodiesDrawn=gpu.LastPlayerBodiesDrawn,PlayerGunsDrawn=gpu.LastPlayerGunsDrawn,RenderedPlayerGuids=gpu.LastPlayerGuids,
+    Tags=overlay.VisibleTags.Select(t=>new{t.Label,t.Screen.X,t.Screen.Y,t.DepthCm}),Note=gpu.PlayersEnabled?"Alive players use recorded roots and equipment; animation, facing, attachment and reconstructed POV weapon poses are inferred. The selected POV body is excluded. Tags are a preview overlay, not part of the export.":"Legacy actor-only renderer; tags mark recorded positions and are a preview overlay."},indented));
    if(!sameFrame)throw new InvalidOperationException("The GPU frame was replaced before capture.");
    if(!wpfOk)throw new InvalidDataException("WPF fallback stage did not handle this frame: "+wpf);
   }
