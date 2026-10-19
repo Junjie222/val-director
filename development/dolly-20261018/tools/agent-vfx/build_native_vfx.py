@@ -10,7 +10,8 @@ import hashlib, json, re, shutil, sys
 from collections import defaultdict
 from pathlib import Path
 
-P = Path(__file__).resolve().parent
+# MVM_VFX_PASS lets a worktree's copy of this script build against the shared export folder (outputs still go to <pass>/source-vfx-<tag>)
+P = Path(__import__('os').environ['MVM_VFX_PASS']).resolve() if __import__('os').environ.get('MVM_VFX_PASS') else Path(__file__).resolve().parent
 TASK = P.parent
 TAG = sys.argv[1]
 OUT = P / f'source-vfx-{TAG}'
