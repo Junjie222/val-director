@@ -1,0 +1,275 @@
+using System.Windows.Media.Media3D;
+namespace ValorantMvm;
+
+// Places the native VFX bundle on recorded ability actors. Recorded: each actor's class, spawn/destroy times, spawn location and
+// rotation, and which equipment interval is active. Native: the class's blueprint components (meshes, particle systems, relative
+// transforms, visibility), particle modules and material parameters. Inferred and labelled: projectile flight between its recorded
+// launch and the recorded impact actor (ballistic arc fitted to launch rotation, impact point and impact time), blueprint-script
+// driven transforms (sonar radius), the base S0 asset for meshes a cosmetic binds at runtime, and particle random state.
+// Everything is built in UE space (X forward, Y right, Z up, cm) and converted to the app's native space (Y flipped) at the end.
+internal static class NativeVfxScene
+{
+ internal sealed record Part(float[] Vertices,int[] Indices,NativeVfx.Surface Surface,System.Numerics.Vector3 Emission,float Alpha,bool Additive,bool Lit,string Kind,string Source,double Depth)
+ {
+  // ReverseDepthTest materials show only where they are behind scene geometry (seen through walls). Inferred from the native
+  // material/parent name: the graph's scene-depth comparison is not exported.
+  internal bool ReverseDepth=>Surface.Material.Contains("ReverseDepthTest",StringComparison.Ordinal);
+ }
+ internal static bool Enabled=>NativeVfx.Available&&AbilityData.Available;
+ const long TailMs=3000;
+ // Recorded equipment interval -> the effect container the ability activates on its owner (1P HUD particles).
+ static readonly (string Equipment,string Container)[] OwnerEffects=[("Ability_Vampire_E_Escape","/Game/Characters/Vampire/S0/Ability_E/FXC_Vampire_E_Escape_Active")];
+ static Point3D Ue(Point3D native)=>new(native.X,-native.Y,native.Z);
+ static Vector3D Ue(Vector3D native)=>new(native.X,-native.Y,native.Z);
+ static Matrix3D Trs(Vector3D location,Vector3D pitchYawRoll,Vector3D scale)
+ {
+  var x=NativeVfx.RotateUe(new(1,0,0),pitchYawRoll)*scale.X;var y=NativeVfx.RotateUe(new(0,1,0),pitchYawRoll)*scale.Y;var z=NativeVfx.RotateUe(new(0,0,1),pitchYawRoll)*scale.Z;
+  return new(x.X,x.Y,x.Z,0,y.X,y.Y,y.Z,0,z.X,z.Y,z.Z,0,location.X,location.Y,location.Z,1);
+ }
+ static double ScaleOf(Matrix3D m)=>Math.Cbrt(Math.Abs(m.Determinant));
+ static Vector3D Rotator(Vector3D direction){if(direction.LengthSquared<1e-12)return default;direction.Normalize();return new(Math.Asin(Math.Clamp(direction.Z,-1,1))*180/Math.PI,Math.Atan2(direction.Y,direction.X)*180/Math.PI,0);}
+ static string Agent(string classPath){var i=classPath.IndexOf("/Characters/",StringComparison.Ordinal);if(i<0)return "";var rest=classPath[(i+12)..];var j=rest.IndexOf('/');return j<0?rest:rest[..j];}
+ // Impact actor for a projectile: the first world object of the same agent created during its flight (recorded).
+ internal static AbilityData.Object? ImpactFor(AbilityData data,AbilityData.Object projectile)
+  =>data.WorldObjects.Where(o=>o.Kind=="world_object"&&Agent(o.ClassPath)==Agent(projectile.ClassPath)&&o.StartMs>=projectile.StartMs&&o.StartMs<=projectile.EndMsExclusive+500&&(projectile.ContextCharacterGuid==0||o.ContextCharacterGuid==0||o.ContextCharacterGuid==projectile.ContextCharacterGuid)).OrderBy(o=>o.StartMs).FirstOrDefault();
+ // Inferred flight: a ballistic arc through the recorded launch point along the recorded launch yaw/pitch that reaches the recorded
+ // impact point at the recorded impact time. When the impact does not lie on the launch heading (a ricochet), a straight segment.
+ internal static (Point3D Position,Vector3D Rotation,string Basis) Flight(AbilityData.Object projectile,AbilityData.Object impact,double seconds)
+ {
+  var a=Ue(projectile.LocationCm);var b=Ue(impact.LocationCm);var T=Math.Max(.001,(impact.StartMs-projectile.StartMs)/1000d);var t=Math.Clamp(seconds,0,T);var d=b-a;var horizontal=new Vector3D(d.X,d.Y,0);var dh=horizontal.Length;
+  var heading=Math.Atan2(d.Y,d.X)*180/Math.PI;var yawError=Math.Abs(((heading-projectile.YawDeg)%360+540)%360-180);var pitch=projectile.PitchDeg>180?projectile.PitchDeg-360:projectile.PitchDeg;
+  if(dh>1&&yawError<4&&Math.Abs(pitch)<85)
+  {
+   var cp=Math.Cos(pitch*Math.PI/180);var v=dh/(cp*T);var vz=v*Math.Sin(pitch*Math.PI/180);var g=2*(vz*T-d.Z)/(T*T);horizontal.Normalize();
+   var position=a+horizontal*(v*cp*t)+new Vector3D(0,0,vz*t-.5*g*t*t);var velocity=horizontal*(v*cp)+new Vector3D(0,0,vz-g*t);return(position,Rotator(velocity),$"inferred ballistic arc (recorded launch rotation, impact point/time; fitted gravity {g:0} cm/s²)");
+  }
+  return(a+d*(t/T),Rotator(d),"inferred straight segment (impact off the launch heading: ricochet not recorded)");
+ }
+ sealed class Owner(Func<double,Matrix3D> at,double age,double stopAge,int seed,string source)
+ {internal Func<double,Matrix3D> At=>at;internal double Age=>age;internal double StopAge=>stopAge;internal int Seed=>seed;internal string Source=>source;}
+ internal static IReadOnlyList<Part> World(ReplayFrame frame,ICollection<string>? notes=null)
+ {
+  var parts=new List<Part>();if(!Enabled)return parts;var vfx=NativeVfx.LoadBundled();var data=AbilityData.LoadBundled();var t=frame.TimeMs;
+  var eye=Ue(new Point3D(frame.Camera.X,frame.Camera.Y,frame.Camera.Z));
+  foreach(var o in data.WorldObjects)
+  {
+   // Only world actors: equipment objects are held abilities (their 1P/3P weapon meshes follow the owner, not a world point); the
+   // Iso arena/orbs/shields/covers keep their dedicated native presentation.
+   if(o.Kind is not("world_object" or "projectile" or "ability_pawn")||t<o.StartMs||t>=o.EndMsExclusive+TailMs)continue;
+   if(vfx.ActorFor(o.ClassPath) is not { } actor||actor.Components.Length==0)continue;var active=t<o.EndMsExclusive;
+   Func<double,Matrix3D> at;string basis;var age=(t-o.StartMs)/1000d;var stop=(o.EndMsExclusive-o.StartMs)/1000d;
+   if(o.Kind=="projectile")
+   {
+    if(ImpactFor(data,o) is not { } impact)continue;if(t>=impact.StartMs+TailMs)continue;if(t>=impact.StartMs)active=false;stop=Math.Min(stop,(impact.StartMs-o.StartMs)/1000d);
+    at=s=>{var f=Flight(o,impact,s);return Trs((Vector3D)f.Position,f.Rotation,new(1,1,1));};basis=Flight(o,impact,age).Basis;
+   }
+   else{var m=Trs((Vector3D)Ue(o.LocationCm),new(o.PitchDeg,o.YawDeg,o.RollDeg),new(1,1,1));at=_=>m;basis="recorded spawn transform";}
+   var ally=Ally(o,frame);notes?.Add($"{o.ClassPath} #{o.ActorGuid}: {basis}; viewer {(ally is null?"relation unknown (CDO materials)":ally.Value?"ally":"enemy")}");
+   AddActor(parts,vfx,actor,new(at,age,stop,o.ActorGuid,o.ClassPath),active,eye,false,ally);
+  }
+  // Owner effects seen in third person: the container's smoke-puff template (ally or FOE variant by the viewing player's team), born
+  // at the owner's recorded root when the recorded equipment interval starts. The spawn point inside the blueprint is not executed.
+  var match=MatchData.LoadBundled();var viewer=match.IndexOfGuid(frame.PovCharacterGuid);
+  foreach(var e in data.EquipmentIntervals.Where(e=>t>=e.StartMs&&t<e.EndMsExclusive+TailMs&&e.Player>=0&&e.Player<match.Players.Count))
+  {
+   foreach(var (equipment,container) in OwnerEffects)
+   {
+    if(e.ClassName!=equipment||vfx.ActorFor(container) is not { } actor)continue;if(viewer==e.Player&&frame.Pov!=PovKind.None)continue;
+    var foe=viewer>=0&&match.Players[viewer].Team!=match.Players[e.Player].Team;if(!actor.Templates.TryGetValue(foe?"SmokePuffTemplate_FOE":"SmokePuffTemplate",out var path)||vfx.System(path) is not { } system)continue;
+    if(match.Sample(e.Player,e.StartMs) is not {Alive:true} sample)continue;var m=Trs((Vector3D)Ue(sample.NativeRootCm),new(0,sample.ViewYawDeg,0),new(1,1,1));
+    notes?.Add($"{container} {(foe?"SmokePuffTemplate_FOE":"SmokePuffTemplate")} player {e.Player}: recorded root at the equip start");
+    AddSystem(parts,vfx,system,new(_=>m,(t-e.StartMs)/1000d,(e.EndMsExclusive-e.StartMs)/1000d,e.ActorGuid*13+1,container+" / "+path),eye,false);
+   }
+  }
+  return parts.OrderByDescending(p=>p.Depth).ToList();
+ }
+ // Camera-attached owner effects in the POV pass's camera space (x forward, y left, z up, cm).
+ internal static IReadOnlyList<Part> Pov(ReplayFrame frame)
+ {
+  var parts=new List<Part>();if(!Enabled||frame.PovCharacterGuid<=0||frame.Pov==PovKind.None)return parts;var vfx=NativeVfx.LoadBundled();var data=AbilityData.LoadBundled();var match=MatchData.LoadBundled();
+  var player=match.IndexOfGuid(frame.PovCharacterGuid);if(player<0)return parts;var t=frame.TimeMs;
+  foreach(var e in data.EquipmentIntervals.Where(e=>e.Player==player&&t>=e.StartMs&&t<e.EndMsExclusive+TailMs))
+  {
+   foreach(var (equipment,container) in OwnerEffects)
+   {
+    if(e.ClassName!=equipment||vfx.ActorFor(container) is not { } actor)continue;var tail=actor.Scalars.TryGetValue("EffectTailTime",out var tt)?tt:2;var stop=(e.EndMsExclusive-e.StartMs)/1000d;var age=(t-e.StartMs)/1000d;if(age>stop+tail)continue;
+    foreach(var hud in actor.HudParticles.Where(h=>h.Camera&&h.Socket is null))
+    {
+     if(vfx.System(hud.Particle) is not { } system)continue;var m=Trs(hud.Offset,default,new(1,1,1));
+     AddSystem(parts,vfx,system,new(_=>m,age,stop,e.ActorGuid*31+hud.Component.Length,container+" / "+hud.Component),new Point3D(0,0,0),true);
+    }
+   }
+  }
+  return parts.OrderByDescending(p=>p.Depth).ToList();
+ }
+ // Viewer relation to an actor's owner: the owner is the actor's effect-context character, else the only player of that agent;
+ // the viewer is the POV player, else the recording player. Null when either is unknown.
+ internal static int OwnerOf(AbilityData.Object o)
+ {
+  var match=MatchData.LoadBundled();var owner=o.ContextCharacterGuid>0?match.IndexOfGuid(o.ContextCharacterGuid):-1;
+  if(owner<0){var agent=Agent(o.ClassPath);var candidates=match.Players.Where(p=>p.AgentCodename==agent).ToArray();if(candidates.Length==1)owner=candidates[0].Index;}
+  return owner;
+ }
+ static bool? Ally(AbilityData.Object o,ReplayFrame frame)
+ {
+  var match=MatchData.LoadBundled();var owner=o.ContextCharacterGuid>0?match.IndexOfGuid(o.ContextCharacterGuid):-1;
+  if(owner<0){var agent=Agent(o.ClassPath);var candidates=match.Players.Where(p=>p.AgentCodename==agent).ToArray();if(candidates.Length==1)owner=candidates[0].Index;}
+  var viewer=frame.PovCharacterGuid>0?match.IndexOfGuid(frame.PovCharacterGuid):match.Players.FirstOrDefault(p=>p.IsRecordingPlayer)?.Index??-1;
+  return owner<0||viewer<0?null:match.Players[owner].Team==match.Players[viewer].Team;
+ }
+ // Team material variants a blueprint swaps in by viewer relation (the CDO holds the enemy one): *_Enemy_NoHit_* -> *_Ally_* for allies.
+ static string? TeamVariant(NativeVfx vfx,string? material,bool? ally)
+ {
+  if(material is null||ally!=true||!material.Contains("_Enemy_NoHit_",StringComparison.Ordinal))return material;var variant=material.Replace("_Enemy_NoHit_","_Ally_",StringComparison.Ordinal);
+  return vfx.MaterialData(variant) is null?material:variant;
+ }
+ static void AddActor(List<Part> parts,NativeVfx vfx,NativeVfx.Actor actor,Owner owner,bool active,Point3D eye,bool pov,bool? ally=null)
+ {
+  var byName=actor.Components.ToDictionary(c=>c.Name,StringComparer.Ordinal);
+  Matrix3D Local(NativeVfx.Component c,int depth=0)
+  {var m=Trs(c.Location,c.RotationDeg,c.Scale);if(depth<8&&c.Parent is { } p&&byName.TryGetValue(p,out var parent))m.Append(Local(parent,depth+1));return m;}
+  foreach(var c in actor.Components.Where(c=>c.Visible))
+  {
+   var local=Local(c);
+   // A particle component that does not auto-activate is started by blueprint script. The replay records only the actor's spawn,
+   // so it is taken to start then (inferred); the TEMPASSETS engine placeholder primitives are editor/debug shapes, not drawn.
+   if(c.Mesh?.StartsWith("/Game/TEMPASSETS/",StringComparison.Ordinal)==true)continue;
+   if(c.Type=="ParticleSystemComponent"&&vfx.System(c.Particle) is { } system)
+   {AddSystem(parts,vfx,system,new(s=>{var m=local;m.Append(owner.At(s));return m;},owner.Age,owner.StopAge,owner.Seed*7919+c.Name.Length,owner.Source+" / "+c.Name),eye,pov);continue;}
+   if(!active||c.Mesh is null||vfx.Mesh(c.Mesh) is not { } mesh)continue;
+   var world=local;
+   if(SonarScale(actor,c,mesh,owner.Age) is { } radiusScale){var s=new Matrix3D();s.Scale(radiusScale);s.Append(world);world=s;}
+   world.Append(owner.At(owner.Age));
+   foreach(var section in mesh.Sections)
+   {
+    var material=section.Slot<c.Materials.Length&&c.Materials[section.Slot] is { } over?over:section.Slot<mesh.Slots.Length?mesh.Slots[section.Slot]:null;
+    if(vfx.SurfaceFor(TeamVariant(vfx,material,ally)) is not { } surface)continue;
+    AddMesh(parts,section,world,surface,1,1,1,1,owner.Source+" / "+c.Name,eye,pov,"component");
+   }
+  }
+ }
+ // Sonar ping (native defaults MaxSonarRadius, SonarSpreadTime, VerticalScaler and its timeline curve): the grid mesh is scaled
+ // so its horizontal radius follows radius(t) and its height VerticalScaler times that. The blueprint graph that does this
+ // (SetMeshTransformFromRadius) is not executed: the mapping is inferred.
+ static Vector3D? SonarScale(NativeVfx.Actor actor,NativeVfx.Component c,NativeVfx.MeshData mesh,double age)
+ {
+  if(!actor.Scalars.TryGetValue("MaxSonarRadius",out var max)||!actor.Scalars.TryGetValue("SonarSpreadTime",out var spread)||c.Type!="StaticMeshComponent")return null;
+  var vertical=actor.Scalars.TryGetValue("VerticalScaler",out var v)?v:1;var x=Math.Clamp(age/Math.Max(.01,spread),0,1);
+  var curve=CurveKeys(actor);var f=curve.Length==0?x:Interpolate(curve,x);var radius=max*f;var meshRadius=Math.Max(1,Math.Max(mesh.Bounds.SizeX,mesh.Bounds.SizeY)/2);var s=Math.Max(1e-3,radius/meshRadius);
+  return new(s,s,s*vertical);
+ }
+ static (double T,double V)[] CurveKeys(NativeVfx.Actor actor)
+ {
+  if(actor.Curves.ValueKind!=System.Text.Json.JsonValueKind.Object)return [];
+  foreach(var curve in actor.Curves.EnumerateObject())
+  {
+   var keys=NativeVfx.Field(NativeVfx.Field(curve.Value,"FloatCurve"),"Keys");if(keys.ValueKind!=System.Text.Json.JsonValueKind.Array)continue;
+   return keys.EnumerateArray().Select(k=>(NativeVfx.Num(k,"Time"),NativeVfx.Num(k,"Value"))).OrderBy(k=>k.Item1).ToArray();
+  }
+  return [];
+ }
+ static double Interpolate((double T,double V)[] keys,double x)
+ {if(x<=keys[0].T)return keys[0].V;for(var i=1;i<keys.Length;i++)if(x<=keys[i].T){var a=keys[i-1];var b=keys[i];return a.V+(b.V-a.V)*(x-a.T)/Math.Max(1e-9,b.T-a.T);}return keys[^1].V;}
+ static void AddSystem(List<Part> parts,NativeVfx vfx,NativeVfx.ParticleSystemData system,Owner owner,Point3D eye,bool pov)
+ {
+  var now=owner.At(owner.Age);var ribbons=new Dictionary<NativeVfx.Emitter,List<(NativeVfx.Particle P,Point3D C,double Scale)>>();
+  foreach(var p in vfx.Evaluate(system,owner.Age,owner.Seed,owner.StopAge,path:s=>owner.At(s).Transform(new Point3D())))
+  {
+   if(p.Surface is null)continue;var e=p.Emitter;var m=e.LocalSpace?now:owner.At(owner.Age-p.Age);var scale=ScaleOf(m);
+   var center=m.Transform(p.Position);if(e.LocalSpace)center+=m.Transform(p.Drift);else center+=p.Drift;
+   if(e.Kind=="ribbon"){if(!ribbons.TryGetValue(e,out var list))ribbons[e]=list=[];list.Add((p,center,scale));continue;}
+   if(p.A<=.001)continue;
+   var emission=new System.Numerics.Vector3((float)(p.R*p.Surface.Emissive*p.Surface.Tint.X),(float)(p.G*p.Surface.Emissive*p.Surface.Tint.Y),(float)(p.B*p.Surface.Emissive*p.Surface.Tint.Z));var alpha=(float)Math.Clamp(p.A*p.Surface.Opacity,0,1);
+   if(e.Kind=="mesh")
+   {
+    if(vfx.Mesh(e.Mesh) is not { } mesh)continue;var td=NativeVfx.Field(e.TypeData,"properties");var overrideMaterial=td.ValueKind==System.Text.Json.JsonValueKind.Object&&td.TryGetProperty("bOverrideMaterial",out var o)&&o.ValueKind==System.Text.Json.JsonValueKind.True;
+    Vector3D rotation=p.MeshRotationDeg;Matrix3D orient;
+    if(td.ValueKind==System.Text.Json.JsonValueKind.Object&&td.TryGetProperty("bCameraFacing",out var cf)&&cf.ValueKind==System.Text.Json.JsonValueKind.True)
+    {var facing=eye-center;var r=Rotator(facing);orient=Trs(default,new(r.X,r.Y,rotation.Z+p.Rotation*180/Math.PI),new(1,1,1));}
+    else{orient=Trs(default,rotation,new(1,1,1));var basis=m;basis.OffsetX=basis.OffsetY=basis.OffsetZ=0;orient.Append(basis);}
+    var world=new Matrix3D();world.Scale(new Vector3D(p.Size.X*scale,p.Size.Y*scale,p.Size.Z*scale));world.Append(orient);world.Translate((Vector3D)center);
+    foreach(var section in mesh.Sections)
+    {
+     var surface=overrideMaterial?p.Surface:vfx.SurfaceFor(section.Slot<mesh.Slots.Length?mesh.Slots[section.Slot]:null)??p.Surface;
+     AddMesh(parts,section,world,surface,p.R,p.G,p.B,p.A,owner.Source+" / "+system.Path+" / "+e.Name,eye,pov,"mesh-particle");
+    }
+    continue;
+   }
+   var quad=Sprite(p,m,center,eye,scale);if(quad is null)continue;
+   parts.Add(new(Native(quad.Value.Vertices),[0,1,2,0,2,3],p.Surface,emission,alpha,p.Surface.Additive,false,"sprite",owner.Source+" / "+system.Path+" / "+e.Name,(center-eye).Length));
+  }
+  var head=now.Transform(new Point3D());var active=owner.Age<owner.StopAge;
+  foreach(var (e,points) in ribbons)AddRibbon(parts,e,points,active?head:null,eye,owner.Source+" / "+system.Path+" / "+e.Name);
+ }
+ // Ribbon (ParticleModuleTypeDataRibbon): the live trail particles in birth order, joined to the emitter's current position while
+ // it is active, as a camera-facing strip. Catmull-Rom tessellation between particles stands in for the native tangent spline;
+ // U runs along the trail (TilingDistance), V across it. Colour and opacity interpolate per segment.
+ static void AddRibbon(List<Part> parts,NativeVfx.Emitter e,List<(NativeVfx.Particle P,Point3D C,double Scale)> points,Point3D? head,Point3D eye,string source)
+ {
+  var ordered=points.OrderByDescending(x=>x.P.Age).ToList();if(head is { } h&&ordered.Count>0)ordered.Add((ordered[^1].P,h,ordered[^1].Scale));if(ordered.Count<2)return;
+  var tiling=NativeVfx.Num(NativeVfx.Field(e.TypeData,"properties"),"TilingDistance",0);var surface=ordered[0].P.Surface!;
+  var samples=new List<(Point3D C,double W,double R,double G,double B,double A)>();
+  Point3D At(int i)=>ordered[Math.Clamp(i,0,ordered.Count-1)].C;
+  for(var i=0;i+1<ordered.Count;i++)
+  {
+   var a=ordered[i];var b=ordered[i+1];var n=(int)Math.Clamp((b.C-a.C).Length/40,1,24);
+   for(var k=0;k<n||(i+2==ordered.Count&&k==n);k++)
+   {
+    var t=k/(double)n;var p0=At(i-1);var p1=a.C;var p2=b.C;var p3=At(i+2);var t2=t*t;var t3=t2*t;
+    var c=(Point3D)(((Vector3D)p1*2+((Vector3D)p2-(Vector3D)p0)*t+((Vector3D)p0*2-(Vector3D)p1*5+(Vector3D)p2*4-(Vector3D)p3)*t2+(-(Vector3D)p0+(Vector3D)p1*3-(Vector3D)p2*3+(Vector3D)p3)*t3)*.5);
+    double L(double x,double y)=>x+(y-x)*t;
+    samples.Add((c,L(a.P.Size.X*a.Scale,b.P.Size.X*b.Scale),L(a.P.R,b.P.R),L(a.P.G,b.P.G),L(a.P.B,b.P.B),L(a.P.A,b.P.A)));
+   }
+  }
+  var distance=0.0;var previous=samples[0].C;var u=new double[samples.Count];for(var i=0;i<samples.Count;i++){distance+=(samples[i].C-previous).Length;previous=samples[i].C;u[i]=tiling>0?distance/tiling:i/(double)Math.Max(1,samples.Count-1);}
+  Vector3D Side(int i){var tangent=samples[Math.Min(i+1,samples.Count-1)].C-samples[Math.Max(i-1,0)].C;var side=Vector3D.CrossProduct(tangent,eye-samples[i].C);if(side.LengthSquared<1e-12)return default;side.Normalize();return side*(samples[i].W*.5);}
+  for(var i=0;i+1<samples.Count;i++)
+  {
+   var a=samples[i];var b=samples[i+1];var sa=Side(i);var sb=Side(i+1);var alpha=(float)Math.Clamp((a.A+b.A)*.5*surface.Opacity,0,1);if(alpha<=.001)continue;
+   var corners=new[]{(a.C-sa,u[i],0d),(a.C+sa,u[i],1d),(b.C+sb,u[i+1],1d),(b.C-sb,u[i+1],0d)};var normal=eye-a.C;if(normal.LengthSquared>1e-12)normal.Normalize();var v=new float[48];
+   for(var k=0;k<4;k++){var (q,uu,vv)=corners[k];var o=k*12;v[o]=(float)q.X;v[o+1]=(float)q.Y;v[o+2]=(float)q.Z;v[o+3]=(float)normal.X;v[o+4]=(float)normal.Y;v[o+5]=(float)normal.Z;v[o+6]=(float)uu;v[o+7]=(float)vv;v[o+8]=(float)uu;v[o+9]=(float)vv;v[o+10]=0;v[o+11]=-1;}
+   var emission=new System.Numerics.Vector3((float)((a.R+b.R)*.5*surface.Emissive*surface.Tint.X),(float)((a.G+b.G)*.5*surface.Emissive*surface.Tint.Y),(float)((a.B+b.B)*.5*surface.Emissive*surface.Tint.Z));
+   parts.Add(new(Native(v),[0,1,2,0,2,3],surface,emission,alpha,surface.Additive,false,"ribbon",source,(a.C-eye).Length));
+  }
+ }
+ static (float[] Vertices,int Unused)? Sprite(NativeVfx.Particle p,Matrix3D emitter,Point3D center,Point3D eye,double scale)
+ {
+  var facing=eye-center;if(facing.LengthSquared<1e-6)return null;facing.Normalize();if(p.CameraOffset!=0)center+=facing*p.CameraOffset;
+  Vector3D horizontal,vertical;var axisLock=p.AxisLock;
+  Vector3D Axis(Vector3D a){if(!p.Emitter.LocalSpace)return a;var v=emitter.Transform(a);v.Normalize();return v;}
+  if(axisLock.EndsWith("EPAL_X",StringComparison.Ordinal)||axisLock.EndsWith("EPAL_NEGATIVE_X",StringComparison.Ordinal)){horizontal=Axis(new(0,1,0));vertical=Axis(new(0,0,1));}
+  else if(axisLock.EndsWith("EPAL_Y",StringComparison.Ordinal)||axisLock.EndsWith("EPAL_NEGATIVE_Y",StringComparison.Ordinal)){horizontal=Axis(new(1,0,0));vertical=Axis(new(0,0,1));}
+  else if(axisLock.EndsWith("EPAL_Z",StringComparison.Ordinal)||axisLock.EndsWith("EPAL_NEGATIVE_Z",StringComparison.Ordinal)){horizontal=Axis(new(1,0,0));vertical=Axis(new(0,1,0));}
+  else if(axisLock.Contains("ROTATE_",StringComparison.Ordinal))
+  {var axis=axisLock.EndsWith("_X",StringComparison.Ordinal)?Axis(new(1,0,0)):axisLock.EndsWith("_Y",StringComparison.Ordinal)?Axis(new(0,1,0)):Axis(new(0,0,1));vertical=axis;horizontal=Vector3D.CrossProduct(facing,axis);if(horizontal.LengthSquared<1e-9)return null;horizontal.Normalize();}
+  else if(p.Alignment.EndsWith("PSA_Velocity",StringComparison.Ordinal))
+  {var velocity=p.Emitter.LocalSpace?emitter.Transform(p.Velocity):p.Velocity;vertical=velocity-facing*Vector3D.DotProduct(velocity,facing);if(vertical.LengthSquared<1e-9)return null;vertical.Normalize();horizontal=Vector3D.CrossProduct(facing,vertical);horizontal.Normalize();}
+  else{horizontal=Vector3D.CrossProduct(Math.Abs(facing.Z)>.99?new(1,0,0):new(0,0,1),facing);horizontal.Normalize();vertical=Vector3D.CrossProduct(facing,horizontal);vertical.Normalize();}
+  var c=Math.Cos(p.Rotation);var s=Math.Sin(p.Rotation);var u=horizontal*c+vertical*s;var v=vertical*c-horizontal*s;var normal=Vector3D.CrossProduct(u,v);if(normal.LengthSquared>1e-12)normal.Normalize();
+  var width=p.Size.X*scale;var height=(p.Alignment.EndsWith("PSA_Square",StringComparison.Ordinal)||p.Alignment.EndsWith("PSA_FacingCameraPosition",StringComparison.Ordinal)?p.Size.X:p.Size.Y)*scale;
+  var vertices=new float[48];var corners=new[]{(0d,0d),(1d,0d),(1d,1d),(0d,1d)};
+  (double U,double V) Uv(double x,double y,int image)=>((x+image%p.Columns)/p.Columns,(y+image/p.Columns)/p.Rows);
+  for(var i=0;i<4;i++)
+  {
+   var (x,y)=corners[i];var q=center+u*((x-p.PivotU)*width)+v*((p.PivotV-y)*height);var uv=Uv(x,y,p.Frame);var uv2=Uv(x,y,p.Next);var k=i*12;
+   vertices[k]=(float)q.X;vertices[k+1]=(float)q.Y;vertices[k+2]=(float)q.Z;vertices[k+3]=(float)normal.X;vertices[k+4]=(float)normal.Y;vertices[k+5]=(float)normal.Z;vertices[k+6]=(float)uv.U;vertices[k+7]=(float)uv.V;vertices[k+8]=(float)uv2.U;vertices[k+9]=(float)uv2.V;vertices[k+10]=(float)p.FrameBlend;vertices[k+11]=-1;
+  }
+  return(vertices,0);
+ }
+ static void AddMesh(List<Part> parts,NativeVfx.MeshSection section,Matrix3D world,NativeVfx.Surface surface,double r,double g,double b,double a,string source,Point3D eye,bool pov,string kind)
+ {
+  var n=section.Positions.Length;var v=new float[n*12];var normalMatrix=world;normalMatrix.OffsetX=normalMatrix.OffsetY=normalMatrix.OffsetZ=0;if(normalMatrix.HasInverse){normalMatrix.Invert();normalMatrix=Transpose(normalMatrix);}
+  var centroid=new Vector3D();
+  for(var i=0;i<n;i++)
+  {
+   var p=world.Transform(section.Positions[i]);var nn=normalMatrix.Transform(section.Normals[i]);if(nn.LengthSquared>1e-12)nn.Normalize();var k=i*12;centroid+=(Vector3D)p;
+   v[k]=(float)p.X;v[k+1]=(float)p.Y;v[k+2]=(float)p.Z;v[k+3]=(float)nn.X;v[k+4]=(float)nn.Y;v[k+5]=(float)nn.Z;v[k+6]=(float)section.Uvs[i].X;v[k+7]=(float)section.Uvs[i].Y;v[k+8]=(float)section.Uvs[i].X;v[k+9]=(float)section.Uvs[i].Y;v[k+10]=0;v[k+11]=-1;
+  }
+  if(n>0)centroid/=n;var lit=surface.Opaque&&!surface.Unlit;
+  var emission=new System.Numerics.Vector3((float)(r*surface.Emissive*surface.Tint.X),(float)(g*surface.Emissive*surface.Tint.Y),(float)(b*surface.Emissive*surface.Tint.Z));
+  parts.Add(new(Native(v),section.Indices,surface,emission,(float)Math.Clamp(a*surface.Opacity,0,1),surface.Additive,lit,kind,source,lit?-1:((Point3D)centroid-eye).Length));
+ }
+ static Matrix3D Transpose(Matrix3D m)=>new(m.M11,m.M21,m.M31,0,m.M12,m.M22,m.M32,0,m.M13,m.M23,m.M33,0,0,0,0,1);
+ // UE (x,y,z) -> app native (x,-y,z) for positions and normals; winding is preserved by the caller's facing-independent draw.
+ static float[] Native(float[] v){for(var k=0;k<v.Length;k+=12){v[k+1]=-v[k+1];v[k+4]=-v[k+4];}return v;}
+}

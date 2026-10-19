@@ -9,7 +9,7 @@ namespace ValorantMvm;
 internal sealed class AbilityData
 {
  internal const string DataSha256="48c0f7790b2196bae26c82f12610e3e19fecc652e5c4504f56da37c0f6071dcb";
- internal sealed record Object(int ActorGuid,string ClassPath,string ArchetypePath,string Kind,long StartMs,long EndMsExclusive,bool EndRecorded,Point3D LocationCm,double YawDeg,int ContextCharacterGuid)
+ internal sealed record Object(int ActorGuid,string ClassPath,string ArchetypePath,string Kind,long StartMs,long EndMsExclusive,bool EndRecorded,Point3D LocationCm,double YawDeg,int ContextCharacterGuid,double PitchDeg=0,double RollDeg=0)
  {internal bool Active(long timeMs)=>timeMs>=StartMs&&timeMs<EndMsExclusive;}
  internal sealed record Equipment(int Player,int CharacterGuid,int ActorGuid,string ClassName,long StartMs,long EndMsExclusive)
  {internal bool Active(long timeMs)=>timeMs>=StartMs&&timeMs<EndMsExclusive;}
@@ -32,7 +32,7 @@ internal sealed class AbilityData
   using var doc=JsonDocument.Parse(bytes);var d=doc.RootElement;var duration=d.GetProperty("duration_ms").GetInt64();
   Need(d.GetProperty("schema").GetString()=="mvm-ability-data-1"&&d.GetProperty("source_replay_sha256").GetString()==ReplayClip.ExpectedReplaySha256&&duration==MatchData.ExpectedDurationMs,"source identity");
   var objects=d.GetProperty("objects").EnumerateArray().Select(x=>
-  {var p=x.GetProperty("location_source_cm");return new Object(x.GetProperty("actor_guid").GetInt32(),x.GetProperty("class_path").GetString()!,x.GetProperty("archetype_path").GetString()!,x.GetProperty("kind").GetString()!,x.GetProperty("start_ms").GetInt64(),x.GetProperty("end_ms_exclusive").GetInt64(),x.GetProperty("end_recorded").GetBoolean(),new(p[0].GetDouble(),-p[1].GetDouble(),p[2].GetDouble()),x.GetProperty("rotation_source_deg").GetProperty("yaw").GetDouble(),x.GetProperty("effect_context_character_guid").GetInt32());}).ToArray();
+  {var p=x.GetProperty("location_source_cm");return new Object(x.GetProperty("actor_guid").GetInt32(),x.GetProperty("class_path").GetString()!,x.GetProperty("archetype_path").GetString()!,x.GetProperty("kind").GetString()!,x.GetProperty("start_ms").GetInt64(),x.GetProperty("end_ms_exclusive").GetInt64(),x.GetProperty("end_recorded").GetBoolean(),new(p[0].GetDouble(),-p[1].GetDouble(),p[2].GetDouble()),x.GetProperty("rotation_source_deg").GetProperty("yaw").GetDouble(),x.GetProperty("effect_context_character_guid").GetInt32(),x.GetProperty("rotation_source_deg").GetProperty("pitch").GetDouble(),x.GetProperty("rotation_source_deg").GetProperty("roll").GetDouble());}).ToArray();
   var equipment=d.GetProperty("equipment").EnumerateArray().Select(x=>new Equipment(x.GetProperty("player_index").GetInt32(),x.GetProperty("character_guid").GetInt32(),x.GetProperty("actor_guid").GetInt32(),x.GetProperty("class_name").GetString()!,x.GetProperty("start_ms").GetInt64(),x.GetProperty("end_ms_exclusive").GetInt64())).ToArray();
   var realms=d.GetProperty("realm_intervals").EnumerateArray().Select(x=>new Realm(x.GetProperty("player_index").GetInt32(),x.GetProperty("character_guid").GetInt32(),x.GetProperty("arena_guid").GetInt32(),x.GetProperty("start_ms").GetInt64(),x.GetProperty("end_ms_inclusive").GetInt64(),x.GetProperty("sample_count").GetInt32())).ToArray();
   Need(objects.Length==518&&objects.Select(x=>x.ActorGuid).Distinct().Count()==objects.Length,"actor identities");

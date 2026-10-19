@@ -179,5 +179,5 @@ sealed partial class GpuWorldRenderer
   Func<int,long,Point3D?>? muzzleAt=recordedPlayers is { } players?players.MuzzleAt:null;foreach(var part in WorldShotGeometry(frame,events,match,muzzleAt))Add(part,false);if(viewmodelRoot is not null&&Environment.GetEnvironmentVariable("MVM_TRACE_VIEWMODEL_OFF")!="1")foreach(var part in PovShotGeometry(frame,viewmodelRoot,events,match))Add(part,true);return parts;
  }
  internal void DisposeShotEffects()
- {DisposeNativeMuzzles();foreach(var mesh in shotGpu.Values){GL.DeleteVertexArray(mesh.VertexArray);GL.DeleteBuffer(mesh.VertexBuffer);GL.DeleteBuffer(mesh.IndexBuffer);}shotGpu.Clear();shotMaterials.Clear();if(shotFlashTexture!=0){GL.DeleteTexture(shotFlashTexture);shotFlashTexture=0;}}
+ {DisposeNativeMuzzles();DisposeNativeVfx();foreach(var mesh in shotGpu.Values){GL.DeleteVertexArray(mesh.VertexArray);GL.DeleteBuffer(mesh.VertexBuffer);GL.DeleteBuffer(mesh.IndexBuffer);}shotGpu.Clear();shotMaterials.Clear();if(shotFlashTexture!=0){GL.DeleteTexture(shotFlashTexture);shotFlashTexture=0;}}
 }

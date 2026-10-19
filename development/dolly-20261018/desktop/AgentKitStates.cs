@@ -43,7 +43,8 @@ static class AgentKitStates
  // First-person screen tint for the POV owner: Dismiss is a strong violet wash with a dark rim; Empress a violet rim.
  internal static (Color Tint,float Center,float Edge)? Screen(ReplayFrame frame)
  {
-  if(!Enabled||frame.PovCharacterGuid<=0)return null;var match=MatchData.LoadBundled();var player=match.IndexOfGuid(frame.PovCharacterGuid);if(player<0)return null;
+  // Superseded by the native owner effects when the native VFX bundle is present: this tint is a reconstruction.
+  if(!Enabled||frame.PovCharacterGuid<=0||NativeVfxScene.Enabled)return null;var match=MatchData.LoadBundled();var player=match.IndexOfGuid(frame.PovCharacterGuid);if(player<0)return null;
   if(At(player,"dismiss",frame.TimeMs) is { } d){var age=(frame.TimeMs-d.StartMs)/250f;var fade=Math.Clamp(Math.Min(age,(d.EndMs-frame.TimeMs)/250f),0,1);return(Color.FromRgb(96,40,170),.32f*fade,.72f*fade);}
   if(At(player,"empress",frame.TimeMs) is not null)return(Color.FromRgb(150,40,210),0f,.38f);
   if(At(player,"devour",frame.TimeMs) is not null)return(Color.FromRgb(170,70,220),0f,.18f);
@@ -70,8 +71,10 @@ static class AgentKitStates
  {
   if(!Enabled||Environment.GetEnvironmentVariable("MVM_REYNA_ACTORS_OFF")=="1")yield break;
   orbPart??=Sphere(11,Color.FromRgb(214,150,255));eyePart??=Sphere(22,Color.FromRgb(150,52,255));
+  var native=NativeVfxScene.Enabled?NativeVfx.LoadBundled():null;
   foreach(var o in data.At(timeMs))
   {
+   if(native?.ActorFor(o.ClassPath) is {Components.Length:>0})continue;
    if(o.ClassPath.Contains("Vampire_Q_Heal_HealPool",StringComparison.Ordinal))yield return new(o.ActorGuid,-1,o.LocationCm,0,[orbPart],1,0,o.ClassPath,"reyna_soul_orb_reconstructed");
    else if(o.ClassPath.Contains("Vampire_4_NearsightAOE_Source",StringComparison.Ordinal))yield return new(o.ActorGuid,-1,o.LocationCm,0,[eyePart],1,0,o.ClassPath,"reyna_leer_eye_reconstructed");
   }

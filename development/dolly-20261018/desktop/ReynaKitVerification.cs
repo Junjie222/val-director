@@ -38,7 +38,7 @@ static class ReynaKitVerification
   w.ShowActivated=false;w.ShowInTaskbar=false;w.WindowStartupLocation=WindowStartupLocation.Manual;w.Left=NativePlacement.Left;w.Top=NativePlacement.Top;w.Width=1600;w.Height=930;w.Show();var passed=false;string? failure=null;
   async Task Settle(){var start=w.Gpu.RenderCallbacks;w.Gpu.Invalidate();for(var i=0;i<100&&w.Gpu.RenderCallbacks<start+2;i++)await Task.Delay(30);await Task.Delay(150);}
   // Player samples are cached per replay time: the off frame is 1 ms later so it is sampled afresh.
-  async Task<(byte[] On,byte[] Off,int W,int H)> Toggle(string variable){var t0=w.TimeMs;Environment.SetEnvironmentVariable(variable,null);w.SeekTo(t0);await Settle();var on=await w.Gpu.CaptureGpuPixelsAsync();Environment.SetEnvironmentVariable(variable,"1");w.SeekTo(t0+1);await Settle();var off=await w.Gpu.CaptureGpuPixelsAsync();Environment.SetEnvironmentVariable(variable,null);w.SeekTo(t0);return(on.Pixels,off.Pixels,on.Width,on.Height);}
+  async Task<(byte[] On,byte[] Off,int W,int H)> Toggle(string variable){var names=variable.Split(',');void Set(string? v){foreach(var n in names)Environment.SetEnvironmentVariable(n,v);}var t0=w.TimeMs;Set(null);w.SeekTo(t0);await Settle();var on=await w.Gpu.CaptureGpuPixelsAsync();Set("1");w.SeekTo(t0+1);await Settle();var off=await w.Gpu.CaptureGpuPixelsAsync();Set(null);w.SeekTo(t0);return(on.Pixels,off.Pixels,on.Width,on.Height);}
   try
   {
    for(var i=0;i<400&&w.Gpu.RenderCallbacks<2;i++)await Task.Delay(50);w.SetViewportMode(ViewportDisplayMode.Lit);
@@ -48,20 +48,20 @@ static class ReynaKitVerification
    Require(Changed(ghost.On,ghost.Off)>300,"The Dismiss body is drawn translucent violet over the recorded window");stats["DismissBody"]=new{TimeMs=t,mid.Player,Changed=Changed(ghost.On,ghost.Off)};
    // soul orb at its recorded position
    var orb=data.WorldObjects.Where(o=>o.ClassPath.Contains("Vampire_Q_Heal_HealPool",StringComparison.Ordinal)&&o.EndMsExclusive-o.StartMs>1500).OrderBy(o=>o.StartMs).First();var orbTime=orb.StartMs+500;w.SeekTo(orbTime);
-   w.SetFreePoseForChecks(LookAt(new Point3D(orb.LocationCm.X+200,orb.LocationCm.Y-150,orb.LocationCm.Z+80),orb.LocationCm));var orbShot=await Toggle("MVM_REYNA_ACTORS_OFF");
-   Save(orbShot.On,orbShot.W,orbShot.H,Path.Combine(root,"soul-orb-on.png"));Require(Changed(orbShot.On,orbShot.Off)>100,"A soul orb glows at its recorded position during its recorded lifetime");stats["SoulOrb"]=new{orb.ActorGuid,orbTime,Changed=Changed(orbShot.On,orbShot.Off)};
+   w.SetFreePoseForChecks(LookAt(new Point3D(orb.LocationCm.X+200,orb.LocationCm.Y-150,orb.LocationCm.Z+80),orb.LocationCm));var orbShot=await Toggle("MVM_REYNA_ACTORS_OFF,MVM_NATIVE_VFX_OFF");
+   Save(orbShot.On,orbShot.W,orbShot.H,Path.Combine(root,"soul-orb-on.png"));Require(Changed(orbShot.On,orbShot.Off)>100,"A soul orb (native HealPool effect when bundled) shows at its recorded position during its recorded lifetime");stats["SoulOrb"]=new{orb.ActorGuid,orbTime,Changed=Changed(orbShot.On,orbShot.Off)};
    // first-person tint in her own view
-   w.SelectPlayer(mid.Player);w.SelectTab(1);w.SeekTo(t);var pov=await Toggle("MVM_AGENT_STATES_OFF");Save(pov.On,pov.W,pov.H,Path.Combine(root,"dismiss-pov-on.png"));Save(pov.Off,pov.W,pov.H,Path.Combine(root,"dismiss-pov-off.png"));
-   Require(Changed(pov.On,pov.Off)>pov.W*pov.H/4,"Her POV shows the Dismiss violet wash");
-   var traced=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,480,270,16);Environment.SetEnvironmentVariable("MVM_AGENT_STATES_OFF","1");var tracedOff=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,480,270,16);Environment.SetEnvironmentVariable("MVM_AGENT_STATES_OFF",null);
-   Require(Changed(traced,tracedOff)>480*270/4,"Traced POV frames carry the same tint");Save(traced,480,270,Path.Combine(root,"dismiss-pov-traced.png"));
+   w.SelectPlayer(mid.Player);w.SelectTab(1);w.SeekTo(t);var pov=await Toggle("MVM_AGENT_STATES_OFF,MVM_NATIVE_VFX_OFF");Save(pov.On,pov.W,pov.H,Path.Combine(root,"dismiss-pov-on.png"));Save(pov.Off,pov.W,pov.H,Path.Combine(root,"dismiss-pov-off.png"));
+   Require(Changed(pov.On,pov.Off)>pov.W*pov.H/4,"Her POV shows the Dismiss screen effect (native when bundled)");
+   var traced=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,480,270,16);Environment.SetEnvironmentVariable("MVM_AGENT_STATES_OFF","1");Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_OFF","1");var tracedOff=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,480,270,16);Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_OFF",null);Environment.SetEnvironmentVariable("MVM_AGENT_STATES_OFF",null);
+   Require(Changed(traced,tracedOff)>480*270/4,"Traced POV frames carry the Dismiss screen effect");Save(traced,480,270,Path.Combine(root,"dismiss-pov-traced.png"));
    var after=mid.EndMs+400;w.SeekTo(after);w.Refresh();await Settle();Require(AgentKitStates.Screen(w.Current!) is null||AgentKitStates.At(mid.Player,"empress",after) is not null||AgentKitStates.At(mid.Player,"devour",after) is not null,"The wash ends with the recorded Dismiss window");
    stats["Pov"]=new{Raster=Changed(pov.On,pov.Off),Traced=Changed(traced,tracedOff)};passed=true;
   }
   catch(Exception error){failure=error.ToString();throw;}
   finally
   {
-   Environment.SetEnvironmentVariable("MVM_AGENT_STATES_OFF",null);Environment.SetEnvironmentVariable("MVM_REYNA_ACTORS_OFF",null);
+   Environment.SetEnvironmentVariable("MVM_AGENT_STATES_OFF",null);Environment.SetEnvironmentVariable("MVM_REYNA_ACTORS_OFF",null);Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_OFF",null);
    File.WriteAllText(Path.Combine(root,"reyna-verification.json"),JsonSerializer.Serialize(new{Passed=passed,Complete=passed,Failure=failure,BuildSha256=ProjectSession.Hash(typeof(ReynaKitVerification).Assembly.Location),Checks=checks,Stats=stats,Scope="Dismiss windows are recorded equip intervals; Empress/Devour durations are inferred from the documented kit; the ghost body, orb/eye spheres and screen tint are reconstructed looks, not native materials or VFX."},new JsonSerializerOptions{WriteIndented=true}));
    w.StopPlayback();w.AbortOpen();
   }

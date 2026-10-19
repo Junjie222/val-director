@@ -111,6 +111,7 @@ sealed class GpuReplayViewport : Grid
  internal int TraceMaterialCount=>renderer.TraceMaterialCount;
  internal int TracePlayerBodiesDrawn=>renderer.TracePlayerBodiesDrawn;
  internal int LastShotMuzzlesDrawn=>renderer.LastShotMuzzlesDrawn;
+ internal int LastNativeVfxParts=>renderer.LastNativeVfxParts;internal int LastPovNativeVfxParts=>renderer.LastPovNativeVfxParts;internal IReadOnlyList<string> LastNativeVfxSources=>renderer.LastNativeVfxSources;
  internal int LastShotTracersDrawn=>renderer.LastShotTracersDrawn;
  internal int LastShotImpactsDrawn=>renderer.LastShotImpactsDrawn;
  internal int LastPovShotMuzzlesDrawn=>renderer.LastPovShotMuzzlesDrawn;
@@ -340,9 +341,10 @@ sealed class GpuReplayViewport : Grid
     using var display=renderer.UseViewportDisplayMode(DisplayMode==ViewportDisplayMode.Rendered?ViewportDisplayMode.Lit:DisplayMode);
     if(profileSkipWorld){GL.Viewport(0,0,width,height);GL.ClearColor(191f/255,203f/255,208f/255,1);GL.Clear(ClearBufferMask.ColorBufferBit|ClearBufferMask.DepthBufferBit);}
     else renderer.Draw(current,width,height);
-    renderer.DrawShotEffects(current);
+    renderer.DrawShotEffects(current);renderer.DrawNativeVfx(current);
     if(profileGpuViewmodel&&!authoredCamera&&current.FirstPersonWeapon)renderer.DrawViewmodel(viewmodelVisual.Content,viewmodelCamera.FieldOfView,width,height,current.Camera);
     if(profileGpuViewmodel&&!authoredCamera&&current.FirstPersonWeapon)renderer.DrawPovShotEffects(current,viewmodelCamera.FieldOfView,width,height,viewmodelVisual.Content);
+    if(!authoredCamera)renderer.DrawPovNativeVfx(current,width,height);
     if(DisplayMode is ViewportDisplayMode.Lit or ViewportDisplayMode.Rendered){if(RenderSettings.Composition.PreviewEnabled)renderer.ApplyComposition(width,height);if(DisplayMode==ViewportDisplayMode.Lit)renderer.DrawTracePreview(width,height);}
     renderer.DrawScreenEffects(current,width,height);
     if(authoredCamera&&ShowCampaths)renderer.DrawCampaths(current,width,height);
@@ -358,9 +360,10 @@ sealed class GpuReplayViewport : Grid
      GL.BindFramebuffer(FramebufferTarget.Framebuffer,exportFramebuffer);
      var frame=exportFrame??throw new InvalidOperationException("Export frame snapshot is missing.");
      renderer.Draw(frame,exportWidth,exportHeight,exportComposition);
-     renderer.DrawShotEffects(frame);
+     renderer.DrawShotEffects(frame);renderer.DrawNativeVfx(frame);
      if(exportIncludesFirstPersonOverlay&&(frame.FirstPersonWeapon||exportInspection))renderer.DrawViewmodel(exportViewmodel,exportViewmodelFov,exportWidth,exportHeight,frame.Camera);
      if(exportIncludesFirstPersonOverlay&&frame.FirstPersonWeapon&&!exportInspection)renderer.DrawPovShotEffects(frame,exportViewmodelFov,exportWidth,exportHeight,exportViewmodel);
+     if(exportIncludesFirstPersonOverlay&&!exportInspection)renderer.DrawPovNativeVfx(frame,exportWidth,exportHeight);
      renderer.ApplyComposition(exportWidth,exportHeight,exportComposition);renderer.DrawScreenEffects(frame,exportWidth,exportHeight);
      GL.ReadBuffer(ReadBufferMode.ColorAttachment0);
      export.TrySetResult(renderer.ReadbackBgra(exportWidth,exportHeight));

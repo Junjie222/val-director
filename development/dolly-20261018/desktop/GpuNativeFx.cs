@@ -1,0 +1,65 @@
+using OpenTK.Graphics.OpenGL4;
+using System.IO;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+namespace ValorantMvm;
+
+// Reyna's Dismiss body: translation of the native 3P_Vampire_E_FX material (unlit, BLEND_TranslucentGreyTransmittance) from its
+// instance parameters. Native: base/highlight colours, the fresnel powers/multipliers, the distance brightness ramp, the scrolling
+// tiled wraith normal (TextureD) and the switches (alpha fresnel uses the body normal map; the colour fresnel is inverted). The
+// graph that combines them is not exported, so the combination below is a reconstruction: emissive = base x inverted fresnel +
+// highlight x fresnel^B + highlightB x fresnel^C, scaled by distance brightness; opacity = alpha multiply x fresnel^alpha power;
+// output = emissive + scene x (1 - opacity). Tattoo pulse, birth flash and the team tint are not reproduced.
+sealed partial class GpuWorldRenderer
+{
+ internal sealed record DismissFxParameters(System.Numerics.Vector3 Base,System.Numerics.Vector3 Rim,System.Numerics.Vector3 Edge,float AlphaMultiply,float AlphaPower,float RimPower,float EdgePower,float ColorMultiply,System.Numerics.Vector4 Detail,System.Numerics.Vector4 Brightness,string? DetailFile);
+ internal const string DismissMaterialPath="/Game/Characters/Vampire/S0/VFX/Ability_E/3P_Vampire_E_FX_Inst";
+ static DismissFxParameters? dismissFx;static bool dismissFxLoaded;
+ internal static DismissFxParameters? DismissFx()
+ {
+  if(dismissFxLoaded)return dismissFx;dismissFxLoaded=true;if(!NativeVfx.Available)return null;var vfx=NativeVfx.LoadBundled();if(vfx.MaterialData(DismissMaterialPath) is not { } m)return null;
+  System.Numerics.Vector3 C(string name){var c=NativeVfx.Color(m,name,out _)??default;return new((float)c.X,(float)c.Y,(float)c.Z);}float S(string name,double fallback)=>(float)(NativeVfx.Scalar(m,name)??fallback);
+  return dismissFx=new(C("BaseColor"),C("BaseHighlight"),C("BaseHighlightB"),S("Fresnel_Alpha Multiply",.75),S("Fresnel_Alpha Power",1),S("Fresnel_Color_B Power",3),S("Fresnel_Color_C Power",30),S("Fresnel_Color Multiply",.01)*S("Emissive Brightness",100),
+   new(S("TextureDUtile",3),S("TextureDVtile",3),S("TextureDUScoll",0),S("TextureDVScoll",-.1)),new(S("Brightness Min Distance",0),S("Brightness Max Distance",2000),S("Brightness Min Value",1),S("Brightness Max Value",2.75)),vfx.TexturePath(m,"TextureD"));
+ }
+ int fxModeLoc=-1,fxBaseLoc,fxRimLoc,fxEdgeLoc,fxShapeLoc,fxDetailLoc,fxBrightLoc,fxTimeLoc,fxDetailTextureLoc,fxColorMulLoc,fxFlowLoc,fxGradientLoc,fxAlphaLoc;int? lastFxMode;string? lastFxMaterial;int fxDetailTexture;float fxTime;readonly Dictionary<string,int> fxTextures=new(StringComparer.OrdinalIgnoreCase);
+ void InitNativeFx()
+ {int F(string n)=>GL.GetUniformLocation(program,n);fxModeLoc=F("uFxMode");fxBaseLoc=F("uFxBase");fxRimLoc=F("uFxRim");fxEdgeLoc=F("uFxEdge");fxShapeLoc=F("uFxShape");fxDetailLoc=F("uFxDetail");fxBrightLoc=F("uFxBright");fxTimeLoc=F("uFxTime");fxDetailTextureLoc=F("uFxDetailTexture");fxColorMulLoc=F("uFxColorMultiply");fxFlowLoc=F("uFxFlowTexture");fxGradientLoc=F("uFxGradientTexture");fxAlphaLoc=F("uFxAlphaTexture");}
+ internal void SetFxTime(double seconds)=>fxTime=(float)seconds;
+ int FxTexture(string? file,byte fallback)
+ {
+  var key=file??"flat:"+fallback;if(fxTextures.TryGetValue(key,out var texture))return texture;byte[] px;int w,h;
+  if(file is not null&&File.Exists(file)){using var stream=File.OpenRead(file);var bmp=new FormatConvertedBitmap(BitmapDecoder.Create(stream,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad).Frames[0],PixelFormats.Bgra32,null,0);w=bmp.PixelWidth;h=bmp.PixelHeight;px=new byte[w*h*4];bmp.CopyPixels(px,w*4,0);}
+  else{w=h=1;px=[fallback,fallback,fallback,255];}
+  GL.ActiveTexture(TextureUnit.Texture0);texture=UploadBgra(w,h,px);fxTextures.Add(key,texture);ResetDrawState();return texture;
+ }
+ void SetScreenBuff(NativeVfx.ScreenBuffParameters p,string material)
+ {
+  var a=FxTexture(p.TextureA,255);var flow=FxTexture(p.Flow,128);var gradient=FxTexture(p.ColorGradient,255);var alpha=FxTexture(p.AlphaGradient,255);
+  GL.ActiveTexture(TextureUnit.Texture11);GL.BindTexture(TextureTarget.Texture2D,a);GL.ActiveTexture(TextureUnit.Texture12);GL.BindTexture(TextureTarget.Texture2D,flow);GL.ActiveTexture(TextureUnit.Texture13);GL.BindTexture(TextureTarget.Texture2D,gradient);GL.ActiveTexture(TextureUnit.Texture14);GL.BindTexture(TextureTarget.Texture2D,alpha);GL.ActiveTexture(TextureUnit.Texture0);
+  if(lastFxMaterial!=material)
+  {
+   GL.Uniform1(fxDetailTextureLoc,11);GL.Uniform1(fxFlowLoc,12);GL.Uniform1(fxGradientLoc,13);GL.Uniform1(fxAlphaLoc,14);
+   GL.Uniform3(fxBaseLoc,(float)p.Color.X,(float)p.Color.Y,(float)p.Color.Z);GL.Uniform3(fxRimLoc,(float)p.ColorB.X,(float)p.ColorB.Y,(float)p.ColorB.Z);GL.Uniform3(fxEdgeLoc,(float)p.GradientColor,(float)p.GradientColorB,0f);
+   GL.Uniform4(fxShapeLoc,(float)p.APower,(float)p.AMultiply,(float)p.DissolveAdd,0f);GL.Uniform4(fxDetailLoc,(float)p.ATile[0],(float)p.ATile[1],(float)p.AScroll[0],(float)p.AScroll[1]);GL.Uniform4(fxBrightLoc,(float)p.BTile[0],(float)p.BTile[1],(float)p.BScrollV,(float)p.BMultiplyU);lastFxMaterial=material;
+  }
+  GL.Uniform1(fxTimeLoc,fxTime);GL.BlendFunc(BlendingFactor.One,BlendingFactor.OneMinusSrcAlpha);lastNativeAdditive=null;
+ }
+ void SetFx(GpuMaterial material)
+ {
+  if(fxModeLoc<0)return;var buff=material.FxMode==2&&NativeVfx.Available?NativeVfx.LoadBundled().ScreenBuff(material.FxMaterial):null;var mode=material.FxMode==1&&DismissFx() is not null?1:buff is not null?2:0;
+  if(lastFxMode!=mode){GL.Uniform1(fxModeLoc,mode);lastFxMode=mode;lastFxMaterial=null;}
+  if(mode==2&&buff is not null){SetScreenBuff(buff,material.FxMaterial!);return;}
+  if(mode!=1)return;var p=DismissFx()!;
+  if(fxDetailTexture==0&&p.DetailFile is { } file&&File.Exists(file))
+  {
+   using var stream=File.OpenRead(file);var bmp=new FormatConvertedBitmap(BitmapDecoder.Create(stream,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad).Frames[0],PixelFormats.Bgra32,null,0);var px=new byte[bmp.PixelWidth*bmp.PixelHeight*4];bmp.CopyPixels(px,bmp.PixelWidth*4,0);
+   GL.ActiveTexture(TextureUnit.Texture11);fxDetailTexture=UploadBgra(bmp.PixelWidth,bmp.PixelHeight,px);GL.ActiveTexture(TextureUnit.Texture0);ResetDrawState();lastFxMode=mode;
+  }
+  GL.ActiveTexture(TextureUnit.Texture11);GL.BindTexture(TextureTarget.Texture2D,fxDetailTexture);GL.ActiveTexture(TextureUnit.Texture0);GL.Uniform1(fxDetailTextureLoc,11);
+  lastFxMaterial=null;GL.Uniform3(fxBaseLoc,p.Base.X,p.Base.Y,p.Base.Z);GL.Uniform3(fxRimLoc,p.Rim.X,p.Rim.Y,p.Rim.Z);GL.Uniform3(fxEdgeLoc,p.Edge.X,p.Edge.Y,p.Edge.Z);GL.Uniform4(fxShapeLoc,p.AlphaMultiply,p.AlphaPower,p.RimPower,p.EdgePower);
+  GL.Uniform4(fxDetailLoc,p.Detail.X,p.Detail.Y,p.Detail.Z,p.Detail.W);GL.Uniform4(fxBrightLoc,p.Brightness.X,p.Brightness.Y,p.Brightness.Z,p.Brightness.W);GL.Uniform1(fxTimeLoc,fxTime);GL.Uniform1(fxColorMulLoc,p.ColorMultiply);
+  // GreyTransmittance: emissive adds, the scene behind is scaled by (1 - opacity).
+  GL.BlendFunc(BlendingFactor.One,BlendingFactor.OneMinusSrcAlpha);lastNativeAdditive=null;
+ }
+}

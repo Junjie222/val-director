@@ -1,6 +1,8 @@
-Current local build: [Studio polish, lighting and Reyna, October 19](HANDOFF-20261019-STUDIO-POLISH.md). Restart through `launch.bat` or `launch-pathtraced.bat`. Fixed Outliner/Properties layout, work area on the ruler, live Look with a progressive path-traced Rendered view, a custom sun that keeps the baked map lighting, light shafts and dust, any fog colour, and Reyna's Dismiss/soul orbs/Leer/Empress presentation.
+Current local build: [Native ability effects for every recorded agent, October 19](HANDOFF-20261019-NATIVE-VFX.md). Restart through `launch.bat` or `launch-pathtraced.bat`. Every agent's ability assets are exported from the local install and drawn natively on the recorded actors: Sova's recon bolt (flight, trail, stuck bolt, sonar dome), Reyna's Dismiss body and screen effect, Leer, soul orbs and the other recorded abilities.
 
-Previous: [Iso materials, sight and Scene repair, October 18](HANDOFF-20261018-ISO-SCENE.md).
+Previous: [Studio polish, lighting and Reyna, October 19](HANDOFF-20261019-STUDIO-POLISH.md). Restart through `launch.bat` or `launch-pathtraced.bat`. Fixed Outliner/Properties layout, work area on the ruler, live Look with a progressive path-traced Rendered view, a custom sun that keeps the baked map lighting, light shafts and dust, any fog colour, and Reyna's Dismiss/soul orbs/Leer/Empress presentation.
+
+Earlier: [Iso materials, sight and Scene repair, October 18](HANDOFF-20261018-ISO-SCENE.md).
 
 See the [older handoff](HANDOFF.md) for original formats, recovery and historical evidence.
 

@@ -15,6 +15,7 @@ sealed partial class GpuWorldRenderer
   if(lastNativeSubUv!=material.NativeSubUv){GL.Uniform1(nativeSubUvLoc,material.NativeSubUv?1:0);lastNativeSubUv=material.NativeSubUv;}
   if(lastNativeAdditive!=material.NativeAdditive){GL.BlendFunc(BlendingFactor.SrcAlpha,material.NativeAdditive?BlendingFactor.One:BlendingFactor.OneMinusSrcAlpha);lastNativeAdditive=material.NativeAdditive;}
   if((material.NativeUniformEmission||material.NativeParticle)&&lastNativeEmission!=material.NativeEmission){GL.Uniform3(nativeEmissionLoc,material.NativeEmission.X,material.NativeEmission.Y,material.NativeEmission.Z);lastNativeEmission=material.NativeEmission;}
+  SetFx(material);
  }
  int NativeCosmeticTexture(string file,string role)
  {

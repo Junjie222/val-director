@@ -37,8 +37,9 @@ sealed partial class GpuWorldRenderer
   var step=(int)Math.Round(Math.Clamp(opacity,0,1)*16);var key=(part.Material,part.Blend,part.OpaqueAlpha,part.DoubleSided,step,effect);
   if(playerMaterialVariants.TryGetValue(key,out var cached))return cached;
   var fade=step/16f;var known=materials.ContainsKey(part.Material);var material=MaterialFor(part.Material);var result=material with{A=material.A*fade,Blend=part.Blend||material.Blend||fade<1,OpaqueAlpha=(part.OpaqueAlpha||material.OpaqueAlpha)&&fade>=1};
-  // Reyna Dismiss: intangible, a translucent violet body (reconstructed look over the recorded window).
-  if(effect=="reyna_dismiss")result=result with{R=result.R*.78f,G=result.G*.42f,B=Math.Min(1f,result.B*1.05f+.12f),A=result.A*.36f,Blend=true,OpaqueAlpha=false};
+  // Reyna Dismiss: the native 3P_Vampire_E_FX translation (GpuNativeFx.cs); without the native bundle, the older violet tint.
+  if(effect=="reyna_dismiss"&&DismissFx() is not null)result=result with{Blend=true,OpaqueAlpha=false,Emissive=true,FxMode=1};
+  else if(effect=="reyna_dismiss")result=result with{R=result.R*.78f,G=result.G*.42f,B=Math.Min(1f,result.B*1.05f+.12f),A=result.A*.36f,Blend=true,OpaqueAlpha=false};
   playerMaterialVariants.Add(key,result);if(!known)ResetDrawState();return result;
  }
  GpuMesh PlayerMesh(RecordedPlayers.Instance instance,int index)
@@ -81,7 +82,7 @@ sealed partial class GpuWorldRenderer
  }
  void DrawPlayers(ReplayFrame frame,List<TranslucentDraw> translucent)
  {
-  LastPlayerBodiesDrawn=LastPlayerGunsDrawn=LastPlayerNativeCosmeticsDrawn=0;LastPlayerGuids=[];LastPlayerNativeCosmeticKeys=[];var players=PlayersAt(frame);if(players.Count==0)return;
+  LastPlayerBodiesDrawn=LastPlayerGunsDrawn=LastPlayerNativeCosmeticsDrawn=0;LastPlayerGuids=[];LastPlayerNativeCosmeticKeys=[];SetFxTime(frame.TimeMs/1000d);var players=PlayersAt(frame);if(players.Count==0)return;
   var nativeKeys=new HashSet<string>(StringComparer.Ordinal);
   var guids=new List<int>();GL.UseProgram(program);ResetDrawState();GL.Uniform1(actorEnabledLoc,1);
   try
