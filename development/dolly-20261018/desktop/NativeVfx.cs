@@ -18,14 +18,17 @@ internal sealed class NativeVfx
  internal static string DataDirectory=>Path.Combine(AppContext.BaseDirectory,"source-vfx");
  internal static bool Available=>Environment.GetEnvironmentVariable("MVM_NATIVE_VFX_OFF")!="1"&&File.Exists(Path.Combine(DataDirectory,"native-vfx.json"));
  internal const string Evidence="Native exported blueprint components, Cascade modules, material-instance parameters, textures and meshes from the local install; particle random state, blueprint script and material graphs are reconstructed (parameter-level translation).";
- internal sealed record Surface(string Key,string Material,string Blend,string Shading,int Width,int Height,byte[] Bgra,double Emissive,double Opacity,Vector3D Tint,bool LuminanceAlpha,string TextureParameter)
+ // VertexColor/VertexAlpha: the material's StaticMeshColor_aToggle/StaticMeshAlpha_aToggle static switches (generic VFX parent
+ // 0_GenericA01_MAT, default false). That they multiply colour/opacity by the mesh vertex colour is inferred from their names.
+ internal sealed record Surface(string Key,string Material,string Blend,string Shading,int Width,int Height,byte[] Bgra,double Emissive,double Opacity,Vector3D Tint,bool LuminanceAlpha,string TextureParameter,bool VertexColor=false,bool VertexAlpha=false)
  {internal bool Additive=>Blend.Contains("Additive",StringComparison.Ordinal);internal bool Opaque=>Blend.EndsWith("BLEND_Opaque",StringComparison.Ordinal)||Blend.EndsWith("BLEND_Masked",StringComparison.Ordinal);internal bool Unlit=>Shading.EndsWith("MSM_Unlit",StringComparison.Ordinal);}
  internal sealed record Emitter(int Index,string Name,JsonElement Required,JsonElement Spawn,JsonElement TypeData,JsonElement[] Modules,string? Material,string? Mesh,string Kind,double Duration,int Loops,double Delay,bool DelayFirstLoopOnly,double MaxLife,bool LocalSpace,bool KillOnCompleted,Vector3D Origin,Vector3D RotationDeg);
  internal sealed record ParticleSystemData(string Path,Emitter[] Emitters,int Disabled);
  internal sealed record Component(string Name,string Type,string? Parent,string? Socket,Vector3D Location,Vector3D RotationDeg,Vector3D Scale,bool Visible,string? Particle,string? Mesh,string?[] Materials,bool AutoActivate=true,string? Binding=null);
  internal sealed record Hud(string Component,string Particle,Vector3D Offset,string? Socket,bool Camera);
  internal sealed record Actor(string Path,Component[] Components,IReadOnlyDictionary<string,double> Scalars,JsonElement Curves,Hud[] HudParticles,IReadOnlyDictionary<string,string> Templates);
- internal sealed record MeshSection(Point3D[] Positions,Vector3D[] Normals,System.Windows.Point[] Uvs,int[] Indices,int Slot);
+ // Colors: the mesh's COLOR_0 as stored (UNORM, no sRGB decode, as UE's VertexColor reads FColor); null when the mesh has no colour stream.
+ internal sealed record MeshSection(Point3D[] Positions,Vector3D[] Normals,System.Windows.Point[] Uvs,int[] Indices,int Slot,Vector4[]? Colors=null);
  internal sealed record MeshData(string Path,MeshSection[] Sections,string?[] Slots,Rect3D Bounds);
  // Position is emitter-local (centimetres, UE axes) without the acceleration drift; Drift is the acceleration term, in the same space.
  internal sealed record Particle(Emitter Emitter,Surface? Surface,Point3D Position,Vector3D Drift,Vector3D Velocity,Vector3D Size,double R,double G,double B,double A,double Rotation,int Columns,int Rows,int Frame,int Next,double FrameBlend,Vector3D MeshRotationDeg,string Alignment,string AxisLock,double CameraOffset,double PivotU,double PivotV,double Age,double Life,long Id);
@@ -35,7 +38,7 @@ internal sealed class NativeVfx
  static readonly object gate=new();static NativeVfx? bundled;
  internal static NativeVfx LoadBundled(){lock(gate)return bundled??=new(DataDirectory);}
  internal int SystemCount=>systems.Count;internal int ActorCount=>actors.Count;internal int EmitterCount=>systems.Values.Sum(s=>s.Emitters.Length);internal int UnsupportedEmitters=>systems.Values.Sum(s=>s.Emitters.Count(e=>e.Kind=="unsupported"));internal int MeshCount=>meshFiles.Count;
- internal IReadOnlyCollection<string> ActorPaths=>actors.Keys;internal IReadOnlyCollection<string> SystemPaths=>systems.Keys;
+ internal IReadOnlyCollection<string> ActorPaths=>actors.Keys;internal IReadOnlyCollection<string> SystemPaths=>systems.Keys;internal IReadOnlyCollection<string> MeshPaths=>meshFiles.Keys;internal IReadOnlyCollection<string> MaterialPaths=>materials.Keys;
  internal static string? Text(JsonElement e,string n)=>e.ValueKind==JsonValueKind.Object&&e.TryGetProperty(n,out var p)&&p.ValueKind==JsonValueKind.String?p.GetString():null;
  internal static double Num(JsonElement e,string n,double fallback=0)=>e.ValueKind==JsonValueKind.Object&&e.TryGetProperty(n,out var p)&&p.ValueKind==JsonValueKind.Number?p.GetDouble():fallback;
  static bool Bool(JsonElement e,string n,bool fallback=false)=>e.ValueKind==JsonValueKind.Object&&e.TryGetProperty(n,out var p)&&p.ValueKind is JsonValueKind.True or JsonValueKind.False?p.GetBoolean():fallback;
@@ -270,7 +273,9 @@ internal sealed class NativeVfx
   var x=new Vector3D(CP*CY,CP*SY,SP);var y=new Vector3D(SR*SP*CY-CR*SY,SR*SP*SY+CR*CY,-SR*CP);var z=new Vector3D(-(CR*SP*CY+SR*SY),CY*SR-CR*SP*SY,CR*CP);return x*v.X+y*v.Y+z*v.Z;
  }
  // Static/skeletal mesh sections in UE space and centimetres (glTF x,y,z = UE X,Z,Y in metres; bind pose; LOD0 as exported).
- // Vertex colours and skin weights are not used.
+ // Skin weights are not used. Vertex colours: an all-zero COLOR_0 is CUE4Parse's placeholder for a mesh without a colour stream (all
+ // 194 exported skeletal mesh-info files agree: bHasVertexColors matches non-zero COLOR_0; for static meshes this is inferred from the
+ // same exporter path); UE then binds its white null colour buffer, so the stream is treated as absent (null = white).
  internal MeshData? Mesh(string? path)
  {
   if(path is null)return null;if(meshes.TryGetValue(path,out var cached))return cached;MeshData? result=null;
@@ -284,6 +289,7 @@ internal sealed class NativeVfx
     foreach(var primitive in node.Mesh.Primitives)
     {
      var positions=primitive.GetVertexAccessor("POSITION")?.AsVector3Array();if(positions is null)continue;var normals=primitive.GetVertexAccessor("NORMAL")?.AsVector3Array();var uvs=primitive.GetVertexAccessor("TEXCOORD_0")?.AsVector2Array();
+     var ca=primitive.GetVertexAccessor("COLOR_0");var colors=ca is null||ca.Count!=positions.Count?null:ca.Dimensions==DimensionType.VEC3?ca.AsVector3Array().Select(c=>new Vector4(c,1)).ToArray():ca.AsVector4Array().ToArray();
      var pts=new Point3D[positions.Count];var ns=new Vector3D[positions.Count];var uv=new System.Windows.Point[positions.Count];
      for(var i=0;i<positions.Count;i++)
      {
@@ -293,9 +299,10 @@ internal sealed class NativeVfx
       min=new(Math.Min(min.X,pts[i].X),Math.Min(min.Y,pts[i].Y),Math.Min(min.Z,pts[i].Z));max=new(Math.Max(max.X,pts[i].X),Math.Max(max.Y,pts[i].Y),Math.Max(max.Z,pts[i].Z));
      }
      var indices=primitive.GetIndices()?.Select(x=>(int)x).ToArray()??Enumerable.Range(0,positions.Count).ToArray();
-     sections.Add(new(pts,ns,uv,indices,primitive.Material?.LogicalIndex??0));
+     sections.Add(new(pts,ns,uv,indices,primitive.Material?.LogicalIndex??0,colors));
     }
    }
+   if(sections.All(s=>s.Colors is null||s.Colors.All(c=>c==Vector4.Zero)))sections=sections.Select(s=>s with{Colors=null}).ToList();
    if(sections.Count>0)result=new(path,[..sections],entry.Slots,new(min,(Size3D)(max-min)));
   }
   meshes[path]=result;return result;
@@ -372,6 +379,9 @@ internal sealed class NativeVfx
     surface=new("radial:"+radius.ToString(CultureInfo.InvariantCulture)+":"+density.ToString(CultureInfo.InvariantCulture),material,blend,shading,n,n,px,emissive,opacity,tint,false,"procedural radial falloff");
    }
    else surface=new("white",material,blend,shading,1,1,[255,255,255,255],emissive,opacity,tint,true,"");
+   // Mesh vertex colour switches: parent 0_GenericA01_MAT defaults both to false (its CachedExpressionData static switch values);
+   // what the switch multiplies is inferred from its name, the graph is not exported.
+   if(surface is not null)surface=surface with{VertexColor=Switch("StaticMeshColor_aToggle",false),VertexAlpha=Switch("StaticMeshAlpha_aToggle",false)};
   }
   surfaces[material]=surface;return surface;
  }

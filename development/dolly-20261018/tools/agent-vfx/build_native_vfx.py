@@ -122,7 +122,13 @@ def material(ref):
                     tp = pkg_of(v) if isinstance(v, str) else None
                     if tp: defaults_t.setdefault(k, tp)
         o = props.get('BasePropertyOverrides') or {}
-        blend = blend or o.get('BlendMode') or props.get('BlendMode'); shading = shading or o.get('ShadingModel') or props.get('ShadingModel')
+        # UE serializes override values only when they differ from FMaterialInstanceBasePropertyOverrides defaults (Opaque,
+        # DefaultLit); a set bOverride_* with no value means the default. Without bOverride_* the parent's value applies.
+        if m.get('Type') == 'Material':
+            blend = blend or props.get('BlendMode') or 'EBlendMode::BLEND_Opaque'; shading = shading or props.get('ShadingModel') or 'EMaterialShadingModel::MSM_DefaultLit'
+        else:
+            if blend is None and o.get('bOverride_BlendMode'): blend = o.get('BlendMode') or 'EBlendMode::BLEND_Opaque'
+            if shading is None and o.get('bOverride_ShadingModel'): shading = o.get('ShadingModel') or 'EMaterialShadingModel::MSM_DefaultLit'
         if m.get('Type') == 'Material':
             for t in m.get('ReferencedTextures', []) or []:
                 tp = pkg_of((t or {}).get('ObjectPath'));

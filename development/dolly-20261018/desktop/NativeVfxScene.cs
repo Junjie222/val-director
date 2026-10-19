@@ -9,13 +9,16 @@ namespace ValorantMvm;
 // Everything is built in UE space (X forward, Y right, Z up, cm) and converted to the app's native space (Y flipped) at the end.
 internal static class NativeVfxScene
 {
- internal sealed record Part(float[] Vertices,int[] Indices,NativeVfx.Surface Surface,System.Numerics.Vector3 Emission,float Alpha,bool Additive,bool Lit,string Kind,string Source,double Depth)
+ // VertexColor: vertex slots 8..10 hold the mesh vertex colour and slot 11 holds -1-alpha (never > -1, so never read as a lightmap row).
+ internal sealed record Part(float[] Vertices,int[] Indices,NativeVfx.Surface Surface,System.Numerics.Vector3 Emission,float Alpha,bool Additive,bool Lit,string Kind,string Source,double Depth,bool VertexColor=false)
  {
   // ReverseDepthTest materials show only where they are behind scene geometry (seen through walls). Inferred from the native
   // material/parent name: the graph's scene-depth comparison is not exported.
   internal bool ReverseDepth=>Surface.Material.Contains("ReverseDepthTest",StringComparison.Ordinal);
  }
  internal static bool Enabled=>NativeVfx.Available&&AbilityData.Available;
+ // Verification only (--verify-native-vfx): extra parts (synthetic, no assets) appended to the world parts of every frame.
+ internal static Func<ReplayFrame,IEnumerable<Part>>? CheckParts;
  const long TailMs=3000;
  // Recorded equipment interval -> the effect container the ability activates on its owner (1P HUD particles).
  static readonly (string Equipment,string Container)[] OwnerEffects=[("Ability_Vampire_E_Escape","/Game/Characters/Vampire/S0/Ability_E/FXC_Vampire_E_Escape_Active")];
@@ -81,6 +84,7 @@ internal static class NativeVfxScene
     AddSystem(parts,vfx,system,new(_=>m,(t-e.StartMs)/1000d,(e.EndMsExclusive-e.StartMs)/1000d,e.ActorGuid*13+1,container+" / "+path),eye,false);
    }
   }
+  if(CheckParts is { } extra)parts.AddRange(extra(frame));
   return parts.OrderByDescending(p=>p.Depth).ToList();
  }
  // Camera-attached owner effects in the POV pass's camera space (x forward, y left, z up, cm).
@@ -256,18 +260,24 @@ internal static class NativeVfxScene
   }
   return(vertices,0);
  }
- static void AddMesh(List<Part> parts,NativeVfx.MeshSection section,Matrix3D world,NativeVfx.Surface surface,double r,double g,double b,double a,string source,Point3D eye,bool pov,string kind)
+ // Mesh vertex colour (unlit native parts whose material switches it on, and only when the mesh has a colour stream): colour into
+ // slots 8..10, opacity as -1-alpha into slot 11. Mesh parts never use the sub-UV slots. The particle colour still multiplies the
+ // emission of mesh particles (inferred: whether the switch replaces or multiplies ParticleColor is not exported; every affected
+ // emitter in the bundle has constant colour 1). Lit parts keep (u,v,0,-1): no bundled lit material sets the switches.
+ internal static void AddMesh(List<Part> parts,NativeVfx.MeshSection section,Matrix3D world,NativeVfx.Surface surface,double r,double g,double b,double a,string source,Point3D eye,bool pov,string kind)
  {
   var n=section.Positions.Length;var v=new float[n*12];var normalMatrix=world;normalMatrix.OffsetX=normalMatrix.OffsetY=normalMatrix.OffsetZ=0;if(normalMatrix.HasInverse){normalMatrix.Invert();normalMatrix=Transpose(normalMatrix);}
-  var centroid=new Vector3D();
+  var centroid=new Vector3D();var lit=surface.Opaque&&!surface.Unlit;var vc=!lit&&(surface.VertexColor||surface.VertexAlpha)?section.Colors:null;
   for(var i=0;i<n;i++)
   {
    var p=world.Transform(section.Positions[i]);var nn=normalMatrix.Transform(section.Normals[i]);if(nn.LengthSquared>1e-12)nn.Normalize();var k=i*12;centroid+=(Vector3D)p;
-   v[k]=(float)p.X;v[k+1]=(float)p.Y;v[k+2]=(float)p.Z;v[k+3]=(float)nn.X;v[k+4]=(float)nn.Y;v[k+5]=(float)nn.Z;v[k+6]=(float)section.Uvs[i].X;v[k+7]=(float)section.Uvs[i].Y;v[k+8]=(float)section.Uvs[i].X;v[k+9]=(float)section.Uvs[i].Y;v[k+10]=0;v[k+11]=-1;
+   v[k]=(float)p.X;v[k+1]=(float)p.Y;v[k+2]=(float)p.Z;v[k+3]=(float)nn.X;v[k+4]=(float)nn.Y;v[k+5]=(float)nn.Z;v[k+6]=(float)section.Uvs[i].X;v[k+7]=(float)section.Uvs[i].Y;
+   if(vc is not null){v[k+8]=surface.VertexColor?vc[i].X:1;v[k+9]=surface.VertexColor?vc[i].Y:1;v[k+10]=surface.VertexColor?vc[i].Z:1;v[k+11]=-1-(surface.VertexAlpha?vc[i].W:1);}
+   else{v[k+8]=(float)section.Uvs[i].X;v[k+9]=(float)section.Uvs[i].Y;v[k+10]=0;v[k+11]=-1;}
   }
-  if(n>0)centroid/=n;var lit=surface.Opaque&&!surface.Unlit;
+  if(n>0)centroid/=n;
   var emission=new System.Numerics.Vector3((float)(r*surface.Emissive*surface.Tint.X),(float)(g*surface.Emissive*surface.Tint.Y),(float)(b*surface.Emissive*surface.Tint.Z));
-  parts.Add(new(Native(v),section.Indices,surface,emission,(float)Math.Clamp(a*surface.Opacity,0,1),surface.Additive,lit,kind,source,lit?-1:((Point3D)centroid-eye).Length));
+  parts.Add(new(Native(v),section.Indices,surface,emission,(float)Math.Clamp(a*surface.Opacity,0,1),surface.Additive,lit,kind,source,lit?-1:((Point3D)centroid-eye).Length,vc is not null));
  }
  static Matrix3D Transpose(Matrix3D m)=>new(m.M11,m.M21,m.M31,0,m.M12,m.M22,m.M32,0,m.M13,m.M23,m.M33,0,0,0,0,1);
  // UE (x,y,z) -> app native (x,-y,z) for positions and normals; winding is preserved by the caller's facing-independent draw.

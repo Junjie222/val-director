@@ -47,7 +47,7 @@ sealed partial class GpuWorldRenderer
   bool box(vec3 o,vec3 inv,vec3 mn,vec3 mx,float tmax,out float tn){vec3 t0=(mn-o)*inv,t1=(mx-o)*inv;vec3 lo=min(t0,t1),hi=max(t0,t1);tn=max(max(lo.x,lo.y),max(lo.z,0.0));float tf=min(min(hi.x,hi.y),min(hi.z,tmax));return tn<=tf;}
   vec2 triUv(uvec4 t,vec2 b){vec2 u0=vec2(verts[t.x*3u].w,verts[t.x*3u+1u].w),u1=vec2(verts[t.y*3u].w,verts[t.y*3u+1u].w),u2=vec2(verts[t.z*3u].w,verts[t.z*3u+1u].w);return u0*(1.0-b.x-b.y)+u1*b.x+u2*b.y;}
   vec3 srgbLin0(vec3 c);
-  vec4 nativeParticleTex(uvec4 t,vec2 b){Mat m=mats[t.w];vec2 uv=triUv(t,b);vec4 aux=verts[t.x*3u+2u]*(1.0-b.x-b.y)+verts[t.y*3u+2u]*b.x+verts[t.z*3u+2u]*b.y;vec2 uv2=aux.xy;if(m.info.w>0.5){uv.y=1.0-uv.y;uv2.y=1.0-uv2.y;}vec4 a=textureLod(sampler2D(m.albedo),uv,0.0),n=textureLod(sampler2D(m.albedo),uv2,0.0);float f=clamp(aux.z,0.0,1.0);return vec4(mix(srgbLin0(a.rgb),srgbLin0(n.rgb),f),mix(a.a,n.a,f));}
+  vec4 nativeParticleTex(uvec4 t,vec2 b){Mat m=mats[t.w];vec2 uv=triUv(t,b);vec4 aux=verts[t.x*3u+2u]*(1.0-b.x-b.y)+verts[t.y*3u+2u]*b.x+verts[t.z*3u+2u]*b.y;vec2 uv2=aux.xy;if(m.info.w>0.5){uv.y=1.0-uv.y;uv2.y=1.0-uv2.y;}if(m.emit.w<-0.5&&m.info.x<7.0){vec4 c=textureLod(sampler2D(m.albedo),uv,0.0);return vec4(srgbLin0(c.rgb)*aux.rgb,c.a*clamp(-1.0-aux.w,0.0,1.0));}vec4 a=textureLod(sampler2D(m.albedo),uv,0.0),n=textureLod(sampler2D(m.albedo),uv2,0.0);float f=clamp(aux.z,0.0,1.0);return vec4(mix(srgbLin0(a.rgb),srgbLin0(n.rgb),f),mix(a.a,n.a,f));}
   float matAlpha(uvec4 t,vec2 b){Mat m=mats[t.w];if(m.info.x>=5.0)return nativeParticleTex(t,b).a*m.color.a;vec2 uv=triUv(t,b);if(m.info.w>0.5)uv.y=1.0-uv.y;return textureLod(sampler2D(m.albedo),uv,0.0).a*m.color.a;}
   // info.x: 0 opaque, 1 cutout, 2 translucent, 3 emissive, 4 translucent emission, 5 native alpha particle, 6 native additive particle; info.y clip.
   bool tri(vec3 o,vec3 d,uint ti,inout float best,out vec2 bary){
@@ -490,7 +490,8 @@ sealed partial class GpuWorldRenderer
   var r=new List<float>(20);void H(long h){r.Add(BitConverter.Int32BitsToSingle((int)(h&0xffffffff)));r.Add(BitConverter.Int32BitsToSingle((int)(h>>32)));}
   var emit=name is { } en&&emissive.TryGetValue(en,out var er)?er:default;
   if(m.NativeUniformEmission){emit=(m.NativeEmission.X,m.NativeEmission.Y,m.NativeEmission.Z,3,0);kind=m.NativeTerminalEmission?3:0;}
-  if(m.NativeParticle){emit=(m.NativeEmission.X,m.NativeEmission.Y,m.NativeEmission.Z,0,0);kind=m.NativeAdditive?6:5;}
+  // emit.w=-1 on a native particle (kinds 5/6 never read it as an emission mode): aux carries mesh vertex colour and -1-alpha.
+  if(m.NativeParticle){emit=(m.NativeEmission.X,m.NativeEmission.Y,m.NativeEmission.Z,m.NativeVertexColor?-1:0,0);kind=m.NativeAdditive?6:5;}
   var fx=m.FxMode==1?DismissFx():null;if(fx is not null){emit=(fx.Rim.X,fx.Rim.Y,fx.Rim.Z,0,0);kind=7;clip=fx.RimPower;}
   // The raster textured-HDR transport is also used by solid arena surfaces.
   // Keep their trace material opaque/shadow-casting rather than tagging them

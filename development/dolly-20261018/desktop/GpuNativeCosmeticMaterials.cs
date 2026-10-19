@@ -7,12 +7,13 @@ namespace ValorantMvm;
 sealed partial class GpuWorldRenderer
 {
  readonly Dictionary<(string File,string Role),int> nativeCosmeticTextures=[];
- int nativeUniformEmissionLoc,nativeEmissionLoc,nativeParticleLoc,nativeSubUvLoc;bool? lastNativeUniformEmission,lastNativeParticle,lastNativeSubUv,lastNativeAdditive;System.Numerics.Vector3 lastNativeEmission=new(float.NaN);
+ int nativeUniformEmissionLoc,nativeEmissionLoc,nativeParticleLoc,nativeSubUvLoc,nativeVertexColorLoc;bool? lastNativeUniformEmission,lastNativeParticle,lastNativeSubUv,lastNativeAdditive,lastNativeVertexColor;System.Numerics.Vector3 lastNativeEmission=new(float.NaN);
  void SetNativeEmission(GpuMaterial material)
  {
   if(lastNativeUniformEmission!=material.NativeUniformEmission){GL.Uniform1(nativeUniformEmissionLoc,material.NativeUniformEmission?1:0);lastNativeUniformEmission=material.NativeUniformEmission;}
   if(lastNativeParticle!=material.NativeParticle){GL.Uniform1(nativeParticleLoc,material.NativeParticle?1:0);lastNativeParticle=material.NativeParticle;}
   if(lastNativeSubUv!=material.NativeSubUv){GL.Uniform1(nativeSubUvLoc,material.NativeSubUv?1:0);lastNativeSubUv=material.NativeSubUv;}
+  if(lastNativeVertexColor!=material.NativeVertexColor){GL.Uniform1(nativeVertexColorLoc,material.NativeVertexColor?1:0);lastNativeVertexColor=material.NativeVertexColor;}
   if(lastNativeAdditive!=material.NativeAdditive){GL.BlendFunc(BlendingFactor.SrcAlpha,material.NativeAdditive?BlendingFactor.One:BlendingFactor.OneMinusSrcAlpha);lastNativeAdditive=material.NativeAdditive;}
   if((material.NativeUniformEmission||material.NativeParticle)&&lastNativeEmission!=material.NativeEmission){GL.Uniform3(nativeEmissionLoc,material.NativeEmission.X,material.NativeEmission.Y,material.NativeEmission.Z);lastNativeEmission=material.NativeEmission;}
   SetFx(material);
