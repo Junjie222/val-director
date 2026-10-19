@@ -4,42 +4,43 @@ using System.Windows;
 using System.Windows.Controls;
 namespace ValorantMvm;
 
-// --verify-studio-layout <new-dir>: no window, GPU or changes to the user's layout/project files.
+// --verify-studio-layout <new-dir>: no window, GPU or changes to the user's layout/project files. The studio layout is fixed
+// (Outliner | viewport | Properties over the timeline); these checks cover its panel controls, timeline and persistence.
 static class StudioLayoutVerification
 {
  public static Task RunAsync(string root)
  {
   if(Directory.Exists(root)||File.Exists(root))throw new IOException("Studio layout verification output must be new.");Directory.CreateDirectory(root);
   var checks=new List<string>();void Require(bool ok,string label){if(!ok)throw new InvalidOperationException("Failed: "+label);checks.Add(label);}
-  var path=Path.Combine(root,"sandbox","studio-layout.json");var contents=new Dictionary<string,TextBox>();
-  StudioDockLayout Layout(){var value=new StudioDockLayout(path);foreach(var id in StudioDockState.TabIds){var box=new TextBox{Text=id};contents[id]=box;value.Register(id,id,box);}value.Restore();return value;}
-  var dock=Layout();var original=contents["campaths"];original.Text="An unsaved panel edit";
-  Require(dock.Location("campaths")=="right"&&dock.Location("timeline")=="bottom"&&dock.IsEmpty("left"),"Campaths starts below Camera in Details; Timeline starts below the viewport");
-  Require(!File.Exists(path),"Opening the default layout does not write a settings file");
-  dock.Move("campaths","left");Require(dock.Location("campaths")=="left"&&original.Text=="An unsaved panel edit","A move reparents the existing control and preserves its editing state");
-  dock.Move("campaths","bottom",0);var merged=dock.Snapshot();Require(merged.Hosts["bottom"].SequenceEqual(new[]{"campaths","timeline"}),"A panel can merge into the bottom tab stack before Timeline");
-  dock.Move("timeline","right",0);dock.Move("campaths","right",1);var ordered=dock.Snapshot();
-  Require(ordered.Hosts["right"].Take(2).SequenceEqual(new[]{"timeline","campaths"})&&ordered.Selected["right"]=="campaths","Moving and reordering tabs selects the moved panel");
-  var restored=Layout().Snapshot();Require(JsonSerializer.Serialize(restored)==JsonSerializer.Serialize(ordered),"Restart restores panel positions, tab order and selected tabs from disk");
-  Require(ordered.Hosts.Values.SelectMany(x=>x).Order().SequenceEqual(StudioDockState.TabIds.Order()),"Every panel belongs to exactly one stack after cross-stack moves");
-  var broken=StudioDockState.Normalize(new(){Hosts=new(){["left"]=["campaths","campaths","unknown"],["right"]=["campaths","view"]},Selected=new(){["left"]="unknown"}});
-  Require(broken.Hosts["left"].SequenceEqual(new[]{"campaths"})&&broken.Hosts.Values.SelectMany(x=>x).Distinct().Count()==StudioDockState.TabIds.Length&&broken.Selected["left"]=="campaths","Damaged layouts discard unknown/duplicate tabs and recover missing panels");
-  dock.Reset();Require(dock.Location("campaths")=="right"&&dock.Location("timeline")=="bottom","Reset restores the default docking arrangement");
+  // Properties: one page at a time behind an icon strip; pages keep their controls and state while hidden.
+  var host=new PropertiesHost();var camera=new TextBox{Text="unsaved camera edit"};var scene=new StackPanel();var look=new StackPanel();host.Add("camera","","Camera",camera);host.Add("scene","","Scene",scene);host.Add("look","","Look",look);
+  var changes=new List<string>();host.SelectionChanged+=changes.Add;
+  Require(host.Selected=="camera"&&host.Ids.SequenceEqual(new[]{"camera","scene","look"}),"Properties opens on its first page and lists every page in order");
+  host.Select("scene");host.Select("scene");Require(host.Selected=="scene"&&changes.SequenceEqual(new[]{"scene"}),"Selecting a page shows it once; reselecting it is a no-op");
+  host.Select("camera");Require(camera.Text=="unsaved camera edit"&&ReferenceEquals(host.Page("camera"),camera),"Switching pages keeps the same controls and their unsaved state");
+  host.Select("missing");Require(host.Selected=="camera","Unknown page ids are ignored");
+  host.Measure(new Size(340,600));host.Arrange(new Rect(0,0,340,600));host.UpdateLayout();
+  var tabs=FindAll<System.Windows.Controls.Primitives.ToggleButton>(host).Where(t=>t.Name.StartsWith("PropertiesTab",StringComparison.Ordinal)).ToArray();
+  Require(tabs.Length==3&&tabs.All(t=>!t.Focusable)&&tabs.Count(t=>t.IsChecked==true)==1,"Page icons never take keyboard focus (Space stays with playback) and exactly one is lit");
+  // Value fields: drag and type, never snapping typed values, refusing out-of-range text.
+  var field=new ValueField("Check",0,10,.5,1,"m");var raised=new List<double>();field.ValueChanged+=raised.Add;field.SetValue(3);
+  Require(raised.Count==0&&field.Value==3,"Model updates do not echo as user edits");
+  Require(field.TypeForChecks("4.26")&&field.Value==4.26&&raised.SequenceEqual(new[]{4.26}),"A typed value commits exactly");
+  Require(!field.TypeForChecks("12")&&field.IsEditing&&field.Value==4.26&&!field.CommitPending(),"Out-of-range text stays as a highlighted draft and is never applied");field.Cancel();
+  Require(!field.IsEditing&&field.CommitPending(),"Cancel discards the draft");
 
   var match=MatchData.LoadBundled();var selected=match.RecordingPlayer;var seq=new SequencerTimeline();seq.SetRange(0,match.DurationMs,true);seq.SetMatch(TimelineFeed.Rounds(match),TimelineFeed.Players(match),TimelineFeed.Markers(match),selected);seq.SetKeys([],"Campath 1",-1);seq.SetCoverage([..match.PovBands(selected).Select(b=>new TimelineBand(b.StartMs,b.EndMs,b.Kind))],"Player POV");
-  var narrowContent=new DockPanel();var narrowTransport=new StackPanel{Orientation=Orientation.Horizontal};var narrowPlay=new Button{Content="Play",Width=70};var narrowTracks=new Button{Content="Tracks",Width=80};narrowTransport.Children.Add(narrowPlay);narrowTransport.Children.Add(new Border{Width=560});narrowTransport.Children.Add(narrowTracks);DockPanel.SetDock(narrowTransport,Dock.Top);narrowContent.Children.Add(narrowTransport);
-  var narrowStrip=new PlayersStrip{Height=40};narrowStrip.SetPlayers(TimelineFeed.Players(match),selected);DockPanel.SetDock(narrowStrip,Dock.Top);narrowContent.Children.Add(narrowStrip);narrowContent.Children.Add(new Border{Height=100});var narrowScroller=StudioDockLayout.ScrollableTimeline(narrowContent);
-  var narrowDock=new StudioDockLayout(null);foreach(var id in StudioDockState.TabIds)narrowDock.Register(id,id,id=="timeline"?narrowScroller:new TextBlock{Text=id});narrowDock.Restore();narrowDock.Move("timeline","left");
-  var narrowHost=narrowDock.Host("left");void NarrowLayout(){narrowHost.Measure(new Size(300,260));narrowHost.Arrange(new Rect(0,0,300,260));narrowHost.UpdateLayout();}NarrowLayout();
-  Require(narrowScroller.ViewportWidth<=300&&narrowScroller.ScrollableWidth>400&&narrowContent.ActualWidth>=760,"A Timeline tab docked at 300 pixels scrolls its entire usable-width content");
-  var nextArrow=narrowStrip.ArrowRectsForChecks().Next;Require(nextArrow.Right<=narrowContent.ActualWidth&&narrowPlay.TranslatePoint(new Point(0,0),narrowScroller).X>=0,"Player-cycle arrows fit inside the scrollable extent and Play starts in view");
-  narrowScroller.ScrollToRightEnd();NarrowLayout();var nextAt=narrowStrip.TranslatePoint(nextArrow.TopLeft,narrowScroller);var tracksAt=narrowTracks.TranslatePoint(new Point(0,0),narrowScroller);
-  Require(narrowScroller.HorizontalOffset>0&&nextAt.X>=0&&nextAt.X+nextArrow.Width<=narrowScroller.ViewportWidth+1&&tracksAt.X>=0&&tracksAt.X+narrowTracks.ActualWidth<=narrowScroller.ViewportWidth+1,"Scrolling the side-docked Timeline reaches the next-player arrow and far transport controls");
-  var cycled=-1;narrowStrip.PlayerSelected+=i=>cycled=i;narrowStrip.Cycle(1);Require(cycled>=0&&cycled!=selected,"The scrollable side-dock player strip retains working player selection");
-  narrowScroller.ScrollToLeftEnd();NarrowLayout();Require(narrowPlay.TranslatePoint(new Point(0,0),narrowScroller).X>=0&&narrowPlay.TranslatePoint(new Point(narrowPlay.ActualWidth,0),narrowScroller).X<=narrowScroller.ViewportWidth+1,"Scrolling back restores the Play control fully inside the narrow viewport");
+  // Work area lives on the ruler: the bar body slides both ends together, keeping the duration.
+  seq.Measure(new Size(1200,1000));seq.Arrange(new Rect(0,0,1200,400));seq.UpdateLayout();seq.Fit(400000,500000);seq.Playhead=10;seq.SetWorkArea(new ReplayWorkArea(440000,450000));
+  var areaEvents=new List<ReplayWorkArea>();seq.WorkAreaChanged+=areaEvents.Add;var mid=seq.XForChecks(445000);
+  seq.DragWorkAreaForChecks(mid,mid+seq.XForChecks(460000)-seq.XForChecks(445000));
+  Require(seq.WorkArea.StartMs==455000&&seq.WorkArea.EndMs==465000&&areaEvents.Count>0,"Dragging the work-area bar moves start and end together, keeping its 10 s length");
+  seq.DragWorkAreaForChecks(seq.XForChecks(460000),seq.XForChecks(460000)+50000);Require(seq.WorkArea.EndMs==match.DurationMs&&seq.WorkArea.DurationMs==10000,"The bar stops at the end of the replay without shrinking");
+  Require(seq.LaneForChecks("WorkArea") is {Top:SequencerTimeline.WorkBarTop}&&seq.LaneForChecks("WorkArea")!.Value.Top+seq.LaneForChecks("WorkArea")!.Value.Height<=SequencerTimeline.RulerHeight,"The work area is drawn inside the ruler, not as its own track");
+  seq.Fit(0,match.DurationMs);
   seq.Measure(new Size(1200,1000));var compact=seq.DesiredSize.Height;
   Require(!seq.PlayersExpanded&&!seq.CoverageVisible&&!seq.AllKillsVisible&&seq.LaneForChecks("Coverage") is null,"The default timeline hides player rows, coverage bands and unrelated kills");
-  Require(compact<=148&&seq.LaneForChecks("WorkArea") is not null&&seq.LaneForChecks("Rounds") is not null&&seq.LaneForChecks("Kills") is not null&&seq.LaneForChecks("Keys") is not null,"Default timeline fits work-area markers, rounds, selected-player events and keys into 148 pixels");
+  Require(compact<=148&&seq.LaneForChecks("WorkArea") is {Top:SequencerTimeline.WorkBarTop}&&seq.LaneForChecks("Rounds") is not null&&seq.LaneForChecks("Kills") is not null&&seq.LaneForChecks("Keys") is not null,"Default timeline fits work-area markers, rounds, selected-player events and keys into 148 pixels");
   var relevant=match.Kills.Count(k=>k.Killer==selected||k.Victim==selected);Require(seq.VisibleKillMarksForChecks==relevant&&relevant<seq.KillMarksForChecks,"Default marker data is restricted to the selected player's actual kills and deaths");
   var other=Enumerable.Range(0,match.Players.Count).First(i=>i!=selected);seq.SelectedPlayer=other;Require(seq.VisibleKillMarksForChecks==match.Kills.Count(k=>k.Killer==other||k.Victim==other),"Selecting another player updates the event filter");
   seq.AllKillsVisible=true;var iso=match.Players.Single(p=>p.AgentName=="Iso").Index;seq.SelectedPlayer=iso;var isoExpected=match.Kills.Where(k=>k.Killer==iso||k.Victim==iso).ToArray();var isoEvents=seq.SelectedEventsForChecks;
@@ -47,7 +48,8 @@ static class StudioLayoutVerification
   Require(isoEvents.Select(e=>(e.TimeMs,e.Killer,e.Victim)).SequenceEqual(isoExpected.Select(k=>(k.TimeMs,k.Killer,k.Victim)))&&isoEvents.Any(e=>e.Label=="Death: Miks")&&isoEvents.Any(e=>e.Label=="Kill: Jett")&&isoEvents.All(e=>e.Label.StartsWith(e.Kind+": ")&&e.Color==(e.Kind=="Kill"?SequencerTimeline.KillArgb:SequencerTimeline.DeathArgb)),"Iso's selected-perspective labels preserve exact source participants/timing and stable kill/death colors");
   seq.CoverageVisible=true;seq.PlayersExpanded=true;seq.Measure(new Size(1200,1000));Require(seq.LaneForChecks("Coverage") is not null&&Enumerable.Range(0,match.Players.Count).All(i=>seq.LaneForChecks("Player",i) is not null)&&seq.DesiredSize.Height>compact,"Explicit detail toggles reveal coverage and every player's lane");
   seq.CoverageVisible=false;seq.PlayersExpanded=false;seq.AllKillsVisible=false;seq.Measure(new Size(1200,1000));Require(seq.DesiredSize.Height==compact&&seq.LaneForChecks("MatchEvents") is null,"Turning detail tracks off releases their vertical space");
-  seq.Arrange(new Rect(0,0,1200,800));seq.UpdateLayout();Require(seq.ActualHeight<=compact,"A tall dock keeps the selected timeline at its measured track height instead of drawing empty grid rows");
+  seq.Arrange(new Rect(0,0,1200,800));seq.UpdateLayout();Require(seq.ActualHeight<=compact,"Without a host height the timeline measures only its tracks");
+  seq.MinHeight=420;seq.Measure(new Size(1200,1000));seq.Arrange(new Rect(0,0,1200,420));seq.UpdateLayout();Require(seq.ActualHeight==420,"The studio stretches the timeline to its panel, so the grid and header column run to the bottom instead of stopping under the last track");seq.MinHeight=0;
 
   var project=CineProject.CreateNew("Lens check",ReplayClip.ExpectedReplaySha256,"");var legacy=JsonNode.Parse(CineProjectStore.Serialize(project))!.AsObject();legacy.Remove("PlayerCameraFov");legacy.Remove("ShotCameraFov");var old=CineProjectStore.Parse(JsonSerializer.SerializeToUtf8Bytes(legacy));
   Require(old.PlayerCameraFov==103&&old.ShotCameraFov==103,"Older projects without lens settings reopen at the original 103-degree defaults");
@@ -55,4 +57,5 @@ static class StudioLayoutVerification
   foreach(var invalid in new[]{9d,151d,double.NaN,double.PositiveInfinity}){copy.PlayerCameraFov=invalid;var rejected=false;try{CineProjectStore.Validate(copy);}catch(InvalidDataException){rejected=true;}Require(rejected,"Invalid Player camera FOV is rejected: "+invalid.ToString(System.Globalization.CultureInfo.InvariantCulture));}
   File.WriteAllText(Path.Combine(root,"studio-layout-verification.json"),JsonSerializer.Serialize(new{Passed=true,Checks=checks,CompactTimelineHeight=compact,Scope="WPF controls and persistence without creating or showing a Window. Physical drag input, viewport FOV pixels and final studio appearance require separate runtime QA."},new JsonSerializerOptions{WriteIndented=true}));return Task.CompletedTask;
  }
+ static IEnumerable<T> FindAll<T>(DependencyObject root)where T:DependencyObject{if(root is T t)yield return t;var n=System.Windows.Media.VisualTreeHelper.GetChildrenCount(root);for(var i=0;i<n;i++)foreach(var c in FindAll<T>(System.Windows.Media.VisualTreeHelper.GetChild(root,i)))yield return c;}
 }

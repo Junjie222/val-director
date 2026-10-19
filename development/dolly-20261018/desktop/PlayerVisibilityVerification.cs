@@ -42,9 +42,8 @@ static class PlayerVisibilityVerification
    await Settle(w);await DollyVerification.CaptureAsync(w,Path.Combine(root,"studio-details.png"));
    var sections=Descendants(w).OfType<Expander>().Select(e=>e.Header?.ToString()).ToArray();
    Require(!sections.Intersect(new[]{"Replay","Player","Render"}).Any(),"Details must omit Replay, Player and Render.");
-   var detailTabs=Descendants(w.DockLayout.Host("right")).OfType<TabItem>().Select(t=>t.Header is TextBlock text?text.Text:t.Header?.ToString()).ToArray();
-   Require(sections.Contains("Camera")&&new[]{"Campaths","Free camera","View"}.All(detailTabs.Contains),"Details retains Camera above the Campaths, Free camera and View tabs.");
-   var cameraSection=Descendants(w).OfType<Expander>().Single(e=>e.Header?.ToString()=="Camera");Require(cameraSection.TranslatePoint(new Point(0,cameraSection.ActualHeight),w).Y<=w.DockLayout.Host("right").TranslatePoint(new Point(0,0),w).Y+1,"The dockable Details tabs are laid out below Camera.");
+   Require(w.Properties.Ids.SequenceEqual(new[]{"camera","scene","look","overlays"})&&sections.Contains("Transform")&&sections.Contains("Lens"),"Properties shows the camera transform and lens on its Camera page, with Scene, Look and Overlays pages beside it.");
+   Require(Descendants(w).OfType<FrameworkElement>().Any(e=>e.Name=="Outliner")&&Descendants(w).OfType<FrameworkElement>().Any(e=>e.Name=="CampathList"),"The Outliner lists campaths and keys on the left.");
    var match=MatchData.LoadBundled();var source=w.Gpu.PlayerSource;var startingPose=w.FreePose;
    Require(w.Gpu.PlayersEnabled&&source is {AgentCount:8,WeaponCount:15},"All eight distinct agents and fifteen weapon classes are loaded.");
    foreach(var t in new long[]{0,12600,200000,460000,462000,600000,1003000})

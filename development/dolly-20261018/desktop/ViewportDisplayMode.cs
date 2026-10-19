@@ -2,8 +2,9 @@ using OpenTK.Graphics.OpenGL4;
 
 namespace ValorantMvm;
 
-// Display choices only. Render settings and exported frames always retain their own quality.
-enum ViewportDisplayMode { Lit=0,Material=1,Solid=2,Wireframe=3 }
+// Display choices only. Render settings and exported frames always retain their own quality. Rendered draws Lit underneath and
+// replaces it with a progressive path-traced image of the still frame.
+enum ViewportDisplayMode { Lit=0,Material=1,Solid=2,Wireframe=3,Rendered=4 }
 
 static class ViewportDisplayModes
 {
@@ -11,7 +12,8 @@ static class ViewportDisplayModes
   (ViewportDisplayMode.Wireframe,"Wireframe","Mesh edges; textures, lighting and shadows skipped."),
   (ViewportDisplayMode.Solid,"Solid","Bare grey models; textures, lighting and shadows skipped."),
   (ViewportDisplayMode.Material,"Material","Source colour and transparency; lighting and shadows skipped."),
-  (ViewportDisplayMode.Lit,"Rendered","Textures, materials, source lighting, fog and shadows.")];
+  (ViewportDisplayMode.Lit,"Lit","Live raster: textures, materials, source lighting, fog and shadows."),
+  (ViewportDisplayMode.Rendered,"Rendered","Path traced in the viewport while it is still: final light, shadows, shafts, dust and depth of field. Moving or playing shows Lit.")];
  internal static void Validate(ViewportDisplayMode mode){if(!Enum.IsDefined(mode))throw new ArgumentOutOfRangeException(nameof(mode));}
 }
 

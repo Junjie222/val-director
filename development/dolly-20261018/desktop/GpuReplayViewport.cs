@@ -154,6 +154,21 @@ sealed class GpuReplayViewport : Grid
  internal int TraceTriangles=>renderer.TraceTriangles;internal int TraceBvhNodes=>renderer.TraceBvhNodes;internal double TraceBuildMs=>renderer.TraceBuildMs;
  // Offline path-traced frame (BGRA, top-down) of the world at this replay frame. World only: no viewmodel or actor yet.
  internal void CancelTrace(){if(traceJob is { } job){traceJob=null;job.Result.TrySetCanceled();}}
+ // Rendered shading: a progressive trace of one still frame for the live viewport. It yields to any export/preview TraceJob.
+ sealed class ViewportTraceState(ReplayFrame frame,CompositionSettings composition,int width,int height,int samples,Model3D? model,double modelFov)
+ {public ReplayFrame Frame=>frame;public CompositionSettings Composition=>composition;public int Width=>width;public int Height=>height;public int Samples=>samples;public Model3D? Model=>model;public double ModelFov=>modelFov;public bool Started,Done,HasImage;public int Shown;public readonly Stopwatch Clock=new();public double LastShownMs=-1e9;}
+ ViewportTraceState? viewportTrace;
+ internal event Action<int,int,bool>? ViewportTraceProgress;internal event Action<Exception>? ViewportTraceFailed;
+ internal bool ViewportTraceActive=>viewportTrace is not null;internal bool ViewportTraceDone=>viewportTrace?.Done==true;internal int ViewportTraceShown=>viewportTrace?.Shown??0;
+ internal bool ViewportTraceMatches(ReplayFrame frame,CompositionSettings composition)=>viewportTrace is { } v&&v.Frame==frame&&v.Composition==composition;
+ internal void StartViewportTrace(ReplayFrame frame,CompositionSettings composition,int width,int height,int samples)
+ {
+  if(stopped||failed)throw new InvalidOperationException("The GPU viewport is not running.");if(traceJob is not null)return;
+  if(width is <16 or >3840||height is <16 or >2160||samples is <1 or >65536)throw new ArgumentOutOfRangeException(nameof(width));composition.Validate();
+  var model=!authoredCamera&&frame.FirstPersonWeapon&&Environment.GetEnvironmentVariable("MVM_RENDER_NO_VIEWMODEL")!="1"?viewmodelVisual.Content:null;
+  viewportTrace=new(frame,composition with{},width,height,samples,model,viewmodelCamera.FieldOfView);Invalidate();
+ }
+ internal void StopViewportTrace(bool clear=true){var had=viewportTrace is not null;viewportTrace=null;if(clear&&had){renderer.SetTracePreview(null,0,0);Invalidate();}}
  internal static bool PathTraceExports=>RenderSettings.PathTraced;
  internal static int ExportSamples=>RenderSettings.Samples;
  internal Task<byte[]> CapturePathTracedFrameAsync(ReplayFrame frame,int width,int height,int samples,Action<int>? progress=null,bool? viewmodel=null,CompositionSettings? composition=null)
@@ -161,7 +176,7 @@ sealed class GpuReplayViewport : Grid
   if(stopped||failed)throw new InvalidOperationException("Path tracing requires a live GPU preview.");
   if(width is <16 or >3840||height is <16 or >2160||samples is <1 or >65536)throw new ArgumentOutOfRangeException(nameof(width),"Unsupported path trace settings.");
   if(traceJob is not null)throw new InvalidOperationException("A path-traced frame is already pending.");
-  SetReplayFrame(frame);if(failed)throw new InvalidOperationException("GPU replay pose sampling failed before tracing.");var settings=(composition??RenderSettings.Composition) with{};settings.Validate();var model=(viewmodel??!authoredCamera)&&Environment.GetEnvironmentVariable("MVM_RENDER_NO_VIEWMODEL")!="1"?viewmodelVisual.Content:null;var job=new TraceJob(frame,width,height,samples,progress,settings,model,viewmodelCamera.FieldOfView);traceJob=job;Invalidate();return job.Result.Task;
+  StopViewportTrace();SetReplayFrame(frame);if(failed)throw new InvalidOperationException("GPU replay pose sampling failed before tracing.");var settings=(composition??RenderSettings.Composition) with{};settings.Validate();var model=(viewmodel??!authoredCamera)&&Environment.GetEnvironmentVariable("MVM_RENDER_NO_VIEWMODEL")!="1"?viewmodelVisual.Content:null;var job=new TraceJob(frame,width,height,samples,progress,settings,model,viewmodelCamera.FieldOfView);traceJob=job;Invalidate();return job.Result.Task;
  }
  internal async Task<byte[]> CaptureExportFrameAsync(ReplayFrame frame,int width,int height,CancellationToken cancellation,bool? includeFirstPersonOverlay=null,Action<int>? sampleProgress=null,CompositionSettings? composition=null)
  {
@@ -316,16 +331,20 @@ sealed class GpuReplayViewport : Grid
    drawClock.Restart();var width=Math.Max(1,(int)gl.ActualWidth);var height=Math.Max(1,(int)gl.ActualHeight);
    // An offline render owns the GPU until completion. Reuse the last gameplay surface instead of redrawing
    // the entire map, players and shaders before every path-tracing sample batch.
-   var drawLive=traceJob is null||requestedReadback is not null||requestedExport is not null||presentationProbe;
+   // A readback (thumbnail, screenshot) captures what the viewport shows, including the traced image.
+   var tracedView=traceJob is null&&DisplayMode==ViewportDisplayMode.Rendered&&viewportTrace is {HasImage:true}&&!presentationProbe;
+   var drawLive=(traceJob is null||requestedReadback is not null||requestedExport is not null||presentationProbe)&&!tracedView;
+   if(tracedView){GL.Viewport(0,0,width,height);GL.ClearColor(0,0,0,1);GL.Clear(ClearBufferMask.ColorBufferBit|ClearBufferMask.DepthBufferBit);renderer.DrawTracePreview(width,height);}
    if(drawLive)
    {
-    using var display=renderer.UseViewportDisplayMode(DisplayMode);
+    using var display=renderer.UseViewportDisplayMode(DisplayMode==ViewportDisplayMode.Rendered?ViewportDisplayMode.Lit:DisplayMode);
     if(profileSkipWorld){GL.Viewport(0,0,width,height);GL.ClearColor(191f/255,203f/255,208f/255,1);GL.Clear(ClearBufferMask.ColorBufferBit|ClearBufferMask.DepthBufferBit);}
     else renderer.Draw(current,width,height);
     renderer.DrawShotEffects(current);
     if(profileGpuViewmodel&&!authoredCamera&&current.FirstPersonWeapon)renderer.DrawViewmodel(viewmodelVisual.Content,viewmodelCamera.FieldOfView,width,height,current.Camera);
     if(profileGpuViewmodel&&!authoredCamera&&current.FirstPersonWeapon)renderer.DrawPovShotEffects(current,viewmodelCamera.FieldOfView,width,height,viewmodelVisual.Content);
-    if(DisplayMode==ViewportDisplayMode.Lit){if(RenderSettings.Composition.PreviewEnabled)renderer.ApplyComposition(width,height);renderer.DrawTracePreview(width,height);}
+    if(DisplayMode is ViewportDisplayMode.Lit or ViewportDisplayMode.Rendered){if(RenderSettings.Composition.PreviewEnabled)renderer.ApplyComposition(width,height);if(DisplayMode==ViewportDisplayMode.Lit)renderer.DrawTracePreview(width,height);}
+    renderer.DrawScreenEffects(current,width,height);
     if(authoredCamera&&ShowCampaths)renderer.DrawCampaths(current,width,height);
    }
    if(timing){GL.EndQuery(QueryTarget.TimeElapsed);gpuQueryPending=true;}
@@ -342,7 +361,7 @@ sealed class GpuReplayViewport : Grid
      renderer.DrawShotEffects(frame);
      if(exportIncludesFirstPersonOverlay&&(frame.FirstPersonWeapon||exportInspection))renderer.DrawViewmodel(exportViewmodel,exportViewmodelFov,exportWidth,exportHeight,frame.Camera);
      if(exportIncludesFirstPersonOverlay&&frame.FirstPersonWeapon&&!exportInspection)renderer.DrawPovShotEffects(frame,exportViewmodelFov,exportWidth,exportHeight,exportViewmodel);
-     renderer.ApplyComposition(exportWidth,exportHeight,exportComposition);
+     renderer.ApplyComposition(exportWidth,exportHeight,exportComposition);renderer.DrawScreenEffects(frame,exportWidth,exportHeight);
      GL.ReadBuffer(ReadBufferMode.ColorAttachment0);
      export.TrySetResult(renderer.ReadbackBgra(exportWidth,exportHeight));
     }
@@ -357,10 +376,28 @@ sealed class GpuReplayViewport : Grid
      var budget=Stopwatch.StartNew();
      while(renderer.TraceSamplesDone<job.Samples&&!renderer.TraceConverged&&budget.ElapsedMilliseconds<30)renderer.TraceSample(job.Frame,composition:job.Composition);
      job.Progress?.Invoke(renderer.TraceSamplesDone);
-     if(renderer.TraceSamplesDone>=job.Samples||renderer.TraceConverged){traceJob=null;job.Result.TrySetResult(CompositionProcessor.ApplyBgra(renderer.ResolveTrace(job.Composition),job.Width,job.Height,job.Composition));Dispatcher.BeginInvoke(new Action(Invalidate),System.Windows.Threading.DispatcherPriority.Background);}
+     if(renderer.TraceSamplesDone>=job.Samples||renderer.TraceConverged){traceJob=null;var finished=CompositionProcessor.ApplyBgra(renderer.ResolveTrace(job.Composition),job.Width,job.Height,job.Composition);AgentKitStates.ApplyBgra(finished,job.Width,job.Height,job.Frame);job.Result.TrySetResult(finished);Dispatcher.BeginInvoke(new Action(Invalidate),System.Windows.Threading.DispatcherPriority.Background);}
      else Dispatcher.BeginInvoke(new Action(Invalidate),System.Windows.Threading.DispatcherPriority.Background);// a nested InvalidateVisual does not schedule another callback
     }
     catch(Exception error){traceJob=null;job.Result.TrySetException(error);}
+   }
+   if(traceJob is null&&viewportTrace is { } vt&&!vt.Done)
+   {
+    try
+    {
+     if(!vt.Started){renderer.BeginTrace(vt.Width,vt.Height);renderer.SetTraceDynamics(vt.Frame,vt.Model,vt.ModelFov);vt.Started=true;vt.Clock.Restart();}
+     var budget=Stopwatch.StartNew();while(renderer.TraceSamplesDone<vt.Samples&&!renderer.TraceConverged&&budget.ElapsedMilliseconds<24)renderer.TraceSample(vt.Frame,composition:vt.Composition);
+     var finished=renderer.TraceSamplesDone>=vt.Samples||renderer.TraceConverged;var now=vt.Clock.Elapsed.TotalMilliseconds;
+     // first image fast, then a calmer refresh while samples accumulate
+     if(finished||now-vt.LastShownMs>=(vt.Shown<2?60:vt.Shown<6?220:600))
+     {
+      var pixels=CompositionProcessor.ApplyBgra(renderer.ResolveTrace(vt.Composition),vt.Width,vt.Height,vt.Composition);AgentKitStates.ApplyBgra(pixels,vt.Width,vt.Height,vt.Frame);
+      if(ReferenceEquals(viewportTrace,vt)){renderer.SetTracePreview(pixels,vt.Width,vt.Height);vt.HasImage=true;vt.Shown++;vt.LastShownMs=now;}
+     }
+     if(finished)vt.Done=true;var samplesDone=renderer.TraceSamplesDone;Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(viewportTrace,vt))ViewportTraceProgress?.Invoke(samplesDone,vt.Samples,vt.Done);});
+     Dispatcher.BeginInvoke(new Action(Invalidate),System.Windows.Threading.DispatcherPriority.Background);
+    }
+    catch(Exception error){viewportTrace=null;renderer.SetTracePreview(null,0,0);Dispatcher.BeginInvoke(()=>ViewportTraceFailed?.Invoke(error));}
    }
    if(presentationProbe&&height>=20)
    {

@@ -14,7 +14,7 @@ sealed partial class GpuWorldRenderer
  static bool PlayerGunsEnabled=>Environment.GetEnvironmentVariable("MVM_PLAYER_GUNS_OFF")!="1";
  internal RecordedPlayers? PlayerSource=>recordedPlayers;
  readonly Dictionary<(int Guid,int Part),PlayerGpu> playerGpu=[];
- readonly Dictionary<(Material Material,bool Blend,bool Opaque,bool Double,int Fade),GpuMaterial> playerMaterialVariants=[];
+ readonly Dictionary<(Material Material,bool Blend,bool Opaque,bool Double,int Fade,string? Effect),GpuMaterial> playerMaterialVariants=[];
  sealed class PlayerGpu
  {internal required GpuMesh Mesh;internal required float[] Vertices;internal required int[] Indices;}
  sealed record TranslucentDraw(GpuMesh Mesh,GpuBounds Bounds,RecordedPlayers.Instance? Player=null);
@@ -32,11 +32,13 @@ sealed partial class GpuWorldRenderer
  }
  internal static bool CameraInsidePlayer(RecordedPlayers.Instance player,CameraPose camera)
  {var dx=camera.X-player.Root.X;var dy=camera.Y-player.Root.Y;return dx*dx+dy*dy<=50*50&&camera.Z>=player.Root.Z-10&&camera.Z<=player.Root.Z+210;}
- GpuMaterial PlayerMaterial(RecordedPlayers.Part part,float opacity=1)
+ GpuMaterial PlayerMaterial(RecordedPlayers.Part part,float opacity=1,string? effect=null)
  {
-  var step=(int)Math.Round(Math.Clamp(opacity,0,1)*16);var key=(part.Material,part.Blend,part.OpaqueAlpha,part.DoubleSided,step);
+  var step=(int)Math.Round(Math.Clamp(opacity,0,1)*16);var key=(part.Material,part.Blend,part.OpaqueAlpha,part.DoubleSided,step,effect);
   if(playerMaterialVariants.TryGetValue(key,out var cached))return cached;
   var fade=step/16f;var known=materials.ContainsKey(part.Material);var material=MaterialFor(part.Material);var result=material with{A=material.A*fade,Blend=part.Blend||material.Blend||fade<1,OpaqueAlpha=(part.OpaqueAlpha||material.OpaqueAlpha)&&fade>=1};
+  // Reyna Dismiss: intangible, a translucent violet body (reconstructed look over the recorded window).
+  if(effect=="reyna_dismiss")result=result with{R=result.R*.78f,G=result.G*.42f,B=Math.Min(1f,result.B*1.05f+.12f),A=result.A*.36f,Blend=true,OpaqueAlpha=false};
   playerMaterialVariants.Add(key,result);if(!known)ResetDrawState();return result;
  }
  GpuMesh PlayerMesh(RecordedPlayers.Instance instance,int index)
@@ -45,13 +47,13 @@ sealed partial class GpuWorldRenderer
   if(!playerGpu.TryGetValue(key,out var cached))
   {
    var vao=GL.GenVertexArray();var vbo=GL.GenBuffer();var ebo=GL.GenBuffer();GL.BindVertexArray(vao);GL.BindBuffer(BufferTarget.ArrayBuffer,vbo);GL.BufferData(BufferTarget.ArrayBuffer,part.Vertices.Length*sizeof(float),part.Vertices,BufferUsageHint.DynamicDraw);GL.BindBuffer(BufferTarget.ElementArrayBuffer,ebo);GL.BufferData(BufferTarget.ElementArrayBuffer,part.Indices.Length*sizeof(int),part.Indices,BufferUsageHint.StaticDraw);Attributes();GL.BindVertexArray(0);
-   var mesh=new GpuMesh(vao,vbo,ebo,part.Indices.Length,PlayerMaterial(part,instance.Opacity),part.DoubleSided,new(0,0,100,120,120,180,false));playerGpu.Add(key,cached=new(){Mesh=mesh,Vertices=part.Vertices,Indices=part.Indices});
+   var mesh=new GpuMesh(vao,vbo,ebo,part.Indices.Length,PlayerMaterial(part,instance.Opacity,instance.Effect),part.DoubleSided,new(0,0,100,120,120,180,false));playerGpu.Add(key,cached=new(){Mesh=mesh,Vertices=part.Vertices,Indices=part.Indices});
   }
   else
   {
    if(!ReferenceEquals(cached.Vertices,part.Vertices)){GL.BindBuffer(BufferTarget.ArrayBuffer,cached.Mesh.VertexBuffer);GL.BufferData(BufferTarget.ArrayBuffer,part.Vertices.Length*sizeof(float),part.Vertices,BufferUsageHint.DynamicDraw);cached.Vertices=part.Vertices;}
    if(!ReferenceEquals(cached.Indices,part.Indices)){GL.BindVertexArray(cached.Mesh.VertexArray);GL.BindBuffer(BufferTarget.ElementArrayBuffer,cached.Mesh.IndexBuffer);GL.BufferData(BufferTarget.ElementArrayBuffer,part.Indices.Length*sizeof(int),part.Indices,BufferUsageHint.StaticDraw);GL.BindVertexArray(0);cached.Indices=part.Indices;}
-   cached.Mesh=cached.Mesh with{Indices=part.Indices.Length,Material=PlayerMaterial(part,instance.Opacity),DoubleSided=part.DoubleSided};
+   cached.Mesh=cached.Mesh with{Indices=part.Indices.Length,Material=PlayerMaterial(part,instance.Opacity,instance.Effect),DoubleSided=part.DoubleSided};
   }
   return cached.Mesh;
  }
@@ -97,7 +99,7 @@ sealed partial class GpuWorldRenderer
  // Called while the existing sun-shadow program and texture unit zero are bound.
  internal void DrawPlayerShadows(ReplayFrame frame,bool alphaOn)
  {
-  foreach(var player in PlayersAt(frame))
+  foreach(var player in PlayersAt(frame).Where(p=>p.Effect!="reyna_dismiss"))
   {
    var (c,s)=PlayerAngle(player);GL.Uniform1(shActorEnabledLoc,1);GL.Uniform3(shActorOriginLoc,(float)player.Root.X,(float)player.Root.Y,(float)player.Root.Z);GL.Uniform1(shActorCosLoc,c);GL.Uniform1(shActorSinLoc,s);
    for(var i=0;i<player.Parts.Count;i++){if(!PlayerGunsEnabled&&i>=player.BodyParts)continue;var mesh=PlayerMesh(player,i);if(mesh.Material.Blend)continue;GL.Uniform1(shClipLoc,.01f);GL.Uniform1(shFlipVLoc,mesh.Material.FlipV?1:0);GL.Uniform1(shAlphaLoc,mesh.Material.A);GL.BindTexture(TextureTarget.Texture2D,mesh.Material.Texture);GL.BindVertexArray(mesh.VertexArray);GL.DrawElements(PrimitiveType.Triangles,mesh.Indices,DrawElementsType.UnsignedInt,0);LastShadowCastersDrawn++;}
@@ -122,7 +124,7 @@ sealed partial class GpuWorldRenderer
    var (c,s)=PlayerAngle(player);foreach(var part in player.Parts.Take(PlayerGunsEnabled?player.Parts.Count:player.BodyParts))
    {
     var v=part.Vertices;var w=new float[v.Length];for(var k=0;k<v.Length;k+=12){var x=v[k];var y=v[k+1];var nx=v[k+3];var ny=v[k+4];w[k]=c*x-s*y+(float)player.Root.X;w[k+1]=s*x+c*y+(float)player.Root.Y;w[k+2]=v[k+2]+(float)player.Root.Z;w[k+3]=v[k+6];w[k+4]=c*nx-s*ny;w[k+5]=s*nx+c*ny;w[k+6]=v[k+5];w[k+7]=v[k+7];w[k+11]=-1;}
-    parts.Add((w,part.Indices,PlayerMaterial(part,player.Opacity),part.DoubleSided));
+    parts.Add((w,part.Indices,PlayerMaterial(part,player.Opacity,player.Effect),part.DoubleSided));
    }
   }
   return parts;

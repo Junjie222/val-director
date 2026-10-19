@@ -12,7 +12,7 @@ namespace ValorantMvm;
 sealed class RecordedPlayers
 {
  internal sealed record Part(float[] Vertices,int[] Indices,Material Material,bool DoubleSided,bool Blend,bool OpaqueAlpha);
- internal sealed record Instance(int Guid,int Player,Point3D Root,double Yaw,IReadOnlyList<Part> Parts,int BodyParts,int GunParts,string Equipment,string Pose,float Opacity=1,bool IsDead=false,long DeathAgeMs=0,string? CosmeticKey=null,string CosmeticStatus="");
+ internal sealed record Instance(int Guid,int Player,Point3D Root,double Yaw,IReadOnlyList<Part> Parts,int BodyParts,int GunParts,string Equipment,string Pose,float Opacity=1,bool IsDead=false,long DeathAgeMs=0,string? CosmeticKey=null,string CosmeticStatus="",string? Effect=null);
  sealed record Clip(string Name,int Offset,int Frames,float Length,float Rate,string Keyed,bool Additive,string AdditiveType,int Reference,int ReferenceFrame,string Unsafe);
  internal sealed record AnimationState(int Player,long TimeMs,PlayerSample Sample,string Weapon,BodyMotion.State Motion,bool IsDead,long DeathTimeMs,long DeathAgeMs,string DeathClip,float Opacity);
  readonly record struct Trs(NQuaternion Rotation,NVector3 Translation,NVector3 Scale)
@@ -363,7 +363,8 @@ sealed class RecordedPlayers
    }
    if(guns>0){if(selected.Status=="native carried cosmetic"){LastCosmeticWeaponsDrawn++;if(selected.Key is { } key)keys.Add(key);}else LastDefaultWeaponFallbacks++;}
    var action=ActionAt(state);var label=state.IsDead?$"{state.DeathClip} / inferred death variant, nonlooping / {state.DeathAgeMs} ms":$"{(state.Motion.CrouchWeight>.5?"crouch ":"")}{(state.Motion.AirKind.Length>0?state.Motion.AirKind+" (raw-mode candidate)":state.Motion.SpeedCmPerSecond<12?"idle":state.Motion.SpeedCmPerSecond<255?"walk":"walk/run blend")} / {(action is null?"locomotion":action.State+" from recorded weapon state")} / inferred Core graph, phase and additive blending";
-   list.Add(new(player.CharacterGuid,player.Index,PresentationRoot(state),sample.ViewYawDeg,parts,body.Length,guns,weapon,label,state.Opacity,state.IsDead,state.DeathAgeMs,selected.Key,selected.Status));
+   var effect=state.IsDead?null:AgentKitStates.BodyEffect(player.Index,time);if(effect is not null)label+=" / "+effect+" (recorded ability window)";
+   list.Add(new(player.CharacterGuid,player.Index,PresentationRoot(state),sample.ViewYawDeg,parts,body.Length,guns,weapon,label,state.Opacity,state.IsDead,state.DeathAgeMs,selected.Key,selected.Status,effect));
   }
   LastCosmeticKeys=keys.Order(StringComparer.Ordinal).ToArray();return list;
  }

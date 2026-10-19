@@ -102,7 +102,7 @@ static class TimelineVerification
   long[] keyTimes=[459000,461500,463000,465200,467000,469500];var keys=keyTimes.Select((t,i)=>Key(t,90+i*2)).ToList();
   seq.SetRange(0,1016006,true);seq.SetMatch(f.Rounds,f.Players,f.Markers,rec);seq.SetCoverage(f.Coverage,"POV · Gekko #1510");seq.SetKeys(keys,"Shot camera",1);seq.Playhead=462000;
   Lay(seq,1600);double Lane(string kind,int player=-1){var l=seq.LaneForChecks(kind,player)??throw new InvalidOperationException("Missing lane "+kind);return l.Top+l.Height/2;}
-  const double collapsed=SequencerTimeline.RulerHeight+SequencerTimeline.WorkAreaHeight+SequencerTimeline.RoundsHeight+SequencerTimeline.KillsHeight+SequencerTimeline.CoverageHeight+SequencerTimeline.RowHeight+SequencerTimeline.BottomPad;
+  const double collapsed=SequencerTimeline.RulerHeight+SequencerTimeline.RoundsHeight+SequencerTimeline.KillsHeight+SequencerTimeline.CoverageHeight+SequencerTimeline.RowHeight+SequencerTimeline.BottomPad;
   Check(Math.Abs(seq.DesiredSize.Height-collapsed)<.01,"MeasureOverride returns the needed height (ruler + Rounds + Kills + coverage + keys)",$"{seq.DesiredSize.Height} vs {collapsed}");
   Check(seq.ViewStart==0&&seq.ViewEnd==1016006,"SetRange(fit) shows the whole match 0–1,016,006 ms",$"{seq.ViewStart}–{seq.ViewEnd}");
   Render(seq,1600,"timeline-match-collapsed.png","Whole match, players collapsed, selected = recording player #1510");
@@ -253,7 +253,7 @@ static class TimelineVerification
   Check(toggles==0&&!seq.PlayersExpanded,"Double-clicking the selected-player header never reveals all-player rows",$"{toggles} toggle(s), expanded {seq.PlayersExpanded}");seq.PlayersExpanded=false;
   // pre-dolly API keeps working until integration replaces it
   var legacy=new SequencerTimeline{CoverageVisible=true,AllKillsVisible=true};legacy.SetRange(458000,472000,true);legacy.SetTracks([new ReplaySegment(458759,470228)],keys,"Shot camera",2,null);Lay(legacy,1600);
-  Check(Math.Abs(legacy.DesiredSize.Height-(SequencerTimeline.RulerHeight+SequencerTimeline.WorkAreaHeight+SequencerTimeline.CoverageHeight+SequencerTimeline.RowHeight+SequencerTimeline.BottomPad))<.01&&legacy.LaneForChecks("Coverage") is not null&&legacy.LaneForChecks("Keys") is not null,"Old SetTracks API still renders (work area, windows as POV + weapon coverage, keys row)");
+  Check(Math.Abs(legacy.DesiredSize.Height-(SequencerTimeline.RulerHeight+SequencerTimeline.CoverageHeight+SequencerTimeline.RowHeight+SequencerTimeline.BottomPad))<.01&&legacy.LaneForChecks("Coverage") is not null&&legacy.LaneForChecks("Keys") is not null,"Old SetTracks API still renders (work area, windows as POV + weapon coverage, keys row)");
   Render(legacy,1600,"timeline-legacy-settracks.png","Old SetTracks call (current NativeStageWindow) on the new control");
   var lc=legacy.RenderCount;legacy.SetTracks([new ReplaySegment(458759,470228)],[..keys.Select(Copy)],"Shot camera",2,null);Lay(legacy,1600);var legacySame=legacy.RenderCount-lc;
   legacy.SetTracks([new ReplaySegment(458759,470228)],keys,"Shot camera",2,(460000,466000));Lay(legacy,1600);var legacyRange=legacy.RenderCount-lc;

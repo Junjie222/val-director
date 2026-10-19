@@ -37,6 +37,17 @@ sealed record CompositionSettings
  public double FogRed {get;init;}=.5;
  public double FogGreen {get;init;}=.6;
  public double FogBlue {get;init;}=.7;
+ // Relight: share of the map's baked light (bounce, sky, lamps) kept when the user's sun replaces the recorded sun.
+ public double BakedBounce {get;init;}=1;
+ // Volumetric sun shafts (path traced): density multiplier, forward scattering and range from the camera.
+ public double ShaftAmount {get;init;}=1;
+ public double ShaftScatter {get;init;}=.6;
+ public double ShaftRangeM {get;init;}=80;
+ // Sunlit dust motes (path traced): a procedural, seeded particle field around the camera. 0 = off.
+ public double DustAmount {get;init;}
+ public double DustSizeMm {get;init;}=1.2;
+ public double DustRangeM {get;init;}=10;
+ public double DustBrightness {get;init;}=6;
  public bool AdaptiveSampling {get;init;}=true;
  public double NoiseThreshold {get;init;}=.02;
  public int MinimumSamples {get;init;}=16;
@@ -48,6 +59,8 @@ sealed record CompositionSettings
   if(LetterboxAspect!=0)Range(LetterboxAspect,1,3,nameof(LetterboxAspect));Range(FocusDistanceCm,10,100000,nameof(FocusDistanceCm));Range(ApertureFStop,.4,32,nameof(ApertureFStop));if(PreviewSamples is <4 or >64)throw new InvalidDataException("Invalid composition preview samples.");
   Range(SunAzimuth,-180,180,nameof(SunAzimuth));Range(SunElevation,-10,90,nameof(SunElevation));Range(SunIntensity,0,8,nameof(SunIntensity));Range(SkyIntensity,0,4,nameof(SkyIntensity));Range(SunWarmth,-1,1,nameof(SunWarmth));Range(SunAngularSize,.1,10,nameof(SunAngularSize));
   Range(FogDensity,0,5,nameof(FogDensity));Range(FogHeightCm,-100000,100000,nameof(FogHeightCm));Range(FogHeightFalloff,0,4,nameof(FogHeightFalloff));Range(FogStartCm,0,100000,nameof(FogStartCm));Range(FogRed,0,1,nameof(FogRed));Range(FogGreen,0,1,nameof(FogGreen));Range(FogBlue,0,1,nameof(FogBlue));
+  Range(BakedBounce,0,1,nameof(BakedBounce));Range(ShaftAmount,0,20,nameof(ShaftAmount));Range(ShaftScatter,0,.95,nameof(ShaftScatter));Range(ShaftRangeM,5,300,nameof(ShaftRangeM));
+  Range(DustAmount,0,5,nameof(DustAmount));Range(DustSizeMm,.2,10,nameof(DustSizeMm));Range(DustRangeM,1,40,nameof(DustRangeM));Range(DustBrightness,0,40,nameof(DustBrightness));
   Range(NoiseThreshold,.001,.1,nameof(NoiseThreshold));if(MinimumSamples is <8 or >128)throw new InvalidDataException("Minimum samples must be 8–128.");
  }
 }

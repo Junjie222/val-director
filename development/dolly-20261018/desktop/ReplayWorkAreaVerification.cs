@@ -21,7 +21,7 @@ static class ReplayWorkAreaVerification
   Check("work_area_json_round_trip",JsonSerializer.Deserialize<ReplayWorkArea>(JsonSerializer.Serialize(area))==area);
   Check("frame_clock_matches_markers",VideoFrameRate.Parse("24").FrameTimes(1000,2000).Length==24&&VideoFrameRate.Parse("24").FrameTimes(1000,2000)[^1]<2000);
   var seq=new SequencerTimeline{PointerForChecks=()=>TimelineVerification.cursor};seq.SetRange(0,10000,true);seq.Playhead=5000;TimelineVerification.Lay(seq,1000);
-  Check("timeline_defaults_to_whole_replay",seq.WorkArea==full&&seq.LaneForChecks("WorkArea") is {Height:SequencerTimeline.WorkAreaHeight});
+  Check("timeline_defaults_to_whole_replay",seq.WorkArea==full&&seq.LaneForChecks("WorkArea") is {Top:SequencerTimeline.WorkBarTop,Height:SequencerTimeline.WorkBarHeight}&&seq.LaneForChecks("Rounds") is null);
   var changed=new List<ReplayWorkArea>();var scrubs=new List<long>();seq.WorkAreaChanged+=a=>changed.Add(a);seq.Scrub+=scrubs.Add;seq.SetWorkArea(area);TimelineVerification.Lay(seq,1000);
   Check("restore_does_not_emit_edit",seq.WorkArea==area&&changed.Count==0);
   var row=seq.LaneForChecks("WorkArea")!.Value;var y=row.Top+row.Height/2;
@@ -31,8 +31,9 @@ static class ReplayWorkAreaVerification
   Check("end_handle_drag_edits_without_scrub",seq.WorkArea==new ReplayWorkArea(3000,7000)&&changed.Count==2&&scrubs.Count==0);
   Check("work_area_handle_resize_cursor",seq.CursorAtForChecks(new Point(seq.XForChecks(3000),y))==Cursors.SizeWE&&seq.CursorAtForChecks(new Point(seq.XForChecks(7000),y))==Cursors.SizeWE);
   var middle=new Point(seq.XForChecks(5000),y);TimelineVerification.Click(seq,middle);
-  Check("work_area_interior_still_scrubs",scrubs.SequenceEqual(new long[]{5000})&&seq.WorkArea==new ReplayWorkArea(3000,7000));
-  Check("scrub_cursor_is_arrow",seq.Cursor==Cursors.Arrow&&seq.ForceCursor&&seq.CursorAtForChecks(new Point(seq.XForChecks(5000),10))==Cursors.Arrow&&seq.CursorAtForChecks(middle)==Cursors.Arrow);
+  Check("work_area_bar_is_a_slide_grip",scrubs.Count==0&&seq.WorkArea==new ReplayWorkArea(3000,7000)&&seq.CursorAtForChecks(middle)==Cursors.SizeAll);
+  TimelineVerification.Click(seq,new Point(seq.XForChecks(5000),10));Check("ruler_above_the_bar_scrubs",scrubs.SequenceEqual(new long[]{5000})&&seq.WorkArea==new ReplayWorkArea(3000,7000));
+  Check("scrub_cursor_is_arrow",seq.Cursor==Cursors.Arrow&&seq.ForceCursor&&seq.CursorAtForChecks(new Point(seq.XForChecks(5000),10))==Cursors.Arrow);
   seq.SetWorkAreaStart(2000);seq.SetWorkAreaEnd(6000);Check("playhead_commands_edit_both_markers",seq.WorkArea==new ReplayWorkArea(2000,6000));seq.ResetWorkArea();Check("reset_returns_whole_replay",seq.WorkArea==full&&changed[^1]==full);
   seq.SetWorkArea(new ReplayWorkArea(7000,9900));seq.SetRange(0,5000,true);Check("replay_range_change_clamps_area",seq.WorkArea==new ReplayWorkArea(4999,5000));
   seq.SetWorkArea(null);seq.SetRange(0,10000,true);Check("automatic_whole_replay_follows_range",seq.WorkArea==full);

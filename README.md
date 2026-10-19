@@ -1,4 +1,6 @@
-Current local build: [Iso materials, sight and Scene repair, October 18](HANDOFF-20261018-ISO-SCENE.md). Restart through `launch.bat` or `launch-pathtraced.bat`. Iso has source-patterned wall/floor materials and the reported hip-fire sight repair. Use the **Scene** tab in the main workspace to author Sun and Fog with presets, camera placement and live feedback. The Scene toolbar duplicate is removed in IsoScene-r2; three targeted copied-candidate checks and the file audit passed. The preceding build passed all 14 suites. MP4/work-area/custom-FPS support is retained. Full native shader animation, gameplay parity and native game sounds remain incomplete; attached WAV recordings are supported.
+Current local build: [Studio polish, lighting and Reyna, October 19](HANDOFF-20261019-STUDIO-POLISH.md). Restart through `launch.bat` or `launch-pathtraced.bat`. Fixed Outliner/Properties layout, work area on the ruler, live Look with a progressive path-traced Rendered view, a custom sun that keeps the baked map lighting, light shafts and dust, any fog colour, and Reyna's Dismiss/soul orbs/Leer/Empress presentation.
+
+Previous: [Iso materials, sight and Scene repair, October 18](HANDOFF-20261018-ISO-SCENE.md).
 
 See the [older handoff](HANDOFF.md) for original formats, recovery and historical evidence.
 

@@ -84,7 +84,7 @@ SourceLighting.Light? sourceLight;
  const string FragmentShader="""
   #version 330 core
   in vec3 vNormal,vWorldPosition;in vec2 vUv;in vec4 vLightmap;out vec4 outColor;
-  uniform bool uLightmaps;uniform sampler2D uLightmapAtlas,uLightmapCoef;uniform vec3 uSkyLinear,uFogColorLinear,uFogDirLinear;uniform bool uVolumeLit;uniform vec3 uVolSh[9];uniform mat3 uNormalToWorld;uniform float uExposure;uniform int uLightmapDebug;
+  uniform bool uLightmaps;uniform sampler2D uLightmapAtlas,uLightmapCoef;uniform vec3 uSkyLinear,uFogColorLinear,uFogDirLinear;uniform bool uVolumeLit;uniform vec3 uVolSh[9];uniform mat3 uNormalToWorld;uniform float uExposure;uniform int uLightmapDebug;uniform bool uRelight;uniform sampler2D uNativeShadowMap;uniform vec3 uNativeShadowCenter,uNativeShadowRight,uNativeShadowUp,uNativeShadowForward,uNativeSunLm,uRelightSunLm;uniform float uBakeKeep;
   uniform bool uNativeUniformEmission,uNativeParticle,uNativeSubUv;uniform vec3 uNativeEmission;
   uniform sampler2D uTexture,uNormalTexture;uniform vec4 uColor;uniform bool uCutout;uniform float uClip;uniform bool uProfileFlat;uniform vec3 uLightDirection,uSunTint,uSkyTint;uniform sampler2D uShadowMap;uniform bool uShadows;uniform vec3 uShadowCenter,uShadowRight,uShadowUp,uShadowForward;uniform float uShadowHalf,uShadowDepth,uShadowTexel;uniform sampler2D uMraTexture;uniform bool uMra;uniform vec3 uEye;uniform bool uIbl;uniform vec3 uSh[9];uniform float uIblMeanLum;uniform samplerCube uSkyCube;uniform bool uFog;uniform float uFogCollapsed,uFogDensity,uFogFalloff,uFogStart,uFogHeight,uFogMinOpacity;uniform vec3 uFogColor,uFogDirColor;uniform float uEmissive;uniform bool uFlipV,uNormalMapped;
   uniform int uViewportDisplayMode;
@@ -208,10 +208,25 @@ SourceLighting.Light? sourceLight;
    }
    return color;
   }
+  // Relight: the recorded sun's direct share is removed from the bake where its own shadow map says it reached the surface;
+  // what remains (bounce, sky, lamps) is scaled by Map bounce and the user's sun is added with the live shadow map.
+  float nativeSunVisibility(vec3 n){
+   if(!uShadows)return 1.0;
+   vec3 d=vWorldPosition-uNativeShadowCenter;vec2 uv=vec2(dot(d,uNativeShadowRight),dot(d,uNativeShadowUp))/uShadowHalf*0.5+0.5;float z=dot(d,uNativeShadowForward)/uShadowDepth*0.5+0.5;
+   if(uv.x<0.0||uv.y<0.0||uv.x>1.0||uv.y>1.0||z>1.0)return 1.0;
+   float bias=(8.0+40.0*(1.0-max(dot(n,-uNativeShadowForward),0.0)))/(2.0*uShadowDepth);float lit=0.0;
+   for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++)lit+=z-bias<=texture(uNativeShadowMap,uv+vec2(x,y)*uShadowTexel).r?1.0:0.0;
+   return lit/9.0;
+  }
+  vec3 relightLm(vec3 n,vec3 lm){
+   const vec3 Y=vec3(0.2126,0.7152,0.0722);vec3 s0=uNativeSunLm*max(dot(n,-uNativeShadowForward),0.0)*nativeSunVisibility(n);
+   float lum=dot(lm,Y);float keep=lum>1e-5?clamp((lum-dot(s0,Y))/lum,0.0,1.0):0.0;
+   return lm*keep*uBakeKeep+uRelightSunLm*max(dot(n,-normalize(uLightDirection)),0.0)*sunVisibility(n);
+  }
   vec3 lightmapShade(vec3 albedo,vec2 uv){
    vec3 base=uLightmapDebug>0?vec3(0.214):srgbToLinear(albedo);float m=0.0,r=0.7,ao=1.0;
    if(uMra){vec3 mra=texture(uMraTexture,uv).rgb;m=mra.r;r=clamp(mra.g,0.04,1.0);ao=mra.b;}
-   vec3 n=surfaceNormal(uv);vec3 lm=lightmapDiffuse(n);vec3 color=base*(1.0-m)*lm*ao;
+   vec3 n=surfaceNormal(uv);vec3 lm=lightmapDiffuse(n);if(uRelight)lm=relightLm(n,lm);vec3 color=base*(1.0-m)*lm*ao;
    if(uIbl){
     vec3 V=normalize(uEye-vWorldPosition);float ndv=max(dot(n,V),1e-4);vec3 F0=mix(vec3(0.04),base,m);vec3 R=reflect(-V,n);
     vec3 env=textureLod(uSkyCube,vec3(R.x,-R.y,R.z),r*6.0).rgb*uSkyLinear;
@@ -241,6 +256,8 @@ SourceLighting.Light? sourceLight;
  // to whole texels so a fixed camera always produces identical shadows. Extent, bias and 3x3 filter are inferred.
  public const int ShadowSize=4096;public const double ShadowHalfCm=6000,ShadowDepthCm=20000;
  int shadowProgram,shadowFramebuffer,shadowTexture,shCenterLoc,shRLoc,shULoc,shFLoc,shHalfLoc,shDepthLoc,shActorEnabledLoc,shActorOriginLoc,shActorCosLoc,shActorSinLoc,shFlipVLoc,shAlphaLoc;
+ int nativeShadowTexture,nativeShadowFramebuffer,mNativeCenterLoc=-1,mNativeRightLoc,mNativeUpLoc,mNativeForwardLoc,mRelightLoc=-1,mNativeSunLmLoc,mRelightSunLmLoc,mBakeKeepLoc;
+ public bool RelightEnabled {get;private set;}
  int mShadowsLoc,mShadowCenterLoc,mShadowRightLoc,mShadowUpLoc,mShadowForwardLoc,mShadowHalfLoc,mShadowDepthLoc,mShadowTexelLoc;
  public bool SourceShadowsEnabled {get;private set;}
  public int LastShadowCastersDrawn {get;private set;}
@@ -266,7 +283,27 @@ SourceLighting.Light? sourceLight;
   if(status!=FramebufferErrorCode.FramebufferComplete)throw new InvalidOperationException("Shadow framebuffer incomplete: "+status);
  }
  static Vector3D Axis(Vector3D v){v.Normalize();return v;}
- void DrawShadowMap(ReplayFrame frame,Vector3D effectiveSun)
+ void EnsureNativeShadowMap()
+ {
+  if(nativeShadowFramebuffer!=0)return;GL.GetInteger(GetPName.FramebufferBinding,out var prior);
+  nativeShadowTexture=GL.GenTexture();GL.ActiveTexture(TextureUnit.Texture9);GL.BindTexture(TextureTarget.Texture2D,nativeShadowTexture);
+  GL.TexImage2D(TextureTarget.Texture2D,0,PixelInternalFormat.DepthComponent32f,ShadowSize,ShadowSize,0,GlPixelFormat.DepthComponent,PixelType.Float,IntPtr.Zero);
+  GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMinFilter,(int)TextureMinFilter.Nearest);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMagFilter,(int)TextureMagFilter.Nearest);
+  GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapS,(int)TextureWrapMode.ClampToEdge);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapT,(int)TextureWrapMode.ClampToEdge);GL.ActiveTexture(TextureUnit.Texture0);
+  nativeShadowFramebuffer=GL.GenFramebuffer();GL.BindFramebuffer(FramebufferTarget.Framebuffer,nativeShadowFramebuffer);GL.FramebufferTexture2D(FramebufferTarget.Framebuffer,FramebufferAttachment.DepthAttachment,TextureTarget.Texture2D,nativeShadowTexture,0);GL.DrawBuffer(DrawBufferMode.None);GL.ReadBuffer(ReadBufferMode.None);
+  var status=GL.CheckFramebufferStatus(FramebufferTarget.Framebuffer);GL.BindFramebuffer(FramebufferTarget.Framebuffer,prior);if(status!=FramebufferErrorCode.FramebufferComplete)throw new InvalidOperationException("Relight shadow framebuffer incomplete: "+status);
+  int M(string n)=>GL.GetUniformLocation(program,n);mNativeCenterLoc=M("uNativeShadowCenter");mNativeRightLoc=M("uNativeShadowRight");mNativeUpLoc=M("uNativeShadowUp");mNativeForwardLoc=M("uNativeShadowForward");GL.UseProgram(program);GL.Uniform1(M("uNativeShadowMap"),9);
+ }
+ void SetRelight(bool on,CompositionSettings environment,ReplayFrame frame)
+ {
+  if(mRelightLoc<0){int M(string n)=>GL.GetUniformLocation(program,n);mRelightLoc=M("uRelight");mNativeSunLmLoc=M("uNativeSunLm");mRelightSunLmLoc=M("uRelightSunLm");mBakeKeepLoc=M("uBakeKeep");}
+  RelightEnabled=on;GL.UseProgram(program);GL.Uniform1(mRelightLoc,on?1:0);if(!on)return;
+  var t=LoadTraceSettings();var tint=EnvironmentSunTint(environment);var k=t.SunIntensity/Math.PI;
+  GL.Uniform3(mNativeSunLmLoc,(float)(k*t.SunColor.R),(float)(k*t.SunColor.G),(float)(k*t.SunColor.B));GL.Uniform3(mRelightSunLmLoc,(float)(k*t.SunColor.R*tint.R*environment.SunIntensity),(float)(k*t.SunColor.G*tint.G*environment.SunIntensity),(float)(k*t.SunColor.B*tint.B*environment.SunIntensity));GL.Uniform1(mBakeKeepLoc,(float)environment.BakedBounce);
+  if(SourceShadowsEnabled){EnsureNativeShadowMap();DrawShadowMap(frame,sourceLight!.SunDirectionNative,true);}
+  else{var n=Axis(sourceLight!.SunDirectionNative);GL.UseProgram(program);if(mNativeForwardLoc>=0)GL.Uniform3(mNativeForwardLoc,(float)n.X,(float)n.Y,(float)n.Z);}
+ }
+ void DrawShadowMap(ReplayFrame frame,Vector3D effectiveSun,bool native=false)
  {
   var alphaOn=Environment.GetEnvironmentVariable("MVM_SOURCE_ALPHA_OFF")!="1";
   var sun=Axis(effectiveSun);var up=Math.Abs(sun.Z)>.99?new Vector3D(1,0,0):new Vector3D(0,0,1);
@@ -275,7 +312,7 @@ SourceLighting.Light? sourceLight;
   double sr=Math.Floor(Vector3D.DotProduct(eye,r)/texel)*texel,su=Math.Floor(Vector3D.DotProduct(eye,u)/texel)*texel,sf=Vector3D.DotProduct(eye,sun);
   var c=r*sr+u*su+sun*sf;var center=new Point3D(c.X,c.Y,c.Z);
   GL.GetInteger(GetPName.FramebufferBinding,out var prior);
-  GL.BindFramebuffer(FramebufferTarget.Framebuffer,shadowFramebuffer);GL.Viewport(0,0,ShadowSize,ShadowSize);GL.Clear(ClearBufferMask.DepthBufferBit);
+  GL.BindFramebuffer(FramebufferTarget.Framebuffer,native?nativeShadowFramebuffer:shadowFramebuffer);GL.Viewport(0,0,ShadowSize,ShadowSize);GL.Clear(ClearBufferMask.DepthBufferBit);
   GL.Enable(EnableCap.DepthTest);GL.DepthFunc(DepthFunction.Lequal);GL.DepthMask(true);GL.Disable(EnableCap.CullFace);GL.UseProgram(shadowProgram);
   GL.Uniform3(shCenterLoc,(float)center.X,(float)center.Y,(float)center.Z);GL.Uniform3(shRLoc,(float)r.X,(float)r.Y,(float)r.Z);GL.Uniform3(shULoc,(float)u.X,(float)u.Y,(float)u.Z);GL.Uniform3(shFLoc,(float)sun.X,(float)sun.Y,(float)sun.Z);
   GL.Uniform1(shHalfLoc,(float)ShadowHalfCm);GL.Uniform1(shDepthLoc,(float)ShadowDepthCm);GL.Uniform1(shActorEnabledLoc,0);
@@ -294,6 +331,13 @@ SourceLighting.Light? sourceLight;
   foreach(var cell in shadowCells)if(Visible(cell,planes)){GL.BindVertexArray(cell.VertexArray);GL.DrawElements(PrimitiveType.Triangles,cell.Indices,DrawElementsType.UnsignedInt,0);LastShadowCastersDrawn++;}
   GL.UseProgram(shadowProgram);
   foreach(var mesh in slow)Cast(mesh);
+  // The bake never saw players or effects: the recorded sun's map holds the static world only.
+  if(native)
+  {
+   GL.BindVertexArray(0);GL.BindFramebuffer(FramebufferTarget.Framebuffer,prior);GL.UseProgram(program);
+   GL.Uniform3(mNativeCenterLoc,(float)center.X,(float)center.Y,(float)center.Z);GL.Uniform3(mNativeRightLoc,(float)r.X,(float)r.Y,(float)r.Z);GL.Uniform3(mNativeUpLoc,(float)u.X,(float)u.Y,(float)u.Z);GL.Uniform3(mNativeForwardLoc,(float)sun.X,(float)sun.Y,(float)sun.Z);
+   GL.ActiveTexture(TextureUnit.Texture9);GL.BindTexture(TextureTarget.Texture2D,nativeShadowTexture);GL.ActiveTexture(TextureUnit.Texture0);return;
+  }
   if(ActorAt(frame) is { } sample)
   {
    var runIndex=Environment.GetEnvironmentVariable("MVM_ACTOR_STATIC_POSE")=="1"?-1:secondActor!.RunPoseIndex(sample);var angle=-sample.SourceViewYawDeg*Math.PI/180;
@@ -877,7 +921,9 @@ SourceLighting.Light? sourceLight;
   }
   else GL.Uniform1(fogLoc,0);
   SourceMraEnabled=sunOn&&mraSet is not null&&Environment.GetEnvironmentVariable("MVM_SOURCE_MRA_OFF")!="1";disableMraForFrame=!SourceMraEnabled;LastMraModelsDrawn=0;
-  SourceLightmapsEnabled=sunOn&&!environment.CustomLighting&&lightmaps is not null&&Environment.GetEnvironmentVariable("MVM_SOURCE_LIGHTMAPS_OFF")!="1";GL.UseProgram(program);GL.Uniform1(lightmapsLoc,SourceLightmapsEnabled?1:0);GL.Uniform1(GL.GetUniformLocation(program,"uLightmapDebug"),int.TryParse(Environment.GetEnvironmentVariable("MVM_LIGHTMAP_DEBUG"),out var lmDebug)?lmDebug:0);LastLightmappedModelsDrawn=0;
+  // A custom sun relights the bake (MVM_RELIGHT_OFF=1 restores the old sun-only shading without lightmaps).
+  var relight=environment.CustomLighting&&!realmLightingForFrame&&Environment.GetEnvironmentVariable("MVM_RELIGHT_OFF")!="1";
+  SourceLightmapsEnabled=sunOn&&(!environment.CustomLighting||relight)&&lightmaps is not null&&Environment.GetEnvironmentVariable("MVM_SOURCE_LIGHTMAPS_OFF")!="1";SetRelight(SourceLightmapsEnabled&&relight,environment,frame);GL.UseProgram(program);GL.Uniform1(lightmapsLoc,SourceLightmapsEnabled?1:0);GL.Uniform1(GL.GetUniformLocation(program,"uLightmapDebug"),int.TryParse(Environment.GetEnvironmentVariable("MVM_LIGHTMAP_DEBUG"),out var lmDebug)?lmDebug:0);LastLightmappedModelsDrawn=0;
   SourceVolumeEnabled=sunOn&&!realmLightingForFrame&&!environment.CustomLighting&&volume is not null&&Environment.GetEnvironmentVariable("MVM_SOURCE_VOLUME_OFF")!="1";LastActorVolumeSh=null;if(volume is not null)GL.Uniform1(volumeLitLoc,0);
   GL.Viewport(0,0,width,height);if(activeDisplayMode is ViewportDisplayMode.Wireframe or ViewportDisplayMode.Solid)GL.ClearColor(.07f,.08f,.1f,1);else GL.ClearColor(191f/255,203f/255,208f/255,1);GL.Clear(ClearBufferMask.ColorBufferBit|ClearBufferMask.DepthBufferBit);GL.Enable(EnableCap.DepthTest);GL.DepthFunc(DepthFunction.Lequal);GL.Enable(EnableCap.Blend);GL.BlendFunc(BlendingFactor.SrcAlpha,BlendingFactor.OneMinusSrcAlpha);GL.FrontFace(FrontFaceDirection.Ccw);
   GL.UseProgram(program);GL.Uniform1(DisplayModeLocation,(int)activeDisplayMode);GL.Uniform1(GL.GetUniformLocation(program,"uTexture"),0);GL.Uniform1(flipVLoc,flipV?1:0);GL.Uniform1(actorEnabledLoc,0);

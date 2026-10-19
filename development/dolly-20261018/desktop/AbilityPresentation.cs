@@ -67,6 +67,7 @@ internal sealed class AbilityPresentation
     var part=orb with{Vertices=v};result.Add(new(source.ActorGuid,-1,source.LocationCm,0,[part],1,0,source.ClassPath,"iso_orb_native_sprite_static_subset"));
    }
   }
+  result.AddRange(AgentKitStates.WorldActors(data,frame.TimeMs));
   if(Environment.GetEnvironmentVariable("MVM_ABILITY_SHIELDS_OFF")!="1")
   {
    var match=MatchData.LoadBundled();foreach(var source in data.At(frame.TimeMs).Where(x=>x.Kind=="iso_shield"&&x.ContextCharacterGuid!=frame.PovCharacterGuid))

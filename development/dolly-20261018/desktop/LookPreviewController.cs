@@ -43,7 +43,7 @@ sealed class LookPreviewController : IDisposable
  }
  internal void Cancel()
  {
-  revision++;var sink=statusSink;statusSink=null;lastFrame=null;lastGlobalSettings=null;gpu.SetLookPreview(null,0,0);IsVisible=false;
+  revision++;var sink=statusSink;statusSink=null;lastFrame=null;lastGlobalSettings=null;if(IsVisible)gpu.SetLookPreview(null,0,0);IsVisible=false;
   cancellation?.Cancel();cancellation=null;if(active&&activeTrace)gpu.CancelTrace();active=activeTrace=false;completion?.TrySetResult(false);Publish("Live gameplay view. Preview render is optional.",false,sink);
  }
  internal async Task CancelAndWaitAsync(){Cancel();await operation;}

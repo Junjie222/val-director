@@ -39,7 +39,7 @@ sealed partial class GpuWorldRenderer
   uniform ivec2 uSize;uniform int uRowOffset,uRowEnd;uniform bool uDebugGrey;uniform uint uSample;uniform int uMaxBounces;
   uniform vec3 uEye,uForward,uRight,uUp;uniform float uTanH,uTanV,uLensRadius,uFocus;
   uniform vec3 uSunDir,uSunRadiance,uSkyLinear;uniform float uSunCos,uSunIndirect,uSkyIndirect,uEmissiveScale;
-  uniform samplerCube uSkyCube;uniform bool uRealmLighting;uniform vec3 uGridMin;uniform float uCell;uniform ivec3 uGridDim;uniform bool uLamps;uniform bool uGather,uBakedOnly,uHybrid,uGlassShadows;uniform int uDynRoot,uWorldRoot;uniform vec3 uBakeTint;uniform sampler2D uLightmapAtlas,uLightmapCoef;uniform float uShaft,uShaftG,uShaftMax;uniform bool uShaftOnly;
+  uniform samplerCube uSkyCube;uniform bool uRealmLighting;uniform vec3 uGridMin;uniform float uCell;uniform ivec3 uGridDim;uniform bool uLamps;uniform bool uGather,uBakedOnly,uHybrid,uGlassShadows;uniform int uDynRoot,uWorldRoot;uniform vec3 uBakeTint;uniform sampler2D uLightmapAtlas,uLightmapCoef;uniform float uShaft,uShaftG,uShaftMax;uniform bool uShaftOnly;uniform bool uRelight;uniform vec3 uNativeSunDir,uNativeSunRadiance;uniform float uBakeKeep;uniform float uDust,uDustCell,uDustRadius,uDustRange,uDustGain,uDustTime;
   uniform bool uFog;uniform float uFogCollapsed,uFogDensity,uFogFalloff,uFogStart,uFogHeight,uFogMinOpacity;uniform vec3 uFogColorLinear,uFogDirLinear;
   uint seed;
   uint pcg(uint v){uint s=v*747796405u+2891336453u;uint w=((s>>((s>>28u)+4u))^s)*277803737u;return (w>>22u)^w;}
@@ -134,6 +134,27 @@ sealed partial class GpuWorldRenderer
    float falloff=max(-127.0,uFogFalloff*rayZ);float li=abs(falloff)>0.01?(1.0-exp2(-falloff))/falloff:0.69314718-0.24022651*falloff;float integral=originTerms*li;
    float factor=max(clamp(exp2(-integral*rayLen),0.0,1.0),uFogMinOpacity);vec3 dirIn=uFogDirLinear*pow(clamp(dot(ray/len,-normalize(uSunDir)),0.0,1.0),4.0)*(1.0-clamp(exp2(-integral*max(rayLen-10000.0,0.0)),0.0,1.0));
    return c*factor+uFogColorLinear*(1.0-factor)+dirIn;}
+  // Sunlit dust: up to two motes per uDustCell cube at hashed positions that sway slowly with uDustTime. A mote smaller than the
+  // pixel footprint is widened to it with its energy kept, so specks stay visible and anti-aliased at any resolution.
+  vec3 dustMotes(vec3 o,vec3 d,float tmax){
+   vec3 total=vec3(0.0);float range=min(tmax,uDustRange);if(range<=1.0)return total;vec3 Ls=-normalize(uSunDir);float cth=dot(d,Ls);float phase=0.12+2.6*pow(max(cth,0.0),8.0);
+   vec3 cell=floor(o/uDustCell);vec3 stepDir=sign(d);vec3 inv=1.0/max(abs(d),vec3(1e-6));vec3 next=((cell+max(stepDir,0.0))*uDustCell-o)/d;next=mix(next,vec3(1e30),lessThan(abs(d),vec3(1e-6)));vec3 delta=uDustCell*inv;float tc=0.0;
+   float pix=2.0*uTanH/float(uSize.x);
+   for(int i=0;i<160&&tc<range;i++){
+    uvec3 c=uvec3(ivec3(cell)+ivec3(1<<20));uint h=pcg(c.x*73856093u^pcg(c.y*19349663u^pcg(c.z*83492791u)));
+    for(int k=0;k<2;k++){
+     uint hk=pcg(h+uint(k)*2654435761u);float present=float(hk&65535u)/65535.0;if(present>uDust*0.12-float(k))continue;
+     uint a=pcg(hk),b=pcg(a),e=pcg(b);vec3 r=vec3(float(a&65535u),float(b&65535u),float(e&65535u))/65535.0;
+     vec3 sway=vec3(sin(uDustTime*0.31+r.x*40.0),sin(uDustTime*0.23+r.y*40.0),sin(uDustTime*0.17+r.z*40.0))*0.12*uDustCell;
+     vec3 m=(cell+0.1+0.8*r)*uDustCell+sway;vec3 oc=m-o;float tm=dot(oc,d);if(tm<=5.0||tm>range)continue;
+     float radius=uDustRadius*(0.5+float((a>>16)&255u)/255.0);float wide=max(radius,0.6*tm*pix);float d2=dot(oc,oc)-tm*tm;if(d2>wide*wide)continue;
+     vec3 vis=transmit(m,Ls,1e30);float lit=max(vis.r,max(vis.g,vis.b));if(lit<=0.0)continue;
+     float soft=1.0-d2/(wide*wide);float glint=0.1+0.9*r.x*r.x*r.x;total+=uSunRadiance*vis*phase*glint*uDustGain*8.0*(radius*radius)/(wide*wide)*soft*soft;
+    }
+    if(next.x<next.y&&next.x<next.z){tc=next.x;next.x+=delta.x;cell.x+=stepDir.x;}else if(next.y<next.z){tc=next.y;next.y+=delta.y;cell.y+=stepDir.y;}else{tc=next.z;next.z+=delta.z;cell.z+=stepDir.z;}
+   }
+   return total;
+  }
   void basis(vec3 n,out vec3 t,out vec3 b){vec3 a=abs(n.z)<0.999?vec3(0,0,1):vec3(1,0,0);t=normalize(cross(a,n));b=cross(n,t);}
   vec3 cosineDir(vec3 n){float r1=rnd(),r2=rnd();float phi=6.2831853*r1;float s=sqrt(r2);vec3 t,b;basis(n,t,b);return normalize(t*cos(phi)*s+b*sin(phi)*s+n*sqrt(1.0-r2));}
   vec3 ggxHalf(vec3 n,float a){float r1=rnd(),r2=rnd();float phi=6.2831853*r1;float ct=sqrt((1.0-r2)/(1.0+(a*a-1.0)*r2));float st=sqrt(1.0-ct*ct);vec3 t,b;basis(n,t,b);return normalize(t*cos(phi)*st+b*sin(phi)*st+n*ct);}
@@ -153,8 +174,13 @@ sealed partial class GpuWorldRenderer
    if(uLensRadius>0.0){float r=uLensRadius*sqrt(rnd());float a=6.2831853*rnd();vec3 lens=uRight*(r*cos(a))+uUp*(r*sin(a));vec3 target=uEye+d*(uFocus/dot(d,uForward));o=uEye+lens;d=normalize(target-o);}
    vec3 radiance=vec3(0.0),through=vec3(1.0),primaryAdditive=vec3(0.0);bool background=false;vec3 firstHit=vec3(0.0);bool hitSet=false;int glassPasses=0;vec3 aovAlbedo=vec3(0.0),aovNormal=vec3(0.0);float aovDepth=0.0;bool aovSet=false;
    for(int bounce=0;bounce<=uMaxBounces;bounce++){
-    float t;uint ti;vec2 bc;
-    if(!trace(o,d,1e30,t,ti,bc)){if(bounce==0)background=true;else radiance+=through*sky(d)*(bounce==1?1.0:uSkyIndirect);break;}
+    float t;uint ti;vec2 bc;bool hitAny=trace(o,d,1e30,t,ti,bc);
+    if(bounce==0&&glassPasses==0&&uDust>0.0)primaryAdditive+=dustMotes(o,d,hitAny?t:1e30);
+    if(!hitAny&&bounce==0&&glassPasses==0&&uShaft>0.0){
+     // sky pixels scatter too, so beams continue past the horizon instead of stopping at the last surface
+     float seg=uShaftMax;float ts=rnd()*seg;vec3 x=o+d*ts;vec3 Ls=-normalize(uSunDir);float cth=dot(d,Ls);float g=uShaftG;
+     float phase=(1.0-g*g)/(12.5663706*pow(1.0+g*g-2.0*g*cth,1.5));primaryAdditive+=uShaft*seg*exp(-uShaft*ts)*phase*uSunRadiance*transmit(x,Ls,1e30);}
+    if(!hitAny){if(bounce==0)background=true;else radiance+=through*sky(d)*(bounce==1?1.0:uSkyIndirect);break;}
     uvec4 tr=tris[ti];Mat m=mats[tr.w];vec3 p=o+d*t;
     if(bounce==0&&glassPasses==0&&uShaft>0.0){
      // One scattering distance per pass along the visible segment; sun visibility includes glass tints.
@@ -218,11 +244,12 @@ sealed partial class GpuWorldRenderer
      #ifdef MVM_ADAPTIVE
      transportRequired=true;
      #endif
-     vec3 LMp=baked(tr,bc,n);vec3 Ls0=-normalize(uSunDir);vec3 sunU=uSunRadiance*max(dot(n,Ls0),0.0)/3.14159265;// lightmaps store irradiance/pi (diffuse = albedo x LM)
-     float vOpaque=max(sunVis.r,max(sunVis.g,sunVis.b))>0.0?1.0:0.0;// the bake did not tint sunlight through glass
+     vec3 LMp=baked(tr,bc,n);vec3 Ls0=-normalize(uRelight?uNativeSunDir:uSunDir);vec3 sunU=(uRelight?uNativeSunRadiance:uSunRadiance)*max(dot(n,Ls0),0.0)/3.14159265;// lightmaps store irradiance/pi (diffuse = albedo x LM)
+     float vOpaque;// the bake did not tint sunlight through glass
+     if(uRelight){vec3 vn=dot(n,Ls0)>0.0&&dot(ng,Ls0)>0.0?transmit(po,Ls0,1e30):vec3(0.0);vOpaque=max(vn.r,max(vn.g,vn.b))>0.0?1.0:0.0;}else vOpaque=max(sunVis.r,max(sunVis.g,sunVis.b))>0.0?1.0:0.0;
      // Remove the bake's sun share by luminance (keeps the bake's own colour; per-channel subtraction left tint artifacts).
      const vec3 Y=vec3(0.2126,0.7152,0.0722);float lumLM=dot(LMp,Y);float keep=lumLM>1e-5?clamp((lumLM-dot(sunU,Y)*vOpaque)/lumLM,0.0,1.0):0.0;
-     radiance+=through*base*(1.0-metal)*ao*LMp*keep*uBakeTint;
+     radiance+=through*base*(1.0-metal)*ao*LMp*keep*uBakeTint*(uRelight?uBakeKeep:1.0);
      vec3 F0h=mix(vec3(0.04),base,metal);float psh=clamp(max(F0h.r,max(F0h.g,F0h.b))*(1.0-rough*0.5)+0.1*metal,0.05,0.9);
      if(rnd()>=psh)break;
      float ah=rough*rough;vec3 Hh=ggxHalf(n,ah);vec3 Lh=reflect(-V,Hh);float ndlh=dot(n,Lh);if(ndlh<=0.0||dot(ng,Lh)<=0.0)break;
@@ -654,11 +681,14 @@ sealed partial class GpuWorldRenderer
   string? Preset(string name)=>look switch{"warm"=>name switch{"MVM_TRACE_SUN_TINT"=>"1.55,0.9,0.42","MVM_TRACE_SKY_TINT"=>"1.3,0.98,0.66","MVM_TRACE_FOG_TINT"=>"1.7,1.0,0.5",_=>null},"cold"=>name switch{"MVM_TRACE_SUN_TINT"=>"0.75,0.95,1.35","MVM_TRACE_SKY_TINT"=>"0.8,0.95,1.25","MVM_TRACE_FOG_TINT"=>"0.85,1,1.2",_=>null},_=>null};
   (double R,double G,double B) Tint(string name){var v=(Environment.GetEnvironmentVariable(name)??Preset(name))?.Split(',').Select(x=>double.Parse(x,System.Globalization.CultureInfo.InvariantCulture)).ToArray();if(v is not {Length:3})return (1,1,1);var l=.2126*v[0]+.7152*v[1]+.0722*v[2];return (v[0]/l,v[1]/l,v[2]/l);}
   var sunT=Tint("MVM_TRACE_SUN_TINT");var customTint=EnvironmentSunTint(lens);sunT=(sunT.R*customTint.R,sunT.G*customTint.G,sunT.B*customTint.B);var skyT=Tint("MVM_TRACE_SKY_TINT");var fogT=Tint("MVM_TRACE_FOG_TINT");
-  GL.Uniform1(U("uShaft"),inRealm?0f:(float)(Env("MVM_TRACE_SHAFTS",2e-5)*(lens.CustomFog?(lens.FogEnabled?lens.FogDensity:0):1)));GL.Uniform1(U("uShaftG"),(float)Env("MVM_TRACE_SHAFTS_G",0.6));GL.Uniform1(U("uShaftMax"),(float)Env("MVM_TRACE_SHAFTS_MAX",8000));
+  GL.Uniform1(U("uShaft"),inRealm?0f:(float)(Env("MVM_TRACE_SHAFTS",2e-5)*lens.ShaftAmount*(lens.CustomFog?(lens.FogEnabled?lens.FogDensity:0):1)));GL.Uniform1(U("uShaftG"),(float)Env("MVM_TRACE_SHAFTS_G",lens.ShaftScatter));GL.Uniform1(U("uShaftMax"),(float)Env("MVM_TRACE_SHAFTS_MAX",lens.ShaftRangeM*100));
+  GL.Uniform1(U("uDust"),inRealm?0f:(float)lens.DustAmount);GL.Uniform1(U("uDustCell"),40f);GL.Uniform1(U("uDustRadius"),(float)(lens.DustSizeMm/20));GL.Uniform1(U("uDustRange"),(float)(lens.DustRangeM*100));GL.Uniform1(U("uDustGain"),(float)lens.DustBrightness);GL.Uniform1(U("uDustTime"),(float)(frame.TimeMs/1000d%10000));
   GL.Uniform1(U("uCullSign"),Environment.GetEnvironmentVariable("MVM_TRACE_CULL_FLIP")=="1"?-1f:1f);
   GL.Uniform1(U("uGather"),inRealm||lens.CustomLighting||Environment.GetEnvironmentVariable("MVM_TRACE_GI")=="path"?0:1);GL.Uniform1(U("uLightmapAtlas"),5);GL.Uniform1(U("uLightmapCoef"),6);
   GL.ActiveTexture(TextureUnit.Texture5);GL.BindTexture(TextureTarget.Texture2D,lightmapAtlas);GL.ActiveTexture(TextureUnit.Texture6);GL.BindTexture(TextureTarget.Texture2D,lightmapCoef);GL.ActiveTexture(TextureUnit.Texture0);
-  var gi=Environment.GetEnvironmentVariable("MVM_TRACE_GI");GL.Uniform1(U("uHybrid"),!inRealm&&!lens.CustomLighting&&(gi is null or "" or "hybrid")?1:0);
+  // Relight: a custom sun keeps the hybrid bake (bounce, sky, lamps) minus the recorded sun's own share. MVM_RELIGHT_OFF=1 = old pure path.
+  var relight=lens.CustomLighting&&!inRealm&&Environment.GetEnvironmentVariable("MVM_RELIGHT_OFF")!="1";
+  var gi=Environment.GetEnvironmentVariable("MVM_TRACE_GI");GL.Uniform1(U("uHybrid"),!inRealm&&(!lens.CustomLighting||relight)&&(gi is null or "" or "hybrid")?1:0);GL.Uniform1(U("uRelight"),relight?1:0);GL.Uniform1(U("uBakeKeep"),(float)lens.BakedBounce);
   GL.Uniform1(U("uGlassShadows"),Environment.GetEnvironmentVariable("MVM_TRACE_GLASS_SHADOWS")=="1"?1:0);
   GL.Uniform1(U("uBakedOnly"),!inRealm&&!lens.CustomLighting&&Environment.GetEnvironmentVariable("MVM_TRACE_GI")=="baked-only"?1:0);
   GL.Uniform3(U("uBakeTint"),(float)skyT.R,(float)skyT.G,(float)skyT.B);GL.Uniform1(U("uDynRoot"),dynRoot);
@@ -667,6 +697,7 @@ sealed partial class GpuWorldRenderer
   GL.Uniform1(U("uShaftOnly"),Environment.GetEnvironmentVariable("MVM_TRACE_SHAFTS_ONLY")=="1"?1:0);
   GL.Uniform1(U("uDebugGrey"),Environment.GetEnvironmentVariable("MVM_TRACE_DEBUG_GREY")=="1"?1:0);
   var sun=EnvironmentSunDirection(lens,light.SunDirectionNative);GL.Uniform3(U("uSunDir"),(float)sun.X,(float)sun.Y,(float)sun.Z);
+  var nativeSun=light.SunDirectionNative;var nativeTint=Tint("MVM_TRACE_SUN_TINT");GL.Uniform3(U("uNativeSunDir"),(float)nativeSun.X,(float)nativeSun.Y,(float)nativeSun.Z);GL.Uniform3(U("uNativeSunRadiance"),(float)(nativeTint.R*Env("MVM_TRACE_SUN_SCALE",1)*settings.SunIntensity*settings.SunColor.R),(float)(nativeTint.G*Env("MVM_TRACE_SUN_SCALE",1)*settings.SunIntensity*settings.SunColor.G),(float)(nativeTint.B*Env("MVM_TRACE_SUN_SCALE",1)*settings.SunIntensity*settings.SunColor.B));
   var sourceSunScale=inRealm&&!lens.CustomLighting?0:sunScale;
   GL.Uniform3(U("uSunRadiance"),(float)(sunT.R*sourceSunScale*settings.SunIntensity*settings.SunColor.R),(float)(sunT.G*sourceSunScale*settings.SunIntensity*settings.SunColor.G),(float)(sunT.B*sourceSunScale*settings.SunIntensity*settings.SunColor.B));
   GL.Uniform1(U("uSunCos"),(float)Math.Cos((lens.CustomLighting?lens.SunAngularSize:settings.SunAngleDeg)*.5*Math.PI/180));GL.Uniform1(U("uSunIndirect"),(float)settings.SunIndirect);GL.Uniform1(U("uSkyIndirect"),(float)settings.SkyIndirect);GL.Uniform1(U("uEmissiveScale"),1f);
