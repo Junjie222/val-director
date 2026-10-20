@@ -116,12 +116,13 @@ static class ReynaKitVerification
   }
   // Third-person camera on a bone of hers: the candidate (around the target, `distance` away) where the owner layer changes most.
   Task Frame3P(int player,long time,string bone,double distance,double lift)=>FrameAt(time,Native(NativeVfxScene.BoneUe(player,time,bone)??throw new InvalidOperationException("No "+bone+" for player "+player)),distance,lift);
-  async Task FrameAt(long time,Point3D target,double distance,double lift)
+  // Optional extra rings (distance, lift) widen the search where walls block the first ring (the Devour beam).
+  async Task FrameAt(long time,Point3D target,double distance,double lift,params (double Distance,double Lift)[] more)
   {
    w.SelectTab(0);w.SeekTo(time);var best=(Pose:LookAt(target+new Vector3D(distance,0,lift),target,60),Changed:-1);
-   for(var k=0;k<8;k++)
+   foreach(var (ring,height) in more.Prepend((distance,lift)))for(var k=0;k<8;k++)
    {
-    var a=k*Math.PI/4;var pose=LookAt(target+new Vector3D(Math.Cos(a)*distance,Math.Sin(a)*distance,lift),target,60);w.SetFreePoseForChecks(pose);var r=await Toggle("MVM_REYNA_KIT_VFX_OFF");var c=Changed(r.On,r.Off);if(c>best.Changed)best=(pose,c);
+    var a=k*Math.PI/4;var pose=LookAt(target+new Vector3D(Math.Cos(a)*ring,Math.Sin(a)*ring,height),target,60);w.SetFreePoseForChecks(pose);var r=await Toggle("MVM_REYNA_KIT_VFX_OFF");var c=Changed(r.On,r.Off);if(c>best.Changed)best=(pose,c);
    }
    w.SetFreePoseForChecks(best.Pose);w.SeekTo(time);
   }
@@ -185,7 +186,7 @@ static class ReynaKitVerification
     // the beam fades in natively (colour scale 0 until 0.75 s of its life, full by 1.5 s): a full-length heal, 2 s after the cast
     var heal=devour.Where(d=>d.Orb is not null&&d.EndMs-d.StartMs>=2900).First(d=>match.Sample(d.Player,d.StartMs+2000) is {Alive:true});var ht=heal.StartMs+2000;
     var mouth=Native(NativeVfxScene.BoneUe(heal.Player,ht,"Spine4")!.Value);var orbAt=heal.Orb!.LocationCm;var middle=new Point3D((mouth.X+orbAt.X)/2,(mouth.Y+orbAt.Y)/2,(mouth.Z+orbAt.Z)/2);var span=orbAt-mouth;
-    await FrameAt(ht,middle,Math.Max(350,span.Length*.8),90);await Shot("devour-3p",300,"Devour: the 3P beam runs from the recorded soul orb to her, with the activated-orb effect",true,"/Vampire_Q_Beam_3P|/Vampire_Q_OrbActivate_3p");
+    await FrameAt(ht,middle,Math.Max(350,span.Length*.8),90,(Math.Max(220,span.Length*.5),60),(Math.Max(300,span.Length*.7),200));await Shot("devour-3p",300,"Devour: the 3P beam runs from the recorded soul orb to her, with the activated-orb effect",true,"/Vampire_Q_Beam_3P|/Vampire_Q_OrbActivate_3p");
     var beamParts=NativeVfxScene.World(w.Current! with{TimeMs=ht}).Where(p=>p.Kind=="beam").ToList();stats["DevourBeam"]=new{heal.Player,heal.StartMs,Orb=heal.Orb.ActorGuid,Segments=beamParts.Count};
     await FramePov(heal.Player,ht);await Shot("devour-pov",1500,"Devour, her POV: Vampire_Q_Hud screen particles and the 1P activated orb draw",false,"/Vampire_Q_Hud /|/Vampire_Q_OrbActivate /");
    }

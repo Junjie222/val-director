@@ -63,9 +63,10 @@ sealed partial class GpuWorldRenderer
    }
    parts.Add((v,part.Indices,NativeVfxMaterial(part),true));
   }
-  // Raster-only translations (Reyna's HUD trails and the Vampire_Q_Hud_TarGlide sprite): the tracer has no matching material kind, and
-  // their generic surfaces would draw as flat dark cards, so traced frames leave them out.
-  bool RasterOnly(NativeVfxScene.Part part)=>NativeVfx.LoadBundled() is var v&&(v.Trail(part.Surface.Material) is not null||v.ScreenBuff(part.Surface.Material) is not null&&v.IsHudTarGlide(part.Surface.Material));
+  // Raster-only translations (Reyna's Dismiss HUD trails and the Vampire_Q_Hud_TarGlide sprite): the tracer has no matching material
+  // kind, and their generic surfaces draw as flat dark cards, so traced frames leave them out. The intro swirls keep their generic
+  // traced surface (a bright stamp), which reads as the effect.
+  bool RasterOnly(NativeVfxScene.Part part)=>NativeVfx.LoadBundled() is var v&&(v.Trail(part.Surface.Material) is {ScrollU:false}||v.ScreenBuff(part.Surface.Material) is not null&&v.IsHudTarGlide(part.Surface.Material));
   foreach(var part in NativeVfxScene.World(frame))if(!RasterOnly(part))Add(part,false);foreach(var part in NativeVfxScene.Pov(frame))if(!RasterOnly(part))Add(part,true);return parts;
  }
  void DisposeNativeVfx()

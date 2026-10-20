@@ -126,25 +126,29 @@ internal sealed class NativeVfx
   }
   screenBuffs[material]=result;return result;
  }
- // Reyna's Dismiss HUD trail meshes (parents Vampire_E_Trail / Vampire_E_Trail_B): opacity = the TextureA and TextureB masks (tile,
- // offset, scroll, power, multiply) x the TextureC stamp's alpha (power/multiply *_Alpha), the stamp's V shifted by the particle's
- // AlphaScrollV dynamic parameter (dynamic slot 0) and clamped; emission = Color + ColorB x TextureC^Pwr x Multiply, x particle colour.
- // Every value is native; how the graph combines them is inferred, and the stamp's alpha comes from its red channel when the texture
- // has no alpha (ThorneEnergyScrollAlpha). Tex arrays: tile U/V, offset U/V, scroll U/V (C: alpha power/multiply), power, multiply.
+ // The Devour/soul-orb HUD tar sprite material (parent Vampire_Q_Hud_TarGlide).
  internal bool IsHudTarGlide(string? material)=>material is not null&&materials.TryGetValue(material,out var m)&&Field(m,"chain").ValueKind==JsonValueKind.Array&&m.GetProperty("chain").EnumerateArray().Any(c=>Text(c,"path")?.EndsWith("/Vampire_Q_Hud_TarGlide",StringComparison.Ordinal)==true);
- internal sealed record TrailParameters(string A,string B,string C,bool CAlphaFromRed,double[] ATex,double[] BTex,double[] CTex,Vector3D Color,Vector3D ColorB);
+ // Reyna's stamp-scroll meshes: the Dismiss HUD trails (parents Vampire_E_Trail / Vampire_E_Trail_B, dynamic AlphaScrollV) and the
+ // Dismiss/Empress intro swirls (Vampire_X_Swirl / Vampire_C_Swirl, dynamic AlphaScrollU). Opacity = the TextureA and TextureB masks
+ // (tile, offset, scroll, power, multiply) x the TextureC stamp (power/multiply *_Alpha when the instance sets them, else the colour
+ // ones), the stamp shifted along V or U by the particle's AlphaScroll dynamic parameter (dynamic slot 0 in every bundled emitter that
+ // uses these materials) and clamped; emission = Color + ColorB x TextureC^Pwr x Multiply, x particle colour. Every value is native;
+ // how the graphs combine them is inferred (the swirl graph is assumed to share the trail's structure from its identical parameter
+ // names), and the stamp's alpha comes from its red channel when the texture has no alpha. Tex arrays: tile U/V, offset U/V, scroll
+ // U/V (C: alpha power/multiply), power, multiply.
+ internal sealed record TrailParameters(string A,string B,string C,bool CAlphaFromRed,double[] ATex,double[] BTex,double[] CTex,Vector3D Color,Vector3D ColorB,bool ScrollU=false);
  readonly Dictionary<string,TrailParameters?> trails=new(StringComparer.Ordinal);
  internal TrailParameters? Trail(string? material)
  {
   if(material is null)return null;if(trails.TryGetValue(material,out var cached))return cached;TrailParameters? result=null;
-  if(materials.TryGetValue(material,out var m)&&Field(m,"chain").ValueKind==JsonValueKind.Array&&m.GetProperty("chain").EnumerateArray().Any(c=>Text(c,"path") is { } p&&(p.EndsWith("/Vampire_E_Trail",StringComparison.Ordinal)||p.EndsWith("/Vampire_E_Trail_B",StringComparison.Ordinal)))
+  if(materials.TryGetValue(material,out var m)&&Field(m,"chain").ValueKind==JsonValueKind.Array&&m.GetProperty("chain").EnumerateArray().Any(c=>Text(c,"path") is { } p&&(p.EndsWith("/Vampire_E_Trail",StringComparison.Ordinal)||p.EndsWith("/Vampire_E_Trail_B",StringComparison.Ordinal)||p.EndsWith("/Vampire_X_Swirl",StringComparison.Ordinal)||p.EndsWith("/Vampire_C_Swirl",StringComparison.Ordinal)))
    &&TexturePath(m,"TextureA") is { } a&&TexturePath(m,"TextureB") is { } b&&TexturePath(m,"TextureC") is { } c)
   {
    double S(string n,double f)=>Scalar(m,n)??f;double[] Tex(string x)=>[S($"Texture{x}Utile",1),S($"Texture{x}Vtile",1),S($"Texture{x}UOffset",0),S($"Texture{x}VOffset",0),S($"Texture{x}UScoll",0),S($"Texture{x}VScoll",0),S($"Texture{x}Pwr",1),S($"Texture{x}Multiply",1)];
-   var ct=Tex("C");ct[4]=S("TextureCPwr_Alpha",1);ct[5]=S("TextureCMultiply_Alpha",1);
+   var ct=Tex("C");ct[4]=Scalar(m,"TextureCPwr_Alpha")??ct[6];ct[5]=Scalar(m,"TextureCMultiply_Alpha")??ct[7];var swirl=m.GetProperty("chain").EnumerateArray().Any(x=>Text(x,"path")?.EndsWith("_Swirl",StringComparison.Ordinal)==true);
    bool opaque;try{using var stream=File.OpenRead(c);var bmp=new FormatConvertedBitmap(BitmapDecoder.Create(stream,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad).Frames[0],PixelFormats.Bgra32,null,0);var px=new byte[bmp.PixelWidth*bmp.PixelHeight*4];bmp.CopyPixels(px,bmp.PixelWidth*4,0);opaque=true;for(var i=3;i<px.Length;i+=4)if(px[i]<250){opaque=false;break;}}
    catch(Exception x) when(x is IOException or NotSupportedException or InvalidOperationException or FileFormatException){opaque=false;}
-   result=new(a,b,c,opaque,Tex("A"),Tex("B"),ct,Color(m,"Color",out _)??new(0,0,0),Color(m,"ColorB",out _)??new(0,0,0));
+   result=new(a,b,c,opaque,Tex("A"),Tex("B"),ct,Color(m,"Color",out _)??new(0,0,0),Color(m,"ColorB",out _)??new(0,0,0),swirl);
   }
   trails[material]=result;return result;
  }
@@ -425,6 +429,13 @@ internal sealed class NativeVfx
     }
     // Greyscale masks with an opaque alpha channel drive translucent opacity from luminance (the usual particle-mask wiring).
     else if(opaqueAlpha&&!opaqueBlend)for(var i=0;i<px.Length;i+=4)px[i+3]=Math.Max(px[i],Math.Max(px[i+1],px[i+2]));
+    // Reyna's wisp smoke parents (Vampire_Wisp_Smoke / _B) shape their noise texture with a sphere mask of their native Radius about the
+    // sprite centre; a linear falloff to that radius is applied (the mask's hardness/density wiring is inferred, not reproduced).
+    if(!opaqueBlend&&Scalar(m,"Radius") is { } smokeRadius&&Field(m,"chain").ValueKind==JsonValueKind.Array&&m.GetProperty("chain").EnumerateArray().Any(x=>Text(x,"path") is { } q&&(q.EndsWith("/Vampire_Wisp_Smoke",StringComparison.Ordinal)||q.EndsWith("/Vampire_Wisp_Smoke_B",StringComparison.Ordinal))))
+    {
+     key+="+sphere:"+smokeRadius.ToString(CultureInfo.InvariantCulture);
+     for(var y=0;y<h;y++)for(var x=0;x<w;x++){var dx=(x+.5)/w-.5;var dy=(y+.5)/h-.5;var f=Math.Clamp(1-Math.Sqrt(dx*dx+dy*dy)/Math.Max(.01,smokeRadius),0,1);var i=(y*w+x)*4+3;px[i]=(byte)Math.Round(px[i]*f);}
+    }
     surface=new(key,material,blend,shading,w,h,px,emissive,opacity,tint,opaqueAlpha,c.Name);
    }
    else if(Scalar(m,"Radius") is { } radius&&!opaqueBlend)

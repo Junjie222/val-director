@@ -12,7 +12,7 @@ internal static partial class NativeVfxScene
  // VertexColor: vertex slots 8..10 hold the mesh vertex colour and slot 11 holds -1-alpha (never > -1, so never read as a lightmap row).
  internal sealed record Part(float[] Vertices,int[] Indices,NativeVfx.Surface Surface,System.Numerics.Vector3 Emission,float Alpha,bool Additive,bool Lit,string Kind,string Source,double Depth,bool VertexColor=false)
  {
-  // The particle's own colour (Color / ColorOverLife modules), for material translations that apply it themselves (Reyna's trails).
+  // The particle's own colour (Color / ColorOverLife modules), for material translations that apply it themselves (Reyna's trails and swirls).
   internal System.Numerics.Vector3 ParticleColor {get;init;}=System.Numerics.Vector3.One;
   // ReverseDepthTest materials show only where they are behind scene geometry (seen through walls). Inferred from the native
   // material/parent name: the graph's scene-depth comparison is not exported.
@@ -269,7 +269,7 @@ internal static partial class NativeVfxScene
  // slots 8..10, opacity as -1-alpha into slot 11. Mesh parts never use the sub-UV slots. The particle colour still multiplies the
  // emission of mesh particles (inferred: whether the switch replaces or multiplies ParticleColor is not exported; every affected
  // emitter in the bundle has constant colour 1). Lit parts keep (u,v,0,-1): no bundled lit material sets the switches.
- // scroll: a trail material's AlphaScrollV (dynamic parameter 0), carried in vertex slot 10 (unused by mesh parts otherwise).
+ // scroll: a stamp-scroll material's AlphaScrollV/U (dynamic parameter 0), carried in vertex slot 10 (unused by mesh parts otherwise).
  internal static void AddMesh(List<Part> parts,NativeVfx.MeshSection section,Matrix3D world,NativeVfx.Surface surface,double r,double g,double b,double a,string source,Point3D eye,bool pov,string kind,double? scroll=null)
  {
   var n=section.Positions.Length;var v=new float[n*12];var normalMatrix=world;normalMatrix.OffsetX=normalMatrix.OffsetY=normalMatrix.OffsetZ=0;if(normalMatrix.HasInverse){normalMatrix.Invert();normalMatrix=Transpose(normalMatrix);}

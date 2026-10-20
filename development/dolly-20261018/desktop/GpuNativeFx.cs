@@ -54,7 +54,7 @@ sealed partial class GpuWorldRenderer
   if(lastFxMaterial!=material)
   {
    GL.Uniform1(fxDetailTextureLoc,11);GL.Uniform1(fxFlowLoc,12);GL.Uniform1(fxGradientLoc,13);GL.Uniform3(fxBaseLoc,(float)p.Color.X,(float)p.Color.Y,(float)p.Color.Z);GL.Uniform3(fxRimLoc,(float)p.ColorB.X,(float)p.ColorB.Y,(float)p.ColorB.Z);
-   GL.Uniform4(fxShapeLoc,p.CAlphaFromRed?1f:0f,0f,0f,0f);var t=p.ATex.Concat(p.BTex).Concat(p.CTex).Select(x=>(float)x).ToArray();if(fxTexLoc>=0)GL.Uniform4(fxTexLoc,6,t);lastFxMaterial=material;
+   GL.Uniform4(fxShapeLoc,p.CAlphaFromRed?1f:0f,p.ScrollU?1f:0f,0f,0f);var t=p.ATex.Concat(p.BTex).Concat(p.CTex).Select(x=>(float)x).ToArray();if(fxTexLoc>=0)GL.Uniform4(fxTexLoc,6,t);lastFxMaterial=material;
   }
   GL.Uniform1(fxTimeLoc,fxTime);GL.BlendFunc(BlendingFactor.One,BlendingFactor.OneMinusSrcAlpha);lastNativeAdditive=null;
  }
