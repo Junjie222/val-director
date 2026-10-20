@@ -612,6 +612,31 @@ def materials_verify(out, map_path, tag='materials'):
             bad = [b['Material'] for b in d['Bindings'] if b['EffectiveBlendMode'] not in (1, 2) or
                    (any(x['GlbAlphaMode'] == 'OPAQUE' for x in b['Provenance']) and roles.get(b['Material']) != (b['EffectiveBlendMode'] == 2))]
             check('alpha_textures: mode 1/2, and an OPAQUE glTF entry has its alpha role', not bad, bad[:5])
+    # Alpha roles the scene itself carries (a mapkit scene encodes MASK/BLEND; the alpha layer only covers glTF OPAQUE entries).
+    scene = Scene(ev['scene']['file'])
+    if check('scene: the GLB is the evidence scene', scene.sha256 == scene_sha):
+        roles, bad_mask, bad_blend, opaque_alpha = {}, [], [], []
+        for m in scene.materials:
+            r = ev['materials'].get(m['name']) or {}
+            if not r.get('mi'):
+                continue
+            key = f'{m["alpha_mode"]} / MI BlendMode {r.get("blend")}'
+            roles[key] = roles.get(key, 0) + 1
+            if m['alpha_mode'] == 'MASK':
+                clip = overrides(read_json(TASK5 / r['mi']).get('Parameters') or {}).get('OpacityMaskClipValue')
+                cut = m['cutoff'] if m['cutoff'] is not None else 0.5
+                if r.get('blend') != 1 or clip is None or abs(cut - clip) > 1e-6:
+                    bad_mask.append(dict(material=m['name'], cutoff=cut, clip=clip, blend=r.get('blend')))
+            elif m['alpha_mode'] == 'BLEND' and r.get('blend') not in (1, 2):
+                bad_blend.append(dict(material=m['name'], blend=r.get('blend')))
+            elif m['alpha_mode'] == 'OPAQUE' and r.get('blend') in (1, 2):
+                opaque_alpha.append(m['name'])
+        check('scene: every glTF MASK has MI BlendMode 1 and alphaCutoff = OpacityMaskClipValue', not bad_mask, dict(roles=roles, refused=bad_mask[:5]))
+        check('scene: every glTF BLEND has MI BlendMode 1 or 2', not bad_blend, bad_blend[:5])
+        bound = set(ev['rule_sets']['alpha'])
+        unexplained = [n for n in opaque_alpha if n not in bound and not isinstance((ev['materials'][n]['decisions'] or {}).get('alpha'), list)]
+        check('scene: every glTF OPAQUE entry whose MI is Masked/Translucent is in the alpha layer or refused with a reason', not unexplained,
+              dict(opaque_with_alpha_mi=len(opaque_alpha), in_alpha_layer=sum(1 for n in opaque_alpha if n in bound), unexplained=unexplained[:5]))
     em = target / 'source-emissive' / 'emissive.json'
     if em.exists():
         doc = read_json(em)

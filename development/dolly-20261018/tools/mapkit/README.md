@@ -218,14 +218,14 @@ The same stages on Pearl, against the app's built-in files (`env-compare/env-com
 
 On the world scene `a84bef58…` (405 materials, 244 images). 404 of 405 material names resolve to their exported MI; the
 one that does not is the engine `WorldGridMaterial`, which the exporter cannot read (labelled neutral grey in the
-scene). `materials-verify` passes **28 of 28**. The layers hold 728 files, 59.5 MB (hard links into `export/`, no extra
+scene). `materials-verify` passes **32 of 32**. The layers hold 728 files, 59.5 MB (hard links into `export/`, no extra
 disk).
 
 | Layer | Bindings | Manifest SHA-256 | Notes |
 |---|---|---|---|
 | `mra` | 315 | `62dde8e2…` | Of the other 89 resolved names, 64 have no MRA texture, 15 more are not opaque and 10 lack `HasTopSpecularMasks` |
 | `normals` | 9 | `9733c5f7…` | NMINT A = 1 set on the MI. **162 more** meet the rule with NMINT A = 1 inherited (see "The NMINT rule") |
-| `alpha` | 0 | | Not needed: a mapkit scene already carries MASK/BLEND in the GLB (38 non-OPAQUE materials) |
+| `alpha` | 0 | | Not needed: the GLB already carries the roles. 14 MASK (MI Masked, `alphaCutoff` = `OpacityMaskClipValue`) and 24 BLEND (MI Translucent); no OPAQUE entry has a Masked/Translucent MI (verified) |
 | `textures` | 158 | `60a32487…` | 194 meet the rule; 36 of them land in `colour` or `alpha_textures` (the app's precedence) |
 | `colour` | 96 | `b1dd573a…` | Opaque, source alpha is data (< 255), provenance from the assembler's resize record |
 | `alpha_textures` | 38 | `a18e0ceb…` | Masked/Translucent with the GLB carrying the same role |
@@ -241,7 +241,7 @@ no correction.
 
 `materials-compare` runs `materials` on the app's own Pearl scene (`222fe971…`, 796 materials, 583 names; 576 names
 resolve) and compares each layer with the app's manifests. "Equal" means the material, MI file hash and texture
-file/hash are equal. `materials-verify` passes 31 of 31.
+file/hash are equal. `materials-verify` passes 35 of 35.
 
 | Layer | App | mapkit | Equal | App only (why) | mapkit only (why) |
 |---|---|---|---|---|---|
@@ -265,8 +265,8 @@ difference, which models a premultiply/filter/unpremultiply resize, recovers 41 
 
 ### Corrode backdrop (`map-rook-pass/backdrop`): Corrode-only elements
 
-Neither element is in Pearl, and the app draws neither (`backdrop/backdrop-evidence.json`; one export job, 29 of 29
-items, 1.3 MB). Every one of the 19 materials is `MSM_Unlit`.
+None of these elements is in Pearl, and the app draws none of them (`backdrop/backdrop-evidence.json`; one export job,
+29 of 29 items: 11 meshes and 18 materials not already exported, 1.3 MB). Every one of the 19 materials is `MSM_Unlit`.
 
 - **Authored sky dome** (`shared_SkyDomeB_0` in `Rook_Lighting`, scale 200, centred at z = 770 m; 2,112 triangles;
   `scene/rook-sky.glb`, `220bf36d…`). Material `Skybox_0_M0_MI_2`: opaque, unlit, one texture
@@ -275,7 +275,7 @@ items, 1.3 MB). Every one of the 19 materials is `MSM_Unlit`.
   own depth range (or a camera-relative / reversed-Z projection). The world pass's far plane is 500 m (`uFar` 50,000 cm,
   near 1 cm), so the dome would be clipped as a world mesh. The shading itself (unlit textured colour) is within what
   the app's unlit path already does.
-- **Supercell storm** (`Rook_Art_VFX`, 19 placements of 11 `SM_Supercell_*` meshes, 11,849 triangles, around UE
+- **Supercell storm** (`Rook_Art_VFX`, 19 placements of 10 `SM_Supercell_*` meshes, 11,849 triangles, around UE
   (−1.2 km, +0.6 km), reaching up to 2.9 km from the origin). 17 materials: 3 opaque unlit cloud bodies/saucers and 14
   translucent unlit layers. The translucent ones use VALORANT's `BLEND_TranslucentGreyTransmittance`, ordered by
   `TranslucencySortPriority` −200 to 0. 11 of the 17 bind no texture on the MI, so their look comes from the base
@@ -539,7 +539,9 @@ Texture references resolve to the export's PNG. TexTool decodes every image with
   alpha_textures): a material lands in the last layer whose rule it meets. The evidence keeps every rule's full set.
 - **`materials-verify`** re-reads each manifest the way the app loader does: hash pins, scene SHA-256, counts, file
   names inside the layer folder, one hash per file name across layers, MI files still meeting the rule, image sizes,
-  and emissive modes, multipliers and mask hashes. When everything passes it writes `map-pack-layers.json`.
+  and emissive modes, multipliers and mask hashes. It also checks the alpha roles the scene carries itself: every glTF
+  MASK has MI BlendMode 1 and `alphaCutoff` = `OpacityMaskClipValue`, every BLEND has MI BlendMode 1/2, and every
+  OPAQUE entry with a Masked/Translucent MI is in the `alpha` layer or refused with a reason. When everything passes it writes `map-pack-layers.json`.
 
 **The NMINT rule.** The app loader requires `Scalars["NMINT A"] == 1` on the MI itself (Pearl's WallPanelA rule). Most
 environment MIs do not set it. `materials` therefore walks each normal-bearing MI's parent chain (MI → parent MIs →
