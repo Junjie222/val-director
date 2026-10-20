@@ -9,7 +9,9 @@ namespace ValorantMvm;
 // impact, and that native parts draw (raster and traced) where the recorded actors are: Sova's recon bolt in flight, stuck and
 // pinging; Reyna's Dismiss body (native material translation) and her first-person Dismiss screen particles; mesh vertex colours
 // (StaticMeshColor/Alpha_aToggle) and the recon bolt's native blend override. Saves same-camera on/off screenshots for review.
-// Modes: all, sova, reyna, vertex-colour.
+// Iso mode: the recorded Kill Contract effect timeline on native containers (equip hands 1P/3P, screens, suppression, arena particles, dome,
+// markers, covers, teleport dissolve, the recorded loser-kill death override with its corpse dissolve, and the corpse's recorded return).
+// Modes: all, sova, reyna, vertex-colour, iso.
 static class NativeVfxVerification
 {
  static int Changed(byte[] a,byte[] b,int threshold=6){var n=0;for(var i=0;i<Math.Min(a.Length,b.Length);i+=4)if(Math.Abs(a[i]-b[i])+Math.Abs(a[i+1]-b[i+1])+Math.Abs(a[i+2]-b[i+2])>threshold)n++;return n;}
@@ -52,7 +54,19 @@ static class NativeVfxVerification
    }
   }
   var frame=new ReplayFrame(timeMs,new CameraPose(0,0,0,0,0,0,90),0,0,false,false,"dump");var notes=new List<string>();var parts=NativeVfxScene.World(frame,notes);
-  File.WriteAllText(file,JsonSerializer.Serialize(new{TimeMs=timeMs,Parts=parts.Count,Sources=parts.GroupBy(p=>p.Source).Select(g=>new{Source=g.Key,Count=g.Count()}).ToArray(),Notes=notes,Hud=hud,Actors=actors},new JsonSerializerOptions{WriteIndented=true,NumberHandling=System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals}));
+  // Iso ultimate: world parts for a camera inside the recorded arena, and each participant's first-person parts
+  object? iso=null;var match=MatchData.LoadBundled();
+  if(NativeVfxScene.IsoUlt(vfx,data,match) is { } ult&&data.WorldObjects.FirstOrDefault(o=>o.ActorGuid==ult.ArenaGuid) is { } arena)
+  {
+   var arenaFrame=frame with{Camera=new CameraPose(arena.LocationCm.X+600,arena.LocationCm.Y+600,arena.LocationCm.Z+400,225,-15,0,90)};var arenaNotes=new List<string>();var arenaParts=NativeVfxScene.World(arenaFrame,arenaNotes);
+   object Pov(int player){var guid=match.Players[player].CharacterGuid;var f=frame with{PovCharacterGuid=guid,Pov=PovKind.CameraAndWeapon};var p=NativeVfxScene.Pov(f);return new{Player=player,Parts=p.Count,Sources=p.GroupBy(x=>x.Source).Select(g=>new{Source=g.Key,Count=g.Count(),MaxAlpha=g.Max(x=>x.Alpha),Emission=g.Max(x=>Math.Max(x.Emission.X,Math.Max(x.Emission.Y,x.Emission.Z))),
+    Min=new[]{0,1,2}.Select(a=>g.SelectMany(x=>Enumerable.Range(0,x.Vertices.Length/12).Select(i=>x.Vertices[i*12+a])).Min()).ToArray(),Max=new[]{0,1,2}.Select(a=>g.SelectMany(x=>Enumerable.Range(0,x.Vertices.Length/12).Select(i=>x.Vertices[i*12+a])).Max()).ToArray(),g.First().Surface.TextureParameter,g.First().Surface.Blend}).ToArray()};}
+   iso=new{Ult=ult,RecordedEffects=vfx.RecordedEffects.Count,vfx.RecordedEffectsSha256,ArenaCameraParts=arenaParts.Count,ArenaSignature=Signature(arenaParts),ArenaSources=arenaParts.GroupBy(p=>p.Source).Select(g=>new{Source=g.Key,Count=g.Count(),MaxAlpha=g.Max(x=>x.Alpha),Emission=g.Max(x=>Math.Max(x.Emission.X,Math.Max(x.Emission.Y,x.Emission.Z))),Min=new[]{0,1,2}.Select(a=>g.SelectMany(x=>Enumerable.Range(0,x.Vertices.Length/12).Select(i=>x.Vertices[i*12+a])).Min()).ToArray(),Max=new[]{0,1,2}.Select(a=>g.SelectMany(x=>Enumerable.Range(0,x.Vertices.Length/12).Select(i=>x.Vertices[i*12+a])).Max()).ToArray(),g.First().Surface.TextureParameter}).ToArray(),ArenaNotes=arenaNotes,Pov=new[]{Pov(ult.Caster),Pov(ult.Victim)}};
+  }
+  // native-space bounds per source, and the Iso participants' recorded roots (native, capsule centre) for placement review
+  object Bounds(IEnumerable<NativeVfxScene.Part> g){var v=g.SelectMany(x=>Enumerable.Range(0,x.Vertices.Length/12).Select(i=>(X:x.Vertices[i*12],Y:x.Vertices[i*12+1],Z:x.Vertices[i*12+2]))).ToArray();return v.Length==0?new{Min=Array.Empty<double>(),Max=Array.Empty<double>()}:new{Min=new double[]{v.Min(q=>q.X),v.Min(q=>q.Y),v.Min(q=>q.Z)},Max=new double[]{v.Max(q=>q.X),v.Max(q=>q.Y),v.Max(q=>q.Z)}};}
+  var roots=NativeVfxScene.IsoUlt(vfx,data,match) is { } u2?new[]{u2.Caster,u2.Victim}.Select(pl=>new{Player=pl,Sample=match.Sample(pl,timeMs)}).ToArray():null;
+  File.WriteAllText(file,JsonSerializer.Serialize(new{TimeMs=timeMs,Parts=parts.Count,Sources=parts.GroupBy(p=>p.Source).Select(g=>new{Source=g.Key,Count=g.Count(),Bounds=Bounds(g)}).ToArray(),Notes=notes,Hud=hud,Iso=iso,IsoRoots=roots,Actors=actors},new JsonSerializerOptions{WriteIndented=true,NumberHandling=System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals}));
  }
  // --capture-native-gallery <new-dir>: one same-style frame per recorded ability actor class (first instance; a chase camera beside
  // projectiles, an elevated three-quarter view of world actors), raster and traced, plus gallery.json naming each class's agent,
@@ -121,11 +135,12 @@ static class NativeVfxVerification
   var session=StudioStartup.CreateProject(store,store.ProjectsFolder,"Native VFX check",ReplayViewerLauncher.BundledReplay);var w=await StudioLauncher.CreateAsync(ReplayViewerLauncher.BundledReplay,store,session);
   w.ShowActivated=false;w.ShowInTaskbar=false;w.WindowStartupLocation=WindowStartupLocation.Manual;w.Left=NativePlacement.Left;w.Top=NativePlacement.Top;w.Width=1600;w.Height=930;w.Show();var passed=false;string? failure=null;
   async Task Settle(){var start=w.Gpu.RenderCallbacks;w.Gpu.Invalidate();for(var i=0;i<100&&w.Gpu.RenderCallbacks<start+2;i++)await Task.Delay(30);await Task.Delay(150);}
+  var lastHandParts=0;
   async Task<(byte[] On,byte[] Off,int W,int H,int Parts,int PovParts,string[] Sources)> Toggle(string variable)
   {
    // `variable` may name several switches (comma-separated); all are set for the "off" frame.
    var names=variable.Split(',');void Set(string? v){foreach(var n in names)Environment.SetEnvironmentVariable(n,v);}
-   var t0=w.TimeMs;Set(null);w.SeekTo(t0);await Settle();var on=await w.Gpu.CaptureGpuPixelsAsync();var parts=w.Gpu.LastNativeVfxParts;var pov=w.Gpu.LastPovNativeVfxParts;var sources=w.Gpu.LastNativeVfxSources.ToArray();
+   var t0=w.TimeMs;Set(null);w.SeekTo(t0);await Settle();var on=await w.Gpu.CaptureGpuPixelsAsync();var parts=w.Gpu.LastNativeVfxParts;var pov=w.Gpu.LastPovNativeVfxParts;lastHandParts=w.Gpu.LastPovHandVfxParts;var sources=w.Gpu.LastNativeVfxSources.ToArray();
    Set("1");w.SeekTo(t0+1);await Settle();var off=await w.Gpu.CaptureGpuPixelsAsync();Set(null);w.SeekTo(t0);await Settle();return(on.Pixels,off.Pixels,on.Width,on.Height,parts,pov,sources);
   }
   async Task<int> Shot(string name,string toggle,int minimum,string label)
@@ -228,6 +243,132 @@ static class NativeVfxVerification
    Require(flight.WhiteHot>=20,"The opaque unlit core renders white-hot in raster (HDR emission (10,500,10000) x its texture saturates the filmic tonemap)");
    Require(flight.TracedBlue>0,"The traced close-up adds blue-dominant pixels around the bolt (native trail/glow and HDR bloom)");
   }
+  // Same camera, raster and traced, with `toggle` (comma-separated switches) unset (on) and set (off). Returns changed pixel counts.
+  async Task<(int Raster,int Traced,int Parts,int PovParts,string[] Sources)> Pair(string name,string toggle)
+  {
+   var r=await Toggle(toggle);Save(r.On,r.W,r.H,Path.Combine(root,name+"-on.png"));Save(r.Off,r.W,r.H,Path.Combine(root,name+"-off.png"));
+   // the traced "off" frame re-seeks (+1 ms) like the raster one, so cached per-time samples (player body effects) are rebuilt
+   var names=toggle.Split(',');var t0=w.TimeMs;var tracedOn=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,960,540,spp);byte[] tracedOff;
+   foreach(var x in names)Environment.SetEnvironmentVariable(x,"1");try{w.SeekTo(t0+1);await Settle();tracedOff=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,960,540,spp);}finally{foreach(var x in names)Environment.SetEnvironmentVariable(x,null);w.SeekTo(t0);await Settle();}
+   Save(tracedOn,960,540,Path.Combine(root,name+"-traced.png"));Save(tracedOff,960,540,Path.Combine(root,name+"-traced-off.png"));
+   var result=(Changed(r.On,r.Off),Changed(tracedOn,tracedOff),r.Parts,r.PovParts,r.Sources);stats[name]=new{w.TimeMs,Toggle=toggle,Changed=result.Item1,TracedChanged=result.Item2,r.Parts,r.PovParts,Sources=r.Sources.Where(s=>s.Contains("Sequoia",StringComparison.Ordinal)||s.Contains("Grenadier",StringComparison.Ordinal)).ToArray()};return result;
+  }
+  // Iso's ultimate (Kill Contract): the recorded effect timeline drives the native containers. CPU: the bundled recorded effects and the
+  // ult window they give, deterministic re-seek, the dome's Cascade death events, the suppression HUD ending at the recorded stop. GPU,
+  // same camera on/off (MVM_ISO_ULT_NATIVE_OFF) raster and traced: both participants' screen transitions and suppression, the arena's
+  // native particles and dome, a return marker, the cover layers and the dome outro; plus the static-only fallback (MVM_NATIVE_VFX_OFF).
+  async Task IsoUltAsync()
+  {
+   const string IsoOff="MVM_ISO_ULT_NATIVE_OFF";var ult=NativeVfxScene.IsoUlt(vfx,data,match);
+   Require(vfx.RecordedEffects.Count>0&&vfx.RecordedEffectsSha256 is not null&&ult is not null,"The recorded Iso ult effect timeline is bundled, hash-pinned and resolves caster, victim, arena and window");
+   var u=ult!;stats["IsoUlt"]=new{u.Caster,u.Victim,u.ArenaGuid,u.ArrivalMs,u.DepartureMs,u.ArrivalBasis,u.DepartureBasis,vfx.RecordedEffectsSha256,Recorded=vfx.RecordedEffects.Count(r=>r.Basis=="recorded"),Inferred=vfx.RecordedEffects.Where(r=>r.Basis!="recorded").Select(r=>new{r.TimeMs,r.Player,r.Path,r.Basis}).ToArray()};
+   Require(vfx.RecordedEffects.Where(r=>r.Path?.Contains("/Sequoia/",StringComparison.Ordinal)==true&&r.Kind!="at_location").All(r=>r.Basis=="recorded")&&vfx.RecordedEffects.Any(r=>r.Path==NativeVfxScene.IsoSuppressed&&r.Player==u.Victim&&r.StopMs is not null),
+    "Every Iso container play on the participants carries a recorded container path; the victim's suppression has a recorded stop");
+   // arena camera: inside the 14.5 m dome, looking across the floor and up into the dome where the threads and motifs are
+   var arena=data.WorldObjects.First(o=>o.ActorGuid==u.ArenaGuid);var centre=new Point3D(arena.LocationCm.X,arena.LocationCm.Y,arena.LocationCm.Z+450);
+   var arenaPose=ReynaKitVerification.LookAt(new Point3D(arena.LocationCm.X+900,arena.LocationCm.Y+700,arena.LocationCm.Z+180),centre,90);
+   ReplayFrame ArenaFrame(long t)=>new(t,arenaPose,0,0,false,false,"iso-check");
+   bool Has(IReadOnlyList<NativeVfxScene.Part> parts,string emitter)=>parts.Any(p=>p.Source.EndsWith("SEQ_X_Map_Intro_PS / "+emitter,StringComparison.Ordinal));
+   var early=NativeVfxScene.World(ArenaFrame(u.ArrivalMs+1071));var later=NativeVfxScene.World(ArenaFrame(u.ArrivalMs+1571));
+   Require(!Has(early,"Energy shield")&&Has(early,"Energy shield Birth")&&Has(later,"Energy shield")&&Has(NativeVfxScene.World(ArenaFrame(u.ArrivalMs+2571)),"Motifs"),
+    "Dome intro Cascade death events: the 500 s shield spawns when its 1.5 s birth particle dies, the motifs after 1.7 s");
+   var a1=NativeVfxScene.World(ArenaFrame(524500));NativeVfxScene.World(ArenaFrame(528500));NativeVfxScene.World(ArenaFrame(100));
+   Require(a1.Count>0&&Signature(a1)==Signature(NativeVfxScene.World(ArenaFrame(524500))),"Iso arena parts re-seek byte-identically (event receivers included)");
+   ReplayFrame PovFrame(int player,long t)=>new(t,arenaPose,0,0,false,false,"iso-check"){PovCharacterGuid=match.Players[player].CharacterGuid,Pov=PovKind.CameraAndWeapon};
+   bool Suppress(IReadOnlyList<NativeVfxScene.Part> parts)=>parts.Any(p=>p.Source.Contains(NativeVfxScene.IsoSuppressed,StringComparison.Ordinal));
+   var victimStop=vfx.RecordedEffects.First(r=>r.Path==NativeVfxScene.IsoSuppressed&&r.Player==u.Victim).StopMs!.Value;
+   Require(Suppress(NativeVfxScene.Pov(PovFrame(u.Victim,victimStop-200)))&&!Suppress(NativeVfxScene.Pov(PovFrame(u.Victim,victimStop+1))),"The victim's suppression HUD ends at its recorded stop (HUD destroyed on FXC stop, native class default)");
+   var outroParts=NativeVfxScene.World(ArenaFrame(u.DepartureMs+838));
+   Require(outroParts.Any(p=>p.Source.Contains("SEQ_X_Map_Outro_PS",StringComparison.Ordinal))&&!outroParts.Any(p=>p.Source.Contains("SEQ_X_Map_Intro_PS",StringComparison.Ordinal)),"After the recorded departure windup the dome outro replaces the intro");
+   // GPU: participants' first-person screens
+   w.SelectPlayer(u.Caster);w.SelectTab(1);w.SeekTo(521700);var toArena=await Pair("iso-p2-pov-to-arena",IsoOff);
+   Require(toArena.Raster>=2000&&toArena.PovParts>0&&toArena.Traced>=1000,"Iso's POV shows the native teleport-to-arena screen (raster and traced)");
+   w.SelectPlayer(u.Victim);w.SelectTab(1);w.SeekTo(523000);var suppressed=await Pair("iso-p9-pov-suppressed",IsoOff);
+   Require(suppressed.Raster>=2000&&suppressed.PovParts>0&&suppressed.Traced>=1000,"The captured player's POV shows the native suppression HUD (raster and traced)");
+   w.SelectPlayer(u.Caster);w.SelectTab(1);w.SeekTo(527900);var fromArena=await Pair("iso-p2-pov-from-arena",IsoOff);
+   Require(fromArena.Raster>=2000&&fromArena.PovParts>0&&fromArena.Traced>=1000,"Iso's POV shows the native teleport-from-arena screen at her recorded windup (raster and traced)");
+   w.SelectPlayer(u.Caster);w.SelectTab(1);w.SeekTo(524500);var isoInside=await Pair("iso-p2-pov-arena",IsoOff);
+   Require(isoInside.Raster>=1500,"Iso's POV inside the arena shows the native arena particles and dome over the static realm");
+   // GPU: world cameras
+   w.SelectTab(0);w.SeekTo(524500);w.SetFreePoseForChecks(arenaPose);var arenaShot=await Pair("iso-arena-wide",IsoOff);
+   Require(arenaShot.Raster>=1500&&arenaShot.Traced>=1000,"Inside the arena the native waves, threads and dome draw over the static realm (raster and traced)");
+   var staticOnly=await Toggle("MVM_NATIVE_VFX_OFF");Save(staticOnly.Off,staticOnly.W,staticOnly.H,Path.Combine(root,"iso-arena-wide-static-only.png"));
+   Require(w.Gpu.LastAbilityRealmDrawn,"MVM_NATIVE_VFX_OFF keeps the static native realm subset (fallback)");
+   var marker=vfx.RecordedEffects.First(r=>r.Kind=="at_location"&&r.Player==u.Caster&&r.LocationUe is not null).LocationUe!.Value;var markerN=new Point3D(marker.X,-marker.Y,marker.Z);
+   w.SeekTo(524000);w.SetFreePoseForChecks(ReynaKitVerification.LookAt(new Point3D(markerN.X+180,markerN.Y-150,markerN.Z+110),new Point3D(markerN.X,markerN.Y,markerN.Z+60),80));var markerShot=await Pair("iso-marker",IsoOff);
+   Require(markerShot.Raster>=400&&markerShot.Traced>=200,"Iso's return marker draws at its recorded location (raster and traced)");
+   var cover=data.WorldObjects.Where(o=>o.Kind=="iso_cover").OrderBy(o=>Math.Pow(o.LocationCm.X-arena.LocationCm.X,2)+Math.Pow(o.LocationCm.Y-arena.LocationCm.Y,2)).First();
+   w.SeekTo(523500);w.SetFreePoseForChecks(ReynaKitVerification.LookAt(new Point3D(cover.LocationCm.X+330,cover.LocationCm.Y+260,cover.LocationCm.Z+220),new Point3D(cover.LocationCm.X,cover.LocationCm.Y,cover.LocationCm.Z+120),80));var coverShot=await Pair("iso-cover",IsoOff);
+   Require(w.Gpu.LastAbilityCoversDrawn==3&&coverShot.Raster>=300,"The native cover layers draw with the three static covers still drawn");
+   w.SeekTo(u.DepartureMs+838);w.SetFreePoseForChecks(arenaPose);var outroShot=await Pair("iso-arena-outro",IsoOff);
+   Require(outroShot.Raster>=1500&&outroShot.Traced>=1000,"The native dome outro draws after the recorded departure windup (raster and traced)");
+   // teleport dissolve: the recorded TeleportToArena one-shot drives the SEQ_X_TP_MI translation on both bodies (out on the map, in at the arena)
+   var toArenaShot=vfx.RecordedEffects.First(r=>r.Path==NativeVfxScene.IsoToArena&&r.Player==u.Caster&&r.Kind=="oneshot").TimeMs;var players=RecordedPlayers.LoadBundled();
+   string? Effect(int player,long t)=>players.Sample(t).FirstOrDefault(p=>p.Player==player)?.Effect;
+   Require(Effect(u.Caster,toArenaShot+300)?.StartsWith("iso_teleport_dissolve@",StringComparison.Ordinal)==true&&Effect(u.Victim,toArenaShot+300)?.StartsWith("iso_teleport_dissolve@",StringComparison.Ordinal)==true&&Effect(u.Caster,toArenaShot-200) is null&&Effect(u.Caster,toArenaShot+1300) is null,
+    "Both participants carry the native teleport dissolve only inside the recorded TeleportToArena timeline");
+   var dissolveT=toArenaShot+300;var body=match.Sample(u.Caster,dissolveT)!.Value.NativeRootCm;w.SeekTo(dissolveT);
+   w.SetFreePoseForChecks(ReynaKitVerification.LookAt(new Point3D(body.X+230,body.Y+180,body.Z+60),new Point3D(body.X,body.Y,body.Z+10),60));var dissolveShot=await Pair("iso-dissolve-out",IsoOff);
+   Require(dissolveShot.Raster>=300&&dissolveShot.Traced>=150,"Iso's body dissolves with the native hex wipe before the recorded teleport (raster and traced)");
+   var arriveT=toArenaShot+1064;var inArena=match.Sample(u.Victim,arriveT);if(inArena is {Alive:true} va){var vb=va.NativeRootCm;w.SeekTo(arriveT);w.SetFreePoseForChecks(ReynaKitVerification.LookAt(new Point3D(vb.X+230,vb.Y+180,vb.Z+60),new Point3D(vb.X,vb.Y,vb.Z+10),60));var arriveShot=await Pair("iso-dissolve-in",IsoOff);
+    Require(arriveShot.Raster>=300,"The captured player rematerialises with the native hex wipe in the arena");}
+   // Every recorded ult container on both participants is accounted for: drawn natively (particle/HUD templates, a body/corpse dissolve
+   // timeline, the corpse relocation) or bundled with only montage/audio/visibility components (bundle g6 lists them) or no component.
+   string[] drivers=[NativeVfxScene.IsoToArena,NativeVfxScene.IsoFromArena,NativeVfxScene.IsoLoserKill,NativeVfxScene.IsoForceCorpse];
+   static bool Quiet(NativeVfx.OtherComponent o)=>o.Type.Contains("Audio",StringComparison.Ordinal)||o.Type.Contains("PlayAnimation",StringComparison.Ordinal)||o.Type.Contains("PlayspaceVisibility",StringComparison.Ordinal);
+   string Coverage(string path)=>vfx.ActorFor(path) is not { } a?"not bundled":a.HudParticles.Length>0||a.Components.Any(c=>c.Type=="ParticleSystemComponent"&&c.Visible)?"drawn: native particle templates":drivers.Contains(path)?"drawn: body/corpse dissolve or corpse relocation":
+    a.Other.All(Quiet)?(a.Other.Length==0?"no component (state/script only)":"montage/audio only: "+string.Join(", ",a.Other.SelectMany(o=>o.Assets).Distinct().Order(StringComparer.Ordinal))):"unclassified: "+string.Join(", ",a.Other.Where(o=>!Quiet(o)).Select(o=>o.Type));
+   var coverage=vfx.RecordedEffects.Where(r=>(r.Player==u.Caster||r.Player==u.Victim)&&r.Path?.Contains("/Sequoia/S0/Ability_X/",StringComparison.Ordinal)==true).Select(r=>r.Path!).Distinct().Order(StringComparer.Ordinal).ToDictionary(p=>p[(p.LastIndexOf('/')+1)..],Coverage);
+   stats["IsoRecordedContainers"]=coverage;
+   Require(coverage.Count>=17&&coverage.Values.All(v=>v.StartsWith("drawn",StringComparison.Ordinal)||v.StartsWith("montage/audio only",StringComparison.Ordinal)||v.StartsWith("no component",StringComparison.Ordinal))&&coverage["FXC_Sequoia_X_Cast"].StartsWith("montage",StringComparison.Ordinal)&&coverage["FXC_Sequoia_X_SequoiaWinnerCelebration"].StartsWith("montage",StringComparison.Ordinal)&&coverage["FXC_Sequoia_X_WhileInArena"].StartsWith("montage",StringComparison.Ordinal),
+    "Every recorded Kill Contract container on both participants is drawn natively or carries only montage/audio/visibility components (cast, winner celebration, arena ambience)");
+   // Native texture roles listed as inferred: the loser-kill burst shows its own SEQ_X_FlatLayers_TFX; the marker's light pillar fades by its mesh's vertex alpha.
+   Require(vfx.SurfaceFor("/Game/Characters/Sequoia/S0/VFX/X/Textures/SEQ_X_FlatLayers_MI")?.TextureParameter.EndsWith("SEQ_X_FlatLayers_TFX",StringComparison.Ordinal)==true&&vfx.SurfaceFor("/Game/Characters/Sequoia/S0/VFX/X/Materials/SEQ_X_LightPillar_MAT") is {VertexAlpha:true,VertexColor:false}
+    &&vfx.Mesh("/Game/Characters/Sequoia/S0/VFX/X/Meshes/SEQ_X_MarkerLightPillar_SM")?.Sections.All(s=>s.Colors is { } c&&c.Min(x=>x.W)==0&&c.Max(x=>x.W)==1)==true,
+    "Inferred roles: the Killshot burst samples SEQ_X_FlatLayers_TFX; the marker light pillar fades by its mesh's authored vertex alpha (1 at the base, 0 at the top)");
+   // Return dissolve: the recorded from-arena windup one-shot; the caster rebuilds at her return marker from the recorded realm end (inferred start).
+   var windup=vfx.RecordedEffects.First(r=>r.Path==NativeVfxScene.IsoFromArena&&r.Player==u.Caster&&r.Kind=="oneshot");var back=NativeVfxScene.IsoReturnMs(windup)!.Value;var backLength=NativeVfxScene.ReturnDissolveMs(vfx);
+   Require(backLength==200&&Effect(u.Caster,back+100)?.StartsWith("iso_return_dissolve@",StringComparison.Ordinal)==true&&Effect(u.Caster,back-60) is null&&Effect(u.Caster,back+backLength+20) is null&&back-windup.TimeMs==500&&NativeVfxScene.IsoDissolve(NativeVfxScene.IsoFromArena) is {HexaFade.Length:>0} rd&&NativeVfx.EvalCurve(rd.HexaFade,0,1)==0,
+    "Iso rebuilds at her return marker on FXC_Sequoia_X_TeleportFromArena's own DissolveTimeline (HexaFade from 0) until its RemoveDissolveMaterials key (0.2 s) after the recorded realm end");
+   stats["IsoReturnDissolve"]=new{Windup=windup.TimeMs,RealmEnd=back,LengthMs=backLength};
+   var home=match.Sample(u.Caster,back+120);if(home is {Alive:true} hs){var hb=hs.NativeRootCm;var hy=hs.ViewYawDeg*Math.PI/180;var hf=new Vector3D(Math.Cos(hy),-Math.Sin(hy),0);w.SelectTab(0);w.SeekTo(back+120);
+    w.SetFreePoseForChecks(ReynaKitVerification.LookAt(hb+hf*230+new Vector3D(0,0,40),hb+new Vector3D(0,0,10),60));var returnBody=await Pair("iso-return-dissolve",IsoOff);
+    Require(returnBody.Raster>=300,"Iso's body rebuilds with the native hex wipe at her return marker (outside the arena)");}
+   // Loser kill: recorded as the kill RPC's death-montage effect override (parser-r2 probe), on the captured player, killed by Iso.
+   var loser=vfx.RecordedEffects.FirstOrDefault(r=>r.Kind=="death_override"&&r.Path==NativeVfxScene.IsoLoserKill);
+   Require(loser is not null&&loser.Basis=="recorded"&&loser.Player==u.Victim&&match.Kills.Any(k=>k.Victim==u.Victim&&k.Killer==u.Caster&&Math.Abs(k.TimeMs-loser.TimeMs)<=100),
+    "The captured player's recorded kill names FXC_Sequoia_X_LoserKillEffect as its death-montage effect override (recorded, parser-r2 probe)");
+   var kill=loser!.TimeMs;var dying=players.Sample(kill+400).FirstOrDefault(p=>p.Player==u.Victim);var gone=players.Sample(kill+2500).FirstOrDefault(p=>p.Player==u.Victim);
+   Require(dying is {IsDead:true}&&dying.Effect?.StartsWith("iso_loser_dissolve@",StringComparison.Ordinal)==true&&gone?.Effect?.StartsWith("iso_loser_dissolve@",StringComparison.Ordinal)==true&&NativeVfxScene.IsoDissolve(NativeVfxScene.IsoLoserKill) is {HexaFade.Length:>0} ld&&NativeVfx.EvalCurve(ld.HexaFade,2.5,1)<=0,
+    "The corpse dissolves on the loser-kill container's own native DissolveTimeline (HexaFade reaches 0 by 2.2 s)");
+   // Corpse return: the recorded ForceCorpseAnim puts the corpse at its recorded return marker in TP_Core_Death_BigN's final pose.
+   var force=vfx.RecordedEffects.First(r=>r.Path==NativeVfxScene.IsoForceCorpse&&r.Player==u.Victim);var vm=vfx.RecordedEffects.Last(r=>r.Kind=="at_location"&&r.Player==u.Victim&&r.LocationUe is not null).LocationUe!.Value;
+   var returned=players.Sample(force.TimeMs+1300).FirstOrDefault(p=>p.Player==u.Victim);var before=players.Sample(force.TimeMs-100).FirstOrDefault(p=>p.Player==u.Victim);
+   Require(returned is {IsDead:true,Effect:null}&&Math.Abs(returned.Root.X-vm.X)<5&&Math.Abs(returned.Root.Y+vm.Y)<5&&returned.Pose.StartsWith("TP_Core_Death_BigN",StringComparison.Ordinal)&&before is {IsDead:true}&&Math.Abs(before.Root.X-vm.X)>1000,
+    "After the recorded ForceCorpseAnim the loser's corpse lies at its recorded return marker in TP_Core_Death_BigN's final pose (before it, in the arena)");
+   stats["IsoLoserKill"]=new{kill,loser.Basis,ForceCorpseMs=force.TimeMs,Marker=new[]{vm.X,vm.Y,vm.Z},Returned=returned?.Root,returned?.Pose};
+   // 3P hands: the recorded equip play/stop bound the native templates at the drawn hand bones
+   var equip=vfx.RecordedEffects.First(r=>r.Path==NativeVfxScene.IsoEquippedIdle&&r.Player==u.Caster&&r.Kind=="play");var handT=equip.TimeMs+3000;
+   ReplayFrame Free(long t)=>new(t,new CameraPose(0,0,0,0,0,0,90),0,0,false,false,"iso-check");bool Hands(IReadOnlyList<NativeVfxScene.Part> parts)=>parts.Any(p=>p.Source.Contains(NativeVfxScene.IsoEquippedIdle,StringComparison.Ordinal));
+   var handParts=NativeVfxScene.World(Free(handT)).Where(p=>p.Source.Contains(NativeVfxScene.IsoEquippedIdle,StringComparison.Ordinal)).ToArray();var rh=players.BoneFrameAt(u.Caster,handT,"R_Hand");
+   var centroid=handParts.Length==0?new Point3D():new Point3D(handParts.Average(p=>p.Vertices[0]),handParts.Average(p=>p.Vertices[1]),handParts.Average(p=>p.Vertices[2]));
+   Require(!Hands(NativeVfxScene.World(Free(equip.TimeMs-1)))&&handParts.Length>0&&!Hands(NativeVfxScene.World(Free(equip.StopMs!.Value+2100)))&&rh is { } rhf&&(centroid-rhf.Origin).Length<60,
+    "Iso's 3P ult hand templates run from the recorded equip play to its recorded stop (plus live particles), at her drawn hand bones");
+   w.SelectPlayer(u.Caster);w.SelectTab(1);w.SeekTo(handT);var handsPov=await Pair("iso-p2-pov-hands",IsoOff);var povHandParts=lastHandParts;stats["iso-p2-pov-hands-parts"]=povHandParts;
+   Require(povHandParts>0&&handsPov.Raster>=1500&&handsPov.Traced>=300,"Iso's POV shows the native 1P ult hand templates on her drawn arms during the recorded equip (raster and traced)");
+   w.SelectTab(0);var cs=match.Sample(u.Caster,handT)!.Value;var cr=cs.NativeRootCm;var yaw=cs.ViewYawDeg*Math.PI/180;var fwd=new Vector3D(Math.Cos(yaw),-Math.Sin(yaw),0);
+   w.SeekTo(handT);w.SetFreePoseForChecks(ReynaKitVerification.LookAt(cr+fwd*170+new Vector3D(0,0,35),cr+new Vector3D(0,0,15),60));var hands3p=await Pair("iso-hands-3p",IsoOff);
+   Require(hands3p.Raster>=300,"Iso's ult hands show the native 3P templates to other viewers");
+   // GPU: the loser kill (Killshot burst over the corpse, then its hex dissolve) and the returned corpse at the marker
+   var corpseRoot=dying!.Root;w.SeekTo(kill+400);w.SetFreePoseForChecks(ReynaKitVerification.LookAt(new Point3D(corpseRoot.X+420,corpseRoot.Y+300,corpseRoot.Z+160),new Point3D(corpseRoot.X,corpseRoot.Y,corpseRoot.Z+90),75));var killShot=await Pair("iso-loser-kill",IsoOff);
+   Require(killShot.Raster>=1500&&killShot.Traced>=500,"The native Killshot burst plays over the captured player's corpse at the recorded kill (raster and traced)");
+   w.SeekTo(kill+1600);w.SetFreePoseForChecks(ReynaKitVerification.LookAt(new Point3D(corpseRoot.X+260,corpseRoot.Y+190,corpseRoot.Z+90),new Point3D(corpseRoot.X,corpseRoot.Y,corpseRoot.Z+20),60));var corpseShot=await Pair("iso-loser-dissolve",IsoOff);
+   Require(corpseShot.Raster>=300,"The corpse wipes out with the native hex dissolve");
+   // camera on the line from the captured player's marker toward Iso's (the ult's line of sight at capture, so unobstructed)
+   var vn=new Point3D(vm.X,-vm.Y,vm.Z);var im=vfx.RecordedEffects.First(r=>r.Kind=="at_location"&&r.Player==u.Caster&&r.LocationUe is not null).LocationUe!.Value;var toward=new Vector3D(im.X-vm.X,-(im.Y-vm.Y),0);toward.Normalize();
+   w.SeekTo(force.TimeMs+1300);w.SetFreePoseForChecks(ReynaKitVerification.LookAt(vn+toward*320+new Vector3D(0,0,170),new Point3D(vn.X,vn.Y,vn.Z+10),65));var returnShot=await Pair("iso-corpse-return",IsoOff);
+   Require(returnShot.Raster>=300,"The returned corpse draws at the captured player's recorded return marker");
+  }
   try
   {
    for(var i=0;i<400&&w.Gpu.RenderCallbacks<2;i++)await Task.Delay(50);w.SetViewportMode(ViewportDisplayMode.Lit);
@@ -257,12 +398,13 @@ static class NativeVfxVerification
     w.SeekTo(dismiss.StartMs+900);await Shot("reyna-dismiss-pov","MVM_NATIVE_VFX_OFF,MVM_AGENT_STATES_OFF",2000,"Her POV keeps the native Dismiss screen effect through the window");
    }
    if(mode is "all" or "sova" or "vertex-colour")await VertexColourAsync();
+   if(mode is "all" or "iso")await IsoUltAsync();
    passed=true;
   }
   catch(Exception error){failure=error.ToString();throw;}
   finally
   {
-   NativeVfxScene.CheckParts=null;Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_OFF",null);Environment.SetEnvironmentVariable("MVM_AGENT_STATES_OFF",null);
+   NativeVfxScene.CheckParts=null;Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_OFF",null);Environment.SetEnvironmentVariable("MVM_AGENT_STATES_OFF",null);Environment.SetEnvironmentVariable("MVM_ISO_ULT_NATIVE_OFF",null);
    File.WriteAllText(Path.Combine(root,"native-vfx-verification.json"),JsonSerializer.Serialize(new{Passed=passed,Complete=passed,Failure=failure,BuildSha256=ProjectSession.Hash(typeof(NativeVfxVerification).Assembly.Location),Checks=checks,Stats=stats,Evidence=NativeVfx.Evidence},new JsonSerializerOptions{WriteIndented=true}));
    w.StopPlayback();w.AbortOpen();
   }

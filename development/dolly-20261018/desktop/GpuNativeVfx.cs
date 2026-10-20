@@ -48,6 +48,34 @@ sealed partial class GpuWorldRenderer
   SetFxTime(frame.TimeMs/1000d);var tanH=(float)Math.Tan(frame.Camera.Fov*Math.PI/360);GL.UseProgram(program);GL.Uniform3(eyeLoc,0f,0f,0f);GL.Uniform3(forwardLoc,1f,0f,0f);GL.Uniform3(rightLoc,0f,-1f,0f);GL.Uniform3(upLoc,0f,0f,1f);GL.Uniform1(tanHLoc,tanH);GL.Uniform1(tanVLoc,tanH*height/width);GL.Uniform1(nearLoc,.05f);GL.Uniform1(farLoc,10000f);GL.Uniform1(mShadowsLoc,0);GL.Uniform1(fogLoc,0);GL.Uniform1(iblLoc,0);GL.Uniform1(lightmapsLoc,0);
   GL.Disable(EnableCap.DepthTest);try{DrawNativeVfxParts(parts);}finally{GL.Enable(EnableCap.DepthTest);}
  }
+ // Arm-attached first-person effects (Iso's ult hands): in the viewmodel's camera space and projection, after the arms, depth-tested
+ // against the arms' depth (same near/far as DrawViewmodel) without writing it.
+ internal int LastPovHandVfxParts {get;private set;}
+ static IReadOnlyList<NativeVfxScene.Part> PovHandParts(ReplayFrame frame,System.Windows.Media.Media3D.Model3D? root)
+ {if(root is null||!PovRigAnimation.Available||!NativeVfxEnabled)return [];var rig=PovRigAnimation.LoadBundled();return NativeVfxScene.PovHands(frame,bone=>rig.ArmBoneUe(root,bone));}
+ internal void DrawPovHandVfx(ReplayFrame frame,double horizontalFov,int width,int height,System.Windows.Media.Media3D.Model3D? root)
+ {
+  LastPovHandVfxParts=0;var parts=PovHandParts(frame,root);LastPovHandVfxParts=parts.Count;if(parts.Count==0)return;
+  SetFxTime(frame.TimeMs/1000d);var tanH=(float)Math.Tan(horizontalFov*Math.PI/360);GL.UseProgram(program);GL.Uniform3(eyeLoc,0f,0f,0f);GL.Uniform3(forwardLoc,1f,0f,0f);GL.Uniform3(rightLoc,0f,-1f,0f);GL.Uniform3(upLoc,0f,0f,1f);GL.Uniform1(tanHLoc,tanH);GL.Uniform1(tanVLoc,tanH*height/width);GL.Uniform1(nearLoc,.05f);GL.Uniform1(farLoc,1000f);GL.Uniform1(mShadowsLoc,0);GL.Uniform1(fogLoc,0);GL.Uniform1(iblLoc,0);GL.Uniform1(lightmapsLoc,0);
+  GL.Enable(EnableCap.DepthTest);GL.DepthFunc(DepthFunction.Lequal);DrawNativeVfxParts(parts);
+ }
+ // Traced: the hand parts are placed like the traced viewmodel muzzle effects (camera basis, viewmodel-to-world FOV scale).
+ List<(float[],int[],GpuMaterial,bool)> NativeVfxHandTraceParts(ReplayFrame frame,System.Windows.Media.Media3D.Model3D? root,double viewmodelFov)
+ {
+  var parts=new List<(float[],int[],GpuMaterial,bool)>();if(Environment.GetEnvironmentVariable("MVM_TRACE_VIEWMODEL_OFF")=="1")return parts;var hands=PovHandParts(frame,root);if(hands.Count==0)return parts;
+  var basis=NativeStage.CameraBasis(frame.Camera);var right=Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();var scale=Math.Tan(frame.Camera.Fov*Math.PI/360)/Math.Tan(viewmodelFov*Math.PI/360);
+  foreach(var part in hands)
+  {
+   var source=part.Vertices;var v=new float[source.Length];
+   for(var k=0;k<v.Length;k+=12)
+   {
+    var offset=basis.Forward*source[k]-right*(source[k+1]*scale)+basis.Up*(source[k+2]*scale);var n=basis.Forward*source[k+3]-right*(source[k+4]/scale)+basis.Up*(source[k+5]/scale);if(n.LengthSquared>1e-12)n.Normalize();
+    v[k]=(float)(frame.Camera.X+offset.X);v[k+1]=(float)(frame.Camera.Y+offset.Y);v[k+2]=(float)(frame.Camera.Z+offset.Z);v[k+3]=source[k+6];v[k+4]=(float)n.X;v[k+5]=(float)n.Y;v[k+6]=(float)n.Z;v[k+7]=source[k+7];v[k+8]=source[k+8];v[k+9]=source[k+9];v[k+10]=source[k+10];v[k+11]=source[k+11];
+   }
+   parts.Add((v,part.Indices,NativeVfxMaterial(part),true));
+  }
+  return parts;
+ }
  List<(float[],int[],GpuMaterial,bool)> NativeVfxTraceParts(ReplayFrame frame)
  {
   var parts=new List<(float[],int[],GpuMaterial,bool)>();if(!NativeVfxEnabled)return parts;var basis=NativeStage.CameraBasis(frame.Camera);var right=Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();

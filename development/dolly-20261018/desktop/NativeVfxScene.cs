@@ -7,7 +7,7 @@ namespace ValorantMvm;
 // launch and the recorded impact actor (ballistic arc fitted to launch rotation, impact point and impact time), blueprint-script
 // driven transforms (sonar radius), the base S0 asset for meshes a cosmetic binds at runtime, and particle random state.
 // Everything is built in UE space (X forward, Y right, Z up, cm) and converted to the app's native space (Y flipped) at the end.
-internal static class NativeVfxScene
+internal static partial class NativeVfxScene
 {
  // VertexColor: vertex slots 8..10 hold the mesh vertex colour and slot 11 holds -1-alpha (never > -1, so never read as a lightmap row).
  internal sealed record Part(float[] Vertices,int[] Indices,NativeVfx.Surface Surface,System.Numerics.Vector3 Emission,float Alpha,bool Additive,bool Lit,string Kind,string Source,double Depth,bool VertexColor=false)
@@ -53,7 +53,7 @@ internal static class NativeVfxScene
  internal static IReadOnlyList<Part> World(ReplayFrame frame,ICollection<string>? notes=null)
  {
   var parts=new List<Part>();if(!Enabled)return parts;var vfx=NativeVfx.LoadBundled();var data=AbilityData.LoadBundled();var t=frame.TimeMs;
-  var eye=Ue(new Point3D(frame.Camera.X,frame.Camera.Y,frame.Camera.Z));
+  var eye=Ue(new Point3D(frame.Camera.X,frame.Camera.Y,frame.Camera.Z));var view=NativeStage.CameraBasis(frame.Camera);var forward=Ue(view.Forward);forward.Normalize();viewForward=forward;
   foreach(var o in data.WorldObjects)
   {
    // Only world actors: equipment objects are held abilities (their 1P/3P weapon meshes follow the owner, not a world point); the
@@ -84,6 +84,7 @@ internal static class NativeVfxScene
     AddSystem(parts,vfx,system,new(_=>m,(t-e.StartMs)/1000d,(e.EndMsExclusive-e.StartMs)/1000d,e.ActorGuid*13+1,container+" / "+path),eye,false);
    }
   }
+  if(IsoUltEnabled)IsoUltWorld(parts,vfx,data,match,frame,eye,notes);
   if(CheckParts is { } extra)parts.AddRange(extra(frame));
   return parts.OrderByDescending(p=>p.Depth).ToList();
  }
@@ -91,7 +92,7 @@ internal static class NativeVfxScene
  internal static IReadOnlyList<Part> Pov(ReplayFrame frame)
  {
   var parts=new List<Part>();if(!Enabled||frame.PovCharacterGuid<=0||frame.Pov==PovKind.None)return parts;var vfx=NativeVfx.LoadBundled();var data=AbilityData.LoadBundled();var match=MatchData.LoadBundled();
-  var player=match.IndexOfGuid(frame.PovCharacterGuid);if(player<0)return parts;var t=frame.TimeMs;
+  var player=match.IndexOfGuid(frame.PovCharacterGuid);if(player<0)return parts;var t=frame.TimeMs;viewForward=new Vector3D(1,0,0);
   foreach(var e in data.EquipmentIntervals.Where(e=>e.Player==player&&t>=e.StartMs&&t<e.EndMsExclusive+TailMs))
   {
    foreach(var (equipment,container) in OwnerEffects)
@@ -104,6 +105,7 @@ internal static class NativeVfxScene
     }
    }
   }
+  if(IsoUltEnabled)IsoUltPov(parts,vfx,data,match,frame,player);
   return parts.OrderByDescending(p=>p.Depth).ToList();
  }
  // Viewer relation to an actor's owner: the owner is the actor's effect-context character, else the only player of that agent;
@@ -190,17 +192,21 @@ internal static class NativeVfxScene
     Vector3D rotation=p.MeshRotationDeg;Matrix3D orient;
     if(td.ValueKind==System.Text.Json.JsonValueKind.Object&&td.TryGetProperty("bCameraFacing",out var cf)&&cf.ValueKind==System.Text.Json.JsonValueKind.True)
     {var facing=eye-center;var r=Rotator(facing);orient=Trs(default,new(r.X,r.Y,rotation.Z+p.Rotation*180/Math.PI),new(1,1,1));}
-    else{orient=Trs(default,rotation,new(1,1,1));var basis=m;basis.OffsetX=basis.OffsetY=basis.OffsetZ=0;orient.Append(basis);}
+    // the owner's rotation only: its uniform scale is already in the particle size (p.Size x scale below), so it must not apply twice
+    else{orient=Trs(default,rotation,new(1,1,1));var basis=m;basis.OffsetX=basis.OffsetY=basis.OffsetZ=0;if(scale>1e-9)basis.Scale(new Vector3D(1/scale,1/scale,1/scale));orient.Append(basis);}
     var world=new Matrix3D();world.Scale(new Vector3D(p.Size.X*scale,p.Size.Y*scale,p.Size.Z*scale));world.Append(orient);world.Translate((Vector3D)center);
     foreach(var section in mesh.Sections)
     {
-     var surface=overrideMaterial?p.Surface:vfx.SurfaceFor(section.Slot<mesh.Slots.Length?mesh.Slots[section.Slot]:null)??p.Surface;
+     // material precedence for mesh section i: the emitter's named material override i (NamedMaterialSlots), then the required
+     // module material when the mesh type data overrides materials, then the mesh's own slot material
+     var named=e.NamedMaterials is { } nm&&section.Slot<nm.Length?nm[section.Slot]:null;
+     var surface=named is not null?vfx.SurfaceFor(named)??p.Surface:overrideMaterial?p.Surface:vfx.SurfaceFor(section.Slot<mesh.Slots.Length?mesh.Slots[section.Slot]:null)??p.Surface;
      AddMesh(parts,section,world,surface,p.R,p.G,p.B,p.A,owner.Source+" / "+system.Path+" / "+e.Name,eye,pov,"mesh-particle");
     }
     continue;
    }
-   var quad=Sprite(p,m,center,eye,scale);if(quad is null)continue;
-   parts.Add(new(Native(quad.Value.Vertices),[0,1,2,0,2,3],p.Surface,emission,alpha,p.Surface.Additive,false,"sprite",owner.Source+" / "+system.Path+" / "+e.Name,(center-eye).Length));
+   var quad=Sprite(p,m,center,eye,scale);if(quad is null)continue;var spriteSurface=p.Surface.Blend.EndsWith("BLEND_Masked",StringComparison.Ordinal)&&p.Param("Erode") is { } erode?vfx.ErodedSurface(p.Surface,erode):p.Surface;
+   parts.Add(new(Native(quad.Value.Vertices),[0,1,2,0,2,3],spriteSurface,emission,alpha,spriteSurface.Additive,false,"sprite",owner.Source+" / "+system.Path+" / "+e.Name,(center-eye).Length));
   }
   var head=now.Transform(new Point3D());var active=owner.Age<owner.StopAge;
   foreach(var (e,points) in ribbons)AddRibbon(parts,e,points,active?head:null,eye,owner.Source+" / "+system.Path+" / "+e.Name);
@@ -236,9 +242,13 @@ internal static class NativeVfxScene
    parts.Add(new(Native(v),[0,1,2,0,2,3],surface,emission,alpha,surface.Additive,false,"ribbon",source,(a.C-eye).Length));
   }
  }
+ // The current view's forward axis (UE space) for screen-aligned sprites without an axis lock or velocity alignment: Cascade's
+ // PSA_Square/PSA_Rectangle face the camera plane, PSA_FacingCameraPosition the camera position. Set by World()/Pov() per frame.
+ [ThreadStatic] static Vector3D? viewForward;
  static (float[] Vertices,int Unused)? Sprite(NativeVfx.Particle p,Matrix3D emitter,Point3D center,Point3D eye,double scale)
  {
-  var facing=eye-center;if(facing.LengthSquared<1e-6)return null;facing.Normalize();if(p.CameraOffset!=0)center+=facing*p.CameraOffset;
+  var toEye=eye-center;if(toEye.LengthSquared<1e-6)return null;toEye.Normalize();if(p.CameraOffset!=0)center+=toEye*p.CameraOffset;
+  var facing=toEye;
   Vector3D horizontal,vertical;var axisLock=p.AxisLock;
   Vector3D Axis(Vector3D a){if(!p.Emitter.LocalSpace)return a;var v=emitter.Transform(a);v.Normalize();return v;}
   if(axisLock.EndsWith("EPAL_X",StringComparison.Ordinal)||axisLock.EndsWith("EPAL_NEGATIVE_X",StringComparison.Ordinal)){horizontal=Axis(new(0,1,0));vertical=Axis(new(0,0,1));}
@@ -248,7 +258,7 @@ internal static class NativeVfxScene
   {var axis=axisLock.EndsWith("_X",StringComparison.Ordinal)?Axis(new(1,0,0)):axisLock.EndsWith("_Y",StringComparison.Ordinal)?Axis(new(0,1,0)):Axis(new(0,0,1));vertical=axis;horizontal=Vector3D.CrossProduct(facing,axis);if(horizontal.LengthSquared<1e-9)return null;horizontal.Normalize();}
   else if(p.Alignment.EndsWith("PSA_Velocity",StringComparison.Ordinal))
   {var velocity=p.Emitter.LocalSpace?emitter.Transform(p.Velocity):p.Velocity;vertical=velocity-facing*Vector3D.DotProduct(velocity,facing);if(vertical.LengthSquared<1e-9)return null;vertical.Normalize();horizontal=Vector3D.CrossProduct(facing,vertical);horizontal.Normalize();}
-  else{horizontal=Vector3D.CrossProduct(Math.Abs(facing.Z)>.99?new(1,0,0):new(0,0,1),facing);horizontal.Normalize();vertical=Vector3D.CrossProduct(facing,horizontal);vertical.Normalize();}
+  else{var plane=viewForward is { } vf&&!p.Alignment.EndsWith("PSA_FacingCameraPosition",StringComparison.Ordinal)?-vf:facing;horizontal=Vector3D.CrossProduct(Math.Abs(plane.Z)>.99?new(1,0,0):new(0,0,1),plane);horizontal.Normalize();vertical=Vector3D.CrossProduct(plane,horizontal);vertical.Normalize();}
   var c=Math.Cos(p.Rotation);var s=Math.Sin(p.Rotation);var u=horizontal*c+vertical*s;var v=vertical*c-horizontal*s;var normal=Vector3D.CrossProduct(u,v);if(normal.LengthSquared>1e-12)normal.Normalize();
   var width=p.Size.X*scale;var height=(p.Alignment.EndsWith("PSA_Square",StringComparison.Ordinal)||p.Alignment.EndsWith("PSA_FacingCameraPosition",StringComparison.Ordinal)?p.Size.X:p.Size.Y)*scale;
   var vertices=new float[48];var corners=new[]{(0d,0d),(1d,0d),(1d,1d),(0d,1d)};

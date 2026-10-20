@@ -26,6 +26,20 @@ sealed partial class GpuWorldRenderer
  void InitNativeFx()
  {int F(string n)=>GL.GetUniformLocation(program,n);fxModeLoc=F("uFxMode");fxBaseLoc=F("uFxBase");fxRimLoc=F("uFxRim");fxEdgeLoc=F("uFxEdge");fxShapeLoc=F("uFxShape");fxDetailLoc=F("uFxDetail");fxBrightLoc=F("uFxBright");fxTimeLoc=F("uFxTime");fxDetailTextureLoc=F("uFxDetailTexture");fxColorMulLoc=F("uFxColorMultiply");fxFlowLoc=F("uFxFlowTexture");fxGradientLoc=F("uFxGradientTexture");fxAlphaLoc=F("uFxAlphaTexture");}
  internal void SetFxTime(double seconds)=>fxTime=(float)seconds;
+ // Iso's teleport dissolve (SEQ_X_TP_MI, BLEND_TranslucentGreyTransmittance over the body): translation of the native parameters and the
+ // container's timeline tracks at the dissolve age. Native: DissolveMask (SEQ_E_HexaWipe_TFX) at DM_ScaleU/V, HexaFade, EdgeColor,
+ // EdgeThicknes, Emissive Brightness and EmissiveTP. Reconstructed (graph not exported): opacity = saturate(mask x HexaFade); an edge glow
+ // over 1/EdgeThicknes (in mask x HexaFade units) past the dissolve front, EdgeColor x EmissiveTP x Emissive Brightness; the body keeps its
+ // own lit albedo. Not reproduced: the Emissive Color ripple (SEQ_X_HexaFlowRipple_TFX, TextureScale), RimColor/RimExp/RimFade fresnel,
+ // ColorBG, HighlightColor and OpacityTP - how the graph combines them is unknown, and guessing overexposed the whole body.
+ void SetIsoDissolve(NativeVfxScene.IsoDissolveParameters p,float age)
+ {
+  var mask=FxTexture(p.Mask,255);var ripple=FxTexture(p.Ripple,0);GL.ActiveTexture(TextureUnit.Texture11);GL.BindTexture(TextureTarget.Texture2D,mask);GL.ActiveTexture(TextureUnit.Texture12);GL.BindTexture(TextureTarget.Texture2D,ripple);GL.ActiveTexture(TextureUnit.Texture0);
+  GL.Uniform1(fxDetailTextureLoc,11);GL.Uniform1(fxFlowLoc,12);var hexa=NativeVfx.EvalCurve(p.HexaFade,age,1000);var scale=NativeVfx.EvalCurve(p.TextureScale,age,1);var emissive=NativeVfx.EvalCurve(p.Emissive,age,0);
+  GL.Uniform3(fxBaseLoc,(float)p.ColorBG.X,(float)p.ColorBG.Y,(float)p.ColorBG.Z);GL.Uniform3(fxRimLoc,(float)p.Rim.X,(float)p.Rim.Y,(float)p.Rim.Z);GL.Uniform3(fxEdgeLoc,(float)p.Edge.X,(float)p.Edge.Y,(float)p.Edge.Z);
+  GL.Uniform4(fxShapeLoc,(float)hexa,(float)scale,(float)NativeVfx.EvalCurve(p.Opacity,age,0),(float)emissive);GL.Uniform4(fxDetailLoc,(float)p.ScaleU,(float)p.ScaleV,(float)p.EdgeThickness,(float)p.RimExp);GL.Uniform4(fxBrightLoc,(float)(emissive*p.EmissiveBrightness),0f,0f,0f);
+  GL.BlendFunc(BlendingFactor.SrcAlpha,BlendingFactor.OneMinusSrcAlpha);lastNativeAdditive=null;lastFxMaterial=null;
+ }
  int FxTexture(string? file,byte fallback)
  {
   var key=file??"flat:"+fallback;if(fxTextures.TryGetValue(key,out var texture))return texture;byte[] px;int w,h;
@@ -47,8 +61,9 @@ sealed partial class GpuWorldRenderer
  }
  void SetFx(GpuMaterial material)
  {
-  if(fxModeLoc<0)return;var buff=material.FxMode==2&&NativeVfx.Available?NativeVfx.LoadBundled().ScreenBuff(material.FxMaterial):null;var mode=material.FxMode==1&&DismissFx() is not null?1:buff is not null?2:0;
+  if(fxModeLoc<0)return;var buff=material.FxMode==2&&NativeVfx.Available?NativeVfx.LoadBundled().ScreenBuff(material.FxMaterial):null;var iso=material.FxMode==3?NativeVfxScene.IsoDissolve(material.FxMaterial):null;var mode=material.FxMode==1&&DismissFx() is not null?1:buff is not null?2:iso is not null?3:0;
   if(lastFxMode!=mode){GL.Uniform1(fxModeLoc,mode);lastFxMode=mode;lastFxMaterial=null;}
+  if(mode==3&&iso is not null){SetIsoDissolve(iso,material.FxAge);return;}
   if(mode==2&&buff is not null){SetScreenBuff(buff,material.FxMaterial!);return;}
   if(mode!=1)return;var p=DismissFx()!;
   if(fxDetailTexture==0&&p.DetailFile is { } file&&File.Exists(file))

@@ -39,7 +39,11 @@ static class AgentKitStates
  }
  internal static Window? At(int player,string kind,long timeMs)=>Enabled?All().FirstOrDefault(w=>w.Player==player&&w.Kind==kind&&w.Active(timeMs)):null;
  // Third-person body look for the player at this time (null = normal).
- internal static string? BodyEffect(int player,long timeMs)=>At(player,"dismiss",timeMs) is not null?"reyna_dismiss":null;
+ internal static string? BodyEffect(int player,long timeMs)=>At(player,"dismiss",timeMs) is not null?"reyna_dismiss":NativeVfxScene.IsoBodyDissolve(player,timeMs) is { } d?(d.Container==NativeVfxScene.IsoToArena?"iso_teleport_dissolve@":"iso_return_dissolve@")+(Math.Round(d.Age*60)/60).ToString("0.#####",System.Globalization.CultureInfo.InvariantCulture):null;
+ // Third-person corpse look (null = normal): the recorded loser-kill death override of Iso's arena dissolves the captured player's corpse.
+ internal static string? CorpseEffect(int player,long timeMs,long deathMs)=>NativeVfxScene.IsoLoserDissolveAge(player,timeMs,deathMs) is { } age?"iso_loser_dissolve@"+(Math.Round(age*60)/60).ToString("0.#####",System.Globalization.CultureInfo.InvariantCulture):null;
+ // Recorded corpse relocation (null = the corpse stays where the player died): Iso's ForceCorpseAnim returns the loser's corpse to its return marker.
+ internal static (System.Windows.Media.Media3D.Point3D NativeRootCm,double YawDeg,string Clip,long PoseAgeMs)? CorpseReturn(int player,long timeMs,long deathMs)=>NativeVfxScene.IsoCorpseReturn(player,timeMs,deathMs);
  // First-person screen tint for the POV owner: Dismiss is a strong violet wash with a dark rim; Empress a violet rim.
  internal static (Color Tint,float Center,float Edge)? Screen(ReplayFrame frame)
  {

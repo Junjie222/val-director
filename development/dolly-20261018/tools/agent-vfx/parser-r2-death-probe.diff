@@ -1,0 +1,88 @@
+--- effect-guid-pass-20261015/parser-source/src/Replay.Valorant/Combat/MulticastNotifyDamagePointParameters.cs	2026-10-13 20:15:27.823307900 -0400
++++ iso-ult-pass-20261019/parser-r2/src/Replay.Valorant/Combat/MulticastNotifyDamagePointParameters.cs	2026-10-19 16:41:32.390688800 -0400
+@@ -4,8 +4,42 @@
+ 
+ namespace Replay.Valorant.Combat;
+ 
+-public sealed class MulticastNotifyDamagePointParameters : DamageParameters<MulticastNotifyDamagePointParameters>
++public sealed class MulticastNotifyDamagePointParameters : DamageParameters<MulticastNotifyDamagePointParameters>, IDecodedPayloadEventEmitter
+ {
++    // Iso pass probe (parser-r2): the raw DeathMontageEffectOverride/Context fields are packed object net GUIDs (UE SerializeIntPacked,
++    // byte-aligned at bit 0 of the raw payload); resolved through the replay's GUID cache like EffectManager's EffectContainer.
++    public uint? DeathMontageEffectOverrideGuid { get; set; }
++    public string? DeathMontageEffectOverridePath { get; set; }
++    public string? DeathMontageEffectOverridePackagePath { get; set; }
++    public uint? DeathMontageEffectOverrideContextGuid { get; set; }
++    public string? DeathAnimMontagePath { get; set; }
++    public string? DamageTypePath { get; set; }
++    static uint? Packed(ValorantRawPayload? raw)
++    {
++        if (raw is null || raw.BitCount <= 0) return null;
++        var bytes = raw.Data.Span; uint value = 0; var shift = 0;
++        for (var i = 0; i < Math.Min(5, bytes.Length) && i * 8 < raw.BitCount; i++)
++        {
++            value |= (uint)(bytes[i] >> 1) << shift;
++            if ((bytes[i] & 1) == 0) return value;
++            shift += 7;
++        }
++        return null;
++    }
++    public void EmitDecodedEvents(ref FieldDecodeContext context)
++    {
++        DeathMontageEffectOverrideGuid = Packed(DeathMontageEffectOverride);
++        DeathMontageEffectOverrideContextGuid = Packed(DeathMontageEffectOverrideContext);
++        if (context.NetGuidCache is not { } cache) return;
++        if (DeathMontageEffectOverrideGuid is { } g && g != 0 && cache.TryGetPath(g, out var path))
++        {
++            DeathMontageEffectOverridePath = path;
++            if (cache.TryGetOuterPath(g, out var package) && package.StartsWith('/')) DeathMontageEffectOverridePackagePath = package;
++        }
++        if (DeathAnimMontage != 0 && cache.TryGetPath(DeathAnimMontage, out var montage)) DeathAnimMontagePath = montage;
++        if (DamageType != 0 && cache.TryGetPath(DamageType, out var damageType)) DamageTypePath = damageType;
++    }
++
+     public override string Path => "/Script/ShooterGame.DamageableComponent:MulticastNotifyDamage_Point";
+ 
+     public uint DamagedComponent { get; set; }
+--- effect-guid-pass-20261015/parser-source/src/CliReader/Program.cs	2026-10-15 05:38:03.671882800 -0400
++++ iso-ult-pass-20261019/parser-r2/src/CliReader/Program.cs	2026-10-19 16:41:32.392204600 -0400
+@@ -24,6 +24,18 @@
+             Console.WriteLine($"Completed {result.PacketStats.PacketCount} packets with {result.TotalDiagnosticCount} diagnostics.");
+             return 0;
+         }
++        if (args.Length == 3 && args[0] == "probe-death")
++        {
++            // Iso pass probe: every point-damage kill with its resolved death-montage effect override (no events export).
++            if (File.Exists(args[2])) { Console.Error.WriteLine("output exists"); return 2; }
++            using var replay = File.OpenRead(args[1]);
++            var sink = new DeathProbeSink();
++            var result = new Replay.Valorant.ValorantReplayReader(eventSink: sink).Read(replay);
++            File.WriteAllText(args[2], System.Text.Json.JsonSerializer.Serialize(sink.Rows,
++                new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
++            Console.WriteLine($"Completed {result.PacketStats.PacketCount} packets with {result.TotalDiagnosticCount} diagnostics; {sink.Rows.Count} kills.");
++            return 0;
++        }
+         return CliCommandFactory.Create().Parse(args).Invoke();
+     }
+ }
+@@ -108,3 +120,20 @@
+         }
+     }
+ }
++
++internal sealed class DeathProbeSink : Replay.Models.Events.IReplayEventSink
++{
++    public List<object> Rows { get; } = [];
++    public void Emit(Replay.Models.Events.ReplayEvent replayEvent)
++    {
++        if (replayEvent is not Replay.Models.Events.RpcReceived rpc ||
++            rpc.Payload is not Replay.Valorant.Combat.MulticastNotifyDamagePointParameters d || !d.DamageKilledTarget) return;
++        Rows.Add(new
++        {
++            TimeMs = (int)Math.Round(rpc.TimeSeconds * 1000), rpc.PacketId, rpc.ActorNetGuid, d.Character, d.EventInstigatorPawn,
++            d.DeathMontageEffectOverrideGuid, d.DeathMontageEffectOverridePath, d.DeathMontageEffectOverridePackagePath,
++            d.DeathMontageEffectOverrideContextGuid, d.DeathMontageEffectOverrideIsQueued, d.DeathAnimMontage, d.DeathAnimMontagePath,
++            d.DamageType, d.DamageTypePath, OverrideRawBits = d.DeathMontageEffectOverride?.BitCount
++        });
++    }
++}

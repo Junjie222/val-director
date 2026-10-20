@@ -16,7 +16,7 @@ TASK = P.parent
 TAG = sys.argv[1]
 OUT = P / f'source-vfx-{TAG}'
 if OUT.exists(): raise SystemExit('output exists')
-ROOTS = [*sorted((P / 'export-agents').glob('agent-meta-*')), *sorted((P / 'export-agents').glob('export-deps-*')), *sorted((P / 'export-agents').glob('agent-assets-*')), P / 'export-meta-r1']
+ROOTS = [*sorted((P / 'export-agents').glob('agent-meta-*')), *sorted((P / 'export-agents').glob('export-deps-*')), *sorted((P / 'export-agents').glob('iso-deps-*')), *sorted((P / 'export-agents').glob('agent-assets-*')), P / 'export-meta-r1']
 ABILITY = TASK / 'studio-polish-pass-20261019' / 'source-abilities' / 'ability-data.json'
 EXPLICIT = [  # character-attached effect containers whose windows come from recorded equipment (not world actors)
     '/Game/Characters/Vampire/S0/Ability_E/FXC_Vampire_E_Escape_Active',
@@ -30,7 +30,29 @@ EXPLICIT = [  # character-attached effect containers whose windows come from rec
     # team variants the sonar ping blueprint swaps in by viewer relation (the CDO holds Enemy_NoHit)
     '/Game/Characters/Hunter/S0/VFX/Materials/ReverseDepthTest_Ally_MI_v2',
     '/Game/Characters/Hunter/S0/VFX/Materials/ReverseDepthTest_Enemy_Hit_MI_v2',
+    # Iso ultimate (Kill Contract): the effect containers the replay records on both participants (recorded-effects.json), the arena
+    # cover/dome containers the arena blueprint plays, the 3P teleport dissolve component and the particle systems they reference.
+    *[f'/Game/Characters/Sequoia/S0/Ability_X/{n}' for n in ('FXC_Sequoia_X_Equipped_Idle', 'FXC_Sequoia_X_Cast', 'FXC_Sequoia_X_TeleportScreenVFX_Base',
+      'FXC_Sequoia_X_TeleportToArenaScreenVFX', 'FXC_Sequoia_X_TeleportFromArenaScreenVFX', 'FXC_Sequoia_X_TeleportToArena', 'FXC_Sequoia_X_TeleportFromArena',
+      'FXC_Sequoia_Player_Suppressed', 'FXC_Sequoia_X_TeleportMarker', 'FXC_Sequoia_X_TeleportMarkerFinish', 'FXC_Sequoia_X_ArenaWallVFX', 'FXC_Sequoia_X_ArenaIntro',
+      'FXC_Sequoia_X_ArenaOutro', 'FXC_Sequoia_X_LoserKillEffect', 'FXC_Sequoia_X_SequoiaWinnerCelebration', 'GameObject_Sequoia_X_ArenaCover', 'Comp_FXC_Sequoia_X_3PTeleportDissolve',
+      # g6: the remaining recorded ult containers (montage/audio/state only; bundled so the app can show why they draw nothing)
+      'FXC_Sequoia_X_WhileInArena', 'FXC_Sequoia_X_Targeting', 'FXC_Sequoia_X_ForceCorpseAnim', 'FXC_Sequoia_X_TeleportTo_Sequoia_PreTeleportAnims',
+      'FXC_Sequoia_X_TeleportTo_NonSequoia_PreTeleportAnims', 'FXC_Sequoia_X_TeleportTo_Sequoia_PostTeleportAnims', 'FXC_Sequoia_X_TeleportTo_NonSequoia_PostTeleportAnims')],
+    '/Game/Characters/Sequoia/S0/VFX/X/Materials/SEQ_X_TP_MI',
+    *[f'/Game/Characters/Sequoia/S0/VFX/X/{n}' for n in ('SEQ_X_Wave_Idle_PS', 'SEQ_X_1P_transitionToRadianiteWorld_PS', 'SEQ_X_1p_Surpress_PS', 'SEQ_X_3p_Marker_PS',
+      'SEQ_X_3p_MarkerOutro_PS', 'SEQ_X_Killshot_PS', 'SEQ_X_1P_Idle_PS', 'SEQ_X_1P_equip_PS', 'SEQ_X_3P_Idle_PS', 'SEQ_X_3P_equip_PS')],
+    '/Game/Characters/Grenadier/S0/VFX/Ability_X/ps_suppressed_3P',
+    # FXC component class defaults (default HUD offset, team template switch): metadata only
+    *[f'/Game/Characters/Components/{n}' for n in ('Comp_FXC_HUD_Particle', 'Comp_FXC_SpawnParticle_Team', 'Comp_FXC_SpawnParticle_ShooterCharacter', 'Comp_FXC_SpawnParticle_Equippable', 'Comp_FXC_PlayspaceVisibility')],
 ]
+# Recorded per-participant effect timeline of Iso's ultimate (stage_iso_ult_effects.py over the corrected parser export); copied into the
+# bundle and hash-pinned when present.
+# r2 adds the recorded loser-kill death override (parser-r2 probe); r1 is kept for older bundles.
+RECORDED_EFFECTS = next((f for f in (TASK / 'iso-ult-pass-20261019' / n for n in ('iso-ult-effects-r2.json', 'iso-ult-effects-r1.json')) if f.exists()), TASK / 'iso-ult-pass-20261019' / 'iso-ult-effects-r1.json')
+# Skeletons whose SkeletalMeshSocket exports are bundled (socket -> parent bone + relative transform in UE bone space): FXC components
+# attach particles to sockets by name (e.g. Iso's ult hands at L_Palm_VFX/R_Palm_VFX on the core 1P skeleton the agent arms follow).
+SOCKET_SKELETONS = ['/Game/Characters/_Core/1P/Models/FP_Core_Skeleton', '/Game/Characters/_Core/3P/Models/Core_Skeleton']
 
 def sha(path): return hashlib.file_digest(path.open('rb'), 'sha256').hexdigest()
 def pkg_of(path):  # '/Game/A/B.12', '/Game/A/B.B' or '/Game/A/B' -> '/Game/A/B'
@@ -183,7 +205,9 @@ def particle(ref):
         emitters.append({'name': e.get('Name'), 'type': e.get('Type'), 'enabled': lp.get('bEnabled', True), 'emitter': ep.get('EmitterName'),
                          'required': required, 'spawn': spawn, 'typedata': typedata, 'modules': modules,
                          'material': pkg_of(mat.get('ObjectPath')) if mat else None})
-    particles[pkg] = {'emitters': emitters, 'system': {k: sp.get(k) for k in ('SystemUpdateMode', 'UpdateTime_FPS', 'WarmupTime', 'Delay', 'bOrientZAxisTowardCamera', 'FixedRelativeBoundingBox') if k in sp}}
+    # NamedMaterialSlots: emitters select a slot by name through their required module's NamedMaterialOverrides (kept verbatim)
+    named = {x.get('Name'): material(x['Material']) for x in sp.get('NamedMaterialSlots', []) or [] if isinstance(x, dict) and x.get('Name') and isinstance(x.get('Material'), dict)}
+    particles[pkg] = {'emitters': emitters, 'named_slots': named, 'system': {k: sp.get(k) for k in ('SystemUpdateMode', 'UpdateTime_FPS', 'WarmupTime', 'Delay', 'bOrientZAxisTowardCamera', 'FixedRelativeBoundingBox') if k in sp}}
     return pkg
 
 meshes = {}
@@ -199,6 +223,8 @@ def mesh_material(mesh):
 
 # ---- actors (blueprint components)
 actors = {}
+FIELD_KEYS = {'location': ('RelativeLocation',), 'rotation': ('RelativeRotation',), 'scale': ('RelativeScale3D',), 'visible': ('bVisible',), 'hidden': ('bHiddenInGame',),
+              'auto_activate': ('bAutoActivate',), 'particle': ('Template',), 'mesh': ('StaticMesh', 'SkeletalMesh'), 'materials': ('OverrideMaterials',), 'warmup': ('WarmupTime',)}
 def actor(cls):
     pkg = pkg_of(cls)
     if not pkg or pkg in actors: return
@@ -219,7 +245,8 @@ def actor(cls):
         d = load(f); t = d.get('Type'); props = d.get('Properties', {})
         if t not in ('StaticMeshComponent', 'ParticleSystemComponent', 'SkeletalMeshComponent', 'InstancedStaticMeshComponent'): continue
         c = {'name': name, 'type': t, 'parent': parent_of.get(name), 'location': props.get('RelativeLocation'), 'rotation': props.get('RelativeRotation'),
-             'scale': props.get('RelativeScale3D'), 'visible': props.get('bVisible', True), 'hidden': props.get('bHiddenInGame', False), 'auto_activate': props.get('bAutoActivate', True)}
+             'scale': props.get('RelativeScale3D'), 'visible': props.get('bVisible', True), 'hidden': props.get('bHiddenInGame', False), 'auto_activate': props.get('bAutoActivate', True),
+             'warmup': props.get('WarmupTime'), '_keys': set(props)}
         if t == 'ParticleSystemComponent':
             c['particle'] = particle(props.get('Template')) if props.get('Template') else None
         else:
@@ -230,10 +257,22 @@ def actor(cls):
                 else: mesh_material(c['mesh'])
             c['materials'] = [material(m) if m else None for m in props.get('OverrideMaterials', []) or []]
         comps.append(c)
+    # Components the app does not draw (audio, montage, state/visibility FXC components): class and referenced asset names only, so a
+    # recorded container that carries no particle or mesh can be told apart from a missing export (g6+).
+    other = []
+    for name, f in ex.items():
+        if not name.endswith('_GEN_VARIABLE'): continue
+        d = load(f); t = d.get('Type') or ''
+        if t in ('StaticMeshComponent', 'ParticleSystemComponent', 'SkeletalMeshComponent', 'InstancedStaticMeshComponent', 'SceneComponent'): continue
+        props = d.get('Properties', {}) or {}
+        assets = sorted({v['ObjectPath'].split('.')[0].rsplit('/', 1)[-1] for v in props.values() if isinstance(v, dict) and isinstance(v.get('ObjectPath'), str) and v['ObjectPath'].startswith('/Game/')})
+        other.append({'name': name, 'type': t, 'assets': assets})
     defaults = next((load(f).get('Properties', {}) for n, f in ex.items() if n.startswith('Default__')), {})
     scalars = {k: v for k, v in defaults.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
     templates = {k: particle(v) for k, v in defaults.items() if isinstance(v, dict) and 'ParticleSystem' in (v.get('ObjectName') or '')}
-    curves = {n: load(f).get('Properties', {}) for n, f in ex.items() if n.startswith('CurveFloat') or n.endswith('_Template') and n.startswith('Timeline')}
+    # curves and every timeline template (track name -> curve export), so FXC timelines (fades, dissolves) resolve by track name
+    curves = {n: load(f).get('Properties', {}) for n, f in ex.items() if n.startswith('CurveFloat') or n.endswith('_Template') and load(f).get('Type') == 'TimelineTemplate'}
+    flags = {k: v for k, v in defaults.items() if isinstance(v, bool)}
     # Blueprint inheritance: the parent class's components (its SCS, recursively), overridden by name where this class carries an
     # inherited-component template (InheritableComponentHandler export); parent defaults under this class's own.
     stem = pkg.rsplit('/', 1)[1]; cls_export = export(pkg, stem + '_C') or {}
@@ -246,11 +285,17 @@ def actor(cls):
             merged = []
             for c in pa.get('components', []):
                 if c['name'] in own:
-                    o = own.pop(c['name']); merged.append({**c, **{k: v for k, v in o.items() if v is not None and k != 'parent'}, 'inherited_from': parent})
+                    # An inherited-component template (or a default subobject) serializes only the properties that differ from the parent's
+                    # template: override a parent field only when the child's export carries its source property.
+                    o = own.pop(c['name']); m = {**c, 'inherited_from': parent}
+                    for k, keys in FIELD_KEYS.items():
+                        if k in o and any(x in o['_keys'] for x in keys): m[k] = o[k]
+                    merged.append(m)
                 else: merged.append({**c, 'inherited_from': parent})
             comps = merged + list(own.values())
-            scalars = {**pa.get('scalars', {}), **scalars}; curves = {**pa.get('curves', {}), **curves}; templates = {**pa.get('templates', {}), **templates}
-    actors[pkg] = {'components': comps, 'scalars': scalars, 'curves': curves, 'templates': templates, 'parent': parent}
+            mine = {o['name'] for o in other}; other = [o for o in pa.get('other_components', []) if o['name'] not in mine] + other
+            scalars = {**pa.get('scalars', {}), **scalars}; curves = {**pa.get('curves', {}), **curves}; templates = {**pa.get('templates', {}), **templates}; flags = {**pa.get('flags', {}), **flags}
+    actors[pkg] = {'components': comps, 'scalars': scalars, 'flags': flags, 'curves': curves, 'templates': templates, 'parent': parent, 'other_components': other}
 
 data = json.loads(ABILITY.read_text(encoding='utf-8'))
 recorded = sorted({o['class_path'] for o in data['objects'] if o['class_path'].startswith('/Game/')})
@@ -271,18 +316,62 @@ for path in EXPLICIT:
     else: actor(path)
 # FXC containers keep particle components inside actor() through ParticleSystemComponent; HUD particle components carry
 # their template in HUD_Particle_Template / EmitterTemplate1P properties. Collect those explicitly.
-for pkg in [p for p in actors if p.rsplit('/', 1)[1].startswith('FXC_')]:
-    hud = []
+# Each entry also keeps its template key and perspective (HUD / 1P / 3P / team-enemy / team-ally / component), the perspective's attach
+# point, emitter offset/rotation/scale and ParticleDuration. A child FXC inherits its parent FXC's entries by component name; the child's
+# export of the same component overrides only the properties it carries.
+PERSPECTIVE = {'HUD_Particle_Template': 'HUD', 'EmitterTemplate1P': '1P', 'EmitterTemplate3P': '3P', 'ParticleTemplate': 'HUD', 'Template': 'component', 'EnemyTemplate': 'team-enemy', 'AllyTemplate': 'team-ally'}
+HUD_FIELDS = {'1P': ('AttachPoint1P', 'EmitterOffset1P', 'EmitterRotation1P', 'EmitterScale1P'), '3P': ('AttachPoint3P', 'EmitterOffset3P', 'EmitterRotation3P', 'EmitterScale3P')}
+hud_done = {}
+def fxc_hud(pkg):
+    if pkg in hud_done: return hud_done[pkg]
+    hud_done[pkg] = []; own = []; raw = {}
     for name, f in exports(pkg).items():
-        props = load(f).get('Properties', {})
-        for key in ('HUD_Particle_Template', 'EmitterTemplate1P', 'EmitterTemplate3P', 'ParticleTemplate', 'Template'):
+        d = load(f); props = d.get('Properties', {}); raw[name] = props
+        for key, perspective in PERSPECTIVE.items():
             if isinstance(props.get(key), dict) and 'ParticleSystem' in (props[key].get('ObjectName') or ''):
-                hud.append({'component': name, 'particle': particle(props[key]), 'offset': props.get('ParticleOffset'), 'socket': props.get('AttachSocket'), 'attach_camera': props.get('Attach1PEffectToCamera', key.startswith('HUD'))})
-    actors.setdefault(pkg, {}).setdefault('hud', hud)
+                ap, off, rot, sc = HUD_FIELDS.get(perspective, (None, None, None, None))
+                own.append({'component': name, 'particle': particle(props[key]), 'offset': props.get('ParticleOffset'), 'socket': props.get('AttachSocket'), 'attach_camera': props.get('Attach1PEffectToCamera', key.startswith('HUD')),
+                            'key': key, 'perspective': perspective, 'attach_point': props.get(ap) if ap else None, 'emitter_offset': props.get(off) if off else None,
+                            'emitter_rotation': props.get(rot) if rot else None, 'emitter_scale': props.get(sc) if sc else None, 'duration': props.get('ParticleDuration'), 'type': d.get('Type')})
+    parent = (actors.get(pkg) or {}).get('parent')
+    inherited = []
+    if parent and parent in actors and parent.rsplit('/', 1)[1].startswith('FXC_'):
+        mine = {(h['component'], h['key']) for h in own}
+        for h in fxc_hud(parent):
+            if (h['component'], h['key']) in mine: continue
+            h = {**h, 'inherited_from': h.get('inherited_from') or parent}; props = raw.get(h['component']) or {}
+            if 'ParticleDuration' in props: h['duration'] = props['ParticleDuration']
+            if 'ParticleOffset' in props: h['offset'] = props['ParticleOffset']
+            inherited.append(h)
+    hud_done[pkg] = inherited + own; return hud_done[pkg]
+for pkg in [p for p in actors if p.rsplit('/', 1)[1].startswith('FXC_')]:
+    actors.setdefault(pkg, {}).setdefault('hud', fxc_hud(pkg))
+# Class defaults of the FXC particle component classes (Comp_FXC_*), when their metadata was exported
+component_classes = {}
+for path in [p for p in EXPLICIT if p.startswith('/Game/Characters/Components/')]:
+    d = next((load(f) for n, f in exports(path).items() if n.startswith('Default__')), None)
+    if d is not None: component_classes[path] = d.get('Properties', {})
+
+skeleton_sockets = {}
+for path in SOCKET_SKELETONS:
+    sockets = {}
+    for name, f in exports(path).items():
+        d = load(f)
+        if d.get('Type') != 'SkeletalMeshSocket': continue
+        pr = d.get('Properties', {})
+        if pr.get('SocketName') and pr.get('BoneName'):
+            sockets[pr['SocketName']] = {'bone': pr['BoneName'], 'location': pr.get('RelativeLocation'), 'rotation': pr.get('RelativeRotation'), 'scale': pr.get('RelativeScale')}
+    if sockets: skeleton_sockets[path] = sockets
+    else: need(path, 'metadata')
 
 # ---- write bundle (copy only referenced binary files; hash everything)
+for a in actors.values():
+    for c in a.get('components', []): c.pop('_keys', None)
 OUT.mkdir(parents=True); (OUT / 'textures').mkdir(); (OUT / 'meshes').mkdir()
 files = []
+recorded_effects_sha = None
+if RECORDED_EFFECTS.exists():
+    shutil.copy2(RECORDED_EFFECTS, OUT / 'recorded-effects.json'); recorded_effects_sha = sha(OUT / 'recorded-effects.json'); files.append({'file': 'recorded-effects.json', 'sha256': recorded_effects_sha})
 def copy(src, sub):
     h = sha(src); dst = OUT / sub / (h + src.suffix.lower())
     if not dst.exists(): shutil.copy2(src, dst)
@@ -298,7 +387,7 @@ for p in particles.values():
         if td and td['type'] == 'ParticleModuleTypeDataMesh':
             mp = pkg_of((td['properties'].get('Mesh') or {}).get('ObjectPath'))
             if mp in glbs and mp not in mesh_files: mesh_files[mp] = copy(glbs[mp], 'meshes')
-bundle = {'schema': 'mvm-native-vfx-1', 'tag': TAG, 'source_ability_data_sha256': sha(ABILITY), 'recorded_classes': recorded, 'actors': actors,
+bundle = {'schema': 'mvm-native-vfx-1', 'tag': TAG, 'source_ability_data_sha256': sha(ABILITY), 'recorded_effects_sha256': recorded_effects_sha, 'component_classes': component_classes, 'skeleton_sockets': skeleton_sockets, 'recorded_classes': recorded, 'actors': actors,
           'particles': particles, 'materials': materials, 'meshes': {k: {**v, 'file': mesh_files.get(k)} for k, v in meshes.items()} | {k: {'file': f, 'glb': True, 'slots': []} for k, f in mesh_files.items() if k not in meshes},
           'evidence': 'Native exported metadata, parameters, textures and meshes; Cascade execution and material graphs are evaluated by the app as a documented translation.'}
 (OUT / 'native-vfx.json').write_text(json.dumps(bundle, indent=0), encoding='utf-8')
