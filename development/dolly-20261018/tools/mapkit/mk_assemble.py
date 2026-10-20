@@ -21,7 +21,8 @@ from array import array
 from collections import Counter, OrderedDict
 from pathlib import Path
 
-from mk_common import HERE, game_ref_to_logical, log, logical, map_identity, object_name, read_json, sha256, write_json
+from mk_common import ENGINE_SHAPE_LIBRARY, HERE, game_ref_to_logical, log, logical, map_identity, object_name, read_json, sha256, write_json
+from mk_engine import library_entries
 from mk_export import index_exports
 from mk_glb import Glb, GlbWriter, apply, det3, matmul, png_info, quat_matrix, transpose, ue_to_gltf_node
 
@@ -452,7 +453,8 @@ def build_scene(out, code, map_path, product, rows, census, variants, index, cap
         mesh_rows.append(dict(variant_id=vid, mesh_index=mi, source_mesh=v['mesh'], source_glb=index['glb'][logical(v['mesh']).lower()]['path'],
                               source_sha256=index['glb'][logical(v['mesh']).lower()]['sha256'], primitives=len(prims),
                               triangles=sum(src.prims[k]['triangles'] for k in range(len(src.prims))), mapping=src.method,
-                              lightmap_channel=src.lightmap_channel, notes=src.notes))
+                              lightmap_channel=src.lightmap_channel, notes=src.notes,
+                              geometry_source='engine-shape-library' if index['glb'][logical(v['mesh']).lower()].get('engine_shape') else 'export'))
     for s in sources.values():
         for sp in s.prims:
             sp['lm'] = None
@@ -531,6 +533,8 @@ def build_scene(out, code, map_path, product, rows, census, variants, index, cap
                                        json_bytes=dict(value=json_len, app_cap=APP_JSON_BYTES, fits=json_len <= APP_JSON_BYTES),
                                        positions=dict(value=max(max(abs(x) for x in bounds_min), max(abs(x) for x in bounds_max)), app_cap=1_000_000,
                                                       fits=max(max(abs(x) for x in bounds_min), max(abs(x) for x in bounds_max)) <= 1_000_000)),
+                          engine_shape_placements=sum(1 for p in placements_out if index['glb'][logical(p['mesh']).lower()].get('engine_shape')),
+                          engine_shape_library=index.get('engine_shapes'),
                           lightmap_uv_floats=len(lm_floats), material_status=dict(Counter(r['status'] for r in material_rows)),
                           alpha_modes=dict(Counter(r['alpha_mode'] for r in material_rows)), untextured_materials=sum(1 for r in material_rows if not r['texture']))
     write_json(scene_dir / f'{code.lower()}-{product}.evidence.json', dict(schema='mapkit-scene-evidence/1', summary=summary,
@@ -547,18 +551,25 @@ def assemble_sample(out, map_path, keys, cap_max=384):
     census, placements = read_json(census_path), read_json(plan_path)
     variants = {v['variant_id']: v for v in read_json(out / 'plan' / 'variants.json')}
     index = index_exports(out, f'map-{code.lower()}-')
+    shape_rows, index['engine_shapes'] = library_entries(ENGINE_SHAPE_LIBRARY, census)
+    for stem, row in shape_rows.items():
+        index['glb'].setdefault(stem, row)
     want = {tuple(k) for k in keys}
     rows = [p for p in placements if (p['level'], p['owner'], p['component'], p['instance_index']) in want]
     return build_scene(out, code, map_path, 'sample', rows, census, variants, index, cap_max, None, sha256(census_path), sha256(plan_path))
 
 
-def assemble(out, map_path, cap_max=384, display=None):
+def assemble(out, map_path, cap_max=384, display=None, engine_shapes=None):
     code, _ = map_identity(map_path)
     out = Path(out)
     census_path, plan_path = out / 'census' / 'census.json', out / 'plan' / 'placements.json'
     census, placements = read_json(census_path), read_json(plan_path)
     variants = {v['variant_id']: v for v in read_json(out / 'plan' / 'variants.json')}
     index = index_exports(out, f'map-{code.lower()}-')
+    shape_rows, index['engine_shapes'] = library_entries(engine_shapes or ENGINE_SHAPE_LIBRARY, census)
+    for stem, row in shape_rows.items():
+        index['glb'].setdefault(stem, row)
+    log(f'engine-shape library: {sum(1 for e in index["engine_shapes"] if e["used"])} usable of {len(index["engine_shapes"])}')
     log(f'export index: {len(index["glb"])} meshes, {len(index["json"])} material parameter files, {len(index["png"])} textures, '
         f'{len(index["props"])} property chains, {len(index["failed"])} failed items')
     census_sha, plan_sha = sha256(census_path), sha256(plan_path)
@@ -576,7 +587,7 @@ def assemble(out, map_path, cap_max=384, display=None):
 def clean_cache(out):
     """Deletes this tool's own resized-image cache once the scene GLB exists (the images are embedded in it)."""
     out = Path(out)
-    if not (out / 'scene' / 'scene-manifest.json').exists():
+    if not (out / 'scene' / 'scene-manifest.json').exists() and not any((out / 'scene').glob('*-sample.glb')):
         raise SystemExit('no assembled scene yet; keeping the cache')
     cache = out / 'assemble-cache'
     if cache.exists():

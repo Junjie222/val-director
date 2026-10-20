@@ -181,8 +181,13 @@ def verify(out, map_path, probe_census=None, binding_census_path=None):
         check(results, 'SceneCheck (app importer rules, SharpGLTF Strict): no refusal', not sc.get('Refusals'), sc.get('Refusals'))
         check(results, 'SceneCheck world leaves equal the assembler leaf count (the app leaf pin for this scene)',
               sc.get('WorldLeaves') == evidence['summary']['leaves'], dict(scenecheck=sc.get('WorldLeaves'), assembler=evidence['summary']['leaves']))
+    sky_path = scene / f'{code.lower()}-sky.glb'
+    sky_check = run_scenecheck(sky_path, scene) if sky_path.exists() else None
+    if sky_check is not None:
+        check(results, 'sky GLB: SceneCheck (app importer rules) no refusal', not sky_check['report'].get('Refusals'), sky_check['report'].get('Refusals'))
     summary = dict(schema='mapkit-verification/1', map=map_path, glb=str(glb_path), sha256=sha256(glb_path), bytes=len(data),
-                   app_triangle_cap_needed=None if fits else triangles, scenecheck=scenecheck,
+                   app_triangle_cap_needed=None if fits else triangles, scenecheck=scenecheck, sky_scenecheck=sky_check,
+                   engine_shape_placements=evidence['summary'].get('engine_shape_placements'),
                    nodes=len(nodes), leaves=leaves, triangles=triangles, pixels=pixels,
                    passed=sum(r['passed'] for r in results), checks=len(results),
                    failed=[r['check'] for r in results if not r['passed']], results=results)

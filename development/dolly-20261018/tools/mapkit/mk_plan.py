@@ -29,7 +29,7 @@ NON_ART_OWNER = re.compile(r'(?i)(volume|blocking|killzone|barrier|spawnbarrier|
 BLOCKER_NAME = re.compile(r'(?i)(light|shadow)_?blocker|blocker')
 SKY_NAME = re.compile(r'(?i)sky_?(dome|box|sphere)')
 VFX_MESH = re.compile(r'(?i)/(SM_Glow_[^/]*|[^/]*LightShaft[^/]*|[^/]*GodRay[^/]*)\.uasset$')
-BASIC_SHAPES = 'Engine/Content/BasicShapes/'
+BASIC_SHAPES = ENGINE_SHAPES = 'Engine/Content/BasicShapes/'
 EXPORTABLE = 'ShooterGame/Content/'  # AgentAssetExport accepts game content paths only (engine packages are refused)
 
 
@@ -86,8 +86,10 @@ def classify_component(c, level_cls, meshes):
         return 'gameplay-actor', False, 'gameplay/volume actor class or name'
     if c.get('InstanceCount') == 0:
         return 'no-instances', False, 'instanced component with zero instances'
+    if mesh_path.startswith(ENGINE_SHAPES):
+        return 'art', True, 'static art placement on an engine BasicShapes mesh (geometry from the engine-shape library; the exporter reads game content only)'
     if not mesh_path.startswith(EXPORTABLE):
-        return 'engine-mesh', False, 'engine package (BasicShapes etc.): the approved exporter accepts ShooterGame/Content only'
+        return 'engine-mesh', False, 'engine package outside BasicShapes: the approved exporter accepts ShooterGame/Content only'
     return 'art', True, 'static art placement'
 
 
@@ -136,19 +138,24 @@ def plan(out, map_path, mesh_batch=80, material_batch=120):
                     include=include, reason=reason, map_build_data_ids=c.get('MapBuildDataIds'),
                     lightmap_coordinate_index=mesh.get('LightMapCoordinateIndex'), detail_mode=(c.get('Flags') or {}).get('DetailMode'),
                     translation=c.get('TranslationUECm'), rotation=c.get('RotationUEQuat'), scale=c.get('Scale3D'),
-                    basis=c.get('WorldBasisPointsUECm'), instanced=matrices is not None)
+                    basis=c.get('WorldBasisPointsUECm'), instanced=matrices is not None,
+                    geometry_source=('engine-shape-library' if (c.get('Mesh') or '').startswith(ENGINE_SHAPES) else 'export') if include else None)
         for i in range(count):
             row = dict(base, instance_index=i)
             if matrices is not None:
                 row['instance_matrix'] = matrices[i]
             placements.append(row)
     placements.sort(key=lambda r: (r['level_order'], r['owner'] or '', r['component'] or '', r['instance_index']))
-    wanted = [v for v in variants.values()]
+    # Exported meshes and their materials form the main batches; materials used only on engine-shape placements go to their own
+    # job, so adding the engine-shape library never recomposes (renames) the main batches of a map that already exported them.
+    wanted = [v for v in variants.values() if v['mesh'].startswith(EXPORTABLE)]
+    shape_variants = [v for v in variants.values() if v['mesh'].startswith(ENGINE_SHAPES)]
     mesh_list = sorted({v['mesh'] for v in wanted})
     material_list = sorted({m for v in wanted for m in v['materials'] if m and m.startswith(EXPORTABLE)})
-    unexportable_materials = sorted({m for v in wanted for m in v['materials'] if m and not m.startswith(EXPORTABLE)})
+    shape_materials = sorted({m for v in shape_variants for m in v['materials'] if m and m.startswith(EXPORTABLE)} - set(material_list))
+    unexportable_materials = sorted({m for v in wanted + shape_variants for m in v['materials'] if m and not m.startswith(EXPORTABLE)})
     jobs = []
-    for kind, items, size in (('mesh', mesh_list, mesh_batch), ('mat', material_list, material_batch)):
+    for kind, items, size in (('mesh', mesh_list, mesh_batch), ('mat', material_list, material_batch), ('mat-engine', shape_materials, material_batch)):
         for start in range(0, len(items), size):
             rows = [dict(kind='static_mesh', path=p, materials=False, materialProperties=False) if kind == 'mesh'
                     else dict(kind='material_instance', path=p, textures=True) for p in items[start:start + size]]
@@ -172,7 +179,9 @@ def plan(out, map_path, mesh_batch=80, material_batch=120):
                    placements_by_class=dict(Counter(p['cls'] for p in placements)),
                    placements_by_level_and_class={f'{k[0]}|{k[1]}': v for k, v in sorted(by_level.items())},
                    variants=len(variants), art_variants=sum(1 for v in variants.values() if v['cls'] == 'art'),
-                   unique_meshes=len(mesh_list), unique_materials=len(material_list), unexportable_materials=unexportable_materials,
+                   unique_meshes=len(mesh_list), unique_materials=len(material_list) + len(shape_materials), unexportable_materials=unexportable_materials,
+                   engine_shape_placements=sum(1 for p in inc if p.get('geometry_source') == 'engine-shape-library'),
+                   engine_shape_meshes=sorted({v['mesh'] for v in shape_variants}),
                    included_triangles=tri, app_triangle_budget=3_200_000,
                    ignored_override_slots=sum(len(p['ignored_overrides']) for p in inc), jobs=jobs,
                    rules=dict(levels=[dict(pattern=p, cls=c, include=i) for p, c, i in LEVEL_RULES],

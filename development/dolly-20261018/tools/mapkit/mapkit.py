@@ -12,6 +12,7 @@ Validation against an existing scene (e.g. Pearl), without re-exporting the map:
     python mapkit.py census  --map /Game/Maps/Pitt/Pitt --out <task-5>\\map-pitt-pass
     python mapkit.py plan    --map /Game/Maps/Pitt/Pitt --out <task-5>\\map-pitt-pass
     python mapkit.py sample  --out <task-5>\\map-pitt-pass --reference "<Pearl GLB>"   (re-exports ~32 placements only)
+    python mapkit.py engine-shapes --out <task-5>\\map-pitt-pass --reference "<Pearl GLB>"   (engine BasicShapes library for every map)
     python mapkit.py compare --out <task-5>\\map-pitt-pass --reference "<Pearl GLB>"
 Never writes into the install, the repo, existing passes or packages; all outputs go under --out."""
 import argparse
@@ -50,7 +51,7 @@ def census(out, map_path):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('stage', choices=['run', 'census', 'plan', 'export', 'assemble', 'verify', 'sample', 'compare', 'clean-cache'])
+    ap.add_argument('stage', choices=['run', 'census', 'plan', 'export', 'assemble', 'verify', 'sample', 'compare', 'engine-shapes', 'clean-cache'])
     ap.add_argument('--map', help='map package path, e.g. /Game/Maps/Rook/Rook (Corrode) or /Game/Maps/Pitt/Pitt (Pearl)')
     ap.add_argument('--out', required=True, help='new or resumable output folder, e.g. <task-5>\\map-rook-pass')
     ap.add_argument('--only', nargs='*', help='export: only jobs whose name starts with one of these')
@@ -60,10 +61,11 @@ def main(argv=None):
     ap.add_argument('--binding-census', help='verify: a later census run of the same map that records MeshBinding, when the plan census predates it (must match it otherwise)')
     ap.add_argument('--sample-count', type=int, default=32, help='sample: number of reference placements to re-export and compare')
     ap.add_argument('--reference', help='compare: reference scene GLB (e.g. the Pearl app scene)')
+    ap.add_argument('--engine-shapes', help='assemble: engine-shape library JSON (default MVM_ENGINE_SHAPES or <task-5>/map-pitt-pass/engine-shapes/engine-shapes.json)')
     ap.add_argument('--display-name', help='assemble: public map name for the scope note (e.g. Corrode)')
     args = ap.parse_args(argv)
     out = Path(args.out)
-    if args.stage in ('verify', 'compare', 'sample', 'clean-cache', 'assemble', 'export') and not args.map:
+    if args.stage in ('verify', 'compare', 'sample', 'clean-cache', 'assemble', 'export', 'engine-shapes') and not args.map:
         manifest = out / 'mapkit-map.json'
         if manifest.exists():
             args.map = read_json(manifest)['map']
@@ -88,7 +90,7 @@ def main(argv=None):
             raise SystemExit('export incomplete; rerun the same command to resume')
     if args.stage in ('assemble', 'run'):
         from mk_assemble import assemble
-        assemble(out, args.map, args.texture_cap, args.display_name)
+        assemble(out, args.map, args.texture_cap, args.display_name, args.engine_shapes)
     if args.stage in ('verify', 'run'):
         from mk_verify import verify
         verify(out, args.map, read_json(args.probe_census) if args.probe_census else None, args.binding_census)
@@ -104,6 +106,11 @@ def main(argv=None):
     if args.stage == 'compare':
         from mk_verify import compare
         compare(out, args.map, args.reference)
+    if args.stage == 'engine-shapes':
+        from mk_engine import engine_shapes
+        if not args.reference:
+            raise SystemExit('--reference (the app scene that holds the engine BasicShapes meshes) is required')
+        engine_shapes(out, args.reference)
     if args.stage == 'clean-cache':
         from mk_assemble import clean_cache
         clean_cache(out)

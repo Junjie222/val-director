@@ -1,7 +1,7 @@
 """Shared configuration and helpers for mapkit (stdlib only).
 
 Paths default to this machine's task-5 layout and can be overridden with environment variables (MVM_TASK5, MVM_PAKS,
-MVM_BUNDLE, MVM_USMAP, MVM_RUN_LOCKED, MVM_AGENT_EXPORT, MVM_MAP_CENSUS, MVM_SCENECHECK). Nothing here touches the game install except
+MVM_BUNDLE, MVM_USMAP, MVM_RUN_LOCKED, MVM_AGENT_EXPORT, MVM_MAP_CENSUS, MVM_SCENECHECK, MVM_ENGINE_SHAPES). Nothing here touches the game install except
 through the two approved, read-only tools, and both always run under run-locked.ps1 (machine-wide mutex, refuses while
 VALORANT runs)."""
 import hashlib
@@ -20,6 +20,7 @@ USMAP = Path(os.environ.get('MVM_USMAP', str(TASK5 / 'mapping-trial' / 'VALORANT
 RUN_LOCKED = Path(os.environ.get('MVM_RUN_LOCKED', str(TASK5 / 'bodies-pass-20261018' / 'run-locked.ps1')))
 AGENT_EXPORT = Path(os.environ.get('MVM_AGENT_EXPORT', str(TASK5 / 'agent-vfx-pass-20261019' / 'AgentAssetExport' / 'bin-plus' / 'AgentAssetExport.exe')))
 MAP_CENSUS = Path(os.environ.get('MVM_MAP_CENSUS', str(HERE / 'MapCensus' / 'bin' / 'Release' / 'net10.0' / 'MapCensus.exe')))
+ENGINE_SHAPE_LIBRARY = Path(os.environ.get('MVM_ENGINE_SHAPES', str(TASK5 / 'map-pitt-pass' / 'engine-shapes' / 'engine-shapes.json')))
 SCENECHECK = Path(os.environ.get('MVM_SCENECHECK', str(HERE / 'SceneCheck' / 'bin' / 'Release' / 'net10.0' / 'SceneCheck.exe')))
 
 
