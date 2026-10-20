@@ -569,9 +569,9 @@ sealed partial class GpuWorldRenderer
  public int TraceEmissiveMaterials {get;private set;}
  Dictionary<string,(float R,float G,float B,float Mode,int Mask)> LoadEmissive()
  {
-  // Recovered emissive bindings exist for the built-in Pitt scene only; another map's scene gets none (not Pitt's names).
-  if(scene.SourceSha256!=ReplayClip.ExpectedSceneSha256)return new(StringComparer.Ordinal);
-  var folder=Path.Combine(AppContext.BaseDirectory,"source-emissive");var path=Path.Combine(folder,"emissive.json");if(ProjectSession.Hash(path)!=EmissiveSha256)throw new InvalidDataException("Recovered emissive bindings changed.");
+  // Recovered emissive bindings come from the scene's map pack ("emissive" layer; built-in Pitt: emissive.json); a map without them has none.
+  if(mapPack?.Layer("emissive") is not { } layer)return new(StringComparer.Ordinal);
+  var folder=layer.Folder;var path=layer.Path;if(ProjectSession.Hash(path)!=layer.Sha256)throw new InvalidDataException("Recovered emissive bindings changed.");
   using var json=JsonDocument.Parse(File.ReadAllText(path));var result=new Dictionary<string,(float,float,float,float,int)>(StringComparer.Ordinal);
   foreach(var e in json.RootElement.GetProperty("Materials").EnumerateObject())
   {
@@ -598,15 +598,15 @@ sealed partial class GpuWorldRenderer
  public int TraceLamps {get;private set;}
  void BuildLampGrid()
  {
-  // The 897 recovered lamps are Pitt's; another map's scene traces with an empty lamp grid until its map pack provides lamps.
-  if(scene.SourceSha256!=ReplayClip.ExpectedSceneSha256)
+  // Recovered lamps come from the scene's map pack ("lamps" layer; built-in Pitt: 897); a map without them traces with an empty lamp grid.
+  if(mapPack?.Layer("lamps") is not { } lampLayer)
   {
    TraceLamps=0;gridMin=default;gridDim=(1,1,1);
    traceLamps=GL.GenBuffer();GL.BindBuffer(BufferTarget.ShaderStorageBuffer,traceLamps);GL.BufferData(BufferTarget.ShaderStorageBuffer,28*4,new float[28],BufferUsageHint.StaticDraw);
    traceCells=GL.GenBuffer();GL.BindBuffer(BufferTarget.ShaderStorageBuffer,traceCells);GL.BufferData(BufferTarget.ShaderStorageBuffer,2*4,new uint[2],BufferUsageHint.StaticDraw);
    traceLampIndex=GL.GenBuffer();GL.BindBuffer(BufferTarget.ShaderStorageBuffer,traceLampIndex);GL.BufferData(BufferTarget.ShaderStorageBuffer,4,new uint[1],BufferUsageHint.StaticDraw);return;
   }
-  var path=Path.Combine(AppContext.BaseDirectory,"source-lights","pitt-lights.bin");if(ProjectSession.Hash(path)!=LampsSha256)throw new InvalidDataException("Recovered map lights changed.");
+  var path=lampLayer.Path;if(ProjectSession.Hash(path)!=lampLayer.Sha256)throw new InvalidDataException("Recovered map lights changed.");
   var bytes=File.ReadAllBytes(path);if(bytes.Length%(28*4)!=0)throw new InvalidDataException("Map light data size changed.");var data=new float[bytes.Length/4];System.Buffer.BlockCopy(bytes,0,data,0,bytes.Length);
   var count=data.Length/28;TraceLamps=count;if(data.Any(x=>!float.IsFinite(x)))throw new InvalidDataException("Map light data holds a non-finite value.");
   float x0=float.MaxValue,y0=float.MaxValue,z0=float.MaxValue,x1=float.MinValue,y1=float.MinValue,z1=float.MinValue;
@@ -638,8 +638,9 @@ sealed partial class GpuWorldRenderer
  public TraceSettings LoadTraceSettings()
  {
   if(sourceTraceSettings is { } cached)return cached with{SunAngleDeg=TraceSunAngle()};
-  var sunPath=Path.Combine(SourceLighting.Folder,"Pitt_Lighting-Sun-LightComponent0.json");var skyPath=Path.Combine(SourceLighting.Folder,"Pitt_Lighting-SkyLightComponent0.json");
-  if(ProjectSession.Hash(sunPath)!=SourceLighting.SunSha256||ProjectSession.Hash(skyPath)!=SourceLighting.SkySha256)throw new InvalidDataException("Recovered source lighting changed.");
+  if(mapPack?.Layer("sun","sun") is not { } sunLayer||mapPack.Layer("sun","sky") is not { } skyLayer)throw new InvalidOperationException("Path tracing needs the map's recovered lighting (sun, sky and lightmaps); this map's pack has none yet. Use the raster renderer.");
+  var sunPath=sunLayer.Path;var skyPath=skyLayer.Path;
+  if(ProjectSession.Hash(sunPath)!=sunLayer.Sha256||ProjectSession.Hash(skyPath)!=skyLayer.Sha256)throw new InvalidDataException("Recovered source lighting changed.");
   using var sun=JsonDocument.Parse(File.ReadAllText(sunPath));using var sky=JsonDocument.Parse(File.ReadAllText(skyPath));var sp=sun.RootElement.GetProperty("Properties");var kp=sky.RootElement.GetProperty("Properties");
   traceSettingsLoads++;
   return sourceTraceSettings=new(sp.GetProperty("Intensity").GetDouble(),LinearHex(sp.GetProperty("LightColor")),sp.GetProperty("IndirectLightingIntensity").GetDouble(),kp.GetProperty("IndirectLightingIntensity").GetDouble(),TraceSunAngle());
@@ -721,7 +722,7 @@ sealed partial class GpuWorldRenderer
   GL.Uniform1(U("uSunCos"),(float)Math.Cos((lens.CustomLighting?lens.SunAngularSize:settings.SunAngleDeg)*.5*Math.PI/180));GL.Uniform1(U("uSunIndirect"),(float)settings.SunIndirect);GL.Uniform1(U("uSkyIndirect"),(float)settings.SkyIndirect);GL.Uniform1(U("uEmissiveScale"),1f);
   // Realm lighting is reconstructed from its emissive surfaces with a neutral
   // fallback environment, never Pearl's sky capture, lamps or baked irradiance.
-  var skyR=inRealm?(.65f,.65f,.75f):SourceLightmaps.SkyRadiance();GL.Uniform3(U("uSkyLinear"),(float)(skyT.R*skyScale*skyR.Item1),(float)(skyT.G*skyScale*skyR.Item2),(float)(skyT.B*skyScale*skyR.Item3));GL.ActiveTexture(TextureUnit.Texture4);GL.BindTexture(TextureTarget.TextureCubeMap,skyCubeTexture);GL.Uniform1(U("uSkyCube"),4);GL.ActiveTexture(TextureUnit.Texture0);
+  var skyR=inRealm?(.65f,.65f,.75f):SourceLightmaps.SkyRadiance(mapPack!);GL.Uniform3(U("uSkyLinear"),(float)(skyT.R*skyScale*skyR.Item1),(float)(skyT.G*skyScale*skyR.Item2),(float)(skyT.B*skyScale*skyR.Item3));GL.ActiveTexture(TextureUnit.Texture4);GL.BindTexture(TextureTarget.TextureCubeMap,skyCubeTexture);GL.Uniform1(U("uSkyCube"),4);GL.ActiveTexture(TextureUnit.Texture0);
   var fogOn=sourceFog is not null&&(!lens.CustomFog||lens.FogEnabled)&&Environment.GetEnvironmentVariable("MVM_SOURCE_FOG_OFF")!="1"&&(lens.CustomFog||!inRealm);GL.Uniform1(U("uFog"),fogOn?1:0);
   if(fogOn){var fog=EnvironmentFog(lens,sourceFog!);double density=fog.Density/1000,falloff=fog.HeightFalloff/1000;GL.Uniform1(U("uFogCollapsed"),(float)(density*Math.Pow(2,-Math.Max(-127,falloff*(pose.Z-fog.FogHeightCm)))));GL.Uniform1(U("uFogDensity"),(float)density);GL.Uniform1(U("uFogFalloff"),(float)falloff);GL.Uniform1(U("uFogStart"),(float)fog.StartDistanceCm);GL.Uniform1(U("uFogHeight"),(float)fog.FogHeightCm);GL.Uniform1(U("uFogMinOpacity"),(float)(1-fog.MaxOpacity));GL.Uniform3(U("uFogColorLinear"),(float)(fogT.R*fog.InscatteringLinear.R),(float)(fogT.G*fog.InscatteringLinear.G),(float)(fogT.B*fog.InscatteringLinear.B));GL.Uniform3(U("uFogDirLinear"),(float)(sunT.R*fog.DirectionalLinear.R),(float)(sunT.G*fog.DirectionalLinear.G),(float)(sunT.B*fog.DirectionalLinear.B));}
   GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,0,traceNodes);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,1,traceVerts);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,2,traceTris);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,3,traceMats);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,4,traceLamps);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,5,traceCells);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,6,traceLampIndex);

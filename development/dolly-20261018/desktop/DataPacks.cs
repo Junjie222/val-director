@@ -33,10 +33,44 @@ sealed class MapPack
 {
  internal required string Codename {get;init;}internal required string Name {get;init;}internal required bool BuiltIn {get;init;}internal required bool Placeholder {get;init;}
  internal required string ScenePath {get;init;}internal required string SceneSha256 {get;init;}internal int? Leaves {get;init;}internal string? Root {get;init;}internal string Note {get;init;}="";
+ // Map layers (mvm-map-pack-1 "layers"): each is {file, sha256, ...spec} with the file inside the pack, in the same format as the built-in
+ // Pitt file of that layer; "sun" holds two parts, {sun:{file,sha256,outer}, sky:{file,sha256}}. Layers: sun, fog (outer), ibl (face),
+ // lightmaps, volume, mra (count), normals (count), alpha (count), textures (count), colour (count), alpha_textures (count), lamps,
+ // emissive. A map without a layer renders without it (no sun = flat base colour, no lamps/emissive in the tracer); the built-in Pitt
+ // table below names exactly the app folders and pins its loaders always used.
  internal JsonElement Layers {get;init;}
- // Built-in Pitt: every recovered lighting/material layer (sun, shadows, MRA, normals, alpha, textures, fog, IBL, lightmaps, volume,
- // tracer lamps and emissive). Any other map: none yet (its loaders are routed off and the scene renders flat, base colour only).
- internal bool HasSourceLighting=>BuiltIn;
+ internal sealed record LayerFile(string Path,string Sha256,JsonElement Spec)
+ {internal int Count(int fallback)=>Spec.TryGetProperty("count",out var c)&&c.ValueKind==JsonValueKind.Number?c.GetInt32():fallback;internal string? Text(string key)=>Spec.TryGetProperty(key,out var t)&&t.ValueKind==JsonValueKind.String?t.GetString():null;internal string Folder=>System.IO.Path.GetDirectoryName(Path)!;}
+ internal LayerFile? Layer(string name,string? part=null)
+ {
+  if(Layers.ValueKind!=JsonValueKind.Object||!Layers.TryGetProperty(name,out var l)||l.ValueKind!=JsonValueKind.Object)return null;
+  if(part is not null&&(!l.TryGetProperty(part,out l)||l.ValueKind!=JsonValueKind.Object))return null;
+  if(!l.TryGetProperty("file",out var f)||f.GetString() is not { Length: >0 } file||!l.TryGetProperty("sha256",out var s)||s.GetString() is not { Length: 64 } sha)return null;
+  return new(ReplayPacks.Inside(Root??AppContext.BaseDirectory,file),sha.ToLowerInvariant(),l);
+ }
+ readonly Dictionary<string,bool> present=new(StringComparer.Ordinal);
+ internal bool Has(string name)
+ {
+  lock(present)if(present.TryGetValue(name,out var known))return known;
+  var has=name=="sun"?Layer("sun","sun") is not null&&Layer("sun","sky") is not null:Layer(name) is not null;lock(present)present[name]=has;return has;
+ }
+ internal bool HasSourceLighting=>Has("sun");
+ internal static JsonElement PittLayers()=>JsonSerializer.SerializeToElement(new Dictionary<string,object>
+ {
+  ["sun"]=new{sun=new{file="source-lighting/Pitt_Lighting-Sun-LightComponent0.json",sha256=SourceLighting.SunSha256,outer="DirectionalLight'Pitt_Lighting:PersistentLevel.Sun'"},sky=new{file="source-lighting/Pitt_Lighting-SkyLightComponent0.json",sha256=SourceLighting.SkySha256}},
+  ["fog"]=new{file="source-fog/Pitt_Lighting-HeightFogComponent0.json",sha256=SourceFog.FogSha256,outer="ExponentialHeightFog'Pitt_Lighting:PersistentLevel.ExponentialHeightFog4'"},
+  ["ibl"]=new{file="source-ibl/PittHDR_new-PittHDR_new-mip0.bin",sha256=SourceIbl.CubemapSha256,face=SourceIbl.Face},
+  ["lightmaps"]=new{file="source-lightmaps/lightmap-bindings.json",sha256=SourceLightmaps.BindingsSha256},
+  ["volume"]=new{file="source-volume/volume-samples.bin",sha256=GpuWorldRenderer.VolumeSha256},
+  ["mra"]=new{file="source-mra/source-mra-bindings.json",sha256=SourceMraBindings.ManifestSha256,count=353},
+  ["normals"]=new{file="source-normals/source-normal-bindings.json",sha256=SourceNormalBindings.ManifestSha256,count=7},
+  ["alpha"]=new{file="source-alpha/source-alpha-bindings.json",sha256=SourceAlphaBindings.ManifestSha256,count=82,additional=new{file="source-alpha/source-alpha-additional-bindings.json",sha256=SourceAlphaBindings.AdditionalManifestSha256,count=4}},
+  ["textures"]=new{file="source-textures/source-texture-bindings.json",sha256=SourceTextureBindings.ManifestSha256,count=284},
+  ["colour"]=new{file="source-colour/source-colour-bindings.json",sha256=SourceTextureBindings.ColourManifestSha256,count=455},
+  ["alpha_textures"]=new{file="source-alpha-textures/source-alpha-texture-bindings.json",sha256=SourceTextureBindings.AlphaTextureManifestSha256,count=88},
+  ["lamps"]=new{file="source-lights/pitt-lights.bin",sha256=GpuWorldRenderer.LampsSha256},
+  ["emissive"]=new{file="source-emissive/emissive.json",sha256=GpuWorldRenderer.EmissiveSha256}
+ });
  internal string Describe=>Placeholder?$"{Name} ({Codename}) · placeholder footprint, map not built yet":BuiltIn?$"{Name} ({Codename}) · partial B Site":$"{Name} ({Codename})";
 }
 sealed record AgentPack(string Root,IReadOnlyList<JsonElement> Players,IReadOnlyList<JsonElement> Pov)
@@ -64,7 +98,7 @@ static class ReplayPacks
   MovementState=new(Path.Combine(AppContext.BaseDirectory,"source-movement-state","movement-state-data.json"),RecordedMovementState.DataSha256,default),
   Muzzle=new(Path.Combine(AppContext.BaseDirectory,"source-effects","native-muzzle-profiles.json"),NativeMuzzleProfiles.DataSha256,default)
  };
- internal static MapPack Pitt {get;}=new(){Codename="Pitt",Name="Pearl",BuiltIn=true,Placeholder=false,ScenePath=Path.Combine(ReplayClip.DataDirectory,"B Site Replay Slice.glb"),SceneSha256=ReplayClip.ExpectedSceneSha256,Leaves=9271};
+ internal static MapPack Pitt {get;}=new(){Codename="Pitt",Name="Pearl",BuiltIn=true,Placeholder=false,ScenePath=Path.Combine(ReplayClip.DataDirectory,"B Site Replay Slice.glb"),SceneSha256=ReplayClip.ExpectedSceneSha256,Leaves=9271,Root=AppContext.BaseDirectory,Layers=MapPack.PittLayers()};
  // The replay every replay-scoped loader reads. Pearl unless a session opened another replay.
  internal static ReplayPack Active{get{lock(gate)return active??Pearl;}}
  // Selecting another replay rebinds the presentation selectors to its data; re-selecting the active replay changes nothing.

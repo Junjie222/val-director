@@ -42,6 +42,7 @@ static class MultiReplayVerification
    Check(m.PossessedPawnAt(9,605000) is null,"Jett #1596's recorded pawn-0 possession after her pawn closed is not a pawn");
    var shots=ShotEvents.LoadBundled();Check(!ReferenceEquals(shots,pearlShots)&&shots.All.Count==701&&shots.ImpactCount==145&&shots.All.All(s=>s.TimeMs<=608669),"Corrode gunfire: 701 shots, 145 impacts, all inside the replay");
    var abilities=AbilityData.LoadBundled();Check(AbilityData.Available&&abilities.WorldObjects.Count==260&&abilities.EquipmentIntervals.Count==141&&abilities.RealmIntervals.Count==0&&!abilities.WorldObjects.Any(o=>o.Kind.StartsWith("iso_",StringComparison.Ordinal)),"Corrode abilities: 260 objects, 141 equipment intervals, no Iso realm (Iso layers inert)");
+   Check(abilities.EquipmentIntervals.All(e=>m.Players[e.Player].CharacterGuid==e.CharacterGuid),"Corrode ability equipment uses the MatchData player indices");
    var cosmetics=CosmeticData.LoadBundled();Check(cosmetics.AssetTupleCount==52&&cosmetics.WeaponCount==170&&cosmetics.CharacterGuids.SequenceEqual(m.Players.Select(p=>p.CharacterGuid))&&cosmetics.DurationMs==608669,"Corrode cosmetics: 52 tuples, 170 weapons, roster in MatchData order");
    var states=RecordedWeaponState.LoadBundled();var equipped=Enumerable.Range(0,10).Count(p=>states.At(p,60000) is not null);Check(RecordedWeaponState.Available&&equipped>0,"Corrode weapon state answers for equipped players");
    Check(!RecordedInspections.Available&&!RecordedMovementState.Available&&!NativeMuzzleProfiles.Available&&!NativeMuzzlePresentation.Available,"Fail-soft: Corrode inspections, movement modes and native muzzle profiles are off (not regenerated)");
@@ -52,6 +53,9 @@ static class MultiReplayVerification
    var corrodeCard=StudioLauncher.Card(corrode);
    Check(corrodeCard.Supported&&corrodeCard.Title.StartsWith("Corrode (Rook)",StringComparison.Ordinal)&&corrodeCard.Facts.Take(5).SequenceEqual([("Length","10:08"),("Rounds","7"),("Players","10"),("Kills","49"),("First-person spans","none (no owned clip)")])&&corrodeCard.DurationMs==608669,"Corrode start-screen card is derived from its pack");
    facts["CorrodeCard"]=new{corrodeCard.Title,corrodeCard.Subtitle,Facts=corrodeCard.Facts.Select(f=>f.Label+": "+f.Value).ToArray()};
+   // ---- generic map-layer routing (CPU): a pack that is NOT built in, whose layers name the very files of the built-in Pitt table, must
+   // decode exactly the data the built-in loaders decode. This exercises the code path any future map pack uses (Rook has no layers yet).
+   RoutingCheck(Check,facts);GC.Collect();
    // ---- refusals and fail-soft discovery
    var badHash=Copy(corrode,matchSha:new string('0',64));Refused(()=>MatchData.Load(corrode.MatchDirectory,badHash),"A changed match-data pin is refused");
    var noConvention=Copy(corrode,eye:null);Refused(()=>MatchData.Load(corrode.MatchDirectory,noConvention),"Corrode match data without a recorded or manifest eye offset is refused","eye_offset_cm");
@@ -86,6 +90,23 @@ static class MultiReplayVerification
    File.WriteAllText(Path.Combine(root,"multi-replay.json"),JsonSerializer.Serialize(new{Checks=checks,Count=checks.Count,Facts=facts},new JsonSerializerOptions{WriteIndented=true}));
   }
  }
+ static void RoutingCheck(Action<bool,string> Check,Dictionary<string,object?> facts)
+ {
+  var routed=new MapPack{Codename="PittRoutingCheck",Name="Pearl routing check",BuiltIn=false,Placeholder=false,ScenePath=ReplayPacks.Pitt.ScenePath,SceneSha256=ReplayPacks.Pitt.SceneSha256,Leaves=9271,Root=AppContext.BaseDirectory,Layers=MapPack.PittLayers()};
+  string[] kinds=["sun","fog","ibl","lightmaps","volume","mra","normals","alpha","textures","colour","alpha_textures","lamps","emissive"];
+  Check(kinds.All(routed.Has)&&!routed.BuiltIn,"Generic map pack: all 13 layer kinds resolve to pinned files inside the pack folder");
+  Check(SourceLighting.Load(routed)==SourceLighting.Load()&&SourceFog.Load(routed)==SourceFog.Load()&&SourceLightmaps.SkyRadiance(routed)==SourceLightmaps.SkyRadiance(),"Generic route: sun, sky radiance and height fog decode exactly as the built-in loaders");
+  var iblA=SourceIbl.Load(routed);var iblB=SourceIbl.Load();Check(iblA.FaceSize==SourceIbl.Face&&iblA.Rgb.AsSpan().SequenceEqual(iblB.Rgb)&&iblA.Sh9.AsSpan().SequenceEqual(iblB.Sh9)&&iblA.MeanIrradianceLuminance==iblB.MeanIrradianceLuminance,"Generic route: the sky cubemap and its SH9 irradiance are identical");
+  Check(GpuWorldRenderer.ReadVolumeSamples(routed).AsSpan().SequenceEqual(GpuWorldRenderer.ReadVolumeSamples(ReplayPacks.Pitt)),"Generic route: the light volume samples are identical");
+  {var a=SourceLightmaps.Load(routed,routed.SceneSha256);var b=SourceLightmaps.Load(routed.SceneSha256);Check(a.Width==b.Width&&a.Height==b.Height&&a.Levels.Length==b.Levels.Length&&a.Levels.Zip(b.Levels).All(x=>x.First.AsSpan().SequenceEqual(x.Second))&&a.Coefficients.AsSpan().SequenceEqual(b.Coefficients)&&a.Uv.AsSpan().SequenceEqual(b.Uv)&&a.Primitives.Count==b.Primitives.Count&&a.Nodes.Count==b.Nodes.Count,"Generic route: lightmap atlas, coefficients, UVs and node bindings are identical");}
+  {var a=SourceMraBindings.Load(routed);var b=SourceMraBindings.Load();Check(a.FileByMaterial.Count==353&&a.FileByMaterial.OrderBy(x=>x.Key,StringComparer.Ordinal).SequenceEqual(b.FileByMaterial.OrderBy(x=>x.Key,StringComparer.Ordinal))&&a.Textures.Count==b.Textures.Count&&a.Textures.All(t=>b.Textures[t.Key].Rgb.AsSpan().SequenceEqual(t.Value.Rgb)),"Generic route: 353 MRA bindings and their decoded textures are identical");}
+  {var a=SourceNormalBindings.Load(routed);var b=SourceNormalBindings.Load();Check(a.Count==7&&a.Zip(b).All(x=>x.First.Material==x.Second.Material&&x.First.NormalSha256==x.Second.NormalSha256&&x.First.Bgra.AsSpan().SequenceEqual(x.Second.Bgra)),"Generic route: the 7 normal bindings (names from the manifest) are identical");}
+  {var a=SourceAlphaBindings.Load(routed);var b=SourceAlphaBindings.Load();Check(a.Count==86&&a.OrderBy(x=>x.Key,StringComparer.Ordinal).SequenceEqual(b.OrderBy(x=>x.Key,StringComparer.Ordinal)),"Generic route: 82 + 4 additional alpha bindings are identical");}
+  {var a=SourceTextureBindings.Materials(routed);var b=SourceTextureBindings.Materials();Check(a.Count==b.Count&&a.OrderBy(x=>x.Key,StringComparer.Ordinal).SequenceEqual(b.OrderBy(x=>x.Key,StringComparer.Ordinal)),"Generic route: hi-res, colour and alpha texture bindings are identical");facts["RoutedTextureBindings"]=a.Count;}
+  Check(routed.Layer("lamps")!.Path==Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"source-lights","pitt-lights.bin"))&&routed.Layer("emissive")!.Sha256==GpuWorldRenderer.EmissiveSha256,"Generic route: tracer lamps and emissive name the same pinned files");
+  var corrodeMap=ReplayPacks.MapFor("Rook")!;var rookLayers=kinds.Where(corrodeMap.Has).ToArray();facts["RookLayers"]=rookLayers;
+  Check(rookLayers.All(k=>File.Exists(corrodeMap.Layer(k,k=="sun"?"sun":null)!.Path))&&(rookLayers.Length>0||!corrodeMap.HasSourceLighting),rookLayers.Length==0?"The Rook pack has no lighting/material layers yet: it renders flat (base colour); the tracer refuses with a clear reason":"Every Rook layer resolves to a file inside its pack");
+ }
  static ReplayPack Copy(ReplayPack p,string? matchSha=null,double? eye=-1,int? kills=null)=>new()
  {
   Id=p.Id,Title=p.Title,ReplaySha256=p.ReplaySha256,ReplayBytes=p.ReplayBytes,Build=p.Build,DurationMs=p.DurationMs,MapCodename=p.MapCodename,MapName=p.MapName,ReplayPath=p.ReplayPath,BuiltIn=false,Root=p.Root,
@@ -114,7 +135,19 @@ static class MultiReplayVerification
    w.SelectTab(1);w.SelectPlayer(rec);w.SeekTo(povTime);await Settle(w);var frame=w.Current;
    var pov=Path.Combine(root,name+"-player-pov.png");await DollyVerification.CaptureAsync(w,pov);
    Check(frame is {Pov:not PovKind.None}&&frame.Player==rec&&File.Exists(pov),name+": the recording player's recorded POV is shown");
-   return new{TimeMs=time,AlivePlayers=alive.Length,Camera=camera,BodiesDrawn=bodies,w.Gpu.LastPlayerGunsDrawn,PovTimeMs=povTime,PovPlayer=match.Players[rec].Label,PovKind=frame?.Pov.ToString(),FirstPersonWeapon=frame?.FirstPersonWeapon,
+   // Corrode: a close 3P look and the 1P view of every agent added by the agent pack (visual review; KAY/O's face is known to bake dark).
+   var gallery=new List<object>();
+   if(!w.Replay.BuiltIn)foreach(var player in match.Players.Where(p=>p.AgentCodename is "Clay" or "Grenadier" or "Guide" or "Cable" or "Deadeye"))
+   {
+    var t=match.AliveIntervals(player.Index).Select(a=>a.Start+Math.Min(30000,(a.End-a.Start)/2)).First(x=>match.Sample(player.Index,x) is {Alive:true}&&match.PovKindAt(player.Index,x)!=PovKind.None);
+    var s=match.Sample(player.Index,t)!.Value;var yaw=s.ViewYawDeg*Math.PI/180;var fx=Math.Cos(yaw);var fy=-Math.Sin(yaw);var cx3=s.NativeRootCm.X+fx*260;var cy3=s.NativeRootCm.Y+fy*260;
+    w.SelectTab(0);w.SeekTo(t);w.SetFreePoseForChecks(new CameraPose(cx3,cy3,s.NativeRootCm.Z+35,Math.Atan2(s.NativeRootCm.X-cx3,s.NativeRootCm.Y-cy3)*180/Math.PI,-4,0,60));await Settle(w);
+    var third=Path.Combine(root,$"{name}-agent-{player.AgentCodename}-3p.png");await DollyVerification.CaptureAsync(w,third);var bodiesHere=w.Gpu.LastPlayerBodiesDrawn;
+    w.SelectTab(1);w.SelectPlayer(player.Index);w.SeekTo(t);await Settle(w);var f=w.Current;var first=Path.Combine(root,$"{name}-agent-{player.AgentCodename}-1p.png");await DollyVerification.CaptureAsync(w,first);
+    Check(bodiesHere>0&&f is {Pov:not PovKind.None},$"{name}: {player.AgentName} ({player.AgentCodename}) body drawn in 3P and its recorded POV shown");
+    gallery.Add(new{player.Label,player.AgentCodename,TimeMs=t,BodiesDrawn=bodiesHere,FirstPersonWeapon=f?.FirstPersonWeapon,f?.Equipment,Arms=GeneralPovWeapon.PoseInfo(f!)?.Agent,Shots=new[]{Path.GetFileName(third),Path.GetFileName(first)}});
+   }
+   return new{Gallery=gallery,TimeMs=time,AlivePlayers=alive.Length,Camera=camera,BodiesDrawn=bodies,w.Gpu.LastPlayerGunsDrawn,PovTimeMs=povTime,PovPlayer=match.Players[rec].Label,PovKind=frame?.Pov.ToString(),FirstPersonWeapon=frame?.FirstPersonWeapon,
     frame?.Equipment,frame?.MotionEvidence,SceneSha256=w.Gpu.SourceScene.SourceSha256,WorldModels=w.Gpu.WorldModels,w.Gpu.SourceSunEnabled,w.Gpu.SourceLightmapsEnabled,ReplayInfo=w.ReplayInfoText,Screenshots=new[]{Path.GetFileName(shot),Path.GetFileName(pov)}};
   }
   finally{w.AbortOpen();await Task.Delay(300);}

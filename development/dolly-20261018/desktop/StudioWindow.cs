@@ -656,7 +656,7 @@ sealed class StudioWindow : Window
  CampathRenderInfo CampathInfo(long start,long end)
  {
   if(gpu.PlayersEnabled)return new CampathRenderInfo(RenderSettings.PathTraced?"in_house_path_tracer":"opengl_preview_renderer_offscreen",SceneLabel+" + alive players at recorded roots with recorded equipment; body animation, facing and hand attachment inferred",replay.TracksSha256,[],false,null,gpu.SourceScene.SourceSha256);
-  var actor=actorShown&&start<=RecordedSecondActor.EndMs&&end>=RecordedSecondActor.StartMs;
+  var actor=actorShown&&replay.BuiltIn&&start<=RecordedSecondActor.EndMs&&end>=RecordedSecondActor.StartMs;
   return new CampathRenderInfo(RenderSettings.PathTraced?"in_house_path_tracer":"opengl_preview_renderer_offscreen",actor?"static "+SceneLabel+" + actor 968 recorded root track (run/idle pose and facing inferred); match data not drawn":"static "+SceneLabel+"; match data not drawn",actor?RecordedSecondActor.TrackSha256:null,[],false,null,gpu.SourceScene.SourceSha256);
  }
  internal async Task<string?> RenderSequenceAsync(bool authored,bool withCrosshair)

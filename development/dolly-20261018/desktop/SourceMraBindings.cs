@@ -15,17 +15,19 @@ static class SourceMraBindings
  public sealed record Texture(string File,int Width,int Height,byte[] Rgb);
  public sealed record Set(IReadOnlyDictionary<string,string> FileByMaterial,IReadOnlyDictionary<string,Texture> Textures);
  public static string Folder=>Path.Combine(AppContext.BaseDirectory,"source-mra");
- static string Safe(string file)
+ static string Safe(string folder,string file)
  {
   if(file.Length==0||Path.IsPathRooted(file)||file!=Path.GetFileName(file))throw new InvalidDataException($"Source MRA file name refused: {file}.");
-  return Path.Combine(Folder,file);
+  return Path.Combine(folder,file);
  }
- public static Set Load()
+ public static Set Load()=>Load(ReplayPacks.Pitt);
+ // The map pack's "mra" layer (built-in Pitt: 353 bindings); the manifest's SceneSha256 must be the map's scene.
+ public static Set Load(MapPack map)
  {
-  var manifest=Path.Combine(Folder,"source-mra-bindings.json");
-  if(ProjectSession.Hash(manifest)!=ManifestSha256)throw new InvalidDataException("Source MRA binding manifest changed.");
+  var layer=map.Layer("mra")??throw new InvalidDataException("This map has no recovered MRA bindings.");var manifest=layer.Path;var folder=layer.Folder;string Safe(string file)=>SourceMraBindings.Safe(folder,file);
+  if(ProjectSession.Hash(manifest)!=layer.Sha256)throw new InvalidDataException("Source MRA binding manifest changed.");
   using var json=JsonDocument.Parse(File.ReadAllText(manifest));var root=json.RootElement;
-  if(root.GetProperty("SceneSha256").GetString()!=ReplayClip.ExpectedSceneSha256)throw new InvalidDataException("Source MRA bindings target a different scene.");
+  if(root.GetProperty("SceneSha256").GetString()!=map.SceneSha256)throw new InvalidDataException("Source MRA bindings target a different scene.");
   var byMaterial=new Dictionary<string,string>(StringComparer.Ordinal);var files=new Dictionary<string,string>(StringComparer.Ordinal);var checks=new List<(string Path,string Hash,string Name,string Mra)>();
   foreach(var item in root.GetProperty("Bindings").EnumerateArray())
   {
@@ -34,7 +36,7 @@ static class SourceMraBindings
    if(files.TryGetValue(file,out var known)&&known!=hash)throw new InvalidDataException($"Conflicting hashes for {file}.");files[file]=hash;
    checks.Add((Safe(item.GetProperty("MaterialFile").GetString()!),item.GetProperty("MaterialSha256").GetString()!,name,item.GetProperty("Mra").GetString()!));
   }
-  if(byMaterial.Count!=353)throw new InvalidDataException("Source MRA manifest is incomplete.");
+  if(byMaterial.Count!=layer.Count(-1))throw new InvalidDataException("Source MRA manifest is incomplete.");
   var errors=new ConcurrentBag<string>();
   Parallel.ForEach(checks,c=>
   {

@@ -8,17 +8,20 @@ static class SourceIbl
 {
  public const string CubemapSha256="2086b48b89cd3df1ef38d36f78f5f5d3cd618604eed9e68ad2b545471640923f";
  public const int Face=64;
- public sealed record Ibl(float[] Rgb,float[] Sh9,double MeanIrradianceLuminance);
+ public sealed record Ibl(float[] Rgb,float[] Sh9,double MeanIrradianceLuminance){public int FaceSize {get;init;}=Face;}
  static (double X,double Y,double Z) Direction(int f,double u,double v)
  {
   double sc=2*u-1,tc=2*v-1;
   return f switch{0=>(1,-tc,-sc),1=>(-1,-tc,sc),2=>(sc,1,tc),3=>(sc,-1,-tc),4=>(sc,-tc,1),_=>(-sc,-tc,-1)};
  }
  static double[] Basis(double x,double y,double z)=>[.282095,.488603*y,.488603*z,.488603*x,1.092548*x*y,1.092548*y*z,.315392*(3*z*z-1),1.092548*x*z,.546274*(x*x-y*y)];
- public static Ibl Load()
+ public static Ibl Load()=>Load(ReplayPacks.Pitt);
+ // The map pack's "ibl" layer: raw PF_FloatRGBA mip 0 of the SkyLight cubemap, "face" texels per side (built-in Pitt: 64).
+ public static Ibl Load(MapPack map)
  {
-  var path=Path.Combine(AppContext.BaseDirectory,"source-ibl","PittHDR_new-PittHDR_new-mip0.bin");
-  if(ProjectSession.Hash(path)!=CubemapSha256)throw new InvalidDataException("Recovered sky cubemap changed.");
+  var layer=map.Layer("ibl")??throw new InvalidDataException("This map has no recovered sky cubemap.");var path=layer.Path;var Face=layer.Count(SourceIbl.Face);
+  if(Face is <4 or >512)throw new InvalidDataException("Sky cubemap face size is out of range.");
+  if(ProjectSession.Hash(path)!=layer.Sha256)throw new InvalidDataException("Recovered sky cubemap changed.");
   var raw=File.ReadAllBytes(path);if(raw.Length!=Face*Face*6*8)throw new InvalidDataException("Sky cubemap size changed.");
   var rgb=new float[Face*Face*6*3];
   for(var i=0;i<Face*Face*6;i++)for(var c=0;c<3;c++){var h=(Half)BitConverter.ToHalf(raw,i*8+c*2);var v=(float)h;if(!float.IsFinite(v)||v<0)throw new InvalidDataException("Sky cubemap holds a non-finite or negative texel.");rgb[i*3+c]=v;}
@@ -39,6 +42,6 @@ static class SourceIbl
    total+=.2126*Math.Max(0,e0)+.7152*Math.Max(0,e1)+.0722*Math.Max(0,e2);
   }
   var mean=total/samples;if(!(mean>0))throw new InvalidDataException("Sky cubemap irradiance is zero.");
-  return new(rgb,sh.Select(x=>(float)x).ToArray(),mean);
+  return new(rgb,sh.Select(x=>(float)x).ToArray(),mean){FaceSize=Face};
  }
 }
