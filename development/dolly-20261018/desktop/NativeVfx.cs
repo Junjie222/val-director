@@ -13,7 +13,7 @@ namespace ValorantMvm;
 // particle systems with their authored module properties, material-instance parameters/textures and static meshes. The evaluator is
 // a seekable, stateless translation of Cascade: every particle derives from (effect start, spawn index, seed), so scrubbing either way
 // gives the same frame. Native random state and material graphs are reconstructed; unsupported emitter types are counted, not drawn.
-internal sealed class NativeVfx
+internal sealed partial class NativeVfx
 {
  internal static string DataDirectory=>Path.Combine(AppContext.BaseDirectory,"source-vfx");
  internal static bool Available=>Environment.GetEnvironmentVariable("MVM_NATIVE_VFX_OFF")!="1"&&File.Exists(Path.Combine(DataDirectory,"native-vfx.json"));
@@ -22,16 +22,23 @@ internal sealed class NativeVfx
  // 0_GenericA01_MAT, default false). That they multiply colour/opacity by the mesh vertex colour is inferred from their names.
  internal sealed record Surface(string Key,string Material,string Blend,string Shading,int Width,int Height,byte[] Bgra,double Emissive,double Opacity,Vector3D Tint,bool LuminanceAlpha,string TextureParameter,bool VertexColor=false,bool VertexAlpha=false)
  {internal bool Additive=>Blend.Contains("Additive",StringComparison.Ordinal);internal bool Opaque=>Blend.EndsWith("BLEND_Opaque",StringComparison.Ordinal)||Blend.EndsWith("BLEND_Masked",StringComparison.Ordinal);internal bool Unlit=>Shading.EndsWith("MSM_Unlit",StringComparison.Ordinal);}
- internal sealed record Emitter(int Index,string Name,JsonElement Required,JsonElement Spawn,JsonElement TypeData,JsonElement[] Modules,string? Material,string? Mesh,string Kind,double Duration,int Loops,double Delay,bool DelayFirstLoopOnly,double MaxLife,bool LocalSpace,bool KillOnCompleted,Vector3D Origin,Vector3D RotationDeg);
+ internal sealed record Emitter(int Index,string Name,JsonElement Required,JsonElement Spawn,JsonElement TypeData,JsonElement[] Modules,string? Material,string? Mesh,string Kind,double Duration,int Loops,double Delay,bool DelayFirstLoopOnly,double MaxLife,bool LocalSpace,bool KillOnCompleted,Vector3D Origin,Vector3D RotationDeg,bool KillOnDeactivate=false,string[]? DynamicNames=null)
+ {internal int DynamicIndex(string name)=>DynamicNames is null?-1:Array.FindIndex(DynamicNames,n=>n.Equals(name,StringComparison.OrdinalIgnoreCase));}
  internal sealed record ParticleSystemData(string Path,Emitter[] Emitters,int Disabled);
  internal sealed record Component(string Name,string Type,string? Parent,string? Socket,Vector3D Location,Vector3D RotationDeg,Vector3D Scale,bool Visible,string? Particle,string? Mesh,string?[] Materials,bool AutoActivate=true,string? Binding=null);
  internal sealed record Hud(string Component,string Particle,Vector3D Offset,string? Socket,bool Camera);
- internal sealed record Actor(string Path,Component[] Components,IReadOnlyDictionary<string,double> Scalars,JsonElement Curves,Hud[] HudParticles,IReadOnlyDictionary<string,string> Templates);
+ // Fxc: effect containers the class plays (CDO property or 'AppliedFXC:<component>' / 'EffectClass:<component>' -> FXC package);
+ // Spawners: Comp_FXC_SpawnParticle_Team components (ally/enemy particle templates, spawn scale, stop behaviour); CurveRefs: CDO curve
+ // assets in other packages (smoke expand/contract/blind) as (time, value) keys. All native exported data.
+ internal sealed record Spawner(string Component,string? Ally,string? Enemy,Vector3D Scale,bool StopOnEffectStop,string? StopBehavior);
+ internal sealed record Actor(string Path,Component[] Components,IReadOnlyDictionary<string,double> Scalars,JsonElement Curves,Hud[] HudParticles,IReadOnlyDictionary<string,string> Templates,IReadOnlyDictionary<string,string>? Fxc=null,Spawner[]? Spawners=null,IReadOnlyDictionary<string,(double T,double V)[]>? CurveRefs=null);
  // Colors: the mesh's COLOR_0 as stored (UNORM, no sRGB decode, as UE's VertexColor reads FColor); null when the mesh has no colour stream.
  internal sealed record MeshSection(Point3D[] Positions,Vector3D[] Normals,System.Windows.Point[] Uvs,int[] Indices,int Slot,Vector4[]? Colors=null);
  internal sealed record MeshData(string Path,MeshSection[] Sections,string?[] Slots,Rect3D Bounds);
  // Position is emitter-local (centimetres, UE axes) without the acceleration drift; Drift is the acceleration term, in the same space.
- internal sealed record Particle(Emitter Emitter,Surface? Surface,Point3D Position,Vector3D Drift,Vector3D Velocity,Vector3D Size,double R,double G,double B,double A,double Rotation,int Columns,int Rows,int Frame,int Next,double FrameBlend,Vector3D MeshRotationDeg,string Alignment,string AxisLock,double CameraOffset,double PivotU,double PivotV,double Age,double Life,long Id);
+ // Dynamic: ParticleModuleParameterDynamic values (material DynamicParameter, (1,1,1,1) without the module; names on the emitter);
+ // Team: ParticleModuleTeamColor's colour for the viewer relation (BaseColor for allies/unknown, DefaultEnemyColor for enemies).
+ internal sealed record Particle(Emitter Emitter,Surface? Surface,Point3D Position,Vector3D Drift,Vector3D Velocity,Vector3D Size,double R,double G,double B,double A,double Rotation,int Columns,int Rows,int Frame,int Next,double FrameBlend,Vector3D MeshRotationDeg,string Alignment,string AxisLock,double CameraOffset,double PivotU,double PivotV,double Age,double Life,long Id,Vector4 Dynamic=default,Vector4 Team=default);
  readonly Dictionary<string,ParticleSystemData> systems=new(StringComparer.Ordinal);readonly Dictionary<string,Actor> actors=new(StringComparer.Ordinal);
  readonly Dictionary<string,JsonElement> materials=new(StringComparer.Ordinal);readonly Dictionary<string,(string File,string?[] Slots)> meshFiles=new(StringComparer.Ordinal);readonly Dictionary<string,Surface?> surfaces=new(StringComparer.Ordinal);readonly Dictionary<string,MeshData?> meshes=new(StringComparer.Ordinal);
  readonly string directory;readonly JsonDocument document;
@@ -58,14 +65,18 @@ internal sealed class NativeVfx
    var list=new List<Emitter>();var i=0;var disabled=0;
    foreach(var e in s.Value.GetProperty("emitters").EnumerateArray())
    {
-    var index=i++;var required=Props(Field(e,"required"));if(Field(e,"enabled").ValueKind==JsonValueKind.False||!Bool(required,"bEnabled",true)){disabled++;continue;}
+    // UE's runtime enables an emitter by its LOD level (UParticleLODLevel::bEnabled: FParticleEmitterInstance/HasAnyEnabledLODs); the
+    // required module's own bEnabled is not consulted (engine behaviour, inferred: the smoke cores (Clove CoverLayer, Miks Exterior) carry
+    // LOD enabled with RequiredModule bEnabled false). MVM_VFX_REQUIRED_GATE=1 restores the earlier RequiredModule gate.
+    var index=i++;var required=Props(Field(e,"required"));if(Field(e,"enabled").ValueKind==JsonValueKind.False||RequiredGate&&!Bool(required,"bEnabled",true)){disabled++;continue;}
     var td=Field(e,"typedata");var tdType=Text(td,"type");
     var kind=tdType is null||tdType=="ParticleModuleTypeDataGpu"?"sprite":tdType=="ParticleModuleTypeDataMesh"?"mesh":tdType=="ParticleModuleTypeDataRibbon"?"ribbon":"unsupported";
     var mesh=kind=="mesh"&&Field(Props(td),"Mesh") is {ValueKind:JsonValueKind.Object} meshRef?Package(Text(meshRef,"ObjectPath")):null;if(kind=="mesh"&&(mesh is null||!meshFiles.ContainsKey(mesh)))kind="unsupported";
     var modules=Field(e,"modules").ValueKind==JsonValueKind.Array?e.GetProperty("modules").EnumerateArray().Where(m=>Bool(Props(m),"bEnabled",true)).ToArray():[];
     var lifetimes=modules.Where(m=>Text(m,"type")=="ParticleModuleLifetime").Select(m=>Max(Props(m),"Lifetime")).ToArray();var maxLife=lifetimes.Length==0?0:lifetimes.Max();
     var material=Package(Text(Field(required,"Material"),"ObjectPath"))??Text(e,"material");
-    list.Add(new(index,Text(e,"emitter")??Text(e,"name")??"emitter",required,Props(Field(e,"spawn")),td,modules,material,mesh,kind,Num(required,"EmitterDuration",1) is var duration&&duration>1e-4?duration:double.PositiveInfinity,(int)Num(required,"EmitterLoops",0),Num(required,"EmitterDelay"),Bool(required,"bDelayFirstLoopOnly"),maxLife,Bool(required,"bUseLocalSpace"),Bool(required,"bKillOnCompleted"),Vec(Field(required,"EmitterOrigin")),Rot(Field(required,"EmitterRotation"))));
+    var dynamicNames=modules.Where(m=>Text(m,"type") is "ParticleModuleParameterDynamic" or "ParticleModuleParameterDynamic_Seeded").Select(m=>Field(Props(m),"DynamicParams")).Where(a=>a.ValueKind==JsonValueKind.Array).Select(a=>a.EnumerateArray().Select(x=>Text(x,"ParamName")??"").ToArray()).FirstOrDefault();
+    list.Add(new(index,Text(e,"emitter")??Text(e,"name")??"emitter",required,Props(Field(e,"spawn")),td,modules,material,mesh,kind,Num(required,"EmitterDuration",1) is var duration&&duration>1e-4?duration:double.PositiveInfinity,(int)Num(required,"EmitterLoops",0),Num(required,"EmitterDelay"),Bool(required,"bDelayFirstLoopOnly"),maxLife,Bool(required,"bUseLocalSpace"),Bool(required,"bKillOnCompleted"),Vec(Field(required,"EmitterOrigin")),Rot(Field(required,"EmitterRotation")),Bool(required,"bKillOnDeactivate"),dynamicNames));
    }
    systems[s.Name]=new(s.Name,[..list],disabled);
   }
@@ -80,9 +91,14 @@ internal sealed class NativeVfx
    var scalars=new Dictionary<string,double>(StringComparer.Ordinal);if(Field(a.Value,"scalars").ValueKind==JsonValueKind.Object)foreach(var s in a.Value.GetProperty("scalars").EnumerateObject())if(s.Value.ValueKind==JsonValueKind.Number)scalars[s.Name]=s.Value.GetDouble();
    var hud=Field(a.Value,"hud").ValueKind==JsonValueKind.Array?a.Value.GetProperty("hud").EnumerateArray().Where(h=>Text(h,"particle") is not null).Select(h=>new Hud(Text(h,"component")??"",Text(h,"particle")!,Vec(Field(h,"offset")),Text(h,"socket"),Bool(h,"attach_camera"))).ToArray():[];
    var templates=new Dictionary<string,string>(StringComparer.Ordinal);if(Field(a.Value,"templates").ValueKind==JsonValueKind.Object)foreach(var x in a.Value.GetProperty("templates").EnumerateObject())if(x.Value.ValueKind==JsonValueKind.String)templates[x.Name]=x.Value.GetString()!;
-   actors[a.Name]=new(a.Name,[..comps],scalars,Field(a.Value,"curves"),hud,templates);
+   var fxc=new Dictionary<string,string>(StringComparer.Ordinal);if(Field(a.Value,"fxc").ValueKind==JsonValueKind.Object)foreach(var x in a.Value.GetProperty("fxc").EnumerateObject())if(x.Value.ValueKind==JsonValueKind.String)fxc[x.Name]=x.Value.GetString()!;
+   var spawners=Field(a.Value,"spawners").ValueKind==JsonValueKind.Array?a.Value.GetProperty("spawners").EnumerateArray().Select(x=>new Spawner(Text(x,"component")??"",Text(x,"ally"),Text(x,"enemy"),Vec(Field(x,"scale"),1,1,1),Bool(x,"stop_on_effect_stop"),Text(x,"stop_behavior"))).ToArray():[];
+   var curveRefs=new Dictionary<string,(double T,double V)[]>(StringComparer.Ordinal);if(Field(a.Value,"curve_refs").ValueKind==JsonValueKind.Object)foreach(var x in a.Value.GetProperty("curve_refs").EnumerateObject())if(Field(x.Value,"keys").ValueKind==JsonValueKind.Array)curveRefs[x.Name]=x.Value.GetProperty("keys").EnumerateArray().Select(k=>(Num(k,"time"),Num(k,"value"))).OrderBy(k=>k.Item1).ToArray();
+   actors[a.Name]=new(a.Name,[..comps],scalars,Field(a.Value,"curves"),hud,templates,fxc,spawners,curveRefs);
   }
  }
+ internal static bool RequiredGate=>Environment.GetEnvironmentVariable("MVM_VFX_REQUIRED_GATE")=="1";
+ internal static bool KillOnDeactivateOn=>Environment.GetEnvironmentVariable("MVM_VFX_KILL_ON_DEACTIVATE_OFF")!="1";
  internal static string? Package(string? objectPath){if(objectPath is null)return null;var p=objectPath.Split('\'')[0];var dot=p.LastIndexOf('.');return dot>p.LastIndexOf('/')?p[..dot]:p;}
  internal Actor? ActorFor(string classPath){var p=Package(classPath)??classPath;return actors.TryGetValue(p,out var a)?a:null;}
  internal ParticleSystemData? System(string? path)=>path is not null&&systems.TryGetValue(path,out var s)?s:null;
@@ -106,6 +122,10 @@ internal sealed class NativeVfx
   }
   screenBuffs[material]=result;return result;
  }
+ // Named texture parameters (instance values, then the parent graph's parameter defaults from its description); null when absent.
+ internal string? TextureParam(JsonElement material,string name){var t=Field(Field(material,"texture_params"),name);return Text(t,"file") is { } f?Path.Combine(directory,f):null;}
+ // A parent-graph texture the parameters do not name (CUE4Parse ReferencedTextures), matched by asset name.
+ internal string? ReferencedTexture(JsonElement material,string assetName){var t=Field(Field(material,"textures"),"__referenced__"+assetName);return Text(t,"file") is { } f?Path.Combine(directory,f):null;}
  internal string? TexturePath(JsonElement material,string name){var t=Field(Field(material,"textures"),name);return Text(t,"file") is { } f?Path.Combine(directory,f):null;}
  static double Max(JsonElement p,string name)
  {var d=Field(p,name);var t=Field(d,"Table");var v=Field(t,"Values");if(v.ValueKind==JsonValueKind.Array&&v.GetArrayLength()>0)return v.EnumerateArray().Max(x=>x.GetDouble());return Num(d,"MaxValue",Num(d,"Constant",0));}
@@ -182,7 +202,7 @@ internal sealed class NativeVfx
  // Every live particle of a system `age` seconds after activation. Activation ends at `stopAge` (deactivation): no new spawns,
  // infinite-lifetime particles end there. Positions are emitter-local; callers place them with the owner transform at birth
  // (world-space emitters) or now (local-space emitters).
- internal List<Particle> Evaluate(ParticleSystemData system,double age,int seed,double stopAge=double.PositiveInfinity,int maxPerEmitter=400,Func<double,Point3D>? path=null)
+ internal List<Particle> Evaluate(ParticleSystemData system,double age,int seed,double stopAge=double.PositiveInfinity,int maxPerEmitter=400,Func<double,Point3D>? path=null,bool? ally=null)
  {
   var output=new List<Particle>();if(age<0)return output;
   foreach(var e in system.Emitters)
@@ -193,7 +213,9 @@ internal sealed class NativeVfx
    var completeAt=!once&&e.Loops>0?e.Delay+e.Loops*period-(e.DelayFirstLoopOnly||e.Delay<=0?0:e.Delay):double.PositiveInfinity;_=completeAt;
    var perUnit=e.Modules.FirstOrDefault(m=>Text(m,"type")=="ParticleModuleSpawnPerUnit");var unitSpawn=perUnit.ValueKind==JsonValueKind.Object&&path is not null;
    var rate=!unitSpawn||Bool(Props(perUnit),"bProcessSpawnRate",true)&&!Bool(Props(perUnit),"bIgnoreSpawnRateWhenMoving");
-   void Add(long id,double birth,double loopStart){if(count>=maxPerEmitter)return;var a=t-birth;if(a<0)return;var p=Sample(e,surface,seed,id,a,birth-loopStart,once?t:Math.Min(e.Duration,t-loopStart));if(p is null||double.IsPositiveInfinity(p.Life)&&age>=stopAge)return;output.Add(p);count++;}
+   // bKillOnDeactivate: deactivation (stopAge) kills the emitter's live particles at once (UE KillParticlesForced on Deactivate)
+   var kill=e.KillOnDeactivate&&KillOnDeactivateOn&&age>=stopAge;
+   void Add(long id,double birth,double loopStart){if(count>=maxPerEmitter)return;var a=t-birth;if(a<0)return;var p=Sample(e,surface,seed,id,a,birth-loopStart,once?t:Math.Min(e.Duration,t-loopStart),ally);if(p is null||(kill||double.IsPositiveInfinity(p.Life))&&age>=stopAge)return;output.Add(p);count++;}
    if(unitSpawn){var end=Math.Min(t,stopAge-e.Delay);if(end>0)foreach(var (id,birth) in UnitBirths(e,perUnit,s=>path!(s+e.Delay),double.IsInfinity(lookback)?0:Math.Max(0,t-lookback),end,maxPerEmitter))Add(id,birth,0);}
    var firstLoop=once||double.IsInfinity(lookback)?0:Math.Max(0,(int)Math.Floor((t-lookback)/period)-1);
    for(var loop=firstLoop;loop<=lastLoop&&count<maxPerEmitter;loop++)
@@ -206,9 +228,9 @@ internal sealed class NativeVfx
  }
  // ef = the particle's spawn time in emitter seconds (spawn-module distributions); now = the current emitter time in seconds
  // (update modules with bEmitterTime); rel = age / lifetime (over-life modules).
- Particle? Sample(Emitter e,Surface? surface,int seed,long id,double age,double ef,double now)
+ Particle? Sample(Emitter e,Surface? surface,int seed,long id,double age,double ef,double now,bool? ally=null)
  {
-  double R(int stream)=>Unit(seed,e.Index,id,stream);
+  double R(int stream)=>Unit(seed,e.Index,id,stream);var dynamic=new Vector4(1,1,1,1);var team=default(Vector4);
   double life=0;Vector3D size=new(1,1,1);Vector3D loc=default,vel=default,acc=default;double drag=0;double cr=1,cg=1,cb=1,ca=1;double rot=0,rotRate=0;Vector3D meshRot=default,meshRate=default;double sub=-1;double camOffset=0;double pivotU=.5,pivotV=.5;var axisLock="";double movieFps=0;
   foreach(var m in e.Modules)if(Text(m,"type")=="ParticleModuleLifetime")life=Dist(Props(m),"Lifetime",ef,R(1))?[0]??life;
   var infinite=life<=0;if(!infinite&&age>=life)return null;var rel=infinite?0:age/life;
@@ -250,6 +272,17 @@ internal sealed class NativeVfx
     case "ParticleModuleCameraOffset":camOffset+=Dist(p,"CameraOffset",rel,R(25))?[0]??0;break;
     case "ParticleModulePivotOffset":{var pv=Field(p,"PivotOffset");pivotU=.5+Num(pv,"X");pivotV=.5+Num(pv,"Y");break;}
     case "ParticleModuleOrientationAxisLock":axisLock=Text(p,"LockAxisFlags")??axisLock;break;
+    // ParameterDynamic (user-set values only): spawn-time values at the spawn time, emitter-time values at the current emitter time,
+    // otherwise over the particle's relative life. Other value methods (velocity/auto) keep the material default 1.
+    case "ParticleModuleParameterDynamic":case "ParticleModuleParameterDynamic_Seeded":
+    {
+     var list=Field(p,"DynamicParams");if(list.ValueKind!=JsonValueKind.Array)break;var k=0;
+     foreach(var dp in list.EnumerateArray()){if(k>=4)break;if((Text(dp,"ValueMethod")??"EDPV_UserSet").EndsWith("EDPV_UserSet",StringComparison.Ordinal)&&Dist(dp,"ParamValue",Bool(dp,"bSpawnTimeOnly")?ef:Bool(dp,"bUseEmitterTime")?now:rel,R(40+k)) is { } v){if(k==0)dynamic.X=(float)v[0];else if(k==1)dynamic.Y=(float)v[0];else if(k==2)dynamic.Z=(float)v[0];else dynamic.W=(float)v[0];}k++;}
+     break;
+    }
+    // TeamColor: the module writes its colour into the material's MaterialParameter (TeamColor) by viewer relation. Colour-blind enemy
+    // variants are not modelled; an unknown relation takes BaseColor.
+    case "ParticleModuleTeamColor":{var c=Field(p,ally==false?"DefaultEnemyColor":"BaseColor");if(c.ValueKind==JsonValueKind.Object)team=new((float)Num(c,"R"),(float)Num(c,"G"),(float)Num(c,"B"),(float)Num(c,"A"));break;}
     case "ParticleModuleOrbit":
     {
      var offset=V3(Dist(p,"OffsetAmount",ef,R(26),3),default);var turns=V3(Dist(p,"RotationAmount",ef,R(27),3),default)+V3(Dist(p,"RotationRateAmount",ef,R(28),3),default)*age;
@@ -264,7 +297,7 @@ internal sealed class NativeVfx
   var images=columns*rows;if(movieFps>0)sub=age*movieFps%images;else if(interp.EndsWith("PSUVIM_Random",StringComparison.Ordinal)||interp.EndsWith("PSUVIM_Random_Blend",StringComparison.Ordinal))sub=Math.Floor(R(29)*images);else if(sub<0)sub=interp.EndsWith("PSUVIM_None",StringComparison.Ordinal)?-1:rel*images;
   if(sub<0){sub=0;if(images>1&&interp.EndsWith("PSUVIM_None",StringComparison.Ordinal)){columns=rows=1;images=1;}}
   var frame=Math.Clamp((int)Math.Floor(sub),0,images-1);var blend=interp.Contains("Blend",StringComparison.Ordinal)&&!interp.Contains("Random",StringComparison.Ordinal);var next=blend?Math.Min(frame+1,images-1):frame;var fb=blend?Math.Clamp(sub-Math.Floor(sub),0,1):0;
-  return new(e,surface,position,drift,velocityNow,size,cr,cg,cb,Math.Max(0,ca),(rot+rotRate*age)*2*Math.PI,columns,rows,frame,next,fb,meshRot+meshRate*age,Text(required,"ScreenAlignment")??"PSA_Square",axisLock,camOffset,pivotU,pivotV,age,infinite?double.PositiveInfinity:life,id);
+  return new(e,surface,position,drift,velocityNow,size,cr,cg,cb,Math.Max(0,ca),(rot+rotRate*age)*2*Math.PI,columns,rows,frame,next,fb,meshRot+meshRate*age,Text(required,"ScreenAlignment")??"PSA_Square",axisLock,camOffset,pivotU,pivotV,age,infinite?double.PositiveInfinity:life,id,dynamic,team);
  }
  // UE FRotator (Pitch, Yaw, Roll in degrees) applied to a UE-space vector.
  internal static Vector3D RotateUe(Vector3D v,Vector3D pitchYawRoll)

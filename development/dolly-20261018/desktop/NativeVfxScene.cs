@@ -7,11 +7,14 @@ namespace ValorantMvm;
 // launch and the recorded impact actor (ballistic arc fitted to launch rotation, impact point and impact time), blueprint-script
 // driven transforms (sonar radius), the base S0 asset for meshes a cosmetic binds at runtime, and particle random state.
 // Everything is built in UE space (X forward, Y right, Z up, cm) and converted to the app's native space (Y flipped) at the end.
-internal static class NativeVfxScene
+internal static partial class NativeVfxScene
 {
  // VertexColor: vertex slots 8..10 hold the mesh vertex colour and slot 11 holds -1-alpha (never > -1, so never read as a lightmap row).
- internal sealed record Part(float[] Vertices,int[] Indices,NativeVfx.Surface Surface,System.Numerics.Vector3 Emission,float Alpha,bool Additive,bool Lit,string Kind,string Source,double Depth,bool VertexColor=false)
+ // Smoke: a native smoke-family surface (NativeSmoke.cs) with its per-part look parameters; masked/opaque smoke shells (Shell) draw with
+ // the opaque parts, depth-writing.
+ internal sealed record Part(float[] Vertices,int[] Indices,NativeVfx.Surface Surface,System.Numerics.Vector3 Emission,float Alpha,bool Additive,bool Lit,string Kind,string Source,double Depth,bool VertexColor=false,NativeVfx.SmokeInstance? Smoke=null)
  {
+  internal bool Shell=>Smoke?.Look.Shell==true;
   // ReverseDepthTest materials show only where they are behind scene geometry (seen through walls). Inferred from the native
   // material/parent name: the graph's scene-depth comparison is not exported.
   internal bool ReverseDepth=>Surface.Material.Contains("ReverseDepthTest",StringComparison.Ordinal);
@@ -69,6 +72,7 @@ internal static class NativeVfxScene
    else{var m=Trs((Vector3D)Ue(o.LocationCm),new(o.PitchDeg,o.YawDeg,o.RollDeg),new(1,1,1));at=_=>m;basis="recorded spawn transform";}
    var ally=Ally(o,frame);notes?.Add($"{o.ClassPath} #{o.ActorGuid}: {basis}; viewer {(ally is null?"relation unknown (CDO materials)":ally.Value?"ally":"enemy")}");
    AddActor(parts,vfx,actor,new(at,age,stop,o.ActorGuid,o.ClassPath),active,eye,false,ally);
+   if(NativeVfx.SmokesOn&&(SmokeOnly==0||SmokeOnly==o.ActorGuid)){if(o.Kind=="projectile")AddProjectileEffects(parts,vfx,actor,at,age,stop,o.ActorGuid,o.ClassPath,eye,ally);else if(IsSmokeZone(actor))AddSmokeZone(parts,vfx,actor,o,age,eye,ally,notes);}
   }
   // Owner effects seen in third person: the container's smoke-puff template (ally or FOE variant by the viewing player's team), born
   // at the owner's recorded root when the recorded equipment interval starts. The spawn point inside the blueprint is not executed.
@@ -114,9 +118,11 @@ internal static class NativeVfxScene
   if(owner<0){var agent=Agent(o.ClassPath);var candidates=match.Players.Where(p=>p.AgentCodename==agent).ToArray();if(candidates.Length==1)owner=candidates[0].Index;}
   return owner;
  }
+ // Verification only: when set, every recorded actor is drawn for that viewer relation (true ally, false enemy) whoever is viewing.
+ internal static bool? ViewerAllyOverride;
  static bool? Ally(AbilityData.Object o,ReplayFrame frame)
  {
-  var match=MatchData.LoadBundled();var owner=o.ContextCharacterGuid>0?match.IndexOfGuid(o.ContextCharacterGuid):-1;
+  if(ViewerAllyOverride is { } forced)return forced;var match=MatchData.LoadBundled();var owner=o.ContextCharacterGuid>0?match.IndexOfGuid(o.ContextCharacterGuid):-1;
   if(owner<0){var agent=Agent(o.ClassPath);var candidates=match.Players.Where(p=>p.AgentCodename==agent).ToArray();if(candidates.Length==1)owner=candidates[0].Index;}
   var viewer=frame.PovCharacterGuid>0?match.IndexOfGuid(frame.PovCharacterGuid):match.Players.FirstOrDefault(p=>p.IsRecordingPlayer)?.Index??-1;
   return owner<0||viewer<0?null:match.Players[owner].Team==match.Players[viewer].Team;
@@ -174,10 +180,11 @@ internal static class NativeVfxScene
  }
  static double Interpolate((double T,double V)[] keys,double x)
  {if(x<=keys[0].T)return keys[0].V;for(var i=1;i<keys.Length;i++)if(x<=keys[i].T){var a=keys[i-1];var b=keys[i];return a.V+(b.V-a.V)*(x-a.T)/Math.Max(1e-9,b.T-a.T);}return keys[^1].V;}
- static void AddSystem(List<Part> parts,NativeVfx vfx,NativeVfx.ParticleSystemData system,Owner owner,Point3D eye,bool pov)
+ // smoke: the system belongs to a smoke zone or a projectile cosmetic effect; its smoke-family mesh materials use the native smoke translation.
+ static void AddSystem(List<Part> parts,NativeVfx vfx,NativeVfx.ParticleSystemData system,Owner owner,Point3D eye,bool pov,bool? ally=null,bool smoke=false)
  {
   var now=owner.At(owner.Age);var ribbons=new Dictionary<NativeVfx.Emitter,List<(NativeVfx.Particle P,Point3D C,double Scale)>>();
-  foreach(var p in vfx.Evaluate(system,owner.Age,owner.Seed,owner.StopAge,path:s=>owner.At(s).Transform(new Point3D())))
+  foreach(var p in vfx.Evaluate(system,owner.Age,owner.Seed,owner.StopAge,path:s=>owner.At(s).Transform(new Point3D()),ally:ally))
   {
    if(p.Surface is null)continue;var e=p.Emitter;var m=e.LocalSpace?now:owner.At(owner.Age-p.Age);var scale=ScaleOf(m);
    var center=m.Transform(p.Position);if(e.LocalSpace)center+=m.Transform(p.Drift);else center+=p.Drift;
@@ -194,7 +201,9 @@ internal static class NativeVfxScene
     var world=new Matrix3D();world.Scale(new Vector3D(p.Size.X*scale,p.Size.Y*scale,p.Size.Z*scale));world.Append(orient);world.Translate((Vector3D)center);
     foreach(var section in mesh.Sections)
     {
-     var surface=overrideMaterial?p.Surface:vfx.SurfaceFor(section.Slot<mesh.Slots.Length?mesh.Slots[section.Slot]:null)??p.Surface;
+     var slot=section.Slot<mesh.Slots.Length?mesh.Slots[section.Slot]:null;var slotSurface=overrideMaterial?null:vfx.SurfaceFor(slot);var surface=overrideMaterial?p.Surface:slotSurface??p.Surface;
+     if(smoke&&DeferredDecal(surface))continue;
+     if(smoke&&vfx.SmokeLookFor(slotSurface is null?e.Material:slot) is { } look){AddSmokeMesh(parts,section,world,look,p,surface,center,p.Size.X*scale*MeshRadius(mesh),eye,owner.Source+" / "+system.Path+" / "+e.Name);continue;}
      AddMesh(parts,section,world,surface,p.R,p.G,p.B,p.A,owner.Source+" / "+system.Path+" / "+e.Name,eye,pov,"mesh-particle");
     }
     continue;
