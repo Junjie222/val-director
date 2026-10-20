@@ -235,6 +235,8 @@ static class MultiReplayVerification
   w.SelectTab(0);w.SeekTo(t);w.SetFreePoseForChecks(fightPose);
   var lit=await Grab(w);var bodies=w.Gpu.LastPlayerBodiesDrawn;var lightmapped=w.Gpu.LastLightmappedModelsDrawn;var drawn=w.Gpu.LastWorldDrawn;
   var fight=Path.Combine(root,name+"-fight.png");await DollyVerification.CaptureAsync(w,fight);SavePng(lit.Px,lit.W,lit.H,Path.Combine(root,name+"-fight-lit.png"));
+  var exported=await w.Gpu.CaptureExportFrameAsync(w.Current!,1280,720,CancellationToken.None,false).WaitAsync(TimeSpan.FromSeconds(60));SavePng(exported,1280,720,Path.Combine(root,name+"-fight-export-1280x720.png"));
+  Check(exported.Length==1280*720*4&&MeanLuma(exported)>20,$"{name}: the raster export path (the Render dialog's frames) renders the lit map at 1280x720 (mean luma {MeanLuma(exported):F0})");
   Check(bodies>=2&&lightmapped>0,$"{name}: a fight (kill at {TimelineInk.Clock(kill.TimeMs)}) draws killer and victim bodies on the lightmapped world ({bodies} bodies, {lightmapped:N0} lightmapped of {drawn:N0} world models drawn)");
   var debug=await Grab(w,"MVM_LIGHTMAP_DEBUG","1");var off=await Grab(w,"MVM_SOURCE_LIGHTMAPS_OFF","1");w.SetViewportMode(ViewportDisplayMode.Material);var material=await Grab(w);w.SetViewportMode(ViewportDisplayMode.Lit);await Settle(w);
   // each recovered layer's share of the fight view (mean sRGB of the whole view with that layer off; diagnostic, not a pass/fail rule)
@@ -282,6 +284,10 @@ static class MultiReplayVerification
    var differ=0;for(var i=0;i<traced.Pixels.Length;i+=4)if(Differs(traced.Pixels,lit.Px,i))differ++;
    facts["Rendered"]=new{Samples=StudioWindow.ViewportTraceSamples,w.Gpu.ViewportTraceDone,w.Gpu.ViewportTraceShown,Seconds=clock.Elapsed.TotalSeconds,w.Gpu.TraceTriangles,w.Gpu.TraceBvhNodes,w.Gpu.TraceBuildMs,DifferFromLit=differ,MeanLuma=MeanLuma(traced.Pixels),Shots=new[]{Path.GetFileName(rendered),name+"-fight-rendered-viewport.png"}};
    Check(w.GpuFailure is null&&w.Gpu.ViewportTraceDone&&w.Gpu.ViewportTraceShown>=2&&differ>total/20,$"{name}: Rendered shading path-traces the map with its pack's lighting ({StudioWindow.ViewportTraceSamples} samples in {clock.Elapsed.TotalSeconds:F0} s, {w.Gpu.TraceTriangles:N0} triangles)");
+   // the path-traced export path (Render dialog "High": 256 samples, denoised) at 960x540 for the same frame
+   var exportClock=System.Diagnostics.Stopwatch.StartNew();var tracedExport=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,960,540,256,viewmodel:false).WaitAsync(TimeSpan.FromMinutes(4));SavePng(tracedExport,960,540,Path.Combine(root,name+"-fight-traced-256spp.png"));
+   facts["TracedExport"]=new{Width=960,Height=540,Samples=256,Seconds=Math.Round(exportClock.Elapsed.TotalSeconds,1),Denoised=Environment.GetEnvironmentVariable("MVM_TRACE_DENOISE")!="0",MeanLuma=MeanLuma(tracedExport),Shot=name+"-fight-traced-256spp.png"};
+   Check(tracedExport.Length==960*540*4&&MeanLuma(tracedExport)>20,$"{name}: a path-traced export frame (960x540, 256 samples) renders the lit map in {exportClock.Elapsed.TotalSeconds:F0} s");
   }
   finally{w.Gpu.ViewportTraceFailed-=Failed;w.SetViewportMode(ViewportDisplayMode.Lit);StudioWindow.ViewportTraceSamples=samples;await Settle(w);}
   return facts;
