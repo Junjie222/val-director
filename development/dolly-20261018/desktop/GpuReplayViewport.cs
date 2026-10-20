@@ -112,6 +112,7 @@ sealed class GpuReplayViewport : Grid
  internal int TracePlayerBodiesDrawn=>renderer.TracePlayerBodiesDrawn;
  internal int LastShotMuzzlesDrawn=>renderer.LastShotMuzzlesDrawn;
  internal int LastNativeVfxParts=>renderer.LastNativeVfxParts;internal int LastPovNativeVfxParts=>renderer.LastPovNativeVfxParts;internal IReadOnlyList<string> LastNativeVfxSources=>renderer.LastNativeVfxSources;
+ internal (int Linear,int BackdropCopies,int Plain) LastSmokeDraws=>(renderer.LastSmokeLinearDraws,renderer.LastSmokeBackdropCopies,renderer.LastSmokePlainDraws);
  internal int LastShotTracersDrawn=>renderer.LastShotTracersDrawn;
  internal int LastShotImpactsDrawn=>renderer.LastShotImpactsDrawn;
  internal int LastPovShotMuzzlesDrawn=>renderer.LastPovShotMuzzlesDrawn;

@@ -47,7 +47,7 @@ sealed partial class GpuWorldRenderer
  }
  void SetFx(GpuMaterial material)
  {
-  if(fxModeLoc<0)return;var buff=material.FxMode==2&&NativeVfx.Available?NativeVfx.LoadBundled().ScreenBuff(material.FxMaterial):null;var mode=material.FxMode==3&&material.Smoke is not null?3:material.FxMode==1&&DismissFx() is not null?1:buff is not null?2:0;
+  if(fxModeLoc<0)return;var buff=material.FxMode==2&&NativeVfx.Available?NativeVfx.LoadBundled().ScreenBuff(material.FxMaterial):null;var mode=material.FxMode==3&&material.Smoke is not null&&!SmokeAsMaterialForChecks?3:material.FxMode==1&&DismissFx() is not null?1:buff is not null?2:0;
   if(lastFxMode!=mode){GL.Uniform1(fxModeLoc,mode);lastFxMode=mode;lastFxMaterial=null;}
   if(mode==3){SetSmoke(material.Smoke!);return;}
   if(mode==2&&buff is not null){SetScreenBuff(buff,material.FxMaterial!);return;}

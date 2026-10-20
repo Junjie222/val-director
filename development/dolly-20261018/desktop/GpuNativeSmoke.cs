@@ -11,7 +11,10 @@ namespace ValorantMvm;
 // composites in linear HDR, and the raster composites each layer the same way against a copy of the pixels behind it (SmokeRasterGlsl), so
 // raster and traced frames agree pixel by pixel (MVM_SMOKE_LINEAR_BLEND_OFF=1 = the earlier display-space blend). Shells terminate traced
 // paths as emitters (no shadows: particle components cast none by default). Per-part slot 9 holds the particle DynamicParameter values the
-// material graph itself names (bundle dynamic_names). The combinations below are reconstructions (the graphs are not exported):
+// material graph itself names (bundle dynamic_names). The combinations below are reconstructions (the graphs are not exported). The native
+// values are the parameters, switches and textures; the blend weights, thresholds and remaps that combine them are authored, not native
+// (e.g. Miks smoothstep(0.55,1,N.V), LUT x 0.5, ripple 0.15 + 0.7 r, dissolve (d + 1) x 0.5625 - 0.125, interior team weight 0.35; Clove's
+// DropShadow smoothstep(0, length + 0.1); the TeamColor rim weights f^2 / f^3; Jett's contrast remap and Fresnel reading):
 //  1 Clove cover: ColorTex LUT indexed by the LUT noise (Lut Noise Intensity) plus the smoke detail (SmokeTex_Intensity); Undertone where the
 //    smoke texture is thin (SmokeTex_Undertone); DropShadowColor where the detail one DropShadowLength above is denser (DropShadow_Intensity);
 //    core desaturation by Core_Fresnel_Exponent; Vertical Gradient Intensity and Shadow_Intensity darken the lower half; TeamColor on the rim.
@@ -180,9 +183,16 @@ sealed partial class GpuWorldRenderer
   GL.ActiveTexture(TextureUnit.Texture0);texture=UploadBgra(w,rows.Count,px);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapT,(int)TextureWrapMode.ClampToEdge);fxTextures.Add(key,texture);ResetDrawState();return texture;
  }
  (int A,int B,int Lut,int Noise) SmokeTextures(NativeVfx.SmokeLook look)=>(FxTexture(look.A,255),FxTexture(look.B,128),SmokeLutTexture(look),FxTexture(look.Noise,128));
+ // Outside Lit (the Material display mode; Solid and Wireframe leave DrawMesh before any material state) the fragment shader returns before
+ // smokeFragment, so a smoke part composites as any straight-alpha material: no backdrop copy, no dual-source factor. (Those early returns
+ // also write the index-1 output as the alpha, so a dual-source state could only ever blend there as One/OneMinusSrcAlpha.)
+ // SmokeAsMaterialForChecks (verification only) draws smoke parts as ordinary materials, the reference for that composite.
+ internal static bool SmokeAsMaterialForChecks;
+ internal int LastSmokeLinearDraws {get;private set;}internal int LastSmokeBackdropCopies {get;private set;}internal int LastSmokePlainDraws {get;private set;}
  void SetSmoke(NativeVfx.SmokeInstance smoke)
  {
-  var linear=SmokeLinearBlend;var exact=linear&&translucentPass&&!smoke.Look.Shell&&!smoke.Look.TwoSided;if(exact)SmokeBackdrop();
+  if(activeDisplayMode!=ViewportDisplayMode.Lit){GL.BlendFunc(BlendingFactor.SrcAlpha,BlendingFactor.OneMinusSrcAlpha);lastNativeAdditive=null;lastFxMaterial=null;LastSmokePlainDraws++;return;}
+  var linear=SmokeLinearBlend;var exact=linear&&translucentPass&&!smoke.Look.Shell&&!smoke.Look.TwoSided;if(exact){SmokeBackdrop();LastSmokeBackdropCopies++;}if(linear)LastSmokeLinearDraws++;
   var (a,b,lut,noise)=SmokeTextures(smoke.Look);
   GL.ActiveTexture(TextureUnit.Texture11);GL.BindTexture(TextureTarget.Texture2D,a);GL.ActiveTexture(TextureUnit.Texture12);GL.BindTexture(TextureTarget.Texture2D,b);GL.ActiveTexture(TextureUnit.Texture13);GL.BindTexture(TextureTarget.Texture2D,lut);GL.ActiveTexture(TextureUnit.Texture14);GL.BindTexture(TextureTarget.Texture2D,noise);GL.ActiveTexture(TextureUnit.Texture0);
   GL.Uniform1(fxDetailTextureLoc,11);GL.Uniform1(fxFlowLoc,12);GL.Uniform1(fxGradientLoc,13);GL.Uniform1(fxAlphaLoc,14);GL.Uniform4(smkLoc,16,smoke.Params);GL.Uniform1(smkTimeLoc,smokeTime);GL.Uniform1(smkBlendLoc,linear?1:0);GL.Uniform1(smkExactLoc,exact?1:0);

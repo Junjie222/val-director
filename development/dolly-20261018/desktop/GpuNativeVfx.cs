@@ -38,7 +38,7 @@ sealed partial class GpuWorldRenderer
  }
  internal void DrawNativeVfx(ReplayFrame frame)
  {
-  LastNativeVfxParts=0;LastNativeVfxSources=[];if(!NativeVfxEnabled)return;var parts=NativeVfxScene.World(frame);LastNativeVfxParts=parts.Count;LastNativeVfxSources=parts.Select(p=>p.Source).Distinct().ToArray();if(parts.Count==0)return;
+  LastNativeVfxParts=0;LastNativeVfxSources=[];LastSmokeLinearDraws=LastSmokeBackdropCopies=LastSmokePlainDraws=0;if(!NativeVfxEnabled)return;var parts=NativeVfxScene.World(frame);LastNativeVfxParts=parts.Count;LastNativeVfxSources=parts.Select(p=>p.Source).Distinct().ToArray();if(parts.Count==0)return;
   SetSmokeTime(frame.TimeMs/1000d);GL.Enable(EnableCap.DepthTest);GL.DepthFunc(DepthFunction.Lequal);DrawNativeVfxParts(parts);
  }
  // Camera-attached owner effects (e.g. Reyna's Dismiss screen particles) use the world camera's field of view and draw over

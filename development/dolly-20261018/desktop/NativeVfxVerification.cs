@@ -9,7 +9,7 @@ namespace ValorantMvm;
 // impact, and that native parts draw (raster and traced) where the recorded actors are: Sova's recon bolt in flight, stuck and
 // pinging; Reyna's Dismiss body (native material translation) and her first-person Dismiss screen particles; mesh vertex colours
 // (StaticMeshColor/Alpha_aToggle) and the recon bolt's native blend override. Saves same-camera on/off screenshots for review.
-// Modes: all, sova, reyna, vertex-colour, smokes (NativeSmokeVerification.cs).
+// Modes: all, sova, reyna, vertex-colour, smokes, smoke-modes (NativeSmokeVerification.cs).
 static partial class NativeVfxVerification
 {
  static int Changed(byte[] a,byte[] b,int threshold=6){var n=0;for(var i=0;i<Math.Min(a.Length,b.Length);i+=4)if(Math.Abs(a[i]-b[i])+Math.Abs(a[i+1]-b[i+1])+Math.Abs(a[i+2]-b[i+2])>threshold)n++;return n;}
@@ -270,6 +270,7 @@ static partial class NativeVfxVerification
    }
    if(mode is "all" or "sova" or "vertex-colour")await VertexColourAsync();
    if(mode is "all" or "smokes")await SmokesAsync(w,root,stats,Require,Settle,spp);
+   if(mode is "all" or "smoke-modes")await SmokeModesAsync(w,root,stats,Require,Settle,spp);
    passed=true;
   }
   catch(Exception error){failure=error.ToString();throw;}

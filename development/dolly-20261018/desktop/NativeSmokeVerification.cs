@@ -201,4 +201,112 @@ static partial class NativeVfxVerification
   }
   finally{NativeVfxScene.SmokeOnly=0;Environment.SetEnvironmentVariable("MVM_NATIVE_SMOKES_OFF",null);}
  }
+ // --verify-native-vfx <new-dir> smoke-modes (also part of "all"): the real multi-smoke frame, 902.5 s (Miks #20124 and #20136, Clove #20148,
+ // Jett #20176 and #20206 live at once; every smoke drawn, nothing isolated), from the candidate camera that shows the most of them. Lit raster,
+ // the raster export path (CaptureExportFrameAsync: the per-frame renderer of PNG/MP4 exports, 2x2 supersampled target) and traced, smoke on
+ // and off; then the viewport's Material, Solid and Wireframe display modes from the same camera: no backdrop copy or dual-source blend outside
+ // Lit, Material composites the smoke parts as ordinary straight-alpha materials (GpuWorldRenderer.SmokeAsMaterialForChecks), Solid and
+ // Wireframe smoke pixels stay inside their flat-colour range, exports are byte-identical and ignore the viewport mode, and live captures
+ // (repeats, the Material reference) differ only by the 4x MSAA viewport's own repeat noise (Noise).
+ // Also measures the live viewport's GPU frame time with and without the smokes and the CPU cost of building the frame's VFX parts.
+ static async Task SmokeModesAsync(StudioWindow w,string root,Dictionary<string,object> stats,Action<bool,string> Require,Func<Task> Settle,int spp)
+ {
+  var vfx=NativeVfx.LoadBundled();var data=AbilityData.LoadBundled();const long T=902500;
+  var zones=data.WorldObjects.Where(o=>o.Kind=="world_object"&&T>=o.StartMs&&T<o.EndMsExclusive&&vfx.ActorFor(o.ClassPath) is { } a&&NativeVfxScene.IsSmokeZone(a)).OrderBy(o=>o.ActorGuid).ToList();
+  int SmokeParts(int only){NativeVfxScene.SmokeOnly=only;try{return NativeVfxScene.World(new ReplayFrame(T,new CameraPose(0,0,0,0,0,0,90),0,0,false,false,"smoke-modes")).Count(p=>p.Smoke is not null);}finally{NativeVfxScene.SmokeOnly=0;}}
+  var zoneParts=zones.ToDictionary(o=>o.ActorGuid.ToString(System.Globalization.CultureInfo.InvariantCulture),o=>SmokeParts(o.ActorGuid));
+  Require(zones.Select(o=>o.ActorGuid).SequenceEqual(new[]{20124,20136,20148,20176,20206})&&zoneParts.Values.All(n=>n>0),"902.5 s: five recorded smoke zones are live at once (Miks #20124 and #20136, Clove #20148, Jett #20176 and #20206) and each draws native smoke parts");
+  async Task<(byte[] Px,int W,int H,(int Linear,int BackdropCopies,int Plain) Draws)> Shot(bool smokes,int only=0)
+  {
+   Environment.SetEnvironmentVariable("MVM_NATIVE_SMOKES_OFF",smokes?null:"1");NativeVfxScene.SmokeOnly=only;
+   try{await Settle();var c=await w.Gpu.CaptureGpuPixelsAsync();return(c.Pixels,c.Width,c.Height,w.Gpu.LastSmokeDraws);}finally{NativeVfxScene.SmokeOnly=0;Environment.SetEnvironmentVariable("MVM_NATIVE_SMOKES_OFF",null);}
+  }
+  async Task<byte[]> Export(bool smokes){Environment.SetEnvironmentVariable("MVM_NATIVE_SMOKES_OFF",smokes?null:"1");try{return await w.Gpu.CaptureExportFrameAsync(w.Current!,1280,720,CancellationToken.None,false);}finally{Environment.SetEnvironmentVariable("MVM_NATIVE_SMOKES_OFF",null);}}
+  static object Rgb((double R,double G,double B,int N) m)=>new{R=Math.Round(m.R,1),G=Math.Round(m.G,1),B=Math.Round(m.B,1),Pixels=m.N};
+  static double Gap((double R,double G,double B,int N) a,(double R,double G,double B,int N) b)=>Math.Max(Math.Abs(a.R-b.R),Math.Max(Math.Abs(a.G-b.G),Math.Abs(a.B-b.B)));
+  // Repeat captures of the live viewport (4x MSAA) are not bit-exact: they differ by at most 1/255 on a few dozen pixels, with or without
+  // the smokes. Noise() accepts that much (at most 1/255 on at most 0.1% of the pixels); undefined or wrong blending differs far more.
+  static (int N,int Max) Delta(byte[] a,byte[] b){int n=0,max=0;for(var i=0;i+3<Math.Min(a.Length,b.Length);i+=4){var d=Math.Max(Math.Abs(a[i]-b[i]),Math.Max(Math.Abs(a[i+1]-b[i+1]),Math.Abs(a[i+2]-b[i+2])));if(d>0){n++;max=Math.Max(max,d);}}return(n,max);}
+  static bool Noise((int N,int Max) d,byte[] frame)=>d.Max<=1&&d.N<=frame.Length/4/1000;
+  static object Row((int N,int Max) d)=>new{Pixels=d.N,MaxDelta=d.Max};
+  try
+  {
+   var cx=zones.Average(o=>o.LocationCm.X);var cy=zones.Average(o=>o.LocationCm.Y);var cz=zones.Average(o=>o.LocationCm.Z);var target=new Point3D(cx,cy,cz+150);
+   w.SelectTab(0);w.SeekTo(T);w.SetViewportMode(ViewportDisplayMode.Lit);
+   var tried=new List<object>();(CameraPose Pose,int Visible,int Changed,Dictionary<string,int> Zones)? best=null;
+   foreach(var (dx,dy,dz) in new[]{(-2600.0,0.0,1400.0),(2600.0,0.0,1400.0),(0.0,-2600.0,1400.0),(0.0,2600.0,1400.0),(-1900.0,-1900.0,1900.0),(1900.0,1900.0,1900.0),(-1900.0,1900.0,1900.0),(1900.0,-1900.0,1900.0)})
+   {
+    var pose=ReynaKitVerification.LookAt(new Point3D(cx+dx,cy+dy,cz+dz),target,75);w.SetFreePoseForChecks(pose);var off=await Shot(false);var all=await Shot(true);var each=new Dictionary<string,int>();
+    foreach(var o in zones){var one=await Shot(true,o.ActorGuid);each[o.ActorGuid.ToString(System.Globalization.CultureInfo.InvariantCulture)]=Changed(one.Px,off.Px);}
+    var visible=each.Values.Count(n=>n>=1500);var changed=Changed(all.Px,off.Px);tried.Add(new{Pose=pose,Visible=visible,Changed=changed,Zones=each});
+    if(best is null||visible>best.Value.Visible||visible==best.Value.Visible&&changed>best.Value.Changed)best=(pose,visible,changed,each);
+   }
+   var chosen=best!.Value;w.SetFreePoseForChecks(chosen.Pose);
+   // Lit raster (the recorded presentation), all smokes
+   var repeats=new Dictionary<string,object>();stats["SmokeModesRepeats"]=repeats;
+   var litOn=await Shot(true);var litOn2=await Shot(true);var litOff=await Shot(false);var litOff2=await Shot(false);var litChanged=Changed(litOn.Px,litOff.Px);
+   var litRepeat=Delta(litOn.Px,litOn2.Px);var litOffRepeat=Delta(litOff.Px,litOff2.Px);repeats["Lit"]=new{On=Row(litRepeat),Off=Row(litOffRepeat)};
+   Save(litOn.Px,litOn.W,litOn.H,Path.Combine(root,"smoke-modes-lit-on.png"));Save(litOff.Px,litOff.W,litOff.H,Path.Combine(root,"smoke-modes-lit-off.png"));
+   Require(chosen.Visible>=3&&litChanged>=30000,"Multi-smoke frame (Lit raster, same camera, smoke on vs off): at least three of the five smokes each change at least 1,500 pixels on their own, and together at least 30,000");
+   Require(Noise(litRepeat,litOn.Px)&&Noise(litOffRepeat,litOff.Px),"Lit: repeat captures of the multi-smoke frame differ only by the live 4x MSAA viewport's own repeat noise (at most 1/255 on at most 0.1% of the pixels, as without the smokes)");
+   Require(litOn.Draws.Linear>0&&litOn.Draws.BackdropCopies>0&&litOn.Draws.Plain==0,"Lit: the smoke parts take the linear HDR composite (backdrop copies for the one-sided translucent layers)");
+   // raster export path at the smoke time (exports always render Lit)
+   var ex1=await Export(true);var ex2=await Export(true);var exOff=await Export(false);byte[] exMaterial;
+   w.SetViewportMode(ViewportDisplayMode.Material);try{await Settle();exMaterial=await Export(true);}finally{w.SetViewportMode(ViewportDisplayMode.Lit);}
+   Save(ex1,1280,720,Path.Combine(root,"smoke-modes-export-on.png"));Save(exOff,1280,720,Path.Combine(root,"smoke-modes-export-off.png"));
+   var exChanged=Changed(ex1,exOff);var exMean=MeanChanged(ex1,exOff);var litMean=MeanChanged(litOn.Px,litOff.Px);
+   Require(ex1.SequenceEqual(ex2)&&exChanged>=litChanged,"Export path (CaptureExportFrameAsync, 1280x720, 2x2 supersampled): the multi-smoke frame renders deterministically and shows the smokes (at least as many changed pixels as the 960x540 viewport)");
+   Require(Gap(exMean,litMean)<=16,"Export path: the smokes' mean colour matches the live Lit viewport's within 16/255 per channel (same camera)");
+   Require(ex1.SequenceEqual(exMaterial),"Exports render the smokes identically whatever the viewport display mode (exported while the viewport shows Material)");
+   // traced
+   var tOn=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,960,540,spp);Environment.SetEnvironmentVariable("MVM_NATIVE_SMOKES_OFF","1");byte[] tOff;try{tOff=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,960,540,spp);}finally{Environment.SetEnvironmentVariable("MVM_NATIVE_SMOKES_OFF",null);}
+   Save(tOn,960,540,Path.Combine(root,"smoke-modes-traced-on.png"));Save(tOff,960,540,Path.Combine(root,"smoke-modes-traced-off.png"));
+   var tChanged=Changed(tOn,tOff);var both=MeanBoth(litOn.Px,litOff.Px,tOn,tOff);var agree=Agreement(litOn.Px,litOff.Px,tOn,tOff);
+   Require(tChanged>=12000&&both.N>=10000&&Math.Max(Math.Abs(both.Raster.R-both.Traced.R),Math.Max(Math.Abs(both.Raster.G-both.Traced.G),Math.Abs(both.Raster.B-both.Traced.B)))<=30,"Multi-smoke frame traced: the smokes show (at least 12,000 changed pixels) and agree with the raster frame's mean colour where both show them (each channel within 30/255)");
+   // live cost: GPU frame time of the viewport (Lit, smokes on/off; the readback query lags one frame, so the first frames are skipped) and
+   // the CPU time of building the frame's native VFX parts
+   async Task<double> FrameMs(bool smokes)
+   {
+    Environment.SetEnvironmentVariable("MVM_NATIVE_SMOKES_OFF",smokes?null:"1");
+    try{var ms=new List<double>();for(var i=0;i<16;i++){await w.Gpu.CaptureGpuPixelsAsync();if(i>=4&&w.Gpu.LastGpuFrameMs>0)ms.Add(w.Gpu.LastGpuFrameMs);}ms.Sort();return ms.Count==0?0:Math.Round(ms[ms.Count/2],2);}
+    finally{Environment.SetEnvironmentVariable("MVM_NATIVE_SMOKES_OFF",null);}
+   }
+   var gpuOn=await FrameMs(true);var gpuOff=await FrameMs(false);double gpuDisplayBlend;Environment.SetEnvironmentVariable("MVM_SMOKE_LINEAR_BLEND_OFF","1");try{gpuDisplayBlend=await FrameMs(true);}finally{Environment.SetEnvironmentVariable("MVM_SMOKE_LINEAR_BLEND_OFF",null);}
+   var cpu=new List<double>();var frameParts=NativeVfxScene.World(w.Current!);
+   for(var i=0;i<7;i++){var sw=System.Diagnostics.Stopwatch.StartNew();NativeVfxScene.World(w.Current!);cpu.Add(sw.Elapsed.TotalMilliseconds);}cpu.Sort();
+   Require(gpuOn>0&&gpuOff>0,"The live viewport's GPU frame time is measured with and without the smokes");
+   // viewport display modes, same camera
+   var modeRows=new List<object>();
+   foreach(var mode in new[]{ViewportDisplayMode.Material,ViewportDisplayMode.Solid,ViewportDisplayMode.Wireframe})
+   {
+    w.SetViewportMode(mode);var name=mode.ToString().ToLowerInvariant();var on=await Shot(true);var on2=await Shot(true);var off=await Shot(false);var off2=await Shot(false);var changed=Changed(on.Px,off.Px);var repeat=Delta(on.Px,on2.Px);var offRepeat=Delta(off.Px,off2.Px);repeats[mode.ToString()]=new{On=Row(repeat),Off=Row(offRepeat)};var least=mode==ViewportDisplayMode.Wireframe?5000:20000;
+    Save(on.Px,on.W,on.H,Path.Combine(root,$"smoke-modes-{name}-on.png"));Save(off.Px,off.W,off.H,Path.Combine(root,$"smoke-modes-{name}-off.png"));
+    Require(changed>=least,$"{mode}: the smokes are on screen (same camera, smoke on vs off: at least {least:N0} changed pixels)");
+    Require(Noise(repeat,on.Px)&&Noise(offRepeat,off.Px),$"{mode}: repeat captures with the smokes on screen differ only by the live viewport's repeat noise (at most 1/255 on at most 0.1% of the pixels, as without the smokes)");
+    Require(on.Draws.Linear==0&&on.Draws.BackdropCopies==0&&(mode==ViewportDisplayMode.Material?on.Draws.Plain>0:on.Draws.Plain==0),
+     $"{mode}: no smoke part uses the backdrop copy or the dual-source blend outside Lit "+(mode==ViewportDisplayMode.Material?"(each takes the plain straight-alpha blend)":"(the mode draws geometry only)"));
+    object extra;
+    if(mode==ViewportDisplayMode.Material)
+    {
+     GpuWorldRenderer.SmokeAsMaterialForChecks=true;byte[] reference;try{reference=(await Shot(true)).Px;}finally{GpuWorldRenderer.SmokeAsMaterialForChecks=false;}
+     Save(reference,on.W,on.H,Path.Combine(root,"smoke-modes-material-reference.png"));var refDelta=Delta(on.Px,reference);extra=new{Reference=Row(refDelta)};
+     Require(Noise(refDelta,on.Px),"Material: the smoke parts composite as ordinary straight-alpha materials do (against drawing them as ordinary materials: only the viewport's repeat noise, at most 1/255 on at most 0.1% of the pixels)");
+    }
+    else
+    {
+     var (cr,cg,cb)=mode==ViewportDisplayMode.Solid?(159,159,159):(141,192,225);var outside=ChangedWhere(on.Px,off.Px,(r,g,b)=>r>cr||g>cg||b>cb);extra=new{Bound=new[]{cr,cg,cb},OutsideRange=outside};
+     Require(outside<=Math.Max(20,changed/2000),$"{mode}: the smoke pixels stay inside the mode's flat colour range ("+(mode==ViewportDisplayMode.Solid?"grey shading at most 0.62":"the wire colour (0.55, 0.75, 0.88)")+$" over what is behind: channels at most {cr}, {cg}, {cb}; no additive build-up)");
+    }
+    modeRows.Add(new{Mode=mode.ToString(),Changed=changed,Draws=new{on.Draws.Linear,on.Draws.BackdropCopies,on.Draws.Plain},Sha256=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(on.Px)),Extra=extra});
+   }
+   w.SetViewportMode(ViewportDisplayMode.Lit);
+   stats["SmokeModes"]=new{TimeMs=T,ZoneSmokeParts=zoneParts,Pose=chosen.Pose,VisibleZones=chosen.Visible,ZonePixels=chosen.Zones,Candidates=tried,
+    Lit=new{litOn.W,litOn.H,Changed=litChanged,Draws=new{litOn.Draws.Linear,litOn.Draws.BackdropCopies,litOn.Draws.Plain},Mean=Rgb(litMean)},
+    Export=new{Width=1280,Height=720,Changed=exChanged,Mean=Rgb(exMean),MeanGapToLive=Math.Round(Gap(exMean,litMean),1)},
+    Traced=new{Spp=spp,Changed=tChanged,Raster=new{both.Raster.R,both.Raster.G,both.Raster.B},Traced=new{both.Traced.R,both.Traced.G,both.Traced.B},SharedPixels=both.N,PixelMeanAbs=Math.Round(agree.MeanAbs,2),PixelP90=agree.P90},
+    Cost=new{Viewport=$"{litOn.W}x{litOn.H}",GpuFrameMsSmokesOn=gpuOn,GpuFrameMsSmokesOff=gpuOff,GpuFrameMsSmokesDisplayBlend=gpuDisplayBlend,BackdropCopiesPerFrame=litOn.Draws.BackdropCopies,LinearSmokeDraws=litOn.Draws.Linear,CpuVfxPartsMsMedian=Math.Round(cpu[cpu.Count/2],2),Parts=frameParts.Count,SmokeParts=frameParts.Count(p=>p.Smoke is not null)},
+    Modes=modeRows};
+  }
+  finally{NativeVfxScene.SmokeOnly=0;GpuWorldRenderer.SmokeAsMaterialForChecks=false;Environment.SetEnvironmentVariable("MVM_NATIVE_SMOKES_OFF",null);w.SetViewportMode(ViewportDisplayMode.Lit);}
+ }
 }
