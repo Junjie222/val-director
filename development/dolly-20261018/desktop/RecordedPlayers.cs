@@ -24,6 +24,7 @@ sealed class RecordedPlayers
   internal required string Code;internal required string[] Names;internal required int[] Parents,Joints,Core;internal required Trs[] Bind;
   internal required Matrix4x4[] InverseBind;internal required string[] Modes;internal required bool[] Face;internal required Primitive[] Primitives;
   internal readonly Dictionary<string,(Part[] Parts,Matrix4x4 Socket)> Cache=new();internal readonly Queue<string> Order=new();
+  internal readonly Dictionary<string,Matrix4x4[]> Globals=new();internal readonly Queue<string> GlobalOrder=new();
  }
  readonly MatchData match;readonly Dictionary<string,Rig> rigs=new(StringComparer.Ordinal);readonly Dictionary<string,Part[]> weapons=new(StringComparer.Ordinal);readonly Dictionary<string,NVector3> weaponMuzzles=new(StringComparer.Ordinal);
  readonly RecordedWeaponState? weaponStates;readonly CosmeticData? cosmetics;readonly Dictionary<string,Part[]> cosmeticWeapons=new(StringComparer.Ordinal);readonly Queue<string> cosmeticOrder=new();
@@ -294,9 +295,12 @@ sealed class RecordedPlayers
   var (_,socket)=Pose(rigs[match.Players[player].AgentCodename],state);var local=Native(NVector3.Transform(tip,socket),100);var radians=-state.Sample.ViewYawDeg*Math.PI/180;var c=Math.Cos(radians);var s=Math.Sin(radians);var root=state.Sample.NativeRootCm;
   return new(root.X+c*local.X-s*local.Y,root.Y+s*local.X+c*local.Y,PresentationRoot(state).Z+local.Z);
  }
- (Part[] Parts,Matrix4x4 Socket) Pose(Rig rig,AnimationState state)
+ static string PoseKey(AnimationState state,float deathClipLength){var poseAge=state.IsDead?Math.Min(state.DeathAgeMs,(long)Math.Ceiling(deathClipLength*1000)):0;return $"{state.Player}:{state.TimeMs}:{state.DeathTimeMs}:{poseAge}";}
+ // Bone world matrices (glTF space, metres, body-local before yaw/root placement) of the drawn body pose; cached apart from the skinned
+ // parts so attachment lookups do not skin the mesh.
+ Matrix4x4[] Globals(Rig rig,AnimationState state)
  {
-  var weapon=state.Weapon;var poseAge=state.IsDead?Math.Min(state.DeathAgeMs,(long)Math.Ceiling(clips[state.DeathClip].Length*1000)):0;var key=$"{state.Player}:{state.TimeMs}:{state.DeathTimeMs}:{poseAge}";if(rig.Cache.TryGetValue(key,out var cached))return cached;
+  var key=PoseKey(state,state.IsDead?clips[state.DeathClip].Length:0);if(rig.Globals.TryGetValue(key,out var cached))return cached;
   var corePose=CorePose(state);var local=new Matrix4x4[rig.Names.Length];var global=new Matrix4x4[local.Length];var visited=new bool[local.Length];
   for(var i=0;i<local.Length;i++)
   {
@@ -308,7 +312,25 @@ sealed class RecordedPlayers
    if(rig.Names[i] is "Skeleton" or "Root")t=t with{Translation=bind.Translation};local[i]=t.Matrix;
   }
   Matrix4x4 World(int i){if(visited[i])return global[i];visited[i]=true;return global[i]=rig.Parents[i]<0?local[i]:local[i]*World(rig.Parents[i]);}
-  for(var i=0;i<local.Length;i++)World(i);var skin=new Matrix4x4[rig.Joints.Length];for(var i=0;i<skin.Length;i++)skin[i]=rig.InverseBind[i]*global[rig.Joints[i]];
+  for(var i=0;i<local.Length;i++)World(i);rig.Globals.Add(key,global);rig.GlobalOrder.Enqueue(key);while(rig.GlobalOrder.Count>PoseCacheLimitPerAgent*8)rig.Globals.Remove(rig.GlobalOrder.Dequeue());return global;
+ }
+ // A rig bone's frame in UE world space (rows: the bone's UE X, Y, Z axes, then its origin in cm) on the drawn presentation body: the
+ // same pose, yaw and root placement as the body and MuzzleAt. Effect containers attach to these bones by name (Spine4, Head, root);
+ // the pose is the inferred Core-graph locomotion pose, not the agent's native ability montages. Null without a living body.
+ internal Matrix3D? BoneFrameUe(int player,long time,string bone)
+ {
+  if(player<0||player>=match.Players.Count||AnimationAt(player,time) is not {IsDead:false} state||!rigs.TryGetValue(match.Players[player].AgentCodename,out var rig))return null;
+  var index=Array.FindIndex(rig.Names,n=>n.Equals(bone,StringComparison.OrdinalIgnoreCase));if(index<0)return null;var g=Globals(rig,state)[index];
+  var radians=-state.Sample.ViewYawDeg*Math.PI/180;var c=Math.Cos(radians);var s=Math.Sin(radians);var root=state.Sample.NativeRootCm;
+  // glTF -> native is (x,-z,y); native -> UE flips Y. A UE-local axis a maps to glTF (a.X,a.Z,a.Y) before the bone transform.
+  Vector3D Axis(NVector3 gl){var n=Native(NVector3.TransformNormal(gl,g),1);var v=new Vector3D(c*n.X-s*n.Y,s*n.X+c*n.Y,n.Z);if(v.LengthSquared>1e-12)v.Normalize();return new(v.X,-v.Y,v.Z);}
+  var o=Native(NVector3.Transform(NVector3.Zero,g),100);var x=Axis(NVector3.UnitX);var y=Axis(NVector3.UnitZ);var z=Axis(NVector3.UnitY);
+  return new Matrix3D(x.X,x.Y,x.Z,0,y.X,y.Y,y.Z,0,z.X,z.Y,z.Z,0,root.X+c*o.X-s*o.Y,-(root.Y+s*o.X+c*o.Y),PresentationRoot(state).Z+o.Z,1);
+ }
+ (Part[] Parts,Matrix4x4 Socket) Pose(Rig rig,AnimationState state)
+ {
+  var weapon=state.Weapon;var key=PoseKey(state,state.IsDead?clips[state.DeathClip].Length:0);if(rig.Cache.TryGetValue(key,out var cached))return cached;
+  var global=Globals(rig,state);var skin=new Matrix4x4[rig.Joints.Length];for(var i=0;i<skin.Length;i++)skin[i]=rig.InverseBind[i]*global[rig.Joints[i]];
   var parts=new List<Part>();foreach(var p in rig.Primitives)
   {
    var v=new float[p.Positions.Length*12];for(var i=0;i<p.Positions.Length;i++){var point=NVector3.Zero;var normal=NVector3.Zero;for(var j=0;j<4;j++){var at=i*4+j;var w=p.Weights[at];if(w<=0)continue;var matrix=skin[p.Joints[at]];point+=NVector3.Transform(p.Positions[i],matrix)*w;normal+=NVector3.TransformNormal(p.Normals[i],matrix)*w;}normal=normal.LengthSquared()>1e-12f?NVector3.Normalize(normal):NVector3.UnitY;Write(v,i,Native(point,100),Native(normal,1),p.Uv[i]);}

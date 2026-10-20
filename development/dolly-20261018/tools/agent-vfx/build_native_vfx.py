@@ -16,7 +16,8 @@ TASK = P.parent
 TAG = sys.argv[1]
 OUT = P / f'source-vfx-{TAG}'
 if OUT.exists(): raise SystemExit('output exists')
-ROOTS = [*sorted((P / 'export-agents').glob('agent-meta-*')), *sorted((P / 'export-agents').glob('export-deps-*')), *sorted((P / 'export-agents').glob('agent-assets-*')), P / 'export-meta-r1']
+ROOTS = [*sorted((P / 'export-agents').glob('agent-meta-*')), *sorted((P / 'export-agents').glob('export-deps-*')), *sorted((P / 'export-agents').glob('agent-assets-*')), P / 'export-meta-r1',
+         *sorted((P / 'export-agents').glob('rey-deps-*'))]  # rey-deps-*: the Reyna stream's dependency exports (meshes the new containers use)
 ABILITY = TASK / 'studio-polish-pass-20261019' / 'source-abilities' / 'ability-data.json'
 EXPLICIT = [  # character-attached effect containers whose windows come from recorded equipment (not world actors)
     '/Game/Characters/Vampire/S0/Ability_E/FXC_Vampire_E_Escape_Active',
@@ -26,6 +27,30 @@ EXPLICIT = [  # character-attached effect containers whose windows come from rec
     '/Game/Characters/Vampire/S0/VFX/Ability_E/Vampire_E_Hud',
     '/Game/Characters/Vampire/S0/VFX/Ability_E/Vampire_E_1P_birth',
     '/Game/Characters/Vampire/S0/VFX/Ability_E/Vampire_E_Corpse_Orb',
+    # Reyna's remaining kit containers (driven by recorded equipment intervals and recorded soul-orb lifetimes) and their templates
+    '/Game/Characters/Vampire/S0/Ability_E/FXC_Vampire_E_Escape_Active_InvulnOnly',
+    '/Game/Characters/Vampire/S0/Ability_E/FXC_Vampire_X_Escape_Deactivate',
+    '/Game/Characters/Vampire/S0/Ability_E/FXC_Vampire_X_Escape_DeactivateUlt',
+    '/Game/Characters/Vampire/S0/Ability_E/FXC_Vampire_E_Escaped_PoolConsume',
+    '/Game/Characters/Vampire/S0/VFX/Ability_E/Vampire_E_3P_Outro',
+    '/Game/Characters/Vampire/S0/VFX/Ability_E/Vampire_E_3P_Outro_FOE',
+    '/Game/Characters/Vampire/S0/VFX/Ability_E/Vampire_E_3p_Intro',
+    '/Game/Characters/Vampire/S0/VFX/Ability_E/Vampire_E_3p_ChestFlare',
+    '/Game/Characters/Vampire/S0/Ability_X/FXC_Vampire_X_Frenzy_Cast',
+    '/Game/Characters/Vampire/S0/Ability_X/FXC_Vampire_X_Frenzy_WorldPostProcess',
+    '/Game/Characters/Vampire/S0/Ability_X/Buff_Vampire_X_Frenzy',
+    '/Game/Characters/Vampire/S0/VFX/Ability_X/3P_Vampire_X_FX_Inst',
+    '/Game/Characters/Vampire/S0/VFX/Ability_X/3P_Vampire_X_FX_Hair_Inst',
+    '/Game/Characters/Vampire/S0/Ability_Q/FXC_Vampire_Q_Heal_Cast',
+    '/Game/Characters/Vampire/S0/Ability_Q/FXC_Vampire_Q_BloodPoolInUse',
+    '/Game/Characters/Vampire/S0/Ability_Q/FXC_Vampire_Heal_OrbConsumed',
+    '/Game/Characters/Vampire/S0/Ability_Q/FXC_Vampire_HealPoolTimeExpire',
+    '/Game/Characters/Vampire/S0/VFX/Ability_Q/Vampire_Q_Beam',
+    '/Game/Characters/Vampire/S0/VFX/Ability_Q/Vampire_Q_Beam_3P',
+    '/Game/Characters/Vampire/S0/VFX/Ability_Q/Vampire_Q_Beam_3P_FOE',
+    '/Game/Characters/Vampire/S0/VFX/Ability_Q/Vampire_Q_OrbActivate',
+    '/Game/Characters/Vampire/S0/VFX/Ability_Q/Vampire_Q_OrbActivate_3p',
+    '/Game/Characters/Vampire/S0/VFX/Ability_Q/Vampire_Q_OrbActivate_3p_FOE',
     '/Game/Characters/Hunter/S0/Ability_Q/FXC_Hunter_Q_SonarPulse',
     # team variants the sonar ping blueprint swaps in by viewer relation (the CDO holds Enemy_NoHit)
     '/Game/Characters/Hunter/S0/VFX/Materials/ReverseDepthTest_Ally_MI_v2',
@@ -234,6 +259,25 @@ def actor(cls):
     scalars = {k: v for k, v in defaults.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
     templates = {k: particle(v) for k, v in defaults.items() if isinstance(v, dict) and 'ParticleSystem' in (v.get('ObjectName') or '')}
     curves = {n: load(f).get('Properties', {}) for n, f in ex.items() if n.startswith('CurveFloat') or n.endswith('_Template') and n.startswith('Timeline')}
+    # Gameplay-effect duration (DurationMagnitude.ScalableFloatMagnitude.Value) kept as a scalar
+    dm = ((defaults.get('DurationMagnitude') or {}).get('ScalableFloatMagnitude') or {}).get('Value')
+    if isinstance(dm, (int, float)): scalars['DurationMagnitude'] = dm
+    # Timeline templates: track name -> curve keys (time, value), each curve resolved by its package ordinal
+    timelines = {}; states = []
+    for n, f in ex.items():
+        d = load(f); props = d.get('Properties', {}) or {}
+        if d.get('Type') == 'TimelineTemplate':
+            tracks = {}
+            for tr in props.get('FloatTracks', []) or []:
+                cv = resolve(pkg, tr.get('CurveFloat')) if tr.get('CurveFloat') else None
+                keys = (((cv or {}).get('Properties') or {}).get('FloatCurve') or {}).get('Keys') or []
+                tracks[tr.get('TrackName')] = [[k.get('Time', 0), k.get('Value', 0)] for k in keys]
+            timelines[n[:-len('_Template')] if n.endswith('_Template') else n] = {'length': props.get('TimelineLength'), 'tracks': tracks}
+        # Ability state components with a timer (TimedStateComponent / ApplyBuffStateComponent): timer and the effect containers they run
+        elif 'TimerLength' in props:
+            states.append({'name': n, 'type': d.get('Type'), 'timer': props.get('TimerLength'),
+                           'effects': [pkg_of((((e or {}).get('Effect') or {}).get('EffectType') or {}).get('ObjectPath')) for e in props.get('StateEffects', []) or []],
+                           'buffs': [pkg_of(((b or {}).get('BuffClass') or {}).get('ObjectPath')) for b in props.get('StateBuffs', []) or []]})
     # Blueprint inheritance: the parent class's components (its SCS, recursively), overridden by name where this class carries an
     # inherited-component template (InheritableComponentHandler export); parent defaults under this class's own.
     stem = pkg.rsplit('/', 1)[1]; cls_export = export(pkg, stem + '_C') or {}
@@ -251,6 +295,8 @@ def actor(cls):
             comps = merged + list(own.values())
             scalars = {**pa.get('scalars', {}), **scalars}; curves = {**pa.get('curves', {}), **curves}; templates = {**pa.get('templates', {}), **templates}
     actors[pkg] = {'components': comps, 'scalars': scalars, 'curves': curves, 'templates': templates, 'parent': parent}
+    if timelines: actors[pkg]['timelines'] = timelines
+    if states: actors[pkg]['states'] = states
 
 data = json.loads(ABILITY.read_text(encoding='utf-8'))
 recorded = sorted({o['class_path'] for o in data['objects'] if o['class_path'].startswith('/Game/')})
@@ -277,7 +323,10 @@ for pkg in [p for p in actors if p.rsplit('/', 1)[1].startswith('FXC_')]:
         props = load(f).get('Properties', {})
         for key in ('HUD_Particle_Template', 'EmitterTemplate1P', 'EmitterTemplate3P', 'ParticleTemplate', 'Template'):
             if isinstance(props.get(key), dict) and 'ParticleSystem' in (props[key].get('ObjectName') or ''):
-                hud.append({'component': name, 'particle': particle(props[key]), 'offset': props.get('ParticleOffset'), 'socket': props.get('AttachSocket'), 'attach_camera': props.get('Attach1PEffectToCamera', key.startswith('HUD'))})
+                side = '1P' if key.endswith('1P') else '3P' if key.endswith('3P') else None
+                hud.append({'component': name, 'key': key, 'particle': particle(props[key]), 'offset': props.get('ParticleOffset') or (props.get('EmitterOffset' + side) if side else None),
+                            'socket': props.get('AttachSocket') or (props.get('AttachPoint' + side) if side else None), 'attach_camera': props.get('Attach1PEffectToCamera', key.startswith('HUD')),
+                            'start_active': props.get('StartActive', True), 'rotation': props.get('EmitterRotation' + side) if side else None, 'cosmetic_mesh': props.get('AttachToCosmeticMesh', False)})
     actors.setdefault(pkg, {}).setdefault('hud', hud)
 
 # ---- write bundle (copy only referenced binary files; hash everything)

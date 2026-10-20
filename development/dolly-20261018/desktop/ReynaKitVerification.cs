@@ -4,9 +4,12 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Media.Media3D;
 namespace ValorantMvm;
-// --verify-reyna <new-dir>: Reyna's recorded ability windows and their presentation, off-screen with the real GPU renderer:
-// Dismiss intervals (recorded), Empress/Devour windows (recorded activation, inferred duration), the translucent Dismiss body,
-// soul orbs and Leer eyes at recorded positions, and the first-person screen tint, each compared against the states switched off.
+// --verify-reyna <new-dir>: Reyna's recorded ability windows and their presentation, off-screen with the real GPU renderer.
+// CPU: Dismiss intervals (recorded) split at the native unequip timer, Empress cast (recorded) and buff window (inferred), Devour to the
+// recorded close of the consumed soul orb, the native timers in the bundle, variants, body states, bone attachment frames and the
+// owner-effect containers each window runs. GPU: the body/orb/POV checks against everything off, then same-camera before/after
+// screenshots (before = MVM_REYNA_KIT_VFX_OFF=1, i.e. without the owner-effect layer) for Dismiss start and end, the Empress-variant
+// Dismiss, Empress cast and active, and Devour, in third person and her POV.
 static class ReynaKitVerification
 {
  static int Changed(byte[] a,byte[] b){var n=0;for(var i=0;i<Math.Min(a.Length,b.Length);i+=4)if(Math.Abs(a[i]-b[i])+Math.Abs(a[i+1]-b[i+1])+Math.Abs(a[i+2]-b[i+2])>6)n++;return n;}
@@ -18,51 +21,148 @@ static class ReynaKitVerification
   for(var yaw=-180;yaw<180;yaw++)for(var pitch=-60;pitch<=60;pitch+=2){var p=new CameraPose(from.X,from.Y,from.Z,yaw,pitch,0,fov);var d=Vector3D.DotProduct(NativeStage.CameraBasis(p).Forward,want);if(d>bestDot){bestDot=d;best=p;}}
   return best;
  }
+ static Point3D Native(Point3D ue)=>new(ue.X,-ue.Y,ue.Z);
  public static async Task RunAsync(string root)
  {
   if(Directory.Exists(root)||File.Exists(root))throw new IOException("Reyna verification output must be new.");if(!NativePlacement.Offscreen)throw new InvalidOperationException("Run with MVM_OFFSCREEN=1.");
   Directory.CreateDirectory(root);var checks=new List<string>();var stats=new Dictionary<string,object>();void Require(bool ok,string label){if(!ok)throw new InvalidOperationException("Failed: "+label);checks.Add(label);}
   var match=MatchData.LoadBundled();var data=AbilityData.LoadBundled();var windows=AgentKitStates.All();var reynas=match.Players.Where(p=>p.AgentCodename==AgentKitStates.Reyna).Select(p=>p.Index).ToArray();
-  var dismiss=windows.Where(x=>x.Kind=="dismiss").ToArray();var empress=windows.Where(x=>x.Kind=="empress").ToArray();var devour=windows.Where(x=>x.Kind=="devour").ToArray();
+  var dismiss=windows.Where(x=>x.Kind=="dismiss").ToArray();var ends=windows.Where(x=>x.Kind=="dismiss_end").ToArray();var empress=windows.Where(x=>x.Kind=="empress").ToArray();var casts=windows.Where(x=>x.Kind=="empress_cast").ToArray();var devour=windows.Where(x=>x.Kind=="devour").ToArray();
   Require(reynas.Length==2,"The replay has two Reyna players");
+  // ---- native timers (exported ability state components / gameplay effect) behind the window rules
+  if(NativeVfx.Available)
+  {
+   var vfx=NativeVfx.LoadBundled();double Timer(string ability,string state)=>vfx.ActorFor(ability)?.States.FirstOrDefault(s=>s.Name.StartsWith(state,StringComparison.Ordinal))?.Timer??double.NaN;
+   var timers=new{InvisAndInvulnBuff=Timer(AgentKitStates.EscapeAbility,"InvisAndInvulnBuff"),InvulnOnlyBuff=Timer(AgentKitStates.EscapeAbility,"InvulnOnlyBuff"),UnequipDelay=Timer(AgentKitStates.EscapeAbility,"UnequipDelay_"),UnequipDelayUlt=Timer(AgentKitStates.EscapeAbility,"UnequipDelayUlt"),
+    CastDelay=Timer(AgentKitStates.FrenzyAbility,"TimedState_CastDelay"),HealUnequip=Timer(AgentKitStates.HealAbility,"UnequipDelay"),FrenzyDuration=vfx.ActorFor(AgentKitStates.FrenzyBuff)?.Scalars.GetValueOrDefault("DurationMagnitude")??double.NaN};
+   stats["NativeTimers"]=timers;
+   bool Ms(double seconds,long ms)=>Math.Abs(seconds*1000-ms)<1;
+   Require(Ms(timers.InvisAndInvulnBuff,AgentKitStates.DismissBuffMs)&&Ms(timers.InvulnOnlyBuff,AgentKitStates.DismissBuffMs)&&Ms(timers.UnequipDelay,AgentKitStates.DismissUnequipMs)&&Ms(timers.UnequipDelayUlt,AgentKitStates.DismissUnequipMs)&&Ms(timers.CastDelay,AgentKitStates.EmpressCastMs)&&Ms(timers.HealUnequip,AgentKitStates.DevourUnequipMs)&&Ms(timers.FrenzyDuration,AgentKitStates.EmpressBuffMs),
+    "The window rules use the native timers: Dismiss buffs 1.5 s, unequip 0.6 s, Empress cast 1.0 s, Devour unequip 0.5 s, Frenzy buff 30 s");
+   var invuln=vfx.ActorFor(AgentKitStates.EscapeAbility)!.States.First(s=>s.Name.StartsWith("InvulnOnlyBuff",StringComparison.Ordinal));var invis=vfx.ActorFor(AgentKitStates.EscapeAbility)!.States.First(s=>s.Name.StartsWith("InvisAndInvulnBuff",StringComparison.Ordinal));
+   Require(invuln.Effects.Contains(NativeVfxScene.VampireE+"FXC_Vampire_E_Escape_Active_InvulnOnly")&&invis.Effects.Contains(NativeVfxScene.VampireE+"FXC_Vampire_E_Escape_Active")&&vfx.ActorFor(AgentKitStates.EscapeAbility)!.States.Any(s=>s.Name.StartsWith("UnequipDelayUlt",StringComparison.Ordinal)&&s.Effects.Contains(NativeVfxScene.VampireE+"FXC_Vampire_X_Escape_DeactivateUlt"))
+    &&vfx.ActorFor(AgentKitStates.FrenzyAbility)!.States.Any(s=>s.Effects.Contains(NativeVfxScene.VampireX+"FXC_Vampire_X_Frenzy_Cast")),"Each window runs the container its native ability state names (InvulnOnly / Invis buffs, Deactivate(Ult), Frenzy cast)");
+  }
+  // ---- recorded windows
   Require(dismiss.Length==data.EquipmentIntervals.Count(e=>e.ClassName=="Ability_Vampire_E_Escape")&&dismiss.All(x=>x.Recorded&&reynas.Contains(x.Player)&&x.EndMs-x.StartMs is >500 and <2500),"Every recorded Dismiss equip interval becomes one Dismiss window of at most 2.5 s");
-  Require(empress.Length==data.EquipmentIntervals.Count(e=>e.ClassName=="Ability_Vampire_X_Frenzy")&&empress.All(x=>!x.Recorded&&x.EndMs>x.StartMs&&x.EndMs<=(match.RoundAt(x.StartMs)?.EndMs??long.MaxValue)),"Each Empress activation opens one inferred window that ends by the round end");
-  foreach(var e in empress){var kills=match.Kills.Where(k=>k.Killer==e.Player&&k.TimeMs>e.StartMs&&k.TimeMs<e.EndMs).Select(k=>k.TimeMs).ToArray();var death=match.Kills.Any(k=>k.Victim==e.Player&&k.TimeMs>=e.StartMs&&k.TimeMs<e.EndMs);Require(!death&&e.EndMs-(kills.Length>0?kills.Max():e.StartMs)<=30000,"Empress at "+e.StartMs+" ends 30 s after its last kill, or earlier on death or round end");}
-  Require(devour.Length==data.EquipmentIntervals.Count(e=>e.ClassName=="Ability_Vampire_Q_Heal"),"Each Devour activation opens one heal window");
-  var orbs=data.WorldObjects.Count(o=>o.ClassPath.Contains("Vampire_Q_Heal_HealPool",StringComparison.Ordinal));var eyes=data.WorldObjects.Count(o=>o.ClassPath.Contains("Vampire_4_NearsightAOE_Source",StringComparison.Ordinal));Require(orbs>0&&eyes>0,"Soul orbs and Leer eyes exist as recorded world actors");
-  stats["Windows"]=new{Dismiss=dismiss.Length,Empress=empress.Select(x=>new{x.Player,x.StartMs,x.EndMs}).ToArray(),Devour=devour.Length,SoulOrbs=orbs,LeerEyes=eyes};
-  var players=RecordedPlayers.LoadBundled();var mid=dismiss.First(x=>match.Sample(x.Player,(x.StartMs+x.EndMs)/2) is {Alive:true});var t=(mid.StartMs+mid.EndMs)/2;
-  Require(players.Sample(t).Single(p=>p.Player==mid.Player).Effect=="reyna_dismiss"&&players.Sample(mid.StartMs-400).SingleOrDefault(p=>p.Player==mid.Player)?.Effect is null,"Her third-person body is in the Dismiss state only inside the recorded window");
+  var full=dismiss.Count(x=>x.EndMs-x.StartMs is >=2083 and <=2110);
+  Require(full>=6&&dismiss.All(x=>x.EndMs-x.StartMs<=AgentKitStates.DismissBuffMs+AgentKitStates.DismissUnequipMs+20),"Uncancelled Dismiss intervals last the native 1.5 + 0.6 s (2083-2110 ms); none is longer");
+  Require(ends.Length==dismiss.Length&&dismiss.All(d=>ends.Any(e=>e.Player==d.Player&&e.EndMs==d.EndMs&&e.StartMs==Math.Max(d.StartMs,d.EndMs-AgentKitStates.DismissUnequipMs)&&e.Variant==d.Variant)),"Each Dismiss ends with the native 0.6 s deactivate window at the end of its recorded interval");
+  Require(dismiss.All(d=>d.Orb is { } o&&Math.Abs(o.EndMsExclusive-d.StartMs)<=5&&AgentKitStates.IsSoulOrb(o)),"Every Dismiss consumes the soul orb whose recorded close equals her E start");
+  Require(casts.Length==data.EquipmentIntervals.Count(e=>e.ClassName=="Ability_Vampire_X_Frenzy")&&casts.All(c=>c.Recorded&&c.EndMs-c.StartMs is >=980 and <=1020),"Each recorded X interval is the native 1.0 s Empress cast");
+  Require(empress.Length==casts.Length&&empress.All(x=>!x.Recorded&&casts.Any(c=>c.Player==x.Player&&c.EndMs==x.StartMs)&&x.EndMs>x.StartMs&&x.EndMs<=(match.RoundAt(x.StartMs)?.EndMs??long.MaxValue)),"Each Empress buff window starts at the end of its recorded cast and ends by the round end");
+  foreach(var e in empress){var kills=match.Kills.Where(k=>k.Killer==e.Player&&k.TimeMs>e.StartMs&&k.TimeMs<e.EndMs).Select(k=>k.TimeMs).ToArray();var death=match.Kills.Any(k=>k.Victim==e.Player&&k.TimeMs>=e.StartMs&&k.TimeMs<e.EndMs);Require(!death&&e.EndMs-(kills.Length>0?kills.Max():e.StartMs)<=AgentKitStates.EmpressBuffMs,"Empress at "+e.StartMs+" ends 30 s after its last kill, or earlier on death or round end");}
+  var invisCount=dismiss.Count(d=>d.Variant=="invis");
+  Require(dismiss.All(d=>(d.Variant=="invis")==empress.Any(x=>x.Player==d.Player&&x.Active(d.StartMs))),"Dismiss uses the Empress (invisible) variant exactly when an Empress window covers its start");
+  Require(devour.Length==data.EquipmentIntervals.Count(e=>e.ClassName=="Ability_Vampire_Q_Heal")&&devour.All(d=>d.Orb is { } o&&d.EndMs==o.EndMsExclusive&&o.EndMsExclusive>d.StartMs&&o.EndMsExclusive<=d.StartMs+AgentKitStates.OrbHealWindowMs)&&devour.Select(d=>d.Orb!.ActorGuid).Distinct().Count()==devour.Length,
+   "Each Devour ends at the recorded close of its own consumed soul orb, within 3.1 s of the cast");
+  var timedOut=AgentKitStates.TimedOutOrbs(data);Require(timedOut.Count>0&&timedOut.All(o=>o.EndMsExclusive-o.StartMs is >=2950 and <=3100),"Unconsumed soul orbs that close at the native 3.0 s lifetime run the pool time-out");
+  var orbs=data.WorldObjects.Count(AgentKitStates.IsSoulOrb);var eyes=data.WorldObjects.Count(o=>o.ClassPath.Contains("Vampire_4_NearsightAOE_Source",StringComparison.Ordinal));Require(orbs>0&&eyes>0,"Soul orbs and Leer eyes exist as recorded world actors");
+  stats["Windows"]=new{Dismiss=dismiss.Select(x=>new{x.Player,x.StartMs,x.EndMs,x.Variant,Orb=x.Orb?.ActorGuid}).ToArray(),Uncancelled=full,Invisible=invisCount,EmpressCasts=casts.Select(x=>new{x.Player,x.StartMs,x.EndMs}).ToArray(),Empress=empress.Select(x=>new{x.Player,x.StartMs,x.EndMs}).ToArray(),
+   Devour=devour.Select(x=>new{x.Player,x.StartMs,x.EndMs,Orb=x.Orb?.ActorGuid,CloseAfterCastMs=x.EndMs-x.StartMs}).ToArray(),TimedOutOrbs=timedOut.Select(o=>new{o.ActorGuid,o.StartMs,o.EndMsExclusive}).ToArray(),SoulOrbs=orbs,LeerEyes=eyes};
+  // ---- owner-effect containers per window
+  var effects=NativeVfxScene.OwnerEffects();
+  if(NativeVfx.Available)
+  {
+   Require(dismiss.All(d=>effects.Count(f=>f.Player==d.Player&&f.StartMs==d.StartMs&&f.Container.EndsWith(d.Variant=="invis"?"/FXC_Vampire_E_Escape_Active":"/FXC_Vampire_E_Escape_Active_InvulnOnly",StringComparison.Ordinal))==1)
+    &&ends.All(d=>effects.Count(f=>f.Player==d.Player&&f.StartMs==d.StartMs&&f.StopMs==d.EndMs&&f.Container.EndsWith(d.Variant=="invis"?"/FXC_Vampire_X_Escape_DeactivateUlt":"/FXC_Vampire_X_Escape_Deactivate",StringComparison.Ordinal))==1)
+    &&devour.All(d=>effects.Count(f=>f.Orb?.ActorGuid==d.Orb!.ActorGuid&&f.Container.EndsWith("/FXC_Vampire_Q_BloodPoolInUse",StringComparison.Ordinal))==1&&effects.Count(f=>f.Orb?.ActorGuid==d.Orb!.ActorGuid&&f.Container.EndsWith("/FXC_Vampire_Heal_OrbConsumed",StringComparison.Ordinal)&&f.StartMs==d.EndMs)==1)
+    &&casts.All(c=>effects.Any(f=>f.Player==c.Player&&f.StartMs==c.StartMs&&f.Container.EndsWith("/FXC_Vampire_X_Frenzy_Cast",StringComparison.Ordinal)))&&empress.All(c=>effects.Any(f=>f.Player==c.Player&&f.StartMs==c.StartMs&&f.Container.EndsWith("/FXC_Vampire_X_Frenzy_WorldPostProcess",StringComparison.Ordinal))),
+    "Every window runs its owner-effect container: Dismiss (variant), Deactivate(Ult), Frenzy cast, Empress post-process, Devour in-use and orb-consumed");
+  }
+  // ---- body states
+  var players=RecordedPlayers.LoadBundled();var mid=dismiss.First(x=>x.Variant=="invuln"&&match.Sample(x.Player,(x.StartMs+x.EndMs)/2) is {Alive:true});var t=(mid.StartMs+mid.EndMs)/2;
+  Require(players.Sample(t).Single(p=>p.Player==mid.Player).Effect=="reyna_dismiss"&&players.Sample(mid.StartMs-400).SingleOrDefault(p=>p.Player==mid.Player)?.Effect is null&&AgentKitStates.BodyEffect(mid.Player,mid.StartMs+100) is null&&AgentKitStates.BodyEffect(mid.Player,mid.EndMs) is null,
+   "Her third-person body takes the native Dismiss material after MaterialSwapDelay and loses it after RemoveMaterialDelay, inside the recorded window");
+  if(dismiss.FirstOrDefault(d=>d.Variant=="invis"&&match.Sample(d.Player,d.StartMs+300) is {Alive:true}) is { } hidden)
+  {
+   var instance=players.Sample(hidden.StartMs+300).Single(p=>p.Player==hidden.Player);var enemy=match.Players.First(p=>p.Team!=match.Players[hidden.Player].Team);var ally=match.Players.First(p=>p.Team==match.Players[hidden.Player].Team&&p.Index!=hidden.Player);
+   ReplayFrame View(int viewer)=>new(hidden.StartMs+300,new CameraPose(0,0,0,0,0,0,90),0,0,false,false,"check",Pov:PovKind.CameraOnly,Player:viewer,PovCharacterGuid:match.Players[viewer].CharacterGuid);
+   Require(instance.Effect=="reyna_dismiss_hidden"&&!AgentKitStates.VisibleTo(instance,View(enemy.Index))&&AgentKitStates.VisibleTo(instance,View(ally.Index))&&AgentKitStates.BodyEffect(hidden.Player,hidden.EndMs-100) is null,"The Empress-variant Dismiss hides her from enemy viewers (allies still see her) until its deactivate window");
+   stats["HiddenDismiss"]=new{hidden.Player,hidden.StartMs,Enemy=enemy.Index,Ally=ally.Index};
+  }
+  // ---- bone attachment frames (inferred Core locomotion pose)
+  var empressNow=empress.First(e=>match.Sample(e.Player,e.StartMs+4000) is {Alive:true});var bt=empressNow.StartMs+4000;var rootNow=match.Sample(empressNow.Player,bt)!.Value.NativeRootCm;
+  var head=NativeVfxScene.BoneUe(empressNow.Player,bt,"Head");var spine=NativeVfxScene.BoneUe(empressNow.Player,bt,"Spine4");var floor=rootNow.Z-RecordedSecondActor.CapsuleHalfHeightCm;
+  Require(head is { } h&&spine is { } s4&&h.Z-floor is >=140 and <=200&&Math.Sqrt(Math.Pow(h.X-rootNow.X,2)+Math.Pow(-h.Y-rootNow.Y,2))<40&&s4.Z<h.Z&&NativeVfxScene.BoneUe(empressNow.Player,bt,"Head")==head,"Socket bones (Head, Spine4) sit on her drawn body: head 1.4-2.0 m above the floor within 40 cm of her recorded root, chest below it, deterministic");
+  stats["Bones"]=new{empressNow.Player,TimeMs=bt,Root=rootNow,HeadUe=head,Spine4Ue=spine,FloorZ=floor};
+  // ---- GPU
   var sandbox=Path.Combine(root,"sandbox");var store=new CineProjectStore(Path.Combine(sandbox,"Projects"),Path.Combine(sandbox,"recent-projects.json"));Keybinds.StorageFolder=Path.Combine(sandbox,"keybinds");RenderSettings.OutputFolder=Path.Combine(root,"renders");RenderSettings.OpenFolderWhenDone=false;
   var session=StudioStartup.CreateProject(store,store.ProjectsFolder,"Reyna check",ReplayViewerLauncher.BundledReplay);var w=await StudioLauncher.CreateAsync(ReplayViewerLauncher.BundledReplay,store,session);
   w.ShowActivated=false;w.ShowInTaskbar=false;w.WindowStartupLocation=WindowStartupLocation.Manual;w.Left=NativePlacement.Left;w.Top=NativePlacement.Top;w.Width=1600;w.Height=930;w.Show();var passed=false;string? failure=null;
+  var spp=int.TryParse(Environment.GetEnvironmentVariable("MVM_CAPTURE_SPP"),out var n)?n:32;
   async Task Settle(){var start=w.Gpu.RenderCallbacks;w.Gpu.Invalidate();for(var i=0;i<100&&w.Gpu.RenderCallbacks<start+2;i++)await Task.Delay(30);await Task.Delay(150);}
   // Player samples are cached per replay time: the off frame is 1 ms later so it is sampled afresh.
-  async Task<(byte[] On,byte[] Off,int W,int H)> Toggle(string variable){var names=variable.Split(',');void Set(string? v){foreach(var n in names)Environment.SetEnvironmentVariable(n,v);}var t0=w.TimeMs;Set(null);w.SeekTo(t0);await Settle();var on=await w.Gpu.CaptureGpuPixelsAsync();Set("1");w.SeekTo(t0+1);await Settle();var off=await w.Gpu.CaptureGpuPixelsAsync();Set(null);w.SeekTo(t0);return(on.Pixels,off.Pixels,on.Width,on.Height);}
+  async Task<(byte[] On,byte[] Off,int W,int H,int Parts,int PovParts,string[] Sources)> Toggle(string variable){var names=variable.Split(',');void Set(string? v){foreach(var name in names)Environment.SetEnvironmentVariable(name,v);}var t0=w.TimeMs;Set(null);w.SeekTo(t0);await Settle();var on=await w.Gpu.CaptureGpuPixelsAsync();var parts=w.Gpu.LastNativeVfxParts;var pov=w.Gpu.LastPovNativeVfxParts;var sources=w.Gpu.LastNativeVfxSources.ToArray();Set("1");w.SeekTo(t0+1);await Settle();var off=await w.Gpu.CaptureGpuPixelsAsync();Set(null);w.SeekTo(t0);return(on.Pixels,off.Pixels,on.Width,on.Height,parts,pov,sources);}
+  // Same-camera before/after (before = the owner-effect layer off); optional traced pair.
+  async Task<int> Shot(string name,int minimum,string label,bool traced=false)
+  {
+   var r=await Toggle("MVM_REYNA_KIT_VFX_OFF");Save(r.Off,r.W,r.H,Path.Combine(root,name+"-before.png"));Save(r.On,r.W,r.H,Path.Combine(root,name+"-after.png"));var changed=Changed(r.On,r.Off);
+   int? tracedChanged=null;if(traced){var on=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,960,540,spp);Environment.SetEnvironmentVariable("MVM_REYNA_KIT_VFX_OFF","1");byte[] off;try{off=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,960,540,spp);}finally{Environment.SetEnvironmentVariable("MVM_REYNA_KIT_VFX_OFF",null);}Save(off,960,540,Path.Combine(root,name+"-before-traced.png"));Save(on,960,540,Path.Combine(root,name+"-after-traced.png"));tracedChanged=Changed(on,off);}
+   stats[name]=new{w.TimeMs,Changed=changed,TracedChanged=tracedChanged,r.Parts,r.PovParts,Owner=r.Sources.Where(x=>x.Contains("/FXC_",StringComparison.Ordinal)).Select(x=>x.Split(" / ")[0].Split('/')[^1]+" / "+string.Join(" / ",x.Split(" / ").Skip(1).Take(2).Select(y=>y.Split('/')[^1]))).Distinct().ToArray()};
+   Require(changed>=minimum&&(tracedChanged??minimum)>=minimum/4,label);return changed;
+  }
+  // Third-person camera on a bone of hers: the candidate (around the target, `distance` away) where the owner layer changes most.
+  Task Frame3P(int player,long time,string bone,double distance,double lift)=>FrameAt(time,Native(NativeVfxScene.BoneUe(player,time,bone)??throw new InvalidOperationException("No "+bone+" for player "+player)),distance,lift);
+  async Task FrameAt(long time,Point3D target,double distance,double lift)
+  {
+   w.SelectTab(0);w.SeekTo(time);var best=(Pose:LookAt(target+new Vector3D(distance,0,lift),target,60),Changed:-1);
+   for(var k=0;k<8;k++)
+   {
+    var a=k*Math.PI/4;var pose=LookAt(target+new Vector3D(Math.Cos(a)*distance,Math.Sin(a)*distance,lift),target,60);w.SetFreePoseForChecks(pose);var r=await Toggle("MVM_REYNA_KIT_VFX_OFF");var c=Changed(r.On,r.Off);if(c>best.Changed)best=(pose,c);
+   }
+   w.SetFreePoseForChecks(best.Pose);w.SeekTo(time);
+  }
+  async Task FramePov(int player,long time){w.SelectPlayer(player);w.SelectTab(1);w.SeekTo(time);await Settle();}
   try
   {
    for(var i=0;i<400&&w.Gpu.RenderCallbacks<2;i++)await Task.Delay(50);w.SetViewportMode(ViewportDisplayMode.Lit);
    // Dismiss body from a shot camera 3.5 m away
    w.SelectTab(0);w.SeekTo(t);var root3=match.Sample(mid.Player,t)!.Value.NativeRootCm;var body=new Point3D(root3.X,root3.Y,root3.Z+20);var from=new Point3D(root3.X+250,root3.Y+250,root3.Z+120);w.SetFreePoseForChecks(LookAt(from,body));
    var ghost=await Toggle("MVM_AGENT_STATES_OFF");Save(ghost.On,ghost.W,ghost.H,Path.Combine(root,"dismiss-body-on.png"));Save(ghost.Off,ghost.W,ghost.H,Path.Combine(root,"dismiss-body-off.png"));
-   Require(Changed(ghost.On,ghost.Off)>300,"The Dismiss body is drawn translucent violet over the recorded window");stats["DismissBody"]=new{TimeMs=t,mid.Player,Changed=Changed(ghost.On,ghost.Off)};
+   Require(Changed(ghost.On,ghost.Off)>300,"The Dismiss body is drawn with the native material translation over the recorded window");stats["DismissBody"]=new{TimeMs=t,mid.Player,Changed=Changed(ghost.On,ghost.Off)};
    // soul orb at its recorded position
    var orb=data.WorldObjects.Where(o=>o.ClassPath.Contains("Vampire_Q_Heal_HealPool",StringComparison.Ordinal)&&o.EndMsExclusive-o.StartMs>1500).OrderBy(o=>o.StartMs).First();var orbTime=orb.StartMs+500;w.SeekTo(orbTime);
    w.SetFreePoseForChecks(LookAt(new Point3D(orb.LocationCm.X+200,orb.LocationCm.Y-150,orb.LocationCm.Z+80),orb.LocationCm));var orbShot=await Toggle("MVM_REYNA_ACTORS_OFF,MVM_NATIVE_VFX_OFF");
    Save(orbShot.On,orbShot.W,orbShot.H,Path.Combine(root,"soul-orb-on.png"));Require(Changed(orbShot.On,orbShot.Off)>100,"A soul orb (native HealPool effect when bundled) shows at its recorded position during its recorded lifetime");stats["SoulOrb"]=new{orb.ActorGuid,orbTime,Changed=Changed(orbShot.On,orbShot.Off)};
-   // first-person tint in her own view
+   // first-person screen effect in her own view
    w.SelectPlayer(mid.Player);w.SelectTab(1);w.SeekTo(t);var pov=await Toggle("MVM_AGENT_STATES_OFF,MVM_NATIVE_VFX_OFF");Save(pov.On,pov.W,pov.H,Path.Combine(root,"dismiss-pov-on.png"));Save(pov.Off,pov.W,pov.H,Path.Combine(root,"dismiss-pov-off.png"));
    Require(Changed(pov.On,pov.Off)>pov.W*pov.H/4,"Her POV shows the Dismiss screen effect (native when bundled)");
    var traced=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,480,270,16);Environment.SetEnvironmentVariable("MVM_AGENT_STATES_OFF","1");Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_OFF","1");var tracedOff=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,480,270,16);Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_OFF",null);Environment.SetEnvironmentVariable("MVM_AGENT_STATES_OFF",null);
    Require(Changed(traced,tracedOff)>480*270/4,"Traced POV frames carry the Dismiss screen effect");Save(traced,480,270,Path.Combine(root,"dismiss-pov-traced.png"));
    var after=mid.EndMs+400;w.SeekTo(after);w.Refresh();await Settle();Require(AgentKitStates.Screen(w.Current!) is null||AgentKitStates.At(mid.Player,"empress",after) is not null||AgentKitStates.At(mid.Player,"devour",after) is not null,"The wash ends with the recorded Dismiss window");
-   stats["Pov"]=new{Raster=Changed(pov.On,pov.Off),Traced=Changed(traced,tracedOff)};passed=true;
+   stats["Pov"]=new{Raster=Changed(pov.On,pov.Off),Traced=Changed(traced,tracedOff)};
+   if(NativeVfx.Available)
+   {
+    // ---- before/after: the owner-effect layer on each window, same camera, third person and her POV
+    var full1=dismiss.Where(d=>d.Variant=="invuln"&&d.EndMs-d.StartMs>=2083).First(d=>match.Sample(d.Player,d.StartMs+300) is {Alive:true}&&match.Sample(d.Player,d.EndMs-300) is {Alive:true});
+    await Frame3P(full1.Player,full1.StartMs+300,"Spine4",260,40);await Shot("dismiss-start-3p",300,"Dismiss start: the InvulnOnly container's 3P intro and chest flare draw on her Spine4",true);
+    await FramePov(full1.Player,full1.StartMs+300);await Shot("dismiss-start-pov",8000,"Dismiss start, her POV: the InvulnOnly screen particles (Vampire_E_Blind, Vampire_E_Hud) draw");
+    await Frame3P(full1.Player,full1.EndMs-300,"Spine4",260,40);await Shot("dismiss-end-3p",200,"Dismiss end: the Deactivate container's 3P outro draws on her Spine4 in the last 0.6 s",true);
+    await FramePov(full1.Player,full1.EndMs-300);await Shot("dismiss-end-pov",500,"Dismiss end, her POV: the InvulnOnly screen particles fade over the container tail");
+    if(dismiss.FirstOrDefault(d=>d.Variant=="invis"&&match.Sample(d.Player,d.StartMs+250) is {Alive:true}) is { } inv)
+    {await Frame3P(inv.Player,inv.StartMs+250,"Spine4",300,60);await Shot("dismiss-empress-3p",300,"Empress-variant Dismiss: the native smoke puff (FOE for an enemy viewer) and the Empress wisps draw");}
+    var cast=casts.First(c=>match.Sample(c.Player,c.StartMs+500) is {Alive:true});
+    await Frame3P(cast.Player,cast.StartMs+500,"Spine4",260,40);await Shot("empress-cast-3p",300,"Empress cast: Vampire_X_Intro draws on her Spine4 during the recorded cast",true);
+    await FramePov(cast.Player,cast.StartMs+150);await Shot("empress-cast-pov",3000,"Empress cast, her POV: the native Vampire_X_Active_Sparks screen mesh draws");
+    await Frame3P(empressNow.Player,bt,"Head",110,10);await Shot("empress-active-3p",80,"Empress active: the native eye trails and wisps draw on her head and chest",true);
+    await FramePov(empressNow.Player,bt);var empressPov=await Toggle("MVM_REYNA_KIT_VFX_OFF");Save(empressPov.On,empressPov.W,empressPov.H,Path.Combine(root,"empress-active-pov-after.png"));Save(empressPov.Off,empressPov.W,empressPov.H,Path.Combine(root,"empress-active-pov-before.png"));
+    Require(Changed(empressPov.On,empressPov.Off)<empressPov.W*empressPov.H/100,"Empress active, her POV: no hand-made tint (the native persistent 1P tint is a C++ blendable with no exported parameters)");stats["empress-active-pov"]=new{Changed=Changed(empressPov.On,empressPov.Off)};
+    // the beam fades in natively (colour scale 0 until 0.75 s of its life, full by 1.5 s): a full-length heal, 2 s after the cast
+    var heal=devour.Where(d=>d.Orb is not null&&d.EndMs-d.StartMs>=2900).First(d=>match.Sample(d.Player,d.StartMs+2000) is {Alive:true});var ht=heal.StartMs+2000;
+    var mouth=Native(NativeVfxScene.BoneUe(heal.Player,ht,"Spine4")!.Value);var orbAt=heal.Orb!.LocationCm;var middle=new Point3D((mouth.X+orbAt.X)/2,(mouth.Y+orbAt.Y)/2,(mouth.Z+orbAt.Z)/2);var span=orbAt-mouth;
+    await FrameAt(ht,middle,Math.Max(350,span.Length*.8),90);await Shot("devour-3p",300,"Devour: the 3P beam runs from the recorded soul orb to her, with the activated-orb effect",true);
+    var beamParts=NativeVfxScene.World(w.Current! with{TimeMs=ht}).Where(p=>p.Kind=="beam").ToList();stats["DevourBeam"]=new{heal.Player,heal.StartMs,Orb=heal.Orb.ActorGuid,Segments=beamParts.Count};
+    await FramePov(heal.Player,ht);await Shot("devour-pov",1500,"Devour, her POV: Vampire_Q_Hud screen particles and the 1P activated orb draw");
+   }
+   passed=true;
   }
   catch(Exception error){failure=error.ToString();throw;}
   finally
   {
-   Environment.SetEnvironmentVariable("MVM_AGENT_STATES_OFF",null);Environment.SetEnvironmentVariable("MVM_REYNA_ACTORS_OFF",null);Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_OFF",null);
-   File.WriteAllText(Path.Combine(root,"reyna-verification.json"),JsonSerializer.Serialize(new{Passed=passed,Complete=passed,Failure=failure,BuildSha256=ProjectSession.Hash(typeof(ReynaKitVerification).Assembly.Location),Checks=checks,Stats=stats,Scope="Dismiss windows are recorded equip intervals; Empress/Devour durations are inferred from the documented kit; the ghost body, orb/eye spheres and screen tint are reconstructed looks, not native materials or VFX."},new JsonSerializerOptions{WriteIndented=true}));
+   foreach(var name in new[]{"MVM_AGENT_STATES_OFF","MVM_REYNA_ACTORS_OFF","MVM_NATIVE_VFX_OFF","MVM_REYNA_KIT_VFX_OFF"})Environment.SetEnvironmentVariable(name,null);
+   File.WriteAllText(Path.Combine(root,"reyna-verification.json"),JsonSerializer.Serialize(new{Passed=passed,Complete=passed,Failure=failure,BuildSha256=ProjectSession.Hash(typeof(ReynaKitVerification).Assembly.Location),Checks=checks,Stats=stats,
+    Scope="Dismiss, Empress-cast and Devour-cast edges and soul-orb closes are recorded; the Dismiss split, variant, Empress buff window and cast-to-orb linkage follow native timers plus inferred rules; bone attachments use the inferred locomotion pose; native effect looks are parameter-level translations of exported containers, systems and materials. before = MVM_REYNA_KIT_VFX_OFF=1 (no owner-effect layer)."},new JsonSerializerOptions{WriteIndented=true}));
    w.StopPlayback();w.AbortOpen();
   }
  }

@@ -7,7 +7,9 @@ namespace ValorantMvm;
 // --verify-native-vfx <new-dir> [all|sova|reyna]: the native ability VFX bundle on recorded actors, off-screen with the real GPU
 // renderer. Checks the bundle identity and evaluator determinism, the inferred projectile flight meeting the recorded launch and
 // impact, and that native parts draw (raster and traced) where the recorded actors are: Sova's recon bolt in flight, stuck and
-// pinging; Reyna's Dismiss body (native material translation) and her first-person Dismiss screen particles; mesh vertex colours
+// pinging; Reyna's Dismiss body (native material translation) and her first-person Dismiss screen particles; her remaining kit
+// containers (Dismiss end, Empress cast/active, Devour in-use/consumed, orb time-out): bundle content, Beam2 geometry between the
+// recorded soul orb and her, bone attachment of the Empress eye trails, determinism; mesh vertex colours
 // (StaticMeshColor/Alpha_aToggle) and the recon bolt's native blend override. Saves same-camera on/off screenshots for review.
 // Modes: all, sova, reyna, vertex-colour.
 static class NativeVfxVerification
@@ -41,18 +43,17 @@ static class NativeVfxVerification
    }
    actors.Add(new{o.ActorGuid,o.ClassPath,o.Kind,o.StartMs,o.EndMsExclusive,Resolved=actor is not null,Components=comps});
   }
-  var hud=new List<object>();
-  foreach(var e in data.EquipmentIntervals.Where(e=>e.ClassName=="Ability_Vampire_E_Escape"&&timeMs>=e.StartMs&&timeMs<e.EndMsExclusive+3000))
-  {
-   if(vfx.ActorFor("/Game/Characters/Vampire/S0/Ability_E/FXC_Vampire_E_Escape_Active") is not { } fxc)continue;var age=(timeMs-e.StartMs)/1000d;var stop=(e.EndMsExclusive-e.StartMs)/1000d;
-   foreach(var h in fxc.HudParticles)
-   {
-    var system=vfx.System(h.Particle);
-    hud.Add(new{e.Player,h.Component,h.Particle,h.Offset,h.Socket,h.Camera,Found=system is not null,Disabled=system?.Disabled,Emitters=system?.Emitters.Select(x=>{var live=vfx.Evaluate(new(system.Path,[x],0),age,7,stop);return new{x.Name,x.Kind,x.Duration,x.Delay,x.MaxLife,x.Material,Surface=vfx.SurfaceFor(x.Material)?.TextureParameter,x.Mesh,Live=live.Count,Alpha=live.Select(q=>q.A).DefaultIfEmpty().Max(),Size=live.Select(q=>q.Size.X).DefaultIfEmpty().Max()};}).ToArray()});
-   }
-  }
+  // owner effect containers on recorded ability windows (Reyna's kit), with each template's live particles per emitter
+  var match=MatchData.LoadBundled();var kit=AgentKitStates.All().Where(w=>timeMs>=w.StartMs-3000&&timeMs<w.EndMs+3000).Select(w=>new{w.Player,w.Kind,w.StartMs,w.EndMs,w.Recorded,w.Variant,w.Basis,Orb=w.Orb?.ActorGuid,OrbSpawnMs=w.Orb?.StartMs,OrbCloseMs=w.Orb?.EndMsExclusive,OrbCm=w.Orb?.LocationCm}).ToArray();
+  var owner=NativeVfxScene.OwnerEffectsAt(vfx,timeMs).Select(x=>new{x.Effect.Player,x.Effect.Container,x.Effect.StartMs,x.Effect.StopMs,x.Effect.Anchor,Orb=x.Effect.Orb?.ActorGuid,x.Effect.Basis,x.Age,x.Stop,Tail=NativeVfxScene.TailOf(x.Actor),Templates=x.Actor.Templates,
+   Hud=x.Actor.HudParticles.Select(h=>{var system=vfx.System(h.Particle);return new{h.Component,h.Key,h.Particle,h.Offset,h.Socket,h.Camera,h.StartActive,h.RotationDeg,h.CosmeticMesh,Found=system is not null,EnabledEmitters=system?.Emitters.Length,Disabled=system?.Disabled,
+    Emitters=system?.Emitters.Select(e=>{var live=vfx.Evaluate(new(system.Path,[e],0),x.Age,7,x.Stop);return new{e.Name,e.Kind,e.Duration,e.Delay,e.MaxLife,e.Material,Surface=vfx.SurfaceFor(e.Material)?.TextureParameter,e.Mesh,Live=live.Count,Alpha=live.Select(q=>q.A).DefaultIfEmpty().Max(),Size=live.Select(q=>q.Size.X).DefaultIfEmpty().Max()};}).ToArray()};}).ToArray()}).ToArray();
+  var bones=match.Players.Where(p=>p.AgentCodename==AgentKitStates.Reyna).Select(p=>new{p.Index,p.CharacterGuid,p.Team,RootUe=match.Sample(p.Index,timeMs) is {Alive:true} x?Native(x.NativeRootCm):(Point3D?)null,
+   HeadUe=NativeVfxScene.BoneUe(p.Index,timeMs,"Head"),Spine4Ue=NativeVfxScene.BoneUe(p.Index,timeMs,"Spine4"),RootBoneUe=NativeVfxScene.BoneUe(p.Index,timeMs,"root"),Body=AgentKitStates.BodyEffect(p.Index,timeMs)}).ToArray();
   var frame=new ReplayFrame(timeMs,new CameraPose(0,0,0,0,0,0,90),0,0,false,false,"dump");var notes=new List<string>();var parts=NativeVfxScene.World(frame,notes);
-  File.WriteAllText(file,JsonSerializer.Serialize(new{TimeMs=timeMs,Parts=parts.Count,Sources=parts.GroupBy(p=>p.Source).Select(g=>new{Source=g.Key,Count=g.Count()}).ToArray(),Notes=notes,Hud=hud,Actors=actors},new JsonSerializerOptions{WriteIndented=true,NumberHandling=System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals}));
+  var pov=match.Players.Where(p=>p.AgentCodename==AgentKitStates.Reyna).Select(p=>{var own=frame with{PovCharacterGuid=p.CharacterGuid,Pov=PovKind.CameraOnly,Player=p.Index,Equipment=match.EquipmentAt(p.Index,timeMs)??""};var povNotes=new List<string>();var hud=NativeVfxScene.Pov(own,povNotes);var worldNotes=new List<string>();var world=NativeVfxScene.World(own,worldNotes);
+   return new{p.Index,HudParts=hud.Count,HudSources=hud.GroupBy(x=>x.Source).Select(g=>new{Source=g.Key,Count=g.Count()}).ToArray(),HudNotes=povNotes,WorldParts=world.Count,WorldOwnerSources=world.Where(x=>x.Source.Contains("/FXC_",StringComparison.Ordinal)).GroupBy(x=>x.Source).Select(g=>new{Source=g.Key,Count=g.Count()}).ToArray(),WorldNotes=worldNotes.Where(n=>n.Contains("/FXC_",StringComparison.Ordinal)).ToArray()};}).ToArray();
+  File.WriteAllText(file,JsonSerializer.Serialize(new{TimeMs=timeMs,Parts=parts.Count,Sources=parts.GroupBy(p=>p.Source).Select(g=>new{Source=g.Key,Count=g.Count(),Kinds=g.Select(x=>x.Kind).Distinct().ToArray(),First=g.SelectMany(x=>x.Vertices.Take(3)).ToArray()}).ToArray(),Notes=notes,Kit=kit,OwnerEffects=owner,Reynas=bones,Pov=pov,Actors=actors},new JsonSerializerOptions{WriteIndented=true,NumberHandling=System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals}));
  }
  // --capture-native-gallery <new-dir>: one same-style frame per recorded ability actor class (first instance; a chase camera beside
  // projectiles, an elevated three-quarter view of world actors), raster and traced, plus gallery.json naming each class's agent,
@@ -228,6 +229,45 @@ static class NativeVfxVerification
    Require(flight.WhiteHot>=20,"The opaque unlit core renders white-hot in raster (HDR emission (10,500,10000) x its texture saturates the filmic tonemap)");
    Require(flight.TracedBlue>0,"The traced close-up adds blue-dominant pixels around the bolt (native trail/glow and HDR bloom)");
   }
+  // Reyna's remaining kit (CPU): every container, template, mesh and Beam2 emitter it needs is bundled; the Devour beam runs from the
+  // recorded soul orb to her recorded capsule centre; the Empress eye trails sit at her head bone; re-seeking is byte-identical.
+  void ReynaKit()
+  {
+   string[] containers=[NativeVfxScene.VampireE+"FXC_Vampire_E_Escape_Active_InvulnOnly",NativeVfxScene.VampireE+"FXC_Vampire_X_Escape_Deactivate",NativeVfxScene.VampireE+"FXC_Vampire_X_Escape_DeactivateUlt",NativeVfxScene.VampireE+"FXC_Vampire_E_Escaped_PoolConsume",NativeVfxScene.VampireX+"FXC_Vampire_X_Frenzy_Cast",NativeVfxScene.VampireX+"FXC_Vampire_X_Frenzy_WorldPostProcess",NativeVfxScene.VampireQ+"FXC_Vampire_Q_BloodPoolInUse",NativeVfxScene.VampireQ+"FXC_Vampire_Heal_OrbConsumed",NativeVfxScene.VampireQ+"FXC_Vampire_HealPoolTimeExpire"];
+   var missing=containers.Where(c=>vfx.ActorFor(c) is not {HudParticles.Length:>0}).ToArray();var templates=containers.Select(c=>vfx.ActorFor(c)).Where(a=>a is not null).SelectMany(a=>a!.HudParticles.Select(h=>h.Particle).Concat(a.Templates.Values)).Where(x=>!x.EndsWith("/NewParticleSystem",StringComparison.Ordinal)).Distinct().ToArray();
+   var unresolved=templates.Where(x=>vfx.System(x) is null).ToArray();var meshEmitters=templates.Select(vfx.System).Where(x=>x is not null).SelectMany(x=>x!.Emitters).Where(e=>e.Mesh is not null).ToArray();
+   string[] meshes=["Vampire_X_eyeTrail","vampire_X_screen","Vampire_Q_Chest","Vampire_CorseOrb_GooStreaks_D","Vampire_CorseOrb_GooStreaks_E","Vampire_CorseOrb_GooStreaks_E_Flip"];
+   var beams=templates.Select(vfx.System).Where(x=>x is not null&&x.Path.Contains("/Vampire_Q_Beam",StringComparison.Ordinal)).SelectMany(x=>x!.Emitters).ToArray();
+   stats["ReynaKitBundle"]=new{Containers=containers.Length,Missing=missing,Templates=templates.Length,Unresolved=unresolved,MeshEmitters=meshEmitters.Length,UnsupportedMeshEmitters=templates.Select(vfx.System).Where(x=>x is not null).SelectMany(x=>x!.Emitters).Count(e=>e.Kind=="unsupported"),Beams=beams.Select(e=>new{e.Name,e.Kind,e.Material}).ToArray(),
+    ZeroEmitterSystems=templates.Where(x=>vfx.System(x) is {Emitters.Length:0}).Select(x=>x.Split('/')[^1]).ToArray()};
+   Require(missing.Length==0&&unresolved.Length==0&&meshes.All(m=>vfx.Mesh("/Game/Characters/Vampire/S0/VFX/Mesh/"+m) is not null)&&meshEmitters.All(e=>e.Kind=="mesh"&&vfx.Mesh(e.Mesh) is not null),"Reyna's remaining kit containers, their templates and every enabled mesh emitter's mesh are bundled");
+   Require(beams.Length==3&&beams.All(e=>e.Kind=="beam"),"The Devour beam systems' one enabled Beam2 emitter each (noise disabled) evaluates as a straight beam");
+   // Devour: one 3P beam from the orb to her capsule centre
+   var heal=AgentKitStates.All().First(x=>x.Kind=="devour"&&x.Orb is not null&&x.EndMs-x.StartMs>=2900&&match.Sample(x.Player,x.StartMs+2000) is {Alive:true});var bt=heal.StartMs+2000;
+   var frame=new ReplayFrame(bt,new CameraPose(heal.Orb!.LocationCm.X+300,heal.Orb.LocationCm.Y,heal.Orb.LocationCm.Z+150,0,0,0,90),0,0,false,false,"vfx-check",Pov:PovKind.None);
+   var world=NativeVfxScene.World(frame);var beam=world.Where(x=>x.Kind=="beam").ToList();var centre=match.Sample(heal.Player,bt)!.Value.NativeRootCm;
+   Point3D Mid(NativeVfxScene.Part x,int a,int b)=>new((x.Vertices[a*12]+x.Vertices[b*12])/2,(x.Vertices[a*12+1]+x.Vertices[b*12+1])/2,(x.Vertices[a*12+2]+x.Vertices[b*12+2])/2);
+   var start=beam.Select(x=>Mid(x,0,1)).OrderBy(x=>(x-heal.Orb.LocationCm).Length).FirstOrDefault();var end=beam.Select(x=>Mid(x,2,3)).OrderBy(x=>(x-centre).Length).FirstOrDefault();
+   stats["ReynaDevourBeam"]=new{heal.Player,TimeMs=bt,Orb=heal.Orb.ActorGuid,Segments=beam.Count,StartErrorCm=(start-heal.Orb.LocationCm).Length,EndErrorCm=(end-centre).Length,Sources=beam.Select(x=>x.Source).Distinct().ToArray()};
+   Require(beam.Count==20&&(start-heal.Orb.LocationCm).Length<5&&(end-centre).Length<5&&Signature(beam)==Signature(NativeVfxScene.World(frame).Where(x=>x.Kind=="beam").ToList()),"The Devour 3P beam is 20 segments from the recorded soul orb to her recorded capsule centre (endpoint inferred), byte-identical on re-seek");
+   // Empress: the eye trail meshes sit at her head bone
+   var empress=AgentKitStates.All().First(x=>x.Kind=="empress"&&match.Sample(x.Player,x.StartMs+4000) is {Alive:true});var et=empress.StartMs+4000;var head=NativeVfxScene.BoneUe(empress.Player,et,"Head")!.Value;var headN=Native(head);
+   var eyes=NativeVfxScene.World(frame with{TimeMs=et}).Where(x=>x.Source.Contains("/Vampire_X_EyeTrail/",StringComparison.Ordinal)).ToList();
+   Point3D Centre(NativeVfxScene.Part x){var c=new Vector3D();var k=x.Vertices.Length/12;for(var i=0;i<k;i++)c+=new Vector3D(x.Vertices[i*12],x.Vertices[i*12+1],x.Vertices[i*12+2]);return(Point3D)(c/Math.Max(1,k));}
+   var distances=eyes.Select(x=>(Centre(x)-headN).Length).ToArray();stats["ReynaEyeTrail"]=new{empress.Player,TimeMs=et,Parts=eyes.Count,HeadUe=head,DistancesCm=distances,Spacing=eyes.Count==2?(Centre(eyes[0])-Centre(eyes[1])).Length:-1};
+   Require(eyes.Count==2&&distances.All(d=>d<25),"Empress: the two native eye-trail meshes sit within 25 cm of her head bone");
+   // 1P arm sockets (Vampire_E_Corpse_Orb on R_Callus_Pad2): resolved through the posed first-person arms. The recorded Dismiss frame
+   // poses no arms (her ability montages are not staged), so the orb is left out; a gun-posed frame at the same time exercises the
+   // socket path (plumbing check only: a gun pose is not her ability pose).
+   var dis=AgentKitStates.All().First(x=>x.Kind=="dismiss"&&x.Variant=="invuln"&&x.EndMs-x.StartMs>=2083&&match.Sample(x.Player,x.StartMs+300) is {Alive:true});var ft=dis.StartMs+300;var guid=match.Players[dis.Player].CharacterGuid;
+   var recorded=new ReplayFrame(ft,new CameraPose(0,0,0,0,0,0,90),0,0,false,false,"vfx-check",Equipment:match.EquipmentAt(dis.Player,ft)??"",Pov:PovKind.CameraAndWeapon,Player:dis.Player,PovCharacterGuid:guid);var recordedNotes=new List<string>();
+   var recordedOrb=NativeVfxScene.Pov(recorded,recordedNotes).Count(x=>x.Source.Contains("/Vampire_E_Corpse_Orb",StringComparison.Ordinal));
+   var gun=recorded with{Equipment="Vandal"};var arms=GeneralPovWeapon.Sample(gun);var pad=arms is null?null:GeneralPovWeapon.ArmSocketFrameFor(arms,"R_Callus_Pad2");var hand=arms is null?null:GeneralPovWeapon.ArmSocketFrameFor(arms,"R_Hand");
+   var orbParts=NativeVfxScene.Pov(gun).Where(x=>x.Source.Contains("/Vampire_E_Corpse_Orb",StringComparison.Ordinal)).ToList();var orbError=pad is null||orbParts.Count==0?double.NaN:orbParts.Max(x=>(Centre(x)-pad.Position).Length);
+   stats["ReynaArmSocket"]=new{dis.Player,TimeMs=ft,RecordedEquipment=recorded.Equipment,RecordedOrbParts=recordedOrb,RecordedNote=recordedNotes.FirstOrDefault(x=>x.Contains("R_Callus_Pad2",StringComparison.Ordinal)),GunArms=arms is not null,Pad=pad?.Position,Hand=hand?.Position,OrbParts=orbParts.Count,OrbMaxErrorCm=orbError};
+   Require(recordedOrb==0&&recordedNotes.Any(x=>x.Contains("R_Callus_Pad2 unavailable",StringComparison.Ordinal))&&pad is not null&&hand is not null&&(pad.Position-hand.Position).Length<15&&orbParts.Count>0&&orbError<15,
+    "Vampire_E_Corpse_Orb resolves on the first-person R_Callus_Pad2 bone whenever arms are posed (checked with a gun pose) and is left out of the recorded Dismiss frame, which poses none");
+  }
   try
   {
    for(var i=0;i<400&&w.Gpu.RenderCallbacks<2;i++)await Task.Delay(50);w.SetViewportMode(ViewportDisplayMode.Lit);
@@ -251,6 +291,7 @@ static class NativeVfxVerification
     var dismiss=AgentKitStates.All().Where(x=>x.Kind=="dismiss").First(x=>match.Sample(x.Player,(x.StartMs+x.EndMs)/2) is {Alive:true});var t=(dismiss.StartMs+dismiss.EndMs)/2;
     w.SelectTab(0);w.SeekTo(t);var root3=match.Sample(dismiss.Player,t)!.Value.NativeRootCm;w.SetFreePoseForChecks(ReynaKitVerification.LookAt(new Point3D(root3.X+230,root3.Y+200,root3.Z+110),new Point3D(root3.X,root3.Y,root3.Z+20),60));
     Require(GpuWorldRenderer.DismissFx() is not null,"The native 3P_Vampire_E_FX instance parameters are bundled");stats["DismissMaterial"]=GpuWorldRenderer.DismissFx()!;
+    ReynaKit();
     await Shot("reyna-dismiss-3p","MVM_AGENT_STATES_OFF",300,"Reyna's Dismiss body draws with the native material translation inside the recorded window");
     w.SelectPlayer(dismiss.Player);w.SelectTab(1);w.SeekTo(dismiss.StartMs+200);
     await Shot("reyna-dismiss-pov-start","MVM_NATIVE_VFX_OFF,MVM_AGENT_STATES_OFF",2000,"Her POV shows the native Dismiss screen particles as it starts");
