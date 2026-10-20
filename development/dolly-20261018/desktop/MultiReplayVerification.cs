@@ -43,6 +43,15 @@ static class MultiReplayVerification
    var shots=ShotEvents.LoadBundled();Check(!ReferenceEquals(shots,pearlShots)&&shots.All.Count==701&&shots.ImpactCount==145&&shots.All.All(s=>s.TimeMs<=608669),"Corrode gunfire: 701 shots, 145 impacts, all inside the replay");
    var abilities=AbilityData.LoadBundled();Check(AbilityData.Available&&abilities.WorldObjects.Count==260&&abilities.EquipmentIntervals.Count==141&&abilities.RealmIntervals.Count==0&&!abilities.WorldObjects.Any(o=>o.Kind.StartsWith("iso_",StringComparison.Ordinal)),"Corrode abilities: 260 objects, 141 equipment intervals, no Iso realm (Iso layers inert)");
    Check(abilities.EquipmentIntervals.All(e=>m.Players[e.Player].CharacterGuid==e.CharacterGuid),"Corrode ability equipment uses the MatchData player indices");
+   // Ability world actors the shared native VFX bundle can draw on this replay (the bundle is content; new agents need a rebundle).
+   if(NativeVfx.Available)
+   {
+    var vfx=NativeVfx.LoadBundled();var world=abilities.WorldObjects.Where(o=>o.Kind is "world_object" or "projectile" or "ability_pawn").ToArray();
+    var drawable=world.Where(o=>vfx.ActorFor(o.ClassPath) is {Components.Length:>0}&&(o.Kind!="projectile"||NativeVfxScene.ImpactFor(abilities,o) is not null)).ToArray();
+    string Agent(int guid)=>m.IndexOfGuid(guid) is var i&&i>=0?m.Players[i].AgentName:"unowned";
+    facts["CorrodeVfx"]=new{WorldActors=world.Length,Drawable=drawable.Length,ByAgent=drawable.GroupBy(o=>Agent(o.ContextCharacterGuid)).ToDictionary(g=>g.Key,g=>g.Count()),Note="world actors whose class resolves in the current shared VFX bundle (projectiles also need a recorded impact actor)"};
+    Check(drawable.Length>0,"Corrode: the shared native VFX bundle resolves recorded ability actors of the returning agents");
+   }
    var cosmetics=CosmeticData.LoadBundled();Check(cosmetics.AssetTupleCount==52&&cosmetics.WeaponCount==170&&cosmetics.CharacterGuids.SequenceEqual(m.Players.Select(p=>p.CharacterGuid))&&cosmetics.DurationMs==608669,"Corrode cosmetics: 52 tuples, 170 weapons, roster in MatchData order");
    var states=RecordedWeaponState.LoadBundled();var equipped=Enumerable.Range(0,10).Count(p=>states.At(p,60000) is not null);Check(RecordedWeaponState.Available&&equipped>0,"Corrode weapon state answers for equipped players");
    Check(!RecordedInspections.Available&&!RecordedMovementState.Available&&!NativeMuzzleProfiles.Available&&!NativeMuzzlePresentation.Available,"Fail-soft: Corrode inspections, movement modes and native muzzle profiles are off (not regenerated)");
@@ -142,6 +151,10 @@ static class MultiReplayVerification
    for(var i=0;i<1200&&w.Gpu.RenderCallbacks<2&&w.GpuFailure is null;i++)await Task.Delay(50);
    Check(w.GpuFailure is null&&w.Gpu.RenderCallbacks>=2,name+": the studio draws its first GPU frames");
    var match=w.MatchForChecks;Check(ReferenceEquals(match,MatchData.LoadBundled())&&w.Replay.ReplaySha256==ReplayPacks.Active.ReplaySha256,name+": the studio uses the active replay's match data");
+   // A new project's playhead and the Info text are derived from the replay; the first replay keeps 7:40 and its original text.
+   var openedMs=w.TimeMs;var info=w.InfoText;var home=match.RecordingPlayer>=0?match.RecordingPlayer:0;
+   if(w.Replay.BuiltIn)Check(openedMs==460000&&info==PearlInfoText,name+": a new project opens at 7:40 and the Info text is the original first-replay text");
+   else Check(openedMs==match.Kills.First(k=>k.Killer==home&&k.Victim!=home).TimeMs-3000&&info.StartsWith($"Recorded data, whole match (0:00–{TimelineInk.Clock(match.DurationMs)}): {match.Rounds.Count} rounds, 10 players, {match.Kills.Count} kills (1 self-kill).",StringComparison.Ordinal)&&!info.Contains("Miks",StringComparison.Ordinal)&&!info.Contains("Iso's",StringComparison.Ordinal)&&!info.Contains("B Site",StringComparison.Ordinal)&&info.Contains("Recording player: "+match.Players[home].Label,StringComparison.Ordinal),name+": a new project opens 3 s before the recording player's first kill; the Info text is derived (rounds, kills, self-kill, roster, map, recording player)");
    Check(w.Gpu.PlayersEnabled,name+": recorded players are enabled on this map");
    // the moment (1 s grid) with the most alive players, then a shot camera 9 m above their centroid looking down at them
    var (time,alive)=Enumerable.Range(1,(int)(match.DurationMs/1000)-1).Select(s=>(T:(long)s*1000,A:Enumerable.Range(0,10).Select(p=>match.Sample(p,(long)s*1000)).Where(x=>x is {Alive:true}&&!MatchData.OutsidePlayArea(x.Value.NativeRootCm)).Select(x=>x!.Value.NativeRootCm).ToArray())).Where(x=>x.A.Length>0).OrderByDescending(x=>x.A.Length).ThenBy(x=>x.T).First();
@@ -166,10 +179,15 @@ static class MultiReplayVerification
     Check(bodiesHere>0&&f is {Pov:not PovKind.None},$"{name}: {player.AgentName} ({player.AgentCodename}) body drawn in 3P and its recorded POV shown");
     gallery.Add(new{player.Label,player.AgentCodename,TimeMs=t,BodiesDrawn=bodiesHere,FirstPersonWeapon=f?.FirstPersonWeapon,f?.Equipment,Arms=GeneralPovWeapon.PoseInfo(f!)?.Agent,Shots=new[]{Path.GetFileName(third),Path.GetFileName(first)}});
    }
-   return new{Gallery=gallery,TimeMs=time,AlivePlayers=alive.Length,Camera=camera,BodiesDrawn=bodies,w.Gpu.LastPlayerGunsDrawn,PovTimeMs=povTime,PovPlayer=match.Players[rec].Label,PovKind=frame?.Pov.ToString(),FirstPersonWeapon=frame?.FirstPersonWeapon,
+   return new{OpenedAtMs=openedMs,InfoText=info,Gallery=gallery,TimeMs=time,AlivePlayers=alive.Length,Camera=camera,BodiesDrawn=bodies,w.Gpu.LastPlayerGunsDrawn,PovTimeMs=povTime,PovPlayer=match.Players[rec].Label,PovKind=frame?.Pov.ToString(),FirstPersonWeapon=frame?.FirstPersonWeapon,
     frame?.Equipment,frame?.MotionEvidence,SceneSha256=w.Gpu.SourceScene.SourceSha256,WorldModels=w.Gpu.WorldModels,w.Gpu.SourceSunEnabled,w.Gpu.SourceLightmapsEnabled,ReplayInfo=w.ReplayInfoText,Screenshots=new[]{Path.GetFileName(shot),Path.GetFileName(pov)}};
   }
   finally{w.AbortOpen();await Task.Delay(300);}
  }
+ // The Info text of the first replay before this pass (StudioWindow.ShowInfo at a19fb4b), with its fixed counts.
+ static string PearlInfoText=>$"Recorded data, whole match (0:00–{TimelineInk.Clock(1016006)}): 9 rounds, 10 players, 70 kills.\n\n"+
+  "Player camera follows recorded aim, equipment, firing, reload and zoom states. Native rigs use the selected agent's own arms and the carried weapon's recorded skin, level and colour, including pickups. Animation blending, camera punch and some skin shaders remain reconstructed. Iso's ultimate hands and recorded world effects are supported; other ability effects remain incomplete. Dead players and gaps have no POV.\n\n"+
+  "Shot camera: your own camera over recorded player positions, equipment and life events. Bodies use native locomotion, firing and death clips. Animation graph, phase, attachments and corpse lifetime are reconstructed.\n\n"+
+  "Agent display names come from the recorded agent codenames; Miks is identified from the local cooked display-name string for Iris. Teams are inferred from spawn side and agree with every kill. Player names are not decoded. The crosshair is VALORANT's default (the player's own settings are not in the replay). Complex skin material effects, particle simulation and audio are incomplete. The map is a partial B Site extraction; paired native footage is still needed to assess exact visual parity.";
  static async Task Settle(StudioWindow w){var start=w.Gpu.RenderCallbacks;w.Gpu.Invalidate();for(var i=0;i<200&&w.Gpu.RenderCallbacks<start+3;i++)await Task.Delay(30);await Task.Delay(300);}
 }

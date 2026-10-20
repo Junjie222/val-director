@@ -182,11 +182,16 @@ sealed class StudioWindow : Window
   SyncSpeed();RebuildCampaths();SetTabCore(tab);FitRound();
  }
  CinematicShotEditor NewEditor()=>new(project.Shots,replay.ReplaySha256,match.DurationMs,t=>clip.SeekWorld(match,t) with{MotionEvidence="authored campath camera over the recorded world (no player weapon layer)"});
+ // The player a new project follows: the recording player, else the first player (a replay pack may name no recording player).
+ int HomePlayer=>match.RecordingPlayer>=0?match.RecordingPlayer:0;
+ // A new project's playhead: 7:40 on the first replay (unchanged); on another replay 3 s before the home player's first kill (else the
+ // first kill, else the start), so the first frame shows recorded action rather than a buy phase.
+ long DefaultPlayheadMs=>replay.BuiltIn?460000:Math.Max(0,(match.Kills.FirstOrDefault(k=>k.Killer==HomePlayer&&k.Victim!=HomePlayer)??match.Kills.FirstOrDefault())?.TimeMs-3000??0);
  // Applies a project's saved state (used at start and when another project is opened in this window).
  void ApplyProject(CineProject p,bool rebuild)
  {
-  player=p.SelectedPlayer>=0&&p.SelectedPlayer<match.Players.Count?p.SelectedPlayer:match.RecordingPlayer;tab=p.ActiveTab==CineProject.TabPlayer?1:0;
-  time=Math.Clamp(p.PlayheadMs>0?p.PlayheadMs:460000,0,match.DurationMs);freePose=match.PovCameraOrLastValid(match.RecordingPlayer,time,p.ShotCameraFov).Pose;followPath=false;pathPlayback=false;selectedKeyId=null;
+  player=p.SelectedPlayer>=0&&p.SelectedPlayer<match.Players.Count?p.SelectedPlayer:HomePlayer;tab=p.ActiveTab==CineProject.TabPlayer?1:0;
+  time=Math.Clamp(p.PlayheadMs>0?p.PlayheadMs:DefaultPlayheadMs,0,match.DurationMs);freePose=match.PovCameraOrLastValid(HomePlayer,time,p.ShotCameraFov).Pose;followPath=false;pathPlayback=false;selectedKeyId=null;
   RenderSettings.Quality=Math.Clamp(p.Render.Quality,0,RenderSettings.Qualities.Length-1);RenderSettings.Size=NativePlacement.Offscreen?0:Math.Clamp(p.Render.Size,0,RenderSettings.Sizes.Length-1);RenderSettings.Rate=Math.Clamp(p.Render.Rate,0,RenderSettings.Rates.Length-1);
   RenderSettings.CustomFrameRate=p.Render.FrameRate;RenderSettings.Video=p.Render.Video;audioPreview.SetTrack(p.Audio);
   RenderSettings.RestoreComposition(null);RenderSettings.Look=Math.Clamp(p.Render.Look,0,RenderSettings.Looks.Length-1);RenderSettings.Focus=Math.Clamp(p.Render.Focus,0,RenderSettings.Focuses.Length-1);if(!NativePlacement.Offscreen)RenderSettings.OutputFolder=string.IsNullOrWhiteSpace(p.Render.OutputFolder)?RenderSettings.DefaultOutputFolder:p.Render.OutputFolder;cinematicReturn=null;
@@ -514,13 +519,32 @@ sealed class StudioWindow : Window
   uiHidden=hidden;var v=hidden?Visibility.Collapsed:Visibility.Visible;foreach(var p in sidePanels)p.Visibility=v;SyncPanelSizes();hint.Visibility=v;
  }
  void ShowKeybinds(){var d=new KeybindsDialog(this);if(NativePlacement.Offscreen){d.WindowStartupLocation=WindowStartupLocation.Manual;d.Left=NativePlacement.Left;d.Top=NativePlacement.Top;}d.ShowDialog();SyncSpeed();UpdateReadouts();}
+ // Replay info and limits, derived from the open replay (counts, roster, map pack, absent layers). The first replay's text is unchanged.
+ internal string InfoText
+ {
+  get
+  {
+   var iso=match.Players.Any(p=>p.AgentCodename=="Sequoia");var miks=match.Players.Any(p=>p.AgentCodename=="Iris");var self=match.Kills.Count(k=>k.Killer==k.Victim);
+   string Count(int n,string one)=>n.ToString(System.Globalization.CultureInfo.InvariantCulture)+" "+one+(n==1?"":"s");
+   var abilities=iso?"Iso's ultimate hands and recorded world effects are supported; other ability effects remain incomplete.":AbilityData.Available?"Recorded ability world effects are drawn where the native effect bundle resolves their class; other ability effects remain incomplete.":"Recorded abilities are off for this replay: "+replay.AbsentReason("abilities")+".";
+   var tail="";
+   if(!replay.BuiltIn)
+   {
+    var map=ReplayPacks.MapFor(replay);var rec=match.RecordingPlayer>=0?match.Players[match.RecordingPlayer]:null;
+    tail=(map is { Placeholder: false } m?(m.HasSourceLighting?$"The map is {m.Name} ({m.Codename}) with the recovered lighting layers its map pack holds; paired native footage is still needed to assess visual parity.":$"The map is {m.Name} ({m.Codename}) without recovered lighting (base colour, flat shading)."):$"{replay.MapName} ({replay.MapCodename}) is not built yet: the ground is a placeholder footprint from recorded player positions, not map geometry.")+
+     " No owned first-person clip exists for this replay; first-person arms are reconstructed for every player."+(rec is null?" No recording player is named for this replay.":$" Recording player: {rec.Label} ({replay.RecordingBasis}).")+
+     " Weapon skins not exported yet use the class default look."+string.Concat(new[]{"inspections","movement_state","muzzle"}.Where(replay.Absent.ContainsKey).Select(k=>$" Off for this replay: {k.Replace('_',' ')} ({replay.AbsentReason(k)})."));
+   }
+   return $"Recorded data, whole match (0:00–{Clock(match.DurationMs)}): {Count(match.Rounds.Count,"round")}, {Count(match.Players.Count,"player")}, {Count(match.Kills.Count,"kill")}{(self>0?$" ({Count(self,"self-kill")})":"")}.\n\n"+
+    "Player camera follows recorded aim, equipment, firing, reload and zoom states. Native rigs use the selected agent's own arms and the carried weapon's recorded skin, level and colour, including pickups. Animation blending, camera punch and some skin shaders remain reconstructed. "+abilities+" Dead players and gaps have no POV.\n\n"+
+    "Shot camera: your own camera over recorded player positions, equipment and life events. Bodies use native locomotion, firing and death clips. Animation graph, phase, attachments and corpse lifetime are reconstructed.\n\n"+
+    "Agent display names come from the recorded agent codenames"+(miks?"; Miks is identified from the local cooked display-name string for Iris.":".")+" Teams are inferred from spawn side and agree with every kill"+(self>0?" other than a recorded self-kill":"")+". Player names are not decoded. The crosshair is VALORANT's default (the player's own settings are not in the replay). Complex skin material effects, particle simulation and audio are incomplete. "+
+    (replay.BuiltIn?"The map is a partial B Site extraction; paired native footage is still needed to assess exact visual parity.":tail);
+  }
+ }
  void ShowInfo()
  {
-  if(infoWindow is not null){infoWindow.Activate();return;}var rec=match.Players[match.RecordingPlayer];
-  var text=$"Recorded data, whole match (0:00–{Clock(match.DurationMs)}): 9 rounds, 10 players, 70 kills.\n\n"+
-   "Player camera follows recorded aim, equipment, firing, reload and zoom states. Native rigs use the selected agent's own arms and the carried weapon's recorded skin, level and colour, including pickups. Animation blending, camera punch and some skin shaders remain reconstructed. Iso's ultimate hands and recorded world effects are supported; other ability effects remain incomplete. Dead players and gaps have no POV.\n\n"+
-   "Shot camera: your own camera over recorded player positions, equipment and life events. Bodies use native locomotion, firing and death clips. Animation graph, phase, attachments and corpse lifetime are reconstructed.\n\n"+
-   "Agent display names come from the recorded agent codenames; Miks is identified from the local cooked display-name string for Iris. Teams are inferred from spawn side and agree with every kill. Player names are not decoded. The crosshair is VALORANT's default (the player's own settings are not in the replay). Complex skin material effects, particle simulation and audio are incomplete. "+(replay.BuiltIn?"The map is a partial B Site extraction; paired native footage is still needed to assess exact visual parity.":(ReplayPacks.MapFor(replay) is { Placeholder: false } m?$"The map is {m.Name} ({m.Codename}) without recovered lighting (base colour, flat shading).":$"{replay.MapName} ({replay.MapCodename}) is not built yet: the ground is a placeholder footprint from recorded player positions, not map geometry.")+" No owned first-person clip exists for this replay; first-person arms are reconstructed for every player.");
+  if(infoWindow is not null){infoWindow.Activate();return;}var text=InfoText;
   infoWindow=new Window{Owner=this,Title="Replay info and limits",Width=560,Height=460,Background=Res("Panel",28,28,28),ShowInTaskbar=false,WindowStartupLocation=WindowStartupLocation.CenterOwner,Content=new ScrollViewer{Content=new TextBlock{Text=text,TextWrapping=TextWrapping.Wrap,Margin=new(16)}}};DarkTitle(infoWindow);
   if(NativePlacement.Offscreen){infoWindow.WindowStartupLocation=WindowStartupLocation.Manual;infoWindow.Left=NativePlacement.Left;infoWindow.Top=NativePlacement.Top;}infoWindow.Closed+=(s,e)=>infoWindow=null;infoWindow.Show();
  }

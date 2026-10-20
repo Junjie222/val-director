@@ -112,7 +112,7 @@ static class ReplayPacks
  internal static IReadOnlyList<MapPack> Maps{get{Discover();lock(gate)return [Pitt,..maps!];}}
  internal static IReadOnlyList<AgentPack> Agents{get{Discover();lock(gate)return agents!.ToArray();}}
  internal static ReplayPack? ForSha(string sha256)=>All.FirstOrDefault(p=>string.Equals(p.ReplaySha256,sha256,StringComparison.OrdinalIgnoreCase));
- // A real map pack wins over a placeholder of the same codename; the newest manifest wins among equals.
+ // A real map pack wins over a placeholder of the same codename; among equals the built-in map, then the first found (path order).
  internal static MapPack? MapFor(string codename)=>Maps.Where(m=>string.Equals(m.Codename,codename,StringComparison.OrdinalIgnoreCase)).OrderBy(m=>m.Placeholder).FirstOrDefault();
  internal static MapPack? MapForScene(string sceneSha256)=>Maps.FirstOrDefault(m=>m.SceneSha256==sceneSha256);
  internal static MapPack? MapFor(ReplayPack pack)=>pack.BuiltIn?Pitt:MapFor(pack.MapCodename);
