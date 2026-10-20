@@ -9,13 +9,20 @@ internal static class PresentationBindings
  internal sealed record Projection(double? NativeWorldFov,double? FirstPersonFov,double? AdsFraction);
  static bool configured;
  internal const string CosmeticManifestSha256="22fef15d844a1730de916fd4f0267169e964672c6c949044ce1dcf3999b63713";
+ // Replay switch (ReplayPacks.Activate): drop every replay-bound selector so Configure binds the new replay's recorded data.
+ // MaterialFactory/MaterialObserver are content-level and stay.
+ internal static void Reset()
+ {
+  GeneralPovWeapon.AbilitySelector=null;GeneralPovWeapon.CosmeticKeySelector=null;GeneralPovWeapon.CosmeticIdentitySelector=null;GeneralPovWeapon.RecordedReloadStartSelector=null;GeneralPovWeapon.RecordedReloadSelector=null;
+  GeneralPovWeapon.WeaponStateSelector=null;GeneralPovWeapon.ViewmodelFovSelector=null;GeneralPovWeapon.AdsSelector=null;GeneralPovWeapon.WorldFovSelector=null;configured=false;
+ }
  internal static void Configure()
  {
   if(configured)return;
   GeneralPovWeapon.MaterialFactory=NativeCosmeticMaterials.Create;
   GeneralPovWeapon.MaterialObserver=NativeCosmeticMaterials.Observe;
   if(AbilityData.Available)GeneralPovWeapon.AbilitySelector=SelectAbility;
-  if(File.Exists(Path.Combine(CosmeticData.DataDirectory,"cosmetic-data.json")))
+  if(CosmeticData.Available)
   {
    var cosmetics=CosmeticData.LoadBundled();
    GeneralPovWeapon.CosmeticKeySelector=frame=>Player(frame) is var p&&p>=0&&cosmetics.At(p,frame.TimeMs) is {HasResolvedAppearance:true} c?c.AssetTuple!.Key:null;

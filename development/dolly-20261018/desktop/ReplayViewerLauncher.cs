@@ -76,6 +76,13 @@ static class ReplayViewerLauncher
   if(ak is not null)scene.ReplayAk=await ak;if(reconstruction is not null)scene.ReplayReconstruction=await reconstruction;
   InitProfile.Mark("viewmodels loaded");return scene;
  });
+ // Another replay's world: its map pack's scene (SHA-256 pinned by the pack) without the first replay's clip/viewmodel layers.
+ internal static Task<GltfScene> LoadMapSceneAsync(MapPack map)=>Task.Run(()=>
+ {
+  var scene=GltfScene.Load(map.ScenePath,100,map.Name,null,(map.SceneSha256,"The "+map.Name+" map scene changed. Restore its map pack."),InitProfile.Mark);InitProfile.Mark("glb parsed");
+  if(map.Leaves is { } leaves&&scene.Model.Children.Count!=leaves)throw new InvalidDataException("The "+map.Name+" map scene does not have its pack's "+leaves+" world leaves.");
+  scene.MatchWorld=true;if(map.Note.Length is >0 and <=512&&!map.Note.Any(char.IsControl))scene.UseReplayScopeNote(map.Note);InitProfile.Mark("viewmodels loaded");return scene;
+ });
  public static async Task ShowAsync(string path)
  {
   try{var window=await CreateAsync(path,true);window.Show();}

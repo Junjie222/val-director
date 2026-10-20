@@ -18,36 +18,39 @@ public sealed class ShotEvents
  readonly Shot[] shots;readonly Dictionary<int,Shot[]> players,guids;
  public IReadOnlyList<Shot> All {get;}
  public int ImpactCount {get;}
- static readonly object gate=new();static ShotEvents? bundled;
+ static readonly ReplayCache<ShotEvents> bundled=new();
  ShotEvents(Shot[] source)
  {shots=source;All=Array.AsReadOnly(source);ImpactCount=source.Sum(s=>s.Impacts.Count);players=source.GroupBy(s=>s.Shooter).ToDictionary(g=>g.Key,g=>g.ToArray());guids=source.GroupBy(s=>s.ShooterGuid).ToDictionary(g=>g.Key,g=>g.ToArray());}
- public static ShotEvents LoadBundled(){lock(gate)return bundled??=Load(MatchData.DataDirectory);}
+ public static ShotEvents LoadBundled()=>bundled.Get(p=>Load(p.MatchDirectory,p));
  public static bool Available=>File.Exists(Path.Combine(MatchData.DataDirectory,"gunfire.json"));
  static void Require(bool ok,string message){if(!ok)throw new InvalidDataException("Recorded gunfire is inconsistent: "+message);}
- public static ShotEvents Load(string directory)
+ public static ShotEvents Load(string directory)=>Load(directory,ReplayPacks.Pearl);
+ // Pins and counts follow the replay pack (Pearl: 1265 shots / 262 impacts); shot times are bounded by that replay's duration.
+ internal static ShotEvents Load(string directory,ReplayPack pack)
  {
+  var expectedShots=pack.Counts.Shots;var expectedImpacts=pack.Counts.Impacts;
   var path=Path.Combine(directory,"gunfire.json");if(!File.Exists(path))throw new InvalidDataException("Recorded gunfire is missing. Restore this build's source-match folder.");
-  var bytes=File.ReadAllBytes(path);Require(bytes.Length is >2 and <(16<<20)&&Convert.ToHexString(SHA256.HashData(bytes)).Equals(MatchData.GunfireSha256,StringComparison.OrdinalIgnoreCase),"pinned gunfire.json SHA-256");
+  var bytes=File.ReadAllBytes(path);Require(bytes.Length is >2 and <(16<<20)&&Convert.ToHexString(SHA256.HashData(bytes)).Equals(pack.GunfireSha256,StringComparison.OrdinalIgnoreCase),"pinned gunfire.json SHA-256");
   using var document=JsonDocument.Parse(bytes);var root=document.RootElement;
-  Require(root.GetProperty("schema").GetString()=="mvm-gunfire-1"&&root.GetProperty("source_replay_sha256").GetString()==ReplayClip.ExpectedReplaySha256&&root.GetProperty("count").GetInt32()==ExpectedShots,"replay identity and count");
+  Require(root.GetProperty("schema").GetString()=="mvm-gunfire-1"&&root.GetProperty("source_replay_sha256").GetString()==pack.ReplaySha256&&root.GetProperty("count").GetInt32()==expectedShots,"replay identity and count");
   static Point3D Point(JsonElement v)=>new(v[0].GetDouble(),-v[1].GetDouble(),v[2].GetDouble());
   static Vector3D Vector(JsonElement v)=>new(v[0].GetDouble(),-v[1].GetDouble(),v[2].GetDouble());
   static int? OptionalInt(JsonElement v,string name)=>v.TryGetProperty(name,out var value)&&value.ValueKind==JsonValueKind.Number?value.GetInt32():null;
   static bool Finite(Point3D p)=>double.IsFinite(p.X)&&double.IsFinite(p.Y)&&double.IsFinite(p.Z);
   static bool Unit(Vector3D v)=>double.IsFinite(v.LengthSquared)&&Math.Abs(v.LengthSquared-1)<.002;
-  var result=new List<Shot>(ExpectedShots);
+  var result=new List<Shot>(expectedShots);
   foreach(var s in root.GetProperty("events").EnumerateArray())
   {
    var t=s.GetProperty("t_ms").GetInt64();var id=s.GetProperty("effect_id").GetInt32();var player=s.GetProperty("shooter").GetInt32();var guid=s.GetProperty("shooter_guid").GetInt32();var origin=Point(s.GetProperty("origin_cm"));var aim=s.GetProperty("aim_rot_deg");var yaw=aim.GetProperty("yaw").GetDouble();var pitch=aim.GetProperty("pitch").GetDouble();
    var dirs=s.GetProperty("bullet_dirs").EnumerateArray().Select(Vector).ToArray();
    var impacts=s.GetProperty("impacts").EnumerateArray().Select(i=>new Impact(Point(i.GetProperty("point_cm")),Vector(i.GetProperty("normal")),i.GetProperty("victim_guid").GetInt32(),i.GetProperty("victim_player").GetInt32(),i.GetProperty("bone").GetString()!,i.GetProperty("regional").GetString()!,i.GetProperty("damage").GetDouble(),i.GetProperty("killed").GetBoolean(),i.GetProperty("wall_penetration").GetBoolean(),i.GetProperty("along_ray_cm").GetDouble(),i.GetProperty("perp_to_ray_cm").GetDouble())).ToArray();
-   Require(t>=0&&t<=MatchData.ExpectedDurationMs&&id>0&&player is >=0 and <10&&guid>0&&Finite(origin)&&double.IsFinite(yaw)&&double.IsFinite(pitch),"shot identity and firing origin");
+   Require(t>=0&&t<=pack.DurationMs&&id>0&&player is >=0 and <10&&guid>0&&Finite(origin)&&double.IsFinite(yaw)&&double.IsFinite(pitch),"shot identity and firing origin");
    Require(dirs.Length is >=1 and <=32&&dirs.All(Unit)&&dirs.Length==s.GetProperty("num_projectiles").GetInt32(),"recorded projectile vectors");
    Require(impacts.All(i=>Finite(i.PointCm)&&Unit(i.Normal)&&i.VictimPlayer is >=-1 and <10&&i.Damage>=0&&double.IsFinite(i.Damage)&&i.AlongRayCm>0&&i.PerpendicularCm>=0&&i.PerpendicularCm<=1.01),"linked damage points");
    var yr=yaw*Math.PI/180;var pr=pitch*Math.PI/180;var direction=new Vector3D(Math.Cos(pr)*Math.Cos(yr),-Math.Cos(pr)*Math.Sin(yr),Math.Sin(pr));
    result.Add(new(t,id,player,guid,s.GetProperty("weapon").GetString()!,s.GetProperty("weapon_guid").GetInt32(),s.GetProperty("fire_mode").GetString()!,OptionalInt(s,"ammo_after")??-1,OptionalInt(s,"burst_index"),OptionalInt(s,"tracer_option"),origin,yaw,pitch,direction,Array.AsReadOnly(dirs),Array.AsReadOnly(impacts)));
   }
-  var all=result.OrderBy(s=>s.TimeMs).ThenBy(s=>s.EffectId).ToArray();Require(all.Length==ExpectedShots&&all.Select(s=>s.EffectId).Distinct().Count()==ExpectedShots&&all.Sum(s=>s.Impacts.Count)==ExpectedImpacts,"1265 unique shots and 262 linked impacts");
+  var all=result.OrderBy(s=>s.TimeMs).ThenBy(s=>s.EffectId).ToArray();Require(all.Length==expectedShots&&all.Select(s=>s.EffectId).Distinct().Count()==expectedShots&&all.Sum(s=>s.Impacts.Count)==expectedImpacts,$"{expectedShots} unique shots and {expectedImpacts} linked impacts");
   Require(all.GroupBy(s=>s.Shooter).All(g=>g.Select(s=>s.ShooterGuid).Distinct().Count()==1),"stable shooter identities");return new(all);
  }
  static int UpperBound(Shot[] source,long timeMs)

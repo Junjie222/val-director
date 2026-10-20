@@ -17,6 +17,9 @@ public sealed class GltfScene
  public BasePistolViewmodel? ReplayBasePistol {get;internal set;}
  public AkViewmodel? ReplayAk {get;internal set;}
  public ReconstructionAnimation? ReplayReconstruction {get;internal set;}
+ // A whole-match replay world without the owned first-person clip layers (any replay but the first): recorded players, abilities and
+ // shot effects are drawn exactly as on the first replay's scene; the bolt/viewmodel layers stay absent.
+ internal bool MatchWorld {get;set;}
  public int CameraRelativeTriangleCount {get;private set;}
  public Rect3D Bounds {get;private set;}=Rect3D.Empty;
  public int TriangleCount {get;private set;}

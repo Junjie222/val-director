@@ -16,10 +16,10 @@ internal sealed class NativeMuzzlePresentation
  internal sealed record Sprite(Surface Surface,string NativeParticle,string NativeEmitter,string AttachPoint,bool AttachToVfxCamera,bool LocalSpace,string ScreenAlignment,string AxisLock,Vector3D EmitterRotationDeg,Point3D OffsetCm,Vector3D VelocityCmPerSecond,double WidthCm,double HeightCm,double PivotU,double PivotV,double RotationRadians,double Red,double Green,double Blue,double Alpha,int Columns,int Rows,int FrameIndex,int NextFrameIndex,double FrameBlend,string SubUvInterpolation,bool FlipU,bool FlipV,double AgeSeconds,double LifetimeSeconds,bool ReconstructedRandom);
  internal sealed record Frame(NativeMuzzleProfiles.Profile? Profile,IReadOnlyList<Sprite> Sprites,bool UsedBaseClassFallback,bool ReconstructedAccuracy,int UnsupportedEmitters,int MissingMaterials,string Evidence);
  readonly NativeMuzzleProfiles profiles;readonly Dictionary<string,Surface> surfaces;
- static readonly object gate=new();static NativeMuzzlePresentation? bundled;
+ static readonly ReplayCache<NativeMuzzlePresentation> bundled=new();
  internal long MaximumBurstLookbackMs{get;}
  internal static bool Available=>NativeMuzzleProfiles.Available&&File.Exists(Path.Combine(NativeMuzzleProfiles.DataDirectory,"materials-manifest.json"));
- internal static NativeMuzzlePresentation LoadBundled(){lock(gate)return bundled??=new(NativeMuzzleProfiles.DataDirectory,NativeMuzzleProfiles.LoadBundled());}
+ internal static NativeMuzzlePresentation LoadBundled()=>bundled.Get(_=>new(NativeMuzzleProfiles.DataDirectory,NativeMuzzleProfiles.LoadBundled()));
  static string? Text(JsonElement e,string n)=>e.ValueKind==JsonValueKind.Object&&e.TryGetProperty(n,out var p)&&p.ValueKind==JsonValueKind.String?p.GetString():null;
  static double Num(JsonElement e,string n,double fallback=0)=>e.ValueKind==JsonValueKind.Object&&e.TryGetProperty(n,out var p)&&p.ValueKind==JsonValueKind.Number?p.GetDouble():fallback;
  static bool Bool(JsonElement e,string n,bool fallback=false)=>e.ValueKind==JsonValueKind.Object&&e.TryGetProperty(n,out var p)&&p.ValueKind is JsonValueKind.True or JsonValueKind.False?p.GetBoolean():fallback;

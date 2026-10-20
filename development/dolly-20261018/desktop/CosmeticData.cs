@@ -20,7 +20,9 @@ public sealed class CosmeticData
 {
  public const string DataSha256="f9c5880dfa295b1fb21aeda360109a2dd0a253b084c6d232cc9726f1722fc85f";
  public const string ReplaySha256="a7d26c1ed2a01dcc16070b87085a10a76ff4de0b2a0c5be4368b7e1582ba143c";
+ // Content folder (cosmetic-manifest.json + library). The recorded cosmetic-data.json is per replay (ReplayPack.Cosmetics).
  public static string DataDirectory=>Path.Combine(AppContext.BaseDirectory,"source-cosmetics");
+ public static bool Available=>ReplayPacks.Active.Cosmetics is { } layer&&File.Exists(layer.Path);
  sealed record Equip(long Start,long End,int Actor);
  sealed record Appearance(long Time,int Packet,CosmeticAssetTuple? Tuple,CosmeticReference? Skin,CosmeticReference? Level,
   CosmeticReference? Chroma,CosmeticReference? Charm,CosmeticReference? CharmLevel,CosmeticAttachment[] Attachments,string Identity);
@@ -29,14 +31,15 @@ public sealed class CosmeticData
  readonly Equip[][] equipment;readonly Dictionary<int,Weapon> weapons;readonly int[] characterGuids;
  public long DurationMs{get;}public int WeaponCount=>weapons.Count;public int AssetTupleCount{get;}public IReadOnlyList<int> CharacterGuids=>characterGuids;
  CosmeticData(Equip[][] eq,Dictionary<int,Weapon> w,int[] chars,long duration,int tupleCount){equipment=eq;weapons=w;characterGuids=chars;DurationMs=duration;AssetTupleCount=tupleCount;}
- static CosmeticData? bundled;static readonly object gate=new();
- public static CosmeticData LoadBundled(){lock(gate)return bundled??=Load(DataDirectory);}
+ static readonly ReplayCache<CosmeticData> bundled=new();
+ public static CosmeticData LoadBundled()=>bundled.Get(p=>p.BuiltIn?Load(DataDirectory):Load(p.Cosmetics??throw new InvalidDataException("This replay has no recorded cosmetics: "+p.AbsentReason("cosmetics")),p));
  static void Require(bool v,string message){if(!v)throw new InvalidDataException("Recorded cosmetics are inconsistent: "+message);}
- public static CosmeticData Load(string directory)
+ public static CosmeticData Load(string directory)=>Load(new PackLayer(Path.Combine(directory,"cosmetic-data.json"),DataSha256,default),ReplayPacks.Pearl);
+ internal static CosmeticData Load(PackLayer layer,ReplayPack pack)
  {
-  var path=Path.Combine(directory,"cosmetic-data.json");var bytes=File.ReadAllBytes(path);
-  Require(bytes.Length>2&&bytes.Length<(32<<20)&&Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()==DataSha256,"source file hash");
-  using var doc=JsonDocument.Parse(bytes);return Parse(doc.RootElement);
+  var bytes=File.ReadAllBytes(layer.Path);
+  Require(bytes.Length>2&&bytes.Length<(32<<20)&&Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()==layer.Sha256,"source file hash");
+  using var doc=JsonDocument.Parse(bytes);return Parse(doc.RootElement,pack,layer);
  }
  static CosmeticReference? Ref(JsonElement fields,string key)
  {
@@ -44,13 +47,16 @@ public sealed class CosmeticData
   return new(f.GetProperty("guid").GetInt32(),f.GetProperty("path").GetString(),f.GetProperty("observed_ms").GetInt64(),
    f.GetProperty("packet").GetInt32(),f.GetProperty("wire_line").GetInt32());
  }
- static CosmeticData Parse(JsonElement root)
+ // Pearl keeps its fixed counts (62 tuples, 257 weapons, roster index 8 = #1510); another replay re-derives them from its pack and
+ // requires the roster to be its match roster in MatchData order.
+ static CosmeticData Parse(JsonElement root,ReplayPack pack,PackLayer layer)
  {
-  Require(root.GetProperty("schema").GetString()=="mvm-source-cosmetics-1"&&root.GetProperty("source_replay_sha256").GetString()==ReplaySha256,"schema/replay identity");
-  var duration=root.GetProperty("duration_ms").GetInt64();Require(duration==1016006,"duration");
+  var builtIn=pack.BuiltIn;
+  Require(root.GetProperty("schema").GetString()=="mvm-source-cosmetics-1"&&root.GetProperty("source_replay_sha256").GetString()==(builtIn?ReplaySha256:pack.ReplaySha256),"schema/replay identity");
+  var duration=root.GetProperty("duration_ms").GetInt64();Require(duration==(builtIn?1016006:pack.DurationMs),"duration");
   var tuples=root.GetProperty("asset_tuples").EnumerateArray().Select(t=>new CosmeticAssetTuple(t.GetProperty("key").GetString()!,t.GetProperty("skin").GetString()!,
    t.GetProperty("level").GetString()!,t.GetProperty("chroma").GetString()!)).ToDictionary(t=>t.Key,StringComparer.Ordinal);
-  Require(tuples.Count==62&&tuples.Values.All(t=>t.Skin.StartsWith("/Game/",StringComparison.Ordinal)&&t.Level.StartsWith("/Game/",StringComparison.Ordinal)&&t.Chroma.StartsWith("/Game/",StringComparison.Ordinal)),"62 resolved source tuples");
+  Require((builtIn?tuples.Count==62:tuples.Count==layer.Count("asset_tuples"))&&tuples.Values.All(t=>t.Skin.StartsWith("/Game/",StringComparison.Ordinal)&&t.Level.StartsWith("/Game/",StringComparison.Ordinal)&&t.Chroma.StartsWith("/Game/",StringComparison.Ordinal)),"resolved source tuples");
   var ps=root.GetProperty("players").EnumerateArray().ToArray();Require(ps.Length==10,"10 players");var eq=new Equip[10][];var chars=new int[10];
   for(var i=0;i<10;i++)
   {
@@ -58,7 +64,7 @@ public sealed class CosmeticData
    eq[i]=ps[i].GetProperty("equipment_intervals").EnumerateArray().Select(e=>new Equip(e.GetProperty("start_ms").GetInt64(),e.GetProperty("end_ms").GetInt64(),e.GetProperty("actor_guid").GetInt32())).ToArray();
    Require(eq[i].All(e=>e.Start<=e.End&&e.Start>=0&&e.End<=duration)&&eq[i].Zip(eq[i].Skip(1)).All(p=>p.First.End+1==p.Second.Start),"closed, ordered equipment intervals");
   }
-  Require(chars.Distinct().Count()==10&&chars[8]==1510,"character identities");
+  Require(chars.Distinct().Count()==10&&(builtIn?chars[8]==1510:layer.Counts.TryGetProperty("roster",out var roster)&&roster.EnumerateArray().Select(x=>x.GetInt32()).SequenceEqual(chars)),"character identities");
   var weapons=new Dictionary<int,Weapon>();
   foreach(var w in root.GetProperty("weapons").EnumerateArray())
   {
@@ -83,7 +89,7 @@ public sealed class CosmeticData
    Require(states.Length>0&&states.Zip(states.Skip(1)).All(p=>p.First.Time<=p.Second.Time)&&owners.Zip(owners.Skip(1)).All(p=>p.First.Time<=p.Second.Time),"appearance and ownership update order");
    Require(states.All(s=>s.Time>=spawn)&&close>spawn,"weapon lifetime");weapons.Add(actor,new(spawn,close,states,owners));
   }
-  Require(weapons.Count==257,"257 recorded weapon actors");return new(eq,weapons,chars,duration,tuples.Count);
+  Require(builtIn?weapons.Count==257:weapons.Count==layer.Count("weapons"),"recorded weapon actor count");return new(eq,weapons,chars,duration,tuples.Count);
  }
  static int Last<T>(T[] a,long t,Func<T,long> time){var lo=0;var hi=a.Length;while(lo<hi){var m=(lo+hi)>>1;if(time(a[m])<=t)lo=m+1;else hi=m;}return lo-1;}
  public CosmeticBinding? At(int player,long timeMs)

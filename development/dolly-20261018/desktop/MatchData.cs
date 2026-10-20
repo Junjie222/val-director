@@ -27,7 +27,7 @@ public sealed class MatchData
  public const long ExpectedDurationMs=1016006;public const int RecordingCharacterGuid=1510;public const int ExpectedTrackSamples=1030834;
  // Tag anchors are presentation estimates: standing = capsule top (measured 100.15 cm half-height); crouched height is not recorded.
  public const double TagStandingCm=100.15,TagCrouchedCm=80;
- public static string DataDirectory=>Path.Combine(AppContext.BaseDirectory,"source-match");
+ public static string DataDirectory=>ReplayPacks.Active.MatchDirectory;
  sealed class Track(int[] t,uint[] tick,int[] x,int[] y,int[] z,ushort[] yaw,ushort[] pitch,byte[] flags)
  {public readonly int[] T=t;public readonly uint[] Tick=tick;public readonly int[] X=x,Y=y,Z=z;public readonly ushort[] Yaw=yaw,Pitch=pitch;public readonly byte[] Flags=flags;}
  sealed class PlayerData
@@ -44,9 +44,9 @@ public sealed class MatchData
  public IReadOnlyList<ReplaySegment> WeaponWindows {get;}public double EyeOffsetCm=>eyeOffsetCm;public double PovHorizontalFov {get;}public int TrackSamples {get;}
  MatchData(PlayerData[] d,double eye,double fov,long duration,MatchPlayer[] players,MatchRound[] rounds,MatchKill[] kills,MatchEvent[] events,MatchEvent[] timeline,ReplaySegment[] windows)
  {data=d;eyeOffsetCm=eye;PovHorizontalFov=fov;DurationMs=duration;Players=players;Rounds=rounds;Kills=kills;Events=events;TimelineEvents=timeline;WeaponWindows=windows;RecordingPlayer=Array.FindIndex(players,p=>p.IsRecordingPlayer);TrackSamples=d.Sum(p=>p.Track.T.Length);}
- static MatchData? bundled;static readonly object gate=new();
- // Cached after the first successful hash-checked load (about 26 MB); a failed load is not cached.
- public static MatchData LoadBundled(){lock(gate)return bundled??=Load(DataDirectory);}
+ static readonly ReplayCache<MatchData> bundled=new();
+ // Cached per active replay after the first successful hash-checked load (about 26 MB for Pearl); a failed load is not cached.
+ public static MatchData LoadBundled()=>bundled.Get(p=>Load(p.MatchDirectory,p));
  static byte[] ReadPinned(string path,string sha256,long maximum)
  {
   if(!File.Exists(path))throw new InvalidDataException("Whole-match data is missing: "+Path.GetFileName(path)+". Restore this build's source-match folder.");
@@ -54,34 +54,43 @@ public sealed class MatchData
   return bytes;
  }
  static void Require(bool condition,string message){if(!condition)throw new InvalidDataException("Whole-match data is inconsistent: "+message);}
- public static MatchData Load(string directory)
+ public static MatchData Load(string directory)=>Load(directory,ReplayPacks.Pearl);
+ // pack = the replay whose pins and counts apply. The built-in Pearl pack keeps every original fixed check (16 windows, 9 rounds, 70
+ // cross-team kills, one recording player #1510, 1,030,834 samples). Another replay re-derives them from its manifest counts, allows
+ // 0 weapon windows (no owned first-person clip), recorded self-kills (killer == victim) and no or one named recording player, and takes
+ // the eye offset / POV FOV convention from its manifest when the match data leaves them null (labelled inferred in the manifest).
+ internal static MatchData Load(string directory,ReplayPack pack)
  {
-  var json=ReadPinned(Path.Combine(directory,"match-data.json"),MatchDataSha256,8<<20);var bin=ReadPinned(Path.Combine(directory,"player-tracks.bin"),TracksSha256,64<<20);
-  ReadPinned(Path.Combine(directory,"gunfire.json"),GunfireSha256,16<<20);
-  using(var manifest=JsonDocument.Parse(ReadPinned(Path.Combine(directory,"manifest.json"),ManifestSha256,1<<20)))
-  {var o=manifest.RootElement.GetProperty("outputs");Require(o.GetProperty("match-data.json").GetProperty("sha256").GetString()==MatchDataSha256&&o.GetProperty("player-tracks.bin").GetProperty("sha256").GetString()==TracksSha256&&o.GetProperty("gunfire.json").GetProperty("sha256").GetString()==GunfireSha256,"manifest outputs");}
-  using var doc=JsonDocument.Parse(json);var d=doc.RootElement;
-  Require(d.GetProperty("schema").GetString()=="mvm-match-data-1"&&d.GetProperty("source_replay_sha256").GetString()==ReplayClip.ExpectedReplaySha256&&d.GetProperty("duration_ms").GetInt64()==ExpectedDurationMs&&d.GetProperty("recording_player_guid").GetInt32()==RecordingCharacterGuid,"identity");
-  var duration=d.GetProperty("duration_ms").GetInt64();var eye=d.GetProperty("eye_offset_cm").GetDouble();var fov=d.GetProperty("pov_horizontal_fov").GetDouble();
-  var windows=d.GetProperty("supported_segments").EnumerateArray().Select(w=>new ReplaySegment(w[0].GetInt64(),w[1].GetInt64())).ToArray();Require(windows.Length==16,"16 weapon windows");
-  var pj=d.GetProperty("players").EnumerateArray().ToArray();Require(pj.Length==10,"10 players");
+  var json=ReadPinned(Path.Combine(directory,"match-data.json"),pack.MatchDataSha256,8<<20);var bin=ReadPinned(Path.Combine(directory,"player-tracks.bin"),pack.TracksSha256,64<<20);
+  ReadPinned(Path.Combine(directory,"gunfire.json"),pack.GunfireSha256,16<<20);
+  using(var manifest=JsonDocument.Parse(ReadPinned(Path.Combine(directory,"manifest.json"),pack.ManifestSha256,1<<20)))
+  {var o=manifest.RootElement.GetProperty("outputs");Require(o.GetProperty("match-data.json").GetProperty("sha256").GetString()==pack.MatchDataSha256&&o.GetProperty("player-tracks.bin").GetProperty("sha256").GetString()==pack.TracksSha256&&o.GetProperty("gunfire.json").GetProperty("sha256").GetString()==pack.GunfireSha256,"manifest outputs");}
+  using var doc=JsonDocument.Parse(json);var d=doc.RootElement;var builtIn=pack.BuiltIn;var cn=pack.Counts;
+  int? recordedGuid=d.GetProperty("recording_player_guid").ValueKind==JsonValueKind.Number?d.GetProperty("recording_player_guid").GetInt32():null;
+  Require(d.GetProperty("schema").GetString()=="mvm-match-data-1"&&d.GetProperty("source_replay_sha256").GetString()==pack.ReplaySha256&&d.GetProperty("duration_ms").GetInt64()==pack.DurationMs&&(builtIn?recordedGuid==RecordingCharacterGuid:recordedGuid==pack.RecordingGuid),"identity");
+  var duration=d.GetProperty("duration_ms").GetInt64();
+  double Convention(string name,double? fallback){var v=d.GetProperty(name);if(v.ValueKind==JsonValueKind.Number)return v.GetDouble();Require(!builtIn&&fallback is >0 and <1000,name+" (no recorded value and no manifest convention)");return fallback!.Value;}
+  var eye=Convention("eye_offset_cm",pack.EyeOffsetCm);var fov=Convention("pov_horizontal_fov",pack.PovFov);
+  var windows=d.GetProperty("supported_segments").EnumerateArray().Select(w=>new ReplaySegment(w[0].GetInt64(),w[1].GetInt64())).ToArray();Require(windows.Length==cn.WeaponWindows&&(!builtIn||windows.Length==16),$"{cn.WeaponWindows} weapon windows");
+  var pj=d.GetProperty("players").EnumerateArray().ToArray();Require(pj.Length==10&&cn.Players==10,"10 players");
   var players=pj.Select((p,i)=>new MatchPlayer(p.GetProperty("index").GetInt32(),p.GetProperty("character_guid").GetInt32(),p.GetProperty("player_state_guid").GetInt32(),p.GetProperty("agent_codename").GetString()!,p.GetProperty("agent_name").GetString()!,
    p.GetProperty("agent_name_inferred").GetBoolean(),p.GetProperty("team").GetString()![0],p.GetProperty("team_inferred").GetBoolean(),p.GetProperty("is_recording_player").GetBoolean(),p.GetProperty("color_argb").GetUInt32(),p.GetProperty("label").GetString()!)).ToArray();
   // Iris is the asset codename. Its cooked Iris_UIData.DisplayName resolves to Miks (agent-display-names-2 evidence).
   for(var i=0;i<players.Length;i++)if(players[i].AgentCodename=="Iris")players[i]=players[i] with{AgentName="Miks",AgentNameInferred=false,Label=$"Miks · {players[i].Team} · #{players[i].CharacterGuid}"};
-  Require(players.Select((p,i)=>p.Index==i).All(x=>x)&&players.Count(p=>p.IsRecordingPlayer)==1&&players.Single(p=>p.IsRecordingPlayer).CharacterGuid==RecordingCharacterGuid&&players.Select(p=>p.CharacterGuid).Distinct().Count()==10&&players.Count(p=>p.Team=='A')==5,"player roster");
+  Require(players.Select((p,i)=>p.Index==i).All(x=>x)&&(builtIn?players.Count(p=>p.IsRecordingPlayer)==1&&players.Single(p=>p.IsRecordingPlayer).CharacterGuid==RecordingCharacterGuid:players.Count(p=>p.IsRecordingPlayer)==(pack.RecordingGuid is null?0:1)&&players.Where(p=>p.IsRecordingPlayer).All(p=>p.CharacterGuid==pack.RecordingGuid))&&players.Select(p=>p.CharacterGuid).Distinct().Count()==10&&players.Count(p=>p.Team=='A')==5,"player roster");
   var rounds=d.GetProperty("rounds").EnumerateArray().Select(r=>new MatchRound(r.GetProperty("number").GetInt32(),r.GetProperty("start_ms").GetInt64(),r.GetProperty("end_ms").GetInt64())).ToArray();
-  Require(rounds.Length==9&&rounds.Select((r,i)=>r.Number==i+1&&r.StartMs<=r.EndMs&&(i==0||r.StartMs==rounds[i-1].EndMs+1)).All(x=>x)&&rounds[^1].EndMs==duration,"9 contiguous rounds");
+  Require(rounds.Length==cn.Rounds&&rounds.Length>0&&rounds.Select((r,i)=>r.Number==i+1&&r.StartMs<=r.EndMs&&(i==0||r.StartMs==rounds[i-1].EndMs+1)).All(x=>x)&&rounds[^1].EndMs==duration,$"{cn.Rounds} contiguous rounds");
   bool Index(int i)=>i>=0&&i<10;
   var kills=d.GetProperty("kills").EnumerateArray().Select(k=>new MatchKill(k.GetProperty("time_ms").GetInt64(),k.GetProperty("killer").GetInt32(),k.GetProperty("victim").GetInt32(),k.GetProperty("weapon").GetString()!,k.GetProperty("headshot").GetBoolean())).ToArray();
-  Require(kills.Length==70&&kills.All(k=>Index(k.Killer)&&Index(k.Victim)&&players[k.Killer].Team!=players[k.Victim].Team&&k.TimeMs>=0&&k.TimeMs<=duration)&&kills.Zip(kills.Skip(1)).All(p=>p.First.TimeMs<=p.Second.TimeMs),"70 cross-team kills");
+  // A recorded self-kill (killer == victim, e.g. Raze's own rocket in c3c0d9b3) stays a self-kill; every other kill must cross teams.
+  Require(kills.Length==cn.Kills&&kills.Count(k=>k.Killer==k.Victim)==cn.SelfKills&&(!builtIn||cn.SelfKills==0)&&kills.All(k=>Index(k.Killer)&&Index(k.Victim)&&(k.Killer==k.Victim||players[k.Killer].Team!=players[k.Victim].Team)&&k.TimeMs>=0&&k.TimeMs<=duration)&&kills.Zip(kills.Skip(1)).All(p=>p.First.TimeMs<=p.Second.TimeMs),$"{cn.Kills} kills ({cn.SelfKills} self), all others cross-team");
   var ej=d.GetProperty("events").EnumerateArray().ToArray();
   var events=ej.Select(e=>new MatchEvent(e.GetProperty("time_ms").GetInt64(),Enum.Parse<MatchEventKind>(e.GetProperty("kind").GetString()!),e.GetProperty("player").GetInt32(),e.GetProperty("other_player").GetInt32(),e.GetProperty("label").GetString()!)).ToArray();
   var timeline=Enumerable.Range(0,events.Length).Where(i=>!ej[i].TryGetProperty("timeline_marker",out var shown)||shown.GetBoolean()).Select(i=>ej[i].TryGetProperty("timeline_label",out var l)?events[i] with{Label=l.GetString()!}:events[i]).ToArray();
   events=events.Select(e=>e with{Label=e.Label.Replace("Iris","Miks",StringComparison.Ordinal)}).ToArray();
   timeline=timeline.Select(e=>e with{Label=e.Label.Replace("Iris","Miks",StringComparison.Ordinal)}).ToArray();
   Require(Enumerable.Range(0,events.Length).Where(i=>ej[i].TryGetProperty("timeline_marker",out var shown)&&!shown.GetBoolean()).All(i=>events[i].Kind==MatchEventKind.Ultimate&&events.Take(i).LastOrDefault(e=>e.Kind==MatchEventKind.Ultimate&&e.Player==events[i].Player) is { } prev&&events[i].TimeMs-prev.TimeMs<3000),"collapsed ultimate events chain to their marker");
-  Require(events.Zip(events.Skip(1)).All(p=>p.First.TimeMs<=p.Second.TimeMs)&&events.All(e=>e.Kind==MatchEventKind.RoundStart?e.Player==-1:Index(e.Player))&&events.Count(e=>e.Kind==MatchEventKind.Kill)==70&&events.Count(e=>e.Kind==MatchEventKind.Death)==70&&events.Count(e=>e.Kind==MatchEventKind.RoundStart)==9,"events");
+  Require(events.Zip(events.Skip(1)).All(p=>p.First.TimeMs<=p.Second.TimeMs)&&events.All(e=>e.Kind==MatchEventKind.RoundStart?e.Player==-1:Index(e.Player))&&events.Count(e=>e.Kind==MatchEventKind.Kill)==cn.Kills&&events.Count(e=>e.Kind==MatchEventKind.Death)==cn.Kills&&events.Count(e=>e.Kind==MatchEventKind.RoundStart)==cn.Rounds&&(builtIn||Enum.GetValues<MatchEventKind>().All(k=>events.Count(e=>e.Kind==k)==cn.EventCount(k.ToString()))),"events");
   // player-tracks.bin: "MVMTRK1\0", version 1, 10 players, then per player struct-of-arrays (see match-data.json player_tracks)
   Require(BitConverter.IsLittleEndian&&bin.AsSpan(0,8).SequenceEqual("MVMTRK1\0"u8)&&BinaryPrimitives.ReadUInt32LittleEndian(bin.AsSpan(8))==1&&BinaryPrimitives.ReadUInt32LittleEndian(bin.AsSpan(12))==10,"track header");
   var result=new PlayerData[10];
@@ -97,13 +106,13 @@ public sealed class MatchData
    var alive=Pairs("alive");var bands=p.GetProperty("pov_bands").EnumerateArray().Select(x=>new PovBand(x[0].GetInt64(),x[1].GetInt64(),(PovKind)x[2].GetInt32())).ToArray();
    Require(alive.Select((a,j)=>a.Item1<=a.Item2&&(j==0||a.Item1>alive[j-1].Item2)).All(x=>x),"alive intervals");
    Require(bands.Length>0&&bands[0].StartMs==0&&bands[^1].EndMs==duration&&bands.Select((b,j)=>b.StartMs<=b.EndMs&&Enum.IsDefined(b.Kind)&&(j==0||b.StartMs==bands[j-1].EndMs+1&&b.Kind!=bands[j-1].Kind)).All(x=>x),"POV bands tile the match");
-   Require(players[i].IsRecordingPlayer?bands.Where(b=>b.Kind==PovKind.CameraAndWeapon).Select(b=>new ReplaySegment(b.StartMs,b.EndMs)).SequenceEqual(windows):bands.All(b=>b.Kind!=PovKind.CameraAndWeapon),"weapon bands are the recording player's 16 windows");
+   Require(players[i].IsRecordingPlayer?bands.Where(b=>b.Kind==PovKind.CameraAndWeapon).Select(b=>new ReplaySegment(b.StartMs,b.EndMs)).SequenceEqual(windows):bands.All(b=>b.Kind!=PovKind.CameraAndWeapon),$"weapon bands are the recording player's {windows.Length} windows");
    var crouch=Pairs("crouch_held_toggles");var equip=p.GetProperty("equipment").EnumerateArray().Select(x=>(x[0].GetInt64(),x[2].GetString()!)).ToArray();
    result[i]=new PlayerData{Track=track,Alive=alive,Bands=bands,CrouchT=crouch.Select(c=>c.Item1).ToArray(),CrouchV=crouch.Select(c=>c.Item2!=0).ToArray(),EquipT=equip.Select(e=>e.Item1).ToArray(),EquipName=equip.Select(e=>e.Item2).ToArray(),
-    Shots=p.GetProperty("shot_times_ms").EnumerateArray().Select(x=>x.GetInt64()).ToArray(),Possession=p.GetProperty("possessing_other_pawn").EnumerateArray().Select(x=>(x[0].GetInt64(),x[1].GetInt64(),x[2].GetInt32())).ToArray()};
+    Shots=p.GetProperty("shot_times_ms").EnumerateArray().Select(x=>x.GetInt64()).ToArray(),Possession=p.GetProperty("possessing_other_pawn").EnumerateArray().Select(x=>(x[0].GetInt64(),x[1].GetInt64(),x[2].GetInt32())).Where(x=>x.Item3!=0).ToArray()};// pawn 0 = no pawn (c3c0d9b3: Jett #1596 after her pawn closed)
   }
   var match=new MatchData(result,eye,fov,duration,players,rounds,kills,events,timeline,windows);
-  Require(match.TrackSamples==ExpectedTrackSamples&&d.GetProperty("counts").GetProperty("track_samples").GetInt32()==ExpectedTrackSamples,"track sample count");
+  Require(match.TrackSamples==cn.TrackSamples&&d.GetProperty("counts").GetProperty("track_samples").GetInt32()==cn.TrackSamples,"track sample count");
   foreach(var k in kills)Require(match.IsAlive(k.Victim,k.TimeMs-1)&&!match.IsAlive(k.Victim,k.TimeMs),"victim alive until its kill");
   return match;
  }

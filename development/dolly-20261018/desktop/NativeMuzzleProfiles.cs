@@ -35,15 +35,16 @@ internal sealed class NativeMuzzleProfiles
  readonly Dictionary<int,Shot> shots;
  readonly Dictionary<string,JsonElement> components;
  readonly Dictionary<string,Particle> particles;
- static readonly object gate=new();static NativeMuzzleProfiles? bundled;
+ static readonly ReplayCache<NativeMuzzleProfiles> bundled=new();
  internal static string DataDirectory=>Path.Combine(AppContext.BaseDirectory,"source-effects");
- internal static bool Available=>File.Exists(Path.Combine(DataDirectory,"native-muzzle-profiles.json"));
+ // Content (materials-manifest, textures) stays in source-effects; the recorded per-shot profile file is per replay (ReplayPack.Muzzle).
+ internal static bool Available=>ReplayPacks.Active.Muzzle is { } layer&&File.Exists(layer.Path);
  internal int RecordedShotCount=>shots.Count;
  internal int ParticleCount=>particles.Count;
  internal int CosmeticTupleCount=>variants.Count;
  internal IReadOnlyCollection<Particle> Particles=>particles.Values;
  NativeMuzzleProfiles(Dictionary<string,Variant> v,Dictionary<int,Shot> s,Dictionary<string,JsonElement> c,Dictionary<string,Particle> p){variants=v;shots=s;components=c;particles=p;}
- internal static NativeMuzzleProfiles LoadBundled(){lock(gate)return bundled??=Load(DataDirectory);}
+ internal static NativeMuzzleProfiles LoadBundled()=>bundled.Get(p=>p.BuiltIn?Load(DataDirectory):Load(p.Muzzle??throw new InvalidDataException("This replay has no native muzzle profiles: "+p.AbsentReason("muzzle")),p));
  static void Need(bool ok,string message){if(!ok)throw new InvalidDataException("Native muzzle source is inconsistent: "+message);}
  static string? Text(JsonElement e,string name)=>e.TryGetProperty(name,out var p)&&p.ValueKind==JsonValueKind.String?p.GetString():null;
  static double? Number(JsonElement e,string name)=>e.TryGetProperty(name,out var p)&&p.ValueKind==JsonValueKind.Number?p.GetDouble():null;
@@ -51,10 +52,11 @@ internal sealed class NativeMuzzleProfiles
  {if(!e.TryGetProperty(name,out var p)||p.ValueKind!=JsonValueKind.Object)return null;var a=Number(p,"min");var b=Number(p,"max");return a is { } min&&b is { } max?new(min,max,Text(p,"basis")??"explicit_native_range"):null;}
  static VectorRange? ReadVectorRange(JsonElement e,string name)
  {if(!e.TryGetProperty(name,out var p)||p.ValueKind!=JsonValueKind.Object||!p.TryGetProperty("min",out var a)||!p.TryGetProperty("max",out var b)||a.ValueKind!=JsonValueKind.Array||b.ValueKind!=JsonValueKind.Array)return null;return new(a.EnumerateArray().Select(x=>x.GetDouble()).ToArray(),b.EnumerateArray().Select(x=>x.GetDouble()).ToArray(),Text(p,"basis")??"explicit_native_range");}
- internal static NativeMuzzleProfiles Load(string directory)
+ internal static NativeMuzzleProfiles Load(string directory)=>Load(new PackLayer(Path.Combine(directory,"native-muzzle-profiles.json"),DataSha256,default),ReplayPacks.Pearl);
+ internal static NativeMuzzleProfiles Load(PackLayer layer,ReplayPack pack)
  {
-  var bytes=File.ReadAllBytes(Path.Combine(directory,"native-muzzle-profiles.json"));Need(bytes.Length is >2 and <(32<<20)&&Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()==DataSha256,"hash");
-  using var doc=JsonDocument.Parse(bytes);var root=doc.RootElement;Need(Text(root,"schema")=="mvm-native-muzzle-profiles-1"&&Text(root,"source_replay_sha256")==ReplayClip.ExpectedReplaySha256,"replay identity");
+  var bytes=File.ReadAllBytes(layer.Path);Need(bytes.Length is >2 and <(32<<20)&&Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()==layer.Sha256,"hash");var builtIn=pack.BuiltIn;
+  using var doc=JsonDocument.Parse(bytes);var root=doc.RootElement;Need(Text(root,"schema")=="mvm-native-muzzle-profiles-1"&&Text(root,"source_replay_sha256")==pack.ReplaySha256,"replay identity");
   var variants=new Dictionary<string,Variant>(StringComparer.Ordinal);
   foreach(var v in root.GetProperty("variants").EnumerateArray())
   {
@@ -63,7 +65,7 @@ internal sealed class NativeMuzzleProfiles
    variants.Add(key,new(key,code,states,v.GetProperty("source_forced_silencer").GetBoolean()));
   }
   var shots=root.GetProperty("shots").EnumerateArray().Select(s=>new Shot(s.GetProperty("effect_id").GetInt32(),s.GetProperty("time_ms").GetInt64(),s.GetProperty("weapon_guid").GetInt32(),s.GetProperty("asset_tuple_key").GetString()!,s.GetProperty("fire_mode").GetString()!,s.GetProperty("state_template_name").GetString()!,s.GetProperty("firing_state_guid").GetInt32(),s.GetProperty("firing_state_outer_guid").GetInt32())).ToDictionary(s=>s.Effect);
-  Need(shots.Count==1265&&shots.Values.All(s=>s.Time>=0&&s.Weapon>0&&s.StateGuid>0&&s.StateOuter==s.Weapon&&variants.ContainsKey(s.Key)&&variants[s.Key].States.Any(x=>x.Name==s.StateName))&&shots.Values.Select(s=>variants[s.Key].Code).Distinct().Count()==13,"recorded shot/native state/owning-weapon identity and thirteen firing classes");
+  Need((builtIn?shots.Count==1265:shots.Count==layer.Count("shots"))&&shots.Values.All(s=>s.Time>=0&&s.Weapon>0&&s.StateGuid>0&&s.StateOuter==s.Weapon&&variants.ContainsKey(s.Key)&&variants[s.Key].States.Any(x=>x.Name==s.StateName))&&shots.Values.Select(s=>variants[s.Key].Code).Distinct().Count()==(builtIn?13:shots.Values.Select(s=>variants[s.Key].Code).Distinct().Count()),"recorded shot/native state/owning-weapon identity and thirteen firing classes");
   var components=root.GetProperty("components").EnumerateArray().ToDictionary(c=>c.GetProperty("fxc").GetString()!,c=>c.Clone(),StringComparer.Ordinal);
   var particles=new Dictionary<string,Particle>(StringComparer.Ordinal);
   foreach(var p in root.GetProperty("particles").EnumerateArray())

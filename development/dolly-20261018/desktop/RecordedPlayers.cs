@@ -28,13 +28,13 @@ sealed class RecordedPlayers
  readonly MatchData match;readonly Dictionary<string,Rig> rigs=new(StringComparer.Ordinal);readonly Dictionary<string,Part[]> weapons=new(StringComparer.Ordinal);readonly Dictionary<string,NVector3> weaponMuzzles=new(StringComparer.Ordinal);
  readonly RecordedWeaponState? weaponStates;readonly CosmeticData? cosmetics;readonly Dictionary<string,Part[]> cosmeticWeapons=new(StringComparer.Ordinal);readonly Queue<string> cosmeticOrder=new();
  readonly Dictionary<string,Clip> clips=new(StringComparer.Ordinal);readonly Dictionary<string,bool[]> defaultScaleFaults=new(StringComparer.Ordinal);readonly Dictionary<(string Family,bool Crouched,bool Positive),Clip> aimClips=[];readonly Clip[] clipIndex;readonly string[] coreNames;readonly int[] coreParents;readonly bool[] upperBones;readonly Trs[] coreBind;readonly float[] clipData;readonly BodyMotion motion;readonly MatchKill[][] deaths;readonly ShotEvents shots;
- static readonly object gate=new();static RecordedPlayers? bundled;
+ static readonly ReplayCache<RecordedPlayers> bundled=new();
  internal const int PoseCacheLimitPerAgent=12;
  internal const int CosmeticCacheLimit=12;
  internal const double CrouchCapsuleReductionCm=20;
  internal const long DeathLifetimeMs=8000,DeathFadeMs=2000;
  internal static bool Available=>Environment.GetEnvironmentVariable("MVM_PLAYERS_OFF")!="1"&&File.Exists(Path.Combine(AppContext.BaseDirectory,"source-players","players-manifest.json"));
- internal static RecordedPlayers LoadBundled(){lock(gate)return bundled??=new(Path.Combine(AppContext.BaseDirectory,"source-players"),MatchData.LoadBundled());}
+ internal static RecordedPlayers LoadBundled()=>bundled.Get(_=>new(Path.Combine(AppContext.BaseDirectory,"source-players"),MatchData.LoadBundled()));
  internal int AgentCount=>rigs.Count;internal int WeaponCount=>weapons.Count;internal int CachedPoses=>rigs.Values.Sum(x=>x.Cache.Count);
  internal int CorrectedDefaultScaleBones=>defaultScaleFaults.Values.Sum(x=>x.Count(v=>v));
  internal int CachedCosmeticWeapons=>cosmeticWeapons.Count;
@@ -50,7 +50,7 @@ sealed class RecordedPlayers
  }
  internal RecordedPlayers(string root,MatchData source)
  {
-  match=source;motion=new(source);deaths=source.Players.Select(p=>source.Kills.Where(k=>k.Victim==p.Index).ToArray()).ToArray();shots=ShotEvents.LoadBundled();weaponStates=RecordedWeaponState.Available?RecordedWeaponState.LoadBundled():null;cosmetics=File.Exists(Path.Combine(CosmeticData.DataDirectory,"cosmetic-data.json"))?CosmeticData.LoadBundled():null;using var manifest=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(root,"players-manifest.json")));var m=manifest.RootElement;
+  match=source;motion=new(source);deaths=source.Players.Select(p=>source.Kills.Where(k=>k.Victim==p.Index).ToArray()).ToArray();shots=ShotEvents.LoadBundled();weaponStates=RecordedWeaponState.Available?RecordedWeaponState.LoadBundled():null;cosmetics=CosmeticData.Available?CosmeticData.LoadBundled():null;using var manifest=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(root,"players-manifest.json")));var m=manifest.RootElement;
   if(m.GetProperty("schema").GetString()!="mvm-player-assets-1")throw new InvalidDataException("Player asset schema is unsupported.");
   using var library=JsonDocument.Parse(File.ReadAllBytes(Pin(root,m.GetProperty("clips_json"))));var lib=library.RootElement;
   var bones=lib.GetProperty("skeleton").GetProperty("bones").EnumerateArray().ToArray();coreNames=bones.Select(x=>x.GetProperty("name").GetString()!).ToArray();
@@ -79,7 +79,14 @@ sealed class RecordedPlayers
    var code=a.GetProperty("code").GetString()!;var rigPath=Pin(root,a.GetProperty("rig"));var appearancePath=Pin(root,a.GetProperty("appearance"));var skeletonPath=Pin(root,a.GetProperty("skeleton"));
    rigs.Add(code,ReadRig(code,rigPath,appearancePath,skeletonPath,textureShare));
   }
-  if(rigs.Count!=8||match.Players.Any(p=>!rigs.ContainsKey(p.AgentCodename)))throw new InvalidDataException("The recorded player roster has no matching body asset.");
+  if(rigs.Count!=8)throw new InvalidDataException("The bundled body pack changed.");
+  // Agent packs add bodies only for roster agents the bundled pack lacks (never replacing a bundled agent); the rig count follows the roster.
+  foreach(var pack in ReplayPacks.Agents)foreach(var a in pack.Players)
+  {
+   var code=a.GetProperty("code").GetString()!;if(rigs.ContainsKey(code)||!match.Players.Any(p=>p.AgentCodename==code))continue;
+   rigs.Add(code,ReadRig(code,Pin(pack.Root,a.GetProperty("rig")),Pin(pack.Root,a.GetProperty("appearance")),Pin(pack.Root,a.GetProperty("skeleton")),textureShare));
+  }
+  if(match.Players.Any(p=>!rigs.ContainsKey(p.AgentCodename)))throw new InvalidDataException("The recorded player roster has no matching body asset: "+string.Join(", ",match.Players.Select(p=>p.AgentCodename).Where(c=>!rigs.ContainsKey(c)).Distinct())+".");
   var weaponRoot=Path.Combine(root,"weapons");
   var weaponManifest=Path.Combine(weaponRoot,"weapons-manifest.json");
   using var weaponIndex=JsonDocument.Parse(ActorFixtureCatalog.ReadVerified(weaponManifest,GeneralPovWeapon.ManifestSha256,1<<20));

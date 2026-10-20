@@ -297,15 +297,16 @@ sealed class GpuReplayViewport : Grid
    if(authoredCamera||!frame.FirstPersonWeapon){viewmodelVisual.Content=null;ViewmodelAssetSequence=null;}
    else if(!profileFreezeViewmodel||viewmodelVisual.Content is null)
    {
-    var firing=scene.ReplayAnimation!.IsFiring(frame.TimeMs);
+    var firing=scene.ReplayAnimation?.IsFiring(frame.TimeMs)??false;
     if(frame.AnimationRule==GeneralPovWeapon.Rule)
     {viewmodelVisual.Content=GeneralPovWeapon.Sample(frame,scene);ViewmodelAssetSequence=GeneralPovWeapon.SequenceName(frame);}
     else if(!frame.Reconstructed&&frame.Equipment.StartsWith("AK",StringComparison.Ordinal)&&scene.ReplayAk is not null)
     {viewmodelVisual.Content=scene.ReplayAk.Sample(frame.TimeMs);ViewmodelAssetSequence=scene.ReplayAk.SequenceName(frame.TimeMs);}
     else if(!frame.Reconstructed&&frame.Equipment.StartsWith("BasePistol",StringComparison.Ordinal)&&scene.ReplayBasePistol is not null)
     {viewmodelVisual.Content=scene.ReplayBasePistol.Sample(frame.TimeMs);ViewmodelAssetSequence=scene.ReplayBasePistol.SequenceName(frame.TimeMs);}
-    else if(frame.Reconstructed&&scene.ReplayReconstruction is not null)
+    else if(frame.Reconstructed&&scene.ReplayReconstruction is not null&&scene.ReplayAnimation is not null)
     {viewmodelVisual.Content=scene.ReplayReconstruction.Sample(frame,scene.ReplayAnimation,scene.ReplayAdditive!);ViewmodelAssetSequence=scene.ReplayReconstruction.SequenceName(frame);}
+    else if(scene.ReplayAnimation is null){viewmodelVisual.Content=null;ViewmodelAssetSequence=null;}// match-only world: no owned clip layers
     else{viewmodelVisual.Content=firing?scene.ReplayAnimation.Sample(frame.TimeMs):scene.ReplayAdditive!.Sample(frame.TimeMs);ViewmodelAssetSequence=firing?scene.ReplayAnimation.SequenceName(frame.TimeMs):scene.ReplayAdditive!.SequenceName(frame.TimeMs);}
    }
    poseClock.Stop();LastPoseSampleMs=poseClock.Elapsed.TotalMilliseconds;if(presentationProbe)PoseSamples.Add(LastPoseSampleMs);

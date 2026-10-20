@@ -13,14 +13,14 @@ internal sealed class AbilityPresentation
  internal const string Fidelity="Recorded lifecycle/transforms; native arena CDO, orb frame, shield FrameAll and cover mesh. Cover/floor use recovered native packed patterns, LUTs and HDR parameters with a reconstructed static shader translation. Cover phase is inferred; full material graphs/animation, native realm lighting and exact FXC attachment remain unreproduced.";
  readonly AbilityData data;readonly RecordedPlayers.Part[] realm,shield;readonly RecordedPlayers.Part orb;
  readonly IsoCoverPresentation? covers;
- static readonly object gate=new();static AbilityPresentation? bundled;
+ static readonly ReplayCache<AbilityPresentation> bundled=new();
  internal static bool Available=>AbilityData.Available&&File.Exists(Path.Combine(AbilityData.DirectoryPath,"assets-manifest.json"));
  internal AbilityData Data=>data;
  internal int RealmParts=>realm.Length;
  internal int RealmTriangles=>realm.Sum(x=>x.Indices.Length/3);
  internal int CoverParts=>covers?.Parts??0;
  internal int CoverTriangles=>covers?.Triangles??0;
- internal static AbilityPresentation LoadBundled(){lock(gate)return bundled??=new(AbilityData.DirectoryPath,AbilityData.LoadBundled());}
+ internal static AbilityPresentation LoadBundled()=>bundled.Get(_=>new(AbilityData.DirectoryPath,AbilityData.LoadBundled()));
  internal AbilityPresentation(string directory,AbilityData source)
  {
   data=source;var bytes=File.ReadAllBytes(Path.Combine(directory,"assets-manifest.json"));

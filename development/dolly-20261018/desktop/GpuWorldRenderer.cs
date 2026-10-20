@@ -393,7 +393,7 @@ SourceLighting.Light? sourceLight;
   if(mesh.DoubleSided)GL.Disable(EnableCap.CullFace);else{GL.Enable(EnableCap.CullFace);GL.CullFace(TriangleFace.Back);}
   GL.BindVertexArray(mesh.VertexArray);GL.DrawElements(PrimitiveType.Triangles,mesh.Indices,DrawElementsType.UnsignedInt,0);
  }
- public GpuWorldRenderer(GltfScene source,RecordedSecondActor? actor=null){scene=source;secondActor=actor;if(source.ReplayAnimation is not null){InitializePlayers();InitializeAbilities();}}
+ public GpuWorldRenderer(GltfScene source,RecordedSecondActor? actor=null){scene=source;secondActor=actor;if(source.ReplayAnimation is not null||source.MatchWorld){InitializePlayers();InitializeAbilities();}}
  // The recovered actor at this frame, except in that player's own POV (SeekPov frame of #968): no body, shadow or traced geometry there.
  RecordedSecondActor.Sample? ActorAt(ReplayFrame frame)=>PlayerSource is not null||frame.IsOwnPovOf(RecordedSecondActor.Guid)?null:secondActor?.Seek(frame.TimeMs);
  // ---- Launch prefetch (validated scene only; MVM_STARTUP_LEGACY=1 skips it). The renderer's hash-pinned CPU inputs decode
@@ -480,7 +480,8 @@ SourceLighting.Light? sourceLight;
   // frame inside its window, which waits for them (EnsureActor), so previews and exports never omit the body.
   if(secondActor is not null&&(GltfScene.StartupLegacy||secondActor.MeshesReady))UploadActor(false);
   Mark("actor+bolt");if(Environment.GetEnvironmentVariable("MVM_PROFILE_INIT") is { Length: >0 } initFile)File.AppendAllText(initFile,"renderer: "+string.Join(" | ",initLog)+Environment.NewLine);InitProfile.Mark("renderer initialized");
-  if(world.Count!=scene.Model.Children.Count||world.Count!=9271)throw new InvalidDataException("GPU prototype did not upload every world geometry leaf.");
+  // Leaf count per scene: the built-in Pitt scene keeps its 9,271; a map pack states its own (absent = every scene leaf).
+  if(world.Count!=scene.Model.Children.Count||world.Count!=(ReplayPacks.MapForScene(scene.SourceSha256)?.Leaves??scene.Model.Children.Count))throw new InvalidDataException("GPU prototype did not upload every world geometry leaf.");
   if(secondActor is not null&&actorUploaded&&(actorModels.Count!=5||actorRunModels.Any(x=>x.Count!=5)))
    throw new InvalidDataException("Recovered actor pose mesh leaves changed.");
   // The atlas levels and MRA pixels (~370 MB) are only read by their upload; keep the bindings, drop the CPU copies.
