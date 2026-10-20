@@ -5,13 +5,14 @@ Stages (each resumable; finished products are kept and refused for overwrite):
                serialized mips of every BuiltData texture, the levels' light components)
     lightmaps  scene node -> (map, owner, component, instance) -> LOD0 MapBuildDataId -> MeshBuildData; the used DXT5 lightmap
                textures are repacked block for block into one atlas -> <out>/lighting/source-lightmaps/ (app format)
-    volume     HighQualitySamples (SH3 RGB) of every always-loaded level -> <out>/lighting/source-volume/ (app format)
+    volume     HighQualitySamples (SH3 RGB) of every level the scene includes -> <out>/lighting/source-volume/ (app format)
     lighting-verify   independent re-read of both products against the app loader's rules and the dumped sources
     lighting-compare  (validation map) regenerates both from a reference scene and compares with the app's existing data
 
 The join, coefficient layout, atlas packing and volume layout reproduce lightmap-pass-20261017/build_lightmap_data.py and
 volume-lighting-pass-20261017/build_volume_data.py (the Pearl passes the app ships); see README "Lighting".
-Does not: decode, filter or re-encode texture blocks; infer light that is not in the registries; render; change the app."""
+Does not: decode, filter or re-encode texture blocks in the products (the verify preview PNG decodes colour endpoints only);
+infer light that is not in the registries; render; change the app. Tool paths: MVM_MAP_BUILTDATA, MVM_ATLAS_CHECK, MVM_APP_BIN."""
 import hashlib
 import json
 import math

@@ -97,6 +97,67 @@ matrices and LOD `MapBuildDataId`s.
   - 32 blueprint-actor trees and bushes (bougainvillea, jacaranda, arborvitae, conifer, bush C). These are not
     duplicates: the nearest node with the same mesh is at least 1.5 m away.
 
+### Corrode lighting (`map-rook-pass`, 2026-10-20)
+
+- **Dump** (`builtdata/`, 251 MiB, 10 s): 54 levels, 51 BuiltData registries (no BuiltData for `Mode_FFA`,
+  `Mode_BombMode` and `Design_Blockout_Update2026`), 255 textures, 281 light components, 0 errors. Every archive was
+  unchanged across the run (install after the 03:14 UTC update).
+- **Lights.** All 281 light components are `Static`: 1 directional (`Sun_0`, intensity 8), 2 SkyLights
+  (`SkyLight_Original` 5.0 with indirect intensity 2.0; `SkyLight_Original2` 0.1 with indirect 0.0), 197 point, 68 spot
+  and 13 rect. No bound MeshBuildData has a valid shadow channel. Direct sun, shadows and bounce are all in the bake.
+- **Lightmaps** (`lighting/source-lightmaps/`):
+  - 7,053 of 7,065 placements are bound, which is 8,282 of the 8,294 leaves. The other 12 are the engine-shape
+    placements, which have no lightmap UVs.
+  - Every join found its MeshBuildData in the component's own level registry. 3,317 ISM/HISM instances take their
+    per-instance UV bias.
+  - The atlas packs 216 DXT5 textures (43 at 128 px, 15 at 256, 25 at 512, 130 at 1024 and 3 at 2048) into **16384×10240**
+    with 6 levels: 223,641,600 bytes (213.3 MiB), 93.7 % filled, with no texture demoted.
+  - There are 4,692 coefficient rows.
+  - The UV file is byte-identical to the geometry stage's sidecar (`31900370…`).
+  - SHA-256: bindings `b84c506a…`, atlas `f52d5b9e…`.
+- **One GUID collision.** MapBuildDataId `1D1A2116CE77116C4CD998C3B7B09BD1` is in three registries (`Art_BSite`,
+  `Art_VistaDef`, `Art_VistaAtk`) with three different lightmaps. UE resolves a component through its own level's
+  registry. The stage does the same, and uses another level's entry only when the id is unique.
+- **Volume** (`lighting/source-volume/`, `138c5416…`): 19,679 HQ SH3 samples from the 28 levels the scene includes.
+  The largest are `Art_VistaAtk` 8,481, the persistent level 5,703, `Ground` 1,232 and `Lighting` 474. Three levels
+  with samples are excluded: `AuxiliaryZones` 1,024, `Design_Blockout` 1,494 and `Design_Blockout_Walls` 1,478.
+  48 persistent-level samples lie 219–249 m below the scene at x = ±525 m, where `AuxiliaryZones`' own samples are
+  (inferred from position). They are kept as stored.
+- **`lighting-verify`: 23 of 23** (`lighting/verification.json`):
+  - The app-loader rules hold: SHA-256 pins, a 16384 limit, whole DXT5 blocks at every level, and coefficient, UV-range
+    and node bounds.
+  - Every tile at every level of at least 4 px is the source mip, byte for byte (1,296 tile-levels). Tiles are inside
+    the atlas and do not overlap.
+  - Every node's tile, scale, bias and coefficient row is recomputed from evidence plus registry and matches.
+  - All sun and sky lights are static.
+  - A hidden GL 4.6 context on the RTX 5060 (driver 617.42, max texture size 32768) takes the app's upload calls. It
+    returns all 6 levels byte-identical (`atlas-gpu-check-f52d5b9e42b8.json`). Pearl's shipped atlas, run as the
+    control, also returns identical.
+  - 12 nodes (11 `Ground_SaltSkirt_01`, 1 `SaltTools_1_IngotB`) sample up to 0.0092 of a texture outside their
+    texture space. Their mesh lightmap UVs are authored outside 0..1 (u from −0.032, or up to 1.168), so UE samples the
+    same neighbouring texels.
+
+### Pearl lighting validation (`map-pitt-pass`)
+
+- **Dump** (41 levels, 40 registries, 185 textures, 937 lights, 0 errors), compared with the 2026-10-17 dump that the
+  app's data came from:
+  - all 19 registries: 3,291 of 3,291 MeshBuildData entries equal;
+  - volume and LightBuildData equal in 19 of 19;
+  - 1,460 of 1,460 mip files byte-identical.
+
+  Pearl's BuiltData is unchanged by the client update.
+- **Lightmaps.** `lighting-compare` re-joins the app's Pearl scene to the census and the new dump, using the app's own
+  UV layout. It writes `lightmap-bindings.json`, `lightmap-atlas.bin` and `lightmap-uv.bin` **byte-identical** to the
+  app's (`f85e22be…`, `4821f7e7…`, `aff5b5be…`): 7,863 of 7,888 nodes, 137 textures, 16384×8192. Runs r1–r4 are
+  identical, the last on the final code. The regenerated copies (718 MiB in total) were deleted after the comparison
+  (`lighting-compare/deleted-regenerated-copies.json`).
+- **Volume.** Concatenated in the app manifest's level order, the new dump gives the app's `volume-samples.bin` byte
+  for byte (`531d35b3…`, 8,772 samples). The generalized level rule gives 8,777: it adds `Pitt_Lighting`'s 5 samples,
+  which the app's volume lacks. It excludes `AuxiliaryZones` (1,024 samples near z = −500 m) and the dynamic
+  `GreyboxRefrence` (2,683).
+- **Lights.** The dumped `Pitt_Lighting` Sun and Sky components parse equal to the app's `source-lighting` JSONs, so
+  the dumped light files are the map pack's `sun` layer format.
+
 ### Install update during the run
 
 The client updated on 2026-10-20 at 03:14 UTC: the TOC hashes of pakchunk0, 1 and 10 changed from `80f74f62…`,
@@ -121,6 +182,15 @@ evidence that this mix is consistent:
   dropping content would fit 3.2 M; the four vista levels hold 1.23 M triangles.
 - **Leaf pin.** `scene/<code>-world.evidence.json` → `summary.leaves` is the scene's leaf pin. It replaces the
   Pearl-only `9271`. Culling and shadow cells are built at run time from leaf bounds.
+- **Lighting layers.** `lighting/map-pack-layers.json` gives the pack layer specs: `lightmaps` →
+  `lightmaps/lightmap-bindings.json` (`b84c506a…`) and `volume` → `volume/volume-samples.bin` (`138c5416…`). It also gives
+  the folders to hard-link into the pack. The bindings carry the current scene's SHA-256 (`a84bef58…`), so the pack
+  must be re-wrapped on that scene first: a pack on `scene-r1` refuses them ("belong to another scene").
+- **Sun layer.** `GpuWorldRenderer` uploads lightmaps only when the pack also has a `sun` layer: its sky radiance scales
+  the lightmap specular. The `sun` inputs are dumped in `builtdata/lights/` and listed in `map-pack-layers.json`.
+  Corrode has two static SkyLights (5.0 and 0.1); choosing between them is that layer's rule, not decided here.
+- **Volume size.** Corrode has 19,679 samples, against Pearl's 8,772. The app's `SampleVolume` scans every sample for
+  each lookup. That is still linear and small, but it costs about 2.2× Pearl's per lookup.
 - **Positions.** World placements reach 6.4 km (the salt-flat vista cards). The sky dome reaches 8.96 km per vertex.
   Both are inside the importer's ±1e6 cm bound.
 
@@ -191,6 +261,70 @@ counts. The default library is `map-pitt-pass\engine-shapes\engine-shapes.json`;
 `--engine-shapes` to use another. Other engine meshes (`Cone`, `Cylinder`, `Sphere`) are not in the library; their
 placements are skipped and reported.
 
+## Lighting: lightmaps and light volume (`mk_lighting.py`)
+
+The game bakes every static light (sun, sky, lamps, bounce, shadows) into per-level `MapBuildDataRegistry` packages
+(`<level>_BuiltData`). The stages turn that bake into the two formats the Studio already reads for Pearl. They reproduce
+`lightmap-pass-20261017/build_lightmap_data.py` and `volume-lighting-pass-20261017/build_volume_data.py`, the Pearl
+passes the app ships, now for any map and stdlib-only. Pearl's regeneration is byte-identical to them.
+
+**`builtdata`.** `MapBuiltData.exe` reads `<level>_BuiltData` for every census level. It writes:
+
+- the registry as CUE4Parse/Newtonsoft JSON (the same shape the Pearl pass read: `MeshBuildData`,
+  `LevelPrecomputedLightVolumeBuildData`, `LightBuildData`);
+- every texture export's serialized mips as raw bytes, with per-mip SHA-256;
+- every `*LightComponent` of the level as JSON (mobility, intensity, colour, as cooked).
+
+The tool is resumable: a finished `builtdata.json` is kept, and an interrupted folder is renamed. It refuses while any
+VALORANT* process runs and queues on the GPU mutex.
+
+**`lightmaps`.** The steps:
+
+1. **Join.** Each scene node maps to its census component (map, owner, component). Its LOD0 `MapBuildDataId` is looked
+   up in the component's own level registry (another level's entry is used only when the id is unique). That gives
+   `MeshBuildData.LightMap`: the texture, `CoordinateScale/Bias`, and HQ `ScaleVectors[0..1]` / `AddVectors[0..1]`, the
+   16 floats of a coefficient row in first-use order. An ISM/HISM instance takes `PerInstanceLightmapData[i].LightmapUVBias`
+   in place of the component bias. The mesh's `LightMapCoordinateIndex` channel comes from the geometry stage's sidecar.
+2. **UVs.** Each used range is copied once in mesh order. A range shared by material variants of one source mesh is
+   written once. A range whose vertex count differs from the scene primitive is refused, because the app throws on such
+   a leaf.
+3. **Atlas.** Textures are sorted largest first, then by name. Square power-of-two tiles are buddy-packed into
+   2048-px cells of a 16384-wide atlas. The height is the smallest multiple of 2048 that holds the tile area, which is
+   exact for this packing (non-power-of-two heights are fine: whole blocks at all 6 levels). Raw DXT5 blocks are copied
+   per mip. A tile under 4 px at a level takes its 4×4 mip, as the Pearl pass did.
+4. **Budget.** The atlas edge is at most `--atlas-max` (default 16384, the app loader's limit). Over it, the largest
+   texture is demoted to its next mip, one step at a time down to 128 px. These are raw blocks of a smaller mip, never
+   re-encoded. Node scale and bias are normalized, so they stay valid. Each demotion is recorded in
+   `lighting/lightmap-evidence.json → demoted`. Memory: the GPU holds one DXT5 copy with mips (Corrode 213 MiB). The app
+   reads the file whole and copies each level, so its peak is about twice that (≈ 427 MiB). A forced 8192 budget on
+   Corrode demotes 104 textures into 8192×8192 (85 MiB) and passes every format and tile check (scratch test, not kept).
+5. **Refusals.** Only square power-of-two `PF_DXT5` textures with a full mip chain are accepted. Pearl and Corrode meet
+   this for every used lightmap. A non-square texture would need its tile rule folded into the node scale and bias first.
+
+**`volume`.** The `HighQualitySamples` of every level the scene includes (plan `include`: persistent, art, lighting),
+in census order. Each sample is 31 float32 values: position in UE cm, radius, then SH3 R0..8, G0..8, B0..8 (UE4
+`FSHVectorRGB3` incident lighting). Samples of other levels are listed in the manifest, not included. Samples are kept
+as stored, including any outside the scene box.
+
+**`lighting-verify`.** The checks:
+
+- the app loader's rules, re-implemented from `SourceLightmaps.Load`;
+- every atlas tile against its source mip at every level;
+- every node's tile, scale, bias and coefficients against an independent recomputation from the evidence and registry;
+- UV overrun allowed only where the mesh's own UVs leave 0..1;
+- shadow channels, and sun/sky mobility;
+- the volume's size, finiteness, per-level counts, and its outliers' distance from the scene;
+- the GPU upload (below).
+
+It writes `atlas-level4-dxt5-rgb.png`, a decode of the raw colour blocks only. That shows tile content, not lighting.
+When everything passes, it writes `map-pack-layers.json`.
+
+**`AtlasCheck`** (built with `AtlasCheck/build.ps1` against the OpenTK/GLFW binaries the Studio ships; no new
+packages). It makes the app's exact upload calls (`CompressedTexImage2D` 0x83F3 per level) on a hidden GL 4.6 core
+window under the GPU mutex. It reads every level back with `glGetCompressedTexImage` and compares it byte for byte. If
+it is not built, `lighting-verify` records the check as skipped. Tool paths can be overridden with `MVM_MAP_BUILTDATA`,
+`MVM_ATLAS_CHECK` and `MVM_APP_BIN` (the Studio build whose OpenTK/GLFW binaries AtlasCheck loads).
+
 ## Classification rules (`mk_plan.py`)
 
 Levels are classified by name with the map prefix removed. The first rule that matches wins. Art rules require
@@ -230,14 +364,27 @@ renames the main batches.
    Move `plan/` aside and rerun `plan`; finished exports stay valid, and unchanged batches keep their names.
 3. Check `scene/verification.json`. If the triangle check fails, `app_triangle_cap_needed` is the per-scene cap the app
    must allow.
-4. Wrap the scene as a map pack (App side). Lighting, materials and sky are separate stages.
+4. `lighting` (part of `run`) dumps BuiltData, builds the lightmap atlas and the volume, and verifies them. Read
+   `lighting/verification.json`. A refusal names the texture that is not square power-of-two DXT5, or says the atlas
+   is over budget even at 128 px.
+5. Wrap the scene as a map pack (App side), adding the `lightmaps` and `volume` layers from
+   `lighting/map-pack-layers.json`. Materials, sun/sky/fog/IBL, lamps and the sky dome are separate stages.
 
 ## Limits
 
-- This is static LOD0 geometry with base-colour approximations. It has no native shaders, lightmaps, sky lighting,
+- The scene is static LOD0 geometry with base-colour approximations; the baked lightmaps and light volume are the
+  separate lighting products (see "Lighting"). The scene has no native shaders, sky lighting,
   fog, VFX, decals, dynamic or streamed (non-always-loaded) levels, or non-mesh actors.
 - It is not native pixel parity, and not proof of what is visible at any replay time.
 - Level classes are rule-based on names and recorded flags. Blocker detection is inferred from names.
+- Lighting is the recorded bake only. Lightmaps cover static mesh placements that carry lightmap UVs; engine-shape
+  placements have none, so they stay unlit by the bake. The UE4 HQ decode and the shading are the app's (an existing,
+  documented approximation). How Corrode looks in the app with these layers has not been rendered or checked here.
+  Volume sampling (8 nearest, inverse distance) is the app's inferred rule.
+- The volume's level rule (scene-included levels) is a choice. On Pearl it adds 5 `Pitt_Lighting` samples that the
+  app's volume lacks. Samples of excluded always-loaded levels (`AuxiliaryZones`) are left out.
+- Only square power-of-two DXT5 lightmaps are accepted (true for both maps). Shadow-map textures (stationary lights)
+  are not handled; no bound Corrode or Pearl MeshBuildData has one.
 
 ## Files
 
@@ -249,5 +396,10 @@ renames the main batches.
 - `MapCensus/`: C# census tool. It copies AgentAssetExport's provider and safety code: it refuses while VALORANT runs,
   mounts only unencrypted TOCs, uses no keys or network, and checks TOC hashes before and after. It builds offline
   against `approved-fmodel\bundle`.
+- `mk_lighting.py`: the lighting stages (`builtdata`, `lightmaps`, `volume`, `lighting-verify`, `lighting-compare`).
+- `MapBuiltData/`: C# BuiltData dump tool. It uses MapCensus's provider and safety code and builds offline against
+  `approved-fmodel\bundle`.
+- `AtlasCheck/`: C# GPU upload and readback check for a `source-lightmaps` folder. It builds against the Studio's own
+  OpenTK and GLFW binaries.
 - `SceneCheck/`: C# check. It loads a GLB with SharpGLTF 1.0.6 (Strict) and applies GltfScene's acceptance rules and
   leaf rule without WPF.

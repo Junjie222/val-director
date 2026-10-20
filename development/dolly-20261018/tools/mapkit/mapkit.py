@@ -1,4 +1,4 @@
-"""mapkit: map-agnostic VALORANT map geometry pipeline for VALORANT Movie Maker (private, offline, stdlib Python 3.12).
+"""mapkit: map-agnostic VALORANT map geometry and baked-lighting pipeline for VALORANT Movie Maker (private, offline, stdlib Python 3.12).
 
 One command per map:
     python mapkit.py run --map /Game/Maps/Rook/Rook --out <task-5>\\map-rook-pass
