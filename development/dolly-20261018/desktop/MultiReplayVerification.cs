@@ -76,6 +76,7 @@ static class MultiReplayVerification
    // ---- studio: Corrode
    var sandbox=Path.Combine(root,"sandbox");var store=new CineProjectStore(Path.Combine(sandbox,"Projects"),Path.Combine(sandbox,"recent-projects.json"));Keybinds.StorageFolder=Path.Combine(sandbox,"keybinds");
    RenderSettings.OutputFolder=Path.Combine(sandbox,"renders");RenderSettings.OpenFolderWhenDone=false;
+   facts["StartScreen"]=await LoaderPass(root,store,Check);
    var session=StudioStartup.CreateProject(store,store.ProjectsFolder,"Corrode multi-replay check",corrode.ReplayPath);
    Check(session.Project.Demo.Sha256==CorrodeSha,"A new project for the Corrode replay is bound to its SHA-256");
    facts["Corrode"]=await StudioPass(root,"corrode",store,session,corrode.ReplayPath,Check);
@@ -89,6 +90,24 @@ static class MultiReplayVerification
   {
    File.WriteAllText(Path.Combine(root,"multi-replay.json"),JsonSerializer.Serialize(new{Checks=checks,Count=checks.Count,Facts=facts},new JsonSerializerOptions{WriteIndented=true}));
   }
+ }
+ // The real start screen (own STA thread, off-screen) with the cards the app builds from its packs: Home and New project.
+ static async Task<object> LoaderPass(string root,CineProjectStore store,Action<bool,string> Check)
+ {
+  var previous=LoaderLaunch.Store;LoaderLaunch.Store=store;
+  try
+  {
+   var cards=StudioLauncher.Cards();var shown=LoaderLaunch.ShowAsync(cards,StudioLauncher.Inspect);await Task.Delay(1700);
+   var home=Path.Combine(root,"start-screen-home.png");await LoaderLaunch.OnLoaderAsync(w=>{w.Capture(home);return 0;});
+   var listed=await LoaderLaunch.OnLoaderAsync(w=>w.Demos.Select(d=>d.Title+" | "+string.Join(", ",d.Facts.Select(f=>f.Label+" "+f.Value))+(d.Supported?"":" | unsupported: "+d.UnsupportedReason)).ToArray());
+   await LoaderLaunch.OnLoaderAsync(w=>{w.Press("new-project");return 0;});await Task.Delay(900);
+   var page=await LoaderLaunch.OnLoaderAsync(w=>w.PageName);var created=Path.Combine(root,"start-screen-new-project.png");await LoaderLaunch.OnLoaderAsync(w=>{w.Capture(created);return 0;});
+   Check(listed.Length==cards.Count&&cards.Count>=2&&listed.Any(t=>t.StartsWith("Pearl (Pitt)",StringComparison.Ordinal))&&listed.Any(t=>t.StartsWith("Corrode (Rook)",StringComparison.Ordinal))&&cards.All(c=>c.Supported)&&page=="new","The start screen lists both replays with titles and facts derived from their packs, both openable");
+   await LoaderLaunch.OnLoaderAsync(w=>{w.Close();return 0;});var outcome=await shown.WaitAsync(TimeSpan.FromSeconds(10));for(var i=0;i<40&&LoaderLaunch.IsOpen;i++)await Task.Delay(50);
+   Check(outcome is null&&!LoaderLaunch.IsOpen,"Closing the start screen ends its pass cleanly");
+   return new{Listed=listed,Shots=new[]{Path.GetFileName(home),Path.GetFileName(created)}};
+  }
+  finally{LoaderLaunch.Store=previous;}
  }
  static void RoutingCheck(Action<bool,string> Check,Dictionary<string,object?> facts)
  {

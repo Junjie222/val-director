@@ -687,7 +687,7 @@ sealed class LoaderWindow : Window
    var v=Txt(value,13,TextB);v.VerticalAlignment=VerticalAlignment.Center;v.HorizontalAlignment=HorizontalAlignment.Right;row.Children.Add(v);table.Children.Add(row);
   }
   summary.Children.Add(table);
-  var note=Txt("Only the validated replay can be loaded in this build; other demos are listed as not supported yet, never loaded.",12,DimB,null,double.PositiveInfinity,true);note.Margin=new(0,22,0,0);summary.Children.Add(note);
+  var note=Txt("Replays with a data pack (match data, and a map pack for their map) can be loaded; other demos are listed as not supported yet, never loaded.",12,DimB,null,double.PositiveInfinity,true);note.Margin=new(0,22,0,0);summary.Children.Add(note);
   summary.Opacity=0;Motion.Run(summary,OpacityProperty,1,260);
  }
  const string Taken="A project with this name already exists in this folder. Open it or pick another name.",Slow="The folder did not answer in time. Check the drive, or choose another folder.";
