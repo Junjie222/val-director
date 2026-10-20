@@ -532,7 +532,7 @@ sealed class StudioWindow : Window
    {
     var map=ReplayPacks.MapFor(replay);var rec=match.RecordingPlayer>=0?match.Players[match.RecordingPlayer]:null;
     tail=(map is { Placeholder: false } m?(m.HasSourceLighting?$"The map is {m.Name} ({m.Codename}) with the recovered lighting layers its map pack holds; paired native footage is still needed to assess visual parity.":$"The map is {m.Name} ({m.Codename}) without recovered lighting (base colour, flat shading)."):$"{replay.MapName} ({replay.MapCodename}) is not built yet: the ground is a placeholder footprint from recorded player positions, not map geometry.")+
-     " No owned first-person clip exists for this replay; first-person arms are reconstructed for every player."+(rec is null?" No recording player is named for this replay.":$" Recording player: {rec.Label} ({replay.RecordingBasis}).")+
+     " No owned first-person clip exists for this replay; first-person arms are reconstructed for every player."+(rec is null?" No recording player is named for this replay.":$" Recording player: {rec.Label} ({replay.RecordingBasis.TrimEnd('.')}).")+
      " Weapon skins not exported yet use the class default look."+string.Concat(new[]{"inspections","movement_state","muzzle"}.Where(replay.Absent.ContainsKey).Select(k=>$" Off for this replay: {k.Replace('_',' ')} ({replay.AbsentReason(k)})."));
    }
    return $"Recorded data, whole match (0:00–{Clock(match.DurationMs)}): {Count(match.Rounds.Count,"round")}, {Count(match.Players.Count,"player")}, {Count(match.Kills.Count,"kill")}{(self>0?$" ({Count(self,"self-kill")})":"")}.\n\n"+

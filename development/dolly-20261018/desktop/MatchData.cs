@@ -176,7 +176,9 @@ public sealed class MatchData
  }
  // Every recorded sample lies in native x -462..11108, |y| <= 6018, z 280..1228 cm except Iso's ultimate arena (about x -50000, z -49900);
  // this box adds 95 m or more on every side. A position outside it is recorded but the world has nothing there.
- public static bool OutsidePlayArea(Point3D nativeCm)=>nativeCm.X< -10000||nativeCm.X>21000||Math.Abs(nativeCm.Y)>16000||nativeCm.Z< -9000||nativeCm.Z>11000;
+ // Another replay uses its map pack's play area (MapPack.PlayArea); a map without one (placeholder) never claims a position is off the map.
+ public static bool OutsidePlayArea(Point3D nativeCm)=>ReplayPacks.Active.BuiltIn?nativeCm.X< -10000||nativeCm.X>21000||Math.Abs(nativeCm.Y)>16000||nativeCm.Z< -9000||nativeCm.Z>11000:
+  ReplayPacks.ActiveMap?.PlayArea is { } a&&(nativeCm.X<a[0]||nativeCm.Y<a[1]||nativeCm.Z<a[2]||nativeCm.X>a[3]||nativeCm.Y>a[4]||nativeCm.Z>a[5]);
  public static Point3D TagAnchorCm(PlayerSample s)=>new(s.NativeRootCm.X,s.NativeRootCm.Y,s.NativeRootCm.Z+(s.Crouched?TagCrouchedCm:TagStandingCm));
  // Alive players with a recorded sample at t, for PlayerTagsOverlay.Update.
  public IReadOnlyList<(string Label,Point3D NativeHeadCm,uint Argb)> Tags(long timeMs,int excludePlayer=-1)

@@ -26,6 +26,7 @@ static class MultiReplayVerification
    facts["Packs"]=packs.Select(p=>new{p.Id,p.MapName,p.MapCodename,p.DurationMs,p.BuiltIn,Absent=p.Absent}).ToArray();facts["CorrodeMap"]=new{map!.Codename,map.Name,map.Placeholder,map.SceneSha256,map.Leaves,map.Note};
    // ---- Pearl (built in) keeps every pinned fact
    Check(ReferenceEquals(ReplayPacks.Active,ReplayPacks.Pearl),"The first replay is active by default");
+   Check(MatchData.OutsidePlayArea(new Point3D(-50000,0,-49900))&&!MatchData.OutsidePlayArea(new Point3D(5000,0,500))&&!MatchData.OutsidePlayArea(new Point3D(21000,-16000,11000))&&MatchData.OutsidePlayArea(new Point3D(21000.5,0,0)),"Pearl play area is the measured Pitt box (Iso arena off the map)");
    var pearl=MatchData.LoadBundled();
    Check(pearl.DurationMs==1016006&&pearl.Rounds.Count==9&&pearl.Kills.Count==70&&pearl.TrackSamples==1030834&&pearl.WeaponWindows.Count==16&&pearl.Players[pearl.RecordingPlayer].CharacterGuid==1510,"Pearl match data: 1,016,006 ms, 9 rounds, 70 kills, 1,030,834 samples, 16 weapon windows, recording #1510");
    var pearlShots=ShotEvents.LoadBundled();Check(pearlShots.All.Count==1265&&pearlShots.ImpactCount==262,"Pearl gunfire: 1265 shots, 262 impacts");
@@ -39,6 +40,7 @@ static class MultiReplayVerification
    Check(!ReferenceEquals(m,pearl)&&m.DurationMs==608669&&m.Rounds.Count==7&&m.Kills.Count==49&&m.Kills.Count(k=>k.Killer==k.Victim)==1&&m.TrackSamples==532153&&m.WeaponWindows.Count==0,"Corrode match data: 608,669 ms, 7 rounds, 49 kills (1 self-kill), 532,153 samples, 0 weapon windows");
    Check(rec is {CharacterGuid:984,AgentCodename:"Guide",Index:2}&&Math.Abs(m.EyeOffsetCm-67.1285)<1e-9&&m.PovHorizontalFov==103,"Corrode recording player is Skye #984 (named by the user); eye offset / FOV are the manifest convention");
    Check(m.Players.Select(p=>p.AgentCodename).SequenceEqual(["Clay","AggroBot","Guide","Vampire","Cable","Grenadier","Smonk","Deadeye","Vampire","Wushu"]),"Corrode roster in MatchData order");
+   var arena=new Point3D(-50000,0,-49900);Check(map.Placeholder?map.PlayArea is null&&!MatchData.OutsidePlayArea(arena):map.PlayArea is not null&&MatchData.OutsidePlayArea(arena),map.Placeholder?"A map pack without a play area (the Rook placeholder) never claims a recorded position is off the map":"The Rook map pack carries a derived play area; a far-off position is off the map");facts["CorrodeSamplesOffMap"]=Enumerable.Range(0,10).Sum(p=>m.AliveIntervals(p).Sum(a=>Enumerable.Range(0,(int)((a.End-a.Start)/1000)+1).Count(k=>m.Sample(p,a.Start+k*1000L) is { } x&&MatchData.OutsidePlayArea(x.NativeRootCm))));
    Check(m.PossessedPawnAt(9,605000) is null,"Jett #1596's recorded pawn-0 possession after her pawn closed is not a pawn");
    var shots=ShotEvents.LoadBundled();Check(!ReferenceEquals(shots,pearlShots)&&shots.All.Count==701&&shots.ImpactCount==145&&shots.All.All(s=>s.TimeMs<=608669),"Corrode gunfire: 701 shots, 145 impacts, all inside the replay");
    var abilities=AbilityData.LoadBundled();Check(AbilityData.Available&&abilities.WorldObjects.Count==260&&abilities.EquipmentIntervals.Count==141&&abilities.RealmIntervals.Count==0&&!abilities.WorldObjects.Any(o=>o.Kind.StartsWith("iso_",StringComparison.Ordinal)),"Corrode abilities: 260 objects, 141 equipment intervals, no Iso realm (Iso layers inert)");
@@ -73,11 +75,12 @@ static class MultiReplayVerification
    Refused(()=>AbilityData.Load(corrode.Abilities! with{Counts=JsonDocument.Parse("{\"objects\":259}").RootElement.Clone()},corrode),"An ability count mismatch is refused");
    var badRoot=Path.Combine(root,"bad-pack-root");Directory.CreateDirectory(Path.Combine(badRoot,"broken"));File.WriteAllText(Path.Combine(badRoot,"broken","replay-manifest.json"),"{\"schema\":\"mvm-replay-pack-1\",\"layers\":{}}");
    File.WriteAllText(Path.Combine(badRoot,"broken","map-manifest.json"),"{\"schema\":\"mvm-map-pack-1\",\"codename\":\"Escape\",\"name\":\"x\",\"scene\":{\"file\":\"../../outside.glb\",\"sha256\":\""+new string('a',64)+"\"}}");
+   Directory.CreateDirectory(Path.Combine(badRoot,"badbox"));File.WriteAllText(Path.Combine(badRoot,"badbox","map-manifest.json"),"{\"schema\":\"mvm-map-pack-1\",\"codename\":\"BadBox\",\"name\":\"x\",\"scene\":{\"file\":\"scene.glb\",\"sha256\":\""+new string('b',64)+"\"},\"play_area\":{\"min_cm\":[1,0,0],\"max_cm\":[0,1,1]}}");
    var oldRoots=Environment.GetEnvironmentVariable("MVM_DATA_ROOTS");
    try
    {
     Environment.SetEnvironmentVariable("MVM_DATA_ROOTS",string.IsNullOrEmpty(oldRoots)?badRoot:oldRoots+";"+badRoot);ReplayPacks.Rediscover();
-    var errors=ReplayPacks.DiscoveryErrors;Check(errors.Count==2&&ReplayPacks.All.Any(p=>p.ReplaySha256==CorrodeSha)&&!ReplayPacks.Maps.Any(x=>x.Codename=="Escape"),"Malformed or escaping pack manifests are reported and skipped; valid packs still load");
+    var errors=ReplayPacks.DiscoveryErrors;Check(errors.Count==3&&errors.Any(e=>e.Contains("play_area",StringComparison.Ordinal))&&ReplayPacks.All.Any(p=>p.ReplaySha256==CorrodeSha)&&!ReplayPacks.Maps.Any(x=>x.Codename is "Escape" or "BadBox"),"Malformed, escaping or inverted-play-area pack manifests are reported and skipped; valid packs still load");
     facts["DiscoveryErrors"]=errors;
    }
    finally{Environment.SetEnvironmentVariable("MVM_DATA_ROOTS",oldRoots);ReplayPacks.Rediscover();}

@@ -33,6 +33,9 @@ sealed class MapPack
 {
  internal required string Codename {get;init;}internal required string Name {get;init;}internal required bool BuiltIn {get;init;}internal required bool Placeholder {get;init;}
  internal required string ScenePath {get;init;}internal required string SceneSha256 {get;init;}internal int? Leaves {get;init;}internal string? Root {get;init;}internal string Note {get;init;}="";
+ // Native-cm box (min x,y,z, max x,y,z) outside which a recorded position has no map around it (e.g. an ultimate arena). Pitt: the measured box;
+ // a pack: "play_area" {min_cm, max_cm} (make_map_pack.py derives it from the scene bounds plus 10 m); none (placeholder) = no off-map claim.
+ internal double[]? PlayArea {get;init;}
  // Map layers (mvm-map-pack-1 "layers"): each is {file, sha256, ...spec} with the file inside the pack, in the same format as the built-in
  // Pitt file of that layer; "sun" holds two parts, {sun:{file,sha256,outer}, sky:{file,sha256}}. Layers: sun, fog (outer), ibl (face),
  // lightmaps, volume, mra (count), normals (count), alpha (count), textures (count), colour (count), alpha_textures (count), lamps,
@@ -98,7 +101,7 @@ static class ReplayPacks
   MovementState=new(Path.Combine(AppContext.BaseDirectory,"source-movement-state","movement-state-data.json"),RecordedMovementState.DataSha256,default),
   Muzzle=new(Path.Combine(AppContext.BaseDirectory,"source-effects","native-muzzle-profiles.json"),NativeMuzzleProfiles.DataSha256,default)
  };
- internal static MapPack Pitt {get;}=new(){Codename="Pitt",Name="Pearl",BuiltIn=true,Placeholder=false,ScenePath=Path.Combine(ReplayClip.DataDirectory,"B Site Replay Slice.glb"),SceneSha256=ReplayClip.ExpectedSceneSha256,Leaves=9271,Root=AppContext.BaseDirectory,Layers=MapPack.PittLayers()};
+ internal static MapPack Pitt {get;}=new(){Codename="Pitt",Name="Pearl",BuiltIn=true,Placeholder=false,PlayArea=[-10000,-16000,-9000,21000,16000,11000],ScenePath=Path.Combine(ReplayClip.DataDirectory,"B Site Replay Slice.glb"),SceneSha256=ReplayClip.ExpectedSceneSha256,Leaves=9271,Root=AppContext.BaseDirectory,Layers=MapPack.PittLayers()};
  // The replay every replay-scoped loader reads. Pearl unless a session opened another replay.
  internal static ReplayPack Active{get{lock(gate)return active??Pearl;}}
  // Selecting another replay rebinds the presentation selectors to its data; re-selecting the active replay changes nothing.
@@ -116,6 +119,7 @@ static class ReplayPacks
  internal static MapPack? MapFor(string codename)=>Maps.Where(m=>string.Equals(m.Codename,codename,StringComparison.OrdinalIgnoreCase)).OrderBy(m=>m.Placeholder).FirstOrDefault();
  internal static MapPack? MapForScene(string sceneSha256)=>Maps.FirstOrDefault(m=>m.SceneSha256==sceneSha256);
  internal static MapPack? MapFor(ReplayPack pack)=>pack.BuiltIn?Pitt:MapFor(pack.MapCodename);
+ internal static MapPack? ActiveMap=>MapFor(Active);
  internal static void Rediscover(){lock(gate){discovered=null;maps=null;agents=null;errors.Clear();}}
  internal static IEnumerable<string> Roots()
  {
@@ -182,7 +186,12 @@ static class ReplayPacks
   var scene=m.GetProperty("scene");
   return new(){Codename=m.GetProperty("codename").GetString()!,Name=m.GetProperty("name").GetString()!,BuiltIn=false,Placeholder=m.TryGetProperty("placeholder",out var p)&&p.GetBoolean(),
    ScenePath=Inside(root,scene.GetProperty("file").GetString()!),SceneSha256=Hex(scene.GetProperty("sha256")),Leaves=scene.TryGetProperty("leaves",out var l)&&l.ValueKind==JsonValueKind.Number?l.GetInt32():null,Root=root,
-   Note=m.TryGetProperty("note",out var n)?n.GetString()??"":"",Layers=m.TryGetProperty("layers",out var y)?y.Clone():default};
+   Note=m.TryGetProperty("note",out var n)?n.GetString()??"":"",Layers=m.TryGetProperty("layers",out var y)?y.Clone():default,PlayArea=m.TryGetProperty("play_area",out var a)&&a.ValueKind==JsonValueKind.Object?Box(a):null};
+ }
+ static double[] Box(JsonElement a)
+ {
+  var v=a.GetProperty("min_cm").EnumerateArray().Concat(a.GetProperty("max_cm").EnumerateArray()).Select(x=>x.GetDouble()).ToArray();
+  if(v.Length!=6||!v.All(double.IsFinite)||v[0]>=v[3]||v[1]>=v[4]||v[2]>=v[5])throw new InvalidDataException("map play_area is malformed");return v;
  }
  static AgentPack ReadAgents(string file)
  {
