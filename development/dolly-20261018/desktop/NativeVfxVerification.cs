@@ -9,7 +9,7 @@ namespace ValorantMvm;
 // impact, and that native parts draw (raster and traced) where the recorded actors are: Sova's recon bolt in flight, stuck and
 // pinging; Reyna's Dismiss body (native material translation) and her first-person Dismiss screen particles; mesh vertex colours
 // (StaticMeshColor/Alpha_aToggle) and the recon bolt's native blend override. Saves same-camera on/off screenshots for review.
-// Modes: all, sova, reyna, vertex-colour.
+// Modes: all, sova, reyna, vertex-colour, coverage (CPU only: Cascade module coverage, NativeVfxCoverageVerification).
 static class NativeVfxVerification
 {
  static int Changed(byte[] a,byte[] b,int threshold=6){var n=0;for(var i=0;i<Math.Min(a.Length,b.Length);i+=4)if(Math.Abs(a[i]-b[i])+Math.Abs(a[i+1]-b[i+1])+Math.Abs(a[i+2]-b[i+2])>threshold)n++;return n;}
@@ -88,16 +88,16 @@ static class NativeVfxVerification
     // candidate cameras (owner's cast view or chase cam first, then high diagonals and top-down); keep the one where switching the
     // native effects off changes the most pixels, i.e. where the effect is actually in view
     var candidates=new List<Point3D>{from};if(o.Kind!="projectile")foreach(var (dx,dy,dz) in new[]{(650.0,-500.0,520.0),(-650.0,500.0,520.0),(500.0,650.0,520.0),(-500.0,-650.0,520.0),(120.0,90.0,1300.0)})candidates.Add(new(target.X+dx,target.Y+dy,target.Z+dz));
-    var best=(Pose:ReynaKitVerification.LookAt(from,target,70),Changed:-1);
-    foreach(var c in candidates)
+    var best=(Pose:ReynaKitVerification.LookAt(from,target,70),Changed:-1,Camera:0);
+    foreach(var (c,ci) in candidates.Select((c,ci)=>(c,ci)))
     {
      var pose=ReynaKitVerification.LookAt(c,target,70);w.SetFreePoseForChecks(pose);Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_OFF",null);w.SeekTo(t);await Settle();var on=await w.Gpu.CaptureGpuPixelsAsync();
      Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_OFF","1");w.SeekTo(t+1);await Settle();var off=await w.Gpu.CaptureGpuPixelsAsync();Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_OFF",null);
-     var changed=Changed(on.Pixels,off.Pixels);if(changed>best.Changed)best=(pose,changed);
+     var changed=Changed(on.Pixels,off.Pixels);if(changed>best.Changed)best=(pose,changed,ci);
     }
     w.SeekTo(t);w.SetFreePoseForChecks(best.Pose);await Settle();var raster=await w.Gpu.CaptureGpuPixelsAsync();var name=$"{++index:00}-{o.ClassPath.Split('/')[^1]}";
     Save(raster.Pixels,raster.Width,raster.Height,Path.Combine(root,name+".png"));var traced=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,960,540,spp);Save(traced,960,540,Path.Combine(root,name+"-traced.png"));
-    entries.Add(new{File=name,o.ClassPath,o.Kind,o.ActorGuid,TimeMs=t,Parts=w.Gpu.LastNativeVfxParts,VisiblePixels=best.Changed,Sources=w.Gpu.LastNativeVfxSources.ToArray()});
+    entries.Add(new{File=name,o.ClassPath,o.Kind,o.ActorGuid,TimeMs=t,Camera=best.Camera,Parts=w.Gpu.LastNativeVfxParts,VisiblePixels=best.Changed,Sources=w.Gpu.LastNativeVfxSources.ToArray()});
    }
   }
   finally{File.WriteAllText(Path.Combine(root,"gallery.json"),JsonSerializer.Serialize(new{Entries=entries,Evidence=NativeVfx.Evidence},new JsonSerializerOptions{WriteIndented=true}));w.StopPlayback();w.AbortOpen();}
@@ -109,6 +109,13 @@ static class NativeVfxVerification
   Require(NativeVfx.Available&&NativeVfxScene.Enabled,"The native VFX bundle is present and hash-checked");var vfx=NativeVfx.LoadBundled();
   stats["Bundle"]=new{vfx.ActorCount,vfx.SystemCount,vfx.EmitterCount,vfx.UnsupportedEmitters,vfx.MeshCount};
   var data=AbilityData.LoadBundled();var match=MatchData.LoadBundled();var spp=int.TryParse(Environment.GetEnvironmentVariable("MVM_CAPTURE_SPP"),out var n)?n:64;
+  // Cascade evaluator coverage (CPU only): module semantics on synthetic and recorded emitters, plus the coverage survey
+  if(mode is "all" or "coverage")
+  {
+   try{NativeVfxCoverageVerification.Run(vfx,data,Require,stats);}
+   catch(Exception error){File.WriteAllText(Path.Combine(root,"native-vfx-verification.json"),JsonSerializer.Serialize(new{Passed=false,Complete=false,Failure=error.ToString(),Checks=checks,Stats=stats},new JsonSerializerOptions{WriteIndented=true}));throw;}
+   if(mode=="coverage"){File.WriteAllText(Path.Combine(root,"native-vfx-verification.json"),JsonSerializer.Serialize(new{Passed=true,Complete=true,Failure=(string?)null,BuildSha256=ProjectSession.Hash(typeof(NativeVfxVerification).Assembly.Location),Checks=checks,Stats=stats,Evidence=NativeVfx.Evidence},new JsonSerializerOptions{WriteIndented=true}));return;}
+  }
   var proj=data.WorldObjects.Where(o=>o.ClassPath.EndsWith("Projectile_Hunter_Q_RevealBolt",StringComparison.Ordinal)).OrderBy(o=>o.StartMs).First(o=>NativeVfxScene.ImpactFor(data,o) is not null);var impact=NativeVfxScene.ImpactFor(data,proj)!;var T=(impact.StartMs-proj.StartMs)/1000d;
   var launch=NativeVfxScene.Flight(proj,impact,0);var land=NativeVfxScene.Flight(proj,impact,T);
   Require((Native(launch.Position)-proj.LocationCm).Length<1&&(Native(land.Position)-impact.LocationCm).Length<1,"The inferred recon-bolt flight starts at the recorded launch and ends at the recorded impact actor at its recorded time");

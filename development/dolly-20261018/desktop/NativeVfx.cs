@@ -20,7 +20,8 @@ internal sealed class NativeVfx
  internal const string Evidence="Native exported blueprint components, Cascade modules, material-instance parameters, textures and meshes from the local install; particle random state, blueprint script and material graphs are reconstructed (parameter-level translation).";
  // VertexColor/VertexAlpha: the material's StaticMeshColor_aToggle/StaticMeshAlpha_aToggle static switches (generic VFX parent
  // 0_GenericA01_MAT, default false). That they multiply colour/opacity by the mesh vertex colour is inferred from their names.
- internal sealed record Surface(string Key,string Material,string Blend,string Shading,int Width,int Height,byte[] Bgra,double Emissive,double Opacity,Vector3D Tint,bool LuminanceAlpha,string TextureParameter,bool VertexColor=false,bool VertexAlpha=false)
+ // TintParameter: the material vector parameter the tint was translated from (a TeamColor module may write it at runtime).
+ internal sealed record Surface(string Key,string Material,string Blend,string Shading,int Width,int Height,byte[] Bgra,double Emissive,double Opacity,Vector3D Tint,bool LuminanceAlpha,string TextureParameter,bool VertexColor=false,bool VertexAlpha=false,string? TintParameter=null)
  {internal bool Additive=>Blend.Contains("Additive",StringComparison.Ordinal);internal bool Opaque=>Blend.EndsWith("BLEND_Opaque",StringComparison.Ordinal)||Blend.EndsWith("BLEND_Masked",StringComparison.Ordinal);internal bool Unlit=>Shading.EndsWith("MSM_Unlit",StringComparison.Ordinal);}
  internal sealed record Emitter(int Index,string Name,JsonElement Required,JsonElement Spawn,JsonElement TypeData,JsonElement[] Modules,string? Material,string? Mesh,string Kind,double Duration,int Loops,double Delay,bool DelayFirstLoopOnly,double MaxLife,bool LocalSpace,bool KillOnCompleted,Vector3D Origin,Vector3D RotationDeg);
  internal sealed record ParticleSystemData(string Path,Emitter[] Emitters,int Disabled);
@@ -31,7 +32,8 @@ internal sealed class NativeVfx
  internal sealed record MeshSection(Point3D[] Positions,Vector3D[] Normals,System.Windows.Point[] Uvs,int[] Indices,int Slot,Vector4[]? Colors=null);
  internal sealed record MeshData(string Path,MeshSection[] Sections,string?[] Slots,Rect3D Bounds);
  // Position is emitter-local (centimetres, UE axes) without the acceleration drift; Drift is the acceleration term, in the same space.
- internal sealed record Particle(Emitter Emitter,Surface? Surface,Point3D Position,Vector3D Drift,Vector3D Velocity,Vector3D Size,double R,double G,double B,double A,double Rotation,int Columns,int Rows,int Frame,int Next,double FrameBlend,Vector3D MeshRotationDeg,string Alignment,string AxisLock,double CameraOffset,double PivotU,double PivotV,double Age,double Life,long Id);
+ // FlipU/FlipV: the required module's UVFlippingMode for this particle (sprite texture coordinates mirrored within the sub-image).
+ internal sealed record Particle(Emitter Emitter,Surface? Surface,Point3D Position,Vector3D Drift,Vector3D Velocity,Vector3D Size,double R,double G,double B,double A,double Rotation,int Columns,int Rows,int Frame,int Next,double FrameBlend,Vector3D MeshRotationDeg,string Alignment,string AxisLock,double CameraOffset,double PivotU,double PivotV,double Age,double Life,long Id,bool FlipU=false,bool FlipV=false);
  readonly Dictionary<string,ParticleSystemData> systems=new(StringComparer.Ordinal);readonly Dictionary<string,Actor> actors=new(StringComparer.Ordinal);
  readonly Dictionary<string,JsonElement> materials=new(StringComparer.Ordinal);readonly Dictionary<string,(string File,string?[] Slots)> meshFiles=new(StringComparer.Ordinal);readonly Dictionary<string,Surface?> surfaces=new(StringComparer.Ordinal);readonly Dictionary<string,MeshData?> meshes=new(StringComparer.Ordinal);
  readonly string directory;readonly JsonDocument document;
@@ -53,22 +55,7 @@ internal sealed class NativeVfx
   document=JsonDocument.Parse(bytes);var root=document.RootElement;if(Text(root,"schema")!="mvm-native-vfx-1")throw new InvalidDataException("Native VFX schema changed.");
   foreach(var m in root.GetProperty("materials").EnumerateObject())materials[m.Name]=m.Value;
   foreach(var m in root.GetProperty("meshes").EnumerateObject())if(Text(m.Value,"file") is { } f)meshFiles[m.Name]=(f,Field(m.Value,"slots").ValueKind==JsonValueKind.Array?m.Value.GetProperty("slots").EnumerateArray().Select(x=>x.ValueKind==JsonValueKind.String?x.GetString():null).ToArray():[]);
-  foreach(var s in root.GetProperty("particles").EnumerateObject())
-  {
-   var list=new List<Emitter>();var i=0;var disabled=0;
-   foreach(var e in s.Value.GetProperty("emitters").EnumerateArray())
-   {
-    var index=i++;var required=Props(Field(e,"required"));if(Field(e,"enabled").ValueKind==JsonValueKind.False||!Bool(required,"bEnabled",true)){disabled++;continue;}
-    var td=Field(e,"typedata");var tdType=Text(td,"type");
-    var kind=tdType is null||tdType=="ParticleModuleTypeDataGpu"?"sprite":tdType=="ParticleModuleTypeDataMesh"?"mesh":tdType=="ParticleModuleTypeDataRibbon"?"ribbon":"unsupported";
-    var mesh=kind=="mesh"&&Field(Props(td),"Mesh") is {ValueKind:JsonValueKind.Object} meshRef?Package(Text(meshRef,"ObjectPath")):null;if(kind=="mesh"&&(mesh is null||!meshFiles.ContainsKey(mesh)))kind="unsupported";
-    var modules=Field(e,"modules").ValueKind==JsonValueKind.Array?e.GetProperty("modules").EnumerateArray().Where(m=>Bool(Props(m),"bEnabled",true)).ToArray():[];
-    var lifetimes=modules.Where(m=>Text(m,"type")=="ParticleModuleLifetime").Select(m=>Max(Props(m),"Lifetime")).ToArray();var maxLife=lifetimes.Length==0?0:lifetimes.Max();
-    var material=Package(Text(Field(required,"Material"),"ObjectPath"))??Text(e,"material");
-    list.Add(new(index,Text(e,"emitter")??Text(e,"name")??"emitter",required,Props(Field(e,"spawn")),td,modules,material,mesh,kind,Num(required,"EmitterDuration",1) is var duration&&duration>1e-4?duration:double.PositiveInfinity,(int)Num(required,"EmitterLoops",0),Num(required,"EmitterDelay"),Bool(required,"bDelayFirstLoopOnly"),maxLife,Bool(required,"bUseLocalSpace"),Bool(required,"bKillOnCompleted"),Vec(Field(required,"EmitterOrigin")),Rot(Field(required,"EmitterRotation"))));
-   }
-   systems[s.Name]=new(s.Name,[..list],disabled);
-  }
+  foreach(var s in root.GetProperty("particles").EnumerateObject())systems[s.Name]=ParseSystem(s.Name,s.Value.GetProperty("emitters"),meshFiles.ContainsKey);
   foreach(var a in root.GetProperty("actors").EnumerateObject())
   {
    var comps=new List<Component>();
@@ -83,6 +70,29 @@ internal sealed class NativeVfx
    actors[a.Name]=new(a.Name,[..comps],scalars,Field(a.Value,"curves"),hud,templates);
   }
  }
+ // A system's emitters in bundle form (LOD 0 required/spawn/typedata/modules, properties verbatim); disabled emitters are counted only.
+ static ParticleSystemData ParseSystem(string path,JsonElement emitters,Func<string,bool> meshKnown)
+ {
+  var list=new List<Emitter>();var i=0;var disabled=0;
+  foreach(var e in emitters.EnumerateArray())
+  {
+   var index=i++;var required=Props(Field(e,"required"));if(Field(e,"enabled").ValueKind==JsonValueKind.False||!Bool(required,"bEnabled",true)){disabled++;continue;}
+   var td=Field(e,"typedata");var tdType=Text(td,"type");
+   var kind=tdType is null||tdType=="ParticleModuleTypeDataGpu"?"sprite":tdType=="ParticleModuleTypeDataMesh"?"mesh":tdType=="ParticleModuleTypeDataRibbon"?"ribbon":"unsupported";
+   var mesh=kind=="mesh"&&Field(Props(td),"Mesh") is {ValueKind:JsonValueKind.Object} meshRef?Package(Text(meshRef,"ObjectPath")):null;if(kind=="mesh"&&(mesh is null||!meshKnown(mesh)))kind="unsupported";
+   var modules=Field(e,"modules").ValueKind==JsonValueKind.Array?e.GetProperty("modules").EnumerateArray().Where(m=>Bool(Props(m),"bEnabled",true)).ToArray():[];
+   var lifetimes=modules.Where(m=>ModuleType(m)=="ParticleModuleLifetime").Select(m=>Max(Props(m),"Lifetime")).ToArray();var maxLife=lifetimes.Length==0?0:lifetimes.Max();
+   var material=Package(Text(Field(required,"Material"),"ObjectPath"))??Text(e,"material");
+   list.Add(new(index,Text(e,"emitter")??Text(e,"name")??"emitter",required,Props(Field(e,"spawn")),td,modules,material,mesh,kind,Num(required,"EmitterDuration",1) is var duration&&duration>1e-4?duration:double.PositiveInfinity,(int)Num(required,"EmitterLoops",0),Num(required,"EmitterDelay"),Bool(required,"bDelayFirstLoopOnly"),maxLife,Bool(required,"bUseLocalSpace"),Bool(required,"bKillOnCompleted"),Vec(Field(required,"EmitterOrigin")),Rot(Field(required,"EmitterRotation"))));
+  }
+  return new(path,[..list],disabled);
+ }
+ // Verification only: a system built from emitter JSON in bundle form (no assets: materials resolve to no surface; a mesh emitter
+ // evaluates without its mesh being loaded).
+ internal static ParticleSystemData Synthetic(string path,string emittersJson)=>ParseSystem(path,JsonDocument.Parse(emittersJson).RootElement,_=>true);
+ // Cascade module type without the _Seeded suffix: a seeded variant (FParticleRandomSeedInfo) differs from its base module only in
+ // the random stream it draws from, and every stream here is reconstructed.
+ internal static string ModuleType(JsonElement module){var t=Text(module,"type")??"";return t.EndsWith("_Seeded",StringComparison.Ordinal)?t[..^7]:t;}
  internal static string? Package(string? objectPath){if(objectPath is null)return null;var p=objectPath.Split('\'')[0];var dot=p.LastIndexOf('.');return dot>p.LastIndexOf('/')?p[..dot]:p;}
  internal Actor? ActorFor(string classPath){var p=Package(classPath)??classPath;return actors.TryGetValue(p,out var a)?a:null;}
  internal ParticleSystemData? System(string? path)=>path is not null&&systems.TryGetValue(path,out var s)?s:null;
@@ -112,13 +122,17 @@ internal sealed class NativeVfx
  // Hash noise in [0,1) per (seed, emitter, particle, stream). Native random state is not recorded; this is the reconstructed stream.
  internal static double Unit(int seed,int emitter,long particle,int stream)
  {unchecked{ulong v=(ulong)(uint)seed*0x9E3779B97F4A7C15UL^(ulong)(uint)emitter*0xC2B2AE3D27D4EB4FUL^(ulong)particle*0x165667B19E3779F9UL^(ulong)(uint)stream*0x27D4EB2F165667C5UL;v^=v>>33;v*=0xff51afd7ed558ccdUL;v^=v>>33;v*=0xc4ceb9fe1a85ec53UL;v^=v>>33;return(v>>11)*(1.0/9007199254740992.0);}}
- // Cooked FRawDistribution lookup tables: Op1 = value per entry, Op2 = min/max per entry (SubEntryStride), sampled at (t-bias)*scale.
- // A table without layout fields is the baked constant (width values) or uniform (2*width values) form. Unlocked vector axes each
- // take their own reconstructed random value.
+ // Cooked FRawDistribution lookup tables: Op1 = value per entry, Op2 = min/max per entry (SubEntryStride), Op3 = min or max per
+ // entry (RDO_Extreme: one random choice for the whole value), sampled at (t-bias)*scale. A table without layout fields is the baked
+ // constant (width values) or uniform (2*width values) form. Vector lock flags (EDVLF_XY/XZ/YZ/XYZ = 1..4) make locked axes share one
+ // random value; unlocked axes each take their own reconstructed random value. A distribution the cook did not bake (no values, or
+ // EntryCount 0) is evaluated from its exported Distribution object (bundle field Resolved), as UE does at runtime.
  internal static double[]? Dist(JsonElement props,string name,double time,double random,int width=1)
  {
   var d=Field(props,name);if(d.ValueKind!=JsonValueKind.Object)return null;var t=Field(d,"Table");var raw=Field(t,"Values");
-  var locked=(int)Num(t,"LockFlag",width==1?4:0)!=0;double Rand(int axis)=>locked||axis==0?random:(random*(7.31+axis*3.17)+axis*.381)%1;
+  var lockFlag=(int)Num(t,"LockFlag",width==1?4:0);double Rand(int axis)=>axis==0||lockFlag==4||lockFlag==1&&axis==1||lockFlag==2&&axis==2?random:lockFlag==3&&axis==2?Rand(1):(random*(7.31+axis*3.17)+axis*.381)%1;
+  var unbaked=raw.ValueKind!=JsonValueKind.Array||raw.GetArrayLength()==0||t.TryGetProperty("EntryCount",out var entries)&&entries.ValueKind==JsonValueKind.Number&&entries.GetDouble()<=0;
+  if(unbaked&&Field(d,"Resolved").ValueKind==JsonValueKind.Object)return Resolved(Field(d,"Resolved"),time,width,Rand);
   if(raw.ValueKind!=JsonValueKind.Array||raw.GetArrayLength()==0)
   {
    if(width==1&&d.TryGetProperty("MinValue",out var mn)&&d.TryGetProperty("MaxValue",out var mx))return[mn.GetDouble()+(mx.GetDouble()-mn.GetDouble())*random];
@@ -133,9 +147,45 @@ internal sealed class NativeVfx
    for(var axis=0;axis<width;axis++)result[axis]=values[Math.Min(axis,values.Length-1)];return result;
   }
   var count=(int)Num(t,"EntryCount",1);var stride=(int)Num(t,"EntryStride",width);var op=(int)Num(t,"Op",1);var sub=(int)Num(t,"SubEntryStride",width);
-  if(count<=0||stride<=0||values.Length<count*stride)return null;var index=Math.Clamp((time-Num(t,"TimeBias"))*Num(t,"TimeScale",0),0,count-1);var i=(int)Math.Floor(index);var j=Math.Min(count-1,i+1);var f=index-i;
-  for(var axis=0;axis<width;axis++){var ax=Math.Min(axis,stride-1);var r=Rand(axis);double S(int row){var a=values[row*stride+ax];return op==2&&sub+ax<stride?a+(values[row*stride+sub+ax]-a)*r:a;}result[axis]=S(i)+(S(j)-S(i))*f;}
+  if(count<=0||stride<=0||values.Length<count*stride)return null;var index=Math.Clamp((time-Num(t,"TimeBias"))*Num(t,"TimeScale",0),0,count-1);var i=(int)Math.Floor(index);var j=Math.Min(count-1,i+1);var f=index-i;var extreme=random>.5;
+  for(var axis=0;axis<width;axis++){var ax=Math.Min(axis,stride-1);var r=Rand(axis);double S(int row){var a=values[row*stride+ax];return op==2&&sub+ax<stride?a+(values[row*stride+sub+ax]-a)*r:op==3&&sub+ax<stride?(extreme?values[row*stride+sub+ax]:a):a;}result[axis]=S(i)+(S(j)-S(i))*f;}
   return result;
+ }
+ // An unbaked distribution's Distribution object: constants, uniform ranges, constant/uniform InterpCurves and particle parameters.
+ // A particle parameter is an instance value the blueprint sets at runtime (not recorded): its Constant fallback applies, mapped by
+ // ParamMode as UDistributionFloatParameterBase does (Direct as is; Normal/Abs through the Min/Max input-to-output range).
+ static double[]? Resolved(JsonElement resolved,double time,int width,Func<int,double> rand)
+ {
+  var p=Field(resolved,"Properties");var result=new double[width];
+  static double Axis(JsonElement v,int i)=>v.ValueKind==JsonValueKind.Number?v.GetDouble():Num(v,i==0?"X":i==1?"Y":"Z");
+  switch(Text(resolved,"Type"))
+  {
+   case "DistributionFloatConstant":case "DistributionVectorConstant":{var c=Field(p,"Constant");for(var i=0;i<width;i++)result[i]=Axis(c,i);return result;}
+   case "DistributionFloatUniform":case "DistributionVectorUniform":{var lo=Field(p,"Min");var hi=Field(p,"Max");for(var i=0;i<width;i++)result[i]=Axis(lo,i)+(Axis(hi,i)-Axis(lo,i))*rand(i);return result;}
+   case "DistributionFloatConstantCurve":case "DistributionVectorConstantCurve":{var points=Field(Field(p,"ConstantCurve"),"Points");for(var i=0;i<width;i++){var a=i;result[i]=Curve(points,time,v=>Axis(v,a));}return result;}
+   case "DistributionFloatUniformCurve":{var points=Field(Field(p,"ConstantCurve"),"Points");var lo=Curve(points,time,v=>Num(v,"X"));var hi=Curve(points,time,v=>Num(v,"Y"));for(var i=0;i<width;i++)result[i]=lo+(hi-lo)*rand(0);return result;}
+   case "DistributionVectorUniformCurve":{var points=Field(Field(p,"ConstantCurve"),"Points");for(var i=0;i<width;i++){var a=i;var lo=Curve(points,time,v=>Axis(Field(v,"v2"),a));var hi=Curve(points,time,v=>Axis(Field(v,"v1"),a));result[i]=lo+(hi-lo)*rand(i);}return result;}
+   case "DistributionFloatParticleParameter":
+   {
+    var v=Num(p,"Constant");var mode=Text(p,"ParamMode")??"";if(mode.EndsWith("DPM_Abs",StringComparison.Ordinal))v=Math.Abs(v);
+    if(!mode.EndsWith("DPM_Direct",StringComparison.Ordinal)){var mi=Num(p,"MinInput");var ma=Num(p,"MaxInput",1);var mo=Num(p,"MinOutput");var mx=Num(p,"MaxOutput",1);v=mo+(Math.Clamp(v,mi,Math.Max(mi,ma))-mi)*(ma<=mi?0:(mx-mo)/(ma-mi));}
+    for(var i=0;i<width;i++)result[i]=v;return result;
+   }
+  }
+  return null;
+ }
+ // FInterpCurve evaluation: clamped outside the keys; within a segment the left key's mode decides (constant holds, linear lerps,
+ // the curve modes are a cubic Hermite through the stored tangents, scaled by the segment length).
+ internal static double Curve(JsonElement points,double x,Func<JsonElement,double> axis)
+ {
+  if(points.ValueKind!=JsonValueKind.Array||points.GetArrayLength()==0)return 0;var k=points.EnumerateArray().ToArray();
+  double In(int i)=>Num(k[i],"InVal");double Out(int i)=>axis(Field(k[i],"OutVal"));
+  if(k.Length==1||x<=In(0))return Out(0);if(x>=In(k.Length-1))return Out(k.Length-1);
+  var s=0;while(x>=In(s+1))s++;var diff=In(s+1)-In(s);var mode=Text(k[s],"InterpMode")??"CIM_Linear";
+  if(diff<=0||mode.EndsWith("CIM_Constant",StringComparison.Ordinal))return Out(s);var a=(x-In(s))/diff;
+  if(mode.EndsWith("CIM_Linear",StringComparison.Ordinal))return Out(s)+(Out(s+1)-Out(s))*a;
+  var t0=axis(Field(k[s],"LeaveTangent"))*diff;var t1=axis(Field(k[s+1],"ArriveTangent"))*diff;var a2=a*a;var a3=a2*a;
+  return(2*a3-3*a2+1)*Out(s)+(a3-2*a2+a)*t0+(a3-a2)*t1+(-2*a3+3*a2)*Out(s+1);
  }
  static Vector3D V3(double[]? v,Vector3D fallback)=>v is null?fallback:new(v[0],v.Length>1?v[1]:v[0],v.Length>2?v[2]:v[0]);
  // Particle births of one loop: rate curves integrated over emitter time (birth j at cumulative count j+1), plus bursts. An emitter
@@ -182,18 +232,30 @@ internal sealed class NativeVfx
  // Every live particle of a system `age` seconds after activation. Activation ends at `stopAge` (deactivation): no new spawns,
  // infinite-lifetime particles end there. Positions are emitter-local; callers place them with the owner transform at birth
  // (world-space emitters) or now (local-space emitters).
- internal List<Particle> Evaluate(ParticleSystemData system,double age,int seed,double stopAge=double.PositiveInfinity,int maxPerEmitter=400,Func<double,Point3D>? path=null)
+ // ally: the viewer's relation to the effect's owner (TeamColor modules; null = unknown). frame: the owner transform at a system age
+ // (owner velocity for VelocityInheritParent; also gives `path` when that is not passed).
+ internal List<Particle> Evaluate(ParticleSystemData system,double age,int seed,double stopAge=double.PositiveInfinity,int maxPerEmitter=400,Func<double,Point3D>? path=null,bool? ally=null,Func<double,Matrix3D>? frame=null)
  {
-  var output=new List<Particle>();if(age<0)return output;
+  var output=new List<Particle>();if(age<0)return output;path??=frame is null?null:s=>frame(s).Transform(new Point3D());
   foreach(var e in system.Emitters)
   {
-   if(e.Kind=="unsupported")continue;var surface=e.Kind is "sprite" or "ribbon"?SpriteSurfaceFor(e.Material):SurfaceFor(e.Material);var t=age-e.Delay;if(t<0)continue;var lookback=e.MaxLife>0?e.MaxLife:double.PositiveInfinity;var count=0;
+   if(e.Kind=="unsupported")continue;var surface=TeamTint(e,e.Kind is "sprite" or "ribbon"?SpriteSurfaceFor(e.Material):SurfaceFor(e.Material),ally);var t=age-e.Delay;if(t<0)continue;var lookback=e.MaxLife>0?e.MaxLife:double.PositiveInfinity;var count=0;var first=output.Count;
    var once=double.IsPositiveInfinity(e.Duration);var period=once?double.PositiveInfinity:e.DelayFirstLoopOnly||e.Delay<=0?e.Duration:e.Duration+e.Delay;
    var lastLoop=once?0:(int)Math.Floor(t/period);if(e.Loops>0)lastLoop=Math.Min(lastLoop,e.Loops-1);
    var completeAt=!once&&e.Loops>0?e.Delay+e.Loops*period-(e.DelayFirstLoopOnly||e.Delay<=0?0:e.Delay):double.PositiveInfinity;_=completeAt;
    var perUnit=e.Modules.FirstOrDefault(m=>Text(m,"type")=="ParticleModuleSpawnPerUnit");var unitSpawn=perUnit.ValueKind==JsonValueKind.Object&&path is not null;
    var rate=!unitSpawn||Bool(Props(perUnit),"bProcessSpawnRate",true)&&!Bool(Props(perUnit),"bIgnoreSpawnRateWhenMoving");
-   void Add(long id,double birth,double loopStart){if(count>=maxPerEmitter)return;var a=t-birth;if(a<0)return;var p=Sample(e,surface,seed,id,a,birth-loopStart,once?t:Math.Min(e.Duration,t-loopStart));if(p is null||double.IsPositiveInfinity(p.Life)&&age>=stopAge)return;output.Add(p);count++;}
+   // LocationEmitter: each particle spawns at a live particle of the named emitter of the same system (Random or Sequential pick);
+   // VelocityInheritParent: the owner's velocity when the particle spawns (needs the owner frame).
+   var fromEmitter=e.Modules.FirstOrDefault(m=>ModuleType(m)=="ParticleModuleLocationEmitter");var source=fromEmitter.ValueKind==JsonValueKind.Object?system.Emitters.FirstOrDefault(x=>!ReferenceEquals(x,e)&&x.Name==Text(Props(fromEmitter),"EmitterName")):null;
+   var inherit=frame is not null&&e.Modules.Any(m=>ModuleType(m)=="ParticleModuleVelocityInheritParent");
+   void Add(long id,double birth,double loopStart)
+   {
+    if(count>=maxPerEmitter)return;var a=t-birth;if(a<0)return;var sysBirth=birth+e.Delay;
+    var spawnSource=source is null?null:SourceParticle(system,source,fromEmitter,sysBirth,seed,stopAge,maxPerEmitter,path,ally,frame,Unit(seed,e.Index,id,33),id);
+    var p=Sample(e,surface,seed,id,a,birth-loopStart,once?t:Math.Min(e.Duration,t-loopStart),inherit?ParentVelocity(frame!,sysBirth,e.LocalSpace):null,spawnSource);
+    if(p is null||double.IsPositiveInfinity(p.Life)&&age>=stopAge)return;output.Add(p);count++;
+   }
    if(unitSpawn){var end=Math.Min(t,stopAge-e.Delay);if(end>0)foreach(var (id,birth) in UnitBirths(e,perUnit,s=>path!(s+e.Delay),double.IsInfinity(lookback)?0:Math.Max(0,t-lookback),end,maxPerEmitter))Add(id,birth,0);}
    var firstLoop=once||double.IsInfinity(lookback)?0:Math.Max(0,(int)Math.Floor((t-lookback)/period)-1);
    for(var loop=firstLoop;loop<=lastLoop&&count<maxPerEmitter;loop++)
@@ -201,21 +263,71 @@ internal sealed class NativeVfx
     var loopStart=once?0:loop*period;var within=Math.Min(t-loopStart,e.Duration);if(within<0)continue;var spawnEnd=Math.Min(within,stopAge-e.Delay-loopStart);if(spawnEnd<0)continue;
     foreach(var (id,birth) in Births(e,seed,loop,loopStart,spawnEnd,double.IsInfinity(lookback)?double.PositiveInfinity:lookback+(within-spawnEnd),maxPerEmitter,rate))Add(id,birth,loopStart);
    }
+   // LocationEmitterDirect: the i-th live particle sits on the i-th live particle of the named emitter (location and velocity, every
+   // update). Cascade indexes its active-particle array, which a death reorders; spawn order stands in for that order (inferred).
+   if(e.Modules.FirstOrDefault(m=>ModuleType(m)=="ParticleModuleLocationEmitterDirect") is {ValueKind:JsonValueKind.Object} direct&&system.Emitters.FirstOrDefault(x=>!ReferenceEquals(x,e)&&x.Name==Text(Props(direct),"EmitterName")) is { } leader)
+   {
+    var lead=Evaluate(new(system.Path,[leader],0),age,seed,stopAge,maxPerEmitter,path,ally,frame).OrderByDescending(x=>x.Age).ThenBy(x=>x.Id).ToList();
+    var mine=Enumerable.Range(first,output.Count-first).OrderByDescending(i=>output[i].Age).ThenBy(i=>output[i].Id).ToList();
+    for(var k=0;k<mine.Count&&k<lead.Count;k++)output[mine[k]]=output[mine[k]] with{Position=lead[k].Position,Drift=lead[k].Drift,Velocity=lead[k].Velocity};
+   }
   }
   return output;
  }
+ // The source particle a LocationEmitter spawn copies: the named emitter's live particles at the spawn time in spawn order, picked at
+ // random (ELESM_Random, the default) or sequentially (ELESM_Sequential: the next index per spawn, wrapping; the spawn ordinal is
+ // taken from the particle's spawn id). Positions are used in the source's own emitter frame (both frames coincide at the owner).
+ (Point3D Position,Vector3D Velocity,double Rotation)? SourceParticle(ParticleSystemData system,Emitter source,JsonElement module,double sysBirth,int seed,double stopAge,int max,Func<double,Point3D>? path,bool? ally,Func<double,Matrix3D>? frame,double random,long id)
+ {
+  var live=Evaluate(new(system.Path,[source],0),sysBirth,seed,stopAge,max,path,ally,frame).OrderByDescending(x=>x.Age).ThenBy(x=>x.Id).ToList();if(live.Count==0)return null;
+  var sequential=(Text(Props(module),"SelectionMethod")??"").EndsWith("ELESM_Sequential",StringComparison.Ordinal);var ordinal=id%1000;
+  var pick=live[sequential?(int)((ordinal+1)%live.Count):Math.Min(live.Count-1,(int)(random*live.Count))];return(pick.Position+pick.Drift,pick.Velocity,pick.Rotation);
+ }
+ // The owner's velocity at a system age (backward difference over one 60 Hz tick, as the component's per-tick velocity; zero at
+ // activation), in the emitter frame for local-space emitters.
+ static Vector3D ParentVelocity(Func<double,Matrix3D> frame,double at,bool local)
+ {
+  const double h=1/60d;if(at<=0)return default;var m=frame(at);var v=(m.Transform(new Point3D())-frame(Math.Max(0,at-h)).Transform(new Point3D()))/Math.Min(h,at);
+  if(local){m.OffsetX=m.OffsetY=m.OffsetZ=0;if(m.HasInverse){m.Invert();v=m.Transform(v);}}return v;
+ }
+ // ParticleModuleTeamColor (VALORANT's module): writes the viewer-relation colour into the material vector parameter it names
+ // (BaseColor for the owner's team, DefaultEnemyColor for enemies; the colour-blind enemy and DefenderColor variants are not used).
+ // Applied where that parameter is the translated tint; an unknown relation keeps the material's default. The mapping is inferred
+ // from the property names: the module's code and the material graph are not exported.
+ internal static Surface? TeamTint(Emitter e,Surface? surface,bool? ally)
+ {
+  if(surface?.TintParameter is not { } tint||ally is null)return surface;
+  foreach(var m in e.Modules)if(ModuleType(m)=="ParticleModuleTeamColor"&&Props(m) is var p&&string.Equals(Text(p,"MaterialParameter"),tint,StringComparison.OrdinalIgnoreCase)&&Field(p,ally.Value?"BaseColor":"DefaultEnemyColor") is {ValueKind:JsonValueKind.Object} c)
+   return surface with{Tint=new(Num(c,"R"),Num(c,"G"),Num(c,"B"))};
+  return surface;
+ }
+ // Update-phase modules without a closed form (velocity/acceleration curves over life, point attractors, mesh rotation-rate curves):
+ // an emitter using any of them is stepped instead (see Sample).
+ static readonly HashSet<string> Stepped=["ParticleModuleVelocityOverLifetime","ParticleModuleAccelerationOverLifetime","ParticleModuleAttractorPoint","ParticleModuleMeshRotationRateOverLife"];
+ // Motion modules replayed by the stepped path, in module order.
+ static readonly HashSet<string> Motion=[..Stepped,"ParticleModuleAcceleration","ParticleModuleAccelerationConstant","ParticleModuleAccelerationDrag"];
+ // Module types the evaluator applies (seeded variants included through ModuleType). Material-level modules (ParameterDynamic: its
+ // values feed the unexported material graph) and EventGenerator (no event receiver in any recorded system) change nothing here.
+ internal static readonly IReadOnlySet<string> EvaluatedModules=new HashSet<string>([..Motion,"ParticleModuleLifetime","ParticleModuleSize","ParticleModuleSizeMultiplyLife","ParticleModuleSizeScale","ParticleModuleSizeScaleBySpeed","ParticleModuleColor","ParticleModuleColorOverLife","ParticleModuleColorScaleOverLife","ParticleModuleLocation","ParticleModuleLocationPrimitiveSphere","ParticleModuleLocationPrimitiveCylinder","ParticleModuleLocationEmitter","ParticleModuleLocationEmitterDirect","ParticleModuleVelocity","ParticleModuleVelocityCone","ParticleModuleVelocityInheritParent","ParticleModuleRotation","ParticleModuleRotationRate","ParticleModuleMeshRotation","ParticleModuleMeshRotationRate","ParticleModuleSubUV","ParticleModuleSubUVMovie","ParticleModuleCameraOffset","ParticleModulePivotOffset","ParticleModuleOrientationAxisLock","ParticleModuleOrbit","ParticleModuleSpawnPerUnit","ParticleModuleTeamColor"]);
  // ef = the particle's spawn time in emitter seconds (spawn-module distributions); now = the current emitter time in seconds
- // (update modules with bEmitterTime); rel = age / lifetime (over-life modules).
- Particle? Sample(Emitter e,Surface? surface,int seed,long id,double age,double ef,double now)
+ // (update modules with bEmitterTime); rel = age / lifetime (over-life modules). parentVelocity: the owner's velocity at spawn
+ // (VelocityInheritParent); source: the particle a LocationEmitter spawn copies (position, velocity, rotation in radians).
+ Particle? Sample(Emitter e,Surface? surface,int seed,long id,double age,double ef,double now,Vector3D? parentVelocity=null,(Point3D Position,Vector3D Velocity,double Rotation)? source=null)
  {
   double R(int stream)=>Unit(seed,e.Index,id,stream);
-  double life=0;Vector3D size=new(1,1,1);Vector3D loc=default,vel=default,acc=default;double drag=0;double cr=1,cg=1,cb=1,ca=1;double rot=0,rotRate=0;Vector3D meshRot=default,meshRate=default;double sub=-1;double camOffset=0;double pivotU=.5,pivotV=.5;var axisLock="";double movieFps=0;
-  foreach(var m in e.Modules)if(Text(m,"type")=="ParticleModuleLifetime")life=Dist(Props(m),"Lifetime",ef,R(1))?[0]??life;
+  double life=0;Vector3D size=new(1,1,1);Vector3D loc=default,vel=default,acc=default;double drag=0;double cr=1,cg=1,cb=1,ca=1;double rot=0,rotRate=0;Vector3D meshRot=default,meshRate=default;double sub=-1;double camOffset=0;double pivotU=.5,pivotV=.5;var axisLock="";double movieFps=0;var movieStart=1;
+  foreach(var m in e.Modules)if(ModuleType(m)=="ParticleModuleLifetime")life=Dist(Props(m),"Lifetime",ef,R(1))?[0]??life;
   var infinite=life<=0;if(!infinite&&age>=life)return null;var rel=infinite?0:age/life;
   if(e.Kind=="mesh"){var rpy=Dist(Props(e.TypeData),"RollPitchYawRange",ef,R(30),3);if(rpy is not null)meshRot+=new Vector3D(rpy[1]*360,rpy[2]*360,rpy[0]*360);}
+  var stepped=e.Modules.Any(m=>Stepped.Contains(ModuleType(m)));var motion=stepped?new List<(string Type,JsonElement Props,Vector3D Value)>():null;JsonElement bySpeed=default;
   foreach(var m in e.Modules)
   {
-   var p=Props(m);switch(Text(m,"type"))
+   var p=Props(m);var type=ModuleType(m);if(motion is not null&&Motion.Contains(type))
+   {
+    var value=type=="ParticleModuleAcceleration"?V3(Dist(p,"Acceleration",ef,R(18),3),default):type=="ParticleModuleAccelerationConstant"?Vec(Field(p,"Acceleration")):type=="ParticleModuleAccelerationDrag"?new Vector3D(Dist(p,"DragCoefficientRaw",ef,R(19))?[0]??Dist(p,"DragCoefficient",ef,R(19))?[0]??0,0,0):default;
+    motion.Add((type,p,value));
+   }
+   switch(type)
    {
     case "ParticleModuleSize":size=V3(Dist(p,"StartSize",ef,R(2),3),size);break;
     case "ParticleModuleSizeMultiplyLife":{var s=Dist(p,"LifeMultiplier",rel,R(3),3);if(s is not null){if(Bool(p,"MultiplyX",true))size.X*=s[0];if(Bool(p,"MultiplyY",true))size.Y*=s[1];if(Bool(p,"MultiplyZ",true))size.Z*=s[2];}break;}
@@ -236,7 +348,11 @@ internal sealed class NativeVfx
      var axis=Text(p,"HeightAxis")??"PMLPC_HEIGHTAXIS_Z";var radial=axis.EndsWith("_X",StringComparison.Ordinal)?new Vector3D(0,Math.Cos(phi),Math.Sin(phi)):axis.EndsWith("_Y",StringComparison.Ordinal)?new Vector3D(Math.Cos(phi),0,Math.Sin(phi)):new Vector3D(Math.Cos(phi),Math.Sin(phi),0);
      var along=axis.EndsWith("_X",StringComparison.Ordinal)?new Vector3D(1,0,0):axis.EndsWith("_Y",StringComparison.Ordinal)?new Vector3D(0,1,0):new Vector3D(0,0,1);loc+=radial*r+along*h+V3(Dist(p,"StartLocation",ef,R(14),3),default);if(Bool(p,"Velocity"))vel+=radial*r*(Dist(p,"VelocityScale",ef,R(15))?[0]??1);break;
     }
-    case "ParticleModuleVelocity":case "ParticleModuleVelocity_Seeded":{vel+=V3(Dist(p,"StartVelocity",ef,R(16),3),default);var radial=Dist(p,"StartVelocityRadial",ef,R(17))?[0]??0;if(radial!=0&&loc.LengthSquared>1e-9){var d=loc;d.Normalize();vel+=d*radial;}break;}
+    // LocationEmitter sets the location (modules after it add); the source velocity/rotation are inherited when asked (scale default 1)
+    case "ParticleModuleLocationEmitter":if(source is { } spawnSource){loc=(Vector3D)spawnSource.Position;if(Bool(p,"InheritSourceVelocity"))vel+=spawnSource.Velocity*Num(p,"InheritSourceVelocityScale",1);if(Bool(p,"bInheritSourceRotation"))rot+=spawnSource.Rotation/(2*Math.PI)*Num(p,"InheritSourceRotationScale",1);}break;
+    case "ParticleModuleVelocityInheritParent":if(parentVelocity is { } owner){var scale=V3(Dist(p,"Scale",ef,R(46),3),new(1,1,1));vel+=new Vector3D(owner.X*scale.X,owner.Y*scale.Y,owner.Z*scale.Z);}break;
+    case "ParticleModuleSizeScaleBySpeed":bySpeed=p;break;
+    case "ParticleModuleVelocity":{vel+=V3(Dist(p,"StartVelocity",ef,R(16),3),default);var radial=Dist(p,"StartVelocityRadial",ef,R(17))?[0]??0;if(radial!=0&&loc.LengthSquared>1e-9){var d=loc;d.Normalize();vel+=d*radial;}break;}
     case "ParticleModuleVelocityCone":{var angle=(Dist(p,"Angle",ef,R(16))?[0]??0)*Math.PI;var speed=Dist(p,"Velocity",ef,R(17))?[0]??0;var dir=Vec(Field(p,"Direction"),0,0,1);if(dir.LengthSquared<1e-9)dir=new(0,0,1);dir.Normalize();var side=Vector3D.CrossProduct(dir,Math.Abs(dir.Z)>.9?new(1,0,0):new(0,0,1));side.Normalize();var up=Vector3D.CrossProduct(dir,side);var th=R(18)*angle;var ph=R(19)*2*Math.PI;vel+=(dir*Math.Cos(th)+(side*Math.Cos(ph)+up*Math.Sin(ph))*Math.Sin(th))*speed;break;}
     case "ParticleModuleAcceleration":acc+=V3(Dist(p,"Acceleration",ef,R(18),3),default);break;
     case "ParticleModuleAccelerationConstant":acc+=Vec(Field(p,"Acceleration"));break;
@@ -246,7 +362,7 @@ internal sealed class NativeVfx
     case "ParticleModuleMeshRotation":{var r=V3(Dist(p,"StartRotation",ef,R(22),3),default);meshRot+=new Vector3D(r.Y*360,r.Z*360,r.X*360);break;}
     case "ParticleModuleMeshRotationRate":{var r=V3(Dist(p,"StartRotationRate",ef,R(23),3),default);meshRate+=new Vector3D(r.Y*360,r.Z*360,r.X*360);break;}
     case "ParticleModuleSubUV":sub=Dist(p,"SubImageIndex",rel,R(24))?[0]??0;break;
-    case "ParticleModuleSubUVMovie":movieFps=Dist(p,"FrameRate",rel,R(24))?[0]??30;break;
+    case "ParticleModuleSubUVMovie":movieFps=Dist(p,"FrameRate",Bool(p,"bUseEmitterTime")?now:rel,R(24))?[0]??30;movieStart=(int)Num(p,"StartingFrame",1);break;
     case "ParticleModuleCameraOffset":camOffset+=Dist(p,"CameraOffset",rel,R(25))?[0]??0;break;
     case "ParticleModulePivotOffset":{var pv=Field(p,"PivotOffset");pivotU=.5+Num(pv,"X");pivotV=.5+Num(pv,"Y");break;}
     case "ParticleModuleOrientationAxisLock":axisLock=Text(p,"LockAxisFlags")??axisLock;break;
@@ -258,13 +374,54 @@ internal sealed class NativeVfx
    }
   }
   // linear drag and constant acceleration integrate in closed form, so any frame is directly seekable
-  var travel=drag>1e-6?(1-Math.Exp(-drag*age))/drag:age;var position=(Point3D)(loc+vel*travel);var drift=acc*(.5*age*age);var velocityNow=vel*(drag>1e-6?Math.Exp(-drag*age):1)+acc*age;
+  var travel=drag>1e-6?(1-Math.Exp(-drag*age))/drag:age;var position=(Point3D)(loc+vel*travel);var drift=acc*(.5*age*age);var velocityNow=vel*(drag>1e-6?Math.Exp(-drag*age):1)+acc*age;var meshNow=meshRot+meshRate*age;
+  if(motion is not null)(position,drift,velocityNow,meshNow)=Step(motion,loc,vel,meshRot,meshRate,age,ef,infinite?double.PositiveInfinity:life,R);
+  // SizeScaleBySpeed: each size axis times speed*SpeedScale, kept within [1, MaxScale] (defaults (1,1)); reconstructed from the
+  // module's documented intent (its code is not available here)
+  if(bySpeed.ValueKind==JsonValueKind.Object){var speed=velocityNow.Length;var ss=Field(bySpeed,"SpeedScale");var mx=Field(bySpeed,"MaxScale");size.X*=Math.Clamp(speed*Num(ss,"X",1),1,Math.Max(1,Num(mx,"X",1)));size.Y*=Math.Clamp(speed*Num(ss,"Y",1),1,Math.Max(1,Num(mx,"Y",1)));}
   if(e.RotationDeg.LengthSquared>1e-9){position=(Point3D)RotateUe((Vector3D)position,e.RotationDeg);velocityNow=RotateUe(velocityNow,e.RotationDeg);}position+=e.Origin;
   var required=e.Required;var columns=Math.Max(1,(int)Num(required,"SubImages_Horizontal",1));var rows=Math.Max(1,(int)Num(required,"SubImages_Vertical",1));var interp=Text(required,"InterpolationMethod")??"PSUVIM_None";
-  var images=columns*rows;if(movieFps>0)sub=age*movieFps%images;else if(interp.EndsWith("PSUVIM_Random",StringComparison.Ordinal)||interp.EndsWith("PSUVIM_Random_Blend",StringComparison.Ordinal))sub=Math.Floor(R(29)*images);else if(sub<0)sub=interp.EndsWith("PSUVIM_None",StringComparison.Ordinal)?-1:rel*images;
+  // SubUVMovie: StartingFrame 1 = the first image, N = image N-1, 0 = a random start; a negative frame rate plays backwards (inferred)
+  var images=columns*rows;if(movieFps>0&&movieStart==1)sub=age*movieFps%images;else if(movieFps!=0){var start=movieStart==0?Math.Floor(R(34)*(images-1)):Math.Min(images-1,movieStart-1);sub=((start+age*movieFps)%images+images)%images;}else if(interp.EndsWith("PSUVIM_Random",StringComparison.Ordinal)||interp.EndsWith("PSUVIM_Random_Blend",StringComparison.Ordinal))sub=Math.Floor(R(29)*images);else if(sub<0)sub=interp.EndsWith("PSUVIM_None",StringComparison.Ordinal)?-1:rel*images;
   if(sub<0){sub=0;if(images>1&&interp.EndsWith("PSUVIM_None",StringComparison.Ordinal)){columns=rows=1;images=1;}}
   var frame=Math.Clamp((int)Math.Floor(sub),0,images-1);var blend=interp.Contains("Blend",StringComparison.Ordinal)&&!interp.Contains("Random",StringComparison.Ordinal);var next=blend?Math.Min(frame+1,images-1):frame;var fb=blend?Math.Clamp(sub-Math.Floor(sub),0,1):0;
-  return new(e,surface,position,drift,velocityNow,size,cr,cg,cb,Math.Max(0,ca),(rot+rotRate*age)*2*Math.PI,columns,rows,frame,next,fb,meshRot+meshRate*age,Text(required,"ScreenAlignment")??"PSA_Square",axisLock,camOffset,pivotU,pivotV,age,infinite?double.PositiveInfinity:life,id);
+  // UVFlippingMode (sprites): fixed flips, or a random flip per particle at spawn (U and V together, one of them, or independently)
+  var flip=Text(required,"UVFlippingMode")??"";bool flipU=false,flipV=false;
+  if(flip.EndsWith("::FlipUV",StringComparison.Ordinal))flipU=flipV=true;else if(flip.EndsWith("::FlipUOnly",StringComparison.Ordinal))flipU=true;else if(flip.EndsWith("::FlipVOnly",StringComparison.Ordinal))flipV=true;
+  else if(flip.EndsWith("::RandomFlipUV",StringComparison.Ordinal))flipU=flipV=R(31)>.5;else if(flip.EndsWith("::RandomFlipUOnly",StringComparison.Ordinal))flipU=R(31)>.5;else if(flip.EndsWith("::RandomFlipVOnly",StringComparison.Ordinal))flipV=R(31)>.5;
+  else if(flip.EndsWith("::RandomFlipUVIndependent",StringComparison.Ordinal)){flipU=R(31)>.5;flipV=R(32)>.5;}
+  return new(e,surface,position,drift,velocityNow,size,cr,cg,cb,Math.Max(0,ca),(rot+rotRate*age)*2*Math.PI,columns,rows,frame,next,fb,meshNow,Text(required,"ScreenAlignment")??"PSA_Square",axisLock,camOffset,pivotU,pivotV,age,infinite?double.PositiveInfinity:life,id,flipU,flipV);
+ }
+ // The stepped path: fixed 60 Hz steps from the particle's birth, so the same age always takes the same steps (seekable and
+ // deterministic; UE ticks at the frame rate, so native motion differs slightly between frame rates). Per step, as Cascade updates a
+ // particle: Velocity restarts from BaseVelocity, the motion modules apply in module order (acceleration and drag change both,
+ // AccelerationOverLifetime adds A(t)*dt to both, VelocityOverLifetime scales Velocity or, Absolute, sets both, AttractorPoint pulls
+ // Velocity (BaseVelocity too with bAffectBaseVelocity) by Strength along the unit direction to its point, the strength curve read by
+ // distance (Range-d)/Range unless StrengthByDistance is off), then Location += Velocity*dt; MeshRotationRateOverLife sets (or, with
+ // bScaleRotRate, scales the spawn) mesh rotation rate, integrated the same way. Vectors stay in the emitter frame (world-space-only
+ // flags such as bAlwaysInWorldSpace are not applied, as for the closed form). Module semantics follow UE4's documented behaviour.
+ static (Point3D Position,Vector3D Drift,Vector3D Velocity,Vector3D MeshRotation) Step(List<(string Type,JsonElement Props,Vector3D Value)> motion,Vector3D loc,Vector3D vel,Vector3D meshRot,Vector3D meshRate,double age,double ef,double life,Func<int,double> R)
+ {
+  const double dt=1/60d;var n=(int)Math.Min(36000,Math.Floor(age/dt));var rest=age-n*dt;var pos=loc;var baseVel=vel;var v=vel;var spin=meshRate;var turned=meshRot;
+  for(var k=0;k<=n;k++)
+  {
+   var h=k<n?dt:rest;if(h<=1e-12)break;var tk=k*dt+h;var rel=double.IsPositiveInfinity(life)?0:Math.Min(1,tk/life);var et=ef+tk;v=baseVel;
+   foreach(var (type,p,value) in motion)switch(type)
+   {
+    case "ParticleModuleAcceleration":case "ParticleModuleAccelerationConstant":v+=value*h;baseVel+=value*h;break;
+    case "ParticleModuleAccelerationDrag":v-=v*(value.X*h);baseVel-=baseVel*(value.X*h);break;
+    case "ParticleModuleAccelerationOverLifetime":{var a=V3(Dist(p,"AccelOverLife",rel,R(40),3),default);v+=a*h;baseVel+=a*h;break;}
+    case "ParticleModuleVelocityOverLifetime":{var s=V3(Dist(p,"VelOverLife",rel,R(41),3),new(1,1,1));if(Bool(p,"Absolute"))v=baseVel=s;else v=new(v.X*s.X,v.Y*s.Y,v.Z*s.Z);break;}
+    case "ParticleModuleAttractorPoint":
+    {
+     var target=V3(Dist(p,"Position",et,R(42),3),default);var range=Dist(p,"Range",et,R(43))?[0]??0;var dir=target-pos;var d=dir.Length;if(d>range||d<1e-9)break;
+     var strength=Dist(p,"Strength",Bool(p,"StrengthByDistance",true)?(range-d)/Math.Max(1e-9,range):rel,R(44))?[0]??0;dir/=d;v+=dir*(strength*h);if(Bool(p,"bAffectBaseVelocity"))baseVel+=dir*(strength*h);break;
+    }
+    case "ParticleModuleMeshRotationRateOverLife":{var r=V3(Dist(p,"RotRate",rel,R(45),3),default);spin=Bool(p,"bScaleRotRate")?new(meshRate.X*r.Y,meshRate.Y*r.Z,meshRate.Z*r.X):new(r.Y*360,r.Z*360,r.X*360);break;}
+   }
+   pos+=v*h;turned+=spin*h;
+  }
+  return((Point3D)pos,default,v,turned);
  }
  // UE FRotator (Pitch, Yaw, Roll in degrees) applied to a UE-space vector.
  internal static Vector3D RotateUe(Vector3D v,Vector3D pitchYawRoll)
@@ -344,7 +501,7 @@ internal sealed class NativeVfx
    foreach(var (parent,texture) in TextureRoles)if(Field(m,"chain").ValueKind==JsonValueKind.Array&&m.GetProperty("chain").EnumerateArray().Any(c=>Text(c,"path")?.EndsWith(parent,StringComparison.Ordinal)==true))
     color=all.Where(t=>t.Name.EndsWith(texture,StringComparison.Ordinal)).Select(t=>(JsonProperty?)t).FirstOrDefault()??color;
    var alpha=pool.Where(t=>(t.Name.Contains("Alpha",StringComparison.OrdinalIgnoreCase)||t.Name.Contains("Opacity",StringComparison.OrdinalIgnoreCase))&&t.Name!=color?.Name).OrderBy(t=>t.Name.Contains("SubUV",StringComparison.OrdinalIgnoreCase)?1:0).Select(t=>(JsonProperty?)t).FirstOrDefault();
-   Vector3D tint=new(1,1,1);var vectors=Field(m,"vectors");if(vectors.ValueKind==JsonValueKind.Object)foreach(var v in vectors.EnumerateObject())if(v.Name.Contains("Color",StringComparison.OrdinalIgnoreCase)||v.Name.Contains("Tint",StringComparison.OrdinalIgnoreCase)){tint=new(Num(v.Value,"R",1),Num(v.Value,"G",1),Num(v.Value,"B",1));break;}
+   Vector3D tint=new(1,1,1);string? tintName=null;var vectors=Field(m,"vectors");if(vectors.ValueKind==JsonValueKind.Object)foreach(var v in vectors.EnumerateObject())if(v.Name.Contains("Color",StringComparison.OrdinalIgnoreCase)||v.Name.Contains("Tint",StringComparison.OrdinalIgnoreCase)){tint=new(Num(v.Value,"R",1),Num(v.Value,"G",1),Num(v.Value,"B",1));tintName=v.Name;break;}
    var emissive=Scalar(m,"Emissive Mult","EmissiveMult","Emissive","Emissive Brightness","EmissiveBrightness","Emissive Intensity","EmissiveIntensity","Brightness","Intensity","Glow","Glow Intensity","Mult","ColorMultiplier")??1;var opacity=Scalar(m,"Opacity","OpacityMult","Opacity Mult")??1;
    (int W,int H,byte[] Px) Decode(string file)
    {
@@ -381,7 +538,7 @@ internal sealed class NativeVfx
    else surface=new("white",material,blend,shading,1,1,[255,255,255,255],emissive,opacity,tint,true,"");
    // Mesh vertex colour switches: parent 0_GenericA01_MAT defaults both to false (its CachedExpressionData static switch values);
    // what the switch multiplies is inferred from its name, the graph is not exported.
-   if(surface is not null)surface=surface with{VertexColor=Switch("StaticMeshColor_aToggle",false),VertexAlpha=Switch("StaticMeshAlpha_aToggle",false)};
+   if(surface is not null)surface=surface with{VertexColor=Switch("StaticMeshColor_aToggle",false),VertexAlpha=Switch("StaticMeshAlpha_aToggle",false),TintParameter=tintName};
   }
   surfaces[material]=surface;return surface;
  }

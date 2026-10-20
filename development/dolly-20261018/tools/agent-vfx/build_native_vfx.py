@@ -17,6 +17,8 @@ TAG = sys.argv[1]
 OUT = P / f'source-vfx-{TAG}'
 if OUT.exists(): raise SystemExit('output exists')
 ROOTS = [*sorted((P / 'export-agents').glob('agent-meta-*')), *sorted((P / 'export-agents').glob('export-deps-*')), *sorted((P / 'export-agents').glob('agent-assets-*')), P / 'export-meta-r1']
+# MVM_VFX_EXCLUDE_ROOTS (comma-separated export folder names) reproduces an earlier bundle's inputs when later export waves exist
+ROOTS = [r for r in ROOTS if r.name not in set(filter(None, __import__('os').environ.get('MVM_VFX_EXCLUDE_ROOTS', '').split(',')))]
 ABILITY = TASK / 'studio-polish-pass-20261019' / 'source-abilities' / 'ability-data.json'
 EXPLICIT = [  # character-attached effect containers whose windows come from recorded equipment (not world actors)
     '/Game/Characters/Vampire/S0/Ability_E/FXC_Vampire_E_Escape_Active',
@@ -166,10 +168,22 @@ def particle(ref):
         lod = resolve(pkg, lods[0]) if lods else None
         if lod is None: continue
         lp = lod.get('Properties', {})
+        def unbaked(v):
+            # A distribution the cook did not bake into a lookup table (no Values, or EntryCount 0) is evaluated by UE from its
+            # Distribution object (DistributionFloatConstant/ConstantCurve/Uniform/ParticleParameter, vector forms): attach that
+            # exported object verbatim as 'Resolved' so the app can evaluate it. Baked tables are left untouched.
+            if isinstance(v, list): return [unbaked(x) for x in v]
+            if not isinstance(v, dict): return v
+            out = {k: unbaked(x) for k, x in v.items()}
+            d = v.get('Distribution'); t = v.get('Table') or {}
+            if isinstance(d, dict) and d.get('ObjectPath') and not (t.get('Values') and t.get('EntryCount', 1) != 0):
+                x = resolve(pkg, d)
+                if x: out['Resolved'] = {'Type': x.get('Type'), 'Properties': x.get('Properties', {})}
+            return out
         def mod(ref):
             if not ref: return None
             x = resolve(pkg, ref)
-            return {'type': x.get('Type'), 'name': x.get('Name'), 'properties': x.get('Properties', {})} if x else None
+            return {'type': x.get('Type'), 'name': x.get('Name'), 'properties': unbaked(x.get('Properties', {}))} if x else None
         required = mod(lp.get('RequiredModule')); spawn = mod(lp.get('SpawnModule')); typedata = mod(lp.get('TypeDataModule'))
         modules = [m for m in (mod(r) for r in lp.get('Modules', [])) if m]
         mat = (required or {}).get('properties', {}).get('Material')

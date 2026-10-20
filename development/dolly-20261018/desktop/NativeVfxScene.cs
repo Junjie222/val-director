@@ -22,6 +22,7 @@ internal static class NativeVfxScene
  const long TailMs=3000;
  // Recorded equipment interval -> the effect container the ability activates on its owner (1P HUD particles).
  static readonly (string Equipment,string Container)[] OwnerEffects=[("Ability_Vampire_E_Escape","/Game/Characters/Vampire/S0/Ability_E/FXC_Vampire_E_Escape_Active")];
+ internal static IEnumerable<string> OwnerEffectContainers=>OwnerEffects.Select(x=>x.Container);
  static Point3D Ue(Point3D native)=>new(native.X,-native.Y,native.Z);
  static Vector3D Ue(Vector3D native)=>new(native.X,-native.Y,native.Z);
  static Matrix3D Trs(Vector3D location,Vector3D pitchYawRoll,Vector3D scale)
@@ -81,7 +82,7 @@ internal static class NativeVfxScene
     var foe=viewer>=0&&match.Players[viewer].Team!=match.Players[e.Player].Team;if(!actor.Templates.TryGetValue(foe?"SmokePuffTemplate_FOE":"SmokePuffTemplate",out var path)||vfx.System(path) is not { } system)continue;
     if(match.Sample(e.Player,e.StartMs) is not {Alive:true} sample)continue;var m=Trs((Vector3D)Ue(sample.NativeRootCm),new(0,sample.ViewYawDeg,0),new(1,1,1));
     notes?.Add($"{container} {(foe?"SmokePuffTemplate_FOE":"SmokePuffTemplate")} player {e.Player}: recorded root at the equip start");
-    AddSystem(parts,vfx,system,new(_=>m,(t-e.StartMs)/1000d,(e.EndMsExclusive-e.StartMs)/1000d,e.ActorGuid*13+1,container+" / "+path),eye,false);
+    AddSystem(parts,vfx,system,new(_=>m,(t-e.StartMs)/1000d,(e.EndMsExclusive-e.StartMs)/1000d,e.ActorGuid*13+1,container+" / "+path),eye,false,viewer>=0?!foe:null);
    }
   }
   if(CheckParts is { } extra)parts.AddRange(extra(frame));
@@ -100,7 +101,7 @@ internal static class NativeVfxScene
     foreach(var hud in actor.HudParticles.Where(h=>h.Camera&&h.Socket is null))
     {
      if(vfx.System(hud.Particle) is not { } system)continue;var m=Trs(hud.Offset,default,new(1,1,1));
-     AddSystem(parts,vfx,system,new(_=>m,age,stop,e.ActorGuid*31+hud.Component.Length,container+" / "+hud.Component),new Point3D(0,0,0),true);
+     AddSystem(parts,vfx,system,new(_=>m,age,stop,e.ActorGuid*31+hud.Component.Length,container+" / "+hud.Component),new Point3D(0,0,0),true,true);
     }
    }
   }
@@ -139,7 +140,7 @@ internal static class NativeVfxScene
    // so it is taken to start then (inferred); the TEMPASSETS engine placeholder primitives are editor/debug shapes, not drawn.
    if(c.Mesh?.StartsWith("/Game/TEMPASSETS/",StringComparison.Ordinal)==true)continue;
    if(c.Type=="ParticleSystemComponent"&&vfx.System(c.Particle) is { } system)
-   {AddSystem(parts,vfx,system,new(s=>{var m=local;m.Append(owner.At(s));return m;},owner.Age,owner.StopAge,owner.Seed*7919+c.Name.Length,owner.Source+" / "+c.Name),eye,pov);continue;}
+   {AddSystem(parts,vfx,system,new(s=>{var m=local;m.Append(owner.At(s));return m;},owner.Age,owner.StopAge,owner.Seed*7919+c.Name.Length,owner.Source+" / "+c.Name),eye,pov,ally);continue;}
    if(!active||c.Mesh is null||vfx.Mesh(c.Mesh) is not { } mesh)continue;
    var world=local;
    if(SonarScale(actor,c,mesh,owner.Age) is { } radiusScale){var s=new Matrix3D();s.Scale(radiusScale);s.Append(world);world=s;}
@@ -174,10 +175,11 @@ internal static class NativeVfxScene
  }
  static double Interpolate((double T,double V)[] keys,double x)
  {if(x<=keys[0].T)return keys[0].V;for(var i=1;i<keys.Length;i++)if(x<=keys[i].T){var a=keys[i-1];var b=keys[i];return a.V+(b.V-a.V)*(x-a.T)/Math.Max(1e-9,b.T-a.T);}return keys[^1].V;}
- static void AddSystem(List<Part> parts,NativeVfx vfx,NativeVfx.ParticleSystemData system,Owner owner,Point3D eye,bool pov)
+ // ally: the viewer's relation to the effect's owner (TeamColor modules), null when unknown.
+ static void AddSystem(List<Part> parts,NativeVfx vfx,NativeVfx.ParticleSystemData system,Owner owner,Point3D eye,bool pov,bool? ally=null)
  {
   var now=owner.At(owner.Age);var ribbons=new Dictionary<NativeVfx.Emitter,List<(NativeVfx.Particle P,Point3D C,double Scale)>>();
-  foreach(var p in vfx.Evaluate(system,owner.Age,owner.Seed,owner.StopAge,path:s=>owner.At(s).Transform(new Point3D())))
+  foreach(var p in vfx.Evaluate(system,owner.Age,owner.Seed,owner.StopAge,path:s=>owner.At(s).Transform(new Point3D()),ally:ally,frame:owner.At))
   {
    if(p.Surface is null)continue;var e=p.Emitter;var m=e.LocalSpace?now:owner.At(owner.Age-p.Age);var scale=ScaleOf(m);
    var center=m.Transform(p.Position);if(e.LocalSpace)center+=m.Transform(p.Drift);else center+=p.Drift;
@@ -189,7 +191,13 @@ internal static class NativeVfxScene
     if(vfx.Mesh(e.Mesh) is not { } mesh)continue;var td=NativeVfx.Field(e.TypeData,"properties");var overrideMaterial=td.ValueKind==System.Text.Json.JsonValueKind.Object&&td.TryGetProperty("bOverrideMaterial",out var o)&&o.ValueKind==System.Text.Json.JsonValueKind.True;
     Vector3D rotation=p.MeshRotationDeg;Matrix3D orient;
     if(td.ValueKind==System.Text.Json.JsonValueKind.Object&&td.TryGetProperty("bCameraFacing",out var cf)&&cf.ValueKind==System.Text.Json.JsonValueKind.True)
-    {var facing=eye-center;var r=Rotator(facing);orient=Trs(default,new(r.X,r.Y,rotation.Z+p.Rotation*180/Math.PI),new(1,1,1));}
+    {
+     // X axis toward the camera; CameraFacingOption picks which mesh axis attempts to point up (Z, -Z, Y, -Y: a roll about X). The
+     // locked-axis and velocity-aligned options keep the Z-up orientation (not translated).
+     var facing=eye-center;var r=Rotator(facing);var option=NativeVfx.Text(td,"CameraFacingOption")??"";
+     var roll=option.EndsWith("XAxisFacing_NegativeZUp",StringComparison.Ordinal)?180:option.EndsWith("XAxisFacing_YUp",StringComparison.Ordinal)?-90:option.EndsWith("XAxisFacing_NegativeYUp",StringComparison.Ordinal)?90:0;
+     orient=Trs(default,new(r.X,r.Y,roll+rotation.Z+p.Rotation*180/Math.PI),new(1,1,1));
+    }
     else{orient=Trs(default,rotation,new(1,1,1));var basis=m;basis.OffsetX=basis.OffsetY=basis.OffsetZ=0;orient.Append(basis);}
     var world=new Matrix3D();world.Scale(new Vector3D(p.Size.X*scale,p.Size.Y*scale,p.Size.Z*scale));world.Append(orient);world.Translate((Vector3D)center);
     foreach(var section in mesh.Sections)
@@ -236,7 +244,7 @@ internal static class NativeVfxScene
    parts.Add(new(Native(v),[0,1,2,0,2,3],surface,emission,alpha,surface.Additive,false,"ribbon",source,(a.C-eye).Length));
   }
  }
- static (float[] Vertices,int Unused)? Sprite(NativeVfx.Particle p,Matrix3D emitter,Point3D center,Point3D eye,double scale)
+ internal static (float[] Vertices,int Unused)? Sprite(NativeVfx.Particle p,Matrix3D emitter,Point3D center,Point3D eye,double scale)
  {
   var facing=eye-center;if(facing.LengthSquared<1e-6)return null;facing.Normalize();if(p.CameraOffset!=0)center+=facing*p.CameraOffset;
   Vector3D horizontal,vertical;var axisLock=p.AxisLock;
@@ -252,7 +260,8 @@ internal static class NativeVfxScene
   var c=Math.Cos(p.Rotation);var s=Math.Sin(p.Rotation);var u=horizontal*c+vertical*s;var v=vertical*c-horizontal*s;var normal=Vector3D.CrossProduct(u,v);if(normal.LengthSquared>1e-12)normal.Normalize();
   var width=p.Size.X*scale;var height=(p.Alignment.EndsWith("PSA_Square",StringComparison.Ordinal)||p.Alignment.EndsWith("PSA_FacingCameraPosition",StringComparison.Ordinal)?p.Size.X:p.Size.Y)*scale;
   var vertices=new float[48];var corners=new[]{(0d,0d),(1d,0d),(1d,1d),(0d,1d)};
-  (double U,double V) Uv(double x,double y,int image)=>((x+image%p.Columns)/p.Columns,(y+image/p.Columns)/p.Rows);
+  // UV flips mirror the texture coordinates within the sub-image; the quad corners stay put (as UE's sprite vertex factory)
+  (double U,double V) Uv(double x,double y,int image)=>(((p.FlipU?1-x:x)+image%p.Columns)/p.Columns,((p.FlipV?1-y:y)+image/p.Columns)/p.Rows);
   for(var i=0;i<4;i++)
   {
    var (x,y)=corners[i];var q=center+u*((x-p.PivotU)*width)+v*((p.PivotV-y)*height);var uv=Uv(x,y,p.Frame);var uv2=Uv(x,y,p.Next);var k=i*12;
