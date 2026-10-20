@@ -14,6 +14,8 @@ Stages:
     env-verify   re-reads the products against the app loaders' rules -> <out>/env/verification.json, env/map-pack-layers.json
     env-compare  validation map only: the same products against the app's existing Pitt files (hash equality where the
                  format allows it) -> <out>/env-compare/env-compare.json
+    --tag <name> environment / env-verify / env-compare write <out>/<name>/ (and <name>-compare/) from the same dump instead of
+                 env/, so a rerun never replaces published products; mapkit.py same-products compares two such folders
 
 Rules (map-agnostic; every one is recorded in the evidence):
   * Only components of levels the plan includes (persistent, art, lighting) are candidates; levels the plan excludes (live
@@ -319,22 +321,23 @@ def copy_new(src, dst):
         f.write(Path(src).read_bytes())
 
 
-def environment(out, map_path):
-    """Selects sun, sky, cubemap, fog, post-process and lamps from the env dump and writes them in the app's formats."""
+def environment(out, map_path, tag='env'):
+    """Selects sun, sky, cubemap, fog, post-process and lamps from the env dump and writes them in the app's formats into
+    <out>/<tag> (default env; a new tag reruns the stage from the same dump, e.g. to show the products are reproducible)."""
     out = Path(out)
     code, _ = map_identity(map_path)
     dump = read_json(out / 'envdump' / 'env.json')
     if dump.get('Map') != map_path:
         raise SystemExit('envdump belongs to another map')
-    target = out / 'env'
+    target = out / tag
     if (target / 'environment-evidence.json').exists():
         log('environment exists:', target)
         return read_json(target / 'environment-evidence.json')
     if target.exists():
         n = 1
-        while (out / f'env.incomplete-{n}').exists():
+        while (out / f'{tag}.incomplete-{n}').exists():
             n += 1
-        target.rename(out / f'env.incomplete-{n}')
+        target.rename(out / f'{tag}.incomplete-{n}')
     rows = candidates(out, dump)
     for r in rows:
         r['eligible'], r['why'] = eligible(r)
@@ -487,11 +490,11 @@ def lamp_grid(data):
     return f, dims
 
 
-def env_verify(out, map_path):
-    """Re-reads the environment products with the app loaders' rules; writes env/verification.json and, when every check
-    passes, env/map-pack-layers.json."""
+def env_verify(out, map_path, tag='env'):
+    """Re-reads the environment products with the app loaders' rules; writes <tag>/verification.json and, when every check
+    passes, <tag>/map-pack-layers.json."""
     out = Path(out)
-    target = out / 'env'
+    target = out / tag
     ev = read_json(target / 'environment-evidence.json')
     checks = []
 
@@ -603,10 +606,12 @@ def json_diff(a, b, path=''):
     return [] if a == b else [f'{path}: reference {json.dumps(a)[:120]} new {json.dumps(b)[:120]}']
 
 
-def env_compare(out, map_path, ref_lighting, ref_fog, ref_ibl, ref_lights, ref_lamp_order=None):
-    """Validation map: compares the environment products with the app's existing files (folders of the built-in layers)."""
+def env_compare(out, map_path, ref_lighting, ref_fog, ref_ibl, ref_lights, ref_lamp_order=None, tag='env'):
+    """Validation map: compares the environment products with the app's existing files (folders of the built-in layers).
+    Writes <out>/env-compare/ for the default tag, <out>/<tag>-compare/ otherwise."""
     out = Path(out)
-    ev = read_json(out / 'env' / 'environment-evidence.json')
+    env = out / tag
+    ev = read_json(env / 'environment-evidence.json')
     pr = ev['products']
     rows = []
 
@@ -614,17 +619,17 @@ def env_compare(out, map_path, ref_lighting, ref_fog, ref_ibl, ref_lights, ref_l
         a, b = sha256(new), sha256(ref)
         rows.append(dict(item=what, new=str(new), reference=str(ref), new_sha256=a, reference_sha256=b, byte_identical=a == b))
     pick = lambda folder, pattern: sorted(Path(folder).glob(pattern))
-    same_file('sun', out / 'env' / pr['sun']['file'], pick(ref_lighting, '*Sun*')[0])
-    same_file('sky', out / 'env' / pr['sky']['file'], pick(ref_lighting, '*Sky*')[0])
-    same_file('fog', out / 'env' / pr['fog']['file'], pick(ref_fog, '*HeightFog*')[0])
-    same_file('ibl mip 0', out / 'env' / pr['ibl']['file'], pick(ref_ibl, '*-mip0.bin')[0])
-    same_file('ibl probe json', out / 'env' / pr['ibl']['probe_json'], pick(ref_ibl, '*-mip0.json')[0])
+    same_file('sun', env / pr['sun']['file'], pick(ref_lighting, '*Sun*')[0])
+    same_file('sky', env / pr['sky']['file'], pick(ref_lighting, '*Sky*')[0])
+    same_file('fog', env / pr['fog']['file'], pick(ref_fog, '*HeightFog*')[0])
+    same_file('ibl mip 0', env / pr['ibl']['file'], pick(ref_ibl, '*-mip0.bin')[0])
+    same_file('ibl probe json', env / pr['ibl']['probe_json'], pick(ref_ibl, '*-mip0.json')[0])
     if 'post_process' in pr:
         ref = pick(ref_fog, '*PostProcess*')[0]
-        same_file('post-process volume', out / 'env' / pr['post_process']['file'], ref)
-        rows[-1]['json_differences'] = json_diff(read_json(ref), read_json(out / 'env' / pr['post_process']['file']))
+        same_file('post-process volume', env / pr['post_process']['file'], ref)
+        rows[-1]['json_differences'] = json_diff(read_json(ref), read_json(env / pr['post_process']['file']))
     ref_bin = pick(ref_lights, '*-lights.bin')[0]
-    new_bin = out / 'env' / pr['lamps']['file']
+    new_bin = env / pr['lamps']['file']
     a, b = new_bin.read_bytes(), ref_bin.read_bytes()
     A, B = [a[i:i + 112] for i in range(0, len(a), 112)], [b[i:i + 112] for i in range(0, len(b), 112)]
     lamp = dict(item='lamps', new=str(new_bin), reference=str(ref_bin), new_lights=len(A), reference_lights=len(B), byte_identical=a == b, same_multiset=sorted(A) == sorted(B))
@@ -638,6 +643,6 @@ def env_compare(out, map_path, ref_lighting, ref_fog, ref_ibl, ref_lights, ref_l
     doc = dict(schema='mapkit-env-compare/1', map=map_path, rows=rows,
                summary={r['item']: ('byte-identical' if r.get('byte_identical') else 'byte-identical in reference level order' if r.get('byte_identical_in_reference_level_order')
                                     else 'same lamps, other order' if r.get('same_multiset') else f'differs: {r.get("json_differences")}') for r in rows})
-    write_json(out / 'env-compare' / 'env-compare.json', doc, overwrite=True)
+    write_json(out / ('env-compare' if tag == 'env' else f'{tag}-compare') / 'env-compare.json', doc, overwrite=True)
     log('env-compare:', json.dumps(doc['summary'], indent=1))
     return doc

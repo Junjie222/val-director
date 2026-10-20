@@ -26,6 +26,10 @@ Validation against an existing scene (e.g. Pearl), without re-exporting the map:
     python mapkit.py materials-compare --out <task-5>\\map-pitt-pass --reference "<Pearl GLB>" --reference-app "<app bin>"
 Read-only audit of an mra layer's blend-layer pairing (any map; optionally the app's built-in layer and a map-pack cross-check):
     python mapkit.py mra-pairing --out <task-5>\\map-rook-pass [--tag materials] [--reference-app "<app bin>"] [--pack <map pack folder>]
+Reproducibility (rerun a stage into a new folder from the same dumps/exports, then compare it with the published one):
+    python mapkit.py environment --out <task-5>\\map-rook-pass --tag env-r2 ; python mapkit.py env-verify --out ... --tag env-r2
+    python mapkit.py look --out <task-5>\\map-rook-pass --tag materials-r2
+    python mapkit.py same-products --out <task-5>\\map-rook-pass --tag env-r2 --against env
 Never writes into the install, the repo, existing passes or packages; all outputs go under --out."""
 import argparse
 import sys
@@ -65,7 +69,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('stage', choices=['run', 'census', 'plan', 'export', 'assemble', 'verify', 'sample', 'compare', 'engine-shapes', 'clean-cache',
                                        'lighting', 'builtdata', 'lightmaps', 'volume', 'lighting-verify', 'lighting-compare',
-                                       'env', 'envdump', 'environment', 'env-verify', 'env-compare', 'backdrop', 'look', 'materials', 'materials-verify', 'materials-compare', 'mra-pairing'])
+                                       'env', 'envdump', 'environment', 'env-verify', 'env-compare', 'backdrop', 'look', 'materials', 'materials-verify', 'materials-compare', 'mra-pairing', 'same-products'])
     ap.add_argument('--map', help='map package path, e.g. /Game/Maps/Rook/Rook (Corrode) or /Game/Maps/Pitt/Pitt (Pearl)')
     ap.add_argument('--out', required=True, help='new or resumable output folder, e.g. <task-5>\\map-rook-pass')
     ap.add_argument('--only', nargs='*', help='export: only jobs whose name starts with one of these')
@@ -84,13 +88,15 @@ def main(argv=None):
     ap.add_argument('--reference-app', help="env-compare / materials-compare: the Studio build folder whose built-in source-* folders are the reference")
     ap.add_argument('--reference-lamp-order', help='env-compare: JSON list of level packages in the reference lamp file order (pathtrace-pass-20261017/umaps-lights.json)')
     ap.add_argument('--scene', help='materials: scene GLB to bind (default <out>/scene/<code>-world.glb)')
-    ap.add_argument('--tag', help='look / materials-compare / mra-pairing: output folder name under --out (default materials / materials-compare); a new tag reruns the stage')
+    ap.add_argument('--tag', help='environment / env-verify / env-compare / env, look / materials / materials-verify / materials-compare / mra-pairing: output folder name under --out '
+                                  '(default env / materials / materials-compare); a new tag reruns the stage. same-products: the rerun folder')
+    ap.add_argument('--against', help='same-products: the published folder under --out to compare the --tag folder with (e.g. env, materials)')
     ap.add_argument('--pack', help='mra-pairing: a map-pack folder whose derived_layers.mra must equal the mixed bindings found here')
     args = ap.parse_args(argv)
     out = Path(args.out)
     if args.stage in ('verify', 'compare', 'sample', 'clean-cache', 'assemble', 'export', 'engine-shapes', 'lighting', 'builtdata', 'lightmaps',
                       'volume', 'lighting-verify', 'lighting-compare', 'env', 'envdump', 'environment', 'env-verify', 'env-compare', 'backdrop', 'look', 'materials',
-                      'materials-verify', 'materials-compare', 'mra-pairing') and not args.map:
+                      'materials-verify', 'materials-compare', 'mra-pairing', 'same-products') and not args.map:
         manifest = out / 'mapkit-map.json'
         if manifest.exists():
             args.map = read_json(manifest)['map']
@@ -129,14 +135,15 @@ def main(argv=None):
             mk_lighting.volume(out, args.map)
         if args.stage in ('lighting-verify', 'lighting', 'run'):
             mk_lighting.verify(out, args.map)
+    env_tag = args.tag if args.tag and args.stage in ('env', 'environment', 'env-verify', 'env-compare') else 'env'
     if args.stage in ('env', 'envdump', 'environment', 'env-verify', 'run'):
         import mk_env
         if args.stage in ('env', 'envdump', 'run'):
             mk_env.envdump(out, args.map)
         if args.stage in ('env', 'environment', 'run'):
-            mk_env.environment(out, args.map)
+            mk_env.environment(out, args.map, tag=env_tag)
         if args.stage in ('env', 'env-verify', 'run'):
-            mk_env.env_verify(out, args.map)
+            mk_env.env_verify(out, args.map, tag=env_tag)
     if args.stage in ('env', 'backdrop', 'run'):
         from mk_backdrop import backdrop
         backdrop(out, args.map)
@@ -146,9 +153,9 @@ def main(argv=None):
             raise SystemExit('--reference-app (the Studio build folder with the built-in source-* folders) is required')
         app = Path(args.reference_app)
         mk_env.envdump(out, args.map)
-        mk_env.environment(out, args.map)
-        mk_env.env_verify(out, args.map)
-        mk_env.env_compare(out, args.map, app / 'source-lighting', app / 'source-fog', app / 'source-ibl', app / 'source-lights', args.reference_lamp_order)
+        mk_env.environment(out, args.map, tag=env_tag)
+        mk_env.env_verify(out, args.map, tag=env_tag)
+        mk_env.env_compare(out, args.map, app / 'source-lighting', app / 'source-fog', app / 'source-ibl', app / 'source-lights', args.reference_lamp_order, tag=env_tag)
     if args.stage in ('look', 'materials', 'materials-verify', 'run'):
         import mk_materials
         tag = args.tag or 'materials'
@@ -167,6 +174,11 @@ def main(argv=None):
     if args.stage == 'mra-pairing':
         import mk_materials
         mk_materials.mra_pairing(out, args.map, args.tag or 'materials', args.reference_app, args.pack)
+    if args.stage == 'same-products':
+        from mk_repro import same_products
+        if not (args.tag and args.against):
+            raise SystemExit('--tag (the rerun folder) and --against (the published folder) are required')
+        same_products(out, args.tag, args.against)
     if args.stage == 'lighting-compare':
         import mk_lighting
         if not (args.reference and args.reference_lightmaps and args.reference_volume):
