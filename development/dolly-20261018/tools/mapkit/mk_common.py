@@ -73,6 +73,13 @@ def valorant_running():
     return '"VALORANT.EXE"' in out or '"VALORANT-WIN64-SHIPPING.EXE"' in out
 
 
+def valorant_named_processes():
+    """Every process whose name contains VALORANT (what the approved exporters refuse on). Besides the game this includes
+    the Studio app itself (VALORANT-MVM-*.exe) while another stream runs its checks."""
+    rows = subprocess.run(['tasklist', '/FO', 'CSV', '/NH'], capture_output=True, text=True).stdout.splitlines()
+    return sorted({r.split('","')[0].strip('"') for r in rows if 'VALORANT' in r.split('","')[0].upper()})
+
+
 def run_locked(exe, arguments, timeout_minutes=60):
     """Runs exe under run-locked.ps1 (machine-wide mutex shared with the GPU checks). Returns (exit code, output lines)."""
     if valorant_running():

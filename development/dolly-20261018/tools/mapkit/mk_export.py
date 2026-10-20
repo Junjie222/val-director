@@ -2,15 +2,16 @@
 
 Resumable: a job whose output folder holds provenance.json is finished and skipped. A folder without provenance.json is an
 interrupted run of this tool; it is renamed to <name>.incomplete-<n> (kept, never deleted here) and the job runs again.
-Exit 3 (a VALORANT* process was running) stops the stage so it can be resumed later."""
+Exit 3 (a VALORANT* process was running): when the game itself runs, the stage stops so it can be resumed later; when only
+another VALORANT*-named process runs (the Studio app under another stream's checks), it waits for it to exit and retries."""
 import json
 import time
 from pathlib import Path
 
-from mk_common import AGENT_EXPORT, BUNDLE, PAKS, USMAP, log, read_json, run_locked, write_json
+from mk_common import AGENT_EXPORT, BUNDLE, PAKS, USMAP, log, read_json, run_locked, valorant_named_processes, valorant_running, write_json
 
 
-def export(out, only=None, max_jobs=None, timeout_minutes=90):
+def export(out, only=None, max_jobs=None, timeout_minutes=90, refusal_retries=6):
     out = Path(out)
     jobs = sorted((out / 'plan' / 'jobs').glob('*.json'))
     if only:
@@ -40,12 +41,25 @@ def export(out, only=None, max_jobs=None, timeout_minutes=90):
             log('moved interrupted output to', f'{job.stem}.incomplete-{n}')
         if max_jobs is not None and ran >= max_jobs:
             break
-        started = time.time()
-        code, lines = run_locked(AGENT_EXPORT, [BUNDLE, PAKS, USMAP, job, folder], timeout_minutes)
+        for attempt in range(refusal_retries + 1):
+            started = time.time()
+            code, lines = run_locked(AGENT_EXPORT, [BUNDLE, PAKS, USMAP, job, folder], timeout_minutes)
+            tail = [l for l in lines if l.startswith('items ') or l.startswith('FAIL') or 'REFUSED' in l or 'TIMEOUT' in l][-12:]
+            log(f'{job.stem}: exit {code} in {time.time() - started:.0f} s', *tail[-3:])
+            refused = any('REFUSED' in l for l in lines)
+            if not refused or valorant_running() or attempt == refusal_retries:
+                break
+            # The exporter refuses any process named *VALORANT*, which includes the Studio app (VALORANT-MVM-*.exe) while
+            # another stream runs checks. The game itself is not running: wait for those processes to exit and retry.
+            if folder.exists() and not (folder / 'provenance.json').exists() and not any(folder.iterdir()):
+                folder.rmdir()  # the refused run's own empty output folder
+            waited = 0
+            while valorant_named_processes() and waited < 1800:
+                time.sleep(30)
+                waited += 30
+            log(f'retrying {job.stem} after a non-game VALORANT* process ({waited} s wait)')
         ran += 1
-        tail = [l for l in lines if l.startswith('items ') or l.startswith('FAIL') or 'REFUSED' in l or 'TIMEOUT' in l][-12:]
-        log(f'{job.stem}: exit {code} in {time.time() - started:.0f} s', *tail[-3:])
-        if any('REFUSED' in l for l in lines):
+        if refused:
             log('a VALORANT process is running; stopping the export stage (resume later)')
             break
         if (folder / 'provenance.json').exists():

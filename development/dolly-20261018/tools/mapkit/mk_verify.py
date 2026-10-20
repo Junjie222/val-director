@@ -140,12 +140,16 @@ def verify(out, map_path, probe_census=None):
     total_prims = sum(len(m['primitives']) for m in doc['meshes'])
     check(results, 'lightmap-UV sidecar bound to this GLB; ranges match primitive vertex counts', ok and bad == 0, dict(bad=bad, covered=covered, primitives=total_prims))
     # cross-check against an earlier independent census with its own definition: every Art_* / Ground level except Art_VFX
-    # that has mesh components (any streaming class), components whose mesh binds through the package store, no filtering
+    # that has mesh components (any streaming class), components whose mesh binds through the package store to a package that
+    # holds a UStaticMesh (Rook: 8 Art_Crystals components bind MI_RockSalt_02, a material), no other filtering
     if probe_census:
         census = read_json(out / 'census' / 'census.json')
         art = {l['Package'] for l in census['Levels'] if (short_level(l['Package'], code).startswith('Art_') or short_level(l['Package'], code) == 'Ground')
                and short_level(l['Package'], code) != 'Art_VFX' and l.get('MeshComponents', 0) > 0}
-        comps = [c for c in census['Components'] if c['Level'] in art and c.get('Mesh') and c.get('MeshBinding') == 'package-store']
+        if not any('MeshBinding' in c for c in census['Components']):
+            raise SystemExit('census predates MeshBinding; rerun the census stage (MapCensus records it) before --probe-census')
+        comps = [c for c in census['Components'] if c['Level'] in art and c.get('Mesh') and c.get('MeshBinding') == 'package-store'
+                 and 'Sections' in census['Meshes'].get(c['Mesh'], {})]
         placed = sum(c['InstanceCount'] if c.get('InstanceCount') is not None else 1 for c in comps)
         meshes = {c['Mesh'] for c in comps}
         variants = {(c['Mesh'], tuple(c.get('Overrides') or [])) for c in comps}
