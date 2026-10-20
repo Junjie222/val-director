@@ -4,7 +4,7 @@ namespace ValorantMvm;
 
 sealed partial class GpuWorldRenderer
 {
- int compositionProgram,compositionVao,compositionTexture,compositionFramebuffer,compositionWidth,compositionHeight;
+ int compositionProgram,compositionVao,compositionTexture,compositionFramebuffer,compositionWidth,compositionHeight;bool compositionDeep;
  const string CompositionVertex="""
   #version 410 core
   void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.0-1.0,0.0,1.0);}
@@ -21,27 +21,28 @@ sealed partial class GpuWorldRenderer
    vec3 c=grade(p);if(uCompositionBloom>0.0){int stride=max(1,int(floor(float(min(uCompositionSize.x,uCompositionSize.y))*0.006)));vec3 bloom=vec3(0);for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){vec3 t=grade(p+ivec2(x,y)*stride);float weight=float((x==0?2:1)*(y==0?2:1))/16.0;float l=dot(t,vec3(0.2126,0.7152,0.0722));bloom+=t*(max(0.0,l-0.65)/max(l,0.00001))*weight;}c+=bloom*uCompositionBloom*0.8;}
    c*=clamp(1.0-uCompositionVignette*dot(n,n)*0.6,0.0,1.0);outColor=vec4(encode(c),texelFetch(uComposition,p,0).a);}
   """;
- void EnsureComposition(int width,int height)
+ void EnsureComposition(int width,int height,bool deep=false)
  {
   if(compositionProgram==0)
   {
    var vertex=Compile(ShaderType.VertexShader,CompositionVertex);var fragment=Compile(ShaderType.FragmentShader,CompositionFragment);compositionProgram=GL.CreateProgram();GL.AttachShader(compositionProgram,vertex);GL.AttachShader(compositionProgram,fragment);GL.LinkProgram(compositionProgram);GL.GetProgram(compositionProgram,GetProgramParameterName.LinkStatus,out var linked);GL.DeleteShader(vertex);GL.DeleteShader(fragment);if(linked==0)throw new InvalidOperationException("OpenGL composition program rejected: "+GL.GetProgramInfoLog(compositionProgram));compositionVao=GL.GenVertexArray();
   }
-  if(compositionFramebuffer!=0&&compositionWidth==width&&compositionHeight==height)return;
+  if(compositionFramebuffer!=0&&compositionWidth==width&&compositionHeight==height&&compositionDeep==deep)return;
   if(compositionFramebuffer!=0){GL.DeleteFramebuffer(compositionFramebuffer);GL.DeleteTexture(compositionTexture);}
-  compositionTexture=GL.GenTexture();GL.BindTexture(TextureTarget.Texture2D,compositionTexture);GL.TexImage2D(TextureTarget.Texture2D,0,PixelInternalFormat.Rgba8,width,height,0,OpenTK.Graphics.OpenGL4.PixelFormat.Rgba,PixelType.UnsignedByte,IntPtr.Zero);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMinFilter,(int)TextureMinFilter.Nearest);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMagFilter,(int)TextureMagFilter.Nearest);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapS,(int)TextureWrapMode.ClampToEdge);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapT,(int)TextureWrapMode.ClampToEdge);
-  compositionFramebuffer=GL.GenFramebuffer();GL.BindFramebuffer(FramebufferTarget.Framebuffer,compositionFramebuffer);GL.FramebufferTexture2D(FramebufferTarget.Framebuffer,FramebufferAttachment.ColorAttachment0,TextureTarget.Texture2D,compositionTexture,0);var status=GL.CheckFramebufferStatus(FramebufferTarget.Framebuffer);if(status!=FramebufferErrorCode.FramebufferComplete)throw new InvalidOperationException("OpenGL composition framebuffer rejected: "+status);compositionWidth=width;compositionHeight=height;
+  compositionTexture=GL.GenTexture();GL.BindTexture(TextureTarget.Texture2D,compositionTexture);GL.TexImage2D(TextureTarget.Texture2D,0,deep?PixelInternalFormat.Rgba16:PixelInternalFormat.Rgba8,width,height,0,OpenTK.Graphics.OpenGL4.PixelFormat.Rgba,deep?PixelType.UnsignedShort:PixelType.UnsignedByte,IntPtr.Zero);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMinFilter,(int)TextureMinFilter.Nearest);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMagFilter,(int)TextureMagFilter.Nearest);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapS,(int)TextureWrapMode.ClampToEdge);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapT,(int)TextureWrapMode.ClampToEdge);
+  compositionFramebuffer=GL.GenFramebuffer();GL.BindFramebuffer(FramebufferTarget.Framebuffer,compositionFramebuffer);GL.FramebufferTexture2D(FramebufferTarget.Framebuffer,FramebufferAttachment.ColorAttachment0,TextureTarget.Texture2D,compositionTexture,0);var status=GL.CheckFramebufferStatus(FramebufferTarget.Framebuffer);if(status!=FramebufferErrorCode.FramebufferComplete)throw new InvalidOperationException("OpenGL composition framebuffer rejected: "+status);compositionWidth=width;compositionHeight=height;compositionDeep=deep;
  }
  // Operates on the caller's currently bound draw framebuffer. Resolve its MSAA colour before sampling, then
  // draw back into that same target. Neither scene geometry nor the depth buffer is changed.
- public void ApplyComposition(int width,int height,CompositionSettings? settings=null)
+ // deep: the copy of the frame keeps 16 bits per channel (16-bit display exports); otherwise the established 8-bit copy.
+ public void ApplyComposition(int width,int height,CompositionSettings? settings=null,bool deep=false)
  {
   var s=settings??RenderSettings.Composition;s.Validate();if(!s.HasImageEffects)return;if(width<=0||height<=0)throw new ArgumentOutOfRangeException(nameof(width));
   GL.GetInteger(GetPName.DrawFramebufferBinding,out var draw);GL.GetInteger(GetPName.ReadFramebufferBinding,out var read);GL.GetInteger(GetPName.CurrentProgram,out var oldProgram);GL.GetInteger(GetPName.VertexArrayBinding,out var oldVao);GL.GetInteger(GetPName.ActiveTexture,out var active);var viewport=new int[4];GL.GetInteger(GetPName.Viewport,viewport);GL.ActiveTexture(TextureUnit.Texture0);GL.GetInteger(GetPName.TextureBinding2D,out var texture);
   var caps=new[]{EnableCap.DepthTest,EnableCap.CullFace,EnableCap.Blend,EnableCap.ScissorTest,EnableCap.FramebufferSrgb,EnableCap.Dither};var enabled=caps.Select(GL.IsEnabled).ToArray();
   try
   {
-   EnsureComposition(width,height);foreach(var cap in caps)GL.Disable(cap);GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,draw);GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer,compositionFramebuffer);GL.BlitFramebuffer(0,0,width,height,0,0,width,height,ClearBufferMask.ColorBufferBit,BlitFramebufferFilter.Nearest);GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer,draw);GL.Viewport(0,0,width,height);GL.UseProgram(compositionProgram);GL.BindVertexArray(compositionVao);GL.ActiveTexture(TextureUnit.Texture0);GL.BindTexture(TextureTarget.Texture2D,compositionTexture);
+   EnsureComposition(width,height,deep);foreach(var cap in caps)GL.Disable(cap);GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,draw);GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer,compositionFramebuffer);GL.BlitFramebuffer(0,0,width,height,0,0,width,height,ClearBufferMask.ColorBufferBit,BlitFramebufferFilter.Nearest);GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer,draw);GL.Viewport(0,0,width,height);GL.UseProgram(compositionProgram);GL.BindVertexArray(compositionVao);GL.ActiveTexture(TextureUnit.Texture0);GL.BindTexture(TextureTarget.Texture2D,compositionTexture);
    int U(string name)=>GL.GetUniformLocation(compositionProgram,name);GL.Uniform1(U("uComposition"),0);GL.Uniform2(U("uCompositionSize"),width,height);GL.Uniform1(U("uCompositionExposure"),(float)s.ExposureEv);GL.Uniform1(U("uCompositionTemperature"),(float)s.Temperature);GL.Uniform1(U("uCompositionTint"),(float)s.Tint);GL.Uniform1(U("uCompositionContrast"),(float)s.Contrast);GL.Uniform1(U("uCompositionSaturation"),(float)s.Saturation);GL.Uniform1(U("uCompositionBloom"),(float)s.Bloom);GL.Uniform1(U("uCompositionVignette"),(float)s.Vignette);GL.Uniform1(U("uCompositionAspect"),(float)s.LetterboxAspect);GL.DrawArrays(PrimitiveType.Triangles,0,3);
   }
   finally

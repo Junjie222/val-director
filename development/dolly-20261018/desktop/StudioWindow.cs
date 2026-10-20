@@ -42,6 +42,9 @@ sealed class StudioWindow : Window
  internal CinematicShotEditor Editor=>editor;internal GpuReplayViewport Gpu=>gpu;internal CineProject Project=>project;internal CineProjectSession? Session=>session;internal bool Dirty=>dirty;internal string StatusText=>status.Text;
  internal ReplayClip ClipForChecks=>clip;
  internal void SetFreePoseForChecks(CameraPose pose)=>MoveFree(pose);
+ internal string StatusTextForChecks=>status.Text;
+ // The exact frame a Shot work-area render draws at t (shot camera, no player weapon layer).
+ internal ReplayFrame FrameAtForChecks(long t)=>clip.SeekWorld(match,t) with{Camera=editor.PathPose(t)??freePose,FirstPersonWeapon=false};
  internal SequencerTimeline Timeline=>seq;internal PlayersStrip Strip=>strip;internal RenderProgressOverlay ProgressOverlay=>progressOverlay;internal bool PanelsHidden=>uiHidden;internal string? LastRenderPath {get;private set;}
  internal bool CrosshairShown=>crosshair.Visibility==Visibility.Visible;internal int TagsShown=>tags.Visibility==Visibility.Visible?tags.VisibleTags.Count:0;internal string BannerText=>banner.Visibility==Visibility.Visible?povBanner.Text:"";
  internal string ReplayInfoText=>replayInfo.Text;internal int SelectedKeyIndex=>selectedKeyId is null?-1:editor.Active.Keys.FindIndex(k=>k.Id==selectedKeyId);internal Exception? GpuFailure {get;private set;}
@@ -185,7 +188,8 @@ sealed class StudioWindow : Window
   player=p.SelectedPlayer>=0&&p.SelectedPlayer<match.Players.Count?p.SelectedPlayer:match.RecordingPlayer;tab=p.ActiveTab==CineProject.TabPlayer?1:0;
   time=Math.Clamp(p.PlayheadMs>0?p.PlayheadMs:460000,0,match.DurationMs);freePose=match.PovCameraOrLastValid(match.RecordingPlayer,time,p.ShotCameraFov).Pose;followPath=false;pathPlayback=false;selectedKeyId=null;
   RenderSettings.Quality=Math.Clamp(p.Render.Quality,0,RenderSettings.Qualities.Length-1);RenderSettings.Size=NativePlacement.Offscreen?0:Math.Clamp(p.Render.Size,0,RenderSettings.Sizes.Length-1);RenderSettings.Rate=Math.Clamp(p.Render.Rate,0,RenderSettings.Rates.Length-1);
-  RenderSettings.CustomFrameRate=p.Render.FrameRate;RenderSettings.Video=p.Render.Video;audioPreview.SetTrack(p.Audio);
+  RenderSettings.CustomFrameRate=p.Render.FrameRate;RenderSettings.Format=ExportFormats.Parse(p.Render.Format)??(p.Render.Video?ExportFormat.H264:ExportFormat.Png8);audioPreview.SetTrack(p.Audio);
+  RenderSettings.StillFormat=ExportFormats.Parse(p.Render.StillFormat)??ExportFormat.Png8;RenderSettings.Range=ExportFormats.ParseRange(p.Render.VideoLevels)??VideoRange.Limited;RenderSettings.TransparentSky=p.Render.TransparentSky==true;RenderSettings.CameraData=p.Render.CameraData==true;
   RenderSettings.RestoreComposition(null);RenderSettings.Look=Math.Clamp(p.Render.Look,0,RenderSettings.Looks.Length-1);RenderSettings.Focus=Math.Clamp(p.Render.Focus,0,RenderSettings.Focuses.Length-1);if(!NativePlacement.Offscreen)RenderSettings.OutputFolder=string.IsNullOrWhiteSpace(p.Render.OutputFolder)?RenderSettings.DefaultOutputFolder:p.Render.OutputFolder;cinematicReturn=null;
   if(CompositionState.Read(p.Composition) is { } savedLook)RenderSettings.RestoreComposition(savedLook);composition.Refresh();sceneEnvironment.RestoreProjectSettings();
   updating=true;try{showCrosshair.IsChecked=p.Crosshair.Enabled;}finally{updating=false;}
@@ -563,7 +567,9 @@ sealed class StudioWindow : Window
  {
   p.ShotCameraFov=freePose.Fov;p.PlayerCameraFov=project.PlayerCameraFov;p.ActiveShotId=editor.Active.Id;p.PlayheadMs=time;p.ActiveTab=tab==0?CineProject.TabShot:CineProject.TabPlayer;p.SelectedPlayer=player;p.Crosshair.Enabled=showCrosshair.IsChecked==true;
   p.Render.Quality=RenderSettings.Quality;p.Render.Size=RenderSettings.Size;p.Render.Rate=RenderSettings.Rate;p.Render.Look=RenderSettings.Look;p.Render.Focus=RenderSettings.Focus;p.Render.OutputFolder=RenderSettings.OutputFolder;
-  p.Render.FrameRate=RenderSettings.CustomFrameRate;p.Render.Video=RenderSettings.Video;p.WorkArea=project.WorkArea;p.ViewportMode=project.ViewportMode;p.Audio=project.Audio?.Copy();
+  p.Render.FrameRate=RenderSettings.CustomFrameRate;p.Render.Video=RenderSettings.Video;
+  p.Render.Format=RenderSettings.Format is ExportFormat.H264 or ExportFormat.Png8?null:ExportFormats.Of(RenderSettings.Format).Id;p.Render.StillFormat=RenderSettings.StillFormat==ExportFormat.Png8?null:ExportFormats.Of(RenderSettings.StillFormat).Id;
+  p.Render.VideoLevels=RenderSettings.Range==VideoRange.Limited?null:ExportFormats.RangeId(RenderSettings.Range);p.Render.TransparentSky=RenderSettings.TransparentSky?true:null;p.Render.CameraData=RenderSettings.CameraData?true:null;p.WorkArea=project.WorkArea;p.ViewportMode=project.ViewportMode;p.Audio=project.Audio?.Copy();
   p.Composition=CompositionState.Merge(p.Composition,RenderSettings.CaptureComposition());
  }
  async Task SaveThumbnailAsync(CineProjectSession s){try{var (pixels,w,h)=await gpu.CaptureGpuPixelsAsync().WaitAsync(TimeSpan.FromSeconds(10));s.SaveThumbnail(pixels,w,h);}catch(Exception){}}
@@ -634,17 +640,27 @@ sealed class StudioWindow : Window
  internal async Task RenderStillAsync(bool? withCrosshair=null)
  {
   var frame=FrameAt(time);var stillTab=tab;var stillTime=time;var cross=(withCrosshair??project.Crosshair.Enabled)&&stillTab==1&&frame.Pov!=PovKind.None;int w=RenderSettings.ExportWidth,h=RenderSettings.ExportHeight;var spp=RenderSettings.Samples;
+  var format=RenderSettings.StillFormat;var info=ExportFormats.Of(format);var transparent=RenderSettings.TransparentFor(format);var cameraData=RenderSettings.CameraData;
   if(!BeginRender("Rendering still",$"{Clock(stillTime)} · {(stillTab==0?editor.Active.Name:match.Players[player].Label)} · {w}×{h} · {RenderLabel}",RenderSettings.PathTraced?"Sample":"Frame"))return;
   var watch=Stopwatch.StartNew();
   try
   {
    var weapon=stillTab==1&&frame.FirstPersonWeapon;byte[] pixels;gpu.AuthoredCamera=!weapon&&stillTab==0;
    if(lookPreview is { } preview)await preview.CancelAndWaitAsync();
+   if(info.Depth!=FrameDepth.Display8)
+   {
+    Action<int>? sampled=RenderSettings.PathTraced?n=>Dispatcher.BeginInvoke(()=>progressOverlay.Report(n,spp,"Sample",watch.Elapsed,Remaining(watch.Elapsed,n,spp),null,0,0)):null;if(!RenderSettings.PathTraced)progressOverlay.Report(0,1,"Frame",watch.Elapsed,null,null,0,0);
+    var deep=await gpu.CaptureDeepFrameAsync(frame,w,h,info.Depth,renderCts!.Token,weapon,sampled,null,transparent);if(cross)DeepOverlays.Crosshair(deep,CrosshairStyle.ValorantDefault);
+    Directory.CreateDirectory(RenderSettings.OutputFolder);var deepFile=Path.Combine(RenderSettings.OutputFolder,string.Create(System.Globalization.CultureInfo.InvariantCulture,$"MVM Still {stillTime/1000d:0.000}s {(stillTab==0?"Shot":"POV")} {RenderSettings.Qualities[RenderSettings.Quality].Label} {w}x{h}{(format==ExportFormat.Png16?" 16-bit":"")} {DateTime.Now:yyyyMMdd-HHmmss-fff}{info.Extension}"));
+    var encoded=await Task.Run(()=>format==ExportFormat.Exr?OpenExr.Encode(deep.Linear!,w,h,ExrAttributes(stillTime,RenderSettings.PathTraced,deep.Transparent)):Png16.Encode(deep.Rgba16!,w,h,deep.Transparent));NativeStage.WriteAtomicFile(deepFile,s=>s.Write(encoded));
+    if(cameraData)CameraDataExport.Write(RenderSettings.OutputFolder,Path.GetFileNameWithoutExtension(deepFile)+".",Path.GetFileNameWithoutExtension(deepFile),[new(0,stillTime,frame.Camera)],w,h,RenderSettings.FrameRate);
+    LastRenderPath=deepFile;var shown=deep.PreviewBgra();progressOverlay.Report(1,1,"Frame",watch.Elapsed,TimeSpan.Zero,shown.Bgra,shown.Width,shown.Height);EndRender($"Still saved in {Format(watch.Elapsed)}: {deepFile}",true,true);if(RenderSettings.OpenFolderWhenDone)OpenFolder(deepFile);return;
+   }
    if(RenderSettings.PathTraced)pixels=await gpu.CapturePathTracedFrameAsync(frame,w,h,spp,n=>Dispatcher.BeginInvoke(()=>progressOverlay.Report(n,spp,"Sample",watch.Elapsed,Remaining(watch.Elapsed,n,spp),null,0,0)),weapon).WaitAsync(renderCts!.Token);
    else{progressOverlay.Report(0,1,"Frame",watch.Elapsed,null,null,0,0);pixels=await gpu.CaptureExportFrameAsync(frame,w,h,renderCts!.Token,includeFirstPersonOverlay:weapon);}
    if(cross)CrosshairRaster.Draw(pixels,w,h,CrosshairStyle.ValorantDefault);
    Directory.CreateDirectory(RenderSettings.OutputFolder);var file=Path.Combine(RenderSettings.OutputFolder,string.Create(System.Globalization.CultureInfo.InvariantCulture,$"MVM Still {stillTime/1000d:0.000}s {(stillTab==0?"Shot":"POV")} {RenderSettings.Qualities[RenderSettings.Quality].Label} {w}x{h} {DateTime.Now:yyyyMMdd-HHmmss-fff}.png"));
-   File.WriteAllBytes(file+".tmp",EncodePng(pixels,w,h));File.Move(file+".tmp",file);LastRenderPath=file;progressOverlay.Report(1,1,"Frame",watch.Elapsed,TimeSpan.Zero,pixels,w,h);EndRender($"Still saved in {Format(watch.Elapsed)}: {file}",true,true);if(RenderSettings.OpenFolderWhenDone)OpenFolder(file);
+   File.WriteAllBytes(file+".tmp",EncodePng(pixels,w,h));File.Move(file+".tmp",file);LastRenderPath=file;if(cameraData)CameraDataExport.Write(RenderSettings.OutputFolder,Path.GetFileNameWithoutExtension(file)+".",Path.GetFileNameWithoutExtension(file),[new(0,stillTime,frame.Camera)],w,h,RenderSettings.FrameRate);progressOverlay.Report(1,1,"Frame",watch.Elapsed,TimeSpan.Zero,pixels,w,h);EndRender($"Still saved in {Format(watch.Elapsed)}: {file}",true,true);if(RenderSettings.OpenFolderWhenDone)OpenFolder(file);
   }
   catch(OperationCanceledException){gpu.CancelTrace();EndRender("Still render cancelled.",false,false);}
   catch(Exception error){EndRender("Still render stopped: "+error.Message,false,false);}
@@ -658,32 +674,56 @@ sealed class StudioWindow : Window
  }
  internal async Task<string?> RenderSequenceAsync(bool authored,bool withCrosshair)
  {
-  if(rendering||!CommitEnvironmentEdits())return null;var (start,end)=SequenceRange(authored);var rate=RenderSettings.FrameRate;var times=rate.FrameTimes(start,end);var who=player;var settings=RenderSettings.CaptureComposition();var video=RenderSettings.Video;var w=RenderSettings.ExportWidth;var h=RenderSettings.ExportHeight;var traced=RenderSettings.PathTraced;var samples=RenderSettings.Samples;
-  var label=authored?editor.Active.Name:TimelineInk.Agent(match.Players[who].Label)+" POV";var kind=video?"MP4":"PNG sequence";
+  if(rendering||!CommitEnvironmentEdits())return null;var (start,end)=SequenceRange(authored);var rate=RenderSettings.FrameRate;var times=rate.FrameTimes(start,end);var who=player;var settings=RenderSettings.CaptureComposition();var w=RenderSettings.ExportWidth;var h=RenderSettings.ExportHeight;var traced=RenderSettings.PathTraced;var samples=RenderSettings.Samples;
+  var format=RenderSettings.Format;var info=ExportFormats.Of(format);var video=info.Movie;var transparent=RenderSettings.TransparentFor(format);var encoding=video?new VideoEncoding(format,RenderSettings.Range):null;var cameraRows=RenderSettings.CameraData?new List<CameraDataExport.Sample>():null;
+  var label=authored?editor.Active.Name:TimelineInk.Agent(match.Players[who].Label)+" POV";var kind=format switch{ExportFormat.H264=>"MP4",ExportFormat.Png8=>"PNG sequence",_=>info.Label};
   if(!BeginRender("Rendering work area",$"{label} · {Clock(start)}–{Clock(end)} · {times.Length} frames · {rate} fps · {w}×{h} · {kind} · {RenderLabel}","Frame"))return null;
   var watch=Stopwatch.StartNew();string? output=null,audioPath=null;VideoExport? encoder=null;var done=0;
   try
   {
    if(lookPreview is { } preview)await preview.CancelAndWaitAsync();audioPreview.Pause();Directory.CreateDirectory(RenderSettings.OutputFolder);
-   var stem="MVM Work area "+(authored?"Shot":"POV")+" "+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")[..6];output=Path.Combine(RenderSettings.OutputFolder,stem+(video?".mp4":""));
+   var stem="MVM Work area "+(authored?"Shot":"POV")+" "+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")[..6];output=Path.Combine(RenderSettings.OutputFolder,stem+(video?info.Extension:""));
    ReplayAudioMixResult? mix=null;
    if(video&&project.Audio is {Enabled:true} audio){audioPath=Path.Combine(RenderSettings.OutputFolder,"."+stem+".audio.wav");progressOverlay.Hint="Preparing the aligned audio recording…";mix=await ReplayAudioMixer.RenderWaveAsync(audio,audioPath,start,end,exactDurationSeconds:times.Length/rate.Value,cancellationToken:renderCts!.Token);}
-   if(video)encoder=await VideoExport.StartAsync(output,w,h,rate,mix?.WavePath,renderCts!.Token);else Directory.CreateDirectory(output);
+   if(video)encoder=await VideoExport.StartAsync(output,w,h,rate,encoding!,mix?.WavePath,renderCts!.Token);else Directory.CreateDirectory(output);
    gpu.AuthoredCamera=authored;
    for(var i=0;i<times.Length;i++)
    {
     renderCts!.Token.ThrowIfCancellationRequested();var index=i;var t=times[i];var frame=authored?clip.SeekWorld(match,t) with{Camera=editor.PathPose(t)??freePose,FirstPersonWeapon=false}:GeneralPovWeapon.ForPresentation(clip.SeekPov(match,who,t,project.PlayerCameraFov));
-    var px=await gpu.CaptureExportFrameAsync(frame,w,h,renderCts.Token,includeFirstPersonOverlay:!authored&&frame.FirstPersonWeapon,sampleProgress:traced?n=>Dispatcher.BeginInvoke(()=>progressOverlay.Hint=SampleHint(index,times.Length,n,Math.Max(1,samples),watch.Elapsed)):null,composition:settings);
-    if(!authored&&withCrosshair&&frame.Pov!=PovKind.None)CrosshairRaster.Draw(px,w,h,CrosshairStyle.ValorantDefault);
-    if(encoder is not null)await encoder.WriteFrameAsync(px,renderCts.Token);else{var file=Path.Combine(output,$"frame-{i:0000}.png");var bytes=await Task.Run(()=>EncodePng(px,w,h),renderCts.Token);NativeStage.WriteAtomicFile(file,s=>s.Write(bytes));}
-    done=i+1;progressOverlay.Report(done,times.Length,"Frame",watch.Elapsed,Remaining(watch.Elapsed,done,times.Length),px,w,h);await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
+    Action<int>? sampled=traced?n=>Dispatcher.BeginInvoke(()=>progressOverlay.Hint=SampleHint(index,times.Length,n,Math.Max(1,samples),watch.Elapsed)):null;byte[] px;int pw=w,ph=h;
+    if(info.Depth==FrameDepth.Display8)
+    {
+     px=await gpu.CaptureExportFrameAsync(frame,w,h,renderCts.Token,includeFirstPersonOverlay:!authored&&frame.FirstPersonWeapon,sampleProgress:sampled,composition:settings);
+     if(!authored&&withCrosshair&&frame.Pov!=PovKind.None)CrosshairRaster.Draw(px,w,h,CrosshairStyle.ValorantDefault);
+     if(encoder is not null)await encoder.WriteFrameAsync(px,renderCts.Token);else{var file=Path.Combine(output,$"frame-{i:0000}.png");var bytes=await Task.Run(()=>EncodePng(px,w,h),renderCts.Token);NativeStage.WriteAtomicFile(file,s=>s.Write(bytes));}
+    }
+    else
+    {
+     var deep=await gpu.CaptureDeepFrameAsync(frame,w,h,info.Depth,renderCts.Token,!authored&&frame.FirstPersonWeapon,sampled,settings,transparent);
+     if(!authored&&withCrosshair&&frame.Pov!=PovKind.None)DeepOverlays.Crosshair(deep,CrosshairStyle.ValorantDefault);
+     if(encoder is not null)await encoder.WriteFrameAsync(deep.Rgba16!,renderCts.Token);
+     else{var file=Path.Combine(output,$"frame-{i:0000}{info.Extension}");var bytes=await Task.Run(()=>format==ExportFormat.Exr?OpenExr.Encode(deep.Linear!,w,h,ExrAttributes(t,traced,deep.Transparent)):Png16.Encode(deep.Rgba16!,w,h,deep.Transparent),renderCts.Token);NativeStage.WriteAtomicFile(file,s=>s.Write(bytes));}
+     (px,pw,ph)=deep.PreviewBgra();
+    }
+    cameraRows?.Add(new(i,t,frame.Camera));
+    done=i+1;progressOverlay.Report(done,times.Length,"Frame",watch.Elapsed,Remaining(watch.Elapsed,done,times.Length),px,pw,ph);await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
    }
-   if(encoder is not null){progressOverlay.Hint="Finishing the MP4 video…";await encoder.CompleteAsync(renderCts!.Token);}
+   if(encoder is not null){progressOverlay.Hint=format==ExportFormat.H264?"Finishing the MP4 video…":"Finishing the movie…";await encoder.CompleteAsync(renderCts!.Token);}
+   var cameraFiles=cameraRows is null?null:CameraDataExport.Write(video?Path.GetDirectoryName(output)!:output,video?Path.GetFileNameWithoutExtension(output)+".":"",label,cameraRows,w,h,rate);
    var proof=new{Complete=true,Kind=video?"work_area_mp4":"work_area_png_sequence",SourceReplaySha256=ReplayClip.ExpectedReplaySha256,SceneSha256=gpu.SourceScene.SourceSha256,StartMs=start,EndMs=end,EndExclusive=true,Fps=rate.FfmpegValue,FrameTimesMs=times,Camera=authored?"shot":"player",Player=authored?-1:who,Width=w,Height=h,AudioSource=mix is null?null:new{Kind="user_attached_recording",mix.SourceSha256,mix.AudibleFrames},Composition=settings,Renderer=traced?"software_compute_path_tracer":"raster",Samples=samples,TraceMetrics=traced?gpu.TraceMetrics:null,MovieSha256=video?ProjectSession.Hash(output):null};
-   NativeStage.WriteAtomicFile(video?output+".json":Path.Combine(output,"proof.json"),s=>JsonSerializer.Serialize(s,proof,new JsonSerializerOptions{WriteIndented=true}));
+   // Proofs of 8-bit PNG sequences and legacy H.264 movies (MVM_MOVIE_LEGACY=1) without camera data keep their established shape;
+   // other deliveries, the default Rec.709 MP4 included, record format and contents.
+   var proofOptions=new JsonSerializerOptions{WriteIndented=true};var proofPath=video?output+".json":Path.Combine(output,"proof.json");
+   if((format==ExportFormat.Png8||encoding is {Legacy:true})&&cameraFiles is null)NativeStage.WriteAtomicFile(proofPath,s=>JsonSerializer.Serialize(s,proof,proofOptions));
+   else
+   {
+    var node=JsonSerializer.SerializeToNode(proof,proofOptions)!.AsObject();if(format is not (ExportFormat.H264 or ExportFormat.Png8))node["Kind"]=video?"work_area_movie":"work_area_image_sequence";node["Format"]=info.Id;node["Contents"]=FormatContents(format,traced,transparent,encoding);
+    if(cameraFiles is not null)node["CameraData"]=JsonSerializer.SerializeToNode(new{Csv=Path.GetFileName(cameraFiles.Csv),Blender=Path.GetFileName(cameraFiles.Blender),AfterEffects=Path.GetFileName(cameraFiles.AfterEffects),Units="MVM world cm (right-handed, Z up = Unreal X, -Unreal Y, Z); Blender metres; After Effects 1 px per cm"});
+    NativeStage.WriteAtomicFile(proofPath,s=>s.Write(System.Text.Encoding.UTF8.GetBytes(node.ToJsonString(proofOptions))));
+   }
    LastRenderPath=output;EndRender($"{kind} saved in {Format(watch.Elapsed)}: {output}",true,true);if(RenderSettings.OpenFolderWhenDone)OpenFolder(output);return output;
   }
-  catch(OperationCanceledException){gpu.CancelTrace();LastRenderPath=!video?output:null;EndRender(video?"Render cancelled. No incomplete MP4 was published.":"Render cancelled. Finished PNG frames are kept.",false,!video&&output is not null);return null;}
+  catch(OperationCanceledException){gpu.CancelTrace();LastRenderPath=!video?output:null;EndRender(video?$"Render cancelled. No incomplete {(format==ExportFormat.H264?"MP4":"movie")} was published.":$"Render cancelled. Finished {(format==ExportFormat.Exr?"EXR":"PNG")} frames are kept.",false,!video&&output is not null);return null;}
   catch(Exception error){LastRenderPath=output is not null&&(File.Exists(output)||Directory.Exists(output))?output:null;EndRender("Render stopped: "+error.Message,false,LastRenderPath is not null);return null;}
   finally{if(encoder is not null)await encoder.DisposeAsync();if(audioPath is not null&&File.Exists(audioPath))File.Delete(audioPath);}
  }
@@ -738,6 +778,15 @@ sealed class StudioWindow : Window
   catch(Exception error){if(pending is not null)try{await pending;}catch(Exception){}EndRender("Render stopped: "+error.Message,false,false);return null;}
  }
  static string Format(TimeSpan t)=>RenderSettings.Duration(t.TotalSeconds);
+ static IReadOnlyList<(string Name,string Value)> ExrAttributes(long timeMs,bool traced,bool transparent)=>[("comments",(traced?"Path traced":"Raster")+" scene-linear Rec.709 radiance, exposure applied, before bloom, tonemap and grade. "+(transparent?"Alpha is sky coverage (premultiplied).":"Opaque.")),("mvmReplayMs",timeMs.ToString(System.Globalization.CultureInfo.InvariantCulture))];
+ static string FormatContents(ExportFormat format,bool traced,bool transparent,VideoEncoding? encoding)=>format switch
+ {
+  ExportFormat.Exr=>(traced?"Path-traced":"Raster")+" scene-linear Rec.709 radiance (half float, exposure applied) before bloom, tonemap and grade; "+(traced?"":"display-referred surfaces linearized; ")+(transparent?"premultiplied alpha = sky coverage.":"opaque."),
+  ExportFormat.Png16=>"16-bit sRGB display frame (tonemap and grade at 16 bits); "+(transparent?"straight alpha = sky coverage.":"opaque."),
+  ExportFormat.Png8=>"8-bit sRGB display frame.",
+  _ when encoding is {Legacy:true}=>"8-bit 4:2:0 H.264 (legacy, MVM_MOVIE_LEGACY=1): ffmpeg's default BT.601 conversion, limited range, no colour tags.",
+  _=>$"{ExportFormats.Of(format).Detail}; {encoding!.PixelFormat}, Rec.709 matrix/primaries/transfer tags, {(encoding.EffectiveRange==VideoRange.Full?"full":"limited")} range"+(format==ExportFormat.ProRes4444?(transparent?"; straight alpha = sky coverage.":"; opaque alpha."):".")
+ };
  static byte[] EncodePng(byte[] bgra,int w,int h){var bitmap=BitmapSource.Create(w,h,96,96,PixelFormats.Bgra32,null,bgra,w*4);bitmap.Freeze();var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));using var ms=new MemoryStream();encoder.Save(ms);return ms.ToArray();}
 }
 static class TaskForget

@@ -30,7 +30,7 @@ sealed partial class GpuWorldRenderer
   {
    GL.Disable(EnableCap.DepthTest);GL.Enable(EnableCap.Blend);GL.BlendFunc(BlendingFactor.SrcAlpha,BlendingFactor.OneMinusSrcAlpha);GL.Viewport(0,0,width,height);GL.UseProgram(screenProgram);
    // sRGB tint blended in display space, matching the CPU path on 8-bit frames
-   GL.Uniform3(GL.GetUniformLocation(screenProgram,"uTint"),e.Tint.R/255f,e.Tint.G/255f,e.Tint.B/255f);GL.Uniform1(GL.GetUniformLocation(screenProgram,"uCenter"),e.Center);GL.Uniform1(GL.GetUniformLocation(screenProgram,"uEdge"),e.Edge);
+   if(hdrOutput)GL.Uniform3(GL.GetUniformLocation(screenProgram,"uTint"),(float)DeepOverlays.ToLinear(e.Tint.R/255d),(float)DeepOverlays.ToLinear(e.Tint.G/255d),(float)DeepOverlays.ToLinear(e.Tint.B/255d));else GL.Uniform3(GL.GetUniformLocation(screenProgram,"uTint"),e.Tint.R/255f,e.Tint.G/255f,e.Tint.B/255f);GL.Uniform1(GL.GetUniformLocation(screenProgram,"uCenter"),e.Center);GL.Uniform1(GL.GetUniformLocation(screenProgram,"uEdge"),e.Edge);
    GL.BindVertexArray(screenVao);GL.DrawArrays(PrimitiveType.Triangles,0,3);LastScreenEffectsDrawn=1;
   }
   finally{if(depth)GL.Enable(EnableCap.DepthTest);if(!blend)GL.Disable(EnableCap.Blend);GL.BindVertexArray(oldVao);GL.UseProgram(oldProgram);ResetDrawState();}

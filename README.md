@@ -4,6 +4,8 @@ Previous: [Studio polish, lighting and Reyna, October 19](HANDOFF-20261019-STUDI
 
 Earlier: [Iso materials, sight and Scene repair, October 18](HANDOFF-20261018-ISO-SCENE.md).
 
+Delivery (stream `export`, not yet packaged): [Pro export, October 19](HANDOFF-20261019-PRO-EXPORT.md). The Render window's File section adds Rec.709-tagged H.264/H.265 (limited or full levels), ProRes 422 HQ and 4444 (sky-matte alpha when path traced), 16-bit PNG and half-float OpenEXR from the pre-tonemap HDR buffers, plus camera data (`camera.csv`, a Blender script and an After Effects script) with any render. The default H.264 movie is now Rec.709-converted and tagged, so it is not byte-identical to earlier builds; `MVM_MOVIE_LEGACY=1` restores the earlier movie and proof exactly. Formats and buffer contents: [docs/PRO_EXPORT.md](docs/PRO_EXPORT.md).
+
 See the [older handoff](HANDOFF.md) for original formats, recovery and historical evidence.
 
 # VALORANT MVM
