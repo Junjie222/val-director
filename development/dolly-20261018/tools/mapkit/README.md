@@ -1,12 +1,14 @@
-# mapkit: map geometry and baked lighting for any VALORANT map
+# mapkit: map geometry, baked lighting, environment and material bindings for any VALORANT map
 
-mapkit builds the Studio's static world scene, its baked lightmaps and its light volume for a map from the map package
-alone. It is map-agnostic: the only
-input is the map's package path. Corrode (`/Game/Maps/Rook/Rook`) was the first run. Pearl (`/Game/Maps/Pitt/Pitt`)
-is the validation case, because the app already ships a hand-built Pearl scene.
+mapkit builds, for a map, every map-side input the Studio reads: the static world scene, its baked lightmaps and light
+volume, the environment (sun, sky light and its cubemap, height fog, path-tracer lamps) and every material binding (MRA,
+normal, alpha, hi-res/colour/alpha base colour, emissive). It also inventories what the renderer cannot draw yet (an
+authored sky dome, VFX vista meshes). It is map-agnostic: the only input is the map's package path. Corrode
+(`/Game/Maps/Rook/Rook`) was the first run. Pearl (`/Game/Maps/Pitt/Pitt`) is the validation case, because the app
+already ships a hand-built Pearl scene and its `source-*` data.
 
-Everything is offline and read-only. Three tools read the installed archives (the approved AgentAssetExport and
-mapkit's own MapCensus and MapBuiltData, which copy its provider and safety code), all under
+Everything is offline and read-only. Four tools read the installed archives (the approved AgentAssetExport and
+mapkit's own MapCensus, MapBuiltData and MapEnv, which copy its provider and safety code), all under
 `bodies-pass-20261018\run-locked.ps1` (the machine-wide mutex shared with the GPU checks; it refuses while VALORANT
 runs). The Python is stdlib-only Python 3.12. Outputs go only under the `--out` folder (`task-5\map-<code>-pass`),
 never into the repo, the install, existing passes or packages.
@@ -20,11 +22,15 @@ $py="$env:LOCALAPPDATA\Programs\Python\Python312\python.exe"
 & .\MapCensus\build.ps1                                   # once: builds MapCensus.exe (offline, approved bundle DLLs)
 & .\SceneCheck\build.ps1                                  # once: builds SceneCheck.exe (SharpGLTF 1.0.6 from the local NuGet cache)
 & .\MapBuiltData\build.ps1                                # once: builds MapBuiltData.exe (offline, approved bundle DLLs)
+& .\MapEnv\build.ps1                                      # once: builds MapEnv.exe (offline, approved bundle DLLs)
+& .\TexTool\build.ps1                                     # once: builds TexTool.exe (WPF/WIC image checks, no packages)
 & $py -B .\mapkit.py run --map /Game/Maps/Rook/Rook --out C:\Users\USER\Documents\Codex\2026-10-13\task-5\map-rook-pass --display-name Corrode
 ```
 
-`run` chains `census`, `plan`, `export`, `assemble`, `verify` and then the lighting stages `builtdata`, `lightmaps`,
-`volume` and `lighting-verify` (`lighting` runs just those four). Each stage keeps finished products and skips them, so
+`run` chains `census`, `plan`, `export`, `assemble`, `verify`, then the lighting stages `builtdata`, `lightmaps`,
+`volume` and `lighting-verify` (`lighting` runs just those four), the environment stages `envdump`, `environment`,
+`env-verify` and `backdrop` (`env` runs those four) and the material stages `materials` and `materials-verify` (`look`
+runs those two). Each stage keeps finished products and skips them, so
 after an interruption you rerun the same command. Interrupted export folders are renamed `<job>.incomplete-<n>` and
 the job runs again. The exporter refuses while any process name contains `VALORANT`. If the game itself is running,
 the stage stops so you can resume later. If only the Studio app (`VALORANT-MVM-*.exe`) is running under another
@@ -42,6 +48,14 @@ stream's checks, the stage waits for it to exit and retries.
 | `volume` | Concatenates the precomputed light volume's HQ SH3 samples of every level the scene includes, in the app's `source-volume` format | `lighting/source-volume/` |
 | `lighting-verify` | Re-reads both products against the app loader's rules, the dumped sources (every atlas tile at every level byte for byte) and the scene; writes a raw-block preview PNG | `lighting/verification.json`, `lighting/atlas-level4-dxt5-rgb.png` |
 | `lighting-compare` | Validation map only: regenerates the app's existing lightmaps and volume from the new dump and compares them byte for byte | `lighting-compare/lighting-compare.json` |
+| `envdump` | `MapEnv.exe` dumps every census level's environment exports (light, sky light, fog, atmosphere, post-process, reflection-capture components) as cooked JSON with absolute light transforms, plus the raw mips of every SkyLight cubemap | `envdump/env.json`, `components/`, `cubemaps/` |
+| `environment` | Applies the environment rules below and writes the app's formats | `env/source-lighting/`, `source-fog/`, `source-ibl/`, `source-lights/`, `env/environment-evidence.json` |
+| `env-verify` | Re-reads every environment product with the app loaders' rules (`SourceLighting`, `SourceFog`, `SourceIbl`, the tracer's lamp grid) | `env/verification.json`, `env/map-pack-layers.json` |
+| `env-compare` | Validation map only: the same products against the app's built-in Pitt files | `env-compare/env-compare.json` |
+| `backdrop` | Inventories the sky dome and VFX vista meshes the renderer cannot draw yet: one small export (materials + LOD0 geometry) and the renderer change each needs | `backdrop/backdrop-evidence.json`, `backdrop/export/` |
+| `materials` | Binds every scene material to its exported MI and writes the material layers (rules below); TexTool decodes images with the app's WPF/WIC decoder | `materials/source-mra/`, `source-normals/`, `source-alpha/`, `source-textures/`, `source-colour/`, `source-alpha-textures/`, `source-emissive/`, `materials/materials-evidence.json` |
+| `materials-verify` | Re-reads every material layer with the app loaders' rules (`SourceMraBindings`, `SourceNormalBindings`, `SourceAlphaBindings`, `SourceTextureBindings`, `GpuPathTracer.LoadEmissive`) | `materials/verification.json`, `materials/map-pack-layers.json` |
+| `materials-compare` | Validation map only: `materials` on the app's Pearl scene, compared layer by layer with the app's `source-*` manifests (`--tag` names a new run) | `materials-compare*/materials-compare.json` |
 | `engine-shapes` | Once, on Pearl: copies the engine BasicShapes meshes out of the app's Pearl scene, checked against the census (below) | `map-pitt-pass/engine-shapes/` |
 | `clean-cache` | Deletes the resized-image cache once a GLB exists (the images are embedded) | |
 
@@ -158,6 +172,128 @@ matrices and LOD `MapBuildDataId`s.
 - **Lights.** The dumped `Pitt_Lighting` Sun and Sky components parse equal to the app's `source-lighting` JSONs, so
   the dumped light files are the map pack's `sun` layer format.
 
+### Corrode environment (`map-rook-pass/env`, 2026-10-20)
+
+`envdump` read 54 levels (`envdump/env.json`). `env-verify` passes **28 of 28** (`env/verification.json`).
+
+- **Sun** (`source-lighting/Rook_Lighting--Sun_0--LightComponent0.resolved.json`, `2db1bbff…`): `Sun_0` in
+  `Rook_Lighting`, Static, intensity 8, indirect 5, rotation (P −53.27, Y −130.98, R −31.18), forward
+  (−0.392, 0.452, −0.801), so it points down as `SourceLighting` requires. The cooked component omits `LightColor`
+  (equal to its archetype), so the file is the cooked JSON plus the UE4 class default `FColor::White`, listed under
+  `MvmResolvedDefaults`.
+- **Sky light** (`Rook_Lighting--SkyLight_Original--SkyLightComponent0.json`, `cae23701…`): Corrode has two Static
+  SkyLights with the same cubemap and colour (`CCCFFF`): `SkyLight_Original` (5.0, indirect 2.0) and
+  `SkyLight_Original2` (0.1, indirect 0.0). The rule picks the dominant one by Intensity × (1 + Indirect): 15.0
+  against 0.1, which is 98 % of the summed intensity. The other is recorded as bake-only. See "Environment rules".
+- **IBL** (`source-ibl/NeutralSkyColorSmall_CubeMap-…-mip0.bin`, `fde8e801…`): the chosen sky light's
+  `SLS_SpecifiedCubemap`, `/Game/Environment/Duality/Textures/NeutralSkyColorSmall_CubeMap`. It is 32² per face (Pearl's
+  is 64²), PF_FloatRGBA, with 6 mips. It is near-uniform: face means 0.9961–0.9969, a spread of 0.08 %, so its SH9 is
+  almost pure L0 (mean irradiance luminance 3.131). Corrode's sky light is therefore a neutral, direction-free ambient;
+  the tint comes from `LightColor` × intensity. The face-order check is moot at that spread and passes as "uniform".
+- **Fog** (`source-fog/Rook_Lighting--ExponentialHeightFog--HeightFogComponent0.json`, `2733ef7c…`): density 0.008,
+  falloff 0.15, max opacity 0.55, start distance 8,000 cm. Every property `SourceFog` reads is present.
+- **Post-process** (`source-fog/Rook_Lighting--PersistentLevel--PostProcessVolume_1.json`): the only unbound volume,
+  priority 1. It overrides 17 settings (auto-exposure min = max = 1, bloom, AO, SSR and the indirect lighting scale
+  curve). It is written for reference; the app has no post-process layer.
+- **Lamps** (`source-lights/rook-lights.bin`, `b60381dc…`): 278 local light components in the included levels (all
+  Static). 37 have `bAffectsWorld` false (29 point, 6 spot, 2 rect): they are disabled in game and not baked, so they
+  are left out. That leaves **241 lamps**: 168 point, 62 spot, 11 rect. No lamp was skipped for intensity or transform.
+  The tracer's 400 cm lamp grid is 67 × 204 × 124 cells (1.69 M, under its 8 M limit).
+
+### Pearl environment validation (`map-pitt-pass/env-compare`)
+
+The same stages on Pearl, against the app's built-in files (`env-compare/env-compare.json`; `env-verify` 27 of 27):
+
+- **Byte-identical:** sun (`Pitt_Lighting-Sun-LightComponent0.json`, `5dfebfa3…`), sky light (`b43a9880…`), height fog
+  (`14d7cfa6…`), the IBL mip 0 (`2086b48b…`) and its probe JSON (`2879e24f…`). Pearl has one sky light, so the rule
+  picks it as the only candidate.
+- **Lamps:** 903 components; 6 are skipped (intensity ≤ 0 or no transform, as `build_lights_data.py` did) and none is
+  disabled, so there are 897 lamps (350 point, 122 spot, 425 rect). That is the same multiset as the app's
+  `pitt-lights.bin`. Written in the reference pass's level order (`pathtrace-pass-20261017/umaps-lights.json`), it is
+  byte-identical (`c26f52dc…`). The default order (census level order) differs only in order.
+- **Post-process:** one difference. The new dump resolves `IndirectLightingScaleCurve` to
+  `/Game/Lighting/Misc/IndirectLightScaleCurve`, where the app's older file has `null`. It is reference only.
+
+### Corrode materials (`map-rook-pass/materials`, 2026-10-20)
+
+On the world scene `a84bef58…` (405 materials, 244 images). 404 of 405 material names resolve to their exported MI; the
+one that does not is the engine `WorldGridMaterial`, which the exporter cannot read (labelled neutral grey in the
+scene). `materials-verify` passes **28 of 28**. The layers hold 728 files, 59.5 MB (hard links into `export/`, no extra
+disk).
+
+| Layer | Bindings | Manifest SHA-256 | Notes |
+|---|---|---|---|
+| `mra` | 315 | `62dde8e2…` | Of the other 89 resolved names, 64 have no MRA texture, 15 more are not opaque and 10 lack `HasTopSpecularMasks` |
+| `normals` | 9 | `9733c5f7…` | NMINT A = 1 set on the MI. **162 more** meet the rule with NMINT A = 1 inherited (see "The NMINT rule") |
+| `alpha` | 0 | | Not needed: a mapkit scene already carries MASK/BLEND in the GLB (38 non-OPAQUE materials) |
+| `textures` | 158 | `60a32487…` | 194 meet the rule; 36 of them land in `colour` or `alpha_textures` (the app's precedence) |
+| `colour` | 96 | `b1dd573a…` | Opaque, source alpha is data (< 255), provenance from the assembler's resize record |
+| `alpha_textures` | 38 | `a18e0ceb…` | Masked/Translucent with the GLB carrying the same role |
+| `emissive` | 30 | `46b86d38…` | 17 mode 1 (alpha-as-emissive mask), 13 mode 2 (unlit), 0 mode 3 |
+
+Coverage: every material whose source PNG is larger than its embedded image binds in one of the three base-colour
+layers. 89 fail the textures rule's 4/255 match. All 89 are covered by `colour` (64) or `alpha_textures` (25): WIC's
+decode-time downscale premultiplies by alpha, and the alpha-weighted difference is ≤ 4/255 for every one of them. The
+103 images embedded at source size are pixel-identical to their source (RGB and alpha, max difference 0), so they need
+no correction.
+
+### Pearl materials validation (`map-pitt-pass/materials-compare-r2`)
+
+`materials-compare` runs `materials` on the app's own Pearl scene (`222fe971…`, 796 materials, 583 names; 576 names
+resolve) and compares each layer with the app's manifests. "Equal" means the material, MI file hash and texture
+file/hash are equal. `materials-verify` passes 31 of 31.
+
+| Layer | App | mapkit | Equal | App only (why) | mapkit only (why) |
+|---|---|---|---|---|---|
+| `mra` | 353 | 368 | **351** | 2: `Compact_S0_MI`, `FP_AggroBot_S0_MI`, not world-scene materials | 17: the old audit found no or conflicting MI exports then |
+| `normals` | 7 | 17 | **7** | 0 | 10: the Pearl pass hand-picked 7 of the eligible materials |
+| `alpha` | 86 | 84 | **83** | 3: two of the four hand-added bindings (embedded image has no alpha below 255) and one logo whose glTF material is not OPAQUE | 1: `PlantPotted_0_M0_A_MI_Wind`, no MI export then |
+| `textures` | 284 | 298 | **284** | 0 | 14: no or conflicting MI export then |
+| `colour` (RGB-affected) | 124 | 124 | **120** | 4: 3 same-size sources, 1 unverified provenance | 4: 3 had no MI export then; `Water_M3_MI` is in the app's set with no RGB pixel affected |
+| `alpha_textures` | 88 | 87 | **85** | the same 3 hand additions | 2 |
+| `emissive` | 56 | 56 | **56** | 0 | 0 |
+
+Emissive: all 56 modes, source textures and multipliers are equal, and all 46 mode-1 masks are pixel-identical.
+
+Pearl's `colour` manifest has 455 bindings. 124 record RGB pixels changed by the old exporter's premultiplied resize
+(121 larger sources, 3 same-size); the other 331 changed no pixel (128 same-size, 203 larger). mapkit binds `colour`
+only where it corrects something: an opaque material whose source alpha is data and whose image was reduced. Without
+the data-alpha condition, the rule gives 323 of the 455 exactly; 129 of the other 132 are same-size images, which a
+mapkit scene embeds as exact copies. The first comparison (`materials-compare`, without the
+alpha-weighted provenance) matched 79 of 124 colour and 45 of 88 alpha-texture bindings. TexTool's alpha-weighted
+difference, which models a premultiply/filter/unpremultiply resize, recovers 41 and 40 of those.
+
+### Corrode backdrop (`map-rook-pass/backdrop`): Corrode-only elements
+
+Neither element is in Pearl, and the app draws neither (`backdrop/backdrop-evidence.json`; one export job, 29 of 29
+items, 1.3 MB). Every one of the 19 materials is `MSM_Unlit`.
+
+- **Authored sky dome** (`shared_SkyDomeB_0` in `Rook_Lighting`, scale 200, centred at z = 770 m; 2,112 triangles;
+  `scene/rook-sky.glb`, `220bf36d…`). Material `Skybox_0_M0_MI_2`: opaque, unlit, one texture
+  (`Skybox_0_M0_Rook_DF`) × `DiffuseColor` (0.91, 0.86, 1.0) × `Brightness` 0.8, base `BaseEnvEmissiveUnlit_MAT`, no
+  shadow. Its vertices reach 8.96 km from the origin. **Renderer change:** a background pass before the world with its
+  own depth range (or a camera-relative / reversed-Z projection). The world pass's far plane is 500 m (`uFar` 50,000 cm,
+  near 1 cm), so the dome would be clipped as a world mesh. The shading itself (unlit textured colour) is within what
+  the app's unlit path already does.
+- **Supercell storm** (`Rook_Art_VFX`, 19 placements of 11 `SM_Supercell_*` meshes, 11,849 triangles, around UE
+  (−1.2 km, +0.6 km), reaching up to 2.9 km from the origin). 17 materials: 3 opaque unlit cloud bodies/saucers and 14
+  translucent unlit layers. The translucent ones use VALORANT's `BLEND_TranslucentGreyTransmittance`, ordered by
+  `TranslucencySortPriority` −200 to 0. 11 of the 17 bind no texture on the MI, so their look comes from the base
+  graphs (`M_Rook_SuperCell_CloudBody`, `…_Saucer`, `…SmokeTopClouds`, `…SmokeClouds_Fresnel`, `…DetailRing`). The
+  parameter names include `Rook Storm Global Time Scale`, cloud UV speeds/twists, `Lightning Flicker Period`, `Depth
+  Fade Distance`, `Fresnel Exponent` and flow-map distortion (inferred features). **Renderer change:** the same
+  background depth range; sorted translucency with that blend mode and the sort priorities (the app blends only glTF
+  BLEND world materials, sorted by distance); and a translation of those material graphs (time-animated UVs, lightning,
+  depth fade, fresnel). A base-colour GLB cannot represent them. The meshes and MI JSON are exported
+  (`backdrop/export/map-rook-backdrop-000-a73ef000/`) for that later step.
+- **Fog card** `SM_Rook_FogCard_Curved3` (`SM_AbbeyFogCard_00`, 1 placement, within 480 m of the origin): one translucent unlit
+  fog-card material with UV speeds and fresnel. It needs the same translucency and graph translation, but not the
+  background depth range.
+
+Not backdrop, and also not drawn: Corrode's other `Rook_Art_VFX` meshes (steam, cauldron overlays and glows, wind
+streaks, salt drifts, sprite stacks; 504 placements) and its particle systems are gameplay-space effects, a VFX-pass
+topic.
+
 ### Install update during the run
 
 The client updated on 2026-10-20 at 03:14 UTC: the TOC hashes of pakchunk0, 1 and 10 changed from `80f74f62…`,
@@ -187,12 +323,26 @@ evidence that this mix is consistent:
   the folders to hard-link into the pack. The bindings carry the current scene's SHA-256 (`a84bef58…`), so the pack
   must be re-wrapped on that scene first: a pack on `scene-r1` refuses them ("belong to another scene").
 - **Sun layer.** `GpuWorldRenderer` uploads lightmaps only when the pack also has a `sun` layer: its sky radiance scales
-  the lightmap specular. The `sun` inputs are dumped in `builtdata/lights/` and listed in `map-pack-layers.json`.
-  Corrode has two static SkyLights (5.0 and 0.1); choosing between them is that layer's rule, not decided here.
+  the lightmap specular. The environment stage writes it (`env/map-pack-layers.json`), with the two-SkyLight rule
+  applied (see "Environment rules").
+- **Environment layers.** `env/map-pack-layers.json` gives `sun` {sun, sky}, `fog`, `ibl` and `lamps`, plus the
+  folders `source-lighting/`, `source-fog/`, `source-ibl/` and `source-lights/` to hard-link into the pack. These
+  layers carry no scene pin. The `ibl` spec has `face: 32` and also `count: 32`: `SourceIbl.Load` (line 22) reads the
+  face size through `LayerFile.Count`, which is the `count` key with fallback 64. Without `count`, Corrode's 32² cubemap
+  is refused as "Sky cubemap size changed." Reading `face` in the loader is the clean fix; until then, `count` keeps
+  the pack loadable. The post-process JSON in `source-fog/` is reference only.
+- **Material layers.** `materials/map-pack-layers.json` gives `mra`, `normals`, `textures`, `colour`,
+  `alpha_textures` and `emissive` (Corrode has no `alpha` layer), each with its count, plus the seven folders. Every
+  manifest names `SceneSha256` `a84bef58…`, so the pack must be on that scene. `SourceTextureBindings` reads `colour`
+  and `alpha_textures` only when the pack has a `textures` layer, which Corrode has.
+- **Inherited NMINT.** The 162 normal candidates in `materials/normal-candidates-inherited-nmint.json` need a loader
+  change before they can be a layer (see "The NMINT rule").
 - **Volume size.** Corrode has 19,679 samples, against Pearl's 8,772. The app's `SampleVolume` scans every sample for
   each lookup. That is still linear and small, but it costs about 2.2× Pearl's per lookup.
-- **Positions.** World placements reach 6.4 km (the salt-flat vista cards). The sky dome reaches 8.96 km per vertex.
-  Both are inside the importer's ±1e6 cm bound.
+- **Positions and draw range.** World placements reach 6.4 km (the salt-flat vista cards). The sky dome reaches 8.96 km
+  per vertex. Both are inside the importer's ±1e6 cm bound. The world pass's far plane is 50,000 cm (500 m, near 1 cm),
+  so the outer vista cards (and the sky dome and storm, if drawn as world meshes) are clipped. See "Corrode backdrop"
+  for the renderer change.
 
 ## Validating on a map the app already has (Pearl)
 
@@ -325,6 +475,110 @@ window under the GPU mutex. It reads every level back with `glGetCompressedTexIm
 it is not built, `lighting-verify` records the check as skipped. Tool paths can be overridden with `MVM_MAP_BUILTDATA`,
 `MVM_ATLAS_CHECK` and `MVM_APP_BIN` (the Studio build whose OpenTK/GLFW binaries AtlasCheck loads).
 
+## Environment rules (`mk_env.py`)
+
+The products are the file formats the Studio reads for Pearl (`source-lighting`, `source-fog`, `source-ibl`,
+`source-lights`). Every candidate and every decision is in `env/environment-evidence.json`.
+
+- **Candidates.** Only components of levels the plan includes (persistent, art, lighting) count. A component whose
+  owner is `bHidden`, or that has `bAffectsWorld` or `bVisible` false, is refused.
+- **Sun.** The `DirectionalLightComponent` of an included level. With several, the highest `Intensity` wins; a tie
+  refuses.
+- **Sky light: the rule for several SkyLights.** Every SkyLight of an included level is a candidate. With several, the
+  dominant one wins by `Intensity × (1 + IndirectLightingIntensity)`; a tie refuses. It drives the app's sky tint, sky
+  radiance (lightmap specular) and IBL. The others are recorded as bake-only. This is safe when they are Static (true
+  for every Corrode and Pearl sky light): a Static sky light's diffuse and bounce are already in the lightmaps, so the
+  app needs only one at run time. Inferred: UE4 renders a single SkyLight at run time (the most recently registered),
+  and that order cannot be recovered offline. On Corrode the choice also has no visible alternative: both sky lights
+  use the same cubemap and colour, and the loser holds 2 % of the summed intensity.
+- **IBL.** The chosen sky light's `SLS_SpecifiedCubemap` TextureCube, raw mip 0, PF_FloatRGBA, six faces of `SizeX`²
+  (any size 4..512; Corrode 32, Pearl 64). Its SH9 is computed exactly as `SourceIbl.Load` does, for the evidence only.
+  A captured-scene sky light (no specified cubemap) refuses the layer: the capture cannot be recovered offline.
+- **Fog.** The `ExponentialHeightFogComponent` of an included level; with several, the highest
+  `FogDensity × FogMaxOpacity`.
+- **Post-process.** The unbound `PostProcessVolume` with the highest priority, written for reference. The app has no
+  post-process layer and keeps its own exposure.
+- **Lamps.** Every Point/Spot/Rect light component of an included level, in census level order, then export order.
+  Each is converted with `pathtrace-pass-20261017/build_lights_data.py`'s formulas (UE4 `ComputeLightBrightness`
+  units; 28 float32 per lamp). Skipped: `Intensity ≤ 0` or no transform (as that script did), and disabled lights
+  (`bAffectsWorld` false, `bVisible` false or a `bHidden` owner), which the game neither renders nor bakes. Pearl has
+  no disabled light, so its file is unchanged by that rule.
+- **Missing properties.** A cooked component omits every property equal to its archetype. When an app loader reads a
+  property the export lacks, the product is the cooked JSON plus that UE4 class default, listed under
+  `MvmResolvedDefaults` with its source (for example, Corrode's `Sun_0` has no `LightColor`). Only the defaults in
+  `DEFAULTS` are filled; any other missing property refuses the layer.
+- **`env-verify`** re-checks each product against the loader's rule: the hash, a downward sun, a non-black colour, the
+  numbers the path tracer reads, mobility, cubemap size and finiteness, the face order (or uniformity), the fog
+  ranges, and the lamp record size, finiteness, types, unit vectors and grid size.
+
+**`MapEnv/`** is a C# dump tool, built like MapBuiltData against `approved-fmodel\bundle` with the same safety code. It
+writes cooked component JSON, light world transforms (CUE4Parse `GetAbsoluteTransform` over the attach chain) and the raw mips of
+every SkyLight cubemap.
+
+## Material rules (`mk_materials.py`)
+
+**Identity.** A scene material binds its exported MI JSON. In a mapkit scene this goes through
+`extras.mvmSourceMaterial`; in another scene it goes by file name, and several different exports of one name refuse.
+Texture references resolve to the export's PNG. TexTool decodes every image with the app's own WPF/WIC decoder.
+
+| Layer | Rule (reference pass) |
+|---|---|
+| `mra` | `mra-pass-20261016`: glTF OPAQUE, MI BlendMode 0, `HasTopSpecularMasks`, and the MI binds `MRA` (or `PM_SpecularMasks`) |
+| `normals` | `material-normal-expansion-20261016` (the WallPanelA rule): MI `Textures.Normal`, BlendMode 0, glTF OPAQUE, not `IsTranslucent`, `Scalars["NMINT A"] == 1` on the MI, `HasTopNormals`, the `MSM_AresEnvironment` override; plus the loader's 16..2048 px range and a non-flat map. Pearl's pass then hand-picked 7; here every eligible material binds |
+| `alpha` | `glass-pass-20261016`: glTF OPAQUE with MI BlendMode 1 (cutout at `OpacityMaskClipValue`) or 2 (sorted blend), and an embedded image with alpha below 255. Empty for mapkit scenes, which encode MASK/BLEND themselves |
+| `textures` | `texture-pass-20261017`: the source PNG is larger, and reduced to the GLB size it differs by ≤ 4/255 mean RGB (box mean for integer factors, exact area average otherwise) |
+| `colour` | `fidelity-audit-20261018`: opaque (MI and glTF), the GLB image is that exact source texture, provenance is verified, the source is larger, and its alpha is data (< 255) |
+| `alpha_textures` | `production-pass-20261018`: MI BlendMode 1/2 with the GLB carrying the same role (or an `alpha` binding), exact texture identity, verified provenance |
+| `emissive` | `pathtrace-pass-20261017/build_emissive_data.py`: `MSM_Unlit` → mode 2 (`DiffuseColor`); switch `Use Alpha As Emissive` → mode 1 (mask = the diffuse alpha, resized like Pillow BILINEAR to ≤ 512); `Colors.EmissiveColor` → mode 3 |
+
+- **Provenance.** In a mapkit scene, provenance is the assembler's resize record (embedded image hash ↔ source hash).
+  In another scene it is the TexTool match: straight, premultiplied, or alpha-weighted, each ≤ 4/255. The
+  alpha-weighted form models a premultiply/filter/unpremultiply resize (Pillow on RGBA, WIC's decode-time scaler). It
+  compares colour only where the small image is visible, and also requires the alpha channel to match within 4/255.
+- **Precedence.** The three base-colour layers are written disjoint, in the app's order (textures < colour <
+  alpha_textures): a material lands in the last layer whose rule it meets. The evidence keeps every rule's full set.
+- **`materials-verify`** re-reads each manifest the way the app loader does: hash pins, scene SHA-256, counts, file
+  names inside the layer folder, one hash per file name across layers, MI files still meeting the rule, image sizes,
+  and emissive modes, multipliers and mask hashes. When everything passes it writes `map-pack-layers.json`.
+
+**The NMINT rule.** The app loader requires `Scalars["NMINT A"] == 1` on the MI itself (Pearl's WallPanelA rule). Most
+environment MIs do not set it. `materials` therefore walks each normal-bearing MI's parent chain (MI → parent MIs →
+base `Material`, whose default is in `CachedExpressionData`). On Corrode (`materials-evidence.json → nmint`):
+
+| NMINT A | MIs with a Normal texture |
+|---|---|
+| inherited 1.0 from the `BaseEnv_MAT_V4` default | 202 |
+| inherited 1.0 from `BaseEnv_MAT_VertFresnel` | 1 |
+| set on the MI to 1 | 11 |
+| set on the MI to another value (−1 to 7.46) | 43 |
+| inherited 0.309 from a parent MI | 1 |
+| base material has no NMINT A parameter | 4 |
+
+So NMINT A = 1 does hold through the parent for 203 MIs. 162 of them meet every other part of the rule. They are
+written to `materials/normal-candidates-inherited-nmint.json` with their MI and normal hashes and the hash-pinned chain
+of properties files. They are **not** a layer: the current loader would refuse them. To use them, the loader must
+accept an MI without `NMINT A` when the manifest carries that chain, ending in a base default of 1. The normal layer
+would then grow from 9 to 171. Pearl gives the same picture: 351 inherit 1.0 from `BaseEnv_MAT_V4`, 24 set 1 on the MI,
+and 248 inherited candidates.
+
+## Backdrop (`mk_backdrop.py`)
+
+The world scene leaves out, on purpose, what the renderer cannot draw yet. `backdrop` lists it with its native
+materials, so that the renderer change it needs is stated from evidence:
+
+- **sky**: every placement the plan classes `sky` (an authored sky dome/box/sphere mesh, by name). The geometry stage
+  already builds it as `<code>-sky.glb`.
+- **vista**: every static-mesh placement of a `vfx`-class level whose mesh is under a VFX `…/Vista/` folder. These are
+  the art team's background effect meshes. Other VFX-level meshes (steam, sparks, cauldron overlays, wind streaks) are
+  local effects, not backdrop.
+
+One small AgentAssetExport job (material parameter JSON and textures, LOD0 geometry) runs under run-locked into
+`backdrop/export/`. Items already exported by the geometry stage are reused. Requirements come from parameters (blend
+mode, shading model, base-material flags, parameter names). Features suggested by parameter names (pan/speed, depth
+fade, erosion, distortion) are labelled "inferred from parameter names", because the material graphs are not
+translated. Pearl has neither element: no sky-class placement and no VFX vista mesh. Its sky is the SkyLight cubemap
+only.
+
 ## Classification rules (`mk_plan.py`)
 
 Levels are classified by name with the map prefix removed. The first rule that matches wins. Art rules require
@@ -367,8 +621,14 @@ renames the main batches.
 4. `lighting` (part of `run`) dumps BuiltData, builds the lightmap atlas and the volume, and verifies them. Read
    `lighting/verification.json`. A refusal names the texture that is not square power-of-two DXT5, or says the atlas
    is over budget even at 128 px.
-5. Wrap the scene as a map pack (App side), adding the `lightmaps` and `volume` layers from
-   `lighting/map-pack-layers.json`. Materials, sun/sky/fog/IBL, lamps and the sky dome are separate stages.
+5. `env` (part of `run`) dumps the environment, applies the rules and verifies. Read `env/verification.json` and
+   `env/environment-evidence.json → refused`: a refusal names the layer and why (for example, a tie between two sky
+   lights, a captured-scene sky with no cubemap, or a property the export lacks with no listed class default). Then
+   read `backdrop/backdrop-evidence.json` for the elements the renderer cannot draw yet.
+6. `look` (part of `run`) writes and verifies the material layers. Read `materials/verification.json` and
+   `materials-evidence.json → counts` and `nmint`; every material's decisions and refusals are listed there.
+7. Wrap the scene as a map pack (App side) and merge the `layers` of `lighting/`, `env/` and `materials/`
+   `map-pack-layers.json`, hard-linking each listed folder into the pack.
 
 ## Limits
 
@@ -385,6 +645,18 @@ renames the main batches.
   app's volume lacks. Samples of excluded always-loaded levels (`AuxiliaryZones`) are left out.
 - Only square power-of-two DXT5 lightmaps are accepted (true for both maps). Shadow-map textures (stationary lights)
   are not handled; no bound Corrode or Pearl MeshBuildData has one.
+- Environment: the layers are the recorded component parameters in the app's formats. With several sky lights, the
+  choice of one is a rule (inferred UE4 behaviour: one SkyLight renders at run time). Corrode's cubemap is near-uniform,
+  so its IBL adds no directional detail. Post-process, atmosphere and reflection captures are dumped but not used. Lamp
+  brightness units follow the Pearl tracer pass's formulas; the lamps are also in the bake. Disabled lamps are
+  left out by `bAffectsWorld`/`bVisible`/`bHidden`; no lamp is checked for visibility at any replay time.
+- Materials: the layers are parameter and texture bindings for the app's existing shading, not native shaders. The
+  MRA channel order is the Pearl pass's inference. Corrode's normal layer is the strict on-MI NMINT rule (9); the 162
+  inherited-NMINT candidates are evidence, not a layer. Provenance for a non-mapkit scene is a TexTool match, a
+  heuristic with a 4/255 threshold. How Corrode looks with these layers has not been rendered or checked here.
+- Backdrop: an inventory. The sky dome GLB is a base-colour approximation. The storm's look lives in material graphs
+  that are not translated; their features are inferred from parameter names. Nothing in the backdrop is a map-pack
+  layer.
 
 ## Files
 
@@ -403,3 +675,9 @@ renames the main batches.
   OpenTK and GLFW binaries.
 - `SceneCheck/`: C# check. It loads a GLB with SharpGLTF 1.0.6 (Strict) and applies GltfScene's acceptance rules and
   leaf rule without WPF.
+- `mk_env.py`: the environment stages (`envdump`, `environment`, `env-verify`, `env-compare`).
+- `MapEnv/`: C# environment dump tool, with MapCensus's provider and safety code; builds offline against
+  `approved-fmodel\bundle`.
+- `mk_materials.py`: the material stages (`materials`, `materials-verify`, `materials-compare`).
+- `TexTool/`: C# image checks with the app's WPF/WIC decoder (`match`, `alpha`, `mask`, `gray`); no packages.
+- `mk_backdrop.py`: the `backdrop` inventory.

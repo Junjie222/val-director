@@ -571,7 +571,9 @@ def env_verify(out, map_path):
         if 'fog' in pr:
             layers['fog'] = dict(file=pr['fog']['file'], sha256=pr['fog']['sha256'], outer=pr['fog']['outer'])
         if 'ibl' in pr:
-            layers['ibl'] = dict(file=pr['ibl']['file'], sha256=pr['ibl']['sha256'], face=pr['ibl']['face'])
+            # `face` is the documented key (DataPacks: "ibl (face)"); SourceIbl.Load reads the face size through LayerFile.Count, i.e. the
+            # `count` key with fallback 64, so `count` carries the same value or a 32-px cubemap would be refused as "size changed".
+            layers['ibl'] = dict(file=pr['ibl']['file'], sha256=pr['ibl']['sha256'], face=pr['ibl']['face'], count=pr['ibl']['face'])
         if 'lamps' in pr:
             layers['lamps'] = dict(file=pr['lamps']['file'], sha256=pr['lamps']['sha256'])
         for folder in sorted({p['file'].split('/')[0] for p in pr.values() if p.get('file')}):

@@ -11,7 +11,9 @@ Stages (each resumable; finished products are kept and skipped):
     lighting  builtdata + lightmaps + volume + lighting-verify (mk_lighting.py): the baked lightmap atlas and light volume
               in the app's formats -> <out>/builtdata/, <out>/lighting/
     env       envdump + environment + env-verify (mk_env.py): sun, sky light, IBL cubemap, height fog, post-process and
-              path-tracer lamps in the app's formats -> <out>/envdump/, <out>/env/
+              path-tracer lamps in the app's formats -> <out>/envdump/, <out>/env/; then backdrop (mk_backdrop.py): sky dome and
+              VFX vista meshes the renderer cannot draw yet, with their native materials and the renderer change they need
+              -> <out>/backdrop/backdrop-evidence.json
     look      materials + materials-verify (mk_materials.py): MRA, normal, alpha, hi-res/colour/alpha base colour and
               emissive bindings in the app's formats -> <out>/materials/
 Validation against an existing scene (e.g. Pearl), without re-exporting the map:
@@ -61,7 +63,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('stage', choices=['run', 'census', 'plan', 'export', 'assemble', 'verify', 'sample', 'compare', 'engine-shapes', 'clean-cache',
                                        'lighting', 'builtdata', 'lightmaps', 'volume', 'lighting-verify', 'lighting-compare',
-                                       'env', 'envdump', 'environment', 'env-verify', 'env-compare', 'look', 'materials', 'materials-verify', 'materials-compare'])
+                                       'env', 'envdump', 'environment', 'env-verify', 'env-compare', 'backdrop', 'look', 'materials', 'materials-verify', 'materials-compare'])
     ap.add_argument('--map', help='map package path, e.g. /Game/Maps/Rook/Rook (Corrode) or /Game/Maps/Pitt/Pitt (Pearl)')
     ap.add_argument('--out', required=True, help='new or resumable output folder, e.g. <task-5>\\map-rook-pass')
     ap.add_argument('--only', nargs='*', help='export: only jobs whose name starts with one of these')
@@ -84,7 +86,7 @@ def main(argv=None):
     args = ap.parse_args(argv)
     out = Path(args.out)
     if args.stage in ('verify', 'compare', 'sample', 'clean-cache', 'assemble', 'export', 'engine-shapes', 'lighting', 'builtdata', 'lightmaps',
-                      'volume', 'lighting-verify', 'lighting-compare', 'env', 'envdump', 'environment', 'env-verify', 'env-compare', 'look', 'materials',
+                      'volume', 'lighting-verify', 'lighting-compare', 'env', 'envdump', 'environment', 'env-verify', 'env-compare', 'backdrop', 'look', 'materials',
                       'materials-verify', 'materials-compare') and not args.map:
         manifest = out / 'mapkit-map.json'
         if manifest.exists():
@@ -132,6 +134,9 @@ def main(argv=None):
             mk_env.environment(out, args.map)
         if args.stage in ('env', 'env-verify', 'run'):
             mk_env.env_verify(out, args.map)
+    if args.stage in ('env', 'backdrop', 'run'):
+        from mk_backdrop import backdrop
+        backdrop(out, args.map)
     if args.stage == 'env-compare':
         import mk_env
         if not args.reference_app:
