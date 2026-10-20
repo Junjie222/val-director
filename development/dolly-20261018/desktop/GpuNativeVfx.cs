@@ -16,6 +16,7 @@ sealed partial class GpuWorldRenderer
   if(!nativeVfxTextures.TryGetValue(key,out var texture)){GL.ActiveTexture(TextureUnit.Texture0);texture=UploadBgra(s.Width,s.Height,s.Bgra);nativeVfxTextures.Add(key,texture);ResetDrawState();}
   if(part.Lit)return new(texture,(float)s.Tint.X,(float)s.Tint.Y,(float)s.Tint.Z,1,false,true,false,false,false){OpaqueAlpha=true};
   if(NativeVfx.LoadBundled().ScreenBuff(s.Material) is not null)return new(texture,1,1,1,part.Alpha,true,true,false,true,false){FxMode=2,FxMaterial=s.Material};
+  if(NativeVfx.LoadBundled().Trail(s.Material) is not null)return new(texture,part.ParticleColor.X,part.ParticleColor.Y,part.ParticleColor.Z,part.Alpha,true,true,false,true,false){FxMode=3,FxMaterial=s.Material};
   // vertex-coloured mesh parts carry colour in the sub-UV slots, so they never sub-UV blend (mesh parts have no sub-UV frames)
   return new(texture,1,1,1,part.Alpha,true,true,false,true,false){NativeParticle=true,NativeSubUv=!part.VertexColor,NativeVertexColor=part.VertexColor,NativeAdditive=part.Additive,NativeEmission=part.Emission};
  }
@@ -62,7 +63,10 @@ sealed partial class GpuWorldRenderer
    }
    parts.Add((v,part.Indices,NativeVfxMaterial(part),true));
   }
-  foreach(var part in NativeVfxScene.World(frame))Add(part,false);foreach(var part in NativeVfxScene.Pov(frame))Add(part,true);return parts;
+  // Raster-only translations (Reyna's HUD trails and the Vampire_Q_Hud_TarGlide sprite): the tracer has no matching material kind, and
+  // their generic surfaces would draw as flat dark cards, so traced frames leave them out.
+  bool RasterOnly(NativeVfxScene.Part part)=>NativeVfx.LoadBundled() is var v&&(v.Trail(part.Surface.Material) is not null||v.ScreenBuff(part.Surface.Material) is not null&&v.IsHudTarGlide(part.Surface.Material));
+  foreach(var part in NativeVfxScene.World(frame))if(!RasterOnly(part))Add(part,false);foreach(var part in NativeVfxScene.Pov(frame))if(!RasterOnly(part))Add(part,true);return parts;
  }
  void DisposeNativeVfx()
  {if(nativeVfxMesh is { } mesh){GL.DeleteVertexArray(mesh.VertexArray);GL.DeleteBuffer(mesh.VertexBuffer);GL.DeleteBuffer(mesh.IndexBuffer);nativeVfxMesh=null;}foreach(var texture in nativeVfxTextures.Values)GL.DeleteTexture(texture);nativeVfxTextures.Clear();}

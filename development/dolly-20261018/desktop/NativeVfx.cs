@@ -37,7 +37,8 @@ internal sealed class NativeVfx
  internal sealed record MeshSection(Point3D[] Positions,Vector3D[] Normals,System.Windows.Point[] Uvs,int[] Indices,int Slot,Vector4[]? Colors=null);
  internal sealed record MeshData(string Path,MeshSection[] Sections,string?[] Slots,Rect3D Bounds);
  // Position is emitter-local (centimetres, UE axes) without the acceleration drift; Drift is the acceleration term, in the same space.
- internal sealed record Particle(Emitter Emitter,Surface? Surface,Point3D Position,Vector3D Drift,Vector3D Velocity,Vector3D Size,double R,double G,double B,double A,double Rotation,int Columns,int Rows,int Frame,int Next,double FrameBlend,Vector3D MeshRotationDeg,string Alignment,string AxisLock,double CameraOffset,double PivotU,double PivotV,double Age,double Life,long Id);
+ internal sealed record Particle(Emitter Emitter,Surface? Surface,Point3D Position,Vector3D Drift,Vector3D Velocity,Vector3D Size,double R,double G,double B,double A,double Rotation,int Columns,int Rows,int Frame,int Next,double FrameBlend,Vector3D MeshRotationDeg,string Alignment,string AxisLock,double CameraOffset,double PivotU,double PivotV,double Age,double Life,long Id)
+ {internal double[] Dynamic {get;init;}=[];}
  readonly Dictionary<string,ParticleSystemData> systems=new(StringComparer.Ordinal);readonly Dictionary<string,Actor> actors=new(StringComparer.Ordinal);
  readonly Dictionary<string,JsonElement> materials=new(StringComparer.Ordinal);readonly Dictionary<string,(string File,string?[] Slots)> meshFiles=new(StringComparer.Ordinal);readonly Dictionary<string,Surface?> surfaces=new(StringComparer.Ordinal);readonly Dictionary<string,MeshData?> meshes=new(StringComparer.Ordinal);
  readonly string directory;readonly JsonDocument document;
@@ -124,6 +125,28 @@ internal sealed class NativeVfx
     S("TextureAPwr",1),S("TextureAMultiply",1),S("AlphaDissolve_Add",0),S("GradientMultiplyColor",1),S("GradientMultiplyColor_B",1),[S("TextureAUtile",1),S("TextureAVtile",1)],[S("TextureAUScoll",0),S("TextureAVScoll",0)],[S("TextureBUtile",1),S("TextureBVtile",1)],S("TextureBVScoll",0),S("TextureBMultiplyU",0));
   }
   screenBuffs[material]=result;return result;
+ }
+ // Reyna's Dismiss HUD trail meshes (parents Vampire_E_Trail / Vampire_E_Trail_B): opacity = the TextureA and TextureB masks (tile,
+ // offset, scroll, power, multiply) x the TextureC stamp's alpha (power/multiply *_Alpha), the stamp's V shifted by the particle's
+ // AlphaScrollV dynamic parameter (dynamic slot 0) and clamped; emission = Color + ColorB x TextureC^Pwr x Multiply, x particle colour.
+ // Every value is native; how the graph combines them is inferred, and the stamp's alpha comes from its red channel when the texture
+ // has no alpha (ThorneEnergyScrollAlpha). Tex arrays: tile U/V, offset U/V, scroll U/V (C: alpha power/multiply), power, multiply.
+ internal bool IsHudTarGlide(string? material)=>material is not null&&materials.TryGetValue(material,out var m)&&Field(m,"chain").ValueKind==JsonValueKind.Array&&m.GetProperty("chain").EnumerateArray().Any(c=>Text(c,"path")?.EndsWith("/Vampire_Q_Hud_TarGlide",StringComparison.Ordinal)==true);
+ internal sealed record TrailParameters(string A,string B,string C,bool CAlphaFromRed,double[] ATex,double[] BTex,double[] CTex,Vector3D Color,Vector3D ColorB);
+ readonly Dictionary<string,TrailParameters?> trails=new(StringComparer.Ordinal);
+ internal TrailParameters? Trail(string? material)
+ {
+  if(material is null)return null;if(trails.TryGetValue(material,out var cached))return cached;TrailParameters? result=null;
+  if(materials.TryGetValue(material,out var m)&&Field(m,"chain").ValueKind==JsonValueKind.Array&&m.GetProperty("chain").EnumerateArray().Any(c=>Text(c,"path") is { } p&&(p.EndsWith("/Vampire_E_Trail",StringComparison.Ordinal)||p.EndsWith("/Vampire_E_Trail_B",StringComparison.Ordinal)))
+   &&TexturePath(m,"TextureA") is { } a&&TexturePath(m,"TextureB") is { } b&&TexturePath(m,"TextureC") is { } c)
+  {
+   double S(string n,double f)=>Scalar(m,n)??f;double[] Tex(string x)=>[S($"Texture{x}Utile",1),S($"Texture{x}Vtile",1),S($"Texture{x}UOffset",0),S($"Texture{x}VOffset",0),S($"Texture{x}UScoll",0),S($"Texture{x}VScoll",0),S($"Texture{x}Pwr",1),S($"Texture{x}Multiply",1)];
+   var ct=Tex("C");ct[4]=S("TextureCPwr_Alpha",1);ct[5]=S("TextureCMultiply_Alpha",1);
+   bool opaque;try{using var stream=File.OpenRead(c);var bmp=new FormatConvertedBitmap(BitmapDecoder.Create(stream,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad).Frames[0],PixelFormats.Bgra32,null,0);var px=new byte[bmp.PixelWidth*bmp.PixelHeight*4];bmp.CopyPixels(px,bmp.PixelWidth*4,0);opaque=true;for(var i=3;i<px.Length;i+=4)if(px[i]<250){opaque=false;break;}}
+   catch(Exception x) when(x is IOException or NotSupportedException or InvalidOperationException or FileFormatException){opaque=false;}
+   result=new(a,b,c,opaque,Tex("A"),Tex("B"),ct,Color(m,"Color",out _)??new(0,0,0),Color(m,"ColorB",out _)??new(0,0,0));
+  }
+  trails[material]=result;return result;
  }
  internal string? TexturePath(JsonElement material,string name){var t=Field(Field(material,"textures"),name);return Text(t,"file") is { } f?Path.Combine(directory,f):null;}
  static double Max(JsonElement p,string name)
@@ -285,7 +308,11 @@ internal sealed class NativeVfx
   var images=columns*rows;if(movieFps>0)sub=age*movieFps%images;else if(interp.EndsWith("PSUVIM_Random",StringComparison.Ordinal)||interp.EndsWith("PSUVIM_Random_Blend",StringComparison.Ordinal))sub=Math.Floor(R(29)*images);else if(sub<0)sub=interp.EndsWith("PSUVIM_None",StringComparison.Ordinal)?-1:rel*images;
   if(sub<0){sub=0;if(images>1&&interp.EndsWith("PSUVIM_None",StringComparison.Ordinal)){columns=rows=1;images=1;}}
   var frame=Math.Clamp((int)Math.Floor(sub),0,images-1);var blend=interp.Contains("Blend",StringComparison.Ordinal)&&!interp.Contains("Random",StringComparison.Ordinal);var next=blend?Math.Min(frame+1,images-1):frame;var fb=blend?Math.Clamp(sub-Math.Floor(sub),0,1):0;
-  return new(e,surface,position,drift,velocityNow,size,cr,cg,cb,Math.Max(0,ca),(rot+rotRate*age)*2*Math.PI,columns,rows,frame,next,fb,meshRot+meshRate*age,Text(required,"ScreenAlignment")??"PSA_Square",axisLock,camOffset,pivotU,pivotV,age,infinite?double.PositiveInfinity:life,id);
+  // ParticleModuleParameterDynamic (EDPV_UserSet: the module's own distribution) over relative life, or emitter time when flagged;
+  // the material's DynamicParameter node reads them (e.g. Reyna's trail AlphaScrollV).
+  double[] dynamic=[];foreach(var m in e.Modules)if(Type(m)=="ParticleModuleParameterDynamic"&&Field(Props(m),"DynamicParams") is {ValueKind:JsonValueKind.Array} list)
+   dynamic=list.EnumerateArray().Select((x,i)=>Text(x,"ValueMethod")?.EndsWith("EDPV_UserSet",StringComparison.Ordinal)!=false?Dist(x,"ParamValue",Bool(x,"bUseEmitterTime")?now:rel,R(40+i))?[0]??0:0).ToArray();
+  return new(e,surface,position,drift,velocityNow,size,cr,cg,cb,Math.Max(0,ca),(rot+rotRate*age)*2*Math.PI,columns,rows,frame,next,fb,meshRot+meshRate*age,Text(required,"ScreenAlignment")??"PSA_Square",axisLock,camOffset,pivotU,pivotV,age,infinite?double.PositiveInfinity:life,id){Dynamic=dynamic};
  }
  // UE FRotator (Pitch, Yaw, Roll in degrees) applied to a UE-space vector.
  internal static Vector3D RotateUe(Vector3D v,Vector3D pitchYawRoll)

@@ -147,13 +147,16 @@ static class ReynaKitVerification
    var orb=data.WorldObjects.Where(o=>o.ClassPath.Contains("Vampire_Q_Heal_HealPool",StringComparison.Ordinal)&&o.EndMsExclusive-o.StartMs>1500).OrderBy(o=>o.StartMs).First();var orbTime=orb.StartMs+500;w.SeekTo(orbTime);
    w.SetFreePoseForChecks(LookAt(new Point3D(orb.LocationCm.X+200,orb.LocationCm.Y-150,orb.LocationCm.Z+80),orb.LocationCm));var orbShot=await Toggle("MVM_REYNA_ACTORS_OFF,MVM_NATIVE_VFX_OFF");
    Save(orbShot.On,orbShot.W,orbShot.H,Path.Combine(root,"soul-orb-on.png"));Require(Changed(orbShot.On,orbShot.Off)>100,"A soul orb (native HealPool effect when bundled) shows at its recorded position during its recorded lifetime");stats["SoulOrb"]=new{orb.ActorGuid,orbTime,Changed=Changed(orbShot.On,orbShot.Off)};
-   // first-person screen effect in her own view
-   w.SelectPlayer(mid.Player);w.SelectTab(1);w.SeekTo(t);var pov=await Toggle("MVM_AGENT_STATES_OFF,MVM_NATIVE_VFX_OFF");Save(pov.On,pov.W,pov.H,Path.Combine(root,"dismiss-pov-on.png"));Save(pov.Off,pov.W,pov.H,Path.Combine(root,"dismiss-pov-off.png"));
-   Require(Changed(pov.On,pov.Off)>pov.W*pov.H/4,"Her POV shows the Dismiss screen effect (native when bundled)");
+   // first-person screen effect in her own view, inside the buff state (this Dismiss may be cancelled early, so its midpoint can fall in
+   // the deactivate state). The stand-in was a full-screen wash (a quarter of the frame must change); the native Vampire_E_Blind screen
+   // mesh is a vignette, so with the bundle a sixth must.
+   var povT=Math.Min(t,Math.Max(mid.StartMs+150,mid.EndMs-AgentKitStates.DismissUnequipMs-100));var share=NativeVfx.Available?6:4;
+   w.SelectPlayer(mid.Player);w.SelectTab(1);w.SeekTo(povT);var pov=await Toggle("MVM_AGENT_STATES_OFF,MVM_NATIVE_VFX_OFF");Save(pov.On,pov.W,pov.H,Path.Combine(root,"dismiss-pov-on.png"));Save(pov.Off,pov.W,pov.H,Path.Combine(root,"dismiss-pov-off.png"));
+   Require(Changed(pov.On,pov.Off)>pov.W*pov.H/share,"Her POV shows the Dismiss screen effect (native when bundled)");
    var traced=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,480,270,16);Environment.SetEnvironmentVariable("MVM_AGENT_STATES_OFF","1");Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_OFF","1");var tracedOff=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,480,270,16);Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_OFF",null);Environment.SetEnvironmentVariable("MVM_AGENT_STATES_OFF",null);
-   Require(Changed(traced,tracedOff)>480*270/4,"Traced POV frames carry the Dismiss screen effect");Save(traced,480,270,Path.Combine(root,"dismiss-pov-traced.png"));
+   Require(Changed(traced,tracedOff)>480*270/share,"Traced POV frames carry the Dismiss screen effect");Save(traced,480,270,Path.Combine(root,"dismiss-pov-traced.png"));
    var after=mid.EndMs+400;w.SeekTo(after);w.Refresh();await Settle();Require(AgentKitStates.Screen(w.Current!) is null||AgentKitStates.At(mid.Player,"empress",after) is not null||AgentKitStates.At(mid.Player,"devour",after) is not null,"The wash ends with the recorded Dismiss window");
-   stats["Pov"]=new{Raster=Changed(pov.On,pov.Off),Traced=Changed(traced,tracedOff)};
+   stats["Pov"]=new{TimeMs=povT,Raster=Changed(pov.On,pov.Off),Traced=Changed(traced,tracedOff),MinimumShare="1/"+share};
    if(NativeVfx.Available)
    {
     // ---- before/after: the owner-effect layer on each window, same camera, third person and her POV
