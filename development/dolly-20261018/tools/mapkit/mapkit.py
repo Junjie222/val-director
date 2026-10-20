@@ -1,0 +1,98 @@
+"""mapkit: map-agnostic VALORANT map geometry pipeline for VALORANT Movie Maker (private, offline, stdlib Python 3.12).
+
+One command per map:
+    python mapkit.py run --map /Game/Maps/Rook/Rook --out <task-5>\\map-rook-pass
+Stages (each resumable; finished products are kept and skipped):
+    census    MapCensus.exe under run-locked.ps1 -> <out>/census/census.json (levels, components, meshes, closure)
+    plan      classify levels/components, variants, export jobs -> <out>/plan/
+    export    AgentAssetExport (bin-plus) jobs under run-locked.ps1 -> <out>/export/<job>/
+    assemble  scene GLB in the app's Pearl format + lightmap-UV sidecar + evidence -> <out>/scene/
+    verify    independent re-read of the GLB against the census and the app's budgets -> <out>/scene/verification.json
+Validation against an existing scene (e.g. Pearl):
+    python mapkit.py compare --out <task-5>\\map-pitt-pass --reference "<Pearl GLB>"
+Never writes into the install, the repo, existing passes or packages; all outputs go under --out."""
+import argparse
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from mk_common import BUNDLE, MAP_CENSUS, PAKS, USMAP, log, map_identity, read_json, run_locked, write_json  # noqa: E402
+
+
+def census(out, map_path):
+    out = Path(out)
+    target = out / 'census'
+    if (target / 'census.json').exists():
+        data = read_json(target / 'census.json')
+        if data.get('Map') != map_path:
+            raise SystemExit(f'{target} belongs to {data.get("Map")}, not {map_path}')
+        log('census exists:', data['Counts'])
+        return data['Counts']
+    if target.exists():
+        n = 1
+        while (out / f'census.incomplete-{n}').exists():
+            n += 1
+        target.rename(out / f'census.incomplete-{n}')
+    if not MAP_CENSUS.exists():
+        raise SystemExit(f'MapCensus.exe missing: build it with {Path(__file__).parent / "MapCensus" / "build.ps1"}')
+    out.mkdir(parents=True, exist_ok=True)
+    code, lines = run_locked(MAP_CENSUS, [BUNDLE, PAKS, USMAP, map_path, target], 30)
+    (out / 'census-run.log').write_text('\n'.join(lines), encoding='utf-8')
+    if not (target / 'census.json').exists():
+        raise SystemExit(f'census failed (exit {code}); see {out / "census-run.log"}')
+    data = read_json(target / 'census.json')
+    log(f'census exit {code}:', data['Counts'])
+    return data['Counts']
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('stage', choices=['run', 'census', 'plan', 'export', 'assemble', 'verify', 'compare', 'clean-cache'])
+    ap.add_argument('--map', help='map package path, e.g. /Game/Maps/Rook/Rook (Corrode) or /Game/Maps/Pitt/Pitt (Pearl)')
+    ap.add_argument('--out', required=True, help='new or resumable output folder, e.g. <task-5>\\map-rook-pass')
+    ap.add_argument('--only', nargs='*', help='export: only jobs whose name starts with one of these')
+    ap.add_argument('--max-jobs', type=int, help='export: run at most N pending jobs this call')
+    ap.add_argument('--texture-cap', type=int, default=256, help='assemble: largest embedded base-colour edge (px)')
+    ap.add_argument('--reference', help='compare: reference scene GLB (e.g. the Pearl app scene)')
+    ap.add_argument('--display-name', help='assemble: public map name for the scope note (e.g. Corrode)')
+    args = ap.parse_args(argv)
+    out = Path(args.out)
+    if args.stage in ('verify', 'compare', 'clean-cache', 'assemble', 'export') and not args.map:
+        manifest = out / 'mapkit-map.json'
+        if manifest.exists():
+            args.map = read_json(manifest)['map']
+    if not args.map:
+        raise SystemExit('--map is required')
+    code, _ = map_identity(args.map)
+    out.mkdir(parents=True, exist_ok=True)
+    manifest = out / 'mapkit-map.json'
+    if manifest.exists():
+        if read_json(manifest)['map'] != args.map:
+            raise SystemExit(f'{out} belongs to {read_json(manifest)["map"]}')
+    else:
+        write_json(manifest, dict(schema='mapkit-map/1', map=args.map, code=code))
+    from mk_plan import plan
+    from mk_export import export
+    if args.stage in ('census', 'run'):
+        census(out, args.map)
+    if args.stage in ('plan', 'run'):
+        plan(out, args.map)
+    if args.stage in ('export', 'run'):
+        if not export(out, args.only, args.max_jobs) and args.stage == 'run':
+            raise SystemExit('export incomplete; rerun the same command to resume')
+    if args.stage in ('assemble', 'run'):
+        from mk_assemble import assemble
+        assemble(out, args.map, args.texture_cap, args.display_name)
+    if args.stage in ('verify', 'run'):
+        from mk_verify import verify
+        verify(out, args.map)
+    if args.stage == 'compare':
+        from mk_verify import compare
+        compare(out, args.map, args.reference)
+    if args.stage == 'clean-cache':
+        from mk_assemble import clean_cache
+        clean_cache(out)
+
+
+if __name__ == '__main__':
+    main()
