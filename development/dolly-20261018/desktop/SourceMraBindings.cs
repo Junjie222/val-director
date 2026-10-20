@@ -9,6 +9,9 @@ namespace ValorantMvm;
 // specular masks. Channel order R=metallic, G=roughness, B=AO is inferred from channel statistics, not from
 // a recovered shader. MI roughness/specular scalars are deliberately not applied (formulas not recovered).
 // Every file is hash-pinned via the manifest; maps above 1024 px are 2x box-downsampled deterministically.
+// A pack binding may name "MraParameter" ("MRA A".."MRA D") for a two-layer blend MI whose exporter top-level textures mix layers
+// (PM_Diffuse from one layer, PM_SpecularMasks from the other): it is accepted only when that layer's "Diffuse X" is the MI's
+// PM_Diffuse and "MRA X" is the bound texture, so colour and MRA come from one layer. The built-in Pitt manifest names none.
 static class SourceMraBindings
 {
  public const string ManifestSha256="80892dc8893c71c391e640494f82e3654f08f374906601c4fbda43e876e11c4d";
@@ -28,13 +31,13 @@ static class SourceMraBindings
   if(ProjectSession.Hash(manifest)!=layer.Sha256)throw new InvalidDataException("Source MRA binding manifest changed.");
   using var json=JsonDocument.Parse(File.ReadAllText(manifest));var root=json.RootElement;
   if(root.GetProperty("SceneSha256").GetString()!=map.SceneSha256)throw new InvalidDataException("Source MRA bindings target a different scene.");
-  var byMaterial=new Dictionary<string,string>(StringComparer.Ordinal);var files=new Dictionary<string,string>(StringComparer.Ordinal);var checks=new List<(string Path,string Hash,string Name,string Mra)>();
+  var byMaterial=new Dictionary<string,string>(StringComparer.Ordinal);var files=new Dictionary<string,string>(StringComparer.Ordinal);var checks=new List<(string Path,string Hash,string Name,string Mra,string? Param)>();
   foreach(var item in root.GetProperty("Bindings").EnumerateArray())
   {
    var name=item.GetProperty("Material").GetString()!;var file=item.GetProperty("MraFile").GetString()!;var hash=item.GetProperty("MraSha256").GetString()!;
    if(!byMaterial.TryAdd(name,file))throw new InvalidDataException($"Duplicate MRA binding {name}.");
    if(files.TryGetValue(file,out var known)&&known!=hash)throw new InvalidDataException($"Conflicting hashes for {file}.");files[file]=hash;
-   checks.Add((Safe(item.GetProperty("MaterialFile").GetString()!),item.GetProperty("MaterialSha256").GetString()!,name,item.GetProperty("Mra").GetString()!));
+   checks.Add((Safe(item.GetProperty("MaterialFile").GetString()!),item.GetProperty("MaterialSha256").GetString()!,name,item.GetProperty("Mra").GetString()!,item.TryGetProperty("MraParameter",out var mp)?mp.GetString():null));
   }
   if(byMaterial.Count!=layer.Count(-1))throw new InvalidDataException("Source MRA manifest is incomplete.");
   var errors=new ConcurrentBag<string>();
@@ -43,6 +46,7 @@ static class SourceMraBindings
    if(ProjectSession.Hash(c.Path)!=c.Hash){errors.Add($"Recovered material parameters changed: {c.Name}.");return;}
    using var mi=JsonDocument.Parse(File.ReadAllText(c.Path));var t=mi.RootElement.GetProperty("Textures");var p=mi.RootElement.GetProperty("Parameters");
    var mra=t.TryGetProperty("MRA",out var m)?m.GetString():t.TryGetProperty("PM_SpecularMasks",out var s)?s.GetString():null;
+   if(c.Param is not null)mra=c.Param is "MRA A" or "MRA B" or "MRA C" or "MRA D"&&t.TryGetProperty(c.Param,out var layerMra)&&t.TryGetProperty("Diffuse "+c.Param[^1],out var layerDiffuse)&&t.TryGetProperty("PM_Diffuse",out var top)&&layerDiffuse.GetString()==top.GetString()?layerMra.GetString():null;
    if(mra!=c.Mra||p.GetProperty("BlendMode").GetInt32()!=0||!p.GetProperty("HasTopSpecularMasks").GetBoolean())errors.Add($"Recovered MRA binding no longer meets the rule: {c.Name}.");
   });
   var textures=new ConcurrentDictionary<string,Texture>(StringComparer.Ordinal);

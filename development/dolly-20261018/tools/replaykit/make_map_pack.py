@@ -2,6 +2,7 @@
 
   python -B make_map_pack.py <new-pack-dir> --scene <scene.glb> --codename Rook --name Corrode [--leaves N] [--note "..."] [--layers layers.json]
                             [--mapkit <pass>/lighting/map-pack-layers.json <pass>/env/map-pack-layers.json <pass>/materials/map-pack-layers.json]
+                            [--pair-blend-mra <pass>/export]
 
 The scene GLB is hard-linked into the pack folder when it is on the same volume (no extra disk), else copied; the original is never
 modified. --layers optionally names a JSON object of map layers (see README: sun, fog, ibl, lightmaps, volume, mra, normals, alpha,
@@ -10,6 +11,12 @@ textures, colour, alpha_textures, lamps, emissive) whose files are already insid
 --mapkit names tools/mapkit layer handoffs (mapkit-{lighting,env,material}-layers/1): each folder of its copy_into_pack is hard-linked
 (else copied) into the pack under that name, every file it lists is checked by size and SHA-256, its scene_sha256 (when present) must
 equal the wrapped scene, and its layers are merged (a layer named twice is refused). The sources are recorded in layer_sources.
+--pair-blend-mra re-pairs the "mra" layer of two-layer blend materials: the exporter's top-level textures of such an MI can mix
+layers (PM_Diffuse = "Diffuse B" but PM_SpecularMasks = "MRA A"), which gives one layer's colour the other layer's roughness. For
+those bindings only, the binding is pointed at the MRA of the PM_Diffuse layer ("MRA X", found by its package path under the export
+root, linked into the pack's MRA folder) and names "MraParameter"; a layer MRA that was not exported drops the binding (default
+roughness). The app accepts "MraParameter" only under that same rule. A new manifest (source-mra-bindings.paired.json) is written in
+the pack; the mapkit manifest is untouched. Changes are recorded in derived_layers.mra.
 
 The manifest's play_area (native cm) is DERIVED from the scene: the world-space bounds of every mesh primitive's POSITION accessor
 min/max through its node transforms, converted with the app's axes (glTF metres (x, y, z) -> native cm (100x, -100z, 100y)), plus a
@@ -70,9 +77,31 @@ def mapkit_layers(out, digest, files):
             layers[name] = spec
         sources.append({'file': str(f), 'sha256': sha(f), 'schema': h['schema'], 'map': h.get('map'), 'layers': sorted(h['layers']), 'files': len(h['files']), 'linked': sorted(how)})
     return layers, sources
+def pair_blend_mra(out, layers, export_root):
+    spec = layers['mra']; manifest = (out/spec['file']).resolve(); folder = manifest.parent; m = json.loads(manifest.read_text(encoding='utf-8'))
+    kept, changes = [], []
+    for b in m['Bindings']:
+        t = json.loads((folder/b['MaterialFile']).read_text(encoding='utf-8'))['Textures']; top = t.get('MRA') or t.get('PM_SpecularMasks'); diffuse = t.get('PM_Diffuse')
+        layer = [x for x in 'ABCD' if t.get(f'Diffuse {x}') is not None and t.get(f'Diffuse {x}') == diffuse and t.get(f'MRA {x}') is not None]
+        # only an unambiguous mix: exactly one layer carries PM_Diffuse, its MRA is not the top one, and the top MRA is another layer's
+        if len(layer) != 1 or top == t[f'MRA {layer[0]}'] or not any(t.get(f'MRA {x}') == top for x in 'ABCD'): kept.append(b); continue
+        x = layer[0]; want = t[f'MRA {x}']; rel = want.split('.')[0].replace('/Game/', 'ShooterGame/Content/', 1) + '.png'
+        found = sorted(pathlib.Path(export_root).glob('*/export/' + rel))
+        if not found: changes.append({'material': b['Material'], 'from': top, 'to': None, 'reason': f'MRA {x} of the PM_Diffuse layer was not exported; binding dropped'}); continue
+        name = pathlib.Path(rel).name; target = folder/name; digest = sha(found[0])
+        if target.exists():
+            if sha(target) != digest: raise SystemExit(f'{name} in the pack differs from {found[0]}')
+        else: link(found[0], target)
+        nb = dict(b); nb.update({'Mra': want, 'MraFile': name, 'MraSha256': digest, 'MraParameter': f'MRA {x}', 'PairedFrom': top}); kept.append(nb)
+        changes.append({'material': b['Material'], 'from': top, 'to': want, 'parameter': f'MRA {x}', 'file': name, 'sha256': digest})
+    if not changes: return None
+    new = dict(m); new['Bindings'] = kept; new['Paired'] = 'make_map_pack --pair-blend-mra: MRA of the PM_Diffuse layer for two-layer blends whose exported top-level textures mix layers'
+    path = folder/'source-mra-bindings.paired.json'; path.write_text(json.dumps(new, indent=1) + '\n', encoding='utf-8')
+    layers['mra'] = {'file': str(path.relative_to(out)).replace('\\', '/'), 'sha256': sha(path), 'count': len(kept)}
+    return {'from': {'file': spec['file'], 'sha256': spec['sha256'], 'count': spec.get('count')}, 'changes': changes}
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('out'); ap.add_argument('--scene', required=True); ap.add_argument('--codename', required=True); ap.add_argument('--name', required=True)
-    ap.add_argument('--leaves', type=int); ap.add_argument('--note', default=''); ap.add_argument('--layers'); ap.add_argument('--mapkit', nargs='+', default=[])
+    ap.add_argument('--leaves', type=int); ap.add_argument('--note', default=''); ap.add_argument('--layers'); ap.add_argument('--mapkit', nargs='+', default=[]); ap.add_argument('--pair-blend-mra')
     a = ap.parse_args(); out = pathlib.Path(a.out).resolve(); scene = pathlib.Path(a.scene).resolve()
     if out.exists(): raise SystemExit('pack folder must be new: '+str(out))
     out.mkdir(parents=True); target = out/'scene.glb'
@@ -84,6 +113,8 @@ def main():
     for name in kit:
         if name in layers: raise SystemExit(f'layer {name} is named twice')
     layers.update(kit)
+    derived = {'mra': pair_blend_mra(out, layers, a.pair_blend_mra)} if a.pair_blend_mra and 'mra' in layers else {}
+    derived = {k: v for k, v in derived.items() if v}
     for name, spec in layers.items():
         for part in ([spec] if 'file' in spec else [v for v in spec.values() if isinstance(v, dict)]):
             f = (out/part['file']).resolve(); assert str(f).startswith(str(out)+os.sep) and f.exists() and sha(f) == part['sha256'], (name, part['file'])
@@ -92,7 +123,7 @@ def main():
     scene_entry = {'file': 'scene.glb', 'sha256': digest, 'source': str(scene), 'linked': how, 'triangles_indexed': triangles, 'triangle_cap': cap}
     if a.leaves is not None: scene_entry['leaves'] = a.leaves
     manifest = {'schema': 'mvm-map-pack-1', 'codename': a.codename, 'name': a.name, 'placeholder': False, 'note': a.note, 'scene': scene_entry, 'layers': layers, 'play_area': area,
-                **({'layer_sources': sources} if sources else {}), 'tools': {'wrapper': {'file': str(pathlib.Path(__file__).resolve()), 'sha256': sha(__file__)}}}
+                **({'layer_sources': sources} if sources else {}), **({'derived_layers': derived} if derived else {}), 'tools': {'wrapper': {'file': str(pathlib.Path(__file__).resolve()), 'sha256': sha(__file__)}}}
     (out/'map-manifest.json').write_text(json.dumps(manifest, indent=1)+'\n', encoding='utf-8')
     print(json.dumps({'pack': str(out), 'scene_sha256': digest, 'bytes': target.stat().st_size, 'linked': how, 'layers': sorted(layers)}))
 if __name__ == '__main__': main()

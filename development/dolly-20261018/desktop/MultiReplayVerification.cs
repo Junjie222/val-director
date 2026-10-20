@@ -68,7 +68,7 @@ static class MultiReplayVerification
    facts["CorrodeCard"]=new{corrodeCard.Title,corrodeCard.Subtitle,Facts=corrodeCard.Facts.Select(f=>f.Label+": "+f.Value).ToArray()};
    // ---- generic map-layer routing (CPU): a pack that is NOT built in, whose layers name the very files of the built-in Pitt table, must
    // decode exactly the data the built-in loaders decode. This exercises the code path any future map pack uses (Rook has no layers yet).
-   RoutingCheck(Check,facts);GC.Collect();
+   RoutingCheck(Check,facts);GC.Collect();MraPairingCheck(root,Check,facts);
    // ---- refusals and fail-soft discovery
    var badHash=Copy(corrode,matchSha:new string('0',64));Refused(()=>MatchData.Load(corrode.MatchDirectory,badHash),"A changed match-data pin is refused");
    var noConvention=Copy(corrode,eye:null);Refused(()=>MatchData.Load(corrode.MatchDirectory,noConvention),"Corrode match data without a recorded or manifest eye offset is refused","eye_offset_cm");
@@ -149,6 +149,26 @@ static class MultiReplayVerification
   var corrodeMap=ReplayPacks.MapFor("Rook")!;var rookLayers=kinds.Where(corrodeMap.Has).ToArray();facts["RookLayers"]=rookLayers;
   Check(rookLayers.All(k=>File.Exists(corrodeMap.Layer(k,k=="sun"?"sun":null)!.Path))&&(rookLayers.Length>0||!corrodeMap.HasSourceLighting),rookLayers.Length==0?"The Rook pack has no lighting/material layers yet: it renders flat (base colour); the tracer refuses with a clear reason":"Every Rook layer resolves to a file inside its pack");
  }
+ // Rook's "mra" layer re-pairs two-layer blends whose exported top-level textures mix layers (make_map_pack --pair-blend-mra): the loader
+ // accepts a binding's "MraParameter" only when that layer's diffuse is the MI's PM_Diffuse. A tampered one-binding pack must be refused.
+ static void MraPairingCheck(string root,Action<bool,string> Check,Dictionary<string,object?> facts)
+ {
+  var map=ReplayPacks.MapFor("Rook")!;if(map.Layer("mra") is not { } layer)return;
+  using var doc=JsonDocument.Parse(File.ReadAllBytes(layer.Path));var paired=doc.RootElement.GetProperty("Bindings").EnumerateArray().Where(b=>b.TryGetProperty("MraParameter",out _)).Select(b=>b.Clone()).ToArray();
+  if(paired.Length==0)return;
+  var set=SourceMraBindings.Load(map);
+  Check(set.FileByMaterial.Count==layer.Count(-1)&&paired.All(b=>set.FileByMaterial[b.GetProperty("Material").GetString()!]==b.GetProperty("MraFile").GetString()),$"Rook MRA: {paired.Length} two-layer blend materials use the MRA of their PM_Diffuse layer ({set.FileByMaterial.Count} bindings load)");
+  facts["RookPairedMra"]=paired.Select(b=>new{Material=b.GetProperty("Material").GetString(),Parameter=b.GetProperty("MraParameter").GetString(),File=b.GetProperty("MraFile").GetString(),From=b.GetProperty("PairedFrom").GetString()}).ToArray();
+  // tamper: name the other layer's MRA parameter for the first paired binding (its diffuse is not PM_Diffuse)
+  var first=paired[0];var other=first.GetProperty("MraParameter").GetString()=="MRA A"?"MRA B":"MRA A";var dir=Path.Combine(root,"tampered-mra");Directory.CreateDirectory(dir);
+  foreach(var f in new[]{first.GetProperty("MaterialFile").GetString()!,first.GetProperty("MraFile").GetString()!})File.Copy(Path.Combine(layer.Folder,f),Path.Combine(dir,f));
+  var bad=JsonSerializer.Deserialize<Dictionary<string,JsonElement>>(first.GetRawText())!;bad["MraParameter"]=JsonSerializer.SerializeToElement(other);
+  var manifest=Path.Combine(dir,"source-mra-bindings.json");File.WriteAllText(manifest,JsonSerializer.Serialize(new{SceneSha256=map.SceneSha256,Bindings=new[]{bad}}));
+  var tampered=new MapPack{Codename="RookTamperedMra",Name="tampered",BuiltIn=false,Placeholder=false,ScenePath=map.ScenePath,SceneSha256=map.SceneSha256,Root=dir,
+   Layers=JsonSerializer.SerializeToElement(new Dictionary<string,object>{["mra"]=new{file="source-mra-bindings.json",sha256=ProjectSession.Hash(manifest),count=1}})};
+  var refused=false;try{SourceMraBindings.Load(tampered);}catch(InvalidDataException e){refused=e.Message.Contains("no longer meets the rule",StringComparison.Ordinal);}
+  Check(refused,"An MRA binding that names a layer whose diffuse is not the MI's PM_Diffuse is refused");
+ }
  static ReplayPack Copy(ReplayPack p,string? matchSha=null,double? eye=-1,int? kills=null)=>new()
  {
   Id=p.Id,Title=p.Title,ReplaySha256=p.ReplaySha256,ReplayBytes=p.ReplayBytes,Build=p.Build,DurationMs=p.DurationMs,MapCodename=p.MapCodename,MapName=p.MapName,ReplayPath=p.ReplayPath,BuiltIn=false,Root=p.Root,
@@ -178,6 +198,14 @@ static class MultiReplayVerification
    w.SelectTab(0);w.SeekTo(time);w.SetFreePoseForChecks(camera);await Settle(w);
    var shot=Path.Combine(root,name+"-shot-camera.png");await DollyVerification.CaptureAsync(w,shot);var bodies=w.Gpu.LastPlayerBodiesDrawn;
    Check(File.Exists(shot)&&bodies>0,name+": shot camera over recorded players draws player bodies");
+   // a lit map: the same view's layer shares (mean sRGB with the sky-cubemap reflections, MRA or lightmaps off, and the Material view)
+   Dictionary<string,double[]>? viewMeans=null;
+   if(!w.Replay.BuiltIn&&!mapPack.Placeholder&&mapPack.HasSourceLighting)
+   {
+    var litView=await Grab(w);viewMeans=new(){["lit"]=MeanRgb(litView.Px)};SavePng(litView.Px,litView.W,litView.H,Path.Combine(root,name+"-shot-lit.png"));
+    foreach(var layer in new[]{"MVM_SOURCE_IBL_OFF","MVM_SOURCE_MRA_OFF","MVM_SOURCE_LIGHTMAPS_OFF"}){var c=await Grab(w,layer,"1");viewMeans[layer]=MeanRgb(c.Px);SavePng(c.Px,c.W,c.H,Path.Combine(root,$"{name}-shot-{layer[11..].ToLowerInvariant()}.png"));}
+    w.SetViewportMode(ViewportDisplayMode.Material);var mat=await Grab(w);viewMeans["material"]=MeanRgb(mat.Px);SavePng(mat.Px,mat.W,mat.H,Path.Combine(root,name+"-shot-material.png"));w.SetViewportMode(ViewportDisplayMode.Lit);await Settle(w);
+   }
    // playback over the same view for 4 s (off-screen; the frame rate shares the GPU with the desktop and is a measurement, not a target)
    var startMs=w.TimeMs;var startFrames=w.Gpu.RenderCallbacks;var playClock=System.Diagnostics.Stopwatch.StartNew();w.TogglePlay();await Task.Delay(4000);w.StopPlayback();
    var played=new{FromMs=startMs,ToMs=w.TimeMs,Frames=w.Gpu.RenderCallbacks-startFrames,Seconds=Math.Round(playClock.Elapsed.TotalSeconds,2),Fps=Math.Round((w.Gpu.RenderCallbacks-startFrames)/playClock.Elapsed.TotalSeconds,1)};
@@ -204,7 +232,7 @@ static class MultiReplayVerification
     gallery.Add(new{player.Label,player.AgentCodename,TimeMs=t,BodiesDrawn=bodiesHere,FirstPersonWeapon=f?.FirstPersonWeapon,f?.Equipment,Arms=GeneralPovWeapon.PoseInfo(f!)?.Agent,Shots=new[]{Path.GetFileName(third),Path.GetFileName(first)}});
    }
    return new{OpenedAtMs=openedMs,InfoText=info,Gallery=gallery,TimeMs=time,AlivePlayers=alive.Length,Camera=camera,BodiesDrawn=bodies,w.Gpu.LastPlayerGunsDrawn,PovTimeMs=povTime,PovPlayer=match.Players[rec].Label,PovKind=frame?.Pov.ToString(),FirstPersonWeapon=frame?.FirstPersonWeapon,
-    frame?.Equipment,frame?.MotionEvidence,Render=render,Playback=played,OpenSeconds=Math.Round(openSeconds,1),PeakWorkingSetMiB=System.Diagnostics.Process.GetCurrentProcess().PeakWorkingSet64>>20,SceneSha256=w.Gpu.SourceScene.SourceSha256,WorldModels=w.Gpu.WorldModels,w.Gpu.LastWorldDrawn,w.Gpu.SourceScene.TriangleCount,mapPack.TriangleCap,Map=mapPack.Name,mapPack.Placeholder,Overview=overview is null?null:Path.GetFileName(overview),w.Gpu.SourceSunEnabled,w.Gpu.SourceLightmapsEnabled,ReplayInfo=w.ReplayInfoText,Screenshots=new[]{Path.GetFileName(shot),Path.GetFileName(pov)}};
+    frame?.Equipment,frame?.MotionEvidence,Render=render,ShotLayerMeans=viewMeans,Playback=played,OpenSeconds=Math.Round(openSeconds,1),PeakWorkingSetMiB=System.Diagnostics.Process.GetCurrentProcess().PeakWorkingSet64>>20,SceneSha256=w.Gpu.SourceScene.SourceSha256,WorldModels=w.Gpu.WorldModels,w.Gpu.LastWorldDrawn,w.Gpu.SourceScene.TriangleCount,mapPack.TriangleCap,Map=mapPack.Name,mapPack.Placeholder,Overview=overview is null?null:Path.GetFileName(overview),w.Gpu.SourceSunEnabled,w.Gpu.SourceLightmapsEnabled,ReplayInfo=w.ReplayInfoText,Screenshots=new[]{Path.GetFileName(shot),Path.GetFileName(pov)}};
   }
   finally{w.AbortOpen();await Task.Delay(300);}
  }
@@ -212,6 +240,7 @@ static class MultiReplayVerification
  static void SavePng(byte[] px,int width,int height,string file){var image=System.Windows.Media.Imaging.BitmapSource.Create(width,height,96,96,System.Windows.Media.PixelFormats.Bgra32,null,px,width*4);image.Freeze();var png=new System.Windows.Media.Imaging.PngBitmapEncoder();png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(image));NativeStage.WriteAtomicFile(file,png.Save);}
  static double Luma(byte[] px,int i)=>.0722*px[i]+.7152*px[i+1]+.2126*px[i+2];
  static bool Differs(byte[] a,byte[] b,int i)=>Math.Abs(a[i]-b[i])+Math.Abs(a[i+1]-b[i+1])+Math.Abs(a[i+2]-b[i+2])>6;
+ static double[] MeanRgb(byte[] px){double r=0,g=0,bl=0;for(var i=0;i<px.Length;i+=4){bl+=px[i];g+=px[i+1];r+=px[i+2];}var n=Math.Max(1,px.Length/4);return[Math.Round(r/n,1),Math.Round(g/n,1),Math.Round(bl/n,1)];}
  static double MeanLuma(byte[] px){var s=0.0;for(var i=0;i<px.Length;i+=4)s+=Luma(px,i);return s/Math.Max(1,px.Length/4);}
  static async Task<(byte[] Px,int W,int H)> Grab(StudioWindow w,string? env=null,string? value=null)
  {
@@ -240,7 +269,6 @@ static class MultiReplayVerification
   Check(bodies>=2&&lightmapped>0,$"{name}: a fight (kill at {TimelineInk.Clock(kill.TimeMs)}) draws killer and victim bodies on the lightmapped world ({bodies} bodies, {lightmapped:N0} lightmapped of {drawn:N0} world models drawn)");
   var debug=await Grab(w,"MVM_LIGHTMAP_DEBUG","1");var off=await Grab(w,"MVM_SOURCE_LIGHTMAPS_OFF","1");w.SetViewportMode(ViewportDisplayMode.Material);var material=await Grab(w);w.SetViewportMode(ViewportDisplayMode.Lit);await Settle(w);
   // each recovered layer's share of the fight view (mean sRGB of the whole view with that layer off; diagnostic, not a pass/fail rule)
-  static double[] MeanRgb(byte[] px){double r=0,g=0,bl=0;for(var i=0;i<px.Length;i+=4){bl+=px[i];g+=px[i+1];r+=px[i+2];}var n=Math.Max(1,px.Length/4);return[Math.Round(r/n,1),Math.Round(g/n,1),Math.Round(bl/n,1)];}
   var contributions=new Dictionary<string,double[]>{["lit"]=MeanRgb(lit.Px),["lightmaps_off"]=MeanRgb(off.Px),["material"]=MeanRgb(material.Px)};
   foreach(var layer in new[]{"MVM_SOURCE_IBL_OFF","MVM_SOURCE_MRA_OFF","MVM_SOURCE_FOG_OFF","MVM_SOURCE_VOLUME_OFF"}){var c=await Grab(w,layer,"1");contributions[layer]=MeanRgb(c.Px);SavePng(c.Px,c.W,c.H,Path.Combine(root,$"{name}-fight-{layer[11..].ToLowerInvariant()}.png"));}
   facts["LayerMeans"]=contributions;
