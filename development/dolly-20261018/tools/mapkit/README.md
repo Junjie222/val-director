@@ -57,6 +57,10 @@ stream's checks, the stage waits for it to exit and retries.
 | `materials-verify` | Re-reads every material layer with the app loaders' rules (`SourceMraBindings`, `SourceNormalBindings`, `SourceAlphaBindings`, `SourceTextureBindings`, `GpuPathTracer.LoadEmissive`) | `materials/verification.json`, `materials/map-pack-layers.json` |
 | `materials-compare` | Validation map only: `materials` on the app's Pearl scene, compared layer by layer with the app's `source-*` manifests (`--tag` names a new run) | `materials-compare*/materials-compare.json` |
 | `mra-pairing` | Read-only audit of an `mra` layer's blend-layer pairing (see "MRA pairing for blend MIs"). `--reference-app` adds the app's built-in layer; `--pack` cross-checks a map pack's `derived_layers.mra`. Changes no layer | `<tag>/mra-pairing.json` |
+| `same-products` | Compares a rerun folder (`--tag`) with a published one (`--against`) file by file: SHA-256, hard link or regenerated, JSON equality after the folder rename (see "Reproducibility"). Changes neither folder | `same-products-<tag>-vs-<against>.json` |
+
+`environment`, `env-verify`, `env-compare` and `env` take `--tag` like the material stages: the products go to `<out>/<tag>/`
+(and `<tag>-compare/`) instead of `env/`, from the same dump. A rerun therefore never replaces a published folder.
 | `engine-shapes` | Once, on Pearl: copies the engine BasicShapes meshes out of the app's Pearl scene, checked against the census (below) | `map-pitt-pass/engine-shapes/` |
 | `clean-cache` | Deletes the resized-image cache once a GLB exists (the images are embedded) | |
 
@@ -266,8 +270,10 @@ difference, which models a premultiply/filter/unpremultiply resize, recovers 41 
 
 ### Corrode backdrop (`map-rook-pass/backdrop`): Corrode-only elements
 
-None of these elements is in Pearl, and the app draws none of them (`backdrop/backdrop-evidence.json`; one export job,
-29 of 29 items: 11 meshes and 18 materials not already exported, 1.3 MB). Every one of the 19 materials is `MSM_Unlit`.
+None of these elements is in Pearl (`backdrop/backdrop-evidence.json`; one export job, 29 of 29 items: 11 meshes and 18
+materials not already exported, 1.3 MB). Every one of the 19 materials is `MSM_Unlit`. When this inventory was written the
+app drew none of them. Since then the app stream's integration pass draws the sky dome (below); the storm and the fog card
+are still not drawn.
 
 - **Authored sky dome** (`shared_SkyDomeB_0` in `Rook_Lighting`, scale 200, centred at z = 770 m; 2,112 triangles;
   `scene/rook-sky.glb`, `220bf36d…`). Material `Skybox_0_M0_MI_2`: opaque, unlit, one texture
@@ -275,7 +281,11 @@ None of these elements is in Pearl, and the app draws none of them (`backdrop/ba
   shadow. Its vertices reach 8.96 km from the origin. **Renderer change:** a background pass before the world with its
   own depth range (or a camera-relative / reversed-Z projection). The world pass's far plane is 500 m (`uFar` 50,000 cm,
   near 1 cm), so the dome would be clipped as a world mesh. The shading itself (unlit textured colour) is within what
-  the app's unlit path already does.
+  the app's unlit path already does. **Done by the app stream** (integration commit `e186aa5`): `make_map_pack --sky-dome`
+  adds a `sky_dome` layer (this `rook-sky.glb` plus the exported `Skybox_0_M0_Rook_DF.png`, `ee14d2ab…`, 2048×1024). The
+  raster draws it behind the world and the tracer uses it as the camera-miss background; it lights nothing. Its colour,
+  sRGB-decoded texture × `DiffuseColor` × `Brightness`, is inferred from the parameter names (the base graph is not
+  translated).
 - **Supercell storm** (`Rook_Art_VFX`, 19 placements of 10 `SM_Supercell_*` meshes, 11,849 triangles, around UE
   (−1.2 km, +0.6 km), reaching up to 2.9 km from the origin). 17 materials: 3 opaque unlit cloud bodies/saucers and 14
   translucent unlit layers. The translucent ones use VALORANT's `BLEND_TranslucentGreyTransmittance`, ordered by
@@ -295,6 +305,32 @@ Not backdrop, and also not drawn: Corrode's other `Rook_Art_VFX` meshes (steam, 
 streaks, salt drifts, sprite stacks; 504 placements) and its particle systems are gameplay-space effects, a VFX-pass
 topic.
 
+### Reproducibility on the final code (2026-10-20)
+
+The published environment and material products were written while the code was still changing (env at 04:47, materials
+at 07:41; the last code changes came after). So each stage was rerun on the final code into a new `--tag` folder, from the
+same dumps and exports, and compared with `same-products`. "Regenerated" files are newly written; "linked" files are hard
+links into `export/`, the same selection of source files.
+
+| Map | Rerun vs published | Files | Regenerated, identical | Linked, identical | Equal after folder rename | Different |
+|---|---|---|---|---|---|---|
+| Corrode | `env-r2` vs `env` | 11 | 10 | 0 | 1 (`map-pack-layers.json` paths) | 0 |
+| Corrode | `materials-r2` vs `materials` | 733 | 26 | 705 | 1 (`map-pack-layers.json`) | 1 (`mra-pairing.json`, see below) |
+| Pearl | `env-r2` vs `env` | 11 | 10 | 0 | 1 | 0 |
+| Pearl | `env-r2-compare` vs `env-compare` | 1 | 0 | 0 | 1 | 0 |
+| Pearl | `materials-compare-r3` vs `materials-compare-r2` | 1,099 | 57 | 1,040 | 2 | 0 |
+
+- The regenerated files include every manifest, the sun/sky/fog JSON, the IBL mip and probe JSON, both lamp files, every
+  emissive mask (TexTool decoded them again in a new work folder), the evidence, the NMINT candidates and both
+  verifications. Reruns pass `env-verify` 28/28 (Corrode) and 27/27 (Pearl), and `materials-verify` 32/32 and 35/35.
+  The Pearl env-compare again finds sun, sky, fog, IBL mip and probe byte-identical to the app's files, and the lamps
+  byte-identical in the reference level order.
+- The one difference is an input, not a product. Corrode's published `mra-pairing.json` cross-checked the pack manifest
+  `a3e156bb…`. The integration pass has since re-wrapped the pack with the `sky_dome` layer (`ed91bbed…`; the older
+  manifest is kept in `superseded/packs-maps-Rook-int1`). The result is unchanged: the same 5 changes, equal.
+- New disk: 8.2 MB, mostly regenerated JSON and masks, because the layer files are hard links. The `*-r2`/`-r3` folders
+  are reproducibility evidence, not pack inputs. The packs use `env/` and `materials/`.
+
 ### Install update during the run
 
 The client updated on 2026-10-20 at 03:14 UTC: the TOC hashes of pakchunk0, 1 and 10 changed from `80f74f62…`,
@@ -311,8 +347,16 @@ evidence that this mix is consistent:
 
 - **Map pack.** The Studio reads the scene as a map pack (`map-manifest.json`, `mvm-map-pack-1`). Wrap it with the app
   stream's `tools/replaykit/make_map_pack.py <new-pack-dir> --scene <out>\scene\rook-world.glb --codename Rook --name
-  Corrode --leaves 8294`. `packs/maps/Rook` in `map-rook-pass` currently pins the first assembly (`scene-r1`, `2653c17e…`,
-  8,282 leaves). It predates the engine-shape library.
+  Corrode --leaves 8294`. The integration pass has re-wrapped `packs/maps/Rook` in `map-rook-pass` on the current scene
+  (`a84bef58…`, 8,294 leaves, triangle cap 4.3 M) with the lighting, environment and material layers and the `sky_dome`
+  layer. The first pack, on `scene-r1` (`2653c17e…`, 8,282 leaves), was moved to `superseded/`.
+- **What the pack loads (checked 2026-10-20, read-only).** 12 of its 13 file layers equal the mapkit specs in
+  `lighting/`, `env/` and `materials/map-pack-layers.json` (file and SHA-256): lightmaps, volume, sun {sun, sky}, fog,
+  ibl, lamps, normals, textures, colour, alpha_textures and emissive. The 13th, `mra`, is the wrapper's derived
+  `source-mra-bindings.paired.json` (`dda93cbf…`), made from the mapkit layer `62dde8e2…`. Of the pack's 738 environment and
+  material files, 736 are hard links of the mapkit products. The other 2 are the wrapper's: the paired manifest and
+  `Ground_M0_StoneBricks_Wet_MRA.png`, which one of the 5 re-pairings brings in. `sky_dome` is the geometry stage's
+  `rook-sky.glb` (`220bf36d…`) plus the exported sky texture.
 - **Triangle cap.** Corrode needs a triangle cap of at least **4,235,017**. GltfScene's cap is 3.2 M in four places
   (`TriangleCount>3_200_000` and the parallel budgets). Pearl is 2.95 M, so a per-scene cap taken from the manifest
   leaves Pearl unchanged. The meshes are single-LOD (1,188 of 1,224), so there is no LOD route to a smaller scene. Only
@@ -672,8 +716,8 @@ renames the main batches.
 - Level classes are rule-based on names and recorded flags. Blocker detection is inferred from names.
 - Lighting is the recorded bake only. Lightmaps cover static mesh placements that carry lightmap UVs; engine-shape
   placements have none, so they stay unlit by the bake. The UE4 HQ decode and the shading are the app's (an existing,
-  documented approximation). How Corrode looks in the app with these layers has not been rendered or checked here.
-  Volume sampling (8 nearest, inverse distance) is the app's inferred rule.
+  documented approximation). The app stream's integration pass rendered Corrode with these layers; there is no
+  comparison with native footage. Volume sampling (8 nearest, inverse distance) is the app's inferred rule.
 - The volume's level rule (scene-included levels) is a choice. On Pearl it adds 5 `Pitt_Lighting` samples that the
   app's volume lacks. Samples of excluded always-loaded levels (`AuxiliaryZones`) are left out.
 - Only square power-of-two DXT5 lightmaps are accepted (true for both maps). Shadow-map textures (stationary lights)
@@ -686,10 +730,14 @@ renames the main batches.
 - Materials: the layers are parameter and texture bindings for the app's existing shading, not native shaders. The
   MRA channel order is the Pearl pass's inference. Corrode's normal layer is the strict on-MI NMINT rule (9); the 162
   inherited-NMINT candidates are evidence, not a layer. Provenance for a non-mapkit scene is a TexTool match, a
-  heuristic with a 4/255 threshold. How Corrode looks with these layers has not been rendered or checked here.
+  heuristic with a 4/255 threshold. mapkit checks formats, sources and loader rules, not the look. The app stream's
+  integration pass rendered Corrode with these layers (`map-rook-pass/evidence/integration/corrode-integration-sheet-r2.png`);
+  that is not a comparison with native footage.
 - Backdrop: an inventory. The sky dome GLB is a base-colour approximation. The storm's look lives in material graphs
-  that are not translated; their features are inferred from parameter names. Nothing in the backdrop is a map-pack
-  layer.
+  that are not translated; their features are inferred from parameter names. The backdrop stage writes no map-pack
+  layer. The app stream's wrapper builds the `sky_dome` layer from the geometry stage's sky GLB.
+- Reproducibility (`same-products`) shows that the final code gives the same products from the same dumps and exports.
+  It does not re-read the install. The env dump is from after the 2026-10-20 03:14 UTC client update.
 
 ## Files
 
@@ -714,3 +762,4 @@ renames the main batches.
 - `mk_materials.py`: the material stages (`materials`, `materials-verify`, `materials-compare`) and the `mra-pairing` audit.
 - `TexTool/`: C# image checks with the app's WPF/WIC decoder (`match`, `alpha`, `mask`, `gray`); no packages.
 - `mk_backdrop.py`: the `backdrop` inventory.
+- `mk_repro.py`: the `same-products` comparison of a rerun folder with a published one.

@@ -11,8 +11,9 @@ products from the same dumps and exports.
     link: the material layers link their PNG and MI files into export/, so their equality shows the same selection, not a new
     computation). Both kinds must be byte-identical.
   * A JSON file that differs is compared again after replacing the folder name <tag> with <against> in every string, as a
-    whole path segment (also inside <tag>-work and <tag>-compare). An evidence path that names only the rerun's own folder is
-    then not a difference; whatever remains is listed with its JSON paths.
+    whole path segment (also inside <tag>-work and <tag>-compare) and, when both names end in the same '-suffix'
+    (env-r2-compare / env-compare), their stems too (env-r2 / env). An evidence path that names only the rerun's own folders
+    is then not a difference; whatever remains is listed with its JSON paths.
   * Files only in one folder are listed. Nothing is changed in either folder."""
 import json
 import os
@@ -36,12 +37,26 @@ def json_diff(a, b, path=''):
     return [] if a == b else [f'{path}: published {json.dumps(a)[:160]} new {json.dumps(b)[:160]}']
 
 
+def folder_pairs(tag, against):
+    """(rerun, published) folder names to rename: the pair itself and, when both end in the same '-suffix' (env-r2-compare and
+    env-compare), the stems too, because a compare folder's report names the products folder it compared (env-r2)."""
+    pairs = [(tag, against)]
+    for i in range(1, min(len(tag), len(against))):
+        if tag[-i:] != against[-i:]:
+            break
+        if tag[-i] == '-' and tag[:-i] != against[:-i]:
+            pairs.append((tag[:-i], against[:-i]))
+    return pairs
+
+
 def renamer(tag, against):
-    pattern = re.compile(r'(?<![A-Za-z0-9_.-])' + re.escape(tag) + r'(?=$|[\\/-])')
+    patterns = [(re.compile(r'(?<![A-Za-z0-9_.-])' + re.escape(a) + r'(?=$|[\\/-])'), b) for a, b in folder_pairs(tag, against)]
 
     def fix(v):
         if isinstance(v, str):
-            return pattern.sub(against, v)
+            for pattern, b in patterns:
+                v = pattern.sub(b, v)
+            return v
         if isinstance(v, list):
             return [fix(x) for x in v]
         if isinstance(v, dict):
@@ -84,7 +99,7 @@ def same_products(out, tag, against):
             counts['different'] += 1
         rows.append(row)
     only_old, only_new = sorted(set(a) - set(b)), sorted(set(b) - set(a))
-    doc = dict(schema='mapkit-same-products/1', out=str(out), published=against, rerun=tag, rules=__doc__[__doc__.index('  * A file'):].strip(),
+    doc = dict(schema='mapkit-same-products/1', out=str(out), published=against, rerun=tag, folder_renames=folder_pairs(tag, against), rules=__doc__[__doc__.index('  * A file'):].strip(),
                files_compared=len(rows), counts=counts, only_in_published=only_old, only_in_rerun=only_new,
                same=counts['different'] == 0, rows=rows)
     path = out / f'same-products-{tag}-vs-{against}.json'
