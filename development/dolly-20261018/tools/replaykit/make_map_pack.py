@@ -1,11 +1,15 @@
 """Wrap a built map scene (tools/mapkit assemble output) as a Studio map pack (mvm-map-pack-1).
 
   python -B make_map_pack.py <new-pack-dir> --scene <scene.glb> --codename Rook --name Corrode [--leaves N] [--note "..."] [--layers layers.json]
+                            [--mapkit <pass>/lighting/map-pack-layers.json <pass>/env/map-pack-layers.json <pass>/materials/map-pack-layers.json]
 
 The scene GLB is hard-linked into the pack folder when it is on the same volume (no extra disk), else copied; the original is never
 modified. --layers optionally names a JSON object of map layers (see README: sun, fog, ibl, lightmaps, volume, mra, normals, alpha,
 textures, colour, alpha_textures, lamps, emissive) whose files are already inside the pack folder; without it the map renders flat
 (base colour). A real pack of a codename replaces any placeholder pack of the same codename in the Studio.
+--mapkit names tools/mapkit layer handoffs (mapkit-{lighting,env,material}-layers/1): each folder of its copy_into_pack is hard-linked
+(else copied) into the pack under that name, every file it lists is checked by size and SHA-256, its scene_sha256 (when present) must
+equal the wrapped scene, and its layers are merged (a layer named twice is refused). The sources are recorded in layer_sources.
 
 The manifest's play_area (native cm) is DERIVED from the scene: the world-space bounds of every mesh primitive's POSITION accessor
 min/max through its node transforms, converted with the app's axes (glTF metres (x, y, z) -> native cm (100x, -100z, 100y)), plus a
@@ -45,9 +49,30 @@ def play_area(glb, margin_cm=1000.0):
     assert all(v != float('inf') for v in lo), 'scene has no mesh positions'
     return {'min_cm': [round(v-margin_cm, 1) for v in lo], 'max_cm': [round(v+margin_cm, 1) for v in hi],
             'basis': 'derived: scene mesh bounds (POSITION accessor min/max through node transforms) in native cm plus a 10 m margin'}, tri[0]
+def link(src, dst):
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    try: os.link(src, dst); return 'hardlink'
+    except OSError: shutil.copyfile(src, dst); return 'copy'
+def mapkit_layers(out, digest, files):
+    layers, sources = {}, []
+    for f in files:
+        f = pathlib.Path(f).resolve(); h = json.loads(f.read_text(encoding='utf-8'))
+        if not str(h.get('schema', '')).startswith('mapkit-'): raise SystemExit(f'{f}: not a mapkit layer handoff')
+        if h.get('scene_sha256') not in (None, digest): raise SystemExit(f'{f}: its layers belong to scene {h["scene_sha256"]}, not {digest}')
+        how = set()
+        for dest, folder in h['copy_into_pack'].items():
+            for src in sorted(pathlib.Path(folder).rglob('*')):
+                if src.is_file(): how.add(link(src, out/dest/src.relative_to(folder)))
+        for rel, e in h['files'].items():
+            t = (out/rel).resolve(); assert str(t).startswith(str(out)+os.sep) and t.stat().st_size == e['bytes'] and sha(t) == e['sha256'], (f.name, rel)
+        for name, spec in h['layers'].items():
+            if name in layers: raise SystemExit(f'layer {name} is named twice')
+            layers[name] = spec
+        sources.append({'file': str(f), 'sha256': sha(f), 'schema': h['schema'], 'map': h.get('map'), 'layers': sorted(h['layers']), 'files': len(h['files']), 'linked': sorted(how)})
+    return layers, sources
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('out'); ap.add_argument('--scene', required=True); ap.add_argument('--codename', required=True); ap.add_argument('--name', required=True)
-    ap.add_argument('--leaves', type=int); ap.add_argument('--note', default=''); ap.add_argument('--layers')
+    ap.add_argument('--leaves', type=int); ap.add_argument('--note', default=''); ap.add_argument('--layers'); ap.add_argument('--mapkit', nargs='+', default=[])
     a = ap.parse_args(); out = pathlib.Path(a.out).resolve(); scene = pathlib.Path(a.scene).resolve()
     if out.exists(): raise SystemExit('pack folder must be new: '+str(out))
     out.mkdir(parents=True); target = out/'scene.glb'
@@ -55,6 +80,10 @@ def main():
     except OSError: shutil.copyfile(scene, target); how = 'copy'
     digest = sha(target); assert digest == sha(scene)
     layers = json.loads(pathlib.Path(a.layers).read_text(encoding='utf-8')) if a.layers else {}
+    kit, sources = mapkit_layers(out, digest, a.mapkit)
+    for name in kit:
+        if name in layers: raise SystemExit(f'layer {name} is named twice')
+    layers.update(kit)
     for name, spec in layers.items():
         for part in ([spec] if 'file' in spec else [v for v in spec.values() if isinstance(v, dict)]):
             f = (out/part['file']).resolve(); assert str(f).startswith(str(out)+os.sep) and f.exists() and sha(f) == part['sha256'], (name, part['file'])
@@ -63,7 +92,7 @@ def main():
     scene_entry = {'file': 'scene.glb', 'sha256': digest, 'source': str(scene), 'linked': how, 'triangles_indexed': triangles, 'triangle_cap': cap}
     if a.leaves is not None: scene_entry['leaves'] = a.leaves
     manifest = {'schema': 'mvm-map-pack-1', 'codename': a.codename, 'name': a.name, 'placeholder': False, 'note': a.note, 'scene': scene_entry, 'layers': layers, 'play_area': area,
-                'tools': {'wrapper': {'file': str(pathlib.Path(__file__).resolve()), 'sha256': sha(__file__)}}}
+                **({'layer_sources': sources} if sources else {}), 'tools': {'wrapper': {'file': str(pathlib.Path(__file__).resolve()), 'sha256': sha(__file__)}}}
     (out/'map-manifest.json').write_text(json.dumps(manifest, indent=1)+'\n', encoding='utf-8')
     print(json.dumps({'pack': str(out), 'scene_sha256': digest, 'bytes': target.stat().st_size, 'linked': how, 'layers': sorted(layers)}))
 if __name__ == '__main__': main()

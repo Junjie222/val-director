@@ -45,7 +45,7 @@ sealed class MapPack
  // table below names exactly the app folders and pins its loaders always used.
  internal JsonElement Layers {get;init;}
  internal sealed record LayerFile(string Path,string Sha256,JsonElement Spec)
- {internal int Count(int fallback)=>Spec.TryGetProperty("count",out var c)&&c.ValueKind==JsonValueKind.Number?c.GetInt32():fallback;internal string? Text(string key)=>Spec.TryGetProperty(key,out var t)&&t.ValueKind==JsonValueKind.String?t.GetString():null;internal string Folder=>System.IO.Path.GetDirectoryName(Path)!;}
+ {internal int Count(int fallback)=>Int("count",fallback);internal int Int(string key,int fallback)=>Spec.TryGetProperty(key,out var c)&&c.ValueKind==JsonValueKind.Number?c.GetInt32():fallback;internal string? Text(string key)=>Spec.TryGetProperty(key,out var t)&&t.ValueKind==JsonValueKind.String?t.GetString():null;internal string Folder=>System.IO.Path.GetDirectoryName(Path)!;}
  internal LayerFile? Layer(string name,string? part=null)
  {
   if(Layers.ValueKind!=JsonValueKind.Object||!Layers.TryGetProperty(name,out var l)||l.ValueKind!=JsonValueKind.Object)return null;

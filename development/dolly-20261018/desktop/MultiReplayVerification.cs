@@ -173,6 +173,8 @@ static class MultiReplayVerification
    // A real (non-placeholder) map of another replay: a high overview of the same moment, so the built map is visible around the players.
    string? overview=null;
    if(!w.Replay.BuiltIn&&!mapPack.Placeholder){w.SetFreePoseForChecks(new CameraPose(cx-2600,cy-2600,cz+2400,45,-32,0,80));await Settle(w);overview=Path.Combine(root,name+"-map-overview.png");await DollyVerification.CaptureAsync(w,overview);Check(File.Exists(overview)&&w.Gpu.LastWorldDrawn>0,name+": map overview draws the map pack's world");}
+   // A real map with recovered lighting (Corrode with the Rook pack's mapkit layers): lighting, fight, ability and Rendered checks.
+   var render=!w.Replay.BuiltIn&&!mapPack.Placeholder&&mapPack.HasSourceLighting?await CorrodeRenderPass(root,name,w,match,mapPack,Check):null;
    var rec=match.RecordingPlayer>=0?match.RecordingPlayer:0;var povTime=match.AliveIntervals(rec).Select(a=>(a.Start+a.End)/2).FirstOrDefault(t=>match.PovKindAt(rec,t)!=PovKind.None);
    w.SelectTab(1);w.SelectPlayer(rec);w.SeekTo(povTime);await Settle(w);var frame=w.Current;
    var pov=Path.Combine(root,name+"-player-pov.png");await DollyVerification.CaptureAsync(w,pov);
@@ -190,9 +192,84 @@ static class MultiReplayVerification
     gallery.Add(new{player.Label,player.AgentCodename,TimeMs=t,BodiesDrawn=bodiesHere,FirstPersonWeapon=f?.FirstPersonWeapon,f?.Equipment,Arms=GeneralPovWeapon.PoseInfo(f!)?.Agent,Shots=new[]{Path.GetFileName(third),Path.GetFileName(first)}});
    }
    return new{OpenedAtMs=openedMs,InfoText=info,Gallery=gallery,TimeMs=time,AlivePlayers=alive.Length,Camera=camera,BodiesDrawn=bodies,w.Gpu.LastPlayerGunsDrawn,PovTimeMs=povTime,PovPlayer=match.Players[rec].Label,PovKind=frame?.Pov.ToString(),FirstPersonWeapon=frame?.FirstPersonWeapon,
-    frame?.Equipment,frame?.MotionEvidence,SceneSha256=w.Gpu.SourceScene.SourceSha256,WorldModels=w.Gpu.WorldModels,w.Gpu.LastWorldDrawn,w.Gpu.SourceScene.TriangleCount,mapPack.TriangleCap,Map=mapPack.Name,mapPack.Placeholder,Overview=overview is null?null:Path.GetFileName(overview),w.Gpu.SourceSunEnabled,w.Gpu.SourceLightmapsEnabled,ReplayInfo=w.ReplayInfoText,Screenshots=new[]{Path.GetFileName(shot),Path.GetFileName(pov)}};
+    frame?.Equipment,frame?.MotionEvidence,Render=render,SceneSha256=w.Gpu.SourceScene.SourceSha256,WorldModels=w.Gpu.WorldModels,w.Gpu.LastWorldDrawn,w.Gpu.SourceScene.TriangleCount,mapPack.TriangleCap,Map=mapPack.Name,mapPack.Placeholder,Overview=overview is null?null:Path.GetFileName(overview),w.Gpu.SourceSunEnabled,w.Gpu.SourceLightmapsEnabled,ReplayInfo=w.ReplayInfoText,Screenshots=new[]{Path.GetFileName(shot),Path.GetFileName(pov)}};
   }
   finally{w.AbortOpen();await Task.Delay(300);}
+ }
+ static CameraPose LookAt(Point3D from,Point3D to,double fov){var d=to-from;return new(from.X,from.Y,from.Z,Math.Atan2(d.X,d.Y)*180/Math.PI,Math.Atan2(d.Z,Math.Sqrt(d.X*d.X+d.Y*d.Y))*180/Math.PI,0,fov);}
+ static void SavePng(byte[] px,int width,int height,string file){var image=System.Windows.Media.Imaging.BitmapSource.Create(width,height,96,96,System.Windows.Media.PixelFormats.Bgra32,null,px,width*4);image.Freeze();var png=new System.Windows.Media.Imaging.PngBitmapEncoder();png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(image));NativeStage.WriteAtomicFile(file,png.Save);}
+ static double Luma(byte[] px,int i)=>.0722*px[i]+.7152*px[i+1]+.2126*px[i+2];
+ static bool Differs(byte[] a,byte[] b,int i)=>Math.Abs(a[i]-b[i])+Math.Abs(a[i+1]-b[i+1])+Math.Abs(a[i+2]-b[i+2])>6;
+ static double MeanLuma(byte[] px){var s=0.0;for(var i=0;i<px.Length;i+=4)s+=Luma(px,i);return s/Math.Max(1,px.Length/4);}
+ static async Task<(byte[] Px,int W,int H)> Grab(StudioWindow w,string? env=null,string? value=null)
+ {
+  if(env is not null)Environment.SetEnvironmentVariable(env,value);
+  try{await Settle(w);var c=await w.Gpu.CaptureGpuPixelsAsync().WaitAsync(TimeSpan.FromSeconds(30));return(c.Pixels,c.Width,c.Height);}finally{if(env is not null)Environment.SetEnvironmentVariable(env,null);}
+ }
+ // Corrode render checks (integration pass). Lighting: with the Rook pack's lightmaps on, the lit world differs from lightmaps-off over most
+ // world pixels, and the lightmap-only view (MVM_LIGHTMAP_DEBUG=1: constant grey albedo) spreads between baked shade and sun. A fight (the
+ // recording player's first kill), a recorded ability actor the shared VFX bundle resolves, the recording player's POV in that fight and
+ // Rendered shading (progressive path trace with the pack's sun, sky, lamps and emissive) are captured for review.
+ static async Task<object> CorrodeRenderPass(string root,string name,StudioWindow w,MatchData match,MapPack map,Action<bool,string> Check)
+ {
+  var facts=new Dictionary<string,object?>();
+  Check(map.Has("lightmaps")&&w.Gpu.SourceSunEnabled&&w.Gpu.SourceLightmapsEnabled&&w.Gpu.LightmappedWorldModels>0&&w.Gpu.VolumeSamples>0,$"{name}: the map pack's sun, baked lightmaps ({w.Gpu.LightmappedWorldModels:N0} lightmapped world models, atlas {w.Gpu.LightmapAtlasSize.Width}x{w.Gpu.LightmapAtlasSize.Height}) and light volume ({w.Gpu.VolumeSamples:N0} samples) are on");
+  facts["Layers"]=new{w.Gpu.LightmappedWorldModels,Atlas=new{w.Gpu.LightmapAtlasSize.Width,w.Gpu.LightmapAtlasSize.Height},w.Gpu.LightmapTextures,w.Gpu.VolumeSamples,w.Gpu.SourceVolumeEnabled};
+  // ---- a fight: the recording player's first kill (else the first kill), from the side, 0.4 s before the kill
+  var home=match.RecordingPlayer>=0?match.RecordingPlayer:0;var kill=match.Kills.FirstOrDefault(k=>k.Killer==home&&k.Victim!=home)??match.Kills.First(k=>k.Killer!=k.Victim);var t=kill.TimeMs-400;
+  var a=match.Sample(kill.Killer,t)!.Value.NativeRootCm;var b=match.Sample(kill.Victim,t) is {Alive:true} v?v.NativeRootCm:a;var mid=new Point3D((a.X+b.X)/2,(a.Y+b.Y)/2,(a.Z+b.Z)/2);
+  var dir=new Vector3D(b.X-a.X,b.Y-a.Y,0);if(dir.Length<1)dir=new Vector3D(1,0,0);dir.Normalize();var side=new Vector3D(-dir.Y,dir.X,0);var span=Math.Max(500,(b-a).Length*.75);
+  var fightPose=LookAt(mid+side*span-dir*150+new Vector3D(0,0,230),mid+new Vector3D(0,0,60),70);
+  w.SelectTab(0);w.SeekTo(t);w.SetFreePoseForChecks(fightPose);
+  var lit=await Grab(w);var bodies=w.Gpu.LastPlayerBodiesDrawn;var lightmapped=w.Gpu.LastLightmappedModelsDrawn;var drawn=w.Gpu.LastWorldDrawn;
+  var fight=Path.Combine(root,name+"-fight.png");await DollyVerification.CaptureAsync(w,fight);SavePng(lit.Px,lit.W,lit.H,Path.Combine(root,name+"-fight-lit.png"));
+  Check(bodies>=2&&lightmapped>0,$"{name}: a fight (kill at {TimelineInk.Clock(kill.TimeMs)}) draws killer and victim bodies on the lightmapped world ({bodies} bodies, {lightmapped:N0} lightmapped of {drawn:N0} world models drawn)");
+  var debug=await Grab(w,"MVM_LIGHTMAP_DEBUG","1");var off=await Grab(w,"MVM_SOURCE_LIGHTMAPS_OFF","1");w.SetViewportMode(ViewportDisplayMode.Material);var material=await Grab(w);w.SetViewportMode(ViewportDisplayMode.Lit);await Settle(w);
+  // each recovered layer's share of the fight view (mean sRGB of the whole view with that layer off; diagnostic, not a pass/fail rule)
+  static double[] MeanRgb(byte[] px){double r=0,g=0,bl=0;for(var i=0;i<px.Length;i+=4){bl+=px[i];g+=px[i+1];r+=px[i+2];}var n=Math.Max(1,px.Length/4);return[Math.Round(r/n,1),Math.Round(g/n,1),Math.Round(bl/n,1)];}
+  var contributions=new Dictionary<string,double[]>{["lit"]=MeanRgb(lit.Px),["lightmaps_off"]=MeanRgb(off.Px),["material"]=MeanRgb(material.Px)};
+  foreach(var layer in new[]{"MVM_SOURCE_IBL_OFF","MVM_SOURCE_MRA_OFF","MVM_SOURCE_FOG_OFF","MVM_SOURCE_VOLUME_OFF"}){var c=await Grab(w,layer,"1");contributions[layer]=MeanRgb(c.Px);SavePng(c.Px,c.W,c.H,Path.Combine(root,$"{name}-fight-{layer[11..].ToLowerInvariant()}.png"));}
+  facts["LayerMeans"]=contributions;
+  SavePng(debug.Px,debug.W,debug.H,Path.Combine(root,name+"-fight-lightmap-only.png"));SavePng(off.Px,off.W,off.H,Path.Combine(root,name+"-fight-lightmaps-off.png"));SavePng(material.Px,material.W,material.H,Path.Combine(root,name+"-fight-material.png"));
+  // world pixels the bake changes (lit differs from lightmaps-off), and their spread in the lightmap-only view
+  var changed=new List<double>();var total=lit.Px.Length/4;for(var i=0;i<lit.Px.Length;i+=4)if(Differs(lit.Px,off.Px,i))changed.Add(Luma(debug.Px,i));changed.Sort();
+  double Pct(double q)=>changed.Count==0?0:changed[(int)Math.Min(changed.Count-1,q*changed.Count)];var levels=changed.Select(x=>(int)x).Distinct().Count();
+  facts["Fight"]=new{kill.TimeMs,Killer=match.Players[kill.Killer].Label,Victim=match.Players[kill.Victim].Label,kill.Weapon,Bodies=bodies,LightmappedDrawn=lightmapped,WorldDrawn=drawn,
+   BakeChangedFraction=changed.Count/(double)total,LightmapOnlyLuma=new{P05=Pct(.05),P25=Pct(.25),P50=Pct(.5),P75=Pct(.75),P95=Pct(.95),Levels=levels},
+   MeanLuma=new{Lit=MeanLuma(lit.Px),LightmapsOff=MeanLuma(off.Px),LightmapOnly=MeanLuma(debug.Px),Material=MeanLuma(material.Px)},Pose=fightPose,Shots=new[]{Path.GetFileName(fight),name+"-fight-lit.png",name+"-fight-lightmap-only.png",name+"-fight-lightmaps-off.png",name+"-fight-material.png"}};
+  Check(changed.Count>total/5&&Pct(.95)>=Pct(.05)*1.6+4&&levels>=48,$"{name}: lighting is not flat: the bake changes {changed.Count*100.0/total:F0}% of the fight view and the lightmap-only view spans luma {Pct(.05):F0}..{Pct(.95):F0} ({levels} levels)");
+  // ---- a recorded ability actor the shared native VFX bundle resolves, seen from about 5 m
+  if(NativeVfx.Available&&AbilityData.Available)
+  {
+   var vfx=NativeVfx.LoadBundled();var abilities=AbilityData.LoadBundled();
+   var actor=abilities.WorldObjects.Where(o=>o.Kind is "world_object" or "ability_pawn"&&o.EndMsExclusive-o.StartMs>=1500&&vfx.ActorFor(o.ClassPath) is {Components.Length:>0}&&!MatchData.OutsidePlayArea(o.LocationCm)).OrderByDescending(o=>o.EndMsExclusive-o.StartMs).ThenBy(o=>o.StartMs).FirstOrDefault();
+   if(actor is not null)
+   {
+    var at=actor.StartMs+Math.Min(1000,(actor.EndMsExclusive-actor.StartMs)/2);var target=actor.LocationCm+new Vector3D(0,0,60);w.SeekTo(at);w.SetFreePoseForChecks(LookAt(target+new Vector3D(-380,-380,190),target,70));await Settle(w);await Settle(w);
+    var parts=w.Gpu.LastNativeVfxParts;var sources=w.Gpu.LastNativeVfxSources.Distinct().Take(12).ToArray();var shot=Path.Combine(root,name+"-ability.png");await DollyVerification.CaptureAsync(w,shot);
+    var owner=match.IndexOfGuid(actor.ContextCharacterGuid);
+    facts["Ability"]=new{actor.ClassPath,actor.Kind,actor.StartMs,actor.EndMsExclusive,TimeMs=at,Owner=owner>=0?match.Players[owner].Label:"unowned",Parts=parts,Sources=sources,Shot=Path.GetFileName(shot)};
+    Check(parts>0,$"{name}: a recorded ability actor ({actor.ClassPath.Split('/').Last()}) is drawn from the native VFX bundle ({parts} parts)");
+   }
+   else facts["Ability"]="no long-lived recorded ability actor resolves in the shared VFX bundle";
+  }
+  // ---- the recording player's POV in that fight
+  w.SelectTab(1);w.SelectPlayer(home);w.SeekTo(t);await Settle(w);var f=w.Current;var pov=Path.Combine(root,name+"-fight-pov.png");await DollyVerification.CaptureAsync(w,pov);
+  Check(f is {Pov:not PovKind.None}&&f.Player==home,$"{name}: the recording player's POV in the fight is shown ({f?.Equipment})");facts["FightPov"]=new{f?.Equipment,f?.FirstPersonWeapon,Shot=Path.GetFileName(pov)};
+  // ---- Rendered shading: progressive path trace of the fight view (sun, sky, lamps and emissive from the map pack)
+  w.SelectTab(0);w.SeekTo(t);w.SetFreePoseForChecks(fightPose);await Settle(w);
+  var samples=StudioWindow.ViewportTraceSamples;StudioWindow.ViewportTraceSamples=64;var clock=System.Diagnostics.Stopwatch.StartNew();Exception? traceError=null;void Failed(Exception e)=>traceError=e;w.Gpu.ViewportTraceFailed+=Failed;
+  try
+  {
+   w.SetViewportMode(ViewportDisplayMode.Rendered);w.RestartViewportTraceForChecks();Check(w.Gpu.ViewportTraceActive,$"{name}: Rendered shading starts a progressive trace on this map");
+   for(var i=0;i<4800&&!w.Gpu.ViewportTraceDone&&w.GpuFailure is null&&traceError is null;i++)await Task.Delay(50);await Settle(w);if(traceError is not null)throw new InvalidDataException("Failed: Rendered shading on "+name+": "+traceError.Message);
+   var traced=await w.Gpu.CaptureGpuPixelsAsync().WaitAsync(TimeSpan.FromSeconds(30));var rendered=Path.Combine(root,name+"-fight-rendered.png");await DollyVerification.CaptureAsync(w,rendered);SavePng(traced.Pixels,traced.Width,traced.Height,Path.Combine(root,name+"-fight-rendered-viewport.png"));
+   var differ=0;for(var i=0;i<traced.Pixels.Length;i+=4)if(Differs(traced.Pixels,lit.Px,i))differ++;
+   facts["Rendered"]=new{Samples=StudioWindow.ViewportTraceSamples,w.Gpu.ViewportTraceDone,w.Gpu.ViewportTraceShown,Seconds=clock.Elapsed.TotalSeconds,w.Gpu.TraceTriangles,w.Gpu.TraceBvhNodes,w.Gpu.TraceBuildMs,DifferFromLit=differ,MeanLuma=MeanLuma(traced.Pixels),Shots=new[]{Path.GetFileName(rendered),name+"-fight-rendered-viewport.png"}};
+   Check(w.GpuFailure is null&&w.Gpu.ViewportTraceDone&&w.Gpu.ViewportTraceShown>=2&&differ>total/20,$"{name}: Rendered shading path-traces the map with its pack's lighting ({StudioWindow.ViewportTraceSamples} samples in {clock.Elapsed.TotalSeconds:F0} s, {w.Gpu.TraceTriangles:N0} triangles)");
+  }
+  finally{w.Gpu.ViewportTraceFailed-=Failed;w.SetViewportMode(ViewportDisplayMode.Lit);StudioWindow.ViewportTraceSamples=samples;await Settle(w);}
+  return facts;
  }
  // The Info text of the first replay before this pass (StudioWindow.ShowInfo at a19fb4b), with its fixed counts.
  static string PearlInfoText=>$"Recorded data, whole match (0:00–{TimelineInk.Clock(1016006)}): 9 rounds, 10 players, 70 kills.\n\n"+

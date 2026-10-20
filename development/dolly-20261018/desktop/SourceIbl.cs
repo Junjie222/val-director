@@ -19,7 +19,7 @@ static class SourceIbl
  // The map pack's "ibl" layer: raw PF_FloatRGBA mip 0 of the SkyLight cubemap, "face" texels per side (built-in Pitt: 64).
  public static Ibl Load(MapPack map)
  {
-  var layer=map.Layer("ibl")??throw new InvalidDataException("This map has no recovered sky cubemap.");var path=layer.Path;var Face=layer.Count(SourceIbl.Face);
+  var layer=map.Layer("ibl")??throw new InvalidDataException("This map has no recovered sky cubemap.");var path=layer.Path;var Face=layer.Int("face",layer.Count(SourceIbl.Face));
   if(Face is <4 or >512)throw new InvalidDataException("Sky cubemap face size is out of range.");
   if(ProjectSession.Hash(path)!=layer.Sha256)throw new InvalidDataException("Recovered sky cubemap changed.");
   var raw=File.ReadAllBytes(path);if(raw.Length!=Face*Face*6*8)throw new InvalidDataException("Sky cubemap size changed.");
