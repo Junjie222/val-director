@@ -307,9 +307,11 @@ def pack_atlas(sizes, used, width, max_height):
     return place, height, cell
 
 
-def atlas_levels(src, used, place, width, height, levels):
+def atlas_levels(src, used, place, width, height, levels, demote=None):
     """Copies each texture's raw DXT5 blocks per mip into the atlas levels (nothing decoded or re-encoded). A tile smaller
-    than one block at a level takes its 4x4 mip at the tile's block, as the Pearl pass."""
+    than one block at a level takes its 4x4 mip at the tile's block, as the Pearl pass. A texture demoted by d starts at its
+    mip d (budget fallback; d = 0 for every texture that fits)."""
+    demote = demote or {}
     out = []
     for level in range(levels):
         w, h = width >> level, height >> level
@@ -318,7 +320,7 @@ def atlas_levels(src, used, place, width, height, levels):
         for t in used:
             size = src.textures[t]['SizeX']
             x, y = place[t]
-            m = level
+            m = level + demote.get(t, 0)
             while (size >> m) < 4:
                 m -= 1
             data = src.mip_path(t, m).read_bytes()
@@ -333,7 +335,8 @@ def atlas_levels(src, used, place, width, height, levels):
     return out
 
 
-def check_textures(src, used, levels):
+def check_textures(src, used, levels, demote=None):
+    demote = demote or {}
     refused = {}
     for t in used:
         tx = src.textures[t]
@@ -346,7 +349,7 @@ def check_textures(src, used, levels):
             why = 'non-square'
         elif s & (s - 1) or s < 4:
             why = 'not a power of two'
-        elif not all(k in mips for k in range(levels) if (s >> k) >= 4) or not any((s >> k) == 4 for k in mips):
+        elif not all(k in mips for k in range(demote.get(t, 0), demote.get(t, 0) + levels) if (s >> k) >= 4) or not any((s >> k) == 4 for k in mips):
             why = 'missing mips'
         if why:
             refused[t] = why
@@ -372,10 +375,25 @@ def build_lightmaps(target, code, scene_glb, rows, src, layout_json, layout_bin,
         # needs it must first extend the tile rule (fold a non-square texture into the node scale/bias).
         raise SystemExit(f'unsupported lightmap textures: {refused}')
     width = atlas_max
-    place, height, cell = pack_atlas({t: src.textures[t]['SizeX'] for t in used}, used, width, atlas_max)
-    if place is None:
-        raise SystemExit(f'lightmap tiles need a {width}x{height} atlas; over the {atlas_max} budget')
-    lv = atlas_levels(src, used, place, width, height, levels)
+    # Budget: the atlas is at most atlas_max x atlas_max (the app loader takes 16384). Over it, the largest texture (then by
+    # name) is demoted to its next mip, one step at a time, down to 128 px: raw blocks of a smaller mip, never re-encoded;
+    # node scale/bias are normalized texture coordinates and stay valid. Every demotion is recorded in the evidence.
+    demote, needed = {}, None
+    while True:
+        sizes = {t: src.textures[t]['SizeX'] >> demote.get(t, 0) for t in used}
+        used = sorted(used, key=lambda t: (-sizes[t], t))
+        place, height, cell = pack_atlas(sizes, used, width, atlas_max)
+        needed = needed or height
+        if place is not None:
+            break
+        candidates = [t for t in used if sizes[t] > 128]
+        if not candidates:
+            raise SystemExit(f'lightmap tiles need a {width}x{needed} atlas even at 128 px; over the {atlas_max} budget')
+        demote[candidates[0]] = demote.get(candidates[0], 0) + 1
+    refused = check_textures(src, used, levels, demote)
+    if refused:
+        raise SystemExit(f'demoted lightmap textures lack mips: {refused}')
+    lv = atlas_levels(src, used, place, width, height, levels, demote)
     atlas = b''.join(lv)
     offsets, at = [], 0
     for b in lv:
@@ -384,12 +402,13 @@ def build_lightmaps(target, code, scene_glb, rows, src, layout_json, layout_bin,
     target.mkdir(parents=True)
     (target / 'lightmap-atlas.bin').write_bytes(atlas)
     (target / 'lightmap-uv.bin').write_bytes(uv)
-    tiles = {t: [place[t][0], place[t][1], src.textures[t]['SizeX']] for t in used}
+    tiles = {t: [place[t][0], place[t][1], sizes[t]] for t in used}
+    mip_sha = lambda t, k: [m for m in src.textures[t]['Mips'] if m['Mip'] == k][0]['Written']['Sha256']
     binding = dict(Note=f'Recovered UE4 HQ lightmaps (static {code} lighting). Raw DXT5 blocks repacked into one atlas; nothing re-encoded. Node transforms/UVs are source data; the shading formula follows UE4 HQ lightmap decode.',
                    SceneSha256=scene_sha, Atlas=dict(File='lightmap-atlas.bin', Sha256=hashlib.sha256(atlas).hexdigest(), Width=width, Height=height, Levels=levels,
                                                      LevelOffsets=offsets, LevelBytes=[len(b) for b in lv]),
                    Uv=dict(File='lightmap-uv.bin', Sha256=hashlib.sha256(uv).hexdigest(), Floats=uv_floats),
-                   Textures={t: dict(Tile=tiles[t], SourceSha256Mip0=[m for m in src.textures[t]['Mips'] if m['Mip'] == 0][0]['Written']['Sha256']) for t in used},
+                   Textures={t: dict(Tile=tiles[t], SourceSha256Mip0=mip_sha(t, demote.get(t, 0))) for t in used},
                    Coefficients=coefs, Meshes={str(k): v for k, v in meshes.items()},
                    Nodes={str(k): [r['c'], *tiles[r['t']], *r['s'], *r['b']] for k, r in sorted(node_rows.items())})
     (target / 'lightmap-bindings.json').write_text(json.dumps(binding, separators=(',', ':')))
@@ -402,6 +421,7 @@ def build_lightmaps(target, code, scene_glb, rows, src, layout_json, layout_bin,
     return dict(scene_glb=str(scene_glb), scene_sha256=scene_sha, join_rows=len(rows), nodes=len(node_rows), meshes=len(meshes), coefficients=len(coefs),
                 textures=len(used), texture_sizes={str(k): v for k, v in sorted(size_hist.items())}, stats=stats,
                 unbound_examples={k: v[:20] for k, v in reasons.items()}, bound_by_level=dict(sorted(per_level.items(), key=lambda x: str(x[0]))),
+                demoted={t: dict(steps=d, source_size=src.textures[t]['SizeX'], tile_size=sizes[t]) for t, d in demote.items()}, atlas_height_needed_without_demotion=needed,
                 atlas=dict(width=width, height=height, cell=cell, levels=levels, bytes=len(atlas), level0_bytes=len(lv[0]),
                            tile_area_pixels=tile_area, fill=tile_area / (width * height)),
                 uv=dict(floats=uv_floats, bytes=len(uv)), files={f.name: dict(bytes=f.stat().st_size, sha256=sha256(f)) for f in sorted(target.iterdir())})
@@ -528,6 +548,40 @@ def dxt5_png(level_bytes, width, height, path):
     Path(path).write_bytes(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(raw, 6)) + chunk(b'IEND', b''))
 
 
+def check_tiles(b, levels, src, add):
+    """Tiles inside the atlas, non-overlapping, and at every level whose tile is >= 4 px byte-identical to the source mip of
+    that size (the top mip is mip 0 unless the budget demoted the texture)."""
+    w = b['Atlas']['Width']
+    tiles = {t: v['Tile'] for t, v in b['Textures'].items()}
+    rects = sorted((x, y, s, t) for t, (x, y, s) in tiles.items())
+    overlap = [(r1[3], r2[3]) for i, r1 in enumerate(rects) for r2 in rects[i + 1:i + 40] if r1[0] < r2[0] + max(r2[2], 8) and r2[0] < r1[0] + max(r1[2], 8) and r1[1] < r2[1] + max(r2[2], 8) and r2[1] < r1[1] + max(r1[2], 8)]
+    outside = [t for t, (x, y, s) in tiles.items() if x < 0 or y < 0 or x + max(s, 8) > w or y + max(s, 8) > b['Atlas']['Height']]
+    add('tiles inside the atlas and not overlapping', not overlap and not outside, dict(overlap=overlap[:5], outside=outside[:5]))
+    blocks_ok, blocks_checked, mismatched = 0, 0, []
+    for t, (x, y, s) in tiles.items():
+        tx = src.textures.get(t)
+        if tx is None:
+            mismatched.append((t, 'not in dump'))
+            continue
+        base = [m['Mip'] for m in tx['Mips'] if (tx['SizeX'] >> m['Mip']) == s]  # the tile's top mip (0 unless demoted)
+        if not base or [m for m in tx['Mips'] if m['Mip'] == base[0]][0]['Written']['Sha256'] != b['Textures'][t]['SourceSha256Mip0']:
+            mismatched.append((t, 'top mip sha'))
+            continue
+        for level in range(b['Atlas']['Levels']):
+            if (s >> level) < 4:
+                continue
+            n = (s >> level) // 4
+            bw = (w >> level) // 4
+            view = memoryview(levels[level])
+            got = b''.join(view[(((y >> level) // 4 + r) * bw + (x >> level) // 4) * 16:(((y >> level) // 4 + r) * bw + (x >> level) // 4) * 16 + n * 16] for r in range(n))
+            blocks_checked += 1
+            if hashlib.sha256(got).hexdigest() == [m for m in tx['Mips'] if m['Mip'] == base[0] + level][0]['Written']['Sha256']:
+                blocks_ok += 1
+            else:
+                mismatched.append((t, level))
+    add('every tile at every level whose tile is >= 4 px equals the source mip byte for byte', not mismatched and blocks_ok == blocks_checked, dict(checked=blocks_checked, mismatched=mismatched[:10]))
+
+
 def check_app_format(folder, scene_sha, checks):
     """The SourceLightmaps.Load rules (desktop/SourceLightmaps.cs), re-implemented: returns the parsed bindings."""
     folder = Path(folder)
@@ -558,7 +612,7 @@ def check_app_format(folder, scene_sha, checks):
 
 def verify(out, map_path):
     """lighting-verify: re-reads both products and checks them against the app loader's rules, the dumped sources and the scene."""
-    out = Path(out)
+    out = Path(out).resolve()
     code = map_path.rstrip('/').split('/')[-1]
     folder = out / 'lighting' / 'source-lightmaps'
     scene = out / 'scene' / f'{code.lower()}-world.glb'
@@ -583,30 +637,7 @@ def verify(out, map_path):
     levels = [atlas[o:o + n] for o, n in zip(b['Atlas']['LevelOffsets'], b['Atlas']['LevelBytes'])]
     # tiles: inside, non-overlapping, and holding exactly the source mips' raw blocks
     tiles = {t: v['Tile'] for t, v in b['Textures'].items()}
-    rects = sorted((x, y, s, t) for t, (x, y, s) in tiles.items())
-    overlap = [(r1[3], r2[3]) for i, r1 in enumerate(rects) for r2 in rects[i + 1:i + 40] if r1[0] < r2[0] + max(r2[2], 8) and r2[0] < r1[0] + max(r1[2], 8) and r1[1] < r2[1] + max(r2[2], 8) and r2[1] < r1[1] + max(r1[2], 8)]
-    add('tiles do not overlap', not overlap, overlap[:5])
-    blocks_ok, blocks_checked, mismatched = 0, 0, []
-    for t, (x, y, s) in tiles.items():
-        tx = src.textures.get(t)
-        if tx is None:
-            mismatched.append((t, 'not in dump'))
-            continue
-        if [m for m in tx['Mips'] if m['Mip'] == 0][0]['Written']['Sha256'] != b['Textures'][t]['SourceSha256Mip0']:
-            mismatched.append((t, 'mip0 sha'))
-        for level in range(b['Atlas']['Levels']):
-            if (s >> level) < 4:
-                continue
-            n = (s >> level) // 4
-            bw = (w >> level) // 4
-            view = memoryview(levels[level])
-            got = b''.join(view[(((y >> level) // 4 + r) * bw + (x >> level) // 4) * 16:(((y >> level) // 4 + r) * bw + (x >> level) // 4) * 16 + n * 16] for r in range(n))
-            blocks_checked += 1
-            if hashlib.sha256(got).hexdigest() == [m for m in tx['Mips'] if m['Mip'] == level][0]['Written']['Sha256']:
-                blocks_ok += 1
-            else:
-                mismatched.append((t, level))
-    add('every tile at every level whose tile is >= 4 px equals the source mip byte for byte', not mismatched and blocks_ok == blocks_checked, dict(checked=blocks_checked, mismatched=mismatched[:10]))
+    check_tiles(b, levels, src, add)
     # nodes: independent recomputation from evidence + registries (no shared join code)
     comps = census_components(census)
     coef = b['Coefficients']
