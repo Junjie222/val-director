@@ -21,9 +21,23 @@ import time
 from array import array
 from pathlib import Path
 
-from mk_common import BUNDLE, PAKS, USMAP, HERE, log, read_json, run_locked, sha256, valorant_named_processes, valorant_running, write_json
+from mk_common import BUNDLE, PAKS, USMAP, HERE, TASK5, log, read_json, run_locked, sha256, valorant_named_processes, valorant_running, write_json
 
 MAP_BUILTDATA = Path(os.environ.get('MVM_MAP_BUILTDATA', str(HERE / 'MapBuiltData' / 'bin' / 'Release' / 'net10.0' / 'MapBuiltData.exe')))
+ATLAS_CHECK = Path(os.environ.get('MVM_ATLAS_CHECK', str(HERE / 'AtlasCheck' / 'bin' / 'Release' / 'net10.0' / 'AtlasCheck.exe')))
+# the Studio build whose OpenTK/GLFW binaries AtlasCheck loads (the same ones the app uploads its atlas with)
+APP_BIN = Path(os.environ.get('MVM_APP_BIN', str(TASK5 / 'native-vfx-pass-20261019' / 'build' / 'desktop' / 'bin' / 'Release' / 'net10.0-windows')))
+
+
+def gpu_check(folder, report):
+    """AtlasCheck under run-locked (GPU mutex): the app's upload calls on a hidden GL 4.6 context, every level read back and
+    compared with the file. Returns its report, or None when AtlasCheck or the app binaries are absent."""
+    if Path(report).exists():
+        return read_json(report)
+    if not ATLAS_CHECK.exists() or not APP_BIN.exists():
+        return None
+    run_locked(ATLAS_CHECK, [APP_BIN, folder, report], 15)
+    return read_json(report) if Path(report).exists() else None
 
 
 def builtdata(out, map_path):
@@ -553,6 +567,14 @@ def verify(out, map_path):
     scene_sha = sha256(scene)
     doc = scene_doc(scene)
     b, floats = check_app_format(folder, scene_sha, checks)
+    skipped = []
+    g = gpu_check(folder, out / 'lighting' / f"atlas-gpu-check-{b['Atlas']['Sha256'][:12]}.json")
+    if g is None:
+        skipped.append('GPU upload check: AtlasCheck.exe or the app binaries are absent (build AtlasCheck/build.ps1)')
+    else:
+        add('GPU accepts the atlas as the app uploads it (DXT5 per level) and returns every level byte for byte',
+            g['ExitCode'] == 0 and g['Atlas']['FileSha256MatchesBindings'] and all(l['Identical'] for l in g['Levels']) and len(g['Levels']) == b['Atlas']['Levels'],
+            dict(renderer=g['Gl']['Renderer'], version=g['Gl']['Version'], max_texture_size=g['Gl']['MaxTextureSize'], errors=g['Errors']))
     src = Sources(out)
     evidence = read_json(out / 'scene' / f'{code.lower()}-world.evidence.json')
     census = read_json(out / 'census' / 'census.json')
@@ -680,7 +702,7 @@ def verify(out, map_path):
     preview = out / 'lighting' / f'atlas-level{preview_level}-dxt5-rgb.png'
     if not preview.exists():
         dxt5_png(levels[preview_level], w >> preview_level, h >> preview_level, preview)
-    result = dict(schema='mapkit-lighting-verification/1', map=map_path, passed=sum(c['passed'] for c in checks), of=len(checks), coverage=coverage,
+    result = dict(schema='mapkit-lighting-verification/1', map=map_path, passed=sum(c['passed'] for c in checks), of=len(checks), skipped=skipped, coverage=coverage,
                   lights=mobility, preview_png=str(preview), checks=checks)
     path = out / 'lighting' / 'verification.json'
     write_json(path, result, overwrite=True)  # the current verdict (like the geometry verify); rerun after any change
