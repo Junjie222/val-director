@@ -1,0 +1,751 @@
+"""mapkit lighting: the baked UE4 lighting of any VALORANT map in the app's SourceLightmaps / source-volume formats (stdlib only).
+
+Stages (each resumable; finished products are kept and refused for overwrite):
+    builtdata  MapBuiltData.exe under run-locked.ps1 -> <out>/builtdata/ (every level's MapBuildDataRegistry as JSON, the raw
+               serialized mips of every BuiltData texture, the levels' light components)
+    lightmaps  scene node -> (map, owner, component, instance) -> LOD0 MapBuildDataId -> MeshBuildData; the used DXT5 lightmap
+               textures are repacked block for block into one atlas -> <out>/lighting/source-lightmaps/ (app format)
+    volume     HighQualitySamples (SH3 RGB) of every always-loaded level -> <out>/lighting/source-volume/ (app format)
+    lighting-verify   independent re-read of both products against the app loader's rules and the dumped sources
+    lighting-compare  (validation map) regenerates both from a reference scene and compares with the app's existing data
+
+The join, coefficient layout, atlas packing and volume layout reproduce lightmap-pass-20261017/build_lightmap_data.py and
+volume-lighting-pass-20261017/build_volume_data.py (the Pearl passes the app ships); see README "Lighting".
+Does not: decode, filter or re-encode texture blocks; infer light that is not in the registries; render; change the app."""
+import hashlib
+import json
+import math
+import os
+import struct
+import time
+from array import array
+from pathlib import Path
+
+from mk_common import BUNDLE, PAKS, USMAP, HERE, log, read_json, run_locked, sha256, valorant_named_processes, valorant_running, write_json
+
+MAP_BUILTDATA = Path(os.environ.get('MVM_MAP_BUILTDATA', str(HERE / 'MapBuiltData' / 'bin' / 'Release' / 'net10.0' / 'MapBuiltData.exe')))
+
+
+def builtdata(out, map_path):
+    """Dumps every census level's BuiltData (and light components) once; returns the builtdata.json document."""
+    out = Path(out)
+    target = out / 'builtdata'
+    if (target / 'builtdata.json').exists():
+        doc = read_json(target / 'builtdata.json')
+        if doc.get('Map') != map_path:
+            raise SystemExit(f'{target} belongs to {doc.get("Map")}, not {map_path}')
+        log('builtdata exists:', doc['Counts'])
+        return doc
+    if target.exists():
+        n = 1
+        while (out / f'builtdata.incomplete-{n}').exists():
+            n += 1
+        target.rename(out / f'builtdata.incomplete-{n}')
+    if not MAP_BUILTDATA.exists():
+        raise SystemExit(f'MapBuiltData.exe missing: build it with {HERE / "MapBuiltData" / "build.ps1"}')
+    census = read_json(out / 'census' / 'census.json')
+    if census.get('Map') != map_path:
+        raise SystemExit('census belongs to another map')
+    levels = [l['Package'] for l in census['Levels'] if not l.get('Error')]
+    request = out / 'builtdata-levels.json'
+    if request.exists():
+        if read_json(request)['levels'] != levels:
+            raise SystemExit(f'{request} lists other levels than the census; move it aside')
+    else:
+        write_json(request, dict(schema='mapkit-builtdata-levels/1', map=map_path, levels=levels))
+    for attempt in range(4):
+        # The tool refuses any *VALORANT* process, which includes the Studio app (VALORANT-MVM-*.exe) under another stream's
+        # checks; the game itself makes run_locked refuse. Wait for non-game processes to exit, then run.
+        waited = 0
+        while valorant_named_processes() and not valorant_running() and waited < 1800:
+            time.sleep(30)
+            waited += 30
+        if waited:
+            log(f'waited {waited} s for a non-game VALORANT* process')
+        code, lines = run_locked(MAP_BUILTDATA, [BUNDLE, PAKS, USMAP, request, target], 30)
+        if not any('REFUSED' in l for l in lines) or valorant_running():
+            break
+        if target.exists() and not (target / 'builtdata.json').exists():
+            target.rename(out / f'builtdata.refused-{attempt + 1}-{int(time.time())}')
+    n = 1
+    while (out / f'builtdata-run-{n}.log').exists():
+        n += 1
+    (out / f'builtdata-run-{n}.log').write_text('\n'.join(lines), encoding='utf-8')
+    if not (target / 'builtdata.json').exists():
+        raise SystemExit(f'builtdata failed (exit {code}); see {out / f"builtdata-run-{n}.log"}')
+    doc = read_json(target / 'builtdata.json')
+    log(f'builtdata exit {code}:', doc['Counts'])
+    return doc
+
+
+# ---------------------------------------------------------------------------------------------------------------- sources
+def texture_key(object_name):
+    """"LightMapTexture2D'Rook_Art_Mid_BuiltData:HQ_Lightmap0_35'" -> 'Rook_Art_Mid_BuiltData:HQ_Lightmap0_35'."""
+    return object_name[object_name.index("'") + 1:-1]
+
+
+class Sources:
+    """The dumped BuiltData of one map: MeshBuildData by MapBuildDataId, texture inventory, registries by level."""
+
+    def __init__(self, out):
+        self.folder = Path(out) / 'builtdata'
+        self.doc = read_json(self.folder / 'builtdata.json')
+        if self.doc.get('ExitCode') not in (0, 1) or self.doc['Archives'].get('Refused') or self.doc['Archives'].get('Fatal'):
+            raise SystemExit('builtdata dump did not complete; rerun the builtdata stage')
+        self.mesh = {}          # id -> MeshBuildData entry
+        self.mesh_level = {}    # id -> level package
+        self.duplicates = []
+        self.textures = {}      # 'Pkg_BuiltData:Export' -> texture row (+ 'Level')
+        self.registries = {}    # level package -> registry JSON path
+        for lv in self.doc['Levels']:
+            reg = lv.get('Registry')
+            stem = lv['BuiltData'].rsplit('/', 1)[-1][:-len('.uasset')]
+            for t in lv.get('Textures') or []:
+                self.textures[f"{stem}:{t['Export']}"] = dict(t, Level=lv['Level'])
+            if not reg:
+                continue
+            self.registries[lv['Level']] = self.folder / reg['Written']['File']
+            for k, v in (self.registry(lv['Level']).get('MeshBuildData') or {}).items():
+                if k in self.mesh and self.mesh[k] != v:
+                    self.duplicates.append(k)
+                self.mesh[k] = v
+                self.mesh_level[k] = lv['Level']
+
+    def registry(self, level):
+        return read_json(self.registries[level])
+
+    def mip_path(self, key, m):
+        rows = [x for x in self.textures[key]['Mips'] if x['Mip'] == m]
+        return self.folder / rows[0]['Written']['File']
+
+
+def scene_doc(glb):
+    with open(glb, 'rb') as f:
+        head = f.read(20)
+        if struct.unpack_from('<I', head, 0)[0] != 0x46546C67:
+            raise SystemExit(f'{glb} is not a GLB')
+        return json.loads(f.read(struct.unpack_from('<I', head, 12)[0]))
+
+
+def primitive_vertex_counts(doc):
+    """(mesh, primitive) -> POSITION count: the app checks every leaf's source vertex index against the UV range count."""
+    return {(mi, pi): doc['accessors'][p['attributes']['POSITION']]['count'] for mi, m in enumerate(doc['meshes']) for pi, p in enumerate(m['primitives'])}
+
+
+def census_components(census):
+    """(level basename, owner, component) -> census component (the key the scene extras and the Pearl join use)."""
+    rows = {}
+    for c in census['Components']:
+        if c.get('Error'):
+            continue
+        rows.setdefault((c['Level'].rsplit('/', 1)[-1], c['Owner'], c['Component']), c)
+    return rows
+
+
+def join_rows_from_extras(doc, census):
+    """Join rows for a scene whose nodes carry mvmSource* extras (the Pearl app scene): node order, census components."""
+    comps = census_components(census)
+    meshes = census['Meshes']
+    rows = []
+    for ni, nd in enumerate(doc['nodes']):
+        e = nd.get('extras') or {}
+        if 'mvmSourceMap' not in e or 'mesh' not in nd:
+            continue
+        c = comps.get((e['mvmSourceMap'].rsplit('/', 1)[-1], e['mvmSourceOwner'], e['mvmSourceComponent']))
+        mesh = meshes.get(c['Mesh']) if c and c.get('Mesh') else None
+        rows.append(dict(node=ni, mesh=nd['mesh'], instance=e.get('mvmInstanceIndex'), level=c['Level'] if c else None,
+                         ids=(c or {}).get('MapBuildDataIds') or [], instance_count=(c or {}).get('InstanceCount'),
+                         mesh_package=(c or {}).get('Mesh'), coord=None if not mesh or mesh.get('Error') else mesh.get('LightMapCoordinateIndex')))
+    return rows
+
+
+def join_rows_from_evidence(doc, evidence, census):
+    """Join rows for a mapkit scene from its evidence (map_build_data_ids, lightmap_coordinate_index per placement)."""
+    comps = census_components(census)
+    rows = []
+    for p in evidence['placements']:
+        c = comps.get((p['map_package'].rsplit('/', 1)[-1], p['owner'], p['component']))
+        nd = doc['nodes'][p['node']]
+        if (nd.get('extras') or {}).get('mvmSourceComponent') != p['component'] or 'mesh' not in nd:
+            raise SystemExit(f'scene node {p["node"]} does not match its evidence row')
+        if c is not None and (c.get('MapBuildDataIds') or []) != (p.get('map_build_data_ids') or []):
+            raise SystemExit(f'scene node {p["node"]}: evidence MapBuildDataIds differ from the census')
+        rows.append(dict(node=p['node'], mesh=nd['mesh'], instance=p['instance_index'], level=p['map_package'], ids=p.get('map_build_data_ids') or [],
+                         instance_count=(c or {}).get('InstanceCount'), mesh_package=p['mesh'], coord=p.get('lightmap_coordinate_index')))
+    return rows
+
+
+# ---------------------------------------------------------------------------------------------------------------- lightmaps
+def bind_nodes(rows, src):
+    """Node -> lightmap binding, as lightmap-pass-20261017/build_lightmap_data.py: LOD0 MapBuildDataId -> MeshBuildData.LightMap;
+    an ISM/HISM instance takes its PerInstanceLightmapData bias in place of the component bias. Returns (node_rows, mesh_coord,
+    coefs, stats, reasons) with coefficient rows in first-use order."""
+    stats, reasons = {}, {}
+
+    def count(k, node=None):
+        stats[k] = stats.get(k, 0) + 1
+        if node is not None:
+            reasons.setdefault(k, []).append(node)
+    node_rows, mesh_coord, coef_index, coefs = {}, {}, {}, []
+    for r in rows:
+        if not r['ids'] or r['coord'] is None:
+            count('no component/mesh data', r['node'])
+            continue
+        entry = src.mesh.get(r['ids'][0])
+        lm = (entry or {}).get('LightMap')
+        if not lm or not lm['Textures'][0]:
+            count('no lightmap', r['node'])
+            continue
+        tex = texture_key(lm['Textures'][0]['ObjectName'])
+        if tex not in src.textures:
+            count('texture not dumped', r['node'])
+            continue
+        per = entry.get('PerInstanceLightmapData') or []
+        sx, sy = lm['CoordinateScale']['X'], lm['CoordinateScale']['Y']
+        bx, by = lm['CoordinateBias']['X'], lm['CoordinateBias']['Y']
+        if r['instance_count'] is not None:
+            if len(per) != r['instance_count']:
+                count('instance count mismatch', r['node'])
+                continue
+            b = per[r['instance']]['LightmapUVBias']
+            count('instanced (component bias %s)' % ('zero' if bx == 0 and by == 0 else 'nonzero'))
+            bx, by = b['X'], b['Y']
+        prev = mesh_coord.setdefault(r['mesh'], (r['mesh_package'], r['coord']))
+        if prev != (r['mesh_package'], r['coord']):
+            count('mesh shared by different packages', r['node'])
+            continue
+        cid = r['ids'][0]
+        if cid not in coef_index:
+            coef_index[cid] = len(coefs)
+            v = lambda a, i: [a[i]['X'], a[i]['Y'], a[i]['Z'], a[i]['W']]
+            coefs.append(v(lm['ScaleVectors'], 0) + v(lm['ScaleVectors'], 1) + v(lm['AddVectors'], 0) + v(lm['AddVectors'], 1))
+        node_rows[r['node']] = dict(c=coef_index[cid], t=tex, s=[sx, sy], b=[bx, by], id=cid, level=r['level'], mesh=r['mesh'])
+    return node_rows, mesh_coord, coefs, stats, reasons
+
+
+def select_uv(mesh_coord, node_rows, layout, uv_floats, vertex_counts, stats):
+    """Lightmap UV ranges for the meshes the bound nodes use, from a Uv+Meshes layout (mapkit sidecar or an app folder),
+    re-concatenated in mesh order. Drops nodes whose mesh has no UV range (as the Pearl pass) and refuses a range whose
+    vertex count differs from the scene primitive (the app throws on a leaf whose source index exceeds its range)."""
+    chunks, meshes, floats = [], {}, 0
+    for mi, _ in sorted(mesh_coord.items()):
+        rows = []
+        for pi, offset, n in layout.get(str(mi), []):
+            if vertex_counts.get((mi, pi)) != n:
+                stats['uv range vertex count differs from scene primitive'] = stats.get('uv range vertex count differs from scene primitive', 0) + 1
+                continue
+            part = uv_floats[offset:offset + 2 * n]
+            if len(part) != 2 * n or not all(math.isfinite(x) for x in part):
+                raise SystemExit(f'lightmap UV range of mesh {mi} primitive {pi} is invalid')
+            chunks.append(part.tobytes())
+            rows.append([pi, floats, n])
+            floats += 2 * n
+        if rows:
+            meshes[mi] = rows
+    for ni in [n for n, r in node_rows.items() if r['mesh'] not in meshes]:
+        del node_rows[ni]
+        stats['node without uv'] = stats.get('node without uv', 0) + 1
+    return b''.join(chunks), floats, meshes
+
+
+def pack_atlas(sizes, used, width, max_height):
+    """Buddy-packs square power-of-two tiles (largest first) into CELL-sized cells of a width-wide atlas, as the Pearl pass.
+    The height is the smallest multiple of CELL that holds the tile area (CELL = 2048, or the largest tile). Buddy packing of
+    power-of-two squares sorted largest first leaves no holes, so the area bound is exact."""
+    cell = max([2048] + [sizes[t] for t in used])
+    if width % cell or cell > width:
+        raise SystemExit(f'atlas width {width} is not a multiple of the cell {cell}')
+    area = sum(max(sizes[t], 8) ** 2 for t in used)
+    rows_needed = -(-area // (cell * cell) // (width // cell))
+    height = rows_needed * cell
+    if height > max_height:
+        return None, height, cell
+    free = {cell: [(x, y) for y in range(0, height, cell) for x in range(0, width, cell)]}
+    place = {}
+
+    def take(size):
+        if free.get(size):
+            return free[size].pop(0)
+        if size >= cell:
+            raise SystemExit('atlas full')
+        x, y = take(size * 2)
+        free.setdefault(size, []).extend([(x + size, y), (x, y + size), (x + size, y + size)])
+        return (x, y)
+    for t in used:
+        place[t] = take(max(sizes[t], 8))
+    return place, height, cell
+
+
+def atlas_levels(src, used, place, width, height, levels):
+    """Copies each texture's raw DXT5 blocks per mip into the atlas levels (nothing decoded or re-encoded). A tile smaller
+    than one block at a level takes its 4x4 mip at the tile's block, as the Pearl pass."""
+    out = []
+    for level in range(levels):
+        w, h = width >> level, height >> level
+        bw, bh = max(w // 4, 1), max(h // 4, 1)
+        buf = bytearray(bw * bh * 16)
+        for t in used:
+            size = src.textures[t]['SizeX']
+            x, y = place[t]
+            m = level
+            while (size >> m) < 4:
+                m -= 1
+            data = src.mip_path(t, m).read_bytes()
+            n = max((size >> m) // 4, 1)
+            if len(data) != n * n * 16:
+                raise SystemExit(f'{t} mip {m}: {len(data)} bytes, expected {n * n * 16}')
+            by0, bx0 = (y >> level) // 4, (x >> level) // 4
+            for r in range(n):
+                at = ((by0 + r) * bw + bx0) * 16
+                buf[at:at + n * 16] = data[r * n * 16:(r + 1) * n * 16]
+        out.append(bytes(buf))
+    return out
+
+
+def check_textures(src, used, levels):
+    refused = {}
+    for t in used:
+        tx = src.textures[t]
+        s = tx['SizeX']
+        mips = {m['Mip'] for m in tx['Mips']}
+        why = None
+        if tx['PixelFormat'] != 'PF_DXT5':
+            why = 'pixel format ' + str(tx['PixelFormat'])
+        elif tx['SizeX'] != tx['SizeY']:
+            why = 'non-square'
+        elif s & (s - 1) or s < 4:
+            why = 'not a power of two'
+        elif not all(k in mips for k in range(levels) if (s >> k) >= 4) or not any((s >> k) == 4 for k in mips):
+            why = 'missing mips'
+        if why:
+            refused[t] = why
+    return refused
+
+
+def build_lightmaps(target, code, scene_glb, rows, src, layout_json, layout_bin, atlas_max=16384, levels=6):
+    """Writes target/{lightmap-atlas.bin, lightmap-uv.bin, lightmap-bindings.json} in the app's SourceLightmaps format and
+    returns the evidence dict. Refuses an existing target."""
+    target = Path(target)
+    if target.exists():
+        raise SystemExit(f'{target} exists; refusing to overwrite')
+    scene_sha = sha256(scene_glb)
+    doc = scene_doc(scene_glb)
+    node_rows, mesh_coord, coefs, stats, reasons = bind_nodes(rows, src)
+    uv_all = array('f')
+    uv_all.frombytes(Path(layout_bin).read_bytes())
+    uv, uv_floats, meshes = select_uv(mesh_coord, node_rows, layout_json['Meshes'], uv_all, primitive_vertex_counts(doc), stats)
+    used = sorted({r['t'] for r in node_rows.values()}, key=lambda t: (-src.textures[t]['SizeX'], t))
+    refused = check_textures(src, used, levels)
+    if refused:
+        # Not met on Pearl or Corrode (every used lightmap is a square power-of-two DXT5 with a full mip chain). A map that
+        # needs it must first extend the tile rule (fold a non-square texture into the node scale/bias).
+        raise SystemExit(f'unsupported lightmap textures: {refused}')
+    width = atlas_max
+    place, height, cell = pack_atlas({t: src.textures[t]['SizeX'] for t in used}, used, width, atlas_max)
+    if place is None:
+        raise SystemExit(f'lightmap tiles need a {width}x{height} atlas; over the {atlas_max} budget')
+    lv = atlas_levels(src, used, place, width, height, levels)
+    atlas = b''.join(lv)
+    offsets, at = [], 0
+    for b in lv:
+        offsets.append(at)
+        at += len(b)
+    target.mkdir(parents=True)
+    (target / 'lightmap-atlas.bin').write_bytes(atlas)
+    (target / 'lightmap-uv.bin').write_bytes(uv)
+    tiles = {t: [place[t][0], place[t][1], src.textures[t]['SizeX']] for t in used}
+    binding = dict(Note=f'Recovered UE4 HQ lightmaps (static {code} lighting). Raw DXT5 blocks repacked into one atlas; nothing re-encoded. Node transforms/UVs are source data; the shading formula follows UE4 HQ lightmap decode.',
+                   SceneSha256=scene_sha, Atlas=dict(File='lightmap-atlas.bin', Sha256=hashlib.sha256(atlas).hexdigest(), Width=width, Height=height, Levels=levels,
+                                                     LevelOffsets=offsets, LevelBytes=[len(b) for b in lv]),
+                   Uv=dict(File='lightmap-uv.bin', Sha256=hashlib.sha256(uv).hexdigest(), Floats=uv_floats),
+                   Textures={t: dict(Tile=tiles[t], SourceSha256Mip0=[m for m in src.textures[t]['Mips'] if m['Mip'] == 0][0]['Written']['Sha256']) for t in used},
+                   Coefficients=coefs, Meshes={str(k): v for k, v in meshes.items()},
+                   Nodes={str(k): [r['c'], *tiles[r['t']], *r['s'], *r['b']] for k, r in sorted(node_rows.items())})
+    (target / 'lightmap-bindings.json').write_text(json.dumps(binding, separators=(',', ':')))
+    per_level, size_hist = {}, {}
+    for r in node_rows.values():
+        per_level[r['level']] = per_level.get(r['level'], 0) + 1
+    for t in used:
+        size_hist[src.textures[t]['SizeX']] = size_hist.get(src.textures[t]['SizeX'], 0) + 1
+    tile_area = sum(s[2] ** 2 for s in tiles.values())
+    return dict(scene_glb=str(scene_glb), scene_sha256=scene_sha, join_rows=len(rows), nodes=len(node_rows), meshes=len(meshes), coefficients=len(coefs),
+                textures=len(used), texture_sizes={str(k): v for k, v in sorted(size_hist.items())}, stats=stats,
+                unbound_examples={k: v[:20] for k, v in reasons.items()}, bound_by_level=dict(sorted(per_level.items(), key=lambda x: str(x[0]))),
+                atlas=dict(width=width, height=height, cell=cell, levels=levels, bytes=len(atlas), level0_bytes=len(lv[0]),
+                           tile_area_pixels=tile_area, fill=tile_area / (width * height)),
+                uv=dict(floats=uv_floats, bytes=len(uv)), files={f.name: dict(bytes=f.stat().st_size, sha256=sha256(f)) for f in sorted(target.iterdir())})
+
+
+def lightmaps(out, map_path, atlas_max=16384):
+    """The lightmaps stage for a mapkit scene (<out>/scene/<code>-world.glb with its lightmap-UV sidecar and evidence)."""
+    out = Path(out)
+    code = map_path.rstrip('/').split('/')[-1]
+    product = out / 'lighting' / 'source-lightmaps'
+    evidence_path = out / 'lighting' / 'lightmap-evidence.json'
+    if (product / 'lightmap-bindings.json').exists() and evidence_path.exists():
+        log('lightmaps exist:', read_json(evidence_path)['summary'])
+        return
+    if product.exists():
+        n = 1
+        while (out / 'lighting' / f'source-lightmaps.incomplete-{n}').exists():
+            n += 1
+        product.rename(out / 'lighting' / f'source-lightmaps.incomplete-{n}')
+    scene = out / 'scene' / f'{code.lower()}-world.glb'
+    layout_json = read_json(out / 'scene' / f'{code.lower()}-world.lightmap-uv.json')
+    if layout_json['SceneSha256'] != sha256(scene):
+        raise SystemExit('lightmap-UV sidecar belongs to another scene')
+    layout_bin = out / 'scene' / layout_json['Uv']['File']
+    if sha256(layout_bin) != layout_json['Uv']['Sha256']:
+        raise SystemExit('lightmap-UV sidecar bin changed')
+    evidence = read_json(out / 'scene' / f'{code.lower()}-world.evidence.json')
+    census = read_json(out / 'census' / 'census.json')
+    src = Sources(out)
+    if src.duplicates:
+        raise SystemExit(f'{len(src.duplicates)} MapBuildDataIds differ between registries')
+    rows = join_rows_from_evidence(scene_doc(scene), evidence, census)
+    ev = build_lightmaps(product, code, scene, rows, src, layout_json, layout_bin, atlas_max)
+    summary = dict(nodes=ev['nodes'], of=len(rows), textures=ev['textures'], atlas=f"{ev['atlas']['width']}x{ev['atlas']['height']}",
+                   atlas_mib=round(ev['atlas']['bytes'] / 2 ** 20, 1), coefficients=ev['coefficients'], stats=ev['stats'])
+    write_json(evidence_path, dict(schema='mapkit-lightmaps/1', map=map_path, summary=summary, budget=dict(
+        atlas_max_edge=atlas_max, app_loader_max_edge=16384, gpu_bytes_dxt5_with_mips=ev['atlas']['bytes'],
+        app_peak_ram_bytes_estimate=2 * ev['atlas']['bytes'],
+        note='The app reads the atlas file whole (File.ReadAllBytes) and copies each level into its own array before upload, so peak managed memory is about twice the file; the GPU holds one DXT5 copy with mips.'),
+        sources=dict(builtdata=str(src.folder / 'builtdata.json'), builtdata_sha256=sha256(src.folder / 'builtdata.json'), uv_sidecar=layout_json['Uv']['Sha256']), **ev))
+    log('lightmaps:', summary)
+
+
+# ---------------------------------------------------------------------------------------------------------------- volume
+FLOATS_PER_SAMPLE = 31  # x, y, z (UE cm), radius, SH3 R0..8, G0..8, B0..8 (FSHVectorRGB3 incident lighting), float32
+
+
+def volume_rows(registry):
+    """HighQualitySamples of one MapBuildDataRegistry as 31-float rows, as volume-lighting-pass-20261017/build_volume_data.py."""
+    rows = []
+    for v in (registry.get('LevelPrecomputedLightVolumeBuildData') or {}).values():
+        if v.get('NumSHSamples') != 9:
+            raise SystemExit(f'volume NumSHSamples {v.get("NumSHSamples")} (expected 9: SH3)')
+        for s in v.get('HighQualitySamples', []):
+            p, sh = s['Position'], s['Lighting']
+            if len(sh) != 3 or any(len(c) != 9 for c in sh):
+                raise SystemExit('volume sample is not SH3 RGB')
+            rows.append([p['X'], p['Y'], p['Z'], s['Radius']] + sh[0] + sh[1] + sh[2])
+    return rows
+
+
+def pack_rows(rows):
+    return b''.join(struct.pack('<31f', *r) for r in rows)
+
+
+def bounds_of(rows):
+    if not rows:
+        return None
+    return [[min(r[i] for r in rows) for i in range(3)], [max(r[i] for r in rows) for i in range(3)]]
+
+
+def volume(out, map_path):
+    """HQ volume samples of every level the scene includes (plan include=True: persistent, art, lighting), in census order.
+    Samples of other levels are listed in the manifest, not included."""
+    out = Path(out)
+    target = out / 'lighting' / 'source-volume'
+    if (target / 'volume-manifest.json').exists():
+        log('volume exists:', read_json(target / 'volume-manifest.json')['Samples'])
+        return
+    if target.exists():
+        raise SystemExit(f'{target} exists without a manifest; move it aside')
+    src = Sources(out)
+    plan = {l['package']: l for l in read_json(out / 'plan' / 'levels.json')}
+    rows, levels, excluded = [], {}, {}
+    for lv in src.doc['Levels']:
+        if lv['Level'] not in src.registries:
+            continue
+        name = lv['BuiltData'].rsplit('/', 1)[-1][:-len('.uasset')]
+        r = volume_rows(src.registry(lv['Level']))
+        p = plan.get(lv['Level'], {})
+        if p.get('include'):
+            rows += r
+            levels[name] = len(r)
+        elif r:
+            excluded[name] = dict(samples=len(r), streaming_class=p.get('streaming_class'), level_class=p.get('cls'), bounds_ue_cm=bounds_of(r))
+    data = pack_rows(rows)
+    target.mkdir(parents=True)
+    (target / 'volume-samples.bin').write_bytes(data)
+    m = dict(Note=f'UE4 precomputed light volume HighQualitySamples (FSHVectorRGB3 incident lighting) from the {map_path.rsplit("/", 1)[-1]} BuiltData registries. Static sun and sky are included.',
+             Samples=len(rows), FloatsPerSample=FLOATS_PER_SAMPLE, Sha256=hashlib.sha256(data).hexdigest(), Levels=levels,
+             LevelRule='levels the scene includes (mapkit plan include=True: persistent, art, lighting), census order',
+             ExcludedLevelsWithSamples=excluded, BoundsUECm=bounds_of(rows), Map=map_path, Builtdata=str(src.folder / 'builtdata.json'))
+    write_json(target / 'volume-manifest.json', m)
+    log('volume:', len(rows), 'samples from', len(levels), 'levels;', sum(e['samples'] for e in excluded.values()), 'excluded')
+
+
+# ---------------------------------------------------------------------------------------------------------------- verify
+def dxt5_png(level_bytes, width, height, path):
+    """Decodes one DXT5 atlas level's colour endpoints/indices to an 8-bit RGB PNG (a visual check of the raw blocks only:
+    the lightmap encoding itself is not decoded, so this is not a lighting image)."""
+    import zlib
+    bw, bh = width // 4, height // 4
+    rows = [bytearray(width * 3) for _ in range(height)]
+    for by in range(bh):
+        for bx in range(bw):
+            b = level_bytes[(by * bw + bx) * 16:(by * bw + bx) * 16 + 16]
+            c0, c1, bits = struct.unpack_from('<HHI', b, 8)
+            e = [((c >> 11) * 255 // 31, ((c >> 5) & 63) * 255 // 63, (c & 31) * 255 // 31) for c in (c0, c1)]
+            pal = [e[0], e[1], tuple((2 * a + b2) // 3 for a, b2 in zip(*e)), tuple((a + 2 * b2) // 3 for a, b2 in zip(*e))]
+            for i in range(16):
+                px = pal[(bits >> (2 * i)) & 3]
+                y, x = by * 4 + i // 4, bx * 4 + i % 4
+                rows[y][x * 3:x * 3 + 3] = bytes(px)
+    raw = b''.join(b'\x00' + bytes(r) for r in rows)
+    chunk = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
+    Path(path).write_bytes(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(raw, 6)) + chunk(b'IEND', b''))
+
+
+def check_app_format(folder, scene_sha, checks):
+    """The SourceLightmaps.Load rules (desktop/SourceLightmaps.cs), re-implemented: returns the parsed bindings."""
+    folder = Path(folder)
+    b = json.loads((folder / 'lightmap-bindings.json').read_text())
+    add = lambda name, ok, detail=None: checks.append(dict(check=name, passed=bool(ok), detail=detail))
+    add('bindings SceneSha256 equals the scene GLB', b['SceneSha256'] == scene_sha, b['SceneSha256'])
+    a, u = b['Atlas'], b['Uv']
+    add('atlas file SHA-256 equals Atlas.Sha256', sha256(folder / a['File']) == a['Sha256'])
+    add('UV file SHA-256 equals Uv.Sha256', sha256(folder / u['File']) == u['Sha256'])
+    w, h, L = a['Width'], a['Height'], a['Levels']
+    add('atlas 4..16384 px per edge and 1..8 levels (app loader)', 4 <= w <= 16384 and 4 <= h <= 16384 and 1 <= L <= 8, [w, h, L])
+    expected = [max(1, (w >> l) // 4) * max(1, (h >> l) // 4) * 16 for l in range(L)]
+    raw_size = (folder / a['File']).stat().st_size
+    add('every level holds exactly its DXT5 block count (app loader)', a['LevelBytes'] == expected and all(a['LevelOffsets'][l] + expected[l] <= raw_size for l in range(L)), a['LevelBytes'])
+    add('levels are contiguous and fill the file', a['LevelOffsets'] == [sum(expected[:l]) for l in range(L)] and sum(expected) == raw_size)
+    add('every level edge divisible by 4 (whole blocks at every mip)', all((w >> l) % 4 == 0 and (h >> l) % 4 == 0 for l in range(L)))
+    floats = array('f')
+    floats.frombytes((folder / u['File']).read_bytes())
+    add('UV float count equals Uv.Floats; all finite', len(floats) == u['Floats'] and all(math.isfinite(x) for x in floats), len(floats))
+    coef = b['Coefficients']
+    add('coefficient rows: 16 finite floats each (app loader)', len(coef) > 0 and all(len(r) == 16 and all(math.isfinite(x) for x in r) for r in coef), len(coef))
+    bad = [k for k, rows in b['Meshes'].items() for p in rows if p[1] < 0 or p[1] + p[2] * 2 > len(floats)]
+    add('every UV range inside the UV file (app loader)', not bad, bad[:5])
+    bad = [k for k, n in b['Nodes'].items() if len(n) != 8 or n[0] < 0 or n[0] >= len(coef) or n[3] < 8 or n[1] + n[3] > w or n[2] + n[3] > h]
+    add('every node: coefficient index in range, tile >= 8 px and inside the atlas (app loader)', not bad, bad[:5])
+    return b, floats
+
+
+def verify(out, map_path):
+    """lighting-verify: re-reads both products and checks them against the app loader's rules, the dumped sources and the scene."""
+    out = Path(out)
+    code = map_path.rstrip('/').split('/')[-1]
+    folder = out / 'lighting' / 'source-lightmaps'
+    scene = out / 'scene' / f'{code.lower()}-world.glb'
+    checks = []
+    add = lambda name, ok, detail=None: checks.append(dict(check=name, passed=bool(ok), detail=detail))
+    scene_sha = sha256(scene)
+    doc = scene_doc(scene)
+    b, floats = check_app_format(folder, scene_sha, checks)
+    src = Sources(out)
+    evidence = read_json(out / 'scene' / f'{code.lower()}-world.evidence.json')
+    census = read_json(out / 'census' / 'census.json')
+    w, h = b['Atlas']['Width'], b['Atlas']['Height']
+    atlas = (folder / b['Atlas']['File']).read_bytes()
+    levels = [atlas[o:o + n] for o, n in zip(b['Atlas']['LevelOffsets'], b['Atlas']['LevelBytes'])]
+    # tiles: inside, non-overlapping, and holding exactly the source mips' raw blocks
+    tiles = {t: v['Tile'] for t, v in b['Textures'].items()}
+    rects = sorted((x, y, s, t) for t, (x, y, s) in tiles.items())
+    overlap = [(r1[3], r2[3]) for i, r1 in enumerate(rects) for r2 in rects[i + 1:i + 40] if r1[0] < r2[0] + max(r2[2], 8) and r2[0] < r1[0] + max(r1[2], 8) and r1[1] < r2[1] + max(r2[2], 8) and r2[1] < r1[1] + max(r1[2], 8)]
+    add('tiles do not overlap', not overlap, overlap[:5])
+    blocks_ok, blocks_checked, mismatched = 0, 0, []
+    for t, (x, y, s) in tiles.items():
+        tx = src.textures.get(t)
+        if tx is None:
+            mismatched.append((t, 'not in dump'))
+            continue
+        if [m for m in tx['Mips'] if m['Mip'] == 0][0]['Written']['Sha256'] != b['Textures'][t]['SourceSha256Mip0']:
+            mismatched.append((t, 'mip0 sha'))
+        for level in range(b['Atlas']['Levels']):
+            if (s >> level) < 4:
+                continue
+            n = (s >> level) // 4
+            bw = (w >> level) // 4
+            got = b''.join(levels[level][(((y >> level) // 4 + r) * bw + (x >> level) // 4) * 16:][:n * 16] for r in range(n))
+            blocks_checked += 1
+            if hashlib.sha256(got).hexdigest() == [m for m in tx['Mips'] if m['Mip'] == level][0]['Written']['Sha256']:
+                blocks_ok += 1
+            else:
+                mismatched.append((t, level))
+    add('every tile at every level whose tile is >= 4 px equals the source mip byte for byte', not mismatched and blocks_ok == blocks_checked, dict(checked=blocks_checked, mismatched=mismatched[:10]))
+    # nodes: independent recomputation from evidence + registries (no shared join code)
+    comps = census_components(census)
+    coef = b['Coefficients']
+    vertex_counts = primitive_vertex_counts(doc)
+    node_bad, coef_bad, shadow_valid, uv_out = [], [], 0, 0
+    by_node = {p['node']: p for p in evidence['placements']}
+    for k, n in b['Nodes'].items():
+        p = by_node.get(int(k))
+        if p is None:
+            node_bad.append((k, 'no placement'))
+            continue
+        e = src.mesh.get((p.get('map_build_data_ids') or [''])[0]) or {}
+        lm = e.get('LightMap') or {}
+        if not lm or texture_key(lm['Textures'][0]['ObjectName']) not in tiles or tiles[texture_key(lm['Textures'][0]['ObjectName'])] != n[1:4]:
+            node_bad.append((k, 'tile'))
+            continue
+        c = comps.get((p['map_package'].rsplit('/', 1)[-1], p['owner'], p['component'])) or {}
+        bias = (e.get('PerInstanceLightmapData') or [])[p['instance_index']]['LightmapUVBias'] if c.get('InstanceCount') is not None else lm['CoordinateBias']
+        if [lm['CoordinateScale']['X'], lm['CoordinateScale']['Y'], bias['X'], bias['Y']] != n[4:8]:
+            node_bad.append((k, 'scale/bias'))
+        want = [lm[a][i][c2] for a, i in (('ScaleVectors', 0), ('ScaleVectors', 1), ('AddVectors', 0), ('AddVectors', 1)) for c2 in 'XYZW']
+        if coef[n[0]] != want:
+            coef_bad.append(k)
+        if any(lm.get('bShadowChannelValid') or []):
+            shadow_valid += 1
+        mesh = doc['nodes'][int(k)]['mesh']
+        rows = b['Meshes'].get(str(mesh), [])
+        if not rows or any(vertex_counts.get((mesh, pi)) != cnt for pi, _, cnt in rows):
+            node_bad.append((k, 'uv rows'))
+            continue
+        lo_u = min(floats[o + 2 * i] for _, o, cnt in rows for i in range(cnt)) * n[4] + n[6]
+        hi_u = max(floats[o + 2 * i] for _, o, cnt in rows for i in range(cnt)) * n[4] + n[6]
+        lo_v = min(floats[o + 2 * i + 1] for _, o, cnt in rows for i in range(cnt)) * n[5] + n[7]
+        hi_v = max(floats[o + 2 * i + 1] for _, o, cnt in rows for i in range(cnt)) * n[5] + n[7]
+        if lo_u < -1e-3 or lo_v < -1e-3 or hi_u > 1.001 or hi_v > 1.001:
+            uv_out += 1
+    add('every node binding equals its placement MapBuildDataId -> MeshBuildData (tile, scale, bias; ISM bias per instance)', not node_bad, node_bad[:10])
+    add('every node coefficient row equals the HQ Scale/AddVectors of its MeshBuildData', not coef_bad, coef_bad[:10])
+    add('no bound MeshBuildData has a valid shadow channel (no stationary-light shadow data is missing)', shadow_valid == 0, shadow_valid)
+    add('bound lightmap UVs (uv*scale+bias) stay inside texture space [0,1]', uv_out == 0, dict(nodes_outside=uv_out, nodes=len(b['Nodes'])))
+    leaves = sum(1 for p in evidence['placements'] for pi, _ in enumerate(doc['meshes'][doc['nodes'][p['node']]['mesh']]['primitives']))
+    lit = sum(1 for k in b['Nodes'] for pi, _, _ in b['Meshes'].get(str(doc['nodes'][int(k)]['mesh']), []))
+    coverage = dict(placements=len(evidence['placements']), lightmapped_placements=len(b['Nodes']), node_primitives=leaves, lightmapped_node_primitives=lit,
+                    scene_leaves=evidence['summary'].get('leaves'))
+    # lights: mobility census (the bake is complete only for static lights)
+    mobility = {}
+    for lv in src.doc['Levels']:
+        for li in lv.get('Lights') or []:
+            j = read_json(src.folder / li['Written']['File'])
+            props = j.get('Properties') or {}
+            mob = str(props.get('Mobility', 'default')).split('::')[-1]
+            key = f"{li['Class']} {mob}"
+            mobility[key] = mobility.get(key, 0) + 1
+    add('every sun/sky light is Static (baked into the lightmaps and volume)', all(m.split(' ')[1] == 'Static' for m in mobility if m.split(' ')[0] in ('DirectionalLightComponent', 'SkyLightComponent')), mobility)
+    # volume
+    vm = read_json(out / 'lighting' / 'source-volume' / 'volume-manifest.json')
+    vb = (out / 'lighting' / 'source-volume' / 'volume-samples.bin').read_bytes()
+    vf = array('f')
+    vf.frombytes(vb)
+    n = len(vf) // FLOATS_PER_SAMPLE
+    add('volume: file is whole 31-float samples, all finite, SHA-256 as the manifest', len(vb) % (FLOATS_PER_SAMPLE * 4) == 0 and len(vb) > 0 and all(math.isfinite(x) for x in vf) and hashlib.sha256(vb).hexdigest() == vm['Sha256'] and n == vm['Samples'], n)
+    plan = {l['package']: l for l in read_json(out / 'plan' / 'levels.json')}
+    want = sum(len(volume_rows(src.registry(l))) for l in src.registries if plan.get(l, {}).get('include'))
+    add('volume: sample count equals the HQ samples of every included level', n == want, [n, want])
+    add('volume: every radius positive', all(vf[i * FLOATS_PER_SAMPLE + 3] > 0 for i in range(n)))
+    lo, hi = evidence['summary']['bounds_ue_cm']
+    inside = sum(1 for i in range(n) if all(lo[a] - 1000 <= vf[i * FLOATS_PER_SAMPLE + a] <= hi[a] + 1000 for a in range(3)))
+    add('volume: every sample inside the scene bounds (+10 m)', inside == n, [inside, n])
+    # visual check of the raw blocks (colour endpoints only)
+    preview_level = min(4, b['Atlas']['Levels'] - 1)
+    preview = out / 'lighting' / f'atlas-level{preview_level}-dxt5-rgb.png'
+    if not preview.exists():
+        dxt5_png(levels[preview_level], w >> preview_level, h >> preview_level, preview)
+    result = dict(schema='mapkit-lighting-verification/1', map=map_path, passed=sum(c['passed'] for c in checks), of=len(checks), coverage=coverage,
+                  lights=mobility, preview_png=str(preview), checks=checks)
+    path = out / 'lighting' / 'verification.json'
+    n_ = 1
+    while path.exists():
+        n_ += 1
+        path = out / 'lighting' / f'verification-r{n_}.json'
+    write_json(path, result)
+    log(f'lighting-verify: {result["passed"]}/{result["of"]} passed -> {path}')
+    for c in checks:
+        if not c['passed']:
+            log('  FAILED', c['check'], json.dumps(c['detail'])[:300])
+    return result
+
+
+# ---------------------------------------------------------------------------------------------------------------- compare
+def compare(out, map_path, reference, ref_lightmaps, ref_volume, ref_builtdata, atlas_max=16384):
+    """lighting-compare (validation map): (1) the new dump against an earlier registry/mip dump; (2) the app's lightmap
+    bindings regenerated for the reference scene from the new dump and the census join, using the app's own UV layout;
+    (3) the app's volume rebuilt from the new dump in the app manifest's level order."""
+    out = Path(out)
+    code = map_path.rstrip('/').split('/')[-1]
+    src = Sources(out)
+    results = dict(schema='mapkit-lighting-compare/1', map=map_path, reference=str(reference), reference_sha256=sha256(reference))
+    # (1) dumps
+    if ref_builtdata:
+        regs, mips = dict(levels=0, mesh_equal=0, mesh_different=[], volume_equal=0, light_equal=0, missing=[]), dict(files=0, equal=0, different=[], missing=[])
+        stems = {lv['BuiltData'].rsplit('/', 1)[-1][:-len('.uasset')]: lv['Level'] for lv in src.doc['Levels'] if lv['Level'] in src.registries}
+        for folder in ref_builtdata:
+            for f in sorted(Path(folder).glob('*_BuiltData-*-*_BuiltData.json')):
+                d = read_json(f)
+                if d.get('Type') != 'MapBuildDataRegistry':
+                    continue
+                if d['Name'] not in stems:
+                    regs['missing'].append(d['Name'])
+                    continue
+                new = src.registry(stems[d['Name']])
+                regs['levels'] += 1
+                for k, v in (d.get('MeshBuildData') or {}).items():
+                    if (new.get('MeshBuildData') or {}).get(k) == v:
+                        regs['mesh_equal'] += 1
+                    else:
+                        regs['mesh_different'].append(k)
+                regs['volume_equal'] += d.get('LevelPrecomputedLightVolumeBuildData') == new.get('LevelPrecomputedLightVolumeBuildData')
+                regs['light_equal'] += d.get('LightBuildData') == new.get('LightBuildData')
+            for f in sorted(Path(folder).glob('*-mip*.bin')):
+                stem, mip = f.stem.rsplit('-mip', 1)
+                pkg, export = stem.split('-', 1)
+                key = f'{pkg}:{export}'
+                mips['files'] += 1
+                if key not in src.textures or not any(m['Mip'] == int(mip) for m in src.textures[key]['Mips']):
+                    mips['missing'].append(f.name)
+                elif sha256(f) == [m for m in src.textures[key]['Mips'] if m['Mip'] == int(mip)][0]['Written']['Sha256']:
+                    mips['equal'] += 1
+                else:
+                    mips['different'].append(f.name)
+        regs['mesh_different'] = regs['mesh_different'][:50]
+        mips['different'], mips['missing'] = mips['different'][:50], mips['missing'][:50]
+        results['dump_vs_reference_dump'] = dict(registries=regs, mips=mips)
+    # (2) lightmaps for the reference scene
+    ref_b = json.loads((Path(ref_lightmaps) / 'lightmap-bindings.json').read_text())
+    target = out / 'lighting-compare' / 'source-lightmaps'
+    n = 1
+    while target.exists():
+        n += 1
+        target = out / 'lighting-compare' / f'source-lightmaps-r{n}'
+    census = read_json(out / 'census' / 'census.json')
+    rows = join_rows_from_extras(scene_doc(reference), census)
+    ev = build_lightmaps(target, code, reference, rows, src, ref_b, Path(ref_lightmaps) / ref_b['Uv']['File'], atlas_max)
+    new_b = json.loads((target / 'lightmap-bindings.json').read_text())
+    files = {}
+    for name in ('lightmap-bindings.json', 'lightmap-atlas.bin', 'lightmap-uv.bin'):
+        files[name] = dict(reference=sha256(Path(ref_lightmaps) / name), regenerated=sha256(target / name))
+        files[name]['identical'] = files[name]['reference'] == files[name]['regenerated']
+    fields = {k: new_b[k] == ref_b[k] for k in ref_b}
+    node_diff = sorted(set(ref_b['Nodes']) ^ set(new_b['Nodes']), key=int)
+    results['lightmaps'] = dict(files=files, fields_equal=fields, nodes=[len(ref_b['Nodes']), len(new_b['Nodes'])], node_key_differences=node_diff[:50],
+                                node_value_differences=[k for k in ref_b['Nodes'] if k in new_b['Nodes'] and ref_b['Nodes'][k] != new_b['Nodes'][k]][:50],
+                                textures=[len(ref_b['Textures']), len(new_b['Textures'])], coefficients=[len(ref_b['Coefficients']), len(new_b['Coefficients'])],
+                                regenerated=str(target), evidence={k: ev[k] for k in ('join_rows', 'nodes', 'stats', 'atlas', 'texture_sizes')})
+    # (3) volume in the reference manifest's level order
+    ref_m = read_json(Path(ref_volume) / 'volume-manifest.json')
+    stems = {lv['BuiltData'].rsplit('/', 1)[-1][:-len('.uasset')]: lv['Level'] for lv in src.doc['Levels'] if lv['Level'] in src.registries}
+    rows_v, per = [], {}
+    for name in ref_m['Levels']:
+        r = volume_rows(src.registry(stems[name]))
+        per[name] = [ref_m['Levels'][name], len(r)]
+        rows_v += r
+    data = pack_rows(rows_v)
+    results['volume'] = dict(reference_sha256=ref_m['Sha256'], reference_file_sha256=sha256(Path(ref_volume) / 'volume-samples.bin'), regenerated_sha256=hashlib.sha256(data).hexdigest(),
+                             identical=hashlib.sha256(data).hexdigest() == ref_m['Sha256'], samples=[ref_m['Samples'], len(rows_v)], per_level=per)
+    gen = out / 'lighting' / 'source-volume' / 'volume-manifest.json'
+    if gen.exists():
+        g = read_json(gen)
+        results['volume']['generalized_rule'] = dict(samples=g['Samples'], extra_levels={k: v for k, v in g['Levels'].items() if k not in ref_m['Levels']},
+                                                     missing_levels=[k for k in ref_m['Levels'] if k not in g['Levels']], excluded=g['ExcludedLevelsWithSamples'])
+    path = out / 'lighting-compare' / 'lighting-compare.json'
+    n = 1
+    while path.exists():
+        n += 1
+        path = out / 'lighting-compare' / f'lighting-compare-r{n}.json'
+    write_json(path, results)
+    log('lighting-compare ->', path)
+    log(' dump:', json.dumps(results.get('dump_vs_reference_dump'))[:600])
+    log(' lightmaps:', json.dumps(results['lightmaps']['files']), json.dumps(results['lightmaps']['fields_equal']))
+    log(' volume:', results['volume']['identical'], results['volume']['samples'])
+    return results

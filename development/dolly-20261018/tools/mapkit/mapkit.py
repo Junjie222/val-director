@@ -8,6 +8,8 @@ Stages (each resumable; finished products are kept and skipped):
     export    AgentAssetExport (bin-plus) jobs under run-locked.ps1 -> <out>/export/<job>/
     assemble  scene GLB in the app's Pearl format + lightmap-UV sidecar + evidence -> <out>/scene/
     verify    independent re-read of the GLB against the census and the app's budgets -> <out>/scene/verification.json
+    lighting  builtdata + lightmaps + volume + lighting-verify (mk_lighting.py): the baked lightmap atlas and light volume
+              in the app's formats -> <out>/builtdata/, <out>/lighting/
 Validation against an existing scene (e.g. Pearl), without re-exporting the map:
     python mapkit.py census  --map /Game/Maps/Pitt/Pitt --out <task-5>\\map-pitt-pass
     python mapkit.py plan    --map /Game/Maps/Pitt/Pitt --out <task-5>\\map-pitt-pass
@@ -51,7 +53,8 @@ def census(out, map_path):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('stage', choices=['run', 'census', 'plan', 'export', 'assemble', 'verify', 'sample', 'compare', 'engine-shapes', 'clean-cache'])
+    ap.add_argument('stage', choices=['run', 'census', 'plan', 'export', 'assemble', 'verify', 'sample', 'compare', 'engine-shapes', 'clean-cache',
+                                       'lighting', 'builtdata', 'lightmaps', 'volume', 'lighting-verify', 'lighting-compare'])
     ap.add_argument('--map', help='map package path, e.g. /Game/Maps/Rook/Rook (Corrode) or /Game/Maps/Pitt/Pitt (Pearl)')
     ap.add_argument('--out', required=True, help='new or resumable output folder, e.g. <task-5>\\map-rook-pass')
     ap.add_argument('--only', nargs='*', help='export: only jobs whose name starts with one of these')
@@ -63,9 +66,14 @@ def main(argv=None):
     ap.add_argument('--reference', help='compare: reference scene GLB (e.g. the Pearl app scene)')
     ap.add_argument('--engine-shapes', help='assemble: engine-shape library JSON (default MVM_ENGINE_SHAPES or <task-5>/map-pitt-pass/engine-shapes/engine-shapes.json)')
     ap.add_argument('--display-name', help='assemble: public map name for the scope note (e.g. Corrode)')
+    ap.add_argument('--atlas-max', type=int, default=16384, help='lightmaps: largest atlas edge (the app loader accepts up to 16384)')
+    ap.add_argument('--reference-lightmaps', help="lighting-compare: the app's existing source-lightmaps folder for the reference scene")
+    ap.add_argument('--reference-volume', help="lighting-compare: the app's existing source-volume folder")
+    ap.add_argument('--reference-builtdata', nargs='*', help='lighting-compare: folders of an earlier registry/mip dump to compare the new dump with')
     args = ap.parse_args(argv)
     out = Path(args.out)
-    if args.stage in ('verify', 'compare', 'sample', 'clean-cache', 'assemble', 'export', 'engine-shapes') and not args.map:
+    if args.stage in ('verify', 'compare', 'sample', 'clean-cache', 'assemble', 'export', 'engine-shapes', 'lighting', 'builtdata', 'lightmaps',
+                      'volume', 'lighting-verify', 'lighting-compare') and not args.map:
         manifest = out / 'mapkit-map.json'
         if manifest.exists():
             args.map = read_json(manifest)['map']
@@ -94,6 +102,22 @@ def main(argv=None):
     if args.stage in ('verify', 'run'):
         from mk_verify import verify
         verify(out, args.map, read_json(args.probe_census) if args.probe_census else None, args.binding_census)
+    if args.stage in ('builtdata', 'lightmaps', 'volume', 'lighting-verify', 'lighting', 'run'):
+        import mk_lighting
+        if args.stage in ('builtdata', 'lighting', 'run'):
+            mk_lighting.builtdata(out, args.map)
+        if args.stage in ('lightmaps', 'lighting', 'run'):
+            mk_lighting.lightmaps(out, args.map, args.atlas_max)
+        if args.stage in ('volume', 'lighting', 'run'):
+            mk_lighting.volume(out, args.map)
+        if args.stage in ('lighting-verify', 'lighting', 'run'):
+            mk_lighting.verify(out, args.map)
+    if args.stage == 'lighting-compare':
+        import mk_lighting
+        if not (args.reference and args.reference_lightmaps and args.reference_volume):
+            raise SystemExit('--reference, --reference-lightmaps and --reference-volume are required')
+        mk_lighting.builtdata(out, args.map)
+        mk_lighting.compare(out, args.map, args.reference, args.reference_lightmaps, args.reference_volume, args.reference_builtdata or [], args.atlas_max)
     if args.stage == 'sample':
         from mk_verify import make_sample
         from mk_assemble import assemble_sample
