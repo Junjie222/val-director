@@ -309,7 +309,22 @@ static class ProExportVerification
    }
   }
   log.Check(keys.Length==samples.Count&&aAxis<=1e-6&&aProj<=.01&&aTime<=1e-8,"After Effects script numbers: camera axes, comp times and points projected through Zoom match the render camera within 0.01 px",new{aAxis,aProj,aTime,aProjected});
+  // Blender frame rate: render.fps is a short limited to 1..32767 and clamps silently (60000 reads back as 32767), so every rate the
+  // Render window accepts is written as an integer fps over a fractional base; Blender keeps fps_base as a 32-bit float.
+  var rateRows=new List<object>();var ratesOk=true;
+  foreach(var text in new[]{"1","23.976","24","25","29.97","30","33.333","33.333333","48","50","59.94","60","120","239.999999","240","24000/1001","30000/1001","60000/1001","120000/1001","240000/1001"})
+  {
+   var r=VideoFrameRate.Parse(text);var (bf,bb)=CameraDataExport.BlenderRate(r);var exact=Math.Abs(bf/bb-r.Value)/r.Value;var stored=Math.Abs(bf/(double)(float)bb-r.Value)/r.Value;
+   var ok=bf is >=1 and <=32767&&exact<=1e-12&&stored<=1e-7;ratesOk&=ok;rateRows.Add(new{Rate=r.ToString(),Fps=bf,FpsBase=CameraDataExport.PyFloat(bb),ExactRelative=exact,Float32Relative=stored,Ok=ok});
+  }
+  log.Check(ratesOk,"Blender frame rate for every kind of rate the Render window accepts (presets, decimals, ratios up to 240000/1001): an integer fps within Blender's 1..32767 over a fractional base, within 1e-12 of the exact rate (1e-7 after Blender's 32-bit fps_base)",rateRows);
+  var fps60=VideoFrameRate.Parse("60000/1001");var files60=CameraDataExport.Write(Path.Combine(folder,"60000-1001"),"","Preset 60000/1001",samples.Take(6).ToList(),w,h,fps60);
+  var py60=File.ReadAllText(files60.Blender);var rate60=Regex.Match(py60,@"^FPS, FPS_BASE = (\d+), ([0-9.]+)$",RegexOptions.Multiline);var ae60=Regex.Match(File.ReadAllText(files60.AfterEffects),@"FPS = (\d+) / (\d+),").Groups;
+  var csv60=File.ReadAllLines(files60.Csv).Skip(1).Select(l=>double.Parse(l.Split(',')[2],CultureInfo.InvariantCulture)).ToArray();
+  log.Check(rate60.Success&&rate60.Groups[1].Value=="60"&&rate60.Groups[2].Value=="1.001"&&Math.Abs(60/1.001-60000/1001d)<=1e-12&&ae60[1].Value=="60000"&&ae60[2].Value=="1001"&&csv60.Length==6&&csv60.Select((v,i)=>Math.Abs(v-i*1001/60000d)).Max()<=1e-9,
+   "The 60000/1001 preset writes Blender FPS, FPS_BASE = 60, 1.001 (59.94006 fps; 60000 would clamp to 32767), After Effects 60000 / 1001 and camera.csv output times of frame x 1001/60000 s",new{Blender=rate60.Value,AfterEffects=ae60[0].Value});
   await BlenderCheckAsync(folder,files,samples,w,h,fps,log);
+  await BlenderCheckAsync(Path.Combine(folder,"60000-1001"),files60,samples.Take(6).ToList(),w,h,fps60,log,loadExr:false);
   await AfterEffectsCheckAsync(folder,files,samples,w,h,fps,log);
  }
  // AE's two-node camera: z toward the point of interest, x level (perpendicular to AE's vertical y), then Z rotation about the view axis.
@@ -318,7 +333,7 @@ static class ProExportVerification
   var f=poi-position;f.Normalize();var r=Vector3D.CrossProduct(f,new Vector3D(0,-1,0));r.Normalize();var u=Vector3D.CrossProduct(r,f);u.Normalize();
   var g=zRotationDeg*Math.PI/180;var up=u*Math.Cos(g)+r*Math.Sin(g);var right=r*Math.Cos(g)-u*Math.Sin(g);return(f,up,right);
  }
- static async Task BlenderCheckAsync(string folder,CameraDataExport.Files files,List<CameraDataExport.Sample> samples,int w,int h,VideoFrameRate fps,Log log)
+ static async Task BlenderCheckAsync(string folder,CameraDataExport.Files files,List<CameraDataExport.Sample> samples,int w,int h,VideoFrameRate fps,Log log,bool loadExr=true)
  {
   if(Blender is not { } blender){log.Stats["Blender"]=External("blender")?"not installed: script checked only by the numeric model":"not requested (MVM_VERIFY_EXTERNAL_APPS): script checked only by the numeric model";return;}
   var wrapper=Path.Combine(folder,"blender-check.py");var output=Path.Combine(folder,"blender-result.json");
@@ -340,7 +355,7 @@ static class ProExportVerification
    with open(out_path, "w") as fh:
        json.dump(r, fh)
    """);
-  var run=await Run(blender,["-b","--factory-startup","--python-exit-code","3","--python",wrapper,"--",files.Blender,BlenderExrFile??"-",output],TimeSpan.FromMinutes(4));
+  var run=await Run(blender,["-b","--factory-startup","--python-exit-code","3","--python",wrapper,"--",files.Blender,loadExr?BlenderExrFile??"-":"-",output],TimeSpan.FromMinutes(4));
   if(run.Exit!=0||!File.Exists(output)){log.Check(false,"Blender executes the generated camera script",new{run.Exit,Error=run.Error.Length>2000?run.Error[^2000..]:run.Error});return;}
   using var doc=JsonDocument.Parse(File.ReadAllBytes(output));var root=doc.RootElement;var frames=root.GetProperty("frames").EnumerateArray().ToArray();
   double pos=0,axis=0,fov=0;
@@ -349,9 +364,10 @@ static class ProExportVerification
    var fr=frames[i];var p=samples[i].Pose;var (f,u,_)=CameraDataExport.Basis(p);Vector3D V(string n){var a=fr.GetProperty(n).EnumerateArray().Select(e=>e.GetDouble()).ToArray();return new(a[0],a[1],a[2]);}
    var loc=V("location")*100;pos=Math.Max(pos,(loc-new Vector3D(p.X,p.Y,p.Z)).Length);axis=Math.Max(axis,Math.Max(Angle(V("forward"),f),Angle(V("up"),u)));fov=Math.Max(fov,Math.Abs(fr.GetProperty("angle_x").GetDouble()*180/Math.PI-p.Fov));
   }
-  var fpsOk=Math.Abs(root.GetProperty("fps").GetInt32()/root.GetProperty("fps_base").GetDouble()-fps.Value)<1e-9;var res=root.GetProperty("resolution").EnumerateArray().Select(e=>e.GetInt32()).ToArray();
+  // Blender reads back the integer fps exactly and fps_base as a 32-bit float, so the scene rate is compared within 1e-7 relative.
+  var readFps=root.GetProperty("fps").GetInt32();var readBase=root.GetProperty("fps_base").GetDouble();var sceneRate=readFps/readBase;var fpsOk=readFps==CameraDataExport.BlenderRate(fps).Fps&&Math.Abs(sceneRate-fps.Value)/fps.Value<=1e-7;var res=root.GetProperty("resolution").EnumerateArray().Select(e=>e.GetInt32()).ToArray();
   log.Check(frames.Length==samples.Count&&root.GetProperty("frame_start").GetInt32()==1&&pos<=.01&&axis<=1e-5&&fov<=1e-4&&fpsOk&&res[0]==w&&res[1]==h&&root.GetProperty("sensor_fit").GetString()=="HORIZONTAL",
-   $"Blender {root.GetProperty("version").GetString()} runs camera.blender.py: every keyed frame's matrix_world, horizontal angle, fps and resolution match the render camera",new{Frames=frames.Length,MaxPositionCm=pos,MaxAxisRad=axis,MaxFovDeg=fov,Fps=fpsOk});
+   $"Blender {root.GetProperty("version").GetString()} runs camera.blender.py at {fps} fps: every keyed frame's matrix_world, horizontal angle, scene fps/fps_base and resolution match the render camera",new{Frames=frames.Length,MaxPositionCm=pos,MaxAxisRad=axis,MaxFovDeg=fov,SceneFps=readFps,SceneFpsBase=readBase,SceneRate=sceneRate,Expected=fps.Value,Fps=fpsOk});
   if(root.TryGetProperty("exr",out var exr)&&BlenderExrExpected is { } expected)
   {
    var size=exr.GetProperty("size").EnumerateArray().Select(e=>e.GetInt32()).ToArray();var px=exr.GetProperty("pixels").EnumerateArray().Select(e=>e.GetSingle()).ToArray();var (ew,eh)=BlenderExrSize;var worst=0d;
@@ -359,7 +375,7 @@ static class ProExportVerification
    for(var y=0;y<eh;y++)for(var x=0;x<ew;x++)for(var c=0;c<4;c++)worst=Math.Max(worst,Math.Abs(px[((eh-1-y)*ew+x)*4+c]-expected[(y*ew+x)*4+c]));
    log.Check(size[0]==ew&&size[1]==eh&&exr.GetProperty("is_float").GetBoolean()&&worst<=1e-6,"Blender's OpenEXR reader (the reference library) loads the exported EXR with identical float values",new{Worst=worst,ColorSpace=exr.GetProperty("colorspace").GetString()});
   }
-  log.Stats["Blender"]=new{Executable=blender,Version=root.GetProperty("version").GetString()};
+  log.Stats["Blender"+(loadExr?"":"-"+fps.ToString().Replace('/','-'))]=new{Executable=blender,Version=root.GetProperty("version").GetString(),SceneFps=readFps,SceneFpsBase=readBase};
  }
  static async Task AfterEffectsCheckAsync(string folder,CameraDataExport.Files files,List<CameraDataExport.Sample> samples,int w,int h,VideoFrameRate fps,Log log)
  {
@@ -380,6 +396,16 @@ static class ProExportVerification
          var t = pos.keyTime(k), a = o.valueAtTime(t, false), b = f.valueAtTime(t, false), c = u.valueAtTime(t, false);
          lines.push(["key", t, a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], cam.cameraOption.zoom.valueAtTime(t, false)].join(","));
        }
+       // Halfway between keys: with linear spatial and temporal keys the camera sits at the straight-line midpoint.
+       var poiProp = cam.transform.pointOfInterest, linear = 0, keyed = 0;
+       for (var m = 1; m < pos.numKeys; m++) {
+         var tm = (pos.keyTime(m) + pos.keyTime(m + 1)) / 2, v = pos.valueAtTime(tm, false), w = poiProp.valueAtTime(tm, false);
+         var p0 = pos.keyValue(m), p1 = pos.keyValue(m + 1), q0 = poiProp.keyValue(m), q1 = poiProp.keyValue(m + 1);
+         lines.push(["mid", tm, v[0] - (p0[0] + p1[0]) / 2, v[1] - (p0[1] + p1[1]) / 2, v[2] - (p0[2] + p1[2]) / 2, w[0] - (q0[0] + q1[0]) / 2, w[1] - (q0[1] + q1[1]) / 2, w[2] - (q0[2] + q1[2]) / 2].join(","));
+       }
+       var all = [pos, poiProp, cam.transform.zRotation, cam.cameraOption.zoom];
+       for (var j = 0; j < all.length; j++) for (var n = 1; n <= all[j].numKeys; n++) { keyed++; if (all[j].keyInInterpolationType(n) == KeyframeInterpolationType.LINEAR && all[j].keyOutInterpolationType(n) == KeyframeInterpolationType.LINEAR && (!all[j].isSpatial || !all[j].keySpatialAutoBezier(n))) linear++; }
+       lines.push("interp," + linear + "," + keyed);
      } catch (e) { lines.push("error," + e.toString() + " line " + e.line); }
      var out = new File("{{Js(output)}}"); out.encoding = "UTF-8"; out.open("w"); out.write(lines.join("\n")); out.close();
      app.project.close(CloseOptions.DO_NOT_SAVE_CHANGES);
@@ -399,6 +425,9 @@ static class ProExportVerification
   }
   log.Check(keys.Length==samples.Count&&comp[1]==w.ToString(CultureInfo.InvariantCulture)&&comp[2]==h.ToString(CultureInfo.InvariantCulture)&&Math.Abs(double.Parse(comp[3],CultureInfo.InvariantCulture)-fps.Value)<1e-3&&pos<=.01&&axis<=1e-5&&fov<=1e-4&&time<=1e-3,
    $"After Effects {comp[5]} runs camera.aftereffects.jsx: its own toWorld() of the camera on every key matches the render camera's position, forward, up and horizontal FOV",new{Keys=keys.Length,MaxPositionCm=pos,MaxAxisRad=axis,MaxFovDeg=fov,MaxTimeS=time,Comp=lines[0]});
+  var mids=lines.Where(l=>l.StartsWith("mid,",StringComparison.Ordinal)).Select(l=>l.Split(',').Skip(2).Select(v=>Math.Abs(double.Parse(v,CultureInfo.InvariantCulture))).Max()).ToArray();var interp=lines.FirstOrDefault(l=>l.StartsWith("interp,",StringComparison.Ordinal))?.Split(',');
+  log.Check(mids.Length==samples.Count-1&&mids.Max()<=1e-3&&interp is {Length:3}&&interp[1]==interp[2]&&interp[2]==(samples.Count*4).ToString(CultureInfo.InvariantCulture),
+   "After Effects keys are linear in time and space: halfway between frames the camera position and point of interest sit on the straight segment (within 0.001 cm), as Blender's LINEAR keys do",new{Midpoints=mids.Length,MaxMidpointCm=mids.Length>0?mids.Max():double.NaN,Interp=interp is null?null:string.Join(",",interp)});
   log.Stats["AfterEffects"]=new{Executable=ae,Version=comp[5]};
  }
 
@@ -583,6 +612,20 @@ static class ProExportVerification
    var pr=ReadPlanes(await DecodeRaw(t4444,"yuva444p12le"),"yuva444p12le",1280,720);var transparentPixels=pr.A!.Count(v=>v<=8);var opaquePixels=pr.A!.Count(v=>v>=4087);
    log.Check(transparentPixels>1280*720/200&&opaquePixels>1280*720/4&&Math.Abs(transparentPixels-sky)<=sky*.05+200,"Path-traced ProRes 4444 alpha is the sky matte (the same pixels as the EXR's alpha 0)",new{transparentPixels,opaquePixels,ExrSky=sky});
    stats["Traced"]=new{tmax,solidWorst,skyWorst,skyAdded,sky,partial,maxHdr,straightWorst,edgeMedian,transparentPixels};
+   // Graded traced frames: 16-bit PNG goes through DeepOverlays.Compose (16-bit CPU grade), the 8-bit trace through
+   // CompositionProcessor.ApplyBgra. With bloom, vignette, letterbox and a colour grade on, both must agree to 8-bit precision.
+   var graded=new CompositionSettings{Bloom=.8,Vignette=1,LetterboxAspect=2.39,ExposureEv=.25,Temperature=.3,Contrast=1.1};w.SetCompositionForChecks(graded);
+   var gt8=await Clip(ExportFormat.Png8);var gt16=await Clip(ExportFormat.Png16);w.SetCompositionForChecks(new());
+   var (_,_,gp8)=ReadPng8(Path.Combine(gt8,"frame-0000.png"));var gp16=ReadPng16(Path.Combine(gt16,"frame-0000.png"));var gtq=DeepFrame.Display(gp16.Rgba,1280,720).QuantizedBgra();
+   int gtMax=0;long gtWithin=0,gtSamples=0,barPixels=0,barWrong=0;double cornerGraded=0,cornerPlain=0;var barRows=(int)Math.Round((720-1280/2.39)/2);
+   for(var y=0;y<720;y++)for(var x=0;x<1280;x++)
+   {
+    var i=(y*1280+x)*4;if(y<barRows-1||y>719-barRows+1){barPixels++;if(gp8[i]+gp8[i+1]+gp8[i+2]!=0||gp16.Rgba[i]+gp16.Rgba[i+1]+gp16.Rgba[i+2]!=0)barWrong++;}
+    for(var c=0;c<3;c++){var d=Math.Abs(gtq[i+c]-gp8[i+c]);gtMax=Math.Max(gtMax,d);if(d<=1)gtWithin++;gtSamples++;}
+    if(x<64&&y>=barRows+8&&y<barRows+72){cornerGraded+=gp8[i]+gp8[i+1]+gp8[i+2];cornerPlain+=tp8[i]+tp8[i+1]+tp8[i+2];}
+   }
+   log.Check(gtWithin>=gtSamples*.99&&gtMax<=3&&barPixels>1280*100&&barWrong==0&&cornerGraded<cornerPlain*.8,"Graded path-traced 16-bit PNG (bloom, vignette, 2.39 letterbox, exposure, temperature, contrast) rounds to the graded 8-bit trace (99% within 1/255, max 3/255); letterbox bars are black in both and the vignette darkens the corner",new{Max=gtMax,Within1=(double)gtWithin/gtSamples,BarPixels=barPixels,BarWrong=barWrong,CornerRatio=cornerGraded/Math.Max(1,cornerPlain)});
+   stats["TracedGraded"]=new{Max=gtMax,Within1=(double)gtWithin/gtSamples,gt8,gt16};
    // Contact sheets for review: what each delivery holds, side by side (half size).
    byte[] HalfSize(Func<int,(double R,double G,double B)> pixel){var o=new byte[640*360*4];for(var y=0;y<360;y++)for(var x=0;x<640;x++){double r=0,g=0,b=0;foreach(var (dx,dy) in new[]{(0,0),(1,0),(0,1),(1,1)}){var c=pixel((y*2+dy)*1280+x*2+dx);r+=c.R;g+=c.G;b+=c.B;}var i=(y*640+x)*4;o[i]=(byte)Math.Round(Math.Clamp(b/4,0,1)*255);o[i+1]=(byte)Math.Round(Math.Clamp(g/4,0,1)*255);o[i+2]=(byte)Math.Round(Math.Clamp(r/4,0,1)*255);o[i+3]=255;}return o;}
    (double,double,double) From8(byte[] px,int p)=>(px[p*4+2]/255d,px[p*4+1]/255d,px[p*4]/255d);
@@ -628,9 +671,11 @@ static class ProExportVerification
     log.Check(channels.IsEnabled&&!levels.IsEnabled&&!still.IsEnabled&&detail.Text.Contains("alpha"),"ProRes 4444 at a path-traced quality offers alpha; levels are fixed (ProRes is always limited); still format is idle for clips",detail.Text);
     channels.SelectedIndex=1;Fit("shot · ProRes 4444 RGBA");Png(dialog,Path.Combine(root,"render-dialog-prores4444.png"));
     format.SelectedIndex=(int)ExportFormat.H265;dialog.UpdateLayout();var levelsOffered=levels.IsEnabled;levels.SelectedIndex=1;dialog.UpdateLayout();log.Check(levelsOffered&&levels.SelectedIndex==1&&!channels.IsEnabled,"H.265 offers video levels (full chosen) and no alpha");
-    format.SelectedIndex=(int)ExportFormat.Exr;quality.SelectedIndex=0;dialog.UpdateLayout();log.Check(!channels.IsEnabled&&channels.SelectedIndex==0&&detail.Text.Contains("linear"),"Draft EXR: no alpha (the raster has no coverage) and Channels shows RGB; scene-linear contents described",detail.Text);Fit("shot · EXR draft");Png(dialog,Path.Combine(root,"render-dialog-exr-draft.png"));
-    C<RadioButton>("RenderTargetStill").IsChecked=true;still.SelectedIndex=1;dialog.UpdateLayout();var stillDetail=C<TextBlock>("RenderStillDetail");log.Check(still.IsEnabled&&!format.IsEnabled&&stillDetail.Text.Contains("16"),"Current frame uses the still format (16-bit PNG)",stillDetail.Text);Fit("current frame · 16-bit PNG");Png(dialog,Path.Combine(root,"render-dialog-still-png16.png"));
-    C<RadioButton>("RenderTargetShot").IsChecked=true;format.SelectedIndex=(int)ExportFormat.ProRes422HQ;quality.SelectedIndex=1;C<CheckBox>("RenderCameraData").IsChecked=true;dialog.UpdateLayout();log.Check(!levels.IsEnabled&&levels.SelectedIndex==0,"ProRes 422 HQ shows its fixed limited levels while the full-range H.265 choice is kept");Fit("shot · ProRes 422 HQ + camera data");Png(dialog,Path.Combine(root,"render-dialog-prores422.png"));
+    format.SelectedIndex=(int)ExportFormat.Exr;quality.SelectedIndex=0;dialog.UpdateLayout();var levelsNone=C<ComboBox>("RenderVideoLevelsNone");log.Check(!channels.IsEnabled&&channels.SelectedIndex==0&&detail.Text.Contains("display-referred")&&detail.Text.Contains("not radiance"),"Draft EXR: no alpha (the raster has no coverage) and Channels shows RGB; the note says display-referred surfaces are linearized, not radiance",detail.Text);
+    log.Check(!levels.IsVisible&&levelsNone.IsVisible&&!levelsNone.IsEnabled&&(levelsNone.SelectedItem as string)=="None · image format","An image sequence shows Video levels as not applicable (the kept movie choice is not displayed)",levelsNone.SelectedItem);
+    quality.SelectedIndex=1;dialog.UpdateLayout();var tracedNote=detail.Text;quality.SelectedIndex=0;dialog.UpdateLayout();log.Check(tracedNote.Contains("radiance")&&!tracedNote.Contains("display-referred"),"A path-traced EXR is described as scene-linear radiance",tracedNote);Fit("shot · EXR draft");Png(dialog,Path.Combine(root,"render-dialog-exr-draft.png"));
+    C<RadioButton>("RenderTargetStill").IsChecked=true;still.SelectedIndex=1;dialog.UpdateLayout();var stillDetail=C<TextBlock>("RenderStillDetail");log.Check(still.IsEnabled&&!format.IsEnabled&&stillDetail.Text.Contains("16")&&!levels.IsVisible&&levelsNone.IsVisible,"Current frame uses the still format (16-bit PNG); Video levels reads as not applicable",stillDetail.Text);Fit("current frame · 16-bit PNG");Png(dialog,Path.Combine(root,"render-dialog-still-png16.png"));
+    C<RadioButton>("RenderTargetShot").IsChecked=true;format.SelectedIndex=(int)ExportFormat.ProRes422HQ;quality.SelectedIndex=1;C<CheckBox>("RenderCameraData").IsChecked=true;dialog.UpdateLayout();log.Check(!levels.IsEnabled&&levels.SelectedIndex==0&&levels.IsVisible&&!levelsNone.IsVisible,"ProRes 422 HQ shows its fixed limited levels while the full-range H.265 choice is kept");Fit("shot · ProRes 422 HQ + camera data");Png(dialog,Path.Combine(root,"render-dialog-prores422.png"));
     log.Check(allFit,"Every Render dialog state checked here fits its default size without scrolling",fits);
     C<Button>("RenderConfirm").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
    }
@@ -639,6 +684,16 @@ static class ProExportVerification
   var accepted=dialog.ShowDialog();if(failure is not null)throw failure;
   log.Check(accepted==true&&dialog.Choice==RenderDialog.Target.Shot&&RenderSettings.Format==ExportFormat.ProRes422HQ&&RenderSettings.StillFormat==ExportFormat.Png16&&RenderSettings.CameraData&&RenderSettings.TransparentSky&&RenderSettings.Range==VideoRange.Full&&!RenderSettings.TransparentFor(ExportFormat.ProRes422HQ),"Confirming the dialog stores clip/still formats, levels, alpha preference and camera data (alpha stays off for 422; the kept full-range choice is stored)");
   RenderSettings.Format=ExportFormat.H264;RenderSettings.StillFormat=ExportFormat.Png8;RenderSettings.CameraData=false;RenderSettings.TransparentSky=false;RenderSettings.Range=VideoRange.Limited;RenderSettings.Quality=0;
+  // The legacy viewer (NativeStageWindow) writes 8-bit PNG only: its Render window shows that fixed format, not the delivery choices.
+  var legacy=new RenderDialog(w,"0.000–2.000 s",2000,"window 5",2000,true,deliveryFormats:false){ShowActivated=false,ShowInTaskbar=false,WindowStartupLocation=WindowStartupLocation.Manual,Left=NativePlacement.Left+40,Top=NativePlacement.Top+40};legacy.Show();
+  try
+  {
+   legacy.UpdateLayout();T L<T>(string name) where T:FrameworkElement=>Descendants<T>(legacy).Single(c=>c.Name==name);var hiddenRows=new[]{"RenderFormat","RenderFormatDetail","RenderStillFormat","RenderStillDetail","RenderChannels","RenderVideoLevels","RenderVideoLevelsNone","RenderCameraData"}.Where(n=>L<FrameworkElement>(n).IsVisible).ToArray();
+   L<RadioButton>("RenderTargetShot").IsChecked=true;legacy.UpdateLayout();hiddenRows=[..hiddenRows,..new[]{"RenderFormat","RenderFormatDetail","RenderStillDetail"}.Where(n=>L<FrameworkElement>(n).IsVisible)];
+   var fixedFormat=L<TextBlock>("RenderFixedFormat");log.Check(hiddenRows.Length==0&&fixedFormat.IsVisible&&fixedFormat.Text.Contains("8-bit")&&L<TextBox>("RenderOutputFolder").IsVisible,"The legacy viewer's Render window shows its fixed 8-bit PNG format instead of delivery formats it would ignore",new{Visible=hiddenRows,Fixed=fixedFormat.Text});
+   Png(legacy,Path.Combine(root,"render-dialog-legacy-viewer.png"));
+  }
+  finally{legacy.Close();}
   await Task.Yield();
  }
  // 2×2 grid of 640×360 BGRA panels with a 4 px gap.

@@ -21,11 +21,17 @@ static class ExportFormats
   new(ExportFormat.ProRes4444,"prores4444","QuickTime · ProRes 4444","10-bit 4:4:4 + alpha · Rec.709 · PCM audio",".mov",true,FrameDepth.Display16,true),
   new(ExportFormat.Png8,"png","PNG sequence · 8-bit","sRGB · 8 bits per channel",".png",false,FrameDepth.Display8,false),
   new(ExportFormat.Png16,"png16","PNG sequence · 16-bit","sRGB · 16 bits per channel",".png",false,FrameDepth.Display16,true),
-  new(ExportFormat.Exr,"exr","OpenEXR sequence · half float","Scene-linear Rec.709 before tonemap and grade · ZIP",".exr",false,FrameDepth.SceneLinear,true)];
+  new(ExportFormat.Exr,"exr","OpenEXR sequence · half float","Scene-linear Rec.709 radiance before tonemap and grade · ZIP",".exr",false,FrameDepth.SceneLinear,true)];
  internal static readonly ExportFormat[] Stills=[ExportFormat.Png8,ExportFormat.Png16,ExportFormat.Exr];
  internal static Info Of(ExportFormat format)=>All[(int)format];
- // What the chosen format holds as shown in Render (the legacy H.264 movie, MVM_MOVIE_LEGACY=1, is untagged BT.601).
- internal static string DetailOf(ExportFormat format)=>format==ExportFormat.H264&&VideoEncoding.LegacyH264?"8-bit 4:2:0 · legacy BT.601, untagged (MVM_MOVIE_LEGACY) · AAC audio":Of(format).Detail;
+ // What the chosen format holds as shown in Render (the legacy H.264 movie, MVM_MOVIE_LEGACY=1, is untagged BT.601). A raster (Draft)
+ // EXR is linear but not all radiance: display-referred surfaces and the flat background are linearized display values.
+ internal static string DetailOf(ExportFormat format,bool traced=true)=>format switch
+ {
+  ExportFormat.H264 when VideoEncoding.LegacyH264=>"8-bit 4:2:0 · legacy BT.601, untagged (MVM_MOVIE_LEGACY) · AAC audio",
+  ExportFormat.Exr when !traced=>"Linear Rec.709 before tonemap and grade · Draft: display-referred surfaces and background are linearized, not radiance · ZIP",
+  _=>Of(format).Detail
+ };
  internal static ExportFormat? Parse(string? id)=>id is null?null:(All.FirstOrDefault(i=>i.Id==id)??throw new InvalidDataException("Unknown render format \""+id+"\".")).Format;
  internal static VideoRange? ParseRange(string? id)=>id switch{null=>null,"limited"=>VideoRange.Limited,"full"=>VideoRange.Full,_=>throw new InvalidDataException("Unknown video range \""+id+"\".")};
  internal static string RangeId(VideoRange range)=>range==VideoRange.Full?"full":"limited";

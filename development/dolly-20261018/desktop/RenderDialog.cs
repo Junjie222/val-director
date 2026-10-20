@@ -11,7 +11,7 @@ sealed class RenderDialog : Window
 {
  public enum Target{Still,Shot,Window}
  public Target Choice {get;private set;}=Target.Still;
- readonly RadioButton still,shotTarget,windowTarget;readonly ComboBox quality,size,format,stillFormat,channels,levels;readonly TextBox folder,rate;readonly CheckBox openFolder,adaptive,cameraData;readonly TextBlock estimate,qualityDetail,previewStatus,formatDetail,stillDetail;
+ readonly RadioButton still,shotTarget,windowTarget;readonly ComboBox quality,size,format,stillFormat,channels,levels,levelsNone;readonly TextBox folder,rate;readonly CheckBox openFolder,adaptive,cameraData;readonly TextBlock estimate,qualityDetail,previewStatus,formatDetail,stillDetail;
  readonly ValueField noise,minimum;readonly Button previewButton,cancelPreview;
  readonly Image previewImage=new(){Name="RenderPreviewImage",Stretch=Stretch.Uniform};
  readonly TextBlock previewPlaceholder=Label("Preview this paused frame at the chosen quality",true);
@@ -27,7 +27,7 @@ sealed class RenderDialog : Window
  public void SetPreviewStatus(string text,bool busy=false){previewStatus.Text=text;previewButton.IsEnabled=!busy;cancelPreview.IsEnabled=busy;}
  public void SetPreviewImage(byte[] pixels,int width,int height){var bitmap=BitmapSource.Create(width,height,96,96,PixelFormats.Bgra32,null,pixels,width*4);bitmap.Freeze();previewImage.Source=bitmap;previewPlaceholder.Visibility=Visibility.Collapsed;}
  public void ClearPreviewImage(){previewImage.Source=null;previewPlaceholder.Visibility=Visibility.Visible;}
- public RenderDialog(Window owner,string? shotLabel,long shotDurationMs,string windowLabel,long windowDurationMs,bool sequenceAllowed=true,string? shotUnavailable=null,string? windowDescription=null,bool allowBoth=false,bool? crosshairOption=null,Target? initial=null)
+ public RenderDialog(Window owner,string? shotLabel,long shotDurationMs,string windowLabel,long windowDurationMs,bool sequenceAllowed=true,string? shotUnavailable=null,string? windowDescription=null,bool allowBoth=false,bool? crosshairOption=null,Target? initial=null,bool deliveryFormats=true)
  {
   Owner=owner;Title="Render";Width=900;Height=740;MinWidth=780;MinHeight=520;MaxHeight=Math.Max(520,SystemParameters.WorkArea.Height-40);ResizeMode=ResizeMode.CanResize;WindowStartupLocation=WindowStartupLocation.CenterOwner;Background=Res("Panel");ShowInTaskbar=false;shotMs=shotDurationMs;windowMs=windowDurationMs;
   StudioWindow.DarkTitle(this);
@@ -48,7 +48,9 @@ sealed class RenderDialog : Window
   rate=new TextBox{Name="RenderFrameRate",Text=RenderSettings.FrameRate.ToString(),Margin=new(0),ToolTip="Any frame rate from 1 to 240, including decimals or ratios such as 30000/1001"};var rateRow=new DockPanel();var presets=new Button{Content="Presets ▾",Padding=new(7,2,7,2),Margin=new(4,0,0,0)};DockPanel.SetDock(presets,Dock.Right);rateRow.Children.Add(presets);rateRow.Children.Add(rate);var rateGrid=Props.Row(output,"Frame rate",rateRow);presets.Click+=(s,e)=>{var menu=new ContextMenu();foreach(var value in new[]{"24","25","30","48","50","60","120","24000/1001","30000/1001","60000/1001"}){var item=new MenuItem{Header=value};item.Click+=(a,b)=>rate.Text=value;menu.Items.Add(item);}menu.PlacementTarget=presets;menu.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;menu.IsOpen=true;};
   // File: what gets written (AE output module / Blender output properties): container and codec, depth, channels, levels, data.
   // It sits under the frame preview in the right column, so the default window shows every output setting without scrolling.
+  // The legacy viewer (MVM_LEGACY_VIEWER) writes 8-bit PNG only, so it shows that fixed format instead of the delivery choices.
   var fileHost=new StackPanel();var file=Props.Section(fileHost,"File",true,"RenderFileSection");
+  if(!deliveryFormats){var fixedFormat=Label("PNG · 8-bit sRGB");fixedFormat.Name="RenderFixedFormat";fixedFormat.VerticalAlignment=VerticalAlignment.Center;fixedFormat.Padding=new(2,0,0,0);fixedFormat.ToolTip="The legacy viewer writes 8-bit PNG images. The Studio's Render offers movies, 16-bit PNG, OpenEXR and camera data.";Props.Row(file,"Image format",fixedFormat);}
   format=new ComboBox{Name="RenderFormat",ItemsSource=ExportFormats.All.Select(f=>f.Label).ToArray(),SelectedIndex=(int)RenderSettings.Format};var formatGrid=Props.Row(file,"Clip format",format);
   formatDetail=Props.Note("");formatDetail.Name="RenderFormatDetail";file.Children.Add(formatDetail);
   stillFormat=new ComboBox{Name="RenderStillFormat",ItemsSource=ExportFormats.Stills.Select(f=>ExportFormats.Of(f).Label.Replace(" sequence","")).ToArray(),SelectedIndex=Math.Max(0,Array.IndexOf(ExportFormats.Stills,RenderSettings.StillFormat))};var stillGrid=Props.Row(file,"Still format",stillFormat);
@@ -59,11 +61,14 @@ sealed class RenderDialog : Window
   channels=new ComboBox{Name="RenderChannels",ItemsSource=new[]{"RGB","RGBA · transparent sky"},SelectedIndex=wantAlpha?1:0};var channelsGrid=Props.Row(file,"Channels",channels);
   channels.SelectionChanged+=(s,e)=>{if(!settingChannels&&channels.IsEnabled)wantAlpha=channels.SelectedIndex==1;};
   var wantFull=RenderSettings.Range==VideoRange.Full;var settingLevels=false;
-  levels=new ComboBox{Name="RenderVideoLevels",ItemsSource=new[]{"Rec.709 · limited (16–235)","Rec.709 · full (0–255)"},SelectedIndex=wantFull?1:0};var levelsGrid=Props.Row(file,"Video levels",levels);
+  levels=new ComboBox{Name="RenderVideoLevels",ItemsSource=new[]{"Rec.709 · limited (16–235)","Rec.709 · full (0–255)"},SelectedIndex=wantFull?1:0};
+  // Image sequences and stills have no video levels: the row then reads as not applicable instead of showing the kept movie choice.
+  levelsNone=new ComboBox{Name="RenderVideoLevelsNone",ItemsSource=new[]{"None · image format"},SelectedIndex=0,IsEnabled=false,Visibility=Visibility.Collapsed,ToolTip="Video levels apply to H.264, H.265 and ProRes movies."};var levelsHost=new Grid();levelsHost.Children.Add(levels);levelsHost.Children.Add(levelsNone);var levelsGrid=Props.Row(file,"Video levels",levelsHost);
   levels.SelectionChanged+=(s,e)=>{if(!settingLevels&&levels.IsEnabled)wantFull=levels.SelectedIndex==1;};
   var folderRow=new DockPanel();var browse=new Button{Content="Browse…",Margin=new(4,0,0,0),Padding=new(7,3,7,3)};DockPanel.SetDock(browse,Dock.Right);folderRow.Children.Add(browse);folder=new TextBox{Name="RenderOutputFolder",Text=RenderSettings.OutputFolder,Margin=new(0)};folderRow.Children.Add(folder);Props.Row(file,"Folder",folderRow);browse.Click+=(s,e)=>{var picker=new Microsoft.Win32.OpenFolderDialog{Title="Render output folder"};if(Directory.Exists(folder.Text))picker.InitialDirectory=folder.Text;if(picker.ShowDialog(this)==true)folder.Text=picker.FolderName;};
   openFolder=new CheckBox{Content="Open folder when finished",IsChecked=RenderSettings.OpenFolderWhenDone,Margin=new(Props.LabelWidth,3,0,3)};file.Children.Add(openFolder);
   cameraData=new CheckBox{Name="RenderCameraData",Content="Camera data · CSV, Blender, After Effects",IsChecked=RenderSettings.CameraData,Margin=new(Props.LabelWidth,3,0,3),ToolTip="Writes camera.csv plus Blender (.py) and After Effects (.jsx) scripts that rebuild this camera, frame for frame."};file.Children.Add(cameraData);
+  if(!deliveryFormats)foreach(var hidden in new FrameworkElement[]{formatGrid,formatDetail,stillGrid,stillDetail,channelsGrid,levelsGrid,cameraData})hidden.Visibility=Visibility.Collapsed;
   var sampling=Props.Section(left,"Sampling",false,"RenderSamplingSection");
   adaptive=new CheckBox{Name="CompositionAdaptiveSampling",Content="Adaptive sampling",IsChecked=draft.AdaptiveSampling,Margin=new(Props.LabelWidth,3,0,3),ToolTip="Stop sampling settled pixels. Quality sets the maximum; turn off for a fixed sample count."};sampling.Children.Add(adaptive);adaptive.Checked+=(s,e)=>Edit(v=>v with{AdaptiveSampling=true});adaptive.Unchecked+=(s,e)=>Edit(v=>v with{AdaptiveSampling=false});
   noise=new ValueField("CompositionNoiseThreshold",.001,.1,.001,3);noise.SetValue(draft.NoiseThreshold);noise.ValueChanged+=v=>Edit(s=>s with{NoiseThreshold=v});Props.Row(sampling,"Noise limit",noise,"Lower spends more time on fine detail");
@@ -79,7 +84,8 @@ sealed class RenderDialog : Window
   {
    var qi=Math.Max(0,quality.SelectedIndex);var clip=still.IsChecked!=true;rate.IsEnabled=presets.IsEnabled=format.IsEnabled=clip;stillFormat.IsEnabled=!clip;qualityDetail.Text=RenderSettings.Qualities[qi].Detail;var si=Math.Max(0,size.SelectedIndex);
    var clipInfo=ExportFormats.Of((ExportFormat)Math.Max(0,format.SelectedIndex));var stillInfo=ExportFormats.Of(ExportFormats.Stills[Math.Max(0,stillFormat.SelectedIndex)]);var active=clip?clipInfo:stillInfo;var alpha=active.Alpha&&qi>0;
-   formatDetail.Text=ExportFormats.DetailOf(clipInfo.Format);stillDetail.Text=stillInfo.Detail;formatDetail.Visibility=clip?Visibility.Visible:Visibility.Collapsed;stillDetail.Visibility=clip?Visibility.Collapsed:Visibility.Visible;levels.IsEnabled=clip&&(active.Format==ExportFormat.H265||active.Format==ExportFormat.H264&&!VideoEncoding.LegacyH264);
+   formatDetail.Text=ExportFormats.DetailOf(clipInfo.Format,qi>0);stillDetail.Text=ExportFormats.DetailOf(stillInfo.Format,qi>0);if(deliveryFormats){formatDetail.Visibility=clip?Visibility.Visible:Visibility.Collapsed;stillDetail.Visibility=clip?Visibility.Collapsed:Visibility.Visible;}
+   levels.Visibility=active.Movie?Visibility.Visible:Visibility.Collapsed;levelsNone.Visibility=active.Movie?Visibility.Collapsed:Visibility.Visible;levels.IsEnabled=clip&&(active.Format==ExportFormat.H265||active.Format==ExportFormat.H264&&!VideoEncoding.LegacyH264);
    var fixedLimited=clip&&(active.Format is ExportFormat.ProRes422HQ or ExportFormat.ProRes4444||active.Format==ExportFormat.H264&&VideoEncoding.LegacyH264);settingLevels=true;try{levels.SelectedIndex=!fixedLimited&&wantFull?1:0;}finally{settingLevels=false;}
    levels.ToolTip=fixedLimited?(active.Format==ExportFormat.H264?"The legacy H.264 movie (MVM_MOVIE_LEGACY) is always limited range.":"ProRes is always limited range."):levels.IsEnabled?"Limited suits web and broadcast delivery; full needs players that honour the range tag.":"Levels apply to H.264 and H.265 movies.";
    channels.IsEnabled=alpha;settingChannels=true;try{channels.SelectedIndex=alpha&&wantAlpha?1:0;}finally{settingChannels=false;}

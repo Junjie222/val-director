@@ -44,6 +44,12 @@ static class CameraDataExport
  internal static Vector3D FromAe(Vector3D v)=>new(v.X,v.Z,-v.Y);
  internal static (Vector3D Position,Vector3D PointOfInterest,double ZRotation,double Zoom) AfterEffects(CameraPose pose,int width)
  {var (f,_,_)=Basis(pose);var p=ToAe(new(pose.X,pose.Y,pose.Z));return(p,p+ToAe(f)*AePoiDistanceCm,pose.Roll,AeZoom(pose.Fov,width));}
+ // Blender's render.fps is a short limited to 1..32767 (larger values clamp silently), so the scene rate is an integer fps over a
+ // fractional base, as Blender's own presets write 29.97 (30 / 1.001). Blender stores fps_base as a 32-bit float: the rate it rebuilds
+ // is within 1e-7 of the exact rational (keys sit on whole frames, so the camera per frame is exact either way).
+ internal static (int Fps,double Base) BlenderRate(VideoFrameRate fps)
+ {fps.Validate();var whole=(int)Math.Clamp(Math.Round(fps.Value,MidpointRounding.AwayFromZero),1,32767);return(whole,whole*(double)fps.Denominator/fps.Numerator);}
+ internal static string PyFloat(double v){var t=v.ToString("R",CultureInfo.InvariantCulture);return t.Contains('.')||t.Contains('E')?t:t+".0";}
  internal static string JsAscii(string s){var b=new StringBuilder(s.Length);foreach(var c in s)if(c is >=' ' and <='~')b.Append(c);else b.Append("\\u").Append(((int)c).ToString("x4",CultureInfo.InvariantCulture));return b.ToString();}
  public static Files Write(string folder,string prefix,string name,IReadOnlyList<Sample> samples,int width,int height,VideoFrameRate fps)
  {
@@ -56,6 +62,7 @@ static class CameraDataExport
    var p=s.Pose;var (f,u,_)=Basis(p);
    text.AppendJoin(',',[s.Frame.ToString(CultureInfo.InvariantCulture),s.TimeMs.ToString(CultureInfo.InvariantCulture),F(s.Frame*(double)fps.Denominator/fps.Numerator,9),F(p.X,4),F(p.Y,4),F(p.Z,4),F(p.Yaw),F(p.Pitch),F(p.Roll),F(p.Fov),F(VerticalFov(p.Fov,width,height)),F(aspect,9),F(FocalMm(p.Fov)),F(f.X,9),F(f.Y,9),F(f.Z,9),F(u.X,9),F(u.Y,9),F(u.Z,9)]).Append('\n');
   }
+  var (blenderFps,blenderBase)=BlenderRate(fps);
   var title=name.Replace("\\","/").Replace("\"","'").Replace("\r"," ").Replace("\n"," ");
   var blender=new StringBuilder();(double X,double Y,double Z)? last=null;
   blender.Append($$"""
@@ -67,7 +74,8 @@ static class CameraDataExport
 
    NAME = "{{title}}"
    WIDTH, HEIGHT = {{width}}, {{height}}
-   FPS, FPS_BASE = {{fps.Numerator}}, {{fps.Denominator}}
+   # Frame rate {{fps}} = FPS / FPS_BASE (render.fps is an integer limited to 1..32767, so the rate is an integer over a fractional base).
+   FPS, FPS_BASE = {{blenderFps}}, {{PyFloat(blenderBase)}}
    FIRST_FRAME = 1
    SENSOR_MM = 36.0
    # rendered frame index, location x y z (m), rotation x y z (radians, XYZ Euler), lens (mm)
@@ -123,7 +131,7 @@ static class CameraDataExport
   var ae=new StringBuilder();var seconds=samples.Count*(double)fps.Denominator/fps.Numerator;var aeTitle=JsAscii(title);
   ae.Append($$"""
    // VALORANT Movie Maker camera: "{{aeTitle}}" ({{samples.Count}} frames, {{width}}x{{height}}, {{fps}} fps).
-   // After Effects: File > Scripts > Run Script File. Creates a comp with a two-node camera keyed on every rendered frame.
+   // After Effects: File > Scripts > Run Script File. Creates a comp with a two-node camera keyed (linear) on every rendered frame.
    // Units: SCALE px per game cm (1 by default). Axes: AE x = MVM x, AE y = -MVM z (down), AE z = MVM y. Zoom matches the horizontal
    // field of view; Z Rotation is the camera roll. Comp time = rendered frame index / fps.
    (function () {
@@ -156,6 +164,20 @@ static class CameraDataExport
        cam.transform.pointOfInterest.setValuesAtTimes(t, poi);
        cam.transform.zRotation.setValuesAtTimes(t, roll);
        cam.cameraOption.zoom.setValuesAtTimes(t, zoom);
+       // Linear in time and space (Blender's keys are LINEAR too), so motion-blur samples between frames follow straight segments
+       // rather than AE's default auto-Bezier spatial curves.
+       var props = [cam.transform.position, cam.transform.pointOfInterest, cam.transform.zRotation, cam.cameraOption.zoom];
+       for (var j = 0; j < props.length; j++) {
+         var prop = props[j];
+         for (var n = 1; n <= prop.numKeys; n++) {
+           prop.setInterpolationTypeAtKey(n, KeyframeInterpolationType.LINEAR, KeyframeInterpolationType.LINEAR);
+           if (prop.isSpatial) {
+             prop.setSpatialAutoBezierAtKey(n, false);
+             prop.setSpatialContinuousAtKey(n, false);
+             prop.setSpatialTangentsAtKey(n, [0, 0, 0], [0, 0, 0]);
+           }
+         }
+       }
        return comp;
      } finally {
        app.endUndoGroup();

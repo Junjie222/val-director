@@ -778,10 +778,10 @@ sealed class StudioWindow : Window
   catch(Exception error){if(pending is not null)try{await pending;}catch(Exception){}EndRender("Render stopped: "+error.Message,false,false);return null;}
  }
  static string Format(TimeSpan t)=>RenderSettings.Duration(t.TotalSeconds);
- static IReadOnlyList<(string Name,string Value)> ExrAttributes(long timeMs,bool traced,bool transparent)=>[("comments",(traced?"Path traced":"Raster")+" scene-linear Rec.709 radiance, exposure applied, before bloom, tonemap and grade. "+(transparent?"Alpha is sky coverage (premultiplied).":"Opaque.")),("mvmReplayMs",timeMs.ToString(System.Globalization.CultureInfo.InvariantCulture))];
+ static IReadOnlyList<(string Name,string Value)> ExrAttributes(long timeMs,bool traced,bool transparent)=>[("comments",(traced?"Path traced scene-linear Rec.709 radiance, exposure applied, before bloom, tonemap and grade. ":"Raster linear Rec.709, exposure applied, before bloom, tonemap and grade: shaded surfaces are scene-linear radiance; display-referred surfaces and the flat background are linearized display values, not radiance. ")+(transparent?"Alpha is sky coverage (premultiplied).":"Opaque.")),("mvmReplayMs",timeMs.ToString(System.Globalization.CultureInfo.InvariantCulture))];
  static string FormatContents(ExportFormat format,bool traced,bool transparent,VideoEncoding? encoding)=>format switch
  {
-  ExportFormat.Exr=>(traced?"Path-traced":"Raster")+" scene-linear Rec.709 radiance (half float, exposure applied) before bloom, tonemap and grade; "+(traced?"":"display-referred surfaces linearized; ")+(transparent?"premultiplied alpha = sky coverage.":"opaque."),
+  ExportFormat.Exr=>(traced?"Path-traced scene-linear Rec.709 radiance (half float, exposure applied) before bloom, tonemap and grade; ":"Raster linear Rec.709 (half float, exposure applied) before bloom, tonemap and grade: shaded surfaces are scene-linear radiance, display-referred surfaces and the flat background are linearized display values, not radiance; ")+(transparent?"premultiplied alpha = sky coverage.":"opaque."),
   ExportFormat.Png16=>"16-bit sRGB display frame (tonemap and grade at 16 bits); "+(transparent?"straight alpha = sky coverage.":"opaque."),
   ExportFormat.Png8=>"8-bit sRGB display frame.",
   _ when encoding is {Legacy:true}=>"8-bit 4:2:0 H.264 (legacy, MVM_MOVIE_LEGACY=1): ffmpeg's default BT.601 conversion, limited range, no colour tags.",
