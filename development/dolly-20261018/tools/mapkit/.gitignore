@@ -1,0 +1,13 @@
+MapCensus/bin/
+MapCensus/obj/
+__pycache__/
+SceneCheck/bin/
+SceneCheck/obj/
+MapBuiltData/bin/
+MapBuiltData/obj/
+AtlasCheck/bin/
+AtlasCheck/obj/
+MapEnv/bin/
+MapEnv/obj/
+TexTool/bin/
+TexTool/obj/
