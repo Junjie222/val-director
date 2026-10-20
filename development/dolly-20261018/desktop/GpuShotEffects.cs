@@ -156,11 +156,11 @@ sealed partial class GpuWorldRenderer
  internal void DrawShotEffects(ReplayFrame frame)
  {
   LastShotMuzzlesDrawn=LastShotTracersDrawn=LastShotImpactsDrawn=0;LastShotEffectIds=[];if(!ShotEffectsEnabled)return;
-  Func<int,long,Point3D?>? muzzleAt=recordedPlayers is { } players?players.MuzzleAt:null;var parts=WorldShotGeometry(frame,ShotEvents.LoadBundled(),MatchData.LoadBundled(),muzzleAt);LastShotMuzzlesDrawn=parts.Count(p=>p.Kind=="muzzle");LastShotTracersDrawn=parts.Count(p=>p.Kind=="tracer");LastShotImpactsDrawn=parts.Count(p=>p.Kind is "impact" or "kill-impact");LastShotEffectIds=parts.Select(p=>p.EffectId).Distinct().ToArray();DrawShotParts(parts);
+  Func<int,long,Point3D?>? muzzleAt=recordedPlayers is { } players?players.MuzzleAt:null;var parts=SwitchedShotParts(WorldShotGeometry(frame,ShotEvents.LoadBundled(),MatchData.LoadBundled(),muzzleAt));LastShotMuzzlesDrawn=parts.Count(p=>p.Kind=="muzzle");LastShotTracersDrawn=parts.Count(p=>p.Kind=="tracer");LastShotImpactsDrawn=parts.Count(p=>p.Kind is "impact" or "kill-impact");LastShotEffectIds=parts.Select(p=>p.EffectId).Distinct().ToArray();DrawShotParts(parts);
  }
  internal void DrawPovShotEffects(ReplayFrame frame,double horizontalFov,int width,int height,Model3D? weaponRoot)
  {
-  LastPovShotMuzzlesDrawn=0;if(!ShotEffectsEnabled)return;var parts=PovShotGeometry(frame,weaponRoot,ShotEvents.LoadBundled(),MatchData.LoadBundled());LastPovShotMuzzlesDrawn=parts.Count(p=>p.Kind=="pov-muzzle");if(parts.Count==0)return;
+  LastPovShotMuzzlesDrawn=0;if(!ShotEffectsEnabled)return;var parts=SwitchedShotParts(PovShotGeometry(frame,weaponRoot,ShotEvents.LoadBundled(),MatchData.LoadBundled()));LastPovShotMuzzlesDrawn=parts.Count(p=>p.Kind=="pov-muzzle");if(parts.Count==0)return;
   var tanH=(float)Math.Tan(horizontalFov*Math.PI/360);GL.UseProgram(program);GL.Uniform3(eyeLoc,0f,0f,0f);GL.Uniform3(forwardLoc,1f,0f,0f);GL.Uniform3(rightLoc,0f,-1f,0f);GL.Uniform3(upLoc,0f,0f,1f);GL.Uniform1(tanHLoc,tanH);GL.Uniform1(tanVLoc,tanH*height/width);GL.Uniform1(nearLoc,.05f);GL.Uniform1(farLoc,1000f);GL.Uniform1(mShadowsLoc,0);GL.Uniform1(fogLoc,0);GL.Uniform1(iblLoc,0);GL.Uniform1(lightmapsLoc,0);DrawShotParts(parts);
  }
  List<(float[],int[],GpuMaterial,bool)> ShotTraceParts(ReplayFrame frame,Model3D? viewmodelRoot,double viewmodelFov)
@@ -176,7 +176,23 @@ sealed partial class GpuWorldRenderer
    }
    parts.Add((v,part.Indices,part.NativeSprite is null?ShotMaterial(part.Palette):NativeMuzzleMaterial(part.NativeSprite),true));
   }
-  Func<int,long,Point3D?>? muzzleAt=recordedPlayers is { } players?players.MuzzleAt:null;foreach(var part in WorldShotGeometry(frame,events,match,muzzleAt))Add(part,false);if(viewmodelRoot is not null&&Environment.GetEnvironmentVariable("MVM_TRACE_VIEWMODEL_OFF")!="1")foreach(var part in PovShotGeometry(frame,viewmodelRoot,events,match))Add(part,true);return parts;
+  Func<int,long,Point3D?>? muzzleAt=recordedPlayers is { } players?players.MuzzleAt:null;foreach(var part in SwitchedShotParts(WorldShotGeometry(frame,events,match,muzzleAt)))Add(part,false);if(viewmodelRoot is not null&&Environment.GetEnvironmentVariable("MVM_TRACE_VIEWMODEL_OFF")!="1")foreach(var part in SwitchedShotParts(PovShotGeometry(frame,viewmodelRoot,events,match)))Add(part,true);return parts;
+ }
+ // Project effect switches (EffectSwitches.cs): drop switched-off families, scale the rest. Default switches return the input.
+ internal static IReadOnlyList<ShotEffectPart> SwitchedShotParts(IReadOnlyList<ShotEffectPart> parts)
+ {
+  var s=EffectSwitches.Current;if(s.Muzzle.IsDefault&&s.Tracers.IsDefault&&s.Impacts.IsDefault)return parts;var result=new List<ShotEffectPart>(parts.Count);
+  foreach(var p in parts)
+  {
+   var sw=EffectSwitches.ForShot(p.Kind);if(!sw.Visible)continue;if(sw.Strength==1){result.Add(p);continue;}
+   if(p.NativeSprite is { } sprite)
+   {
+    var additive=sprite.Surface.NativeBlend.Contains("Additive",StringComparison.Ordinal);var gain=additive?sw.Strength:Math.Max(1,sw.Strength);
+    result.Add(p with{NativeSprite=sprite with{Alpha=additive?sprite.Alpha:Math.Clamp(sprite.Alpha*Math.Min(1,sw.Strength),0,1),Red=sprite.Red*gain,Green=sprite.Green*gain,Blue=sprite.Blue*gain}});continue;
+   }
+   var fade=(p.Palette%8+1)/8d*sw.Strength;if(fade<1/16d)continue;result.Add(p with{Palette=ShotPalette(p.Palette/8,fade)});
+  }
+  return result;
  }
  internal void DisposeShotEffects()
  {DisposeNativeMuzzles();DisposeNativeVfx();foreach(var mesh in shotGpu.Values){GL.DeleteVertexArray(mesh.VertexArray);GL.DeleteBuffer(mesh.VertexBuffer);GL.DeleteBuffer(mesh.IndexBuffer);}shotGpu.Clear();shotMaterials.Clear();if(shotFlashTexture!=0){GL.DeleteTexture(shotFlashTexture);shotFlashTexture=0;}}

@@ -26,6 +26,8 @@ sealed class CineRender
  [JsonRequired] public string? OutputFolder {get;set;}
  public string? FrameRate {get;set;}
  public bool Video {get;set;}=true;
+ // Render passes grid (layer group x pass); omitted while no pass is selected.
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public RenderPassSettings? Passes {get;set;}
 }
 sealed class CineCrosshair{[JsonRequired] public bool Enabled {get;set;}=true;}
 sealed class CineProject
@@ -50,6 +52,8 @@ sealed class CineProject
  [JsonRequired] public CineCrosshair Crosshair {get;set;}=new();
  public JsonElement? Composition {get;set;}                // typed composition plus preserved future members; object when present
  public JsonElement? Weather {get;set;}                    // reserved (weather pass); must be an object when present
+ // Effect switches (Properties > Overlays > Effects); omitted while every switch is at its default, so older files round-trip unchanged.
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public EffectSwitches? Effects {get;set;}
  [JsonRequired] public string Notes {get;set;}="";
  // Any offset is accepted and stored as UTC (the file only holds +00:00 times).
  public static CineProject CreateNew(string name,string demoSha256,string demoPath,DateTimeOffset? now=null)
@@ -147,7 +151,7 @@ sealed class CineProjectStore(string projectsFolder,string recentFile)
   project.WorkArea?.Validate(0,maxTimeMs);ViewportDisplayModes.Validate(project.ViewportMode);ReplayAudioTrack.Validate(project.Audio);
   if(project.Crosshair is null)throw new InvalidDataException("Crosshair settings are missing.");
   if(project.Composition is {ValueKind:not JsonValueKind.Object}||project.Weather is {ValueKind:not JsonValueKind.Object})throw new InvalidDataException("Reserved Composition/Weather data must be JSON objects.");
-  _=CompositionState.Read(project.Composition);
+  _=CompositionState.Read(project.Composition);project.Effects?.Validate();project.Render.Passes?.Validate();
   if(project.Notes is null||project.Notes.Length>MaxNotes)throw new InvalidDataException($"Notes are limited to {MaxNotes} characters.");
  }
  public static CineProject Parse(byte[] bytes,long maxTimeMs=MaxTimeMs)

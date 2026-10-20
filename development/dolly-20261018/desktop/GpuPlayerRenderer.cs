@@ -17,13 +17,13 @@ sealed partial class GpuWorldRenderer
  readonly Dictionary<(Material Material,bool Blend,bool Opaque,bool Double,int Fade,string? Effect),GpuMaterial> playerMaterialVariants=[];
  sealed class PlayerGpu
  {internal required GpuMesh Mesh;internal required float[] Vertices;internal required int[] Indices;}
- sealed record TranslucentDraw(GpuMesh Mesh,GpuBounds Bounds,RecordedPlayers.Instance? Player=null);
- long playersTime=long.MinValue;int playersExclude=int.MinValue;IReadOnlyList<RecordedPlayers.Instance> sampledPlayers=[];
+ sealed record TranslucentDraw(GpuMesh Mesh,GpuBounds Bounds,RecordedPlayers.Instance? Player=null,int Group=LayerWorld);
+ long playersTime=long.MinValue;int playersExclude=int.MinValue;bool playersStates;IReadOnlyList<RecordedPlayers.Instance> sampledPlayers=[];
  internal void InitializePlayers(){if(RecordedPlayers.Available)recordedPlayers=RecordedPlayers.LoadBundled();}
  IReadOnlyList<RecordedPlayers.Instance> PlayersAt(ReplayFrame frame)
  {
   if(!PlayersEnabled)return [];
-  if(playersTime!=frame.TimeMs||playersExclude!=frame.PovCharacterGuid){playersTime=frame.TimeMs;playersExclude=frame.PovCharacterGuid;sampledPlayers=recordedPlayers!.Sample(frame.TimeMs,frame.PovCharacterGuid);}
+  if(playersTime!=frame.TimeMs||playersExclude!=frame.PovCharacterGuid||playersStates!=AgentKitStates.Enabled){playersTime=frame.TimeMs;playersExclude=frame.PovCharacterGuid;playersStates=AgentKitStates.Enabled;sampledPlayers=recordedPlayers!.Sample(frame.TimeMs,frame.PovCharacterGuid);}
   // A shot camera begins at the recording POV. Keep a body from enclosing the eye while
   // the camera is inside its capsule; re-evaluate at the same replay time while flying.
   var selected=frame.PovCharacterGuid>0?sampledPlayers:sampledPlayers.Where(p=>!CameraInsidePlayer(p,frame.Camera)).ToArray();
@@ -90,7 +90,7 @@ sealed partial class GpuWorldRenderer
    foreach(var player in players)
    {
     UsePlayer(player);
-    for(var i=0;i<player.Parts.Count;i++){if(!PlayerGunsEnabled&&i>=player.BodyParts)continue;var mesh=PlayerMesh(player,i);if(mesh.Material.Blend)translucent.Add(new(mesh,PlayerWorldBounds(player,player.Parts[i]),player));else DrawMesh(mesh);}
+    for(var i=0;i<player.Parts.Count;i++){if(!PlayerGunsEnabled&&i>=player.BodyParts)continue;var mesh=PlayerMesh(player,i);if(mesh.Material.Blend)translucent.Add(new(mesh,PlayerWorldBounds(player,player.Parts[i]),player,LayerPlayers));else DrawMesh(mesh);}
     LastPlayerBodiesDrawn++;if(PlayerGunsEnabled&&player.GunParts>0){LastPlayerGunsDrawn++;if(player.CosmeticStatus=="native carried cosmetic"){LastPlayerNativeCosmeticsDrawn++;if(player.CosmeticKey is { } key)nativeKeys.Add(key);}}guids.Add(player.Guid);
    }
   }

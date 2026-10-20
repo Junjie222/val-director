@@ -11,7 +11,12 @@ sealed partial class GpuWorldRenderer
  internal int LastAbilityCoversDrawn {get;private set;}
  internal bool LastAbilityRealmDrawn {get;private set;}
  internal void InitializeAbilities(){if(AbilityPresentation.Available)abilityPresentation=AbilityPresentation.LoadBundled();}
- IReadOnlyList<RecordedPlayers.Instance> AbilitiesAt(ReplayFrame frame)=>AbilitiesEnabled?abilityPresentation!.Sample(frame):[];
+ IReadOnlyList<RecordedPlayers.Instance> AbilitiesAt(ReplayFrame frame)
+ {
+  if(!AbilitiesEnabled)return [];var all=abilityPresentation!.Sample(frame);bool abilities=EffectSwitches.AbilitiesOn,states=EffectSwitches.AgentStatesOn;if(abilities&&states)return all;
+  // Reconstructed Reyna orb/eye actors belong to Agent states; every other ability instance to Abilities.
+  return all.Where(x=>x.Pose.EndsWith("_reconstructed",StringComparison.Ordinal)?states:abilities).ToArray();
+ }
  void AbilityCounters(IReadOnlyList<RecordedPlayers.Instance> instances)
  {LastAbilityOrbsDrawn=instances.Count(x=>x.Pose.StartsWith("iso_orb_",StringComparison.Ordinal));LastAbilityShieldsDrawn=instances.Count(x=>x.Pose.StartsWith("iso_shield_",StringComparison.Ordinal));LastAbilityCoversDrawn=instances.Count(x=>x.Pose.StartsWith("iso_cover_",StringComparison.Ordinal));LastAbilityRealmDrawn=instances.Any(x=>x.Pose.StartsWith("iso_arena_",StringComparison.Ordinal));}
  // Reuses the same bounded source mesh/material path as animated players. Actual ability
@@ -19,7 +24,7 @@ sealed partial class GpuWorldRenderer
  void DrawAbilities(ReplayFrame frame,List<TranslucentDraw> translucent)
  {
   var instances=AbilitiesAt(frame);AbilityCounters(instances);if(instances.Count==0)return;GL.UseProgram(program);ResetDrawState();
-  try{foreach(var instance in instances){UsePlayer(instance);for(var i=0;i<instance.Parts.Count;i++){var mesh=PlayerMesh(instance,i);if(mesh.Material.Blend)translucent.Add(new(mesh,PlayerWorldBounds(instance,instance.Parts[i]),instance));else DrawMesh(mesh);}}}
+  try{foreach(var instance in instances){UsePlayer(instance);for(var i=0;i<instance.Parts.Count;i++){var mesh=PlayerMesh(instance,i);if(mesh.Material.Blend)translucent.Add(new(mesh,PlayerWorldBounds(instance,instance.Parts[i]),instance,LayerEffects));else DrawMesh(mesh);}}}
   finally{ClearPlayer();GL.DepthMask(true);ResetDrawState();}
  }
  internal void DrawAbilityPrepass(ReplayFrame frame,bool alphaOn)

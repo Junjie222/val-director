@@ -9,7 +9,7 @@ using OpenTK.Graphics.OpenGL4;
 namespace ValorantMvm;
 
 // Experimental replay surface. The offscreen export uses this same GL context and renderer.
-sealed class GpuReplayViewport : Grid
+sealed partial class GpuReplayViewport : Grid
 {
  readonly GltfScene scene;
  bool authoredCamera;Viewport3D? vmView;
@@ -51,6 +51,7 @@ sealed class GpuReplayViewport : Grid
  internal string GpuName=>renderer.Vendor+" / "+renderer.Renderer;
  // Multisample anti-aliasing for preview and export (MVM_GPU_MSAA=0|1 disables, default 4).
  internal static int ExportSupersample=>int.TryParse(Environment.GetEnvironmentVariable("MVM_GPU_EXPORT_SSAA"),out var n)?Math.Clamp(n,1,3):2;
+ internal static byte[] DownsampleBgra(byte[] big,int width,int height,int ss)=>Downsample(big,width,height,ss);
  static byte[] Downsample(byte[] big,int width,int height,int ss)
  {
   var result=new byte[width*height*4];var bw=width*ss;var n=ss*ss;
@@ -154,7 +155,7 @@ sealed class GpuReplayViewport : Grid
  internal bool TraceBusy=>traceJob is not null;
  internal int TraceTriangles=>renderer.TraceTriangles;internal int TraceBvhNodes=>renderer.TraceBvhNodes;internal double TraceBuildMs=>renderer.TraceBuildMs;
  // Offline path-traced frame (BGRA, top-down) of the world at this replay frame. World only: no viewmodel or actor yet.
- internal void CancelTrace(){if(traceJob is { } job){traceJob=null;job.Result.TrySetCanceled();}}
+ internal void CancelTrace(){if(traceJob is { } job){traceJob=null;job.Result.TrySetCanceled();}CancelTracePasses();}
  // Rendered shading: a progressive trace of one still frame for the live viewport. It yields to any export/preview TraceJob.
  sealed class ViewportTraceState(ReplayFrame frame,CompositionSettings composition,int width,int height,int samples,Model3D? model,double modelFov)
  {public ReplayFrame Frame=>frame;public CompositionSettings Composition=>composition;public int Width=>width;public int Height=>height;public int Samples=>samples;public Model3D? Model=>model;public double ModelFov=>modelFov;public bool Started,Done,HasImage;public int Shown;public readonly Stopwatch Clock=new();public double LastShownMs=-1e9;}
@@ -164,7 +165,7 @@ sealed class GpuReplayViewport : Grid
  internal bool ViewportTraceMatches(ReplayFrame frame,CompositionSettings composition)=>viewportTrace is { } v&&v.Frame==frame&&v.Composition==composition;
  internal void StartViewportTrace(ReplayFrame frame,CompositionSettings composition,int width,int height,int samples)
  {
-  if(stopped||failed)throw new InvalidOperationException("The GPU viewport is not running.");if(traceJob is not null)return;
+  if(stopped||failed)throw new InvalidOperationException("The GPU viewport is not running.");if(traceJob is not null||tracePasses is not null)return;
   if(width is <16 or >3840||height is <16 or >2160||samples is <1 or >65536)throw new ArgumentOutOfRangeException(nameof(width));composition.Validate();
   var model=!authoredCamera&&frame.FirstPersonWeapon&&Environment.GetEnvironmentVariable("MVM_RENDER_NO_VIEWMODEL")!="1"?viewmodelVisual.Content:null;
   viewportTrace=new(frame,composition with{},width,height,samples,model,viewmodelCamera.FieldOfView);Invalidate();
@@ -176,7 +177,7 @@ sealed class GpuReplayViewport : Grid
  {
   if(stopped||failed)throw new InvalidOperationException("Path tracing requires a live GPU preview.");
   if(width is <16 or >3840||height is <16 or >2160||samples is <1 or >65536)throw new ArgumentOutOfRangeException(nameof(width),"Unsupported path trace settings.");
-  if(traceJob is not null)throw new InvalidOperationException("A path-traced frame is already pending.");
+  if(traceJob is not null||tracePasses is not null)throw new InvalidOperationException("A path-traced frame is already pending.");
   StopViewportTrace();SetReplayFrame(frame);if(failed)throw new InvalidOperationException("GPU replay pose sampling failed before tracing.");var settings=(composition??RenderSettings.Composition) with{};settings.Validate();var model=(viewmodel??!authoredCamera)&&Environment.GetEnvironmentVariable("MVM_RENDER_NO_VIEWMODEL")!="1"?viewmodelVisual.Content:null;var job=new TraceJob(frame,width,height,samples,progress,settings,model,viewmodelCamera.FieldOfView);traceJob=job;Invalidate();return job.Result.Task;
  }
  internal async Task<byte[]> CaptureExportFrameAsync(ReplayFrame frame,int width,int height,CancellationToken cancellation,bool? includeFirstPersonOverlay=null,Action<int>? sampleProgress=null,CompositionSettings? composition=null)
@@ -325,6 +326,7 @@ sealed class GpuReplayViewport : Grid
   try
   {
    if(renderer.WorldModels==0)renderer.Initialize();
+   ReleaseAbandonedTracePasses();
    var nowMs=callbackClock.Elapsed.TotalMilliseconds;LastCallbackGapMs=nowMs-lastCallbackMs;lastCallbackMs=nowMs;
    if(gpuQuery==0)gpuQuery=GL.GenQuery();
    if(gpuQueryPending){GL.GetQueryObject(gpuQuery,GetQueryObjectParam.QueryResultAvailable,out int ready);if(ready!=0){GL.GetQueryObject(gpuQuery,GetQueryObjectParam.QueryResult,out long ns);LastGpuFrameMs=ns/1e6;gpuQueryPending=false;}}
@@ -333,8 +335,8 @@ sealed class GpuReplayViewport : Grid
    // An offline render owns the GPU until completion. Reuse the last gameplay surface instead of redrawing
    // the entire map, players and shaders before every path-tracing sample batch.
    // A readback (thumbnail, screenshot) captures what the viewport shows, including the traced image.
-   var tracedView=traceJob is null&&DisplayMode==ViewportDisplayMode.Rendered&&viewportTrace is {HasImage:true}&&!presentationProbe;
-   var drawLive=(traceJob is null||requestedReadback is not null||requestedExport is not null||presentationProbe)&&!tracedView;
+   var tracedView=traceJob is null&&tracePasses is null&&DisplayMode==ViewportDisplayMode.Rendered&&viewportTrace is {HasImage:true}&&!presentationProbe;
+   var drawLive=(traceJob is null&&tracePasses is null||requestedReadback is not null||requestedExport is not null||presentationProbe)&&!tracedView;
    if(tracedView){GL.Viewport(0,0,width,height);GL.ClearColor(0,0,0,1);GL.Clear(ClearBufferMask.ColorBufferBit|ClearBufferMask.DepthBufferBit);renderer.DrawTracePreview(width,height);}
    if(drawLive)
    {
@@ -359,18 +361,14 @@ sealed class GpuReplayViewport : Grid
      EnsureExportFramebuffer(exportWidth,exportHeight);
      GL.BindFramebuffer(FramebufferTarget.Framebuffer,exportFramebuffer);
      var frame=exportFrame??throw new InvalidOperationException("Export frame snapshot is missing.");
-     renderer.Draw(frame,exportWidth,exportHeight,exportComposition);
-     renderer.DrawShotEffects(frame);renderer.DrawNativeVfx(frame);
-     if(exportIncludesFirstPersonOverlay&&(frame.FirstPersonWeapon||exportInspection))renderer.DrawViewmodel(exportViewmodel,exportViewmodelFov,exportWidth,exportHeight,frame.Camera);
-     if(exportIncludesFirstPersonOverlay&&frame.FirstPersonWeapon&&!exportInspection)renderer.DrawPovShotEffects(frame,exportViewmodelFov,exportWidth,exportHeight,exportViewmodel);
-     if(exportIncludesFirstPersonOverlay&&!exportInspection)renderer.DrawPovNativeVfx(frame,exportWidth,exportHeight);
-     renderer.ApplyComposition(exportWidth,exportHeight,exportComposition);renderer.DrawScreenEffects(frame,exportWidth,exportHeight);
+     DrawExportScene(frame,exportWidth,exportHeight,exportComposition,exportIncludesFirstPersonOverlay,exportViewmodel,exportViewmodelFov,exportInspection);
      GL.ReadBuffer(ReadBufferMode.ColorAttachment0);
      export.TrySetResult(renderer.ReadbackBgra(exportWidth,exportHeight));
     }
     catch(Exception error){export.TrySetException(error);throw;}
     finally{GL.BindFramebuffer(FramebufferTarget.Framebuffer,priorFramebuffer);GL.Viewport(0,0,width,height);}
    }
+   if(requestedPasses is { } passes){requestedPasses=null;RenderRasterPasses(passes,width,height);}
    if(traceJob is { } job)
    {
     try
@@ -384,7 +382,8 @@ sealed class GpuReplayViewport : Grid
     }
     catch(Exception error){traceJob=null;job.Result.TrySetException(error);}
    }
-   if(traceJob is null&&viewportTrace is { } vt&&!vt.Done)
+   if(traceJob is null&&tracePasses is { } passTrace)StepTracedPasses(passTrace);
+   if(traceJob is null&&tracePasses is null&&viewportTrace is { } vt&&!vt.Done)
    {
     try
     {
@@ -415,11 +414,11 @@ sealed class GpuReplayViewport : Grid
  }
  void Fail(Exception error)
  {
-  if(failed)return;failed=true;traceJob?.Result.TrySetException(error);traceJob=null;requestedExport?.TrySetException(error);requestedExport=null;requestedReadback?.TrySetException(error);requestedReadback=null;Dispatcher.BeginInvoke(()=>Failed?.Invoke(error));
+  if(failed)return;failed=true;requestedPasses?.Result.TrySetException(error);requestedPasses=null;AbandonTracePasses(error);traceJob?.Result.TrySetException(error);traceJob=null;requestedExport?.TrySetException(error);requestedExport=null;requestedReadback?.TrySetException(error);requestedReadback=null;Dispatcher.BeginInvoke(()=>Failed?.Invoke(error));
  }
  internal void FailForDiagnostic()=>Fail(new InvalidOperationException("Diagnostic GPU surface failure"));
  public void Stop()
  {
-  if(stopped)return;stopped=true;traceJob?.Result.TrySetCanceled();traceJob=null;requestedExport?.TrySetCanceled();requestedExport=null;requestedReadback?.TrySetCanceled();requestedReadback=null;gl.Render-=OnRender;if(gl is IDisposable disposable)disposable.Dispose();
+  if(stopped)return;stopped=true;requestedPasses?.Result.TrySetCanceled();requestedPasses=null;AbandonTracePasses(null);traceJob?.Result.TrySetCanceled();traceJob=null;requestedExport?.TrySetCanceled();requestedExport=null;requestedReadback?.TrySetCanceled();requestedReadback=null;gl.Render-=OnRender;if(gl is IDisposable disposable)disposable.Dispose();
  }
 }
