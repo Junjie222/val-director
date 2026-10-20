@@ -98,5 +98,11 @@ packs lack and only when a loaded replay's roster needs them. Base colour only: 
 - `make_map_pack.py` — wraps a built scene GLB (tools/mapkit `assemble` output, `<pass>/scene/`) as a map pack (hard link, pinned),
   optionally with lighting/material layers; it replaces the placeholder of the same codename. It derives `play_area` from the scene's
   mesh bounds (+10 m) and `triangle_cap` from its counted triangles (app default 3,200,000; raised to the count rounded up to 100,000;
-  the app accepts at most 8,000,000). Corrode: `make_map_pack.py <pass>\packs\maps\Rook --scene <pass>\scene\rook-world.glb --codename Rook
-  --name Corrode --leaves 8282 --note "..."` (leaves = the mapkit scene check's `WorldLeaves`).
+  the app accepts at most 8,000,000). `--mapkit` takes the tools/mapkit layer handoffs (`<pass>\lighting\map-pack-layers.json`,
+  `<pass>\env\map-pack-layers.json`, `<pass>\materials\map-pack-layers.json`): each `copy_into_pack` folder is hard-linked into the pack
+  under its name, every listed file is checked by size and SHA-256, a handoff's `scene_sha256` must equal the wrapped scene, a layer named
+  twice is refused, and the handoffs are recorded in `layer_sources`. Corrode (current pack, 12 layers, about 362 MB of hard links, no extra
+  disk): `make_map_pack.py <pass>\packs\maps\Rook --scene <pass>\scene\rook-world.glb --codename Rook --name Corrode --leaves 8294
+  --note "..." --mapkit <pass>\lighting\map-pack-layers.json <pass>\env\map-pack-layers.json <pass>\materials\map-pack-layers.json`
+  (leaves = the mapkit scene check's `WorldLeaves`). The pack folder must be new: move a superseded pack out of `packs\` first (the
+  first Rook pack, on scene-r1 without layers, is kept at `<pass>\superseded\packs-maps-Rook-scene-r1`).

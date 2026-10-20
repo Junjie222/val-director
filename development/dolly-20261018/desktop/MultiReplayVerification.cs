@@ -91,14 +91,14 @@ static class MultiReplayVerification
    // ---- studio: Corrode
    var sandbox=Path.Combine(root,"sandbox");var store=new CineProjectStore(Path.Combine(sandbox,"Projects"),Path.Combine(sandbox,"recent-projects.json"));Keybinds.StorageFolder=Path.Combine(sandbox,"keybinds");
    RenderSettings.OutputFolder=Path.Combine(sandbox,"renders");RenderSettings.OpenFolderWhenDone=false;
-   facts["StartScreen"]=await LoaderPass(root,store,Check);
-   var session=StudioStartup.CreateProject(store,store.ProjectsFolder,"Corrode multi-replay check",corrode.ReplayPath);
-   Check(session.Project.Demo.Sha256==CorrodeSha,"A new project for the Corrode replay is bound to its SHA-256");
-   facts["Corrode"]=await StudioPass(root,"corrode",store,session,corrode.ReplayPath,Check);
+   var (startScreen,choice)=await LoaderPass(root,store,corrode,Check);facts["StartScreen"]=startScreen;
+   var session=StudioStartup.CreateProject(store,choice.NewProjectFolder!,choice.NewProjectName!,choice.DemoPath);
+   Check(session.Project.Demo.Sha256==CorrodeSha&&session.Project.Name==choice.NewProjectName,"The project created on the start screen for the Corrode replay is bound to its SHA-256");
+   facts["Corrode"]=await StudioPass(root,"corrode",store,session,choice.DemoPath,Check,async()=>{await LoaderLaunch.FinishAsync();for(var i=0;i<60&&LoaderLaunch.IsOpen;i++)await Task.Delay(50);Check(!LoaderLaunch.IsOpen,"The start screen finishes once the Corrode studio draws its first frames");});
    // ---- switch back: Pearl
    var pearlSession=StudioStartup.CreateProject(store,store.ProjectsFolder,"Pearl after switch",ReplayPacks.Pearl.ReplayPath);
    Check(pearlSession.Project.Demo.Sha256==ReplayPacks.Pearl.ReplaySha256,"A new Pearl project is still bound to the first replay");
-   facts["Pearl"]=await StudioPass(root,"pearl",store,pearlSession,ReplayPacks.Pearl.ReplayPath,Check);
+   facts["Pearl"]=await StudioPass(root,"pearl",store,pearlSession,ReplayPacks.Pearl.ReplayPath,Check,null);
    var again=MatchData.LoadBundled();Check(ReferenceEquals(ReplayPacks.Active,ReplayPacks.Pearl)&&again.Kills.Count==70&&again.TrackSamples==1030834,"Switching back reloads the first replay's own data");
   }
   finally
@@ -106,10 +106,11 @@ static class MultiReplayVerification
    File.WriteAllText(Path.Combine(root,"multi-replay.json"),JsonSerializer.Serialize(new{Checks=checks,Count=checks.Count,Facts=facts},new JsonSerializerOptions{WriteIndented=true}));
   }
  }
- // The real start screen (own STA thread, off-screen) with the cards the app builds from its packs: Home and New project.
- static async Task<object> LoaderPass(string root,CineProjectStore store,Action<bool,string> Check)
+ // The real start screen (own STA thread, off-screen) with the cards the app builds from its packs: Home, New project, the Corrode demo
+ // chosen and named, Create (the LoaderChoice the app opens) and the loading page. The caller opens the studio and finishes the loader.
+ static async Task<(object Facts,LoaderChoice Choice)> LoaderPass(string root,CineProjectStore store,ReplayPack corrode,Action<bool,string> Check)
  {
-  var previous=LoaderLaunch.Store;LoaderLaunch.Store=store;
+  var previous=LoaderLaunch.Store;LoaderLaunch.Store=store;var finished=false;
   try
   {
    var cards=StudioLauncher.Cards();var shown=LoaderLaunch.ShowAsync(cards,StudioLauncher.Inspect);await Task.Delay(1700);
@@ -118,11 +119,18 @@ static class MultiReplayVerification
    await LoaderLaunch.OnLoaderAsync(w=>{w.Press("new-project");return 0;});await Task.Delay(900);
    var page=await LoaderLaunch.OnLoaderAsync(w=>w.PageName);var created=Path.Combine(root,"start-screen-new-project.png");await LoaderLaunch.OnLoaderAsync(w=>{w.Capture(created);return 0;});
    Check(listed.Length==cards.Count&&cards.Count>=2&&listed.Any(t=>t.StartsWith("Pearl (Pitt)",StringComparison.Ordinal))&&listed.Any(t=>t.StartsWith("Corrode (Rook)",StringComparison.Ordinal))&&cards.All(c=>c.Supported)&&page=="new","The start screen lists both replays with titles and facts derived from their packs, both openable");
-   await LoaderLaunch.OnLoaderAsync(w=>{w.Close();return 0;});var outcome=await shown.WaitAsync(TimeSpan.FromSeconds(10));for(var i=0;i<40&&LoaderLaunch.IsOpen;i++)await Task.Delay(50);
-   Check(outcome is null&&!LoaderLaunch.IsOpen,"Closing the start screen ends its pass cleanly");
-   return new{Listed=listed,Shots=new[]{Path.GetFileName(home),Path.GetFileName(created)}};
+   // choose the Corrode demo, name the project and create it
+   var row=await LoaderLaunch.OnLoaderAsync(w=>w.Demos.Where(d=>d.Supported).Select((d,i)=>(d,i)).First(x=>string.Equals(Path.GetFullPath(x.d.Path),Path.GetFullPath(corrode.ReplayPath),StringComparison.OrdinalIgnoreCase)).i);
+   const string name="Corrode start-screen check";
+   await LoaderLaunch.OnLoaderAsync(w=>{w.Press("demo-row-"+row);w.SetField("name",name);return 0;});await Task.Delay(700);
+   var chosen=Path.Combine(root,"start-screen-corrode-new-project.png");await LoaderLaunch.OnLoaderAsync(w=>{w.Capture(chosen);return 0;});
+   await LoaderLaunch.OnLoaderAsync(w=>{w.Press("create");return 0;});var choice=await shown.WaitAsync(TimeSpan.FromSeconds(10));
+   Check(choice is {ProjectPath:null,NewProjectName:name}&&string.Equals(Path.GetFullPath(choice.DemoPath),Path.GetFullPath(corrode.ReplayPath),StringComparison.OrdinalIgnoreCase)&&choice.NewProjectFolder==store.ProjectsFolder,"New project on the start screen: choosing the Corrode demo and pressing Create returns that demo, name and folder");
+   LoaderLaunch.BeginLoading(name);await Task.Delay(600);var loading=Path.Combine(root,"start-screen-loading.png");var loadingPage=await LoaderLaunch.OnLoaderAsync(w=>{w.Capture(loading);return w.PageName;});
+   Check(loadingPage=="loading","The start screen shows the loading page while the Corrode studio opens");finished=true;
+   return (new{Listed=listed,ChosenRow=row,Choice=new{choice!.DemoPath,choice.NewProjectName,choice.NewProjectFolder},Shots=new[]{Path.GetFileName(home),Path.GetFileName(created),Path.GetFileName(chosen),Path.GetFileName(loading)}},choice);
   }
-  finally{LoaderLaunch.Store=previous;}
+  finally{LoaderLaunch.Store=previous;if(!finished&&LoaderLaunch.IsOpen)await LoaderLaunch.OnLoaderAsync(w=>{w.Close();return 0;});}
  }
  static void RoutingCheck(Action<bool,string> Check,Dictionary<string,object?> facts)
  {
@@ -148,14 +156,14 @@ static class MultiReplayVerification
   TracksSha256=p.TracksSha256,GunfireSha256=p.GunfireSha256,ManifestSha256=p.ManifestSha256,Counts=kills is { } k?p.Counts with{Kills=k}:p.Counts,Abilities=p.Abilities,Cosmetics=p.Cosmetics,WeaponState=p.WeaponState,Absent=p.Absent
  };
  // Opens the studio for one replay off-screen, draws the shot camera over the most crowded alive moment and the recording player's POV.
- static async Task<object> StudioPass(string root,string name,CineProjectStore store,CineProjectSession session,string replayPath,Action<bool,string> Check)
+ static async Task<object> StudioPass(string root,string name,CineProjectStore store,CineProjectSession session,string replayPath,Action<bool,string> Check,Func<Task>? opened)
  {
-  var w=await StudioLauncher.CreateAsync(replayPath,store,session);
+  var openClock=System.Diagnostics.Stopwatch.StartNew();var w=await StudioLauncher.CreateAsync(replayPath,store,session);
   w.ShowActivated=false;w.ShowInTaskbar=false;w.WindowStartupLocation=WindowStartupLocation.Manual;w.Left=NativePlacement.Left;w.Top=NativePlacement.Top;w.Width=1600;w.Height=930;w.Show();
   try
   {
    for(var i=0;i<1200&&w.Gpu.RenderCallbacks<2&&w.GpuFailure is null;i++)await Task.Delay(50);
-   Check(w.GpuFailure is null&&w.Gpu.RenderCallbacks>=2,name+": the studio draws its first GPU frames");
+   Check(w.GpuFailure is null&&w.Gpu.RenderCallbacks>=2,name+": the studio draws its first GPU frames");var openSeconds=openClock.Elapsed.TotalSeconds;if(opened is not null)await opened();
    var match=w.MatchForChecks;Check(ReferenceEquals(match,MatchData.LoadBundled())&&w.Replay.ReplaySha256==ReplayPacks.Active.ReplaySha256,name+": the studio uses the active replay's match data");
    // A new project's playhead and the Info text are derived from the replay; the first replay keeps 7:40 and its original text.
    var openedMs=w.TimeMs;var info=w.InfoText;var home=match.RecordingPlayer>=0?match.RecordingPlayer:0;
@@ -170,6 +178,10 @@ static class MultiReplayVerification
    w.SelectTab(0);w.SeekTo(time);w.SetFreePoseForChecks(camera);await Settle(w);
    var shot=Path.Combine(root,name+"-shot-camera.png");await DollyVerification.CaptureAsync(w,shot);var bodies=w.Gpu.LastPlayerBodiesDrawn;
    Check(File.Exists(shot)&&bodies>0,name+": shot camera over recorded players draws player bodies");
+   // playback over the same view for 4 s (off-screen; the frame rate shares the GPU with the desktop and is a measurement, not a target)
+   var startMs=w.TimeMs;var startFrames=w.Gpu.RenderCallbacks;var playClock=System.Diagnostics.Stopwatch.StartNew();w.TogglePlay();await Task.Delay(4000);w.StopPlayback();
+   var played=new{FromMs=startMs,ToMs=w.TimeMs,Frames=w.Gpu.RenderCallbacks-startFrames,Seconds=Math.Round(playClock.Elapsed.TotalSeconds,2),Fps=Math.Round((w.Gpu.RenderCallbacks-startFrames)/playClock.Elapsed.TotalSeconds,1)};
+   Check(!w.IsPlaying&&played.ToMs-played.FromMs>=1000&&played.Frames>=8,$"{name}: playback advances the replay and redraws ({played.Frames} frames in {played.Seconds} s, {played.ToMs-played.FromMs} ms of replay)");w.SeekTo(time);await Settle(w);
    // A real (non-placeholder) map of another replay: a high overview of the same moment, so the built map is visible around the players.
    string? overview=null;
    if(!w.Replay.BuiltIn&&!mapPack.Placeholder){w.SetFreePoseForChecks(new CameraPose(cx-2600,cy-2600,cz+2400,45,-32,0,80));await Settle(w);overview=Path.Combine(root,name+"-map-overview.png");await DollyVerification.CaptureAsync(w,overview);Check(File.Exists(overview)&&w.Gpu.LastWorldDrawn>0,name+": map overview draws the map pack's world");}
@@ -192,7 +204,7 @@ static class MultiReplayVerification
     gallery.Add(new{player.Label,player.AgentCodename,TimeMs=t,BodiesDrawn=bodiesHere,FirstPersonWeapon=f?.FirstPersonWeapon,f?.Equipment,Arms=GeneralPovWeapon.PoseInfo(f!)?.Agent,Shots=new[]{Path.GetFileName(third),Path.GetFileName(first)}});
    }
    return new{OpenedAtMs=openedMs,InfoText=info,Gallery=gallery,TimeMs=time,AlivePlayers=alive.Length,Camera=camera,BodiesDrawn=bodies,w.Gpu.LastPlayerGunsDrawn,PovTimeMs=povTime,PovPlayer=match.Players[rec].Label,PovKind=frame?.Pov.ToString(),FirstPersonWeapon=frame?.FirstPersonWeapon,
-    frame?.Equipment,frame?.MotionEvidence,Render=render,SceneSha256=w.Gpu.SourceScene.SourceSha256,WorldModels=w.Gpu.WorldModels,w.Gpu.LastWorldDrawn,w.Gpu.SourceScene.TriangleCount,mapPack.TriangleCap,Map=mapPack.Name,mapPack.Placeholder,Overview=overview is null?null:Path.GetFileName(overview),w.Gpu.SourceSunEnabled,w.Gpu.SourceLightmapsEnabled,ReplayInfo=w.ReplayInfoText,Screenshots=new[]{Path.GetFileName(shot),Path.GetFileName(pov)}};
+    frame?.Equipment,frame?.MotionEvidence,Render=render,Playback=played,OpenSeconds=Math.Round(openSeconds,1),PeakWorkingSetMiB=System.Diagnostics.Process.GetCurrentProcess().PeakWorkingSet64>>20,SceneSha256=w.Gpu.SourceScene.SourceSha256,WorldModels=w.Gpu.WorldModels,w.Gpu.LastWorldDrawn,w.Gpu.SourceScene.TriangleCount,mapPack.TriangleCap,Map=mapPack.Name,mapPack.Placeholder,Overview=overview is null?null:Path.GetFileName(overview),w.Gpu.SourceSunEnabled,w.Gpu.SourceLightmapsEnabled,ReplayInfo=w.ReplayInfoText,Screenshots=new[]{Path.GetFileName(shot),Path.GetFileName(pov)}};
   }
   finally{w.AbortOpen();await Task.Delay(300);}
  }
@@ -215,11 +227,11 @@ static class MultiReplayVerification
   var facts=new Dictionary<string,object?>();
   Check(map.Has("lightmaps")&&w.Gpu.SourceSunEnabled&&w.Gpu.SourceLightmapsEnabled&&w.Gpu.LightmappedWorldModels>0&&w.Gpu.VolumeSamples>0,$"{name}: the map pack's sun, baked lightmaps ({w.Gpu.LightmappedWorldModels:N0} lightmapped world models, atlas {w.Gpu.LightmapAtlasSize.Width}x{w.Gpu.LightmapAtlasSize.Height}) and light volume ({w.Gpu.VolumeSamples:N0} samples) are on");
   facts["Layers"]=new{w.Gpu.LightmappedWorldModels,Atlas=new{w.Gpu.LightmapAtlasSize.Width,w.Gpu.LightmapAtlasSize.Height},w.Gpu.LightmapTextures,w.Gpu.VolumeSamples,w.Gpu.SourceVolumeEnabled};
-  // ---- a fight: the recording player's first kill (else the first kill), from the side, 0.4 s before the kill
+  // ---- a fight: the recording player's first kill (else the first kill), over the killer's shoulder (the killer had a line of fire), 0.4 s before the kill
   var home=match.RecordingPlayer>=0?match.RecordingPlayer:0;var kill=match.Kills.FirstOrDefault(k=>k.Killer==home&&k.Victim!=home)??match.Kills.First(k=>k.Killer!=k.Victim);var t=kill.TimeMs-400;
-  var a=match.Sample(kill.Killer,t)!.Value.NativeRootCm;var b=match.Sample(kill.Victim,t) is {Alive:true} v?v.NativeRootCm:a;var mid=new Point3D((a.X+b.X)/2,(a.Y+b.Y)/2,(a.Z+b.Z)/2);
-  var dir=new Vector3D(b.X-a.X,b.Y-a.Y,0);if(dir.Length<1)dir=new Vector3D(1,0,0);dir.Normalize();var side=new Vector3D(-dir.Y,dir.X,0);var span=Math.Max(500,(b-a).Length*.75);
-  var fightPose=LookAt(mid+side*span-dir*150+new Vector3D(0,0,230),mid+new Vector3D(0,0,60),70);
+  var a=match.Sample(kill.Killer,t)!.Value.NativeRootCm;var b=match.Sample(kill.Victim,t) is {Alive:true} v?v.NativeRootCm:a;
+  var dir=new Vector3D(b.X-a.X,b.Y-a.Y,0);if(dir.Length<1)dir=new Vector3D(1,0,0);dir.Normalize();var side=new Vector3D(-dir.Y,dir.X,0);
+  var fightPose=LookAt(a-dir*240+side*70+new Vector3D(0,0,210),b+new Vector3D(0,0,70),70);
   w.SelectTab(0);w.SeekTo(t);w.SetFreePoseForChecks(fightPose);
   var lit=await Grab(w);var bodies=w.Gpu.LastPlayerBodiesDrawn;var lightmapped=w.Gpu.LastLightmappedModelsDrawn;var drawn=w.Gpu.LastWorldDrawn;
   var fight=Path.Combine(root,name+"-fight.png");await DollyVerification.CaptureAsync(w,fight);SavePng(lit.Px,lit.W,lit.H,Path.Combine(root,name+"-fight-lit.png"));
@@ -242,10 +254,13 @@ static class MultiReplayVerification
   if(NativeVfx.Available&&AbilityData.Available)
   {
    var vfx=NativeVfx.LoadBundled();var abilities=AbilityData.LoadBundled();
-   var actor=abilities.WorldObjects.Where(o=>o.Kind is "world_object" or "ability_pawn"&&o.EndMsExclusive-o.StartMs>=1500&&vfx.ActorFor(o.ClassPath) is {Components.Length:>0}&&!MatchData.OutsidePlayArea(o.LocationCm)).OrderByDescending(o=>o.EndMsExclusive-o.StartMs).ThenBy(o=>o.StartMs).FirstOrDefault();
+   // a long-lived actor with an alive player 3..15 m away at that moment: the camera sits 1.9 m above that player (recorded walkable space)
+   long At(AbilityData.Object o)=>o.StartMs+Math.Min(1000,(o.EndMsExclusive-o.StartMs)/2);
+   Point3D? Near(AbilityData.Object o){var at=At(o);return Enumerable.Range(0,match.Players.Count).Select(p=>match.Sample(p,at)).Where(x=>x is {Alive:true}).Select(x=>x!.Value.NativeRootCm).Where(r=>(r-o.LocationCm).Length is >300 and <1500).OrderBy(r=>(r-o.LocationCm).Length).Cast<Point3D?>().FirstOrDefault();}
+   var actor=abilities.WorldObjects.Where(o=>o.Kind is "world_object" or "ability_pawn"&&o.EndMsExclusive-o.StartMs>=1500&&vfx.ActorFor(o.ClassPath) is {Components.Length:>0}&&!MatchData.OutsidePlayArea(o.LocationCm)&&Near(o) is not null).OrderByDescending(o=>o.EndMsExclusive-o.StartMs).ThenBy(o=>o.StartMs).FirstOrDefault();
    if(actor is not null)
    {
-    var at=actor.StartMs+Math.Min(1000,(actor.EndMsExclusive-actor.StartMs)/2);var target=actor.LocationCm+new Vector3D(0,0,60);w.SeekTo(at);w.SetFreePoseForChecks(LookAt(target+new Vector3D(-380,-380,190),target,70));await Settle(w);await Settle(w);
+    var at=At(actor);var target=actor.LocationCm+new Vector3D(0,0,40);w.SeekTo(at);w.SetFreePoseForChecks(LookAt(Near(actor)!.Value+new Vector3D(0,0,190),target,75));await Settle(w);await Settle(w);
     var parts=w.Gpu.LastNativeVfxParts;var sources=w.Gpu.LastNativeVfxSources.Distinct().Take(12).ToArray();var shot=Path.Combine(root,name+"-ability.png");await DollyVerification.CaptureAsync(w,shot);
     var owner=match.IndexOfGuid(actor.ContextCharacterGuid);
     facts["Ability"]=new{actor.ClassPath,actor.Kind,actor.StartMs,actor.EndMsExclusive,TimeMs=at,Owner=owner>=0?match.Players[owner].Label:"unowned",Parts=parts,Sources=sources,Shot=Path.GetFileName(shot)};
