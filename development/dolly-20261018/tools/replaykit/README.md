@@ -73,7 +73,7 @@ Pitt file of that layer):
 | `ibl` | {file, sha256, face} (raw PF_FloatRGBA mip 0 of the SkyLight cubemap, 6 faces) |
 | `lightmaps` | {file: lightmap-bindings.json, sha256} (atlas/UV files beside it; its SceneSha256 = the scene) |
 | `volume` | {file: volume-samples.bin, sha256} |
-| `mra`, `normals`, `alpha`, `textures`, `colour`, `alpha_textures` | {file: the bindings manifest, sha256, count}; `alpha` may hold `additional` {file, sha256, count} |
+| `mra`, `normals`, `alpha`, `textures`, `colour`, `alpha_textures` | {file: the bindings manifest, sha256, count}; `alpha` may hold `additional` {file, sha256, count}; an `mra` binding may name `MraParameter` (see `--pair-blend-mra`) |
 | `lamps` | {file: lights.bin (28 floats per lamp), sha256} |
 | `emissive` | {file: emissive.json, sha256} |
 
@@ -103,6 +103,12 @@ packs lack and only when a loaded replay's roster needs them. Base colour only: 
   under its name, every listed file is checked by size and SHA-256, a handoff's `scene_sha256` must equal the wrapped scene, a layer named
   twice is refused, and the handoffs are recorded in `layer_sources`. Corrode (current pack, 12 layers, about 362 MB of hard links, no extra
   disk): `make_map_pack.py <pass>\packs\maps\Rook --scene <pass>\scene\rook-world.glb --codename Rook --name Corrode --leaves 8294
-  --note "..." --mapkit <pass>\lighting\map-pack-layers.json <pass>\env\map-pack-layers.json <pass>\materials\map-pack-layers.json`
-  (leaves = the mapkit scene check's `WorldLeaves`). The pack folder must be new: move a superseded pack out of `packs\` first (the
+  --note "..." --mapkit <pass>\lighting\map-pack-layers.json <pass>\env\map-pack-layers.json <pass>\materials\map-pack-layers.json
+  --pair-blend-mra <pass>\export` (leaves = the mapkit scene check's `WorldLeaves`). `--pair-blend-mra` fixes one exporter artefact:
+  a two-layer blend MI's top-level textures are picked per channel, so `PM_Diffuse` can be layer B's colour while `PM_SpecularMasks`
+  is layer A's MRA. For those bindings only (exactly one layer's `Diffuse X` is `PM_Diffuse`, its `MRA X` is not the top MRA, and the
+  top MRA is another layer's), the binding is pointed at `MRA X` (found by package path under the export root and linked into the
+  pack; not exported = binding dropped) and names `MraParameter`; the app accepts that only under the same rule. The pack writes
+  `source-mra-bindings.paired.json` beside mapkit's manifest and lists each change in `derived_layers.mra` (Corrode: 5 ground blends;
+  Pearl's built-in data has none). The pack folder must be new: move a superseded pack out of `packs\` first (the
   first Rook pack, on scene-r1 without layers, is kept at `<pass>\superseded\packs-maps-Rook-scene-r1`).
