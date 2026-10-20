@@ -139,12 +139,13 @@ def verify(out, map_path, probe_census=None):
     covered = sum(len(r) for r in lm['Meshes'].values())
     total_prims = sum(len(m['primitives']) for m in doc['meshes'])
     check(results, 'lightmap-UV sidecar bound to this GLB; ranges match primitive vertex counts', ok and bad == 0, dict(bad=bad, covered=covered, primitives=total_prims))
-    # cross-check against an earlier independent census (same 26 art+ground levels, all components, no filtering)
+    # cross-check against an earlier independent census with its own definition: every Art_* / Ground level except Art_VFX
+    # that has mesh components (any streaming class), components whose mesh binds through the package store, no filtering
     if probe_census:
         census = read_json(out / 'census' / 'census.json')
         art = {l['Package'] for l in census['Levels'] if (short_level(l['Package'], code).startswith('Art_') or short_level(l['Package'], code) == 'Ground')
-               and short_level(l['Package'], code) != 'Art_VFX' and l.get('StreamingClass') == 'LevelStreamingAlwaysLoaded'}
-        comps = [c for c in census['Components'] if c['Level'] in art and c.get('Mesh')]
+               and short_level(l['Package'], code) != 'Art_VFX' and l.get('MeshComponents', 0) > 0}
+        comps = [c for c in census['Components'] if c['Level'] in art and c.get('Mesh') and c.get('MeshBinding') == 'package-store']
         placed = sum(c['InstanceCount'] if c.get('InstanceCount') is not None else 1 for c in comps)
         meshes = {c['Mesh'] for c in comps}
         variants = {(c['Mesh'], tuple(c.get('Overrides') or [])) for c in comps}

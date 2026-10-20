@@ -10,7 +10,7 @@
 //  Levels     the persistent level and every LevelStreaming reference (class, WorldAsset, transform, scalar flags) with
 //             export-class counts per level;
 //  Components every UStaticMeshComponent / ISM / HISM: owner actor + class + scalar flags, component scalar flags, mesh
-//             package, override material packages, absolute UE transform (+4 basis points), per-instance local matrices
+//             package (+ MeshBinding: package-store import or resolved-path fallback), override material packages, absolute UE transform (+4 basis points), per-instance local matrices
 //             (row-major UE FMatrix, as MatchedSceneDependencyProbe), LOD MapBuildDataIds (lightmap join key);
 //  Meshes     every referenced UStaticMesh: LightMapCoordinateIndex/Resolution, UV channel count, material slots, LOD0
 //             sections (material index, first index, triangles), LOD count and bounds;
@@ -87,15 +87,18 @@ static class Census
   return table.GetValueOrDefault(file.ChunkId.AsPackageId())??[];
  }
  // Package-store binding of an import (no payload read), as MatchedSceneDependencyProbe; falls back to the resolved path name.
+ // How the last Binding resolved: "package-store" (import -> container header store entry, as the probe) or "resolved-path"
+ // (fallback through the resolved object's path name, e.g. a blueprint-template or export reference).
+ static string? LastBindingKind;
  static string? Binding(FPackageIndex? index,IPackage pkg,FPackageId[] imports)
  {
-  if(index is null||index.IsNull)return null;
+  LastBindingKind=null;if(index is null||index.IsNull)return null;
   if(pkg is IoPackage io&&index.IsImport&&-index.Index-1<io.ImportMap.Length)
   {
    var obj=io.ImportMap[-index.Index-1];
-   if(obj.IsPackageImport){var r=obj.AsPackageImportRef;if(r.ImportedPackageIndex<imports.Length&&Provider.FilesById.TryGetValue(imports[r.ImportedPackageIndex],out var file))return file.Path;}
+   if(obj.IsPackageImport){var r=obj.AsPackageImportRef;if(r.ImportedPackageIndex<imports.Length&&Provider.FilesById.TryGetValue(imports[r.ImportedPackageIndex],out var file)){LastBindingKind="package-store";return file.Path;}}
   }
-  try{return PackageOf(index.ResolvedObject?.GetPathName(),".uasset");}catch{return "unresolved:"+index.Name;}
+  LastBindingKind="resolved-path";try{return PackageOf(index.ResolvedObject?.GetPathName(),".uasset");}catch{return "unresolved:"+index.Name;}
  }
  static object? Scalar(FPropertyTagType? tag)
  {
@@ -190,7 +193,7 @@ static class Census
       if(obj is not UStaticMeshComponent c)continue;
       try
       {
-       var transform=c.GetAbsoluteTransform();var meshIndex=c.GetStaticMesh();var mesh=Binding(meshIndex,pkg,imports);if(mesh is not null&&!mesh.StartsWith("unresolved:"))meshPaths.Add(mesh);
+       var transform=c.GetAbsoluteTransform();var meshIndex=c.GetStaticMesh();var mesh=Binding(meshIndex,pkg,imports);var meshBinding=LastBindingKind;if(mesh is not null&&!mesh.StartsWith("unresolved:"))meshPaths.Add(mesh);
        var overrides=c.GetOrDefault("OverrideMaterials",Array.Empty<FPackageIndex>()).Select(x=>Binding(x,pkg,imports)).ToArray();foreach(var m in overrides)if(m is not null&&!m.StartsWith("unresolved:"))materialPaths.Add(m);
        var basis=new[]{new FVector(0,0,0),new FVector(100,0,0),new FVector(0,100,0),new FVector(0,0,100)}.Select(p=>V(transform.TransformPosition(p))).ToArray();
        List<float[][]>? matrices=null;
@@ -203,7 +206,7 @@ static class Census
        else instances++;
        UObject? owner=null;try{owner=c.Outer?.Load();}catch{}
        components.Add(new{Level=level,Owner=owner?.Name??c.Outer?.Name.Text,OwnerClass=owner?.ExportType,OwnerFlags=Scalars(owner),Component=c.Name,ComponentType=c.GetType().Name,ComponentClass=c.ExportType,
-        Mesh=mesh,Overrides=overrides,TranslationUECm=V(transform.Translation),RotationUEQuat=Q(transform.Rotation),Scale3D=V(transform.Scale3D),WorldBasisPointsUECm=basis,
+        Mesh=mesh,MeshBinding=meshBinding,Overrides=overrides,TranslationUECm=V(transform.Translation),RotationUEQuat=Q(transform.Rotation),Scale3D=V(transform.Scale3D),WorldBasisPointsUECm=basis,
         Flags=Scalars(c),MapBuildDataIds=BuildDataIds(c),InstanceCount=matrices?.Count,InstanceMatrices=matrices});
        meshComponents++;
       }

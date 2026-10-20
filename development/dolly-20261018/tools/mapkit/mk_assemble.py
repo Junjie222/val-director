@@ -332,7 +332,7 @@ def build_scene(out, code, map_path, product, rows, census, variants, index, cap
         used_variants.setdefault(p['variant_id'], variants[p['variant_id']])
     mat_rows = {m: mats.resolve(m) for v in used_variants.values() for m in v['materials']}
     mat_rows[None] = mats.resolve(None)  # unmapped section or empty slot
-    textured = {m: r for m, r in mat_rows.items() if r.get('texture') and r['domain'] == 'MD_Surface' and r['blend'] not in ('BLEND_Additive', 'BLEND_Modulate')}
+    textured = {m: r for m, r in mat_rows.items() if r.get('texture') and r['domain'] == 'MD_Surface' and r['blend'] not in ('BLEND_Additive', 'BLEND_Modulate', 'BLEND_AlphaHoldout')}
     dims = {}
     for r in textured.values():
         path = r['texture']['path']
@@ -369,7 +369,7 @@ def build_scene(out, code, map_path, product, rows, census, variants, index, cap
         r = mat_rows[package]
         if r['domain'] != 'MD_Surface':
             return None, f'non-surface domain {r["domain"]}'
-        if r['blend'] in ('BLEND_Additive', 'BLEND_Modulate'):
+        if r['blend'] in ('BLEND_Additive', 'BLEND_Modulate', 'BLEND_AlphaHoldout'):
             return None, f'{r["blend"]} effect material'
         tex, alpha_mode, cutoff, alpha = None, 'OPAQUE', None, 1.0
         rep = report.get(r.get('embedded')) if r.get('embedded') else None
@@ -387,9 +387,9 @@ def build_scene(out, code, map_path, product, rows, census, variants, index, cap
             tex = image_index[rep['sha256']]
             if r['blend'] == 'BLEND_Masked' and rep['alpha_min'] < 255:
                 alpha_mode, cutoff = 'MASK', r['clip']
-            elif r['blend'] == 'BLEND_Translucent':
+            elif r['blend'].startswith('BLEND_Translucent') or r['blend'] == 'BLEND_AlphaComposite':
                 alpha_mode, alpha = 'BLEND', r['opacity']
-        elif r['blend'] == 'BLEND_Translucent' and r['opacity'] < 1:
+        elif (r['blend'].startswith('BLEND_Translucent') or r['blend'] == 'BLEND_AlphaComposite') and r['opacity'] < 1:
             alpha_mode, alpha = 'BLEND', r['opacity']
         unlit = r['shading'] == 'MSM_Unlit'
         key = (package, tex, tuple(r['colour']), alpha, alpha_mode, cutoff, unlit)
