@@ -55,7 +55,7 @@ static class Program
   int sw=small.W,sh=small.H,bw=big.W,bh=big.H;var bigAlphaMin=255;for(var i=3;i<big.Bgra.Length;i+=4)bigAlphaMin=Math.Min(bigAlphaMin,big.Bgra[i]);
   if(bw*bh<sw*sh)return new{Key=key,Status="not_larger",Small=new[]{sw,sh},Big=new[]{bw,bh},BigAlphaMin=bigAlphaMin};
   if((double)bw/sw is var fx&&(double)bh/sh is var fy&&Math.Abs(fx/fy-1)>0.02)return new{Key=key,Status="aspect_mismatch",Small=new[]{sw,sh},Big=new[]{bw,bh},BigAlphaMin=bigAlphaMin};
-  double sumRgb=0,sumA=0,maxRgb=0,sumPre=0;var count=0;string method;
+  double sumRgb=0,sumA=0,maxRgb=0,sumPre=0,sumAw=0,sumAwW=0;var count=0;string method;
   if(bw%sw==0&&bh%sh==0&&bw/sw==bh/sh)
   {
    method=bw==sw?"identity":"box";var f=bw/sw;
@@ -64,6 +64,7 @@ static class Program
     var acc=new double[4];double p0=0,p1=0,p2=0;for(var yy=0;yy<f;yy++)for(var xx=0;xx<f;xx++){var k=((y*f+yy)*bw+(x*f+xx))*4;for(var c=0;c<4;c++)acc[c]+=big.Bgra[k+c];var a=big.Bgra[k+3]/255d;p0+=big.Bgra[k]*a;p1+=big.Bgra[k+1]*a;p2+=big.Bgra[k+2]*a;}
     var j=(y*sw+x)*4;double d=0;for(var c=0;c<3;c++)d+=Math.Abs(acc[c]/(f*f)-small.Bgra[j+c]);d/=3;sumRgb+=d;maxRgb=Math.Max(maxRgb,d);sumA+=Math.Abs(acc[3]/(f*f)-small.Bgra[j+3]);
     sumPre+=(Math.Abs(p0/(f*f)-small.Bgra[j])+Math.Abs(p1/(f*f)-small.Bgra[j+1])+Math.Abs(p2/(f*f)-small.Bgra[j+2]))/3;count++;
+    AlphaWeighted(acc[3],p0,p1,p2,small.Bgra,j,ref sumAw,ref sumAwW);
    }
   }
   else
@@ -75,10 +76,18 @@ static class Program
     for(var iy=0;iy<wy.Length;iy++)for(var ix=0;ix<wx.Length;ix++){var w=wy[iy]*wx[ix];if(w<=0)continue;var k=((y0+iy)*bw+(x0+ix))*4;for(var c=0;c<4;c++)acc[c]+=big.Bgra[k+c]*w;var a=big.Bgra[k+3]/255d*w;p0+=big.Bgra[k]*a;p1+=big.Bgra[k+1]*a;p2+=big.Bgra[k+2]*a;}
     var j=(y*sw+x)*4;double d=0;for(var c=0;c<3;c++)d+=Math.Abs(acc[c]/fxy-small.Bgra[j+c]);d/=3;sumRgb+=d;maxRgb=Math.Max(maxRgb,d);sumA+=Math.Abs(acc[3]/fxy-small.Bgra[j+3]);
     sumPre+=(Math.Abs(p0/fxy-small.Bgra[j])+Math.Abs(p1/fxy-small.Bgra[j+1])+Math.Abs(p2/fxy-small.Bgra[j+2]))/3;count++;
+    AlphaWeighted(acc[3],p0,p1,p2,small.Bgra,j,ref sumAw,ref sumAwW);
    }
   }
   return new{Key=key,Status="compared",Method=method,Small=new[]{sw,sh},Big=new[]{bw,bh},MeanRgbDiff=Math.Round(sumRgb/count,3),MaxRgbDiff=Math.Round(maxRgb,1),MeanAlphaDiff=Math.Round(sumA/count,3),
-   MeanRgbDiffIfPremultiplied=Math.Round(sumPre/count,3),BigAlphaMin=bigAlphaMin,SmallFrameHasAlpha=small.FrameHasAlpha};
+   MeanRgbDiffIfPremultiplied=Math.Round(sumPre/count,3),MeanRgbDiffAlphaWeighted=sumAwW>0?Math.Round(sumAw/sumAwW,3):(double?)null,BigAlphaMin=bigAlphaMin,SmallFrameHasAlpha=small.FrameHasAlpha};
+ }
+ // A resize that premultiplies, filters and un-premultiplies (Pillow on RGBA): colour = sum(w a rgb) / sum(w a), 0 where nothing is
+ // covered. Compared where the small image is visible: each pixel's RGB difference weighted by its own alpha.
+ static void AlphaWeighted(double alphaSum,double p0,double p1,double p2,byte[] small,int j,ref double sum,ref double weight)
+ {
+  var aw=alphaSum/255d;double c0=aw>0?p0/aw:0,c1=aw>0?p1/aw:0,c2=aw>0?p2/aw:0;var ea=small[j+3]/255d;
+  sum+=ea*(Math.Abs(c0-small[j])+Math.Abs(c1-small[j+1])+Math.Abs(c2-small[j+2]))/3;weight+=ea;
  }
  static object Alpha(JsonElement item)
  {

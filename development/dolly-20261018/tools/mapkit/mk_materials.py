@@ -30,7 +30,7 @@ Rules (map-agnostic; Pearl's passes are the reference, see README "Materials"):
   colour     fidelity-audit-20261018: opaque (MI BlendMode 0, not translucent, glTF OPAQUE), the GLB image is that exact source
              texture (logical name), and the source alpha is data (< 255) - a reduced copy may carry premultiplied RGB. The
              Pearl pass proved provenance by a pixel-exact PIL Lanczos resize; here provenance is the mapkit assembler's resize
-             record (mapkit scenes) or the TexTool match (straight or premultiplied, <= 4/255).
+             record (mapkit scenes) or the TexTool match (straight, premultiplied, or alpha-weighted with matching alpha, <= 4/255).
   alpha_textures  production-pass-20261018: MI BlendMode 1/2 with the GLB carrying that role (MASK/BLEND), exact logical texture.
   emissive   pathtrace-pass-20261017/build_emissive_data.py: MSM_Unlit -> mode 2 (DiffuseColor), switch "Use Alpha As Emissive"
              -> mode 1 (mask = the diffuse alpha, resized like Pillow BILINEAR to <= 512), Colors.EmissiveColor -> mode 3.
@@ -70,19 +70,19 @@ def link_or_copy(src, dst):
 
 
 def textool(command, items, work, tag):
-    """Runs TexTool once per (command, tag); a finished report is reused when its job is identical."""
+    """Runs TexTool once per (command, tag); a finished report is reused when its job (items + TexTool build) is identical."""
     work.mkdir(parents=True, exist_ok=True)
     job, report = work / f'{tag}-job.json', work / f'{tag}-report.json'
-    text = json.dumps(dict(items=items), indent=0, sort_keys=True)
-    if report.exists() and job.exists() and job.read_text(encoding='utf-8') == text:
+    if not TEXTOOL.exists():
+        raise SystemExit(f'TexTool.exe missing: build it with {HERE / "TexTool" / "build.ps1"}')
+    text = json.dumps(dict(items=items, textool=sha256(TEXTOOL.with_suffix('.dll'))), indent=0, sort_keys=True)
+    if report.exists() and job.exists() and job.read_text(encoding='utf-8') == text and all(Path(i['dst']).exists() for i in items if 'dst' in i):
         doc = read_json(report)
     else:
         for p in (job, report):
             if p.exists():
                 p.rename(p.with_name(p.name + f'.stale-{int(os.path.getmtime(p))}'))
         job.write_text(text, encoding='utf-8')
-        if not TEXTOOL.exists():
-            raise SystemExit(f'TexTool.exe missing: build it with {HERE / "TexTool" / "build.ps1"}')
         r = subprocess.run([str(TEXTOOL), command, str(job), str(report)], capture_output=True, text=True)
         if not report.exists():
             raise SystemExit(f'TexTool {command} failed: {r.stdout[-1000:]} {r.stderr[-1000:]}')
@@ -154,27 +154,30 @@ class Sources:
         return read_json(e['path']) if e else None
 
     def inherited_scalar(self, mi_logical, name, depth=12):
-        """Walks MI -> parent MIs -> base Material (CachedExpressionData defaults) for a scalar parameter. Returns (value, source)."""
-        stem = mi_logical
+        """Walks MI -> parent MIs -> base Material (CachedExpressionData defaults) for a scalar parameter.
+        Returns (value, source, chain): chain lists every properties file read, hash-pinned."""
+        stem, chain = mi_logical, []
         for _ in range(depth):
-            p = self.props(stem)
-            if p is None:
-                return None, f'chain broken at {stem}'
+            e = self.index['props'].get(stem.lower())
+            if e is None:
+                return None, f'chain broken at {stem}', chain
+            p = read_json(e['path'])
+            chain.append(dict(package=stem, properties=rel(e['path']), sha256=e['sha256']))
             if p.get('Type') == 'Material':
                 ced = p.get('CachedExpressionData') or {}
                 names = [x['Name'] for x in ((ced.get('RuntimeEntries') or {}).get('ParameterInfoSet') or [])]
                 values = ced.get('ScalarValues') or []
-                if name in names and names.index(name) < len(values):
-                    return values[names.index(name)], f'{p.get("Name")} default'
-                return None, f'{p.get("Name")} has no {name}'
+                if name in names and len(names) == len(values):
+                    return values[names.index(name)], f'{p.get("Name")} default', chain
+                return None, f'{p.get("Name")} has no {name}', chain
             for v in (p.get('Properties') or {}).get('ScalarParameterValues') or []:
                 if (v.get('ParameterInfo') or {}).get('Name') == name:
-                    return v.get('ParameterValue'), f'{p.get("Name")} override'
+                    return v.get('ParameterValue'), f'{p.get("Name")} override', chain
             parent = ((p.get('Properties') or {}).get('Parent') or {}).get('ObjectPath')
             if not parent:
-                return None, f'{p.get("Name")} has no parent'
+                return None, f'{p.get("Name")} has no parent', chain
             stem = game_ref_to_logical(parent)
-        return None, 'chain too deep'
+        return None, 'chain too deep', chain
 
 
 def overrides(params):
@@ -225,7 +228,7 @@ def materials(out, map_path, scene_path=None, evidence_path=None, tag='materials
             continue
         mi = read_json(e['path'])
         params = mi.get('Parameters') or {}
-        r.update(mi=e['path'], mi_sha256=e['sha256'], mi_how=how, mi_logical=e['path'].replace('\\', '/').split('/export/', 1)[1][:-5] if '/export/' in e['path'].replace('\\', '/') else None,
+        r.update(mi=e['path'], mi_sha256=e['sha256'], mi_how=how, mi_logical=e['path'].replace('\\', '/').rsplit('/export/', 1)[1][:-5] if '/export/' in e['path'].replace('\\', '/') else None,
                  textures=mi.get('Textures') or {}, blend=params.get('BlendMode'), translucent=params.get('IsTranslucent', False),
                  shading_override=overrides(params).get('ShadingModel'), clip=overrides(params).get('OpacityMaskClipValue'),
                  has_top=dict(diffuse=params.get('HasTopDiffuse'), normals=params.get('HasTopNormals'), specular=params.get('HasTopSpecularMasks'), emissive=params.get('HasTopEmissive')),
@@ -252,7 +255,7 @@ def materials(out, map_path, scene_path=None, evidence_path=None, tag='materials
     matches = textool('match', match_items, work, 'match') if match_items else {}
     normal_stats = textool('alpha', normal_items, work, 'normal-stats') if normal_items else {}
     # ---- rules
-    sets = {k: {} for k in ('mra', 'normals', 'normals_inherited', 'alpha', 'textures', 'colour', 'alpha_textures', 'emissive')}
+    sets = {k: {} for k in ('mra', 'normals', 'normals_inherited', 'alpha', 'textures', 'colour', 'colour_any_alpha', 'alpha_textures', 'emissive')}
     for r in resolved:
         name, p, t = r['name'], r['params'], r['textures']
         opaque_gltf = r['alpha_modes'] == ['OPAQUE']
@@ -285,11 +288,13 @@ def materials(out, map_path, scene_path=None, evidence_path=None, tag='materials
             nwhy.append('NMINT A not 1 on the MI' if r['nmint_a'] is not None else 'NMINT A not set on the MI')
         if not nwhy:
             sets['normals'][name] = dict(ref=nref, png=npng)
-        elif not base_why and r['nmint_a'] is None and r.get('mi_logical'):
-            value, source = src.inherited_scalar(r['mi_logical'], 'NMINT A')
+        elif nref and r['nmint_a'] is None and r.get('mi_logical'):
+            # The NMINT question (TRANSFER-REPORT): does NMINT A = 1 hold through the parent chain? Recorded for every normal-bearing
+            # MI that does not set it; a candidate only when everything else in the rule holds.
+            value, source, chain = src.inherited_scalar(r['mi_logical'], 'NMINT A')
             r['nmint_inherited'] = dict(value=value, source=source)
-            if value == 1:
-                sets['normals_inherited'][name] = dict(ref=nref, png=npng, nmint_source=source)
+            if value == 1 and not base_why:
+                sets['normals_inherited'][name] = dict(ref=nref, png=npng, nmint_source=source, chain=chain)
         r['decisions']['normals'] = nwhy or 'bound'
         # alpha (glTF OPAQUE but MI Masked/Translucent, embedded alpha < 255)
         emb = [glb_alpha.get(f'glb:{i}') or {} for i in r['images']]
@@ -307,7 +312,10 @@ def materials(out, map_path, scene_path=None, evidence_path=None, tag='materials
             b0 = bases[0]
             larger = all(x.get('Status') == 'compared' and x['Big'][0] * x['Big'][1] > x['Small'][0] * x['Small'][1] for x in m)
             close = larger and all(x['MeanRgbDiff'] <= MATCH_LIMIT for x in m)
-            close_pre = larger and all(min(x['MeanRgbDiff'], x['MeanRgbDiffIfPremultiplied']) <= MATCH_LIMIT for x in m)
+            # TexTool provenance (scenes without an assembler record): straight, premultiplied, or alpha-weighted after a premultiplied
+            # resize (Pillow RGBA) where the alpha channel itself also matches.
+            aw = lambda x: x['MeanRgbDiffAlphaWeighted'] if x.get('MeanRgbDiffAlphaWeighted') is not None and x['MeanAlphaDiff'] <= MATCH_LIMIT else float('inf')
+            close_pre = larger and all(min(x['MeanRgbDiff'], x['MeanRgbDiffIfPremultiplied'], aw(x)) <= MATCH_LIMIT for x in m)
             prov = all(provenance.get(b['image_sha256'], {}).get('source_sha256') == b['source_sha256'] for b in bases) if provenance else close_pre
             src_alpha_min = min((x.get('BigAlphaMin', 255) for x in m), default=255)
             info = dict(source=b0['source'], source_sha256=b0['source_sha256'], ref=b0['ref'], key=b0['key'], matches=m, provenance=prov, source_alpha_min=src_alpha_min)
@@ -321,6 +329,8 @@ def materials(out, map_path, scene_path=None, evidence_path=None, tag='materials
                                      ('provenance not verified', ok_ident and larger and not prov), ('source alpha is 255 everywhere (no data alpha)', src_alpha_min == 255)) if bad]
             if not cwhy:
                 sets['colour'][name] = info
+            if all(w.startswith('source alpha is 255') for w in cwhy):
+                sets['colour_any_alpha'][name] = info  # the Pearl colour rule without the data-alpha condition (comparison only)
             r['decisions']['colour'] = cwhy or 'bound'
             gl_modes = set(r['alpha_modes'])
             xwhy = [w for w, bad in (('base texture identity not unique', not ok_ident), ('MI not Masked/Translucent', r['blend'] not in (1, 2)),
@@ -394,7 +404,8 @@ def materials(out, map_path, scene_path=None, evidence_path=None, tag='materials
     if sets['normals_inherited']:
         write_json(target / 'normal-candidates-inherited-nmint.json', dict(SceneSha256=scene.sha256, Note='NOT a layer: these meet the normal rule except that NMINT A is inherited '
                    '(= 1) from a parent instead of set on the MI; the app loader re-checks Scalars["NMINT A"] on the MI and would refuse them.',
-                   Candidates=[dict(Material=n, Normal=e['ref'], NormalExport=rel(e['png']['path']), NmintSource=e['nmint_source']) for n, e in sorted(sets['normals_inherited'].items())]))
+                   Candidates=[dict(Material=n, MaterialExport=rel(rows[n]['mi']), MaterialSha256=rows[n]['mi_sha256'], Normal=e['ref'], NormalExport=rel(e['png']['path']), NormalSha256=e['png']['sha256'],
+                                   NmintSource=e['nmint_source'], NmintChain=e['chain']) for n, e in sorted(sets['normals_inherited'].items())]))
     # alpha
     bindings = [dict(Material=n, Mode=e['mode'], Clip=e['clip'], MaterialFile=copy_mi('source-alpha', n), MaterialSha256=rows[n]['mi_sha256']) for n, e in sorted(sets['alpha'].items())]
     if bindings:
@@ -467,14 +478,30 @@ def materials(out, map_path, scene_path=None, evidence_path=None, tag='materials
                     products=products, rule_sets={k: sorted(v) for k, v in sets.items()},
                     counts={k: len(v) for k, v in sets.items()} | dict(resolved_names=len(resolved), unresolved_names=len(rows) - len(resolved)),
                     unresolved={n: r['mi_reason'] for n, r in rows.items() if not r.get('mi')},
+                    nmint=nmint_summary(resolved),
                     materials={n: dict(mi=rel(r['mi']) if r.get('mi') else None, how=r.get('mi_how'), blend=r.get('blend'), translucent=r.get('translucent'), alpha_modes=r['alpha_modes'],
                                        shading_override=r.get('shading_override'), nmint_a=r.get('nmint_a'), nmint_inherited=r.get('nmint_inherited'), decisions=r['decisions'], refusals=r['refusals'],
-                                       base=[dict(image=b['image_name'], source=rel(b['source']) if b['source'] else None, key=b['key'],
+                                       base=[dict(image=b['image_name'], source=rel(b['source']) if b['source'] else None, source_sha256=b['source_sha256'], key=b['key'],
                                                   match={k: v for k, v in (matches.get(f'{n}|{b["image"]}') or {}).items() if k != 'Key'}) for b in (r.get('base') or {}).values()])
                                for n, r in rows.items()})
     write_json(target / 'materials-evidence.json', evidence)
     log(f'{tag}:', {k: v.get('count') for k, v in products.items()}, 'rule sets', evidence['counts'])
     return evidence
+
+
+def nmint_summary(resolved):
+    """The NMINT question: where NMINT A comes from for every MI that binds a Normal texture."""
+    out = {}
+    for r in resolved:
+        if not r['textures'].get('Normal'):
+            continue
+        if r['nmint_a'] is not None:
+            key = 'set on the MI: 1' if r['nmint_a'] == 1 else 'set on the MI: other value'
+        else:
+            inh = r.get('nmint_inherited') or {}
+            key = f'inherited: {inh.get("value")} ({inh.get("source")})' if inh.get('value') is not None else f'unresolved: {inh.get("source")}'
+        out[key] = out.get(key, 0) + 1
+    return dict(sorted(out.items(), key=lambda kv: -kv[1]))
 
 
 def rel(path):
@@ -489,3 +516,221 @@ def write_manifest(path, doc):
     with open(path, 'x', encoding='utf-8', newline='\n') as f:
         json.dump(doc, f, indent=1)
     return dict(file=f'{path.parent.name}/{path.name}', sha256=sha256(path), count=len(doc['Bindings']))
+
+
+# ------------------------------------------------------------------------------------------------------------------ verify
+MANIFESTS = dict(mra='source-mra-bindings.json', normals='source-normal-bindings.json', alpha='source-alpha-bindings.json', textures='source-texture-bindings.json',
+                 colour='source-colour-bindings.json', alpha_textures='source-alpha-texture-bindings.json')
+
+
+def materials_verify(out, map_path, tag='materials'):
+    """Re-reads every material layer with the app loaders' rules (SourceMraBindings, SourceNormalBindings, SourceAlphaBindings,
+    SourceTextureBindings, GpuPathTracer.LoadEmissive); writes <tag>/verification.json and, when all pass, <tag>/map-pack-layers.json."""
+    out = Path(out)
+    target = out / tag
+    ev = read_json(target / 'materials-evidence.json')
+    scene_sha = ev['scene']['sha256']
+    checks = []
+
+    def check(name, ok, detail=None):
+        checks.append(dict(check=name, passed=bool(ok), detail=detail))
+        return ok
+
+    def safe(folder, file):
+        return file == Path(file).name and not Path(file).is_absolute() and (target / folder / file).exists()
+
+    def load(layer):
+        path = target / LAYER_FOLDERS[layer] / MANIFESTS[layer]
+        if not path.exists():
+            return None
+        doc = read_json(path)
+        check(f'{layer}: manifest hash equals the evidence and SceneSha256 is the scene', sha256(path) == ev['products'][layer]['sha256'] and doc['SceneSha256'] == scene_sha)
+        names = [b['Material'] for b in doc['Bindings']]
+        check(f'{layer}: no duplicate material and count = {len(names)}', len(set(names)) == len(names) == ev['products'][layer]['count'])
+        return doc
+    file_hashes = {}
+
+    def files_ok(layer, doc, file_key, sha_key):
+        folder = LAYER_FOLDERS[layer]
+        bad, conflicts = [], []
+        for b in doc['Bindings']:
+            f = b[file_key]
+            if not safe(folder, f) or sha256(target / folder / f) != b[sha_key]:
+                bad.append(f)
+            if file_hashes.setdefault(f, b[sha_key]) != b[sha_key]:
+                conflicts.append(f)
+        check(f'{layer}: every file inside the layer folder with its pinned hash', not bad, bad[:5])
+        check(f'{layer}: one hash per file name (SourceTextureBindings shares the name table across layers)', not conflicts, conflicts[:5])
+
+    def png_dims(path):
+        with open(path, 'rb') as f:
+            return png_size(f.read(33))
+
+    def mi_ok(layer, doc, rule):
+        folder = LAYER_FOLDERS[layer]
+        bad = []
+        for b in doc['Bindings']:
+            path = target / folder / b['MaterialFile']
+            if not safe(folder, b['MaterialFile']) or sha256(path) != b['MaterialSha256']:
+                bad.append(b['Material'] + ' (hash)')
+                continue
+            mi = read_json(path)
+            why = rule(b, mi.get('Textures') or {}, mi.get('Parameters') or {})
+            if why:
+                bad.append(f'{b["Material"]}: {why}')
+        check(f'{layer}: every MI file hash-pinned and still meets the loader rule', not bad, bad[:5])
+    d = load('mra')
+    if d:
+        mi_ok('mra', d, lambda b, t, p: None if (t.get('MRA') or t.get('PM_SpecularMasks')) == b['Mra'] and p.get('BlendMode') == 0 and p.get('HasTopSpecularMasks') else 'rule')
+        files_ok('mra', d, 'MraFile', 'MraSha256')
+        dims = [png_dims(target / 'source-mra' / b['MraFile']) for b in d['Bindings']]
+        check('mra: every map 4..4096 px', all(4 <= w <= 4096 and 4 <= h <= 4096 for w, h in dims))
+    d = load('normals')
+    if d:
+        mi_ok('normals', d, lambda b, t, p: None if t.get('Normal') == b['Normal'] and p.get('BlendMode') == 0 and (p.get('Scalars') or {}).get('NMINT A') == 1 and p.get('HasTopNormals')
+              and not p.get('IsTranslucent') and overrides(p).get('ShadingModel') == 'EMaterialShadingModel::MSM_AresEnvironment' else 'rule')
+        files_ok('normals', d, 'NormalFile', 'NormalSha256')
+        dims = [png_dims(target / 'source-normals' / b['NormalFile']) for b in d['Bindings']]
+        check('normals: every map 16..2048 px (SourceNormalBindings refuses the whole layer otherwise)', all(16 <= w <= 2048 and 16 <= h <= 2048 for w, h in dims))
+    roles = {}
+    d = load('alpha')
+    if d:
+        def alpha_rule(b, t, p):
+            clip = overrides(p).get('OpacityMaskClipValue')
+            want = {'Masked': 1, 'Translucent': 2}.get(b['Mode'])
+            return None if want and p.get('BlendMode') == want and clip is not None and abs(clip - b['Clip']) <= 1e-9 and 0 < b['Clip'] < 1 else 'rule'
+        mi_ok('alpha', d, alpha_rule)
+        roles = {b['Material']: b['Mode'] == 'Translucent' for b in d['Bindings']}
+    for layer in ('textures', 'colour', 'alpha_textures'):
+        d = load(layer)
+        if not d:
+            continue
+        files_ok(layer, d, 'File', 'Sha256')
+        if layer == 'colour':
+            check('colour: every binding EffectiveBlendMode 0 and not translucent', all(b['EffectiveBlendMode'] == 0 and not b['IsTranslucent'] for b in d['Bindings']))
+        if layer == 'alpha_textures':
+            bad = [b['Material'] for b in d['Bindings'] if b['EffectiveBlendMode'] not in (1, 2) or
+                   (any(x['GlbAlphaMode'] == 'OPAQUE' for x in b['Provenance']) and roles.get(b['Material']) != (b['EffectiveBlendMode'] == 2))]
+            check('alpha_textures: mode 1/2, and an OPAQUE glTF entry has its alpha role', not bad, bad[:5])
+    em = target / 'source-emissive' / 'emissive.json'
+    if em.exists():
+        doc = read_json(em)
+        check('emissive: hash equals the evidence', sha256(em) == ev['products']['emissive']['sha256'])
+        bad = []
+        for n, v in doc['Materials'].items():
+            mult = v['Mult']
+            if v['Mode'] not in (1, 2, 3) or len(mult) != 3 or any(not (0 <= x <= 100) for x in mult):
+                bad.append(n)
+            if v['Mode'] == 1 and (not safe('source-emissive', v['Mask']) or sha256(target / 'source-emissive' / v['Mask']) != v['MaskSha256']):
+                bad.append(n + ' mask')
+        check('emissive: modes 1..3, Mult 0..100, masks hash-pinned (GpuPathTracer.LoadEmissive)', not bad, bad[:5])
+    passed = all(c['passed'] for c in checks)
+    doc = dict(schema='mapkit-materials-verification/1', map=map_path, scene_sha256=scene_sha, passed=sum(c['passed'] for c in checks), total=len(checks), checks=checks)
+    write_json(target / 'verification.json', doc, overwrite=True)
+    log(f'{tag}-verify: {doc["passed"]}/{doc["total"]}')
+    for c in checks:
+        if not c['passed']:
+            log('  FAILED', c['check'], c['detail'])
+    if passed:
+        layers, copy, files = {}, {}, {}
+        for layer, p in ev['products'].items():
+            spec = dict(file=p['file'], sha256=p['sha256'])
+            if layer != 'emissive':
+                spec['count'] = p['count']
+            layers[layer] = spec
+            folder = p['file'].split('/')[0]
+            copy[folder + '/'] = str(target / folder)
+            for f in sorted((target / folder).iterdir()):
+                files[f'{folder}/{f.name}'] = dict(bytes=f.stat().st_size, sha256=sha256(f))
+        write_json(target / 'map-pack-layers.json', dict(schema='mapkit-material-layers/1', map=map_path, scene_sha256=scene_sha, copy_into_pack=copy, layers=layers,
+                   files_total=dict(count=len(files), bytes=sum(f['bytes'] for f in files.values())), files=files,
+                   note='Hard-link (or copy) each folder into the map pack under the same name and merge `layers` into the pack manifest (mvm-map-pack-1). '
+                        'Every manifest names this scene (SceneSha256): wrap the pack on that scene. Layers are disjoint (textures < colour < alpha_textures).'), overwrite=True)
+        log('material layers ->', target / 'map-pack-layers.json')
+    return doc
+
+
+# ----------------------------------------------------------------------------------------------------------------- compare
+def compare_sets(ref, mine, keys, why_missing=None, why_extra=None):
+    """ref/mine: {material: dict}. Returns counts, per-key equality on the common names, and the names on one side only."""
+    common = sorted(set(ref) & set(mine))
+    differing = []
+    for n in common:
+        d = {k: [ref[n].get(k), mine[n].get(k)] for k in keys if ref[n].get(k) != mine[n].get(k)}
+        if d:
+            differing.append(dict(material=n, differences=d))
+    return dict(reference=len(ref), mine=len(mine), common=len(common), equal=len(common) - len(differing), differing=differing,
+                only_reference={n: (why_missing(n) if why_missing else None) for n in sorted(set(ref) - set(mine))},
+                only_mine={n: (why_extra(n) if why_extra else None) for n in sorted(set(mine) - set(ref))})
+
+
+def materials_compare(out, map_path, app, tag='materials-compare'):
+    """Validation map: compares each rule set of the materials stage (run on the app's own scene) with the app's built-in
+    source-* manifests. Old audits of the Pearl passes, when present, explain names on one side only."""
+    out, app = Path(out), Path(app)
+    target = out / tag
+    ev = read_json(target / 'materials-evidence.json')
+    mats = ev['materials']
+    decision = lambda layer: (lambda n: (mats.get(n) or {}).get('decisions', {}).get(layer) if n in mats else 'not a scene material')
+    old = {}
+    for name, rel_path in (('normal_audit', 'material-normal-expansion-20261016/normal-candidate-audit.json'), ('mra_audit', 'mra-pass-20261016/mra-candidate-audit.json')):
+        p = TASK5 / rel_path
+        if p.exists():
+            old[name] = {r['name']: r for r in read_json(p)['rows']}
+    def old_reason(n):
+        r = (old.get('normal_audit') or {}).get(n)
+        m = (old.get('mra_audit') or {}).get(n)
+        if r and r.get('status') == 'conflicting_mi_exports':
+            return 'old audit: conflicting MI exports (excluded then)'
+        if m and m.get('png_status'):
+            return f'old audit: MRA PNG {m["png_status"]}'
+        if r is None:
+            return 'old audit: no MI export found then'
+        return None
+    ref = lambda folder, manifest: {b['Material']: b for b in read_json(app / folder / manifest)['Bindings']}
+    mine_manifest = lambda layer: {b['Material']: b for b in read_json(target / LAYER_FOLDERS[layer] / MANIFESTS[layer])['Bindings']} if (target / LAYER_FOLDERS[layer] / MANIFESTS[layer]).exists() else {}
+    rows = {}
+    m = mine_manifest('mra')
+    rows['mra'] = compare_sets(ref('source-mra', 'source-mra-bindings.json'), m, ('MaterialSha256', 'Mra', 'MraFile', 'MraSha256'), decision('mra'), lambda n: old_reason(n))
+    rows['mra']['manifest_byte_identical'] = sha256(app / 'source-mra' / 'source-mra-bindings.json') == sha256(target / 'source-mra' / 'source-mra-bindings.json') if m else False
+    m = mine_manifest('normals')
+    rows['normals'] = compare_sets(ref('source-normals', 'source-normal-bindings.json'), m, ('MaterialSha256', 'Normal', 'NormalFile', 'NormalSha256'), decision('normals'), lambda n: old_reason(n))
+    if old.get('normal_audit'):
+        old_eligible = {n for n, r in old['normal_audit'].items() if r.get('status') == 'eligible'}
+        rows['normals']['old_audit_eligible'] = len(old_eligible)
+        rows['normals']['old_eligible_not_bound_here'] = {n: decision('normals')(n) for n in sorted(old_eligible - set(m))}
+        rows['normals']['bound_here_not_old_eligible'] = {n: old_reason(n) for n in sorted(set(m) - old_eligible)}
+    alpha_ref = ref('source-alpha', 'source-alpha-bindings.json') | ref('source-alpha', 'source-alpha-additional-bindings.json')
+    rows['alpha'] = compare_sets(alpha_ref, mine_manifest('alpha'), ('Mode', 'Clip', 'MaterialSha256'), decision('alpha'), lambda n: old_reason(n))
+    rule = lambda layer: {n: dict(Sha256=mats[n]['base'][0]['source_sha256'] if mats[n]['base'] else None,
+                                  MeanRgbDiff=(mats[n]['base'][0]['match'] or {}).get('MeanRgbDiff') if mats[n]['base'] else None) for n in ev['rule_sets'][layer]}
+    tref = ref('source-textures', 'source-texture-bindings.json')
+    rows['textures'] = compare_sets({n: dict(Sha256=b['Sha256'], MeanRgbDiff=b['MeanRgbDiff']) for n, b in tref.items()}, rule('textures'), ('Sha256', 'MeanRgbDiff'),
+                                    decision('textures'), lambda n: f'old texture match: {(mats.get(n) or {}).get("base", [{}])[0].get("match", {}).get("MeanRgbDiff")} here; ' + str(old_reason(n)))
+    cref = ref('source-colour', 'source-colour-bindings.json')
+    rows['colour_rule_without_data_alpha_condition'] = compare_sets({n: dict(Sha256=b['Sha256']) for n, b in cref.items()}, rule('colour_any_alpha'), ('Sha256',), decision('colour'), lambda n: old_reason(n))
+    affected = {n: dict(Sha256=b['Sha256']) for n, b in cref.items() if any(x.get('RgbPixelsAffected') for x in b.get('Provenance') or [])}
+    rows['colour_vs_pearl_affected'] = compare_sets(affected, rule('colour'), ('Sha256',), decision('colour'), lambda n: old_reason(n))
+    rows['alpha_textures'] = compare_sets({n: dict(Sha256=b['Sha256']) for n, b in ref('source-alpha-textures', 'source-alpha-texture-bindings.json').items()}, rule('alpha_textures'), ('Sha256',),
+                                          decision('alpha_textures'), lambda n: old_reason(n))
+    em_ref = read_json(app / 'source-emissive' / 'emissive.json')['Materials']
+    em_mine_path = target / 'source-emissive' / 'emissive.json'
+    em_mine = read_json(em_mine_path)['Materials'] if em_mine_path.exists() else {}
+    approx = lambda a, b: all(abs(x - y) <= 1e-6 * max(1, abs(x)) for x, y in zip(a, b)) and len(a) == len(b)
+    em_rows = compare_sets({n: dict(Mode=v['Mode'], SourceTexture=v.get('SourceTexture')) for n, v in em_ref.items()},
+                           {n: dict(Mode=v['Mode'], SourceTexture=v.get('SourceTexture')) for n, v in em_mine.items()}, ('Mode', 'SourceTexture'), lambda n: 'no emissive rule matched here' if n in mats else 'not resolved here')
+    em_rows['mult_equal'] = sum(1 for n in em_ref if n in em_mine and approx(em_ref[n]['Mult'], em_mine[n]['Mult']))
+    gray = [dict(key=n, a=str(target / 'source-emissive' / em_mine[n]['Mask']), b=str(app / 'source-emissive' / v['Mask'])) for n, v in em_ref.items() if v['Mode'] == 1 and n in em_mine and em_mine[n].get('Mask')]
+    if gray:
+        res = textool('gray', gray, out / f'{tag}-work', 'emissive-mask-compare')
+        em_rows['masks_compared'] = len(res)
+        em_rows['masks_pixel_identical'] = sum(1 for r in res.values() if r.get('Equal'))
+        em_rows['masks_differing'] = {k: dict(DifferentPixels=r.get('DifferentPixels'), MaxDiff=r.get('MaxDiff')) for k, r in res.items() if not r.get('Equal')}
+    rows['emissive'] = em_rows
+    summary = {k: dict(reference=v['reference'], mine=v['mine'], common=v['common'], equal=v['equal'], only_reference=len(v['only_reference']), only_mine=len(v['only_mine']))
+               for k, v in rows.items()}
+    summary['emissive'].update(mult_equal=em_rows['mult_equal'], masks_pixel_identical=em_rows.get('masks_pixel_identical'), masks_compared=em_rows.get('masks_compared'))
+    doc = dict(schema='mapkit-materials-compare/1', map=map_path, app=str(app), scene_sha256=ev['scene']['sha256'], summary=summary, rows=rows)
+    write_json(out / tag / 'materials-compare.json', doc, overwrite=True)
+    log('materials-compare:', json.dumps(summary, indent=1))
+    return doc

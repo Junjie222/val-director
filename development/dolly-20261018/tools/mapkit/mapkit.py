@@ -80,6 +80,7 @@ def main(argv=None):
     ap.add_argument('--reference-app', help="env-compare / materials-compare: the Studio build folder whose built-in source-* folders are the reference")
     ap.add_argument('--reference-lamp-order', help='env-compare: JSON list of level packages in the reference lamp file order (pathtrace-pass-20261017/umaps-lights.json)')
     ap.add_argument('--scene', help='materials: scene GLB to bind (default <out>/scene/<code>-world.glb)')
+    ap.add_argument('--tag', help='look / materials-compare: output folder name under --out (default materials / materials-compare); a new tag reruns the stage')
     args = ap.parse_args(argv)
     out = Path(args.out)
     if args.stage in ('verify', 'compare', 'sample', 'clean-cache', 'assemble', 'export', 'engine-shapes', 'lighting', 'builtdata', 'lightmaps',
@@ -142,17 +143,19 @@ def main(argv=None):
         mk_env.env_compare(out, args.map, app / 'source-lighting', app / 'source-fog', app / 'source-ibl', app / 'source-lights', args.reference_lamp_order)
     if args.stage in ('look', 'materials', 'materials-verify', 'run'):
         import mk_materials
+        tag = args.tag or 'materials'
         if args.stage in ('look', 'materials', 'run'):
-            mk_materials.materials(out, args.map, args.scene)
+            mk_materials.materials(out, args.map, args.scene, tag=tag)
         if args.stage in ('look', 'materials-verify', 'run'):
-            mk_materials.materials_verify(out, args.map)
+            mk_materials.materials_verify(out, args.map, tag=tag)
     if args.stage == 'materials-compare':
         import mk_materials
         if not (args.reference and args.reference_app):
             raise SystemExit('--reference (the reference scene GLB) and --reference-app (the Studio build folder) are required')
-        mk_materials.materials(out, args.map, args.reference, tag='materials-compare')
-        mk_materials.materials_verify(out, args.map, tag='materials-compare')
-        mk_materials.materials_compare(out, args.map, args.reference_app)
+        tag = args.tag or 'materials-compare'
+        mk_materials.materials(out, args.map, args.reference, tag=tag)
+        mk_materials.materials_verify(out, args.map, tag=tag)
+        mk_materials.materials_compare(out, args.map, args.reference_app, tag=tag)
     if args.stage == 'lighting-compare':
         import mk_lighting
         if not (args.reference and args.reference_lightmaps and args.reference_volume):
