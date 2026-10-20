@@ -57,6 +57,7 @@ def main(argv=None):
     ap.add_argument('--max-jobs', type=int, help='export: run at most N pending jobs this call')
     ap.add_argument('--texture-cap', type=int, default=384, help='assemble: largest embedded base-colour edge (px); lowered automatically to fit the app pixel budget')
     ap.add_argument('--probe-census', help='verify: an earlier independent census JSON to cross-check (e.g. replay-c3c0d9b3-pass/map-probe/rook-placement-census-r1.json)')
+    ap.add_argument('--binding-census', help='verify: a later census run of the same map that records MeshBinding, when the plan census predates it (must match it otherwise)')
     ap.add_argument('--sample-count', type=int, default=32, help='sample: number of reference placements to re-export and compare')
     ap.add_argument('--reference', help='compare: reference scene GLB (e.g. the Pearl app scene)')
     ap.add_argument('--display-name', help='assemble: public map name for the scope note (e.g. Corrode)')
@@ -90,7 +91,7 @@ def main(argv=None):
         assemble(out, args.map, args.texture_cap, args.display_name)
     if args.stage in ('verify', 'run'):
         from mk_verify import verify
-        verify(out, args.map, read_json(args.probe_census) if args.probe_census else None)
+        verify(out, args.map, read_json(args.probe_census) if args.probe_census else None, args.binding_census)
     if args.stage == 'sample':
         from mk_verify import make_sample
         from mk_assemble import assemble_sample

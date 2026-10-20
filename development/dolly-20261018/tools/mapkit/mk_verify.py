@@ -15,7 +15,7 @@ import struct
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from mk_common import log, map_identity, object_name, read_json, sha256, short_level, write_json
+from mk_common import SCENECHECK, log, map_identity, object_name, read_json, sha256, short_level, write_json
 from mk_glb import Glb, apply, gltf_node_to_ue, png_info
 from mk_assemble import APP_GLB_BYTES, APP_JSON_BYTES, APP_PIXELS, APP_TRIANGLES, app_pixels, placement_matrix
 
@@ -31,7 +31,22 @@ def check(results, name, ok, detail=None):
     return ok
 
 
-def verify(out, map_path, probe_census=None):
+def binding_census(census, other_path):
+    """MeshBinding comes from a later census run of the same map (MapCensus records it since r2). Accepted only when every
+    component of both runs is equal apart from MeshBinding, and levels/meshes/closure are equal apart from timing."""
+    other = read_json(other_path)
+    strip = lambda rows, drop: [{k: v for k, v in r.items() if k not in drop} for r in rows]
+    same = (strip(census['Components'], ('MeshBinding',)) == strip(other['Components'], ('MeshBinding',))
+            and strip(census['Levels'], ('Seconds',)) == strip(other['Levels'], ('Seconds',))
+            and census['Meshes'] == other['Meshes'] and census['Closure'] == other['Closure'] and census['MapPackage'] == other['MapPackage'])
+    if not same:
+        raise SystemExit(f'{other_path} differs from the plan census beyond MeshBinding/timing; rerun census and plan instead')
+    for a, b in zip(census['Components'], other['Components']):
+        a['MeshBinding'] = b.get('MeshBinding')
+    return dict(path=str(other_path), sha256=sha256(other_path), equal_apart_from='MeshBinding, per-level Seconds, run timing, archive identity')
+
+
+def verify(out, map_path, probe_census=None, binding_census_path=None):
     code, _ = map_identity(map_path)
     out = Path(out)
     scene = out / 'scene'
@@ -144,6 +159,7 @@ def verify(out, map_path, probe_census=None):
     # holds a UStaticMesh (Rook: 8 Art_Crystals components bind MI_RockSalt_02, a material), no other filtering
     if probe_census:
         census = read_json(out / 'census' / 'census.json')
+        binding = binding_census(census, binding_census_path) if binding_census_path else None
         art = {l['Package'] for l in census['Levels'] if (short_level(l['Package'], code).startswith('Art_') or short_level(l['Package'], code) == 'Ground')
                and short_level(l['Package'], code) != 'Art_VFX' and l.get('MeshComponents', 0) > 0}
         if not any('MeshBinding' in c for c in census['Components']):
@@ -156,14 +172,42 @@ def verify(out, map_path, probe_census=None):
         mine = dict(levels=len(art), mesh_components=len(comps), placements=placed, unique_meshes=len(meshes), variants=len(variants))
         ref = probe_census['art+ground (excl VFX)']
         same = {k: (mine[k], ref.get(k)) for k in mine}
-        check(results, 'census matches the earlier map-probe census (art+ground, excl VFX)', all(a == b for a, b in same.values()), same)
+        check(results, 'census matches the earlier map-probe census (art+ground, excl VFX)', all(a == b for a, b in same.values()),
+              dict(counts=same, binding_from=binding))
+    # the app importer's own rules on the app's glTF library (SceneCheck: SharpGLTF 1.0.6 Strict + GltfScene acceptance rules)
+    scenecheck = run_scenecheck(glb_path, scene)
+    if scenecheck is not None:
+        sc = scenecheck['report']
+        check(results, 'SceneCheck (app importer rules, SharpGLTF Strict): no refusal', not sc.get('Refusals'), sc.get('Refusals'))
+        check(results, 'SceneCheck world leaves equal the assembler leaf count (the app leaf pin for this scene)',
+              sc.get('WorldLeaves') == evidence['summary']['leaves'], dict(scenecheck=sc.get('WorldLeaves'), assembler=evidence['summary']['leaves']))
     summary = dict(schema='mapkit-verification/1', map=map_path, glb=str(glb_path), sha256=sha256(glb_path), bytes=len(data),
+                   app_triangle_cap_needed=None if fits else triangles, scenecheck=scenecheck,
                    nodes=len(nodes), leaves=leaves, triangles=triangles, pixels=pixels,
                    passed=sum(r['passed'] for r in results), checks=len(results),
                    failed=[r['check'] for r in results if not r['passed']], results=results)
     write_json(scene / 'verification.json', summary, overwrite=True)
     log(f'verify: {summary["passed"]}/{summary["checks"]} checks passed; failed: {summary["failed"]}')
     return summary
+
+
+def run_scenecheck(glb_path, folder):
+    """Runs SceneCheck.exe (built by SceneCheck/build.ps1) on a GLB into a new report file; None when the tool is not built."""
+    import subprocess
+    exe = SCENECHECK
+    if not exe.exists():
+        log(f'SceneCheck not built ({exe}); skipping the app-importer check (build it with SceneCheck/build.ps1)')
+        return None
+    n = 1
+    while (folder / f'scenecheck-{glb_path.stem}-r{n}.json').exists():
+        n += 1
+    report = folder / f'scenecheck-{glb_path.stem}-r{n}.json'
+    result = subprocess.run([str(exe), str(glb_path), str(report)], capture_output=True, text=True, timeout=3600)
+    if not report.exists():
+        raise SystemExit('SceneCheck wrote no report: ' + (result.stdout + result.stderr)[-1500:])
+    info = exe.parent / 'BUILD-INFO.json'
+    return dict(report_path=str(report), exit=result.returncode, tool_dll_sha256=read_json(info).get('BuiltDllSha256') if info.exists() else None,
+                report=json.loads(report.read_text(encoding='utf-8-sig')))
 
 
 def compare(out, map_path, reference):
@@ -178,7 +222,7 @@ def compare(out, map_path, reference):
     by_key = {(p['level'], p['owner'], p['component'], p['instance_index']): p for p in placements}
     rows, classes, worst, mesh_checks = [], Counter(), 0.0, Counter()
     mat_mismatch, tri_mismatch, matched_keys = [], [], set()
-    ref_tris = 0
+    ref_tris = ref_prims = predicted_leaves = 0
     no_extras = 0
     for i, n in enumerate(doc['nodes']):
         e = n.get('extras') or {}
@@ -191,6 +235,7 @@ def compare(out, map_path, reference):
         prims = doc['meshes'][n['mesh']]['primitives']
         tris = [ref.doc['accessors'][q['indices']]['count'] // 3 for q in prims]
         ref_tris += sum(tris)
+        ref_prims += len(prims)
         if p is None:
             classes['reference node not in census'] += 1
             rows.append(dict(node=i, key=list(key), status='not in census'))
@@ -204,6 +249,7 @@ def compare(out, map_path, reference):
         cm = meshes.get(p['mesh'], {})
         sections = cm.get('Sections') or []
         mine_tris = [s['NumTriangles'] for s in sections]
+        predicted_leaves += sum(1 for s in sections if s['NumTriangles'] > 0)
         names = [doc['materials'][q['material']]['name'] if q.get('material') is not None else None for q in prims]
         eff = p['materials']
         mine_names = [object_name(eff[s['MaterialIndex']]) if s['MaterialIndex'] < len(eff) and eff[s['MaterialIndex']] else None for s in sections]
@@ -234,6 +280,7 @@ def compare(out, map_path, reference):
     result = dict(schema='mapkit-compare/1', map=map_path, reference=str(reference), reference_sha256=sha256(reference),
                   reference_nodes=len(doc['nodes']), reference_nodes_without_source_extras=no_extras,
                   reference_source_placements=sum(classes.values()), reference_source_triangles=ref_tris,
+                  reference_source_primitives=ref_prims, census_predicted_leaves_for_reference_placements=predicted_leaves,
                   plan_included_placements=included, plan_included_triangles=plan_tris,
                   match_classes=dict(classes), max_basis_diff_cm=worst, mesh_checks=dict(mesh_checks),
                   included_but_not_in_reference={f'{a}|{b}': c for (a, b), c in sorted(extra.items())},
@@ -242,9 +289,10 @@ def compare(out, map_path, reference):
     if sample.exists():
         result['sample_geometry'] = compare_sample(sample, ref)
     write_json(out / 'compare' / 'compare-reference.json', result, overwrite=True)
-    log(json.dumps({k: result[k] for k in ('reference_source_placements', 'plan_included_placements', 'match_classes', 'max_basis_diff_cm', 'mesh_checks')}))
+    log(json.dumps({k: result[k] for k in ('reference_source_placements', 'reference_source_primitives', 'census_predicted_leaves_for_reference_placements',
+                                            'plan_included_placements', 'match_classes', 'max_basis_diff_cm', 'mesh_checks')}))
     if 'sample_geometry' in result:
-        log(json.dumps({k: v for k, v in result['sample_geometry'].items() if k != 'nodes'}))
+        log(json.dumps({k: v for k, v in result['sample_geometry'].items() if k not in ('nodes', 'rows')}))
     return result
 
 
