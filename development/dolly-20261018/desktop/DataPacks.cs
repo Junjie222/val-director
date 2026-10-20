@@ -94,7 +94,7 @@ static class ReplayPacks
   lock(gate)
   {
    if(discovered is not null)return;var replays=new List<ReplayPack>();var mapList=new List<MapPack>();var agentList=new List<AgentPack>();
-   var options=new EnumerationOptions{RecurseSubdirectories=true,MaxRecursionDepth=4,IgnoreInaccessible=true,AttributesToSkip=FileAttributes.System};
+   var options=new EnumerationOptions{RecurseSubdirectories=true,MaxRecursionDepth=6,IgnoreInaccessible=true,AttributesToSkip=FileAttributes.System};
    foreach(var root in Roots())
    {
     foreach(var file in Directory.EnumerateFiles(root,"replay-manifest.json",options).Order(StringComparer.OrdinalIgnoreCase))

@@ -569,6 +569,8 @@ sealed partial class GpuWorldRenderer
  public int TraceEmissiveMaterials {get;private set;}
  Dictionary<string,(float R,float G,float B,float Mode,int Mask)> LoadEmissive()
  {
+  // Recovered emissive bindings exist for the built-in Pitt scene only; another map's scene gets none (not Pitt's names).
+  if(scene.SourceSha256!=ReplayClip.ExpectedSceneSha256)return new(StringComparer.Ordinal);
   var folder=Path.Combine(AppContext.BaseDirectory,"source-emissive");var path=Path.Combine(folder,"emissive.json");if(ProjectSession.Hash(path)!=EmissiveSha256)throw new InvalidDataException("Recovered emissive bindings changed.");
   using var json=JsonDocument.Parse(File.ReadAllText(path));var result=new Dictionary<string,(float,float,float,float,int)>(StringComparer.Ordinal);
   foreach(var e in json.RootElement.GetProperty("Materials").EnumerateObject())
@@ -596,6 +598,14 @@ sealed partial class GpuWorldRenderer
  public int TraceLamps {get;private set;}
  void BuildLampGrid()
  {
+  // The 897 recovered lamps are Pitt's; another map's scene traces with an empty lamp grid until its map pack provides lamps.
+  if(scene.SourceSha256!=ReplayClip.ExpectedSceneSha256)
+  {
+   TraceLamps=0;gridMin=default;gridDim=(1,1,1);
+   traceLamps=GL.GenBuffer();GL.BindBuffer(BufferTarget.ShaderStorageBuffer,traceLamps);GL.BufferData(BufferTarget.ShaderStorageBuffer,28*4,new float[28],BufferUsageHint.StaticDraw);
+   traceCells=GL.GenBuffer();GL.BindBuffer(BufferTarget.ShaderStorageBuffer,traceCells);GL.BufferData(BufferTarget.ShaderStorageBuffer,2*4,new uint[2],BufferUsageHint.StaticDraw);
+   traceLampIndex=GL.GenBuffer();GL.BindBuffer(BufferTarget.ShaderStorageBuffer,traceLampIndex);GL.BufferData(BufferTarget.ShaderStorageBuffer,4,new uint[1],BufferUsageHint.StaticDraw);return;
+  }
   var path=Path.Combine(AppContext.BaseDirectory,"source-lights","pitt-lights.bin");if(ProjectSession.Hash(path)!=LampsSha256)throw new InvalidDataException("Recovered map lights changed.");
   var bytes=File.ReadAllBytes(path);if(bytes.Length%(28*4)!=0)throw new InvalidDataException("Map light data size changed.");var data=new float[bytes.Length/4];System.Buffer.BlockCopy(bytes,0,data,0,bytes.Length);
   var count=data.Length/28;TraceLamps=count;if(data.Any(x=>!float.IsFinite(x)))throw new InvalidDataException("Map light data holds a non-finite value.");
@@ -664,7 +674,7 @@ sealed partial class GpuWorldRenderer
    var prefix=TraceCommon+(traceFastBvh?"\n#define MVM_FAST_BVH\n":"\n");
    if(adaptiveTraceProgram==0)adaptiveTraceProgram=Program(prefix+"\n#define MVM_ADAPTIVE\n"+TraceShader);if(traceStatisticsProgram==0)traceStatisticsProgram=Program(TraceStatisticsShader);
   }
-  var settings=LoadTraceSettings();var light=sourceLight??throw new InvalidOperationException("Path tracing needs the recovered source sun.");
+  var settings=LoadTraceSettings();var light=sourceLight??throw new InvalidOperationException(scene.SourceSha256==ReplayClip.ExpectedSceneSha256?"Path tracing needs the recovered source sun.":"Path tracing needs the map's recovered lighting (sun, sky and lightmaps); this map's pack has none yet. Use the raster renderer.");
   var activeTraceProgram=traceAdaptiveSampling?adaptiveTraceProgram:traceProgram;GL.UseProgram(activeTraceProgram);int U(string n)=>TraceUniform(activeTraceProgram,n);
   var pose=frame.Camera;var basis=NativeStage.CameraBasis(pose);var right=Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();var tanH=Math.Tan(pose.Fov*Math.PI/360);var tanV=tanH*traceH/traceW;
   var inRealm=AbilityData.Available&&AbilityData.LoadBundled().CameraInRealm(pose,frame.TimeMs);

@@ -8,6 +8,8 @@ public partial class App : Application
  {
   base.OnStartup(e);
   PresentationBindings.Configure();
+  if(e.Args.Length==2&&e.Args[0]=="--verify-multi-replay")
+  {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await MultiReplayVerification.RunAsync(e.Args[1]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"multi-replay-error.txt"),error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==2&&e.Args[0] is "--verify-iso-scene" or "--verify-scene-environment" or "--verify-iso-materials" or "--verify-pov-sight")
   {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{if(e.Args[0]=="--verify-iso-scene")await IsoSceneRepairVerification.RunAsync(e.Args[1]);else if(e.Args[0]=="--verify-iso-materials")IsoNativeMaterialVerification.Run(e.Args[1]);else if(e.Args[0]=="--verify-pov-sight")PovSightVerification.Run(e.Args[1]);else SceneEnvironmentVerification.Run(e.Args[1]);Shutdown(0);}catch(Exception error){File.WriteAllText(e.Args[1]+".error.txt",error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==3&&e.Args[0]=="--verify-inspection-gpu")
