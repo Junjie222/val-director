@@ -32,9 +32,8 @@ internal static partial class NativeVfxScene
  static double ScaleOf(Matrix3D m)=>Math.Cbrt(Math.Abs(m.Determinant));
  static Vector3D Rotator(Vector3D direction){if(direction.LengthSquared<1e-12)return default;direction.Normalize();return new(Math.Asin(Math.Clamp(direction.Z,-1,1))*180/Math.PI,Math.Atan2(direction.Y,direction.X)*180/Math.PI,0);}
  static string Agent(string classPath){var i=classPath.IndexOf("/Characters/",StringComparison.Ordinal);if(i<0)return "";var rest=classPath[(i+12)..];var j=rest.IndexOf('/');return j<0?rest:rest[..j];}
- // Impact actor for a projectile: the first world object of the same agent created during its flight (recorded).
- internal static AbilityData.Object? ImpactFor(AbilityData data,AbilityData.Object projectile)
-  =>data.WorldObjects.Where(o=>o.Kind=="world_object"&&Agent(o.ClassPath)==Agent(projectile.ClassPath)&&o.StartMs>=projectile.StartMs&&o.StartMs<=projectile.EndMsExclusive+500&&(projectile.ContextCharacterGuid==0||o.ContextCharacterGuid==0||o.ContextCharacterGuid==projectile.ContextCharacterGuid)).OrderBy(o=>o.StartMs).FirstOrDefault();
+ // Impact actor for a projectile (recorded): see AssignImpacts (one-to-one, launch heading, channel close, chained projectiles).
+ internal static AbilityData.Object? ImpactFor(AbilityData data,AbilityData.Object projectile)=>AssignedImpact(data,projectile);
  // Inferred flight: a ballistic arc through the recorded launch point along the recorded launch yaw/pitch that reaches the recorded
  // impact point at the recorded impact time. When the impact does not lie on the launch heading (a ricochet), a straight segment.
  internal static (Point3D Position,Vector3D Rotation,string Basis) Flight(AbilityData.Object projectile,AbilityData.Object impact,double seconds)
@@ -66,9 +65,11 @@ internal static partial class NativeVfxScene
     if(ImpactFor(data,o) is not { } impact)continue;if(t>=impact.StartMs+TailMs)continue;if(t>=impact.StartMs)active=false;stop=Math.Min(stop,(impact.StartMs-o.StartMs)/1000d);
     at=s=>{var f=Flight(o,impact,s);return Trs((Vector3D)f.Position,f.Rotation,new(1,1,1));};basis=Flight(o,impact,age).Basis;
    }
+   else if(PawnPath(vfx,o) is { } path){at=path;basis="recorded pawn movement track";}
    else{var m=Trs((Vector3D)Ue(o.LocationCm),new(o.PitchDeg,o.YawDeg,o.RollDeg),new(1,1,1));at=_=>m;basis="recorded spawn transform";}
    var ally=Ally(o,frame);notes?.Add($"{o.ClassPath} #{o.ActorGuid}: {basis}; viewer {(ally is null?"relation unknown (CDO materials)":ally.Value?"ally":"enemy")}");
    AddActor(parts,vfx,actor,new(at,age,stop,o.ActorGuid,o.ClassPath),active,eye,false,ally);
+   if(InAuditScope(o.ClassPath))AddWorldFx(parts,vfx,actor,o,at,age,stop,ally,eye,notes);
   }
   // Owner effects seen in third person: the container's smoke-puff template (ally or FOE variant by the viewing player's team), born
   // at the owner's recorded root when the recorded equipment interval starts. The spawn point inside the blueprint is not executed.
@@ -134,13 +135,13 @@ internal static partial class NativeVfxScene
   var byName=actor.Components.ToDictionary(c=>c.Name,StringComparer.Ordinal);
   Matrix3D Local(NativeVfx.Component c,int depth=0)
   {var m=Trs(c.Location,c.RotationDeg,c.Scale);if(depth<8&&c.Parent is { } p&&byName.TryGetValue(p,out var parent))m.Append(Local(parent,depth+1));return m;}
-  foreach(var c in actor.Components.Where(c=>c.Visible))
+  foreach(var c in actor.Components.Where(c=>c.Visible&&(pov||!FirstPersonOnly(c))))
   {
    var local=Local(c);
    // A particle component that does not auto-activate is started by blueprint script. The replay records only the actor's spawn,
    // so it is taken to start then (inferred); the TEMPASSETS engine placeholder primitives are editor/debug shapes, not drawn.
    if(c.Mesh?.StartsWith("/Game/TEMPASSETS/",StringComparison.Ordinal)==true)continue;
-   if(c.Type=="ParticleSystemComponent"&&vfx.System(c.Particle) is { } system)
+   if(c.Type=="ParticleSystemComponent"&&vfx.System(TeamTemplate(vfx,actor,c,ally)??c.Particle) is { } system)
    {AddSystem(parts,vfx,system,new(s=>{var m=local;m.Append(owner.At(s));return m;},owner.Age,owner.StopAge,owner.Seed*7919+c.Name.Length,owner.Source+" / "+c.Name),eye,pov);continue;}
    if(!active||c.Mesh is null||vfx.Mesh(c.Mesh) is not { } mesh)continue;
    var world=local;

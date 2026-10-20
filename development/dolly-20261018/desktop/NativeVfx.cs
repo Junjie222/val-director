@@ -13,9 +13,10 @@ namespace ValorantMvm;
 // particle systems with their authored module properties, material-instance parameters/textures and static meshes. The evaluator is
 // a seekable, stateless translation of Cascade: every particle derives from (effect start, spawn index, seed), so scrubbing either way
 // gives the same frame. Native random state and material graphs are reconstructed; unsupported emitter types are counted, not drawn.
-internal sealed class NativeVfx
+internal sealed partial class NativeVfx
 {
- internal static string DataDirectory=>Path.Combine(AppContext.BaseDirectory,"source-vfx");
+ // MVM_NATIVE_VFX_DIR (checks only): load another hash-checked bundle folder instead of the bundled one, e.g. an earlier tag for before/after.
+ internal static string DataDirectory=>Environment.GetEnvironmentVariable("MVM_NATIVE_VFX_DIR") is {Length:>0} dir?dir:Path.Combine(AppContext.BaseDirectory,"source-vfx");
  internal static bool Available=>Environment.GetEnvironmentVariable("MVM_NATIVE_VFX_OFF")!="1"&&File.Exists(Path.Combine(DataDirectory,"native-vfx.json"));
  internal const string Evidence="Native exported blueprint components, Cascade modules, material-instance parameters, textures and meshes from the local install; particle random state, blueprint script and material graphs are reconstructed (parameter-level translation).";
  // VertexColor/VertexAlpha: the material's StaticMeshColor_aToggle/StaticMeshAlpha_aToggle static switches (generic VFX parent
@@ -557,20 +558,48 @@ internal sealed class NativeVfx
     // Both textures only parent-graph defaults (no instance parameter) and the colour texture carries its own alpha: that alpha wins
     // (the separate *Alpha* default then belongs to another graph branch, e.g. an erosion mask).
     var ownAlphaWins=!opaqueAlpha&&c.Name.StartsWith("__referenced__",StringComparison.Ordinal)&&alpha is { } aa&&aa.Name.StartsWith("__referenced__",StringComparison.Ordinal);
+    // <Input>_Base_32Bit (generic VFX parents): the input texture carries its own alpha channel, which the separate alpha input then
+    // multiplies (inferred from the switch name; without it the separate alpha replaces the colour texture's alpha as before).
+    var ownAlpha=!AuditOff&&!opaqueAlpha&&Switch(c.Name.Split('_')[0]+"_Base_32Bit",false);
     if(!opaqueBlend&&!ownAlphaWins&&alpha is { } at&&Text(at.Value,"file") is { } alphaFile)
     {
-     var (aw,ah,apx)=Decode(alphaFile);key+="+"+alphaFile+(polar?"+polar":"");
-     // Alpha_PolarCoord samples the alpha input at (angle, radius) about the UV centre: a radial gradient becomes a ring.
+     var (aw,ah,apx)=Decode(alphaFile);key+="+"+alphaFile+(polar?"+polar":"")+(ownAlpha?"+own":"");
+     // Alpha_PolarCoord samples the alpha input at (angle, radius) about the UV centre: a radial gradient becomes a ring. A tiny
+     // (<= 4 texel) gradient lookup is sampled bilinearly as the GPU would, and when the instance clamps it (Alpha_ScaleV_Clamp) its
+     // radius coordinate takes Alpha_ScaleV/Alpha_OffsetV (a static remap; unclamped remaps are left out because dynamic parameters
+     // usually animate them, which the bundle does not resolve).
      if(polar&&(w<64||h<64)){w=h=128;px=new byte[w*h*4];for(var i=0;i<px.Length;i++)px[i]=255;}
+     var tiny=!AuditOff&&(aw<=4||ah<=4);var clampV=tiny&&Switch("Alpha_ScaleV_Clamp",false);var scaleV=clampV?Scalar(m,"Alpha_ScaleV")??1:1;var offsetV=clampV?Scalar(m,"Alpha_OffsetV")??0:0;
+     double Lum(int ix,int iy){var j=(Math.Clamp(iy,0,ah-1)*aw+Math.Clamp(ix,0,aw-1))*4;return Math.Max(apx[j],Math.Max(apx[j+1],apx[j+2]));}
      for(var y=0;y<h;y++)for(var x=0;x<w;x++)
      {
-      int ax=x*aw/w,ay=y*ah/h;
-      if(polar){var dx=(x+.5)/w-.5;var dy=(y+.5)/h-.5;var u=(Math.Atan2(dy,dx)/(2*Math.PI)+1)%1;var r=Math.Min(.999,Math.Sqrt(dx*dx+dy*dy)*2);ax=Math.Min(aw-1,(int)(u*aw));ay=Math.Min(ah-1,(int)(r*ah));}
-      var j=(ay*aw+ax)*4;px[(y*w+x)*4+3]=Math.Max(apx[j],Math.Max(apx[j+1],apx[j+2]));
+      int ax=x*aw/w,ay=y*ah/h;double a;
+      if(polar)
+      {
+       var dx=(x+.5)/w-.5;var dy=(y+.5)/h-.5;var u=(Math.Atan2(dy,dx)/(2*Math.PI)+1)%1;var r=Math.Min(.999,Math.Sqrt(dx*dx+dy*dy)*2)*scaleV+offsetV;if(clampV)r=Math.Clamp(r,0,.999);r=(r%1+1)%1;
+       if(tiny){var fx=u*aw-.5;var fy=r*ah-.5;var x0=(int)Math.Floor(fx);var y0=(int)Math.Floor(fy);var tx=fx-x0;var ty=fy-y0;a=(Lum(x0,y0)*(1-tx)+Lum(x0+1,y0)*tx)*(1-ty)+(Lum(x0,y0+1)*(1-tx)+Lum(x0+1,y0+1)*tx)*ty;}
+       else a=Lum(Math.Min(aw-1,(int)(u*aw)),Math.Min(ah-1,(int)(r*ah)));
+      }
+      else a=Lum(ax,ay);
+      var k=(y*w+x)*4+3;px[k]=(byte)Math.Round(ownAlpha?px[k]*a/255:a);
      }
     }
     // Greyscale masks with an opaque alpha channel drive translucent opacity from luminance (the usual particle-mask wiring).
     else if(opaqueAlpha&&!opaqueBlend)for(var i=0;i<px.Length;i+=4)px[i+3]=Math.Max(px[i],Math.Max(px[i+1],px[i+2]));
+    // Emissive_ApplyLUT_aToggle: the grey input is remapped through the Emissive_LUT_Base gradient (a colour ramp texture sampled at
+    // U = grey^Emissive_LUT_Base_Power * Emissive_LUT_ScaleU + Emissive_LUT_OffsetU, mid-V; Emissive_LUT_BaseMult tints it). The
+    // gradient-map wiring is inferred from the parameter names; the LUT texture and its parameters are native.
+    if(!AuditOff&&Switch("Emissive_ApplyLUT_aToggle",false)&&Text(Field(textures,"Emissive_LUT_Base"),"file") is { } lutName)
+    {
+     var (lw,lh,lpx)=Decode(lutName);var power=Scalar(m,"Emissive_LUT_Base_Power")??1;var lscale=Scalar(m,"Emissive_LUT_ScaleU")??1;var loffset=Scalar(m,"Emissive_LUT_OffsetU")??0;var mult=Color(m,"Emissive_LUT_BaseMult",out _)??new(1,1,1);var row=Math.Clamp(lh/2,0,lh-1);
+     for(var i=0;i<px.Length;i+=4)
+     {
+      var grey=Math.Max(px[i],Math.Max(px[i+1],px[i+2]))/255.0;var u=Math.Clamp(Math.Pow(grey,power)*lscale+loffset,0,1);var fx=u*(lw-1);var x0=(int)Math.Floor(fx);var x1=Math.Min(lw-1,x0+1);var f=fx-x0;
+      var a0=(row*lw+x0)*4;var a1=(row*lw+x1)*4;
+      px[i]=(byte)Math.Clamp(Math.Round((lpx[a0]*(1-f)+lpx[a1]*f)*mult.Z),0,255);px[i+1]=(byte)Math.Clamp(Math.Round((lpx[a0+1]*(1-f)+lpx[a1+1]*f)*mult.Y),0,255);px[i+2]=(byte)Math.Clamp(Math.Round((lpx[a0+2]*(1-f)+lpx[a1+2]*f)*mult.X),0,255);
+     }
+     key+="+lut:"+lutName;
+    }
     surface=new(key,material,blend,shading,w,h,px,emissive,opacity,tint,opaqueAlpha,c.Name);
    }
    else if(Scalar(m,"Radius") is { } radius&&!opaqueBlend)
