@@ -242,6 +242,16 @@ static class NativeVfxVerification
     ZeroEmitterSystems=templates.Where(x=>vfx.System(x) is {Emitters.Length:0}).Select(x=>x.Split('/')[^1]).ToArray()};
    Require(missing.Length==0&&unresolved.Length==0&&meshes.All(m=>vfx.Mesh("/Game/Characters/Vampire/S0/VFX/Mesh/"+m) is not null)&&meshEmitters.All(e=>e.Kind=="mesh"&&vfx.Mesh(e.Mesh) is not null),"Reyna's remaining kit containers, their templates and every enabled mesh emitter's mesh are bundled");
    Require(beams.Length==3&&beams.All(e=>e.Kind=="beam"),"The Devour beam systems' one enabled Beam2 emitter each (noise disabled) evaluates as a straight beam");
+   // Team variants: every third-person template of a container with an alliance/perspective setup function, and its bundled _FOE sibling
+   var foe=containers.Select(c=>vfx.ActorFor(c)).Where(a=>a is {Alliance.Length:>0}).SelectMany(a=>a!.HudParticles.Where(h=>h.Key=="EmitterTemplate3P"||h.Component.StartsWith("OnVampire",StringComparison.Ordinal)).Select(h=>(Container:a.Path.Split('/')[^1],Template:h.Particle,Foe:vfx.System(h.Particle+"_FOE")?.Path))).Distinct().ToArray();
+   stats["ReynaTeamVariants"]=foe.Select(x=>new{x.Container,Template=x.Template.Split('/')[^1],Foe=x.Foe?.Split('/')[^1]}).ToArray();
+   string[] siblings=["Vampire_E_3p_Intro_FOE","Vampire_E_3P_Outro_FOE","Vampire_X_Intro_FOE","Vampire_X_Intro_B_FOE","Vampire_Q_Buff_onCharacter_FOE"];
+   Require(siblings.All(x=>foe.Any(f=>f.Foe?.EndsWith("/"+x,StringComparison.Ordinal)==true)),"The _FOE siblings of the alliance containers' 3P templates are bundled (E intro, E outro, X intro, X intro B, Q buff on character)");
+   // The Devour/orb HUD tar sprite (Vampire_Q_Hud_TarGlide parent) evaluates through the screen-buff translation: TextureA power 6 x 1.5,
+   // TextureB (T_Mask_Ramp_TopDown_Clamped) as the alpha ramp, no flow map (roles inferred); before, the generic sprite path drew a flat card.
+   var tar=vfx.ScreenBuff("/Game/Characters/Vampire/S0/VFX/Materials/Vampire_Q_Hud_TarGlide_Inst");
+   stats["ReynaHudTarGlide"]=tar is null?"missing":new{tar.APower,tar.AMultiply,tar.ATile,tar.AScroll,Flow=tar.Flow is not null,AlphaRamp=tar.AlphaGradient is null?null:Path.GetFileName(tar.AlphaGradient),tar.Color,tar.ColorB};
+   Require(tar is {Flow:null,APower:6,AMultiply:1.5,AlphaGradient:not null}&&File.Exists(tar.AlphaGradient),"Vampire_Q_Hud_TarGlide_Inst evaluates through the screen-buff translation (TextureA^6 x 1.5 over the TextureB ramp, no flow)");
    // Devour: one 3P beam from the orb to her capsule centre
    var heal=AgentKitStates.All().First(x=>x.Kind=="devour"&&x.Orb is not null&&x.EndMs-x.StartMs>=2900&&match.Sample(x.Player,x.StartMs+2000) is {Alive:true});var bt=heal.StartMs+2000;
    var frame=new ReplayFrame(bt,new CameraPose(heal.Orb!.LocationCm.X+300,heal.Orb.LocationCm.Y,heal.Orb.LocationCm.Z+150,0,0,0,90),0,0,false,false,"vfx-check",Pov:PovKind.None);

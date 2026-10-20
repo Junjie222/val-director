@@ -7,12 +7,18 @@ namespace ValorantMvm;
 // runs (variant/timing rules in AgentKitStates), bone placement on the Core-graph locomotion pose (not her native ability montages),
 // the Devour beam's character endpoint (her recorded capsule centre), the delayed start of StartActive=false screen particles
 // (ScreenVFXDelay), the pool-consume activation, and where Vampire_Q_Buff_onCharacter attaches (Spine4).
+// Team variants: an enemy viewer gets a 3P template's bundled "_FOE" sibling when the container declares an alliance/perspective
+// setup function (inferred from the names; the selection bytecode is not exported).
 // Not drawn: the Devour 1P beam (its endpoint is a first-person socket lerp in unexported blueprint code), 1P arm-socket particles
-// while no first-person arms are posed for the ability, and systems whose emitters are all disabled natively.
+// while no first-person arms are posed for the ability, systems whose emitters are all disabled natively (Vampire_E_1P_birth on Root,
+// Vampire_E_WsipOnArm, Vampire_E_bubble_1P, Vampire_E_Spark, Vampire_E_EyeTrail, Vampire_X_Wisp_Shoulder), FXC_Vampire_Q_Heal_Cast
+// (audio, VO and cast montages only), the Empress post-process blendable and body material swap (unexported bytecode/script).
 internal static partial class NativeVfxScene
 {
  // MVM_REYNA_KIT_VFX_OFF=1 removes this owner-effect layer (review/before captures).
  internal static bool KitEnabled=>Environment.GetEnvironmentVariable("MVM_REYNA_KIT_VFX_OFF")!="1";
+ // Verification only (--verify-reyna): the viewer whose team picks ally/FOE variants, in place of the POV / recording player.
+ internal static int? CheckViewer;
  internal const string VampireE="/Game/Characters/Vampire/S0/Ability_E/",VampireX="/Game/Characters/Vampire/S0/Ability_X/",VampireQ="/Game/Characters/Vampire/S0/Ability_Q/";
  // Anchor: "character" (the owner's bones / camera) or "orb" (the recorded soul orb).
  internal sealed record OwnerEffect(int Player,string Container,long StartMs,long StopMs,string Anchor,AbilityData.Object? Orb,string Basis,int Seed);
@@ -38,7 +44,9 @@ internal static partial class NativeVfxScene
     case "empress":list.Add(new(w.Player,VampireX+"FXC_Vampire_X_Frenzy_WorldPostProcess",w.StartMs,w.EndMs,"character",null,"inferred Empress window; this container's activation is inferred (its owner, Vampire_PC, is not exported)",seed+4));break;
     case "devour":
     {
-     if(w.Orb is not { } orb)break;var cast=data.EquipmentIntervals.FirstOrDefault(e=>e.Player==w.Player&&e.ClassName=="Ability_Vampire_Q_Heal"&&e.StartMs==w.StartMs);var inUse=Math.Min(orb.EndMsExclusive,cast?.EndMsExclusive??w.StartMs+AgentKitStates.DevourUnequipMs);
+     var cast=data.EquipmentIntervals.FirstOrDefault(e=>e.Player==w.Player&&e.ClassName=="Ability_Vampire_Q_Heal"&&e.StartMs==w.StartMs);
+     list.Add(new(w.Player,VampireQ+"FXC_Vampire_Q_Heal_Cast",w.StartMs,w.StartMs+2000,"character",null,"recorded Q activation; native InitialLifeSpan 2.0 s; the container holds audio, VO and the 1P/3P cast montages only (no particle components)",seed+7));
+     if(w.Orb is not { } orb)break;var inUse=Math.Min(orb.EndMsExclusive,cast?.EndMsExclusive??w.StartMs+AgentKitStates.DevourUnequipMs);
      list.Add(new(w.Player,VampireQ+"FXC_Vampire_Q_BloodPoolInUse",inUse,orb.EndMsExclusive,"orb",orb,"FXC_InUse: recorded Q unequip to the recorded close of the consumed orb (linkage inferred)",seed+5));
      list.Add(new(w.Player,VampireQ+"FXC_Vampire_Heal_OrbConsumed",orb.EndMsExclusive,orb.EndMsExclusive+500,"orb",orb,"FXC_HealComplete at the recorded orb close; native InitialLifeSpan 0.5 s",seed+6));
      break;
@@ -76,9 +84,10 @@ internal static partial class NativeVfxScene
  static void AddOwnerEffects(List<Part> parts,NativeVfx vfx,ReplayFrame frame,Point3D eye,ICollection<string>? notes)
  {
   if(!KitEnabled)return;
-  var t=frame.TimeMs;var match=MatchData.LoadBundled();var viewer=frame.PovCharacterGuid>0?match.IndexOfGuid(frame.PovCharacterGuid):match.RecordingPlayer;
+  var t=frame.TimeMs;var match=MatchData.LoadBundled();var viewer=CheckViewer??(frame.PovCharacterGuid>0?match.IndexOfGuid(frame.PovCharacterGuid):match.RecordingPlayer);
   foreach(var (fx,actor,age,stop) in OwnerEffectsAt(vfx,t))
   {
+   if(actor.HudParticles.Length==0&&actor.Templates.Count==0){notes?.Add($"{fx.Container}: no particle components ({fx.Basis})");continue;}
    var own=fx.Player>=0&&frame.Pov!=PovKind.None&&frame.PovCharacterGuid>0&&viewer==fx.Player;var foe=fx.Player>=0&&viewer>=0&&match.Players[viewer].Team!=match.Players[fx.Player].Team;
    Matrix3D? orbFrame=fx.Orb is { } orb?Trs((Vector3D)Ue(orb.LocationCm),new(orb.PitchDeg,orb.YawDeg,orb.RollDeg),new(1,1,1)):null;
    void Spawn(string path,Func<double,Matrix3D> at,string label,int salt,Func<double,Point3D>? target=null)
@@ -86,18 +95,22 @@ internal static partial class NativeVfxScene
     if(vfx.System(path) is not { } system||Placeholder(path))return;if(system.Emitters.Length==0){notes?.Add($"{label}: {path.Split('/')[^1]} has no natively enabled emitters");return;}
     AddSystem(parts,vfx,system,new(at,age,stop,unchecked(fx.Seed*31+salt),label,target),eye,false);
    }
+   // Enemy viewers get the bundled "<template>_FOE" sibling of a third-person template when the container declares an alliance /
+   // perspective setup function (SetupAllianceParticles, UpdateParticlePerspective, ...): the function names are exported, the
+   // selection inside them is blueprint bytecode that is not, so the sibling rule is inferred from the names.
+   string Side(string path)=>foe&&actor.Alliance.Length>0&&vfx.System(path+"_FOE") is not null?path+"_FOE":path;
    foreach(var h in actor.HudParticles)
    {
     var label=$"{fx.Container} / {h.Component}";var salt=Stable(h.Component);
     if(h.Key=="EmitterTemplate3P"&&!own&&fx.Player>=0&&h.Socket is { } bone)
     {
      if(BoneOwner(fx.Player,fx.StartMs,t,bone,h.RotationDeg) is not { } at){notes?.Add($"{label}: bone {bone} unavailable (no living body)");continue;}
-     notes?.Add($"{label}: {h.Particle.Split('/')[^1]} on bone {bone} ({fx.Basis}; bone from the inferred Core locomotion pose)");Spawn(h.Particle,at,label,salt);
+     var path=Side(h.Particle);notes?.Add($"{label}: {path.Split('/')[^1]} on bone {bone} ({fx.Basis}; bone from the inferred Core locomotion pose{(path!=h.Particle?"; FOE sibling for an enemy viewer, inferred":"")})");Spawn(path,at,label,salt);
     }
     else if(h.Key=="Template"&&h.Component.StartsWith("OnVampire",StringComparison.Ordinal))
     {
      // OnVampireParticle3P: third person only; attached to her chest bone (inferred from the Vampire_Q_Chest mesh and its small offsets)
-     if(own||fx.Player<0||BoneOwner(fx.Player,fx.StartMs,t,"Spine4",default) is not { } at)continue;notes?.Add($"{label}: on Spine4 (attachment inferred)");Spawn(h.Particle,at,label,salt);
+     if(own||fx.Player<0||BoneOwner(fx.Player,fx.StartMs,t,"Spine4",default) is not { } at)continue;var path=Side(h.Particle);notes?.Add($"{label}: {path.Split('/')[^1]} on Spine4 (attachment inferred{(path!=h.Particle?"; FOE sibling for an enemy viewer, inferred":"")})");Spawn(path,at,label,salt);
     }
     else if(h.Key=="Template"&&!h.Component.StartsWith("Beam",StringComparison.Ordinal)&&orbFrame is { } m){notes?.Add($"{label}: at the recorded soul orb #{fx.Orb!.ActorGuid} ({fx.Basis})");Spawn(h.Particle,_=>m,label,salt);}
    }

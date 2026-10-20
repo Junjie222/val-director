@@ -51,6 +51,12 @@ EXPLICIT = [  # character-attached effect containers whose windows come from rec
     '/Game/Characters/Vampire/S0/VFX/Ability_Q/Vampire_Q_OrbActivate',
     '/Game/Characters/Vampire/S0/VFX/Ability_Q/Vampire_Q_OrbActivate_3p',
     '/Game/Characters/Vampire/S0/VFX/Ability_Q/Vampire_Q_OrbActivate_3p_FOE',
+    # enemy-colouring siblings of 3P templates in Reyna containers that declare an alliance/perspective setup function (the selection
+    # itself is blueprint bytecode, not exported)
+    '/Game/Characters/Vampire/S0/VFX/Ability_E/Vampire_E_3p_Intro_FOE',
+    '/Game/Characters/Vampire/S0/VFX/Ability_X/Vampire_X_Intro_FOE',
+    '/Game/Characters/Vampire/S0/VFX/Ability_X/Vampire_X_Intro_B_FOE',
+    '/Game/Characters/Vampire/S0/VFX/Ability_Q/Vampire_Q_Buff_onCharacter_FOE',
     '/Game/Characters/Hunter/S0/Ability_Q/FXC_Hunter_Q_SonarPulse',
     # team variants the sonar ping blueprint swaps in by viewer relation (the CDO holds Enemy_NoHit)
     '/Game/Characters/Hunter/S0/VFX/Materials/ReverseDepthTest_Ally_MI_v2',
@@ -297,6 +303,9 @@ def actor(cls):
     actors[pkg] = {'components': comps, 'scalars': scalars, 'curves': curves, 'templates': templates, 'parent': parent}
     if timelines: actors[pkg]['timelines'] = timelines
     if states: actors[pkg]['states'] = states
+    # Blueprint functions that pick team/perspective variants of the container's particles (names only; bytecode is not exported)
+    alliance = sorted(n for n in ex if n in ('SetupAllianceParticles', 'SetupParticleAlliance', 'UpdateParticlePerspective', 'UpdateAllyEnemyFresnel'))
+    if alliance: actors[pkg]['alliance'] = alliance
 
 data = json.loads(ABILITY.read_text(encoding='utf-8'))
 recorded = sorted({o['class_path'] for o in data['objects'] if o['class_path'].startswith('/Game/')})

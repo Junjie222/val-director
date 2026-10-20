@@ -69,6 +69,17 @@ static class ReynaKitVerification
     &&devour.All(d=>effects.Count(f=>f.Orb?.ActorGuid==d.Orb!.ActorGuid&&f.Container.EndsWith("/FXC_Vampire_Q_BloodPoolInUse",StringComparison.Ordinal))==1&&effects.Count(f=>f.Orb?.ActorGuid==d.Orb!.ActorGuid&&f.Container.EndsWith("/FXC_Vampire_Heal_OrbConsumed",StringComparison.Ordinal)&&f.StartMs==d.EndMs)==1)
     &&casts.All(c=>effects.Any(f=>f.Player==c.Player&&f.StartMs==c.StartMs&&f.Container.EndsWith("/FXC_Vampire_X_Frenzy_Cast",StringComparison.Ordinal)))&&empress.All(c=>effects.Any(f=>f.Player==c.Player&&f.StartMs==c.StartMs&&f.Container.EndsWith("/FXC_Vampire_X_Frenzy_WorldPostProcess",StringComparison.Ordinal))),
     "Every window runs its owner-effect container: Dismiss (variant), Deactivate(Ult), Frenzy cast, Empress post-process, Devour in-use and orb-consumed");
+   var vfx=NativeVfx.LoadBundled();var healCast=vfx.ActorFor(NativeVfxScene.VampireQ+"FXC_Vampire_Q_Heal_Cast");
+   Require(healCast is {HudParticles.Length:0,Templates.Count:0}&&healCast.Scalars.GetValueOrDefault("InitialLifeSpan")==2&&devour.All(d=>effects.Count(f=>f.Player==d.Player&&f.StartMs==d.StartMs&&f.StopMs==d.StartMs+2000&&f.Container.EndsWith("/FXC_Vampire_Q_Heal_Cast",StringComparison.Ordinal))==1),
+    "Each Devour runs FXC_Vampire_Q_Heal_Cast for its native 2.0 s lifespan; the container holds no particle components (audio, VO, cast montages), so it draws nothing");
+   // Team variants: the Deactivate outro and the Empress cast intro use their bundled _FOE siblings for an enemy viewer only.
+   var endW=ends.First(d=>d.Variant=="invuln"&&d.EndMs-d.StartMs>=AgentKitStates.DismissUnequipMs&&match.Sample(d.Player,d.StartMs+100) is {Alive:true});var castW=casts.First(c=>match.Sample(c.Player,c.StartMs+150) is {Alive:true});
+   string[] Sources(int owner,long time,bool enemy){var viewer=match.Players.First(p=>p.Index!=owner&&(p.Team!=match.Players[owner].Team)==enemy);var f=new ReplayFrame(time,new CameraPose(0,0,0,0,0,0,90),0,0,false,false,"check",Pov:PovKind.CameraOnly,Player:viewer.Index,PovCharacterGuid:viewer.CharacterGuid);return NativeVfxScene.World(f).Select(x=>x.Source).Distinct().ToArray();}
+   bool Has(string[] sources,string system)=>sources.Any(x=>x.Contains(system+" / ",StringComparison.Ordinal));
+   var outroAlly=Sources(endW.Player,endW.StartMs+100,false);var outroFoe=Sources(endW.Player,endW.StartMs+100,true);var introAlly=Sources(castW.Player,castW.StartMs+150,false);var introFoe=Sources(castW.Player,castW.StartMs+150,true);
+   stats["TeamVariants"]=new{Outro=new{endW.Player,TimeMs=endW.StartMs+100,Ally=outroAlly.Where(x=>x.Contains("Outro",StringComparison.Ordinal)).ToArray(),Foe=outroFoe.Where(x=>x.Contains("Outro",StringComparison.Ordinal)).ToArray()},Intro=new{castW.Player,TimeMs=castW.StartMs+150,Ally=introAlly.Where(x=>x.Contains("X_Intro",StringComparison.Ordinal)).ToArray(),Foe=introFoe.Where(x=>x.Contains("X_Intro",StringComparison.Ordinal)).ToArray()}};
+   Require(Has(outroAlly,"/Vampire_E_3P_Outro")&&!Has(outroAlly,"/Vampire_E_3P_Outro_FOE")&&Has(outroFoe,"/Vampire_E_3P_Outro_FOE")&&!Has(outroFoe,"/Vampire_E_3P_Outro")&&Has(introAlly,"/Vampire_X_Intro")&&Has(introFoe,"/Vampire_X_Intro_FOE")&&!Has(introFoe,"/Vampire_X_Intro"),
+    "Enemy viewers get the bundled _FOE siblings (Vampire_E_3P_Outro_FOE, Vampire_X_Intro_FOE) of containers with an alliance setup function; allies get the base templates");
   }
   // ---- body states
   var players=RecordedPlayers.LoadBundled();var mid=dismiss.First(x=>x.Variant=="invuln"&&match.Sample(x.Player,(x.StartMs+x.EndMs)/2) is {Alive:true});var t=(mid.StartMs+mid.EndMs)/2;
@@ -95,12 +106,13 @@ static class ReynaKitVerification
   // Player samples are cached per replay time: the off frame is 1 ms later so it is sampled afresh.
   async Task<(byte[] On,byte[] Off,int W,int H,int Parts,int PovParts,string[] Sources)> Toggle(string variable){var names=variable.Split(',');void Set(string? v){foreach(var name in names)Environment.SetEnvironmentVariable(name,v);}var t0=w.TimeMs;Set(null);w.SeekTo(t0);await Settle();var on=await w.Gpu.CaptureGpuPixelsAsync();var parts=w.Gpu.LastNativeVfxParts;var pov=w.Gpu.LastPovNativeVfxParts;var sources=w.Gpu.LastNativeVfxSources.ToArray();Set("1");w.SeekTo(t0+1);await Settle();var off=await w.Gpu.CaptureGpuPixelsAsync();Set(null);w.SeekTo(t0);return(on.Pixels,off.Pixels,on.Width,on.Height,parts,pov,sources);}
   // Same-camera before/after (before = the owner-effect layer off); optional traced pair.
-  async Task<int> Shot(string name,int minimum,string label,bool traced=false)
+  async Task<int> Shot(string name,int minimum,string label,bool traced=false,string? expect=null)
   {
    var r=await Toggle("MVM_REYNA_KIT_VFX_OFF");Save(r.Off,r.W,r.H,Path.Combine(root,name+"-before.png"));Save(r.On,r.W,r.H,Path.Combine(root,name+"-after.png"));var changed=Changed(r.On,r.Off);
    int? tracedChanged=null;if(traced){var on=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,960,540,spp);Environment.SetEnvironmentVariable("MVM_REYNA_KIT_VFX_OFF","1");byte[] off;try{off=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,960,540,spp);}finally{Environment.SetEnvironmentVariable("MVM_REYNA_KIT_VFX_OFF",null);}Save(off,960,540,Path.Combine(root,name+"-before-traced.png"));Save(on,960,540,Path.Combine(root,name+"-after-traced.png"));tracedChanged=Changed(on,off);}
    stats[name]=new{w.TimeMs,Changed=changed,TracedChanged=tracedChanged,r.Parts,r.PovParts,Owner=r.Sources.Where(x=>x.Contains("/FXC_",StringComparison.Ordinal)).Select(x=>x.Split(" / ")[0].Split('/')[^1]+" / "+string.Join(" / ",x.Split(" / ").Skip(1).Take(2).Select(y=>y.Split('/')[^1]))).Distinct().ToArray()};
-   Require(changed>=minimum&&(tracedChanged??minimum)>=minimum/4,label);return changed;
+   var povSources=NativeVfxScene.Pov(w.Current!).Select(x=>x.Source).Distinct().ToArray();var all=r.Sources.Concat(povSources).ToArray();
+   Require(changed>=minimum&&(tracedChanged??minimum)>=minimum/4&&(expect is null||expect.Split('|').All(x=>all.Any(y=>y.Contains(x,StringComparison.Ordinal)))),label);return changed;
   }
   // Third-person camera on a bone of hers: the candidate (around the target, `distance` away) where the owner layer changes most.
   Task Frame3P(int player,long time,string bone,double distance,double lift)=>FrameAt(time,Native(NativeVfxScene.BoneUe(player,time,bone)??throw new InvalidOperationException("No "+bone+" for player "+player)),distance,lift);
@@ -114,6 +126,16 @@ static class ReynaKitVerification
    w.SetFreePoseForChecks(best.Pose);w.SeekTo(time);
   }
   async Task FramePov(int player,long time){w.SelectPlayer(player);w.SelectTab(1);w.SeekTo(time);await Settle();}
+  // Same shot camera and time, viewed by one of her allies and then by an enemy (NativeVfxScene.CheckViewer; off by 1 ms so the frame
+  // is resampled): the team-variant templates differ.
+  async Task ViewerPair(string name,int owner,string foeSystem,string label)
+  {
+   var ally=match.Players.First(p=>p.Index!=owner&&p.Team==match.Players[owner].Team).Index;var enemy=match.Players.First(p=>p.Team!=match.Players[owner].Team).Index;var t0=w.TimeMs;
+   async Task<(byte[] Px,int W,int H,string[] Sources)> As(int viewer,long time){NativeVfxScene.CheckViewer=viewer;try{w.SeekTo(time);await Settle();var c=await w.Gpu.CaptureGpuPixelsAsync();return(c.Pixels,c.Width,c.Height,w.Gpu.LastNativeVfxSources.ToArray());}finally{NativeVfxScene.CheckViewer=null;}}
+   var a=await As(ally,t0);var f=await As(enemy,t0+1);w.SeekTo(t0);Save(a.Px,a.W,a.H,Path.Combine(root,name+"-ally.png"));Save(f.Px,f.W,f.H,Path.Combine(root,name+"-foe.png"));var changed=Changed(a.Px,f.Px);
+   stats[name+"-team"]=new{TimeMs=t0,Ally=ally,Enemy=enemy,Changed=changed,FoeSources=f.Sources.Where(x=>x.Contains("_FOE",StringComparison.Ordinal)).Select(x=>x.Split(" / ")[^2].Split('/')[^1]+" / "+x.Split(" / ")[^1]).Distinct().ToArray()};
+   Require(changed>=100&&f.Sources.Any(x=>x.Contains(foeSystem+" / ",StringComparison.Ordinal))&&!a.Sources.Any(x=>x.Contains(foeSystem+" / ",StringComparison.Ordinal)),label);
+  }
   try
   {
    for(var i=0;i<400&&w.Gpu.RenderCallbacks<2;i++)await Task.Delay(50);w.SetViewportMode(ViewportDisplayMode.Lit);
@@ -136,31 +158,40 @@ static class ReynaKitVerification
    {
     // ---- before/after: the owner-effect layer on each window, same camera, third person and her POV
     var full1=dismiss.Where(d=>d.Variant=="invuln"&&d.EndMs-d.StartMs>=2083).First(d=>match.Sample(d.Player,d.StartMs+300) is {Alive:true}&&match.Sample(d.Player,d.EndMs-300) is {Alive:true});
-    await Frame3P(full1.Player,full1.StartMs+300,"Spine4",260,40);await Shot("dismiss-start-3p",300,"Dismiss start: the InvulnOnly container's 3P intro and chest flare draw on her Spine4",true);
-    await FramePov(full1.Player,full1.StartMs+300);await Shot("dismiss-start-pov",8000,"Dismiss start, her POV: the InvulnOnly screen particles (Vampire_E_Blind, Vampire_E_Hud) draw");
-    await Frame3P(full1.Player,full1.EndMs-300,"Spine4",260,40);await Shot("dismiss-end-3p",200,"Dismiss end: the Deactivate container's 3P outro draws on her Spine4 in the last 0.6 s",true);
-    await FramePov(full1.Player,full1.EndMs-300);await Shot("dismiss-end-pov",500,"Dismiss end, her POV: the InvulnOnly screen particles fade over the container tail");
+    await Frame3P(full1.Player,full1.StartMs+300,"Spine4",260,40);await Shot("dismiss-start-3p",300,"Dismiss start: the InvulnOnly container's 3P intro and chest flare draw on her Spine4",true,"/Vampire_E_3p_Intro|/Vampire_E_3p_ChestFlare");
+    await FramePov(full1.Player,full1.StartMs+300);await Shot("dismiss-start-pov",8000,"Dismiss start, her POV: the InvulnOnly screen particles (Vampire_E_Blind) and the consumed orb's Vampire_Q_Hud draw",false,"/Vampire_E_Blind /|/Vampire_Q_Hud /");
+    // the Deactivate outro is a 0.15-0.3 s native burst at the start of the 0.6 s deactivate state: frame it 100 ms in
+    var outroAt=full1.EndMs-AgentKitStates.DismissUnequipMs+100;
+    await Frame3P(full1.Player,outroAt,"Spine4",260,40);await Shot("dismiss-end-3p",200,"Dismiss end: the Deactivate container's 3P outro (Vampire_E_3P_Outro smoke and flare burst) draws on her Spine4 as the 0.6 s deactivate state starts",true,"/Vampire_E_3P_Outro");
+    await ViewerPair("dismiss-end-3p",full1.Player,"/Vampire_E_3P_Outro_FOE","Dismiss end, same camera: an enemy viewer sees the red Vampire_E_3P_Outro_FOE, an ally the violet base outro");
+    await FramePov(full1.Player,outroAt);await Shot("dismiss-end-pov",500,"Dismiss end, her POV: the InvulnOnly screen particles fade over the container tail");
     if(dismiss.FirstOrDefault(d=>d.Variant=="invis"&&match.Sample(d.Player,d.StartMs+250) is {Alive:true}) is { } inv)
-    {await Frame3P(inv.Player,inv.StartMs+250,"Spine4",300,60);await Shot("dismiss-empress-3p",300,"Empress-variant Dismiss: the native smoke puff (FOE for an enemy viewer) and the Empress wisps draw");}
+    {await Frame3P(inv.Player,inv.StartMs+250,"Spine4",300,60);await Shot("dismiss-empress-3p",300,"Empress-variant Dismiss: the native smoke puff (FOE for an enemy viewer) and the Empress wisps draw",false,"/Vampire_E+X_3p_Intro|/Vampire_X_Wisp");}
     var cast=casts.First(c=>match.Sample(c.Player,c.StartMs+500) is {Alive:true});
-    await Frame3P(cast.Player,cast.StartMs+500,"Spine4",260,40);await Shot("empress-cast-3p",300,"Empress cast: Vampire_X_Intro draws on her Spine4 during the recorded cast",true);
-    await FramePov(cast.Player,cast.StartMs+150);await Shot("empress-cast-pov",3000,"Empress cast, her POV: the native Vampire_X_Active_Sparks screen mesh draws");
-    await Frame3P(empressNow.Player,bt,"Head",110,10);await Shot("empress-active-3p",80,"Empress active: the native eye trails and wisps draw on her head and chest",true);
+    await Frame3P(cast.Player,cast.StartMs+500,"Spine4",260,40);await Shot("empress-cast-3p",300,"Empress cast: Vampire_X_Intro draws on her Spine4 during the recorded cast",true,"/Vampire_X_Intro");
+    await ViewerPair("empress-cast-3p",cast.Player,"/Vampire_X_Intro_FOE","Empress cast, same camera: an enemy viewer sees Vampire_X_Intro_FOE (red goo), an ally the violet base intro");
+    await FramePov(cast.Player,cast.StartMs+150);await Shot("empress-cast-pov",3000,"Empress cast, her POV: the native Vampire_X_Active_Sparks screen mesh (Vampire_X_ScreenBuff material) draws",false,"/Vampire_X_Active_Sparks /");
+    await Frame3P(empressNow.Player,bt,"Head",110,10);await Shot("empress-active-3p",80,"Empress active: the native eye trails and wisps draw on her head and chest",true,"/Vampire_X_EyeTrail /|/Vampire_X_Wisp_Head /");
     await FramePov(empressNow.Player,bt);var empressPov=await Toggle("MVM_REYNA_KIT_VFX_OFF");Save(empressPov.On,empressPov.W,empressPov.H,Path.Combine(root,"empress-active-pov-after.png"));Save(empressPov.Off,empressPov.W,empressPov.H,Path.Combine(root,"empress-active-pov-before.png"));
-    Require(Changed(empressPov.On,empressPov.Off)<empressPov.W*empressPov.H/100,"Empress active, her POV: no hand-made tint (the native persistent 1P tint is a C++ blendable with no exported parameters)");stats["empress-active-pov"]=new{Changed=Changed(empressPov.On,empressPov.Off)};
+    // The owner layer adds nothing to her own view while Empress is active: the persistent tint is Blendable_PostProcessTint_VampireFrenzy,
+    // whose UpdateSettings lerp constants live in unexported blueprint bytecode, and the container's other templates are 3P only. The
+    // pixel comparison is not used here: the off frame is 1 ms later and her recorded camera moves (sub-pixel edge changes).
+    var empressNotes=new List<string>();var empressOwn=NativeVfxScene.Pov(w.Current!,empressNotes).Where(x=>x.Source.Contains("/FXC_Vampire_X_Frenzy",StringComparison.Ordinal)).ToList();
+    Require(empressPov.PovParts==0&&empressOwn.Count==0&&AgentKitStates.Screen(w.Current!) is null,"Empress active, her POV: no hand-made tint and no owner-layer screen part (the native persistent 1P tint is a blendable whose parameters are unexported bytecode)");
+    stats["empress-active-pov"]=new{w.TimeMs,Changed=Changed(empressPov.On,empressPov.Off),empressPov.PovParts,OwnerParts=empressOwn.Count};
     // the beam fades in natively (colour scale 0 until 0.75 s of its life, full by 1.5 s): a full-length heal, 2 s after the cast
     var heal=devour.Where(d=>d.Orb is not null&&d.EndMs-d.StartMs>=2900).First(d=>match.Sample(d.Player,d.StartMs+2000) is {Alive:true});var ht=heal.StartMs+2000;
     var mouth=Native(NativeVfxScene.BoneUe(heal.Player,ht,"Spine4")!.Value);var orbAt=heal.Orb!.LocationCm;var middle=new Point3D((mouth.X+orbAt.X)/2,(mouth.Y+orbAt.Y)/2,(mouth.Z+orbAt.Z)/2);var span=orbAt-mouth;
-    await FrameAt(ht,middle,Math.Max(350,span.Length*.8),90);await Shot("devour-3p",300,"Devour: the 3P beam runs from the recorded soul orb to her, with the activated-orb effect",true);
+    await FrameAt(ht,middle,Math.Max(350,span.Length*.8),90);await Shot("devour-3p",300,"Devour: the 3P beam runs from the recorded soul orb to her, with the activated-orb effect",true,"/Vampire_Q_Beam_3P|/Vampire_Q_OrbActivate_3p");
     var beamParts=NativeVfxScene.World(w.Current! with{TimeMs=ht}).Where(p=>p.Kind=="beam").ToList();stats["DevourBeam"]=new{heal.Player,heal.StartMs,Orb=heal.Orb.ActorGuid,Segments=beamParts.Count};
-    await FramePov(heal.Player,ht);await Shot("devour-pov",1500,"Devour, her POV: Vampire_Q_Hud screen particles and the 1P activated orb draw");
+    await FramePov(heal.Player,ht);await Shot("devour-pov",1500,"Devour, her POV: Vampire_Q_Hud screen particles and the 1P activated orb draw",false,"/Vampire_Q_Hud /|/Vampire_Q_OrbActivate /");
    }
    passed=true;
   }
   catch(Exception error){failure=error.ToString();throw;}
   finally
   {
-   foreach(var name in new[]{"MVM_AGENT_STATES_OFF","MVM_REYNA_ACTORS_OFF","MVM_NATIVE_VFX_OFF","MVM_REYNA_KIT_VFX_OFF"})Environment.SetEnvironmentVariable(name,null);
+   foreach(var name in new[]{"MVM_AGENT_STATES_OFF","MVM_REYNA_ACTORS_OFF","MVM_NATIVE_VFX_OFF","MVM_REYNA_KIT_VFX_OFF"})Environment.SetEnvironmentVariable(name,null);NativeVfxScene.CheckViewer=null;
    File.WriteAllText(Path.Combine(root,"reyna-verification.json"),JsonSerializer.Serialize(new{Passed=passed,Complete=passed,Failure=failure,BuildSha256=ProjectSession.Hash(typeof(ReynaKitVerification).Assembly.Location),Checks=checks,Stats=stats,
     Scope="Dismiss, Empress-cast and Devour-cast edges and soul-orb closes are recorded; the Dismiss split, variant, Empress buff window and cast-to-orb linkage follow native timers plus inferred rules; bone attachments use the inferred locomotion pose; native effect looks are parameter-level translations of exported containers, systems and materials. before = MVM_REYNA_KIT_VFX_OFF=1 (no owner-effect layer)."},new JsonSerializerOptions{WriteIndented=true}));
    w.StopPlayback();w.AbortOpen();

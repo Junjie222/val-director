@@ -31,7 +31,8 @@ internal sealed class NativeVfx
  // Ability state components with a timer (TimedStateComponent/ApplyBuffStateComponent): TimerLength and the effect containers they run.
  internal sealed record State(string Name,double Timer,string[] Effects);
  internal sealed record Actor(string Path,Component[] Components,IReadOnlyDictionary<string,double> Scalars,JsonElement Curves,Hud[] HudParticles,IReadOnlyDictionary<string,string> Templates)
- {internal State[] States {get;init;}=[];internal IReadOnlyDictionary<string,(double Length,IReadOnlyDictionary<string,(double T,double V)[]> Tracks)> Timelines {get;init;}=new Dictionary<string,(double,IReadOnlyDictionary<string,(double,double)[]>)>();}
+ // Alliance: blueprint functions that pick team/perspective variants of the container's particles (names only; the bytecode is not exported).
+ {internal State[] States {get;init;}=[];internal string[] Alliance {get;init;}=[];internal IReadOnlyDictionary<string,(double Length,IReadOnlyDictionary<string,(double T,double V)[]> Tracks)> Timelines {get;init;}=new Dictionary<string,(double,IReadOnlyDictionary<string,(double,double)[]>)>();}
  // Colors: the mesh's COLOR_0 as stored (UNORM, no sRGB decode, as UE's VertexColor reads FColor); null when the mesh has no colour stream.
  internal sealed record MeshSection(Point3D[] Positions,Vector3D[] Normals,System.Windows.Point[] Uvs,int[] Indices,int Slot,Vector4[]? Colors=null);
  internal sealed record MeshData(string Path,MeshSection[] Sections,string?[] Slots,Rect3D Bounds);
@@ -94,7 +95,7 @@ internal sealed class NativeVfx
    var timelines=new Dictionary<string,(double,IReadOnlyDictionary<string,(double,double)[]>)>(StringComparer.Ordinal);
    if(Field(a.Value,"timelines").ValueKind==JsonValueKind.Object)foreach(var tl in a.Value.GetProperty("timelines").EnumerateObject())
    {var tracks=new Dictionary<string,(double,double)[]>(StringComparer.Ordinal);if(Field(tl.Value,"tracks").ValueKind==JsonValueKind.Object)foreach(var tr in tl.Value.GetProperty("tracks").EnumerateObject())tracks[tr.Name]=tr.Value.EnumerateArray().Select(k=>(k[0].GetDouble(),k[1].GetDouble())).ToArray();timelines[tl.Name]=(Num(tl.Value,"length",1),tracks);}
-   actors[a.Name]=new(a.Name,[..comps],scalars,Field(a.Value,"curves"),hud,templates){States=states,Timelines=timelines};
+   actors[a.Name]=new(a.Name,[..comps],scalars,Field(a.Value,"curves"),hud,templates){States=states,Timelines=timelines,Alliance=Field(a.Value,"alliance").ValueKind==JsonValueKind.Array?a.Value.GetProperty("alliance").EnumerateArray().Where(v=>v.ValueKind==JsonValueKind.String).Select(v=>v.GetString()!).ToArray():[]};
   }
  }
  internal static string? Package(string? objectPath){if(objectPath is null)return null;var p=objectPath.Split('\'')[0];var dot=p.LastIndexOf('.');return dot>p.LastIndexOf('/')?p[..dot]:p;}
@@ -112,10 +113,14 @@ internal sealed class NativeVfx
  internal ScreenBuffParameters? ScreenBuff(string? material)
  {
   if(material is null)return null;if(screenBuffs.TryGetValue(material,out var cached))return cached;ScreenBuffParameters? result=null;
-  if(materials.TryGetValue(material,out var m)&&Field(m,"chain").ValueKind==JsonValueKind.Array&&m.GetProperty("chain").EnumerateArray().Any(c=>Text(c,"path")?.EndsWith("ScreenBuff",StringComparison.Ordinal)==true)&&TexturePath(m,"TextureA") is { } a)
+  // Vampire_Q_Hud_TarGlide (the Devour/soul-orb HUD tar sprite) shares the scrolling TextureA power/multiply and Color/ColorB inputs;
+  // its TextureB is T_Mask_Ramp_TopDown_Clamped, read here as the alpha ramp (no flow map). That role, and leaving its TextureC
+  // (Vampire_FX x1800) unused, are inferred: the graph is not exported. Without this the generic sprite path drew it as a flat dark card.
+  bool Parent(JsonElement x,string suffix)=>Field(x,"chain").ValueKind==JsonValueKind.Array&&x.GetProperty("chain").EnumerateArray().Any(c=>Text(c,"path")?.EndsWith(suffix,StringComparison.Ordinal)==true);
+  if(materials.TryGetValue(material,out var m)&&(Parent(m,"ScreenBuff")||Parent(m,"/Vampire_Q_Hud_TarGlide"))&&TexturePath(m,"TextureA") is { } a)
   {
-   double S(string n,double f)=>Scalar(m,n)??f;
-   result=new(a,TexturePath(m,"TextureB"),TexturePath(m,"Gradient"),TexturePath(m,"AlphaGradient_Global")??TexturePath(m,"Gradient"),Color(m,"Color",out _)??new(.1,0,.1),Color(m,"ColorB",out _)??new(0,0,0),
+   double S(string n,double f)=>Scalar(m,n)??f;var tar=!Parent(m,"ScreenBuff");
+   result=new(a,tar?null:TexturePath(m,"TextureB"),TexturePath(m,"Gradient"),tar?TexturePath(m,"TextureB"):TexturePath(m,"AlphaGradient_Global")??TexturePath(m,"Gradient"),Color(m,"Color",out _)??new(.1,0,.1),Color(m,"ColorB",out _)??new(0,0,0),
     S("TextureAPwr",1),S("TextureAMultiply",1),S("AlphaDissolve_Add",0),S("GradientMultiplyColor",1),S("GradientMultiplyColor_B",1),[S("TextureAUtile",1),S("TextureAVtile",1)],[S("TextureAUScoll",0),S("TextureAVScoll",0)],[S("TextureBUtile",1),S("TextureBVtile",1)],S("TextureBVScoll",0),S("TextureBMultiplyU",0));
   }
   screenBuffs[material]=result;return result;
