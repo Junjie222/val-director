@@ -36,6 +36,8 @@ sealed class MapPack
  // Native-cm box (min x,y,z, max x,y,z) outside which a recorded position has no map around it (e.g. an ultimate arena). Pitt: the measured box;
  // a pack: "play_area" {min_cm, max_cm} (make_map_pack.py derives it from the scene bounds plus 10 m); none (placeholder) = no off-map claim.
  internal double[]? PlayArea {get;init;}
+ // Importer triangle cap for this scene (GltfScene.DefaultTriangleCap unless the manifest's scene.triangle_cap raises it, at most 8 M).
+ internal int TriangleCap {get;init;}=GltfScene.DefaultTriangleCap;
  // Map layers (mvm-map-pack-1 "layers"): each is {file, sha256, ...spec} with the file inside the pack, in the same format as the built-in
  // Pitt file of that layer; "sun" holds two parts, {sun:{file,sha256,outer}, sky:{file,sha256}}. Layers: sun, fog (outer), ibl (face),
  // lightmaps, volume, mra (count), normals (count), alpha (count), textures (count), colour (count), alpha_textures (count), lamps,
@@ -186,7 +188,8 @@ static class ReplayPacks
   var scene=m.GetProperty("scene");
   return new(){Codename=m.GetProperty("codename").GetString()!,Name=m.GetProperty("name").GetString()!,BuiltIn=false,Placeholder=m.TryGetProperty("placeholder",out var p)&&p.GetBoolean(),
    ScenePath=Inside(root,scene.GetProperty("file").GetString()!),SceneSha256=Hex(scene.GetProperty("sha256")),Leaves=scene.TryGetProperty("leaves",out var l)&&l.ValueKind==JsonValueKind.Number?l.GetInt32():null,Root=root,
-   Note=m.TryGetProperty("note",out var n)?n.GetString()??"":"",Layers=m.TryGetProperty("layers",out var y)?y.Clone():default,PlayArea=m.TryGetProperty("play_area",out var a)&&a.ValueKind==JsonValueKind.Object?Box(a):null};
+   Note=m.TryGetProperty("note",out var n)?n.GetString()??"":"",Layers=m.TryGetProperty("layers",out var y)?y.Clone():default,PlayArea=m.TryGetProperty("play_area",out var a)&&a.ValueKind==JsonValueKind.Object?Box(a):null,
+   TriangleCap=scene.TryGetProperty("triangle_cap",out var tc)&&tc.ValueKind==JsonValueKind.Number?(tc.GetInt32() is var cap and >=1 and <=8_000_000?cap:throw new InvalidDataException("map triangle_cap must be 1..8,000,000")):GltfScene.DefaultTriangleCap};
  }
  static double[] Box(JsonElement a)
  {

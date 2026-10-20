@@ -10,6 +10,8 @@ textures, colour, alpha_textures, lamps, emissive) whose files are already insid
 The manifest's play_area (native cm) is DERIVED from the scene: the world-space bounds of every mesh primitive's POSITION accessor
 min/max through its node transforms, converted with the app's axes (glTF metres (x, y, z) -> native cm (100x, -100z, 100y)), plus a
 10 m margin. The Studio says a recorded position is off the map only outside this box (e.g. an ultimate arena).
+scene.triangle_cap is the importer cap for this scene: the app default (3,200,000) unless the scene's counted triangles (indices / 3 per
+placed primitive) exceed it, then that count rounded up to 100,000 (the app accepts at most 8,000,000).
 """
 import argparse, hashlib, json, os, pathlib, shutil, struct
 def sha(p):
@@ -25,11 +27,12 @@ def local(n):
     return [r[0]*sx, r[1]*sx, r[2]*sx, 0, r[3]*sy, r[4]*sy, r[5]*sy, 0, r[6]*sz, r[7]*sz, r[8]*sz, 0, tx, ty, tz, 1]
 def play_area(glb, margin_cm=1000.0):
     b = pathlib.Path(glb).read_bytes(); assert b[:4] == b'glTF'; n = struct.unpack_from('<I', b, 12)[0]; g = json.loads(b[20:20+n])
-    lo, hi = [float('inf')]*3, [float('-inf')]*3
+    lo, hi = [float('inf')]*3, [float('-inf')]*3; tri = [0]
     def walk(i, parent):
         node = g['nodes'][i]; m = mat_mul(parent, local(node))
         for prim in (g['meshes'][node['mesh']]['primitives'] if 'mesh' in node else []):
             acc = g['accessors'][prim['attributes']['POSITION']]; mn, mx = acc['min'], acc['max']
+            tri[0] += (g['accessors'][prim['indices']]['count'] if 'indices' in prim else acc['count']) // 3
             for cx in (mn[0], mx[0]):
                 for cy in (mn[1], mx[1]):
                     for cz in (mn[2], mx[2]):
@@ -41,7 +44,7 @@ def play_area(glb, margin_cm=1000.0):
     for root in g['scenes'][g.get('scene', 0)]['nodes']: walk(root, ident)
     assert all(v != float('inf') for v in lo), 'scene has no mesh positions'
     return {'min_cm': [round(v-margin_cm, 1) for v in lo], 'max_cm': [round(v+margin_cm, 1) for v in hi],
-            'basis': 'derived: scene mesh bounds (POSITION accessor min/max through node transforms) in native cm plus a 10 m margin'}
+            'basis': 'derived: scene mesh bounds (POSITION accessor min/max through node transforms) in native cm plus a 10 m margin'}, tri[0]
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('out'); ap.add_argument('--scene', required=True); ap.add_argument('--codename', required=True); ap.add_argument('--name', required=True)
     ap.add_argument('--leaves', type=int); ap.add_argument('--note', default=''); ap.add_argument('--layers')
@@ -55,9 +58,11 @@ def main():
     for name, spec in layers.items():
         for part in ([spec] if 'file' in spec else [v for v in spec.values() if isinstance(v, dict)]):
             f = (out/part['file']).resolve(); assert str(f).startswith(str(out)+os.sep) and f.exists() and sha(f) == part['sha256'], (name, part['file'])
-    scene_entry = {'file': 'scene.glb', 'sha256': digest, 'source': str(scene), 'linked': how}
+    area, triangles = play_area(target); cap = 3200000 if triangles <= 3200000 else -(-triangles // 100000) * 100000
+    if cap > 8000000: raise SystemExit(f'scene has {triangles} triangles; the app accepts at most 8,000,000')
+    scene_entry = {'file': 'scene.glb', 'sha256': digest, 'source': str(scene), 'linked': how, 'triangles_indexed': triangles, 'triangle_cap': cap}
     if a.leaves is not None: scene_entry['leaves'] = a.leaves
-    manifest = {'schema': 'mvm-map-pack-1', 'codename': a.codename, 'name': a.name, 'placeholder': False, 'note': a.note, 'scene': scene_entry, 'layers': layers, 'play_area': play_area(target),
+    manifest = {'schema': 'mvm-map-pack-1', 'codename': a.codename, 'name': a.name, 'placeholder': False, 'note': a.note, 'scene': scene_entry, 'layers': layers, 'play_area': area,
                 'tools': {'wrapper': {'file': str(pathlib.Path(__file__).resolve()), 'sha256': sha(__file__)}}}
     (out/'map-manifest.json').write_text(json.dumps(manifest, indent=1)+'\n', encoding='utf-8')
     print(json.dumps({'pack': str(out), 'scene_sha256': digest, 'bytes': target.stat().st_size, 'linked': how, 'layers': sorted(layers)}))

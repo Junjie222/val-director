@@ -71,6 +71,11 @@ public sealed class GltfScene
   if(expected is { } pin&&ProjectSession.Hash(path)!=pin.Sha256)throw new InvalidDataException(pin.Message);
   return LoadLegacy(path,scale,displayName,null);
  }
+ // Triangle cap: 3.2 M for every scene, except a scene pinned by a map pack that declares its own (scene.triangle_cap, at most 8 M;
+ // tools/replaykit/make_map_pack.py sets it from the scene's counted triangles). The first replay's Pitt scene keeps 3.2 M.
+ internal const int DefaultTriangleCap=3_200_000;
+ static int TriangleCapFor(string sha256)=>ReplayPacks.MapForScene(sha256)?.TriangleCap??DefaultTriangleCap;
+ static string CapMessage(int cap)=>cap==DefaultTriangleCap?"Scene exceeds 3.2 million triangles.":$"Scene exceeds its map pack's triangle cap ({cap.ToString(System.Globalization.CultureInfo.InvariantCulture)}).";
  static GltfScene LoadLegacy(string path,double scale,string? displayName,SceneLoadTiming? timing)
  {
   if(!double.IsFinite(scale)||scale<=0||scale>10000)throw new InvalidDataException("Scene scale must be finite, positive and at most 10000.");
@@ -82,6 +87,7 @@ public sealed class GltfScene
    using var stream=new MemoryStream(bytes,false);var model=ModelRoot.ReadGLB(stream,new ReadSettings{Validation=SharpGLTF.Validation.ValidationMode.Strict});
    if(model.LogicalSkins.Count>0||model.LogicalAnimations.Count>0)throw new InvalidDataException("This importer supports static scenes; skinning and animation are not supported.");
    var scene=model.DefaultScene??model.LogicalScenes.FirstOrDefault()??throw new InvalidDataException("GLB has no scene.");var result=new GltfScene{Name=displayName??Path.GetFileNameWithoutExtension(path),ScopeNote=ReadScopeNote(bytes),SourceSha256=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant()};var cameraRelative=ReadCameraRelativeNodes(bytes);var replayBolt=ReadReplayBoltNode(bytes);var visited=new HashSet<Node>();var materials=new Dictionary<SharpGLTF.Schema2.Material,System.Windows.Media.Media3D.Material>();long decodedPixels=0;
+   var cap=TriangleCapFor(result.SourceSha256);
    // The bundled glTF sampler repeats each UV unit. A relative WPF viewport instead
    // stretches one image across the entire mesh UV bounds (including U ranges > 1).
    var legacyRelativeBrush=Environment.GetEnvironmentVariable("MVM_PROFILE_WPF_LEGACY_RELATIVE_BRUSH")=="1";
@@ -128,7 +134,7 @@ public sealed class GltfScene
       var vertices=new Dictionary<(int Source,Vector3D Normal),int>();var sourceIndices=new List<int>();
       foreach(var triangle in primitive.GetTriangleIndices())
       {
-       if(++result.TriangleCount>3_200_000)throw new InvalidDataException("Scene exceeds 3.2 million triangles.");
+       if(++result.TriangleCount>cap)throw new InvalidDataException(CapMessage(cap));
        if(relative)result.CameraRelativeTriangleCount++;
        var indices=reversed?new[]{triangle.Item1,triangle.Item3,triangle.Item2}:new[]{triangle.Item1,triangle.Item2,triangle.Item3};var points=indices.Select(index=>Point(Vector3.Transform(positions[index],matrix))).ToArray();var face=Vector3D.CrossProduct(points[1]-points[0],points[2]-points[0]);if(face.LengthSquared<1e-16)continue;face.Normalize();
        for(var i=0;i<3;i++)
@@ -293,7 +299,7 @@ public sealed class GltfScene
  static Dictionary<SharpGLTF.Schema2.Material,TexturePlan> PlanTextures(List<PrimitiveJob> jobs,PrimitiveOut?[] outputs,MapPack? layers,TextureShare? share,out double workMs)
  {
   var order=new List<SharpGLTF.Schema2.Material>();var seen=new HashSet<SharpGLTF.Schema2.Material>();long triangles=0;long work=0;
-  for(var i=0;i<jobs.Count;i++){if(outputs[i] is null||outputs[i]!.OverBudget||outputs[i]!.Error is not null||(triangles+=outputs[i]!.Triangles)>3_200_000)break;if(outputs[i]!.Geometry is not null&&jobs[i].Primitive.Material is { } m&&seen.Add(m))order.Add(m);}
+  for(var i=0;i<jobs.Count;i++){if(outputs[i] is null||outputs[i]!.OverBudget||outputs[i]!.Error is not null||(triangles+=outputs[i]!.Triangles)>(layers?.TriangleCap??DefaultTriangleCap))break;if(outputs[i]!.Geometry is not null&&jobs[i].Primitive.Material is { } m&&seen.Add(m))order.Add(m);}
   var wanted=new List<(SharpGLTF.Schema2.Material Material,Image Image,Vector4 Color,bool Keep)>();
   foreach(var m in order){var channel=m.FindChannel("BaseColor");if(channel?.Texture is not Texture texture)continue;if(channel.Value.TextureTransform is not null)break;var content=texture.PrimaryImage.Content;if(!content.IsPng&&!content.IsJpg)break;wanted.Add((m,texture.PrimaryImage,channel.Value.Color,KeepsSourceAlpha(layers,m)));}
   var images=wanted.Select(x=>x.Image).Distinct().ToArray();var imageIndex=images.Select((image,i)=>(image,i)).ToDictionary(x=>x.image,x=>x.i);var info=new (string Sha,int Width,int Height,bool Failed)[images.Length];
@@ -390,7 +396,7 @@ public sealed class GltfScene
    try{foreach(var node in scene.VisualChildren)Visit(node,0,Matrix4x4.Identity,false);}catch(Exception error)when(error is not OutOfMemoryException){visitError=System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error);}
    // Schedule only up to the first job whose upper-bound running total passes the cap; each gets the budget the bound leaves.
    var budgets=new long[jobs.Count];long bound=0;var scheduled=0;
-   while(scheduled<jobs.Count){budgets[scheduled]=3_200_000-bound;bound+=TriangleBound(jobs[scheduled].Primitive);scheduled++;if(bound>3_200_000)break;}
+   var cap=TriangleCapFor(sha);while(scheduled<jobs.Count){budgets[scheduled]=cap-bound;bound+=TriangleBound(jobs[scheduled].Primitive);scheduled++;if(bound>cap)break;}
    var geometryClock=System.Diagnostics.Stopwatch.StartNew();var outputs=new PrimitiveOut?[jobs.Count];
    Parallel.For(0,scheduled,i=>outputs[i]=BuildPrimitive(jobs[i],scale,budgets[i]));lastFastBuild=(jobs.Count,scheduled,0,outputs.Count(o=>o?.Sparse==true));
    if(timing is not null)timing.GeometryWallMilliseconds+=geometryClock.Elapsed.TotalMilliseconds;progress?.Invoke("map geometry built");
@@ -421,11 +427,11 @@ public sealed class GltfScene
    }
    for(var i=0;i<jobs.Count;i++)
    {
-    var job=jobs[i];var output=outputs[i];var budget=3_200_000-(long)result.TriangleCount;
+    var job=jobs[i];var output=outputs[i];var budget=cap-(long)result.TriangleCount;
     // Not built, or stopped by an upper-bound budget the exact total does not reach: build it here with the exact budget.
     if(output is null||output.OverBudget&&output.Triangles<=budget){output=BuildPrimitive(job,scale,budget);lastFastBuild.Inline++;if(output.Sparse)lastFastBuild.Sparse++;}
     // The sequential importer counted each triangle before its corners: past the cap, the cap refusal comes first.
-    if(output.Triangles>budget)throw new InvalidDataException("Scene exceeds 3.2 million triangles.");
+    if(output.Triangles>budget)throw new InvalidDataException(CapMessage(cap));
     output.Error?.Throw();result.TriangleCount+=output.Triangles;
     if(job.Relative)result.CameraRelativeTriangleCount+=output.Triangles;result.PeakVertexReuseCache=Math.Max(result.PeakVertexReuseCache,output.Inserted);
     if(output.Geometry is not { } geometry)continue;

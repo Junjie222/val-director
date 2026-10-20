@@ -23,6 +23,8 @@ static class MultiReplayVerification
    var map=ReplayPacks.MapFor(corrode);Check(map is {Codename:"Rook"}&&!map.BuiltIn&&File.Exists(map.ScenePath),"The Corrode replay names map Rook and a Rook map pack exists");
    var agentCodes=ReplayPacks.Agents.SelectMany(a=>a.PlayerCodes).ToHashSet(StringComparer.Ordinal);var povCodes=ReplayPacks.Agents.SelectMany(a=>a.PovCodes).ToHashSet(StringComparer.Ordinal);
    Check(new[]{"Clay","Grenadier","Guide","Cable","Deadeye"}.All(c=>agentCodes.Contains(c)&&povCodes.Contains(c)),"Agent pack holds 3P bodies and 1P arms for Raze, KAY/O, Skye, Deadlock and Chamber");
+   var rookPacks=ReplayPacks.Maps.Where(x=>x.Codename=="Rook").ToArray();Check(rookPacks.All(x=>x.Placeholder)?map!.Placeholder:!map!.Placeholder&&ReferenceEquals(map,rookPacks.First(x=>!x.Placeholder)),"A real Rook map pack, when present, replaces the placeholder of the same codename");
+   facts["RookMapPacks"]=rookPacks.Select(x=>new{x.Placeholder,x.SceneSha256,x.Leaves,x.TriangleCap,x.PlayArea,Root=x.Root}).ToArray();
    facts["Packs"]=packs.Select(p=>new{p.Id,p.MapName,p.MapCodename,p.DurationMs,p.BuiltIn,Absent=p.Absent}).ToArray();facts["CorrodeMap"]=new{map!.Codename,map.Name,map.Placeholder,map.SceneSha256,map.Leaves,map.Note};
    // ---- Pearl (built in) keeps every pinned fact
    Check(ReferenceEquals(ReplayPacks.Active,ReplayPacks.Pearl),"The first replay is active by default");
@@ -76,11 +78,12 @@ static class MultiReplayVerification
    var badRoot=Path.Combine(root,"bad-pack-root");Directory.CreateDirectory(Path.Combine(badRoot,"broken"));File.WriteAllText(Path.Combine(badRoot,"broken","replay-manifest.json"),"{\"schema\":\"mvm-replay-pack-1\",\"layers\":{}}");
    File.WriteAllText(Path.Combine(badRoot,"broken","map-manifest.json"),"{\"schema\":\"mvm-map-pack-1\",\"codename\":\"Escape\",\"name\":\"x\",\"scene\":{\"file\":\"../../outside.glb\",\"sha256\":\""+new string('a',64)+"\"}}");
    Directory.CreateDirectory(Path.Combine(badRoot,"badbox"));File.WriteAllText(Path.Combine(badRoot,"badbox","map-manifest.json"),"{\"schema\":\"mvm-map-pack-1\",\"codename\":\"BadBox\",\"name\":\"x\",\"scene\":{\"file\":\"scene.glb\",\"sha256\":\""+new string('b',64)+"\"},\"play_area\":{\"min_cm\":[1,0,0],\"max_cm\":[0,1,1]}}");
+   Directory.CreateDirectory(Path.Combine(badRoot,"badcap"));File.WriteAllText(Path.Combine(badRoot,"badcap","map-manifest.json"),"{\"schema\":\"mvm-map-pack-1\",\"codename\":\"BadCap\",\"name\":\"x\",\"scene\":{\"file\":\"scene.glb\",\"sha256\":\""+new string('c',64)+"\",\"triangle_cap\":9000000}}");
    var oldRoots=Environment.GetEnvironmentVariable("MVM_DATA_ROOTS");
    try
    {
     Environment.SetEnvironmentVariable("MVM_DATA_ROOTS",string.IsNullOrEmpty(oldRoots)?badRoot:oldRoots+";"+badRoot);ReplayPacks.Rediscover();
-    var errors=ReplayPacks.DiscoveryErrors;Check(errors.Count==3&&errors.Any(e=>e.Contains("play_area",StringComparison.Ordinal))&&ReplayPacks.All.Any(p=>p.ReplaySha256==CorrodeSha)&&!ReplayPacks.Maps.Any(x=>x.Codename is "Escape" or "BadBox"),"Malformed, escaping or inverted-play-area pack manifests are reported and skipped; valid packs still load");
+    var errors=ReplayPacks.DiscoveryErrors;Check(errors.Count==4&&errors.Any(e=>e.Contains("play_area",StringComparison.Ordinal))&&errors.Any(e=>e.Contains("triangle_cap",StringComparison.Ordinal))&&ReplayPacks.All.Any(p=>p.ReplaySha256==CorrodeSha)&&!ReplayPacks.Maps.Any(x=>x.Codename is "Escape" or "BadBox" or "BadCap"),"Malformed, escaping, inverted-play-area or over-cap pack manifests are reported and skipped; valid packs still load");
     facts["DiscoveryErrors"]=errors;
    }
    finally{Environment.SetEnvironmentVariable("MVM_DATA_ROOTS",oldRoots);ReplayPacks.Rediscover();}
@@ -159,6 +162,7 @@ static class MultiReplayVerification
    if(w.Replay.BuiltIn)Check(openedMs==460000&&info==PearlInfoText,name+": a new project opens at 7:40 and the Info text is the original first-replay text");
    else Check(openedMs==match.Kills.First(k=>k.Killer==home&&k.Victim!=home).TimeMs-3000&&info.StartsWith($"Recorded data, whole match (0:00–{TimelineInk.Clock(match.DurationMs)}): {match.Rounds.Count} rounds, 10 players, {match.Kills.Count} kills (1 self-kill).",StringComparison.Ordinal)&&!info.Contains("Miks",StringComparison.Ordinal)&&!info.Contains("Iso's",StringComparison.Ordinal)&&!info.Contains("B Site",StringComparison.Ordinal)&&info.Contains("Recording player: "+match.Players[home].Label,StringComparison.Ordinal),name+": a new project opens 3 s before the recording player's first kill; the Info text is derived (rounds, kills, self-kill, roster, map, recording player)");
    Check(w.Gpu.PlayersEnabled,name+": recorded players are enabled on this map");
+   var mapPack=ReplayPacks.MapFor(w.Replay)!;Check(w.Gpu.SourceScene.TriangleCount<=mapPack.TriangleCap&&(w.Replay.BuiltIn?mapPack.TriangleCap==GltfScene.DefaultTriangleCap:true),$"{name}: the scene ({w.Gpu.SourceScene.TriangleCount:N0} triangles) fits its map's importer cap ({mapPack.TriangleCap:N0}; Pitt keeps 3,200,000)");Check(w.Gpu.SourceScene.SourceSha256==mapPack.SceneSha256&&w.Gpu.WorldModels==(mapPack.Leaves??w.Gpu.WorldModels),$"{name}: the studio draws the replay's map pack scene ({mapPack.Name}, {w.Gpu.WorldModels} world models)");
    // the moment (1 s grid) with the most alive players, then a shot camera 9 m above their centroid looking down at them
    var (time,alive)=Enumerable.Range(1,(int)(match.DurationMs/1000)-1).Select(s=>(T:(long)s*1000,A:Enumerable.Range(0,10).Select(p=>match.Sample(p,(long)s*1000)).Where(x=>x is {Alive:true}&&!MatchData.OutsidePlayArea(x.Value.NativeRootCm)).Select(x=>x!.Value.NativeRootCm).ToArray())).Where(x=>x.A.Length>0).OrderByDescending(x=>x.A.Length).ThenBy(x=>x.T).First();
    var cx=alive.Average(p=>p.X);var cy=alive.Average(p=>p.Y);var cz=alive.Average(p=>p.Z);var near=alive.OrderBy(p=>Math.Pow(p.X-cx,2)+Math.Pow(p.Y-cy,2)).First();
@@ -166,6 +170,9 @@ static class MultiReplayVerification
    w.SelectTab(0);w.SeekTo(time);w.SetFreePoseForChecks(camera);await Settle(w);
    var shot=Path.Combine(root,name+"-shot-camera.png");await DollyVerification.CaptureAsync(w,shot);var bodies=w.Gpu.LastPlayerBodiesDrawn;
    Check(File.Exists(shot)&&bodies>0,name+": shot camera over recorded players draws player bodies");
+   // A real (non-placeholder) map of another replay: a high overview of the same moment, so the built map is visible around the players.
+   string? overview=null;
+   if(!w.Replay.BuiltIn&&!mapPack.Placeholder){w.SetFreePoseForChecks(new CameraPose(cx-2600,cy-2600,cz+2400,45,-32,0,80));await Settle(w);overview=Path.Combine(root,name+"-map-overview.png");await DollyVerification.CaptureAsync(w,overview);Check(File.Exists(overview)&&w.Gpu.LastWorldDrawn>0,name+": map overview draws the map pack's world");}
    var rec=match.RecordingPlayer>=0?match.RecordingPlayer:0;var povTime=match.AliveIntervals(rec).Select(a=>(a.Start+a.End)/2).FirstOrDefault(t=>match.PovKindAt(rec,t)!=PovKind.None);
    w.SelectTab(1);w.SelectPlayer(rec);w.SeekTo(povTime);await Settle(w);var frame=w.Current;
    var pov=Path.Combine(root,name+"-player-pov.png");await DollyVerification.CaptureAsync(w,pov);
@@ -183,7 +190,7 @@ static class MultiReplayVerification
     gallery.Add(new{player.Label,player.AgentCodename,TimeMs=t,BodiesDrawn=bodiesHere,FirstPersonWeapon=f?.FirstPersonWeapon,f?.Equipment,Arms=GeneralPovWeapon.PoseInfo(f!)?.Agent,Shots=new[]{Path.GetFileName(third),Path.GetFileName(first)}});
    }
    return new{OpenedAtMs=openedMs,InfoText=info,Gallery=gallery,TimeMs=time,AlivePlayers=alive.Length,Camera=camera,BodiesDrawn=bodies,w.Gpu.LastPlayerGunsDrawn,PovTimeMs=povTime,PovPlayer=match.Players[rec].Label,PovKind=frame?.Pov.ToString(),FirstPersonWeapon=frame?.FirstPersonWeapon,
-    frame?.Equipment,frame?.MotionEvidence,SceneSha256=w.Gpu.SourceScene.SourceSha256,WorldModels=w.Gpu.WorldModels,w.Gpu.SourceSunEnabled,w.Gpu.SourceLightmapsEnabled,ReplayInfo=w.ReplayInfoText,Screenshots=new[]{Path.GetFileName(shot),Path.GetFileName(pov)}};
+    frame?.Equipment,frame?.MotionEvidence,SceneSha256=w.Gpu.SourceScene.SourceSha256,WorldModels=w.Gpu.WorldModels,w.Gpu.LastWorldDrawn,w.Gpu.SourceScene.TriangleCount,mapPack.TriangleCap,Map=mapPack.Name,mapPack.Placeholder,Overview=overview is null?null:Path.GetFileName(overview),w.Gpu.SourceSunEnabled,w.Gpu.SourceLightmapsEnabled,ReplayInfo=w.ReplayInfoText,Screenshots=new[]{Path.GetFileName(shot),Path.GetFileName(pov)}};
   }
   finally{w.AbortOpen();await Task.Delay(300);}
  }

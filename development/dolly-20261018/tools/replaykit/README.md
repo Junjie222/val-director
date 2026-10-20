@@ -61,8 +61,10 @@ ability/VFX assets, Iso assets, muzzle materials) stay shared in the app folders
 
 ### `map-manifest.json` (`mvm-map-pack-1`)
 
-`codename`, `name`, `placeholder` (true = stand-in, replaced by any real pack of the codename), `note`, `scene` {file, sha256,
-leaves}, `layers` (each optional, same file format as the built-in Pitt file of that layer):
+`codename`, `name`, `placeholder` (true = stand-in, replaced by any real pack of the codename), `note` (shown as the scene's scope note,
+at most 512 characters), `scene` {file, sha256, leaves, triangle_cap}, `play_area` {min_cm, max_cm} (native cm; a recorded position outside it
+is labelled off the map, e.g. an ultimate arena; no play_area = never labelled), `layers` (each optional, same file format as the built-in
+Pitt file of that layer):
 
 | Layer | Spec |
 |---|---|
@@ -94,4 +96,7 @@ packs lack and only when a loaded replay's roster needs them. Base colour only: 
 - `stage_agent_pack.py` — 3P bodies (bake GLB) + 1P arms for agents the bundled packs lack.
 - `make_placeholder_map.py` — a labelled walk-footprint stand-in from recorded player roots (not map geometry).
 - `make_map_pack.py` — wraps a built scene GLB (tools/mapkit `assemble` output, `<pass>/scene/`) as a map pack (hard link, pinned),
-  optionally with lighting/material layers; it replaces the placeholder of the same codename.
+  optionally with lighting/material layers; it replaces the placeholder of the same codename. It derives `play_area` from the scene's
+  mesh bounds (+10 m) and `triangle_cap` from its counted triangles (app default 3,200,000; raised to the count rounded up to 100,000;
+  the app accepts at most 8,000,000). Corrode: `make_map_pack.py <pass>\packs\maps\Rook --scene <pass>\scene\rook-world.glb --codename Rook
+  --name Corrode --leaves 8282 --note "..."` (leaves = the mapkit scene check's `WorldLeaves`).
