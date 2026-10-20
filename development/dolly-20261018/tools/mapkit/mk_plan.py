@@ -23,13 +23,14 @@ LEVEL_RULES = [
     (r'(?i)^(art|ground|env|environment|shell|shells|vista|geo|static)(_|$)', 'art', True),
     (r'(?i)^lighting$', 'lighting', True),
     (r'(?i)^lighting_', 'lighting-aux', False),
-    (r'(?i)(gameplay|^mode_|^bv|killvolume|callout|navmesh|^lanes|activation|livestory|live_?update|truck|sequence|audio|design|blockout|greybox|grayblock|cameras?$|^aux|auxiliaryzones)', 'non-art', False),
+    (r'(?i)(gameplay|^mode_|^bv|kill_?volume|callout|navmesh|^lanes|activation|livestory|live_?update|truck|sequence|audio|design|blockout|greybox|grayblock|cameras?$|^aux|auxiliaryzones|spawn_?points?|esports)', 'non-art', False),
 ]
 NON_ART_OWNER = re.compile(r'(?i)(volume|blocking|killzone|barrier|spawnbarrier|callout|orbspawner|bombdestination|bomb_site|minimap|trigger|navmesh|referencecharacter)')
 BLOCKER_NAME = re.compile(r'(?i)(light|shadow)_?blocker|blocker')
 SKY_NAME = re.compile(r'(?i)sky_?(dome|box|sphere)')
 VFX_MESH = re.compile(r'(?i)/(SM_Glow_[^/]*|[^/]*LightShaft[^/]*|[^/]*GodRay[^/]*)\.uasset$')
 BASIC_SHAPES = 'Engine/Content/BasicShapes/'
+EXPORTABLE = 'ShooterGame/Content/'  # AgentAssetExport accepts game content paths only (engine packages are refused)
 
 
 def classify_level(row, code):
@@ -85,6 +86,8 @@ def classify_component(c, level_cls, meshes):
         return 'gameplay-actor', False, 'gameplay/volume actor class or name'
     if c.get('InstanceCount') == 0:
         return 'no-instances', False, 'instanced component with zero instances'
+    if not mesh_path.startswith(EXPORTABLE):
+        return 'engine-mesh', False, 'engine package (BasicShapes etc.): the approved exporter accepts ShooterGame/Content only'
     return 'art', True, 'static art placement'
 
 
@@ -142,13 +145,16 @@ def plan(out, map_path, mesh_batch=80, material_batch=120):
     placements.sort(key=lambda r: (r['level_order'], r['owner'] or '', r['component'] or '', r['instance_index']))
     wanted = [v for v in variants.values()]
     mesh_list = sorted({v['mesh'] for v in wanted})
-    material_list = sorted({m for v in wanted for m in v['materials'] if m})
+    material_list = sorted({m for v in wanted for m in v['materials'] if m and m.startswith(EXPORTABLE)})
+    unexportable_materials = sorted({m for v in wanted for m in v['materials'] if m and not m.startswith(EXPORTABLE)})
     jobs = []
     for kind, items, size in (('mesh', mesh_list, mesh_batch), ('mat', material_list, material_batch)):
         for start in range(0, len(items), size):
-            name = f'map-{code.lower()}-{kind}-{start // size:03d}'
             rows = [dict(kind='static_mesh', path=p, materials=False, materialProperties=False) if kind == 'mesh'
                     else dict(kind='material_instance', path=p, textures=True) for p in items[start:start + size]]
+            # the name carries a content hash: a recomposed batch gets a new name; finished outputs stay valid exports
+            digest = hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()[:8]
+            name = f'map-{code.lower()}-{kind}-{start // size:03d}-{digest}'
             job = dict(schema='agent-asset-export-job/1', name=name,
                        purpose=f'mapkit map geometry export for {map_path} ({kind} batch {start // size}): static meshes are geometry only; '
                                'materials export their parameter JSON and textures. Private, offline, read-only; user-requested 2026-10-19.',
@@ -166,7 +172,7 @@ def plan(out, map_path, mesh_batch=80, material_batch=120):
                    placements_by_class=dict(Counter(p['cls'] for p in placements)),
                    placements_by_level_and_class={f'{k[0]}|{k[1]}': v for k, v in sorted(by_level.items())},
                    variants=len(variants), art_variants=sum(1 for v in variants.values() if v['cls'] == 'art'),
-                   unique_meshes=len(mesh_list), unique_materials=len(material_list),
+                   unique_meshes=len(mesh_list), unique_materials=len(material_list), unexportable_materials=unexportable_materials,
                    included_triangles=tri, app_triangle_budget=3_200_000,
                    ignored_override_slots=sum(len(p['ignored_overrides']) for p in inc), jobs=jobs,
                    rules=dict(levels=[dict(pattern=p, cls=c, include=i) for p, c, i in LEVEL_RULES],

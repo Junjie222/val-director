@@ -1,0 +1,585 @@
+"""mapkit assemble: build the app's static scene GLB for one map from the census, plan and exports (stdlib only).
+
+Format = the Pearl app scene's world part: one self-contained GLB 2.0, flat root nodes (one per placement) with a
+column-major 'matrix' and extras mvmSourceMap/Owner/Component/InstanceIndex/VariantId, meshes whose primitives carry
+POSITION, NORMAL (unit) and TEXCOORD_0 with uint32 indices, PBR base-colour materials (embedded PNG, doubleSided, one
+repeat/linear sampler), no vertex colours, skins, animation or texture transforms. Each GLB primitive is one LOD0 section
+of the exported mesh (checked against the census), so per-slot override materials bind by the section's material index.
+Lightmap UVs (the mesh's LightMapCoordinateIndex channel) go to a sidecar in the SourceLightmaps 'Uv'/'Meshes' layout.
+
+Material policy (approximation, labelled in the evidence): base colour = PM_Diffuse/Diffuse/Albedo/BaseColor texture x
+DiffuseColor; Masked -> MASK at the recovered clip value when the texture has alpha; Translucent -> BLEND (Opacity scalar);
+Additive/Modulate and non-surface domains (decals) are skipped; MSM_Unlit -> KHR_materials_unlit; everything double-sided
+like the Pearl scene. Native shaders, MRA/normal/emissive maps, lightmaps, sky and fog are NOT applied here."""
+import hashlib
+import json
+import math
+import os
+import shutil
+import subprocess
+from array import array
+from collections import Counter, OrderedDict
+from pathlib import Path
+
+from mk_common import HERE, game_ref_to_logical, log, logical, map_identity, object_name, read_json, sha256, write_json
+from mk_export import index_exports
+from mk_glb import Glb, GlbWriter, apply, det3, matmul, png_info, quat_matrix, transpose, ue_to_gltf_node
+
+APP_TRIANGLES = 3_200_000      # GltfScene.cs cap (counted per placed triangle, degenerate included)
+APP_PIXELS = 64_000_000        # GltfScene.cs decoded base-colour budget, charged per glTF material
+PIXEL_TARGET = 56_000_000      # leave headroom for the app's own per-material decode rule
+APP_GLB_BYTES = 256 * 1024 * 1024
+APP_JSON_BYTES = 16 * 1024 * 1024
+BASE_KEYS = ('PM_Diffuse', 'Diffuse', 'Albedo', 'BaseColor', 'Base Color', 'Base_Color', 'DiffuseTexture', 'Color', 'Texture')
+COLOUR_KEYS = ('DiffuseColor', 'BaseColor', 'Base Color', 'Color', 'Tint', 'TintColor')
+BLEND_NUM = {0: 'BLEND_Opaque', 1: 'BLEND_Masked', 2: 'BLEND_Translucent', 3: 'BLEND_Additive', 4: 'BLEND_Modulate'}
+
+
+def enum_tail(value, default):
+    return value.split('::')[-1] if isinstance(value, str) and value else default
+
+
+class Materials:
+    """Resolves exported material packages into glTF material decisions."""
+
+    def __init__(self, index):
+        self.index = index
+        self.cache = {}
+
+    def props(self, stem):
+        row = self.index['props'].get(stem.lower())
+        if not row:
+            return None
+        try:
+            return read_json(row['path'])
+        except (OSError, ValueError):
+            return None
+
+    def chain_state(self, stem):
+        """Walks MI -> parents through the exported property chains. Returns native blend/domain/shading/two-sided/clip."""
+        state = dict(blend=None, domain=None, shading=None, two_sided=None, clip=None, chain=[], complete=False)
+        seen = set()
+        current = stem
+        for _ in range(10):
+            if current in seen:
+                break
+            seen.add(current)
+            p = self.props(current)
+            if p is None:
+                break
+            state['chain'].append(current)
+            props = p.get('Properties') or {}
+            if p.get('Type') in ('Material',):
+                state['blend'] = state['blend'] or enum_tail(props.get('BlendMode'), 'BLEND_Opaque')
+                state['domain'] = state['domain'] or enum_tail(props.get('MaterialDomain'), 'MD_Surface')
+                state['shading'] = state['shading'] or enum_tail(props.get('ShadingModel'), 'MSM_DefaultLit')
+                state['two_sided'] = state['two_sided'] if state['two_sided'] is not None else bool(props.get('TwoSided', False))
+                state['clip'] = state['clip'] if state['clip'] is not None else float(props.get('OpacityMaskClipValue', 0.3333))
+                state['complete'] = True
+                break
+            over = props.get('BasePropertyOverrides') or {}
+            if over.get('bOverride_BlendMode') and state['blend'] is None:
+                state['blend'] = enum_tail(over.get('BlendMode'), 'BLEND_Opaque')
+            if over.get('bOverride_ShadingModel') and state['shading'] is None:
+                state['shading'] = enum_tail(over.get('ShadingModel'), 'MSM_DefaultLit')
+            if over.get('bOverride_TwoSided') and state['two_sided'] is None:
+                state['two_sided'] = bool(over.get('TwoSided', False))
+            if over.get('bOverride_OpacityMaskClipValue') and state['clip'] is None:
+                state['clip'] = float(over.get('OpacityMaskClipValue', 0.3333))
+            parent = (props.get('Parent') or {}).get('ObjectPath')
+            if not parent:
+                break
+            current = game_ref_to_logical(parent)
+        return state
+
+    def resolve(self, package):
+        if package in self.cache:
+            return self.cache[package]
+        stem = logical(package) if package else None
+        row = dict(package=package, name=object_name(package) if package else 'mapkit_missing_material', status='ok',
+                   texture=None, texture_key=None, colour=[1.0, 1.0, 1.0], opacity=1.0, notes=[])
+        j = None
+        own = self.props(stem) if stem else None
+        if own and own.get('Name'):
+            row['name'] = own['Name']  # the object name (a package file name can differ in case or carry a suffix)
+        if stem and stem.lower() in self.index['json']:
+            try:
+                j = read_json(self.index['json'][stem.lower()]['path'])
+            except (OSError, ValueError):
+                j = None
+        if j is None:
+            row.update(status='material-export-missing', blend='BLEND_Opaque', domain='MD_Surface', shading='MSM_DefaultLit',
+                       two_sided=True, clip=0.3333, colour=[0.5, 0.5, 0.5])
+            row['notes'].append('no exported material parameters; neutral grey (labelled fallback)')
+            self.cache[package] = row
+            return row
+        params = j.get('Parameters') or {}
+        textures = j.get('Textures') or {}
+        state = self.chain_state(stem)
+        row['blend'] = state['blend'] or BLEND_NUM.get(params.get('BlendMode'), 'BLEND_Opaque')
+        row['domain'] = state['domain'] or 'MD_Surface'
+        row['shading'] = state['shading'] or 'MSM_DefaultLit'
+        row['two_sided_native'] = state['two_sided']
+        row['clip'] = state['clip'] if state['clip'] is not None else float(((params.get('Properties') or {}).get('BasePropertyOverrides') or {}).get('OpacityMaskClipValue', 0.3333))
+        row['chain'] = state['chain']
+        row['chain_complete'] = state['complete']
+        ref, key = None, None
+        for k in BASE_KEYS:
+            if textures.get(k):
+                ref, key = textures[k], k
+                break
+        if ref is None:
+            for k, v in textures.items():
+                if isinstance(v, str) and any(object_name(v.split('.')[0] + '.x').upper().endswith(s) for s in ('_DF', '_D', '_BC', '_ALBEDO', '_DIFFUSE', '_BASECOLOR')):
+                    ref, key = v, k
+                    break
+        if ref:
+            tex_stem = game_ref_to_logical(ref)
+            png = self.index['png'].get(tex_stem.lower())
+            if png:
+                row['texture'], row['texture_key'], row['texture_stem'] = png, key, tex_stem
+            else:
+                row['notes'].append(f'base texture {tex_stem} not exported')
+        colours = params.get('Colors') or {}
+        c = colours.get('DiffuseColor') if row['texture'] else next((colours[k] for k in COLOUR_KEYS if k in colours), None)
+        if c:
+            row['colour'] = [max(0.0, min(1.0, float(c.get(ch, 1)))) for ch in ('R', 'G', 'B')]
+        elif not row['texture']:
+            row['colour'] = [0.5, 0.5, 0.5]
+            row['notes'].append('untextured without a colour parameter; neutral grey (labelled fallback)')
+        scalars = params.get('Scalars') or {}
+        if 'Opacity' in scalars:
+            row['opacity'] = max(0.0, min(1.0, float(scalars['Opacity'])))
+        self.cache[package] = row
+        return row
+
+
+def resize_images(jobs, cache_dir):
+    """jobs: list of (src, dst, cap). Runs resize_png.ps1 once for the missing outputs; returns {dst: report row}."""
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    report_rows = {}
+    existing = cache_dir / 'resize-index.json'
+    if existing.exists():
+        for r in read_json(existing):
+            if 'error' not in r and Path(r['dst']).exists():
+                report_rows[r['dst']] = r
+    todo = [dict(src=s, dst=d, max=c) for s, d, c in jobs if d not in report_rows]
+    if todo:
+        n = 1
+        while (cache_dir / f'resize-list-{n}.json').exists():
+            n += 1
+        lst, rep = cache_dir / f'resize-list-{n}.json', cache_dir / f'resize-report-{n}.json'
+        lst.write_text(json.dumps(todo), encoding='utf-8')
+        result = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(HERE / 'resize_png.ps1'),
+                                 '-List', str(lst), '-Report', str(rep)], capture_output=True, text=True, timeout=3600)
+        if not rep.exists():
+            raise SystemExit('image resize failed: ' + (result.stdout + result.stderr)[-2000:])
+        rows = json.loads(rep.read_text(encoding='utf-8-sig'))
+        if isinstance(rows, dict):
+            rows = [rows]
+        for r in rows:
+            report_rows[r['dst']] = r
+        tmp = existing.with_suffix('.partial')
+        tmp.write_text(json.dumps(list(report_rows.values()), indent=1), encoding='utf-8')
+        os.replace(tmp, existing)
+    return report_rows
+
+
+def scaled(w, h, cap):
+    s = min(1.0, cap / max(w, h))
+    return max(1, int(round(w * s))), max(1, int(round(h * s)))
+
+
+def app_pixels(w, h):
+    """GltfScene's per-material charge: decode width min(2048, w), height scaled."""
+    pw = min(2048, w)
+    return pw * max(1, h * pw // max(1, w))
+
+
+class MeshSource:
+    """One exported mesh GLB, read once: per-primitive geometry arrays and the section -> slot mapping."""
+
+    def __init__(self, path, census_mesh):
+        g = Glb.read(path)
+        doc = g.doc
+        if len(doc.get('meshes', [])) != 1:
+            raise ValueError(f'expected one mesh in {path}')
+        for node in doc.get('nodes', []):
+            if any(k in node for k in ('matrix', 'translation', 'rotation', 'scale')) or node.get('children'):
+                raise ValueError(f'exported mesh node carries a transform/children: {path}')
+        sections = census_mesh.get('Sections') or []
+        slots = census_mesh.get('Slots') or []
+        lmi = census_mesh.get('LightMapCoordinateIndex') or 0
+        prims = doc['meshes'][0]['primitives']
+        self.method = 'section-order'
+        tri = [doc['accessors'][p['indices']]['count'] // 3 for p in prims]
+        if len(prims) != len(sections) or any(t != s['NumTriangles'] for t, s in zip(tri, sections)):
+            self.method = 'material-name'
+        self.prims = []
+        self.lightmap_channel = lmi
+        self.notes = []
+        names = [doc['materials'][p['material']]['name'] if p.get('material') is not None else None for p in prims]
+        for i, p in enumerate(prims):
+            if p.get('mode', 4) != 4:
+                self.notes.append(f'primitive {i} is not triangles; skipped')
+                continue
+            if self.method == 'section-order':
+                slot = sections[i]['MaterialIndex']
+            else:
+                match = [s['Index'] for s in slots if s.get('Material') and object_name(s['Material']) == names[i]]
+                slot = match[0] if match else None
+                if len(match) != 1:
+                    self.notes.append(f'primitive {i} material {names[i]!r} maps to slots {match}')
+            attrs = p['attributes']
+            n, _, pos = g.accessor(attrs['POSITION'])
+            _, _, idx = g.accessor(p['indices'])
+            if idx.typecode != 'I':
+                idx = array('I', idx)
+            if max(idx) >= n:
+                raise ValueError(f'index out of range in {path} primitive {i}')
+            nrm = None
+            if 'NORMAL' in attrs:
+                _, _, nrm = g.accessor(attrs['NORMAL'])
+                bad = 0
+                for v in range(n):
+                    x, y, z = nrm[3 * v], nrm[3 * v + 1], nrm[3 * v + 2]
+                    length = math.sqrt(x * x + y * y + z * z)
+                    if not length > 1e-12 or not math.isfinite(length):
+                        bad += 1
+                        break
+                    nrm[3 * v], nrm[3 * v + 1], nrm[3 * v + 2] = x / length, y / length, z / length
+                if bad:
+                    nrm = None
+                    self.notes.append(f'primitive {i}: zero/invalid normal; NORMAL dropped (app uses face normals)')
+            uv0 = g.accessor(attrs['TEXCOORD_0'])[2] if 'TEXCOORD_0' in attrs else array('f', bytes(8 * n))
+            lm_key = f'TEXCOORD_{lmi}'
+            lm = g.accessor(attrs[lm_key])[2] if lm_key in attrs else None
+            if lm is None:
+                self.notes.append(f'primitive {i}: lightmap channel {lm_key} absent')
+            if not all(math.isfinite(x) for x in pos) or not all(math.isfinite(x) for x in uv0):
+                raise ValueError(f'non-finite positions/UVs in {path} primitive {i}')
+            # local degeneracy: drop a primitive whose every triangle has exactly zero area (it can never become a leaf)
+            nonzero = 0
+            for t in range(0, len(idx), 3):
+                a, b, c = idx[t] * 3, idx[t + 1] * 3, idx[t + 2] * 3
+                ux, uy, uz = pos[b] - pos[a], pos[b + 1] - pos[a + 1], pos[b + 2] - pos[a + 2]
+                vx, vy, vz = pos[c] - pos[a], pos[c + 1] - pos[a + 1], pos[c + 2] - pos[a + 2]
+                if (uy * vz - uz * vy) or (uz * vx - ux * vz) or (ux * vy - uy * vx):
+                    nonzero += 1
+                    break
+            if not nonzero:
+                self.notes.append(f'primitive {i}: every triangle degenerate; skipped')
+                continue
+            mins = [min(pos[k::3]) for k in range(3)]
+            maxs = [max(pos[k::3]) for k in range(3)]
+            self.prims.append(dict(section=i, slot=slot, count=n, triangles=len(idx) // 3, pos=pos, nrm=nrm, uv0=uv0, lm=lm,
+                                   idx=idx, bounds=(mins, maxs), source_material=names[i]))
+        self.accessors = None  # filled when written
+
+    def write(self, writer):
+        if self.accessors is None:
+            self.accessors = []
+            for p in self.prims:
+                acc = dict(POSITION=writer.floats(p['pos'], 'VEC3', bounds=True), TEXCOORD_0=writer.floats(p['uv0'], 'VEC2'))
+                if p['nrm'] is not None:
+                    acc['NORMAL'] = writer.floats(p['nrm'], 'VEC3')
+                self.accessors.append((acc, writer.indices(p['idx'])))
+                p['pos'] = p['nrm'] = p['uv0'] = p['idx'] = None  # free the arrays; bounds and lightmap UVs stay
+        return self.accessors
+
+
+def placement_matrix(p):
+    parent = quat_matrix(p['rotation'], p['translation'], p['scale'])
+    errors = []
+    if p.get('basis'):
+        for point, expect in zip(([0, 0, 0], [100, 0, 0], [0, 100, 0], [0, 0, 100]), p['basis']):
+            got = apply(parent, point)
+            errors.append(max(abs(a - b) for a, b in zip(got, expect)))
+    if p.get('instanced'):
+        local = transpose(p['instance_matrix'])
+        if max(abs(a - b) for a, b in zip(local[3], [0, 0, 0, 1])) > 1e-5:
+            raise ValueError('instance matrix is not affine')
+        world = matmul(parent, local)
+    else:
+        world = parent
+    if not all(math.isfinite(x) for row in world for x in row) or abs(det3(world)) <= 1e-8:
+        raise ValueError('singular or non-finite placement transform')
+    return world, (max(errors) if errors else None)
+
+
+def build_scene(out, code, map_path, product, rows, census, variants, index, cap_max, display, census_sha, plan_sha):
+    scene_dir = out / 'scene'
+    glb_path = scene_dir / f'{code.lower()}-{product}.glb'
+    if glb_path.exists():
+        log('exists:', glb_path)
+        return read_json(scene_dir / f'{code.lower()}-{product}.evidence.json')['summary']
+    mats = Materials(index)
+    meshes = census['Meshes']
+    skipped = Counter()
+    skipped_rows = []
+    usable = []
+    for p in rows:
+        v = variants[p['variant_id']]
+        mesh_stem = logical(v['mesh'])
+        if mesh_stem.lower() not in index['glb']:
+            skipped['mesh-export-missing'] += 1
+            skipped_rows.append(dict(owner=p['owner'], component=p['component'], instance=p['instance_index'], reason='mesh-export-missing', mesh=v['mesh']))
+            continue
+        usable.append(p)
+    # ---- materials and texture budget
+    used_variants = OrderedDict()
+    for p in usable:
+        used_variants.setdefault(p['variant_id'], variants[p['variant_id']])
+    mat_rows = {m: mats.resolve(m) for v in used_variants.values() for m in v['materials']}
+    mat_rows[None] = mats.resolve(None)  # unmapped section or empty slot
+    textured = {m: r for m, r in mat_rows.items() if r.get('texture') and r['domain'] == 'MD_Surface' and r['blend'] not in ('BLEND_Additive', 'BLEND_Modulate')}
+    dims = {}
+    for r in textured.values():
+        path = r['texture']['path']
+        if path not in dims:
+            with open(path, 'rb') as f:
+                dims[path] = png_info(f.read(1 << 16))[:2]
+    caps = [c for c in (1024, 768, 512, 384, 320, 256, 192, 128) if c <= cap_max]
+    chosen = None
+    for cap in caps:
+        total = sum(app_pixels(*scaled(*dims[r['texture']['path']], cap)) for r in textured.values())
+        if total <= PIXEL_TARGET:
+            chosen = (cap, total)
+            break
+    if chosen is None:
+        raise SystemExit('base-colour textures cannot fit the app pixel budget even at 128 px')
+    cap, pixel_total = chosen
+    cache = out / 'assemble-cache' / f'images-{cap}'
+    jobs = []
+    for r in textured.values():
+        src = r['texture']['path']
+        dst = str(cache / (hashlib.sha256(src.encode()).hexdigest()[:20] + '.png'))
+        r['embedded'] = dst
+        jobs.append((src, dst, cap))
+    report = resize_images(sorted(set(jobs)), cache)
+    # ---- writer
+    asset = OrderedDict(version='2.0', generator='VALORANT-MVM mapkit scene assembler (original; stdlib Python)')
+    w = GlbWriter(asset)
+    w.doc['samplers'].append(dict(wrapS=10497, wrapT=10497, magFilter=9729, minFilter=9729))
+    image_index, material_index, material_rows, image_rows = {}, {}, [], []
+    unlit_used = False
+
+    def material_for(package):
+        nonlocal unlit_used
+        r = mat_rows[package]
+        if r['domain'] != 'MD_Surface':
+            return None, f'non-surface domain {r["domain"]}'
+        if r['blend'] in ('BLEND_Additive', 'BLEND_Modulate'):
+            return None, f'{r["blend"]} effect material'
+        tex, alpha_mode, cutoff, alpha = None, 'OPAQUE', None, 1.0
+        rep = report.get(r.get('embedded')) if r.get('embedded') else None
+        if rep is not None and 'error' in rep:
+            rep = None
+            r['notes'].append('texture resize failed; untextured')
+        if rep is not None:
+            if rep['sha256'] not in image_index:
+                data = Path(rep['dst']).read_bytes()
+                img = w.image(data, object_name(r['texture_stem'] + '.x'))
+                w.doc['textures'].append(dict(source=img, sampler=0))
+                image_index[rep['sha256']] = len(w.doc['textures']) - 1
+                image_rows.append(dict(source=r['texture']['path'], source_sha256=r['texture']['sha256'], source_size=[rep['src_w'], rep['src_h']],
+                                       embedded_size=[rep['w'], rep['h']], embedded_sha256=rep['sha256'], alpha_min=rep['alpha_min']))
+            tex = image_index[rep['sha256']]
+            if r['blend'] == 'BLEND_Masked' and rep['alpha_min'] < 255:
+                alpha_mode, cutoff = 'MASK', r['clip']
+            elif r['blend'] == 'BLEND_Translucent':
+                alpha_mode, alpha = 'BLEND', r['opacity']
+        elif r['blend'] == 'BLEND_Translucent' and r['opacity'] < 1:
+            alpha_mode, alpha = 'BLEND', r['opacity']
+        unlit = r['shading'] == 'MSM_Unlit'
+        key = (package, tex, tuple(r['colour']), alpha, alpha_mode, cutoff, unlit)
+        if key in material_index:
+            return material_index[key], None
+        pbr = dict(baseColorFactor=r['colour'] + [alpha], metallicFactor=0, roughnessFactor=1)
+        if tex is not None:
+            pbr['baseColorTexture'] = dict(index=tex, texCoord=0)
+        m = dict(name=r['name'], pbrMetallicRoughness=pbr, doubleSided=True,
+                 extras=dict(mvmSourceMaterial=package, mvmBlendMode=r['blend'], mvmShadingModel=r['shading'], mvmTwoSidedNative=r.get('two_sided_native')))
+        if alpha_mode != 'OPAQUE':
+            m['alphaMode'] = alpha_mode
+        if alpha_mode == 'MASK':
+            m['alphaCutoff'] = cutoff
+        if unlit:
+            m['extensions'] = dict(KHR_materials_unlit={})
+            unlit_used = True
+        w.doc['materials'].append(m)
+        material_index[key] = len(w.doc['materials']) - 1
+        material_rows.append(dict(index=material_index[key], package=package, name=r['name'], status=r['status'], blend=r['blend'],
+                                  domain=r['domain'], shading=r['shading'], alpha_mode=alpha_mode, cutoff=cutoff, alpha=alpha,
+                                  texture=r['texture']['path'] if r.get('texture') else None, texture_key=r.get('texture_key'),
+                                  colour=r['colour'], chain_complete=r.get('chain_complete'), notes=r['notes']))
+        return material_index[key], None
+
+    # ---- meshes (geometry shared across variants of one source mesh)
+    sources, mesh_of_variant, mesh_rows, prim_skips = {}, {}, [], Counter()
+    lm_floats = array('f')
+    lm_index, lm_by_source = {}, {}
+    for vid, v in used_variants.items():
+        if v['mesh'] not in sources:
+            src_path = index['glb'][logical(v['mesh']).lower()]['path']
+            sources[v['mesh']] = MeshSource(src_path, meshes[v['mesh']])
+        src = sources[v['mesh']]
+        accessors = src.write(w)
+        prims, lm_rows = [], []
+        for k, sp in enumerate(src.prims):
+            package = v['materials'][sp['slot']] if sp['slot'] is not None and sp['slot'] < len(v['materials']) else None
+            material, why = material_for(package)
+            if why:
+                prim_skips[why] += 1
+                continue
+            acc, ind = accessors[k]
+            prims.append(dict(attributes=dict(acc), indices=ind, material=material, mode=4))
+            if sp['lm'] is not None:
+                key = (v['mesh'], k)
+                if key not in lm_by_source:
+                    lm_by_source[key] = (len(lm_floats), sp['count'])
+                    lm_floats.extend(sp['lm'])
+                off, cnt = lm_by_source[key]
+                lm_rows.append([len(prims) - 1, off, cnt])
+        if not prims:
+            mesh_of_variant[vid] = None
+            continue
+        w.doc['meshes'].append(dict(name='mapkit variant ' + vid, primitives=prims))
+        mi = len(w.doc['meshes']) - 1
+        mesh_of_variant[vid] = mi
+        if lm_rows:
+            lm_index[str(mi)] = lm_rows
+        mesh_rows.append(dict(variant_id=vid, mesh_index=mi, source_mesh=v['mesh'], source_glb=index['glb'][logical(v['mesh']).lower()]['path'],
+                              source_sha256=index['glb'][logical(v['mesh']).lower()]['sha256'], primitives=len(prims),
+                              triangles=sum(src.prims[k]['triangles'] for k in range(len(src.prims))), mapping=src.method,
+                              lightmap_channel=src.lightmap_channel, notes=src.notes))
+    for s in sources.values():
+        for sp in s.prims:
+            sp['lm'] = None
+    # ---- nodes
+    placements_out, basis_errors, triangles, leaves = [], [], 0, 0
+    bounds_min, bounds_max = [math.inf] * 3, [-math.inf] * 3
+    roots = w.doc['scenes'][0]['nodes']
+    for p in usable:
+        mi = mesh_of_variant.get(p['variant_id'])
+        if mi is None:
+            skipped['all-primitives-skipped'] += 1
+            skipped_rows.append(dict(owner=p['owner'], component=p['component'], instance=p['instance_index'], reason='all-primitives-skipped'))
+            continue
+        world, err = placement_matrix(p)
+        if err is not None:
+            basis_errors.append(err)
+            if err > 0.02:
+                raise SystemExit(f'placement basis error {err} cm for {p["owner"]}/{p["component"]}')
+        src = sources[variants[p['variant_id']]['mesh']]
+        for sp in src.prims:
+            mins, maxs = sp['bounds']
+            for corner in [(x, y, z) for x in (mins[0], maxs[0]) for y in (mins[1], maxs[1]) for z in (mins[2], maxs[2])]:
+                ue = apply(world, (corner[0] * 100, corner[2] * 100, corner[1] * 100))
+                for a in range(3):
+                    bounds_min[a] = min(bounds_min[a], ue[a])
+                    bounds_max[a] = max(bounds_max[a], ue[a])
+        node = dict(name=f'{p["owner"]} / {p["component"]} / {p["instance_index"]}', mesh=mi, matrix=ue_to_gltf_node(world),
+                    extras=dict(mvmSourceMap=p['level'], mvmSourceOwner=p['owner'], mvmSourceComponent=p['component'],
+                                mvmInstanceIndex=p['instance_index'], mvmVariantId=p['variant_id']))
+        w.doc['nodes'].append(node)
+        roots.append(len(w.doc['nodes']) - 1)
+        prims = w.doc['meshes'][mi]['primitives']
+        leaves += len(prims)
+        triangles += sum(w.doc['accessors'][q['indices']]['count'] // 3 for q in prims)
+        placements_out.append(dict(node=len(w.doc['nodes']) - 1, map_package=p['level'], owner=p['owner'], component=p['component'],
+                                   instance_index=p['instance_index'], variant_id=p['variant_id'], mesh=p['mesh'], materials=p['materials'],
+                                   map_build_data_ids=p.get('map_build_data_ids'), lightmap_coordinate_index=p.get('lightmap_coordinate_index'),
+                                   detail_mode=p.get('detail_mode'), world_origin_ue_cm=[world[0][3], world[1][3], world[2][3]]))
+    if unlit_used:
+        w.doc['extensionsUsed'] = ['KHR_materials_unlit']
+    levels = sorted({p['level'] for p in usable})
+    name = display or code
+    note = (f'{name} ({code}) {product}: {len(placements_out)} static mesh placements from {len(levels)} levels of {map_path}. '
+            f'Decoded LOD0 static meshes with base-colour approximations (diffuse capped at {cap} px). Native shaders, lightmaps, '
+            'sky, fog, VFX and non-mesh actors are absent. Built offline by mapkit; not native pixel parity.')
+    if len(note) > 512:
+        note = note[:509] + '...'
+    asset['extras'] = OrderedDict(mvmScopeNote=note, StaticSnapshot=True, PartialScene=True, FullMapVerified=False, WorldGeometryStatic=True,
+                                  NativeMaterialParity=False, SourceMap=map_path, SourceMapCode=code, MapDisplayName=name, Product=product,
+                                  SourceStaticArtLevels=len(levels), SourceMeshPlacements=len(placements_out),
+                                  SourceMaterialVariants=len(material_rows), DiffuseTextureCap=cap, CensusSha256=census_sha, PlanSha256=plan_sha,
+                                  Mapkit='tools/mapkit (map-agnostic pipeline)')
+    data, json_len = w.encode()
+    scene_dir.mkdir(parents=True, exist_ok=True)
+    tmp = glb_path.with_suffix('.glb.partial')
+    tmp.write_bytes(data)
+    os.replace(tmp, glb_path)
+    scene_sha = sha256(glb_path)
+    uv_path = scene_dir / f'{code.lower()}-{product}.lightmap-uv.bin'
+    uv_path.write_bytes(lm_floats.tobytes())
+    write_json(scene_dir / f'{code.lower()}-{product}.lightmap-uv.json', dict(
+        schema='mapkit-lightmap-uv/1', SceneSha256=scene_sha, Note='Per (glTF mesh, primitive): float32 lightmap UV pairs in source vertex order '
+        '(the same order as the primitive POSITION accessor), from the mesh LightMapCoordinateIndex channel of the exported LOD0. Layout matches '
+        'SourceLightmaps Uv + Meshes; Atlas/Nodes/Coefficients come from the BuiltData stage.',
+        Uv=dict(File=uv_path.name, Sha256=sha256(uv_path), Floats=len(lm_floats)), Meshes=lm_index))
+    summary = OrderedDict(product=product, glb=str(glb_path), sha256=scene_sha, bytes=len(data), json_bytes=json_len,
+                          nodes=len(w.doc['nodes']), placements=len(placements_out), meshes=len(w.doc['meshes']),
+                          source_meshes=len(sources), materials=len(w.doc['materials']), images=len(w.doc.get('images', [])),
+                          leaves=leaves, triangles=triangles, texture_cap=cap, app_pixels=pixel_total,
+                          bounds_ue_cm=[bounds_min, bounds_max], max_basis_error_cm=max(basis_errors) if basis_errors else None,
+                          skipped_placements=dict(skipped), skipped_primitives=dict(prim_skips),
+                          mapping=dict(Counter(r['mapping'] for r in mesh_rows)),
+                          budgets=dict(triangles=dict(value=triangles, app_cap=APP_TRIANGLES, fits=triangles <= APP_TRIANGLES),
+                                       pixels=dict(value=pixel_total, app_cap=APP_PIXELS, fits=pixel_total <= APP_PIXELS),
+                                       glb_bytes=dict(value=len(data), app_cap=APP_GLB_BYTES, fits=len(data) <= APP_GLB_BYTES),
+                                       json_bytes=dict(value=json_len, app_cap=APP_JSON_BYTES, fits=json_len <= APP_JSON_BYTES),
+                                       positions=dict(value=max(max(abs(x) for x in bounds_min), max(abs(x) for x in bounds_max)), app_cap=1_000_000,
+                                                      fits=max(max(abs(x) for x in bounds_min), max(abs(x) for x in bounds_max)) <= 1_000_000)),
+                          lightmap_uv_floats=len(lm_floats), material_status=dict(Counter(r['status'] for r in material_rows)),
+                          alpha_modes=dict(Counter(r['alpha_mode'] for r in material_rows)), untextured_materials=sum(1 for r in material_rows if not r['texture']))
+    write_json(scene_dir / f'{code.lower()}-{product}.evidence.json', dict(schema='mapkit-scene-evidence/1', summary=summary,
+               placements=placements_out, meshes=mesh_rows, materials=material_rows, images=image_rows, skipped=skipped_rows), indent=None)
+    log(json.dumps({k: summary[k] for k in ('product', 'bytes', 'nodes', 'leaves', 'triangles', 'materials', 'images', 'texture_cap', 'app_pixels')}))
+    return summary
+
+
+def assemble_sample(out, map_path, keys, cap_max=384):
+    """Assembles only the given plan placements (validation sample) into scene/<code>-sample.glb."""
+    code, _ = map_identity(map_path)
+    out = Path(out)
+    census_path, plan_path = out / 'census' / 'census.json', out / 'plan' / 'placements.json'
+    census, placements = read_json(census_path), read_json(plan_path)
+    variants = {v['variant_id']: v for v in read_json(out / 'plan' / 'variants.json')}
+    index = index_exports(out, f'map-{code.lower()}-')
+    want = {tuple(k) for k in keys}
+    rows = [p for p in placements if (p['level'], p['owner'], p['component'], p['instance_index']) in want]
+    return build_scene(out, code, map_path, 'sample', rows, census, variants, index, cap_max, None, sha256(census_path), sha256(plan_path))
+
+
+def assemble(out, map_path, cap_max=384, display=None):
+    code, _ = map_identity(map_path)
+    out = Path(out)
+    census_path, plan_path = out / 'census' / 'census.json', out / 'plan' / 'placements.json'
+    census, placements = read_json(census_path), read_json(plan_path)
+    variants = {v['variant_id']: v for v in read_json(out / 'plan' / 'variants.json')}
+    index = index_exports(out, f'map-{code.lower()}-')
+    log(f'export index: {len(index["glb"])} meshes, {len(index["json"])} material parameter files, {len(index["png"])} textures, '
+        f'{len(index["props"])} property chains, {len(index["failed"])} failed items')
+    census_sha, plan_sha = sha256(census_path), sha256(plan_path)
+    results = {}
+    for product, cls in (('world', 'art'), ('sky', 'sky')):
+        rows = [p for p in placements if p['cls'] == cls and (p['include'] or cls == 'sky')]
+        if rows:
+            results[product] = build_scene(out, code, map_path, product, rows, census, variants, index, cap_max, display, census_sha, plan_sha)
+    write_json(out / 'scene' / 'scene-manifest.json', dict(schema='mapkit-scene-manifest/1', map=map_path, code=code, products=results,
+                                                         census_sha256=census_sha, plan_sha256=plan_sha, export_jobs=index['jobs'],
+                                                         failed_export_items=index['failed']), overwrite=True)
+    return results
+
+
+def clean_cache(out):
+    """Deletes this tool's own resized-image cache once the scene GLB exists (the images are embedded in it)."""
+    out = Path(out)
+    if not (out / 'scene' / 'scene-manifest.json').exists():
+        raise SystemExit('no assembled scene yet; keeping the cache')
+    cache = out / 'assemble-cache'
+    if cache.exists():
+        size = sum(f.stat().st_size for f in cache.rglob('*') if f.is_file())
+        shutil.rmtree(cache)
+        log(f'removed {cache} ({size / 1e6:.1f} MB)')

@@ -20,8 +20,13 @@ def export(out, only=None, max_jobs=None, timeout_minutes=90):
     ran, log_rows = 0, []
     status_path = out / 'export' / 'export-status.json'
     status = read_json(status_path) if status_path.exists() else {}
+    prefix = '-'.join(jobs[0].stem.split('-')[:2]) + '-' if jobs else ''
     for job in jobs:
         folder = target / job.stem
+        items = read_json(job)['items']
+        if not folder.exists() and all(i['path'] in index_exports(out, prefix)['passed'] for i in items):
+            status[job.stem] = dict(skipped='every item already exported by an earlier finished job')
+            continue
         if (folder / 'provenance.json').exists():
             prov = read_json(folder / 'provenance.json')
             status[job.stem] = dict(exit=prov.get('ExitCode'), passed=prov.get('ItemsPassed'), items=prov.get('ItemCount'),
@@ -40,7 +45,7 @@ def export(out, only=None, max_jobs=None, timeout_minutes=90):
         ran += 1
         tail = [l for l in lines if l.startswith('items ') or l.startswith('FAIL') or 'REFUSED' in l or 'TIMEOUT' in l][-12:]
         log(f'{job.stem}: exit {code} in {time.time() - started:.0f} s', *tail[-3:])
-        if code == 3 or any('REFUSED' in l for l in lines):
+        if any('REFUSED' in l for l in lines):
             log('a VALORANT process is running; stopping the export stage (resume later)')
             break
         if (folder / 'provenance.json').exists():
@@ -52,30 +57,40 @@ def export(out, only=None, max_jobs=None, timeout_minutes=90):
             status[job.stem] = dict(exit=code, error='no provenance written', tail=lines[-20:])
         write_json(status_path, status, overwrite=True)
     write_json(status_path, status, overwrite=True)
-    done = sum(1 for j in jobs if (target / j.stem / 'provenance.json').exists())
-    log(f'export: {done}/{len(jobs)} jobs finished')
-    return done == len(jobs)
+    passed = index_exports(out, prefix)['passed']
+    pending = [j.stem for j in jobs if not (target / j.stem / 'provenance.json').exists()
+               and not all(i['path'] in passed for i in read_json(j)['items'])]
+    log(f'export: {len(jobs) - len(pending)}/{len(jobs)} jobs finished or covered')
+    return not pending
 
 
-def index_exports(out):
-    """Maps logical package stems ('ShooterGame/Content/.../X') to exported files by extension, first job wins.
-    Returns dict(glb=..., json=..., png=..., failed=set(paths))."""
+def index_exports(out, prefix=''):
+    """Maps lower-cased logical package stems ('shootergame/content/.../x') to exported files, first job (sorted) wins:
+    glb/json/png from export/, props from materials/*.properties.json (material parent chains). Reads every finished job
+    folder whose name starts with `prefix` (e.g. 'map-rook-'). Returns dict(glb, json, png, props, passed={item path},
+    failed={path: error}, jobs)."""
     out = Path(out)
-    index = dict(glb={}, json={}, png={}, failed={}, jobs=[])
+    index = dict(glb={}, json={}, png={}, props={}, passed=set(), failed={}, jobs=[])
     for prov_path in sorted((out / 'export').glob('*/provenance.json')):
         folder = prov_path.parent
-        if '.incomplete-' in folder.name:
+        if '.incomplete-' in folder.name or not folder.name.startswith(prefix):
             continue
         prov = read_json(prov_path)
         index['jobs'].append(folder.name)
         for item in prov.get('Items', []):
-            if not item.get('Passed'):
+            if item.get('Passed'):
+                index['passed'].add(item['Path'])
+                index['failed'].pop(item['Path'], None)
+            elif item['Path'] not in index['passed']:
                 index['failed'][item['Path']] = item.get('Error')
         for row in prov.get('Outputs', []):
             rel = row['Path']
+            if rel.startswith('materials/') and rel.endswith('.properties.json'):
+                index['props'].setdefault(rel[len('materials/'):-len('.properties.json')].lower(), dict(path=str(folder / rel), sha256=row['Sha256']))
+                continue
             if not rel.startswith('export/'):
                 continue
             stem, _, ext = rel[len('export/'):].rpartition('.')
             if ext in ('glb', 'json', 'png'):
-                index[ext].setdefault(stem, dict(path=str(folder / rel), sha256=row['Sha256'], bytes=row['Bytes']))
+                index[ext].setdefault(stem.lower(), dict(path=str(folder / rel), sha256=row['Sha256'], bytes=row['Bytes']))
     return index

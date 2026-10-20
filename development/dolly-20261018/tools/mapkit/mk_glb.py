@@ -9,6 +9,7 @@ from array import array
 
 COMPONENT = {5120: ('b', 1), 5121: ('B', 1), 5122: ('h', 2), 5123: ('H', 2), 5125: ('I', 4), 5126: ('f', 4)}
 WIDTH = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4, 'MAT4': 16}
+assert array('I').itemsize == 4 and array('f').itemsize == 4 and array('H').itemsize == 2
 
 
 class Glb:
@@ -35,40 +36,38 @@ class Glb:
             return cls(f.read())
 
     def accessor(self, index):
-        """Returns (count, width, flat list of values) for an accessor (normalized ints scaled to 0..1)."""
+        """Returns (count, width, flat array of values) for an accessor: array('f') for floats, array of the component
+        type for integers; normalized integers are returned as floats scaled to 0..1."""
         a = self.doc['accessors'][index]
         code, size = COMPONENT[a['componentType']]
         width = WIDTH[a['type']]
         count = a['count']
         if 'bufferView' not in a:
-            return count, width, [0.0] * (count * width)
+            return count, width, array('f', bytes(4 * count * width))
         v = self.doc['bufferViews'][a['bufferView']]
         start = v.get('byteOffset', 0) + a.get('byteOffset', 0)
         stride = v.get('byteStride') or width * size
         if stride % size or start % size:
-            # unaligned layout: fall back to struct per element
-            fmt = '<' + code * width
-            values = []
+            fmt = '<' + code * width  # unaligned layout: struct per element
+            values = array(code)
             for i in range(count):
                 values.extend(struct.unpack_from(fmt, self.blob, start + i * stride))
         else:
             span = (count - 1) * stride + width * size if count else 0
             view = self.blob[start:start + span]
-            pad = (-len(view)) % size
-            raw = bytes(view) + b'\0' * pad
+            raw = bytes(view) + b'\0' * ((-len(view)) % size)
             flat = array(code)
             flat.frombytes(raw)
             step = stride // size
             if step == width:
-                values = flat[:count * width].tolist()
+                values = flat[:count * width]
             else:
-                cols = [flat[c::step][:count] for c in range(width)]
-                values = [0] * (count * width)
+                values = array(code, bytes(size * count * width))
                 for c in range(width):
-                    values[c::width] = cols[c].tolist()
+                    values[c::width] = flat[c::step][:count]
         if a.get('normalized'):
             scale = {5121: 255.0, 5123: 65535.0, 5120: 127.0, 5122: 32767.0}[a['componentType']]
-            values = [x / scale for x in values]
+            values = array('f', (x / scale for x in values))
         return count, width, values
 
 
@@ -92,7 +91,7 @@ class GlbWriter:
 
     def floats(self, values, kind, bounds=False):
         width = WIDTH[kind]
-        arr = array('f', values)
+        arr = values if isinstance(values, array) and values.typecode == 'f' else array('f', values)
         if len(arr) == 0 or len(arr) % width:
             raise ValueError('empty or ragged float accessor')
         row = dict(bufferView=self.view(arr.tobytes(), 34962), componentType=5126, count=len(arr) // width, type=kind)
@@ -103,7 +102,7 @@ class GlbWriter:
         return len(self.doc['accessors']) - 1
 
     def indices(self, values):
-        arr = array('I', values)
+        arr = values if isinstance(values, array) and values.typecode == 'I' else array('I', values)
         if len(arr) == 0 or len(arr) % 3:
             raise ValueError('empty or non-triangle index accessor')
         self.doc['accessors'].append(dict(bufferView=self.view(arr.tobytes(), 34963), componentType=5125, count=len(arr), type='SCALAR'))

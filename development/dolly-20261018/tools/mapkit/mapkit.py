@@ -8,7 +8,10 @@ Stages (each resumable; finished products are kept and skipped):
     export    AgentAssetExport (bin-plus) jobs under run-locked.ps1 -> <out>/export/<job>/
     assemble  scene GLB in the app's Pearl format + lightmap-UV sidecar + evidence -> <out>/scene/
     verify    independent re-read of the GLB against the census and the app's budgets -> <out>/scene/verification.json
-Validation against an existing scene (e.g. Pearl):
+Validation against an existing scene (e.g. Pearl), without re-exporting the map:
+    python mapkit.py census  --map /Game/Maps/Pitt/Pitt --out <task-5>\\map-pitt-pass
+    python mapkit.py plan    --map /Game/Maps/Pitt/Pitt --out <task-5>\\map-pitt-pass
+    python mapkit.py sample  --out <task-5>\\map-pitt-pass --reference "<Pearl GLB>"   (re-exports ~32 placements only)
     python mapkit.py compare --out <task-5>\\map-pitt-pass --reference "<Pearl GLB>"
 Never writes into the install, the repo, existing passes or packages; all outputs go under --out."""
 import argparse
@@ -47,17 +50,19 @@ def census(out, map_path):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('stage', choices=['run', 'census', 'plan', 'export', 'assemble', 'verify', 'compare', 'clean-cache'])
+    ap.add_argument('stage', choices=['run', 'census', 'plan', 'export', 'assemble', 'verify', 'sample', 'compare', 'clean-cache'])
     ap.add_argument('--map', help='map package path, e.g. /Game/Maps/Rook/Rook (Corrode) or /Game/Maps/Pitt/Pitt (Pearl)')
     ap.add_argument('--out', required=True, help='new or resumable output folder, e.g. <task-5>\\map-rook-pass')
     ap.add_argument('--only', nargs='*', help='export: only jobs whose name starts with one of these')
     ap.add_argument('--max-jobs', type=int, help='export: run at most N pending jobs this call')
-    ap.add_argument('--texture-cap', type=int, default=256, help='assemble: largest embedded base-colour edge (px)')
+    ap.add_argument('--texture-cap', type=int, default=384, help='assemble: largest embedded base-colour edge (px); lowered automatically to fit the app pixel budget')
+    ap.add_argument('--probe-census', help='verify: an earlier independent census JSON to cross-check (e.g. replay-c3c0d9b3-pass/map-probe/rook-placement-census-r1.json)')
+    ap.add_argument('--sample-count', type=int, default=32, help='sample: number of reference placements to re-export and compare')
     ap.add_argument('--reference', help='compare: reference scene GLB (e.g. the Pearl app scene)')
     ap.add_argument('--display-name', help='assemble: public map name for the scope note (e.g. Corrode)')
     args = ap.parse_args(argv)
     out = Path(args.out)
-    if args.stage in ('verify', 'compare', 'clean-cache', 'assemble', 'export') and not args.map:
+    if args.stage in ('verify', 'compare', 'sample', 'clean-cache', 'assemble', 'export') and not args.map:
         manifest = out / 'mapkit-map.json'
         if manifest.exists():
             args.map = read_json(manifest)['map']
@@ -85,7 +90,16 @@ def main(argv=None):
         assemble(out, args.map, args.texture_cap, args.display_name)
     if args.stage in ('verify', 'run'):
         from mk_verify import verify
-        verify(out, args.map)
+        verify(out, args.map, read_json(args.probe_census) if args.probe_census else None)
+    if args.stage == 'sample':
+        from mk_verify import make_sample
+        from mk_assemble import assemble_sample
+        if not args.reference:
+            raise SystemExit('--reference is required for sample')
+        selected, jobs = make_sample(out, args.map, args.reference, args.sample_count)
+        if not export(out, jobs):
+            raise SystemExit('sample export incomplete; rerun to resume')
+        assemble_sample(out, args.map, [[p['level'], p['owner'], p['component'], p['instance_index']] for p in selected], args.texture_cap)
     if args.stage == 'compare':
         from mk_verify import compare
         compare(out, args.map, args.reference)
