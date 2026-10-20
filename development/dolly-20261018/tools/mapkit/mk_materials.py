@@ -179,6 +179,33 @@ class Sources:
             stem = game_ref_to_logical(parent)
         return None, 'chain too deep', chain
 
+    def inherited_texture(self, mi_logical, name, depth=12):
+        """Like inherited_scalar for a texture parameter: MI TextureParameterValues -> parents -> the base Material's
+        CachedExpressionData TextureValues (named by the RuntimeEntries group of the same length). Returns (ref, source, chain)."""
+        stem, chain = mi_logical, []
+        for _ in range(depth):
+            e = self.index['props'].get(stem.lower())
+            if e is None:
+                return None, f'chain broken at {stem}', chain
+            p = read_json(e['path'])
+            chain.append(dict(package=stem, properties=rel(e['path']), sha256=e['sha256']))
+            if p.get('Type') == 'Material':
+                ced = p.get('CachedExpressionData') or {}
+                values = ced.get('TextureValues') or []
+                for key, group in ced.items():
+                    names = [x['Name'] for x in ((group or {}).get('ParameterInfoSet') or [])] if key.startswith('RuntimeEntries') and isinstance(group, dict) else []
+                    if name in names and len(names) == len(values):
+                        return values[names.index(name)].get('AssetPathName'), f'{p.get("Name")} default', chain
+                return None, f'{p.get("Name")} has no {name}', chain
+            for v in (p.get('Properties') or {}).get('TextureParameterValues') or []:
+                if (v.get('ParameterInfo') or {}).get('Name') == name:
+                    return (v.get('ParameterValue') or {}).get('ObjectPath'), f'{p.get("Name")} override', chain
+            parent = ((p.get('Properties') or {}).get('Parent') or {}).get('ObjectPath')
+            if not parent:
+                return None, f'{p.get("Name")} has no parent', chain
+            stem = game_ref_to_logical(parent)
+        return None, 'chain too deep', chain
+
 
 def overrides(params):
     return ((params.get('Properties') or {}).get('BasePropertyOverrides') or {})
@@ -759,3 +786,103 @@ def materials_compare(out, map_path, app, tag='materials-compare'):
     write_json(out / tag / 'materials-compare.json', doc, overwrite=True)
     log('materials-compare:', json.dumps(summary, indent=1))
     return doc
+
+
+# ------------------------------------------------------------------------------------------------------------- mra pairing
+BLEND_LAYERS = 'ABCD'
+
+
+def mra_layer_pairing(textures, inherited=None):
+    """The layer-pairing rule for blend MIs (the same rule as replaykit make_map_pack --pair-blend-mra). The cooked top-level
+    PM_Diffuse and PM_SpecularMasks/MRA of a vertex-blend MI can name different layers; the app pairs the bound MRA with the
+    embedded base colour (PM_Diffuse), so the MRA should be the PM_Diffuse layer's.
+    Returns (kind, layer, wanted MRA ref): single-layer (no Diffuse/MRA A..D), paired (top MRA is the PM_Diffuse layer's),
+    mixed (top MRA is another layer's: pair it), ambiguous (several layers carry PM_Diffuse), no-diffuse-layer (none does),
+    top-not-a-layer (the top MRA belongs to no layer). With inherited (name -> ref through the MI's parent chain), a
+    no-diffuse-layer MI whose single PM_Diffuse layer X leaves "MRA X" to its parent becomes paired-inherited or
+    mixed-inherited (evidence only: the make_map_pack rule does not resolve parents)."""
+    t = textures or {}
+    top, diffuse = t.get('MRA') or t.get('PM_SpecularMasks'), t.get('PM_Diffuse')
+    if not any(t.get(f'Diffuse {x}') is not None or t.get(f'MRA {x}') is not None for x in BLEND_LAYERS):
+        return 'single-layer', None, None
+    layer = [x for x in BLEND_LAYERS if t.get(f'Diffuse {x}') is not None and t.get(f'Diffuse {x}') == diffuse and t.get(f'MRA {x}') is not None]
+    if not layer and inherited:
+        bare = [x for x in BLEND_LAYERS if t.get(f'Diffuse {x}') is not None and t.get(f'Diffuse {x}') == diffuse]
+        if len(bare) == 1 and t.get(f'MRA {bare[0]}') is None:
+            want = inherited(f'MRA {bare[0]}')
+            want = f'{want.split(".")[0]}.{want.split(".")[0].rsplit("/", 1)[-1]}' if want else None
+            if want and want.split('.')[0] == (top or '').split('.')[0]:
+                return 'paired-inherited', bare[0], want
+            if want and any(t.get(f'MRA {y}') == top for y in BLEND_LAYERS):
+                return 'mixed-inherited', bare[0], want
+    if len(layer) != 1:
+        return ('ambiguous' if layer else 'no-diffuse-layer'), None, None
+    x = layer[0]
+    if top == t[f'MRA {x}']:
+        return 'paired', x, top
+    if not any(t.get(f'MRA {y}') == top for y in BLEND_LAYERS):
+        return 'top-not-a-layer', x, None
+    return 'mixed', x, t[f'MRA {x}']
+
+
+def mra_pairing(out, map_path, tag='materials', app=None, pack=None, prefix=None):
+    """Read-only audit of an mra layer (and optionally the app's built-in one) with mra_layer_pairing. Writes
+    <out>/<tag>/mra-pairing.json and never changes a layer. With pack (a map-pack folder), the pack's
+    derived_layers.mra.changes must equal the mixed bindings found here (material, from, to, file hash)."""
+    out = Path(out)
+    code, _ = map_identity(map_path)
+    src = Sources(out, prefix or f'map-{code.lower()}-')
+    stem_by_sha = {}
+    for stem, e in src.index['json'].items():
+        stem_by_sha.setdefault(e['sha256'], stem)
+
+    def audit(manifest):
+        manifest = Path(manifest)
+        doc = read_json(manifest)
+        rows, counts = [], {}
+        for b in doc['Bindings']:
+            mi = manifest.parent / b['MaterialFile']
+            if sha256(mi) != b['MaterialSha256']:
+                raise SystemExit(f'{mi} does not match its pinned hash')
+            stem, chain = stem_by_sha.get(b['MaterialSha256']), {}
+
+            def inherited(name):
+                ref, source, files = src.inherited_texture(stem, name)
+                chain.update(source=source, chain=files)
+                return ref
+            kind, layer, want = mra_layer_pairing(read_json(mi).get('Textures'), inherited if stem else None)
+            counts[kind] = counts.get(kind, 0) + 1
+            if kind == 'single-layer':
+                continue
+            row = dict(material=b['Material'], kind=kind, layer=layer, bound=b['Mra'])
+            if kind in ('mixed', 'mixed-inherited', 'paired-inherited'):
+                png = src.png(want)
+                row.update(want=want, want_file=Path(game_ref_to_logical(want)).name + '.png', want_exported=png is not None,
+                           want_sha256=png['sha256'] if png else None)
+            if kind.endswith('-inherited'):
+                row.update(inherited_from=chain.get('source'), chain=chain.get('chain'))
+            rows.append(row)
+        return dict(manifest=str(manifest), manifest_sha256=sha256(manifest), bindings=len(doc['Bindings']), counts=counts,
+                    mixed=sum(1 for r in rows if r['kind'] == 'mixed'), mixed_inherited=sum(1 for r in rows if r['kind'] == 'mixed-inherited'),
+                    unresolved_mi_stem=sum(1 for b in doc['Bindings'] if b['MaterialSha256'] not in stem_by_sha), rows=rows)
+
+    target = out / tag
+    result = dict(schema='mapkit-mra-pairing/1', map=map_path, rule=' '.join(mra_layer_pairing.__doc__.split()),
+                  layer=audit(target / LAYER_FOLDERS['mra'] / MANIFESTS['mra']))
+    if app:
+        result['app_builtin'] = audit(Path(app) / 'source-mra' / 'source-mra-bindings.json')
+        result['app_builtin']['note'] = 'reported only: the built-in (Pearl) layer stays byte-identical'
+    if pack:
+        pm = read_json(Path(pack) / 'map-manifest.json')
+        derived = (pm.get('derived_layers') or {}).get('mra') or {}
+        theirs = sorted((c['material'], c['from'], c['to'], c.get('sha256')) for c in derived.get('changes') or [])
+        mine = sorted((r['material'], r['bound'], r['want'], r['want_sha256']) for r in result['layer']['rows'] if r['kind'] == 'mixed')
+        result['pack_cross_check'] = dict(pack=str(pack), pack_manifest_sha256=sha256(Path(pack) / 'map-manifest.json'),
+                                          pack_mra_from_sha256=(derived.get('from') or {}).get('sha256'), layer_sha256=result['layer']['manifest_sha256'],
+                                          same_source_layer=(derived.get('from') or {}).get('sha256') == result['layer']['manifest_sha256'],
+                                          pack_changes=len(theirs), mixed_here=len(mine), equal=theirs == mine,
+                                          only_pack=[list(x) for x in theirs if x not in mine], only_here=[list(x) for x in mine if x not in theirs])
+    write_json(target / 'mra-pairing.json', result, overwrite=True)
+    log('mra-pairing:', json.dumps(dict(layer=result['layer']['counts'], app=(result.get('app_builtin') or {}).get('counts'),
+                                        pack={k: v for k, v in (result.get('pack_cross_check') or {}).items() if k in ('pack_changes', 'mixed_here', 'equal', 'same_source_layer')})))
+    return result

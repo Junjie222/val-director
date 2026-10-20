@@ -24,6 +24,8 @@ Validation against an existing scene (e.g. Pearl), without re-exporting the map:
     python mapkit.py compare --out <task-5>\\map-pitt-pass --reference "<Pearl GLB>"
     python mapkit.py env-compare --out <task-5>\\map-pitt-pass --reference-app "<app bin>" [--reference-lamp-order <umaps-lights.json>]
     python mapkit.py materials-compare --out <task-5>\\map-pitt-pass --reference "<Pearl GLB>" --reference-app "<app bin>"
+Read-only audit of an mra layer's blend-layer pairing (any map; optionally the app's built-in layer and a map-pack cross-check):
+    python mapkit.py mra-pairing --out <task-5>\\map-rook-pass [--tag materials] [--reference-app "<app bin>"] [--pack <map pack folder>]
 Never writes into the install, the repo, existing passes or packages; all outputs go under --out."""
 import argparse
 import sys
@@ -63,7 +65,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('stage', choices=['run', 'census', 'plan', 'export', 'assemble', 'verify', 'sample', 'compare', 'engine-shapes', 'clean-cache',
                                        'lighting', 'builtdata', 'lightmaps', 'volume', 'lighting-verify', 'lighting-compare',
-                                       'env', 'envdump', 'environment', 'env-verify', 'env-compare', 'backdrop', 'look', 'materials', 'materials-verify', 'materials-compare'])
+                                       'env', 'envdump', 'environment', 'env-verify', 'env-compare', 'backdrop', 'look', 'materials', 'materials-verify', 'materials-compare', 'mra-pairing'])
     ap.add_argument('--map', help='map package path, e.g. /Game/Maps/Rook/Rook (Corrode) or /Game/Maps/Pitt/Pitt (Pearl)')
     ap.add_argument('--out', required=True, help='new or resumable output folder, e.g. <task-5>\\map-rook-pass')
     ap.add_argument('--only', nargs='*', help='export: only jobs whose name starts with one of these')
@@ -82,12 +84,13 @@ def main(argv=None):
     ap.add_argument('--reference-app', help="env-compare / materials-compare: the Studio build folder whose built-in source-* folders are the reference")
     ap.add_argument('--reference-lamp-order', help='env-compare: JSON list of level packages in the reference lamp file order (pathtrace-pass-20261017/umaps-lights.json)')
     ap.add_argument('--scene', help='materials: scene GLB to bind (default <out>/scene/<code>-world.glb)')
-    ap.add_argument('--tag', help='look / materials-compare: output folder name under --out (default materials / materials-compare); a new tag reruns the stage')
+    ap.add_argument('--tag', help='look / materials-compare / mra-pairing: output folder name under --out (default materials / materials-compare); a new tag reruns the stage')
+    ap.add_argument('--pack', help='mra-pairing: a map-pack folder whose derived_layers.mra must equal the mixed bindings found here')
     args = ap.parse_args(argv)
     out = Path(args.out)
     if args.stage in ('verify', 'compare', 'sample', 'clean-cache', 'assemble', 'export', 'engine-shapes', 'lighting', 'builtdata', 'lightmaps',
                       'volume', 'lighting-verify', 'lighting-compare', 'env', 'envdump', 'environment', 'env-verify', 'env-compare', 'backdrop', 'look', 'materials',
-                      'materials-verify', 'materials-compare') and not args.map:
+                      'materials-verify', 'materials-compare', 'mra-pairing') and not args.map:
         manifest = out / 'mapkit-map.json'
         if manifest.exists():
             args.map = read_json(manifest)['map']
@@ -161,6 +164,9 @@ def main(argv=None):
         mk_materials.materials(out, args.map, args.reference, tag=tag)
         mk_materials.materials_verify(out, args.map, tag=tag)
         mk_materials.materials_compare(out, args.map, args.reference_app, tag=tag)
+    if args.stage == 'mra-pairing':
+        import mk_materials
+        mk_materials.mra_pairing(out, args.map, args.tag or 'materials', args.reference_app, args.pack)
     if args.stage == 'lighting-compare':
         import mk_lighting
         if not (args.reference and args.reference_lightmaps and args.reference_volume):
