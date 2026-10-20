@@ -56,6 +56,7 @@ stream's checks, the stage waits for it to exit and retries.
 | `materials` | Binds every scene material to its exported MI and writes the material layers (rules below); TexTool decodes images with the app's WPF/WIC decoder | `materials/source-mra/`, `source-normals/`, `source-alpha/`, `source-textures/`, `source-colour/`, `source-alpha-textures/`, `source-emissive/`, `materials/materials-evidence.json` |
 | `materials-verify` | Re-reads every material layer with the app loaders' rules (`SourceMraBindings`, `SourceNormalBindings`, `SourceAlphaBindings`, `SourceTextureBindings`, `GpuPathTracer.LoadEmissive`) | `materials/verification.json`, `materials/map-pack-layers.json` |
 | `materials-compare` | Validation map only: `materials` on the app's Pearl scene, compared layer by layer with the app's `source-*` manifests (`--tag` names a new run) | `materials-compare*/materials-compare.json` |
+| `mra-pairing` | Read-only audit of an `mra` layer's blend-layer pairing (see "MRA pairing for blend MIs"). `--reference-app` adds the app's built-in layer; `--pack` cross-checks a map pack's `derived_layers.mra`. Changes no layer | `<tag>/mra-pairing.json` |
 | `engine-shapes` | Once, on Pearl: copies the engine BasicShapes meshes out of the app's Pearl scene, checked against the census (below) | `map-pitt-pass/engine-shapes/` |
 | `clean-cache` | Deletes the resized-image cache once a GLB exists (the images are embedded) | |
 
@@ -327,16 +328,22 @@ evidence that this mix is consistent:
   applied (see "Environment rules").
 - **Environment layers.** `env/map-pack-layers.json` gives `sun` {sun, sky}, `fog`, `ibl` and `lamps`, plus the
   folders `source-lighting/`, `source-fog/`, `source-ibl/` and `source-lights/` to hard-link into the pack. These
-  layers carry no scene pin. The `ibl` spec has `face: 32` and also `count: 32`: `SourceIbl.Load` (line 22) reads the
-  face size through `LayerFile.Count`, which is the `count` key with fallback 64. Without `count`, Corrode's 32² cubemap
-  is refused as "Sky cubemap size changed." Reading `face` in the loader is the clean fix; until then, `count` keeps
-  the pack loadable. The post-process JSON in `source-fog/` is reference only.
+  layers carry no scene pin. The `ibl` spec has `face: 32` and also `count: 32`. The app stream's `SourceIbl.Load` now
+  reads `face` first (`layer.Int("face", layer.Count(64))`). `count` stays for an older loader, which read the face size
+  only through `count` (fallback 64) and refused Corrode's 32² cubemap as "Sky cubemap size changed." The post-process
+  JSON in `source-fog/` is reference only.
 - **Material layers.** `materials/map-pack-layers.json` gives `mra`, `normals`, `textures`, `colour`,
   `alpha_textures` and `emissive` (Corrode has no `alpha` layer), each with its count, plus the seven folders. Every
   manifest names `SceneSha256` `a84bef58…`, so the pack must be on that scene. `SourceTextureBindings` reads `colour`
   and `alpha_textures` only when the pack has a `textures` layer, which Corrode has.
 - **Inherited NMINT.** The 162 normal candidates in `materials/normal-candidates-inherited-nmint.json` need a loader
   change before they can be a layer (see "The NMINT rule").
+- **MRA pairing.** The integration pass re-wrapped `packs/maps/Rook` on the current scene with these lighting,
+  environment and material layers. `make_map_pack --pair-blend-mra` re-pairs 5 two-layer blend MIs (`derived_layers.mra`).
+  `mra-pairing --pack` finds the same 5 (material, old MRA, new MRA, file hash): equal. A further **17** Corrode blend MIs
+  (`mixed-inherited`) leave the PM_Diffuse layer's MRA to the base material, whose default is the neutral
+  `EnvBaseMat/MRA_MRA`. The wrapper's rule does not resolve parents, so they keep the other layer's MRA. See "MRA
+  pairing for blend MIs".
 - **Volume size.** Corrode has 19,679 samples, against Pearl's 8,772. The app's `SampleVolume` scans every sample for
   each lookup. That is still linear and small, but it costs about 2.2× Pearl's per lookup.
 - **Positions and draw range.** World placements reach 6.4 km (the salt-flat vista cards). The sky dome reaches 8.96 km
@@ -563,6 +570,30 @@ accept an MI without `NMINT A` when the manifest carries that chain, ending in a
 would then grow from 9 to 171. Pearl gives the same picture: 351 inherit 1.0 from `BaseEnv_MAT_V4`, 24 set 1 on the MI,
 and 248 inherited candidates.
 
+**MRA pairing for blend MIs** (`mra-pairing`, `<tag>/mra-pairing.json`). The scene embeds a vertex-blend MI's
+`PM_Diffuse` as its base colour, and the `mra` rule binds its top-level `MRA`/`PM_SpecularMasks`. The two cooked
+top-level textures can come from different layers (`Diffuse A..D`, `MRA A..D`). The app samples the bound MRA with the
+base colour's UVs, so the MRA should be the PM_Diffuse layer's. The audit classifies every binding:
+
+| Kind | Meaning | Corrode | Pearl (mapkit / app built-in) |
+|---|---|---|---|
+| `single-layer` | no layer parameters | 215 | 329 / 316 |
+| `paired` | top MRA is the PM_Diffuse layer's | 65 | 21 / 20 |
+| `mixed` | top MRA is another layer's; one layer carries PM_Diffuse and sets its MRA on the MI | **5** | 0 / 0 |
+| `mixed-inherited` | as `mixed`, but the PM_Diffuse layer's MRA comes from the parent chain | **17** | 11 / 11 |
+| `paired-inherited` | the parent chain's MRA equals the top one | 1 | 0 / 0 |
+| `ambiguous` | several layers share the PM_Diffuse texture | 11 | 7 / 6 |
+| `no-diffuse-layer` | no layer carries PM_Diffuse | 1 | 0 / 0 |
+
+- `mixed` is exactly `make_map_pack --pair-blend-mra`. The 5 Corrode cases equal the Rook pack's `derived_layers.mra`.
+- Every `mixed-inherited` MRA is the base material's default `EnvBaseMat/MRA_MRA` (`BaseEnv_Blend_MAT_V4`,
+  `BaseEnv_MAT_V4_Overlay`, `BaseEnv_Blend_ZProjection_MAT_V5`), resolved through the MI's hash-pinned parent chain
+  (`inherited_texture`, the texture counterpart of the NMINT walk). It is exported. Pairing them would need the wrapper
+  (or `mra`) to resolve parents.
+- Pearl has no `mixed` binding, so the pairing rule changes nothing there. Its 11 `mixed-inherited` bindings are in the
+  app's built-in layer too. They are reported only, because Pearl must stay byte-identical.
+- Inferred: the app shows one layer of a vertex-painted blend, so any pairing is an approximation of the blended look.
+
 ## Backdrop (`mk_backdrop.py`)
 
 The world scene leaves out, on purpose, what the renderer cannot draw yet. `backdrop` lists it with its native
@@ -680,6 +711,6 @@ renames the main batches.
 - `mk_env.py`: the environment stages (`envdump`, `environment`, `env-verify`, `env-compare`).
 - `MapEnv/`: C# environment dump tool, with MapCensus's provider and safety code; builds offline against
   `approved-fmodel\bundle`.
-- `mk_materials.py`: the material stages (`materials`, `materials-verify`, `materials-compare`).
+- `mk_materials.py`: the material stages (`materials`, `materials-verify`, `materials-compare`) and the `mra-pairing` audit.
 - `TexTool/`: C# image checks with the app's WPF/WIC decoder (`match`, `alpha`, `mask`, `gray`); no packages.
 - `mk_backdrop.py`: the `backdrop` inventory.
