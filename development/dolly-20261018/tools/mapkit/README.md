@@ -1,10 +1,12 @@
-# mapkit: map geometry for any VALORANT map
+# mapkit: map geometry and baked lighting for any VALORANT map
 
-mapkit builds the Studio's static world scene for a map from the map package alone. It is map-agnostic: the only
+mapkit builds the Studio's static world scene, its baked lightmaps and its light volume for a map from the map package
+alone. It is map-agnostic: the only
 input is the map's package path. Corrode (`/Game/Maps/Rook/Rook`) was the first run. Pearl (`/Game/Maps/Pitt/Pitt`)
 is the validation case, because the app already ships a hand-built Pearl scene.
 
-Everything is offline and read-only. Two approved tools read the installed archives, both under
+Everything is offline and read-only. Three tools read the installed archives (the approved AgentAssetExport and
+mapkit's own MapCensus and MapBuiltData, which copy its provider and safety code), all under
 `bodies-pass-20261018\run-locked.ps1` (the machine-wide mutex shared with the GPU checks; it refuses while VALORANT
 runs). The Python is stdlib-only Python 3.12. Outputs go only under the `--out` folder (`task-5\map-<code>-pass`),
 never into the repo, the install, existing passes or packages.
@@ -17,10 +19,12 @@ Run from PowerShell, not Git Bash: Git Bash rewrites `/Game/...` into a Windows 
 $py="$env:LOCALAPPDATA\Programs\Python\Python312\python.exe"
 & .\MapCensus\build.ps1                                   # once: builds MapCensus.exe (offline, approved bundle DLLs)
 & .\SceneCheck\build.ps1                                  # once: builds SceneCheck.exe (SharpGLTF 1.0.6 from the local NuGet cache)
+& .\MapBuiltData\build.ps1                                # once: builds MapBuiltData.exe (offline, approved bundle DLLs)
 & $py -B .\mapkit.py run --map /Game/Maps/Rook/Rook --out C:\Users\USER\Documents\Codex\2026-10-13\task-5\map-rook-pass --display-name Corrode
 ```
 
-`run` chains `census`, `plan`, `export`, `assemble` and `verify`. Each stage keeps finished products and skips them, so
+`run` chains `census`, `plan`, `export`, `assemble`, `verify` and then the lighting stages `builtdata`, `lightmaps`,
+`volume` and `lighting-verify` (`lighting` runs just those four). Each stage keeps finished products and skips them, so
 after an interruption you rerun the same command. Interrupted export folders are renamed `<job>.incomplete-<n>` and
 the job runs again. The exporter refuses while any process name contains `VALORANT`. If the game itself is running,
 the stage stops so you can resume later. If only the Studio app (`VALORANT-MVM-*.exe`) is running under another
@@ -33,6 +37,11 @@ stream's checks, the stage waits for it to exit and retries.
 | `export` | Runs each job with `agent-vfx-pass-20261019\AgentAssetExport\bin-plus` under run-locked. Meshes are exported as geometry only, and each material once (its parameter JSON, parent chain and textures). A job is skipped when every item is already exported | `export/<job>/` |
 | `assemble` | Writes the world GLB in the Pearl app scene's format, the lightmap-UV sidecar and the evidence. Builds the sky dome as a separate GLB | `scene/<code>-world.glb`, `.lightmap-uv.bin/.json`, `.evidence.json`, `scene/<code>-sky.glb`, `scene-manifest.json` |
 | `verify` | Re-reads the GLB on its own and checks it against the census, the plan and the app importer's limits. It then runs SceneCheck on the world and sky GLBs. `--probe-census` cross-checks an earlier, independent census | `scene/verification.json`, `scene/scenecheck-*.json` |
+| `builtdata` | `MapBuiltData.exe` dumps every census level's `<level>_BuiltData` package: the `MapBuildDataRegistry` as JSON, the raw serialized mips of every BuiltData texture (nothing decoded), and the level's light components | `builtdata/builtdata.json`, `registry/`, `textures/`, `lights/` |
+| `lightmaps` | Joins each scene node to its LOD0 `MapBuildDataId` → `MeshBuildData`, packs the used DXT5 lightmaps block for block into one atlas and writes the app's `SourceLightmaps` format (see "Lighting") | `lighting/source-lightmaps/`, `lighting/lightmap-evidence.json` |
+| `volume` | Concatenates the precomputed light volume's HQ SH3 samples of every level the scene includes, in the app's `source-volume` format | `lighting/source-volume/` |
+| `lighting-verify` | Re-reads both products against the app loader's rules, the dumped sources (every atlas tile at every level byte for byte) and the scene; writes a raw-block preview PNG | `lighting/verification.json`, `lighting/atlas-level4-dxt5-rgb.png` |
+| `lighting-compare` | Validation map only: regenerates the app's existing lightmaps and volume from the new dump and compares them byte for byte | `lighting-compare/lighting-compare.json` |
 | `engine-shapes` | Once, on Pearl: copies the engine BasicShapes meshes out of the app's Pearl scene, checked against the census (below) | `map-pitt-pass/engine-shapes/` |
 | `clean-cache` | Deletes the resized-image cache once a GLB exists (the images are embedded) | |
 
@@ -124,6 +133,11 @@ $ref='C:\Users\USER\Documents\Codex\2026-10-13\task-5\native-vfx-pass-20261019\b
 & $py -B .\mapkit.py sample        --out ...\map-pitt-pass --reference $ref   # re-exports ~32 varied placements only
 & $py -B .\mapkit.py compare       --out ...\map-pitt-pass --reference $ref
 & $py -B .\mapkit.py engine-shapes --out ...\map-pitt-pass --reference $ref   # engine BasicShapes library for every map
+$app='C:\Users\USER\Documents\Codex\2026-10-13\task-5\native-vfx-pass-20261019\build\desktop\bin\Release\net10.0-windows'
+$old='C:\Users\USER\Documents\Codex\2026-10-13\task-5\lightmap-pass-20261017'
+& $py -B .\mapkit.py volume        --out ...\map-pitt-pass                     # the generalized volume rule, for the comparison
+& $py -B .\mapkit.py lighting-compare --out ...\map-pitt-pass --reference $ref --reference-lightmaps "$app\source-lightmaps" `
+      --reference-volume "$app\source-volume" --reference-builtdata "$old\builtdata-metadata" "$old\builtdata-metadata-2" "$old\lightmap-mips-all"
 ```
 
 `compare` matches every reference node that carries `mvmSource*` extras to the census by (map, owner, component,

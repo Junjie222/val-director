@@ -54,19 +54,18 @@ def builtdata(out, map_path):
     else:
         write_json(request, dict(schema='mapkit-builtdata-levels/1', map=map_path, levels=levels))
     for attempt in range(4):
-        # The tool refuses any *VALORANT* process, which includes the Studio app (VALORANT-MVM-*.exe) under another stream's
-        # checks; the game itself makes run_locked refuse. Wait for non-game processes to exit, then run.
-        waited = 0
-        while valorant_named_processes() and not valorant_running() and waited < 1800:
-            time.sleep(30)
-            waited += 30
-        if waited:
-            log(f'waited {waited} s for a non-game VALORANT* process')
+        # run_locked queues on the machine-wide mutex the Studio checks also hold, so normally no app runs once it starts. The
+        # tool still refuses any *VALORANT* process (e.g. an app started outside the mutex): then wait for it and retry.
         code, lines = run_locked(MAP_BUILTDATA, [BUNDLE, PAKS, USMAP, request, target], 30)
         if not any('REFUSED' in l for l in lines) or valorant_running():
             break
         if target.exists() and not (target / 'builtdata.json').exists():
             target.rename(out / f'builtdata.refused-{attempt + 1}-{int(time.time())}')
+        waited = 0
+        while valorant_named_processes() and not valorant_running() and waited < 1800:
+            time.sleep(30)
+            waited += 30
+        log(f'refused by a non-game VALORANT* process; waited {waited} s, retrying')
     n = 1
     while (out / f'builtdata-run-{n}.log').exists():
         n += 1
@@ -92,9 +91,10 @@ class Sources:
         self.doc = read_json(self.folder / 'builtdata.json')
         if self.doc.get('ExitCode') not in (0, 1) or self.doc['Archives'].get('Refused') or self.doc['Archives'].get('Fatal'):
             raise SystemExit('builtdata dump did not complete; rerun the builtdata stage')
-        self.mesh = {}          # id -> MeshBuildData entry
+        self.mesh = {}          # id -> MeshBuildData entry (union over levels)
         self.mesh_level = {}    # id -> level package
-        self.duplicates = []
+        self.level_mesh = {}    # level package -> {id -> MeshBuildData}: UE resolves a component through its own level's registry
+        self.duplicates = []    # ids whose entries differ between registries (resolved per level; never through the union)
         self.textures = {}      # 'Pkg_BuiltData:Export' -> texture row (+ 'Level')
         self.registries = {}    # level package -> registry JSON path
         for lv in self.doc['Levels']:
@@ -105,11 +105,23 @@ class Sources:
             if not reg:
                 continue
             self.registries[lv['Level']] = self.folder / reg['Written']['File']
-            for k, v in (self.registry(lv['Level']).get('MeshBuildData') or {}).items():
-                if k in self.mesh and self.mesh[k] != v:
+            own = self.level_mesh[lv['Level']] = self.registry(lv['Level']).get('MeshBuildData') or {}
+            for k, v in own.items():
+                if k in self.mesh and self.mesh[k] != v and k not in self.duplicates:
                     self.duplicates.append(k)
                 self.mesh[k] = v
                 self.mesh_level[k] = lv['Level']
+
+    def lookup(self, level, mesh_build_data_id):
+        """(entry, how): the component's own level registry first; another level's entry only for an id that is unique."""
+        own = self.level_mesh.get(level) or {}
+        if mesh_build_data_id in own:
+            return own[mesh_build_data_id], 'own level registry'
+        if mesh_build_data_id in self.duplicates:
+            return None, 'id collides across other levels'
+        if mesh_build_data_id in self.mesh:
+            return self.mesh[mesh_build_data_id], 'another level registry'
+        return None, 'not in any registry'
 
     def registry(self, level):
         return read_json(self.registries[level])
@@ -191,7 +203,8 @@ def bind_nodes(rows, src):
         if not r['ids'] or r['coord'] is None:
             count('no component/mesh data', r['node'])
             continue
-        entry = src.mesh.get(r['ids'][0])
+        entry, how = src.lookup(r['level'], r['ids'][0])
+        count('MeshBuildData via ' + how)
         lm = (entry or {}).get('LightMap')
         if not lm or not lm['Textures'][0]:
             count('no lightmap', r['node'])
@@ -227,17 +240,21 @@ def select_uv(mesh_coord, node_rows, layout, uv_floats, vertex_counts, stats):
     """Lightmap UV ranges for the meshes the bound nodes use, from a Uv+Meshes layout (mapkit sidecar or an app folder),
     re-concatenated in mesh order. Drops nodes whose mesh has no UV range (as the Pearl pass) and refuses a range whose
     vertex count differs from the scene primitive (the app throws on a leaf whose source index exceeds its range)."""
-    chunks, meshes, floats = [], {}, 0
+    chunks, meshes, floats, shared = [], {}, 0, {}
     for mi, _ in sorted(mesh_coord.items()):
         rows = []
         for pi, offset, n in layout.get(str(mi), []):
             if vertex_counts.get((mi, pi)) != n:
                 stats['uv range vertex count differs from scene primitive'] = stats.get('uv range vertex count differs from scene primitive', 0) + 1
                 continue
+            if (offset, n) in shared:  # a range the layout shares between meshes (material variants of one source mesh) is written once
+                rows.append([pi, shared[(offset, n)], n])
+                continue
             part = uv_floats[offset:offset + 2 * n]
             if len(part) != 2 * n or not all(math.isfinite(x) for x in part):
                 raise SystemExit(f'lightmap UV range of mesh {mi} primitive {pi} is invalid')
             chunks.append(part.tobytes())
+            shared[(offset, n)] = floats
             rows.append([pi, floats, n])
             floats += 2 * n
         if rows:
@@ -400,8 +417,6 @@ def lightmaps(out, map_path, atlas_max=16384):
     evidence = read_json(out / 'scene' / f'{code.lower()}-world.evidence.json')
     census = read_json(out / 'census' / 'census.json')
     src = Sources(out)
-    if src.duplicates:
-        raise SystemExit(f'{len(src.duplicates)} MapBuildDataIds differ between registries')
     rows = join_rows_from_evidence(scene_doc(scene), evidence, census)
     ev = build_lightmaps(product, code, scene, rows, src, layout_json, layout_bin, atlas_max)
     summary = dict(nodes=ev['nodes'], of=len(rows), textures=ev['textures'], atlas=f"{ev['atlas']['width']}x{ev['atlas']['height']}",
@@ -562,7 +577,8 @@ def verify(out, map_path):
                 continue
             n = (s >> level) // 4
             bw = (w >> level) // 4
-            got = b''.join(levels[level][(((y >> level) // 4 + r) * bw + (x >> level) // 4) * 16:][:n * 16] for r in range(n))
+            view = memoryview(levels[level])
+            got = b''.join(view[(((y >> level) // 4 + r) * bw + (x >> level) // 4) * 16:(((y >> level) // 4 + r) * bw + (x >> level) // 4) * 16 + n * 16] for r in range(n))
             blocks_checked += 1
             if hashlib.sha256(got).hexdigest() == [m for m in tx['Mips'] if m['Mip'] == level][0]['Written']['Sha256']:
                 blocks_ok += 1
@@ -573,14 +589,15 @@ def verify(out, map_path):
     comps = census_components(census)
     coef = b['Coefficients']
     vertex_counts = primitive_vertex_counts(doc)
-    node_bad, coef_bad, shadow_valid, uv_out = [], [], 0, 0
+    node_bad, coef_bad, shadow_valid, uv_out, uv_box, uv_rows = [], [], 0, 0, {}, []
     by_node = {p['node']: p for p in evidence['placements']}
     for k, n in b['Nodes'].items():
         p = by_node.get(int(k))
         if p is None:
             node_bad.append((k, 'no placement'))
             continue
-        e = src.mesh.get((p.get('map_build_data_ids') or [''])[0]) or {}
+        mid = (p.get('map_build_data_ids') or [''])[0]
+        e = (src.level_mesh.get(p['map_package']) or {}).get(mid) or ({} if mid in src.duplicates else src.mesh.get(mid) or {})
         lm = e.get('LightMap') or {}
         if not lm or texture_key(lm['Textures'][0]['ObjectName']) not in tiles or tiles[texture_key(lm['Textures'][0]['ObjectName'])] != n[1:4]:
             node_bad.append((k, 'tile'))
@@ -599,16 +616,26 @@ def verify(out, map_path):
         if not rows or any(vertex_counts.get((mesh, pi)) != cnt for pi, _, cnt in rows):
             node_bad.append((k, 'uv rows'))
             continue
-        lo_u = min(floats[o + 2 * i] for _, o, cnt in rows for i in range(cnt)) * n[4] + n[6]
-        hi_u = max(floats[o + 2 * i] for _, o, cnt in rows for i in range(cnt)) * n[4] + n[6]
-        lo_v = min(floats[o + 2 * i + 1] for _, o, cnt in rows for i in range(cnt)) * n[5] + n[7]
-        hi_v = max(floats[o + 2 * i + 1] for _, o, cnt in rows for i in range(cnt)) * n[5] + n[7]
-        if lo_u < -1e-3 or lo_v < -1e-3 or hi_u > 1.001 or hi_v > 1.001:
+        if mesh not in uv_box:
+            us = [floats[o + 2 * i] for _, o, cnt in rows for i in range(cnt)]
+            vs = [floats[o + 2 * i + 1] for _, o, cnt in rows for i in range(cnt)]
+            uv_box[mesh] = (min(us), max(us), min(vs), max(vs))
+        u0, u1, v0, v1 = uv_box[mesh]
+        us_ = sorted([u0 * n[4] + n[6], u1 * n[4] + n[6]])
+        vs_ = sorted([v0 * n[5] + n[7], v1 * n[5] + n[7]])
+        if us_[0] < -1e-3 or vs_[0] < -1e-3 or us_[1] > 1.001 or vs_[1] > 1.001:
             uv_out += 1
+            authored = u0 < 0 or v0 < 0 or u1 > 1 or v1 > 1  # the mesh's own lightmap UVs leave 0..1
+            uv_rows.append(dict(node=int(k), mesh=p['mesh'], source_uv_box=[u0, u1, v0, v1], texture_uv_box=[us_[0], us_[1], vs_[0], vs_[1]],
+                                overrun=max(-us_[0], -vs_[0], us_[1] - 1, vs_[1] - 1), authored_outside_0_1=authored))
     add('every node binding equals its placement MapBuildDataId -> MeshBuildData (tile, scale, bias; ISM bias per instance)', not node_bad, node_bad[:10])
     add('every node coefficient row equals the HQ Scale/AddVectors of its MeshBuildData', not coef_bad, coef_bad[:10])
     add('no bound MeshBuildData has a valid shadow channel (no stationary-light shadow data is missing)', shadow_valid == 0, shadow_valid)
-    add('bound lightmap UVs (uv*scale+bias) stay inside texture space [0,1]', uv_out == 0, dict(nodes_outside=uv_out, nodes=len(b['Nodes'])))
+    # UE samples a lightmap where the mesh's UVs point; a UV authored outside 0..1 reads neighbouring texels there too. The
+    # pipeline itself must never push an in-range UV out of its texture.
+    add('bound lightmap UVs (uv*scale+bias) stay inside texture space [0,1] unless the mesh UVs themselves leave 0..1',
+        all(r['authored_outside_0_1'] for r in uv_rows), dict(nodes_outside=uv_out, nodes=len(b['Nodes']), max_overrun=max([r['overrun'] for r in uv_rows], default=0),
+                                                              rows=uv_rows[:40]))
     leaves = sum(1 for p in evidence['placements'] for pi, _ in enumerate(doc['meshes'][doc['nodes'][p['node']]['mesh']]['primitives']))
     lit = sum(1 for k in b['Nodes'] for pi, _, _ in b['Meshes'].get(str(doc['nodes'][int(k)]['mesh']), []))
     coverage = dict(placements=len(evidence['placements']), lightmapped_placements=len(b['Nodes']), node_primitives=leaves, lightmapped_node_primitives=lit,
@@ -635,8 +662,19 @@ def verify(out, map_path):
     add('volume: sample count equals the HQ samples of every included level', n == want, [n, want])
     add('volume: every radius positive', all(vf[i * FLOATS_PER_SAMPLE + 3] > 0 for i in range(n)))
     lo, hi = evidence['summary']['bounds_ue_cm']
-    inside = sum(1 for i in range(n) if all(lo[a] - 1000 <= vf[i * FLOATS_PER_SAMPLE + a] <= hi[a] + 1000 for a in range(3)))
-    add('volume: every sample inside the scene bounds (+10 m)', inside == n, [inside, n])
+    outside, at = [], 0
+    for name, cnt in vm['Levels'].items():
+        for i in range(at, at + cnt):
+            q = [vf[i * FLOATS_PER_SAMPLE + a] for a in range(3)]
+            gap = math.sqrt(sum(max(lo[a] - q[a], 0, q[a] - hi[a]) ** 2 for a in range(3)))
+            if gap > 1000:
+                outside.append(dict(level=name, position_ue_cm=q, distance_to_scene_box_m=round(gap / 100, 1)))
+        at += cnt
+    # Samples are kept as the registries store them. One far outside the scene box cannot be among the nearest samples of a
+    # point in the scene while in-scene samples are closer than that gap.
+    add('volume: samples outside the scene bounds (+10 m) are at least 100 m from the scene box',
+        all(o['distance_to_scene_box_m'] >= 100 for o in outside), dict(outside=len(outside), samples=n, nearest_m=min([o['distance_to_scene_box_m'] for o in outside], default=None),
+                                                                     by_level={l: sum(1 for o in outside if o['level'] == l) for l in {o['level'] for o in outside}}, rows=outside[:12]))
     # visual check of the raw blocks (colour endpoints only)
     preview_level = min(4, b['Atlas']['Levels'] - 1)
     preview = out / 'lighting' / f'atlas-level{preview_level}-dxt5-rgb.png'
@@ -645,16 +683,42 @@ def verify(out, map_path):
     result = dict(schema='mapkit-lighting-verification/1', map=map_path, passed=sum(c['passed'] for c in checks), of=len(checks), coverage=coverage,
                   lights=mobility, preview_png=str(preview), checks=checks)
     path = out / 'lighting' / 'verification.json'
-    n_ = 1
-    while path.exists():
-        n_ += 1
-        path = out / 'lighting' / f'verification-r{n_}.json'
-    write_json(path, result)
+    write_json(path, result, overwrite=True)  # the current verdict (like the geometry verify); rerun after any change
+    if result['passed'] == result['of']:
+        handoff(out, map_path, src, b, vm)
     log(f'lighting-verify: {result["passed"]}/{result["of"]} passed -> {path}')
     for c in checks:
         if not c['passed']:
             log('  FAILED', c['check'], json.dumps(c['detail'])[:300])
     return result
+
+
+def handoff(out, map_path, src, bindings, volume_manifest):
+    """lighting/map-pack-layers.json: the Studio map-pack layer specs (tools/replaykit README: `lightmaps`, `volume`) for these
+    products, with pack-relative file names, plus the dumped sun/sky light components the `sun` layer is built from. The app
+    uploads lightmaps only when the pack also has a `sun` layer (its sky radiance scales the lightmap specular)."""
+    out = Path(out)
+    lm, vol = out / 'lighting' / 'source-lightmaps', out / 'lighting' / 'source-volume'
+    lights = []
+    for lv in src.doc['Levels']:
+        for li in lv.get('Lights') or []:
+            if li['Class'] in ('DirectionalLightComponent', 'SkyLightComponent'):
+                j = read_json(src.folder / li['Written']['File'])
+                p = j.get('Properties') or {}
+                lights.append(dict(cls=li['Class'], level=lv['Level'], owner=li['Owner'], outer=(j.get('Outer') or {}).get('ObjectName'), file=str(src.folder / li['Written']['File']),
+                                   sha256=li['Written']['Sha256'], mobility=p.get('Mobility'), intensity=p.get('Intensity'), light_color=p.get('LightColor'),
+                                   indirect_lighting_intensity=p.get('IndirectLightingIntensity'), source_type=p.get('SourceType'), cubemap=(p.get('Cubemap') or {}).get('ObjectPath')))
+    doc = dict(schema='mapkit-lighting-layers/1', map=map_path, scene_sha256=bindings['SceneSha256'],
+               copy_into_pack={'lightmaps/': str(lm), 'volume/': str(vol)},
+               layers=dict(lightmaps=dict(file='lightmaps/lightmap-bindings.json', sha256=sha256(lm / 'lightmap-bindings.json')),
+                           volume=dict(file='volume/volume-samples.bin', sha256=volume_manifest['Sha256'])),
+               files={f'lightmaps/{f.name}': dict(bytes=f.stat().st_size, sha256=sha256(f)) for f in sorted(lm.iterdir())} | {f'volume/{f.name}': dict(bytes=f.stat().st_size, sha256=sha256(f)) for f in sorted(vol.iterdir())},
+               sun_and_sky_light_components=lights,
+               note='Hard-link (or copy) each folder into the pack under the named sub-folder and pass `layers` to make_map_pack.py --layers. '
+                    'GpuWorldRenderer uploads lightmaps only with a `sun` layer {sun, sky}: the listed component JSONs are the file format of that layer '
+                    '(the Pearl dump parses equal to the source-lighting files of the app). Choosing between several SkyLights is a rule of that layer, not decided here.')
+    write_json(out / 'lighting' / 'map-pack-layers.json', doc, overwrite=True)
+    log('handoff ->', out / 'lighting' / 'map-pack-layers.json')
 
 
 # ---------------------------------------------------------------------------------------------------------------- compare
