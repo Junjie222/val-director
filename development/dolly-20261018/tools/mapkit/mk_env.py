@@ -17,7 +17,8 @@ Stages:
 
 Rules (map-agnostic; every one is recorded in the evidence):
   * Only components of levels the plan includes (persistent, art, lighting) are candidates; levels the plan excludes (live
-    updates, modes, design, ...) never contribute. A component whose owner actor is bHidden is refused.
+    updates, modes, design, ...) never contribute. A component whose owner actor is bHidden, or that has bAffectsWorld or
+    bVisible false, is refused.
   * Sun: the DirectionalLightComponent of an included level; several -> the highest Intensity (ties refuse).
   * Sky: the SkyLightComponents of included levels. Several (Corrode has two) -> the dominant one, highest Intensity x
     (1 + IndirectLightingIntensity) (ties refuse). The others are listed as bake-only: every Corrode/Pearl sky light is
@@ -30,8 +31,9 @@ Rules (map-agnostic; every one is recorded in the evidence):
   * Post-process: the unbound PostProcessVolume of an included level with the highest Priority (written for reference; the
     app has no post-process layer and keeps its own exposure).
   * Lamps: every Point/Spot/RectLightComponent of an included level, in census level order then export order, converted with
-    pathtrace-pass-20261017/build_lights_data.py's formulas (UE4 ComputeLightBrightness units; skipped: Intensity <= 0 or no
-    transform). Owner flags are recorded, not used, so Pearl stays equal to the shipped file.
+    pathtrace-pass-20261017/build_lights_data.py's formulas (UE4 ComputeLightBrightness units). Skipped: Intensity <= 0 or no
+    transform (as that script), and disabled lights: bAffectsWorld false, bVisible false or a bHidden owner (the game neither
+    renders nor bakes them; Pearl has none, so its file is unchanged).
   * Missing properties: a cooked component omits every property equal to its archetype. When the app reads a property the
     export lacks, the product is the cooked JSON plus that UE4 engine class default, listed under "MvmResolvedDefaults"
     (e.g. Corrode's Sun_0 has no LightColor: ULightComponentBase's FColor::White). Only defaults listed in DEFAULTS are
@@ -289,11 +291,15 @@ def props(r):
 
 
 def eligible(row):
-    """(ok, reason): plan-included level and an owner actor that is not hidden."""
+    """(ok, reason): plan-included level, an owner actor that is not hidden and a component that affects the world."""
     if not row['level_included']:
         return False, f'level excluded by the plan ({row["level_class"]})'
     if row['owner_flags'].get('bHidden') is True:
         return False, 'owner actor bHidden'
+    if props(row).get('bAffectsWorld') is False:
+        return False, 'bAffectsWorld false (the light is disabled in game and not baked)'
+    if props(row).get('bVisible') is False:
+        return False, 'component bVisible false'
     return True, 'included level'
 
 
@@ -427,16 +433,17 @@ def environment(out, map_path):
                                               settings={k: v for k, v in settings.items() if not k.startswith('bOverride_')},
                                               note='reference only: the app has no post-process layer')
     # ---- lamps
-    lamps, skipped, flagged = [], [], []
+    lamps, skipped, disabled = [], [], []
     for r in rows:
         if r['cls'] not in LAMP_TYPES or not r['level_included']:
+            continue
+        if not r['eligible']:
+            disabled.append(dict(level=r['level'], owner=r['owner'], export=r['export'], cls=r['cls'], why=r['why'], intensity=props(r).get('Intensity')))
             continue
         row = lamp_row(r['cls'], props(r), r['transform'])
         if row is None:
             skipped.append(dict(level=r['level'], owner=r['owner'], export=r['export'], intensity=props(r).get('Intensity'), transform_error=r['transform_error']))
             continue
-        if r['owner_flags'].get('bHidden') is True or props(r).get('bAffectsWorld') is False or props(r).get('bVisible') is False:
-            flagged.append(dict(level=r['level'], owner=r['owner'], owner_hidden=r['owner_flags'].get('bHidden'), affects_world=props(r).get('bAffectsWorld'), visible=props(r).get('bVisible')))
         lamps.append(dict(row=row, level=r['level'], owner=r['owner'], export=r['export'], cls=r['cls'], mobility=props(r).get('Mobility') or 'absent (class default)'))
     if lamps:
         data = pack_lamps([l['row'] for l in lamps])
@@ -444,7 +451,7 @@ def environment(out, map_path):
         (target / 'source-lights').mkdir(parents=True, exist_ok=True)
         with open(target / 'source-lights' / f'{name}.bin', 'xb') as f:
             f.write(data)
-        manifest = dict(Lights=len(lamps), Skipped=len(skipped), FloatsPerLight=28, Sha256=hashlib.sha256(data).hexdigest(),
+        manifest = dict(Lights=len(lamps), Skipped=len(skipped) + len(disabled), FloatsPerLight=28, Sha256=hashlib.sha256(data).hexdigest(),
                         Counts={k: sum(1 for l in lamps if l['row'][0] == v) for k, v in (('point', 0), ('spot', 1), ('rect', 2))})
         with open(target / 'source-lights' / f'{name}.json', 'x') as f:
             f.write(json.dumps(manifest, indent=1))
@@ -452,10 +459,183 @@ def environment(out, map_path):
         for l in lamps:
             mobility[l['mobility']] = mobility.get(l['mobility'], 0) + 1
         ev['products']['lamps'] = dict(file=f'source-lights/{name}.bin', sha256=manifest['Sha256'], bytes=len(data), lights=len(lamps), counts=manifest['Counts'],
-                                       skipped=skipped, flagged_but_kept=flagged, mobility=mobility,
+                                       skipped=skipped, disabled=disabled, components=len(lamps) + len(skipped) + len(disabled), mobility=mobility,
                                        per_level={lv: sum(1 for l in lamps if l['level'] == lv) for lv in dict.fromkeys(l['level'] for l in lamps)},
                                        order='census level order, then export order', manifest=f'source-lights/{name}.json',
                                        lamps=[dict(level=l['level'], owner=l['owner'], export=l['export'], cls=l['cls']) for l in lamps])
     write_json(target / 'environment-evidence.json', ev)
     log('environment:', {k: (v.get('file'), v.get('sha256', '')[:12]) for k, v in ev['products'].items()}, 'refused:', ev['refused'])
     return ev
+
+
+# ------------------------------------------------------------------------------------------------------------------ verify
+LAMP_CELL_CM = 400  # GpuPathTracer.LampCellCm
+
+
+def lamp_grid(data):
+    """GpuPathTracer.BuildLampGrid's grid dimensions for a lamp file (it refuses more than 8,000,000 cells)."""
+    n = len(data) // 112
+    f = struct.unpack('<%df' % (n * 28), data)
+    x0 = y0 = z0 = float('inf')
+    x1 = y1 = z1 = float('-inf')
+    for i in range(n):
+        b = i * 28
+        r = f[b + 18]
+        x0, y0, z0 = min(x0, f[b + 1] - r), min(y0, f[b + 2] - r), min(z0, f[b + 3] - r)
+        x1, y1, z1 = max(x1, f[b + 1] + r), max(y1, f[b + 2] + r), max(z1, f[b + 3] + r)
+    dims = (math.ceil((x1 - x0) / LAMP_CELL_CM), math.ceil((y1 - y0) / LAMP_CELL_CM), math.ceil((z1 - z0) / LAMP_CELL_CM))
+    return f, dims
+
+
+def env_verify(out, map_path):
+    """Re-reads the environment products with the app loaders' rules; writes env/verification.json and, when every check
+    passes, env/map-pack-layers.json."""
+    out = Path(out)
+    target = out / 'env'
+    ev = read_json(target / 'environment-evidence.json')
+    checks = []
+
+    def check(name, ok, detail=None):
+        checks.append(dict(check=name, passed=bool(ok), detail=detail))
+        return ok
+    pr = ev['products']
+    for key in ('sun', 'sky', 'ibl', 'fog', 'lamps'):
+        p = pr.get(key)
+        if p:
+            check(f'{key}: file hash equals the evidence', sha256(target / p['file']) == p['sha256'], p['file'])
+    if 'sun' in pr:
+        s = read_json(target / pr['sun']['file'])
+        p = s['Properties']
+        check('sun: DirectionalLightComponent of the named actor', s['Type'] == 'DirectionalLightComponent' and s['Outer']['ObjectName'] == pr['sun']['outer'], pr['sun']['outer'])
+        rot = p['RelativeRotation']
+        pitch, yaw = math.radians(rot['Pitch']), math.radians(rot['Yaw'])
+        fwd = (math.cos(pitch) * math.cos(yaw), -(math.cos(pitch) * math.sin(yaw)), math.sin(pitch))
+        check('sun: points downward (SourceLighting refuses otherwise)', fwd[2] < 0, dict(forward_native=[round(x, 5) for x in fwd], rotation=rot))
+        c = p['LightColor']
+        check('sun: LightColor R,G,B bytes with non-zero luminance', all(isinstance(c[k], int) for k in 'RGB') and .2126 * c['R'] + .7152 * c['G'] + .0722 * c['B'] > 0, c)
+        check('sun: Intensity and IndirectLightingIntensity are numbers (path tracer)', all(isinstance(p.get(k), (int, float)) for k in ('Intensity', 'IndirectLightingIntensity')),
+              dict(intensity=p.get('Intensity'), indirect=p.get('IndirectLightingIntensity')))
+        check('sun: Static (direct sun, shadows and bounce are in the bake)', p.get('Mobility') == 'EComponentMobility::Static', p.get('Mobility'))
+    if 'sky' in pr:
+        s = read_json(target / pr['sky']['file'])
+        p = s['Properties']
+        check('sky: SkyLightComponent', s['Type'] == 'SkyLightComponent')
+        check('sky: Intensity in (0, 100) (SourceLightmaps.SkyRadiance)', 0 < p['Intensity'] < 100, p['Intensity'])
+        c = p['LightColor']
+        check('sky: LightColor non-black', .2126 * c['R'] + .7152 * c['G'] + .0722 * c['B'] > 0, c)
+        check('sky: IndirectLightingIntensity is a number (path tracer)', isinstance(p.get('IndirectLightingIntensity'), (int, float)), p.get('IndirectLightingIntensity'))
+        check('sky: Static', p.get('Mobility') == 'EComponentMobility::Static', p.get('Mobility'))
+        for o in pr['sky']['others']:
+            check(f'sky: other sky light {o["owner"]} is Static (bake-only)', o['mobility'] == 'EComponentMobility::Static', o)
+    if 'ibl' in pr:
+        i = pr['ibl']
+        raw = (target / i['file']).read_bytes()
+        check('ibl: face in 4..512 and 6 x face^2 x 8 bytes (SourceIbl.Load)', 4 <= i['face'] <= 512 and len(raw) == i['face'] ** 2 * 48, dict(face=i['face'], bytes=len(raw)))
+        sh = cubemap_sh9(raw, i['face'])
+        check('ibl: every texel finite and non-negative; mean irradiance > 0', sh['mean_irradiance_luminance'] > 0, sh['mean_irradiance_luminance'])
+        lum = sh['face_mean_luminance']
+        uniform = max(lum) / min(lum) - 1 < 0.01
+        check('ibl: +Z face brightest and -Z darkest (the app\'s assumed face order), or near-uniform within 1% (orientation then irrelevant)',
+              (sh['brightest_face'] == 4 and sh['darkest_face'] == 5) or (uniform and sh['brightest_face'] == 4),
+              dict(face_mean_luminance=lum, spread=round(max(lum) / min(lum) - 1, 6), near_uniform=uniform))
+        probe = json.loads((target / i['probe_json']).read_text(encoding='utf-8'))
+        check('ibl: probe JSON names this file (size, hash, PF_FloatRGBA)', probe['Sha256'] == i['sha256'] and probe['Bytes'] == len(raw) and probe['PixelFormat'] == 'PF_FloatRGBA', probe)
+    if 'fog' in pr:
+        s = read_json(target / pr['fog']['file'])
+        p = s['Properties']
+        check('fog: ExponentialHeightFogComponent of the named actor', s['Type'] == 'ExponentialHeightFogComponent' and s['Outer']['ObjectName'] == pr['fog']['outer'], pr['fog']['outer'])
+        check('fog: every property SourceFog reads is present', all(k in p for k in APP_READS['ExponentialHeightFogComponent']) and 'Z' in p['RelativeLocation'] and
+              all('Hex' in p[k] and all(c in p[k] for c in 'RGB') for k in ('FogInscatteringLuminance', 'DirectionalInscatteringLuminance')))
+        check('fog: density, falloff, opacity in range', 0 < p['FogDensity'] < 1 and p['FogHeightFalloff'] > 0 and 0 < p['FogMaxOpacity'] <= 1 and p['StartDistance'] >= 0,
+              {k: p[k] for k in ('FogDensity', 'FogHeightFalloff', 'FogMaxOpacity', 'StartDistance')})
+    if 'lamps' in pr:
+        data = (target / pr['lamps']['file']).read_bytes()
+        check('lamps: 28 float32 per lamp', len(data) % 112 == 0 and len(data) // 112 == pr['lamps']['lights'], len(data) // 112)
+        f, dims = lamp_grid(data)
+        check('lamps: every value finite', all(math.isfinite(x) for x in f))
+        check('lamps: 400 cm lamp grid within the tracer limit (8,000,000 cells)', dims[0] * dims[1] * dims[2] <= 8_000_000, dict(dims=dims, cells=dims[0] * dims[1] * dims[2]))
+        check('lamps: types 0..2, unit forward vectors, non-negative brightness and colour', all(f[i * 28] in (0, 1, 2) and abs(math.sqrt(sum(f[i * 28 + 4 + k] ** 2 for k in range(3))) - 1) < 1e-4
+                                                                                                and f[i * 28 + 13] >= 0 and min(f[i * 28 + 14:i * 28 + 17]) >= 0 for i in range(len(data) // 112)))
+        check('lamps: all Static (their light is also in the bake)', set(pr['lamps']['mobility']) == {'EComponentMobility::Static'}, pr['lamps']['mobility'])
+    passed = all(c['passed'] for c in checks)
+    doc = dict(schema='mapkit-env-verification/1', map=map_path, passed=sum(c['passed'] for c in checks), total=len(checks), checks=checks)
+    write_json(target / 'verification.json', doc, overwrite=True)
+    log(f'env-verify: {doc["passed"]}/{doc["total"]}')
+    for c in checks:
+        if not c['passed']:
+            log('  FAILED', c['check'], c['detail'])
+    if passed:
+        layers, copy, files = {}, {}, {}
+        if 'sun' in pr and 'sky' in pr:
+            layers['sun'] = dict(sun=dict(file=pr['sun']['file'], sha256=pr['sun']['sha256'], outer=pr['sun']['outer']), sky=dict(file=pr['sky']['file'], sha256=pr['sky']['sha256']))
+        if 'fog' in pr:
+            layers['fog'] = dict(file=pr['fog']['file'], sha256=pr['fog']['sha256'], outer=pr['fog']['outer'])
+        if 'ibl' in pr:
+            layers['ibl'] = dict(file=pr['ibl']['file'], sha256=pr['ibl']['sha256'], face=pr['ibl']['face'])
+        if 'lamps' in pr:
+            layers['lamps'] = dict(file=pr['lamps']['file'], sha256=pr['lamps']['sha256'])
+        for folder in sorted({p['file'].split('/')[0] for p in pr.values() if p.get('file')}):
+            copy[folder + '/'] = str(target / folder)
+            for f in sorted((target / folder).iterdir()):
+                files[f'{folder}/{f.name}'] = dict(bytes=f.stat().st_size, sha256=sha256(f))
+        write_json(target / 'map-pack-layers.json', dict(schema='mapkit-env-layers/1', map=map_path, copy_into_pack=copy, layers=layers, files=files,
+                   note='Hard-link (or copy) each folder into the map pack under the same name and merge `layers` into the pack manifest (tools/replaykit README, '
+                        'mvm-map-pack-1). The sun layer also enables the lightmaps upload (lighting/map-pack-layers.json). post_process is reference only.'), overwrite=True)
+        log('env layers ->', target / 'map-pack-layers.json')
+    return doc
+
+
+# ----------------------------------------------------------------------------------------------------------------- compare
+def json_diff(a, b, path=''):
+    """Paths where two JSON values differ."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        out = []
+        for k in list(a) + [k for k in b if k not in a]:
+            if k not in a or k not in b:
+                out.append(f'{path}/{k}: only in {"new" if k in b else "reference"}')
+            else:
+                out += json_diff(a[k], b[k], f'{path}/{k}')
+        return out
+    if isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
+        return [d for i, (x, y) in enumerate(zip(a, b)) for d in json_diff(x, y, f'{path}[{i}]')]
+    return [] if a == b else [f'{path}: reference {json.dumps(a)[:120]} new {json.dumps(b)[:120]}']
+
+
+def env_compare(out, map_path, ref_lighting, ref_fog, ref_ibl, ref_lights, ref_lamp_order=None):
+    """Validation map: compares the environment products with the app's existing files (folders of the built-in layers)."""
+    out = Path(out)
+    ev = read_json(out / 'env' / 'environment-evidence.json')
+    pr = ev['products']
+    rows = []
+
+    def same_file(what, new, ref):
+        a, b = sha256(new), sha256(ref)
+        rows.append(dict(item=what, new=str(new), reference=str(ref), new_sha256=a, reference_sha256=b, byte_identical=a == b))
+    pick = lambda folder, pattern: sorted(Path(folder).glob(pattern))
+    same_file('sun', out / 'env' / pr['sun']['file'], pick(ref_lighting, '*Sun*')[0])
+    same_file('sky', out / 'env' / pr['sky']['file'], pick(ref_lighting, '*Sky*')[0])
+    same_file('fog', out / 'env' / pr['fog']['file'], pick(ref_fog, '*HeightFog*')[0])
+    same_file('ibl mip 0', out / 'env' / pr['ibl']['file'], pick(ref_ibl, '*-mip0.bin')[0])
+    same_file('ibl probe json', out / 'env' / pr['ibl']['probe_json'], pick(ref_ibl, '*-mip0.json')[0])
+    if 'post_process' in pr:
+        ref = pick(ref_fog, '*PostProcess*')[0]
+        same_file('post-process volume', out / 'env' / pr['post_process']['file'], ref)
+        rows[-1]['json_differences'] = json_diff(read_json(ref), read_json(out / 'env' / pr['post_process']['file']))
+    ref_bin = pick(ref_lights, '*-lights.bin')[0]
+    new_bin = out / 'env' / pr['lamps']['file']
+    a, b = new_bin.read_bytes(), ref_bin.read_bytes()
+    A, B = [a[i:i + 112] for i in range(0, len(a), 112)], [b[i:i + 112] for i in range(0, len(b), 112)]
+    lamp = dict(item='lamps', new=str(new_bin), reference=str(ref_bin), new_lights=len(A), reference_lights=len(B), byte_identical=a == b, same_multiset=sorted(A) == sorted(B))
+    if ref_lamp_order:
+        order = read_json(ref_lamp_order)
+        lamps = pr['lamps']['lamps']
+        idx = sorted(range(len(lamps)), key=lambda i: (order.index(lamps[i]['level']) if lamps[i]['level'] in order else len(order), i))
+        lamp['reference_level_order'] = str(ref_lamp_order)
+        lamp['byte_identical_in_reference_level_order'] = b''.join(A[i] for i in idx) == b
+    rows.append(lamp)
+    doc = dict(schema='mapkit-env-compare/1', map=map_path, rows=rows,
+               summary={r['item']: ('byte-identical' if r.get('byte_identical') else 'byte-identical in reference level order' if r.get('byte_identical_in_reference_level_order')
+                                    else 'same lamps, other order' if r.get('same_multiset') else f'differs: {r.get("json_differences")}') for r in rows})
+    write_json(out / 'env-compare' / 'env-compare.json', doc, overwrite=True)
+    log('env-compare:', json.dumps(doc['summary'], indent=1))
+    return doc
