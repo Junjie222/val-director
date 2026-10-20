@@ -41,6 +41,9 @@ sealed partial class GpuWorldRenderer
   uniform vec3 uSunDir,uSunRadiance,uSkyLinear;uniform float uSunCos,uSunIndirect,uSkyIndirect,uEmissiveScale;
   uniform samplerCube uSkyCube;uniform bool uRealmLighting;uniform vec3 uGridMin;uniform float uCell;uniform ivec3 uGridDim;uniform bool uLamps;uniform bool uGather,uBakedOnly,uHybrid,uGlassShadows;uniform int uDynRoot,uWorldRoot;uniform vec3 uBakeTint;uniform sampler2D uLightmapAtlas,uLightmapCoef;uniform float uShaft,uShaftG,uShaftMax;uniform bool uShaftOnly;uniform bool uRelight;uniform vec3 uNativeSunDir,uNativeSunRadiance;uniform float uBakeKeep;uniform float uDust,uDustCell,uDustRadius,uDustRange,uDustGain,uDustTime;uniform vec4 uFxBright;
   uniform bool uFog;uniform float uFogCollapsed,uFogDensity,uFogFalloff,uFogStart,uFogHeight,uFogMinOpacity;uniform vec3 uFogColorLinear,uFogDirLinear;
+  #ifdef MVM_SKY_DOME
+  uniform sampler2D uSkyDomeBg;
+  #endif
   uint seed;
   uint pcg(uint v){uint s=v*747796405u+2891336453u;uint w=((s>>((s>>28u)+4u))^s)*277803737u;return (w>>22u)^w;}
   float rnd(){seed=pcg(seed);return float(seed)*(1.0/4294967296.0);}
@@ -180,7 +183,12 @@ sealed partial class GpuWorldRenderer
      // sky pixels scatter too, so beams continue past the horizon instead of stopping at the last surface
      float seg=uShaftMax;float ts=rnd()*seg;vec3 x=o+d*ts;vec3 Ls=-normalize(uSunDir);float cth=dot(d,Ls);float g=uShaftG;
      float phase=(1.0-g*g)/(12.5663706*pow(1.0+g*g-2.0*g*cth,1.5));primaryAdditive+=uShaft*seg*exp(-uShaft*ts)*phase*uSunRadiance*transmit(x,Ls,1e30);}
-    if(!hitAny){if(bounce==0)background=true;else radiance+=through*sky(d)*(bounce==1?1.0:uSkyIndirect);break;}
+    if(!hitAny){if(bounce==0){
+     #ifdef MVM_SKY_DOME
+     // The map's sky dome as this camera sees it (DrawSkyDomeBackground, pixel centre): an emitting surface behind the fog like any hit.
+     vec4 dome=texelFetch(uSkyDomeBg,ivec2(px.x,uSize.y-1-px.y),0);if(dome.a>0.0){radiance+=through*dome.rgb;if(!hitSet){firstHit=o+d*dome.a;hitSet=true;}if(!aovSet){aovSet=true;aovAlbedo=max(dome.rgb,vec3(0.02));aovNormal=-d;aovDepth=dome.a;}break;}
+     #endif
+     background=true;}else radiance+=through*sky(d)*(bounce==1?1.0:uSkyIndirect);break;}
     uvec4 tr=tris[ti];Mat m=mats[tr.w];vec3 p=o+d*t;
     if(bounce==0&&glassPasses==0&&uShaft>0.0){
      // One scattering distance per pass along the visible segment; sun visibility includes glass tints.
@@ -433,7 +441,7 @@ sealed partial class GpuWorldRenderer
   // Raw string literals drop their common indentation, so the markers have none.
   var i0=FragmentShader.IndexOf("const mat3 SRGB_AP1",StringComparison.Ordinal);var i1=FragmentShader.IndexOf("// UE4 HQ lightmap",StringComparison.Ordinal);
   if(i0<0||i1<=i0||!ResolveShader.Contains("TONEMAP"))throw new InvalidOperationException("Tonemap source markers not found.");
-  var tracePrefix=TraceCommon+(traceFastBvh?"\n#define MVM_FAST_BVH\n":"\n");
+  var tracePrefix=TraceCommon+(traceFastBvh?"\n#define MVM_FAST_BVH\n":"\n")+(SkyDomeLoaded?"#define MVM_SKY_DOME\n":"");
   prepProgram=Program(PrepShader);hdrProgram=Program(HdrShader);atrousProgram=Program(AtrousShader);traceProgram=Program(tracePrefix+TraceShader);resolveProgram=Program(ResolveShader.Replace("TONEMAP",FragmentShader[i0..i1]));
   TraceTriangles=sorted.Length/4;TraceBvhNodes=nodes.Length/8;TraceBuildMs=clock.Elapsed.TotalMilliseconds;
   var error=GL.GetError();if(error!=OpenTK.Graphics.OpenGL4.ErrorCode.NoError)throw new InvalidOperationException("Path tracer upload failed: "+error);
@@ -672,11 +680,13 @@ sealed partial class GpuWorldRenderer
   if(traceAdaptiveSampling&&(adaptiveTraceProgram==0||traceStatisticsProgram==0))
   {
    // A fixed render has no dependency on the adaptive estimator/reduction programs.
-   var prefix=TraceCommon+(traceFastBvh?"\n#define MVM_FAST_BVH\n":"\n");
+   var prefix=TraceCommon+(traceFastBvh?"\n#define MVM_FAST_BVH\n":"\n")+(SkyDomeLoaded?"#define MVM_SKY_DOME\n":"");
    if(adaptiveTraceProgram==0)adaptiveTraceProgram=Program(prefix+"\n#define MVM_ADAPTIVE\n"+TraceShader);if(traceStatisticsProgram==0)traceStatisticsProgram=Program(TraceStatisticsShader);
   }
   var settings=LoadTraceSettings();var light=sourceLight??throw new InvalidOperationException(scene.SourceSha256==ReplayClip.ExpectedSceneSha256?"Path tracing needs the recovered source sun.":"Path tracing needs the map's recovered lighting (sun, sky and lightmaps); this map's pack has none yet. Use the raster renderer.");
+  if(SkyDomeLoaded&&TraceSamplesDone==0)DrawSkyDomeBackground(frame.Camera);
   var activeTraceProgram=traceAdaptiveSampling?adaptiveTraceProgram:traceProgram;GL.UseProgram(activeTraceProgram);int U(string n)=>TraceUniform(activeTraceProgram,n);
+  if(SkyDomeLoaded){GL.ActiveTexture(TextureUnit.Texture8);GL.BindTexture(TextureTarget.Texture2D,skyDomeBgTex);GL.ActiveTexture(TextureUnit.Texture0);GL.Uniform1(U("uSkyDomeBg"),8);}
   var pose=frame.Camera;var basis=NativeStage.CameraBasis(pose);var right=Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();var tanH=Math.Tan(pose.Fov*Math.PI/360);var tanV=tanH*traceH/traceW;
   var inRealm=AbilityData.Available&&AbilityData.LoadBundled().CameraInRealm(pose,frame.TimeMs);
   GL.Uniform1(U("uRealmLighting"),inRealm?1:0);
@@ -740,6 +750,26 @@ sealed partial class GpuWorldRenderer
   GL.GetQueryObject(traceSampleQuery,GetQueryObjectParam.QueryResult,out long sampleNs);traceGpuSamplingMs+=sampleNs/1e6;
   TraceSamplesDone++;if(traceAdaptiveSampling&&TraceSamplesDone%32==0)ReadAdaptiveStatistics();GL.UseProgram(program);
   traceSamplingMs+=sampleClock.Elapsed.TotalMilliseconds;
+ }
+ // The sky dome for the trace camera at trace size: linear unfogged emission, eye distance in alpha (0 = no dome). Raster rows run bottom-up,
+ // so the trace reads row uSize.y-1-y. The tracer fogs it with its own fog at that distance, like a surface hit.
+ int skyDomeBgTex,skyDomeBgFbo,skyDomeBgW,skyDomeBgH;
+ internal int LastSkyDomeBackgroundPixels {get;private set;}
+ void DrawSkyDomeBackground(CameraPose pose)
+ {
+  if(skyDomeBgTex==0||skyDomeBgW!=traceW||skyDomeBgH!=traceH)
+  {
+   if(skyDomeBgTex!=0)GL.DeleteTexture(skyDomeBgTex);if(skyDomeBgFbo==0)skyDomeBgFbo=GL.GenFramebuffer();
+   skyDomeBgTex=GL.GenTexture();GL.BindTexture(TextureTarget.Texture2D,skyDomeBgTex);GL.TexStorage2D(TextureTarget2d.Texture2D,1,SizedInternalFormat.Rgba32f,traceW,traceH);
+   GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMinFilter,(int)TextureMinFilter.Nearest);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMagFilter,(int)TextureMagFilter.Nearest);
+   (skyDomeBgW,skyDomeBgH)=(traceW,traceH);
+  }
+  GL.GetInteger(GetPName.DrawFramebufferBinding,out int previousDraw);GL.GetInteger(GetPName.ReadFramebufferBinding,out int previousRead);var viewport=new int[4];GL.GetInteger(GetPName.Viewport,viewport);
+  GL.BindFramebuffer(FramebufferTarget.Framebuffer,skyDomeBgFbo);GL.FramebufferTexture2D(FramebufferTarget.Framebuffer,FramebufferAttachment.ColorAttachment0,TextureTarget.Texture2D,skyDomeBgTex,0);
+  if(GL.CheckFramebufferStatus(FramebufferTarget.Framebuffer)!=FramebufferErrorCode.FramebufferComplete)throw new InvalidOperationException("Sky dome background target is incomplete.");
+  GL.Viewport(0,0,traceW,traceH);GL.ClearColor(0,0,0,0);GL.Clear(ClearBufferMask.ColorBufferBit);if(Environment.GetEnvironmentVariable("MVM_SKY_DOME_OFF")!="1")DrawSkyDome(pose,traceW,traceH,2);
+  var rgba=new float[traceW*traceH*4];GL.ReadPixels(0,0,traceW,traceH,GlPixelFormat.Rgba,PixelType.Float,rgba);var covered=0;for(var i=3;i<rgba.Length;i+=4)if(rgba[i]>0)covered++;LastSkyDomeBackgroundPixels=covered;
+  GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer,previousDraw);GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,previousRead);GL.Viewport(viewport[0],viewport[1],viewport[2],viewport[3]);
  }
  public bool TraceDenoised {get;private set;}
  public byte[] ResolveTrace(CompositionSettings? composition=null)

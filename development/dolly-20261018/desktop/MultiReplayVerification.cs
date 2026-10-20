@@ -190,6 +190,7 @@ static class MultiReplayVerification
    if(w.Replay.BuiltIn)Check(openedMs==460000&&info==PearlInfoText,name+": a new project opens at 7:40 and the Info text is the original first-replay text");
    else Check(openedMs==match.Kills.First(k=>k.Killer==home&&k.Victim!=home).TimeMs-3000&&info.StartsWith($"Recorded data, whole match (0:00–{TimelineInk.Clock(match.DurationMs)}): {match.Rounds.Count} rounds, 10 players, {match.Kills.Count} kills (1 self-kill).",StringComparison.Ordinal)&&!info.Contains("Miks",StringComparison.Ordinal)&&!info.Contains("Iso's",StringComparison.Ordinal)&&!info.Contains("B Site",StringComparison.Ordinal)&&info.Contains("Recording player: "+match.Players[home].Label,StringComparison.Ordinal),name+": a new project opens 3 s before the recording player's first kill; the Info text is derived (rounds, kills, self-kill, roster, map, recording player)");
    Check(w.Gpu.PlayersEnabled,name+": recorded players are enabled on this map");
+   if(w.Replay.BuiltIn)Check(!ReplayPacks.MapFor(w.Replay)!.Has("sky_dome")&&!w.Gpu.SkyDomeLoaded&&!w.Gpu.LastSkyDomeDrawn,name+": no sky dome layer; the sky stays the flat background (the recovered cubemap only lights)");
    var mapPack=ReplayPacks.MapFor(w.Replay)!;Check(w.Gpu.SourceScene.TriangleCount<=mapPack.TriangleCap&&(w.Replay.BuiltIn?mapPack.TriangleCap==GltfScene.DefaultTriangleCap:true),$"{name}: the scene ({w.Gpu.SourceScene.TriangleCount:N0} triangles) fits its map's importer cap ({mapPack.TriangleCap:N0}; Pitt keeps 3,200,000)");Check(w.Gpu.SourceScene.SourceSha256==mapPack.SceneSha256&&w.Gpu.WorldModels==(mapPack.Leaves??w.Gpu.WorldModels),$"{name}: the studio draws the replay's map pack scene ({mapPack.Name}, {w.Gpu.WorldModels} world models)");
    // the moment (1 s grid) with the most alive players, then a shot camera 9 m above their centroid looking down at them
    var (time,alive)=Enumerable.Range(1,(int)(match.DurationMs/1000)-1).Select(s=>(T:(long)s*1000,A:Enumerable.Range(0,10).Select(p=>match.Sample(p,(long)s*1000)).Where(x=>x is {Alive:true}&&!MatchData.OutsidePlayArea(x.Value.NativeRootCm)).Select(x=>x!.Value.NativeRootCm).ToArray())).Where(x=>x.A.Length>0).OrderByDescending(x=>x.A.Length).ThenBy(x=>x.T).First();
@@ -318,7 +319,75 @@ static class MultiReplayVerification
    Check(tracedExport.Length==960*540*4&&MeanLuma(tracedExport)>20,$"{name}: a path-traced export frame (960x540, 256 samples) renders the lit map in {exportClock.Elapsed.TotalSeconds:F0} s");
   }
   finally{w.Gpu.ViewportTraceFailed-=Failed;w.SetViewportMode(ViewportDisplayMode.Lit);StudioWindow.ViewportTraceSamples=samples;await Settle(w);}
+  if(map.Has("sky_dome"))facts["SkyDome"]=await SkyDomePass(root,name,w,map,a,t,Check);
   return facts;
+ }
+ // --capture-map-views <new-dir> <replay pack id or SHA-256 prefix> <ms> [x,y,z,yaw,pitch,fov ...] (visual review of a map pack): opens the
+ // studio off-screen on that replay in a sandbox project and writes, per camera, the Lit viewport, Lit with MVM_SKY_DOME_OFF, the Material
+ // view and the raster export (1280x720); with MVM_CAPTURE_TRACED_SPP=<n> also a path-traced export (960x540, n samples). The first
+ // camera is captured with the whole studio window too. Without cameras: the opening shot camera. views.json lists every file and mean.
+ public static async Task CaptureViewsAsync(string root,string replay,long timeMs,IReadOnlyList<string> poses)
+ {
+  if(Directory.Exists(root)||File.Exists(root))throw new IOException("Map view capture output must be new.");if(!NativePlacement.Offscreen)throw new InvalidOperationException("Run with MVM_OFFSCREEN=1.");
+  Directory.CreateDirectory(root);var pack=ReplayPacks.All.FirstOrDefault(p=>p.Id==replay||p.ReplaySha256.StartsWith(replay,StringComparison.OrdinalIgnoreCase))??throw new InvalidDataException("No replay pack "+replay);
+  ReplayPacks.Activate(pack);var sandbox=Path.Combine(root,"sandbox");var store=new CineProjectStore(Path.Combine(sandbox,"Projects"),Path.Combine(sandbox,"recent-projects.json"));Keybinds.StorageFolder=Path.Combine(sandbox,"keybinds");
+  RenderSettings.OutputFolder=Path.Combine(sandbox,"renders");RenderSettings.OpenFolderWhenDone=false;var session=StudioStartup.CreateProject(store,store.ProjectsFolder,"Map views",pack.ReplayPath);
+  var w=await StudioLauncher.CreateAsync(pack.ReplayPath,store,session);w.ShowActivated=false;w.ShowInTaskbar=false;w.WindowStartupLocation=WindowStartupLocation.Manual;w.Left=NativePlacement.Left;w.Top=NativePlacement.Top;w.Width=1600;w.Height=930;w.Show();
+  var views=new List<object>();
+  try
+  {
+   for(var i=0;i<1200&&w.Gpu.RenderCallbacks<2&&w.GpuFailure is null;i++)await Task.Delay(50);if(w.GpuFailure is not null||w.Gpu.RenderCallbacks<2)throw new InvalidOperationException("The studio drew no GPU frames.");
+   w.SelectTab(0);w.SeekTo(timeMs);await Settle(w);var inv=System.Globalization.CultureInfo.InvariantCulture;
+   var cameras=poses.Count>0?poses.Select(p=>p.Split(',').Select(x=>double.Parse(x,inv)).ToArray()).Select(v=>v.Length==6?new CameraPose(v[0],v[1],v[2],v[3],v[4],0,v[5]):throw new FormatException("A camera is x,y,z,yaw,pitch,fov.")).ToArray():new[]{w.Current!.Camera};
+   var spp=int.TryParse(Environment.GetEnvironmentVariable("MVM_CAPTURE_TRACED_SPP"),out var n)&&n>0?n:0;
+   for(var k=0;k<cameras.Length;k++)
+   {
+    w.SelectTab(0);w.SeekTo(timeMs);w.SetFreePoseForChecks(cameras[k]);await Settle(w);string F(string s)=>Path.Combine(root,$"view{k}-{s}.png");
+    if(k==0)await DollyVerification.CaptureAsync(w,F("studio"));
+    var lit=await Grab(w);var domeDrawn=w.Gpu.LastSkyDomeDrawn;SavePng(lit.Px,lit.W,lit.H,F("lit"));var off=await Grab(w,"MVM_SKY_DOME_OFF","1");SavePng(off.Px,off.W,off.H,F("lit-sky-dome-off"));
+    w.SetViewportMode(ViewportDisplayMode.Material);var mat=await Grab(w);SavePng(mat.Px,mat.W,mat.H,F("material"));w.SetViewportMode(ViewportDisplayMode.Lit);await Settle(w);
+    var exported=await w.Gpu.CaptureExportFrameAsync(w.Current!,1280,720,CancellationToken.None,false).WaitAsync(TimeSpan.FromSeconds(60));SavePng(exported,1280,720,F("export-1280x720"));
+    object? traced=null;
+    if(spp>0){var clock=System.Diagnostics.Stopwatch.StartNew();var t=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,960,540,spp,viewmodel:false).WaitAsync(TimeSpan.FromMinutes(10));SavePng(t,960,540,F($"traced-{spp}spp"));traced=new{Samples=spp,Seconds=Math.Round(clock.Elapsed.TotalSeconds,1),Mean=MeanRgb(t),SkyDomePixels=w.Gpu.LastSkyDomeBackgroundPixels};}
+    var differ=0;for(var i=0;i<lit.Px.Length;i+=4)if(Differs(lit.Px,off.Px,i))differ++;
+    views.Add(new{Camera=cameras[k],w.TimeMs,SkyDomeDrawn=domeDrawn,SkyDomePixels=differ,Lit=MeanRgb(lit.Px),SkyDomeOff=MeanRgb(off.Px),Material=MeanRgb(mat.Px),Export=MeanRgb(exported),Traced=traced,w.Gpu.LastPlayerBodiesDrawn,w.Gpu.LastWorldDrawn});
+   }
+  }
+  finally
+  {
+   File.WriteAllText(Path.Combine(root,"views.json"),JsonSerializer.Serialize(new{Replay=pack.Id,Map=ReplayPacks.MapFor(pack)?.Name,TimeMs=timeMs,w.Gpu.SkyDomeLoaded,w.Gpu.SkyDomeTriangles,SkyDomeTexture=new{w.Gpu.SkyDomeTextureSize.Width,w.Gpu.SkyDomeTextureSize.Height},SkyDomeEmission=new[]{w.Gpu.SkyDomeEmission.R,w.Gpu.SkyDomeEmission.G,w.Gpu.SkyDomeEmission.B},Views=views},new JsonSerializerOptions{WriteIndented=true}));
+   w.AbortOpen();await Task.Delay(300);
+  }
+ }
+ // The map pack's sky dome (make_map_pack --sky-dome): loaded from the pack (mesh, full-resolution texture, emissive multiplier); a camera 25 m
+ // above the fight aimed at the recorded sun sees the dome with its painted sun at the recorded sun direction (an independent check of the
+ // dome's placement and texture orientation: the directional light and the painted sky are separate assets); the dome off restores the
+ // flat background; the raster export and the path tracer (camera-miss background) both show it.
+ static async Task<object> SkyDomePass(string root,string name,StudioWindow w,MapPack map,Point3D at,long time,Action<bool,string> Check)
+ {
+  var spec=map.Layers.GetProperty("sky_dome");var stated=spec.GetProperty("emissive_linear").EnumerateArray().Select(x=>(float)x.GetDouble()).ToArray();
+  Check(w.Gpu.SkyDomeLoaded&&w.Gpu.SkyDomeTriangles==map.Layer("sky_dome","mesh")!.Int("triangles",-1)&&w.Gpu.SkyDomeTextureSize==(map.Layer("sky_dome","texture")!.Int("width",-1),map.Layer("sky_dome","texture")!.Int("height",-1))&&new[]{w.Gpu.SkyDomeEmission.R,w.Gpu.SkyDomeEmission.G,w.Gpu.SkyDomeEmission.B}.SequenceEqual(stated),
+   $"{name}: the map pack's sky dome loads ({w.Gpu.SkyDomeTriangles:N0} triangles, {w.Gpu.SkyDomeTextureSize.Width}x{w.Gpu.SkyDomeTextureSize.Height} source texture, emissive DiffuseColor x Brightness {stated[0]:F3}/{stated[1]:F3}/{stated[2]:F3})");
+  var sun=SourceLighting.Load(map).SunDirectionNative;sun.Normalize();var eye=at+new Vector3D(0,0,2500);var pose=LookAt(eye,eye-sun*1000,90);
+  w.SelectTab(0);w.SeekTo(time);w.SetFreePoseForChecks(pose);var lit=await Grab(w);var drawn=w.Gpu.LastSkyDomeDrawn;var off=await Grab(w,"MVM_SKY_DOME_OFF","1");
+  SavePng(lit.Px,lit.W,lit.H,Path.Combine(root,name+"-sky-dome-sun.png"));SavePng(off.Px,off.W,off.H,Path.Combine(root,name+"-sky-dome-off.png"));
+  var total=lit.Px.Length/4;var changed=0;for(var i=0;i<lit.Px.Length;i+=4)if(Differs(lit.Px,off.Px,i))changed++;
+  // the painted sun: centroid of the brightest 0.2% of the view, as an angle from the view axis
+  var lumas=new double[total];for(var i=0;i<total;i++)lumas[i]=Luma(lit.Px,i*4);var cut=lumas.OrderByDescending(x=>x).ElementAt(Math.Max(0,total/500-1));
+  double sx=0,sy=0;var count=0;for(var i=0;i<total;i++)if(lumas[i]>=cut){sx+=i%lit.W;sy+=i/lit.W;count++;}sx/=count;sy/=count;
+  var tanH=Math.Tan(pose.Fov*Math.PI/360);var tanV=tanH*lit.H/lit.W;var u=(sx+.5)/lit.W*2-1;var v=(sy+.5)/lit.H*2-1;var offAxis=Math.Atan(Math.Sqrt(u*u*tanH*tanH+v*v*tanV*tanV))*180/Math.PI;
+  Check(drawn&&changed>total*9/10&&offAxis<3,$"{name}: looking at the recorded sun, the sky dome fills the view ({changed*100.0/total:F0}% of pixels differ from the flat background) and its painted sun lies {offAxis:F1} degrees from the recorded sun direction");
+  var exported=await w.Gpu.CaptureExportFrameAsync(w.Current!,1280,720,CancellationToken.None,false).WaitAsync(TimeSpan.FromSeconds(60));SavePng(exported,1280,720,Path.Combine(root,name+"-sky-dome-export-1280x720.png"));
+  var traced=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,480,270,16,viewmodel:false).WaitAsync(TimeSpan.FromMinutes(4));var tracedPixels=w.Gpu.LastSkyDomeBackgroundPixels;
+  Environment.SetEnvironmentVariable("MVM_SKY_DOME_OFF","1");byte[] tracedOff;try{tracedOff=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,480,270,16,viewmodel:false).WaitAsync(TimeSpan.FromMinutes(4));}finally{Environment.SetEnvironmentVariable("MVM_SKY_DOME_OFF",null);}
+  SavePng(traced,480,270,Path.Combine(root,name+"-sky-dome-traced-16spp.png"));SavePng(tracedOff,480,270,Path.Combine(root,name+"-sky-dome-traced-off-16spp.png"));
+  Environment.SetEnvironmentVariable("MVM_SKY_DOME_OFF","1");byte[] exportedOff;try{exportedOff=await w.Gpu.CaptureExportFrameAsync(w.Current!,1280,720,CancellationToken.None,false).WaitAsync(TimeSpan.FromSeconds(60));}finally{Environment.SetEnvironmentVariable("MVM_SKY_DOME_OFF",null);}
+  int Changed(byte[] x,byte[] y){var c=0;for(var i=0;i<x.Length;i+=4)if(Differs(x,y,i))c++;return c;}
+  var exportedChanged=Changed(exported,exportedOff);var exportedTotal=exported.Length/4;var tracedChanged=Changed(traced,tracedOff);var tracedTotal=traced.Length/4;
+  Check(exportedChanged>exportedTotal*9/10&&tracedPixels>tracedTotal*9/10&&tracedChanged>tracedTotal/2,$"{name}: the raster export ({exportedChanged*100.0/exportedTotal:F0}% of pixels) and the path tracer ({tracedChanged*100.0/tracedTotal:F0}%) show the sky dome too");
+  await Settle(w);
+  return new{Pose=pose,SunDirectionNative=new[]{sun.X,sun.Y,sun.Z},SunCentroidPx=new[]{Math.Round(sx,1),Math.Round(sy,1)},SunOffAxisDeg=Math.Round(offAxis,2),ChangedFraction=changed/(double)total,ExportChangedFraction=exportedChanged/(double)exportedTotal,TracedBackgroundPixels=tracedPixels,TracedChangedFraction=tracedChanged/(double)tracedTotal,
+   Emission=stated,Shots=new[]{name+"-sky-dome-sun.png",name+"-sky-dome-off.png",name+"-sky-dome-export-1280x720.png",name+"-sky-dome-traced-16spp.png",name+"-sky-dome-traced-off-16spp.png"}};
  }
  // The Info text of the first replay before this pass (StudioWindow.ShowInfo at a19fb4b), with its fixed counts.
  static string PearlInfoText=>$"Recorded data, whole match (0:00–{TimelineInk.Clock(1016006)}): 9 rounds, 10 players, 70 kills.\n\n"+

@@ -2,7 +2,7 @@
 
   python -B make_map_pack.py <new-pack-dir> --scene <scene.glb> --codename Rook --name Corrode [--leaves N] [--note "..."] [--layers layers.json]
                             [--mapkit <pass>/lighting/map-pack-layers.json <pass>/env/map-pack-layers.json <pass>/materials/map-pack-layers.json]
-                            [--pair-blend-mra <pass>/export]
+                            [--pair-blend-mra <pass>/export] [--sky-dome <pass>/scene/<code>-sky.glb --export-root <pass>/export]
 
 The scene GLB is hard-linked into the pack folder when it is on the same volume (no extra disk), else copied; the original is never
 modified. --layers optionally names a JSON object of map layers (see README: sun, fog, ibl, lightmaps, volume, mra, normals, alpha,
@@ -17,6 +17,12 @@ those bindings only, the binding is pointed at the MRA of the PM_Diffuse layer (
 root, linked into the pack's MRA folder) and names "MraParameter"; a layer MRA that was not exported drops the binding (default
 roughness). The app accepts "MraParameter" only under that same rule. A new manifest (source-mra-bindings.paired.json) is written in
 the pack; the mapkit manifest is untouched. Changes are recorded in derived_layers.mra.
+
+--sky-dome adds the "sky_dome" layer from the tools/mapkit sky product (<code>-sky.glb and its <code>-sky.evidence.json beside it): the GLB
+and the FULL-resolution source texture the GLB embeds at 384 px (named and hash-pinned in the evidence) are hard-linked into sky/, and
+emissive_linear = DiffuseColor x Brightness of the dome's MI (read from its exported .properties.json under --export-root; a parameter the
+MI does not override counts as 1). The multiplier rule is inferred from the parameter names of the unlit emissive base material; its graph
+is not translated. The app draws the dome behind the world and in the tracer's camera-miss background; it lights nothing.
 
 The manifest's play_area (native cm) is DERIVED from the scene: the world-space bounds of every mesh primitive's POSITION accessor
 min/max through its node transforms, converted with the app's axes (glTF metres (x, y, z) -> native cm (100x, -100z, 100y)), plus a
@@ -99,9 +105,36 @@ def pair_blend_mra(out, layers, export_root):
     path = folder/'source-mra-bindings.paired.json'; path.write_text(json.dumps(new, indent=1) + '\n', encoding='utf-8')
     layers['mra'] = {'file': str(path.relative_to(out)).replace('\\', '/'), 'sha256': sha(path), 'count': len(kept)}
     return {'from': {'file': spec['file'], 'sha256': spec['sha256'], 'count': spec.get('count')}, 'changes': changes}
+def sky_dome(out, glb, export_root):
+    glb = pathlib.Path(glb).resolve(); ev = json.loads(glb.with_name(glb.stem + '.evidence.json').read_text(encoding='utf-8')); summary = ev['summary']
+    if summary.get('product') != 'sky' or summary.get('sha256') != sha(glb): raise SystemExit(f'{glb}: not the mapkit sky product its evidence describes')
+    if len(ev['materials']) != 1 or len(ev['images']) != 1: raise SystemExit('sky dome: expected one material and one image')
+    mat, img = ev['materials'][0], ev['images'][0]
+    if mat.get('shading') != 'MSM_Unlit' or mat.get('blend') != 'BLEND_Opaque': raise SystemExit(f'sky dome material {mat.get("name")} is not opaque unlit')
+    tex = pathlib.Path(img['source']); digest = sha(tex)
+    if digest != img['source_sha256']: raise SystemExit(f'{tex} changed since the sky was assembled')
+    rel = mat['package'].rsplit('.', 1)[0] + '.properties.json'; found = sorted(pathlib.Path(export_root).glob('*/materials/' + rel))
+    if not found: raise SystemExit(f'sky dome MI {rel} not found under {export_root}')
+    props = json.loads(found[0].read_text(encoding='utf-8'))['Properties']
+    scalars = {x['ParameterInfo']['Name']: x['ParameterValue'] for x in props.get('ScalarParameterValues') or []}
+    vectors = {x['ParameterInfo']['Name']: x['ParameterValue'] for x in props.get('VectorParameterValues') or []}
+    textures = {x['ParameterInfo']['Name']: x['ParameterValue']['ObjectName'] for x in props.get('TextureParameterValues') or []}
+    if not any(tex.stem in v for v in textures.values()): raise SystemExit(f'sky dome MI does not bind {tex.stem}')
+    colour = vectors.get('DiffuseColor', {'R': 1.0, 'G': 1.0, 'B': 1.0}); brightness = scalars.get('Brightness', 1.0)
+    emissive = [round(colour[c] * brightness, 6) for c in 'RGB']
+    b = glb.read_bytes(); n = struct.unpack_from('<I', b, 12)[0]; g = json.loads(b[20:20+n])
+    triangles = sum((g['accessors'][p_['indices']]['count'] if 'indices' in p_ else g['accessors'][p_['attributes']['POSITION']]['count']) // 3 for m in g['meshes'] for p_ in m['primitives'])
+    if triangles != summary['triangles']: raise SystemExit(f'sky dome GLB holds {triangles} triangles, its evidence {summary["triangles"]}')
+    link(glb, out/'sky'/glb.name); link(tex, out/'sky'/tex.name)
+    w, h = img['source_size']
+    return {'mesh': {'file': f'sky/{glb.name}', 'sha256': summary['sha256'], 'triangles': triangles, 'source': str(glb)},
+            'texture': {'file': f'sky/{tex.name}', 'sha256': digest, 'width': w, 'height': h, 'source': str(tex)},
+            'emissive_linear': emissive, 'material': mat['name'], 'material_instance': str(found[0].resolve()),
+            'parameters': {'DiffuseColor': [colour[c] for c in 'RGB'] if 'DiffuseColor' in vectors else None, 'Brightness': scalars.get('Brightness')},
+            'rule': 'inferred: unlit emissive = sRGB-decoded texture x DiffuseColor x Brightness (parameter names of the base material; graph not translated); drawn behind the world, lights nothing'}
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('out'); ap.add_argument('--scene', required=True); ap.add_argument('--codename', required=True); ap.add_argument('--name', required=True)
-    ap.add_argument('--leaves', type=int); ap.add_argument('--note', default=''); ap.add_argument('--layers'); ap.add_argument('--mapkit', nargs='+', default=[]); ap.add_argument('--pair-blend-mra')
+    ap.add_argument('--leaves', type=int); ap.add_argument('--note', default=''); ap.add_argument('--layers'); ap.add_argument('--mapkit', nargs='+', default=[]); ap.add_argument('--pair-blend-mra'); ap.add_argument('--sky-dome'); ap.add_argument('--export-root')
     a = ap.parse_args(); out = pathlib.Path(a.out).resolve(); scene = pathlib.Path(a.scene).resolve()
     if out.exists(): raise SystemExit('pack folder must be new: '+str(out))
     out.mkdir(parents=True); target = out/'scene.glb'
@@ -113,10 +146,14 @@ def main():
     for name in kit:
         if name in layers: raise SystemExit(f'layer {name} is named twice')
     layers.update(kit)
+    if a.sky_dome:
+        if not a.export_root: raise SystemExit('--sky-dome needs --export-root (the mapkit export folder holding the dome MI)')
+        if 'sky_dome' in layers: raise SystemExit('layer sky_dome is named twice')
+        layers['sky_dome'] = sky_dome(out, a.sky_dome, a.export_root)
     derived = {'mra': pair_blend_mra(out, layers, a.pair_blend_mra)} if a.pair_blend_mra and 'mra' in layers else {}
     derived = {k: v for k, v in derived.items() if v}
     for name, spec in layers.items():
-        for part in ([spec] if 'file' in spec else [v for v in spec.values() if isinstance(v, dict)]):
+        for part in ([spec] if 'file' in spec else [v for v in spec.values() if isinstance(v, dict) and 'file' in v]):
             f = (out/part['file']).resolve(); assert str(f).startswith(str(out)+os.sep) and f.exists() and sha(f) == part['sha256'], (name, part['file'])
     area, triangles = play_area(target); cap = 3200000 if triangles <= 3200000 else -(-triangles // 100000) * 100000
     if cap > 8000000: raise SystemExit(f'scene has {triangles} triangles; the app accepts at most 8,000,000')

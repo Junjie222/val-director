@@ -41,7 +41,7 @@ sealed class MapPack
  // Map layers (mvm-map-pack-1 "layers"): each is {file, sha256, ...spec} with the file inside the pack, in the same format as the built-in
  // Pitt file of that layer; "sun" holds two parts, {sun:{file,sha256,outer}, sky:{file,sha256}}. Layers: sun, fog (outer), ibl (face),
  // lightmaps, volume, mra (count), normals (count), alpha (count), textures (count), colour (count), alpha_textures (count), lamps,
- // emissive. A map without a layer renders without it (no sun = flat base colour, no lamps/emissive in the tracer); the built-in Pitt
+ // emissive, sky_dome (two parts {mesh, texture} plus emissive_linear; see SourceSkyDome). A map without a layer renders without it (no sun = flat base colour, no lamps/emissive in the tracer); the built-in Pitt
  // table below names exactly the app folders and pins its loaders always used.
  internal JsonElement Layers {get;init;}
  internal sealed record LayerFile(string Path,string Sha256,JsonElement Spec)
@@ -57,7 +57,7 @@ sealed class MapPack
  internal bool Has(string name)
  {
   lock(present)if(present.TryGetValue(name,out var known))return known;
-  var has=name=="sun"?Layer("sun","sun") is not null&&Layer("sun","sky") is not null:Layer(name) is not null;lock(present)present[name]=has;return has;
+  var has=name=="sun"?Layer("sun","sun") is not null&&Layer("sun","sky") is not null:name=="sky_dome"?Layer(name,"mesh") is not null&&Layer(name,"texture") is not null:Layer(name) is not null;lock(present)present[name]=has;return has;
  }
  internal bool HasSourceLighting=>Has("sun");
  internal static JsonElement PittLayers()=>JsonSerializer.SerializeToElement(new Dictionary<string,object>

@@ -29,6 +29,8 @@ def main():
     ap.add_argument('--recording-basis', default='')
     a = ap.parse_args(); out = pathlib.Path(a.out).resolve()
     if out.exists(): raise SystemExit('pack folder must be new: '+str(out))
+    # a UE package path (/Game/Maps/<Code>/<Code>); Git Bash rewrites a leading '/' into its install folder unless MSYS_NO_PATHCONV=1
+    if a.map_package is not None and not a.map_package.startswith('/Game/'): raise SystemExit(f'--map-package must be a /Game/... package path, got {a.map_package!r} (from Git Bash set MSYS_NO_PATHCONV=1)')
     match_dir = pathlib.Path(a.match); md = load(match_dir/'match-data.json'); mf = load(match_dir/'manifest.json')
     replay_sha = md['source_replay_sha256']; duration = md['duration_ms']
     assert sha(a.replay) == replay_sha, 'replay file does not match the match data'

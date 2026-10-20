@@ -34,7 +34,9 @@ def main():
     ap.add_argument('--pass-root', required=True); ap.add_argument('--map-codename', required=True); ap.add_argument('--map-name', required=True); ap.add_argument('--map-package')
     ap.add_argument('--recording', type=int); ap.add_argument('--recording-basis', default=''); ap.add_argument('--eye-offset-cm', type=float, default=67.1285); ap.add_argument('--pov-fov', type=float, default=103)
     ap.add_argument('--app-packs', help='the built app packs folder, to see which map/agent packs already exist'); ap.add_argument('--title', default='')
-    a = ap.parse_args(); vrf = pathlib.Path(a.vrf).resolve(); root = pathlib.Path(a.pass_root).resolve(); id8 = sha(vrf)[:8]
+    a = ap.parse_args()
+    if a.map_package is not None and not a.map_package.startswith('/Game/'): raise SystemExit(f'--map-package must be a /Game/... package path, got {a.map_package!r} (from Git Bash set MSYS_NO_PATHCONV=1)')
+    vrf = pathlib.Path(a.vrf).resolve(); root = pathlib.Path(a.pass_root).resolve(); id8 = sha(vrf)[:8]
     work = root/'work'/id8; packs = root/'packs'; work.mkdir(parents=True, exist_ok=True)
     match = work/'source-match'; abilities = work/'abilities'; weapons = work/'weapon-products'
     rec = ['--recording', str(a.recording)] if a.recording is not None else []

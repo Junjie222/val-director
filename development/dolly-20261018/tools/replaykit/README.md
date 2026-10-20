@@ -15,6 +15,10 @@ variable `MVM_DATA_ROOTS` (`;`-separated). The app code is `desktop/DataPacks.cs
    --recording 984 --recording-basis "named by the user (Skye)"
 ```
 
+`--map-package` must be a UE package path starting with `/Game/`. From Git Bash, set `MSYS_NO_PATHCONV=1` first: MSYS rewrites a
+leading `/` into its install folder (the first Corrode pack recorded `C:/Program Files/Git/Game/Maps/Rook/Rook`; corrected in place,
+`map-rook-pass/evidence/integration/replay-manifest-package-fix.json`), and both tools now refuse such a value.
+
 It runs, in order (every output folder must be new; inputs are only read):
 
 | Step | Tool | Output |
@@ -76,9 +80,11 @@ Pitt file of that layer):
 | `mra`, `normals`, `alpha`, `textures`, `colour`, `alpha_textures` | {file: the bindings manifest, sha256, count}; `alpha` may hold `additional` {file, sha256, count}; an `mra` binding may name `MraParameter` (see `--pair-blend-mra`) |
 | `lamps` | {file: lights.bin (28 floats per lamp), sha256} |
 | `emissive` | {file: emissive.json, sha256} |
+| `sky_dome` | {mesh:{file: the mapkit `<code>-sky.glb`, sha256, triangles}, texture:{file: its full-resolution source PNG, sha256, width, height}, emissive_linear:[r,g,b], material, rule} (see `--sky-dome`) |
 
 A map without a layer renders without it: no `sun` = flat base colour (no shadows, lightmaps, fog or IBL), and the path tracer
-refuses with a clear message. Pitt-only rules stay Pitt-only (WallPanelA normal, the two AddScreen posters, the four approved
+refuses with a clear message. No `sky_dome` = the flat background behind the world (Pitt has none: its recovered sky is the SkyLight
+cubemap, which only lights). Pitt-only rules stay Pitt-only (WallPanelA normal, the two AddScreen posters, the four approved
 extra alpha names). `--verify-multi-replay` proves the generic route by loading a non-built-in pack that names Pitt's own files
 and comparing every decoded layer with the built-in loaders.
 
@@ -111,4 +117,26 @@ packs lack and only when a loaded replay's roster needs them. Base colour only: 
   pack; not exported = binding dropped) and names `MraParameter`; the app accepts that only under the same rule. The pack writes
   `source-mra-bindings.paired.json` beside mapkit's manifest and lists each change in `derived_layers.mra` (Corrode: 5 ground blends;
   Pearl's built-in data has none). The pack folder must be new: move a superseded pack out of `packs\` first (the
-  first Rook pack, on scene-r1 without layers, is kept at `<pass>\superseded\packs-maps-Rook-scene-r1`).
+  first Rook pack, on scene-r1 without layers, is kept at `<pass>\superseded\packs-maps-Rook-scene-r1`; the 12-layer pack before the
+  sky dome at `<pass>\superseded\packs-maps-Rook-int1`).
+  `--sky-dome <pass>\scene\<code>-sky.glb --export-root <pass>\export` adds the `sky_dome` layer from the mapkit sky product: the GLB and
+  the full-resolution texture its evidence names (the GLB embeds it at 384 px; hash-checked against the evidence) are hard-linked into
+  `sky\`, and `emissive_linear` = the dome MI's `DiffuseColor` x `Brightness` (read from its exported `.properties.json`; a parameter the MI
+  does not override counts as 1). That multiplier rule is inferred from the parameter names of the unlit base material; its graph is not
+  translated. The app draws the dome behind the world (no depth test, own depth range: the world pass ends at 500 m, the dome reaches about
+  9 km), fogged like any surface, in Lit (tonemapped) and Material (texture) views and the raster export; the path tracer sees it where a
+  camera ray misses the scene (a per-trace background image of the dome for that camera). It lights nothing and casts no shadow.
+  `MVM_SKY_DOME_OFF=1` leaves it out. Corrode (13 layers): the command above plus `--sky-dome <pass>\scene\rook-sky.glb --export-root
+  <pass>\export` (Skybox_0_M0_MI_2: DiffuseColor 0.911/0.865/1.0 x Brightness 0.8; 2,112 triangles; 2048x1024 texture).
+
+## Check a map visually
+
+`--capture-map-views <new-dir> <replay pack id or SHA-256 prefix> <ms> [x,y,z,yaw,pitch,fov ...]` opens the Studio off-screen on that
+replay (sandbox project) and writes, per camera (native cm and degrees, as the Properties panel shows them): the Lit viewport, Lit
+with `MVM_SKY_DOME_OFF`, the Material view and the raster export (1280x720); with `MVM_CAPTURE_TRACED_SPP=<n>` also a path-traced export
+(960x540). The first camera is also captured with the whole Studio window; `views.json` lists means and sky-dome pixel counts. Run it
+through `production-pass-20261018\run-app.ps1` (GPU mutex, off-screen), for example:
+
+```powershell
+& run-app.ps1 -Exe <app exe> -Arguments @('--capture-map-views','<new dir>','3ec1e136','69749','-2722.1,-2597.3,1500,139,45,90') -Env @{MVM_GL_46='1'}
+```

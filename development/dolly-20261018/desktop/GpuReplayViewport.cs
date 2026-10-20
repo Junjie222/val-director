@@ -101,6 +101,7 @@ sealed class GpuReplayViewport : Grid
  internal int LastPlayerNativeCosmeticsDrawn=>renderer.LastPlayerNativeCosmeticsDrawn;
  internal IReadOnlyList<string> LastPlayerNativeCosmeticKeys=>renderer.LastPlayerNativeCosmeticKeys;
  internal int LastPlayerBodiesDrawn=>renderer.LastPlayerBodiesDrawn;
+ internal bool SkyDomeLoaded=>renderer.SkyDomeLoaded;internal bool LastSkyDomeDrawn=>renderer.LastSkyDomeDrawn;internal int SkyDomeTriangles=>renderer.SkyDomeTriangles;internal (int Width,int Height) SkyDomeTextureSize=>renderer.SkyDomeTextureSize;internal (float R,float G,float B) SkyDomeEmission=>renderer.SkyDomeEmission;internal int LastSkyDomeBackgroundPixels=>renderer.LastSkyDomeBackgroundPixels;
  internal int LastPlayerGunsDrawn=>renderer.LastPlayerGunsDrawn;
  internal IReadOnlyList<int> LastPlayerGuids=>renderer.LastPlayerGuids;
  internal bool ShowCampaths {get;set;}=true;
