@@ -11,8 +11,9 @@ namespace ValorantMvm;
 // setup function (inferred from the names; the selection bytecode is not exported).
 // Not drawn: the Devour 1P beam (its endpoint is a first-person socket lerp in unexported blueprint code), 1P arm-socket particles
 // while no first-person arms are posed for the ability, systems whose emitters are all disabled natively (Vampire_E_1P_birth on Root,
-// Vampire_E_WsipOnArm, Vampire_E_bubble_1P, Vampire_E_Spark, Vampire_E_EyeTrail, Vampire_X_Wisp_Shoulder), FXC_Vampire_Q_Heal_Cast
-// (audio, VO and cast montages only), the Empress post-process blendable and body material swap (unexported bytecode/script).
+// Vampire_E_WsipOnArm, Vampire_E_bubble_1P, Vampire_E_Spark, Vampire_E_EyeTrail, Vampire_X_Wisp_Shoulder, Vampire_Q_3p_Cast,
+// Vampire_Q_EnergySpring), FXC_Vampire_Q_Heal_Cast (audio, VO and cast montages only), the Empress post-process blendable and body
+// material swap (unexported bytecode/script).
 internal static partial class NativeVfxScene
 {
  // MVM_REYNA_KIT_VFX_OFF=1 removes this owner-effect layer (review/before captures).
