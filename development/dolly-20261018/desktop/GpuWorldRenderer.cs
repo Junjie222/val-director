@@ -904,7 +904,7 @@ SourceLighting.Light? sourceLight;
  {
   if(program==0)throw new InvalidOperationException("GPU renderer has not loaded its source scene.");
   EnsureActor(frame.TimeMs);
-  var environment=composition??RenderSettings.Composition;sceneComposition=environment;
+  var environment=composition??RenderSettings.CompositionAt(frame.TimeMs);sceneComposition=environment;
   realmLightingForFrame=AbilityData.Available&&AbilityData.LoadBundled().CameraInRealm(frame.Camera,frame.TimeMs);
   var litDisplay=activeDisplayMode==ViewportDisplayMode.Lit;var sunOn=litDisplay&&sourceLight is not null&&Environment.GetEnvironmentVariable("MVM_SOURCE_SUN_OFF")!="1";
   SourceShadowsEnabled=sunOn&&shadowProgram!=0&&Environment.GetEnvironmentVariable("MVM_SOURCE_SHADOWS_OFF")!="1";LastShadowCastersDrawn=0;
