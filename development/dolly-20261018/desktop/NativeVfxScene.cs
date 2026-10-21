@@ -14,10 +14,11 @@ internal static partial class NativeVfxScene
  {
   // The particle's own colour (Color / ColorOverLife modules), for material translations that apply it themselves (Reyna's trails and swirls).
   internal System.Numerics.Vector3 ParticleColor {get;init;}=System.Numerics.Vector3.One;
-  // Translucency order: a particle system is one primitive, sorted against others by its origin's distance (GroupDepth); inside it the
-  // emitters draw in their Cascade list order (Order), so a later emitter (e.g. the soul orb's energy core) draws over an earlier one
-  // (its tar). NaN = a part of its own (component meshes), sorted by its centroid.
-  internal double GroupDepth {get;init;}=double.NaN;internal int Order {get;init;}
+  // Translucency order: a particle system is one primitive, sorted against others by the distance of its bounds' centre (GroupDepth,
+  // as UE sorts translucent primitives; Group keeps one system's parts together on ties); inside it the emitters draw in their Cascade
+  // list order (Order), so a later emitter (e.g. the soul orb's energy core) draws over an earlier one (its tar). NaN = a part of its
+  // own (component meshes), sorted by its centroid.
+  internal double GroupDepth {get;init;}=double.NaN;internal int Group {get;init;}=-1;internal int Order {get;init;}
   // ReverseDepthTest materials show only where they are behind scene geometry (seen through walls). Inferred from the native
   // material/parent name: the graph's scene-depth comparison is not exported.
   internal bool ReverseDepth=>Surface.Material.Contains("ReverseDepthTest",StringComparison.Ordinal);
@@ -94,7 +95,7 @@ internal static partial class NativeVfxScene
  // Back to front: primitives (systems, component meshes) by distance, a system's emitters in list order, particles by distance.
  // MVM_VFX_DEPTH_SORT=1 restores the old per-part distance order.
  static List<Part> Sorted(List<Part> parts)=>Environment.GetEnvironmentVariable("MVM_VFX_DEPTH_SORT")=="1"?parts.OrderByDescending(p=>p.Depth).ToList()
-  :parts.OrderByDescending(p=>double.IsNaN(p.GroupDepth)?p.Depth:p.GroupDepth).ThenBy(p=>p.Order).ThenByDescending(p=>p.Depth).ToList();
+  :parts.OrderByDescending(p=>double.IsNaN(p.GroupDepth)?p.Depth:p.GroupDepth).ThenBy(p=>p.Group).ThenBy(p=>p.Order).ThenByDescending(p=>p.Depth).ToList();
  // Viewer relation to an actor's owner: the owner is the actor's effect-context character, else the only player of that agent;
  // the viewer is the POV player, else the recording player. Null when either is unknown.
  internal static int OwnerOf(AbilityData.Object o)
@@ -208,7 +209,10 @@ internal static partial class NativeVfxScene
   var head=now.Transform(new Point3D());var active=owner.Age<owner.StopAge;
   foreach(var (e,points) in ribbons){var from=parts.Count;AddRibbon(parts,e,points,active?head:null,eye,owner.Source+" / "+system.Path+" / "+e.Name);Tag(from,e.Index);}
   if(owner.Target is { } target)foreach(var (p,c,scale) in beams){var from=parts.Count;AddBeam(parts,p,c,target(owner.Age),scale,eye,owner.Source+" / "+system.Path+" / "+p.Emitter.Name);Tag(from,p.Emitter.Index);}
-  var groupDepth=(head-eye).Length;for(var k=start;k<parts.Count;k++)parts[k]=parts[k] with{GroupDepth=groupDepth};
+  if(parts.Count==start)return;double x0=double.MaxValue,y0=x0,z0=x0,x1=double.MinValue,y1=x1,z1=x1;
+  for(var k=start;k<parts.Count;k++){var v=parts[k].Vertices;for(var i=0;i+2<v.Length;i+=12){x0=Math.Min(x0,v[i]);x1=Math.Max(x1,v[i]);y0=Math.Min(y0,v[i+1]);y1=Math.Max(y1,v[i+1]);z0=Math.Min(z0,v[i+2]);z1=Math.Max(z1,v[i+2]);}}
+  // vertices are in native space (Y flipped), the eye in UE space
+  var groupDepth=(new Point3D((x0+x1)/2,-(y0+y1)/2,(z0+z1)/2)-eye).Length;for(var k=start;k<parts.Count;k++)parts[k]=parts[k] with{GroupDepth=groupDepth,Group=start};
  }
  // Beam2 (noise-free, constant taper 1): a camera-facing strip from the emitter's source (the particle position) to the user-set
  // target, tessellated into InterpolationPoints segments; U = distance / TextureTileDistance, V across; width = particle size X.
