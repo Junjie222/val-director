@@ -116,15 +116,13 @@ static class ReynaKitVerification
   }
   // Third-person camera on a bone of hers: the candidate (around the target, `distance` away) where the owner layer changes most.
   Task Frame3P(int player,long time,string bone,double distance,double lift)=>FrameAt(time,Native(NativeVfxScene.BoneUe(player,time,bone)??throw new InvalidOperationException("No "+bone+" for player "+player)),distance,lift);
-  // Optional extra rings (distance, lift) widen the search where walls block the first ring (the Devour beam).
-  async Task FrameAt(long time,Point3D target,double distance,double lift,params (double Distance,double Lift)[] more)
+  Task FrameAt(long time,Point3D target,double distance,double lift)=>FrameBest(time,Enumerable.Range(0,8).Select(k=>k*Math.PI/4).Select(a=>LookAt(target+new Vector3D(Math.Cos(a)*distance,Math.Sin(a)*distance,lift),target,60)));
+  // The candidate camera where the owner layer changes most.
+  async Task FrameBest(long time,IEnumerable<CameraPose> poses)
   {
-   w.SelectTab(0);w.SeekTo(time);var best=(Pose:LookAt(target+new Vector3D(distance,0,lift),target,60),Changed:-1);
-   foreach(var (ring,height) in more.Prepend((distance,lift)))for(var k=0;k<8;k++)
-   {
-    var a=k*Math.PI/4;var pose=LookAt(target+new Vector3D(Math.Cos(a)*ring,Math.Sin(a)*ring,height),target,60);w.SetFreePoseForChecks(pose);var r=await Toggle("MVM_REYNA_KIT_VFX_OFF");var c=Changed(r.On,r.Off);if(c>best.Changed)best=(pose,c);
-   }
-   w.SetFreePoseForChecks(best.Pose);w.SeekTo(time);
+   w.SelectTab(0);w.SeekTo(time);CameraPose? best=null;var most=-1;
+   foreach(var pose in poses){w.SetFreePoseForChecks(pose);var r=await Toggle("MVM_REYNA_KIT_VFX_OFF");var c=Changed(r.On,r.Off);if(c>most){best=pose;most=c;}}
+   w.SetFreePoseForChecks(best!);w.SeekTo(time);
   }
   async Task FramePov(int player,long time){w.SelectPlayer(player);w.SelectTab(1);w.SeekTo(time);await Settle();}
   // Same shot camera and time, viewed by one of her allies and then by an enemy (NativeVfxScene.CheckViewer; off by 1 ms so the frame
@@ -170,7 +168,7 @@ static class ReynaKitVerification
     await ViewerPair("dismiss-end-3p",full1.Player,"/Vampire_E_3P_Outro_FOE","Dismiss end, same camera: an enemy viewer sees the red Vampire_E_3P_Outro_FOE, an ally the violet base outro");
     await FramePov(full1.Player,outroAt);await Shot("dismiss-end-pov",500,"Dismiss end, her POV: the InvulnOnly screen particles fade over the container tail");
     if(dismiss.FirstOrDefault(d=>d.Variant=="invis"&&match.Sample(d.Player,d.StartMs+250) is {Alive:true}) is { } inv)
-    {await Frame3P(inv.Player,inv.StartMs+250,"Spine4",300,60);await Shot("dismiss-empress-3p",300,"Empress-variant Dismiss: the native smoke puff (FOE for an enemy viewer) and the Empress wisps draw",false,"/Vampire_E+X_3p_Intro|/Vampire_X_Wisp");}
+    {await Frame3P(inv.Player,inv.StartMs+250,"Spine4",600,140);await Shot("dismiss-empress-3p",300,"Empress-variant Dismiss: the native smoke puff (FOE for an enemy viewer) and the Empress wisps draw",false,"/Vampire_E+X_3p_Intro|/Vampire_X_Wisp");}
     var cast=casts.First(c=>match.Sample(c.Player,c.StartMs+500) is {Alive:true});
     await Frame3P(cast.Player,cast.StartMs+500,"Spine4",260,40);await Shot("empress-cast-3p",300,"Empress cast: Vampire_X_Intro draws on her Spine4 during the recorded cast",true,"/Vampire_X_Intro");
     await ViewerPair("empress-cast-3p",cast.Player,"/Vampire_X_Intro_FOE","Empress cast, same camera: an enemy viewer sees Vampire_X_Intro_FOE (red goo), an ally the violet base intro");
@@ -186,7 +184,12 @@ static class ReynaKitVerification
     // the beam fades in natively (colour scale 0 until 0.75 s of its life, full by 1.5 s): a full-length heal, 2 s after the cast
     var heal=devour.Where(d=>d.Orb is not null&&d.EndMs-d.StartMs>=2900).First(d=>match.Sample(d.Player,d.StartMs+2000) is {Alive:true});var ht=heal.StartMs+2000;
     var mouth=Native(NativeVfxScene.BoneUe(heal.Player,ht,"Spine4")!.Value);var orbAt=heal.Orb!.LocationCm;var middle=new Point3D((mouth.X+orbAt.X)/2,(mouth.Y+orbAt.Y)/2,(mouth.Z+orbAt.Z)/2);var span=orbAt-mouth;
-    await FrameAt(ht,middle,Math.Max(350,span.Length*.8),90,(Math.Max(220,span.Length*.5),60),(Math.Max(300,span.Length*.7),200));await Shot("devour-3p",300,"Devour: the 3P beam runs from the recorded soul orb to her, with the activated-orb effect",true,"/Vampire_Q_Beam_3P|/Vampire_Q_OrbActivate_3p");
+    // over her shoulder toward the orb (she, the beam and the activated orb share the frame) at a few distances and sides, plus the ring
+    // around the beam's midpoint; walls hide the beam from many cameras
+    var back=-span;back.Normalize();var side=Vector3D.CrossProduct(back,new Vector3D(0,0,1));side.Normalize();
+    var shoulder=from d in new[]{70.0,120,180} from l in new[]{-50.0,0,50} from z in new[]{40.0,90} select LookAt(mouth+back*d+side*l+new Vector3D(0,0,z),orbAt,70);
+    var ring=Enumerable.Range(0,8).Select(k=>k*Math.PI/4).Select(a=>LookAt(middle+new Vector3D(Math.Cos(a)*Math.Max(350,span.Length*.8),Math.Sin(a)*Math.Max(350,span.Length*.8),90),middle,60));
+    await FrameBest(ht,shoulder.Concat(ring));await Shot("devour-3p",300,"Devour: the 3P beam runs from the recorded soul orb to her, with the activated-orb effect",true,"/Vampire_Q_Beam_3P|/Vampire_Q_OrbActivate_3p");
     var beamParts=NativeVfxScene.World(w.Current! with{TimeMs=ht}).Where(p=>p.Kind=="beam").ToList();stats["DevourBeam"]=new{heal.Player,heal.StartMs,Orb=heal.Orb.ActorGuid,Segments=beamParts.Count};
     await FramePov(heal.Player,ht);await Shot("devour-pov",1500,"Devour, her POV: Vampire_Q_Hud screen particles and the 1P activated orb draw",false,"/Vampire_Q_Hud /|/Vampire_Q_OrbActivate /");
    }

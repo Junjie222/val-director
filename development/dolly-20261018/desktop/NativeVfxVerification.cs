@@ -252,6 +252,21 @@ static class NativeVfxVerification
    var tar=vfx.ScreenBuff("/Game/Characters/Vampire/S0/VFX/Materials/Vampire_Q_Hud_TarGlide_Inst");
    stats["ReynaHudTarGlide"]=tar is null?"missing":new{tar.APower,tar.AMultiply,tar.ATile,tar.AScroll,Flow=tar.Flow is not null,AlphaRamp=tar.AlphaGradient is null?null:Path.GetFileName(tar.AlphaGradient),tar.Color,tar.ColorB};
    Require(tar is {Flow:null,APower:6,AMultiply:1.5,AlphaGradient:not null}&&File.Exists(tar.AlphaGradient),"Vampire_Q_Hud_TarGlide_Inst evaluates through the screen-buff translation (TextureA^6 x 1.5 over the TextureB ramp, no flow)");
+   // Stamp-scroll meshes: the Dismiss HUD trails scroll their TextureC stamp along V by the particle's native AlphaScrollV curve
+   // (-0.7 at birth, 1.0 at 1.1 x life), the intro swirls along U by AlphaScrollU (-1 to 1); the per-vertex scroll reaches the GPU part.
+   const string VampireMaterials="/Game/Characters/Vampire/S0/VFX/Materials/";
+   var trail=vfx.Trail(VampireMaterials+"Vampire_E_Trail_Inst");var trailB=vfx.Trail(VampireMaterials+"Vampire_E_Trail_B_Inst");var swirl=vfx.Trail(VampireMaterials+"Vampire_X_Swirl_Inst_B");var swirlFoe=vfx.Trail(VampireMaterials+"Vampire_X_Swirl_Inst_B_FOE");
+   var hud=vfx.System("/Game/Characters/Vampire/S0/VFX/Ability_E/Vampire_E_Hud")!;var trailEmitter=hud.Emitters.First(e=>e.Material?.EndsWith("/Vampire_E_Trail_Inst",StringComparison.Ordinal)==true);
+   double[] Scroll(NativeVfx.Emitter e,double age)=>vfx.Evaluate(new(hud.Path,[e],0),age,7,10).Select(q=>q.Dynamic.Length>0?q.Dynamic[0]:double.NaN).ToArray();
+   var early=Scroll(trailEmitter,trailEmitter.Delay+.01);var late=Scroll(trailEmitter,trailEmitter.Delay+.99);
+   var dismissStart=AgentKitStates.All().First(x=>x.Kind=="dismiss"&&x.Variant=="invuln"&&x.EndMs-x.StartMs>=2083);var guidD=match.Players[dismissStart.Player].CharacterGuid;var trailAt=dismissStart.StartMs+(long)Math.Round((trailEmitter.Delay+.5)*1000);
+   var trailParts=NativeVfxScene.Pov(new ReplayFrame(trailAt,new CameraPose(0,0,0,0,0,0,90),0,0,false,false,"vfx-check",Pov:PovKind.CameraOnly,Player:dismissStart.Player,PovCharacterGuid:guidD)).Where(x=>vfx.Trail(x.Surface.Material) is not null).ToList();
+   var smoke=vfx.SpriteSurfaceFor(VampireMaterials+"Vampire_Wisp_Smoke_X_Inst");
+   stats["ReynaStampScroll"]=new{Trail=trail is null?null:new{trail.CAlphaFromRed,trail.ScrollU,trail.CTex},TrailB=trailB is null?null:new{trailB.CAlphaFromRed,trailB.ScrollU},Swirl=swirl?.ScrollU,EmitterDelay=trailEmitter.Delay,BirthScroll=early,DeathScroll=late,
+    TrailParts=trailParts.Count,TrailVertexScroll=trailParts.Select(x=>x.Vertices[10]).Distinct().ToArray(),SmokeKey=smoke?.Key,SmokeCornerAlpha=smoke is null?-1:smoke.Bgra[3],SmokeCentreAlpha=smoke is null?-1:smoke.Bgra[(smoke.Height/2*smoke.Width+smoke.Width/2)*4+3]};
+   Require(trail is {ScrollU:false,CAlphaFromRed:false}&&trailB is {ScrollU:false,CAlphaFromRed:true}&&swirl is {ScrollU:true}&&swirlFoe is {ScrollU:true}&&early.Length==1&&early[0]<-.6&&late.Length==1&&late[0]>.7&&late[0]<=1
+    &&trailParts.Count>0&&trailParts.All(x=>x.Vertices[10]>-.7f&&x.Vertices[10]<1f),"Reyna's stamp-scroll meshes: trails scroll V by the native AlphaScrollV table (about -0.7 at birth, past 0.7 by death), swirls scroll U; the scroll reaches each drawn part");
+   Require(smoke is {Width:>1}&&smoke.Key.Contains("+sphere:0.5",StringComparison.Ordinal)&&smoke.Bgra[3]==0,"The Empress wisp smoke (Vampire_Wisp_Smoke_B parent) is shaped by its native 0.5 sphere-mask radius (no square card edges)");
    // Devour: one 3P beam from the orb to her capsule centre
    var heal=AgentKitStates.All().First(x=>x.Kind=="devour"&&x.Orb is not null&&x.EndMs-x.StartMs>=2900&&match.Sample(x.Player,x.StartMs+2000) is {Alive:true});var bt=heal.StartMs+2000;
    var frame=new ReplayFrame(bt,new CameraPose(heal.Orb!.LocationCm.X+300,heal.Orb.LocationCm.Y,heal.Orb.LocationCm.Z+150,0,0,0,90),0,0,false,false,"vfx-check",Pov:PovKind.None);
@@ -262,7 +277,7 @@ static class NativeVfxVerification
    Require(beam.Count==20&&(start-heal.Orb.LocationCm).Length<5&&(end-centre).Length<5&&Signature(beam)==Signature(NativeVfxScene.World(frame).Where(x=>x.Kind=="beam").ToList()),"The Devour 3P beam is 20 segments from the recorded soul orb to her recorded capsule centre (endpoint inferred), byte-identical on re-seek");
    // Empress: the eye trail meshes sit at her head bone
    var empress=AgentKitStates.All().First(x=>x.Kind=="empress"&&match.Sample(x.Player,x.StartMs+4000) is {Alive:true});var et=empress.StartMs+4000;var head=NativeVfxScene.BoneUe(empress.Player,et,"Head")!.Value;var headN=Native(head);
-   var eyes=NativeVfxScene.World(frame with{TimeMs=et}).Where(x=>x.Source.Contains("/Vampire_X_EyeTrail/",StringComparison.Ordinal)).ToList();
+   var eyes=NativeVfxScene.World(frame with{TimeMs=et}).Where(x=>x.Source.Contains("/Vampire_X_EyeTrail / ",StringComparison.Ordinal)).ToList();
    Point3D Centre(NativeVfxScene.Part x){var c=new Vector3D();var k=x.Vertices.Length/12;for(var i=0;i<k;i++)c+=new Vector3D(x.Vertices[i*12],x.Vertices[i*12+1],x.Vertices[i*12+2]);return(Point3D)(c/Math.Max(1,k));}
    var distances=eyes.Select(x=>(Centre(x)-headN).Length).ToArray();stats["ReynaEyeTrail"]=new{empress.Player,TimeMs=et,Parts=eyes.Count,HeadUe=head,DistancesCm=distances,Spacing=eyes.Count==2?(Centre(eyes[0])-Centre(eyes[1])).Length:-1};
    Require(eyes.Count==2&&distances.All(d=>d<25),"Empress: the two native eye-trail meshes sit within 25 cm of her head bone");
