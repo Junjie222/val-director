@@ -42,6 +42,10 @@ sealed partial class GpuWorldRenderer
   // Reyna Dismiss: the native 3P_Vampire_E_FX translation (GpuNativeFx.cs); without the native bundle, the older violet tint.
   if(effect=="reyna_dismiss"&&DismissFx() is not null)result=result with{Blend=true,OpaqueAlpha=false,Emissive=true,FxMode=1};
   else if(effect=="reyna_dismiss")result=result with{R=result.R*.78f,G=result.G*.42f,B=Math.Min(1f,result.B*1.05f+.12f),A=result.A*.36f,Blend=true,OpaqueAlpha=false};
+  // Iso dissolves (GpuNativeFx.SetIsoDissolve): teleport to the arena, return from it, and the loser-kill corpse, each on its container's own
+  // DissolveTimeline; the effect string carries the timeline age, quantised to 1/60 s.
+  else if(NativeVfxScene.IsoDissolveEffect(effect) is { } iso&&NativeVfxScene.IsoDissolve(iso.Container) is not null)
+   result=result with{Blend=true,OpaqueAlpha=false,FxMode=3,FxAge=iso.Age,FxMaterial=iso.Container};
   playerMaterialVariants.Add(key,result);if(!known)ResetDrawState();return result;
  }
  GpuMesh PlayerMesh(RecordedPlayers.Instance instance,int index)
@@ -102,7 +106,7 @@ sealed partial class GpuWorldRenderer
  // Called while the existing sun-shadow program and texture unit zero are bound.
  internal void DrawPlayerShadows(ReplayFrame frame,bool alphaOn)
  {
-  foreach(var player in PlayersAt(frame).Where(p=>p.Effect!="reyna_dismiss"))
+  foreach(var player in PlayersAt(frame).Where(p=>p.Effect!="reyna_dismiss"&&NativeVfxScene.IsoDissolveEffect(p.Effect) is null))
   {
    var (c,s)=PlayerAngle(player);GL.Uniform1(shActorEnabledLoc,1);GL.Uniform3(shActorOriginLoc,(float)player.Root.X,(float)player.Root.Y,(float)player.Root.Z);GL.Uniform1(shActorCosLoc,c);GL.Uniform1(shActorSinLoc,s);
    for(var i=0;i<player.Parts.Count;i++){if(!PlayerGunsEnabled&&i>=player.BodyParts)continue;var mesh=PlayerMesh(player,i);if(mesh.Material.Blend)continue;GL.Uniform1(shClipLoc,.01f);GL.Uniform1(shFlipVLoc,mesh.Material.FlipV?1:0);GL.Uniform1(shAlphaLoc,mesh.Material.A);GL.BindTexture(TextureTarget.Texture2D,mesh.Material.Texture);GL.BindVertexArray(mesh.VertexArray);GL.DrawElements(PrimitiveType.Triangles,mesh.Indices,DrawElementsType.UnsignedInt,0);LastShadowCastersDrawn++;}

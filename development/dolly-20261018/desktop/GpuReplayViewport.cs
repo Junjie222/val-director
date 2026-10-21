@@ -111,7 +111,7 @@ sealed class GpuReplayViewport : Grid
  internal int TraceMaterialCount=>renderer.TraceMaterialCount;
  internal int TracePlayerBodiesDrawn=>renderer.TracePlayerBodiesDrawn;
  internal int LastShotMuzzlesDrawn=>renderer.LastShotMuzzlesDrawn;
- internal int LastNativeVfxParts=>renderer.LastNativeVfxParts;internal int LastPovNativeVfxParts=>renderer.LastPovNativeVfxParts;internal IReadOnlyList<string> LastNativeVfxSources=>renderer.LastNativeVfxSources;
+ internal int LastNativeVfxParts=>renderer.LastNativeVfxParts;internal int LastPovNativeVfxParts=>renderer.LastPovNativeVfxParts;internal int LastPovHandVfxParts=>renderer.LastPovHandVfxParts;internal IReadOnlyList<string> LastNativeVfxSources=>renderer.LastNativeVfxSources;
  internal int LastShotTracersDrawn=>renderer.LastShotTracersDrawn;
  internal int LastShotImpactsDrawn=>renderer.LastShotImpactsDrawn;
  internal int LastPovShotMuzzlesDrawn=>renderer.LastPovShotMuzzlesDrawn;
@@ -344,6 +344,7 @@ sealed class GpuReplayViewport : Grid
     renderer.DrawShotEffects(current);renderer.DrawNativeVfx(current);
     if(profileGpuViewmodel&&!authoredCamera&&current.FirstPersonWeapon)renderer.DrawViewmodel(viewmodelVisual.Content,viewmodelCamera.FieldOfView,width,height,current.Camera);
     if(profileGpuViewmodel&&!authoredCamera&&current.FirstPersonWeapon)renderer.DrawPovShotEffects(current,viewmodelCamera.FieldOfView,width,height,viewmodelVisual.Content);
+    if(profileGpuViewmodel&&!authoredCamera&&current.FirstPersonWeapon)renderer.DrawPovHandVfx(current,viewmodelCamera.FieldOfView,width,height,viewmodelVisual.Content);
     if(!authoredCamera)renderer.DrawPovNativeVfx(current,width,height);
     if(DisplayMode is ViewportDisplayMode.Lit or ViewportDisplayMode.Rendered){if(RenderSettings.Composition.PreviewEnabled)renderer.ApplyComposition(width,height);if(DisplayMode==ViewportDisplayMode.Lit)renderer.DrawTracePreview(width,height);}
     renderer.DrawScreenEffects(current,width,height);
@@ -363,6 +364,7 @@ sealed class GpuReplayViewport : Grid
      renderer.DrawShotEffects(frame);renderer.DrawNativeVfx(frame);
      if(exportIncludesFirstPersonOverlay&&(frame.FirstPersonWeapon||exportInspection))renderer.DrawViewmodel(exportViewmodel,exportViewmodelFov,exportWidth,exportHeight,frame.Camera);
      if(exportIncludesFirstPersonOverlay&&frame.FirstPersonWeapon&&!exportInspection)renderer.DrawPovShotEffects(frame,exportViewmodelFov,exportWidth,exportHeight,exportViewmodel);
+     if(exportIncludesFirstPersonOverlay&&frame.FirstPersonWeapon&&!exportInspection)renderer.DrawPovHandVfx(frame,exportViewmodelFov,exportWidth,exportHeight,exportViewmodel);
      if(exportIncludesFirstPersonOverlay&&!exportInspection)renderer.DrawPovNativeVfx(frame,exportWidth,exportHeight);
      renderer.ApplyComposition(exportWidth,exportHeight,exportComposition);renderer.DrawScreenEffects(frame,exportWidth,exportHeight);
      GL.ReadBuffer(ReadBufferMode.ColorAttachment0);

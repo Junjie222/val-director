@@ -195,7 +195,12 @@ sealed partial class GpuWorldRenderer
     // scrolling detail normal are raster-only.
     if(m.info.x==7.0){float f=1.0-clamp(abs(dot(d,ns)),0.0,1.0);float a=clamp(m.color.a*pow(f,m.emit.w),0.0,1.0);float br=mix(uFxBright.z,uFxBright.w,clamp((length(p-uEye)-uFxBright.x)/max(uFxBright.y-uFxBright.x,1.0),0.0,1.0));
      vec3 add=through*(m.color.rgb*(1.0-f)+m.emit.rgb*pow(f,m.info.y))*br*uEmissiveScale;if(bounce==0)primaryAdditive+=add;else radiance+=add;through*=1.0-a;o=p+d*0.02;bounce--;glassPasses++;if(glassPasses>=64)break;continue;}
-    vec2 uv=triUv(tr,bc);if(m.info.w>0.5)uv.y=1.0-uv.y;vec4 tex=m.info.x>=5.0?nativeParticleTex(tr,bc):textureLod(sampler2D(m.albedo),uv,0.0);vec3 base=m.info.x>=5.0?tex.rgb*m.emit.rgb:uDebugGrey&&bounce==0?vec3(0.214):srgbLin(tex.rgb*m.color.rgb);
+    vec2 uv=triUv(tr,bc);if(m.info.w>0.5)uv.y=1.0-uv.y;
+    // Iso teleport dissolve (GpuNativeFx.SetIsoDissolve translation): opacity = saturate(mask x HexaFade) chooses pass-through by coverage,
+    // the edge glow past the dissolve front is added; covered hits shade as the opaque body below.
+    if(m.info.x==8.0){float v=textureLod(sampler2D(m.emask),uv*m.info.y,0.0).r*m.color.a;float a=clamp(v,0.0,1.0);float edge=v>0.0?clamp(1.0-(v-1.0)*(-m.emit.w),0.0,1.0):0.0;vec3 add=through*m.emit.rgb*edge*a*uEmissiveScale;if(bounce==0)primaryAdditive+=add;else radiance+=add;
+     if(rnd()>=a){o=p+d*0.02;bounce--;glassPasses++;if(glassPasses>=64)break;continue;}}
+    vec4 tex=(m.info.x>=5.0&&m.info.x<7.5)?nativeParticleTex(tr,bc):textureLod(sampler2D(m.albedo),uv,0.0);vec3 base=(m.info.x>=5.0&&m.info.x<7.5)?tex.rgb*m.emit.rgb:uDebugGrey&&bounce==0?vec3(0.214):srgbLin(tex.rgb*m.color.rgb);
     if(m.info.x==6.0){vec3 add=through*base*clamp(tex.a*m.color.a,0.0,1.0)*uEmissiveScale;if(bounce==0)primaryAdditive+=max(vec3(0.0),fog(add,p)-fog(vec3(0.0),p));else radiance+=add;o=p+d*0.02;bounce--;glassPasses++;if(glassPasses>=64)break;continue;}
     if(!hitSet){firstHit=p;hitSet=true;}
     if(m.info.x==4.0||m.info.x==5.0){radiance+=through*base*uEmissiveScale;break;}
@@ -493,6 +498,15 @@ sealed partial class GpuWorldRenderer
   // emit.w=-1 on a native particle (kinds 5/6 never read it as an emission mode): aux carries mesh vertex colour and -1-alpha.
   if(m.NativeParticle){emit=(m.NativeEmission.X,m.NativeEmission.Y,m.NativeEmission.Z,m.NativeVertexColor?-1:0,0);kind=m.NativeAdditive?6:5;}
   var fx=m.FxMode==1?DismissFx():null;if(fx is not null){emit=(fx.Rim.X,fx.Rim.Y,fx.Rim.Z,0,0);kind=7;clip=fx.RimPower;}
+  // Iso teleport dissolve (kind 8): the raster translation's opacity and edge glow; emit.w carries -EdgeThicknes, info.y the mask
+  // scale, color.a HexaFade, emask the dissolve mask. Rim and ripple terms are raster-only.
+  var iso=m.FxMode==3?NativeVfxScene.IsoDissolve(m.FxMaterial):null;
+  if(iso is not null)
+  {
+   var e=NativeVfx.EvalCurve(iso.Emissive,m.FxAge,0)*iso.EmissiveBrightness;var hexa=NativeVfx.EvalCurve(iso.HexaFade,m.FxAge,1000);
+   H(Handle(albedo==0?whiteTexture:albedo));H(Handle(m.NormalMapped?m.NormalTexture:0));H(Handle(m.MraTexture));H(Handle(FxTexture(iso.Mask,255)));
+   r.AddRange([m.R,m.G,m.B,(float)hexa,8,(float)iso.ScaleU,doubleSided?1:0,m.FlipV?1:0,(float)(iso.Edge.X*e),(float)(iso.Edge.Y*e),(float)(iso.Edge.Z*e),(float)-iso.EdgeThickness]);return r.ToArray();
+  }
   // The raster textured-HDR transport is also used by solid arena surfaces.
   // Keep their trace material opaque/shadow-casting rather than tagging them
   // as alpha-coverage particles. Mode 2 emits the texture and terminates.
@@ -530,7 +544,7 @@ sealed partial class GpuWorldRenderer
   var parts=new List<(float[],int[],GpuMaterial,bool)>();
   parts.AddRange(ShotTraceParts(frame,viewmodelRoot,viewmodelFov));
   TracePlayerBodiesDrawn=0;if(Environment.GetEnvironmentVariable("MVM_TRACE_ACTOR_OFF")!="1"){parts.AddRange(PlayerTraceParts(frame));TracePlayerBodiesDrawn=PlayersAt(frame).Count;}
-  parts.AddRange(AbilityTraceParts(frame));parts.AddRange(NativeVfxTraceParts(frame));
+  parts.AddRange(AbilityTraceParts(frame));parts.AddRange(NativeVfxTraceParts(frame));if(viewmodelRoot is not null)parts.AddRange(NativeVfxHandTraceParts(frame,viewmodelRoot,viewmodelFov));
   if(ActorAt(frame) is { } sample&&Environment.GetEnvironmentVariable("MVM_TRACE_ACTOR_OFF")!="1")
   {
    var run=Environment.GetEnvironmentVariable("MVM_ACTOR_STATIC_POSE")=="1"?-1:secondActor!.RunPoseIndex(sample);var source=run<0?secondActor!.Model:secondActor!.RunModels[run];

@@ -68,9 +68,10 @@ static class AgentKitStates
  // 3P_Vampire_E_FX after MaterialSwapDelay 0.15 s and removes it RemoveMaterialDelay 0.4 s after its buff state ends (native
  // container scalars); the Empress variant (FXC_Vampire_E_Escape_Active) has no mesh swap and hides her (HiddenTag VampInvis), drawn
  // here only for viewers on her team (that team rule is inferred).
+ // Otherwise Iso's teleport/return dissolve.
  internal static string? BodyEffect(int player,long timeMs)
  {
-  if(!Enabled||All().FirstOrDefault(w=>w.Player==player&&w.Kind=="dismiss"&&timeMs>=w.StartMs&&timeMs<w.EndMs+400) is not { } d)return null;var split=Math.Max(d.StartMs,d.EndMs-DismissUnequipMs);
+  if(!Enabled||All().FirstOrDefault(w=>w.Player==player&&w.Kind=="dismiss"&&timeMs>=w.StartMs&&timeMs<w.EndMs+400) is not { } d)return IsoBodyEffect(player,timeMs);var split=Math.Max(d.StartMs,d.EndMs-DismissUnequipMs);
   if(d.Variant=="invis")return timeMs<split?"reyna_dismiss_hidden":null;
   return timeMs>=d.StartMs+150&&timeMs<split+400?"reyna_dismiss":null;
  }
@@ -81,6 +82,11 @@ static class AgentKitStates
   if(player.Effect!="reyna_dismiss_hidden")return true;var match=MatchData.LoadBundled();var viewer=frame.PovCharacterGuid>0?match.IndexOfGuid(frame.PovCharacterGuid):match.RecordingPlayer;
   return viewer>=0&&viewer<match.Players.Count&&match.Players[viewer].Team==match.Players[player.Player].Team;
  }
+ static string? IsoBodyEffect(int player,long timeMs)=>NativeVfxScene.IsoBodyDissolve(player,timeMs) is { } d?(d.Container==NativeVfxScene.IsoToArena?"iso_teleport_dissolve@":"iso_return_dissolve@")+(Math.Round(d.Age*60)/60).ToString("0.#####",System.Globalization.CultureInfo.InvariantCulture):null;
+ // Third-person corpse look (null = normal): the recorded loser-kill death override of Iso's arena dissolves the captured player's corpse.
+ internal static string? CorpseEffect(int player,long timeMs,long deathMs)=>NativeVfxScene.IsoLoserDissolveAge(player,timeMs,deathMs) is { } age?"iso_loser_dissolve@"+(Math.Round(age*60)/60).ToString("0.#####",System.Globalization.CultureInfo.InvariantCulture):null;
+ // Recorded corpse relocation (null = the corpse stays where the player died): Iso's ForceCorpseAnim returns the loser's corpse to its return marker.
+ internal static (System.Windows.Media.Media3D.Point3D NativeRootCm,double YawDeg,string Clip,long PoseAgeMs)? CorpseReturn(int player,long timeMs,long deathMs)=>NativeVfxScene.IsoCorpseReturn(player,timeMs,deathMs);
  // First-person screen tint for the POV owner: Dismiss is a strong violet wash with a dark rim; Empress a violet rim.
  internal static (Color Tint,float Center,float Edge)? Screen(ReplayFrame frame)
  {

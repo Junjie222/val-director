@@ -68,12 +68,15 @@ internal static partial class NativeVfxScene
    if(age<stop+TailOf(actor))yield return(fx,actor,age,stop);
   }
  }
- // A bone of the owner's drawn body as an emitter frame (UE space), with the container's emitter rotation. Times other than now are
+ // A container component's emitter transform relative to its attach point: the perspective's EmitterOffset/Rotation/Scale (1P/3P
+ // templates; a component ParticleOffset wins when set) or the HUD component's ParticleOffset.
+ static Matrix3D EmitterLocal(NativeVfx.Hud h)=>h.Key is "EmitterTemplate1P" or "EmitterTemplate3P"?Trs(h.Offset.LengthSquared>0?h.Offset:h.EmitterOffset,h.EmitterRotation,h.EmitterScale??new(1,1,1)):Trs(h.Offset,default,new(1,1,1));
+ // A bone of the owner's drawn body as an emitter frame (UE space), after the component's emitter transform. Times other than now are
  // sampled every 20 ms (world-space particle birth frames). Null when she has no living body now.
- static Func<double,Matrix3D>? BoneOwner(int player,long startMs,long nowMs,string bone,Vector3D rotation)
+ static Func<double,Matrix3D>? BoneOwner(int player,long startMs,long nowMs,string bone,Matrix3D local)
  {
   if(!RecordedPlayers.Available||RecordedPlayers.LoadBundled().BoneFrameUe(player,nowMs,bone) is not { } now)return null;var players=RecordedPlayers.LoadBundled();var cache=new Dictionary<long,Matrix3D>();
-  Matrix3D With(Matrix3D m){if(rotation.LengthSquared<1e-12)return m;var r=Trs(default,rotation,new(1,1,1));r.Append(m);return r;}
+  Matrix3D With(Matrix3D m){if(local.IsIdentity)return m;var r=local;r.Append(m);return r;}
   var current=With(now);
   return s=>{var ms=startMs+(long)Math.Round(s*1000);if(ms==nowMs)return current;ms=ms/20*20;if(!cache.TryGetValue(ms,out var m))cache[ms]=m=players.BoneFrameUe(player,ms,bone) is { } f?With(f):current;return m;};
  }
@@ -103,15 +106,15 @@ internal static partial class NativeVfxScene
    foreach(var h in actor.HudParticles)
    {
     var label=$"{fx.Container} / {h.Component}";var salt=Stable(h.Component);
-    if(h.Key=="EmitterTemplate3P"&&!own&&fx.Player>=0&&h.Socket is { } bone)
+    if(h.Key=="EmitterTemplate3P"&&!own&&fx.Player>=0&&(h.Socket??h.AttachPoint) is { } bone)
     {
-     if(BoneOwner(fx.Player,fx.StartMs,t,bone,h.RotationDeg) is not { } at){notes?.Add($"{label}: bone {bone} unavailable (no living body)");continue;}
+     if(BoneOwner(fx.Player,fx.StartMs,t,bone,EmitterLocal(h)) is not { } at){notes?.Add($"{label}: bone {bone} unavailable (no living body)");continue;}
      var path=Side(h.Particle);notes?.Add($"{label}: {path.Split('/')[^1]} on bone {bone} ({fx.Basis}; bone from the inferred Core locomotion pose{(path!=h.Particle?"; FOE sibling for an enemy viewer, inferred":"")})");Spawn(path,at,label,salt);
     }
     else if(h.Key=="Template"&&h.Component.StartsWith("OnVampire",StringComparison.Ordinal))
     {
      // OnVampireParticle3P: third person only; attached to her chest bone (inferred from the Vampire_Q_Chest mesh and its small offsets)
-     if(own||fx.Player<0||BoneOwner(fx.Player,fx.StartMs,t,"Spine4",default) is not { } at)continue;var path=Side(h.Particle);notes?.Add($"{label}: {path.Split('/')[^1]} on Spine4 (attachment inferred{(path!=h.Particle?"; FOE sibling for an enemy viewer, inferred":"")})");Spawn(path,at,label,salt);
+     if(own||fx.Player<0||BoneOwner(fx.Player,fx.StartMs,t,"Spine4",Matrix3D.Identity) is not { } at)continue;var path=Side(h.Particle);notes?.Add($"{label}: {path.Split('/')[^1]} on Spine4 (attachment inferred{(path!=h.Particle?"; FOE sibling for an enemy viewer, inferred":"")})");Spawn(path,at,label,salt);
     }
     else if(h.Key=="Template"&&!h.Component.StartsWith("Beam",StringComparison.Ordinal)&&orbFrame is { } m){notes?.Add($"{label}: at the recorded soul orb #{fx.Orb!.ActorGuid} ({fx.Basis})");Spawn(h.Particle,_=>m,label,salt);}
    }
@@ -147,14 +150,14 @@ internal static partial class NativeVfxScene
    foreach(var h in actor.HudParticles.Where(h=>h.Camera&&h.Key is "HUD_Particle_Template" or "EmitterTemplate1P"))
    {
     var label=$"{fx.Container} / {h.Component}";if(vfx.System(h.Particle) is not { } system)continue;if(system.Emitters.Length==0){notes?.Add($"{label}: {h.Particle.Split('/')[^1]} has no natively enabled emitters");continue;}
-    var start=h.StartActive?0:delay;if(age<start)continue;Matrix3D m;
-    if(h.Socket is null)m=Trs(h.Offset,h.RotationDeg,new(1,1,1));
-    else
+    var start=h.StartActive?0:delay;if(age<start)continue;
+    var m=EmitterLocal(h);
+    if((h.Socket??h.AttachPoint) is { } socket)
     {
+     // the arm bone of the drawn first-person model (PovRigAnimation.ArmBoneUe: UE camera space, the drawn arms' pose)
      if(!armsLoaded){arms=GeneralPovWeapon.Sample(frame);armsLoaded=true;}
-     if(arms is null||GeneralPovWeapon.ArmSocketFrameFor(arms,h.Socket) is not { } socket){notes?.Add($"{label}: 1P socket {h.Socket} unavailable (no posed first-person arms for this ability); not drawn");continue;}
-     var f=Ue(socket.Position);var x=Ue(socket.Forward);var y=Ue(socket.Right);var z=Ue(socket.Up);m=Trs(h.Offset,h.RotationDeg,new(1,1,1));m.Append(new Matrix3D(x.X,x.Y,x.Z,0,y.X,y.Y,y.Z,0,z.X,z.Y,z.Z,0,f.X,f.Y,f.Z,1));
-     notes?.Add($"{label}: on 1P arm bone {h.Socket}");
+     if(arms is null||!PovRigAnimation.Available||PovRigAnimation.LoadBundled().ArmBoneUe(arms,socket) is not { } bone){notes?.Add($"{label}: 1P socket {socket} unavailable (no posed first-person arms for this ability); not drawn");continue;}
+     m.Append(bone);notes?.Add($"{label}: on 1P arm bone {socket}");
     }
     AddSystem(parts,vfx,system,new(_=>m,age-start,stop-start,unchecked(fx.Seed*31+(Stable(h.Component))),label),new Point3D(0,0,0),true);
    }

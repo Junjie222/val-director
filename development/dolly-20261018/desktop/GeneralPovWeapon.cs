@@ -87,7 +87,6 @@ internal static class GeneralPovWeapon
  internal static Point3D? MuzzleFor(Model3D model,bool silenced=false)=>PovRigAnimation.Available?PovRigAnimation.LoadBundled().MuzzleFor(model,silenced):null;
  internal static Point3D? MuzzleFor(Model3D model,string socket)=>PovRigAnimation.Available?PovRigAnimation.LoadBundled().MuzzleFor(model,socket):null;
  internal static PovRigAnimation.MuzzleFrame? MuzzleFrameFor(Model3D model,string socket)=>PovRigAnimation.Available?PovRigAnimation.LoadBundled().MuzzleFrameFor(model,socket):null;
- internal static PovRigAnimation.MuzzleFrame? ArmSocketFrameFor(Model3D model,string bone)=>PovRigAnimation.Available?PovRigAnimation.LoadBundled().ArmSocketFrameFor(model,bone):null;
  internal static CameraPose ApplyCameraMotion(ReplayFrame frame,CameraPose recorded)=>CosmeticRecoilEnabled&&PovRigAnimation.Available?PovRigAnimation.LoadBundled().ApplyCameraMotion(frame,recorded):recorded;
  internal static Model3DGroup? Sample(ReplayFrame frame,GltfScene? original=null)
  {
