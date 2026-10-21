@@ -61,7 +61,7 @@ static class NativeVfxCoverageVerification
   const string sub="\"SubImages_Horizontal\":2,\"SubImages_Vertical\":1,\"InterpolationMethod\":\"EParticleSubUVInterpMethod::PSUVIM_Linear\"";
   string Flip(string mode,int burst)=>Emitter("Flip",Life(2)+","+Module("Size","\"StartSize\":"+Const(10,10,10))+","+Module("SubUV","\"SubImageIndex\":"+Const(1)),burst,extra:sub+",\"UVFlippingMode\":\"EParticleUVFlipMode::"+mode+"\"");
   var fixedU=At(Sys(Flip("FlipUOnly",8)),.5);var none=At(Sys(Flip("None",1)),.5).Single();var random=At(Sys(Flip("RandomFlipUVIndependent",400)),.5);
-  double U0(NativeVfx.Particle p)=>NativeVfxScene.Sprite(p,Matrix3D.Identity,new Point3D(0,0,0),new Point3D(-100,0,0),1)!.Value.Vertices[6];
+  double U0(NativeVfx.Particle p)=>NativeVfxScene.Sprite(p,Matrix3D.Identity,new Point3D(0,0,0),new NativeVfxScene.View(new Point3D(-100,0,0),new(1,0,0),new(0,1,0),new(0,0,1)),1)!.Value.Vertices[6];
   var fu=random.Count(p=>p.FlipU)/(double)random.Count;var fv=random.Count(p=>p.FlipV)/(double)random.Count;
   results["UVFlip"]=new{FixedU=fixedU.All(p=>p.FlipU&&!p.FlipV),RandomFlipU=fu,RandomFlipV=fv,Combinations=random.Select(p=>(p.FlipU,p.FlipV)).Distinct().Count(),FlippedCornerU=U0(fixedU[0]),UnflippedCornerU=U0(none)};
   require(fixedU.All(p=>p.FlipU&&!p.FlipV)&&!none.FlipU&&!none.FlipV&&fu is>.4 and<.6&&fv is>.4 and<.6&&random.Select(p=>(p.FlipU,p.FlipV)).Distinct().Count()==4&&Near(U0(fixedU[0]),1,1e-6)&&Near(U0(none),.5,1e-6),
@@ -100,9 +100,10 @@ static class NativeVfxCoverageVerification
   Matrix3D Owner(double s,double yaw){var m=new Matrix3D();m.Rotate(new Quaternion(new Vector3D(0,0,1),yaw));m.Translate(new Vector3D(200*s,0,0));return m;}
   string Inherit(bool local)=>Emitter("Inherit",Life(2)+","+Module("VelocityInheritParent","\"Scale\":"+Const(.5,.5,.5)),delay:.5,local:local);
   var world=At(Sys(Inherit(false)),1,frame:s=>Owner(s,0)).Single();var turned=At(Sys(Inherit(true)),1,frame:s=>Owner(s,90)).Single();var noFrame=At(Sys(Inherit(false)),1).Single();
-  results["VelocityInheritParent"]=new{World=world.Velocity,Local=turned.Velocity,WithoutOwnerPath=noFrame.Velocity};
-  require((world.Velocity-new Vector3D(100,0,0)).Length<1e-6&&Near(world.Position.X,50,1e-6)&&(turned.Velocity-new Vector3D(0,-100,0)).Length<1e-6&&noFrame.Velocity.Length<1e-9,
-   "VelocityInheritParent: half of a 200 cm/s owner velocity at spawn (world space), turned into the emitter frame for a local-space emitter of a yawed owner");
+  var worldTurned=At(Sys(Inherit(false)),1,frame:s=>Owner(s,90)).Single();var worldTurnedPlaced=Owner(.5,90).Transform(worldTurned.Velocity);
+  results["VelocityInheritParent"]=new{World=world.Velocity,Local=turned.Velocity,WorldYawedBirthFrame=worldTurned.Velocity,WorldYawedPlaced=worldTurnedPlaced,WithoutOwnerPath=noFrame.Velocity};
+  require((world.Velocity-new Vector3D(100,0,0)).Length<1e-6&&Near(world.Position.X,50,1e-6)&&(turned.Velocity-new Vector3D(0,-100,0)).Length<1e-6&&(worldTurned.Velocity-new Vector3D(0,-100,0)).Length<1e-6&&(worldTurnedPlaced-new Vector3D(100,0,0)).Length<1e-6&&noFrame.Velocity.Length<1e-9,
+   "VelocityInheritParent: half of a 200 cm/s owner velocity at spawn, in the emitter frame at spawn (a yawed owner's local-space frame, or a world-space particle's birth frame that places it back along world +X)");
   // (k) TeamColor on the bundled Gekko blob sphere and Miks trail: the relation colour replaces the TeamColor tint parameter
   const string blob="/Game/Characters/AggroBot/S0/VFX/PS_E/AggroBot_E_BlobDeath_VFX",trail="/Game/Characters/Iris/S0/VFX/C/Iris_C_ConcussTrail_PS";
   NativeVfx.Emitter Teamed(string system,string emitter)=>vfx.System(system)!.Emitters.First(x=>x.Name==emitter&&x.Modules.Any(m=>NativeVfx.ModuleType(m)=="ParticleModuleTeamColor"));
@@ -146,7 +147,83 @@ static class NativeVfxCoverageVerification
   require(Math.Abs(rotorNow.Position.Y-reference)<.25&&Math.Abs(rotorNow.Position.Y-rotorPlain.Position.Y)>1,"Sova's bolt-impact rotator follows its VelocityOverLifetime curve (within one 60 Hz step of a 0.1 ms reference integral), not the unscaled spawn velocity");
   require(sparksNow.Count>0&&Mean(sparksNow)<Mean(sparksPlain)*.8&&shellNow.Position.Z<shellPlain.Position.Z&&shellNow.Velocity.Z<-1,"Thrash's sparks are pulled toward the attractor point and its burst shells fall under their AccelerationOverLifetime curve");
   require(replay.Select(p=>p.Position).SequenceEqual(sparksNow.Select(p=>p.Position)),"Stepped emitters are deterministic and seekable: re-seeking after other times gives identical particles");
-  // (n) survey: every module type of every enabled emitter in the systems recorded actors and owner effects use
+  // (o) sprites as UE4's sprite vertex factory spans them: camera-plane facing for PSA_Square/Rectangle, position facing for
+  // PSA_FacingCameraPosition, unmirrored texture, rotation toward screen-down, pivot offsets, axis locks and velocity alignment
+  var cam=new NativeVfxScene.View(new Point3D(-300,0,0),new(1,0,0),new(0,1,0),new(0,0,1));
+  NativeVfx.Particle Sprite1(string extra,string modules="")=>At(Sys(Emitter("S",Life(2)+","+Module("Size","\"StartSize\":"+Const(20,40,20))+(modules.Length>0?","+modules:""),extra:extra)),.5).Single();
+  Point3D[] Corners(NativeVfx.Particle p,Point3D center){var v=NativeVfxScene.Sprite(p,Matrix3D.Identity,center,cam,1)!.Value.Vertices;return Enumerable.Range(0,4).Select(i=>new Point3D(v[i*12],v[i*12+1],v[i*12+2])).ToArray();}
+  static Vector3D Dir(Point3D a,Point3D b){var d=b-a;d.Normalize();return d;}
+  static bool Same3(Vector3D a,Vector3D b,double tol=1e-6)=>(a-b).Length<=tol;
+  const string align="\"ScreenAlignment\":\"EParticleScreenAlignment::";
+  var square=Corners(Sprite1(align+"PSA_Square\""),new(0,200,0));var facingPos=Corners(Sprite1(align+"PSA_FacingCameraPosition\""),new(0,200,0));var centred=Corners(Sprite1(align+"PSA_Square\""),new(0,0,0));
+  var rotatedSprite=Corners(Sprite1(align+"PSA_Square\"",Module("Rotation","\"StartRotation\":"+Const(.25))),new(0,0,0));
+  var pivoted=Corners(Sprite1(align+"PSA_Square\"",Module("PivotOffset","\"PivotOffset\":{\"X\":0.0,\"Y\":-0.5}")),new(0,0,0));var rectangle=Corners(Sprite1(align+"PSA_Rectangle\""),new(0,0,0));
+  var negativeX=Corners(Sprite1(align+"PSA_Square\"",Module("OrientationAxisLock","\"LockAxisFlags\":\"EParticleAxisLock::EPAL_NEGATIVE_X\"")),new(0,0,0));
+  var rotateZ=Corners(Sprite1(align+"PSA_Square\"",Module("OrientationAxisLock","\"LockAxisFlags\":\"EParticleAxisLock::EPAL_ROTATE_Z\"")),new(0,0,0));
+  var upward=Corners(Sprite1(align+"PSA_Velocity\"",Module("Velocity","\"StartVelocity\":"+Const(0,0,100))),new(0,0,0));var diagonal=Corners(Sprite1(align+"PSA_Velocity\"",Module("Velocity","\"StartVelocity\":"+Const(100,0,100))),new(0,0,0));
+  var toCam=new Point3D(-300,0,0)-new Point3D(0,200,0);toCam.Normalize();
+  results["Sprites"]=new{SquareRight=Dir(square[0],square[1]),FacingPositionRight=Dir(facingPos[0],facingPos[1]),TopLeft=centred[0],RotatedRight=Dir(rotatedSprite[0],rotatedSprite[1]),PivotMinZ=pivoted.Min(c=>c.Z),PivotMaxZ=pivoted.Max(c=>c.Z),RectangleWidth=(rectangle[1]-rectangle[0]).Length,RectangleHeight=(rectangle[3]-rectangle[0]).Length,
+   NegativeX=new{Right=Dir(negativeX[0],negativeX[1]),Down=Dir(negativeX[0],negativeX[3])},RotateZ=new{Right=Dir(rotateZ[0],rotateZ[1]),Down=Dir(rotateZ[0],rotateZ[3])},Velocity=new{Right=Dir(upward[0],upward[1]),Down=Dir(upward[0],upward[3]),DiagonalDown=Dir(diagonal[0],diagonal[3])}};
+  require(Same3(Dir(square[0],square[1]),new(0,1,0))&&Same3(Dir(square[0],square[3]),new(0,0,-1))&&Math.Abs(Vector3D.DotProduct(Dir(facingPos[0],facingPos[1]),toCam))<1e-6&&Dir(facingPos[0],facingPos[1]).X<-.5,
+   "Sprites: PSA_Square keeps the camera's right/up off-axis (view-plane facing); PSA_FacingCameraPosition turns toward the camera position");
+  require(centred[0].Y<0&&centred[0].Z>0&&Same3(Dir(rotatedSprite[0],rotatedSprite[1]),new(0,0,-1))&&Math.Abs(pivoted.Min(c=>c.Z))<1e-6&&Math.Abs(pivoted.Max(c=>c.Z)-20)<1e-6&&Math.Abs((rectangle[1]-rectangle[0]).Length-20)<1e-6&&Math.Abs((rectangle[3]-rectangle[0]).Length-40)<1e-6,
+   "Sprites: texture top-left on screen top-left (not mirrored), a quarter-turn rotation points the texture's right toward screen-down, PivotOffset Y -0.5 lifts the sprite onto the particle, PSA_Rectangle uses SizeX by SizeY");
+  require(Same3(Dir(negativeX[0],negativeX[1]),new(0,-1,0))&&Same3(Dir(negativeX[0],negativeX[3]),new(0,0,1))&&Same3(Dir(rotateZ[0],rotateZ[1]),new(0,0,1))&&Same3(Dir(rotateZ[0],rotateZ[3]),new(0,1,0))
+   &&Same3(Dir(upward[0],upward[1]),new(0,1,0))&&Same3(Dir(upward[0],upward[3]),new(0,0,-1))&&Same3(Dir(diagonal[0],diagonal[3]),new(-Math.Sqrt(.5),0,-Math.Sqrt(.5))),
+   "Sprites: EPAL_NEGATIVE_X negates both locked axes, EPAL_ROTATE_Z runs the texture's right along the axis and turns about it, PSA_Velocity aligns the texture's up with the (unprojected) velocity");
+  // (p) camera-facing mesh particles (TypeDataMesh CameraFacingOption, bFaceCameraDirectionRatherThanPosition, bApplyParticleRotationAsSpin)
+  string MeshTd(string props)=>"{\"type\":\"ParticleModuleTypeDataMesh\",\"properties\":{\"Mesh\":{\"ObjectPath\":\"/Verification/Mesh.Mesh\"},\"bCameraFacing\":true"+props+"}}";
+  NativeVfx.Particle MeshP(string props,string modules="")=>At(Sys(Emitter("M",Life(2)+(modules.Length>0?","+modules:""),typedata:MeshTd(props))),.5).Single();
+  (Vector3D X,Vector3D Y,Vector3D Z) Axes(NativeVfx.Particle p,Point3D center,NativeVfxScene.View view){var m=NativeVfxScene.MeshOrientation(p,Matrix3D.Identity,center,view);return(new(m.M11,m.M12,m.M13),new(m.M21,m.M22,m.M23),new(m.M31,m.M32,m.M33));}
+  string Facing(string option)=>",\"CameraFacingOption\":\"EMeshCameraFacingOptions::"+option+"\"";var at=new Point3D(0,200,0);
+  var zUp=Axes(MeshP(Facing("XAxisFacing_ZUp")),at,cam);var negYUp=Axes(MeshP(Facing("XAxisFacing_NegativeYUp")),at,cam);var byDirection=Axes(MeshP(Facing("XAxisFacing_ZUp")+",\"bFaceCameraDirectionRatherThanPosition\":true"),at,cam);
+  var velocityAligned=Axes(MeshP(Facing("VelocityAligned_ZAxisFacing"),Module("Velocity","\"StartVelocity\":"+Const(0,0,100))),at,cam);
+  var locked=Axes(MeshP(Facing("LockedAxis_NegativeZAxisFacing")+",\"AxisLockOption\":\"EParticleAxisLock::EPAL_Z\""),at,cam);
+  var spinning=Axes(MeshP(Facing("XAxisFacing_ZUp")+",\"bApplyParticleRotationAsSpin\":true",Module("Rotation","\"StartRotation\":"+Const(.25))),at,cam);var unspun=Axes(MeshP(Facing("XAxisFacing_ZUp"),Module("Rotation","\"StartRotation\":"+Const(.25))),at,cam);
+  var above=new NativeVfxScene.View(new Point3D(0,0,300),new(0,0,-1),new(0,1,0),new(1,0,0));var noUp=Axes(MeshP(Facing("XAxisFacing_NoUp")),new(0,0,0),above);
+  var flat=At(Sys(Emitter("Flat",Life(2)+","+Module("MeshRotation","\"StartRotation\":"+Const(0,0,.25)),typedata:"{\"type\":\"ParticleModuleTypeDataMesh\",\"properties\":{\"Mesh\":{\"ObjectPath\":\"/Verification/Mesh.Mesh\"}}}")),.5).Single();var flatX=NativeVfxScene.MeshOrientation(flat,Matrix3D.Identity,at,cam);
+  results["MeshFacing"]=new{ZUp=zUp,NegativeYUp=negYUp,ByDirection=byDirection,VelocityAligned=velocityAligned,LockedNegativeZ=locked,Spin=spinning,NoSpinFlag=unspun,NoUp=noUp,NotFacingX=new Vector3D(flatX.M11,flatX.M12,flatX.M13)};
+  require(Same3(zUp.X,toCam)&&Same3(zUp.Z,new(0,0,1))&&Same3(negYUp.X,toCam)&&Same3(negYUp.Y,new(0,0,-1))&&Same3(byDirection.X,new(-1,0,0))&&Same3(velocityAligned.X,new(0,0,1))&&Same3(velocityAligned.Z,toCam)&&Same3(locked.X,new(0,0,1))&&Same3(locked.Z,-toCam),
+   "Camera-facing mesh particles: XAxisFacing_ZUp/NegativeYUp turn X toward the camera with Z/-Y up, bFaceCameraDirectionRatherThanPosition faces against the view direction, VelocityAligned keeps X on the velocity and LockedAxis on the lock axis with the named axis toward (negative: away from) the camera");
+  require(Same3(spinning.X,toCam)&&Same3(spinning.Y,new(0,0,-1))&&Same3(unspun.Z,new(0,0,1))&&Same3(noUp.X,new(0,0,1))&&Same3(noUp.Y,new(0,1,0))&&Same3(new(flatX.M11,flatX.M12,flatX.M13),new(0,1,0)),
+   "Camera-facing mesh particles: bApplyParticleRotationAsSpin rolls about X by the sprite rotation (ignored without it), XAxisFacing_NoUp takes the shortest turn, non-facing meshes keep their MeshRotation");
+  // (q) MaxDrawCount: sprite/mesh emitters draw at most that many particles (UE defaults: bUseMaxDrawCount true, 500)
+  var drawLimited=At(Sys(Emitter("Limit",Life(0),burst:5,extra:"\"MaxDrawCount\":2")),1);var undrawn=NativeVfxScene.Undrawn(drawLimited);
+  var unlimited=Sys(Emitter("Unlimited",Life(0),extra:"\"MaxDrawCount\":2,\"bUseMaxDrawCount\":false")).Emitters[0];var plain=Sys(Emitter("Plain",Life(0))).Emitters[0];
+  results["MaxDrawCount"]=new{Live=drawLimited.Count,Undrawn=undrawn.Count,Default=NativeVfx.MaxDrawCount(plain),Disabled=NativeVfx.MaxDrawCount(unlimited)};
+  require(drawLimited.Count==5&&undrawn.Count==3&&NativeVfx.MaxDrawCount(drawLimited[0].Emitter)==2&&NativeVfx.MaxDrawCount(plain)==500&&NativeVfx.MaxDrawCount(unlimited)==int.MaxValue,"MaxDrawCount 2 draws two of five live particles; the default limit is 500 and bUseMaxDrawCount false removes it");
+  // (r) LocationDirect: the particle sits on Location(t) + LocationOffset (through the owner's current transform for world space)
+  string Direct(bool local)=>Emitter("Direct",Life(1)+","+Module("LocationDirect","\"Location\":"+Ramp([0,0,0],[0,0,100])+",\"LocationOffset\":"+Const(10,0,0)+",\"ScaleFactor\":"+Const(1,1,1)),local:local);
+  var directLocal=At(Sys(Direct(true)),.5).Single();var directWorld=At(Sys(Direct(false)),.5,frame:s=>Owner(s,0)).Single();
+  results["LocationDirect"]=new{Local=directLocal.Position,LocalVelocity=directLocal.Velocity,WorldInBirthFrame=directWorld.Position};
+  require(Same3((Vector3D)directLocal.Position,new(10,0,50))&&Math.Abs(directLocal.Velocity.Z-100)<1e-6&&Same3((Vector3D)directWorld.Position,new(110,0,50)),"LocationDirect: halfway through life the particle is at Location(0.5) + offset = (10,0,50) moving 100 cm/s; a world-space one follows the owner's current transform (+100 cm)");
+  // (s) SourceMovement: world-space particles move by SourceMovementScale times the owner's movement; local-space ones do not
+  string Source(bool local)=>Emitter("Source",Life(2)+","+Module("SourceMovement","\"SourceMovementScale\":"+Const(.5,.5,.5)),local:local);
+  var movedWorld=At(Sys(Source(false)),1,frame:s=>Owner(s,0)).Single();var movedLocal=At(Sys(Source(true)),1,frame:s=>Owner(s,0)).Single();
+  results["SourceMovement"]=new{World=movedWorld.Position,Local=movedLocal.Position};
+  require(Same3((Vector3D)movedWorld.Position,new(100,0,0),1e-6)&&Same3((Vector3D)movedLocal.Position,new(0,0,0)),"SourceMovement: a world-space particle moves half of the owner's 200 cm in 1 s; a local-space one is unaffected");
+  // (t) LocationWorldOffset: the offset stays in world space when the owner is turned
+  var worldOffset=At(Sys(Emitter("WorldOffset",Life(2)+","+Module("LocationWorldOffset","\"StartLocation\":"+Const(100,0,0)),local:false)),.5,frame:s=>Owner(0,90)).Single();var placedOffset=Owner(0,90).Transform(worldOffset.Position);
+  results["LocationWorldOffset"]=new{BirthFrame=worldOffset.Position,World=placedOffset};
+  require(Same3((Vector3D)placedOffset,new(100,0,0))&&Same3((Vector3D)worldOffset.Position,new(0,-100,0)),"LocationWorldOffset: +100 cm X in world stays +X when the owner is yawed 90° (emitter frame -Y)");
+  // (u) LocationPrimitiveTriangle: points inside the isosceles triangle (apex +Height/2, base half-width Height*tan(Angle/2)), Thickness on Z
+  string Triangle(double thickness)=>Emitter("Tri",Life(2)+","+Module("LocationPrimitiveTriangle","\"StartOffset\":"+Const(-30,0,0)+",\"Height\":"+Const(50)+",\"Angle\":"+Const(20)+",\"Thickness\":"+Const(thickness)),burst:200);
+  var flatTri=At(Sys(Triangle(0)),.5);var thickTri=At(Sys(Triangle(10)),.5);var halfBase=50*Math.Tan(10*Math.PI/180);
+  bool Inside(NativeVfx.Particle p)=>p.Position.X>=-55-1e-9&&p.Position.X<=-5+1e-9&&Math.Abs(p.Position.Y)<=halfBase*(-5-p.Position.X)/50+1e-9;
+  results["LocationPrimitiveTriangle"]=new{Count=flatTri.Count,MinX=flatTri.Min(p=>p.Position.X),MaxX=flatTri.Max(p=>p.Position.X),MaxY=flatTri.Max(p=>Math.Abs(p.Position.Y)),ThickZ=new{Min=thickTri.Min(p=>p.Position.Z),Max=thickTri.Max(p=>p.Position.Z)}};
+  require(flatTri.Count==200&&flatTri.All(p=>Inside(p)&&p.Position.Z==0)&&thickTri.All(p=>Inside(p)&&Math.Abs(p.Position.Z)<=5)&&thickTri.Max(p=>p.Position.Z)>2&&flatTri.Max(p=>Math.Abs(p.Position.Y))>2,
+   "LocationPrimitiveTriangle: 200 spawns fall inside the 50 cm, 20° triangle offset -30 cm on X, flat with Thickness 0 and within ±5 cm on Z with Thickness 10");
+  // (v) rotation-rate multipliers over life (sprite and mesh): the spawn rate times the curve, integrated in 60 Hz steps
+  var rateLife=At(Sys(Emitter("RateLife",Life(2)+","+Module("RotationRate","\"StartRotationRate\":"+Const(1))+","+Module("RotationRateMultiplyLife","\"LifeMultiplier\":"+Ramp([0],[2])))),1).Single();
+  var meshLife=At(Sys(Emitter("MeshLife",Life(2)+","+Module("MeshRotationRate","\"StartRotationRate\":"+Const(0,0,1))+","+Module("MeshRotationRateMultiplyLife","\"LifeMultiplier\":"+Const(.5,.5,.5)),typedata:mesh)),1).Single();
+  results["RotationRateMultiplyLife"]=new{SpriteTurns=rateLife.Rotation/(2*Math.PI),MeshYaw=meshLife.MeshRotationDeg.Y};
+  require(rateLife.Rotation/(2*Math.PI) is>.5 and<.51&&Math.Abs(meshLife.MeshRotationDeg.Y-180)<1e-6,"RotationRateMultiplyLife: 1 turn/s scaled by a 0 -> 2 ramp over a 2 s life turns 0.5 turns in 1 s (+ one 60 Hz step); MeshRotationRateMultiplyLife 0.5 halves a 1 turn/s yaw to 180°");
+  // (w) MeshMaterial: per-section mesh material overrides (before bOverrideMaterial and the mesh's own materials)
+  var meshMaterial=Sys(Emitter("MeshMaterial",Life(2)+","+Module("MeshMaterial","\"MeshMaterials\":[{\"ObjectPath\":\"/Verification/A_MI.0\"},null]"),typedata:mesh)).Emitters[0];
+  results["MeshMaterial"]=new{Section0=NativeVfx.MeshMaterialOverride(meshMaterial,0),Section1=NativeVfx.MeshMaterialOverride(meshMaterial,1),Section2=NativeVfx.MeshMaterialOverride(meshMaterial,2)};
+  require(NativeVfx.MeshMaterialOverride(meshMaterial,0)=="/Verification/A_MI"&&NativeVfx.MeshMaterialOverride(meshMaterial,1) is null&&NativeVfx.MeshMaterialOverride(meshMaterial,2) is null,"MeshMaterial: the first section takes the module's first material; a null or missing entry keeps the emitter or mesh material");
+  // (n) survey: every module type of every enabled emitter in the systems recorded actors and owner effects use, weighted by recorded
+  // systems and instances; and every emitter that is not drawn, with the reason
   var recorded=new Dictionary<string,int>(StringComparer.Ordinal);
   foreach(var o in data.WorldObjects.Where(o=>o.Kind is "world_object" or "projectile" or "ability_pawn"))if(vfx.ActorFor(o.ClassPath) is { } actor)
    foreach(var c in actor.Components.Where(c=>c.Visible&&c.Type=="ParticleSystemComponent"&&c.Particle is not null))recorded[c.Particle!]=recorded.GetValueOrDefault(c.Particle!)+1;
@@ -157,25 +234,33 @@ static class NativeVfxCoverageVerification
    foreach(var k in new[]{"SmokePuffTemplate","SmokePuffTemplate_FOE"})if(fx.Templates.TryGetValue(k,out var s))recorded[s]=recorded.GetValueOrDefault(s)+uses;
   }
   var table=new Dictionary<string,(string Status,HashSet<string> Systems,int Emitters,int Instances)>(StringComparer.Ordinal);var kinds=new Dictionary<string,int>(StringComparer.Ordinal);var emitters=0;
+  var notDrawn=new Dictionary<string,(int Emitters,int Instances,HashSet<string> Systems)>(StringComparer.Ordinal);
   foreach(var (path,instances) in recorded)
   {
    if(vfx.System(path) is not { } system)continue;var receivers=system.Emitters.Any(e=>e.Modules.Any(m=>(NativeVfx.Text(m,"type")??"").StartsWith("ParticleModuleEventReceiver",StringComparison.Ordinal)));
    foreach(var e in system.Emitters)
    {
     emitters++;kinds[e.Kind]=kinds.GetValueOrDefault(e.Kind)+1;
+    if(e.Kind=="unsupported")
+    {
+     var td=NativeVfx.Field(e.TypeData,"properties");var decal=td.ValueKind==JsonValueKind.Object&&td.TryGetProperty("bIsDecal",out var d)&&d.ValueKind==JsonValueKind.True;var tdType=NativeVfx.Text(e.TypeData,"type")??"";
+     var reason=tdType=="ParticleModuleTypeDataMesh"?$"mesh {NativeVfx.Package(NativeVfx.Text(NativeVfx.Field(td,"Mesh"),"ObjectPath"))} not exported"+(decal?" (VALORANT bIsDecal particle decal: projected onto scene depth, not drawable as a mesh)":""):$"type data {tdType} not drawn";
+     var row=notDrawn.GetValueOrDefault(reason,(0,0,new HashSet<string>(StringComparer.Ordinal)));row.Systems.Add(path);notDrawn[reason]=(row.Emitters+1,row.Instances+instances,row.Systems);
+    }
     foreach(var type in e.Modules.Select(m=>NativeVfx.Text(m,"type")??"").Distinct())
     {
      var baseType=type.EndsWith("_Seeded",StringComparison.Ordinal)?type[..^7]:type;
-     var status=NativeVfx.EvaluatedModules.Contains(baseType)?"evaluated":baseType=="ParticleModuleParameterDynamic"?"material-level (dynamic parameters feed the unexported material graph)":baseType=="ParticleModuleEventGenerator"&&!receivers?"no effect (no event receiver in the system)":"not translated";
+     var status=NativeVfx.EvaluatedModules.Contains(baseType)?"evaluated":NativeVfx.NoEffectModules.TryGetValue(baseType,out var why)?"no effect here: "+why:baseType=="ParticleModuleEventGenerator"&&!receivers?"no effect here: no event receiver in the system":"not translated";
      if(!table.TryGetValue(type,out var row))row=(status,new HashSet<string>(StringComparer.Ordinal),0,0);row.Systems.Add(path);table[type]=(status,row.Systems,row.Emitters+1,row.Instances+instances);
     }
    }
   }
-  var survey=table.OrderBy(x=>x.Value.Status=="evaluated").ThenByDescending(x=>x.Value.Systems.Count).ThenBy(x=>x.Key,StringComparer.Ordinal).Select(x=>new{Module=x.Key,x.Value.Status,Systems=x.Value.Systems.Count,EmitterUses=x.Value.Emitters,RecordedInstanceUses=x.Value.Instances}).ToArray();
-  var untranslated=survey.Where(x=>x.Status=="not translated").Select(x=>x.Module).ToArray();
-  results["Survey"]=new{RecordedSystems=recorded.Count,EnabledEmitters=emitters,EmitterKinds=kinds,Modules=survey,NotTranslated=untranslated};
-  require(recorded.Count>=30&&kinds.GetValueOrDefault("unsupported")==0&&untranslated.All(x=>x is "ParticleModuleLocationBoneSocket" or "ParticleModulePreciseLifetime"),
-   "Coverage survey: every enabled emitter of the recorded systems is a drawn kind (no Beam/AnimTrail/unsupported type data); only LocationBoneSocket (needs the animated skeleton) and VALORANT's PreciseLifetime remain untranslated");
+  var survey=table.OrderBy(x=>x.Value.Status=="evaluated").ThenByDescending(x=>x.Value.Instances).ThenBy(x=>x.Key,StringComparer.Ordinal).Select(x=>new{Module=x.Key,x.Value.Status,Systems=x.Value.Systems.Count,EmitterUses=x.Value.Emitters,RecordedInstanceUses=x.Value.Instances}).ToArray();
+  var untranslated=survey.Where(x=>x.Status=="not translated").Select(x=>x.Module).ToArray();var undrawnRows=notDrawn.OrderByDescending(x=>x.Value.Instances).Select(x=>new{Reason=x.Key,x.Value.Emitters,RecordedInstanceUses=x.Value.Instances,Systems=x.Value.Systems.Count}).ToArray();
+  var weighted=table.Values.Sum(x=>x.Instances);var evaluated=table.Values.Where(x=>x.Status=="evaluated").Sum(x=>x.Instances);
+  results["Survey"]=new{RecordedSystems=recorded.Count,RecordedInstances=recorded.Values.Sum(),EnabledEmitters=emitters,EmitterKinds=kinds,ModuleUsesWeighted=weighted,EvaluatedUsesWeighted=evaluated,Modules=survey,NotTranslated=untranslated,NotDrawn=undrawnRows};
+  require(recorded.Count>=30&&untranslated.Length==0&&notDrawn.Keys.All(k=>k.Contains("bIsDecal",StringComparison.Ordinal)),
+   $"Coverage survey: every module of every enabled emitter in the {recorded.Count} recorded systems is evaluated or has no effect here (stated reason); the only emitters not drawn are VALORANT particle decals ({kinds.GetValueOrDefault("unsupported")} emitters, ParticleCube not exported)");
   stats["Coverage"]=results;
  }
 }
