@@ -24,7 +24,7 @@ internal sealed partial class NativeVfx
  // Fades: the material exposes both FadeIn and FadeOut scalars (Iso's SEQ_X_1P_transition_MAT), which the owning FXC's fade timelines drive.
  // TintVector: the material vector taken as the tint (null: none). RimPower/RimMultiply: the audited materials' "Opacity Rim" parameters
  // (bubble shells: opacity = Multiply x (1 - |N.V|)^Power per mesh vertex; 0 = off).
- internal sealed record Surface(string Key,string Material,string Blend,string Shading,int Width,int Height,byte[] Bgra,double Emissive,double Opacity,Vector3D Tint,bool LuminanceAlpha,string TextureParameter,bool VertexColor=false,bool VertexAlpha=false,bool Fades=false,int FlipColumns=0,int FlipRows=0,string? TintVector=null,double RimPower=0,double RimMultiply=0)
+ internal sealed record Surface(string Key,string Material,string Blend,string Shading,int Width,int Height,byte[] Bgra,double Emissive,double Opacity,Vector3D Tint,bool LuminanceAlpha,string TextureParameter,bool VertexColor=false,bool VertexAlpha=false,bool Fades=false,int FlipColumns=0,int FlipRows=0,string? TintVector=null,double RimPower=0,double RimMultiply=0,double NearOffset=0,double NearFade=0)
  {internal bool Additive=>Blend.Contains("Additive",StringComparison.Ordinal);internal bool Opaque=>Blend.EndsWith("BLEND_Opaque",StringComparison.Ordinal)||Blend.EndsWith("BLEND_Masked",StringComparison.Ordinal);internal bool Unlit=>Shading.EndsWith("MSM_Unlit",StringComparison.Ordinal);}
  // NamedMaterials: the required module's NamedMaterialOverrides resolved through the system's NamedMaterialSlots (mesh section i uses
  // entry i; a sprite uses entry 0). Generates: the (CustomName, event type) pairs of its ParticleModuleEventGenerator; Receives: its
@@ -496,10 +496,10 @@ internal sealed partial class NativeVfx
  readonly Dictionary<string,Surface?> spriteSurfaces=new(StringComparer.Ordinal);
  internal Surface? SpriteSurfaceFor(string? material)
  {
-  if(SurfaceFor(material) is not { } surface||surface.Key!="white"||surface.Opaque)return SurfaceFor(material);if(spriteSurfaces.TryGetValue(material!,out var cached))return cached;
+  if(SurfaceFor(material) is not { } surface||surface.Key!="white"||surface.Opaque)return SurfaceFor(material);var spriteKey=(InAuditContext?"audit|":"")+material;if(spriteSurfaces.TryGetValue(spriteKey,out var cached))return cached;
   var m=materials[material!];var radius=Scalar(m,"Radius")??.5;var density=Scalar(m,"Density")??1;const int n=64;var px=new byte[n*n*4];
   for(var y=0;y<n;y++)for(var x=0;x<n;x++){var dx=(x+.5)/n-.5;var dy=(y+.5)/n-.5;var a=Math.Pow(Math.Clamp(1-Math.Sqrt(dx*dx+dy*dy)/Math.Max(.01,radius),0,1),Math.Max(.05,density));var i=(y*n+x)*4;px[i]=px[i+1]=px[i+2]=255;px[i+3]=(byte)Math.Round(a*255);}
-  return spriteSurfaces[material!]=surface with{Key="radial:"+radius.ToString(CultureInfo.InvariantCulture)+":"+density.ToString(CultureInfo.InvariantCulture),Width=n,Height=n,Bgra=px,LuminanceAlpha=false,TextureParameter="procedural radial falloff (parent default)"};
+  return spriteSurfaces[spriteKey]=surface with{Key="radial:"+radius.ToString(CultureInfo.InvariantCulture)+":"+density.ToString(CultureInfo.InvariantCulture),Width=n,Height=n,Bgra=px,LuminanceAlpha=false,TextureParameter="procedural radial falloff (parent default)"};
  }
  // Masked particle materials whose particle carries an Erode dynamic parameter (Iso's SEQ_X_1P_transitionMasked_MAT): the opacity mask
  // is the colour texture's luminance against Erode (visible where luminance >= Erode). The erosion wiring is inferred from the names; the
@@ -525,12 +525,13 @@ internal sealed partial class NativeVfx
  static readonly string[] VertexAlphaRoles=["/SEQ_X_LightPillar_MAT"];
  internal Surface? SurfaceFor(string? material)
  {
-  if(material is null)return null;if(surfaces.TryGetValue(material,out var cached))return cached;Surface? surface=null;
+  // the audit context (an audited actor being placed) has its own cache: its rules never leak into any other actor's translation
+  if(material is null)return null;var audit=InAuditContext;var cache=audit?auditSurfaces:surfaces;if(cache.TryGetValue(material,out var cached))return cached;Surface? surface=null;
   if(materials.TryGetValue(material,out var m))
   {
-   // audit: a material only the audited agents' actors use (see IsAuditMaterial) takes the audit translation rules below; every other
-   // material translates exactly as before. Graphs that need scene depth are not drawn at all (AuditSuppressed lists why).
-   var audit=!AuditOff&&IsAuditMaterial(material);if(audit&&AuditSuppressed(m) is not null){surfaces[material]=null;return null;}
+   // audit: while an audited actor is placed (InAuditContext) the audit translation rules below apply; everywhere else every material
+   // translates exactly as before. Graphs that need scene depth are not drawn at all (AuditSuppressed lists why).
+   if(audit&&AuditSuppressed(m) is not null){cache[material]=null;return null;}
    var blend=Text(m,"blend")??"EBlendMode::BLEND_Translucent";var shading=Text(m,"shading")??"";var unlit=shading.EndsWith("MSM_Unlit",StringComparison.Ordinal);var opaqueBlend=blend.EndsWith("BLEND_Opaque",StringComparison.Ordinal);
    var textures=Field(m,"textures");var all=textures.ValueKind==JsonValueKind.Object?textures.EnumerateObject().Where(t=>Text(t.Value,"file") is not null).ToList():[];
    // Static switches named <Input>_aToggle (the generic VFX parents) turn a texture input on or off: a disabled input never contributes.
@@ -540,8 +541,10 @@ internal sealed partial class NativeVfx
    string[] prefer=unlit?["Emissive","Diffuse","Albedo","BaseColor","Base Color","Color","Texture","Tex","Glow","Shape","Mask"]:["Albedo","BaseColor","Base Color","Diffuse","Texture","Tex","Color","Emissive","Mask"];
    // audit: vertex-animation data (VAT position/normal textures, e.g. Clove's butterflies) is never a colour, and when every instance
    // texture is such data the parent graph's own defaults are ranked instead.
-   string[] avoid=audit?["Normal","Nrm","_NM","Distort","Noise","Flow","Erode","Erosion","Panner","Ramp","LUT","Alpha","Opacity","Debug","VAT","_Pos_","Position","Velocity"]:["Normal","Nrm","_NM","Distort","Noise","Flow","Erode","Erosion","Panner","Ramp","LUT","Alpha","Opacity","Debug"];
-   int Rank(JsonProperty t){if(avoid.Any(x=>t.Name.Contains(x,StringComparison.OrdinalIgnoreCase)))return 500;var i=Array.FindIndex(prefer,o=>t.Name.Contains(o,StringComparison.OrdinalIgnoreCase));return(i<0?100:i)+(t.Name.Contains("SubUV",StringComparison.OrdinalIgnoreCase)?50:0);}
+   // A matcap is a shading lookup and Black_* a constant input, never the colour; a parent default is ranked by its texture's name, where
+   // "Tex"/"Texture" says nothing about its role (Miks' windup glow: Iris_C_Glowball_TFX, not tex_quads_02).
+   string[] avoid=audit?["Normal","Nrm","_NM","Distort","Noise","Flow","Erode","Erosion","Panner","Ramp","LUT","Alpha","Opacity","Debug","VAT","_Pos_","Position","Velocity","matcap","__referenced__Black"]:["Normal","Nrm","_NM","Distort","Noise","Flow","Erode","Erosion","Panner","Ramp","LUT","Alpha","Opacity","Debug"];
+   int Rank(JsonProperty t){if(avoid.Any(x=>t.Name.Contains(x,StringComparison.OrdinalIgnoreCase)))return 500;var referenced=audit&&t.Name.StartsWith("__referenced__",StringComparison.Ordinal);var i=Array.FindIndex(prefer,o=>!(referenced&&o.StartsWith("Tex",StringComparison.Ordinal))&&t.Name.Contains(o,StringComparison.OrdinalIgnoreCase));return(i<0?100:i)+(t.Name.Contains("SubUV",StringComparison.OrdinalIgnoreCase)?50:0);}
    if(audit&&own.Count>0&&own.All(t=>Rank(t)>=500))pool=all;
    // a material-side flipbook (Rows/Columns scalars) samples its flipbook sheet: prefer a *_FB texture there (inferred from the names)
    var flipbook=Scalar(m,"Columns") is > 1&&Scalar(m,"Rows") is > 0;
@@ -616,6 +619,15 @@ internal sealed partial class NativeVfx
      var (lw,lh,lpx)=Decode(lutFile);
      if(lh<=8&&lw>=8){var row=lh/2;for(var i=0;i<px.Length;i+=4){var g=Math.Max(px[i],Math.Max(px[i+1],px[i+2]))/255.0*(lw-1);var x0=(int)g;var x1=Math.Min(lw-1,x0+1);var f=g-x0;var a0=(row*lw+x0)*4;var a1=(row*lw+x1)*4;for(var ch=0;ch<3;ch++)px[i+ch]=(byte)Math.Round(lpx[a0+ch]*(1-f)+lpx[a1+ch]*f);}key+="+audit-lut:"+lutFile;}
     }
+    // audit: a greyscale silhouette whose material shades it with a matcap (Gekko's goo flipbooks: *_matCap_* textures) takes the matcap's
+    // mean over its sphere disc - the average shading of a rounded blob; the normal-mapped per-pixel lookup is not reproduced. Inferred from
+    // the parameter names.
+    else if(audit&&all.Where(t=>t.Name.Contains("matcap",StringComparison.OrdinalIgnoreCase)).Select(t=>(JsonProperty?)t).FirstOrDefault() is { } capTex&&Text(capTex.Value,"file") is { } capFile&&c.Name!=capTex.Name&&AuditGrey(px))
+    {
+     var (mw,mh,mpx)=Decode(capFile);double r=0,g=0,b=0;var count=0;
+     for(var y=0;y<mh;y++)for(var x=0;x<mw;x++){var dx=(x+.5)/mw-.5;var dy=(y+.5)/mh-.5;if(dx*dx+dy*dy>=.25)continue;var j=(y*mw+x)*4;b+=mpx[j];g+=mpx[j+1];r+=mpx[j+2];count++;}
+     if(count>0){b/=count*255;g/=count*255;r/=count*255;for(var i=0;i<px.Length;i+=4){px[i]=(byte)Math.Round(px[i]*b);px[i+1]=(byte)Math.Round(px[i+1]*g);px[i+2]=(byte)Math.Round(px[i+2]*r);}key+="+audit-matcap:"+capFile;}
+    }
     surface=new(key,material,blend,shading,w,h,px,emissive,opacity,tint,opaqueAlpha,c.Name);
    }
    else if(Scalar(m,"Radius") is { } radius&&!opaqueBlend)
@@ -634,7 +646,10 @@ internal sealed partial class NativeVfx
    // audit: translucent shells with "Opacity Rim" parameters (Gekko's reclaim-orb bubble, Clove's decay bubble) take a per-vertex rim
    // opacity Multiply x (1 - |N.V|)^Power (inferred from the names: the graph's fresnel combination is not exported).
    if(audit&&surface is {Opaque:false}&&Scalar(m,"Opacity Rim Power") is > 0 and var rimPower&&Scalar(m,"Opacity Rim Multiply") is > 0 and var rimMultiply)surface=surface with{RimPower=rimPower,RimMultiply=rimMultiply,Key=surface.Key+"+rim"};
+   // audit: "WPO Shrink when near" (Clove's circle particles): the graph shrinks the particle away within ShrinkOffset + ShrinkFadeLength
+   // of the camera; translated as an opacity fade over that range (a camera-offset bloom card no longer veils the screen up close).
+   if(audit&&surface is not null&&Switch("WPO Shrink when near",false))surface=surface with{NearOffset=Scalar(m,"ShrinkOffset")??100,NearFade=Scalar(m,"ShrinkFadeLength")??100};
   }
-  surfaces[material]=surface;return surface;
+  cache[material]=surface;return surface;
  }
 }

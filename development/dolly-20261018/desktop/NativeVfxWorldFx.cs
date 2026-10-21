@@ -43,9 +43,14 @@ internal sealed partial class NativeVfx
  internal string? FoeVariant(string actorPath,string component){LoadWorldFx();return actorFoe!.TryGetValue(actorPath,out var m)&&m.TryGetValue(component,out var f)?f:null;}
  internal PawnSample[]? PawnTrack(int guid){LoadWorldFx();return pawnTracks!.TryGetValue(guid,out var t)?t:null;}
 
- // ---- the audit material set: materials reachable from the audited actors (components and their mesh slots/overrides, class-default
- // templates, team siblings, effect-container spawners) that no other actor reaches (Iso's and Reyna's are excluded outright). Only these
- // take the audit translation rules, so every other agent's look is unchanged.
+ // ---- audit context: set while an audited actor is placed (NativeVfxScene.World). SurfaceFor applies the audit translation rules only
+ // there, with its own cache, so a material shared with another agent keeps its previous translation on that agent.
+ [ThreadStatic] static bool auditContext;readonly Dictionary<string,Surface?> auditSurfaces=new(StringComparer.Ordinal);
+ internal static bool InAuditContext=>auditContext&&!AuditOff;
+ internal static AuditScope EnterAudit(bool on){var scope=new AuditScope(auditContext);auditContext=on;return scope;}
+ internal readonly struct AuditScope(bool previous):IDisposable{public void Dispose()=>auditContext=previous;}
+ // ---- the audit material set (reporting): materials reachable from the audited actors (components and their mesh slots/overrides,
+ // class-default templates, team siblings, effect-container spawners) that no other actor reaches (Iso's and Reyna's excluded).
  readonly object auditGate=new();HashSet<string>? auditMaterials;
  internal IReadOnlyCollection<string> AuditMaterials=>AuditOff?[]:IsAuditMaterial("")?[]:auditMaterials!;
  internal bool IsAuditMaterial(string material)
@@ -79,6 +84,9 @@ internal sealed partial class NativeVfx
  {
   if(Field(m,"chain").ValueKind==JsonValueKind.Array&&m.GetProperty("chain").EnumerateArray().Any(c=>Text(c,"path")?.EndsWith("/Deadeye_SlowZone_Perimiter_Mat",StringComparison.Ordinal)==true))return "scene-depth intersection outline (Deadeye_SlowZone_Perimiter_Mat)";
   var sw=Field(m,"switches");if(sw.ValueKind==JsonValueKind.Object&&sw.TryGetProperty("Alpha_DepthFade_Reverse_aToggle",out var r)&&r.ValueKind==JsonValueKind.True)return "reverse depth-fade opacity (Alpha_DepthFade_Reverse_aToggle)";
+  // Sage wall's Wall_Extras card: material "Occluder" (Opaque, Unlit, no inputs) writes depth for the wall's effects; drawn it was a
+  // screen-filling white card (inferred from the name and the empty graph inputs).
+  if(Field(m,"chain").ValueKind==JsonValueKind.Array&&m.GetProperty("chain").EnumerateArray().Any(c=>Text(c,"path")?.EndsWith("/Occluder",StringComparison.Ordinal)==true))return "occluder material (depth only)";
   return null;
  }
  // Vectors that are not a particle's tint: decal-only inputs, the enemy (FOE) colour, damaged-state, specular and backface colours.
@@ -105,7 +113,7 @@ internal static partial class NativeVfxScene
  internal static bool InAuditScope(string classPath)=>!NativeVfx.AuditOff&&AuditScope.Any(a=>classPath.Contains(a,StringComparison.Ordinal));
  // Components named *1P (PawnMesh1P, CosmeticCharacterMesh1P, WeaponMesh1P) are the owning player's first-person meshes (bOnlyOwnerSee is
  // set by the native constructors, not serialized): never drawn on a world actor. Inferred from the ShooterGame 1P/3P naming.
- internal static bool FirstPersonOnly(NativeVfx.Component c)=>!NativeVfx.AuditOff&&c.Name.EndsWith("1P",StringComparison.Ordinal);
+ internal static bool FirstPersonOnly(NativeVfx.Actor actor,NativeVfx.Component c)=>InAuditScope(actor.Path)&&c.Name.EndsWith("1P",StringComparison.Ordinal);
  // Verification only (--capture-native-shots "only"/"explode"): keep only the world parts whose source passes.
  internal static Func<string,bool>? SourceFilter;
  // Viewer relation of the audited actor being placed (null outside the audit scope or when unknown); read by TeamFactor.
@@ -115,9 +123,15 @@ internal static partial class NativeVfxScene
  // relation: unchanged.
  static Vector3D TeamFactor(NativeVfx.Emitter e,NativeVfx.Surface s)
  {
-  if(relation is not { } ally||NativeVfx.TeamColorOf(e) is not { } team||!NativeVfx.LoadBundled().IsAuditMaterial(s.Material)||!NativeVfx.LoadBundled().HasTeamColor(s.Material))return new(1,1,1);
+  if(relation is not { } ally||NativeVfx.TeamColorOf(e) is not { } team||!NativeVfx.LoadBundled().HasTeamColor(s.Material))return new(1,1,1);
   var c=ally?team.Ally:team.Enemy;return s.TintVector=="TeamColor"?new(c.X/Math.Max(1e-6,s.Tint.X),c.Y/Math.Max(1e-6,s.Tint.Y),c.Z/Math.Max(1e-6,s.Tint.Z)):c;
  }
+
+ // Surface.NearOffset/NearFade (audit "WPO Shrink when near"): opacity over the distance from the camera after the particle's camera offset.
+ static double NearFactor(NativeVfx.Surface s,Point3D center,Point3D eye,double cameraOffset)=>Math.Clamp(((center-eye).Length-cameraOffset-s.NearOffset)/Math.Max(1,s.NearFade),0,1);
+ // A sprite whose colour is a flipbook sheet the material lays out itself (texture named *Flipbook*, no Rows/Columns parameters and no
+ // Cascade sub-images): the layout is in the unexported graph, so drawing it would show the whole sheet (Gekko's reclaim-orb goo splash).
+ static bool UnlaidFlipbook(NativeVfx.Particle p)=>p.Columns*p.Rows==1&&p.Surface is {FlipColumns:0} s&&s.TextureParameter.Contains("Flipbook",StringComparison.OrdinalIgnoreCase);
 
  // ---- recorded impacts. Each projectile's impact, one-to-one in launch order. Candidates (same agent, compatible effect context) are the
  // world objects created during the flight (up to 500 ms after the projectile's end) and a projectile that takes over exactly when this one
@@ -128,13 +142,13 @@ internal static partial class NativeVfxScene
  static readonly object impactGate=new();static AbilityData? impactData;static Dictionary<int,AbilityData.Object>? impacts;
  static AbilityData.Object? AssignedImpact(AbilityData data,AbilityData.Object projectile)
  {
-  if(NativeVfx.AuditOff)return data.WorldObjects.Where(o=>o.Kind=="world_object"&&Agent(o.ClassPath)==Agent(projectile.ClassPath)&&o.StartMs>=projectile.StartMs&&o.StartMs<=projectile.EndMsExclusive+500&&(projectile.ContextCharacterGuid==0||o.ContextCharacterGuid==0||o.ContextCharacterGuid==projectile.ContextCharacterGuid)).OrderBy(o=>o.StartMs).FirstOrDefault();
+  if(!InAuditScope(projectile.ClassPath))return data.WorldObjects.Where(o=>o.Kind=="world_object"&&Agent(o.ClassPath)==Agent(projectile.ClassPath)&&o.StartMs>=projectile.StartMs&&o.StartMs<=projectile.EndMsExclusive+500&&(projectile.ContextCharacterGuid==0||o.ContextCharacterGuid==0||o.ContextCharacterGuid==projectile.ContextCharacterGuid)).OrderBy(o=>o.StartMs).FirstOrDefault();
   lock(impactGate){if(!ReferenceEquals(impactData,data)||impacts is null){impacts=AssignImpacts(data);impactData=data;}return impacts.TryGetValue(projectile.ActorGuid,out var o)?o:null;}
  }
  static Dictionary<int,AbilityData.Object> AssignImpacts(AbilityData data)
  {
   var result=new Dictionary<int,AbilityData.Object>();var claimed=new HashSet<int>();
-  foreach(var p in data.WorldObjects.Where(o=>o.Kind=="projectile").OrderBy(o=>o.StartMs).ThenBy(o=>o.ActorGuid))
+  foreach(var p in data.WorldObjects.Where(o=>o.Kind=="projectile"&&InAuditScope(o.ClassPath)).OrderBy(o=>o.StartMs).ThenBy(o=>o.ActorGuid))
   {
    var agent=Agent(p.ClassPath);
    var candidates=data.WorldObjects.Where(o=>o.ActorGuid!=p.ActorGuid&&!claimed.Contains(o.ActorGuid)&&Agent(o.ClassPath)==agent&&(p.ContextCharacterGuid==0||o.ContextCharacterGuid==0||o.ContextCharacterGuid==p.ContextCharacterGuid)
@@ -191,7 +205,7 @@ internal static partial class NativeVfxScene
  // remote_character_movement: capsule centre and yaw), linearly interpolated, yaw by the shortest arc; null without a track.
  internal static Func<double,Matrix3D>? PawnPath(NativeVfx vfx,AbilityData.Object o)
  {
-  if(NativeVfx.AuditOff||o.Kind!="ability_pawn"||vfx.PawnTrack(o.ActorGuid) is not {Length:>0} track)return null;var times=track.Select(x=>(double)x.TimeMs).ToArray();
+  if(!InAuditScope(o.ClassPath)||o.Kind!="ability_pawn"||vfx.PawnTrack(o.ActorGuid) is not {Length:>0} track)return null;var times=track.Select(x=>(double)x.TimeMs).ToArray();
   return s=>
   {
    var t=o.StartMs+s*1000;var i=Array.BinarySearch(times,t);if(i<0)i=~i-1;i=Math.Clamp(i,0,track.Length-1);var j=Math.Min(track.Length-1,i+1);var a=track[i];var b=track[j];
@@ -204,10 +218,10 @@ internal static partial class NativeVfxScene
  // blueprint swaps that component's template for viewers allied with the owner (inferred from the property name; the CDO component holds
  // the template everyone else sees).
  // Enemy viewers see the component's enemy-coloured sibling system when the bundle pairs one (Sova's shock trail/AOE *_FOE_VFX).
- internal static string? TeamTemplate(NativeVfx vfx,NativeVfx.Actor actor,NativeVfx.Component c,bool? ally)=>NativeVfx.AuditOff?null:ally==false?vfx.FoeVariant(actor.Path,c.Name):AllyTemplate(actor,c,ally);
+ internal static string? TeamTemplate(NativeVfx vfx,NativeVfx.Actor actor,NativeVfx.Component c,bool? ally)=>!InAuditScope(actor.Path)?null:ally==false?vfx.FoeVariant(actor.Path,c.Name):AllyTemplate(actor,c,ally);
  internal static string? AllyTemplate(NativeVfx.Actor actor,NativeVfx.Component c,bool? ally)
  {
-  if(ally!=true||NativeVfx.AuditOff)return null;var key=Norm(c.Name);foreach(var (k,v) in actor.Templates)if(k.StartsWith("Ally ",StringComparison.Ordinal)&&Norm(k[5..])==key)return v;return null;
+  if(ally!=true||!InAuditScope(actor.Path))return null;var key=Norm(c.Name);foreach(var (k,v) in actor.Templates)if(k.StartsWith("Ally ",StringComparison.Ordinal)&&Norm(k[5..])==key)return v;return null;
   static string Norm(string s)=>s.Replace("_GEN_VARIABLE","",StringComparison.Ordinal).Replace("_","",StringComparison.Ordinal).Replace(" ","",StringComparison.Ordinal).ToLowerInvariant();
  }
 

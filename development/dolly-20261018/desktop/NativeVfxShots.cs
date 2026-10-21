@@ -10,7 +10,7 @@ namespace ValorantMvm;
 // ("eye"/"target", app native centimetres) or a recorded actor ("guid", "offset_ms" from its start, "distance", "azimuth"/"elevation" in
 // degrees, "lift" cm above the actor): the actor's position comes from its recorded spawn, its recorded pawn track or its inferred flight.
 // shots-resolved.json in the output repeats every shot with its explicit eye/target/time and lists the native sources drawn.
-// "auto": true (actor shots) tries eight azimuths at two elevations and two distances and keeps the camera where switching the native
+// "auto": true (actor shots) tries four azimuths (90° apart) at two elevations and keeps the camera where switching the native
 // effects off changes the most pixels (the effect is in view, not behind a wall). "only": a substring every drawn native source must
 // contain (isolation). "explode": true also saves one frame per drawn source (<name>-e<k>.png; each key is listed in shots-resolved.json).
 static class NativeVfxShots
@@ -42,7 +42,7 @@ static class NativeVfxShots
    var at=ActorAt(data,vfx,o,t);var aim=new Point3D(at.X,at.Y,at.Z+Num(x,"lift",40));var az=Num(x,"azimuth",35)*Math.PI/180;var el=Num(x,"elevation",25)*Math.PI/180;var dist=Num(x,"distance",500);
    Point3D Orbit(double a,double e,double d)=>aim+new Vector3D(Math.Cos(a)*Math.Cos(e)*d,Math.Sin(a)*Math.Cos(e)*d,Math.Sin(e)*d);
    var auto=x.TryGetProperty("auto",out var au)&&au.ValueKind==JsonValueKind.True;
-   var candidates=auto?(from d in new[]{dist,dist*.6} from e in new[]{el,el+25*Math.PI/180} from k in Enumerable.Range(0,8) select Orbit(az+k*Math.PI/4,e,d)).ToArray():[];
+   var candidates=auto?(from e in new[]{el,el+25*Math.PI/180} from k in Enumerable.Range(0,4) select Orbit(az+k*Math.PI/2,e,dist)).ToArray():[];
    shots.Add(new(name,t,Orbit(az,el,dist),aim,fov,traced,candidates,only,explode));
   }
   var sandbox=Path.Combine(root,"sandbox");var store=new CineProjectStore(Path.Combine(sandbox,"Projects"),Path.Combine(sandbox,"recent-projects.json"));Keybinds.StorageFolder=Path.Combine(sandbox,"keybinds");RenderSettings.OutputFolder=Path.Combine(root,"renders");RenderSettings.OpenFolderWhenDone=false;

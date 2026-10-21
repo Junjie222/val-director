@@ -23,9 +23,10 @@ static class NativeVfxAudit
   if(system.Disabled>0)missing.Add($"{name}: {system.Disabled} emitter(s) disabled in the asset (not a gap)");
   foreach(var e in system.Emitters)
   {
-   if(e.Kind=="unsupported"){var td=NativeVfx.Text(e.TypeData,"type")??"";missing.Add($"{name}/{e.Name}: {(td=="ParticleModuleTypeDataMesh"?$"mesh {e.Mesh??NativeVfx.Package(NativeVfx.Text(NativeVfx.Field(NativeVfx.Field(e.TypeData,"properties"),"Mesh"),"ObjectPath"))?.Split('/')[^1]} not bundled (engine ParticleCube: a projected decal volume)":td.Replace("ParticleModuleTypeData","")+" emitter (not drawn by the evaluator)")}");continue;}
-   if(e.Material is { } m&&vfx.MaterialData(m) is { } md&&NativeVfx.AuditSuppressed(md) is { } why&&vfx.IsAuditMaterial(m)){missing.Add($"{name}/{e.Name}: {why}");continue;}
+   if(e.Kind=="unsupported"){var td=NativeVfx.Text(e.TypeData,"type")??"";missing.Add($"{name}/{e.Name}: {(td=="ParticleModuleTypeDataMesh"?$"mesh {e.Mesh??NativeVfx.Package(NativeVfx.Text(NativeVfx.Field(NativeVfx.Field(e.TypeData,"properties"),"Mesh"),"ObjectPath"))?.Split('/')[^1]} not bundled{((e.Mesh??NativeVfx.Text(NativeVfx.Field(NativeVfx.Field(e.TypeData,"properties"),"Mesh"),"ObjectPath")??"").Contains("ParticleCube",StringComparison.Ordinal)?" (engine ParticleCube: a projected decal volume)":" (export missing)")}":td.Replace("ParticleModuleTypeData","")+" emitter (not drawn by the evaluator)")}");continue;}
+   if(e.Material is { } m&&vfx.MaterialData(m) is { } md&&NativeVfx.AuditSuppressed(md) is { } why){missing.Add($"{name}/{e.Name}: {why}");continue;}
    if(e.Kind!="mesh"&&vfx.SurfaceFor(e.Material) is null){missing.Add($"{name}/{e.Name}: material {e.Material?.Split('/')[^1]??"(none)"} not bundled");continue;}
+   if(e.Kind!="mesh"&&vfx.SpriteSurfaceFor(e.Material) is {FlipColumns:0} sf&&sf.TextureParameter.Contains("Flipbook",StringComparison.OrdinalIgnoreCase)&&NativeVfx.Num(e.Required,"SubImages_Horizontal",1)*NativeVfx.Num(e.Required,"SubImages_Vertical",1)<=1){missing.Add($"{name}/{e.Name}: material-side flipbook whose layout is in the unexported graph");continue;}
    drawn++;
   }
   return(drawn,missing);
@@ -33,6 +34,7 @@ static class NativeVfxAudit
  internal static List<ClassStatus> Classify(NativeVfx vfx,AbilityData data)
  {
   var match=MatchData.LoadBundled();var list=new List<ClassStatus>();
+  using var context=NativeVfx.EnterAudit(true);
   foreach(var g in data.WorldObjects.Where(o=>o.Kind is "world_object" or "projectile" or "ability_pawn"&&NativeVfxScene.InAuditScope(o.ClassPath)).GroupBy(o=>o.ClassPath).OrderBy(g=>g.Key,StringComparer.Ordinal))
   {
    var drawn=new List<string>();var missing=new List<string>();var inferred=new List<string>();var first=g.First();var agent=first.ClassPath.Split("/Characters/")[1].Split('/')[0];
@@ -49,7 +51,7 @@ static class NativeVfxAudit
    {
     if(c.Particle is null&&c.Mesh is null)continue;
     if(!c.Visible){missing.Add($"{c.Name}: hidden in the class defaults (not a gap)");continue;}
-    if(NativeVfxScene.FirstPersonOnly(c)){missing.Add($"{c.Name}: owner-only first-person mesh (not a gap)");continue;}
+    if(NativeVfxScene.FirstPersonOnly(actor,c)){missing.Add($"{c.Name}: owner-only first-person mesh (not a gap)");continue;}
     if(c.Mesh?.StartsWith("/Game/TEMPASSETS/",StringComparison.Ordinal)==true)continue;
     if(c.Type=="ParticleSystemComponent")
     {
@@ -86,7 +88,7 @@ static class NativeVfxAudit
  static readonly string[] Rules=[
   "Owner of an actor whose agent two players play: the actor it follows from (assigned impact, channel hand-over within 60 ms, an earlier live actor within 150 cm), else the recorded equipment interval of the same ability slot active at the launch (or ended <= 1.5 s before).",
   "ParticleModuleTeamColor on audited materials with a TeamColor parameter: the module's BaseColor (owner's team) or DefaultEnemyColor by viewer relation.",
-  "Audited materials only: VAT/position textures are never a colour; decal, FOE, damaged, specular, backface and dissolve vectors are not the tint; a material whose only colour source is a gradient LUT maps its grey mask through it; Opacity Rim parameters give a per-vertex rim opacity; scene-depth outline and reverse depth-fade materials are not drawn.",
+  "Audited materials only: VAT/position textures are never a colour; decal, FOE, damaged, specular, backface and dissolve vectors are not the tint; a material whose only colour source is a gradient LUT maps its grey mask through it; Opacity Rim parameters give a per-vertex rim opacity; scene-depth outline, reverse depth-fade and occluder materials are not drawn; matcaps and Black_* inputs are never the colour, a greyscale silhouette takes its matcap's view-facing colour; parent defaults are not ranked on 'Tex' in their texture names; 'WPO Shrink when near' fades the particle near the camera; a sprite on a material-side flipbook without a layout is not drawn.",
   "Effect containers named by class defaults or blueprint components play at moments inferred from their property names; spawn/lifetime containers follow the actor, destruction ones stay where it ended."];
  internal static void Write(string file)
  {
@@ -118,24 +120,35 @@ static class NativeVfxAudit
    Require(Owner(6224)==8&&Owner(6346)==8&&Owner(6364)==8&&Owner(6262)==8,"Dizzy 235134: recorded E equip of player 8; orb spawner, reclaim orb and plasma shots follow");
    Require(Owner(8352)==1&&Owner(8482)==1&&Owner(8882)==8&&Owner(9010)==8,"Thrash (player 1) and Wingman (player 8) own their reclaim orbs");
    Require(Owner(10830)==8,"An effect context naming another agent (the target) is not taken as the owner");
-   // (3) material isolation: every material outside the audit set translates exactly as with the audit off
+   // (3) isolation: outside the audit context every material translates exactly as with MVM_AUDIT_OFF=1, and every non-audited actor's
+   // world parts are byte-identical with the audit on and off
    var off=Environment.GetEnvironmentVariable("MVM_AUDIT_OFF");NativeVfx before;
    Environment.SetEnvironmentVariable("MVM_AUDIT_OFF","1");try{before=new NativeVfx(NativeVfx.DataDirectory);foreach(var m in vfx.MaterialPaths)before.SurfaceFor(m);}finally{Environment.SetEnvironmentVariable("MVM_AUDIT_OFF",off);}
-   var audit=vfx.AuditMaterials;var same=0;var changed=new List<string>();
-   foreach(var m in vfx.MaterialPaths)
+   static bool Same(NativeVfx.Surface? a,NativeVfx.Surface? b)=>a is null&&b is null||a is not null&&b is not null&&a.Key==b.Key&&a.Bgra.AsSpan().SequenceEqual(b.Bgra)&&a.Tint==b.Tint&&a.Emissive==b.Emissive&&a.Opacity==b.Opacity&&a.Blend==b.Blend&&a.RimMultiply==b.RimMultiply;
+   var outside=vfx.MaterialPaths.Count(m=>Same(vfx.SurfaceFor(m),before.SurfaceFor(m)));List<string> inContext;using(NativeVfx.EnterAudit(true))inContext=vfx.MaterialPaths.Where(m=>!Same(vfx.SurfaceFor(m),before.SurfaceFor(m))).Select(m=>m.Split('/')[^1]).ToList();
+   Require(outside==vfx.MaterialPaths.Count,"Outside the audit context every material translates byte-identically to MVM_AUDIT_OFF=1");
+   var sampleTimes=new long[]{50818,235600,370617,512500,709757,912500};var otherParts=0;
+   foreach(var t in sampleTimes)
    {
-    var a=vfx.SurfaceFor(m);var b=before.SurfaceFor(m);var equal=a is null&&b is null||a is not null&&b is not null&&a.Key==b.Key&&a.Bgra.AsSpan().SequenceEqual(b.Bgra)&&a.Tint==b.Tint&&a.Emissive==b.Emissive&&a.Opacity==b.Opacity&&a.Blend==b.Blend&&a.RimMultiply==b.RimMultiply;
-    if(audit.Contains(m)){if(!equal)changed.Add(m.Split('/')[^1]);}else if(equal)same++;else throw new InvalidOperationException("Failed: material outside the audit set changed: "+m);
+    var frame=new ReplayFrame(t,new CameraPose(5000,0,800,0,-10,0,80),0,0,false,false,"audit");static bool Other(NativeVfxScene.Part p)=>!NativeVfxScene.InAuditScope(p.Source.Split(' ')[0]);
+    var on=NativeVfxScene.World(frame).Where(Other).ToList();IReadOnlyList<NativeVfxScene.Part> offParts;Environment.SetEnvironmentVariable("MVM_AUDIT_OFF","1");try{offParts=NativeVfxScene.World(frame);}finally{Environment.SetEnvironmentVariable("MVM_AUDIT_OFF",off);}
+    otherParts+=on.Count;Require(Signature(on)==Signature(offParts.Where(Other).ToList()),$"{t} ms: every non-audited actor's native parts are byte-identical with the audit off ({on.Count} parts)");
    }
-   stats["MaterialIsolation"]=new{Materials=vfx.MaterialPaths.Count,AuditSet=audit.Count,UnchangedOutside=same,ChangedInAuditSet=changed};
-   Require(same==vfx.MaterialPaths.Count-audit.Count,"Every material outside the audit set translates byte-identically to MVM_AUDIT_OFF=1");
-   Require(audit.All(m=>!m.Contains("/Characters/Sequoia/",StringComparison.Ordinal)&&!m.Contains("/Characters/Vampire/",StringComparison.Ordinal)&&!m.Contains("/Smonk/S0/VFX/E/",StringComparison.Ordinal)),"No Iso, Reyna or Clove smoke material is in the audit set");
-   // (4) the audit material rules on their named cases
+   stats["Isolation"]=new{Materials=vfx.MaterialPaths.Count,AuditSetOnly=vfx.AuditMaterials.Count,ChangedInAuditContext=inContext,SampleTimes=sampleTimes,NonAuditParts=otherParts};
+   // (4) the audit material rules on their named cases (audit context)
    const string butterfly="/Game/Characters/Smonk/S0/VFX/_Shared/Materials/SMO_Butterfly-VAT_Continuous_V2_MI";
-   Require(vfx.SurfaceFor(butterfly) is { } bf&&!bf.TextureParameter.Contains("VAT",StringComparison.Ordinal)&&before.SurfaceFor(butterfly)?.TextureParameter.Contains("VAT",StringComparison.Ordinal)==true,"Clove's butterflies take their colour texture, not the VAT position data");
-   Require(vfx.SurfaceFor("/Game/Characters/AggroBot/S0/VFX/_Materials/MI_C/Aggrobot_Perimeter_ring_inst") is null&&vfx.SurfaceFor("/Game/VFX/Materials/2_UD_AllyShadow_MI") is null,"The scene-depth perimeter outline and the reverse depth-fade shadow card are not drawn as solid shapes");
-   Require(vfx.SurfaceFor("/Game/Characters/Smonk/S0/VFX/Q/Materials/SMO_Q_Projectile_Trail_MAT")?.Key.Contains("audit-lut",StringComparison.Ordinal)==true,"Clove's decay trail maps its mask through its gradient LUT");
-   Require(vfx.SurfaceFor("/Game/Characters/AggroBot/S0/VFX/_Materials/BlobSphereWPO_MI") is {RimMultiply:>0}&&vfx.SurfaceFor("/Game/Characters/Smonk/S0/VFX/Q/Materials/SMO_Q_Bubble_MI") is {RimMultiply:>0},"Bubble shells take the rim opacity of their Opacity Rim parameters");
+   using(NativeVfx.EnterAudit(true))
+   {
+    Require(vfx.SurfaceFor(butterfly) is { } bf&&!bf.TextureParameter.Contains("VAT",StringComparison.Ordinal)&&before.SurfaceFor(butterfly)?.TextureParameter.Contains("VAT",StringComparison.Ordinal)==true,"Clove's butterflies take their colour texture, not the VAT position data");
+    Require(vfx.SurfaceFor("/Game/Characters/AggroBot/S0/VFX/_Materials/MI_C/Aggrobot_Perimeter_ring_inst") is null&&vfx.SurfaceFor("/Game/VFX/Materials/2_UD_AllyShadow_MI") is null,"The scene-depth perimeter outline and the reverse depth-fade shadow card are not drawn as solid shapes");
+    Require(vfx.SurfaceFor("/Game/Characters/Smonk/S0/VFX/Q/Materials/SMO_Q_Projectile_Trail_MAT")?.Key.Contains("audit-lut",StringComparison.Ordinal)==true,"Clove's decay trail maps its mask through its gradient LUT");
+    Require(vfx.SurfaceFor("/Game/Characters/AggroBot/S0/VFX/_Materials/BlobSphereWPO_MI") is {RimMultiply:>0}&&vfx.SurfaceFor("/Game/Characters/Smonk/S0/VFX/Q/Materials/SMO_Q_Bubble_MI") is {RimMultiply:>0},"Bubble shells take the rim opacity of their Opacity Rim parameters");
+    Require(vfx.SurfaceFor("/Game/Characters/Thorne/S0/VFX/Materials/Occluder") is null,"Sage's wall occluder card (depth-only material) is not drawn");
+    Require(vfx.SurfaceFor("/Game/Characters/Smonk/S0/VFX/Q/Materials/SMO_CircleParticle_Light_DistanceCheck_MI") is {NearFade:>0},"Clove's camera-offset bloom card fades within its shrink-when-near distance");
+    Require(vfx.SurfaceFor("/Game/Characters/Iris/S0/VFX/C/Materials/IRIS_C_BasicExplosionLarge_MI")?.TextureParameter.Contains("Glowball",StringComparison.Ordinal)==true,"Miks' windup glow takes its glow-ball texture, not the quads sheet");
+    Require(vfx.SurfaceFor("/Game/Characters/AggroBot/S0/VFX/_Materials/AggroBot_FB_Grayscale_MAT") is { } fb&&!fb.TextureParameter.Contains("matcap",StringComparison.OrdinalIgnoreCase),"A matcap is never taken as the colour texture (Gekko's goo flipbook)");
+   }
+   Require(vfx.SurfaceFor("/Game/VFX/Materials/2_UD_AllyShadow_MI") is not null,"A shared material keeps its previous translation outside the audit context (2_UD_AllyShadow_MI)");
    // (5) team variants by viewer: the owner's team sees the ally templates and team colour, the other team the FOE ones
    var dizzy=data.WorldObjects.First(o=>o.ActorGuid==6224);var tDeploy=dizzy.StartMs+300;
    ReplayFrame Frame(long t,int povGuid)=>new(t,new CameraPose(dizzy.LocationCm.X+300,dizzy.LocationCm.Y,dizzy.LocationCm.Z+200,180,-20,0,80),0,0,false,false,"audit"){Pov=PovKind.CameraAndWeapon,PovCharacterGuid=povGuid};
@@ -143,9 +156,9 @@ static class NativeVfxAudit
    Require(allyView.Any(p=>p.Source.Contains("/Aggrobot_E_bubbleForm / ",StringComparison.Ordinal))&&!allyView.Any(p=>p.Source.Contains("bubbleForm_FOE",StringComparison.Ordinal)),"Dizzy's deploy bubble: the owner's team sees the ally template");
    Require(enemyView.Any(p=>p.Source.Contains("bubbleForm_FOE",StringComparison.Ordinal)),"Dizzy's deploy bubble: the other team sees the FOE template");
    var orb=data.WorldObjects.First(o=>o.ActorGuid==6364);var tOrb=orb.StartMs+3000;
-   System.Numerics.Vector3 Light(IReadOnlyList<NativeVfxScene.Part> parts)=>parts.Where(p=>p.Source.Contains("GameObject_Aggrobot_Reclaim_Orb_Turret",StringComparison.Ordinal)&&p.Surface.Material.EndsWith("/FakeLight_MAT",StringComparison.Ordinal)).Select(p=>p.Emission).Aggregate(System.Numerics.Vector3.Zero,(a,b)=>a+b);
+   System.Numerics.Vector3 Light(IReadOnlyList<NativeVfxScene.Part> parts)=>parts.Where(p=>p.Source.Contains("GameObject_Aggrobot_Reclaim_Orb_Turret",StringComparison.Ordinal)&&p.Surface.Material.EndsWith("/BlobSphereWPO_MI",StringComparison.Ordinal)).Select(p=>p.Emission).Aggregate(System.Numerics.Vector3.Zero,(a,b)=>a+b);
    var allyLight=Light(NativeVfxScene.World(Frame(tOrb,match.Players[8].CharacterGuid)));var enemyLight=Light(NativeVfxScene.World(Frame(tOrb,match.Players[0].CharacterGuid)));stats["OrbTeamLight"]=new{Ally=new[]{allyLight.X,allyLight.Y,allyLight.Z},Enemy=new[]{enemyLight.X,enemyLight.Y,enemyLight.Z}};
-   Require(allyLight.Z>allyLight.X&&enemyLight.X>enemyLight.Z,"Reclaim-orb fake light takes the TeamColor module's ally (blue) or enemy (red) colour");
+   Require(allyLight.Z>allyLight.X&&enemyLight.X>enemyLight.Z,"Reclaim-orb bubble shell takes the TeamColor module's ally (blue) or enemy (red) colour");
    // (6) Jett's smoke ball: the projectile's play-until-trigger effect container follows the inferred flight
    var smoke=data.WorldObjects.Where(o=>o.ClassPath.EndsWith("/Projectile_Wushu_4_Smoke",StringComparison.Ordinal)&&NativeVfxScene.ImpactFor(data,o) is not null).OrderBy(o=>o.StartMs).First();var impact=NativeVfxScene.ImpactFor(data,smoke)!;
    var tMid=smoke.StartMs+(impact.StartMs-smoke.StartMs)/2;var ball=NativeVfxScene.World(Frame(tMid,-1)).Where(p=>p.Source.Contains("Wushu_4_SmokeBall_Proj",StringComparison.Ordinal)).ToList();
@@ -169,7 +182,7 @@ static class NativeVfxAudit
      var t=o.Kind=="projectile"?o.StartMs+(NativeVfxScene.ImpactFor(data,o)!.StartMs-o.StartMs)/2:o.Kind=="ability_pawn"?o.StartMs+Math.Min(1500,(o.EndMsExclusive-o.StartMs)/2):o.StartMs+Math.Min(700,(o.EndMsExclusive-o.StartMs)/2);
      var at=NativeVfxShots.ActorAt(data,vfx,o,t);var target=new Point3D(at.X,at.Y,at.Z+(o.Kind=="world_object"?40:0));var dist=o.Kind=="projectile"?260:c.ClassPath.Contains("Patch_",StringComparison.Ordinal)||c.ClassPath.Contains("Wall",StringComparison.Ordinal)||c.ClassPath.Contains("Explosion",StringComparison.Ordinal)?700:350;
      var best=(Eye:new Point3D(),Changed:-1,On:Array.Empty<byte>(),Off:Array.Empty<byte>(),W:0,H:0,Parts:0,Sources:Array.Empty<string>());
-     foreach(var (az,el) in from e in new[]{20.0,50.0} from a in Enumerable.Range(0,8) select(a*45.0,e))
+     foreach(var (az,el) in from e in new[]{25.0,55.0} from a in Enumerable.Range(0,3) select(a*120.0+30,e))
      {
       var eye=target+new Vector3D(Math.Cos(az*Math.PI/180)*Math.Cos(el*Math.PI/180)*dist,Math.Sin(az*Math.PI/180)*Math.Cos(el*Math.PI/180)*dist,Math.Sin(el*Math.PI/180)*dist);
       w.SetFreePoseForChecks(ReynaKitVerification.LookAt(eye,target,70));Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_OFF",null);w.SeekTo(t);await Settle();var on=await w.Gpu.CaptureGpuPixelsAsync();var parts=w.Gpu.LastNativeVfxParts;var sources=w.Gpu.LastNativeVfxSources.Where(s=>s.StartsWith(c.ClassPath+" ",StringComparison.Ordinal)).ToArray();

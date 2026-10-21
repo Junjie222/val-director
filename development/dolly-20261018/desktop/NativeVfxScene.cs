@@ -68,7 +68,7 @@ internal static partial class NativeVfxScene
    else if(PawnPath(vfx,o) is { } path){at=path;basis="recorded pawn movement track";}
    else{var m=Trs((Vector3D)Ue(o.LocationCm),new(o.PitchDeg,o.YawDeg,o.RollDeg),new(1,1,1));at=_=>m;basis="recorded spawn transform";}
    var ally=Ally(o,frame);notes?.Add($"{o.ClassPath} #{o.ActorGuid}: {basis}; viewer {(ally is null?"relation unknown (CDO materials)":ally.Value?"ally":"enemy")}");
-   relation=InAuditScope(o.ClassPath)?ally:null;
+   relation=InAuditScope(o.ClassPath)?ally:null;using var auditScope=NativeVfx.EnterAudit(InAuditScope(o.ClassPath));
    AddActor(parts,vfx,actor,new(at,age,stop,o.ActorGuid,o.ClassPath),active,eye,false,ally);
    if(InAuditScope(o.ClassPath))AddWorldFx(parts,vfx,actor,o,at,age,stop,ally,eye,notes);
    relation=null;
@@ -138,7 +138,7 @@ internal static partial class NativeVfxScene
   var byName=actor.Components.ToDictionary(c=>c.Name,StringComparer.Ordinal);
   Matrix3D Local(NativeVfx.Component c,int depth=0)
   {var m=Trs(c.Location,c.RotationDeg,c.Scale);if(depth<8&&c.Parent is { } p&&byName.TryGetValue(p,out var parent))m.Append(Local(parent,depth+1));return m;}
-  foreach(var c in actor.Components.Where(c=>c.Visible&&(pov||!FirstPersonOnly(c))))
+  foreach(var c in actor.Components.Where(c=>c.Visible&&(pov||!FirstPersonOnly(actor,c))))
   {
    var local=Local(c);
    // A particle component that does not auto-activate is started by blueprint script. The replay records only the actor's spawn,
@@ -188,7 +188,7 @@ internal static partial class NativeVfxScene
    if(p.Surface is null)continue;var e=p.Emitter;var m=e.LocalSpace?now:owner.At(owner.Age-p.Age);var scale=ScaleOf(m);
    var center=m.Transform(p.Position);if(e.LocalSpace)center+=m.Transform(p.Drift);else center+=p.Drift;
    if(e.Kind=="ribbon"){if(!ribbons.TryGetValue(e,out var list))ribbons[e]=list=[];list.Add((p,center,scale));continue;}
-   if(p.A<=.001)continue;var tf=TeamFactor(e,p.Surface);
+   if(p.A<=.001||e.Kind!="mesh"&&NativeVfx.InAuditContext&&UnlaidFlipbook(p))continue;var tf=TeamFactor(e,p.Surface);
    var emission=new System.Numerics.Vector3((float)(p.R*p.Surface.Emissive*p.Surface.Tint.X*tf.X),(float)(p.G*p.Surface.Emissive*p.Surface.Tint.Y*tf.Y),(float)(p.B*p.Surface.Emissive*p.Surface.Tint.Z*tf.Z));var alpha=(float)Math.Clamp(p.A*p.Surface.Opacity,0,1);
    if(e.Kind=="mesh")
    {
@@ -209,7 +209,7 @@ internal static partial class NativeVfxScene
     }
     continue;
    }
-   var quad=Sprite(p,m,center,eye,scale);if(quad is null)continue;var spriteSurface=p.Surface.Blend.EndsWith("BLEND_Masked",StringComparison.Ordinal)&&p.Param("Erode") is { } erode?vfx.ErodedSurface(p.Surface,erode):p.Surface;
+   var quad=Sprite(p,m,center,eye,scale);if(quad is null)continue;if(p.Surface.NearFade>0){alpha*=(float)NearFactor(p.Surface,center,eye,p.CameraOffset);if(alpha<=.001)continue;}var spriteSurface=p.Surface.Blend.EndsWith("BLEND_Masked",StringComparison.Ordinal)&&p.Param("Erode") is { } erode?vfx.ErodedSurface(p.Surface,erode):p.Surface;
    parts.Add(new(Native(quad.Value.Vertices),[0,1,2,0,2,3],spriteSurface,emission,alpha,spriteSurface.Additive,false,"sprite",owner.Source+" / "+system.Path+" / "+e.Name,(center-eye).Length));
   }
   var head=now.Transform(new Point3D());var active=owner.Age<owner.StopAge;
