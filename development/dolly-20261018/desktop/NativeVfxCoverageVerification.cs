@@ -182,7 +182,8 @@ static class NativeVfxCoverageVerification
   var spinning=Axes(MeshP(Facing("XAxisFacing_ZUp")+",\"bApplyParticleRotationAsSpin\":true",Module("Rotation","\"StartRotation\":"+Const(.25))),at,cam);var unspun=Axes(MeshP(Facing("XAxisFacing_ZUp"),Module("Rotation","\"StartRotation\":"+Const(.25))),at,cam);
   var above=new NativeVfxScene.View(new Point3D(0,0,300),new(0,0,-1),new(0,1,0),new(1,0,0));var noUp=Axes(MeshP(Facing("XAxisFacing_NoUp")),new(0,0,0),above);
   var flat=At(Sys(Emitter("Flat",Life(2)+","+Module("MeshRotation","\"StartRotation\":"+Const(0,0,.25)),typedata:"{\"type\":\"ParticleModuleTypeDataMesh\",\"properties\":{\"Mesh\":{\"ObjectPath\":\"/Verification/Mesh.Mesh\"}}}")),.5).Single();var flatX=NativeVfxScene.MeshOrientation(flat,Matrix3D.Identity,at,cam);
-  results["MeshFacing"]=new{ZUp=zUp,NegativeYUp=negYUp,ByDirection=byDirection,VelocityAligned=velocityAligned,LockedNegativeZ=locked,Spin=spinning,NoSpinFlag=unspun,NoUp=noUp,NotFacingX=new Vector3D(flatX.M11,flatX.M12,flatX.M13)};
+  static object Basis((Vector3D X,Vector3D Y,Vector3D Z) a)=>new{X=new[]{a.X.X,a.X.Y,a.X.Z},Y=new[]{a.Y.X,a.Y.Y,a.Y.Z},Z=new[]{a.Z.X,a.Z.Y,a.Z.Z}};
+  results["MeshFacing"]=new{ZUp=Basis(zUp),NegativeYUp=Basis(negYUp),ByDirection=Basis(byDirection),VelocityAligned=Basis(velocityAligned),LockedNegativeZ=Basis(locked),Spin=Basis(spinning),NoSpinFlag=Basis(unspun),NoUp=Basis(noUp),NotFacingX=new[]{flatX.M11,flatX.M12,flatX.M13}};
   require(Same3(zUp.X,toCam)&&Same3(zUp.Z,new(0,0,1))&&Same3(negYUp.X,toCam)&&Same3(negYUp.Y,new(0,0,-1))&&Same3(byDirection.X,new(-1,0,0))&&Same3(velocityAligned.X,new(0,0,1))&&Same3(velocityAligned.Z,toCam)&&Same3(locked.X,new(0,0,1))&&Same3(locked.Z,-toCam),
    "Camera-facing mesh particles: XAxisFacing_ZUp/NegativeYUp turn X toward the camera with Z/-Y up, bFaceCameraDirectionRatherThanPosition faces against the view direction, VelocityAligned keeps X on the velocity and LockedAxis on the lock axis with the named axis toward (negative: away from) the camera");
   require(Same3(spinning.X,toCam)&&Same3(spinning.Y,new(0,0,-1))&&Same3(unspun.Z,new(0,0,1))&&Same3(noUp.X,new(0,0,1))&&Same3(noUp.Y,new(0,1,0))&&Same3(new(flatX.M11,flatX.M12,flatX.M13),new(0,1,0)),
@@ -222,6 +223,12 @@ static class NativeVfxCoverageVerification
   var meshMaterial=Sys(Emitter("MeshMaterial",Life(2)+","+Module("MeshMaterial","\"MeshMaterials\":[{\"ObjectPath\":\"/Verification/A_MI.0\"},null]"),typedata:mesh)).Emitters[0];
   results["MeshMaterial"]=new{Section0=NativeVfx.MeshMaterialOverride(meshMaterial,0),Section1=NativeVfx.MeshMaterialOverride(meshMaterial,1),Section2=NativeVfx.MeshMaterialOverride(meshMaterial,2)};
   require(NativeVfx.MeshMaterialOverride(meshMaterial,0)=="/Verification/A_MI"&&NativeVfx.MeshMaterialOverride(meshMaterial,1) is null&&NativeVfx.MeshMaterialOverride(meshMaterial,2) is null,"MeshMaterial: the first section takes the module's first material; a null or missing entry keeps the emitter or mesh material");
+  // (x) size modules in Cascade's update order: SizeMultiplyLife multiplies the current size, SizeScale resets it to BaseSize*scale
+  string SizeModule=Module("Size","\"StartSize\":"+Const(10,10,10));string Multiply=Module("SizeMultiplyLife","\"LifeMultiplier\":"+Const(2,2,2));string Scale=Module("SizeScale","\"SizeScale\":"+Const(3,3,3));
+  double SizeOf(params string[] modules)=>At(Sys(Emitter("Sizes",Life(2)+","+string.Join(",",modules))),.5).Single().Size.X;
+  var sizes=new{MultiplyThenScale=SizeOf(SizeModule,Multiply,Scale),ScaleThenMultiply=SizeOf(SizeModule,Scale,Multiply),ScaleBeforeSize=SizeOf(Scale,SizeModule),NoSizeModule=SizeOf(Multiply)};
+  results["SizeOrder"]=sizes;
+  require(sizes.MultiplyThenScale==30&&sizes.ScaleThenMultiply==60&&sizes.ScaleBeforeSize==30&&sizes.NoSizeModule==2,"Size modules: SizeScale scales BaseSize (a preceding SizeMultiplyLife is discarded, a following one multiplies), its module position before Size does not matter, a particle without Size is 1 cm");
   // (n) survey: every module type of every enabled emitter in the systems recorded actors and owner effects use, weighted by recorded
   // systems and instances; and every emitter that is not drawn, with the reason
   var recorded=new Dictionary<string,int>(StringComparer.Ordinal);
@@ -245,7 +252,7 @@ static class NativeVfxCoverageVerification
     {
      var td=NativeVfx.Field(e.TypeData,"properties");var decal=td.ValueKind==JsonValueKind.Object&&td.TryGetProperty("bIsDecal",out var d)&&d.ValueKind==JsonValueKind.True;var tdType=NativeVfx.Text(e.TypeData,"type")??"";
      var reason=tdType=="ParticleModuleTypeDataMesh"?$"mesh {NativeVfx.Package(NativeVfx.Text(NativeVfx.Field(td,"Mesh"),"ObjectPath"))} not exported"+(decal?" (VALORANT bIsDecal particle decal: projected onto scene depth, not drawable as a mesh)":""):$"type data {tdType} not drawn";
-     var row=notDrawn.GetValueOrDefault(reason,(0,0,new HashSet<string>(StringComparer.Ordinal)));row.Systems.Add(path);notDrawn[reason]=(row.Emitters+1,row.Instances+instances,row.Systems);
+     if(!notDrawn.TryGetValue(reason,out var row))row=(0,0,new HashSet<string>(StringComparer.Ordinal));row.Systems.Add(path);notDrawn[reason]=(row.Emitters+1,row.Instances+instances,row.Systems);
     }
     foreach(var type in e.Modules.Select(m=>NativeVfx.Text(m,"type")??"").Distinct())
     {

@@ -345,6 +345,11 @@ internal sealed class NativeVfx
   // owner frame, which at birth is the same); identity without the owner transform
   var birthFrame=frame?.Invoke(sysBirth);Vector3D FromWorld(Vector3D v){if(birthFrame is not { } b)return v;b.OffsetX=b.OffsetY=b.OffsetZ=0;if(!b.HasInverse)return v;b.Invert();return b.Transform(v);}
   if(e.Kind=="mesh"){var rpy=Dist(Props(e.TypeData),"RollPitchYawRange",ef,R(30),3);if(rpy is not null)meshRot+=new Vector3D(rpy[1]*360,rpy[2]*360,rpy[0]*360);}
+  // BaseSize: the spawn-time Size modules (UE adds each StartSize to a zeroed size; a particle without one keeps 1 cm). Update modules
+  // then act in module order on a size reset to BaseSize: SizeMultiplyLife multiplies it, SizeScale sets it to BaseSize*SizeScale(t)
+  // ("the amount the BaseSize should be scaled", discarding earlier multipliers), as Cascade's per-update reset does.
+  Vector3D baseSize=default;var sized=false;foreach(var m in e.Modules)if(ModuleType(m)=="ParticleModuleSize"&&Dist(Props(m),"StartSize",ef,R(2),3) is { } start){baseSize+=V3(start,default);sized=true;}
+  if(sized)size=baseSize;else baseSize=size;
   var stepped=e.Modules.Any(m=>Stepped.Contains(ModuleType(m)));var motion=stepped?new List<(string Type,JsonElement Props,Vector3D Value)>():null;JsonElement bySpeed=default,rateLife=default;var spin=new List<(string Type,JsonElement Props)>();
   foreach(var m in e.Modules)
   {
@@ -356,9 +361,8 @@ internal sealed class NativeVfx
    if(SpinModules.Contains(type))spin.Add((type,p));
    switch(type)
    {
-    case "ParticleModuleSize":size=V3(Dist(p,"StartSize",ef,R(2),3),size);break;
     case "ParticleModuleSizeMultiplyLife":{var s=Dist(p,"LifeMultiplier",rel,R(3),3);if(s is not null){if(Bool(p,"MultiplyX",true))size.X*=s[0];if(Bool(p,"MultiplyY",true))size.Y*=s[1];if(Bool(p,"MultiplyZ",true))size.Z*=s[2];}break;}
-    case "ParticleModuleSizeScale":{var s=Dist(p,"SizeScale",rel,R(3),3);if(s is not null){size.X*=s[0];size.Y*=s[1];size.Z*=s[2];}break;}
+    case "ParticleModuleSizeScale":{var s=Dist(p,"SizeScale",rel,R(3),3);if(s is not null)size=new(baseSize.X*s[0],baseSize.Y*s[1],baseSize.Z*s[2]);break;}
     case "ParticleModuleColor":{var c=Dist(p,"StartColor",ef,R(4),3);if(c is not null){cr=c[0];cg=c[1];cb=c[2];}ca=Dist(p,"StartAlpha",ef,R(5))?[0]??ca;break;}
     case "ParticleModuleColorOverLife":{var c=Dist(p,"ColorOverLife",rel,R(4),3);if(c is not null){cr=c[0];cg=c[1];cb=c[2];}ca=Dist(p,"AlphaOverLife",rel,R(5))?[0]??ca;break;}
     case "ParticleModuleColorScaleOverLife":{var x=Bool(p,"bEmitterTime")?now:rel;var c=Dist(p,"ColorScaleOverLife",x,R(6),3);if(c is not null){cr*=c[0];cg*=c[1];cb*=c[2];}ca*=Dist(p,"AlphaScaleOverLife",x,R(7))?[0]??1;break;}

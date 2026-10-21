@@ -201,6 +201,8 @@ internal static class NativeVfxScene
    if(e.Kind=="mesh")
    {
     if(vfx.Mesh(e.Mesh) is not { } mesh)continue;var td=NativeVfx.Field(e.TypeData,"properties");var overrideMaterial=td.ValueKind==System.Text.Json.JsonValueKind.Object&&td.TryGetProperty("bOverrideMaterial",out var o)&&o.ValueKind==System.Text.Json.JsonValueKind.True;
+    // CameraOffset moves mesh particles along the direction to the camera too (UE's mesh transform adds the camera payload offset)
+    if(p.CameraOffset!=0&&eye-center is var toCamera&&toCamera.LengthSquared>1e-6){toCamera.Normalize();center+=toCamera*p.CameraOffset;}
     var world=new Matrix3D();world.Scale(new Vector3D(p.Size.X*scale,p.Size.Y*scale,p.Size.Z*scale));world.Append(MeshOrientation(p,m,center,view));world.Translate((Vector3D)center);
     for(var i=0;i<mesh.Sections.Length;i++)
     {
