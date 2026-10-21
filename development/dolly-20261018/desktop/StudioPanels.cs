@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Markup;
 using System.Windows.Media;
+using System.Windows.Input;
 
 namespace ValorantMvm;
 
@@ -32,9 +33,79 @@ sealed class PropertiesHost : DockPanel
  {
   Name="PropertiesPanel";Background=Props.Ink("Panel",0xFF1C1C1C);
   var stripBorder=new Border{Child=strip,Background=TimelineInk.B(0xFF181818),BorderBrush=Props.Ink("Divider",0xFF0A0A0A),BorderThickness=new(0,0,1,0)};DockPanel.SetDock(stripBorder,Dock.Left);Children.Add(stripBorder);
-  var header=new Border{Height=30,Background=Props.Ink("PanelHeader",0xFF262626),BorderBrush=Props.Ink("Divider",0xFF0A0A0A),BorderThickness=new(0,0,0,1),Child=title};DockPanel.SetDock(header,Dock.Top);Children.Add(header);
+  var bar=new DockPanel{LastChildFill=true};var searchBox=BuildSearch();DockPanel.SetDock(searchBox,Dock.Right);bar.Children.Add(searchBox);bar.Children.Add(title);
+  var header=new Border{Height=30,Background=Props.Ink("PanelHeader",0xFF262626),BorderBrush=Props.Ink("Divider",0xFF0A0A0A),BorderThickness=new(0,0,0,1),Child=bar};DockPanel.SetDock(header,Dock.Top);Children.Add(header);
   Children.Add(scroller);
  }
+ // ---- search: type part of any property, section or command name; Up/Down pick, Enter (or a click) jumps there.
+ internal sealed record SearchHit(string PageId,string PageTitle,string Section,string Label,FrameworkElement Target,Expander[] Sections)
+ {public string Path=>Section.Length>0?PageTitle+" › "+Section:PageTitle;public override string ToString()=>Label+"  —  "+Path;}
+ readonly TextBox search=new(){Name="PropertiesSearch",BorderThickness=new(0),Background=Brushes.Transparent,FontSize=11.5,Padding=new(0),VerticalContentAlignment=VerticalAlignment.Center,MinHeight=0};
+ readonly TextBlock placeholder=new(){Text="Search properties",FontSize=11.5,IsHitTestVisible=false,VerticalAlignment=VerticalAlignment.Center};
+ readonly ListBox results=new(){Name="PropertiesSearchResults",MaxHeight=320,BorderThickness=new(0),Background=Brushes.Transparent,Focusable=false};readonly Popup popup=new(){StaysOpen=false,AllowsTransparency=true,Placement=PlacementMode.Bottom};
+ internal IReadOnlyList<SearchHit> LastResults {get;private set;}=[];internal SearchHit? LastJump {get;private set;}
+ FrameworkElement BuildSearch()
+ {
+  placeholder.Foreground=Props.Muted;search.Foreground=Props.Text;search.CaretBrush=Props.Text;System.Windows.Automation.AutomationProperties.SetName(search,"Search properties");
+  var glass=new TextBlock{Text="",FontFamily=new("Segoe MDL2 Assets"),FontSize=11,Foreground=Props.Muted,VerticalAlignment=VerticalAlignment.Center,Margin=new(0,0,6,0)};
+  var clear=new Button{Content=new TextBlock{Text="",FontFamily=new("Segoe MDL2 Assets"),FontSize=9},Focusable=false,Padding=new(4,0,4,0),MinHeight=0,Visibility=Visibility.Collapsed,ToolTip="Clear search",Background=Brushes.Transparent,BorderThickness=new(0)};clear.Click+=(s,e)=>{search.Text="";Keyboard.ClearFocus();};
+  var grid=new Grid();grid.ColumnDefinitions.Add(new(){Width=GridLength.Auto});grid.ColumnDefinitions.Add(new());grid.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
+  grid.Children.Add(glass);Grid.SetColumn(placeholder,1);grid.Children.Add(placeholder);Grid.SetColumn(search,1);grid.Children.Add(search);Grid.SetColumn(clear,2);grid.Children.Add(clear);
+  var box=new Border{Child=grid,Width=168,Height=22,Margin=new(0,0,6,0),Padding=new(7,0,3,0),CornerRadius=new(3),Background=TimelineInk.B(0xFF151515),BorderBrush=TimelineInk.B(0xFF333333),BorderThickness=new(1),VerticalAlignment=VerticalAlignment.Center};
+  search.GotKeyboardFocus+=(s,e)=>{box.BorderBrush=TimelineInk.B(0xFF0E70E0);placeholder.Visibility=Visibility.Collapsed;if(search.Text.Length>0)Search(search.Text);};
+  search.LostKeyboardFocus+=(s,e)=>{box.BorderBrush=TimelineInk.B(0xFF333333);placeholder.Visibility=search.Text.Length==0?Visibility.Visible:Visibility.Collapsed;};
+  search.TextChanged+=(s,e)=>{clear.Visibility=search.Text.Length>0?Visibility.Visible:Visibility.Collapsed;placeholder.Visibility=search.Text.Length==0&&!search.IsKeyboardFocusWithin?Visibility.Visible:Visibility.Collapsed;Search(search.Text);};
+  search.PreviewKeyDown+=(s,e)=>
+  {
+   if(e.Key==Key.Down&&results.Items.Count>0){results.SelectedIndex=Math.Min(results.Items.Count-1,results.SelectedIndex+1);e.Handled=true;}
+   else if(e.Key==Key.Up&&results.Items.Count>0){results.SelectedIndex=Math.Max(0,results.SelectedIndex-1);e.Handled=true;}
+   else if(e.Key==Key.Enter){if((results.SelectedItem??(results.Items.Count>0?results.Items[0]:null)) is SearchHit hit)Jump(hit);e.Handled=true;}
+   else if(e.Key==Key.Escape){search.Text="";popup.IsOpen=false;Keyboard.ClearFocus();e.Handled=true;}
+  };
+  results.ItemTemplate=(DataTemplate)XamlReader.Parse("""
+  <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"><StackPanel Margin="2,3,2,3"><TextBlock Text="{Binding Label}" Foreground="#E6E6E6" FontSize="12"/><TextBlock Text="{Binding Path}" Foreground="#8C8C8C" FontSize="10.5"/></StackPanel></DataTemplate>
+  """);
+  results.PreviewMouseLeftButtonUp+=(s,e)=>{if((e.OriginalSource as DependencyObject) is { } d&&ItemsControl.ContainerFromElement(results,d) is ListBoxItem {DataContext:SearchHit hit})Jump(hit);};
+  popup.Child=new Border{Background=TimelineInk.B(0xFF202020),BorderBrush=TimelineInk.B(0xFF3A3A3A),BorderThickness=new(1),CornerRadius=new(4),Padding=new(4),Width=300,Child=results};popup.PlacementTarget=box;popup.Opened+=(s,e)=>popup.HorizontalOffset=box.ActualWidth-300;
+  return box;
+ }
+ // Every searchable row, toggle, command and section on every page, in page order.
+ internal IEnumerable<SearchHit> SearchIndex()
+ {
+  foreach(var (id,_,page,pageTitle) in pages)
+  {
+   var hits=new List<SearchHit>();void Walk(DependencyObject d,Expander[] sections)
+   {
+    if(d is SectionHeader)return;
+    if(d is Expander e){var title=e.Header?.ToString()??"";hits.Add(new(id,pageTitle,string.Join(" › ",sections.Select(x=>x.Header?.ToString())),title,e,sections));sections=[..sections,e];}
+    else if(d is FrameworkElement f&&(Props.SearchLabel(f)??(f is CheckBox or Button&&((ContentControl)f).Content is string text?text:null)) is {Length:>0} label)hits.Add(new(id,pageTitle,sections.Length>0?sections[^1].Header?.ToString()??"":"",label,f,sections));
+    foreach(var child in LogicalTreeHelper.GetChildren(d).OfType<DependencyObject>())Walk(child,sections);
+   }
+   Walk(page,[]);foreach(var h in hits)yield return h;
+  }
+ }
+ internal IReadOnlyList<SearchHit> Search(string query)
+ {
+  var words=query.Split(' ',StringSplitOptions.RemoveEmptyEntries);if(words.Length==0){LastResults=[];results.ItemsSource=null;popup.IsOpen=false;return LastResults;}
+  static int Rank(SearchHit h,string[] w){var label=h.Label;var all=label+" "+h.Path;if(!w.All(x=>all.Contains(x,StringComparison.OrdinalIgnoreCase)))return -1;if(label.StartsWith(w[0],StringComparison.OrdinalIgnoreCase))return 0;if(w.All(x=>label.Contains(x,StringComparison.OrdinalIgnoreCase)))return 1;return 2;}
+  LastResults=[..SearchIndex().Select((h,i)=>(h,i,r:Rank(h,words))).Where(t=>t.r>=0).OrderBy(t=>t.r).ThenBy(t=>t.i).Select(t=>t.h).DistinctBy(h=>(h.PageId,h.Label,h.Section)).Take(12)];
+  results.ItemsSource=LastResults;results.SelectedIndex=LastResults.Count>0?0:-1;popup.IsOpen=LastResults.Count>0&&IsVisible;return LastResults;
+ }
+ // Shows the page, opens the sections around the hit, scrolls it into view and outlines it for a moment.
+ internal void Jump(SearchHit hit)
+ {
+  popup.IsOpen=false;Select(hit.PageId);foreach(var e in hit.Sections)e.IsExpanded=true;if(hit.Target is Expander own)own.IsExpanded=true;
+  UpdateLayout();hit.Target.BringIntoView();UpdateLayout();
+  if(scroller.IsAncestorOf(hit.Target)){var top=hit.Target.TransformToAncestor(scroller).Transform(new Point(0,0)).Y;scroller.ScrollToVerticalOffset(Math.Max(0,scroller.VerticalOffset+top-scroller.ViewportHeight*.3));UpdateLayout();}
+  LastJump=hit;Dispatcher.BeginInvoke(()=>Props.Flash(hit.Target),System.Windows.Threading.DispatcherPriority.Loaded);if(search.IsKeyboardFocusWithin)Keyboard.ClearFocus();
+ }
+ internal bool IsInView(FrameworkElement target)
+ {
+  if(!target.IsVisible||!scroller.IsAncestorOf(target))return false;var top=target.TransformToAncestor(scroller).Transform(new Point(0,0)).Y;return top>=-1&&top+Math.Min(target.ActualHeight,24)<=scroller.ViewportHeight+1;
+ }
+ internal void RefreshHeaders(){foreach(var p in pages)Props.RefreshHeaders(p.Page);}
+ internal TextBox SearchBox=>search;
+ internal void FocusSearch(){search.Focus();Keyboard.Focus(search);search.SelectAll();if(search.Text.Length>0)Search(search.Text);}
  public void Add(string id,string glyph,string pageTitle,FrameworkElement page)
  {
   var icon=new TextBlock{Text=glyph,FontFamily=new("Segoe MDL2 Assets"),FontSize=16,Foreground=Props.Text};

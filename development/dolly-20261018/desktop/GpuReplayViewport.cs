@@ -42,7 +42,34 @@ sealed class GpuReplayViewport : Grid
  TaskCompletionSource<byte[]>? requestedExport;
  ReplayFrame? exportFrame;CompositionSettings? exportComposition;Model3D? exportViewmodel;double exportViewmodelFov;bool exportInspection;
  bool exportIncludesFirstPersonOverlay;
- int exportWidth,exportHeight,allocatedWidth,allocatedHeight,exportFramebuffer,exportTexture,exportDepth;bool exportTextureIsRenderbuffer;
+ // Look tools: auto exposure adapts across live frames while playing (snaps when paused) and across exported sequence frames at the
+ // sequence frame duration (stills snap), so exports are deterministic. Focus aids are drawn in the live viewport only.
+ readonly AutoExposureState liveExposure=new();readonly Stopwatch liveExposureClock=Stopwatch.StartNew();double liveExposureLast;AutoExposureState? exportExposure;double exportFrameSeconds;
+ internal bool ExposureAdapting {get;set;}
+ internal int FocusAid {get;set;}
+ internal string? FocusAidProblem=>renderer.FocusAidProblem;
+ internal double? LiveAutoExposureEv=>liveExposure.Current;
+ internal void BeginExposureSequence(double frameSeconds){exportExposure=new();exportFrameSeconds=frameSeconds>0&&double.IsFinite(frameSeconds)?frameSeconds:1/30d;}
+ internal void EndExposureSequence()=>exportExposure=null;
+ double LiveExposure(float[] grid)
+ {
+  var s=RenderSettings.Composition;var target=AutoExposureMath.TargetEv(AutoExposureMath.MeteredLog2(grid),s.AutoExposureCompensation);var now=liveExposureClock.Elapsed.TotalSeconds;var dt=Math.Clamp(now-liveExposureLast,0,.25);liveExposureLast=now;
+  return liveExposure.Next(target,dt,s.AutoExposureSpeed,snap:!ExposureAdapting);
+ }
+ double ExportExposure(double target,CompositionSettings s)=>exportExposure?.Next(target,exportFrameSeconds,s.AutoExposureSpeed)??target;
+ // Traced frames: the sun from the tracer's own sky hits and the exposure metered on the resolved frame.
+ LookFrame TracedLook(ReplayFrame frame,CompositionSettings s,byte[] resolved,int width,int height,bool live)
+ {
+  var sun=s.FlareActive?renderer.TracedSun(frame.Camera,frame.TimeMs,s):null;double? ev=null;
+  if(s.AutoExposure){var target=AutoExposureMath.TargetEv(AutoExposureMath.MeteredLog2(AutoExposureMath.MeterGrid(resolved,width,height)),s.AutoExposureCompensation);ev=live?liveExposure.Next(target,0,s.AutoExposureSpeed,snap:true):ExportExposure(target,s);}
+  return new LookFrame(frame.TimeMs,ev,sun);
+ }
+ byte[] FinishTraced(ReplayFrame frame,CompositionSettings s,byte[] resolved,int width,int height,bool live)
+ {
+  var pixels=CompositionProcessor.ApplyBgra(resolved,width,height,s,TracedLook(frame,s,resolved,width,height,live));AgentKitStates.ApplyBgra(pixels,width,height,frame);
+  return s.HasFilmEffects?CompositionProcessor.ApplyFilm(pixels,width,height,s,frame.TimeMs):pixels;
+ }
+ int exportSupersample=1,exportWidth,exportHeight,allocatedWidth,allocatedHeight,exportFramebuffer,exportTexture,exportDepth;bool exportTextureIsRenderbuffer;
  public event Action<Exception>? Failed;
  public int RenderCallbacks {get;private set;}
  public int WorldModels=>renderer.WorldModels;
@@ -194,6 +221,13 @@ sealed class GpuReplayViewport : Grid
   var task=CapturePathTracedFrameAsync(frame,request.Width,request.Height,request.Samples,progress,frame.FirstPersonWeapon,request.Composition);
   try{return await task.WaitAsync(cancellation);}catch(OperationCanceledException){if(ReferenceEquals(traceJob?.Result.Task,task))CancelTrace();throw;}
  }
+ // Checks only: run `body` on the renderer inside the next GL callback (context current), then redraw the live scene.
+ internal async Task<T> RunOnGlForChecksAsync<T>(Func<GpuWorldRenderer,T> body)
+ {
+  if(stopped||failed)throw new InvalidOperationException("The GL check needs a live GPU viewport.");var result=new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);Action<TimeSpan>? draw=null;
+  draw=delta=>{gl.Render-=draw;try{result.TrySetResult(body(renderer));}catch(Exception error){result.TrySetException(error);}finally{Invalidate();}};
+  gl.Render+=draw;Invalidate();try{return await result.Task.WaitAsync(TimeSpan.FromSeconds(60));}finally{gl.Render-=draw;}
+ }
  // Diagnostic-only capture on the same context as the normal viewport. No replay,
  // lens or export request is changed; the following callback redraws the live scene.
  internal async Task<byte[]> CaptureViewmodelTransparencyForChecksAsync(Model3D model,int width,int height,CancellationToken cancellation)
@@ -211,10 +245,11 @@ sealed class GpuReplayViewport : Grid
   SetReplayFrame(frame);
   if(failed)throw new InvalidOperationException("GPU replay pose sampling failed.");
   var request=new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
-  var ss=ExportSupersample;requestedExport=request;exportWidth=width*ss;exportHeight=height*ss;
+  var ss=ExportSupersample;requestedExport=request;exportWidth=width*ss;exportHeight=height*ss;exportSupersample=ss;
   exportFrame=frame;exportComposition=(composition??RenderSettings.Composition) with{};exportComposition.Validate();exportViewmodel=viewmodelVisual.Content;exportViewmodelFov=viewmodelCamera.FieldOfView;
   exportInspection=false;exportIncludesFirstPersonOverlay=includeFirstPersonOverlay??!authoredCamera;Invalidate();
-  try{var pixels=await request.Task.WaitAsync(cancellation);return ss>1?Downsample(pixels,width,height,ss):pixels;}
+  var settings=exportComposition;
+  try{var pixels=await request.Task.WaitAsync(cancellation);pixels=ss>1?Downsample(pixels,width,height,ss):pixels;return settings is {HasFilmEffects:true}?CompositionProcessor.ApplyFilm(pixels,width,height,settings,frame.TimeMs):pixels;}
   catch{if(ReferenceEquals(requestedExport,request))requestedExport=null;throw;}
  }
  // Diagnostic asset inspection only: an explicitly authored pose over a recorded
@@ -225,7 +260,7 @@ sealed class GpuReplayViewport : Grid
   if(!authoredModel.IsFrozen||width<=0||height<=0||!double.IsFinite(viewmodelFov)||viewmodelFov<=0||viewmodelFov>=180)throw new ArgumentException("Authored inspection needs a frozen model and valid projection.");
   cancellation.ThrowIfCancellationRequested();var settings=(composition??RenderSettings.Composition) with{};settings.Validate();
   var request=new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);var ss=ExportSupersample;
-  exportWidth=checked(width*ss);exportHeight=checked(height*ss);exportFrame=context;exportComposition=settings;exportViewmodel=authoredModel;exportViewmodelFov=viewmodelFov;exportIncludesFirstPersonOverlay=true;exportInspection=true;requestedExport=request;Invalidate();
+  exportWidth=checked(width*ss);exportHeight=checked(height*ss);exportSupersample=ss;exportFrame=context;exportComposition=settings;exportViewmodel=authoredModel;exportViewmodelFov=viewmodelFov;exportIncludesFirstPersonOverlay=true;exportInspection=true;requestedExport=request;Invalidate();
   try{var pixels=await request.Task.WaitAsync(cancellation);return ss>1?Downsample(pixels,width,height,ss):pixels;}
   finally{if(ReferenceEquals(requestedExport,request))requestedExport=null;exportInspection=false;}
  }
@@ -335,7 +370,7 @@ sealed class GpuReplayViewport : Grid
    // A readback (thumbnail, screenshot) captures what the viewport shows, including the traced image.
    var tracedView=traceJob is null&&DisplayMode==ViewportDisplayMode.Rendered&&viewportTrace is {HasImage:true}&&!presentationProbe;
    var drawLive=(traceJob is null||requestedReadback is not null||requestedExport is not null||presentationProbe)&&!tracedView;
-   if(tracedView){GL.Viewport(0,0,width,height);GL.ClearColor(0,0,0,1);GL.Clear(ClearBufferMask.ColorBufferBit|ClearBufferMask.DepthBufferBit);renderer.DrawTracePreview(width,height);}
+   if(tracedView){GL.Viewport(0,0,width,height);GL.ClearColor(0,0,0,1);GL.Clear(ClearBufferMask.ColorBufferBit|ClearBufferMask.DepthBufferBit);renderer.DrawTracePreview(width,height);if(FocusAid>0&&viewportTrace is { } shown)renderer.DrawFocusAid(width,height,FocusAid,shown.Frame.Camera,shown.Composition,true,RenderSettings.ExportWidth);}
    if(drawLive)
    {
     using var display=renderer.UseViewportDisplayMode(DisplayMode==ViewportDisplayMode.Rendered?ViewportDisplayMode.Lit:DisplayMode);
@@ -345,8 +380,11 @@ sealed class GpuReplayViewport : Grid
     if(profileGpuViewmodel&&!authoredCamera&&current.FirstPersonWeapon)renderer.DrawViewmodel(viewmodelVisual.Content,viewmodelCamera.FieldOfView,width,height,current.Camera);
     if(profileGpuViewmodel&&!authoredCamera&&current.FirstPersonWeapon)renderer.DrawPovShotEffects(current,viewmodelCamera.FieldOfView,width,height,viewmodelVisual.Content);
     if(!authoredCamera)renderer.DrawPovNativeVfx(current,width,height);
-    if(DisplayMode is ViewportDisplayMode.Lit or ViewportDisplayMode.Rendered){if(RenderSettings.Composition.PreviewEnabled)renderer.ApplyComposition(width,height);if(DisplayMode==ViewportDisplayMode.Lit)renderer.DrawTracePreview(width,height);}
+    var lookShown=DisplayMode is ViewportDisplayMode.Lit or ViewportDisplayMode.Rendered;var previewShown=false;
+    if(lookShown){if(RenderSettings.Composition.PreviewEnabled)renderer.ApplyComposition(width,height,null,new LookFrame(current.TimeMs),current.Camera,LiveExposure);if(DisplayMode==ViewportDisplayMode.Lit)previewShown=renderer.DrawTracePreview(width,height);}
     renderer.DrawScreenEffects(current,width,height);
+    if(lookShown&&!previewShown&&RenderSettings.Composition.PreviewEnabled)renderer.ApplyFilmGrain(width,height,null,current.TimeMs);
+    if(lookShown&&FocusAid>0)renderer.DrawFocusAid(width,height,FocusAid,current.Camera,RenderSettings.Composition,false,RenderSettings.ExportWidth);
     if(authoredCamera&&ShowCampaths)renderer.DrawCampaths(current,width,height);
    }
    if(timing){GL.EndQuery(QueryTarget.TimeElapsed);gpuQueryPending=true;}
@@ -364,7 +402,7 @@ sealed class GpuReplayViewport : Grid
      if(exportIncludesFirstPersonOverlay&&(frame.FirstPersonWeapon||exportInspection))renderer.DrawViewmodel(exportViewmodel,exportViewmodelFov,exportWidth,exportHeight,frame.Camera);
      if(exportIncludesFirstPersonOverlay&&frame.FirstPersonWeapon&&!exportInspection)renderer.DrawPovShotEffects(frame,exportViewmodelFov,exportWidth,exportHeight,exportViewmodel);
      if(exportIncludesFirstPersonOverlay&&!exportInspection)renderer.DrawPovNativeVfx(frame,exportWidth,exportHeight);
-     renderer.ApplyComposition(exportWidth,exportHeight,exportComposition);renderer.DrawScreenEffects(frame,exportWidth,exportHeight);
+     var exportSettings=exportComposition??RenderSettings.Composition;renderer.ApplyComposition(exportWidth,exportHeight,exportSettings,new LookFrame(frame.TimeMs),frame.Camera,grid=>ExportExposure(AutoExposureMath.TargetEv(AutoExposureMath.MeteredLog2(grid),exportSettings.AutoExposureCompensation),exportSettings),exportSupersample);renderer.DrawScreenEffects(frame,exportWidth,exportHeight);
      GL.ReadBuffer(ReadBufferMode.ColorAttachment0);
      export.TrySetResult(renderer.ReadbackBgra(exportWidth,exportHeight));
     }
@@ -379,7 +417,7 @@ sealed class GpuReplayViewport : Grid
      var budget=Stopwatch.StartNew();
      while(renderer.TraceSamplesDone<job.Samples&&!renderer.TraceConverged&&budget.ElapsedMilliseconds<30)renderer.TraceSample(job.Frame,composition:job.Composition);
      job.Progress?.Invoke(renderer.TraceSamplesDone);
-     if(renderer.TraceSamplesDone>=job.Samples||renderer.TraceConverged){traceJob=null;var finished=CompositionProcessor.ApplyBgra(renderer.ResolveTrace(job.Composition),job.Width,job.Height,job.Composition);AgentKitStates.ApplyBgra(finished,job.Width,job.Height,job.Frame);job.Result.TrySetResult(finished);Dispatcher.BeginInvoke(new Action(Invalidate),System.Windows.Threading.DispatcherPriority.Background);}
+     if(renderer.TraceSamplesDone>=job.Samples||renderer.TraceConverged){traceJob=null;var finished=FinishTraced(job.Frame,job.Composition,renderer.ResolveTrace(job.Composition),job.Width,job.Height,false);job.Result.TrySetResult(finished);Dispatcher.BeginInvoke(new Action(Invalidate),System.Windows.Threading.DispatcherPriority.Background);}
      else Dispatcher.BeginInvoke(new Action(Invalidate),System.Windows.Threading.DispatcherPriority.Background);// a nested InvalidateVisual does not schedule another callback
     }
     catch(Exception error){traceJob=null;job.Result.TrySetException(error);}
@@ -394,7 +432,7 @@ sealed class GpuReplayViewport : Grid
      // first image fast, then a calmer refresh while samples accumulate
      if(finished||now-vt.LastShownMs>=(vt.Shown<2?60:vt.Shown<6?220:600))
      {
-      var pixels=CompositionProcessor.ApplyBgra(renderer.ResolveTrace(vt.Composition),vt.Width,vt.Height,vt.Composition);AgentKitStates.ApplyBgra(pixels,vt.Width,vt.Height,vt.Frame);
+      var pixels=FinishTraced(vt.Frame,vt.Composition,renderer.ResolveTrace(vt.Composition),vt.Width,vt.Height,true);
       if(ReferenceEquals(viewportTrace,vt)){renderer.SetTracePreview(pixels,vt.Width,vt.Height);vt.HasImage=true;vt.Shown++;vt.LastShownMs=now;}
      }
      if(finished)vt.Done=true;var samplesDone=renderer.TraceSamplesDone;Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(viewportTrace,vt))ViewportTraceProgress?.Invoke(samplesDone,vt.Samples,vt.Done);});
