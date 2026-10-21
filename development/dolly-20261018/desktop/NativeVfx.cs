@@ -574,7 +574,8 @@ internal sealed class NativeVfx
  static readonly (string Parent,string Vector)[] TintRoles=[("/Vampire_Q_Beam_B","ColorB"),("/Vampire_EyeTrail","colorB")];
  internal Surface? SurfaceFor(string? material)
  {
-  if(material is null)return null;if(surfaces.TryGetValue(material,out var cached))return cached;Surface? surface=null;
+  if(material is null)return null;var fullMask=Environment.GetEnvironmentVariable("MVM_VFX_FULL_MASK_OFF")!="1";var cacheKey=fullMask?material:material+"|mask-at-colour-size";
+  if(surfaces.TryGetValue(cacheKey,out var cached))return cached;Surface? surface=null;
   // BLEND_ColoredTransmittanceOnly (only Reyna's Vampire_C_FakeLighting cards) multiplies the scene by a transmittance colour; the
   // renderer has no modulate blend, so these parts are not drawn rather than drawn as bright cards.
   if(materials.TryGetValue(material,out var m)&&Text(m,"blend")?.EndsWith("BLEND_ColoredTransmittanceOnly",StringComparison.Ordinal)!=true)
@@ -616,6 +617,11 @@ internal sealed class NativeVfx
     if(!opaqueBlend&&!ownAlphaWins&&alpha is { } at&&Text(at.Value,"file") is { } alphaFile)
     {
      var (aw,ah,apx)=Decode(alphaFile);key+="+"+alphaFile+(polar?"+polar":"");
+     // An opacity mask finer than the colour texture (the generic parents' 8x8 white Emissive_Base under an Alpha_Base lightning, wind,
+     // ray or gas mask; --verify-native-vfx lists them) is composed at the mask's resolution, the colour resampled bilinearly. Composing at the
+     // colour's size kept 64 point samples of the mask: Sova's shock-dart ElectricTrail lightning became a soft band, which HDR coverage
+     // (its native particle colour peaks at 18057) then drew as an opaque white slab. MVM_VFX_FULL_MASK_OFF=1 restores the old size.
+     if(fullMask&&!polar&&(long)aw*ah>(long)w*h){px=Resample(px,w,h,aw,ah);w=aw;h=ah;key+="+full";}
      // Alpha_PolarCoord samples the alpha input at (angle, radius) about the UV centre: a radial gradient becomes a ring.
      if(polar&&(w<64||h<64)){w=h=128;px=new byte[w*h*4];for(var i=0;i<px.Length;i++)px[i]=255;}
      for(var y=0;y<h;y++)for(var x=0;x<w;x++)
@@ -650,6 +656,21 @@ internal sealed class NativeVfx
    var alphaRole=Field(m,"chain").ValueKind==JsonValueKind.Array&&m.GetProperty("chain").EnumerateArray().Any(c=>VertexAlphaRoles.Any(r=>Text(c,"path")?.EndsWith(r,StringComparison.Ordinal)==true));
    if(surface is not null)surface=surface with{VertexColor=Switch("StaticMeshColor_aToggle",false),VertexAlpha=Switch("StaticMeshAlpha_aToggle",false)||alphaRole,Fades=Scalar(m,"FadeIn") is not null&&Scalar(m,"FadeOut") is not null,FlipColumns=flipbookColumns,FlipRows=flipbookRows};
   }
-  surfaces[material]=surface;return surface;
+  surfaces[cacheKey]=surface;return surface;
+ }
+ // Bilinear resample of a BGRA image (texel centres, clamped at the edges).
+ static byte[] Resample(byte[] px,int w,int h,int nw,int nh)
+ {
+  var o=new byte[nw*nh*4];
+  for(var y=0;y<nh;y++)
+  {
+   var fy=Math.Clamp((y+.5)*h/nh-.5,0,h-1);var y0=(int)fy;var y1=Math.Min(h-1,y0+1);var ty=fy-y0;
+   for(var x=0;x<nw;x++)
+   {
+    var fx=Math.Clamp((x+.5)*w/nw-.5,0,w-1);var x0=(int)fx;var x1=Math.Min(w-1,x0+1);var tx=fx-x0;
+    for(var c=0;c<4;c++){double a=px[(y0*w+x0)*4+c],b=px[(y0*w+x1)*4+c],d=px[(y1*w+x0)*4+c],e=px[(y1*w+x1)*4+c];o[(y*nw+x)*4+c]=(byte)Math.Round((a*(1-tx)+b*tx)*(1-ty)+(d*(1-tx)+e*tx)*ty);}
+   }
+  }
+  return o;
  }
 }

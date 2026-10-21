@@ -16,6 +16,8 @@ static class ReynaKitVerification
  static int Brighter(byte[] a,byte[] b,int width,int x0,int y0,int w,int h){var n=0;var height=a.Length/4/width;for(var y=Math.Max(0,y0);y<Math.Min(height,y0+h);y++)for(var x=Math.Max(0,x0);x<Math.Min(width,x0+w);x++){var i=(y*width+x)*4;if(a[i]+a[i+1]+a[i+2]-b[i]-b[i+1]-b[i+2]>=60)n++;}return n;}
  // A native-space point to pixel coordinates for a camera (horizontal field of view, as the renderer uses it).
  static (int X,int Y) Project(CameraPose c,Point3D p,int width,int height){var basis=NativeStage.CameraBasis(c);var right=Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();var d=p-new Point3D(c.X,c.Y,c.Z);var z=Vector3D.DotProduct(d,basis.Forward);var t=Math.Tan(c.Fov*Math.PI/360);return((int)(width/2.0*(1+Vector3D.DotProduct(d,right)/(z*t))),(int)(height/2.0-width/2.0*Vector3D.DotProduct(d,basis.Up)/(z*t)));}
+ // Dismiss end in her POV: the faded Vampire_E_Hud particles' measured same-time change (rey-g2) is the floor; jitter is zero.
+ const int DismissEndPovMinimum=1;
  static int Changed(byte[] a,byte[] b){var n=0;for(var i=0;i<Math.Min(a.Length,b.Length);i+=4)if(Math.Abs(a[i]-b[i])+Math.Abs(a[i+1]-b[i+1])+Math.Abs(a[i+2]-b[i+2])>6)n++;return n;}
  static void Save(byte[] bgra,int w,int h,string file){var b=BitmapSource.Create(w,h,96,96,PixelFormats.Bgra32,null,bgra,w*4);b.Freeze();var e=new PngBitmapEncoder();e.Frames.Add(BitmapFrame.Create(b));using var s=new FileStream(file,FileMode.CreateNew);e.Save(s);}
  // A free camera at `from` looking at `target` (searches the app's own yaw/pitch convention instead of assuming one).
@@ -107,16 +109,26 @@ static class ReynaKitVerification
   w.ShowActivated=false;w.ShowInTaskbar=false;w.WindowStartupLocation=WindowStartupLocation.Manual;w.Left=NativePlacement.Left;w.Top=NativePlacement.Top;w.Width=1600;w.Height=930;w.Show();var passed=false;string? failure=null;
   var spp=int.TryParse(Environment.GetEnvironmentVariable("MVM_CAPTURE_SPP"),out var n)?n:32;
   async Task Settle(){var start=w.Gpu.RenderCallbacks;w.Gpu.Invalidate();for(var i=0;i<100&&w.Gpu.RenderCallbacks<start+2;i++)await Task.Delay(30);await Task.Delay(150);}
-  // Player samples are cached per replay time: the off frame is 1 ms later so it is sampled afresh.
+  // Player samples are cached per replay time: the off frame is 1 ms later so it is sampled afresh. Only for switches that change what is
+  // sampled (body states, Reyna actors); the camera and players move in that 1 ms, so such pairs differ along every edge (12-38k pixels
+  // in her POV) and their minimums sit far above that.
   async Task<(byte[] On,byte[] Off,int W,int H,int Parts,int PovParts,string[] Sources)> Toggle(string variable){var names=variable.Split(',');void Set(string? v){foreach(var name in names)Environment.SetEnvironmentVariable(name,v);}var t0=w.TimeMs;Set(null);w.SeekTo(t0);await Settle();var on=await w.Gpu.CaptureGpuPixelsAsync();var parts=w.Gpu.LastNativeVfxParts;var pov=w.Gpu.LastPovNativeVfxParts;var sources=w.Gpu.LastNativeVfxSources.ToArray();Set("1");w.SeekTo(t0+1);await Settle();var off=await w.Gpu.CaptureGpuPixelsAsync();Set(null);w.SeekTo(t0);return(on.Pixels,off.Pixels,on.Width,on.Height,parts,pov,sources);}
-  // Same time and camera with `variable` unset (on) and set (off), for switches that only change GPU drawing (nothing is re-sampled).
-  async Task<(byte[] On,byte[] Off,int W,int H)> Same(string variable){Environment.SetEnvironmentVariable(variable,null);await Settle();var on=await w.Gpu.CaptureGpuPixelsAsync();Environment.SetEnvironmentVariable(variable,"1");try{await Settle();var off=await w.Gpu.CaptureGpuPixelsAsync();return(on.Pixels,off.Pixels,on.Width,on.Height);}finally{Environment.SetEnvironmentVariable(variable,null);}}
-  // Same-camera before/after (before = the owner-effect layer off); optional traced pair.
+  // Same time and camera with `variable` unset (on) and set (off), for switches read when the frame is drawn (MVM_REYNA_KIT_VFX_OFF,
+  // MVM_VFX_HDR_COVERAGE_OFF: NativeVfxScene evaluates the owner layer per draw), so nothing is re-sampled and nothing moves: every
+  // changed pixel is the switch's.
+  async Task<(byte[] On,byte[] Off,int W,int H,int Parts,int PovParts,string[] Sources)> Same(string variable)
+  {
+   Environment.SetEnvironmentVariable(variable,null);await Settle();var on=await w.Gpu.CaptureGpuPixelsAsync();var parts=w.Gpu.LastNativeVfxParts;var pov=w.Gpu.LastPovNativeVfxParts;var sources=w.Gpu.LastNativeVfxSources.ToArray();
+   Environment.SetEnvironmentVariable(variable,"1");try{await Settle();var off=await w.Gpu.CaptureGpuPixelsAsync();return(on.Pixels,off.Pixels,on.Width,on.Height,parts,pov,sources);}finally{Environment.SetEnvironmentVariable(variable,null);}
+  }
+  // Her POV parts by template and emitter, with their peak opacity (stats).
+  object PovSources()=>NativeVfxScene.Pov(w.Current!).GroupBy(x=>string.Join(" / ",x.Source.Split(" / ")[^2..].Select(y=>y.Split('/')[^1]))).Select(g=>new{Source=g.Key,Count=g.Count(),MaxAlpha=g.Max(x=>x.Alpha)}).ToArray();
+  // Same-time, same-camera before/after (before = the owner-effect layer off); optional traced pair.
   async Task<int> Shot(string name,int minimum,string label,bool traced=false,string? expect=null)
   {
-   var r=await Toggle("MVM_REYNA_KIT_VFX_OFF");Save(r.Off,r.W,r.H,Path.Combine(root,name+"-before.png"));Save(r.On,r.W,r.H,Path.Combine(root,name+"-after.png"));var changed=Changed(r.On,r.Off);
+   var r=await Same("MVM_REYNA_KIT_VFX_OFF");Save(r.Off,r.W,r.H,Path.Combine(root,name+"-before.png"));Save(r.On,r.W,r.H,Path.Combine(root,name+"-after.png"));var changed=Changed(r.On,r.Off);
    int? tracedChanged=null;if(traced){var on=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,960,540,spp);Environment.SetEnvironmentVariable("MVM_REYNA_KIT_VFX_OFF","1");byte[] off;try{off=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,960,540,spp);}finally{Environment.SetEnvironmentVariable("MVM_REYNA_KIT_VFX_OFF",null);}Save(off,960,540,Path.Combine(root,name+"-before-traced.png"));Save(on,960,540,Path.Combine(root,name+"-after-traced.png"));tracedChanged=Changed(on,off);}
-   stats[name]=new{w.TimeMs,Changed=changed,TracedChanged=tracedChanged,r.Parts,r.PovParts,Owner=r.Sources.Where(x=>x.Contains("/FXC_",StringComparison.Ordinal)).Select(x=>x.Split(" / ")[0].Split('/')[^1]+" / "+string.Join(" / ",x.Split(" / ").Skip(1).Take(2).Select(y=>y.Split('/')[^1]))).Distinct().ToArray()};
+   stats[name]=new{w.TimeMs,Changed=changed,TracedChanged=tracedChanged,Minimum=minimum,r.Parts,r.PovParts,PovSources=PovSources(),Owner=r.Sources.Where(x=>x.Contains("/FXC_",StringComparison.Ordinal)).Select(x=>x.Split(" / ")[0].Split('/')[^1]+" / "+string.Join(" / ",x.Split(" / ").Skip(1).Take(2).Select(y=>y.Split('/')[^1]))).Distinct().ToArray()};
    var povSources=NativeVfxScene.Pov(w.Current!).Select(x=>x.Source).Distinct().ToArray();var all=r.Sources.Concat(povSources).ToArray();
    Require(changed>=minimum&&(tracedChanged??minimum)>=minimum/4&&(expect is null||expect.Split('|').All(x=>all.Any(y=>y.Contains(x,StringComparison.Ordinal)))),label);return changed;
   }
@@ -127,7 +139,7 @@ static class ReynaKitVerification
   async Task FrameBest(long time,IEnumerable<CameraPose> poses)
   {
    w.SelectTab(0);w.SeekTo(time);CameraPose? best=null;var most=-1;
-   foreach(var pose in poses){w.SetFreePoseForChecks(pose);var r=await Toggle("MVM_REYNA_KIT_VFX_OFF");var c=Changed(r.On,r.Off);if(c>most){best=pose;most=c;}}
+   foreach(var pose in poses){w.SetFreePoseForChecks(pose);var r=await Same("MVM_REYNA_KIT_VFX_OFF");var c=Changed(r.On,r.Off);if(c>most){best=pose;most=c;}}
    w.SetFreePoseForChecks(best!);w.SeekTo(time);
   }
   async Task FramePov(int player,long time){w.SelectPlayer(player);w.SelectTab(1);w.SeekTo(time);await Settle();}
@@ -167,12 +179,16 @@ static class ReynaKitVerification
     // ---- before/after: the owner-effect layer on each window, same camera, third person and her POV
     var full1=dismiss.Where(d=>d.Variant=="invuln"&&d.EndMs-d.StartMs>=2083).First(d=>match.Sample(d.Player,d.StartMs+300) is {Alive:true}&&match.Sample(d.Player,d.EndMs-300) is {Alive:true});
     await Frame3P(full1.Player,full1.StartMs+300,"Spine4",260,40);await Shot("dismiss-start-3p",300,"Dismiss start: the InvulnOnly container's 3P intro and chest flare draw on her Spine4",true,"/Vampire_E_3p_Intro|/Vampire_E_3p_ChestFlare");
-    await FramePov(full1.Player,full1.StartMs+300);await Shot("dismiss-start-pov",8000,"Dismiss start, her POV: the InvulnOnly screen particles (Vampire_E_Blind) and the consumed orb's Vampire_Q_Hud draw",false,"/Vampire_E_Blind /|/Vampire_Q_Hud /");
+    await FramePov(full1.Player,full1.StartMs+300);
+    // the same-time comparison carries no jitter: two captures with nothing switched are identical (the earlier 1 ms re-seek moved her
+    // recorded camera and changed 12-38k edge pixels, which could pass a minimum on its own)
+    var still=await Same("MVM_CHECK_NOTHING_SWITCHED");Require(Changed(still.On,still.Off)==0,"Same-time captures with nothing switched are pixel-identical, so the before/after pairs below change only by the switched layer");stats["SameTimeJitter"]=new{w.TimeMs,Changed=Changed(still.On,still.Off)};
+    await Shot("dismiss-start-pov",8000,"Dismiss start, her POV: the InvulnOnly screen particles (Vampire_E_Blind) and the consumed orb's Vampire_Q_Hud draw",false,"/Vampire_E_Blind /|/Vampire_Q_Hud /");
     // the Deactivate outro is a 0.15-0.3 s native burst at the start of the 0.6 s deactivate state: frame it 100 ms in
     var outroAt=full1.EndMs-AgentKitStates.DismissUnequipMs+100;
     await Frame3P(full1.Player,outroAt,"Spine4",260,40);await Shot("dismiss-end-3p",200,"Dismiss end: the Deactivate container's 3P outro (Vampire_E_3P_Outro smoke and flare burst) draws on her Spine4 as the 0.6 s deactivate state starts",true,"/Vampire_E_3P_Outro");
     await ViewerPair("dismiss-end-3p",full1.Player,"/Vampire_E_3P_Outro_FOE","Dismiss end, same camera: an enemy viewer sees the red Vampire_E_3P_Outro_FOE, an ally the violet base outro");
-    await FramePov(full1.Player,outroAt);await Shot("dismiss-end-pov",500,"Dismiss end, her POV: the InvulnOnly screen particles fade over the container tail");
+    await FramePov(full1.Player,outroAt);await Shot("dismiss-end-pov",DismissEndPovMinimum,"Dismiss end, her POV: the InvulnOnly container's Vampire_E_Hud screen particles, fading over its tail, still draw",false,"/Vampire_E_Hud /");
     if(dismiss.FirstOrDefault(d=>d.Variant=="invis"&&match.Sample(d.Player,d.StartMs+250) is {Alive:true}) is { } inv)
     {await Frame3P(inv.Player,inv.StartMs+250,"Spine4",600,140);await Shot("dismiss-empress-3p",300,"Empress-variant Dismiss: the native smoke puff (FOE for an enemy viewer) and the Empress wisps draw",false,"/Vampire_E+X_3p_Intro|/Vampire_X_Wisp");}
     var cast=casts.First(c=>match.Sample(c.Player,c.StartMs+500) is {Alive:true});
@@ -190,12 +206,11 @@ static class ReynaKitVerification
     var eyeParts=NativeVfxScene.World(w.Current!).Where(x=>x.Source.Contains("/Vampire_X_EyeTrail / ",StringComparison.Ordinal)).ToList();
     stats["empress-eyes-hdr"]=new{w.TimeMs,HeadPixel=new[]{hx,hy},BrighterAtHead=brighter,BrighterElsewhere=elsewhere,EyeTrailParts=eyeParts.Count,EyeTrailPeakEmission=eyeParts.Select(x=>Math.Max(x.Emission.X,Math.Max(x.Emission.Y,x.Emission.Z))).DefaultIfEmpty().Max()};
     Require(eyeParts.Count==2&&eyeParts.All(x=>Math.Max(x.Emission.X,Math.Max(x.Emission.Y,x.Emission.Z))>1)&&brighter>=40,"Empress active: her native eye trails (HDR colorB) glow in raster with HDR coverage, where the old per-fragment blend added at most a fifth of white");
-    await FramePov(empressNow.Player,bt);var empressPov=await Toggle("MVM_REYNA_KIT_VFX_OFF");Save(empressPov.On,empressPov.W,empressPov.H,Path.Combine(root,"empress-active-pov-after.png"));Save(empressPov.Off,empressPov.W,empressPov.H,Path.Combine(root,"empress-active-pov-before.png"));
+    await FramePov(empressNow.Player,bt);var empressPov=await Same("MVM_REYNA_KIT_VFX_OFF");Save(empressPov.On,empressPov.W,empressPov.H,Path.Combine(root,"empress-active-pov-after.png"));Save(empressPov.Off,empressPov.W,empressPov.H,Path.Combine(root,"empress-active-pov-before.png"));
     // The owner layer adds nothing to her own view while Empress is active: the persistent tint is Blendable_PostProcessTint_VampireFrenzy,
-    // whose UpdateSettings lerp constants live in unexported blueprint bytecode, and the container's other templates are 3P only. The
-    // pixel comparison is not used here: the off frame is 1 ms later and her recorded camera moves (sub-pixel edge changes).
+    // whose UpdateSettings lerp constants live in unexported blueprint bytecode, and the     // container's other templates are 3P only. Same time and camera, so the frames must be identical.
     var empressNotes=new List<string>();var empressOwn=NativeVfxScene.Pov(w.Current!,empressNotes).Where(x=>x.Source.Contains("/FXC_Vampire_X_Frenzy",StringComparison.Ordinal)).ToList();
-    Require(empressPov.PovParts==0&&empressOwn.Count==0&&AgentKitStates.Screen(w.Current!) is null,"Empress active, her POV: no hand-made tint and no owner-layer screen part (the native persistent 1P tint is a blendable whose parameters are unexported bytecode)");
+    Require(empressPov.PovParts==0&&empressOwn.Count==0&&AgentKitStates.Screen(w.Current!) is null&&Changed(empressPov.On,empressPov.Off)==0,"Empress active, her POV: no hand-made tint and no owner-layer screen part (the native persistent 1P tint is a blendable whose parameters are unexported bytecode)");
     stats["empress-active-pov"]=new{w.TimeMs,Changed=Changed(empressPov.On,empressPov.Off),empressPov.PovParts,OwnerParts=empressOwn.Count};
     // the beam fades in natively (colour scale 0 until 0.75 s of its life, full by 1.5 s): a full-length heal, 2 s after the cast
     var heal=devour.Where(d=>d.Orb is not null&&d.EndMs-d.StartMs>=2900).First(d=>match.Sample(d.Player,d.StartMs+2000) is {Alive:true});var ht=heal.StartMs+2000;
