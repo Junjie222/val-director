@@ -274,7 +274,10 @@ def actor(cls):
         if t in ('StaticMeshComponent', 'ParticleSystemComponent', 'SkeletalMeshComponent', 'InstancedStaticMeshComponent', 'SceneComponent'): continue
         props = d.get('Properties', {}) or {}
         assets = sorted({v['ObjectPath'].split('.')[0].rsplit('/', 1)[-1] for v in props.values() if isinstance(v, dict) and isinstance(v.get('ObjectPath'), str) and v['ObjectPath'].startswith('/Game/')})
-        other.append({'name': name, 'type': t, 'assets': assets})
+        entry = {'name': name, 'type': t, 'assets': assets}
+        fx = {k: pkg_of(v['ObjectPath']) for k, v in props.items() if isinstance(v, dict) and isinstance(v.get('ObjectPath'), str) and (v.get('ObjectName') or '').startswith("BlueprintGeneratedClass'FXC_")}
+        if fx: entry['fxc'] = fx
+        other.append(entry)
     defaults = next((load(f).get('Properties', {}) for n, f in ex.items() if n.startswith('Default__')), {})
     scalars = {k: v for k, v in defaults.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
     templates = {k: particle(v) for k, v in defaults.items() if isinstance(v, dict) and 'ParticleSystem' in (v.get('ObjectName') or '')}
@@ -416,6 +419,13 @@ def fxc_spawn(pkg, depth=0):
         e['from'] = pkg; entries[name] = e
     cdo = defaults_of(pkg)
     scalars = {**(base or {}).get('scalars', {}), **{k: v for k, v in cdo.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}}
+    # A plain ParticleSystemComponent <X> with a sibling <X>_Foe is one spawner with an enemy-coloured variant (Jett's smoke ball:
+    # ParticleSystem / ParticleSystem_Foe, matching the CDO's AllyVFX_Template/EnemyVFX_Template); the pairing is inferred from the names.
+    for name in [n for n in entries if entries[n].get('type') == 'ParticleSystemComponent']:
+        stem = name.replace('_GEN_VARIABLE', '')
+        if stem.lower().endswith('_foe'): continue
+        foe = next((n for n in entries if n != name and entries[n].get('type') == 'ParticleSystemComponent' and n.replace('_GEN_VARIABLE', '').lower() == stem.lower() + '_foe'), None)
+        if foe and entries[foe].get('ally'): entries[name]['enemy'] = entries[foe]['ally']; entries[name]['foe_component'] = foe; del entries[foe]
     fxc_spawns[pkg] = {'spawners': [e for e in entries.values() if e.get('ally') or e.get('enemy') or e.get('mesh')], 'scalars': scalars, 'super': sup}
     return fxc_spawns[pkg]
 for pkg in list(actors):
@@ -427,6 +437,10 @@ for pkg in list(actors):
         for k, v in defaults_of(c).items():
             name = (v or {}).get('ObjectName') if isinstance(v, dict) else None
             if name and name.startswith("BlueprintGeneratedClass'FXC_"): fxc[k] = pkg_of(v.get('ObjectPath'))
+    # effect-container classes a blueprint component plays on the actor (Comp_Projectile_CosmeticPlayEffectUntilTrigger.EffectClass: Jett's
+    # smoke-ball projectile FXC), keyed <component>.<property>
+    for o in actors[pkg].get('other_components', []):
+        for k, v in (o.get('fxc') or {}).items(): fxc[o['name'].replace('_GEN_VARIABLE', '') + '.' + k] = v
     if fxc:
         actors[pkg]['fxc'] = fxc
         for f in fxc.values(): fxc_spawn(f)
