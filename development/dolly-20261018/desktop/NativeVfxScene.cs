@@ -14,6 +14,10 @@ internal static partial class NativeVfxScene
  {
   // The particle's own colour (Color / ColorOverLife modules), for material translations that apply it themselves (Reyna's trails and swirls).
   internal System.Numerics.Vector3 ParticleColor {get;init;}=System.Numerics.Vector3.One;
+  // Translucency order: a particle system is one primitive, sorted against others by its origin's distance (GroupDepth); inside it the
+  // emitters draw in their Cascade list order (Order), so a later emitter (e.g. the soul orb's energy core) draws over an earlier one
+  // (its tar). NaN = a part of its own (component meshes), sorted by its centroid.
+  internal double GroupDepth {get;init;}=double.NaN;internal int Order {get;init;}
   // ReverseDepthTest materials show only where they are behind scene geometry (seen through walls). Inferred from the native
   // material/parent name: the graph's scene-depth comparison is not exported.
   internal bool ReverseDepth=>Surface.Material.Contains("ReverseDepthTest",StringComparison.Ordinal);
@@ -76,7 +80,7 @@ internal static partial class NativeVfxScene
   AddOwnerEffects(parts,vfx,frame,eye,notes);
   if(IsoUltEnabled)IsoUltWorld(parts,vfx,data,MatchData.LoadBundled(),frame,eye,notes);
   if(CheckParts is { } extra)parts.AddRange(extra(frame));
-  return parts.OrderByDescending(p=>p.Depth).ToList();
+  return Sorted(parts);
  }
  // Camera-attached owner effects in the POV pass's camera space (x forward, y left, z up, cm).
  internal static IReadOnlyList<Part> Pov(ReplayFrame frame,ICollection<string>? notes=null)
@@ -85,8 +89,12 @@ internal static partial class NativeVfxScene
   var player=match.IndexOfGuid(frame.PovCharacterGuid);if(player<0)return parts;viewForward=new Vector3D(1,0,0);
   AddPovOwnerEffects(parts,vfx,frame,player,notes);
   if(IsoUltEnabled)IsoUltPov(parts,vfx,data,match,frame,player);
-  return parts.OrderByDescending(p=>p.Depth).ToList();
+  return Sorted(parts);
  }
+ // Back to front: primitives (systems, component meshes) by distance, a system's emitters in list order, particles by distance.
+ // MVM_VFX_DEPTH_SORT=1 restores the old per-part distance order.
+ static List<Part> Sorted(List<Part> parts)=>Environment.GetEnvironmentVariable("MVM_VFX_DEPTH_SORT")=="1"?parts.OrderByDescending(p=>p.Depth).ToList()
+  :parts.OrderByDescending(p=>double.IsNaN(p.GroupDepth)?p.Depth:p.GroupDepth).ThenBy(p=>p.Order).ThenByDescending(p=>p.Depth).ToList();
  // Viewer relation to an actor's owner: the owner is the actor's effect-context character, else the only player of that agent;
  // the viewer is the POV player, else the recording player. Null when either is unknown.
  internal static int OwnerOf(AbilityData.Object o)
@@ -158,6 +166,7 @@ internal static partial class NativeVfxScene
  static void AddSystem(List<Part> parts,NativeVfx vfx,NativeVfx.ParticleSystemData system,Owner owner,Point3D eye,bool pov)
  {
   var now=owner.At(owner.Age);var ribbons=new Dictionary<NativeVfx.Emitter,List<(NativeVfx.Particle P,Point3D C,double Scale)>>();var beams=new List<(NativeVfx.Particle P,Point3D C,double Scale)>();
+  var start=parts.Count;void Tag(int from,int order){for(var k=from;k<parts.Count;k++)parts[k]=parts[k] with{Order=order};}
   foreach(var p in vfx.Evaluate(system,owner.Age,owner.Seed,owner.StopAge,path:s=>owner.At(s).Transform(new Point3D())))
   {
    if(p.Surface is null)continue;var e=p.Emitter;var m=e.LocalSpace?now:owner.At(owner.Age-p.Age);var scale=ScaleOf(m);
@@ -182,7 +191,7 @@ internal static partial class NativeVfxScene
     }
     // the owner's rotation only: its uniform scale is already in the particle size (p.Size x scale below), so it must not apply twice
     else{orient=Trs(default,rotation,new(1,1,1));var basis=m;basis.OffsetX=basis.OffsetY=basis.OffsetZ=0;if(scale>1e-9)basis.Scale(new Vector3D(1/scale,1/scale,1/scale));orient.Append(basis);}
-    var world=new Matrix3D();world.Scale(new Vector3D(p.Size.X*scale,p.Size.Y*scale,p.Size.Z*scale));world.Append(orient);world.Translate((Vector3D)center);
+    var world=new Matrix3D();world.Scale(new Vector3D(p.Size.X*scale,p.Size.Y*scale,p.Size.Z*scale));world.Append(orient);world.Translate((Vector3D)center);var meshFrom=parts.Count;
     foreach(var section in mesh.Sections)
     {
      // material precedence for mesh section i: the emitter's named material override i (NamedMaterialSlots), then the required
@@ -191,14 +200,15 @@ internal static partial class NativeVfxScene
      var surface=named is not null?vfx.SurfaceFor(named)??p.Surface:overrideMaterial?p.Surface:vfx.SurfaceFor(section.Slot<mesh.Slots.Length?mesh.Slots[section.Slot]:null)??p.Surface;
      AddMesh(parts,section,world,surface,p.R,p.G,p.B,p.A,owner.Source+" / "+system.Path+" / "+e.Name,eye,pov,"mesh-particle",vfx.Trail(surface.Material) is not null&&p.Dynamic is {Length:>0} dynamic?dynamic[0].Value:null);
     }
-    continue;
+    Tag(meshFrom,e.Index);continue;
    }
    var quad=Sprite(p,m,center,eye,scale);if(quad is null)continue;var spriteSurface=p.Surface.Blend.EndsWith("BLEND_Masked",StringComparison.Ordinal)&&p.Param("Erode") is { } erode?vfx.ErodedSurface(p.Surface,erode):p.Surface;
-   parts.Add(new(Native(quad.Value.Vertices),[0,1,2,0,2,3],spriteSurface,emission,alpha,spriteSurface.Additive,false,"sprite",owner.Source+" / "+system.Path+" / "+e.Name,(center-eye).Length));
+   parts.Add(new(Native(quad.Value.Vertices),[0,1,2,0,2,3],spriteSurface,emission,alpha,spriteSurface.Additive,false,"sprite",owner.Source+" / "+system.Path+" / "+e.Name,(center-eye).Length){Order=e.Index});
   }
   var head=now.Transform(new Point3D());var active=owner.Age<owner.StopAge;
-  foreach(var (e,points) in ribbons)AddRibbon(parts,e,points,active?head:null,eye,owner.Source+" / "+system.Path+" / "+e.Name);
-  if(owner.Target is { } target)foreach(var (p,c,scale) in beams)AddBeam(parts,p,c,target(owner.Age),scale,eye,owner.Source+" / "+system.Path+" / "+p.Emitter.Name);
+  foreach(var (e,points) in ribbons){var from=parts.Count;AddRibbon(parts,e,points,active?head:null,eye,owner.Source+" / "+system.Path+" / "+e.Name);Tag(from,e.Index);}
+  if(owner.Target is { } target)foreach(var (p,c,scale) in beams){var from=parts.Count;AddBeam(parts,p,c,target(owner.Age),scale,eye,owner.Source+" / "+system.Path+" / "+p.Emitter.Name);Tag(from,p.Emitter.Index);}
+  var groupDepth=(head-eye).Length;for(var k=start;k<parts.Count;k++)parts[k]=parts[k] with{GroupDepth=groupDepth};
  }
  // Beam2 (noise-free, constant taper 1): a camera-facing strip from the emitter's source (the particle position) to the user-set
  // target, tessellated into InterpolationPoints segments; U = distance / TextureTileDistance, V across; width = particle size X.
