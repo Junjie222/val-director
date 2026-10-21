@@ -159,12 +159,13 @@ internal sealed class PovFeel
   _=>code is null?WeaponClass.Ability:code.Contains("Shotgun",StringComparison.OrdinalIgnoreCase)?WeaponClass.Shotgun:code.Contains("Sniper",StringComparison.OrdinalIgnoreCase)?WeaponClass.Sniper:code.Contains("Pistol",StringComparison.OrdinalIgnoreCase)?WeaponClass.Sidearm:code.Contains("Rifle",StringComparison.OrdinalIgnoreCase)?WeaponClass.Rifle:WeaponClass.Ability
  };
  internal static string Label(WeaponClass c)=>c switch{WeaponClass.Smg=>"SMG",_=>c.ToString()};
- // Hinge of the authored rotations (viewmodel cm): the class's right-hand weapon grip (R_WeaponPoint) in the native idle pose, measured
- // from the decoded rigs (PovFeelVerification records the measurement). Abilities hinge at the hand of the ability idle.
+ // Hinge of the authored rotations (viewmodel cm): the median right-hand weapon grip (R_WeaponPoint) of the native rigs in idle, unfired,
+ // unscoped frames of this recording, rounded to 0.5 cm (--verify-pov-feel re-measures it). The recording has no shotgun frames, so Shotgun
+ // uses the Rifle grip (inferred); Heavy rests on one measured frame. Sidearms, knives and ability hands are held out at arm's length.
  internal static Point3D Hinge(WeaponClass c)=>c switch
  {
-  WeaponClass.Sidearm=>new(31,-9,-17),WeaponClass.Smg=>new(33,-10,-19),WeaponClass.Shotgun=>new(35,-10,-20),WeaponClass.Rifle=>new(35,-10,-20),WeaponClass.Sniper=>new(36,-10,-20),
-  WeaponClass.Heavy=>new(35,-11,-21),WeaponClass.Melee=>new(28,-10,-18),_=>new(28,-8,-18)
+  WeaponClass.Sidearm=>new(54.5,-17.5,-15.5),WeaponClass.Smg=>new(35,-13,-20.5),WeaponClass.Shotgun=>new(27,-13.5,-19),WeaponClass.Rifle=>new(27,-13.5,-19),WeaponClass.Sniper=>new(24,-14.5,-18.5),
+  WeaponClass.Heavy=>new(24.5,-8,-17.5),WeaponClass.Melee=>new(58,-23.5,-21),_=>new(50.5,-18.5,-13.5)
  };
  // Authored extra-kick strength per class (Melee and abilities never fire a recorded gun shot).
  static double KickScale(WeaponClass c)=>c switch{WeaponClass.Sidearm=>.75,WeaponClass.Smg=>.55,WeaponClass.Shotgun=>1.5,WeaponClass.Sniper=>1.8,WeaponClass.Heavy=>.9,WeaponClass.Melee or WeaponClass.Ability=>0,_=>1};
@@ -183,7 +184,8 @@ internal sealed class PovFeel
   internal double G(double t)=>Math.Exp(-S*t)*Math.Sin(Wd*t)/Wd;
   internal double K(double t)=>Math.Exp(-S*t)*(Math.Cos(Wd*t)+S/Wd*Math.Sin(Wd*t));
   internal double Integral(double a,double b)=>G(b)-G(a)+2*Zeta/W0*(K(a)-K(b));
-  internal double Window=>12/S;
+  // exp(-18) truncation: the neglected tail is below 1e-6 degrees for any recorded turn rate
+  internal double Window=>18/S;
  }
  internal static Spring LookSpring(double responseHz,double inertia)=>new(2*Math.PI*Math.Clamp(responseHz,.5,20),Math.Clamp(.95-.8*Math.Clamp(inertia,0,1),.1,.95));
  internal static double Lag(SmoothView.Span s,double[] angle,double tMs,Spring k)
