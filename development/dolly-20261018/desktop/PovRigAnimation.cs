@@ -540,16 +540,18 @@ internal sealed class PovRigAnimation
   var core=FindNative(key,weapon,"gun_core",action);if(core is null&&!(key is not null&&nativeClipRoutes.TryGetValue(key,out var route)&&route.States.TryGetProperty(action,out var state)&&state.TryGetProperty("gun_core",out _)))core=Find(weapon,"gun",action);
   return new[]{FindNative(key,weapon,"arms",action)?.Length??0,FindNative(key,weapon,"gun",action)?.Length??0,core?.Length??0}.Max();
  }
- internal Point3D? MuzzleFor(Model3D model,bool silenced=false){lock(gate){if(muzzleSockets.TryGetValue(model,out var sockets))return silenced?sockets.Silencer??sockets.Standard:sockets.Standard;foreach(var item in cache.Values)if(ReferenceEquals(item.Model,model))return item.Info.GunMainVertices+item.Info.GunCoreVertices>0?item.Info.Muzzle:null;return null;}}
+ // A POV feel wrapper (PovFeelModels) resolves to its native model; the native result is mapped through the authored transform.
+ internal Point3D? MuzzleFor(Model3D model,bool silenced=false){if(PovFeelModels.TryUnwrap(model,out var native,out var feel))return MuzzleFor(native,silenced) is { } p?feel.Apply(p):null;lock(gate){if(muzzleSockets.TryGetValue(model,out var sockets))return silenced?sockets.Silencer??sockets.Standard:sockets.Standard;foreach(var item in cache.Values)if(ReferenceEquals(item.Model,model))return item.Info.GunMainVertices+item.Info.GunCoreVertices>0?item.Info.Muzzle:null;return null;}}
  internal Point3D? MuzzleFor(Model3D model,string socket)=>MuzzleFrameFor(model,socket)?.Position;
  // A 1P arm bone of the drawn model as a UE-convention camera-space frame (x forward, y right, z up, cm; rows = the bone's UE-local
  // axes): the same pose and outer transform as the drawn arms, through Native() and the UE->glTF bone-local axis swap (X, Z, Y).
  internal System.Windows.Media.Media3D.Matrix3D? ArmBoneUe(Model3D model,string bone)
  {
+  if(PovFeelModels.TryUnwrap(model,out var native,out var feel))return ArmBoneUe(native,bone) is { } frame?PovFeelModels.MapUe(frame,feel):null;
   ArmPose? arm;lock(gate)if(!armPoses.TryGetValue(model,out arm))return null;var i=Array.IndexOf(arm.Rig.Names,bone);if(i<0)return null;var m=arm.Pose[i]*arm.Outer;
   var o=Native(NVector3.Transform(NVector3.Zero,m));System.Windows.Media.Media3D.Vector3D Axis(NVector3 u){var v=NVector3.TransformNormal(u,m);return new(v.X,v.Z,v.Y);}
   // native (x, -z_gltf, y_gltf) then UE camera space flips native y: the glTF axis (x,y,z) maps to (x, z, y) in UE camera space
   var x=Axis(NVector3.UnitX);var y=Axis(NVector3.UnitZ);var z=Axis(NVector3.UnitY);return new(x.X,x.Y,x.Z,0,y.X,y.Y,y.Z,0,z.X,z.Y,z.Z,0,o.X,-o.Y,o.Z,1);
  }
- internal MuzzleFrame? MuzzleFrameFor(Model3D model,string socket){lock(gate)return muzzleSockets.TryGetValue(model,out var sockets)&&sockets.Named.TryGetValue(socket,out var frame)?frame:null;}
+ internal MuzzleFrame? MuzzleFrameFor(Model3D model,string socket){if(PovFeelModels.TryUnwrap(model,out var native,out var feel))return MuzzleFrameFor(native,socket) is { } f?new(feel.Apply(f.Position),feel.Apply(f.Forward),feel.Apply(f.Right),feel.Apply(f.Up)):null;lock(gate)return muzzleSockets.TryGetValue(model,out var sockets)&&sockets.Named.TryGetValue(socket,out var frame)?frame:null;}
 }

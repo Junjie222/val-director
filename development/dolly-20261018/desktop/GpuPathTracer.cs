@@ -560,6 +560,8 @@ sealed partial class GpuWorldRenderer
   {
    var pose=frame.Camera;var basis=NativeStage.CameraBasis(pose);var R=Vector3D.CrossProduct(basis.Forward,basis.Up);R.Normalize();var F=basis.Forward;var Up=basis.Up;
    var k=Math.Tan(pose.Fov*Math.PI/360)/Math.Tan(viewmodelFov*Math.PI/360);
+   // A left-handed POV feel wrapper is a reflection: its triangles are re-wound like the raster path so geometric normals face out.
+   var mirrored=PovFeelModels.Mirrored(viewmodelRoot);
    void Add(Model3D node,List<Transform3D> outer)
    {
     var transforms=new List<Transform3D>{node.Transform};transforms.AddRange(outer);
@@ -572,6 +574,7 @@ sealed partial class GpuWorldRenderer
      var p=F*x-R*y+Up*z;var n=F*nx-R*ny+Up*nz;
      w[j]=(float)(pose.X+p.X);w[j+1]=(float)(pose.Y+p.Y);w[j+2]=(float)(pose.Z+p.Z);w[j+3]=v[q+6];w[j+4]=(float)n.X;w[j+5]=(float)n.Y;w[j+6]=(float)n.Z;w[j+7]=v[q+7];w[j+11]=-1;
     }
+    if(mirrored){ix=(int[])ix.Clone();for(var q=0;q+2<ix.Length;q+=3)(ix[q+1],ix[q+2])=(ix[q+2],ix[q+1]);}
     parts.Add((w,ix,MaterialFor(geometry.Material),true));// (F,-R,U) is a proper rotation: winding unchanged; traced two-sided
    }
    Add(viewmodelRoot,[]);

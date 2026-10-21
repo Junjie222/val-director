@@ -865,7 +865,7 @@ SourceLighting.Light? sourceLight;
   double x0=all.Min(b=>b.X-b.ExtentX),y0=all.Min(b=>b.Y-b.ExtentY),z0=all.Min(b=>b.Z-b.ExtentZ),x1=all.Max(b=>b.X+b.ExtentX),y1=all.Max(b=>b.Y+b.ExtentY),z1=all.Max(b=>b.Z+b.ExtentZ);
   return new((x0+x1)*.5,(y0+y1)*.5,(z0+z1)*.5,(x1-x0)*.5,(y1-y0)*.5,(z1-z0)*.5,false);
  }
- GpuMesh Upload(GeometryModel3D model,IReadOnlyList<Transform3D>? transforms=null)
+ GpuMesh Upload(GeometryModel3D model,IReadOnlyList<Transform3D>? transforms=null,bool reverseWinding=false)
  {
   if(model.Geometry is not MeshGeometry3D geometry)throw new InvalidDataException("GPU prototype requires triangle mesh geometry.");
   // WPF's relative ImageBrush spans the Oni mesh's full 0..2 U range; GL Repeat wraps at 1.
@@ -882,7 +882,7 @@ SourceLighting.Light? sourceLight;
    maxX=Math.Max(maxX,vertices[k]);maxY=Math.Max(maxY,vertices[k+1]);maxZ=Math.Max(maxZ,vertices[k+2]);
    MaximumFloatPositionErrorCm=Math.Max(MaximumFloatPositionErrorCm,Math.Max(Math.Abs(p.X-vertices[k]),Math.Max(Math.Abs(p.Y-vertices[k+1]),Math.Abs(p.Z-vertices[k+2]))));
   }
-  var indices=geometry.TriangleIndices.ToArray();var vao=GL.GenVertexArray();var vbo=GL.GenBuffer();var ebo=GL.GenBuffer();GL.BindVertexArray(vao);GL.BindBuffer(BufferTarget.ArrayBuffer,vbo);GL.BufferData(BufferTarget.ArrayBuffer,vertices.Length*sizeof(float),vertices,BufferUsageHint.StaticDraw);GL.BindBuffer(BufferTarget.ElementArrayBuffer,ebo);GL.BufferData(BufferTarget.ElementArrayBuffer,indices.Length*sizeof(int),indices,BufferUsageHint.StaticDraw);
+  var indices=geometry.TriangleIndices.ToArray();if(reverseWinding)for(var i=0;i+2<indices.Length;i+=3)(indices[i+1],indices[i+2])=(indices[i+2],indices[i+1]);var vao=GL.GenVertexArray();var vbo=GL.GenBuffer();var ebo=GL.GenBuffer();GL.BindVertexArray(vao);GL.BindBuffer(BufferTarget.ArrayBuffer,vbo);GL.BufferData(BufferTarget.ArrayBuffer,vertices.Length*sizeof(float),vertices,BufferUsageHint.StaticDraw);GL.BindBuffer(BufferTarget.ElementArrayBuffer,ebo);GL.BufferData(BufferTarget.ElementArrayBuffer,indices.Length*sizeof(int),indices,BufferUsageHint.StaticDraw);
   Attributes();GL.BindVertexArray(0);
   var bounds=geometry.Positions.Count==0?new GpuBounds(0,0,0,0,0,0,true):new GpuBounds((minX+maxX)*.5,(minY+maxY)*.5,(minZ+maxZ)*.5,(maxX-minX)*.5,(maxY-minY)*.5,(maxZ-minZ)*.5,false);
   return new(vao,vbo,ebo,indices.Length,MaterialFor(model.Material),model.BackMaterial is not null,bounds);
@@ -1005,17 +1005,23 @@ SourceLighting.Light? sourceLight;
   viewmodel.Clear();currentViewmodel=root;
   if(root is null)return;
   // Sampled viewmodel frames are cached Model3D objects, so their GPU meshes are cached too (LRU) instead of re-uploaded.
-  if(viewmodelCache.TryGetValue(root,out var cached)){viewmodel.AddRange(cached);viewmodelOrder.Remove(root);viewmodelOrder.AddLast(root);return;}
+  var control=!ViewmodelWindingFix&&PovFeelModels.Mirrored(root);if(control){foreach(var mesh in uncachedViewmodel){GL.DeleteVertexArray(mesh.VertexArray);GL.DeleteBuffer(mesh.VertexBuffer);GL.DeleteBuffer(mesh.IndexBuffer);}uncachedViewmodel.Clear();}
+  if(!control&&viewmodelCache.TryGetValue(root,out var cached)){viewmodel.AddRange(cached);viewmodelOrder.Remove(root);viewmodelOrder.AddLast(root);return;}
+  // A left-handed (mirrored) POV feel wrapper reverses every triangle's winding so the mirrored weapon keeps native back-face culling.
+  var mirrored=PovFeelModels.Mirrored(root)&&ViewmodelWindingFix;
   void Add(Model3D node,List<Transform3D> outer)
   {
    var transforms=new List<Transform3D>{node.Transform};transforms.AddRange(outer);
    if(node is Model3DGroup group){foreach(var child in group.Children)Add(child,transforms);}
-   else if(node is GeometryModel3D geometry)viewmodel.Add(Upload(geometry,transforms));
+   else if(node is GeometryModel3D geometry)viewmodel.Add(Upload(geometry,transforms,mirrored));
   }
   Add(root,[]);
+  if(control){uncachedViewmodel.AddRange(viewmodel);currentViewmodel=null;return;}
   viewmodelCache[root]=[..viewmodel];viewmodelOrder.AddLast(root);
   while(viewmodelOrder.Count>ViewmodelCacheLimit){var old=viewmodelOrder.First!.Value;viewmodelOrder.RemoveFirst();foreach(var mesh in viewmodelCache[old]){GL.DeleteVertexArray(mesh.VertexArray);GL.DeleteBuffer(mesh.VertexBuffer);GL.DeleteBuffer(mesh.IndexBuffer);}viewmodelCache.Remove(old);}
  }
+ // Checks only: false draws a mirrored wrapper without the winding fix and outside the mesh cache (the control of --verify-pov-feel).
+ internal static bool ViewmodelWindingFix{get;set;}=true;readonly List<GpuMesh> uncachedViewmodel=[];
  const int ViewmodelCacheLimit=192;readonly Dictionary<Model3D,List<GpuMesh>> viewmodelCache=new(ReferenceEqualityComparer.Instance);readonly LinkedList<Model3D> viewmodelOrder=new();
  public void DrawViewmodel(Model3D? root,double horizontalFov,int width,int height,CameraPose? pose=null)
  {

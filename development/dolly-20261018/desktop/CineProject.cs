@@ -60,6 +60,9 @@ sealed class CineProject
  [JsonRequired] public CineRender Render {get;set;}=new();
  [JsonRequired] public CineCrosshair Crosshair {get;set;}=new();
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public CineSmoothView? SmoothView {get;set;}
+ // Player camera POV feel (PovFeel.cs): only the settings that differ from the native defaults, by channel name ("Bob.Walk.Amount": 0.8, ...),
+ // so each is one animatable scalar. Absent from projects that never changed one, which keep their exact fields.
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public SortedDictionary<string,double>? PovFeel {get;set;}
  public JsonElement? Composition {get;set;}                // typed composition plus preserved future members; object when present
  public JsonElement? Weather {get;set;}                    // reserved (weather pass); must be an object when present
  [JsonRequired] public string Notes {get;set;}="";
@@ -159,6 +162,7 @@ sealed class CineProjectStore(string projectsFolder,string recentFile)
   project.WorkArea?.Validate(0,maxTimeMs);ViewportDisplayModes.Validate(project.ViewportMode);ReplayAudioTrack.Validate(project.Audio);
   if(project.Crosshair is null)throw new InvalidDataException("Crosshair settings are missing.");
   if(project.SmoothView is { } smooth)SmoothViewSettings.Validate(smooth.Tightness,smooth.Stabilization,smooth.StrafeTilt);
+  PovFeelSettings.Validate(project.PovFeel);
   if(project.Composition is {ValueKind:not JsonValueKind.Object}||project.Weather is {ValueKind:not JsonValueKind.Object})throw new InvalidDataException("Reserved Composition/Weather data must be JSON objects.");
   _=CompositionState.Read(project.Composition);
   if(project.Notes is null||project.Notes.Length>MaxNotes)throw new InvalidDataException($"Notes are limited to {MaxNotes} characters.");

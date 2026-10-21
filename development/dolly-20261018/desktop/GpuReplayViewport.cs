@@ -307,6 +307,8 @@ sealed class GpuReplayViewport : Grid
     else if(frame.Reconstructed&&scene.ReplayReconstruction is not null)
     {viewmodelVisual.Content=scene.ReplayReconstruction.Sample(frame,scene.ReplayAnimation,scene.ReplayAdditive!);ViewmodelAssetSequence=scene.ReplayReconstruction.SequenceName(frame);}
     else{viewmodelVisual.Content=firing?scene.ReplayAnimation.Sample(frame.TimeMs):scene.ReplayAdditive!.Sample(frame.TimeMs);ViewmodelAssetSequence=firing?scene.ReplayAnimation.SequenceName(frame.TimeMs):scene.ReplayAdditive!.SequenceName(frame.TimeMs);}
+    // POV feel: the authored viewmodel transform rides on the drawn model for raster, traced and effect paths alike (null feel = native).
+    if(frame.Feel is not null)viewmodelVisual.Content=PovFeelModels.For(frame,viewmodelVisual.Content);
    }
    poseClock.Stop();LastPoseSampleMs=poseClock.Elapsed.TotalMilliseconds;if(presentationProbe)PoseSamples.Add(LastPoseSampleMs);
    readout.Text=(frame.Reconstructed?FormattableString.Invariant($"RECONSTRUCTED {frame.TimeMs/1000d:0.000}s | {frame.Equipment} {frame.Magazine}/{frame.Reserve} | {frame.AnimationRule} ({frame.AnimationConfidence}) | inferred phase"):

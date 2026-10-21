@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Windows.Media.Media3D;
 namespace ValorantMvm;
 
@@ -33,10 +34,45 @@ public readonly record struct VmTransform(Vector3D Cx,Vector3D Cy,Vector3D Cz,Ve
  }
  // Rotation r about the hinge h, then translation t.
  public static VmTransform About(Point3D h,VmTransform r,Vector3D t)=>r with{T=(Vector3D)h-r.Apply((Vector3D)h)+t};
+ // WPF row-vector matrix (p' = p * M): the rows are the images of x, y, z and the offset row is T.
+ public Matrix3D Matrix=>new(Cx.X,Cx.Y,Cx.Z,0,Cy.X,Cy.Y,Cy.Z,0,Cz.X,Cz.Y,Cz.Z,0,T.X,T.Y,T.Z,1);
 }
 
-// The per-frame result attached to a presented Player camera frame. Null when the native look is unchanged.
-public sealed record PovFeelFrame(VmTransform Viewmodel,double? ViewmodelFov,double ViewmodelKick,WeaponClass Class);
+// The per-frame result attached to a presented Player camera frame (null when POV feel is at its defaults): the authored viewmodel transform,
+// the weapon FOV (null = native), the recorded-kick scale, the class whose pivot applies and the shown pivot (viewport marker).
+public sealed record PovFeelFrame(VmTransform Viewmodel,double? ViewmodelFov,double ViewmodelKick,WeaponClass Class,Point3D Pivot);
+
+// The authored viewmodel transform travels with the sampled model: a frozen wrapper group whose Transform is the feel transform, registered
+// so identity lookups on the drawn model (muzzle sockets, arm bones) resolve the native model and map their result through the transform.
+// One wrapper per (native model, transform), so redrawing the same frame reuses the renderer's mesh cache.
+internal static class PovFeelModels
+{
+ sealed record Wrapped(Model3D Inner,VmTransform T);
+ sealed class Last{public VmTransform T;public Model3DGroup? Wrapper;}
+ static readonly ConditionalWeakTable<Model3D,Wrapped> wrappers=new();static readonly ConditionalWeakTable<Model3D,Last> last=new();static readonly object gate=new();
+ internal static Model3DGroup Wrap(Model3D inner,VmTransform t)
+ {
+  lock(gate)
+  {
+   var l=last.GetOrCreateValue(inner);if(l.Wrapper is not null&&l.T==t)return l.Wrapper;
+   var g=new Model3DGroup{Transform=new MatrixTransform3D(t.Matrix)};g.Children.Add(inner);g.Freeze();wrappers.AddOrUpdate(g,new(inner,t));l.T=t;l.Wrapper=g;return g;
+  }
+ }
+ // The model a renderer draws for this frame: the native model, or its wrapper when the frame carries a non-identity feel transform.
+ internal static Model3D? For(ReplayFrame frame,Model3D? model)=>model is not null&&frame.Feel is {Viewmodel:{IsIdentity:false} t}?Wrap(model,t):model;
+ internal static Model3DGroup? For(ReplayFrame frame,Model3DGroup? model)=>model is not null&&frame.Feel is {Viewmodel:{IsIdentity:false} t}?Wrap(model,t):model;
+ internal static bool TryUnwrap(Model3D model,out Model3D inner,out VmTransform t)
+ {lock(gate){if(wrappers.TryGetValue(model,out var w)){inner=w.Inner;t=w.T;return true;}}inner=model;t=VmTransform.Identity;return false;}
+ // A mirrored wrapper reverses triangle winding: the rasterizer flips each triangle's index order so back-face culling stays correct.
+ internal static bool Mirrored(Model3D? model)=>model is not null&&TryUnwrap(model,out _,out var t)&&t.Mirrored;
+ // A UE camera-space frame (x forward, y right, z up; rows = axes, offset row = origin) mapped through a viewmodel-space (y left) transform.
+ internal static Matrix3D MapUe(Matrix3D m,VmTransform t)
+ {
+  Vector3D Axis(double x,double y,double z){var v=t.Apply(new Vector3D(x,-y,z));return new(v.X,-v.Y,v.Z);}
+  var ax=Axis(m.M11,m.M12,m.M13);var ay=Axis(m.M21,m.M22,m.M23);var az=Axis(m.M31,m.M32,m.M33);var o=t.Apply(new Point3D(m.OffsetX,-m.OffsetY,m.OffsetZ));
+  return new(ax.X,ax.Y,ax.Z,0,ay.X,ay.Y,ay.Z,0,az.X,az.Y,az.Z,0,o.X,-o.Y,o.Z,1);
+ }
+}
 
 // POV feel settings: one flat table of named scalars (so a keyframe system can interpolate them; Lerp below), each with a range and a
 // native default. Stored in the project as the non-default entries only; a project that never touched them has no field at all.
@@ -55,9 +91,10 @@ internal sealed class PovFeelSettings:IEquatable<PovFeelSettings>
    new("Bob.Look.Amount",0,2,0),new("Bob.Look.Sway",0,2,1),new("Bob.Look.Tilt",0,2,1),new("Bob.Look.Response",1,10,4),new("Bob.Look.Inertia",0,1,.4),
    new("Viewmodel.Fov",40,120,NativeViewmodelFov),new("Viewmodel.Hand",0,1,0,true)};
   foreach(var c in Classes)foreach(var axis in new[]{"Forward","Right","Up"})list.Add(new($"Viewmodel.{c}.{axis}",-30,30,0));
+  list.Add(new("Enabled",0,1,1,true));
   return list.ToArray();
  }
- internal const double NativeViewmodelFov=70;
+ internal const double NativeViewmodelFov=70;internal const int Enable=VOffsets+24;
  static readonly Dictionary<string,int> index=Parameters.Select((p,i)=>(p.Name,i)).ToDictionary(x=>x.Name,x=>x.i,StringComparer.Ordinal);
  readonly double[] values;
  PovFeelSettings(double[] v){values=v;}
@@ -92,7 +129,10 @@ internal sealed class PovFeelSettings:IEquatable<PovFeelSettings>
  internal double WeaponFov=>values[VFov];internal bool LeftHanded=>values[VHand]>=.5;
  internal Vector3D Offset(WeaponClass c)=>new(values[OffsetIndex(c,0)],values[OffsetIndex(c,1)],values[OffsetIndex(c,2)]);
  internal bool HasOffset(WeaponClass c)=>Offset(c)!=new Vector3D();
- internal bool Active=>!IsDefault;
+ // Enabled is the bypass (rebindable toggle): off shows the native look while keeping every other setting.
+ internal bool Enabled=>values[Enable]>=.5;
+ internal bool Active=>Enabled&&!IsDefault;
+
  internal bool CameraActive=>HandheldAmount>0||ViewKick!=1||ExtraKick>0&&CameraShare>0;
 }
 
@@ -163,7 +203,7 @@ internal sealed class PovFeel
  internal static double KickResponse(double age,double recovery){var w0=2*Math.PI*7*recovery;const double z=.42;var s=z*w0;var wd=w0*Math.Sqrt(1-z*z);if(age<=0||age*s>9)return 0;var peak=Math.Atan(wd/s)/wd;return Math.Exp(-s*age)*Math.Sin(wd*age)/(Math.Exp(-s*peak)*Math.Sin(wd*peak));}
  internal readonly record struct Components(WeaponClass Class,double Ads,double HhYaw,double HhPitch,double HhRoll,double HhForward,double HhRight,double HhUp,
   int KickShots,double KickBack,double KickPitch,double KickYaw,double KickRoll,double KickCameraPitch,double KickCameraRoll,
-  double BobEnvelope,double BobPhase,double SpeedCmS,double StridePhase,double LagYaw,double LagPitch,VmTransform Intrinsic,VmTransform Extrinsic,double NativeViewmodelFov,double? ViewmodelFov);
+  double BobEnvelope,double BobPhase,double SpeedCmS,double StridePhase,double LagYaw,double LagPitch,VmTransform Intrinsic,VmTransform Extrinsic,double NativeViewmodelFov,double? ViewmodelFov,Point3D Pivot);
  internal Components Evaluate(ReplayFrame f,int player,PovFeelSettings s)
  {
   var c=ClassOf(f);var ads=Math.Clamp(GeneralPovWeapon.AdsSelector?.Invoke(f)??0,0,1);var seconds=f.TimeMs/1000d;
@@ -209,9 +249,9 @@ internal sealed class PovFeel
   // extrinsic (screen-space, after the handedness mirror): look sway about the mirrored hinge
   var la=s.LookAmount*keep;var shownHinge=s.LeftHanded?new Point3D(hinge.X+offsetVm.X,-(hinge.Y+offsetVm.Y),hinge.Z+offsetVm.Z):hinge+offsetVm;
   var extrinsic=la>0?VmTransform.About(shownHinge,VmTransform.Rotation(.30*lagY*la*s.LookTilt,-.30*lagP*la*s.LookTilt,.25*lagY*la*s.LookTilt),new Vector3D(0,.08*lagY*la*s.LookSway,-.08*lagP*la*s.LookSway)):VmTransform.Identity;
-  var native=GeneralPovWeapon.ViewmodelFov(f);double? fov=s.WeaponFov==PovFeelSettings.NativeViewmodelFov?null:2*Math.Atan(Math.Tan(native*Math.PI/360)*Math.Tan(s.WeaponFov*Math.PI/360)/Math.Tan(PovFeelSettings.NativeViewmodelFov*Math.PI/360))*180/Math.PI;
+  var native=GeneralPovWeapon.NativeViewmodelFov(f);double? fov=s.WeaponFov==PovFeelSettings.NativeViewmodelFov?null:2*Math.Atan(Math.Tan(native*Math.PI/360)*Math.Tan(s.WeaponFov*Math.PI/360)/Math.Tan(PovFeelSettings.NativeViewmodelFov*Math.PI/360))*180/Math.PI;
   var share=s.CameraShare;
-  return new(c,ads,hy,hp,hr,hf,hri,hu,shots,back,kp,ky,kr,share*kp*.5,share*kr*.4,env,phase,speed,stride,lagY,lagP,intrinsic,extrinsic,native,fov);
+  return new(c,ads,hy,hp,hr,hf,hri,hu,shots,back,kp,ky,kr,share*kp*.5,share*kr*.4,env,phase,speed,stride,lagY,lagP,intrinsic,extrinsic,native,fov,shownHinge);
  }
  // The recorded camera kick (ForPresentation's reconstructed pitch pop) scaled, before Smooth View sees the presented frame.
  internal static ReplayFrame ScaleViewKick(ReplayFrame f,PovFeelSettings s)
@@ -232,10 +272,17 @@ internal sealed class PovFeel
    cam=cam with{X=cam.X+d.X,Y=cam.Y+d.Y,Z=cam.Z+d.Z,Yaw=CameraMath.Wrap(cam.Yaw+e.HhYaw),Pitch=Math.Clamp(cam.Pitch+e.HhPitch,-89.9,89.9),Roll=CameraMath.Wrap(cam.Roll+e.HhRoll)};
   }
   var vm=VmTransform.Compose(e.Extrinsic,s.LeftHanded?VmTransform.Compose(VmTransform.Mirror,e.Intrinsic):e.Intrinsic);
-  if(!s.WeaponFollows&&cam!=held)vm=VmTransform.Compose(Between(held,cam),vm);
-  var feel=vm.IsIdentity&&e.ViewmodelFov is null&&s.ViewmodelKick==1?null:new PovFeelFrame(vm,e.ViewmodelFov,s.ViewmodelKick,e.Class);
+  // Weapon follows camera off: the weapon stays on the steady (unshaken) view, so it moves on screen with the world. Yaw and pitch are
+  // matched to the world's screen motion at the lens ratio (the viewmodel has its own FOV); roll and position are exact.
+  if(!s.WeaponFollows&&cam!=held)
+  {
+   var k=Math.Tan((e.ViewmodelFov??e.NativeViewmodelFov)*Math.PI/360)/Math.Tan(Math.Clamp(cam.Fov,1,175)*Math.PI/360);
+   vm=VmTransform.Compose(Between(held,cam with{Yaw=CameraMath.Wrap(held.Yaw+e.HhYaw*k),Pitch=Math.Clamp(held.Pitch+e.HhPitch*k,-89.9,89.9)}),vm);
+  }
+  var feel=new PovFeelFrame(vm,e.ViewmodelFov,s.ViewmodelKick,e.Class,e.Pivot);
   var note=string.Create(CultureInfo.InvariantCulture,$"; POV feel (authored presentation{(s.HandheldAmount>0?$": handheld {s.HandheldAmount*100:0}% at {s.HandheldFrequency:0.##} Hz":"")}{(s.ViewKick!=1||s.ViewmodelKick!=1?$"; recorded kick view {s.ViewKick*100:0}%, viewmodel {s.ViewmodelKick*100:0}%":"")}{(e.KickShots>0?$"; authored kick on {e.KickShots} recorded shot(s)":"")}{(e.BobEnvelope>0?$"; walk bob from recorded speed {e.SpeedCmS:0} cm/s":"")}{(s.LookAmount>0?$"; look sway from recorded view velocity":"")}{(e.ViewmodelFov is { } vf?$"; weapon FOV {vf:0.#}°":"")}{(s.LeftHanded?"; left-handed mirror":"")}{(s.HasOffset(e.Class)?$"; {Label(e.Class)} pivot offset":"")})");
-  return f with{Camera=cam,AimCamera=cam==before?f.AimCamera:f.AimCamera??before,Feel=feel,MotionEvidence=f.MotionEvidence+note};
+  // AimCamera is Smooth View's: the crosshair stays at the screen centre like the in-game HUD unless Smooth View marks the recorded aim.
+  return f with{Camera=cam,Feel=feel,MotionEvidence=f.MotionEvidence+note};
  }
  // Maps viewmodel coordinates of camera a into camera b (same world point): keeps the weapon on the camera a it was attached to.
  internal static VmTransform Between(CameraPose a,CameraPose b)
