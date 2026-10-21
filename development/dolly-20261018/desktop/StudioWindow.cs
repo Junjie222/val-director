@@ -228,7 +228,13 @@ sealed class StudioWindow : Window
  internal LookPreviewController? LookPreview=>lookPreview;
  internal void SetCompositionForChecks(CompositionSettings settings){RenderSettings.Composition=settings;OnCompositionChanged(composition,EventArgs.Empty);}
  // Focus aids are drawn over the live viewport only; renders, exports and previews never include them.
- void OnFocusAidChanged(int mode){gpu.FocusAid=mode;gpu.Invalidate();if(mode>0)status.Text=mode switch{1=>"Focus aid: magenta is sharp.",2=>"Blur map: orange is in front of focus, blue behind; brighter is blurrier.",_=>"Zebra stripes mark what is sharp."}+" Viewport only.";}
+ string? focusAidNote;
+ void OnFocusAidChanged(int mode)
+ {
+  gpu.FocusAid=mode;gpu.Invalidate();
+  if(mode>0){focusAidNote=mode switch{1=>"Focus aid: magenta is sharp.",2=>"Blur map: orange is in front of focus, blue behind; brighter is blurrier.",_=>"Zebra stripes mark what is sharp."}+" Viewport only.";status.Text=focusAidNote;}
+  else if(focusAidNote is not null&&status.Text==focusAidNote){status.Text="Focus aid off.";focusAidNote=null;}
+ }
  void SearchProperties(){if(uiHidden)ToggleUi();if(!propertiesShown){propertiesShown=true;SyncPanelSizes();}properties.FocusSearch();}
  internal void SearchPropertiesForChecks()=>SearchProperties();
  void UpdateReadouts()
@@ -394,6 +400,7 @@ sealed class StudioWindow : Window
   var box=new TextBox{Text=value,Margin=new(16,4,16,10)};var ok=new Button{Content=action,IsDefault=true,Style=TryFindResource("Primary") as Style,MinWidth=90,Margin=new(6,0,0,0)};var cancel=new Button{Content="Cancel",IsCancel=true,MinWidth=90};
   var w=new Window{Owner=this,Title=title,Width=380,SizeToContent=SizeToContent.Height,ResizeMode=ResizeMode.NoResize,Background=Res("Panel",28,28,28),WindowStartupLocation=WindowStartupLocation.CenterOwner,ShowInTaskbar=false,
    Content=new StackPanel{Children={new TextBlock{Text=label,Margin=new(16,14,16,0)},box,new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new(16,0,16,14),Children={cancel,ok}}}}};
+  if(NativePlacement.Offscreen){w.WindowStartupLocation=WindowStartupLocation.Manual;w.Left=NativePlacement.Left+60;w.Top=NativePlacement.Top+60;w.ShowActivated=false;}
   DarkTitle(w);ok.Click+=(s,e)=>w.DialogResult=true;w.Loaded+=(s,e)=>{box.Focus();box.SelectAll();};return w.ShowDialog()==true?box.Text:null;
  }
  void RenameCampath(){if(Prompt("Rename campath","Campath name",editor.Active.Name,"Rename") is { } name)Act(()=>{editor.Rename(name);Note(editor.LastMessage);});}

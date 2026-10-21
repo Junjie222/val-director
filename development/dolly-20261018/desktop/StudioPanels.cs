@@ -89,7 +89,7 @@ sealed class PropertiesHost : DockPanel
   var words=query.Split(' ',StringSplitOptions.RemoveEmptyEntries);if(words.Length==0){LastResults=[];results.ItemsSource=null;popup.IsOpen=false;return LastResults;}
   static int Rank(SearchHit h,string[] w){var label=h.Label;var all=label+" "+h.Path;if(!w.All(x=>all.Contains(x,StringComparison.OrdinalIgnoreCase)))return -1;if(label.StartsWith(w[0],StringComparison.OrdinalIgnoreCase))return 0;if(w.All(x=>label.Contains(x,StringComparison.OrdinalIgnoreCase)))return 1;return 2;}
   LastResults=[..SearchIndex().Select((h,i)=>(h,i,r:Rank(h,words))).Where(t=>t.r>=0).OrderBy(t=>t.r).ThenBy(t=>t.i).Select(t=>t.h).DistinctBy(h=>(h.PageId,h.Label,h.Section)).Take(12)];
-  results.ItemsSource=LastResults;results.SelectedIndex=LastResults.Count>0?0:-1;popup.IsOpen=LastResults.Count>0&&IsVisible;return LastResults;
+  results.ItemsSource=LastResults;results.SelectedIndex=LastResults.Count>0?0:-1;popup.IsOpen=LastResults.Count>0&&IsVisible&&!NativePlacement.Offscreen;return LastResults;// WPF would move the popup onto a visible monitor
  }
  // Shows the page, opens the sections around the hit, scrolls it into view and outlines it for a moment.
  internal void Jump(SearchHit hit)

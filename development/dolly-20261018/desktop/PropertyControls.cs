@@ -34,7 +34,8 @@ static class Props
  {
   var grid=new Grid{Margin=new(0,2,0,2),MinHeight=24};grid.ColumnDefinitions.Add(new(){Width=new GridLength(LabelWidth)});grid.ColumnDefinitions.Add(new());grid.SetValue(SearchLabelProperty,label);
   var text=Label(label,true);text.Margin=new(0,0,8,0);text.TextAlignment=TextAlignment.Right;text.HorizontalAlignment=HorizontalAlignment.Stretch;if(tip is not null){text.ToolTip=tip;if(control is FrameworkElement fe&&fe.ToolTip is null)fe.ToolTip=tip;}
-  grid.Children.Add(text);Grid.SetColumn(control,1);grid.Children.Add(control);parent.Children.Add(grid);if(control is FrameworkElement f)AutomationProperties.SetName(f,label);return grid;
+  grid.Children.Add(text);Grid.SetColumn(control,1);grid.Children.Add(control);parent.Children.Add(grid);if(control is FrameworkElement f)AutomationProperties.SetName(f,label);
+  void Dim()=>text.Opacity=control.IsEnabled?1:.45;control.IsEnabledChanged+=(s,e)=>Dim();Dim();return grid;
  }
  internal static CheckBox Toggle(Panel parent,string label,string name,Action<bool> changed,string? tip=null)
  {
@@ -101,7 +102,7 @@ sealed class ValueField : Grid
   Name=name;this.min=min;this.max=max;this.step=step;this.decimals=decimals;this.unit=unit;Height=22;
   bar=new Bar(this);Children.Add(bar);Children.Add(box);box.Name=name+"Value";
   box.KeyDown+=(s,e)=>{if(e.Key==Key.Enter){CommitText();e.Handled=true;}else if(e.Key==Key.Escape){Cancel();e.Handled=true;}};box.LostKeyboardFocus+=(s,e)=>{if(editing&&!CommitText())Cancel();};
-  AutomationProperties.SetName(this,name);
+  AutomationProperties.SetName(this,name);IsEnabledChanged+=(s,e)=>bar.InvalidateVisual();
  }
  // A unit ending in "/" is a prefix (f/2.8); every other unit follows the number.
  public string Display=>unit.EndsWith('/')?unit+Props.Number(value,decimals):Props.Number(value,decimals)+(unit.Length>0?" "+unit:"");
@@ -128,10 +129,11 @@ sealed class ValueField : Grid
   public Bar(ValueField owner){this.owner=owner;Cursor=Cursors.SizeWE;Focusable=false;}
   protected override void OnRender(DrawingContext dc)
   {
-   var w=ActualWidth;var h=ActualHeight;var hover=IsMouseOver||dragging;dc.DrawRoundedRectangle(TimelineInk.B(hover?0xFF1A1A1Au:0xFF121212u),TimelineInk.P(hover?0xFF4A4A4Au:0xFF2E2E2Eu,1),new Rect(.5,.5,Math.Max(0,w-1),Math.Max(0,h-1)),3,3);
+   // Disabled (e.g. Compensation while auto exposure is off): flat, grey fill and dim text, so it reads as unavailable.
+   var w=ActualWidth;var h=ActualHeight;var on=owner.IsEnabled;var hover=on&&(IsMouseOver||dragging);dc.DrawRoundedRectangle(TimelineInk.B(!on?0xFF181818u:hover?0xFF1A1A1Au:0xFF121212u),TimelineInk.P(!on?0xFF262626u:hover?0xFF4A4A4Au:0xFF2E2E2Eu,1),new Rect(.5,.5,Math.Max(0,w-1),Math.Max(0,h-1)),3,3);
    var t=owner.max>owner.min?(owner.value-owner.min)/(owner.max-owner.min):0;var zero=owner.min<0&&owner.max>0?-owner.min/(owner.max-owner.min):0;
-   var a=Math.Min(t,zero)*w;var b=Math.Max(t,zero)*w;if(b-a>.5){dc.PushClip(new RectangleGeometry(new Rect(1,1,Math.Max(0,w-2),Math.Max(0,h-2)),2,2));dc.DrawRectangle(TimelineInk.B(hover?0xFF2F5B8Cu:0xFF27496Fu),null,new Rect(a,1,b-a,h-2));dc.Pop();}
-   var text=new FormattedText(owner.Display,CultureInfo.InvariantCulture,FlowDirection.LeftToRight,TimelineInk.Ui,11.5,TimelineInk.B(0xFFE6E6E6),VisualTreeHelper.GetDpi(this).PixelsPerDip);dc.DrawText(text,new Point(Math.Round((w-text.Width)/2),Math.Round((h-text.Height)/2)));
+   var a=Math.Min(t,zero)*w;var b=Math.Max(t,zero)*w;if(b-a>.5){dc.PushClip(new RectangleGeometry(new Rect(1,1,Math.Max(0,w-2),Math.Max(0,h-2)),2,2));dc.DrawRectangle(TimelineInk.B(!on?0xFF303438u:hover?0xFF2F5B8Cu:0xFF27496Fu),null,new Rect(a,1,b-a,h-2));dc.Pop();}
+   var text=new FormattedText(owner.Display,CultureInfo.InvariantCulture,FlowDirection.LeftToRight,TimelineInk.Ui,11.5,TimelineInk.B(on?0xFFE6E6E6u:0xFF6E6E6Eu),VisualTreeHelper.GetDpi(this).PixelsPerDip);dc.DrawText(text,new Point(Math.Round((w-text.Width)/2),Math.Round((h-text.Height)/2)));
   }
   protected override void OnMouseEnter(MouseEventArgs e){base.OnMouseEnter(e);InvalidateVisual();}
   protected override void OnMouseLeave(MouseEventArgs e){base.OnMouseLeave(e);InvalidateVisual();}

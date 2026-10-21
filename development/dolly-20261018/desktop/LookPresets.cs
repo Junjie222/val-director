@@ -161,10 +161,13 @@ sealed class PresetBar : Grid
   ColumnDefinitions.Add(new());ColumnDefinitions.Add(new(){Width=GridLength.Auto});ColumnDefinitions.Add(new(){Width=GridLength.Auto});
   list=new ComboBox{Name=name+"List",Focusable=false,ToolTip=(kind==PresetKind.Look?"Look":"Scene")+" presets"};list.SelectionChanged+=(s,e)=>{if(!updating&&list.SelectedItem is string chosen)ApplyPreset(chosen);};
   custom.Foreground=Props.Muted;dot.Foreground=TimelineInk.B(0xFFE8A33D);Children.Add(list);Children.Add(custom);SetColumn(dot,1);Children.Add(dot);
-  Button? more=null;more=StudioChrome.Icon("","Preset options",()=>{BuildMenu();menu.PlacementTarget=more;menu.Placement=PlacementMode.Bottom;menu.IsOpen=true;},name+"Menu");more.Margin=new(2,0,0,0);SetColumn(more,2);Children.Add(more);
+  Button? more=null;more=StudioChrome.Icon("","Preset options",()=>OpenMenu(more!),name+"Menu");more.Margin=new(2,0,0,0);SetColumn(more,2);Children.Add(more);
   Refresh();
  }
  void Say(string text)=>Message?.Invoke(text);
+ // Off-screen (checks) the menu is built but its popup is not opened: WPF moves every popup onto a visible monitor, past the off-screen window.
+ void OpenMenu(Button anchor){BuildMenu();if(NativePlacement.Offscreen){OffscreenMenuOpens++;return;}menu.PlacementTarget=anchor;menu.Placement=PlacementMode.Bottom;menu.IsOpen=true;}
+ internal ContextMenu MenuForChecks=>menu;internal int OffscreenMenuOpens {get;private set;}
  void BuildMenu()
  {
   menu.Items.Clear();MenuItem Item(string header,bool enabled,Action action){var m=new MenuItem{Header=header,IsEnabled=enabled};m.Click+=(s,e)=>Run(action);menu.Items.Add(m);return m;}

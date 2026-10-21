@@ -2,11 +2,15 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 namespace ValorantMvm;
 // --verify-look-tools <new-dir>: auto exposure, film grain, chromatic aberration and lens flare (CPU formulas, GPU = CPU parity on the same
 // frames), viewport-only focus aids (exports byte-identical with every aid), named Look/Scene presets (strict files in a sandbox, defaults
@@ -15,11 +19,18 @@ static class LookToolsVerification
 {
  static IEnumerable<T> Find<T>(DependencyObject root)where T:DependencyObject{if(root is T t)yield return t;var n=VisualTreeHelper.GetChildrenCount(root);for(var i=0;i<n;i++)foreach(var c in Find<T>(VisualTreeHelper.GetChild(root,i)))yield return c;}
  static void Save(byte[] bgra,int w,int h,string file){var b=BitmapSource.Create(w,h,96,96,PixelFormats.Bgra32,null,bgra,w*4);b.Freeze();var e=new PngBitmapEncoder();e.Frames.Add(BitmapFrame.Create(b));using var s=new FileStream(file,FileMode.CreateNew);e.Save(s);}
- static void SaveVisual(FrameworkElement element,string file)
+ // An element on a dark backdrop. One that was never laid out (a popup child or menu off-screen, where popups are not opened) is laid out on its own.
+ static RenderTargetBitmap Snapshot(FrameworkElement element)
  {
-  element.UpdateLayout();var w=(int)Math.Ceiling(element.ActualWidth);var h=(int)Math.Ceiling(element.ActualHeight);if(w<=0||h<=0)return;var bmp=new RenderTargetBitmap(w,h,96,96,PixelFormats.Pbgra32);var v=new DrawingVisual();
-  using(var dc=v.RenderOpen()){dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(32,32,32)),null,new Rect(0,0,w,h));dc.DrawRectangle(new VisualBrush(element),null,new Rect(0,0,w,h));}bmp.Render(v);var e=new PngBitmapEncoder();e.Frames.Add(BitmapFrame.Create(bmp));using var s=new FileStream(file,FileMode.CreateNew);e.Save(s);
+  element.UpdateLayout();if(element.ActualWidth<=0||element.ActualHeight<=0){element.Measure(new Size(double.PositiveInfinity,double.PositiveInfinity));element.Arrange(new Rect(element.DesiredSize));element.UpdateLayout();}
+  var w=(int)Math.Ceiling(element.ActualWidth);var h=(int)Math.Ceiling(element.ActualHeight);if(w<=0||h<=0)throw new InvalidOperationException("Nothing to capture: "+element.Name);var bmp=new RenderTargetBitmap(w,h,96,96,PixelFormats.Pbgra32);var v=new DrawingVisual();
+  using(var dc=v.RenderOpen()){dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(32,32,32)),null,new Rect(0,0,w,h));dc.DrawRectangle(new VisualBrush(element),null,new Rect(0,0,w,h));}bmp.Render(v);return bmp;
  }
+ static void SaveVisual(FrameworkElement element,string file){var e=new PngBitmapEncoder();e.Frames.Add(BitmapFrame.Create(Snapshot(element)));using var s=new FileStream(file,FileMode.CreateNew);e.Save(s);}
+ static double Brightest(FrameworkElement element){var b=Snapshot(element);var px=new byte[b.PixelWidth*b.PixelHeight*4];b.CopyPixels(px,b.PixelWidth*4,0);double m=0;for(var i=0;i<px.Length;i+=4)m=Math.Max(m,.0722*px[i]+.7152*px[i+1]+.2126*px[i+2]);return m;}
+ // The Composition block of a project saved by the previous build (StudioPolish-r1 copied acceptance, animation-studio sandbox
+ // "Animation studio check.mvmcine", file SHA-256 9cf5be90fc0d9fa33ca7304476bde219914904ae5ba8d052a776791060ab2e02), verbatim.
+ const string PreviousBuildComposition="""{"ExposureEv": 0.3, "Temperature": 0.55, "Tint": 0, "Contrast": 1.08, "Saturation": 1, "Bloom": 0, "Vignette": 0.25, "LetterboxAspect": 2.39, "DepthOfField": false, "AutoFocus": true, "FocusDistanceCm": 1000, "ApertureFStop": 2.8, "PreviewEnabled": true, "TracedPreview": false, "PreviewSamples": 16, "CustomLighting": false, "SunAzimuth": 135, "SunElevation": 45, "SunIntensity": 1, "SkyIntensity": 1, "SunWarmth": 0, "SunAngularSize": 0.5357, "CustomFog": false, "FogEnabled": true, "FogDensity": 1, "FogHeightCm": 0, "FogHeightFalloff": 1, "FogStartCm": 0, "FogRed": 0.5, "FogGreen": 0.6, "FogBlue": 0.7, "BakedBounce": 1, "ShaftAmount": 1, "ShaftScatter": 0.6, "ShaftRangeM": 80, "DustAmount": 0, "DustSizeMm": 1.2, "DustRangeM": 10, "DustBrightness": 6, "AdaptiveSampling": true, "NoiseThreshold": 0.02, "MinimumSamples": 16}""";
  static int Changed(byte[] a,byte[] b,int tolerance=6){var n=0;for(var i=0;i<Math.Min(a.Length,b.Length);i+=4)if(Math.Abs(a[i]-b[i])+Math.Abs(a[i+1]-b[i+1])+Math.Abs(a[i+2]-b[i+2])>tolerance)n++;return n;}
  // Per-channel difference over colour channels: the largest, how many channel values differ by more than 1 and by more than 2, and the mean.
  static (int Max,int Over1,int Over2,double Mean) Diff(byte[] a,byte[] b)
@@ -55,6 +66,9 @@ static class LookToolsVerification
    var oldNames=typeof(CompositionSettings).GetProperties().Where(p=>p.CanWrite).Select(p=>p.Name).Except(CompositionSettings.LookToolFields).ToArray();
    var plain=JsonNode.Parse(JsonSerializer.Serialize(CompositionState.Merge(null,d with{Bloom=.3,Vignette=.2})))!.AsObject();
    Require(plain.Select(p=>p.Key).SequenceEqual(oldNames),"A project that does not use the look tools saves exactly the earlier field list, in the earlier order (byte-identical)");
+   var prior=JsonDocument.Parse(PreviousBuildComposition).RootElement.Clone();var reread=CompositionState.Read(prior)!;var priorText=JsonNode.Parse(PreviousBuildComposition)!.ToJsonString();
+   Require(JsonNode.Parse(JsonSerializer.Serialize(CompositionState.Merge(null,reread)))!.ToJsonString()==priorText&&JsonNode.Parse(JsonSerializer.Serialize(CompositionState.Merge(prior,reread)))!.ToJsonString()==priorText&&!reread.HasLensEffects&&!reread.HasFilmEffects&&!reread.LensFlare,
+    "A Composition block saved by the previous build (StudioPolish-r1) is read with every look tool off and written back with the same fields, order and values");
    var used=d with{AutoExposure=true,AutoExposureCompensation=.5,GrainAmount=.4,GrainSeed=7,GrainColour=true,ChromaticAberration=.3,LensFlare=true,FlareTint=2,FlareGhosts=6};
    var usedJson=JsonSerializer.Serialize(CompositionState.Merge(null,used));Require(CompositionState.Read(JsonSerializer.Deserialize<JsonElement>(usedJson))==used,"Look-tool settings round-trip through a project");
    Require(!usedJson.Contains("\"FlareThreshold\"",StringComparison.Ordinal)&&usedJson.Contains("\"GrainAmount\"",StringComparison.Ordinal),"Only look-tool fields that differ from their defaults are written");
@@ -124,18 +138,34 @@ static class LookToolsVerification
    var dup=false;try{LookPresets.Save(PresetKind.Look,"teal NIGHT",look,false);}catch(InvalidDataException){dup=true;}Require(dup,"A second preset with the same name (any capitals) is refused");
    string[] badNames=["",""+" x","x ","CON","con.json","a/b","a\\b","x.","..",new string('a',41),"a:b","a*b","a?b","a\"b","a<b"];var badCount=badNames.Count(n=>LookPresets.NameProblem(n) is not null);Require(badCount==badNames.Length,$"Unsafe or reserved preset names are refused ({badCount}/{badNames.Length})");
    var kindFolder=LookPresets.KindFolder(PresetKind.Look);var good=File.ReadAllText(Path.Combine(kindFolder,"Teal night.json"));
-   var corrupt=new Dictionary<string,string>{["Unknown value"]=good.Replace("\"Contrast\"","\"ContrastX\"",StringComparison.Ordinal),["Scene field in a look"]=good.Replace("\"Contrast\"","\"FogDensity\"",StringComparison.Ordinal),["Wrong kind"]=good.Replace("\"look\"","\"scene\"",StringComparison.Ordinal),
-    ["Wrong version"]=good.Replace("\"Version\": 1","\"Version\": 2",StringComparison.Ordinal),["Out of range"]=good.Replace("\"Contrast\": 1.2","\"Contrast\": 5",StringComparison.Ordinal),["Wrong type"]=good.Replace("\"Contrast\": 1.2","\"Contrast\": \"1.2\"",StringComparison.Ordinal),
-    ["Extra key"]=good.Replace("\"Format\"","\"Extra\": 1, \"Format\"",StringComparison.Ordinal),["Repeated key"]=good.Replace("\"Contrast\": 1.2","\"Contrast\": 1.2, \"Contrast\": 1.1",StringComparison.Ordinal),["Comment"]="// note\n"+good,["Not an object"]="[1,2]",["Too large"]=good+new string(' ',70*1024),["Infinite"]=good.Replace("\"Contrast\": 1.2","\"Contrast\": 1e999",StringComparison.Ordinal)};
+   // Each fixture carries the name of the file it is written to (except the name-mismatch case), so it reaches the rule it exercises,
+   // and must be refused with that rule's own message. A correctly named copy of the good file is the control and must load.
+   const string goodName="\"Name\": \"Teal night\"";Require(good.Contains(goodName,StringComparison.Ordinal),"The preset file names its preset");
+   string Named(string text,string name)=>text.Replace(goodName,"\"Name\": "+JsonSerializer.Serialize(name),StringComparison.Ordinal);
+   (string Label,string Text,string Expected,bool Rename)[] corrupt=[
+    ("Unknown value",good.Replace("\"Contrast\"","\"ContrastX\"",StringComparison.Ordinal),"ContrastX is not part of a look preset.",true),
+    ("Scene field in a look",good.Replace("\"Contrast\"","\"FogDensity\"",StringComparison.Ordinal),"FogDensity is not part of a look preset.",true),
+    ("Wrong kind",good.Replace("\"Kind\": \"look\"","\"Kind\": \"scene\"",StringComparison.Ordinal),"This is not a look preset.",true),
+    ("Wrong version",good.Replace("\"Version\": 1","\"Version\": 2",StringComparison.Ordinal),"Unsupported preset version.",true),
+    ("Out of range",good.Replace("\"Contrast\": 1.2","\"Contrast\": 5",StringComparison.Ordinal),"Invalid composition Contrast.",true),
+    ("Wrong type",good.Replace("\"Contrast\": 1.2","\"Contrast\": \"1.2\"",StringComparison.Ordinal),"Contrast must be a number.",true),
+    ("Extra key",good.Replace("\"Format\"","\"Extra\": 1, \"Format\"",StringComparison.Ordinal),"A preset has exactly Format, Version, Kind, Name and Values.",true),
+    ("Repeated key",good.Replace("\"Contrast\": 1.2","\"Contrast\": 1.2, \"Contrast\": 1.1",StringComparison.Ordinal),"A preset repeats Contrast.",true),
+    ("Comment","// note\n"+good,"'/' is an invalid start of a value.",true),("Not an object","[1,2]","A preset is a JSON object.",true),("Too large",good+new string(' ',70*1024),"A preset file is larger than 64 KiB.",true),
+    ("Infinite",good.Replace("\"Contrast\": 1.2","\"Contrast\": 1e999",StringComparison.Ordinal),"Contrast must be a finite number.",true),
+    ("Name differs from its file",good,"The preset's name does not match its file.",false)];
    var refusals=new Dictionary<string,string>();
-   foreach(var (label,text) in corrupt)
+   for(var i=0;i<corrupt.Length;i++)
    {
-    Require(text!=good,"Corrupt preset fixture differs: "+label);var name="Bad "+refusals.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);File.WriteAllText(Path.Combine(kindFolder,name+".json"),text);
-    try{LookPresets.Load(PresetKind.Look,name);}catch(Exception error)when(error is InvalidDataException or JsonException){refusals[label]=error.Message;}
-    File.Delete(Path.Combine(kindFolder,name+".json"));
+    var (label,text,expected,rename)=corrupt[i];var name="Bad "+i.ToString(System.Globalization.CultureInfo.InvariantCulture);var body=rename?Named(text,name):text;
+    Require(body!=Named(good,name)&&(!rename||text=="[1,2]"||body.Contains("\"Name\": \""+name+"\"",StringComparison.Ordinal)),$"Corrupt preset fixture “{label}” differs from the good file and is named after its own file");
+    var path=Path.Combine(kindFolder,name+".json");File.WriteAllText(path,body);string? got=null;
+    try{LookPresets.Load(PresetKind.Look,name);}catch(Exception error)when(error is InvalidDataException or JsonException){got=error.Message;}
+    File.Delete(path);refusals[label]=got??"(accepted)";Require(got is not null&&got.Contains(expected,StringComparison.Ordinal),$"Preset file refused for its own reason: {label} → “{got??"accepted"}”");
    }
-   File.WriteAllText(Path.Combine(kindFolder,"Renamed file.json"),good);try{LookPresets.Load(PresetKind.Look,"Renamed file");}catch(InvalidDataException error){refusals["Name differs from its file"]=error.Message;}File.Delete(Path.Combine(kindFolder,"Renamed file.json"));
-   Require(refusals.Count==corrupt.Count+1,$"Malformed, mismatched, oversized or out-of-range preset files are refused, never repaired ({refusals.Count}/{corrupt.Count+1})");stats["PresetRefusals"]=refusals;
+   File.WriteAllText(Path.Combine(kindFolder,"Control copy.json"),Named(good,"Control copy"));var control=LookPresets.Load(PresetKind.Look,"Control copy");File.Delete(Path.Combine(kindFolder,"Control copy.json"));
+   Require(LookPresets.Same(control,look,PresetKind.Look),"Control: the same file, correctly named, loads with its values");
+   stats["PresetRefusals"]=refusals;
    LookPresets.SetDefault(PresetKind.Look,"Teal night");LookPresets.Rename(PresetKind.Look,"Teal night","Teal dusk");
    Require(LookPresets.List(PresetKind.Look).SequenceEqual(["Teal dusk"])&&LookPresets.Default(PresetKind.Look)=="Teal dusk"&&LookPresets.Same(LookPresets.Load(PresetKind.Look,"Teal dusk"),look,PresetKind.Look),"Rename keeps the values and the new-project default follows it");
    var created=StudioStartup.CreateProject(store,store.ProjectsFolder,"Default look check",ReplayViewerLauncher.BundledReplay);var createdLook=CompositionState.Read(created.Project.Composition);
@@ -156,20 +186,100 @@ static class LookToolsVerification
    async Task Settle(int frames=2){var start=win.Gpu.RenderCallbacks;win.Gpu.Invalidate();for(var i=0;i<120&&win.Gpu.RenderCallbacks<start+frames;i++)await Task.Delay(30);await Task.Delay(150);}
    for(var i=0;i<400&&win.Gpu.RenderCallbacks<2;i++)await Task.Delay(50);Require(win.Gpu.RenderCallbacks>=2,"Studio presents GPU frames off-screen");
    win.SelectTab(0);win.SeekTo(462000);await Settle();
-   // ---- preset bars
+   // ---- preset bars, driven through their own controls: the list, the ⋯ button, the menu items (WPF automation Invoke, which honours
+   // IsEnabled and runs the item's real click path) and the studio's real modal name prompt. Off-screen the menu's popup is not opened
+   // (WPF moves any popup onto a visible monitor), so the built menu is laid out and drawn under its button for the screenshots.
    var lookBar=win.Composition.Presets;var sceneBar=win.SceneEnvironment.Presets;win.SetCompositionForChecks(d with{FocusDistanceCm=730,AutoFocus=false});
+   var lookPage=(FrameworkElement)win.Properties.Page("look");var scenePage=(FrameworkElement)win.Properties.Page("scene");var cameraPage=(FrameworkElement)win.Properties.Page("camera");
    Require(lookBar.Names.SequenceEqual(["Teal night"])&&lookBar.Active is null&&lookBar.Display=="Custom"&&sceneBar.Names.SequenceEqual(["Golden hour"]),"The Look and Scene pages list their presets; a look that matches none shows Custom");
-   lookBar.ApplyPreset("Teal night");var applied=RenderSettings.CaptureComposition();
-   Require(LookPresets.Same(applied,look,PresetKind.Look)&&applied.FocusDistanceCm==730&&!applied.AutoFocus&&applied.SunAzimuth==d.SunAzimuth&&lookBar.Active=="Teal night"&&!lookBar.Modified&&win.Dirty,"Applying a Look preset sets its fields only and keeps the shot's focus and the scene");
+   static IInvokeProvider Invoker(UIElement e)=>(UIElementAutomationPeer.CreatePeerForElement(e)?.GetPattern(PatternInterface.Invoke) as IInvokeProvider)??throw new InvalidOperationException("Not invokable: "+e);
+   async Task Until(Func<bool> done,string what){for(var i=0;i<250&&!done();i++)await Task.Delay(20);if(!done())throw new TimeoutException("Timed out: "+what);}
+   static async Task Idle(){await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);await Task.Delay(40);await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);}
+   static string Header(MenuItem m)=>m.Header as string??"";
+   Button MenuButton(PresetBar bar,FrameworkElement page)=>Props.Logical(page).OfType<Button>().Single(b=>b.Name==bar.Name+"Menu");
+   async Task<MenuItem[]> OpenMenu(PresetBar bar,FrameworkElement page)
+   {var opens=bar.OffscreenMenuOpens;Invoker(MenuButton(bar,page)).Invoke();await Until(()=>bar.OffscreenMenuOpens>opens,"the ⋯ button opens the preset menu");return [..bar.MenuForChecks.Items.OfType<MenuItem>()];}
+   var prompts=new List<object>();
+   // Answers the studio's modal name prompt once it appears (null = Cancel); this runs inside the dialog's own message loop.
+   async Task<(string Title,string Initial)> AnswerPrompt(string? text,string? shot)
+   {
+    for(var i=0;i<400;i++)
+    {
+     await Task.Delay(25);var dialog=Application.Current.Windows.OfType<Window>().FirstOrDefault(x=>x.Owner==win&&x.IsVisible);if(dialog is null)continue;
+     try
+     {
+      dialog.UpdateLayout();var box=Find<TextBox>(dialog).Single();var initial=box.Text;var buttons=Find<Button>(dialog).ToArray();if(text is not null)box.Text=text;dialog.UpdateLayout();
+      if(shot is not null)SaveVisual((FrameworkElement)VisualTreeHelper.GetChild(dialog,0),Path.Combine(shots,shot));// the client area with its background
+      prompts.Add(new{dialog.Title,Initial=initial,Typed=text,dialog.Left,OnVisibleDesktop=dialog.Left<SystemParameters.VirtualScreenLeft+SystemParameters.VirtualScreenWidth});
+      Invoker(buttons.Single(b=>text is null?b.IsCancel:b.IsDefault)).Invoke();return(dialog.Title,initial);
+     }
+     catch{dialog.Close();throw;}
+    }
+    throw new TimeoutException("The preset name prompt did not appear.");
+   }
+   async Task<(string Title,string Initial)?> Choose(PresetBar bar,FrameworkElement page,string header,bool prompt=false,string? text=null,string? shot=null)
+   {
+    var item=(await OpenMenu(bar,page)).Single(m=>Header(m)==header);if(!item.IsEnabled)throw new InvalidOperationException("Menu item is disabled: "+header);
+    var answer=prompt?AnswerPrompt(text,shot):null;Invoker(item).Invoke();(string Title,string Initial)? result=answer is null?null:await answer.WaitAsync(TimeSpan.FromSeconds(30));await Idle();return result;
+   }
+   // The studio capture with the built preset menu drawn under its ⋯ button.
+   async Task CaptureMenu(PresetBar bar,FrameworkElement page,string file)
+   {
+    var m=bar.MenuForChecks;m.Measure(new Size(double.PositiveInfinity,double.PositiveInfinity));m.Arrange(new Rect(m.DesiredSize));m.UpdateLayout();
+    var basePath=Path.Combine(root,"capture-"+Guid.NewGuid().ToString("N")+".png");await DollyVerification.CaptureAsync(win,basePath);var image=new BitmapImage();
+    using(var stream=File.OpenRead(basePath)){image.BeginInit();image.CacheOption=BitmapCacheOption.OnLoad;image.StreamSource=stream;image.EndInit();image.Freeze();}File.Delete(basePath);
+    var content=(FrameworkElement)win.Content;var anchor=MenuButton(bar,page);var at=anchor.TranslatePoint(new Point(0,anchor.ActualHeight),content);var x=Math.Max(0,Math.Min(at.X,content.ActualWidth-m.ActualWidth));
+    var bmp=new RenderTargetBitmap(image.PixelWidth,image.PixelHeight,96,96,PixelFormats.Pbgra32);var v=new DrawingVisual();
+    using(var dc=v.RenderOpen()){dc.DrawImage(image,new Rect(0,0,image.PixelWidth,image.PixelHeight));dc.DrawRectangle(new VisualBrush(m),null,new Rect(x,at.Y+1,m.ActualWidth,m.ActualHeight));}
+    bmp.Render(v);var e=new PngBitmapEncoder();e.Frames.Add(BitmapFrame.Create(bmp));using var s=new FileStream(Path.Combine(shots,file),FileMode.CreateNew);e.Save(s);
+   }
+   var lookList=Props.Logical(lookPage).OfType<ComboBox>().Single(c=>c.Name=="LookPresetList");lookList.SelectedItem="Teal night";var applied=RenderSettings.CaptureComposition();
+   Require(LookPresets.Same(applied,look,PresetKind.Look)&&applied.FocusDistanceCm==730&&!applied.AutoFocus&&applied.SunAzimuth==d.SunAzimuth&&lookBar.Active=="Teal night"&&!lookBar.Modified&&win.Dirty,"Choosing a Look preset in its list sets its fields only and keeps the shot's focus and the scene");
    win.Composition.FieldForChecks("CompositionContrast").TypeForChecks("1.5");Require(RenderSettings.Composition.Contrast==1.5&&lookBar.Modified&&lookBar.Display=="Teal night (modified)","Changing a value marks the preset as modified");
-   lookBar.SaveOver("Teal night");Require(!lookBar.Modified&&LookPresets.Load(PresetKind.Look,"Teal night").Contrast==1.5,"Update writes the current values into the preset");
-   lookBar.SaveAsForChecks("Bleach");lookBar.RenameForChecks("Bleach","Bleach bypass");Require(lookBar.Active=="Bleach bypass"&&lookBar.Names.SequenceEqual(["Bleach bypass","Teal night"]),"Save as and rename from the preset menu");
-   lookBar.DeleteForChecks("Bleach bypass");Require(lookBar.Active=="Teal night"&&lookBar.Names.SequenceEqual(["Teal night"]),"Delete from the menu; identical values still show the matching preset");
-   sceneBar.ApplyPreset("Golden hour");var sceneApplied=RenderSettings.CaptureComposition();Require(LookPresets.Same(sceneApplied,scene,PresetKind.Scene)&&sceneApplied.Contrast==1.5&&sceneBar.Active=="Golden hour","Applying a Scene preset sets sun, fog and air only");
-   lookBar.SetDefault("Teal night");Require(LookPresets.Default(PresetKind.Look)=="Teal night","The preset menu sets the default look for new projects");lookBar.SetDefault(null);
+   win.ShowPropertySection("look");await Settle(1);var lookMenu=await OpenMenu(lookBar,lookPage);
+   Require(lookMenu.Select(Header).SequenceEqual(["Save as new preset…","Update “Teal night”","Rename “Teal night”…","Delete “Teal night”","Use “Teal night” for new projects"])&&lookMenu.All(m=>m.IsEnabled)&&lookMenu[^1].IsCheckable&&!lookMenu[^1].IsChecked,
+    "The ⋯ button opens the preset menu: save as, update (enabled while modified), rename, delete and use for new projects (unticked)");
+   await CaptureMenu(lookBar,lookPage,"studio-look-preset-menu.png");SaveVisual(lookBar.MenuForChecks,Path.Combine(shots,"preset-menu-look.png"));
+   await Choose(lookBar,lookPage,"Update “Teal night”");
+   Require(!lookBar.Modified&&LookPresets.Load(PresetKind.Look,"Teal night").Contrast==1.5&&win.StatusText=="Preset “Teal night” updated.","Update in the menu writes the current values into the preset");
+   var update=(await OpenMenu(lookBar,lookPage)).Single(m=>Header(m)=="Update “Teal night”");var disabledRefused=false;try{Invoker(update).Invoke();}catch(ElementNotEnabledException){disabledRefused=true;}await Idle();
+   Require(!update.IsEnabled&&disabledRefused,"Update is disabled, and cannot be invoked, while the values match the preset");
+   var cancelled=await Choose(lookBar,lookPage,"Save as new preset…",prompt:true);
+   Require(cancelled?.Title=="Save look preset"&&cancelled?.Initial=="Teal night copy"&&lookBar.Names.SequenceEqual(["Teal night"])&&lookBar.Active=="Teal night","Save as new preset… opens the studio's name prompt, prefilled “Teal night copy”; Cancel saves nothing");
+   await Choose(lookBar,lookPage,"Save as new preset…",prompt:true,text:"a/b");
+   Require(lookBar.Names.SequenceEqual(["Teal night"])&&win.StatusText.StartsWith("Preset not changed: Use letters",StringComparison.Ordinal),"A name the preset files cannot hold is refused with a status message; nothing is written");
+   await Choose(lookBar,lookPage,"Save as new preset…",prompt:true,text:"Bleach",shot:"preset-save-prompt.png");
+   Require(lookBar.Active=="Bleach"&&lookBar.Names.SequenceEqual(["Bleach","Teal night"])&&win.StatusText=="Preset “Bleach” saved.","Save as new preset… saves under the typed name and makes it the active preset");
+   var renamed=await Choose(lookBar,lookPage,"Rename “Bleach”…",prompt:true,text:"Bleach bypass",shot:"preset-rename-prompt.png");
+   Require(renamed?.Title=="Rename preset"&&renamed?.Initial=="Bleach"&&lookBar.Active=="Bleach bypass"&&lookBar.Names.SequenceEqual(["Bleach bypass","Teal night"]),"Rename… asks for the new name, prefilled with the old one, and renames the preset");
+   var sure=win.Composition.PresetConfirm;var asked=new List<string>();var confirmAnswer=false;win.Composition.PresetConfirm=q=>{asked.Add(q);return confirmAnswer;};
+   try
+   {
+    await Choose(lookBar,lookPage,"Delete “Bleach bypass”");Require(asked.SequenceEqual(["Delete the preset “Bleach bypass”?"])&&lookBar.Names.SequenceEqual(["Bleach bypass","Teal night"]),"Delete asks for confirmation; declining keeps the preset");
+    confirmAnswer=true;await Choose(lookBar,lookPage,"Delete “Bleach bypass”");
+    Require(asked.Count==2&&lookBar.Active=="Teal night"&&lookBar.Names.SequenceEqual(["Teal night"])&&!File.Exists(Path.Combine(kindFolder,"Bleach bypass.json")),"Delete removes the preset once confirmed; identical values still show the matching preset");
+   }
+   finally{win.Composition.PresetConfirm=sure;}
+   var sceneList=Props.Logical(scenePage).OfType<ComboBox>().Single(c=>c.Name=="ScenePresetList");var contrastBefore=RenderSettings.Composition.Contrast;sceneList.SelectedItem="Golden hour";var sceneApplied=RenderSettings.CaptureComposition();
+   Require(LookPresets.Same(sceneApplied,scene,PresetKind.Scene)&&sceneApplied.Contrast==contrastBefore&&sceneBar.Active=="Golden hour","Choosing a Scene preset in its list sets sun, fog and air only");
+   win.ShowPropertySection("scene");await Settle(1);var sceneSaved=await Choose(sceneBar,scenePage,"Save as new preset…",prompt:true,text:"Dusk haze");
+   Require(sceneSaved?.Title=="Save scene preset"&&sceneBar.Active=="Dusk haze"&&sceneBar.Names.SequenceEqual(["Dusk haze","Golden hour"]),"The Scene page's menu saves a scene preset through the same prompt");
+   await Choose(sceneBar,scenePage,"Use “Dusk haze” for new projects");var sceneDefault=LookPresets.Default(PresetKind.Scene);await Choose(sceneBar,scenePage,"Delete “Dusk haze”");
+   Require(sceneDefault=="Dusk haze"&&LookPresets.Default(PresetKind.Scene) is null&&sceneBar.Names.SequenceEqual(["Golden hour"]),"The Scene menu sets the default scene, and deleting that preset (studio confirmation) clears the default");
+   win.ShowPropertySection("look");await Settle(1);await Choose(lookBar,lookPage,"Use “Teal night” for new projects");
+   var ticked=(await OpenMenu(lookBar,lookPage)).Single(m=>Header(m)=="Use “Teal night” for new projects").IsChecked;
+   Require(LookPresets.Default(PresetKind.Look)=="Teal night"&&ticked&&win.StatusText=="New projects start with “Teal night”.","Use for new projects in the menu makes the preset the default and shows it ticked");
+   var fromMenu=StudioStartup.CreateProject(store,store.ProjectsFolder,"Menu default check",ReplayViewerLauncher.BundledReplay);var fromMenuLook=CompositionState.Read(fromMenu.Project.Composition);LookPresets.LastNewProjectNote=null;
+   Require(fromMenuLook is not null&&LookPresets.Same(fromMenuLook,LookPresets.Load(PresetKind.Look,"Teal night"),PresetKind.Look),"A new project then starts with the look chosen in the menu");
+   // Another project opening (Restore) forgets the active preset; with a default set, the menu then offers to stop using it.
+   win.Composition.Restore(d with{Contrast=.7});var customMenu=await OpenMenu(lookBar,lookPage);SaveVisual(lookBar.MenuForChecks,Path.Combine(shots,"preset-menu-custom.png"));
+   Require(lookBar.Active is null&&customMenu.Select(Header).SequenceEqual(["Save as new preset…","Update preset","Rename…","Delete","Use for new projects","Stop using “Teal night” for new projects"])&&customMenu.Select(m=>m.IsEnabled).SequenceEqual([true,false,false,false,false,true])&&Brightest(customMenu[3])<Brightest(customMenu[0])-40,
+    $"With no preset active the menu offers only Save as and Stop using the current default; the rest are disabled and drawn dimmed ({Brightest(customMenu[3]):0} vs {Brightest(customMenu[0]):0} levels)");
+   await Choose(lookBar,lookPage,"Stop using “Teal night” for new projects");
+   Require(LookPresets.Default(PresetKind.Look) is null&&win.StatusText=="New projects start without a look preset.","Stop using clears the default look for new projects");
+   stats["PresetPrompts"]=prompts;stats["PresetMenuOpensOffscreen"]=new{Look=lookBar.OffscreenMenuOpens,Scene=sceneBar.OffscreenMenuOpens};
    // ---- section readouts, per-section reset
    win.SetCompositionForChecks(d);win.ShowPropertySection("look");await Settle(1);
-   var lookPage=(FrameworkElement)win.Properties.Page("look");var scenePage=(FrameworkElement)win.Properties.Page("scene");var cameraPage=(FrameworkElement)win.Properties.Page("camera");
    Expander Section(FrameworkElement page,string name)=>Props.Logical(page).OfType<Expander>().Single(e=>e.Name==name);
    var sections=new[]{lookPage,scenePage,cameraPage}.SelectMany(p=>Props.Logical(p).OfType<Expander>()).ToArray();var readouts=new Dictionary<string,string>();
    foreach(var e in sections){e.IsExpanded=false;var h=(SectionHeader)e.Header;h.Update();readouts[e.Name]=h.Readout;}
@@ -233,12 +343,14 @@ static class LookToolsVerification
    }
    win.Composition.FocusAid=2;win.ShowPropertySection("look");var dofSection=Section(lookPage,"LookLensSection");foreach(var e in Props.Logical(lookPage).OfType<Expander>())e.IsExpanded=e==dofSection;await Settle();await DollyVerification.CaptureAsync(win,Path.Combine(shots,"studio-focus-blur-map.png"));
    var traceA=await win.Gpu.CapturePathTracedFrameAsync(win.Current!,320,180,8,composition:dof);win.Composition.FocusAid=0;var traceB=await win.Gpu.CapturePathTracedFrameAsync(win.Current!,320,180,8,composition:dof);win.Composition.FocusAid=3;var traceC=await win.Gpu.CapturePathTracedFrameAsync(win.Current!,320,180,8,composition:dof);
-   var traceDeterministic=traceB.SequenceEqual(traceC)||traceA.SequenceEqual(traceB);stats["TracedStillsIdenticalAcrossAids"]=new{AidBlurVsOff=traceA.SequenceEqual(traceB),AidZebraVsOff=traceB.SequenceEqual(traceC)};
-   if(traceDeterministic)Require(traceA.SequenceEqual(traceB)&&traceB.SequenceEqual(traceC),"Traced renders are byte-identical with every focus aid");
+   stats["TracedStillsIdenticalAcrossAids"]=new{AidBlurVsOff=traceA.SequenceEqual(traceB),AidZebraVsOff=traceB.SequenceEqual(traceC)};
+   Require(traceA.SequenceEqual(traceB)&&traceB.SequenceEqual(traceC),"Traced renders are byte-identical with every focus aid");
    win.SetViewportMode(ViewportDisplayMode.Rendered);StudioWindow.ViewportTraceSamples=24;win.RestartViewportTraceForChecks();for(var i=0;i<600&&!win.Gpu.ViewportTraceDone;i++)await Task.Delay(50);await Settle();
    win.Composition.FocusAid=0;await Settle();var renderedOff=await win.Gpu.CaptureGpuPixelsAsync();win.Composition.FocusAid=2;await Settle();var renderedAid=await win.Gpu.CaptureGpuPixelsAsync();
    Require(Changed(renderedOff.Pixels,renderedAid.Pixels)>renderedOff.Width*renderedOff.Height/50,"The Rendered viewport shows the blur map from the tracer's own hit distances");Save(renderedAid.Pixels,renderedAid.Width,renderedAid.Height,Path.Combine(shots,"focus-aid-rendered-blur-map.png"));
    win.Composition.FocusAid=0;win.SetViewportMode(ViewportDisplayMode.Lit);stats["FocusAids"]=aidStats;win.SetFreePoseForChecks(widePose);
+   win.Composition.FocusAid=3;var zebraNote=win.StatusText;win.Composition.FocusAid=0;
+   Require(zebraNote.StartsWith("Zebra",StringComparison.Ordinal)&&win.StatusText=="Focus aid off.","Turning the focus aid off replaces its status message");
    // ---- lens flare in the scene: the sun in view
    var basePose=win.FreePose;CompositionSettings? sunny=null;LookSun? seen=null;var tried=new List<object>();
    CameraPose? sunPose=null;
@@ -252,16 +364,37 @@ static class LookToolsVerification
     }
    }
    if(sunPose is not null)win.SetFreePoseForChecks(sunPose);
-   stats["SunSearch"]=tried;Require(sunny is not null,"A camera pose with the sun in open sky is found");
+   // The sun probe tests the depth buffer. Translucent glass writes none, so "unblocked" means by opaque or alpha-tested geometry only.
+   stats["SunSearch"]=tried;Require(sunny is not null,"A camera pose is found where the sun probe sees no opaque geometry in front of the sun (translucent glass writes no depth and is not tested)");
    win.SetCompositionForChecks(sunny! with{LensFlare=false});await Settle();var flareOff=await win.Gpu.CaptureGpuPixelsAsync();win.SetCompositionForChecks(sunny!);await Settle();var flareOn=await win.Gpu.CaptureGpuPixelsAsync();
    Save(flareOff.Pixels,flareOff.Width,flareOff.Height,Path.Combine(shots,"viewport-flare-off.png"));Save(flareOn.Pixels,flareOn.Width,flareOn.Height,Path.Combine(shots,"viewport-flare-on.png"));
-   Require(Changed(flareOff.Pixels,flareOn.Pixels)>2000,$"The sun in view flares in the live viewport (visibility {seen!.Value.Visibility:0.00})");
+   Require(Changed(flareOff.Pixels,flareOn.Pixels)>2000,$"The sun in view, unblocked by opaque geometry, flares in the live viewport (probe visibility {seen!.Value.Visibility:0.00})");
    var flareExport=await win.Gpu.CaptureExportFrameAsync(win.Current!,960,540,CancellationToken.None,includeFirstPersonOverlay:false,composition:sunny);Save(flareExport,960,540,Path.Combine(shots,"export-flare-raster.png"));
    var lensSection=Section(lookPage,"LookFlareSection");lensSection.IsExpanded=true;finish.IsExpanded=true;win.ShowPropertySection("look");lensSection.BringIntoView();await Settle();await DollyVerification.CaptureAsync(win,Path.Combine(shots,"studio-lens-flare.png"));
    var anamorphic=CompositionPanel.FlarePresets.Single(p=>p.Name=="Anamorphic").Apply(sunny!);win.SetCompositionForChecks(anamorphic);await Settle();var ana=await win.Gpu.CaptureGpuPixelsAsync();Save(ana.Pixels,ana.Width,ana.Height,Path.Combine(shots,"viewport-flare-anamorphic.png"));
    var tracedLook=sunny! with{GrainAmount=.3,ChromaticAberration=.5,Vignette=.3};var plainTrace=await win.Gpu.CapturePathTracedFrameAsync(win.Current!,640,360,24,composition:sunny! with{LensFlare=false});var finishedTrace=await win.Gpu.CapturePathTracedFrameAsync(win.Current!,640,360,24,composition:tracedLook);
    Save(plainTrace,640,360,Path.Combine(shots,"traced-plain.png"));Save(finishedTrace,640,360,Path.Combine(shots,"traced-flare-grain-aberration.png"));Require(Changed(plainTrace,finishedTrace)>5000,"Traced frames get the flare, grain and aberration on the CPU resolve");
    stats["Flare"]=new{SunVisibility=seen.Value.Visibility,SunU=seen.Value.U,SunV=seen.Value.V,ViewportChanged=Changed(flareOff.Pixels,flareOn.Pixels),TracedChanged=Changed(plainTrace,finishedTrace)};
+   // ---- cost, measured once off-screen on this machine: the live GL callback (it now waits for the sun probe and the exposure meter
+   // read-back) and the CPU look resolve that the Rendered viewport runs on each refresh while it accumulates samples.
+   var costs=new List<object>();
+   async Task Cost(string name,CompositionSettings s)
+   {
+    win.SetCompositionForChecks(s);await Settle(3);var cpu=new List<double>();var gpuMs=new List<double>();
+    for(var i=0;i<30;i++){var start=win.Gpu.RenderCallbacks;win.Gpu.Invalidate();for(var j=0;j<300&&win.Gpu.RenderCallbacks<=start;j++)await Task.Delay(2);cpu.Add(win.Gpu.LastCpuDrawSubmissionMs);gpuMs.Add(win.Gpu.LastGpuFrameMs);}
+    cpu.Sort();gpuMs.Sort();costs.Add(new{Name=name,CallbackMsMedian=cpu[15],CallbackMsP90=cpu[27],GpuMsMedian=gpuMs[15]});
+   }
+   await Cost("look tools off",sunny! with{LensFlare=false});await Cost("lens flare (sun probe)",sunny!);await Cost("auto exposure (meter)",sunny! with{LensFlare=false,AutoExposure=true});
+   await Cost("flare, auto exposure, grain, aberration",sunny! with{AutoExposure=true,GrainAmount=.3,ChromaticAberration=.4});
+   var resolveCosts=new List<object>();
+   foreach(var (rw,rh) in new[]{(flareOn.Width,flareOn.Height),(1600,900)})
+   {
+    var input=Card(rw,rh,[(.78,.30,3),(.2,.65,2.5)]);var frame=new LookFrame(462000,null,new LookSun(.3f,.2f,.8f));
+    double Median(CompositionSettings s){var t=new List<double>();for(var i=0;i<6;i++){var sw=Stopwatch.StartNew();var o=CompositionProcessor.ApplyBgra(input,rw,rh,s,frame);if(s.HasFilmEffects)o=CompositionProcessor.ApplyFilm(o,rw,rh,s,frame.FrameKey);t.Add(sw.Elapsed.TotalMilliseconds);}t.Sort();return t[3];}
+    resolveCosts.Add(new{Width=rw,Height=rh,LookToolsOffMs=Median(sunny! with{LensFlare=false}),FlareGrainAberrationMs=Median(sunny! with{GrainAmount=.3,ChromaticAberration=.4})});
+   }
+   stats["Cost"]=new{Note="One off-screen run on this host; callback = CPU time of one live viewport refresh, including GPU waits; GPU = timer query over the live draw",LiveViewport=costs,RenderedViewportCpuResolve=resolveCosts};
+   Require(costs.Count==4&&resolveCosts.Count==2,"The live-viewport and CPU-resolve costs of the look tools are measured (Stats.Cost)");
    // ---- auto exposure in the studio, live and in sequences
    win.SetFreePoseForChecks(basePose);var dim=d with{ExposureEv=-3};win.SetCompositionForChecks(dim);await Settle();var manual=await win.Gpu.CaptureGpuPixelsAsync();
    win.SetCompositionForChecks(dim with{AutoExposure=true});await Settle(3);var auto=await win.Gpu.CaptureGpuPixelsAsync();var liveEv=win.Gpu.LiveAutoExposureEv;
@@ -280,6 +413,17 @@ static class LookToolsVerification
    if(sunPose is not null)win.SetFreePoseForChecks(sunPose);win.SetCompositionForChecks(sunny! with{GrainAmount=.2,ChromaticAberration=.25,Vignette=.2});win.ShowPropertySection("look");foreach(var e in Props.Logical(lookPage).OfType<Expander>())e.IsExpanded=e.Name is "LookFinishSection" or "LookFlareSection";await Settle();
    await DollyVerification.CaptureAsync(win,Path.Combine(shots,"studio-look-finish-lens.png"));
    foreach(var e in Props.Logical(lookPage).OfType<Expander>())e.IsExpanded=e.Name is "LookExposureSection";await Settle();await DollyVerification.CaptureAsync(win,Path.Combine(shots,"studio-look-exposure.png"));
+   // Disabled fields read as disabled: grey fill, dim value and a dimmed label (Compensation with auto exposure off, Focus distance with autofocus on).
+   var compensation=win.Composition.FieldForChecks("CompositionAutoExposureCompensation");var focusField=win.Composition.FieldForChecks("CompositionFocusDistance");static TextBlock RowLabel(FrameworkElement f)=>((Grid)f.Parent).Children.OfType<TextBlock>().First();
+   var exposureSection=Section(lookPage,"LookExposureSection");var dofSection2=Section(lookPage,"LookLensSection");foreach(var e in Props.Logical(lookPage).OfType<Expander>())e.IsExpanded=e==exposureSection||e==dofSection2;
+   win.SetCompositionForChecks(d with{DepthOfField=true,AutoFocus=true});await Settle(1);
+   var disabledLook=(Enabled:compensation.IsEnabled||focusField.IsEnabled,Value:Math.Max(Brightest(compensation),Brightest(focusField)),Label:Math.Max(RowLabel(compensation).Opacity,RowLabel(focusField).Opacity));
+   SaveVisual(exposureSection,Path.Combine(shots,"exposure-auto-off-disabled.png"));SaveVisual(dofSection2,Path.Combine(shots,"lens-autofocus-disabled.png"));
+   win.SetCompositionForChecks(d with{DepthOfField=true,AutoFocus=false,AutoExposure=true});await Settle(1);
+   var enabledLook=(Enabled:compensation.IsEnabled&&focusField.IsEnabled,Value:Math.Min(Brightest(compensation),Brightest(focusField)),Label:Math.Min(RowLabel(compensation).Opacity,RowLabel(focusField).Opacity));
+   SaveVisual(exposureSection,Path.Combine(shots,"exposure-auto-on-enabled.png"));SaveVisual(dofSection2,Path.Combine(shots,"lens-manual-focus-enabled.png"));
+   stats["DisabledFields"]=new{DisabledValueBrightest=disabledLook.Value,EnabledValueBrightest=enabledLook.Value,DisabledLabelOpacity=disabledLook.Label,EnabledLabelOpacity=enabledLook.Label};
+   Require(!disabledLook.Enabled&&enabledLook.Enabled&&disabledLook.Value<140&&enabledLook.Value>200&&disabledLook.Label<.6&&enabledLook.Label==1,$"Disabled fields are greyed out: value text {disabledLook.Value:0} vs {enabledLook.Value:0} levels, label opacity {disabledLook.Label:0.00} vs {enabledLook.Label:0.00}");
    win.SetCompositionForChecks(d);win.SetFreePoseForChecks(basePose);passed=true;
   }
   catch(Exception error){failure=error.ToString();throw;}
