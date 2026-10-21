@@ -16,8 +16,6 @@ static class ReynaKitVerification
  static int Brighter(byte[] a,byte[] b,int width,int x0,int y0,int w,int h){var n=0;var height=a.Length/4/width;for(var y=Math.Max(0,y0);y<Math.Min(height,y0+h);y++)for(var x=Math.Max(0,x0);x<Math.Min(width,x0+w);x++){var i=(y*width+x)*4;if(a[i]+a[i+1]+a[i+2]-b[i]-b[i+1]-b[i+2]>=60)n++;}return n;}
  // A native-space point to pixel coordinates for a camera (horizontal field of view, as the renderer uses it).
  static (int X,int Y) Project(CameraPose c,Point3D p,int width,int height){var basis=NativeStage.CameraBasis(c);var right=Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();var d=p-new Point3D(c.X,c.Y,c.Z);var z=Vector3D.DotProduct(d,basis.Forward);var t=Math.Tan(c.Fov*Math.PI/360);return((int)(width/2.0*(1+Vector3D.DotProduct(d,right)/(z*t))),(int)(height/2.0-width/2.0*Vector3D.DotProduct(d,basis.Up)/(z*t)));}
- // Dismiss end in her POV: the faded Vampire_E_Hud particles' measured same-time change (rey-g2) is the floor; jitter is zero.
- const int DismissEndPovMinimum=1;
  static int Changed(byte[] a,byte[] b){var n=0;for(var i=0;i<Math.Min(a.Length,b.Length);i+=4)if(Math.Abs(a[i]-b[i])+Math.Abs(a[i+1]-b[i+1])+Math.Abs(a[i+2]-b[i+2])>6)n++;return n;}
  static void Save(byte[] bgra,int w,int h,string file){var b=BitmapSource.Create(w,h,96,96,PixelFormats.Bgra32,null,bgra,w*4);b.Freeze();var e=new PngBitmapEncoder();e.Frames.Add(BitmapFrame.Create(b));using var s=new FileStream(file,FileMode.CreateNew);e.Save(s);}
  // A free camera at `from` looking at `target` (searches the app's own yaw/pitch convention instead of assuming one).
@@ -188,7 +186,12 @@ static class ReynaKitVerification
     var outroAt=full1.EndMs-AgentKitStates.DismissUnequipMs+100;
     await Frame3P(full1.Player,outroAt,"Spine4",260,40);await Shot("dismiss-end-3p",200,"Dismiss end: the Deactivate container's 3P outro (Vampire_E_3P_Outro smoke and flare burst) draws on her Spine4 as the 0.6 s deactivate state starts",true,"/Vampire_E_3P_Outro");
     await ViewerPair("dismiss-end-3p",full1.Player,"/Vampire_E_3P_Outro_FOE","Dismiss end, same camera: an enemy viewer sees the red Vampire_E_3P_Outro_FOE, an ally the violet base outro");
-    await FramePov(full1.Player,outroAt);await Shot("dismiss-end-pov",DismissEndPovMinimum,"Dismiss end, her POV: the InvulnOnly container's Vampire_E_Hud screen particles, fading over its tail, still draw",false,"/Vampire_E_Hud /");
+    // her POV 100 ms into the deactivate state: the Vampire_E_Blind screen mesh has ended with the buff state; only the InvulnOnly
+    // container's Vampire_E_Hud sparks remain, eight tiny fading sprites (same time and camera: 6 pixels change by more than 6 levels in
+    // rey-g4, 28 at all). The earlier 1 ms re-seek reported 38281 changed pixels here, all camera jitter.
+    await FramePov(full1.Player,outroAt);var endPov=await Shot("dismiss-end-pov",1,"Dismiss end, her POV: the InvulnOnly container's Vampire_E_Hud sparks still draw (a few pixels; nothing is compared across a camera move)",false,"/Vampire_E_Hud /");
+    var endPovSources=NativeVfxScene.Pov(w.Current!).Select(x=>x.Source).Distinct().ToArray();
+    Require(endPovSources.Length>0&&endPovSources.All(x=>x.Contains("/Vampire_E_Hud / ",StringComparison.Ordinal))&&endPov<=2000,"Dismiss end, her POV: the Vampire_E_Blind screen effect has ended with the buff state; only the fading Vampire_E_Hud sparks remain (under 2000 changed pixels)");
     if(dismiss.FirstOrDefault(d=>d.Variant=="invis"&&match.Sample(d.Player,d.StartMs+250) is {Alive:true}) is { } inv)
     {await Frame3P(inv.Player,inv.StartMs+250,"Spine4",600,140);await Shot("dismiss-empress-3p",300,"Empress-variant Dismiss: the native smoke puff (FOE for an enemy viewer) and the Empress wisps draw",false,"/Vampire_E+X_3p_Intro|/Vampire_X_Wisp");}
     var cast=casts.First(c=>match.Sample(c.Player,c.StartMs+500) is {Alive:true});
@@ -208,7 +211,8 @@ static class ReynaKitVerification
     Require(eyeParts.Count==2&&eyeParts.All(x=>Math.Max(x.Emission.X,Math.Max(x.Emission.Y,x.Emission.Z))>1)&&brighter>=40,"Empress active: her native eye trails (HDR colorB) glow in raster with HDR coverage, where the old per-fragment blend added at most a fifth of white");
     await FramePov(empressNow.Player,bt);var empressPov=await Same("MVM_REYNA_KIT_VFX_OFF");Save(empressPov.On,empressPov.W,empressPov.H,Path.Combine(root,"empress-active-pov-after.png"));Save(empressPov.Off,empressPov.W,empressPov.H,Path.Combine(root,"empress-active-pov-before.png"));
     // The owner layer adds nothing to her own view while Empress is active: the persistent tint is Blendable_PostProcessTint_VampireFrenzy,
-    // whose UpdateSettings lerp constants live in unexported blueprint bytecode, and the     // container's other templates are 3P only. Same time and camera, so the frames must be identical.
+    // whose UpdateSettings lerp constants live in unexported blueprint bytecode, and the container's other templates are 3P only. Same time
+    // and camera, so the before and after frames must be identical.
     var empressNotes=new List<string>();var empressOwn=NativeVfxScene.Pov(w.Current!,empressNotes).Where(x=>x.Source.Contains("/FXC_Vampire_X_Frenzy",StringComparison.Ordinal)).ToList();
     Require(empressPov.PovParts==0&&empressOwn.Count==0&&AgentKitStates.Screen(w.Current!) is null&&Changed(empressPov.On,empressPov.Off)==0,"Empress active, her POV: no hand-made tint and no owner-layer screen part (the native persistent 1P tint is a blendable whose parameters are unexported bytecode)");
     stats["empress-active-pov"]=new{w.TimeMs,Changed=Changed(empressPov.On,empressPov.Off),empressPov.PovParts,OwnerParts=empressOwn.Count};

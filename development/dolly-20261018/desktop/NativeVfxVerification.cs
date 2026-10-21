@@ -284,23 +284,24 @@ static class NativeVfxVerification
    // the eye-trail quad over a dark backing card (an emission at or below white, so it draws with the old blend either way)
    NativeVfxScene.Part[] Eye(ReplayFrame _)=>[Quad(7,.02,.02,.02,1,32,6),Quad(7,40,9,80,.2)];
    var backing=await Capture(_=>[Quad(7,.02,.02,.02,1,32,6)],true);var hdrOn=await Capture(Eye,true);var hdrOff=await Capture(Eye,false);
-   // a saturated blue HDR quad (E (0.5, 2, 30), opacity 0.3) over the bright sky: the earlier coverage blend put the full cover over the
-   // scene x 0.7 and the sum passed white (its red channel rises above the sky's, toward flat white); covering the scene x (1 - coverage)
-   // keeps every channel between the sky and the cover colour
-   var clipNow=await Capture(_=>[Quad(-7,.5,2,30,.3)],true);var clipLegacy=await Capture(_=>[Quad(-7,.5,2,30,.3)],true,true);
-   Save(clipNow.Px,clipNow.W,clipNow.H,Path.Combine(root,"hdr-coverage-sky-probe.png"));Save(clipLegacy.Px,clipLegacy.W,clipLegacy.H,Path.Combine(root,"hdr-coverage-sky-probe-legacy.png"));
+   // a saturated blue HDR quad (E (0.05, 0.5, 10), opacity 0.3: cover tonemap(E x 0.3) = (130, 175, 248)) over a bright grey card
+   // (emission 1, display 221): the earlier coverage blend put the full cover over the card x 0.7 and the sum passed white (its red
+   // rises above the card's, toward flat white); covering the card x (1 - coverage) keeps every channel between the card and the cover
+   NativeVfxScene.Part[] Blue(ReplayFrame _)=>[Quad(-7,1,1,1,1,32,6),Quad(-7,.05,.5,10,.3)];
+   var card=await Capture(_=>[Quad(-7,1,1,1,1,32,6)],true);var clipNow=await Capture(Blue,true);var clipLegacy=await Capture(Blue,true,true);
+   Save(clipNow.Px,clipNow.W,clipNow.H,Path.Combine(root,"hdr-coverage-bright-probe.png"));Save(clipLegacy.Px,clipLegacy.W,clipLegacy.H,Path.Combine(root,"hdr-coverage-bright-probe-legacy.png"));
    static int RedRaised(byte[] a,byte[] scene){var n=0;for(var i=0;i<a.Length;i+=4)if(a[i+2]>scene[i+2]+3)n++;return n;}
-   int clipDrawn=Changed(clipNow.Px,none.Px),clipRaisedNow=RedRaised(clipNow.Px,none.Px),clipRaisedLegacy=RedRaised(clipLegacy.Px,none.Px);
+   int clipDrawn=Changed(clipNow.Px,card.Px),clipRaisedNow=RedRaised(clipNow.Px,card.Px),clipRaisedLegacy=RedRaised(clipLegacy.Px,card.Px);
    Save(hdrOn.Px,hdrOn.W,hdrOn.H,Path.Combine(root,"hdr-coverage-probe-on.png"));Save(hdrOff.Px,hdrOff.W,hdrOff.H,Path.Combine(root,"hdr-coverage-probe-off.png"));
    int[] Where(byte[] a,byte[] b){var at=new List<int>();for(var i=0;i<a.Length&&at.Count<16;i+=4)if(a[i]!=b[i]||a[i+1]!=b[i+1]||a[i+2]!=b[i+2])at.Add(i/4);return at.ToArray();}
    // on/off differences are counted where the LDR quad draws (scene edge pixels flicker by one level between captures elsewhere)
    static int DiffWhereDrawn(byte[] on,byte[] off,byte[] scene){var n=0;for(var i=0;i<on.Length;i+=4)if(Math.Abs(on[i]-scene[i])+Math.Abs(on[i+1]-scene[i+1])+Math.Abs(on[i+2]-scene[i+2])>6&&(on[i]!=off[i]||on[i+1]!=off[i+1]||on[i+2]!=off[i+2]))n++;return n;}
    int ldrDrawn=Changed(ldrOn.Px,none.Px),ldrDiff=DiffWhereDrawn(ldrOn.Px,ldrOff.Px,none.Px),noise=Changed(none.Px,none2.Px,0),hdrBrighter=Brighter(hdrOn.Px,hdrOff.Px),hdrDrawn=Changed(hdrOn.Px,backing.Px),hdrOffDrawn=Changed(hdrOff.Px,backing.Px);
-   stats["HdrCoverage"]=new{LdrDrawn=ldrDrawn,LdrDifferingPixels=ldrDiff,LdrDifferingAt=Where(ldrOn.Px,ldrOff.Px).Select(i=>new[]{i%ldrOn.W,i/ldrOn.W}).ToArray(),RepeatNoisePixels=noise,NoiseAt=Where(none.Px,none2.Px).Select(i=>new[]{i%none.W,i/none.W}).ToArray(),HdrDrawn=hdrDrawn,HdrOffDrawn=hdrOffDrawn,HdrBrighterThanOldBlend=hdrBrighter,SkyProbeDrawn=clipDrawn,SkyProbeRedRaised=clipRaisedNow,SkyProbeRedRaisedLegacy=clipRaisedLegacy};
+   stats["HdrCoverage"]=new{LdrDrawn=ldrDrawn,LdrDifferingPixels=ldrDiff,LdrDifferingAt=Where(ldrOn.Px,ldrOff.Px).Select(i=>new[]{i%ldrOn.W,i/ldrOn.W}).ToArray(),RepeatNoisePixels=noise,NoiseAt=Where(none.Px,none2.Px).Select(i=>new[]{i%none.W,i/none.W}).ToArray(),HdrDrawn=hdrDrawn,HdrOffDrawn=hdrOffDrawn,HdrBrighterThanOldBlend=hdrBrighter,BrightProbeDrawn=clipDrawn,BrightProbeRedRaised=clipRaisedNow,BrightProbeRedRaisedLegacy=clipRaisedLegacy};
    Save(ldrOn.Px,ldrOn.W,ldrOn.H,Path.Combine(root,"hdr-coverage-ldr-on.png"));Save(ldrOff.Px,ldrOff.W,ldrOff.H,Path.Combine(root,"hdr-coverage-ldr-off.png"));
    Require(ldrDrawn>=2000&&ldrDiff<=noise,"HDR coverage leaves parts at or below display white unchanged: where the LDR quad draws, on and MVM_VFX_HDR_COVERAGE_OFF=1 differ no more than two identical captures do");
    Require(hdrDrawn>=2000&&hdrBrighter>=hdrDrawn*3/4,"An emission far above white (Reyna's eye-trail colorB (40, 9, 80)) at 0.2 opacity draws much brighter over a dark card with HDR coverage than the old blend, which added at most a fifth of white");
-   Require(clipDrawn>=2000&&clipRaisedLegacy>=clipDrawn/2&&clipRaisedNow<=clipDrawn/50,"A saturated blue HDR part over the bright sky stays between the sky and its own colour: the earlier coverage blend summed past white (red raised above the sky on at least half its pixels), the current one does not");
+   Require(clipDrawn>=2000&&clipRaisedLegacy>=clipDrawn/2&&clipRaisedNow<=clipDrawn/50,"A saturated blue HDR part over a bright card stays between the card and its own colour: the earlier coverage blend summed past white (red raised above the card on at least half its pixels), the current one does not");
   }
   // Reyna's remaining kit (CPU): every container, template, mesh and Beam2 emitter it needs is bundled; the Devour beam runs from the
   // recorded soul orb to her recorded capsule centre; the Empress eye trails sit at her head bone; re-seeking is byte-identical.
