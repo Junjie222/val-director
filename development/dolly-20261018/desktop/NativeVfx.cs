@@ -21,8 +21,15 @@ internal sealed class NativeVfx
  // VertexColor/VertexAlpha: the material's StaticMeshColor_aToggle/StaticMeshAlpha_aToggle static switches (generic VFX parent
  // 0_GenericA01_MAT, default false). That they multiply colour/opacity by the mesh vertex colour is inferred from their names.
  // TintParameter: the material vector parameter the tint was translated from (a TeamColor module may write it at runtime).
- internal sealed record Surface(string Key,string Material,string Blend,string Shading,int Width,int Height,byte[] Bgra,double Emissive,double Opacity,Vector3D Tint,bool LuminanceAlpha,string TextureParameter,bool VertexColor=false,bool VertexAlpha=false,string? TintParameter=null)
+ // Flipbook: the material calls the engine FlipBook function on its AnimPhase dynamic parameter (see MaterialFlipbook).
+ internal sealed record Surface(string Key,string Material,string Blend,string Shading,int Width,int Height,byte[] Bgra,double Emissive,double Opacity,Vector3D Tint,bool LuminanceAlpha,string TextureParameter,bool VertexColor=false,bool VertexAlpha=false,string? TintParameter=null,MaterialFlipbook? Flipbook=null)
  {internal bool Additive=>Blend.Contains("Additive",StringComparison.Ordinal);internal bool Opaque=>Blend.EndsWith("BLEND_Opaque",StringComparison.Ordinal)||Blend.EndsWith("BLEND_Masked",StringComparison.Ordinal);internal bool Unlit=>Shading.EndsWith("MSM_Unlit",StringComparison.Ordinal);}
+ // A material whose cooked CachedExpressionData lists the engine FlipBook function (/Engine/Functions/.../FlipBook) and a particle
+ // dynamic parameter named AnimPhase in slot Slot: the colour texture is a sheet of Columns x Rows images and the particle shows image
+ // floor(AnimPhase * images), left to right, top to bottom (the FlipBook function's order). That the function is fed by that parameter
+ // and the particle UVs is inferred (the graph is not cooked). Columns/Rows: the material's Rows/Columns scalar parameters when it has
+ // them (GridFromParameters), else inferred from the sheet (NativeVfx.SheetGrid).
+ internal sealed record MaterialFlipbook(int Slot,int Columns,int Rows,bool GridFromParameters);
  internal sealed record Emitter(int Index,string Name,JsonElement Required,JsonElement Spawn,JsonElement TypeData,JsonElement[] Modules,string? Material,string? Mesh,string Kind,double Duration,int Loops,double Delay,bool DelayFirstLoopOnly,double MaxLife,bool LocalSpace,bool KillOnCompleted,Vector3D Origin,Vector3D RotationDeg);
  internal sealed record ParticleSystemData(string Path,Emitter[] Emitters,int Disabled);
  internal sealed record Component(string Name,string Type,string? Parent,string? Socket,Vector3D Location,Vector3D RotationDeg,Vector3D Scale,bool Visible,string? Particle,string? Mesh,string?[] Materials,bool AutoActivate=true,string? Binding=null);
@@ -33,7 +40,8 @@ internal sealed class NativeVfx
  internal sealed record MeshData(string Path,MeshSection[] Sections,string?[] Slots,Rect3D Bounds);
  // Position is emitter-local (centimetres, UE axes) without the acceleration drift; Drift is the acceleration term, in the same space.
  // FlipU/FlipV: the required module's UVFlippingMode for this particle (sprite texture coordinates mirrored within the sub-image).
- internal sealed record Particle(Emitter Emitter,Surface? Surface,Point3D Position,Vector3D Drift,Vector3D Velocity,Vector3D Size,double R,double G,double B,double A,double Rotation,int Columns,int Rows,int Frame,int Next,double FrameBlend,Vector3D MeshRotationDeg,string Alignment,string AxisLock,double CameraOffset,double PivotU,double PivotV,double Age,double Life,long Id,bool FlipU=false,bool FlipV=false);
+ // Dynamic: the four ParameterDynamic values the material reads (null without the module).
+ internal sealed record Particle(Emitter Emitter,Surface? Surface,Point3D Position,Vector3D Drift,Vector3D Velocity,Vector3D Size,double R,double G,double B,double A,double Rotation,int Columns,int Rows,int Frame,int Next,double FrameBlend,Vector3D MeshRotationDeg,string Alignment,string AxisLock,double CameraOffset,double PivotU,double PivotV,double Age,double Life,long Id,bool FlipU=false,bool FlipV=false,double[]? Dynamic=null);
  readonly Dictionary<string,ParticleSystemData> systems=new(StringComparer.Ordinal);readonly Dictionary<string,Actor> actors=new(StringComparer.Ordinal);
  readonly Dictionary<string,JsonElement> materials=new(StringComparer.Ordinal);readonly Dictionary<string,(string File,string?[] Slots)> meshFiles=new(StringComparer.Ordinal);readonly Dictionary<string,Surface?> surfaces=new(StringComparer.Ordinal);readonly Dictionary<string,MeshData?> meshes=new(StringComparer.Ordinal);
  readonly string directory;readonly JsonDocument document;
@@ -314,12 +322,16 @@ internal sealed class NativeVfx
  // Module types that are known and need nothing from this evaluator, with the reason (the coverage survey reports them as such).
  internal static readonly IReadOnlyDictionary<string,string> NoEffectModules=new Dictionary<string,string>(StringComparer.Ordinal)
  {
-  ["ParticleModuleParameterDynamic"]="material-level: dynamic parameters feed the unexported material graph",
   ["ParticleModuleOutlineMode"]="VALORANT ally/enemy outline mode: no outline pass here",
   ["ParticleModulePreciseLifetime"]="VALORANT module with no properties set; lifetimes here are already exact (continuous time; inferred from the name)",
   // the source skeletal mesh is the BoneSocketActor instance parameter (blueprint script, not recorded) or a skeletal mesh on the
   // owner; without one UE leaves the spawn location unchanged, as here
   ["ParticleModuleLocationBoneSocket"]="no skeletal mesh bound: UE leaves the spawn location unchanged, as here",
+ };
+ // Module types the evaluator applies whose output only the material graph reads, with what of it the translated materials use.
+ internal static readonly IReadOnlyDictionary<string,string> MaterialFedModules=new Dictionary<string,string>(StringComparer.Ordinal)
+ {
+  ["ParticleModuleParameterDynamic"]="values evaluated exactly; the translated material uses only an engine FlipBook AnimPhase, the other slots feed the unexported graph",
  };
  // ParticleModuleMeshMaterial: the material a mesh emitter's MeshMaterials list gives the mesh's section-th section (UE4 takes it before
  // the TypeDataMesh bOverrideMaterial emitter material and the mesh's own section material); null when the list has none for it.
@@ -350,7 +362,7 @@ internal sealed class NativeVfx
   // ("the amount the BaseSize should be scaled", discarding earlier multipliers), as Cascade's per-update reset does.
   Vector3D baseSize=default;var sized=false;foreach(var m in e.Modules)if(ModuleType(m)=="ParticleModuleSize"&&Dist(Props(m),"StartSize",ef,R(2),3) is { } start){baseSize+=V3(start,default);sized=true;}
   if(sized)size=baseSize;else baseSize=size;
-  var stepped=e.Modules.Any(m=>Stepped.Contains(ModuleType(m)));var motion=stepped?new List<(string Type,JsonElement Props,Vector3D Value)>():null;JsonElement bySpeed=default,rateLife=default;var spin=new List<(string Type,JsonElement Props)>();
+  var stepped=e.Modules.Any(m=>Stepped.Contains(ModuleType(m)));var motion=stepped?new List<(string Type,JsonElement Props,Vector3D Value)>():null;JsonElement bySpeed=default,rateLife=default,dynamicModule=default;var spin=new List<(string Type,JsonElement Props)>();
   foreach(var m in e.Modules)
   {
    var p=Props(m);var type=ModuleType(m);if(motion is not null&&Motion.Contains(type))
@@ -411,6 +423,8 @@ internal sealed class NativeVfx
     // UE adds the module's PivotOffset to the sprite's (-0.5,-0.5) corner offset: the UV point at the particle is (0.5,0.5)-PivotOffset
     case "ParticleModulePivotOffset":{var pv=Field(p,"PivotOffset");pivotU-=Num(pv,"X");pivotV-=Num(pv,"Y");break;}
     case "ParticleModuleOrientationAxisLock":axisLock=Text(p,"LockAxisFlags")??axisLock;break;
+    // one dynamic-parameter payload per particle: a later module writes over an earlier one
+    case "ParticleModuleParameterDynamic":dynamicModule=p;break;
     case "ParticleModuleOrbit":
     {
      var offset=V3(Dist(p,"OffsetAmount",ef,R(26),3),default);var turns=V3(Dist(p,"RotationAmount",ef,R(27),3),default)+V3(Dist(p,"RotationRateAmount",ef,R(28),3),default)*age;
@@ -434,12 +448,56 @@ internal sealed class NativeVfx
   var images=columns*rows;if(movieFps>0&&movieStart==1)sub=age*movieFps%images;else if(movieFps!=0){var start=movieStart==0?Math.Floor(R(34)*(images-1)):Math.Min(images-1,movieStart-1);sub=((start+age*movieFps)%images+images)%images;}else if(interp.EndsWith("PSUVIM_Random",StringComparison.Ordinal)||interp.EndsWith("PSUVIM_Random_Blend",StringComparison.Ordinal))sub=Math.Floor(R(29)*images);else if(sub<0)sub=interp.EndsWith("PSUVIM_None",StringComparison.Ordinal)?-1:rel*images;
   if(sub<0){sub=0;if(images>1&&interp.EndsWith("PSUVIM_None",StringComparison.Ordinal)){columns=rows=1;images=1;}}
   var frameIndex=Math.Clamp((int)Math.Floor(sub),0,images-1);var blend=interp.Contains("Blend",StringComparison.Ordinal)&&!interp.Contains("Random",StringComparison.Ordinal);var next=blend?Math.Min(frameIndex+1,images-1):frameIndex;var fb=blend?Math.Clamp(sub-Math.Floor(sub),0,1):0;
+  var dynamic=dynamicModule.ValueKind==JsonValueKind.Object?DynamicValues(dynamicModule,rel,ef,now,velocityNow,R):null;
+  // the material's FlipBook sheet image (sprites whose emitter declares no sub-images of its own)
+  if(e.Kind=="sprite"&&surface?.Flipbook is { } book&&dynamic is not null&&Num(required,"SubImages_Horizontal",1)*Num(required,"SubImages_Vertical",1)<=1)
+  {var n=book.Columns*book.Rows;columns=book.Columns;rows=book.Rows;frameIndex=next=Math.Clamp((int)Math.Floor(dynamic[book.Slot]*n),0,n-1);fb=0;}
   // UVFlippingMode (sprites): fixed flips, or a random flip per particle at spawn (U and V together, one of them, or independently)
   var flip=Text(required,"UVFlippingMode")??"";bool flipU=false,flipV=false;
   if(flip.EndsWith("::FlipUV",StringComparison.Ordinal))flipU=flipV=true;else if(flip.EndsWith("::FlipUOnly",StringComparison.Ordinal))flipU=true;else if(flip.EndsWith("::FlipVOnly",StringComparison.Ordinal))flipV=true;
   else if(flip.EndsWith("::RandomFlipUV",StringComparison.Ordinal))flipU=flipV=R(31)>.5;else if(flip.EndsWith("::RandomFlipUOnly",StringComparison.Ordinal))flipU=R(31)>.5;else if(flip.EndsWith("::RandomFlipVOnly",StringComparison.Ordinal))flipV=R(31)>.5;
   else if(flip.EndsWith("::RandomFlipUVIndependent",StringComparison.Ordinal)){flipU=R(31)>.5;flipV=R(32)>.5;}
-  return new(e,surface,position,drift,velocityNow,size,cr,cg,cb,Math.Max(0,ca),turned*2*Math.PI,columns,rows,frameIndex,next,fb,meshNow,Text(required,"ScreenAlignment")??"PSA_Square",axisLock,camOffset,pivotU,pivotV,age,lifeSpan,id,flipU,flipV);
+  return new(e,surface,position,drift,velocityNow,size,cr,cg,cb,Math.Max(0,ca),turned*2*Math.PI,columns,rows,frameIndex,next,fb,meshNow,Text(required,"ScreenAlignment")??"PSA_Square",axisLock,camOffset,pivotU,pivotV,age,lifeSpan,id,flipU,flipV,dynamic);
+ }
+ // ParticleModuleParameterDynamic's four values (DynamicParams in slot order), as Cascade's spawn and update set them: UserSet evaluates
+ // ParamValue at the particle's relative time (bUseEmitterTime: the emitter time), bSpawnTimeOnly holds the value from spawn (relative
+ // time 0, or the emitter time at spawn); AutoSet's runtime instance value is not recorded, so its ParamValue applies (inferred);
+ // VelocityX/Y/Z give that velocity component times ParamValue, VelocityMag the speed (times ParamValue with bScaleVelocityByParamValue).
+ internal static double[] DynamicValues(JsonElement module,double rel,double ef,double now,Vector3D velocity,Func<int,double> random)
+ {
+  var values=new double[4];var slots=Field(module,"DynamicParams");if(slots.ValueKind!=JsonValueKind.Array)return values;var i=0;
+  foreach(var s in slots.EnumerateArray())
+  {
+   if(i>=4)break;var spawnOnly=Bool(s,"bSpawnTimeOnly");var x=Bool(s,"bUseEmitterTime")?(spawnOnly?ef:now):spawnOnly?0:rel;var v=Dist(s,"ParamValue",x,random(60+i))?[0]??0;var method=Text(s,"ValueMethod")??"";
+   values[i++]=method.EndsWith("EDPV_VelocityX",StringComparison.Ordinal)?v*velocity.X:method.EndsWith("EDPV_VelocityY",StringComparison.Ordinal)?v*velocity.Y:method.EndsWith("EDPV_VelocityZ",StringComparison.Ordinal)?v*velocity.Z
+    :method.EndsWith("EDPV_VelocityMag",StringComparison.Ordinal)?(Bool(s,"bScaleVelocityByParamValue")?v:1)*velocity.Length:v;
+  }
+  return values;
+ }
+ // The image grid of a flipbook sheet whose material has no Rows/Columns parameters (the FlipBook inputs are then graph constants, not
+ // cooked): the grid of 2 to 64 images (1-8 per axis) with the most images whose inner borders no content crosses (one of the two pixel
+ // lines at each border has opacity above 10% on at most 0.2% of it; an image may touch its own border) and whose images nearly all
+ // (three in four, the first included) hold content; squarer images break
+ // ties. Null when no grid fits: the whole texture is drawn, as without the flipbook. Inferred from the texture, labelled so.
+ internal static (int Columns,int Rows)? SheetGrid(int w,int h,byte[] bgra)
+ {
+  const byte on=26;var col=new int[w];var row=new int[h];for(var y=0;y<h;y++)for(var x=0;x<w;x++)if(bgra[(y*w+x)*4+3]>on){col[x]++;row[y]++;}
+  static bool Clear(int[] counts,double at,int across){var b=Math.Clamp((int)Math.Round(at),1,counts.Length-1);return Math.Min(counts[b-1],counts[b])<=Math.Max(1,(int)(.002*across));}
+  (int Columns,int Rows)? best=null;
+  for(var c=1;c<=8;c++)for(var r=1;r<=8;r++)
+  {
+   var n=c*r;if(n<2||best is { } b&&(n<b.Columns*b.Rows||n==b.Columns*b.Rows&&Math.Abs(w/(double)c-h/(double)r)>=Math.Abs(w/(double)b.Columns-h/(double)b.Rows)))continue;
+   if(!Enumerable.Range(1,c-1).All(k=>Clear(col,k*w/(double)c,h))||!Enumerable.Range(1,r-1).All(k=>Clear(row,k*h/(double)r,w)))continue;
+   var filled=0;var firstFilled=false;
+   for(var j=0;j<r;j++)for(var i=0;i<c;i++)
+   {
+    int x0=i*w/c,x1=(i+1)*w/c,y0=j*h/r,y1=(j+1)*h/r;var need=Math.Max(4,(x1-x0)*(y1-y0)/2000);var count=0;
+    for(var y=y0;y<y1&&count<need;y++)for(var x=x0;x<x1;x++)if(bgra[(y*w+x)*4+3]>on&&++count>=need)break;
+    if(count>=need){filled++;if(i==0&&j==0)firstFilled=true;}
+   }
+   if(firstFilled&&filled*4>=n*3)best=(c,r);
+  }
+  return best;
  }
  const double StepSeconds=1/60d;
  // Sum of f(relative time at the end of each 60 Hz step) * step length over a particle's age (the stepped integral of a rate curve).
@@ -576,7 +634,8 @@ internal sealed class NativeVfx
    all=all.Where(t=>Switch(t.Name.Split('_')[0]+"_aToggle",true)).ToList();var polar=Switch("Alpha_PolarCoord",false);
    var own=all.Where(t=>!t.Name.StartsWith("__referenced__",StringComparison.Ordinal)).ToList();var pool=own.Count>0?own:all;
    string[] prefer=unlit?["Emissive","Diffuse","Albedo","BaseColor","Base Color","Color","Texture","Tex","Glow","Shape","Mask"]:["Albedo","BaseColor","Base Color","Diffuse","Texture","Tex","Color","Emissive","Mask"];
-   string[] avoid=["Normal","Nrm","_NM","Distort","Noise","Flow","Erode","Erosion","Panner","Ramp","LUT","Alpha","Opacity","Debug"];
+   // a MatCap is sampled by the view-space normal, never by the particle UV (role inferred from the name, like the others avoided)
+   string[] avoid=["Normal","Nrm","_NM","Distort","Noise","Flow","Erode","Erosion","Panner","Ramp","LUT","Alpha","Opacity","Debug","MatCap"];
    int Rank(JsonProperty t){if(avoid.Any(x=>t.Name.Contains(x,StringComparison.OrdinalIgnoreCase)))return 500;var i=Array.FindIndex(prefer,o=>t.Name.Contains(o,StringComparison.OrdinalIgnoreCase));return(i<0?100:i)+(t.Name.Contains("SubUV",StringComparison.OrdinalIgnoreCase)?50:0);}
    var color=pool.Where(t=>Rank(t)<500).OrderBy(Rank).ThenBy(t=>t.Name,StringComparer.Ordinal).Select(t=>(JsonProperty?)t).FirstOrDefault();
    // Parents whose graphs sample a texture the parameters do not name: the texture role is inferred (listed, not general).
@@ -593,7 +652,8 @@ internal sealed class NativeVfx
    }
    if(color is { } c&&Text(c.Value,"file") is { } file)
    {
-    var (w,h,px)=Decode(file);var opaqueAlpha=true;for(var i=3;i<px.Length&&opaqueAlpha;i+=4)if(px[i]<250)opaqueAlpha=false;var key=file;
+    // an alpha channel that never drops below 85% carries no mask (the sheets that have one keep their shapes in the colour channels)
+    var (w,h,px)=Decode(file);var opaqueAlpha=true;for(var i=3;i<px.Length&&opaqueAlpha;i+=4)if(px[i]<217)opaqueAlpha=false;var key=file;
     if(!opaqueBlend&&alpha is { } at&&Text(at.Value,"file") is { } alphaFile)
     {
      var (aw,ah,apx)=Decode(alphaFile);key+="+"+alphaFile+(polar?"+polar":"");
@@ -609,6 +669,12 @@ internal sealed class NativeVfx
     // Greyscale masks with an opaque alpha channel drive translucent opacity from luminance (the usual particle-mask wiring).
     else if(opaqueAlpha&&!opaqueBlend)for(var i=0;i<px.Length;i+=4)px[i+3]=Math.Max(px[i],Math.Max(px[i+1],px[i+2]));
     surface=new(key,material,blend,shading,w,h,px,emissive,opacity,tint,opaqueAlpha,c.Name);
+    var expression=Field(m,"expression");var slot=Field(expression,"dynamic_parameters") is {ValueKind:JsonValueKind.Array} names?names.EnumerateArray().Select(x=>x.ValueKind==JsonValueKind.String?x.GetString():null).ToList().IndexOf("AnimPhase"):-1;
+    if(slot is>=0 and<4&&Field(expression,"functions") is {ValueKind:JsonValueKind.Array} functions&&functions.EnumerateArray().Any(f=>f.ValueKind==JsonValueKind.String&&f.GetString()=="/Engine/Functions/Engine_MaterialFunctions02/Texturing/FlipBook"))
+    {
+     var exact=Scalar(m,"Columns") is { } cs&&Scalar(m,"Rows") is { } rs?((int Columns,int Rows)?)((int)Math.Round(cs),(int)Math.Round(rs)):null;var grid=exact??SheetGrid(w,h,px);
+     if(grid is { } g&&g.Columns>=1&&g.Rows>=1&&g.Columns*g.Rows>1)surface=surface with{Flipbook=new(slot,g.Columns,g.Rows,exact is not null)};
+    }
    }
    else if(Scalar(m,"Radius") is { } radius&&!opaqueBlend)
    {

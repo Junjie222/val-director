@@ -100,7 +100,7 @@ materials = {}
 def material(ref):
     pkg = pkg_of(ref.get('ObjectPath')) if isinstance(ref, dict) else ref
     if not pkg or pkg in materials: return pkg
-    chain = []; current = pkg; textures = {}; scalars = {}; vectors = {}; blend = shading = None; switches = {}; defaults_s = {}; defaults_v = {}; defaults_w = {}; defaults_t = {}
+    chain = []; current = pkg; textures = {}; scalars = {}; vectors = {}; blend = shading = None; switches = {}; defaults_s = {}; defaults_v = {}; defaults_w = {}; defaults_t = {}; expression = None
     for _ in range(8):
         m = main_export(current)
         if m is None: need(current, 'material'); chain.append({'path': current, 'missing': True}); break
@@ -136,6 +136,12 @@ def material(ref):
             for t in m.get('ReferencedTextures', []) or []:
                 tp = pkg_of((t or {}).get('ObjectPath'));
                 if tp: textures.setdefault('__referenced__' + tp.rsplit('/', 1)[1], tp)
+            # The base material's cooked CachedExpressionData (the graph itself is editor-only and not cooked): the names of its particle
+            # dynamic-parameter slots and the material functions the graph calls (package paths), verbatim.
+            ced = m.get('CachedExpressionData') or (load(matprops[norm(current)]).get('CachedExpressionData') if norm(current) in matprops else None) or {}
+            if ced.get('DynamicParameterNames') or ced.get('FunctionInfos'):
+                expression = {'dynamic_parameters': list(ced.get('DynamicParameterNames') or []),
+                              'functions': sorted({pkg_of(((f or {}).get('Function') or {}).get('ObjectPath')) for f in ced.get('FunctionInfos') or []} - {None})}
             break
         parent = props.get('Parent')
         if not parent: break
@@ -151,6 +157,7 @@ def material(ref):
         else: need(tp, 'texture')
     materials[pkg] = {'chain': chain, 'blend': blend or 'EBlendMode::BLEND_Opaque', 'shading': shading or 'EMaterialShadingModel::MSM_DefaultLit',
                       'scalars': scalars, 'vectors': vectors, 'textures': files, 'switches': switches}
+    if expression: materials[pkg]['expression'] = expression
     return pkg
 
 # ---- particle systems

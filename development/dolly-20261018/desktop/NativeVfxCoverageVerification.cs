@@ -21,7 +21,8 @@ static class NativeVfxCoverageVerification
  static JsonElement Json(string json)=>JsonDocument.Parse(json).RootElement;
  internal static void Run(NativeVfx vfx,AbilityData data,Action<bool,string> require,Dictionary<string,object> stats)
  {
-  const int seed=4242;var results=new Dictionary<string,object>();
+  // results are attached up front so a failing run still reports what it measured
+  const int seed=4242;var results=new Dictionary<string,object>();stats["Coverage"]=results;
   List<NativeVfx.Particle> At(NativeVfx.ParticleSystemData s,double age,bool? ally=null,Func<double,Matrix3D>? frame=null)=>vfx.Evaluate(s,age,seed,ally:ally,frame:frame);
   static bool Near(double a,double b,double tol)=>Math.Abs(a-b)<=tol;
   string Life(double v)=>Module("Lifetime","\"Lifetime\":"+Const(v));
@@ -229,6 +230,33 @@ static class NativeVfxCoverageVerification
   var sizes=new{MultiplyThenScale=SizeOf(SizeModule,Multiply,Scale),ScaleThenMultiply=SizeOf(SizeModule,Scale,Multiply),ScaleBeforeSize=SizeOf(Scale,SizeModule),NoSizeModule=SizeOf(Multiply)};
   results["SizeOrder"]=sizes;
   require(sizes.MultiplyThenScale==30&&sizes.ScaleThenMultiply==60&&sizes.ScaleBeforeSize==30&&sizes.NoSizeModule==2,"Size modules: SizeScale scales BaseSize (a preceding SizeMultiplyLife is discarded, a following one multiplies), its module position before Size does not matter, a particle without Size is 1 cm");
+  // (y) ParticleModuleParameterDynamic: the four per-particle values (UserSet over relative time, spawn-time-only, emitter time, velocity)
+  string DynParam(string name,string method,string value,string extra="")=>$"{{\"ParamName\":\"{name}\",\"ValueMethod\":\"EEmitterDynamicParameterValue::EDPV_{method}\",\"ParamValue\":{value}{extra}}}";
+  var dynModule=Json("{\"DynamicParams\":["+DynParam("AnimPhase","UserSet",Ramp([0],[1]))+","+DynParam("Held","UserSet",Ramp([2],[4]),",\"bSpawnTimeOnly\":true")+","+DynParam("Clock","UserSet",Ramp([0],[10]),",\"bUseEmitterTime\":true")+","+DynParam("Speed","VelocityX",Const(.5))+"]}");
+  var magModule=Json("{\"DynamicParams\":["+DynParam("Mag","VelocityMag",Const(3))+","+DynParam("ScaledMag","VelocityMag",Const(3),",\"bScaleVelocityByParamValue\":true")+"]}");
+  var dynValues=NativeVfx.DynamicValues(dynModule,.25,.1,.6,new(40,0,0),_=>.5);var magValues=NativeVfx.DynamicValues(magModule,.25,.1,.6,new(0,30,40),_=>.5);
+  var dynParticle=At(Sys(Emitter("Dyn",Life(2)+","+Module("ParameterDynamic",dynModule.GetRawText()[1..^1]))),.5).Single();var plainParticle=At(Sys(Emitter("NoDyn",Life(2))),.5).Single();
+  results["DynamicParameters"]=new{Values=dynValues,Velocity=magValues,EvaluatedAtQuarterLife=dynParticle.Dynamic,WithoutModule=plainParticle.Dynamic};
+  require(Near(dynValues[0],.25,1e-12)&&Near(dynValues[1],2,1e-12)&&Near(dynValues[2],6,1e-9)&&Near(dynValues[3],20,1e-12)&&Near(magValues[0],50,1e-9)&&Near(magValues[1],150,1e-9)&&dynParticle.Dynamic is { } dp&&Near(dp[0],.25,1e-12)&&Near(dp[1],2,1e-12)&&Near(dp[2],5,1e-9)&&dp[3]==0&&plainParticle.Dynamic is null,
+   "ParameterDynamic: UserSet follows relative time (0.25), bSpawnTimeOnly holds the spawn value (2), bUseEmitterTime reads the emitter time (6), VelocityX is the velocity times ParamValue (20), VelocityMag scales only with bScaleVelocityByParamValue; particles carry the values, none without the module");
+  // (z) material FlipBook: the sheet grid (Rows/Columns parameters, or inferred from empty image borders) and the recorded Gekko goo
+  static byte[] Sheet(int w,int h,int c,int r,int radius,int skip=-1){var px=new byte[w*h*4];for(var j=0;j<r;j++)for(var i=0;i<c;i++){if(j*c+i==skip)continue;var cx=(i+.5)*w/c;var cy=(j+.5)*h/r;for(var y=0;y<h;y++)for(var x=0;x<w;x++)if((x+.5-cx)*(x+.5-cx)+(y+.5-cy)*(y+.5-cy)<=radius*radius)px[(y*w+x)*4+3]=255;}return px;}
+  static int[]? G((int Columns,int Rows)? g)=>g is { } x?[x.Columns,x.Rows]:null;
+  var grids=new{Square4=G(NativeVfx.SheetGrid(256,256,Sheet(256,256,4,4,24))),Tall3=G(NativeVfx.SheetGrid(300,600,Sheet(300,600,3,3,40))),LastEmpty2=G(NativeVfx.SheetGrid(128,128,Sheet(128,128,2,2,24,3))),SingleDisc=G(NativeVfx.SheetGrid(256,256,Sheet(256,256,1,1,30))),Opaque=G(NativeVfx.SheetGrid(64,64,Enumerable.Repeat((byte)255,64*64*4).ToArray()))};
+  var gooTop=Em(blob,"FlipbookGooTop");var gooBot=Em(blob,"FlipbookGooBot");var burst=Em(bubbles,"MOsh explode 01");var sparkle=Em(bubbles,"Tri radianite");
+  var topSurface=vfx.SpriteSurfaceFor(gooTop.Material);var botSurface=vfx.SpriteSurfaceFor(gooBot.Material);var burstSurface=vfx.SpriteSurfaceFor(burst.Material);
+  var burstFrames=new List<(double Rel,double Phase,int Frame,int Columns)>();for(var k=0;k<80;k++){var age=3+k*.01;foreach(var q in vfx.Evaluate(new(bubbles,[burst],0),age,seed))burstFrames.Add((q.Age/q.Life,q.Dynamic![0],q.Frame,q.Columns));}
+  const string gooTrail="/Game/Characters/AggroBot/S0/VFX/PS_Q/Aggrobot_Q_gooTrail";var ownSub=vfx.System(gooTrail)?.Emitters.FirstOrDefault(x=>x.Name=="Trail"&&x.Kind=="sprite");
+  var ownSubParticle=ownSub is null?null:Enumerable.Range(1,60).Select(k=>vfx.Evaluate(new(gooTrail,[ownSub],0),k*.05,seed).FirstOrDefault()).FirstOrDefault(q=>q is not null);
+  results["MaterialFlipbook"]=new{Grids=grids,GooTop=new{topSurface?.Flipbook,topSurface?.TextureParameter},GooBottom=new{botSurface?.Flipbook,botSurface?.TextureParameter},MoshBurst=new{burstSurface?.Flipbook,burstSurface?.TextureParameter,Samples=burstFrames.Count,FirstFrame=burstFrames.Select(x=>x.Frame).DefaultIfEmpty(-1).Min(),LastFrame=burstFrames.Select(x=>x.Frame).DefaultIfEmpty(-1).Max()},
+   SparkleFlipbook=vfx.SpriteSurfaceFor(sparkle.Material)?.Flipbook,OwnSubImages=ownSubParticle is null?null:new{ownSubParticle.Columns,ownSubParticle.Rows,MaterialFlipbook=ownSubParticle.Surface?.Flipbook}};
+  require(grids.Square4 is [4,4]&&grids.Tall3 is [3,3]&&grids.LastEmpty2 is [2,2]&&grids.SingleDisc is null&&grids.Opaque is null,
+   "Sheet grid inference: 4x4 and 3x3 (tall images) sheets are found from their empty image borders, a trailing empty image is allowed, a single centred disc or an opaque texture gives no grid");
+  require(topSurface?.Flipbook is {Slot:1,Columns:3,Rows:3,GridFromParameters:true}&&topSurface.TextureParameter.EndsWith("T_Gekko_Moco_Test",StringComparison.Ordinal)&&botSurface?.Flipbook is {Slot:0,Columns:4,Rows:4,GridFromParameters:false}&&botSurface.TextureParameter.EndsWith("Aggrobot_slimeFlipbook",StringComparison.Ordinal)
+   &&burstSurface?.Flipbook is {Slot:0,Columns:4,Rows:4,GridFromParameters:false}&&vfx.SpriteSurfaceFor(sparkle.Material)?.Flipbook is null,
+   "Recorded FlipBook materials: Gekko's reclaim goo top sheet (AnimPhase in slot 1, Rows/Columns 3x3, its UV sheet rather than the matcap), the goo bottom and Mosh burst sheets (slot 0, 4x4 inferred); a material without FlipBook has none");
+  require(burstFrames.Count>=20&&burstFrames.All(x=>x.Columns==4&&x.Frame==Math.Clamp((int)Math.Floor(x.Phase*16),0,15)&&Math.Abs(x.Phase-.99*x.Rel)<1e-9)&&burstFrames.Min(x=>x.Frame)==0&&burstFrames.Max(x=>x.Frame)>=14&&(ownSubParticle is null||ownSubParticle.Columns==2&&ownSubParticle.Rows==2),
+   "Mosh burst sprites step through their 16 sheet images by AnimPhase (0 -> 0.99 over life, image floor(phase x 16)); an emitter with its own sub-images keeps them");
   // (n) survey: every module type of every enabled emitter in the systems recorded actors and owner effects use, weighted by recorded
   // systems and instances; and every emitter that is not drawn, with the reason
   var recorded=new Dictionary<string,int>(StringComparer.Ordinal);
@@ -242,6 +270,7 @@ static class NativeVfxCoverageVerification
   }
   var table=new Dictionary<string,(string Status,HashSet<string> Systems,int Emitters,int Instances)>(StringComparer.Ordinal);var kinds=new Dictionary<string,int>(StringComparer.Ordinal);var emitters=0;
   var notDrawn=new Dictionary<string,(int Emitters,int Instances,HashSet<string> Systems)>(StringComparer.Ordinal);
+  var dynamicRows=new Dictionary<string,(int Emitters,int Instances)>(StringComparer.Ordinal);var unread=new Dictionary<string,int>(StringComparer.Ordinal);
   foreach(var (path,instances) in recorded)
   {
    if(vfx.System(path) is not { } system)continue;var receivers=system.Emitters.Any(e=>e.Modules.Any(m=>(NativeVfx.Text(m,"type")??"").StartsWith("ParticleModuleEventReceiver",StringComparison.Ordinal)));
@@ -257,17 +286,25 @@ static class NativeVfxCoverageVerification
     foreach(var type in e.Modules.Select(m=>NativeVfx.Text(m,"type")??"").Distinct())
     {
      var baseType=type.EndsWith("_Seeded",StringComparison.Ordinal)?type[..^7]:type;
-     var status=NativeVfx.EvaluatedModules.Contains(baseType)?"evaluated":NativeVfx.NoEffectModules.TryGetValue(baseType,out var why)?"no effect here: "+why:baseType=="ParticleModuleEventGenerator"&&!receivers?"no effect here: no event receiver in the system":"not translated";
+     var status=NativeVfx.EvaluatedModules.Contains(baseType)?"evaluated":NativeVfx.MaterialFedModules.TryGetValue(baseType,out var fed)?"evaluated, material-fed: "+fed:NativeVfx.NoEffectModules.TryGetValue(baseType,out var why)?"no effect here: "+why:baseType=="ParticleModuleEventGenerator"&&!receivers?"no effect here: no event receiver in the system":"not translated";
      if(!table.TryGetValue(type,out var row))row=(status,new HashSet<string>(StringComparer.Ordinal),0,0);row.Systems.Add(path);table[type]=(status,row.Systems,row.Emitters+1,row.Instances+instances);
+    }
+    // dynamic parameters: which slots the translated material reads (a FlipBook phase) and which only the unexported graph reads
+    if(e.Modules.LastOrDefault(m=>NativeVfx.ModuleType(m)=="ParticleModuleParameterDynamic") is {ValueKind:JsonValueKind.Object} dyn)
+    {
+     var book=e.Kind=="sprite"&&NativeVfx.Num(e.Required,"SubImages_Horizontal",1)*NativeVfx.Num(e.Required,"SubImages_Vertical",1)<=1?vfx.SurfaceFor(e.Material)?.Flipbook:null;var names=NativeVfx.Field(NativeVfx.Field(dyn,"properties"),"DynamicParams") is {ValueKind:JsonValueKind.Array} a?a.EnumerateArray().Select(x=>NativeVfx.Text(x,"ParamName")??"").ToArray():[];
+     var key=book is null?"material graph only":book.GridFromParameters?"FlipBook phase (grid from Rows/Columns)":"FlipBook phase (grid inferred from the sheet)";var r2=dynamicRows.GetValueOrDefault(key);dynamicRows[key]=(r2.Emitters+1,r2.Instances+instances);
+     for(var i=0;i<names.Length&&i<4;i++)if(book is null||i!=book.Slot){var n=names[i];if(n.Length>0&&!n.StartsWith("Param",StringComparison.Ordinal)&&n!="None")unread[n]=unread.GetValueOrDefault(n)+instances;}
     }
    }
   }
   var survey=table.OrderBy(x=>x.Value.Status=="evaluated").ThenByDescending(x=>x.Value.Instances).ThenBy(x=>x.Key,StringComparer.Ordinal).Select(x=>new{Module=x.Key,x.Value.Status,Systems=x.Value.Systems.Count,EmitterUses=x.Value.Emitters,RecordedInstanceUses=x.Value.Instances}).ToArray();
   var untranslated=survey.Where(x=>x.Status=="not translated").Select(x=>x.Module).ToArray();var undrawnRows=notDrawn.OrderByDescending(x=>x.Value.Instances).Select(x=>new{Reason=x.Key,x.Value.Emitters,RecordedInstanceUses=x.Value.Instances,Systems=x.Value.Systems.Count}).ToArray();
   var weighted=table.Values.Sum(x=>x.Instances);var evaluated=table.Values.Where(x=>x.Status=="evaluated").Sum(x=>x.Instances);
-  results["Survey"]=new{RecordedSystems=recorded.Count,RecordedInstances=recorded.Values.Sum(),EnabledEmitters=emitters,EmitterKinds=kinds,ModuleUsesWeighted=weighted,EvaluatedUsesWeighted=evaluated,Modules=survey,NotTranslated=untranslated,NotDrawn=undrawnRows};
+  var materialFed=table.Values.Where(x=>x.Status.StartsWith("evaluated, material-fed",StringComparison.Ordinal)).Sum(x=>x.Instances);
+  var dynamicSurvey=new{Emitters=dynamicRows.ToDictionary(x=>x.Key,x=>new{x.Value.Emitters,RecordedInstanceUses=x.Value.Instances}),GraphOnlyParameters=unread.OrderByDescending(x=>x.Value).ThenBy(x=>x.Key,StringComparer.Ordinal).Select(x=>new{Parameter=x.Key,RecordedInstanceUses=x.Value}).ToArray()};
+  results["Survey"]=new{RecordedSystems=recorded.Count,RecordedInstances=recorded.Values.Sum(),EnabledEmitters=emitters,EmitterKinds=kinds,ModuleUsesWeighted=weighted,EvaluatedUsesWeighted=evaluated,MaterialFedUsesWeighted=materialFed,Modules=survey,NotTranslated=untranslated,NotDrawn=undrawnRows,DynamicParameters=dynamicSurvey};
   require(recorded.Count>=30&&untranslated.Length==0&&notDrawn.Keys.All(k=>k.Contains("bIsDecal",StringComparison.Ordinal)),
    $"Coverage survey: every module of every enabled emitter in the {recorded.Count} recorded systems is evaluated or has no effect here (stated reason); the only emitters not drawn are VALORANT particle decals ({kinds.GetValueOrDefault("unsupported")} emitters, ParticleCube not exported)");
-  stats["Coverage"]=results;
  }
 }
