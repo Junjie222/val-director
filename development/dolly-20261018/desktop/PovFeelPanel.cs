@@ -14,7 +14,7 @@ sealed class PovFeelPanel
 {
  readonly Func<PovFeelSettings> get;readonly Action<Func<PovFeelSettings,PovFeelSettings>,string> edit;
  readonly List<(ValueField Field,int Index,double Scale)> fields=[];readonly ValueField[] pivot=new ValueField[3];
- readonly CheckBox enabled,follows,showPivot;readonly Segmented bobTabs=new("PovBobTabs"),hand=new("PovHand");readonly ComboBox pivotClass;
+ readonly CheckBox enabled,follows,showPivot,followHeld;readonly Segmented bobTabs=new("PovBobTabs"),hand=new("PovHand");readonly ComboBox pivotClass;
  readonly StackPanel walkPage=new(){Name="PovWalkPage"},lookPage=new(){Name="PovLookPage"};readonly TextBlock motionReadout=Readout("PovMotionReadout"),weaponReadout=Readout("PovWeaponReadout"),viewmodelReadout=Readout("PovViewmodelReadout");
  readonly List<FrameworkElement> dimmed=[];bool updating;bool followClass=true;
  internal event Action? PivotMarkerChanged;
@@ -71,17 +71,19 @@ sealed class PovFeelPanel
   hand.Add("Right","Right-handed (native)","PovHandRight");hand.Add("Left","Left-handed: the weapon and hands are mirrored","PovHandLeft");hand.HorizontalAlignment=HorizontalAlignment.Left;Props.Row(view,"Hand",hand,"Which hand holds the weapon");dimmed.Add(hand);
   hand.SelectionChanged+=i=>{if(!updating)edit(s=>s.With(PovFeelSettings.VHand,i),i==1?"Left-handed viewmodel (mirrored)":"Right-handed viewmodel (native)");};
   view.Children.Add(Group("Pivot offset"));
-  pivotClass=Props.Choice("PovPivotClass",PovFeelSettings.Classes.Select(PovFeel.Label).ToArray(),i=>{if(updating)return;followClass=false;SyncPivot();PivotMarkerChanged?.Invoke();});Props.Row(view,"Weapon class",pivotClass,"Each VALORANT weapon class keeps its own pivot offset; the list follows the held weapon until you pick a class");
+  pivotClass=Props.Choice("PovPivotClass",PovFeelSettings.Classes.Select(PovFeel.Label).ToArray(),i=>{if(updating)return;SetFollow(false);SyncPivot();PivotMarkerChanged?.Invoke();});Props.Row(view,"Weapon class",pivotClass,"Each VALORANT weapon class keeps its own pivot offset");
+  followHeld=Props.Toggle(view,"Follow held weapon","PovFollowHeld",v=>{if(updating)return;followClass=v;PivotMarkerChanged?.Invoke();},"The class list follows the weapon the player holds; picking a class turns this off");
   string[] axes=["Forward","Right","Up"];
   for(var a=0;a<3;a++){var axis=a;var f=new ValueField("PovPivot"+axes[a],-30,30,.1,1,"cm");Props.Row(view,axes[a],f,$"Moves the {axes[a].ToLowerInvariant()} position of the selected class's weapon pivot (0 = native)");dimmed.Add(f);pivot[a]=f;
    f.ValueChanged+=v=>{if(!updating){var c=SelectedClass;edit(s=>s.With(PovFeelSettings.OffsetIndex(c,axis),Math.Round(v,3)),$"{PovFeel.Label(c)} pivot {axes[axis].ToLowerInvariant()}: {f.Display}");}};}
   Props.Buttons(view,Props.Command("Reset class","PovResetClass",()=>{var c=SelectedClass;edit(s=>s.ResetClass(c),PovFeel.Label(c)+" pivot: native");},"The selected class's pivot back to native (0)"),
-   Props.Command("All classes","PovResetAllClasses",()=>edit(s=>s.ResetRange(PovFeelSettings.VOffsets,PovFeelSettings.Enable-1),"Every class pivot: native"),"Every class's pivot back to native"),
-   Props.Command("Held weapon","PovSelectHeld",()=>{followClass=true;PivotMarkerChanged?.Invoke();},"Select the class of the weapon the player holds and follow it"));
+   Props.Command("Reset all","PovResetAllClasses",()=>edit(s=>s.ResetRange(PovFeelSettings.VOffsets,PovFeelSettings.Enable-1),"Every class pivot: native"),"Every class's pivot back to native"));
   showPivot=Props.Toggle(view,"Show pivot marker","PovShowPivot",v=>PivotMarkerChanged?.Invoke(),"Viewport only: marks the pivot the bob, sway and kick rotate about (never rendered)");
   Props.Buttons(view,Reset("Reset viewmodel","PovResetViewmodel",PovFeelSettings.VFov,PovFeelSettings.Enable-1));view.Children.Add(viewmodelReadout);
-  pivotClass.SelectedIndex=(int)WeaponClass.Rifle;Sync();
+  pivotClass.SelectedIndex=(int)WeaponClass.Rifle;SetFollow(true);Sync();
  }
+ void SetFollow(bool on){followClass=on;var was=updating;updating=true;try{followHeld.IsChecked=on;}finally{updating=was;}}
+ internal bool FollowsHeldWeapon=>followClass;
  // Model -> controls without raising edits.
  internal void Sync()
  {
