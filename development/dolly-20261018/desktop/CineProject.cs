@@ -28,6 +28,22 @@ sealed class CineRender
  public bool Video {get;set;}=true;
 }
 sealed class CineCrosshair{[JsonRequired] public bool Enabled {get;set;}=true;}
+// Playback loop marks [StartMs, EndMs), separate from the render work area. Either mark may be
+// missing while the other is set (the loop waits: "incomplete"). Written only when a mark exists, so projects without one keep their exact
+// bytes; projects written before loops read as "no loop".
+sealed record CineLoop
+{
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public long? StartMs {get;set;}
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public long? EndMs {get;set;}
+ [JsonRequired] public bool Enabled {get;set;}
+ [JsonIgnore] public ReplayWorkArea? Range=>PlaybackLoop.Usable(StartMs,EndMs)?new(StartMs!.Value,EndMs!.Value):null;
+ public CineLoop Copy()=>this with{};
+ public void Validate(long maxTimeMs)
+ {
+  if(StartMs is null&&EndMs is null||StartMs is <0||StartMs>maxTimeMs||EndMs is <0||EndMs>maxTimeMs||StartMs is { } s&&EndMs is { } e&&e<=s)
+   throw new InvalidDataException("The playback loop must lie inside the replay with its out point after its in point.");
+ }
+}
 sealed class CineProject
 {
  public const string FormatId="mvm-cine-project-1",TabShot="shot",TabPlayer="player";
@@ -46,6 +62,7 @@ sealed class CineProject
  public ReplayWorkArea? WorkArea {get;set;}
  public ViewportDisplayMode ViewportMode {get;set;}=ViewportDisplayMode.Lit;
  public ReplayAudioTrack? Audio {get;set;}
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public CineLoop? Loop {get;set;}
  [JsonRequired] public CineRender Render {get;set;}=new();
  [JsonRequired] public CineCrosshair Crosshair {get;set;}=new();
  public JsonElement? Composition {get;set;}                // typed composition plus preserved future members; object when present
@@ -144,7 +161,8 @@ sealed class CineProjectStore(string projectsFolder,string recentFile)
    throw new InvalidDataException("Render settings are out of range.");
   if(r.OutputFolder is { } output&&(output.Length>1024||output.Any(char.IsControl)||!Path.IsPathFullyQualified(output)))throw new InvalidDataException("The render output folder must be a full local path.");
   if(r.FrameRate is not null&&!VideoFrameRate.TryParse(r.FrameRate,out _))throw new InvalidDataException("The project frame rate must be 1–240 fps.");
-  project.WorkArea?.Validate(0,maxTimeMs);ViewportDisplayModes.Validate(project.ViewportMode);ReplayAudioTrack.Validate(project.Audio);
+  project.WorkArea?.Validate(0,maxTimeMs);project.Loop?.Validate(maxTimeMs);
+  ViewportDisplayModes.Validate(project.ViewportMode);ReplayAudioTrack.Validate(project.Audio);
   if(project.Crosshair is null)throw new InvalidDataException("Crosshair settings are missing.");
   if(project.Composition is {ValueKind:not JsonValueKind.Object}||project.Weather is {ValueKind:not JsonValueKind.Object})throw new InvalidDataException("Reserved Composition/Weather data must be JSON objects.");
   _=CompositionState.Read(project.Composition);

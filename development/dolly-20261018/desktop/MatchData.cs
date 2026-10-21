@@ -8,7 +8,8 @@ public enum PovKind{None=0,CameraOnly=1,CameraAndWeapon=2}
 public enum MatchEventKind{Kill,Death,SpikePlant,SpikeDefuse,Ultimate,RoundStart}
 public sealed record MatchPlayer(int Index,int CharacterGuid,int PlayerStateGuid,string AgentCodename,string AgentName,bool AgentNameInferred,
  char Team,bool TeamInferred,bool IsRecordingPlayer,uint ColorArgb,string Label);
-public sealed record MatchRound(int Number,long StartMs,long EndMs);
+// WinnerInferred / WinReasonInferred / EndPhaseMs come from the round-end phase change; winners are inferred (RoundResults not decoded).
+public sealed record MatchRound(int Number,long StartMs,long EndMs){public char WinnerInferred {get;init;}='?';public string WinReasonInferred {get;init;}="";public long EndPhaseMs {get;init;}=-1;}
 public sealed record MatchKill(long TimeMs,int Killer,int Victim,string Weapon,bool Headshot);
 public sealed record MatchEvent(long TimeMs,MatchEventKind Kind,int Player,int OtherPlayer,string Label);
 public sealed record PovBand(long StartMs,long EndMs,PovKind Kind);
@@ -70,7 +71,8 @@ public sealed class MatchData
   // Iris is the asset codename. Its cooked Iris_UIData.DisplayName resolves to Miks (agent-display-names-2 evidence).
   for(var i=0;i<players.Length;i++)if(players[i].AgentCodename=="Iris")players[i]=players[i] with{AgentName="Miks",AgentNameInferred=false,Label=$"Miks · {players[i].Team} · #{players[i].CharacterGuid}"};
   Require(players.Select((p,i)=>p.Index==i).All(x=>x)&&players.Count(p=>p.IsRecordingPlayer)==1&&players.Single(p=>p.IsRecordingPlayer).CharacterGuid==RecordingCharacterGuid&&players.Select(p=>p.CharacterGuid).Distinct().Count()==10&&players.Count(p=>p.Team=='A')==5,"player roster");
-  var rounds=d.GetProperty("rounds").EnumerateArray().Select(r=>new MatchRound(r.GetProperty("number").GetInt32(),r.GetProperty("start_ms").GetInt64(),r.GetProperty("end_ms").GetInt64())).ToArray();
+  var rounds=d.GetProperty("rounds").EnumerateArray().Select(r=>new MatchRound(r.GetProperty("number").GetInt32(),r.GetProperty("start_ms").GetInt64(),r.GetProperty("end_ms").GetInt64())
+   {WinnerInferred=r.TryGetProperty("winner_inferred",out var w)&&w.GetString() is {Length:1} team?team[0]:'?',WinReasonInferred=r.TryGetProperty("win_reason_inferred",out var why)?why.GetString()??"":"",EndPhaseMs=r.TryGetProperty("end_phase_ms",out var end)?end.GetInt64():-1}).ToArray();
   Require(rounds.Length==9&&rounds.Select((r,i)=>r.Number==i+1&&r.StartMs<=r.EndMs&&(i==0||r.StartMs==rounds[i-1].EndMs+1)).All(x=>x)&&rounds[^1].EndMs==duration,"9 contiguous rounds");
   bool Index(int i)=>i>=0&&i<10;
   var kills=d.GetProperty("kills").EnumerateArray().Select(k=>new MatchKill(k.GetProperty("time_ms").GetInt64(),k.GetProperty("killer").GetInt32(),k.GetProperty("victim").GetInt32(),k.GetProperty("weapon").GetString()!,k.GetProperty("headshot").GetBoolean())).ToArray();
