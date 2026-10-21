@@ -1001,11 +1001,12 @@ SourceLighting.Light? sourceLight;
   (bounds.X-eye.X)*forward.X+(bounds.Y-eye.Y)*forward.Y+(bounds.Z-eye.Z)*forward.Z;
  void UpdateViewmodel(Model3D? root)
  {
-  if(ReferenceEquals(root,currentViewmodel))return;
+  var control=!ViewmodelWindingFix&&PovFeelModels.Mirrored(root);
+  if(ReferenceEquals(root,currentViewmodel)&&!control)return;
   viewmodel.Clear();currentViewmodel=root;
   if(root is null)return;
   // Sampled viewmodel frames are cached Model3D objects, so their GPU meshes are cached too (LRU) instead of re-uploaded.
-  var control=!ViewmodelWindingFix&&PovFeelModels.Mirrored(root);if(control){foreach(var mesh in uncachedViewmodel){GL.DeleteVertexArray(mesh.VertexArray);GL.DeleteBuffer(mesh.VertexBuffer);GL.DeleteBuffer(mesh.IndexBuffer);}uncachedViewmodel.Clear();}
+  if(control){foreach(var mesh in uncachedViewmodel){GL.DeleteVertexArray(mesh.VertexArray);GL.DeleteBuffer(mesh.VertexBuffer);GL.DeleteBuffer(mesh.IndexBuffer);}uncachedViewmodel.Clear();}
   if(!control&&viewmodelCache.TryGetValue(root,out var cached)){viewmodel.AddRange(cached);viewmodelOrder.Remove(root);viewmodelOrder.AddLast(root);return;}
   // A left-handed (mirrored) POV feel wrapper reverses every triangle's winding so the mirrored weapon keeps native back-face culling.
   var mirrored=PovFeelModels.Mirrored(root)&&ViewmodelWindingFix;

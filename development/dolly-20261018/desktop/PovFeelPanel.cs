@@ -111,7 +111,7 @@ sealed class PovFeelPanel
   var parts=new List<string>();
   if(s.ViewKick!=1||s.ViewmodelKick!=1)parts.Add(string.Create(inv,$"recorded kick {s.ViewKick*100:0}% view / {s.ViewmodelKick*100:0}% weapon"));
   if(s.ExtraKick>0)parts.Add(c.KickShots>0?$"extra kick on {c.KickShots} shot{(c.KickShots==1?"":"s")}":"extra kick idle");
-  if(s.WalkAmount>0)parts.Add(f.FirstPersonWeapon?string.Create(inv,$"walk {c.SpeedCmS:0} cm/s, bob {c.BobEnvelope*100:0}%"):"walk: no weapon drawn");
+  if(s.WalkAmount>0)parts.Add(f.FirstPersonWeapon?string.Create(inv,$"walk {c.SpeedCmS:0} cm/s, bob {c.BobEnvelope/s.WalkAmount*100:0}% of full"):"walk: no weapon drawn");
   if(s.LookAmount>0)parts.Add(f.FirstPersonWeapon?string.Create(inv,$"look lag {c.LagYaw:+0.0;-0.0}° / {c.LagPitch:+0.0;-0.0}°"):"look: no weapon drawn");
   Set(weaponReadout,parts.Count==0?"Native kick · bob off":char.ToUpperInvariant(parts[0][0])+string.Join(" · ",parts)[1..]);
   var fov=GeneralPovWeapon.ViewmodelFov(f);var native=GeneralPovWeapon.NativeViewmodelFov(f);
@@ -121,23 +121,32 @@ sealed class PovFeelPanel
 
 // Viewport-only marker of the POV feel pivot (the hinge the authored bob, sway and kick rotate about), projected with the viewmodel lens like
 // the weapon itself. As in it is an editing aid that never reaches a render; a pivot at or behind the eye has no screen position.
+// A pivot outside the frame (a grip below the screen edge is common) is pinned to the edge with an arrow pointing toward it.
 sealed class PivotMarker:FrameworkElement
 {
- Point? at;internal Point? Position=>at;
+ Point? at;Vector? off;internal Point? Position=>at;internal bool OffFrame=>off is not null;
  static readonly Brush Amber=Freeze(new SolidColorBrush(Color.FromRgb(240,163,48)));static readonly Pen Ring=FreezePen(new Pen(Amber,1.6)),Shadow=FreezePen(new Pen(new SolidColorBrush(Color.FromArgb(150,0,0,0)),3.2));
  static Brush Freeze(Brush b){b.Freeze();return b;}static Pen FreezePen(Pen p){p.Freeze();return p;}
  public PivotMarker(){IsHitTestVisible=false;}
  // Viewmodel space (cm, x forward, y left, z up) to element pixels with GpuWorldRenderer's viewmodel projection.
- internal static Point? Project(Point3D p,double fov,double width,double height)
+ internal static Point? Project(Point3D p,double fov,double width,double height)=>Place(p,fov,width,height)?.At;
+ // Element pixels and, when the pivot is outside the frame, the outward screen direction (the marker is then pinned 16 px inside the edge).
+ internal static (Point At,Vector? Off)? Place(Point3D p,double fov,double width,double height)
  {
-  if(p.X<=.5||width<=0||height<=0)return null;var tanH=Math.Tan(Math.Clamp(fov,1,175)*Math.PI/360);var tanV=tanH*height/width;var x=-p.Y/(p.X*tanH);var y=p.Z/(p.X*tanV);
-  return Math.Abs(x)>1.2||Math.Abs(y)>1.2?null:new Point((x+1)/2*width,(1-y)/2*height);
+  if(p.X<=.5||width<32||height<32)return null;var tanH=Math.Tan(Math.Clamp(fov,1,175)*Math.PI/360);var tanV=tanH*height/width;var x=-p.Y/(p.X*tanH);var y=p.Z/(p.X*tanV);
+  var px=new Point((x+1)/2*width,(1-y)/2*height);if(Math.Abs(x)<=1&&Math.Abs(y)<=1)return(px,null);
+  var c=new Point(width/2,height/2);var d=px-c;var s=Math.Min((width/2-16)/Math.Max(1e-9,Math.Abs(d.X)),(height/2-16)/Math.Max(1e-9,Math.Abs(d.Y)));d.Normalize();return(c+(px-c)*s,d);
  }
- internal void Show(Point3D pivot,double fov){var next=Project(pivot,fov,ActualWidth,ActualHeight);if(next==at)return;at=next;InvalidateVisual();}
- internal void Clear(){if(at is null)return;at=null;InvalidateVisual();}
+ internal void Show(Point3D pivot,double fov){var next=Place(pivot,fov,ActualWidth,ActualHeight);if(next?.At==at&&next?.Off==off)return;at=next?.At;off=next?.Off;InvalidateVisual();}
+ internal void Clear(){if(at is null)return;at=null;off=null;InvalidateVisual();}
  protected override void OnRender(DrawingContext dc)
  {
   if(at is not { } p)return;
+  if(off is { } d)
+  {
+   var n=new Vector(-d.Y,d.X);var tip=p+d*14;var g=new StreamGeometry();using(var c=g.Open()){c.BeginFigure(tip,true,true);c.LineTo(p+d*5+n*6,true,false);c.LineTo(p+d*5-n*6,true,false);}g.Freeze();
+   dc.DrawGeometry(Amber,Shadow,g);dc.DrawGeometry(Amber,null,g);dc.DrawEllipse(null,Shadow,p,5,5);dc.DrawEllipse(null,Ring,p,5,5);return;
+  }
   foreach(var pen in new[]{Shadow,Ring}){dc.DrawEllipse(null,pen,p,7,7);dc.DrawLine(pen,new(p.X-12,p.Y),new(p.X-8,p.Y));dc.DrawLine(pen,new(p.X+8,p.Y),new(p.X+12,p.Y));dc.DrawLine(pen,new(p.X,p.Y-12),new(p.X,p.Y-8));dc.DrawLine(pen,new(p.X,p.Y+8),new(p.X,p.Y+12));}
   dc.DrawEllipse(Amber,null,p,2,2);
  }

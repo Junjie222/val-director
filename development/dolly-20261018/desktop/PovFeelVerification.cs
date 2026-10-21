@@ -194,7 +194,8 @@ Math.Abs(GeneralPovWeapon.ViewmodelFov(nf)-100)<1e-9&&nf.Camera.Fov!=wf.Camera.F
     var (vx,vy)=SmoothView.Velocity(sp,t,60);var yaw=f.Camera.Yaw*Math.PI/180;var side=vx*Math.Cos(yaw)-vy*Math.Sin(yaw);var rate=(sp.At(sp.Yaw,t+30)-sp.At(sp.Yaw,t-30))/.06;
     if(Math.Abs(side)<300||Math.Abs(rate)<25||Math.Abs(rate)>220)continue;candidates.Add((p,t,Math.Abs(side)+2*Math.Abs(rate)));
    }
-   candidates.Sort((x,y)=>y.Score.CompareTo(x.Score));var picks=new List<(int P,long T,double Score)>();foreach(var c in candidates){if(picks.All(x=>x.P!=c.P||Math.Abs(x.T-c.T)>4000))picks.Add(c);if(picks.Count>=12)break;}
+   // steady run pose only (no equip, inspection or reload clip on top), so the screenshots show bob and sway over the native gait
+   candidates.Sort((x,y)=>y.Score.CompareTo(x.Score));var picks=new List<(int P,long T,double Score)>();foreach(var c in candidates){if(picks.Any(x=>x.P==c.P&&Math.Abs(x.T-c.T)<=4000))continue;var pose=GeneralPovWeapon.PoseInfo(Frame(c.P,c.T));if(pose?.State!="move"||Enumerable.Range(-6,13).Any(i=>GeneralPovWeapon.PoseInfo(Frame(c.P,c.T+i*100))?.State is not ("move" or "idle")))continue;picks.Add(c);if(picks.Count>=12)break;}
    stats["StrafeCandidates"]=candidates.Count;Require(picks.Count>=3,$"The recording has mid-strafe, turning rifle moments for the screenshots ({candidates.Count} found)");
    if(cpuOnly){Write(true,"CPU checks only (no GPU part requested)");return;}
    Write(false,"CPU checks passed; GPU checks running");
@@ -265,7 +266,8 @@ Math.Abs(GeneralPovWeapon.ViewmodelFov(nf)-100)<1e-9&&nf.Camera.Fov!=wf.Camera.F
    var solo=await w.Gpu.CaptureViewmodelTransparencyForChecksAsync(nativeModel!,256,256,CancellationToken.None);var mirroredSolo=await w.Gpu.CaptureViewmodelTransparencyForChecksAsync(w.Gpu.ViewmodelContent!,256,256,CancellationToken.None);
    GpuWorldRenderer.ViewmodelWindingFix=false;byte[] controlSolo;try{controlSolo=await w.Gpu.CaptureViewmodelTransparencyForChecksAsync(w.Gpu.ViewmodelContent!,256,256,CancellationToken.None);}finally{GpuWorldRenderer.ViewmodelWindingFix=true;}
    var flipped=FlipX(solo,256,256);var good=Compare(mirroredSolo,flipped);var bad=Compare(controlSolo,flipped);
-   stats["MirrorSolo"]=new{WithFix=new{good.IoU,good.Mad,good.Covered},WithoutWindingFix=new{bad.IoU,bad.Mad,bad.Covered}};
+   static IEnumerable<GeometryModel3D> Parts(Model3D m)=>m is Model3DGroup g?g.Children.SelectMany(Parts):m is GeometryModel3D x?[x]:[];var parts=Parts(nativeModel!).ToArray();var culled=parts.Count(x=>x.BackMaterial is null);
+   stats["MirrorSolo"]=new{WithFix=new{good.IoU,good.Mad,good.Covered},WithoutWindingFix=new{bad.IoU,bad.Mad,bad.Covered},Parts=parts.Length,BackFaceCulledParts=culled};
    SavePng(Bitmap(solo,256,256),Path.Combine(root,"mirror-native-solo.png"));SavePng(Bitmap(mirroredSolo,256,256),Path.Combine(root,"mirror-left-solo.png"));SavePng(Bitmap(controlSolo,256,256),Path.Combine(root,"mirror-left-no-winding-fix-solo.png"));
    Require(good.IoU>.97&&good.Mad<6&&(bad.Mad>good.Mad*2||bad.IoU<good.IoU-.03),$"Mirror correctness: the left-handed viewmodel equals the flipped right-handed render (coverage {good.IoU:P1}, mean error {good.Mad:0.0}/255) with winding, normals and lighting intact; without the winding fix it is visibly wrong ({bad.IoU:P1}, {bad.Mad:0.0}/255)");
    // ---- screenshots: default / walk bob + look sway mid-strafe / left-handed / wide weapon FOV, raster and path traced
@@ -292,7 +294,8 @@ Math.Abs(GeneralPovWeapon.ViewmodelFov(nf)-100)<1e-9&&nf.Camera.Fov!=wf.Camera.F
    Require(w.SaveProject(),"The project saves");var reopened=CineProjectStore.Read(session.PathName,match.DurationMs).PovFeel;Require(reopened is not null&&PovFeelSettings.FromStored(reopened).Equals(Showcase(PovFeelSettings.Default)),"POV feel channels persist in the saved project");
    // ---- studio screenshots: Properties with the POV feel sections and the pivot marker
    w.SetPovFeelForChecks(Showcase(PovFeelSettings.Default).With("Handheld.Amount",.6).With("Recoil.ViewmodelKick",1.4).With("Viewmodel.Fov",76));Find<CheckBox>(w).Single(c=>c.Name=="PovShowPivot").IsChecked=true;w.ProgressOverlay.Hide();w.SeekTo(st);w.Dispatch(KeyAction.FitTimeline);await Settle();
-   Require(w.PivotMarkerForChecks.Position is { } pm&&pm.X>w.PivotMarkerForChecks.ActualWidth/2,"Show pivot marker draws the rifle's pivot in the viewport (right of centre for a right-handed rifle)");
+   var expectMarker=PivotMarker.Place(w.Current!.Feel!.Pivot,GeneralPovWeapon.ViewmodelFov(w.Current!),w.PivotMarkerForChecks.ActualWidth,w.PivotMarkerForChecks.ActualHeight);stats["PivotMarker"]=new{Position=w.PivotMarkerForChecks.Position?.ToString(Inv),w.PivotMarkerForChecks.OffFrame};
+   Require(w.PivotMarkerForChecks.Position is { } pm&&expectMarker is { } em&&pm==em.At&&pm.X>w.PivotMarkerForChecks.ActualWidth/2,$"Show pivot marker draws the rifle's pivot right of centre with the viewmodel lens{(w.PivotMarkerForChecks.OffFrame?" (the grip is below the frame, so it is pinned to the edge with an arrow)":"")}");
    var scroller=Find<ScrollViewer>(w).Single(s=>s.Name=="PropertiesScroller");var motionSection=Find<Expander>(w).Single(e=>e.Name=="PovMotionSection");
    foreach(var e in Find<Expander>(w).Where(e=>e.Name is "CameraTransformSection" or "CameraNavigationSection"))e.IsExpanded=false;w.UpdateLayout();scroller.ScrollToVerticalOffset(motionSection.TranslatePoint(new Point(0,0),(UIElement)scroller.Content).Y-4);w.UpdateLayout();await Settle();
    await DollyVerification.CaptureAsync(w,Path.Combine(root,"studio-pov-feel-motion-weapon.png"));
