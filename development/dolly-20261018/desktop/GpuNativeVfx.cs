@@ -15,17 +15,20 @@ sealed partial class GpuWorldRenderer
  // blend UE performs before tonemapping such an emission saturates and the emitter dominates the pixel. A fragment brighter than white
  // (peak channel after exposure) turns its overflow into coverage c = min(1, opacity x peak) carrying tonemap(E x opacity / c), i.e.
  // tonemap(E / peak) until full coverage, then tonemap(E x opacity). Translucent parts draw it over the scene x (1 - c); additive parts,
- // which transmit the scene, screen it over the scene (cover x (1 - dst) + dst). Neither can pass white. The earlier blend (rey-f3) put
- // the cover over the scene x (1 - opacity) and added additive covers linearly, so bright low-opacity parts summed past white and
- // clipped to flat white: Sova's shock-dart ElectricTrail (native particle colour up to (9.5, 452, 18057), opacity 0.31) drew an opaque
- // white slab. Against the HDR composite tonemap(scene x (1 - opacity) + E x opacity) (additive: tonemap(scene + E x opacity)),
- // evaluated offline with this tonemapper over dark, mid and sky backgrounds, this is closer than the earlier blend and than the old one
- // (docs/REYNA_NATIVE_KIT_VFX.md). The discard applies to the coverage (c < 0.01), so a bright part's soft edge fades instead of stepping.
- // At or below white c is the opacity and the translucent blend is the old one; only parts whose emission exceeds 1 use FX mode 5, so
- // every other part draws exactly as before. An approximation without bloom, not the engine pipeline. MVM_VFX_HDR_COVERAGE_OFF=1
- // restores the old blend for all parts, MVM_VFX_HDR_COVERAGE_LEGACY=1 the earlier coverage blend.
- internal const int FxHdrCoverage=5;int hdrCoveragePass=1;
- static bool HdrCoverage(NativeVfxScene.Part part)=>Math.Max(part.Emission.X,Math.Max(part.Emission.Y,part.Emission.Z))>1&&Environment.GetEnvironmentVariable("MVM_VFX_HDR_COVERAGE_OFF")!="1";
+ // which transmit the scene, screen it over the scene (cover x (1 - dst) + dst). Neither can pass white. Against the HDR composite
+ // tonemap(scene x (1 - opacity) + E x opacity) (additive: tonemap(scene + E x opacity)) of the translated emission, evaluated offline
+ // with this tonemapper over dark, mid and sky backgrounds (tools/agent-vfx/hdr_blend_sim.py, docs/reyna-hdr-blend-evidence.json), it is
+ // closer than the old blend. The discard applies to the coverage (c < 0.01), so a bright part's soft edge fades instead of stepping.
+ // Scope: Reyna's kit only (sources under /Game/Characters/Vampire/: her owner-effect containers and ability actors), whose HDR colours
+ // are native material vectors reviewed against traced frames. The blend is only as right as the translated emission, and other
+ // agents' emissions (Cascade particle colour x an inferred emissive scalar) are not established as screen brightness: Sova's shock-dart
+ // ElectricTrail reaches (9.5, 452, 18057), so every faint texel of its mask saturated and the trail drew as a flat white streak, and
+ // the recon-bolt trail and the Thumper heal filled in white. Those agents keep the old per-fragment blend. MVM_VFX_HDR_COVERAGE_ALL=1
+ // applies it to every agent's parts (evaluation), MVM_VFX_HDR_COVERAGE_OFF=1 to none. A blending approximation without bloom, not the
+ // engine pipeline.
+ internal const int FxHdrCoverage=5;
+ internal static bool HdrCoverageScope(NativeVfxScene.Part part)=>part.Source.StartsWith("/Game/Characters/Vampire/",StringComparison.Ordinal)||Environment.GetEnvironmentVariable("MVM_VFX_HDR_COVERAGE_ALL")=="1";
+ static bool HdrCoverage(NativeVfxScene.Part part)=>Math.Max(part.Emission.X,Math.Max(part.Emission.Y,part.Emission.Z))>1&&HdrCoverageScope(part)&&Environment.GetEnvironmentVariable("MVM_VFX_HDR_COVERAGE_OFF")!="1";
  // the parts NativeVfxMaterial draws in FX mode 5 (not lit meshes, screen buffs or stamp-scroll translations)
  internal static bool UsesHdrCoverage(NativeVfxScene.Part part)=>!part.Lit&&HdrCoverage(part)&&NativeVfx.LoadBundled() is var v&&v.ScreenBuff(part.Surface.Material) is null&&v.Trail(part.Surface.Material) is null;
  // traced: the tracer has no stamp-scroll kind; tar parts keep their generic surface there (unchanged traced look).
@@ -55,7 +58,6 @@ sealed partial class GpuWorldRenderer
    // src.a x src.a + dst.a x (1 - src.a) left exported PNG frames partly transparent wherever an effect drew (most of Reyna's Dismiss
    // view). MVM_VFX_ALPHA_WRITE=1 restores the old alpha writes.
    translucentPass=true;if(Environment.GetEnvironmentVariable("MVM_VFX_ALPHA_WRITE")!="1")GL.ColorMask(true,true,true,false);
-   hdrCoveragePass=Environment.GetEnvironmentVariable("MVM_VFX_HDR_COVERAGE_LEGACY")=="1"?2:1;
    foreach(var part in parts.Where(p=>!p.Lit)){if(part.ReverseDepth)GL.DepthFunc(DepthFunction.Greater);try{DrawMesh(NativeVfxMeshFor(part));}finally{if(part.ReverseDepth)GL.DepthFunc(DepthFunction.Lequal);}}
   }
   finally{translucentPass=wasTranslucent;GL.ColorMask(true,true,true,true);GL.DepthMask(true);ResetDrawState();}

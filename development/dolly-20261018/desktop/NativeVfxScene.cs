@@ -183,8 +183,10 @@ internal static partial class NativeVfxScene
     if(td.ValueKind==System.Text.Json.JsonValueKind.Object&&td.TryGetProperty("bCameraFacing",out var cf)&&cf.ValueKind==System.Text.Json.JsonValueKind.True)
     {var facing=eye-center;var r=Rotator(facing);orient=Trs(default,new(r.X,r.Y,rotation.Z+p.Rotation*180/Math.PI),new(1,1,1));}
     // PSMA_MeshFaceCameraWithLockedAxis: the mesh X axis turns toward the camera about the emitter's Z axis (no axis-lock module sets
-    // another axis); the authored mesh rotation applies first. The lock-axis default is inferred.
-    else if(NativeVfx.Text(td,"MeshAlignment")?.EndsWith("PSMA_MeshFaceCameraWithLockedAxis",StringComparison.Ordinal)==true)
+    // another axis); the authored mesh rotation applies first. The lock-axis default is inferred. Every agent's emitters with this
+    // alignment take it (Gekko's blob deaths, Clove's Decay projectile, Iso's ult marker and equip meshes, Reyna's Empress eye trails);
+    // before, they kept the owner's rotation. MVM_VFX_LOCKED_AXIS_OFF=1 restores that.
+    else if(NativeVfx.Text(td,"MeshAlignment")?.EndsWith("PSMA_MeshFaceCameraWithLockedAxis",StringComparison.Ordinal)==true&&Environment.GetEnvironmentVariable("MVM_VFX_LOCKED_AXIS_OFF")!="1")
     {
      var lockAxis=m.Transform(new Vector3D(0,0,1));if(lockAxis.LengthSquared<1e-12)lockAxis=new(0,0,1);lockAxis.Normalize();var toEye=eye-center;toEye-=lockAxis*Vector3D.DotProduct(toEye,lockAxis);
      if(toEye.LengthSquared<1e-9)toEye=m.Transform(new Vector3D(1,0,0));toEye.Normalize();var side=Vector3D.CrossProduct(lockAxis,toEye);

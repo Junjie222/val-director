@@ -23,6 +23,8 @@ static class NativeVfxVerification
  static int Count(byte[] a,Func<int,int,int,bool> test){var n=0;for(var i=0;i<a.Length;i+=4)if(test(a[i+2],a[i+1],a[i]))n++;return n;}
  static bool Blue(int r,int g,int b)=>b-r>=60&&b>=120;
  static bool WhiteHot(int r,int g,int b)=>Math.Min(r,Math.Min(g,b))>=235;
+ // The Reyna stream's render switches (each restores the main branch's behaviour for its change; MVM_VFX_ALPHA_WRITE only touches alpha).
+ internal static readonly (string Label,string Variable)[] StreamSwitches=[("HdrCoverage","MVM_VFX_HDR_COVERAGE_OFF"),("DrawOrder","MVM_VFX_DEPTH_SORT"),("FullResolutionMasks","MVM_VFX_FULL_MASK_OFF"),("LockedAxis","MVM_VFX_LOCKED_AXIS_OFF"),("ReynaTar","MVM_REYNA_TAR_OFF"),("ReynaKit","MVM_REYNA_KIT_VFX_OFF")];
  // A synthetic vertex-colour probe surface (white texture, no assets): unlit translucent unless told otherwise.
  static NativeVfx.Surface Probe(bool colour,bool alpha,string blend="EBlendMode::BLEND_Translucent",string shading="EMaterialShadingModel::MSM_Unlit")
   =>new("white","/Verification/VertexColourProbe",blend,shading,1,1,[255,255,255,255],1,1,new(1,1,1),false,"",colour,alpha);
@@ -116,12 +118,19 @@ static class NativeVfxVerification
     }
     w.SeekTo(t);w.SetFreePoseForChecks(best.Pose);await Settle();var raster=await w.Gpu.CaptureGpuPixelsAsync();var name=$"{++index:00}-{o.ClassPath.Split('/')[^1]}";
     Save(raster.Pixels,raster.Width,raster.Height,Path.Combine(root,name+".png"));var traced=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,960,540,spp);Save(traced,960,540,Path.Combine(root,name+"-traced.png"));
-    // same time and camera without HDR coverage (FX mode 5): the old per-fragment blend, so the review sees what the coverage changes for
-    // every agent; the parts that use it, with their native emission and opacity
-    Environment.SetEnvironmentVariable("MVM_VFX_HDR_COVERAGE_OFF","1");byte[] plain;try{await Settle();plain=(await w.Gpu.CaptureGpuPixelsAsync()).Pixels;}finally{Environment.SetEnvironmentVariable("MVM_VFX_HDR_COVERAGE_OFF",null);}
-    Save(plain,raster.Width,raster.Height,Path.Combine(root,name+"-hdr-off.png"));
-    var hdr=NativeVfxScene.World(w.Current!).Where(GpuWorldRenderer.UsesHdrCoverage).GroupBy(p=>string.Join(" / ",p.Source.Split(" / ")[^2..])).Select(g=>new{Source=g.Key,Count=g.Count(),PeakEmission=g.Max(x=>Math.Max(x.Emission.X,Math.Max(x.Emission.Y,x.Emission.Z))),MaxAlpha=g.Max(x=>x.Alpha),g.First().Additive,g.First().Surface.Blend}).ToArray();
-    entries.Add(new{File=name,o.ClassPath,o.Kind,o.ActorGuid,TimeMs=t,Camera=best.Pose,Parts=w.Gpu.LastNativeVfxParts,VisiblePixels=best.Changed,HdrCoverageChanged=Changed(raster.Pixels,plain),HdrCoverageParts=hdr,Sources=w.Gpu.LastNativeVfxSources.ToArray()});
+    // Product-wide before/after at the same time and camera: each render switch of the Reyna stream on its own (changed RGB pixels; the
+    // alpha switch changes only the frame's alpha), all of them together (-stream-off.png: the main branch's draw path for every agent
+    // but Reyna, whose unswitched translations stay), and HDR coverage applied to every agent (-hdr-all.png, the earlier unscoped
+    // behaviour, saved where it changes the frame). The parts that use HDR coverage, with their native emission and opacity.
+    var sources=w.Gpu.LastNativeVfxSources.ToArray();var parts=w.Gpu.LastNativeVfxParts;
+    async Task<byte[]> With(params string[] names){foreach(var x in names)Environment.SetEnvironmentVariable(x,"1");try{await Settle();return (await w.Gpu.CaptureGpuPixelsAsync()).Pixels;}finally{foreach(var x in names)Environment.SetEnvironmentVariable(x,null);}}
+    var still=await With();var perSwitch=new Dictionary<string,int>();foreach(var (label,variable) in StreamSwitches)perSwitch[label]=Changed(raster.Pixels,await With(variable));
+    var streamOff=await With(StreamSwitches.Select(x=>x.Variable).Append("MVM_VFX_ALPHA_WRITE").ToArray());Save(streamOff,raster.Width,raster.Height,Path.Combine(root,name+"-stream-off.png"));
+    var alphaOld=await With("MVM_VFX_ALPHA_WRITE");var alphaDiffers=0;for(var q=3;q<raster.Pixels.Length;q+=4)if(raster.Pixels[q]!=alphaOld[q])alphaDiffers++;
+    var hdrAll=await With("MVM_VFX_HDR_COVERAGE_ALL");var hdrAllChanged=Changed(raster.Pixels,hdrAll);if(hdrAllChanged>0)Save(hdrAll,raster.Width,raster.Height,Path.Combine(root,name+"-hdr-all.png"));
+    object Hdr(bool all){Environment.SetEnvironmentVariable("MVM_VFX_HDR_COVERAGE_ALL",all?"1":null);try{return NativeVfxScene.World(w.Current!).Where(GpuWorldRenderer.UsesHdrCoverage).GroupBy(p=>string.Join(" / ",p.Source.Split(" / ")[^2..])).Select(g=>new{Source=g.Key,Count=g.Count(),PeakEmission=g.Max(x=>Math.Max(x.Emission.X,Math.Max(x.Emission.Y,x.Emission.Z))),MaxAlpha=g.Max(x=>x.Alpha),g.First().Additive,g.First().Surface.Blend}).ToArray();}finally{Environment.SetEnvironmentVariable("MVM_VFX_HDR_COVERAGE_ALL",null);}}
+    entries.Add(new{File=name,o.ClassPath,o.Kind,o.ActorGuid,TimeMs=t,Camera=best.Pose,Parts=parts,VisiblePixels=best.Changed,SameTimeJitter=Changed(raster.Pixels,still),StreamChanged=Changed(raster.Pixels,streamOff),PerSwitchChanged=perSwitch,AlphaWriteAlphaPixels=alphaDiffers,
+     HdrCoverageParts=Hdr(false),HdrCoverageAllChanged=hdrAllChanged,HdrCoverageAllParts=Hdr(true),NearWhite=new{Now=Count(raster.Pixels,WhiteHot),StreamOff=Count(streamOff,WhiteHot),HdrAll=Count(hdrAll,WhiteHot)},Sources=sources});
    }
   }
   finally{File.WriteAllText(Path.Combine(root,"gallery.json"),JsonSerializer.Serialize(new{Entries=entries,Evidence=NativeVfx.Evidence},new JsonSerializerOptions{WriteIndented=true}));w.StopPlayback();w.AbortOpen();}
@@ -261,47 +270,53 @@ static class NativeVfxVerification
    Require(flight.TracedBlue>0,"The traced close-up adds blue-dominant pixels around the bolt (native trail/glow and HDR bloom)");
   }
   // HDR coverage (GpuNativeVfx.HdrCoverage, FX mode 5) with synthetic unlit translucent quads 30 cm in front of a sky-facing camera (no
-  // assets; Reyna's owner layer off, so no other HDR part is in view):
-  // an LDR emission (0.8, 0.3, 0.1) at 0.5 opacity draws byte-identically with MVM_VFX_HDR_COVERAGE_OFF=1; an HDR one (Reyna's eye-trail
-  // colorB (40, 9, 80)) at 0.2 opacity covers its quad near white, where the old per-fragment blend added at most a fifth of white.
+  // assets; Reyna's owner layer off, so no other HDR part is in view). The probes are sourced inside Reyna's scope
+  // (/Game/Characters/Vampire/Verification/...) unless named otherwise: an LDR emission (0.8, 0.3, 0.1) at 0.5 opacity draws
+  // byte-identically with MVM_VFX_HDR_COVERAGE_OFF=1; an HDR one (Reyna's eye-trail colorB (40, 9, 80)) at 0.2 opacity covers its quad
+  // near white, where the old per-fragment blend added at most a fifth of white; the same HDR quad sourced outside Reyna's kit draws
+  // exactly as the old blend (scope), and with MVM_VFX_HDR_COVERAGE_ALL=1 as hers.
   async Task HdrCoverageAsync(CameraPose pose)
   {
    w.SetFreePoseForChecks(pose);var basis=NativeStage.CameraBasis(pose);var right=Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();var eyeN=new Point3D(pose.X,pose.Y,pose.Z);
    static Point3D Ue(Point3D p)=>new(p.X,-p.Y,p.Z);
-   NativeVfxScene.Part Quad(double offset,double r,double g,double b,double a,double forward=30,double h=4)
+   NativeVfxScene.Part Quad(double offset,double r,double g,double b,double a,double forward=30,double h=4,string source="/Game/Characters/Vampire/Verification/HdrCoverageProbe")
    {
     var c=eyeN+basis.Forward*forward+right*offset;var nf=-basis.Forward;var nu=new Vector3D(nf.X,-nf.Y,nf.Z);var list=new List<NativeVfxScene.Part>();
-    NativeVfxScene.AddMesh(list,new([Ue(c-right*h-basis.Up*h),Ue(c+right*h-basis.Up*h),Ue(c+right*h+basis.Up*h),Ue(c-right*h+basis.Up*h)],[nu,nu,nu,nu],[new(0,1),new(1,1),new(1,0),new(0,0)],[0,1,2,0,2,3],0),Matrix3D.Identity,Probe(false,false),r,g,b,a,"/Verification/HdrCoverageProbe",new(0,0,0),false,"check");
+    NativeVfxScene.AddMesh(list,new([Ue(c-right*h-basis.Up*h),Ue(c+right*h-basis.Up*h),Ue(c+right*h+basis.Up*h),Ue(c-right*h+basis.Up*h)],[nu,nu,nu,nu],[new(0,1),new(1,1),new(1,0),new(0,0)],[0,1,2,0,2,3],0),Matrix3D.Identity,Probe(false,false),r,g,b,a,source,new(0,0,0),false,"check");
     return list[0];
    }
-   async Task<(byte[] Px,int W,int H)> Capture(Func<ReplayFrame,IEnumerable<NativeVfxScene.Part>>? extra,bool coverage,bool legacy=false)
+   async Task<(byte[] Px,int W,int H)> Capture(Func<ReplayFrame,IEnumerable<NativeVfxScene.Part>>? extra,bool coverage,bool all=false)
    {
-    NativeVfxScene.CheckParts=extra;Environment.SetEnvironmentVariable("MVM_VFX_HDR_COVERAGE_OFF",coverage?null:"1");Environment.SetEnvironmentVariable("MVM_VFX_HDR_COVERAGE_LEGACY",legacy?"1":null);Environment.SetEnvironmentVariable("MVM_REYNA_KIT_VFX_OFF","1");
-    try{await Settle();var c=await w.Gpu.CaptureGpuPixelsAsync();return(c.Pixels,c.Width,c.Height);}finally{NativeVfxScene.CheckParts=null;Environment.SetEnvironmentVariable("MVM_VFX_HDR_COVERAGE_OFF",null);Environment.SetEnvironmentVariable("MVM_VFX_HDR_COVERAGE_LEGACY",null);Environment.SetEnvironmentVariable("MVM_REYNA_KIT_VFX_OFF",null);}
+    NativeVfxScene.CheckParts=extra;Environment.SetEnvironmentVariable("MVM_VFX_HDR_COVERAGE_OFF",coverage?null:"1");Environment.SetEnvironmentVariable("MVM_VFX_HDR_COVERAGE_ALL",all?"1":null);Environment.SetEnvironmentVariable("MVM_REYNA_KIT_VFX_OFF","1");
+    try{await Settle();var c=await w.Gpu.CaptureGpuPixelsAsync();return(c.Pixels,c.Width,c.Height);}finally{NativeVfxScene.CheckParts=null;Environment.SetEnvironmentVariable("MVM_VFX_HDR_COVERAGE_OFF",null);Environment.SetEnvironmentVariable("MVM_VFX_HDR_COVERAGE_ALL",null);Environment.SetEnvironmentVariable("MVM_REYNA_KIT_VFX_OFF",null);}
    }
    static int Brighter(byte[] a,byte[] b){var n=0;for(var i=0;i<a.Length;i+=4)if(a[i]+a[i+1]+a[i+2]-b[i]-b[i+1]-b[i+2]>=60)n++;return n;}
    var none=await Capture(null,true);var none2=await Capture(null,true);var ldrOn=await Capture(_=>[Quad(-7,.8,.3,.1,.5)],true);var ldrOff=await Capture(_=>[Quad(-7,.8,.3,.1,.5)],false);
    // the eye-trail quad over a dark backing card (an emission at or below white, so it draws with the old blend either way)
    NativeVfxScene.Part[] Eye(ReplayFrame _)=>[Quad(7,.02,.02,.02,1,32,6),Quad(7,40,9,80,.2)];
    var backing=await Capture(_=>[Quad(7,.02,.02,.02,1,32,6)],true);var hdrOn=await Capture(Eye,true);var hdrOff=await Capture(Eye,false);
+   // the same quads sourced outside Reyna's kit: the old blend by default, hers with MVM_VFX_HDR_COVERAGE_ALL=1
+   const string other="/Game/Characters/Hunter/Verification/HdrCoverageProbe";NativeVfxScene.Part[] EyeOther(ReplayFrame _)=>[Quad(7,.02,.02,.02,1,32,6,other),Quad(7,40,9,80,.2,source:other)];
+   var otherOn=await Capture(EyeOther,true);var otherAll=await Capture(EyeOther,true,true);
    // a saturated blue HDR quad (E (0.05, 0.5, 10), opacity 0.3: cover tonemap(E x 0.3) = (130, 175, 248)) over a bright grey card
-   // (emission 1, display 221): the earlier coverage blend put the full cover over the card x 0.7 and the sum passed white (its red
-   // rises above the card's, toward flat white); covering the card x (1 - coverage) keeps every channel between the card and the cover
+   // (emission 1, display 221): covering the card x (1 - coverage) keeps every channel between the card and the cover (red never rises
+   // above the card's; a cover added over the card x (1 - opacity) would sum past white)
    NativeVfxScene.Part[] Blue(ReplayFrame _)=>[Quad(-7,1,1,1,1,32,6),Quad(-7,.05,.5,10,.3)];
-   var card=await Capture(_=>[Quad(-7,1,1,1,1,32,6)],true);var clipNow=await Capture(Blue,true);var clipLegacy=await Capture(Blue,true,true);
-   Save(clipNow.Px,clipNow.W,clipNow.H,Path.Combine(root,"hdr-coverage-bright-probe.png"));Save(clipLegacy.Px,clipLegacy.W,clipLegacy.H,Path.Combine(root,"hdr-coverage-bright-probe-legacy.png"));
+   var card=await Capture(_=>[Quad(-7,1,1,1,1,32,6)],true);var clipNow=await Capture(Blue,true);
+   Save(clipNow.Px,clipNow.W,clipNow.H,Path.Combine(root,"hdr-coverage-bright-probe.png"));
    static int RedRaised(byte[] a,byte[] scene){var n=0;for(var i=0;i<a.Length;i+=4)if(a[i+2]>scene[i+2]+3)n++;return n;}
-   int clipDrawn=Changed(clipNow.Px,card.Px),clipRaisedNow=RedRaised(clipNow.Px,card.Px),clipRaisedLegacy=RedRaised(clipLegacy.Px,card.Px);
-   Save(hdrOn.Px,hdrOn.W,hdrOn.H,Path.Combine(root,"hdr-coverage-probe-on.png"));Save(hdrOff.Px,hdrOff.W,hdrOff.H,Path.Combine(root,"hdr-coverage-probe-off.png"));
+   int clipDrawn=Changed(clipNow.Px,card.Px),clipRaisedNow=RedRaised(clipNow.Px,card.Px);
+   Save(hdrOn.Px,hdrOn.W,hdrOn.H,Path.Combine(root,"hdr-coverage-probe-on.png"));Save(hdrOff.Px,hdrOff.W,hdrOff.H,Path.Combine(root,"hdr-coverage-probe-off.png"));Save(otherOn.Px,otherOn.W,otherOn.H,Path.Combine(root,"hdr-coverage-probe-other-agent.png"));
    int[] Where(byte[] a,byte[] b){var at=new List<int>();for(var i=0;i<a.Length&&at.Count<16;i+=4)if(a[i]!=b[i]||a[i+1]!=b[i+1]||a[i+2]!=b[i+2])at.Add(i/4);return at.ToArray();}
    // on/off differences are counted where the LDR quad draws (scene edge pixels flicker by one level between captures elsewhere)
    static int DiffWhereDrawn(byte[] on,byte[] off,byte[] scene){var n=0;for(var i=0;i<on.Length;i+=4)if(Math.Abs(on[i]-scene[i])+Math.Abs(on[i+1]-scene[i+1])+Math.Abs(on[i+2]-scene[i+2])>6&&(on[i]!=off[i]||on[i+1]!=off[i+1]||on[i+2]!=off[i+2]))n++;return n;}
    int ldrDrawn=Changed(ldrOn.Px,none.Px),ldrDiff=DiffWhereDrawn(ldrOn.Px,ldrOff.Px,none.Px),noise=Changed(none.Px,none2.Px,0),hdrBrighter=Brighter(hdrOn.Px,hdrOff.Px),hdrDrawn=Changed(hdrOn.Px,backing.Px),hdrOffDrawn=Changed(hdrOff.Px,backing.Px);
-   stats["HdrCoverage"]=new{LdrDrawn=ldrDrawn,LdrDifferingPixels=ldrDiff,LdrDifferingAt=Where(ldrOn.Px,ldrOff.Px).Select(i=>new[]{i%ldrOn.W,i/ldrOn.W}).ToArray(),RepeatNoisePixels=noise,NoiseAt=Where(none.Px,none2.Px).Select(i=>new[]{i%none.W,i/none.W}).ToArray(),HdrDrawn=hdrDrawn,HdrOffDrawn=hdrOffDrawn,HdrBrighterThanOldBlend=hdrBrighter,BrightProbeDrawn=clipDrawn,BrightProbeRedRaised=clipRaisedNow,BrightProbeRedRaisedLegacy=clipRaisedLegacy};
+   stats["HdrCoverage"]=new{LdrDrawn=ldrDrawn,LdrDifferingPixels=ldrDiff,LdrDifferingAt=Where(ldrOn.Px,ldrOff.Px).Select(i=>new[]{i%ldrOn.W,i/ldrOn.W}).ToArray(),RepeatNoisePixels=noise,NoiseAt=Where(none.Px,none2.Px).Select(i=>new[]{i%none.W,i/none.W}).ToArray(),HdrDrawn=hdrDrawn,HdrOffDrawn=hdrOffDrawn,HdrBrighterThanOldBlend=hdrBrighter,OtherAgentDiffersFromOldBlend=Changed(otherOn.Px,hdrOff.Px,0),OtherAgentWithAllDiffersFromReyna=Changed(otherAll.Px,hdrOn.Px,0),BrightProbeDrawn=clipDrawn,BrightProbeRedRaised=clipRaisedNow};
    Save(ldrOn.Px,ldrOn.W,ldrOn.H,Path.Combine(root,"hdr-coverage-ldr-on.png"));Save(ldrOff.Px,ldrOff.W,ldrOff.H,Path.Combine(root,"hdr-coverage-ldr-off.png"));
    Require(ldrDrawn>=2000&&ldrDiff<=noise,"HDR coverage leaves parts at or below display white unchanged: where the LDR quad draws, on and MVM_VFX_HDR_COVERAGE_OFF=1 differ no more than two identical captures do");
    Require(hdrDrawn>=2000&&hdrBrighter>=hdrDrawn*3/4,"An emission far above white (Reyna's eye-trail colorB (40, 9, 80)) at 0.2 opacity draws much brighter over a dark card with HDR coverage than the old blend, which added at most a fifth of white");
-   Require(clipDrawn>=2000&&clipRaisedLegacy>=clipDrawn/2&&clipRaisedNow<=clipDrawn/50,"A saturated blue HDR part over a bright card stays between the card and its own colour: the earlier coverage blend summed past white (red raised above the card on at least half its pixels), the current one does not");
+   Require(clipDrawn>=2000&&clipRaisedNow<=clipDrawn/50,"A saturated blue HDR part over a bright card stays between the card and its own colour (it never sums past white)");
+   Require(Changed(otherOn.Px,hdrOff.Px,0)==0&&Changed(otherAll.Px,hdrOn.Px,0)==0,"HDR coverage is scoped to Reyna's kit: the same HDR quad sourced under another agent draws exactly as the old blend, and with MVM_VFX_HDR_COVERAGE_ALL=1 exactly as hers");
   }
   // Reyna's remaining kit (CPU): every container, template, mesh and Beam2 emitter it needs is bundled; the Devour beam runs from the
   // recorded soul orb to her recorded capsule centre; the Empress eye trails sit at her head bone; re-seeking is byte-identical.
@@ -366,6 +381,14 @@ static class NativeVfxVerification
    stats["ReynaArmSocket"]=new{dis.Player,TimeMs=ft,RecordedEquipment=recorded.Equipment,RecordedOrbParts=recordedOrb,RecordedNote=recordedNotes.FirstOrDefault(x=>x.Contains("R_Callus_Pad2",StringComparison.Ordinal)),GunArms=arms is not null,Pad=pad,Hand=hand,OrbParts=orbParts.Count,OrbMaxErrorCm=orbError};
    Require(recordedOrb==0&&recordedNotes.Any(x=>x.Contains("R_Callus_Pad2 unavailable",StringComparison.Ordinal))&&pad is not null&&hand is not null&&(pad.Value-hand!.Value).Length<15&&orbParts.Count>0&&orbError<15,
     "Vampire_E_Corpse_Orb resolves on the first-person R_Callus_Pad2 bone whenever arms are posed (checked with a gun pose) and is left out of the recorded Dismiss frame, which poses none");
+  }
+  // PSMA_MeshFaceCameraWithLockedAxis (NativeVfxScene): same time and camera with MVM_VFX_LOCKED_AXIS_OFF=1 (the owner's rotation, as
+  // before); the frame and the changed pixel count are kept for review (evidence; the lock-axis default is inferred).
+  async Task LockedAxis(string name)
+  {
+   var aligned=NativeVfxScene.World(w.Current!).Count(p=>p.Kind=="mesh-particle");await Settle();var on=await w.Gpu.CaptureGpuPixelsAsync();Environment.SetEnvironmentVariable("MVM_VFX_LOCKED_AXIS_OFF","1");
+   try{await Settle();var off=await w.Gpu.CaptureGpuPixelsAsync();Save(off.Pixels,off.Width,off.Height,Path.Combine(root,name+"-locked-axis-off.png"));stats[name+"-locked-axis"]=new{w.TimeMs,Changed=Changed(on.Pixels,off.Pixels),MeshParticleParts=aligned};}
+   finally{Environment.SetEnvironmentVariable("MVM_VFX_LOCKED_AXIS_OFF",null);}
   }
   // Same camera, raster and traced, with `toggle` (comma-separated switches) unset (on) and set (off). Returns changed pixel counts.
   async Task<(int Raster,int Traced,int Parts,int PovParts,string[] Sources)> Pair(string name,string toggle)
@@ -452,7 +475,7 @@ static class NativeVfxVerification
    Require(w.Gpu.LastAbilityRealmDrawn,"MVM_NATIVE_VFX_OFF keeps the static native realm subset (fallback)");
    var marker=vfx.RecordedEffects.First(r=>r.Kind=="at_location"&&r.Player==u.Caster&&r.LocationUe is not null).LocationUe!.Value;var markerN=new Point3D(marker.X,-marker.Y,marker.Z);
    w.SeekTo(524000);w.SetFreePoseForChecks(ReynaKitVerification.LookAt(new Point3D(markerN.X+180,markerN.Y-150,markerN.Z+110),new Point3D(markerN.X,markerN.Y,markerN.Z+60),80));var markerShot=await Pair("iso-marker",IsoOff);
-   Require(markerShot.Raster>=400&&markerShot.Traced>=200,"Iso's return marker draws at its recorded location (raster and traced)");
+   Require(markerShot.Raster>=400&&markerShot.Traced>=200,"Iso's return marker draws at its recorded location (raster and traced)");await LockedAxis("iso-marker");
    var cover=data.WorldObjects.Where(o=>o.Kind=="iso_cover").OrderBy(o=>Math.Pow(o.LocationCm.X-arena.LocationCm.X,2)+Math.Pow(o.LocationCm.Y-arena.LocationCm.Y,2)).First();
    w.SeekTo(523500);w.SetFreePoseForChecks(ReynaKitVerification.LookAt(new Point3D(cover.LocationCm.X+330,cover.LocationCm.Y+260,cover.LocationCm.Z+220),new Point3D(cover.LocationCm.X,cover.LocationCm.Y,cover.LocationCm.Z+120),80));var coverShot=await Pair("iso-cover",IsoOff);
    Require(w.Gpu.LastAbilityCoversDrawn==3&&coverShot.Raster>=300,"The native cover layers draw with the three static covers still drawn");
@@ -514,7 +537,7 @@ static class NativeVfxVerification
    Require(povHandParts>0&&handsPov.Raster>=1500&&handsPov.Traced>=300,"Iso's POV shows the native 1P ult hand templates on her drawn arms during the recorded equip (raster and traced)");
    w.SelectTab(0);var cs=match.Sample(u.Caster,handT)!.Value;var cr=cs.NativeRootCm;var yaw=cs.ViewYawDeg*Math.PI/180;var fwd=new Vector3D(Math.Cos(yaw),-Math.Sin(yaw),0);
    w.SeekTo(handT);w.SetFreePoseForChecks(ReynaKitVerification.LookAt(cr+fwd*170+new Vector3D(0,0,35),cr+new Vector3D(0,0,15),60));var hands3p=await Pair("iso-hands-3p",IsoOff);
-   Require(hands3p.Raster>=300,"Iso's ult hands show the native 3P templates to other viewers");
+   Require(hands3p.Raster>=300,"Iso's ult hands show the native 3P templates to other viewers");await LockedAxis("iso-hands-3p");
    // GPU: the loser kill (Killshot burst over the corpse, then its hex dissolve) and the returned corpse at the marker
    var corpseRoot=dying!.Root;w.SeekTo(kill+400);w.SetFreePoseForChecks(ReynaKitVerification.LookAt(new Point3D(corpseRoot.X+420,corpseRoot.Y+300,corpseRoot.Z+160),new Point3D(corpseRoot.X,corpseRoot.Y,corpseRoot.Z+90),75));var killShot=await Pair("iso-loser-kill",IsoOff);
    Require(killShot.Raster>=1500&&killShot.Traced>=500,"The native Killshot burst plays over the captured player's corpse at the recorded kill (raster and traced)");
@@ -527,25 +550,27 @@ static class NativeVfxVerification
   }
   // Sova's shock dart from the gallery's chase camera (Projectile_Hunter_4_ExplosiveBolt, its longest flight, halfway to the recorded
   // impact). Its ElectricTrail ribbon carries native particle colour up to (9.5, 452, 18057). Same time and camera, nothing re-sampled:
-  // effects off; main's blend (no HDR coverage, mask at the colour size); the single-pass coverage with the mask at the colour size
-  // (rey-f3: an opaque white slab); the current screened coverage with the mask at its own size; and traced. White-hot pixels (every
-  // channel >= 235) the effect adds over the effects-off frame are counted per variant.
+  // effects off; main (every switch of this stream set); HDR coverage applied to every agent (MVM_VFX_HDR_COVERAGE_ALL=1: the unscoped
+  // blend, which saturated every faint texel of the lightning mask into a flat white streak); the full-resolution mask alone; now
+  // (HDR coverage scoped to Reyna, so the dart draws with the old blend over its full-resolution mask); and traced. White-hot pixels
+  // (every channel >= 235) the effect adds over the effects-off frame are counted per variant.
   async Task DartAsync()
   {
    var dart=data.WorldObjects.Where(o=>o.ClassPath.EndsWith("/Projectile_Hunter_4_ExplosiveBolt",StringComparison.Ordinal)).OrderByDescending(o=>o.EndMsExclusive-o.StartMs).First();var hit=NativeVfxScene.ImpactFor(data,dart)!;
    var dt=dart.StartMs+(long)((hit.StartMs-dart.StartMs)*.5);var fl=NativeVfxScene.Flight(dart,hit,(dt-dart.StartMs)/1000d);var target=Native(fl.Position);var dir=Native((Point3D)NativeVfx.RotateUe(new(1,0,0),fl.Rotation))-new Point3D();dir.Normalize();
    var side=Vector3D.CrossProduct(dir,new(0,0,1));if(side.LengthSquared<1e-6)side=new(0,1,0);side.Normalize();w.SelectTab(0);w.SeekTo(dt);w.SetFreePoseForChecks(ReynaKitVerification.LookAt(target-dir*110+side*55+new Vector3D(0,0,22),target,70));
    int fw=0,fh=0;async Task<byte[]> With(params string[] names){foreach(var x in names)Environment.SetEnvironmentVariable(x,"1");try{await Settle();var c=await w.Gpu.CaptureGpuPixelsAsync();fw=c.Width;fh=c.Height;return c.Pixels;}finally{foreach(var x in names)Environment.SetEnvironmentVariable(x,null);}}
-   var off=await With("MVM_NATIVE_VFX_OFF");var main=await With("MVM_VFX_HDR_COVERAGE_OFF","MVM_VFX_FULL_MASK_OFF");var f3=await With("MVM_VFX_HDR_COVERAGE_LEGACY","MVM_VFX_FULL_MASK_OFF");
-   var maskOnly=await With("MVM_VFX_HDR_COVERAGE_LEGACY");var blendOnly=await With("MVM_VFX_FULL_MASK_OFF");var now=await With();var still=await With();
-   foreach(var (n,px) in new[]{("off",off),("main",main),("rey-f3",f3),("mask-fix-only",maskOnly),("blend-fix-only",blendOnly),("now",now)})Save(px,fw,fh,Path.Combine(root,"sova-dart-"+n+".png"));
+   var off=await With("MVM_NATIVE_VFX_OFF");var main=await With(StreamSwitches.Select(x=>x.Variable).ToArray());var all=await With("MVM_VFX_HDR_COVERAGE_ALL");var hdrOff=await With("MVM_VFX_HDR_COVERAGE_OFF");var maskOld=await With("MVM_VFX_FULL_MASK_OFF");var now=await With();var still=await With();
+   foreach(var (n,px) in new[]{("off",off),("main",main),("hdr-all",all),("mask-at-colour-size",maskOld),("now",now)})Save(px,fw,fh,Path.Combine(root,"sova-dart-"+n+".png"));
    var traced=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,960,540,spp);Save(traced,960,540,Path.Combine(root,"sova-dart-traced.png"));
    bool White(byte[] px,int i)=>WhiteHot(px[i+2],px[i+1],px[i]);
    int NewWhite(byte[] px){var k=0;for(var i=0;i<px.Length;i+=4)if(White(px,i)&&!White(off,i))k++;return k;}
-   int Cleared(byte[] before,byte[] after){var k=0;for(var i=0;i<after.Length;i+=4)if(White(before,i)&&!White(off,i)&&!White(after,i))k++;return k;}
-   var sources=NativeVfxScene.World(w.Current!).Where(p=>p.Source.Contains("Hunter_4_TeslaTrail_VFX",StringComparison.Ordinal)).GroupBy(p=>p.Source.Split(" / ")[^1]).Select(g=>new{Emitter=g.Key,Count=g.Count(),PeakEmission=g.Max(x=>Math.Max(x.Emission.X,Math.Max(x.Emission.Y,x.Emission.Z))),MaxAlpha=g.Max(x=>x.Alpha),g.First().Surface.Blend,g.First().Surface.Width,g.First().Surface.Height}).ToArray();
-   var r=new{TimeMs=dt,dart.ActorGuid,Jitter=Changed(now,still),Changed=Changed(now,off),WhiteMain=NewWhite(main),WhiteReyF3=NewWhite(f3),WhiteMaskFixOnly=NewWhite(maskOnly),WhiteBlendFixOnly=NewWhite(blendOnly),WhiteNow=NewWhite(now),ReyF3WhiteCleared=Cleared(f3,now),Sources=sources};stats["sova-dart"]=r;
-   Require(r.Jitter==0&&r.Changed>=200&&r.WhiteReyF3>=4000&&r.ReyF3WhiteCleared>=2000,"Sova's shock-dart trail, same time and camera: the rey-f3 coverage blend over the 8x8-sampled lightning mask whitened a slab; with the full-resolution mask and the coverage blend that cannot pass white, those pixels are no longer white (the lightning line itself is)");
+   var dartParts=NativeVfxScene.World(w.Current!).Where(p=>p.Source.Contains("Hunter_4_TeslaTrail_VFX",StringComparison.Ordinal)).ToList();
+   var sources=dartParts.GroupBy(p=>p.Source.Split(" / ")[^1]).Select(g=>new{Emitter=g.Key,Count=g.Count(),PeakEmission=g.Max(x=>Math.Max(x.Emission.X,Math.Max(x.Emission.Y,x.Emission.Z))),MaxAlpha=g.Max(x=>x.Alpha),g.First().Surface.Blend,g.First().Surface.Width,g.First().Surface.Height}).ToArray();
+   var r=new{TimeMs=dt,dart.ActorGuid,Jitter=Changed(now,still),Changed=Changed(now,off),NowVsHdrOff=Changed(now,hdrOff,0),NowVsMain=Changed(now,main),MaskChange=Changed(now,maskOld),WhiteMain=NewWhite(main),WhiteHdrAll=NewWhite(all),WhiteNow=NewWhite(now),
+    HdrCoverageParts=dartParts.Count(GpuWorldRenderer.UsesHdrCoverage),Sources=sources};stats["sova-dart"]=r;
+   Require(r.Jitter==0&&r.Changed>=200&&r.HdrCoverageParts==0&&r.NowVsHdrOff==0,"Sova's shock dart draws with the old per-fragment blend (no part uses HDR coverage; the frame is byte-identical with MVM_VFX_HDR_COVERAGE_OFF=1), same time and camera");
+   Require(r.WhiteHdrAll>=4000&&r.WhiteNow<=r.WhiteHdrAll/8,"Applied to every agent, HDR coverage turned the dart's trail into a flat white streak (the reason it is scoped to Reyna's kit); scoped, the trail adds at most an eighth of those white pixels");
   }
   try
   {

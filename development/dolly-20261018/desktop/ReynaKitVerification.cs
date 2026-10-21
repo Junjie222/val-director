@@ -141,13 +141,13 @@ static class ReynaKitVerification
    w.SetFreePoseForChecks(best!);w.SeekTo(time);
   }
   async Task FramePov(int player,long time){w.SelectPlayer(player);w.SelectTab(1);w.SeekTo(time);await Settle();}
-  // Same shot camera and time, viewed by one of her allies and then by an enemy (NativeVfxScene.CheckViewer; off by 1 ms so the frame
-  // is resampled): the team-variant templates differ.
+  // Same shot camera and time, viewed by one of her allies and then by an enemy (NativeVfxScene.CheckViewer, read when the owner layer
+  // is evaluated for each draw, so nothing is re-sampled and nothing moves): the team-variant templates differ.
   async Task ViewerPair(string name,int owner,string foeSystem,string label)
   {
    var ally=match.Players.First(p=>p.Index!=owner&&p.Team==match.Players[owner].Team).Index;var enemy=match.Players.First(p=>p.Team!=match.Players[owner].Team).Index;var t0=w.TimeMs;
    async Task<(byte[] Px,int W,int H,string[] Sources)> As(int viewer,long time){NativeVfxScene.CheckViewer=viewer;try{w.SeekTo(time);await Settle();var c=await w.Gpu.CaptureGpuPixelsAsync();return(c.Pixels,c.Width,c.Height,w.Gpu.LastNativeVfxSources.ToArray());}finally{NativeVfxScene.CheckViewer=null;}}
-   var a=await As(ally,t0);var f=await As(enemy,t0+1);w.SeekTo(t0);Save(a.Px,a.W,a.H,Path.Combine(root,name+"-ally.png"));Save(f.Px,f.W,f.H,Path.Combine(root,name+"-foe.png"));var changed=Changed(a.Px,f.Px);
+   var a=await As(ally,t0);var f=await As(enemy,t0);Save(a.Px,a.W,a.H,Path.Combine(root,name+"-ally.png"));Save(f.Px,f.W,f.H,Path.Combine(root,name+"-foe.png"));var changed=Changed(a.Px,f.Px);
    stats[name+"-team"]=new{TimeMs=t0,Ally=ally,Enemy=enemy,Changed=changed,FoeSources=f.Sources.Where(x=>x.Contains("_FOE",StringComparison.Ordinal)).Select(x=>x.Split(" / ")[^2].Split('/')[^1]+" / "+x.Split(" / ")[^1]).Distinct().ToArray()};
    Require(changed>=100&&f.Sources.Any(x=>x.Contains(foeSystem+" / ",StringComparison.Ordinal))&&!a.Sources.Any(x=>x.Contains(foeSystem+" / ",StringComparison.Ordinal)),label);
   }

@@ -22,9 +22,9 @@ sealed partial class GpuWorldRenderer
   return dismissFx=new(C("BaseColor"),C("BaseHighlight"),C("BaseHighlightB"),S("Fresnel_Alpha Multiply",.75),S("Fresnel_Alpha Power",1),S("Fresnel_Color_B Power",3),S("Fresnel_Color_C Power",30),S("Fresnel_Color Multiply",.01)*S("Emissive Brightness",100),
    new(S("TextureDUtile",3),S("TextureDVtile",3),S("TextureDUScoll",0),S("TextureDVScoll",-.1)),new(S("Brightness Min Distance",0),S("Brightness Max Distance",2000),S("Brightness Min Value",1),S("Brightness Max Value",2.75)),vfx.TexturePath(m,"TextureD"));
  }
- int fxModeLoc=-1,fxPassLoc=-1,fxBaseLoc,fxRimLoc,fxEdgeLoc,fxShapeLoc,fxDetailLoc,fxBrightLoc,fxTimeLoc,fxDetailTextureLoc,fxColorMulLoc,fxFlowLoc,fxGradientLoc,fxAlphaLoc,fxTexLoc=-1;int? lastFxMode;string? lastFxMaterial;int fxDetailTexture;float fxTime;readonly Dictionary<string,int> fxTextures=new(StringComparer.OrdinalIgnoreCase);
+ int fxModeLoc=-1,fxBaseLoc,fxRimLoc,fxEdgeLoc,fxShapeLoc,fxDetailLoc,fxBrightLoc,fxTimeLoc,fxDetailTextureLoc,fxColorMulLoc,fxFlowLoc,fxGradientLoc,fxAlphaLoc,fxTexLoc=-1;int? lastFxMode;string? lastFxMaterial;int fxDetailTexture;float fxTime;readonly Dictionary<string,int> fxTextures=new(StringComparer.OrdinalIgnoreCase);
  void InitNativeFx()
- {int F(string n)=>GL.GetUniformLocation(program,n);fxModeLoc=F("uFxMode");fxPassLoc=F("uFxPass");fxBaseLoc=F("uFxBase");fxRimLoc=F("uFxRim");fxEdgeLoc=F("uFxEdge");fxShapeLoc=F("uFxShape");fxDetailLoc=F("uFxDetail");fxBrightLoc=F("uFxBright");fxTimeLoc=F("uFxTime");fxDetailTextureLoc=F("uFxDetailTexture");fxColorMulLoc=F("uFxColorMultiply");fxFlowLoc=F("uFxFlowTexture");fxGradientLoc=F("uFxGradientTexture");fxAlphaLoc=F("uFxAlphaTexture");fxTexLoc=F("uFxTex");}
+ {int F(string n)=>GL.GetUniformLocation(program,n);fxModeLoc=F("uFxMode");fxBaseLoc=F("uFxBase");fxRimLoc=F("uFxRim");fxEdgeLoc=F("uFxEdge");fxShapeLoc=F("uFxShape");fxDetailLoc=F("uFxDetail");fxBrightLoc=F("uFxBright");fxTimeLoc=F("uFxTime");fxDetailTextureLoc=F("uFxDetailTexture");fxColorMulLoc=F("uFxColorMultiply");fxFlowLoc=F("uFxFlowTexture");fxGradientLoc=F("uFxGradientTexture");fxAlphaLoc=F("uFxAlphaTexture");fxTexLoc=F("uFxTex");}
  internal void SetFxTime(double seconds)=>fxTime=(float)seconds;
  // Iso's teleport dissolve (SEQ_X_TP_MI, BLEND_TranslucentGreyTransmittance over the body): translation of the native parameters and the
  // container's timeline tracks at the dissolve age. Native: DissolveMask (SEQ_E_HexaWipe_TFX) at DM_ScaleU/V, HexaFade, EdgeColor,
@@ -81,14 +81,8 @@ sealed partial class GpuWorldRenderer
   if(mode==2&&buff is not null){SetScreenBuff(buff,material.FxMaterial!);return;}
   if(mode==4&&trail is not null){SetTrail(trail,material.FxMaterial!);return;}
   // HDR coverage (GpuNativeVfx.HdrCoverage): the shader premultiplies and writes the coverage as alpha. Translucent parts draw over the
-  // scene x (1 - coverage), additive parts are screened over it (src x (1 - dst) + dst). The earlier blend (MVM_VFX_HDR_COVERAGE_LEGACY=1,
-  // pass 2): scene x (1 - opacity) + cover, additive added.
-  if(mode==FxHdrCoverage)
-  {
-   GL.Uniform1(fxPassLoc,hdrCoveragePass);
-   if(hdrCoveragePass==2)GL.BlendFunc(BlendingFactor.One,material.NativeAdditive?BlendingFactor.One:BlendingFactor.OneMinusSrcAlpha);
-   else GL.BlendFunc(material.NativeAdditive?BlendingFactor.OneMinusDstColor:BlendingFactor.One,material.NativeAdditive?BlendingFactor.One:BlendingFactor.OneMinusSrcAlpha);lastNativeAdditive=null;return;
-  }
+  // scene x (1 - coverage), additive parts are screened over it (src x (1 - dst) + dst).
+  if(mode==FxHdrCoverage){GL.BlendFunc(material.NativeAdditive?BlendingFactor.OneMinusDstColor:BlendingFactor.One,material.NativeAdditive?BlendingFactor.One:BlendingFactor.OneMinusSrcAlpha);lastNativeAdditive=null;return;}
   if(mode!=1)return;var p=DismissFx()!;
   if(fxDetailTexture==0&&p.DetailFile is { } file&&File.Exists(file))
   {
