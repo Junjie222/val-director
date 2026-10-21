@@ -60,7 +60,8 @@ sealed partial class GpuWorldRenderer
   GL.Uniform1(fxTimeLoc,fxTime);GL.BlendFunc(BlendingFactor.One,BlendingFactor.OneMinusSrcAlpha);lastNativeAdditive=null;
  }
  // Mode 4 (NativeVfx.TrailParameters): A -> unit 12, B -> unit 13, the TextureC stamp -> unit 11; per-texture tile/offset/scroll/power/
- // multiply in uFxTex; the particle colour arrives as the material colour and AlphaScrollV per vertex.
+ // multiply in uFxTex; the particle colour arrives as the material colour and AlphaScrollV per vertex. uFxTex[6] = (C time scroll U/V,
+ // tar flag, 0): tar stamps scroll with time and wrap, tar ramps are sampled clamped.
  void SetTrail(NativeVfx.TrailParameters p,string material)
  {
   var a=FxTexture(p.A,255);var b=FxTexture(p.B,255);var c=FxTexture(p.C,0);
@@ -68,7 +69,7 @@ sealed partial class GpuWorldRenderer
   if(lastFxMaterial!=material)
   {
    GL.Uniform1(fxDetailTextureLoc,11);GL.Uniform1(fxFlowLoc,12);GL.Uniform1(fxGradientLoc,13);GL.Uniform3(fxBaseLoc,(float)p.Color.X,(float)p.Color.Y,(float)p.Color.Z);GL.Uniform3(fxRimLoc,(float)p.ColorB.X,(float)p.ColorB.Y,(float)p.ColorB.Z);
-   GL.Uniform4(fxShapeLoc,p.CAlphaFromRed?1f:0f,p.ScrollU?1f:0f,0f,0f);var t=p.ATex.Concat(p.BTex).Concat(p.CTex).Select(x=>(float)x).ToArray();if(fxTexLoc>=0)GL.Uniform4(fxTexLoc,6,t);lastFxMaterial=material;
+   GL.Uniform4(fxShapeLoc,p.CAlphaFromRed?1f:0f,p.ScrollU?1f:0f,0f,0f);var t=p.ATex.Concat(p.BTex).Concat(p.CTex).Concat([p.CScroll?[0]??0,p.CScroll?[1]??0,p.Tar?1:0,0]).Select(x=>(float)x).ToArray();if(fxTexLoc>=0)GL.Uniform4(fxTexLoc,7,t);lastFxMaterial=material;
   }
   GL.Uniform1(fxTimeLoc,fxTime);GL.BlendFunc(BlendingFactor.One,BlendingFactor.OneMinusSrcAlpha);lastNativeAdditive=null;
  }

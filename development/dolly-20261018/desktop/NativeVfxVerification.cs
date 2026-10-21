@@ -13,7 +13,8 @@ namespace ValorantMvm;
 // (StaticMeshColor/Alpha_aToggle) and the recon bolt's native blend override. Saves same-camera on/off screenshots for review.
 // Iso mode: the recorded Kill Contract effect timeline on native containers (equip hands 1P/3P, screens, suppression, arena particles, dome,
 // markers, covers, teleport dissolve, the recorded loser-kill death override with its corpse dissolve, and the corpse's recorded return).
-// Modes: all, sova, reyna, vertex-colour, iso.
+// Reyna's tar meshes (Vampire_C_Eye_TarGlide_Radial translation): CPU parameters and same-camera on/off at recorded soul orbs.
+// Modes: all, sova, reyna (includes reyna-tar), reyna-tar, vertex-colour, iso.
 static class NativeVfxVerification
 {
  static int Changed(byte[] a,byte[] b,int threshold=6){var n=0;for(var i=0;i<Math.Min(a.Length,b.Length);i+=4)if(Math.Abs(a[i]-b[i])+Math.Abs(a[i+1]-b[i+1])+Math.Abs(a[i+2]-b[i+2])>threshold)n++;return n;}
@@ -348,6 +349,38 @@ static class NativeVfxVerification
    Save(tracedOn,960,540,Path.Combine(root,name+"-traced.png"));Save(tracedOff,960,540,Path.Combine(root,name+"-traced-off.png"));
    var result=(Changed(r.On,r.Off),Changed(tracedOn,tracedOff),r.Parts,r.PovParts,r.Sources);stats[name]=new{w.TimeMs,Toggle=toggle,Changed=result.Item1,TracedChanged=result.Item2,r.Parts,r.PovParts,Sources=r.Sources.Where(s=>s.Contains("Sequoia",StringComparison.Ordinal)||s.Contains("Grenadier",StringComparison.Ordinal)).ToArray()};return result;
   }
+  // Reyna's tar meshes (parent Vampire_C_Eye_TarGlide_Radial, NativeVfx.Trail with Tar): CPU, every bundled instance reads its native
+  // stamp scroll and MVM_REYNA_TAR_OFF=1 restores the generic surface; the soul orb's tar parts draw on the radial disc mesh (U = angle,
+  // V = radius). GPU, same camera with MVM_REYNA_TAR_OFF unset/set at a recorded soul orb and at the activated Devour orb: the generic
+  // surface drew an opaque near-black disc (white TextureA); the translation leaves a soft-edged, streaked purple tar over the scene.
+  async Task TarAsync()
+  {
+   bool TarParent(string m)=>vfx.MaterialData(m) is { } d&&NativeVfx.Field(d,"chain") is {ValueKind:JsonValueKind.Array} c&&c.EnumerateArray().Any(x=>NativeVfx.Text(x,"path")?.EndsWith("/Vampire_C_Eye_TarGlide_Radial",StringComparison.Ordinal)==true);
+   var instances=vfx.MaterialPaths.Where(TarParent).OrderBy(m=>m,StringComparer.Ordinal).ToArray();var tars=instances.Select(m=>(Path:m,P:vfx.Trail(m))).ToArray();
+   Environment.SetEnvironmentVariable("MVM_REYNA_TAR_OFF","1");bool offGeneric;try{offGeneric=instances.All(m=>vfx.Trail(m) is null);}finally{Environment.SetEnvironmentVariable("MVM_REYNA_TAR_OFF",null);}
+   var orbTar=vfx.Trail("/Game/Characters/Vampire/S0/VFX/Materials/Vampire_CorpseOrb_TarGlide_Radial_Inst_B");var disc=vfx.Mesh("/Game/Characters/Vampire/S0/VFX/Mesh/Vampire_EyeTopCylinder");
+   // the disc mesh's UVs: V grows with the distance from its centre (radial), U runs around it
+   var radial=disc is null?double.NaN:disc.Sections.SelectMany(x=>x.Positions.Zip(x.Uvs)).Select(q=>(R:((Vector3D)q.First).Length,V:q.Second.Y)).ToArray() is var pts&&pts.Length>2?Correlation(pts.Select(q=>q.R).ToArray(),pts.Select(q=>q.V).ToArray()):double.NaN;
+   stats["ReynaTar"]=new{Instances=tars.Select(x=>new{Material=x.Path.Split('/')[^1],x.P?.Tar,x.P?.CScroll,Stamp=x.P is null?null:Path.GetFileName(x.P.C),x.P?.CAlphaFromRed,StampPowerMultiply=x.P is null?null:x.P.CTex[6..8]}).ToArray(),OffGeneric=offGeneric,DiscRadiusToV=radial};
+   Require(instances.Length>=6&&tars.All(x=>x.P is {Tar:true,CScroll.Length:2})&&offGeneric&&orbTar is {CScroll:[var su,var sv]}&&Math.Abs(su-.1)<1e-9&&Math.Abs(sv+1.5)<1e-9&&orbTar.CTex[7]==1200&&radial>.95,
+    "Reyna's tar materials (Vampire_C_Eye_TarGlide_Radial instances) translate their native TextureA/B/C masks, C time scroll (soul orb: 0.1, -1.5) and multiply (1200) on the radial disc mesh (V = radius); MVM_REYNA_TAR_OFF=1 restores the generic surface");
+   static bool NearBlack(int r,int g,int b)=>Math.Max(r,Math.Max(g,b))<24;
+   async Task<(int Changed,int BlackOn,int BlackOff,string[] Sources)> TarPair(string name)
+   {
+    var r=await Toggle("MVM_REYNA_TAR_OFF");Save(r.On,r.W,r.H,Path.Combine(root,name+"-on.png"));Save(r.Off,r.W,r.H,Path.Combine(root,name+"-off.png"));
+    var result=(Changed(r.On,r.Off),Count(r.On,NearBlack),Count(r.Off,NearBlack),r.Sources.Where(x=>x.Contains("TarGlide",StringComparison.Ordinal)||x.Contains("/Vampire_Corpse_Orb",StringComparison.Ordinal)||x.Contains("OrbActivate",StringComparison.Ordinal)).ToArray());
+    stats[name]=new{w.TimeMs,Changed=result.Item1,NearBlackOn=result.Item2,NearBlackOff=result.Item3,Sources=result.Item4};return result;
+   }
+   var orb=data.WorldObjects.Where(o=>AgentKitStates.IsSoulOrb(o)&&o.EndMsExclusive-o.StartMs>1500).OrderBy(o=>o.StartMs).First();var c=orb.LocationCm;
+   w.SelectTab(0);w.SeekTo(orb.StartMs+700);w.SetFreePoseForChecks(ReynaKitVerification.LookAt(new Point3D(c.X+200,c.Y-150,c.Z+80),c,60));var idle=await TarPair("reyna-tar-orb");
+   Require(idle.Changed>=2000&&idle.BlackOff-idle.BlackOn>=2000&&idle.BlackOn<idle.BlackOff/2,"A recorded soul orb's tar draws as a translucent, soft-edged tar instead of the opaque near-black disc of the generic surface");
+   w.SetFreePoseForChecks(ReynaKitVerification.LookAt(new Point3D(c.X+80,c.Y-60,c.Z+30),c,60));var close=await TarPair("reyna-tar-orb-close");
+   Require(close.Changed>=8000,"Close to the soul orb the tar's stamp and ramp structure replaces the flat disc");
+   var heal=AgentKitStates.All().First(x=>x.Kind=="devour"&&x.Orb is not null&&x.EndMs-x.StartMs>=2000);var ho=heal.Orb!.LocationCm;
+   w.SeekTo(heal.StartMs+1500);w.SetFreePoseForChecks(ReynaKitVerification.LookAt(new Point3D(ho.X-150,ho.Y+190,ho.Z+70),ho,60));var activated=await TarPair("reyna-tar-devour-orb");
+   Require(activated.Changed>=2000&&activated.BlackOn<activated.BlackOff&&activated.Sources.Any(x=>x.Contains("OrbActivate",StringComparison.Ordinal)),"The activated Devour orb's tar layers draw through the tar translation");
+  }
+  static double Correlation(double[] x,double[] y){var mx=x.Average();var my=y.Average();double sxy=0,sxx=0,syy=0;for(var i=0;i<x.Length;i++){sxy+=(x[i]-mx)*(y[i]-my);sxx+=(x[i]-mx)*(x[i]-mx);syy+=(y[i]-my)*(y[i]-my);}return sxx<=0||syy<=0?0:sxy/Math.Sqrt(sxx*syy);}
   // Iso's ultimate (Kill Contract): the recorded effect timeline drives the native containers. CPU: the bundled recorded effects and the
   // ult window they give, deterministic re-seek, the dome's Cascade death events, the suppression HUD ending at the recorded stop. GPU,
   // same camera on/off (MVM_ISO_ULT_NATIVE_OFF) raster and traced: both participants' screen transitions and suppression, the arena's
@@ -494,6 +527,7 @@ static class NativeVfxVerification
     w.SeekTo(dismiss.StartMs+900);await Shot("reyna-dismiss-pov","MVM_NATIVE_VFX_OFF,MVM_AGENT_STATES_OFF",2000,"Her POV keeps the native Dismiss screen effect through the window");
     w.SelectTab(0);w.SeekTo(t);await HdrCoverageAsync(hdrPose);
    }
+   if(mode is "all" or "reyna" or "reyna-tar")await TarAsync();
    if(mode is "all" or "sova" or "vertex-colour")await VertexColourAsync();
    if(mode is "all" or "iso")await IsoUltAsync();
    passed=true;
@@ -501,7 +535,7 @@ static class NativeVfxVerification
   catch(Exception error){failure=error.ToString();throw;}
   finally
   {
-   NativeVfxScene.CheckParts=null;Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_OFF",null);Environment.SetEnvironmentVariable("MVM_AGENT_STATES_OFF",null);Environment.SetEnvironmentVariable("MVM_ISO_ULT_NATIVE_OFF",null);
+   NativeVfxScene.CheckParts=null;Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_OFF",null);Environment.SetEnvironmentVariable("MVM_REYNA_TAR_OFF",null);Environment.SetEnvironmentVariable("MVM_AGENT_STATES_OFF",null);Environment.SetEnvironmentVariable("MVM_ISO_ULT_NATIVE_OFF",null);
    File.WriteAllText(Path.Combine(root,"native-vfx-verification.json"),JsonSerializer.Serialize(new{Passed=passed,Complete=passed,Failure=failure,BuildSha256=ProjectSession.Hash(typeof(NativeVfxVerification).Assembly.Location),Checks=checks,Stats=stats,Evidence=NativeVfx.Evidence},new JsonSerializerOptions{WriteIndented=true}));
    w.StopPlayback();w.AbortOpen();
   }

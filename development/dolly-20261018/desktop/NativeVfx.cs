@@ -225,21 +225,29 @@ internal sealed class NativeVfx
  // how the graphs combine them is inferred (the swirl graph is assumed to share the trail's structure from its identical parameter
  // names), and the stamp's alpha comes from its red channel when the texture has no alpha. Tex arrays: tile U/V, offset U/V, scroll
  // U/V (C: alpha power/multiply), power, multiply.
- internal sealed record TrailParameters(string A,string B,string C,bool CAlphaFromRed,double[] ATex,double[] BTex,double[] CTex,Vector3D Color,Vector3D ColorB,bool ScrollU=false);
+ // Tar (parent Vampire_C_Eye_TarGlide_Radial: the soul orb's, the activated orb's and Leer's dark tar meshes) has the same parameter set
+ // and is read with the same structure (inferred): its stamp scrolls with time by TextureCUScoll/VScoll (CScroll) instead of a dynamic
+ // parameter and wraps, and its TextureB (T_Mask_Ramp_TopDown_Clamped / T_Mask_Gradient_Falloff) is sampled clamped. On the radial
+ // mesh it is drawn on (Vampire_EyeTopCylinder: U = angle, V = radius) the ramp is the tar's soft round edge. Before, the generic
+ // surface took the white TextureA and drew these discs opaque. MVM_REYNA_TAR_OFF=1 restores the generic surface.
+ internal sealed record TrailParameters(string A,string B,string C,bool CAlphaFromRed,double[] ATex,double[] BTex,double[] CTex,Vector3D Color,Vector3D ColorB,bool ScrollU=false,bool Tar=false,double[]? CScroll=null);
  readonly Dictionary<string,TrailParameters?> trails=new(StringComparer.Ordinal);
+ internal static bool TarEnabled=>Environment.GetEnvironmentVariable("MVM_REYNA_TAR_OFF")!="1";
  internal TrailParameters? Trail(string? material)
  {
-  if(material is null)return null;if(trails.TryGetValue(material,out var cached))return cached;TrailParameters? result=null;
-  if(materials.TryGetValue(material,out var m)&&Field(m,"chain").ValueKind==JsonValueKind.Array&&m.GetProperty("chain").EnumerateArray().Any(c=>Text(c,"path") is { } p&&(p.EndsWith("/Vampire_E_Trail",StringComparison.Ordinal)||p.EndsWith("/Vampire_E_Trail_B",StringComparison.Ordinal)||p.EndsWith("/Vampire_X_Swirl",StringComparison.Ordinal)||p.EndsWith("/Vampire_C_Swirl",StringComparison.Ordinal)))
+  if(material is null)return null;var tarOn=TarEnabled;var key=(tarOn?"":"-")+material;if(trails.TryGetValue(key,out var cached))return cached;TrailParameters? result=null;
+  bool Parent(JsonElement x,string suffix)=>Field(x,"chain").ValueKind==JsonValueKind.Array&&x.GetProperty("chain").EnumerateArray().Any(c=>Text(c,"path")?.EndsWith(suffix,StringComparison.Ordinal)==true);
+  if(materials.TryGetValue(material,out var m)&&(tarOn&&Parent(m,"/Vampire_C_Eye_TarGlide_Radial")||Parent(m,"/Vampire_E_Trail")||Parent(m,"/Vampire_E_Trail_B")||Parent(m,"/Vampire_X_Swirl")||Parent(m,"/Vampire_C_Swirl"))
    &&TexturePath(m,"TextureA") is { } a&&TexturePath(m,"TextureB") is { } b&&TexturePath(m,"TextureC") is { } c)
   {
    double S(string n,double f)=>Scalar(m,n)??f;double[] Tex(string x)=>[S($"Texture{x}Utile",1),S($"Texture{x}Vtile",1),S($"Texture{x}UOffset",0),S($"Texture{x}VOffset",0),S($"Texture{x}UScoll",0),S($"Texture{x}VScoll",0),S($"Texture{x}Pwr",1),S($"Texture{x}Multiply",1)];
    var ct=Tex("C");ct[4]=Scalar(m,"TextureCPwr_Alpha")??ct[6];ct[5]=Scalar(m,"TextureCMultiply_Alpha")??ct[7];var swirl=m.GetProperty("chain").EnumerateArray().Any(x=>Text(x,"path")?.EndsWith("_Swirl",StringComparison.Ordinal)==true);
    bool opaque;try{using var stream=File.OpenRead(c);var bmp=new FormatConvertedBitmap(BitmapDecoder.Create(stream,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad).Frames[0],PixelFormats.Bgra32,null,0);var px=new byte[bmp.PixelWidth*bmp.PixelHeight*4];bmp.CopyPixels(px,bmp.PixelWidth*4,0);opaque=true;for(var i=3;i<px.Length;i+=4)if(px[i]<250){opaque=false;break;}}
    catch(Exception x) when(x is IOException or NotSupportedException or InvalidOperationException or FileFormatException){opaque=false;}
-   result=new(a,b,c,opaque,Tex("A"),Tex("B"),ct,Color(m,"Color",out _)??new(0,0,0),Color(m,"ColorB",out _)??new(0,0,0),swirl);
+   var tar=Parent(m,"/Vampire_C_Eye_TarGlide_Radial");
+   result=new(a,b,c,opaque,Tex("A"),Tex("B"),ct,Color(m,"Color",out _)??new(0,0,0),Color(m,"ColorB",out _)??new(0,0,0),swirl,tar,tar?[S("TextureCUScoll",0),S("TextureCVScoll",0)]:null);
   }
-  trails[material]=result;return result;
+  trails[key]=result;return result;
  }
  internal string? TexturePath(JsonElement material,string name){var t=Field(Field(material,"textures"),name);return Text(t,"file") is { } f?Path.Combine(directory,f):null;}
  static double Max(JsonElement p,string name)
