@@ -110,7 +110,6 @@ static class Keybinds
   [ToggleUi]=[B("Tab")],[Info]=[B("I")],[Controls]=[B("F1")],[Render]=[B("F12")],[RenderStill]=[B("F12",true)],[KeyAction.Save]=[B("S",true)],[FitTimeline]=[B("F")],
   [Undo]=[B("Z",true)],[Redo]=[B("Y",true),B("Z",true,true)],
   [SetWorkAreaStart]=[B("OemOpenBrackets")],[SetWorkAreaEnd]=[B("OemCloseBrackets")],[ResetWorkArea]=[],[ToggleSmoothView]=[B("H")],[TogglePovFeel]=[B("J")]};
-
  static Dictionary<KeyAction,IReadOnlyList<InputBinding>> Copy(IReadOnlyDictionary<KeyAction,IReadOnlyList<InputBinding>> source)=>Enum.GetValues<KeyAction>().ToDictionary(a=>a,a=>(IReadOnlyList<InputBinding>)(source.TryGetValue(a,out var l)?l.ToArray():[]));
  static Dictionary<KeyAction,IReadOnlyList<InputBinding>> map=Copy(Defaults);
  static double flySpeed=DefaultFlySpeedCmS,lookSensitivity=DefaultLookSensitivity;static bool loaded;static string? folder,offscreenFolder;
