@@ -10,7 +10,8 @@ public sealed record MatchPlayer(int Index,int CharacterGuid,int PlayerStateGuid
  char Team,bool TeamInferred,bool IsRecordingPlayer,uint ColorArgb,string Label);
 // WinnerInferred / WinReasonInferred / EndPhaseMs come from the round-end phase change; winners are inferred (RoundResults not decoded).
 public sealed record MatchRound(int Number,long StartMs,long EndMs){public char WinnerInferred {get;init;}='?';public string WinReasonInferred {get;init;}="";public long EndPhaseMs {get;init;}=-1;}
-public sealed record MatchKill(long TimeMs,int Killer,int Victim,string Weapon,bool Headshot);
+// Wallbang = the fatal damage RPC's recorded bIsWallPenetration flag (match-data "wallbang").
+public sealed record MatchKill(long TimeMs,int Killer,int Victim,string Weapon,bool Headshot){public bool Wallbang {get;init;}}
 public sealed record MatchEvent(long TimeMs,MatchEventKind Kind,int Player,int OtherPlayer,string Label);
 public sealed record PovBand(long StartMs,long EndMs,PovKind Kind);
 // ViewYawDeg/ViewPitchDeg are the recorded UE view angles (wrapped to -180..180), not the native camera yaw (native = Wrap(90+yaw)).
@@ -75,7 +76,7 @@ public sealed class MatchData
    {WinnerInferred=r.TryGetProperty("winner_inferred",out var w)&&w.GetString() is {Length:1} team?team[0]:'?',WinReasonInferred=r.TryGetProperty("win_reason_inferred",out var why)?why.GetString()??"":"",EndPhaseMs=r.TryGetProperty("end_phase_ms",out var end)?end.GetInt64():-1}).ToArray();
   Require(rounds.Length==9&&rounds.Select((r,i)=>r.Number==i+1&&r.StartMs<=r.EndMs&&(i==0||r.StartMs==rounds[i-1].EndMs+1)).All(x=>x)&&rounds[^1].EndMs==duration,"9 contiguous rounds");
   bool Index(int i)=>i>=0&&i<10;
-  var kills=d.GetProperty("kills").EnumerateArray().Select(k=>new MatchKill(k.GetProperty("time_ms").GetInt64(),k.GetProperty("killer").GetInt32(),k.GetProperty("victim").GetInt32(),k.GetProperty("weapon").GetString()!,k.GetProperty("headshot").GetBoolean())).ToArray();
+  var kills=d.GetProperty("kills").EnumerateArray().Select(k=>new MatchKill(k.GetProperty("time_ms").GetInt64(),k.GetProperty("killer").GetInt32(),k.GetProperty("victim").GetInt32(),k.GetProperty("weapon").GetString()!,k.GetProperty("headshot").GetBoolean()){Wallbang=k.TryGetProperty("wallbang",out var wb)&&wb.GetBoolean()}).ToArray();
   Require(kills.Length==70&&kills.All(k=>Index(k.Killer)&&Index(k.Victim)&&players[k.Killer].Team!=players[k.Victim].Team&&k.TimeMs>=0&&k.TimeMs<=duration)&&kills.Zip(kills.Skip(1)).All(p=>p.First.TimeMs<=p.Second.TimeMs),"70 cross-team kills");
   var ej=d.GetProperty("events").EnumerateArray().ToArray();
   var events=ej.Select(e=>new MatchEvent(e.GetProperty("time_ms").GetInt64(),Enum.Parse<MatchEventKind>(e.GetProperty("kind").GetString()!),e.GetProperty("player").GetInt32(),e.GetProperty("other_player").GetInt32(),e.GetProperty("label").GetString()!)).ToArray();

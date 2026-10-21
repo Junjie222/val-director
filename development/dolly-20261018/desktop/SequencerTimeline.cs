@@ -655,18 +655,20 @@ sealed class SequencerTimeline : FrameworkElement
  }
  protected override void OnMouseRightButtonDown(MouseButtonEventArgs e)
  {
-  var p=Pos(e);panWorkArea=p.Y<RulerHeight;if(p.X<HeaderWidth&&!panWorkArea||gesture!=Gesture.None)return;contextMoment=MomentsAt(p).FirstOrDefault();
+  var p=Pos(e);panWorkArea=p.Y<RulerHeight&&p.X>=HeaderWidth;if(p.X<HeaderWidth||gesture!=Gesture.None)return;contextMoment=MomentsAt(p).FirstOrDefault();
   hover=null;gesture=Gesture.Pan;downAt=p;panView0=ViewStart;panView1=ViewEnd;panMoved=false;gestureIndex=KeyAt(p);gestureKey=gestureIndex>=0?keys[gestureIndex].Id:null;Cursor=Cursors.ScrollWE;if(PointerForChecks is null)CaptureMouse();RenderOverlay();e.Handled=true;
  }
  protected override void OnMouseRightButtonUp(MouseButtonEventArgs e)
  {
+  // The ruler header has no time under the pointer: its Loop / Work area rows open their menus without the "here" entries, and never pan.
+  if(gesture==Gesture.None&&Pos(e) is var hp&&hp.X<HeaderWidth&&hp.Y<RulerHeight){if(InLoopZone(hp))OpenLoopMenu(null);else if(hp.Y>=WorkBarTop-5)OpenWorkAreaMenu(null);e.Handled=true;return;}
   if(gesture!=Gesture.Pan)return;var key=GestureKey();var moved=panMoved;var work=panWorkArea;var loopMenu=InLoopZone(downAt);var moment=contextMoment;var at=Clamp(Ms(Math.Max(HeaderWidth,downAt.X)));EndGesture();
   if(!moved&&key>=0)KeyContext?.Invoke(key);else if(!moved&&moment is not null)MomentContext?.Invoke(moment);else if(!moved&&work){if(loopMenu)OpenLoopMenu(at);else OpenWorkAreaMenu(at);}e.Handled=true;
  }
- void OpenWorkAreaMenu(long at)
+ void OpenWorkAreaMenu(long? at)
  {
   var menu=new ContextMenu{PlacementTarget=this};void Add(string title,Action action,bool enabled=true,string? tip=null){var item=new MenuItem{Header=title,IsEnabled=enabled,ToolTip=tip};item.Click+=(s,e)=>action();menu.Items.Add(item);}
-  Add($"Set start here ({TimelineInk.Clock(at)})",()=>SetWorkAreaStart(at));Add($"Set end here ({TimelineInk.Clock(at)})",()=>SetWorkAreaEnd(at));menu.Items.Add(new Separator());
+  if(at is { } here){Add($"Set start here ({TimelineInk.Clock(here)})",()=>SetWorkAreaStart(here));Add($"Set end here ({TimelineInk.Clock(here)})",()=>SetWorkAreaEnd(here));menu.Items.Add(new Separator());}
   Add("Set start at playhead  "+Keybinds.Describe(KeyAction.SetWorkAreaStart),()=>SetWorkAreaStart(playhead));Add("Set end at playhead  "+Keybinds.Describe(KeyAction.SetWorkAreaEnd),()=>SetWorkAreaEnd(playhead));Add("Fit work area",()=>Fit(WorkArea.StartMs,WorkArea.EndMs));Add("Whole replay",ResetWorkArea);
   menu.Items.Add(new Separator());Add("Work area to loop",()=>WorkAreaToLoop(),Loop is not null,WorkAreaToLoopTip);Add("Loop to work area",LoopToWorkArea,true,LoopToWorkAreaTip);Show(menu);
  }
@@ -685,7 +687,7 @@ sealed class SequencerTimeline : FrameworkElement
   Add("Loop to work area",LoopToWorkArea,"",true,LoopToWorkAreaTip);Add("Work area to loop",()=>WorkAreaToLoop(),"",Loop is not null,WorkAreaToLoopTip);Add("Fit loop",()=>{if(Loop is { } l)Fit(l.StartMs,l.EndMs);},"",Loop is not null);Add("Clear loop",ClearLoop,"",LoopState is not null);
   return menu;
  }
- void OpenLoopMenu(long at)=>Show(LoopMenu(at));
+ void OpenLoopMenu(long? at)=>Show(LoopMenu(at));
  protected override void OnLostMouseCapture(MouseEventArgs e){base.OnLostMouseCapture(e);if(gesture!=Gesture.None&&PointerForChecks is null)EndGesture();}
  protected override void OnMouseLeave(MouseEventArgs e){base.OnMouseLeave(e);if(gesture==Gesture.None&&hover is not null){hover=null;RenderOverlay();}}
  void EndGesture(){var redraw=gesture==Gesture.DragKey;gesture=Gesture.None;gestureMarker=null;gestureMoment=null;contextMoment=null;gestureIndex=-1;gestureKey=null;panWorkArea=false;Cursor=Cursors.Arrow;if(IsMouseCaptured)ReleaseMouseCapture();if(redraw)InvalidateVisual();RenderOverlay();}

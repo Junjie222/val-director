@@ -1,5 +1,5 @@
 namespace ValorantMvm;
-enum MomentKind{MultiKill,FirstBlood,Clutch,UltimateKill,HeadshotStreak,SpikePlant,SpikeDefuse}
+enum MomentKind{MultiKill,FirstBlood,Clutch,UltimateKill,HeadshotStreak,Wallbang,SpikePlant,SpikeDefuse}
 // One highlight found in the whole-match data. [StartMs, EndMs] spans its events (first to last); Id is its index in MatchMoments.Find's
 // list (time order). Derived = built from a rule over recorded facts (clutch alive counts + inferred round winner, the ult + kill window);
 // Basis says what is recorded and what is inferred. Jump / clip ranges add a fixed 2 s lead-in and 2 s tail, chosen for editing.
@@ -11,25 +11,28 @@ sealed record MatchMoment(int Id,MomentKind Kind,long StartMs,long EndMs,int Pla
  public uint Argb=>MatchMoments.KindArgb(Kind,Count);
 }
 // Moments finder over MatchData (whole match, read-only). Every moment is computed from the pinned recorded data:
-// - Multi-kill: a player's kills inside one round (2K, 3K, 4K; 5 or more = ACE). Rounds come from recorded phase changes.
+// - Multi-kill: a player's kills inside one round (2K, 3K, 4K; 5 or more = ACE). Round bounds come from recorded phase changes (phase
+//   meanings inferred). The recorded per-kill MultikillLevel agrees (--verify-loop-moments checks it).
 // - First blood: the first kill of each round.
 // - Clutch (derived): the kill that leaves a team with one player alive while at least one enemy is alive (recorded alive intervals,
-//   resurrections included), and that team won the round (winner inferred). Only the first time a team is down to one counts.
+//   resurrections included), and that team won the round (winner inferred). Only the first time a team is down to one counts, and only
+//   if that player stays last alive for at least ClutchMinMs (chosen) before the round ends: an immediate trade is not a clutch.
 // - Ult + kill (derived): kills by the same player within 15 s of their recorded ultimate event (one per shown ultimate marker), same round.
 //   The window is chosen; ultimate durations are not recorded.
 // - Headshot streak: 3 or more of a player's kills in a row with the recorded headshot flag, inside one round.
+// - Wallbang: a kill whose fatal damage carries the recorded wall-penetration flag (bIsWallPenetration).
 // - Spike plant / defuse: the recorded events.
 static class MatchMoments
 {
- public const long UltimateWindowMs=15000;public const int HeadshotStreakMin=3;
+ public const long UltimateWindowMs=15000,ClutchMinMs=1000;public const int HeadshotStreakMin=3;const string RoundBasis="round bounds from recorded phase changes; phase meanings inferred";
  static readonly System.Runtime.CompilerServices.ConditionalWeakTable<MatchData,IReadOnlyList<MatchMoment>> cache=new();
  public static IReadOnlyList<MatchMoment> For(MatchData m)=>cache.GetValue(m,Find);
  public static uint KindArgb(MomentKind kind,int count)=>kind switch
  {
   MomentKind.MultiKill=>count>=5?0xFFF2C14Eu:0xFF61C5B5u,MomentKind.FirstBlood=>0xFFE57373u,MomentKind.Clutch=>0xFFD18CF0u,MomentKind.UltimateKill=>0xFF6EB6FFu,
-  MomentKind.HeadshotStreak=>0xFFC9D3DCu,MomentKind.SpikePlant=>0xFFE8B84Au,_=>0xFF4CC38Au
+  MomentKind.HeadshotStreak=>0xFFC9D3DCu,MomentKind.Wallbang=>0xFFF0965Au,MomentKind.SpikePlant=>0xFFE8B84Au,_=>0xFF4CC38Au
  };
- public static string KindLabel(MomentKind kind)=>kind switch{MomentKind.MultiKill=>"Multi-kills",MomentKind.FirstBlood=>"First bloods",MomentKind.Clutch=>"Clutches",MomentKind.UltimateKill=>"Ult + kill",MomentKind.HeadshotStreak=>"Headshot streaks",MomentKind.SpikePlant=>"Spike plants",_=>"Spike defuses"};
+ public static string KindLabel(MomentKind kind)=>kind switch{MomentKind.MultiKill=>"Multi-kills",MomentKind.FirstBlood=>"First bloods",MomentKind.Clutch=>"Clutches",MomentKind.UltimateKill=>"Ult + kill",MomentKind.HeadshotStreak=>"Headshot streaks",MomentKind.Wallbang=>"Wallbangs",MomentKind.SpikePlant=>"Spike plants",_=>"Spike defuses"};
  // "Reyna #1306" when two players share the agent, else "Reyna".
  public static string Name(MatchData m,int i)
  {
@@ -46,11 +49,11 @@ static class MatchMoments
   foreach(var r in m.Rounds)
   {
    var kills=m.Kills.Where(k=>k.TimeMs>=r.StartMs&&k.TimeMs<=r.EndMs).OrderBy(k=>k.TimeMs).ToArray();if(kills.Length==0)continue;
-   var fb=kills[0];Add(MomentKind.FirstBlood,fb.TimeMs,fb.TimeMs,fb.Killer,r.Number,1,"FB",$"{N(fb.Killer)} · first blood",$"First kill of round {r.Number}: {N(fb.Killer)} › {N(fb.Victim)} · {fb.Weapon}{(fb.Headshot?" · headshot":"")}","Recorded kill",false,2);
+   var fb=kills[0];Add(MomentKind.FirstBlood,fb.TimeMs,fb.TimeMs,fb.Killer,r.Number,1,"FB",$"{N(fb.Killer)} · first blood",$"First kill of round {r.Number}: {N(fb.Killer)} › {N(fb.Victim)} · {fb.Weapon}{(fb.Headshot?" · headshot":"")}",$"Recorded kill, the first of its round ({RoundBasis})",false,2);
    foreach(var g in kills.GroupBy(k=>k.Killer).Where(g=>g.Count()>=2))
    {
     var list=g.ToArray();var n=list.Length;var badge=n>=5?"ACE":$"{n}K";
-    Add(MomentKind.MultiKill,list[0].TimeMs,list[^1].TimeMs,g.Key,r.Number,n,badge,$"{N(g.Key)} · {(n>=5?"ACE":badge)}",$"{n} kills in {Seconds(list[^1].TimeMs-list[0].TimeMs)}, round {r.Number}: {string.Join(", ",list.Select(k=>N(k.Victim)))}","Recorded kills in one round (rounds from recorded phase changes)",false,n>=5?9:n==4?8:n==3?6:3);
+    Add(MomentKind.MultiKill,list[0].TimeMs,list[^1].TimeMs,g.Key,r.Number,n,badge,$"{N(g.Key)} · {(n>=5?"ACE":badge)}",$"{n} kills in {Seconds(list[^1].TimeMs-list[0].TimeMs)}, round {r.Number}: {string.Join(", ",list.Select(k=>N(k.Victim)))}",$"Recorded kills in one round ({RoundBasis})",false,n>=5?9:n==4?8:n==3?6:3);
    }
    foreach(var team in new[]{'A','B'})
    {
@@ -59,9 +62,10 @@ static class MatchMoments
     {
      var mates=m.Players.Where(p=>p.Team==team&&m.IsAlive(p.Index,k.TimeMs)).Select(p=>p.Index).ToArray();var foes=m.Players.Count(p=>p.Team!=team&&m.IsAlive(p.Index,k.TimeMs));
      if(mates.Length>1)continue;if(mates.Length==0||foes==0)break;
-     var lone=mates[0];var end=Math.Max(k.TimeMs,r.EndPhaseMs>0?Math.Min(r.EndPhaseMs,r.EndMs):kills[^1].TimeMs);var after=kills.Count(x=>x.TimeMs>k.TimeMs&&x.Killer==lone);var survived=m.IsAlive(lone,end-1);
+     var lone=mates[0];var end=Math.Max(k.TimeMs,r.EndPhaseMs>0?Math.Min(r.EndPhaseMs,r.EndMs):kills[^1].TimeMs);if(end-k.TimeMs<ClutchMinMs)break;
+     var after=kills.Count(x=>x.TimeMs>k.TimeMs&&x.Killer==lone);var survived=m.IsAlive(lone,end-1);
      Add(MomentKind.Clutch,k.TimeMs,end,lone,r.Number,foes,$"1v{foes}",$"{N(lone)} · 1v{foes} clutch",$"Last alive vs {foes} from {TimelineInk.Clock(k.TimeMs)} · {after} kill{(after==1?"":"s")} after · {(survived?"survived":"died")} · round won ({r.WinReasonInferred} inferred)",
-      "Derived: alive counts from recorded kills and alive intervals; round winner inferred",true,7);
+      $"Derived: alive counts from recorded kills and alive intervals; round winner inferred; last alive for {ClutchMinMs/1000} s or more (chosen)",true,7);
      break;
     }
    }
@@ -82,11 +86,17 @@ static class MatchMoments
     foreach(var part in run.GroupBy(k=>m.RoundAt(k.TimeMs)?.Number??0).Where(g=>g.Count()>=HeadshotStreakMin))
     {
      var list=part.ToArray();var whole=run.Count>list.Length?$" (part of {run.Count} in a row across rounds {m.RoundAt(run[0].TimeMs)?.Number}–{m.RoundAt(run[^1].TimeMs)?.Number})":"";
-     Add(MomentKind.HeadshotStreak,list[0].TimeMs,list[^1].TimeMs,p.Index,part.Key,list.Length,$"HS×{list.Length}",$"{N(p.Index)} · {list.Length} headshots in a row",$"{list.Length} headshot kills in a row in round {part.Key}{whole}: {string.Join(", ",list.Select(k=>N(k.Victim)))}","Recorded kills with the recorded headshot flag",false,4);
+     Add(MomentKind.HeadshotStreak,list[0].TimeMs,list[^1].TimeMs,p.Index,part.Key,list.Length,$"HS×{list.Length}",$"{N(p.Index)} · {list.Length} headshots in a row",$"{list.Length} headshot kills in a row in round {part.Key}{whole}: {string.Join(", ",list.Select(k=>N(k.Victim)))}",$"Recorded kills with the recorded headshot flag in one round ({RoundBasis})",false,4);
     }
     run.Clear();
    }
    foreach(var k in own){if(k.Headshot)run.Add(k);else Flush();}Flush();
+  }
+  foreach(var k in m.Kills.Where(k=>k.Wallbang))
+  {
+   var r=m.RoundAt(k.TimeMs);
+   Add(MomentKind.Wallbang,k.TimeMs,k.TimeMs,k.Killer,r?.Number??0,1,"WALL",$"{N(k.Killer)} · wallbang kill",$"{N(k.Killer)} › {N(k.Victim)} through a wall · {k.Weapon}{(k.Headshot?" · headshot":"")}{(r is null?"":$" · round {r.Number}")}",
+    "Recorded kill with the recorded wall-penetration flag on its fatal damage",false,4);
   }
   foreach(var e in m.Events.Where(e=>e.Kind is MatchEventKind.SpikePlant or MatchEventKind.SpikeDefuse))
   {
