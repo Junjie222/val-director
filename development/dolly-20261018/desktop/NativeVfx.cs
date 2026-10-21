@@ -619,8 +619,8 @@ internal sealed class NativeVfx
      var (aw,ah,apx)=Decode(alphaFile);key+="+"+alphaFile+(polar?"+polar":"");
      // An opacity mask finer than the colour texture (the generic parents' 8x8 white Emissive_Base under an Alpha_Base lightning, wind,
      // ray or gas mask; --verify-native-vfx lists them) is composed at the mask's resolution, the colour resampled bilinearly. Composing at the
-     // colour's size kept 64 point samples of the mask: Sova's shock-dart ElectricTrail lightning became a soft band, which HDR coverage
-     // (its native particle colour peaks at 18057) then drew as an opaque white slab. MVM_VFX_FULL_MASK_OFF=1 restores the old size.
+     // colour's size kept 64 point samples of the mask: Sova's shock-dart ElectricTrail lightning became a soft band. Every agent's
+     // materials with such a mask change (25 in rey4). MVM_VFX_FULL_MASK_OFF=1 restores the old size.
      if(fullMask&&!polar&&(long)aw*ah>(long)w*h){px=Resample(px,w,h,aw,ah);w=aw;h=ah;key+="+full";}
      // Alpha_PolarCoord samples the alpha input at (angle, radius) about the UV centre: a radial gradient becomes a ring.
      if(polar&&(w<64||h<64)){w=h=128;px=new byte[w*h*4];for(var i=0;i<px.Length;i++)px[i]=255;}
