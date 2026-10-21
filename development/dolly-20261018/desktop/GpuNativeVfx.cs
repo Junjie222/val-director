@@ -12,10 +12,11 @@ sealed partial class GpuWorldRenderer
  internal static bool NativeVfxEnabled=>NativeVfxScene.Enabled;
  // HDR coverage (FX mode 5): raster translucency is tonemapped per fragment and blended after, so a native emission brighter than display
  // white could add at most its opacity (Reyna's Empress eye trails, colorB (40, 9, 80) at 0.2 opacity, drew invisibly). In the HDR scene
- // blend UE performs before tonemapping such an emission saturates. Fragments brighter than white (peak channel after exposure) extend
- // their coverage, premultiplied: colour = tonemap(E) x min(1, opacity x peak) over the scene x (1 - opacity); at or below white this
- // equals the old blend. Only parts whose emission exceeds 1 use it, so every other part draws exactly as before. A blending
- // approximation, not the engine's pipeline. MVM_VFX_HDR_COVERAGE_OFF=1 restores the old blend for all parts.
+ // blend UE performs before tonemapping such an emission saturates. A fragment brighter than white (peak channel after exposure) turns
+ // its overflow into coverage, premultiplied over the scene x (1 - opacity): colour = tonemap(E / peak) x opacity x peak until that
+ // reaches full coverage, then tonemap(E x opacity); at or below white this equals the old blend, and both branches meet at
+ // opacity x peak = 1. Only parts whose emission exceeds 1 use it, so every other part draws exactly as before. A blending
+ // approximation without bloom, not the engine's pipeline. MVM_VFX_HDR_COVERAGE_OFF=1 restores the old blend for all parts.
  internal const int FxHdrCoverage=5;
  static bool HdrCoverage(NativeVfxScene.Part part)=>Math.Max(part.Emission.X,Math.Max(part.Emission.Y,part.Emission.Z))>1&&Environment.GetEnvironmentVariable("MVM_VFX_HDR_COVERAGE_OFF")!="1";
  GpuMaterial NativeVfxMaterial(NativeVfxScene.Part part)
@@ -40,9 +41,13 @@ sealed partial class GpuWorldRenderer
   try
   {
    translucentPass=false;foreach(var part in parts.Where(p=>p.Lit))DrawMesh(NativeVfxMeshFor(part));
-   translucentPass=true;foreach(var part in parts.Where(p=>!p.Lit)){if(part.ReverseDepth)GL.DepthFunc(DepthFunction.Greater);try{DrawMesh(NativeVfxMeshFor(part));}finally{if(part.ReverseDepth)GL.DepthFunc(DepthFunction.Lequal);}}
+   // Translucent effect parts leave the frame's alpha as the scene wrote it (opaque): their RGB blend is unchanged, but writing
+   // src.a x src.a + dst.a x (1 - src.a) left exported PNG frames partly transparent wherever an effect drew (most of Reyna's Dismiss
+   // view). MVM_VFX_ALPHA_WRITE=1 restores the old alpha writes.
+   translucentPass=true;if(Environment.GetEnvironmentVariable("MVM_VFX_ALPHA_WRITE")!="1")GL.ColorMask(true,true,true,false);
+   foreach(var part in parts.Where(p=>!p.Lit)){if(part.ReverseDepth)GL.DepthFunc(DepthFunction.Greater);try{DrawMesh(NativeVfxMeshFor(part));}finally{if(part.ReverseDepth)GL.DepthFunc(DepthFunction.Lequal);}}
   }
-  finally{translucentPass=wasTranslucent;GL.DepthMask(true);ResetDrawState();}
+  finally{translucentPass=wasTranslucent;GL.ColorMask(true,true,true,true);GL.DepthMask(true);ResetDrawState();}
  }
  internal void DrawNativeVfx(ReplayFrame frame)
  {
