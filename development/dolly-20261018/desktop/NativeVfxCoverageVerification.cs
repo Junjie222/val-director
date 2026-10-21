@@ -257,6 +257,19 @@ static class NativeVfxCoverageVerification
    "Recorded FlipBook materials: Gekko's reclaim goo top sheet (AnimPhase in slot 1, Rows/Columns 3x3, its UV sheet rather than the matcap), the goo bottom and Mosh burst sheets (slot 0, 4x4 inferred); a material without FlipBook has none");
   require(burstFrames.Count>=20&&burstFrames.All(x=>x.Columns==4&&x.Frame==Math.Clamp((int)Math.Floor(x.Phase*16),0,15)&&Math.Abs(x.Phase-.99*x.Rel)<1e-9)&&burstFrames.Min(x=>x.Frame)==0&&burstFrames.Max(x=>x.Frame)>=14&&(ownSubParticle is null||ownSubParticle.Columns==2&&ownSubParticle.Rows==2),
    "Mosh burst sprites step through their 16 sheet images by AnimPhase (0 -> 0.99 over life, image floor(phase x 16)); an emitter with its own sub-images keeps them");
+  // (aa) EventGenerator -> EventReceiverSpawn: death events spawn SpawnCount particles where each generator particle died (inheriting a
+  // scaled velocity), spawn events every Frequency-th spawn, names and types filter, nothing before the events
+  var generator=Emitter("Gen",Life(1)+","+Module("Location","\"StartLocation\":"+Const(10,0,0))+","+Module("Velocity","\"StartVelocity\":"+Const(0,0,100))+","+
+   Module("EventGenerator","\"Events\":[{\"Type\":\"EParticleEventType::EPET_Death\",\"Frequency\":0,\"CustomName\":\"Pop\"},{\"Type\":\"EParticleEventType::EPET_Spawn\",\"Frequency\":2,\"CustomName\":\"Born\"}]"),burst:3);
+  var onDeath=Emitter("OnDeath",Life(2)+","+Module("EventReceiverSpawn","\"EventGeneratorType\":\"EParticleEventType::EPET_Death\",\"EventName\":\"Pop\",\"SpawnCount\":"+Const(2)+",\"bInheritVelocity\":true,\"InheritVelocityScale\":"+Const(.5,.5,.5)),burst:0);
+  var onSpawn=Emitter("OnSpawn",Life(2)+","+Module("EventReceiverSpawn","\"EventName\":\"Born\",\"SpawnCount\":"+Const(1)),burst:0);
+  var wrongName=Emitter("WrongName",Life(2)+","+Module("EventReceiverSpawn","\"EventName\":\"Other\",\"SpawnCount\":"+Const(1)),burst:0);
+  var eventSystem=Sys(generator,onDeath,onSpawn,wrongName);var early=At(eventSystem,.5);var late=At(eventSystem,1.5);At(eventSystem,.2);var lateAgain=At(eventSystem,1.5);
+  List<NativeVfx.Particle> Of(List<NativeVfx.Particle> ps,string name)=>ps.Where(q=>q.Emitter.Name==name).ToList();
+  results["EventReceiverSpawn"]=new{Early=new{Generator=Of(early,"Gen").Count,OnDeath=Of(early,"OnDeath").Count,OnSpawn=Of(early,"OnSpawn").Count},Late=new{Generator=Of(late,"Gen").Count,OnDeath=Of(late,"OnDeath").Select(q=>q.Position).ToArray(),OnSpawn=Of(late,"OnSpawn").Select(q=>q.Position).ToArray(),WrongName=Of(late,"WrongName").Count}};
+  require(Of(early,"Gen").Count==3&&Of(early,"OnDeath").Count==0&&Of(early,"OnSpawn").Count==1&&Of(late,"Gen").Count==0&&Of(late,"OnDeath").Count==6&&Of(late,"OnDeath").All(q=>(q.Position-new Point3D(10,0,125)).Length<1e-3&&Math.Abs(q.Velocity.Z-50)<1e-6)
+   &&Of(late,"OnSpawn").Count==1&&(Of(late,"OnSpawn")[0].Position-new Point3D(10,0,0)).Length<1e-9&&Of(late,"WrongName").Count==0&&late.Select(q=>q.Position).SequenceEqual(lateAgain.Select(q=>q.Position)),
+   "EventReceiverSpawn: three generator deaths at (10,0,100) spawn 2 particles each that inherit half the 100 cm/s (z 125 half a second later), the every-2nd spawn event spawns one at the spawn point, another event name spawns nothing, none before the events, re-seeking repeats them");
   // (n) survey: every module type of every enabled emitter in the systems recorded actors and owner effects use, weighted by recorded
   // systems and instances; and every emitter that is not drawn, with the reason
   var recorded=new Dictionary<string,int>(StringComparer.Ordinal);
@@ -286,7 +299,7 @@ static class NativeVfxCoverageVerification
     foreach(var type in e.Modules.Select(m=>NativeVfx.Text(m,"type")??"").Distinct())
     {
      var baseType=type.EndsWith("_Seeded",StringComparison.Ordinal)?type[..^7]:type;
-     var status=NativeVfx.EvaluatedModules.Contains(baseType)?"evaluated":NativeVfx.MaterialFedModules.TryGetValue(baseType,out var fed)?"evaluated, material-fed: "+fed:NativeVfx.NoEffectModules.TryGetValue(baseType,out var why)?"no effect here: "+why:baseType=="ParticleModuleEventGenerator"&&!receivers?"no effect here: no event receiver in the system":"not translated";
+     var status=NativeVfx.EvaluatedModules.Contains(baseType)?"evaluated":NativeVfx.MaterialFedModules.TryGetValue(baseType,out var fed)?"evaluated, material-fed: "+fed:NativeVfx.NoEffectModules.TryGetValue(baseType,out var why)?"no effect here: "+why:baseType=="ParticleModuleEventGenerator"?(receivers?"evaluated (spawn and death events)":"no effect here: no event receiver in the system"):"not translated";
      if(!table.TryGetValue(type,out var row))row=(status,new HashSet<string>(StringComparer.Ordinal),0,0);row.Systems.Add(path);table[type]=(status,row.Systems,row.Emitters+1,row.Instances+instances);
     }
     // dynamic parameters: which slots the translated material reads (a FlipBook phase) and which only the unexported graph reads
