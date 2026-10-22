@@ -130,7 +130,9 @@ internal sealed partial class NativeVfx
  // white or 0.9125 grey, ColorSwitch 0 -> 1 -> 0 over life): the goo's hue is chosen inside the unexported graph, so the translation is a
  // grey silhouette (drawn, metre-sized dark grey shapes trailed Thrash). Not drawn. An emitter that feeds a hue keeps drawing (Wingman's
  // yellow bubble trail on Aggrobot_simple_bubbles, ColorSwitch 1).
- internal bool GraphColour(Emitter e)=>InAuditContext&&SurfaceFor(e.Material) is { } s&&s.Key.Contains("+audit-matcap:",StringComparison.Ordinal)&&Math.Abs(s.Tint.X-s.Tint.Y)<1e-6&&Math.Abs(s.Tint.Y-s.Tint.Z)<1e-6&&DynamicNames(e.Material)?.Contains("ColorSwitch",StringComparer.Ordinal)==true&&NeutralColour(e);
+ internal bool GraphColour(Emitter e)=>InAuditContext&&graphColour.GetValue(e,x=>new(GraphColourOf(x))).Value;
+ readonly ConditionalWeakTable<Emitter,StrongBox<bool>> graphColour=new();
+ bool GraphColourOf(Emitter e)=>SurfaceFor(e.Material) is { } s&&s.Key.Contains("+audit-matcap:",StringComparison.Ordinal)&&Math.Abs(s.Tint.X-s.Tint.Y)<1e-6&&Math.Abs(s.Tint.Y-s.Tint.Z)<1e-6&&DynamicNames(e.Material)?.Contains("ColorSwitch",StringComparer.Ordinal)==true&&NeutralColour(e);
  // ParticleModuleTeamColor (Riot): the TeamColor material parameter it writes per particle, BaseColor for the owner's team and
  // DefaultEnemyColor for the other team (colour-blind variants are not applied).
  internal sealed record TeamColors(Vector3D Ally,Vector3D Enemy);

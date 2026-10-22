@@ -537,6 +537,12 @@ internal sealed partial class NativeVfx
    // Static switches named <Input>_aToggle (the generic VFX parents) turn a texture input on or off: a disabled input never contributes.
    var switches=Field(m,"switches");bool Switch(string name,bool fallback)=>switches.ValueKind==JsonValueKind.Object&&switches.TryGetProperty(name,out var v)&&v.ValueKind is JsonValueKind.True or JsonValueKind.False?v.GetBoolean():fallback;
    all=all.Where(t=>Switch(t.Name.Split('_')[0]+"_aToggle",true)).ToList();var polar=Switch("Alpha_PolarCoord",false);
+   // audit: a wind-vortex alpha (Jett's smoke-ball sweep cards: the generic graph's Alpha_Vortex_aToggle on 2_WindVortex_MI, or the dedicated
+   // 2_WindVortex_MI_V2 graph) is sampled in polar coordinates twisted by Alpha_Vortex_Twist turns per unit radius, and the V2 graph's
+   // Radial/Density fade it out at the card's inscribed circle. Drawn flat, the 7.5 m sweep card was a hard-edged band across the view.
+   // The polar/twist/fade wiring is inferred from the parameter and graph names; the values are native.
+   var vortex=audit&&Scalar(m,"Alpha_Vortex_Twist") is { } twist&&(Switch("Alpha_Vortex_aToggle",false)||Field(m,"chain").ValueKind==JsonValueKind.Array&&m.GetProperty("chain").EnumerateArray().Skip(1).Any(c=>Text(c,"path")?.Contains("Vortex",StringComparison.Ordinal)==true))?twist:(double?)null;
+   var vortexRadial=vortex is not null?Scalar(m,"Radial"):null;var vortexDensity=Scalar(m,"Density")??1;if(vortex is not null)polar=true;
    var own=all.Where(t=>!t.Name.StartsWith("__referenced__",StringComparison.Ordinal)).ToList();var pool=own.Count>0?own:all;
    string[] prefer=unlit?["Emissive","Diffuse","Albedo","BaseColor","Base Color","Color","Texture","Tex","Glow","Shape","Mask"]:["Albedo","BaseColor","Base Color","Diffuse","Texture","Tex","Color","Emissive","Mask"];
    // audit: vertex-animation data (VAT position/normal textures, e.g. Clove's butterflies) is never a colour, and when every instance
@@ -587,7 +593,7 @@ internal sealed partial class NativeVfx
     var ownAlpha=audit&&!opaqueAlpha&&Switch(c.Name.Split('_')[0]+"_Base_32Bit",false);
     if(!opaqueBlend&&!ownAlphaWins&&alpha is { } at&&Text(at.Value,"file") is { } alphaFile)
     {
-     var (aw,ah,apx)=Decode(alphaFile);key+="+"+alphaFile+(polar?"+polar":"")+(ownAlpha?"+own":"");
+     var (aw,ah,apx)=Decode(alphaFile);key+="+"+alphaFile+(polar?"+polar":"")+(ownAlpha?"+own":"")+(vortex is { } vk?"+vortex:"+vk.ToString(CultureInfo.InvariantCulture)+(vortexRadial is { } vr?":"+vr.ToString(CultureInfo.InvariantCulture)+":"+vortexDensity.ToString(CultureInfo.InvariantCulture):""):"");
      // Alpha_PolarCoord samples the alpha input at (angle, radius) about the UV centre: a radial gradient becomes a ring. A tiny
      // (<= 4 texel) gradient lookup is sampled bilinearly as the GPU would, and when the instance clamps it (Alpha_ScaleV_Clamp) its
      // radius coordinate takes Alpha_ScaleV/Alpha_OffsetV (a static remap; unclamped remaps are left out because dynamic parameters
@@ -600,9 +606,10 @@ internal sealed partial class NativeVfx
       int ax=x*aw/w,ay=y*ah/h;double a;
       if(polar)
       {
-       var dx=(x+.5)/w-.5;var dy=(y+.5)/h-.5;var u=(Math.Atan2(dy,dx)/(2*Math.PI)+1)%1;var r=Math.Min(.999,Math.Sqrt(dx*dx+dy*dy)*2)*scaleV+offsetV;if(clampV)r=Math.Clamp(r,0,.999);r=(r%1+1)%1;
+       var dx=(x+.5)/w-.5;var dy=(y+.5)/h-.5;var u=(Math.Atan2(dy,dx)/(2*Math.PI)+1)%1;var r=Math.Min(.999,Math.Sqrt(dx*dx+dy*dy)*2)*scaleV+offsetV;if(clampV)r=Math.Clamp(r,0,.999);r=(r%1+1)%1;if(vortex is { } tw)u=((u+tw*r)%1+1)%1;
        if(tiny){var fx=u*aw-.5;var fy=r*ah-.5;var x0=(int)Math.Floor(fx);var y0=(int)Math.Floor(fy);var tx=fx-x0;var ty=fy-y0;a=(Lum(x0,y0)*(1-tx)+Lum(x0+1,y0)*tx)*(1-ty)+(Lum(x0,y0+1)*(1-tx)+Lum(x0+1,y0+1)*tx)*ty;}
        else a=Lum(Math.Min(aw-1,(int)(u*aw)),Math.Min(ah-1,(int)(r*ah)));
+       if(vortexRadial is { } radial)a*=Math.Pow(Math.Clamp(1-Math.Sqrt(dx*dx+dy*dy)/Math.Max(.01,radial),0,1),Math.Max(.05,vortexDensity));
       }
       else a=Lum(ax,ay);
       var k=(y*w+x)*4+3;px[k]=(byte)Math.Round(ownAlpha?px[k]*a/255:a);
