@@ -669,7 +669,7 @@ sealed partial class GpuWorldRenderer
  public void TraceSample(ReplayFrame frame,int maxBounces=5,CompositionSettings? composition=null)
  {
   var sampleClock=Stopwatch.StartNew();
-  var lens=composition??RenderSettings.Composition;
+  var lens=composition??RenderSettings.CompositionAt(frame.TimeMs);
   if(TraceSamplesDone==0){traceAdaptiveSampling=lens.AdaptiveSampling&&Environment.GetEnvironmentVariable("MVM_TRACE_ADAPTIVE_OFF")!="1";traceNoiseThreshold=lens.NoiseThreshold;traceMinimumSamples=Math.Max(16,lens.MinimumSamples);}
   if(TraceConverged)return;
   if(traceAdaptiveSampling&&(adaptiveTraceProgram==0||traceStatisticsProgram==0))
