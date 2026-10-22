@@ -232,8 +232,8 @@ sealed class StudioWindow : Window
   if(feelAt.Active&&presented.Pov!=PovKind.None){presented=feel.Apply(presented,who,feelAt,out var e);feelResult=e;}
   return presented;
  }
- // POV feel settings (project field PovFeel: the non-default channels). FeelAt is the per-time hook: every channel is one scalar that a key
- // track can interpolate (PovFeelSettings.Lerp); without keys it is the project's settings at every time.
+ // POV feel settings (project field PovFeel: the non-default channels). FeelAt is the per-time hook for a future key track (the channels are
+ // scalars, PovFeelSettings.Lerp); no key track exists yet, so it returns the project's settings at every time.
  internal PovFeelSettings FeelSettings{get{if(!ReferenceEquals(feelSource,project.PovFeel)){feelSettings=PovFeelSettings.FromStored(project.PovFeel);feelSource=project.PovFeel;}return feelSettings;}}
  internal PovFeelSettings FeelAt(long t)=>FeelSettings;
  internal PovFeelPanel FeelPanel=>feelPanel;internal PivotMarker PivotMarkerForChecks=>pivotMarker;internal PovFeel FeelForChecks=>feel;internal PovFeel.Components? LastFeel=>lastFeel;

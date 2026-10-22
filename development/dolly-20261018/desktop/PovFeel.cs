@@ -74,7 +74,7 @@ internal static class PovFeelModels
  }
 }
 
-// POV feel settings: one flat table of named scalars (so a keyframe system can interpolate them; Lerp below), each with a range and a
+// POV feel settings: one flat table of named scalars (so a future key track can interpolate them, Lerp below; none drives them yet), each with a range and a
 // native default. Stored in the project as the non-default entries only; a project that never touched them has no field at all.
 internal sealed class PovFeelSettings:IEquatable<PovFeelSettings>
 {
@@ -112,7 +112,8 @@ internal sealed class PovFeelSettings:IEquatable<PovFeelSettings>
  public bool Equals(PovFeelSettings? other)=>other is not null&&values.AsSpan().SequenceEqual(other.values);
  public override bool Equals(object? obj)=>Equals(obj as PovFeelSettings);
  public override int GetHashCode(){var h=new HashCode();foreach(var v in values)h.Add(v);return h.ToHashCode();}
- // Keyframe interpolation: linear on every scalar, stepped settings (seed, weapon follows, hand) switch at the midpoint.
+ // Interpolation for a future key track (not called by the studio yet): linear on every scalar, stepped settings (seed, weapon follows,
+ // hand, enabled) switch at the midpoint.
  internal static PovFeelSettings Lerp(PovFeelSettings a,PovFeelSettings b,double t){t=Math.Clamp(t,0,1);var v=new double[a.values.Length];for(var i=0;i<v.Length;i++)v[i]=Parameters[i].Stepped?(t<.5?a.values[i]:b.values[i]):a.values[i]+(b.values[i]-a.values[i])*t;return new(v);}
  internal SortedDictionary<string,double>? ToStored(){var d=new SortedDictionary<string,double>(StringComparer.Ordinal);for(var i=0;i<values.Length;i++)if(values[i]!=Parameters[i].Default)d[Parameters[i].Name]=values[i];return d.Count==0?null:d;}
  internal static PovFeelSettings FromStored(IReadOnlyDictionary<string,double>? stored)
@@ -132,8 +133,6 @@ internal sealed class PovFeelSettings:IEquatable<PovFeelSettings>
  // Enabled is the bypass (rebindable toggle): off shows the native look while keeping every other setting.
  internal bool Enabled=>values[Enable]>=.5;
  internal bool Active=>Enabled&&!IsDefault;
-
- internal bool CameraActive=>HandheldAmount>0||ViewKick!=1||ExtraKick>0&&CameraShare>0;
 }
 
 // POV feel (Player camera Properties: Motion / Weapon / Viewmodel). Authored presentation layered on top of the recorded POV and the

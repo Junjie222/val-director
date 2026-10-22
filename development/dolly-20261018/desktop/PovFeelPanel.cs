@@ -57,7 +57,7 @@ sealed class PovFeelPanel
   Field(walkPage,"Sway","PovWalkSway",PovFeelSettings.WSway,100,0,"%","Position part of the bob (side to side, step dip)");
   Field(walkPage,"Tilt","PovWalkTilt",PovFeelSettings.WTilt,100,0,"%","Rotation part of the bob (roll, nod, yaw)");
   Field(walkPage,"Cadence","PovWalkCadence",PovFeelSettings.WCadence,100,0,"%","Bob cycles per stride of the reconstructed gait: 100% = one per stride");
-  Field(walkPage,"Step sync","PovWalkStepSync",PovFeelSettings.WSync,100,0,"%","100%: the bob follows the reconstructed (inferred) stride phase, the clock the native run animation plays on. 0%: a steady 1.8 Hz walk clock");
+  Field(walkPage,"Step sync","PovWalkStepSync",PovFeelSettings.WSync,100,0,"%","100%: the bob follows the reconstructed (inferred) stride phase, the clock the studio plays the native run clip on. 0%: a steady 1.8 Hz walk clock");
   Field(lookPage,"Amount","PovLookAmount",PovFeelSettings.LAmount,100,0,"%","Look sway strength (0 = off): the weapon trails the recorded view-angle motion");
   Field(lookPage,"Sway","PovLookSway",PovFeelSettings.LSway,100,0,"%","Position part of the sway (the weapon shifts against the turn)");
   Field(lookPage,"Tilt","PovLookTilt",PovFeelSettings.LTilt,100,0,"%","Rotation part of the sway (the muzzle lags and rolls into the turn)");
