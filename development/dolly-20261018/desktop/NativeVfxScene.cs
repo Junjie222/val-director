@@ -291,7 +291,12 @@ internal static partial class NativeVfxScene
  {
   var e=p.Emitter;var td=NativeVfx.Field(e.TypeData,"properties");var basis=emitter;basis.OffsetX=basis.OffsetY=basis.OffsetZ=0;
   bool Flag(string name)=>td.ValueKind==System.Text.Json.JsonValueKind.Object&&td.TryGetProperty(name,out var v)&&v.ValueKind==System.Text.Json.JsonValueKind.True;
-  if(!Flag("bCameraFacing")){var orient=Trs(default,p.MeshRotationDeg,new(1,1,1));orient.Append(basis);return orient;}
+  if(!Flag("bCameraFacing"))
+  {
+   // AddSystem already applies ScaleOf(emitter) to particle size. Retain the emitter rotation/relative shape only, as before the coverage merge.
+   var scale=ScaleOf(basis);if(scale>1e-9)basis.Scale(new Vector3D(1/scale,1/scale,1/scale));
+   var orient=Trs(default,p.MeshRotationDeg,new(1,1,1));orient.Append(basis);return orient;
+  }
   var toCamera=Flag("bFaceCameraDirectionRatherThanPosition")?-view.Forward:view.Eye-center;if(toCamera.LengthSquared<1e-12)toCamera=new(1,0,0);toCamera.Normalize();
   var option=NativeVfx.Text(td,"CameraFacingOption")??"XAxisFacing_NoUp";var roll=p.MeshRotationDeg.Z+(Flag("bApplyParticleRotationAsSpin")?p.Rotation*180/Math.PI:0);
   static Vector3D Unit(Vector3D v){v.Normalize();return v;}

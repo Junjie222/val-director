@@ -197,6 +197,10 @@ static class NativeVfxCoverageVerification
    "Camera-facing mesh particles: XAxisFacing_ZUp/NegativeYUp turn X toward the camera with Z/-Y up, bFaceCameraDirectionRatherThanPosition faces against the view direction, VelocityAligned keeps X on the velocity and LockedAxis on the lock axis with the named axis toward (negative: away from) the camera");
   require(Same3(spinning.X,toCam)&&Same3(spinning.Y,new(0,0,-1))&&Same3(unspun.Z,new(0,0,1))&&Same3(noUp.X,new(0,0,1))&&Same3(noUp.Y,new(0,1,0))&&Same3(new(flatX.M11,flatX.M12,flatX.M13),new(0,1,0)),
    "Camera-facing mesh particles: bApplyParticleRotationAsSpin rolls about X by the sprite rotation (ignored without it), XAxisFacing_NoUp takes the shortest turn, non-facing meshes keep their MeshRotation");
+  var scaledEmitter=Matrix3D.Identity;scaledEmitter.Scale(new(1.2,1.2,1.2));scaledEmitter.Rotate(new Quaternion(new Vector3D(0,0,1),-180));
+  var scaledOrientation=NativeVfxScene.MeshOrientation(flat,scaledEmitter,at,cam);var axisLengths=new[]{new Vector3D(scaledOrientation.M11,scaledOrientation.M12,scaledOrientation.M13).Length,new Vector3D(scaledOrientation.M21,scaledOrientation.M22,scaledOrientation.M23).Length,new Vector3D(scaledOrientation.M31,scaledOrientation.M32,scaledOrientation.M33).Length};
+  results["MeshEmitterScale"]=new{EmitterUniformScale=1.2,OrientationAxisLengths=axisLengths};
+  require(axisLengths.All(n=>Math.Abs(n-1)<1e-9),"Non-facing mesh orientation removes emitter scale already applied to particle size, preserving Sova's native 1.2 component scale exactly once");
   // (q) MaxDrawCount: sprite/mesh emitters draw at most that many particles (UE defaults: bUseMaxDrawCount true, 500)
   var drawLimited=At(Sys(Emitter("Limit",Life(0),burst:5,extra:"\"MaxDrawCount\":2")),1);var undrawn=NativeVfxScene.Undrawn(drawLimited);
   var unlimited=Sys(Emitter("Unlimited",Life(0),extra:"\"MaxDrawCount\":2,\"bUseMaxDrawCount\":false")).Emitters[0];var plain=Sys(Emitter("Plain",Life(0))).Emitters[0];

@@ -916,7 +916,7 @@ sealed class StudioWindow : Window
    var weapon=stillTab==1&&frame.FirstPersonWeapon;byte[] pixels;gpu.AuthoredCamera=!weapon&&stillTab==0;
    if(lookPreview is { } preview)await preview.CancelAndWaitAsync();
    PassFrame? stillPasses=null;
-   if(!RenderSettings.Passes.IsEmpty){progressOverlay.Report(0,1,RenderSettings.PathTraced?"Sample":"Frame",watch.Elapsed,null,null,0,0);stillPasses=await gpu.CapturePassesAsync(frame,w,h,RenderSettings.Passes,renderCts!.Token,weapon,RenderSettings.PathTraced?n=>Dispatcher.BeginInvoke(()=>progressOverlay.Report(n,spp,"Sample",watch.Elapsed,Remaining(watch.Elapsed,n,spp),null,0,0)):null,preserveExposure:info.Depth!=FrameDepth.Display8);}
+   if(!RenderSettings.Passes.IsEmpty){progressOverlay.Report(0,1,RenderSettings.PathTraced?"Sample":"Frame",watch.Elapsed,null,null,0,0);stillPasses=await gpu.CapturePassesAsync(frame,w,h,RenderSettings.Passes,renderCts!.Token,weapon,RenderSettings.PathTraced?n=>Dispatcher.BeginInvoke(()=>progressOverlay.Report(n,spp,"Sample",watch.Elapsed,Remaining(watch.Elapsed,n,spp),null,0,0)):null,preserveExposure:SidecarsPreserveExposure(info.Depth));}
    if(info.Depth!=FrameDepth.Display8)
    {
     Action<int>? sampled=RenderSettings.PathTraced?n=>Dispatcher.BeginInvoke(()=>progressOverlay.Report(n,spp,"Sample",watch.Elapsed,Remaining(watch.Elapsed,n,spp),null,0,0)):null;if(!RenderSettings.PathTraced)progressOverlay.Report(0,1,"Frame",watch.Elapsed,null,null,0,0);
@@ -967,7 +967,7 @@ sealed class StudioWindow : Window
    {
     renderCts!.Token.ThrowIfCancellationRequested();var index=i;var t=times[i];var frame=authored?clip.SeekWorld(match,t) with{Camera=editor.PathPose(t)??freePose,FirstPersonWeapon=false}:PovFrame(who,t);
     Action<int>? sampled=traced?n=>Dispatcher.BeginInvoke(()=>progressOverlay.Hint=SampleHint(index,times.Length,n,Math.Max(1,samples),watch.Elapsed)):null;byte[] px;int pw=w,ph=h;
-    PassFrame? pf=null;if(passWriter is not null){pf=await gpu.CapturePassesAsync(frame,w,h,passes,renderCts.Token,!authored&&frame.FirstPersonWeapon,sampled,animation.Sample(settings,t),preserveExposure:info.Depth!=FrameDepth.Display8);await passWriter.WriteFrameAsync(i,t,pf,EncodePng,renderCts.Token);}
+    PassFrame? pf=null;if(passWriter is not null){pf=await gpu.CapturePassesAsync(frame,w,h,passes,renderCts.Token,!authored&&frame.FirstPersonWeapon,sampled,animation.Sample(settings,t),preserveExposure:SidecarsPreserveExposure(info.Depth));await passWriter.WriteFrameAsync(i,t,pf,EncodePng,renderCts.Token);}
     if(info.Depth==FrameDepth.Display8)
     {
      px=pf is not null?(byte[])pf.Layers[RenderLayer.Everything].Beauty!.Clone():await gpu.CaptureExportFrameAsync(frame,w,h,renderCts.Token,includeFirstPersonOverlay:!authored&&frame.FirstPersonWeapon,sampleProgress:sampled,composition:animation.Sample(settings,t));
@@ -1066,6 +1066,7 @@ sealed class StudioWindow : Window
  System.Text.Json.Nodes.JsonNode SmoothProof(){var s=SmoothSettings;return JsonSerializer.SerializeToNode(new{Kind="smoothed_presentation_of_recorded_view_angles",s.Tightness,KernelSigmaMs=s.SigmaMs,s.Stabilization,StrafeTiltDeg=s.StrafeTiltDeg,s.TrueAimCrosshair,Note=SmoothView.Note,AimOffset="Recorded aim (unsmoothed presented camera centre) projected into the shown camera, whole pixels from the frame centre, x right, y down; null = not smoothed at that frame or off-frame"})!;}
  void WriteProof(string path,System.Text.Json.Nodes.JsonNode node)=>SceneObjectProof.Write(path,node,RenderSettings.Composition.Objects,RenderSettings.Composition.Objects is {Count:>0}?sceneKeys.Export():null);
  static string Format(TimeSpan t)=>RenderSettings.Duration(t.TotalSeconds);
+ internal static bool SidecarsPreserveExposure(FrameDepth depth)=>depth==FrameDepth.Display16;
  static IReadOnlyList<(string Name,string Value)> ExrAttributes(long timeMs,bool traced,bool transparent)=>[("comments",(traced?"Path traced scene-linear Rec.709 radiance, exposure applied, before bloom, tonemap and grade. ":"Raster linear Rec.709, exposure applied, before bloom, tonemap and grade: shaded surfaces are scene-linear radiance; display-referred surfaces and the flat background are linearized display values, not radiance. ")+(transparent?"Alpha is sky coverage (premultiplied).":"Opaque.")),("mvmReplayMs",timeMs.ToString(System.Globalization.CultureInfo.InvariantCulture))];
  static string FormatContents(ExportFormat format,bool traced,bool transparent,VideoEncoding? encoding)=>format switch
  {

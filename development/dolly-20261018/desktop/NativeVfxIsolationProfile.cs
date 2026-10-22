@@ -25,6 +25,6 @@ static class NativeVfxIsolationProfile
  internal static bool Added(string source)=>AddedRoots.Contains(source.Split(" / ",StringSplitOptions.None)[0],StringComparer.Ordinal);
  const string Socket="/Game/Characters/Vampire/S0/Ability_E/FXC_Vampire_E_Escape_Active / Comp_FXC_HUD_Particle3_GEN_VARIABLE / /Game/Characters/Vampire/S0/VFX/Ability_E/Vampire_E_Corpse_Orb / ";
  internal static bool SocketSource(string source)=>new[]{"Embers","ParticleSpriteEmitter_3","ParticleSpriteEmitter_13","ParticleSpriteEmitter_20"}.Any(e=>source==Socket+e);
- // EqP7 adds the native Dismiss arms: only geometry/depth-shading may move at these four emitter/socket bindings.
- internal static bool SocketOnly(string source,JsonElement before,JsonElement after)=>SocketSource(source)&&new[]{"Count","Surface","Keys"}.All(k=>before.GetProperty(k).GetRawText()==after.GetProperty(k).GetRawText());
+ // EqP7 adds the native Dismiss arms: only geometry/depth may move; emission, opacity, additive/lit/kind/source/vertex flags remain exact at these four emitter/socket bindings.
+ internal static bool SocketOnly(string source,JsonElement before,JsonElement after)=>SocketSource(source)&&new[]{"Count","ShadeInvariant","Surface","Keys"}.All(k=>before.GetProperty(k).GetRawText()==after.GetProperty(k).GetRawText());
 }

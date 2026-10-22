@@ -30,12 +30,12 @@ static class NativeVfxIsolation
  internal static string MaterialSignature(NativeVfx vfx,string material)=>SurfaceSignature(vfx,vfx.SurfaceFor(material))+"/"+SurfaceSignature(vfx,vfx.SpriteSurfaceFor(material));
  // A part's signature in three pieces, so a mismatch says what differs: geometry (vertices incl. UVs and colour slots, indices), shading
  // (emission, alpha, flags, source, depth) and the surface translation.
- sealed record PartSig(string Geometry,string Shade,string Surface,string SurfaceKey){internal string All=>Geometry+Shade+Surface;}
+ sealed record PartSig(string Geometry,string Shade,string Surface,string SurfaceKey,string ShadeInvariant){internal string All=>Geometry+Shade+Surface;}
  static PartSig PartSignature(NativeVfx vfx,NativeVfxScene.Part p,Dictionary<NativeVfx.Surface,string> surfaces)
  {
   if(!surfaces.TryGetValue(p.Surface,out var s))surfaces[p.Surface]=s=SurfaceSignature(vfx,p.Surface);
   var bytes=new byte[p.Vertices.Length*4+p.Indices.Length*4];Buffer.BlockCopy(p.Vertices,0,bytes,0,p.Vertices.Length*4);Buffer.BlockCopy(p.Indices,0,bytes,p.Vertices.Length*4,p.Indices.Length*4);
-  return new(Hex(bytes),Hex(Encoding.UTF8.GetBytes(string.Join("|",N(p.Emission.X),N(p.Emission.Y),N(p.Emission.Z),N(p.Alpha),p.Additive,p.Lit,p.Kind,p.Source,N(p.Depth),p.VertexColor))),s,p.Surface.Key);
+  return new(Hex(bytes),Hex(Encoding.UTF8.GetBytes(string.Join("|",N(p.Emission.X),N(p.Emission.Y),N(p.Emission.Z),N(p.Alpha),p.Additive,p.Lit,p.Kind,p.Source,N(p.Depth),p.VertexColor))),s,p.Surface.Key,Hex(Encoding.UTF8.GetBytes(string.Join("|",N(p.Emission.X),N(p.Emission.Y),N(p.Emission.Z),N(p.Alpha),p.Additive,p.Lit,p.Kind,p.Source,p.VertexColor))));
  }
  static bool Other(NativeVfxScene.Part p)=>!NativeVfxScene.AuditClass(p.Source.Split(' ')[0]);
  sealed record Sample(string Name,string Group,ReplayFrame Frame,bool World,bool Pov,bool Hands);
@@ -74,7 +74,7 @@ static class NativeVfxIsolation
   {
    var parts=new List<NativeVfxScene.Part>();if(s.World)parts.AddRange(NativeVfxScene.World(s.Frame).Where(Other));if(s.Pov)parts.AddRange(NativeVfxScene.Pov(s.Frame));if(s.Hands)parts.AddRange(NativeVfxScene.PovHands(s.Frame,_=>bone));
    var signatures=parts.Select(p=>(p.Source,Sig:PartSignature(vfx,p,surfaces))).ToList();string Join(IEnumerable<string> x)=>Hex(Encoding.UTF8.GetBytes(string.Join("\n",x)));
-   samples.Add(new{s.Name,s.Group,Parts=parts.Count,Hash=Join(signatures.Select(x=>x.Sig.All)),Sources=signatures.GroupBy(x=>x.Source).ToDictionary(g=>g.Key,g=>new{Count=g.Count(),Geometry=Join(g.Select(x=>x.Sig.Geometry)),Shade=Join(g.Select(x=>x.Sig.Shade)),Surface=Join(g.Select(x=>x.Sig.Surface)),Keys=g.Select(x=>x.Sig.SurfaceKey).Distinct().ToArray()})});
+   samples.Add(new{s.Name,s.Group,Parts=parts.Count,Hash=Join(signatures.Select(x=>x.Sig.All)),Sources=signatures.GroupBy(x=>x.Source).ToDictionary(g=>g.Key,g=>new{Count=g.Count(),Geometry=Join(g.Select(x=>x.Sig.Geometry)),Shade=Join(g.Select(x=>x.Sig.Shade)),ShadeInvariant=Join(g.Select(x=>x.Sig.ShadeInvariant)),Surface=Join(g.Select(x=>x.Sig.Surface)),Keys=g.Select(x=>x.Sig.SurfaceKey).Distinct().ToArray()})});
   }
   var other=vfx.MaterialReach().Other.OrderBy(m=>m,StringComparer.Ordinal).ToList();
   File.WriteAllText(file,JsonSerializer.Serialize(new{Bundle=File.Exists(Path.Combine(NativeVfx.DataDirectory,"BUNDLE-SOURCE.txt"))?File.ReadAllText(Path.Combine(NativeVfx.DataDirectory,"BUNDLE-SOURCE.txt")).Trim():Path.GetFileName(Path.GetFullPath(NativeVfx.DataDirectory).TrimEnd('\\','/')),NativeVfx.AuditOff,BuildSha256=ProjectSession.Hash(typeof(NativeVfxIsolation).Assembly.Location),Samples=samples,Materials=other.ToDictionary(m=>m,m=>MaterialSignature(vfx,m))},new JsonSerializerOptions{WriteIndented=true}));
@@ -111,7 +111,7 @@ static class NativeVfxIsolation
     var x=bs[i];var y=cs[i];foreach(var g in y.GetProperty("Sources").EnumerateObject().GroupBy(o=>AgentOf(o.Name))){var n=g.Sum(o=>o.Value.GetProperty("Count").GetInt32());var (f,p)=coverage.GetValueOrDefault(g.Key);coverage[g.Key]=(f+1,p+n);}
     if(x.GetProperty("Hash").GetString()==y.GetProperty("Hash").GetString())continue;
     var xs=x.GetProperty("Sources").EnumerateObject().ToDictionary(o=>o.Name,o=>o.Value.GetRawText());var ys=y.GetProperty("Sources").EnumerateObject().ToDictionary(o=>o.Name,o=>o.Value.GetRawText());
-    string What(string k){if(!xs.ContainsKey(k))return "only current";if(!ys.ContainsKey(k))return "only baseline";using var u=JsonDocument.Parse(xs[k]);using var v=JsonDocument.Parse(ys[k]);return string.Join(",",new[]{"Count","Geometry","Shade","Surface","Keys"}.Where(f=>u.RootElement.GetProperty(f).GetRawText()!=v.RootElement.GetProperty(f).GetRawText()));}
+    string What(string k){if(!xs.ContainsKey(k))return "only current";if(!ys.ContainsKey(k))return "only baseline";using var u=JsonDocument.Parse(xs[k]);using var v=JsonDocument.Parse(ys[k]);return string.Join(",",new[]{"Count","Geometry","Shade","ShadeInvariant","Surface","Keys"}.Where(f=>u.RootElement.GetProperty(f).GetRawText()!=v.RootElement.GetProperty(f).GetRawText()));}
     var different=xs.Keys.Union(ys.Keys).Where(k=>xs.GetValueOrDefault(k)!=ys.GetValueOrDefault(k)).ToList();
     var unexpected=new List<string>();foreach(var key in different)
     {

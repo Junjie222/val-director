@@ -1,6 +1,35 @@
 namespace ValorantMvm;
 static partial class SceneObjectsVerification
 {
+ static async Task ExrSidecarChecks(StudioWindow w,string root)
+ {
+  var quality=RenderSettings.Quality;var verdicts=new List<(bool Ok,string Label)>();
+  try
+  {
+   w.SelectTab(1);w.SeekTo(462000);var frame=w.Current!;
+   var frames=new[]{frame with{Camera=frame.Camera with{Pitch=-75}},frame with{Camera=frame.Camera with{Pitch=65}},frame with{Camera=frame.Camera with{Pitch=65}}};
+   var adapting=new CompositionSettings{AutoExposure=true,AutoExposureSpeed=2,AdaptiveSampling=false};
+   foreach(var traced in new[]{false,true})
+   {
+    RenderSettings.Quality=traced?1:0;var runs=new List<byte[][]>();var evs=new List<double?[]>();
+    foreach(var combined in new[]{false,true})
+    {
+     var pixels=new List<byte[]>();var exposure=new List<double?>();w.Gpu.BeginExposureSequence(1/30d);
+     try{foreach(var f in frames)
+     {
+      var pass=await w.Gpu.CapturePassesAsync(f,320,240,new(),CancellationToken.None,false,composition:adapting,preserveExposure:combined&&StudioWindow.SidecarsPreserveExposure(FrameDepth.SceneLinear));
+      pixels.Add(pass.Layers[RenderLayer.Everything].Beauty!);exposure.Add(w.Gpu.LastExportExposureEv);
+      if(combined)await w.Gpu.CaptureDeepFrameAsync(f,320,240,FrameDepth.SceneLinear,CancellationToken.None,false,composition:adapting);
+     }}finally{w.Gpu.EndExposureSequence();}runs.Add(pixels.ToArray());evs.Add(exposure.ToArray());
+    }
+    var changed=runs[0].Zip(runs[1]).Select(p=>Changed(p.First,p.Second)).ToArray();var mode=traced?"Traced":"Raster";
+    stats[mode+"ExrSidecarExposure"]=new{RasterPassOnlyEv=traced?null:evs[0],RasterWithExrEv=traced?null:evs[1],ChangedPixels=changed};
+    for(var i=0;i<frames.Length;i++){Save(runs[0][i],320,240,Path.Combine(root,mode.ToLowerInvariant()+"-pass-only-"+i+".png"));Save(runs[1][i],320,240,Path.Combine(root,mode.ToLowerInvariant()+"-exr-sidecar-"+i+".png"));}
+    verdicts.Add((runs[0].Zip(runs[1]).All(p=>p.First.SequenceEqual(p.Second)),mode+" EXR display sidecars advance exposure once per frame and match pass-only adaptation across a floor-to-sky cut"));
+   }
+  }finally{RenderSettings.Quality=quality;}
+  foreach(var v in verdicts)Check(v.Ok,v.Label);
+ }
  static async Task DeepLookChecks(StudioWindow w,string root)
  {
   var frame=w.Current!;var plain=new CompositionSettings();var film=plain with{GrainAmount=1,GrainSeed=31};
