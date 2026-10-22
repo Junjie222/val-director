@@ -15,7 +15,7 @@ vec3 atmRainStreaks(vec3 o,vec3 d,float tmax){
  if(uAtmWet.w<=0.0||uRainDims.x<=0)return vec3(0.0);vec3 total=vec3(0.0);vec3 axis=normalize(uAtmFall.xyz);
  vec3 lo=vec3(uRainBase)*uRainCell+uRainFrac;vec3 hi=lo+vec3(uRainDims)*uRainCell;vec3 inv=1.0/(abs(d)+1e-20)*sign(d+1e-30);vec3 t0=(lo-o)*inv,t1=(hi-o)*inv;
  float tn=max(max(min(t0.x,t1.x),min(t0.y,t1.y)),max(min(t0.z,t1.z),0.0)),tf=min(min(max(t0.x,t1.x),max(t0.y,t1.y)),min(max(t0.z,t1.z),tmax));if(tn>=tf)return total;
- vec3 sky=atmSkyBase(vec3(0.0,0.0,1.0));vec3 colour=(sky*0.85+uAtmLightColor*0.18+vec3(0.62,0.70,1.0)*uAtmFlash.w*0.6)*(0.5+0.5*uAtmWet.w);
+ vec3 sky=atmSkyBase(vec3(0.0,0.0,1.0));vec3 colour=(sky*0.85+uAtmLightColor*0.18+vec3(0.62,0.70,1.0)*uAtmFlash.w*0.6)*(0.5+0.5*uAtmWet.w)*0.45;
  vec3 q=(o+d*tn-uRainFrac)/uRainCell;ivec3 cell=ivec3(floor(q));ivec3 stp=ivec3(sign(d));vec3 next=((vec3(cell)+max(vec3(stp),0.0))*uRainCell+uRainFrac-o)*inv;vec3 delta=abs(uRainCell*inv);float tc=tn;
  for(int i=0;i<160&&tc<tf;i++){
   // The streak of this cell and of the cell above (a streak can hang into the next cell down).
@@ -36,7 +36,7 @@ vec3 atmSplashes(vec3 o,vec3 d,float tmax){
  if(uAtmFall.w<=0.0||uSplashDims.x<=0||uAtmCoverOn==0)return vec3(0.0);vec3 total=vec3(0.0);vec2 dd=d.xy;float l=length(dd);if(l<1e-4)return total;vec2 dn=dd/l;
  float range=min(tmax,uSplashRange*1.6);vec2 q=o.xy/uSplashCell;ivec2 cell=ivec2(floor(q));ivec2 stp=ivec2(sign(dn));vec2 inv=1.0/(abs(dn)+1e-20)*sign(dn+1e-30);
  vec2 next=((vec2(cell)+max(vec2(stp),0.0))*uSplashCell-o.xy)*inv;vec2 delta=abs(uSplashCell*inv);float ground=0.0;
- vec3 sky=atmSkyBase(vec3(0.0,0.0,1.0));vec3 colour=(sky*0.95+uAtmLightColor*0.25+vec3(0.62,0.70,1.0)*uAtmFlash.w*0.6);
+ vec3 sky=atmSkyBase(vec3(0.0,0.0,1.0));vec3 colour=(sky*0.95+uAtmLightColor*0.25+vec3(0.62,0.70,1.0)*uAtmFlash.w*0.6)*0.6;
  for(int i=0;i<96&&ground/l<range;i++){
   uint h=pcg(uint(cell.x)*73856093u^pcg(uint(cell.y)*19349663u+11u));float x=uAtmMotion.w/uSplashPeriod+atmRnd(h);float k=floor(x);float age=(x-k)*uSplashPeriod;uint e=pcg(h^uint(int(k))*2654435761u);
   if(age<0.13&&atmRnd(e)<uAtmFall.w*(0.30+0.50*uAtmWet.w)){

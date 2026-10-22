@@ -24,7 +24,7 @@ float atmNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(m
 float atmFbm(vec2 p){float s=0.0,a=0.5;for(int i=0;i<5;i++){s+=a*atmNoise(p);p=mat2(1.6,1.2,-1.2,1.6)*p+vec2(19.1,7.3);a*=0.5;}return s*1.0322581;}
 // Cloud cover 0..1 on the layer at a world position (cm). The pattern scales with the layer height and drifts with the wind.
 float atmCloudDensity(vec2 xy){
- if(uAtmCloud.x<=0.0)return 0.0;vec2 q=(xy-uAtmMotion.xy)/(uAtmCloud.y*1.6);
+ if(uAtmCloud.x<=0.0)return 0.0;vec2 q=(xy-uAtmMotion.xy)/(uAtmCloud.y*1.0);
  float n=atmFbm(q)*0.72+atmFbm(q*3.3+vec2(4.7,1.3))*0.28;float threshold=mix(0.74,0.32,uAtmCloud.x);float width=mix(0.012,0.17,uAtmCloud.z);
  return smoothstep(threshold-width,threshold+width,n);}
 float atmCloudShadow(vec3 p){
@@ -39,7 +39,7 @@ vec3 atmSkyBase(vec3 d){
  vec3 glow=uAtmLightColor/max(max(uAtmLightColor.r,max(uAtmLightColor.g,uAtmLightColor.b)),1e-3);
  vec3 duskHorizon=mix(vec3(0.40,0.36,0.44),vec3(1.05,0.62,0.36)*glow,toward*toward);vec3 dusk=mix(duskHorizon,vec3(0.11,0.16,0.31),pow(up,0.42));
  vec3 sky=mix(day,dusk,low);sky*=mix(1.0,0.22,smoothstep(0.0,-0.16,e)*(1.0-n));
- vec3 night=mix(vec3(0.017,0.024,0.043),vec3(0.0035,0.0065,0.017),pow(up,0.5));
+ vec3 night=mix(vec3(0.0085,0.012,0.024),vec3(0.0016,0.0028,0.0075),pow(up,0.5));
  return mix(sky,night,n);}
 vec3 atmStars(vec3 d){
  if(uAtmSky.z<=0.0||uAtmSky.y<=0.0||d.z<=0.0)return vec3(0.0);
@@ -54,7 +54,7 @@ vec3 atmMoon(vec3 d){
  float disc=1.0-smoothstep(rad-edge,rad+edge,ang);vec3 col=vec3(0.0);
  if(disc>0.0){vec3 t=normalize(cross(uAtmLight,abs(uAtmLight.z)<0.99?vec3(0.0,0.0,1.0):vec3(1.0,0.0,0.0)));vec3 b=cross(uAtmLight,t);vec2 uv=vec2(dot(d,t),dot(d,b))/max(sin(rad),1e-4);
   float rr=clamp(dot(uv,uv),0.0,1.0);float limb=0.6+0.4*sqrt(1.0-rr);float maria=0.74+0.26*smoothstep(0.35,0.65,atmFbm(uv*2.3+vec2(3.1,8.2)));col=vec3(1.0,0.97,0.90)*1.05*limb*maria*disc;}
- float glow=pow(max(c,0.0),1800.0)*0.30+pow(max(c,0.0),90.0)*0.045;return (col+vec3(0.55,0.62,0.80)*glow)*vis;}
+ float glow=pow(max(c,0.0),2400.0)*0.22+pow(max(c,0.0),420.0)*0.02;return (col+vec3(0.55,0.62,0.80)*glow)*vis;}
 vec3 atmFlashSky(vec3 d){if(uAtmFlash.w<=0.0)return vec3(0.0);float f=pow(dot(d,uAtmFlash.xyz)*0.5+0.5,6.0);return vec3(0.62,0.70,1.0)*uAtmFlash.w*(0.10+0.55*f);}
 // The cloud layer seen along a ray (premultiplied colour, coverage). Lit from above by the light through the thickness toward it.
 vec4 atmCloudLayer(vec3 o,vec3 d){

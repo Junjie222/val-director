@@ -71,7 +71,7 @@ static class AtmosphereModel
  static float SmoothF(float a,float b,float x){var t=Math.Clamp((x-a)/(b-a),0f,1f);return t*t*(3-2*t);}
  public static double CloudDensity(AtmosphereFrame a,double x,double y)
  {
-  if(a.Coverage<=0)return 0;float qx=(float)((x-a.CloudOffsetX)/(a.CloudBaseCm*1.6)),qy=(float)((y-a.CloudOffsetY)/(a.CloudBaseCm*1.6));
+  if(a.Coverage<=0)return 0;float qx=(float)((x-a.CloudOffsetX)/(a.CloudBaseCm*1.0)),qy=(float)((y-a.CloudOffsetY)/(a.CloudBaseCm*1.0));
   var n=Fbm(qx,qy)*.72f+Fbm(qx*3.3f+4.7f,qy*3.3f+1.3f)*.28f;var threshold=.74f+(.32f-.74f)*a.Coverage;var width=.012f+(.17f-.012f)*a.Softness;return SmoothF(threshold-width,threshold+width,n);
  }
  public static double CloudShadowAt(AtmosphereFrame a,double x,double y,double z)
@@ -99,7 +99,7 @@ static class AtmosphereModel
  {
   0=>LightSource(s,false) with{SunElevation=Math.Max(SceneKeyCatalog.RecordedSun().Elevation,40),SunWarmth=.05,AutoExposure=false,AutoExposureCompensation=0},
   1=>LightSource(s,false) with{SunElevation=3,SunWarmth=.85,SunIntensity=.9,SunAngularSize=1.2,SkyIntensity=.6,BakedBounce=.55,Night=.15,Clouds=true,CloudCoverage=Math.Max(s.Clouds?s.CloudCoverage:0,.42),AutoExposure=false,AutoExposureCompensation=0},
-  _=>LightSource(s,true) with{SunElevation=38,Stars=Math.Max(s.Stars,.6),AutoExposure=true,AutoExposureCompensation=-1.2}
+  _=>LightSource(s,true) with{SunElevation=38,Stars=Math.Max(s.Stars,.6),AutoExposure=true,AutoExposureCompensation=-2}
  };
  public static readonly string[] WeatherLooks=["Drizzle","Rain","Storm"];
  public static CompositionSettings WeatherLook(CompositionSettings s,int which)=>which switch

@@ -146,9 +146,11 @@ static partial class AtmosphereVerification
    // ================= stills: raster and traced
    const int Spp=128;
    async Task Pair(ReplayFrame f,CompositionSettings s,string name,string what){Shot(await R(f,s),name+"-raster",what+" (raster)");Shot(await T(f,s,Spp),name+"-traced",what+$" (path traced, {Spp} spp)");}
-   var clear=AtmosphereModel.TimeOfDay(d,0) with{Clouds=true,CloudCoverage=.12,CloudSoftness=.35};
-   await Pair(plaza,clear,"1-clear-day","Clear day: Day look, a few clouds");
-   await Pair(plaza,clouds with{CustomLighting=true,SunAzimuth=CameraMath.Wrap(SceneEnvironmentEdits.CameraAzimuth(plaza.Camera)+150),SunElevation=38,CloudShadows=1},"2-clouds-shadows","Clouds with moving cloud shadows");
+   // Ground-level shots (from higher up the path tracer also sees Pearl's backdrop meshes above the dome, which the raster fog hides).
+   var square18=await AtPose(190000,plaza.Camera with{Pitch=16});var street16=await AtPose(190000,plaza.Camera with{Pitch=8});
+   var clear=AtmosphereModel.TimeOfDay(d,0) with{SunAzimuth=CameraMath.Wrap(SceneEnvironmentEdits.CameraAzimuth(square18.Camera)+130),SunElevation=45,Clouds=true,CloudCoverage=.12,CloudSoftness=.35};
+   await Pair(square18,clear,"1-clear-day","Clear day: Day look with a few clouds");
+   await Pair(street16,clouds with{CustomLighting=true,SunAzimuth=CameraMath.Wrap(SceneEnvironmentEdits.CameraAzimuth(street16.Camera)+130),SunElevation=35,CloudCoverage=.5,CloudShadows=1},"2-clouds-shadows","Clouds with their shadows moving over the streets");
    var duskPose=await At(830000,6);var dusk=AtmosphereModel.TimeOfDay(d,1) with{SunAzimuth=CameraMath.Wrap(SceneEnvironmentEdits.CameraAzimuth(duskPose.Camera)+22)};
    await Pair(duskPose,dusk,"3-dusk","Dusk look: low warm sun toward the camera, glowing horizon");
    await Pair(nightPose,AtmosphereModel.TimeOfDay(d,2) with{SunAzimuth=CameraMath.Wrap(SceneEnvironmentEdits.CameraAzimuth(nightPose.Camera)-18),SunElevation=24},"4-moonlit-night","Moonlit night: moon light, night sky, stars, lamps kept, auto exposure");
