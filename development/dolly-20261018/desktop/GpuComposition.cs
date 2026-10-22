@@ -34,9 +34,12 @@ sealed partial class GpuWorldRenderer
  }
  // Operates on the caller's currently bound draw framebuffer. Resolve its MSAA colour before sampling, then
  // draw back into that same target. Neither scene geometry nor the depth buffer is changed.
- public void ApplyComposition(int width,int height,CompositionSettings? settings=null)
+ // Auto exposure, aberration and flare use the look-tools program (GpuLookFx.cs); without them this is the earlier pass, unchanged.
+ // `camera` lets the flare find the sun; `exposure` turns a meter grid into the exposure to use (adaptation state lives with the caller).
+ public void ApplyComposition(int width,int height,CompositionSettings? settings=null,LookFrame? look=null,CameraPose? camera=null,Func<float[],double>? exposure=null,int supersample=1)
  {
   var s=settings??RenderSettings.Composition;s.Validate();if(!s.HasImageEffects)return;if(width<=0||height<=0)throw new ArgumentOutOfRangeException(nameof(width));
+  if(s.HasLensEffects){Guarded(width,height,draw=>ApplyLensComposition(draw,width,height,s,look??LookFrame.None,camera,exposure,supersample));return;}
   GL.GetInteger(GetPName.DrawFramebufferBinding,out var draw);GL.GetInteger(GetPName.ReadFramebufferBinding,out var read);GL.GetInteger(GetPName.CurrentProgram,out var oldProgram);GL.GetInteger(GetPName.VertexArrayBinding,out var oldVao);GL.GetInteger(GetPName.ActiveTexture,out var active);var viewport=new int[4];GL.GetInteger(GetPName.Viewport,viewport);GL.ActiveTexture(TextureUnit.Texture0);GL.GetInteger(GetPName.TextureBinding2D,out var texture);
   var caps=new[]{EnableCap.DepthTest,EnableCap.CullFace,EnableCap.Blend,EnableCap.ScissorTest,EnableCap.FramebufferSrgb,EnableCap.Dither};var enabled=caps.Select(GL.IsEnabled).ToArray();
   try
