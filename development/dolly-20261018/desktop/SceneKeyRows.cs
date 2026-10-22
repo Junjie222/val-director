@@ -1,0 +1,145 @@
+using System.Globalization;
+using System.Windows;
+using System.Windows.Controls;
+
+namespace ValorantMvm;
+
+// The studio's connection to a project's scene keys: the editor, the playhead and a seek.
+sealed class SceneKeyBinding(SceneKeyEditor editor,Func<long> time,Action<long> seek)
+{
+ public SceneKeyEditor Editor=>editor;public long Time=>time();public void Seek(long t)=>seek(t);
+}
+
+// Key toggles, animated display and keyed edits for one Properties page (Scene or Look). A page shows each property's value at the
+// playhead; while a property is animated an edit keys it at the playhead ("set": it re-keys the key under the playhead, else
+// adds one) and leaves its Scene/Look value alone; other edits change the Scene/Look value as before.
+sealed class SceneKeyRows(Func<CompositionSettings> get,Action<CompositionSettings> set)
+{
+ sealed record RowRef(SceneKeyChannel Channel,KeyToggle Toggle,FrameworkElement Field,Action<KeyMark> Tint);
+ readonly List<RowRef> rows=[];SceneKeyBinding? binding;
+ // Raised after a key or Scene/Look change made from this page (the page refreshes and tells the studio).
+ public event Action? Edited;
+ public SceneKeyBinding? Binding=>binding;
+ public void Bind(SceneKeyBinding b)=>binding=b;
+ internal IEnumerable<KeyToggle> Toggles=>rows.Select(r=>r.Toggle);
+ internal KeyToggle ToggleForChecks(string id)=>rows.First(r=>r.Channel.Id==id).Toggle;
+ public CompositionSettings Shown()=>binding is { } b?b.Editor.Animation.Sample(get(),b.Time):get();
+ public KeyToggle Add(string id,FrameworkElement field,Action<KeyMark> tint)
+ {
+  var c=SceneKeyCatalog.Get(id);var toggle=new KeyToggle("Key_"+id.Replace('.','_'));var row=new RowRef(c,toggle,field,tint);rows.Add(row);
+  toggle.Toggled+=()=>Guard(()=>Toggle(row));toggle.MenuRequested+=()=>Guard(()=>Menu(row));return toggle;
+ }
+ public event Action<string>? Failed;
+ void Guard(Action a){try{a();}catch(Exception error){Failed?.Invoke(error.Message);}}
+ // The drag in progress: its token and the Scene/Look values from before it, so a cancelled drag can put them back exactly.
+ object? gestureToken;CompositionSettings? gestureBaseline;
+ // A drag made its first edit (the studio notes whether the project was already unsaved) / a drag was cancelled.
+ public event Action? GestureStarted,GestureCancelled;
+ // Applies an edit made to the shown values. Returns false when nothing changed. gesture: a drag token, so one drag is one undo step.
+ public bool Apply(Func<CompositionSettings,CompositionSettings> edit,object? gesture=null)
+ {
+  if(gesture is null){gestureToken=null;gestureBaseline=null;}else if(!Equals(gesture,gestureToken)){gestureToken=gesture;gestureBaseline=get();GestureStarted?.Invoke();}
+  var baseline=get();var shown=Shown();var after=edit(shown);after.Validate();if(after==shown)return false;
+  var result=after;var keyed=new List<(string,double[])>();
+  if(binding is { } b)foreach(var t in b.Editor.Tracks){var c=SceneKeyCatalog.Get(t.Property);var v=c.Read(after);if(!c.Same(v,c.Read(shown)))keyed.Add((c.Id,v));result=c.Write(result,c.Read(baseline));}
+  if(result!=baseline){result.Validate();set(result);}
+  if(keyed.Count>0)binding!.Editor.Put(keyed,binding.Time,null,gesture);
+  return true;
+ }
+ // Resets (Reset sun, Reset fog, Reset look) act on the Scene/Look values themselves and never add keys: an animated property keeps
+ // its keys (Remove all clears them), and keys behind a switch the reset turns off wait, dimmed, until it is on again.
+ public bool ApplyToValues(Func<CompositionSettings,CompositionSettings> edit)
+ {gestureToken=null;gestureBaseline=null;var baseline=get();var after=edit(baseline);after.Validate();if(after==baseline)return false;set(after);return true;}
+ // Right-click or Esc during a drag: the Scene/Look values and the scene keys go back to how they were before the drag, with no undo
+ // step. False when this drag changed nothing.
+ public bool CancelGesture(object token)
+ {
+  if(gestureBaseline is not { } before||!Equals(token,gestureToken))return false;gestureToken=null;gestureBaseline=null;
+  var keys=binding?.Editor.CancelGesture(token)??false;var values=get()!=before;if(values){before.Validate();set(before);}
+  if(keys||values)Edited?.Invoke();GestureCancelled?.Invoke();return true;
+ }
+ static string Clock(long t)=>TimelineInk.Clock(t);
+ // Opens a switch for a first key; the key's undo step closes it again (SceneGateChange). Null when nothing had to open.
+ SceneGateChange? Open(CompositionSettings baseline,CompositionSettings opened){if(opened==baseline)return null;opened.Validate();set(opened);return new(baseline,opened,get,set);}
+ void Toggle(RowRef row)
+ {
+  if(binding is not { } b)return;var e=b.Editor;var t=b.Time;var c=row.Channel;var track=e.Track(c.Id);
+  if(track is not null&&track.Keys.Any(k=>k.TimeMs==t)){e.DeleteKey(c.Id,t);Edited?.Invoke();return;}
+  var baseline=get();var opened=SceneKeyCatalog.OpenGate(baseline,c);var gate=Open(baseline,opened);
+  if(!e.Put([(c.Id,c.Read(e.Animation.Sample(opened,t)))],t,track is null?$"{c.Label} animated: first key at {Clock(t)}. Key it again at another moment to animate it.":null,null,gate)&&gate is not null)set(baseline);Edited?.Invoke();
+ }
+ // Keys every animated property at the playhead with its shown value.
+ public bool KeyAll()
+ {
+  if(binding is not { } b||b.Editor.Tracks.Count==0)return false;var shown=Shown();var ok=b.Editor.Put([..b.Editor.Tracks.Select(tr=>{var c=SceneKeyCatalog.Get(tr.Property);return (c.Id,c.Read(shown));})],b.Time,$"Every animated property keyed at {Clock(b.Time)}.");Edited?.Invoke();return ok;
+ }
+ // A time-of-day look keyed at the playhead. Ordinary keys afterwards.
+ public bool KeyLook(string name)
+ {
+  if(binding is not { } b)return false;var baseline=get();var opened=baseline;var sun=SceneKeyCatalog.RecordedSun();
+  foreach(var id in new[]{"sun.elevation","fog.density"})opened=SceneKeyCatalog.OpenGate(opened,SceneKeyCatalog.Get(id));var gate=Open(baseline,opened);
+  var ok=b.Editor.Put(SceneKeyCatalog.Look(name,sun.Elevation),b.Time,$"{name} look keyed at {Clock(b.Time)} (sun, sky, fog, exposure, saturation).",null,gate);if(!ok&&gate is not null)set(baseline);Edited?.Invoke();return ok;
+ }
+ void Menu(RowRef row)
+ {
+  if(binding is not { } b)return;var e=b.Editor;var t=b.Time;var c=row.Channel;var track=e.Track(c.Id);var at=track?.Keys.FirstOrDefault(k=>k.TimeMs==t);
+  var menu=new ContextMenu{PlacementTarget=row.Toggle};void Item(string header,Action action,bool enabled=true,ItemsControl? parent=null){var m=new MenuItem{Header=header,IsEnabled=enabled};m.Click+=(s,a)=>Guard(()=>{action();Edited?.Invoke();});(parent??menu).Items.Add(m);}
+  if(at is not null)Item($"Delete key at {Clock(t)}",()=>e.DeleteKey(c.Id,t));else Item($"Key at {Clock(t)}",()=>Toggle(row));
+  var keys=track?.Keys??[];var prev=keys.LastOrDefault(k=>k.TimeMs<t);var next=keys.FirstOrDefault(k=>k.TimeMs>t);
+  Item(prev is null?"Previous key":$"Previous key ({Clock(prev.TimeMs)})",()=>b.Seek(prev!.TimeMs),prev is not null);Item(next is null?"Next key":$"Next key ({Clock(next.TimeMs)})",()=>b.Seek(next!.TimeMs),next is not null);
+  menu.Items.Add(new Separator());
+  var ease=new MenuItem{Header=at is not null?"Ease of this key":"Ease of every key",IsEnabled=track is not null};
+  foreach(var name in SceneKeyEase.All){var n=name;var current=at?.Ease??(keys.Count>0&&keys.All(k=>k.Ease==keys[0].Ease)?keys[0].Ease:null);var m=new MenuItem{Header=SceneKeyEase.Label(n),IsCheckable=true,IsChecked=current==n};m.Click+=(s,a)=>Guard(()=>{e.SetEase(c.Id,at?.TimeMs,n);Edited?.Invoke();});ease.Items.Add(m);}
+  menu.Items.Add(ease);
+  if(c.Kind==SceneKeyKind.Angle)
+  {
+   var turn=new MenuItem{Header="Turn toward the next key",IsEnabled=at is not null&&next is not null};
+   foreach(var (label,value) in new (string,string?)[]{("Shortest way",null),("Increasing angle",SceneKeyEase.Increasing),("Decreasing angle",SceneKeyEase.Decreasing)}){var v=value;var m=new MenuItem{Header=label,IsCheckable=true,IsChecked=at?.Turn==v};m.Click+=(s,a)=>Guard(()=>{e.SetTurn(c.Id,t,v);Edited?.Invoke();});turn.Items.Add(m);}
+   menu.Items.Add(turn);
+  }
+  menu.Items.Add(new Separator());
+  Item("Use this value outside the keys",()=>{var shown=Shown();var next2=c.Write(get(),c.Read(shown));next2.Validate();set(next2);},track is not null);
+  Item(track is null?"Stop animating":$"Stop animating (remove {keys.Count} key{(keys.Count==1?"":"s")})",()=>e.RemoveTrack(c.Id),track is not null);
+  menu.IsOpen=true;
+ }
+ public void Refresh()
+ {
+  var b=binding;var baseline=get();
+  foreach(var r in rows)
+  {
+   var c=r.Channel;var track=b?.Editor.Track(c.Id);var mark=KeyMark.None;string tip;
+   if(track is null||b is null)tip=$"Animate {c.Label}: key its value at the playhead";
+   else
+   {
+    var t=b.Time;var keys=track.Keys;var n=keys.Count;var at=keys.FindIndex(k=>k.TimeMs==t);
+    if(n==1){mark=KeyMark.Incomplete;tip=$"{c.Label}: 1 key at {Clock(keys[0].TimeMs)}. Key it at another moment to animate it."+(at>=0?" Click deletes this key.":" Click keys it here.");}
+    else if(at>=0){mark=KeyMark.OnKey;tip=$"{c.Label}: key {at+1} of {n} at {Clock(t)} ({SceneKeyEase.Label(keys[at].Ease)}). Click deletes it; right-click for ease and more.";}
+    else if(t>keys[0].TimeMs&&t<keys[^1].TimeMs){mark=KeyMark.Between;tip=$"{c.Label}: animated, {n} keys. Click keys the value shown here.";}
+    else{mark=KeyMark.Outside;tip=$"{c.Label}: {n} keys ({Clock(keys[0].TimeMs)} – {Clock(keys[^1].TimeMs)}). Outside them it follows its Scene/Look value. Click keys it here.";}
+    if(!SceneKeyCatalog.GateOpen(baseline,c))tip+=" "+SceneKeyCatalog.GateNote(baseline,c)+": the keys have no effect.";
+   }
+   r.Toggle.Mark=mark;r.Toggle.Gated=track is not null&&!SceneKeyCatalog.GateOpen(baseline,c);if(!Equals(r.Toggle.ToolTip,tip))r.Toggle.ToolTip=tip;r.Toggle.IsEnabled=r.Field.IsEnabled||track is not null;
+   r.Tint(mark is KeyMark.OnKey or KeyMark.Between?mark:KeyMark.None);
+  }
+ }
+ // "3 animated · 8 keys"
+ public string Summary()=>binding is not { } b||b.Editor.Tracks.Count==0?"Nothing animated":$"{b.Editor.Tracks.Count} animated · {b.Editor.KeyCount} key{(b.Editor.KeyCount==1?"":"s")}";
+ internal static string Format(SceneKeyChannel c,double[] v)
+ {
+  var inv=CultureInfo.InvariantCulture;
+  return c.Id switch
+  {
+   "fog.colour"=>$"#{(int)Math.Round(v[0]*255):X2}{(int)Math.Round(v[1]*255):X2}{(int)Math.Round(v[2]*255):X2}",
+   "sun.azimuth" or "sun.elevation" or "sun.softness"=>v[0].ToString("0.#",inv)+"°",
+   "fog.start" or "fog.height" or "lens.focus"=>(v[0]/100).ToString("0.##",inv)+" m",
+   "shafts.range" or "dust.range"=>v[0].ToString("0.#",inv)+" m",
+   "clouds.base"=>v[0].ToString("0",inv)+" m",
+   "clouds.wind" or "rain.wind"=>v[0].ToString("0.#",inv)+" m/s",
+   "clouds.direction" or "rain.direction"=>v[0].ToString("0.#",inv)+"°",
+   "dust.size"=>v[0].ToString("0.#",inv)+" mm",
+   "look.exposure"=>(v[0]>=0?"+":"")+v[0].ToString("0.00",inv)+" EV",
+   "lens.aperture"=>"f/"+v[0].ToString("0.#",inv),
+   _=>v[0].ToString("0.###",inv)
+  };
+ }
+}

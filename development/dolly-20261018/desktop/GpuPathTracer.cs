@@ -41,6 +41,7 @@ sealed partial class GpuWorldRenderer
   uniform vec3 uSunDir,uSunRadiance,uSkyLinear;uniform float uSunCos,uSunIndirect,uSkyIndirect,uEmissiveScale;
   uniform samplerCube uSkyCube;uniform bool uRealmLighting;uniform vec3 uGridMin;uniform float uCell;uniform ivec3 uGridDim;uniform bool uLamps;uniform bool uGather,uBakedOnly,uHybrid,uGlassShadows;uniform int uDynRoot,uWorldRoot;uniform vec3 uBakeTint;uniform sampler2D uLightmapAtlas,uLightmapCoef;uniform float uShaft,uShaftG,uShaftMax;uniform bool uShaftOnly;uniform bool uRelight;uniform vec3 uNativeSunDir,uNativeSunRadiance;uniform float uBakeKeep;uniform float uDust,uDustCell,uDustRadius,uDustRange,uDustGain,uDustTime;uniform vec4 uFxBright;
   uniform bool uFog;uniform float uFogCollapsed,uFogDensity,uFogFalloff,uFogStart,uFogHeight,uFogMinOpacity;uniform vec3 uFogColorLinear,uFogDirLinear;
+  ATMOSPHERE_COMMON
   uint seed;
   uint pcg(uint v){uint s=v*747796405u+2891336453u;uint w=((s>>((s>>28u)+4u))^s)*277803737u;return (w>>22u)^w;}
   float rnd(){seed=pcg(seed);return float(seed)*(1.0/4294967296.0);}
@@ -127,7 +128,9 @@ sealed partial class GpuWorldRenderer
    vec4 l0=textureLod(uLightmapAtlas,l.xy,0.0),l1=textureLod(uLightmapAtlas,l.xy+vec2(0.0,l.z),0.0);
    float logL=(l0.w+l1.w*(1.0/255.0)-0.5/255.0)*s0.w+a0.w;vec3 uvw=l0.rgb*l0.rgb*s0.rgb+a0.rgb;float L=exp2(logL)-0.01858136;
    vec3 un=vec3(n.x,-n.y,n.z);float dir=max(0.0,dot(l1*s1+a1,vec4(un.y,un.z,un.x,1.0)));return max(L*dir*uvw,vec3(0.0));}
-  vec3 sky(vec3 d){return uRealmLighting?uSkyLinear:textureLod(uSkyCube,vec3(d.x,-d.y,d.z),0.0).rgb*uSkyLinear;}
+  vec3 skyCube(vec3 d){return uRealmLighting?uSkyLinear:textureLod(uSkyCube,vec3(d.x,-d.y,d.z),0.0).rgb*uSkyLinear;}
+  vec3 atmSkyReflect(vec3 o,vec3 d,vec3 cube);
+  vec3 sky(vec3 d){vec3 c=skyCube(d);return uAtmSky.x>0.0&&!uRealmLighting?atmSkyReflect(uEye,d,c):c;}
   vec3 fog(vec3 c,vec3 p){
    if(!uFog)return c;vec3 ray=p-uEye;float len=max(length(ray),1e-3);float originTerms=uFogCollapsed;float rayZ=ray.z;float rayLen=len;
    if(uFogStart>0.0){float t=uFogStart/len;float exZ=t*ray.z;rayLen=max((1.0-t)*len,0.0);rayZ=ray.z-exZ;originTerms=uFogDensity*exp2(-max(-127.0,uFogFalloff*(uEye.z+exZ-uFogHeight)));}
@@ -148,13 +151,14 @@ sealed partial class GpuWorldRenderer
      vec3 sway=vec3(sin(uDustTime*0.31+r.x*40.0),sin(uDustTime*0.23+r.y*40.0),sin(uDustTime*0.17+r.z*40.0))*0.12*uDustCell;
      vec3 m=(cell+0.1+0.8*r)*uDustCell+sway;vec3 oc=m-o;float tm=dot(oc,d);if(tm<=5.0||tm>range)continue;
      float radius=uDustRadius*(0.5+float((a>>16)&255u)/255.0);float wide=max(radius,0.6*tm*pix);float d2=dot(oc,oc)-tm*tm;if(d2>wide*wide)continue;
-     vec3 vis=transmit(m,Ls,1e30);float lit=max(vis.r,max(vis.g,vis.b));if(lit<=0.0)continue;
+     vec3 vis=transmit(m,Ls,1e30)*(uAtmCloud.w>0.0?atmCloudShadow(m):1.0);float lit=max(vis.r,max(vis.g,vis.b));if(lit<=0.0)continue;
      float soft=1.0-d2/(wide*wide);float glint=0.1+0.9*r.x*r.x*r.x;total+=uSunRadiance*vis*phase*glint*uDustGain*8.0*(radius*radius)/(wide*wide)*soft*soft;
     }
     if(next.x<next.y&&next.x<next.z){tc=next.x;next.x+=delta.x;cell.x+=stepDir.x;}else if(next.y<next.z){tc=next.y;next.y+=delta.y;cell.y+=stepDir.y;}else{tc=next.z;next.z+=delta.z;cell.z+=stepDir.z;}
    }
    return total;
   }
+  ATMOSPHERE_TRACE
   void basis(vec3 n,out vec3 t,out vec3 b){vec3 a=abs(n.z)<0.999?vec3(0,0,1):vec3(1,0,0);t=normalize(cross(a,n));b=cross(n,t);}
   vec3 cosineDir(vec3 n){float r1=rnd(),r2=rnd();float phi=6.2831853*r1;float s=sqrt(r2);vec3 t,b;basis(n,t,b);return normalize(t*cos(phi)*s+b*sin(phi)*s+n*sqrt(1.0-r2));}
   vec3 ggxHalf(vec3 n,float a){float r1=rnd(),r2=rnd();float phi=6.2831853*r1;float ct=sqrt((1.0-r2)/(1.0+(a*a-1.0)*r2));float st=sqrt(1.0-ct*ct);vec3 t,b;basis(n,t,b);return normalize(t*cos(phi)*st+b*sin(phi)*st+n*ct);}
@@ -172,21 +176,22 @@ sealed partial class GpuWorldRenderer
    seed=pcg(uint(px.x)*9781u^pcg(uint(px.y)*6271u^pcg(uSample*26699u+1u)));
    vec2 s=(vec2(px)+vec2(rnd(),rnd()))/vec2(uSize)*2.0-1.0;vec3 d=normalize(uForward+uRight*s.x*uTanH-uUp*s.y*uTanV);vec3 o=uEye;
    if(uLensRadius>0.0){float r=uLensRadius*sqrt(rnd());float a=6.2831853*rnd();vec3 lens=uRight*(r*cos(a))+uUp*(r*sin(a));vec3 target=uEye+d*(uFocus/dot(d,uForward));o=uEye+lens;d=normalize(target-o);}
-   vec3 radiance=vec3(0.0),through=vec3(1.0),primaryAdditive=vec3(0.0);bool background=false;vec3 firstHit=vec3(0.0);bool hitSet=false;int glassPasses=0;vec3 aovAlbedo=vec3(0.0),aovNormal=vec3(0.0);float aovDepth=0.0;bool aovSet=false;
+   vec3 radiance=vec3(0.0),through=vec3(1.0),primaryAdditive=vec3(0.0),atmBg=vec3(0.0);bool background=false;vec3 firstHit=vec3(0.0);bool hitSet=false;int glassPasses=0;vec3 aovAlbedo=vec3(0.0),aovNormal=vec3(0.0);float aovDepth=0.0;bool aovSet=false;
    for(int bounce=0;bounce<=uMaxBounces;bounce++){
     float t;uint ti;vec2 bc;bool hitAny=trace(o,d,1e30,t,ti,bc);
     if(bounce==0&&glassPasses==0&&uDust>0.0)primaryAdditive+=dustMotes(o,d,hitAny?t:1e30);
+    if(bounce==0&&glassPasses==0&&uAtmWet.w>0.0)primaryAdditive+=atmRainStreaks(o,d,hitAny?t:1e30)+atmSplashes(o,d,hitAny?t:1e30);
     if(!hitAny&&bounce==0&&glassPasses==0&&uShaft>0.0){
      // sky pixels scatter too, so beams continue past the horizon instead of stopping at the last surface
      float seg=uShaftMax;float ts=rnd()*seg;vec3 x=o+d*ts;vec3 Ls=-normalize(uSunDir);float cth=dot(d,Ls);float g=uShaftG;
-     float phase=(1.0-g*g)/(12.5663706*pow(1.0+g*g-2.0*g*cth,1.5));primaryAdditive+=uShaft*seg*exp(-uShaft*ts)*phase*uSunRadiance*transmit(x,Ls,1e30);}
-    if(!hitAny){if(bounce==0)background=true;else radiance+=through*sky(d)*(bounce==1?1.0:uSkyIndirect);break;}
+     float phase=(1.0-g*g)/(12.5663706*pow(1.0+g*g-2.0*g*cth,1.5));primaryAdditive+=uShaft*seg*exp(-uShaft*ts)*phase*uSunRadiance*transmit(x,Ls,1e30)*(uAtmCloud.w>0.0?atmCloudShadow(x):1.0);}
+    if(!hitAny){if(bounce==0){background=true;if(uAtmSky.x>0.0)atmBg=atmSky(o,d);}else radiance+=through*sky(d)*(bounce==1?1.0:uSkyIndirect);break;}
     uvec4 tr=tris[ti];Mat m=mats[tr.w];vec3 p=o+d*t;
     if(bounce==0&&glassPasses==0&&uShaft>0.0){
      // One scattering distance per pass along the visible segment; sun visibility includes glass tints.
      float seg=min(t,uShaftMax);float ts=rnd()*seg;vec3 x=o+d*ts;vec3 Ls=-normalize(uSunDir);float cth=dot(d,Ls);float g=uShaftG;
      float phase=(1.0-g*g)/(12.5663706*pow(1.0+g*g-2.0*g*cth,1.5));
-     radiance+=through*uShaft*seg*exp(-uShaft*ts)*phase*uSunRadiance*transmit(x,Ls,1e30);through*=exp(-uShaft*seg);if(uShaftOnly)break;}
+     radiance+=through*uShaft*seg*exp(-uShaft*ts)*phase*uSunRadiance*transmit(x,Ls,1e30)*(uAtmCloud.w>0.0?atmCloudShadow(x):1.0);through*=exp(-uShaft*seg);if(uShaftOnly)break;}
     vec3 p0=verts[tr.x*3u].xyz,p1=verts[tr.y*3u].xyz,p2=verts[tr.z*3u].xyz;vec3 ng=normalize(cross(p1-p0,p2-p0));
     float w0=1.0-bc.x-bc.y;vec3 ns=normalize(verts[tr.x*3u+1u].xyz*w0+verts[tr.y*3u+1u].xyz*bc.x+verts[tr.z*3u+1u].xyz*bc.y);
     if(dot(ng,d)>0.0)ng=-ng;if(dot(ns,ng)<0.0)ns=-ns;
@@ -222,6 +227,8 @@ sealed partial class GpuWorldRenderer
      if(abs(det)>1e-10){vec3 tg=(e1*d2.y-e2*d1.y)/det,bt=(e2*d1.x-e1*d2.x)/det;tg-=n*dot(n,tg);bt-=n*dot(n,bt);if(length(tg)>1e-6&&length(bt)>1e-6){tg=normalize(tg);bt=normalize(bt-tg*dot(tg,bt));vec3 mp=textureLod(sampler2D(m.normal),uv,0.0).rgb*2.0-1.0;vec3 nn=normalize(tg*mp.x+bt*mp.y+n*mp.z);if(dot(nn,ng)>0.0)n=nn;}}
     }
     float metal=0.0,rough=0.7,ao=1.0;if(m.mra!=uvec2(0)){vec3 mra=textureLod(sampler2D(m.mra),uv,0.0).rgb;metal=mra.r;rough=clamp(mra.g,0.04,1.0);ao=mra.b;}
+    vec2 atmWater=vec2(0.0);bool atmWorld=uAtmWetOn!=0&&int(ti)<uAtmWorldTris;if(atmWorld&&bounce<=2)atmWater=atmWetSurface(p,ng,metal,base,rough,n);
+    if(atmWorld&&bounce==0&&uAtmFlash.w>0.0)radiance+=through*base*(1.0-metal)*vec3(0.62,0.70,1.0)*uAtmFlash.w*0.45*atmOpenSky(p,ng)*(0.35+0.65*max(dot(n,uAtmFlash.xyz),0.0));
     if(uBakedOnly&&bounce==0){if(verts[tr.x*3u+2u].w>-0.5)radiance=base*(1.0-metal)*baked(tr,bc,n)*ao;else radiance=vec3(1.0,0.0,1.0);break;}
     bool lmHit=verts[tr.x*3u+2u].w>-0.5;
     if(!uHybrid&&uGather&&bounce>0&&lmHit){radiance+=through*base*(1.0-metal)*baked(tr,bc,n)*ao;break;}
@@ -230,9 +237,9 @@ sealed partial class GpuWorldRenderer
     // Sun: cone sample around the recovered direction.
     vec3 sunVis=vec3(0.0);
     {vec3 L0=-normalize(uSunDir);vec3 tb,bb;basis(L0,tb,bb);float ct=1.0-rnd()*(1.0-uSunCos);float st=sqrt(1.0-ct*ct);float ph=6.2831853*rnd();vec3 L=normalize(tb*cos(ph)*st+bb*sin(ph)*st+L0*ct);
-     if(dot(n,L)>0.0&&dot(ng,L)>0.0){sunVis=transmit(po,L,1e30);radiance+=through*brdf(base,metal,rough,n,V,L)*dot(n,L)*uSunRadiance*sunVis*(bounce==0?1.0:uSunIndirect);}}
+     if(dot(n,L)>0.0&&dot(ng,L)>0.0){sunVis=transmit(po,L,1e30);radiance+=through*brdf(base,metal,rough,n,V,L)*dot(n,L)*uSunRadiance*sunVis*(uAtmCloud.w>0.0?atmCloudShadow(po):1.0)*(bounce==0?1.0:uSunIndirect);}}
     // One lamp per bounce from this cell's list (uniform pick, weight = list size).
-    if(uLamps&&!(uHybrid&&lmHit)){
+    if(uLamps&&(!(uHybrid&&lmHit)||uAtmNightLamps!=0)){
      ivec3 gc=ivec3(floor((p-uGridMin)/uCell));
      if(all(greaterThanEqual(gc,ivec3(0)))&&all(lessThan(gc,uGridDim))){
       uvec2 cell=cells[(gc.z*uGridDim.y+gc.y)*uGridDim.x+gc.x];
@@ -245,7 +252,7 @@ sealed partial class GpuWorldRenderer
         float att;if(invSq>0.5){float r2=d2/(R*R);float win=clamp(1.0-r2*r2,0.0,1.0);att=win*win/(d2+1.0);}else att=pow(1.0-clamp(d2/(R*R),0.0,1.0),fexp);
         if(type==1.0){float k=clamp((dot(-Ld,fw)-co)/max(ci-co,1e-4),0.0,1.0);att*=k*k;}
         if(type==2.0)att*=max(dot(-Ld,fw),0.0);
-        if(att>0.0){vec3 vis=shadows>0.5?transmit(po,Ld,max(dist-2.0,0.0)):vec3(1.0);radiance+=through*brdf(base,metal,rough,n,V,Ld)*dot(n,Ld)*col*bright*att*vis*float(cell.y)*(bounce==0?1.0:indirect);}
+        if(att>0.0){vec3 vis=shadows>0.5?transmit(po,Ld,max(dist-2.0,0.0)):vec3(1.0);radiance+=through*brdf(base,metal,rough,n,V,Ld)*dot(n,Ld)*col*bright*att*vis*float(cell.y)*(bounce==0?1.0:indirect)*(uHybrid&&lmHit?uAtmNight:1.0);}
        }
       }
      }
@@ -259,8 +266,9 @@ sealed partial class GpuWorldRenderer
      if(uRelight){vec3 vn=dot(n,Ls0)>0.0&&dot(ng,Ls0)>0.0?transmit(po,Ls0,1e30):vec3(0.0);vOpaque=max(vn.r,max(vn.g,vn.b))>0.0?1.0:0.0;}else vOpaque=max(sunVis.r,max(sunVis.g,sunVis.b))>0.0?1.0:0.0;
      // Remove the bake's sun share by luminance (keeps the bake's own colour; per-channel subtraction left tint artifacts).
      const vec3 Y=vec3(0.2126,0.7152,0.0722);float lumLM=dot(LMp,Y);float keep=lumLM>1e-5?clamp((lumLM-dot(sunU,Y)*vOpaque)/lumLM,0.0,1.0):0.0;
-     radiance+=through*base*(1.0-metal)*ao*LMp*keep*uBakeTint*(uRelight?uBakeKeep:1.0);
-     vec3 F0h=mix(vec3(0.04),base,metal);float psh=clamp(max(F0h.r,max(F0h.g,F0h.b))*(1.0-rough*0.5)+0.1*metal,0.05,0.9);
+     if(uAtmNight>0.0){vec3 rest=LMp*keep;vec3 lamp=atmLampShare(p,rest);float bakedLamps=uAtmNightLamps!=0?uBakeKeep*(1.0-uAtmNight):mix(uBakeKeep,1.0,uAtmNight);radiance+=through*base*(1.0-metal)*ao*uBakeTint*((rest-lamp)*uBakeKeep+lamp*bakedLamps);}
+     else radiance+=through*base*(1.0-metal)*ao*LMp*keep*uBakeTint*(uRelight?uBakeKeep:1.0);
+     vec3 F0h=mix(vec3(0.04),base,metal);float psh=clamp(max(F0h.r,max(F0h.g,F0h.b))*(1.0-rough*0.5)+0.1*metal,0.05,0.9);psh=max(psh,max(atmWater.y*0.75,atmWater.x*0.3));
      if(rnd()>=psh)break;
      float ah=rough*rough;vec3 Hh=ggxHalf(n,ah);vec3 Lh=reflect(-V,Hh);float ndlh=dot(n,Lh);if(ndlh<=0.0||dot(ng,Lh)<=0.0)break;
      #ifdef MVM_ADAPTIVE
@@ -275,7 +283,7 @@ sealed partial class GpuWorldRenderer
     #ifdef MVM_ADAPTIVE
     transportRequired=true;
     #endif
-    vec3 F0=mix(vec3(0.04),base,metal);float ps=clamp(max(F0.r,max(F0.g,F0.b))*(1.0-rough*0.5)+0.1*metal,0.05,0.9);vec3 L;float a=rough*rough;
+    vec3 F0=mix(vec3(0.04),base,metal);float ps=clamp(max(F0.r,max(F0.g,F0.b))*(1.0-rough*0.5)+0.1*metal,0.05,0.9);ps=max(ps,max(atmWater.y*0.75,atmWater.x*0.3));vec3 L;float a=rough*rough;
     if(rnd()<ps){vec3 H=ggxHalf(n,a);L=reflect(-V,H);}else{L=cosineDir(n);through*=ao;}
     float ndl=dot(n,L);if(ndl<=0.0||dot(ng,L)<=0.0)break;
     #ifdef MVM_ADAPTIVE
@@ -291,7 +299,7 @@ sealed partial class GpuWorldRenderer
    #ifdef MVM_ADAPTIVE
    vec3 previousSum=acc.rgb+bg.x*uBackgroundLinear+imageLoad(uPrimaryAdditive,px).rgb;vec3 sampleContribution=background?uBackgroundLinear:vec3(0.0);
    #endif
-   if(background)bg.x+=1.0;else{vec3 c=fog(radiance,firstHit);if(!all(lessThan(abs(c),vec3(1e4))))c=vec3(0.0);acc.rgb+=c;
+   if(background){bg.x+=1.0;if(uAtmSky.x>0.0){bg.z+=atmBg.r;bg.w+=atmBg.g;}}else{vec3 c=fog(radiance,firstHit);if(!all(lessThan(abs(c),vec3(1e4))))c=vec3(0.0);acc.rgb+=c;
     #ifdef MVM_ADAPTIVE
     sampleContribution=c;
     #endif
@@ -300,7 +308,8 @@ sealed partial class GpuWorldRenderer
     vec4 x=imageLoad(uAux,px);x+=vec4(aovAlbedo,aovDepth);imageStore(uAux,px,x);vec4 y=imageLoad(uAux2,px);y+=vec4(aovNormal,1.0);imageStore(uAux2,px,y);}
    // Additive primary cards preserve the true surface/background classification.
    // Their radiance is also retained when the ray subsequently misses the scene.
-   if(all(lessThan(abs(primaryAdditive),vec3(1e4))))imageStore(uPrimaryAdditive,px,imageLoad(uPrimaryAdditive,px)+vec4(primaryAdditive,0.0));
+   if(all(lessThan(abs(primaryAdditive),vec3(1e4))))imageStore(uPrimaryAdditive,px,imageLoad(uPrimaryAdditive,px)+vec4(primaryAdditive,background&&uAtmSky.x>0.0?atmBg.b:0.0));
+   else if(background&&uAtmSky.x>0.0)imageStore(uPrimaryAdditive,px,imageLoad(uPrimaryAdditive,px)+vec4(0.0,0.0,0.0,atmBg.b));
    imageStore(uAccum,px,acc);imageStore(uAccumBg,px,bg);
    #ifdef MVM_ADAPTIVE
    if(all(lessThan(abs(primaryAdditive),vec3(1e4))))sampleContribution+=primaryAdditive;
@@ -323,8 +332,10 @@ sealed partial class GpuWorldRenderer
   layout(rgba32f,binding=0) uniform readonly image2D uAccum;layout(rgba32f,binding=1) uniform readonly image2D uAccumBg;layout(rgba32f,binding=6) uniform readonly image2D uPrimaryAdditive;layout(rgba8,binding=2) uniform writeonly image2D uOut;
   layout(r32f,binding=7) uniform readonly image2D uSampleCounts;uniform bool uAdaptive;
   uniform sampler2D uHdr;uniform float uBloom,uMaxLod,uSamples,uExposure;
-  uniform ivec2 uSize;uniform vec3 uBackground,uBackgroundLinear;
+  uniform ivec2 uSize;uniform vec3 uBackground,uBackgroundLinear;uniform int uAtmSkyBg;
   TONEMAP
+  vec3 atmEncode(vec3 c){c=clamp(c,0.0,1.0);return mix(c*12.92,1.055*pow(c,vec3(1.0/2.4))-0.055,step(vec3(0.0031308),c));}
+  vec3 bgLinear(ivec2 px,float count){if(uAtmSkyBg==0||count<=0.0)return uBackgroundLinear;vec4 b=imageLoad(uAccumBg,px);return vec3(b.z,b.w,imageLoad(uPrimaryAdditive,px).a)/count;}
   void main(){ivec2 px=ivec2(gl_GlobalInvocationID.xy);if(px.x>=uSize.x||px.y>=uSize.y)return;
    vec2 uv=(vec2(px)+0.5)/vec2(uSize);vec4 h=texelFetch(uHdr,px,0);float f=h.a;vec3 bloom=vec3(0.0);
    if(uBloom>0.0){const float tint[6]=float[6](0.3465,0.138,0.1176,0.066,0.066,0.061);const float size[6]=float[6](0.012,0.04,0.08,0.4,1.2,2.56);
@@ -332,8 +343,8 @@ sealed partial class GpuWorldRenderer
      for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++)b+=textureLod(uHdr,uv+vec2(x,y)*t,lod).rgb*((x==0?2.0:1.0)*(y==0?2.0:1.0));bloom+=tint[i]*b/16.0;}
     bloom*=0.675*uBloom;}
    float pixelSamples=uAdaptive?imageLoad(uSampleCounts,px).r:uSamples;vec3 additive=imageLoad(uPrimaryAdditive,px).rgb/max(pixelSamples,1.0)*uExposure;
-   vec3 bgOut=uBackground+(ueTonemap(uBackgroundLinear+additive+bloom)-ueTonemap(uBackgroundLinear));
-   vec3 o=f>=1.0?bgOut:mix(ueTonemap(max(vec3(0.0),(h.rgb-additive-uBackgroundLinear*f)/max(1.0-f,1e-4))+additive+bloom),bgOut,f);imageStore(uOut,px,vec4(o.b,o.g,o.r,1.0));}
+   vec3 bgLin=bgLinear(px,imageLoad(uAccumBg,px).x);vec3 bgOut=(uAtmSkyBg!=0?atmEncode(bgLin):uBackground)+(ueTonemap(bgLin+additive+bloom)-ueTonemap(bgLin));
+   vec3 o=f>=1.0?bgOut:mix(ueTonemap(max(vec3(0.0),(h.rgb-additive-bgLin*f)/max(1.0-f,1e-4))+additive+bloom),bgOut,f);imageStore(uOut,px,vec4(o.b,o.g,o.r,1.0));}
   """;
  const string HdrShader="""
   #version 460
@@ -341,10 +352,10 @@ sealed partial class GpuWorldRenderer
   layout(rgba32f,binding=0) uniform readonly image2D uAccum;layout(rgba32f,binding=1) uniform readonly image2D uAccumBg;layout(rgba32f,binding=3) uniform readonly image2D uAux;layout(rgba32f,binding=5) uniform readonly image2D uDemod;layout(rgba32f,binding=6) uniform readonly image2D uPrimaryAdditive;
   layout(rgba16f,binding=2) uniform writeonly image2D uHdr;
   layout(r32f,binding=7) uniform readonly image2D uSampleCounts;uniform bool uAdaptive;
-  uniform ivec2 uSize;uniform float uSamples,uExposure;uniform bool uDenoised;uniform vec3 uBackgroundLinear;
+  uniform ivec2 uSize;uniform float uSamples,uExposure;uniform bool uDenoised;uniform vec3 uBackgroundLinear;uniform int uAtmSkyBg;
   void main(){ivec2 px=ivec2(gl_GlobalInvocationID.xy);if(px.x>=uSize.x||px.y>=uSize.y)return;
    float pixelSamples=uAdaptive?imageLoad(uSampleCounts,px).r:uSamples;float bgCount=imageLoad(uAccumBg,px).x;float hits=pixelSamples-bgCount;vec3 hdr=hits>0.0?(uDenoised?imageLoad(uDemod,px).rgb*imageLoad(uAux,px).rgb/hits:imageLoad(uAccum,px).rgb/hits):vec3(0.0);
-   float f=bgCount/pixelSamples;vec3 additive=imageLoad(uPrimaryAdditive,px).rgb/max(pixelSamples,1.0)*uExposure;imageStore(uHdr,px,vec4(mix(hdr*uExposure,uBackgroundLinear,f)+additive,f));}
+   float f=bgCount/pixelSamples;vec3 additive=imageLoad(uPrimaryAdditive,px).rgb/max(pixelSamples,1.0)*uExposure;vec3 bgLin=uAtmSkyBg!=0&&bgCount>0.0?vec3(imageLoad(uAccumBg,px).zw,imageLoad(uPrimaryAdditive,px).a)/bgCount:uBackgroundLinear;imageStore(uHdr,px,vec4(mix(hdr*uExposure,bgLin,f)+additive,f));}
   """;
  const string PrepShader="""
   #version 460
@@ -439,7 +450,7 @@ sealed partial class GpuWorldRenderer
   var i0=FragmentShader.IndexOf("const mat3 SRGB_AP1",StringComparison.Ordinal);var i1=FragmentShader.IndexOf("// UE4 HQ lightmap",StringComparison.Ordinal);
   if(i0<0||i1<=i0||!ResolveShader.Contains("TONEMAP"))throw new InvalidOperationException("Tonemap source markers not found.");
   var tracePrefix=TraceCommon+(traceFastBvh?"\n#define MVM_FAST_BVH\n":"\n");
-  prepProgram=Program(PrepShader);hdrProgram=Program(HdrShader);atrousProgram=Program(AtrousShader);traceProgram=Program(tracePrefix+TraceShader);resolveProgram=Program(ResolveShader.Replace("TONEMAP",FragmentShader[i0..i1]));
+  prepProgram=Program(PrepShader);hdrProgram=Program(HdrShader);atrousProgram=Program(AtrousShader);traceProgram=Program(tracePrefix+TraceShaderSource);resolveProgram=Program(ResolveShader.Replace("TONEMAP",FragmentShader[i0..i1]));
   TraceTriangles=sorted.Length/4;TraceBvhNodes=nodes.Length/8;TraceBuildMs=clock.Elapsed.TotalMilliseconds;
   var error=GL.GetError();if(error!=OpenTK.Graphics.OpenGL4.ErrorCode.NoError)throw new InvalidOperationException("Path tracer upload failed: "+error);
  }
@@ -608,11 +619,16 @@ sealed partial class GpuWorldRenderer
  public const float LampCellCm=400;
  int traceLamps,traceCells,traceLampIndex;System.Numerics.Vector3 gridMin;(int X,int Y,int Z) gridDim;
  public int TraceLamps {get;private set;}
- void BuildLampGrid()
+ // The recovered map lights (28 floats each), hash-checked. Shared by the tracer's lamp lists and the atmosphere night lamp grid.
+ internal static float[] LoadMapLamps()
  {
   var path=Path.Combine(AppContext.BaseDirectory,"source-lights","pitt-lights.bin");if(ProjectSession.Hash(path)!=LampsSha256)throw new InvalidDataException("Recovered map lights changed.");
   var bytes=File.ReadAllBytes(path);if(bytes.Length%(28*4)!=0)throw new InvalidDataException("Map light data size changed.");var data=new float[bytes.Length/4];System.Buffer.BlockCopy(bytes,0,data,0,bytes.Length);
-  var count=data.Length/28;TraceLamps=count;if(data.Any(x=>!float.IsFinite(x)))throw new InvalidDataException("Map light data holds a non-finite value.");
+  if(data.Any(x=>!float.IsFinite(x)))throw new InvalidDataException("Map light data holds a non-finite value.");return data;
+ }
+ void BuildLampGrid()
+ {
+  var data=LoadMapLamps();var count=data.Length/28;TraceLamps=count;
   float x0=float.MaxValue,y0=float.MaxValue,z0=float.MaxValue,x1=float.MinValue,y1=float.MinValue,z1=float.MinValue;
   for(var i=0;i<count;i++){var b=i*28;var r=data[b+18];x0=Math.Min(x0,data[b+1]-r);y0=Math.Min(y0,data[b+2]-r);z0=Math.Min(z0,data[b+3]-r);x1=Math.Max(x1,data[b+1]+r);y1=Math.Max(y1,data[b+2]+r);z1=Math.Max(z1,data[b+3]+r);}
   gridMin=new(x0,y0,z0);gridDim=((int)Math.Ceiling((x1-x0)/LampCellCm),(int)Math.Ceiling((y1-y0)/LampCellCm),(int)Math.Ceiling((z1-z0)/LampCellCm));
@@ -669,14 +685,14 @@ sealed partial class GpuWorldRenderer
  public void TraceSample(ReplayFrame frame,int maxBounces=5,CompositionSettings? composition=null)
  {
   var sampleClock=Stopwatch.StartNew();
-  var lens=composition??RenderSettings.Composition;
+  var lens=composition??RenderSettings.CompositionAt(frame.TimeMs);
   if(TraceSamplesDone==0){traceAdaptiveSampling=lens.AdaptiveSampling&&Environment.GetEnvironmentVariable("MVM_TRACE_ADAPTIVE_OFF")!="1";traceNoiseThreshold=lens.NoiseThreshold;traceMinimumSamples=Math.Max(16,lens.MinimumSamples);}
   if(TraceConverged)return;
   if(traceAdaptiveSampling&&(adaptiveTraceProgram==0||traceStatisticsProgram==0))
   {
    // A fixed render has no dependency on the adaptive estimator/reduction programs.
    var prefix=TraceCommon+(traceFastBvh?"\n#define MVM_FAST_BVH\n":"\n");
-   if(adaptiveTraceProgram==0)adaptiveTraceProgram=Program(prefix+"\n#define MVM_ADAPTIVE\n"+TraceShader);if(traceStatisticsProgram==0)traceStatisticsProgram=Program(TraceStatisticsShader);
+   if(adaptiveTraceProgram==0)adaptiveTraceProgram=Program(prefix+"\n#define MVM_ADAPTIVE\n"+TraceShaderSource);if(traceStatisticsProgram==0)traceStatisticsProgram=Program(TraceStatisticsShader);
   }
   var settings=LoadTraceSettings();var light=sourceLight??throw new InvalidOperationException("Path tracing needs the recovered source sun.");
   var activeTraceProgram=traceAdaptiveSampling?adaptiveTraceProgram:traceProgram;GL.UseProgram(activeTraceProgram);int U(string n)=>TraceUniform(activeTraceProgram,n);
@@ -726,11 +742,12 @@ sealed partial class GpuWorldRenderer
   // Realm lighting is reconstructed from its emissive surfaces with a neutral
   // fallback environment, never Pearl's sky capture, lamps or baked irradiance.
   var skyR=inRealm?(.65f,.65f,.75f):SourceLightmaps.SkyRadiance();GL.Uniform3(U("uSkyLinear"),(float)(skyT.R*skyScale*skyR.Item1),(float)(skyT.G*skyScale*skyR.Item2),(float)(skyT.B*skyScale*skyR.Item3));GL.ActiveTexture(TextureUnit.Texture4);GL.BindTexture(TextureTarget.TextureCubeMap,skyCubeTexture);GL.Uniform1(U("uSkyCube"),4);GL.ActiveTexture(TextureUnit.Texture0);
+  SetTraceAtmosphere(activeTraceProgram,frame,lens,inRealm);
   var fogOn=sourceFog is not null&&(!lens.CustomFog||lens.FogEnabled)&&Environment.GetEnvironmentVariable("MVM_SOURCE_FOG_OFF")!="1"&&(lens.CustomFog||!inRealm);GL.Uniform1(U("uFog"),fogOn?1:0);
   if(fogOn){var fog=EnvironmentFog(lens,sourceFog!);double density=fog.Density/1000,falloff=fog.HeightFalloff/1000;GL.Uniform1(U("uFogCollapsed"),(float)(density*Math.Pow(2,-Math.Max(-127,falloff*(pose.Z-fog.FogHeightCm)))));GL.Uniform1(U("uFogDensity"),(float)density);GL.Uniform1(U("uFogFalloff"),(float)falloff);GL.Uniform1(U("uFogStart"),(float)fog.StartDistanceCm);GL.Uniform1(U("uFogHeight"),(float)fog.FogHeightCm);GL.Uniform1(U("uFogMinOpacity"),(float)(1-fog.MaxOpacity));GL.Uniform3(U("uFogColorLinear"),(float)(fogT.R*fog.InscatteringLinear.R),(float)(fogT.G*fog.InscatteringLinear.G),(float)(fogT.B*fog.InscatteringLinear.B));GL.Uniform3(U("uFogDirLinear"),(float)(sunT.R*fog.DirectionalLinear.R),(float)(sunT.G*fog.DirectionalLinear.G),(float)(sunT.B*fog.DirectionalLinear.B));}
   GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,0,traceNodes);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,1,traceVerts);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,2,traceTris);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,3,traceMats);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,4,traceLamps);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,5,traceCells);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,6,traceLampIndex);
   GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,7,traceIntersections);
-  GL.Uniform3(U("uGridMin"),gridMin.X,gridMin.Y,gridMin.Z);GL.Uniform1(U("uCell"),LampCellCm);GL.Uniform3(U("uGridDim"),gridDim.X,gridDim.Y,gridDim.Z);GL.Uniform1(U("uLamps"),inRealm||Environment.GetEnvironmentVariable("MVM_TRACE_LAMPS_OFF")=="1"?0:1);
+  GL.Uniform3(U("uGridMin"),gridMin.X,gridMin.Y,gridMin.Z);GL.Uniform1(U("uCell"),LampCellCm);GL.Uniform3(U("uGridDim"),gridDim.X,gridDim.Y,gridDim.Z);GL.Uniform1(U("uLamps"),inRealm||Environment.GetEnvironmentVariable("MVM_TRACE_LAMPS_OFF")=="1"?0:1);ApplyNightLamps(activeTraceProgram);
   GL.BindImageTexture(0,accumTex,0,false,0,TextureAccess.ReadWrite,SizedInternalFormat.Rgba32f);GL.BindImageTexture(1,accumBgTex,0,false,0,TextureAccess.ReadWrite,SizedInternalFormat.Rgba32f);GL.BindImageTexture(3,auxTex,0,false,0,TextureAccess.ReadWrite,SizedInternalFormat.Rgba32f);GL.BindImageTexture(4,aux2Tex,0,false,0,TextureAccess.ReadWrite,SizedInternalFormat.Rgba32f);GL.BindImageTexture(6,primaryAdditiveTex,0,false,0,TextureAccess.ReadWrite,SizedInternalFormat.Rgba32f);
   if(traceAdaptiveSampling){GL.BindImageTexture(5,sampleCountsTex,0,false,0,TextureAccess.ReadWrite,SizedInternalFormat.R32f);GL.BindImageTexture(7,varianceTex,0,false,0,TextureAccess.ReadWrite,SizedInternalFormat.Rgba32f);}
   const int Band=180;
@@ -768,7 +785,7 @@ sealed partial class GpuWorldRenderer
   var bgLin=new[]{191f/255,203f/255,208f/255}.Select(c=>(float)(c<=.04045?c/12.92:Math.Pow((c+.055)/1.055,2.4))).ToArray();
   GL.UseProgram(hdrProgram);int Hu(string n)=>GL.GetUniformLocation(hdrProgram,n);
   GL.Uniform1(Hu("uAdaptive"),traceAdaptiveSampling?1:0);GL.BindImageTexture(7,sampleCountsTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.R32f);
-  GL.Uniform2(Hu("uSize"),traceW,traceH);GL.Uniform1(Hu("uSamples"),(float)TraceSamplesDone);GL.Uniform1(Hu("uExposure"),LightmapExposure);GL.Uniform1(Hu("uDenoised"),TraceDenoised?1:0);GL.Uniform3(Hu("uBackgroundLinear"),bgLin[0],bgLin[1],bgLin[2]);
+  GL.Uniform2(Hu("uSize"),traceW,traceH);GL.Uniform1(Hu("uSamples"),(float)TraceSamplesDone);GL.Uniform1(Hu("uExposure"),LightmapExposure);GL.Uniform1(Hu("uDenoised"),TraceDenoised?1:0);GL.Uniform3(Hu("uBackgroundLinear"),bgLin[0],bgLin[1],bgLin[2]);GL.Uniform1(Hu("uAtmSkyBg"),traceAtmosphereSky?1:0);
   GL.BindImageTexture(0,accumTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(1,accumBgTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(3,auxTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(5,finalDemod,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(6,primaryAdditiveTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(2,hdrTex,0,false,0,TextureAccess.WriteOnly,SizedInternalFormat.Rgba16f);
   GL.DispatchCompute(gx,gy,1);GL.MemoryBarrier(MemoryBarrierFlags.ShaderImageAccessBarrierBit|MemoryBarrierFlags.TextureFetchBarrierBit);
   GL.BindTexture(TextureTarget.Texture2D,hdrTex);GL.GenerateMipmap(GenerateMipmapTarget.Texture2D);
@@ -778,7 +795,7 @@ sealed partial class GpuWorldRenderer
   // calls may still request their historical resolve bloom through the environment.
   var bloom=composition is not null?0:double.TryParse(Environment.GetEnvironmentVariable("MVM_TRACE_BLOOM"),System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var bl)?bl:0.25;
   GL.ActiveTexture(TextureUnit.Texture7);GL.BindTexture(TextureTarget.Texture2D,hdrTex);GL.ActiveTexture(TextureUnit.Texture0);GL.Uniform1(U("uHdr"),7);GL.Uniform1(U("uBloom"),(float)bloom);GL.Uniform1(U("uMaxLod"),(float)(hdrLevels-1));GL.Uniform3(U("uBackgroundLinear"),bgLin[0],bgLin[1],bgLin[2]);
-  GL.Uniform2(U("uSize"),traceW,traceH);GL.Uniform3(U("uBackground"),191f/255,203f/255,208f/255);GL.Uniform1(U("uSamples"),(float)TraceSamplesDone);GL.Uniform1(U("uExposure"),LightmapExposure);
+  GL.Uniform2(U("uSize"),traceW,traceH);GL.Uniform3(U("uBackground"),191f/255,203f/255,208f/255);GL.Uniform1(U("uAtmSkyBg"),traceAtmosphereSky?1:0);GL.Uniform1(U("uSamples"),(float)TraceSamplesDone);GL.Uniform1(U("uExposure"),LightmapExposure);
   GL.BindImageTexture(2,outTex,0,false,0,TextureAccess.WriteOnly,SizedInternalFormat.Rgba8);
   GL.DispatchCompute((traceW+7)/8,(traceH+7)/8,1);GL.MemoryBarrier(MemoryBarrierFlags.TextureUpdateBarrierBit|MemoryBarrierFlags.ShaderImageAccessBarrierBit);
   var pixels=new byte[traceW*traceH*4];GL.BindTexture(TextureTarget.Texture2D,outTex);GL.GetTexImage(TextureTarget.Texture2D,0,GlPixelFormat.Rgba,PixelType.UnsignedByte,pixels);GL.UseProgram(program);

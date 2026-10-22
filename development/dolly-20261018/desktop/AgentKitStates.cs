@@ -58,7 +58,12 @@ static class AgentKitStates
  // Same formula as the GPU pass, for traced frames (top-down BGRA, in place).
  internal static void ApplyBgra(byte[] pixels,int width,int height,ReplayFrame frame)
  {
-  if(Screen(frame) is not { } e)return;
+  ApplyScreen(pixels,width,height,Screen(frame));
+ }
+ // The tint itself; `Screen` is evaluated by the caller (the Rendered viewport runs this on a worker thread).
+ internal static void ApplyScreen(byte[] pixels,int width,int height,(Color Tint,float Center,float Edge)? screen)
+ {
+  if(screen is not { } e)return;
   Parallel.For(0,height,y=>{var ny=(y+.5)*2/height-1;for(var x=0;x<width;x++){var a=ScreenAlpha(e,(x+.5)*2/width-1,ny);var i=(y*width+x)*4;pixels[i]=(byte)Math.Round(pixels[i]*(1-a)+e.Tint.B*a);pixels[i+1]=(byte)Math.Round(pixels[i+1]*(1-a)+e.Tint.G*a);pixels[i+2]=(byte)Math.Round(pixels[i+2]*(1-a)+e.Tint.R*a);}});
  }
  // Recorded Reyna world actors drawn as glowing spheres: soul orbs (Devour/Dismiss pickups) and Leer eyes.
