@@ -66,7 +66,7 @@ sealed class SceneEnvironmentPanel : StackPanel
   Field(sun,"Warmth","SceneSunWarmth",-1,1,.05,2,"",s=>s.SunWarmth,(s,v)=>s with{CustomLighting=true,SunWarmth=v},0,"Cool blue ↔ warm gold","sun.warmth");
   Field(sun,"Softness","SceneSunSoftness",.1,10,.1,1,"°",s=>s.SunAngularSize,(s,v)=>s with{CustomLighting=true,SunAngularSize=v},0,"Sun size: larger gives softer shadows (path traced)","sun.softness");
   Field(sun,"Map bounce","SceneSunBakedBounce",0,1,.05,2,"",s=>s.BakedBounce,(s,v)=>s with{CustomLighting=true,BakedBounce=v},0,"How much of the map's baked indirect light, sky and lamps stays with your sun. 1 keeps the original shading.","sun.bounce");
-  Props.Buttons(sun,Props.Command("Reset sun","SceneSunReset",()=>Change(SceneEnvironmentEdits.ResetSun,0),"Back to the recorded map sun"));
+  Props.Buttons(sun,Props.Command("Reset sun","SceneSunReset",()=>ChangeValues(SceneEnvironmentEdits.ResetSun,0),"Back to the recorded map sun"));
   // ---- Sky
   var skyBody=Props.Section(this,"Sky",false,"SceneSkySection");
   Field(skyBody,"Fill light","SceneSkyBrightness",0,4,.05,2,"",s=>s.SkyIntensity,(s,v)=>s with{CustomLighting=true,SkyIntensity=v},0,"Sky light reaching shaded areas","sky.fill");
@@ -81,7 +81,7 @@ sealed class SceneEnvironmentPanel : StackPanel
   Field(fog,"Start","SceneFogStart",0,1000,1,0,"m",s=>s.FogStartCm/100,(s,v)=>s with{CustomFog=true,FogEnabled=true,FogStartCm=v*100},1,"Clear distance in front of the camera","fog.start");
   Field(fog,"Height","SceneFogHeight",-1000,1000,.5,1,"m",s=>s.FogHeightCm/100,(s,v)=>s with{CustomFog=true,FogEnabled=true,FogHeightCm=v*100},1,"World height of the fog layer","fog.height");
   Field(fog,"Falloff","SceneFogFalloff",0,4,.05,2,"",s=>s.FogHeightFalloff,(s,v)=>s with{CustomFog=true,FogEnabled=true,FogHeightFalloff=v},1,"Higher keeps fog close to its layer","fog.falloff");
-  Props.Buttons(fog,Props.Command("Layer at camera","SceneFogAtCamera",()=>Change(v=>SceneEnvironmentEdits.FogAtCamera(v,camera()),1),"Move the fog layer to the camera's height"),Props.Command("Reset fog","SceneFogReset",()=>Change(SceneEnvironmentEdits.ResetFog,1),"Back to the map's own fog"));
+  Props.Buttons(fog,Props.Command("Layer at camera","SceneFogAtCamera",()=>Change(v=>SceneEnvironmentEdits.FogAtCamera(v,camera()),1),"Move the fog layer to the camera's height"),Props.Command("Reset fog","SceneFogReset",()=>ChangeValues(SceneEnvironmentEdits.ResetFog,1),"Back to the map's own fog"));
   // ---- Volumetrics (path traced)
   var shafts=Props.Section(this,"Light shafts",false,"SceneShaftSection");
   Field(shafts,"Amount","SceneShaftAmount",0,20,.1,1,"×",s=>s.ShaftAmount,(s,v)=>s with{ShaftAmount=v},2,"Sunbeams through the air. Visible in Rendered view and traced renders.","shafts.amount");
@@ -106,6 +106,7 @@ sealed class SceneEnvironmentPanel : StackPanel
  internal void RefreshCamera(){var s=keys.Shown();sky.Update(s,camera());var relative=CameraMath.Wrap(SceneEnvironmentEdits.CameraAzimuth(camera())-s.SunAzimuth);position.Text=(s.CustomLighting?"":"Recorded map sun in use · ")+$"{s.SunElevation:0.#}° high, {(Math.Abs(relative)<15?"ahead":Math.Abs(relative)>165?"behind":relative<0?"to your left":"to your right")}";}
  internal bool CommitPendingEdits(){var valid=true;foreach(var f in fields)if(!f.CommitPending()){valid=false;SelectElement(fogSection.IsAncestorOf(f)?1:0);}return valid;}
  void Change(Func<CompositionSettings,CompositionSettings> edit,int element,object? gesture=null){if(updating)return;selected=element;if(!keys.Apply(edit,gesture))return;Refresh();SettingsChanged?.Invoke(this,EventArgs.Empty);}
+ void ChangeValues(Func<CompositionSettings,CompositionSettings> edit,int element){if(updating)return;selected=element;if(!keys.ApplyToValues(edit))return;Refresh();SettingsChanged?.Invoke(this,EventArgs.Empty);}
  // A cancelled drag puts back the Scene values and scene keys from before it (SceneKeyRows.CancelGesture), then redraws the field.
  void CancelGesture(object token){keys.CancelGesture(token);Refresh();}
  void NoteNothingAnimated(){keyStatus.Text="Nothing animated yet: click ◇ beside a property first";}

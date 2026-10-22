@@ -99,7 +99,7 @@ sealed class SequencerTimeline : FrameworkElement
   var sig=string.Join("|",lanes.Select(l=>l.Id+":"+l.Gated+":"+string.Join(",",l.Keys.Select(k=>k.TimeMs+"/"+k.Ease+"/"+k.Value))));if(sig==sceneSig)return;sceneSig=sig;sceneLanes=lanes;
   sceneTimes=[..lanes.SelectMany(l=>l.Keys.Select(k=>k.TimeMs)).Distinct().Order()];if(gesture is Gesture.PendingScene or Gesture.DragScene)EndGesture();hover=null;InvalidateMeasure();InvalidateVisual();
  }
- internal int SceneLaneCountForChecks=>sceneLanes.Count;internal long[] SceneTimesForChecks=>sceneTimes;
+ internal int SceneLaneCountForChecks=>sceneLanes.Count;internal bool SceneLaneGatedForChecks(string id)=>sceneLanes.Any(l=>l.Id==id&&l.Gated);internal long[] SceneTimesForChecks=>sceneTimes;
  internal void ClickSceneHeaderForChecks()=>SceneExpanded=!SceneExpanded;
  static Brush B(uint argb)=>TimelineInk.B(argb);
  static Pen P(Brush brush,double thickness,DashStyle? dash=null){var p=new Pen(brush,thickness);if(dash is not null)p.DashStyle=dash;p.Freeze();return p;}
@@ -546,13 +546,19 @@ sealed class SequencerTimeline : FrameworkElement
  }
  ReplayWorkArea workDown=new(0,1);ReplayWorkArea? workDownRaw;bool swallowRightUp;
  // Right-click or Esc during a key or work-area drag: the keys stay where they were and the work area goes back; nothing is committed.
- public event Action? DragStarted,DragCancelled;
- void BeginCancellable(){DragCancel.Begin(this,CancelDrag);DragStarted?.Invoke();}
+ // DragCancelled only ever follows this gesture's own DragStarted (the studio restores the saved/unsaved state it noted there), so a
+ // press that has not moved yet (PendingKey/PendingScene: nothing changed, nothing noted) is never reported as a cancelled drag.
+ public event Action? DragStarted,DragCancelled;bool cancellable;
+ void BeginCancellable(){cancellable=true;DragCancel.Begin(this,CancelDrag);DragStarted?.Invoke();}
  internal bool CancelDrag()
  {
-  var g=gesture;if(g is not(Gesture.PendingKey or Gesture.DragKey or Gesture.PendingScene or Gesture.DragScene or Gesture.WorkStart or Gesture.WorkEnd or Gesture.WorkMove))return false;
-  var work=g is Gesture.WorkStart or Gesture.WorkEnd or Gesture.WorkMove;var restore=workDownRaw;EndGesture();if(work&&workArea!=restore)SetWorkArea(restore,true);DragCancelled?.Invoke();return true;
+  if(!cancellable)return false;var work=gesture is Gesture.WorkStart or Gesture.WorkEnd or Gesture.WorkMove;var restore=workDownRaw;EndGesture();if(work&&workArea!=restore)SetWorkArea(restore,true);DragCancelled?.Invoke();return true;
  }
+ // A press held at p (not released, not moved), and a right-click there, through the same paths as the mouse.
+ internal bool PressForChecks(Point p)=>WithPointer(p,()=>LeftDown(p,1));
+ internal bool RightClickForChecks(Point p)=>WithPointer(p,()=>RightDown(p)&&RightUp());
+ internal bool PressPendingForChecks=>gesture is Gesture.PendingKey or Gesture.PendingScene;
+ bool WithPointer(Point p,Func<bool> f){var saved=PointerForChecks;PointerForChecks=()=>p;try{return f();}finally{PointerForChecks=saved;}}
  // A scene key drag held at a time (released with LeftUpForChecks, or cancelled).
  internal void HoldSceneDragForChecks(string? id,long from,long to){gesture=Gesture.DragScene;gestureScene=id;sceneFrom=from;dragMs=to;BeginCancellable();InvalidateVisual();}
  internal bool LeftUpForChecks(long ms){var saved=PointerForChecks;var x=X(ms);PointerForChecks=()=>new Point(x,0);try{return LeftUp(new Point(x,0));}finally{PointerForChecks=saved;}}
@@ -610,16 +616,20 @@ sealed class SequencerTimeline : FrameworkElement
   else if(g==Gesture.DragScene&&ms!=from)SceneKeyMoved?.Invoke(sceneId,from,ms);
   return true;
  }
- protected override void OnMouseRightButtonDown(MouseButtonEventArgs e)
+ protected override void OnMouseRightButtonDown(MouseButtonEventArgs e){if(RightDown(Pos(e)))e.Handled=true;}
+ bool RightDown(Point p)
  {
-  if(gesture is not(Gesture.None or Gesture.Pan)&&CancelDrag()){swallowRightUp=true;e.Handled=true;return;}
-  swallowRightUp=false;var p=Pos(e);panWorkArea=p.Y<RulerHeight&&p.X>=HeaderWidth;if(p.X<HeaderWidth&&!panWorkArea||gesture!=Gesture.None)return;
-  hover=null;gesture=Gesture.Pan;downAt=p;panView0=ViewStart;panView1=ViewEnd;panMoved=false;gestureIndex=KeyAt(p);gestureKey=gestureIndex>=0?keys[gestureIndex].Id:null;var scene=SceneKeyAt(p);sceneRightHit=scene.Hit;sceneRightId=scene.Id;sceneRightTime=scene.TimeMs;Cursor=Cursors.ScrollWE;if(PointerForChecks is null)CaptureMouse();RenderOverlay();e.Handled=true;
+  if(CancelDrag()){swallowRightUp=true;return true;}
+  // a key press that has not moved yet is withdrawn: its release no longer clicks the key; nothing changed, so nothing is reported
+  if(gesture is Gesture.PendingKey or Gesture.PendingScene){EndGesture();swallowRightUp=true;return true;}
+  swallowRightUp=false;panWorkArea=p.Y<RulerHeight&&p.X>=HeaderWidth;if(p.X<HeaderWidth&&!panWorkArea||gesture!=Gesture.None)return false;
+  hover=null;gesture=Gesture.Pan;downAt=p;panView0=ViewStart;panView1=ViewEnd;panMoved=false;gestureIndex=KeyAt(p);gestureKey=gestureIndex>=0?keys[gestureIndex].Id:null;var scene=SceneKeyAt(p);sceneRightHit=scene.Hit;sceneRightId=scene.Id;sceneRightTime=scene.TimeMs;Cursor=Cursors.ScrollWE;if(PointerForChecks is null)CaptureMouse();RenderOverlay();return true;
  }
- protected override void OnMouseRightButtonUp(MouseButtonEventArgs e)
+ protected override void OnMouseRightButtonUp(MouseButtonEventArgs e){if(RightUp())e.Handled=true;}
+ bool RightUp()
  {
-  if(swallowRightUp){swallowRightUp=false;e.Handled=true;return;}
-  if(gesture!=Gesture.Pan)return;var key=GestureKey();var moved=panMoved;var work=panWorkArea;var at=Clamp(Ms(Math.Max(HeaderWidth,downAt.X)));var scene=sceneRightHit;EndGesture();if(!moved&&key>=0)KeyContext?.Invoke(key);else if(!moved&&scene)SceneKeyContext?.Invoke(sceneRightId,sceneRightTime);else if(!moved&&work)OpenWorkAreaMenu(at);e.Handled=true;
+  if(swallowRightUp){swallowRightUp=false;return true;}
+  if(gesture!=Gesture.Pan)return false;var key=GestureKey();var moved=panMoved;var work=panWorkArea;var at=Clamp(Ms(Math.Max(HeaderWidth,downAt.X)));var scene=sceneRightHit;EndGesture();if(!moved&&key>=0)KeyContext?.Invoke(key);else if(!moved&&scene)SceneKeyContext?.Invoke(sceneRightId,sceneRightTime);else if(!moved&&work)OpenWorkAreaMenu(at);return true;
  }
  void OpenWorkAreaMenu(long at)
  {
@@ -629,7 +639,7 @@ sealed class SequencerTimeline : FrameworkElement
  }
  protected override void OnLostMouseCapture(MouseEventArgs e){base.OnLostMouseCapture(e);if(gesture!=Gesture.None&&PointerForChecks is null)EndGesture();}
  protected override void OnMouseLeave(MouseEventArgs e){base.OnMouseLeave(e);if(gesture==Gesture.None&&hover is not null){hover=null;RenderOverlay();}}
- void EndGesture(){var redraw=gesture is Gesture.DragKey or Gesture.DragScene;DragCancel.End(this);gesture=Gesture.None;gestureMarker=null;gestureIndex=-1;gestureKey=null;gestureScene=null;sceneRightHit=false;panWorkArea=false;Cursor=Cursors.Arrow;if(IsMouseCaptured)ReleaseMouseCapture();if(redraw)InvalidateVisual();RenderOverlay();}
+ void EndGesture(){var redraw=gesture is Gesture.DragKey or Gesture.DragScene;DragCancel.End(this);cancellable=false;gesture=Gesture.None;gestureMarker=null;gestureIndex=-1;gestureKey=null;gestureScene=null;sceneRightHit=false;panWorkArea=false;Cursor=Cursors.Arrow;if(IsMouseCaptured)ReleaseMouseCapture();if(redraw)InvalidateVisual();RenderOverlay();}
  protected override void OnMouseWheel(MouseWheelEventArgs e){Zoom(Pos(e),e.Delta);e.Handled=true;}
  void Zoom(Point p,int delta)
  {

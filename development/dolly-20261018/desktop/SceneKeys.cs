@@ -79,11 +79,19 @@ static class SceneKeyCatalog
  public static SceneKeyChannel Get(string id)=>Find(id)??throw new InvalidDataException($"Unknown scene key property \"{id}\".");
  public static int Order(string id)=>byId.TryGetValue(id,out var c)?c.Order:int.MaxValue;
  // Is the switch that lets this channel act on? (A channel whose switch is off keeps its keys; the panels say why nothing changes.)
- public static bool GateOpen(CompositionSettings s,SceneKeyChannel c)=>c.Gate switch{SceneKeyGate.Sun=>s.CustomLighting,SceneKeyGate.Fog=>!s.CustomFog||s.FogEnabled,SceneKeyGate.Lens=>s.DepthOfField,SceneKeyGate.Focus=>s.DepthOfField&&!s.AutoFocus,_=>true};
- public static string? GateNote(SceneKeyChannel c)=>c.Gate switch{SceneKeyGate.Sun=>"Custom sun is off: the recorded map sun is used",SceneKeyGate.Fog=>"Fog is off",SceneKeyGate.Lens=>"Depth of field is off",SceneKeyGate.Focus=>"Focus at screen centre is on (or depth of field is off)",_=>null};
+ // Fog keys act only on the custom fog: without it (Scene › Reset fog) the renderers draw the map's own fog (GpuSceneEnvironment).
+ public static bool GateOpen(CompositionSettings s,SceneKeyChannel c)=>c.Gate switch{SceneKeyGate.Sun=>s.CustomLighting,SceneKeyGate.Fog=>s.CustomFog&&s.FogEnabled,SceneKeyGate.Lens=>s.DepthOfField,SceneKeyGate.Focus=>s.DepthOfField&&!s.AutoFocus,_=>true};
+ public static string? GateNote(CompositionSettings s,SceneKeyChannel c)=>c.Gate switch{SceneKeyGate.Sun=>"Custom sun is off: the recorded map sun is used",SceneKeyGate.Fog=>s.CustomFog?"Fog is off":"Custom fog is off: the map's own fog is used",SceneKeyGate.Lens=>"Depth of field is off",SceneKeyGate.Focus=>"Focus at screen centre is on (or depth of field is off)",_=>null};
  // Animating a sun or fog channel turns its switch on, as editing the same field does, but starts from what was on screen: the recorded
  // sun's direction at its own strength, the map fog's height, start and colour (its directional inscattering is not carried over).
  // Lens channels are only keyable while their fields are enabled.
+ // The fields OpenGate writes (both switches): a key that opened a switch is undone together with it (SceneGateChange).
+ public static bool SameGates(CompositionSettings a,CompositionSettings b)=>CopyGates(a,b)==a;
+ public static CompositionSettings CopyGates(CompositionSettings to,CompositionSettings from)=>to with
+ {
+  CustomLighting=from.CustomLighting,SunAzimuth=from.SunAzimuth,SunElevation=from.SunElevation,SunIntensity=from.SunIntensity,SkyIntensity=from.SkyIntensity,SunWarmth=from.SunWarmth,BakedBounce=from.BakedBounce,
+  CustomFog=from.CustomFog,FogEnabled=from.FogEnabled,FogDensity=from.FogDensity,FogHeightFalloff=from.FogHeightFalloff,FogHeightCm=from.FogHeightCm,FogStartCm=from.FogStartCm,FogRed=from.FogRed,FogGreen=from.FogGreen,FogBlue=from.FogBlue
+ };
  public static CompositionSettings OpenGate(CompositionSettings s,SceneKeyChannel c)
  {
   switch(c.Gate)
@@ -248,10 +256,18 @@ static class SceneKeyTracks
 }
 
 // Editing with its own undo history. Every edit is one step; a no-op is dropped.
+// The first key on a sun or fog property opens its switch (SceneKeyCatalog.OpenGate). That key's undo step carries the change: Undo
+// closes the switch and puts the values back, Redo opens it again, but only while those fields still hold what the step left there
+// (a later edit of the sun or fog wins and is not overwritten).
+sealed record SceneGateChange(CompositionSettings Before,CompositionSettings After,Func<CompositionSettings> Get,Action<CompositionSettings> Set)
+{
+ internal void Revert()=>Swap(After,Before);internal void Reapply()=>Swap(Before,After);
+ void Swap(CompositionSettings from,CompositionSettings to){var s=Get();if(!SceneKeyCatalog.SameGates(s,from))return;var next=SceneKeyCatalog.CopyGates(s,to);if(next==s)return;next.Validate();Set(next);}
+}
 sealed class SceneKeyEditor
 {
  public const int UndoLimit=100;
- List<SceneKeyTrack> tracks=[];readonly List<string> undo=[],redo=[];
+ List<SceneKeyTrack> tracks=[];readonly List<(string Keys,SceneGateChange? Gate)> undo=[],redo=[];
  public SceneKeyAnimation Animation {get;private set;}=SceneKeyAnimation.Empty;
  public IReadOnlyList<SceneKeyTrack> Tracks=>tracks;
  public long MaxTimeMs {get;set;}=CineProjectStore.MaxTimeMs;
@@ -269,9 +285,9 @@ sealed class SceneKeyEditor
  static string Label(string id)=>SceneKeyCatalog.Find(id)?.Label??id;
  object? lastGesture;
  // The open drag's undo step: the state before it, the redo list it cleared and an undo entry it pushed past the limit (for CancelGesture).
- object? openGesture;string? gestureBefore,gestureDropped;List<string>? gestureRedo;
+ object? openGesture;string? gestureBefore;(string Keys,SceneGateChange? Gate)? gestureDropped;List<(string,SceneGateChange?)>? gestureRedo;
  // gesture: a drag's token. Consecutive edits with the same token are one undo step.
- bool Edit(string message,Func<List<SceneKeyTrack>,string?> change,object? gesture=null)
+ bool Edit(string message,Func<List<SceneKeyTrack>,string?> change,object? gesture=null,SceneGateChange? gate=null)
  {
   var before=SceneKeyTracks.Signature(tracks);var next=SceneKeyTracks.Copy(tracks);var refused=change(next);if(refused is not null){LastMessage=refused;return false;}
   next.RemoveAll(t=>t.Keys.Count==0);foreach(var t in next)t.Keys.Sort((a,b)=>a.TimeMs.CompareTo(b.TimeMs));next.Sort((a,b)=>SceneKeyCatalog.Order(a.Property).CompareTo(SceneKeyCatalog.Order(b.Property)));
@@ -281,7 +297,7 @@ sealed class SceneKeyEditor
   if(!merge)
   {
    if(gesture is not null){openGesture=gesture;gestureBefore=before;gestureRedo=[..redo];}else{openGesture=null;gestureBefore=null;gestureRedo=null;}
-   undo.Add(before);gestureDropped=null;if(undo.Count>UndoLimit){gestureDropped=undo[0];undo.RemoveAt(0);}Edits++;
+   undo.Add((before,gate));gestureDropped=null;if(undo.Count>UndoLimit){gestureDropped=undo[0];undo.RemoveAt(0);}Edits++;
   }
   redo.Clear();tracks=next;Animation=new(tracks);LastMessage=message;Changed?.Invoke();return true;
  }
@@ -290,12 +306,12 @@ sealed class SceneKeyEditor
  public bool CancelGesture(object token)
  {
   if(openGesture is null||!Equals(openGesture,token)||!Equals(lastGesture,token)||gestureBefore is null||gestureRedo is null||undo.Count==0)return false;
-  Restore(gestureBefore);undo.RemoveAt(undo.Count-1);if(gestureDropped is not null)undo.Insert(0,gestureDropped);redo.Clear();redo.AddRange(gestureRedo);Edits--;
-  openGesture=null;lastGesture=null;gestureBefore=gestureDropped=null;gestureRedo=null;LastMessage="Drag cancelled.";Changed?.Invoke();return true;
+  Restore(gestureBefore);undo.RemoveAt(undo.Count-1);if(gestureDropped is { } dropped)undo.Insert(0,dropped);redo.Clear();redo.AddRange(gestureRedo);Edits--;
+  openGesture=null;lastGesture=null;gestureBefore=null;gestureDropped=null;gestureRedo=null;LastMessage="Drag cancelled.";Changed?.Invoke();return true;
  }
  static SceneKeyTrack Ensure(List<SceneKeyTrack> list,string id){var t=list.FirstOrDefault(x=>x.Property==id);if(t is null){t=new(){Property=id};list.Add(t);}return t;}
  // Writes (adds or replaces) keys at one moment; a replaced key keeps its ease and turn.
- public bool Put(IReadOnlyList<(string Id,double[] Value)> values,long timeMs,string? message=null,object? gesture=null)
+ public bool Put(IReadOnlyList<(string Id,double[] Value)> values,long timeMs,string? message=null,object? gesture=null,SceneGateChange? gate=null)
  {
   if(values.Count==0)return false;
   return Edit(message??(values.Count==1?$"{Label(values[0].Id)} keyed at {TimelineInk.Clock(timeMs)}.":$"{values.Count} properties keyed at {TimelineInk.Clock(timeMs)}."),list=>
@@ -307,7 +323,7 @@ sealed class SceneKeyEditor
     if(k is not null)k.Value=v;else{if(t.Keys.Count>=SceneKeyTracks.MaxKeys)return $"{c.Label} already has {SceneKeyTracks.MaxKeys} keys.";t.Keys.Add(new(){TimeMs=timeMs,Value=v});}
    }
    return null;
-  },gesture);
+  },gesture,gate);
  }
  public bool DeleteKey(string id,long timeMs)=>Edit($"{Label(id)} key at {TimelineInk.Clock(timeMs)} deleted.",list=>{var t=list.FirstOrDefault(x=>x.Property==id);return t is null||t.Keys.RemoveAll(k=>k.TimeMs==timeMs)==0?"No key there.":null;});
  public bool DeleteKeysAt(long timeMs)=>Edit($"Scene keys at {TimelineInk.Clock(timeMs)} deleted.",list=>list.Sum(t=>t.Keys.RemoveAll(k=>k.TimeMs==timeMs))==0?"No scene keys there.":null);
@@ -335,7 +351,7 @@ sealed class SceneKeyEditor
    return moved==0?"No key there.":null;
   });
  }
- public bool Undo(){lastGesture=openGesture=null;if(undo.Count==0){LastMessage="Nothing to undo.";return false;}redo.Add(SceneKeyTracks.Signature(tracks));Restore(undo[^1]);undo.RemoveAt(undo.Count-1);LastMessage="Scene keys: undone.";Changed?.Invoke();return true;}
- public bool Redo(){lastGesture=openGesture=null;if(redo.Count==0){LastMessage="Nothing to redo.";return false;}undo.Add(SceneKeyTracks.Signature(tracks));Restore(redo[^1]);redo.RemoveAt(redo.Count-1);LastMessage="Scene keys: redone.";Changed?.Invoke();return true;}
+ public bool Undo(){lastGesture=openGesture=null;if(undo.Count==0){LastMessage="Nothing to undo.";return false;}var step=undo[^1];redo.Add((SceneKeyTracks.Signature(tracks),step.Gate));Restore(step.Keys);undo.RemoveAt(undo.Count-1);step.Gate?.Revert();LastMessage="Scene keys: undone.";Changed?.Invoke();return true;}
+ public bool Redo(){lastGesture=openGesture=null;if(redo.Count==0){LastMessage="Nothing to redo.";return false;}var step=redo[^1];undo.Add((SceneKeyTracks.Signature(tracks),step.Gate));Restore(step.Keys);redo.RemoveAt(redo.Count-1);step.Gate?.Reapply();LastMessage="Scene keys: redone.";Changed?.Invoke();return true;}
  void Restore(string json){tracks=JsonSerializer.Deserialize<List<SceneKeyTrack>>(json)!;Animation=new(tracks);}
 }

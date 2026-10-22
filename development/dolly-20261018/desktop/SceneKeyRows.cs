@@ -46,6 +46,10 @@ sealed class SceneKeyRows(Func<CompositionSettings> get,Action<CompositionSettin
   if(keyed.Count>0)binding!.Editor.Put(keyed,binding.Time,null,gesture);
   return true;
  }
+ // Resets (Reset sun, Reset fog, Reset look) act on the Scene/Look values themselves and never add keys: an animated property keeps
+ // its keys (Remove all clears them), and keys behind a switch the reset turns off wait, dimmed, until it is on again.
+ public bool ApplyToValues(Func<CompositionSettings,CompositionSettings> edit)
+ {gestureToken=null;gestureBaseline=null;var baseline=get();var after=edit(baseline);after.Validate();if(after==baseline)return false;set(after);return true;}
  // Right-click or Esc during a drag: the Scene/Look values and the scene keys go back to how they were before the drag, with no undo
  // step. False when this drag changed nothing.
  public bool CancelGesture(object token)
@@ -55,12 +59,14 @@ sealed class SceneKeyRows(Func<CompositionSettings> get,Action<CompositionSettin
   if(keys||values)Edited?.Invoke();GestureCancelled?.Invoke();return true;
  }
  static string Clock(long t)=>TimelineInk.Clock(t);
+ // Opens a switch for a first key; the key's undo step closes it again (SceneGateChange). Null when nothing had to open.
+ SceneGateChange? Open(CompositionSettings baseline,CompositionSettings opened){if(opened==baseline)return null;opened.Validate();set(opened);return new(baseline,opened,get,set);}
  void Toggle(RowRef row)
  {
   if(binding is not { } b)return;var e=b.Editor;var t=b.Time;var c=row.Channel;var track=e.Track(c.Id);
   if(track is not null&&track.Keys.Any(k=>k.TimeMs==t)){e.DeleteKey(c.Id,t);Edited?.Invoke();return;}
-  var baseline=get();var opened=SceneKeyCatalog.OpenGate(baseline,c);if(opened!=baseline){opened.Validate();set(opened);}
-  e.Put([(c.Id,c.Read(e.Animation.Sample(opened,t)))],t,track is null?$"{c.Label} animated: first key at {Clock(t)}. Key it again at another moment to animate it.":null);Edited?.Invoke();
+  var baseline=get();var opened=SceneKeyCatalog.OpenGate(baseline,c);var gate=Open(baseline,opened);
+  if(!e.Put([(c.Id,c.Read(e.Animation.Sample(opened,t)))],t,track is null?$"{c.Label} animated: first key at {Clock(t)}. Key it again at another moment to animate it.":null,null,gate)&&gate is not null)set(baseline);Edited?.Invoke();
  }
  // Keys every animated property at the playhead with its shown value.
  public bool KeyAll()
@@ -71,8 +77,8 @@ sealed class SceneKeyRows(Func<CompositionSettings> get,Action<CompositionSettin
  public bool KeyLook(string name)
  {
   if(binding is not { } b)return false;var baseline=get();var opened=baseline;var sun=SceneKeyCatalog.RecordedSun();
-  foreach(var id in new[]{"sun.elevation","fog.density"})opened=SceneKeyCatalog.OpenGate(opened,SceneKeyCatalog.Get(id));if(opened!=baseline){opened.Validate();set(opened);}
-  var ok=b.Editor.Put(SceneKeyCatalog.Look(name,sun.Elevation),b.Time,$"{name} look keyed at {Clock(b.Time)} (sun, sky, fog, exposure, saturation).");Edited?.Invoke();return ok;
+  foreach(var id in new[]{"sun.elevation","fog.density"})opened=SceneKeyCatalog.OpenGate(opened,SceneKeyCatalog.Get(id));var gate=Open(baseline,opened);
+  var ok=b.Editor.Put(SceneKeyCatalog.Look(name,sun.Elevation),b.Time,$"{name} look keyed at {Clock(b.Time)} (sun, sky, fog, exposure, saturation).",null,gate);if(!ok&&gate is not null)set(baseline);Edited?.Invoke();return ok;
  }
  void Menu(RowRef row)
  {
@@ -110,7 +116,7 @@ sealed class SceneKeyRows(Func<CompositionSettings> get,Action<CompositionSettin
     else if(at>=0){mark=KeyMark.OnKey;tip=$"{c.Label}: key {at+1} of {n} at {Clock(t)} ({SceneKeyEase.Label(keys[at].Ease)}). Click deletes it; right-click for ease and more.";}
     else if(t>keys[0].TimeMs&&t<keys[^1].TimeMs){mark=KeyMark.Between;tip=$"{c.Label}: animated, {n} keys. Click keys the value shown here.";}
     else{mark=KeyMark.Outside;tip=$"{c.Label}: {n} keys ({Clock(keys[0].TimeMs)} – {Clock(keys[^1].TimeMs)}). Outside them it follows its Scene/Look value. Click keys it here.";}
-    if(!SceneKeyCatalog.GateOpen(baseline,c))tip+=" "+SceneKeyCatalog.GateNote(c)+": the keys have no effect.";
+    if(!SceneKeyCatalog.GateOpen(baseline,c))tip+=" "+SceneKeyCatalog.GateNote(baseline,c)+": the keys have no effect.";
    }
    r.Toggle.Mark=mark;r.Toggle.Gated=track is not null&&!SceneKeyCatalog.GateOpen(baseline,c);if(!Equals(r.Toggle.ToolTip,tip))r.Toggle.ToolTip=tip;r.Toggle.IsEnabled=r.Field.IsEnabled||track is not null;
    r.Tint(mark is KeyMark.OnKey or KeyMark.Between?mark:KeyMark.None);

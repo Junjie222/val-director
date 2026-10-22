@@ -35,8 +35,9 @@ static class SceneKeysVerification
    // ================= CPU: sampling
    var b=new CompositionSettings();
    Require(SceneKeyCatalog.All.Length==28&&SceneKeyCatalog.All.Select(c=>c.Id).Distinct().Count()==28,"28 animatable Scene/Look properties with unique ids");
-   foreach(var c in SceneKeyCatalog.All){foreach(var v in new[]{c.Min,c.Max}){var arr=Enumerable.Repeat(v,c.Components).ToArray();var s=c.Write(b,arr);s.Validate();if(!c.Same(c.Read(s),arr))throw new InvalidOperationException("Round trip failed: "+c.Id);}}
-   Require(true,"Every property's range is exactly the range CompositionSettings accepts, and its value round-trips");
+   bool Accepted(CompositionSettings s){try{s.Validate();return true;}catch(InvalidDataException){return false;}}
+   var rangeMisses=SceneKeyCatalog.All.Where(c=>!new[]{c.Min,c.Max}.All(v=>{var arr=Enumerable.Repeat(v,c.Components).ToArray();var s=c.Write(b,arr);return Accepted(s)&&c.Same(c.Read(s),arr);})||new[]{Math.BitDecrement(c.Min),Math.BitIncrement(c.Max)}.Any(v=>Accepted(c.Write(b,Enumerable.Repeat(v,c.Components).ToArray())))).Select(c=>c.Id).ToArray();
+   stats["RangeMisses"]=rangeMisses;Require(rangeMisses.Length==0,"Every property's range is exactly the range CompositionSettings accepts: both ends are accepted and round-trip, and the next value past either end is refused");
    var lin=A("look.exposure",K(1000,0),K(3000,2));
    Require(ReferenceEquals(SceneKeyAnimation.Empty.Sample(b,5),b)&&ReferenceEquals(lin.Sample(b,999),b)&&ReferenceEquals(lin.Sample(b,3001),b),"Before the first and after the last key a property follows its Scene/Look value (no hold), and the baseline object is returned unchanged");
    Require(lin.Sample(b,1000).ExposureEv==0&&Near(lin.Sample(b,2000).ExposureEv,1)&&lin.Sample(b,3000).ExposureEv==2&&Near(lin.Sample(b,2500.5).ExposureEv,1.5005),"Linear keys interpolate exactly, inclusive of both end keys");
@@ -55,9 +56,18 @@ static class SceneKeysVerification
    stats["OklabGreyMid"]=new[]{mid.FogRed,mid.FogGreen,mid.FogBlue};Require(Near(mid.FogRed,.3885,2e-3)&&Near(mid.FogGreen,mid.FogRed,1e-6)&&Near(mid.FogBlue,mid.FogRed,1e-6),"Fog colour blends in OKLab (white to black passes sRGB 0.389 at the middle, not 0.5)");
    var clamp=A("sun.elevation",K(0,-10,SceneKeyEase.Smooth),K(500,90,SceneKeyEase.Smooth),K(1000,-10,SceneKeyEase.Smooth));Require(Enumerable.Range(0,101).All(i=>{var v=clamp.Sample(b,i*10).SunElevation;return v>=-10&&v<=90;}),"Smooth handles never push a value past its property's range");
    Require(!SceneKeyCatalog.GateOpen(b,SceneKeyCatalog.Get("sun.warmth"))&&SceneKeyCatalog.GateOpen(SceneKeyCatalog.OpenGate(b,SceneKeyCatalog.Get("sun.warmth")),SceneKeyCatalog.Get("sun.warmth"))&&!SceneKeyCatalog.GateOpen(b,SceneKeyCatalog.Get("lens.focus")),"Sun/fog keys follow their switches; animating opens the switch; focus keys need manual focus");
+   var fogDensity=SceneKeyCatalog.Get("fog.density");var mapFog=b with{CustomFog=false,FogEnabled=true};
+   Require(!SceneKeyCatalog.GateOpen(mapFog,fogDensity)&&SceneKeyCatalog.GateNote(mapFog,fogDensity)=="Custom fog is off: the map's own fog is used"&&!SceneKeyCatalog.GateOpen(b with{CustomFog=true,FogEnabled=false},fogDensity)&&SceneKeyCatalog.GateNote(b with{CustomFog=true,FogEnabled=false},fogDensity)=="Fog is off"&&SceneKeyCatalog.GateOpen(SceneKeyCatalog.OpenGate(mapFog,fogDensity),fogDensity),
+    "Fog keys act only on the custom fog: with the map's own fog (Scene › Reset fog) or fog off they are gated and say which; animating a fog property opens the custom fog");
    var opened=SceneKeyCatalog.OpenGate(b,SceneKeyCatalog.Get("sun.warmth"));var recorded=SceneKeyCatalog.RecordedSun();var dir=GpuWorldRenderer.EnvironmentSunDirection(opened,new Vector3D(0,0,-1));var native=SourceLighting.Load().SunDirectionNative;
    Require(Vector3D.DotProduct(dir,native)>.99999,"Animating a sun property starts the custom sun exactly at the recorded sun");stats["RecordedSun"]=new{recorded.Azimuth,recorded.Elevation};
    // ================= CPU: editor
+   {
+    var gateStore=b;var warmth=SceneKeyCatalog.Get("sun.warmth");var openedSun=SceneKeyCatalog.OpenGate(gateStore,warmth);gateStore=openedSun;var gateEd=new SceneKeyEditor();
+    var putGate=gateEd.Put([("sun.warmth",[.5])],1000,null,null,new SceneGateChange(b,openedSun,()=>gateStore,s=>gateStore=s));gateEd.Undo();var closed=gateStore==b&&!gateEd.IsAnimated("sun.warmth");gateEd.Redo();var reopened=gateStore==openedSun&&gateEd.IsAnimated("sun.warmth");
+    gateStore=gateStore with{SunIntensity=2};gateEd.Undo();var laterWins=gateStore.CustomLighting&&gateStore.SunIntensity==2&&!gateEd.IsAnimated("sun.warmth");
+    Require(putGate&&closed&&reopened&&laterWins,"Undoing the key that opened the custom sun closes it and puts the sun values back; Redo opens it again; a later edit of the sun is kept");
+   }
    var ed=new SceneKeyEditor{MaxTimeMs=MatchData.ExpectedDurationMs};
    Require(ed.Put([("look.exposure",[0.0])],1000)&&ed.Put([("look.exposure",[1.0])],2000)&&ed.Track("look.exposure")!.Keys.Count==2&&ed.Edits==2,"Put adds keys (each its own undo step)");
    var g1=("drag",1);ed.Put([("look.exposure",[1.2])],2000,null,g1);ed.Put([("look.exposure",[1.4])],2000,null,g1);ed.Put([("look.exposure",[1.6])],2000,null,g1);
@@ -126,7 +136,15 @@ static class SceneKeysVerification
    stats["PunchRender"]=new{Frames=frames.Length,Luma=frameLuma,PeakAt=times[peak],Output=output};
    Require(proof["SceneKeys"] is JsonArray {Count:1}&&proof["SceneKeySampling"] is not null&&Math.Abs(times[peak]-u)<=100&&frameLuma[0]<frameLuma[peak]&&frameLuma[^1]<frameLuma[peak],"The rendered frames follow the punch (brightest at the ultimate) and the proof records the keys");w.ProgressOverlay.Hide();
    // ---- day to dusk
-   w.ShowPropertySection("scene");w.SeekTo(t0);Require(scene.Keys.KeyLook("Day"),"Day look keyed at the playhead");w.SeekTo(t1);Require(scene.Keys.KeyLook("Dusk"),"Dusk look keyed 8 s later");
+   w.ShowPropertySection("scene");
+   {
+    var preGate=RenderSettings.Composition;var gateOff=await View(t0);var warmKey=scene.Keys.ToggleForChecks("sun.warmth");warmKey.ClickForChecks();var gateOpened=RenderSettings.Composition.CustomLighting&&w.SceneKeys.IsAnimated("sun.warmth");var gateOn=await View(t0);
+    double mean=0;for(var i=0;i<gateOff.Length;i+=4)mean+=(Math.Abs(gateOff[i]-gateOn[i])+Math.Abs(gateOff[i+1]-gateOn[i+1])+Math.Abs(gateOff[i+2]-gateOn[i+2]))/3d;mean/=gateOff.Length/4;
+    stats["SunGateOpen"]=new{Note="Lit viewport at the same moment: recorded map sun vs. custom sun opened at the recorded sun (one key, no effect yet)",ChangedPixels=Changed(gateOff,gateOn),Pixels=gateOff.Length/4,MeanAbsRgb=mean,LumaRecorded=Luma(gateOff),LumaOpened=Luma(gateOn)};
+    w.UndoAny();var closedAgain=!w.SceneKeys.IsAnimated("sun.warmth")&&RenderSettings.Composition==preGate;w.RedoAny();var openedAgain=RenderSettings.Composition.CustomLighting&&w.SceneKeys.IsAnimated("sun.warmth");w.UndoAny();
+    Require(!preGate.CustomLighting&&gateOpened&&closedAgain&&openedAgain&&RenderSettings.Composition==preGate,"Edit › Undo of the first sun key also turns the custom sun it opened back off with the earlier values; Redo opens it again");
+   }
+   w.SeekTo(t0);Require(scene.Keys.KeyLook("Day"),"Day look keyed at the playhead");w.SeekTo(t1);Require(scene.Keys.KeyLook("Dusk"),"Dusk look keyed 8 s later");
    Require(w.SceneKeys.Tracks.Count==8&&w.SceneKeys.Tracks.All(t=>t.Keys.Any(k=>k.TimeMs==t0)&&t.Keys.Any(k=>k.TimeMs==t1))&&w.SceneKeys.Tracks.Where(t=>t.Property!="look.exposure").All(t=>t.Keys.Count==2),"Eight properties (sun, sky, fog, exposure, saturation) each have a day and a dusk key; Exposure keeps its punch keys too");
    Require(RenderSettings.Composition.CustomLighting&&RenderSettings.Composition.CustomFog&&RenderSettings.Composition.ExposureEv==0&&w.Dirty,"Keying turns the custom sun and fog on; the Look value itself is unchanged");
    w.SeekTo(tm);await Settle();var elevationField=scene.FieldForChecks("SceneSunElevation");var dayEl=w.SceneKeys.KeyAt("sun.elevation",t0)!.Value[0];
@@ -174,6 +192,11 @@ static class SceneKeysVerification
    w.UndoAny();Require(w.SceneKeys.Tracks.All(t=>t.Keys.All(k=>k.TimeMs!=t0+600))&&w.Editor.Active.Keys.Count==campathKeys+1,"Undo first removes the scene keys (the latest edit)");
    w.UndoAny();Require(w.Editor.Active.Keys.Count==campathKeys,"then the campath key");w.RedoAny();w.RedoAny();Require(w.Editor.Active.Keys.Count==campathKeys+1&&w.SceneKeys.Tracks.All(t=>t.Keys.Any(k=>k.TimeMs==t0+600)),"Redo restores both in order");
    w.UndoAny();w.UndoAny();
+   System.Windows.Input.Keyboard.ClearFocus();w.SeekTo(t0+700);var campathBefore=w.Editor.Active.Keys.Count;var ctrlK=w.KeyDownForChecks(System.Windows.Input.Key.K,System.Windows.Input.ModifierKeys.Control);
+   var ctrlKeyed=w.SceneKeys.Tracks.All(t=>t.Keys.Any(k=>k.TimeMs==t0+700))&&w.Editor.Active.Keys.Count==campathBefore;w.UndoAny();var plainK=w.KeyDownForChecks(System.Windows.Input.Key.K,System.Windows.Input.ModifierKeys.None);
+   var plainKeyed=w.Editor.Active.Keys.Count==campathBefore+1&&w.SceneKeys.Tracks.All(t=>t.Keys.All(k=>k.TimeMs!=t0+700));w.UndoAny();
+   Require(ctrlK&&ctrlKeyed&&plainK&&plainKeyed&&Keybinds.Fired(System.Windows.Input.Key.K,System.Windows.Input.ModifierKeys.Control).SequenceEqual([KeyAction.KeyScene])&&w.Editor.Active.Keys.Count==campathBefore,
+    "Through the studio's key handler Ctrl+K keys only the scene properties and K alone adds only a campath key");
    // ---- save and reopen
    var exported=SceneKeyTracks.Signature(w.SceneKeys.Tracks);Require(w.SaveProject(),"Project saves");var saved=CineProjectStore.Read(session.PathName);
    Require(saved.SceneKeys is {Count:9}&&SceneKeyTracks.Signature(saved.SceneKeys)==exported&&!Encoding.UTF8.GetString(initialBytes).Contains("SceneKeys",StringComparison.Ordinal),"The saved project carries the scene keys (the original, unkeyed file had none)");
@@ -195,12 +218,41 @@ static class SceneKeysVerification
    Require(trimmed&&!w.Timeline.DraggingForChecks&&w.Timeline.WorkArea==area&&w.Project.WorkArea==area&&!w.Dirty,"After reopening, a work-area trim reaches the open project; Esc during the trim puts it back and leaves the project saved");
    expo.DragForChecks([expoShown+.6],false);Require(w.SceneKeys.KeyAt("look.exposure",tm) is not null&&w.Dirty&&w.UndoOrderForChecks.Undo==cancelOrder.Undo+1,"A released drag still keys the property (one undo step)");w.UndoAny();
    Require(SceneKeyTracks.Signature(w.SceneKeys.Tracks)==cancelKeys,"and Undo removes it");
+   {
+    w.Timeline.Fit(t0-2000,t1+3000);w.SeekTo(t0+500);w.AddKey();var pressKeys=w.Editor.Active.Keys.Count;var pressScene=SceneKeyTracks.Signature(w.SceneKeys.Tracks);var pressTime=w.TimeMs;
+    bool PressThenRightClick(string lane,long ms){var r=w.Timeline.LaneForChecks(lane)!.Value;var p=new Point(w.Timeline.XForChecks(ms),r.Top+r.Height/2);var pressed=w.Timeline.PressForChecks(p)&&w.Timeline.PressPendingForChecks;var withdrawn=w.Timeline.RightClickForChecks(p)&&!w.Timeline.DraggingForChecks&&!DragCancel.Active;return pressed&&withdrawn&&!w.Timeline.LeftUpForChecks(ms);}
+    var dirtyBeforePress=w.Dirty;var campathPress=PressThenRightClick("Keys",t0+500);var dirtyAfterCampath=w.Dirty;var scenePress=PressThenRightClick("Scene",t0);
+    stats["PressRightClick"]=new{DirtyBefore=dirtyBeforePress,CampathPress=campathPress,DirtyAfterCampathPress=dirtyAfterCampath,ScenePress=scenePress,DirtyAfterScenePress=w.Dirty,Status=w.StatusText};
+    Require(dirtyBeforePress&&campathPress&&dirtyAfterCampath&&scenePress&&w.Dirty&&w.Editor.Active.Keys.Count==pressKeys&&SceneKeyTracks.Signature(w.SceneKeys.Tracks)==pressScene&&w.TimeMs==pressTime,
+     "Unsaved project: pressing a campath key or a scene key and right-clicking before it moves withdraws the press (no click, nothing changed) and the project stays unsaved");
+    w.UndoAny();
+   }
+   async Task<(double PanelMs,double Advanced,double Gpu)> PlaybackCost()
+   {
+    var sw=System.Diagnostics.Stopwatch.StartNew();for(var i=0;i<60;i++){w.Composition.Refresh();w.SceneEnvironment.Refresh();}var panelMs=sw.Elapsed.TotalMilliseconds/60;
+    w.SeekTo(t0-1000);await Settle();var f0=w.PlaybackFramesForChecks;var g0=w.Gpu.RenderCallbacks;var clock=System.Diagnostics.Stopwatch.StartNew();w.TogglePlay();await Task.Delay(3000);w.TogglePlay();var secs=clock.Elapsed.TotalSeconds;
+    return (panelMs,(w.PlaybackFramesForChecks-f0)/secs,(w.Gpu.RenderCallbacks-g0)/secs);
+   }
+   var keyedCost=await PlaybackCost();
    // ---- no keys: frames identical to the Scene value
-   w.SceneKeys.RemoveAll();await Settle();var frame=w.Current!;Require(ReferenceEquals(RenderSettings.CompositionAt(frame.TimeMs),RenderSettings.Composition),"With nothing animated every renderer gets the Scene/Look object itself");
+   w.SceneKeys.RemoveAll();await Settle();var plainCost=await PlaybackCost();
+   stats["PlaybackCost"]=new{Note="Off-screen studio, 3 s of 1x playback from 1 s before the day keys; panel time = Scene + Look page refresh (what every playback frame adds while anything is animated)",WithKeys=new{PanelRefreshMs=keyedCost.PanelMs,AdvancedPerSecond=keyedCost.Advanced,GpuFramesPerSecond=keyedCost.Gpu},WithoutKeys=new{PanelRefreshMs=plainCost.PanelMs,AdvancedPerSecond=plainCost.Advanced,GpuFramesPerSecond=plainCost.Gpu}};
+   Require(keyedCost.Advanced>0&&plainCost.Advanced>0&&!w.IsPlaying,"Playback runs with and without keys; its frame rates and the per-frame panel refresh cost are recorded");var frame=w.Current!;Require(ReferenceEquals(RenderSettings.CompositionAt(frame.TimeMs),RenderSettings.Composition),"With nothing animated every renderer gets the Scene/Look object itself");
    var plainExport=await w.Gpu.CaptureExportFrameAsync(frame,640,360,CancellationToken.None);var plainExplicit=await w.Gpu.CaptureExportFrameAsync(frame,640,360,CancellationToken.None,composition:RenderSettings.Composition);
    Require(plainExport.AsSpan().SequenceEqual(plainExplicit)&&w.Timeline.SceneLaneCountForChecks==0,"Without keys an export frame is byte-identical to the Scene/Look grade and the lane is gone");
    w.UndoAny();Require(w.SceneKeys.Tracks.Count==9,"Remove all is undoable");
    w.SetFreePoseForChecks(startPose);w.ShowPropertySection("scene");w.SeekTo(tm);w.Timeline.Fit(t0-2000,t1+3000);ShowLanes(true);await Shot("studio-timeline-scene-lanes");
+   // ---- resets act on the Scene/Look values and never add keys; keys behind a switch a reset turns off are dimmed and say why
+   void Click(DependencyObject panel,string name)=>Find<Button>(panel).Single(x=>x.Name==name).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+   var resetKeys=SceneKeyTracks.Signature(w.SceneKeys.Tracks);Click(scene,"SceneFogReset");var fogToggle=scene.Keys.ToggleForChecks("fog.density");
+   Require(SceneKeyTracks.Signature(w.SceneKeys.Tracks)==resetKeys&&!RenderSettings.Composition.CustomFog&&fogToggle.Gated&&(fogToggle.ToolTip as string??"").Contains("Custom fog is off",StringComparison.Ordinal)&&w.Timeline.SceneLaneGatedForChecks("fog.density"),
+    "Reset fog returns to the map's own fog without adding keys; the fog keys stay, dimmed on the timeline, and ◇ says why");
+   Click(scene,"SceneSunReset");Click(look,"CompositionReset");
+   Require(SceneKeyTracks.Signature(w.SceneKeys.Tracks)==resetKeys&&!RenderSettings.Composition.CustomLighting&&w.Timeline.SceneLaneGatedForChecks("sun.elevation")&&!w.Timeline.SceneLaneGatedForChecks("look.exposure"),"Reset sun and Reset look add no keys either; the sun keys wait behind the custom sun switch");
+   // ---- combined undo: each history keeps 100 steps; entries whose step was dropped are skipped, so Undo reaches the other history at once
+   w.SeekTo(t0+400);var undoCampath=w.Editor.Active.Keys.Count;w.AddKey();for(var i=0;i<SceneKeyEditor.UndoLimit+20;i++)w.SceneKeys.Put([("look.vignette",[(i%50)/100d])],t0+(i%2)*3000);
+   for(var i=0;i<SceneKeyEditor.UndoLimit;i++)w.UndoAny();var sceneDrained=!w.SceneKeys.CanUndo;w.UndoAny();
+   Require(sceneDrained&&w.Editor.Active.Keys.Count==undoCampath,$"After more than {SceneKeyEditor.UndoLimit} scene-key edits, Undo goes on to the campath key made before them (no 'Nothing to undo' in between)");
    passed=true;
   }
   catch(Exception error){failure=error.ToString();throw;}

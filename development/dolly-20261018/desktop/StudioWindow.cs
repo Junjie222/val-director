@@ -245,13 +245,18 @@ sealed class StudioWindow : Window
   if(!loadingKeys){dirty=true;if(sceneKeys.LastMessage.Length>0)status.Text=sceneKeys.LastMessage;}lookPreview?.Cancel();gpu.Invalidate();UpdateViewportTrace(true);UpdateReadouts();
  }
  IReadOnlyList<SceneLane> SceneLanes()=>[..sceneKeys.Tracks.Select(t=>{var c=SceneKeyCatalog.Get(t.Property);return new SceneLane(c.Id,c.Label,[..t.Keys.Select(k=>new SceneLaneKey(k.TimeMs,k.Ease,SceneKeyRows.Format(c,k.Value)))],!SceneKeyCatalog.GateOpen(RenderSettings.Composition,c));})];
- void NoteUndoable(int source){orderBefore=([..undoOrder],[..redoOrder]);undoOrder.Add(source);if(undoOrder.Count>400)undoOrder.RemoveAt(0);redoOrder.Clear();}
+ void NoteUndoable(int source){orderBefore=([..undoOrder],[..redoOrder]);undoOrder.Add(source);if(undoOrder.Count>UndoOrderLimit)undoOrder.RemoveAt(0);redoOrder.Clear();}
  // A cancelled scene-key drag took its step back (SceneKeyEditor.CancelGesture): the combined order returns to how it was before it.
  void WithdrawUndoable(){if(orderBefore is not { } o)return;orderBefore=null;undoOrder.Clear();undoOrder.AddRange(o.Undo);redoOrder.Clear();redoOrder.AddRange(o.Redo);}
  internal (int Undo,int Redo) UndoOrderForChecks=>(undoOrder.Count,redoOrder.Count);
+ const int UndoOrderLimit=400;
  internal void UndoAny()
  {
-  if(rendering)return;if(undoOrder.Count==0){editor.Undo();Note(editor.LastMessage);return;}var source=undoOrder[^1];undoOrder.RemoveAt(undoOrder.Count-1);redoOrder.Add(source);
+  if(rendering)return;
+  // Each history keeps its own last 100 steps: an entry whose step that history has since dropped is skipped, so Undo goes straight on
+  // to the other history instead of answering "Nothing to undo".
+  while(undoOrder.Count>0&&!(undoOrder[^1]==1?sceneKeys.CanUndo:editor.CanUndo))undoOrder.RemoveAt(undoOrder.Count-1);
+  if(undoOrder.Count==0){if(!editor.CanUndo&&sceneKeys.CanUndo){sceneKeys.Undo();Note(sceneKeys.LastMessage);}else{editor.Undo();Note(editor.LastMessage);}return;}var source=undoOrder[^1];undoOrder.RemoveAt(undoOrder.Count-1);redoOrder.Add(source);
   if(source==1){sceneKeys.Undo();Note(sceneKeys.LastMessage);}else{editor.Undo();Note(editor.LastMessage);}
  }
  internal void RedoAny()
@@ -359,10 +364,10 @@ sealed class StudioWindow : Window
   if(rendering)return;lookPreview?.Cancel();StopViewportTrace();if(time>=match.DurationMs)time=0;playFrom=time;clock.Restart();if(!playing){playing=true;CompositionTarget.Rendering+=OnPlaybackFrame;}UpdateReadouts();
  }
  internal void StopPlayback(){audioPreview.Pause();if(!playing)return;playing=false;pathPlayback=false;CompositionTarget.Rendering-=OnPlaybackFrame;clock.Stop();UpdateReadouts();if(Current is { } f)lookPreview?.Request(f);UpdateViewportTrace();}
- long lastAdvance=-1;
+ long lastAdvance=-1;internal int PlaybackFramesForChecks {get;private set;}
  void OnPlaybackFrame(object? sender,EventArgs e)
  {
-  var elapsed=clock.ElapsedMilliseconds;if(elapsed==lastAdvance)return;lastAdvance=elapsed;var t=playFrom+(long)Math.Round(elapsed*speed);
+  var elapsed=clock.ElapsedMilliseconds;if(elapsed==lastAdvance)return;lastAdvance=elapsed;var t=playFrom+(long)Math.Round(elapsed*speed);PlaybackFramesForChecks++;
   var end=pathPlayback&&editor.Active.Keys.Count>=2?editor.Active.Keys[^1].TimeMs:match.DurationMs;if(t>=end){SetTime(end);var path=pathPlayback;StopPlayback();if(path)status.Text="Campath finished. "+Keybinds.Describe(KeyAction.Stop)+" gives the free camera back.";return;}SetTime(t);
  }
  void SetSpeed(double v){speed=v;if(playing){playFrom=time;clock.Restart();}double[] all=[.25,.5,1,2,4];for(var i=0;i<speedButtons.Length;i++)speedButtons[i].FontWeight=Math.Abs(all[i]-v)<1e-9?FontWeights.Bold:FontWeights.Normal;UpdateReadouts();}
@@ -451,26 +456,28 @@ sealed class StudioWindow : Window
  // ---- input
  bool Typing=>Keyboard.FocusedElement is TextBoxBase{IsReadOnly:false} or PasswordBox;
  bool EditingControlFocused=>Keyboard.FocusedElement is TextBoxBase or PasswordBox or Selector or ButtonBase or RangeBase or MenuItem or TabItem or TreeViewItem or ListBoxItem or Thumb;
- void OnKeyDown(object sender,KeyEventArgs e)
+ void OnKeyDown(object sender,KeyEventArgs e){if(HandleKey(Keybinds.RealKey(e),e.KeyboardDevice.Modifiers,e.IsRepeat))e.Handled=true;}
+ // A key press with explicit modifiers through the same path as the keyboard (synthesised key events carry the real modifier state).
+ internal bool KeyDownForChecks(Key key,ModifierKeys mods)=>HandleKey(key,mods,false);
+ bool HandleKey(Key key,ModifierKeys mods,bool repeat)
  {
-  var key=Keybinds.RealKey(e);var mods=e.KeyboardDevice.Modifiers;
   if(key==Key.Escape)
   {
    // Esc first cancels a drag in progress (value field, sun map, colour picker, timeline key or work area); nothing of it is kept.
-   if(DragCancel.CancelActive()){e.Handled=true;return;}
-   if(Typing||EditingControlFocused&&!rendering&&!looking&&!flyMode)return;e.Handled=true;
+   if(DragCancel.CancelActive())return true;
+   if(Typing||EditingControlFocused&&!rendering&&!looking&&!flyMode)return false;
    if(flyMode)ToggleUi();else if(looking)EndLook();else if(rendering)progressOverlay.RequestCancel();else if(progressOverlay.Visibility==Visibility.Visible&&!progressOverlay.IsRunning)progressOverlay.Hide();else if(followPath||pathPlayback)StopAndRestore();
-   return;
+   return true;
   }
-  if(Typing||rendering)return;
+  if(Typing||rendering)return false;
   if(key==Key.Space&&EditingControlFocused&&Keyboard.FocusedElement is not ComboBox{IsDropDownOpen:true})Keyboard.ClearFocus();
-  var global=Keybinds.Fired(key,mods,looking||flyMode).Where(Keybinds.IsGlobalCommand).ToArray();if(global.Length>0){if(!e.IsRepeat)foreach(var action in global)Dispatch(action);e.Handled=true;return;}
-  if(EditingControlFocused&&!looking&&!flyMode)return;
-  if((looking||flyMode)&&key is Key.LeftAlt or Key.RightAlt)e.Handled=true;
-  if(tab==1&&key==Key.Space&&mods==ModifierKeys.None){if(!e.IsRepeat)TogglePlay();e.Handled=true;return;}
+  var global=Keybinds.Fired(key,mods,looking||flyMode).Where(Keybinds.IsGlobalCommand).ToArray();if(global.Length>0){if(!repeat)foreach(var action in global)Dispatch(action);return true;}
+  if(EditingControlFocused&&!looking&&!flyMode)return false;
+  var handled=(looking||flyMode)&&key is Key.LeftAlt or Key.RightAlt;
+  if(tab==1&&key==Key.Space&&mods==ModifierKeys.None){if(!repeat)TogglePlay();return true;}
   var fired=Keybinds.Fired(key,mods,looking||flyMode);
-  foreach(var a in fired){if(Keybinds.IsHoldAction(a)){if(tab==0){if(!e.IsRepeat)held.Add(key);StartFly();}}else if(!e.IsRepeat)Dispatch(a);}
-  if(fired.Length>0)e.Handled=true;
+  foreach(var a in fired){if(Keybinds.IsHoldAction(a)){if(tab==0){if(!repeat)held.Add(key);StartFly();}}else if(!repeat)Dispatch(a);}
+  return handled||fired.Length>0;
  }
  void OnMouseButton(object sender,MouseButtonEventArgs e)
  {
