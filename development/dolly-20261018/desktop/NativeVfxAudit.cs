@@ -24,7 +24,7 @@ static class NativeVfxAudit
   foreach(var e in system.Emitters)
   {
    if(e.Kind=="unsupported"){var td=NativeVfx.Text(e.TypeData,"type")??"";missing.Add($"{name}/{e.Name}: {(td=="ParticleModuleTypeDataMesh"?$"mesh {e.Mesh??NativeVfx.Package(NativeVfx.Text(NativeVfx.Field(NativeVfx.Field(e.TypeData,"properties"),"Mesh"),"ObjectPath"))?.Split('/')[^1]} not bundled{((e.Mesh??NativeVfx.Text(NativeVfx.Field(NativeVfx.Field(e.TypeData,"properties"),"Mesh"),"ObjectPath")??"").Contains("ParticleCube",StringComparison.Ordinal)?" (engine ParticleCube: a projected decal volume)":" (export missing)")}":td.Replace("ParticleModuleTypeData","")+" emitter (not drawn by the evaluator)")}");continue;}
-   if(e.Material is { } m&&vfx.MaterialData(m) is { } md&&NativeVfx.AuditSuppressed(md) is { } why){missing.Add($"{name}/{e.Name}: {why}");continue;}
+   if(e.Material is { } m&&vfx.MaterialData(m) is { } md&&NativeVfx.AuditSuppressed(md) is { } why){missing.Add($"{name}/{e.Name}: {why}{(why.StartsWith("occluder",StringComparison.Ordinal)?" (not a gap)":"")}");continue;}
    if(e.Kind!="mesh"&&vfx.SurfaceFor(e.Material) is null){missing.Add($"{name}/{e.Name}: material {e.Material?.Split('/')[^1]??"(none)"} not bundled");continue;}
    if(e.Kind!="mesh"&&vfx.SpriteSurfaceFor(e.Material) is {FlipColumns:0} sf&&sf.TextureParameter.Contains("Flipbook",StringComparison.OrdinalIgnoreCase)&&NativeVfx.Num(e.Required,"SubImages_Horizontal",1)*NativeVfx.Num(e.Required,"SubImages_Vertical",1)<=1){missing.Add($"{name}/{e.Name}: material-side flipbook whose layout is in the unexported graph");continue;}
    drawn++;
@@ -74,12 +74,15 @@ static class NativeVfxAudit
    {
     var when=NativeVfxScene.When(property);var fx=vfx.Fxc(fxcPath);var name=fxcPath.Split('/')[^1];var particles=fx?.Spawners.Where(s=>s.Ally is not null||s.Enemy is not null).ToArray()??[];
     if(particles.Length==0){missing.Add($"'{property}' {name}: no particle spawner (audio, HUD, tracking{(fx?.Spawners.Any(s=>s.Mesh is not null)==true?" or a script-animated mesh":"")} only; not a gap)");continue;}
-    if(when==NativeVfxScene.FxcWhen.None){missing.Add($"'{property}' {name}: no recorded moment for it (hit/ricochet/travel/charge-up/indicator)");continue;}
+    if(when==NativeVfxScene.FxcWhen.None){missing.Add($"'{property}' {name}: plays on a hit, ricochet, melee impact, charge-up or indicator the replay does not record (conditional)");continue;}
     var n=0;foreach(var sp in particles)foreach(var t in new[]{sp.Ally,sp.Enemy}.Distinct())if(vfx.System(t) is { } s){var (k,m)=Emitters(vfx,s);n+=k;missing.AddRange(m);}else missing.Add($"'{property}' {name}: system {t?.Split('/')[^1]} not bundled");
     if(n>0){drawn.Add($"'{property}' {name} ({when})");inferred.Add($"'{property}' {name}: when it plays ({when}) is inferred from the property name{(particles.Any(p=>p.Ally!=p.Enemy)?"; ally/enemy template by viewer relation":"")}");}
    }
-   foreach(var o in actor.Other.Where(o=>OtherVisuals.Contains(o.Type)))missing.Add($"{o.Name} ({o.Type}{(o.Assets.Length>0?": "+string.Join(", ",o.Assets):"")}): runtime component not reproduced");
-   var gaps=missing.Count(m=>!m.EndsWith("(not a gap)",StringComparison.Ordinal)&&!m.EndsWith("not a gap)",StringComparison.Ordinal));
+   if(first.ClassPath.Split('/')[^1].StartsWith("Patch_",StringComparison.Ordinal)&&!missing.Any(m=>m.Contains("per-cell patch effect",StringComparison.Ordinal)))missing.Add("ground patch: its cells spread over the floor at runtime (not recorded) and their visuals come from the patch system, not from a drawable component");
+   foreach(var o in actor.Other.Where(o=>OtherVisuals.Contains(o.Type)))missing.Add($"{o.Name} ({o.Type}{(o.Assets.Length>0?": "+string.Join(", ",o.Assets):"")}): {(o.Type is "AresTrailComponent" or "GrenadeExplodeIndicator_C"?"through-wall indicator shown only while the projectile is occluded (conditional, not reproduced)":"runtime component not reproduced")}");
+   // gaps: native world-space visuals that should show for an unobstructed viewer and are not drawn; conditional effects and non-visual
+   // components are listed but do not make a class partial
+   var gaps=missing.Count(m=>!m.EndsWith("not a gap)",StringComparison.Ordinal)&&!m.Contains("(conditional",StringComparison.Ordinal));
    var status=drawn.Count==0?"not drawn":gaps==0?"native":"partial";
    list.Add(new(first.ClassPath,agent,first.Kind,g.Count(),status,[..drawn.Distinct()],[..missing.Distinct()],[..inferred.Distinct()],owners));
   }
@@ -125,7 +128,7 @@ static class NativeVfxAudit
    var off=Environment.GetEnvironmentVariable("MVM_AUDIT_OFF");NativeVfx before;
    Environment.SetEnvironmentVariable("MVM_AUDIT_OFF","1");try{before=new NativeVfx(NativeVfx.DataDirectory);foreach(var m in vfx.MaterialPaths)before.SurfaceFor(m);}finally{Environment.SetEnvironmentVariable("MVM_AUDIT_OFF",off);}
    static bool Same(NativeVfx.Surface? a,NativeVfx.Surface? b)=>a is null&&b is null||a is not null&&b is not null&&a.Key==b.Key&&a.Bgra.AsSpan().SequenceEqual(b.Bgra)&&a.Tint==b.Tint&&a.Emissive==b.Emissive&&a.Opacity==b.Opacity&&a.Blend==b.Blend&&a.RimMultiply==b.RimMultiply;
-   var outside=vfx.MaterialPaths.Count(m=>Same(vfx.SurfaceFor(m),before.SurfaceFor(m)));List<string> inContext;using(NativeVfx.EnterAudit(true))inContext=vfx.MaterialPaths.Where(m=>!Same(vfx.SurfaceFor(m),before.SurfaceFor(m))).Select(m=>m.Split('/')[^1]).ToList();
+   var outside=vfx.MaterialPaths.Count(m=>Same(vfx.SurfaceFor(m),before.SurfaceFor(m)));var old=vfx.MaterialPaths.ToDictionary(m=>m,m=>before.SurfaceFor(m),StringComparer.Ordinal);List<string> inContext;using(NativeVfx.EnterAudit(true))inContext=vfx.MaterialPaths.Where(m=>!Same(vfx.SurfaceFor(m),old[m])).Select(m=>m.Split('/')[^1]).ToList();
    Require(outside==vfx.MaterialPaths.Count,"Outside the audit context every material translates byte-identically to MVM_AUDIT_OFF=1");
    var sampleTimes=new long[]{50818,235600,370617,512500,709757,912500};var otherParts=0;
    foreach(var t in sampleTimes)
@@ -136,10 +139,10 @@ static class NativeVfxAudit
    }
    stats["Isolation"]=new{Materials=vfx.MaterialPaths.Count,AuditSetOnly=vfx.AuditMaterials.Count,ChangedInAuditContext=inContext,SampleTimes=sampleTimes,NonAuditParts=otherParts};
    // (4) the audit material rules on their named cases (audit context)
-   const string butterfly="/Game/Characters/Smonk/S0/VFX/_Shared/Materials/SMO_Butterfly-VAT_Continuous_V2_MI";
+   const string butterfly="/Game/Characters/Smonk/S0/VFX/_Shared/Materials/SMO_Butterfly-VAT_Continuous_V2_MI";var butterflyBefore=before.SurfaceFor(butterfly)?.TextureParameter;
    using(NativeVfx.EnterAudit(true))
    {
-    Require(vfx.SurfaceFor(butterfly) is { } bf&&!bf.TextureParameter.Contains("VAT",StringComparison.Ordinal)&&before.SurfaceFor(butterfly)?.TextureParameter.Contains("VAT",StringComparison.Ordinal)==true,"Clove's butterflies take their colour texture, not the VAT position data");
+    Require(vfx.SurfaceFor(butterfly) is { } bf&&!bf.TextureParameter.Contains("VAT",StringComparison.Ordinal)&&butterflyBefore?.Contains("VAT",StringComparison.Ordinal)==true,"Clove's butterflies take their colour texture, not the VAT position data");
     Require(vfx.SurfaceFor("/Game/Characters/AggroBot/S0/VFX/_Materials/MI_C/Aggrobot_Perimeter_ring_inst") is null&&vfx.SurfaceFor("/Game/VFX/Materials/2_UD_AllyShadow_MI") is null,"The scene-depth perimeter outline and the reverse depth-fade shadow card are not drawn as solid shapes");
     Require(vfx.SurfaceFor("/Game/Characters/Smonk/S0/VFX/Q/Materials/SMO_Q_Projectile_Trail_MAT")?.Key.Contains("audit-lut",StringComparison.Ordinal)==true,"Clove's decay trail maps its mask through its gradient LUT");
     Require(vfx.SurfaceFor("/Game/Characters/AggroBot/S0/VFX/_Materials/BlobSphereWPO_MI") is {RimMultiply:>0}&&vfx.SurfaceFor("/Game/Characters/Smonk/S0/VFX/Q/Materials/SMO_Q_Bubble_MI") is {RimMultiply:>0},"Bubble shells take the rim opacity of their Opacity Rim parameters");
@@ -158,7 +161,13 @@ static class NativeVfxAudit
    var orb=data.WorldObjects.First(o=>o.ActorGuid==6364);var tOrb=orb.StartMs+3000;
    System.Numerics.Vector3 Light(IReadOnlyList<NativeVfxScene.Part> parts)=>parts.Where(p=>p.Source.Contains("GameObject_Aggrobot_Reclaim_Orb_Turret",StringComparison.Ordinal)&&p.Surface.Material.EndsWith("/BlobSphereWPO_MI",StringComparison.Ordinal)).Select(p=>p.Emission).Aggregate(System.Numerics.Vector3.Zero,(a,b)=>a+b);
    var allyLight=Light(NativeVfxScene.World(Frame(tOrb,match.Players[8].CharacterGuid)));var enemyLight=Light(NativeVfxScene.World(Frame(tOrb,match.Players[0].CharacterGuid)));stats["OrbTeamLight"]=new{Ally=new[]{allyLight.X,allyLight.Y,allyLight.Z},Enemy=new[]{enemyLight.X,enemyLight.Y,enemyLight.Z}};
-   Require(allyLight.Z>allyLight.X&&enemyLight.X>enemyLight.Z,"Reclaim-orb bubble shell takes the TeamColor module's ally (blue) or enemy (red) colour");
+   NativeVfx.TeamColors? Module(string system)=>vfx.System(system)?.Emitters.Where(e=>e.Material?.EndsWith("/BlobSphereWPO_MI",StringComparison.Ordinal)==true).Select(NativeVfx.TeamColorOf).FirstOrDefault(c=>c is not null);
+   var allyModule=Module("/Game/Characters/AggroBot/S0/VFX/PS_E/AggroBot_E_BlobDeath_Replication");var enemyModule=Module("/Game/Characters/AggroBot/S0/VFX/PS_E/AggroBot_E_BlobDeath_VFX");
+   static double Cos(System.Numerics.Vector3 a,Vector3D b){var d=a.X*b.X+a.Y*b.Y+a.Z*b.Z;var n=Math.Sqrt(a.X*a.X+a.Y*a.Y+a.Z*a.Z)*b.Length;return n<=0?0:d/n;}
+   stats["OrbTeamModule"]=new{Ally=allyModule?.Ally,Enemy=enemyModule?.Enemy,AllyCos=allyModule is null?0:Cos(allyLight,allyModule.Ally),EnemyCos=enemyModule is null?0:Cos(enemyLight,enemyModule.Enemy)};
+   // the owner's team sees the 'Ally Orb VFX' system (its shell emitter carries no TeamColor module: neutral), the other team the class default
+   // system, whose TeamColor module paints the shell red
+   Require(Cos(allyLight,allyModule?.Ally??new Vector3D(1,1,1))>.995&&enemyModule is not null&&Cos(enemyLight,enemyModule.Enemy)>.995&&enemyLight.X>enemyLight.Z*4,"Reclaim-orb bubble shell: the owner's team sees the ally system's colour, the other team the TeamColor module's enemy red");
    // (6) Jett's smoke ball: the projectile's play-until-trigger effect container follows the inferred flight
    var smoke=data.WorldObjects.Where(o=>o.ClassPath.EndsWith("/Projectile_Wushu_4_Smoke",StringComparison.Ordinal)&&NativeVfxScene.ImpactFor(data,o) is not null).OrderBy(o=>o.StartMs).First();var impact=NativeVfxScene.ImpactFor(data,smoke)!;
    var tMid=smoke.StartMs+(impact.StartMs-smoke.StartMs)/2;var ball=NativeVfxScene.World(Frame(tMid,-1)).Where(p=>p.Source.Contains("Wushu_4_SmokeBall_Proj",StringComparison.Ordinal)).ToList();
@@ -179,7 +188,10 @@ static class NativeVfxAudit
     foreach(var c in classes.Where(c=>c.Status!="not drawn"))
     {
      var o=data.WorldObjects.Where(x=>x.ClassPath==c.ClassPath&&(x.Kind!="projectile"||NativeVfxScene.ImpactFor(data,x) is not null)).OrderByDescending(x=>x.EndMsExclusive-x.StartMs).FirstOrDefault();if(o is null)continue;
-     var t=o.Kind=="projectile"?o.StartMs+(NativeVfxScene.ImpactFor(data,o)!.StartMs-o.StartMs)/2:o.Kind=="ability_pawn"?o.StartMs+Math.Min(1500,(o.EndMsExclusive-o.StartMs)/2):o.StartMs+Math.Min(700,(o.EndMsExclusive-o.StartMs)/2);
+     // the moment of the instance's life (250 ms steps, first 6 s; a projectile's flight) where the class draws the most native parts
+     var last=o.Kind=="projectile"?NativeVfxScene.ImpactFor(data,o)!.StartMs-1:Math.Min(o.EndMsExclusive-1,o.StartMs+6000);var classPath=c.ClassPath;
+     int Count(long at)=>NativeVfxScene.World(new ReplayFrame(at,new CameraPose(o.LocationCm.X+300,o.LocationCm.Y,o.LocationCm.Z+200,180,-20,0,80),0,0,false,false,"audit")).Count(p=>p.Source.StartsWith(classPath+" ",StringComparison.Ordinal));
+     var t=Enumerable.Range(0,(int)((last-o.StartMs)/250)+1).Select(k=>o.StartMs+k*250L).Select(x=>(T:x,N:Count(x))).OrderByDescending(x=>x.N).ThenBy(x=>x.T).First().T;
      var at=NativeVfxShots.ActorAt(data,vfx,o,t);var target=new Point3D(at.X,at.Y,at.Z+(o.Kind=="world_object"?40:0));var dist=o.Kind=="projectile"?260:c.ClassPath.Contains("Patch_",StringComparison.Ordinal)||c.ClassPath.Contains("Wall",StringComparison.Ordinal)||c.ClassPath.Contains("Explosion",StringComparison.Ordinal)?700:350;
      var best=(Eye:new Point3D(),Changed:-1,On:Array.Empty<byte>(),Off:Array.Empty<byte>(),W:0,H:0,Parts:0,Sources:Array.Empty<string>());
      foreach(var (az,el) in from e in new[]{25.0,55.0} from a in Enumerable.Range(0,3) select(a*120.0+30,e))

@@ -572,7 +572,7 @@ internal sealed partial class NativeVfx
     var ownAlphaWins=!opaqueAlpha&&c.Name.StartsWith("__referenced__",StringComparison.Ordinal)&&alpha is { } aa&&aa.Name.StartsWith("__referenced__",StringComparison.Ordinal);
     // <Input>_Base_32Bit (generic VFX parents): the input texture carries its own alpha channel, which the separate alpha input then
     // multiplies (inferred from the switch name; without it the separate alpha replaces the colour texture's alpha as before).
-    var ownAlpha=!AuditOff&&!opaqueAlpha&&Switch(c.Name.Split('_')[0]+"_Base_32Bit",false);
+    var ownAlpha=audit&&!opaqueAlpha&&Switch(c.Name.Split('_')[0]+"_Base_32Bit",false);
     if(!opaqueBlend&&!ownAlphaWins&&alpha is { } at&&Text(at.Value,"file") is { } alphaFile)
     {
      var (aw,ah,apx)=Decode(alphaFile);key+="+"+alphaFile+(polar?"+polar":"")+(ownAlpha?"+own":"");
@@ -581,7 +581,7 @@ internal sealed partial class NativeVfx
      // radius coordinate takes Alpha_ScaleV/Alpha_OffsetV (a static remap; unclamped remaps are left out because dynamic parameters
      // usually animate them, which the bundle does not resolve).
      if(polar&&(w<64||h<64)){w=h=128;px=new byte[w*h*4];for(var i=0;i<px.Length;i++)px[i]=255;}
-     var tiny=!AuditOff&&(aw<=4||ah<=4);var clampV=tiny&&Switch("Alpha_ScaleV_Clamp",false);var scaleV=clampV?Scalar(m,"Alpha_ScaleV")??1:1;var offsetV=clampV?Scalar(m,"Alpha_OffsetV")??0:0;
+     var tiny=audit&&(aw<=4||ah<=4);var clampV=tiny&&Switch("Alpha_ScaleV_Clamp",false);var scaleV=clampV?Scalar(m,"Alpha_ScaleV")??1:1;var offsetV=clampV?Scalar(m,"Alpha_OffsetV")??0:0;
      double Lum(int ix,int iy){var j=(Math.Clamp(iy,0,ah-1)*aw+Math.Clamp(ix,0,aw-1))*4;return Math.Max(apx[j],Math.Max(apx[j+1],apx[j+2]));}
      for(var y=0;y<h;y++)for(var x=0;x<w;x++)
      {
@@ -601,7 +601,7 @@ internal sealed partial class NativeVfx
     // Emissive_ApplyLUT_aToggle: the grey input is remapped through the Emissive_LUT_Base gradient (a colour ramp texture sampled at
     // U = grey^Emissive_LUT_Base_Power * Emissive_LUT_ScaleU + Emissive_LUT_OffsetU, mid-V; Emissive_LUT_BaseMult tints it). The
     // gradient-map wiring is inferred from the parameter names; the LUT texture and its parameters are native.
-    if(!AuditOff&&Switch("Emissive_ApplyLUT_aToggle",false)&&Text(Field(textures,"Emissive_LUT_Base"),"file") is { } lutName)
+    if(audit&&Switch("Emissive_ApplyLUT_aToggle",false)&&Text(Field(textures,"Emissive_LUT_Base"),"file") is { } lutName)
     {
      var (lw,lh,lpx)=Decode(lutName);var power=Scalar(m,"Emissive_LUT_Base_Power")??1;var lscale=Scalar(m,"Emissive_LUT_ScaleU")??1;var loffset=Scalar(m,"Emissive_LUT_OffsetU")??0;var mult=Color(m,"Emissive_LUT_BaseMult",out _)??new(1,1,1);var row=Math.Clamp(lh/2,0,lh-1);
      for(var i=0;i<px.Length;i+=4)
