@@ -136,13 +136,18 @@ static class NativeVfxIsolation
    if(previousExe is not null)
    {
     Require(File.Exists(previousExe),"The previous build's exe exists");var previous=Path.Combine(root,"previous-dumps");var current=Path.Combine(root,"current-dumps");Directory.CreateDirectory(previous);Directory.CreateDirectory(current);
-    stats["PreviousBuildSha256"]=ProjectSession.Hash(Path.ChangeExtension(previousExe,".dll"));var dumpMismatches=new List<object>();var sources=0;var hidden=new SortedSet<string>(StringComparer.Ordinal);
+    stats["PreviousBuildSha256"]=ProjectSession.Hash(Path.ChangeExtension(previousExe,".dll"));var legacy=profile?new NativeVfxLegacyProfile(previousExe):null;var dumpMismatches=new List<object>();var sources=0;var hidden=new SortedSet<string>(StringComparer.Ordinal);
     foreach(var t in DumpTimes)
     {
      var pf=Path.Combine(previous,$"d{t}.json");var cf=Path.Combine(current,$"d{t}.json");
      var rc=await Run(previousExe,["--dump-native-vfx",pf,t.ToString(System.Globalization.CultureInfo.InvariantCulture)],new Dictionary<string,string?>{["MVM_NATIVE_VFX_DIR"]=null,["MVM_AUDIT_OFF"]=null,["MVM_NATIVE_VFX_OFF"]=null},TimeSpan.FromMinutes(10));
      Require(rc==0&&File.Exists(pf),$"Previous build dump at {t} ms");NativeVfxVerification.Dump(cf,t);
      using var pd=JsonDocument.Parse(File.ReadAllBytes(pf));using var cd=JsonDocument.Parse(File.ReadAllBytes(cf));
+     if(legacy is not null)
+     {
+      var comparison=legacy.Compare(t,pd.RootElement,cd.RootElement);sources+=comparison.Sources;hidden.UnionWith(comparison.HiddenComponents);
+      if(comparison.Mismatches.Length>0)dumpMismatches.Add(new{TimeMs=t,Unexpected=comparison.Mismatches});continue;
+     }
      static bool Audited(string source)=>NativeVfxScene.AuditClass(source.Split(' ')[0]);
      Dictionary<string,string> Sources(JsonElement r)=>r.GetProperty("Sources").EnumerateArray().Where(s=>!Audited(s.GetProperty("Source").GetString()!)).ToDictionary(s=>s.GetProperty("Source").GetString()!,s=>string.Join("|",new[]{"Source","Count","Bounds"}.Select(k=>s.GetProperty(k).GetRawText())),StringComparer.Ordinal);
      // Iso: everything but the parts and notes of audited actors that the arena camera also sees (ArenaSignature/ArenaCameraParts cover
@@ -169,7 +174,13 @@ static class NativeVfxIsolation
      if(differing.Count>0||actorDiff.Count>0||!hud||!iso||!roots)dumpMismatches.Add(new{TimeMs=t,Sources=differing,Actors=actorDiff,Hud=hud,Iso=iso,IsoRoots=roots});
     }
     stats["PreviousBuildDumps"]=new{Times=DumpTimes,NonAuditedSources=sources,Mismatches=dumpMismatches,HiddenComponentDataChanged=hidden};
-    Require(dumpMismatches.Count==0&&sources>0,$"Against the previous build's own dumps (its g6 bundle) at {DumpTimes.Length} times: every non-audited source ({sources}; part counts and bounds), Reyna's HUD, Iso's arena and POV sources and every non-audited actor's drawn component data are identical ({hidden.Count} hidden components carry newly bundled data)");
+    if(legacy is not null)
+    {
+     stats["HistoricalCompatibilityProfile"]=legacy.Summary;
+     Require(legacy.RejectsUnexpectedChanges(),"Pinned historical VFX profile rejects changed counts, unlisted sources and unapproved removals");
+     Require(legacy.AllConsumed,"Every one of the261 exact frame/source compatibility records was observed; no expected replacement or new feature disappeared");
+    }
+    Require(dumpMismatches.Count==0&&sources>0,$"Against the previous build's own dumps (its g6 bundle) at {DumpTimes.Length} times: every non-audited source ({sources}; part counts and bounds), Reyna's HUD, Iso's arena and POV sources and every non-audited actor's drawn component data are identical outside the exact pinned integration records ({hidden.Count} hidden components carry newly bundled data)");
    }
    passed=true;
   }
