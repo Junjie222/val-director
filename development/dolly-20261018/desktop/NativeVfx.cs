@@ -552,6 +552,12 @@ internal sealed partial class NativeVfx
    // Parents whose graphs sample a texture the parameters do not name: the texture role is inferred (listed, not general).
    foreach(var (parent,texture) in TextureRoles)if(Field(m,"chain").ValueKind==JsonValueKind.Array&&m.GetProperty("chain").EnumerateArray().Any(c=>Text(c,"path")?.EndsWith(parent,StringComparison.Ordinal)==true))
     color=all.Where(t=>t.Name.EndsWith(texture,StringComparison.Ordinal)).Select(t=>(JsonProperty?)t).FirstOrDefault()??color;
+   // audit: a graph whose only colour candidate is a shared alpha-gradient mask (/VFX/Textures/AlphaGradient/; no instance texture
+   // parameter names a colour) shapes opacity along graph-driven UVs. Across a ribbon that is the trail's cross-section and stays drawn;
+   // on a sprite or mesh particle (Sage's wall skirt Wraith_E_cacoonMask, Gekko's plasma-burst rings Dome_Outter_Mask2 under polar
+   // stripe_scroll/outer_radius) drawn as the colour it was an opaque white disc or card, so the scene does not draw it there.
+   if(audit&&own.Count==0&&color is { } gradient&&Text(gradient.Value,"path")?.Contains("/VFX/Textures/AlphaGradient/",StringComparison.Ordinal)==true)
+    auditGradient[material]=$"graph-only alpha-gradient input ({Text(gradient.Value,"path")!.Split('/')[^1]}) with no readable colour role on a sprite/mesh particle, not drawn";
    var alpha=pool.Where(t=>(t.Name.Contains("Alpha",StringComparison.OrdinalIgnoreCase)||t.Name.Contains("Opacity",StringComparison.OrdinalIgnoreCase))&&t.Name!=color?.Name).OrderBy(t=>t.Name.Contains("SubUV",StringComparison.OrdinalIgnoreCase)?1:0).Select(t=>(JsonProperty?)t).FirstOrDefault();
    // An all-zero TeamColor vector is the placeholder the team-colour particle module overwrites at runtime by viewer relation (not
    // recorded): it is not taken as the tint.

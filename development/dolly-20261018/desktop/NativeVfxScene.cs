@@ -192,7 +192,7 @@ internal static partial class NativeVfxScene
    var p=NativeVfx.InAuditContext?AuditFlipbook(vfx,raw):raw;if(p.Surface is null)continue;var e=p.Emitter;var m=e.LocalSpace?now:owner.At(owner.Age-p.Age);var scale=ScaleOf(m);
    var center=m.Transform(p.Position);if(e.LocalSpace)center+=m.Transform(p.Drift);else center+=p.Drift;
    if(e.Kind=="ribbon"){if(!ribbons.TryGetValue(e,out var list))ribbons[e]=list=[];list.Add((p,center,scale));continue;}
-   if(p.A<=.001||NativeVfx.InAuditContext&&(e.Kind!="mesh"&&UnlaidFlipbook(p)||vfx.GraphFlipbook(e,p.Surface)))continue;var tf=TeamFactor(e,p.Surface);
+   if(p.A<=.001||NativeVfx.InAuditContext&&(e.Kind!="mesh"&&(UnlaidFlipbook(p)||vfx.AuditGradientOnly(p.Surface.Material) is not null)||vfx.GraphFlipbook(e,p.Surface)))continue;var tf=TeamFactor(e,p.Surface);
    var emission=new System.Numerics.Vector3((float)(p.R*p.Surface.Emissive*p.Surface.Tint.X*tf.X),(float)(p.G*p.Surface.Emissive*p.Surface.Tint.Y*tf.Y),(float)(p.B*p.Surface.Emissive*p.Surface.Tint.Z*tf.Z));var alpha=(float)Math.Clamp(p.A*p.Surface.Opacity,0,1);
    if(e.Kind=="mesh")
    {
@@ -208,7 +208,7 @@ internal static partial class NativeVfxScene
      // material precedence for mesh section i: the emitter's named material override i (NamedMaterialSlots), then the required
      // module material when the mesh type data overrides materials, then the mesh's own slot material
      var named=e.NamedMaterials is { } nm&&section.Slot<nm.Length?nm[section.Slot]:null;
-     var surface=named is not null?vfx.SurfaceFor(named)??p.Surface:overrideMaterial?p.Surface:vfx.SurfaceFor(section.Slot<mesh.Slots.Length?mesh.Slots[section.Slot]:null)??p.Surface;var mf=TeamFactor(e,surface);if(NativeVfx.InAuditContext)surface=AuditPlane(vfx,AuditFresnel(vfx,surface,p),mesh);
+     var surface=named is not null?vfx.SurfaceFor(named)??p.Surface:overrideMaterial?p.Surface:vfx.SurfaceFor(section.Slot<mesh.Slots.Length?mesh.Slots[section.Slot]:null)??p.Surface;var mf=TeamFactor(e,surface);if(NativeVfx.InAuditContext){if(vfx.AuditGradientOnly(surface.Material) is not null)continue;surface=AuditPlane(vfx,AuditFresnel(vfx,surface,p),mesh);}
      AddMesh(parts,section,world,surface,p.R*mf.X,p.G*mf.Y,p.B*mf.Z,p.A,owner.Source+" / "+system.Path+" / "+e.Name,eye,pov,"mesh-particle");
     }
     continue;

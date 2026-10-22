@@ -49,6 +49,9 @@ internal sealed partial class NativeVfx
  // ---- audit context: set while an audited actor is placed (NativeVfxScene.World). SurfaceFor applies the audit translation rules only
  // there, with its own cache, so a material shared with another agent keeps its previous translation on that agent.
  [ThreadStatic] static bool auditContext;readonly Dictionary<string,Surface?> auditSurfaces=new(StringComparer.Ordinal);
+ // audit materials whose only colour candidate is a graph-only alpha gradient (SurfaceFor, audit context), with the reason
+ readonly Dictionary<string,string> auditGradient=new(StringComparer.Ordinal);
+ internal string? AuditGradientOnly(string? material){if(material is null)return null;using(EnterAudit(true))SurfaceFor(material);return auditGradient.TryGetValue(material,out var why)?why:null;}
  internal static bool InAuditContext=>auditContext&&!AuditOff;
  internal static AuditScope EnterAudit(bool on){var scope=new AuditScope(auditContext);auditContext=on;return scope;}
  internal readonly struct AuditScope(bool previous):IDisposable{public void Dispose()=>auditContext=previous;}
@@ -90,9 +93,6 @@ internal sealed partial class NativeVfx
   // Sage wall's Wall_Extras card: material "Occluder" (Opaque, Unlit, no inputs) writes depth for the wall's effects; drawn it was a
   // screen-filling white card (inferred from the name and the empty graph inputs).
   if(Field(m,"chain").ValueKind==JsonValueKind.Array&&m.GetProperty("chain").EnumerateArray().Any(c=>Text(c,"path")?.EndsWith("/Occluder",StringComparison.Ordinal)==true))return "occluder material (depth only)";
-  // Sage wall's forming skirt (ThornWallSkirtNew): the graph's only inputs are two greyscale V gradients and a dissolve noise with no
-  // readable colour or opacity role; drawn it was an opaque white disc around the wall base. Not drawn, by decision.
-  if(Field(m,"chain").ValueKind==JsonValueKind.Array&&m.GetProperty("chain").EnumerateArray().Any(c=>Text(c,"path")?.EndsWith("/ThornWallSkirtNew",StringComparison.Ordinal)==true))return "graph-only gradient/noise inputs with no readable colour role (ThornWallSkirtNew), not drawn by decision";
   return null;
  }
  // Vectors that are not a particle's tint: decal-only inputs, the enemy (FOE) colour, damaged-state, specular and backface colours.
