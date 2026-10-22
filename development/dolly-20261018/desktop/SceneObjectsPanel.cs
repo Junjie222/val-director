@@ -41,11 +41,11 @@ sealed class SceneObjectsPanel : StackPanel
  void Rebuild()
  {
   updating=true;try{outliner.ItemsSource=RenderSettings.Composition.Objects;outliner.SelectedItem=Selected;detail.Children.Clear();refresh.Clear();fields.Clear();rows=NewRows();if(Selected is not { } o){detail.Children.Add(Props.Note("Select an object to edit it."));return;}
-   var name=new TextBox{Name="ObjectName",Text=o.Name};Props.Row(detail,"Name",name);void Rename(){if(!updating)Edit(v=>v with{Name=name.Text.Trim()});}name.LostKeyboardFocus+=(s,e)=>Rename();name.KeyDown+=(s,e)=>{if(e.Key==Key.Enter){Rename();Keyboard.ClearFocus();}};
+   var name=new TextBox{Name="ObjectName",Text=o.Name};Props.Row(detail,"Name",name);refresh.Add(()=>{if(!name.IsKeyboardFocusWithin&&Shown is { } shown)name.Text=shown.Name;});void Rename(){if(!updating)Edit(v=>v with{Name=name.Text.Trim()});}name.LostKeyboardFocus+=(s,e)=>Rename();name.KeyDown+=(s,e)=>{if(e.Key==Key.Enter){Rename();Keyboard.ClearFocus();}};
    Props.Buttons(detail,Props.Command("Duplicate","ObjectDuplicate",Duplicate),Props.Command("Delete","ObjectDelete",Delete));var visible=Props.Toggle(detail,"Visible","ObjectVisible",v=>{if(!updating)Edit(x=>x with{Hidden=!v});});refresh.Add(()=>visible.IsChecked=Shown?.Hidden==false);
    foreach(var id in new[]{"x","y","z","yaw","pitch","roll","sx","sy","sz"})Field(detail,id);
    var attach=new ComboBox{Name="ObjectAttachment",ItemsSource=new[]{"World","Player root","Player head"},SelectedIndex=o.Attachment=="root"?1:o.Attachment=="head"?2:0};Props.Row(detail,"Attach to",attach,"Missing, dead or unobserved players hide the object. Head uses the recorded view and eye-height anchor.");attach.SelectionChanged+=(s,e)=>{if(!updating)Edit(v=>v with{Attachment=attach.SelectedIndex==1?"root":attach.SelectedIndex==2?"head":"world",Player=v.Player<0?match.RecordingPlayer:v.Player});};
-   var player=new ComboBox{Name="ObjectPlayer",ItemsSource=match.Players,DisplayMemberPath="Label",SelectedIndex=o.Player>=0&&o.Player<match.Players.Count?o.Player:match.RecordingPlayer};Props.Row(detail,"Player",player);player.SelectionChanged+=(s,e)=>{if(!updating&&player.SelectedIndex>=0)Edit(v=>v with{Player=player.SelectedIndex});};
+   var player=new ComboBox{Name="ObjectPlayer",ItemsSource=match.Players,DisplayMemberPath="Label",SelectedIndex=o.Player>=0&&o.Player<match.Players.Count?o.Player:match.RecordingPlayer};Props.Row(detail,"Player",player);refresh.Add(()=>{if(Shown is { } v){attach.SelectedIndex=v.Attachment=="root"?1:v.Attachment=="head"?2:0;player.SelectedIndex=v.Player>=0?v.Player:match.RecordingPlayer;}});player.SelectionChanged+=(s,e)=>{if(!updating&&player.SelectedIndex>=0)Edit(v=>v with{Player=player.SelectedIndex});};
    if(o.Kind!="prop")
    {
     var colour=new ColorField("ObjectColour",[("White",Colors.White),("Blue",Color.FromRgb(80,130,255)),("Warm",Color.FromRgb(255,150,70))]);Props.KeyRow(detail,"Colour",colour,rows.Add(ObjectKeyCatalog.Id(o.Id,"colour"),colour,m=>colour.KeyState=m));colour.ColorChanged+=c=>{if(!updating)Edit(v=>v with{Red=c.R/255d,Green=c.G/255d,Blue=c.B/255d,Temperature=0},colour.Gesture);};colour.DragCancelled+=Cancel;refresh.Add(()=>{if(Shown is { } v)colour.SetValue(Color.FromRgb((byte)(v.Red*255),(byte)(v.Green*255),(byte)(v.Blue*255)));});
@@ -60,6 +60,6 @@ sealed class SceneObjectsPanel : StackPanel
   f.ValueChanged+=v=>{if(!updating)Edit(o=>field.Write(o,[id=="temperature"&&v>0?Math.Max(1000,v):v]),f.DragGesture);};f.DragCancelled+=Cancel;refresh.Add(()=>{if(Shown is { } o)f.SetValue(field.Read(o)[0]);});
  }
  internal bool Commit()=>fields.All(f=>f.CommitPending());
- internal void Refresh(){updating=true;try{foreach(var r in refresh)r();rows.Refresh();outliner.ItemsSource=RenderSettings.Composition.Objects;outliner.SelectedItem=Selected;}finally{updating=false;}}
+ internal void Refresh(){if(selected is not null&&Selected is null){selected=null;Rebuild();return;}updating=true;try{foreach(var r in refresh)r();rows.Refresh();outliner.ItemsSource=RenderSettings.Composition.Objects;outliner.SelectedItem=Selected;}finally{updating=false;}}
  internal void ProjectChanged(){selected=null;Rebuild();SelectionChanged?.Invoke();}
 }

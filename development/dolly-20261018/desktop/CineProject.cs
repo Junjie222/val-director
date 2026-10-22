@@ -151,6 +151,7 @@ sealed class CineProjectStore(string projectsFolder,string recentFile)
   if(project.Crosshair is null)throw new InvalidDataException("Crosshair settings are missing.");
   if(project.Composition is {ValueKind:not JsonValueKind.Object}||project.Weather is {ValueKind:not JsonValueKind.Object})throw new InvalidDataException("Reserved Composition/Weather data must be JSON objects.");
   _=CompositionState.Read(project.Composition);SceneObjects.Validate(project.SceneObjects);SceneKeyTracks.Validate(project.SceneKeys,maxTimeMs);
+  if(project.SceneKeys?.Any(t=>ObjectKeyCatalog.Target(t.Property) is { } id&&project.SceneObjects?.Any(o=>o.Id==id)!=true)==true)throw new InvalidDataException("A scene key targets an object that is missing from the project.");
   if(project.Notes is null||project.Notes.Length>MaxNotes)throw new InvalidDataException($"Notes are limited to {MaxNotes} characters.");
  }
  public static CineProject Parse(byte[] bytes,long maxTimeMs=MaxTimeMs)
