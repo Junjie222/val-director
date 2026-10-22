@@ -15,6 +15,7 @@ sealed partial class GpuWorldRenderer
   var s=part.Surface;var key=s.Material+"|"+s.Key;
   if(!nativeVfxTextures.TryGetValue(key,out var texture)){GL.ActiveTexture(TextureUnit.Texture0);texture=UploadBgra(s.Width,s.Height,s.Bgra);nativeVfxTextures.Add(key,texture);ResetDrawState();}
   if(part.Lit)return new(texture,(float)s.Tint.X,(float)s.Tint.Y,(float)s.Tint.Z,1,false,true,false,false,false){OpaqueAlpha=true};
+  if(part.Smoke is { } smoke)return new(texture,1,1,1,part.Alpha,true,true,false,true,false){FxMode=4,Smoke=smoke};
   if(NativeVfx.LoadBundled().ScreenBuff(s.Material) is not null)return new(texture,1,1,1,part.Alpha,true,true,false,true,false){FxMode=2,FxMaterial=s.Material};
   // vertex-coloured mesh parts carry colour in the sub-UV slots, so they never sub-UV blend (mesh parts have no sub-UV frames)
   return new(texture,1,1,1,part.Alpha,true,true,false,true,false){NativeParticle=true,NativeSubUv=!part.VertexColor,NativeVertexColor=part.VertexColor,NativeAdditive=part.Additive,NativeEmission=part.Emission};
@@ -30,15 +31,15 @@ sealed partial class GpuWorldRenderer
   GL.UseProgram(program);GL.Uniform1(actorEnabledLoc,0);if(volume is not null)GL.Uniform1(volumeLitLoc,0);ResetDrawState();var wasTranslucent=translucentPass;
   try
   {
-   SetLayerGroup(LayerEffects);translucentPass=false;foreach(var part in parts.Where(p=>p.Lit))DrawMesh(NativeVfxMeshFor(part));
-   translucentPass=true;if(layerMask is not {Data:true})foreach(var part in parts.Where(p=>!p.Lit)){if(part.ReverseDepth)GL.DepthFunc(DepthFunction.Greater);try{DrawMesh(NativeVfxMeshFor(part));}finally{if(part.ReverseDepth)GL.DepthFunc(DepthFunction.Lequal);}}
+   SetLayerGroup(LayerEffects);translucentPass=false;foreach(var part in parts.Where(p=>p.Lit||p.Shell))DrawMesh(NativeVfxMeshFor(part));
+   translucentPass=true;if(layerMask is not {Data:true})foreach(var part in parts.Where(p=>!p.Lit&&!p.Shell)){if(part.ReverseDepth)GL.DepthFunc(DepthFunction.Greater);try{DrawMesh(NativeVfxMeshFor(part));}finally{if(part.ReverseDepth)GL.DepthFunc(DepthFunction.Lequal);}}
   }
-  finally{translucentPass=wasTranslucent;GL.DepthMask(true);ResetDrawState();}
+  finally{translucentPass=wasTranslucent;GL.DepthMask(true);ResetDrawState();if(smokeDualSource){GL.BlendFunc(BlendingFactor.One,BlendingFactor.OneMinusSrcAlpha);smokeDualSource=false;}}
  }
  internal void DrawNativeVfx(ReplayFrame frame)
  {
-  LastNativeVfxParts=0;LastNativeVfxSources=[];if(!NativeVfxEnabled||!EffectSwitches.AbilitiesOn)return;var parts=SwitchedVfx(NativeVfxScene.World(frame));LastNativeVfxParts=parts.Count;LastNativeVfxSources=parts.Select(p=>p.Source).Distinct().ToArray();if(parts.Count==0)return;
-  GL.Enable(EnableCap.DepthTest);GL.DepthFunc(DepthFunction.Lequal);DrawNativeVfxParts(parts);
+  LastNativeVfxParts=0;LastNativeVfxSources=[];LastSmokeLinearDraws=LastSmokeBackdropCopies=LastSmokePlainDraws=0;if(!NativeVfxEnabled||!EffectSwitches.AbilitiesOn)return;var parts=SwitchedVfx(NativeVfxScene.World(frame));LastNativeVfxParts=parts.Count;LastNativeVfxSources=parts.Select(p=>p.Source).Distinct().ToArray();if(parts.Count==0)return;
+  SetSmokeTime(frame.TimeMs/1000d);GL.Enable(EnableCap.DepthTest);GL.DepthFunc(DepthFunction.Lequal);DrawNativeVfxParts(parts);
  }
  // Camera-attached owner effects (e.g. Reyna's Dismiss screen particles) use the world camera's field of view and draw over
  // the frame, hands included, as camera-attached translucent particles do.

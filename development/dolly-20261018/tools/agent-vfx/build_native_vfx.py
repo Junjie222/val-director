@@ -16,7 +16,7 @@ TASK = P.parent
 TAG = sys.argv[1]
 OUT = P / f'source-vfx-{TAG}'
 if OUT.exists(): raise SystemExit('output exists')
-ROOTS = [*sorted((P / 'export-agents').glob('agent-meta-*')), *sorted((P / 'export-agents').glob('export-deps-*')), *sorted((P / 'export-agents').glob('iso-deps-*')), *sorted((P / 'export-agents').glob('agent-assets-*')), P / 'export-meta-r1']
+ROOTS = [*sorted((P / 'export-agents').glob('agent-meta-*')), *sorted((P / 'export-agents').glob('export-deps-*')), *sorted((P / 'export-agents').glob('iso-deps-*')), *sorted((P / 'export-agents').glob('smk-deps-*')), *sorted((P / 'export-agents').glob('agent-assets-*')), P / 'export-meta-r1']
 ABILITY = TASK / 'studio-polish-pass-20261019' / 'source-abilities' / 'ability-data.json'
 EXPLICIT = [  # character-attached effect containers whose windows come from recorded equipment (not world actors)
     '/Game/Characters/Vampire/S0/Ability_E/FXC_Vampire_E_Escape_Active',
@@ -53,6 +53,10 @@ RECORDED_EFFECTS = next((f for f in (TASK / 'iso-ult-pass-20261019' / n for n in
 # Skeletons whose SkeletalMeshSocket exports are bundled (socket -> parent bone + relative transform in UE bone space): FXC components
 # attach particles to sockets by name (e.g. Iso's ult hands at L_Palm_VFX/R_Palm_VFX on the core 1P skeleton the agent arms follow).
 SOCKET_SKELETONS = ['/Game/Characters/_Core/1P/Models/FP_Core_Skeleton', '/Game/Characters/_Core/3P/Models/Core_Skeleton']
+
+# Smoke dependencies resolved through the smoke actors' FXC chain (metadata only; listed so a deps job requests them when missing)
+SMOKE_METADATA = ['/Game/Characters/Components/Comp_FXC_SpawnParticle_Team', '/Game/Characters/Components/Struct_ParticleStopBehavior',
+                  *[f'/Game/Characters/Global/Smoke/{n}' for n in ('FXC_Global_Smoke', 'FXC_SmokeZone_EndTelegraph', 'FXC_SmokeBlindParent', 'Curve_Smoke_Expand', 'Curve_Smoke_Contract')]]
 
 def sha(path): return hashlib.file_digest(path.open('rb'), 'sha256').hexdigest()
 def pkg_of(path):  # '/Game/A/B.12', '/Game/A/B.B' or '/Game/A/B' -> '/Game/A/B'
@@ -121,6 +125,7 @@ def material(ref):
     pkg = pkg_of(ref.get('ObjectPath')) if isinstance(ref, dict) else ref
     if not pkg or pkg in materials: return pkg
     chain = []; current = pkg; textures = {}; scalars = {}; vectors = {}; blend = shading = None; switches = {}; defaults_s = {}; defaults_v = {}; defaults_w = {}; defaults_t = {}
+    clip = two_sided = None; named_t = {}; desc_named_t = {}; dyn_names = None
     for _ in range(8):
         m = main_export(current)
         if m is None: need(current, 'material'); chain.append({'path': current, 'missing': True}); break
@@ -145,6 +150,27 @@ def material(ref):
                     tp = pkg_of(v) if isinstance(v, str) else None
                     if tp: defaults_t.setdefault(k, tp)
         o = props.get('BasePropertyOverrides') or {}
+        # OpacityMaskClipValue / TwoSided along the chain (override struct on instances, plain properties on the parent material;
+        # UE applies an instance's override value only when its bOverride_* flag is set; an unset value is the struct default)
+        if m.get('Type') == 'Material':
+            # the root graph's own names for the particle DynamicParameter slots (CachedExpressionData; native, authoritative over emitter labels)
+            if dyn_names is None and isinstance((m.get('CachedExpressionData') or {}).get('DynamicParameterNames'), list): dyn_names = m['CachedExpressionData']['DynamicParameterNames']
+            if clip is None: clip = props.get('OpacityMaskClipValue', 0.3333)
+            if two_sided is None: two_sided = bool(props.get('TwoSided', False))
+        else:
+            if clip is None and o.get('bOverride_OpacityMaskClipValue'): clip = o.get('OpacityMaskClipValue', 0.3333)
+            if two_sided is None and o.get('bOverride_TwoSided'): two_sided = bool(o.get('TwoSided', False))
+        # Texture parameters by name: the instance chain's TextureParameterValues, then the description's top-level Textures map
+        # (keys that are parameter names, not the asset's own name)
+        for p in props.get('TextureParameterValues', []):
+            tp = pkg_of((p.get('ParameterValue') or {}).get('ObjectPath'))
+            if tp: named_t.setdefault(p['ParameterInfo']['Name'], tp)
+        if desc:
+            try: dt = load(desc).get('Textures') or {}
+            except Exception: dt = {}
+            for k, v in (dt.items() if isinstance(dt, dict) else []):
+                tp = pkg_of(v) if isinstance(v, str) else None
+                if tp and k != tp.rsplit('/', 1)[1]: desc_named_t.setdefault(k, tp)
         # UE serializes override values only when they differ from FMaterialInstanceBasePropertyOverrides defaults (Opaque,
         # DefaultLit); a set bOverride_* with no value means the default. Without bOverride_* the parent's value applies.
         if m.get('Type') == 'Material':
@@ -165,12 +191,18 @@ def material(ref):
     for k, v in defaults_w.items(): switches.setdefault(k, v)
     for k, tp in defaults_t.items():
         if tp not in textures.values(): textures.setdefault('__default__' + k, tp)
+    for k, tp in desc_named_t.items(): named_t.setdefault(k, tp)
+    params = {}
+    for name, tp in named_t.items():
+        if tp in pngs: params[name] = tp
+        else: need(tp, 'texture')
     files = {}
     for name, tp in textures.items():
         if tp in pngs: files[name] = tp
         else: need(tp, 'texture')
     materials[pkg] = {'chain': chain, 'blend': blend or 'EBlendMode::BLEND_Opaque', 'shading': shading or 'EMaterialShadingModel::MSM_DefaultLit',
-                      'scalars': scalars, 'vectors': vectors, 'textures': files, 'switches': switches}
+                      'scalars': scalars, 'vectors': vectors, 'textures': files, 'switches': switches, 'clip': clip, 'two_sided': two_sided, 'texture_params': params}
+    if dyn_names is not None: materials[pkg]['dynamic_names'] = dyn_names
     return pkg
 
 # ---- particle systems
@@ -222,12 +254,20 @@ def mesh_material(mesh):
         if slot: material(slot)
 
 # ---- actors (blueprint components)
-actors = {}
+actors = {}; visiting = set()
 FIELD_KEYS = {'location': ('RelativeLocation',), 'rotation': ('RelativeRotation',), 'scale': ('RelativeScale3D',), 'visible': ('bVisible',), 'hidden': ('bHiddenInGame',),
               'auto_activate': ('bAutoActivate',), 'particle': ('Template',), 'mesh': ('StaticMesh', 'SkeletalMesh'), 'materials': ('OverrideMaterials',), 'warmup': ('WarmupTime',)}
+def class_ref(v, prefix):  # "BlueprintGeneratedClass'FXC_...'" reference -> package
+    return pkg_of(v.get('ObjectPath')) if isinstance(v, dict) and (v.get('ObjectName') or '').startswith("BlueprintGeneratedClass'" + prefix) else None
+def curve_keys(v):  # CurveFloat reference in another package -> its float curve keys (None when not exported)
+    if not (isinstance(v, dict) and (v.get('ObjectName') or '').startswith("CurveFloat'")): return None
+    c = main_export(pkg_of(v.get('ObjectPath')))
+    if c is None: need(pkg_of(v.get('ObjectPath')), 'metadata'); return None
+    return {'path': pkg_of(v.get('ObjectPath')), 'keys': [{'time': k.get('Time'), 'value': k.get('Value'), 'interp': k.get('InterpMode')} for k in ((c.get('Properties') or {}).get('FloatCurve') or {}).get('Keys', [])]}
 def actor(cls):
     pkg = pkg_of(cls)
-    if not pkg or pkg in actors: return
+    if not pkg or pkg in actors or pkg in visiting: return
+    visiting.add(pkg)
     ex = exports(pkg)
     if not ex: need(pkg, 'metadata'); actors[pkg] = {'missing': True}; return
     nodes = {}; comps = []
@@ -273,6 +313,21 @@ def actor(cls):
     # curves and every timeline template (track name -> curve export), so FXC timelines (fades, dissolves) resolve by track name
     curves = {n: load(f).get('Properties', {}) for n, f in ex.items() if n.startswith('CurveFloat') or n.endswith('_Template') and load(f).get('Type') == 'TimelineTemplate'}
     flags = {k: v for k, v in defaults.items() if isinstance(v, bool)}
+    # Effect containers the class plays (CDO FXC class references, e.g. the smoke's start telegraph/intro loop/end telegraph/outro), the
+    # FXC a component applies (AppliedFXC) or plays until a trigger (EffectClass), team particle spawners (EnemyTemplate/AllyTemplate
+    # with their Scale/stop behaviour) and CDO curve assets from other packages (smoke expand/contract/blind curves): native data only.
+    fxc = {k: class_ref(v, 'FXC_') for k, v in defaults.items() if class_ref(v, 'FXC_')}
+    spawners = []; curve_refs = {k: c for k, c in ((k, curve_keys(v)) for k, v in defaults.items()) if c}
+    for name, f in ex.items():
+        if name.startswith('Default__'): continue
+        d = load(f); props = d.get('Properties', {})
+        for key in ('AppliedFXC', 'EffectClass'):
+            if class_ref(props.get(key), 'FXC_'): fxc[f'{key}:{name}'] = class_ref(props[key], 'FXC_')
+        if any(isinstance(props.get(k), dict) and 'ParticleSystem' in (props[k].get('ObjectName') or '') for k in ('EnemyTemplate', 'AllyTemplate')):
+            spawners.append({'component': name, 'type': d.get('Type'), 'ally': particle(props['AllyTemplate']) if isinstance(props.get('AllyTemplate'), dict) else None,
+                             'enemy': particle(props['EnemyTemplate']) if isinstance(props.get('EnemyTemplate'), dict) else None, 'scale': props.get('Scale'), 'offset': props.get('Offset'), 'rotation': props.get('Rotation'),
+                             'stop_on_effect_stop': props.get('StopEmitterOnEffectStop'), 'stop_behavior': props.get('StopEffectBehavior')})
+    for x in list(fxc.values()): actor(x)
     # Blueprint inheritance: the parent class's components (its SCS, recursively), overridden by name where this class carries an
     # inherited-component template (InheritableComponentHandler export); parent defaults under this class's own.
     stem = pkg.rsplit('/', 1)[1]; cls_export = export(pkg, stem + '_C') or {}
@@ -295,7 +350,12 @@ def actor(cls):
             comps = merged + list(own.values())
             mine = {o['name'] for o in other}; other = [o for o in pa.get('other_components', []) if o['name'] not in mine] + other
             scalars = {**pa.get('scalars', {}), **scalars}; curves = {**pa.get('curves', {}), **curves}; templates = {**pa.get('templates', {}), **templates}; flags = {**pa.get('flags', {}), **flags}
+            fxc = {**pa.get('fxc', {}), **fxc}; curve_refs = {**pa.get('curve_refs', {}), **curve_refs}
+            mine = {x['component'] for x in spawners}; spawners = [x for x in pa.get('spawners', []) if x['component'] not in mine] + spawners
     actors[pkg] = {'components': comps, 'scalars': scalars, 'flags': flags, 'curves': curves, 'templates': templates, 'parent': parent, 'other_components': other}
+    if fxc: actors[pkg]['fxc'] = fxc
+    if spawners: actors[pkg]['spawners'] = spawners
+    if curve_refs: actors[pkg]['curve_refs'] = curve_refs
 
 data = json.loads(ABILITY.read_text(encoding='utf-8'))
 recorded = sorted({o['class_path'] for o in data['objects'] if o['class_path'].startswith('/Game/')})
@@ -364,6 +424,10 @@ for path in SOCKET_SKELETONS:
     if sockets: skeleton_sockets[path] = sockets
     else: need(path, 'metadata')
 
+for path in SMOKE_METADATA:
+    if not exports(path): need(path, 'metadata')
+for a in actors.values():
+    for c in a.get('components', []): c.pop('_keys', None)
 # ---- write bundle (copy only referenced binary files; hash everything)
 for a in actors.values():
     for c in a.get('components', []): c.pop('_keys', None)
@@ -376,8 +440,13 @@ def copy(src, sub):
     h = sha(src); dst = OUT / sub / (h + src.suffix.lower())
     if not dst.exists(): shutil.copy2(src, dst)
     files.append({'file': f'{sub}/{dst.name}', 'sha256': h}); return f'{sub}/{dst.name}'
+def texinfo(path):  # how the game samples the texture, where its Texture2D metadata is exported: SRGB (UE default true) and CompressionSettings
+    t = main_export(path); props = t.get('Properties') if isinstance(t, dict) and t.get('Type') == 'Texture2D' else None
+    return {} if props is None else {'srgb': props.get('SRGB', True), 'compression': (props.get('CompressionSettings') or 'TC_Default').split('::')[-1]}
+def texentry(v): return {'path': v, 'file': copy(pngs[v], 'textures'), **texinfo(v)}
 for m in materials.values():
-    m['textures'] = {k: {'path': v, 'file': copy(pngs[v], 'textures')} for k, v in m['textures'].items()}
+    m['textures'] = {k: texentry(v) for k, v in m['textures'].items()}
+    if m.get('texture_params'): m['texture_params'] = {k: texentry(v) for k, v in m['texture_params'].items()}
 mesh_files = {k: copy(glbs[k], 'meshes') for k in meshes if k in glbs}
 for c in (c for a in actors.values() for c in a.get('components', [])):
     if c.get('mesh') in glbs and c['mesh'] not in mesh_files: mesh_files[c['mesh']] = copy(glbs[c['mesh']], 'meshes')

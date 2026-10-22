@@ -16,7 +16,7 @@ sealed partial class GpuReplayViewport
   public TaskCompletionSource<RasterPassRaw> Result {get;}=new(TaskCreationOptions.RunContinuationsAsynchronously);
  }
  RasterPassJob? requestedPasses;
- int passFramebuffer,passData,passGroup,passDepth,passWidth,passHeight;
+ int passFramebuffer,passData,passDepth,passWidth,passHeight;
  // The export frame's draw sequence (also the Everything beauty of a pass render).
  void DrawExportScene(ReplayFrame frame,int w,int h,CompositionSettings? composition,bool firstPerson,Model3D? viewmodel,double viewmodelFov,bool inspection)
  {
@@ -77,7 +77,7 @@ sealed partial class GpuReplayViewport
     foreach(var layer in RenderPassNames.Layers)
     {
      if(!NeedsData(job.Settings,layer))continue;
-     GL.BindFramebuffer(FramebufferTarget.Framebuffer,passFramebuffer);GL.DrawBuffers(2,[DrawBuffersEnum.ColorAttachment0,DrawBuffersEnum.ColorAttachment1]);
+     GL.BindFramebuffer(FramebufferTarget.Framebuffer,passFramebuffer);GL.DrawBuffer(DrawBufferMode.ColorAttachment0);
      try
      {
       switch(layer)
@@ -103,23 +103,24 @@ sealed partial class GpuReplayViewport
  {
   if(passFramebuffer!=0&&passWidth==width&&passHeight==height)return;DeletePassFramebuffer();
   int Texture(PixelInternalFormat format,GlPixelFormat pixel,PixelType type){var t=GL.GenTexture();GL.BindTexture(TextureTarget.Texture2D,t);GL.TexImage2D(TextureTarget.Texture2D,0,format,width,height,0,pixel,type,IntPtr.Zero);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMinFilter,(int)TextureMinFilter.Nearest);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMagFilter,(int)TextureMagFilter.Nearest);return t;}
-  passData=Texture(PixelInternalFormat.Rgba32f,GlPixelFormat.Rgba,PixelType.Float);passGroup=Texture(PixelInternalFormat.R8,GlPixelFormat.Red,PixelType.UnsignedByte);
+  passData=Texture(PixelInternalFormat.Rgba32f,GlPixelFormat.Rgba,PixelType.Float);
   passDepth=GL.GenRenderbuffer();GL.BindRenderbuffer(RenderbufferTarget.Renderbuffer,passDepth);GL.RenderbufferStorage(RenderbufferTarget.Renderbuffer,RenderbufferStorage.DepthComponent24,width,height);
   passFramebuffer=GL.GenFramebuffer();GL.BindFramebuffer(FramebufferTarget.Framebuffer,passFramebuffer);
-  GL.FramebufferTexture2D(FramebufferTarget.Framebuffer,FramebufferAttachment.ColorAttachment0,TextureTarget.Texture2D,passData,0);GL.FramebufferTexture2D(FramebufferTarget.Framebuffer,FramebufferAttachment.ColorAttachment1,TextureTarget.Texture2D,passGroup,0);
-  GL.FramebufferRenderbuffer(FramebufferTarget.Framebuffer,FramebufferAttachment.DepthAttachment,RenderbufferTarget.Renderbuffer,passDepth);GL.DrawBuffers(2,[DrawBuffersEnum.ColorAttachment0,DrawBuffersEnum.ColorAttachment1]);
+  GL.FramebufferTexture2D(FramebufferTarget.Framebuffer,FramebufferAttachment.ColorAttachment0,TextureTarget.Texture2D,passData,0);
+  GL.FramebufferRenderbuffer(FramebufferTarget.Framebuffer,FramebufferAttachment.DepthAttachment,RenderbufferTarget.Renderbuffer,passDepth);GL.DrawBuffer(DrawBufferMode.ColorAttachment0);
   if(GL.CheckFramebufferStatus(FramebufferTarget.Framebuffer)!=FramebufferErrorCode.FramebufferComplete)throw new InvalidOperationException("Render pass data framebuffer is incomplete.");
   passWidth=width;passHeight=height;
  }
  void DeletePassFramebuffer()
  {
-  if(passFramebuffer!=0)GL.DeleteFramebuffer(passFramebuffer);if(passData!=0)GL.DeleteTexture(passData);if(passGroup!=0)GL.DeleteTexture(passGroup);if(passDepth!=0)GL.DeleteRenderbuffer(passDepth);
-  passFramebuffer=passData=passGroup=passDepth=passWidth=passHeight=0;
+  if(passFramebuffer!=0)GL.DeleteFramebuffer(passFramebuffer);if(passData!=0)GL.DeleteTexture(passData);if(passDepth!=0)GL.DeleteRenderbuffer(passDepth);
+  passFramebuffer=passData=passDepth=passWidth=passHeight=0;
  }
  static (float[] Data,byte[] Group) ReadPassData(int w,int h)
  {
   var data=new float[w*h*4];var group=new byte[w*h];GL.ReadBuffer(ReadBufferMode.ColorAttachment0);GL.ReadPixels(0,0,w,h,GlPixelFormat.Rgba,PixelType.Float,data);
-  GL.ReadBuffer(ReadBufferMode.ColorAttachment1);GL.PixelStore(PixelStoreParameter.PackAlignment,1);GL.ReadPixels(0,0,w,h,GlPixelFormat.Red,PixelType.UnsignedByte,group);GL.PixelStore(PixelStoreParameter.PackAlignment,4);
+  // A unit normal's magnitude carries group+1. This keeps one colour attachment, required by dual-source smoke blending.
+  for(var i=0;i<group.Length;i++){var k=i*4;if(data[k+3]<0)continue;var length=MathF.Sqrt(data[k]*data[k]+data[k+1]*data[k+1]+data[k+2]*data[k+2]);var tag=(int)MathF.Round(length);if(tag is <1 or >4)continue;group[i]=(byte)tag;data[k]/=tag;data[k+1]/=tag;data[k+2]/=tag;}
   // GL rows run bottom-up; passes are top-down like every exported image
   var flippedData=new float[data.Length];var flippedGroup=new byte[group.Length];
   for(var y=0;y<h;y++){Array.Copy(data,y*w*4,flippedData,(h-1-y)*w*4,w*4);Array.Copy(group,y*w,flippedGroup,(h-1-y)*w,w);}

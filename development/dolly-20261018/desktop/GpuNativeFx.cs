@@ -30,7 +30,7 @@ sealed partial class GpuWorldRenderer
  }
  int fxModeLoc=-1,fxBaseLoc,fxRimLoc,fxEdgeLoc,fxShapeLoc,fxDetailLoc,fxBrightLoc,fxTimeLoc,fxDetailTextureLoc,fxColorMulLoc,fxFlowLoc,fxGradientLoc,fxAlphaLoc;int? lastFxMode;string? lastFxMaterial;int fxDetailTexture;float fxTime;readonly Dictionary<string,int> fxTextures=new(StringComparer.OrdinalIgnoreCase);
  void InitNativeFx()
- {int F(string n)=>GL.GetUniformLocation(program,n);fxModeLoc=F("uFxMode");fxBaseLoc=F("uFxBase");fxRimLoc=F("uFxRim");fxEdgeLoc=F("uFxEdge");fxShapeLoc=F("uFxShape");fxDetailLoc=F("uFxDetail");fxBrightLoc=F("uFxBright");fxTimeLoc=F("uFxTime");fxDetailTextureLoc=F("uFxDetailTexture");fxColorMulLoc=F("uFxColorMultiply");fxFlowLoc=F("uFxFlowTexture");fxGradientLoc=F("uFxGradientTexture");fxAlphaLoc=F("uFxAlphaTexture");}
+ {int F(string n)=>GL.GetUniformLocation(program,n);fxModeLoc=F("uFxMode");fxBaseLoc=F("uFxBase");fxRimLoc=F("uFxRim");fxEdgeLoc=F("uFxEdge");fxShapeLoc=F("uFxShape");fxDetailLoc=F("uFxDetail");fxBrightLoc=F("uFxBright");fxTimeLoc=F("uFxTime");fxDetailTextureLoc=F("uFxDetailTexture");fxColorMulLoc=F("uFxColorMultiply");fxFlowLoc=F("uFxFlowTexture");fxGradientLoc=F("uFxGradientTexture");fxAlphaLoc=F("uFxAlphaTexture");InitNativeSmoke();}
  internal void SetFxTime(double seconds)=>fxTime=(float)seconds;
  // Iso's teleport dissolve (SEQ_X_TP_MI, BLEND_TranslucentGreyTransmittance over the body): translation of the native parameters and the
  // container's timeline tracks at the dissolve age. Native: DissolveMask (SEQ_E_HexaWipe_TFX) at DM_ScaleU/V, HexaFade, EdgeColor,
@@ -67,9 +67,10 @@ sealed partial class GpuWorldRenderer
  }
  void SetFx(GpuMaterial material)
  {
-  if(fxModeLoc<0)return;var buff=material.FxMode==2&&NativeVfx.Available?NativeVfx.LoadBundled().ScreenBuff(material.FxMaterial):null;var iso=material.FxMode==3?NativeVfxScene.IsoDissolve(material.FxMaterial):null;var mode=material.FxMode==1&&DismissFx() is not null?1:buff is not null?2:iso is not null?3:0;
+  if(fxModeLoc<0)return;var buff=material.FxMode==2&&NativeVfx.Available?NativeVfx.LoadBundled().ScreenBuff(material.FxMaterial):null;var iso=material.FxMode==3?NativeVfxScene.IsoDissolve(material.FxMaterial):null;var mode=material.FxMode==4&&material.Smoke is not null&&!SmokeAsMaterialForChecks?4:material.FxMode==1&&DismissFx() is not null?1:buff is not null?2:iso is not null?3:0;
   if(lastFxMode!=mode){GL.Uniform1(fxModeLoc,mode);lastFxMode=mode;lastFxMaterial=null;}
   if(mode==3&&iso is not null){SetIsoDissolve(iso,material.FxAge);return;}
+  if(mode==4){SetSmoke(material.Smoke!);return;}
   if(mode==2&&buff is not null){SetScreenBuff(buff,material.FxMaterial!);return;}
   if(mode!=1)return;var p=DismissFxForRender()!;
   if(fxDetailTexture==0&&p.DetailFile is { } file&&File.Exists(file))

@@ -12,7 +12,7 @@ namespace ValorantMvm;
 // Iso mode: the recorded Kill Contract effect timeline on native containers (equip hands 1P/3P, screens, suppression, arena particles, dome,
 // markers, covers, teleport dissolve, the recorded loser-kill death override with its corpse dissolve, and the corpse's recorded return).
 // Modes: all, sova, reyna, vertex-colour, iso.
-static class NativeVfxVerification
+static partial class NativeVfxVerification
 {
  static int Changed(byte[] a,byte[] b,int threshold=6){var n=0;for(var i=0;i<Math.Min(a.Length,b.Length);i+=4)if(Math.Abs(a[i]-b[i])+Math.Abs(a[i+1]-b[i+1])+Math.Abs(a[i+2]-b[i+2])>threshold)n++;return n;}
  // BGRA pixels of `a` that differ from `b` (by more than threshold) and pass test(r,g,b) on `a`.
@@ -66,11 +66,13 @@ static class NativeVfxVerification
   // native-space bounds per source, and the Iso participants' recorded roots (native, capsule centre) for placement review
   object Bounds(IEnumerable<NativeVfxScene.Part> g){var v=g.SelectMany(x=>Enumerable.Range(0,x.Vertices.Length/12).Select(i=>(X:x.Vertices[i*12],Y:x.Vertices[i*12+1],Z:x.Vertices[i*12+2]))).ToArray();return v.Length==0?new{Min=Array.Empty<double>(),Max=Array.Empty<double>()}:new{Min=new double[]{v.Min(q=>q.X),v.Min(q=>q.Y),v.Min(q=>q.Z)},Max=new double[]{v.Max(q=>q.X),v.Max(q=>q.Y),v.Max(q=>q.Z)}};}
   var roots=NativeVfxScene.IsoUlt(vfx,data,match) is { } u2?new[]{u2.Caster,u2.Victim}.Select(pl=>new{Player=pl,Sample=match.Sample(pl,timeMs)}).ToArray():null;
-  File.WriteAllText(file,JsonSerializer.Serialize(new{TimeMs=timeMs,Parts=parts.Count,Sources=parts.GroupBy(p=>p.Source).Select(g=>new{Source=g.Key,Count=g.Count(),Bounds=Bounds(g)}).ToArray(),Notes=notes,Hud=hud,Iso=iso,IsoRoots=roots,Actors=actors},new JsonSerializerOptions{WriteIndented=true,NumberHandling=System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals}));
+  File.WriteAllText(file,JsonSerializer.Serialize(new{TimeMs=timeMs,Parts=parts.Count,Sources=parts.GroupBy(p=>p.Source).Select(g=>new{Source=g.Key,Count=g.Count(),Bounds=Bounds(g)}).ToArray(),Notes=notes,Hud=hud,Iso=iso,IsoRoots=roots,Smokes=NativeVfxScene.SmokeReport(timeMs),Actors=actors},new JsonSerializerOptions{WriteIndented=true,NumberHandling=System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals}));
  }
- // --capture-native-gallery <new-dir>: one same-style frame per recorded ability actor class (first instance; a chase camera beside
+ // --capture-native-gallery <new-dir>: one same-style frame per recorded ability actor class (longest-lived instance; a chase camera beside
  // projectiles, an elevated three-quarter view of world actors), raster and traced, plus gallery.json naming each class's agent,
- // time and what was drawn. For review of every agent's native presentation.
+ // time and what was drawn. For review of every agent's native presentation. Smoke zones and projectile cosmetic effects draw only for the
+ // class's own instance (NativeVfxScene.SmokeOnly), so a nearby recorded smoke does not take over another class's camera choice; a smoke
+ // zone is shown inside its intro loop, once formed, from the best of up to four recorded instances.
  public static async Task GalleryAsync(string root)
  {
   if(Directory.Exists(root)||File.Exists(root))throw new IOException("Gallery output must be new.");if(!NativePlacement.Offscreen)throw new InvalidOperationException("Run with MVM_OFFSCREEN=1.");
@@ -84,37 +86,47 @@ static class NativeVfxVerification
    for(var i=0;i<400&&w.Gpu.RenderCallbacks<2;i++)await Task.Delay(50);w.SetViewportMode(ViewportDisplayMode.Lit);w.SelectTab(0);var index=0;
    foreach(var group in data.WorldObjects.Where(o=>o.Kind is "world_object" or "projectile" or "ability_pawn"&&vfx.ActorFor(o.ClassPath) is {Components.Length:>0}).GroupBy(o=>o.ClassPath).OrderBy(g=>g.Key,StringComparer.Ordinal))
    {
-    var o=group.OrderByDescending(x=>x.EndMsExclusive-x.StartMs).First();long t;Point3D target;Point3D from;
-    if(o.Kind=="projectile"&&NativeVfxScene.ImpactFor(data,o) is { } impact)
+    // smoke zones are often thrown into cramped spots: up to four recorded instances are tried and the instance and camera that show the
+    // most smoke win; other classes use their longest-lived instance
+    var zone=vfx.ActorFor(group.Key) is { } za&&NativeVfxScene.IsSmokeZone(za)?za:null;var ordered=group.OrderByDescending(x=>x.EndMsExclusive-x.StartMs).ThenBy(x=>x.StartMs).ToList();
+    (AbilityData.Object O,long T,CameraPose Pose,int Changed)? best=null;
+    foreach(var o in zone is null?ordered.Take(1):ordered.Take(4))
     {
-     t=o.StartMs+(long)((impact.StartMs-o.StartMs)*.5);var at=NativeVfxScene.Flight(o,impact,(t-o.StartMs)/1000d);target=Native(at.Position);var dir=Native((Point3D)NativeVfx.RotateUe(new(1,0,0),at.Rotation))-new Point3D();dir.Normalize();
-     var side=Vector3D.CrossProduct(dir,new(0,0,1));if(side.LengthSquared<1e-6)side=new(0,1,0);side.Normalize();from=target-dir*110+side*55+new Vector3D(0,0,22);
+     long t;Point3D target;Point3D from;NativeVfxScene.SmokeOnly=o.ActorGuid;
+     if(o.Kind=="projectile"&&NativeVfxScene.ImpactFor(data,o) is { } impact)
+     {
+      t=o.StartMs+(long)((impact.StartMs-o.StartMs)*.5);var at=NativeVfxScene.Flight(o,impact,(t-o.StartMs)/1000d);target=Native(at.Position);var dir=Native((Point3D)NativeVfx.RotateUe(new(1,0,0),at.Rotation))-new Point3D();dir.Normalize();
+      var side=Vector3D.CrossProduct(dir,new(0,0,1));if(side.LengthSquared<1e-6)side=new(0,1,0);side.Normalize();from=target-dir*110+side*55+new Vector3D(0,0,22);
+     }
+     else if(o.Kind=="projectile")continue;
+     else
+     {
+      // the owner's recorded POV camera when the ability was placed (it had line of sight), moved to at most 9 m from the actor;
+      // smoke zones: inside the intro loop (SmokeDelayTime + up to 3 s), where the smoke has formed
+      var into=zone is null?1200:(long)((zone.Scalars["SmokeDelayTime"]+Math.Min(zone.Scalars["SmokeDuration"]/2,3))*1000);
+      t=o.StartMs+Math.Min(into,(o.EndMsExclusive-o.StartMs)/2);target=new(o.LocationCm.X,o.LocationCm.Y,o.LocationCm.Z+60);var owner=NativeVfxScene.OwnerOf(o);
+      var cast=owner>=0?MatchData.LoadBundled().PovCamera(owner,o.StartMs,90):null;
+      if(cast is { } c){var eye=new Point3D(c.X,c.Y,c.Z+40);var away=eye-target;var d=away.Length;if(d>900){away.Normalize();eye=target+away*900;}else if(d<250){away.Normalize();eye=target+away*250;}from=eye;}
+      else from=new(o.LocationCm.X+420,o.LocationCm.Y-320,o.LocationCm.Z+300);
+     }
+     // candidate cameras (owner's cast view or chase cam first, then high diagonals and top-down; smoke zones also the lower diagonals of
+     // the smoke review); keep the one where switching the native effects off changes the most pixels, i.e. where the effect is in view
+     var candidates=new List<Point3D>{from};if(o.Kind!="projectile")foreach(var (dx,dy,dz) in new[]{(650.0,-500.0,520.0),(-650.0,500.0,520.0),(500.0,650.0,520.0),(-500.0,-650.0,520.0),(120.0,90.0,1300.0)})candidates.Add(new(target.X+dx,target.Y+dy,target.Z+dz));
+     if(zone is not null)foreach(var (dx,dy,dz) in new[]{(650.0,-500.0,240.0),(-650.0,500.0,240.0),(500.0,650.0,240.0),(-500.0,-650.0,240.0)})candidates.Add(new(target.X+dx,target.Y+dy,target.Z+dz));
+     foreach(var c in candidates)
+     {
+      var pose=ReynaKitVerification.LookAt(c,target,70);w.SetFreePoseForChecks(pose);Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_OFF",null);w.SeekTo(t);await Settle();var on=await w.Gpu.CaptureGpuPixelsAsync();
+      Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_OFF","1");w.SeekTo(t+1);await Settle();var off=await w.Gpu.CaptureGpuPixelsAsync();Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_OFF",null);
+      var changed=Changed(on.Pixels,off.Pixels);if(best is null||changed>best.Value.Changed)best=(o,t,pose,changed);
+     }
     }
-    else if(o.Kind=="projectile")continue;
-    else
-    {
-     // the owner's recorded POV camera when the ability was placed (it had line of sight), moved to at most 9 m from the actor
-     t=o.StartMs+Math.Min(1200,(o.EndMsExclusive-o.StartMs)/2);target=new(o.LocationCm.X,o.LocationCm.Y,o.LocationCm.Z+60);var owner=NativeVfxScene.OwnerOf(o);
-     var cast=owner>=0?MatchData.LoadBundled().PovCamera(owner,o.StartMs,90):null;
-     if(cast is { } c){var eye=new Point3D(c.X,c.Y,c.Z+40);var away=eye-target;var d=away.Length;if(d>900){away.Normalize();eye=target+away*900;}else if(d<250){away.Normalize();eye=target+away*250;}from=eye;}
-     else from=new(o.LocationCm.X+420,o.LocationCm.Y-320,o.LocationCm.Z+300);
-    }
-    // candidate cameras (owner's cast view or chase cam first, then high diagonals and top-down); keep the one where switching the
-    // native effects off changes the most pixels, i.e. where the effect is actually in view
-    var candidates=new List<Point3D>{from};if(o.Kind!="projectile")foreach(var (dx,dy,dz) in new[]{(650.0,-500.0,520.0),(-650.0,500.0,520.0),(500.0,650.0,520.0),(-500.0,-650.0,520.0),(120.0,90.0,1300.0)})candidates.Add(new(target.X+dx,target.Y+dy,target.Z+dz));
-    var best=(Pose:ReynaKitVerification.LookAt(from,target,70),Changed:-1);
-    foreach(var c in candidates)
-    {
-     var pose=ReynaKitVerification.LookAt(c,target,70);w.SetFreePoseForChecks(pose);Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_OFF",null);w.SeekTo(t);await Settle();var on=await w.Gpu.CaptureGpuPixelsAsync();
-     Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_OFF","1");w.SeekTo(t+1);await Settle();var off=await w.Gpu.CaptureGpuPixelsAsync();Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_OFF",null);
-     var changed=Changed(on.Pixels,off.Pixels);if(changed>best.Changed)best=(pose,changed);
-    }
-    w.SeekTo(t);w.SetFreePoseForChecks(best.Pose);await Settle();var raster=await w.Gpu.CaptureGpuPixelsAsync();var name=$"{++index:00}-{o.ClassPath.Split('/')[^1]}";
+    if(best is not { } b)continue;NativeVfxScene.SmokeOnly=b.O.ActorGuid;
+    w.SeekTo(b.T);w.SetFreePoseForChecks(b.Pose);await Settle();var raster=await w.Gpu.CaptureGpuPixelsAsync();var name=$"{++index:00}-{group.Key.Split('/')[^1]}";
     Save(raster.Pixels,raster.Width,raster.Height,Path.Combine(root,name+".png"));var traced=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,960,540,spp);Save(traced,960,540,Path.Combine(root,name+"-traced.png"));
-    entries.Add(new{File=name,o.ClassPath,o.Kind,o.ActorGuid,TimeMs=t,Parts=w.Gpu.LastNativeVfxParts,VisiblePixels=best.Changed,Sources=w.Gpu.LastNativeVfxSources.ToArray()});
+    entries.Add(new{File=name,b.O.ClassPath,b.O.Kind,b.O.ActorGuid,TimeMs=b.T,Parts=w.Gpu.LastNativeVfxParts,VisiblePixels=b.Changed,Sources=w.Gpu.LastNativeVfxSources.ToArray()});
    }
   }
-  finally{File.WriteAllText(Path.Combine(root,"gallery.json"),JsonSerializer.Serialize(new{Entries=entries,Evidence=NativeVfx.Evidence},new JsonSerializerOptions{WriteIndented=true}));w.StopPlayback();w.AbortOpen();}
+  finally{NativeVfxScene.SmokeOnly=0;File.WriteAllText(Path.Combine(root,"gallery.json"),JsonSerializer.Serialize(new{Entries=entries,Evidence=NativeVfx.Evidence},new JsonSerializerOptions{WriteIndented=true}));w.StopPlayback();w.AbortOpen();}
  }
  public static async Task RunAsync(string root,string mode)
  {
@@ -399,6 +411,8 @@ static class NativeVfxVerification
    }
    if(mode is "all" or "sova" or "vertex-colour")await VertexColourAsync();
    if(mode is "all" or "iso")await IsoUltAsync();
+   if(mode is "all" or "smokes")await SmokesAsync(w,root,stats,Require,Settle,spp);
+   if(mode is "all" or "smoke-modes")await SmokeModesAsync(w,root,stats,Require,Settle,spp);
    passed=true;
   }
   catch(Exception error){failure=error.ToString();throw;}
