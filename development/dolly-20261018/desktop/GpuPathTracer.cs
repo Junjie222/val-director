@@ -239,7 +239,7 @@ sealed partial class GpuWorldRenderer
     {vec3 L0=-normalize(uSunDir);vec3 tb,bb;basis(L0,tb,bb);float ct=1.0-rnd()*(1.0-uSunCos);float st=sqrt(1.0-ct*ct);float ph=6.2831853*rnd();vec3 L=normalize(tb*cos(ph)*st+bb*sin(ph)*st+L0*ct);
      if(dot(n,L)>0.0&&dot(ng,L)>0.0){sunVis=transmit(po,L,1e30);radiance+=through*brdf(base,metal,rough,n,V,L)*dot(n,L)*uSunRadiance*sunVis*(uAtmCloud.w>0.0?atmCloudShadow(po):1.0)*(bounce==0?1.0:uSunIndirect);}}
     // One lamp per bounce from this cell's list (uniform pick, weight = list size).
-    if(uLamps&&!(uHybrid&&lmHit)){
+    if(uLamps&&(!(uHybrid&&lmHit)||uAtmNightLamps!=0)){
      ivec3 gc=ivec3(floor((p-uGridMin)/uCell));
      if(all(greaterThanEqual(gc,ivec3(0)))&&all(lessThan(gc,uGridDim))){
       uvec2 cell=cells[(gc.z*uGridDim.y+gc.y)*uGridDim.x+gc.x];
@@ -252,7 +252,7 @@ sealed partial class GpuWorldRenderer
         float att;if(invSq>0.5){float r2=d2/(R*R);float win=clamp(1.0-r2*r2,0.0,1.0);att=win*win/(d2+1.0);}else att=pow(1.0-clamp(d2/(R*R),0.0,1.0),fexp);
         if(type==1.0){float k=clamp((dot(-Ld,fw)-co)/max(ci-co,1e-4),0.0,1.0);att*=k*k;}
         if(type==2.0)att*=max(dot(-Ld,fw),0.0);
-        if(att>0.0){vec3 vis=shadows>0.5?transmit(po,Ld,max(dist-2.0,0.0)):vec3(1.0);radiance+=through*brdf(base,metal,rough,n,V,Ld)*dot(n,Ld)*col*bright*att*vis*float(cell.y)*(bounce==0?1.0:indirect);}
+        if(att>0.0){vec3 vis=shadows>0.5?transmit(po,Ld,max(dist-2.0,0.0)):vec3(1.0);radiance+=through*brdf(base,metal,rough,n,V,Ld)*dot(n,Ld)*col*bright*att*vis*float(cell.y)*(bounce==0?1.0:indirect)*(uHybrid&&lmHit?uAtmNight:1.0);}
        }
       }
      }
@@ -266,7 +266,7 @@ sealed partial class GpuWorldRenderer
      if(uRelight){vec3 vn=dot(n,Ls0)>0.0&&dot(ng,Ls0)>0.0?transmit(po,Ls0,1e30):vec3(0.0);vOpaque=max(vn.r,max(vn.g,vn.b))>0.0?1.0:0.0;}else vOpaque=max(sunVis.r,max(sunVis.g,sunVis.b))>0.0?1.0:0.0;
      // Remove the bake's sun share by luminance (keeps the bake's own colour; per-channel subtraction left tint artifacts).
      const vec3 Y=vec3(0.2126,0.7152,0.0722);float lumLM=dot(LMp,Y);float keep=lumLM>1e-5?clamp((lumLM-dot(sunU,Y)*vOpaque)/lumLM,0.0,1.0):0.0;
-     if(uAtmNight>0.0){vec3 rest=LMp*keep;vec3 lamp=atmLampShare(p,rest);radiance+=through*base*(1.0-metal)*ao*uBakeTint*((rest-lamp)*uBakeKeep+lamp*mix(uBakeKeep,1.0,uAtmNight));}
+     if(uAtmNight>0.0){vec3 rest=LMp*keep;vec3 lamp=atmLampShare(p,rest);float bakedLamps=uAtmNightLamps!=0?uBakeKeep*(1.0-uAtmNight):mix(uBakeKeep,1.0,uAtmNight);radiance+=through*base*(1.0-metal)*ao*uBakeTint*((rest-lamp)*uBakeKeep+lamp*bakedLamps);}
      else radiance+=through*base*(1.0-metal)*ao*LMp*keep*uBakeTint*(uRelight?uBakeKeep:1.0);
      vec3 F0h=mix(vec3(0.04),base,metal);float psh=clamp(max(F0h.r,max(F0h.g,F0h.b))*(1.0-rough*0.5)+0.1*metal,0.05,0.9);psh=max(psh,max(atmWater.y*0.75,atmWater.x*0.3));
      if(rnd()>=psh)break;
@@ -747,7 +747,7 @@ sealed partial class GpuWorldRenderer
   if(fogOn){var fog=EnvironmentFog(lens,sourceFog!);double density=fog.Density/1000,falloff=fog.HeightFalloff/1000;GL.Uniform1(U("uFogCollapsed"),(float)(density*Math.Pow(2,-Math.Max(-127,falloff*(pose.Z-fog.FogHeightCm)))));GL.Uniform1(U("uFogDensity"),(float)density);GL.Uniform1(U("uFogFalloff"),(float)falloff);GL.Uniform1(U("uFogStart"),(float)fog.StartDistanceCm);GL.Uniform1(U("uFogHeight"),(float)fog.FogHeightCm);GL.Uniform1(U("uFogMinOpacity"),(float)(1-fog.MaxOpacity));GL.Uniform3(U("uFogColorLinear"),(float)(fogT.R*fog.InscatteringLinear.R),(float)(fogT.G*fog.InscatteringLinear.G),(float)(fogT.B*fog.InscatteringLinear.B));GL.Uniform3(U("uFogDirLinear"),(float)(sunT.R*fog.DirectionalLinear.R),(float)(sunT.G*fog.DirectionalLinear.G),(float)(sunT.B*fog.DirectionalLinear.B));}
   GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,0,traceNodes);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,1,traceVerts);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,2,traceTris);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,3,traceMats);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,4,traceLamps);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,5,traceCells);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,6,traceLampIndex);
   GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,7,traceIntersections);
-  GL.Uniform3(U("uGridMin"),gridMin.X,gridMin.Y,gridMin.Z);GL.Uniform1(U("uCell"),LampCellCm);GL.Uniform3(U("uGridDim"),gridDim.X,gridDim.Y,gridDim.Z);GL.Uniform1(U("uLamps"),inRealm||Environment.GetEnvironmentVariable("MVM_TRACE_LAMPS_OFF")=="1"?0:1);
+  GL.Uniform3(U("uGridMin"),gridMin.X,gridMin.Y,gridMin.Z);GL.Uniform1(U("uCell"),LampCellCm);GL.Uniform3(U("uGridDim"),gridDim.X,gridDim.Y,gridDim.Z);GL.Uniform1(U("uLamps"),inRealm||Environment.GetEnvironmentVariable("MVM_TRACE_LAMPS_OFF")=="1"?0:1);ApplyNightLamps(activeTraceProgram);
   GL.BindImageTexture(0,accumTex,0,false,0,TextureAccess.ReadWrite,SizedInternalFormat.Rgba32f);GL.BindImageTexture(1,accumBgTex,0,false,0,TextureAccess.ReadWrite,SizedInternalFormat.Rgba32f);GL.BindImageTexture(3,auxTex,0,false,0,TextureAccess.ReadWrite,SizedInternalFormat.Rgba32f);GL.BindImageTexture(4,aux2Tex,0,false,0,TextureAccess.ReadWrite,SizedInternalFormat.Rgba32f);GL.BindImageTexture(6,primaryAdditiveTex,0,false,0,TextureAccess.ReadWrite,SizedInternalFormat.Rgba32f);
   if(traceAdaptiveSampling){GL.BindImageTexture(5,sampleCountsTex,0,false,0,TextureAccess.ReadWrite,SizedInternalFormat.R32f);GL.BindImageTexture(7,varianceTex,0,false,0,TextureAccess.ReadWrite,SizedInternalFormat.Rgba32f);}
   const int Band=180;

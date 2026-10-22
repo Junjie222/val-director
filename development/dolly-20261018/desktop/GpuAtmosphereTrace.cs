@@ -7,7 +7,7 @@ namespace ValorantMvm;
 sealed partial class GpuWorldRenderer
 {
  internal const string AtmosphereTraceGlsl="""
-uniform int uAtmWorldTris;uniform float uAtmNight;uniform ivec3 uRainBase,uRainMove,uRainDims;uniform vec3 uRainFrac,uRainCell,uRainHalf;uniform float uRainStreak,uRainDensity,uRainPixel;
+uniform int uAtmWorldTris;uniform float uAtmNight;uniform int uAtmNightLamps;uniform ivec3 uRainBase,uRainMove,uRainDims;uniform vec3 uRainFrac,uRainCell,uRainHalf;uniform float uRainStreak,uRainDensity,uRainPixel;
 uniform ivec2 uSplashBase,uSplashDims;uniform float uSplashCell,uSplashRange,uSplashPeriod;
 float atmRnd(uint h){return float(h&16777215u)/16777216.0;}
 // Rain streaks crossed by a camera ray before tmax: the raster streak (same cell, seed, axis, length and width) as a soft segment.
@@ -49,13 +49,44 @@ vec3 atmSplashes(vec3 o,vec3 d,float tmax){
  return total;}
 """;
  static string TraceShaderSource=>TraceShader.Replace("ATMOSPHERE_COMMON",AtmosphereGlsl).Replace("ATMOSPHERE_TRACE",AtmosphereTraceGlsl);
- bool traceAtmosphereSky;
+ bool traceAtmosphereSky;float traceAtmosphereNight;
+ // Night in the tracer: the map lamps become explicit lights on lightmapped surfaces too (shadowed, with specular), replacing the bake's
+ // lamp share as Night rises. They need lamp lists that reach as far as each lamp does (capped at 30 m like the raster lamp grid); the
+ // daytime lists keep their earlier contents, so day frames are unchanged.
+ int nightCells,nightLampIndex;bool nightCellsFailed;System.Numerics.Vector3 nightGridMin;(int X,int Y,int Z) nightGridDim;internal int NightLampListEntries {get;private set;}
+ void EnsureNightLampCells()
+ {
+  if(nightCells!=0||nightCellsFailed)return;float[] data;try{data=LoadMapLamps();}catch(Exception){nightCellsFailed=true;return;}
+  var count=data.Length/28;if(count==0){nightCellsFailed=true;return;}const float Reach=3000;
+  float x0=float.MaxValue,y0=float.MaxValue,z0=float.MaxValue,x1=float.MinValue,y1=float.MinValue,z1=float.MinValue;
+  for(var i=0;i<count;i++){var b=i*28;var r=Math.Min(data[b+17],Reach);x0=Math.Min(x0,data[b+1]-r);y0=Math.Min(y0,data[b+2]-r);z0=Math.Min(z0,data[b+3]-r);x1=Math.Max(x1,data[b+1]+r);y1=Math.Max(y1,data[b+2]+r);z1=Math.Max(z1,data[b+3]+r);}
+  var dim=((int)Math.Ceiling((x1-x0)/LampCellCm),(int)Math.Ceiling((y1-y0)/LampCellCm),(int)Math.Ceiling((z1-z0)/LampCellCm));if((long)dim.Item1*dim.Item2*dim.Item3>8_000_000){nightCellsFailed=true;return;}
+  var lists=new List<uint>?[dim.Item1*dim.Item2*dim.Item3];
+  for(var i=0;i<count;i++)
+  {
+   var b=i*28;var r=Math.Min(data[b+17],Reach);var c=new System.Numerics.Vector3(data[b+1],data[b+2],data[b+3]);
+   int ax=(int)((c.X-r-x0)/LampCellCm),bx=(int)((c.X+r-x0)/LampCellCm),ay=(int)((c.Y-r-y0)/LampCellCm),by=(int)((c.Y+r-y0)/LampCellCm),az=(int)((c.Z-r-z0)/LampCellCm),bz=(int)((c.Z+r-z0)/LampCellCm);
+   for(var z=Math.Max(0,az);z<=Math.Min(dim.Item3-1,bz);z++)for(var y=Math.Max(0,ay);y<=Math.Min(dim.Item2-1,by);y++)for(var x=Math.Max(0,ax);x<=Math.Min(dim.Item1-1,bx);x++)
+   {var mn=new System.Numerics.Vector3(x0+x*LampCellCm,y0+y*LampCellCm,z0+z*LampCellCm);var q=System.Numerics.Vector3.Clamp(c,mn,mn+new System.Numerics.Vector3(LampCellCm));if(System.Numerics.Vector3.DistanceSquared(q,c)>r*r)continue;(lists[(z*dim.Item2+y)*dim.Item1+x]??=[]).Add((uint)i);}
+  }
+  var cells=new uint[lists.Length*2];var index=new List<uint>();for(var k=0;k<lists.Length;k++){cells[k*2]=(uint)index.Count;cells[k*2+1]=(uint)(lists[k]?.Count??0);if(lists[k] is { } l)index.AddRange(l);}if(index.Count==0)index.Add(0);
+  nightCells=GL.GenBuffer();GL.BindBuffer(BufferTarget.ShaderStorageBuffer,nightCells);GL.BufferData(BufferTarget.ShaderStorageBuffer,cells.Length*4,cells,BufferUsageHint.StaticDraw);
+  var ix=index.ToArray();nightLampIndex=GL.GenBuffer();GL.BindBuffer(BufferTarget.ShaderStorageBuffer,nightLampIndex);GL.BufferData(BufferTarget.ShaderStorageBuffer,ix.Length*4,ix,BufferUsageHint.StaticDraw);
+  nightGridMin=new(x0,y0,z0);nightGridDim=dim;NightLampListEntries=ix.Length;
+ }
+ // After the sample's own lamp bindings: at night, the reaching lamp lists and grid.
+ void ApplyNightLamps(int p)
+ {
+  var on=traceAtmosphereNight>0&&Environment.GetEnvironmentVariable("MVM_ATMOSPHERE_TRACE_LAMPS_OFF")!="1";if(on)EnsureNightLampCells();on&=nightCells!=0;GL.Uniform1(AtmLoc(p,"uAtmNightLamps"),on?1:0);if(!on)return;
+  GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,5,nightCells);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,6,nightLampIndex);
+  GL.Uniform3(AtmLoc(p,"uGridMin"),nightGridMin.X,nightGridMin.Y,nightGridMin.Z);GL.Uniform3(AtmLoc(p,"uGridDim"),nightGridDim.X,nightGridDim.Y,nightGridDim.Z);
+ }
  // Sets the atmosphere for one trace sample on the active trace program (the frame's settings and time).
  void SetTraceAtmosphere(int p,ReplayFrame frame,CompositionSettings lens,bool inRealm)
  {
   var a=sourceLight is not null&&Environment.GetEnvironmentVariable("MVM_ATMOSPHERE_OFF")!="1"?AtmosphereModel.Frame(lens,frame.TimeMs,sourceLight.SunDirectionNative,inRealm):AtmosphereFrame.Off;
   if(a.Wet||a.RainOn)EnsureCoverMap(frame.Camera);if(a.Night>0)EnsureLampGrid();GL.UseProgram(p);
-  var pixel=2*Math.Tan(frame.Camera.Fov*Math.PI/360)/Math.Max(1,traceW);SetAtmosphereUniforms(p,a,pixel,true);traceAtmosphereSky=a.Sky;
+  var pixel=2*Math.Tan(frame.Camera.Fov*Math.PI/360)/Math.Max(1,traceW);SetAtmosphereUniforms(p,a,pixel,true);traceAtmosphereSky=a.Sky;traceAtmosphereNight=a.Night;
   int L(string n)=>AtmLoc(p,n);GL.Uniform1(L("uAtmWorldTris"),worldTris);GL.Uniform1(L("uAtmWetOn"),a.Active?1:0);GL.Uniform1(L("uAtmNight"),a.Night);
   if(a.RainOn&&a.Rain>0)
   {

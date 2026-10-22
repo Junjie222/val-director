@@ -136,6 +136,7 @@ vec3 atmLampShare(vec3 p,vec3 rest){
  internal int CoverRenders {get;private set;}
  void EnsureCoverMap(CameraPose camera)
  {
+  if(shadowProgram==0||shadowFastProgram==0)return;// no static-world depth programs (no source scene): everything counts as open sky
   var key=((long)Math.Round(camera.X/2000),(long)Math.Round(camera.Y/2000),(long)Math.Round(camera.Z/2000));if(coverKey==key&&coverTexture!=0)return;
   GL.GetInteger(GetPName.FramebufferBinding,out var prior);var viewport=new int[4];GL.GetInteger(GetPName.Viewport,viewport);
   if(coverTexture==0)
@@ -208,9 +209,9 @@ vec3 atmLampShare(vec3 p,vec3 rest){
  AtmosphereFrame PrepareAtmosphere(ReplayFrame frame,CompositionSettings environment,bool lit,int width)
  {
   var a=lit&&sourceLight is not null&&Environment.GetEnvironmentVariable("MVM_ATMOSPHERE_OFF")!="1"?AtmosphereModel.Frame(environment,frame.TimeMs,sourceLight.SunDirectionNative,realmLightingForFrame):AtmosphereFrame.Off;
-  LastAtmosphere=a;if(!a.Active){if(atmosphereUsed){GL.UseProgram(program);SetAtmosphereUniforms(program,AtmosphereFrame.Off,0,false);}return a;}
+  LastAtmosphere=a;if(!a.Active){if(atmosphereUsed){GL.UseProgram(program);SetAtmosphereUniforms(program,AtmosphereFrame.Off,0,false);GL.Uniform1(AtmLoc(program,"uAtmActive"),0);GL.Uniform1(AtmLoc(program,"uAtmNight"),0f);}return a;}
   atmosphereUsed=true;if(a.Wet||a.RainOn)EnsureCoverMap(frame.Camera);if(a.Night>0)EnsureLampGrid();
-  GL.UseProgram(program);SetAtmosphereUniforms(program,a,2*Math.Tan(frame.Camera.Fov*Math.PI/360)/Math.Max(1,width),false);
+  GL.UseProgram(program);SetAtmosphereUniforms(program,a,2*Math.Tan(frame.Camera.Fov*Math.PI/360)/Math.Max(1,width),false);GL.Uniform1(AtmLoc(program,"uAtmActive"),1);
   GL.Uniform1(AtmLoc(program,"uAtmDebug"),int.TryParse(Environment.GetEnvironmentVariable("MVM_ATMOSPHERE_DEBUG"),out var dbg)?dbg:0);var sunLm=SunLmForAtmosphere(environment);GL.Uniform3(AtmLoc(program,"uAtmSunLm"),sunLm.R,sunLm.G,sunLm.B);GL.Uniform1(AtmLoc(program,"uAtmNight"),a.Night);
   return a;
  }

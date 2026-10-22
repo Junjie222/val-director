@@ -89,7 +89,7 @@ SourceLighting.Light? sourceLight;
   uniform int uFxMode;uniform vec3 uFxBase,uFxRim,uFxEdge;uniform vec4 uFxShape,uFxDetail,uFxBright;uniform float uFxTime,uFxColorMultiply;uniform sampler2D uFxDetailTexture,uFxFlowTexture,uFxGradientTexture,uFxAlphaTexture;
   uniform sampler2D uTexture,uNormalTexture;uniform vec4 uColor;uniform bool uCutout;uniform float uClip;uniform bool uProfileFlat;uniform vec3 uLightDirection,uSunTint,uSkyTint;uniform sampler2D uShadowMap;uniform bool uShadows;uniform vec3 uShadowCenter,uShadowRight,uShadowUp,uShadowForward;uniform float uShadowHalf,uShadowDepth,uShadowTexel;uniform sampler2D uMraTexture;uniform bool uMra;uniform vec3 uEye;uniform bool uIbl;uniform vec3 uSh[9];uniform float uIblMeanLum;uniform samplerCube uSkyCube;uniform bool uFog;uniform float uFogCollapsed,uFogDensity,uFogFalloff,uFogStart,uFogHeight,uFogMinOpacity;uniform vec3 uFogColor,uFogDirColor;uniform float uEmissive;uniform bool uFlipV,uNormalMapped;
   uniform int uViewportDisplayMode;
-  uniform vec3 uAtmSunLm;uniform float uAtmNight;uniform int uAtmDebug;
+  uniform vec3 uAtmSunLm;uniform float uAtmNight;uniform int uAtmDebug,uAtmActive;
   ATMOSPHERE
   vec3 surfaceNormal(vec2 uv){
    vec3 n=normalize(vNormal);if(!uNormalMapped)return n;
@@ -104,9 +104,7 @@ SourceLighting.Light? sourceLight;
    vec3 mapped=texture(uNormalTexture,uv).rgb*2.0-1.0;
    return normalize(t*mapped.x+b*mapped.y+n*mapped.z);
   }
-  float sunShadowVisibility(vec3 n);
-  float sunVisibility(vec3 n){float v=sunShadowVisibility(n);return uAtmCloud.w>0.0?v*atmCloudShadow(vWorldPosition):v;}
-  float sunShadowVisibility(vec3 n){
+  float sunVisibility(vec3 n){
    if(!uShadows)return 1.0;
    vec3 d=vWorldPosition-uShadowCenter;vec2 uv=vec2(dot(d,uShadowRight),dot(d,uShadowUp))/uShadowHalf*0.5+0.5;float z=dot(d,uShadowForward)/uShadowDepth*0.5+0.5;
    if(uv.x<0.0||uv.y<0.0||uv.x>1.0||uv.y>1.0||z>1.0)return 1.0;
@@ -114,6 +112,8 @@ SourceLighting.Light? sourceLight;
    for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++)lit+=z-bias<=texture(uShadowMap,uv+vec2(x,y)*uShadowTexel).r?1.0:0.0;
    return lit/9.0;
   }
+  // Atmosphere paths only: the sun shadow map times the moving cloud shadow. The original paths keep sunVisibility unchanged.
+  float atmSunVisibility(vec3 n){return sunVisibility(n)*atmCloudShadow(vWorldPosition);}
   vec3 skyAmbient(vec3 n){
    if(!uIbl)return uSkyTint;
    vec3 d=vec3(n.x,-n.y,n.z);
@@ -137,7 +137,17 @@ SourceLighting.Light? sourceLight;
    return c*factor+fogColor*(1.0-factor)+dirIn;
   }
   vec3 applyFog(vec3 c){return applyFogWith(c,uFogColor,uFogDirColor);}
+  vec3 atmMraShade(vec3 albedo,vec2 uv){
+   vec3 mra=texture(uMraTexture,uv).rgb;float m=mra.r,r=clamp(mra.g,0.04,1.0),ao=mra.b;
+   vec3 n=surfaceNormal(uv);vec3 L=-normalize(uLightDirection);float ndl=max(dot(n,L),0.0);float vis=atmSunVisibility(normalize(vNormal));
+   vec3 V=normalize(uEye-vWorldPosition);vec3 H=normalize(L+V);float ndh=max(dot(n,H),0.0),ndv=max(dot(n,V),1e-4),vdh=max(dot(V,H),0.0);
+   float a2=r*r*r*r;float d=ndh*ndh*(a2-1.0)+1.0;float D=a2/(3.14159265*d*d);float k=(r+1.0)*(r+1.0)/8.0;
+   float G=ndv/(ndv*(1.0-k)+k)*ndl/(ndl*(1.0-k)+k);vec3 F0=mix(vec3(0.04),albedo,m);vec3 F=F0+(1.0-F0)*pow(1.0-vdh,5.0);
+   vec3 direct=(190.0/255.0)*uSunTint*vis;
+   return clamp(albedo*((90.0/255.0)*skyAmbient(n)*ao+direct*ndl*(1.0-m))+direct*(3.14159265*D*G/max(4.0*ndv*ndl,1e-4)*ndl)*F+(uIbl?iblSpecular(n,V,F0,r,ndv,ao):vec3(0.0)),0.0,1.0);
+  }
   vec3 mraShade(vec3 albedo,vec2 uv){
+   if(uAtmCloud.w>0.0)return atmMraShade(albedo,uv);
    vec3 mra=texture(uMraTexture,uv).rgb;float m=mra.r,r=clamp(mra.g,0.04,1.0),ao=mra.b;
    vec3 n=surfaceNormal(uv);vec3 L=-normalize(uLightDirection);float ndl=max(dot(n,L),0.0);float vis=sunVisibility(normalize(vNormal));
    vec3 V=normalize(uEye-vWorldPosition);vec3 H=normalize(L+V);float ndh=max(dot(n,H),0.0),ndv=max(dot(n,V),1e-4),vdh=max(dot(V,H),0.0);
@@ -226,14 +236,20 @@ SourceLighting.Light? sourceLight;
   vec3 relightLm(vec3 n,vec3 lm){
    const vec3 Y=vec3(0.2126,0.7152,0.0722);vec3 s0=uNativeSunLm*max(dot(n,-uNativeShadowForward),0.0)*nativeSunVisibility(n);
    float lum=dot(lm,Y);float keep=lum>1e-5?clamp((lum-dot(s0,Y))/lum,0.0,1.0):0.0;
-   if(uAtmNight>0.0){vec3 rest=lm*keep;vec3 lamp=atmLampShare(vWorldPosition,rest);return (rest-lamp)*uBakeKeep+lamp*mix(uBakeKeep,1.0,uAtmNight)+uRelightSunLm*max(dot(n,-normalize(uLightDirection)),0.0)*sunVisibility(n);}
    return lm*keep*uBakeKeep+uRelightSunLm*max(dot(n,-normalize(uLightDirection)),0.0)*sunVisibility(n);
   }
-  vec3 lightmapShade(vec3 albedo,vec2 uv){
+  vec3 atmRelightLm(vec3 n,vec3 lm){
+   const vec3 Y=vec3(0.2126,0.7152,0.0722);vec3 s0=uNativeSunLm*max(dot(n,-uNativeShadowForward),0.0)*nativeSunVisibility(n);
+   float lum=dot(lm,Y);float keep=lum>1e-5?clamp((lum-dot(s0,Y))/lum,0.0,1.0):0.0;
+   vec3 rest=lm*keep;vec3 lamp=uAtmNight>0.0?atmLampShare(vWorldPosition,rest):vec3(0.0);
+   return (rest-lamp)*uBakeKeep+lamp*mix(uBakeKeep,1.0,uAtmNight)+uRelightSunLm*max(dot(n,-normalize(uLightDirection)),0.0)*atmSunVisibility(n);
+  }
+  vec3 atmLightmapShade(vec3 albedo,vec2 uv){
    vec3 base=uLightmapDebug>0?vec3(0.214):srgbToLinear(albedo);float m=0.0,r=0.7,ao=1.0;
    if(uMra){vec3 mra=texture(uMraTexture,uv).rgb;m=mra.r;r=clamp(mra.g,0.04,1.0);ao=mra.b;}
-   vec3 n=surfaceNormal(uv);vec2 wet=vec2(0.0);if(uAtmWetOn!=0)wet=atmWetSurface(vWorldPosition,normalize(vNormal),m,base,r,n);if(uAtmDebug==1)return vec3(wet.y,wet.x,atmOpenSky(vWorldPosition,normalize(vNormal)))*4.0;if(uAtmDebug==2)return vec3(atmPuddleNoise(vWorldPosition.xy),smoothstep(0.955,0.99,normalize(vNormal).z),0.0)*4.0;if(uAtmDebug==3)return vec3(step(mix(0.72,0.50,uAtmWet.y),atmPuddleNoise(vWorldPosition.xy)),uAtmWet.y,0.0)*4.0;
-   vec3 lm=lightmapDiffuse(n);if(uRelight)lm=relightLm(n,lm);vec3 color=base*(1.0-m)*lm*ao;
+   vec3 n=surfaceNormal(uv);vec2 wet=vec2(0.0);if(uAtmWetOn!=0)wet=atmWetSurface(vWorldPosition,normalize(vNormal),m,base,r,n);
+   if(uAtmDebug==1)return vec3(wet.y,wet.x,atmOpenSky(vWorldPosition,normalize(vNormal)))*4.0;if(uAtmDebug==2)return vec3(atmPuddleNoise(vWorldPosition.xy),smoothstep(0.955,0.99,normalize(vNormal).z),0.0)*4.0;if(uAtmDebug==3)return vec3(step(mix(0.72,0.50,uAtmWet.y),atmPuddleNoise(vWorldPosition.xy)),uAtmWet.y,0.0)*4.0;
+   vec3 lm=lightmapDiffuse(n);if(uRelight)lm=atmRelightLm(n,lm);vec3 color=base*(1.0-m)*lm*ao;
    if(uIbl){
     vec3 V=normalize(uEye-vWorldPosition);float ndv=max(dot(n,V),1e-4);vec3 F0=mix(vec3(0.04),base,m);vec3 R=reflect(-V,n);
     vec3 env=textureLod(uSkyCube,vec3(R.x,-R.y,R.z),r*6.0).rgb*uSkyLinear;if(uAtmSky.x>0.0)env=atmSkyReflect(vWorldPosition,R,env);
@@ -245,9 +261,25 @@ SourceLighting.Light? sourceLight;
    if(uAtmWetOn!=0){
     // Wet: the direct light's highlight on the water film (GGX, shadow map and cloud shadow), and lightning on surfaces open to the sky.
     if(wet.x+wet.y>0.0){vec3 L=-normalize(uLightDirection);vec3 V=normalize(uEye-vWorldPosition);vec3 H=normalize(L+V);float ndl=max(dot(n,L),0.0),ndv=max(dot(n,V),1e-4),ndh=max(dot(n,H),0.0),vdh=max(dot(V,H),0.0);
-     float a=max(r*r,0.0016);float a2=a*a;float dd=ndh*ndh*(a2-1.0)+1.0;float D=a2/(3.14159265*dd*dd);float k=a*0.5;float G=ndv/(ndv*(1.0-k)+k)*ndl/(ndl*(1.0-k)+k);float F=0.02+0.98*pow(1.0-vdh,5.0);
-     color+=3.14159265*uAtmSunLm*min(D*G*F/max(4.0*ndv,1e-4),40.0)*sunVisibility(normalize(vNormal))*max(wet.x,wet.y);}
+     float a=max(r*r,0.0016);float a2=a*a;float dd=ndh*ndh*(a2-1.0)+1.0;float D=a2/(3.14159265*dd*dd);float k=a*0.5;float G=ndv/(ndv*(1.0-k)+k)*ndl/(ndl*(1.0-k)+k);float F=0.04+0.96*pow(1.0-vdh,5.0);
+     color+=3.14159265*uAtmSunLm*min(D*G*F/max(4.0*ndv,1e-4),40.0)*atmSunVisibility(normalize(vNormal))*max(wet.x,wet.y);}
     if(uAtmFlash.w>0.0)color+=base*(1.0-m)*vec3(0.62,0.70,1.0)*uAtmFlash.w*0.45*atmOpenSky(vWorldPosition,normalize(vNormal))*(0.35+0.65*max(dot(n,uAtmFlash.xyz),0.0));
+   }
+   return color;
+  }
+  // The atmosphere takes its own copy of this shading, so with the atmosphere off this path is the earlier one, instruction for instruction.
+  vec3 lightmapShade(vec3 albedo,vec2 uv){
+   if(uAtmActive!=0)return atmLightmapShade(albedo,uv);
+   vec3 base=uLightmapDebug>0?vec3(0.214):srgbToLinear(albedo);float m=0.0,r=0.7,ao=1.0;
+   if(uMra){vec3 mra=texture(uMraTexture,uv).rgb;m=mra.r;r=clamp(mra.g,0.04,1.0);ao=mra.b;}
+   vec3 n=surfaceNormal(uv);vec3 lm=lightmapDiffuse(n);if(uRelight)lm=relightLm(n,lm);vec3 color=base*(1.0-m)*lm*ao;
+   if(uIbl){
+    vec3 V=normalize(uEye-vWorldPosition);float ndv=max(dot(n,V),1e-4);vec3 F0=mix(vec3(0.04),base,m);vec3 R=reflect(-V,n);
+    vec3 env=textureLod(uSkyCube,vec3(R.x,-R.y,R.z),r*6.0).rgb*uSkyLinear;
+    vec3 d=vec3(n.x,-n.y,n.z);vec3 e=uSh[0]*0.282095+uSh[1]*(0.488603*d.y)+uSh[2]*(0.488603*d.z)+uSh[3]*(0.488603*d.x)+uSh[4]*(1.092548*d.x*d.y)+uSh[5]*(1.092548*d.y*d.z)+uSh[6]*(0.315392*(3.0*d.z*d.z-1.0))+uSh[7]*(1.092548*d.x*d.z)+uSh[8]*(0.546274*(d.x*d.x-d.y*d.y));
+    float skyLum=dot(max(e,vec3(0.0))*uSkyLinear/3.14159265,vec3(0.2126,0.7152,0.0722));float mixing=clamp(dot(lm,vec3(0.2126,0.7152,0.0722))/max(skyLum,1e-4),0.0,1.0);
+    vec4 c0=vec4(-1.0,-0.0275,-0.572,0.022),c1=vec4(1.0,0.0425,1.04,-0.04);vec4 q=r*c0+c1;float a004=min(q.x*q.x,exp2(-9.28*ndv))*q.x+q.y;vec2 AB=vec2(-1.04,1.04)*a004+q.zw;
+    color+=env*(F0*AB.x+AB.y)*ao*mixing;
    }
    return color;
   }
