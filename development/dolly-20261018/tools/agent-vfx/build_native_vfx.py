@@ -16,9 +16,16 @@ TASK = P.parent
 TAG = sys.argv[1]
 OUT = P / f'source-vfx-{TAG}'
 if OUT.exists(): raise SystemExit('output exists')
-# every dependency wave (export-deps-*, and the parallel streams' <prefix>-deps-* jobs such as iso-deps-*: append-only shared exports, read only here)
+# Dependency waves (append-only shared exports, read only here): this bundle lineage's own (shared export-deps-*, Iso's iso-deps-*, this
+# audit's aud-deps-*) plus a pinned list of other streams' waves it uses, so a later wave of another stream never enters silently. Pinned:
+# smk-deps-1 (Clove's butterfly VAT mesh SMO_ButterflyV2_VAT_SM, SMO_E_Smoke-Half-100_SM, SphereSolid_MESH and Miks' heal-ring mesh
+# Iris_C_Heal_InnerRings02_SM, which the audited actors draw; a lineage-only trial bundle aud7 lacked them). rey-deps-*, smk-deps-2/3 and
+# any newer foreign wave are left out. The waves used are recorded in the bundle (export_roots).
+LINEAGE = ('export-deps-', 'iso-deps-', 'aud-deps-')
+PINNED = ('smk-deps-1',)
 ROOTS = [*sorted((P / 'export-agents').glob('agent-meta-*')), *sorted((P / 'export-agents').glob('export-deps-*')),
-         *sorted(d for d in (P / 'export-agents').glob('*-deps-*') if not d.name.startswith('export-deps-')), *sorted((P / 'export-agents').glob('agent-assets-*')), P / 'export-meta-r1']
+         *sorted(d for d in (P / 'export-agents').glob('*-deps-*') if d.name.startswith(LINEAGE[1:]) or d.name in PINNED), *sorted((P / 'export-agents').glob('agent-assets-*')), P / 'export-meta-r1']
+assert all((P / 'export-agents' / w).is_dir() for w in PINNED), 'pinned wave missing'
 ABILITY = TASK / 'studio-polish-pass-20261019' / 'source-abilities' / 'ability-data.json'
 EXPLICIT = [  # character-attached effect containers whose windows come from recorded equipment (not world actors)
     '/Game/Characters/Vampire/S0/Ability_E/FXC_Vampire_E_Escape_Active',
@@ -520,7 +527,8 @@ for p in particles.values():
 bundle = {'schema': 'mvm-native-vfx-1', 'tag': TAG, 'source_ability_data_sha256': sha(ABILITY), 'recorded_effects_sha256': recorded_effects_sha, 'component_classes': component_classes, 'skeleton_sockets': skeleton_sockets, 'recorded_classes': recorded, 'actors': actors,
           'fxc_spawns': fxc_spawns, 'recorded_pawn_tracks': pawn_tracks or None,
           'particles': particles, 'materials': materials, 'meshes': {k: {**v, 'file': mesh_files.get(k)} for k, v in meshes.items()} | {k: {'file': f, 'glb': True, 'slots': []} for k, f in mesh_files.items() if k not in meshes},
-          'evidence': 'Native exported metadata, parameters, textures and meshes; Cascade execution and material graphs are evaluated by the app as a documented translation.'}
+          'evidence': 'Native exported metadata, parameters, textures and meshes; Cascade execution and material graphs are evaluated by the app as a documented translation.',
+          'export_roots': [r.name for r in ROOTS if '-deps-' in r.name]}
 (OUT / 'native-vfx.json').write_text(json.dumps(bundle, indent=0), encoding='utf-8')
 (OUT / 'missing.json').write_text(json.dumps(missing, indent=1), encoding='utf-8')
 kinds = {'texture': 'texture', 'material': 'material_instance', 'static_mesh': 'static_mesh', 'skeletal_mesh': 'skeletal_mesh', 'particle': 'metadata', 'metadata': 'metadata'}

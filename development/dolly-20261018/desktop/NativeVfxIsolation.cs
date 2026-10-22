@@ -23,15 +23,19 @@ static class NativeVfxIsolation
  static string Text(object? o)=>JsonSerializer.Serialize(o);
  static string N(double d)=>d.ToString("R",System.Globalization.CultureInfo.InvariantCulture);
  // The full translation of a surface: what the renderer uploads (pixels, by material|key) and every parameter it reads.
- internal static string SurfaceSignature(NativeVfx vfx,NativeVfx.Surface? s)=>s is null?"null":Hex(Encoding.UTF8.GetBytes(string.Join("|",s.Key,s.Material,s.Blend,s.Shading,s.Width,s.Height,Hex(s.Bgra),N(s.Emissive),N(s.Opacity),N(s.Tint.X),N(s.Tint.Y),N(s.Tint.Z),s.LuminanceAlpha,s.TextureParameter,s.VertexColor,s.VertexAlpha,s.Fades,s.FlipColumns,s.FlipRows,s.TintVector,N(s.RimPower),N(s.RimMultiply),N(s.NearOffset),N(s.NearFade),Text(vfx.ScreenBuff(s.Material)))));
+ internal static string SurfaceSignature(NativeVfx vfx,NativeVfx.Surface? s)=>s is null?"null":Hex(Encoding.UTF8.GetBytes(string.Join("|",s.Key,s.Material,s.Blend,s.Shading,s.Width,s.Height,Hex(s.Bgra),N(s.Emissive),N(s.Opacity),N(s.Tint.X),N(s.Tint.Y),N(s.Tint.Z),s.LuminanceAlpha,s.TextureParameter,s.VertexColor,s.VertexAlpha,s.Fades,s.FlipColumns,s.FlipRows,s.TintVector,N(s.RimPower),N(s.RimMultiply),N(s.NearOffset),N(s.NearFade),Text(ScreenBuff(vfx,s.Material)))));
+ // the screen-buff inputs with their texture files by content name (the bundle folder differs between bundles)
+ static NativeVfx.ScreenBuffParameters? ScreenBuff(NativeVfx vfx,string material)=>vfx.ScreenBuff(material) is { } b?b with{TextureA=Path.GetFileName(b.TextureA),Flow=b.Flow is null?null:Path.GetFileName(b.Flow),ColorGradient=b.ColorGradient is null?null:Path.GetFileName(b.ColorGradient),AlphaGradient=b.AlphaGradient is null?null:Path.GetFileName(b.AlphaGradient)}:null;
  // A material's translation outside the audit context: SurfaceFor (meshes) and SpriteSurfaceFor (sprites, ribbons).
  internal static string MaterialSignature(NativeVfx vfx,string material)=>SurfaceSignature(vfx,vfx.SurfaceFor(material))+"/"+SurfaceSignature(vfx,vfx.SpriteSurfaceFor(material));
- static string PartSignature(NativeVfx vfx,NativeVfxScene.Part p,Dictionary<NativeVfx.Surface,string> surfaces)
+ // A part's signature in three pieces, so a mismatch says what differs: geometry (vertices incl. UVs and colour slots, indices), shading
+ // (emission, alpha, flags, source, depth) and the surface translation.
+ sealed record PartSig(string Geometry,string Shade,string Surface,string SurfaceKey){internal string All=>Geometry+Shade+Surface;}
+ static PartSig PartSignature(NativeVfx vfx,NativeVfxScene.Part p,Dictionary<NativeVfx.Surface,string> surfaces)
  {
   if(!surfaces.TryGetValue(p.Surface,out var s))surfaces[p.Surface]=s=SurfaceSignature(vfx,p.Surface);
-  var bytes=new List<byte>(p.Vertices.Length*4+p.Indices.Length*4+256);foreach(var v in p.Vertices)bytes.AddRange(BitConverter.GetBytes(v));foreach(var i in p.Indices)bytes.AddRange(BitConverter.GetBytes(i));
-  bytes.AddRange(Encoding.UTF8.GetBytes(string.Join("|",N(p.Emission.X),N(p.Emission.Y),N(p.Emission.Z),N(p.Alpha),p.Additive,p.Lit,p.Kind,p.Source,N(p.Depth),p.VertexColor,s)));
-  return Hex([..bytes]);
+  var bytes=new byte[p.Vertices.Length*4+p.Indices.Length*4];Buffer.BlockCopy(p.Vertices,0,bytes,0,p.Vertices.Length*4);Buffer.BlockCopy(p.Indices,0,bytes,p.Vertices.Length*4,p.Indices.Length*4);
+  return new(Hex(bytes),Hex(Encoding.UTF8.GetBytes(string.Join("|",N(p.Emission.X),N(p.Emission.Y),N(p.Emission.Z),N(p.Alpha),p.Additive,p.Lit,p.Kind,p.Source,N(p.Depth),p.VertexColor))),s,p.Surface.Key);
  }
  static bool Other(NativeVfxScene.Part p)=>!NativeVfxScene.AuditClass(p.Source.Split(' ')[0]);
  sealed record Sample(string Name,string Group,ReplayFrame Frame,bool World,bool Pov,bool Hands);
@@ -69,11 +73,11 @@ static class NativeVfxIsolation
   foreach(var s in Samples(vfx,data,match))
   {
    var parts=new List<NativeVfxScene.Part>();if(s.World)parts.AddRange(NativeVfxScene.World(s.Frame).Where(Other));if(s.Pov)parts.AddRange(NativeVfxScene.Pov(s.Frame));if(s.Hands)parts.AddRange(NativeVfxScene.PovHands(s.Frame,_=>bone));
-   var signatures=parts.Select(p=>(p.Source,Sig:PartSignature(vfx,p,surfaces))).ToList();
-   samples.Add(new{s.Name,s.Group,Parts=parts.Count,Hash=Hex(Encoding.UTF8.GetBytes(string.Join("\n",signatures.Select(x=>x.Sig)))),Sources=signatures.GroupBy(x=>x.Source).ToDictionary(g=>g.Key,g=>new{Count=g.Count(),Hash=Hex(Encoding.UTF8.GetBytes(string.Join("\n",g.Select(x=>x.Sig))))})});
+   var signatures=parts.Select(p=>(p.Source,Sig:PartSignature(vfx,p,surfaces))).ToList();string Join(IEnumerable<string> x)=>Hex(Encoding.UTF8.GetBytes(string.Join("\n",x)));
+   samples.Add(new{s.Name,s.Group,Parts=parts.Count,Hash=Join(signatures.Select(x=>x.Sig.All)),Sources=signatures.GroupBy(x=>x.Source).ToDictionary(g=>g.Key,g=>new{Count=g.Count(),Geometry=Join(g.Select(x=>x.Sig.Geometry)),Shade=Join(g.Select(x=>x.Sig.Shade)),Surface=Join(g.Select(x=>x.Sig.Surface)),Keys=g.Select(x=>x.Sig.SurfaceKey).Distinct().ToArray()})});
   }
   var other=vfx.MaterialReach().Other.OrderBy(m=>m,StringComparer.Ordinal).ToList();
-  File.WriteAllText(file,JsonSerializer.Serialize(new{Bundle=Path.GetFileName(File.ReadAllText(Path.Combine(NativeVfx.DataDirectory,"BUNDLE-SOURCE.txt")).Trim()),NativeVfx.AuditOff,BuildSha256=ProjectSession.Hash(typeof(NativeVfxIsolation).Assembly.Location),Samples=samples,Materials=other.ToDictionary(m=>m,m=>MaterialSignature(vfx,m))},new JsonSerializerOptions{WriteIndented=true}));
+  File.WriteAllText(file,JsonSerializer.Serialize(new{Bundle=File.Exists(Path.Combine(NativeVfx.DataDirectory,"BUNDLE-SOURCE.txt"))?File.ReadAllText(Path.Combine(NativeVfx.DataDirectory,"BUNDLE-SOURCE.txt")).Trim():Path.GetFileName(Path.GetFullPath(NativeVfx.DataDirectory).TrimEnd('\\','/')),NativeVfx.AuditOff,BuildSha256=ProjectSession.Hash(typeof(NativeVfxIsolation).Assembly.Location),Samples=samples,Materials=other.ToDictionary(m=>m,m=>MaterialSignature(vfx,m))},new JsonSerializerOptions{WriteIndented=true}));
  }
  static async Task<int> Run(string exe,IEnumerable<string> args,IReadOnlyDictionary<string,string?> env,TimeSpan limit)
  {
@@ -104,7 +108,8 @@ static class NativeVfxIsolation
     var x=bs[i];var y=cs[i];var group=y.GetProperty("Group").GetString()!;var n=y.GetProperty("Parts").GetInt32();var (f,p)=coverage.GetValueOrDefault(group);coverage[group]=(f+(n>0?1:0),p+n);
     if(x.GetProperty("Hash").GetString()==y.GetProperty("Hash").GetString())continue;
     var xs=x.GetProperty("Sources").EnumerateObject().ToDictionary(o=>o.Name,o=>o.Value.GetRawText());var ys=y.GetProperty("Sources").EnumerateObject().ToDictionary(o=>o.Name,o=>o.Value.GetRawText());
-    mismatches.Add(new{Frame=y.GetProperty("Name").GetString(),Differing=xs.Keys.Union(ys.Keys).Where(k=>xs.GetValueOrDefault(k)!=ys.GetValueOrDefault(k)).Take(12).ToArray()});
+    string What(string k){if(!xs.ContainsKey(k))return "only current";if(!ys.ContainsKey(k))return "only baseline";using var u=JsonDocument.Parse(xs[k]);using var v=JsonDocument.Parse(ys[k]);return string.Join(",",new[]{"Count","Geometry","Shade","Surface","Keys"}.Where(f=>u.RootElement.GetProperty(f).GetRawText()!=v.RootElement.GetProperty(f).GetRawText()));}
+    mismatches.Add(new{Frame=y.GetProperty("Name").GetString(),Differing=xs.Keys.Union(ys.Keys).Where(k=>xs.GetValueOrDefault(k)!=ys.GetValueOrDefault(k)).Take(12).Select(k=>new{Source=k,Differs=What(k)}).ToArray()});
    }
    stats["Frames"]=cs.Count;stats["Coverage"]=coverage.OrderBy(k=>k.Key,StringComparer.Ordinal).ToDictionary(k=>k.Key,k=>new{FramesWithParts=k.Value.Frames,k.Value.Parts});stats["FrameMismatches"]=mismatches;
    Require(mismatches.Count==0,$"Every non-audited part of all {cs.Count} frames is byte-identical to the baseline ({coverage.Values.Sum(v=>v.Parts)} parts compared)");
@@ -116,22 +121,40 @@ static class NativeVfxIsolation
    if(previousExe is not null)
    {
     Require(File.Exists(previousExe),"The previous build's exe exists");var previous=Path.Combine(root,"previous-dumps");var current=Path.Combine(root,"current-dumps");Directory.CreateDirectory(previous);Directory.CreateDirectory(current);
-    stats["PreviousBuildSha256"]=ProjectSession.Hash(Path.ChangeExtension(previousExe,".dll"));var dumpMismatches=new List<object>();var sources=0;
+    stats["PreviousBuildSha256"]=ProjectSession.Hash(Path.ChangeExtension(previousExe,".dll"));var dumpMismatches=new List<object>();var sources=0;var hidden=new SortedSet<string>(StringComparer.Ordinal);
     foreach(var t in DumpTimes)
     {
      var pf=Path.Combine(previous,$"d{t}.json");var cf=Path.Combine(current,$"d{t}.json");
      var rc=await Run(previousExe,["--dump-native-vfx",pf,t.ToString(System.Globalization.CultureInfo.InvariantCulture)],new Dictionary<string,string?>{["MVM_NATIVE_VFX_DIR"]=null,["MVM_AUDIT_OFF"]=null,["MVM_NATIVE_VFX_OFF"]=null},TimeSpan.FromMinutes(10));
      Require(rc==0&&File.Exists(pf),$"Previous build dump at {t} ms");NativeVfxVerification.Dump(cf,t);
      using var pd=JsonDocument.Parse(File.ReadAllBytes(pf));using var cd=JsonDocument.Parse(File.ReadAllBytes(cf));
-     Dictionary<string,string> Sources(JsonElement r)=>r.GetProperty("Sources").EnumerateArray().Where(s=>!NativeVfxScene.AuditClass(s.GetProperty("Source").GetString()!.Split(' ')[0])).ToDictionary(s=>s.GetProperty("Source").GetString()!,s=>s.GetRawText(),StringComparer.Ordinal);
-     Dictionary<string,string> Actors(JsonElement r)=>r.GetProperty("Actors").EnumerateArray().Where(a=>!NativeVfxScene.AuditClass(a.GetProperty("ClassPath").GetString()!)).ToDictionary(a=>a.GetProperty("ActorGuid").GetInt32().ToString(System.Globalization.CultureInfo.InvariantCulture),a=>a.GetRawText(),StringComparer.Ordinal);
-     var ps=Sources(pd.RootElement);var cs2=Sources(cd.RootElement);var pa=Actors(pd.RootElement);var ca=Actors(cd.RootElement);sources+=cs2.Count;
-     var differing=ps.Keys.Union(cs2.Keys).Where(k=>ps.GetValueOrDefault(k)!=cs2.GetValueOrDefault(k)).ToList();var actorDiff=pa.Keys.Union(ca.Keys).Where(k=>pa.GetValueOrDefault(k)!=ca.GetValueOrDefault(k)).ToList();
-     var hud=pd.RootElement.GetProperty("Hud").GetRawText()==cd.RootElement.GetProperty("Hud").GetRawText();var iso=pd.RootElement.GetProperty("Iso").GetRawText()==cd.RootElement.GetProperty("Iso").GetRawText();var roots=pd.RootElement.GetProperty("IsoRoots").GetRawText()==cd.RootElement.GetProperty("IsoRoots").GetRawText();
+     static bool Audited(string source)=>NativeVfxScene.AuditClass(source.Split(' ')[0]);
+     Dictionary<string,string> Sources(JsonElement r)=>r.GetProperty("Sources").EnumerateArray().Where(s=>!Audited(s.GetProperty("Source").GetString()!)).ToDictionary(s=>s.GetProperty("Source").GetString()!,s=>s.GetRawText(),StringComparer.Ordinal);
+     // Iso: everything but the parts and notes of audited actors that the arena camera also sees (ArenaSignature/ArenaCameraParts cover
+     // every part, so they are compared only when neither dump has an audited arena source)
+     string Iso(JsonElement r)
+     {
+      var iso=r.GetProperty("Iso");if(iso.ValueKind!=JsonValueKind.Object)return iso.GetRawText();var audited=iso.GetProperty("ArenaSources").EnumerateArray().Any(x=>Audited(x.GetProperty("Source").GetString()!));
+      return string.Join("\n",iso.EnumerateObject().Where(x=>x.Name is not("ArenaSignature" or "ArenaCameraParts")||!audited).Select(x=>x.Name+"="+(x.Name is "ArenaSources" or "ArenaNotes"?string.Join("|",x.Value.EnumerateArray().Where(v=>!Audited(v.ValueKind==JsonValueKind.String?v.GetString()!:v.GetProperty("Source").GetString()!)).Select(v=>v.GetRawText())):x.Value.GetRawText())))+(audited?"\n(audited arena parts)":"");
+     }
+     // non-audited actors' component data: a component whose bundle data differs must be one the scene does not draw (hidden)
+     var hiddenData=new List<string>();var actorDiff=new List<string>();
+     var pa=pd.RootElement.GetProperty("Actors").EnumerateArray().Where(a=>!NativeVfxScene.AuditClass(a.GetProperty("ClassPath").GetString()!)).ToDictionary(a=>a.GetProperty("ActorGuid").GetInt32());
+     foreach(var a in cd.RootElement.GetProperty("Actors").EnumerateArray().Where(a=>!NativeVfxScene.AuditClass(a.GetProperty("ClassPath").GetString()!)))
+     {
+      var guid=a.GetProperty("ActorGuid").GetInt32();if(!pa.Remove(guid,out var pb)){actorDiff.Add($"#{guid} only current");continue;}if(a.GetRawText()==pb.GetRawText())continue;
+      var ac=a.GetProperty("Components").EnumerateArray().ToList();var bc=pb.GetProperty("Components").EnumerateArray().ToList();
+      if(ac.Count!=bc.Count||a.EnumerateObject().Where(x=>x.Name!="Components").Select(x=>x.Value.GetRawText()).SequenceEqual(pb.EnumerateObject().Where(x=>x.Name!="Components").Select(x=>x.Value.GetRawText()))==false){actorDiff.Add($"#{guid}");continue;}
+      for(var k=0;k<ac.Count;k++)if(ac[k].GetRawText()!=bc[k].GetRawText()){var name=$"#{guid} {a.GetProperty("ClassPath").GetString()!.Split('/')[^1]} {ac[k].GetProperty("Name").GetString()}";if(!ac[k].GetProperty("Visible").GetBoolean()&&!bc[k].GetProperty("Visible").GetBoolean())hiddenData.Add(name);else actorDiff.Add(name);}
+     }
+     actorDiff.AddRange(pa.Keys.Select(g=>$"#{g} only previous"));
+     var ps=Sources(pd.RootElement);var cs2=Sources(cd.RootElement);sources+=cs2.Count;hidden.UnionWith(hiddenData);
+     var differing=ps.Keys.Union(cs2.Keys).Where(k=>ps.GetValueOrDefault(k)!=cs2.GetValueOrDefault(k)).ToList();
+     var hud=pd.RootElement.GetProperty("Hud").GetRawText()==cd.RootElement.GetProperty("Hud").GetRawText();var iso=Iso(pd.RootElement)==Iso(cd.RootElement);var roots=pd.RootElement.GetProperty("IsoRoots").GetRawText()==cd.RootElement.GetProperty("IsoRoots").GetRawText();
      if(differing.Count>0||actorDiff.Count>0||!hud||!iso||!roots)dumpMismatches.Add(new{TimeMs=t,Sources=differing,Actors=actorDiff,Hud=hud,Iso=iso,IsoRoots=roots});
     }
-    stats["PreviousBuildDumps"]=new{Times=DumpTimes,NonAuditedSources=sources,Mismatches=dumpMismatches};
-    Require(dumpMismatches.Count==0&&sources>0,$"Against the previous build's own dumps (its g6 bundle) at {DumpTimes.Length} times: every non-audited source ({sources}), Reyna's HUD, Iso's arena signature and POV sources and every non-audited actor's component data are identical");
+    stats["PreviousBuildDumps"]=new{Times=DumpTimes,NonAuditedSources=sources,Mismatches=dumpMismatches,HiddenComponentDataChanged=hidden};
+    Require(dumpMismatches.Count==0&&sources>0,$"Against the previous build's own dumps (its g6 bundle) at {DumpTimes.Length} times: every non-audited source ({sources}; part counts and bounds), Reyna's HUD, Iso's arena and POV sources and every non-audited actor's drawn component data are identical ({hidden.Count} hidden components carry newly bundled data)");
    }
    passed=true;
   }
