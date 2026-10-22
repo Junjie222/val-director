@@ -5,6 +5,8 @@ public sealed record ReplayFrame(long TimeMs,CameraPose Camera,int Magazine,int 
  bool FirstPersonWeapon=true,PovKind Pov=PovKind.CameraAndWeapon,int Player=-1,int PovCharacterGuid=-1)
 {
  public CameraPose? RecordedPovCamera {get;init;}
+ // Smooth View only: the unsmoothed presented camera, whose screen centre is where the player recorded aiming (null = not smoothed).
+ public CameraPose? AimCamera {get;init;}
  // A POV frame never draws the POV player's own body (or its shadow): the camera would sit inside it. Renderers ask this per body.
  public bool IsOwnPovOf(uint characterGuid)=>PovCharacterGuid>0&&(uint)PovCharacterGuid==characterGuid;
 }
@@ -95,13 +97,21 @@ public sealed class ReplayClip
    if(elapsedMs==0)return time;
   }
  }
+ // The recorded camera at a time inside a validated window (Seek's pose without its state scan). Smooth View reads the same samples.
+ internal (CameraPose Pose,string Evidence) MotionPose(long time)
+ {
+  var lo=0;var hi=motion.Length;
+  while(lo<hi){var mid=lo+(hi-lo)/2;if(motion[mid].Time<time)lo=mid+1;else hi=mid;}
+  if(motion[lo].Time==time)return(motion[lo].Pose,"observed");
+  var a=motion[lo-1];var b=motion[lo];var alpha=(double)(time-a.Time)/(b.Time-a.Time);double L(double x,double y)=>x+(y-x)*alpha;double A(double x,double y)=>CameraMath.Wrap(x+CameraMath.Wrap(y-x)*alpha);
+  return(new(L(a.Pose.X,b.Pose.X),L(a.Pose.Y,b.Pose.Y),L(a.Pose.Z,b.Pose.Z),A(a.Pose.Yaw,b.Pose.Yaw),A(a.Pose.Pitch,b.Pose.Pitch),0,a.Pose.Fov),"interpolated recorded movement");
+ }
+ // Recorded sample times inside [startMs, endMs] (inclusive), ascending.
+ internal IEnumerable<long> MotionTimes(long startMs,long endMs){var lo=0;var hi=motion.Length;while(lo<hi){var mid=lo+(hi-lo)/2;if(motion[mid].Time<startMs)lo=mid+1;else hi=mid;}for(var i=lo;i<motion.Length&&motion[i].Time<=endMs;i++)yield return motion[i].Time;}
  public ReplayFrame Seek(long time)
  {
-  if(SegmentAt(time) is null)throw new InvalidDataException(IsReconstructed?"No observed movement at this replay time. Reconstruction is limited to 46.927-80.987 s.":"Replay time is in an unsupported equipment/effect or movement-gap interval. Use Next supported for a validated Compact window.");var lo=0;var hi=motion.Length;
-  while(lo<hi){var mid=lo+(hi-lo)/2;if(motion[mid].Time<time)lo=mid+1;else hi=mid;}
-  CameraPose pose;string evidence;
-  if(motion[lo].Time==time){pose=motion[lo].Pose;evidence="observed";}
-  else{var a=motion[lo-1];var b=motion[lo];var alpha=(double)(time-a.Time)/(b.Time-a.Time);double L(double x,double y)=>x+(y-x)*alpha;double A(double x,double y)=>CameraMath.Wrap(x+CameraMath.Wrap(y-x)*alpha);pose=new(L(a.Pose.X,b.Pose.X),L(a.Pose.Y,b.Pose.Y),L(a.Pose.Z,b.Pose.Z),A(a.Pose.Yaw,b.Pose.Yaw),A(a.Pose.Pitch,b.Pose.Pitch),0,a.Pose.Fov);evidence="interpolated recorded movement";}
+  if(SegmentAt(time) is null)throw new InvalidDataException(IsReconstructed?"No observed movement at this replay time. Reconstruction is limited to 46.927-80.987 s.":"Replay time is in an unsupported equipment/effect or movement-gap interval. Use Next supported for a validated Compact window.");
+  var (pose,evidence)=MotionPose(time);
   var magazine=-1;var reserve=-1;var bolt=false;var shot=false;foreach(var e in events){if(e.Time>time)break;switch(e.Kind){case "magazine":magazine=e.Value;break;case "reserve":reserve=e.Value;break;case "bolt":bolt=e.Value==1;break;case "shot":shot=e.Value==1&&time<e.Time+350;break;}}
   if(magazine<0||reserve<0)throw new InvalidDataException("Replay ammo baseline is missing.");
   var selection=IsReconstructed?ReconstructionRules.At(time):null;

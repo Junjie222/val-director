@@ -37,6 +37,17 @@ sealed class CineRender
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public RenderPassSettings? Passes {get;set;}
 }
 sealed class CineCrosshair{[JsonRequired] public bool Enabled {get;set;}=true;}
+// Player camera Smooth View (SmoothView.cs). Absent from projects that never touched it, so they keep their exact fields.
+sealed class CineSmoothView
+{
+ [JsonRequired] public bool Enabled {get;set;}
+ [JsonRequired] public double Tightness {get;set;}=SmoothViewSettings.Default.Tightness;
+ [JsonRequired] public double Stabilization {get;set;}=SmoothViewSettings.Default.Stabilization;
+ [JsonRequired] public double StrafeTilt {get;set;}
+ [JsonRequired] public bool TrueAimCrosshair {get;set;}=true;
+ internal SmoothViewSettings Settings=>new(Enabled,Tightness,Stabilization,StrafeTilt,TrueAimCrosshair);
+ internal CineSmoothView Copy()=>(CineSmoothView)MemberwiseClone();
+}
 sealed class CineProject
 {
  public const string FormatId="mvm-cine-project-1",TabShot="shot",TabPlayer="player";
@@ -57,6 +68,7 @@ sealed class CineProject
  public ReplayAudioTrack? Audio {get;set;}
  [JsonRequired] public CineRender Render {get;set;}=new();
  [JsonRequired] public CineCrosshair Crosshair {get;set;}=new();
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public CineSmoothView? SmoothView {get;set;}
  public JsonElement? Composition {get;set;}                // typed composition plus preserved future members; object when present
  public JsonElement? Weather {get;set;}                    // reserved (weather pass); must be an object when present
  // Effect switches (Properties > Overlays > Effects); omitted while every switch is at its default, so older files round-trip unchanged.
@@ -160,6 +172,7 @@ sealed class CineProjectStore(string projectsFolder,string recentFile)
   _=ExportFormats.ParseRange(r.VideoLevels);
   project.WorkArea?.Validate(0,maxTimeMs);ViewportDisplayModes.Validate(project.ViewportMode);ReplayAudioTrack.Validate(project.Audio);
   if(project.Crosshair is null)throw new InvalidDataException("Crosshair settings are missing.");
+  if(project.SmoothView is { } smooth)SmoothViewSettings.Validate(smooth.Tightness,smooth.Stabilization,smooth.StrafeTilt);
   if(project.Composition is {ValueKind:not JsonValueKind.Object}||project.Weather is {ValueKind:not JsonValueKind.Object})throw new InvalidDataException("Reserved Composition/Weather data must be JSON objects.");
   _=CompositionState.Read(project.Composition);project.Effects?.Validate();project.Render.Passes?.Validate();
   if(project.Notes is null||project.Notes.Length>MaxNotes)throw new InvalidDataException($"Notes are limited to {MaxNotes} characters.");

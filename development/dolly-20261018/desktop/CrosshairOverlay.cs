@@ -82,15 +82,18 @@ public static class CrosshairRaster
   return new(){X=bx0,Y=by0,Width=bw,Height=bh,Pbgra=pixels,LinePx=lines,OutlinePx=outlined,Geometry=geometry};
  }
  // Alpha-blends the crosshair into a top-down BGRA frame (e.g. an export frame) in place.
- public static void Draw(byte[] bgraTopDown,int width,int height,CrosshairStyle style)
+ public static void Draw(byte[] bgraTopDown,int width,int height,CrosshairStyle style)=>Draw(bgraTopDown,width,height,style,0,0);
+ // The same sprite moved by whole pixels (Smooth View's true aim: x right, y down) and clipped to the frame.
+ public static void Draw(byte[] bgraTopDown,int width,int height,CrosshairStyle style,int offsetX,int offsetY)
  {
   ArgumentNullException.ThrowIfNull(bgraTopDown);if(width<1||height<1||bgraTopDown.Length<(long)width*height*4)throw new ArgumentException("Frame buffer is smaller than width*height*4.",nameof(bgraTopDown));
   var s=Sprite(width,height,style);var p=s.Pbgra;
   for(var y=0;y<s.Height;y++)
   {
-   var src=y*s.Width*4;var dst=((s.Y+y)*width+s.X)*4;
-   for(var x=0;x<s.Width;x++,src+=4,dst+=4)
+   var fy=s.Y+y+offsetY;if(fy<0||fy>=height)continue;
+   for(var x=0;x<s.Width;x++)
    {
+    var fx=s.X+x+offsetX;if(fx<0||fx>=width)continue;var src=(y*s.Width+x)*4;var dst=(fy*width+fx)*4;
     int a=p[src+3];if(a==0)continue;
     bgraTopDown[dst]=Over(p[src],bgraTopDown[dst],a);bgraTopDown[dst+1]=Over(p[src+1],bgraTopDown[dst+1],a);bgraTopDown[dst+2]=Over(p[src+2],bgraTopDown[dst+2],a);bgraTopDown[dst+3]=Over(a,bgraTopDown[dst+3],a);
    }
@@ -109,6 +112,11 @@ public sealed class CrosshairOverlay : FrameworkElement
  // Device pixels per DIP. Null = the monitor's DPI; checks set it to match a RenderTargetBitmap's own DPI.
  internal double? DeviceScale{get;set;}
  internal CrosshairSprite? LastSprite=>sprite;
+ // Smooth View's true aim: the shown and the unsmoothed (aim) camera; the sprite moves by the whole-pixel offset at this element's device size
+ // (SmoothView.AimPixels, the same rule as the export raster) and hides when the aim is off-frame. Null = centred.
+ (CameraPose Shown,CameraPose Aim)? trueAim;
+ internal (CameraPose Shown,CameraPose Aim)? TrueAim{get=>trueAim;set{if(trueAim==value)return;trueAim=value;InvalidateVisual();}}
+ internal (int X,int Y)? LastOffset {get;private set;}=(0,0);
  internal (int Width,int Height) DevicePixels {get;private set;}
  public CrosshairOverlay()
  {
@@ -128,11 +136,11 @@ public sealed class CrosshairOverlay : FrameworkElement
  protected override void OnRender(DrawingContext dc)
  {
   var (sx,sy)=Scale();var w=(int)Math.Round(ActualWidth*sx);var h=(int)Math.Round(ActualHeight*sy);DevicePixels=(w,h);lastOrigin=Origin();
-  if(w<8||h<8)return;var next=CrosshairRaster.Sprite(w,h,style);
+  if(w<8||h<8)return;var offset=trueAim is { } aim?SmoothView.AimPixels(aim.Shown,aim.Aim,w,h):(0,0);LastOffset=offset;if(offset is not { } shift)return;var next=CrosshairRaster.Sprite(w,h,style);
   if(!ReferenceEquals(next,sprite)){sprite=next;bitmap=next.Width==0?null:BitmapSource.Create(next.Width,next.Height,96,96,PixelFormats.Pbgra32,null,next.Pbgra,next.Width*4);bitmap?.Freeze();}
   if(bitmap is null)return;
   // shift by the fractional part of our device origin so sprite pixel (X,Y) lands exactly on device pixel round(origin)+(X,Y)
   var fx=Math.Round(lastOrigin.X)-lastOrigin.X;var fy=Math.Round(lastOrigin.Y)-lastOrigin.Y;
-  dc.DrawImage(bitmap,new Rect((sprite!.X+fx)/sx,(sprite.Y+fy)/sy,sprite.Width/sx,sprite.Height/sy));
+  dc.DrawImage(bitmap,new Rect((sprite!.X+shift.X+fx)/sx,(sprite.Y+shift.Y+fy)/sy,sprite.Width/sx,sprite.Height/sy));
  }
 }

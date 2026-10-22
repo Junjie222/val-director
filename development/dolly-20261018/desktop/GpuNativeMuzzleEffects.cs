@@ -7,6 +7,9 @@ sealed partial class GpuWorldRenderer
  readonly Dictionary<string,int> nativeMuzzleTextures=new(StringComparer.Ordinal);
  readonly Dictionary<string,GpuMesh> nativeMuzzleMeshes=new(StringComparer.Ordinal);
  internal const string NativeMuzzleGpuEvidence="Native source sprite/burst/module subset; raw source HDR color, sizes, lifetimes, atlas modes, pivots and axis locks; native named POV socket basis where present. POV world-space particles retain the recorded birth camera and sampled birth socket; world gun basis and particle execution remain reconstructed. Native GreyTransmittance/LUT/full Cascade execution is not reproduced.";
+ // Smooth View: a smoothed POV frame (AimCamera set) anchors world-space muzzle particles to the view shown at their birth, so they leave
+ // the drawn gun. Set by the studio; unused for unsmoothed frames.
+ internal static Func<ReplayFrame,ReplayFrame>? PovViewFilter{get;set;}
  internal static bool NativeMuzzlesEnabled=>NativeMuzzlePresentation.Available&&Environment.GetEnvironmentVariable("MVM_NATIVE_MUZZLES_OFF")!="1";
  readonly record struct MuzzleBasis(Vector3D Forward,Vector3D Right,Vector3D Up)
  {
@@ -93,7 +96,7 @@ sealed partial class GpuWorldRenderer
       // Missing source camera/pose omits this particle; a current socket would make
       // an already emitted world-space particle follow present gun bob or recoil.
       if(match.PovCamera(shot.Shooter,birthMs,frame.RecordedPovCamera?.Fov??103) is not{} raw)continue;
-      var presented=GeneralPovWeapon.ForPresentation(NativeShotFrame(frame,shot,match,birthMs,raw));birth=(presented,GeneralPovWeapon.Sample(presented));births.Add(key,birth);
+      var presented=GeneralPovWeapon.ForPresentation(NativeShotFrame(frame,shot,match,birthMs,raw));if(frame.AimCamera is not null&&PovViewFilter is { } filter)presented=filter(presented);birth=(presented,GeneralPovWeapon.Sample(presented));births.Add(key,birth);
      }
      if(birth.Model is null)continue;
      var birthSocket=GeneralPovWeapon.MuzzleFrameFor(birth.Model,sprite.AttachPoint);var birthPoint=birthSocket?.Position??GeneralPovWeapon.MuzzleFor(birth.Model,sprite.AttachPoint)??GeneralPovWeapon.MuzzleFor(birth.Model,output.Profile?.SourceForcedSilencer==true);
