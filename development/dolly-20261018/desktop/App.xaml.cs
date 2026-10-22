@@ -85,6 +85,10 @@ public partial class App : Application
   {try{NativeVfxAudit.Write(e.Args[1]);Shutdown(0);}catch(Exception error){File.WriteAllText(e.Args[1]+".error.txt",error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==2&&e.Args[0]=="--verify-native-audit")
   {try{await NativeVfxAudit.VerifyAsync(e.Args[1]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"native-audit-error.txt"),error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length is 3 or 4&&e.Args[0]=="--verify-native-isolation")
+  {try{await NativeVfxIsolation.RunAsync(e.Args[1],e.Args[2],e.Args.Length==4?e.Args[3]:null);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[2]);File.WriteAllText(Path.Combine(e.Args[2],"native-isolation-error.txt"),error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length==2&&e.Args[0]==NativeVfxIsolation.ChildFlag)
+  {try{NativeVfxIsolation.WriteSignatures(e.Args[1]);Shutdown(0);}catch(Exception error){File.WriteAllText(e.Args[1]+".error.txt",error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==3&&e.Args[0]=="--capture-native-shots")
   {try{await NativeVfxShots.RunAsync(e.Args[1],e.Args[2]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"shots-error.txt"),error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==3&&e.Args[0]=="--dump-native-vfx")

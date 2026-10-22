@@ -51,7 +51,7 @@ internal static partial class NativeVfxScene
  {internal Func<double,Matrix3D> At=>at;internal double Age=>age;internal double StopAge=>stopAge;internal int Seed=>seed;internal string Source=>source;}
  internal static IReadOnlyList<Part> World(ReplayFrame frame,ICollection<string>? notes=null)
  {
-  var parts=new List<Part>();if(!Enabled)return parts;var vfx=NativeVfx.LoadBundled();var data=AbilityData.LoadBundled();var t=frame.TimeMs;
+  var parts=new List<Part>();if(!Enabled)return parts;var vfx=NativeVfx.LoadBundled();var data=AbilityData.LoadBundled();var t=frame.TimeMs;using var auditOff=NativeVfx.CacheAuditOff();
   var eye=Ue(new Point3D(frame.Camera.X,frame.Camera.Y,frame.Camera.Z));var view=NativeStage.CameraBasis(frame.Camera);var forward=Ue(view.Forward);forward.Normalize();viewForward=forward;
   foreach(var o in data.WorldObjects)
   {
@@ -99,7 +99,7 @@ internal static partial class NativeVfxScene
  internal static IReadOnlyList<Part> Pov(ReplayFrame frame)
  {
   var parts=new List<Part>();if(!Enabled||frame.PovCharacterGuid<=0||frame.Pov==PovKind.None)return parts;var vfx=NativeVfx.LoadBundled();var data=AbilityData.LoadBundled();var match=MatchData.LoadBundled();
-  var player=match.IndexOfGuid(frame.PovCharacterGuid);if(player<0)return parts;var t=frame.TimeMs;viewForward=new Vector3D(1,0,0);
+  var player=match.IndexOfGuid(frame.PovCharacterGuid);if(player<0)return parts;var t=frame.TimeMs;viewForward=new Vector3D(1,0,0);using var auditOff=NativeVfx.CacheAuditOff();
   foreach(var e in data.EquipmentIntervals.Where(e=>e.Player==player&&t>=e.StartMs&&t<e.EndMsExclusive+TailMs))
   {
    foreach(var (equipment,container) in OwnerEffects)
@@ -191,7 +191,7 @@ internal static partial class NativeVfxScene
   {
    var p=NativeVfx.InAuditContext?AuditFlipbook(vfx,raw):raw;if(p.Surface is null||killOnDeactivate&&owner.Age>owner.StopAge&&NativeVfx.KillOnDeactivate(p.Emitter))continue;var e=p.Emitter;var m=e.LocalSpace?now:owner.At(owner.Age-p.Age);var scale=ScaleOf(m);
    var center=m.Transform(p.Position);if(e.LocalSpace)center+=m.Transform(p.Drift);else center+=p.Drift;
-   if(e.Kind=="ribbon"){if(!ribbons.TryGetValue(e,out var list))ribbons[e]=list=[];list.Add((p,center,scale));continue;}
+   if(e.Kind=="ribbon"){if(NativeVfx.InAuditContext&&vfx.AuditRibbonGradient(e.Material) is not null)continue;if(!ribbons.TryGetValue(e,out var list))ribbons[e]=list=[];list.Add((p,center,scale));continue;}
    if(p.A<=.001||NativeVfx.InAuditContext&&(e.Kind!="mesh"&&(UnlaidFlipbook(p)||vfx.AuditGradientOnly(p.Surface.Material) is not null)||vfx.GraphFlipbook(e,p.Surface)||vfx.GraphColour(e)))continue;var tf=TeamFactor(e,p.Surface);
    var emission=new System.Numerics.Vector3((float)(p.R*p.Surface.Emissive*p.Surface.Tint.X*tf.X),(float)(p.G*p.Surface.Emissive*p.Surface.Tint.Y*tf.Y),(float)(p.B*p.Surface.Emissive*p.Surface.Tint.Z*tf.Z));var alpha=(float)Math.Clamp(p.A*p.Surface.Opacity,0,1);
    if(e.Kind=="mesh")

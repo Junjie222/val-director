@@ -561,11 +561,14 @@ internal sealed partial class NativeVfx
    foreach(var (parent,texture) in TextureRoles)if(Field(m,"chain").ValueKind==JsonValueKind.Array&&m.GetProperty("chain").EnumerateArray().Any(c=>Text(c,"path")?.EndsWith(parent,StringComparison.Ordinal)==true))
     color=all.Where(t=>t.Name.EndsWith(texture,StringComparison.Ordinal)).Select(t=>(JsonProperty?)t).FirstOrDefault()??color;
    // audit: a graph whose only colour candidate is a shared alpha-gradient mask (/VFX/Textures/AlphaGradient/; no instance texture
-   // parameter names a colour) shapes opacity along graph-driven UVs. Across a ribbon that is the trail's cross-section and stays drawn;
-   // on a sprite or mesh particle (Sage's wall skirt Wraith_E_cacoonMask, Gekko's plasma-burst rings Dome_Outter_Mask2 under polar
-   // stripe_scroll/outer_radius) drawn as the colour it was an opaque white disc or card, so the scene does not draw it there.
-   if(audit&&own.Count==0&&color is { } gradient&&Text(gradient.Value,"path")?.Contains("/VFX/Textures/AlphaGradient/",StringComparison.Ordinal)==true)
-    auditGradient[material]=$"graph-only alpha-gradient input ({Text(gradient.Value,"path")!.Split('/')[^1]}) with no readable colour role on a sprite/mesh particle, not drawn";
+   // parameter names a colour) shapes opacity along graph-driven UVs. On a sprite or mesh particle (Sage's wall skirt Wraith_E_cacoonMask,
+   // Gekko's plasma-burst rings Dome_Outter_Mask2 under polar stripe_scroll/outer_radius) drawn as the colour it was an opaque white disc
+   // or card, so the scene does not draw it there. A ribbon's V runs from one side of the trail to the other: the mask is drawn across a
+   // ribbon only when it falls off to both V edges, i.e. it is itself the trail's cross-section (GradientDouble: Dizzy's E/plasma-shot and
+   // Jett's smoke-ball trails). A mask that stays bright across V gives no cross-section and is not drawn there either (Clove's decay trail
+   // Wraith_hand_energy_mask, 512 x 128, varies only along U; drawn, its ribbon was a flat opaque band through its LUT): RibbonMask below.
+   var gradientMask=audit&&own.Count==0&&color is { } gradientRef&&Text(gradientRef.Value,"path") is { } gradientPath&&gradientPath.Contains("/VFX/Textures/AlphaGradient/",StringComparison.Ordinal)?gradientPath.Split('/')[^1]:null;
+   if(gradientMask is not null)auditGradient[material]=$"graph-only alpha-gradient input ({gradientMask}) with no readable colour role on a sprite/mesh particle, not drawn";
    var alpha=pool.Where(t=>(t.Name.Contains("Alpha",StringComparison.OrdinalIgnoreCase)||t.Name.Contains("Opacity",StringComparison.OrdinalIgnoreCase))&&t.Name!=color?.Name&&!(audit&&t.Name.StartsWith("2nd",StringComparison.OrdinalIgnoreCase))).OrderBy(t=>t.Name.Contains("SubUV",StringComparison.OrdinalIgnoreCase)?1:0).Select(t=>(JsonProperty?)t).FirstOrDefault();
    // An all-zero TeamColor vector is the placeholder the team-colour particle module overwrites at runtime by viewer relation (not
    // recorded): it is not taken as the tint.
@@ -581,6 +584,7 @@ internal sealed partial class NativeVfx
    if(color is { } c&&Text(c.Value,"file") is { } file)
    {
     var (w,h,px)=Decode(file);var opaqueAlpha=true;for(var i=3;i<px.Length&&opaqueAlpha;i+=4)if(px[i]<250)opaqueAlpha=false;var key=file;
+    if(gradientMask is not null)auditRibbonMasks[material]=RibbonProfile(gradientMask,w,h,px);
     // audit: a coverage alpha vanishes at a sprite's border. A colour texture whose border is black yet whose alpha there is substantial
     // (mean > 0.15) carries packed data in that channel, not this colour's coverage (Clove's butterfly SMO_Butterfly_TFX: a corner
     // gradient; drawn with it each butterfly was a dark square): its opacity is the colour's luminance, as for an opaque-alpha mask.
@@ -593,13 +597,14 @@ internal sealed partial class NativeVfx
     var ownAlpha=audit&&!opaqueAlpha&&Switch(c.Name.Split('_')[0]+"_Base_32Bit",false);
     if(!opaqueBlend&&!ownAlphaWins&&alpha is { } at&&Text(at.Value,"file") is { } alphaFile)
     {
-     var (aw,ah,apx)=Decode(alphaFile);key+="+"+alphaFile+(polar?"+polar":"")+(ownAlpha?"+own":"")+(vortex is { } vk?"+vortex:"+vk.ToString(CultureInfo.InvariantCulture)+(vortexRadial is { } vr?":"+vr.ToString(CultureInfo.InvariantCulture)+":"+vortexDensity.ToString(CultureInfo.InvariantCulture):""):"");
-     // Alpha_PolarCoord samples the alpha input at (angle, radius) about the UV centre: a radial gradient becomes a ring. A tiny
+     // Alpha_PolarCoord samples the alpha input at (angle, radius) about the UV centre: a radial gradient becomes a ring. audit: a tiny
      // (<= 4 texel) gradient lookup is sampled bilinearly as the GPU would, and when the instance clamps it (Alpha_ScaleV_Clamp) its
      // radius coordinate takes Alpha_ScaleV/Alpha_OffsetV (a static remap; unclamped remaps are left out because dynamic parameters
-     // usually animate them, which the bundle does not resolve).
+     // usually animate them, which the bundle does not resolve). Its key says so (+audit-tiny): textures are cached by material and key.
+     var (aw,ah,apx)=Decode(alphaFile);var tiny=audit&&polar&&(aw<=4||ah<=4);
+     key+="+"+alphaFile+(polar?"+polar":"")+(tiny?"+audit-tiny":"")+(ownAlpha?"+own":"")+(vortex is { } vk?"+vortex:"+vk.ToString(CultureInfo.InvariantCulture)+(vortexRadial is { } vr?":"+vr.ToString(CultureInfo.InvariantCulture)+":"+vortexDensity.ToString(CultureInfo.InvariantCulture):""):"");
      if(polar&&(w<64||h<64)){w=h=128;px=new byte[w*h*4];for(var i=0;i<px.Length;i++)px[i]=255;}
-     var tiny=audit&&(aw<=4||ah<=4);var clampV=tiny&&Switch("Alpha_ScaleV_Clamp",false);var scaleV=clampV?Scalar(m,"Alpha_ScaleV")??1:1;var offsetV=clampV?Scalar(m,"Alpha_OffsetV")??0:0;
+     var clampV=tiny&&Switch("Alpha_ScaleV_Clamp",false);var scaleV=clampV?Scalar(m,"Alpha_ScaleV")??1:1;var offsetV=clampV?Scalar(m,"Alpha_OffsetV")??0:0;
      double Lum(int ix,int iy){var j=(Math.Clamp(iy,0,ah-1)*aw+Math.Clamp(ix,0,aw-1))*4;return Math.Max(apx[j],Math.Max(apx[j+1],apx[j+2]));}
      for(var y=0;y<h;y++)for(var x=0;x<w;x++)
      {

@@ -6,12 +6,20 @@ namespace ValorantMvm;
 // Per-agent native look audit (Gekko, Sage, Miks' thumper, Clove's decay, Sova's shock dart, Jett's smoke projectile). Bundle data from
 // build_native_vfx.py: fxc_spawns (the spawners each effect container declares, Super chain merged), actors[].fxc (class-default
 // properties and blueprint components naming effect-container classes) and recorded_pawn_tracks (movement samples of recorded ability
-// pawns, corrected export). Every rule here applies only to the audited actors and to materials no other actor uses (IsAuditMaterial).
+// pawns, corrected export). Every rule here applies only while an audited actor is placed (the audit context: impacts, owners, team
+// variants, effect containers, pawn tracks and the audit material rules, which then translate every material that actor draws, through
+// a separate surface cache). Other actors never enter the context. IsAuditMaterial/AuditMaterials only report which materials the
+// audit context draws that no other actor can reach.
 internal sealed partial class NativeVfx
 {
  // MVM_AUDIT_OFF=1 restores the presentation before this audit (impact choice, 1P meshes, team swaps, pawn tracks, owners, world effect
- // containers, team colours and the audit material rules); with the g6 bundle it reproduces the previous build.
- internal static bool AuditOff=>Environment.GetEnvironmentVariable("MVM_AUDIT_OFF")=="1";
+ // containers, team colours and the audit material rules); with the g6 bundle it reproduces the previous build (with a later bundle,
+ // newly bundled systems, materials and skeletal-mesh slots of the audited agents still show). World()/Pov() read the variable once
+ // per call (CacheAuditOff); elsewhere it is read on use.
+ [ThreadStatic] static int auditOffCached;
+ internal static bool AuditOff=>auditOffCached==0?Environment.GetEnvironmentVariable("MVM_AUDIT_OFF")=="1":auditOffCached==1;
+ internal static AuditOffScope CacheAuditOff(){var scope=new AuditOffScope(auditOffCached);auditOffCached=Environment.GetEnvironmentVariable("MVM_AUDIT_OFF")=="1"?1:2;return scope;}
+ internal readonly struct AuditOffScope(int previous):IDisposable{public void Dispose()=>auditOffCached=previous;}
  internal sealed record FxcSpawner(string Component,string Type,string? Ally,string? Enemy,string? Mesh,Vector3D Location,Vector3D RotationDeg,Vector3D Scale);
  internal sealed record FxcData(string Path,FxcSpawner[] Spawners,IReadOnlyDictionary<string,double> Scalars);
  internal sealed record PawnSample(long TimeMs,Point3D PositionUe,double YawDeg);
@@ -52,35 +60,58 @@ internal sealed partial class NativeVfx
  // audit materials whose only colour candidate is a graph-only alpha gradient (SurfaceFor, audit context), with the reason
  readonly Dictionary<string,string> auditGradient=new(StringComparer.Ordinal);
  internal string? AuditGradientOnly(string? material){if(material is null)return null;using(EnterAudit(true))SurfaceFor(material);return auditGradient.TryGetValue(material,out var why)?why:null;}
+ // the same masks' luminance profile across V (mean of the first and last texel rows and of the brightest row, 0..255): a ribbon's V runs
+ // from one side of the trail to the other, so only a mask that falls off to both V edges is a cross-section (AuditCrossSection)
+ internal sealed record RibbonMask(string Mask,double First,double Last,double Peak){internal bool CrossSection=>Peak>0&&First<=.25*Peak&&Last<=.25*Peak;}
+ readonly Dictionary<string,RibbonMask> auditRibbonMasks=new(StringComparer.Ordinal);
+ internal RibbonMask? AuditRibbonMask(string? material){if(material is null)return null;using(EnterAudit(true))SurfaceFor(material);return auditRibbonMasks.TryGetValue(material,out var r)?r:null;}
+ // Not drawn on a ribbon (audit context): a graph-only alpha-gradient mask that stays bright across V gives the trail no cross-section
+ // (Clove's decay trail: Wraith_hand_energy_mask varies only along U; drawn, the ribbon was a flat opaque band through its LUT).
+ internal string? AuditRibbonGradient(string? material)=>AuditRibbonMask(material) is {CrossSection:false} r?$"graph-only alpha-gradient mask ({r.Mask}) stays bright across the ribbon (edge rows {r.First/255:0.00}/{r.Last/255:0.00} of its peak row {r.Peak/255:0.00}) and varies only along the trail: no cross-section; the trail's side falloff, waves and noise are in the unexported graph (drawn, a flat opaque band), not drawn":null;
+ internal static RibbonMask RibbonProfile(string mask,int w,int h,byte[] px)
+ {
+  double Row(int y){double s=0;for(var x=0;x<w;x++){var i=(y*w+x)*4;s+=Math.Max(px[i],Math.Max(px[i+1],px[i+2]));}return s/Math.Max(1,w);}
+  var peak=0.0;for(var y=0;y<h;y++)peak=Math.Max(peak,Row(y));return new(mask,Row(0),Row(Math.Max(0,h-1)),peak);
+ }
  internal static bool InAuditContext=>auditContext&&!AuditOff;
  internal static AuditScope EnterAudit(bool on){var scope=new AuditScope(auditContext);auditContext=on;return scope;}
  internal readonly struct AuditScope(bool previous):IDisposable{public void Dispose()=>auditContext=previous;}
- // ---- the audit material set (reporting): materials reachable from the audited actors (components and their mesh slots/overrides,
- // class-default templates, team siblings, effect-container spawners) that no other actor reaches (Iso's and Reyna's excluded).
- readonly object auditGate=new();HashSet<string>? auditMaterials;
- internal IReadOnlyCollection<string> AuditMaterials=>AuditOff?[]:IsAuditMaterial("")?[]:auditMaterials!;
- internal bool IsAuditMaterial(string material)
+ // ---- material reach (reporting and isolation evidence; independent of MVM_AUDIT_OFF). Audit: what the audit context draws for an audited
+ // actor - its visible non-1P components' templates with their ally/FOE siblings, mesh slots and overrides (with their _Ally_ variants),
+ // the attached class-default templates and the spawners of the effect containers it plays - and no other actor can reach (Iso's and
+ // Reyna's excluded). Other: everything any non-audited actor can reach (every component, template, HUD particle and effect container).
+ readonly object auditGate=new();(HashSet<string> Audit,HashSet<string> Other)? reach;
+ internal (IReadOnlySet<string> Audit,IReadOnlySet<string> Other) MaterialReach()
  {
-  if(AuditOff)return false;
   lock(auditGate)
   {
-   if(auditMaterials is null)
+   if(reach is null)
    {
     var mine=new HashSet<string>(StringComparer.Ordinal);var others=new HashSet<string>(StringComparer.Ordinal);
-    void Mesh(string? mesh,HashSet<string> into){if(mesh is not null&&meshFiles.TryGetValue(mesh,out var mf))foreach(var slot in mf.Slots)if(slot is not null)into.Add(slot);}
-    void Sys(string? path,HashSet<string> into){if(path is null||!systems.TryGetValue(path,out var s))return;foreach(var e in s.Emitters){if(e.Material is { } m)into.Add(m);foreach(var n in e.NamedMaterials??[])if(n is not null)into.Add(n);Mesh(e.Mesh,into);}}
+    void Mat(string? m,HashSet<string> into){if(m is null)return;into.Add(m);if(m.Contains("_Enemy_NoHit_",StringComparison.Ordinal))into.Add(m.Replace("_Enemy_NoHit_","_Ally_",StringComparison.Ordinal));}
+    void Mesh(string? mesh,HashSet<string> into){if(mesh is not null&&meshFiles.TryGetValue(mesh,out var mf))foreach(var slot in mf.Slots)Mat(slot,into);}
+    void Sys(string? path,HashSet<string> into){if(path is null||!systems.TryGetValue(path,out var s))return;foreach(var e in s.Emitters){Mat(e.Material,into);foreach(var n in e.NamedMaterials??[])Mat(n,into);Mesh(e.Mesh,into);}}
     foreach(var (path,actor) in actors)
     {
-     var into=NativeVfxScene.InAuditScope(path)?mine:others;
-     foreach(var c in actor.Components){Sys(c.Particle,into);Mesh(c.Mesh,into);foreach(var m in c.Materials)if(m is not null)into.Add(m);Sys(FoeVariant(path,c.Name),into);}
-     foreach(var t in actor.Templates.Values)Sys(t,into);foreach(var h in actor.HudParticles)Sys(h.Particle,into);
-     foreach(var (_,f) in ActorFxc(path))if(Fxc(f) is { } fx)foreach(var sp in fx.Spawners){Sys(sp.Ally,into);Sys(sp.Enemy,into);Mesh(sp.Mesh,into);}
+     if(NativeVfxScene.AuditClass(path))
+     {
+      foreach(var c in actor.Components.Where(c=>c.Visible&&!c.Name.EndsWith("1P",StringComparison.Ordinal))){Sys(c.Particle,mine);Sys(FoeVariant(path,c.Name),mine);Mesh(c.Mesh,mine);foreach(var m in c.Materials)Mat(m,mine);}
+      foreach(var (key,t) in actor.Templates)if(key.StartsWith("Ally ",StringComparison.Ordinal)||NativeVfxScene.AttachedTemplate(key))Sys(t,mine);
+      foreach(var (property,f) in ActorFxc(path))if(NativeVfxScene.When(property)!=NativeVfxScene.FxcWhen.None&&Fxc(f) is { } fx)foreach(var sp in fx.Spawners){Sys(sp.Ally,mine);Sys(sp.Enemy,mine);}
+      continue;
+     }
+     foreach(var c in actor.Components){Sys(c.Particle,others);Mesh(c.Mesh,others);foreach(var m in c.Materials)Mat(m,others);Sys(FoeVariant(path,c.Name),others);}
+     foreach(var t in actor.Templates.Values)Sys(t,others);foreach(var h in actor.HudParticles)Sys(h.Particle,others);
+     foreach(var (_,f) in ActorFxc(path))if(Fxc(f) is { } fx)foreach(var sp in fx.Spawners){Sys(sp.Ally,others);Sys(sp.Enemy,others);Mesh(sp.Mesh,others);}
     }
-    mine.ExceptWith(others);mine.RemoveWhere(m=>m.Contains("/Characters/Sequoia/",StringComparison.Ordinal)||m.Contains("/Characters/Vampire/",StringComparison.Ordinal));auditMaterials=mine;
+    mine.ExceptWith(others);mine.RemoveWhere(m=>m.Contains("/Characters/Sequoia/",StringComparison.Ordinal)||m.Contains("/Characters/Vampire/",StringComparison.Ordinal));
+    others.IntersectWith(materials.Keys);mine.IntersectWith(materials.Keys);reach=(mine,others);
    }
-   return auditMaterials.Contains(material);
+   return reach.Value;
   }
  }
+ internal IReadOnlyCollection<string> AuditMaterials=>AuditOff?[]:MaterialReach().Audit;
+ internal bool IsAuditMaterial(string material)=>!AuditOff&&MaterialReach().Audit.Contains(material);
  // Audit materials not drawn, with the reason: graphs whose look is a scene-depth effect the renderer cannot evaluate per particle.
  //  Deadeye_SlowZone_Perimiter_Mat (Mosh pit perimeter): a depth-fade outline where the 600 cm cylinder meets the ground; drawn as a
  //   mesh it was a solid cyan shell.
@@ -166,7 +197,9 @@ internal static partial class NativeVfxScene
  // The ability actors this audit presents with their class-default effect containers, CDO particle templates and recorded pawn tracks.
  // Smokes, Reyna and Iso keep their own streams' presentation.
  static readonly string[] AuditScope=["/Characters/AggroBot/","/Characters/Thorne/","/Characters/Iris/S0/Ability_4/","/Characters/Iris/S0/Ability_X/","/Characters/Smonk/S0/Ability_Q/","/Characters/Hunter/S0/Ability_4/","/Characters/Wushu/S0/Ability_4/Projectile_"];
- internal static bool InAuditScope(string classPath)=>!NativeVfx.AuditOff&&AuditScope.Any(a=>classPath.Contains(a,StringComparison.Ordinal));
+ internal static bool InAuditScope(string classPath)=>!NativeVfx.AuditOff&&AuditClass(classPath);
+ // A class of the audit scope whether or not the audit is on (reporting and isolation evidence).
+ internal static bool AuditClass(string classPath){foreach(var a in AuditScope)if(classPath.Contains(a,StringComparison.Ordinal))return true;return false;}
  // Components named *1P (PawnMesh1P, CosmeticCharacterMesh1P, WeaponMesh1P) are the owning player's first-person meshes (bOnlyOwnerSee is
  // set by the native constructors, not serialized): never drawn on a world actor. Inferred from the ShooterGame 1P/3P naming.
  internal static bool FirstPersonOnly(NativeVfx.Actor actor,NativeVfx.Component c)=>InAuditScope(actor.Path)&&c.Name.EndsWith("1P",StringComparison.Ordinal);
@@ -353,6 +386,7 @@ internal static partial class NativeVfxScene
  }
  // Class-default particle templates the blueprint spawns attached to the actor for its whole life (Clove's decay nade "Projectile Emitter").
  static readonly string[] AttachedTemplates=["Projectile Emitter"];
+ internal static bool AttachedTemplate(string key)=>AttachedTemplates.Contains(key,StringComparer.Ordinal);
  // An audited actor with no drawable component of its own is still placed when its class plays effect containers (Sage's slow field).
  internal static bool HasWorldFx(NativeVfx vfx,AbilityData.Object o,NativeVfx.Actor actor)=>InAuditScope(o.ClassPath)&&vfx.ActorFxc(actor.Path).Count>0;
  static void AddWorldFx(List<Part> parts,NativeVfx vfx,NativeVfx.Actor actor,AbilityData.Object o,Func<double,Matrix3D> at,double age,double stop,bool? ally,Point3D eye,ICollection<string>? notes)
