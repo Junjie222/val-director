@@ -446,7 +446,7 @@ static class LookToolsVerification
    win.SetCompositionForChecks(d with{DepthOfField=true,AutoFocus=true});await Settle(1);
    var disabledLook=(Enabled:compensation.IsEnabled||focusField.IsEnabled,Value:Math.Max(Brightest(compensation),Brightest(focusField)),Label:Math.Max(RowLabel(compensation).Opacity,RowLabel(focusField).Opacity));
    SaveVisual(exposureSection,Path.Combine(shots,"exposure-auto-off-disabled.png"));SaveVisual(dofSection2,Path.Combine(shots,"lens-autofocus-disabled.png"));
-   win.SetCompositionForChecks(d with{DepthOfField=true,AutoFocus=false,AutoExposure=true});await Settle(1);
+   win.SetCompositionForChecks(d with{DepthOfField=true,AutoFocus=false,AutoExposure=true});await Settle(1);await Task.Delay(450);// the greyed Exposure field shows the metered exposure
    var enabledLook=(Enabled:compensation.IsEnabled&&focusField.IsEnabled,Value:Math.Min(Brightest(compensation),Brightest(focusField)),Label:Math.Min(RowLabel(compensation).Opacity,RowLabel(focusField).Opacity));
    SaveVisual(exposureSection,Path.Combine(shots,"exposure-auto-on-enabled.png"));SaveVisual(dofSection2,Path.Combine(shots,"lens-manual-focus-enabled.png"));
    stats["DisabledFields"]=new{DisabledValueBrightest=disabledLook.Value,EnabledValueBrightest=enabledLook.Value,DisabledLabelOpacity=disabledLook.Label,EnabledLabelOpacity=enabledLook.Label};
