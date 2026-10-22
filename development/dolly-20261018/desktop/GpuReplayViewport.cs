@@ -60,13 +60,18 @@ sealed class GpuReplayViewport : Grid
  // Traced frames: the sun from the tracer's own sky hits and the exposure metered on the resolved frame.
  LookFrame TracedLook(ReplayFrame frame,CompositionSettings s,byte[] resolved,int width,int height,bool live)
  {
-  var sun=s.FlareActive?renderer.TracedSun(frame.Camera,frame.TimeMs,s):null;double? ev=null;
+  var sun=s.FlareActive?renderer.TracedSun(frame.Camera,frame.TimeMs,s):null;LastTracedSun=sun;double? ev=null;
   if(s.AutoExposure){var target=AutoExposureMath.TargetEv(AutoExposureMath.MeteredLog2(AutoExposureMath.MeterGrid(resolved,width,height)),s.AutoExposureCompensation);ev=live?liveExposure.Next(target,0,s.AutoExposureSpeed,snap:true):ExportExposure(target,s);}
   return new LookFrame(frame.TimeMs,ev,sun);
  }
+ // Checks: the sun the last traced frame and the last raster export flared from (the live viewport's is the renderer's LastSun).
+ internal LookSun? LastTracedSun {get;private set;}internal LookSun? LastExportSun {get;private set;}
  byte[] FinishTraced(ReplayFrame frame,CompositionSettings s,byte[] resolved,int width,int height,bool live)
+  =>FinishTracedImage(frame,s,resolved,width,height,TracedLook(frame,s,resolved,width,height,live),AgentKitStates.Screen(frame));
+ // The CPU half of a traced frame (no GL, no shared state): safe on a worker thread.
+ static byte[] FinishTracedImage(ReplayFrame frame,CompositionSettings s,byte[] resolved,int width,int height,LookFrame look,(System.Windows.Media.Color Tint,float Center,float Edge)? screen)
  {
-  var pixels=CompositionProcessor.ApplyBgra(resolved,width,height,s,TracedLook(frame,s,resolved,width,height,live));AgentKitStates.ApplyBgra(pixels,width,height,frame);
+  var pixels=CompositionProcessor.ApplyBgra(resolved,width,height,s,look);AgentKitStates.ApplyScreen(pixels,width,height,screen);
   return s.HasFilmEffects?CompositionProcessor.ApplyFilm(pixels,width,height,s,frame.TimeMs):pixels;
  }
  int exportSupersample=1,exportWidth,exportHeight,allocatedWidth,allocatedHeight,exportFramebuffer,exportTexture,exportDepth;bool exportTextureIsRenderbuffer;
@@ -184,8 +189,8 @@ sealed class GpuReplayViewport : Grid
  internal void CancelTrace(){if(traceJob is { } job){traceJob=null;job.Result.TrySetCanceled();}}
  // Rendered shading: a progressive trace of one still frame for the live viewport. It yields to any export/preview TraceJob.
  sealed class ViewportTraceState(ReplayFrame frame,CompositionSettings composition,int width,int height,int samples,Model3D? model,double modelFov)
- {public ReplayFrame Frame=>frame;public CompositionSettings Composition=>composition;public int Width=>width;public int Height=>height;public int Samples=>samples;public Model3D? Model=>model;public double ModelFov=>modelFov;public bool Started,Done,HasImage;public int Shown;public readonly Stopwatch Clock=new();public double LastShownMs=-1e9;}
- ViewportTraceState? viewportTrace;
+ {public ReplayFrame Frame=>frame;public CompositionSettings Composition=>composition;public int Width=>width;public int Height=>height;public int Samples=>samples;public Model3D? Model=>model;public double ModelFov=>modelFov;public bool Started,Done,HasImage,FinalQueued;public int Shown;public readonly Stopwatch Clock=new();public double LastShownMs=-1e9;}
+ ViewportTraceState? viewportTrace;bool resolveBusy;
  internal event Action<int,int,bool>? ViewportTraceProgress;internal event Action<Exception>? ViewportTraceFailed;
  internal bool ViewportTraceActive=>viewportTrace is not null;internal bool ViewportTraceDone=>viewportTrace?.Done==true;internal int ViewportTraceShown=>viewportTrace?.Shown??0;
  internal bool ViewportTraceMatches(ReplayFrame frame,CompositionSettings composition)=>viewportTrace is { } v&&v.Frame==frame&&v.Composition==composition;
@@ -377,14 +382,16 @@ sealed class GpuReplayViewport : Grid
     if(profileSkipWorld){GL.Viewport(0,0,width,height);GL.ClearColor(191f/255,203f/255,208f/255,1);GL.Clear(ClearBufferMask.ColorBufferBit|ClearBufferMask.DepthBufferBit);}
     else renderer.Draw(current,width,height);
     renderer.DrawShotEffects(current);renderer.DrawNativeVfx(current);
-    if(profileGpuViewmodel&&!authoredCamera&&current.FirstPersonWeapon)renderer.DrawViewmodel(viewmodelVisual.Content,viewmodelCamera.FieldOfView,width,height,current.Camera);
+    // The sun probe and the focus-aid depth read the world depth here: the viewmodel below clears depth for the gun.
+    var lookShown=DisplayMode is ViewportDisplayMode.Lit or ViewportDisplayMode.Rendered;var previewShown=false;var look=RenderSettings.Composition;
+    var liveSun=lookShown&&look.PreviewEnabled?renderer.ProbeWorldSun(current.Camera,look,width,height):null;if(lookShown)renderer.CaptureFocusDepth(width,height,FocusAid,look);
+    if(profileGpuViewmodel&&!authoredCamera&&current.FirstPersonWeapon&&renderer.DrawViewmodel(viewmodelVisual.Content,viewmodelCamera.FieldOfView,width,height,current.Camera))liveSun=renderer.SunPastViewmodel(liveSun,width,height);
     if(profileGpuViewmodel&&!authoredCamera&&current.FirstPersonWeapon)renderer.DrawPovShotEffects(current,viewmodelCamera.FieldOfView,width,height,viewmodelVisual.Content);
     if(!authoredCamera)renderer.DrawPovNativeVfx(current,width,height);
-    var lookShown=DisplayMode is ViewportDisplayMode.Lit or ViewportDisplayMode.Rendered;var previewShown=false;
-    if(lookShown){if(RenderSettings.Composition.PreviewEnabled)renderer.ApplyComposition(width,height,null,new LookFrame(current.TimeMs),current.Camera,LiveExposure);if(DisplayMode==ViewportDisplayMode.Lit)previewShown=renderer.DrawTracePreview(width,height);}
+    if(lookShown){if(look.PreviewEnabled)renderer.ApplyComposition(width,height,look,new LookFrame(current.TimeMs,null,liveSun),null,LiveExposure);if(DisplayMode==ViewportDisplayMode.Lit)previewShown=renderer.DrawTracePreview(width,height);}
     renderer.DrawScreenEffects(current,width,height);
-    if(lookShown&&!previewShown&&RenderSettings.Composition.PreviewEnabled)renderer.ApplyFilmGrain(width,height,null,current.TimeMs);
-    if(lookShown&&FocusAid>0)renderer.DrawFocusAid(width,height,FocusAid,current.Camera,RenderSettings.Composition,false,RenderSettings.ExportWidth);
+    if(lookShown&&!previewShown&&look.PreviewEnabled)renderer.ApplyFilmGrain(width,height,look,current.TimeMs);
+    if(lookShown&&FocusAid>0)renderer.DrawFocusAid(width,height,FocusAid,current.Camera,look,false,RenderSettings.ExportWidth);
     if(authoredCamera&&ShowCampaths)renderer.DrawCampaths(current,width,height);
    }
    if(timing){GL.EndQuery(QueryTarget.TimeElapsed);gpuQueryPending=true;}
@@ -399,10 +406,12 @@ sealed class GpuReplayViewport : Grid
      var frame=exportFrame??throw new InvalidOperationException("Export frame snapshot is missing.");
      renderer.Draw(frame,exportWidth,exportHeight,exportComposition);
      renderer.DrawShotEffects(frame);renderer.DrawNativeVfx(frame);
-     if(exportIncludesFirstPersonOverlay&&(frame.FirstPersonWeapon||exportInspection))renderer.DrawViewmodel(exportViewmodel,exportViewmodelFov,exportWidth,exportHeight,frame.Camera);
+     var exportSettings=exportComposition??RenderSettings.Composition;var exportSun=renderer.ProbeWorldSun(frame.Camera,exportSettings,exportWidth,exportHeight);// world depth, before the viewmodel clears it
+     if(exportIncludesFirstPersonOverlay&&(frame.FirstPersonWeapon||exportInspection)&&renderer.DrawViewmodel(exportViewmodel,exportViewmodelFov,exportWidth,exportHeight,frame.Camera))exportSun=renderer.SunPastViewmodel(exportSun,exportWidth,exportHeight);
+     LastExportSun=exportSun;
      if(exportIncludesFirstPersonOverlay&&frame.FirstPersonWeapon&&!exportInspection)renderer.DrawPovShotEffects(frame,exportViewmodelFov,exportWidth,exportHeight,exportViewmodel);
      if(exportIncludesFirstPersonOverlay&&!exportInspection)renderer.DrawPovNativeVfx(frame,exportWidth,exportHeight);
-     var exportSettings=exportComposition??RenderSettings.Composition;renderer.ApplyComposition(exportWidth,exportHeight,exportSettings,new LookFrame(frame.TimeMs),frame.Camera,grid=>ExportExposure(AutoExposureMath.TargetEv(AutoExposureMath.MeteredLog2(grid),exportSettings.AutoExposureCompensation),exportSettings),exportSupersample);renderer.DrawScreenEffects(frame,exportWidth,exportHeight);
+     renderer.ApplyComposition(exportWidth,exportHeight,exportSettings,new LookFrame(frame.TimeMs,null,exportSun),null,grid=>ExportExposure(AutoExposureMath.TargetEv(AutoExposureMath.MeteredLog2(grid),exportSettings.AutoExposureCompensation),exportSettings),exportSupersample);renderer.DrawScreenEffects(frame,exportWidth,exportHeight);
      GL.ReadBuffer(ReadBufferMode.ColorAttachment0);
      export.TrySetResult(renderer.ReadbackBgra(exportWidth,exportHeight));
     }
@@ -428,15 +437,26 @@ sealed class GpuReplayViewport : Grid
     {
      if(!vt.Started){renderer.BeginTrace(vt.Width,vt.Height);renderer.SetTraceDynamics(vt.Frame,vt.Model,vt.ModelFov);vt.Started=true;vt.Clock.Restart();}
      var budget=Stopwatch.StartNew();while(renderer.TraceSamplesDone<vt.Samples&&!renderer.TraceConverged&&budget.ElapsedMilliseconds<24)renderer.TraceSample(vt.Frame,composition:vt.Composition);
-     var finished=renderer.TraceSamplesDone>=vt.Samples||renderer.TraceConverged;var now=vt.Clock.Elapsed.TotalMilliseconds;
-     // first image fast, then a calmer refresh while samples accumulate
-     if(finished||now-vt.LastShownMs>=(vt.Shown<2?60:vt.Shown<6?220:600))
+     var finished=renderer.TraceSamplesDone>=vt.Samples||renderer.TraceConverged;var now=vt.Clock.Elapsed.TotalMilliseconds;var samplesDone=renderer.TraceSamplesDone;
+     // First image fast, then a calmer refresh while samples accumulate. The CPU look (tens of ms with flare, grain and aberration) runs on a
+     // worker, one at a time; its image is shown when it arrives, and Done follows the final image rather than the last sample.
+     if(!resolveBusy&&!vt.FinalQueued&&(finished||now-vt.LastShownMs>=(vt.Shown<2?60:vt.Shown<6?220:600)))
      {
-      var pixels=FinishTraced(vt.Frame,vt.Composition,renderer.ResolveTrace(vt.Composition),vt.Width,vt.Height,true);
-      if(ReferenceEquals(viewportTrace,vt)){renderer.SetTracePreview(pixels,vt.Width,vt.Height);vt.HasImage=true;vt.Shown++;vt.LastShownMs=now;}
+      var resolved=renderer.ResolveTrace(vt.Composition);var look=TracedLook(vt.Frame,vt.Composition,resolved,vt.Width,vt.Height,true);var screen=AgentKitStates.Screen(vt.Frame);
+      resolveBusy=true;vt.FinalQueued=finished;vt.LastShownMs=now;
+      Task.Run(()=>FinishTracedImage(vt.Frame,vt.Composition,resolved,vt.Width,vt.Height,look,screen)).ContinueWith(t=>Dispatcher.BeginInvoke(()=>
+      {
+       resolveBusy=false;
+       if(ReferenceEquals(viewportTrace,vt))
+       {
+        if(t.Exception is { } error){viewportTrace=null;renderer.SetTracePreview(null,0,0);ViewportTraceFailed?.Invoke(error.GetBaseException());}
+        else{renderer.SetTracePreview(t.Result,vt.Width,vt.Height);vt.HasImage=true;vt.Shown++;if(finished){vt.Done=true;ViewportTraceProgress?.Invoke(samplesDone,vt.Samples,true);}}
+       }
+       Invalidate();
+      }),TaskScheduler.Default);
      }
-     if(finished)vt.Done=true;var samplesDone=renderer.TraceSamplesDone;Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(viewportTrace,vt))ViewportTraceProgress?.Invoke(samplesDone,vt.Samples,vt.Done);});
-     Dispatcher.BeginInvoke(new Action(Invalidate),System.Windows.Threading.DispatcherPriority.Background);
+     Dispatcher.BeginInvoke(()=>{if(ReferenceEquals(viewportTrace,vt))ViewportTraceProgress?.Invoke(samplesDone,vt.Samples,vt.Done);});
+     if(!finished)Dispatcher.BeginInvoke(new Action(Invalidate),System.Windows.Threading.DispatcherPriority.Background);
     }
     catch(Exception error){viewportTrace=null;renderer.SetTracePreview(null,0,0);Dispatcher.BeginInvoke(()=>ViewportTraceFailed?.Invoke(error));}
    }

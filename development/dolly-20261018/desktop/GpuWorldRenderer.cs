@@ -1017,10 +1017,11 @@ SourceLighting.Light? sourceLight;
   while(viewmodelOrder.Count>ViewmodelCacheLimit){var old=viewmodelOrder.First!.Value;viewmodelOrder.RemoveFirst();foreach(var mesh in viewmodelCache[old]){GL.DeleteVertexArray(mesh.VertexArray);GL.DeleteBuffer(mesh.VertexBuffer);GL.DeleteBuffer(mesh.IndexBuffer);}viewmodelCache.Remove(old);}
  }
  const int ViewmodelCacheLimit=192;readonly Dictionary<Model3D,List<GpuMesh>> viewmodelCache=new(ReferenceEqualityComparer.Instance);readonly LinkedList<Model3D> viewmodelOrder=new();
- public void DrawViewmodel(Model3D? root,double horizontalFov,int width,int height,CameraPose? pose=null)
+ // Clears depth for the gun and draws it with its own near-field projection; false when there was nothing to draw (depth untouched).
+ public bool DrawViewmodel(Model3D? root,double horizontalFov,int width,int height,CameraPose? pose=null)
  {
   if(program==0)throw new InvalidOperationException("GPU renderer has not loaded its source scene.");
-  UpdateViewmodel(root);if(viewmodel.Count==0)return;
+  UpdateViewmodel(root);if(viewmodel.Count==0)return false;
   GL.Clear(ClearBufferMask.DepthBufferBit);GL.UseProgram(program);GL.Uniform1(DisplayModeLocation,(int)activeDisplayMode);ResetDrawState();
   var tanH=(float)Math.Tan(horizontalFov*Math.PI/360);var tanV=tanH*height/width;
   GL.Uniform3(eyeLoc,0f,0f,0f);GL.Uniform3(forwardLoc,1f,0f,0f);GL.Uniform3(rightLoc,0f,-1f,0f);GL.Uniform3(upLoc,0f,0f,1f);
@@ -1045,6 +1046,7 @@ SourceLighting.Light? sourceLight;
    translucentPass=true;foreach(var mesh in viewmodel.Where(Blended).OrderByDescending(mesh=>mesh.Bounds.X))DrawMesh(mesh);
   }
   finally{translucentPass=wasTranslucent;GL.DepthMask(true);sDepth=-1;if(volume is not null){GL.Uniform1(volumeLitLoc,0);GL.UniformMatrix3(normalToWorldLoc,1,false,new float[]{1,0,0,0,1,0,0,0,1});}GL.Uniform1(iblLoc,0);}
+  return true;
  }
  int resolveFramebuffer,resolveColor,resolveWidth,resolveHeight;
  public byte[] ReadbackBgra(int width,int height)

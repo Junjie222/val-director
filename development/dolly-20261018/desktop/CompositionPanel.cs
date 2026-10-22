@@ -16,6 +16,10 @@ sealed class CompositionPanel : StackPanel
  internal PresetBar Presets=>presets;
  internal int FocusAid{get=>focusAid;set{var v=Math.Clamp(value,0,3);if(v==focusAid&&aid.Selected==v)return;focusAid=v;aid.Selected=v;FocusAidChanged?.Invoke(v);}}
  public CompositionSettings Capture()=>get() with{};
+ // Auto exposure: the studio feeds the viewport's metered exposure a few times a second; the greyed Exposure field and the section readout show it.
+ double? metered;Action<CompositionSettings> showMetered=_=>{};
+ internal double? MeteredExposure=>metered;
+ internal void ShowMeteredExposure(double? ev){ev=ev is { } e&&double.IsFinite(e)?Math.Round(e,2):null;if(Nullable.Equals(ev,metered))return;metered=ev;showMetered(Capture());Props.RefreshHeaders(this);}
  public void Restore(CompositionSettings? settings){foreach(var f in fields)f.Cancel();var restored=settings is null?new CompositionSettings():settings with{};restored.Validate();set(restored);presets.ForgetActive();Refresh();}
  public void Refresh(){updating=true;try{var s=Capture();foreach(var action in refresh)action(s);presets.Refresh();Props.RefreshHeaders(this);}finally{updating=false;}}
  public bool CommitPendingEdits(){var valid=true;foreach(var f in fields)valid=f.CommitPending()&&valid;return valid;}
@@ -50,9 +54,10 @@ sealed class CompositionPanel : StackPanel
   var reset=Props.Command("Reset look","CompositionReset",()=>{foreach(var f in fields)f.Cancel();Change(old=>SceneEnvironmentEdits.PreserveEnvironment(old,new(){PreviewEnabled=old.PreviewEnabled,TracedPreview=old.TracedPreview,PreviewSamples=old.PreviewSamples,AdaptiveSampling=old.AdaptiveSampling,NoiseThreshold=old.NoiseThreshold,MinimumSamples=old.MinimumSamples}));Refresh();},"Reset colour, exposure, finish and lens. Scene sun, fog and air stay as authored.");
   Props.Buttons(view,reset);
   // ---- exposure
-  var exposure=Props.Section(this,"Exposure",true,"LookExposureSection",()=>{var s=Capture();return s.AutoExposure?"Auto"+(s.AutoExposureCompensation!=0?" "+N(s.AutoExposureCompensation,"+0.0;-0.0")+" EV":""):N(s.ExposureEv,"+0.00;-0.00;0")+" EV";},
+  var exposure=Props.Section(this,"Exposure",true,"LookExposureSection",()=>{var s=Capture();return s.AutoExposure?"Auto"+(metered is { } m?" "+N(m,"+0.00;-0.00;0")+" EV":"")+(s.AutoExposureCompensation!=0?" (comp "+N(s.AutoExposureCompensation,"+0.0;-0.0")+")":""):N(s.ExposureEv,"+0.00;-0.00;0")+" EV";},
    ()=>Change(ResetExposure),()=>{var s=Capture();return ResetExposure(s)!=s;});
-  var manual=Field(exposure,"Exposure","CompositionExposure",-4,4,.05,2,"EV",s=>s.ExposureEv,(s,v)=>s with{ExposureEv=v},"Manual exposure in stops. Auto exposure replaces it while on.");refresh.Add(s=>manual.IsEnabled=!s.AutoExposure);
+  var manual=Field(exposure,"Exposure","CompositionExposure",-4,4,.05,2,"EV",s=>s.ExposureEv,(s,v)=>s with{ExposureEv=v},"Manual exposure in stops. While auto exposure is on, this shows the metered exposure of the viewport (read-only).");
+  showMetered=s=>manual.SetValue(s.AutoExposure&&metered is { } m?m:s.ExposureEv);refresh.Add(s=>{manual.IsEnabled=!s.AutoExposure;showMetered(s);});
   var autoExposure=Props.Toggle(exposure,"Auto exposure","CompositionAutoExposure",on=>Change(v=>v with{AutoExposure=on}),"Meter each frame and adapt to mid-grey like a camera (centre-weighted, 10th–90th percentile). Off in the game: the map pins its exposure.");refresh.Add(s=>autoExposure.IsChecked=s.AutoExposure);
   var compensation=Field(exposure,"Compensation","CompositionAutoExposureCompensation",-4,4,.1,1,"EV",s=>s.AutoExposureCompensation,(s,v)=>s with{AutoExposureCompensation=v},"Brighter or darker than the metered exposure");
   var speed=Field(exposure,"Adapt speed","CompositionAutoExposureSpeed",.1,20,.1,1,"EV/s",s=>s.AutoExposureSpeed,(s,v)=>s with{AutoExposureSpeed=v},"How fast exposure follows the light during playback and rendered sequences; stills and paused frames are fully adapted");
@@ -82,7 +87,7 @@ sealed class CompositionPanel : StackPanel
   // ---- lens flare
   var lens=Props.Section(this,"Lens",false,"LookFlareSection",()=>{var s=Capture();return !s.LensFlare?"No flare":Join([N(s.FlareIntensity,"0.00")+"×",s.FlareGhosts>0?s.FlareGhosts+" ghosts":"",s.FlareHalo>0?"halo":"",s.FlareStreak>0?"streak":"",LensFlareMath.Tints[s.FlareTint].Name.ToLowerInvariant()],"Flare");},
    ()=>Change(ResetFlare),()=>{var s=Capture();return ResetFlare(s)!=s;});
-  var flare=Props.Toggle(lens,"Lens flare","CompositionLensFlare",on=>Change(v=>v with{LensFlare=on}),"Ghosts, halo and an anamorphic streak from the sun and small bright lights. Authored: the map itself has no lens flare.");refresh.Add(s=>flare.IsChecked=s.LensFlare);
+  var flare=Props.Toggle(lens,"Lens flare","CompositionLensFlare",on=>Change(v=>v with{LensFlare=on}),"Ghosts, halo and an anamorphic streak from the sun and small bright lights. An authored effect, not VALORANT's: the map's post-process volumes do not turn a lens flare on.");refresh.Add(s=>flare.IsChecked=s.LensFlare);
   var looks=new System.Windows.Controls.Primitives.UniformGrid{Columns=2};for(var i=0;i<FlarePresets.Length;i++){var p=FlarePresets[i];var b=Props.Command(p.Name,"CompositionFlarePreset"+i,()=>Change(p.Apply),p.Name+" flare: resets the flare controls to this look");b.Margin=new(0,0,3,3);b.Padding=new(2,3,2,3);b.FontSize=11.5;looks.Children.Add(b);}
   Props.Row(lens,"Look",looks);
   var flareFields=new List<FrameworkElement>{looks};

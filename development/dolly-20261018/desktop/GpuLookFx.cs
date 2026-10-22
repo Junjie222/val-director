@@ -179,7 +179,7 @@ sealed partial class GpuWorldRenderer
   var grid=new float[AutoExposureMath.GridWidth*AutoExposureMath.GridHeight*4];GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,target.Framebuffer);GL.ReadBuffer(ReadBufferMode.ColorAttachment0);GL.ReadPixels(0,0,AutoExposureMath.GridWidth,AutoExposureMath.GridHeight,GlPixelFormat.Rgba,PixelType.Float,grid);
   return [..Enumerable.Range(0,grid.Length/4).Select(i=>grid[i*4])];
  }
- // How much of the sun's disc is open sky in the bound framebuffer's depth (an occlusion query against the far plane).
+ // How much of the sun's disc is open sky in the bound framebuffer's depth (an occlusion query against the far plane), before edge fade.
  float ProbeSunVisibility(float u,float v,int width,int height)
  {
   if(probeProgram==0)
@@ -194,14 +194,27 @@ sealed partial class GpuWorldRenderer
   GL.DepthFunc(DepthFunction.Always);GL.BeginQuery(QueryTarget.SamplesPassed,probeQueryTotal);GL.DrawArrays(PrimitiveType.Triangles,0,96);GL.EndQuery(QueryTarget.SamplesPassed);
   GL.DepthFunc(DepthFunction.Lequal);GL.ColorMask(true,true,true,true);GL.DepthMask(true);GL.Disable(EnableCap.DepthTest);
   GL.GetQueryObject(probeQueryPassed,GetQueryObjectParam.QueryResult,out int passed);GL.GetQueryObject(probeQueryTotal,GetQueryObjectParam.QueryResult,out int total);
-  return total<=0?0f:Math.Clamp((float)passed/total,0f,1f)*LookLens.EdgeFade(u,v);
+  return total<=0?0f:Math.Clamp((float)passed/total,0f,1f);
  }
  // The sun on screen for a raster frame: projected from the (custom or recorded) sun direction, probed against the scene depth.
  internal LookSun? RasterSun(CameraPose camera,CompositionSettings s,int width,int height)
  {
   if(sourceLight is null||realmLightingForFrame||s.FlareSun<=0)return null;var at=LookLens.Project(camera,-EnvironmentSunDirection(s,sourceLight.SunDirectionNative),width,height);if(at is not { } uv)return null;
-  return new LookSun(uv.U,uv.V,ProbeSunVisibility(uv.U,uv.V,width,height));
+  return new LookSun(uv.U,uv.V,ProbeSunVisibility(uv.U,uv.V,width,height)*LookLens.EdgeFade(uv.U,uv.V));
  }
+ // The raster look reads the WORLD depth right after the world pass: the first-person viewmodel then clears depth for the gun (drawn with its
+ // own near-field projection), so a probe after it would find open sky everywhere except the gun. ProbeWorldSun runs before DrawViewmodel,
+ // SunPastViewmodel after it removes the share of the disc that the gun itself covers (the gun is all that the cleared buffer then holds).
+ internal LookSun? ProbeWorldSun(CameraPose camera,CompositionSettings s,int width,int height)
+ {
+  s.Validate();LookSun? sun=null;if(s.HasImageEffects&&s.HasLensEffects&&s.FlareActive&&width>0&&height>0)Guarded(width,height,_=>sun=RasterSun(camera,s,width,height),copyColour:false);
+  LastWorldSun=sun;return sun;
+ }
+ internal LookSun? SunPastViewmodel(LookSun? sun,int width,int height)
+ {
+  if(sun is not { } s||s.Visibility<=0)return sun;var open=1f;Guarded(width,height,_=>open=ProbeSunVisibility(s.U,s.V,width,height),copyColour:false);return s with{Visibility=s.Visibility*open};
+ }
+ internal LookSun? LastWorldSun {get;private set;}
  // The same for a traced frame, from the tracer's own record of which camera rays reached the sky (no extra rays are traced).
  internal LookSun? TracedSun(CameraPose camera,long timeMs,CompositionSettings s)
  {
@@ -272,14 +285,15 @@ sealed partial class GpuWorldRenderer
   });
  }
  // Copies the bound draw framebuffer into the composition texture, runs `body` drawing back into it, and restores every changed state.
- void Guarded(int width,int height,Action<int> body)
+ void Guarded(int width,int height,Action<int> body,bool copyColour=true)
  {
   GL.GetInteger(GetPName.DrawFramebufferBinding,out var draw);GL.GetInteger(GetPName.ReadFramebufferBinding,out var read);GL.GetInteger(GetPName.CurrentProgram,out var oldProgram);GL.GetInteger(GetPName.VertexArrayBinding,out var oldVao);GL.GetInteger(GetPName.ActiveTexture,out var active);var viewport=new int[4];GL.GetInteger(GetPName.Viewport,viewport);
   var bound=new int[4];for(var i=0;i<4;i++){GL.ActiveTexture(TextureUnit.Texture0+i);GL.GetInteger(GetPName.TextureBinding2D,out bound[i]);}var clear=new float[4];GL.GetFloat(GetPName.ColorClearValue,clear);GL.GetInteger(GetPName.DepthFunc,out var depthFunc);GL.GetInteger(GetPName.DepthWritemask,out var depthMask);
   var caps=new[]{EnableCap.DepthTest,EnableCap.CullFace,EnableCap.Blend,EnableCap.ScissorTest,EnableCap.FramebufferSrgb,EnableCap.Dither};var enabled=caps.Select(GL.IsEnabled).ToArray();
   try
   {
-   EnsureComposition(width,height);GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,draw);GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer,compositionFramebuffer);foreach(var cap in caps)GL.Disable(cap);GL.BlitFramebuffer(0,0,width,height,0,0,width,height,ClearBufferMask.ColorBufferBit,BlitFramebufferFilter.Nearest);
+   foreach(var cap in caps)GL.Disable(cap);
+   if(copyColour){EnsureComposition(width,height);GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,draw);GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer,compositionFramebuffer);GL.BlitFramebuffer(0,0,width,height,0,0,width,height,ClearBufferMask.ColorBufferBit,BlitFramebufferFilter.Nearest);}
    GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer,draw);GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,draw);GL.Viewport(0,0,width,height);body(draw);
   }
   finally
@@ -312,20 +326,25 @@ sealed partial class GpuWorldRenderer
   var error=GL.GetError();GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,source);GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer,source);
   if(error!=ErrorCode.NoError)depthCopyError=$"{error} (depth {depthBits} bits, stencil {stencilBits}, type {componentType})";return error==ErrorCode.NoError;
  }
- internal string? FocusAidProblem {get;private set;}string? depthCopyError;
- // Viewport-only: paints the tracer's thin-lens blur over the shown frame. Raster depth comes from the scene's depth buffer; the Rendered
- // view uses the tracer's own first-hit distances. Never called for exports, screenshots of exports or traced output.
+ internal string? FocusAidProblem {get;private set;}string? depthCopyError;bool focusDepthReady;
+ internal double? LastFocusAidFocusCm {get;private set;}
+ // Raster focus aid: copy the WORLD depth before the viewmodel clears it (see ProbeWorldSun); DrawFocusAid uses this copy once.
+ internal void CaptureFocusDepth(int width,int height,int mode,CompositionSettings s)
+ {
+  focusDepthReady=false;if(mode<=0||!s.DepthOfField||width<=0||height<=0)return;depthCopyError=null;Guarded(width,height,draw=>focusDepthReady=CopyDepth(draw,width,height),copyColour:false);
+ }
+ // Viewport-only: paints the tracer's thin-lens blur over the shown frame. Raster depth is the world depth copied by CaptureFocusDepth
+ // (before the viewmodel, so gun pixels show the world behind the gun); the Rendered view uses the tracer's own first-hit distances. Never called for exports, screenshots of exports or traced output.
  public void DrawFocusAid(int width,int height,int mode,CameraPose camera,CompositionSettings s,bool traced,int outputWidth)
  {
-  if(mode<=0||!s.DepthOfField||width<=0||height<=0)return;
-  GL.GetInteger(GetPName.DrawFramebufferBinding,out var source);
-  if(!traced&&!CopyDepth(source,width,height)){FocusAidProblem="The focus aid needs a readable depth buffer: "+depthCopyError;return;}
+  var depthReady=focusDepthReady;focusDepthReady=false;if(mode<=0||!s.DepthOfField||width<=0||height<=0)return;
+  if(!traced&&!depthReady){FocusAidProblem="The focus aid needs a readable depth buffer: "+(depthCopyError??"the world depth was not captured for this frame");return;}
   if(traced&&(traceW<=0||auxTex==0)){FocusAidProblem="The focus aid needs a traced frame.";return;}
   FocusAidProblem=null;
   Guarded(width,height,draw=>
   {
    var tanH=Math.Tan(camera.Fov*Math.PI/360);var tanV=tanH*height/width;double focus;
-   if(!s.AutoFocus)focus=s.FocusDistanceCm;else if(traced&&TraceFocusCm>0)focus=TraceFocusCm;else focus=traced?LookLens.SkyFocusCm:CentreDepthCm(width,height);
+   if(!s.AutoFocus)focus=s.FocusDistanceCm;else if(traced&&TraceFocusCm>0)focus=TraceFocusCm;else focus=traced?LookLens.SkyFocusCm:CentreDepthCm(width,height);LastFocusAidFocusCm=focus;
    var fp=FxProgram("focus",FxFocusAid);SetSource(fp,width,height);int U(string n)=>GL.GetUniformLocation(fp,n);
    GL.Uniform1(U("uMode"),mode);GL.Uniform1(U("uTraced"),traced?1:0);GL.Uniform1(U("uNear"),1f);GL.Uniform1(U("uFar"),50000f);GL.Uniform1(U("uFocus"),(float)Math.Max(focus,10));GL.Uniform1(U("uCocScale"),(float)(LookLens.ApertureRadiusCm(camera.Fov,s.ApertureFStop)/(2*tanH)));GL.Uniform1(U("uOutputWidth"),(float)outputWidth);
    GL.Uniform1(U("uTanH"),(float)tanH);GL.Uniform1(U("uTanV"),(float)tanV);GL.Uniform2(U("uTraceSize"),Math.Max(1,traceW),Math.Max(1,traceH));

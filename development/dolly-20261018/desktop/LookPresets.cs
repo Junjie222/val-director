@@ -85,7 +85,10 @@ static class LookPresets
  internal static CompositionSettings Parse(PresetKind kind,string name,byte[] bytes)
  {
   if(bytes.Length>MaxBytes)throw new InvalidDataException("A preset file is larger than 64 KiB.");
-  using var doc=JsonDocument.Parse(bytes,new JsonDocumentOptions{AllowTrailingCommas=false,CommentHandling=JsonCommentHandling.Disallow,MaxDepth=4});var root=doc.RootElement;
+  JsonDocument parsed;
+  try{parsed=JsonDocument.Parse(bytes,new JsonDocumentOptions{AllowTrailingCommas=false,CommentHandling=JsonCommentHandling.Disallow,MaxDepth=4});}
+  catch(JsonException error){throw new InvalidDataException(FormattableString.Invariant($"The preset file is not valid JSON at line {(error.LineNumber??0)+1}, character {(error.BytePositionInLine??0)+1}. Presets are plain JSON: no comments or trailing commas."),error);}
+  using var doc=parsed;var root=doc.RootElement;
   if(root.ValueKind!=JsonValueKind.Object)throw new InvalidDataException("A preset is a JSON object.");
   var keys=root.EnumerateObject().Select(p=>p.Name).ToArray();if(keys.Length!=keys.Distinct(StringComparer.Ordinal).Count())throw new InvalidDataException("A preset repeats a key.");
   if(!keys.Order(StringComparer.Ordinal).SequenceEqual(new[]{"Format","Kind","Name","Values","Version"}))throw new InvalidDataException("A preset has exactly Format, Version, Kind, Name and Values.");
