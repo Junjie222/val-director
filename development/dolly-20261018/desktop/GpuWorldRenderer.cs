@@ -1115,7 +1115,7 @@ SourceLighting.Light? sourceLight;
   if(BeginLayer(LayerWorld))try{DrawSceneObjects(translucent);}finally{EndLayer();}
   if(BeginLayer(LayerEffects))try{DrawAbilities(frame,translucent);if(frame.BoltPresent)foreach(var mesh in bolt)DrawMesh(mesh);}finally{EndLayer();}
   prepassDepthOnly=false;GL.DepthMask(true);sDepth=-1;
-  if(atmosphere.Sky)DrawAtmosphereSky(frame,width,height);if(atmosphere.Wet&&atmosphere.Puddles>0)DrawAtmosphereReflections(frame,width,height);
+  if(layerMask?.Data!=true&&(layerMask?.Shows(LayerWorld)??true)){if(atmosphere.Sky)DrawAtmosphereSky(frame,width,height);if(atmosphere.Wet&&atmosphere.Puddles>0)DrawAtmosphereReflections(frame,width,height);}
   // World and player translucency share the completed opaque depth buffer and
   // one back-to-front ordering; player commands restore their local transforms.
   if(translucent.Count>0)
@@ -1125,7 +1125,7 @@ SourceLighting.Light? sourceLight;
    try{foreach(var draw in translucent)if(layerMask is not { } tm||!tm.Data&&tm.Shows(draw.Group)){SetLayerGroup(draw.Group);DrawTranslucent(draw);}}
    finally{translucentPass=false;GL.DepthMask(true);sDepth=-1;}
   }
-  if(atmosphere.RainOn)DrawAtmosphereRain(frame,width,height);
+  if(atmosphere.RainOn&&layerMask?.Data!=true&&(layerMask?.Shows(LayerEffects)??true))DrawAtmosphereRain(frame,width,height);
   if(!firstFrameMarked){firstFrameMarked=true;InitProfile.Mark("first frame drawn");}
  }
  static double Depth(GpuBounds bounds,Point3D eye,Vector3D forward)=>

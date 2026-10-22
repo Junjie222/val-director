@@ -114,6 +114,23 @@ static class FilmGrain
    }
   });return output;
  }
+ // The same final-grid noise at native display precision; alpha is retained.
+ static ushort Quantize16(float v)=>(ushort)Math.Clamp((int)MathF.Round(Math.Clamp(v,0f,1f)*65535f,MidpointRounding.AwayFromZero),0,65535);
+ internal static ushort[] Apply(ushort[] pixels,int width,int height,CompositionSettings s,long frameKey)
+ {
+  ArgumentNullException.ThrowIfNull(pixels);ArgumentNullException.ThrowIfNull(s);s.Validate();if(width<=0||height<=0||pixels.Length!=checked(width*height*4))throw new ArgumentException("Grain needs one complete RGBA16 frame.");
+  var output=(ushort[])pixels.Clone();if(!s.HasFilmEffects)return output;var key=Key(frameKey,s.GrainSeed);var inv=CellScale(s,height);var amount=(float)s.GrainAmount*Strength;var barHalf=s.LetterboxAspect>0?Math.Min(1,width/(s.LetterboxAspect*height)):1;
+  Parallel.For(0,height,y=>
+  {
+   var ny=(y+.5)*2/height-1;if(Math.Abs(ny)>barHalf)return;var gy=(y+.5f)*inv;
+   for(var x=0;x<width;x++)
+   {
+    var i=(y*width+x)*4;float r=pixels[i]/65535f,g=pixels[i+1]/65535f,b=pixels[i+2]/65535f;var w=Weight(.2126f*r+.7152f*g+.0722f*b)*amount;var gx=(x+.5f)*inv;
+    if(s.GrainColour){r+=w*Noise(key,gx,gy,0);g+=w*Noise(key,gx,gy,1);b+=w*Noise(key,gx,gy,2);}else{var n=w*Noise(key,gx,gy,0);r+=n;g+=n;b+=n;}
+    output[i]=Quantize16(r);output[i+1]=Quantize16(g);output[i+2]=Quantize16(b);
+   }
+  });return output;
+ }
 }
 
 // Lens flare: a source is a pixel whose graded luminance passes a soft knee above the threshold

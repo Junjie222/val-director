@@ -26,6 +26,14 @@ static class NativeVfxCoverageVerification
   List<NativeVfx.Particle> At(NativeVfx.ParticleSystemData s,double age,bool? ally=null,Func<double,Matrix3D>? frame=null)=>vfx.Evaluate(s,age,seed,ally:ally,frame:frame);
   static bool Near(double a,double b,double tol)=>Math.Abs(a-b)<=tol;
   string Life(double v)=>Module("Lifetime","\"Lifetime\":"+Const(v));
+  // Iso arena outro relies on receivers which themselves generate death events. Preserve this through the broader evaluator merge.
+  var chainRoot=Emitter("ChainRoot",Life(1)+","+Module("Location","\"StartLocation\":"+Const(10,0,0))+","+Module("Velocity","\"StartVelocity\":"+Const(0,0,100))+","+Module("EventGenerator","\"Events\":[{\"Type\":\"EPET_Death\",\"CustomName\":\"First\"}]"));
+  string Receive(string name)=>Module("EventReceiverSpawn","\"EventGeneratorType\":\"EPET_Death\",\"EventName\":\""+name+"\",\"SpawnCount\":"+Const(1)+",\"bInheritVelocity\":true,\"InheritVelocityScale\":"+Const(.5,.5,.5));
+  var chainMiddle=Emitter("ChainMiddle",Life(1)+","+Receive("First")+","+Module("EventGenerator","\"Events\":[{\"Type\":\"EPET_Death\",\"CustomName\":\"Second\"}]"),burst:0);
+  var chainEnd=Emitter("ChainEnd",Life(2)+","+Receive("Second"),burst:0);var chain=Sys(chainRoot,chainMiddle,chainEnd);
+  var chainParticles=At(chain,2.5).Where(p=>p.Emitter.Name=="ChainEnd").ToArray();At(chain,.1);var chainAgain=At(chain,2.5).Where(p=>p.Emitter.Name=="ChainEnd").ToArray();
+  results["EventChain"]=new{Count=chainParticles.Length,Particles=chainParticles.Select(p=>new{p.Position,p.Velocity,p.Id}).ToArray()};
+  require(chainParticles.Length==1&&(chainParticles[0].Position-new Point3D(10,0,162.5)).Length<.01&&Math.Abs(chainParticles[0].Velocity.Z-25)<1e-6&&chainParticles.Select(p=>(p.Id,p.Position)).SequenceEqual(chainAgain.Select(p=>(p.Id,p.Position))),"Event receivers generate chained death events with inherited position and velocity, deterministic after reverse seek");
   // (a) VelocityOverLifetime: scales the spawn velocity every step (60 Hz from birth) or, Absolute, sets it
   var scaled=At(Sys(Emitter("Scale",Life(2)+","+Module("Velocity","\"StartVelocity\":"+Const(0,100,0))+","+Module("VelocityOverLifetime","\"VelOverLife\":"+Const(.5,.5,.5)))),1).Single();
   var ramped=At(Sys(Emitter("Ramp",Life(2)+","+Module("Velocity","\"StartVelocity\":"+Const(0,100,0))+","+Module("VelocityOverLifetime","\"VelOverLife\":"+Ramp([0,0,0],[1,1,1])))),1).Single();

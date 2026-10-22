@@ -84,7 +84,7 @@ sealed class PassFrame(int width,int height)
 // Raster: raw supersampled buffers from GpuReplayViewport, reduced to output size here.
 sealed class RasterPassRaw
 {
- public required int Width,Height,Supersample;
+ public required int Width,Height,Supersample;public long FrameKey;
  public readonly Dictionary<RenderLayer,byte[]> Colour=[];                       // BGRA top-down at supersampled size
  public readonly Dictionary<RenderLayer,(float[] Data,byte[] Group)> Data=[];   // xyz normal + planar depth, group+1 (0 = nothing)
 }
@@ -95,7 +95,7 @@ static class RenderPassComposer
   int w=raw.Width,h=raw.Height,ss=raw.Supersample;var frame=new PassFrame(w,h);
   if(raw.Data.TryGetValue(RenderLayer.Everything,out var everything))frame.EverythingGroups=GroupCoverage(everything.Group,w,h,ss);
   // the Everything beauty is always produced: it is the job's ordinary frame (MP4 or PNG), selected as a stream or not
-  frame.Layer(RenderLayer.Everything).Beauty=GpuReplayViewport.DownsampleBgra(raw.Colour[RenderLayer.Everything],w,h,ss);
+  frame.Layer(RenderLayer.Everything).Beauty=CompositionProcessor.ApplyFilm(GpuReplayViewport.DownsampleBgra(raw.Colour[RenderLayer.Everything],w,h,ss),w,h,composition,raw.FrameKey);
   foreach(var layer in RenderPassNames.Layers)
   {
    if(!settings.HasLayer(layer))continue;var image=frame.Layer(layer);var group=RenderPassNames.Group(layer);

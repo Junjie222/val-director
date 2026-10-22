@@ -247,7 +247,7 @@ sealed partial class GpuReplayViewport : Grid
   {
    // The render callback already box-reduced the supersampled frame during readback.
    var f=await request.Task.WaitAsync(cancellation);
-   if(f.Rgba16 is { } d){for(var i=3;i<d.Length;i+=4)d[i]=65535;return DeepFrame.Display(d,width,height);}
+   if(f.Rgba16 is { } d){for(var i=3;i<d.Length;i+=4)d[i]=65535;return DeepFrame.Display(FilmGrain.Apply(d,width,height,exportComposition!,frame.TimeMs),width,height);}
    var l=f.Linear!;for(var i=3;i<l.Length;i+=4)l[i]=1;return DeepFrame.SceneLinear(l,width,height);
   }
   catch{if(ReferenceEquals(requestedDeep,request))requestedDeep=null;throw;}
@@ -567,7 +567,7 @@ sealed partial class GpuReplayViewport : Grid
  {
   var deep=renderer.ResolveTraceDeep(job.Composition,job.Depth,job.TransparentSky);
   if(deep.Rgba16 is { } d)deep=DeepFrame.Display(DeepOverlays.Compose(d,job.Width,job.Height,job.Composition),job.Width,job.Height,deep.Transparent);
-  DeepOverlays.ScreenTint(deep,job.Frame);return deep;
+  DeepOverlays.ScreenTint(deep,job.Frame);return deep.Rgba16 is { } display?DeepFrame.Display(FilmGrain.Apply(display,job.Width,job.Height,job.Composition,job.Frame.TimeMs),job.Width,job.Height,deep.Transparent):deep;
  }
  void Fail(Exception error)
  {

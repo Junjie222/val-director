@@ -48,7 +48,7 @@ sealed partial class GpuReplayViewport
   GL.GetInteger(GetPName.FramebufferBinding,out var prior);
   try
   {
-   int w=job.Width*job.Supersample,h=job.Height*job.Supersample;var frame=job.Frame;var raw=new RasterPassRaw{Width=job.Width,Height=job.Height,Supersample=job.Supersample};var fp=job.FirstPerson&&frame.FirstPersonWeapon;
+   int w=job.Width*job.Supersample,h=job.Height*job.Supersample;var frame=job.Frame;var raw=new RasterPassRaw{Width=job.Width,Height=job.Height,Supersample=job.Supersample,FrameKey=frame.TimeMs};var fp=job.FirstPerson&&frame.FirstPersonWeapon;
    const int W=1<<GpuWorldRenderer.LayerWorld,P=1<<GpuWorldRenderer.LayerPlayers,F=1<<GpuWorldRenderer.LayerFirstPerson,V=1<<GpuWorldRenderer.LayerEffects;
    EnsureExportFramebuffer(w,h);
    foreach(var layer in RenderPassNames.Layers)
@@ -171,7 +171,7 @@ sealed partial class GpuReplayViewport
    if(everything)
    {
     var graded=CompositionProcessor.ApplyBgra(renderer.ResolveTrace(job.Composition),job.Width,job.Height,job.Composition);raw.Graded=graded;
-    var shown=(byte[])graded.Clone();AgentKitStates.ApplyBgra(shown,job.Width,job.Height,job.Frame);raw.Everything=shown;
+    var shown=(byte[])graded.Clone();AgentKitStates.ApplyBgra(shown,job.Width,job.Height,job.Frame);raw.Everything=CompositionProcessor.ApplyFilm(shown,job.Width,job.Height,job.Composition,job.Frame.TimeMs);
     raw.Aov=renderer.ReadTracePassAovs();raw.Samples=renderer.ReadTraceSampleCounts();raw.TraceMetrics=renderer.TraceMetrics;
     if(RenderPassNames.Layers.Any(l=>l is RenderLayer.Players or RenderLayer.FirstPerson or RenderLayer.Effects&&NeedsColour(s,l)))
     {

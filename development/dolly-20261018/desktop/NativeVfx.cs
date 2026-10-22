@@ -457,14 +457,14 @@ internal sealed partial class NativeVfx
  // InheritVelocityScale when bInheritVelocity, as UE4's ForceSpawn starts them before the receiver's spawn modules run. A generator
  // reports a spawn event per spawned particle and a death event per particle its lifetime kills (before deactivation), every
  // Frequency-th one when Frequency > 1. Locations pass between emitters in simulation space unconverted, as UE passes them (placed
- // through the owner transform for world space). Only the generator's own spawning reports (particles that events spawn report
- // nothing further), SpawnCount is rounded and collision events are not simulated (no scene collision). Seekable: the events of a
+ // through the owner transform for world space). Event-born generators report too, bounded to four generations as the Iso evaluator
+ // did; SpawnCount is rounded and collision events are not simulated (no scene collision). Seekable: the events of a
  // given age are recomputed from the generator's births.
- internal IEnumerable<(long Id,double SysTime,(Point3D Position,Vector3D Velocity) At)> EventSpawns(ParticleSystemData system,Emitter receiver,double age,int seed,double stopAge,int cap,Func<double,Point3D>? path,bool? ally,Func<double,Matrix3D>? frame)
+ internal IEnumerable<(long Id,double SysTime,(Point3D Position,Vector3D Velocity) At)> EventSpawns(ParticleSystemData system,Emitter receiver,double age,int seed,double stopAge,int cap,Func<double,Point3D>? path,bool? ally,Func<double,Matrix3D>? frame,int depth=0,double? since=null)
  {
-  var results=new List<(long,double,(Point3D,Vector3D))>();
+  var results=new List<(long,double,(Point3D,Vector3D))>();if(depth>3)return results;
   var modules=receiver.Modules.Where(m=>ModuleType(m)=="ParticleModuleEventReceiverSpawn").ToArray();if(modules.Length==0)return results;
-  var receiverLife=receiver.MaxLife>0?receiver.MaxLife:double.PositiveInfinity;
+  var receiverLife=receiver.MaxLife>0?receiver.MaxLife:double.PositiveInfinity;if(since is { } firstBirth)receiverLife=Math.Max(receiverLife,age-firstBirth);
   foreach(var g in system.Emitters)
   {
    if(ReferenceEquals(g,receiver)||g.Kind=="unsupported")continue;
@@ -480,14 +480,17 @@ internal sealed partial class NativeVfx
       var frequency=(int)Num(entry,"Frequency");var gLife=g.MaxLife>0?g.MaxLife:double.PositiveInfinity;
       // generator births whose events can still have live receiver particles (from activation when every Frequency-th one counts)
       var from=frequency>1||double.IsInfinity(receiverLife)||death&&double.IsInfinity(gLife)?0:Math.Max(0,age-receiverLife-(death?gLife:0));var gt=age-g.Delay;if(gt<0)continue;
-      var births=EmitterBirths(g,seed,gt,stopAge,gt-(from-g.Delay),4000,path,()=>false).Where(b=>b.Birth+g.Delay>=from-1e-9).OrderBy(b=>b.Birth).ThenBy(b=>b.Id).ToList();
+      var births=EmitterBirths(g,seed,gt,stopAge,gt-(from-g.Delay),4000,path,()=>false).Select(b=>(b.Id,b.Birth,b.LoopStart,At:((Point3D Position,Vector3D Velocity)?)null)).ToList();
+      foreach(var eventBirth in EventSpawns(system,g,age,seed,stopAge,cap,path,ally,frame,depth+1,from))
+      {var et=EmitterTimeAt(g,eventBirth.SysTime);births.Add((eventBirth.Id,et.Birth,et.LoopStart,eventBirth.At));}
+      births=births.Where(b=>b.Birth+g.Delay>=from-1e-9).OrderBy(b=>b.Birth).ThenBy(b=>b.Id).ToList();
       var events=new List<(long Id,double Time,Particle P,double Rel)>();
-      foreach(var (id,birth,loopStart) in births)
+      foreach(var (id,birth,loopStart,context) in births)
       {
-       var born=Spawned(system,g,null,seed,id,birth,loopStart,birth,stopAge,cap,path,ally,frame);if(born is null)continue;
+       var born=Spawned(system,g,null,seed,id,birth,loopStart,birth,stopAge,cap,path,ally,frame,context);if(born is null)continue;
        if(!death){events.Add((id,birth+g.Delay,born,0));continue;}
        if(double.IsPositiveInfinity(born.Life))continue;var dies=birth+born.Life;if(dies+g.Delay>age||dies+g.Delay>=stopAge)continue;
-       var dying=Spawned(system,g,null,seed,id,birth,loopStart,dies-1e-6,stopAge,cap,path,ally,frame);if(dying is not null)events.Add((id,dies+g.Delay,dying,1));
+       var dying=Spawned(system,g,null,seed,id,birth,loopStart,dies-1e-6,stopAge,cap,path,ally,frame,context);if(dying is not null)events.Add((id,dies+g.Delay,dying,1));
       }
       if(death)events=events.OrderBy(x=>x.Time).ThenBy(x=>x.Id).ToList();
       for(var k=0;k<events.Count;k++)
@@ -501,7 +504,13 @@ internal sealed partial class NativeVfx
        if(Bool(rp,"bUsePSysLocation"))at=receiver.LocalSpace||frame is null?new Point3D():frame(te).Transform(new Point3D());
        if(!receiver.LocalSpace&&frame is not null&&frame(te) is var f&&f.HasInverse){f.Invert();at=f.Transform(at);f.OffsetX=f.OffsetY=f.OffsetZ=0;v=f.Transform(v);}
        var inherit=Bool(rp,"bInheritVelocity")?V3(Dist(rp,"InheritVelocityScale",Bool(rp,"bUseParticleTime")?rel:et.Birth-et.LoopStart,R(71),3),new(1,1,1)):default;
-       for(var j=0;j<n&&j<64;j++)results.Add((8_000_000_000_000L+(long)g.Index*100_000_000_000L+gid*256+(death?128:0)+mi*64+j,te,(at,new Vector3D(v.X*inherit.X,v.Y*inherit.Y,v.Z*inherit.Z))));
+       for(var j=0;j<n&&j<64;j++)
+       {
+        // Preserve first-generation IDs; mix chained IDs into a bounded range so repeated multiplication cannot overflow.
+        var eventId=gid<8_000_000_000_000L?8_000_000_000_000L+(long)g.Index*100_000_000_000L+gid*256+(death?128:0)+mi*64+j:
+         9_000_000_000_000L+(long)(unchecked((ulong)gid*11400714819323198485UL^(ulong)(g.Index*4096+mi*128+j+(death?64:0)))%1_000_000_000_000UL);
+        results.Add((eventId,te,(at,new Vector3D(v.X*inherit.X,v.Y*inherit.Y,v.Z*inherit.Z))));
+       }
        if(results.Count>=cap)return results;
       }
      }
@@ -1060,7 +1069,7 @@ internal sealed partial class NativeVfx
    // audit: a "Column" scalar (Miks' IRIS_MeshFlipbook_MAT: Column 4, Rows 4) is the column count as well
    var flipbookColumns=(audit?Scalar(m,"Columns","Column"):Scalar(m,"Columns")) is > 1 and var fc?(int)Math.Round(fc):0;var flipbookRows=flipbookColumns>0&&Scalar(m,"Rows") is > 0 and var fr?(int)Math.Round(fr):0;
    var alphaRole=Field(m,"chain").ValueKind==JsonValueKind.Array&&m.GetProperty("chain").EnumerateArray().Any(c=>VertexAlphaRoles.Any(r=>Text(c,"path")?.EndsWith(r,StringComparison.Ordinal)==true));
-   if(surface is not null)surface=surface with{VertexColor=Switch("StaticMeshColor_aToggle",false),VertexAlpha=Switch("StaticMeshAlpha_aToggle",false)||alphaRole,Fades=Scalar(m,"FadeIn") is not null&&Scalar(m,"FadeOut") is not null,FlipColumns=flipbookColumns,FlipRows=flipbookRows,TintVector=tintVector,TintParameter=tintVector};
+   if(surface is not null)surface=surface with{VertexColor=Switch("StaticMeshColor_aToggle",false),VertexAlpha=Switch("StaticMeshAlpha_aToggle",false)||alphaRole,Fades=Scalar(m,"FadeIn") is not null&&Scalar(m,"FadeOut") is not null,FlipColumns=flipbookColumns,FlipRows=flipbookRows,TintVector=tintVector,TintParameter=tintVector??(Field(vectors,"TeamColor").ValueKind==JsonValueKind.Object?"TeamColor":null)};
    // audit: translucent shells with "Opacity Rim" parameters (Gekko's reclaim-orb bubble, Clove's decay bubble) take a per-vertex rim
    // opacity Multiply x (1 - |N.V|)^Power (inferred from the names: the graph's fresnel combination is not exported).
    if(audit&&surface is {Opaque:false}&&Scalar(m,"Opacity Rim Power") is > 0 and var rimPower&&Scalar(m,"Opacity Rim Multiply") is > 0 and var rimMultiply)surface=surface with{RimPower=rimPower,RimMultiply=rimMultiply,Key=surface.Key+"+rim"};
