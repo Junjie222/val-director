@@ -173,7 +173,7 @@ sealed class StudioWindow : Window
   flySpeed.ValueChanged+=(s,e)=>{if(updating)return;Keybinds.FlySpeedCmS=Math.Exp(e.NewValue);SyncSpeedText();};flySpeed.Focusable=false;Props.Row(navigation,"Fly speed",flySpeed);flySpeedText.Foreground=muted;flySpeedText.FontSize=10.5;flySpeedText.Margin=new(Props.LabelWidth,0,0,4);navigation.Children.Add(flySpeedText);
   followButton=Tool("Follow campath: off","On: the camera shows the campath at the playhead instead of your free camera ("+G(KeyAction.ResetToPath)+" turns it on, "+G(KeyAction.Stop)+" or flying turns it off)",()=>SetFollow(!followPath),null);followButton.Margin=new(Props.LabelWidth,2,0,4);navigation.Children.Add(followButton);
   // Smooth View (Player camera): presentation smoothing of the recorded view angles plus the true-aim crosshair.
-  var smoothBody=Props.Section(cameraPage,"Smooth View",true,"SmoothViewSection");
+  var smoothBody=Props.Section(cameraPage,"Smooth View",true,"SmoothViewSection",()=>string.IsNullOrWhiteSpace(smoothReadout.Text)?"Off":smoothReadout.Text);
   smoothToggle=Props.Toggle(smoothBody,"Smooth recorded view","SmoothViewEnabled",v=>{if(!updating)Act(()=>EditSmooth(x=>x.Enabled=v));},"Player camera and its renders: smooth the recorded view angles ("+G(KeyAction.ToggleSmoothView)+")");
   Props.Row(smoothBody,"Aim tightness",smoothTightness,"How closely the view follows the recorded aim: low floats, high stays close to the recording");smoothTightness.ValueChanged+=v=>{if(!updating)Act(()=>EditSmooth(x=>x.Tightness=v/100));};
   Props.Row(smoothBody,"Stabilization",smoothMix,"Blend from the recorded view (0%) to the fully smoothed view (100%)");smoothMix.ValueChanged+=v=>{if(!updating)Act(()=>EditSmooth(x=>x.Stabilization=v/100));};
@@ -311,6 +311,7 @@ sealed class StudioWindow : Window
  void TogglePovFeel()=>EditFeel(s=>s.With(PovFeelSettings.Enable,s.Enabled?0:1),FeelSettings.Enabled?"POV feel bypassed: the Player camera shows the native look.":"POV feel on.");
  // Burns the crosshair into an export frame at the true aim (Smooth View) or the centre; false when the aim is off-frame.
  bool DrawCrosshair(byte[] px,int w,int h,ReplayFrame frame){if(SmoothView.AimPixels(frame,w,h,SmoothSettings.TrueAimCrosshair) is not { } o)return false;CrosshairRaster.Draw(px,w,h,CrosshairStyle.ValorantDefault,o.X,o.Y);return true;}
+ bool DrawCrosshair(DeepFrame deep,ReplayFrame frame){if(SmoothView.AimPixels(frame,deep.Width,deep.Height,SmoothSettings.TrueAimCrosshair) is not { } o)return false;DeepOverlays.Crosshair(deep,CrosshairStyle.ValorantDefault,o.X,o.Y);return true;}
  void EditSmooth(Action<CineSmoothView> change)
  {
   if(rendering)return;var next=project.SmoothView?.Copy()??new CineSmoothView();change(next);SmoothViewSettings.Validate(next.Tightness,next.Stabilization,next.StrafeTilt);project.SmoothView=next;dirty=true;SyncSmooth();Refresh();
@@ -915,11 +916,11 @@ sealed class StudioWindow : Window
    var weapon=stillTab==1&&frame.FirstPersonWeapon;byte[] pixels;gpu.AuthoredCamera=!weapon&&stillTab==0;
    if(lookPreview is { } preview)await preview.CancelAndWaitAsync();
    PassFrame? stillPasses=null;
-   if(!RenderSettings.Passes.IsEmpty){progressOverlay.Report(0,1,RenderSettings.PathTraced?"Sample":"Frame",watch.Elapsed,null,null,0,0);stillPasses=await gpu.CapturePassesAsync(frame,w,h,RenderSettings.Passes,renderCts!.Token,weapon,RenderSettings.PathTraced?n=>Dispatcher.BeginInvoke(()=>progressOverlay.Report(n,spp,"Sample",watch.Elapsed,Remaining(watch.Elapsed,n,spp),null,0,0)):null);}
+   if(!RenderSettings.Passes.IsEmpty){progressOverlay.Report(0,1,RenderSettings.PathTraced?"Sample":"Frame",watch.Elapsed,null,null,0,0);stillPasses=await gpu.CapturePassesAsync(frame,w,h,RenderSettings.Passes,renderCts!.Token,weapon,RenderSettings.PathTraced?n=>Dispatcher.BeginInvoke(()=>progressOverlay.Report(n,spp,"Sample",watch.Elapsed,Remaining(watch.Elapsed,n,spp),null,0,0)):null,preserveExposure:info.Depth!=FrameDepth.Display8);}
    if(info.Depth!=FrameDepth.Display8)
    {
     Action<int>? sampled=RenderSettings.PathTraced?n=>Dispatcher.BeginInvoke(()=>progressOverlay.Report(n,spp,"Sample",watch.Elapsed,Remaining(watch.Elapsed,n,spp),null,0,0)):null;if(!RenderSettings.PathTraced)progressOverlay.Report(0,1,"Frame",watch.Elapsed,null,null,0,0);
-    var deep=await gpu.CaptureDeepFrameAsync(frame,w,h,info.Depth,renderCts!.Token,weapon,sampled,null,transparent);if(cross)DeepOverlays.Crosshair(deep,CrosshairStyle.ValorantDefault);
+    var deep=await gpu.CaptureDeepFrameAsync(frame,w,h,info.Depth,renderCts!.Token,weapon,sampled,null,transparent);if(cross)DrawCrosshair(deep,frame);
     Directory.CreateDirectory(RenderSettings.OutputFolder);var deepFile=Path.Combine(RenderSettings.OutputFolder,string.Create(System.Globalization.CultureInfo.InvariantCulture,$"MVM Still {stillTime/1000d:0.000}s {(stillTab==0?"Shot":"POV")} {RenderSettings.Qualities[RenderSettings.Quality].Label} {w}x{h}{(format==ExportFormat.Png16?" 16-bit":"")} {DateTime.Now:yyyyMMdd-HHmmss-fff}{info.Extension}"));
     var encoded=await Task.Run(()=>format==ExportFormat.Exr?OpenExr.Encode(deep.Linear!,w,h,ExrAttributes(stillTime,RenderSettings.PathTraced,deep.Transparent)):Png16.Encode(deep.Rgba16!,w,h,deep.Transparent));NativeStage.WriteAtomicFile(deepFile,s=>s.Write(encoded));
     if(cameraData)CameraDataExport.Write(RenderSettings.OutputFolder,Path.GetFileNameWithoutExtension(deepFile)+".",Path.GetFileNameWithoutExtension(deepFile),[new(0,stillTime,frame.Camera)],w,h,RenderSettings.FrameRate);
@@ -966,7 +967,7 @@ sealed class StudioWindow : Window
    {
     renderCts!.Token.ThrowIfCancellationRequested();var index=i;var t=times[i];var frame=authored?clip.SeekWorld(match,t) with{Camera=editor.PathPose(t)??freePose,FirstPersonWeapon=false}:PovFrame(who,t);
     Action<int>? sampled=traced?n=>Dispatcher.BeginInvoke(()=>progressOverlay.Hint=SampleHint(index,times.Length,n,Math.Max(1,samples),watch.Elapsed)):null;byte[] px;int pw=w,ph=h;
-    PassFrame? pf=null;if(passWriter is not null){pf=await gpu.CapturePassesAsync(frame,w,h,passes,renderCts.Token,!authored&&frame.FirstPersonWeapon,sampled,animation.Sample(settings,t));await passWriter.WriteFrameAsync(i,t,pf,EncodePng,renderCts.Token);}
+    PassFrame? pf=null;if(passWriter is not null){pf=await gpu.CapturePassesAsync(frame,w,h,passes,renderCts.Token,!authored&&frame.FirstPersonWeapon,sampled,animation.Sample(settings,t),preserveExposure:info.Depth!=FrameDepth.Display8);await passWriter.WriteFrameAsync(i,t,pf,EncodePng,renderCts.Token);}
     if(info.Depth==FrameDepth.Display8)
     {
      px=pf is not null?(byte[])pf.Layers[RenderLayer.Everything].Beauty!.Clone():await gpu.CaptureExportFrameAsync(frame,w,h,renderCts.Token,includeFirstPersonOverlay:!authored&&frame.FirstPersonWeapon,sampleProgress:sampled,composition:animation.Sample(settings,t));
@@ -976,7 +977,7 @@ sealed class StudioWindow : Window
     else
     {
      var deep=await gpu.CaptureDeepFrameAsync(frame,w,h,info.Depth,renderCts.Token,!authored&&frame.FirstPersonWeapon,sampled,animation.Sample(settings,t),transparent);
-     if(!authored&&withCrosshair&&frame.Pov!=PovKind.None)DeepOverlays.Crosshair(deep,CrosshairStyle.ValorantDefault);
+     if(!authored&&withCrosshair&&frame.Pov!=PovKind.None)DrawCrosshair(deep,frame);
      if(encoder is not null)await encoder.WriteFrameAsync(deep.Rgba16!,renderCts.Token);
      else{var file=Path.Combine(output,$"frame-{i:0000}{info.Extension}");var bytes=await Task.Run(()=>format==ExportFormat.Exr?OpenExr.Encode(deep.Linear!,w,h,ExrAttributes(t,traced,deep.Transparent)):Png16.Encode(deep.Rgba16!,w,h,deep.Transparent),renderCts.Token);NativeStage.WriteAtomicFile(file,s=>s.Write(bytes));}
      (px,pw,ph)=deep.PreviewBgra();
@@ -1019,7 +1020,7 @@ sealed class StudioWindow : Window
    if(lookPreview is { } preview)await preview.CancelAndWaitAsync();
    Directory.CreateDirectory(RenderSettings.OutputFolder);gpu.AuthoredCamera=true;gpu.BeginExposureSequence(1d/fps);
    var folder=await editor.ExportAsync(this,RenderSettings.OutputFolder,fps,(d,total)=>{done=d;progressOverlay.Report(d,total,"Frame",watch.Elapsed,Remaining(watch.Elapsed,d,total),last,w,h);},renderCts!.Token,
-    async f=>{var px=await gpu.CaptureExportFrameAsync(f with{FirstPersonWeapon=false},w,h,renderCts!.Token,includeFirstPersonOverlay:false,traced?n=>Dispatcher.BeginInvoke(()=>progressOverlay.Hint=SampleHint(done,frames,n,spp,watch.Elapsed)):null);last=px;return px;},CampathInfo(keys[0].TimeMs,keys[^1].TimeMs));
+    async f=>{var px=await gpu.CaptureExportFrameAsync(f with{FirstPersonWeapon=false},w,h,renderCts!.Token,includeFirstPersonOverlay:false,traced?n=>Dispatcher.BeginInvoke(()=>progressOverlay.Hint=SampleHint(done,frames,n,spp,watch.Elapsed)):null);last=px;return px;},CampathInfo(keys[0].TimeMs,keys[^1].TimeMs) with{SceneObjects=RenderSettings.Composition.Objects,SceneKeys=RenderSettings.Composition.Objects is {Count:>0}?sceneKeys.Export():null});
    LastRenderPath=folder;EndRender($"Campath rendered in {Format(watch.Elapsed)}: {folder}",true,true);if(RenderSettings.OpenFolderWhenDone)OpenFolder(folder);return folder;
   }
   catch(OperationCanceledException){gpu.CancelTrace();LastRenderPath=editor.LastExportFolder;EndRender("Render cancelled. Finished frames are kept.",false,editor.LastExportFolder is not null);return null;}

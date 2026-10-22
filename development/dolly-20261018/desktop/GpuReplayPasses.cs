@@ -18,24 +18,31 @@ sealed partial class GpuReplayViewport
  RasterPassJob? requestedPasses;
  int passFramebuffer,passData,passDepth,passWidth,passHeight;
  // The export frame's draw sequence (also the Everything beauty of a pass render).
- void DrawExportScene(ReplayFrame frame,int w,int h,CompositionSettings? composition,bool firstPerson,Model3D? viewmodel,double viewmodelFov,bool inspection)
+ void DrawExportScene(ReplayFrame frame,int w,int h,CompositionSettings? composition,bool firstPerson,Model3D? viewmodel,double viewmodelFov,bool inspection,int supersample)
  {
   renderer.Draw(frame,w,h,composition);
   renderer.DrawShotEffects(frame);renderer.DrawNativeVfx(frame);
-  if(firstPerson&&(frame.FirstPersonWeapon||inspection))renderer.DrawViewmodel(viewmodel,viewmodelFov,w,h,frame.Camera);
+  var settings=composition??RenderSettings.CompositionAt(frame.TimeMs);var sun=renderer.ProbeWorldSun(frame.Camera,settings,w,h);LastExportWorldSun=sun;
+  if(firstPerson&&(frame.FirstPersonWeapon||inspection)&&renderer.DrawViewmodel(viewmodel,viewmodelFov,w,h,frame.Camera))sun=renderer.SunPastViewmodel(sun,w,h);LastExportSun=sun;
   if(firstPerson&&frame.FirstPersonWeapon&&!inspection)renderer.DrawPovShotEffects(frame,viewmodelFov,w,h,viewmodel);
   if(firstPerson&&frame.FirstPersonWeapon&&!inspection)renderer.DrawPovHandVfx(frame,viewmodelFov,w,h,viewmodel);
   if(firstPerson&&!inspection)renderer.DrawPovNativeVfx(frame,w,h);
-  renderer.ApplyComposition(w,h,composition);renderer.DrawScreenEffects(frame,w,h);
+  renderer.ApplyComposition(w,h,settings,new LookFrame(frame.TimeMs,null,sun),null,grid=>ExportExposure(AutoExposureMath.TargetEv(AutoExposureMath.MeteredLog2(grid),settings.AutoExposureCompensation),settings),supersample);LastExportExposureEv=settings.AutoExposure?renderer.LastAutoExposureEv:null;renderer.DrawScreenEffects(frame,w,h);
  }
  internal static bool NeedsColour(RenderPassSettings s,RenderLayer layer)=>s.Has(layer,RenderPass.Beauty)||layer is not (RenderLayer.Everything or RenderLayer.World)&&s.Has(layer,RenderPass.Matte);
  internal static bool NeedsData(RenderPassSettings s,RenderLayer layer)=>s.Has(layer,RenderPass.Depth)||s.Has(layer,RenderPass.Normal)||layer is RenderLayer.Everything or RenderLayer.World&&s.Has(layer,RenderPass.Matte);
  // One frame of every requested pass. The Everything beauty is always produced: it is the ordinary export frame.
- internal async Task<PassFrame> CapturePassesAsync(ReplayFrame frame,int width,int height,RenderPassSettings settings,CancellationToken cancellation,bool? includeFirstPersonOverlay=null,Action<int>? sampleProgress=null,CompositionSettings? composition=null)
+ internal async Task<PassFrame> CapturePassesAsync(ReplayFrame frame,int width,int height,RenderPassSettings settings,CancellationToken cancellation,bool? includeFirstPersonOverlay=null,Action<int>? sampleProgress=null,CompositionSettings? composition=null,bool preserveExposure=false)
+ {
+  var state=exportExposure;var before=state?.Current;
+  try{return await CapturePassesCoreAsync(frame,width,height,settings,cancellation,includeFirstPersonOverlay,sampleProgress,composition);}
+  finally{if(preserveExposure)state?.Restore(before);}
+ }
+ async Task<PassFrame> CapturePassesCoreAsync(ReplayFrame frame,int width,int height,RenderPassSettings settings,CancellationToken cancellation,bool? includeFirstPersonOverlay,Action<int>? sampleProgress,CompositionSettings? composition)
  {
   if(!profileGpuViewmodel||stopped||failed)throw new InvalidOperationException("Render passes need a live GPU preview with MVM_PROFILE_GPU_VIEWMODEL=1.");
   if(width is <320 or >4096||height is <240 or >2160)throw new ArgumentOutOfRangeException(nameof(width),"Unsupported export dimensions.");
-  settings.Validate();cancellation.ThrowIfCancellationRequested();var look=(composition??RenderSettings.Composition) with{};look.Validate();var firstPerson=includeFirstPersonOverlay??!authoredCamera;
+  settings.Validate();cancellation.ThrowIfCancellationRequested();var look=(composition??RenderSettings.CompositionAt(frame.TimeMs)) with{};look.Validate();var firstPerson=includeFirstPersonOverlay??!authoredCamera;
   if(PathTraceExports)return await CaptureTracedPassesAsync(frame,width,height,ExportSamples,settings,look,firstPerson,sampleProgress,cancellation);
   if(requestedExport is not null||requestedPasses is not null)throw new InvalidOperationException("A GPU export frame is already pending.");
   SetReplayFrame(frame);if(failed)throw new InvalidOperationException("GPU replay pose sampling failed.");
@@ -59,8 +66,8 @@ sealed partial class GpuReplayViewport
     {
      switch(layer)
      {
-      case RenderLayer.Everything:renderer.ActiveLayerMask=null;DrawExportScene(frame,w,h,job.Composition,job.FirstPerson,job.Viewmodel,job.ViewmodelFov,false);break;
-      case RenderLayer.World:renderer.ActiveLayerMask=new(W);renderer.Draw(frame,w,h,job.Composition);renderer.ApplyComposition(w,h,job.Composition);break;
+      case RenderLayer.Everything:renderer.ActiveLayerMask=null;DrawExportScene(frame,w,h,job.Composition,job.FirstPerson,job.Viewmodel,job.ViewmodelFov,false,job.Supersample);break;
+      case RenderLayer.World:renderer.ActiveLayerMask=new(W);renderer.Draw(frame,w,h,job.Composition);renderer.ApplyComposition(w,h,job.Composition,new LookFrame(frame.TimeMs,LastExportExposureEv,renderer.ProbeWorldSun(frame.Camera,job.Composition,w,h)),supersample:job.Supersample);break;
       case RenderLayer.Players:renderer.ActiveLayerMask=new(P,W,LayerAlpha:true);renderer.Draw(frame,w,h,job.Composition);break;
       case RenderLayer.FirstPerson:renderer.ActiveLayerMask=new(F,LayerAlpha:true);renderer.Draw(frame,w,h,job.Composition);if(fp)renderer.DrawViewmodel(job.Viewmodel,job.ViewmodelFov,w,h,frame.Camera);break;
       default:
@@ -131,7 +138,7 @@ sealed partial class GpuReplayViewport
  sealed class TracedPassJob(ReplayFrame frame,int width,int height,int samples,Action<int>? progress,CompositionSettings composition,RenderPassSettings settings,Model3D? model,double modelFov)
  {
   public ReplayFrame Frame=>frame;public int Width=>width;public int Height=>height;public int Samples=>samples;public Action<int>? Progress=>progress;public CompositionSettings Composition=>composition;public RenderPassSettings Settings=>settings;
-  public Model3D? Model=>model;public double ModelFov=>modelFov;public int Phase;public bool Started;
+  public Model3D? Model=>model;public double ModelFov=>modelFov;public int Phase;public bool Started;public LookFrame Look=LookFrame.None;
   public readonly TracedPassRaw Raw=new(){Width=width,Height=height};
   public TaskCompletionSource<TracedPassRaw> Result {get;}=new(TaskCreationOptions.RunContinuationsAsynchronously);
  }
@@ -170,17 +177,17 @@ sealed partial class GpuReplayViewport
    var raw=job.Raw;var s=job.Settings;
    if(everything)
    {
-    var graded=CompositionProcessor.ApplyBgra(renderer.ResolveTrace(job.Composition),job.Width,job.Height,job.Composition);raw.Graded=graded;
+    var resolved=renderer.ResolveTrace(job.Composition);job.Look=TracedLook(job.Frame,job.Composition,resolved,job.Width,job.Height,false);var graded=CompositionProcessor.ApplyBgra(resolved,job.Width,job.Height,job.Composition,job.Look);raw.Graded=graded;
     var shown=(byte[])graded.Clone();AgentKitStates.ApplyBgra(shown,job.Width,job.Height,job.Frame);raw.Everything=CompositionProcessor.ApplyFilm(shown,job.Width,job.Height,job.Composition,job.Frame.TimeMs);
     raw.Aov=renderer.ReadTracePassAovs();raw.Samples=renderer.ReadTraceSampleCounts();raw.TraceMetrics=renderer.TraceMetrics;
     if(RenderPassNames.Layers.Any(l=>l is RenderLayer.Players or RenderLayer.FirstPerson or RenderLayer.Effects&&NeedsColour(s,l)))
     {
-     raw.NoEffects=CompositionProcessor.ApplyBgra(renderer.ResolveTraceWithout(raw.Aov,true,false,job.Composition),job.Width,job.Height,job.Composition);
-     raw.NoAdditive=CompositionProcessor.ApplyBgra(renderer.ResolveTraceWithout(raw.Aov,true,true,job.Composition),job.Width,job.Height,job.Composition);
+     raw.NoEffects=CompositionProcessor.ApplyBgra(renderer.ResolveTraceWithout(raw.Aov,true,false,job.Composition),job.Width,job.Height,job.Composition,job.Look);
+     raw.NoAdditive=CompositionProcessor.ApplyBgra(renderer.ResolveTraceWithout(raw.Aov,true,true,job.Composition),job.Width,job.Height,job.Composition,job.Look);
     }
     if(s.HasLayer(RenderLayer.World)){job.Phase=1;job.Started=false;Dispatcher.BeginInvoke(new Action(Invalidate),System.Windows.Threading.DispatcherPriority.Background);return;}
    }
-   else{raw.World=CompositionProcessor.ApplyBgra(renderer.ResolveTrace(job.Composition),job.Width,job.Height,job.Composition);raw.WorldAov=renderer.ReadTracePassAovs();raw.WorldSamples=renderer.ReadTraceSampleCounts();}
+   else{raw.World=CompositionProcessor.ApplyBgra(renderer.ResolveTrace(job.Composition),job.Width,job.Height,job.Composition,job.Look);raw.WorldAov=renderer.ReadTracePassAovs();raw.WorldSamples=renderer.ReadTraceSampleCounts();}
    tracePasses=null;renderer.EndTracePasses();job.Result.TrySetResult(raw);Dispatcher.BeginInvoke(new Action(Invalidate),System.Windows.Threading.DispatcherPriority.Background);
   }
   catch(Exception error){tracePasses=null;renderer.EndTracePasses();job.Result.TrySetException(error);}

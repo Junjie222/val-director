@@ -73,6 +73,22 @@ static class AbilityPovVerification
    stats["Coverage"]=new{visible,selected,releaseChecks,released};
    Require(visible>60&&selected==visible,"Every recorded interval of a staged class selects its native viewmodel while the owner is watched alive ("+selected+"/"+visible+")");
    Require(releaseChecks>30&&released==releaseChecks,"The viewmodel is released after every recorded unequip ("+released+"/"+releaseChecks+")");
+   // Recorded Sova charge: equipment socket particles must survive the presentation wrapper, like the mesh and arm bones.
+   var handFrame=At(0,44322);var handModel=GeneralPovWeapon.Sample(handFrame)!;var nativeHands=NativeVfxScene.Hands(handFrame,handModel);
+   Require(nativeHands.Count>0,"The recorded Sova charge fixture contains native equipment hand particles");
+   foreach(var (name,transform) in new[]{("left",VmTransform.Mirror),("offset",VmTransform.Translate(new System.Windows.Media.Media3D.Vector3D(3,4,2)))})
+   {
+    var felt=handFrame with{Feel=new(transform,null,1,WeaponClass.Ability,new())};var shown=PovFeelModels.For(felt,handModel)!;
+    var attached=NativeVfxScene.Hands(felt,shown);stats["HandWrapper-"+name]=new{Native=nativeHands.Count,Wrapped=attached.Count};
+    Require(attached.Count==nativeHands.Count,"Equipment hand particle sockets survive the "+name+" POV model wrapper");
+    static System.Windows.Media.Media3D.Point3D Center(IReadOnlyList<NativeVfxScene.Part> parts){double x=0,y=0,z=0;var n=0;foreach(var part in parts)for(var i=0;i<part.Vertices.Length;i+=12){x+=part.Vertices[i];y+=part.Vertices[i+1];z+=part.Vertices[i+2];n++;}return new(x/n,y/n,z/n);}
+    Require((Center(attached)-transform.Apply(Center(nativeHands))).Length<.01,"Equipment hand sockets follow the "+name+" transform in centimetres with the UE/viewmodel handedness preserved");
+    var on=await w.Gpu.CaptureExportFrameAsync(felt,Width,Height,CancellationToken.None,true,composition:Neutral);byte[] off;
+    Environment.SetEnvironmentVariable("MVM_ABILITY_POV_FX_OFF","1");try{off=await w.Gpu.CaptureExportFrameAsync(felt,Width,Height,CancellationToken.None,true,composition:Neutral);}finally{Environment.SetEnvironmentVariable("MVM_ABILITY_POV_FX_OFF",null);}
+    var delta=Changed(on,off);stats["HandWrapperPixels-"+name]=delta;Save(Bitmap(on,Width,Height),Path.Combine(root,"hand-wrapper-"+name+".png"));
+    Require(delta>1000,"The "+name+" POV export visibly retains its attached equipment hand effects ("+delta+" pixels)");
+   }
+   if(Environment.GetEnvironmentVariable("MVM_ABILITY_WRAPPER_ONLY")=="1"){passed=true;return;}
    var handOmitted=0;
    async Task<(byte[] Pixels,ReplayFrame Frame,PovRigAnimation.PoseInfo? Pose,int Hands)> Capture(int player,long time,string? off)
    {

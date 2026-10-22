@@ -88,8 +88,8 @@ sealed partial class GpuWorldRenderer
   if(mode==2&&buff is not null){SetScreenBuff(buff,material.FxMaterial!);return;}
   if(mode==6&&trail is not null){SetTrail(trail,material.FxMaterial!);return;}
   // HDR coverage (GpuNativeVfx.HdrCoverage): the shader premultiplies and writes the coverage as alpha. Translucent parts draw over the
-  // scene x (1 - coverage), additive parts are screened over it (src x (1 - dst) + dst).
-  if(mode==FxHdrCoverage){Blend(material.NativeAdditive?BlendingFactor.OneMinusDstColor:BlendingFactor.One,material.NativeAdditive?BlendingFactor.One:BlendingFactor.OneMinusSrcAlpha);lastNativeAdditive=null;return;}
+  // scene x (1 - coverage), additive parts are screened over it (src x (1 - dst) + dst). Scene-linear output uses native opacity and additive radiance.
+  if(mode==FxHdrCoverage){Blend(material.NativeAdditive&&!HdrOutput?BlendingFactor.OneMinusDstColor:BlendingFactor.One,material.NativeAdditive?BlendingFactor.One:BlendingFactor.OneMinusSrcAlpha);lastNativeAdditive=null;return;}
   if(mode!=1)return;var p=DismissFxForRender()!;
   if(fxDetailTexture==0&&p.DetailFile is { } file&&File.Exists(file))
   {

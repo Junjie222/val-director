@@ -63,7 +63,8 @@ internal sealed partial class NativeVfx
  readonly string directory;readonly JsonDocument document;
  static readonly object gate=new();static NativeVfx? bundled;
  internal static NativeVfx LoadBundled(){lock(gate)return bundled??=new(DataDirectory);}
- internal IReadOnlyList<RecordedEffect> RecordedEffects {get;private set;}=[];readonly Dictionary<string,JsonElement> componentClasses=new(StringComparer.Ordinal);
+ IReadOnlyList<RecordedEffect> recordedEffects=[];
+ internal IReadOnlyList<RecordedEffect> RecordedEffects=>ReplayPacks.Active.ReplaySha256==ReplayClip.ExpectedReplaySha256?recordedEffects:[];readonly Dictionary<string,JsonElement> componentClasses=new(StringComparer.Ordinal);
  // Class default properties of an FXC component class (bundle component_classes, e.g. Comp_FXC_HUD_Particle), when exported.
  internal JsonElement? ComponentClass(string path)=>componentClasses.TryGetValue(path,out var c)?c:null;
  // Skeleton sockets (bundle skeleton_sockets: SkeletalMeshSocket exports of the listed skeletons): parent bone and the relative
@@ -122,7 +123,7 @@ internal sealed partial class NativeVfx
    var listed=Field(manifest.RootElement,"files").ValueKind==JsonValueKind.Array&&manifest.RootElement.GetProperty("files").EnumerateArray().Any(f=>Text(f,"file")=="recorded-effects.json"&&Text(f,"sha256")==effectsHash);
    if(!listed||Convert.ToHexString(SHA256.HashData(effectBytes)).ToLowerInvariant()!=effectsHash)throw new InvalidDataException("Native VFX recorded effects changed after packaging.");
    using var effects=JsonDocument.Parse(effectBytes);var er=effects.RootElement;if(Text(er,"schema")!="mvm-iso-ult-effects-1"||Text(er,"source_replay_sha256")!=ReplayClip.ExpectedReplaySha256)throw new InvalidDataException("Native VFX recorded effects identity changed.");
-   RecordedEffects=er.GetProperty("recorded_effects").EnumerateArray().Select(x=>{var l=Field(x,"location_ue");Point3D? loc=l.ValueKind==JsonValueKind.Array&&l.GetArrayLength()==3&&l.EnumerateArray().All(v=>v.ValueKind==JsonValueKind.Number)?new(l[0].GetDouble(),l[1].GetDouble(),l[2].GetDouble()):null;
+   recordedEffects=er.GetProperty("recorded_effects").EnumerateArray().Select(x=>{var l=Field(x,"location_ue");Point3D? loc=l.ValueKind==JsonValueKind.Array&&l.GetArrayLength()==3&&l.EnumerateArray().All(v=>v.ValueKind==JsonValueKind.Number)?new(l[0].GetDouble(),l[1].GetDouble(),l[2].GetDouble()):null;
     long? Long(string n)=>Field(x,n).ValueKind==JsonValueKind.Number?x.GetProperty(n).GetInt64():null;double? Dbl(string n)=>Field(x,n).ValueKind==JsonValueKind.Number?x.GetProperty(n).GetDouble():null;
     return new RecordedEffect(x.GetProperty("t_ms").GetInt64(),x.GetProperty("character_guid").GetInt32(),x.GetProperty("player").GetInt32(),Text(x,"kind")??"",(int?)Long("effect_id"),Text(x,"container_path"),Text(x,"path_basis")??"",Long("stop_ms"),Dbl("timed_state_duration"),Dbl("buff_duration"),(int?)Long("ctx"),loc,Num(Field(x,"rotation_ue"),"yaw"));}).ToArray();
    RecordedEffectsSha256=effectsHash;

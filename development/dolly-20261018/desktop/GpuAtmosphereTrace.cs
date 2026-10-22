@@ -53,7 +53,7 @@ vec3 atmSplashes(vec3 o,vec3 d,float tmax){
  return total;}
 """;
  static string TraceShaderSource=>TraceShader.Replace("ATMOSPHERE_COMMON",AtmosphereGlsl+ObjectLightGlsl).Replace("ATMOSPHERE_TRACE",AtmosphereTraceGlsl);
- bool traceAtmosphereSky;float traceAtmosphereNight;
+ bool traceAtmosphereSky,traceAtmosphereEffects=true;float traceAtmosphereNight;
  // Night in the tracer: the map lamps become explicit lights on lightmapped surfaces too (shadowed, with specular), replacing the bake's
  // lamp share as Night rises. They need lamp lists that reach as far as each lamp does (capped at 30 m like the raster lamp grid); the
  // daytime lists keep their earlier contents, so day frames are unchanged.
@@ -92,7 +92,8 @@ vec3 atmSplashes(vec3 o,vec3 d,float tmax){
   if(a.Wet||a.RainOn)EnsureCoverMap(frame.Camera);if(a.Night>0)EnsureLampGrid();GL.UseProgram(p);
   var pixel=2*Math.Tan(frame.Camera.Fov*Math.PI/360)/Math.Max(1,traceW);SetAtmosphereUniforms(p,a,pixel,true);traceAtmosphereSky=a.Sky;traceAtmosphereNight=a.Night;
   int L(string n)=>AtmLoc(p,n);GL.Uniform1(L("uAtmWorldTris"),worldTris);GL.Uniform1(L("uAtmWetOn"),a.Active?1:0);GL.Uniform1(L("uAtmNight"),a.Night);
-  if(a.RainOn&&a.Rain>0)
+  // Rain and splashes belong to Effects; wet film, sky, clouds and lightning remain part of the World treatment.
+  if(traceAtmosphereEffects&&a.RainOn&&a.Rain>0)
   {
    var cell=AtmosphereRain.CellCm(a.Rain);var half=AtmosphereRain.Half;var w=AtmosphereRain.Lattice(a,cell,frame.Camera,frame.TimeMs);
    GL.Uniform3(L("uRainBase"),w.Base.X,w.Base.Y,w.Base.Z);GL.Uniform3(L("uRainMove"),w.Move.X,w.Move.Y,w.Move.Z);GL.Uniform3(L("uRainDims"),w.Dims.X,w.Dims.Y,w.Dims.Z);GL.Uniform3(L("uRainFrac"),(float)w.Frac.X,(float)w.Frac.Y,(float)w.Frac.Z);

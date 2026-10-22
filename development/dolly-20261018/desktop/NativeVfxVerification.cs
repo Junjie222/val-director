@@ -49,6 +49,16 @@ static partial class NativeVfxVerification
    }
    actors.Add(new{o.ActorGuid,o.ClassPath,o.Kind,o.StartMs,o.EndMsExclusive,Resolved=actor is not null,Components=comps});
   }
+  var legacyHud=new List<object>();
+  foreach(var e in data.EquipmentIntervals.Where(e=>e.ClassName=="Ability_Vampire_E_Escape"&&timeMs>=e.StartMs&&timeMs<e.EndMsExclusive+3000))
+  {
+   if(vfx.ActorFor("/Game/Characters/Vampire/S0/Ability_E/FXC_Vampire_E_Escape_Active") is not { } fxc)continue;var age=(timeMs-e.StartMs)/1000d;var stop=(e.EndMsExclusive-e.StartMs)/1000d;
+   foreach(var h in fxc.HudParticles)
+   {
+    var system=vfx.System(h.Particle);
+    legacyHud.Add(new{e.Player,h.Component,h.Particle,h.Offset,h.Socket,h.Camera,Found=system is not null,Disabled=system?.Disabled,Emitters=system?.Emitters.Select(x=>{var live=vfx.Evaluate(new(system.Path,[x],0),age,7,stop);return new{x.Name,x.Kind,x.Duration,x.Delay,x.MaxLife,x.Material,Surface=vfx.SurfaceFor(x.Material)?.TextureParameter,x.Mesh,Live=live.Count,Alpha=live.Select(q=>q.A).DefaultIfEmpty().Max(),Size=live.Select(q=>q.Size.X).DefaultIfEmpty().Max()};}).ToArray()});
+   }
+  }
   // owner effect containers on recorded ability windows (Reyna's kit), with each template's live particles per emitter
   var match=MatchData.LoadBundled();var kit=AgentKitStates.All().Where(w=>timeMs>=w.StartMs-3000&&timeMs<w.EndMs+3000).Select(w=>new{w.Player,w.Kind,w.StartMs,w.EndMs,w.Recorded,w.Variant,w.Basis,Orb=w.Orb?.ActorGuid,OrbSpawnMs=w.Orb?.StartMs,OrbCloseMs=w.Orb?.EndMsExclusive,OrbCm=w.Orb?.LocationCm}).ToArray();
   var owner=NativeVfxScene.OwnerEffectsAt(vfx,timeMs).Select(x=>new{x.Effect.Player,x.Effect.Container,x.Effect.StartMs,x.Effect.StopMs,x.Effect.Anchor,Orb=x.Effect.Orb?.ActorGuid,x.Effect.Basis,x.Age,x.Stop,Tail=NativeVfxScene.TailOf(x.Actor),Templates=x.Actor.Templates,
@@ -71,7 +81,7 @@ static partial class NativeVfxVerification
   // native-space bounds per source, and the Iso participants' recorded roots (native, capsule centre) for placement review
   object Bounds(IEnumerable<NativeVfxScene.Part> g){var v=g.SelectMany(x=>Enumerable.Range(0,x.Vertices.Length/12).Select(i=>(X:x.Vertices[i*12],Y:x.Vertices[i*12+1],Z:x.Vertices[i*12+2]))).ToArray();return v.Length==0?new{Min=Array.Empty<double>(),Max=Array.Empty<double>()}:new{Min=new double[]{v.Min(q=>q.X),v.Min(q=>q.Y),v.Min(q=>q.Z)},Max=new double[]{v.Max(q=>q.X),v.Max(q=>q.Y),v.Max(q=>q.Z)}};}
   var roots=NativeVfxScene.IsoUlt(vfx,data,match) is { } u2?new[]{u2.Caster,u2.Victim}.Select(pl=>new{Player=pl,Sample=match.Sample(pl,timeMs)}).ToArray():null;
-  File.WriteAllText(file,JsonSerializer.Serialize(new{TimeMs=timeMs,Parts=parts.Count,Sources=parts.GroupBy(p=>p.Source).Select(g=>new{Source=g.Key,Count=g.Count(),Kinds=g.Select(x=>x.Kind).Distinct().ToArray(),First=g.SelectMany(x=>x.Vertices.Take(3)).ToArray(),Bounds=Bounds(g),MaxEmission=g.Max(x=>Math.Max(x.Emission.X,Math.Max(x.Emission.Y,x.Emission.Z))),Emission=g.Select(x=>new[]{x.Emission.X,x.Emission.Y,x.Emission.Z}).First(),MaxAlpha=g.Max(x=>x.Alpha),Blend=g.First().Surface.Blend,g.First().Surface.TextureParameter,FirstVertices=g.First().Vertices}).ToArray(),Notes=notes,Kit=kit,OwnerEffects=owner,Reynas=bones,Pov=pov,Iso=iso,IsoRoots=roots,Smokes=NativeVfxScene.SmokeReport(timeMs),Actors=actors},new JsonSerializerOptions{WriteIndented=true,NumberHandling=System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals}));
+  File.WriteAllText(file,JsonSerializer.Serialize(new{TimeMs=timeMs,Parts=parts.Count,Sources=parts.GroupBy(p=>p.Source).Select(g=>new{Source=g.Key,Count=g.Count(),Kinds=g.Select(x=>x.Kind).Distinct().ToArray(),First=g.SelectMany(x=>x.Vertices.Take(3)).ToArray(),Bounds=Bounds(g),MaxEmission=g.Max(x=>Math.Max(x.Emission.X,Math.Max(x.Emission.Y,x.Emission.Z))),Emission=g.Select(x=>new[]{x.Emission.X,x.Emission.Y,x.Emission.Z}).First(),MaxAlpha=g.Max(x=>x.Alpha),Blend=g.First().Surface.Blend,g.First().Surface.TextureParameter,FirstVertices=g.First().Vertices}).ToArray(),Notes=notes,Hud=legacyHud,Kit=kit,OwnerEffects=owner,Reynas=bones,Pov=pov,Iso=iso,IsoRoots=roots,Smokes=NativeVfxScene.SmokeReport(timeMs),Actors=actors},new JsonSerializerOptions{WriteIndented=true,NumberHandling=System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals}));
  }
  // --capture-native-gallery <new-dir>: one same-style frame per recorded ability actor class (longest-lived instance; a chase camera beside
  // projectiles, an elevated three-quarter view of world actors), raster and traced, plus gallery.json naming each class's agent,
@@ -310,6 +320,23 @@ static partial class NativeVfxVerification
     NativeVfxScene.CheckParts=extra;Environment.SetEnvironmentVariable("MVM_VFX_HDR_COVERAGE_OFF",coverage?null:"1");Environment.SetEnvironmentVariable("MVM_VFX_HDR_COVERAGE_ALL",all?"1":null);Environment.SetEnvironmentVariable("MVM_REYNA_KIT_VFX_OFF","1");
     try{await Settle();var c=await w.Gpu.CaptureGpuPixelsAsync();return(c.Pixels,c.Width,c.Height);}finally{NativeVfxScene.CheckParts=null;Environment.SetEnvironmentVariable("MVM_VFX_HDR_COVERAGE_OFF",null);Environment.SetEnvironmentVariable("MVM_VFX_HDR_COVERAGE_ALL",null);Environment.SetEnvironmentVariable("MVM_REYNA_KIT_VFX_OFF",null);}
    }
+   async Task<float[]> Linear(NativeVfxScene.Part[] parts)
+   {
+    NativeVfxScene.CheckParts=_=>parts;Environment.SetEnvironmentVariable("MVM_REYNA_KIT_VFX_OFF","1");
+    try{return (await w.Gpu.CaptureDeepFrameAsync(w.Current!,640,360,FrameDepth.SceneLinear,CancellationToken.None,false)).Linear!;}
+    finally{NativeVfxScene.CheckParts=null;Environment.SetEnvironmentVariable("MVM_REYNA_KIT_VFX_OFF",null);}
+   }
+   var backPart=Quad(0,4,4,4,1,32,6);var frontPart=Quad(0,40,9,80,1,30,6);
+   var backLinear=await Linear([backPart]);var sourceLinear=await Linear([frontPart]);
+   foreach(var additive in new[]{false,true})
+   {
+    var actual=await Linear([backPart,frontPart with{Alpha=.2f,Additive=additive}]);double error=0,maxRelative=0;var n=0;
+    // Scene-linear raster output uses RGBA16f. Bound each channel by one half-float relative ULP rather than a fixed absolute
+    // tolerance that rejects valid rounding above white (the unfixed blend loses 3.2 radiance, far outside this bound).
+    for(var y=170;y<190;y++)for(var x=310;x<330;x++)for(var c=0;c<3;c++){var i=(y*640+x)*4+c;var expected=sourceLinear[i]*.2f+backLinear[i]*(additive?1:.8f);var delta=Math.Abs(actual[i]-expected);error+=delta;maxRelative=Math.Max(maxRelative,delta/Math.Max(1,Math.Abs(expected)));n++;}
+    error/=n;stats["HdrCoverageLinear-"+additive]=new{MeanAbsoluteError=error,MaximumRelativeError=maxRelative,RelativeHalfUlp=1d/1024,Channels=n,CenterChannels=Enumerable.Range(0,3).Select(c=>{var i=(180*640+320)*4+c;var expected=sourceLinear[i]*.2f+backLinear[i]*(additive?1:.8f);return new{Actual=actual[i],Expected=expected,AbsoluteBound=Math.Max(1,Math.Abs(expected))/1024};}).ToArray()};
+    Require(maxRelative<=1d/1024,"Scene-linear "+(additive?"additive":"translucent")+" HDR particles preserve radiance and native opacity over a backdrop above display white");
+   }
    static int Brighter(byte[] a,byte[] b){var n=0;for(var i=0;i<a.Length;i+=4)if(a[i]+a[i+1]+a[i+2]-b[i]-b[i+1]-b[i+2]>=60)n++;return n;}
    var none=await Capture(null,true);var none2=await Capture(null,true);var ldrOn=await Capture(_=>[Quad(-7,.8,.3,.1,.5)],true);var ldrOff=await Capture(_=>[Quad(-7,.8,.3,.1,.5)],false);
    // the eye-trail quad over a dark backing card (an emission at or below white, so it draws with the old blend either way)
@@ -390,17 +417,20 @@ static partial class NativeVfxVerification
    Point3D Centre(NativeVfxScene.Part x){var c=new Vector3D();var k=x.Vertices.Length/12;for(var i=0;i<k;i++)c+=new Vector3D(x.Vertices[i*12],x.Vertices[i*12+1],x.Vertices[i*12+2]);return(Point3D)(c/Math.Max(1,k));}
    var distances=eyes.Select(x=>(Centre(x)-headN).Length).ToArray();stats["ReynaEyeTrail"]=new{empress.Player,TimeMs=et,Parts=eyes.Count,HeadUe=head,DistancesCm=distances,Spacing=eyes.Count==2?(Centre(eyes[0])-Centre(eyes[1])).Length:-1};
    Require(eyes.Count==2&&distances.All(d=>d<25),"Empress: the two native eye-trail meshes sit within 25 cm of her head bone");
-   // 1P arm sockets (Vampire_E_Corpse_Orb on R_Callus_Pad2): resolved through the posed first-person arms. The recorded Dismiss frame
-   // poses no arms (her ability montages are not staged), so the orb is left out; a gun-posed frame at the same time exercises the
-   // socket path (plumbing check only: a gun pose is not her ability pose).
+   // The equipment stream now stages Dismiss arms. Keep the socket check and explicitly disable that stream to test the old no-arms boundary.
    var dis=AgentKitStates.All().First(x=>x.Kind=="dismiss"&&x.Variant=="invuln"&&x.EndMs-x.StartMs>=2083&&match.Sample(x.Player,x.StartMs+300) is {Alive:true});var ft=dis.StartMs+300;var guid=match.Players[dis.Player].CharacterGuid;
    var recorded=new ReplayFrame(ft,new CameraPose(0,0,0,0,0,0,90),0,0,false,false,"vfx-check",Equipment:match.EquipmentAt(dis.Player,ft)??"",Pov:PovKind.CameraAndWeapon,Player:dis.Player,PovCharacterGuid:guid);var recordedNotes=new List<string>();
    var recordedOrb=NativeVfxScene.Pov(recorded,recordedNotes).Count(x=>x.Source.Contains("/Vampire_E_Corpse_Orb",StringComparison.Ordinal));
-   var gun=recorded with{Equipment="Vandal"};var arms=GeneralPovWeapon.Sample(gun);Point3D? ArmBone(string bone)=>arms is not null&&PovRigAnimation.LoadBundled().ArmBoneUe(arms,bone) is { } b?new Point3D(b.OffsetX,-b.OffsetY,b.OffsetZ):null;var pad=ArmBone("R_Callus_Pad2");var hand=ArmBone("R_Hand");
-   var orbParts=NativeVfxScene.Pov(gun).Where(x=>x.Source.Contains("/Vampire_E_Corpse_Orb",StringComparison.Ordinal)).ToList();var orbError=pad is null||orbParts.Count==0?double.NaN:orbParts.Max(x=>(Centre(x)-pad.Value).Length);
-   stats["ReynaArmSocket"]=new{dis.Player,TimeMs=ft,RecordedEquipment=recorded.Equipment,RecordedOrbParts=recordedOrb,RecordedNote=recordedNotes.FirstOrDefault(x=>x.Contains("R_Callus_Pad2",StringComparison.Ordinal)),GunArms=arms is not null,Pad=pad,Hand=hand,OrbParts=orbParts.Count,OrbMaxErrorCm=orbError};
-   Require(recordedOrb==0&&recordedNotes.Any(x=>x.Contains("R_Callus_Pad2 unavailable",StringComparison.Ordinal))&&pad is not null&&hand is not null&&(pad.Value-hand!.Value).Length<15&&orbParts.Count>0&&orbError<15,
-    "Vampire_E_Corpse_Orb resolves on the first-person R_Callus_Pad2 bone whenever arms are posed (checked with a gun pose) and is left out of the recorded Dismiss frame, which poses none");
+   var recordedArms=GeneralPovWeapon.Sample(recorded);var nativePad=recordedArms is null?null:PovRigAnimation.LoadBundled().ArmBoneUe(recordedArms,"R_Callus_Pad2");
+   var disabledNotes=new List<string>();var disabledOrb=0;Environment.SetEnvironmentVariable("MVM_ABILITY_POV_OFF","1");
+   try{disabledOrb=NativeVfxScene.Pov(recorded,disabledNotes).Count(x=>x.Source.Contains("/Vampire_E_Corpse_Orb",StringComparison.Ordinal));}finally{Environment.SetEnvironmentVariable("MVM_ABILITY_POV_OFF",null);}
+   var gun=recorded with{Equipment="Vandal"};Model3DGroup? arms;List<NativeVfxScene.Part> orbParts;Environment.SetEnvironmentVariable("MVM_ABILITY_POV_OFF","1");
+   try{arms=GeneralPovWeapon.Sample(gun);orbParts=NativeVfxScene.Pov(gun).Where(x=>x.Source.Contains("/Vampire_E_Corpse_Orb",StringComparison.Ordinal)).ToList();}finally{Environment.SetEnvironmentVariable("MVM_ABILITY_POV_OFF",null);}
+   Point3D? ArmBone(string bone)=>arms is not null&&PovRigAnimation.LoadBundled().ArmBoneUe(arms,bone) is { } b?new Point3D(b.OffsetX,-b.OffsetY,b.OffsetZ):null;var pad=ArmBone("R_Callus_Pad2");var hand=ArmBone("R_Hand");
+   var orbError=pad is null||orbParts.Count==0?double.NaN:orbParts.Max(x=>(Centre(x)-pad.Value).Length);
+   stats["ReynaArmSocket"]=new{dis.Player,TimeMs=ft,RecordedEquipment=recorded.Equipment,RecordedOrbParts=recordedOrb,AbilityArms=recordedArms is not null,DisabledOrbParts=disabledOrb,RecordedNote=recordedNotes.FirstOrDefault(x=>x.Contains("R_Callus_Pad2",StringComparison.Ordinal)),GunArms=arms is not null,Pad=pad,Hand=hand,OrbParts=orbParts.Count,OrbMaxErrorCm=orbError};
+   Require(recordedOrb>0&&nativePad is not null&&disabledOrb==0&&disabledNotes.Any(x=>x.Contains("R_Callus_Pad2 unavailable",StringComparison.Ordinal))&&pad is not null&&hand is not null&&(pad.Value-hand!.Value).Length<15&&orbParts.Count>0&&orbError<15,
+    "Vampire_E_Corpse_Orb resolves on staged Dismiss arms and the R_Callus_Pad2 socket, and is omitted when ability POV arms are explicitly disabled");
   }
   // The Reyna stream's render switches on another agent's frame (Iso's ult uses locked-axis meshes and full-resolution masks): same
   // time and camera, raster, each switch alone and all together (-stream-off.png: the main branch's draw path); changed pixels are kept

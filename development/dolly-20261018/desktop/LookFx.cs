@@ -79,6 +79,7 @@ sealed class AutoExposureState
  double? current;
  internal double? Current=>current;
  internal void Reset()=>current=null;
+ internal void Restore(double? value)=>current=value;
  internal double Next(double target,double seconds,double speed,bool snap=false){current=snap||current is null?target:AutoExposureMath.Adapt(current.Value,target,seconds,speed);return current.Value;}
 }
 

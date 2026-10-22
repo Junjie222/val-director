@@ -182,7 +182,8 @@ internal static class AbilityViewmodels
  internal sealed record HandSocket(HandEffect Effect,System.Numerics.Matrix4x4 Camera);
  static readonly ConditionalWeakTable<Model3D,IReadOnlyList<HandSocket>> hands=new();
  internal static void Register(Model3D model,IReadOnlyList<HandSocket> sockets){if(sockets.Count>0)lock(hands)hands.AddOrUpdate(model,sockets);}
- internal static IReadOnlyList<HandSocket> HandsOf(Model3D? model){if(model is null)return [];lock(hands)return hands.TryGetValue(model,out var sockets)?sockets:[];}
+ // Resolve the native container identity for dedup; Hands maps these native socket matrices through the presentation transform.
+ internal static IReadOnlyList<HandSocket> HandsOf(Model3D? model){if(model is null)return [];if(PovFeelModels.TryUnwrap(model,out var native,out _))return HandsOf(native);lock(hands)return hands.TryGetValue(model,out var sockets)?sockets:[];}
  // ---- clip and rig records merged into PovRigAnimation (supplementary library)
  internal static IEnumerable<JsonElement> Clips(Data data)=>data.Root.GetProperty("clips").EnumerateArray();
  internal static IEnumerable<JsonElement> Rigs(Data data)=>data.Root.GetProperty("rigs").EnumerateArray();

@@ -160,9 +160,9 @@ static class DeepOverlays
  internal static double ToLinear(double c)=>c<=.04045?c/12.92:Math.Pow((c+.055)/1.055,2.4);
  static ushort Srgb16(double c){c=Math.Clamp(c,0,1);return (ushort)Math.Clamp((int)Math.Round(65535*(c<=.0031308?c*12.92:1.055*Math.Pow(c,1/2.4)-.055)),0,65535);}
  // CompositionProcessor.ApplyBgra at 16 bits: same grade, bloom kernel, vignette and letterbox; alpha untouched (bars opaque).
- public static ushort[] Compose(ushort[] pixels,int width,int height,CompositionSettings settings)
+ public static ushort[] Compose(ushort[] pixels,int width,int height,CompositionSettings settings,LookFrame? look=null)
  {
-  settings.Validate();var output=(ushort[])pixels.Clone();if(!settings.HasImageEffects)return output;var bloomStep=Math.Max(1,(int)Math.Floor(Math.Min(width,height)*.006));var barHalf=settings.LetterboxAspect>0?Math.Min(1,width/(settings.LetterboxAspect*height)):1;
+  settings.Validate();if(settings.HasLensEffects)return DeepLook.Compose(pixels,width,height,settings,look??LookFrame.None);var output=(ushort[])pixels.Clone();if(!settings.HasImageEffects)return output;var bloomStep=Math.Max(1,(int)Math.Floor(Math.Min(width,height)*.006));var barHalf=settings.LetterboxAspect>0?Math.Min(1,width/(settings.LetterboxAspect*height)):1;
   var exposure=Math.Pow(2,settings.ExposureEv);var kr=exposure*Math.Pow(2,settings.Temperature*.45+settings.Tint*.2);var kg=exposure*Math.Pow(2,-settings.Tint*.35);var kb=exposure*Math.Pow(2,-settings.Temperature*.45+settings.Tint*.2);
   (double R,double G,double B) Grade(int i)
   {
@@ -187,12 +187,12 @@ static class DeepOverlays
   });return output;
  }
  // The cached premultiplied 8-bit crosshair sprite, composited over a deep frame (display: code values; linear: linearized colour).
- public static void Crosshair(DeepFrame frame,CrosshairStyle style)
+ public static void Crosshair(DeepFrame frame,CrosshairStyle style,int offsetX=0,int offsetY=0)
  {
   var s=CrosshairRaster.Sprite(frame.Width,frame.Height,style);var p=s.Pbgra;
   for(var y=0;y<s.Height;y++)for(var x=0;x<s.Width;x++)
   {
-   var src=(y*s.Width+x)*4;int a=p[src+3];if(a==0)continue;var dst=((s.Y+y)*frame.Width+s.X+x)*4;var k=1-a/255d;
+   var fx=s.X+x+offsetX;var fy=s.Y+y+offsetY;if(fx<0||fx>=frame.Width||fy<0||fy>=frame.Height)continue;var src=(y*s.Width+x)*4;int a=p[src+3];if(a==0)continue;var dst=(fy*frame.Width+fx)*4;var k=1-a/255d;
    if(frame.Rgba16 is { } d&&frame.Transparent)
    {// Straight alpha: composite premultiplied, then divide by the new coverage, so a crosshair over transparent sky keeps its own colour.
     var below=d[dst+3]/65535d*k;var cover=a/255d+below;for(var c=0;c<3;c++)d[dst+c]=(ushort)Math.Round(cover>0?Math.Clamp((p[src+2-c]/255d+d[dst+c]/65535d*below)/cover,0,1)*65535:0);d[dst+3]=(ushort)Math.Round(cover*65535);

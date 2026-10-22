@@ -4,7 +4,7 @@ namespace ValorantMvm;
 
 sealed partial class GpuWorldRenderer
 {
- int compositionProgram,compositionVao,compositionTexture,compositionFramebuffer,compositionWidth,compositionHeight;bool compositionDeep;
+ int compositionProgram,compositionVao,compositionTexture,compositionFramebuffer,compositionWidth,compositionHeight;bool compositionDeep;internal bool DeepDisplayOutput {get;set;}
  const string CompositionVertex="""
   #version 410 core
   void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.0-1.0,0.0,1.0);}
@@ -39,7 +39,7 @@ sealed partial class GpuWorldRenderer
  public void ApplyComposition(int width,int height,CompositionSettings? settings=null,LookFrame? look=null,CameraPose? camera=null,Func<float[],double>? exposure=null,int supersample=1,bool deep=false)
  {
   var s=settings??RenderSettings.Composition;s.Validate();if(!s.HasImageEffects)return;if(width<=0||height<=0)throw new ArgumentOutOfRangeException(nameof(width));
-  if(s.HasLensEffects){Guarded(width,height,draw=>ApplyLensComposition(draw,width,height,s,look??LookFrame.None,camera,exposure,supersample));return;}
+  if(s.HasLensEffects){Guarded(width,height,draw=>ApplyLensComposition(draw,width,height,s,look??LookFrame.None,camera,exposure,supersample),deep:deep);return;}
   GL.GetInteger(GetPName.DrawFramebufferBinding,out var draw);GL.GetInteger(GetPName.ReadFramebufferBinding,out var read);GL.GetInteger(GetPName.CurrentProgram,out var oldProgram);GL.GetInteger(GetPName.VertexArrayBinding,out var oldVao);GL.GetInteger(GetPName.ActiveTexture,out var active);var viewport=new int[4];GL.GetInteger(GetPName.Viewport,viewport);GL.ActiveTexture(TextureUnit.Texture0);GL.GetInteger(GetPName.TextureBinding2D,out var texture);
   var caps=new[]{EnableCap.DepthTest,EnableCap.CullFace,EnableCap.Blend,EnableCap.ScissorTest,EnableCap.FramebufferSrgb,EnableCap.Dither};var enabled=caps.Select(GL.IsEnabled).ToArray();
   try

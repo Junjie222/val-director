@@ -35,6 +35,10 @@ static partial class SceneObjectsVerification
    evidence.Add(new{Entry=path,LightChangedPixels=light,PropChangedPixels=geometry,Frames=captures.Select(c=>new{c.Path,Sha256=ProjectSession.Hash(c.Path)}).ToArray()});stats["ObjectExportEntries"]=evidence;
    Check(light>200&&geometry>50,path+" output contains independently measured native prop geometry and authored light");
   }
+  w.SetCompositionForChecks(new CompositionSettings{Objects=[]});w.SceneKeys.Put([("look.exposure",[1.7])],462000);w.SeekTo(462000);
+  RenderSettings.OutputFolder=Path.Combine(root,"entrypoints","keyed-still");RenderSettings.Passes=new();await w.RenderStillAsync(false);var keyed=ReadPixels(w.LastRenderPath!);
+  RenderSettings.Passes=new RenderPassSettings().With(RenderLayer.World,RenderPass.Matte,true);await w.RenderStillAsync(false);var keyedPass=ReadPixels(w.LastRenderPath!);
+  Check(keyed.SequenceEqual(keyedPass),"The real keyed still keeps the sampled look when render-pass sidecars are selected");w.ProgressOverlay.Hide();RenderSettings.Passes=new();w.SceneKeys.RemoveAll();
   w.SetCompositionForChecks(new CompositionSettings{Objects=[]});w.ObjectPanel.ProjectChanged();
  }
 }

@@ -11,6 +11,9 @@ public sealed record CampathRenderInfo(string Renderer,string WorldSource,string
  bool FirstPersonWeapon=false,string? CameraTakeSha256=null,string? SceneSha256=null)
 {
  public static CampathRenderInfo Default{get;}=new("caller_supplied_renderer_undeclared","caller_supplied_world_state_undeclared");
+ // Optional studio provenance supplied by the same caller that samples the objects and keys in renderFrame.
+ internal IReadOnlyList<SceneObject>? SceneObjects{get;init;}
+ internal IReadOnlyList<SceneKeyTrack>? SceneKeys{get;init;}
  internal static bool Sha256(string? v)=>v is {Length:64}&&v.All(c=>c is >='0' and <='9' or >='a' and <='f');
  static bool Hex(string? v)=>v is null||Sha256(v);
  internal void Validate()
@@ -111,7 +114,7 @@ static class ReplaySequenceExport
    frames.Add(new{Index=index,ReplayTimeMs=time,AuthoredCamera=pose,WorldTimeMs=world.TimeMs,WorldEvidence=world.MotionEvidence,Equipment=world.Equipment,Sha256=ProjectSession.Hash(file)});
    progress?.Invoke(index+1,times.Length);await Dispatcher.Yield(DispatcherPriority.Background);
   }
-  cancellation.ThrowIfCancellationRequested();NativeStage.WriteAtomicFile(Path.Combine(directory,"proof.json"),stream=>JsonSerializer.Serialize(stream,new{
+  cancellation.ThrowIfCancellationRequested();SceneObjectProof.Write(Path.Combine(directory,"proof.json"),new{
    Complete=true,Kind="exported_authored_campath_over_owned_replay",LiveCapture=false,Renderer=info.Renderer,SourceReplaySha256=shot.DemoId,
    SceneSha256=info.SceneSha256,WorldSource=info.WorldSource,WorldSourceSha256=info.WorldSourceSha256,
    CameraTakeSha256=info.CameraTakeSha256,ShotId=shot.Id,ShotName=shot.Name,Interpolation=shot.Interpolation.ToString(),
@@ -119,7 +122,7 @@ static class ReplaySequenceExport
    Shading=RenderSettings.PathTraced?$"path_traced_{RenderSettings.Samples}spp_denoised":"raster",Overlays=info.OverlayLayers is {Count:>0},OverlayLayers=info.OverlayLayers??[],
    FirstPersonOverlay=info.FirstPersonWeapon,CameraMode="independent_authored",ProvenanceDeclaredByCaller=true,
    ReplayBoneMotion=false,CosmeticIdentityVerified=false,WorldState="Supplied per frame by WorldSource; each frame's WorldEvidence says whether its state (Equipment included) is recorded, held or inferred",Frames=frames
-  },new JsonSerializerOptions{WriteIndented=true}));
+  },info.SceneObjects,info.SceneKeys);
  }
  static async Task RunCoreAsync(ReplayClip clip,string directory,int fps,NativeStage stage,string renderer,Func<ReplayFrame,CancellationToken,Task<BitmapSource>> render,Action<int,int>? progress,CancellationToken cancellation,ReplaySegment? only=null)
  {

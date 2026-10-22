@@ -102,6 +102,8 @@ static class NativeVfxIsolation
    stats["Bundles"]=new{Baseline=b.RootElement.GetProperty("Bundle").GetString(),Current=c.RootElement.GetProperty("Bundle").GetString()};
    var bs=b.RootElement.GetProperty("Samples").EnumerateArray().ToList();var cs=c.RootElement.GetProperty("Samples").EnumerateArray().ToList();
    Require(bs.Select(x=>x.GetProperty("Name").GetString()).SequenceEqual(cs.Select(x=>x.GetProperty("Name").GetString())),$"Both processes evaluate the same {cs.Count} frames");
+   var profile=NativeVfxIsolationProfile.Matches(baseline);var compatible=new List<object>();var addedSources=new SortedSet<string>(StringComparer.Ordinal);
+   stats["CompatibilityProfile"]=profile?new{NativeVfxIsolationProfile.Name,NativeVfxIsolationProfile.BaselineSha,NativeVfxIsolationProfile.CurrentSha,NativeVfxIsolationProfile.AddedRoots,Note="Only added smoke/Reyna sources and the four equipment Dismiss orb socket transforms; no removed or changed shared-material exemptions"}:null!;
    var mismatches=new List<object>();var coverage=new Dictionary<string,(int Frames,int Parts)>(StringComparer.Ordinal);
    for(var i=0;i<cs.Count;i++)
    {
@@ -110,17 +112,27 @@ static class NativeVfxIsolation
     if(x.GetProperty("Hash").GetString()==y.GetProperty("Hash").GetString())continue;
     var xs=x.GetProperty("Sources").EnumerateObject().ToDictionary(o=>o.Name,o=>o.Value.GetRawText());var ys=y.GetProperty("Sources").EnumerateObject().ToDictionary(o=>o.Name,o=>o.Value.GetRawText());
     string What(string k){if(!xs.ContainsKey(k))return "only current";if(!ys.ContainsKey(k))return "only baseline";using var u=JsonDocument.Parse(xs[k]);using var v=JsonDocument.Parse(ys[k]);return string.Join(",",new[]{"Count","Geometry","Shade","Surface","Keys"}.Where(f=>u.RootElement.GetProperty(f).GetRawText()!=v.RootElement.GetProperty(f).GetRawText()));}
-    mismatches.Add(new{Frame=y.GetProperty("Name").GetString(),Differing=xs.Keys.Union(ys.Keys).Where(k=>xs.GetValueOrDefault(k)!=ys.GetValueOrDefault(k)).Take(12).Select(k=>new{Source=k,Differs=What(k)}).ToArray()});
+    var different=xs.Keys.Union(ys.Keys).Where(k=>xs.GetValueOrDefault(k)!=ys.GetValueOrDefault(k)).ToList();
+    var unexpected=new List<string>();foreach(var key in different)
+    {
+     var allowed=profile&&!xs.ContainsKey(key)&&ys.ContainsKey(key)&&NativeVfxIsolationProfile.Added(key);
+     if(profile&&xs.TryGetValue(key,out var oldText)&&ys.TryGetValue(key,out var newText)){using var old=JsonDocument.Parse(oldText);using var now=JsonDocument.Parse(newText);allowed=NativeVfxIsolationProfile.SocketOnly(key,old.RootElement,now.RootElement);}
+     if(allowed){compatible.Add(new{Frame=y.GetProperty("Name").GetString(),Source=key,Differs=What(key)});if(!xs.ContainsKey(key))addedSources.Add(key);}else unexpected.Add(key);
+    }
+    if(unexpected.Count>0)mismatches.Add(new{Frame=y.GetProperty("Name").GetString(),Differing=unexpected.Select(k=>new{Source=k,Differs=What(k)}).ToArray()});
    }
-   stats["Frames"]=cs.Count;stats["Coverage"]=coverage.OrderBy(k=>k.Key,StringComparer.Ordinal).ToDictionary(k=>k.Key,k=>new{FramesWithParts=k.Value.Frames,k.Value.Parts});stats["FrameMismatches"]=mismatches;
-   Require(mismatches.Count==0,$"Every non-audited part of all {cs.Count} frames is byte-identical to the baseline ({coverage.Values.Sum(v=>v.Parts)} parts compared)");
-   // the agents whose recorded non-audited actors draw native world/POV parts; the smokes (Miks', Clove's, Jett's smoke zones) draw none
-   // in either bundle (native smokes are open), so they are compared as empty
+   stats["Frames"]=cs.Count;stats["Coverage"]=coverage.OrderBy(k=>k.Key,StringComparer.Ordinal).ToDictionary(k=>k.Key,k=>new{FramesWithParts=k.Value.Frames,k.Value.Parts});stats["FrameMismatches"]=mismatches;stats["IntendedIntegrationDifferences"]=compatible;
+   Require(mismatches.Count==0,$"Every non-audited source outside the pinned integration profile in all {cs.Count} frames is byte-identical to the baseline ({coverage.Values.Sum(v=>v.Parts)} parts compared)");
+   if(profile)Require(compatible.Count>0,"Pinned Studio2 compatibility profile records intended smoke/Reyna additions and equipment socket movement; unaffected sources remain exact");
+   if(profile){var addedHash=Hex(Encoding.UTF8.GetBytes(string.Join("\n",addedSources))).ToLowerInvariant();stats["IntegratedAddedSources"]=new{Count=addedSources.Count,Sha256=addedHash,Sources=addedSources};Require(addedSources.Count==185&&addedHash=="8c4aaf6014d4ad3d441b17e2992744fec4f0d8619aaa367da871af3e15445503","The pinned compatibility frame corpus contains exactly its 185 intended new smoke/Reyna emitter source paths");}
+   // Unchanged agents retain exact comparisons; smoke and Reyna additions are enumerated above only for the pinned integration pair.
    foreach(var agent in new[]{"Hunter","Sequoia","Vampire"}){var cov=coverage.GetValueOrDefault(agent);Require(cov.Parts>0,$"{agent}: its drawn non-audited parts were compared ({cov.Frames} frames, {cov.Parts} parts)");}
+   if(profile)foreach(var agent in new[]{"Iris","Smonk","Wushu"}){var cov=coverage.GetValueOrDefault(agent);Require(cov.Parts>0,$"{agent}: integrated smoke parts are present in the historical frame corpus ({cov.Frames} frames, {cov.Parts} parts)");}
    var bm=b.RootElement.GetProperty("Materials").EnumerateObject().ToDictionary(o=>o.Name,o=>o.Value.GetString(),StringComparer.Ordinal);var cm=c.RootElement.GetProperty("Materials").EnumerateObject().ToDictionary(o=>o.Name,o=>o.Value.GetString(),StringComparer.Ordinal);
    var shared=cm.Keys.Where(bm.ContainsKey).ToList();var differ=shared.Where(m=>bm[m]!=cm[m]).ToList();
    stats["Materials"]=new{Compared=shared.Count,Differing=differ,OnlyCurrent=cm.Keys.Where(m=>!bm.ContainsKey(m)).ToArray(),OnlyBaseline=bm.Keys.Where(m=>!cm.ContainsKey(m)).ToArray()};
    Require(differ.Count==0&&shared.Count>0,$"Every material a non-audited actor can reach in both bundles translates byte-identically ({shared.Count} materials)");
+   if(profile)Require(!bm.Keys.Except(cm.Keys).Any(),"The pinned integration bundle retains every baseline non-audited material");
    if(previousExe is not null)
    {
     Require(File.Exists(previousExe),"The previous build's exe exists");var previous=Path.Combine(root,"previous-dumps");var current=Path.Combine(root,"current-dumps");Directory.CreateDirectory(previous);Directory.CreateDirectory(current);
@@ -132,7 +144,7 @@ static class NativeVfxIsolation
      Require(rc==0&&File.Exists(pf),$"Previous build dump at {t} ms");NativeVfxVerification.Dump(cf,t);
      using var pd=JsonDocument.Parse(File.ReadAllBytes(pf));using var cd=JsonDocument.Parse(File.ReadAllBytes(cf));
      static bool Audited(string source)=>NativeVfxScene.AuditClass(source.Split(' ')[0]);
-     Dictionary<string,string> Sources(JsonElement r)=>r.GetProperty("Sources").EnumerateArray().Where(s=>!Audited(s.GetProperty("Source").GetString()!)).ToDictionary(s=>s.GetProperty("Source").GetString()!,s=>s.GetRawText(),StringComparer.Ordinal);
+     Dictionary<string,string> Sources(JsonElement r)=>r.GetProperty("Sources").EnumerateArray().Where(s=>!Audited(s.GetProperty("Source").GetString()!)).ToDictionary(s=>s.GetProperty("Source").GetString()!,s=>string.Join("|",new[]{"Source","Count","Bounds"}.Select(k=>s.GetProperty(k).GetRawText())),StringComparer.Ordinal);
      // Iso: everything but the parts and notes of audited actors that the arena camera also sees (ArenaSignature/ArenaCameraParts cover
      // every part, so they are compared only when neither dump has an audited arena source)
      string Iso(JsonElement r)

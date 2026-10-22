@@ -258,6 +258,38 @@ static partial class NativeVfxVerification
    Require(ex1.SequenceEqual(ex2)&&exChanged>=litChanged,"Export path (CaptureExportFrameAsync, 1280x720, 2x2 supersampled): the multi-smoke frame renders deterministically and shows the smokes (at least as many changed pixels as the 960x540 viewport)");
    Require(Gap(exMean,litMean)<=16,"Export path: the smokes' mean colour matches the live Lit viewport's within 16/255 per channel (same camera)");
    Require(ex1.SequenceEqual(exMaterial),"Exports render the smokes identically whatever the viewport display mode (exported while the viewport shows Material)");
+   // The deep target must not re-enter display-space smoke inversion/compositing.
+   var hdr=await w.Gpu.CaptureDeepFrameAsync(w.Current!,640,360,FrameDepth.SceneLinear,CancellationToken.None,false);DeepFrame hdrOld;
+   Environment.SetEnvironmentVariable("MVM_SMOKE_LINEAR_BLEND_OFF","1");try{hdrOld=await w.Gpu.CaptureDeepFrameAsync(w.Current!,640,360,FrameDepth.SceneLinear,CancellationToken.None,false);}finally{Environment.SetEnvironmentVariable("MVM_SMOKE_LINEAR_BLEND_OFF",null);}
+   var hdrDelta=hdr.Linear!.Zip(hdrOld.Linear!).Max(x=>Math.Abs(x.First-x.Second));stats["SmokeHdrDisplayBlendDelta"]=hdrDelta;
+   Require(hdrDelta<.00001,"Scene-linear smoke uses the same radiance composite independently of the display-only blend approximation switch");
+   Environment.SetEnvironmentVariable("MVM_NATIVE_SMOKES_OFF","1");DeepFrame hdrOff;try{hdrOff=await w.Gpu.CaptureDeepFrameAsync(w.Current!,640,360,FrameDepth.SceneLinear,CancellationToken.None,false);}finally{Environment.SetEnvironmentVariable("MVM_NATIVE_SMOKES_OFF",null);}
+   Require(hdr.Linear!.Zip(hdrOff.Linear!).Count(x=>Math.Abs(x.First-x.Second)>.005)>1000,"Native smoke contributes measured radiance to the scene-linear output");
+   var quality=RenderSettings.Quality;RenderSettings.Quality=1;
+   try
+   {
+    var passSettings=new RenderPassSettings().With(RenderLayer.Effects,RenderPass.Beauty,true).With(RenderLayer.Effects,RenderPass.Matte,true).With(RenderLayer.Effects,RenderPass.Depth,true).With(RenderLayer.Effects,RenderPass.Normal,true);
+    var sceneSmokeParts=NativeVfxScene.World(w.Current!).Where(p=>p.Smoke is not null).ToArray();
+    foreach(var shell in new[]{true,false})
+    {
+     var sources=sceneSmokeParts.Where(p=>p.Shell==shell).Select(p=>p.Source).ToHashSet(StringComparer.Ordinal);
+     Require(sources.Count>0,"The smoke pass fixture contains "+(shell?"opaque shell":"translucent")+" native sources");
+     NativeVfxScene.SourceFilter=sources.Contains;
+     try
+     {
+      var passOn=await w.Gpu.CapturePassesAsync(w.Current!,640,360,passSettings,CancellationToken.None,false);
+      var effect=passOn.Layers[RenderLayer.Effects];var colour=effect.Beauty!;var visible=0;for(var i=0;i<colour.Length;i+=4)if(colour[i]+colour[i+1]+colour[i+2]>12)visible++;
+      var coverage=effect.Matte!.Count(v=>v>128);stats["SmokeTracedEffects-"+shell]=new{Visible=visible,Coverage=coverage,Sources=sources.ToArray()};
+      Save(colour,640,360,Path.Combine(root,"smoke-traced-effects-"+(shell?"shell":"translucent")+".png"));
+      Require(visible>1000&&(!shell||coverage>1000),"Traced Effects beauty includes native smoke "+(shell?"opaque-shell coverage":"translucent radiance")+" from isolated source components");
+      var surfaces=0;var valid=0;for(var i=0;i<640*360;i++)if(effect.Surface![i]>0){surfaces++;var n=effect.Normal!;var length=Math.Sqrt(n[i*3]*n[i*3]+n[i*3+1]*n[i*3+1]+n[i*3+2]*n[i*3+2]);if(Math.Abs(length-1)<.001&&float.IsFinite(effect.Depth![i])&&effect.Depth[i]>0&&passOn.EverythingGroups![i*4+3]>0)valid++;}
+      stats["SmokeTracedData-"+shell]=new{Surfaces=surfaces,ValidDepthNormalEffectsGroup=valid};
+      Require(shell?surfaces>1000&&valid>=surfaces*.99:surfaces==0,"Native smoke "+(shell?"opaque-shell data has finite depth, unit normals and Effects group IDs":"translucent data deliberately omits opaque depth and normals"));
+     }
+     finally{NativeVfxScene.SourceFilter=null;}
+    }
+   }
+   finally{RenderSettings.Quality=quality;}
    // traced
    var tOn=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,960,540,spp);Environment.SetEnvironmentVariable("MVM_NATIVE_SMOKES_OFF","1");byte[] tOff;try{tOff=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,960,540,spp);}finally{Environment.SetEnvironmentVariable("MVM_NATIVE_SMOKES_OFF",null);}
    Save(tOn,960,540,Path.Combine(root,"smoke-modes-traced-on.png"));Save(tOff,960,540,Path.Combine(root,"smoke-modes-traced-off.png"));

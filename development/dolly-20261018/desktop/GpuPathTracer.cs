@@ -195,7 +195,11 @@ sealed partial class GpuWorldRenderer
    for(int bounce=0;bounce<=uMaxBounces;bounce++){
     float t;uint ti;vec2 bc;bool hitAny=trace(o,d,1e30,t,ti,bc);
     if(bounce==0&&glassPasses==0&&uDust>0.0)primaryAdditive+=dustMotes(o,d,hitAny?t:1e30);
-    if(bounce==0&&glassPasses==0&&uAtmWet.w>0.0)primaryAdditive+=atmRainStreaks(o,d,hitAny?t:1e30)+atmSplashes(o,d,hitAny?t:1e30);
+    if(bounce==0&&glassPasses==0&&uAtmWet.w>0.0){vec3 weather=atmRainStreaks(o,d,hitAny?t:1e30)+atmSplashes(o,d,hitAny?t:1e30);primaryAdditive+=weather;
+     #ifdef MVM_PASS_AOVS
+     fxV+=weather;
+     #endif
+    }
     if(!hitAny&&bounce==0&&glassPasses==0&&uShaft>0.0){
      // sky pixels scatter too, so beams continue past the horizon instead of stopping at the last surface
      float seg=uShaftMax;float ts=rnd()*seg;vec3 x=o+d*ts;vec3 Ls=-normalize(uSunDir);float cth=dot(d,Ls);float g=uShaftG;
@@ -218,9 +222,9 @@ sealed partial class GpuWorldRenderer
     // Reyna Dismiss translation (GpuNativeFx.cs): emissive = base x inverted fresnel + highlight x fresnel^power, scaled by the native
     // distance brightness; the scene behind is scaled by (1 - opacity), opacity = multiply x fresnel^power. The thin edge term and the
     // scrolling detail normal are raster-only.
-    // Native smoke (kind 8, GpuNativeSmoke.cs): shells emit their look and end the path; translucent layers add emission and pass (1 - opacity).
-    if(m.info.x==9.0){vec4 s=smokeAt(tr,bc,o,d,t);vec3 add=through*max(s.rgb,vec3(0.0))*uEmissiveScale;if(m.color.r>0.5){if(!hitSet){firstHit=p;hitSet=true;}radiance+=add;break;}
-     if(bounce==0)primaryAdditive+=add;else radiance+=add;through*=1.0-clamp(s.a,0.0,1.0);o=p+d*0.02;bounce--;glassPasses++;if(glassPasses>=64)break;continue;}
+    // Native smoke (kind 9, GpuNativeSmoke.cs): shells emit their look and end the path; translucent layers add emission and pass (1 - opacity).
+    if(m.info.x==9.0){vec4 s=smokeAt(tr,bc,o,d,t);vec3 add=through*max(s.rgb,vec3(0.0))*uEmissiveScale;if(m.color.r>0.5){if(!hitSet){firstHit=p;hitSet=true;}PASS_HIT(ns)radiance+=add;break;}
+     if(bounce==0)primaryAdditive+=add;else radiance+=add;PASS_FX(add)through*=1.0-clamp(s.a,0.0,1.0);o=p+d*0.02;bounce--;glassPasses++;if(glassPasses>=64)break;continue;}
     if(m.info.x==7.0){float f=1.0-clamp(abs(dot(d,ns)),0.0,1.0);float a=clamp(m.color.a*pow(f,m.emit.w),0.0,1.0);float br=mix(uFxBright.z,uFxBright.w,clamp((length(p-uEye)-uFxBright.x)/max(uFxBright.y-uFxBright.x,1.0),0.0,1.0));
      vec3 add=through*(m.color.rgb*(1.0-f)+m.emit.rgb*pow(f,m.info.y))*br*uEmissiveScale;if(bounce==0)primaryAdditive+=add;else radiance+=add;PASS_FX(add)through*=1.0-a;o=p+d*0.02;bounce--;glassPasses++;if(glassPasses>=64)break;continue;}
     vec2 uv=triUv(tr,bc);if(m.info.w>0.5)uv.y=1.0-uv.y;
@@ -605,7 +609,7 @@ sealed partial class GpuWorldRenderer
  // layers: bit mask of the layer groups traced (render passes trace the World plate with no dynamic geometry); -1 = all.
  public void SetTraceDynamics(ReplayFrame frame,Model3D? viewmodelRoot,double viewmodelFov,CompositionSettings? composition=null,int layers=-1)
  {
-  var dynamicClock=Stopwatch.StartNew();
+  var dynamicClock=Stopwatch.StartNew();traceAtmosphereEffects=(layers&(1<<LayerEffects))!=0;
   var parts=new List<(float[],int[],GpuMaterial,bool)>();var groups=new List<int>();bool Has(int g)=>(layers&(1<<g))!=0;void Tag(int g){while(groups.Count<parts.Count)groups.Add(g);}
   if(Has(LayerWorld))parts.AddRange(ObjectTraceParts(composition??RenderSettings.CompositionAt(frame.TimeMs),frame.TimeMs));Tag(LayerWorld);
   if(Has(LayerEffects))parts.AddRange(ShotTraceParts(frame,viewmodelRoot,viewmodelFov));Tag(LayerEffects);

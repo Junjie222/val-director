@@ -12,10 +12,10 @@ sealed partial class GpuWorldRenderer
   """;
  const string AtmSkyFragment="""
   #version 330 core
-  uniform vec3 uEye,uForward,uRight,uUp;uniform float uTanH,uTanV;uniform vec2 uSize;out vec4 outColor;
+  uniform vec3 uEye,uForward,uRight,uUp;uniform float uTanH,uTanV;uniform vec2 uSize;uniform bool uAtmHdr;out vec4 outColor;
   ATMOSPHERE
   vec3 encode(vec3 c){c=clamp(c,0.0,1.0);return mix(c*12.92,1.055*pow(c,vec3(1.0/2.4))-0.055,step(vec3(0.0031308),c));}
-  void main(){vec2 s=gl_FragCoord.xy/uSize*2.0-1.0;vec3 d=normalize(uForward+uRight*(s.x*uTanH)+uUp*(s.y*uTanV));outColor=vec4(encode(atmSky(uEye,d)),1.0);}
+  void main(){vec2 s=gl_FragCoord.xy/uSize*2.0-1.0;vec3 d=normalize(uForward+uRight*(s.x*uTanH)+uUp*(s.y*uTanV));vec3 sky=atmSky(uEye,d);outColor=vec4(uAtmHdr?sky:encode(sky),1.0);}
   """;
  // Rain streaks: one particle per lattice cell. A particle's position is its cell's seeded point plus the fall travelled since replay time
  // zero (whole cells and the remainder are split on the CPU in double precision); the camera only chooses which cells are drawn.
@@ -45,8 +45,9 @@ sealed partial class GpuWorldRenderer
   """;
  const string AtmRainFragment="""
   #version 330 core
-  in vec2 vUv;in float vAlpha;in vec3 vColor;out vec4 outColor;
-  void main(){float a=(1.0-vUv.x*vUv.x)*(1.0-pow(abs(vUv.y),3.0))*vAlpha;if(a<=0.002)discard;outColor=vec4(vColor*a,a);}
+  in vec2 vUv;in float vAlpha;in vec3 vColor;out vec4 outColor;uniform bool uAtmHdr;
+  vec3 rainColor(){vec3 c=clamp(vColor,0.0,1.0);return uAtmHdr?mix(c/12.92,pow((c+0.055)/1.055,vec3(2.4)),step(vec3(0.04045),c)):vColor;}
+  void main(){float a=(1.0-vUv.x*vUv.x)*(1.0-pow(abs(vUv.y),3.0))*vAlpha;if(a<=0.002)discard;outColor=vec4(rainColor()*a,a);}
   """;
  // Splashes: a ground lattice around the camera; each cell fires seeded impacts on its own clock and the splash sits on the highest static
  // surface there (the cover map), so it lands on roofs and open ground and never inside.
@@ -74,9 +75,10 @@ sealed partial class GpuWorldRenderer
   """;
  const string AtmSplashFragment="""
   #version 330 core
-  in vec2 vUv;in float vAlpha,vAge;in vec3 vColor;out vec4 outColor;
+  in vec2 vUv;in float vAlpha,vAge;in vec3 vColor;out vec4 outColor;uniform bool uAtmHdr;
+  vec3 rainColor(){vec3 c=clamp(vColor,0.0,1.0);return uAtmHdr?mix(c/12.92,pow((c+0.055)/1.055,vec3(2.4)),step(vec3(0.04045),c)):vColor;}
   void main(){vec2 q=vec2(vUv.x,(vUv.y+1.0)*0.5);float r=length(vec2(q.x,q.y*1.6));float burst=(1.0-smoothstep(0.4,1.0,r))*(0.6+0.4*smoothstep(0.1,0.5,r));
-   float a=clamp(burst,0.0,1.0)*vAlpha*(1.0-vAge*0.6);if(a<=0.003)discard;outColor=vec4(vColor*a,a);}
+   float a=clamp(burst,0.0,1.0)*vAlpha*(1.0-vAge*0.6);if(a<=0.003)discard;outColor=vec4(rainColor()*a,a);}
   """;
  // Puddle reflections in raster: screen-space rays from the rippled water normal against the frame's own depth (the sky pass has filled
  // the far pixels), blended over the IBL reflection by Fresnel; rays that leave the frame keep the IBL/sky reflection. Traced frames
@@ -103,7 +105,7 @@ sealed partial class GpuWorldRenderer
    vec2 e=min(hitUv,1.0-hitUv);float edge=smoothstep(0.0,0.08,min(e.x,e.y))*(1.0-smoothstep(1800.0,3200.0,t));float F=0.04+0.96*pow(1.0-max(dot(n,V),0.0),5.0);
    vec3 c=textureLod(uSsrColor,hitUv,0.0).rgb*0.88;float w=clamp(puddle*edge*min(F*1.15,1.0),0.0,1.0);if(w<=0.004)discard;outColor=vec4(c,w);}
   """;
- int atmSsrProgram,ssrColorTexture,ssrFramebuffer,ssrWidth,ssrHeight;internal int LastReflectionPasses {get;private set;}
+ int atmSsrProgram,ssrColorTexture,ssrFramebuffer,ssrWidth,ssrHeight;SizedInternalFormat ssrFormat;internal int LastReflectionPasses {get;private set;}
  int atmSkyProgram,atmRainProgram,atmSplashProgram,atmVao;
  internal int LastRainParticles {get;private set;}internal int LastSplashCells {get;private set;}
  int AtmProgram(string vertex,string fragment){var p=Link(vertex.Replace("ATMOSPHERE",AtmosphereGlsl),fragment.Replace("ATMOSPHERE",AtmosphereGlsl));GL.UseProgram(p);var c=GL.GetUniformLocation(p,"uAtmCover");if(c>=0)GL.Uniform1(c,15);var l=GL.GetUniformLocation(p,"uAtmLamps");if(l>=0)GL.Uniform1(l,16);return p;}
@@ -114,7 +116,7 @@ sealed partial class GpuWorldRenderer
  void SetCamera(int p,CameraPose pose,int width,int height,out double pixel)
  {
   var basis=NativeStage.CameraBasis(pose);var right=System.Windows.Media.Media3D.Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();var tanH=Math.Tan(pose.Fov*Math.PI/360);var tanV=tanH*height/width;pixel=2*tanH/Math.Max(1,width);
-  int L(string n)=>AtmLoc(p,n);GL.Uniform3(L("uEye"),(float)pose.X,(float)pose.Y,(float)pose.Z);GL.Uniform3(L("uForward"),(float)basis.Forward.X,(float)basis.Forward.Y,(float)basis.Forward.Z);GL.Uniform3(L("uRight"),(float)right.X,(float)right.Y,(float)right.Z);GL.Uniform3(L("uUp"),(float)basis.Up.X,(float)basis.Up.Y,(float)basis.Up.Z);
+  int L(string n)=>AtmLoc(p,n);var hdr=L("uAtmHdr");if(hdr>=0)GL.Uniform1(hdr,HdrOutput?1:0);GL.Uniform3(L("uEye"),(float)pose.X,(float)pose.Y,(float)pose.Z);GL.Uniform3(L("uForward"),(float)basis.Forward.X,(float)basis.Forward.Y,(float)basis.Forward.Z);GL.Uniform3(L("uRight"),(float)right.X,(float)right.Y,(float)right.Z);GL.Uniform3(L("uUp"),(float)basis.Up.X,(float)basis.Up.Y,(float)basis.Up.Z);
   GL.Uniform1(L("uTanH"),(float)tanH);GL.Uniform1(L("uTanV"),(float)tanV);var near=L("uNear");if(near>=0)GL.Uniform1(near,1f);var far=L("uFar");if(far>=0)GL.Uniform1(far,50000f);var size=L("uSize");if(size>=0)GL.Uniform2(size,(float)width,(float)height);
  }
  // After the opaque world, before translucency: the sky fills only pixels nothing was drawn into (depth still at the far plane).
@@ -130,10 +132,11 @@ sealed partial class GpuWorldRenderer
  {
   EnsureAtmospherePrograms();GL.GetInteger(GetPName.DrawFramebufferBinding,out var draw);GL.GetInteger(GetPName.ReadFramebufferBinding,out var read);
   if(!CopyDepth(draw,width,height)){GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,read);return;}
-  if(ssrFramebuffer==0||ssrWidth!=width||ssrHeight!=height)
+  var format=HdrOutput?SizedInternalFormat.Rgba32f:DeepDisplayOutput?SizedInternalFormat.Rgba16:SizedInternalFormat.Rgba8;
+  if(ssrFramebuffer==0||ssrWidth!=width||ssrHeight!=height||ssrFormat!=format)
   {
    if(ssrFramebuffer!=0){GL.DeleteFramebuffer(ssrFramebuffer);GL.DeleteTexture(ssrColorTexture);}
-   ssrColorTexture=GL.GenTexture();GL.BindTexture(TextureTarget.Texture2D,ssrColorTexture);GL.TexStorage2D(TextureTarget2d.Texture2D,1,SizedInternalFormat.Rgba8,width,height);
+   ssrColorTexture=GL.GenTexture();GL.BindTexture(TextureTarget.Texture2D,ssrColorTexture);GL.TexStorage2D(TextureTarget2d.Texture2D,1,format,width,height);ssrFormat=format;
    GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMinFilter,(int)TextureMinFilter.Linear);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMagFilter,(int)TextureMagFilter.Linear);
    GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapS,(int)TextureWrapMode.ClampToEdge);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapT,(int)TextureWrapMode.ClampToEdge);
    ssrFramebuffer=GL.GenFramebuffer();GL.BindFramebuffer(FramebufferTarget.Framebuffer,ssrFramebuffer);GL.FramebufferTexture2D(FramebufferTarget.Framebuffer,FramebufferAttachment.ColorAttachment0,TextureTarget.Texture2D,ssrColorTexture,0);ssrWidth=width;ssrHeight=height;

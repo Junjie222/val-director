@@ -48,8 +48,10 @@ static class MatchMoments
   string N(int i)=>Name(m,i);
   foreach(var r in m.Rounds)
   {
-   var kills=m.Kills.Where(k=>k.TimeMs>=r.StartMs&&k.TimeMs<=r.EndMs).OrderBy(k=>k.TimeMs).ToArray();if(kills.Length==0)continue;
-   var fb=kills[0];Add(MomentKind.FirstBlood,fb.TimeMs,fb.TimeMs,fb.Killer,r.Number,1,"FB",$"{N(fb.Killer)} · first blood",$"First kill of round {r.Number}: {N(fb.Killer)} › {N(fb.Victim)} · {fb.Weapon}{(fb.Headshot?" · headshot":"")}",$"Recorded kill, the first of its round ({RoundBasis})",false,2);
+   var deaths=m.Kills.Where(k=>k.TimeMs>=r.StartMs&&k.TimeMs<=r.EndMs).OrderBy(k=>k.TimeMs).ToArray();if(deaths.Length==0)continue;
+   // Self-kills remain deaths for alive/clutch analysis, but are not offensive highlights.
+   var kills=deaths.Where(k=>k.Killer!=k.Victim).ToArray();
+   if(kills.Length>0){var fb=kills[0];Add(MomentKind.FirstBlood,fb.TimeMs,fb.TimeMs,fb.Killer,r.Number,1,"FB",$"{N(fb.Killer)} · first blood",$"First kill of round {r.Number}: {N(fb.Killer)} › {N(fb.Victim)} · {fb.Weapon}{(fb.Headshot?" · headshot":"")}",$"Recorded kill, the first of its round ({RoundBasis})",false,2);}
    foreach(var g in kills.GroupBy(k=>k.Killer).Where(g=>g.Count()>=2))
    {
     var list=g.ToArray();var n=list.Length;var badge=n>=5?"ACE":$"{n}K";
@@ -58,11 +60,11 @@ static class MatchMoments
    foreach(var team in new[]{'A','B'})
    {
     if(r.WinnerInferred!=team)continue;
-    foreach(var k in kills)
+    foreach(var k in deaths)
     {
      var mates=m.Players.Where(p=>p.Team==team&&m.IsAlive(p.Index,k.TimeMs)).Select(p=>p.Index).ToArray();var foes=m.Players.Count(p=>p.Team!=team&&m.IsAlive(p.Index,k.TimeMs));
      if(mates.Length>1)continue;if(mates.Length==0||foes==0)break;
-     var lone=mates[0];var end=Math.Max(k.TimeMs,r.EndPhaseMs>0?Math.Min(r.EndPhaseMs,r.EndMs):kills[^1].TimeMs);if(end-k.TimeMs<ClutchMinMs)break;
+     var lone=mates[0];var end=Math.Max(k.TimeMs,r.EndPhaseMs>0?Math.Min(r.EndPhaseMs,r.EndMs):deaths[^1].TimeMs);if(end-k.TimeMs<ClutchMinMs)break;
      var after=kills.Count(x=>x.TimeMs>k.TimeMs&&x.Killer==lone);var survived=m.IsAlive(lone,end-1);
      Add(MomentKind.Clutch,k.TimeMs,end,lone,r.Number,foes,$"1v{foes}",$"{N(lone)} · 1v{foes} clutch",$"Last alive vs {foes} from {TimelineInk.Clock(k.TimeMs)} · {after} kill{(after==1?"":"s")} after · {(survived?"survived":"died")} · round won ({r.WinReasonInferred} inferred)",
       $"Derived: alive counts from recorded kills and alive intervals; round winner inferred; last alive for {ClutchMinMs/1000} s or more (chosen)",true,7);
@@ -73,14 +75,14 @@ static class MatchMoments
   foreach(var u in m.TimelineEvents.Where(e=>e.Kind==MatchEventKind.Ultimate))
   {
    if(m.RoundAt(u.TimeMs) is not { } r)continue;var limit=Math.Min(u.TimeMs+UltimateWindowMs,r.EndMs);
-   var kills=m.Kills.Where(k=>k.Killer==u.Player&&k.TimeMs>=u.TimeMs&&k.TimeMs<=limit).OrderBy(k=>k.TimeMs).ToArray();if(kills.Length==0)continue;
+   var kills=m.Kills.Where(k=>k.Killer!=k.Victim&&k.Killer==u.Player&&k.TimeMs>=u.TimeMs&&k.TimeMs<=limit).OrderBy(k=>k.TimeMs).ToArray();if(kills.Length==0)continue;
    Add(MomentKind.UltimateKill,u.TimeMs,kills[^1].TimeMs,u.Player,r.Number,kills.Length,$"ULT+{kills.Length}",$"{N(u.Player)} · ult + {(kills.Length==1?"kill":kills.Length+" kills")}",$"Ultimate at {TimelineInk.Clock(u.TimeMs)}, then {kills.Length} kill{(kills.Length==1?"":"s")} within {Seconds(kills[^1].TimeMs-u.TimeMs)}: {string.Join(", ",kills.Select(k=>N(k.Victim)))}",
     $"Derived: recorded ultimate event + kills within {UltimateWindowMs/1000} s (window chosen; ultimate durations are not recorded)",true,5);
   }
   // a player's run of consecutive headshot kills across the match, cut into one clip per round (a run spanning rounds is a stat, not a clip)
   foreach(var p in m.Players)
   {
-   var run=new List<MatchKill>();var own=m.Kills.Where(k=>k.Killer==p.Index).OrderBy(k=>k.TimeMs).ToList();
+   var run=new List<MatchKill>();var own=m.Kills.Where(k=>k.Killer!=k.Victim&&k.Killer==p.Index).OrderBy(k=>k.TimeMs).ToList();
    void Flush()
    {
     foreach(var part in run.GroupBy(k=>m.RoundAt(k.TimeMs)?.Number??0).Where(g=>g.Count()>=HeadshotStreakMin))
@@ -92,7 +94,7 @@ static class MatchMoments
    }
    foreach(var k in own){if(k.Headshot)run.Add(k);else Flush();}Flush();
   }
-  foreach(var k in m.Kills.Where(k=>k.Wallbang))
+  foreach(var k in m.Kills.Where(k=>k.Killer!=k.Victim&&k.Wallbang))
   {
    var r=m.RoundAt(k.TimeMs);
    Add(MomentKind.Wallbang,k.TimeMs,k.TimeMs,k.Killer,r?.Number??0,1,"WALL",$"{N(k.Killer)} · wallbang kill",$"{N(k.Killer)} › {N(k.Victim)} through a wall · {k.Weapon}{(k.Headshot?" · headshot":"")}{(r is null?"":$" · round {r.Number}")}",

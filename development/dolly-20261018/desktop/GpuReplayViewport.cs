@@ -491,19 +491,20 @@ sealed partial class GpuReplayViewport : Grid
     try
     {
      EnsureDeepFramebuffer(exportWidth,exportHeight,deepExportDepth);GL.BindFramebuffer(FramebufferTarget.Framebuffer,deepFramebuffer);
-     var frame=exportFrame??throw new InvalidOperationException("Export frame snapshot is missing.");renderer.HdrOutput=linear;
+     var frame=exportFrame??throw new InvalidOperationException("Export frame snapshot is missing.");renderer.HdrOutput=linear;renderer.DeepDisplayOutput=!linear;
      renderer.Draw(frame,exportWidth,exportHeight,exportComposition);
      renderer.DrawShotEffects(frame);renderer.DrawNativeVfx(frame);
-     if(exportIncludesFirstPersonOverlay&&frame.FirstPersonWeapon)renderer.DrawViewmodel(exportViewmodel,exportViewmodelFov,exportWidth,exportHeight,frame.Camera);
-     if(exportIncludesFirstPersonOverlay&&frame.FirstPersonWeapon)renderer.DrawPovShotEffects(frame,exportViewmodelFov,exportWidth,exportHeight,exportViewmodel);
+     var deepSettings=exportComposition!;var sun=linear?null:renderer.ProbeWorldSun(frame.Camera,deepSettings,exportWidth,exportHeight);LastExportWorldSun=sun;
+     if(exportIncludesFirstPersonOverlay&&frame.FirstPersonWeapon&&renderer.DrawViewmodel(exportViewmodel,exportViewmodelFov,exportWidth,exportHeight,frame.Camera))sun=renderer.SunPastViewmodel(sun,exportWidth,exportHeight);LastExportSun=sun;
+     if(exportIncludesFirstPersonOverlay&&frame.FirstPersonWeapon){renderer.DrawPovShotEffects(frame,exportViewmodelFov,exportWidth,exportHeight,exportViewmodel);renderer.DrawPovHandVfx(frame,exportViewmodelFov,exportWidth,exportHeight,exportViewmodel);}
      if(exportIncludesFirstPersonOverlay)renderer.DrawPovNativeVfx(frame,exportWidth,exportHeight);
      // Scene-linear frames stop before the display grade; the screen tint is blended in linear light instead.
-     if(!linear)renderer.ApplyComposition(exportWidth,exportHeight,exportComposition,deep:true);renderer.DrawScreenEffects(frame,exportWidth,exportHeight);
+     if(!linear){renderer.ApplyComposition(exportWidth,exportHeight,deepSettings,new LookFrame(frame.TimeMs,null,sun),null,grid=>ExportExposure(AutoExposureMath.TargetEv(AutoExposureMath.MeteredLog2(grid),deepSettings.AutoExposureCompensation),deepSettings),deepSupersample,deep:true);LastExportExposureEv=deepSettings.AutoExposure?renderer.LastAutoExposureEv:null;}renderer.DrawScreenEffects(frame,exportWidth,exportHeight);
      GL.ReadBuffer(ReadBufferMode.ColorAttachment0);
      var ss=deepSupersample;int ow=exportWidth/ss,oh=exportHeight/ss;deepRequest.TrySetResult(linear?DeepFrame.SceneLinear(renderer.ReadbackRgbaFloat(ow,oh,ss),ow,oh):DeepFrame.Display(renderer.ReadbackRgba16(ow,oh,ss),ow,oh));
     }
     catch(Exception error){deepRequest.TrySetException(error);throw;}
-    finally{renderer.HdrOutput=false;GL.BindFramebuffer(FramebufferTarget.Framebuffer,priorFramebuffer);GL.Viewport(0,0,width,height);}
+    finally{renderer.HdrOutput=false;renderer.DeepDisplayOutput=false;GL.BindFramebuffer(FramebufferTarget.Framebuffer,priorFramebuffer);GL.Viewport(0,0,width,height);}
    }
    if(requestedPasses is { } passes){requestedPasses=null;RenderRasterPasses(passes,width,height);}
    if(traceJob is { } job)
@@ -566,7 +567,7 @@ sealed partial class GpuReplayViewport : Grid
  DeepFrame FinishDeep(TraceJob job)
  {
   var deep=renderer.ResolveTraceDeep(job.Composition,job.Depth,job.TransparentSky);
-  if(deep.Rgba16 is { } d)deep=DeepFrame.Display(DeepOverlays.Compose(d,job.Width,job.Height,job.Composition),job.Width,job.Height,deep.Transparent);
+  if(deep.Rgba16 is { } d)deep=DeepFrame.Display(DeepOverlays.Compose(d,job.Width,job.Height,job.Composition,TracedLook(job.Frame,job.Composition,deep.QuantizedBgra(),job.Width,job.Height,false)),job.Width,job.Height,deep.Transparent);
   DeepOverlays.ScreenTint(deep,job.Frame);return deep.Rgba16 is { } display?DeepFrame.Display(FilmGrain.Apply(display,job.Width,job.Height,job.Composition,job.Frame.TimeMs),job.Width,job.Height,deep.Transparent):deep;
  }
  void Fail(Exception error)

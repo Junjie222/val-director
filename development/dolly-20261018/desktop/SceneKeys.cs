@@ -117,7 +117,7 @@ static class SceneKeyCatalog
    case SceneKeyGate.Sun when !s.CustomLighting:{var sun=RecordedSun();return s with{CustomLighting=true,SunAzimuth=sun.Azimuth,SunElevation=Math.Clamp(sun.Elevation,-10,90),SunIntensity=1,SkyIntensity=1,SunWarmth=0,BakedBounce=1};}
    case SceneKeyGate.Fog when !s.CustomFog:
    {
-    try{var f=SourceFog.Load();return s with{CustomFog=true,FogEnabled=true,FogDensity=1,FogHeightFalloff=1,FogHeightCm=Math.Clamp(f.FogHeightCm,-100000,100000),FogStartCm=Math.Clamp(f.StartDistanceCm,0,100000),FogRed=Math.Clamp(f.Inscattering.R,0,1),FogGreen=Math.Clamp(f.Inscattering.G,0,1),FogBlue=Math.Clamp(f.Inscattering.B,0,1)};}
+    try{var f=SourceFog.Load(ReplayPacks.MapFor(ReplayPacks.Active)??throw new InvalidDataException("No active map."));return s with{CustomFog=true,FogEnabled=true,FogDensity=1,FogHeightFalloff=1,FogHeightCm=Math.Clamp(f.FogHeightCm,-100000,100000),FogStartCm=Math.Clamp(f.StartDistanceCm,0,100000),FogRed=Math.Clamp(f.Inscattering.R,0,1),FogGreen=Math.Clamp(f.Inscattering.G,0,1),FogBlue=Math.Clamp(f.Inscattering.B,0,1)};}
     catch(Exception){return s with{CustomFog=true,FogEnabled=true};}
    }
    case SceneKeyGate.Fog:return s with{FogEnabled=true};
@@ -138,12 +138,12 @@ static class SceneKeyCatalog
   double[][] fogColour=[[226/255d,190/255d,170/255d],[184/255d,200/255d,214/255d],[226/255d,186/255d,130/255d],[150/255d,140/255d,184/255d]];
   return [("sun.elevation",[elevation[i]]),("sun.intensity",[intensity[i]]),("sun.warmth",[warmth[i]]),("sky.fill",[sky[i]]),("fog.density",[fog[i]]),("fog.colour",fogColour[i]),("look.exposure",[Math.Round(exposure[i],3)]),("look.saturation",[saturation[i]])];
  }
- // The recorded Pitt sun as (azimuth, elevation) in the Scene panel's convention (GpuWorldRenderer.EnvironmentSunDirection inverted).
- static (double,double)? recordedSun;
+ // The active map's recorded sun as (azimuth, elevation) in the Scene panel's convention (GpuWorldRenderer.EnvironmentSunDirection inverted).
+ static (double,double)? recordedSun;static MapPack? recordedSunMap;
  public static (double Azimuth,double Elevation) RecordedSun()
  {
-  if(recordedSun is { } cached)return cached;
-  try{var f=SourceLighting.Load().SunDirectionNative;recordedSun=(CameraMath.Wrap(Math.Atan2(-f.Y,-f.X)*180/Math.PI),Math.Asin(Math.Clamp(-f.Z,-1,1))*180/Math.PI);}catch(Exception){recordedSun=(135d,45d);}
+  var map=ReplayPacks.MapFor(ReplayPacks.Active);if(ReferenceEquals(recordedSunMap,map)&&recordedSun is { } cached)return cached;recordedSunMap=map;
+  try{var f=SourceLighting.Load(map??throw new InvalidDataException("No active map.")).SunDirectionNative;recordedSun=(CameraMath.Wrap(Math.Atan2(-f.Y,-f.X)*180/Math.PI),Math.Asin(Math.Clamp(-f.Z,-1,1))*180/Math.PI);}catch(Exception){recordedSun=(135d,45d);}
   return recordedSun.Value;
  }
 }

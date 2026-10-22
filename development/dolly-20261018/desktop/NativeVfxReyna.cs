@@ -24,8 +24,8 @@ internal static partial class NativeVfxScene
  // Anchor: "character" (the owner's bones / camera) or "orb" (the recorded soul orb).
  internal static IEnumerable<string> OwnerEffectContainers=>OwnerEffects().Select(x=>x.Container).Distinct();
  internal sealed record OwnerEffect(int Player,string Container,long StartMs,long StopMs,string Anchor,AbilityData.Object? Orb,string Basis,int Seed);
- static IReadOnlyList<OwnerEffect>? ownerEffects;static readonly object ownerGate=new();
- internal static IReadOnlyList<OwnerEffect> OwnerEffects(){lock(ownerGate)return ownerEffects??=BuildOwnerEffects();}
+ static readonly ReplayCache<IReadOnlyList<OwnerEffect>> ownerEffects=new();
+ internal static IReadOnlyList<OwnerEffect> OwnerEffects()=>ownerEffects.Get(_=>BuildOwnerEffects());
  static IReadOnlyList<OwnerEffect> BuildOwnerEffects()
  {
   var list=new List<OwnerEffect>();var data=AbilityData.LoadBundled();

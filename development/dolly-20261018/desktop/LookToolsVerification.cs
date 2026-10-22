@@ -63,7 +63,7 @@ static class LookToolsVerification
   {
    // ================= settings and project compatibility
    Require(!d.HasImageEffects&&!d.HasLensEffects&&!d.HasFilmEffects&&!d.AutoExposure&&!d.LensFlare&&d.GrainAmount==0&&d.ChromaticAberration==0,"Every look tool is off by default");
-   var oldNames=typeof(CompositionSettings).GetProperties().Where(p=>p.CanWrite).Select(p=>p.Name).Except(CompositionSettings.OptionalFields).ToArray();// atmosphere fields are optional the same way
+   var oldNames=JsonNode.Parse(PreviousBuildComposition)!.AsObject().Select(p=>p.Key).ToArray();// Pinned persisted schema; runtime-only Objects is deliberately JsonIgnore.
    var plain=JsonNode.Parse(JsonSerializer.Serialize(CompositionState.Merge(null,d with{Bloom=.3,Vignette=.2})))!.AsObject();
    Require(plain.Select(p=>p.Key).SequenceEqual(oldNames),"A project that does not use the look tools saves exactly the earlier field list, in the earlier order (byte-identical)");
    var prior=JsonDocument.Parse(PreviousBuildComposition).RootElement.Clone();var reread=CompositionState.Read(prior)!;var priorText=JsonNode.Parse(PreviousBuildComposition)!.ToJsonString();
@@ -72,6 +72,9 @@ static class LookToolsVerification
    var used=d with{AutoExposure=true,AutoExposureCompensation=.5,GrainAmount=.4,GrainSeed=7,GrainColour=true,ChromaticAberration=.3,LensFlare=true,FlareTint=2,FlareGhosts=6};
    var usedJson=JsonSerializer.Serialize(CompositionState.Merge(null,used));Require(CompositionState.Read(JsonSerializer.Deserialize<JsonElement>(usedJson))==used,"Look-tool settings round-trip through a project");
    Require(!usedJson.Contains("\"FlareThreshold\"",StringComparison.Ordinal)&&usedJson.Contains("\"GrainAmount\"",StringComparison.Ordinal),"Only look-tool fields that differ from their defaults are written");
+   var allLook=used with{AutoExposureSpeed=3,GrainSizePx=2.3,FlareIntensity=1.2,FlareThreshold=.9,FlareHalo=.7,FlareStreak=1.1,FlareStreakLength=.8,FlareSun=.6,FlareStreakTint=1};allLook.Validate();
+   var fullJson=CompositionState.Merge(null,allLook);var fullNode=JsonSerializer.SerializeToNode(fullJson)!.AsObject();var defaultNode=JsonSerializer.SerializeToNode(d)!.AsObject();
+   Require(CompositionSettings.LookToolFields.Length==18&&CompositionSettings.LookToolFields.All(k=>fullNode.ContainsKey(k)&&!JsonNode.DeepEquals(fullNode[k],defaultNode[k]))&&CompositionState.Read(fullJson)==allLook,"All 18 non-default look-tool fields round-trip through the project composition schema");
    Require(CompositionState.Read(JsonSerializer.Deserialize<JsonElement>("""{"ExposureEv":0.5,"Bloom":0.2}""")) is {GrainAmount:0,LensFlare:false,AutoExposure:false,FlareThreshold:.85} old&&old.ExposureEv==.5,"An earlier project without the new fields opens with every look tool off");
    CompositionSettings[] invalid=[d with{GrainAmount=1.5},d with{GrainSizePx=.1},d with{GrainSeed=-1},d with{ChromaticAberration=2},d with{FlareThreshold=.5},d with{FlareGhosts=9},d with{FlareTint=99},d with{FlareStreakTint=-1},d with{AutoExposureSpeed=0},d with{AutoExposureCompensation=5},d with{FlareIntensity=double.NaN},d with{FlareStreakLength=0}];
    var refused=invalid.Count(s=>{try{s.Validate();return false;}catch(InvalidDataException){return true;}});Require(refused==invalid.Length,$"Out-of-range look-tool values are refused ({refused}/{invalid.Length})");
@@ -129,6 +132,7 @@ static class LookToolsVerification
    stats["FlareCpu"]=new{Ghost=ghostGain,Streak=streakGain,OffRow=offRow,BrightWallPushed=pushed};
    // ================= presets (sandbox; strict files)
    Require(LookPresets.Folder.StartsWith(Path.GetFullPath(root),StringComparison.OrdinalIgnoreCase)&&!LookPresets.Folder.Contains("VALORANT Movie Maker",StringComparison.Ordinal),"Checks write presets only into their own sandbox, never the user's folder");
+   LookPresets.Save(PresetKind.Look,"All look fields",allLook,false);var allPreset=LookPresets.Load(PresetKind.Look,"All look fields");Require(allPreset==allLook,"All 18 non-default look-tool fields round-trip through a named Look preset");LookPresets.Delete(PresetKind.Look,"All look fields");
    var look=d with{Temperature=.3,Contrast=1.2,GrainAmount=.25,LensFlare=true,FlareTint=3,ApertureFStop=1.8,DepthOfField=true,FocusDistanceCm=500,CustomLighting=true,SunAzimuth=10,FogDensity=2};
    LookPresets.Save(PresetKind.Look,"Teal night",look,false);var loaded=LookPresets.Load(PresetKind.Look,"Teal night");
    Require(LookPresets.Same(loaded,look,PresetKind.Look)&&loaded.FocusDistanceCm==d.FocusDistanceCm&&loaded.SunAzimuth==d.SunAzimuth&&loaded.FogDensity==d.FogDensity,"A Look preset keeps colour, exposure, finish, flare and lens character, never the focus distance or the scene");
@@ -285,7 +289,7 @@ static class LookToolsVerification
    Expander Section(FrameworkElement page,string name)=>Props.Logical(page).OfType<Expander>().Single(e=>e.Name==name);
    var sections=new[]{lookPage,scenePage,cameraPage}.SelectMany(p=>Props.Logical(p).OfType<Expander>()).ToArray();var readouts=new Dictionary<string,string>();
    foreach(var e in sections){e.IsExpanded=false;var h=(SectionHeader)e.Header;h.Update();readouts[e.Name]=h.Readout;}
-   Require(readouts.All(r=>r.Value.Length>0),"Every Camera, Scene and Look section shows a one-line readout while collapsed");stats["CollapsedReadouts"]=readouts;
+   stats["CollapsedReadouts"]=readouts;Require(readouts.All(r=>r.Value.Length>0),"Every Camera, Scene and Look section shows a one-line readout while collapsed");
    var resettable=sections.Where(e=>((SectionHeader)e.Header).ResetButton is not null).Select(e=>e.Name).ToArray();
    Require(new[]{"LookExposureSection","LookColourSection","LookFinishSection","LookFlareSection","LookLensSection","SceneSunSection","SceneSkySection","SceneFogSection","SceneShaftSection","SceneDustSection"}.All(resettable.Contains),"Every Look and Scene section has its own reset");
    var finish=Section(lookPage,"LookFinishSection");var finishHead=(SectionHeader)finish.Header;
@@ -479,6 +483,15 @@ static class LookToolsVerification
    var oNoSun=await win.Gpu.CaptureExportFrameAsync(pov,960,540,CancellationToken.None,includeFirstPersonOverlay:true,composition:os with{FlareSun=0});
    var oTraced=await win.Gpu.CapturePathTracedFrameAsync(pov,640,360,16,viewmodel:true,composition:os);var oTracedSun=win.Gpu.LastTracedSun;
    Save(oExport,960,540,Path.Combine(shots,"pov-sun-open-export.png"));Save(oTraced,640,360,Path.Combine(shots,"pov-sun-open-traced.png"));
+   var passQuality=RenderSettings.Quality;RenderSettings.Quality=1;
+   try
+   {
+    var traceLook=os with{AutoExposure=true,ChromaticAberration=.2,GrainAmount=.2};
+    var traceMain=await win.Gpu.CapturePathTracedFrameAsync(pov,640,360,RenderSettings.Samples,viewmodel:true,composition:traceLook);
+    var tracePass=await win.Gpu.CapturePassesAsync(pov,640,360,new(),CancellationToken.None,true,composition:traceLook);
+    Require(traceMain.SequenceEqual(tracePass.Layers[RenderLayer.Everything].Beauty!),"Traced Everything pass preserves the ordinary frame's visible-sun flare, exposure, aberration and grain");
+   }
+   finally{RenderSettings.Quality=passQuality;}
    var gunPixels=Changed(bExport,bNoGun);var blockedFlare=Changed(bExport,bNoSun);var openFlare=Changed(oExport,oNoSun);
    stats["PovSun"]=new{Blocked=new{Live=bsun.Visibility,Export=bExportSun?.Visibility,Traced=bTracedSun?.Visibility,bsun.U,bsun.V,FlarePixels=blockedFlare},Open=new{Live=osun.Visibility,Export=oExportSun?.Visibility,Traced=oTracedSun?.Visibility,osun.U,osun.V,FlarePixels=openFlare},
     GunPixels=gunPixels,SearchPlacementsCoveredByGunOnly=gunCovered};

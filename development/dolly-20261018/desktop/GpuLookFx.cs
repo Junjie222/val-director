@@ -17,9 +17,9 @@ sealed partial class GpuWorldRenderer
   float luma(vec3 c){return 0.2126*c.r+0.7152*c.g+0.0722*c.b;}
   vec4 bil(sampler2D t,ivec2 size,vec2 uv){vec2 p=uv*vec2(size)-0.5;vec2 f0=floor(p);vec2 f=p-f0;ivec2 i=ivec2(clamp(f0,vec2(-2.0),vec2(size)+1.0));ivec2 lo=clamp(i,ivec2(0),size-1);ivec2 hi=clamp(i+1,ivec2(0),size-1);
    vec4 a=texelFetch(t,lo,0);vec4 b=texelFetch(t,ivec2(hi.x,lo.y),0);vec4 c=texelFetch(t,ivec2(lo.x,hi.y),0);vec4 d=texelFetch(t,hi,0);vec4 top=a+(b-a)*f.x;vec4 bottom=c+(d-c)*f.x;return top+(bottom-top)*f.y;}
-  uniform sampler2D uSrc;uniform ivec2 uSrcSize;
+  uniform sampler2D uSrc;uniform ivec2 uSrcSize;uniform bool uDeepInput;
   ivec3 bytes(vec3 c){return ivec3(c*255.0+0.5);}
-  vec3 srcLin(int x,int y){ivec3 k=bytes(texelFetch(uSrc,ivec2(clamp(x,0,uSrcSize.x-1),uSrcSize.y-1-clamp(y,0,uSrcSize.y-1)),0).rgb);return vec3(uLinear[k.r],uLinear[k.g],uLinear[k.b]);}
+  vec3 srcLin(int x,int y){vec3 c=texelFetch(uSrc,ivec2(clamp(x,0,uSrcSize.x-1),uSrcSize.y-1-clamp(y,0,uSrcSize.y-1)),0).rgb;if(uDeepInput)return mix(c/12.92,pow((c+0.055)/1.055,vec3(2.4)),step(vec3(0.04045),c));ivec3 k=bytes(c);return vec3(uLinear[k.r],uLinear[k.g],uLinear[k.b]);}
   uniform vec3 uGain;uniform float uContrast,uSaturation;
   vec3 gradeF(vec3 c){c=c*uGain;c=max(vec3(0.0),(c-0.18)*uContrast+0.18);float l=luma(c);return max(vec3(0.0),vec3(l)+(c-vec3(l))*uSaturation);}
   ivec2 cell(int index,int cells,int size){int a=min(index*size/cells,size-1);int b=max(a+1,(index+1)*size/cells);return ivec2(a,b);}
@@ -169,7 +169,7 @@ sealed partial class GpuWorldRenderer
  }
  void SetSource(int program,int width,int height,CompositionProcessor.GradeParams? grade=null)
  {
-  GL.UseProgram(program);GL.ActiveTexture(TextureUnit.Texture0);GL.BindTexture(TextureTarget.Texture2D,compositionTexture);GL.Uniform1(GL.GetUniformLocation(program,"uSrc"),0);GL.Uniform2(GL.GetUniformLocation(program,"uSrcSize"),width,height);
+  GL.UseProgram(program);GL.Uniform1(GL.GetUniformLocation(program,"uDeepInput"),compositionDeep?1:0);GL.ActiveTexture(TextureUnit.Texture0);GL.BindTexture(TextureTarget.Texture2D,compositionTexture);GL.Uniform1(GL.GetUniformLocation(program,"uSrc"),0);GL.Uniform2(GL.GetUniformLocation(program,"uSrcSize"),width,height);
   if(grade is { } g){GL.Uniform3(GL.GetUniformLocation(program,"uGain"),g.GainR,g.GainG,g.GainB);GL.Uniform1(GL.GetUniformLocation(program,"uContrast"),g.Contrast);GL.Uniform1(GL.GetUniformLocation(program,"uSaturation"),g.Saturation);}
  }
  // Mean linear luminance per 64 × 36 cell of the composition copy (top-down cells, as AutoExposureMath.MeterGrid).
@@ -285,7 +285,7 @@ sealed partial class GpuWorldRenderer
   });
  }
  // Copies the bound draw framebuffer into the composition texture, runs `body` drawing back into it, and restores every changed state.
- void Guarded(int width,int height,Action<int> body,bool copyColour=true)
+ void Guarded(int width,int height,Action<int> body,bool copyColour=true,bool deep=false)
  {
   GL.GetInteger(GetPName.DrawFramebufferBinding,out var draw);GL.GetInteger(GetPName.ReadFramebufferBinding,out var read);GL.GetInteger(GetPName.CurrentProgram,out var oldProgram);GL.GetInteger(GetPName.VertexArrayBinding,out var oldVao);GL.GetInteger(GetPName.ActiveTexture,out var active);var viewport=new int[4];GL.GetInteger(GetPName.Viewport,viewport);
   var bound=new int[4];for(var i=0;i<4;i++){GL.ActiveTexture(TextureUnit.Texture0+i);GL.GetInteger(GetPName.TextureBinding2D,out bound[i]);}var clear=new float[4];GL.GetFloat(GetPName.ColorClearValue,clear);GL.GetInteger(GetPName.DepthFunc,out var depthFunc);GL.GetInteger(GetPName.DepthWritemask,out var depthMask);
@@ -293,7 +293,7 @@ sealed partial class GpuWorldRenderer
   try
   {
    foreach(var cap in caps)GL.Disable(cap);
-   if(copyColour){EnsureComposition(width,height);GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,draw);GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer,compositionFramebuffer);GL.BlitFramebuffer(0,0,width,height,0,0,width,height,ClearBufferMask.ColorBufferBit,BlitFramebufferFilter.Nearest);}
+   if(copyColour){EnsureComposition(width,height,deep);GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,draw);GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer,compositionFramebuffer);GL.BlitFramebuffer(0,0,width,height,0,0,width,height,ClearBufferMask.ColorBufferBit,BlitFramebufferFilter.Nearest);}
    GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer,draw);GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,draw);GL.Viewport(0,0,width,height);body(draw);
   }
   finally
