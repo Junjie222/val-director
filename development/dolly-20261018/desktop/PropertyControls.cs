@@ -37,6 +37,12 @@ static class Props
   grid.Children.Add(text);Grid.SetColumn(control,1);grid.Children.Add(control);parent.Children.Add(grid);if(control is FrameworkElement f)AutomationProperties.SetName(f,label);
   void Dim()=>text.Opacity=control.IsEnabled?1:.45;control.IsEnabledChanged+=(s,e)=>Dim();Dim();return grid;
  }
+ internal const double KeyColumn=22;
+ // A row with a key column on the right (animatable pages). key is null for a property that cannot be keyed; the column stays so values line up.
+ internal static Grid KeyRow(Panel parent,string label,UIElement control,KeyToggle? key,string? tip=null)
+ {
+  var grid=Row(parent,label,control,tip);grid.ColumnDefinitions.Add(new(){Width=new GridLength(KeyColumn)});if(key is not null){Grid.SetColumn(key,2);grid.Children.Add(key);AutomationProperties.SetName(key,"Animate "+label);}return grid;
+ }
  internal static CheckBox Toggle(Panel parent,string label,string name,Action<bool> changed,string? tip=null)
  {
   var box=new CheckBox{Name=name,Content=label,Margin=new(LabelWidth,3,0,3),ToolTip=tip,Focusable=false};box.SetValue(SearchLabelProperty,label);box.Checked+=(s,e)=>changed(true);box.Unchecked+=(s,e)=>changed(false);parent.Children.Add(box);return box;
@@ -54,7 +60,8 @@ static class Props
  internal static Button Command(string label,string name,Action action,string? tip=null)
  {var b=new Button{Name=name,Content=label,Padding=new(8,3,8,3),Margin=new(0,0,4,0),ToolTip=tip,Focusable=false};b.SetValue(SearchLabelProperty,label);b.Click+=(s,e)=>action();return b;}
  // A row of equal buttons aligned with the value column.
- internal static UniformGrid Buttons(Panel parent,params Button[] buttons){var g=new UniformGrid{Rows=1,Margin=new(LabelWidth,2,0,4)};foreach(var b in buttons){b.Margin=new(0,0,3,0);b.Padding=new(2,3,2,3);b.FontSize=11.5;g.Children.Add(b);}parent.Children.Add(g);return g;}
+ internal static UniformGrid Buttons(Panel parent,params Button[] buttons)=>Buttons(parent,0,buttons);
+ internal static UniformGrid Buttons(Panel parent,double right,params Button[] buttons){var g=new UniformGrid{Rows=1,Margin=new(LabelWidth,2,right,4)};foreach(var b in buttons){b.Margin=new(0,0,3,0);b.Padding=new(2,3,2,3);b.FontSize=11.5;g.Children.Add(b);}parent.Children.Add(g);return g;}
  internal static ComboBox Choice(string name,string[] items,Action<int> changed){var c=new ComboBox{Name=name,ItemsSource=items,Focusable=false};c.SelectionChanged+=(s,e)=>{if(c.SelectedIndex>=0)changed(c.SelectedIndex);};return c;}
  internal static string Number(double v,int decimals)=>v.ToString("F"+decimals,CultureInfo.InvariantCulture);
 }
@@ -90,12 +97,32 @@ sealed class SectionHeader : Grid
 
 // A numeric field shown as a filled bar: drag left/right to change it (Shift = fine, Ctrl = snap to whole steps), click to type.
 // Typed text is a draft until Enter or focus leaves; an out-of-range entry stays highlighted and is never applied.
+// The drag in progress (a value bar, the sun map, the colour picker, a timeline key) and how to cancel it. Right-click or Esc during a
+// drag cancels it (Blender, After Effects); a cancelled drag leaves no value, key, undo step or unsaved change behind (
+// Environment_EnvironmentPersistenceMath: a cancelled drag never enters the save queue, only committed edits do).
+static class DragCancel
+{
+ static object? owner;static Func<bool>? cancel;
+ internal static void Begin(object who,Func<bool> how){owner=who;cancel=how;}
+ internal static void End(object who){if(ReferenceEquals(owner,who)){owner=null;cancel=null;}}
+ internal static bool Active=>owner is not null;
+ internal static bool CancelActive(){var how=cancel;owner=null;cancel=null;return how is not null&&how();}
+}
 sealed class ValueField : Grid
 {
  readonly Bar bar;readonly TextBox box=new(){Visibility=Visibility.Collapsed,TextAlignment=TextAlignment.Center,Padding=new(2,0,2,0),Margin=new(0),MinHeight=22,FontSize=11.5};
- readonly double min,max,step;readonly int decimals;readonly string unit;double value;bool editing;
+ readonly double min,max,step;readonly int decimals;readonly string unit;double value;bool editing;KeyMark keyState;
  public event Action<double>? ValueChanged;
- public double Value=>value;public bool IsEditing=>editing;public double Minimum=>min;public double Maximum=>max;
+ // A drag was cancelled (right-click or Esc): the bar shows its value from before the drag again; the token is the drag's DragGesture.
+ public event Action<object>? DragCancelled;
+ // Simulates a drag through these values, then releases it or cancels it.
+ internal void DragForChecks(IEnumerable<double> values,bool cancel){bar.BeginForChecks();foreach(var v in values)Apply(v);if(cancel)bar.Cancel();else bar.EndForChecks();}
+ internal bool DragActiveForChecks(IEnumerable<double> values){bar.BeginForChecks();foreach(var v in values)Apply(v);return DragCancel.Active;}
+ // Animation state shown on the bar (Blender's convention): amber on a key, green while interpolated between keys.
+ public KeyMark KeyState{get=>keyState;set{if(keyState==value)return;keyState=value;bar.InvalidateVisual();}}
+ public double Value=>value;public bool IsEditing=>editing;
+ // A drag's token (one per mouse press) while the bar is being dragged; null for typed values. Scene keys merge one drag into one undo step.
+ public object? DragGesture=>bar.Dragging?(object)(Name,bar.Presses):null;public double Minimum=>min;public double Maximum=>max;
  public string? Error {get;private set;}
  public ValueField(string name,double min,double max,double step,int decimals,string unit="")
  {
@@ -126,25 +153,40 @@ sealed class ValueField : Grid
  sealed class Bar:FrameworkElement
  {
   readonly ValueField owner;Point down;double downValue;bool dragging,pressed;
+  public bool Dragging=>dragging;public int Presses {get;private set;}
   public Bar(ValueField owner){this.owner=owner;Cursor=Cursors.SizeWE;Focusable=false;}
   protected override void OnRender(DrawingContext dc)
   {
-   // Disabled (e.g. Compensation while auto exposure is off): flat, grey fill and dim text, so it reads as unavailable.
-   var w=ActualWidth;var h=ActualHeight;var on=owner.IsEnabled;var hover=on&&(IsMouseOver||dragging);dc.DrawRoundedRectangle(TimelineInk.B(!on?0xFF181818u:hover?0xFF1A1A1Au:0xFF121212u),TimelineInk.P(!on?0xFF262626u:hover?0xFF4A4A4Au:0xFF2E2E2Eu,1),new Rect(.5,.5,Math.Max(0,w-1),Math.Max(0,h-1)),3,3);
+   // Disabled (e.g. Compensation while auto exposure is off): flat, grey fill and dim text, so it reads as unavailable. Animated (Blender's
+   // convention): amber on a key, green while interpolated between keys.
+   var w=ActualWidth;var h=ActualHeight;var on=owner.IsEnabled;var hover=on&&(IsMouseOver||dragging);
+   var (back,edge,fill)=!on?(0xFF181818u,0xFF262626u,0xFF303438u):owner.keyState switch{KeyMark.OnKey=>(0xFF2A2310u,0xFF8C6A1Eu,hover?0xFF7A5E1Bu:0xFF6A5118u),KeyMark.Between=>(0xFF132219u,0xFF2F6A40u,hover?0xFF33663Fu:0xFF2B5736u),_=>(hover?0xFF1A1A1Au:0xFF121212u,hover?0xFF4A4A4Au:0xFF2E2E2Eu,hover?0xFF2F5B8Cu:0xFF27496Fu)};
+   dc.DrawRoundedRectangle(TimelineInk.B(back),TimelineInk.P(edge,1),new Rect(.5,.5,Math.Max(0,w-1),Math.Max(0,h-1)),3,3);
    var t=owner.max>owner.min?(owner.value-owner.min)/(owner.max-owner.min):0;var zero=owner.min<0&&owner.max>0?-owner.min/(owner.max-owner.min):0;
-   var a=Math.Min(t,zero)*w;var b=Math.Max(t,zero)*w;if(b-a>.5){dc.PushClip(new RectangleGeometry(new Rect(1,1,Math.Max(0,w-2),Math.Max(0,h-2)),2,2));dc.DrawRectangle(TimelineInk.B(!on?0xFF303438u:hover?0xFF2F5B8Cu:0xFF27496Fu),null,new Rect(a,1,b-a,h-2));dc.Pop();}
+   var a=Math.Min(t,zero)*w;var b=Math.Max(t,zero)*w;if(b-a>.5){dc.PushClip(new RectangleGeometry(new Rect(1,1,Math.Max(0,w-2),Math.Max(0,h-2)),2,2));dc.DrawRectangle(TimelineInk.B(fill),null,new Rect(a,1,b-a,h-2));dc.Pop();}
    var text=new FormattedText(owner.Display,CultureInfo.InvariantCulture,FlowDirection.LeftToRight,TimelineInk.Ui,11.5,TimelineInk.B(on?0xFFE6E6E6u:0xFF6E6E6Eu),VisualTreeHelper.GetDpi(this).PixelsPerDip);dc.DrawText(text,new Point(Math.Round((w-text.Width)/2),Math.Round((h-text.Height)/2)));
   }
   protected override void OnMouseEnter(MouseEventArgs e){base.OnMouseEnter(e);InvalidateVisual();}
   protected override void OnMouseLeave(MouseEventArgs e){base.OnMouseLeave(e);InvalidateVisual();}
-  protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e){base.OnMouseLeftButtonDown(e);down=e.GetPosition(this);downValue=owner.value;pressed=true;dragging=false;CaptureMouse();e.Handled=true;}
+  protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e){base.OnMouseLeftButtonDown(e);down=e.GetPosition(this);downValue=owner.value;pressed=true;Presses++;dragging=false;CaptureMouse();e.Handled=true;}
   protected override void OnMouseMove(MouseEventArgs e)
   {
-   base.OnMouseMove(e);if(!pressed||e.LeftButton!=MouseButtonState.Pressed)return;var p=e.GetPosition(this);var dx=p.X-down.X;if(!dragging&&Math.Abs(dx)<3)return;dragging=true;
+   base.OnMouseMove(e);if(!pressed||e.LeftButton!=MouseButtonState.Pressed)return;var p=e.GetPosition(this);var dx=p.X-down.X;if(!dragging&&Math.Abs(dx)<3)return;if(!dragging){dragging=true;DragCancel.Begin(this,Cancel);}
    var fine=Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)?.1:1;var v=downValue+dx/Math.Max(40,ActualWidth)*(owner.max-owner.min)*fine;if(Keyboard.Modifiers.HasFlag(ModifierKeys.Control)&&owner.step>0)v=Math.Round(v/(owner.step*10))*owner.step*10;owner.Apply(v);
   }
-  protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e){base.OnMouseLeftButtonUp(e);if(!pressed)return;pressed=false;ReleaseMouseCapture();if(!dragging)owner.BeginEdit();dragging=false;InvalidateVisual();e.Handled=true;}
-  protected override void OnLostMouseCapture(MouseEventArgs e){base.OnLostMouseCapture(e);pressed=false;dragging=false;InvalidateVisual();}
+  protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e){base.OnMouseLeftButtonUp(e);if(!pressed)return;pressed=false;DragCancel.End(this);ReleaseMouseCapture();if(!dragging)owner.BeginEdit();dragging=false;InvalidateVisual();e.Handled=true;}
+  protected override void OnMouseRightButtonDown(MouseButtonEventArgs e){base.OnMouseRightButtonDown(e);if(pressed){Cancel();e.Handled=true;}}
+  protected override void OnLostMouseCapture(MouseEventArgs e){base.OnLostMouseCapture(e);pressed=false;dragging=false;DragCancel.End(this);InvalidateVisual();}
+  // Right-click or Esc while the button is held: back to the value from before the press, and the owner undoes what the drag did.
+  internal bool Cancel()
+  {
+   if(!pressed)return false;var token=owner.DragGesture;var moved=dragging;pressed=false;dragging=false;DragCancel.End(this);if(IsMouseCaptured)ReleaseMouseCapture();
+   // An owner that handles cancels restores its model exactly; any other owner (the Render dialog's sampling fields) gets the value
+   // from before the press back as an ordinary edit, so the field and its model never disagree.
+   if(moved){if(owner.DragCancelled is { } cancelled&&token is not null){owner.value=downValue;InvalidateVisual();cancelled(token);}else owner.Apply(downValue,false);}return true;
+  }
+  internal void BeginForChecks(){downValue=owner.value;pressed=true;Presses++;dragging=true;DragCancel.Begin(this,Cancel);}
+  internal void EndForChecks(){pressed=false;dragging=false;DragCancel.End(this);}
  }
 }
 
@@ -153,9 +195,15 @@ sealed class ColorField : Grid
 {
  readonly Border swatch=new(){Width=34,Height=18,CornerRadius=new(3),BorderThickness=new(1),BorderBrush=TimelineInk.B(0xFF2E2E2E),Margin=new(0,0,6,0)};
  readonly TextBox hex=new(){Margin=new(0),FontSize=11.5,MinHeight=22};readonly Popup popup=new(){StaysOpen=false,AllowsTransparency=true,Placement=PlacementMode.Bottom};
- readonly HsvSquare square;readonly HueStrip hue;double h,s,v;Color color;bool updating;
+ readonly HsvSquare square;readonly HueStrip hue;double h,s,v;Color color;bool updating;KeyMark keyState;
  public event Action<Color>? ColorChanged;
+ // A picker drag was cancelled (right-click or Esc); the token is the drag's Gesture.
+ public event Action<object>? DragCancelled;
+ public KeyMark KeyState{get=>keyState;set{if(keyState==value)return;keyState=value;if(value is KeyMark.OnKey or KeyMark.Between)hex.Background=TimelineInk.B(value==KeyMark.OnKey?0xFF2A2310u:0xFF132219u);else hex.ClearValue(Control.BackgroundProperty);}}
  public Color Value=>color;
+ int picks;UIElement? picking;
+ // While the picker's square or hue strip is dragged, one token per press (one undo step for scene keys).
+ internal object? Gesture=>picking is not null?(object)(Name,picks):null;
  public ColorField(string name,(string Name,Color Color)[] presets)
  {
   Name=name;ColumnDefinitions.Add(new(){Width=GridLength.Auto});ColumnDefinitions.Add(new());Height=22;
@@ -176,6 +224,14 @@ sealed class ColorField : Grid
   hex.BorderBrush=Brushes.IndianRed;hex.ToolTip="Use six hex digits, for example B8C1C3.";return false;
  }
  void FromHsv(){SetFromUser(FromHsv(h,s,v));}
+ void BeginPick(UIElement part){picks++;picking=part;DragCancel.Begin(part,()=>CancelPick(part));}
+ void EndPick(UIElement part){if(picking==part)picking=null;DragCancel.End(part);}
+ bool CancelPick(UIElement part)
+ {
+  if(picking!=part)return false;var token=Gesture;EndPick(part);if(part.IsMouseCaptured)part.ReleaseMouseCapture();if(token is not null)DragCancelled?.Invoke(token);return true;
+ }
+ // Simulates a picker drag over these colours, then releases it or cancels it.
+ internal void PickForChecks(IEnumerable<Color> colours,bool cancel){BeginPick(square);foreach(var c in colours)SetFromUser(c);if(cancel)CancelPick(square);else EndPick(square);}
  void Show(){updating=true;try{swatch.Background=new SolidColorBrush(color);if(!hex.IsKeyboardFocusWithin){hex.Text=$"#{color.R:X2}{color.G:X2}{color.B:X2}";hex.BorderBrush=null;}square.InvalidateVisual();hue.InvalidateVisual();}finally{updating=false;}}
  static (double H,double S,double V) ToHsv(Color c){double r=c.R/255d,g=c.G/255d,b=c.B/255d;var mx=Math.Max(r,Math.Max(g,b));var mn=Math.Min(r,Math.Min(g,b));var d=mx-mn;double hh=0;if(d>1e-9)hh=mx==r?60*(((g-b)/d)%6):mx==g?60*((b-r)/d+2):60*((r-g)/d+4);if(hh<0)hh+=360;return(hh,mx<=0?0:d/mx,mx);}
  internal static Color FromHsv(double hh,double ss,double vv){var c=vv*ss;var x=c*(1-Math.Abs(hh/60%2-1));var m=vv-c;(double r,double g,double b)=hh<60?(c,x,0d):hh<120?(x,c,0d):hh<180?(0d,c,x):hh<240?(0d,x,c):hh<300?(x,0d,c):(c,0d,x);static byte B(double t)=>(byte)Math.Clamp(Math.Round(t*255),0,255);return Color.FromRgb(B(r+m),B(g+m),B(b+m));}
@@ -188,9 +244,11 @@ sealed class ColorField : Grid
    var p=new Point(owner.s*w,(1-owner.v)*hh);dc.DrawEllipse(null,new Pen(Brushes.Black,3),p,5,5);dc.DrawEllipse(null,new Pen(Brushes.White,1.5),p,5,5);
   }
   void Pick(Point p){owner.s=Math.Clamp(p.X/Math.Max(1,ActualWidth),0,1);owner.v=Math.Clamp(1-p.Y/Math.Max(1,ActualHeight),0,1);owner.FromHsv();}
-  protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e){CaptureMouse();Pick(e.GetPosition(this));e.Handled=true;}
+  protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e){CaptureMouse();owner.BeginPick(this);Pick(e.GetPosition(this));e.Handled=true;}
   protected override void OnMouseMove(MouseEventArgs e){if(IsMouseCaptured&&e.LeftButton==MouseButtonState.Pressed)Pick(e.GetPosition(this));}
-  protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e){ReleaseMouseCapture();}
+  protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e){ReleaseMouseCapture();owner.EndPick(this);}
+  protected override void OnMouseRightButtonDown(MouseButtonEventArgs e){if(owner.CancelPick(this))e.Handled=true;}
+  protected override void OnLostMouseCapture(MouseEventArgs e){base.OnLostMouseCapture(e);owner.EndPick(this);}
  }
  sealed class HueStrip(ColorField owner):FrameworkElement
  {
@@ -200,9 +258,45 @@ sealed class ColorField : Grid
    dc.DrawRoundedRectangle(new LinearGradientBrush(stops,0),null,new Rect(0,0,w,hh),3,3);var x=owner.h/360*w;dc.DrawRectangle(null,new Pen(Brushes.White,2),new Rect(x-2,-1,4,hh+2));
   }
   void Pick(Point p){owner.h=Math.Clamp(p.X/Math.Max(1,ActualWidth),0,.9999)*360;if(owner.s<.02)owner.s=.5;if(owner.v<.02)owner.v=.8;owner.FromHsv();}
-  protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e){CaptureMouse();Pick(e.GetPosition(this));e.Handled=true;}
+  protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e){CaptureMouse();owner.BeginPick(this);Pick(e.GetPosition(this));e.Handled=true;}
   protected override void OnMouseMove(MouseEventArgs e){if(IsMouseCaptured&&e.LeftButton==MouseButtonState.Pressed)Pick(e.GetPosition(this));}
-  protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e){ReleaseMouseCapture();}
+  protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e){ReleaseMouseCapture();owner.EndPick(this);}
+  protected override void OnMouseRightButtonDown(MouseButtonEventArgs e){if(owner.CancelPick(this))e.Handled=true;}
+  protected override void OnLostMouseCapture(MouseEventArgs e){base.OnLostMouseCapture(e);owner.EndPick(this);}
+ }
+}
+
+// The key toggle at the right of an animatable row (UE Details key button / Blender keyframe dot). Hollow grey: not animated (click
+// animates it with a key at the playhead). Filled amber: a key at the playhead (click deletes it). Amber outline: animated between keys
+// (click adds a key). Dim: animated, but this moment is outside its keys, so it follows the Scene/Look value. Red: one key, needs another.
+enum KeyMark{None,OnKey,Between,Outside,Incomplete}
+sealed class KeyToggle : FrameworkElement
+{
+ KeyMark mark;bool gated;
+ public KeyMark Mark{get=>mark;set{if(mark==value)return;mark=value;InvalidateVisual();}}
+ // The property's switch (custom sun, fog, depth of field) is off: keys are kept but have no effect.
+ public bool Gated{get=>gated;set{if(gated==value)return;gated=value;InvalidateVisual();}}
+ public event Action? Toggled;public event Action? MenuRequested;
+ public KeyToggle(string name){Name=name;Width=Props.KeyColumn;Height=22;Cursor=Cursors.Hand;Focusable=false;IsEnabledChanged+=(s,e)=>InvalidateVisual();}
+ internal void ClickForChecks()=>Toggled?.Invoke();
+ protected override void OnMouseEnter(MouseEventArgs e){base.OnMouseEnter(e);InvalidateVisual();}
+ protected override void OnMouseLeave(MouseEventArgs e){base.OnMouseLeave(e);InvalidateVisual();}
+ protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e){base.OnMouseLeftButtonUp(e);Toggled?.Invoke();e.Handled=true;}
+ protected override void OnMouseRightButtonUp(MouseButtonEventArgs e){base.OnMouseRightButtonUp(e);MenuRequested?.Invoke();e.Handled=true;}
+ protected override void OnRender(DrawingContext dc)
+ {
+  var w=ActualWidth;var h=ActualHeight;dc.DrawRectangle(Brushes.Transparent,null,new Rect(0,0,w,h));if(!IsEnabled)dc.PushOpacity(.3);
+  var cx=Math.Round(w/2)+.5;var cy=Math.Round(h/2)+.5;var r=IsMouseOver?6:5.5;var shape=TimelineInk.Poly(new(cx,cy-r),new(cx+r,cy),new(cx,cy+r),new(cx-r,cy));
+  const uint amber=0xFFF0A330,red=0xFFE05A4A;
+  switch(mark)
+  {
+   case KeyMark.OnKey:dc.DrawGeometry(TimelineInk.B(gated?0xFF8A7650u:amber),TimelineInk.P(0xFF101010,1),shape);break;
+   case KeyMark.Between:dc.DrawGeometry(TimelineInk.B(0xFF1C1C1C),TimelineInk.P(gated?0xFF8A7650u:amber,1.6),shape);break;
+   case KeyMark.Outside:dc.DrawGeometry(null,TimelineInk.P(TimelineInk.Alpha(amber,0x80),1.3),shape);break;
+   case KeyMark.Incomplete:dc.DrawGeometry(null,TimelineInk.P(red,1.6),shape);break;
+   default:dc.DrawGeometry(null,TimelineInk.P(IsMouseOver?0xFFB0B0B0u:0xFF5E5E5Eu,1.2),shape);break;
+  }
+  if(!IsEnabled)dc.Pop();
  }
 }
 

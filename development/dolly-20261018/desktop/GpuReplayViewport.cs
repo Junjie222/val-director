@@ -189,7 +189,7 @@ sealed partial class GpuReplayViewport : Grid
   public ReplayFrame Frame=>frame;public CompositionSettings Composition=>composition;public Model3D? Model=>model;public double ModelFov=>modelFov;public int Width=>width;public int Height=>height;public int Samples=>samples;public Action<int>? Progress=>progress;public bool Started;public TaskCompletionSource<byte[]> Result {get;}=new(TaskCreationOptions.RunContinuationsAsynchronously);}
  TraceJob? traceJob;
  internal bool TraceBusy=>traceJob is not null;
- internal int TraceTriangles=>renderer.TraceTriangles;internal int TraceBvhNodes=>renderer.TraceBvhNodes;internal double TraceBuildMs=>renderer.TraceBuildMs;
+ internal double TraceFocusCm=>renderer.TraceFocusCm;internal double TraceLensRadiusCm=>renderer.TraceLensRadiusCm; internal int TraceTriangles=>renderer.TraceTriangles;internal int TraceBvhNodes=>renderer.TraceBvhNodes;internal double TraceBuildMs=>renderer.TraceBuildMs;
  // Offline path-traced frame (BGRA, top-down) of the world at this replay frame. World only: no viewmodel or actor yet.
  internal void CancelTrace(){if(traceJob is { } job){traceJob=null;job.Cancel();}CancelTracePasses();}
  // Rendered shading: a progressive trace of one still frame for the live viewport. It yields to any export/preview TraceJob.
@@ -221,7 +221,7 @@ sealed partial class GpuReplayViewport : Grid
  }
  TraceJob StartTraceJob(ReplayFrame frame,int width,int height,int samples,Action<int>? progress,bool? viewmodel,CompositionSettings? composition,FrameDepth depth,bool transparentSky)
  {
-  StopViewportTrace();SetReplayFrame(frame);if(failed)throw new InvalidOperationException("GPU replay pose sampling failed before tracing.");var settings=(composition??RenderSettings.Composition) with{};settings.Validate();var model=(viewmodel??!authoredCamera)&&Environment.GetEnvironmentVariable("MVM_RENDER_NO_VIEWMODEL")!="1"?viewmodelVisual.Content:null;var job=new TraceJob(frame,width,height,samples,progress,settings,model,viewmodelCamera.FieldOfView,depth,transparentSky);traceJob=job;Invalidate();return job;
+  StopViewportTrace();SetReplayFrame(frame);if(failed)throw new InvalidOperationException("GPU replay pose sampling failed before tracing.");var settings=(composition??RenderSettings.CompositionAt(frame.TimeMs)) with{};settings.Validate();var model=(viewmodel??!authoredCamera)&&Environment.GetEnvironmentVariable("MVM_RENDER_NO_VIEWMODEL")!="1"?viewmodelVisual.Content:null;var job=new TraceJob(frame,width,height,samples,progress,settings,model,viewmodelCamera.FieldOfView,depth,transparentSky);traceJob=job;Invalidate();return job;
  }
  // Deep export frame (16-bit display or scene-linear HDR) through the same raster or path-traced export path as the 8-bit frames.
  // transparentSky applies to path tracing only (sky coverage alpha); raster deep frames are opaque.
@@ -240,7 +240,7 @@ sealed partial class GpuReplayViewport : Grid
   if(requestedExport is not null||requestedDeep is not null)throw new InvalidOperationException("A GPU export frame is already pending.");
   SetReplayFrame(frame);if(failed)throw new InvalidOperationException("GPU replay pose sampling failed.");
   var request=new TaskCompletionSource<DeepFrame>(TaskCreationOptions.RunContinuationsAsynchronously);var ss=ExportSupersample;
-  exportWidth=width*ss;exportHeight=height*ss;exportFrame=frame;exportComposition=(composition??RenderSettings.Composition) with{};exportComposition.Validate();exportViewmodel=viewmodelVisual.Content;exportViewmodelFov=viewmodelCamera.FieldOfView;
+  exportWidth=width*ss;exportHeight=height*ss;exportFrame=frame;exportComposition=(composition??RenderSettings.CompositionAt(frame.TimeMs)) with{};exportComposition.Validate();exportViewmodel=viewmodelVisual.Content;exportViewmodelFov=viewmodelCamera.FieldOfView;
   exportInspection=false;exportIncludesFirstPersonOverlay=includeFirstPersonOverlay??!authoredCamera;deepExportDepth=depth;deepSupersample=ss;requestedDeep=request;Invalidate();
   try
   {
@@ -262,8 +262,9 @@ sealed partial class GpuReplayViewport : Grid
  internal async Task<byte[]> CapturePreviewFrameAsync(ReplayFrame frame,RenderPreviewRequest request,CancellationToken cancellation,Action<int>? progress=null)
  {
   cancellation.ThrowIfCancellationRequested();
-  if(request.Samples==0)return await CaptureRasterFrameAsync(frame,request.Width,request.Height,cancellation,frame.FirstPersonWeapon,request.Composition);
-  var task=CapturePathTracedFrameAsync(frame,request.Width,request.Height,request.Samples,progress,frame.FirstPersonWeapon,request.Composition);
+  var grade=RenderSettings.Animate(request.Composition,frame.TimeMs);// the dialog's draft is the baseline; scene keys apply at the frame's time
+  if(request.Samples==0)return await CaptureRasterFrameAsync(frame,request.Width,request.Height,cancellation,frame.FirstPersonWeapon,grade);
+  var task=CapturePathTracedFrameAsync(frame,request.Width,request.Height,request.Samples,progress,frame.FirstPersonWeapon,grade);
   try{return await task.WaitAsync(cancellation);}catch(OperationCanceledException){if(ReferenceEquals(traceJob?.Result.Task,task))CancelTrace();throw;}
  }
  // Checks only: run `body` on the renderer inside the next GL callback (context current), then redraw the live scene.
@@ -295,7 +296,7 @@ sealed partial class GpuReplayViewport : Grid
   if(failed)throw new InvalidOperationException("GPU replay pose sampling failed.");
   var request=new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
   var ss=ExportSupersample;requestedExport=request;exportWidth=width*ss;exportHeight=height*ss;exportSupersample=ss;
-  exportFrame=frame;exportComposition=(composition??RenderSettings.Composition) with{};exportComposition.Validate();exportViewmodel=viewmodelVisual.Content;exportViewmodelFov=viewmodelCamera.FieldOfView;
+  exportFrame=frame;exportComposition=(composition??RenderSettings.CompositionAt(frame.TimeMs)) with{};exportComposition.Validate();exportViewmodel=viewmodelVisual.Content;exportViewmodelFov=viewmodelCamera.FieldOfView;
   exportInspection=false;exportLayer=layerBackground;exportIncludesFirstPersonOverlay=includeFirstPersonOverlay??!authoredCamera;Invalidate();
   var settings=exportComposition;
   try{var pixels=await request.Task.WaitAsync(cancellation);pixels=ss>1?Downsample(pixels,width,height,ss):pixels;return settings is {HasFilmEffects:true}?CompositionProcessor.ApplyFilm(pixels,width,height,settings,frame.TimeMs):pixels;}
@@ -307,7 +308,7 @@ sealed partial class GpuReplayViewport : Grid
  {
   if(stopped||failed||!profileGpuViewmodel||TraceBusy||requestedExport is not null)throw new InvalidOperationException("Authored asset inspection requires an idle GPU viewport.");
   if(!authoredModel.IsFrozen||width<=0||height<=0||!double.IsFinite(viewmodelFov)||viewmodelFov<=0||viewmodelFov>=180)throw new ArgumentException("Authored inspection needs a frozen model and valid projection.");
-  cancellation.ThrowIfCancellationRequested();var settings=(composition??RenderSettings.Composition) with{};settings.Validate();
+  cancellation.ThrowIfCancellationRequested();var settings=(composition??RenderSettings.CompositionAt(context.TimeMs)) with{};settings.Validate();
   var request=new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);var ss=ExportSupersample;
   exportWidth=checked(width*ss);exportHeight=checked(height*ss);exportSupersample=ss;exportFrame=context;exportComposition=settings;exportViewmodel=authoredModel;exportViewmodelFov=viewmodelFov;exportIncludesFirstPersonOverlay=true;exportInspection=true;exportLayer=null;requestedExport=request;Invalidate();
   try{var pixels=await request.Task.WaitAsync(cancellation);return ss>1?Downsample(pixels,width,height,ss):pixels;}

@@ -10,23 +10,29 @@ namespace ValorantMvm;
 sealed class CompositionPanel : StackPanel
 {
  readonly List<Action<CompositionSettings>> refresh=[];readonly List<ValueField> fields=[];
- readonly Func<CompositionSettings> get;readonly Action<CompositionSettings> set;bool updating;readonly PresetBar presets;readonly Segmented aid;int focusAid;
+ readonly Func<CompositionSettings> get;readonly Action<CompositionSettings> set;readonly SceneKeyRows keys;bool updating;readonly PresetBar presets;readonly Segmented aid;int focusAid;
  public event EventHandler? SettingsChanged;public event Action<int>? FocusAidChanged;public event Action<string>? Message;
  internal Func<string,string,string?> PresetPrompt {get;set;}=(title,value)=>null;internal Func<string,bool> PresetConfirm {get;set;}=_=>true;
- internal PresetBar Presets=>presets;
+ internal PresetBar Presets=>presets;internal SceneKeyRows Keys=>keys;
  internal int FocusAid{get=>focusAid;set{var v=Math.Clamp(value,0,3);if(v==focusAid&&aid.Selected==v)return;focusAid=v;aid.Selected=v;FocusAidChanged?.Invoke(v);}}
  public CompositionSettings Capture()=>get() with{};
  // Auto exposure: the studio feeds the viewport's metered exposure a few times a second; the greyed Exposure field and the section readout show it.
  double? metered;Action<CompositionSettings> showMetered=_=>{};
  internal double? MeteredExposure=>metered;
- internal void ShowMeteredExposure(double? ev){ev=ev is { } e&&double.IsFinite(e)?Math.Round(e,2):null;if(Nullable.Equals(ev,metered))return;metered=ev;showMetered(Capture());Props.RefreshHeaders(this);}
+ internal void ShowMeteredExposure(double? ev){ev=ev is { } e&&double.IsFinite(e)?Math.Round(e,2):null;if(Nullable.Equals(ev,metered))return;metered=ev;showMetered(keys.Shown());Props.RefreshHeaders(this);}
  public void Restore(CompositionSettings? settings){foreach(var f in fields)f.Cancel();var restored=settings is null?new CompositionSettings():settings with{};restored.Validate();set(restored);presets.ForgetActive();Refresh();}
- public void Refresh(){updating=true;try{var s=Capture();foreach(var action in refresh)action(s);presets.Refresh();Props.RefreshHeaders(this);}finally{updating=false;}}
+ public void Refresh(){updating=true;try{var s=keys.Shown();foreach(var action in refresh)action(s);keys.Refresh();presets.Refresh();Props.RefreshHeaders(this);}finally{updating=false;}}
  public bool CommitPendingEdits(){var valid=true;foreach(var f in fields)valid=f.CommitPending()&&valid;return valid;}
  internal ValueField FieldForChecks(string name)=>fields.First(f=>f.Name==name);
  internal Segmented FocusAidControl=>aid;
- void Change(Func<CompositionSettings,CompositionSettings> edit)
- {if(updating)return;var before=Capture();var after=edit(before);if(after==before)return;after.Validate();set(after);Refresh();SettingsChanged?.Invoke(this,EventArgs.Empty);}
+ // While a property is animated an edit keys it at the playhead; otherwise it changes the Look value (SceneKeyRows.Apply).
+ void Change(Func<CompositionSettings,CompositionSettings> edit,object? gesture=null)
+ {if(updating)return;if(!keys.Apply(edit,gesture))return;Refresh();SettingsChanged?.Invoke(this,EventArgs.Empty);}
+ // Resets and presets act on the Look values and never add keys (an animated property keeps its keys).
+ void ChangeValues(Func<CompositionSettings,CompositionSettings> edit)
+ {foreach(var f in fields)f.Cancel();if(updating)return;if(keys.ApplyToValues(edit))SettingsChanged?.Invoke(this,EventArgs.Empty);Refresh();}
+ // Section readouts show the values at the playhead.
+ CompositionSettings Shown()=>keys.Shown();
  static string N(double v,string format)=>v.ToString(format,CultureInfo.InvariantCulture);
  static readonly CompositionSettings Defaults=new();
  internal static readonly (string Name,Func<CompositionSettings,CompositionSettings> Apply)[] FlarePresets=
@@ -46,50 +52,50 @@ sealed class CompositionPanel : StackPanel
  public CompositionPanel(Func<CompositionSettings>? get=null,Action<CompositionSettings>? set=null)
  {
   if((get is null)!=(set is null))throw new ArgumentException("Composition editing needs both a reader and a writer.");this.get=get??(()=>RenderSettings.CaptureComposition());this.set=set??(s=>RenderSettings.Composition=s);
-  Name="LookPanel";Margin=new(0,0,0,8);
-  var top=new StackPanel{Margin=new(0,6,8,4)};presets=new PresetBar(PresetKind.Look,"LookPreset",Capture,s=>Change(_=>s),(t,v)=>PresetPrompt(t,v),m=>PresetConfirm(m));presets.Message+=m=>Message?.Invoke(m);Props.Row(top,"Preset",presets,"Saved looks: colour, exposure, finish, lens flare and lens character");Children.Add(top);
+  Name="LookPanel";Margin=new(0,0,0,8);keys=new(this.get,this.set);keys.Edited+=()=>{Refresh();SettingsChanged?.Invoke(this,EventArgs.Empty);};
+  var top=new StackPanel{Margin=new(0,6,8,4)};presets=new PresetBar(PresetKind.Look,"LookPreset",Capture,s=>ChangeValues(_=>s),(t,v)=>PresetPrompt(t,v),m=>PresetConfirm(m));presets.Message+=m=>Message?.Invoke(m);Props.Row(top,"Preset",presets,"Saved looks: colour, exposure, finish, lens flare and lens character");Children.Add(top);
   // ---- viewport
-  var view=Props.Section(this,"Viewport",true,"LookViewportSection",()=>Capture().PreviewEnabled?"Look shown":"Look hidden");
+  var view=Props.Section(this,"Viewport",true,"LookViewportSection",()=>Shown().PreviewEnabled?"Look shown":"Look hidden");
   var show=Props.Toggle(view,"Show look in viewport","CompositionPreview",on=>Change(v=>v with{PreviewEnabled=on}),"Grade the live viewport with these settings. Renders always use them.");refresh.Add(s=>show.IsChecked=s.PreviewEnabled);
-  var reset=Props.Command("Reset look","CompositionReset",()=>{foreach(var f in fields)f.Cancel();Change(old=>SceneEnvironmentEdits.PreserveEnvironment(old,new(){PreviewEnabled=old.PreviewEnabled,TracedPreview=old.TracedPreview,PreviewSamples=old.PreviewSamples,AdaptiveSampling=old.AdaptiveSampling,NoiseThreshold=old.NoiseThreshold,MinimumSamples=old.MinimumSamples}));Refresh();},"Reset colour, exposure, finish and lens. Scene sun, fog and air stay as authored.");
+  var reset=Props.Command("Reset look","CompositionReset",()=>ChangeValues(old=>SceneEnvironmentEdits.PreserveEnvironment(old,new(){PreviewEnabled=old.PreviewEnabled,TracedPreview=old.TracedPreview,PreviewSamples=old.PreviewSamples,AdaptiveSampling=old.AdaptiveSampling,NoiseThreshold=old.NoiseThreshold,MinimumSamples=old.MinimumSamples})),"Reset colour, exposure, finish and lens. Scene sun, fog and air stay as authored.");
   Props.Buttons(view,reset);
   // ---- exposure
-  var exposure=Props.Section(this,"Exposure",true,"LookExposureSection",()=>{var s=Capture();return s.AutoExposure?"Auto"+(metered is { } m?" "+N(m,"+0.00;-0.00;0")+" EV":"")+(s.AutoExposureCompensation!=0?" (comp "+N(s.AutoExposureCompensation,"+0.0;-0.0")+")":""):N(s.ExposureEv,"+0.00;-0.00;0")+" EV";},
-   ()=>Change(ResetExposure),()=>{var s=Capture();return ResetExposure(s)!=s;});
-  var manual=Field(exposure,"Exposure","CompositionExposure",-4,4,.05,2,"EV",s=>s.ExposureEv,(s,v)=>s with{ExposureEv=v},"Manual exposure in stops. While auto exposure is on, this shows the metered exposure of the viewport (read-only).");
+  var exposure=Props.Section(this,"Exposure",true,"LookExposureSection",()=>{var s=Shown();return s.AutoExposure?"Auto"+(metered is { } m?" "+N(m,"+0.00;-0.00;0")+" EV":"")+(s.AutoExposureCompensation!=0?" (comp "+N(s.AutoExposureCompensation,"+0.0;-0.0")+")":""):N(s.ExposureEv,"+0.00;-0.00;0")+" EV";},
+   ()=>ChangeValues(ResetExposure),()=>{var s=Capture();return ResetExposure(s)!=s;});
+  var manual=Field(exposure,"Exposure","CompositionExposure","look.exposure",-4,4,.05,2,"EV",s=>s.ExposureEv,(s,v)=>s with{ExposureEv=v},"Manual exposure in stops. While auto exposure is on, this shows the metered exposure of the viewport (read-only).");
   showMetered=s=>manual.SetValue(s.AutoExposure&&metered is { } m?m:s.ExposureEv);refresh.Add(s=>{manual.IsEnabled=!s.AutoExposure;showMetered(s);});
   var autoExposure=Props.Toggle(exposure,"Auto exposure","CompositionAutoExposure",on=>Change(v=>v with{AutoExposure=on}),"Meter each frame and adapt to mid-grey like a camera (centre-weighted, 10th–90th percentile). Off in the game: the map pins its exposure.");refresh.Add(s=>autoExposure.IsChecked=s.AutoExposure);
   var compensation=Field(exposure,"Compensation","CompositionAutoExposureCompensation",-4,4,.1,1,"EV",s=>s.AutoExposureCompensation,(s,v)=>s with{AutoExposureCompensation=v},"Brighter or darker than the metered exposure");
   var speed=Field(exposure,"Adapt speed","CompositionAutoExposureSpeed",.1,20,.1,1,"EV/s",s=>s.AutoExposureSpeed,(s,v)=>s with{AutoExposureSpeed=v},"How fast exposure follows the light during playback and rendered sequences; stills and paused frames are fully adapted");
   refresh.Add(s=>{compensation.IsEnabled=s.AutoExposure;speed.IsEnabled=s.AutoExposure;});
   // ---- colour
-  var colour=Props.Section(this,"Colour",true,"LookColourSection",()=>{var s=Capture();return Join([WhiteBalance(s),s.Contrast!=1?"contrast "+N(s.Contrast,"0.00"):"",s.Saturation!=1?"saturation "+N(s.Saturation,"0.00"):""],"Neutral");},
-   ()=>Change(ResetColour),()=>{var s=Capture();return ResetColour(s)!=s;});
-  var preset=Props.Choice("CompositionPreset",["Neutral","Warm","Cold","Custom"],i=>{if(i is >=0 and <=2)Change(v=>v with{Temperature=i switch{1=>.55,2=>-.55,_=>0},Tint=0});});Props.Row(colour,"White balance",preset);
+  var colour=Props.Section(this,"Colour",true,"LookColourSection",()=>{var s=Shown();return Join([WhiteBalance(s),s.Contrast!=1?"contrast "+N(s.Contrast,"0.00"):"",s.Saturation!=1?"saturation "+N(s.Saturation,"0.00"):""],"Neutral");},
+   ()=>ChangeValues(ResetColour),()=>{var s=Capture();return ResetColour(s)!=s;});
+  var preset=Props.Choice("CompositionPreset",["Neutral","Warm","Cold","Custom"],i=>{if(i is >=0 and <=2)Change(v=>v with{Temperature=i switch{1=>.55,2=>-.55,_=>0},Tint=0});});Props.KeyRow(colour,"White balance",preset,null);
   refresh.Add(s=>preset.SelectedIndex=s.Tint!=0?3:Math.Abs(s.Temperature)<.0001?0:Math.Abs(s.Temperature-.55)<.0001?1:Math.Abs(s.Temperature+.55)<.0001?2:3);
-  Field(colour,"Temperature","CompositionTemperature",-1,1,.01,2,"",s=>s.Temperature,(s,v)=>s with{Temperature=v});
-  Field(colour,"Tint","CompositionTint",-1,1,.01,2,"",s=>s.Tint,(s,v)=>s with{Tint=v});
-  Field(colour,"Contrast","CompositionContrast",0,2,.01,2,"",s=>s.Contrast,(s,v)=>s with{Contrast=v});
-  Field(colour,"Saturation","CompositionSaturation",0,2,.01,2,"",s=>s.Saturation,(s,v)=>s with{Saturation=v});
+  Field(colour,"Temperature","CompositionTemperature","look.temperature",-1,1,.01,2,"",s=>s.Temperature,(s,v)=>s with{Temperature=v});
+  Field(colour,"Tint","CompositionTint","look.tint",-1,1,.01,2,"",s=>s.Tint,(s,v)=>s with{Tint=v});
+  Field(colour,"Contrast","CompositionContrast","look.contrast",0,2,.01,2,"",s=>s.Contrast,(s,v)=>s with{Contrast=v});
+  Field(colour,"Saturation","CompositionSaturation","look.saturation",0,2,.01,2,"",s=>s.Saturation,(s,v)=>s with{Saturation=v});
   // ---- finish
-  var finish=Props.Section(this,"Finish",true,"LookFinishSection",()=>{var s=Capture();return Join([s.Bloom>0?"bloom "+N(s.Bloom,"0.00"):"",s.Vignette>0?"vignette "+N(s.Vignette,"0.00"):"",s.ChromaticAberration>0?"CA "+N(s.ChromaticAberration,"0.00"):"",s.GrainAmount>0?(s.GrainColour?"colour grain ":"grain ")+N(s.GrainAmount,"0.00"):"",s.LetterboxAspect>0?N(s.LetterboxAspect,"0.00")+" : 1":""],"Clean");},
-   ()=>Change(ResetFinish),()=>{var s=Capture();return ResetFinish(s)!=s;});
-  Field(finish,"Bloom","CompositionBloom",0,2,.01,2,"",s=>s.Bloom,(s,v)=>s with{Bloom=v});
-  Field(finish,"Vignette","CompositionVignette",0,1,.01,2,"",s=>s.Vignette,(s,v)=>s with{Vignette=v});
+  var finish=Props.Section(this,"Finish",true,"LookFinishSection",()=>{var s=Shown();return Join([s.Bloom>0?"bloom "+N(s.Bloom,"0.00"):"",s.Vignette>0?"vignette "+N(s.Vignette,"0.00"):"",s.ChromaticAberration>0?"CA "+N(s.ChromaticAberration,"0.00"):"",s.GrainAmount>0?(s.GrainColour?"colour grain ":"grain ")+N(s.GrainAmount,"0.00"):"",s.LetterboxAspect>0?N(s.LetterboxAspect,"0.00")+" : 1":""],"Clean");},
+   ()=>ChangeValues(ResetFinish),()=>{var s=Capture();return ResetFinish(s)!=s;});
+  Field(finish,"Bloom","CompositionBloom","look.bloom",0,2,.01,2,"",s=>s.Bloom,(s,v)=>s with{Bloom=v});
+  Field(finish,"Vignette","CompositionVignette","look.vignette",0,1,.01,2,"",s=>s.Vignette,(s,v)=>s with{Vignette=v});
   Field(finish,"Aberration","CompositionAberration",0,1,.01,2,"",s=>s.ChromaticAberration,(s,v)=>s with{ChromaticAberration=v},"Lateral chromatic aberration: red and blue split toward the frame edges");
-  var ratios=new(double Value,string Label)[]{(0,"Off"),(1.85,"1.85 : 1"),(2.35,"2.35 : 1"),(2.39,"2.39 : 1")};var bars=Props.Choice("CompositionLetterbox",ratios.Select(v=>v.Label).ToArray(),i=>Change(v=>v with{LetterboxAspect=ratios[i].Value}));Props.Row(finish,"Letterbox",bars);
+  var ratios=new(double Value,string Label)[]{(0,"Off"),(1.85,"1.85 : 1"),(2.35,"2.35 : 1"),(2.39,"2.39 : 1")};var bars=Props.Choice("CompositionLetterbox",ratios.Select(v=>v.Label).ToArray(),i=>Change(v=>v with{LetterboxAspect=ratios[i].Value}));Props.KeyRow(finish,"Letterbox",bars,null);
   refresh.Add(s=>bars.SelectedIndex=Array.FindIndex(ratios,v=>Math.Abs(v.Value-s.LetterboxAspect)<.001));
   var grain=Field(finish,"Grain","CompositionGrain",0,1,.01,2,"",s=>s.GrainAmount,(s,v)=>s with{GrainAmount=v},"Film grain, strongest in the midtones; applied last on the output pixels");
-  var grainType=new Segmented("CompositionGrainType");grainType.Add("Mono","Monochrome grain","CompositionGrainMono");grainType.Add("Colour","Independent grain per colour channel","CompositionGrainColour");grainType.SelectionChanged+=i=>Change(v=>v with{GrainColour=i==1});Props.Row(finish,"Grain type",grainType);
+  var grainType=new Segmented("CompositionGrainType");grainType.Add("Mono","Monochrome grain","CompositionGrainMono");grainType.Add("Colour","Independent grain per colour channel","CompositionGrainColour");grainType.SelectionChanged+=i=>Change(v=>v with{GrainColour=i==1});Props.KeyRow(finish,"Grain type",grainType,null);
   var grainSize=Field(finish,"Grain size","CompositionGrainSize",.5,6,.05,2,"px",s=>s.GrainSizePx,(s,v)=>s with{GrainSizePx=v},"Grain size in pixels at 1080 lines; scaled with the output height");
   var seed=Field(finish,"Grain seed","CompositionGrainSeed",0,99999,1,0,"",s=>s.GrainSeed,(s,v)=>s with{GrainSeed=(int)Math.Round(v)},"Changes the grain pattern; the same seed renders the same grain every time");
   refresh.Add(s=>{grainType.Selected=s.GrainColour?1:0;grainType.IsEnabled=s.GrainAmount>0;grainSize.IsEnabled=s.GrainAmount>0;seed.IsEnabled=s.GrainAmount>0;});
   // ---- lens flare
-  var lens=Props.Section(this,"Lens",false,"LookFlareSection",()=>{var s=Capture();return !s.LensFlare?"No flare":Join([N(s.FlareIntensity,"0.00")+"×",s.FlareGhosts>0?s.FlareGhosts+" ghosts":"",s.FlareHalo>0?"halo":"",s.FlareStreak>0?"streak":"",LensFlareMath.Tints[s.FlareTint].Name.ToLowerInvariant()],"Flare");},
-   ()=>Change(ResetFlare),()=>{var s=Capture();return ResetFlare(s)!=s;});
+  var lens=Props.Section(this,"Lens",false,"LookFlareSection",()=>{var s=Shown();return !s.LensFlare?"No flare":Join([N(s.FlareIntensity,"0.00")+"×",s.FlareGhosts>0?s.FlareGhosts+" ghosts":"",s.FlareHalo>0?"halo":"",s.FlareStreak>0?"streak":"",LensFlareMath.Tints[s.FlareTint].Name.ToLowerInvariant()],"Flare");},
+   ()=>ChangeValues(ResetFlare),()=>{var s=Capture();return ResetFlare(s)!=s;});
   var flare=Props.Toggle(lens,"Lens flare","CompositionLensFlare",on=>Change(v=>v with{LensFlare=on}),"Ghosts, halo and an anamorphic streak from the sun and small bright lights. An authored effect, not VALORANT's: the map's post-process volumes do not turn a lens flare on.");refresh.Add(s=>flare.IsChecked=s.LensFlare);
   var looks=new System.Windows.Controls.Primitives.UniformGrid{Columns=2};for(var i=0;i<FlarePresets.Length;i++){var p=FlarePresets[i];var b=Props.Command(p.Name,"CompositionFlarePreset"+i,()=>Change(p.Apply),p.Name+" flare: resets the flare controls to this look");b.Margin=new(0,0,3,3);b.Padding=new(2,3,2,3);b.FontSize=11.5;looks.Children.Add(b);}
-  Props.Row(lens,"Look",looks);
+  Props.KeyRow(lens,"Look",looks,null);
   var flareFields=new List<FrameworkElement>{looks};
   flareFields.Add(Field(lens,"Intensity","CompositionFlareIntensity",0,2,.01,2,"",s=>s.FlareIntensity,(s,v)=>s with{FlareIntensity=v},"Strength of the whole flare; it never pushes the frame past white"));
   flareFields.Add(Field(lens,"Threshold","CompositionFlareThreshold",.75,1,.005,3,"",s=>s.FlareThreshold,(s,v)=>s with{FlareThreshold=v},"Brightness a light must reach to flare; higher keeps only the brightest lights"));
@@ -98,21 +104,23 @@ sealed class CompositionPanel : StackPanel
   flareFields.Add(Field(lens,"Halo","CompositionFlareHalo",0,2,.01,2,"",s=>s.FlareHalo,(s,v)=>s with{FlareHalo=v},"The ring around the frame centre"));
   flareFields.Add(Field(lens,"Streak","CompositionFlareStreak",0,3,.01,2,"",s=>s.FlareStreak,(s,v)=>s with{FlareStreak=v},"Horizontal anamorphic streak"));
   flareFields.Add(Field(lens,"Streak length","CompositionFlareStreakLength",.05,1,.01,2,"",s=>s.FlareStreakLength,(s,v)=>s with{FlareStreakLength=v},"Streak reach as a share of the frame width"));
-  var tint=Props.Choice("CompositionFlareTint",[..LensFlareMath.Tints.Select(t=>t.Name)],i=>Change(v=>v with{FlareTint=i}));Props.Row(lens,"Tint",tint,"Colour of the ghosts and halo");refresh.Add(s=>tint.SelectedIndex=s.FlareTint);flareFields.Add(tint);
-  var streakTint=Props.Choice("CompositionFlareStreakTint",[..LensFlareMath.StreakTints.Select(t=>t.Name)],i=>Change(v=>v with{FlareStreakTint=i}));Props.Row(lens,"Streak tint",streakTint,"Colour of the streak");refresh.Add(s=>streakTint.SelectedIndex=s.FlareStreakTint);flareFields.Add(streakTint);
+  var tint=Props.Choice("CompositionFlareTint",[..LensFlareMath.Tints.Select(t=>t.Name)],i=>Change(v=>v with{FlareTint=i}));Props.KeyRow(lens,"Tint",tint,null,"Colour of the ghosts and halo");refresh.Add(s=>tint.SelectedIndex=s.FlareTint);flareFields.Add(tint);
+  var streakTint=Props.Choice("CompositionFlareStreakTint",[..LensFlareMath.StreakTints.Select(t=>t.Name)],i=>Change(v=>v with{FlareStreakTint=i}));Props.KeyRow(lens,"Streak tint",streakTint,null,"Colour of the streak");refresh.Add(s=>streakTint.SelectedIndex=s.FlareStreakTint);flareFields.Add(streakTint);
   refresh.Add(s=>{foreach(var f in flareFields)f.IsEnabled=s.LensFlare;});
   // ---- depth of field (path traced) and its viewport-only focus aids
-  var dofBody=Props.Section(this,"Depth of field",false,"LookLensSection",()=>{var s=Capture();return !s.DepthOfField?"Off":"f/"+N(s.ApertureFStop,"0.0")+" · "+(s.AutoFocus?"centre focus":N(s.FocusDistanceCm/100,"0.0")+" m")+(focusAid>0?" · aid":"");},
-   ()=>Change(ResetDepth),()=>{var s=Capture();return ResetDepth(s)!=s;});
+  var dofBody=Props.Section(this,"Depth of field",false,"LookLensSection",()=>{var s=Shown();return !s.DepthOfField?"Off":"f/"+N(s.ApertureFStop,"0.0")+" · "+(s.AutoFocus?"centre focus":N(s.FocusDistanceCm/100,"0.0")+" m")+(focusAid>0?" · aid":"");},
+   ()=>ChangeValues(ResetDepth),()=>{var s=Capture();return ResetDepth(s)!=s;});
   var dof=Props.Toggle(dofBody,"Depth of field","CompositionDepthOfField",on=>Change(v=>v with{DepthOfField=on}),"Lens blur, evaluated by the path tracer (Rendered view and traced renders)");refresh.Add(s=>dof.IsChecked=s.DepthOfField);
   var auto=Props.Toggle(dofBody,"Focus at screen centre","CompositionAutoFocus",on=>Change(v=>v with{AutoFocus=on}));refresh.Add(s=>{auto.IsChecked=s.AutoFocus;auto.IsEnabled=s.DepthOfField;});
-  var distance=Field(dofBody,"Focus distance","CompositionFocusDistance",.1,1000,.1,1,"m",s=>s.FocusDistanceCm/100,(s,v)=>s with{FocusDistanceCm=v*100});refresh.Add(s=>distance.IsEnabled=s.DepthOfField&&!s.AutoFocus);
-  var aperture=Field(dofBody,"Aperture","CompositionAperture",.4,32,.1,1,"f/",s=>s.ApertureFStop,(s,v)=>s with{ApertureFStop=v});refresh.Add(s=>aperture.IsEnabled=s.DepthOfField);
+  var distance=Field(dofBody,"Focus distance","CompositionFocusDistance","lens.focus",.1,1000,.1,1,"m",s=>s.FocusDistanceCm/100,(s,v)=>s with{FocusDistanceCm=v*100});refresh.Add(s=>distance.IsEnabled=s.DepthOfField&&!s.AutoFocus);
+  var aperture=Field(dofBody,"Aperture","CompositionAperture","lens.aperture",.4,32,.1,1,"f/",s=>s.ApertureFStop,(s,v)=>s with{ApertureFStop=v});refresh.Add(s=>aperture.IsEnabled=s.DepthOfField);
   aid=new Segmented("CompositionFocusAid");aid.Add("Off","No focus aid","CompositionFocusAidOff");aid.Add("Focus","Paint what is sharp in magenta","CompositionFocusAidFocus");aid.Add("Blur","Blur map: near blur orange, far blur blue, brighter = blurrier","CompositionFocusAidBlur");aid.Add("Zebra","Stripes over what is sharp","CompositionFocusAidZebra");
-  aid.Selected=0;aid.SelectionChanged+=i=>FocusAid=i;Props.Row(dofBody,"Show",aid,"Viewport only: the aid is never part of a render or export");refresh.Add(s=>aid.IsEnabled=s.DepthOfField);
+  aid.Selected=0;aid.SelectionChanged+=i=>FocusAid=i;Props.KeyRow(dofBody,"Show",aid,null,"Viewport only: the aid is never part of a render or export");refresh.Add(s=>aid.IsEnabled=s.DepthOfField);
   dofBody.Children.Add(Props.Note("Blur is visible in the Rendered viewport and in path-traced renders."));
   Refresh();
  }
- ValueField Field(Panel parent,string label,string name,double min,double max,double step,int decimals,string unit,Func<CompositionSettings,double> read,Func<CompositionSettings,double,CompositionSettings> edit,string? tip=null)
- {var f=new ValueField(name,min,max,step,decimals,unit);Props.Row(parent,label,f,tip);fields.Add(f);f.ValueChanged+=v=>Change(s=>edit(s,v));refresh.Add(s=>f.SetValue(read(s)));return f;}
+ ValueField Field(Panel parent,string label,string name,double min,double max,double step,int decimals,string unit,Func<CompositionSettings,double> read,Func<CompositionSettings,double,CompositionSettings> edit,string? tip=null)=>Field(parent,label,name,null,min,max,step,decimals,unit,read,edit,tip);
+ // key: the scene key channel (SceneKeyCatalog) or null for a property that cannot be animated; the key column stays so values line up.
+ ValueField Field(Panel parent,string label,string name,string? key,double min,double max,double step,int decimals,string unit,Func<CompositionSettings,double> read,Func<CompositionSettings,double,CompositionSettings> edit,string? tip=null)
+ {var f=new ValueField(name,min,max,step,decimals,unit);Props.KeyRow(parent,label,f,key is null?null:keys.Add(key,f,m=>f.KeyState=m),tip);fields.Add(f);f.ValueChanged+=v=>Change(s=>edit(s,v),f.DragGesture);f.DragCancelled+=t=>{keys.CancelGesture(t);Refresh();};refresh.Add(s=>f.SetValue(read(s)));return f;}
 }

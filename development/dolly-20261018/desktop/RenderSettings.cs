@@ -22,6 +22,11 @@ static class RenderSettings
  public static CompositionSettings Composition {get=>composition;set{ArgumentNullException.ThrowIfNull(value);value.Validate();composition=value;}}
  public static CompositionSettings CaptureComposition()=>composition with{};
  public static void RestoreComposition(CompositionSettings? settings)=>Composition=settings is null?new():settings with{};
+ // Scene keys of the open project (immutable snapshot). Every renderer that is not handed an explicit grade samples them at its frame's time;
+ // with no keys the baseline object itself is returned, so frames are identical to a project without scene keys.
+ public static SceneKeyAnimation SceneKeys {get;set;}=SceneKeyAnimation.Empty;
+ public static CompositionSettings CompositionAt(long timeMs)=>SceneKeys.Sample(composition,timeMs);
+ public static CompositionSettings Animate(CompositionSettings settings,long timeMs)=>SceneKeys.Sample(settings,timeMs);
  public static int Rate {get;set;}
  public static string? CustomFrameRate {get;set;}
  // Delivery: clip format (movies or sequences), still format, video levels, alpha and camera data. Video is the legacy movie/PNG switch:

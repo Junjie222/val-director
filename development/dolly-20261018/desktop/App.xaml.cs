@@ -101,6 +101,8 @@ public partial class App : Application
   {try{await LoopMomentsVerification.RunAsync(e.Args[1]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"loop-moments-error.txt"),error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==2&&e.Args[0]=="--verify-look-tools")
   {try{await LookToolsVerification.RunAsync(e.Args[1]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"look-tools-error.txt"),error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length==2&&e.Args[0]=="--verify-scene-keys")
+  {try{await SceneKeysVerification.RunAsync(e.Args[1]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"scene-keys-error.txt"),error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==2&&e.Args[0]=="--verify-studio-polish")
   {try{await StudioPolishVerification.RunAsync(e.Args[1]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"studio-polish-error.txt"),error.ToString());Shutdown(1);}return;}
   if(e.Args.Length is >=2 and <=4&&e.Args[0]=="--capture-studio")

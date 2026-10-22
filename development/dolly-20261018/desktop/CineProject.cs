@@ -93,6 +93,8 @@ sealed class CineProject
  public JsonElement? Weather {get;set;}                    // reserved (weather pass); must be an object when present
  // Effect switches (Properties > Overlays > Effects); omitted while every switch is at its default, so older files round-trip unchanged.
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public EffectSwitches? Effects {get;set;}
+ // Scene keys (scene-keys pass): animated Scene/Look properties. Omitted from the file when nothing is animated, so older projects stay byte-identical.
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public List<SceneKeyTrack>? SceneKeys {get;set;}
  [JsonRequired] public string Notes {get;set;}="";
  // Any offset is accepted and stored as UTC (the file only holds +00:00 times).
  public static CineProject CreateNew(string name,string demoSha256,string demoPath,DateTimeOffset? now=null)
@@ -195,7 +197,7 @@ sealed class CineProjectStore(string projectsFolder,string recentFile)
   if(project.SmoothView is { } smooth)SmoothViewSettings.Validate(smooth.Tightness,smooth.Stabilization,smooth.StrafeTilt);
   PovFeelSettings.Validate(project.PovFeel);
   if(project.Composition is {ValueKind:not JsonValueKind.Object}||project.Weather is {ValueKind:not JsonValueKind.Object})throw new InvalidDataException("Reserved Composition/Weather data must be JSON objects.");
-  _=CompositionState.Read(project.Composition);project.Effects?.Validate();project.Render.Passes?.Validate();
+  _=CompositionState.Read(project.Composition);project.Effects?.Validate();project.Render.Passes?.Validate();SceneKeyTracks.Validate(project.SceneKeys,maxTimeMs);
   if(project.Notes is null||project.Notes.Length>MaxNotes)throw new InvalidDataException($"Notes are limited to {MaxNotes} characters.");
  }
  public static CineProject Parse(byte[] bytes,long maxTimeMs=MaxTimeMs)
@@ -234,9 +236,9 @@ sealed class CineProjectStore(string projectsFolder,string recentFile)
   if(raw.StartsWith("The JSON value could not be converted",StringComparison.Ordinal))return "The project file has a value of the wrong kind"+Where()+".";
   return "The project file is damaged or not valid JSON"+(error.LineNumber is { } line?$" (line {line+1})":"")+".";
  }
- static byte[] ReadCapped(string path,int cap)
+ static byte[] ReadCapped(string path,int cap,FileShare share=FileShare.Read)
  {
-  using var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+  using var input=new FileStream(path,FileMode.Open,FileAccess.Read,share);
   if(input.Length>cap)throw new InvalidDataException(cap==MaxBytes?"The project file is larger than 4 MiB.":"File is too large.");
   var bytes=new byte[(int)input.Length];input.ReadExactly(bytes);return bytes;
  }
@@ -270,7 +272,9 @@ sealed class CineProjectStore(string projectsFolder,string recentFile)
   readable=true;if(!File.Exists(RecentFile))return [];
   try
   {
-   using var document=JsonDocument.Parse(ReadCapped(RecentFile,1024*1024));var root=document.RootElement;
+   // Recent()'s first read is outside the lock: sharing delete lets a concurrent Touch replace the file atomically meanwhile (the reader
+   // keeps the bytes it opened) instead of failing that replace with access denied.
+   using var document=JsonDocument.Parse(ReadCapped(RecentFile,1024*1024,FileShare.ReadWrite|FileShare.Delete));var root=document.RootElement;
    if(root.ValueKind!=JsonValueKind.Object||!root.TryGetProperty("Format",out var format)||format.GetString()!=RecentFormat||!root.TryGetProperty("Projects",out var items)||items.ValueKind!=JsonValueKind.Array){readable=false;return [];}
    var list=new List<RecentProject>();
    foreach(var item in items.EnumerateArray())
@@ -285,7 +289,8 @@ sealed class CineProjectStore(string projectsFolder,string recentFile)
  void WriteRecent(IReadOnlyList<RecentProject> list)
  {
   Directory.CreateDirectory(Path.GetDirectoryName(RecentFile)!);var temporary=RecentFile+"."+Guid.NewGuid().ToString("N")+".tmp";
-  try{using(var output=new FileStream(temporary,FileMode.CreateNew,FileAccess.Write,FileShare.None)){JsonSerializer.Serialize(output,new{Format=RecentFormat,Projects=list},Options);output.Flush(true);}File.Move(temporary,RecentFile,true);}
+  // A virus scanner or a reader outside the lock can hold either file for a moment; the atomic replace is retried briefly (about 1 s at most).
+  try{using(var output=new FileStream(temporary,FileMode.CreateNew,FileAccess.Write,FileShare.None)){JsonSerializer.Serialize(output,new{Format=RecentFormat,Projects=list},Options);output.Flush(true);}for(var attempt=0;;attempt++){try{File.Move(temporary,RecentFile,true);break;}catch(Exception error)when(attempt<20&&error is IOException or UnauthorizedAccessException){Thread.Sleep(5+attempt*5);}}}
   finally{if(File.Exists(temporary))File.Delete(temporary);}
  }
  static List<RecentProject> Distinct(IEnumerable<RecentProject> list)=>list.GroupBy(r=>r.Path,StringComparer.OrdinalIgnoreCase).Select(g=>g.OrderByDescending(r=>r.OpenedUtc).First()).OrderByDescending(r=>r.OpenedUtc).ToList();

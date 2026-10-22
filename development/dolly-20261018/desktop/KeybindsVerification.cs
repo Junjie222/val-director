@@ -62,7 +62,7 @@ static class KeybindsVerification
    [ResetToPath]="Shift+Backspace",[Stop]="Backspace",[MoveForward]="W",[MoveBack]="S",[MoveLeft]="A",[MoveRight]="D",[MoveUp]="Space",[MoveDown]="Ctrl",[MoveFast]="Shift",[MoveSlow]="Alt",[RollLeft]="Z / Q",[RollRight]="C / E",
    [LookLeft]="←",[LookRight]="→",[LookUp]="↑",[LookDown]="↓",[SpeedUp]="Equals / Num +",[SpeedDown]="Minus / Num -",[ToggleUi]="Tab",[Info]="I",[Controls]="F1",[Render]="F12",[RenderStill]="Ctrl+F12",[KeyAction.Save]="Ctrl+S",
    [FitTimeline]="F",[Undo]="Ctrl+Z",[Redo]="Ctrl+Y / Ctrl+Shift+Z",[SetWorkAreaStart]="[",[SetWorkAreaEnd]="]",[ResetWorkArea]="Unbound",[ToggleSmoothView]="H",[TogglePovFeel]="G",
-   [ToggleLoop]="L",[SetLoopIn]="Shift+[",[SetLoopOut]="Shift+]",[PreviousKill]="Shift+Page Up",[NextKill]="Shift+Page Down",[PreviousEvent]="Ctrl+Page Up",[NextEvent]="Ctrl+Page Down",[SearchProperties]="Ctrl+F"};
+   [ToggleLoop]="L",[SetLoopIn]="Shift+[",[SetLoopOut]="Shift+]",[PreviousKill]="Shift+Page Up",[NextKill]="Shift+Page Down",[PreviousEvent]="Ctrl+Page Up",[NextEvent]="Ctrl+Page Down",[SearchProperties]="Ctrl+F",[KeyScene]="Ctrl+K"};
   var mismatches=Enum.GetValues<KeyAction>().Where(a=>Keybinds.Describe(a)!=design[a]).Select(a=>$"{a}: {Keybinds.Describe(a)}").ToArray();
   Require(mismatches.Length==0,"Defaults match the DESIGN.md table (the user's Dolly settings), plus fixed extras as second bindings (Num +/- speed, Ctrl+Shift+Z redo)"+(mismatches.Length>0?": "+string.Join(", ",mismatches):""));
   stats["Defaults"]=Enum.GetValues<KeyAction>().ToDictionary(a=>a.ToString(),a=>Keybinds.Describe(a));

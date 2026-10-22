@@ -46,6 +46,12 @@ sealed class StudioWindow : Window
  // Checks inspect a context menu instead of opening it.
  internal Action<ContextMenu>? ContextMenuForChecks {get;set;}
  void ShowMenu(ContextMenu menu,UIElement? target=null){if(ContextMenuForChecks is { } hook){hook(menu);return;}if(target is not null){menu.PlacementTarget=target;menu.Placement=PlacementMode.Bottom;}menu.IsOpen=true;}
+ // Scene keys (scene-keys pass): the project's animated Scene/Look properties, with their own undo history. Edit › Undo walks campath
+ // and scene-key edits in the order they were made.
+ readonly SceneKeyEditor sceneKeys=new();bool loadingKeys;readonly List<int> undoOrder=[],redoOrder=[];int seenCampathEdits,seenSceneEdits;
+ // The combined undo order before the latest step (a cancelled drag withdraws its step) and whether the project was unsaved before a drag.
+ (int[] Undo,int[] Redo)? orderBefore;bool dirtyBeforeDrag;
+ internal SceneKeyEditor SceneKeys=>sceneKeys;
  internal ReplayFrame? Current {get;private set;}
  internal int Tab=>tab;internal int SelectedPlayer=>player;internal long TimeMs=>time;internal bool IsPlaying=>playing;internal bool FollowPath=>followPath;internal CameraPose FreePose=>freePose;internal bool IsRendering=>rendering;internal bool FlyMode=>flyMode;
  internal CinematicShotEditor Editor=>editor;internal GpuReplayViewport Gpu=>gpu;internal CineProject Project=>project;internal CineProjectSession? Session=>session;internal bool Dirty=>dirty;internal string StatusText=>status.Text;
@@ -84,8 +90,9 @@ sealed class StudioWindow : Window
   var recent=new MenuItem{Header="Open recent"};recent.Items.Add(new MenuItem{Header="(loading…)",IsEnabled=false});recent.SubmenuOpened+=async(s,e)=>{if(e.OriginalSource!=recent)return;await FillRecentAsync(recent);};
   Top("File",Item("New project…","",NewProject),Item("Open project…","",OpenProject),recent,new Separator(),Item("Save project","Ctrl+S",()=>SaveProject()),Item("Save project as…","",()=>SaveProjectAs()),new Separator(),
    Item("Import shot camera (.mvmshot.json)…","",ImportShot),Item("Attach audio recording (.wav)…","",AttachAudio),Item("Remove audio recording","",()=>SetAudioTrackForChecks(null)),new Separator(),Item("Close project (start screen)","",CloseToStart),Item("Exit","Alt+F4",Close));
-  Top("Edit",Item("Undo","Ctrl+Z",()=>{editor.Undo();Note(editor.LastMessage);}),Item("Redo","Ctrl+Y",()=>{editor.Redo();Note(editor.LastMessage);}),new Separator(),Item("Add / update key at playhead",G(KeyAction.AddKey),AddKey),Item("Delete key",G(KeyAction.DeleteKey),DeleteKey),
+  Top("Edit",Item("Undo","Ctrl+Z",UndoAny),Item("Redo","Ctrl+Y",RedoAny),new Separator(),Item("Add / update key at playhead",G(KeyAction.AddKey),AddKey),Item("Delete key",G(KeyAction.DeleteKey),DeleteKey),
    Item("Previous key",G(KeyAction.PreviousKey),()=>JumpKey(-1)),Item("Next key",G(KeyAction.NextKey),()=>JumpKey(1)),new Separator(),Item("New campath","",()=>editor.NewShot()),Item("Duplicate campath","",()=>editor.Duplicate()),Item("Rename campath…","",RenameCampath),Item("Delete campath","",()=>editor.DeleteActive()),
+   new Separator(),Item("Key animated scene properties",G(KeyAction.KeyScene),KeyAllScene),Item("Remove all scene keys","",()=>{if(sceneKeys.Tracks.Count>0&&(NativePlacement.Offscreen||MessageBox.Show(this,$"Stop animating every Scene and Look property? This removes {sceneKeys.KeyCount} keys. Undo restores them.","Remove all scene keys",MessageBoxButton.OKCancel,MessageBoxImage.Question)==MessageBoxResult.OK))sceneKeys.RemoveAll();}),
    new Separator(),Item("Controls & keybinds…","F1",ShowKeybinds));
   Top("View",Item("Shot camera","",()=>SetTab(0)),Item("Player camera","",()=>SetTab(1)),Item("Shot camera from this player's view","",TakeOverFromPlayer),new Separator(),Item("Fly mode / hide panels","Tab",ToggleUi),Item("Fit timeline to this round","F",FitRound),Item("Show every player's row","",()=>seq.PlayersExpanded=!seq.PlayersExpanded),Item("Show POV coverage","",()=>seq.CoverageVisible=!seq.CoverageVisible),Item("Show match events","",()=>seq.AllKillsVisible=!seq.AllKillsVisible),Item("Show moments","",()=>seq.MomentsVisible=!seq.MomentsVisible),new Separator(),Item("Outliner","",()=>{outlinerShown=!outlinerShown;SyncPanelSizes();}),Item("Properties","",()=>{propertiesShown=!propertiesShown;SyncPanelSizes();}));
   var loopItem=new MenuItem{Header="Loop playback",InputGestureText=G(KeyAction.ToggleLoop),IsCheckable=true};loopItem.Click+=(s,e)=>Act(seq.ToggleLoop);
@@ -177,7 +184,7 @@ sealed class StudioWindow : Window
   foreach(var box in new[]{showCampaths,showTags,showCrosshair}){box.Focusable=false;box.Margin=new(10,4,0,2);overlayBody.Children.Add(box);if(box==showTags)overlayBody.Children.Add(new TextBlock{Text="Bodies follow recorded positions and equipment; body animation and attachments are inferred.",TextWrapping=TextWrapping.Wrap,Foreground=muted,FontSize=10.5,Margin=new(31,0,8,4)});if(box==showCrosshair)overlayBody.Children.Add(new TextBlock{Text="VALORANT's default crosshair; the player's own settings are not in the replay.",TextWrapping=TextWrapping.Wrap,Foreground=muted,FontSize=10.5,Margin=new(31,0,8,4)});}
   var effectsBody=Props.Section(overlaysPage,"Effects",true,"EffectsSection");effectsBody.Children.Add(effectsPanel);effectsPanel.Changed+=OnEffectsChanged;
   properties.Add("overlays","\uE890","Overlays",overlaysPage);
-  showTags.Checked+=(s,e)=>Refresh();showTags.Unchecked+=(s,e)=>Refresh();showCrosshair.Checked+=(s,e)=>{if(updating)return;project.Crosshair.Enabled=true;dirty=true;Refresh();};showCrosshair.Unchecked+=(s,e)=>{if(updating)return;project.Crosshair.Enabled=false;dirty=true;Refresh();};
+  showTags.Checked+=(s,e)=>Refresh();showTags.Unchecked+=(s,e)=>Refresh();showCrosshair.Checked+=(s,e)=>{if(updating)return;this.project.Crosshair.Enabled=true;dirty=true;Refresh();};showCrosshair.Unchecked+=(s,e)=>{if(updating)return;this.project.Crosshair.Enabled=false;dirty=true;Refresh();};
   showCampaths.Checked+=(s,e)=>{gpu.ShowCampaths=true;Refresh();};showCampaths.Unchecked+=(s,e)=>{gpu.ShowCampaths=false;Refresh();};
   // ---- timeline (fixed below the viewport; fills its height)
   var tsplit=new GridSplitter{HorizontalAlignment=HorizontalAlignment.Stretch,VerticalAlignment=VerticalAlignment.Stretch,ResizeDirection=GridResizeDirection.Rows,ResizeBehavior=GridResizeBehavior.PreviousAndNext,Background=Res("Divider",10,10,10),Focusable=false};Grid.SetRow(tsplit,3);root.Children.Add(tsplit);
@@ -207,7 +214,7 @@ sealed class StudioWindow : Window
   sidePanels=[leftPanel,ls,rightPanel,rs,tsplit,bottomPanel];lockable=[menu,toolbarBorder,leftPanel,rightPanel,bottomPanel];outlinerParts=[leftPanel,ls];propertyParts=[rightPanel,rs];
   SyncPanelSizes();
   // ---- timeline data
-  seq.SetRange(0,match.DurationMs,true);project.WorkArea??=InitialWorkArea();seq.SetWorkArea(project.WorkArea);gpu.DisplayMode=project.ViewportMode;seq.WorkAreaChanged+=area=>{project.WorkArea=area;dirty=true;UpdateReadouts();};
+  seq.SetRange(0,match.DurationMs,true);project.WorkArea??=InitialWorkArea();seq.SetWorkArea(project.WorkArea);gpu.DisplayMode=project.ViewportMode;seq.WorkAreaChanged+=area=>{this.project.WorkArea=area;dirty=true;UpdateReadouts();};
   seq.SetLoopState(project.Loop);seq.LoopChanged+=OnLoopChanged;seq.LoopArmed+=BringIntoLoop;UpdateLoopUi();seq.SetMatch(TimelineFeed.Rounds(match),TimelineFeed.Players(match),TimelineFeed.Markers(match),player);strip.SetPlayers(TimelineFeed.Players(match),player);
   momentsPanel.FilterChanged+=()=>seq.SetMoments(TimelineFeed.Moments(momentsPanel.Shown));momentsPanel.SetSelectedPlayer(player);momentsPanel.SetMoments(match,moments);
   momentsPanel.Selected+=m=>seq.SelectedMoment=m.Id;momentsPanel.Activated+=m=>Act(()=>GoToMoment(m));momentsPanel.ContextRequested+=m=>Act(()=>MomentMenu(m));
@@ -215,6 +222,12 @@ sealed class StudioWindow : Window
   seq.Scrub+=ms=>Act(()=>SeekTo(ms));seq.KeyClicked+=i=>Act(()=>GoToKey(i));seq.KeyMoved+=(i,ms)=>Act(()=>{editor.MoveKey(i,ms);selectedKeyId=editor.LastKeyId??selectedKeyId;RebuildKeys();Note(editor.LastMessage);});seq.KeyContext+=i=>Act(()=>KeyMenu(i));
   seq.MarkerClicked+=m=>Act(()=>{if(m.Player!=player&&m.OtherPlayer!=player&&m.Player>=0)SelectPlayer(m.Player);SeekTo(Math.Max(0,m.TimeMs-2000));});seq.PlayerSelected+=i=>Act(()=>SelectPlayer(i));strip.PlayerSelected+=i=>Act(()=>SelectPlayer(i));
   editor.Changed+=OnEditorChanged;keybindsChanged=()=>Dispatcher.BeginInvoke(()=>{SyncSpeed();UpdateReadouts();});Keybinds.Changed+=keybindsChanged;
+  // ---- scene keys: panels key at the playhead; the timeline shows a Scene keys lane per animated property
+  var keyBinding=new SceneKeyBinding(sceneKeys,()=>time,t=>Act(()=>SeekTo(t)));composition.Keys.Bind(keyBinding);sceneEnvironment.Keys.Bind(keyBinding);composition.Keys.Failed+=m=>status.Text=m;sceneEnvironment.Keys.Failed+=m=>status.Text=m;
+  foreach(var rows in new[]{composition.Keys,sceneEnvironment.Keys}){rows.GestureStarted+=()=>dirtyBeforeDrag=dirty;rows.GestureCancelled+=()=>{dirty=dirtyBeforeDrag;status.Text="Drag cancelled: nothing changed.";UpdateReadouts();};}
+  seq.DragStarted+=()=>dirtyBeforeDrag=dirty;seq.DragCancelled+=()=>{dirty=dirtyBeforeDrag;status.Text="Drag cancelled: nothing changed.";UpdateReadouts();};
+  sceneKeys.Changed+=OnSceneKeysChanged;seq.SceneKeyClicked+=t=>Act(()=>SeekTo(t));seq.SceneKeyMoved+=(id,from,to)=>Act(()=>{sceneKeys.Move(id,from,to);Note(sceneKeys.LastMessage);});seq.SceneKeyContext+=(id,t)=>Act(()=>SceneKeyMenu(id,t));seq.ScenePropertyClicked+=id=>Act(()=>ShowSceneProperty(id));
+  loadingKeys=true;try{OnSceneKeysChanged();}finally{loadingKeys=false;}
   // ---- input
   PreviewKeyDown+=OnKeyDown;PreviewKeyUp+=(s,e)=>{if(held.Remove(Keybinds.RealKey(e)))e.Handled=true;};PreviewMouseDown+=OnMouseButton;
   var surface=gpu.RenderSurface;
@@ -222,7 +235,7 @@ sealed class StudioWindow : Window
   surface.MouseRightButtonDown+=(s,e)=>{if(rendering)return;if(flyMode){e.Handled=true;return;}if(tab==1)Act(TakeOverFromPlayer);BeginLook(surface,e.GetPosition(surface),false);e.Handled=true;};
   surface.MouseRightButtonUp+=(s,e)=>{if(looking&&!flyMode){EndLook();e.Handled=true;}};surface.LostMouseCapture+=(s,e)=>{if(looking)EndLook();};surface.MouseMove+=(s,e)=>{if(looking)ProcessLook(e.GetPosition(surface),e.RightButton==MouseButtonState.Pressed);};
   surface.MouseWheel+=(s,e)=>{if(tab!=0||rendering)return;Act(()=>{var p=ShownPose();MoveFree(p with{Fov=Math.Clamp(p.Fov-e.Delta/120d*2,10,150)});});e.Handled=true;};
-  Deactivated+=(s,e)=>{EndLook();StopFly();};Closing+=OnClosing;Closed+=(s,e)=>{GpuWorldRenderer.PovViewFilter=null;lookPreview?.Dispose();StopPlayback();StopFly();audioPreview.Dispose();Keybinds.Changed-=keybindsChanged;editor.Changed-=OnEditorChanged;composition.SettingsChanged-=OnCompositionChanged;sceneEnvironment.SettingsChanged-=OnSceneEnvironmentChanged;effectsPanel.Changed-=OnEffectsChanged;EffectSwitches.Current=EffectSwitches.Default;viewportTraceTimer.Stop();meterTimer.Stop();infoWindow?.Close();gpu.Stop();};
+  Deactivated+=(s,e)=>{EndLook();StopFly();};Closing+=OnClosing;Closed+=(s,e)=>{GpuWorldRenderer.PovViewFilter=null;lookPreview?.Dispose();StopPlayback();StopFly();audioPreview.Dispose();Keybinds.Changed-=keybindsChanged;editor.Changed-=OnEditorChanged;composition.SettingsChanged-=OnCompositionChanged;sceneEnvironment.SettingsChanged-=OnSceneEnvironmentChanged;effectsPanel.Changed-=OnEffectsChanged;EffectSwitches.Current=EffectSwitches.Default;sceneKeys.Changed-=OnSceneKeysChanged;RenderSettings.SceneKeys=SceneKeyAnimation.Empty;viewportTraceTimer.Stop();meterTimer.Stop();infoWindow?.Close();gpu.Stop();};
   if(Keybinds.LoadWarning is { } warning)status.Text=warning;
   if(LookPresets.LastNewProjectNote is { } presetNote){status.Text=presetNote;LookPresets.LastNewProjectNote=null;}
   SyncSpeed();SyncSmooth();feelPanel.Sync();RebuildCampaths();SetTabCore(tab);FitRound();
@@ -243,7 +256,9 @@ sealed class StudioWindow : Window
   RenderSettings.StillFormat=ExportFormats.Parse(p.Render.StillFormat)??ExportFormat.Png8;RenderSettings.Range=ExportFormats.ParseRange(p.Render.VideoLevels)??VideoRange.Limited;RenderSettings.TransparentSky=p.Render.TransparentSky==true;RenderSettings.CameraData=p.Render.CameraData==true;
   RenderSettings.Passes=p.Render.Passes??new();EffectSwitches.Current=p.Effects??EffectSwitches.Default;effectsPanel.Refresh();
   RenderSettings.RestoreComposition(null);RenderSettings.Look=Math.Clamp(p.Render.Look,0,RenderSettings.Looks.Length-1);RenderSettings.Focus=Math.Clamp(p.Render.Focus,0,RenderSettings.Focuses.Length-1);if(!NativePlacement.Offscreen)RenderSettings.OutputFolder=string.IsNullOrWhiteSpace(p.Render.OutputFolder)?RenderSettings.DefaultOutputFolder:p.Render.OutputFolder;cinematicReturn=null;
-  if(CompositionState.Read(p.Composition) is { } savedLook)RenderSettings.RestoreComposition(savedLook);composition.Refresh();sceneEnvironment.RestoreProjectSettings();
+  if(CompositionState.Read(p.Composition) is { } savedLook)RenderSettings.RestoreComposition(savedLook);
+  loadingKeys=true;try{sceneKeys.MaxTimeMs=match.DurationMs;sceneKeys.Load(p.SceneKeys);RenderSettings.SceneKeys=sceneKeys.Animation;}finally{loadingKeys=false;}undoOrder.Clear();redoOrder.Clear();seenSceneEdits=sceneKeys.Edits;
+  composition.Refresh();sceneEnvironment.RestoreProjectSettings();
   updating=true;try{showCrosshair.IsChecked=p.Crosshair.Enabled;}finally{updating=false;}if(smoothToggle is not null)SyncSmooth();feelPanel?.Sync();
   if(p.ActiveShotId is { } id&&editor.Shots.Any(s=>s.Id==id))editor.Select(id);
   if(!rebuild)return;
@@ -321,13 +336,57 @@ sealed class StudioWindow : Window
   if(tab==0&&showTags.IsChecked==true&&ow>0){tags.Visibility=Visibility.Visible;tags.Update(f.Camera,ow,oh,match.Tags(time));}else if(tags.Visibility==Visibility.Visible){tags.Visibility=Visibility.Collapsed;tags.Clear();}
   var noPov=tab==1&&f.Pov==PovKind.None;banner.Visibility=noPov?Visibility.Visible:Visibility.Collapsed;
   if(noPov)povBanner.Text=$"No recorded POV for {match.Players[player].Label} at {Clock(time)} (dead, between rounds or no movement samples). The view holds their last recorded camera.";
+  if(!sceneKeys.Animation.IsEmpty){composition.Refresh();sceneEnvironment.Refresh();}
   seq.Playhead=time;audioPreview.Update(playing&&!rendering,time,speed);UpdateReadouts();lookPreview?.Request(f);UpdateViewportTrace();
  }
  void OnCompositionChanged(object? sender,EventArgs args)
- {if(rendering)return;dirty=true;composition.Refresh();sceneEnvironment.Refresh();UpdateReadouts();gpu.Invalidate();if(Current is { } frame)lookPreview?.Request(frame,true);UpdateViewportTrace(true);}
+ {if(rendering)return;dirty=true;composition.Refresh();sceneEnvironment.Refresh();seq.SetSceneKeys(SceneLanes());UpdateReadouts();gpu.Invalidate();if(Current is { } frame)lookPreview?.Request(frame,true);UpdateViewportTrace(true);}
  void OnEffectsChanged(){if(rendering)return;dirty=true;lookPreview?.Cancel();Refresh();gpu.Invalidate();UpdateViewportTrace(true);status.Text="Effects updated. They apply to the viewport and every render; save the project to keep them.";}
  void OnSceneEnvironmentChanged(object? sender,EventArgs args)
- {if(rendering)return;dirty=true;lookPreview?.Cancel();composition.Refresh();gpu.Invalidate();UpdateReadouts();UpdateViewportTrace(true);status.Text=sceneEnvironment.SelectedElement switch{0=>"Sun updated.",1=>"Fog updated.",_=>"Air updated (shafts and dust show in Rendered view and traced renders)."}+" Save the project to keep it.";}
+ {if(rendering)return;dirty=true;lookPreview?.Cancel();composition.Refresh();seq.SetSceneKeys(SceneLanes());gpu.Invalidate();UpdateReadouts();UpdateViewportTrace(true);status.Text=sceneEnvironment.SelectedElement switch{0=>"Sun updated.",1=>"Fog updated.",_=>"Air updated (shafts and dust show in Rendered view and traced renders)."}+" Save the project to keep it.";}
+ void OnSceneKeysChanged()
+ {
+  RenderSettings.SceneKeys=sceneKeys.Animation;if(sceneKeys.Edits!=seenSceneEdits){if(sceneKeys.Edits>seenSceneEdits)NoteUndoable(1);else WithdrawUndoable();seenSceneEdits=sceneKeys.Edits;}
+  composition.Refresh();sceneEnvironment.Refresh();seq.SetSceneKeys(SceneLanes());if(rendering)return;
+  if(!loadingKeys){dirty=true;if(sceneKeys.LastMessage.Length>0)status.Text=sceneKeys.LastMessage;}lookPreview?.Cancel();gpu.Invalidate();UpdateViewportTrace(true);UpdateReadouts();
+ }
+ IReadOnlyList<SceneLane> SceneLanes()=>[..sceneKeys.Tracks.Select(t=>{var c=SceneKeyCatalog.Get(t.Property);return new SceneLane(c.Id,c.Label,[..t.Keys.Select(k=>new SceneLaneKey(k.TimeMs,k.Ease,SceneKeyRows.Format(c,k.Value)))],!SceneKeyCatalog.GateOpen(RenderSettings.Composition,c));})];
+ void NoteUndoable(int source){orderBefore=([..undoOrder],[..redoOrder]);undoOrder.Add(source);if(undoOrder.Count>UndoOrderLimit)undoOrder.RemoveAt(0);redoOrder.Clear();}
+ // A cancelled scene-key drag took its step back (SceneKeyEditor.CancelGesture): the combined order returns to how it was before it.
+ void WithdrawUndoable(){if(orderBefore is not { } o)return;orderBefore=null;undoOrder.Clear();undoOrder.AddRange(o.Undo);redoOrder.Clear();redoOrder.AddRange(o.Redo);}
+ internal (int Undo,int Redo) UndoOrderForChecks=>(undoOrder.Count,redoOrder.Count);
+ const int UndoOrderLimit=400;
+ internal void UndoAny()
+ {
+  if(rendering)return;
+  // Each history keeps its own last 100 steps: an entry whose step that history has since dropped is skipped, so Undo goes straight on
+  // to the other history instead of answering "Nothing to undo".
+  while(undoOrder.Count>0&&!(undoOrder[^1]==1?sceneKeys.CanUndo:editor.CanUndo))undoOrder.RemoveAt(undoOrder.Count-1);
+  if(undoOrder.Count==0){if(!editor.CanUndo&&sceneKeys.CanUndo){sceneKeys.Undo();Note(sceneKeys.LastMessage);}else{editor.Undo();Note(editor.LastMessage);}return;}var source=undoOrder[^1];undoOrder.RemoveAt(undoOrder.Count-1);redoOrder.Add(source);
+  if(source==1){sceneKeys.Undo();Note(sceneKeys.LastMessage);}else{editor.Undo();Note(editor.LastMessage);}
+ }
+ internal void RedoAny()
+ {
+  if(rendering)return;if(redoOrder.Count==0){if(editor.CanRedo){editor.Redo();Note(editor.LastMessage);}else if(sceneKeys.CanRedo){sceneKeys.Redo();Note(sceneKeys.LastMessage);}else status.Text="Nothing to redo.";return;}
+  var source=redoOrder[^1];redoOrder.RemoveAt(redoOrder.Count-1);undoOrder.Add(source);if(source==1){sceneKeys.Redo();Note(sceneKeys.LastMessage);}else{editor.Redo();Note(editor.LastMessage);}
+ }
+ // Ctrl+K (rebindable): key every animated property at the playhead with the value shown.
+ internal void KeyAllScene(){if(rendering)return;if(!sceneEnvironment.Keys.KeyAll())status.Text="Nothing is animated yet: click ◇ beside a Scene or Look property to animate it.";}
+ void SceneKeyMenu(string? id,long t)
+ {
+  var menu=new ContextMenu{PlacementTarget=seq};void M(string header,Action action,bool enabled=true,ItemsControl? parent=null){var m=new MenuItem{Header=header,IsEnabled=enabled};m.Click+=(s,e)=>Act(()=>{action();Note(sceneKeys.LastMessage);});(parent??menu).Items.Add(m);}
+  var label=id is null?"every property":SceneKeyCatalog.Get(id).Label;
+  M($"Go to {Clock(t)}",()=>SeekTo(t));M(id is null?$"Delete the keys at {Clock(t)}":$"Delete this {label} key",()=>{if(id is null)sceneKeys.DeleteKeysAt(t);else sceneKeys.DeleteKey(id,t);});
+  var ease=new MenuItem{Header=id is null?"Ease of the keys here":"Ease of this key"};foreach(var name in SceneKeyEase.All){var n=name;M(SceneKeyEase.Label(n),()=>sceneKeys.SetEase(id,t,n),true,ease);}menu.Items.Add(ease);
+  menu.Items.Add(new Separator());if(id is not null){M($"Show {label} in Properties",()=>ShowSceneProperty(id));M($"Stop animating {label}",()=>sceneKeys.RemoveTrack(id));}
+  M("Key animated properties at the playhead",KeyAllScene);menu.IsOpen=true;
+ }
+ // Opens the property's page and section and scrolls its row into view.
+ internal void ShowSceneProperty(string id)
+ {
+  var look=id.StartsWith("look.",StringComparison.Ordinal)||id.StartsWith("lens.",StringComparison.Ordinal);properties.Select(look?"look":"scene");var toggle=(look?composition.Keys:sceneEnvironment.Keys).ToggleForChecks(id);
+  for(DependencyObject? d=toggle;d is not null;d=LogicalTreeHelper.GetParent(d))if(d is Expander e)e.IsExpanded=true;UpdateLayout();toggle.BringIntoView();
+ }
  internal LookPreviewController? LookPreview=>lookPreview;
  internal void SetCompositionForChecks(CompositionSettings settings){RenderSettings.Composition=settings;OnCompositionChanged(composition,EventArgs.Empty);}
  // Focus aids are drawn over the live viewport only; renders, exports and previews never include them.
@@ -422,10 +481,10 @@ sealed class StudioWindow : Window
   if(rendering)return;lookPreview?.Cancel();StopViewportTrace();if(time>=match.DurationMs)time=0;if(!pathPlayback&&seq.ActiveLoop is { } loop&&time>=loop.EndMs)time=loop.StartMs;playFrom=time;clock.Restart();if(!playing){playing=true;gpu.ExposureAdapting=true;CompositionTarget.Rendering+=OnPlaybackFrame;}UpdateReadouts();
  }
  internal void StopPlayback(){audioPreview.Pause();if(!playing)return;playing=false;gpu.ExposureAdapting=false;pathPlayback=false;CompositionTarget.Rendering-=OnPlaybackFrame;clock.Stop();UpdateReadouts();if(Current is { } f)lookPreview?.Request(f);UpdateViewportTrace();}
- long lastAdvance=-1;
+ long lastAdvance=-1;internal int PlaybackFramesForChecks {get;private set;}
  void OnPlaybackFrame(object? sender,EventArgs e)
  {
-  var elapsed=clock.ElapsedMilliseconds;if(elapsed==lastAdvance)return;lastAdvance=elapsed;var t=playFrom+(long)Math.Round(elapsed*speed);
+  var elapsed=clock.ElapsedMilliseconds;if(elapsed==lastAdvance)return;lastAdvance=elapsed;var t=playFrom+(long)Math.Round(elapsed*speed);PlaybackFramesForChecks++;
   // Loop: at or past the out point playback goes back to the in point (Play cinematic owns the playhead; a scrub drag is never fought).
   if(!pathPlayback&&!seq.IsScrubbing&&seq.ActiveLoop is { } loop&&PlaybackLoop.Advance(time,t,loop) is var wrapped&&wrapped!=t){playFrom=wrapped;clock.Restart();lastAdvance=-1;LoopWraps++;SetTime(wrapped);return;}
   var end=pathPlayback&&editor.Active.Keys.Count>=2?editor.Active.Keys[^1].TimeMs:match.DurationMs;if(t>=end){SetTime(end);var path=pathPlayback;StopPlayback();if(path)status.Text="Campath finished. "+Keybinds.Describe(KeyAction.Stop)+" gives the free camera back.";return;}SetTime(t);
@@ -519,7 +578,7 @@ sealed class StudioWindow : Window
  }
  void OnEditorChanged()
  {
-  dirty=true;if(selectedKeyId is not null&&editor.Active.Keys.All(k=>k.Id!=selectedKeyId))selectedKeyId=null;RebuildCampaths();RebuildKeys();
+  dirty=true;if(editor.Edits!=seenCampathEdits){seenCampathEdits=editor.Edits;NoteUndoable(0);}if(selectedKeyId is not null&&editor.Active.Keys.All(k=>k.Id!=selectedKeyId))selectedKeyId=null;RebuildCampaths();RebuildKeys();
   if(followPath&&editor.Active.Keys.Count==0)followPath=false;Refresh();
  }
  void RebuildCampaths()
@@ -570,24 +629,28 @@ sealed class StudioWindow : Window
  // ---- input
  bool Typing=>Keyboard.FocusedElement is TextBoxBase{IsReadOnly:false} or PasswordBox;
  bool EditingControlFocused=>Keyboard.FocusedElement is TextBoxBase or PasswordBox or Selector or ButtonBase or RangeBase or MenuItem or TabItem or TreeViewItem or ListBoxItem or Thumb;
- void OnKeyDown(object sender,KeyEventArgs e)
+ void OnKeyDown(object sender,KeyEventArgs e){if(HandleKey(Keybinds.RealKey(e),e.KeyboardDevice.Modifiers,e.IsRepeat))e.Handled=true;}
+ // A key press with explicit modifiers through the same path as the keyboard (synthesised key events carry the real modifier state).
+ internal bool KeyDownForChecks(Key key,ModifierKeys mods)=>HandleKey(key,mods,false);
+ bool HandleKey(Key key,ModifierKeys mods,bool repeat)
  {
-  var key=Keybinds.RealKey(e);var mods=e.KeyboardDevice.Modifiers;
   if(key==Key.Escape)
   {
-   if(Typing||EditingControlFocused&&!rendering&&!looking&&!flyMode)return;e.Handled=true;
+   // Esc first cancels a drag in progress (value field, sun map, colour picker, timeline key or work area); nothing of it is kept.
+   if(DragCancel.CancelActive())return true;
+   if(Typing||EditingControlFocused&&!rendering&&!looking&&!flyMode)return false;
    if(flyMode)ToggleUi();else if(looking)EndLook();else if(rendering)progressOverlay.RequestCancel();else if(progressOverlay.Visibility==Visibility.Visible&&!progressOverlay.IsRunning)progressOverlay.Hide();else if(followPath||pathPlayback)StopAndRestore();
-   return;
+   return true;
   }
-  if(Typing||rendering)return;
+  if(Typing||rendering)return false;
   if(key==Key.Space&&EditingControlFocused&&Keyboard.FocusedElement is not ComboBox{IsDropDownOpen:true})Keyboard.ClearFocus();
-  var global=Keybinds.Fired(key,mods,looking||flyMode).Where(Keybinds.IsGlobalCommand).ToArray();if(global.Length>0){if(!e.IsRepeat)foreach(var action in global)Dispatch(action);e.Handled=true;return;}
-  if(EditingControlFocused&&!looking&&!flyMode)return;
-  if((looking||flyMode)&&key is Key.LeftAlt or Key.RightAlt)e.Handled=true;
-  if(tab==1&&key==Key.Space&&mods==ModifierKeys.None){if(!e.IsRepeat)TogglePlay();e.Handled=true;return;}
+  var global=Keybinds.Fired(key,mods,looking||flyMode).Where(Keybinds.IsGlobalCommand).ToArray();if(global.Length>0){if(!repeat)foreach(var action in global)Dispatch(action);return true;}
+  if(EditingControlFocused&&!looking&&!flyMode)return false;
+  var handled=(looking||flyMode)&&key is Key.LeftAlt or Key.RightAlt;
+  if(tab==1&&key==Key.Space&&mods==ModifierKeys.None){if(!repeat)TogglePlay();return true;}
   var fired=Keybinds.Fired(key,mods,looking||flyMode);
-  foreach(var a in fired){if(Keybinds.IsHoldAction(a)){if(tab==0){if(!e.IsRepeat)held.Add(key);StartFly();}}else if(!e.IsRepeat)Dispatch(a);}
-  if(fired.Length>0)e.Handled=true;
+  foreach(var a in fired){if(Keybinds.IsHoldAction(a)){if(tab==0){if(!repeat)held.Add(key);StartFly();}}else if(!repeat)Dispatch(a);}
+  return handled||fired.Length>0;
  }
  void OnMouseButton(object sender,MouseButtonEventArgs e)
  {
@@ -602,11 +665,12 @@ sealed class StudioWindow : Window
    case KeyAction.SeekBack:SeekTo(time-1000);break;case KeyAction.SeekForward:SeekTo(time+1000);break;case KeyAction.PlayPause:TogglePlay();break;case KeyAction.PlayPath:PlayCinematic();break;
    case KeyAction.Stop:StopAndRestore();break;case KeyAction.ResetToPath:ReturnToPath();break;case KeyAction.SpeedUp:Keybinds.StepFlySpeed(1);SyncSpeed();break;case KeyAction.SpeedDown:Keybinds.StepFlySpeed(-1);SyncSpeed();break;
    case KeyAction.ToggleUi:ToggleUi();break;case KeyAction.Info:ShowInfo();break;case KeyAction.Controls:ShowKeybinds();break;case KeyAction.Render:RenderAsync().Forget(this);break;case KeyAction.RenderStill:RenderStillAsync().Forget(this);break;
-   case KeyAction.Save:SaveProject();break;case KeyAction.FitTimeline:FitRound();break;case KeyAction.Undo:editor.Undo();Note(editor.LastMessage);break;case KeyAction.Redo:editor.Redo();Note(editor.LastMessage);break;
+   case KeyAction.Save:SaveProject();break;case KeyAction.FitTimeline:FitRound();break;case KeyAction.Undo:UndoAny();break;case KeyAction.Redo:RedoAny();break;
    case KeyAction.SetWorkAreaStart:seq.SetWorkAreaStart(time);break;case KeyAction.SetWorkAreaEnd:seq.SetWorkAreaEnd(time);break;case KeyAction.ResetWorkArea:seq.ResetWorkArea();break;case KeyAction.ToggleSmoothView:ToggleSmoothView();break;case KeyAction.TogglePovFeel:TogglePovFeel();break;
    case KeyAction.ToggleLoop:seq.ToggleLoop();break;case KeyAction.SetLoopIn:seq.SetLoopIn(time);break;case KeyAction.SetLoopOut:seq.SetLoopOut(time);break;
    case KeyAction.PreviousKill:StepEvent(true,-1);break;case KeyAction.NextKill:StepEvent(true,1);break;case KeyAction.PreviousEvent:StepEvent(false,-1);break;case KeyAction.NextEvent:StepEvent(false,1);break;
    case KeyAction.SearchProperties:SearchProperties();break;
+   case KeyAction.KeyScene:KeyAllScene();break;
   }});
  }
  void SyncSpeed(){updating=true;try{flySpeed.Value=Math.Log(Math.Clamp(Keybinds.FlySpeedCmS,10,20000));}finally{updating=false;}SyncSpeedText();}
@@ -655,14 +719,14 @@ sealed class StudioWindow : Window
  void UpdateViewportTrace(bool restart=false)
  {
   if(project.ViewportMode!=ViewportDisplayMode.Rendered||rendering||playing||flying||looking||flyMode||Current is null){StopViewportTrace();return;}
-  if(!restart&&gpu.ViewportTraceMatches(Current,RenderSettings.Composition))return;
+  if(!restart&&gpu.ViewportTraceMatches(Current,RenderSettings.CompositionAt(Current.TimeMs)))return;
   gpu.StopViewportTrace(false);if(!viewportTraceHooked){viewportTraceHooked=true;viewportTraceTimer.Tick+=(s,e)=>{viewportTraceTimer.Stop();StartViewportTrace();};}viewportTraceTimer.Stop();viewportTraceTimer.Start();
  }
  void StartViewportTrace()
  {
   if(project.ViewportMode!=ViewportDisplayMode.Rendered||rendering||playing||flying||looking||flyMode||Current is not { } frame||gpu.TraceBusy)return;
   var dpi=VisualTreeHelper.GetDpi(this);var w=Math.Max(64,(int)(viewport.ActualWidth*dpi.DpiScaleX*ViewportTraceScale));var h=Math.Max(36,(int)(viewport.ActualHeight*dpi.DpiScaleY*ViewportTraceScale));
-  try{gpu.StartViewportTrace(frame,RenderSettings.CaptureComposition(),Math.Min(w,1600),Math.Min(h,900),ViewportTraceSamples);traceChip.Text="Rendering…";traceBadge.Visibility=Visibility.Visible;}
+  try{gpu.StartViewportTrace(frame,RenderSettings.CompositionAt(frame.TimeMs),Math.Min(w,1600),Math.Min(h,900),ViewportTraceSamples);traceChip.Text="Rendering…";traceBadge.Visibility=Visibility.Visible;}
   catch(Exception error){status.Text="Rendered view unavailable: "+error.Message;}
  }
  internal static double ViewportTraceScale=.6;internal static int ViewportTraceSamples=256;
@@ -754,7 +818,7 @@ sealed class StudioWindow : Window
   }
   catch(Exception error){status.Text="Project not saved: "+error.Message;status.ToolTip=error.Message;return false;}
  }
- void Rebind(CineProjectSession? s,CineProject p){editor.Changed-=OnEditorChanged;session=s;project=p;editor=NewEditor();editor.Changed+=OnEditorChanged;selectedKeyId=null;}
+ void Rebind(CineProjectSession? s,CineProject p){editor.Changed-=OnEditorChanged;session=s;project=p;editor=NewEditor();editor.Changed+=OnEditorChanged;selectedKeyId=null;seenCampathEdits=editor.Edits;undoOrder.Clear();redoOrder.Clear();}
  void Capture(CineProject p)
  {
   p.ShotCameraFov=freePose.Fov;p.PlayerCameraFov=project.PlayerCameraFov;p.ActiveShotId=editor.Active.Id;p.PlayheadMs=time;p.ActiveTab=tab==0?CineProject.TabShot:CineProject.TabPlayer;p.SelectedPlayer=player;p.Crosshair.Enabled=showCrosshair.IsChecked==true;if(!ReferenceEquals(p,project)){p.SmoothView=project.SmoothView?.Copy();p.PovFeel=project.PovFeel is null?null:new(project.PovFeel,StringComparer.Ordinal);}
@@ -764,6 +828,7 @@ sealed class StudioWindow : Window
   p.Render.VideoLevels=RenderSettings.Range==VideoRange.Limited?null:ExportFormats.RangeId(RenderSettings.Range);p.Render.TransparentSky=RenderSettings.TransparentSky?true:null;p.Render.CameraData=RenderSettings.CameraData?true:null;p.WorkArea=project.WorkArea;p.Loop=project.Loop?.Copy();p.ViewportMode=project.ViewportMode;p.Audio=project.Audio?.Copy();
   p.Render.Passes=RenderPassSettings.ForProject(RenderSettings.Passes);p.Effects=EffectSwitches.ForProject(EffectSwitches.Current);
   p.Composition=CompositionState.Merge(p.Composition,RenderSettings.CaptureComposition());
+  p.SceneKeys=sceneKeys.Export();
  }
  async Task SaveThumbnailAsync(CineProjectSession s){try{var (pixels,w,h)=await gpu.CaptureGpuPixelsAsync().WaitAsync(TimeSpan.FromSeconds(10));s.SaveThumbnail(pixels,w,h);}catch(Exception){}}
  bool ConfirmDiscard()
@@ -873,7 +938,7 @@ sealed class StudioWindow : Window
  }
  internal async Task<string?> RenderSequenceAsync(bool authored,bool withCrosshair)
  {
-  if(rendering||!CommitEnvironmentEdits())return null;var (start,end)=SequenceRange(authored);var rate=RenderSettings.FrameRate;var times=rate.FrameTimes(start,end);var who=player;var settings=RenderSettings.CaptureComposition();var w=RenderSettings.ExportWidth;var h=RenderSettings.ExportHeight;var traced=RenderSettings.PathTraced;var samples=RenderSettings.Samples;
+  if(rendering||!CommitEnvironmentEdits())return null;var (start,end)=SequenceRange(authored);var rate=RenderSettings.FrameRate;var times=rate.FrameTimes(start,end);var who=player;var settings=RenderSettings.CaptureComposition();var animation=RenderSettings.SceneKeys;var animatedKeys=sceneKeys.Export();var w=RenderSettings.ExportWidth;var h=RenderSettings.ExportHeight;var traced=RenderSettings.PathTraced;var samples=RenderSettings.Samples;
   var format=RenderSettings.Format;var info=ExportFormats.Of(format);var video=info.Movie;var transparent=RenderSettings.TransparentFor(format);var encoding=video?new VideoEncoding(format,RenderSettings.Range):null;var cameraRows=RenderSettings.CameraData?new List<CameraDataExport.Sample>():null;
   var label=authored?editor.Active.Name:TimelineInk.Agent(match.Players[who].Label)+" POV";var kind=format switch{ExportFormat.H264=>"MP4",ExportFormat.Png8=>"PNG sequence",_=>info.Label};
   var passes=RenderSettings.Passes;var withPasses=!passes.IsEmpty;if(withPasses)kind+=" + passes";
@@ -892,16 +957,16 @@ sealed class StudioWindow : Window
    {
     renderCts!.Token.ThrowIfCancellationRequested();var index=i;var t=times[i];var frame=authored?clip.SeekWorld(match,t) with{Camera=editor.PathPose(t)??freePose,FirstPersonWeapon=false}:PovFrame(who,t);
     Action<int>? sampled=traced?n=>Dispatcher.BeginInvoke(()=>progressOverlay.Hint=SampleHint(index,times.Length,n,Math.Max(1,samples),watch.Elapsed)):null;byte[] px;int pw=w,ph=h;
-    PassFrame? pf=null;if(passWriter is not null){pf=await gpu.CapturePassesAsync(frame,w,h,passes,renderCts.Token,!authored&&frame.FirstPersonWeapon,sampled,settings);await passWriter.WriteFrameAsync(i,t,pf,EncodePng,renderCts.Token);}
+    PassFrame? pf=null;if(passWriter is not null){pf=await gpu.CapturePassesAsync(frame,w,h,passes,renderCts.Token,!authored&&frame.FirstPersonWeapon,sampled,animation.Sample(settings,t));await passWriter.WriteFrameAsync(i,t,pf,EncodePng,renderCts.Token);}
     if(info.Depth==FrameDepth.Display8)
     {
-     px=pf is not null?(byte[])pf.Layers[RenderLayer.Everything].Beauty!.Clone():await gpu.CaptureExportFrameAsync(frame,w,h,renderCts.Token,includeFirstPersonOverlay:!authored&&frame.FirstPersonWeapon,sampleProgress:sampled,composition:settings);
+     px=pf is not null?(byte[])pf.Layers[RenderLayer.Everything].Beauty!.Clone():await gpu.CaptureExportFrameAsync(frame,w,h,renderCts.Token,includeFirstPersonOverlay:!authored&&frame.FirstPersonWeapon,sampleProgress:sampled,composition:animation.Sample(settings,t));
      if(!authored&&withCrosshair&&frame.Pov!=PovKind.None)DrawCrosshair(px,w,h,frame);
      if(encoder is not null)await encoder.WriteFrameAsync(px,renderCts.Token);else{var file=Path.Combine(output,$"frame-{i:0000}.png");var bytes=await Task.Run(()=>EncodePng(px,w,h),renderCts.Token);NativeStage.WriteAtomicFile(file,s=>s.Write(bytes));}
     }
     else
     {
-     var deep=await gpu.CaptureDeepFrameAsync(frame,w,h,info.Depth,renderCts.Token,!authored&&frame.FirstPersonWeapon,sampled,settings,transparent);
+     var deep=await gpu.CaptureDeepFrameAsync(frame,w,h,info.Depth,renderCts.Token,!authored&&frame.FirstPersonWeapon,sampled,animation.Sample(settings,t),transparent);
      if(!authored&&withCrosshair&&frame.Pov!=PovKind.None)DeepOverlays.Crosshair(deep,CrosshairStyle.ValorantDefault);
      if(encoder is not null)await encoder.WriteFrameAsync(deep.Rgba16!,renderCts.Token);
      else{var file=Path.Combine(output,$"frame-{i:0000}{info.Extension}");var bytes=await Task.Run(()=>format==ExportFormat.Exr?OpenExr.Encode(deep.Linear!,w,h,ExrAttributes(t,traced,deep.Transparent)):Png16.Encode(deep.Rgba16!,w,h,deep.Transparent),renderCts.Token);NativeStage.WriteAtomicFile(file,s=>s.Write(bytes));}
@@ -918,13 +983,14 @@ sealed class StudioWindow : Window
    // Proofs of 8-bit PNG sequences and legacy H.264 movies (MVM_MOVIE_LEGACY=1) without camera data keep their established shape;
    // other deliveries, the default Rec.709 MP4 included, record format and contents.
    var proofOptions=new JsonSerializerOptions{WriteIndented=true};var proofPath=video?output+".json":Path.Combine(output,"proof.json");
-   if((format==ExportFormat.Png8||encoding is {Legacy:true})&&cameraFiles is null&&!smoothing&&!feeling)WriteProof(proofPath,proof,passRoot);
+   if((format==ExportFormat.Png8||encoding is {Legacy:true})&&cameraFiles is null&&!smoothing&&!feeling&&animatedKeys is null)WriteProof(proofPath,proof,passRoot);
    else
    {
     var node=JsonSerializer.SerializeToNode(proof,proofOptions)!.AsObject();if(format is not (ExportFormat.H264 or ExportFormat.Png8))node["Kind"]=video?"work_area_movie":"work_area_image_sequence";node["Format"]=info.Id;node["Contents"]=FormatContents(format,traced,transparent,encoding);
     if(cameraFiles is not null)node["CameraData"]=JsonSerializer.SerializeToNode(new{Csv=Path.GetFileName(cameraFiles.Csv),Blender=Path.GetFileName(cameraFiles.Blender),AfterEffects=Path.GetFileName(cameraFiles.AfterEffects),Units="MVM world cm (right-handed, Z up = Unreal X, -Unreal Y, Z); Blender metres; After Effects 1 px per cm"});
     if(smoothing){node["SmoothView"]=SmoothProof();node["AimOffsetsPx"]=JsonSerializer.SerializeToNode(aims);}
     if(feeling)node["PovFeel"]=FeelProof();
+    if(animatedKeys is not null){node["SceneKeys"]=JsonSerializer.SerializeToNode(animatedKeys);node["SceneKeySampling"]="Every frame samples scene keys at its FrameTimesMs; outside a property span its Composition value applies.";}
     WriteProof(proofPath,node,passRoot);
    }
    LastRenderPath=output;EndRender($"{kind} saved in {Format(watch.Elapsed)}: {output}",true,true);if(RenderSettings.OpenFolderWhenDone)OpenFolder(output);return output;

@@ -28,6 +28,8 @@ sealed partial class CinematicShotEditor
  public long DurationMs=>duration;
  public bool CanUndo=>undo.Count>0;public bool CanRedo=>redo.Count>0;
  public int UndoDepth=>undo.Count;
+ // New undoable edits so far (Undo/Redo do not count): the studio orders campath and scene-key undo by it.
+ public int Edits {get;private set;}
  // The key the last Capture/MoveKey touched (keeps a timeline selection after re-sorting) and a status line for the UI.
  public string? LastKeyId {get;private set;}
  string message="";
@@ -69,7 +71,7 @@ sealed partial class CinematicShotEditor
   var cleared=work.Shots.Count(s=>s.Keys.Count>0&&s.Keys[0].Cut);foreach(var shot in work.Shots)if(shot.Keys.Count>0)shot.Keys[0].Cut=false;
   Check(work.Shots);var next=new State(work.Shots,nextActive);if(pendingKey is not null)LastKeyId=pendingKey;
   if(JsonSerializer.Serialize(next)==before){LastMessage=unchangedMessage??"No change.";return result;}
-  undo.Add(before);if(undo.Count>UndoLimit)undo.RemoveAt(0);redo.Clear();Apply(next);
+  undo.Add(before);if(undo.Count>UndoLimit)undo.RemoveAt(0);redo.Clear();Apply(next);Edits++;
   LastMessage=cleared>0?pendingMessage+" The hard cut on the new first key was removed (a first key cannot cut); Undo restores it.":pendingMessage;Changed?.Invoke();return result;
  }
  string? selectAfter,pendingKey,unchangedMessage;string pendingMessage="";
