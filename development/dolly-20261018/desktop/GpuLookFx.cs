@@ -358,6 +358,20 @@ sealed partial class GpuWorldRenderer
   var value=new float[1];GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,depthCopyFramebuffer);GL.ReadPixels(width/2,height/2,1,1,GlPixelFormat.DepthComponent,PixelType.Float,value);
   if(!(value[0]<1f))return LookLens.SkyFocusCm;double n=1,f=50000;var z=value[0]*2.0-1;return 2*f*n/((f+n)-z*(f-n));
  }
+ // Checks only: the share of the last raster world-depth copy at the far plane, and of the last traced frame's pixels whose camera rays mostly
+ // reached the sky (the tracer's own record, as TracedSun reads it).
+ internal double WorldDepthSkyFractionForChecks()
+ {
+  if(depthCopyFramebuffer==0)return double.NaN;GL.GetInteger(GetPName.ReadFramebufferBinding,out var read);var depth=new float[depthCopyWidth*depthCopyHeight];
+  GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,depthCopyFramebuffer);GL.ReadPixels(0,0,depthCopyWidth,depthCopyHeight,GlPixelFormat.DepthComponent,PixelType.Float,depth);GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,read);
+  return depth.Count(z=>!(z<1f))/(double)depth.Length;
+ }
+ internal double TracedSkyFractionForChecks()
+ {
+  if(traceW<=0)return double.NaN;var n=traceW*traceH;var bg=new float[n*4];var hit=new float[n*4];
+  GL.GetTextureImage(accumBgTex,0,GlPixelFormat.Rgba,PixelType.Float,bg.Length*4,bg);GL.GetTextureImage(aux2Tex,0,GlPixelFormat.Rgba,PixelType.Float,hit.Length*4,hit);
+  var sky=0;for(var i=0;i<n;i++)if(bg[i*4]>hit[i*4+3])sky++;return sky/(double)n;
+ }
  // Checks only: run the GPU composition and grain over an uploaded top-down BGRA frame (depth cleared to the far plane).
  internal byte[] CompositeForChecks(byte[] topDown,int width,int height,CompositionSettings s,LookFrame frame,bool grain=true)
  {

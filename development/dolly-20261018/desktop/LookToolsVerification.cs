@@ -98,11 +98,13 @@ static class LookToolsVerification
    var dark=Solid(gw,gh,12);var bright=Solid(gw,gh,243);var mid=Spread(g1,grey);var lo=Spread(FilmGrain.Apply(dark,gw,gh,grained,1000),dark);var hi=Spread(FilmGrain.Apply(bright,gw,gh,grained,1000),bright);
    Require(mid>2*lo&&mid>2*hi,$"Grain is strongest in the midtones (mid {mid:0.00}, shadows {lo:0.00}, highlights {hi:0.00} levels)");
    Require(Math.Abs(FilmGrain.CellScale(grained,1080)*1.5-1)<1e-6&&Math.Abs(FilmGrain.CellScale(grained,2160)*3-1)<1e-6,"Grain size is set at 1080 lines and scales with the output height");
-   double Correlation(byte[] p,int w,int h){double s=0;var n=0;for(var y=0;y<h;y++)for(var x=0;x+1<w;x++){var i=(y*w+x)*4;s+=(p[i+1]-128)*(p[i+5]-128);n++;}return s/n;}
+   // Pearson correlation of horizontally neighbouring pixels (green channel).
+   double Correlation(byte[] p,int w,int h){double sa=0,sb=0,saa=0,sbb=0,sab=0;var n=0;for(var y=0;y<h;y++)for(var x=0;x+1<w;x++){var i=(y*w+x)*4;double a=p[i+1],b=p[i+5];sa+=a;sb+=b;saa+=a*a;sbb+=b*b;sab+=a*b;n++;}
+    var cov=sab/n-sa/n*(sb/n);var va=saa/n-sa/n*(sa/n);var vb=sbb/n-sb/n*(sb/n);return va>0&&vb>0?cov/Math.Sqrt(va*vb):0;}
    var small=Correlation(FilmGrain.Apply(Solid(640,360,128),640,360,grained,7),640,360);var large=Correlation(FilmGrain.Apply(Solid(1280,720,128),1280,720,grained,7),1280,720);
-   Require(large>small*1.2,$"At twice the resolution neighbouring pixels share more grain (correlation {small:0.0} → {large:0.0})");
+   Require(large>small+.1,$"At twice the resolution neighbouring pixels share more grain (Pearson correlation of horizontal neighbours {small:0.00} → {large:0.00})");
    var boxed=FilmGrain.Apply(grey,gw,gh,grained with{LetterboxAspect=2.39},1000);Require(boxed.AsSpan(0,gw*4*10).SequenceEqual(grey.AsSpan(0,gw*4*10)),"Letterbox bars get no grain");
-   stats["Grain"]=new{Midtones=mid,Shadows=lo,Highlights=hi,NeighbourCorrelation360Lines=small,NeighbourCorrelation720Lines=large};
+   stats["Grain"]=new{Midtones=mid,Shadows=lo,Highlights=hi,NeighbourPearson360Lines=small,NeighbourPearson720Lines=large};
    // ================= chromatic aberration
    const int cw=640,ch=360;var band=Solid(cw,ch,20);for(var y=0;y<ch;y++)for(var x=560;x<580;x++){var i=(y*cw+x)*4;band[i]=band[i+1]=band[i+2]=240;}for(var y=170;y<190;y++)for(var x=310;x<330;x++){var i=(y*cw+x)*4;band[i]=band[i+1]=band[i+2]=240;}
    var ca=CompositionProcessor.ApplyBgra(band,cw,ch,d with{ChromaticAberration=1});int R(byte[] p,int x,int y)=>p[(y*cw+x)*4+2];int B(byte[] p,int x,int y)=>p[(y*cw+x)*4];
@@ -151,7 +153,7 @@ static class LookToolsVerification
     ("Wrong type",good.Replace("\"Contrast\": 1.2","\"Contrast\": \"1.2\"",StringComparison.Ordinal),"Contrast must be a number.",true),
     ("Extra key",good.Replace("\"Format\"","\"Extra\": 1, \"Format\"",StringComparison.Ordinal),"A preset has exactly Format, Version, Kind, Name and Values.",true),
     ("Repeated key",good.Replace("\"Contrast\": 1.2","\"Contrast\": 1.2, \"Contrast\": 1.1",StringComparison.Ordinal),"A preset repeats Contrast.",true),
-    ("Comment","// note\n"+good,"'/' is an invalid start of a value.",true),("Not an object","[1,2]","A preset is a JSON object.",true),("Too large",good+new string(' ',70*1024),"A preset file is larger than 64 KiB.",true),
+    ("Comment","// note\n"+good,"The preset file is not valid JSON at line 1, character 1. Presets are plain JSON: no comments or trailing commas.",true),("Trailing comma",good.Replace("\"Version\": 1","\"Version\": 1,,",StringComparison.Ordinal),"The preset file is not valid JSON at line",true),("Not an object","[1,2]","A preset is a JSON object.",true),("Too large",good+new string(' ',70*1024),"A preset file is larger than 64 KiB.",true),
     ("Infinite",good.Replace("\"Contrast\": 1.2","\"Contrast\": 1e999",StringComparison.Ordinal),"Contrast must be a finite number.",true),
     ("Name differs from its file",good,"The preset's name does not match its file.",false)];
    var refusals=new Dictionary<string,string>();
@@ -309,7 +311,10 @@ static class LookToolsVerification
    Require(win.Properties.Search("light shafts").Any(h=>h.Target is Expander)&&win.Properties.Search("thresh").Any(h=>h.Label=="Threshold"&&h.Section=="Lens")&&win.Properties.Search("zzqx").Count==0,"Section names are searchable and unknown words find nothing");
    var searchTerms=new[]{"exposure","aperture","streak","seed","fly speed","crosshair","sun","reset look"};var termHits=searchTerms.ToDictionary(t=>t,t=>win.Properties.Search(t).Count);Require(termHits.Values.All(n=>n>0),"Every page's controls are reachable from the search");stats["SearchHits"]=termHits;
    win.Properties.Search("");Require(Keybinds.Matches(KeyAction.SearchProperties,Key.F,ModifierKeys.Control)&&!Keybinds.Matches(KeyAction.FitTimeline,Key.F,ModifierKeys.Control),"Ctrl+F (rebindable) goes to the Properties search; plain F still fits the timeline");
-   win.Dispatch(KeyAction.SearchProperties);stats["SearchFocusedOffscreen"]=win.Properties.SearchBox.IsKeyboardFocusWithin;Keyboard.ClearFocus();
+   win.Dispatch(KeyAction.SearchProperties);var searchFocused=win.Properties.SearchBox.IsKeyboardFocusWithin;Keyboard.ClearFocus();stats["SearchFocusedOffscreen"]=searchFocused;
+   Require(searchFocused,"Search properties (Ctrl+F) puts the keyboard focus in the Properties search box");
+   win.StartFly();win.Dispatch(KeyAction.SearchProperties);var midFlight=win.Properties.SearchBox.IsKeyboardFocusWithin;win.StopFly();Keyboard.ClearFocus();
+   Require(!midFlight,"Search properties does nothing while the camera is flying (Ctrl is fly-down there)");
    // ---- GPU = CPU on the same frames
    var card=Card(cw,ch,[(.78,.30,3),(.2,.65,2.5),(.62,.18,2)]);
    var parity=new List<object>();
@@ -343,8 +348,9 @@ static class LookToolsVerification
    }
    win.Composition.FocusAid=2;win.ShowPropertySection("look");var dofSection=Section(lookPage,"LookLensSection");foreach(var e in Props.Logical(lookPage).OfType<Expander>())e.IsExpanded=e==dofSection;await Settle();await DollyVerification.CaptureAsync(win,Path.Combine(shots,"studio-focus-blur-map.png"));
    var traceA=await win.Gpu.CapturePathTracedFrameAsync(win.Current!,320,180,8,composition:dof);win.Composition.FocusAid=0;var traceB=await win.Gpu.CapturePathTracedFrameAsync(win.Current!,320,180,8,composition:dof);win.Composition.FocusAid=3;var traceC=await win.Gpu.CapturePathTracedFrameAsync(win.Current!,320,180,8,composition:dof);
-   stats["TracedStillsIdenticalAcrossAids"]=new{AidBlurVsOff=traceA.SequenceEqual(traceB),AidZebraVsOff=traceB.SequenceEqual(traceC)};
-   Require(traceA.SequenceEqual(traceB)&&traceB.SequenceEqual(traceC),"Traced renders are byte-identical with every focus aid");
+   win.Composition.FocusAid=1;var traceD=await win.Gpu.CapturePathTracedFrameAsync(win.Current!,320,180,8,composition:dof);
+   stats["TracedStillsIdenticalAcrossAids"]=new{AidFocusVsOff=traceD.SequenceEqual(traceB),AidBlurVsOff=traceA.SequenceEqual(traceB),AidZebraVsOff=traceB.SequenceEqual(traceC)};
+   Require(traceA.SequenceEqual(traceB)&&traceB.SequenceEqual(traceC)&&traceD.SequenceEqual(traceB),"Traced renders are byte-identical with every focus aid (Focus, Blur map, Zebra vs Off)");
    win.SetViewportMode(ViewportDisplayMode.Rendered);StudioWindow.ViewportTraceSamples=24;win.RestartViewportTraceForChecks();for(var i=0;i<600&&!win.Gpu.ViewportTraceDone;i++)await Task.Delay(50);await Settle();
    win.Composition.FocusAid=0;await Settle();var renderedOff=await win.Gpu.CaptureGpuPixelsAsync();win.Composition.FocusAid=2;await Settle();var renderedAid=await win.Gpu.CaptureGpuPixelsAsync();
    Require(Changed(renderedOff.Pixels,renderedAid.Pixels)>renderedOff.Width*renderedOff.Height/50,"The Rendered viewport shows the blur map from the tracer's own hit distances");Save(renderedAid.Pixels,renderedAid.Width,renderedAid.Height,Path.Combine(shots,"focus-aid-rendered-blur-map.png"));
@@ -393,11 +399,21 @@ static class LookToolsVerification
     double Median(CompositionSettings s){var t=new List<double>();for(var i=0;i<6;i++){var sw=Stopwatch.StartNew();var o=CompositionProcessor.ApplyBgra(input,rw,rh,s,frame);if(s.HasFilmEffects)o=CompositionProcessor.ApplyFilm(o,rw,rh,s,frame.FrameKey);t.Add(sw.Elapsed.TotalMilliseconds);}t.Sort();return t[3];}
     resolveCosts.Add(new{Width=rw,Height=rh,LookToolsOffMs=Median(sunny! with{LensFlare=false}),FlareGrainAberrationMs=Median(sunny! with{GrainAmount=.3,ChromaticAberration=.4})});
    }
-   stats["Cost"]=new{Note="One off-screen run on this host; callback = CPU time of one live viewport refresh, including GPU waits; GPU = timer query over the live draw",LiveViewport=costs,RenderedViewportCpuResolve=resolveCosts};
+   // The Rendered view with flare, grain and aberration on: its CPU look runs on a worker thread, the UI thread only reads the trace back.
+   win.SetCompositionForChecks(sunny! with{GrainAmount=.3,ChromaticAberration=.4});win.SetViewportMode(ViewportDisplayMode.Rendered);win.Gpu.ResetViewportResolveStats();win.RestartViewportTraceForChecks();
+   for(var i=0;i<600&&!win.Gpu.ViewportTraceDone;i++)await Task.Delay(50);await Settle();var renderedLook=await win.Gpu.CaptureGpuPixelsAsync();Save(renderedLook.Pixels,renderedLook.Width,renderedLook.Height,Path.Combine(shots,"rendered-view-flare-grain-aberration.png"));
+   var renderedResolve=new{Refreshes=win.Gpu.ViewportResolves,OnUiThread=win.Gpu.ViewportResolvesOnUiThread,UiThreadMaxMs=win.Gpu.MaxViewportResolveUiMs,WorkerMaxMs=win.Gpu.MaxViewportResolveWorkerMs,Shown=win.Gpu.ViewportTraceShown,Done=win.Gpu.ViewportTraceDone};
+   win.SetViewportMode(ViewportDisplayMode.Lit);await Settle();
+   Require(renderedResolve.Refreshes>=2&&renderedResolve.OnUiThread==0&&renderedResolve.Done&&renderedResolve.Shown>=2,$"The Rendered view's CPU look runs on a worker thread, never the UI thread ({renderedResolve.Refreshes} refreshes; UI part ≤ {renderedResolve.UiThreadMaxMs:0.0} ms, worker ≤ {renderedResolve.WorkerMaxMs:0.0} ms)");
+   stats["Cost"]=new{Note="One off-screen run on this host; callback = CPU time of one live viewport refresh, including GPU waits; GPU = timer query over the live draw",LiveViewport=costs,RenderedViewportCpuResolve=resolveCosts,RenderedViewportRefreshes=renderedResolve};
    Require(costs.Count==4&&resolveCosts.Count==2,"The live-viewport and CPU-resolve costs of the look tools are measured (Stats.Cost)");
    // ---- auto exposure in the studio, live and in sequences
    win.SetFreePoseForChecks(basePose);var dim=d with{ExposureEv=-3};win.SetCompositionForChecks(dim);await Settle();var manual=await win.Gpu.CaptureGpuPixelsAsync();
    win.SetCompositionForChecks(dim with{AutoExposure=true});await Settle(3);var auto=await win.Gpu.CaptureGpuPixelsAsync();var liveEv=win.Gpu.LiveAutoExposureEv;
+   await Task.Delay(450);var shownEv=win.Composition.FieldForChecks("CompositionExposure").Value;var exposureHead=(SectionHeader)Section(lookPage,"LookExposureSection").Header;exposureHead.Update();
+   var meteredText=liveEv is { } lev?"Auto "+Math.Round(lev,2).ToString("+0.00;-0.00;0",System.Globalization.CultureInfo.InvariantCulture)+" EV":"(none)";
+   stats["MeteredExposureShown"]=new{LiveEv=liveEv,Field=shownEv,Readout=exposureHead.Readout};
+   Require(liveEv is not null&&Math.Abs(shownEv-Math.Round(liveEv.Value,2))<1e-9&&exposureHead.Readout==meteredText&&!win.Composition.FieldForChecks("CompositionExposure").IsEnabled,$"With auto exposure on, the greyed Exposure field and the section readout show the metered exposure ({shownEv:0.00} EV, “{exposureHead.Readout}”)");
    Require(liveEv is >=-4 and <=4&&Luma(auto.Pixels,auto.Width,0,0,auto.Width,auto.Height)>Luma(manual.Pixels,manual.Width,0,0,manual.Width,manual.Height)+10,$"Auto exposure replaces a dark manual exposure in the live viewport ({liveEv:0.00} EV)");
    var sequenceRuns=new List<byte[][]>();
    for(var run=0;run<2;run++)
@@ -407,6 +423,17 @@ static class LookToolsVerification
     finally{win.Gpu.EndExposureSequence();}sequenceRuns.Add([..frames]);
    }
    Require(sequenceRuns[0].Zip(sequenceRuns[1]).All(p=>p.First.SequenceEqual(p.Second)),"An auto-exposed sequence renders byte-identically every time");
+   win.SetCompositionForChecks(dim);await Task.Delay(450);Require(win.Composition.FieldForChecks("CompositionExposure").Value==-3&&win.Composition.FieldForChecks("CompositionExposure").IsEnabled,"With auto exposure off again, the Exposure field shows the manual exposure");
+   // Adaptation across a real brightness change inside an exported sequence: two frames looking at the floor, then a cut to the sky.
+   var seqFrame=win.Current!;var floorPose=basePose with{Pitch=-75};var skyPose=basePose with{Pitch=65};var adapting=dim with{AutoExposure=true,AutoExposureSpeed=2};
+   async Task<double> ExportEv(CameraPose p){await win.Gpu.CaptureExportFrameAsync(seqFrame with{Camera=p},480,270,CancellationToken.None,includeFirstPersonOverlay:false,composition:adapting);return win.Gpu.LastExportExposureEv??double.NaN;}
+   var floorEv=await ExportEv(floorPose);var skyEv=await ExportEv(skyPose);var cutEvs=new List<double>();
+   win.Gpu.BeginExposureSequence(1/30d);try{foreach(var p in new[]{floorPose,floorPose,skyPose,skyPose,skyPose})cutEvs.Add(await ExportEv(p));}finally{win.Gpu.EndExposureSequence();}
+   var expectedEvs=new List<double>{floorEv};foreach(var target in new[]{floorEv,skyEv,skyEv,skyEv})expectedEvs.Add(AutoExposureMath.Adapt(expectedEvs[^1],target,1/30d,2));
+   stats["SequenceCut"]=new{FloorStillEv=floorEv,SkyStillEv=skyEv,SequenceEv=cutEvs,Expected=expectedEvs};
+   Require(Math.Abs(floorEv-skyEv)>.5,$"The floor and the sky meter differently in exported stills ({floorEv:0.00} vs {skyEv:0.00} EV)");
+   Require(cutEvs.Zip(expectedEvs).All(p=>Math.Abs(p.First-p.Second)<1e-9)&&Math.Min(floorEv,skyEv)<cutEvs[2]&&cutEvs[2]<Math.Max(floorEv,skyEv)&&Math.Abs(cutEvs[4]-skyEv)<Math.Abs(cutEvs[2]-skyEv),
+    $"Across a cut from the floor to the sky an exported sequence adapts at the set speed instead of snapping ({string.Join(" → ",cutEvs.Select(v=>v.ToString("0.000",System.Globalization.CultureInfo.InvariantCulture)))} EV; still {skyEv:0.000})");
    win.SetCompositionForChecks(d with{GrainAmount=.4});var grainA=await win.Gpu.CaptureExportFrameAsync(win.Current!,480,270,CancellationToken.None,includeFirstPersonOverlay:false,composition:d with{GrainAmount=.4});var grainB=await win.Gpu.CaptureExportFrameAsync(win.Current!,480,270,CancellationToken.None,includeFirstPersonOverlay:false,composition:d with{GrainAmount=.4});
    Require(grainA.SequenceEqual(grainB),"Grained exports are deterministic");
    // ---- the Look page with the new controls, for review
@@ -424,13 +451,76 @@ static class LookToolsVerification
    SaveVisual(exposureSection,Path.Combine(shots,"exposure-auto-on-enabled.png"));SaveVisual(dofSection2,Path.Combine(shots,"lens-manual-focus-enabled.png"));
    stats["DisabledFields"]=new{DisabledValueBrightest=disabledLook.Value,EnabledValueBrightest=enabledLook.Value,DisabledLabelOpacity=disabledLook.Label,EnabledLabelOpacity=enabledLook.Label};
    Require(!disabledLook.Enabled&&enabledLook.Enabled&&disabledLook.Value<140&&enabledLook.Value>200&&disabledLook.Label<.6&&enabledLook.Label==1,$"Disabled fields are greyed out: value text {disabledLook.Value:0} vs {enabledLook.Value:0} levels, label opacity {disabledLook.Label:0.00} vs {enabledLook.Label:0.00}");
+   // ---- Player camera (POV). The first-person viewmodel pass clears depth for the gun, so the sun probe and the raster focus aid read the
+   // world depth captured right before it. A sun behind opaque world geometry must not flare, live or exported, and must agree with the traced
+   // frame (which records its own sky hits); a sun in open sky still flares.
+   win.SetCompositionForChecks(d);win.SelectTab(1);win.SeekTo(462000);await Settle();var pov=win.Current!;
+   Require(win.Tab==1&&pov.FirstPersonWeapon&&!win.Gpu.AuthoredCamera,"Player camera at 7:42 shows the recorded POV with the first-person weapon");
+   var povTried=new List<object>();(CompositionSettings S,LookSun Sun)? sunBlocked=null,sunOpen=null;var gunCovered=0;
+   foreach(var el in new[]{-6.0,2,10,20,32})foreach(var yaw in new[]{-40.0,-25,-10,10,25,40})
+   {
+    var s=SceneEnvironmentEdits.PlaceSun(d with{LensFlare=true},pov.Camera,yaw,pov.Camera.Pitch+el);win.SetCompositionForChecks(s);await Settle();
+    var (sun,world)=await win.Gpu.RunOnGlForChecksAsync(r=>(r.LastSun,r.LastWorldSun));povTried.Add(new{Yaw=yaw,Elevation=el,U=sun?.U,V=sun?.V,World=world?.Visibility,PastGun=sun?.Visibility});
+    if(sun is not { } v||world is not { } wv||LookLens.EdgeFade(v.U,v.V)<1)continue;if(wv.Visibility>.6f&&v.Visibility<.1f)gunCovered++;
+    if(sunBlocked is null&&wv.Visibility<.02f)sunBlocked=(s,v);else if(sunOpen is null&&v.Visibility>.6f)sunOpen=(s,v);
+   }
+   stats["PovSunSearch"]=povTried;
+   Require(sunBlocked is not null,"Player camera: a sun placed on screen behind opaque world geometry reads as blocked live (the probe reads the world depth, not the depth the gun pass clears)");
+   Require(sunOpen is not null,"Player camera: a sun placed in open sky reads as visible live");
+   var (bs,bsun)=sunBlocked!.Value;var (os,osun)=sunOpen!.Value;
+   win.SetCompositionForChecks(bs);await Settle();var bLive=await win.Gpu.CaptureGpuPixelsAsync();Save(bLive.Pixels,bLive.Width,bLive.Height,Path.Combine(shots,"pov-sun-blocked-live.png"));
+   var bExport=await win.Gpu.CaptureExportFrameAsync(pov,960,540,CancellationToken.None,includeFirstPersonOverlay:true,composition:bs);var bExportSun=win.Gpu.LastExportSun;
+   var bNoSun=await win.Gpu.CaptureExportFrameAsync(pov,960,540,CancellationToken.None,includeFirstPersonOverlay:true,composition:bs with{FlareSun=0});
+   var bNoGun=await win.Gpu.CaptureExportFrameAsync(pov,960,540,CancellationToken.None,includeFirstPersonOverlay:false,composition:bs);
+   var bTraced=await win.Gpu.CapturePathTracedFrameAsync(pov,640,360,16,viewmodel:true,composition:bs);var bTracedSun=win.Gpu.LastTracedSun;
+   Save(bExport,960,540,Path.Combine(shots,"pov-sun-blocked-export.png"));Save(bTraced,640,360,Path.Combine(shots,"pov-sun-blocked-traced.png"));
+   win.SetCompositionForChecks(os);await Settle();var oLive=await win.Gpu.CaptureGpuPixelsAsync();Save(oLive.Pixels,oLive.Width,oLive.Height,Path.Combine(shots,"pov-sun-open-live.png"));
+   var oExport=await win.Gpu.CaptureExportFrameAsync(pov,960,540,CancellationToken.None,includeFirstPersonOverlay:true,composition:os);var oExportSun=win.Gpu.LastExportSun;
+   var oNoSun=await win.Gpu.CaptureExportFrameAsync(pov,960,540,CancellationToken.None,includeFirstPersonOverlay:true,composition:os with{FlareSun=0});
+   var oTraced=await win.Gpu.CapturePathTracedFrameAsync(pov,640,360,16,viewmodel:true,composition:os);var oTracedSun=win.Gpu.LastTracedSun;
+   Save(oExport,960,540,Path.Combine(shots,"pov-sun-open-export.png"));Save(oTraced,640,360,Path.Combine(shots,"pov-sun-open-traced.png"));
+   var gunPixels=Changed(bExport,bNoGun);var blockedFlare=Changed(bExport,bNoSun);var openFlare=Changed(oExport,oNoSun);
+   stats["PovSun"]=new{Blocked=new{Live=bsun.Visibility,Export=bExportSun?.Visibility,Traced=bTracedSun?.Visibility,bsun.U,bsun.V,FlarePixels=blockedFlare},Open=new{Live=osun.Visibility,Export=oExportSun?.Visibility,Traced=oTracedSun?.Visibility,osun.U,osun.V,FlarePixels=openFlare},
+    GunPixels=gunPixels,SearchPlacementsCoveredByGunOnly=gunCovered};
+   Require(gunPixels>5000,$"The Player-camera export draws the first-person weapon, whose pass clears depth ({gunPixels} pixels)");
+   Require(bExportSun is {Visibility:<.02f}&&blockedFlare<=100,$"A sun behind opaque geometry does not flare in a Player-camera export (probe {bExportSun?.Visibility:0.000}; {blockedFlare} pixels differ from the same export with Sun 0)");
+   Require(bTracedSun is {Visibility:<.1f}&&Math.Abs(bTracedSun.Value.Visibility-bsun.Visibility)<.1f,$"Raster and traced Player-camera frames agree the sun behind the wall is blocked (raster {bsun.Visibility:0.000}, traced {bTracedSun?.Visibility:0.000})");
+   Require(oExportSun is {Visibility:>.6f}&&openFlare>2000,$"A sun in open sky still flares in a Player-camera export (probe {oExportSun?.Visibility:0.000}; {openFlare} pixels)");
+   // Both see it; the traced share can be lower where the sky is seen through translucent glass (no depth in raster, partial hits traced).
+   Require(osun.Visibility>.6f&&oTracedSun is {Visibility:>.5f},$"Raster and traced Player-camera frames both see the sun in open sky (raster {osun.Visibility:0.000}, traced {oTracedSun?.Visibility:0.000})");
+   // The gun itself covers the sun: the POV camera pitched up into open sky and the sun placed behind the gun. The world probe sees the sun,
+   // the probe after the viewmodel pass removes what the gun covers, and the traced frame (which traces the gun) agrees.
+   var skyward=pov with{Camera=pov.Camera with{Pitch=55}};LookSun? gunWorld=null,gunPast=null;CompositionSettings? gunSettings=null;var gunTried=new List<object>();
+   foreach(var el in new[]{-20.0,-28,-36})foreach(var yaw in new[]{12.0,22,32})
+   {
+    var s=SceneEnvironmentEdits.PlaceSun(d with{LensFlare=true},skyward.Camera,yaw,skyward.Camera.Pitch+el);await win.Gpu.CaptureExportFrameAsync(skyward,640,360,CancellationToken.None,includeFirstPersonOverlay:true,composition:s);
+    var world=win.Gpu.LastExportWorldSun;var past=win.Gpu.LastExportSun;gunTried.Add(new{Yaw=yaw,Elevation=el,U=past?.U,V=past?.V,World=world?.Visibility,PastGun=past?.Visibility});
+    if(gunSettings is null&&world is {Visibility:>.6f}&&past is {Visibility:<.2f}){gunSettings=s;gunWorld=world;gunPast=past;}
+   }
+   stats["PovGunSearch"]=gunTried;
+   Require(gunSettings is not null,"Player camera pitched into the sky: a sun behind the first-person gun is seen by the world probe and removed by the probe after the viewmodel pass");
+   var gunTrace=await win.Gpu.CapturePathTracedFrameAsync(skyward,640,360,16,viewmodel:true,composition:gunSettings);var gunTraced=win.Gpu.LastTracedSun;var gunExport=await win.Gpu.CaptureExportFrameAsync(skyward,960,540,CancellationToken.None,includeFirstPersonOverlay:true,composition:gunSettings);
+   Save(gunExport,960,540,Path.Combine(shots,"pov-sun-behind-gun-export.png"));Save(gunTrace,640,360,Path.Combine(shots,"pov-sun-behind-gun-traced.png"));
+   stats["PovSunBehindGun"]=new{World=gunWorld?.Visibility,PastGun=gunPast?.Visibility,Traced=gunTraced?.Visibility,gunPast?.U,gunPast?.V};
+   Require(gunTraced is {Visibility:<.3f},$"The traced frame, which traces the gun, agrees the gun covers the sun (raster {gunPast?.Visibility:0.000} past the gun of {gunWorld?.Visibility:0.000} in the world, traced {gunTraced?.Visibility:0.000})");
+   // The raster focus aid in the Player camera reads the same world depth: the crosshair distance and the share of open sky match the traced
+   // frame, not a buffer cleared to the far plane everywhere but the gun.
+   win.SeekTo(462000);// the exports above left the live viewport on the skyward camera
+   var povDof=d with{DepthOfField=true,AutoFocus=true};win.SetCompositionForChecks(povDof);win.Composition.FocusAid=2;await Settle();
+   var (aidFocus,rasterSky,aidProblem)=await win.Gpu.RunOnGlForChecksAsync(r=>(r.LastFocusAidFocusCm,r.WorldDepthSkyFractionForChecks(),r.FocusAidProblem));var povAid=await win.Gpu.CaptureGpuPixelsAsync();
+   Save(povAid.Pixels,povAid.Width,povAid.Height,Path.Combine(shots,"pov-focus-blur-map.png"));win.Composition.FocusAid=0;await Settle();
+   await win.Gpu.CapturePathTracedFrameAsync(pov,640,360,8,viewmodel:true,composition:povDof);var (tracedFocus,tracedSky)=await win.Gpu.RunOnGlForChecksAsync(r=>(r.TraceFocusCm,r.TracedSkyFractionForChecks()));
+   stats["PovFocusAid"]=new{RasterFocusCm=aidFocus,TracedFocusCm=tracedFocus,RasterSkyFraction=rasterSky,TracedSkyFraction=tracedSky};
+   Require(aidProblem is null&&aidFocus is not null&&tracedFocus>0&&Math.Abs(aidFocus.Value-tracedFocus)<=.15*tracedFocus,$"Player camera: the raster focus aid focuses on the world at the crosshair, like the tracer ({aidFocus:0} vs {tracedFocus:0} cm)");
+   Require(Math.Abs(rasterSky-tracedSky)<.08,$"Player camera: the raster focus aid's depth has the traced frame's share of open sky ({rasterSky:0.000} vs {tracedSky:0.000}), not a buffer cleared everywhere but the gun");
+   win.SetCompositionForChecks(d);win.SelectTab(0);await Settle();
    win.SetCompositionForChecks(d);win.SetFreePoseForChecks(basePose);passed=true;
   }
   catch(Exception error){failure=error.ToString();throw;}
   finally
   {
    File.WriteAllText(Path.Combine(root,"look-tools-verification.json"),JsonSerializer.Serialize(new{Passed=passed,Complete=passed,Failure=failure,BuildSha256=ProjectSession.Hash(typeof(LookToolsVerification).Assembly.Location),Checks=checks,CheckCount=checks.Count,Stats=stats,
-    Scope="Off-screen native studio with the real GPU renderer. Lens flare, grain, aberration and auto exposure are authored image effects re-implemented from behaviour (no code or donor data); VALORANT's maps record no lens flare (Pitt and Corrode post-process volumes: LensFlareIntensity 0, not overridden) and pin exposure (AutoExposureMin/MaxBrightness 1)."},new JsonSerializerOptions{WriteIndented=true}));
+    Scope="Off-screen native studio with the real GPU renderer. Lens flare, grain, aberration and auto exposure are authored image effects re-implemented from behaviour (no code or donor data); VALORANT's maps do not turn a lens flare on (Pitt and Corrode post-process volumes record LensFlareIntensity 0 without its override flag, so the native state rests on engine defaults that were not checked) and pin exposure (AutoExposureMin/MaxBrightness 1)."},new JsonSerializerOptions{WriteIndented=true}));
    if(w is not null){w.StopPlayback();w.AbortOpen();}
   }
  }
