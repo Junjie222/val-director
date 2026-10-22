@@ -93,6 +93,8 @@ internal static class GeneralPovWeapon
    var ability=AbilitySelector?.Invoke(frame);var code=EquipmentCode(frame.Equipment);if(ability is null&&(code is null||!Supports(frame.Equipment)))return null;
   // The private library binds the selected agent's own skin and animates the matching gun. Missing data omits the
   // layer; it must never substitute another agent's hands or a floating third-person weapon.
-  return PovRigAnimation.Available?PovRigAnimation.LoadBundled().Sample(frame)?.Model:null;
+  // An ability viewmodel that cannot be posed (e.g. a skinned bound exceeded) omits the layer for that frame and is recorded; it never fails the viewport.
+  try{return PovRigAnimation.Available?PovRigAnimation.LoadBundled().Sample(frame)?.Model:null;}
+  catch(InvalidDataException error)when(ability?.Layered is not null){AbilityViewmodels.NoteFailure(frame.TimeMs,ability.LibraryWeapon,error.Message);return null;}
  }
 }

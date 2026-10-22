@@ -64,6 +64,8 @@ internal static class PresentationBindings
  internal static PovRigAnimation.AbilityRequest? SelectAbility(ReplayFrame frame)
  {
   if(frame.Pov==PovKind.None||!AbilityData.Available)return null;var player=Player(frame);if(player<0)return null;var data=AbilityData.LoadBundled();var equipment=data.EquippedAt(player,frame.TimeMs);if(equipment is null)return null;
+  // Native ability viewmodels (Sova's bow, Reyna's hands) bound to recorded owner FXC edges; MVM_ABILITY_POV_OFF=1 restores the previous presentation.
+  if(AbilityViewmodels.Select(frame,player,equipment) is { } viewmodel)return viewmodel;
   const string basis="native_source_clip; recorded_equipment/actor/realm_anchors; animation_selection_and_phase_reconstructed";
   if(equipment.CharacterGuid==1204&&equipment.ClassName=="Ability_X_Sequoia_ArenaLineCapture")
   {

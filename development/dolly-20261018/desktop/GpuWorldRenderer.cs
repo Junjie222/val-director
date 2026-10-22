@@ -657,7 +657,7 @@ SourceLighting.Light? sourceLight;
   else if(brush is SolidColorBrush solid)
   {var color=solid.Color;result=new(whiteTexture,color.R/255f,color.G/255f,color.B/255f,color.A/255f*(float)brush.Opacity,material is EmissiveMaterial||scene.GpuUnlitPosterMaterials.Contains(material),false,flipV,scene.GpuBlendMaterials.Contains(material),false);}
   else result=new(whiteTexture,1,1,1,1,material is EmissiveMaterial,false,flipV,scene.GpuBlendMaterials.Contains(material),false);
-  result=ApplyIsoNativeMaterial(material,ApplyNativeCosmeticMaterial(material,result));materials.Add(material,result);return result;
+  result=ApplyAbilityViewmodelMaterial(material,ApplyIsoNativeMaterial(material,ApplyNativeCosmeticMaterial(material,result)));materials.Add(material,result);return result;
  }
  // One draw item = a run of consecutive world leaves sharing material and face mode (merged VBO), or a single
  // leaf for blended/source-translucent materials (those are depth-sorted per leaf). Triangle order is unchanged.

@@ -77,6 +77,10 @@ public partial class App : Application
   {try{var scene=GltfScene.Load(e.Args[1],100);File.WriteAllText(e.Args[2],System.Text.Json.JsonSerializer.Serialize(new{Passed=true,scene.SourceSha256,scene.TriangleCount,Models=scene.Model.Children.Count,scene.TexturedMaterials,scene.ScopeNote}));Shutdown(0);}catch(Exception error){File.WriteAllText(e.Args[2],error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==2&&e.Args[0]=="--verify-second-actor")
   {try{await SecondActorVerification.RunAsync(e.Args[1]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"second-actor-error.txt"),error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length==4&&e.Args[0]=="--dump-ability-pov")
+  {try{await AbilityPovDump.RunAsync(e.Args[1],int.Parse(e.Args[2],System.Globalization.CultureInfo.InvariantCulture),e.Args[3]);Shutdown(0);}catch(Exception error){File.WriteAllText(e.Args[1]+".error.txt",error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length==2&&e.Args[0]=="--verify-ability-pov")
+  {try{await AbilityPovVerification.RunAsync(e.Args[1]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"ability-pov-error.txt"),error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==2&&e.Args[0]=="--verify-reyna")
   {try{await ReynaKitVerification.RunAsync(e.Args[1]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"reyna-error.txt"),error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==2&&e.Args[0]=="--capture-native-gallery")

@@ -48,6 +48,30 @@ sealed partial class GpuWorldRenderer
   SetFxTime(frame.TimeMs/1000d);var tanH=(float)Math.Tan(frame.Camera.Fov*Math.PI/360);GL.UseProgram(program);GL.Uniform3(eyeLoc,0f,0f,0f);GL.Uniform3(forwardLoc,1f,0f,0f);GL.Uniform3(rightLoc,0f,-1f,0f);GL.Uniform3(upLoc,0f,0f,1f);GL.Uniform1(tanHLoc,tanH);GL.Uniform1(tanVLoc,tanH*height/width);GL.Uniform1(nearLoc,.05f);GL.Uniform1(farLoc,10000f);GL.Uniform1(mShadowsLoc,0);GL.Uniform1(fogLoc,0);GL.Uniform1(iblLoc,0);GL.Uniform1(lightmapsLoc,0);
   GL.Disable(EnableCap.DepthTest);try{DrawNativeVfxParts(parts);}finally{GL.Enable(EnableCap.DepthTest);}
  }
+ // 1P particle components riding ability viewmodel sockets: the viewmodel's field of view and depth range, after the viewmodel (hands occlude).
+ internal int LastHandNativeVfxParts {get;private set;}
+ internal void DrawHandNativeVfx(ReplayFrame frame,double horizontalFov,int width,int height,Model3D? viewmodel)
+ {
+  LastHandNativeVfxParts=0;if(!NativeVfxEnabled||viewmodel is null)return;var parts=NativeVfxScene.Hands(frame,viewmodel);LastHandNativeVfxParts=parts.Count;if(parts.Count==0)return;
+  SetFxTime(frame.TimeMs/1000d);var tanH=(float)Math.Tan(horizontalFov*Math.PI/360);GL.UseProgram(program);GL.Uniform3(eyeLoc,0f,0f,0f);GL.Uniform3(forwardLoc,1f,0f,0f);GL.Uniform3(rightLoc,0f,-1f,0f);GL.Uniform3(upLoc,0f,0f,1f);GL.Uniform1(tanHLoc,tanH);GL.Uniform1(tanVLoc,tanH*height/width);GL.Uniform1(nearLoc,.05f);GL.Uniform1(farLoc,1000f);GL.Uniform1(mShadowsLoc,0);GL.Uniform1(fogLoc,0);GL.Uniform1(iblLoc,0);GL.Uniform1(lightmapsLoc,0);
+  GL.Enable(EnableCap.DepthTest);GL.DepthFunc(DepthFunction.Lequal);DrawNativeVfxParts(parts);
+ }
+ // Traced: the viewmodel's lateral scale (its field of view against the camera's), as the viewmodel itself is traced.
+ List<(float[],int[],GpuMaterial,bool)> HandNativeVfxTraceParts(ReplayFrame frame,Model3D? viewmodel,double viewmodelFov)
+ {
+  var parts=new List<(float[],int[],GpuMaterial,bool)>();if(!NativeVfxEnabled||viewmodel is null)return parts;var basis=NativeStage.CameraBasis(frame.Camera);var right=Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();var k=Math.Tan(frame.Camera.Fov*Math.PI/360)/Math.Tan(viewmodelFov*Math.PI/360);
+  foreach(var part in NativeVfxScene.Hands(frame,viewmodel))
+  {
+   var source=part.Vertices;var v=new float[source.Length];
+   for(var q=0;q<v.Length;q+=12)
+   {
+    var offset=basis.Forward*source[q]-right*(source[q+1]*k)+basis.Up*(source[q+2]*k);var n=basis.Forward*source[q+3]-right*(source[q+4]/k)+basis.Up*(source[q+5]/k);if(n.LengthSquared>1e-12)n.Normalize();
+    v[q]=(float)(frame.Camera.X+offset.X);v[q+1]=(float)(frame.Camera.Y+offset.Y);v[q+2]=(float)(frame.Camera.Z+offset.Z);v[q+3]=source[q+6];v[q+4]=(float)n.X;v[q+5]=(float)n.Y;v[q+6]=(float)n.Z;v[q+7]=source[q+7];v[q+8]=source[q+8];v[q+9]=source[q+9];v[q+10]=source[q+10];v[q+11]=source[q+11];
+   }
+   parts.Add((v,part.Indices,NativeVfxMaterial(part),true));
+  }
+  return parts;
+ }
  List<(float[],int[],GpuMaterial,bool)> NativeVfxTraceParts(ReplayFrame frame)
  {
   var parts=new List<(float[],int[],GpuMaterial,bool)>();if(!NativeVfxEnabled)return parts;var basis=NativeStage.CameraBasis(frame.Camera);var right=Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();

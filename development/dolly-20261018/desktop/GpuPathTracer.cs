@@ -530,7 +530,7 @@ sealed partial class GpuWorldRenderer
   var parts=new List<(float[],int[],GpuMaterial,bool)>();
   parts.AddRange(ShotTraceParts(frame,viewmodelRoot,viewmodelFov));
   TracePlayerBodiesDrawn=0;if(Environment.GetEnvironmentVariable("MVM_TRACE_ACTOR_OFF")!="1"){parts.AddRange(PlayerTraceParts(frame));TracePlayerBodiesDrawn=PlayersAt(frame).Count;}
-  parts.AddRange(AbilityTraceParts(frame));parts.AddRange(NativeVfxTraceParts(frame));
+  parts.AddRange(AbilityTraceParts(frame));parts.AddRange(NativeVfxTraceParts(frame));if(Environment.GetEnvironmentVariable("MVM_TRACE_VIEWMODEL_OFF")!="1")parts.AddRange(HandNativeVfxTraceParts(frame,viewmodelRoot,viewmodelFov));
   if(ActorAt(frame) is { } sample&&Environment.GetEnvironmentVariable("MVM_TRACE_ACTOR_OFF")!="1")
   {
    var run=Environment.GetEnvironmentVariable("MVM_ACTOR_STATIC_POSE")=="1"?-1:secondActor!.RunPoseIndex(sample);var source=run<0?secondActor!.Model:secondActor!.RunModels[run];
