@@ -1078,10 +1078,11 @@ SourceLighting.Light? sourceLight;
  // Checks only: false draws a mirrored wrapper without the winding fix and outside the mesh cache (the control of --verify-pov-feel).
  internal static bool ViewmodelWindingFix{get;set;}=true;readonly List<GpuMesh> uncachedViewmodel=[];
  const int ViewmodelCacheLimit=192;readonly Dictionary<Model3D,List<GpuMesh>> viewmodelCache=new(ReferenceEqualityComparer.Instance);readonly LinkedList<Model3D> viewmodelOrder=new();
- public void DrawViewmodel(Model3D? root,double horizontalFov,int width,int height,CameraPose? pose=null)
+ // Clears depth for the gun and draws it with its own near-field projection; false when there was nothing to draw (depth untouched).
+ public bool DrawViewmodel(Model3D? root,double horizontalFov,int width,int height,CameraPose? pose=null)
  {
   if(program==0)throw new InvalidOperationException("GPU renderer has not loaded its source scene.");
-  UpdateViewmodel(root);if(viewmodel.Count==0)return;
+  UpdateViewmodel(root);if(viewmodel.Count==0)return false;
   GL.Clear(ClearBufferMask.DepthBufferBit);GL.UseProgram(program);GL.Uniform1(DisplayModeLocation,(int)activeDisplayMode);SetDataPass();SetLayerGroup(LayerFirstPerson);ResetDrawState();
   var tanH=(float)Math.Tan(horizontalFov*Math.PI/360);var tanV=tanH*height/width;
   GL.Uniform3(eyeLoc,0f,0f,0f);GL.Uniform3(forwardLoc,1f,0f,0f);GL.Uniform3(rightLoc,0f,-1f,0f);GL.Uniform3(upLoc,0f,0f,1f);
@@ -1109,6 +1110,7 @@ SourceLighting.Light? sourceLight;
    if(erase){Blend(BlendingFactor.SrcAlpha,BlendingFactor.OneMinusSrcAlpha);lastNativeAdditive=null;}
   }
   finally{translucentPass=wasTranslucent;GL.DepthMask(true);sDepth=-1;if(volume is not null){GL.Uniform1(volumeLitLoc,0);GL.UniformMatrix3(normalToWorldLoc,1,false,new float[]{1,0,0,0,1,0,0,0,1});}GL.Uniform1(iblLoc,0);}
+  return true;
  }
  int resolveFramebuffer,resolveColor,resolveWidth,resolveHeight;
  // Deep export readbacks from the bound single-sample framebuffer, which holds the frame at ss× the output size. The frame is read in

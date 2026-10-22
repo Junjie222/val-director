@@ -8,7 +8,7 @@ namespace ValorantMvm;
 enum KeyAction{AddKey,DeleteKey,PreviousKey,NextKey,SeekBack,SeekForward,PlayPause,PlayPath,ResetToPath,MoveForward,MoveBack,MoveLeft,
  MoveRight,MoveUp,MoveDown,MoveFast,MoveSlow,RollLeft,RollRight,LookLeft,LookRight,LookUp,LookDown,SpeedUp,SpeedDown,ToggleUi,Info,
  Controls,Render,RenderStill,Save,FitTimeline,Undo,Redo,Stop,SetWorkAreaStart,SetWorkAreaEnd,ResetWorkArea,ToggleSmoothView,TogglePovFeel,ToggleLoop,SetLoopIn,SetLoopOut,PreviousKill,NextKill,
- PreviousEvent,NextEvent}
+ PreviousEvent,NextEvent,SearchProperties}
 
 // Input: a canonical WPF Key name (PageUp, OemComma, D1, F12 ...), MiddleMouse / XButton1 / XButton2, or Ctrl / Alt / Shift on its own
 // (either side). Left and right click are never bindable: they belong to the viewport (select / fly-look). "Ctrl" / "Alt" / "Shift" are not
@@ -49,7 +49,7 @@ static class Keybinds
   ("Playback",[PlayPause,SeekBack,SeekForward,ToggleLoop,SetLoopIn,SetLoopOut,PreviousKill,NextKill,PreviousEvent,NextEvent]),
   ("Work area",[SetWorkAreaStart,SetWorkAreaEnd,ResetWorkArea]),
   ("Campaths",[AddKey,DeleteKey,PreviousKey,NextKey,PlayPath,Stop,ResetToPath,Undo,Redo]),
-  ("View",[ToggleUi,Info,Controls,FitTimeline,ToggleSmoothView,TogglePovFeel]),
+  ("View",[ToggleUi,Info,Controls,FitTimeline,ToggleSmoothView,TogglePovFeel,SearchProperties]),
   ("File",[KeyAction.Save,Render,RenderStill])];
  static readonly Dictionary<KeyAction,string> labels=new(){
   [AddKey]="Add / replace key",[DeleteKey]="Delete key",[PreviousKey]="Previous key",[NextKey]="Next key",[SeekBack]="Seek back 1 s",[SeekForward]="Seek forward 1 s",
@@ -60,7 +60,7 @@ static class Keybinds
   [Render]="Render…",[RenderStill]="Render still",[KeyAction.Save]="Save project",[FitTimeline]="Fit timeline",[Undo]="Undo",[Redo]="Redo",
   [SetWorkAreaStart]="Work area start at playhead",[SetWorkAreaEnd]="Work area end at playhead",[ResetWorkArea]="Work area: whole replay",[ToggleSmoothView]="Smooth View on / off (Player camera)",[TogglePovFeel]="POV feel on / bypass (Player camera)",
   [ToggleLoop]="Loop playback on / off",[SetLoopIn]="Loop in at playhead",[SetLoopOut]="Loop out at playhead",[PreviousKill]="Previous kill (selected player)",[NextKill]="Next kill (selected player)",
-  [PreviousEvent]="Previous match event",[NextEvent]="Next match event"};
+  [PreviousEvent]="Previous match event",[NextEvent]="Next match event",[SearchProperties]="Search properties"};
  static readonly Dictionary<KeyAction,string> details=new(){
   [AddKey]="Adds a key at the current replay time with the current view, or replaces the key there. Playback keeps running.",
   [PlayPause]="Plays or pauses the timeline in either camera, including when a player chip, tab or button has focus. Text entry keeps its normal typing. In the Player camera tab Space also plays / pauses; in the Shot camera Space keeps its binding.",
@@ -72,6 +72,7 @@ static class Keybinds
   [SetLoopOut]="Sets the playback loop's out point at the playhead; the out point is exclusive. An in point at or after it is dropped; the loop waits for a new one.",
   [PreviousKill]="Jumps to 2 s before the selected player's previous kill.",[NextKill]="Jumps to 2 s before the selected player's next kill.",
   [PreviousEvent]="Jumps to 2 s before the previous kill, spike plant / defuse or ultimate by anyone.",[NextEvent]="Jumps to 2 s before the next kill, spike plant / defuse or ultimate by anyone.",
+  [SearchProperties]="Puts the cursor in the Properties search box: type part of any setting, Enter jumps to it.",
   [PlayPath]="Plays the replay with the camera following the active campath.",[Stop]="Stops playback and the cinematic and gives the free camera back where it was.",[ResetToPath]="Puts the free camera back on the campath at the current time.",
   [MoveUp]="Straight up in the world, whatever the pitch.",[MoveDown]="Straight down in the world.",[MoveFast]="Hold for ×4 speed.",[MoveSlow]="Hold for ×0.2 speed.",
   [SpeedUp]="Multiplies the fly speed by 1.25.",[SpeedDown]="Divides the fly speed by 1.25."};
@@ -121,7 +122,7 @@ static class Keybinds
   [Undo]=[B("Z",true)],[Redo]=[B("Y",true),B("Z",true,true)],
   [SetWorkAreaStart]=[B("OemOpenBrackets")],[SetWorkAreaEnd]=[B("OemCloseBrackets")],[ResetWorkArea]=[],[ToggleSmoothView]=[B("H")],[TogglePovFeel]=[B("G")],
   [ToggleLoop]=[B("L")],[SetLoopIn]=[B("OemOpenBrackets",false,true)],[SetLoopOut]=[B("OemCloseBrackets",false,true)],
-  [PreviousKill]=[B("PageUp",false,true)],[NextKill]=[B("PageDown",false,true)],[PreviousEvent]=[B("PageUp",true)],[NextEvent]=[B("PageDown",true)]};
+  [PreviousKill]=[B("PageUp",false,true)],[NextKill]=[B("PageDown",false,true)],[PreviousEvent]=[B("PageUp",true)],[NextEvent]=[B("PageDown",true)],[SearchProperties]=[B("F",true)]};
  static Dictionary<KeyAction,IReadOnlyList<InputBinding>> Copy(IReadOnlyDictionary<KeyAction,IReadOnlyList<InputBinding>> source)=>Enum.GetValues<KeyAction>().ToDictionary(a=>a,a=>(IReadOnlyList<InputBinding>)(source.TryGetValue(a,out var l)?l.ToArray():[]));
  static Dictionary<KeyAction,IReadOnlyList<InputBinding>> map=Copy(Defaults);
  static double flySpeed=DefaultFlySpeedCmS,lookSensitivity=DefaultLookSensitivity;static bool loaded;static string? folder,offscreenFolder;

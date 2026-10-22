@@ -33,15 +33,15 @@ static class ReplaySequenceExport
   var stage=new NativeStage(clip.CameraEnvelope(),scene,true);var bitmap=new RenderTargetBitmap(1280,720,96,96,PixelFormats.Pbgra32);
   await RunCoreAsync(clip,directory,fps,stage,"wpf_clean_frame",(frame,token)=>{stage.RenderCleanFrame(bitmap);return Task.FromResult<BitmapSource>(bitmap);},progress,cancellation);
  }
- public static Task RunGpuAsync(ReplayClip clip,GpuReplayViewport viewport,string directory,int fps=24,Action<int,int>? progress=null,CancellationToken cancellation=default,ReplaySegment? only=null)
+ public static async Task RunGpuAsync(ReplayClip clip,GpuReplayViewport viewport,string directory,int fps=24,Action<int,int>? progress=null,CancellationToken cancellation=default,ReplaySegment? only=null)
  {
   if(!viewport.ProfileGpuViewmodel)throw new InvalidOperationException("GL replay export requires the GPU viewmodel preview.");
   var stage=new NativeStage(clip.CameraEnvelope(),viewport.SourceScene,true);
-  return RunCoreAsync(clip,directory,fps,stage,"opengl_preview_renderer_offscreen",async(frame,token)=>
+  viewport.BeginExposureSequence(1d/Math.Max(1,fps));try{await RunCoreAsync(clip,directory,fps,stage,"opengl_preview_renderer_offscreen",async(frame,token)=>
   {
    int w=RenderSettings.ExportWidth,h=RenderSettings.ExportHeight;var pixels=await viewport.CaptureExportFrameAsync(frame,w,h,token);
    return BitmapSource.Create(w,h,96,96,PixelFormats.Bgra32,null,pixels,w*4);
-  },progress,cancellation,only);
+  },progress,cancellation,only);}finally{viewport.EndExposureSequence();}
  }
  public static async Task RunGpuCinematicAsync(ReplayClip clip,GpuReplayViewport viewport,CameraShot source,string takePath,
   string directory,int fps=24,Action<int,int>? progress=null,CancellationToken cancellation=default)
@@ -54,7 +54,7 @@ static class ReplaySequenceExport
   if(sourceWindow is null||clip.SegmentAt(end)!=sourceWindow||end-start>10_000)
    throw new InvalidDataException("Camera take must remain in one validated replay window for at most ten seconds.");
   cancellation.ThrowIfCancellationRequested();var count=(int)Math.Ceiling((end-start)*fps/1000d)+1;
-  var previousFrame=viewport.CurrentFrame;int width=RenderSettings.ExportWidth,height=RenderSettings.ExportHeight;
+  var previousFrame=viewport.CurrentFrame;int width=RenderSettings.ExportWidth,height=RenderSettings.ExportHeight;viewport.BeginExposureSequence(1d/fps);
   try
   {
   var frames=new List<object>();Directory.CreateDirectory(directory);
@@ -80,7 +80,7 @@ static class ReplaySequenceExport
    ReplayBoneMotion=false,CosmeticIdentityVerified=false,Frames=frames
   },new JsonSerializerOptions{WriteIndented=true}));
   }
-  finally{if(previousFrame is not null)viewport.SetReplayFrame(previousFrame);}
+  finally{viewport.EndExposureSequence();if(previousFrame is not null)viewport.SetReplayFrame(previousFrame);}
  }
  // Whole-match campath frames (Dolly pass): the fps grid start+round(i*1000/fps) below the last key, then the last key itself, so
  // times are strictly increasing for any span (the take export's min(end,...) form repeats the end time for some spans).

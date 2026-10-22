@@ -40,15 +40,23 @@ sealed class SceneEnvironmentPanel : StackPanel
  readonly Func<CompositionSettings> get;readonly Action<CompositionSettings> set;readonly Func<CameraPose> camera;
  readonly List<Action<CompositionSettings>> refresh=[];readonly List<ValueField> fields=[];readonly SunPlacementMap sky;readonly TextBlock position;
  readonly Expander sunSection,fogSection;bool updating;int selected;
- public event EventHandler? SettingsChanged;
+ public event EventHandler? SettingsChanged;public event Action<string>? Message;
+ readonly PresetBar presets;internal PresetBar Presets=>presets;
+ internal Func<string,string,string?> PresetPrompt {get;set;}=(title,value)=>null;internal Func<string,bool> PresetConfirm {get;set;}=_=>true;
+ static readonly CompositionSettings Defaults=new();
+ internal static CompositionSettings ResetSky(CompositionSettings s)=>s with{SkyIntensity=Defaults.SkyIntensity};
+ internal static CompositionSettings ResetShafts(CompositionSettings s)=>s with{ShaftAmount=Defaults.ShaftAmount,ShaftScatter=Defaults.ShaftScatter,ShaftRangeM=Defaults.ShaftRangeM};
+ internal static CompositionSettings ResetDust(CompositionSettings s)=>s with{DustAmount=Defaults.DustAmount,DustSizeMm=Defaults.DustSizeMm,DustRangeM=Defaults.DustRangeM,DustBrightness=Defaults.DustBrightness};
+ static string N(double v,string format)=>v.ToString(format,CultureInfo.InvariantCulture);
  internal CompositionSettings Capture()=>get() with{};
  internal int SelectedElement=>selected;
  internal SceneEnvironmentPanel(Func<CameraPose> camera,Func<CompositionSettings>? get=null,Action<CompositionSettings>? set=null)
  {
   if((get is null)!=(set is null))throw new ArgumentException("Scene editing needs both a reader and writer.");this.get=get??(()=>RenderSettings.CaptureComposition());this.set=set??(s=>RenderSettings.Composition=s);this.camera=camera;
   Name="SceneEnvironment";Margin=new(0,0,0,8);
+  var top=new StackPanel{Margin=new(0,6,8,4)};presets=new PresetBar(PresetKind.Scene,"ScenePreset",Capture,v=>Change(_=>v,0),(t,v)=>PresetPrompt(t,v),m=>PresetConfirm(m));presets.Message+=m=>Message?.Invoke(m);Props.Row(top,"Preset",presets,"Saved scenes: sun, sky, fog, light shafts and dust");Children.Add(top);
   // ---- Sun
-  var sun=Props.Section(this,"Sun",true,"SceneSunSection");sunSection=(Expander)Children[^1];
+  var sun=Props.Section(this,"Sun",true,"SceneSunSection",()=>{var s=Capture();return !s.CustomLighting?"Map sun":N(s.SunElevation,"0.#")+"° high · intensity "+N(s.SunIntensity,"0.00");},()=>Change(SceneEnvironmentEdits.ResetSun,0),()=>{var s=Capture();return SceneEnvironmentEdits.ResetSun(s)!=s;});sunSection=(Expander)Children[^1];
   var useSun=Props.Toggle(sun,"Custom sun direction","SceneSunEnabled",on=>Change(v=>v with{CustomLighting=on},0),"Move the sun. The map's baked bounce light, sky and lamps are kept (see Map bounce).");refresh.Add(s=>useSun.IsChecked=s.CustomLighting);
   sky=new SunPlacementMap{Name="SceneSunSky",Height=104,ToolTip="Drag to place the sun around your current view; up is higher. Arrow keys move 5°, Shift 1°."};Props.Row(sun,"Direction",sky);sky.Placed+=(azimuth,elevation)=>Change(v=>v with{CustomLighting=true,SunAzimuth=azimuth,SunElevation=elevation},0);
   position=Props.Note("");sun.Children.Add(position);
@@ -61,10 +69,10 @@ sealed class SceneEnvironmentPanel : StackPanel
   Field(sun,"Map bounce","SceneSunBakedBounce",0,1,.05,2,"",s=>s.BakedBounce,(s,v)=>s with{CustomLighting=true,BakedBounce=v},0,"How much of the map's baked indirect light, sky and lamps stays with your sun. 1 keeps the original shading.");
   Props.Buttons(sun,Props.Command("Reset sun","SceneSunReset",()=>Change(SceneEnvironmentEdits.ResetSun,0),"Back to the recorded map sun"));
   // ---- Sky
-  var skyBody=Props.Section(this,"Sky",false,"SceneSkySection");
+  var skyBody=Props.Section(this,"Sky",false,"SceneSkySection",()=>{var s=Capture();return s.SkyIntensity==1?"Map sky":"fill "+N(s.SkyIntensity,"0.00");},()=>Change(ResetSky,0),()=>Capture().SkyIntensity!=Defaults.SkyIntensity);
   Field(skyBody,"Fill light","SceneSkyBrightness",0,4,.05,2,"",s=>s.SkyIntensity,(s,v)=>s with{CustomLighting=true,SkyIntensity=v},0,"Sky light reaching shaded areas");
   // ---- Fog
-  var fog=Props.Section(this,"Fog",true,"SceneFogSection");fogSection=(Expander)Children[^1];
+  var fog=Props.Section(this,"Fog",true,"SceneFogSection",()=>{var s=Capture();return !s.CustomFog?"Map fog":!s.FogEnabled?"Off":"density "+N(s.FogDensity,"0.00")+$" · #{(int)Math.Round(s.FogRed*255):X2}{(int)Math.Round(s.FogGreen*255):X2}{(int)Math.Round(s.FogBlue*255):X2}";},()=>Change(SceneEnvironmentEdits.ResetFog,1),()=>{var s=Capture();return SceneEnvironmentEdits.ResetFog(s)!=s;});fogSection=(Expander)Children[^1];
   var useFog=Props.Toggle(fog,"Fog","SceneFogEnabled",on=>Change(v=>v with{CustomFog=true,FogEnabled=on},1),"Height fog. Off removes the map fog too.");refresh.Add(s=>useFog.IsChecked=!s.CustomFog||s.FogEnabled);
   Props.Buttons(fog,Props.Command("Haze","SceneFogPreset0",()=>Change(v=>SceneEnvironmentEdits.FogPreset(v,0),1)),Props.Command("Mist","SceneFogPreset1",()=>Change(v=>SceneEnvironmentEdits.FogPreset(v,1),1)),Props.Command("Heavy","SceneFogPreset2",()=>Change(v=>SceneEnvironmentEdits.FogPreset(v,2),1)),Props.Command("Clear","SceneFogPreset3",()=>Change(v=>SceneEnvironmentEdits.FogPreset(v,3),1)));
   (string,Color)[] palette=[("Pearl",Color.FromRgb(184,193,195)),("Blue",Color.FromRgb(138,176,207)),("Warm",Color.FromRgb(218,191,150)),("White",Color.FromRgb(226,230,229)),("Teal",Color.FromRgb(124,180,181)),("Violet",Color.FromRgb(164,156,192))];
@@ -76,11 +84,11 @@ sealed class SceneEnvironmentPanel : StackPanel
   Field(fog,"Falloff","SceneFogFalloff",0,4,.05,2,"",s=>s.FogHeightFalloff,(s,v)=>s with{CustomFog=true,FogEnabled=true,FogHeightFalloff=v},1,"Higher keeps fog close to its layer");
   Props.Buttons(fog,Props.Command("Layer at camera","SceneFogAtCamera",()=>Change(v=>SceneEnvironmentEdits.FogAtCamera(v,camera()),1),"Move the fog layer to the camera's height"),Props.Command("Reset fog","SceneFogReset",()=>Change(SceneEnvironmentEdits.ResetFog,1),"Back to the map's own fog"));
   // ---- Volumetrics (path traced)
-  var shafts=Props.Section(this,"Light shafts",false,"SceneShaftSection");
+  var shafts=Props.Section(this,"Light shafts",false,"SceneShaftSection",()=>{var s=Capture();return s.ShaftAmount==0?"Off":N(s.ShaftAmount,"0.0")+"× · "+N(s.ShaftRangeM,"0")+" m";},()=>Change(ResetShafts,2),()=>{var s=Capture();return ResetShafts(s)!=s;});
   Field(shafts,"Amount","SceneShaftAmount",0,20,.1,1,"×",s=>s.ShaftAmount,(s,v)=>s with{ShaftAmount=v},2,"Sunbeams through the air. Visible in Rendered view and traced renders.");
   Field(shafts,"Scattering","SceneShaftScatter",0,.95,.01,2,"",s=>s.ShaftScatter,(s,v)=>s with{ShaftScatter=v},2,"Higher = beams glow brighter when looking toward the sun");
   Field(shafts,"Range","SceneShaftRange",5,300,1,0,"m",s=>s.ShaftRangeM,(s,v)=>s with{ShaftRangeM=v},2,"Distance from the camera that scatters light");
-  var dust=Props.Section(this,"Dust",false,"SceneDustSection");
+  var dust=Props.Section(this,"Dust",false,"SceneDustSection",()=>{var s=Capture();return s.DustAmount==0?"Off":N(s.DustAmount,"0.00")+" · "+N(s.DustSizeMm,"0.0")+" mm";},()=>Change(ResetDust,2),()=>{var s=Capture();return ResetDust(s)!=s;});
   Field(dust,"Amount","SceneDustAmount",0,5,.05,2,"",s=>s.DustAmount,(s,v)=>s with{DustAmount=v},2,"Floating dust specks lit by the sun. 0 = off. Rendered view and traced renders.");
   Field(dust,"Size","SceneDustSize",.2,10,.1,1,"mm",s=>s.DustSizeMm,(s,v)=>s with{DustSizeMm=v},2,"Speck diameter");
   Field(dust,"Brightness","SceneDustBrightness",0,40,.5,1,"",s=>s.DustBrightness,(s,v)=>s with{DustBrightness=v},2,"How strongly sunlit specks glint");
@@ -93,9 +101,9 @@ sealed class SceneEnvironmentPanel : StackPanel
  internal ValueField FieldForChecks(string name)=>fields.First(f=>f.Name==name);
  // 0 = sun, 1 = fog: opens that section (other sections keep their state).
  internal void SelectElement(int index){selected=index==1?1:0;var section=selected==0?sunSection:fogSection;section.IsExpanded=true;section.BringIntoView();}
- internal void Refresh(){updating=true;try{var s=Capture();foreach(var action in refresh)action(s);RefreshCamera();}finally{updating=false;}}
+ internal void Refresh(){updating=true;try{var s=Capture();foreach(var action in refresh)action(s);RefreshCamera();presets.Refresh();Props.RefreshHeaders(this);}finally{updating=false;}}
  // A project boundary discards the previous project's typed drafts.
- internal void RestoreProjectSettings(){foreach(var f in fields)f.Cancel();Refresh();}
+ internal void RestoreProjectSettings(){foreach(var f in fields)f.Cancel();presets.ForgetActive();Refresh();}
  internal void RefreshCamera(){var s=Capture();sky.Update(s,camera());var relative=CameraMath.Wrap(SceneEnvironmentEdits.CameraAzimuth(camera())-s.SunAzimuth);position.Text=(s.CustomLighting?"":"Recorded map sun in use · ")+$"{s.SunElevation:0.#}° high, {(Math.Abs(relative)<15?"ahead":Math.Abs(relative)>165?"behind":relative<0?"to your left":"to your right")}";}
  internal bool CommitPendingEdits(){var valid=true;foreach(var f in fields)if(!f.CommitPending()){valid=false;SelectElement(fogSection.IsAncestorOf(f)?1:0);}return valid;}
  void Change(Func<CompositionSettings,CompositionSettings> edit,int element){if(updating)return;selected=element;var before=Capture();var after=edit(before);after.Validate();if(after==before)return;set(after);Refresh();SettingsChanged?.Invoke(this,EventArgs.Empty);}

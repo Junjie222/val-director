@@ -18,27 +18,74 @@ static class Props
  internal static Brush Text=>Ink("Text",0xFFD4D4D4);internal static Brush Muted=>Ink("Muted",0xFF8C8C8C);
  internal static TextBlock Label(string text,bool muted=false,double size=11.5)=>new(){Text=text,Foreground=muted?Muted:Text,FontSize=size,VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis};
  internal static TextBlock Note(string text){var t=Label(text,true,10.5);t.TextWrapping=TextWrapping.Wrap;t.TextTrimming=TextTrimming.None;t.Margin=new(LabelWidth,0,0,6);return t;}
- // A collapsible category. The body is a plain StackPanel of rows.
- internal static StackPanel Section(Panel parent,string title,bool open=true,string? name=null)
+ // A collapsible category. The body is a plain StackPanel of rows. `summary` is the one-line readout shown while the section is
+ // collapsed; `reset` puts the section's values back and its button appears only while `modified` says something differs.
+ internal static StackPanel Section(Panel parent,string title,bool open=true,string? name=null,Func<string>? summary=null,Action? reset=null,Func<bool>? modified=null)
  {
-  var body=new StackPanel{Margin=new(0,2,0,2)};var e=new Expander{Header=title,IsExpanded=open,Content=body,Margin=new(0,0,0,1)};if(name is not null)e.Name=name;parent.Children.Add(e);return body;
+  var body=new StackPanel{Margin=new(0,2,0,2)};var header=new SectionHeader(title,name,summary,reset,modified);var e=new Expander{Header=header,IsExpanded=open,Content=body,Margin=new(0,0,0,1)};if(name is not null)e.Name=name;header.Attach(e);parent.Children.Add(e);return body;
  }
+ // Every section header under `root` re-reads its readout and reset state.
+ internal static void RefreshHeaders(DependencyObject root){foreach(var h in Logical(root).OfType<Expander>().Select(e=>e.Header).OfType<SectionHeader>())h.Update();}
+ internal static IEnumerable<DependencyObject> Logical(DependencyObject root){yield return root;foreach(var child in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>())foreach(var nested in Logical(child))yield return nested;}
+ // The label a row, toggle or command is found by in the Properties search.
+ internal static readonly DependencyProperty SearchLabelProperty=DependencyProperty.RegisterAttached("SearchLabel",typeof(string),typeof(Props),new PropertyMetadata(null));
+ internal static string? SearchLabel(DependencyObject d)=>(string?)d.GetValue(SearchLabelProperty);
  internal static Grid Row(Panel parent,string label,UIElement control,string? tip=null)
  {
-  var grid=new Grid{Margin=new(0,2,0,2),MinHeight=24};grid.ColumnDefinitions.Add(new(){Width=new GridLength(LabelWidth)});grid.ColumnDefinitions.Add(new());
+  var grid=new Grid{Margin=new(0,2,0,2),MinHeight=24};grid.ColumnDefinitions.Add(new(){Width=new GridLength(LabelWidth)});grid.ColumnDefinitions.Add(new());grid.SetValue(SearchLabelProperty,label);
   var text=Label(label,true);text.Margin=new(0,0,8,0);text.TextAlignment=TextAlignment.Right;text.HorizontalAlignment=HorizontalAlignment.Stretch;if(tip is not null){text.ToolTip=tip;if(control is FrameworkElement fe&&fe.ToolTip is null)fe.ToolTip=tip;}
-  grid.Children.Add(text);Grid.SetColumn(control,1);grid.Children.Add(control);parent.Children.Add(grid);if(control is FrameworkElement f)AutomationProperties.SetName(f,label);return grid;
+  grid.Children.Add(text);Grid.SetColumn(control,1);grid.Children.Add(control);parent.Children.Add(grid);if(control is FrameworkElement f)AutomationProperties.SetName(f,label);
+  void Dim()=>text.Opacity=control.IsEnabled?1:.45;control.IsEnabledChanged+=(s,e)=>Dim();Dim();return grid;
  }
  internal static CheckBox Toggle(Panel parent,string label,string name,Action<bool> changed,string? tip=null)
  {
-  var box=new CheckBox{Name=name,Content=label,Margin=new(LabelWidth,3,0,3),ToolTip=tip,Focusable=false};box.Checked+=(s,e)=>changed(true);box.Unchecked+=(s,e)=>changed(false);parent.Children.Add(box);return box;
+  var box=new CheckBox{Name=name,Content=label,Margin=new(LabelWidth,3,0,3),ToolTip=tip,Focusable=false};box.SetValue(SearchLabelProperty,label);box.Checked+=(s,e)=>changed(true);box.Unchecked+=(s,e)=>changed(false);parent.Children.Add(box);return box;
+ }
+ // Briefly outlines an element the search jumped to.
+ internal static void Flash(FrameworkElement target)
+ {
+  var layer=System.Windows.Documents.AdornerLayer.GetAdornerLayer(target);if(layer is null)return;var adorner=new FlashAdorner(target);layer.Add(adorner);
+  var fade=new System.Windows.Media.Animation.DoubleAnimation(1,0,new Duration(TimeSpan.FromMilliseconds(1400))){BeginTime=TimeSpan.FromMilliseconds(500)};fade.Completed+=(s,e)=>layer.Remove(adorner);adorner.BeginAnimation(UIElement.OpacityProperty,fade);
+ }
+ sealed class FlashAdorner(UIElement target):System.Windows.Documents.Adorner(target)
+ {
+  protected override void OnRender(DrawingContext dc){var r=new Rect(AdornedElement.RenderSize);r.Inflate(2,1);dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(46,14,112,224)),new Pen(new SolidColorBrush(Color.FromRgb(14,112,224)),1.5),r,3,3);}
  }
  internal static Button Command(string label,string name,Action action,string? tip=null)
- {var b=new Button{Name=name,Content=label,Padding=new(8,3,8,3),Margin=new(0,0,4,0),ToolTip=tip,Focusable=false};b.Click+=(s,e)=>action();return b;}
+ {var b=new Button{Name=name,Content=label,Padding=new(8,3,8,3),Margin=new(0,0,4,0),ToolTip=tip,Focusable=false};b.SetValue(SearchLabelProperty,label);b.Click+=(s,e)=>action();return b;}
  // A row of equal buttons aligned with the value column.
  internal static UniformGrid Buttons(Panel parent,params Button[] buttons){var g=new UniformGrid{Rows=1,Margin=new(LabelWidth,2,0,4)};foreach(var b in buttons){b.Margin=new(0,0,3,0);b.Padding=new(2,3,2,3);b.FontSize=11.5;g.Children.Add(b);}parent.Children.Add(g);return g;}
  internal static ComboBox Choice(string name,string[] items,Action<int> changed){var c=new ComboBox{Name=name,ItemsSource=items,Focusable=false};c.SelectionChanged+=(s,e)=>{if(c.SelectedIndex>=0)changed(c.SelectedIndex);};return c;}
  internal static string Number(double v,int decimals)=>v.ToString("F"+decimals,CultureInfo.InvariantCulture);
+}
+
+// Section header: title, a muted one-line readout while collapsed, and a reset button while the section differs from its defaults.
+// ToString() is the title, so code that reads Expander.Header as text keeps working.
+sealed class SectionHeader : Grid
+{
+ readonly Func<string>? summary;readonly Func<bool>? modified;readonly TextBlock readout;readonly Button? reset;Expander? owner;
+ public string Title {get;}
+ internal string Readout=>readout.Visibility==Visibility.Visible?readout.Text:"";
+ internal Button? ResetButton=>reset;
+ public SectionHeader(string title,string? name,Func<string>? summary,Action? reset,Func<bool>? modified)
+ {
+  Title=title;this.summary=summary;this.modified=modified;Background=Brushes.Transparent;ColumnDefinitions.Add(new(){Width=GridLength.Auto});ColumnDefinitions.Add(new());ColumnDefinitions.Add(new(){Width=GridLength.Auto});
+  Children.Add(new TextBlock{Text=title,VerticalAlignment=VerticalAlignment.Center});
+  readout=new TextBlock{FontWeight=FontWeights.Normal,FontSize=11,Foreground=Props.Muted,Margin=new(10,0,6,0),TextTrimming=TextTrimming.CharacterEllipsis,VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Right,Visibility=Visibility.Collapsed};
+  if(name is not null)readout.Name=name+"Readout";SetColumn(readout,1);Children.Add(readout);
+  if(reset is not null)
+  {
+   var b=new Button{Content=new TextBlock{Text="\uE7A7",FontFamily=new("Segoe MDL2 Assets"),FontSize=11},ToolTip="Reset "+title,Focusable=false,Padding=new(5,1,5,1),Margin=new(0,-3,-2,-3),MinHeight=0,Visibility=Visibility.Collapsed,Cursor=System.Windows.Input.Cursors.Hand};
+   if(name is not null)b.Name=name+"Reset";b.Style=Application.Current?.TryFindResource("Tool") as Style;b.Click+=(s,e)=>{reset();e.Handled=true;Update();};AutomationProperties.SetName(b,"Reset "+title);SetColumn(b,2);Children.Add(b);this.reset=b;
+  }
+ }
+ internal void Attach(Expander e){owner=e;e.Expanded+=(s,a)=>{if(a.OriginalSource==e)Update();};e.Collapsed+=(s,a)=>{if(a.OriginalSource==e)Update();};Update();}
+ internal void Update()
+ {
+  var collapsed=owner is {IsExpanded:false};var text=collapsed&&summary is not null?summary():"";if(readout.Text!=text)readout.Text=text;readout.Visibility=text.Length>0?Visibility.Visible:Visibility.Collapsed;
+  if(reset is not null)reset.Visibility=modified?.Invoke()==true?Visibility.Visible:Visibility.Collapsed;
+ }
+ public override string ToString()=>Title;
 }
 
 // A numeric field shown as a filled bar: drag left/right to change it (Shift = fine, Ctrl = snap to whole steps), click to type.
@@ -55,9 +102,10 @@ sealed class ValueField : Grid
   Name=name;this.min=min;this.max=max;this.step=step;this.decimals=decimals;this.unit=unit;Height=22;
   bar=new Bar(this);Children.Add(bar);Children.Add(box);box.Name=name+"Value";
   box.KeyDown+=(s,e)=>{if(e.Key==Key.Enter){CommitText();e.Handled=true;}else if(e.Key==Key.Escape){Cancel();e.Handled=true;}};box.LostKeyboardFocus+=(s,e)=>{if(editing&&!CommitText())Cancel();};
-  AutomationProperties.SetName(this,name);
+  AutomationProperties.SetName(this,name);IsEnabledChanged+=(s,e)=>bar.InvalidateVisual();
  }
- public string Display=>Props.Number(value,decimals)+(unit.Length>0?" "+unit:"");
+ // A unit ending in "/" is a prefix (f/2.8); every other unit follows the number.
+ public string Display=>unit.EndsWith('/')?unit+Props.Number(value,decimals):Props.Number(value,decimals)+(unit.Length>0?" "+unit:"");
  // Model -> view, without raising ValueChanged.
  public void SetValue(double v){if(!double.IsFinite(v))return;var c=Math.Clamp(v,min,max);if(c==value&&!editing)return;value=c;bar.InvalidateVisual();}
  void Apply(double v,bool snap=true){v=Math.Clamp(v,min,max);if(snap&&step>0)v=Math.Round(Math.Round(v/step)*step,Math.Max(decimals,6));v=Math.Clamp(v,min,max);if(v==value)return;value=v;bar.InvalidateVisual();ValueChanged?.Invoke(v);}
@@ -81,10 +129,11 @@ sealed class ValueField : Grid
   public Bar(ValueField owner){this.owner=owner;Cursor=Cursors.SizeWE;Focusable=false;}
   protected override void OnRender(DrawingContext dc)
   {
-   var w=ActualWidth;var h=ActualHeight;var hover=IsMouseOver||dragging;dc.DrawRoundedRectangle(TimelineInk.B(hover?0xFF1A1A1Au:0xFF121212u),TimelineInk.P(hover?0xFF4A4A4Au:0xFF2E2E2Eu,1),new Rect(.5,.5,Math.Max(0,w-1),Math.Max(0,h-1)),3,3);
+   // Disabled (e.g. Compensation while auto exposure is off): flat, grey fill and dim text, so it reads as unavailable.
+   var w=ActualWidth;var h=ActualHeight;var on=owner.IsEnabled;var hover=on&&(IsMouseOver||dragging);dc.DrawRoundedRectangle(TimelineInk.B(!on?0xFF181818u:hover?0xFF1A1A1Au:0xFF121212u),TimelineInk.P(!on?0xFF262626u:hover?0xFF4A4A4Au:0xFF2E2E2Eu,1),new Rect(.5,.5,Math.Max(0,w-1),Math.Max(0,h-1)),3,3);
    var t=owner.max>owner.min?(owner.value-owner.min)/(owner.max-owner.min):0;var zero=owner.min<0&&owner.max>0?-owner.min/(owner.max-owner.min):0;
-   var a=Math.Min(t,zero)*w;var b=Math.Max(t,zero)*w;if(b-a>.5){dc.PushClip(new RectangleGeometry(new Rect(1,1,Math.Max(0,w-2),Math.Max(0,h-2)),2,2));dc.DrawRectangle(TimelineInk.B(hover?0xFF2F5B8Cu:0xFF27496Fu),null,new Rect(a,1,b-a,h-2));dc.Pop();}
-   var text=new FormattedText(owner.Display,CultureInfo.InvariantCulture,FlowDirection.LeftToRight,TimelineInk.Ui,11.5,TimelineInk.B(0xFFE6E6E6),VisualTreeHelper.GetDpi(this).PixelsPerDip);dc.DrawText(text,new Point(Math.Round((w-text.Width)/2),Math.Round((h-text.Height)/2)));
+   var a=Math.Min(t,zero)*w;var b=Math.Max(t,zero)*w;if(b-a>.5){dc.PushClip(new RectangleGeometry(new Rect(1,1,Math.Max(0,w-2),Math.Max(0,h-2)),2,2));dc.DrawRectangle(TimelineInk.B(!on?0xFF303438u:hover?0xFF2F5B8Cu:0xFF27496Fu),null,new Rect(a,1,b-a,h-2));dc.Pop();}
+   var text=new FormattedText(owner.Display,CultureInfo.InvariantCulture,FlowDirection.LeftToRight,TimelineInk.Ui,11.5,TimelineInk.B(on?0xFFE6E6E6u:0xFF6E6E6Eu),VisualTreeHelper.GetDpi(this).PixelsPerDip);dc.DrawText(text,new Point(Math.Round((w-text.Width)/2),Math.Round((h-text.Height)/2)));
   }
   protected override void OnMouseEnter(MouseEventArgs e){base.OnMouseEnter(e);InvalidateVisual();}
   protected override void OnMouseLeave(MouseEventArgs e){base.OnMouseLeave(e);InvalidateVisual();}
