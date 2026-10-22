@@ -15,7 +15,7 @@ static class AgentKitStates
  internal sealed record Window(int Player,string Kind,long StartMs,long EndMs,bool Recorded)
  {internal bool Active(long t)=>t>=StartMs&&t<EndMs;}
  static readonly ReplayCache<IReadOnlyList<Window>> windows=new();
- internal static bool Enabled=>AbilityData.Available&&Environment.GetEnvironmentVariable("MVM_AGENT_STATES_OFF")!="1";
+ internal static bool Enabled=>AbilityData.Available&&EffectSwitches.AgentStatesOn;
  internal static IReadOnlyList<Window> All()=>windows.Get(_=>Build(AbilityData.LoadBundled(),MatchData.LoadBundled()));
  internal static IReadOnlyList<Window> Build(AbilityData data,MatchData match)
  {
@@ -46,6 +46,10 @@ static class AgentKitStates
  internal static (System.Windows.Media.Media3D.Point3D NativeRootCm,double YawDeg,string Clip,long PoseAgeMs)? CorpseReturn(int player,long timeMs,long deathMs)=>NativeVfxScene.IsoCorpseReturn(player,timeMs,deathMs);
  // First-person screen tint for the POV owner: Dismiss is a strong violet wash with a dark rim; Empress a violet rim.
  internal static (Color Tint,float Center,float Edge)? Screen(ReplayFrame frame)
+ {
+  if(ScreenCore(frame) is not { } e)return null;var s=(float)EffectSwitches.Current.AgentStates.Strength;return s==1f?e:(e.Tint,Math.Min(1f,e.Center*s),Math.Min(1f,e.Edge*s));
+ }
+ static (Color Tint,float Center,float Edge)? ScreenCore(ReplayFrame frame)
  {
   // Superseded by the native owner effects when the native VFX bundle is present: this tint is a reconstruction.
   if(!Enabled||frame.PovCharacterGuid<=0||NativeVfxScene.Enabled)return null;var match=MatchData.LoadBundled();var player=match.IndexOfGuid(frame.PovCharacterGuid);if(player<0)return null;

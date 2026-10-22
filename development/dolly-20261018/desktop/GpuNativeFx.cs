@@ -22,6 +22,12 @@ sealed partial class GpuWorldRenderer
   return dismissFx=new(C("BaseColor"),C("BaseHighlight"),C("BaseHighlightB"),S("Fresnel_Alpha Multiply",.75),S("Fresnel_Alpha Power",1),S("Fresnel_Color_B Power",3),S("Fresnel_Color_C Power",30),S("Fresnel_Color Multiply",.01)*S("Emissive Brightness",100),
    new(S("TextureDUtile",3),S("TextureDVtile",3),S("TextureDUScoll",0),S("TextureDVScoll",-.1)),new(S("Brightness Min Distance",0),S("Brightness Max Distance",2000),S("Brightness Min Value",1),S("Brightness Max Value",2.75)),vfx.TexturePath(m,"TextureD"));
  }
+ // Agent states strength scales the Dismiss body's opacity and brightness; 100 % returns the bundled parameters unchanged.
+ internal static DismissFxParameters? DismissFxForRender()
+ {
+  var p=DismissFx();var s=(float)EffectSwitches.Current.AgentStates.Strength;if(p is null||s==1f)return p;
+  return p with{AlphaMultiply=p.AlphaMultiply*s,Brightness=new(p.Brightness.X,p.Brightness.Y,p.Brightness.Z*s,p.Brightness.W*s)};
+ }
  int fxModeLoc=-1,fxBaseLoc,fxRimLoc,fxEdgeLoc,fxShapeLoc,fxDetailLoc,fxBrightLoc,fxTimeLoc,fxDetailTextureLoc,fxColorMulLoc,fxFlowLoc,fxGradientLoc,fxAlphaLoc;int? lastFxMode;string? lastFxMaterial;int fxDetailTexture;float fxTime;readonly Dictionary<string,int> fxTextures=new(StringComparer.OrdinalIgnoreCase);
  void InitNativeFx()
  {int F(string n)=>GL.GetUniformLocation(program,n);fxModeLoc=F("uFxMode");fxBaseLoc=F("uFxBase");fxRimLoc=F("uFxRim");fxEdgeLoc=F("uFxEdge");fxShapeLoc=F("uFxShape");fxDetailLoc=F("uFxDetail");fxBrightLoc=F("uFxBright");fxTimeLoc=F("uFxTime");fxDetailTextureLoc=F("uFxDetailTexture");fxColorMulLoc=F("uFxColorMultiply");fxFlowLoc=F("uFxFlowTexture");fxGradientLoc=F("uFxGradientTexture");fxAlphaLoc=F("uFxAlphaTexture");}
@@ -57,7 +63,7 @@ sealed partial class GpuWorldRenderer
    GL.Uniform3(fxBaseLoc,(float)p.Color.X,(float)p.Color.Y,(float)p.Color.Z);GL.Uniform3(fxRimLoc,(float)p.ColorB.X,(float)p.ColorB.Y,(float)p.ColorB.Z);GL.Uniform3(fxEdgeLoc,(float)p.GradientColor,(float)p.GradientColorB,0f);
    GL.Uniform4(fxShapeLoc,(float)p.APower,(float)p.AMultiply,(float)p.DissolveAdd,0f);GL.Uniform4(fxDetailLoc,(float)p.ATile[0],(float)p.ATile[1],(float)p.AScroll[0],(float)p.AScroll[1]);GL.Uniform4(fxBrightLoc,(float)p.BTile[0],(float)p.BTile[1],(float)p.BScrollV,(float)p.BMultiplyU);lastFxMaterial=material;
   }
-  GL.Uniform1(fxTimeLoc,fxTime);GL.BlendFunc(BlendingFactor.One,BlendingFactor.OneMinusSrcAlpha);lastNativeAdditive=null;
+  GL.Uniform1(fxTimeLoc,fxTime);Blend(BlendingFactor.One,BlendingFactor.OneMinusSrcAlpha);lastNativeAdditive=null;
  }
  void SetFx(GpuMaterial material)
  {
@@ -65,7 +71,7 @@ sealed partial class GpuWorldRenderer
   if(lastFxMode!=mode){GL.Uniform1(fxModeLoc,mode);lastFxMode=mode;lastFxMaterial=null;}
   if(mode==3&&iso is not null){SetIsoDissolve(iso,material.FxAge);return;}
   if(mode==2&&buff is not null){SetScreenBuff(buff,material.FxMaterial!);return;}
-  if(mode!=1)return;var p=DismissFx()!;
+  if(mode!=1)return;var p=DismissFxForRender()!;
   if(fxDetailTexture==0&&p.DetailFile is { } file&&File.Exists(file))
   {
    using var stream=File.OpenRead(file);var bmp=new FormatConvertedBitmap(BitmapDecoder.Create(stream,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad).Frames[0],PixelFormats.Bgra32,null,0);var px=new byte[bmp.PixelWidth*bmp.PixelHeight*4];bmp.CopyPixels(px,bmp.PixelWidth*4,0);
@@ -75,6 +81,6 @@ sealed partial class GpuWorldRenderer
   lastFxMaterial=null;GL.Uniform3(fxBaseLoc,p.Base.X,p.Base.Y,p.Base.Z);GL.Uniform3(fxRimLoc,p.Rim.X,p.Rim.Y,p.Rim.Z);GL.Uniform3(fxEdgeLoc,p.Edge.X,p.Edge.Y,p.Edge.Z);GL.Uniform4(fxShapeLoc,p.AlphaMultiply,p.AlphaPower,p.RimPower,p.EdgePower);
   GL.Uniform4(fxDetailLoc,p.Detail.X,p.Detail.Y,p.Detail.Z,p.Detail.W);GL.Uniform4(fxBrightLoc,p.Brightness.X,p.Brightness.Y,p.Brightness.Z,p.Brightness.W);GL.Uniform1(fxTimeLoc,fxTime);GL.Uniform1(fxColorMulLoc,p.ColorMultiply);
   // GreyTransmittance: emissive adds, the scene behind is scaled by (1 - opacity).
-  GL.BlendFunc(BlendingFactor.One,BlendingFactor.OneMinusSrcAlpha);lastNativeAdditive=null;
+  Blend(BlendingFactor.One,BlendingFactor.OneMinusSrcAlpha);lastNativeAdditive=null;
  }
 }

@@ -34,6 +34,7 @@ static class RenderSettings
  public static bool Video {get=>ExportFormats.Of(Format).Movie;set{if(value!=Video)Format=value?ExportFormat.H264:ExportFormat.Png8;}}
  // Alpha is real only where the renderer has coverage: the path tracer's sky fraction, in formats that store alpha.
  public static bool TransparentFor(ExportFormat format)=>TransparentSky&&PathTraced&&ExportFormats.Of(format).Alpha;
+ public static RenderPassSettings Passes {get;set;}=new();
  public static VideoFrameRate FrameRate=>VideoFrameRate.Parse(CustomFrameRate??Fps.ToString(System.Globalization.CultureInfo.InvariantCulture));
  public static bool OpenFolderWhenDone {get;set;}=!NativePlacement.Offscreen;
  public static readonly string DefaultOutputFolder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"VALORANT Movie Maker","Renders");

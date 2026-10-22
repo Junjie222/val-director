@@ -92,6 +92,33 @@ static class CompositionProcessor
   red=Math.Max(0,(red-.18)*s.Contrast+.18);green=Math.Max(0,(green-.18)*s.Contrast+.18);blue=Math.Max(0,(blue-.18)*s.Contrast+.18);var l=.2126*red+.7152*green+.0722*blue;
   return (Math.Max(0,l+(red-l)*s.Saturation),Math.Max(0,l+(green-l)*s.Saturation),Math.Max(0,l+(blue-l)*s.Saturation));
  }
+ // Render-pass layers: premultiplied top-down BGRA graded as straight colour (unpremultiply, grade, premultiply), with colour above
+ // alpha treated as additive light (grade(light) - grade(black)). Vignette and letterbox as ApplyBgra (bars become transparent);
+ // bloom is a whole-frame effect and stays on the Everything and World passes only.
+ internal static byte[] ApplyPremultipliedBgra(byte[] pixels,int width,int height,CompositionSettings settings)
+ {
+  ArgumentNullException.ThrowIfNull(pixels);settings.Validate();if(width<=0||height<=0||pixels.Length!=checked(width*height*4))throw new ArgumentException("Composition needs one complete BGRA frame.");
+  var output=(byte[])pixels.Clone();if(!settings.HasImageEffects)return output;var barHalf=settings.LetterboxAspect>0?Math.Min(1,width/(settings.LetterboxAspect*height)):1;var black=Grade(0,0,0,settings);
+  Parallel.For(0,height,y=>
+  {
+   var ny=(y+.5)*2/height-1;
+   for(var x=0;x<width;x++)
+   {
+    var i=(y*width+x)*4;if(Math.Abs(ny)>barHalf){output[i]=output[i+1]=output[i+2]=output[i+3]=0;continue;}
+    var nx=(x+.5)*2/width-1;var shade=Math.Clamp(1-settings.Vignette*(nx*nx+ny*ny)*.6,0,1);int a=pixels[i+3];var result=new double[3];
+    if(a>0)
+    {
+     static byte Straight(byte c,int a)=>(byte)Math.Min(255,(Math.Min((int)c,a)*255+a/2)/a);
+     var g=Grade(Straight(pixels[i+2],a),Straight(pixels[i+1],a),Straight(pixels[i],a),settings);result[0]=Encode(g.R*shade)*a/255d;result[1]=Encode(g.G*shade)*a/255d;result[2]=Encode(g.B*shade)*a/255d;
+    }
+    // light above the alpha (glows): graded as light over black
+    int er=Math.Max(0,pixels[i+2]-a),eg=Math.Max(0,pixels[i+1]-a),eb=Math.Max(0,pixels[i]-a);
+    if(er+eg+eb>0){var g=Grade((byte)er,(byte)eg,(byte)eb,settings);result[0]+=Math.Max(0,Encode(g.R*shade)-Encode(black.R*shade));result[1]+=Math.Max(0,Encode(g.G*shade)-Encode(black.G*shade));result[2]+=Math.Max(0,Encode(g.B*shade)-Encode(black.B*shade));}
+    output[i+2]=(byte)Math.Clamp(Math.Round(result[0]),0,255);output[i+1]=(byte)Math.Clamp(Math.Round(result[1]),0,255);output[i]=(byte)Math.Clamp(Math.Round(result[2]),0,255);
+   }
+  });return output;
+ }
+ static double Encode(double c){c=Math.Clamp(c,0,1);return 255*(c<=.0031308?c*12.92:1.055*Math.Pow(c,1/2.4)-.055);}
  // Top-down BGRA; the input remains untouched. A neutral grade is byte-identical, including alpha.
  public static byte[] ApplyBgra(byte[] pixels,int width,int height,CompositionSettings settings)
  {

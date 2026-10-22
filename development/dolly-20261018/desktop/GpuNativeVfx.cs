@@ -30,21 +30,21 @@ sealed partial class GpuWorldRenderer
   GL.UseProgram(program);GL.Uniform1(actorEnabledLoc,0);if(volume is not null)GL.Uniform1(volumeLitLoc,0);ResetDrawState();var wasTranslucent=translucentPass;
   try
   {
-   translucentPass=false;foreach(var part in parts.Where(p=>p.Lit))DrawMesh(NativeVfxMeshFor(part));
-   translucentPass=true;foreach(var part in parts.Where(p=>!p.Lit)){if(part.ReverseDepth)GL.DepthFunc(DepthFunction.Greater);try{DrawMesh(NativeVfxMeshFor(part));}finally{if(part.ReverseDepth)GL.DepthFunc(DepthFunction.Lequal);}}
+   SetLayerGroup(LayerEffects);translucentPass=false;foreach(var part in parts.Where(p=>p.Lit))DrawMesh(NativeVfxMeshFor(part));
+   translucentPass=true;if(layerMask is not {Data:true})foreach(var part in parts.Where(p=>!p.Lit)){if(part.ReverseDepth)GL.DepthFunc(DepthFunction.Greater);try{DrawMesh(NativeVfxMeshFor(part));}finally{if(part.ReverseDepth)GL.DepthFunc(DepthFunction.Lequal);}}
   }
   finally{translucentPass=wasTranslucent;GL.DepthMask(true);ResetDrawState();}
  }
  internal void DrawNativeVfx(ReplayFrame frame)
  {
-  LastNativeVfxParts=0;LastNativeVfxSources=[];if(!NativeVfxEnabled)return;var parts=NativeVfxScene.World(frame);LastNativeVfxParts=parts.Count;LastNativeVfxSources=parts.Select(p=>p.Source).Distinct().ToArray();if(parts.Count==0)return;
+  LastNativeVfxParts=0;LastNativeVfxSources=[];if(!NativeVfxEnabled||!EffectSwitches.AbilitiesOn)return;var parts=SwitchedVfx(NativeVfxScene.World(frame));LastNativeVfxParts=parts.Count;LastNativeVfxSources=parts.Select(p=>p.Source).Distinct().ToArray();if(parts.Count==0)return;
   GL.Enable(EnableCap.DepthTest);GL.DepthFunc(DepthFunction.Lequal);DrawNativeVfxParts(parts);
  }
  // Camera-attached owner effects (e.g. Reyna's Dismiss screen particles) use the world camera's field of view and draw over
  // the frame, hands included, as camera-attached translucent particles do.
  internal void DrawPovNativeVfx(ReplayFrame frame,int width,int height)
  {
-  LastPovNativeVfxParts=0;if(!NativeVfxEnabled)return;var parts=NativeVfxScene.Pov(frame);LastPovNativeVfxParts=parts.Count;if(parts.Count==0)return;
+  LastPovNativeVfxParts=0;if(!NativeVfxEnabled||!EffectSwitches.AbilitiesOn)return;var parts=SwitchedVfx(NativeVfxScene.Pov(frame));LastPovNativeVfxParts=parts.Count;if(parts.Count==0)return;
   SetFxTime(frame.TimeMs/1000d);var tanH=(float)Math.Tan(frame.Camera.Fov*Math.PI/360);GL.UseProgram(program);GL.Uniform3(eyeLoc,0f,0f,0f);GL.Uniform3(forwardLoc,1f,0f,0f);GL.Uniform3(rightLoc,0f,-1f,0f);GL.Uniform3(upLoc,0f,0f,1f);GL.Uniform1(tanHLoc,tanH);GL.Uniform1(tanVLoc,tanH*height/width);GL.Uniform1(nearLoc,.05f);GL.Uniform1(farLoc,10000f);GL.Uniform1(mShadowsLoc,0);GL.Uniform1(fogLoc,0);GL.Uniform1(iblLoc,0);GL.Uniform1(lightmapsLoc,0);
   GL.Disable(EnableCap.DepthTest);try{DrawNativeVfxParts(parts);}finally{GL.Enable(EnableCap.DepthTest);}
  }
@@ -78,7 +78,7 @@ sealed partial class GpuWorldRenderer
  }
  List<(float[],int[],GpuMaterial,bool)> NativeVfxTraceParts(ReplayFrame frame)
  {
-  var parts=new List<(float[],int[],GpuMaterial,bool)>();if(!NativeVfxEnabled)return parts;var basis=NativeStage.CameraBasis(frame.Camera);var right=Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();
+  var parts=new List<(float[],int[],GpuMaterial,bool)>();if(!NativeVfxEnabled||!EffectSwitches.AbilitiesOn)return parts;var basis=NativeStage.CameraBasis(frame.Camera);var right=Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();
   void Add(NativeVfxScene.Part part,bool pov)
   {
    var source=part.Vertices;var v=new float[source.Length];
@@ -90,7 +90,14 @@ sealed partial class GpuWorldRenderer
    }
    parts.Add((v,part.Indices,NativeVfxMaterial(part),true));
   }
-  foreach(var part in NativeVfxScene.World(frame))Add(part,false);foreach(var part in NativeVfxScene.Pov(frame))Add(part,true);return parts;
+  foreach(var part in SwitchedVfx(NativeVfxScene.World(frame)))Add(part,false);foreach(var part in SwitchedVfx(NativeVfxScene.Pov(frame)))Add(part,true);return parts;
+ }
+ // Abilities strength (EffectSwitches.cs): additive particles scale emission, alpha particles opacity (and emission above 100 %);
+ // opaque lit native meshes are unchanged until the switch turns the family off.
+ static IReadOnlyList<NativeVfxScene.Part> SwitchedVfx(IReadOnlyList<NativeVfxScene.Part> parts)
+ {
+  var s=(float)EffectSwitches.Current.Abilities.Strength;if(s==1f)return parts;
+  return parts.Select(p=>p.Lit?p:p.Additive?p with{Emission=p.Emission*s}:p with{Alpha=Math.Clamp(p.Alpha*Math.Min(s,1f),0f,1f),Emission=p.Emission*Math.Max(s,1f)}).ToArray();
  }
  void DisposeNativeVfx()
  {if(nativeVfxMesh is { } mesh){GL.DeleteVertexArray(mesh.VertexArray);GL.DeleteBuffer(mesh.VertexBuffer);GL.DeleteBuffer(mesh.IndexBuffer);nativeVfxMesh=null;}foreach(var texture in nativeVfxTextures.Values)GL.DeleteTexture(texture);nativeVfxTextures.Clear();}

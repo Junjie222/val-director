@@ -473,7 +473,7 @@ public sealed class NativeStageWindow : Window
   if(replay is null){await ExportAsync();return;}
   var window=CurrentReplayFrame is null?null:replay.SegmentAt(CurrentReplayFrame.TimeMs);
   var windowLabel=window is null?"current window":FormattableString.Invariant($"window {replay.SupportedSegments.ToList().IndexOf(window)+1} ({window.StartMs/1000d:0.0}–{window.EndMs/1000d:0.0} s)");
-  var dialog=new RenderDialog(DialogOwner,cinematicReplay?FormattableString.Invariant($"{shot.Keys[0].TimeMs/1000d:0.000}–{shot.Keys[^1].TimeMs/1000d:0.000} s"):null,shot.Keys[^1].TimeMs-shot.Keys[0].TimeMs,windowLabel,window is null?0:window.EndMs-window.StartMs,GpuViewport is not null,deliveryFormats:false);
+  var dialog=new RenderDialog(DialogOwner,cinematicReplay?FormattableString.Invariant($"{shot.Keys[0].TimeMs/1000d:0.000}–{shot.Keys[^1].TimeMs/1000d:0.000} s"):null,shot.Keys[^1].TimeMs-shot.Keys[0].TimeMs,windowLabel,window is null?0:window.EndMs-window.StartMs,GpuViewport is not null,deliveryFormats:false,passesAvailable:false);
   if(NativePlacement.Offscreen){dialog.WindowStartupLocation=WindowStartupLocation.Manual;dialog.Left=NativePlacement.Left;dialog.Top=NativePlacement.Top;}
   if(dialog.ShowDialog()!=true){UpdateUi();return;}UpdateUi();
   if(dialog.Choice==RenderDialog.Target.Still){await RenderStillAsync();return;}
