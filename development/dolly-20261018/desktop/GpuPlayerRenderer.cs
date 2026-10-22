@@ -27,6 +27,8 @@ sealed partial class GpuWorldRenderer
   // A shot camera begins at the recording POV. Keep a body from enclosing the eye while
   // the camera is inside its capsule; re-evaluate at the same replay time while flying.
   var selected=frame.PovCharacterGuid>0?sampledPlayers:sampledPlayers.Where(p=>!CameraInsidePlayer(p,frame.Camera)).ToArray();
+  // Reyna's Empress Dismiss hides her from enemy viewers (AgentKitStates.VisibleTo).
+  if(selected.Any(p=>p.Effect=="reyna_dismiss_hidden"))selected=selected.Where(p=>AgentKitStates.VisibleTo(p,frame)).ToArray();
   // Offscreen acceptance can isolate a specific corpse from nearby living actors.
   return int.TryParse(Environment.GetEnvironmentVariable("MVM_PLAYERS_ONLY_GUID"),out var only)?selected.Where(p=>p.Guid==only).ToArray():selected;
  }

@@ -16,7 +16,7 @@ TASK = P.parent
 TAG = sys.argv[1]
 OUT = P / f'source-vfx-{TAG}'
 if OUT.exists(): raise SystemExit('output exists')
-ROOTS = [*sorted((P / 'export-agents').glob('agent-meta-*')), *sorted((P / 'export-agents').glob('export-deps-*')), *sorted((P / 'export-agents').glob('iso-deps-*')), *sorted((P / 'export-agents').glob('smk-deps-*')), *sorted((P / 'export-agents').glob('agent-assets-*')), P / 'export-meta-r1']
+ROOTS = [*sorted((P / 'export-agents').glob('agent-meta-*')), *sorted((P / 'export-agents').glob('export-deps-*')), *sorted((P / 'export-agents').glob('iso-deps-*')), *sorted((P / 'export-agents').glob('smk-deps-*')), *sorted((P / 'export-agents').glob('agent-assets-*')), P / 'export-meta-r1', *sorted((P / 'export-agents').glob('rey-deps-*'))]
 ABILITY = TASK / 'studio-polish-pass-20261019' / 'source-abilities' / 'ability-data.json'
 EXPLICIT = [  # character-attached effect containers whose windows come from recorded equipment (not world actors)
     '/Game/Characters/Vampire/S0/Ability_E/FXC_Vampire_E_Escape_Active',
@@ -26,6 +26,36 @@ EXPLICIT = [  # character-attached effect containers whose windows come from rec
     '/Game/Characters/Vampire/S0/VFX/Ability_E/Vampire_E_Hud',
     '/Game/Characters/Vampire/S0/VFX/Ability_E/Vampire_E_1P_birth',
     '/Game/Characters/Vampire/S0/VFX/Ability_E/Vampire_E_Corpse_Orb',
+    # Reyna's remaining kit containers (driven by recorded equipment intervals and recorded soul-orb lifetimes) and their templates
+    '/Game/Characters/Vampire/S0/Ability_E/FXC_Vampire_E_Escape_Active_InvulnOnly',
+    '/Game/Characters/Vampire/S0/Ability_E/FXC_Vampire_X_Escape_Deactivate',
+    '/Game/Characters/Vampire/S0/Ability_E/FXC_Vampire_X_Escape_DeactivateUlt',
+    '/Game/Characters/Vampire/S0/Ability_E/FXC_Vampire_E_Escaped_PoolConsume',
+    '/Game/Characters/Vampire/S0/VFX/Ability_E/Vampire_E_3P_Outro',
+    '/Game/Characters/Vampire/S0/VFX/Ability_E/Vampire_E_3P_Outro_FOE',
+    '/Game/Characters/Vampire/S0/VFX/Ability_E/Vampire_E_3p_Intro',
+    '/Game/Characters/Vampire/S0/VFX/Ability_E/Vampire_E_3p_ChestFlare',
+    '/Game/Characters/Vampire/S0/Ability_X/FXC_Vampire_X_Frenzy_Cast',
+    '/Game/Characters/Vampire/S0/Ability_X/FXC_Vampire_X_Frenzy_WorldPostProcess',
+    '/Game/Characters/Vampire/S0/Ability_X/Buff_Vampire_X_Frenzy',
+    '/Game/Characters/Vampire/S0/VFX/Ability_X/3P_Vampire_X_FX_Inst',
+    '/Game/Characters/Vampire/S0/VFX/Ability_X/3P_Vampire_X_FX_Hair_Inst',
+    '/Game/Characters/Vampire/S0/Ability_Q/FXC_Vampire_Q_Heal_Cast',
+    '/Game/Characters/Vampire/S0/Ability_Q/FXC_Vampire_Q_BloodPoolInUse',
+    '/Game/Characters/Vampire/S0/Ability_Q/FXC_Vampire_Heal_OrbConsumed',
+    '/Game/Characters/Vampire/S0/Ability_Q/FXC_Vampire_HealPoolTimeExpire',
+    '/Game/Characters/Vampire/S0/VFX/Ability_Q/Vampire_Q_Beam',
+    '/Game/Characters/Vampire/S0/VFX/Ability_Q/Vampire_Q_Beam_3P',
+    '/Game/Characters/Vampire/S0/VFX/Ability_Q/Vampire_Q_Beam_3P_FOE',
+    '/Game/Characters/Vampire/S0/VFX/Ability_Q/Vampire_Q_OrbActivate',
+    '/Game/Characters/Vampire/S0/VFX/Ability_Q/Vampire_Q_OrbActivate_3p',
+    '/Game/Characters/Vampire/S0/VFX/Ability_Q/Vampire_Q_OrbActivate_3p_FOE',
+    # enemy-colouring siblings of 3P templates in Reyna containers that declare an alliance/perspective setup function (the selection
+    # itself is blueprint bytecode, not exported)
+    '/Game/Characters/Vampire/S0/VFX/Ability_E/Vampire_E_3p_Intro_FOE',
+    '/Game/Characters/Vampire/S0/VFX/Ability_X/Vampire_X_Intro_FOE',
+    '/Game/Characters/Vampire/S0/VFX/Ability_X/Vampire_X_Intro_B_FOE',
+    '/Game/Characters/Vampire/S0/VFX/Ability_Q/Vampire_Q_Buff_onCharacter_FOE',
     '/Game/Characters/Hunter/S0/Ability_Q/FXC_Hunter_Q_SonarPulse',
     # team variants the sonar ping blueprint swaps in by viewer relation (the CDO holds Enemy_NoHit)
     '/Game/Characters/Hunter/S0/VFX/Materials/ReverseDepthTest_Ally_MI_v2',
@@ -328,6 +358,17 @@ def actor(cls):
                              'enemy': particle(props['EnemyTemplate']) if isinstance(props.get('EnemyTemplate'), dict) else None, 'scale': props.get('Scale'), 'offset': props.get('Offset'), 'rotation': props.get('Rotation'),
                              'stop_on_effect_stop': props.get('StopEmitterOnEffectStop'), 'stop_behavior': props.get('StopEffectBehavior')})
     for x in list(fxc.values()): actor(x)
+    # Gameplay-effect duration (DurationMagnitude.ScalableFloatMagnitude.Value) kept as a scalar
+    dm = ((defaults.get('DurationMagnitude') or {}).get('ScalableFloatMagnitude') or {}).get('Value')
+    if isinstance(dm, (int, float)): scalars['DurationMagnitude'] = dm
+    states = []
+    for n, f in ex.items():
+        d = load(f); props = d.get('Properties', {}) or {}
+        # Ability state components with a timer (TimedStateComponent / ApplyBuffStateComponent): timer and the effect containers they run
+        if 'TimerLength' in props:
+            states.append({'name': n, 'type': d.get('Type'), 'timer': props.get('TimerLength'),
+                           'effects': [pkg_of((((e or {}).get('Effect') or {}).get('EffectType') or {}).get('ObjectPath')) for e in props.get('StateEffects', []) or []],
+                           'buffs': [pkg_of(((b or {}).get('BuffClass') or {}).get('ObjectPath')) for b in props.get('StateBuffs', []) or []]})
     # Blueprint inheritance: the parent class's components (its SCS, recursively), overridden by name where this class carries an
     # inherited-component template (InheritableComponentHandler export); parent defaults under this class's own.
     stem = pkg.rsplit('/', 1)[1]; cls_export = export(pkg, stem + '_C') or {}
@@ -356,6 +397,10 @@ def actor(cls):
     if fxc: actors[pkg]['fxc'] = fxc
     if spawners: actors[pkg]['spawners'] = spawners
     if curve_refs: actors[pkg]['curve_refs'] = curve_refs
+    if states: actors[pkg]['states'] = states
+    # Blueprint functions that pick team/perspective variants of the container's particles (names only; bytecode is not exported)
+    alliance = sorted(n for n in ex if n in ('SetupAllianceParticles', 'SetupParticleAlliance', 'UpdateParticlePerspective', 'UpdateAllyEnemyFresnel'))
+    if alliance: actors[pkg]['alliance'] = alliance
 
 data = json.loads(ABILITY.read_text(encoding='utf-8'))
 recorded = sorted({o['class_path'] for o in data['objects'] if o['class_path'].startswith('/Game/')})
@@ -392,7 +437,8 @@ def fxc_hud(pkg):
                 ap, off, rot, sc = HUD_FIELDS.get(perspective, (None, None, None, None))
                 own.append({'component': name, 'particle': particle(props[key]), 'offset': props.get('ParticleOffset'), 'socket': props.get('AttachSocket'), 'attach_camera': props.get('Attach1PEffectToCamera', key.startswith('HUD')),
                             'key': key, 'perspective': perspective, 'attach_point': props.get(ap) if ap else None, 'emitter_offset': props.get(off) if off else None,
-                            'emitter_rotation': props.get(rot) if rot else None, 'emitter_scale': props.get(sc) if sc else None, 'duration': props.get('ParticleDuration'), 'type': d.get('Type')})
+                            'emitter_rotation': props.get(rot) if rot else None, 'emitter_scale': props.get(sc) if sc else None, 'duration': props.get('ParticleDuration'), 'type': d.get('Type'),
+                            'start_active': props.get('StartActive', True), 'cosmetic_mesh': props.get('AttachToCosmeticMesh', False)})
     parent = (actors.get(pkg) or {}).get('parent')
     inherited = []
     if parent and parent in actors and parent.rsplit('/', 1)[1].startswith('FXC_'):

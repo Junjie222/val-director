@@ -333,6 +333,15 @@ sealed class RecordedPlayers
   Vector3D Turn(NVector3 v)=>new(c*v.X-s*v.Y,s*v.X+c*v.Y,v.Z);var o=Native(NVector3.Transform(NVector3.Zero,g),100);
   return(new(root.X+c*o.X-s*o.Y,root.Y+s*o.X+c*o.Y,z+o.Z),Turn(Native(NVector3.TransformNormal(NVector3.UnitX,g),1)),Turn(Native(NVector3.TransformNormal(NVector3.UnitY,g),1)),Turn(Native(NVector3.TransformNormal(NVector3.UnitZ,g),1)));
  }
+ // A living player's drawn bone as a UE-space frame (rows: the bone's UE X, Y, Z axes, then its origin in cm): BoneFrameAt through the
+ // glTF/UE bone-local swap (X, Z, Y) and the native->UE Y flip. Effect containers name bones case-insensitively (FXC "root" = Root); the
+ // pose is the inferred Core-graph locomotion pose, not the agent's native ability montages. Null without a living body.
+ internal Matrix3D? BoneFrameUe(int player,long time,string bone)
+ {
+  if(player<0||player>=match.Players.Count||AnimationAt(player,time) is not {IsDead:false}||!rigs.TryGetValue(match.Players[player].AgentCodename,out var rig)||rig.Names.FirstOrDefault(n=>n.Equals(bone,StringComparison.OrdinalIgnoreCase)) is not { } name||BoneFrameAt(player,time,name) is not { } f)return null;
+  static Vector3D U(Vector3D v){if(v.LengthSquared>1e-12)v.Normalize();return new(v.X,-v.Y,v.Z);}var x=U(f.X);var y=U(f.Z);var z=U(f.Y);
+  return new Matrix3D(x.X,x.Y,x.Z,0,y.X,y.Y,y.Z,0,z.X,z.Y,z.Z,0,f.Origin.X,-f.Origin.Y,f.Origin.Z,1);
+ }
  (Part[] Parts,Matrix4x4 Socket) Pose(Rig rig,AnimationState state)
  {
   var weapon=state.Weapon;var key=PoseKey(state);if(rig.Cache.TryGetValue(key,out var cached))return cached;

@@ -34,13 +34,18 @@ internal sealed partial class NativeVfx
  // Perspective: HUD (camera-attached), 1P/3P (character-attached at AttachPoint with the perspective's emitter offset/rotation/scale),
  // team-enemy/team-ally (Comp_FXC_SpawnParticle_Team at the effect location) or component (a ParticleSystemComponent template).
  // Duration: the HUD component's ParticleDuration (seconds), when set.
- internal sealed record Hud(string Component,string Particle,Vector3D Offset,string? Socket,bool Camera,string? Perspective=null,string? Key=null,string? AttachPoint=null,Vector3D EmitterOffset=default,Vector3D EmitterRotation=default,Vector3D? EmitterScale=null,double? Duration=null);
+ // StartActive false = started later by the container's script; CosmeticMesh: AttachToCosmeticMesh.
+ internal sealed record Hud(string Component,string Particle,Vector3D Offset,string? Socket,bool Camera,string? Perspective=null,string? Key=null,string? AttachPoint=null,Vector3D EmitterOffset=default,Vector3D EmitterRotation=default,Vector3D? EmitterScale=null,double? Duration=null,bool StartActive=true,bool CosmeticMesh=false);
  // Recorded effect-container RPCs (bundle recorded-effects.json, staged from the corrected parser export): Path is recorded where
  // Basis is "recorded", otherwise inferred (Basis says how). Times are replay milliseconds; LocationUe/YawDeg only for at-location effects.
  internal sealed record RecordedEffect(long TimeMs,int CharacterGuid,int Player,string Kind,int? EffectId,string? Path,string Basis,long? StopMs,double? TimedStateDuration,double? BuffDuration,int? Context,Point3D? LocationUe,double YawDeg);
  // Flags: the class default object's boolean properties (parents merged under the class's own), e.g. TeleportingToArena.
  internal sealed record Actor(string Path,Component[] Components,IReadOnlyDictionary<string,double> Scalars,JsonElement Curves,Hud[] HudParticles,IReadOnlyDictionary<string,string> Templates,IReadOnlyDictionary<string,bool>? Flags=null,IReadOnlyDictionary<string,string>? Fxc=null,Spawner[]? Spawners=null,IReadOnlyDictionary<string,(double T,double V)[]>? CurveRefs=null)
- {internal OtherComponent[] Other {get;init;}=[];}
+ // States: ability state components with a timer (TimedStateComponent/ApplyBuffStateComponent), their TimerLength and the effect
+ // containers they run. Alliance: blueprint functions that pick team/perspective variants of the container's particles (names only;
+ // the bytecode is not exported).
+ {internal OtherComponent[] Other {get;init;}=[];internal State[] States {get;init;}=[];internal string[] Alliance {get;init;}=[];}
+ internal sealed record State(string Name,double Timer,string[] Effects);
  // A blueprint component the app does not draw (audio, montage, death camera, state/visibility FXC components; bundle g6+): its class and
  // the asset names its properties reference.
  internal sealed record OtherComponent(string Name,string Type,string[] Assets);
@@ -94,9 +99,11 @@ internal sealed partial class NativeVfx
     // LOD enabled with RequiredModule bEnabled false). MVM_VFX_REQUIRED_GATE=1 restores the earlier RequiredModule gate.
     var index=i++;var required=Props(Field(e,"required"));if(Field(e,"enabled").ValueKind==JsonValueKind.False||RequiredGate&&!Bool(required,"bEnabled",true)){disabled++;continue;}
     var td=Field(e,"typedata");var tdType=Text(td,"type");
-    var kind=tdType is null||tdType=="ParticleModuleTypeDataGpu"?"sprite":tdType=="ParticleModuleTypeDataMesh"?"mesh":tdType=="ParticleModuleTypeDataRibbon"?"ribbon":"unsupported";
-    var mesh=kind=="mesh"&&Field(Props(td),"Mesh") is {ValueKind:JsonValueKind.Object} meshRef?Package(Text(meshRef,"ObjectPath")):null;if(kind=="mesh"&&(mesh is null||!meshFiles.ContainsKey(mesh)))kind="unsupported";
     var modules=Field(e,"modules").ValueKind==JsonValueKind.Array?e.GetProperty("modules").EnumerateArray().Where(m=>Bool(Props(m),"bEnabled",true)).ToArray():[];
+    // Beam2 without an enabled noise module is a straight strip between its source and target (drawn only when the caller supplies the
+    // target its blueprint sets); noisy beams stay unsupported.
+    var kind=tdType is null||tdType=="ParticleModuleTypeDataGpu"?"sprite":tdType=="ParticleModuleTypeDataMesh"?"mesh":tdType=="ParticleModuleTypeDataRibbon"?"ribbon":tdType=="ParticleModuleTypeDataBeam2"&&!modules.Any(m=>ModuleKind(m)=="ParticleModuleBeamNoise")?"beam":"unsupported";
+    var mesh=kind=="mesh"&&Field(Props(td),"Mesh") is {ValueKind:JsonValueKind.Object} meshRef?Package(Text(meshRef,"ObjectPath")):null;if(kind=="mesh"&&(mesh is null||!meshFiles.ContainsKey(mesh)))kind="unsupported";
     var lifetimes=modules.Where(m=>ModuleKind(m)=="ParticleModuleLifetime").Select(m=>Max(Props(m),"Lifetime")).ToArray();var maxLife=lifetimes.Length==0?0:lifetimes.Max();
     var material=Package(Text(Field(required,"Material"),"ObjectPath"))??Text(e,"material");
     var dynamicNames=modules.Where(m=>Text(m,"type") is "ParticleModuleParameterDynamic" or "ParticleModuleParameterDynamic_Seeded").Select(m=>Field(Props(m),"DynamicParams")).Where(a=>a.ValueKind==JsonValueKind.Array).Select(a=>a.EnumerateArray().Select(x=>Text(x,"ParamName")??"").ToArray()).FirstOrDefault();
@@ -118,14 +125,15 @@ internal sealed partial class NativeVfx
    }
    var scalars=new Dictionary<string,double>(StringComparer.Ordinal);if(Field(a.Value,"scalars").ValueKind==JsonValueKind.Object)foreach(var s in a.Value.GetProperty("scalars").EnumerateObject())if(s.Value.ValueKind==JsonValueKind.Number)scalars[s.Name]=s.Value.GetDouble();
    var hud=Field(a.Value,"hud").ValueKind==JsonValueKind.Array?a.Value.GetProperty("hud").EnumerateArray().Where(h=>Text(h,"particle") is not null).Select(h=>new Hud(Text(h,"component")??"",Text(h,"particle")!,Vec(Field(h,"offset")),Text(h,"socket"),Bool(h,"attach_camera"),
-    Text(h,"perspective"),Text(h,"key"),Text(h,"attach_point"),Vec(Field(h,"emitter_offset")),Rot(Field(h,"emitter_rotation")),Field(h,"emitter_scale").ValueKind==JsonValueKind.Object?Vec(Field(h,"emitter_scale"),1,1,1):null,Field(h,"duration").ValueKind==JsonValueKind.Number?h.GetProperty("duration").GetDouble():null)).ToArray():[];
+    Text(h,"perspective"),Text(h,"key"),Text(h,"attach_point"),Vec(Field(h,"emitter_offset")),Rot(Field(h,"emitter_rotation")),Field(h,"emitter_scale").ValueKind==JsonValueKind.Object?Vec(Field(h,"emitter_scale"),1,1,1):null,Field(h,"duration").ValueKind==JsonValueKind.Number?h.GetProperty("duration").GetDouble():null,Bool(h,"start_active",true),Bool(h,"cosmetic_mesh"))).ToArray():[];
    var templates=new Dictionary<string,string>(StringComparer.Ordinal);if(Field(a.Value,"templates").ValueKind==JsonValueKind.Object)foreach(var x in a.Value.GetProperty("templates").EnumerateObject())if(x.Value.ValueKind==JsonValueKind.String)templates[x.Name]=x.Value.GetString()!;
    var flags=new Dictionary<string,bool>(StringComparer.Ordinal);if(Field(a.Value,"flags").ValueKind==JsonValueKind.Object)foreach(var x in a.Value.GetProperty("flags").EnumerateObject())if(x.Value.ValueKind is JsonValueKind.True or JsonValueKind.False)flags[x.Name]=x.Value.GetBoolean();
    var other=Field(a.Value,"other_components").ValueKind==JsonValueKind.Array?a.Value.GetProperty("other_components").EnumerateArray().Select(o=>new OtherComponent(Text(o,"name")??"",Text(o,"type")??"",Field(o,"assets").ValueKind==JsonValueKind.Array?o.GetProperty("assets").EnumerateArray().Select(x=>x.GetString()??"").ToArray():[])).ToArray():[];
+   var states=Field(a.Value,"states").ValueKind==JsonValueKind.Array?a.Value.GetProperty("states").EnumerateArray().Select(x=>new State(Text(x,"name")??"",Num(x,"timer"),Field(x,"effects").ValueKind==JsonValueKind.Array?x.GetProperty("effects").EnumerateArray().Where(v=>v.ValueKind==JsonValueKind.String).Select(v=>v.GetString()!).ToArray():[])).ToArray():[];
    var fxc=new Dictionary<string,string>(StringComparer.Ordinal);if(Field(a.Value,"fxc").ValueKind==JsonValueKind.Object)foreach(var x in a.Value.GetProperty("fxc").EnumerateObject())if(x.Value.ValueKind==JsonValueKind.String)fxc[x.Name]=x.Value.GetString()!;
    var spawners=Field(a.Value,"spawners").ValueKind==JsonValueKind.Array?a.Value.GetProperty("spawners").EnumerateArray().Select(x=>new Spawner(Text(x,"component")??"",Text(x,"ally"),Text(x,"enemy"),Vec(Field(x,"scale"),1,1,1),Bool(x,"stop_on_effect_stop"),Text(x,"stop_behavior"))).ToArray():[];
    var curveRefs=new Dictionary<string,(double T,double V)[]>(StringComparer.Ordinal);if(Field(a.Value,"curve_refs").ValueKind==JsonValueKind.Object)foreach(var x in a.Value.GetProperty("curve_refs").EnumerateObject())if(Field(x.Value,"keys").ValueKind==JsonValueKind.Array)curveRefs[x.Name]=x.Value.GetProperty("keys").EnumerateArray().Select(k=>(Num(k,"time"),Num(k,"value"))).OrderBy(k=>k.Item1).ToArray();
-   actors[a.Name]=new(a.Name,[..comps],scalars,Field(a.Value,"curves"),hud,templates,flags,fxc,spawners,curveRefs){Other=other};
+   actors[a.Name]=new(a.Name,[..comps],scalars,Field(a.Value,"curves"),hud,templates,flags,fxc,spawners,curveRefs){Other=other,States=states,Alliance=Field(a.Value,"alliance").ValueKind==JsonValueKind.Array?a.Value.GetProperty("alliance").EnumerateArray().Where(v=>v.ValueKind==JsonValueKind.String).Select(v=>v.GetString()!).ToArray():[]};
   }
   if(Field(root,"skeleton_sockets").ValueKind==JsonValueKind.Object)foreach(var k in root.GetProperty("skeleton_sockets").EnumerateObject())
   {var map=new Dictionary<string,SkeletonSocket>(StringComparer.Ordinal);foreach(var x in k.Value.EnumerateObject())if(Text(x.Value,"bone") is { } bone)map[x.Name]=new(bone,Vec(Field(x.Value,"location")),Rot(Field(x.Value,"rotation")),Vec(Field(x.Value,"scale"),1,1,1));skeletonSockets[k.Name]=map;}
@@ -206,10 +214,14 @@ internal sealed partial class NativeVfx
  internal ScreenBuffParameters? ScreenBuff(string? material)
  {
   if(material is null)return null;if(screenBuffs.TryGetValue(material,out var cached))return cached;ScreenBuffParameters? result=null;
-  if(materials.TryGetValue(material,out var m)&&Field(m,"chain").ValueKind==JsonValueKind.Array&&m.GetProperty("chain").EnumerateArray().Any(c=>Text(c,"path")?.EndsWith("ScreenBuff",StringComparison.Ordinal)==true)&&TexturePath(m,"TextureA") is { } a)
+  // Vampire_Q_Hud_TarGlide (the Devour/soul-orb HUD tar sprite) shares the scrolling TextureA power/multiply and Color/ColorB inputs;
+  // its TextureB is T_Mask_Ramp_TopDown_Clamped, read here as the alpha ramp (no flow map). That role, and leaving its TextureC
+  // (Vampire_FX x1800) unused, are inferred: the graph is not exported. Without this the generic sprite path drew it as a flat dark card.
+  bool Parent(JsonElement x,string suffix)=>Field(x,"chain").ValueKind==JsonValueKind.Array&&x.GetProperty("chain").EnumerateArray().Any(c=>Text(c,"path")?.EndsWith(suffix,StringComparison.Ordinal)==true);
+  if(materials.TryGetValue(material,out var m)&&(Parent(m,"ScreenBuff")||Parent(m,"/Vampire_Q_Hud_TarGlide"))&&TexturePath(m,"TextureA") is { } a)
   {
-   double S(string n,double f)=>Scalar(m,n)??f;
-   result=new(a,TexturePath(m,"TextureB"),TexturePath(m,"Gradient"),TexturePath(m,"AlphaGradient_Global")??TexturePath(m,"Gradient"),Color(m,"Color",out _)??new(.1,0,.1),Color(m,"ColorB",out _)??new(0,0,0),
+   double S(string n,double f)=>Scalar(m,n)??f;var tar=!Parent(m,"ScreenBuff");
+   result=new(a,tar?null:TexturePath(m,"TextureB"),TexturePath(m,"Gradient"),tar?TexturePath(m,"TextureB"):TexturePath(m,"AlphaGradient_Global")??TexturePath(m,"Gradient"),Color(m,"Color",out _)??new(.1,0,.1),Color(m,"ColorB",out _)??new(0,0,0),
     S("TextureAPwr",1),S("TextureAMultiply",1),S("AlphaDissolve_Add",0),S("GradientMultiplyColor",1),S("GradientMultiplyColor_B",1),[S("TextureAUtile",1),S("TextureAVtile",1)],[S("TextureAUScoll",0),S("TextureAVScoll",0)],[S("TextureBUtile",1),S("TextureBVtile",1)],S("TextureBVScoll",0),S("TextureBMultiplyU",0));
   }
   screenBuffs[material]=result;return result;
@@ -218,6 +230,40 @@ internal sealed partial class NativeVfx
  internal string? TextureParam(JsonElement material,string name){var t=Field(Field(material,"texture_params"),name);return Text(t,"file") is { } f?Path.Combine(directory,f):null;}
  // A parent-graph texture the parameters do not name (CUE4Parse ReferencedTextures), matched by asset name.
  internal string? ReferencedTexture(JsonElement material,string assetName){var t=Field(Field(material,"textures"),"__referenced__"+assetName);return Text(t,"file") is { } f?Path.Combine(directory,f):null;}
+ // The Devour/soul-orb HUD tar sprite material (parent Vampire_Q_Hud_TarGlide).
+ internal bool IsHudTarGlide(string? material)=>material is not null&&materials.TryGetValue(material,out var m)&&Field(m,"chain").ValueKind==JsonValueKind.Array&&m.GetProperty("chain").EnumerateArray().Any(c=>Text(c,"path")?.EndsWith("/Vampire_Q_Hud_TarGlide",StringComparison.Ordinal)==true);
+ // Reyna's stamp-scroll meshes: the Dismiss HUD trails (parents Vampire_E_Trail / Vampire_E_Trail_B, dynamic AlphaScrollV) and the
+ // Dismiss/Empress intro swirls (Vampire_X_Swirl / Vampire_C_Swirl, dynamic AlphaScrollU). Opacity = the TextureA and TextureB masks
+ // (tile, offset, scroll, power, multiply) x the TextureC stamp (power/multiply *_Alpha when the instance sets them, else the colour
+ // ones), the stamp shifted along V or U by the particle's AlphaScroll dynamic parameter (dynamic slot 0 in every bundled emitter that
+ // uses these materials) and clamped; emission = Color + ColorB x TextureC^Pwr x Multiply, x particle colour. Every value is native;
+ // how the graphs combine them is inferred (the swirl graph is assumed to share the trail's structure from its identical parameter
+ // names), and the stamp's alpha comes from its red channel when the texture has no alpha. Tex arrays: tile U/V, offset U/V, scroll
+ // U/V (C: alpha power/multiply), power, multiply.
+ // Tar (parent Vampire_C_Eye_TarGlide_Radial: the soul orb's, the activated orb's and Leer's dark tar meshes) has the same parameter set
+ // and is read with the same structure (inferred): its stamp scrolls with time by TextureCUScoll/VScoll (CScroll) instead of a dynamic
+ // parameter and wraps, and its TextureB (T_Mask_Ramp_TopDown_Clamped / T_Mask_Gradient_Falloff) is sampled clamped. On the radial
+ // mesh it is drawn on (Vampire_EyeTopCylinder: U = angle, V = radius) the ramp is the tar's soft round edge. Before, the generic
+ // surface took the white TextureA and drew these discs opaque. MVM_REYNA_TAR_OFF=1 restores the generic surface.
+ internal sealed record TrailParameters(string A,string B,string C,bool CAlphaFromRed,double[] ATex,double[] BTex,double[] CTex,Vector3D Color,Vector3D ColorB,bool ScrollU=false,bool Tar=false,double[]? CScroll=null);
+ readonly Dictionary<string,TrailParameters?> trails=new(StringComparer.Ordinal);
+ internal static bool TarEnabled=>Environment.GetEnvironmentVariable("MVM_REYNA_TAR_OFF")!="1";
+ internal TrailParameters? Trail(string? material)
+ {
+  if(material is null)return null;var tarOn=TarEnabled;var key=(tarOn?"":"-")+material;if(trails.TryGetValue(key,out var cached))return cached;TrailParameters? result=null;
+  bool Parent(JsonElement x,string suffix)=>Field(x,"chain").ValueKind==JsonValueKind.Array&&x.GetProperty("chain").EnumerateArray().Any(c=>Text(c,"path")?.EndsWith(suffix,StringComparison.Ordinal)==true);
+  if(materials.TryGetValue(material,out var m)&&(tarOn&&Parent(m,"/Vampire_C_Eye_TarGlide_Radial")||Parent(m,"/Vampire_E_Trail")||Parent(m,"/Vampire_E_Trail_B")||Parent(m,"/Vampire_X_Swirl")||Parent(m,"/Vampire_C_Swirl"))
+   &&TexturePath(m,"TextureA") is { } a&&TexturePath(m,"TextureB") is { } b&&TexturePath(m,"TextureC") is { } c)
+  {
+   double S(string n,double f)=>Scalar(m,n)??f;double[] Tex(string x)=>[S($"Texture{x}Utile",1),S($"Texture{x}Vtile",1),S($"Texture{x}UOffset",0),S($"Texture{x}VOffset",0),S($"Texture{x}UScoll",0),S($"Texture{x}VScoll",0),S($"Texture{x}Pwr",1),S($"Texture{x}Multiply",1)];
+   var ct=Tex("C");ct[4]=Scalar(m,"TextureCPwr_Alpha")??ct[6];ct[5]=Scalar(m,"TextureCMultiply_Alpha")??ct[7];var swirl=m.GetProperty("chain").EnumerateArray().Any(x=>Text(x,"path")?.EndsWith("_Swirl",StringComparison.Ordinal)==true);
+   bool opaque;try{using var stream=File.OpenRead(c);var bmp=new FormatConvertedBitmap(BitmapDecoder.Create(stream,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad).Frames[0],PixelFormats.Bgra32,null,0);var px=new byte[bmp.PixelWidth*bmp.PixelHeight*4];bmp.CopyPixels(px,bmp.PixelWidth*4,0);opaque=true;for(var i=3;i<px.Length;i+=4)if(px[i]<250){opaque=false;break;}}
+   catch(Exception x) when(x is IOException or NotSupportedException or InvalidOperationException or FileFormatException){opaque=false;}
+   var tar=Parent(m,"/Vampire_C_Eye_TarGlide_Radial");
+   result=new(a,b,c,opaque,Tex("A"),Tex("B"),ct,Color(m,"Color",out _)??new(0,0,0),Color(m,"ColorB",out _)??new(0,0,0),swirl,tar,tar?[S("TextureCUScoll",0),S("TextureCVScoll",0)]:null);
+  }
+  trails[key]=result;return result;
+ }
  internal string? TexturePath(JsonElement material,string name){var t=Field(Field(material,"textures"),name);return Text(t,"file") is { } f?Path.Combine(directory,f):null;}
  static double Max(JsonElement p,string name)
  {var d=Field(p,name);var t=Field(d,"Table");var v=Field(t,"Values");if(v.ValueKind==JsonValueKind.Array&&v.GetArrayLength()>0)return v.EnumerateArray().Max(x=>x.GetDouble());return Num(d,"MaxValue",Num(d,"Constant",0));}
@@ -299,7 +345,7 @@ internal sealed partial class NativeVfx
   var output=new List<Particle>();if(age<0)return output;
   foreach(var e in system.Emitters)
   {
-   if(e.Kind=="unsupported")continue;var surface=e.Kind is "sprite" or "ribbon"?SpriteSurfaceFor(e.Material):SurfaceFor(e.Material);var t=age-e.Delay;if(t<0)continue;var lookback=e.MaxLife>0?e.MaxLife:double.PositiveInfinity;var count=0;
+   if(e.Kind=="unsupported")continue;var surface=e.Kind is "sprite" or "ribbon" or "beam"?SpriteSurfaceFor(e.Material):SurfaceFor(e.Material);var first=output.Count;var t=age-e.Delay;if(t<0)continue;var lookback=e.MaxLife>0?e.MaxLife:double.PositiveInfinity;var count=0;
    var once=double.IsPositiveInfinity(e.Duration);var period=once?double.PositiveInfinity:e.DelayFirstLoopOnly||e.Delay<=0?e.Duration:e.Duration+e.Delay;
    var lastLoop=once?0:(int)Math.Floor(t/period);if(e.Loops>0)lastLoop=Math.Min(lastLoop,e.Loops-1);
    var completeAt=!once&&e.Loops>0?e.Delay+e.Loops*period-(e.DelayFirstLoopOnly||e.Delay<=0?0:e.Delay):double.PositiveInfinity;_=completeAt;
@@ -315,6 +361,8 @@ internal sealed partial class NativeVfx
     var loopStart=once?0:loop*period;var within=Math.Min(t-loopStart,e.Duration);if(within<0)continue;var spawnEnd=Math.Min(within,stopAge-e.Delay-loopStart);if(spawnEnd<0)continue;
     foreach(var (id,birth) in Births(e,seed,loop,loopStart,spawnEnd,double.IsInfinity(lookback)?double.PositiveInfinity:lookback+(within-spawnEnd),maxPerEmitter,rate))Add(id,birth,loopStart);
    }
+   // Beam2 MaxBeamCount: a new beam spawns only while fewer are live, so the earliest-born live beams are the ones that exist.
+   if(e.Kind=="beam"){var max=Math.Max(1,(int)Num(Props(e.TypeData),"MaxBeamCount",1));var live=output.GetRange(first,output.Count-first).OrderByDescending(p=>p.Age).ThenBy(p=>p.Id).Take(max).ToList();output.RemoveRange(first,output.Count-first);output.AddRange(live);}
   }
   return output;
  }
@@ -448,8 +496,8 @@ internal sealed partial class NativeVfx
   var required=e.Required;var columns=Math.Max(1,(int)Num(required,"SubImages_Horizontal",1));var rows=Math.Max(1,(int)Num(required,"SubImages_Vertical",1));var interp=Text(required,"InterpolationMethod")??"PSUVIM_None";
   // Material-side flipbooks (Rows/Columns material scalars, no Cascade sub-images): the frame follows the particle's AnimPhase dynamic
   // parameter (phase x frames, row-major) - inferred from the parameter names, the material graph is not exported.
-  if(columns*rows==1&&surface is {FlipColumns:>1,FlipRows:>0}&&dynamic?.FirstOrDefault(x=>x.Item1=="AnimPhase") is ("AnimPhase",var phase))
-  {columns=surface.FlipColumns;rows=surface.FlipRows;var fi=Math.Clamp((int)Math.Floor(Math.Clamp(phase,0,.9999)*columns*rows),0,columns*rows-1);return new(e,surface,position,drift,velocityNow,size,cr,cg,cb,Math.Max(0,ca),(rot+rotRate*age)*2*Math.PI,columns,rows,fi,fi,0,meshRot+meshRate*age,Text(required,"ScreenAlignment")??"PSA_Square",axisLock,camOffset,pivotU,pivotV,age,infinite?double.PositiveInfinity:life,id,dynamic?.ToArray());}
+  if(columns*rows==1&&surface is {FlipColumns:>1,FlipRows:>0}&&namedDynamic?.FirstOrDefault(x=>x.Item1=="AnimPhase") is ("AnimPhase",var phase))
+  {columns=surface.FlipColumns;rows=surface.FlipRows;var fi=Math.Clamp((int)Math.Floor(Math.Clamp(phase,0,.9999)*columns*rows),0,columns*rows-1);return new(e,surface,position,drift,velocityNow,size,cr,cg,cb,Math.Max(0,ca),(rot+rotRate*age)*2*Math.PI,columns,rows,fi,fi,0,meshRot+meshRate*age,Text(required,"ScreenAlignment")??"PSA_Square",axisLock,camOffset,pivotU,pivotV,age,infinite?double.PositiveInfinity:life,id,namedDynamic?.ToArray(),dynamic,team);}
   var images=columns*rows;if(movieFps>0)sub=age*movieFps%images;else if(interp.EndsWith("PSUVIM_Random",StringComparison.Ordinal)||interp.EndsWith("PSUVIM_Random_Blend",StringComparison.Ordinal))sub=Math.Floor(R(29)*images);else if(sub<0)sub=interp.EndsWith("PSUVIM_None",StringComparison.Ordinal)?-1:rel*images;
   if(sub<0){sub=0;if(images>1&&interp.EndsWith("PSUVIM_None",StringComparison.Ordinal)){columns=rows=1;images=1;}}
   var frame=Math.Clamp((int)Math.Floor(sub),0,images-1);var blend=interp.Contains("Blend",StringComparison.Ordinal)&&!interp.Contains("Random",StringComparison.Ordinal);var next=blend?Math.Min(frame+1,images-1):frame;var fb=blend?Math.Clamp(sub-Math.Floor(sub),0,1):0;
@@ -534,10 +582,17 @@ internal sealed partial class NativeVfx
  // Materials without texture inputs drawn on meshes whose COLOR_0 alpha is an authored fade (inferred role, listed): Iso's return-marker
  // light pillar (additive, SEQ_X_MarkerLightPillar_SM: alpha 255 at the base, 0 at the top) fades along its height.
  static readonly string[] VertexAlphaRoles=["/SEQ_X_LightPillar_MAT"];
+ // Parents whose bright emissive colour is not their first Color vector (that one is the dark base): Reyna's Devour beam
+ // (Vampire_Q_Beam_B: Color dark violet, ColorB the bright tendril) and the Empress eye trail (Vampire_EyeTrail: colorA, colorB). The
+ // role is inferred from the values and names; the graphs are not exported.
+ static readonly (string Parent,string Vector)[] TintRoles=[("/Vampire_Q_Beam_B","ColorB"),("/Vampire_EyeTrail","colorB")];
  internal Surface? SurfaceFor(string? material)
  {
-  if(material is null)return null;if(surfaces.TryGetValue(material,out var cached))return cached;Surface? surface=null;
-  if(materials.TryGetValue(material,out var m))
+  if(material is null)return null;var fullMask=Environment.GetEnvironmentVariable("MVM_VFX_FULL_MASK_OFF")!="1";var cacheKey=fullMask?material:material+"|mask-at-colour-size";
+  if(surfaces.TryGetValue(cacheKey,out var cached))return cached;Surface? surface=null;
+  // BLEND_ColoredTransmittanceOnly (only Reyna's Vampire_C_FakeLighting cards) multiplies the scene by a transmittance colour; the
+  // renderer has no modulate blend, so these parts are not drawn rather than drawn as bright cards.
+  if(materials.TryGetValue(material,out var m)&&Text(m,"blend")?.EndsWith("BLEND_ColoredTransmittanceOnly",StringComparison.Ordinal)!=true)
   {
    var blend=Text(m,"blend")??"EBlendMode::BLEND_Translucent";var shading=Text(m,"shading")??"";var unlit=shading.EndsWith("MSM_Unlit",StringComparison.Ordinal);var opaqueBlend=blend.EndsWith("BLEND_Opaque",StringComparison.Ordinal);
    var textures=Field(m,"textures");var all=textures.ValueKind==JsonValueKind.Object?textures.EnumerateObject().Where(t=>Text(t.Value,"file") is not null).ToList():[];
@@ -558,6 +613,8 @@ internal sealed partial class NativeVfx
    // An all-zero TeamColor vector is the placeholder the team-colour particle module overwrites at runtime by viewer relation (not
    // recorded): it is not taken as the tint.
    Vector3D tint=new(1,1,1);var vectors=Field(m,"vectors");if(vectors.ValueKind==JsonValueKind.Object)foreach(var v in vectors.EnumerateObject())if((v.Name.Contains("Color",StringComparison.OrdinalIgnoreCase)||v.Name.Contains("Tint",StringComparison.OrdinalIgnoreCase))&&!(v.Name=="TeamColor"&&Num(v.Value,"R")==0&&Num(v.Value,"G")==0&&Num(v.Value,"B")==0)){tint=new(Num(v.Value,"R",1),Num(v.Value,"G",1),Num(v.Value,"B",1));break;}
+   foreach(var (parent,vector) in TintRoles)if(Field(m,"chain").ValueKind==JsonValueKind.Array&&m.GetProperty("chain").EnumerateArray().Any(c=>Text(c,"path")?.EndsWith(parent,StringComparison.Ordinal)==true)&&Field(vectors,vector) is {ValueKind:JsonValueKind.Object} role)
+    tint=new(Num(role,"R",1),Num(role,"G",1),Num(role,"B",1));
    var emissive=Scalar(m,"Emissive Mult","EmissiveMult","Emissive","Emissive Brightness","EmissiveBrightness","Emissive Intensity","EmissiveIntensity","Brightness","Intensity","Glow","Glow Intensity","Mult","ColorMultiplier")??1;var opacity=Scalar(m,"Opacity","OpacityMult","Opacity Mult")??1;
    (int W,int H,byte[] Px) Decode(string file)
    {
@@ -574,6 +631,11 @@ internal sealed partial class NativeVfx
     if(!opaqueBlend&&!ownAlphaWins&&alpha is { } at&&Text(at.Value,"file") is { } alphaFile)
     {
      var (aw,ah,apx)=Decode(alphaFile);key+="+"+alphaFile+(polar?"+polar":"");
+     // An opacity mask finer than the colour texture (the generic parents' 8x8 white Emissive_Base under an Alpha_Base lightning, wind,
+     // ray or gas mask; --verify-native-vfx lists them) is composed at the mask's resolution, the colour resampled bilinearly. Composing at the
+     // colour's size kept 64 point samples of the mask: Sova's shock-dart ElectricTrail lightning became a soft band. Every agent's
+     // materials with such a mask change (25 in rey4). MVM_VFX_FULL_MASK_OFF=1 restores the old size.
+     if(fullMask&&!polar&&(long)aw*ah>(long)w*h){px=Resample(px,w,h,aw,ah);w=aw;h=ah;key+="+full";}
      // Alpha_PolarCoord samples the alpha input at (angle, radius) about the UV centre: a radial gradient becomes a ring.
      if(polar&&(w<64||h<64)){w=h=128;px=new byte[w*h*4];for(var i=0;i<px.Length;i++)px[i]=255;}
      for(var y=0;y<h;y++)for(var x=0;x<w;x++)
@@ -585,6 +647,13 @@ internal sealed partial class NativeVfx
     }
     // Greyscale masks with an opaque alpha channel drive translucent opacity from luminance (the usual particle-mask wiring).
     else if(opaqueAlpha&&!opaqueBlend)for(var i=0;i<px.Length;i+=4)px[i+3]=Math.Max(px[i],Math.Max(px[i+1],px[i+2]));
+    // Reyna's wisp smoke parents (Vampire_Wisp_Smoke / _B) shape their noise texture with a sphere mask of their native Radius about the
+    // sprite centre; a linear falloff to that radius is applied (the mask's hardness/density wiring is inferred, not reproduced).
+    if(!opaqueBlend&&Scalar(m,"Radius") is { } smokeRadius&&Field(m,"chain").ValueKind==JsonValueKind.Array&&m.GetProperty("chain").EnumerateArray().Any(x=>Text(x,"path") is { } q&&(q.EndsWith("/Vampire_Wisp_Smoke",StringComparison.Ordinal)||q.EndsWith("/Vampire_Wisp_Smoke_B",StringComparison.Ordinal))))
+    {
+     key+="+sphere:"+smokeRadius.ToString(CultureInfo.InvariantCulture);
+     for(var y=0;y<h;y++)for(var x=0;x<w;x++){var dx=(x+.5)/w-.5;var dy=(y+.5)/h-.5;var f=Math.Clamp(1-Math.Sqrt(dx*dx+dy*dy)/Math.Max(.01,smokeRadius),0,1);var i=(y*w+x)*4+3;px[i]=(byte)Math.Round(px[i]*f);}
+    }
     surface=new(key,material,blend,shading,w,h,px,emissive,opacity,tint,opaqueAlpha,c.Name);
    }
    else if(Scalar(m,"Radius") is { } radius&&!opaqueBlend)
@@ -601,6 +670,21 @@ internal sealed partial class NativeVfx
    var alphaRole=Field(m,"chain").ValueKind==JsonValueKind.Array&&m.GetProperty("chain").EnumerateArray().Any(c=>VertexAlphaRoles.Any(r=>Text(c,"path")?.EndsWith(r,StringComparison.Ordinal)==true));
    if(surface is not null)surface=surface with{VertexColor=Switch("StaticMeshColor_aToggle",false),VertexAlpha=Switch("StaticMeshAlpha_aToggle",false)||alphaRole,Fades=Scalar(m,"FadeIn") is not null&&Scalar(m,"FadeOut") is not null,FlipColumns=flipbookColumns,FlipRows=flipbookRows};
   }
-  surfaces[material]=surface;return surface;
+  surfaces[cacheKey]=surface;return surface;
+ }
+ // Bilinear resample of a BGRA image (texel centres, clamped at the edges).
+ static byte[] Resample(byte[] px,int w,int h,int nw,int nh)
+ {
+  var o=new byte[nw*nh*4];
+  for(var y=0;y<nh;y++)
+  {
+   var fy=Math.Clamp((y+.5)*h/nh-.5,0,h-1);var y0=(int)fy;var y1=Math.Min(h-1,y0+1);var ty=fy-y0;
+   for(var x=0;x<nw;x++)
+   {
+    var fx=Math.Clamp((x+.5)*w/nw-.5,0,w-1);var x0=(int)fx;var x1=Math.Min(w-1,x0+1);var tx=fx-x0;
+    for(var c=0;c<4;c++){double a=px[(y0*w+x0)*4+c],b=px[(y0*w+x1)*4+c],d=px[(y1*w+x0)*4+c],e=px[(y1*w+x1)*4+c];o[(y*nw+x)*4+c]=(byte)Math.Round((a*(1-tx)+b*tx)*(1-ty)+(d*(1-tx)+e*tx)*ty);}
+   }
+  }
+  return o;
  }
 }

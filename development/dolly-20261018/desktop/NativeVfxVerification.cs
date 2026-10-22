@@ -7,11 +7,15 @@ namespace ValorantMvm;
 // --verify-native-vfx <new-dir> [all|sova|reyna]: the native ability VFX bundle on recorded actors, off-screen with the real GPU
 // renderer. Checks the bundle identity and evaluator determinism, the inferred projectile flight meeting the recorded launch and
 // impact, and that native parts draw (raster and traced) where the recorded actors are: Sova's recon bolt in flight, stuck and
-// pinging; Reyna's Dismiss body (native material translation) and her first-person Dismiss screen particles; mesh vertex colours
+// pinging; Reyna's Dismiss body (native material translation) and her first-person Dismiss screen particles; her remaining kit
+// containers (Dismiss end, Empress cast/active, Devour in-use/consumed, orb time-out): bundle content, Beam2 geometry between the
+// recorded soul orb and her, bone attachment of the Empress eye trails, determinism; mesh vertex colours
 // (StaticMeshColor/Alpha_aToggle) and the recon bolt's native blend override. Saves same-camera on/off screenshots for review.
 // Iso mode: the recorded Kill Contract effect timeline on native containers (equip hands 1P/3P, screens, suppression, arena particles, dome,
 // markers, covers, teleport dissolve, the recorded loser-kill death override with its corpse dissolve, and the corpse's recorded return).
-// Modes: all, sova, reyna, vertex-colour, iso.
+// Reyna's tar meshes (Vampire_C_Eye_TarGlide_Radial translation): CPU parameters and same-camera on/off at recorded soul orbs.
+// Sova's shock dart (sova-dart): HDR coverage stays off his parts (scoped to Reyna's kit) and the full-resolution lightning mask.
+// Modes: all, sova (includes sova-dart), sova-dart, reyna (includes reyna-tar), reyna-tar, vertex-colour, iso.
 static partial class NativeVfxVerification
 {
  static int Changed(byte[] a,byte[] b,int threshold=6){var n=0;for(var i=0;i<Math.Min(a.Length,b.Length);i+=4)if(Math.Abs(a[i]-b[i])+Math.Abs(a[i+1]-b[i+1])+Math.Abs(a[i+2]-b[i+2])>threshold)n++;return n;}
@@ -20,6 +24,8 @@ static partial class NativeVfxVerification
  static int Count(byte[] a,Func<int,int,int,bool> test){var n=0;for(var i=0;i<a.Length;i+=4)if(test(a[i+2],a[i+1],a[i]))n++;return n;}
  static bool Blue(int r,int g,int b)=>b-r>=60&&b>=120;
  static bool WhiteHot(int r,int g,int b)=>Math.Min(r,Math.Min(g,b))>=235;
+ // The Reyna stream's render switches (each restores the main branch's behaviour for its change; MVM_VFX_ALPHA_WRITE only touches alpha).
+ internal static readonly (string Label,string Variable)[] StreamSwitches=[("HdrCoverage","MVM_VFX_HDR_COVERAGE_OFF"),("DrawOrder","MVM_VFX_DEPTH_SORT"),("FullResolutionMasks","MVM_VFX_FULL_MASK_OFF"),("LockedAxis","MVM_VFX_LOCKED_AXIS_OFF"),("ReynaTar","MVM_REYNA_TAR_OFF"),("ReynaKit","MVM_REYNA_KIT_VFX_OFF")];
  // A synthetic vertex-colour probe surface (white texture, no assets): unlit translucent unless told otherwise.
  static NativeVfx.Surface Probe(bool colour,bool alpha,string blend="EBlendMode::BLEND_Translucent",string shading="EMaterialShadingModel::MSM_Unlit")
   =>new("white","/Verification/VertexColourProbe",blend,shading,1,1,[255,255,255,255],1,1,new(1,1,1),false,"",colour,alpha);
@@ -43,19 +49,18 @@ static partial class NativeVfxVerification
    }
    actors.Add(new{o.ActorGuid,o.ClassPath,o.Kind,o.StartMs,o.EndMsExclusive,Resolved=actor is not null,Components=comps});
   }
-  var hud=new List<object>();
-  foreach(var e in data.EquipmentIntervals.Where(e=>e.ClassName=="Ability_Vampire_E_Escape"&&timeMs>=e.StartMs&&timeMs<e.EndMsExclusive+3000))
-  {
-   if(vfx.ActorFor("/Game/Characters/Vampire/S0/Ability_E/FXC_Vampire_E_Escape_Active") is not { } fxc)continue;var age=(timeMs-e.StartMs)/1000d;var stop=(e.EndMsExclusive-e.StartMs)/1000d;
-   foreach(var h in fxc.HudParticles)
-   {
-    var system=vfx.System(h.Particle);
-    hud.Add(new{e.Player,h.Component,h.Particle,h.Offset,h.Socket,h.Camera,Found=system is not null,Disabled=system?.Disabled,Emitters=system?.Emitters.Select(x=>{var live=vfx.Evaluate(new(system.Path,[x],0),age,7,stop);return new{x.Name,x.Kind,x.Duration,x.Delay,x.MaxLife,x.Material,Surface=vfx.SurfaceFor(x.Material)?.TextureParameter,x.Mesh,Live=live.Count,Alpha=live.Select(q=>q.A).DefaultIfEmpty().Max(),Size=live.Select(q=>q.Size.X).DefaultIfEmpty().Max()};}).ToArray()});
-   }
-  }
+  // owner effect containers on recorded ability windows (Reyna's kit), with each template's live particles per emitter
+  var match=MatchData.LoadBundled();var kit=AgentKitStates.All().Where(w=>timeMs>=w.StartMs-3000&&timeMs<w.EndMs+3000).Select(w=>new{w.Player,w.Kind,w.StartMs,w.EndMs,w.Recorded,w.Variant,w.Basis,Orb=w.Orb?.ActorGuid,OrbSpawnMs=w.Orb?.StartMs,OrbCloseMs=w.Orb?.EndMsExclusive,OrbCm=w.Orb?.LocationCm}).ToArray();
+  var owner=NativeVfxScene.OwnerEffectsAt(vfx,timeMs).Select(x=>new{x.Effect.Player,x.Effect.Container,x.Effect.StartMs,x.Effect.StopMs,x.Effect.Anchor,Orb=x.Effect.Orb?.ActorGuid,x.Effect.Basis,x.Age,x.Stop,Tail=NativeVfxScene.TailOf(x.Actor),Templates=x.Actor.Templates,
+   Hud=x.Actor.HudParticles.Select(h=>{var system=vfx.System(h.Particle);return new{h.Component,h.Key,h.Particle,h.Offset,h.Socket,h.AttachPoint,h.EmitterOffset,h.EmitterRotation,h.EmitterScale,h.Camera,h.StartActive,h.CosmeticMesh,Found=system is not null,EnabledEmitters=system?.Emitters.Length,Disabled=system?.Disabled,
+    Emitters=system?.Emitters.Select(e=>{var live=vfx.Evaluate(new(system.Path,[e],0),x.Age,7,x.Stop);return new{e.Name,e.Kind,e.Duration,e.Delay,e.MaxLife,e.Material,Surface=vfx.SurfaceFor(e.Material)?.TextureParameter,e.Mesh,Live=live.Count,Alpha=live.Select(q=>q.A).DefaultIfEmpty().Max(),Size=live.Select(q=>q.Size.X).DefaultIfEmpty().Max()};}).ToArray()};}).ToArray()}).ToArray();
+  var bones=match.Players.Where(p=>p.AgentCodename==AgentKitStates.Reyna).Select(p=>new{p.Index,p.CharacterGuid,p.Team,RootUe=match.Sample(p.Index,timeMs) is {Alive:true} x?Native(x.NativeRootCm):(Point3D?)null,
+   HeadUe=NativeVfxScene.BoneUe(p.Index,timeMs,"Head"),Spine4Ue=NativeVfxScene.BoneUe(p.Index,timeMs,"Spine4"),RootBoneUe=NativeVfxScene.BoneUe(p.Index,timeMs,"root"),Body=AgentKitStates.BodyEffect(p.Index,timeMs)}).ToArray();
   var frame=new ReplayFrame(timeMs,new CameraPose(0,0,0,0,0,0,90),0,0,false,false,"dump");var notes=new List<string>();var parts=NativeVfxScene.World(frame,notes);
+  var pov=match.Players.Where(p=>p.AgentCodename==AgentKitStates.Reyna).Select(p=>{var own=frame with{PovCharacterGuid=p.CharacterGuid,Pov=PovKind.CameraOnly,Player=p.Index,Equipment=match.EquipmentAt(p.Index,timeMs)??""};var povNotes=new List<string>();var hud=NativeVfxScene.Pov(own,povNotes);var worldNotes=new List<string>();var world=NativeVfxScene.World(own,worldNotes);
+   return new{p.Index,HudParts=hud.Count,HudSources=hud.GroupBy(x=>x.Source).Select(g=>new{Source=g.Key,Count=g.Count()}).ToArray(),HudNotes=povNotes,WorldParts=world.Count,WorldOwnerSources=world.Where(x=>x.Source.Contains("/FXC_",StringComparison.Ordinal)).GroupBy(x=>x.Source).Select(g=>new{Source=g.Key,Count=g.Count()}).ToArray(),WorldNotes=worldNotes.Where(n=>n.Contains("/FXC_",StringComparison.Ordinal)).ToArray()};}).ToArray();
   // Iso ultimate: world parts for a camera inside the recorded arena, and each participant's first-person parts
-  object? iso=null;var match=MatchData.LoadBundled();
+  object? iso=null;
   if(NativeVfxScene.IsoUlt(vfx,data,match) is { } ult&&data.WorldObjects.FirstOrDefault(o=>o.ActorGuid==ult.ArenaGuid) is { } arena)
   {
    var arenaFrame=frame with{Camera=new CameraPose(arena.LocationCm.X+600,arena.LocationCm.Y+600,arena.LocationCm.Z+400,225,-15,0,90)};var arenaNotes=new List<string>();var arenaParts=NativeVfxScene.World(arenaFrame,arenaNotes);
@@ -66,7 +71,7 @@ static partial class NativeVfxVerification
   // native-space bounds per source, and the Iso participants' recorded roots (native, capsule centre) for placement review
   object Bounds(IEnumerable<NativeVfxScene.Part> g){var v=g.SelectMany(x=>Enumerable.Range(0,x.Vertices.Length/12).Select(i=>(X:x.Vertices[i*12],Y:x.Vertices[i*12+1],Z:x.Vertices[i*12+2]))).ToArray();return v.Length==0?new{Min=Array.Empty<double>(),Max=Array.Empty<double>()}:new{Min=new double[]{v.Min(q=>q.X),v.Min(q=>q.Y),v.Min(q=>q.Z)},Max=new double[]{v.Max(q=>q.X),v.Max(q=>q.Y),v.Max(q=>q.Z)}};}
   var roots=NativeVfxScene.IsoUlt(vfx,data,match) is { } u2?new[]{u2.Caster,u2.Victim}.Select(pl=>new{Player=pl,Sample=match.Sample(pl,timeMs)}).ToArray():null;
-  File.WriteAllText(file,JsonSerializer.Serialize(new{TimeMs=timeMs,Parts=parts.Count,Sources=parts.GroupBy(p=>p.Source).Select(g=>new{Source=g.Key,Count=g.Count(),Bounds=Bounds(g)}).ToArray(),Notes=notes,Hud=hud,Iso=iso,IsoRoots=roots,Smokes=NativeVfxScene.SmokeReport(timeMs),Actors=actors},new JsonSerializerOptions{WriteIndented=true,NumberHandling=System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals}));
+  File.WriteAllText(file,JsonSerializer.Serialize(new{TimeMs=timeMs,Parts=parts.Count,Sources=parts.GroupBy(p=>p.Source).Select(g=>new{Source=g.Key,Count=g.Count(),Kinds=g.Select(x=>x.Kind).Distinct().ToArray(),First=g.SelectMany(x=>x.Vertices.Take(3)).ToArray(),Bounds=Bounds(g),MaxEmission=g.Max(x=>Math.Max(x.Emission.X,Math.Max(x.Emission.Y,x.Emission.Z))),Emission=g.Select(x=>new[]{x.Emission.X,x.Emission.Y,x.Emission.Z}).First(),MaxAlpha=g.Max(x=>x.Alpha),Blend=g.First().Surface.Blend,g.First().Surface.TextureParameter,FirstVertices=g.First().Vertices}).ToArray(),Notes=notes,Kit=kit,OwnerEffects=owner,Reynas=bones,Pov=pov,Iso=iso,IsoRoots=roots,Smokes=NativeVfxScene.SmokeReport(timeMs),Actors=actors},new JsonSerializerOptions{WriteIndented=true,NumberHandling=System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals}));
  }
  // --capture-native-gallery <new-dir>: one same-style frame per recorded ability actor class (longest-lived instance; a chase camera beside
  // projectiles, an elevated three-quarter view of world actors), raster and traced, plus gallery.json naming each class's agent,
@@ -77,6 +82,8 @@ static partial class NativeVfxVerification
  {
   if(Directory.Exists(root)||File.Exists(root))throw new IOException("Gallery output must be new.");if(!NativePlacement.Offscreen)throw new InvalidOperationException("Run with MVM_OFFSCREEN=1.");
   Directory.CreateDirectory(root);var data=AbilityData.LoadBundled();var vfx=NativeVfx.LoadBundled();var entries=new List<object>();var spp=int.TryParse(Environment.GetEnvironmentVariable("MVM_CAPTURE_SPP"),out var n)?n:48;
+  // MVM_GALLERY_ONLY=<class path fragment>[,...] captures only matching entries (numbering stays that of the full gallery)
+  var only=Environment.GetEnvironmentVariable("MVM_GALLERY_ONLY")?.Split(',',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries);
   var sandbox=Path.Combine(root,"sandbox");var store=new CineProjectStore(Path.Combine(sandbox,"Projects"),Path.Combine(sandbox,"recent-projects.json"));Keybinds.StorageFolder=Path.Combine(sandbox,"keybinds");RenderSettings.OutputFolder=Path.Combine(root,"renders");RenderSettings.OpenFolderWhenDone=false;
   var session=StudioStartup.CreateProject(store,store.ProjectsFolder,"Native VFX gallery",ReplayViewerLauncher.BundledReplay);var w=await StudioLauncher.CreateAsync(ReplayViewerLauncher.BundledReplay,store,session);
   w.ShowActivated=false;w.ShowInTaskbar=false;w.WindowStartupLocation=WindowStartupLocation.Manual;w.Left=NativePlacement.Left;w.Top=NativePlacement.Top;w.Width=1600;w.Height=930;w.Show();
@@ -88,6 +95,7 @@ static partial class NativeVfxVerification
    {
     // smoke zones are often thrown into cramped spots: up to four recorded instances are tried and the instance and camera that show the
     // most smoke win; other classes use their longest-lived instance
+    if(only is {Length:>0}&&!only.Any(x=>group.Key.Contains(x,StringComparison.Ordinal))){++index;continue;}
     var zone=vfx.ActorFor(group.Key) is { } za&&NativeVfxScene.IsSmokeZone(za)?za:null;var ordered=group.OrderByDescending(x=>x.EndMsExclusive-x.StartMs).ThenBy(x=>x.StartMs).ToList();
     (AbilityData.Object O,long T,CameraPose Pose,int Changed)? best=null;
     foreach(var o in zone is null?ordered.Take(1):ordered.Take(4))
@@ -123,7 +131,19 @@ static partial class NativeVfxVerification
     if(best is not { } b)continue;NativeVfxScene.SmokeOnly=b.O.ActorGuid;
     w.SeekTo(b.T);w.SetFreePoseForChecks(b.Pose);await Settle();var raster=await w.Gpu.CaptureGpuPixelsAsync();var name=$"{++index:00}-{group.Key.Split('/')[^1]}";
     Save(raster.Pixels,raster.Width,raster.Height,Path.Combine(root,name+".png"));var traced=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,960,540,spp);Save(traced,960,540,Path.Combine(root,name+"-traced.png"));
-    entries.Add(new{File=name,b.O.ClassPath,b.O.Kind,b.O.ActorGuid,TimeMs=b.T,Parts=w.Gpu.LastNativeVfxParts,VisiblePixels=b.Changed,Sources=w.Gpu.LastNativeVfxSources.ToArray()});
+    // Product-wide before/after at the same time and camera: each render switch of the Reyna stream on its own (changed RGB pixels; the
+    // alpha switch changes only the frame's alpha), all of them together (-stream-off.png: the main branch's draw path for every agent
+    // but Reyna, whose unswitched translations stay), and HDR coverage applied to every agent (-hdr-all.png, the earlier unscoped
+    // behaviour, saved where it changes the frame). The parts that use HDR coverage, with their native emission and opacity.
+    var sources=w.Gpu.LastNativeVfxSources.ToArray();var parts=w.Gpu.LastNativeVfxParts;
+    async Task<byte[]> With(params string[] names){foreach(var x in names)Environment.SetEnvironmentVariable(x,"1");try{await Settle();return (await w.Gpu.CaptureGpuPixelsAsync()).Pixels;}finally{foreach(var x in names)Environment.SetEnvironmentVariable(x,null);}}
+    var still=await With();var perSwitch=new Dictionary<string,int>();foreach(var (label,variable) in StreamSwitches)perSwitch[label]=Changed(raster.Pixels,await With(variable));
+    var streamOff=await With(StreamSwitches.Select(x=>x.Variable).Append("MVM_VFX_ALPHA_WRITE").ToArray());Save(streamOff,raster.Width,raster.Height,Path.Combine(root,name+"-stream-off.png"));
+    var alphaOld=await With("MVM_VFX_ALPHA_WRITE");var alphaDiffers=0;for(var q=3;q<raster.Pixels.Length;q+=4)if(raster.Pixels[q]!=alphaOld[q])alphaDiffers++;
+    var hdrAll=await With("MVM_VFX_HDR_COVERAGE_ALL");var hdrAllChanged=Changed(raster.Pixels,hdrAll);if(hdrAllChanged>0)Save(hdrAll,raster.Width,raster.Height,Path.Combine(root,name+"-hdr-all.png"));
+    object Hdr(bool all){Environment.SetEnvironmentVariable("MVM_VFX_HDR_COVERAGE_ALL",all?"1":null);try{return NativeVfxScene.World(w.Current!).Where(GpuWorldRenderer.UsesHdrCoverage).GroupBy(p=>string.Join(" / ",p.Source.Split(" / ")[^2..])).Select(g=>new{Source=g.Key,Count=g.Count(),PeakEmission=g.Max(x=>Math.Max(x.Emission.X,Math.Max(x.Emission.Y,x.Emission.Z))),MaxAlpha=g.Max(x=>x.Alpha),g.First().Additive,g.First().Surface.Blend}).ToArray();}finally{Environment.SetEnvironmentVariable("MVM_VFX_HDR_COVERAGE_ALL",null);}}
+    entries.Add(new{File=name,b.O.ClassPath,b.O.Kind,b.O.ActorGuid,TimeMs=b.T,Camera=b.Pose,Parts=parts,VisiblePixels=b.Changed,SameTimeJitter=Changed(raster.Pixels,still),StreamChanged=Changed(raster.Pixels,streamOff),PerSwitchChanged=perSwitch,AlphaWriteAlphaPixels=alphaDiffers,
+     HdrCoverageParts=Hdr(false),HdrCoverageAllChanged=hdrAllChanged,HdrCoverageAllParts=Hdr(true),NearWhite=new{Now=Count(raster.Pixels,WhiteHot),StreamOff=Count(streamOff,WhiteHot),HdrAll=Count(hdrAll,WhiteHot)},Sources=sources});
    }
   }
   finally{NativeVfxScene.SmokeOnly=0;File.WriteAllText(Path.Combine(root,"gallery.json"),JsonSerializer.Serialize(new{Entries=entries,Evidence=NativeVfx.Evidence},new JsonSerializerOptions{WriteIndented=true}));w.StopPlayback();w.AbortOpen();}
@@ -143,6 +163,13 @@ static partial class NativeVfxVerification
   var mid=proj.StartMs+(long)((impact.StartMs-proj.StartMs)*.55);var frameA=new ReplayFrame(mid,new CameraPose(proj.LocationCm.X,proj.LocationCm.Y,proj.LocationCm.Z,0,0,0,90),0,0,false,false,"vfx-check");
   var first=NativeVfxScene.World(frameA);NativeVfxScene.World(frameA with{TimeMs=impact.StartMs+800});NativeVfxScene.World(frameA with{TimeMs=10});
   Require(first.Count>0&&Signature(first)==Signature(NativeVfxScene.World(frameA)),"Native parts exist mid-flight and re-seeking returns byte-identical geometry");
+  // Opacity masks finer than their colour texture are composed at the mask's resolution (NativeVfx.SurfaceFor); MVM_VFX_FULL_MASK_OFF=1
+  // composes them at the colour's size as before.
+  var fullMasks=vfx.MaterialPaths.Select(p=>(Path:p,Surface:vfx.SurfaceFor(p))).Where(x=>x.Surface?.Key.EndsWith("+full",StringComparison.Ordinal)==true).OrderBy(x=>x.Path,StringComparer.Ordinal).ToList();
+  const string electric="/Game/VFX/Materials/ElectricTrail_MIC";Environment.SetEnvironmentVariable("MVM_VFX_FULL_MASK_OFF","1");NativeVfx.Surface? electricOld;try{electricOld=vfx.SurfaceFor(electric);}finally{Environment.SetEnvironmentVariable("MVM_VFX_FULL_MASK_OFF",null);}
+  var electricNow=vfx.SurfaceFor(electric);
+  stats["FullResolutionMasks"]=new{Count=fullMasks.Count,Materials=fullMasks.Select(x=>new{Material=x.Path.Split('/')[^1],x.Surface!.Width,x.Surface.Height,x.Surface.TextureParameter}).ToArray(),ElectricTrail=new{Now=new[]{electricNow?.Width,electricNow?.Height},Before=new[]{electricOld?.Width,electricOld?.Height}}};
+  Require(electricNow is {Width:512,Height:128}&&electricOld is {Width:8,Height:8}&&fullMasks.Any(x=>x.Path==electric),"Sova's ElectricTrail lightning mask (512x128 Alpha_Base under the 8x8 white Emissive_Base) is composed at its own resolution; before, 64 point samples of it");
   var sandbox=Path.Combine(root,"sandbox");var store=new CineProjectStore(Path.Combine(sandbox,"Projects"),Path.Combine(sandbox,"recent-projects.json"));Keybinds.StorageFolder=Path.Combine(sandbox,"keybinds");RenderSettings.OutputFolder=Path.Combine(root,"renders");RenderSettings.OpenFolderWhenDone=false;
   var session=StudioStartup.CreateProject(store,store.ProjectsFolder,"Native VFX check",ReplayViewerLauncher.BundledReplay);var w=await StudioLauncher.CreateAsync(ReplayViewerLauncher.BundledReplay,store,session);
   w.ShowActivated=false;w.ShowInTaskbar=false;w.WindowStartupLocation=WindowStartupLocation.Manual;w.Left=NativePlacement.Left;w.Top=NativePlacement.Top;w.Width=1600;w.Height=930;w.Show();var passed=false;string? failure=null;
@@ -255,6 +282,129 @@ static partial class NativeVfxVerification
    Require(flight.WhiteHot>=20,"The opaque unlit core renders white-hot in raster (HDR emission (10,500,10000) x its texture saturates the filmic tonemap)");
    Require(flight.TracedBlue>0,"The traced close-up adds blue-dominant pixels around the bolt (native trail/glow and HDR bloom)");
   }
+  // HDR coverage (GpuNativeVfx.HdrCoverage, FX mode 5) with synthetic unlit translucent quads 30 cm in front of a sky-facing camera (no
+  // assets; Reyna's owner layer off, so no other HDR part is in view). The probes are sourced inside Reyna's scope
+  // (/Game/Characters/Vampire/Verification/...) unless named otherwise: an LDR emission (0.8, 0.3, 0.1) at 0.5 opacity draws
+  // byte-identically with MVM_VFX_HDR_COVERAGE_OFF=1; an HDR one (Reyna's eye-trail colorB (40, 9, 80)) at 0.2 opacity covers its quad
+  // near white, where the old per-fragment blend added at most a fifth of white; the same HDR quad sourced outside Reyna's kit draws
+  // exactly as the old blend (scope), and with MVM_VFX_HDR_COVERAGE_ALL=1 as hers.
+  async Task HdrCoverageAsync(CameraPose pose)
+  {
+   w.SetFreePoseForChecks(pose);var basis=NativeStage.CameraBasis(pose);var right=Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();var eyeN=new Point3D(pose.X,pose.Y,pose.Z);
+   static Point3D Ue(Point3D p)=>new(p.X,-p.Y,p.Z);
+   NativeVfxScene.Part Quad(double offset,double r,double g,double b,double a,double forward=30,double h=4,string source="/Game/Characters/Vampire/Verification/HdrCoverageProbe")
+   {
+    var c=eyeN+basis.Forward*forward+right*offset;var nf=-basis.Forward;var nu=new Vector3D(nf.X,-nf.Y,nf.Z);var list=new List<NativeVfxScene.Part>();
+    NativeVfxScene.AddMesh(list,new([Ue(c-right*h-basis.Up*h),Ue(c+right*h-basis.Up*h),Ue(c+right*h+basis.Up*h),Ue(c-right*h+basis.Up*h)],[nu,nu,nu,nu],[new(0,1),new(1,1),new(1,0),new(0,0)],[0,1,2,0,2,3],0),Matrix3D.Identity,Probe(false,false),r,g,b,a,source,new(0,0,0),false,"check");
+    return list[0];
+   }
+   async Task<(byte[] Px,int W,int H)> Capture(Func<ReplayFrame,IEnumerable<NativeVfxScene.Part>>? extra,bool coverage,bool all=false)
+   {
+    NativeVfxScene.CheckParts=extra;Environment.SetEnvironmentVariable("MVM_VFX_HDR_COVERAGE_OFF",coverage?null:"1");Environment.SetEnvironmentVariable("MVM_VFX_HDR_COVERAGE_ALL",all?"1":null);Environment.SetEnvironmentVariable("MVM_REYNA_KIT_VFX_OFF","1");
+    try{await Settle();var c=await w.Gpu.CaptureGpuPixelsAsync();return(c.Pixels,c.Width,c.Height);}finally{NativeVfxScene.CheckParts=null;Environment.SetEnvironmentVariable("MVM_VFX_HDR_COVERAGE_OFF",null);Environment.SetEnvironmentVariable("MVM_VFX_HDR_COVERAGE_ALL",null);Environment.SetEnvironmentVariable("MVM_REYNA_KIT_VFX_OFF",null);}
+   }
+   static int Brighter(byte[] a,byte[] b){var n=0;for(var i=0;i<a.Length;i+=4)if(a[i]+a[i+1]+a[i+2]-b[i]-b[i+1]-b[i+2]>=60)n++;return n;}
+   var none=await Capture(null,true);var none2=await Capture(null,true);var ldrOn=await Capture(_=>[Quad(-7,.8,.3,.1,.5)],true);var ldrOff=await Capture(_=>[Quad(-7,.8,.3,.1,.5)],false);
+   // the eye-trail quad over a dark backing card (an emission at or below white, so it draws with the old blend either way)
+   NativeVfxScene.Part[] Eye(ReplayFrame _)=>[Quad(7,.02,.02,.02,1,32,6),Quad(7,40,9,80,.2)];
+   var backing=await Capture(_=>[Quad(7,.02,.02,.02,1,32,6)],true);var hdrOn=await Capture(Eye,true);var hdrOff=await Capture(Eye,false);
+   // the same quads sourced outside Reyna's kit: the old blend by default, hers with MVM_VFX_HDR_COVERAGE_ALL=1
+   const string other="/Game/Characters/Hunter/Verification/HdrCoverageProbe";NativeVfxScene.Part[] EyeOther(ReplayFrame _)=>[Quad(7,.02,.02,.02,1,32,6,other),Quad(7,40,9,80,.2,source:other)];
+   var otherOn=await Capture(EyeOther,true);var otherAll=await Capture(EyeOther,true,true);
+   // a saturated blue HDR quad (E (0.05, 0.5, 10), opacity 0.3: cover tonemap(E x 0.3) = (130, 175, 248)) over a bright grey card
+   // (emission 1, display 221): covering the card x (1 - coverage) keeps every channel between the card and the cover (red never rises
+   // above the card's; a cover added over the card x (1 - opacity) would sum past white)
+   NativeVfxScene.Part[] Blue(ReplayFrame _)=>[Quad(-7,1,1,1,1,32,6),Quad(-7,.05,.5,10,.3)];
+   var card=await Capture(_=>[Quad(-7,1,1,1,1,32,6)],true);var clipNow=await Capture(Blue,true);
+   Save(clipNow.Px,clipNow.W,clipNow.H,Path.Combine(root,"hdr-coverage-bright-probe.png"));
+   static int RedRaised(byte[] a,byte[] scene){var n=0;for(var i=0;i<a.Length;i+=4)if(a[i+2]>scene[i+2]+3)n++;return n;}
+   int clipDrawn=Changed(clipNow.Px,card.Px),clipRaisedNow=RedRaised(clipNow.Px,card.Px);
+   Save(hdrOn.Px,hdrOn.W,hdrOn.H,Path.Combine(root,"hdr-coverage-probe-on.png"));Save(hdrOff.Px,hdrOff.W,hdrOff.H,Path.Combine(root,"hdr-coverage-probe-off.png"));Save(otherOn.Px,otherOn.W,otherOn.H,Path.Combine(root,"hdr-coverage-probe-other-agent.png"));
+   int[] Where(byte[] a,byte[] b){var at=new List<int>();for(var i=0;i<a.Length&&at.Count<16;i+=4)if(a[i]!=b[i]||a[i+1]!=b[i+1]||a[i+2]!=b[i+2])at.Add(i/4);return at.ToArray();}
+   // on/off differences are counted where the LDR quad draws (scene edge pixels flicker by one level between captures elsewhere)
+   static int DiffWhereDrawn(byte[] on,byte[] off,byte[] scene){var n=0;for(var i=0;i<on.Length;i+=4)if(Math.Abs(on[i]-scene[i])+Math.Abs(on[i+1]-scene[i+1])+Math.Abs(on[i+2]-scene[i+2])>6&&(on[i]!=off[i]||on[i+1]!=off[i+1]||on[i+2]!=off[i+2]))n++;return n;}
+   int ldrDrawn=Changed(ldrOn.Px,none.Px),ldrDiff=DiffWhereDrawn(ldrOn.Px,ldrOff.Px,none.Px),noise=Changed(none.Px,none2.Px,0),hdrBrighter=Brighter(hdrOn.Px,hdrOff.Px),hdrDrawn=Changed(hdrOn.Px,backing.Px),hdrOffDrawn=Changed(hdrOff.Px,backing.Px);
+   stats["HdrCoverage"]=new{LdrDrawn=ldrDrawn,LdrDifferingPixels=ldrDiff,LdrDifferingAt=Where(ldrOn.Px,ldrOff.Px).Select(i=>new[]{i%ldrOn.W,i/ldrOn.W}).ToArray(),RepeatNoisePixels=noise,NoiseAt=Where(none.Px,none2.Px).Select(i=>new[]{i%none.W,i/none.W}).ToArray(),HdrDrawn=hdrDrawn,HdrOffDrawn=hdrOffDrawn,HdrBrighterThanOldBlend=hdrBrighter,OtherAgentDiffersFromOldBlend=DiffWhereDrawn(otherOn.Px,hdrOff.Px,backing.Px),OtherAgentWithAllDiffersFromReyna=DiffWhereDrawn(otherAll.Px,hdrOn.Px,backing.Px),BrightProbeDrawn=clipDrawn,BrightProbeRedRaised=clipRaisedNow};
+   Save(ldrOn.Px,ldrOn.W,ldrOn.H,Path.Combine(root,"hdr-coverage-ldr-on.png"));Save(ldrOff.Px,ldrOff.W,ldrOff.H,Path.Combine(root,"hdr-coverage-ldr-off.png"));
+   Require(ldrDrawn>=2000&&ldrDiff<=noise,"HDR coverage leaves parts at or below display white unchanged: where the LDR quad draws, on and MVM_VFX_HDR_COVERAGE_OFF=1 differ no more than two identical captures do");
+   Require(hdrDrawn>=2000&&hdrBrighter>=hdrDrawn*3/4,"An emission far above white (Reyna's eye-trail colorB (40, 9, 80)) at 0.2 opacity draws much brighter over a dark card with HDR coverage than the old blend, which added at most a fifth of white");
+   Require(clipDrawn>=2000&&clipRaisedNow<=clipDrawn/50,"A saturated blue HDR part over a bright card stays between the card and its own colour (it never sums past white)");
+   Require(DiffWhereDrawn(otherOn.Px,hdrOff.Px,backing.Px)<=noise&&DiffWhereDrawn(otherAll.Px,hdrOn.Px,backing.Px)<=noise,"HDR coverage is scoped to Reyna's kit: where the HDR quad draws, the same quad sourced under another agent matches the old blend, and with MVM_VFX_HDR_COVERAGE_ALL=1 matches hers, no more than two identical captures differ");
+  }
+  // Reyna's remaining kit (CPU): every container, template, mesh and Beam2 emitter it needs is bundled; the Devour beam runs from the
+  // recorded soul orb to her recorded capsule centre; the Empress eye trails sit at her head bone; re-seeking is byte-identical.
+  void ReynaKit()
+  {
+   string[] containers=[NativeVfxScene.VampireE+"FXC_Vampire_E_Escape_Active_InvulnOnly",NativeVfxScene.VampireE+"FXC_Vampire_X_Escape_Deactivate",NativeVfxScene.VampireE+"FXC_Vampire_X_Escape_DeactivateUlt",NativeVfxScene.VampireE+"FXC_Vampire_E_Escaped_PoolConsume",NativeVfxScene.VampireX+"FXC_Vampire_X_Frenzy_Cast",NativeVfxScene.VampireX+"FXC_Vampire_X_Frenzy_WorldPostProcess",NativeVfxScene.VampireQ+"FXC_Vampire_Q_BloodPoolInUse",NativeVfxScene.VampireQ+"FXC_Vampire_Heal_OrbConsumed",NativeVfxScene.VampireQ+"FXC_Vampire_HealPoolTimeExpire"];
+   var missing=containers.Where(c=>vfx.ActorFor(c) is not {HudParticles.Length:>0}).ToArray();var templates=containers.Select(c=>vfx.ActorFor(c)).Where(a=>a is not null).SelectMany(a=>a!.HudParticles.Select(h=>h.Particle).Concat(a.Templates.Values)).Where(x=>!x.EndsWith("/NewParticleSystem",StringComparison.Ordinal)).Distinct().ToArray();
+   var unresolved=templates.Where(x=>vfx.System(x) is null).ToArray();var meshEmitters=templates.Select(vfx.System).Where(x=>x is not null).SelectMany(x=>x!.Emitters).Where(e=>e.Mesh is not null).ToArray();
+   string[] meshes=["Vampire_X_eyeTrail","vampire_X_screen","Vampire_Q_Chest","Vampire_CorseOrb_GooStreaks_D","Vampire_CorseOrb_GooStreaks_E","Vampire_CorseOrb_GooStreaks_E_Flip"];
+   var beams=templates.Select(vfx.System).Where(x=>x is not null&&x.Path.Contains("/Vampire_Q_Beam",StringComparison.Ordinal)).SelectMany(x=>x!.Emitters).ToArray();
+   stats["ReynaKitBundle"]=new{Containers=containers.Length,Missing=missing,Templates=templates.Length,Unresolved=unresolved,MeshEmitters=meshEmitters.Length,UnsupportedMeshEmitters=templates.Select(vfx.System).Where(x=>x is not null).SelectMany(x=>x!.Emitters).Count(e=>e.Kind=="unsupported"),Beams=beams.Select(e=>new{e.Name,e.Kind,e.Material}).ToArray(),
+    ZeroEmitterSystems=templates.Where(x=>vfx.System(x) is {Emitters.Length:0}).Select(x=>x.Split('/')[^1]).ToArray()};
+   Require(missing.Length==0&&unresolved.Length==0&&meshes.All(m=>vfx.Mesh("/Game/Characters/Vampire/S0/VFX/Mesh/"+m) is not null)&&meshEmitters.All(e=>e.Kind=="mesh"&&vfx.Mesh(e.Mesh) is not null),"Reyna's remaining kit containers, their templates and every enabled mesh emitter's mesh are bundled");
+   Require(beams.Length==3&&beams.All(e=>e.Kind=="beam"),"The Devour beam systems' one enabled Beam2 emitter each (noise disabled) evaluates as a straight beam");
+   // Team variants: every third-person template of a container with an alliance/perspective setup function, and its bundled _FOE sibling
+   var foe=containers.Select(c=>vfx.ActorFor(c)).Where(a=>a is {Alliance.Length:>0}).SelectMany(a=>a!.HudParticles.Where(h=>h.Key=="EmitterTemplate3P"||h.Component.StartsWith("OnVampire",StringComparison.Ordinal)).Select(h=>(Container:a.Path.Split('/')[^1],Template:h.Particle,Foe:vfx.System(h.Particle+"_FOE")?.Path))).Distinct().ToArray();
+   stats["ReynaTeamVariants"]=foe.Select(x=>new{x.Container,Template=x.Template.Split('/')[^1],Foe=x.Foe?.Split('/')[^1]}).ToArray();
+   string[] siblings=["Vampire_E_3p_Intro_FOE","Vampire_E_3P_Outro_FOE","Vampire_X_Intro_FOE","Vampire_X_Intro_B_FOE","Vampire_Q_Buff_onCharacter_FOE"];
+   Require(siblings.All(x=>foe.Any(f=>f.Foe?.EndsWith("/"+x,StringComparison.Ordinal)==true)),"The _FOE siblings of the alliance containers' 3P templates are bundled (E intro, E outro, X intro, X intro B, Q buff on character)");
+   // The Devour/orb HUD tar sprite (Vampire_Q_Hud_TarGlide parent) evaluates through the screen-buff translation: TextureA power 6 x 1.5,
+   // TextureB (T_Mask_Ramp_TopDown_Clamped) as the alpha ramp, no flow map (roles inferred); before, the generic sprite path drew a flat card.
+   var tar=vfx.ScreenBuff("/Game/Characters/Vampire/S0/VFX/Materials/Vampire_Q_Hud_TarGlide_Inst");
+   stats["ReynaHudTarGlide"]=tar is null?"missing":new{tar.APower,tar.AMultiply,tar.ATile,tar.AScroll,Flow=tar.Flow is not null,AlphaRamp=tar.AlphaGradient is null?null:Path.GetFileName(tar.AlphaGradient),tar.Color,tar.ColorB};
+   Require(tar is {Flow:null,APower:6,AMultiply:1.5,AlphaGradient:not null}&&File.Exists(tar.AlphaGradient),"Vampire_Q_Hud_TarGlide_Inst evaluates through the screen-buff translation (TextureA^6 x 1.5 over the TextureB ramp, no flow)");
+   // Stamp-scroll meshes: the Dismiss HUD trails scroll their TextureC stamp along V by the particle's native AlphaScrollV curve
+   // (-0.7 at birth, 1.0 at 1.1 x life), the intro swirls along U by AlphaScrollU (-1 to 1); the per-vertex scroll reaches the GPU part.
+   const string VampireMaterials="/Game/Characters/Vampire/S0/VFX/Materials/";
+   var trail=vfx.Trail(VampireMaterials+"Vampire_E_Trail_Inst");var trailB=vfx.Trail(VampireMaterials+"Vampire_E_Trail_B_Inst");var swirl=vfx.Trail(VampireMaterials+"Vampire_X_Swirl_Inst_B");var swirlFoe=vfx.Trail(VampireMaterials+"Vampire_X_Swirl_Inst_B_FOE");
+   var hud=vfx.System("/Game/Characters/Vampire/S0/VFX/Ability_E/Vampire_E_Hud")!;var trailEmitter=hud.Emitters.First(e=>e.Material?.EndsWith("/Vampire_E_Trail_Inst",StringComparison.Ordinal)==true);
+   double[] Scroll(NativeVfx.Emitter e,double age)=>vfx.Evaluate(new(hud.Path,[e],0),age,7,10).Select(q=>q.Dynamic is {Length:>0} d?d[0].Value:double.NaN).ToArray();
+   var early=Scroll(trailEmitter,trailEmitter.Delay+.01);var late=Scroll(trailEmitter,trailEmitter.Delay+.99);
+   var dismissStart=AgentKitStates.All().First(x=>x.Kind=="dismiss"&&x.Variant=="invuln"&&x.EndMs-x.StartMs>=2083);var guidD=match.Players[dismissStart.Player].CharacterGuid;var trailAt=dismissStart.StartMs+(long)Math.Round((trailEmitter.Delay+.5)*1000);
+   var trailParts=NativeVfxScene.Pov(new ReplayFrame(trailAt,new CameraPose(0,0,0,0,0,0,90),0,0,false,false,"vfx-check",Pov:PovKind.CameraOnly,Player:dismissStart.Player,PovCharacterGuid:guidD)).Where(x=>vfx.Trail(x.Surface.Material) is not null).ToList();
+   var smoke=vfx.SpriteSurfaceFor(VampireMaterials+"Vampire_Wisp_Smoke_X_Inst");
+   stats["ReynaStampScroll"]=new{Trail=trail is null?null:new{trail.CAlphaFromRed,trail.ScrollU,trail.CTex},TrailB=trailB is null?null:new{trailB.CAlphaFromRed,trailB.ScrollU},Swirl=swirl?.ScrollU,EmitterDelay=trailEmitter.Delay,BirthScroll=early,DeathScroll=late,
+    TrailParts=trailParts.Count,TrailVertexScroll=trailParts.Select(x=>x.Vertices[10]).Distinct().ToArray(),SmokeKey=smoke?.Key,SmokeCornerAlpha=smoke is null?-1:smoke.Bgra[3],SmokeCentreAlpha=smoke is null?-1:smoke.Bgra[(smoke.Height/2*smoke.Width+smoke.Width/2)*4+3]};
+   Require(trail is {ScrollU:false,CAlphaFromRed:false}&&trailB is {ScrollU:false,CAlphaFromRed:true}&&swirl is {ScrollU:true}&&swirlFoe is {ScrollU:true}&&early.Length==1&&early[0]<-.6&&late.Length==1&&late[0]>.7&&late[0]<=1
+    &&trailParts.Count>0&&trailParts.All(x=>x.Vertices[10]>-.7f&&x.Vertices[10]<1f),"Reyna's stamp-scroll meshes: trails scroll V by the native AlphaScrollV table (about -0.7 at birth, past 0.7 by death), swirls scroll U; the scroll reaches each drawn part");
+   Require(smoke is {Width:>1}&&smoke.Key.Contains("+sphere:0.5",StringComparison.Ordinal)&&smoke.Bgra[3]==0,"The Empress wisp smoke (Vampire_Wisp_Smoke_B parent) is shaped by its native 0.5 sphere-mask radius (no square card edges)");
+   // Devour: one 3P beam from the orb to her capsule centre
+   var heal=AgentKitStates.All().First(x=>x.Kind=="devour"&&x.Orb is not null&&x.EndMs-x.StartMs>=2900&&match.Sample(x.Player,x.StartMs+2000) is {Alive:true});var bt=heal.StartMs+2000;
+   var frame=new ReplayFrame(bt,new CameraPose(heal.Orb!.LocationCm.X+300,heal.Orb.LocationCm.Y,heal.Orb.LocationCm.Z+150,0,0,0,90),0,0,false,false,"vfx-check",Pov:PovKind.None);
+   var world=NativeVfxScene.World(frame);var beam=world.Where(x=>x.Kind=="beam").ToList();var centre=match.Sample(heal.Player,bt)!.Value.NativeRootCm;
+   Point3D Mid(NativeVfxScene.Part x,int a,int b)=>new((x.Vertices[a*12]+x.Vertices[b*12])/2,(x.Vertices[a*12+1]+x.Vertices[b*12+1])/2,(x.Vertices[a*12+2]+x.Vertices[b*12+2])/2);
+   var start=beam.Select(x=>Mid(x,0,1)).OrderBy(x=>(x-heal.Orb.LocationCm).Length).FirstOrDefault();var end=beam.Select(x=>Mid(x,2,3)).OrderBy(x=>(x-centre).Length).FirstOrDefault();
+   stats["ReynaDevourBeam"]=new{heal.Player,TimeMs=bt,Orb=heal.Orb.ActorGuid,Segments=beam.Count,StartErrorCm=(start-heal.Orb.LocationCm).Length,EndErrorCm=(end-centre).Length,Sources=beam.Select(x=>x.Source).Distinct().ToArray()};
+   Require(beam.Count==20&&(start-heal.Orb.LocationCm).Length<5&&(end-centre).Length<5&&Signature(beam)==Signature(NativeVfxScene.World(frame).Where(x=>x.Kind=="beam").ToList()),"The Devour 3P beam is 20 segments from the recorded soul orb to her recorded capsule centre (endpoint inferred), byte-identical on re-seek");
+   // Empress: the eye trail meshes sit at her head bone
+   var empress=AgentKitStates.All().First(x=>x.Kind=="empress"&&match.Sample(x.Player,x.StartMs+4000) is {Alive:true});var et=empress.StartMs+4000;var head=NativeVfxScene.BoneUe(empress.Player,et,"Head")!.Value;var headN=Native(head);
+   var eyes=NativeVfxScene.World(frame with{TimeMs=et}).Where(x=>x.Source.Contains("/Vampire_X_EyeTrail / ",StringComparison.Ordinal)).ToList();
+   Point3D Centre(NativeVfxScene.Part x){var c=new Vector3D();var k=x.Vertices.Length/12;for(var i=0;i<k;i++)c+=new Vector3D(x.Vertices[i*12],x.Vertices[i*12+1],x.Vertices[i*12+2]);return(Point3D)(c/Math.Max(1,k));}
+   var distances=eyes.Select(x=>(Centre(x)-headN).Length).ToArray();stats["ReynaEyeTrail"]=new{empress.Player,TimeMs=et,Parts=eyes.Count,HeadUe=head,DistancesCm=distances,Spacing=eyes.Count==2?(Centre(eyes[0])-Centre(eyes[1])).Length:-1};
+   Require(eyes.Count==2&&distances.All(d=>d<25),"Empress: the two native eye-trail meshes sit within 25 cm of her head bone");
+   // 1P arm sockets (Vampire_E_Corpse_Orb on R_Callus_Pad2): resolved through the posed first-person arms. The recorded Dismiss frame
+   // poses no arms (her ability montages are not staged), so the orb is left out; a gun-posed frame at the same time exercises the
+   // socket path (plumbing check only: a gun pose is not her ability pose).
+   var dis=AgentKitStates.All().First(x=>x.Kind=="dismiss"&&x.Variant=="invuln"&&x.EndMs-x.StartMs>=2083&&match.Sample(x.Player,x.StartMs+300) is {Alive:true});var ft=dis.StartMs+300;var guid=match.Players[dis.Player].CharacterGuid;
+   var recorded=new ReplayFrame(ft,new CameraPose(0,0,0,0,0,0,90),0,0,false,false,"vfx-check",Equipment:match.EquipmentAt(dis.Player,ft)??"",Pov:PovKind.CameraAndWeapon,Player:dis.Player,PovCharacterGuid:guid);var recordedNotes=new List<string>();
+   var recordedOrb=NativeVfxScene.Pov(recorded,recordedNotes).Count(x=>x.Source.Contains("/Vampire_E_Corpse_Orb",StringComparison.Ordinal));
+   var gun=recorded with{Equipment="Vandal"};var arms=GeneralPovWeapon.Sample(gun);Point3D? ArmBone(string bone)=>arms is not null&&PovRigAnimation.LoadBundled().ArmBoneUe(arms,bone) is { } b?new Point3D(b.OffsetX,-b.OffsetY,b.OffsetZ):null;var pad=ArmBone("R_Callus_Pad2");var hand=ArmBone("R_Hand");
+   var orbParts=NativeVfxScene.Pov(gun).Where(x=>x.Source.Contains("/Vampire_E_Corpse_Orb",StringComparison.Ordinal)).ToList();var orbError=pad is null||orbParts.Count==0?double.NaN:orbParts.Max(x=>(Centre(x)-pad.Value).Length);
+   stats["ReynaArmSocket"]=new{dis.Player,TimeMs=ft,RecordedEquipment=recorded.Equipment,RecordedOrbParts=recordedOrb,RecordedNote=recordedNotes.FirstOrDefault(x=>x.Contains("R_Callus_Pad2",StringComparison.Ordinal)),GunArms=arms is not null,Pad=pad,Hand=hand,OrbParts=orbParts.Count,OrbMaxErrorCm=orbError};
+   Require(recordedOrb==0&&recordedNotes.Any(x=>x.Contains("R_Callus_Pad2 unavailable",StringComparison.Ordinal))&&pad is not null&&hand is not null&&(pad.Value-hand!.Value).Length<15&&orbParts.Count>0&&orbError<15,
+    "Vampire_E_Corpse_Orb resolves on the first-person R_Callus_Pad2 bone whenever arms are posed (checked with a gun pose) and is left out of the recorded Dismiss frame, which poses none");
+  }
+  // The Reyna stream's render switches on another agent's frame (Iso's ult uses locked-axis meshes and full-resolution masks): same
+  // time and camera, raster, each switch alone and all together (-stream-off.png: the main branch's draw path); changed pixels are kept
+  // for review (evidence; the lock-axis default is inferred).
+  async Task StreamEvidence(string name)
+  {
+   async Task<byte[]> With(params string[] names){foreach(var x in names)Environment.SetEnvironmentVariable(x,"1");try{await Settle();return (await w.Gpu.CaptureGpuPixelsAsync()).Pixels;}finally{foreach(var x in names)Environment.SetEnvironmentVariable(x,null);}}
+   var now=await With();var perSwitch=new Dictionary<string,int>();foreach(var (label,variable) in StreamSwitches)perSwitch[label]=Changed(now,await With(variable));
+   var off=await With(StreamSwitches.Select(x=>x.Variable).ToArray());var c=await w.Gpu.CaptureGpuPixelsAsync();Save(off,c.Width,c.Height,Path.Combine(root,name+"-stream-off.png"));
+   stats[name+"-stream-switches"]=new{w.TimeMs,StreamChanged=Changed(now,off),PerSwitchChanged=perSwitch};
+  }
   // Same camera, raster and traced, with `toggle` (comma-separated switches) unset (on) and set (off). Returns changed pixel counts.
   async Task<(int Raster,int Traced,int Parts,int PovParts,string[] Sources)> Pair(string name,string toggle)
   {
@@ -265,6 +415,38 @@ static partial class NativeVfxVerification
    Save(tracedOn,960,540,Path.Combine(root,name+"-traced.png"));Save(tracedOff,960,540,Path.Combine(root,name+"-traced-off.png"));
    var result=(Changed(r.On,r.Off),Changed(tracedOn,tracedOff),r.Parts,r.PovParts,r.Sources);stats[name]=new{w.TimeMs,Toggle=toggle,Changed=result.Item1,TracedChanged=result.Item2,r.Parts,r.PovParts,Sources=r.Sources.Where(s=>s.Contains("Sequoia",StringComparison.Ordinal)||s.Contains("Grenadier",StringComparison.Ordinal)).ToArray()};return result;
   }
+  // Reyna's tar meshes (parent Vampire_C_Eye_TarGlide_Radial, NativeVfx.Trail with Tar): CPU, every bundled instance reads its native
+  // stamp scroll and MVM_REYNA_TAR_OFF=1 restores the generic surface; the soul orb's tar parts draw on the radial disc mesh (U = angle,
+  // V = radius). GPU, same camera with MVM_REYNA_TAR_OFF unset/set at a recorded soul orb and at the activated Devour orb: the generic
+  // surface drew an opaque near-black disc (white TextureA); the translation leaves a soft-edged, streaked purple tar over the scene.
+  async Task TarAsync()
+  {
+   bool TarParent(string m)=>vfx.MaterialData(m) is { } d&&NativeVfx.Field(d,"chain") is {ValueKind:JsonValueKind.Array} c&&c.EnumerateArray().Any(x=>NativeVfx.Text(x,"path")?.EndsWith("/Vampire_C_Eye_TarGlide_Radial",StringComparison.Ordinal)==true);
+   var instances=vfx.MaterialPaths.Where(TarParent).OrderBy(m=>m,StringComparer.Ordinal).ToArray();var tars=instances.Select(m=>(Path:m,P:vfx.Trail(m))).ToArray();
+   Environment.SetEnvironmentVariable("MVM_REYNA_TAR_OFF","1");bool offGeneric;try{offGeneric=instances.All(m=>vfx.Trail(m) is null);}finally{Environment.SetEnvironmentVariable("MVM_REYNA_TAR_OFF",null);}
+   var orbTar=vfx.Trail("/Game/Characters/Vampire/S0/VFX/Materials/Vampire_CorpseOrb_TarGlide_Radial_Inst_B");var disc=vfx.Mesh("/Game/Characters/Vampire/S0/VFX/Mesh/Vampire_EyeTopCylinder");
+   // the disc mesh's UVs: V grows with the distance from its centre (radial), U runs around it
+   var radial=disc is null?double.NaN:disc.Sections.SelectMany(x=>x.Positions.Zip(x.Uvs)).Select(q=>(R:((Vector3D)q.First).Length,V:q.Second.Y)).ToArray() is var pts&&pts.Length>2?Correlation(pts.Select(q=>q.R).ToArray(),pts.Select(q=>q.V).ToArray()):double.NaN;
+   stats["ReynaTar"]=new{Instances=tars.Select(x=>new{Material=x.Path.Split('/')[^1],x.P?.Tar,x.P?.CScroll,Stamp=x.P is null?null:Path.GetFileName(x.P.C),x.P?.CAlphaFromRed,StampPowerMultiply=x.P is null?null:x.P.CTex[6..8]}).ToArray(),OffGeneric=offGeneric,DiscRadiusToV=radial};
+   Require(instances.Length>=6&&tars.All(x=>x.P is {Tar:true,CScroll.Length:2})&&offGeneric&&orbTar is {CScroll:[var su,var sv]}&&Math.Abs(su-.1)<1e-9&&Math.Abs(sv+1.5)<1e-9&&orbTar.CTex[7]==1200&&radial>.95,
+    "Reyna's tar materials (Vampire_C_Eye_TarGlide_Radial instances) translate their native TextureA/B/C masks, C time scroll (soul orb: 0.1, -1.5) and multiply (1200) on the radial disc mesh (V = radius); MVM_REYNA_TAR_OFF=1 restores the generic surface");
+   static bool NearBlack(int r,int g,int b)=>Math.Max(r,Math.Max(g,b))<24;
+   async Task<(int Changed,int BlackOn,int BlackOff,string[] Sources)> TarPair(string name)
+   {
+    var r=await Toggle("MVM_REYNA_TAR_OFF");Save(r.On,r.W,r.H,Path.Combine(root,name+"-on.png"));Save(r.Off,r.W,r.H,Path.Combine(root,name+"-off.png"));
+    var result=(Changed(r.On,r.Off),Count(r.On,NearBlack),Count(r.Off,NearBlack),r.Sources.Where(x=>x.Contains("TarGlide",StringComparison.Ordinal)||x.Contains("/Vampire_Corpse_Orb",StringComparison.Ordinal)||x.Contains("OrbActivate",StringComparison.Ordinal)).ToArray());
+    stats[name]=new{w.TimeMs,Changed=result.Item1,NearBlackOn=result.Item2,NearBlackOff=result.Item3,Sources=result.Item4};return result;
+   }
+   var orb=data.WorldObjects.Where(o=>AgentKitStates.IsSoulOrb(o)&&o.EndMsExclusive-o.StartMs>1500).OrderBy(o=>o.StartMs).First();var c=orb.LocationCm;
+   w.SelectTab(0);w.SeekTo(orb.StartMs+700);w.SetFreePoseForChecks(ReynaKitVerification.LookAt(new Point3D(c.X+200,c.Y-150,c.Z+80),c,60));var idle=await TarPair("reyna-tar-orb");
+   Require(idle.Changed>=2000&&idle.BlackOff-idle.BlackOn>=2000&&idle.BlackOn<idle.BlackOff/2,"A recorded soul orb's tar draws as a translucent, soft-edged tar instead of the opaque near-black disc of the generic surface");
+   w.SetFreePoseForChecks(ReynaKitVerification.LookAt(new Point3D(c.X+80,c.Y-60,c.Z+30),c,60));var close=await TarPair("reyna-tar-orb-close");
+   Require(close.Changed>=8000,"Close to the soul orb the tar's stamp and ramp structure replaces the flat disc");
+   var heal=AgentKitStates.All().First(x=>x.Kind=="devour"&&x.Orb is not null&&x.EndMs-x.StartMs>=2000);var ho=heal.Orb!.LocationCm;
+   w.SeekTo(heal.StartMs+1500);w.SetFreePoseForChecks(ReynaKitVerification.LookAt(new Point3D(ho.X-150,ho.Y+190,ho.Z+70),ho,60));var activated=await TarPair("reyna-tar-devour-orb");
+   Require(activated.Changed>=2000&&activated.BlackOn<activated.BlackOff&&activated.Sources.Any(x=>x.Contains("OrbActivate",StringComparison.Ordinal)),"The activated Devour orb's tar layers draw through the tar translation");
+  }
+  static double Correlation(double[] x,double[] y){var mx=x.Average();var my=y.Average();double sxy=0,sxx=0,syy=0;for(var i=0;i<x.Length;i++){sxy+=(x[i]-mx)*(y[i]-my);sxx+=(x[i]-mx)*(x[i]-mx);syy+=(y[i]-my)*(y[i]-my);}return sxx<=0||syy<=0?0:sxy/Math.Sqrt(sxx*syy);}
   // Iso's ultimate (Kill Contract): the recorded effect timeline drives the native containers. CPU: the bundled recorded effects and the
   // ult window they give, deterministic re-seek, the dome's Cascade death events, the suppression HUD ending at the recorded stop. GPU,
   // same camera on/off (MVM_ISO_ULT_NATIVE_OFF) raster and traced: both participants' screen transitions and suppression, the arena's
@@ -300,15 +482,15 @@ static partial class NativeVfxVerification
    w.SelectPlayer(u.Caster);w.SelectTab(1);w.SeekTo(527900);var fromArena=await Pair("iso-p2-pov-from-arena",IsoOff);
    Require(fromArena.Raster>=2000&&fromArena.PovParts>0&&fromArena.Traced>=1000,"Iso's POV shows the native teleport-from-arena screen at her recorded windup (raster and traced)");
    w.SelectPlayer(u.Caster);w.SelectTab(1);w.SeekTo(524500);var isoInside=await Pair("iso-p2-pov-arena",IsoOff);
-   Require(isoInside.Raster>=1500,"Iso's POV inside the arena shows the native arena particles and dome over the static realm");
+   Require(isoInside.Raster>=1500,"Iso's POV inside the arena shows the native arena particles and dome over the static realm");await StreamEvidence("iso-p2-pov-arena");
    // GPU: world cameras
    w.SelectTab(0);w.SeekTo(524500);w.SetFreePoseForChecks(arenaPose);var arenaShot=await Pair("iso-arena-wide",IsoOff);
-   Require(arenaShot.Raster>=1500&&arenaShot.Traced>=1000,"Inside the arena the native waves, threads and dome draw over the static realm (raster and traced)");
+   Require(arenaShot.Raster>=1500&&arenaShot.Traced>=1000,"Inside the arena the native waves, threads and dome draw over the static realm (raster and traced)");await StreamEvidence("iso-arena-wide");
    var staticOnly=await Toggle("MVM_NATIVE_VFX_OFF");Save(staticOnly.Off,staticOnly.W,staticOnly.H,Path.Combine(root,"iso-arena-wide-static-only.png"));
    Require(w.Gpu.LastAbilityRealmDrawn,"MVM_NATIVE_VFX_OFF keeps the static native realm subset (fallback)");
    var marker=vfx.RecordedEffects.First(r=>r.Kind=="at_location"&&r.Player==u.Caster&&r.LocationUe is not null).LocationUe!.Value;var markerN=new Point3D(marker.X,-marker.Y,marker.Z);
    w.SeekTo(524000);w.SetFreePoseForChecks(ReynaKitVerification.LookAt(new Point3D(markerN.X+180,markerN.Y-150,markerN.Z+110),new Point3D(markerN.X,markerN.Y,markerN.Z+60),80));var markerShot=await Pair("iso-marker",IsoOff);
-   Require(markerShot.Raster>=400&&markerShot.Traced>=200,"Iso's return marker draws at its recorded location (raster and traced)");
+   Require(markerShot.Raster>=400&&markerShot.Traced>=200,"Iso's return marker draws at its recorded location (raster and traced)");await StreamEvidence("iso-marker");
    var cover=data.WorldObjects.Where(o=>o.Kind=="iso_cover").OrderBy(o=>Math.Pow(o.LocationCm.X-arena.LocationCm.X,2)+Math.Pow(o.LocationCm.Y-arena.LocationCm.Y,2)).First();
    w.SeekTo(523500);w.SetFreePoseForChecks(ReynaKitVerification.LookAt(new Point3D(cover.LocationCm.X+330,cover.LocationCm.Y+260,cover.LocationCm.Z+220),new Point3D(cover.LocationCm.X,cover.LocationCm.Y,cover.LocationCm.Z+120),80));var coverShot=await Pair("iso-cover",IsoOff);
    Require(w.Gpu.LastAbilityCoversDrawn==3&&coverShot.Raster>=300,"The native cover layers draw with the three static covers still drawn");
@@ -370,7 +552,7 @@ static partial class NativeVfxVerification
    Require(povHandParts>0&&handsPov.Raster>=1500&&handsPov.Traced>=300,"Iso's POV shows the native 1P ult hand templates on her drawn arms during the recorded equip (raster and traced)");
    w.SelectTab(0);var cs=match.Sample(u.Caster,handT)!.Value;var cr=cs.NativeRootCm;var yaw=cs.ViewYawDeg*Math.PI/180;var fwd=new Vector3D(Math.Cos(yaw),-Math.Sin(yaw),0);
    w.SeekTo(handT);w.SetFreePoseForChecks(ReynaKitVerification.LookAt(cr+fwd*170+new Vector3D(0,0,35),cr+new Vector3D(0,0,15),60));var hands3p=await Pair("iso-hands-3p",IsoOff);
-   Require(hands3p.Raster>=300,"Iso's ult hands show the native 3P templates to other viewers");
+   Require(hands3p.Raster>=300,"Iso's ult hands show the native 3P templates to other viewers");await StreamEvidence("iso-hands-3p");
    // GPU: the loser kill (Killshot burst over the corpse, then its hex dissolve) and the returned corpse at the marker
    var corpseRoot=dying!.Root;w.SeekTo(kill+400);w.SetFreePoseForChecks(ReynaKitVerification.LookAt(new Point3D(corpseRoot.X+420,corpseRoot.Y+300,corpseRoot.Z+160),new Point3D(corpseRoot.X,corpseRoot.Y,corpseRoot.Z+90),75));var killShot=await Pair("iso-loser-kill",IsoOff);
    Require(killShot.Raster>=1500&&killShot.Traced>=500,"The native Killshot burst plays over the captured player's corpse at the recorded kill (raster and traced)");
@@ -381,9 +563,34 @@ static partial class NativeVfxVerification
    w.SeekTo(force.TimeMs+1300);w.SetFreePoseForChecks(ReynaKitVerification.LookAt(vn+toward*320+new Vector3D(0,0,170),new Point3D(vn.X,vn.Y,vn.Z+10),65));var returnShot=await Pair("iso-corpse-return",IsoOff);
    Require(returnShot.Raster>=300,"The returned corpse draws at the captured player's recorded return marker");
   }
+  // Sova's shock dart from the gallery's chase camera (Projectile_Hunter_4_ExplosiveBolt, its longest flight, halfway to the recorded
+  // impact). Its ElectricTrail ribbon carries native particle colour up to (9.5, 452, 18057). Same time and camera, nothing re-sampled:
+  // effects off; main (every switch of this stream set); HDR coverage applied to every agent (MVM_VFX_HDR_COVERAGE_ALL=1: the unscoped
+  // blend, which saturated every faint texel of the lightning mask into a flat white streak); the full-resolution mask alone; now
+  // (HDR coverage scoped to Reyna, so the dart draws with the old blend over its full-resolution mask); and traced. White-hot pixels
+  // (every channel >= 235) the effect adds over the effects-off frame are counted per variant.
+  async Task DartAsync()
+  {
+   var dart=data.WorldObjects.Where(o=>o.ClassPath.EndsWith("/Projectile_Hunter_4_ExplosiveBolt",StringComparison.Ordinal)).OrderByDescending(o=>o.EndMsExclusive-o.StartMs).First();var hit=NativeVfxScene.ImpactFor(data,dart)!;
+   var dt=dart.StartMs+(long)((hit.StartMs-dart.StartMs)*.5);var fl=NativeVfxScene.Flight(dart,hit,(dt-dart.StartMs)/1000d);var target=Native(fl.Position);var dir=Native((Point3D)NativeVfx.RotateUe(new(1,0,0),fl.Rotation))-new Point3D();dir.Normalize();
+   var side=Vector3D.CrossProduct(dir,new(0,0,1));if(side.LengthSquared<1e-6)side=new(0,1,0);side.Normalize();w.SelectTab(0);w.SeekTo(dt);w.SetFreePoseForChecks(ReynaKitVerification.LookAt(target-dir*110+side*55+new Vector3D(0,0,22),target,70));
+   int fw=0,fh=0;async Task<byte[]> With(params string[] names){foreach(var x in names)Environment.SetEnvironmentVariable(x,"1");try{await Settle();var c=await w.Gpu.CaptureGpuPixelsAsync();fw=c.Width;fh=c.Height;return c.Pixels;}finally{foreach(var x in names)Environment.SetEnvironmentVariable(x,null);}}
+   var off=await With("MVM_NATIVE_VFX_OFF");var main=await With(StreamSwitches.Select(x=>x.Variable).ToArray());var all=await With("MVM_VFX_HDR_COVERAGE_ALL");var hdrOff=await With("MVM_VFX_HDR_COVERAGE_OFF");var maskOld=await With("MVM_VFX_FULL_MASK_OFF");var now=await With();var still=await With();
+   foreach(var (n,px) in new[]{("off",off),("main",main),("hdr-all",all),("mask-at-colour-size",maskOld),("now",now)})Save(px,fw,fh,Path.Combine(root,"sova-dart-"+n+".png"));
+   var traced=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,960,540,spp);Save(traced,960,540,Path.Combine(root,"sova-dart-traced.png"));
+   bool White(byte[] px,int i)=>WhiteHot(px[i+2],px[i+1],px[i]);
+   int NewWhite(byte[] px){var k=0;for(var i=0;i<px.Length;i+=4)if(White(px,i)&&!White(off,i))k++;return k;}
+   var dartParts=NativeVfxScene.World(w.Current!).Where(p=>p.Source.Contains("Hunter_4_TeslaTrail_VFX",StringComparison.Ordinal)).ToList();
+   var sources=dartParts.GroupBy(p=>p.Source.Split(" / ")[^1]).Select(g=>new{Emitter=g.Key,Count=g.Count(),PeakEmission=g.Max(x=>Math.Max(x.Emission.X,Math.Max(x.Emission.Y,x.Emission.Z))),MaxAlpha=g.Max(x=>x.Alpha),g.First().Surface.Blend,g.First().Surface.Width,g.First().Surface.Height}).ToArray();
+   var r=new{TimeMs=dt,dart.ActorGuid,Jitter=Changed(now,still),Changed=Changed(now,off),NowVsHdrOff=Changed(now,hdrOff),NowVsHdrOffAnyLevel=Changed(now,hdrOff,0),NowVsMain=Changed(now,main),MaskChange=Changed(now,maskOld),WhiteMain=NewWhite(main),WhiteHdrAll=NewWhite(all),WhiteNow=NewWhite(now),
+    HdrCoverageParts=dartParts.Count(GpuWorldRenderer.UsesHdrCoverage),Sources=sources};stats["sova-dart"]=r;
+   Require(r.Jitter==0&&r.Changed>=200&&r.HdrCoverageParts==0&&r.NowVsHdrOff==0,"Sova's shock dart draws with the old per-fragment blend (no part uses HDR coverage; no pixel differs by more than 6 levels from the MVM_VFX_HDR_COVERAGE_OFF=1 frame; captures flicker by a level here and there), same time and camera");
+   Require(r.WhiteHdrAll>=4000&&r.WhiteNow<=r.WhiteHdrAll/8,"Applied to every agent, HDR coverage turned the dart's trail into a flat white streak (the reason it is scoped to Reyna's kit); scoped, the trail adds at most an eighth of those white pixels");
+  }
   try
   {
    for(var i=0;i<400&&w.Gpu.RenderCallbacks<2;i++)await Task.Delay(50);w.SetViewportMode(ViewportDisplayMode.Lit);
+   if(mode is "all" or "sova" or "sova-dart")await DartAsync();
    if(mode is "all" or "sova")
    {
     // recon bolt in flight, from a chase camera beside its inferred path
@@ -404,11 +611,14 @@ static partial class NativeVfxVerification
     var dismiss=AgentKitStates.All().Where(x=>x.Kind=="dismiss").First(x=>match.Sample(x.Player,(x.StartMs+x.EndMs)/2) is {Alive:true});var t=(dismiss.StartMs+dismiss.EndMs)/2;
     w.SelectTab(0);w.SeekTo(t);var root3=match.Sample(dismiss.Player,t)!.Value.NativeRootCm;w.SetFreePoseForChecks(ReynaKitVerification.LookAt(new Point3D(root3.X+230,root3.Y+200,root3.Z+110),new Point3D(root3.X,root3.Y,root3.Z+20),60));
     Require(GpuWorldRenderer.DismissFx() is not null,"The native 3P_Vampire_E_FX instance parameters are bundled");stats["DismissMaterial"]=GpuWorldRenderer.DismissFx()!;
+    ReynaKit();var hdrFrom=new Point3D(root3.X+230,root3.Y+200,root3.Z+110);var hdrPose=ReynaKitVerification.LookAt(hdrFrom,hdrFrom+new Vector3D(300,0,600),70);
     await Shot("reyna-dismiss-3p","MVM_AGENT_STATES_OFF",300,"Reyna's Dismiss body draws with the native material translation inside the recorded window");
     w.SelectPlayer(dismiss.Player);w.SelectTab(1);w.SeekTo(dismiss.StartMs+200);
     await Shot("reyna-dismiss-pov-start","MVM_NATIVE_VFX_OFF,MVM_AGENT_STATES_OFF",2000,"Her POV shows the native Dismiss screen particles as it starts");
     w.SeekTo(dismiss.StartMs+900);await Shot("reyna-dismiss-pov","MVM_NATIVE_VFX_OFF,MVM_AGENT_STATES_OFF",2000,"Her POV keeps the native Dismiss screen effect through the window");
+    w.SelectTab(0);w.SeekTo(t);await HdrCoverageAsync(hdrPose);
    }
+   if(mode is "all" or "reyna" or "reyna-tar")await TarAsync();
    if(mode is "all" or "sova" or "vertex-colour")await VertexColourAsync();
    if(mode is "all" or "iso")await IsoUltAsync();
    if(mode is "all" or "smokes")await SmokesAsync(w,root,stats,Require,Settle,spp);
@@ -418,7 +628,7 @@ static partial class NativeVfxVerification
   catch(Exception error){failure=error.ToString();throw;}
   finally
   {
-   NativeVfxScene.CheckParts=null;Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_OFF",null);Environment.SetEnvironmentVariable("MVM_AGENT_STATES_OFF",null);Environment.SetEnvironmentVariable("MVM_ISO_ULT_NATIVE_OFF",null);
+   NativeVfxScene.CheckParts=null;Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_OFF",null);Environment.SetEnvironmentVariable("MVM_REYNA_TAR_OFF",null);Environment.SetEnvironmentVariable("MVM_AGENT_STATES_OFF",null);Environment.SetEnvironmentVariable("MVM_ISO_ULT_NATIVE_OFF",null);
    File.WriteAllText(Path.Combine(root,"native-vfx-verification.json"),JsonSerializer.Serialize(new{Passed=passed,Complete=passed,Failure=failure,BuildSha256=ProjectSession.Hash(typeof(NativeVfxVerification).Assembly.Location),Checks=checks,Stats=stats,Evidence=NativeVfx.Evidence},new JsonSerializerOptions{WriteIndented=true}));
    w.StopPlayback();w.AbortOpen();
   }

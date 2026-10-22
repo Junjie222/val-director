@@ -10,15 +10,38 @@ sealed partial class GpuWorldRenderer
  readonly Dictionary<string,int> nativeVfxTextures=new(StringComparer.Ordinal);GpuMesh? nativeVfxMesh;
  internal int LastNativeVfxParts {get;private set;}internal int LastPovNativeVfxParts {get;private set;}internal IReadOnlyList<string> LastNativeVfxSources {get;private set;}=[];
  internal static bool NativeVfxEnabled=>NativeVfxScene.Enabled;
- GpuMaterial NativeVfxMaterial(NativeVfxScene.Part part)
+ // HDR coverage (FX mode 5): raster translucency is tonemapped per fragment and blended after, so a native emission brighter than display
+ // white could add at most its opacity (Reyna's Empress eye trails, colorB (40, 9, 80) at 0.2 opacity, drew invisibly). In the HDR scene
+ // blend UE performs before tonemapping such an emission saturates and the emitter dominates the pixel. A fragment brighter than white
+ // (peak channel after exposure) turns its overflow into coverage c = min(1, opacity x peak) carrying tonemap(E x opacity / c), i.e.
+ // tonemap(E / peak) until full coverage, then tonemap(E x opacity). Translucent parts draw it over the scene x (1 - c); additive parts,
+ // which transmit the scene, screen it over the scene (cover x (1 - dst) + dst). Neither can pass white. Against the HDR composite
+ // tonemap(scene x (1 - opacity) + E x opacity) (additive: tonemap(scene + E x opacity)) of the translated emission, evaluated offline
+ // with this tonemapper over dark, mid and sky backgrounds (tools/agent-vfx/hdr_blend_sim.py, docs/reyna-hdr-blend-evidence.json), it is
+ // closer than the old blend. The discard applies to the coverage (c < 0.01), so a bright part's soft edge fades instead of stepping.
+ // Scope: Reyna's kit only (sources under /Game/Characters/Vampire/: her owner-effect containers and ability actors), whose HDR colours
+ // are native material vectors reviewed against traced frames. The blend is only as right as the translated emission, and other
+ // agents' emissions (Cascade particle colour x an inferred emissive scalar) are not established as screen brightness: Sova's shock-dart
+ // ElectricTrail reaches (9.5, 452, 18057), so every faint texel of its mask saturated and the trail drew as a flat white streak, and
+ // the recon-bolt trail and the Thumper heal filled in white. Those agents keep the old per-fragment blend. MVM_VFX_HDR_COVERAGE_ALL=1
+ // applies it to every agent's parts (evaluation), MVM_VFX_HDR_COVERAGE_OFF=1 to none. A blending approximation without bloom, not the
+ // engine pipeline.
+ internal const int FxHdrCoverage=5;
+ internal static bool HdrCoverageScope(NativeVfxScene.Part part)=>part.Source.StartsWith("/Game/Characters/Vampire/",StringComparison.Ordinal)||Environment.GetEnvironmentVariable("MVM_VFX_HDR_COVERAGE_ALL")=="1";
+ static bool HdrCoverage(NativeVfxScene.Part part)=>Math.Max(part.Emission.X,Math.Max(part.Emission.Y,part.Emission.Z))>1&&HdrCoverageScope(part)&&Environment.GetEnvironmentVariable("MVM_VFX_HDR_COVERAGE_OFF")!="1";
+ // the parts NativeVfxMaterial draws in FX mode 5 (not lit meshes, screen buffs or stamp-scroll translations)
+ internal static bool UsesHdrCoverage(NativeVfxScene.Part part)=>!part.Lit&&HdrCoverage(part)&&NativeVfx.LoadBundled() is var v&&v.ScreenBuff(part.Surface.Material) is null&&v.Trail(part.Surface.Material) is null;
+ // traced: the tracer has no stamp-scroll kind; tar parts keep their generic surface there (unchanged traced look).
+ GpuMaterial NativeVfxMaterial(NativeVfxScene.Part part,bool traced=false)
  {
   var s=part.Surface;var key=s.Material+"|"+s.Key;
   if(!nativeVfxTextures.TryGetValue(key,out var texture)){GL.ActiveTexture(TextureUnit.Texture0);texture=UploadBgra(s.Width,s.Height,s.Bgra);nativeVfxTextures.Add(key,texture);ResetDrawState();}
   if(part.Lit)return new(texture,(float)s.Tint.X,(float)s.Tint.Y,(float)s.Tint.Z,1,false,true,false,false,false){OpaqueAlpha=true};
   if(part.Smoke is { } smoke)return new(texture,1,1,1,part.Alpha,true,true,false,true,false){FxMode=4,Smoke=smoke};
   if(NativeVfx.LoadBundled().ScreenBuff(s.Material) is not null)return new(texture,1,1,1,part.Alpha,true,true,false,true,false){FxMode=2,FxMaterial=s.Material};
+  if(NativeVfx.LoadBundled().Trail(s.Material) is {Tar:var tar}&&!(traced&&tar))return new(texture,part.ParticleColor.X,part.ParticleColor.Y,part.ParticleColor.Z,part.Alpha,true,true,false,true,false){FxMode=6,FxMaterial=s.Material};
   // vertex-coloured mesh parts carry colour in the sub-UV slots, so they never sub-UV blend (mesh parts have no sub-UV frames)
-  return new(texture,1,1,1,part.Alpha,true,true,false,true,false){NativeParticle=true,NativeSubUv=!part.VertexColor,NativeVertexColor=part.VertexColor,NativeAdditive=part.Additive,NativeEmission=part.Emission};
+  return new(texture,1,1,1,part.Alpha,true,true,false,true,false){NativeParticle=true,NativeSubUv=!part.VertexColor,NativeVertexColor=part.VertexColor,NativeAdditive=part.Additive,NativeEmission=part.Emission,FxMode=HdrCoverage(part)?FxHdrCoverage:0};
  }
  GpuMesh NativeVfxMeshFor(NativeVfxScene.Part part)
  {
@@ -32,9 +55,9 @@ sealed partial class GpuWorldRenderer
   try
   {
    SetLayerGroup(LayerEffects);translucentPass=false;foreach(var part in parts.Where(p=>p.Lit||p.Shell))DrawMesh(NativeVfxMeshFor(part));
-   translucentPass=true;if(layerMask is not {Data:true})foreach(var part in parts.Where(p=>!p.Lit&&!p.Shell)){if(part.ReverseDepth)GL.DepthFunc(DepthFunction.Greater);try{DrawMesh(NativeVfxMeshFor(part));}finally{if(part.ReverseDepth)GL.DepthFunc(DepthFunction.Lequal);}}
+   translucentPass=true;if(layerMask is null&&!hdrOutput&&Environment.GetEnvironmentVariable("MVM_VFX_ALPHA_WRITE")!="1")GL.ColorMask(true,true,true,false);if(layerMask is not {Data:true})foreach(var part in parts.Where(p=>!p.Lit&&!p.Shell)){if(part.ReverseDepth)GL.DepthFunc(DepthFunction.Greater);try{DrawMesh(NativeVfxMeshFor(part));}finally{if(part.ReverseDepth)GL.DepthFunc(DepthFunction.Lequal);}}
   }
-  finally{translucentPass=wasTranslucent;GL.DepthMask(true);ResetDrawState();if(smokeDualSource){GL.BlendFunc(BlendingFactor.One,BlendingFactor.OneMinusSrcAlpha);smokeDualSource=false;}}
+  finally{translucentPass=wasTranslucent;GL.ColorMask(true,true,true,true);GL.DepthMask(true);ResetDrawState();if(smokeDualSource){GL.BlendFunc(BlendingFactor.One,BlendingFactor.OneMinusSrcAlpha);smokeDualSource=false;}}
  }
  internal void DrawNativeVfx(ReplayFrame frame)
  {
@@ -73,7 +96,7 @@ sealed partial class GpuWorldRenderer
     var offset=basis.Forward*source[k]-right*(source[k+1]*scale)+basis.Up*(source[k+2]*scale);var n=basis.Forward*source[k+3]-right*(source[k+4]/scale)+basis.Up*(source[k+5]/scale);if(n.LengthSquared>1e-12)n.Normalize();
     v[k]=(float)(frame.Camera.X+offset.X);v[k+1]=(float)(frame.Camera.Y+offset.Y);v[k+2]=(float)(frame.Camera.Z+offset.Z);v[k+3]=source[k+6];v[k+4]=(float)n.X;v[k+5]=(float)n.Y;v[k+6]=(float)n.Z;v[k+7]=source[k+7];v[k+8]=source[k+8];v[k+9]=source[k+9];v[k+10]=source[k+10];v[k+11]=source[k+11];
    }
-   parts.Add((v,part.Indices,NativeVfxMaterial(part),true));
+   parts.Add((v,part.Indices,NativeVfxMaterial(part,true),true));
   }
   return parts;
  }
@@ -89,9 +112,13 @@ sealed partial class GpuWorldRenderer
     if(pov){var offset=basis.Forward*p.X-right*p.Y+basis.Up*p.Z;p=new(frame.Camera.X+offset.X,frame.Camera.Y+offset.Y,frame.Camera.Z+offset.Z);n=basis.Forward*n.X-right*n.Y+basis.Up*n.Z;}
     v[k]=(float)p.X;v[k+1]=(float)p.Y;v[k+2]=(float)p.Z;v[k+3]=source[k+6];v[k+4]=(float)n.X;v[k+5]=(float)n.Y;v[k+6]=(float)n.Z;v[k+7]=source[k+7];v[k+8]=source[k+8];v[k+9]=source[k+9];v[k+10]=source[k+10];v[k+11]=source[k+11];
    }
-   parts.Add((v,part.Indices,NativeVfxMaterial(part),true));
+   parts.Add((v,part.Indices,NativeVfxMaterial(part,true),true));
   }
-  foreach(var part in SwitchedVfx(NativeVfxScene.World(frame)))Add(part,false);foreach(var part in SwitchedVfx(NativeVfxScene.Pov(frame)))Add(part,true);return parts;
+  // Raster-only translations (Reyna's Dismiss HUD trails and the Vampire_Q_Hud_TarGlide sprite): the tracer has no matching material
+  // kind, and their generic surfaces draw as flat dark cards, so traced frames leave them out. The intro swirls keep their generic
+  // traced surface (a bright stamp), which reads as the effect.
+  bool RasterOnly(NativeVfxScene.Part part)=>NativeVfx.LoadBundled() is var v&&(v.Trail(part.Surface.Material) is {ScrollU:false,Tar:false}||v.ScreenBuff(part.Surface.Material) is not null&&v.IsHudTarGlide(part.Surface.Material));
+  foreach(var part in SwitchedVfx(NativeVfxScene.World(frame)))if(!RasterOnly(part))Add(part,false);foreach(var part in SwitchedVfx(NativeVfxScene.Pov(frame)))if(!RasterOnly(part))Add(part,true);return parts;
  }
  // Abilities strength (EffectSwitches.cs): additive particles scale emission, alpha particles opacity (and emission above 100 %);
  // opaque lit native meshes are unchanged until the switch turns the family off.
