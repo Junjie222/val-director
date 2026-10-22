@@ -57,6 +57,8 @@ internal static class GeneralPovWeapon
  internal static bool UsesOriginalRecorderRig(ReplayFrame frame)
  {
   // Source-pose files contain AggroBot's arms only. A selected player's identity always wins over those files.
+  // Only the first replay has them (its owned first-person clip); every other replay uses the reconstructed rig for everyone.
+  if(!ReplayPacks.Active.HasFirstPersonClip)return false;
   if(frame.PovCharacterGuid>0)return frame.PovCharacterGuid==MatchData.RecordingCharacterGuid;
   return frame.Player<0||frame.Player==MatchData.LoadBundled().RecordingPlayer;
  }

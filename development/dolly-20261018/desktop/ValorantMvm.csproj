@@ -47,4 +47,6 @@
   <ItemGroup><Content Include="..\..\materials\source-alpha\*" Link="source-alpha\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
   <ItemGroup><Content Include="..\..\materials\source-alpha-textures\*" Link="source-alpha-textures\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
   <ItemGroup><Content Include="..\..\media\runtime\*" Link="media\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
+  <!-- Replay, map and agent data packs staged by tools/replaykit and tools/mapkit into task-5/map-<codename>-pass/packs (see DataPacks.cs). -->
+  <ItemGroup><Content Include="..\..\..\map-*-pass\packs\**\*" Link="packs\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
 </Project>

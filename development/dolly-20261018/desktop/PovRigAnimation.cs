@@ -44,10 +44,10 @@ internal sealed class PovRigAnimation
  // The posed arm rig behind each drawn 1P model (bone globals and the outer camera/procedural transform), for effects attached to arm bones.
  sealed record ArmPose(Rig Rig,Matrix4x4[] Pose,Matrix4x4 Outer);readonly ConditionalWeakTable<Model3D,ArmPose> armPoses=new();
  string? cosmeticManifestPath,cosmeticManifestHash;
- static readonly object gate=new();static PovRigAnimation? bundled;
+ static readonly object gate=new();static readonly ReplayCache<PovRigAnimation> bundled=new();
  internal static string DataDirectory=>Path.Combine(AppContext.BaseDirectory,"source-pov");
  internal static bool Available=>File.Exists(Path.Combine(DataDirectory,"pov-manifest.json"));
- internal static PovRigAnimation LoadBundled(){lock(gate)return bundled??=new(DataDirectory,MatchData.LoadBundled());}
+ internal static PovRigAnimation LoadBundled()=>bundled.Get(_=>new(DataDirectory,MatchData.LoadBundled()));
  internal int InspectionRouteCount=>inspectionRoutes.Count;
  internal int AgentCount=>agents.Count;internal int WeaponCount=>guns.Count;internal int ClipCount=>clips.Count;internal int CachedPoses=>cache.Count;
  internal int CachedCosmeticRigs=>cosmeticRigCache.Count;internal int CachedThirdPersonCosmetics=>thirdPersonCache.Count;internal int ConfiguredCosmeticCount=>cosmeticGuns.Count;
@@ -95,6 +95,9 @@ internal sealed class PovRigAnimation
   }
   if(m.TryGetProperty("native_sight_accessories",out var sights))foreach(var sight in sights.EnumerateArray())sightEntries.Add(sight.GetProperty("variant_key").GetString()!,sight.Clone());
   IdentifyDefaultScaleFaults();foreach(var a in m.GetProperty("agents").EnumerateArray()){var code=a.GetProperty("code").GetString()!;agents.Add(code,ReadRig(code,a));}
+  // Agent packs add 1P arms only for roster agents the bundled manifest lacks (a bundled agent is never replaced); files are pinned
+  // and confined to their pack. They share the bundled Core clips, so animation selection and phase stay inferred as for every agent.
+  foreach(var pack in ReplayPacks.Agents)foreach(var a in pack.Pov){var code=a.GetProperty("code").GetString()!;if(!agents.ContainsKey(code)&&match.Players.Any(p=>p.AgentCodename==code))agents.Add(code,ReadRig(code,a,pack.Root));}
   foreach(var g in m.GetProperty("weapons").EnumerateArray()){var code=g.GetProperty("code").GetString()!;guns.Add(code,ReadRig(code,g));}
   if(match.Players.Any(p=>!agents.ContainsKey(p.AgentCodename)))throw new InvalidDataException("A replay player has no matching first-person arms.");
  }
@@ -444,7 +447,7 @@ internal sealed class PovRigAnimation
    RecordedInspections.Inspection? inspection=null;long? inspectionPhaseStart=null;var inspectionInterrupted=false;var outgoingEffectIds=new HashSet<long>();var inspectionSamples=new Dictionary<string,PovInspectionMotion.Pose>(StringComparer.Ordinal);var outgoingSamples=new Dictionary<string,PovInspectionMotion.Pose>(StringComparer.Ordinal);
    if(inspectionEnabled&&forceState is null&&ability is null&&inspectionRoutes.Count>0&&RecordedWeaponState.Available&&match.Sample(player,frame.TimeMs) is{Alive:true})
    {
-    var carried=CosmeticData.LoadBundled().At(player,frame.TimeMs);var candidates=RecordedWeaponState.LoadBundled().RecentInspectionsAt(player,frame.TimeMs,long.MaxValue).Where(e=>e.StartMs>=plan.SegmentStartMs&&e.StartMs>=(carried?.EquipStartMs??equipStart)&&inspectionRoutes.TryGetValue(e.Package,out var targets)&&targets.Count>0).OrderByDescending(e=>e.StartMs).ThenByDescending(e=>e.EffectId).ToArray();
+    var carried=CosmeticData.Available?CosmeticData.LoadBundled().At(player,frame.TimeMs):null;var candidates=RecordedWeaponState.LoadBundled().RecentInspectionsAt(player,frame.TimeMs,long.MaxValue).Where(e=>e.StartMs>=plan.SegmentStartMs&&e.StartMs>=(carried?.EquipStartMs??equipStart)&&inspectionRoutes.TryGetValue(e.Package,out var targets)&&targets.Count>0).OrderByDescending(e=>e.StartMs).ThenByDescending(e=>e.EffectId).ToArray();
     inspection=candidates.FirstOrDefault();
     if(inspection is not null)
     {

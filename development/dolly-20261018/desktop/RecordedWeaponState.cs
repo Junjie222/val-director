@@ -16,21 +16,25 @@ public sealed class RecordedWeaponState
  sealed record Equip(long Start,long End,int Actor);
  sealed record Ammo(long Time,string Role,int Value);
  sealed record Weapon(long SpawnMs,long CloseMs,State[] Main,State[] ZoomStates,Zoom[] Projection,Reload[] Reloads,Ammo[] Ammo);
- readonly Equip[][] equipment;readonly Dictionary<int,Weapon> weapons;readonly RecordedInspections? inspections;
+ readonly Equip[][] equipment;readonly Dictionary<int,Weapon> weapons;readonly RecordedInspections? inspections;readonly long durationMs;
  public static string DataDirectory=>Path.Combine(AppContext.BaseDirectory,"source-weapon-state");
- public static bool Available=>File.Exists(Path.Combine(DataDirectory,"weapon-state-data.json"));
- static readonly object gate=new();static RecordedWeaponState? bundled;
- public static RecordedWeaponState LoadBundled(){lock(gate)return bundled??=Load(DataDirectory);}
- RecordedWeaponState(Equip[][] e,Dictionary<int,Weapon> w,RecordedInspections? i){equipment=e;weapons=w;inspections=i;}
+ // Per replay (ReplayPack.WeaponState); a replay without the layer has no recorded weapon state (fail-soft).
+ public static bool Available=>ReplayPacks.Active.WeaponState is { } layer&&File.Exists(layer.Path);
+ static readonly ReplayCache<RecordedWeaponState> bundled=new();
+ public static RecordedWeaponState LoadBundled()=>bundled.Get(p=>p.BuiltIn?Load(DataDirectory):Load(p.WeaponState??throw new InvalidDataException("This replay has no recorded weapon state: "+p.AbsentReason("weapon_state")),p));
+ RecordedWeaponState(Equip[][] e,Dictionary<int,Weapon> w,RecordedInspections? i,long duration){equipment=e;weapons=w;inspections=i;durationMs=duration;}
  static void Need(bool v,string m){if(!v)throw new InvalidDataException("Recorded weapon state is inconsistent: "+m);}
  static double? Number(JsonElement e,string n)=>e.TryGetProperty(n,out var p)&&p.ValueKind==JsonValueKind.Number?p.GetDouble():null;
  static int? Integer(JsonElement e,string n)=>e.TryGetProperty(n,out var p)&&p.ValueKind==JsonValueKind.Number?p.GetInt32():null;
  static string? Text(JsonElement e,string n)=>e.TryGetProperty(n,out var p)&&p.ValueKind==JsonValueKind.String?p.GetString():null;
- public static RecordedWeaponState Load(string directory)
+ public static RecordedWeaponState Load(string directory)=>Load(new PackLayer(Path.Combine(directory,"weapon-state-data.json"),DataSha256,default),ReplayPacks.Pearl,directory);
+ // Pearl: 257 weapons / 91 reloads and its inspection file beside the data. Another replay: counts from its pack, inspections only when
+ // the pack holds that layer.
+ internal static RecordedWeaponState Load(PackLayer layer,ReplayPack pack,string? pearlDirectory=null)
  {
-  var bytes=File.ReadAllBytes(Path.Combine(directory,"weapon-state-data.json"));Need(bytes.Length>2&&bytes.Length<(32<<20)&&Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()==DataSha256,"hash");
-  using var doc=JsonDocument.Parse(bytes);var root=doc.RootElement;
-  Need(root.GetProperty("schema").GetString()=="mvm-recorded-weapon-state-1"&&root.GetProperty("source_replay_sha256").GetString()==CosmeticData.ReplaySha256&&root.GetProperty("duration_ms").GetInt64()==1016006,"source identity");
+  var bytes=File.ReadAllBytes(layer.Path);Need(bytes.Length>2&&bytes.Length<(32<<20)&&Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()==layer.Sha256,"hash");
+  using var doc=JsonDocument.Parse(bytes);var root=doc.RootElement;var builtIn=pack.BuiltIn;var duration=builtIn?1016006:pack.DurationMs;
+  Need(root.GetProperty("schema").GetString()=="mvm-recorded-weapon-state-1"&&root.GetProperty("source_replay_sha256").GetString()==(builtIn?CosmeticData.ReplaySha256:pack.ReplaySha256)&&root.GetProperty("duration_ms").GetInt64()==duration,"source identity");
   var ps=root.GetProperty("players").EnumerateArray().ToArray();Need(ps.Length==10,"players");var eq=new Equip[10][];
   for(var i=0;i<10;i++)
   {
@@ -59,18 +63,20 @@ public sealed class RecordedWeaponState
    var spawn=w.GetProperty("spawn_ms").GetInt64();var close=w.GetProperty("close_ms").GetInt64();Need(spawn<close,"weapon lifetime");
    weapons.Add(w.GetProperty("actor_guid").GetInt32(),new(spawn,close,main,zoomStates,zooms,reloads,ammo));
   }
-  Need(weapons.Count==257&&weapons.Values.Sum(w=>w.Reloads.Length)==91,"weapon and reload counts");return new(eq,weapons,File.Exists(Path.Combine(directory,RecordedInspections.FileName))?RecordedInspections.Load(directory):null);
+  Need(builtIn?weapons.Count==257&&weapons.Values.Sum(w=>w.Reloads.Length)==91:weapons.Count==layer.Count("weapons")&&weapons.Values.Sum(w=>w.Reloads.Length)==layer.Count("reloads"),"weapon and reload counts");
+  RecordedInspections? inspections=pearlDirectory is not null?File.Exists(Path.Combine(pearlDirectory,RecordedInspections.FileName))?RecordedInspections.Load(pearlDirectory):null:pack.Inspections is { } inspectionLayer&&File.Exists(inspectionLayer.Path)?RecordedInspections.Load(inspectionLayer,pack):null;
+  return new(eq,weapons,inspections,duration);
  }
  static int Last<T>(T[] a,long t,Func<T,long> get){var lo=0;var hi=a.Length;while(lo<hi){var m=(lo+hi)>>1;if(get(a[m])<=t)lo=m+1;else hi=m;}return lo-1;}
  public Sample? At(int player,long timeMs)
  {
-  if(player<0||player>=10)throw new ArgumentOutOfRangeException(nameof(player));if(timeMs<0||timeMs>1016006)return null;
+  if(player<0||player>=10)throw new ArgumentOutOfRangeException(nameof(player));if(timeMs<0||timeMs>durationMs)return null;
   var es=equipment[player];var ei=Last(es,timeMs,e=>e.Start);if(ei<0||timeMs>es[ei].End||es[ei].Actor==0)return null;var actor=es[ei].Actor;
   var sampled=AtWeapon(actor,timeMs);return sampled?.Inspections.Any(e=>e.Player!=player)==true?sampled with{Inspections=sampled.Inspections.Where(e=>e.Player==player).ToArray()}:sampled;
  }
  public Sample? AtWeapon(int weaponGuid,long timeMs)
  {
-  if(!weapons.TryGetValue(weaponGuid,out var w)||timeMs<0||timeMs>1016006||timeMs<w.SpawnMs||timeMs>=w.CloseMs)return null;
+  if(!weapons.TryGetValue(weaponGuid,out var w)||timeMs<0||timeMs>durationMs||timeMs<w.SpawnMs||timeMs>=w.CloseMs)return null;
   State? StateAt(State[] states){var i=Last(states,timeMs,s=>s.StartMs);return i>=0&&timeMs<states[i].EndMsExclusive?states[i]:null;}
   var zi=Last(w.Projection,timeMs,z=>z.ObservedMs);var ri=Last(w.Reloads,timeMs,r=>r.StartMs);var reload=ri>=0&&timeMs<w.Reloads[ri].EndMsExclusive?w.Reloads[ri]:null;
   int? AmmoAt(string role){for(var i=Last(w.Ammo,timeMs,a=>a.Time);i>=0;i--)if(w.Ammo[i].Role==role)return w.Ammo[i].Value;return null;}

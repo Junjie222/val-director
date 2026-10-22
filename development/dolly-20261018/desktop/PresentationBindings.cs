@@ -9,13 +9,20 @@ internal static class PresentationBindings
  internal sealed record Projection(double? NativeWorldFov,double? FirstPersonFov,double? AdsFraction);
  static bool configured;
  internal const string CosmeticManifestSha256="22fef15d844a1730de916fd4f0267169e964672c6c949044ce1dcf3999b63713";
+ // Replay switch (ReplayPacks.Activate): drop every replay-bound selector so Configure binds the new replay's recorded data.
+ // MaterialFactory/MaterialObserver are content-level and stay.
+ internal static void Reset()
+ {
+  GeneralPovWeapon.AbilitySelector=null;GeneralPovWeapon.CosmeticKeySelector=null;GeneralPovWeapon.CosmeticIdentitySelector=null;GeneralPovWeapon.RecordedReloadStartSelector=null;GeneralPovWeapon.RecordedReloadSelector=null;
+  GeneralPovWeapon.WeaponStateSelector=null;GeneralPovWeapon.ViewmodelFovSelector=null;GeneralPovWeapon.AdsSelector=null;GeneralPovWeapon.WorldFovSelector=null;configured=false;
+ }
  internal static void Configure()
  {
   if(configured)return;
   GeneralPovWeapon.MaterialFactory=NativeCosmeticMaterials.Create;
   GeneralPovWeapon.MaterialObserver=NativeCosmeticMaterials.Observe;
   if(AbilityData.Available)GeneralPovWeapon.AbilitySelector=SelectAbility;
-  if(File.Exists(Path.Combine(CosmeticData.DataDirectory,"cosmetic-data.json")))
+  if(CosmeticData.Available)
   {
    var cosmetics=CosmeticData.LoadBundled();
    GeneralPovWeapon.CosmeticKeySelector=frame=>Player(frame) is var p&&p>=0&&cosmetics.At(p,frame.TimeMs) is {HasResolvedAppearance:true} c?c.AssetTuple!.Key:null;
@@ -61,11 +68,13 @@ internal static class PresentationBindings
   var label=frame.Equipment;var key=GeneralPovWeapon.CosmeticKeySelector?.Invoke(frame);
   return key is not null&&PovRigAnimation.Available&&PovRigAnimation.LoadBundled().HasCosmetic(key)?label.Replace(" (cosmetic unverified)","",StringComparison.Ordinal):label;
  }
+ // Iso (codename Sequoia) is identified by the recorded roster, not by the first replay's pawn #1204 (the same player there).
+ static bool IsIso(int characterGuid){var match=MatchData.LoadBundled();var i=match.IndexOfGuid(characterGuid);return i>=0&&match.Players[i].AgentCodename=="Sequoia";}
  internal static PovRigAnimation.AbilityRequest? SelectAbility(ReplayFrame frame)
  {
   if(frame.Pov==PovKind.None||!AbilityData.Available)return null;var player=Player(frame);if(player<0)return null;var data=AbilityData.LoadBundled();var equipment=data.EquippedAt(player,frame.TimeMs);if(equipment is null)return null;
   const string basis="native_source_clip; recorded_equipment/actor/realm_anchors; animation_selection_and_phase_reconstructed";
-  if(equipment.CharacterGuid==1204&&equipment.ClassName=="Ability_X_Sequoia_ArenaLineCapture")
+  if(IsIso(equipment.CharacterGuid)&&equipment.ClassName=="Ability_X_Sequoia_ArenaLineCapture")
   {
    var cast=data.WorldObjects.FirstOrDefault(x=>x.ClassPath.EndsWith("/GameObject_Sequoia_X_LineCapture",StringComparison.Ordinal)&&x.StartMs>=equipment.StartMs&&x.StartMs<equipment.EndMsExclusive);
    return cast is not null&&frame.TimeMs>=cast.StartMs?new("Iso_X","cast",cast.StartMs,false,basis):new("Iso_X","equip",equipment.StartMs,false,basis);
@@ -76,7 +85,7 @@ internal static class PresentationBindings
    // The equippable's native base slot is explicitly Arena_noHands. Its pre/post
    // teleport FXCs overlay ConfirmHit/HitReact and Ready only on entry. Do not
    // manufacture a visible ready pose during an unbound exit overlay.
-   if(realm is null)return null;var iso=equipment.CharacterGuid==1204;var library=iso?"Iso_X":"Realm_Victim";
+   if(realm is null)return null;var iso=IsIso(equipment.CharacterGuid);var library=iso?"Iso_X":"Realm_Victim";
    return frame.TimeMs<realm.StartMs?new(library,iso?"confirm_hit":"hit_react",equipment.StartMs,false,basis):new(library,"ready",realm.StartMs,false,basis);
   }
   return null;

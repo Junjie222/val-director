@@ -50,15 +50,23 @@ sealed class ReplayCinematicTake
   var take=new ReplayCinematicTake(clip,data.SourceWindow,data.Shot,path){savedHash=ProjectSession.Hash(path)};
   return take;
  }
+ // Whole-match campath identity of the active replay. The first replay: its replay, owned clip and B Site scene (as always). Another
+ // replay: its replay SHA-256, no clip ("none") and its map pack's scene, over 0..its own duration. Format-1 takes stay first-replay only.
+ static (string Replay,string Clip,string Scene,ReplaySegment Window,long Ms) Identity()
+ {
+  var pack=ReplayPacks.Active;if(pack.BuiltIn)return(ReplayClip.ExpectedReplaySha256,ReplayClip.ExpectedClipSha256,ReplayClip.ExpectedSceneSha256,WholeMatch,WholeMatchMs);
+  return(pack.ReplaySha256,"none",ReplayPacks.MapFor(pack)?.SceneSha256??"none",new(0,pack.DurationMs),pack.DurationMs);
+ }
  static void CheckV2(Saved data)
  {
-  if(data.Format!=FormatV2||data.SourceReplaySha256!=ReplayClip.ExpectedReplaySha256||data.SourceClipSha256!=ReplayClip.ExpectedClipSha256||
-     data.SceneSha256!=ReplayClip.ExpectedSceneSha256||data.SourceWindow!=WholeMatch||data.Shot is null)
+  var id=Identity();
+  if(data.Format!=FormatV2||data.SourceReplaySha256!=id.Replay||data.SourceClipSha256!=id.Clip||
+     data.SceneSha256!=id.Scene||data.SourceWindow!=id.Window||data.Shot is null)
    throw new InvalidDataException("Campath file does not match this validated owned replay.");
   ValidateWholeMatch(data.Shot);
  }
  static void ValidateWholeMatch(CameraShot value)
- {CameraMath.ValidateDraft(value,WholeMatchMs);if(value.DemoId!=ReplayClip.ExpectedReplaySha256)throw new InvalidDataException("Campath belongs to a different replay.");}
+ {var id=Identity();CameraMath.ValidateDraft(value,id.Ms);if(value.DemoId!=id.Replay)throw new InvalidDataException("Campath belongs to a different replay.");}
  // Reads a v1 take (window-bound, legacy Linear/Ease and cuts kept as saved) or a v2 campath; returns a copy of its camera path.
  // With a clip, a v1 window must be one of the clip's validated windows exactly (as Load requires).
  public static CameraShot ImportShot(string path,ReplayClip? clip=null)
@@ -77,7 +85,7 @@ sealed class ReplayCinematicTake
   var copy=CameraMath.CopyShot(shot);ValidateWholeMatch(copy);var full=Path.GetFullPath(path);
   if(!overwrite&&(File.Exists(full)||Directory.Exists(full)))throw new IOException("A campath file already exists at this path.");
   Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-  var data=new Saved(FormatV2,ReplayClip.ExpectedReplaySha256,ReplayClip.ExpectedClipSha256,ReplayClip.ExpectedSceneSha256,WholeMatch,copy);
+  var id=Identity();var data=new Saved(FormatV2,id.Replay,id.Clip,id.Scene,id.Window,copy);
   var temporary=full+"."+Guid.NewGuid().ToString("N")+".partial";
   try{File.WriteAllText(temporary,JsonSerializer.Serialize(data,new JsonSerializerOptions{WriteIndented=true}));File.Move(temporary,full,overwrite);}
   finally{if(File.Exists(temporary))File.Delete(temporary);}

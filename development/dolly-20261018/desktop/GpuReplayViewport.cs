@@ -101,6 +101,7 @@ sealed class GpuReplayViewport : Grid
  internal int LastPlayerNativeCosmeticsDrawn=>renderer.LastPlayerNativeCosmeticsDrawn;
  internal IReadOnlyList<string> LastPlayerNativeCosmeticKeys=>renderer.LastPlayerNativeCosmeticKeys;
  internal int LastPlayerBodiesDrawn=>renderer.LastPlayerBodiesDrawn;
+ internal bool SkyDomeLoaded=>renderer.SkyDomeLoaded;internal bool LastSkyDomeDrawn=>renderer.LastSkyDomeDrawn;internal int SkyDomeTriangles=>renderer.SkyDomeTriangles;internal (int Width,int Height) SkyDomeTextureSize=>renderer.SkyDomeTextureSize;internal (float R,float G,float B) SkyDomeEmission=>renderer.SkyDomeEmission;internal int LastSkyDomeBackgroundPixels=>renderer.LastSkyDomeBackgroundPixels;
  internal int LastPlayerGunsDrawn=>renderer.LastPlayerGunsDrawn;
  internal IReadOnlyList<int> LastPlayerGuids=>renderer.LastPlayerGuids;
  internal bool ShowCampaths {get;set;}=true;
@@ -270,7 +271,7 @@ sealed class GpuReplayViewport : Grid
  public GpuReplayViewport(GltfScene source,bool authoredCamera=false)
  {
   scene=source;this.authoredCamera=authoredCamera;renderer=new(source,
-   Environment.GetEnvironmentVariable("MVM_SOURCE_ACTOR_968")=="1"?RecordedSecondActor.LoadBundled():null);
+   Environment.GetEnvironmentVariable("MVM_SOURCE_ACTOR_968")=="1"&&ReplayPacks.Active.BuiltIn?RecordedSecondActor.LoadBundled():null);
   Background=new SolidColorBrush(Color.FromRgb(191,203,208));
   RowDefinitions.Add(new(){Height=new GridLength(72)});RowDefinitions.Add(new(){Height=new GridLength(1,GridUnitType.Star)});RowDefinitions.Add(new(){Height=new GridLength(32)});
   var heading=new Border{Background=new SolidColorBrush(Color.FromRgb(28,27,25)),Padding=new Thickness(12,7,12,5)};
@@ -297,21 +298,22 @@ sealed class GpuReplayViewport : Grid
    if(authoredCamera||!frame.FirstPersonWeapon){viewmodelVisual.Content=null;ViewmodelAssetSequence=null;}
    else if(!profileFreezeViewmodel||viewmodelVisual.Content is null)
    {
-    var firing=scene.ReplayAnimation!.IsFiring(frame.TimeMs);
+    var firing=scene.ReplayAnimation?.IsFiring(frame.TimeMs)??false;
     if(frame.AnimationRule==GeneralPovWeapon.Rule)
     {viewmodelVisual.Content=GeneralPovWeapon.Sample(frame,scene);ViewmodelAssetSequence=GeneralPovWeapon.SequenceName(frame);}
     else if(!frame.Reconstructed&&frame.Equipment.StartsWith("AK",StringComparison.Ordinal)&&scene.ReplayAk is not null)
     {viewmodelVisual.Content=scene.ReplayAk.Sample(frame.TimeMs);ViewmodelAssetSequence=scene.ReplayAk.SequenceName(frame.TimeMs);}
     else if(!frame.Reconstructed&&frame.Equipment.StartsWith("BasePistol",StringComparison.Ordinal)&&scene.ReplayBasePistol is not null)
     {viewmodelVisual.Content=scene.ReplayBasePistol.Sample(frame.TimeMs);ViewmodelAssetSequence=scene.ReplayBasePistol.SequenceName(frame.TimeMs);}
-    else if(frame.Reconstructed&&scene.ReplayReconstruction is not null)
+    else if(frame.Reconstructed&&scene.ReplayReconstruction is not null&&scene.ReplayAnimation is not null)
     {viewmodelVisual.Content=scene.ReplayReconstruction.Sample(frame,scene.ReplayAnimation,scene.ReplayAdditive!);ViewmodelAssetSequence=scene.ReplayReconstruction.SequenceName(frame);}
+    else if(scene.ReplayAnimation is null){viewmodelVisual.Content=null;ViewmodelAssetSequence=null;}// match-only world: no owned clip layers
     else{viewmodelVisual.Content=firing?scene.ReplayAnimation.Sample(frame.TimeMs):scene.ReplayAdditive!.Sample(frame.TimeMs);ViewmodelAssetSequence=firing?scene.ReplayAnimation.SequenceName(frame.TimeMs):scene.ReplayAdditive!.SequenceName(frame.TimeMs);}
    }
    poseClock.Stop();LastPoseSampleMs=poseClock.Elapsed.TotalMilliseconds;if(presentationProbe)PoseSamples.Add(LastPoseSampleMs);
    readout.Text=(frame.Reconstructed?FormattableString.Invariant($"RECONSTRUCTED {frame.TimeMs/1000d:0.000}s | {frame.Equipment} {frame.Magazine}/{frame.Reserve} | {frame.AnimationRule} ({frame.AnimationConfidence}) | inferred phase"):
     FormattableString.Invariant($"{(authoredCamera?"Authored camera over replay":"Replay")} {frame.TimeMs/1000d:0.000}s | {frame.Equipment} {frame.Magazine}/{frame.Reserve} | Bolt {(frame.BoltPresent?"present":"absent")} | {frame.MotionEvidence} | pose phase inferred"))+
-    (Environment.GetEnvironmentVariable("MVM_SOURCE_ACTOR_968")=="1"&&frame.TimeMs is >=RecordedSecondActor.StartMs and <=RecordedSecondActor.EndMs?
+    (Environment.GetEnvironmentVariable("MVM_SOURCE_ACTOR_968")=="1"&&ReplayPacks.Active.BuiltIn&&frame.TimeMs is >=RecordedSecondActor.StartMs and <=RecordedSecondActor.EndMs?
      " | actor 968 source root / inferred Core RunN or idle pose / facing from source view yaw / material approximate":"");
    if(marker.Visibility==Visibility.Visible){markerId++;marker.Background=new SolidColorBrush(Color.FromRgb((byte)(markerId%250+1),80,160));}
    Invalidate();

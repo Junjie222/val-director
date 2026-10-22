@@ -14,18 +14,21 @@ static class SourceLightmaps
   IReadOnlyDictionary<(int Mesh,int Primitive),(int Offset,int Count)> Primitives,IReadOnlyDictionary<int,float[]> Nodes,int Textures);
  public static string Folder=>Path.Combine(AppContext.BaseDirectory,"source-lightmaps");
  // Static SkyLight radiance scale for the recovered cubemap: Intensity x LightColor (8-bit sRGB -> linear, as UE's FColor).
- public static (float R,float G,float B) SkyRadiance()
+ public static (float R,float G,float B) SkyRadiance()=>SkyRadiance(ReplayPacks.Pitt);
+ public static (float R,float G,float B) SkyRadiance(MapPack map)
  {
-  var path=Path.Combine(SourceLighting.Folder,"Pitt_Lighting-SkyLightComponent0.json");if(ProjectSession.Hash(path)!=SourceLighting.SkySha256)throw new InvalidDataException("Recovered sky light changed.");
+  var sky=map.Layer("sun","sky")??throw new InvalidDataException("This map has no recovered sky light.");var path=sky.Path;if(ProjectSession.Hash(path)!=sky.Sha256)throw new InvalidDataException("Recovered sky light changed.");
   using var json=JsonDocument.Parse(File.ReadAllText(path));var p=json.RootElement.GetProperty("Properties");var intensity=p.GetProperty("Intensity").GetDouble();var c=p.GetProperty("LightColor");
   static double Lin(int v){var s=v/255d;return s<=.04045?s/12.92:Math.Pow((s+.055)/1.055,2.4);}
   if(!(intensity>0&&intensity<100))throw new InvalidDataException("Sky light intensity is out of range.");
   return ((float)(intensity*Lin(c.GetProperty("R").GetInt32())),(float)(intensity*Lin(c.GetProperty("G").GetInt32())),(float)(intensity*Lin(c.GetProperty("B").GetInt32())));
  }
- public static Set Load(string sceneSha256)
+ public static Set Load(string sceneSha256)=>Load(ReplayPacks.Pitt,sceneSha256);
+ // The map pack's "lightmaps" layer: lightmap-bindings.json (its SceneSha256 must be the scene's) beside its atlas and UV files.
+ public static Set Load(MapPack map,string sceneSha256)
  {
-  var path=Path.Combine(Folder,"lightmap-bindings.json");
-  if(ProjectSession.Hash(path)!=BindingsSha256)throw new InvalidDataException("Recovered lightmap bindings changed.");
+  var layer=map.Layer("lightmaps")??throw new InvalidDataException("This map has no recovered lightmaps.");var path=layer.Path;var Folder=layer.Folder;
+  if(ProjectSession.Hash(path)!=layer.Sha256)throw new InvalidDataException("Recovered lightmap bindings changed.");
   using var json=JsonDocument.Parse(File.ReadAllText(path));var root=json.RootElement;
   if(root.GetProperty("SceneSha256").GetString()!=sceneSha256)throw new InvalidDataException("Lightmap bindings belong to another scene.");
   var atlas=root.GetProperty("Atlas");var uv=root.GetProperty("Uv");

@@ -20,14 +20,17 @@ static class SourceLighting
   var luminance=.2126*r+.7152*g+.0722*b;if(luminance<=0)throw new InvalidDataException("Source light colour is black.");
   return ((float)(r/luminance),(float)(g/luminance),(float)(b/luminance));
  }
- public static Light Load()
+ public static Light Load()=>Load(ReplayPacks.Pitt);
+ // The map pack's "sun" layer (built-in Pitt: the two files above); the sun component must belong to the layer's named actor ("outer").
+ public static Light Load(MapPack map)
  {
-  var sunPath=Path.Combine(Folder,"Pitt_Lighting-Sun-LightComponent0.json");var skyPath=Path.Combine(Folder,"Pitt_Lighting-SkyLightComponent0.json");
-  if(ProjectSession.Hash(sunPath)!=SunSha256||ProjectSession.Hash(skyPath)!=SkySha256)throw new InvalidDataException("Recovered source lighting changed.");
+  var sunFile=map.Layer("sun","sun")??throw new InvalidDataException("This map has no recovered sun.");var skyFile=map.Layer("sun","sky")??throw new InvalidDataException("This map has no recovered sky light.");
+  var sunPath=sunFile.Path;var skyPath=skyFile.Path;
+  if(ProjectSession.Hash(sunPath)!=sunFile.Sha256||ProjectSession.Hash(skyPath)!=skyFile.Sha256)throw new InvalidDataException("Recovered source lighting changed.");
   using var sun=JsonDocument.Parse(File.ReadAllText(sunPath));using var sky=JsonDocument.Parse(File.ReadAllText(skyPath));
   var s=sun.RootElement;var k=sky.RootElement;
-  if(s.GetProperty("Type").GetString()!="DirectionalLightComponent"||s.GetProperty("Outer").GetProperty("ObjectName").GetString()!="DirectionalLight'Pitt_Lighting:PersistentLevel.Sun'"||
-     k.GetProperty("Type").GetString()!="SkyLightComponent")throw new InvalidDataException("Recovered source lighting is not the Pitt sun/sky pair.");
+  if(s.GetProperty("Type").GetString()!="DirectionalLightComponent"||s.GetProperty("Outer").GetProperty("ObjectName").GetString()!=sunFile.Text("outer")||
+     k.GetProperty("Type").GetString()!="SkyLightComponent")throw new InvalidDataException(map.BuiltIn?"Recovered source lighting is not the Pitt sun/sky pair.":"Recovered source lighting is not this map's sun/sky pair.");
   var p=s.GetProperty("Properties");var rotation=p.GetProperty("RelativeRotation");
   double pitch=rotation.GetProperty("Pitch").GetDouble(),yaw=rotation.GetProperty("Yaw").GetDouble(),roll=rotation.GetProperty("Roll").GetDouble();
   // UE rotator forward (left-handed, Z up), then the scene's established (x,-y,z) mapping. Roll does not move a directional light's axis.

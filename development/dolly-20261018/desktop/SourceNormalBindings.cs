@@ -16,17 +16,30 @@ static class SourceNormalBindings
   "Metal_M2_FlatMed_MI","Tile_M0_MosaicA_MI","Wood_M16_DeckA_MI","Gate_2_M0_MI"};
  public sealed record Binding(string Material,string NormalFile,string NormalSha256,int Width,int Height,byte[] Bgra);
  public static string Folder=>Path.Combine(AppContext.BaseDirectory,"source-normals");
- public static IReadOnlyList<Binding> Load()
+ // Material names a map binds: Pitt's fixed seven; another map's are the names its manifest lists (each still checked against the rule).
+ public static IReadOnlySet<string> MaterialsFor(MapPack map)
  {
-  var manifest=Path.Combine(Folder,"source-normal-bindings.json");
-  if(ProjectSession.Hash(manifest)!=ManifestSha256)throw new InvalidDataException("Source normal binding manifest changed.");
+  if(map.BuiltIn)return Materials;
+  lock(names)
+  {
+   if(names.TryGetValue(map,out var known))return known;var layer=map.Layer("normals");var set=new HashSet<string>(StringComparer.Ordinal);
+   if(layer is not null){if(ProjectSession.Hash(layer.Path)!=layer.Sha256)throw new InvalidDataException("Source normal binding manifest changed.");using var json=JsonDocument.Parse(File.ReadAllText(layer.Path));foreach(var item in json.RootElement.GetProperty("Bindings").EnumerateArray())set.Add(item.GetProperty("Material").GetString()!);}
+   names[map]=set;return set;
+  }
+ }
+ static readonly Dictionary<MapPack,IReadOnlySet<string>> names=new(ReferenceEqualityComparer.Instance);
+ public static IReadOnlyList<Binding> Load()=>Load(ReplayPacks.Pitt);
+ public static IReadOnlyList<Binding> Load(MapPack map)
+ {
+  var layer=map.Layer("normals")??throw new InvalidDataException("This map has no recovered normal bindings.");var manifest=layer.Path;var folder=layer.Folder;var allowed=MaterialsFor(map);string Safe(string file)=>SourceNormalBindings.Safe(folder,file);
+  if(ProjectSession.Hash(manifest)!=layer.Sha256)throw new InvalidDataException("Source normal binding manifest changed.");
   using var json=JsonDocument.Parse(File.ReadAllText(manifest));var root=json.RootElement;
-  if(root.GetProperty("SceneSha256").GetString()!=ReplayClip.ExpectedSceneSha256)throw new InvalidDataException("Source normal bindings target a different scene.");
+  if(root.GetProperty("SceneSha256").GetString()!=map.SceneSha256)throw new InvalidDataException("Source normal bindings target a different scene.");
   var result=new List<Binding>();var decoded=new Dictionary<string,Binding>(StringComparer.Ordinal);
   foreach(var item in root.GetProperty("Bindings").EnumerateArray())
   {
    var name=item.GetProperty("Material").GetString()!;var normal=item.GetProperty("Normal").GetString()!;
-   if(!Materials.Contains(name)||result.Any(x=>x.Material==name))throw new InvalidDataException($"Unexpected source normal binding {name}.");
+   if(!allowed.Contains(name)||result.Any(x=>x.Material==name))throw new InvalidDataException($"Unexpected source normal binding {name}.");
    var materialPath=Safe(item.GetProperty("MaterialFile").GetString()!);
    if(ProjectSession.Hash(materialPath)!=item.GetProperty("MaterialSha256").GetString())throw new InvalidDataException($"Recovered material parameters changed: {name}.");
    using(var mi=JsonDocument.Parse(File.ReadAllText(materialPath)))
@@ -52,12 +65,12 @@ static class SourceNormalBindings
    else if(texture.NormalSha256!=hash)throw new InvalidDataException($"Conflicting hashes for shared normal texture {file}.");
    result.Add(texture with{Material=name});
   }
-  if(result.Count!=Materials.Count)throw new InvalidDataException("Source normal binding manifest is incomplete.");
+  if(result.Count!=allowed.Count||result.Count!=layer.Count(result.Count))throw new InvalidDataException("Source normal binding manifest is incomplete.");
   return result;
  }
- static string Safe(string file)
+ static string Safe(string folder,string file)
  {
   if(file.Length==0||Path.IsPathRooted(file)||file!=Path.GetFileName(file))throw new InvalidDataException($"Source normal file name refused: {file}.");
-  return Path.Combine(Folder,file);
+  return Path.Combine(folder,file);
  }
 }

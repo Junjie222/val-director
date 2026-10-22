@@ -24,7 +24,7 @@ sealed class StudioWindow : Window
  [DllImport("dwmapi.dll")]static extern int DwmSetWindowAttribute(nint hwnd,int attribute,ref int value,int size);
  internal const double PovFov=103;
  static readonly bool actorShown=Environment.GetEnvironmentVariable("MVM_SOURCE_ACTOR_968")=="1";
- readonly ReplayClip clip;readonly MatchData match;readonly GpuReplayViewport gpu;readonly CineProjectStore store;CineProjectSession? session;CineProject project;CinematicShotEditor editor;
+ readonly ReplayClip clip;readonly MatchData match;readonly GpuReplayViewport gpu;readonly ReplayPack replay=ReplayPacks.Active;readonly CineProjectStore store;CineProjectSession? session;CineProject project;CinematicShotEditor editor;
  readonly CompositionPanel composition=new();readonly SceneEnvironmentPanel sceneEnvironment;readonly SequencerTimeline seq=new();readonly PlayersStrip strip=new();readonly CameraTabs tabs=new();readonly CrosshairOverlay crosshair=new();readonly PlayerTagsOverlay tags=new();readonly RenderProgressOverlay progressOverlay=new();
  LookPreviewController? lookPreview;
  readonly ReplayAudioPreview audioPreview=new();readonly Segmented shading=new("ViewportDisplayMode");readonly PropertiesHost properties=new();readonly TextBlock traceChip=new();Border traceBadge=null!;UIElement[] outlinerParts=[],propertyParts=[];bool outlinerShown=true,propertiesShown=true;
@@ -40,7 +40,10 @@ sealed class StudioWindow : Window
  internal ReplayFrame? Current {get;private set;}
  internal int Tab=>tab;internal int SelectedPlayer=>player;internal long TimeMs=>time;internal bool IsPlaying=>playing;internal bool FollowPath=>followPath;internal CameraPose FreePose=>freePose;internal bool IsRendering=>rendering;internal bool FlyMode=>flyMode;
  internal CinematicShotEditor Editor=>editor;internal GpuReplayViewport Gpu=>gpu;internal CineProject Project=>project;internal CineProjectSession? Session=>session;internal bool Dirty=>dirty;internal string StatusText=>status.Text;
- internal ReplayClip ClipForChecks=>clip;
+ internal ReplayClip ClipForChecks=>clip;internal ReplayPack Replay=>replay;internal MatchData MatchForChecks=>match;
+ // The open replay's map, as the loader and render proofs name it (Pearl: "B Site scene"; another map: its pack's name).
+ string MapInfoLine=>replay.BuiltIn?"Map: partial B Site extraction; players outside it have no recovered environment.":ReplayPacks.MapForScene(gpu.SourceScene.SourceSha256) is { Placeholder: false } map?(map.HasSourceLighting?$"Map: {map.Name} ({map.Codename}) with the recovered lighting and material layers of its map pack.":$"Map: {map.Name} ({map.Codename}); no recovered lighting yet (flat base colour)."):$"Map: {replay.MapName} ({replay.MapCodename}) not built yet; the ground is a placeholder footprint from recorded player positions.";
+ string SceneLabel=>replay.BuiltIn?"B Site scene":(ReplayPacks.MapForScene(gpu.SourceScene.SourceSha256) is { } map?(map.Placeholder?map.Name+" placeholder footprint (not map geometry)":map.Name+" scene"):"map scene");
  internal void SetFreePoseForChecks(CameraPose pose)=>MoveFree(pose);
  internal SequencerTimeline Timeline=>seq;internal PlayersStrip Strip=>strip;internal RenderProgressOverlay ProgressOverlay=>progressOverlay;internal bool PanelsHidden=>uiHidden;internal string? LastRenderPath {get;private set;}
  internal bool CrosshairShown=>crosshair.Visibility==Visibility.Visible;internal int TagsShown=>tags.Visibility==Visibility.Visible?tags.VisibleTags.Count:0;internal string BannerText=>banner.Visibility==Visibility.Visible?povBanner.Text:"";
@@ -178,12 +181,17 @@ sealed class StudioWindow : Window
   if(Keybinds.LoadWarning is { } warning)status.Text=warning;
   SyncSpeed();RebuildCampaths();SetTabCore(tab);FitRound();
  }
- CinematicShotEditor NewEditor()=>new(project.Shots,ReplayClip.ExpectedReplaySha256,match.DurationMs,t=>clip.SeekWorld(match,t) with{MotionEvidence="authored campath camera over the recorded world (no player weapon layer)"});
+ CinematicShotEditor NewEditor()=>new(project.Shots,replay.ReplaySha256,match.DurationMs,t=>clip.SeekWorld(match,t) with{MotionEvidence="authored campath camera over the recorded world (no player weapon layer)"});
+ // The player a new project follows: the recording player, else the first player (a replay pack may name no recording player).
+ int HomePlayer=>match.RecordingPlayer>=0?match.RecordingPlayer:0;
+ // A new project's playhead: 7:40 on the first replay (unchanged); on another replay 3 s before the home player's first kill (else the
+ // first kill, else the start), so the first frame shows recorded action rather than a buy phase.
+ long DefaultPlayheadMs=>replay.BuiltIn?460000:Math.Max(0,(match.Kills.FirstOrDefault(k=>k.Killer==HomePlayer&&k.Victim!=HomePlayer)??match.Kills.FirstOrDefault())?.TimeMs-3000??0);
  // Applies a project's saved state (used at start and when another project is opened in this window).
  void ApplyProject(CineProject p,bool rebuild)
  {
-  player=p.SelectedPlayer>=0&&p.SelectedPlayer<match.Players.Count?p.SelectedPlayer:match.RecordingPlayer;tab=p.ActiveTab==CineProject.TabPlayer?1:0;
-  time=Math.Clamp(p.PlayheadMs>0?p.PlayheadMs:460000,0,match.DurationMs);freePose=match.PovCameraOrLastValid(match.RecordingPlayer,time,p.ShotCameraFov).Pose;followPath=false;pathPlayback=false;selectedKeyId=null;
+  player=p.SelectedPlayer>=0&&p.SelectedPlayer<match.Players.Count?p.SelectedPlayer:HomePlayer;tab=p.ActiveTab==CineProject.TabPlayer?1:0;
+  time=Math.Clamp(p.PlayheadMs>0?p.PlayheadMs:DefaultPlayheadMs,0,match.DurationMs);freePose=match.PovCameraOrLastValid(HomePlayer,time,p.ShotCameraFov).Pose;followPath=false;pathPlayback=false;selectedKeyId=null;
   RenderSettings.Quality=Math.Clamp(p.Render.Quality,0,RenderSettings.Qualities.Length-1);RenderSettings.Size=NativePlacement.Offscreen?0:Math.Clamp(p.Render.Size,0,RenderSettings.Sizes.Length-1);RenderSettings.Rate=Math.Clamp(p.Render.Rate,0,RenderSettings.Rates.Length-1);
   RenderSettings.CustomFrameRate=p.Render.FrameRate;RenderSettings.Video=p.Render.Video;audioPreview.SetTrack(p.Audio);
   RenderSettings.RestoreComposition(null);RenderSettings.Look=Math.Clamp(p.Render.Look,0,RenderSettings.Looks.Length-1);RenderSettings.Focus=Math.Clamp(p.Render.Focus,0,RenderSettings.Focuses.Length-1);if(!NativePlacement.Offscreen)RenderSettings.OutputFolder=string.IsNullOrWhiteSpace(p.Render.OutputFolder)?RenderSettings.DefaultOutputFolder:p.Render.OutputFolder;cinematicReturn=null;
@@ -237,7 +245,7 @@ sealed class StudioWindow : Window
    var agent=p.AgentNameInferred?$"{p.AgentName} (display name inferred from the codename)":p.AgentName==p.AgentCodename?$"{p.AgentName} (agent codename; display name not resolved in this build)":p.AgentName;
    playerInfo.Text=$"{p.Label}{(p.IsRecordingPlayer?"  ·  recording player":"")}\nAgent: {agent}  ·  Team {p.Team}{(p.TeamInferred?" (inferred)":"")}\nKills {kills}  ·  Deaths {deaths}\nPlayer camera now: {(band switch{PovKind.CameraAndWeapon=>"POV + weapon (validated span)",PovKind.CameraOnly=>GeneralPovWeapon.Supports(match.EquipmentAt(player,time))?"recorded camera + animated weapon":"recorded camera (ability / no supported weapon)",_=>"no recorded POV"})}";
    var f=Current;var camera=tab==1?$"Camera: {f?.MotionEvidence}":followPath?$"Camera: campath {editor.Active.Name} (authored)":"Camera: your free camera (authored)";
-   replayInfo.Text=f is null?"":$"{Clock(time)}  ·  {(round is null?"before round 1":$"round {round.Number}")}\n{(tab==1?$"Weapon: {PresentationBindings.EquipmentLabel(f)}{(f.Magazine>=0?$" ({f.Magazine}/{f.Reserve})":"")}":"Shot camera (no player weapon layer)")}\n{camera}\nMap: partial B Site extraction; players outside it have no recovered environment. Body animations and reconstructed POV weapon poses are inferred.";
+   replayInfo.Text=f is null?"":$"{Clock(time)}  ·  {(round is null?"before round 1":$"round {round.Number}")}\n{(tab==1?$"Weapon: {PresentationBindings.EquipmentLabel(f)}{(f.Magazine>=0?$" ({f.Magazine}/{f.Reserve})":"")}":"Shot camera (no player weapon layer)")}\n{camera}\n{MapInfoLine} Body animations and reconstructed POV weapon poses are inferred.";
    var q=RenderSettings.Quality;renderSummary.Text=$"{RenderSettings.Qualities[q].Label} · {RenderSettings.Sizes[RenderSettings.Size].Label}"+(q>0?$" · {RenderSettings.Looks[RenderSettings.Look]} look":"")+$"\n{RenderSettings.Qualities[q].Detail}";
    modeChip.Text=tab==0?"SHOT CAMERA · "+editor.Active.Name.ToUpperInvariant():"PLAYER CAMERA · "+TimelineInk.Agent(p.Label).ToUpperInvariant()+" "+TimelineInk.Tag(p.Label);
    var add=Keybinds.Describe(KeyAction.AddKey);
@@ -511,13 +519,32 @@ sealed class StudioWindow : Window
   uiHidden=hidden;var v=hidden?Visibility.Collapsed:Visibility.Visible;foreach(var p in sidePanels)p.Visibility=v;SyncPanelSizes();hint.Visibility=v;
  }
  void ShowKeybinds(){var d=new KeybindsDialog(this);if(NativePlacement.Offscreen){d.WindowStartupLocation=WindowStartupLocation.Manual;d.Left=NativePlacement.Left;d.Top=NativePlacement.Top;}d.ShowDialog();SyncSpeed();UpdateReadouts();}
+ // Replay info and limits, derived from the open replay (counts, roster, map pack, absent layers). The first replay's text is unchanged.
+ internal string InfoText
+ {
+  get
+  {
+   var iso=match.Players.Any(p=>p.AgentCodename=="Sequoia");var miks=match.Players.Any(p=>p.AgentCodename=="Iris");var self=match.Kills.Count(k=>k.Killer==k.Victim);
+   string Count(int n,string one)=>n.ToString(System.Globalization.CultureInfo.InvariantCulture)+" "+one+(n==1?"":"s");
+   var abilities=iso?"Iso's ultimate hands and recorded world effects are supported; other ability effects remain incomplete.":AbilityData.Available?"Recorded ability world effects are drawn where the native effect bundle resolves their class; other ability effects remain incomplete.":"Recorded abilities are off for this replay: "+replay.AbsentReason("abilities")+".";
+   var tail="";
+   if(!replay.BuiltIn)
+   {
+    var map=ReplayPacks.MapFor(replay);var rec=match.RecordingPlayer>=0?match.Players[match.RecordingPlayer]:null;
+    tail=(map is { Placeholder: false } m?(m.HasSourceLighting?$"The map is {m.Name} ({m.Codename}) with the recovered lighting layers its map pack holds; paired native footage is still needed to assess visual parity."+(m.Note.IndexOf("Not reproduced:",StringComparison.Ordinal) is var nr and >=0?" "+m.Note[nr..].TrimEnd():""):$"The map is {m.Name} ({m.Codename}) without recovered lighting (base colour, flat shading)."):$"{replay.MapName} ({replay.MapCodename}) is not built yet: the ground is a placeholder footprint from recorded player positions, not map geometry.")+
+     " No owned first-person clip exists for this replay; first-person arms are reconstructed for every player."+(rec is null?" No recording player is named for this replay.":$" Recording player: {rec.Label} ({replay.RecordingBasis.TrimEnd('.')}).")+
+     " Weapon skins not exported yet use the class default look."+string.Concat(new[]{"inspections","movement_state","muzzle"}.Where(replay.Absent.ContainsKey).Select(k=>$" Off for this replay: {k.Replace('_',' ')} ({replay.AbsentReason(k)})."));
+   }
+   return $"Recorded data, whole match (0:00–{Clock(match.DurationMs)}): {Count(match.Rounds.Count,"round")}, {Count(match.Players.Count,"player")}, {Count(match.Kills.Count,"kill")}{(self>0?$" ({Count(self,"self-kill")})":"")}.\n\n"+
+    "Player camera follows recorded aim, equipment, firing, reload and zoom states. Native rigs use the selected agent's own arms and the carried weapon's recorded skin, level and colour, including pickups. Animation blending, camera punch and some skin shaders remain reconstructed. "+abilities+" Dead players and gaps have no POV.\n\n"+
+    "Shot camera: your own camera over recorded player positions, equipment and life events. Bodies use native locomotion, firing and death clips. Animation graph, phase, attachments and corpse lifetime are reconstructed.\n\n"+
+    "Agent display names come from the recorded agent codenames"+(miks?"; Miks is identified from the local cooked display-name string for Iris.":".")+" Teams are inferred from spawn side and agree with every kill"+(self>0?" other than a recorded self-kill":"")+". Player names are not decoded. The crosshair is VALORANT's default (the player's own settings are not in the replay). Complex skin material effects, particle simulation and audio are incomplete. "+
+    (replay.BuiltIn?"The map is a partial B Site extraction; paired native footage is still needed to assess exact visual parity.":tail);
+  }
+ }
  void ShowInfo()
  {
-  if(infoWindow is not null){infoWindow.Activate();return;}var rec=match.Players[match.RecordingPlayer];
-  var text=$"Recorded data, whole match (0:00–{Clock(match.DurationMs)}): 9 rounds, 10 players, 70 kills.\n\n"+
-   "Player camera follows recorded aim, equipment, firing, reload and zoom states. Native rigs use the selected agent's own arms and the carried weapon's recorded skin, level and colour, including pickups. Animation blending, camera punch and some skin shaders remain reconstructed. Iso's ultimate hands and recorded world effects are supported; other ability effects remain incomplete. Dead players and gaps have no POV.\n\n"+
-   "Shot camera: your own camera over recorded player positions, equipment and life events. Bodies use native locomotion, firing and death clips. Animation graph, phase, attachments and corpse lifetime are reconstructed.\n\n"+
-   "Agent display names come from the recorded agent codenames; Miks is identified from the local cooked display-name string for Iris. Teams are inferred from spawn side and agree with every kill. Player names are not decoded. The crosshair is VALORANT's default (the player's own settings are not in the replay). Complex skin material effects, particle simulation and audio are incomplete. The map is a partial B Site extraction; paired native footage is still needed to assess exact visual parity.";
+  if(infoWindow is not null){infoWindow.Activate();return;}var text=InfoText;
   infoWindow=new Window{Owner=this,Title="Replay info and limits",Width=560,Height=460,Background=Res("Panel",28,28,28),ShowInTaskbar=false,WindowStartupLocation=WindowStartupLocation.CenterOwner,Content=new ScrollViewer{Content=new TextBlock{Text=text,TextWrapping=TextWrapping.Wrap,Margin=new(16)}}};DarkTitle(infoWindow);
   if(NativePlacement.Offscreen){infoWindow.WindowStartupLocation=WindowStartupLocation.Manual;infoWindow.Left=NativePlacement.Left;infoWindow.Top=NativePlacement.Top;}infoWindow.Closed+=(s,e)=>infoWindow=null;infoWindow.Show();
  }
@@ -551,7 +578,7 @@ sealed class StudioWindow : Window
   if(File.Exists(path)){status.Text="A project with that name already exists there. Choose a new name (projects are never overwritten).";return false;}
   try
   {
-   var created=store.Create(Path.GetDirectoryName(path)!,Path.GetFileNameWithoutExtension(path),ReplayClip.ExpectedReplaySha256,project.Demo.PathHint,match.DurationMs);var target=created.Project;
+   var created=store.Create(Path.GetDirectoryName(path)!,Path.GetFileNameWithoutExtension(path),replay.ReplaySha256,project.Demo.PathHint,match.DurationMs);var target=created.Project;
    target.Shots.Clear();target.Shots.AddRange(project.Shots.Select(s=>JsonSerializer.Deserialize<CameraShot>(JsonSerializer.Serialize(s))!));target.Notes=project.Notes;target.PlayerCameraFov=project.PlayerCameraFov;target.ShotCameraFov=freePose.Fov;target.Composition=project.Composition?.Clone();target.Weather=project.Weather?.Clone();target.WorkArea=project.WorkArea;target.ViewportMode=project.ViewportMode;target.Audio=project.Audio?.Copy();var active=editor.Active.Id;
    Rebind(created,target);if(editor.Shots.Any(s=>s.Id==active))editor.Select(active);Capture(target);created.Save(DateTimeOffset.Now);dirty=false;SaveThumbnailAsync(created).Forget(this);store.TryTouch(created.PathName,target);
    RebuildCampaths();RebuildKeys();status.Text="Project saved: "+created.PathName;return true;
@@ -574,7 +601,7 @@ sealed class StudioWindow : Window
  }
  internal void SwitchTo(CineProjectSession s)
  {
-  if(s.Project.Demo.Sha256!=ReplayClip.ExpectedReplaySha256)throw new InvalidDataException("That project belongs to a different demo.");
+  if(s.Project.Demo.Sha256!=replay.ReplaySha256)throw new InvalidDataException("That project belongs to a different demo.");
   StopPlayback();StopFly();EndLook();Rebind(s,s.Project);ApplyProject(s.Project,true);store.TryTouch(s.PathName,s.Project);status.Text="Opened "+s.PathName;
  }
  void NewProject()
@@ -588,7 +615,7 @@ sealed class StudioWindow : Window
   if(!ConfirmDiscard())return;var picker=new Microsoft.Win32.OpenFileDialog{Title="Open project",Filter="VALORANT Movie Maker project (*.mvmcine)|*.mvmcine",InitialDirectory=store.ProjectsFolder};if(picker.ShowDialog(this)!=true)return;
   SwitchTo(OpenChecked(picker.FileName));
  }
- CineProjectSession OpenChecked(string path){if(CineProjectStore.Read(path,match.DurationMs).Demo.Sha256!=ReplayClip.ExpectedReplaySha256)throw new InvalidDataException("That project belongs to a different demo.");return store.Open(path,match.DurationMs);}
+ CineProjectSession OpenChecked(string path){if(CineProjectStore.Read(path,match.DurationMs).Demo.Sha256!=replay.ReplaySha256)throw new InvalidDataException("That project belongs to a different demo.");return store.Open(path,match.DurationMs);}
  async Task FillRecentAsync(MenuItem recent)
  {
   recent.Items.Clear();recent.Items.Add(new MenuItem{Header="(loading…)",IsEnabled=false});IReadOnlyList<RecentProject> list;try{list=await Task.Run(store.Recent);}catch(Exception error){list=[];status.Text=error.Message;}
@@ -652,9 +679,9 @@ sealed class StudioWindow : Window
  // Exports use the same recovered player presentation as the viewport. Tags remain an editor overlay.
  CampathRenderInfo CampathInfo(long start,long end)
  {
-  if(gpu.PlayersEnabled)return new CampathRenderInfo(RenderSettings.PathTraced?"in_house_path_tracer":"opengl_preview_renderer_offscreen","B Site scene + alive players at recorded roots with recorded equipment; body animation, facing and hand attachment inferred",MatchData.TracksSha256,[],false,null,gpu.SourceScene.SourceSha256);
-  var actor=actorShown&&start<=RecordedSecondActor.EndMs&&end>=RecordedSecondActor.StartMs;
-  return new CampathRenderInfo(RenderSettings.PathTraced?"in_house_path_tracer":"opengl_preview_renderer_offscreen",actor?"static B Site scene + actor 968 recorded root track (run/idle pose and facing inferred); match data not drawn":"static B Site scene; match data not drawn",actor?RecordedSecondActor.TrackSha256:null,[],false,null,gpu.SourceScene.SourceSha256);
+  if(gpu.PlayersEnabled)return new CampathRenderInfo(RenderSettings.PathTraced?"in_house_path_tracer":"opengl_preview_renderer_offscreen",SceneLabel+" + alive players at recorded roots with recorded equipment; body animation, facing and hand attachment inferred",replay.TracksSha256,[],false,null,gpu.SourceScene.SourceSha256);
+  var actor=actorShown&&replay.BuiltIn&&start<=RecordedSecondActor.EndMs&&end>=RecordedSecondActor.StartMs;
+  return new CampathRenderInfo(RenderSettings.PathTraced?"in_house_path_tracer":"opengl_preview_renderer_offscreen",actor?"static "+SceneLabel+" + actor 968 recorded root track (run/idle pose and facing inferred); match data not drawn":"static "+SceneLabel+"; match data not drawn",actor?RecordedSecondActor.TrackSha256:null,[],false,null,gpu.SourceScene.SourceSha256);
  }
  internal async Task<string?> RenderSequenceAsync(bool authored,bool withCrosshair)
  {
@@ -679,7 +706,7 @@ sealed class StudioWindow : Window
     done=i+1;progressOverlay.Report(done,times.Length,"Frame",watch.Elapsed,Remaining(watch.Elapsed,done,times.Length),px,w,h);await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
    }
    if(encoder is not null){progressOverlay.Hint="Finishing the MP4 video…";await encoder.CompleteAsync(renderCts!.Token);}
-   var proof=new{Complete=true,Kind=video?"work_area_mp4":"work_area_png_sequence",SourceReplaySha256=ReplayClip.ExpectedReplaySha256,SceneSha256=gpu.SourceScene.SourceSha256,StartMs=start,EndMs=end,EndExclusive=true,Fps=rate.FfmpegValue,FrameTimesMs=times,Camera=authored?"shot":"player",Player=authored?-1:who,Width=w,Height=h,AudioSource=mix is null?null:new{Kind="user_attached_recording",mix.SourceSha256,mix.AudibleFrames},Composition=settings,Renderer=traced?"software_compute_path_tracer":"raster",Samples=samples,TraceMetrics=traced?gpu.TraceMetrics:null,MovieSha256=video?ProjectSession.Hash(output):null};
+   var proof=new{Complete=true,Kind=video?"work_area_mp4":"work_area_png_sequence",SourceReplaySha256=replay.ReplaySha256,SceneSha256=gpu.SourceScene.SourceSha256,StartMs=start,EndMs=end,EndExclusive=true,Fps=rate.FfmpegValue,FrameTimesMs=times,Camera=authored?"shot":"player",Player=authored?-1:who,Width=w,Height=h,AudioSource=mix is null?null:new{Kind="user_attached_recording",mix.SourceSha256,mix.AudibleFrames},Composition=settings,Renderer=traced?"software_compute_path_tracer":"raster",Samples=samples,TraceMetrics=traced?gpu.TraceMetrics:null,MovieSha256=video?ProjectSession.Hash(output):null};
    NativeStage.WriteAtomicFile(video?output+".json":Path.Combine(output,"proof.json"),s=>JsonSerializer.Serialize(s,proof,new JsonSerializerOptions{WriteIndented=true}));
    LastRenderPath=output;EndRender($"{kind} saved in {Format(watch.Elapsed)}: {output}",true,true);if(RenderSettings.OpenFolderWhenDone)OpenFolder(output);return output;
   }
@@ -727,7 +754,7 @@ sealed class StudioWindow : Window
     progressOverlay.Report(i+1,times.Length,"Frame",watch.Elapsed,Remaining(watch.Elapsed,i+1,times.Length),px,w,h);await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
    }
    if(pending is not null)await pending;pending=null;
-   var proof=new{Complete=true,Kind="exported_recorded_player_pov",LiveCapture=false,Player=pl.Label,PlayerIsRecording=pl.IsRecordingPlayer,SourceReplaySha256=ReplayClip.ExpectedReplaySha256,MatchDataSha256=MatchData.MatchDataSha256,PlayerTracksSha256=MatchData.TracksSha256,SceneSha256=gpu.SourceScene.SourceSha256,
+   var proof=new{Complete=true,Kind="exported_recorded_player_pov",LiveCapture=false,Player=pl.Label,PlayerIsRecording=pl.IsRecordingPlayer,SourceReplaySha256=replay.ReplaySha256,MatchDataSha256=replay.MatchDataSha256,PlayerTracksSha256=replay.TracksSha256,SceneSha256=gpu.SourceScene.SourceSha256,
     StartMs=start,EndMs=end,Fps=fps,Width=w,Height=h,Shading=traced?$"path_traced_{RenderSettings.Samples}spp_denoised":"raster",CrosshairNote=cross?CrosshairOverlay.Note:null,
     Scope="The player's recorded camera. Recorder spans keep their validated viewmodel; other known weapons use reconstructed camera-relative gun poses. Weapon=true means a weapon was drawn; Pov describes source coverage. Pov=None frames hold the last recorded camera.",
     Frames=rows.Select((r,i)=>new{Index=i,TimeMs=r.T,Pov=r.Pov,Weapon=r.Weapon,Crosshair=r.Cross,Sha256=r.Sha}).ToArray()};
@@ -748,8 +775,16 @@ static class TaskForget
 // Opens the studio editor for the validated replay (whole-match data) with a project session (or an untitled project).
 static class StudioLauncher
 {
+ // The replay pack for a path: the bundled first replay by path (no hashing on the default start), otherwise by the file's SHA-256.
+ internal static ReplayPack ResolvePack(string replayPath)
+ {
+  if(string.Equals(Path.GetFullPath(replayPath),Path.GetFullPath(ReplayPacks.Pearl.ReplayPath),StringComparison.OrdinalIgnoreCase))return ReplayPacks.Pearl;
+  return ReplayPacks.ForSha(ProjectSession.Hash(replayPath))??ReplayPacks.Pearl;// an unknown replay keeps the old path (its validation refuses it)
+ }
  internal static async Task<StudioWindow> CreateAsync(string replayPath,CineProjectStore store,CineProjectSession? session,string? importShot=null)
  {
+  var pack=ResolvePack(replayPath);ReplayPacks.Activate(pack);
+  if(!pack.BuiltIn)return await CreatePackAsync(pack,replayPath,store,session);
   System.Windows.Media.RenderOptions.ProcessRenderMode=System.Windows.Interop.RenderMode.SoftwareOnly;
   // Parallel startup (startup pass): the GLB import, actor and renderer inputs start before the replay check; MVM_STARTUP_LEGACY=1 = old order.
   InitProfile.Mark("open replay");var import=ReplayViewerLauncher.StartLoads(true);var clip=await ReplayClip.OpenReplayAsync(replayPath);InitProfile.Mark("replay opened");
@@ -759,19 +794,46 @@ static class StudioLauncher
   if(importShot is not null){try{window.Editor.Add(ReplayCinematicTake.ImportShot(importShot,clip));}catch(Exception error){_=window.Dispatcher.BeginInvoke(()=>MessageBox.Show(window,"Could not import the shot camera: "+error.Message));}}
   return window;
  }
- // Facts shown on the loader's demo card. Length, rounds, players and kills are recorded; "Pearl" is the public name of the map codename Pitt.
- internal static DemoInfo Bundled()
+ // Another replay (no owned first-person clip): its map pack's scene, match data and fail-soft layers; the "clip" is match-only.
+ static async Task<StudioWindow> CreatePackAsync(ReplayPack pack,string replayPath,CineProjectStore store,CineProjectSession? session)
  {
-  var path=ReplayViewerLauncher.BundledReplay;var size=File.Exists(path)?new FileInfo(path).Length:0;
-  return new DemoInfo(path,"Pearl (Pitt) · partial B Site","Owned replay · build 13.08",[("Length","16:56"),("Rounds","9"),("Players","10"),("Kills","70"),("First-person spans","175 s (16)"),("File",$"{size/1048576d:0.0} MB")],File.Exists(path),File.Exists(path)?null:"The bundled replay is missing.");
+  System.Windows.Media.RenderOptions.ProcessRenderMode=System.Windows.Interop.RenderMode.SoftwareOnly;
+  var map=ReplayPacks.MapFor(pack)??throw new InvalidDataException($"The {pack.MapName} map ({pack.MapCodename}) is not built yet: no map pack was found.");
+  InitProfile.Mark("open replay");
+  await Task.Run(()=>{using(var source=new FileStream(replayPath,FileMode.Open,FileAccess.Read,FileShare.Read)){if(source.Length!=pack.ReplayBytes)throw new InvalidDataException("This replay file does not match its data pack.");}if(ProjectSession.Hash(replayPath)!=pack.ReplaySha256)throw new InvalidDataException("This replay file does not match its data pack.");});
+  InitProfile.Mark("replay opened");
+  var matchTask=Task.Run(MatchData.LoadBundled);var scene=await ReplayViewerLauncher.LoadMapSceneAsync(map);InitProfile.Mark("scene loaded");var match=await matchTask;InitProfile.Mark("match data loaded");
+  var clip=ReplayClip.MatchOnly(map,scene.ScopeNote);
+  var project=session?.Project??CineProject.CreateNew("Untitled project",pack.ReplaySha256,replayPath);
+  var window=new StudioWindow(clip,match,scene,store,session,project);InitProfile.Mark("viewer built");return window;
  }
+ // Facts shown on the loader's demo card, derived from the replay pack (recorded length, rounds, players, kills; first-person spans exist
+ // only for the first replay's owned clip). Map names: Pearl = Pitt, Corrode = Rook (public names of the map codenames).
+ internal static DemoInfo Bundled()=>Card(ReplayPacks.Pearl);
+ internal static DemoInfo Card(ReplayPack pack)
+ {
+  var path=pack.ReplayPath;var exists=File.Exists(path);var size=exists?new FileInfo(path).Length:0;var c=pack.Counts;var map=ReplayPacks.MapFor(pack);
+  var title=map?.Describe??$"{pack.MapName} ({pack.MapCodename}) · map not built yet";var minutes=pack.DurationMs/60000;var seconds=pack.DurationMs/1000%60;
+  var spans=pack.BuiltIn?"175 s (16)":"none (no owned clip)";
+  string? reason=!exists?(pack.BuiltIn?"The bundled replay is missing.":"The replay copy in its data pack is missing."):map is null?$"The {pack.MapName} map ({pack.MapCodename}) is not built yet.":null;
+  return new DemoInfo(path,title,pack.BuiltIn?"Owned replay · build 13.08":$"{pack.Title} · build {BuildLabel(pack.Build)}",[("Length",$"{minutes}:{seconds:00}"),("Rounds",c.Rounds.ToString(System.Globalization.CultureInfo.InvariantCulture)),("Players",c.Players.ToString(System.Globalization.CultureInfo.InvariantCulture)),("Kills",c.Kills.ToString(System.Globalization.CultureInfo.InvariantCulture)),("First-person spans",spans),("File",$"{size/1048576d:0.0} MB")],reason is null,reason){DurationMs=pack.BuiltIn?0:pack.DurationMs};
+ }
+ static string BuildLabel(string build){var i=build.LastIndexOf("release-",StringComparison.Ordinal);return i>=0?build[(i+8)..]:build;}
+ // A project opened directly (file argument) names its replay by SHA-256: the replay pack holding it, or null (the bundled replay).
+ internal static string? ProjectDemoPath(string projectPath)
+ {
+  try{return ReplayPacks.ForSha(CineProjectStore.Read(projectPath).Demo.Sha256)?.ReplayPath;}
+  catch(Exception error)when(error is IOException or InvalidDataException or JsonException or UnauthorizedAccessException){return null;}// the open itself reports it
+ }
+ // Every replay this build can open: the bundled one first, then each discovered replay pack.
+ internal static List<DemoInfo> Cards()=>ReplayPacks.All.Select(Card).ToList();
  internal static DemoInfo Inspect(string path)
  {
   try
   {
    if(!File.Exists(path))return new(path,Path.GetFileName(path),"Missing file",[],false,"The file does not exist.");
    string sha;using(var s=File.OpenRead(path))sha=Convert.ToHexString(SHA256.HashData(s)).ToLowerInvariant();
-   return sha==ReplayClip.ExpectedReplaySha256?Bundled() with{Path=path}:new(path,Path.GetFileName(path),"VALORANT replay",[("SHA-256",sha[..12]+"…")],false,"Not supported yet: this build only opens the one validated replay (other demos need their own map and data pass).");
+   return ReplayPacks.ForSha(sha) is { } pack?Card(pack) with{Path=path}:new(path,Path.GetFileName(path),"VALORANT replay",[("SHA-256",sha[..12]+"…")],false,"Not supported yet: this replay has no data pack (each replay needs its own match data, and its map needs a map pack).");
   }
   catch(Exception error){return new(path,Path.GetFileName(path),"Unreadable",[],false,error.Message);}
  }
@@ -781,7 +843,7 @@ static class StudioLauncher
 static class StudioStartup
 {
  // A project named on the start screen is written at once, so it exists (and stays in Recent) even if the editor is closed unedited.
- internal static CineProjectSession CreateProject(CineProjectStore store,string folder,string name,string demoPath){var s=store.Create(folder,name,ReplayClip.ExpectedReplaySha256,demoPath,MatchData.ExpectedDurationMs);s.Save(DateTimeOffset.Now);return s;}
+ internal static CineProjectSession CreateProject(CineProjectStore store,string folder,string name,string demoPath){var pack=StudioLauncher.ResolvePack(demoPath);var s=store.Create(folder,name,pack.ReplaySha256,demoPath,pack.DurationMs);s.Save(DateTimeOffset.Now);return s;}
  internal static Task RunAsync(Application app,string? argument)=>RunAsync(app,argument,code=>app.Shutdown(code),null);
  // exit and opened are for checks: they replace Shutdown and run once the editor shows its first frame.
  internal static async Task RunAsync(Application app,string? argument,Action<int> exit,Func<StudioWindow,Task>? opened)
@@ -796,10 +858,10 @@ static class StudioStartup
   while(true)
   {
    LoaderChoice? choice;
-   if(direct){choice=new LoaderChoice(bundled.Path,projectArg,null,null);direct=false;}
+   if(direct){choice=new LoaderChoice(projectArg is not null?StudioLauncher.ProjectDemoPath(projectArg)??bundled.Path:bundled.Path,projectArg,null,null);direct=false;}
    else
    {
-    var demos=new List<DemoInfo>{bundled};if(demoArg is not null&&!string.Equals(Path.GetFullPath(demoArg),Path.GetFullPath(bundled.Path),ic))demos.Insert(0,StudioLauncher.Inspect(demoArg));
+    var demos=StudioLauncher.Cards();if(demoArg is not null&&!demos.Any(d=>string.Equals(Path.GetFullPath(demoArg),Path.GetFullPath(d.Path),ic)))demos.Insert(0,StudioLauncher.Inspect(demoArg));
     try{var shown=LoaderLaunch.ShowAsync(demos,StudioLauncher.Inspect);if(pendingError is not null){LoaderLaunch.Fail(pendingError);pendingError=null;}choice=await shown;}
     catch(OperationCanceledException){return;}
     catch(InvalidOperationException){choice=new LoaderChoice(bundled.Path,null,null,null);fallback=true;}// the start screen could not open: go straight to the bundled replay
@@ -809,10 +871,10 @@ static class StudioStartup
    try
    {
     var demo=StudioLauncher.Inspect(choice.DemoPath);if(!demo.Supported)throw new InvalidDataException(demo.UnsupportedReason??"This demo is not supported.");
-    CineProjectSession? session=null;
-    if(choice.ProjectPath is not null)session=store.Open(choice.ProjectPath,MatchData.ExpectedDurationMs);
+    CineProjectSession? session=null;var pack=StudioLauncher.ResolvePack(choice.DemoPath);
+    if(choice.ProjectPath is not null)session=store.Open(choice.ProjectPath,pack.DurationMs);
     else if(choice.NewProjectName is not null)session=CreateProject(store,choice.NewProjectFolder??store.ProjectsFolder,choice.NewProjectName,choice.DemoPath);
-    if(session is not null&&session.Project.Demo.Sha256!=ReplayClip.ExpectedReplaySha256)throw new InvalidDataException("This project belongs to a different demo.");
+    if(session is not null&&session.Project.Demo.Sha256!=pack.ReplaySha256)throw new InvalidDataException("This project belongs to a different demo.");
     LoaderLaunch.BeginLoading(session?.Project.Name??"Opening the replay");
     window=await StudioLauncher.CreateAsync(choice.DemoPath,store,session,shotArg);shotArg=null;
     if(NativePlacement.Offscreen){window.ShowActivated=false;window.WindowStartupLocation=WindowStartupLocation.Manual;window.Left=NativePlacement.Left;window.Top=NativePlacement.Top;}else window.WindowStartupLocation=WindowStartupLocation.CenterScreen;

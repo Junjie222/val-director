@@ -14,9 +14,9 @@ static class AgentKitStates
  internal const string Reyna="Vampire";
  internal sealed record Window(int Player,string Kind,long StartMs,long EndMs,bool Recorded)
  {internal bool Active(long t)=>t>=StartMs&&t<EndMs;}
- static readonly object gate=new();static IReadOnlyList<Window>? windows;
+ static readonly ReplayCache<IReadOnlyList<Window>> windows=new();
  internal static bool Enabled=>AbilityData.Available&&Environment.GetEnvironmentVariable("MVM_AGENT_STATES_OFF")!="1";
- internal static IReadOnlyList<Window> All(){lock(gate)return windows??=Build(AbilityData.LoadBundled(),MatchData.LoadBundled());}
+ internal static IReadOnlyList<Window> All()=>windows.Get(_=>Build(AbilityData.LoadBundled(),MatchData.LoadBundled()));
  internal static IReadOnlyList<Window> Build(AbilityData data,MatchData match)
  {
   var list=new List<Window>();

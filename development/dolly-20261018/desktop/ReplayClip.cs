@@ -29,6 +29,10 @@ public sealed class ReplayClip
  public string SourceFile {get;}public string ScopeNote {get;}public string ScenePath {get;}public int SampleCount=>motion.Length;
  ReplayClip(Motion[] m,StateEvent[] e,ReplaySegment[] windows,string file,string note,string scene,bool reconstructed=false){motion=m;events=e;segments=windows;SourceFile=file;ScopeNote=note;ScenePath=scene;IsReconstructed=reconstructed;}
  public static string DataDirectory=>Path.Combine(AppContext.BaseDirectory,"playback-data");
+ // Replays other than the first have no owned first-person clip: no validated weapon windows, no motion samples, no ammo state.
+ // SeekWorld/SeekPov then answer from MatchData only (camera-only POV, reconstructed 1P arms where the agent pack has them).
+ internal bool HasWeaponClip=>motion.Length>0;
+ internal static ReplayClip MatchOnly(MapPack map,string note)=>new([],[],[],"",note,map.ScenePath);
  public static async Task<ReplayClip> OpenReplayAsync(string replay,string? directory=null)
  {
   directory??=DataDirectory;return await Task.Run(()=>
@@ -112,7 +116,8 @@ public sealed class ReplayClip
  internal ReplayFrame SeekWorld(MatchData match,long timeMs)
  {
   if(timeMs<0||timeMs>match.DurationMs)throw new ArgumentOutOfRangeException(nameof(timeMs),"Replay time must be within the match (0-"+match.DurationMs+" ms).");
-  var (pose,live)=match.PovCameraOrLastValid(match.RecordingPlayer,timeMs,motion[0].Pose.Fov);
+  // No named recording player (a pack may leave it unset): the world lookup follows player 0's recorded POV instead.
+  var (pose,live)=match.PovCameraOrLastValid(match.RecordingPlayer>=0?match.RecordingPlayer:0,timeMs,motion.Length>0?motion[0].Pose.Fov:match.PovHorizontalFov);
   return new(timeMs,pose,-1,-1,BoltAt(timeMs),false,live?"recorded POV camera (world lookup, no first-person weapon)":"held last recorded POV camera (recording player dead or without samples here)",
    "not shown (world lookup)","world_lookup","not_applicable",false,false,PovKind.None,-1);
  }
