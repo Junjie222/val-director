@@ -36,6 +36,7 @@ static class MultiReplayVerification
    Check(RecordedWeaponState.Available&&RecordedInspections.Available&&RecordedMovementState.Available&&NativeMuzzleProfiles.Available,"Pearl keeps weapon state, inspections, movement modes and native muzzle profiles");
    var pearlCard=StudioLauncher.Bundled();
    Check(pearlCard.Title=="Pearl (Pitt) · partial B Site"&&pearlCard.Subtitle=="Owned replay · build 13.08"&&pearlCard.Facts.Take(5).SequenceEqual([("Length","16:56"),("Rounds","9"),("Players","10"),("Kills","70"),("First-person spans","175 s (16)")])&&pearlCard.DurationMs==0,"Pearl start-screen card is unchanged (derived from its pack)");
+   var pearlOwnerEffects=NativeVfxScene.OwnerEffects();var sharedVfx=NativeVfx.Available?NativeVfx.LoadBundled():null;
    // ---- Corrode through its pack
    ReplayPacks.Activate(corrode);Check(ReferenceEquals(ReplayPacks.Active,corrode),"Activating Corrode switches the replay-scoped loaders");
    var m=MatchData.LoadBundled();var rec=m.RecordingPlayer>=0?m.Players[m.RecordingPlayer]:null;
@@ -47,6 +48,11 @@ static class MultiReplayVerification
    var shots=ShotEvents.LoadBundled();Check(!ReferenceEquals(shots,pearlShots)&&shots.All.Count==701&&shots.ImpactCount==145&&shots.All.All(s=>s.TimeMs<=608669),"Corrode gunfire: 701 shots, 145 impacts, all inside the replay");
    var abilities=AbilityData.LoadBundled();Check(AbilityData.Available&&abilities.WorldObjects.Count==260&&abilities.EquipmentIntervals.Count==141&&abilities.RealmIntervals.Count==0&&!abilities.WorldObjects.Any(o=>o.Kind.StartsWith("iso_",StringComparison.Ordinal)),"Corrode abilities: 260 objects, 141 equipment intervals, no Iso realm (Iso layers inert)");
    Check(abilities.EquipmentIntervals.All(e=>m.Players[e.Player].CharacterGuid==e.CharacterGuid),"Corrode ability equipment uses the MatchData player indices");
+   var corrodeOwnerEffects=NativeVfxScene.OwnerEffects();
+   Check(!ReferenceEquals(pearlOwnerEffects,corrodeOwnerEffects)&&corrodeOwnerEffects.All(e=>m.Players[e.Player].AgentCodename=="Vampire"&&e.StartMs<=m.DurationMs),"Owner VFX windows rebuild for the active replay and refer only to its Reyna players");
+   Check(sharedVfx is null||sharedVfx.RecordedEffects.Count==0,"Pearl's pinned Iso recorded FXC timeline is absent while Corrode is active");
+   if(Environment.GetEnvironmentVariable("MVM_MULTI_REPLAY_CACHE_ONLY")=="1")return;
+
    // Ability world actors the shared native VFX bundle can draw on this replay (the bundle is content; new agents need a rebundle).
    if(NativeVfx.Available)
    {
@@ -99,6 +105,7 @@ static class MultiReplayVerification
    var pearlSession=StudioStartup.CreateProject(store,store.ProjectsFolder,"Pearl after switch",ReplayPacks.Pearl.ReplayPath);
    Check(pearlSession.Project.Demo.Sha256==ReplayPacks.Pearl.ReplaySha256,"A new Pearl project is still bound to the first replay");
    facts["Pearl"]=await StudioPass(root,"pearl",store,pearlSession,ReplayPacks.Pearl.ReplayPath,Check,null);
+   Check(sharedVfx is null||sharedVfx.RecordedEffects.Count>0,"Pearl recorded Iso FXCs return after switching back");
    var again=MatchData.LoadBundled();Check(ReferenceEquals(ReplayPacks.Active,ReplayPacks.Pearl)&&again.Kills.Count==70&&again.TrackSamples==1030834,"Switching back reloads the first replay's own data");
   }
   finally

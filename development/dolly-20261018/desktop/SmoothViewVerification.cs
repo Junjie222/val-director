@@ -253,6 +253,10 @@ static class SmoothViewVerification
    var flat=Flat(1280,720,128);var reference=(byte[])flat.Clone();CrosshairRaster.Draw(reference,1280,720,CrosshairStyle.ValorantDefault,expected.X,expected.Y);var want=DiffCentre(flat,reference,1280,720)!.Value;
    Require(centre is { } c&&Math.Abs(c.X-want.X)<=1&&Math.Abs(c.Y-want.Y)<=1&&Math.Abs(want.X-639-expected.X)<=.5&&Math.Abs(want.Y-359-expected.Y)<=.5,$"The still burns the crosshair in at the true aim (changed-pixel centre {centre?.X:0.#},{centre?.Y:0.#}; offset {expected} from the 720p centre)");
    stats["Still"]=new{Offset=new[]{expected.X,expected.Y},Centre=centre is { } cc?new[]{cc.X,cc.Y}:null,Pixels=centre?.N};
+   RenderSettings.StillFormat=ExportFormat.Png16;
+   await w.RenderStillAsync(false);var deepStill=Png(w.LastRenderPath!);await w.RenderStillAsync(true);var deepCrossed=Png(w.LastRenderPath!);var deepCentre=DiffCentre(deepStill.Px,deepCrossed.Px,1280,720);
+   Require(deepCentre is { } dc&&Math.Abs(dc.X-want.X)<=1&&Math.Abs(dc.Y-want.Y)<=1,"The 16-bit still burns the crosshair at the same true aim as the 8-bit still");
+   RenderSettings.StillFormat=ExportFormat.Png8;
    var pov=await w.RenderPovAsync(ft-100,ft+100,true);Require(pov is not null,"Player POV render with Smooth View completes");
    using(var proof=JsonDocument.Parse(File.ReadAllText(Path.Combine(pov!,"proof.json"))))
    {

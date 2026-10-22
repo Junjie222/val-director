@@ -13,7 +13,10 @@ static partial class SceneObjectsVerification
   Check(within>640*360*3*.98,"16-bit raster film matches 8-bit export on the same output grid and frame seed");
   var passes=await w.Gpu.CapturePassesAsync(frame,640,360,new RenderPassSettings().With(RenderLayer.Everything,RenderPass.Beauty,true),CancellationToken.None,false,null,film);
   Check(passes.Layers[RenderLayer.Everything].Beauty!.SequenceEqual(ordinary),"Everything beauty retains film grain exactly like the ordinary export");
-  var lens=film with{AutoExposure=true,ChromaticAberration=.7,FlareIntensity=.5};
+  var lens=film with{AutoExposure=true,ChromaticAberration=.7,LensFlare=true,FlareIntensity=.5};
+  var preciseLens=await w.Gpu.CaptureDeepFrameAsync(frame,640,360,FrameDepth.Display16,CancellationToken.None,false,composition:lens with{GrainAmount=0});
+  var precise=preciseLens.Rgba16!.Where((v,i)=>i%4!=3).Count(v=>v%257!=0);stats["DeepLensNativePrecisionComponents"]=precise;
+  Check(precise>640*360,"16-bit lens processing retains values between 8-bit code values");
   var deepLens=await w.Gpu.CaptureDeepFrameAsync(frame,640,360,FrameDepth.Display16,CancellationToken.None,false,composition:lens);
   var byteLens=await w.Gpu.CaptureExportFrameAsync(frame,640,360,CancellationToken.None,false,composition:lens);
   var lensQ=deepLens.QuantizedBgra();var lensWithin=0;for(var i=0;i<lensQ.Length;i+=4)for(var c=0;c<3;c++)if(Math.Abs(lensQ[i+c]-byteLens[i+c])<=3)lensWithin++;
