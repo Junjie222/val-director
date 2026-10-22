@@ -89,7 +89,7 @@ SourceLighting.Light? sourceLight;
   uniform int uFxMode;uniform vec3 uFxBase,uFxRim,uFxEdge;uniform vec4 uFxShape,uFxDetail,uFxBright;uniform float uFxTime,uFxColorMultiply;uniform sampler2D uFxDetailTexture,uFxFlowTexture,uFxGradientTexture,uFxAlphaTexture;
   uniform sampler2D uTexture,uNormalTexture;uniform vec4 uColor;uniform bool uCutout;uniform float uClip;uniform bool uProfileFlat;uniform vec3 uLightDirection,uSunTint,uSkyTint;uniform sampler2D uShadowMap;uniform bool uShadows;uniform vec3 uShadowCenter,uShadowRight,uShadowUp,uShadowForward;uniform float uShadowHalf,uShadowDepth,uShadowTexel;uniform sampler2D uMraTexture;uniform bool uMra;uniform vec3 uEye;uniform bool uIbl;uniform vec3 uSh[9];uniform float uIblMeanLum;uniform samplerCube uSkyCube;uniform bool uFog;uniform float uFogCollapsed,uFogDensity,uFogFalloff,uFogStart,uFogHeight,uFogMinOpacity;uniform vec3 uFogColor,uFogDirColor;uniform float uEmissive;uniform bool uFlipV,uNormalMapped;
   uniform int uViewportDisplayMode;
-  uniform vec3 uAtmSunLm;uniform float uAtmNight;
+  uniform vec3 uAtmSunLm;uniform float uAtmNight;uniform int uAtmDebug;
   ATMOSPHERE
   vec3 surfaceNormal(vec2 uv){
    vec3 n=normalize(vNormal);if(!uNormalMapped)return n;
@@ -232,7 +232,7 @@ SourceLighting.Light? sourceLight;
   vec3 lightmapShade(vec3 albedo,vec2 uv){
    vec3 base=uLightmapDebug>0?vec3(0.214):srgbToLinear(albedo);float m=0.0,r=0.7,ao=1.0;
    if(uMra){vec3 mra=texture(uMraTexture,uv).rgb;m=mra.r;r=clamp(mra.g,0.04,1.0);ao=mra.b;}
-   vec3 n=surfaceNormal(uv);vec2 wet=vec2(0.0);if(uAtmWetOn!=0)wet=atmWetSurface(vWorldPosition,normalize(vNormal),m,base,r,n);
+   vec3 n=surfaceNormal(uv);vec2 wet=vec2(0.0);if(uAtmWetOn!=0)wet=atmWetSurface(vWorldPosition,normalize(vNormal),m,base,r,n);if(uAtmDebug==1)return vec3(wet.y,wet.x,atmOpenSky(vWorldPosition,normalize(vNormal)))*4.0;if(uAtmDebug==2)return vec3(atmPuddleNoise(vWorldPosition.xy),smoothstep(0.955,0.99,normalize(vNormal).z),0.0)*4.0;if(uAtmDebug==3)return vec3(step(mix(0.72,0.50,uAtmWet.y),atmPuddleNoise(vWorldPosition.xy)),uAtmWet.y,0.0)*4.0;
    vec3 lm=lightmapDiffuse(n);if(uRelight)lm=relightLm(n,lm);vec3 color=base*(1.0-m)*lm*ao;
    if(uIbl){
     vec3 V=normalize(uEye-vWorldPosition);float ndv=max(dot(n,V),1e-4);vec3 F0=mix(vec3(0.04),base,m);vec3 R=reflect(-V,n);

@@ -19,10 +19,11 @@ static class Props
  internal static TextBlock Label(string text,bool muted=false,double size=11.5)=>new(){Text=text,Foreground=muted?Muted:Text,FontSize=size,VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis};
  internal static TextBlock Note(string text){var t=Label(text,true,10.5);t.TextWrapping=TextWrapping.Wrap;t.TextTrimming=TextTrimming.None;t.Margin=new(LabelWidth,0,0,6);return t;}
  // A collapsible category. The body is a plain StackPanel of rows. `summary` is the one-line readout shown while the section is
- // collapsed; `reset` puts the section's values back and its button appears only while `modified` says something differs.
- internal static StackPanel Section(Panel parent,string title,bool open=true,string? name=null,Func<string>? summary=null,Action? reset=null,Func<bool>? modified=null)
+ // collapsed; `reset` puts the section's values back and its button appears only while `modified` says something differs. `toggle` is an
+ // optional on/off switch in the header (the section's effect), clickable without opening or closing the section.
+ internal static StackPanel Section(Panel parent,string title,bool open=true,string? name=null,Func<string>? summary=null,Action? reset=null,Func<bool>? modified=null,CheckBox? toggle=null)
  {
-  var body=new StackPanel{Margin=new(0,2,0,2)};var header=new SectionHeader(title,name,summary,reset,modified);var e=new Expander{Header=header,IsExpanded=open,Content=body,Margin=new(0,0,0,1)};if(name is not null)e.Name=name;header.Attach(e);parent.Children.Add(e);return body;
+  var body=new StackPanel{Margin=new(0,2,0,2)};var header=new SectionHeader(title,name,summary,reset,modified,toggle);var e=new Expander{Header=header,IsExpanded=open,Content=body,Margin=new(0,0,0,1)};if(name is not null)e.Name=name;header.Attach(e);parent.Children.Add(e);return body;
  }
  // Every section header under `root` re-reads its readout and reset state.
  internal static void RefreshHeaders(DependencyObject root){foreach(var h in Logical(root).OfType<Expander>().Select(e=>e.Header).OfType<SectionHeader>())h.Update();}
@@ -73,11 +74,12 @@ sealed class SectionHeader : Grid
  readonly Func<string>? summary;readonly Func<bool>? modified;readonly TextBlock readout;readonly Button? reset;Expander? owner;
  public string Title {get;}
  internal string Readout=>readout.Visibility==Visibility.Visible?readout.Text:"";
- internal Button? ResetButton=>reset;
- public SectionHeader(string title,string? name,Func<string>? summary,Action? reset,Func<bool>? modified)
+ internal Button? ResetButton=>reset;internal CheckBox? Toggle {get;}
+ public SectionHeader(string title,string? name,Func<string>? summary,Action? reset,Func<bool>? modified,CheckBox? toggle=null)
  {
   Title=title;this.summary=summary;this.modified=modified;Background=Brushes.Transparent;ColumnDefinitions.Add(new(){Width=GridLength.Auto});ColumnDefinitions.Add(new());ColumnDefinitions.Add(new(){Width=GridLength.Auto});
-  Children.Add(new TextBlock{Text=title,VerticalAlignment=VerticalAlignment.Center});
+  var heading=new TextBlock{Text=title,VerticalAlignment=VerticalAlignment.Center};
+  if(toggle is null)Children.Add(heading);else{toggle.Margin=new(0,0,6,0);toggle.Padding=new(0);AutomationProperties.SetName(toggle,title+" on");Toggle=toggle;Children.Add(new StackPanel{Orientation=Orientation.Horizontal,Children={toggle,heading}});}
   readout=new TextBlock{FontWeight=FontWeights.Normal,FontSize=11,Foreground=Props.Muted,Margin=new(10,0,6,0),TextTrimming=TextTrimming.CharacterEllipsis,VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Right,Visibility=Visibility.Collapsed};
   if(name is not null)readout.Name=name+"Readout";SetColumn(readout,1);Children.Add(readout);
   if(reset is not null)

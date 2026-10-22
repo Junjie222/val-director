@@ -72,7 +72,7 @@ static class AtmosphereModel
  public static double CloudDensity(AtmosphereFrame a,double x,double y)
  {
   if(a.Coverage<=0)return 0;float qx=(float)((x-a.CloudOffsetX)/(a.CloudBaseCm*1.6)),qy=(float)((y-a.CloudOffsetY)/(a.CloudBaseCm*1.6));
-  var n=Fbm(qx,qy)*.72f+Fbm(qx*3.3f+4.7f,qy*3.3f+1.3f)*.28f;var threshold=.80f+(.30f-.80f)*a.Coverage;var width=.012f+(.17f-.012f)*a.Softness;return SmoothF(threshold-width,threshold+width,n);
+  var n=Fbm(qx,qy)*.72f+Fbm(qx*3.3f+4.7f,qy*3.3f+1.3f)*.28f;var threshold=.74f+(.32f-.74f)*a.Coverage;var width=.012f+(.17f-.012f)*a.Softness;return SmoothF(threshold-width,threshold+width,n);
  }
  public static double CloudShadowAt(AtmosphereFrame a,double x,double y,double z)
  {

@@ -9,7 +9,7 @@ namespace ValorantMvm;
 static partial class AtmosphereVerification
 {
  static void Save(byte[] bgra,int w,int h,string file){var b=BitmapSource.Create(w,h,96,96,PixelFormats.Bgra32,null,bgra,w*4);b.Freeze();var e=new PngBitmapEncoder();e.Frames.Add(BitmapFrame.Create(b));using var s=new FileStream(file,FileMode.CreateNew);e.Save(s);}
- static async Task<(StudioWindow Window,Func<Task> Settle)> OpenStudio(string root,string name)
+ static async Task<(StudioWindow Window,Func<Task> Settle,CineProjectStore Store,CineProjectSession Session)> OpenStudio(string root,string name)
  {
   var sandbox=Path.Combine(root,"sandbox");var store=new CineProjectStore(Path.Combine(sandbox,"Projects"),Path.Combine(sandbox,"recent-projects.json"));Keybinds.StorageFolder=Path.Combine(sandbox,"keybinds");LookPresets.Folder=Path.Combine(sandbox,"presets");
   RenderSettings.OutputFolder=Path.Combine(root,"renders");RenderSettings.OpenFolderWhenDone=false;RenderSettings.Size=0;RenderSettings.Quality=0;
@@ -18,7 +18,7 @@ static partial class AtmosphereVerification
   w.ShowActivated=false;w.ShowInTaskbar=false;w.WindowStartupLocation=WindowStartupLocation.Manual;w.Left=NativePlacement.Left;w.Top=NativePlacement.Top;w.Width=1600;w.Height=930;w.Show();
   async Task Settle(){var start=w.Gpu.RenderCallbacks;w.Gpu.Invalidate();for(var i=0;i<100&&w.Gpu.RenderCallbacks<start+2;i++)await Task.Delay(30);await Task.Delay(150);}
   for(var i=0;i<400&&w.Gpu.RenderCallbacks<2;i++)await Task.Delay(50);if(w.Gpu.RenderCallbacks<2)throw new InvalidOperationException("Studio did not present GPU frames off-screen.");
-  return (w,Settle);
+  return (w,Settle,store,session);
  }
  static CompositionSettings Apply(CompositionSettings s,JsonObject? values)
  {
@@ -40,7 +40,7 @@ static partial class AtmosphereVerification
   var spec=JsonNode.Parse(File.ReadAllText(specPath))!.AsObject();Directory.CreateDirectory(root);var log=new JsonArray();StudioWindow? w=null;
   try
   {
-   var (win,settle)=await OpenStudio(root,"Atmosphere shots");w=win;var width=(int?)spec["Width"]??960;var height=(int?)spec["Height"]??540;
+   var (win,settle,_,_)=await OpenStudio(root,"Atmosphere shots");w=win;var width=(int?)spec["Width"]??960;var height=(int?)spec["Height"]??540;
    foreach(var shot in spec["Shots"]!.AsArray().Select(x=>x!.AsObject()))
    {
     var name=(string)shot["Name"]!;var t=(long)shot["TimeMs"]!;var pose=await ShotPose(w,settle,t,shot);var frame=w.Current!;var settings=Apply(new CompositionSettings(),shot["Settings"] as JsonObject);var spp=(int?)shot["Traced"]??0;var clock=System.Diagnostics.Stopwatch.StartNew();
@@ -51,8 +51,4 @@ static partial class AtmosphereVerification
   }
   finally{File.WriteAllText(Path.Combine(root,"shots.json"),log.ToJsonString(new JsonSerializerOptions{WriteIndented=true}));w?.Close();}
  }
-}
-static partial class AtmosphereVerification
-{
- public static Task RunAsync(string root)=>throw new NotImplementedException("Atmosphere verification is being written.");
 }

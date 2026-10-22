@@ -92,7 +92,7 @@ sealed partial class GpuWorldRenderer
    ivec2 ip=ivec2(gl_FragCoord.xy);float d=texelFetch(uSsrDepth,ip,0).r;if(d>=1.0)discard;vec2 uv=gl_FragCoord.xy/uSize;vec3 p=worldAt(uv,d);
    ivec2 lim=ivec2(uSize)-1;vec3 px=worldAt((gl_FragCoord.xy+vec2(1.0,0.0))/uSize,texelFetch(uSsrDepth,min(ip+ivec2(1,0),lim),0).r);vec3 py=worldAt((gl_FragCoord.xy+vec2(0.0,1.0))/uSize,texelFetch(uSsrDepth,min(ip+ivec2(0,1),lim),0).r);
    vec3 ng=normalize(cross(px-p,py-p));if(dot(ng,uEye-p)<0.0)ng=-ng;if(ng.z<0.95)discard;
-   float open=atmOpenSky(p,ng);if(open<0.35)discard;float k=atmPuddleNoise(p.xy);float thr=mix(0.86,0.54,uAtmWet.y);
+   float open=atmOpenSky(p,ng);if(open<0.35)discard;float k=atmPuddleNoise(p.xy);float thr=mix(0.72,0.50,uAtmWet.y);
    float puddle=smoothstep(thr,thr+0.035,k)*smoothstep(0.955,0.99,ng.z)*smoothstep(0.35,0.75,open);if(puddle<=0.01)discard;
    vec2 sl=atmRipples(p.xy)*puddle;vec3 n=normalize(vec3(-sl,1.0));vec3 V=normalize(uEye-p);vec3 R=reflect(-V,n);
    float t=3.0,stepLen=5.0;vec2 hitUv=vec2(0.0);bool hit=false;float zq;

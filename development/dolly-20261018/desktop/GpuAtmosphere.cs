@@ -25,7 +25,7 @@ float atmFbm(vec2 p){float s=0.0,a=0.5;for(int i=0;i<5;i++){s+=a*atmNoise(p);p=m
 // Cloud cover 0..1 on the layer at a world position (cm). The pattern scales with the layer height and drifts with the wind.
 float atmCloudDensity(vec2 xy){
  if(uAtmCloud.x<=0.0)return 0.0;vec2 q=(xy-uAtmMotion.xy)/(uAtmCloud.y*1.6);
- float n=atmFbm(q)*0.72+atmFbm(q*3.3+vec2(4.7,1.3))*0.28;float threshold=mix(0.80,0.30,uAtmCloud.x);float width=mix(0.012,0.17,uAtmCloud.z);
+ float n=atmFbm(q)*0.72+atmFbm(q*3.3+vec2(4.7,1.3))*0.28;float threshold=mix(0.74,0.32,uAtmCloud.x);float width=mix(0.012,0.17,uAtmCloud.z);
  return smoothstep(threshold-width,threshold+width,n);}
 float atmCloudShadow(vec3 p){
  if(uAtmCloud.x<=0.0||uAtmCloud.w<=0.0)return 1.0;float lz=max(uAtmLight.z,0.06);vec2 xy=p.xy+uAtmLight.xy*(max(uAtmCloud.y-p.z,0.0)/lz);
@@ -69,9 +69,9 @@ vec4 atmCloudLayer(vec3 o,vec3 d){
  float a=clamp(c*mix(0.82,1.0,uAtmMotion.z),0.0,1.0)*(1.0-smoothstep(uAtmCloud.y*25.0,uAtmCloud.y*170.0,t)*(1.0-0.75*uAtmMotion.z));return vec4(col*a,a);}
 vec3 atmSoftClip(vec3 c){return mix(c,0.82+0.18*tanh((c-0.82)/0.18),step(vec3(0.82),c));}
 vec3 atmSky(vec3 o,vec3 d){vec3 far=atmSkyBase(d)+atmFlashSky(d)+atmStars(d)+atmMoon(d);vec4 cl=atmCloudLayer(o,d);return atmSoftClip(far*(1.0-cl.a)+cl.rgb);}
-// Reflections and sky light under the authored sky: its colour (grey rain clouds, a dusk glow, the night) at the map sky's own HDR
-// brightness in that direction (the map's SkyLight cubemap sample `cube`), so a plain day keeps the map's reflection strength.
-vec3 atmSkyReflect(vec3 o,vec3 d,vec3 cube){if(uAtmSky.x<=0.0)return cube;vec3 dd=normalize(vec3(d.xy,max(d.z,0.03)));const vec3 Y=vec3(0.2126,0.7152,0.0722);return atmSky(o,dd)*(dot(cube,Y)/max(dot(atmPlainSky(dd),Y),1e-4));}
+// Reflections and sky light under the authored sky: the map's SkyLight cubemap sample `cube` scaled per channel by how the authored sky
+// differs from the plain day sky in that direction (grey rain clouds, a dusk glow, the night). A clear day leaves it exactly the map's.
+vec3 atmSkyReflect(vec3 o,vec3 d,vec3 cube){if(uAtmSky.x<=0.0)return cube;vec3 dd=normalize(vec3(d.xy,max(d.z,0.03)));return cube*atmSky(o,dd)/max(atmPlainSky(dd),vec3(1e-3));}
 // Top-down cover: the highest static surface above a point (world z) from the cover height map; -1e9 outside it.
 float atmCoverHeight(vec2 xy){vec2 uv=(xy-uAtmCoverRect.xy)/uAtmCoverRect.zw;if(uv.x<=0.0||uv.y<=0.0||uv.x>=1.0||uv.y>=1.0)return -1e9;return uAtmCoverZ.x+(0.5-textureLod(uAtmCover,uv,0.0).r)*2.0*uAtmCoverZ.y;}
 // 1 where rain reaches a surface, 0 under a roof, soft for a short way under an edge (five taps, offset along the surface normal).
@@ -88,16 +88,18 @@ vec2 atmRipples(vec2 xy){
   vec2 v=f-centre;float r=length(v);float x=(r-age*0.30)*42.0;float w=clamp(1.0-abs(x)/6.2832,0.0,1.0);float amp=(1.0-age)*(1.0-age)*w*w;
   s+=v/max(r,1e-4)*cos(x)*amp*0.20;}
  return s*uAtmWet.z;}
-float atmPuddleNoise(vec2 xy){return atmFbm(xy*(1.0/330.0)+vec2(41.0,13.0))*0.62+atmNoise(xy*(1.0/1250.0)+vec2(5.0,9.0))*0.23+atmFbm(xy*(1.0/95.0)+vec2(7.0,3.0))*0.15;}
+float atmPuddleNoise(vec2 xy){return atmFbm(xy*(1.0/150.0)+vec2(41.0,13.0))*0.62+atmNoise(xy*(1.0/900.0)+vec2(5.0,9.0))*0.23+atmFbm(xy*(1.0/55.0)+vec2(7.0,3.0))*0.15;}
 // Wet film and puddles on a world surface (p, geometric normal ng). Changes base colour, roughness and shading normal in place and
-// returns (wet, puddle). Off when the weather is off; the dry path is untouched.
+// returns (wet, puddle). Off when the weather is off; the dry path is untouched. The film is the measured Corrode dry/wet ratio
+// (AtmosphereModel.WetAlbedo, WetRoughness) plus an authored porosity term (rough, non-metal surfaces soak up water and darken more,
+// after Lagarde's wet-surface model).
 vec2 atmWetSurface(vec3 p,vec3 ng,float metal,inout vec3 base,inout float rough,inout vec3 n){
  if(uAtmWet.x<=0.0&&uAtmWet.y<=0.0)return vec2(0.0);float open=atmOpenSky(p,ng);if(open<=0.002)return vec2(0.0);
  float up=clamp(ng.z,0.0,1.0);float flatness=smoothstep(0.955,0.99,ng.z);
  float puddle=0.0,damp=0.0;
- if(uAtmWet.y>0.0&&flatness>0.0){float k=atmPuddleNoise(p.xy);float thr=mix(0.86,0.54,uAtmWet.y);puddle=smoothstep(thr,thr+0.035,k)*flatness*smoothstep(0.35,0.75,open);damp=smoothstep(thr-0.10,thr,k)*flatness*open;}
+ if(uAtmWet.y>0.0&&flatness>0.0){float k=atmPuddleNoise(p.xy);float thr=mix(0.72,0.50,uAtmWet.y);puddle=smoothstep(thr,thr+0.035,k)*flatness*smoothstep(0.35,0.75,open);damp=smoothstep(thr-0.10,thr,k)*flatness*open;}
  float wet=max(uAtmWet.x*open*mix(0.6,1.0,up),damp*0.85);
- base*=mix(vec3(1.0),vec3(0.865,0.910,0.963),wet*(1.0-metal));rough=mix(rough,rough*0.565,wet);
+ float porous=clamp((rough-0.35)/0.5,0.0,1.0)*(1.0-metal);base*=mix(vec3(1.0),vec3(0.865,0.910,0.963),wet*(1.0-metal))*mix(1.0,0.62,wet*porous);rough=mix(rough,rough*0.565,wet);
  base=mix(base,mix(base*0.55,vec3(0.0153,0.0221,0.0290),0.55),puddle);rough=mix(rough,0.04,puddle);
  vec2 s=atmRipples(p.xy)*(puddle+0.2*wet*flatness);vec3 water=normalize(vec3(-s,1.0));n=normalize(mix(n,water,puddle));if(puddle<1.0&&wet>0.0&&flatness>0.0)n=normalize(n+vec3(-s*0.2*wet,0.0));
  return vec2(wet,puddle);}
@@ -119,7 +121,7 @@ vec3 atmLampShare(vec3 p,vec3 rest){
   V4("uAtmWet",a.Wetness,a.Puddles,a.Ripples,a.Rain);V4("uAtmFall",a.RainFallX,a.RainFallY,a.RainFallZ,a.Splashes);V4("uAtmView",(float)pixelAngle,0,0,0);
   var cover=a.Wet||a.RainOn?coverTexture:0;GL.ActiveTexture(TextureUnit.Texture15);GL.BindTexture(TextureTarget.Texture2D,cover);GL.ActiveTexture(TextureUnit.Texture16);GL.BindTexture(TextureTarget.Texture3D,a.Night>0?lampGridTexture:0);GL.ActiveTexture(TextureUnit.Texture0);
   I("uAtmCover",15);I("uAtmLamps",16);I("uAtmCoverOn",cover!=0?1:0);V4("uAtmCoverRect",(float)coverMin.X,(float)coverMin.Y,(float)(2*CoverHalfCm),(float)(2*CoverHalfCm));{var l=AtmLoc(p,"uAtmCoverZ");if(l>=0)GL.Uniform2(l,(float)coverCenterZ,(float)CoverDepthCm);}
-  I("uAtmLampsOn",a.Night>0&&lampGridTexture!=0?1:0);V3("uAtmLampMin",lampGridMin.X,lampGridMin.Y,lampGridMin.Z);V3("uAtmLampSize",lampGridSize.X,lampGridSize.Y,lampGridSize.Z);I("uAtmWetOn",wetSurfaces&&a.Wet?1:0);
+  I("uAtmLampsOn",a.Night>0&&lampGridTexture!=0&&Environment.GetEnvironmentVariable("MVM_ATMOSPHERE_NIGHT_LAMPS_OFF")!="1"?1:0);V3("uAtmLampMin",lampGridMin.X,lampGridMin.Y,lampGridMin.Z);V3("uAtmLampSize",lampGridSize.X,lampGridSize.Y,lampGridSize.Z);I("uAtmWetOn",wetSurfaces&&a.Wet?1:0);
  }
  // The world program's switches for one Draw: world surfaces get the wet film; players, agents, effects and the viewmodel never do.
  void SetWorldWet(bool on){var l=AtmLoc(program,"uAtmWetOn");if(l>=0)GL.Uniform1(l,on&&LastAtmosphere.Active?1:0);}
@@ -154,7 +156,8 @@ vec3 atmLampShare(vec3 p,vec3 rest){
   Ortho(shadowFastProgram,sfCenterLoc,sfRLoc,sfULoc,sfFLoc,sfHalfLoc,sfDepthLoc,sfActorEnabledLoc);var slow=new List<GpuMesh>();
   foreach(var item in items)
   {
-   var mesh=item.Mesh;if(mesh.Material.Blend&&!mesh.Material.SourceTranslucent||mesh.Material.Emissive||mesh.Material.NativeParticle)continue;
+   // Glass and other translucent surfaces do not keep rain off: Pearl's city dome would otherwise leave the whole map dry.
+   var mesh=item.Mesh;if(mesh.Material.Blend||alphaOn&&mesh.Material.SourceTranslucent||mesh.Material.Emissive||mesh.Material.NativeParticle)continue;
    var any=false;for(var k=item.First;k<item.First+item.Count&&!any;k++)any=Visible(world[k],planes);if(!any)continue;
    if(mesh.Material.OpaqueAlpha&&mesh.Material.A>=1f&&!(alphaOn&&mesh.Material.AlphaTexture!=0)){GL.BindVertexArray(mesh.VertexArray);GL.DrawElements(PrimitiveType.Triangles,mesh.Indices,DrawElementsType.UnsignedInt,0);}else slow.Add(mesh);
   }
@@ -208,7 +211,7 @@ vec3 atmLampShare(vec3 p,vec3 rest){
   LastAtmosphere=a;if(!a.Active){if(atmosphereUsed){GL.UseProgram(program);SetAtmosphereUniforms(program,AtmosphereFrame.Off,0,false);}return a;}
   atmosphereUsed=true;if(a.Wet||a.RainOn)EnsureCoverMap(frame.Camera);if(a.Night>0)EnsureLampGrid();
   GL.UseProgram(program);SetAtmosphereUniforms(program,a,2*Math.Tan(frame.Camera.Fov*Math.PI/360)/Math.Max(1,width),false);
-  var sunLm=SunLmForAtmosphere(environment);GL.Uniform3(AtmLoc(program,"uAtmSunLm"),sunLm.R,sunLm.G,sunLm.B);GL.Uniform1(AtmLoc(program,"uAtmNight"),a.Night);
+  GL.Uniform1(AtmLoc(program,"uAtmDebug"),int.TryParse(Environment.GetEnvironmentVariable("MVM_ATMOSPHERE_DEBUG"),out var dbg)?dbg:0);var sunLm=SunLmForAtmosphere(environment);GL.Uniform3(AtmLoc(program,"uAtmSunLm"),sunLm.R,sunLm.G,sunLm.B);GL.Uniform1(AtmLoc(program,"uAtmNight"),a.Night);
   return a;
  }
  bool atmosphereUsed;
