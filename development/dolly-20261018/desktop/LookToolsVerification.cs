@@ -63,7 +63,7 @@ static class LookToolsVerification
   {
    // ================= settings and project compatibility
    Require(!d.HasImageEffects&&!d.HasLensEffects&&!d.HasFilmEffects&&!d.AutoExposure&&!d.LensFlare&&d.GrainAmount==0&&d.ChromaticAberration==0,"Every look tool is off by default");
-   var oldNames=typeof(CompositionSettings).GetProperties().Where(p=>p.CanWrite).Select(p=>p.Name).Except(CompositionSettings.LookToolFields).ToArray();
+   var oldNames=typeof(CompositionSettings).GetProperties().Where(p=>p.CanWrite).Select(p=>p.Name).Except(CompositionSettings.OptionalFields).ToArray();// atmosphere fields are optional the same way
    var plain=JsonNode.Parse(JsonSerializer.Serialize(CompositionState.Merge(null,d with{Bloom=.3,Vignette=.2})))!.AsObject();
    Require(plain.Select(p=>p.Key).SequenceEqual(oldNames),"A project that does not use the look tools saves exactly the earlier field list, in the earlier order (byte-identical)");
    var prior=JsonDocument.Parse(PreviousBuildComposition).RootElement.Clone();var reread=CompositionState.Read(prior)!;var priorText=JsonNode.Parse(PreviousBuildComposition)!.ToJsonString();

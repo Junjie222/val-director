@@ -1,0 +1,220 @@
+using System.Windows.Media.Media3D;
+using OpenTK.Graphics.OpenGL4;
+using GlPixelFormat=OpenTK.Graphics.OpenGL4.PixelFormat;
+
+namespace ValorantMvm;
+
+// Atmosphere (atmosphere pass) on the GPU: one GLSL source shared by the raster world shader, the raster sky and rain passes and the
+// path tracer, so raster and traced frames agree. All of it is authored (no native source) except two measured translations named in
+// AtmosphereModel (the wet-film ratios from Corrode's dry/wet stone set and Pearl's puddle water colour).
+// Sky: display-referred (like the viewport's flat background it replaces): a day gradient whose horizon is that background colour, a dusk
+// glow toward a low sun, a night gradient with stars and a moon disc at the custom light, and a 2D cloud layer at a world height. The
+// clouds drift with absolute time; the same density projected along the light gives the moving cloud shadows on the world.
+// Weather: wet film and puddles on world surfaces open to the sky (a top-down height map of the static world decides cover), rain
+// ripples, rain streaks and splashes on a camera-centred lattice whose particles depend only on their cell and absolute time.
+sealed partial class GpuWorldRenderer
+{
+ internal const string AtmosphereGlsl="""
+uniform vec4 uAtmCloud,uAtmMotion,uAtmSky,uAtmFlash,uAtmWet,uAtmFall,uAtmView;uniform vec3 uAtmLight,uAtmLightColor;
+uniform sampler2D uAtmCover;uniform vec4 uAtmCoverRect;uniform vec2 uAtmCoverZ;uniform int uAtmCoverOn;
+uniform sampler3D uAtmLamps;uniform vec3 uAtmLampMin,uAtmLampSize;uniform int uAtmLampsOn;uniform int uAtmWetOn;
+float atmHash(vec2 p){vec3 q=fract(vec3(p.xyx)*0.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
+float atmHash3(vec3 p){p=fract(p*0.1031);p+=dot(p,p.zyx+31.32);return fract((p.x+p.y)*p.z);}
+float atmNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(atmHash(i),atmHash(i+vec2(1.0,0.0)),f.x),mix(atmHash(i+vec2(0.0,1.0)),atmHash(i+vec2(1.0,1.0)),f.x),f.y);}
+float atmFbm(vec2 p){float s=0.0,a=0.5;for(int i=0;i<5;i++){s+=a*atmNoise(p);p=mat2(1.6,1.2,-1.2,1.6)*p+vec2(19.1,7.3);a*=0.5;}return s*1.0322581;}
+// Cloud cover 0..1 on the layer at a world position (cm). The pattern scales with the layer height and drifts with the wind.
+float atmCloudDensity(vec2 xy){
+ if(uAtmCloud.x<=0.0)return 0.0;vec2 q=(xy-uAtmMotion.xy)/(uAtmCloud.y*1.6);
+ float n=atmFbm(q)*0.72+atmFbm(q*3.3+vec2(4.7,1.3))*0.28;float threshold=mix(0.80,0.30,uAtmCloud.x);float width=mix(0.012,0.17,uAtmCloud.z);
+ return smoothstep(threshold-width,threshold+width,n);}
+float atmCloudShadow(vec3 p){
+ if(uAtmCloud.x<=0.0||uAtmCloud.w<=0.0)return 1.0;float lz=max(uAtmLight.z,0.06);vec2 xy=p.xy+uAtmLight.xy*(max(uAtmCloud.y-p.z,0.0)/lz);
+ return 1.0-uAtmCloud.w*atmCloudDensity(xy)*smoothstep(-0.02,0.08,uAtmLight.z);}
+const vec3 ATM_DAY_HORIZON=vec3(0.5209,0.5972,0.6308);const vec3 ATM_DAY_ZENITH=vec3(0.30,0.43,0.62);
+vec3 atmPlainSky(vec3 d){return mix(ATM_DAY_HORIZON,ATM_DAY_ZENITH,pow(clamp(d.z,0.0,1.0),0.55));}
+// Display-linear sky without clouds, stars or moon: day gradient, dusk glow toward a low light, twilight below the horizon, night.
+vec3 atmSkyBase(vec3 d){
+ float up=clamp(d.z,0.0,1.0);vec3 day=atmPlainSky(d);float e=uAtmLight.z;float n=uAtmSky.y;
+ float low=(1.0-smoothstep(0.0,0.32,e))*(1.0-n);vec2 hd=normalize(d.xy+vec2(1e-5,0.0)),hl=normalize(uAtmLight.xy+vec2(1e-5,0.0));float toward=max(dot(hd,hl),0.0);
+ vec3 glow=uAtmLightColor/max(max(uAtmLightColor.r,max(uAtmLightColor.g,uAtmLightColor.b)),1e-3);
+ vec3 duskHorizon=mix(vec3(0.40,0.36,0.44),vec3(1.05,0.62,0.36)*glow,toward*toward);vec3 dusk=mix(duskHorizon,vec3(0.11,0.16,0.31),pow(up,0.42));
+ vec3 sky=mix(day,dusk,low);sky*=mix(1.0,0.22,smoothstep(0.0,-0.16,e)*(1.0-n));
+ vec3 night=mix(vec3(0.017,0.024,0.043),vec3(0.0035,0.0065,0.017),pow(up,0.5));
+ return mix(sky,night,n);}
+vec3 atmStars(vec3 d){
+ if(uAtmSky.z<=0.0||uAtmSky.y<=0.0||d.z<=0.0)return vec3(0.0);
+ vec3 c=d*240.0;vec3 cell=floor(c);float h=atmHash3(cell);if(h<0.982)return vec3(0.0);
+ vec3 j=vec3(atmHash3(cell+7.1),atmHash3(cell+3.3),atmHash3(cell+5.9));vec3 sd=normalize(cell+0.2+0.6*j);
+ float ang=length(d-sd);float mag=(h-0.982)/0.018;float radius=max(0.00035+0.0006*mag,uAtmView.x*0.7);
+ float tw=0.78+0.22*sin(uAtmMotion.w*(1.7+4.0*j.x)+j.y*40.0);float energy=(0.25+2.6*mag*mag*mag)*(0.00035*0.00035)/(radius*radius);
+ return mix(vec3(1.0,0.86,0.72),vec3(0.80,0.88,1.0),j.z)*energy*max(1.0-ang/radius,0.0)*tw*uAtmSky.z*uAtmSky.y*smoothstep(0.0,0.18,d.z);}
+vec3 atmMoon(vec3 d){
+ float vis=smoothstep(0.35,0.85,uAtmSky.y)*smoothstep(-0.03,0.03,uAtmLight.z);if(vis<=0.0)return vec3(0.0);
+ float c=dot(d,uAtmLight);float rad=acos(clamp(uAtmSky.w,-1.0,1.0));float ang=acos(clamp(c,-1.0,1.0));float edge=max(rad*0.05,uAtmView.x);
+ float disc=1.0-smoothstep(rad-edge,rad+edge,ang);vec3 col=vec3(0.0);
+ if(disc>0.0){vec3 t=normalize(cross(uAtmLight,abs(uAtmLight.z)<0.99?vec3(0.0,0.0,1.0):vec3(1.0,0.0,0.0)));vec3 b=cross(uAtmLight,t);vec2 uv=vec2(dot(d,t),dot(d,b))/max(sin(rad),1e-4);
+  float rr=clamp(dot(uv,uv),0.0,1.0);float limb=0.6+0.4*sqrt(1.0-rr);float maria=0.74+0.26*smoothstep(0.35,0.65,atmFbm(uv*2.3+vec2(3.1,8.2)));col=vec3(1.0,0.97,0.90)*1.05*limb*maria*disc;}
+ float glow=pow(max(c,0.0),1800.0)*0.30+pow(max(c,0.0),90.0)*0.045;return (col+vec3(0.55,0.62,0.80)*glow)*vis;}
+vec3 atmFlashSky(vec3 d){if(uAtmFlash.w<=0.0)return vec3(0.0);float f=pow(dot(d,uAtmFlash.xyz)*0.5+0.5,6.0);return vec3(0.62,0.70,1.0)*uAtmFlash.w*(0.10+0.55*f);}
+// The cloud layer seen along a ray (premultiplied colour, coverage). Lit from above by the light through the thickness toward it.
+vec4 atmCloudLayer(vec3 o,vec3 d){
+ if(uAtmCloud.x<=0.0||d.z<=0.004)return vec4(0.0);float t=(uAtmCloud.y-o.z)/d.z;if(t<=0.0)return vec4(0.0);
+ vec2 xy=o.xy+d.xy*t;float c=atmCloudDensity(xy);if(c<=0.002)return vec4(0.0);
+ vec2 tw=uAtmLight.xy/max(length(uAtmLight.xy),1e-4);float thick=uAtmCloud.y*0.25;
+ float ahead=atmCloudDensity(xy+tw*thick)*0.6+atmCloudDensity(xy+tw*thick*2.4)*0.4;float above=smoothstep(-0.06,0.10,uAtmLight.z);
+ float lit=exp(-ahead*1.6)*above;float silver=pow(max(dot(d,uAtmLight),0.0),9.0)*(1.0-c)*1.4*above;
+ vec3 ambient=atmSkyBase(vec3(0.0,0.0,1.0))*0.55+atmSkyBase(normalize(vec3(d.xy,0.05)))*0.45;
+ vec3 col=ambient*(0.78+0.30*(1.0-c))+uAtmLightColor*(lit*(0.55+0.45*(1.0-c))+silver);
+ col*=mix(1.0,0.40,uAtmMotion.z);col+=vec3(0.62,0.70,1.0)*uAtmFlash.w*(0.25+0.75*c)*0.7;
+ float a=clamp(c*mix(0.82,1.0,uAtmMotion.z),0.0,1.0)*(1.0-smoothstep(uAtmCloud.y*180.0,uAtmCloud.y*1500.0,t));return vec4(col*a,a);}
+vec3 atmSoftClip(vec3 c){return mix(c,0.82+0.18*tanh((c-0.82)/0.18),step(vec3(0.82),c));}
+vec3 atmSky(vec3 o,vec3 d){vec3 far=atmSkyBase(d)+atmFlashSky(d)+atmStars(d)+atmMoon(d);vec4 cl=atmCloudLayer(o,d);return atmSoftClip(far*(1.0-cl.a)+cl.rgb);}
+// How much brighter or darker the sky is in a direction than the plain day sky: reflections and sky light follow clouds, dusk and night.
+float atmSkyRatio(vec3 o,vec3 d){if(uAtmSky.x<=0.0)return 1.0;vec3 dd=normalize(vec3(d.xy,max(d.z,0.03)));const vec3 Y=vec3(0.2126,0.7152,0.0722);return dot(atmSky(o,dd),Y)/max(dot(atmPlainSky(dd),Y),1e-4);}
+// Top-down cover: the highest static surface above a point (world z) from the cover height map; -1e9 outside it.
+float atmCoverHeight(vec2 xy){vec2 uv=(xy-uAtmCoverRect.xy)/uAtmCoverRect.zw;if(uv.x<=0.0||uv.y<=0.0||uv.x>=1.0||uv.y>=1.0)return -1e9;return uAtmCoverZ.x+(0.5-textureLod(uAtmCover,uv,0.0).r)*2.0*uAtmCoverZ.y;}
+// 1 where rain reaches a surface, 0 under a roof, soft for a short way under an edge (five taps, offset along the surface normal).
+float atmOpenSky(vec3 p,vec3 n){
+ if(uAtmCoverOn==0)return 1.0;vec2 b=p.xy+n.xy*30.0;float open=0.0;
+ for(int i=0;i<5;i++){vec2 o=i==0?vec2(0.0):i==1?vec2(45.0,0.0):i==2?vec2(-45.0,0.0):i==3?vec2(0.0,45.0):vec2(0.0,-45.0);open+=1.0-smoothstep(p.z+25.0,p.z+80.0,atmCoverHeight(b+o));}
+ return open*0.2;}
+// Expanding rain-drop rings (water surface slope). Cells hold at most one drop at a time; light rain leaves most cells calm.
+vec2 atmRipples(vec2 xy){
+ vec2 s=vec2(0.0);
+ for(int layer=0;layer<3;layer++){
+  float cell=26.0+8.0*float(layer);vec2 q=xy/cell+vec2(0.37,0.61)*float(layer);vec2 c=floor(q);vec2 f=q-c;float h=atmHash(c+17.0*float(layer));
+  if(h>0.25+0.75*uAtmWet.w)continue;vec2 centre=vec2(0.3)+0.4*vec2(atmHash(c+3.1),atmHash(c+8.7));float period=0.55+0.5*atmHash(c+5.3);float age=fract(uAtmMotion.w/period+h*7.0);
+  vec2 v=f-centre;float r=length(v);float x=(r-age*0.30)*42.0;float w=clamp(1.0-abs(x)/6.2832,0.0,1.0);float amp=(1.0-age)*(1.0-age)*w*w;
+  s+=v/max(r,1e-4)*cos(x)*amp*0.20;}
+ return s*uAtmWet.z;}
+float atmPuddleNoise(vec2 xy){return atmFbm(xy*(1.0/330.0)+vec2(41.0,13.0))*0.62+atmNoise(xy*(1.0/1250.0)+vec2(5.0,9.0))*0.23+atmFbm(xy*(1.0/95.0)+vec2(7.0,3.0))*0.15;}
+// Wet film and puddles on a world surface (p, geometric normal ng). Changes base colour, roughness and shading normal in place and
+// returns (wet, puddle). Off when the weather is off; the dry path is untouched.
+vec2 atmWetSurface(vec3 p,vec3 ng,float metal,inout vec3 base,inout float rough,inout vec3 n){
+ if(uAtmWet.x<=0.0&&uAtmWet.y<=0.0)return vec2(0.0);float open=atmOpenSky(p,ng);if(open<=0.002)return vec2(0.0);
+ float up=clamp(ng.z,0.0,1.0);float flatness=smoothstep(0.955,0.99,ng.z);
+ float puddle=0.0,damp=0.0;
+ if(uAtmWet.y>0.0&&flatness>0.0){float k=atmPuddleNoise(p.xy);float thr=mix(0.86,0.54,uAtmWet.y);puddle=smoothstep(thr,thr+0.035,k)*flatness*smoothstep(0.35,0.75,open);damp=smoothstep(thr-0.10,thr,k)*flatness*open;}
+ float wet=max(uAtmWet.x*open*mix(0.6,1.0,up),damp*0.85);
+ base*=mix(vec3(1.0),vec3(0.865,0.910,0.963),wet*(1.0-metal));rough=mix(rough,rough*0.565,wet);
+ base=mix(base,mix(base*0.55,vec3(0.0153,0.0221,0.0290),0.55),puddle);rough=mix(rough,0.04,puddle);
+ vec2 s=atmRipples(p.xy)*(puddle+0.2*wet*flatness);vec3 water=normalize(vec3(-s,1.0));n=normalize(mix(n,water,puddle));if(puddle<1.0&&wet>0.0&&flatness>0.0)n=normalize(n+vec3(-s*0.2*wet,0.0));
+ return vec2(wet,puddle);}
+// Night: the share of the bake's remaining light that the map lamps explain (an unshadowed lamp irradiance grid, bounded by the bake).
+vec3 atmLampShare(vec3 p,vec3 rest){
+ if(uAtmLampsOn==0)return vec3(0.0);vec3 uvw=(p-uAtmLampMin)/uAtmLampSize;if(any(lessThan(uvw,vec3(0.0)))||any(greaterThan(uvw,vec3(1.0))))return vec3(0.0);
+ const vec3 Y=vec3(0.2126,0.7152,0.0722);float rl=dot(rest,Y);if(rl<=1e-6)return vec3(0.0);float ll=dot(textureLod(uAtmLamps,uvw,0.0).rgb,Y);return rest*(min(rl,ll)/rl);}
+""";
+ // ---------------------------------------------------------------- per-program uniforms
+ readonly Dictionary<(int,string),int> atmLocs=[];
+ int AtmLoc(int p,string n){if(atmLocs.TryGetValue((p,n),out var l))return l;return atmLocs[(p,n)]=GL.GetUniformLocation(p,n);}
+ internal AtmosphereFrame LastAtmosphere {get;private set;}=AtmosphereFrame.Off;
+ // Sets the shared uniforms on `p` (must be current) and binds the cover map (unit 15) and lamp grid (unit 16).
+ void SetAtmosphereUniforms(int p,AtmosphereFrame a,double pixelAngle,bool wetSurfaces)
+ {
+  void V4(string n,float x,float y,float z,float w){var l=AtmLoc(p,n);if(l>=0)GL.Uniform4(l,x,y,z,w);}void V3(string n,double x,double y,double z){var l=AtmLoc(p,n);if(l>=0)GL.Uniform3(l,(float)x,(float)y,(float)z);}void I(string n,int v){var l=AtmLoc(p,n);if(l>=0)GL.Uniform1(l,v);}
+  V4("uAtmCloud",a.Coverage,a.CloudBaseCm,a.Softness,a.CloudShadow);V4("uAtmMotion",a.CloudOffsetX,a.CloudOffsetY,a.RainDark,a.TimeS);V4("uAtmSky",a.Sky?1:0,a.Night,a.Stars,a.MoonCos);
+  V3("uAtmLight",a.LightToward.X,a.LightToward.Y,a.LightToward.Z);V3("uAtmLightColor",a.LightColour.R,a.LightColour.G,a.LightColour.B);V4("uAtmFlash",(float)a.FlashToward.X,(float)a.FlashToward.Y,(float)a.FlashToward.Z,a.Flash);
+  V4("uAtmWet",a.Wetness,a.Puddles,a.Ripples,a.Rain);V4("uAtmFall",a.RainFallX,a.RainFallY,a.RainFallZ,a.Splashes);V4("uAtmView",(float)pixelAngle,0,0,0);
+  var cover=a.Wet||a.RainOn?coverTexture:0;GL.ActiveTexture(TextureUnit.Texture15);GL.BindTexture(TextureTarget.Texture2D,cover);GL.ActiveTexture(TextureUnit.Texture16);GL.BindTexture(TextureTarget.Texture3D,a.Night>0?lampGridTexture:0);GL.ActiveTexture(TextureUnit.Texture0);
+  I("uAtmCover",15);I("uAtmLamps",16);I("uAtmCoverOn",cover!=0?1:0);V4("uAtmCoverRect",(float)coverMin.X,(float)coverMin.Y,(float)(2*CoverHalfCm),(float)(2*CoverHalfCm));{var l=AtmLoc(p,"uAtmCoverZ");if(l>=0)GL.Uniform2(l,(float)coverCenterZ,(float)CoverDepthCm);}
+  I("uAtmLampsOn",a.Night>0&&lampGridTexture!=0?1:0);V3("uAtmLampMin",lampGridMin.X,lampGridMin.Y,lampGridMin.Z);V3("uAtmLampSize",lampGridSize.X,lampGridSize.Y,lampGridSize.Z);I("uAtmWetOn",wetSurfaces&&a.Wet?1:0);
+ }
+ // The world program's switches for one Draw: world surfaces get the wet film; players, agents, effects and the viewmodel never do.
+ void SetWorldWet(bool on){var l=AtmLoc(program,"uAtmWetOn");if(l>=0)GL.Uniform1(l,on&&LastAtmosphere.Active?1:0);}
+ // The first-person weapon is drawn in its own camera space: no world film or flash there, and no cloud shadow evaluated at local positions
+ // (its custom light takes the cloud shadow at the camera instead).
+ void ViewmodelAtmosphere(){var a=LastAtmosphere;GL.Uniform4(AtmLoc(program,"uAtmCloud"),a.Coverage,a.CloudBaseCm,a.Softness,0f);GL.Uniform1(AtmLoc(program,"uAtmWetOn"),0);}
+ // ---------------------------------------------------------------- top-down cover map
+ // Depth of the static world seen from straight above, in a 160 m square around the camera snapped to 20 m (re-rendered only when the
+ // snapped centre moves: the world is static, so a frame's cover depends only on its camera cell). Depth -> world z in atmCoverHeight.
+ public const int CoverSize=2048;public const double CoverHalfCm=8000,CoverDepthCm=20000;
+ int coverTexture,coverFramebuffer;Point3D coverMin;double coverCenterZ;(long,long,long)? coverKey;
+ internal int CoverRenders {get;private set;}
+ void EnsureCoverMap(CameraPose camera)
+ {
+  var key=((long)Math.Round(camera.X/2000),(long)Math.Round(camera.Y/2000),(long)Math.Round(camera.Z/2000));if(coverKey==key&&coverTexture!=0)return;
+  GL.GetInteger(GetPName.FramebufferBinding,out var prior);var viewport=new int[4];GL.GetInteger(GetPName.Viewport,viewport);
+  if(coverTexture==0)
+  {
+   coverTexture=GL.GenTexture();GL.BindTexture(TextureTarget.Texture2D,coverTexture);GL.TexImage2D(TextureTarget.Texture2D,0,PixelInternalFormat.DepthComponent32f,CoverSize,CoverSize,0,GlPixelFormat.DepthComponent,PixelType.Float,IntPtr.Zero);
+   GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMinFilter,(int)TextureMinFilter.Linear);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMagFilter,(int)TextureMagFilter.Linear);
+   GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapS,(int)TextureWrapMode.ClampToEdge);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapT,(int)TextureWrapMode.ClampToEdge);
+   coverFramebuffer=GL.GenFramebuffer();GL.BindFramebuffer(FramebufferTarget.Framebuffer,coverFramebuffer);GL.FramebufferTexture2D(FramebufferTarget.Framebuffer,FramebufferAttachment.DepthAttachment,TextureTarget.Texture2D,coverTexture,0);GL.DrawBuffer(DrawBufferMode.None);GL.ReadBuffer(ReadBufferMode.None);
+   var status=GL.CheckFramebufferStatus(FramebufferTarget.Framebuffer);if(status!=FramebufferErrorCode.FramebufferComplete)throw new InvalidOperationException("Cover map framebuffer incomplete: "+status);
+  }
+  var center=new Point3D(key.Item1*2000d,key.Item2*2000d,key.Item3*2000d);coverMin=new(center.X-CoverHalfCm,center.Y-CoverHalfCm,0);coverCenterZ=center.Z;
+  // Looking down: right = +X, up = +Y so texture u follows world X and v world Y; depth grows downward (forward = -Z).
+  var r=new Vector3D(1,0,0);var u=new Vector3D(0,1,0);var f=new Vector3D(0,0,-1);var alphaOn=Environment.GetEnvironmentVariable("MVM_SOURCE_ALPHA_OFF")!="1";
+  GL.BindFramebuffer(FramebufferTarget.Framebuffer,coverFramebuffer);GL.Viewport(0,0,CoverSize,CoverSize);GL.ClearDepth(1);GL.Clear(ClearBufferMask.DepthBufferBit);
+  GL.Enable(EnableCap.DepthTest);GL.DepthFunc(DepthFunction.Lequal);GL.DepthMask(true);GL.Disable(EnableCap.CullFace);
+  var planes=new[]{new ClipPlane(r,center,CoverHalfCm),new ClipPlane(-r,center,CoverHalfCm),new ClipPlane(u,center,CoverHalfCm),new ClipPlane(-u,center,CoverHalfCm),new ClipPlane(f,center,CoverDepthCm),new ClipPlane(-f,center,CoverDepthCm)};
+  void Ortho(int prog,int c,int rl,int ul,int fl,int hl,int dl,int al){GL.UseProgram(prog);GL.Uniform3(c,(float)center.X,(float)center.Y,(float)center.Z);GL.Uniform3(rl,1f,0f,0f);GL.Uniform3(ul,0f,1f,0f);GL.Uniform3(fl,0f,0f,-1f);GL.Uniform1(hl,(float)CoverHalfCm);GL.Uniform1(dl,(float)CoverDepthCm);GL.Uniform1(al,0);}
+  Ortho(shadowFastProgram,sfCenterLoc,sfRLoc,sfULoc,sfFLoc,sfHalfLoc,sfDepthLoc,sfActorEnabledLoc);var slow=new List<GpuMesh>();
+  foreach(var item in items)
+  {
+   var mesh=item.Mesh;if(mesh.Material.Blend&&!mesh.Material.SourceTranslucent||mesh.Material.Emissive||mesh.Material.NativeParticle)continue;
+   var any=false;for(var k=item.First;k<item.First+item.Count&&!any;k++)any=Visible(world[k],planes);if(!any)continue;
+   if(mesh.Material.OpaqueAlpha&&mesh.Material.A>=1f&&!(alphaOn&&mesh.Material.AlphaTexture!=0)){GL.BindVertexArray(mesh.VertexArray);GL.DrawElements(PrimitiveType.Triangles,mesh.Indices,DrawElementsType.UnsignedInt,0);}else slow.Add(mesh);
+  }
+  Ortho(shadowProgram,shCenterLoc,shRLoc,shULoc,shFLoc,shHalfLoc,shDepthLoc,shActorEnabledLoc);GL.ActiveTexture(TextureUnit.Texture0);
+  foreach(var mesh in slow){var cut=alphaOn&&mesh.Material.AlphaTexture!=0&&!mesh.Material.SourceTranslucent;GL.Uniform1(shClipLoc,cut?mesh.Material.Clip:.01f);GL.Uniform1(shFlipVLoc,mesh.Material.FlipV?1:0);GL.Uniform1(shAlphaLoc,mesh.Material.SourceTranslucent?1f:mesh.Material.A);GL.BindTexture(TextureTarget.Texture2D,cut?mesh.Material.AlphaTexture:mesh.Material.Texture);GL.BindVertexArray(mesh.VertexArray);GL.DrawElements(PrimitiveType.Triangles,mesh.Indices,DrawElementsType.UnsignedInt,0);}
+  GL.BindVertexArray(0);GL.BindFramebuffer(FramebufferTarget.Framebuffer,prior);GL.Viewport(viewport[0],viewport[1],viewport[2],viewport[3]);GL.UseProgram(program);ResetDrawState();coverKey=key;CoverRenders++;
+ }
+ // Checks: the cover height at a world point (CPU readback of one texel), NaN outside the map.
+ internal double CoverHeightForChecks(double x,double y)
+ {
+  if(coverTexture==0)return double.NaN;var u=(x-coverMin.X)/(2*CoverHalfCm);var v=(y-coverMin.Y)/(2*CoverHalfCm);if(u<=0||v<=0||u>=1||v>=1)return double.NaN;
+  var px=new float[1];GL.GetTextureSubImage(coverTexture,0,(int)(u*CoverSize),(int)(v*CoverSize),0,1,1,1,GlPixelFormat.DepthComponent,PixelType.Float,4,px);return px[0]>=1f?double.NegativeInfinity:coverCenterZ+(.5-px[0])*2*CoverDepthCm;
+ }
+ // ---------------------------------------------------------------- night: lamp irradiance grid
+ // Unshadowed irradiance of the map lamps (the same recovered lights the path tracer samples, same attenuation and cone) on a 1 m grid,
+ // in lightmap units (irradiance / pi, cosine averaged at 0.5), each lamp's reach capped at 30 m. At night it bounds how much of a
+ // surface's baked light the lamps explain.
+ int lampGridTexture;bool lampGridFailed;Point3D lampGridMin;Vector3D lampGridSize;internal int LampGridLamps {get;private set;}
+ const double LampGridCellCm=200,LampGridReachCm=3000;
+ void EnsureLampGrid()
+ {
+  if(lampGridTexture!=0||lampGridFailed)return;float[] data;try{data=LoadMapLamps();}catch(Exception){lampGridFailed=true;return;}
+  var count=data.Length/28;if(count==0){lampGridFailed=true;return;}
+  double x0=double.MaxValue,y0=double.MaxValue,z0=double.MaxValue,x1=double.MinValue,y1=double.MinValue,z1=double.MinValue;
+  for(var i=0;i<count;i++){var b=i*28;double r=Math.Min(data[b+17],LampGridReachCm);x0=Math.Min(x0,data[b+1]-r);y0=Math.Min(y0,data[b+2]-r);z0=Math.Min(z0,data[b+3]-r);x1=Math.Max(x1,data[b+1]+r);y1=Math.Max(y1,data[b+2]+r);z1=Math.Max(z1,data[b+3]+r);}
+  var nx=Math.Clamp((int)Math.Ceiling((x1-x0)/LampGridCellCm),1,512);var ny=Math.Clamp((int)Math.Ceiling((y1-y0)/LampGridCellCm),1,512);var nz=Math.Clamp((int)Math.Ceiling((z1-z0)/LampGridCellCm),1,256);
+  var cx=(x1-x0)/nx;var cy=(y1-y0)/ny;var cz=(z1-z0)/nz;var grid=new float[nx*ny*nz*3];
+  for(var i=0;i<count;i++)
+  {
+   var b=i*28;var type=data[b];var p=new Vector3D(data[b+1],data[b+2],data[b+3]);var fw=new Vector3D(data[b+4],data[b+5],data[b+6]);var bright=data[b+13];var col=(data[b+14],data[b+15],data[b+16]);
+   double R=data[b+17],ci=data[b+21],co=data[b+22];var invSq=data[b+23]>.5;double fexp=data[b+24];if(R<=0||bright<=0)continue;var reach=Math.Min(R,LampGridReachCm);
+   int ax=Math.Max(0,(int)((p.X-reach-x0)/cx)),bx=Math.Min(nx-1,(int)((p.X+reach-x0)/cx)),ay=Math.Max(0,(int)((p.Y-reach-y0)/cy)),by=Math.Min(ny-1,(int)((p.Y+reach-y0)/cy)),az=Math.Max(0,(int)((p.Z-reach-z0)/cz)),bz=Math.Min(nz-1,(int)((p.Z+reach-z0)/cz));
+   for(var z=az;z<=bz;z++)for(var y=ay;y<=by;y++)for(var x=ax;x<=bx;x++)
+   {
+    var q=new Vector3D(x0+(x+.5)*cx,y0+(y+.5)*cy,z0+(z+.5)*cz);var dv=p-q;var d2=dv.LengthSquared;if(d2>=R*R)continue;
+    double att;if(invSq){var r2=d2/(R*R);var win=Math.Clamp(1-r2*r2,0,1);att=win*win/(d2+1);}else att=Math.Pow(1-Math.Clamp(d2/(R*R),0,1),fexp);
+    var ld=dv;ld.Normalize();if(type==1){var k=Math.Clamp((Vector3D.DotProduct(-ld,fw)-co)/Math.Max(ci-co,1e-4),0,1);att*=k*k;}else if(type==2)att*=Math.Max(Vector3D.DotProduct(-ld,fw),0);
+    var e=att*bright*.5/Math.PI;var o=((z*ny+y)*nx+x)*3;grid[o]+=(float)(e*col.Item1);grid[o+1]+=(float)(e*col.Item2);grid[o+2]+=(float)(e*col.Item3);
+   }
+  }
+  lampGridTexture=GL.GenTexture();GL.BindTexture(TextureTarget.Texture3D,lampGridTexture);GL.TexImage3D(TextureTarget.Texture3D,0,PixelInternalFormat.Rgb16f,nx,ny,nz,0,GlPixelFormat.Rgb,PixelType.Float,grid);
+  GL.TexParameter(TextureTarget.Texture3D,TextureParameterName.TextureMinFilter,(int)TextureMinFilter.Linear);GL.TexParameter(TextureTarget.Texture3D,TextureParameterName.TextureMagFilter,(int)TextureMagFilter.Linear);
+  foreach(var w in new[]{TextureParameterName.TextureWrapS,TextureParameterName.TextureWrapT,TextureParameterName.TextureWrapR})GL.TexParameter(TextureTarget.Texture3D,w,(int)TextureWrapMode.ClampToEdge);
+  GL.BindTexture(TextureTarget.Texture3D,0);lampGridMin=new(x0,y0,z0);lampGridSize=new(x1-x0,y1-y0,z1-z0);LampGridLamps=count;
+ }
+ // ---------------------------------------------------------------- per-frame setup for the raster world
+ // Called by Draw after the frame's lighting switches are known. Returns the frame's atmosphere (Off when nothing is on).
+ AtmosphereFrame PrepareAtmosphere(ReplayFrame frame,CompositionSettings environment,bool lit,int width)
+ {
+  var a=lit&&sourceLight is not null&&Environment.GetEnvironmentVariable("MVM_ATMOSPHERE_OFF")!="1"?AtmosphereModel.Frame(environment,frame.TimeMs,sourceLight.SunDirectionNative,realmLightingForFrame):AtmosphereFrame.Off;
+  LastAtmosphere=a;if(!a.Active){if(atmosphereUsed){GL.UseProgram(program);SetAtmosphereUniforms(program,AtmosphereFrame.Off,0,false);}return a;}
+  atmosphereUsed=true;if(a.Wet||a.RainOn)EnsureCoverMap(frame.Camera);if(a.Night>0)EnsureLampGrid();
+  GL.UseProgram(program);SetAtmosphereUniforms(program,a,2*Math.Tan(frame.Camera.Fov*Math.PI/360)/Math.Max(1,width),false);
+  var sunLm=SunLmForAtmosphere(environment);GL.Uniform3(AtmLoc(program,"uAtmSunLm"),sunLm.R,sunLm.G,sunLm.B);GL.Uniform1(AtmLoc(program,"uAtmNight"),a.Night);
+  return a;
+ }
+ bool atmosphereUsed;
+ // The direct light in lightmap units (irradiance / pi), as the relight adds it: wet surfaces take its specular highlight.
+ (float R,float G,float B) SunLmForAtmosphere(CompositionSettings environment)
+ {
+  if(sourceLight is null)return (0,0,0);var t=LoadTraceSettings();var tint=EnvironmentSunTint(environment);var k=t.SunIntensity/Math.PI*(environment.CustomLighting?environment.SunIntensity:1);
+  return ((float)(k*t.SunColor.R*tint.R),(float)(k*t.SunColor.G*tint.G),(float)(k*t.SunColor.B*tint.B));
+ }
+}

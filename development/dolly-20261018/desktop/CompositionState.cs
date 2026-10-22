@@ -13,9 +13,9 @@ static class CompositionState
  {
   settings.Validate();var node=original is {ValueKind:JsonValueKind.Object} prior?JsonNode.Parse(prior.GetRawText())!.AsObject():new JsonObject();
   foreach(var name in node.Select(p=>p.Key).Where(k=>Names.Contains(k,StringComparer.OrdinalIgnoreCase)).ToArray())node.Remove(name);
-  // Look-tool fields left at their defaults are not written, so a project that does not use them saves exactly as before.
+  // Look-tool and atmosphere fields left at their defaults are not written, so a project that does not use them saves exactly as before.
   var values=JsonSerializer.SerializeToNode(settings)!.AsObject();var defaults=JsonSerializer.SerializeToNode(new CompositionSettings())!.AsObject();
-  foreach(var p in values)if(Names.Contains(p.Key)&&!(CompositionSettings.LookToolFields.Contains(p.Key)&&JsonNode.DeepEquals(p.Value,defaults[p.Key])))node[p.Key]=p.Value?.DeepClone();
+  foreach(var p in values)if(Names.Contains(p.Key)&&!(CompositionSettings.OptionalFields.Contains(p.Key)&&JsonNode.DeepEquals(p.Value,defaults[p.Key])))node[p.Key]=p.Value?.DeepClone();
   return JsonSerializer.SerializeToElement(node);
  }
 }
