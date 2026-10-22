@@ -24,7 +24,16 @@ static class RenderSettings
  public static void RestoreComposition(CompositionSettings? settings)=>Composition=settings is null?new():settings with{};
  public static int Rate {get;set;}
  public static string? CustomFrameRate {get;set;}
- public static bool Video {get;set;}=true;
+ // Delivery: clip format (movies or sequences), still format, video levels, alpha and camera data. Video is the legacy movie/PNG switch:
+ // setting it only changes the format when the current one is of the other kind (true → H.264, false → 8-bit PNG).
+ public static ExportFormat Format {get;set;}=ExportFormat.H264;
+ public static ExportFormat StillFormat {get;set;}=ExportFormat.Png8;
+ public static VideoRange Range {get;set;}=VideoRange.Limited;
+ public static bool TransparentSky {get;set;}
+ public static bool CameraData {get;set;}
+ public static bool Video {get=>ExportFormats.Of(Format).Movie;set{if(value!=Video)Format=value?ExportFormat.H264:ExportFormat.Png8;}}
+ // Alpha is real only where the renderer has coverage: the path tracer's sky fraction, in formats that store alpha.
+ public static bool TransparentFor(ExportFormat format)=>TransparentSky&&PathTraced&&ExportFormats.Of(format).Alpha;
  public static VideoFrameRate FrameRate=>VideoFrameRate.Parse(CustomFrameRate??Fps.ToString(System.Globalization.CultureInfo.InvariantCulture));
  public static bool OpenFolderWhenDone {get;set;}=!NativePlacement.Offscreen;
  public static readonly string DefaultOutputFolder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"VALORANT Movie Maker","Renders");

@@ -40,6 +40,7 @@ sealed class GpuReplayViewport : Grid
  readonly Stopwatch drawClock=new();
  TaskCompletionSource<(byte[] Pixels,int Width,int Height)>? requestedReadback;
  TaskCompletionSource<byte[]>? requestedExport;
+ TaskCompletionSource<DeepFrame>? requestedDeep;FrameDepth deepExportDepth;int deepSupersample=1;int deepFramebuffer,deepTexture,deepDepth,deepWidth,deepHeight;FrameDepth deepFormat;
  ReplayFrame? exportFrame;CompositionSettings? exportComposition;Model3D? exportViewmodel;double exportViewmodelFov;bool exportInspection;
  bool exportIncludesFirstPersonOverlay;
  int exportWidth,exportHeight,allocatedWidth,allocatedHeight,exportFramebuffer,exportTexture,exportDepth;bool exportTextureIsRenderbuffer;
@@ -149,13 +150,15 @@ sealed class GpuReplayViewport : Grid
  }
  internal double ViewmodelFov=>viewmodelCamera.FieldOfView;
  internal Model3D? ViewmodelContent=>viewmodelVisual.Content;
- sealed class TraceJob(ReplayFrame frame,int width,int height,int samples,Action<int>? progress,CompositionSettings composition,Model3D? model,double modelFov)
- {public ReplayFrame Frame=>frame;public CompositionSettings Composition=>composition;public Model3D? Model=>model;public double ModelFov=>modelFov;public int Width=>width;public int Height=>height;public int Samples=>samples;public Action<int>? Progress=>progress;public bool Started;public TaskCompletionSource<byte[]> Result {get;}=new(TaskCreationOptions.RunContinuationsAsynchronously);}
+ sealed class TraceJob(ReplayFrame frame,int width,int height,int samples,Action<int>? progress,CompositionSettings composition,Model3D? model,double modelFov,FrameDepth depth=FrameDepth.Display8,bool transparentSky=false)
+ {public FrameDepth Depth=>depth;public bool TransparentSky=>transparentSky;public TaskCompletionSource<DeepFrame>? DeepResult {get;}=depth==FrameDepth.Display8?null:new(TaskCreationOptions.RunContinuationsAsynchronously);
+  public void Cancel(){Result.TrySetCanceled();DeepResult?.TrySetCanceled();}public void Error(Exception error){Result.TrySetException(error);DeepResult?.TrySetException(error);}
+  public ReplayFrame Frame=>frame;public CompositionSettings Composition=>composition;public Model3D? Model=>model;public double ModelFov=>modelFov;public int Width=>width;public int Height=>height;public int Samples=>samples;public Action<int>? Progress=>progress;public bool Started;public TaskCompletionSource<byte[]> Result {get;}=new(TaskCreationOptions.RunContinuationsAsynchronously);}
  TraceJob? traceJob;
  internal bool TraceBusy=>traceJob is not null;
  internal int TraceTriangles=>renderer.TraceTriangles;internal int TraceBvhNodes=>renderer.TraceBvhNodes;internal double TraceBuildMs=>renderer.TraceBuildMs;
  // Offline path-traced frame (BGRA, top-down) of the world at this replay frame. World only: no viewmodel or actor yet.
- internal void CancelTrace(){if(traceJob is { } job){traceJob=null;job.Result.TrySetCanceled();}}
+ internal void CancelTrace(){if(traceJob is { } job){traceJob=null;job.Cancel();}}
  // Rendered shading: a progressive trace of one still frame for the live viewport. It yields to any export/preview TraceJob.
  sealed class ViewportTraceState(ReplayFrame frame,CompositionSettings composition,int width,int height,int samples,Model3D? model,double modelFov)
  {public ReplayFrame Frame=>frame;public CompositionSettings Composition=>composition;public int Width=>width;public int Height=>height;public int Samples=>samples;public Model3D? Model=>model;public double ModelFov=>modelFov;public bool Started,Done,HasImage;public int Shown;public readonly Stopwatch Clock=new();public double LastShownMs=-1e9;}
@@ -178,7 +181,39 @@ sealed class GpuReplayViewport : Grid
   if(stopped||failed)throw new InvalidOperationException("Path tracing requires a live GPU preview.");
   if(width is <16 or >3840||height is <16 or >2160||samples is <1 or >65536)throw new ArgumentOutOfRangeException(nameof(width),"Unsupported path trace settings.");
   if(traceJob is not null)throw new InvalidOperationException("A path-traced frame is already pending.");
-  StopViewportTrace();SetReplayFrame(frame);if(failed)throw new InvalidOperationException("GPU replay pose sampling failed before tracing.");var settings=(composition??RenderSettings.Composition) with{};settings.Validate();var model=(viewmodel??!authoredCamera)&&Environment.GetEnvironmentVariable("MVM_RENDER_NO_VIEWMODEL")!="1"?viewmodelVisual.Content:null;var job=new TraceJob(frame,width,height,samples,progress,settings,model,viewmodelCamera.FieldOfView);traceJob=job;Invalidate();return job.Result.Task;
+  return StartTraceJob(frame,width,height,samples,progress,viewmodel,composition,FrameDepth.Display8,false).Result.Task;
+ }
+ TraceJob StartTraceJob(ReplayFrame frame,int width,int height,int samples,Action<int>? progress,bool? viewmodel,CompositionSettings? composition,FrameDepth depth,bool transparentSky)
+ {
+  StopViewportTrace();SetReplayFrame(frame);if(failed)throw new InvalidOperationException("GPU replay pose sampling failed before tracing.");var settings=(composition??RenderSettings.Composition) with{};settings.Validate();var model=(viewmodel??!authoredCamera)&&Environment.GetEnvironmentVariable("MVM_RENDER_NO_VIEWMODEL")!="1"?viewmodelVisual.Content:null;var job=new TraceJob(frame,width,height,samples,progress,settings,model,viewmodelCamera.FieldOfView,depth,transparentSky);traceJob=job;Invalidate();return job;
+ }
+ // Deep export frame (16-bit display or scene-linear HDR) through the same raster or path-traced export path as the 8-bit frames.
+ // transparentSky applies to path tracing only (sky coverage alpha); raster deep frames are opaque.
+ internal async Task<DeepFrame> CaptureDeepFrameAsync(ReplayFrame frame,int width,int height,FrameDepth depth,CancellationToken cancellation,bool? includeFirstPersonOverlay=null,Action<int>? sampleProgress=null,CompositionSettings? composition=null,bool transparentSky=false)
+ {
+  if(depth==FrameDepth.Display8)throw new ArgumentOutOfRangeException(nameof(depth),"8-bit frames use CaptureExportFrameAsync.");
+  if(!profileGpuViewmodel||stopped||failed)throw new InvalidOperationException("GPU export requires a live GPU preview with MVM_PROFILE_GPU_VIEWMODEL=1.");
+  if(width is <16 or >4096||height is <16 or >2160)throw new ArgumentOutOfRangeException(nameof(width),"Unsupported export dimensions.");
+  cancellation.ThrowIfCancellationRequested();
+  if(PathTraceExports)
+  {
+   if(width>3840||ExportSamples is <1 or >65536)throw new ArgumentOutOfRangeException(nameof(width),"Unsupported path trace settings.");if(traceJob is not null)throw new InvalidOperationException("A path-traced frame is already pending.");
+   var job=StartTraceJob(frame,width,height,ExportSamples,sampleProgress,includeFirstPersonOverlay??!authoredCamera,composition,depth,transparentSky);
+   try{return await job.DeepResult!.Task.WaitAsync(cancellation);}catch(OperationCanceledException){if(ReferenceEquals(traceJob,job))CancelTrace();throw;}
+  }
+  if(requestedExport is not null||requestedDeep is not null)throw new InvalidOperationException("A GPU export frame is already pending.");
+  SetReplayFrame(frame);if(failed)throw new InvalidOperationException("GPU replay pose sampling failed.");
+  var request=new TaskCompletionSource<DeepFrame>(TaskCreationOptions.RunContinuationsAsynchronously);var ss=ExportSupersample;
+  exportWidth=width*ss;exportHeight=height*ss;exportFrame=frame;exportComposition=(composition??RenderSettings.Composition) with{};exportComposition.Validate();exportViewmodel=viewmodelVisual.Content;exportViewmodelFov=viewmodelCamera.FieldOfView;
+  exportInspection=false;exportIncludesFirstPersonOverlay=includeFirstPersonOverlay??!authoredCamera;deepExportDepth=depth;deepSupersample=ss;requestedDeep=request;Invalidate();
+  try
+  {
+   // The render callback already box-reduced the supersampled frame during readback.
+   var f=await request.Task.WaitAsync(cancellation);
+   if(f.Rgba16 is { } d){for(var i=3;i<d.Length;i+=4)d[i]=65535;return DeepFrame.Display(d,width,height);}
+   var l=f.Linear!;for(var i=3;i<l.Length;i+=4)l[i]=1;return DeepFrame.SceneLinear(l,width,height);
+  }
+  catch{if(ReferenceEquals(requestedDeep,request))requestedDeep=null;throw;}
  }
  internal async Task<byte[]> CaptureExportFrameAsync(ReplayFrame frame,int width,int height,CancellationToken cancellation,bool? includeFirstPersonOverlay=null,Action<int>? sampleProgress=null,CompositionSettings? composition=null)
  {
@@ -207,7 +242,7 @@ sealed class GpuReplayViewport : Grid
  async Task<byte[]> CaptureRasterFrameAsync(ReplayFrame frame,int width,int height,CancellationToken cancellation,bool? includeFirstPersonOverlay,CompositionSettings? composition)
  {
   if(stopped||failed||!profileGpuViewmodel)throw new InvalidOperationException("A raster preview requires a live GPU viewport.");
-  if(requestedExport is not null)throw new InvalidOperationException("A GPU export frame is already pending.");
+  if(requestedExport is not null||requestedDeep is not null)throw new InvalidOperationException("A GPU export frame is already pending.");
   cancellation.ThrowIfCancellationRequested();
   SetReplayFrame(frame);
   if(failed)throw new InvalidOperationException("GPU replay pose sampling failed.");
@@ -259,6 +294,20 @@ sealed class GpuReplayViewport : Grid
   GL.DrawBuffer(DrawBufferMode.ColorAttachment0);
   if(GL.CheckFramebufferStatus(FramebufferTarget.Framebuffer)!=FramebufferErrorCode.FramebufferComplete)throw new InvalidOperationException("Offscreen GL framebuffer is incomplete.");
   allocatedWidth=width;allocatedHeight=height;
+ }
+ // Deep raster target: RGBA16 (16-bit display) or RGBA16F (scene-linear), single-sample, with its own depth buffer.
+ void EnsureDeepFramebuffer(int width,int height,FrameDepth depth)
+ {
+  if(deepFramebuffer!=0&&deepWidth==width&&deepHeight==height&&deepFormat==depth)return;
+  if(deepFramebuffer!=0){GL.DeleteFramebuffer(deepFramebuffer);GL.DeleteRenderbuffer(deepDepth);GL.DeleteTexture(deepTexture);}
+  var linear=depth==FrameDepth.SceneLinear;deepTexture=GL.GenTexture();GL.BindTexture(TextureTarget.Texture2D,deepTexture);
+  GL.TexImage2D(TextureTarget.Texture2D,0,linear?PixelInternalFormat.Rgba16f:PixelInternalFormat.Rgba16,width,height,0,OpenTK.Graphics.OpenGL4.PixelFormat.Rgba,linear?PixelType.Float:PixelType.UnsignedShort,IntPtr.Zero);
+  GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMinFilter,(int)TextureMinFilter.Nearest);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMagFilter,(int)TextureMagFilter.Nearest);
+  deepDepth=GL.GenRenderbuffer();GL.BindRenderbuffer(RenderbufferTarget.Renderbuffer,deepDepth);GL.RenderbufferStorage(RenderbufferTarget.Renderbuffer,RenderbufferStorage.DepthComponent24,width,height);
+  deepFramebuffer=GL.GenFramebuffer();GL.BindFramebuffer(FramebufferTarget.Framebuffer,deepFramebuffer);GL.FramebufferTexture2D(FramebufferTarget.Framebuffer,FramebufferAttachment.ColorAttachment0,TextureTarget.Texture2D,deepTexture,0);
+  GL.FramebufferRenderbuffer(FramebufferTarget.Framebuffer,FramebufferAttachment.DepthAttachment,RenderbufferTarget.Renderbuffer,deepDepth);GL.DrawBuffer(DrawBufferMode.ColorAttachment0);
+  if(GL.CheckFramebufferStatus(FramebufferTarget.Framebuffer)!=FramebufferErrorCode.FramebufferComplete)throw new InvalidOperationException("Deep offscreen GL framebuffer is incomplete.");
+  deepWidth=width;deepHeight=height;deepFormat=depth;
  }
  void DeleteExportFramebuffer()
  {
@@ -336,7 +385,7 @@ sealed class GpuReplayViewport : Grid
    // the entire map, players and shaders before every path-tracing sample batch.
    // A readback (thumbnail, screenshot) captures what the viewport shows, including the traced image.
    var tracedView=traceJob is null&&DisplayMode==ViewportDisplayMode.Rendered&&viewportTrace is {HasImage:true}&&!presentationProbe;
-   var drawLive=(traceJob is null||requestedReadback is not null||requestedExport is not null||presentationProbe)&&!tracedView;
+   var drawLive=(traceJob is null||requestedReadback is not null||requestedExport is not null||requestedDeep is not null||presentationProbe)&&!tracedView;
    if(tracedView){GL.Viewport(0,0,width,height);GL.ClearColor(0,0,0,1);GL.Clear(ClearBufferMask.ColorBufferBit|ClearBufferMask.DepthBufferBit);renderer.DrawTracePreview(width,height);}
    if(drawLive)
    {
@@ -375,6 +424,26 @@ sealed class GpuReplayViewport : Grid
     catch(Exception error){export.TrySetException(error);throw;}
     finally{GL.BindFramebuffer(FramebufferTarget.Framebuffer,priorFramebuffer);GL.Viewport(0,0,width,height);}
    }
+   if(requestedDeep is { } deepRequest)
+   {
+    requestedDeep=null;GL.GetInteger(GetPName.FramebufferBinding,out var priorFramebuffer);var linear=deepExportDepth==FrameDepth.SceneLinear;
+    try
+    {
+     EnsureDeepFramebuffer(exportWidth,exportHeight,deepExportDepth);GL.BindFramebuffer(FramebufferTarget.Framebuffer,deepFramebuffer);
+     var frame=exportFrame??throw new InvalidOperationException("Export frame snapshot is missing.");renderer.HdrOutput=linear;
+     renderer.Draw(frame,exportWidth,exportHeight,exportComposition);
+     renderer.DrawShotEffects(frame);renderer.DrawNativeVfx(frame);
+     if(exportIncludesFirstPersonOverlay&&frame.FirstPersonWeapon)renderer.DrawViewmodel(exportViewmodel,exportViewmodelFov,exportWidth,exportHeight,frame.Camera);
+     if(exportIncludesFirstPersonOverlay&&frame.FirstPersonWeapon)renderer.DrawPovShotEffects(frame,exportViewmodelFov,exportWidth,exportHeight,exportViewmodel);
+     if(exportIncludesFirstPersonOverlay)renderer.DrawPovNativeVfx(frame,exportWidth,exportHeight);
+     // Scene-linear frames stop before the display grade; the screen tint is blended in linear light instead.
+     if(!linear)renderer.ApplyComposition(exportWidth,exportHeight,exportComposition,deep:true);renderer.DrawScreenEffects(frame,exportWidth,exportHeight);
+     GL.ReadBuffer(ReadBufferMode.ColorAttachment0);
+     var ss=deepSupersample;int ow=exportWidth/ss,oh=exportHeight/ss;deepRequest.TrySetResult(linear?DeepFrame.SceneLinear(renderer.ReadbackRgbaFloat(ow,oh,ss),ow,oh):DeepFrame.Display(renderer.ReadbackRgba16(ow,oh,ss),ow,oh));
+    }
+    catch(Exception error){deepRequest.TrySetException(error);throw;}
+    finally{renderer.HdrOutput=false;GL.BindFramebuffer(FramebufferTarget.Framebuffer,priorFramebuffer);GL.Viewport(0,0,width,height);}
+   }
    if(traceJob is { } job)
    {
     try
@@ -383,10 +452,11 @@ sealed class GpuReplayViewport : Grid
      var budget=Stopwatch.StartNew();
      while(renderer.TraceSamplesDone<job.Samples&&!renderer.TraceConverged&&budget.ElapsedMilliseconds<30)renderer.TraceSample(job.Frame,composition:job.Composition);
      job.Progress?.Invoke(renderer.TraceSamplesDone);
-     if(renderer.TraceSamplesDone>=job.Samples||renderer.TraceConverged){traceJob=null;var finished=CompositionProcessor.ApplyBgra(renderer.ResolveTrace(job.Composition),job.Width,job.Height,job.Composition);AgentKitStates.ApplyBgra(finished,job.Width,job.Height,job.Frame);job.Result.TrySetResult(finished);Dispatcher.BeginInvoke(new Action(Invalidate),System.Windows.Threading.DispatcherPriority.Background);}
+     if((renderer.TraceSamplesDone>=job.Samples||renderer.TraceConverged)&&job.DeepResult is { } deepResult){traceJob=null;deepResult.TrySetResult(FinishDeep(job));Dispatcher.BeginInvoke(new Action(Invalidate),System.Windows.Threading.DispatcherPriority.Background);}
+     else if(renderer.TraceSamplesDone>=job.Samples||renderer.TraceConverged){traceJob=null;var finished=CompositionProcessor.ApplyBgra(renderer.ResolveTrace(job.Composition),job.Width,job.Height,job.Composition);AgentKitStates.ApplyBgra(finished,job.Width,job.Height,job.Frame);job.Result.TrySetResult(finished);Dispatcher.BeginInvoke(new Action(Invalidate),System.Windows.Threading.DispatcherPriority.Background);}
      else Dispatcher.BeginInvoke(new Action(Invalidate),System.Windows.Threading.DispatcherPriority.Background);// a nested InvalidateVisual does not schedule another callback
     }
-    catch(Exception error){traceJob=null;job.Result.TrySetException(error);}
+    catch(Exception error){traceJob=null;job.Error(error);}
    }
    if(traceJob is null&&viewportTrace is { } vt&&!vt.Done)
    {
@@ -417,13 +487,20 @@ sealed class GpuReplayViewport : Grid
   }
   catch(Exception error){Fail(error);}
  }
+ // Deep traced frames: 16-bit display frames take the same CPU grade and screen tint as the 8-bit trace; scene-linear frames none.
+ DeepFrame FinishDeep(TraceJob job)
+ {
+  var deep=renderer.ResolveTraceDeep(job.Composition,job.Depth,job.TransparentSky);
+  if(deep.Rgba16 is { } d)deep=DeepFrame.Display(DeepOverlays.Compose(d,job.Width,job.Height,job.Composition),job.Width,job.Height,deep.Transparent);
+  DeepOverlays.ScreenTint(deep,job.Frame);return deep;
+ }
  void Fail(Exception error)
  {
-  if(failed)return;failed=true;traceJob?.Result.TrySetException(error);traceJob=null;requestedExport?.TrySetException(error);requestedExport=null;requestedReadback?.TrySetException(error);requestedReadback=null;Dispatcher.BeginInvoke(()=>Failed?.Invoke(error));
+  if(failed)return;failed=true;traceJob?.Error(error);traceJob=null;requestedExport?.TrySetException(error);requestedExport=null;requestedDeep?.TrySetException(error);requestedDeep=null;requestedReadback?.TrySetException(error);requestedReadback=null;Dispatcher.BeginInvoke(()=>Failed?.Invoke(error));
  }
  internal void FailForDiagnostic()=>Fail(new InvalidOperationException("Diagnostic GPU surface failure"));
  public void Stop()
  {
-  if(stopped)return;stopped=true;traceJob?.Result.TrySetCanceled();traceJob=null;requestedExport?.TrySetCanceled();requestedExport=null;requestedReadback?.TrySetCanceled();requestedReadback=null;gl.Render-=OnRender;if(gl is IDisposable disposable)disposable.Dispose();
+  if(stopped)return;stopped=true;traceJob?.Cancel();traceJob=null;requestedExport?.TrySetCanceled();requestedExport=null;requestedDeep?.TrySetCanceled();requestedDeep=null;requestedReadback?.TrySetCanceled();requestedReadback=null;gl.Render-=OnRender;if(gl is IDisposable disposable)disposable.Dispose();
  }
 }

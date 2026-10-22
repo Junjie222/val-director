@@ -343,6 +343,16 @@ sealed partial class GpuWorldRenderer
    vec3 bgOut=uBackground+(ueTonemap(uBackgroundLinear+additive+bloom)-ueTonemap(uBackgroundLinear));
    vec3 o=f>=1.0?bgOut:mix(ueTonemap(max(vec3(0.0),(h.rgb-additive-uBackgroundLinear*f)/max(1.0-f,1e-4))+additive+bloom),bgOut,f);imageStore(uOut,px,vec4(o.b,o.g,o.r,1.0));}
   """;
+ // The 16-bit display resolve: the same tonemap/background mix stored as RGBA16 (not BGRA8). uStraight writes the straight foreground
+ // with sky coverage as alpha; over the flat background it reproduces the opaque frame (mix(fg,bg,f)).
+ static string Resolve16Source(string tonemap)
+ {
+  const string store="vec3 o=f>=1.0?bgOut:mix(ueTonemap(max(vec3(0.0),(h.rgb-additive-uBackgroundLinear*f)/max(1.0-f,1e-4))+additive+bloom),bgOut,f);imageStore(uOut,px,vec4(o.b,o.g,o.r,1.0));}";
+  const string image="layout(rgba8,binding=2) uniform writeonly image2D uOut;";
+  if(!ResolveShader.Contains(store)||!ResolveShader.Contains(image))throw new InvalidOperationException("Resolve shader markers not found.");
+  return ResolveShader.Replace("TONEMAP",tonemap).Replace(image,"layout(rgba16,binding=2) uniform writeonly image2D uOut;uniform bool uStraight;")
+   .Replace(store,"vec3 fg=ueTonemap(max(vec3(0.0),(h.rgb-additive-uBackgroundLinear*f)/max(1.0-f,1e-4))+additive+bloom);vec3 o=f>=1.0?bgOut:mix(fg,bgOut,f);imageStore(uOut,px,uStraight?(f>=1.0?vec4(bgOut,0.0):vec4(fg,1.0-f)):vec4(o,1.0));}");
+ }
  const string HdrShader="""
   #version 460
   layout(local_size_x=8,local_size_y=8) in;
@@ -385,6 +395,8 @@ sealed partial class GpuWorldRenderer
   """;
  int prepProgram,atrousProgram,hdrProgram,auxTex,aux2Tex,demodTex,demod2Tex,geomTex,hdrTex,hdrLevels;
  public double TraceFocusCm {get;private set;}public double TraceLensRadiusCm {get;private set;}
+ // The 16-bit resolve and its target exist only once a deep export needs them (8-bit traces and the Rendered viewport never do).
+ int resolve16Program,out16Tex;string? traceTonemapSource;
  int traceProgram,resolveProgram,traceNodes,traceVerts,traceTris,traceMats,traceIntersections,accumTex,accumBgTex,primaryAdditiveTex,outTex,traceW,traceH;
  bool tracePackedTriangles,traceFastBvh;long tracePackedTriangleBytes;int worldBranchCount,worldTraceRoot,traceBvhDepth;
  public int TraceTriangles {get;private set;}
@@ -447,7 +459,7 @@ sealed partial class GpuWorldRenderer
   var i0=FragmentShader.IndexOf("const mat3 SRGB_AP1",StringComparison.Ordinal);var i1=FragmentShader.IndexOf("// UE4 HQ lightmap",StringComparison.Ordinal);
   if(i0<0||i1<=i0||!ResolveShader.Contains("TONEMAP"))throw new InvalidOperationException("Tonemap source markers not found.");
   var tracePrefix=TraceCommon+(traceFastBvh?"\n#define MVM_FAST_BVH\n":"\n")+(SkyDomeLoaded?"#define MVM_SKY_DOME\n":"");
-  prepProgram=Program(PrepShader);hdrProgram=Program(HdrShader);atrousProgram=Program(AtrousShader);traceProgram=Program(tracePrefix+TraceShader);resolveProgram=Program(ResolveShader.Replace("TONEMAP",FragmentShader[i0..i1]));
+  prepProgram=Program(PrepShader);hdrProgram=Program(HdrShader);atrousProgram=Program(AtrousShader);traceProgram=Program(tracePrefix+TraceShader);resolveProgram=Program(ResolveShader.Replace("TONEMAP",FragmentShader[i0..i1]));traceTonemapSource=FragmentShader[i0..i1];
   TraceTriangles=sorted.Length/4;TraceBvhNodes=nodes.Length/8;TraceBuildMs=clock.Elapsed.TotalMilliseconds;
   var error=GL.GetError();if(error!=OpenTK.Graphics.OpenGL4.ErrorCode.NoError)throw new InvalidOperationException("Path tracer upload failed: "+error);
  }
@@ -676,9 +688,9 @@ sealed partial class GpuWorldRenderer
   InitializeTracer();
   if(accumTex==0||traceW!=width||traceH!=height)
   {
-   foreach(var t in new[]{accumTex,accumBgTex,primaryAdditiveTex,outTex,auxTex,aux2Tex,demodTex,demod2Tex,geomTex,hdrTex,sampleCountsTex,varianceTex})if(t!=0)GL.DeleteTexture(t);
+   foreach(var t in new[]{out16Tex,accumTex,accumBgTex,primaryAdditiveTex,outTex,auxTex,aux2Tex,demodTex,demod2Tex,geomTex,hdrTex,sampleCountsTex,varianceTex})if(t!=0)GL.DeleteTexture(t);
    int Make(SizedInternalFormat f){var id=GL.GenTexture();GL.BindTexture(TextureTarget.Texture2D,id);GL.TexStorage2D(TextureTarget2d.Texture2D,1,f,width,height);return id;}
-   accumTex=Make(SizedInternalFormat.Rgba32f);accumBgTex=Make(SizedInternalFormat.Rgba32f);primaryAdditiveTex=Make(SizedInternalFormat.Rgba32f);auxTex=Make(SizedInternalFormat.Rgba32f);aux2Tex=Make(SizedInternalFormat.Rgba32f);demodTex=Make(SizedInternalFormat.Rgba32f);demod2Tex=Make(SizedInternalFormat.Rgba32f);geomTex=Make(SizedInternalFormat.Rgba32f);sampleCountsTex=Make(SizedInternalFormat.R32f);varianceTex=Make(SizedInternalFormat.Rgba32f);hdrLevels=(int)Math.Floor(Math.Log2(Math.Max(width,height)))+1;hdrTex=GL.GenTexture();GL.BindTexture(TextureTarget.Texture2D,hdrTex);GL.TexStorage2D(TextureTarget2d.Texture2D,hdrLevels,SizedInternalFormat.Rgba16f,width,height);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMinFilter,(int)TextureMinFilter.LinearMipmapLinear);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMagFilter,(int)TextureMagFilter.Linear);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapS,(int)TextureWrapMode.ClampToEdge);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapT,(int)TextureWrapMode.ClampToEdge);outTex=Make(SizedInternalFormat.Rgba8);traceW=width;traceH=height;
+   out16Tex=0;accumTex=Make(SizedInternalFormat.Rgba32f);accumBgTex=Make(SizedInternalFormat.Rgba32f);primaryAdditiveTex=Make(SizedInternalFormat.Rgba32f);auxTex=Make(SizedInternalFormat.Rgba32f);aux2Tex=Make(SizedInternalFormat.Rgba32f);demodTex=Make(SizedInternalFormat.Rgba32f);demod2Tex=Make(SizedInternalFormat.Rgba32f);geomTex=Make(SizedInternalFormat.Rgba32f);sampleCountsTex=Make(SizedInternalFormat.R32f);varianceTex=Make(SizedInternalFormat.Rgba32f);hdrLevels=(int)Math.Floor(Math.Log2(Math.Max(width,height)))+1;hdrTex=GL.GenTexture();GL.BindTexture(TextureTarget.Texture2D,hdrTex);GL.TexStorage2D(TextureTarget2d.Texture2D,hdrLevels,SizedInternalFormat.Rgba16f,width,height);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMinFilter,(int)TextureMinFilter.LinearMipmapLinear);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMagFilter,(int)TextureMagFilter.Linear);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapS,(int)TextureWrapMode.ClampToEdge);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapT,(int)TextureWrapMode.ClampToEdge);outTex=Make(SizedInternalFormat.Rgba8);traceW=width;traceH=height;
   }
   var zero=new float[4];GL.ClearTexImage(accumTex,0,GlPixelFormat.Rgba,PixelType.Float,zero);GL.ClearTexImage(accumBgTex,0,GlPixelFormat.Rgba,PixelType.Float,zero);GL.ClearTexImage(primaryAdditiveTex,0,GlPixelFormat.Rgba,PixelType.Float,zero);GL.ClearTexImage(auxTex,0,GlPixelFormat.Rgba,PixelType.Float,zero);GL.ClearTexImage(aux2Tex,0,GlPixelFormat.Rgba,PixelType.Float,zero);TraceSamplesDone=0;
   GL.ClearTexImage(sampleCountsTex,0,GlPixelFormat.Red,PixelType.Float,zero);GL.ClearTexImage(varianceTex,0,GlPixelFormat.Rgba,PixelType.Float,zero);
@@ -786,7 +798,11 @@ sealed partial class GpuWorldRenderer
   GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer,previousDraw);GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,previousRead);GL.Viewport(viewport[0],viewport[1],viewport[2],viewport[3]);
  }
  public bool TraceDenoised {get;private set;}
- public byte[] ResolveTrace(CompositionSettings? composition=null)
+ public byte[] ResolveTrace(CompositionSettings? composition=null)=>(byte[])ResolveTraceCore(composition,FrameDepth.Display8,false);
+ // Deep exports: Display16 runs the same resolve into a 16-bit image (optionally straight foreground + sky coverage alpha);
+ // SceneLinear returns the half-float HDR buffer (exposure applied) before bloom, tonemapping and grading.
+ public DeepFrame ResolveTraceDeep(CompositionSettings? composition,FrameDepth depth,bool transparentSky)=>depth==FrameDepth.Display8?throw new ArgumentOutOfRangeException(nameof(depth)):(DeepFrame)ResolveTraceCore(composition,depth,transparentSky);
+ object ResolveTraceCore(CompositionSettings? composition,FrameDepth depth,bool transparentSky)
  {
   var resolveClock=Stopwatch.StartNew();
   if(traceAdaptiveSampling)ReadAdaptiveStatistics();
@@ -813,15 +829,29 @@ sealed partial class GpuWorldRenderer
   GL.BindImageTexture(0,accumTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(1,accumBgTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(3,auxTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(5,finalDemod,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(6,primaryAdditiveTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(2,hdrTex,0,false,0,TextureAccess.WriteOnly,SizedInternalFormat.Rgba16f);
   GL.DispatchCompute(gx,gy,1);GL.MemoryBarrier(MemoryBarrierFlags.ShaderImageAccessBarrierBit|MemoryBarrierFlags.TextureFetchBarrierBit);
   GL.BindTexture(TextureTarget.Texture2D,hdrTex);GL.GenerateMipmap(GenerateMipmapTarget.Texture2D);
-  GL.UseProgram(resolveProgram);int U(string n)=>GL.GetUniformLocation(resolveProgram,n);
+  if(depth==FrameDepth.SceneLinear)
+  {
+   // hdr = mix(radiance·exposure, background, f) + additive cards, alpha f = sky fraction. Opaque: as stored, alpha 1. Transparent sky:
+   // premultiplied foreground (minus the flat background share), alpha 1 − f; over the background it reproduces the opaque buffer.
+   var hdr=new float[traceW*traceH*4];GL.BindTexture(TextureTarget.Texture2D,hdrTex);GL.GetTexImage(TextureTarget.Texture2D,0,GlPixelFormat.Rgba,PixelType.Float,hdr);GL.UseProgram(program);
+   for(var i=0;i<hdr.Length;i+=4){var f=Math.Clamp(hdr[i+3],0f,1f);if(transparentSky){for(var c=0;c<3;c++)hdr[i+c]=Math.Max(0f,hdr[i+c]-bgLin[c]*f);hdr[i+3]=1-f;}else hdr[i+3]=1;}
+   traceResolveMs+=resolveClock.Elapsed.TotalMilliseconds;return DeepFrame.SceneLinear(hdr,traceW,traceH,transparentSky);
+  }
+  var deep=depth==FrameDepth.Display16;
+  if(deep&&resolve16Program==0)resolve16Program=Program(Resolve16Source(traceTonemapSource??throw new InvalidOperationException("The path tracer is not initialized.")));
+  if(deep&&out16Tex==0){out16Tex=GL.GenTexture();GL.BindTexture(TextureTarget.Texture2D,out16Tex);GL.TexStorage2D(TextureTarget2d.Texture2D,1,SizedInternalFormat.Rgba16,traceW,traceH);}
+  var resolver=deep?resolve16Program:resolveProgram;
+  GL.UseProgram(resolver);int U(string n)=>GL.GetUniformLocation(resolver,n);
   GL.Uniform1(U("uAdaptive"),traceAdaptiveSampling?1:0);GL.BindImageTexture(7,sampleCountsTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.R32f);
   // Explicit composition owns bloom once, in the common final grade. Legacy diagnostic
   // calls may still request their historical resolve bloom through the environment.
   var bloom=composition is not null?0:double.TryParse(Environment.GetEnvironmentVariable("MVM_TRACE_BLOOM"),System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var bl)?bl:0.25;
   GL.ActiveTexture(TextureUnit.Texture7);GL.BindTexture(TextureTarget.Texture2D,hdrTex);GL.ActiveTexture(TextureUnit.Texture0);GL.Uniform1(U("uHdr"),7);GL.Uniform1(U("uBloom"),(float)bloom);GL.Uniform1(U("uMaxLod"),(float)(hdrLevels-1));GL.Uniform3(U("uBackgroundLinear"),bgLin[0],bgLin[1],bgLin[2]);
   GL.Uniform2(U("uSize"),traceW,traceH);GL.Uniform3(U("uBackground"),191f/255,203f/255,208f/255);GL.Uniform1(U("uSamples"),(float)TraceSamplesDone);GL.Uniform1(U("uExposure"),LightmapExposure);
-  GL.BindImageTexture(2,outTex,0,false,0,TextureAccess.WriteOnly,SizedInternalFormat.Rgba8);
+  if(deep)GL.Uniform1(U("uStraight"),transparentSky?1:0);
+  GL.BindImageTexture(2,deep?out16Tex:outTex,0,false,0,TextureAccess.WriteOnly,deep?SizedInternalFormat.Rgba16:SizedInternalFormat.Rgba8);
   GL.DispatchCompute((traceW+7)/8,(traceH+7)/8,1);GL.MemoryBarrier(MemoryBarrierFlags.TextureUpdateBarrierBit|MemoryBarrierFlags.ShaderImageAccessBarrierBit);
+  if(deep){var d=new ushort[traceW*traceH*4];GL.BindTexture(TextureTarget.Texture2D,out16Tex);GL.GetTexImage(TextureTarget.Texture2D,0,GlPixelFormat.Rgba,PixelType.UnsignedShort,d);GL.UseProgram(program);traceResolveMs+=resolveClock.Elapsed.TotalMilliseconds;return DeepFrame.Display(d,traceW,traceH,transparentSky);}
   var pixels=new byte[traceW*traceH*4];GL.BindTexture(TextureTarget.Texture2D,outTex);GL.GetTexImage(TextureTarget.Texture2D,0,GlPixelFormat.Rgba,PixelType.UnsignedByte,pixels);GL.UseProgram(program);
   traceResolveMs+=resolveClock.Elapsed.TotalMilliseconds;
   return pixels;

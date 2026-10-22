@@ -26,6 +26,13 @@ sealed class CineRender
  [JsonRequired] public string? OutputFolder {get;set;}
  public string? FrameRate {get;set;}
  public bool Video {get;set;}=true;
+ // Optional delivery settings (written only when not the default, so older projects save byte-identically): clip format id when not
+ // H.264/8-bit PNG, still format id when not 8-bit PNG, "full" video levels, RGBA with transparent sky, camera data beside renders.
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public string? Format {get;set;}
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public string? StillFormat {get;set;}
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public string? VideoLevels {get;set;}
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public bool? TransparentSky {get;set;}
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public bool? CameraData {get;set;}
 }
 sealed class CineCrosshair{[JsonRequired] public bool Enabled {get;set;}=true;}
 sealed class CineProject
@@ -144,6 +151,9 @@ sealed class CineProjectStore(string projectsFolder,string recentFile)
    throw new InvalidDataException("Render settings are out of range.");
   if(r.OutputFolder is { } output&&(output.Length>1024||output.Any(char.IsControl)||!Path.IsPathFullyQualified(output)))throw new InvalidDataException("The render output folder must be a full local path.");
   if(r.FrameRate is not null&&!VideoFrameRate.TryParse(r.FrameRate,out _))throw new InvalidDataException("The project frame rate must be 1–240 fps.");
+  if(ExportFormats.Parse(r.Format) is { } clip&&ExportFormats.Of(clip).Movie!=r.Video)throw new InvalidDataException("The project's clip format and movie setting disagree.");
+  if(ExportFormats.Parse(r.StillFormat) is { } still&&!ExportFormats.Stills.Contains(still))throw new InvalidDataException("The project's still format must be an image format.");
+  _=ExportFormats.ParseRange(r.VideoLevels);
   project.WorkArea?.Validate(0,maxTimeMs);ViewportDisplayModes.Validate(project.ViewportMode);ReplayAudioTrack.Validate(project.Audio);
   if(project.Crosshair is null)throw new InvalidDataException("Crosshair settings are missing.");
   if(project.Composition is {ValueKind:not JsonValueKind.Object}||project.Weather is {ValueKind:not JsonValueKind.Object})throw new InvalidDataException("Reserved Composition/Weather data must be JSON objects.");
