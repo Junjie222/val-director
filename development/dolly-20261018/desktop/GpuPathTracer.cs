@@ -672,16 +672,10 @@ sealed partial class GpuWorldRenderer
  int traceLamps,traceCells,traceLampIndex;System.Numerics.Vector3 gridMin;(int X,int Y,int Z) gridDim;
  public int TraceLamps {get;private set;}
  // The recovered map lights (28 floats each), hash-checked. Shared by the tracer's lamp lists and the atmosphere night lamp grid.
- internal static float[] LoadMapLamps()
+ internal float[] LoadMapLamps()
  {
   // Recovered lamps come from the scene's map pack ("lamps" layer; built-in Pitt: 897); a map without them traces with an empty lamp grid.
-  if(mapPack?.Layer("lamps") is not { } lampLayer)
-  {
-   TraceLamps=0;gridMin=default;gridDim=(1,1,1);
-   traceLamps=GL.GenBuffer();GL.BindBuffer(BufferTarget.ShaderStorageBuffer,traceLamps);GL.BufferData(BufferTarget.ShaderStorageBuffer,28*4,new float[28],BufferUsageHint.StaticDraw);
-   traceCells=GL.GenBuffer();GL.BindBuffer(BufferTarget.ShaderStorageBuffer,traceCells);GL.BufferData(BufferTarget.ShaderStorageBuffer,2*4,new uint[2],BufferUsageHint.StaticDraw);
-   traceLampIndex=GL.GenBuffer();GL.BindBuffer(BufferTarget.ShaderStorageBuffer,traceLampIndex);GL.BufferData(BufferTarget.ShaderStorageBuffer,4,new uint[1],BufferUsageHint.StaticDraw);return;
-  }
+  if(mapPack?.Layer("lamps") is not { } lampLayer)return [];
   var path=lampLayer.Path;if(ProjectSession.Hash(path)!=lampLayer.Sha256)throw new InvalidDataException("Recovered map lights changed.");
   var bytes=File.ReadAllBytes(path);if(bytes.Length%(28*4)!=0)throw new InvalidDataException("Map light data size changed.");var data=new float[bytes.Length/4];System.Buffer.BlockCopy(bytes,0,data,0,bytes.Length);
   if(data.Any(x=>!float.IsFinite(x)))throw new InvalidDataException("Map light data holds a non-finite value.");return data;
@@ -689,6 +683,13 @@ sealed partial class GpuWorldRenderer
  void BuildLampGrid()
  {
   var data=LoadMapLamps();var count=data.Length/28;TraceLamps=count;
+  if(count==0)
+  {
+   gridMin=default;gridDim=(1,1,1);
+   traceLamps=GL.GenBuffer();GL.BindBuffer(BufferTarget.ShaderStorageBuffer,traceLamps);GL.BufferData(BufferTarget.ShaderStorageBuffer,28*4,new float[28],BufferUsageHint.StaticDraw);
+   traceCells=GL.GenBuffer();GL.BindBuffer(BufferTarget.ShaderStorageBuffer,traceCells);GL.BufferData(BufferTarget.ShaderStorageBuffer,2*4,new uint[2],BufferUsageHint.StaticDraw);
+   traceLampIndex=GL.GenBuffer();GL.BindBuffer(BufferTarget.ShaderStorageBuffer,traceLampIndex);GL.BufferData(BufferTarget.ShaderStorageBuffer,4,new uint[1],BufferUsageHint.StaticDraw);return;
+  }
   float x0=float.MaxValue,y0=float.MaxValue,z0=float.MaxValue,x1=float.MinValue,y1=float.MinValue,z1=float.MinValue;
   for(var i=0;i<count;i++){var b=i*28;var r=data[b+18];x0=Math.Min(x0,data[b+1]-r);y0=Math.Min(y0,data[b+2]-r);z0=Math.Min(z0,data[b+3]-r);x1=Math.Max(x1,data[b+1]+r);y1=Math.Max(y1,data[b+2]+r);z1=Math.Max(z1,data[b+3]+r);}
   gridMin=new(x0,y0,z0);gridDim=((int)Math.Ceiling((x1-x0)/LampCellCm),(int)Math.Ceiling((y1-y0)/LampCellCm),(int)Math.Ceiling((z1-z0)/LampCellCm));
