@@ -74,9 +74,9 @@ sealed partial class GpuWorldRenderer
  }
  // Arm-attached first-person effects (Iso's ult hands): in the viewmodel's camera space and projection, after the arms, depth-tested
  // against the arms' depth (same near/far as DrawViewmodel) without writing it.
- internal int LastPovHandVfxParts {get;private set;}
+ internal int LastPovHandVfxParts {get;private set;}internal int LastHandNativeVfxParts=>LastPovHandVfxParts;
  static IReadOnlyList<NativeVfxScene.Part> PovHandParts(ReplayFrame frame,System.Windows.Media.Media3D.Model3D? root)
- {if(root is null||!PovRigAnimation.Available||!NativeVfxEnabled)return [];var rig=PovRigAnimation.LoadBundled();return NativeVfxScene.PovHands(frame,bone=>rig.ArmBoneUe(root,bone));}
+ {if(root is null||!PovRigAnimation.Available||!NativeVfxEnabled||!EffectSwitches.AbilitiesOn)return [];var rig=PovRigAnimation.LoadBundled();var equipped=NativeVfxScene.Hands(frame,root);var containers=AbilityViewmodels.HandsOf(root).Select(s=>s.Effect.Spec.Fxc).ToHashSet(StringComparer.Ordinal);return SwitchedVfx(NativeVfxScene.PovHands(frame,bone=>rig.ArmBoneUe(root,bone)).Where(p=>!containers.Any(c=>p.Source.StartsWith(c,StringComparison.Ordinal))).Concat(equipped).ToArray());}
  internal void DrawPovHandVfx(ReplayFrame frame,double horizontalFov,int width,int height,System.Windows.Media.Media3D.Model3D? root)
  {
   LastPovHandVfxParts=0;var parts=PovHandParts(frame,root);LastPovHandVfxParts=parts.Count;if(parts.Count==0)return;

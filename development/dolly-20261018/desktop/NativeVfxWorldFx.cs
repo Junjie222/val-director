@@ -229,7 +229,7 @@ internal static partial class NativeVfxScene
  // ParamNames are None feeds the material's DynamicParameter slots by index, as the engine does; Sova's AOE_Sphere: Fresnel, FadeDist).
  internal static double? AuditDynamic(NativeVfx vfx,NativeVfx.Particle p,params string[] names)
  {
-  if(p.Dynamic is not { } d)return null;foreach(var n in names)if(p.Param(n) is { } v)return v;
+  if(p.NamedDynamic is not { } d)return null;foreach(var n in names)if(p.Param(n) is { } v)return v;
   if(d.Length!=4||vfx.DynamicNames(p.Surface?.Material) is not {Length:4} slots)return null;
   for(var i=0;i<4;i++)if(d[i].Name=="None"&&names.Contains(slots[i],StringComparer.Ordinal))return d[i].Value;
   return null;
@@ -294,10 +294,10 @@ internal static partial class NativeVfxScene
  // reclaim orb, Wingman/Thrash -> reclaim orb; an earlier live actor of the agent within 150 cm: Mosh pit -> its reclaim orb), then for a
  // projectile or pawn the player whose recorded equipment interval of the same ability slot (S0/Ability_4|E|Q|X) was active at the launch
  // or ended at most 1.5 s before it (the latest). The linkage rules are inferred; the intervals and channels are recorded.
- static readonly object ownerGate=new();static AbilityData? ownerData;static Dictionary<int,(int Owner,string Basis)>? owners;
+ static readonly object auditOwnerGate=new();static AbilityData? ownerData;static Dictionary<int,(int Owner,string Basis)>? owners;
  internal static (int Owner,string Basis) AuditOwner(AbilityData data,AbilityData.Object o)
  {
-  lock(ownerGate)
+  lock(auditOwnerGate)
   {
    if(!ReferenceEquals(ownerData,data)||owners is null){owners=[];ownerData=data;}
    if(owners.TryGetValue(o.ActorGuid,out var known))return known;var r=ResolveOwner(data,o,0);owners[o.ActorGuid]=r;return r;

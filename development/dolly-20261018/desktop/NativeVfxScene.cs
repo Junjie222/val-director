@@ -38,6 +38,7 @@ internal static partial class NativeVfxScene
  // Verification only (--verify-native-vfx): extra parts (synthetic, no assets) appended to the world parts of every frame.
  internal static Func<ReplayFrame,IEnumerable<Part>>? CheckParts;
  const long TailMs=3000;
+ internal static bool DrawsOwnerCameraEffects(string container)=>OwnerEffectContainers.Contains(container)||container is IsoSuppressed||container.StartsWith(IsoX+"FXC_Sequoia_X_Teleport",StringComparison.Ordinal);
  static Point3D Ue(Point3D native)=>new(native.X,-native.Y,native.Z);
  static Vector3D Ue(Vector3D native)=>new(native.X,-native.Y,native.Z);
  static Matrix3D Trs(Vector3D location,Vector3D pitchYawRoll,Vector3D scale)
@@ -115,6 +116,25 @@ internal static partial class NativeVfxScene
  // MVM_VFX_DEPTH_SORT=1 restores the old per-part distance order.
  static List<Part> Sorted(List<Part> parts)=>Environment.GetEnvironmentVariable("MVM_VFX_DEPTH_SORT")=="1"?parts.OrderByDescending(p=>p.Depth).ToList()
   :parts.OrderByDescending(p=>double.IsNaN(p.GroupDepth)?p.Depth:p.GroupDepth).ThenBy(p=>p.Group).ThenBy(p=>p.Order).ThenByDescending(p=>p.Depth).ToList();
+ // 1P particle components of an ability viewmodel (AbilityViewmodels) in the viewmodel's camera space (x forward, y left, z up, cm): each
+ // system rides its socket's current transform from its recorded container play edge to its recorded stop (continuous) or its natural end.
+ // INFERRED: emitter history is held at the current socket (world-space trails behind a moving hand are not reproduced).
+ [ThreadStatic] internal static int LastHandOmitted;
+ internal static IReadOnlyList<Part> Hands(ReplayFrame frame,Model3D? viewmodel)
+ {
+  var parts=new List<Part>();if(!Enabled||viewmodel is null||!AbilityViewmodels.FxEnabled)return parts;var sockets=AbilityViewmodels.HandsOf(viewmodel);if(sockets.Count==0)return parts;var vfx=NativeVfx.LoadBundled();
+  foreach(var s in sockets)
+  {
+   var e=s.Effect;if(AbilityViewmodels.OmittedSystems.ContainsKey(e.Spec.System[(e.Spec.System.LastIndexOf('/')+1)..])||vfx.System(e.Spec.System) is not { } system)continue;var m=Ue(s.Camera);var age=(frame.TimeMs-e.PlayMs)/1000d;var stop=e.StopMs is { } st?(st-e.PlayMs)/1000d:double.PositiveInfinity;
+   AddSystem(parts,vfx,system,new(_=>m,age,stop,(int)(e.PlayMs%1000003)*31+e.Spec.Component.Length,e.Spec.Fxc+" / "+e.Spec.Component),new Point3D(),true);
+  }
+  // A 1P part whose material texture did not resolve (1x1 placeholder, not the procedural glow) would draw as a flat card a hand's width
+  // from the lens; such parts and the reviewed omissions are left out of the viewmodel effects (LastHandOmitted counts them for the checks).
+  var kept=parts.Where(p=>(p.Lit||p.Surface.Width*p.Surface.Height>1)&&!AbilityViewmodels.OmittedMaterials.ContainsKey(p.Surface.Material[(p.Surface.Material.LastIndexOf('/')+1)..])).ToList();LastHandOmitted=parts.Count-kept.Count;
+  return kept.OrderByDescending(p=>p.Depth).ToList();
+ }
+ // glTF metres (x forward, y up, z right) -> UE centimetres (x forward, y right, z up), row-vector matrices.
+ static Matrix3D Ue(System.Numerics.Matrix4x4 m)=>new(m.M11,m.M13,m.M12,0,m.M31,m.M33,m.M32,0,m.M21,m.M23,m.M22,0,m.M41*100,m.M43*100,m.M42*100,1);
  // Viewer relation to an actor's owner: the owner is the actor's effect-context character, else the only player of that agent;
  // the viewer is the POV player, else the recording player. Null when either is unknown.
  // Audited actors resolve their owner through AuditOwner (recorded equipment intervals and actor chains when two players play the agent).

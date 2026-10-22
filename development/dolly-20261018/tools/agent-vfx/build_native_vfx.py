@@ -623,6 +623,12 @@ if pawns and MOVEMENT.exists() and json.loads((MOVEMENT.parent / 'manifest.json'
     for v in pawn_tracks.values(): v.sort(key=lambda s: s[0])
     pawn_tracks = {'source': str(MOVEMENT), 'source_sha256': sha(MOVEMENT), 'units': '[time_ms, x, y, z (UE cm, capsule centre), yaw deg]', 'tracks': pawn_tracks}
 
+# First-person ability viewmodels (tools/ability-pov/stage_ability_pov.py): their 1P particle components are bundled like any other
+# particle system; the stage adds ability-pov/ (native 1P montages, equippable meshes, recorded owner FXC edges) after the bundle.
+_pov = Path(__file__).resolve().parent.parent / 'ability-pov' / 'stage_ability_pov.py'; _mod = None
+if _pov.exists():
+    import importlib.util; _spec = importlib.util.spec_from_file_location('stage_ability_pov', _pov); _mod = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(_mod)
+    for _p in _mod.particle_roots(P): particle(_p)
 # ---- write bundle (copy only referenced binary files; hash everything)
 for a in actors.values():
     for c in a.get('components', []): c.pop('_keys', None)
@@ -665,6 +671,7 @@ for it in items:
     if it['kind'] == 'material_instance': it.update(textures=True)
 (OUT / 'deps-job.json').write_text(json.dumps({'schema': 'agent-asset-export-job/1', 'name': f'agent-vfx-deps-{TAG}', 'purpose': 'Shared dependencies referenced by recorded ability VFX (materials, textures, meshes, particle systems) outside agent folders. Private, read-only, offline.',
     'containers': ['global.utoc', 'pakchunk0-WindowsClient.utoc', 'pakchunk1-WindowsClient.utoc', 'pakchunk2-WindowsClient.utoc', 'pakchunk10-WindowsClient.utoc'], 'items': items}, indent=1), encoding='utf-8')
+if _mod is not None: files += _mod.stage(OUT, P)
 manifest = {'native-vfx.json': sha(OUT / 'native-vfx.json'), 'files': files}
 (OUT / 'manifest.json').write_text(json.dumps(manifest, indent=0), encoding='utf-8')
 print(json.dumps({'actors': len(actors), 'particles': len(particles), 'emitters': sum(len(p['emitters']) for p in particles.values()), 'materials': len(materials), 'meshes': len(mesh_files), 'textures': len({f['file'] for f in files if f['file'].startswith('textures')}), 'missing': len(missing), 'missing_kinds': {k: list(missing.values()).count(k) for k in set(missing.values())}}))
