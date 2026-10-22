@@ -26,7 +26,7 @@ static class SceneObjects
  public const int MaxObjects=64,MaxLights=16;
  public static void Validate(IReadOnlyList<SceneObject>? list)
  {
-  if(list is null)return;if(list.Count>MaxObjects||list.Count(x=>x.Kind!="prop")>MaxLights)throw new InvalidDataException("A scene supports 64 objects and 16 lights.");
+  if(list is null)return;if(list.Any(x=>x is null))throw new InvalidDataException("Scene objects cannot be null.");if(list.Count>MaxObjects||list.Count(x=>x.Kind!="prop")>MaxLights)throw new InvalidDataException("A scene supports 64 objects and 16 lights.");
   var ids=new HashSet<string>(StringComparer.Ordinal);
   foreach(var o in list)
   {

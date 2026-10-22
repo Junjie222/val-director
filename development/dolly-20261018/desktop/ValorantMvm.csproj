@@ -38,6 +38,7 @@
   <ItemGroup><Content Include="..\..\source-weapon-state\**\*" Link="source-weapon-state\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
   <ItemGroup><Content Include="..\..\source-movement-state\**\*" Link="source-movement-state\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
   <ItemGroup><Content Include="..\..\source-effects\**\*" Link="source-effects\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
+  <ItemGroup><Content Include="..\..\source-objects\**\*" Link="source-objects\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
   <ItemGroup><Content Include="..\..\source-vfx\**\*" Exclude="..\..\source-vfx\missing.json;..\..\source-vfx\deps-job.json" Link="source-vfx\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
   <ItemGroup><Content Include="..\..\research\players-kills\timeline_markers.json;..\..\research\players-kills\kills.csv;..\..\research\players-kills\rounds.csv;..\..\research\players-kills\alive_intervals.csv" Link="timeline-fixture\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
   <ItemGroup><Compile Remove="devtools\**\*.cs" /></ItemGroup>

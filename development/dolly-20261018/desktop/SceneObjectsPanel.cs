@@ -1,0 +1,65 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Media3D;
+namespace ValorantMvm;
+sealed class SceneObjectsPanel : StackPanel
+{
+ readonly SceneKeyBinding binding;readonly Func<CameraPose> camera;readonly MatchData match;readonly NativePropCatalog catalog;readonly ListBox outliner;readonly StackPanel detail=new();readonly ComboBox picker=new(){IsEditable=true,IsTextSearchEnabled=false,MaxDropDownHeight=300};
+ readonly List<Action> refresh=[];SceneKeyRows rows;bool updating;string? selected;object? activeGesture;readonly List<ValueField> fields=[];
+ public event Action? Changed,SelectionChanged;public event Action<string>? Message;
+ public string? SelectedId=>selected;internal SceneKeyRows Keys=>rows;public SceneObject? Selected=>RenderSettings.Composition.Objects?.FirstOrDefault(o=>o.Id==selected);
+ SceneObject? Shown=>rows.Shown().Objects?.FirstOrDefault(o=>o.Id==selected);
+ public SceneObjectsPanel(SceneKeyBinding keys,Func<CameraPose> pose,MatchData match,GltfScene scene,ListBox list)
+ {
+  Name="SceneObjectsPanel";binding=keys;camera=pose;this.match=match;catalog=new(scene);outliner=list;rows=NewRows();var body=Props.Section(this,"Scene objects",true,"SceneObjectsSection",()=>RenderSettings.Composition.Objects is {Count:>0} a?$"{a.Count} objects":"No objects");
+  Props.Buttons(body,Props.Command("Point","ObjectAddPoint",()=>Add("point")),Props.Command("Spot","ObjectAddSpot",()=>Add("spot")),Props.Command("Area","ObjectAddRect",()=>Add("rect")));
+  picker.Name="NativePropPicker";picker.ItemsSource=catalog.Entries;picker.MinWidth=120;picker.ToolTip="Search recovered native props, weapons, abilities and map meshes";picker.AddHandler(TextBox.TextChangedEvent,new TextChangedEventHandler((s,e)=>{if(updating||picker.SelectedItem is not null)return;var q=picker.Text;picker.ItemsSource=catalog.Entries.Where(x=>(x.Name+" "+x.Group+" "+x.Source).Contains(q,StringComparison.OrdinalIgnoreCase)).Take(250).ToArray();picker.IsDropDownOpen=true;}));Props.Row(body,"Native prop",picker);
+  Props.Buttons(body,Props.Command("Place prop","ObjectAddProp",()=>{if(picker.SelectedItem is NativePropEntry p)Add("prop",p);else Message?.Invoke("Choose a recovered mesh from the list.");}));body.Children.Add(detail);
+  outliner.SelectionChanged+=(s,e)=>{if(!updating&&outliner.SelectedItem is SceneObject o)Select(o.Id);};Rebuild();
+ }
+ SceneKeyRows NewRows(){var r=new SceneKeyRows(()=>RenderSettings.Composition,s=>binding.Editor.EditObjects(RenderSettings.Composition,s,"Object updated.",gesture:activeGesture));r.Bind(binding);r.Failed+=m=>Message?.Invoke(m);r.Edited+=()=>{Refresh();Changed?.Invoke();};return r;}
+ internal void Add(string kind,NativePropEntry? asset=null)
+ {
+  var c=camera();var basis=NativeStage.CameraBasis(c);var p=new Point3D(c.X,c.Y,c.Z)+basis.Forward*300;
+  var o=new SceneObject{Kind=kind,Name=asset?.Name??(kind=="rect"?"Area light":kind=="spot"?"Spot light":"Point light"),Asset=asset?.Id,X=p.X,Y=p.Y,Z=p.Z,Yaw=CameraMath.Wrap(90-c.Yaw),Pitch=c.Pitch};
+  EditList(a=>[..a,o],"Object added.");Select(o.Id);
+ }
+ void EditList(Func<IReadOnlyList<SceneObject>,IReadOnlyList<SceneObject>> change,string text,string? removed=null,(string,string)? duplicate=null)
+ {try{var b=RenderSettings.Composition;binding.Editor.EditObjects(b,b with{Objects=change(b.Objects??[])},text,removed,duplicate);Rebuild();Changed?.Invoke();}catch(Exception e){Message?.Invoke(e.Message);}}
+ internal void Select(string? id){selected=id;Rebuild();SelectionChanged?.Invoke();}
+ internal void Duplicate(){if(Selected is not { } o)return;var d=SceneObjects.Duplicate(o);EditList(a=>[..a,d],"Object duplicated.",null,(o.Id,d.Id));Select(d.Id);}
+ internal void Delete(){if(Selected is not { } o)return;EditList(a=>a.Where(x=>x.Id!=o.Id).ToArray(),"Object deleted.",o.Id);Select(null);}
+ internal void Edit(Func<SceneObject,SceneObject> edit,object? gesture=null)
+ {if(selected is null)return;try{activeGesture=gesture;if(rows.Apply(s=>s with{Objects=s.Objects?.Select(o=>o.Id==selected?edit(o):o).ToArray()},gesture)){Refresh();Changed?.Invoke();}}catch(Exception e){Message?.Invoke(e.Message);}finally{activeGesture=null;}}
+ internal void Move(Vector3D worldDelta,object token)
+ {
+  if(Selected is not { } o)return;var parent=o with{X=0,Y=0,Z=0,Yaw=0,Pitch=0,Roll=0,ScaleX=1,ScaleY=1,ScaleZ=1};var a=SceneObjects.Evaluate(parent,binding.Time,(p,t)=>p<match.Players.Count?match.Sample(p,t):null,match.EyeOffsetCm)?.Transform??Matrix3D.Identity;a.OffsetX=a.OffsetY=a.OffsetZ=0;a.Invert();var delta=a.Transform(worldDelta);Edit(v=>v with{X=Math.Clamp(v.X+delta.X,-1000000,1000000),Y=Math.Clamp(v.Y+delta.Y,-1000000,1000000),Z=Math.Clamp(v.Z+delta.Z,-1000000,1000000)},token);
+ }
+ internal void Cancel(object token){rows.CancelGesture(token);Refresh();Changed?.Invoke();}
+ void Rebuild()
+ {
+  updating=true;try{outliner.ItemsSource=RenderSettings.Composition.Objects;outliner.SelectedItem=Selected;detail.Children.Clear();refresh.Clear();fields.Clear();rows=NewRows();if(Selected is not { } o){detail.Children.Add(Props.Note("Select an object to edit it."));return;}
+   var name=new TextBox{Name="ObjectName",Text=o.Name};Props.Row(detail,"Name",name);void Rename(){if(!updating)Edit(v=>v with{Name=name.Text.Trim()});}name.LostKeyboardFocus+=(s,e)=>Rename();name.KeyDown+=(s,e)=>{if(e.Key==Key.Enter){Rename();Keyboard.ClearFocus();}};
+   Props.Buttons(detail,Props.Command("Duplicate","ObjectDuplicate",Duplicate),Props.Command("Delete","ObjectDelete",Delete));var visible=Props.Toggle(detail,"Visible","ObjectVisible",v=>{if(!updating)Edit(x=>x with{Hidden=!v});});refresh.Add(()=>visible.IsChecked=Shown?.Hidden==false);
+   foreach(var id in new[]{"x","y","z","yaw","pitch","roll","sx","sy","sz"})Field(detail,id);
+   var attach=new ComboBox{Name="ObjectAttachment",ItemsSource=new[]{"World","Player root","Player head"},SelectedIndex=o.Attachment=="root"?1:o.Attachment=="head"?2:0};Props.Row(detail,"Attach to",attach,"Missing, dead or unobserved players hide the object. Head uses the recorded view and eye-height anchor.");attach.SelectionChanged+=(s,e)=>{if(!updating)Edit(v=>v with{Attachment=attach.SelectedIndex==1?"root":attach.SelectedIndex==2?"head":"world",Player=v.Player<0?match.RecordingPlayer:v.Player});};
+   var player=new ComboBox{Name="ObjectPlayer",ItemsSource=match.Players,DisplayMemberPath="Label",SelectedIndex=o.Player>=0&&o.Player<match.Players.Count?o.Player:match.RecordingPlayer};Props.Row(detail,"Player",player);player.SelectionChanged+=(s,e)=>{if(!updating&&player.SelectedIndex>=0)Edit(v=>v with{Player=player.SelectedIndex});};
+   if(o.Kind!="prop")
+   {
+    var colour=new ColorField("ObjectColour",[("White",Colors.White),("Blue",Color.FromRgb(80,130,255)),("Warm",Color.FromRgb(255,150,70))]);Props.KeyRow(detail,"Colour",colour,rows.Add(ObjectKeyCatalog.Id(o.Id,"colour"),colour,m=>colour.KeyState=m));colour.ColorChanged+=c=>{if(!updating)Edit(v=>v with{Red=c.R/255d,Green=c.G/255d,Blue=c.B/255d,Temperature=0},colour.Gesture);};colour.DragCancelled+=Cancel;refresh.Add(()=>{if(Shown is { } v)colour.SetValue(Color.FromRgb((byte)(v.Red*255),(byte)(v.Green*255),(byte)(v.Blue*255)));});
+    foreach(var id in new[]{"temperature","intensity","range","radius"})Field(detail,id);if(o.Kind=="rect")foreach(var id in new[]{"width","height"})Field(detail,id);if(o.Kind=="spot")foreach(var id in new[]{"inner","outer"})Field(detail,id);
+   }
+   var shadows=Props.Toggle(detail,"Shadows","ObjectShadows",v=>{if(!updating)Edit(x=>x with{Shadows=v});},o.Kind=="prop"?"Prop casts directional sun shadows in raster; traced geometry also occludes light.":"Shadow rays in Rendered view and traced exports. Raster point, spot and area lights are unshadowed.");refresh.Add(()=>shadows.IsChecked=Shown?.Shadows==true);
+  }finally{updating=false;Refresh();}
+ }
+ void Field(Panel p,string id)
+ {
+  var field=ObjectKeyCatalog.Fields.First(f=>f.Id==id);var f=new ValueField("Object_"+id,field.Min,field.Max,id is "x" or "y" or "z"?5:id=="temperature"?100:.1,id is "x" or "y" or "z" or "temperature"?0:2,id is "x" or "y" or "z" or "range" or "radius" or "width" or "height"?"cm":id=="temperature"?"K":"");fields.Add(f);Props.KeyRow(p,field.Label,f,rows.Add(ObjectKeyCatalog.Id(selected!,id),f,m=>f.KeyState=m),id=="temperature"?"0 = colour; 1000–40000 K = black-body temperature":id=="intensity"?"Direct light power at one metre":"");
+  f.ValueChanged+=v=>{if(!updating)Edit(o=>field.Write(o,[id=="temperature"&&v>0?Math.Max(1000,v):v]),f.DragGesture);};f.DragCancelled+=Cancel;refresh.Add(()=>{if(Shown is { } o)f.SetValue(field.Read(o)[0]);});
+ }
+ internal bool Commit()=>fields.All(f=>f.CommitPending());
+ internal void Refresh(){updating=true;try{foreach(var r in refresh)r();rows.Refresh();outliner.ItemsSource=RenderSettings.Composition.Objects;outliner.SelectedItem=Selected;}finally{updating=false;}}
+ internal void ProjectChanged(){selected=null;Rebuild();SelectionChanged?.Invoke();}
+}

@@ -428,7 +428,7 @@ sealed class GpuReplayViewport : Grid
    {
     try
     {
-     if(!job.Started){renderer.BeginTrace(job.Width,job.Height);renderer.SetTraceDynamics(job.Frame,job.Model,job.ModelFov);job.Started=true;}
+     if(!job.Started){renderer.BeginTrace(job.Width,job.Height);renderer.SetTraceDynamics(job.Frame,job.Model,job.ModelFov,job.Composition);job.Started=true;}
      var budget=Stopwatch.StartNew();
      while(renderer.TraceSamplesDone<job.Samples&&!renderer.TraceConverged&&budget.ElapsedMilliseconds<30)renderer.TraceSample(job.Frame,composition:job.Composition);
      job.Progress?.Invoke(renderer.TraceSamplesDone);
@@ -441,7 +441,7 @@ sealed class GpuReplayViewport : Grid
    {
     try
     {
-     if(!vt.Started){renderer.BeginTrace(vt.Width,vt.Height);renderer.SetTraceDynamics(vt.Frame,vt.Model,vt.ModelFov);vt.Started=true;vt.Clock.Restart();}
+     if(!vt.Started){renderer.BeginTrace(vt.Width,vt.Height);renderer.SetTraceDynamics(vt.Frame,vt.Model,vt.ModelFov,vt.Composition);vt.Started=true;vt.Clock.Restart();}
      var budget=Stopwatch.StartNew();while(renderer.TraceSamplesDone<vt.Samples&&!renderer.TraceConverged&&budget.ElapsedMilliseconds<24)renderer.TraceSample(vt.Frame,composition:vt.Composition);
      var finished=renderer.TraceSamplesDone>=vt.Samples||renderer.TraceConverged;var now=vt.Clock.Elapsed.TotalMilliseconds;var samplesDone=renderer.TraceSamplesDone;
      // First image fast, then a calmer refresh while samples accumulate. The CPU look (tens of ms with flare, grain and aberration) runs on a

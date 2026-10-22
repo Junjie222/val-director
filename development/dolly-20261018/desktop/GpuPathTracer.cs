@@ -234,6 +234,10 @@ sealed partial class GpuWorldRenderer
     if(!uHybrid&&uGather&&bounce>0&&lmHit){radiance+=through*base*(1.0-metal)*baked(tr,bc,n)*ao;break;}
     if(!aovSet){aovSet=true;aovAlbedo=max(base,vec3(0.02));aovNormal=n;aovDepth=length(p-uEye);}
     vec3 V=-d;vec3 po=p+ng*0.5;
+    for(int oi=0;oi<uObjectLights;oi++){
+     vec3 L,energy;float dist;vec2 q=vec2(rnd(),rnd());objectSample(oi,p,q,L,dist,energy);
+     if(dot(n,L)>0.0&&dot(ng,L)>0.0&&max(energy.r,max(energy.g,energy.b))>0.0){vec3 vis=uObjF[oi].w>.5?transmit(po,L,max(dist-1.0,0.0)):vec3(1.0);radiance+=through*brdf(base,metal,rough,n,V,L)*dot(n,L)*energy*vis;}
+    }
     // Sun: cone sample around the recovered direction.
     vec3 sunVis=vec3(0.0);
     {vec3 L0=-normalize(uSunDir);vec3 tb,bb;basis(L0,tb,bb);float ct=1.0-rnd()*(1.0-uSunCos);float st=sqrt(1.0-ct*ct);float ph=6.2831853*rnd();vec3 L=normalize(tb*cos(ph)*st+bb*sin(ph)*st+L0*ct);
@@ -549,10 +553,11 @@ sealed partial class GpuWorldRenderer
   else{Sub(traceNodes,worldNodes*8*4,nodes);dynRoot=worldNodes;}TraceDynamicTriangles=ta.Length/4;
   if(tracePackedTriangles)Sub(traceIntersections,worldTris*12*sizeof(float),PackTraceIntersections(va,sorted,worldVerts));
  }
- public void SetTraceDynamics(ReplayFrame frame,Model3D? viewmodelRoot,double viewmodelFov)
+ public void SetTraceDynamics(ReplayFrame frame,Model3D? viewmodelRoot,double viewmodelFov,CompositionSettings? composition=null)
  {
   var dynamicClock=Stopwatch.StartNew();
   var parts=new List<(float[],int[],GpuMaterial,bool)>();
+  parts.AddRange(ObjectTraceParts(composition??RenderSettings.CompositionAt(frame.TimeMs),frame.TimeMs));
   parts.AddRange(ShotTraceParts(frame,viewmodelRoot,viewmodelFov));
   TracePlayerBodiesDrawn=0;if(Environment.GetEnvironmentVariable("MVM_TRACE_ACTOR_OFF")!="1"){parts.AddRange(PlayerTraceParts(frame));TracePlayerBodiesDrawn=PlayersAt(frame).Count;}
   parts.AddRange(AbilityTraceParts(frame));parts.AddRange(NativeVfxTraceParts(frame));if(viewmodelRoot is not null)parts.AddRange(NativeVfxHandTraceParts(frame,viewmodelRoot,viewmodelFov));
@@ -743,6 +748,7 @@ sealed partial class GpuWorldRenderer
   // fallback environment, never Pearl's sky capture, lamps or baked irradiance.
   var skyR=inRealm?(.65f,.65f,.75f):SourceLightmaps.SkyRadiance();GL.Uniform3(U("uSkyLinear"),(float)(skyT.R*skyScale*skyR.Item1),(float)(skyT.G*skyScale*skyR.Item2),(float)(skyT.B*skyScale*skyR.Item3));GL.ActiveTexture(TextureUnit.Texture4);GL.BindTexture(TextureTarget.TextureCubeMap,skyCubeTexture);GL.Uniform1(U("uSkyCube"),4);GL.ActiveTexture(TextureUnit.Texture0);
   SetTraceAtmosphere(activeTraceProgram,frame,lens,inRealm);
+  SetObjectLights(activeTraceProgram,lens,frame.TimeMs);
   var fogOn=sourceFog is not null&&(!lens.CustomFog||lens.FogEnabled)&&Environment.GetEnvironmentVariable("MVM_SOURCE_FOG_OFF")!="1"&&(lens.CustomFog||!inRealm);GL.Uniform1(U("uFog"),fogOn?1:0);
   if(fogOn){var fog=EnvironmentFog(lens,sourceFog!);double density=fog.Density/1000,falloff=fog.HeightFalloff/1000;GL.Uniform1(U("uFogCollapsed"),(float)(density*Math.Pow(2,-Math.Max(-127,falloff*(pose.Z-fog.FogHeightCm)))));GL.Uniform1(U("uFogDensity"),(float)density);GL.Uniform1(U("uFogFalloff"),(float)falloff);GL.Uniform1(U("uFogStart"),(float)fog.StartDistanceCm);GL.Uniform1(U("uFogHeight"),(float)fog.FogHeightCm);GL.Uniform1(U("uFogMinOpacity"),(float)(1-fog.MaxOpacity));GL.Uniform3(U("uFogColorLinear"),(float)(fogT.R*fog.InscatteringLinear.R),(float)(fogT.G*fog.InscatteringLinear.G),(float)(fogT.B*fog.InscatteringLinear.B));GL.Uniform3(U("uFogDirLinear"),(float)(sunT.R*fog.DirectionalLinear.R),(float)(sunT.G*fog.DirectionalLinear.G),(float)(sunT.B*fog.DirectionalLinear.B));}
   GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,0,traceNodes);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,1,traceVerts);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,2,traceTris);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,3,traceMats);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,4,traceLamps);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,5,traceCells);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,6,traceLampIndex);
