@@ -77,7 +77,8 @@ float atmCoverHeight(vec2 xy){vec2 uv=(xy-uAtmCoverRect.xy)/uAtmCoverRect.zw;if(
 // 1 where rain reaches a surface, 0 under a roof, soft for a short way under an edge (five taps, offset along the surface normal).
 float atmOpenSky(vec3 p,vec3 n){
  if(uAtmCoverOn==0)return 1.0;vec2 b=p.xy+n.xy*30.0;float open=0.0;
- for(int i=0;i<5;i++){vec2 o=i==0?vec2(0.0):i==1?vec2(45.0,0.0):i==2?vec2(-45.0,0.0):i==3?vec2(0.0,45.0):vec2(0.0,-45.0);open+=1.0-smoothstep(p.z+25.0,p.z+80.0,atmCoverHeight(b+o));}
+ // Unknown shelter beyond the local cover map stays dry; an absent roof sample is not evidence of open sky.
+ for(int i=0;i<5;i++){vec2 o=i==0?vec2(0.0):i==1?vec2(45.0,0.0):i==2?vec2(-45.0,0.0):i==3?vec2(0.0,45.0):vec2(0.0,-45.0);vec2 uv=(b+o-uAtmCoverRect.xy)/uAtmCoverRect.zw;if(any(lessThanEqual(uv,vec2(0.0)))||any(greaterThanEqual(uv,vec2(1.0))))continue;open+=1.0-smoothstep(p.z+25.0,p.z+80.0,atmCoverHeight(b+o));}
  return open*0.2;}
 // Expanding rain-drop rings (water surface slope). Cells hold at most one drop at a time; light rain leaves most cells calm.
 vec2 atmRipples(vec2 xy){

@@ -78,6 +78,7 @@ static partial class AtmosphereVerification
    if(Environment.GetEnvironmentVariable("MVM_ATMOSPHERE_CPU_ONLY")=="1"){passed=true;return;}
    // ================= GPU studio
    var (win,settle,store,session)=await OpenStudio(root,"Atmosphere check");w=win;const int W=960,H=540;var r=w.Gpu.Renderer!;
+   if(Environment.GetEnvironmentVariable("MVM_ATMOSPHERE_REVIEW_ONLY")=="1"){await ReviewChecks(w,settle,Require,stats);passed=true;return;}
    async Task<ReplayFrame> At(long t,double pitch,double? yaw=null){w.SelectTab(1);w.SeekTo(t);await settle();var p=w.Current!.Camera with{Pitch=pitch};if(yaw is { } y)p=p with{Yaw=y};w.SelectTab(0);w.SetFreePoseForChecks(p);w.SeekTo(t);await settle();return w.Current!;}
    async Task<ReplayFrame> AtPose(long t,CameraPose pose){w.SelectTab(0);w.SetFreePoseForChecks(pose);w.SeekTo(t);await settle();return w.Current!;}
    Task<byte[]> R(ReplayFrame f,CompositionSettings s)=>w.Gpu.CaptureExportFrameAsync(f,W,H,CancellationToken.None,false,null,s);
@@ -93,6 +94,8 @@ static partial class AtmosphereVerification
    // ---- unused values change nothing
    var plainDay=await R(plaza,d);var unused=await R(plaza,d with{CloudCoverage=.9,CloudWindSpeed=40,Wetness=.1,Puddles=1,RainIntensity=1,Stars=1,MoonSize=5,Night=1,Lightning=true});
    Require(plainDay.AsSpan().SequenceEqual(unused),"Atmosphere values whose switch is off (clouds off, weather off, night without the custom light) leave the frame byte-identical");
+   var plainTrace=await T(plaza,d,4);var unusedTrace=await T(plaza,d with{CloudCoverage=.9,CloudWindSpeed=40,Wetness=.1,Puddles=1,RainIntensity=1,Stars=1,MoonSize=5,Night=1,Lightning=true},4);
+   Require(plainTrace.AsSpan().SequenceEqual(unusedTrace),"Path traced: unused atmosphere values with every switch off leave the frame byte-identical");
    // ---- clouds and cloud shadows
    var clouds=d with{Clouds=true,CloudCoverage=.55,CloudShadows=.9};var cl=await R(plaza,clouds);var noShadow=await R(plaza,clouds with{CloudShadows=0});
    var skyChange=Changed(plainDay,cl,W,H,0,.22,24);var shadowChange=Changed(noShadow,cl,W,H,.55,1,12);var shadowDark=Changed(noShadow,cl,W,H,.55,1,12,-1);
@@ -155,12 +158,13 @@ static partial class AtmosphereVerification
    await Pair(duskPose,dusk,"3-dusk","Dusk look: low warm sun toward the camera, glowing horizon");
    await Pair(nightPose,AtmosphereModel.TimeOfDay(d,2) with{SunAzimuth=CameraMath.Wrap(SceneEnvironmentEdits.CameraAzimuth(nightPose.Camera)-18),SunElevation=24},"4-moonlit-night","Moonlit night: moon light, night sky, stars, lamps kept, auto exposure");
    await Pair(street,AtmosphereModel.WeatherLook(d,2) with{Lightning=false,Puddles=.7},"5-heavy-rain-street","Heavy rain: wet street, puddles with reflections, ripples, streaks and splashes");
+   await ReviewChecks(w,settle,Require,stats);
    passed=true;
   }
   catch(Exception error){failure=error.ToString();throw;}
   finally
   {
-   var evidence=new JsonObject{["Passed"]=passed,["CheckCount"]=checks.Count,["Checks"]=new JsonArray([..checks.Select(c=>(JsonNode)c)]),["Stats"]=stats,["Screenshots"]=shots,["Seconds"]=Round(clock.Elapsed.TotalSeconds),["Failure"]=failure};
+   var evidence=new JsonObject{["Passed"]=passed,["BuildSha256"]=ProjectSession.Hash(typeof(AtmosphereVerification).Assembly.Location),["CheckCount"]=checks.Count,["Checks"]=new JsonArray([..checks.Select(c=>(JsonNode)c)]),["Stats"]=stats,["Screenshots"]=shots,["Seconds"]=Round(clock.Elapsed.TotalSeconds),["Failure"]=failure};
    File.WriteAllText(Path.Combine(root,"atmosphere-verification.json"),evidence.ToJsonString(new JsonSerializerOptions{WriteIndented=true}));w?.Close();
   }
  }

@@ -97,8 +97,8 @@ static class SceneKeyCatalog
  public static int Order(string id)=>byId.TryGetValue(id,out var c)?c.Order:int.MaxValue;
  // Is the switch that lets this channel act on? (A channel whose switch is off keeps its keys; the panels say why nothing changes.)
  // Fog keys act only on the custom fog: without it (Scene › Reset fog) the renderers draw the map's own fog (GpuSceneEnvironment).
- public static bool GateOpen(CompositionSettings s,SceneKeyChannel c)=>c.Gate switch{SceneKeyGate.Sun=>s.CustomLighting,SceneKeyGate.Fog=>s.CustomFog&&s.FogEnabled,SceneKeyGate.Lens=>s.DepthOfField,SceneKeyGate.Focus=>s.DepthOfField&&!s.AutoFocus,SceneKeyGate.Clouds=>s.Clouds,SceneKeyGate.Rain=>s.Weather==1,_=>true};
- public static string? GateNote(CompositionSettings s,SceneKeyChannel c)=>c.Gate switch{SceneKeyGate.Sun=>"Custom sun is off: the recorded map sun is used",SceneKeyGate.Fog=>s.CustomFog?"Fog is off":"Custom fog is off: the map's own fog is used",SceneKeyGate.Lens=>"Depth of field is off",SceneKeyGate.Focus=>"Focus at screen centre is on (or depth of field is off)",SceneKeyGate.Clouds=>"Clouds are off",SceneKeyGate.Rain=>"Weather is off",_=>null};
+ public static bool GateOpen(CompositionSettings s,SceneKeyChannel c)=>c.Gate switch{SceneKeyGate.Sun=>s.CustomLighting,SceneKeyGate.Fog=>s.CustomFog&&s.FogEnabled,SceneKeyGate.Lens=>s.DepthOfField,SceneKeyGate.Focus=>s.DepthOfField&&!s.AutoFocus,SceneKeyGate.Clouds=>s.Clouds,SceneKeyGate.Rain=>s.Weather==1&&(c.Id!="rain.lightning"||s.Lightning),_=>true};
+ public static string? GateNote(CompositionSettings s,SceneKeyChannel c)=>c.Gate switch{SceneKeyGate.Sun=>"Custom sun is off: the recorded map sun is used",SceneKeyGate.Fog=>s.CustomFog?"Fog is off":"Custom fog is off: the map's own fog is used",SceneKeyGate.Lens=>"Depth of field is off",SceneKeyGate.Focus=>"Focus at screen centre is on (or depth of field is off)",SceneKeyGate.Clouds=>"Clouds are off",SceneKeyGate.Rain=>s.Weather==1?"Lightning is off":"Weather is off",_=>null};
  // Animating a sun or fog channel turns its switch on, as editing the same field does, but starts from what was on screen: the recorded
  // sun's direction at its own strength, the map fog's height, start and colour (its directional inscattering is not carried over).
  // Lens channels are only keyable while their fields are enabled.
@@ -108,7 +108,7 @@ static class SceneKeyCatalog
  {
   CustomLighting=from.CustomLighting,SunAzimuth=from.SunAzimuth,SunElevation=from.SunElevation,SunIntensity=from.SunIntensity,SkyIntensity=from.SkyIntensity,SunWarmth=from.SunWarmth,BakedBounce=from.BakedBounce,
   CustomFog=from.CustomFog,FogEnabled=from.FogEnabled,FogDensity=from.FogDensity,FogHeightFalloff=from.FogHeightFalloff,FogHeightCm=from.FogHeightCm,FogStartCm=from.FogStartCm,FogRed=from.FogRed,FogGreen=from.FogGreen,FogBlue=from.FogBlue,
-  Clouds=from.Clouds,Weather=from.Weather
+  Clouds=from.Clouds,Weather=from.Weather,Lightning=from.Lightning
  };
  public static CompositionSettings OpenGate(CompositionSettings s,SceneKeyChannel c)
  {
@@ -122,7 +122,7 @@ static class SceneKeyCatalog
    }
    case SceneKeyGate.Fog:return s with{FogEnabled=true};
    case SceneKeyGate.Clouds:return s with{Clouds=true};
-   case SceneKeyGate.Rain:return s with{Weather=1};
+   case SceneKeyGate.Rain:return s with{Weather=1,Lightning=s.Lightning||c.Id=="rain.lightning"};
    default:return s;
   }
  }
