@@ -155,6 +155,13 @@ static partial class NativeVfxVerification
   Require(NativeVfx.Available&&NativeVfxScene.Enabled,"The native VFX bundle is present and hash-checked");var vfx=NativeVfx.LoadBundled();
   stats["Bundle"]=new{vfx.ActorCount,vfx.SystemCount,vfx.EmitterCount,vfx.UnsupportedEmitters,vfx.MeshCount};
   var data=AbilityData.LoadBundled();var match=MatchData.LoadBundled();var spp=int.TryParse(Environment.GetEnvironmentVariable("MVM_CAPTURE_SPP"),out var n)?n:64;
+  // Cascade evaluator coverage (CPU only): module semantics on synthetic and recorded emitters, plus the coverage survey
+  if(mode is "all" or "coverage")
+  {
+   try{NativeVfxCoverageVerification.Run(vfx,data,Require,stats);}
+   catch(Exception error){File.WriteAllText(Path.Combine(root,"native-vfx-verification.json"),JsonSerializer.Serialize(new{Passed=false,Complete=false,Failure=error.ToString(),Checks=checks,Stats=stats},new JsonSerializerOptions{WriteIndented=true}));throw;}
+   if(mode=="coverage"){File.WriteAllText(Path.Combine(root,"native-vfx-verification.json"),JsonSerializer.Serialize(new{Passed=true,Complete=true,Failure=(string?)null,BuildSha256=ProjectSession.Hash(typeof(NativeVfxVerification).Assembly.Location),Checks=checks,Stats=stats,Evidence=NativeVfx.Evidence},new JsonSerializerOptions{WriteIndented=true}));return;}
+  }
   var proj=data.WorldObjects.Where(o=>o.ClassPath.EndsWith("Projectile_Hunter_Q_RevealBolt",StringComparison.Ordinal)).OrderBy(o=>o.StartMs).First(o=>NativeVfxScene.ImpactFor(data,o) is not null);var impact=NativeVfxScene.ImpactFor(data,proj)!;var T=(impact.StartMs-proj.StartMs)/1000d;
   var launch=NativeVfxScene.Flight(proj,impact,0);var land=NativeVfxScene.Flight(proj,impact,T);
   Require((Native(launch.Position)-proj.LocationCm).Length<1&&(Native(land.Position)-impact.LocationCm).Length<1,"The inferred recon-bolt flight starts at the recorded launch and ends at the recorded impact actor at its recorded time");
@@ -359,7 +366,7 @@ static partial class NativeVfxVerification
    const string VampireMaterials="/Game/Characters/Vampire/S0/VFX/Materials/";
    var trail=vfx.Trail(VampireMaterials+"Vampire_E_Trail_Inst");var trailB=vfx.Trail(VampireMaterials+"Vampire_E_Trail_B_Inst");var swirl=vfx.Trail(VampireMaterials+"Vampire_X_Swirl_Inst_B");var swirlFoe=vfx.Trail(VampireMaterials+"Vampire_X_Swirl_Inst_B_FOE");
    var hud=vfx.System("/Game/Characters/Vampire/S0/VFX/Ability_E/Vampire_E_Hud")!;var trailEmitter=hud.Emitters.First(e=>e.Material?.EndsWith("/Vampire_E_Trail_Inst",StringComparison.Ordinal)==true);
-   double[] Scroll(NativeVfx.Emitter e,double age)=>vfx.Evaluate(new(hud.Path,[e],0),age,7,10).Select(q=>q.Dynamic is {Length:>0} d?d[0].Value:double.NaN).ToArray();
+   double[] Scroll(NativeVfx.Emitter e,double age)=>vfx.Evaluate(new(hud.Path,[e],0),age,7,10).Select(q=>q.NamedDynamic is {Length:>0} d?d[0].Value:double.NaN).ToArray();
    var early=Scroll(trailEmitter,trailEmitter.Delay+.01);var late=Scroll(trailEmitter,trailEmitter.Delay+.99);
    var dismissStart=AgentKitStates.All().First(x=>x.Kind=="dismiss"&&x.Variant=="invuln"&&x.EndMs-x.StartMs>=2083);var guidD=match.Players[dismissStart.Player].CharacterGuid;var trailAt=dismissStart.StartMs+(long)Math.Round((trailEmitter.Delay+.5)*1000);
    var trailParts=NativeVfxScene.Pov(new ReplayFrame(trailAt,new CameraPose(0,0,0,0,0,0,90),0,0,false,false,"vfx-check",Pov:PovKind.CameraOnly,Player:dismissStart.Player,PovCharacterGuid:guidD)).Where(x=>vfx.Trail(x.Surface.Material) is not null).ToList();

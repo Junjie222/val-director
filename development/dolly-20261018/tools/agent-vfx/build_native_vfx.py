@@ -17,6 +17,8 @@ TAG = sys.argv[1]
 OUT = P / f'source-vfx-{TAG}'
 if OUT.exists(): raise SystemExit('output exists')
 ROOTS = [*sorted((P / 'export-agents').glob('agent-meta-*')), *sorted((P / 'export-agents').glob('export-deps-*')), *sorted((P / 'export-agents').glob('iso-deps-*')), *sorted((P / 'export-agents').glob('smk-deps-*')), *sorted((P / 'export-agents').glob('agent-assets-*')), P / 'export-meta-r1', *sorted((P / 'export-agents').glob('rey-deps-*'))]
+# MVM_VFX_EXCLUDE_ROOTS (comma-separated export folder names) reproduces an earlier bundle's inputs when later export waves exist
+ROOTS = [r for r in ROOTS if r.name not in set(filter(None, __import__('os').environ.get('MVM_VFX_EXCLUDE_ROOTS', '').split(',')))]
 ABILITY = TASK / 'studio-polish-pass-20261019' / 'source-abilities' / 'ability-data.json'
 EXPLICIT = [  # character-attached effect containers whose windows come from recorded equipment (not world actors)
     '/Game/Characters/Vampire/S0/Ability_E/FXC_Vampire_E_Escape_Active',
@@ -155,7 +157,7 @@ def material(ref):
     pkg = pkg_of(ref.get('ObjectPath')) if isinstance(ref, dict) else ref
     if not pkg or pkg in materials: return pkg
     chain = []; current = pkg; textures = {}; scalars = {}; vectors = {}; blend = shading = None; switches = {}; defaults_s = {}; defaults_v = {}; defaults_w = {}; defaults_t = {}
-    clip = two_sided = None; named_t = {}; desc_named_t = {}; dyn_names = None
+    clip = two_sided = None; named_t = {}; desc_named_t = {}; dyn_names = None; expression = None
     for _ in range(8):
         m = main_export(current)
         if m is None: need(current, 'material'); chain.append({'path': current, 'missing': True}); break
@@ -212,6 +214,12 @@ def material(ref):
             for t in m.get('ReferencedTextures', []) or []:
                 tp = pkg_of((t or {}).get('ObjectPath'));
                 if tp: textures.setdefault('__referenced__' + tp.rsplit('/', 1)[1], tp)
+            # The base material's cooked CachedExpressionData (the graph itself is editor-only and not cooked): the names of its particle
+            # dynamic-parameter slots and the material functions the graph calls (package paths), verbatim.
+            ced = m.get('CachedExpressionData') or (load(matprops[norm(current)]).get('CachedExpressionData') if norm(current) in matprops else None) or {}
+            if ced.get('DynamicParameterNames') or ced.get('FunctionInfos'):
+                expression = {'dynamic_parameters': list(ced.get('DynamicParameterNames') or []),
+                              'functions': sorted({pkg_of(((f or {}).get('Function') or {}).get('ObjectPath')) for f in ced.get('FunctionInfos') or []} - {None})}
             break
         parent = props.get('Parent')
         if not parent: break
@@ -233,6 +241,7 @@ def material(ref):
     materials[pkg] = {'chain': chain, 'blend': blend or 'EBlendMode::BLEND_Opaque', 'shading': shading or 'EMaterialShadingModel::MSM_DefaultLit',
                       'scalars': scalars, 'vectors': vectors, 'textures': files, 'switches': switches, 'clip': clip, 'two_sided': two_sided, 'texture_params': params}
     if dyn_names is not None: materials[pkg]['dynamic_names'] = dyn_names
+    if expression: materials[pkg]['expression'] = expression
     return pkg
 
 # ---- particle systems
@@ -250,10 +259,22 @@ def particle(ref):
         lod = resolve(pkg, lods[0]) if lods else None
         if lod is None: continue
         lp = lod.get('Properties', {})
+        def unbaked(v):
+            # A distribution the cook did not bake into a lookup table (no Values, or EntryCount 0) is evaluated by UE from its
+            # Distribution object (DistributionFloatConstant/ConstantCurve/Uniform/ParticleParameter, vector forms): attach that
+            # exported object verbatim as 'Resolved' so the app can evaluate it. Baked tables are left untouched.
+            if isinstance(v, list): return [unbaked(x) for x in v]
+            if not isinstance(v, dict): return v
+            out = {k: unbaked(x) for k, x in v.items()}
+            d = v.get('Distribution'); t = v.get('Table') or {}
+            if isinstance(d, dict) and d.get('ObjectPath') and not (t.get('Values') and t.get('EntryCount', 1) != 0):
+                x = resolve(pkg, d)
+                if x: out['Resolved'] = {'Type': x.get('Type'), 'Properties': x.get('Properties', {})}
+            return out
         def mod(ref):
             if not ref: return None
             x = resolve(pkg, ref)
-            return {'type': x.get('Type'), 'name': x.get('Name'), 'properties': x.get('Properties', {})} if x else None
+            return {'type': x.get('Type'), 'name': x.get('Name'), 'properties': unbaked(x.get('Properties', {}))} if x else None
         required = mod(lp.get('RequiredModule')); spawn = mod(lp.get('SpawnModule')); typedata = mod(lp.get('TypeDataModule'))
         modules = [m for m in (mod(r) for r in lp.get('Modules', [])) if m]
         mat = (required or {}).get('properties', {}).get('Material')

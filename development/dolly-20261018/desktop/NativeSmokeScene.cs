@@ -91,7 +91,7 @@ internal static partial class NativeVfxScene
   // The material graph's own DynamicParameter names (bundle dynamic_names) say which particle value is which; without them the emitter's
   // labels are used. A graph with no dynamic parameters (Miks line layers) reads none, whatever the emitter writes.
   var e=p.Emitter;string[]? names=look.Dynamic??e.DynamicNames;int Index(params string[] keys)=>names is null?-1:Array.FindIndex(names,n=>keys.Any(k=>n.StartsWith(k,StringComparison.OrdinalIgnoreCase)));
-  var prm=(float[])look.Params.Clone();float Dyn(int i,float fallback)=>i switch{0=>p.Dynamic.X,1=>p.Dynamic.Y,2=>p.Dynamic.Z,3=>p.Dynamic.W,_=>fallback};
+  var prm=(float[])look.Params.Clone();float Dyn(int i,float fallback)=>p.Dynamic is { } dyn&&i>=0&&i<dyn.Length?(float)dyn[i]:fallback;
   prm[36]=Dyn(Index("Dissolve","AlphaDissolve","Y_Offset"),1);prm[37]=Dyn(Index("ShadowStrength"),1);prm[38]=Dyn(Index("Desaturation"),0);prm[39]=Dyn(Index("Time"),-1);prm[40]=p.Team.X;prm[41]=p.Team.Y;prm[42]=p.Team.Z;prm[43]=p.Team.W;prm[44]=(float)p.R;prm[45]=(float)p.G;prm[46]=(float)p.B;prm[47]=(float)Math.Max(0,p.A);
   prm[48]=(float)center.X;prm[49]=(float)-center.Y;prm[50]=(float)center.Z;prm[51]=(float)radius;
   var d=(center-eye).Length;var depth=look.Shell?-1:d>radius?d-radius:radius+d;

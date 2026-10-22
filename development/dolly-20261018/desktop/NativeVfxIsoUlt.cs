@@ -237,7 +237,7 @@ static partial class NativeVfxScene
  internal static IReadOnlyList<Part> PovHands(ReplayFrame frame,Func<string,Matrix3D?> armBone)
  {
   var parts=new List<Part>();if(!Enabled||!IsoUltEnabled||frame.PovCharacterGuid<=0||frame.Pov==PovKind.None)return parts;var vfx=NativeVfx.LoadBundled();var match=MatchData.LoadBundled();
-  var player=match.IndexOfGuid(frame.PovCharacterGuid);if(player<0||vfx.ActorFor(IsoEquippedIdle) is not { } hands)return parts;var t=frame.TimeMs;viewForward=new Vector3D(1,0,0);
+  var player=match.IndexOfGuid(frame.PovCharacterGuid);if(player<0||vfx.ActorFor(IsoEquippedIdle) is not { } hands)return parts;var t=frame.TimeMs;activeVfxView=View.Pov;
   foreach(var r in vfx.RecordedEffects.Where(r=>r.Player==player&&r.Path==IsoEquippedIdle&&r.Kind=="play"&&t>=r.TimeMs))
   {
    var stop=((r.StopMs??t)-r.TimeMs)/1000d;var age=(t-r.TimeMs)/1000d;if(age>=stop+HandTailS)continue;
