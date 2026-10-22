@@ -45,6 +45,16 @@ static class PovFeelVerification
   for(var i=0;i<n;i++){var t=i*h;var (a1,b1)=F(t,w,v);var (a2,b2)=F(t+h/2,w+h/2*a1,v+h/2*b1);var (a3,b3)=F(t+h/2,w+h/2*a2,v+h/2*b2);var (a4,b4)=F(t+h,w+h*a3,v+h*b3);w+=h/6*(a1+2*a2+2*a3+a4);v+=h/6*(b1+2*b2+2*b3+b4);}
   return s.At(s.Yaw,tMs)-w;
  }
+ // Weapon follows camera checks: a viewmodel point is placed in the world as the path tracer places it (pose + F x - R y + U z, cm, R = F x U);
+ // screen positions are pixels from the centre of a 1280x720 frame (x right, y down), the world through the camera FOV, the viewmodel through
+ // its own lens (GpuWorldRenderer.DrawViewmodel). None of these use PovFeel's maths.
+ const double SW=1280,SH=720;
+ static (Vector3D F,Vector3D R,Vector3D U) Axes(CameraPose c){var b=NativeStage.CameraBasis(c);var r=Vector3D.CrossProduct(b.Forward,b.Up);r.Normalize();return(b.Forward,r,b.Up);}
+ static Point3D Place(CameraPose c,Point3D v){var (f,r,u)=Axes(c);return new Point3D(c.X,c.Y,c.Z)+f*v.X-r*v.Y+u*v.Z;}
+ static Vector VmScreen(Point3D v,double fov){var t=Math.Tan(fov*Math.PI/360);return new(-v.Y/(v.X*t)*SW/2,-v.Z/(v.X*t*SH/SW)*SH/2);}
+ static Vector WorldScreen(CameraPose c,Point3D q){var (f,r,u)=Axes(c);var d=q-new Point3D(c.X,c.Y,c.Z);var z=Vector3D.DotProduct(d,f);var t=Math.Tan(c.Fov*Math.PI/360);return new(Vector3D.DotProduct(d,r)/(z*t)*SW/2,-Vector3D.DotProduct(d,u)/(z*t*SH/SW)*SH/2);}
+ // The world point the camera shows at screen position s (pixels from the centre), depth cm along the view axis.
+ static Point3D Ray(CameraPose c,Vector s,double depth){var (f,r,u)=Axes(c);var t=Math.Tan(c.Fov*Math.PI/360);return new Point3D(c.X,c.Y,c.Z)+depth*(f+r*(s.X/(SW/2)*t)-u*(s.Y/(SH/2)*t*SH/SW));}
  internal static PovFeelSettings Showcase(PovFeelSettings s)=>s.With("Bob.Walk.Amount",2).With("Bob.Look.Amount",1.5).With("Bob.Look.Inertia",.6);
  public static async Task RunAsync(string root,bool cpuOnly=false)
  {
@@ -116,15 +126,7 @@ static class PovFeelVerification
    var hh=D.With("Handheld.Amount",1);var probe=samples[samples.Count/2];var e0=feel.Evaluate(probe.F,probe.P,hh);var e1=feel.Evaluate(probe.F,probe.P,hh.With("Handheld.Amount",2));
    stats["Handheld"]=new{MaxUnitNoise=hhMax,MaxStepPerMs=hhStep,MaxSeedDifference=seedDiff,FrequencyScalingError=scaleErr};
    Require(hhMax<1.6&&hhStep<.01&&seedDiff>.5&&scaleErr<1e-12&&Math.Abs(e1.HhYaw-2*e0.HhYaw)<1e-12&&e0.KickShots==0&&e0.BobEnvelope==0,$"Handheld camera: closed-form 3-octave noise of replay time, bounded ({hhMax:0.00}), smooth ({hhStep:0.0000}/ms), seed-selectable, frequency is a pure time scale, amount is linear");
-   // ---- Weapon follows camera = off: the weapon stays on the steady (unshaken) camera. A viewmodel point is placed in the world as the path
-   // tracer places it (pose + F x - R y + U z, cm, R = F x U); screen positions are pixels from the centre of a 1280x720 frame (x right, y down),
-   // the world through the camera FOV, the viewmodel through its own lens (GpuWorldRenderer.DrawViewmodel). Neither uses PovFeel's maths.
-   const double SW=1280,SH=720;
-   static (Vector3D F,Vector3D R,Vector3D U) Axes(CameraPose c){var b=NativeStage.CameraBasis(c);var r=Vector3D.CrossProduct(b.Forward,b.Up);r.Normalize();return(b.Forward,r,b.Up);}
-   static Point3D Place(CameraPose c,Point3D v){var (f,r,u)=Axes(c);return new Point3D(c.X,c.Y,c.Z)+f*v.X-r*v.Y+u*v.Z;}
-   static Vector VmScreen(Point3D v,double fov){var t=Math.Tan(fov*Math.PI/360);return new(-v.Y/(v.X*t)*SW/2,-v.Z/(v.X*t*SH/SW)*SH/2);}
-   static Vector WorldScreen(CameraPose c,Point3D q){var (f,r,u)=Axes(c);var d=q-new Point3D(c.X,c.Y,c.Z);var z=Vector3D.DotProduct(d,f);var t=Math.Tan(c.Fov*Math.PI/360);return new(Vector3D.DotProduct(d,r)/(z*t)*SW/2,-Vector3D.DotProduct(d,u)/(z*t*SH/SW)*SH/2);}
-   static Point3D Ray(CameraPose c,Vector s,double depth){var (f,r,u)=Axes(c);var t=Math.Tan(c.Fov*Math.PI/360);return new Point3D(c.X,c.Y,c.Z)+depth*(f+r*(s.X/(SW/2)*t)-u*(s.Y/(SH/2)*t*SH/SW));}
+   // ---- Weapon follows camera = off: the weapon stays on the steady (unshaken) camera (placement and screens: Place, VmScreen, WorldScreen)
    // (a) Between re-expresses a point attached to one camera in another: the same world point, for any two poses
    double betweenErr=0;
    for(var i=0;i<300;i++)
@@ -329,7 +331,9 @@ Math.Abs(GeneralPovWeapon.ViewmodelFov(nf)-100)<1e-9&&nf.Camera.Fov!=wf.Camera.F
    w.SetPovFeelForChecks(hhOn.With("Handheld.WeaponFollows",0));await Settle();var offF=w.Current!;
    var onWorld=await Raster(onF,false);var offWorld=await Raster(offF,false);var onPx=await Raster(onF);var offPx=await Raster(offF);var offAgain=await Raster(w.PovFrame(sp,st));
    var onL=Layer(onPx,onWorld,W,H);var offL=Layer(offPx,offWorld,W,H);
-   stats["WeaponFollowsOffRender"]=new{HandheldDeg=new[]{offF.Camera.Yaw-native.Camera.Yaw,offF.Camera.Pitch-native.Camera.Pitch,offF.Camera.Roll-native.Camera.Roll},FollowsOnCentroid=new[]{onL.X,onL.Y},FollowsOffCentroid=new[]{offL.X,offL.Y},ChangedPixels=offPx.Where((_,i)=>i%4==0&&!Same(offPx,onPx,i)).Count()};
+   // the world's screen motion at the follows-on layer centroid (CPU; the steady camera is the native one); the layer is clipped by the frame edge
+   var at=new Vector(onL.X-W/2d,onL.Y-H/2d);var worldShift=WorldScreen(offF.Camera,Ray(native.Camera,at,1000))-at;
+   stats["WeaponFollowsOffRender"]=new{HandheldDeg=new[]{offF.Camera.Yaw-native.Camera.Yaw,offF.Camera.Pitch-native.Camera.Pitch,offF.Camera.Roll-native.Camera.Roll},FollowsOnCentroid=new[]{onL.X,onL.Y},FollowsOffCentroid=new[]{offL.X,offL.Y},CentroidShiftPx=new[]{offL.X-onL.X,offL.Y-onL.Y},WorldShiftAtCentroidPx=new[]{worldShift.X,worldShift.Y},ChangedPixels=offPx.Where((_,i)=>i%4==0&&!Same(offPx,onPx,i)).Count()};
    Require(offF.Camera==onF.Camera&&onF.Camera!=native.Camera&&offWorld.SequenceEqual(onWorld)&&!offPx.SequenceEqual(onPx)&&offAgain.SequenceEqual(offPx),$"Weapon follows camera off, rendered: the hand-held camera and the world render are those of follows on, only the weapon layer moves (centroid {onL.X:0},{onL.Y:0} → {offL.X:0},{offL.Y:0} px), and a second export is byte-identical");
    // mirror in pixels: the full frame and a viewmodel-only render against the flipped native render, with a no-winding-fix control
    w.SetPovFeelForChecks(PovFeelSettings.Default.With("Viewmodel.Hand",1));await Settle();var leftF=w.Current!;var leftPx=await Raster(leftF);var lLayer=Layer(leftPx,worldPx,W,H);
