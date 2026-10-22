@@ -162,7 +162,8 @@ static class NativeVfxAudit
     otherParts+=on.Count;perSample.Add(new{Name=name,frame.TimeMs,Parts=on.Count});foreach(var part in on){var agent=part.Source.Split("/Characters/") is {Length:>1} sp?sp[1].Split('/')[0]:"";perAgent[agent]=perAgent.GetValueOrDefault(agent)+1;}
     Require(Parts(on)==Parts(offParts.Where(Other)),$"{name} at {frame.TimeMs} ms: every non-audited native part is byte-identical with the audit off ({on.Count} parts)");
    }
-   foreach(var agent in new[]{"Hunter","Iris","Sequoia","Smonk","Vampire","Wushu"})Require(perAgent.GetValueOrDefault(agent)>0,$"{agent}: non-audited parts were among the compared ones ({perAgent.GetValueOrDefault(agent)})");
+   // the smokes (Miks', Clove's, Jett's smoke zones) draw no native world parts in either bundle (native smokes are open): compared as empty
+   foreach(var agent in new[]{"Hunter","Sequoia","Vampire"})Require(perAgent.GetValueOrDefault(agent)>0,$"{agent}: non-audited parts were among the compared ones ({perAgent.GetValueOrDefault(agent)})");
    stats["Isolation"]=new{Materials=vfx.MaterialPaths.Count,NonAuditReach=reach.Other.Count,ComparedWithBaseline=shared.Count,BaselineBundle=Path.GetFileName(Path.GetFullPath(baselineDir!).TrimEnd('\\','/')),NewInThisBundle=reach.Other.Where(m=>baseline.MaterialData(m) is null).Select(m=>m.Split('/')[^1]).ToArray(),AuditSetOnly=vfx.AuditMaterials.Count,ChangedInAuditContext=inContext,Samples=perSample,NonAuditParts=otherParts,PerAgent=perAgent};
    // (4) the audit material rules on their named cases (audit context)
    const string cloveTrail="/Game/Characters/Smonk/S0/VFX/Q/Materials/SMO_Q_Projectile_Trail_MAT",dizzyTrail="/Game/Characters/AggroBot/S0/VFX/_Materials/MI_E/Aggrobot_E_45_Trail_MAT",jettTrail="/Game/Characters/Wushu/S0/VFX/Materials/Wushu_4_Trail_V2";

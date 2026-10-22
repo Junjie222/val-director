@@ -105,7 +105,8 @@ static class NativeVfxIsolation
    var mismatches=new List<object>();var coverage=new Dictionary<string,(int Frames,int Parts)>(StringComparer.Ordinal);
    for(var i=0;i<cs.Count;i++)
    {
-    var x=bs[i];var y=cs[i];var group=y.GetProperty("Group").GetString()!;var n=y.GetProperty("Parts").GetInt32();var (f,p)=coverage.GetValueOrDefault(group);coverage[group]=(f+(n>0?1:0),p+n);
+    // coverage by the agent whose actor drew each part (a frame sampled for one actor also holds every other live actor's parts)
+    var x=bs[i];var y=cs[i];foreach(var g in y.GetProperty("Sources").EnumerateObject().GroupBy(o=>AgentOf(o.Name))){var n=g.Sum(o=>o.Value.GetProperty("Count").GetInt32());var (f,p)=coverage.GetValueOrDefault(g.Key);coverage[g.Key]=(f+1,p+n);}
     if(x.GetProperty("Hash").GetString()==y.GetProperty("Hash").GetString())continue;
     var xs=x.GetProperty("Sources").EnumerateObject().ToDictionary(o=>o.Name,o=>o.Value.GetRawText());var ys=y.GetProperty("Sources").EnumerateObject().ToDictionary(o=>o.Name,o=>o.Value.GetRawText());
     string What(string k){if(!xs.ContainsKey(k))return "only current";if(!ys.ContainsKey(k))return "only baseline";using var u=JsonDocument.Parse(xs[k]);using var v=JsonDocument.Parse(ys[k]);return string.Join(",",new[]{"Count","Geometry","Shade","Surface","Keys"}.Where(f=>u.RootElement.GetProperty(f).GetRawText()!=v.RootElement.GetProperty(f).GetRawText()));}
@@ -113,7 +114,9 @@ static class NativeVfxIsolation
    }
    stats["Frames"]=cs.Count;stats["Coverage"]=coverage.OrderBy(k=>k.Key,StringComparer.Ordinal).ToDictionary(k=>k.Key,k=>new{FramesWithParts=k.Value.Frames,k.Value.Parts});stats["FrameMismatches"]=mismatches;
    Require(mismatches.Count==0,$"Every non-audited part of all {cs.Count} frames is byte-identical to the baseline ({coverage.Values.Sum(v=>v.Parts)} parts compared)");
-   foreach(var agent in new[]{"Hunter","Iris","Sequoia","Smonk","Vampire","Wushu"}){var cov=coverage.GetValueOrDefault(agent);Require(cov.Parts>0,$"{agent}: non-audited frames with drawn parts were compared ({cov.Frames} frames, {cov.Parts} parts)");}
+   // the agents whose recorded non-audited actors draw native world/POV parts; the smokes (Miks', Clove's, Jett's smoke zones) draw none
+   // in either bundle (native smokes are open), so they are compared as empty
+   foreach(var agent in new[]{"Hunter","Sequoia","Vampire"}){var cov=coverage.GetValueOrDefault(agent);Require(cov.Parts>0,$"{agent}: its drawn non-audited parts were compared ({cov.Frames} frames, {cov.Parts} parts)");}
    var bm=b.RootElement.GetProperty("Materials").EnumerateObject().ToDictionary(o=>o.Name,o=>o.Value.GetString(),StringComparer.Ordinal);var cm=c.RootElement.GetProperty("Materials").EnumerateObject().ToDictionary(o=>o.Name,o=>o.Value.GetString(),StringComparer.Ordinal);
    var shared=cm.Keys.Where(bm.ContainsKey).ToList();var differ=shared.Where(m=>bm[m]!=cm[m]).ToList();
    stats["Materials"]=new{Compared=shared.Count,Differing=differ,OnlyCurrent=cm.Keys.Where(m=>!bm.ContainsKey(m)).ToArray(),OnlyBaseline=bm.Keys.Where(m=>!cm.ContainsKey(m)).ToArray()};
