@@ -67,7 +67,7 @@ internal sealed partial class NativeVfx
  internal RibbonMask? AuditRibbonMask(string? material){if(material is null)return null;using(EnterAudit(true))SurfaceFor(material);return auditRibbonMasks.TryGetValue(material,out var r)?r:null;}
  // Not drawn on a ribbon (audit context): a graph-only alpha-gradient mask that stays bright across V gives the trail no cross-section
  // (Clove's decay trail: Wraith_hand_energy_mask varies only along U; drawn, the ribbon was a flat opaque band through its LUT).
- internal string? AuditRibbonGradient(string? material)=>AuditRibbonMask(material) is {CrossSection:false} r?$"graph-only alpha-gradient mask ({r.Mask}) stays bright across the ribbon (edge rows {r.First/255:0.00}/{r.Last/255:0.00} of its peak row {r.Peak/255:0.00}) and varies only along the trail: no cross-section; the trail's side falloff, waves and noise are in the unexported graph (drawn, a flat opaque band), not drawn":null;
+ internal string? AuditRibbonGradient(string? material)=>AuditRibbonMask(material) is {CrossSection:false} r?$"graph-only alpha-gradient mask ({r.Mask}) stays bright across the ribbon (its first and last texel rows average {r.First/Math.Max(1e-9,r.Peak):0.00} and {r.Last/Math.Max(1e-9,r.Peak):0.00} of its brightest row) and varies only along the trail: no cross-section; the trail's side falloff, waves and noise are in the unexported graph (drawn, a flat opaque band), not drawn":null;
  internal static RibbonMask RibbonProfile(string mask,int w,int h,byte[] px)
  {
   double Row(int y){double s=0;for(var x=0;x<w;x++){var i=(y*w+x)*4;s+=Math.Max(px[i],Math.Max(px[i+1],px[i+2]));}return s/Math.Max(1,w);}
