@@ -192,7 +192,7 @@ internal static partial class NativeVfxScene
    var p=NativeVfx.InAuditContext?AuditFlipbook(vfx,raw):raw;if(p.Surface is null||killOnDeactivate&&owner.Age>owner.StopAge&&NativeVfx.KillOnDeactivate(p.Emitter))continue;var e=p.Emitter;var m=e.LocalSpace?now:owner.At(owner.Age-p.Age);var scale=ScaleOf(m);
    var center=m.Transform(p.Position);if(e.LocalSpace)center+=m.Transform(p.Drift);else center+=p.Drift;
    if(e.Kind=="ribbon"){if(!ribbons.TryGetValue(e,out var list))ribbons[e]=list=[];list.Add((p,center,scale));continue;}
-   if(p.A<=.001||NativeVfx.InAuditContext&&(e.Kind!="mesh"&&(UnlaidFlipbook(p)||vfx.AuditGradientOnly(p.Surface.Material) is not null)||vfx.GraphFlipbook(e,p.Surface)))continue;var tf=TeamFactor(e,p.Surface);
+   if(p.A<=.001||NativeVfx.InAuditContext&&(e.Kind!="mesh"&&(UnlaidFlipbook(p)||vfx.AuditGradientOnly(p.Surface.Material) is not null)||vfx.GraphFlipbook(e,p.Surface)||vfx.GraphColour(e)))continue;var tf=TeamFactor(e,p.Surface);
    var emission=new System.Numerics.Vector3((float)(p.R*p.Surface.Emissive*p.Surface.Tint.X*tf.X),(float)(p.G*p.Surface.Emissive*p.Surface.Tint.Y*tf.Y),(float)(p.B*p.Surface.Emissive*p.Surface.Tint.Z*tf.Z));var alpha=(float)Math.Clamp(p.A*p.Surface.Opacity,0,1);
    if(e.Kind=="mesh")
    {

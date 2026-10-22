@@ -99,6 +99,38 @@ internal sealed partial class NativeVfx
  internal static bool AuditTintSkip(string name)=>new[]{"Decal","FOE","Foe","Enemy","Damaged","Specular","Backface","Albedo Low","Dissolve"}.Any(x=>name.Contains(x,StringComparison.Ordinal));
  // A texture whose colour channels agree everywhere (a greyscale mask).
  internal static bool AuditGrey(byte[] px){var off=0;for(var i=0;i<px.Length;i+=4)if(Math.Abs(px[i]-px[i+1])>8||Math.Abs(px[i+1]-px[i+2])>8)off++;return off<=px.Length/4/100;}
+ // A texture whose border is black (>= 90% of its border texels) while its alpha over that black border averages > 0.15: the alpha channel
+ // is packed data, not the colour's coverage (SurfaceFor, audit context).
+ internal static bool AuditPackedAlpha(int w,int h,byte[] px)
+ {
+  if(w<4||h<4)return false;var border=0;var black=0;double alpha=0;
+  void At(int x,int y){var i=(y*w+x)*4;border++;if(Math.Max(px[i],Math.Max(px[i+1],px[i+2]))>=16)return;black++;alpha+=px[i+3]/255.0;}
+  for(var x=0;x<w;x++){At(x,0);At(x,h-1);}for(var y=1;y<h-1;y++){At(0,y);At(w-1,y);}
+  return black>=.9*border&&alpha/Math.Max(1,black)>.15;
+ }
+ // An emitter whose particle colour modules (StartColor, ColorOverLife, ColorScaleOverLife tables) carry no hue: every RGB entry neutral.
+ static readonly ConditionalWeakTable<Emitter,StrongBox<bool>> neutralColour=new();
+ internal static bool NeutralColour(Emitter e)=>neutralColour.GetValue(e,x=>new(Neutral(x))).Value;
+ static bool Neutral(Emitter x)
+ {
+  foreach(var m in x.Modules)
+  {
+   if(ModuleKind(m)?.StartsWith("ParticleModuleColor",StringComparison.Ordinal)!=true)continue;var p=Props(m);
+   foreach(var name in new[]{"StartColor","ColorOverLife","ColorScaleOverLife"})
+   {
+    var d=Field(p,name);if(d.ValueKind!=JsonValueKind.Object)continue;var t=Field(d,"Table");var v=Field(t,"Values");if(v.ValueKind!=JsonValueKind.Array||Num(t,"EntryStride",0)!=3)return false;
+    var values=v.EnumerateArray().Select(n=>n.GetDouble()).ToArray();
+    for(var i=0;i+2<values.Length;i+=3){var hi=Math.Max(values[i],Math.Max(values[i+1],values[i+2]));var lo=Math.Min(values[i],Math.Min(values[i+1],values[i+2]));if(hi-lo>.02*Math.Max(1e-6,Math.Abs(hi)))return false;}
+   }
+  }
+  return true;
+ }
+ // A greyscale goo silhouette shaded by a matcap (the audit matcap rule) on a graph with a "ColorSwitch" dynamic parameter, whose emitter
+ // feeds no hue (Thrash's and Wingman's VanishGoo splats Aggrobot_X_32/33/35_goo_MI and Aggrobot_Q_Trail_VanishGoo_02_Inst: particle colour
+ // white or 0.9125 grey, ColorSwitch 0 -> 1 -> 0 over life): the goo's hue is chosen inside the unexported graph, so the translation is a
+ // grey silhouette (drawn, metre-sized dark grey shapes trailed Thrash). Not drawn. An emitter that feeds a hue keeps drawing (Wingman's
+ // yellow bubble trail on Aggrobot_simple_bubbles, ColorSwitch 1).
+ internal bool GraphColour(Emitter e)=>InAuditContext&&SurfaceFor(e.Material) is { } s&&s.Key.Contains("+audit-matcap:",StringComparison.Ordinal)&&Math.Abs(s.Tint.X-s.Tint.Y)<1e-6&&Math.Abs(s.Tint.Y-s.Tint.Z)<1e-6&&DynamicNames(e.Material)?.Contains("ColorSwitch",StringComparer.Ordinal)==true&&NeutralColour(e);
  // ParticleModuleTeamColor (Riot): the TeamColor material parameter it writes per particle, BaseColor for the owner's team and
  // DefaultEnemyColor for the other team (colour-blind variants are not applied).
  internal sealed record TeamColors(Vector3D Ally,Vector3D Enemy);

@@ -543,7 +543,9 @@ internal sealed partial class NativeVfx
    // texture is such data the parent graph's own defaults are ranked instead.
    // A matcap is a shading lookup and Black_* a constant input, never the colour; a parent default is ranked by its texture's name, where
    // "Tex"/"Texture" says nothing about its role (Miks' windup glow: Iris_C_Glowball_TFX, not tex_quads_02).
-   string[] avoid=audit?["Normal","Nrm","_NM","Distort","Noise","Flow","Erode","Erosion","Panner","Ramp","LUT","Alpha","Opacity","Debug","VAT","_Pos_","Position","Velocity","matcap","__referenced__Black"]:["Normal","Nrm","_NM","Distort","Noise","Flow","Erode","Erosion","Panner","Ramp","LUT","Alpha","Opacity","Debug"];
+   // "2nd*" inputs are a secondary layer modulating the primary one (Sarge_SmokeFB_Inst in Miks' thumper destroy burst: 2ndColor/2ndAlpha
+   // are dissolve noise over the FB smoke flipbook; taken as the colour and alpha the puff was a square of noise).
+   string[] avoid=audit?["Normal","Nrm","_NM","Distort","Noise","Flow","Erode","Erosion","Panner","Ramp","LUT","Alpha","Opacity","Debug","VAT","_Pos_","Position","Velocity","matcap","__referenced__Black","2nd"]:["Normal","Nrm","_NM","Distort","Noise","Flow","Erode","Erosion","Panner","Ramp","LUT","Alpha","Opacity","Debug"];
    int Rank(JsonProperty t){if(avoid.Any(x=>t.Name.Contains(x,StringComparison.OrdinalIgnoreCase)))return 500;var referenced=audit&&t.Name.StartsWith("__referenced__",StringComparison.Ordinal);var i=Array.FindIndex(prefer,o=>!(referenced&&o.StartsWith("Tex",StringComparison.Ordinal))&&t.Name.Contains(o,StringComparison.OrdinalIgnoreCase));return(i<0?100:i)+(t.Name.Contains("SubUV",StringComparison.OrdinalIgnoreCase)?50:0);}
    if(audit&&own.Count>0&&own.All(t=>Rank(t)>=500))pool=all;
    // a material-side flipbook (Rows/Columns scalars) samples its flipbook sheet: prefer a *_FB texture there (inferred from the names)
@@ -558,7 +560,7 @@ internal sealed partial class NativeVfx
    // stripe_scroll/outer_radius) drawn as the colour it was an opaque white disc or card, so the scene does not draw it there.
    if(audit&&own.Count==0&&color is { } gradient&&Text(gradient.Value,"path")?.Contains("/VFX/Textures/AlphaGradient/",StringComparison.Ordinal)==true)
     auditGradient[material]=$"graph-only alpha-gradient input ({Text(gradient.Value,"path")!.Split('/')[^1]}) with no readable colour role on a sprite/mesh particle, not drawn";
-   var alpha=pool.Where(t=>(t.Name.Contains("Alpha",StringComparison.OrdinalIgnoreCase)||t.Name.Contains("Opacity",StringComparison.OrdinalIgnoreCase))&&t.Name!=color?.Name).OrderBy(t=>t.Name.Contains("SubUV",StringComparison.OrdinalIgnoreCase)?1:0).Select(t=>(JsonProperty?)t).FirstOrDefault();
+   var alpha=pool.Where(t=>(t.Name.Contains("Alpha",StringComparison.OrdinalIgnoreCase)||t.Name.Contains("Opacity",StringComparison.OrdinalIgnoreCase))&&t.Name!=color?.Name&&!(audit&&t.Name.StartsWith("2nd",StringComparison.OrdinalIgnoreCase))).OrderBy(t=>t.Name.Contains("SubUV",StringComparison.OrdinalIgnoreCase)?1:0).Select(t=>(JsonProperty?)t).FirstOrDefault();
    // An all-zero TeamColor vector is the placeholder the team-colour particle module overwrites at runtime by viewer relation (not
    // recorded): it is not taken as the tint.
    // audit: decal-only, enemy (FOE), damaged-state, specular and backface vectors are not the particle's tint (see AuditTintSkip).
@@ -573,6 +575,10 @@ internal sealed partial class NativeVfx
    if(color is { } c&&Text(c.Value,"file") is { } file)
    {
     var (w,h,px)=Decode(file);var opaqueAlpha=true;for(var i=3;i<px.Length&&opaqueAlpha;i+=4)if(px[i]<250)opaqueAlpha=false;var key=file;
+    // audit: a coverage alpha vanishes at a sprite's border. A colour texture whose border is black yet whose alpha there is substantial
+    // (mean > 0.15) carries packed data in that channel, not this colour's coverage (Clove's butterfly SMO_Butterfly_TFX: a corner
+    // gradient; drawn with it each butterfly was a dark square): its opacity is the colour's luminance, as for an opaque-alpha mask.
+    if(audit&&!opaqueAlpha&&AuditPackedAlpha(w,h,px)){opaqueAlpha=true;key+="+audit-lum";}
     // Both textures only parent-graph defaults (no instance parameter) and the colour texture carries its own alpha: that alpha wins
     // (the separate *Alpha* default then belongs to another graph branch, e.g. an erosion mask).
     var ownAlphaWins=!opaqueAlpha&&c.Name.StartsWith("__referenced__",StringComparison.Ordinal)&&alpha is { } aa&&aa.Name.StartsWith("__referenced__",StringComparison.Ordinal);
