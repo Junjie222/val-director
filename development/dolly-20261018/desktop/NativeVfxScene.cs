@@ -72,10 +72,10 @@ internal static partial class NativeVfxScene
    else if(PawnPath(vfx,o) is { } path){at=path;basis="recorded pawn movement track";}
    else{var m=Trs((Vector3D)Ue(o.LocationCm),new(o.PitchDeg,o.YawDeg,o.RollDeg),new(1,1,1));at=_=>m;basis="recorded spawn transform";}
    var ally=Ally(o,frame);notes?.Add($"{o.ClassPath} #{o.ActorGuid}: {basis}; viewer {(ally is null?"relation unknown (CDO materials)":ally.Value?"ally":"enemy")}");
-   relation=InAuditScope(o.ClassPath)?ally:null;using var auditScope=NativeVfx.EnterAudit(InAuditScope(o.ClassPath));
+   relation=InAuditScope(o.ClassPath)?ally:null;killOnDeactivate=InAuditScope(o.ClassPath)&&o.Kind=="projectile";using var auditScope=NativeVfx.EnterAudit(InAuditScope(o.ClassPath));
    AddActor(parts,vfx,actor,new(at,age,stop,o.ActorGuid,o.ClassPath),active,eye,false,ally);
    if(InAuditScope(o.ClassPath))AddWorldFx(parts,vfx,actor,o,at,age,stop,ally,eye,notes);
-   relation=null;
+   relation=null;killOnDeactivate=false;
   }
   // Owner effects seen in third person: the container's smoke-puff template (ally or FOE variant by the viewing player's team), born
   // at the owner's recorded root when the recorded equipment interval starts. The spawn point inside the blueprint is not executed.
@@ -189,7 +189,7 @@ internal static partial class NativeVfxScene
   var now=owner.At(owner.Age);var ribbons=new Dictionary<NativeVfx.Emitter,List<(NativeVfx.Particle P,Point3D C,double Scale)>>();
   foreach(var raw in vfx.Evaluate(system,owner.Age,owner.Seed,owner.StopAge,path:s=>owner.At(s).Transform(new Point3D())))
   {
-   var p=NativeVfx.InAuditContext?AuditFlipbook(vfx,raw):raw;if(p.Surface is null)continue;var e=p.Emitter;var m=e.LocalSpace?now:owner.At(owner.Age-p.Age);var scale=ScaleOf(m);
+   var p=NativeVfx.InAuditContext?AuditFlipbook(vfx,raw):raw;if(p.Surface is null||killOnDeactivate&&owner.Age>owner.StopAge&&NativeVfx.KillOnDeactivate(p.Emitter))continue;var e=p.Emitter;var m=e.LocalSpace?now:owner.At(owner.Age-p.Age);var scale=ScaleOf(m);
    var center=m.Transform(p.Position);if(e.LocalSpace)center+=m.Transform(p.Drift);else center+=p.Drift;
    if(e.Kind=="ribbon"){if(!ribbons.TryGetValue(e,out var list))ribbons[e]=list=[];list.Add((p,center,scale));continue;}
    if(p.A<=.001||NativeVfx.InAuditContext&&(e.Kind!="mesh"&&(UnlaidFlipbook(p)||vfx.AuditGradientOnly(p.Surface.Material) is not null)||vfx.GraphFlipbook(e,p.Surface)))continue;var tf=TeamFactor(e,p.Surface);

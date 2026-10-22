@@ -108,6 +108,8 @@ internal sealed partial class NativeVfx
   var t=teamColors.GetValue(e,x=>{foreach(var m in x.Modules)if(ModuleKind(m)=="ParticleModuleTeamColor"){var p=Props(m);Vector3D C(string n){var c=Field(p,n);return new(Num(c,"R",1),Num(c,"G",1),Num(c,"B",1));}return new(C("BaseColor"),C("DefaultEnemyColor"));}return NoTeam;});
   return ReferenceEquals(t,NoTeam)?null:t;
  }
+ // ParticleModuleRequired.bKillOnDeactivate: the emitter's particles die when its system deactivates (read for audited projectiles only).
+ internal static bool KillOnDeactivate(Emitter e)=>Bool(e.Required,"bKillOnDeactivate");
  internal bool HasTeamColor(string material)=>materials.TryGetValue(material,out var m)&&Field(Field(m,"vectors"),"TeamColor").ValueKind==JsonValueKind.Object;
  // The material graph's dynamic parameter names in slot order (bundle dynamic_names from CachedExpressionData; null when not bundled).
  internal string[]? DynamicNames(string? material)=>material is not null&&materials.TryGetValue(material,out var m)&&Field(m,"dynamic_names") is {ValueKind:JsonValueKind.Array} a?a.EnumerateArray().Select(x=>x.GetString()??"").ToArray():null;
@@ -138,6 +140,10 @@ internal static partial class NativeVfxScene
  internal static Func<string,bool>? SourceFilter;
  // Viewer relation of the audited actor being placed (null outside the audit scope or when unknown); read by TeamFactor.
  [ThreadStatic] static bool? relation;
+ // Set while an audited projectile is placed: when its recorded flight ends (impact or channel close) its systems deactivate and the
+ // particles of emitters flagged bKillOnDeactivate end with them (the engine kills them; without this Dizzy's 200 s GlowDark and 10 s
+ // light cards of each plasma shot lingered as a full-screen haze for the 3 s tail). Destruction containers are their own systems.
+ [ThreadStatic] static bool killOnDeactivate;
  // ParticleModuleTeamColor on an audited material with a TeamColor parameter: the module's ally or enemy colour by viewer relation
  // replaces the material's TeamColor default when that vector was the tint, else multiplies the emission (inferred wiring). Unknown
  // relation: unchanged.
