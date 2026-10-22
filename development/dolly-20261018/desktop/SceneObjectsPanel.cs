@@ -8,7 +8,7 @@ sealed class SceneObjectsPanel : StackPanel
 {
  readonly SceneKeyBinding binding;readonly Func<CameraPose> camera;readonly MatchData match;readonly NativePropCatalog catalog;readonly ListBox outliner;readonly StackPanel detail=new();readonly ComboBox picker=new(){IsEditable=true,IsTextSearchEnabled=false,MaxDropDownHeight=300};
  readonly List<Action> refresh=[];SceneKeyRows rows;bool updating;string? selected;object? activeGesture;readonly List<ValueField> fields=[];
- public event Action? Changed,SelectionChanged;public event Action<string>? Message;
+ public event Action? Changed,SelectionChanged,GestureStarted,GestureCancelled;public event Action<string>? Message;
  public string? SelectedId=>selected;internal SceneKeyRows Keys=>rows;public SceneObject? Selected=>RenderSettings.Composition.Objects?.FirstOrDefault(o=>o.Id==selected);
  SceneObject? Shown=>rows.Shown().Objects?.FirstOrDefault(o=>o.Id==selected);
  public SceneObjectsPanel(SceneKeyBinding keys,Func<CameraPose> pose,MatchData match,GltfScene scene,ListBox list)
@@ -19,7 +19,7 @@ sealed class SceneObjectsPanel : StackPanel
   Props.Buttons(body,Props.Command("Place prop","ObjectAddProp",()=>{if(picker.SelectedItem is NativePropEntry p)Add("prop",p);else Message?.Invoke("Choose a recovered mesh from the list.");}));body.Children.Add(detail);
   outliner.SelectionChanged+=(s,e)=>{if(!updating&&outliner.SelectedItem is SceneObject o)Select(o.Id);};Rebuild();
  }
- SceneKeyRows NewRows(){var r=new SceneKeyRows(()=>RenderSettings.Composition,s=>binding.Editor.EditObjects(RenderSettings.Composition,s,"Object updated.",gesture:activeGesture));r.Bind(binding);r.Failed+=m=>Message?.Invoke(m);r.Edited+=()=>{Refresh();Changed?.Invoke();};return r;}
+ SceneKeyRows NewRows(){var r=new SceneKeyRows(()=>RenderSettings.Composition,s=>binding.Editor.EditObjects(RenderSettings.Composition,s,"Object updated.",gesture:activeGesture));r.Bind(binding);r.GestureStarted+=()=>GestureStarted?.Invoke();r.GestureCancelled+=()=>GestureCancelled?.Invoke();r.Failed+=m=>Message?.Invoke(m);r.Edited+=()=>{Refresh();Changed?.Invoke();};return r;}
  internal void Add(string kind,NativePropEntry? asset=null)
  {
   var c=camera();var basis=NativeStage.CameraBasis(c);var p=new Point3D(c.X,c.Y,c.Z)+basis.Forward*300;
@@ -37,7 +37,7 @@ sealed class SceneObjectsPanel : StackPanel
  {
   if(Selected is not { } o)return;var parent=o with{X=0,Y=0,Z=0,Yaw=0,Pitch=0,Roll=0,ScaleX=1,ScaleY=1,ScaleZ=1};var a=SceneObjects.Evaluate(parent,binding.Time,(p,t)=>p<match.Players.Count?match.Sample(p,t):null,match.EyeOffsetCm)?.Transform??Matrix3D.Identity;a.OffsetX=a.OffsetY=a.OffsetZ=0;a.Invert();var delta=a.Transform(worldDelta);Edit(v=>v with{X=Math.Clamp(v.X+delta.X,-1000000,1000000),Y=Math.Clamp(v.Y+delta.Y,-1000000,1000000),Z=Math.Clamp(v.Z+delta.Z,-1000000,1000000)},token);
  }
- internal void Cancel(object token){rows.CancelGesture(token);Refresh();Changed?.Invoke();}
+ internal void Cancel(object token){rows.CancelGesture(token);Refresh();}
  void Rebuild()
  {
   updating=true;try{outliner.ItemsSource=RenderSettings.Composition.Objects;outliner.SelectedItem=Selected;detail.Children.Clear();refresh.Clear();fields.Clear();rows=NewRows();if(Selected is not { } o){detail.Children.Add(Props.Note("Select an object to edit it."));return;}

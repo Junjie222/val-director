@@ -2,6 +2,17 @@ using System.Windows.Media.Media3D;
 namespace ValorantMvm;
 static partial class SceneObjectsVerification
 {
+ static void DirtyGestureChecks(StudioWindow w)
+ {
+  var ui=w.ObjectPanel;ui.Add("point");var baseline=ui.Selected!;
+  Check(w.SaveProject()&&!w.Dirty,"object gesture fixture saves a clean project");
+  var token=new object();ui.Move(new Vector3D(45,0,0),token);Check(w.Dirty&&Math.Abs(ui.Selected!.X-baseline.X-45)<1e-6,"object drag dirties project and moves object");ui.Cancel(token);
+  Check(ui.Selected==baseline&&!w.Dirty,"cancelled moved object gesture restores values and clean project");
+  ui.Cancel(new object());Check(!w.Dirty&&ui.Selected==baseline,"cancel without object movement preserves clean project");
+  ui.Edit(o=>o with{Name="Unsaved name"});var dirtyBaseline=ui.Selected;token=new object();ui.Move(new Vector3D(0,20,0),token);ui.Cancel(token);
+  Check(w.Dirty&&ui.Selected==dirtyBaseline,"cancelled object gesture preserves pre-existing unsaved edits");
+  ui.Delete();Check(w.SaveProject()&&!w.Dirty,"gesture fixture clears authored objects");
+ }
  static async Task EditorChecks(StudioWindow w,NativePropCatalog catalog,string root)
  {
   w.SetCompositionForChecks(RenderSettings.Composition with{Objects=[]});w.ObjectPanel.ProjectChanged();var ui=w.ObjectPanel;ui.Add("point");var id=ui.SelectedId!;Check(RenderSettings.Composition.Objects is {Count:1},"editor adds and selects native scene light");ui.Edit(o=>o with{Name="Attached key",X=30,Y=20,Z=40});Check(ui.Selected is {Name:"Attached key",X:30},"editor numeric transform and rename modify scene");
