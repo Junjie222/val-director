@@ -7,7 +7,8 @@ namespace ValorantMvm;
 
 enum KeyAction{AddKey,DeleteKey,PreviousKey,NextKey,SeekBack,SeekForward,PlayPause,PlayPath,ResetToPath,MoveForward,MoveBack,MoveLeft,
  MoveRight,MoveUp,MoveDown,MoveFast,MoveSlow,RollLeft,RollRight,LookLeft,LookRight,LookUp,LookDown,SpeedUp,SpeedDown,ToggleUi,Info,
- Controls,Render,RenderStill,Save,FitTimeline,Undo,Redo,Stop,SetWorkAreaStart,SetWorkAreaEnd,ResetWorkArea,ToggleSmoothView,TogglePovFeel}
+ Controls,Render,RenderStill,Save,FitTimeline,Undo,Redo,Stop,SetWorkAreaStart,SetWorkAreaEnd,ResetWorkArea,ToggleSmoothView,TogglePovFeel,ToggleLoop,SetLoopIn,SetLoopOut,PreviousKill,NextKill,
+ PreviousEvent,NextEvent}
 
 // Input: a canonical WPF Key name (PageUp, OemComma, D1, F12 ...), MiddleMouse / XButton1 / XButton2, or Ctrl / Alt / Shift on its own
 // (either side). Left and right click are never bindable: they belong to the viewport (select / fly-look). "Ctrl" / "Alt" / "Shift" are not
@@ -45,7 +46,7 @@ static class Keybinds
  public static bool IsGlobalCommand(KeyAction a)=>a==PlayPause;
  public static readonly (string Name,KeyAction[] Actions)[] Groups=[
   ("Camera",[MoveForward,MoveBack,MoveLeft,MoveRight,MoveUp,MoveDown,MoveFast,MoveSlow,RollLeft,RollRight,LookLeft,LookRight,LookUp,LookDown,SpeedUp,SpeedDown]),
-  ("Playback",[PlayPause,SeekBack,SeekForward]),
+  ("Playback",[PlayPause,SeekBack,SeekForward,ToggleLoop,SetLoopIn,SetLoopOut,PreviousKill,NextKill,PreviousEvent,NextEvent]),
   ("Work area",[SetWorkAreaStart,SetWorkAreaEnd,ResetWorkArea]),
   ("Campaths",[AddKey,DeleteKey,PreviousKey,NextKey,PlayPath,Stop,ResetToPath,Undo,Redo]),
   ("View",[ToggleUi,Info,Controls,FitTimeline,ToggleSmoothView,TogglePovFeel]),
@@ -57,13 +58,20 @@ static class Keybinds
   [RollLeft]="Tilt left (roll)",[RollRight]="Tilt right (roll)",[LookLeft]="Look left",[LookRight]="Look right",[LookUp]="Look up",[LookDown]="Look down",
   [SpeedUp]="Fly speed up (×1.25)",[SpeedDown]="Fly speed down (÷1.25)",[ToggleUi]="Hide / show UI",[Info]="Info panel",[Controls]="Controls & keybinds",
   [Render]="Render…",[RenderStill]="Render still",[KeyAction.Save]="Save project",[FitTimeline]="Fit timeline",[Undo]="Undo",[Redo]="Redo",
-  [SetWorkAreaStart]="Work area start at playhead",[SetWorkAreaEnd]="Work area end at playhead",[ResetWorkArea]="Work area: whole replay",[ToggleSmoothView]="Smooth View on / off (Player camera)",[TogglePovFeel]="POV feel on / bypass (Player camera)"};
+  [SetWorkAreaStart]="Work area start at playhead",[SetWorkAreaEnd]="Work area end at playhead",[ResetWorkArea]="Work area: whole replay",[ToggleSmoothView]="Smooth View on / off (Player camera)",[TogglePovFeel]="POV feel on / bypass (Player camera)",
+  [ToggleLoop]="Loop playback on / off",[SetLoopIn]="Loop in at playhead",[SetLoopOut]="Loop out at playhead",[PreviousKill]="Previous kill (selected player)",[NextKill]="Next kill (selected player)",
+  [PreviousEvent]="Previous match event",[NextEvent]="Next match event"};
  static readonly Dictionary<KeyAction,string> details=new(){
   [AddKey]="Adds a key at the current replay time with the current view, or replaces the key there. Playback keeps running.",
   [PlayPause]="Plays or pauses the timeline in either camera, including when a player chip, tab or button has focus. Text entry keeps its normal typing. In the Player camera tab Space also plays / pauses; in the Shot camera Space keeps its binding.",
   [SetWorkAreaStart]="Places the render work area's start marker at the playhead. Drag either handle in the Work area lane to adjust it.",
   [SetWorkAreaEnd]="Places the render work area's end marker at the playhead. The end marker is exclusive; rendering stops just before it.",
   [ResetWorkArea]="Resets the render work area to the whole replay.",
+  [ToggleLoop]="While playing, reaching the loop's out point goes back to its in point; a paused playhead is left alone. Switching on with no loop uses the active campath's keys, else 5 s from the playhead, and brings the playhead into the loop. Renders always use the work area.",
+  [SetLoopIn]="Sets the playback loop's in point at the playhead (separate from the render work area). An out point at or before it is dropped; the loop waits for a new one.",
+  [SetLoopOut]="Sets the playback loop's out point at the playhead; the out point is exclusive. An in point at or after it is dropped; the loop waits for a new one.",
+  [PreviousKill]="Jumps to 2 s before the selected player's previous kill.",[NextKill]="Jumps to 2 s before the selected player's next kill.",
+  [PreviousEvent]="Jumps to 2 s before the previous kill, spike plant / defuse or ultimate by anyone.",[NextEvent]="Jumps to 2 s before the next kill, spike plant / defuse or ultimate by anyone.",
   [PlayPath]="Plays the replay with the camera following the active campath.",[Stop]="Stops playback and the cinematic and gives the free camera back where it was.",[ResetToPath]="Puts the free camera back on the campath at the current time.",
   [MoveUp]="Straight up in the world, whatever the pitch.",[MoveDown]="Straight down in the world.",[MoveFast]="Hold for ×4 speed.",[MoveSlow]="Hold for ×0.2 speed.",
   [SpeedUp]="Multiplies the fly speed by 1.25.",[SpeedDown]="Divides the fly speed by 1.25."};
@@ -101,7 +109,9 @@ static class Keybinds
  static InputBinding B(string input,bool ctrl=false,bool shift=false)=>new(input,ctrl,false,shift);
  // Defaults mirror the user's own Dolly settings (M3 drops a key, N play/pause, Mouse 5 plays the cinematic, Backspace stops, Space up, Ctrl down,
  // Z/C roll, look 0.12 degrees per mouse count = 0.6 here); the user also asked for Q/E tilt, so Q/E are the second roll bindings,
- // plus fixed extras as second bindings: numpad +/- step the fly speed and Ctrl+Shift+Z redoes.
+ // plus fixed extras as second bindings: numpad +/- step the fly speed and Ctrl+Shift+Z redoes. The playback loop sits beside the
+ // work area's [ / ] as Shift+[ / Shift+] with L to toggle; Shift+Page Up / Down step the selected player's kills next to Page Up / Down
+ // for keys, Ctrl+Page Up / Down every match event.
  public static readonly IReadOnlyDictionary<KeyAction,IReadOnlyList<InputBinding>> Defaults=new Dictionary<KeyAction,IReadOnlyList<InputBinding>>{
   [AddKey]=[B("MiddleMouse"),B("K")],[DeleteKey]=[B("Delete")],[PreviousKey]=[B("PageUp")],[NextKey]=[B("PageDown")],[SeekBack]=[B("OemComma")],[SeekForward]=[B("OemPeriod")],
   [PlayPause]=[B("N")],[PlayPath]=[B("XButton2")],[ResetToPath]=[B("Back",false,true)],[Stop]=[B("Back")],[MoveForward]=[B("W")],[MoveBack]=[B("S")],[MoveLeft]=[B("A")],[MoveRight]=[B("D")],
@@ -109,7 +119,9 @@ static class Keybinds
   [LookLeft]=[B("Left")],[LookRight]=[B("Right")],[LookUp]=[B("Up")],[LookDown]=[B("Down")],[SpeedUp]=[B("OemPlus"),B("Add")],[SpeedDown]=[B("OemMinus"),B("Subtract")],
   [ToggleUi]=[B("Tab")],[Info]=[B("I")],[Controls]=[B("F1")],[Render]=[B("F12")],[RenderStill]=[B("F12",true)],[KeyAction.Save]=[B("S",true)],[FitTimeline]=[B("F")],
   [Undo]=[B("Z",true)],[Redo]=[B("Y",true),B("Z",true,true)],
-  [SetWorkAreaStart]=[B("OemOpenBrackets")],[SetWorkAreaEnd]=[B("OemCloseBrackets")],[ResetWorkArea]=[],[ToggleSmoothView]=[B("H")],[TogglePovFeel]=[B("G")]};
+  [SetWorkAreaStart]=[B("OemOpenBrackets")],[SetWorkAreaEnd]=[B("OemCloseBrackets")],[ResetWorkArea]=[],[ToggleSmoothView]=[B("H")],[TogglePovFeel]=[B("G")],
+  [ToggleLoop]=[B("L")],[SetLoopIn]=[B("OemOpenBrackets",false,true)],[SetLoopOut]=[B("OemCloseBrackets",false,true)],
+  [PreviousKill]=[B("PageUp",false,true)],[NextKill]=[B("PageDown",false,true)],[PreviousEvent]=[B("PageUp",true)],[NextEvent]=[B("PageDown",true)]};
  static Dictionary<KeyAction,IReadOnlyList<InputBinding>> Copy(IReadOnlyDictionary<KeyAction,IReadOnlyList<InputBinding>> source)=>Enum.GetValues<KeyAction>().ToDictionary(a=>a,a=>(IReadOnlyList<InputBinding>)(source.TryGetValue(a,out var l)?l.ToArray():[]));
  static Dictionary<KeyAction,IReadOnlyList<InputBinding>> map=Copy(Defaults);
  static double flySpeed=DefaultFlySpeedCmS,lookSensitivity=DefaultLookSensitivity;static bool loaded;static string? folder,offscreenFolder;

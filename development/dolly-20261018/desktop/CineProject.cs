@@ -48,6 +48,22 @@ sealed class CineSmoothView
  internal SmoothViewSettings Settings=>new(Enabled,Tightness,Stabilization,StrafeTilt,TrueAimCrosshair);
  internal CineSmoothView Copy()=>(CineSmoothView)MemberwiseClone();
 }
+// Playback loop marks [StartMs, EndMs), separate from the render work area. Either mark may be
+// missing while the other is set (the loop waits: "incomplete"). Written only when a mark exists, so projects without one keep their exact
+// bytes; projects written before loops read as "no loop".
+sealed record CineLoop
+{
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public long? StartMs {get;set;}
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public long? EndMs {get;set;}
+ [JsonRequired] public bool Enabled {get;set;}
+ [JsonIgnore] public ReplayWorkArea? Range=>PlaybackLoop.Usable(StartMs,EndMs)?new(StartMs!.Value,EndMs!.Value):null;
+ public CineLoop Copy()=>this with{};
+ public void Validate(long maxTimeMs)
+ {
+  if(StartMs is null&&EndMs is null||StartMs is <0||StartMs>maxTimeMs||EndMs is <0||EndMs>maxTimeMs||StartMs is { } s&&EndMs is { } e&&e<=s)
+   throw new InvalidDataException("The playback loop must lie inside the replay with its out point after its in point.");
+ }
+}
 sealed class CineProject
 {
  public const string FormatId="mvm-cine-project-1",TabShot="shot",TabPlayer="player";
@@ -66,6 +82,7 @@ sealed class CineProject
  public ReplayWorkArea? WorkArea {get;set;}
  public ViewportDisplayMode ViewportMode {get;set;}=ViewportDisplayMode.Lit;
  public ReplayAudioTrack? Audio {get;set;}
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public CineLoop? Loop {get;set;}
  [JsonRequired] public CineRender Render {get;set;}=new();
  [JsonRequired] public CineCrosshair Crosshair {get;set;}=new();
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public CineSmoothView? SmoothView {get;set;}
@@ -173,7 +190,7 @@ sealed class CineProjectStore(string projectsFolder,string recentFile)
   if(ExportFormats.Parse(r.Format) is { } clip&&ExportFormats.Of(clip).Movie!=r.Video)throw new InvalidDataException("The project's clip format and movie setting disagree.");
   if(ExportFormats.Parse(r.StillFormat) is { } still&&!ExportFormats.Stills.Contains(still))throw new InvalidDataException("The project's still format must be an image format.");
   _=ExportFormats.ParseRange(r.VideoLevels);
-  project.WorkArea?.Validate(0,maxTimeMs);ViewportDisplayModes.Validate(project.ViewportMode);ReplayAudioTrack.Validate(project.Audio);
+  project.WorkArea?.Validate(0,maxTimeMs);project.Loop?.Validate(maxTimeMs);ViewportDisplayModes.Validate(project.ViewportMode);ReplayAudioTrack.Validate(project.Audio);
   if(project.Crosshair is null)throw new InvalidDataException("Crosshair settings are missing.");
   if(project.SmoothView is { } smooth)SmoothViewSettings.Validate(smooth.Tightness,smooth.Stabilization,smooth.StrafeTilt);
   PovFeelSettings.Validate(project.PovFeel);

@@ -33,6 +33,8 @@ static class TimelineFeed
   var (text,inferred)=TimelineInk.SplitFlag(label);var a=text.LastIndexOf('(');var b=text.LastIndexOf(')');var note=a>=0&&b>a+1?text[(a+1)..b]:"";
   return inferred?(note.Length>0?$"{note} {TimelineInk.InferredFlag}":TimelineInk.InferredFlag):note;
  }
+ // MatchMoments -> Moments lane labels (Id = MatchMoment.Id; the derived ones keep their basis line for hover).
+ public static TimelineMoment[] Moments(IEnumerable<MatchMoment> moments)=>[..moments.Select(m=>new TimelineMoment(m.Id,m.StartMs,m.EndMs,m.Player,m.Badge,m.Title+(m.Derived?"  (derived)":""),m.Detail,m.Basis,m.Argb,m.Priority))];
  public static TimelineBand[] Coverage(MatchData m,int player)=>[..m.PovBands(player).Select(b=>new TimelineBand(b.StartMs,b.EndMs,b.Kind))];
  public static string CoverageLabel(MatchData m,int player){var l=m.Players[player].Label;var tag=TimelineInk.Tag(l);return $"POV · {TimelineInk.Agent(l)}{(tag.Length>0?" "+tag:"")}";}
  // Load once and on every player switch (both controls show the same selection; neither raises PlayerSelected from these calls).
