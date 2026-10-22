@@ -57,7 +57,7 @@ sealed class SceneEnvironmentPanel : StackPanel
   // ---- Sun
   var sun=Props.Section(this,"Sun",true,"SceneSunSection");sunSection=(Expander)Children[^1];
   var useSun=Props.Toggle(sun,"Custom sun direction","SceneSunEnabled",on=>Change(v=>v with{CustomLighting=on},0),"Move the sun. The map's baked bounce light, sky and lamps are kept (see Map bounce).");refresh.Add(s=>useSun.IsChecked=s.CustomLighting);
-  sky=new SunPlacementMap{Name="SceneSunSky",Height=104,ToolTip="Drag to place the sun around your current view; up is higher. Arrow keys move 5°, Shift 1°."};Props.KeyRow(sun,"Direction",sky,keys.Add("sun.azimuth",sky,m=>sky.KeyState=m));sky.Placed+=(azimuth,elevation)=>Change(v=>v with{CustomLighting=true,SunAzimuth=azimuth,SunElevation=elevation},0,sky.Gesture);
+  sky=new SunPlacementMap{Name="SceneSunSky",Height=104,ToolTip="Drag to place the sun around your current view; up is higher. Arrow keys move 5°, Shift 1°."};Props.KeyRow(sun,"Direction",sky,keys.Add("sun.azimuth",sky,m=>sky.KeyState=m));sky.Placed+=(azimuth,elevation)=>Change(v=>v with{CustomLighting=true,SunAzimuth=azimuth,SunElevation=elevation},0,sky.Gesture);sky.DragCancelled+=CancelGesture;
   position=Props.Note("");sun.Children.Add(position);
   Props.Buttons(sun,Props.Command("Left","SceneSunFromLeft",()=>Change(v=>SceneEnvironmentEdits.PlaceSun(v,camera(),-70,Math.Max(15,v.SunElevation)),0),"Sun from your left"),Props.Command("Front","SceneSunFromFront",()=>Change(v=>SceneEnvironmentEdits.PlaceSun(v,camera(),0,Math.Max(15,v.SunElevation)),0),"Sun ahead of the camera (backlight)"),Props.Command("Right","SceneSunFromRight",()=>Change(v=>SceneEnvironmentEdits.PlaceSun(v,camera(),70,Math.Max(15,v.SunElevation)),0),"Sun from your right"),Props.Command("Aim","SceneSunFromCamera",()=>Change(v=>SceneEnvironmentEdits.PlaceSun(v,camera()),0),"Put the sun exactly where the camera looks"));
   Props.Buttons(sun,Props.Command("Morning","SceneSunPreset0",()=>Change(v=>SceneEnvironmentEdits.SunPreset(v,camera(),0),0)),Props.Command("Daylight","SceneSunPreset1",()=>Change(v=>SceneEnvironmentEdits.SunPreset(v,camera(),1),0)),Props.Command("Sunset","SceneSunPreset2",()=>Change(v=>SceneEnvironmentEdits.SunPreset(v,camera(),2),0)));
@@ -75,7 +75,7 @@ sealed class SceneEnvironmentPanel : StackPanel
   var useFog=Props.Toggle(fog,"Fog","SceneFogEnabled",on=>Change(v=>v with{CustomFog=true,FogEnabled=on},1),"Height fog. Off removes the map fog too.");refresh.Add(s=>useFog.IsChecked=!s.CustomFog||s.FogEnabled);
   Props.Buttons(fog,Props.Command("Haze","SceneFogPreset0",()=>Change(v=>SceneEnvironmentEdits.FogPreset(v,0),1)),Props.Command("Mist","SceneFogPreset1",()=>Change(v=>SceneEnvironmentEdits.FogPreset(v,1),1)),Props.Command("Heavy","SceneFogPreset2",()=>Change(v=>SceneEnvironmentEdits.FogPreset(v,2),1)),Props.Command("Clear","SceneFogPreset3",()=>Change(v=>SceneEnvironmentEdits.FogPreset(v,3),1)));
   (string,Color)[] palette=[("Pearl",Color.FromRgb(184,193,195)),("Blue",Color.FromRgb(138,176,207)),("Warm",Color.FromRgb(218,191,150)),("White",Color.FromRgb(226,230,229)),("Teal",Color.FromRgb(124,180,181)),("Violet",Color.FromRgb(164,156,192))];
-  var colour=new ColorField("SceneFogColour",palette);Props.KeyRow(fog,"Colour",colour,keys.Add("fog.colour",colour,m=>colour.KeyState=m),"Fog colour: pick any colour or type a hex value");colour.ColorChanged+=c=>Change(s=>s with{CustomFog=true,FogEnabled=true,FogRed=c.R/255d,FogGreen=c.G/255d,FogBlue=c.B/255d},1,colour.Gesture);
+  var colour=new ColorField("SceneFogColour",palette);Props.KeyRow(fog,"Colour",colour,keys.Add("fog.colour",colour,m=>colour.KeyState=m),"Fog colour: pick any colour or type a hex value");colour.ColorChanged+=c=>Change(s=>s with{CustomFog=true,FogEnabled=true,FogRed=c.R/255d,FogGreen=c.G/255d,FogBlue=c.B/255d},1,colour.Gesture);colour.DragCancelled+=CancelGesture;
   refresh.Add(s=>colour.SetValue(Color.FromRgb((byte)Math.Round(s.FogRed*255),(byte)Math.Round(s.FogGreen*255),(byte)Math.Round(s.FogBlue*255))));
   Field(fog,"Density","SceneFogAmount",0,5,.05,2,"",s=>s.FogDensity,(s,v)=>s with{CustomFog=true,FogEnabled=true,FogDensity=v},1,"Thickness relative to the map fog","fog.density");
   Field(fog,"Start","SceneFogStart",0,1000,1,0,"m",s=>s.FogStartCm/100,(s,v)=>s with{CustomFog=true,FogEnabled=true,FogStartCm=v*100},1,"Clear distance in front of the camera","fog.start");
@@ -96,7 +96,7 @@ sealed class SceneEnvironmentPanel : StackPanel
   Refresh();
  }
  void Field(Panel parent,string label,string name,double min,double max,double step,int decimals,string unit,Func<CompositionSettings,double> read,Func<CompositionSettings,double,CompositionSettings> edit,int element,string tip,string key)
- {var f=new ValueField(name,min,max,step,decimals,unit);Props.KeyRow(parent,label,f,keys.Add(key,f,m=>f.KeyState=m),tip);fields.Add(f);f.ValueChanged+=v=>Change(s=>edit(s,v),element,f.DragGesture);refresh.Add(s=>f.SetValue(read(s)));}
+ {var f=new ValueField(name,min,max,step,decimals,unit);Props.KeyRow(parent,label,f,keys.Add(key,f,m=>f.KeyState=m),tip);fields.Add(f);f.ValueChanged+=v=>Change(s=>edit(s,v),element,f.DragGesture);f.DragCancelled+=CancelGesture;refresh.Add(s=>f.SetValue(read(s)));}
  internal ValueField FieldForChecks(string name)=>fields.First(f=>f.Name==name);
  // 0 = sun, 1 = fog: opens that section (other sections keep their state).
  internal void SelectElement(int index){selected=index==1?1:0;var section=selected==0?sunSection:fogSection;section.IsExpanded=true;section.BringIntoView();}
@@ -106,6 +106,8 @@ sealed class SceneEnvironmentPanel : StackPanel
  internal void RefreshCamera(){var s=keys.Shown();sky.Update(s,camera());var relative=CameraMath.Wrap(SceneEnvironmentEdits.CameraAzimuth(camera())-s.SunAzimuth);position.Text=(s.CustomLighting?"":"Recorded map sun in use · ")+$"{s.SunElevation:0.#}° high, {(Math.Abs(relative)<15?"ahead":Math.Abs(relative)>165?"behind":relative<0?"to your left":"to your right")}";}
  internal bool CommitPendingEdits(){var valid=true;foreach(var f in fields)if(!f.CommitPending()){valid=false;SelectElement(fogSection.IsAncestorOf(f)?1:0);}return valid;}
  void Change(Func<CompositionSettings,CompositionSettings> edit,int element,object? gesture=null){if(updating)return;selected=element;if(!keys.Apply(edit,gesture))return;Refresh();SettingsChanged?.Invoke(this,EventArgs.Empty);}
+ // A cancelled drag puts back the Scene values and scene keys from before it (SceneKeyRows.CancelGesture), then redraws the field.
+ void CancelGesture(object token){keys.CancelGesture(token);Refresh();}
  void NoteNothingAnimated(){keyStatus.Text="Nothing animated yet: click ◇ beside a property first";}
  void RemoveAllKeys()
  {
@@ -119,18 +121,27 @@ sealed class SceneEnvironmentPanel : StackPanel
 // world-space angles consumed by both renderers. Horizon stays at zero degrees, even when looking down.
 sealed class SunPlacementMap : FrameworkElement
 {
- CompositionSettings settings=new();CameraPose camera=new(0,0,0,0,0,0,90);int drags;KeyMark keyState;
+ CompositionSettings settings=new();CameraPose camera=new(0,0,0,0,0,0,90);int drags;bool placing;KeyMark keyState;
  // One drag is one undo step for scene keys; keyboard nudges are separate steps.
- internal object? Gesture=>IsMouseCaptured?(object)("SunPlacementMap",drags):null;
+ internal object? Gesture=>placing?(object)("SunPlacementMap",drags):null;
+ // Right-click or Esc during a drag cancels it; the token is the drag's Gesture.
+ internal event Action<object>? DragCancelled;
+ void BeginDrag(){drags++;placing=true;DragCancel.Begin(this,Cancel);}
+ void EndDrag(){placing=false;DragCancel.End(this);}
+ bool Cancel(){if(!placing)return false;var token=Gesture!;EndDrag();if(IsMouseCaptured)ReleaseMouseCapture();DragCancelled?.Invoke(token);return true;}
+ // Simulates a drag through these (azimuth, elevation) placements, then releases it or cancels it.
+ internal void DragForChecks(IEnumerable<(double Azimuth,double Elevation)> points,bool cancel){BeginDrag();foreach(var (a,e) in points)Placed?.Invoke(a,e);if(cancel)Cancel();else EndDrag();}
  internal KeyMark KeyState{get=>keyState;set{if(keyState==value)return;keyState=value;InvalidateVisual();}}
  internal event Action<double,double>? Placed;
  internal SunPlacementMap(){Focusable=true;Cursor=Cursors.Cross;AutomationProperties.SetName(this,"Sun position in sky");AutomationProperties.SetHelpText(this,"Drag to move the sun. Left and right turn around your current view; up raises the sun. Arrow keys move five degrees, Shift moves one degree.");}
  internal void Update(CompositionSettings s,CameraPose pose){if(settings==s&&camera==pose)return;settings=s;camera=pose;InvalidateVisual();}
  internal static (double Azimuth,double Elevation) FromPoint(double x,double y,double width,double height,CameraPose camera)
  {var relative=Math.Clamp(x/Math.Max(1,width),0,1)*360-180;return(CameraMath.Wrap(SceneEnvironmentEdits.CameraAzimuth(camera)-relative),Math.Clamp(90-Math.Clamp(y/Math.Max(1,height),0,1)*100,-10,90));}
- protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e){base.OnMouseLeftButtonDown(e);Focus();drags++;CaptureMouse();Place(e.GetPosition(this));e.Handled=true;}
- protected override void OnMouseMove(MouseEventArgs e){base.OnMouseMove(e);if(IsMouseCaptured&&e.LeftButton==MouseButtonState.Pressed){Place(e.GetPosition(this));e.Handled=true;}}
- protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e){base.OnMouseLeftButtonUp(e);if(IsMouseCaptured){ReleaseMouseCapture();e.Handled=true;}}
+ protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e){base.OnMouseLeftButtonDown(e);Focus();CaptureMouse();BeginDrag();Place(e.GetPosition(this));e.Handled=true;}
+ protected override void OnMouseMove(MouseEventArgs e){base.OnMouseMove(e);if(placing&&IsMouseCaptured&&e.LeftButton==MouseButtonState.Pressed){Place(e.GetPosition(this));e.Handled=true;}}
+ protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e){base.OnMouseLeftButtonUp(e);EndDrag();if(IsMouseCaptured){ReleaseMouseCapture();e.Handled=true;}}
+ protected override void OnMouseRightButtonDown(MouseButtonEventArgs e){base.OnMouseRightButtonDown(e);if(Cancel())e.Handled=true;}
+ protected override void OnLostMouseCapture(MouseEventArgs e){base.OnLostMouseCapture(e);EndDrag();}
  void Place(Point point){var p=FromPoint(point.X,point.Y,ActualWidth,ActualHeight,camera);Placed?.Invoke(p.Azimuth,p.Elevation);}
  protected override void OnKeyDown(KeyEventArgs e){base.OnKeyDown(e);var step=(Keyboard.Modifiers&ModifierKeys.Shift)!=0?1:5;var az=settings.SunAzimuth;var el=settings.SunElevation;switch(e.Key){case Key.Left:az+=step;break;case Key.Right:az-=step;break;case Key.Up:el+=step;break;case Key.Down:el-=step;break;default:return;}Placed?.Invoke(CameraMath.Wrap(az),Math.Clamp(el,-10,90));e.Handled=true;}
  protected override void OnRender(DrawingContext dc)

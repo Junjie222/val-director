@@ -63,6 +63,12 @@ static class SceneKeysVerification
    var g1=("drag",1);ed.Put([("look.exposure",[1.2])],2000,null,g1);ed.Put([("look.exposure",[1.4])],2000,null,g1);ed.Put([("look.exposure",[1.6])],2000,null,g1);
    Require(ed.Edits==3&&ed.KeyAt("look.exposure",2000)!.Value[0]==1.6&&ed.KeyAt("look.exposure",2000)!.Ease==SceneKeyEase.Default,"One drag is one undo step; a re-keyed key keeps its ease");
    ed.Undo();Require(ed.KeyAt("look.exposure",2000)!.Value[0]==1,"Undo restores the value before the drag");ed.Redo();Require(ed.KeyAt("look.exposure",2000)!.Value[0]==1.6,"Redo reapplies it");
+   var keysBefore=SceneKeyTracks.Signature(ed.Tracks);var editsBefore=ed.Edits;var g2=("drag",2);ed.Put([("look.exposure",[.5])],1500,null,g2);ed.Put([("look.exposure",[.7])],1500,null,g2);var draggedIn=ed.KeyAt("look.exposure",1500) is not null&&ed.Edits==editsBefore+1;
+   Require(draggedIn&&ed.CancelGesture(g2)&&SceneKeyTracks.Signature(ed.Tracks)==keysBefore&&ed.Edits==editsBefore&&!ed.CancelGesture(g2),"A cancelled drag puts the keys back and withdraws its undo step");
+   ed.Undo();var g3=("drag",3);ed.Put([("look.exposure",[.2])],1000,null,g3);var redoCleared=!ed.CanRedo;ed.CancelGesture(g3);
+   Require(redoCleared&&ed.CanRedo&&ed.KeyAt("look.exposure",1000)!.Value[0]==0&&ed.Redo()&&ed.KeyAt("look.exposure",2000)!.Value[0]==1.6,"A cancelled drag also gives back the redo step it had cleared");
+   var probe=new ValueField("CancelProbe",0,1,.01,2);probe.SetValue(.25);var model=.25;probe.ValueChanged+=v=>model=v;probe.DragForChecks([.5,.75],true);
+   Require(model==.25&&probe.Value==.25,"A field whose owner does not handle cancels (the Render dialog's sampling fields) gets its value from before the drag back as an ordinary edit");
    Require(!ed.Move("look.exposure",2000,1000)&&ed.LastMessage.Contains("already has a key",StringComparison.Ordinal)&&ed.Move("look.exposure",2000,2500)&&ed.KeyAt("look.exposure",2500) is not null,"Retiming onto another key of the same property is refused; otherwise it moves");
    ed.DeleteKey("look.exposure",1000);ed.DeleteKey("look.exposure",2500);Require(!ed.IsAnimated("look.exposure")&&ed.Export() is null,"Deleting the last key stops animating the property (nothing is exported)");
    Require(SceneKeyCatalog.Look("Dusk",40).All(v=>{var c=SceneKeyCatalog.Get(v.Id);return v.Value.Length==c.Components&&v.Value.All(x=>x>=c.Min&&x<=c.Max);}),"Time-of-day looks key valid values only");
@@ -172,6 +178,23 @@ static class SceneKeysVerification
    var exported=SceneKeyTracks.Signature(w.SceneKeys.Tracks);Require(w.SaveProject(),"Project saves");var saved=CineProjectStore.Read(session.PathName);
    Require(saved.SceneKeys is {Count:9}&&SceneKeyTracks.Signature(saved.SceneKeys)==exported&&!Encoding.UTF8.GetString(initialBytes).Contains("SceneKeys",StringComparison.Ordinal),"The saved project carries the scene keys (the original, unkeyed file had none)");
    w.SwitchTo(store.Open(session.PathName,match.DurationMs));Require(SceneKeyTracks.Signature(w.SceneKeys.Tracks)==exported&&!w.SceneKeys.CanUndo&&!w.Dirty&&w.Timeline.SceneLaneCountForChecks==9,"Reopening restores every key and lane (with a fresh undo history)");
+   // ---- cancelled drags (right-click or Esc) leave nothing behind: no value, key, undo step or unsaved change
+   var escSource=PresentationSource.FromVisual(w)!;void Esc(){w.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,escSource,0,System.Windows.Input.Key.Escape){RoutedEvent=System.Windows.Input.Keyboard.PreviewKeyDownEvent});}
+   w.SeekTo(tm);var cancelKeys=SceneKeyTracks.Signature(w.SceneKeys.Tracks);var cancelOrder=w.UndoOrderForChecks;var cancelLook=RenderSettings.Composition;var expoShown=expo.Value;
+   var active=expo.DragActiveForChecks([expoShown+.4,expoShown+.8,expoShown+1.2]);var keyedMidDrag=w.SceneKeys.KeyAt("look.exposure",tm) is not null&&w.Dirty;Esc();
+   Require(active&&keyedMidDrag&&!DragCancel.Active&&SceneKeyTracks.Signature(w.SceneKeys.Tracks)==cancelKeys&&w.UndoOrderForChecks==cancelOrder&&!w.Dirty&&Near(expo.Value,expoShown)&&RenderSettings.Composition==cancelLook&&w.StatusText.Contains("cancelled",StringComparison.Ordinal),
+    "Esc during a drag on an animated field removes the key it was making: no key, undo step or unsaved change remains");
+   var bloom=look.FieldForChecks("CompositionBloom");bloom.DragForChecks([.5,.9],true);
+   Require(RenderSettings.Composition==cancelLook&&bloom.Value==cancelLook.Bloom&&!w.SceneKeys.IsAnimated("look.bloom")&&!w.Dirty,"Right-click during a drag on a plain Look field puts its value back");
+   var sunMap=Find<SunPlacementMap>(scene).Single();sunMap.DragForChecks([(20,30),(40,35)],true);var fogPicker=Find<ColorField>(scene).Single();fogPicker.PickForChecks([Color.FromRgb(200,40,40),Color.FromRgb(40,200,40)],true);
+   Require(SceneKeyTracks.Signature(w.SceneKeys.Tracks)==cancelKeys&&RenderSettings.Composition==cancelLook&&w.UndoOrderForChecks==cancelOrder&&!w.Dirty,"Cancelling a sun-map drag (keyed elevation, plain direction) or a fog colour pick restores the sun, the fog and their keys");
+   w.Timeline.HoldSceneDragForChecks(null,t0,t0+700);var holding=w.Timeline.DraggingForChecks;Esc();
+   Require(holding&&!w.Timeline.DraggingForChecks&&!w.Timeline.LeftUpForChecks(t0+700)&&SceneKeyTracks.Signature(w.SceneKeys.Tracks)==cancelKeys&&!w.Dirty,"Esc during a timeline key drag leaves every key where it was");
+   var area=w.Timeline.WorkArea;var trimTo=area.StartMs+(area.EndMs-area.StartMs)/2;w.Timeline.Fit(area.StartMs-1000,area.EndMs+1000);var holdX=w.Timeline.XForChecks(area.StartMs);w.Timeline.HoldWorkStartForChecks(trimTo);var held=new{Area=w.Timeline.WorkArea,Project=w.Project.WorkArea,Dragging=w.Timeline.DraggingForChecks,w.Dirty,DragActive=DragCancel.Active};var trimmed=w.Timeline.WorkArea.StartMs==trimTo&&w.Project.WorkArea==w.Timeline.WorkArea&&w.Dirty;Esc();
+   stats["WorkAreaCancel"]=new{Area=area,TrimTo=trimTo,HoldX=holdX,View=new[]{w.Timeline.ViewStart,w.Timeline.ViewEnd},Held=held,After=w.Timeline.WorkArea,Project=w.Project.WorkArea,w.Dirty,Dragging=w.Timeline.DraggingForChecks,Status=w.StatusText};
+   Require(trimmed&&!w.Timeline.DraggingForChecks&&w.Timeline.WorkArea==area&&w.Project.WorkArea==area&&!w.Dirty,"After reopening, a work-area trim reaches the open project; Esc during the trim puts it back and leaves the project saved");
+   expo.DragForChecks([expoShown+.6],false);Require(w.SceneKeys.KeyAt("look.exposure",tm) is not null&&w.Dirty&&w.UndoOrderForChecks.Undo==cancelOrder.Undo+1,"A released drag still keys the property (one undo step)");w.UndoAny();
+   Require(SceneKeyTracks.Signature(w.SceneKeys.Tracks)==cancelKeys,"and Undo removes it");
    // ---- no keys: frames identical to the Scene value
    w.SceneKeys.RemoveAll();await Settle();var frame=w.Current!;Require(ReferenceEquals(RenderSettings.CompositionAt(frame.TimeMs),RenderSettings.Composition),"With nothing animated every renderer gets the Scene/Look object itself");
    var plainExport=await w.Gpu.CaptureExportFrameAsync(frame,640,360,CancellationToken.None);var plainExplicit=await w.Gpu.CaptureExportFrameAsync(frame,640,360,CancellationToken.None,composition:RenderSettings.Composition);

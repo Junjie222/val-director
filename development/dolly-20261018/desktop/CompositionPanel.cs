@@ -49,5 +49,5 @@ sealed class CompositionPanel : StackPanel
   Refresh();
  }
  ValueField Field(Panel parent,string label,string name,double min,double max,double step,int decimals,string unit,Func<CompositionSettings,double> read,Func<CompositionSettings,double,CompositionSettings> edit,string key)
- {var f=new ValueField(name,min,max,step,decimals,unit);Props.KeyRow(parent,label,f,keys.Add(key,f,m=>f.KeyState=m));fields.Add(f);f.ValueChanged+=v=>Change(s=>edit(s,v),f.DragGesture);refresh.Add(s=>f.SetValue(read(s)));return f;}
+ {var f=new ValueField(name,min,max,step,decimals,unit);Props.KeyRow(parent,label,f,keys.Add(key,f,m=>f.KeyState=m));fields.Add(f);f.ValueChanged+=v=>Change(s=>edit(s,v),f.DragGesture);f.DragCancelled+=t=>{keys.CancelGesture(t);Refresh();};refresh.Add(s=>f.SetValue(read(s)));return f;}
 }

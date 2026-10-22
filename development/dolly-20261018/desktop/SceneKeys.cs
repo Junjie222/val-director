@@ -260,7 +260,7 @@ sealed class SceneKeyEditor
  public bool CanUndo=>undo.Count>0;public bool CanRedo=>redo.Count>0;
  public string LastMessage {get;private set;}="";
  public event Action? Changed;
- public void Load(IEnumerable<SceneKeyTrack>? source){lastGesture=null;tracks=SceneKeyTracks.Copy(source);undo.Clear();redo.Clear();Animation=new(tracks);Changed?.Invoke();}
+ public void Load(IEnumerable<SceneKeyTrack>? source){lastGesture=openGesture=null;tracks=SceneKeyTracks.Copy(source);undo.Clear();redo.Clear();Animation=new(tracks);Changed?.Invoke();}
  public List<SceneKeyTrack>? Export()=>tracks.Count==0?null:SceneKeyTracks.Copy(tracks);
  public SceneKeyTrack? Track(string id)=>tracks.FirstOrDefault(t=>t.Property==id);
  public bool IsAnimated(string id)=>Track(id) is not null;
@@ -268,6 +268,8 @@ sealed class SceneKeyEditor
  public long[] Times=>[..tracks.SelectMany(t=>t.Keys.Select(k=>k.TimeMs)).Distinct().Order()];
  static string Label(string id)=>SceneKeyCatalog.Find(id)?.Label??id;
  object? lastGesture;
+ // The open drag's undo step: the state before it, the redo list it cleared and an undo entry it pushed past the limit (for CancelGesture).
+ object? openGesture;string? gestureBefore,gestureDropped;List<string>? gestureRedo;
  // gesture: a drag's token. Consecutive edits with the same token are one undo step.
  bool Edit(string message,Func<List<SceneKeyTrack>,string?> change,object? gesture=null)
  {
@@ -276,7 +278,20 @@ sealed class SceneKeyEditor
   SceneKeyTracks.Validate(next.Count==0?null:next,MaxTimeMs);
   if(SceneKeyTracks.Signature(next)==before){LastMessage="No change.";return false;}
   var merge=gesture is not null&&Equals(gesture,lastGesture)&&undo.Count>0;lastGesture=gesture;
-  if(!merge){undo.Add(before);if(undo.Count>UndoLimit)undo.RemoveAt(0);Edits++;}redo.Clear();tracks=next;Animation=new(tracks);LastMessage=message;Changed?.Invoke();return true;
+  if(!merge)
+  {
+   if(gesture is not null){openGesture=gesture;gestureBefore=before;gestureRedo=[..redo];}else{openGesture=null;gestureBefore=null;gestureRedo=null;}
+   undo.Add(before);gestureDropped=null;if(undo.Count>UndoLimit){gestureDropped=undo[0];undo.RemoveAt(0);}Edits++;
+  }
+  redo.Clear();tracks=next;Animation=new(tracks);LastMessage=message;Changed?.Invoke();return true;
+ }
+ // A cancelled drag (right-click or Esc): back to the keys from before it, its undo step withdrawn and the redo list it cleared restored.
+ // Edits goes back down by one, so the studio's combined undo order drops the step too. False when the drag never changed a key.
+ public bool CancelGesture(object token)
+ {
+  if(openGesture is null||!Equals(openGesture,token)||!Equals(lastGesture,token)||gestureBefore is null||gestureRedo is null||undo.Count==0)return false;
+  Restore(gestureBefore);undo.RemoveAt(undo.Count-1);if(gestureDropped is not null)undo.Insert(0,gestureDropped);redo.Clear();redo.AddRange(gestureRedo);Edits--;
+  openGesture=null;lastGesture=null;gestureBefore=gestureDropped=null;gestureRedo=null;LastMessage="Drag cancelled.";Changed?.Invoke();return true;
  }
  static SceneKeyTrack Ensure(List<SceneKeyTrack> list,string id){var t=list.FirstOrDefault(x=>x.Property==id);if(t is null){t=new(){Property=id};list.Add(t);}return t;}
  // Writes (adds or replaces) keys at one moment; a replaced key keeps its ease and turn.
@@ -320,7 +335,7 @@ sealed class SceneKeyEditor
    return moved==0?"No key there.":null;
   });
  }
- public bool Undo(){lastGesture=null;if(undo.Count==0){LastMessage="Nothing to undo.";return false;}redo.Add(SceneKeyTracks.Signature(tracks));Restore(undo[^1]);undo.RemoveAt(undo.Count-1);LastMessage="Scene keys: undone.";Changed?.Invoke();return true;}
- public bool Redo(){lastGesture=null;if(redo.Count==0){LastMessage="Nothing to redo.";return false;}undo.Add(SceneKeyTracks.Signature(tracks));Restore(redo[^1]);redo.RemoveAt(redo.Count-1);LastMessage="Scene keys: redone.";Changed?.Invoke();return true;}
+ public bool Undo(){lastGesture=openGesture=null;if(undo.Count==0){LastMessage="Nothing to undo.";return false;}redo.Add(SceneKeyTracks.Signature(tracks));Restore(undo[^1]);undo.RemoveAt(undo.Count-1);LastMessage="Scene keys: undone.";Changed?.Invoke();return true;}
+ public bool Redo(){lastGesture=openGesture=null;if(redo.Count==0){LastMessage="Nothing to redo.";return false;}undo.Add(SceneKeyTracks.Signature(tracks));Restore(redo[^1]);redo.RemoveAt(redo.Count-1);LastMessage="Scene keys: redone.";Changed?.Invoke();return true;}
  void Restore(string json){tracks=JsonSerializer.Deserialize<List<SceneKeyTrack>>(json)!;Animation=new(tracks);}
 }

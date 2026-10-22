@@ -31,15 +31,28 @@ sealed class SceneKeyRows(Func<CompositionSettings> get,Action<CompositionSettin
  }
  public event Action<string>? Failed;
  void Guard(Action a){try{a();}catch(Exception error){Failed?.Invoke(error.Message);}}
+ // The drag in progress: its token and the Scene/Look values from before it, so a cancelled drag can put them back exactly.
+ object? gestureToken;CompositionSettings? gestureBaseline;
+ // A drag made its first edit (the studio notes whether the project was already unsaved) / a drag was cancelled.
+ public event Action? GestureStarted,GestureCancelled;
  // Applies an edit made to the shown values. Returns false when nothing changed. gesture: a drag token, so one drag is one undo step.
  public bool Apply(Func<CompositionSettings,CompositionSettings> edit,object? gesture=null)
  {
+  if(gesture is null){gestureToken=null;gestureBaseline=null;}else if(!Equals(gesture,gestureToken)){gestureToken=gesture;gestureBaseline=get();GestureStarted?.Invoke();}
   var baseline=get();var shown=Shown();var after=edit(shown);after.Validate();if(after==shown)return false;
   var result=after;var keyed=new List<(string,double[])>();
   if(binding is { } b)foreach(var t in b.Editor.Tracks){var c=SceneKeyCatalog.Get(t.Property);var v=c.Read(after);if(!c.Same(v,c.Read(shown)))keyed.Add((c.Id,v));result=c.Write(result,c.Read(baseline));}
   if(result!=baseline){result.Validate();set(result);}
   if(keyed.Count>0)binding!.Editor.Put(keyed,binding.Time,null,gesture);
   return true;
+ }
+ // Right-click or Esc during a drag: the Scene/Look values and the scene keys go back to how they were before the drag, with no undo
+ // step. False when this drag changed nothing.
+ public bool CancelGesture(object token)
+ {
+  if(gestureBaseline is not { } before||!Equals(token,gestureToken))return false;gestureToken=null;gestureBaseline=null;
+  var keys=binding?.Editor.CancelGesture(token)??false;var values=get()!=before;if(values){before.Validate();set(before);}
+  if(keys||values)Edited?.Invoke();GestureCancelled?.Invoke();return true;
  }
  static string Clock(long t)=>TimelineInk.Clock(t);
  void Toggle(RowRef row)
