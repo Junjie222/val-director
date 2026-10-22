@@ -92,7 +92,7 @@ static class SceneKeyCatalog
   F("lens.focus","Focus distance","Depth of field",10,100000,SceneKeyGate.Focus,"camera graph focus",s=>s.FocusDistanceCm,(s,v)=>s with{FocusDistanceCm=v}),
   F("lens.aperture","Aperture","Depth of field",.4,32,SceneKeyGate.Lens,"camera graph aperture",s=>s.ApertureFStop,(s,v)=>s with{ApertureFStop=v})];
  static readonly Dictionary<string,(SceneKeyChannel Channel,int Order)> byId=All.Select((c,i)=>(c,i)).ToDictionary(p=>p.c.Id,p=>(p.c,p.i),StringComparer.Ordinal);
- public static SceneKeyChannel? Find(string id)=>byId.TryGetValue(id,out var c)?c.Channel:null;
+ public static SceneKeyChannel? Find(string id)=>byId.TryGetValue(id,out var c)?c.Channel:ObjectKeyCatalog.Find(id);
  public static SceneKeyChannel Get(string id)=>Find(id)??throw new InvalidDataException($"Unknown scene key property \"{id}\".");
  public static int Order(string id)=>byId.TryGetValue(id,out var c)?c.Order:int.MaxValue;
  // Is the switch that lets this channel act on? (A channel whose switch is off keeps its keys; the panels say why nothing changes.)

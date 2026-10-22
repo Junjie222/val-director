@@ -19,9 +19,9 @@ static class RenderSettings
  // Keep the old preset indexes usable by existing projects and the legacy viewer. The composition object is authoritative.
  public static int Look {get=>composition.Temperature>.1?1:composition.Temperature<-.1?2:0;set{if(value is <0 or >2)throw new ArgumentOutOfRangeException(nameof(value));Composition=composition with{Temperature=value switch{1=>.55,2=>-.55,_=>0}};}}
  public static int Focus {get=>!composition.DepthOfField?0:composition.ApertureFStop<2?2:1;set{if(value is <0 or >2)throw new ArgumentOutOfRangeException(nameof(value));Composition=composition with{DepthOfField=value>0,ApertureFStop=value==0?composition.ApertureFStop:Focuses[value].FStop};}}
- public static CompositionSettings Composition {get=>composition;set{ArgumentNullException.ThrowIfNull(value);value.Validate();composition=value;}}
+ public static CompositionSettings Composition {get=>composition;set{ArgumentNullException.ThrowIfNull(value);value.Validate();composition=value.Objects is null&&composition.Objects is {Count:>0}?value with{Objects=composition.Objects}:value;}}
  public static CompositionSettings CaptureComposition()=>composition with{};
- public static void RestoreComposition(CompositionSettings? settings)=>Composition=settings is null?new():settings with{};
+ public static void RestoreComposition(CompositionSettings? settings){composition=new();Composition=settings is null?new():settings with{};}
  // Scene keys of the open project (immutable snapshot). Every renderer that is not handed an explicit grade samples them at its frame's time;
  // with no keys the baseline object itself is returned, so frames are identical to a project without scene keys.
  public static SceneKeyAnimation SceneKeys {get;set;}=SceneKeyAnimation.Empty;
