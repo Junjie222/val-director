@@ -778,6 +778,7 @@ sealed class StudioWindow : Window
  void ShowInfo()
  {
   if(infoWindow is not null){infoWindow.Activate();return;}var text=InfoText+"\n\nSmooth View smooths recorded view angles for presentation; its true-aim crosshair marks recorded aim. POV feel adds authored camera motion, reconstructed weapon kick, bob, sway, weapon FOV, handedness and class pivots.";
+  text+="\n\nSky, clouds, moon/night and rain are authored (no native source). Wet-film ratios and puddle colour translate measured native material parameters; the rest of the water appearance is authored.";
   infoWindow=new Window{Owner=this,Title="Replay info and limits",Width=560,Height=460,Background=Res("Panel",28,28,28),ShowInTaskbar=false,WindowStartupLocation=WindowStartupLocation.CenterOwner,Content=new ScrollViewer{Content=new TextBlock{Text=text,TextWrapping=TextWrapping.Wrap,Margin=new(16)}}};DarkTitle(infoWindow);
   if(NativePlacement.Offscreen){infoWindow.WindowStartupLocation=WindowStartupLocation.Manual;infoWindow.Left=NativePlacement.Left;infoWindow.Top=NativePlacement.Top;}infoWindow.Closed+=(s,e)=>infoWindow=null;infoWindow.Show();
  }

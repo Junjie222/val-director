@@ -13,14 +13,14 @@ namespace ValorantMvm;
 // switch never own these values. Sun is directional; fog is a world-height layer, not a placed prop.
 static class SceneEnvironmentEdits
 {
- internal static CompositionSettings PreserveEnvironment(CompositionSettings source,CompositionSettings target)=>target with
+ internal static CompositionSettings PreserveEnvironment(CompositionSettings source,CompositionSettings target)=>(target with
  {
   CustomLighting=source.CustomLighting,SunAzimuth=source.SunAzimuth,SunElevation=source.SunElevation,SunIntensity=source.SunIntensity,
   SkyIntensity=source.SkyIntensity,SunWarmth=source.SunWarmth,SunAngularSize=source.SunAngularSize,
   CustomFog=source.CustomFog,FogEnabled=source.FogEnabled,FogDensity=source.FogDensity,FogHeightCm=source.FogHeightCm,
   FogHeightFalloff=source.FogHeightFalloff,FogStartCm=source.FogStartCm,FogRed=source.FogRed,FogGreen=source.FogGreen,FogBlue=source.FogBlue,BakedBounce=source.BakedBounce,
   ShaftAmount=source.ShaftAmount,ShaftScatter=source.ShaftScatter,ShaftRangeM=source.ShaftRangeM,DustAmount=source.DustAmount,DustSizeMm=source.DustSizeMm,DustRangeM=source.DustRangeM,DustBrightness=source.DustBrightness
- };
+ }).WithAtmosphereOf(source);
  internal static double CameraAzimuth(CameraPose camera)=>CameraMath.Wrap(90-camera.Yaw);
  internal static CompositionSettings PlaceSun(CompositionSettings s,CameraPose camera,double relativeYaw=0,double? elevation=null)=>s with
  {CustomLighting=true,SunAzimuth=CameraMath.Wrap(CameraAzimuth(camera)-relativeYaw),SunElevation=Math.Clamp(elevation??camera.Pitch,-10,90)};
@@ -28,14 +28,14 @@ static class SceneEnvironmentEdits
  {SunIntensity=preset switch{0=>1.2,2=>1.5,_=>1.4},SkyIntensity=preset==2?.65:1,SunWarmth=preset switch{0=>.45,2=>.85,_=>0},SunAngularSize=preset==1?.5357:2};
  internal static CompositionSettings FogPreset(CompositionSettings s,int preset)=>s with
  {CustomFog=true,FogEnabled=preset!=3,FogDensity=preset switch{0=>.35,1=>1.2,2=>2.5,_=>s.FogDensity},FogHeightFalloff=1,FogStartCm=preset==0?700:0,FogRed=.62,FogGreen=.72,FogBlue=.8};
- internal static CompositionSettings ResetSun(CompositionSettings s)=>PreserveEnvironment(new CompositionSettings(),s) with
- {CustomFog=s.CustomFog,FogEnabled=s.FogEnabled,FogDensity=s.FogDensity,FogHeightCm=s.FogHeightCm,FogHeightFalloff=s.FogHeightFalloff,FogStartCm=s.FogStartCm,FogRed=s.FogRed,FogGreen=s.FogGreen,FogBlue=s.FogBlue,ShaftAmount=s.ShaftAmount,ShaftScatter=s.ShaftScatter,ShaftRangeM=s.ShaftRangeM,DustAmount=s.DustAmount,DustSizeMm=s.DustSizeMm,DustRangeM=s.DustRangeM,DustBrightness=s.DustBrightness};
- internal static CompositionSettings ResetFog(CompositionSettings s)=>PreserveEnvironment(new CompositionSettings(),s) with
- {CustomLighting=s.CustomLighting,SunAzimuth=s.SunAzimuth,SunElevation=s.SunElevation,SunIntensity=s.SunIntensity,SkyIntensity=s.SkyIntensity,SunWarmth=s.SunWarmth,SunAngularSize=s.SunAngularSize,BakedBounce=s.BakedBounce,ShaftAmount=s.ShaftAmount,ShaftScatter=s.ShaftScatter,ShaftRangeM=s.ShaftRangeM,DustAmount=s.DustAmount,DustSizeMm=s.DustSizeMm,DustRangeM=s.DustRangeM,DustBrightness=s.DustBrightness};
+ internal static CompositionSettings ResetSun(CompositionSettings s)=>(PreserveEnvironment(new CompositionSettings(),s) with
+ {CustomFog=s.CustomFog,FogEnabled=s.FogEnabled,FogDensity=s.FogDensity,FogHeightCm=s.FogHeightCm,FogHeightFalloff=s.FogHeightFalloff,FogStartCm=s.FogStartCm,FogRed=s.FogRed,FogGreen=s.FogGreen,FogBlue=s.FogBlue,ShaftAmount=s.ShaftAmount,ShaftScatter=s.ShaftScatter,ShaftRangeM=s.ShaftRangeM,DustAmount=s.DustAmount,DustSizeMm=s.DustSizeMm,DustRangeM=s.DustRangeM,DustBrightness=s.DustBrightness}).WithAtmosphereOf(s) with{Night=0};
+ internal static CompositionSettings ResetFog(CompositionSettings s)=>(PreserveEnvironment(new CompositionSettings(),s) with
+ {CustomLighting=s.CustomLighting,SunAzimuth=s.SunAzimuth,SunElevation=s.SunElevation,SunIntensity=s.SunIntensity,SkyIntensity=s.SkyIntensity,SunWarmth=s.SunWarmth,SunAngularSize=s.SunAngularSize,BakedBounce=s.BakedBounce,ShaftAmount=s.ShaftAmount,ShaftScatter=s.ShaftScatter,ShaftRangeM=s.ShaftRangeM,DustAmount=s.DustAmount,DustSizeMm=s.DustSizeMm,DustRangeM=s.DustRangeM,DustBrightness=s.DustBrightness}).WithAtmosphereOf(s);
  internal static CompositionSettings FogAtCamera(CompositionSettings s,CameraPose camera)=>s with{CustomFog=true,FogEnabled=true,FogHeightCm=Math.Clamp(camera.Z,-100000,100000)};
 }
 
-sealed class SceneEnvironmentPanel : StackPanel
+sealed partial class SceneEnvironmentPanel : StackPanel
 {
  readonly Func<CompositionSettings> get;readonly Action<CompositionSettings> set;readonly Func<CameraPose> camera;
  readonly List<Action<CompositionSettings>> refresh=[];readonly List<ValueField> fields=[];readonly SunPlacementMap sky;readonly TextBlock position,keyStatus;
@@ -78,8 +78,7 @@ sealed class SceneEnvironmentPanel : StackPanel
   Field(sun,"Map bounce","SceneSunBakedBounce",0,1,.05,2,"",s=>s.BakedBounce,(s,v)=>s with{CustomLighting=true,BakedBounce=v},0,"How much of the map's baked indirect light, sky and lamps stays with your sun. 1 keeps the original shading.","sun.bounce");
   Props.Buttons(sun,Props.Command("Reset sun","SceneSunReset",()=>ChangeValues(SceneEnvironmentEdits.ResetSun,0),"Back to the recorded map sun"));
   // ---- Sky
-  var skyBody=Props.Section(this,"Sky",false,"SceneSkySection",()=>{var s=Shown();return s.SkyIntensity==1?"Map sky":"fill "+N(s.SkyIntensity,"0.00");},()=>ChangeValues(ResetSky,0),()=>Capture().SkyIntensity!=Defaults.SkyIntensity);
-  Field(skyBody,"Fill light","SceneSkyBrightness",0,4,.05,2,"",s=>s.SkyIntensity,(s,v)=>s with{CustomLighting=true,SkyIntensity=v},0,"Sky light reaching shaded areas","sky.fill");
+  BuildSky();BuildWeather();
   // ---- Fog
   var fog=Props.Section(this,"Fog",true,"SceneFogSection",()=>{var s=Shown();return !s.CustomFog?"Map fog":!s.FogEnabled?"Off":"density "+N(s.FogDensity,"0.00")+$" · #{(int)Math.Round(s.FogRed*255):X2}{(int)Math.Round(s.FogGreen*255):X2}{(int)Math.Round(s.FogBlue*255):X2}";},()=>ChangeValues(SceneEnvironmentEdits.ResetFog,1),()=>{var s=Capture();return SceneEnvironmentEdits.ResetFog(s)!=s;});fogSection=(Expander)Children[^1];
   var useFog=Props.Toggle(fog,"Fog","SceneFogEnabled",on=>Change(v=>v with{CustomFog=true,FogEnabled=on},1),"Height fog. Off removes the map fog too.");refresh.Add(s=>useFog.IsChecked=!s.CustomFog||s.FogEnabled);

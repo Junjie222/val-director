@@ -73,6 +73,39 @@ sealed record CompositionSettings
  public double FlareSun {get;init;}=1;
  public int FlareTint {get;init;}
  public int FlareStreakTint {get;init;}
+ // Atmosphere (atmosphere pass): an authored sky with a procedural cloud layer and moving cloud shadows, night (moon light, stars, a
+ // night relight that keeps the map lamps) and rain with a wet-surface water shader. Every default is "off" or unused while off: a
+ // project that leaves them alone saves and renders exactly as before. Mirrors Environment Sky/Clouds/Weather cards.
+ public bool Clouds {get;init;}
+ public double CloudCoverage {get;init;}=.5;
+ public double CloudBaseM {get;init;}=600;
+ public double CloudWindSpeed {get;init;}=6;
+ public double CloudWindDirection {get;init;}=60;
+ public double CloudSoftness {get;init;}=.5;
+ public double CloudShadows {get;init;}=.8;
+ public double Night {get;init;}
+ public double Stars {get;init;}=.6;
+ public double MoonSize {get;init;}=2;
+ public int Weather {get;init;}
+ public double RainIntensity {get;init;}=.6;
+ public double RainWind {get;init;}=2;
+ public double RainWindDirection {get;init;}=60;
+ public double Wetness {get;init;}=.8;
+ public double Puddles {get;init;}=.5;
+ public double Ripples {get;init;}=1;
+ public double Splashes {get;init;}=.6;
+ public bool Lightning {get;init;}
+ public double LightningInterval {get;init;}=12;
+ public double LightningStrength {get;init;}=1;
+ public int LightningSeed {get;init;}
+ // Night needs the custom light (the moon is the user's directional light); clouds, night and weather each switch the authored sky on.
+ [JsonIgnore] public bool NightActive=>CustomLighting&&Night>0;
+ [JsonIgnore] public bool Raining=>Weather==1&&RainIntensity>0;
+ [JsonIgnore] public bool WetActive=>Weather==1&&(Wetness>0||Puddles>0);
+ [JsonIgnore] public bool LightningActive=>Weather==1&&Lightning&&LightningStrength>0;
+ [JsonIgnore] public bool AtmosphereSky=>Clouds||NightActive||Weather==1;
+ [JsonIgnore] public bool CloudShadowsActive=>Clouds&&CloudShadows>0&&CloudCoverage>0;
+ [JsonIgnore] public bool AtmosphereActive=>AtmosphereSky;
  [JsonIgnore] public bool HasImageEffects=>ExposureEv!=0||Temperature!=0||Tint!=0||Contrast!=1||Saturation!=1||Bloom!=0||Vignette!=0||LetterboxAspect!=0||HasLensEffects;
  // Effects of this pass (auto exposure, aberration, flare): when none is active the composition is exactly the earlier one.
  [JsonIgnore] public bool HasLensEffects=>AutoExposure||ChromaticAberration>0||FlareActive;
@@ -93,10 +126,18 @@ sealed record CompositionSettings
   Range(FlareIntensity,0,2,nameof(FlareIntensity));Range(FlareThreshold,.75,1,nameof(FlareThreshold));if(FlareGhosts is <0 or >LensFlareMath.MaxGhosts)throw new InvalidDataException("Invalid composition FlareGhosts.");
   Range(FlareHalo,0,2,nameof(FlareHalo));Range(FlareStreak,0,3,nameof(FlareStreak));Range(FlareStreakLength,.05,1,nameof(FlareStreakLength));Range(FlareSun,0,2,nameof(FlareSun));
   if(FlareTint<0||FlareTint>=LensFlareMath.Tints.Length)throw new InvalidDataException("Invalid composition FlareTint.");if(FlareStreakTint<0||FlareStreakTint>=LensFlareMath.StreakTints.Length)throw new InvalidDataException("Invalid composition FlareStreakTint.");
+  Range(CloudCoverage,0,1,nameof(CloudCoverage));Range(CloudBaseM,50,5000,nameof(CloudBaseM));Range(CloudWindSpeed,0,60,nameof(CloudWindSpeed));Range(CloudWindDirection,-180,180,nameof(CloudWindDirection));Range(CloudSoftness,0,1,nameof(CloudSoftness));Range(CloudShadows,0,1,nameof(CloudShadows));
+  Range(Night,0,1,nameof(Night));Range(Stars,0,1,nameof(Stars));Range(MoonSize,.5,8,nameof(MoonSize));if(Weather is <0 or >1)throw new InvalidDataException("Invalid composition Weather.");
+  Range(RainIntensity,0,1,nameof(RainIntensity));Range(RainWind,0,20,nameof(RainWind));Range(RainWindDirection,-180,180,nameof(RainWindDirection));Range(Wetness,0,1,nameof(Wetness));Range(Puddles,0,1,nameof(Puddles));Range(Ripples,0,2,nameof(Ripples));Range(Splashes,0,1,nameof(Splashes));
+  Range(LightningInterval,2,60,nameof(LightningInterval));Range(LightningStrength,0,4,nameof(LightningStrength));if(LightningSeed is <0 or >99999)throw new InvalidDataException("Invalid composition LightningSeed.");
  }
  // Fields added by the look-tools pass. A project or preset that leaves them at their defaults is written exactly as before.
  internal static readonly string[] LookToolFields=[nameof(AutoExposure),nameof(AutoExposureSpeed),nameof(AutoExposureCompensation),nameof(GrainAmount),nameof(GrainSizePx),nameof(GrainColour),nameof(GrainSeed),nameof(ChromaticAberration),
   nameof(LensFlare),nameof(FlareIntensity),nameof(FlareThreshold),nameof(FlareGhosts),nameof(FlareHalo),nameof(FlareStreak),nameof(FlareStreakLength),nameof(FlareSun),nameof(FlareTint),nameof(FlareStreakTint)];
+ // Fields added by the atmosphere pass; like the look-tool fields they are written only when they differ from their defaults.
+ internal static readonly string[] AtmosphereFields=[nameof(Clouds),nameof(CloudCoverage),nameof(CloudBaseM),nameof(CloudWindSpeed),nameof(CloudWindDirection),nameof(CloudSoftness),nameof(CloudShadows),nameof(Night),nameof(Stars),nameof(MoonSize),
+  nameof(Weather),nameof(RainIntensity),nameof(RainWind),nameof(RainWindDirection),nameof(Wetness),nameof(Puddles),nameof(Ripples),nameof(Splashes),nameof(Lightning),nameof(LightningInterval),nameof(LightningStrength),nameof(LightningSeed)];
+ internal static readonly string[] OptionalFields=[..LookToolFields,..AtmosphereFields];
 }
 
 // Editable text is a draft until commit. Refreshes may update the model without discarding a partial or invalid entry.

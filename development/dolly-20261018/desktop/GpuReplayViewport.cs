@@ -15,7 +15,7 @@ sealed partial class GpuReplayViewport : Grid
  bool authoredCamera;Viewport3D? vmView;
  // Studio shot-camera mode reuses this viewport (no second renderer): authored camera = no player POV weapon layer.
  internal bool AuthoredCamera{get=>authoredCamera;set{if(authoredCamera==value)return;authoredCamera=value;if(vmView is not null)vmView.Visibility=value||profileHideViewmodel||profileGpuViewmodel?Visibility.Collapsed:Visibility.Visible;if(current is not null)SetReplayFrame(current);Invalidate();}}
- readonly GpuWorldRenderer renderer;
+ readonly GpuWorldRenderer renderer;internal GpuWorldRenderer? Renderer=>renderer;
  readonly GLWpfControl gl=new();
  readonly PerspectiveCamera viewmodelCamera=new(){Position=new(0,0,0),LookDirection=new(1,0,0),UpDirection=new(0,0,1),NearPlaneDistance=.05,FarPlaneDistance=1000};
  readonly ModelVisual3D viewmodelVisual=new();
@@ -446,7 +446,7 @@ sealed partial class GpuReplayViewport : Grid
     else renderer.Draw(current,width,height);
     renderer.DrawShotEffects(current);renderer.DrawNativeVfx(current);
     // The sun probe and the focus-aid depth read the world depth here: the viewmodel below clears depth for the gun.
-    var lookShown=DisplayMode is ViewportDisplayMode.Lit or ViewportDisplayMode.Rendered;var previewShown=false;var look=RenderSettings.Composition;
+    var lookShown=DisplayMode is ViewportDisplayMode.Lit or ViewportDisplayMode.Rendered;var previewShown=false;var look=RenderSettings.CompositionAt(current.TimeMs);
     var liveSun=lookShown&&look.PreviewEnabled?renderer.ProbeWorldSun(current.Camera,look,width,height):null;if(lookShown)renderer.CaptureFocusDepth(width,height,FocusAid,look);
     if(profileGpuViewmodel&&!authoredCamera&&current.FirstPersonWeapon&&renderer.DrawViewmodel(viewmodelVisual.Content,viewmodelCamera.FieldOfView,width,height,current.Camera))liveSun=renderer.SunPastViewmodel(liveSun,width,height);
     if(profileGpuViewmodel&&!authoredCamera&&current.FirstPersonWeapon)renderer.DrawPovShotEffects(current,viewmodelCamera.FieldOfView,width,height,viewmodelVisual.Content);
