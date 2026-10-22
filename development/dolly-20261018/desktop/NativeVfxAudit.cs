@@ -81,7 +81,7 @@ static class NativeVfxAudit
     var n=0;foreach(var sp in particles)foreach(var t in new[]{sp.Ally,sp.Enemy}.Distinct())if(vfx.System(t) is { } s){var (k,m)=Emitters(vfx,s);n+=k;missing.AddRange(m);}else missing.Add($"'{property}' {name}: system {t?.Split('/')[^1]} not bundled");
     if(n>0){drawn.Add($"'{property}' {name} ({when})");inferred.Add($"'{property}' {name}: when it plays ({when}) is inferred from the property name{(particles.Any(p=>p.Ally!=p.Enemy)?"; ally/enemy template by viewer relation":"")}");}
    }
-   if(first.ClassPath.Split('/')[^1].StartsWith("Patch_",StringComparison.Ordinal)&&!missing.Any(m=>m.Contains("per-cell patch effect",StringComparison.Ordinal)))missing.Add("ground patch: its cells spread over the floor at runtime (not recorded) and their visuals come from the patch system, not from a drawable component");
+   if(first.ClassPath.Split('/')[^1].StartsWith("Patch_",StringComparison.Ordinal)&&!missing.Any(m=>m.Contains("per-cell patch effect",StringComparison.Ordinal)))missing.Add("ground patch: no exported property names its ground visual (the patch graph that spawns it per spread cell is not exported; same-folder systems such as Thorne_4_3P_SlowZone/_3PFoe_SlowZone are referenced by nothing exported) and the cells it spreads over are computed at runtime, not recorded");
    foreach(var o in actor.Other.Where(o=>OtherVisuals.Contains(o.Type)))missing.Add($"{o.Name} ({o.Type}{(o.Assets.Length>0?": "+string.Join(", ",o.Assets):"")}): {(o.Type is "AresTrailComponent" or "GrenadeExplodeIndicator_C"?"through-wall indicator shown only while the projectile is occluded (conditional, not reproduced)":"runtime component not reproduced")}");
    // gaps: native world-space visuals that should show for an unobstructed viewer and are not drawn; conditional effects and non-visual
    // components are listed but do not make a class partial
@@ -182,7 +182,7 @@ static class NativeVfxAudit
    // (5b) Miks' windup glyphs: one 4 x 4 frame per sprite (the Animation Phase dynamic parameter), not the whole sheet; Sova's shock-dart
    // sphere: rim opacity from its Fresnel dynamic parameter (transparent facing the camera, opaque at the silhouette)
    var thumper=data.WorldObjects.Where(o=>o.ClassPath.EndsWith("/GameObject_Thumper_Concuss",StringComparison.Ordinal)).OrderBy(o=>o.StartMs).First();
-   var glyphs=NativeVfxScene.World(Frame(thumper.StartMs+500,-1)).Where(p=>p.Source.EndsWith("/RawEnergy05_FB",StringComparison.Ordinal)).ToList();
+   var glyphs=NativeVfxScene.World(Frame(thumper.StartMs+500,-1)).Where(p=>p.Source.EndsWith("/ RawEnergy05_FB",StringComparison.Ordinal)).ToList();
    static double USpan(NativeVfxScene.Part p){var us=Enumerable.Range(0,p.Vertices.Length/12).Select(i=>(double)p.Vertices[i*12+6]).ToArray();return us.Max()-us.Min();}
    stats["MiksGlyphs"]=new{thumper.ActorGuid,Parts=glyphs.Count,MaxUSpan=glyphs.Select(USpan).DefaultIfEmpty(1).Max()};
    Require(glyphs.Count>0&&glyphs.All(p=>USpan(p)<=.2501),"Miks' windup glyphs draw one 4 x 4 frame each (Animation Phase), not the whole sheet");

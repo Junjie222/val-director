@@ -1,0 +1,54 @@
+--- AgentAssetExport/Program.cs
++++ exporter-bc7/Program.cs
+@@ -8,6 +8,9 @@
+ //  - no game launch, process memory, network (OnDemandOptions=null), keys or installs; outputs stay private
+ // Usage: AgentAssetExport <bundle> <paks> <usmap> <job.json> <new-output-dir>
+ // agent-vfx-pass-20261019 copy: adds the "texture" item kind (one Texture2D package to PNG); everything else unchanged.
++// native-vfx-stream-audit copy (exporter-bc7): a BC7 texture whose CUE4Parse conversion fails because the native Detex library is not part
++// of the approved bundle is decoded from its top mip's bulk data with the bundle's managed AssetRipper.TextureDecoder (Bc7) and written as
++// a straight RGBA PNG (texel values as stored, like the CUE4Parse PNG path); everything else unchanged.
+ // Job "agent-asset-export-job/1": {schema,name,purpose,containers?[],labels?{},items:[{kind,path,tag?,...options}]}
+ //  skeletal_mesh {geometry=true, materials=true, materialProperties=true, skeleton=true, socketFormat="Bone"}
+ //  skeleton {gltf=false}            static_mesh {geometry=true, materials=true, materialProperties=true}
+@@ -326,8 +329,36 @@
+         var rel = PackageRel(texture, path);
+         var r = new Dictionary<string, object?> { ["DecodedObjects"] = exports.Select(x => new { Type = x.GetType().FullName, x.Name }).ToArray() };
+         r["Image"] = Done.Add("texture:" + rel) ? await Session(texture, true, ESocketFormat.Bone) : "duplicate";
++        var png = Path.Combine(Output, "export", rel.Replace('/', Path.DirectorySeparatorChar) + ".png");
++        if (texture.Format == CUE4Parse.UE4.Assets.Exports.Texture.EPixelFormat.PF_BC7 && !File.Exists(png))
++        {
++            var mip = texture.GetFirstMip() ?? throw new InvalidDataException("BC7 texture without a mip: " + path);
++            var data = mip.BulkData?.Data ?? throw new InvalidDataException("BC7 mip without bulk data: " + path);
++            int w = mip.SizeX, h = mip.SizeY; if (w <= 0 || h <= 0 || w > 8192 || h > 8192 || data.Length < ((w + 3) / 4) * ((h + 3) / 4) * 16) throw new InvalidDataException("BC7 mip size out of range: " + path);
++            AssetRipper.TextureDecoder.Bc.Bc7.Decompress<AssetRipper.TextureDecoder.Rgb.Formats.ColorBGRA<byte>, byte>(data, w, h, out byte[] bgra);
++            Directory.CreateDirectory(Path.GetDirectoryName(png)!); WritePng(png, bgra, w, h);
++            r["ManagedBc7"] = new { File = Rel(png), Width = w, Height = h, Decoder = "AssetRipper.TextureDecoder.Bc.Bc7 (approved bundle)", Sha256 = Sha(png) };
++        }
+         return r;
+     }
++    // Minimal PNG writer (8-bit RGBA, zlib IDAT, CRC-32) for the managed BC7 path; refuses to overwrite.
++    static void WritePng(string file, byte[] bgra, int w, int h)
++    {
++        var raw = new byte[h * (w * 4 + 1)];
++        for (var y = 0; y < h; y++) { raw[y * (w * 4 + 1)] = 0; for (var x = 0; x < w; x++) { var s = (y * w + x) * 4; var d = y * (w * 4 + 1) + 1 + x * 4; raw[d] = bgra[s + 2]; raw[d + 1] = bgra[s + 1]; raw[d + 2] = bgra[s]; raw[d + 3] = bgra[s + 3]; } }
++        using var z = new MemoryStream(); using (var zs = new System.IO.Compression.ZLibStream(z, System.IO.Compression.CompressionLevel.Optimal, true)) zs.Write(raw);
++        using var o = new FileStream(file, FileMode.CreateNew, FileAccess.Write);
++        o.Write(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 });
++        void Chunk(string type, byte[] body)
++        {
++            var len = new byte[4]; System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(len, body.Length); o.Write(len);
++            var typed = Encoding.ASCII.GetBytes(type).Concat(body).ToArray(); o.Write(typed);
++            uint c = 0xFFFFFFFF; foreach (var b in typed) { c ^= b; for (var k = 0; k < 8; k++) c = (c & 1) != 0 ? 0xEDB88320 ^ (c >> 1) : c >> 1; }
++            var crc = new byte[4]; System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(crc, ~c); o.Write(crc);
++        }
++        var ihdr = new byte[13]; System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(ihdr, w); System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(ihdr.AsSpan(4), h); ihdr[8] = 8; ihdr[9] = 6;
++        Chunk("IHDR", ihdr); Chunk("IDAT", z.ToArray()); Chunk("IEND", Array.Empty<byte>());
++    }
+ 
+     static object Sequence(UAnimSequence sequence, string fallback, bool allFrames, bool includeRefPose, List<object> extra)
+     {
+--- AgentAssetExport/AgentAssetExport.csproj
++++ exporter-bc7/AgentAssetExport.csproj
+@@ -1 +1 @@
+-<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><TreatWarningsAsErrors>true</TreatWarningsAsErrors><NuGetAudit>false</NuGetAudit><SatelliteResourceLanguages>en</SatelliteResourceLanguages><GenerateDocumentationFile>false</GenerateDocumentationFile></PropertyGroup><ItemGroup><Reference Include="CUE4Parse"><HintPath>..\..\approved-fmodel\bundle\CUE4Parse.dll</HintPath><Private>false</Private></Reference><Reference Include="CUE4Parse-Conversion"><HintPath>..\..\approved-fmodel\bundle\CUE4Parse-Conversion.dll</HintPath><Private>false</Private></Reference><Reference Include="OffiUtils"><HintPath>..\..\approved-fmodel\bundle\OffiUtils.dll</HintPath><Private>false</Private></Reference><Reference Include="Newtonsoft.Json"><HintPath>..\..\approved-fmodel\bundle\Newtonsoft.Json.dll</HintPath><Private>false</Private></Reference></ItemGroup></Project>
++<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><TreatWarningsAsErrors>true</TreatWarningsAsErrors><NuGetAudit>false</NuGetAudit><SatelliteResourceLanguages>en</SatelliteResourceLanguages><GenerateDocumentationFile>false</GenerateDocumentationFile></PropertyGroup><ItemGroup><Reference Include="CUE4Parse"><HintPath>..\..\approved-fmodel\bundle\CUE4Parse.dll</HintPath><Private>false</Private></Reference><Reference Include="CUE4Parse-Conversion"><HintPath>..\..\approved-fmodel\bundle\CUE4Parse-Conversion.dll</HintPath><Private>false</Private></Reference><Reference Include="OffiUtils"><HintPath>..\..\approved-fmodel\bundle\OffiUtils.dll</HintPath><Private>false</Private></Reference><Reference Include="AssetRipper.TextureDecoder"><HintPath>..\..\approved-fmodel\bundle\AssetRipper.TextureDecoder.dll</HintPath><Private>false</Private></Reference><Reference Include="Newtonsoft.Json"><HintPath>..\..\approved-fmodel\bundle\Newtonsoft.Json.dll</HintPath><Private>false</Private></Reference></ItemGroup></Project>
