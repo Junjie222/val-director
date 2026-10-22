@@ -108,7 +108,7 @@ internal static partial class NativeVfxScene
    report.Add(new{o.ActorGuid,o.ClassPath,o.StartMs,o.EndMsExclusive,Age=age,Truncated=truncated,Viewer=ally is null?"unknown":ally.Value?"ally":"enemy",Scalars=actor.Scalars.Where(x=>x.Key.StartsWith("Smoke",StringComparison.Ordinal)).ToDictionary(x=>x.Key,x=>x.Value),
     Curves=actor.CurveRefs?.Keys.ToArray(),Phases=phases.Select(ph=>{var live=age>=ph.Start&&age<ph.End;var system=vfx.System(ph.System);
      return new{ph.Key,ph.Fxc,ph.Start,ph.Stop,ph.End,ph.System,ph.Variant,Live=live,Emitters=live&&system is not null?vfx.Evaluate(system,age-ph.Start,o.ActorGuid,ph.Stop,ally:ally).GroupBy(x=>x.Emitter).Select(g=>{var look=vfx.SmokeLookFor(g.Key.Material);
-      return new{g.Key.Index,g.Key.Name,g.Key.Kind,g.Key.Material,Family=look is null?null:NativeVfx.SmokeFamilyNames[look.Family],Live=g.Count(),Dynamic=g.First().Dynamic.ToString(),Team=g.First().Team.ToString(),Size=g.First().Size.X};}).ToArray():null};}).ToArray()});
+      return new{g.Key.Index,g.Key.Name,g.Key.Kind,g.Key.Material,Family=look is null?null:NativeVfx.SmokeFamilyNames[look.Family],Live=g.Count(),Dynamic=g.First().Dynamic,Team=g.First().Team.ToString(),Size=g.First().Size.X};}).ToArray():null};}).ToArray()});
   }
   return report;
  }

@@ -16,7 +16,7 @@ TASK = P.parent
 TAG = sys.argv[1]
 OUT = P / f'source-vfx-{TAG}'
 if OUT.exists(): raise SystemExit('output exists')
-ROOTS = [*sorted((P / 'export-agents').glob('agent-meta-*')), *sorted((P / 'export-agents').glob('export-deps-*')), *sorted((P / 'export-agents').glob('iso-deps-*')), *sorted((P / 'export-agents').glob('smk-deps-*')), *sorted((P / 'export-agents').glob('agent-assets-*')), P / 'export-meta-r1', *sorted((P / 'export-agents').glob('rey-deps-*'))]
+ROOTS = [*sorted((P / 'export-agents').glob('agent-meta-*')), *sorted((P / 'export-agents').glob('export-deps-*')), *sorted((P / 'export-agents').glob('iso-deps-*')), *sorted((P / 'export-agents').glob('smk-deps-*')), *sorted((P / 'export-agents').glob('agent-assets-*')), P / 'export-meta-r1', *sorted((P / 'export-agents').glob('rey-deps-*')), *sorted((P / 'export-agents').glob('aud-deps-*'))]
 # MVM_VFX_EXCLUDE_ROOTS (comma-separated export folder names) reproduces an earlier bundle's inputs when later export waves exist
 ROOTS = [r for r in ROOTS if r.name not in set(filter(None, __import__('os').environ.get('MVM_VFX_EXCLUDE_ROOTS', '').split(',')))]
 ABILITY = TASK / 'studio-polish-pass-20261019' / 'source-abilities' / 'ability-data.json'
@@ -144,6 +144,9 @@ def main_export(pkg):
     stem = pkg.rsplit('/', 1)[1]
     for candidate in (stem, 'Default__' + stem + '_C', stem + '_C', stem.replace('+', '_')):
         if candidate in exports(pkg): return export(pkg, candidate)
+    # the main export's name can differ from the package name in case only (Aggrobot_E_bubbleForm_FOE holds Aggrobot_E_bubbleForm_Foe)
+    for name in exports(pkg):
+        if name.lower() == stem.lower(): return export(pkg, name)
     return load(matprops[norm(pkg)]) if norm(pkg) in matprops else None
 
 missing = {}
@@ -157,7 +160,7 @@ def material(ref):
     pkg = pkg_of(ref.get('ObjectPath')) if isinstance(ref, dict) else ref
     if not pkg or pkg in materials: return pkg
     chain = []; current = pkg; textures = {}; scalars = {}; vectors = {}; blend = shading = None; switches = {}; defaults_s = {}; defaults_v = {}; defaults_w = {}; defaults_t = {}
-    clip = two_sided = None; named_t = {}; desc_named_t = {}; dyn_names = None; expression = None
+    clip = two_sided = None; named_t = {}; desc_named_t = {}; dyn_names = None; expression = None; dynamic_names = None
     for _ in range(8):
         m = main_export(current)
         if m is None: need(current, 'material'); chain.append({'path': current, 'missing': True}); break
@@ -220,6 +223,13 @@ def material(ref):
             if ced.get('DynamicParameterNames') or ced.get('FunctionInfos'):
                 expression = {'dynamic_parameters': list(ced.get('DynamicParameterNames') or []),
                               'functions': sorted({pkg_of(((f or {}).get('Function') or {}).get('ObjectPath')) for f in ced.get('FunctionInfos') or []} - {None})}
+            # the graph's per-particle dynamic parameter names (CachedExpressionData.DynamicParameterNames, slot order): a Cascade
+            # ParameterDynamic module whose ParamName is None feeds them by index (e.g. Sova's AOE_Sphere: Fresnel, FadeDist)
+            ced = m.get('CachedExpressionData') or {}
+            if not ced.get('DynamicParameterNames') and norm(current) in matprops:
+                try: ced = load(matprops[norm(current)]).get('CachedExpressionData') or {}
+                except Exception: ced = {}
+            if isinstance(ced.get('DynamicParameterNames'), list) and ced['DynamicParameterNames']: dynamic_names = [str(x) for x in ced['DynamicParameterNames']]
             break
         parent = props.get('Parent')
         if not parent: break
@@ -242,6 +252,7 @@ def material(ref):
                       'scalars': scalars, 'vectors': vectors, 'textures': files, 'switches': switches, 'clip': clip, 'two_sided': two_sided, 'texture_params': params}
     if dyn_names is not None: materials[pkg]['dynamic_names'] = dyn_names
     if expression: materials[pkg]['expression'] = expression
+    if dynamic_names: materials[pkg]['dynamic_names'] = dynamic_names
     return pkg
 
 # ---- particle systems
@@ -297,9 +308,12 @@ meshes = {}
 def mesh_material(mesh):
     if mesh in meshes: return
     info = None
-    for root in ROOTS:
-        f = root / 'info' / ('ShooterGame/Content/' + mesh[len('/Game/'):] + '.static-mesh-info.json')
-        if f.exists(): info = load(f); break
+    # material slots: static meshes in <mesh>.static-mesh-info.json, skeletal meshes in <mesh>.mesh-info.json (both MaterialSlots)
+    for suffix in ('.static-mesh-info.json', '.mesh-info.json'):
+        for root in ROOTS:
+            f = root / 'info' / ('ShooterGame/Content/' + mesh[len('/Game/'):] + suffix)
+            if f.exists(): info = load(f); break
+        if info: break
     meshes[mesh] = {'glb': mesh in glbs, 'slots': [pkg_of(s.get('Material')) for s in (info or {}).get('MaterialSlots', []) or []]}
     for slot in meshes[mesh]['slots']:
         if slot: material(slot)
@@ -357,7 +371,13 @@ def actor(cls):
         if t in ('StaticMeshComponent', 'ParticleSystemComponent', 'SkeletalMeshComponent', 'InstancedStaticMeshComponent', 'SceneComponent'): continue
         props = d.get('Properties', {}) or {}
         assets = sorted({v['ObjectPath'].split('.')[0].rsplit('/', 1)[-1] for v in props.values() if isinstance(v, dict) and isinstance(v.get('ObjectPath'), str) and v['ObjectPath'].startswith('/Game/')})
-        other.append({'name': name, 'type': t, 'assets': assets})
+        entry = {'name': name, 'type': t, 'assets': assets}
+        fx = {k: pkg_of(v['ObjectPath']) for k, v in props.items() if isinstance(v, dict) and isinstance(v.get('ObjectPath'), str) and (v.get('ObjectName') or '').startswith("BlueprintGeneratedClass'FXC_")}
+        if fx: entry['fxc'] = fx
+        # projectile movement the class sets itself (FiniteSpeedMovement: ProjectileSpeed cm/s, ProjectileGravityScale), kept verbatim
+        mv = {k: props[k] for k in ('ProjectileSpeed', 'ProjectileGravityScale', 'InitialSpeed', 'MaxSpeed') if isinstance(props.get(k), (int, float)) and not isinstance(props.get(k), bool)}
+        if mv and 'Movement' in t: entry['movement'] = mv
+        other.append(entry)
     defaults = next((load(f).get('Properties', {}) for n, f in ex.items() if n.startswith('Default__')), {})
     scalars = {k: v for k, v in defaults.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
     templates = {k: particle(v) for k, v in defaults.items() if isinstance(v, dict) and 'ParticleSystem' in (v.get('ObjectName') or '')}
@@ -495,6 +515,114 @@ for path in SMOKE_METADATA:
     if not exports(path): need(path, 'metadata')
 for a in actors.values():
     for c in a.get('components', []): c.pop('_keys', None)
+# ---- world-actor effect containers. A recorded actor's class defaults (its parents' under its own) name effect-container classes in
+# properties such as FXC_Landing, "Exposion FXC", FXCSlamEffect or "Destroyed FXC"; the blueprint plays them on the actor. Each such FXC
+# (with its Super chain; a child's component export overrides the parent's by name, field by field) declares its spawners:
+# Comp_FXC_SpawnParticle_Team (AllyTemplate/EnemyTemplate at Offset/Rotation/Scale, class defaults 0/0/1), EffectParticlesComponent
+# (AllyTemplate3P/EnemyTemplate3P), ParticleSystemComponent (Template, relative transform) and mesh components. Character-attached
+# spawners (EmitterTemplate1P/3P, HUD particles) do not apply to a world actor and are not listed. When each FXC plays is decided by the
+# app from the property name (inferred there); this keeps the native data verbatim.
+def class_export(pkg):
+    stem = pkg.rsplit('/', 1)[1]; return export(pkg, stem + '_C') or {}
+def defaults_of(pkg):
+    return next((load(f).get('Properties', {}) for n, f in exports(pkg).items() if n.startswith('Default__')), {})
+SPAWN_KEYS = {'Comp_FXC_SpawnParticle_Team': ('AllyTemplate', 'EnemyTemplate'), 'EffectParticlesComponent': ('AllyTemplate3P', 'EnemyTemplate3P')}
+fxc_spawns = {}
+def fxc_spawn(pkg, depth=0):
+    if pkg in fxc_spawns: return fxc_spawns[pkg]
+    fxc_spawns[pkg] = None
+    ex = exports(pkg)
+    if not ex: need(pkg, 'metadata'); return None
+    sup = pkg_of((class_export(pkg).get('Super') or {}).get('ObjectPath'))
+    base = fxc_spawn(sup, depth + 1) if sup and sup.startswith('/Game/') and sup != pkg and depth < 6 else None
+    entries = {e['component']: dict(e) for e in (base or {}).get('spawners', [])}
+    for name, f in ex.items():
+        d = load(f); t = d.get('Type') or ''; p = d.get('Properties', {})
+        kind = next((k for k in SPAWN_KEYS if t.startswith(k)), None)
+        if kind is None and t not in ('ParticleSystemComponent', 'StaticMeshComponent', 'SkeletalMeshComponent'): continue
+        e = entries.get(name) or {'component': name, 'type': kind or t}
+        if kind:
+            ally, enemy = SPAWN_KEYS[kind]
+            for key, field in ((ally, 'ally'), (enemy, 'enemy')):
+                if isinstance(p.get(key), dict) and 'ParticleSystem' in (p[key].get('ObjectName') or ''): e[field] = particle(p[key])
+            for key, field in (('Offset', 'location'), ('Rotation', 'rotation'), ('Scale', 'scale'), ('StopEmitterOnEffectStop', 'stop_on_effect_stop'), ('bAutoStart', 'auto_start'), ('bShowIn1P', 'show_in_1p')):
+                if key in p: e[field] = p[key]
+        else:
+            if t == 'ParticleSystemComponent' and isinstance(p.get('Template'), dict): e['ally'] = e['enemy'] = particle(p['Template'])
+            sm = p.get('StaticMesh') or p.get('SkeletalMesh')
+            if isinstance(sm, dict):
+                e['mesh'] = pkg_of(sm.get('ObjectPath'))
+                if e['mesh'] in glbs: mesh_material(e['mesh'])
+                else: need(e['mesh'], 'static_mesh' if t == 'StaticMeshComponent' else 'skeletal_mesh')
+            for key, field in (('RelativeLocation', 'location'), ('RelativeRotation', 'rotation'), ('RelativeScale3D', 'scale'), ('bAutoActivate', 'auto_start'), ('bVisible', 'visible')):
+                if key in p: e[field] = p[key]
+        e['from'] = pkg; entries[name] = e
+    cdo = defaults_of(pkg)
+    scalars = {**(base or {}).get('scalars', {}), **{k: v for k, v in cdo.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}}
+    # A plain ParticleSystemComponent <X> with a sibling <X>_Foe is one spawner with an enemy-coloured variant (Jett's smoke ball:
+    # ParticleSystem / ParticleSystem_Foe, matching the CDO's AllyVFX_Template/EnemyVFX_Template); the pairing is inferred from the names.
+    for name in [n for n in entries if entries[n].get('type') == 'ParticleSystemComponent']:
+        stem = name.replace('_GEN_VARIABLE', '')
+        if stem.lower().endswith('_foe'): continue
+        foe = next((n for n in entries if n != name and entries[n].get('type') == 'ParticleSystemComponent' and n.replace('_GEN_VARIABLE', '').lower() == stem.lower() + '_foe'), None)
+        if foe and entries[foe].get('ally'): entries[name]['enemy'] = entries[foe]['ally']; entries[name]['foe_component'] = foe; del entries[foe]
+    fxc_spawns[pkg] = {'spawners': [e for e in entries.values() if e.get('ally') or e.get('enemy') or e.get('mesh')], 'scalars': scalars, 'super': sup}
+    return fxc_spawns[pkg]
+for pkg in list(actors):
+    if actors[pkg].get('missing') or pkg.rsplit('/', 1)[1].startswith('FXC_'): continue
+    chain = []; cur = pkg
+    while cur and cur in actors and len(chain) < 8: chain.append(cur); cur = actors[cur].get('parent')
+    fxc = {}
+    for c in reversed(chain):  # parents first, the class's own last (wins)
+        for k, v in defaults_of(c).items():
+            name = (v or {}).get('ObjectName') if isinstance(v, dict) else None
+            if name and name.startswith("BlueprintGeneratedClass'FXC_"): fxc[k] = pkg_of(v.get('ObjectPath'))
+    # effect-container classes a blueprint component plays on the actor (Comp_Projectile_CosmeticPlayEffectUntilTrigger.EffectClass: Jett's
+    # smoke-ball projectile FXC), keyed <component>.<property>
+    for o in actors[pkg].get('other_components', []):
+        for k, v in (o.get('fxc') or {}).items(): fxc[o['name'].replace('_GEN_VARIABLE', '') + '.' + k] = v
+    if fxc:
+        actors[pkg]['fxc'] = {**actors[pkg].get('fxc', {}), **fxc}
+        for f in fxc.values(): fxc_spawn(f)
+fxc_spawns = {k: v for k, v in fxc_spawns.items() if v}
+
+# ---- enemy-coloured sibling systems of the audited agents' component templates: a particle system <stem>_FOE (or <stem minus _VFX>_FOE_VFX)
+# next to the component's template, e.g. Hunter_4_TeslaTrail_VFX / Hunter_4_TeslaTrail_FOE_VFX. The blueprints pick between them by viewer
+# relation in script (UseEnemyColoring), which is not exported: the pairing is inferred from the names and listed per component.
+AUDIT_SCOPE = ('/Characters/AggroBot/', '/Characters/Thorne/', '/Characters/Iris/S0/Ability_4/', '/Characters/Smonk/S0/Ability_Q/', '/Characters/Hunter/S0/Ability_4/', '/Characters/Wushu/S0/Ability_4/Projectile_')
+def foe_sibling(path):
+    folder, stem = path.rsplit('/', 1)
+    names = [stem + '_FOE', stem + '_Foe'] + ([stem[:-4] + '_FOE_VFX', stem[:-4] + '_FOE_Vfx'] if stem.lower().endswith('_vfx') else [])
+    for name in names:
+        if exports(folder + '/' + name): return particle(folder + '/' + name)
+    return None
+for pkg, a in actors.items():
+    if a.get('missing') or not any(x in pkg for x in AUDIT_SCOPE): continue
+    foe = {c['name']: f for c in a.get('components', []) if c.get('particle') for f in [foe_sibling(c['particle'])] if f and f in particles}
+    if foe: a['foe_variants'] = foe
+
+# ---- recorded ability-pawn root tracks (Gekko's Wingman/Thrash): the corrected parser export's remote_character_movement samples whose
+# shooter character is a recorded ability pawn, inside its recorded lifetime. Position (UE cm, capsule centre as for players) and yaw per
+# sample; recorded data, hash-pinned to the export file.
+MOVEMENT = TASK / 'animation-gap-audit-20261015' / 'corrected-export' / 'movement.ndjson'
+pawn_tracks = {}
+pawns = {o['actor_guid']: o for o in data['objects'] if o.get('kind') == 'ability_pawn'}
+if pawns and MOVEMENT.exists() and json.loads((MOVEMENT.parent / 'manifest.json').read_text(encoding='utf-8')).get('source_sha256') == data.get('source_replay_sha256'):
+    with MOVEMENT.open('rb') as fh:
+        for line in fh:
+            if b'"remote_character_movement"' not in line[:48]: continue
+            i = line.find(b'"shooter_character_net_guid":')
+            if i < 0: continue
+            j = i + 29; k = j
+            while line[k:k + 1].isdigit(): k += 1
+            g = int(line[j:k]) if k > j else -1
+            if g not in pawns: continue
+            r = json.loads(line); o = pawns[g]; t = r['time_ms']
+            if t < o['start_ms'] or t > o['end_ms_exclusive'] + 250: continue
+            p = r['position']; pawn_tracks.setdefault(str(g), []).append([t, p['x'], p['y'], p['z'], r.get('yaw') or 0.0])
+    for v in pawn_tracks.values(): v.sort(key=lambda s: s[0])
+    pawn_tracks = {'source': str(MOVEMENT), 'source_sha256': sha(MOVEMENT), 'units': '[time_ms, x, y, z (UE cm, capsule centre), yaw deg]', 'tracks': pawn_tracks}
+
 # ---- write bundle (copy only referenced binary files; hash everything)
 for a in actors.values():
     for c in a.get('components', []): c.pop('_keys', None)
@@ -524,8 +652,10 @@ for p in particles.values():
             mp = pkg_of((td['properties'].get('Mesh') or {}).get('ObjectPath'))
             if mp in glbs and mp not in mesh_files: mesh_files[mp] = copy(glbs[mp], 'meshes')
 bundle = {'schema': 'mvm-native-vfx-1', 'tag': TAG, 'source_ability_data_sha256': sha(ABILITY), 'recorded_effects_sha256': recorded_effects_sha, 'component_classes': component_classes, 'skeleton_sockets': skeleton_sockets, 'recorded_classes': recorded, 'actors': actors,
+          'fxc_spawns': fxc_spawns, 'recorded_pawn_tracks': pawn_tracks or None,
           'particles': particles, 'materials': materials, 'meshes': {k: {**v, 'file': mesh_files.get(k)} for k, v in meshes.items()} | {k: {'file': f, 'glb': True, 'slots': []} for k, f in mesh_files.items() if k not in meshes},
-          'evidence': 'Native exported metadata, parameters, textures and meshes; Cascade execution and material graphs are evaluated by the app as a documented translation.'}
+          'evidence': 'Native exported metadata, parameters, textures and meshes; Cascade execution and material graphs are evaluated by the app as a documented translation.',
+          'export_roots': [r.name for r in ROOTS if '-deps-' in r.name]}
 (OUT / 'native-vfx.json').write_text(json.dumps(bundle, indent=0), encoding='utf-8')
 (OUT / 'missing.json').write_text(json.dumps(missing, indent=1), encoding='utf-8')
 kinds = {'texture': 'texture', 'material': 'material_instance', 'static_mesh': 'static_mesh', 'skeletal_mesh': 'skeletal_mesh', 'particle': 'metadata', 'metadata': 'metadata'}
