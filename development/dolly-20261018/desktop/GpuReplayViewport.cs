@@ -40,7 +40,7 @@ sealed class GpuReplayViewport : Grid
  readonly Stopwatch drawClock=new();
  TaskCompletionSource<(byte[] Pixels,int Width,int Height)>? requestedReadback;
  TaskCompletionSource<byte[]>? requestedExport;
- ReplayFrame? exportFrame;CompositionSettings? exportComposition;Model3D? exportViewmodel;double exportViewmodelFov;bool exportInspection;
+ ReplayFrame? exportFrame;CompositionSettings? exportComposition;Model3D? exportViewmodel;double exportViewmodelFov;bool exportInspection;float? exportLayer;
  bool exportIncludesFirstPersonOverlay;
  int exportWidth,exportHeight,allocatedWidth,allocatedHeight,exportFramebuffer,exportTexture,exportDepth;bool exportTextureIsRenderbuffer;
  public event Action<Exception>? Failed;
@@ -203,7 +203,11 @@ sealed class GpuReplayViewport : Grid
   draw=delta=>{gl.Render-=draw;try{cancellation.ThrowIfCancellationRequested();result.TrySetResult(renderer.CaptureViewmodelTransparencyForChecks(model,width,height));}catch(Exception error){result.TrySetException(error);}finally{Invalidate();}};
   gl.Render+=draw;Invalidate();try{return await result.Task.WaitAsync(cancellation);}finally{gl.Render-=draw;}
  }
- async Task<byte[]> CaptureRasterFrameAsync(ReplayFrame frame,int width,int height,CancellationToken cancellation,bool? includeFirstPersonOverlay,CompositionSettings? composition)
+ // Checks only: the export frame's first-person layer (viewmodel, its shot effects, hand and POV effects) alone on a flat grey background
+ // (0 = black, 1 = white). The world is drawn and then cleared, so every per-frame renderer state is the export's; world effects, grading
+ // and screen effects are left out. Pixels that differ from the background on black or on white are the layer's coverage.
+ internal Task<byte[]> CaptureFirstPersonLayerForChecksAsync(ReplayFrame frame,int width,int height,float background,CancellationToken cancellation)=>CaptureRasterFrameAsync(frame,width,height,cancellation,true,null,background);
+ async Task<byte[]> CaptureRasterFrameAsync(ReplayFrame frame,int width,int height,CancellationToken cancellation,bool? includeFirstPersonOverlay,CompositionSettings? composition,float? layerBackground=null)
  {
   if(stopped||failed||!profileGpuViewmodel)throw new InvalidOperationException("A raster preview requires a live GPU viewport.");
   if(requestedExport is not null)throw new InvalidOperationException("A GPU export frame is already pending.");
@@ -213,7 +217,7 @@ sealed class GpuReplayViewport : Grid
   var request=new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
   var ss=ExportSupersample;requestedExport=request;exportWidth=width*ss;exportHeight=height*ss;
   exportFrame=frame;exportComposition=(composition??RenderSettings.Composition) with{};exportComposition.Validate();exportViewmodel=viewmodelVisual.Content;exportViewmodelFov=viewmodelCamera.FieldOfView;
-  exportInspection=false;exportIncludesFirstPersonOverlay=includeFirstPersonOverlay??!authoredCamera;Invalidate();
+  exportInspection=false;exportLayer=layerBackground;exportIncludesFirstPersonOverlay=includeFirstPersonOverlay??!authoredCamera;Invalidate();
   try{var pixels=await request.Task.WaitAsync(cancellation);return ss>1?Downsample(pixels,width,height,ss):pixels;}
   catch{if(ReferenceEquals(requestedExport,request))requestedExport=null;throw;}
  }
@@ -225,7 +229,7 @@ sealed class GpuReplayViewport : Grid
   if(!authoredModel.IsFrozen||width<=0||height<=0||!double.IsFinite(viewmodelFov)||viewmodelFov<=0||viewmodelFov>=180)throw new ArgumentException("Authored inspection needs a frozen model and valid projection.");
   cancellation.ThrowIfCancellationRequested();var settings=(composition??RenderSettings.Composition) with{};settings.Validate();
   var request=new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);var ss=ExportSupersample;
-  exportWidth=checked(width*ss);exportHeight=checked(height*ss);exportFrame=context;exportComposition=settings;exportViewmodel=authoredModel;exportViewmodelFov=viewmodelFov;exportIncludesFirstPersonOverlay=true;exportInspection=true;requestedExport=request;Invalidate();
+  exportWidth=checked(width*ss);exportHeight=checked(height*ss);exportFrame=context;exportComposition=settings;exportViewmodel=authoredModel;exportViewmodelFov=viewmodelFov;exportIncludesFirstPersonOverlay=true;exportInspection=true;exportLayer=null;requestedExport=request;Invalidate();
   try{var pixels=await request.Task.WaitAsync(cancellation);return ss>1?Downsample(pixels,width,height,ss):pixels;}
   finally{if(ReferenceEquals(requestedExport,request))requestedExport=null;exportInspection=false;}
  }
@@ -363,12 +367,13 @@ sealed class GpuReplayViewport : Grid
      GL.BindFramebuffer(FramebufferTarget.Framebuffer,exportFramebuffer);
      var frame=exportFrame??throw new InvalidOperationException("Export frame snapshot is missing.");
      renderer.Draw(frame,exportWidth,exportHeight,exportComposition);
-     renderer.DrawShotEffects(frame);renderer.DrawNativeVfx(frame);
+     if(exportLayer is { } layer){var prior=new float[4];GL.GetFloat(GetPName.ColorClearValue,prior);GL.ClearColor(layer,layer,layer,1);GL.Clear(ClearBufferMask.ColorBufferBit);GL.ClearColor(prior[0],prior[1],prior[2],prior[3]);}
+     else{renderer.DrawShotEffects(frame);renderer.DrawNativeVfx(frame);}
      if(exportIncludesFirstPersonOverlay&&(frame.FirstPersonWeapon||exportInspection))renderer.DrawViewmodel(exportViewmodel,exportViewmodelFov,exportWidth,exportHeight,frame.Camera);
      if(exportIncludesFirstPersonOverlay&&frame.FirstPersonWeapon&&!exportInspection)renderer.DrawPovShotEffects(frame,exportViewmodelFov,exportWidth,exportHeight,exportViewmodel);
      if(exportIncludesFirstPersonOverlay&&frame.FirstPersonWeapon&&!exportInspection)renderer.DrawPovHandVfx(frame,exportViewmodelFov,exportWidth,exportHeight,exportViewmodel);
      if(exportIncludesFirstPersonOverlay&&!exportInspection)renderer.DrawPovNativeVfx(frame,exportWidth,exportHeight);
-     renderer.ApplyComposition(exportWidth,exportHeight,exportComposition);renderer.DrawScreenEffects(frame,exportWidth,exportHeight);
+     if(exportLayer is null){renderer.ApplyComposition(exportWidth,exportHeight,exportComposition);renderer.DrawScreenEffects(frame,exportWidth,exportHeight);}
      GL.ReadBuffer(ReadBufferMode.ColorAttachment0);
      export.TrySetResult(renderer.ReadbackBgra(exportWidth,exportHeight));
     }

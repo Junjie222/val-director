@@ -223,7 +223,7 @@ sealed class StudioWindow : Window
  internal ReplayFrame PovFrame(int who,long t)=>PovFrame(who,t,out _,out _);
  ReplayFrame PovFrame(int who,long t,out SmoothView.Result result,out PovFeel.Components? feelResult)=>Present(GeneralPovWeapon.ForPresentation(clip.SeekPov(match,who,t,project.PlayerCameraFov)),who,out result,out feelResult);
  // One presentation chain for the viewport, stills, POV / work-area renders and muzzle-particle births: the recorded POV presentation, POV
- // feel's recorded-kick scale, Smooth View, then POV feel's camera and viewmodel layer. Unchanged frames when both are off.
+ // feel's reconstructed-kick scale, Smooth View, then POV feel's camera and viewmodel layer. Unchanged frames when both are off.
  ReplayFrame Present(ReplayFrame presented,int who,out SmoothView.Result result,out PovFeel.Components? feelResult)
  {
   var settings=SmoothSettings;var feelAt=FeelAt(presented.TimeMs);result=default;feelResult=null;
@@ -803,7 +803,7 @@ sealed class StudioWindow : Window
  }
  // Proof additions only when Smooth View shaped the frames, so renders without it keep their exact proof bytes.
  // Proof addition only when POV feel shaped the frames: the settings that differ from native and what is authored.
- System.Text.Json.Nodes.JsonNode FeelProof()=>JsonSerializer.SerializeToNode(new{Kind="authored_pov_feel_presentation",Settings=FeelSettings.ToStored(),Note=PovFeel.Note,Inputs="Recorded shots (scaled reconstructed kick and the optional extra kick), recorded movement speed and stride phase (walk bob), recorded view-angle samples (look sway); hand-held motion is closed-form noise of replay time"})!;
+ System.Text.Json.Nodes.JsonNode FeelProof()=>JsonSerializer.SerializeToNode(new{Kind="authored_pov_feel_presentation",Settings=FeelSettings.ToStored(),Note=PovFeel.Note,Inputs="Recorded shots (the scaled kick is the studio's reconstruction: native kick parameters on the recorded shots, timing inferred; the optional extra kick is authored), speed of the recorded movement on the reconstructed (inferred) stride phase (walk bob; assumed 300 cm stride), recorded view-angle samples (look sway); hand-held motion is closed-form noise of replay time"})!;
  System.Text.Json.Nodes.JsonNode SmoothProof(){var s=SmoothSettings;return JsonSerializer.SerializeToNode(new{Kind="smoothed_presentation_of_recorded_view_angles",s.Tightness,KernelSigmaMs=s.SigmaMs,s.Stabilization,StrafeTiltDeg=s.StrafeTiltDeg,s.TrueAimCrosshair,Note=SmoothView.Note,AimOffset="Recorded aim (unsmoothed presented camera centre) projected into the shown camera, whole pixels from the frame centre, x right, y down; null = not smoothed at that frame or off-frame"})!;}
  static void WriteProof(string path,System.Text.Json.Nodes.JsonNode node)=>NativeStage.WriteAtomicFile(path,s=>{using var writer=new Utf8JsonWriter(s,new JsonWriterOptions{Indented=true});node.WriteTo(writer);});
  static string Format(TimeSpan t)=>RenderSettings.Duration(t.TotalSeconds);

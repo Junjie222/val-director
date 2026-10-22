@@ -39,7 +39,7 @@ public readonly record struct VmTransform(Vector3D Cx,Vector3D Cy,Vector3D Cz,Ve
 }
 
 // The per-frame result attached to a presented Player camera frame (null when POV feel is at its defaults): the authored viewmodel transform,
-// the weapon FOV (null = native), the recorded-kick scale, the class whose pivot applies and the shown pivot (viewport marker).
+// the weapon FOV (null = native), the reconstructed-kick scale, the class whose pivot applies and the shown pivot (viewport marker).
 public sealed record PovFeelFrame(VmTransform Viewmodel,double? ViewmodelFov,double ViewmodelKick,WeaponClass Class,Point3D Pivot);
 
 // The authored viewmodel transform travels with the sampled model: a frozen wrapper group whose Transform is the feel transform, registered
@@ -139,14 +139,15 @@ internal sealed class PovFeelSettings:IEquatable<PovFeelSettings>
 // POV feel (Player camera Properties: Motion / Weapon / Viewmodel). Authored presentation layered on top of the recorded POV and the
 // native first-person animation; every default is the native look and nothing is written back as recorded data. Stateless and seekable:
 // a frame's feel depends only on (player, time, settings) and the recorded data, so scrubbing, playback, stills and exports agree.
-// Inputs: handheld = closed-form gradient noise of replay time; recoil = the recorded shots (a scale of the native reconstructed kick
-// plus an optional authored kick); walk bob = recorded movement speed and stride phase (PovMotion, the native gait clock); look sway =
-// recorded view-angle velocity through a damped spring, evaluated exactly (closed form) over the recorded view span (Smooth View's spans,
+// Inputs: handheld = closed-form gradient noise of replay time; recoil = the recorded shots (a scale of the studio's reconstructed kick:
+// native kick parameters on the recorded shots, timing inferred; plus an optional authored kick); walk bob = speed of the recorded root travel
+// on PovMotion's reconstructed (inferred) stride phase (assumed 300 cm stride; the clock the native run clips play on); look sway = recorded
+// view-angle velocity through a damped spring, evaluated exactly (closed form) over the recorded view span (Smooth View's spans,
 // which reset at deaths, round starts, coverage cuts, teleports and view snaps).
 internal sealed class PovFeel
 {
  internal const double RunSpeedCmS=675,LagLimitDeg=10,FreeStrideHz=1.8;
- internal const string Note="POV feel is authored presentation on top of the recorded POV and the native first-person animation: handheld camera noise, scaled recorded kick, optional authored kick, walk bob from recorded speed and stride, look sway from recorded view-angle velocity, weapon FOV, handedness mirror and per-class pivot offsets.";
+ internal const string Note="POV feel is authored presentation on top of the recorded POV and the native first-person animation: handheld camera noise, scaled reconstructed kick, optional authored kick, walk bob from recorded speed on the reconstructed (inferred) stride phase, look sway from recorded view-angle velocity, weapon FOV, handedness mirror and per-class pivot offsets.";
  readonly MatchData match;readonly SmoothView spans;PovMotion? motion;readonly object gate=new();
  internal PovFeel(MatchData match,SmoothView spans){this.match=match;this.spans=spans;}
  PovMotion Motion(){lock(gate)return motion??=new PovMotion(match);}
@@ -232,7 +233,7 @@ internal sealed class PovFeel
    }
    static double Cap(double x)=>2.5*Math.Tanh(x/2.5);back=strength*1.4*Cap(back);kp=strength*2.0*Cap(kp);ky=strength*.5*Cap(ky);kr=strength*2.4*Cap(kr);
   }
-  // walk bob (recorded speed and stride phase) and look sway (recorded view-angle velocity)
+  // walk bob (recorded speed, reconstructed stride phase) and look sway (recorded view-angle velocity)
   double env=0,phase=0,speed=0,stride=0,lagY=0,lagP=0;var keep=1-.85*ads;
   if(s.WalkAmount>0&&f.FirstPersonWeapon)
   {
@@ -255,7 +256,7 @@ internal sealed class PovFeel
   var share=s.CameraShare;
   return new(c,ads,hy,hp,hr,hf,hri,hu,shots,back,kp,ky,kr,share*kp*.5,share*kr*.4,env,phase,speed,stride,lagY,lagP,intrinsic,extrinsic,native,fov,shownHinge);
  }
- // The recorded camera kick (ForPresentation's reconstructed pitch pop) scaled, before Smooth View sees the presented frame.
+ // The reconstructed camera kick (ForPresentation's pitch pop on the recorded shots) scaled, before Smooth View sees the presented frame.
  internal static ReplayFrame ScaleViewKick(ReplayFrame f,PovFeelSettings s)
  {
   if(s.ViewKick==1||f.Pov==PovKind.None||f.RecordedPovCamera is not { } r||f.Camera.Pitch==r.Pitch)return f;
@@ -274,15 +275,16 @@ internal sealed class PovFeel
    cam=cam with{X=cam.X+d.X,Y=cam.Y+d.Y,Z=cam.Z+d.Z,Yaw=CameraMath.Wrap(cam.Yaw+e.HhYaw),Pitch=Math.Clamp(cam.Pitch+e.HhPitch,-89.9,89.9),Roll=CameraMath.Wrap(cam.Roll+e.HhRoll)};
   }
   var vm=VmTransform.Compose(e.Extrinsic,s.LeftHanded?VmTransform.Compose(VmTransform.Mirror,e.Intrinsic):e.Intrinsic);
-  // Weapon follows camera off: the weapon stays on the steady (unshaken) view, so it moves on screen with the world. Yaw and pitch are
-  // matched to the world's screen motion at the lens ratio (the viewmodel has its own FOV); roll and position are exact.
+  // Weapon follows camera off: the weapon stays on the steady (unshaken) view, so it moves on screen with the world. The viewmodel has its
+  // own lens, so yaw and pitch are scaled by the lens ratio (the world's screen motion, exact at the centre, first order elsewhere); roll and
+  // position keep the weapon on the steady camera exactly (--verify-pov-feel measures both).
   if(!s.WeaponFollows&&cam!=held)
   {
    var k=Math.Tan((e.ViewmodelFov??e.NativeViewmodelFov)*Math.PI/360)/Math.Tan(Math.Clamp(cam.Fov,1,175)*Math.PI/360);
    vm=VmTransform.Compose(Between(held,cam with{Yaw=CameraMath.Wrap(held.Yaw+e.HhYaw*k),Pitch=Math.Clamp(held.Pitch+e.HhPitch*k,-89.9,89.9)}),vm);
   }
   var feel=new PovFeelFrame(vm,e.ViewmodelFov,s.ViewmodelKick,e.Class,e.Pivot);
-  var note=string.Create(CultureInfo.InvariantCulture,$"; POV feel (authored presentation{(s.HandheldAmount>0?$": handheld {s.HandheldAmount*100:0}% at {s.HandheldFrequency:0.##} Hz":"")}{(s.ViewKick!=1||s.ViewmodelKick!=1?$"; recorded kick view {s.ViewKick*100:0}%, viewmodel {s.ViewmodelKick*100:0}%":"")}{(e.KickShots>0?$"; authored kick on {e.KickShots} recorded shot(s)":"")}{(e.BobEnvelope>0?$"; walk bob from recorded speed {e.SpeedCmS:0} cm/s":"")}{(s.LookAmount>0?$"; look sway from recorded view velocity":"")}{(e.ViewmodelFov is { } vf?$"; weapon FOV {vf:0.#}°":"")}{(s.LeftHanded?"; left-handed mirror":"")}{(s.HasOffset(e.Class)?$"; {Label(e.Class)} pivot offset":"")})");
+  var note=string.Create(CultureInfo.InvariantCulture,$"; POV feel (authored presentation{(s.HandheldAmount>0?$": handheld {s.HandheldAmount*100:0}% at {s.HandheldFrequency:0.##} Hz":"")}{(s.ViewKick!=1||s.ViewmodelKick!=1?$"; reconstructed kick view {s.ViewKick*100:0}%, viewmodel {s.ViewmodelKick*100:0}%":"")}{(e.KickShots>0?$"; authored kick on {e.KickShots} recorded shot(s)":"")}{(e.BobEnvelope>0?$"; walk bob from recorded speed {e.SpeedCmS:0} cm/s on the reconstructed stride":"")}{(s.LookAmount>0?$"; look sway from recorded view velocity":"")}{(e.ViewmodelFov is { } vf?$"; weapon FOV {vf:0.#}°":"")}{(s.LeftHanded?"; left-handed mirror":"")}{(s.HasOffset(e.Class)?$"; {Label(e.Class)} pivot offset":"")})");
   // AimCamera is Smooth View's: the crosshair stays at the screen centre like the in-game HUD unless Smooth View marks the recorded aim.
   return f with{Camera=cam,Feel=feel,MotionEvidence=f.MotionEvidence+note};
  }

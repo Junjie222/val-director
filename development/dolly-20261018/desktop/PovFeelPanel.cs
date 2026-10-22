@@ -41,7 +41,7 @@ sealed class PovFeelPanel
   Field(motion,"Seed","PovHandheldSeed",PovFeelSettings.HSeed,1,0,"","Picks another, equally deterministic, hand-held take");
   follows=Props.Toggle(motion,"Weapon follows camera","PovWeaponFollows",v=>{if(!updating)edit(s=>s.With(PovFeelSettings.HWeaponFollows,v?1:0),v?"The weapon follows the hand-held camera":"The weapon stays on the steady view and moves with the world");},"On: the weapon stays fixed on screen like in game. Off: it stays on the steady view, so the hand-held motion moves it with the world");dimmed.Add(follows);
   Props.Buttons(motion,Reset("Reset handheld","PovResetHandheld",PovFeelSettings.HAmount,PovFeelSettings.HWeaponFollows));motion.Children.Add(motionReadout);
-  // ---- Weapon: recoil (scaled recorded kick + authored kick) and bob (walk | look)
+  // ---- Weapon: recoil (scaled reconstructed kick + authored kick) and bob (walk | look)
   var weapon=Props.Section(page,"Weapon",true,"PovWeaponSection");
   weapon.Children.Add(Group("Recoil"));
   Field(weapon,"View kick","PovViewKick",PovFeelSettings.RView,100,0,"%","Scales the camera kick reconstructed from the recorded shots and the weapon's native pop values (100% = native)");
@@ -51,13 +51,13 @@ sealed class PovFeelPanel
   Field(weapon,"Recovery","PovKickRecovery",PovFeelSettings.RRecovery,100,0,"%","Speed of the extra kick's spring return (higher = snappier)");
   Props.Buttons(weapon,Reset("Reset recoil","PovResetRecoil",PovFeelSettings.RView,PovFeelSettings.RRecovery));
   weapon.Children.Add(Group("Weapon bob"));
-  bobTabs.Add("Walk","Walk bob: from the recorded movement speed and stride","PovBobWalkTab");bobTabs.Add("Look","Look sway: the weapon lags the recorded aim through a spring","PovBobLookTab");bobTabs.Selected=0;bobTabs.Margin=new(Props.LabelWidth,2,0,4);bobTabs.HorizontalAlignment=HorizontalAlignment.Left;weapon.Children.Add(bobTabs);
+  bobTabs.Add("Walk","Walk bob: from the recorded movement speed on the reconstructed (inferred) stride","PovBobWalkTab");bobTabs.Add("Look","Look sway: the weapon lags the recorded aim through a spring","PovBobLookTab");bobTabs.Selected=0;bobTabs.Margin=new(Props.LabelWidth,2,0,4);bobTabs.HorizontalAlignment=HorizontalAlignment.Left;weapon.Children.Add(bobTabs);
   bobTabs.SelectionChanged+=i=>{walkPage.Visibility=i==0?Visibility.Visible:Visibility.Collapsed;lookPage.Visibility=i==1?Visibility.Visible:Visibility.Collapsed;};
   Field(walkPage,"Amount","PovWalkAmount",PovFeelSettings.WAmount,100,0,"%","Walk bob strength (0 = off); it scales with the recorded speed and stops when the player stands still");
   Field(walkPage,"Sway","PovWalkSway",PovFeelSettings.WSway,100,0,"%","Position part of the bob (side to side, step dip)");
   Field(walkPage,"Tilt","PovWalkTilt",PovFeelSettings.WTilt,100,0,"%","Rotation part of the bob (roll, nod, yaw)");
-  Field(walkPage,"Cadence","PovWalkCadence",PovFeelSettings.WCadence,100,0,"%","Steps per stride: 100% = one bob cycle per recorded stride");
-  Field(walkPage,"Step sync","PovWalkStepSync",PovFeelSettings.WSync,100,0,"%","100%: the bob follows the recorded stride phase (the native gait clock). 0%: a steady 1.8 Hz walk clock");
+  Field(walkPage,"Cadence","PovWalkCadence",PovFeelSettings.WCadence,100,0,"%","Bob cycles per stride of the reconstructed gait: 100% = one per stride");
+  Field(walkPage,"Step sync","PovWalkStepSync",PovFeelSettings.WSync,100,0,"%","100%: the bob follows the reconstructed (inferred) stride phase, the clock the native run animation plays on. 0%: a steady 1.8 Hz walk clock");
   Field(lookPage,"Amount","PovLookAmount",PovFeelSettings.LAmount,100,0,"%","Look sway strength (0 = off): the weapon trails the recorded view-angle motion");
   Field(lookPage,"Sway","PovLookSway",PovFeelSettings.LSway,100,0,"%","Position part of the sway (the weapon shifts against the turn)");
   Field(lookPage,"Tilt","PovLookTilt",PovFeelSettings.LTilt,100,0,"%","Rotation part of the sway (the muzzle lags and rolls into the turn)");
@@ -111,11 +111,11 @@ sealed class PovFeelPanel
   var c=e??default;var inv=CultureInfo.InvariantCulture;
   Set(motionReadout,s.HandheldAmount>0?string.Create(inv,$"Handheld {c.HhYaw:+0.00;-0.00}° yaw · {c.HhPitch:+0.00;-0.00}° pitch · {c.HhRoll:+0.00;-0.00}° roll"):"Handheld off");
   var parts=new List<string>();
-  if(s.ViewKick!=1||s.ViewmodelKick!=1)parts.Add(string.Create(inv,$"recorded kick {s.ViewKick*100:0}% view / {s.ViewmodelKick*100:0}% weapon"));
+  if(s.ViewKick!=1||s.ViewmodelKick!=1)parts.Add(string.Create(inv,$"reconstructed kick {s.ViewKick*100:0}% view / {s.ViewmodelKick*100:0}% weapon"));
   if(s.ExtraKick>0)parts.Add(c.KickShots>0?$"extra kick on {c.KickShots} shot{(c.KickShots==1?"":"s")}":"extra kick idle");
   if(s.WalkAmount>0)parts.Add(f.FirstPersonWeapon?string.Create(inv,$"walk {c.SpeedCmS:0} cm/s, bob {c.BobEnvelope/s.WalkAmount*100:0}% of full"):"walk: no weapon drawn");
   if(s.LookAmount>0)parts.Add(f.FirstPersonWeapon?string.Create(inv,$"look lag {c.LagYaw:+0.0;-0.0}° / {c.LagPitch:+0.0;-0.0}°"):"look: no weapon drawn");
-  Set(weaponReadout,parts.Count==0?"Native kick · bob off":char.ToUpperInvariant(parts[0][0])+string.Join(" · ",parts)[1..]);
+  Set(weaponReadout,parts.Count==0?"Reconstructed kick 100% · bob off":char.ToUpperInvariant(parts[0][0])+string.Join(" · ",parts)[1..]);
   var fov=GeneralPovWeapon.ViewmodelFov(f);var native=GeneralPovWeapon.NativeViewmodelFov(f);
   Set(viewmodelReadout,string.Create(inv,$"Holding {PovFeel.Label(held!.Value)} · weapon FOV {fov:0.#}°{(Math.Abs(fov-native)>.05?$" (native {native:0.#}°)":" (native)")}{(s.LeftHanded?" · left-handed":"")}{(s.HasOffset(held.Value)?" · pivot offset":"")}"));
  }
