@@ -169,6 +169,14 @@ internal static partial class NativeVfxScene
   if(p.Emitter.Kind=="mesh"||p.Columns*p.Rows!=1||p.Surface is not {FlipColumns:>1,FlipRows:>0} s||AuditDynamic(vfx,p,"Animation Phase","AnimPhase") is not { } phase)return p;
   var frames=s.FlipColumns*s.FlipRows;var fi=Math.Clamp((int)Math.Floor(Math.Clamp(phase,0,.9999)*frames),0,frames-1);return p with{Columns=s.FlipColumns,Rows=s.FlipRows,Frame=fi,Next=fi,FrameBlend=0};
  }
+ // A textureless translucent material on a flat mesh particle (Clove's SMO_CircleParticle_* circle cards on Simple_Plane, whose only
+ // parameter is "falloff") takes the procedural radial falloff a sprite of that material gets ("falloff" as its exponent, audit context);
+ // drawn as a mesh it was a uniform square under the decay explosion. Inferred from the material name and parameters.
+ static NativeVfx.Surface AuditPlane(NativeVfx vfx,NativeVfx.Surface s,NativeVfx.MeshData mesh)
+ {
+  var b=mesh.Bounds;var flat=Math.Min(b.SizeX,Math.Min(b.SizeY,b.SizeZ))<=.01*Math.Max(b.SizeX,Math.Max(b.SizeY,b.SizeZ));
+  return s.Key=="white"&&!s.Opaque&&flat?vfx.SpriteSurfaceFor(s.Material)??s:s;
+ }
  // A translucent mesh-particle material whose graph names a dynamic parameter "Fresnel" (Sova's shock-dart AOE_Sphere: Fresnel 2 -> 10 over
  // the particle's life, no other inputs) takes it as the exponent of a rim opacity (1 - |N.V|)^Fresnel. Drawn uniformly the 4 m sphere was
  // a solid white shell. The wiring is inferred from the name; the names and values are native.

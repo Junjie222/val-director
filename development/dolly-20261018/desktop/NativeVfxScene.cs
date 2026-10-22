@@ -208,7 +208,7 @@ internal static partial class NativeVfxScene
      // material precedence for mesh section i: the emitter's named material override i (NamedMaterialSlots), then the required
      // module material when the mesh type data overrides materials, then the mesh's own slot material
      var named=e.NamedMaterials is { } nm&&section.Slot<nm.Length?nm[section.Slot]:null;
-     var surface=named is not null?vfx.SurfaceFor(named)??p.Surface:overrideMaterial?p.Surface:vfx.SurfaceFor(section.Slot<mesh.Slots.Length?mesh.Slots[section.Slot]:null)??p.Surface;var mf=TeamFactor(e,surface);if(NativeVfx.InAuditContext)surface=AuditFresnel(vfx,surface,p);
+     var surface=named is not null?vfx.SurfaceFor(named)??p.Surface:overrideMaterial?p.Surface:vfx.SurfaceFor(section.Slot<mesh.Slots.Length?mesh.Slots[section.Slot]:null)??p.Surface;var mf=TeamFactor(e,surface);if(NativeVfx.InAuditContext)surface=AuditPlane(vfx,AuditFresnel(vfx,surface,p),mesh);
      AddMesh(parts,section,world,surface,p.R*mf.X,p.G*mf.Y,p.B*mf.Z,p.A,owner.Source+" / "+system.Path+" / "+e.Name,eye,pov,"mesh-particle");
     }
     continue;

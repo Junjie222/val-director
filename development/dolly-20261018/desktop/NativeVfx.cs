@@ -497,7 +497,7 @@ internal sealed partial class NativeVfx
  internal Surface? SpriteSurfaceFor(string? material)
  {
   if(SurfaceFor(material) is not { } surface||surface.Key!="white"||surface.Opaque)return SurfaceFor(material);var spriteKey=(InAuditContext?"audit|":"")+material;if(spriteSurfaces.TryGetValue(spriteKey,out var cached))return cached;
-  var m=materials[material!];var radius=Scalar(m,"Radius")??.5;var density=Scalar(m,"Density")??1;const int n=64;var px=new byte[n*n*4];
+  var m=materials[material!];var radius=Scalar(m,"Radius")??.5;var density=Scalar(m,"Density")??(InAuditContext?Scalar(m,"falloff"):null)??1;const int n=64;var px=new byte[n*n*4];
   for(var y=0;y<n;y++)for(var x=0;x<n;x++){var dx=(x+.5)/n-.5;var dy=(y+.5)/n-.5;var a=Math.Pow(Math.Clamp(1-Math.Sqrt(dx*dx+dy*dy)/Math.Max(.01,radius),0,1),Math.Max(.05,density));var i=(y*n+x)*4;px[i]=px[i+1]=px[i+2]=255;px[i+3]=(byte)Math.Round(a*255);}
   return spriteSurfaces[spriteKey]=surface with{Key="radial:"+radius.ToString(CultureInfo.InvariantCulture)+":"+density.ToString(CultureInfo.InvariantCulture),Width=n,Height=n,Bgra=px,LuminanceAlpha=false,TextureParameter="procedural radial falloff (parent default)"};
  }
