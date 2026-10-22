@@ -236,7 +236,7 @@ SourceLighting.Light? sourceLight;
    vec3 lm=lightmapDiffuse(n);if(uRelight)lm=relightLm(n,lm);vec3 color=base*(1.0-m)*lm*ao;
    if(uIbl){
     vec3 V=normalize(uEye-vWorldPosition);float ndv=max(dot(n,V),1e-4);vec3 F0=mix(vec3(0.04),base,m);vec3 R=reflect(-V,n);
-    vec3 env=textureLod(uSkyCube,vec3(R.x,-R.y,R.z),r*6.0).rgb*uSkyLinear;if(uAtmSky.x>0.0)env*=atmSkyRatio(vWorldPosition,R);
+    vec3 env=textureLod(uSkyCube,vec3(R.x,-R.y,R.z),r*6.0).rgb*uSkyLinear;if(uAtmSky.x>0.0)env=atmSkyReflect(vWorldPosition,R,env);
     vec3 d=vec3(n.x,-n.y,n.z);vec3 e=uSh[0]*0.282095+uSh[1]*(0.488603*d.y)+uSh[2]*(0.488603*d.z)+uSh[3]*(0.488603*d.x)+uSh[4]*(1.092548*d.x*d.y)+uSh[5]*(1.092548*d.y*d.z)+uSh[6]*(0.315392*(3.0*d.z*d.z-1.0))+uSh[7]*(1.092548*d.x*d.z)+uSh[8]*(0.546274*(d.x*d.x-d.y*d.y));
     float skyLum=dot(max(e,vec3(0.0))*uSkyLinear/3.14159265,vec3(0.2126,0.7152,0.0722));float mixing=clamp(dot(lm,vec3(0.2126,0.7152,0.0722))/max(skyLum,1e-4),0.0,1.0);
     vec4 c0=vec4(-1.0,-0.0275,-0.572,0.022),c1=vec4(1.0,0.0425,1.04,-0.04);vec4 q=r*c0+c1;float a004=min(q.x*q.x,exp2(-9.28*ndv))*q.x+q.y;vec2 AB=vec2(-1.04,1.04)*a004+q.zw;
@@ -1002,7 +1002,7 @@ SourceLighting.Light? sourceLight;
   DrawAbilities(frame,translucent);
   if(frame.BoltPresent)foreach(var mesh in bolt)DrawMesh(mesh);
   prepassDepthOnly=false;GL.DepthMask(true);sDepth=-1;
-  if(atmosphere.Sky)DrawAtmosphereSky(frame,width,height);
+  if(atmosphere.Sky)DrawAtmosphereSky(frame,width,height);if(atmosphere.Wet&&atmosphere.Puddles>0)DrawAtmosphereReflections(frame,width,height);
   // World and player translucency share the completed opaque depth buffer and
   // one back-to-front ordering; player commands restore their local transforms.
   if(translucent.Count>0)

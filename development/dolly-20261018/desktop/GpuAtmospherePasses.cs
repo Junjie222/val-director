@@ -37,7 +37,7 @@ sealed partial class GpuWorldRenderer
    float dist=length(p-uEye);alpha*=smoothstep(25.0,140.0,dist);
    vec2 corner=vec2(gl_VertexID==1||gl_VertexID==2||gl_VertexID==4?1.0:-1.0,gl_VertexID==2||gl_VertexID==4||gl_VertexID==5?1.0:-1.0);
    vec3 axis=normalize(uAtmFall.xyz);vec3 eye=normalize(uEye-p);vec3 side=cross(axis,eye);float sl=length(side);side=sl>0.02?side/sl:uRight;
-   float width=max(0.12+0.18*size,dist*uRainPixel*0.8);alpha*=0.55*(0.45+0.55*uAtmWet.w)*min(1.0,0.32/width);float len=uRainStreak*(0.55+0.9*size);
+   float width=max(0.12+0.18*size,dist*uRainPixel*0.8);alpha*=0.7*(0.45+0.55*uAtmWet.w)*min(1.0,0.32/width);float len=uRainStreak*(0.55+0.9*size);
    vec3 world=p+side*width*corner.x+axis*len*0.5*corner.y;
    vUv=corner;vAlpha=alpha;
    vec3 sky=atmSkyBase(vec3(0.0,0.0,1.0));vColor=(sky*0.85+uAtmLightColor*0.18+vec3(0.62,0.70,1.0)*uAtmFlash.w*0.6)*(0.5+0.5*uAtmWet.w);
@@ -62,29 +62,54 @@ sealed partial class GpuWorldRenderer
   void main(){
    int i=gl_InstanceID;ivec2 c=uSplashBase+ivec2(i%uSplashDims.x,i/uSplashDims.x);uint h=pcg(uint(c.x)*73856093u^pcg(uint(c.y)*19349663u+11u));
    float phase=rnd(h);float x=uAtmMotion.w/uSplashPeriod+phase;float k=floor(x);float age=(x-k)*uSplashPeriod;uint e=pcg(h^uint(int(k))*2654435761u);
-   float alpha=step(rnd(e),uAtmFall.w*(0.35+0.65*uAtmWet.w))*(1.0-smoothstep(0.10,0.20,age));
+   float alpha=step(rnd(e),uAtmFall.w*(0.30+0.50*uAtmWet.w))*(1.0-smoothstep(0.06,0.13,age))*0.45;
    vec2 xy=(vec2(c)+vec2(rnd(pcg(e+1u)),rnd(pcg(e+2u))))*uSplashCell;float z=atmCoverHeight(xy);if(z<-1e8)alpha=0.0;
    vec3 p=vec3(xy,z+1.5);float dist=length(p-uEye);alpha*=(1.0-smoothstep(uSplashRange*0.7,uSplashRange,length(p.xy-uEye.xy)))*smoothstep(40.0,120.0,dist);
    vec2 corner=vec2(gl_VertexID==1||gl_VertexID==2||gl_VertexID==4?1.0:-1.0,gl_VertexID==2||gl_VertexID==4||gl_VertexID==5?1.0:-1.0);
-   float radius=(2.0+9.0*smoothstep(0.0,0.18,age))*(0.7+0.6*rnd(pcg(e+3u)));float wide=max(radius,dist*uSplashPixel*1.2);alpha*=min(1.0,radius*radius/(wide*wide)*1.5);
+   float radius=(1.2+4.5*smoothstep(0.0,0.12,age))*(0.7+0.6*rnd(pcg(e+3u)));float wide=max(radius,dist*uSplashPixel*1.2);alpha*=min(1.0,radius*radius/(wide*wide));
    vec3 side=normalize(cross(vec3(0.0,0.0,1.0),normalize(uEye-p)+vec3(1e-4,0.0,0.0)));vec3 up=vec3(0.0,0.0,1.0);
    vec3 world=p+side*wide*corner.x+up*wide*0.55*(corner.y+1.0);
-   vUv=corner;vAlpha=alpha;vAge=age/0.2;vec3 sky=atmSkyBase(vec3(0.0,0.0,1.0));vColor=sky*0.95+uAtmLightColor*0.25+vec3(0.62,0.70,1.0)*uAtmFlash.w*0.6;
+   vUv=corner;vAlpha=alpha;vAge=age/0.13;vec3 sky=atmSkyBase(vec3(0.0,0.0,1.0));vColor=sky*0.95+uAtmLightColor*0.25+vec3(0.62,0.70,1.0)*uAtmFlash.w*0.6;
    gl_Position=alpha<=0.0?vec4(2.0,2.0,2.0,1.0):project(world);}
   """;
  const string AtmSplashFragment="""
   #version 330 core
   in vec2 vUv;in float vAlpha,vAge;in vec3 vColor;out vec4 outColor;
-  void main(){vec2 q=vec2(vUv.x,(vUv.y+1.0)*0.5);float r=length(vec2(q.x,q.y*1.6));float crown=smoothstep(0.35+0.5*vAge,0.55+0.4*vAge,r)*(1.0-smoothstep(0.75+0.2*vAge,1.0,r));
-   float drops=step(0.82,fract(sin(dot(floor(vUv*5.0),vec2(12.9898,78.233)))*43758.5453))*(1.0-smoothstep(0.0,1.0,r))*vAge;
-   float a=clamp(crown*1.2+drops,0.0,1.0)*vAlpha*(1.0-vAge*0.6);if(a<=0.003)discard;outColor=vec4(vColor*a,a);}
+  void main(){vec2 q=vec2(vUv.x,(vUv.y+1.0)*0.5);float r=length(vec2(q.x,q.y*1.6));float burst=(1.0-smoothstep(0.4,1.0,r))*(0.6+0.4*smoothstep(0.1,0.5,r));
+   float a=clamp(burst,0.0,1.0)*vAlpha*(1.0-vAge*0.6);if(a<=0.003)discard;outColor=vec4(vColor*a,a);}
   """;
+ // Puddle reflections in raster: screen-space rays from the rippled water normal against the frame's own depth (the sky pass has filled
+ // the far pixels), blended over the IBL reflection by Fresnel; rays that leave the frame keep the IBL/sky reflection. Traced frames
+ // trace true reflections instead.
+ const string AtmSsrFragment="""
+  #version 330 core
+  uniform sampler2D uSsrColor,uSsrDepth;uniform vec3 uEye,uForward,uRight,uUp;uniform float uTanH,uTanV,uNear,uFar;uniform vec2 uSize;out vec4 outColor;
+  ATMOSPHERE
+  float linearDepth(float d){float z=d*2.0-1.0;return 2.0*uFar*uNear/((uFar+uNear)-z*(uFar-uNear));}
+  vec3 worldAt(vec2 uv,float d){vec2 s=uv*2.0-1.0;float z=linearDepth(d);return uEye+uForward*z+uRight*(s.x*uTanH*z)+uUp*(s.y*uTanV*z);}
+  vec2 project(vec3 p,out float z){vec3 v=p-uEye;z=dot(v,uForward);return vec2(dot(v,uRight)/(uTanH*max(z,1e-3)),dot(v,uUp)/(uTanV*max(z,1e-3)))*0.5+0.5;}
+  void main(){
+   ivec2 ip=ivec2(gl_FragCoord.xy);float d=texelFetch(uSsrDepth,ip,0).r;if(d>=1.0)discard;vec2 uv=gl_FragCoord.xy/uSize;vec3 p=worldAt(uv,d);
+   ivec2 lim=ivec2(uSize)-1;vec3 px=worldAt((gl_FragCoord.xy+vec2(1.0,0.0))/uSize,texelFetch(uSsrDepth,min(ip+ivec2(1,0),lim),0).r);vec3 py=worldAt((gl_FragCoord.xy+vec2(0.0,1.0))/uSize,texelFetch(uSsrDepth,min(ip+ivec2(0,1),lim),0).r);
+   vec3 ng=normalize(cross(px-p,py-p));if(dot(ng,uEye-p)<0.0)ng=-ng;if(ng.z<0.95)discard;
+   float open=atmOpenSky(p,ng);if(open<0.35)discard;float k=atmPuddleNoise(p.xy);float thr=mix(0.86,0.54,uAtmWet.y);
+   float puddle=smoothstep(thr,thr+0.035,k)*smoothstep(0.955,0.99,ng.z)*smoothstep(0.35,0.75,open);if(puddle<=0.01)discard;
+   vec2 sl=atmRipples(p.xy)*puddle;vec3 n=normalize(vec3(-sl,1.0));vec3 V=normalize(uEye-p);vec3 R=reflect(-V,n);
+   float t=3.0,stepLen=5.0;vec2 hitUv=vec2(0.0);bool hit=false;float zq;
+   for(int i=0;i<72;i++){vec3 q=p+R*t;vec2 quv=project(q,zq);if(zq<=uNear||quv.x<0.0||quv.y<0.0||quv.x>1.0||quv.y>1.0)break;float sd=linearDepth(textureLod(uSsrDepth,quv,0.0).r);
+    if(zq>sd+0.5&&zq-sd<max(25.0,stepLen*2.0)){float a=t-stepLen,b=t;for(int j=0;j<6;j++){float m=0.5*(a+b);vec2 mu=project(p+R*m,zq);if(zq>linearDepth(textureLod(uSsrDepth,mu,0.0).r)+0.5)b=m;else a=m;}hitUv=project(p+R*b,zq);hit=true;break;}
+    t+=stepLen;stepLen*=1.07;}
+   if(!hit)discard;
+   vec2 e=min(hitUv,1.0-hitUv);float edge=smoothstep(0.0,0.08,min(e.x,e.y))*(1.0-smoothstep(1800.0,3200.0,t));float F=0.04+0.96*pow(1.0-max(dot(n,V),0.0),5.0);
+   vec3 c=textureLod(uSsrColor,hitUv,0.0).rgb*0.88;float w=clamp(puddle*edge*min(F*1.15,1.0),0.0,1.0);if(w<=0.004)discard;outColor=vec4(c,w);}
+  """;
+ int atmSsrProgram,ssrColorTexture,ssrFramebuffer,ssrWidth,ssrHeight;internal int LastReflectionPasses {get;private set;}
  int atmSkyProgram,atmRainProgram,atmSplashProgram,atmVao;
  internal int LastRainParticles {get;private set;}internal int LastSplashCells {get;private set;}
  int AtmProgram(string vertex,string fragment){var p=Link(vertex.Replace("ATMOSPHERE",AtmosphereGlsl),fragment.Replace("ATMOSPHERE",AtmosphereGlsl));GL.UseProgram(p);var c=GL.GetUniformLocation(p,"uAtmCover");if(c>=0)GL.Uniform1(c,15);var l=GL.GetUniformLocation(p,"uAtmLamps");if(l>=0)GL.Uniform1(l,16);return p;}
  void EnsureAtmospherePrograms()
  {
-  if(atmSkyProgram!=0)return;atmSkyProgram=AtmProgram(AtmSkyVertex,AtmSkyFragment);atmRainProgram=AtmProgram(AtmRainVertex,AtmRainFragment);atmSplashProgram=AtmProgram(AtmSplashVertex,AtmSplashFragment);atmVao=GL.GenVertexArray();GL.UseProgram(program);
+  if(atmSkyProgram!=0)return;atmSkyProgram=AtmProgram(AtmSkyVertex,AtmSkyFragment);atmSsrProgram=AtmProgram(AtmSkyVertex,AtmSsrFragment);atmRainProgram=AtmProgram(AtmRainVertex,AtmRainFragment);atmSplashProgram=AtmProgram(AtmSplashVertex,AtmSplashFragment);atmVao=GL.GenVertexArray();GL.UseProgram(program);
  }
  void SetCamera(int p,CameraPose pose,int width,int height,out double pixel)
  {
@@ -99,6 +124,30 @@ sealed partial class GpuWorldRenderer
   GL.UseProgram(atmSkyProgram);SetCamera(atmSkyProgram,frame.Camera,width,height,out var pixel);SetAtmosphereUniforms(atmSkyProgram,LastAtmosphere,pixel,false);
   GL.Disable(EnableCap.Blend);GL.Disable(EnableCap.CullFace);GL.Enable(EnableCap.DepthTest);GL.DepthFunc(DepthFunction.Lequal);GL.DepthMask(false);GL.BindVertexArray(atmVao);GL.DrawArrays(PrimitiveType.Triangles,0,3);
   GL.DepthMask(true);if(blend)GL.Enable(EnableCap.Blend);if(cull)GL.Enable(EnableCap.CullFace);GL.BindVertexArray(0);GL.UseProgram(program);ResetDrawState();
+ }
+ // Before translucency, after the sky: puddle reflections (needs a copy of the frame's colour and depth).
+ void DrawAtmosphereReflections(ReplayFrame frame,int width,int height)
+ {
+  EnsureAtmospherePrograms();GL.GetInteger(GetPName.DrawFramebufferBinding,out var draw);GL.GetInteger(GetPName.ReadFramebufferBinding,out var read);
+  if(!CopyDepth(draw,width,height)){GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,read);return;}
+  if(ssrFramebuffer==0||ssrWidth!=width||ssrHeight!=height)
+  {
+   if(ssrFramebuffer!=0){GL.DeleteFramebuffer(ssrFramebuffer);GL.DeleteTexture(ssrColorTexture);}
+   ssrColorTexture=GL.GenTexture();GL.BindTexture(TextureTarget.Texture2D,ssrColorTexture);GL.TexStorage2D(TextureTarget2d.Texture2D,1,SizedInternalFormat.Rgba8,width,height);
+   GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMinFilter,(int)TextureMinFilter.Linear);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMagFilter,(int)TextureMagFilter.Linear);
+   GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapS,(int)TextureWrapMode.ClampToEdge);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapT,(int)TextureWrapMode.ClampToEdge);
+   ssrFramebuffer=GL.GenFramebuffer();GL.BindFramebuffer(FramebufferTarget.Framebuffer,ssrFramebuffer);GL.FramebufferTexture2D(FramebufferTarget.Framebuffer,FramebufferAttachment.ColorAttachment0,TextureTarget.Texture2D,ssrColorTexture,0);ssrWidth=width;ssrHeight=height;
+  }
+  GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,draw);GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer,ssrFramebuffer);GL.BlitFramebuffer(0,0,width,height,0,0,width,height,ClearBufferMask.ColorBufferBit,BlitFramebufferFilter.Nearest);
+  GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer,draw);GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,read);GL.Viewport(0,0,width,height);
+  var blend=GL.IsEnabled(EnableCap.Blend);var cull=GL.IsEnabled(EnableCap.CullFace);var depth=GL.IsEnabled(EnableCap.DepthTest);
+  GL.UseProgram(atmSsrProgram);SetCamera(atmSsrProgram,frame.Camera,width,height,out var pixel);SetAtmosphereUniforms(atmSsrProgram,LastAtmosphere,pixel,false);
+  GL.ActiveTexture(TextureUnit.Texture17);GL.BindTexture(TextureTarget.Texture2D,ssrColorTexture);GL.ActiveTexture(TextureUnit.Texture18);GL.BindTexture(TextureTarget.Texture2D,depthCopyTexture);GL.ActiveTexture(TextureUnit.Texture0);
+  GL.Uniform1(AtmLoc(atmSsrProgram,"uSsrColor"),17);GL.Uniform1(AtmLoc(atmSsrProgram,"uSsrDepth"),18);
+  GL.Enable(EnableCap.Blend);GL.BlendFuncSeparate(BlendingFactorSrc.SrcAlpha,BlendingFactorDest.OneMinusSrcAlpha,BlendingFactorSrc.Zero,BlendingFactorDest.One);GL.Disable(EnableCap.CullFace);GL.Disable(EnableCap.DepthTest);GL.DepthMask(false);
+  GL.BindVertexArray(atmVao);GL.DrawArrays(PrimitiveType.Triangles,0,3);LastReflectionPasses++;
+  GL.BlendFunc(BlendingFactor.SrcAlpha,BlendingFactor.OneMinusSrcAlpha);if(!blend)GL.Disable(EnableCap.Blend);if(cull)GL.Enable(EnableCap.CullFace);if(depth)GL.Enable(EnableCap.DepthTest);GL.DepthMask(true);GL.BindVertexArray(0);GL.UseProgram(program);ResetDrawState();
+  GL.ActiveTexture(TextureUnit.Texture17);GL.BindTexture(TextureTarget.Texture2D,0);GL.ActiveTexture(TextureUnit.Texture18);GL.BindTexture(TextureTarget.Texture2D,0);GL.ActiveTexture(TextureUnit.Texture0);
  }
  // After translucency: rain streaks and splashes, depth tested against the frame, never written to depth.
  void DrawAtmosphereRain(ReplayFrame frame,int width,int height)

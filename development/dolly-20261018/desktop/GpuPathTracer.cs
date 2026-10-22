@@ -129,8 +129,8 @@ sealed partial class GpuWorldRenderer
    float logL=(l0.w+l1.w*(1.0/255.0)-0.5/255.0)*s0.w+a0.w;vec3 uvw=l0.rgb*l0.rgb*s0.rgb+a0.rgb;float L=exp2(logL)-0.01858136;
    vec3 un=vec3(n.x,-n.y,n.z);float dir=max(0.0,dot(l1*s1+a1,vec4(un.y,un.z,un.x,1.0)));return max(L*dir*uvw,vec3(0.0));}
   vec3 skyCube(vec3 d){return uRealmLighting?uSkyLinear:textureLod(uSkyCube,vec3(d.x,-d.y,d.z),0.0).rgb*uSkyLinear;}
-  float atmSkyRatio(vec3 o,vec3 d);
-  vec3 sky(vec3 d){vec3 c=skyCube(d);return uAtmSky.x>0.0&&!uRealmLighting?c*atmSkyRatio(uEye,d):c;}
+  vec3 atmSkyReflect(vec3 o,vec3 d,vec3 cube);
+  vec3 sky(vec3 d){vec3 c=skyCube(d);return uAtmSky.x>0.0&&!uRealmLighting?atmSkyReflect(uEye,d,c):c;}
   vec3 fog(vec3 c,vec3 p){
    if(!uFog)return c;vec3 ray=p-uEye;float len=max(length(ray),1e-3);float originTerms=uFogCollapsed;float rayZ=ray.z;float rayLen=len;
    if(uFogStart>0.0){float t=uFogStart/len;float exZ=t*ray.z;rayLen=max((1.0-t)*len,0.0);rayZ=ray.z-exZ;originTerms=uFogDensity*exp2(-max(-127.0,uFogFalloff*(uEye.z+exZ-uFogHeight)));}

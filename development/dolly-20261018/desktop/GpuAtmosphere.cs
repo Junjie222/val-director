@@ -64,13 +64,14 @@ vec4 atmCloudLayer(vec3 o,vec3 d){
  float ahead=atmCloudDensity(xy+tw*thick)*0.6+atmCloudDensity(xy+tw*thick*2.4)*0.4;float above=smoothstep(-0.06,0.10,uAtmLight.z);
  float lit=exp(-ahead*1.6)*above;float silver=pow(max(dot(d,uAtmLight),0.0),9.0)*(1.0-c)*1.4*above;
  vec3 ambient=atmSkyBase(vec3(0.0,0.0,1.0))*0.55+atmSkyBase(normalize(vec3(d.xy,0.05)))*0.45;
- vec3 col=ambient*(0.78+0.30*(1.0-c))+uAtmLightColor*(lit*(0.55+0.45*(1.0-c))+silver);
+ vec3 col=ambient*(0.70+0.28*(1.0-c))+uAtmLightColor*(lit*(0.72+0.45*(1.0-c))+silver);
  col*=mix(1.0,0.40,uAtmMotion.z);col+=vec3(0.62,0.70,1.0)*uAtmFlash.w*(0.25+0.75*c)*0.7;
- float a=clamp(c*mix(0.82,1.0,uAtmMotion.z),0.0,1.0)*(1.0-smoothstep(uAtmCloud.y*180.0,uAtmCloud.y*1500.0,t));return vec4(col*a,a);}
+ float a=clamp(c*mix(0.82,1.0,uAtmMotion.z),0.0,1.0)*(1.0-smoothstep(uAtmCloud.y*25.0,uAtmCloud.y*170.0,t)*(1.0-0.75*uAtmMotion.z));return vec4(col*a,a);}
 vec3 atmSoftClip(vec3 c){return mix(c,0.82+0.18*tanh((c-0.82)/0.18),step(vec3(0.82),c));}
 vec3 atmSky(vec3 o,vec3 d){vec3 far=atmSkyBase(d)+atmFlashSky(d)+atmStars(d)+atmMoon(d);vec4 cl=atmCloudLayer(o,d);return atmSoftClip(far*(1.0-cl.a)+cl.rgb);}
-// How much brighter or darker the sky is in a direction than the plain day sky: reflections and sky light follow clouds, dusk and night.
-float atmSkyRatio(vec3 o,vec3 d){if(uAtmSky.x<=0.0)return 1.0;vec3 dd=normalize(vec3(d.xy,max(d.z,0.03)));const vec3 Y=vec3(0.2126,0.7152,0.0722);return dot(atmSky(o,dd),Y)/max(dot(atmPlainSky(dd),Y),1e-4);}
+// Reflections and sky light under the authored sky: its colour (grey rain clouds, a dusk glow, the night) at the map sky's own HDR
+// brightness in that direction (the map's SkyLight cubemap sample `cube`), so a plain day keeps the map's reflection strength.
+vec3 atmSkyReflect(vec3 o,vec3 d,vec3 cube){if(uAtmSky.x<=0.0)return cube;vec3 dd=normalize(vec3(d.xy,max(d.z,0.03)));const vec3 Y=vec3(0.2126,0.7152,0.0722);return atmSky(o,dd)*(dot(cube,Y)/max(dot(atmPlainSky(dd),Y),1e-4));}
 // Top-down cover: the highest static surface above a point (world z) from the cover height map; -1e9 outside it.
 float atmCoverHeight(vec2 xy){vec2 uv=(xy-uAtmCoverRect.xy)/uAtmCoverRect.zw;if(uv.x<=0.0||uv.y<=0.0||uv.x>=1.0||uv.y>=1.0)return -1e9;return uAtmCoverZ.x+(0.5-textureLod(uAtmCover,uv,0.0).r)*2.0*uAtmCoverZ.y;}
 // 1 where rain reaches a surface, 0 under a roof, soft for a short way under an edge (five taps, offset along the surface normal).

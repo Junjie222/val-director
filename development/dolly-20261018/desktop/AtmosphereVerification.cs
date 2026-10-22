@@ -25,6 +25,12 @@ static partial class AtmosphereVerification
   if(values is null)return s;var merged=JsonNode.Parse(JsonSerializer.Serialize(s))!.AsObject();foreach(var p in values)merged[p.Key]=p.Value?.DeepClone();
   var read=JsonSerializer.Deserialize<CompositionSettings>(merged.ToJsonString())!;read.Validate();return read;
  }
+ // The shot camera (Shot camera tab, authored pose): an explicit pose, or the recorded player camera at that time, optionally re-pitched.
+ static async Task<CameraPose> ShotPose(StudioWindow w,Func<Task> settle,long t,JsonObject shot)
+ {
+  CameraPose pose;if(shot["Pose"] is JsonArray pa)pose=Pose(pa);else{w.SelectTab(1);w.SeekTo(t);await settle();pose=w.Current!.Camera;if(shot["PovPitch"] is JsonNode pp)pose=pose with{Pitch=(double)pp};if(shot["PovYaw"] is JsonNode py)pose=pose with{Yaw=(double)py};if(shot["Fov"] is JsonNode fv)pose=pose with{Fov=(double)fv};}
+  w.SelectTab(0);w.SetFreePoseForChecks(pose);w.SeekTo(t);await settle();return w.Current!.Camera;
+ }
  static CameraPose Pose(JsonArray a)=>new((double)a[0]!,(double)a[1]!,(double)a[2]!,(double)a[3]!,(double)a[4]!,(double)a[5]!,(double)a[6]!);
  // Spec: {"Width":960,"Height":540,"Shots":[{"Name":"x","TimeMs":462000,"Pose":[x,y,z,yaw,pitch,roll,fov] | null,"Pov":true,"PovPitch":-12,
  //  "Settings":{...},"Traced":0|spp,"Look":false}]}. "Pov" uses the recorded player camera at TimeMs (Player camera tab), optionally re-pitched.
@@ -37,10 +43,7 @@ static partial class AtmosphereVerification
    var (win,settle)=await OpenStudio(root,"Atmosphere shots");w=win;var width=(int?)spec["Width"]??960;var height=(int?)spec["Height"]??540;
    foreach(var shot in spec["Shots"]!.AsArray().Select(x=>x!.AsObject()))
    {
-    var name=(string)shot["Name"]!;var t=(long)shot["TimeMs"]!;var pov=(bool?)shot["Pov"]??false;w.SelectTab(pov?1:0);w.SeekTo(t);await settle();
-    var frame=w.Current!;var pose=frame.Camera;
-    if(shot["Pose"] is JsonArray pa)pose=Pose(pa);else if(shot["PovPitch"] is JsonNode pp)pose=pose with{Pitch=(double)pp};
-    frame=frame with{Camera=pose};var settings=Apply(new CompositionSettings(),shot["Settings"] as JsonObject);var spp=(int?)shot["Traced"]??0;var clock=System.Diagnostics.Stopwatch.StartNew();
+    var name=(string)shot["Name"]!;var t=(long)shot["TimeMs"]!;var pose=await ShotPose(w,settle,t,shot);var frame=w.Current!;var settings=Apply(new CompositionSettings(),shot["Settings"] as JsonObject);var spp=(int?)shot["Traced"]??0;var clock=System.Diagnostics.Stopwatch.StartNew();
     var px=spp>0?await w.Gpu.CapturePathTracedFrameAsync(frame,width,height,spp,null,false,settings):await w.Gpu.CaptureExportFrameAsync(frame,width,height,CancellationToken.None,false,null,settings);
     Save(px,width,height,Path.Combine(root,name+".png"));var r=w.Gpu.Renderer;
     log.Add(new JsonObject{["Name"]=name,["Pose"]=new JsonArray(pose.X,pose.Y,pose.Z,pose.Yaw,pose.Pitch,pose.Roll,pose.Fov),["TimeMs"]=t,["Traced"]=spp,["Ms"]=clock.Elapsed.TotalMilliseconds,["RainParticles"]=r?.LastRainParticles,["SplashCells"]=r?.LastSplashCells,["CoverRenders"]=r?.CoverRenders});

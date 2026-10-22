@@ -15,7 +15,7 @@ vec3 atmRainStreaks(vec3 o,vec3 d,float tmax){
  if(uAtmWet.w<=0.0||uRainDims.x<=0)return vec3(0.0);vec3 total=vec3(0.0);vec3 axis=normalize(uAtmFall.xyz);
  vec3 lo=vec3(uRainBase)*uRainCell+uRainFrac;vec3 hi=lo+vec3(uRainDims)*uRainCell;vec3 inv=1.0/(abs(d)+1e-20)*sign(d+1e-30);vec3 t0=(lo-o)*inv,t1=(hi-o)*inv;
  float tn=max(max(min(t0.x,t1.x),min(t0.y,t1.y)),max(min(t0.z,t1.z),0.0)),tf=min(min(max(t0.x,t1.x),max(t0.y,t1.y)),min(max(t0.z,t1.z),tmax));if(tn>=tf)return total;
- vec3 sky=atmSkyBase(vec3(0.0,0.0,1.0));vec3 colour=(sky*0.85+uAtmLightColor*0.18+vec3(0.62,0.70,1.0)*uAtmFlash.w*0.6)*(0.5+0.5*uAtmWet.w)*1.6;
+ vec3 sky=atmSkyBase(vec3(0.0,0.0,1.0));vec3 colour=(sky*0.85+uAtmLightColor*0.18+vec3(0.62,0.70,1.0)*uAtmFlash.w*0.6)*(0.5+0.5*uAtmWet.w);
  vec3 q=(o+d*tn-uRainFrac)/uRainCell;ivec3 cell=ivec3(floor(q));ivec3 stp=ivec3(sign(d));vec3 next=((vec3(cell)+max(vec3(stp),0.0))*uRainCell+uRainFrac-o)*inv;vec3 delta=abs(uRainCell*inv);float tc=tn;
  for(int i=0;i<160&&tc<tf;i++){
   // The streak of this cell and of the cell above (a streak can hang into the next cell down).
@@ -27,7 +27,7 @@ vec3 atmRainStreaks(vec3 o,vec3 d,float tmax){
    float s=clamp((dot(w0,axis)-b*dot(w0,d))/den,0.0,len);vec3 c=a+axis*s;float tm=dot(c-o,d);if(tm<=25.0||tm>tf)continue;float dist2=dot(o+d*tm-c,o+d*tm-c);
    float width=max(0.12+0.18*size,tm*uRainPixel*0.8);if(dist2>width*width)continue;
    float along=abs(s/len*2.0-1.0);float shape=(1.0-dist2/(width*width))*(1.0-pow(along,3.0));
-   alpha*=0.55*(0.45+0.55*uAtmWet.w)*min(1.0,0.32/width)*smoothstep(25.0,140.0,tm);total+=colour*shape*alpha;}
+   alpha*=0.7*(0.45+0.55*uAtmWet.w)*min(1.0,0.32/width)*smoothstep(25.0,140.0,tm);total+=colour*shape*alpha;}
   if(next.x<next.y&&next.x<next.z){tc=next.x;next.x+=delta.x;cell.x+=stp.x;}else if(next.y<next.z){tc=next.y;next.y+=delta.y;cell.y+=stp.y;}else{tc=next.z;next.z+=delta.z;cell.z+=stp.z;}
  }
  return total;}
@@ -36,14 +36,14 @@ vec3 atmSplashes(vec3 o,vec3 d,float tmax){
  if(uAtmFall.w<=0.0||uSplashDims.x<=0||uAtmCoverOn==0)return vec3(0.0);vec3 total=vec3(0.0);vec2 dd=d.xy;float l=length(dd);if(l<1e-4)return total;vec2 dn=dd/l;
  float range=min(tmax,uSplashRange*1.6);vec2 q=o.xy/uSplashCell;ivec2 cell=ivec2(floor(q));ivec2 stp=ivec2(sign(dn));vec2 inv=1.0/(abs(dn)+1e-20)*sign(dn+1e-30);
  vec2 next=((vec2(cell)+max(vec2(stp),0.0))*uSplashCell-o.xy)*inv;vec2 delta=abs(uSplashCell*inv);float ground=0.0;
- vec3 sky=atmSkyBase(vec3(0.0,0.0,1.0));vec3 colour=(sky*0.95+uAtmLightColor*0.25+vec3(0.62,0.70,1.0)*uAtmFlash.w*0.6)*1.6;
+ vec3 sky=atmSkyBase(vec3(0.0,0.0,1.0));vec3 colour=(sky*0.95+uAtmLightColor*0.25+vec3(0.62,0.70,1.0)*uAtmFlash.w*0.6);
  for(int i=0;i<96&&ground/l<range;i++){
   uint h=pcg(uint(cell.x)*73856093u^pcg(uint(cell.y)*19349663u+11u));float x=uAtmMotion.w/uSplashPeriod+atmRnd(h);float k=floor(x);float age=(x-k)*uSplashPeriod;uint e=pcg(h^uint(int(k))*2654435761u);
-  if(age<0.2&&atmRnd(e)<uAtmFall.w*(0.35+0.65*uAtmWet.w)){
+  if(age<0.13&&atmRnd(e)<uAtmFall.w*(0.30+0.50*uAtmWet.w)){
    vec2 xy=(vec2(cell)+vec2(atmRnd(pcg(e+1u)),atmRnd(pcg(e+2u))))*uSplashCell;float z=atmCoverHeight(xy);
-   if(z>-1e8&&length(xy-uEye.xy)<uSplashRange){vec3 c=vec3(xy,z+1.5+4.0*smoothstep(0.0,0.18,age));float tm=dot(c-o,d);
-    if(tm>40.0&&tm<tmax){float r=(2.0+9.0*smoothstep(0.0,0.18,age))*(0.7+0.6*atmRnd(pcg(e+3u)));float wide=max(r,tm*uRainPixel*1.2);vec3 m=o+d*tm-c;float d2=dot(m,m);
-     if(d2<wide*wide){float rr=sqrt(d2)/wide;float crown=smoothstep(0.35,0.6,rr)*(1.0-smoothstep(0.8,1.0,rr));total+=colour*crown*min(1.0,r*r/(wide*wide)*1.5)*(1.0-smoothstep(0.10,0.20,age))*(1.0-age*3.0);}}}}
+   if(z>-1e8&&length(xy-uEye.xy)<uSplashRange){float g=smoothstep(0.0,0.12,age);vec3 c=vec3(xy,z+1.0+2.0*g);float tm=dot(c-o,d);
+    if(tm>40.0&&tm<tmax){float r=(1.2+4.5*g)*(0.7+0.6*atmRnd(pcg(e+3u)));float wide=max(r,tm*uRainPixel*1.2);vec3 m=o+d*tm-c;float d2=dot(m,m);
+     if(d2<wide*wide){float rr=sqrt(d2)/wide;float crown=(1.0-smoothstep(0.4,1.0,rr))*(0.6+0.4*smoothstep(0.1,0.5,rr));total+=colour*crown*min(1.0,r*r/(wide*wide))*(1.0-smoothstep(0.06,0.13,age))*0.45*(1.0-age*4.0);}}}}
   if(next.x<next.y){ground=next.x;next.x+=delta.x;cell.x+=stp.x;}else{ground=next.y;next.y+=delta.y;cell.y+=stp.y;}
  }
  return total;}
