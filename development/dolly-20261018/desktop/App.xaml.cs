@@ -93,6 +93,8 @@ public partial class App : Application
   {try{await ProExportVerification.RunAsync(e.Args[1],e.Args.Length==3?e.Args[2]:"all");Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"pro-export-error.txt"),error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==2&&e.Args[0]=="--verify-render-passes")
   {try{await RenderPassesVerification.RunAsync(e.Args[1]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"render-passes-error.txt"),error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length is 2 or 3&&e.Args[0]=="--verify-pov-feel")
+  {try{await PovFeelVerification.RunAsync(e.Args[1],e.Args.Length==3&&e.Args[2]=="cpu");Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"pov-feel-error.txt"),error.ToString());Shutdown(1);}return;}
   if(e.Args.Length is 2 or 3&&e.Args[0]=="--verify-smooth-view")
   {try{await SmoothViewVerification.RunAsync(e.Args[1],e.Args.Length==3&&e.Args[2]=="cpu");Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"smooth-view-error.txt"),error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==2&&e.Args[0]=="--verify-studio-polish")

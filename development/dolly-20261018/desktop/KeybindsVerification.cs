@@ -61,7 +61,7 @@ static class KeybindsVerification
   var design=new Dictionary<KeyAction,string>{[AddKey]="Mouse 3 / K",[DeleteKey]="Delete",[PreviousKey]="Page Up",[NextKey]="Page Down",[SeekBack]="Comma",[SeekForward]="Period",[PlayPause]="N",[PlayPath]="Mouse 5",
    [ResetToPath]="Shift+Backspace",[Stop]="Backspace",[MoveForward]="W",[MoveBack]="S",[MoveLeft]="A",[MoveRight]="D",[MoveUp]="Space",[MoveDown]="Ctrl",[MoveFast]="Shift",[MoveSlow]="Alt",[RollLeft]="Z / Q",[RollRight]="C / E",
    [LookLeft]="←",[LookRight]="→",[LookUp]="↑",[LookDown]="↓",[SpeedUp]="Equals / Num +",[SpeedDown]="Minus / Num -",[ToggleUi]="Tab",[Info]="I",[Controls]="F1",[Render]="F12",[RenderStill]="Ctrl+F12",[KeyAction.Save]="Ctrl+S",
-   [FitTimeline]="F",[Undo]="Ctrl+Z",[Redo]="Ctrl+Y / Ctrl+Shift+Z",[SetWorkAreaStart]="[",[SetWorkAreaEnd]="]",[ResetWorkArea]="Unbound",[ToggleSmoothView]="H"};
+   [FitTimeline]="F",[Undo]="Ctrl+Z",[Redo]="Ctrl+Y / Ctrl+Shift+Z",[SetWorkAreaStart]="[",[SetWorkAreaEnd]="]",[ResetWorkArea]="Unbound",[ToggleSmoothView]="H",[TogglePovFeel]="G"};
   var mismatches=Enum.GetValues<KeyAction>().Where(a=>Keybinds.Describe(a)!=design[a]).Select(a=>$"{a}: {Keybinds.Describe(a)}").ToArray();
   Require(mismatches.Length==0,"Defaults match the DESIGN.md table (the user's Dolly settings), plus fixed extras as second bindings (Num +/- speed, Ctrl+Shift+Z redo)"+(mismatches.Length>0?": "+string.Join(", ",mismatches):""));
   stats["Defaults"]=Enum.GetValues<KeyAction>().ToDictionary(a=>a.ToString(),a=>Keybinds.Describe(a));

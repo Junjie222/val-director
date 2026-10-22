@@ -7,7 +7,7 @@ namespace ValorantMvm;
 
 enum KeyAction{AddKey,DeleteKey,PreviousKey,NextKey,SeekBack,SeekForward,PlayPause,PlayPath,ResetToPath,MoveForward,MoveBack,MoveLeft,
  MoveRight,MoveUp,MoveDown,MoveFast,MoveSlow,RollLeft,RollRight,LookLeft,LookRight,LookUp,LookDown,SpeedUp,SpeedDown,ToggleUi,Info,
- Controls,Render,RenderStill,Save,FitTimeline,Undo,Redo,Stop,SetWorkAreaStart,SetWorkAreaEnd,ResetWorkArea,ToggleSmoothView}
+ Controls,Render,RenderStill,Save,FitTimeline,Undo,Redo,Stop,SetWorkAreaStart,SetWorkAreaEnd,ResetWorkArea,ToggleSmoothView,TogglePovFeel}
 
 // Input: a canonical WPF Key name (PageUp, OemComma, D1, F12 ...), MiddleMouse / XButton1 / XButton2, or Ctrl / Alt / Shift on its own
 // (either side). Left and right click are never bindable: they belong to the viewport (select / fly-look). "Ctrl" / "Alt" / "Shift" are not
@@ -48,7 +48,7 @@ static class Keybinds
   ("Playback",[PlayPause,SeekBack,SeekForward]),
   ("Work area",[SetWorkAreaStart,SetWorkAreaEnd,ResetWorkArea]),
   ("Campaths",[AddKey,DeleteKey,PreviousKey,NextKey,PlayPath,Stop,ResetToPath,Undo,Redo]),
-  ("View",[ToggleUi,Info,Controls,FitTimeline,ToggleSmoothView]),
+  ("View",[ToggleUi,Info,Controls,FitTimeline,ToggleSmoothView,TogglePovFeel]),
   ("File",[KeyAction.Save,Render,RenderStill])];
  static readonly Dictionary<KeyAction,string> labels=new(){
   [AddKey]="Add / replace key",[DeleteKey]="Delete key",[PreviousKey]="Previous key",[NextKey]="Next key",[SeekBack]="Seek back 1 s",[SeekForward]="Seek forward 1 s",
@@ -57,7 +57,7 @@ static class Keybinds
   [RollLeft]="Tilt left (roll)",[RollRight]="Tilt right (roll)",[LookLeft]="Look left",[LookRight]="Look right",[LookUp]="Look up",[LookDown]="Look down",
   [SpeedUp]="Fly speed up (×1.25)",[SpeedDown]="Fly speed down (÷1.25)",[ToggleUi]="Hide / show UI",[Info]="Info panel",[Controls]="Controls & keybinds",
   [Render]="Render…",[RenderStill]="Render still",[KeyAction.Save]="Save project",[FitTimeline]="Fit timeline",[Undo]="Undo",[Redo]="Redo",
-  [SetWorkAreaStart]="Work area start at playhead",[SetWorkAreaEnd]="Work area end at playhead",[ResetWorkArea]="Work area: whole replay",[ToggleSmoothView]="Smooth View on / off (Player camera)"};
+  [SetWorkAreaStart]="Work area start at playhead",[SetWorkAreaEnd]="Work area end at playhead",[ResetWorkArea]="Work area: whole replay",[ToggleSmoothView]="Smooth View on / off (Player camera)",[TogglePovFeel]="POV feel on / bypass (Player camera)"};
  static readonly Dictionary<KeyAction,string> details=new(){
   [AddKey]="Adds a key at the current replay time with the current view, or replaces the key there. Playback keeps running.",
   [PlayPause]="Plays or pauses the timeline in either camera, including when a player chip, tab or button has focus. Text entry keeps its normal typing. In the Player camera tab Space also plays / pauses; in the Shot camera Space keeps its binding.",
@@ -109,7 +109,7 @@ static class Keybinds
   [LookLeft]=[B("Left")],[LookRight]=[B("Right")],[LookUp]=[B("Up")],[LookDown]=[B("Down")],[SpeedUp]=[B("OemPlus"),B("Add")],[SpeedDown]=[B("OemMinus"),B("Subtract")],
   [ToggleUi]=[B("Tab")],[Info]=[B("I")],[Controls]=[B("F1")],[Render]=[B("F12")],[RenderStill]=[B("F12",true)],[KeyAction.Save]=[B("S",true)],[FitTimeline]=[B("F")],
   [Undo]=[B("Z",true)],[Redo]=[B("Y",true),B("Z",true,true)],
-  [SetWorkAreaStart]=[B("OemOpenBrackets")],[SetWorkAreaEnd]=[B("OemCloseBrackets")],[ResetWorkArea]=[],[ToggleSmoothView]=[B("H")]};
+  [SetWorkAreaStart]=[B("OemOpenBrackets")],[SetWorkAreaEnd]=[B("OemCloseBrackets")],[ResetWorkArea]=[],[ToggleSmoothView]=[B("H")],[TogglePovFeel]=[B("G")]};
  static Dictionary<KeyAction,IReadOnlyList<InputBinding>> Copy(IReadOnlyDictionary<KeyAction,IReadOnlyList<InputBinding>> source)=>Enum.GetValues<KeyAction>().ToDictionary(a=>a,a=>(IReadOnlyList<InputBinding>)(source.TryGetValue(a,out var l)?l.ToArray():[]));
  static Dictionary<KeyAction,IReadOnlyList<InputBinding>> map=Copy(Defaults);
  static double flySpeed=DefaultFlySpeedCmS,lookSensitivity=DefaultLookSensitivity;static bool loaded;static string? folder,offscreenFolder;

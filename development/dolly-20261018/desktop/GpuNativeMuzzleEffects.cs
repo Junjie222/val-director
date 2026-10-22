@@ -96,7 +96,7 @@ sealed partial class GpuWorldRenderer
       // Missing source camera/pose omits this particle; a current socket would make
       // an already emitted world-space particle follow present gun bob or recoil.
       if(match.PovCamera(shot.Shooter,birthMs,frame.RecordedPovCamera?.Fov??103) is not{} raw)continue;
-      var presented=GeneralPovWeapon.ForPresentation(NativeShotFrame(frame,shot,match,birthMs,raw));if(frame.AimCamera is not null&&PovViewFilter is { } filter)presented=filter(presented);birth=(presented,GeneralPovWeapon.Sample(presented));births.Add(key,birth);
+      var presented=GeneralPovWeapon.ForPresentation(NativeShotFrame(frame,shot,match,birthMs,raw));if((frame.AimCamera is not null||frame.Feel is not null)&&PovViewFilter is { } filter)presented=filter(presented);birth=(presented,GeneralPovWeapon.SampleShown(presented));births.Add(key,birth);
      }
      if(birth.Model is null)continue;
      var birthSocket=GeneralPovWeapon.MuzzleFrameFor(birth.Model,sprite.AttachPoint);var birthPoint=birthSocket?.Position??GeneralPovWeapon.MuzzleFor(birth.Model,sprite.AttachPoint)??GeneralPovWeapon.MuzzleFor(birth.Model,output.Profile?.SourceForcedSilencer==true);

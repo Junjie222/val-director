@@ -33,6 +33,7 @@ sealed class StudioWindow : Window
  readonly StackPanel campaths=new(){Name="CampathList"};readonly ComboBox interp=new(){Margin=new(0,0,0,8)};readonly StackPanel keyRows=new();readonly Button playButton,followButton,renderButton;readonly TextBlock playGlyph=Glyph(""),pauseGlyph=Glyph(""),flySpeedText=new();
  readonly EffectSwitchesPanel effectsPanel=new();
  internal EffectSwitchesPanel EffectsPanel=>effectsPanel;
+ readonly PovFeel feel;PovFeelPanel feelPanel=null!;readonly PivotMarker pivotMarker=new();PovFeel.Components? lastFeel;PovFeelSettings feelSettings=PovFeelSettings.Default;SortedDictionary<string,double>? feelSource;
  readonly SmoothView smooth;readonly ValueField smoothTightness=new("SmoothViewTightness",0,100,1,0,"%"),smoothMix=new("SmoothViewStabilization",0,100,1,0,"%"),smoothTilt=new("SmoothViewStrafeTilt",-SmoothView.MaxTiltDeg,SmoothView.MaxTiltDeg,.1,1,"°");CheckBox smoothToggle=null!,smoothAim=null!;readonly TextBlock smoothReadout=new();SmoothView.Result lastSmooth;
  readonly CheckBox showCampaths=new(){Content="Show campaths",IsChecked=true};readonly CheckBox showTags=new(){Content="Player tags (recorded positions)",IsChecked=true},showCrosshair=new(){Content="Crosshair (VALORANT default)"};
  readonly ColumnDefinition leftColumn,rightColumn;readonly RowDefinition timelineRow;readonly UIElement[] sidePanels;readonly FrameworkElement[] lockable;readonly Button[] speedButtons;readonly Menu menu;
@@ -63,7 +64,7 @@ sealed class StudioWindow : Window
  internal static void DarkTitle(Window w)=>w.SourceInitialized+=(s,e)=>{try{var on=1;_=DwmSetWindowAttribute(new WindowInteropHelper(w).Handle,20,ref on,sizeof(int));}catch(Exception){}};
  internal StudioWindow(ReplayClip clip,MatchData match,GltfScene scene,CineProjectStore store,CineProjectSession? session,CineProject project)
  {
-  this.clip=clip;this.match=match;this.store=store;this.session=session;this.project=project;smooth=new SmoothView(match,clip);GpuWorldRenderer.PovViewFilter=f=>smooth.Apply(f,f.Player,SmoothSettings);DarkTitle(this);
+  this.clip=clip;this.match=match;this.store=store;this.session=session;this.project=project;smooth=new SmoothView(match,clip);feel=new PovFeel(match,smooth);GpuWorldRenderer.PovViewFilter=f=>Present(f,f.Player,out _,out _);DarkTitle(this);
   Title="VALORANT Movie Maker";Width=1600;Height=930;MinWidth=1100;MinHeight=700;Background=Res("Base",21,21,21);
   sceneEnvironment=new SceneEnvironmentPanel(ShownPose);editor=NewEditor();ApplyProject(project,false);
   var muted=Res("Muted",140,140,140);
@@ -119,7 +120,7 @@ sealed class StudioWindow : Window
   viewport=new Grid{HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,ClipToBounds=true};viewportHost.Children.Add(viewport);
   gpu=new GpuReplayViewport(scene,authoredCamera:tab==0);gpu.UseMinimalChrome();gpu.Failed+=error=>{GpuFailure=error;status.Text="GPU preview stopped: "+error.Message;status.ToolTip=error.ToString();};viewport.Children.Add(gpu);gpu.ViewportTraceProgress+=OnViewportTraceProgress;gpu.ViewportTraceFailed+=error=>{traceBadge.Visibility=Visibility.Collapsed;status.Text="Rendered view stopped: "+error.Message;};
   lookPreview=new LookPreviewController(gpu,()=>!playing&&!rendering&&!looking&&!flyMode&&!flying,(m,b)=>{});composition.SettingsChanged+=OnCompositionChanged;sceneEnvironment.SettingsChanged+=OnSceneEnvironmentChanged;
-  tags.IsHitTestVisible=false;viewport.Children.Add(tags);crosshair.IsHitTestVisible=false;viewport.Children.Add(crosshair);
+  tags.IsHitTestVisible=false;viewport.Children.Add(tags);crosshair.IsHitTestVisible=false;viewport.Children.Add(crosshair);viewport.Children.Add(pivotMarker);
   modeChip.FontWeight=FontWeights.SemiBold;modeChip.FontSize=11;modeChip.Foreground=Brushes.White;viewportTip.FontSize=11;viewportTip.Foreground=new SolidColorBrush(Color.FromArgb(220,220,220,220));viewportTip.Margin=new(10,0,0,0);
   hint=new Border{Background=new SolidColorBrush(Color.FromArgb(150,0,0,0)),CornerRadius=new(3),Padding=new(8,4,8,4),Margin=new(8),HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top,IsHitTestVisible=false,Child=new StackPanel{Orientation=Orientation.Horizontal,Children={modeChip,viewportTip}}};viewport.Children.Add(hint);
   traceChip.Foreground=Brushes.White;traceChip.FontSize=11;traceBadge=new Border{Background=new SolidColorBrush(Color.FromArgb(150,0,0,0)),CornerRadius=new(3),Padding=new(8,4,8,4),Margin=new(8),HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Top,IsHitTestVisible=false,Child=traceChip,Visibility=Visibility.Collapsed};viewport.Children.Add(traceBadge);
@@ -149,6 +150,8 @@ sealed class StudioWindow : Window
   Props.Row(smoothBody,"Strafe tilt",smoothTilt,"Roll into recorded sideways movement, reached at full running speed (0 = off, negative leans away)");smoothTilt.ValueChanged+=v=>{if(!updating)Act(()=>EditSmooth(x=>x.StrafeTilt=Math.Round(v,2)));};
   smoothAim=Props.Toggle(smoothBody,"Crosshair on true aim","SmoothViewTrueAim",v=>{if(!updating)Act(()=>EditSmooth(x=>x.TrueAimCrosshair=v));},"Draw the crosshair where the player aimed in the recording rather than at the centre of the smoothed view");
   smoothReadout.Name="SmoothViewReadout";smoothReadout.Foreground=muted;smoothReadout.FontSize=10.5;smoothReadout.TextWrapping=TextWrapping.Wrap;smoothReadout.Margin=new(Props.LabelWidth,0,4,4);smoothBody.Children.Add(smoothReadout);
+  // POV feel (Player camera): Motion, Weapon and Viewmodel sections.
+  feelPanel=new PovFeelPanel(cameraPage,()=>FeelSettings,(change,message)=>Act(()=>EditFeel(change,message)),G(KeyAction.TogglePovFeel));feelPanel.PivotMarkerChanged+=()=>Refresh();
   properties.Add("camera","\uE722","Camera",cameraPage);properties.Add("scene","\uE706","Scene",sceneEnvironment);properties.Add("look","\uE790","Look",composition);
   var overlaysPage=new StackPanel{Name="OverlaysPage"};var overlayBody=Props.Section(overlaysPage,"Viewport overlays",true,"OverlaysSection");
   foreach(var box in new[]{showCampaths,showTags,showCrosshair}){box.Focusable=false;box.Margin=new(10,4,0,2);overlayBody.Children.Add(box);if(box==showTags)overlayBody.Children.Add(new TextBlock{Text="Bodies follow recorded positions and equipment; body animation and attachments are inferred.",TextWrapping=TextWrapping.Wrap,Foreground=muted,FontSize=10.5,Margin=new(31,0,8,4)});if(box==showCrosshair)overlayBody.Children.Add(new TextBlock{Text="VALORANT's default crosshair; the player's own settings are not in the replay.",TextWrapping=TextWrapping.Wrap,Foreground=muted,FontSize=10.5,Margin=new(31,0,8,4)});}
@@ -194,7 +197,7 @@ sealed class StudioWindow : Window
   surface.MouseWheel+=(s,e)=>{if(tab!=0||rendering)return;Act(()=>{var p=ShownPose();MoveFree(p with{Fov=Math.Clamp(p.Fov-e.Delta/120d*2,10,150)});});e.Handled=true;};
   Deactivated+=(s,e)=>{EndLook();StopFly();};Closing+=OnClosing;Closed+=(s,e)=>{GpuWorldRenderer.PovViewFilter=null;lookPreview?.Dispose();StopPlayback();StopFly();audioPreview.Dispose();Keybinds.Changed-=keybindsChanged;editor.Changed-=OnEditorChanged;composition.SettingsChanged-=OnCompositionChanged;sceneEnvironment.SettingsChanged-=OnSceneEnvironmentChanged;effectsPanel.Changed-=OnEffectsChanged;EffectSwitches.Current=EffectSwitches.Default;viewportTraceTimer.Stop();infoWindow?.Close();gpu.Stop();};
   if(Keybinds.LoadWarning is { } warning)status.Text=warning;
-  SyncSpeed();SyncSmooth();RebuildCampaths();SetTabCore(tab);FitRound();
+  SyncSpeed();SyncSmooth();feelPanel.Sync();RebuildCampaths();SetTabCore(tab);FitRound();
  }
  CinematicShotEditor NewEditor()=>new(project.Shots,replay.ReplaySha256,match.DurationMs,t=>clip.SeekWorld(match,t) with{MotionEvidence="authored campath camera over the recorded world (no player weapon layer)"});
  // The player a new project follows: the recording player, else the first player (a replay pack may name no recording player).
@@ -213,7 +216,7 @@ sealed class StudioWindow : Window
   RenderSettings.Passes=p.Render.Passes??new();EffectSwitches.Current=p.Effects??EffectSwitches.Default;effectsPanel.Refresh();
   RenderSettings.RestoreComposition(null);RenderSettings.Look=Math.Clamp(p.Render.Look,0,RenderSettings.Looks.Length-1);RenderSettings.Focus=Math.Clamp(p.Render.Focus,0,RenderSettings.Focuses.Length-1);if(!NativePlacement.Offscreen)RenderSettings.OutputFolder=string.IsNullOrWhiteSpace(p.Render.OutputFolder)?RenderSettings.DefaultOutputFolder:p.Render.OutputFolder;cinematicReturn=null;
   if(CompositionState.Read(p.Composition) is { } savedLook)RenderSettings.RestoreComposition(savedLook);composition.Refresh();sceneEnvironment.RestoreProjectSettings();
-  updating=true;try{showCrosshair.IsChecked=p.Crosshair.Enabled;}finally{updating=false;}if(smoothToggle is not null)SyncSmooth();
+  updating=true;try{showCrosshair.IsChecked=p.Crosshair.Enabled;}finally{updating=false;}if(smoothToggle is not null)SyncSmooth();feelPanel?.Sync();
   if(p.ActiveShotId is { } id&&editor.Shots.Any(s=>s.Id==id))editor.Select(id);
   if(!rebuild)return;
   p.WorkArea??=InitialWorkArea();seq.SetWorkArea(p.WorkArea);SetViewportMode(p.ViewportMode);seq.SelectedPlayer=player;strip.SetPlayers(TimelineFeed.Players(match),player);RebuildCampaths();SetTabCore(tab);FitRound();dirty=false;UpdateReadouts();
@@ -229,16 +232,33 @@ sealed class StudioWindow : Window
  // ---- time, frames and camera
  CameraPose ShotPose(long t)=>followPath&&editor.PathPose(t) is { } p?p:freePose;
  CameraPose ShownPose()=>tab==0?ShotPose(time):Current?.Camera??freePose;
- ReplayFrame FrameAt(long t)=>tab==1?PovFrame(player,t,out lastSmooth):clip.SeekWorld(match,t) with{Camera=ShotPose(t)};
+ ReplayFrame FrameAt(long t){lastFeel=null;return tab==1?PovFrame(player,t,out lastSmooth,out lastFeel):clip.SeekWorld(match,t) with{Camera=ShotPose(t)};}
  // The Player camera frame for every path (viewport, stills, work-area and POV renders): recorded POV, presentation, then Smooth View.
  internal SmoothViewSettings SmoothSettings=>project.SmoothView?.Settings??SmoothViewSettings.Default;
  internal SmoothView SmoothForChecks=>smooth;
- internal ReplayFrame PovFrame(int who,long t)=>PovFrame(who,t,out _);
- ReplayFrame PovFrame(int who,long t,out SmoothView.Result result)
+ internal ReplayFrame PovFrame(int who,long t)=>PovFrame(who,t,out _,out _);
+ ReplayFrame PovFrame(int who,long t,out SmoothView.Result result,out PovFeel.Components? feelResult)=>Present(GeneralPovWeapon.ForPresentation(clip.SeekPov(match,who,t,project.PlayerCameraFov)),who,out result,out feelResult);
+ // One presentation chain for the viewport, stills, POV / work-area renders and muzzle-particle births: the recorded POV presentation, POV
+ // feel's reconstructed-kick scale, Smooth View, then POV feel's camera and viewmodel layer. Unchanged frames when both are off.
+ ReplayFrame Present(ReplayFrame presented,int who,out SmoothView.Result result,out PovFeel.Components? feelResult)
  {
-  var presented=GeneralPovWeapon.ForPresentation(clip.SeekPov(match,who,t,project.PlayerCameraFov));var settings=SmoothSettings;result=default;if(!settings.Active)return presented;
-  result=smooth.Evaluate(presented,who,settings);return smooth.Apply(presented,who,settings,result);
+  var settings=SmoothSettings;var feelAt=FeelAt(presented.TimeMs);result=default;feelResult=null;
+  if(feelAt.Active&&feelAt.ViewKick!=1)presented=PovFeel.ScaleViewKick(presented,feelAt);
+  if(settings.Active){result=smooth.Evaluate(presented,who,settings);presented=smooth.Apply(presented,who,settings,result);}
+  if(feelAt.Active&&presented.Pov!=PovKind.None){presented=feel.Apply(presented,who,feelAt,out var e);feelResult=e;}
+  return presented;
  }
+ // POV feel settings (project field PovFeel: the non-default channels). FeelAt is the per-time hook for a future key track (the channels are
+ // scalars, PovFeelSettings.Lerp); no key track exists yet, so it returns the project's settings at every time.
+ internal PovFeelSettings FeelSettings{get{if(!ReferenceEquals(feelSource,project.PovFeel)){feelSettings=PovFeelSettings.FromStored(project.PovFeel);feelSource=project.PovFeel;}return feelSettings;}}
+ internal PovFeelSettings FeelAt(long t)=>FeelSettings;
+ internal PovFeelPanel FeelPanel=>feelPanel;internal PivotMarker PivotMarkerForChecks=>pivotMarker;internal PovFeel FeelForChecks=>feel;internal PovFeel.Components? LastFeel=>lastFeel;
+ void EditFeel(Func<PovFeelSettings,PovFeelSettings> change,string message)
+ {
+  if(rendering)return;var next=change(FeelSettings);if(next.Equals(FeelSettings))return;project.PovFeel=next.ToStored();dirty=true;feelPanel.Sync();Refresh();status.Text=message;
+ }
+ internal void SetPovFeelForChecks(PovFeelSettings s)=>EditFeel(_=>s,"POV feel set by a check");
+ void TogglePovFeel()=>EditFeel(s=>s.With(PovFeelSettings.Enable,s.Enabled?0:1),FeelSettings.Enabled?"POV feel bypassed: the Player camera shows the native look.":"POV feel on.");
  // Burns the crosshair into an export frame at the true aim (Smooth View) or the centre; false when the aim is off-frame.
  bool DrawCrosshair(byte[] px,int w,int h,ReplayFrame frame){if(SmoothView.AimPixels(frame,w,h,SmoothSettings.TrueAimCrosshair) is not { } o)return false;CrosshairRaster.Draw(px,w,h,CrosshairStyle.ValorantDefault,o.X,o.Y);return true;}
  void EditSmooth(Action<CineSmoothView> change)
@@ -268,6 +288,7 @@ sealed class StudioWindow : Window
   if(rendering)return;
   try{Current=FrameAt(time);gpu.SetCampaths(editor.Shots,editor.Active.Id,SelectedKeyIndex);gpu.SetReplayFrame(Current);}catch(Exception error){status.Text=error.Message;return;}
   var f=Current;var ow=viewport.ActualWidth;var oh=viewport.ActualHeight;
+  if(tab==1&&feelPanel.ShowPivot&&f.FirstPersonWeapon&&f.Pov!=PovKind.None)pivotMarker.Show(f.Feel?.Pivot??PovFeel.Hinge(PovFeel.ClassOf(f)),GeneralPovWeapon.ViewmodelFov(f));else pivotMarker.Clear();
   crosshair.Visibility=tab==1&&showCrosshair.IsChecked==true&&f.Pov!=PovKind.None?Visibility.Visible:Visibility.Collapsed;crosshair.TrueAim=f.AimCamera is { } aim&&SmoothSettings.TrueAimCrosshair?(f.Camera,aim):null;
   if(tab==0&&showTags.IsChecked==true&&ow>0){tags.Visibility=Visibility.Visible;tags.Update(f.Camera,ow,oh,match.Tags(time));}else if(tags.Visibility==Visibility.Visible){tags.Visibility=Visibility.Collapsed;tags.Clear();}
   var noPov=tab==1&&f.Pov==PovKind.None;banner.Visibility=noPov?Visibility.Visible:Visibility.Collapsed;
@@ -296,10 +317,10 @@ sealed class StudioWindow : Window
    var f=Current;var camera=tab==1?$"Camera: {f?.MotionEvidence}":followPath?$"Camera: campath {editor.Active.Name} (authored)":"Camera: your free camera (authored)";
    replayInfo.Text=f is null?"":$"{Clock(time)}  ·  {(round is null?"before round 1":$"round {round.Number}")}\n{(tab==1?$"Weapon: {PresentationBindings.EquipmentLabel(f)}{(f.Magazine>=0?$" ({f.Magazine}/{f.Reserve})":"")}":"Shot camera (no player weapon layer)")}\n{camera}\n{MapInfoLine} Body animations and reconstructed POV weapon poses are inferred.";
    var q=RenderSettings.Quality;renderSummary.Text=$"{RenderSettings.Qualities[q].Label} · {RenderSettings.Sizes[RenderSettings.Size].Label}"+(q>0?$" · {RenderSettings.Looks[RenderSettings.Look]} look":"")+$"\n{RenderSettings.Qualities[q].Detail}";
-   modeChip.Text=tab==0?"SHOT CAMERA · "+editor.Active.Name.ToUpperInvariant():"PLAYER CAMERA · "+TimelineInk.Agent(p.Label).ToUpperInvariant()+" "+TimelineInk.Tag(p.Label)+(f?.AimCamera is not null?" · SMOOTHED":"");
+   modeChip.Text=tab==0?"SHOT CAMERA · "+editor.Active.Name.ToUpperInvariant():"PLAYER CAMERA · "+TimelineInk.Agent(p.Label).ToUpperInvariant()+" "+TimelineInk.Tag(p.Label)+(f?.AimCamera is not null?" · SMOOTHED":"")+(f?.Feel is not null?" · POV FEEL":"");
    var add=Keybinds.Describe(KeyAction.AddKey);
    viewportTip.Text=tab==0?(flyMode?$"Fly mode · {Keybinds.Describe(KeyAction.ToggleUi)} or Esc to leave":followPath?"Following campath":""):f?.AnimationRule==GeneralPovWeapon.Rule?GeneralPovWeapon.AbilitySelector?.Invoke(f) is not null?"Recorded camera + equipped ability":"Recorded camera + equipped weapon":band switch{PovKind.CameraAndWeapon=>"Recorded view + weapon",PovKind.CameraOnly=>"Recorded camera · ability or weapon pose unavailable",_=>"No recorded POV here"};
-   followButton.Content=followPath?"Follow campath: on":"Follow campath: off";var smoothText=SmoothStatus();if(smoothReadout.Text!=smoothText)smoothReadout.Text=smoothText;
+   followButton.Content=followPath?"Follow campath: on":"Follow campath: off";var smoothText=SmoothStatus();if(smoothReadout.Text!=smoothText)smoothReadout.Text=smoothText;feelPanel.ShowLive(tab==1?f:null,lastFeel,tab==1);
    var glyph=playing?pauseGlyph:playGlyph;if(!ReferenceEquals(playButton.Content,glyph))playButton.Content=glyph;
    var title=$"{(dirty?"* ":"")}{project.Name} — VALORANT Movie Maker";if(title!=lastTitle){Title=title;lastTitle=title;}
    readout.Text=$"{Clock(time)} · {(tab==0?editor.Active.Name+" · "+Plural(editor.Active.Keys.Count,"key"):p.Label+" · "+(f is null?"":PresentationBindings.EquipmentLabel(f)))} · speed {speed:0.##}x";
@@ -487,7 +508,7 @@ sealed class StudioWindow : Window
    case KeyAction.Stop:StopAndRestore();break;case KeyAction.ResetToPath:ReturnToPath();break;case KeyAction.SpeedUp:Keybinds.StepFlySpeed(1);SyncSpeed();break;case KeyAction.SpeedDown:Keybinds.StepFlySpeed(-1);SyncSpeed();break;
    case KeyAction.ToggleUi:ToggleUi();break;case KeyAction.Info:ShowInfo();break;case KeyAction.Controls:ShowKeybinds();break;case KeyAction.Render:RenderAsync().Forget(this);break;case KeyAction.RenderStill:RenderStillAsync().Forget(this);break;
    case KeyAction.Save:SaveProject();break;case KeyAction.FitTimeline:FitRound();break;case KeyAction.Undo:editor.Undo();Note(editor.LastMessage);break;case KeyAction.Redo:editor.Redo();Note(editor.LastMessage);break;
-   case KeyAction.SetWorkAreaStart:seq.SetWorkAreaStart(time);break;case KeyAction.SetWorkAreaEnd:seq.SetWorkAreaEnd(time);break;case KeyAction.ResetWorkArea:seq.ResetWorkArea();break;case KeyAction.ToggleSmoothView:ToggleSmoothView();break;
+   case KeyAction.SetWorkAreaStart:seq.SetWorkAreaStart(time);break;case KeyAction.SetWorkAreaEnd:seq.SetWorkAreaEnd(time);break;case KeyAction.ResetWorkArea:seq.ResetWorkArea();break;case KeyAction.ToggleSmoothView:ToggleSmoothView();break;case KeyAction.TogglePovFeel:TogglePovFeel();break;
   }});
  }
  void SyncSpeed(){updating=true;try{flySpeed.Value=Math.Log(Math.Clamp(Keybinds.FlySpeedCmS,10,20000));}finally{updating=false;}SyncSpeedText();}
@@ -593,7 +614,7 @@ sealed class StudioWindow : Window
  }
  void ShowInfo()
  {
-  if(infoWindow is not null){infoWindow.Activate();return;}var text=InfoText+"\n\nSmooth View smooths recorded view angles for presentation; its true-aim crosshair marks recorded aim.";
+  if(infoWindow is not null){infoWindow.Activate();return;}var text=InfoText+"\n\nSmooth View smooths recorded view angles for presentation; its true-aim crosshair marks recorded aim. POV feel adds authored camera motion, reconstructed weapon kick, bob, sway, weapon FOV, handedness and class pivots.";
   infoWindow=new Window{Owner=this,Title="Replay info and limits",Width=560,Height=460,Background=Res("Panel",28,28,28),ShowInTaskbar=false,WindowStartupLocation=WindowStartupLocation.CenterOwner,Content=new ScrollViewer{Content=new TextBlock{Text=text,TextWrapping=TextWrapping.Wrap,Margin=new(16)}}};DarkTitle(infoWindow);
   if(NativePlacement.Offscreen){infoWindow.WindowStartupLocation=WindowStartupLocation.Manual;infoWindow.Left=NativePlacement.Left;infoWindow.Top=NativePlacement.Top;}infoWindow.Closed+=(s,e)=>infoWindow=null;infoWindow.Show();
  }
@@ -628,7 +649,7 @@ sealed class StudioWindow : Window
   try
   {
    var created=store.Create(Path.GetDirectoryName(path)!,Path.GetFileNameWithoutExtension(path),replay.ReplaySha256,project.Demo.PathHint,match.DurationMs);var target=created.Project;
-   target.Shots.Clear();target.Shots.AddRange(project.Shots.Select(s=>JsonSerializer.Deserialize<CameraShot>(JsonSerializer.Serialize(s))!));target.Notes=project.Notes;target.PlayerCameraFov=project.PlayerCameraFov;target.ShotCameraFov=freePose.Fov;target.Composition=project.Composition?.Clone();target.Weather=project.Weather?.Clone();target.WorkArea=project.WorkArea;target.ViewportMode=project.ViewportMode;target.Audio=project.Audio?.Copy();target.SmoothView=project.SmoothView?.Copy();var active=editor.Active.Id;
+   target.Shots.Clear();target.Shots.AddRange(project.Shots.Select(s=>JsonSerializer.Deserialize<CameraShot>(JsonSerializer.Serialize(s))!));target.Notes=project.Notes;target.PlayerCameraFov=project.PlayerCameraFov;target.ShotCameraFov=freePose.Fov;target.Composition=project.Composition?.Clone();target.Weather=project.Weather?.Clone();target.WorkArea=project.WorkArea;target.ViewportMode=project.ViewportMode;target.Audio=project.Audio?.Copy();target.SmoothView=project.SmoothView?.Copy();target.PovFeel=project.PovFeel is null?null:new(project.PovFeel,StringComparer.Ordinal);var active=editor.Active.Id;
    Rebind(created,target);if(editor.Shots.Any(s=>s.Id==active))editor.Select(active);Capture(target);created.Save(DateTimeOffset.Now);dirty=false;SaveThumbnailAsync(created).Forget(this);store.TryTouch(created.PathName,target);
    RebuildCampaths();RebuildKeys();status.Text="Project saved: "+created.PathName;return true;
   }
@@ -637,7 +658,7 @@ sealed class StudioWindow : Window
  void Rebind(CineProjectSession? s,CineProject p){editor.Changed-=OnEditorChanged;session=s;project=p;editor=NewEditor();editor.Changed+=OnEditorChanged;selectedKeyId=null;}
  void Capture(CineProject p)
  {
-  p.ShotCameraFov=freePose.Fov;p.PlayerCameraFov=project.PlayerCameraFov;p.ActiveShotId=editor.Active.Id;p.PlayheadMs=time;p.ActiveTab=tab==0?CineProject.TabShot:CineProject.TabPlayer;p.SelectedPlayer=player;p.Crosshair.Enabled=showCrosshair.IsChecked==true;if(!ReferenceEquals(p,project))p.SmoothView=project.SmoothView?.Copy();
+  p.ShotCameraFov=freePose.Fov;p.PlayerCameraFov=project.PlayerCameraFov;p.ActiveShotId=editor.Active.Id;p.PlayheadMs=time;p.ActiveTab=tab==0?CineProject.TabShot:CineProject.TabPlayer;p.SelectedPlayer=player;p.Crosshair.Enabled=showCrosshair.IsChecked==true;if(!ReferenceEquals(p,project)){p.SmoothView=project.SmoothView?.Copy();p.PovFeel=project.PovFeel is null?null:new(project.PovFeel,StringComparer.Ordinal);}
   p.Render.Quality=RenderSettings.Quality;p.Render.Size=RenderSettings.Size;p.Render.Rate=RenderSettings.Rate;p.Render.Look=RenderSettings.Look;p.Render.Focus=RenderSettings.Focus;p.Render.OutputFolder=RenderSettings.OutputFolder;
   p.Render.FrameRate=RenderSettings.CustomFrameRate;p.Render.Video=RenderSettings.Video;
   p.Render.Format=RenderSettings.Format is ExportFormat.H264 or ExportFormat.Png8?null:ExportFormats.Of(RenderSettings.Format).Id;p.Render.StillFormat=RenderSettings.StillFormat==ExportFormat.Png8?null:ExportFormats.Of(RenderSettings.StillFormat).Id;
@@ -758,7 +779,7 @@ sealed class StudioWindow : Window
   var label=authored?editor.Active.Name:TimelineInk.Agent(match.Players[who].Label)+" POV";var kind=format switch{ExportFormat.H264=>"MP4",ExportFormat.Png8=>"PNG sequence",_=>info.Label};
   var passes=RenderSettings.Passes;var withPasses=!passes.IsEmpty;if(withPasses)kind+=" + passes";
   if(!BeginRender("Rendering work area",$"{label} · {Clock(start)}–{Clock(end)} · {times.Length} frames · {rate} fps · {w}×{h} · {kind} · {RenderLabel}","Frame"))return null;
-  var watch=Stopwatch.StartNew();string? output=null,audioPath=null,passRoot=null;VideoExport? encoder=null;RenderPassWriter? passWriter=null;var done=0;var smoothing=!authored&&SmoothSettings.Active;var aims=new List<int[]?>();
+  var watch=Stopwatch.StartNew();string? output=null,audioPath=null,passRoot=null;VideoExport? encoder=null;RenderPassWriter? passWriter=null;var done=0;var smoothing=!authored&&SmoothSettings.Active;var feeling=!authored&&FeelSettings.Active;var aims=new List<int[]?>();
   try
   {
    if(lookPreview is { } preview)await preview.CancelAndWaitAsync();audioPreview.Pause();Directory.CreateDirectory(RenderSettings.OutputFolder);
@@ -798,12 +819,13 @@ sealed class StudioWindow : Window
    // Proofs of 8-bit PNG sequences and legacy H.264 movies (MVM_MOVIE_LEGACY=1) without camera data keep their established shape;
    // other deliveries, the default Rec.709 MP4 included, record format and contents.
    var proofOptions=new JsonSerializerOptions{WriteIndented=true};var proofPath=video?output+".json":Path.Combine(output,"proof.json");
-   if((format==ExportFormat.Png8||encoding is {Legacy:true})&&cameraFiles is null&&!smoothing)WriteProof(proofPath,proof,passRoot);
+   if((format==ExportFormat.Png8||encoding is {Legacy:true})&&cameraFiles is null&&!smoothing&&!feeling)WriteProof(proofPath,proof,passRoot);
    else
    {
     var node=JsonSerializer.SerializeToNode(proof,proofOptions)!.AsObject();if(format is not (ExportFormat.H264 or ExportFormat.Png8))node["Kind"]=video?"work_area_movie":"work_area_image_sequence";node["Format"]=info.Id;node["Contents"]=FormatContents(format,traced,transparent,encoding);
     if(cameraFiles is not null)node["CameraData"]=JsonSerializer.SerializeToNode(new{Csv=Path.GetFileName(cameraFiles.Csv),Blender=Path.GetFileName(cameraFiles.Blender),AfterEffects=Path.GetFileName(cameraFiles.AfterEffects),Units="MVM world cm (right-handed, Z up = Unreal X, -Unreal Y, Z); Blender metres; After Effects 1 px per cm"});
     if(smoothing){node["SmoothView"]=SmoothProof();node["AimOffsetsPx"]=JsonSerializer.SerializeToNode(aims);}
+    if(feeling)node["PovFeel"]=FeelProof();
     WriteProof(proofPath,node,passRoot);
    }
    LastRenderPath=output;EndRender($"{kind} saved in {Format(watch.Elapsed)}: {output}",true,true);if(RenderSettings.OpenFolderWhenDone)OpenFolder(output);return output;
@@ -840,7 +862,7 @@ sealed class StudioWindow : Window
    if(lookPreview is { } preview)await preview.CancelAndWaitAsync();
    Directory.CreateDirectory(RenderSettings.OutputFolder);folder=Path.Combine(RenderSettings.OutputFolder,$"MVM Player POV {TimelineInk.Agent(pl.Label)} {TimelineInk.Tag(pl.Label).TrimStart('#')} {DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}");Directory.CreateDirectory(folder);
    gpu.AuthoredCamera=false;// the recorded POV, whatever tab the render was started from
-   var rows=new (long T,string Pov,bool Weapon,bool Cross,string Sha)[times.Length];var smoothing=SmoothSettings.Active;var aims=new int[]?[times.Length];
+   var rows=new (long T,string Pov,bool Weapon,bool Cross,string Sha)[times.Length];var smoothing=SmoothSettings.Active;var feeling=FeelSettings.Active;var aims=new int[]?[times.Length];
    for(var i=0;i<times.Length;i++)
    {
     renderCts!.Token.ThrowIfCancellationRequested();var t=times[i];var frame=PovFrame(who,t);var index=i;if(smoothing)aims[i]=frame.AimCamera is null?null:SmoothView.AimPixels(frame,w,h) is { } o?new[]{o.X,o.Y}:null;
@@ -856,7 +878,7 @@ sealed class StudioWindow : Window
     StartMs=start,EndMs=end,Fps=fps,Width=w,Height=h,Shading=traced?$"path_traced_{RenderSettings.Samples}spp_denoised":"raster",CrosshairNote=cross?CrosshairOverlay.Note:null,
     Scope="The player's recorded camera. Recorder spans keep their validated viewmodel; other known weapons use reconstructed camera-relative gun poses. Weapon=true means a weapon was drawn; Pov describes source coverage. Pov=None frames hold the last recorded camera.",
     Frames=rows.Select((r,i)=>new{Index=i,TimeMs=r.T,Pov=r.Pov,Weapon=r.Weapon,Crosshair=r.Cross,Sha256=r.Sha}).ToArray()};
-   if(smoothing){var node=JsonSerializer.SerializeToNode(proof)!;node["SmoothView"]=SmoothProof();var frames=node["Frames"]!.AsArray();for(var i=0;i<frames.Count;i++)frames[i]!["AimOffsetPx"]=JsonSerializer.SerializeToNode(aims[i]);WriteProof(Path.Combine(folder,"proof.json"),node);}
+   if(smoothing||feeling){var node=JsonSerializer.SerializeToNode(proof)!;if(smoothing){node["SmoothView"]=SmoothProof();var frames=node["Frames"]!.AsArray();for(var i=0;i<frames.Count;i++)frames[i]!["AimOffsetPx"]=JsonSerializer.SerializeToNode(aims[i]);}if(feeling)node["PovFeel"]=FeelProof();WriteProof(Path.Combine(folder,"proof.json"),node);}
    else NativeStage.WriteAtomicFile(Path.Combine(folder,"proof.json"),s=>JsonSerializer.Serialize(s,proof,new JsonSerializerOptions{WriteIndented=true}));
    LastRenderPath=folder;EndRender($"Player POV rendered in {Format(watch.Elapsed)}: {folder}",true,true);if(RenderSettings.OpenFolderWhenDone)OpenFolder(folder);return folder;
   }
@@ -864,6 +886,8 @@ sealed class StudioWindow : Window
   catch(Exception error){if(pending is not null)try{await pending;}catch(Exception){}EndRender("Render stopped: "+error.Message,false,false);return null;}
  }
  // Proof additions only when Smooth View shaped the frames, so renders without it keep their exact proof bytes.
+ // Proof addition only when POV feel shaped the frames: the settings that differ from native and what is authored.
+ System.Text.Json.Nodes.JsonNode FeelProof()=>JsonSerializer.SerializeToNode(new{Kind="authored_pov_feel_presentation",Settings=FeelSettings.ToStored(),Note=PovFeel.Note,Inputs="Recorded shots (the scaled kick is the studio's reconstruction: native kick parameters on the recorded shots, timing inferred; the optional extra kick is authored), speed of the recorded movement on the reconstructed (inferred) stride phase (walk bob; assumed 300 cm stride), recorded view-angle samples (look sway); hand-held motion is closed-form noise of replay time"})!;
  System.Text.Json.Nodes.JsonNode SmoothProof(){var s=SmoothSettings;return JsonSerializer.SerializeToNode(new{Kind="smoothed_presentation_of_recorded_view_angles",s.Tightness,KernelSigmaMs=s.SigmaMs,s.Stabilization,StrafeTiltDeg=s.StrafeTiltDeg,s.TrueAimCrosshair,Note=SmoothView.Note,AimOffset="Recorded aim (unsmoothed presented camera centre) projected into the shown camera, whole pixels from the frame centre, x right, y down; null = not smoothed at that frame or off-frame"})!;}
  static void WriteProof(string path,System.Text.Json.Nodes.JsonNode node)=>NativeStage.WriteAtomicFile(path,s=>{using var writer=new Utf8JsonWriter(s,new JsonWriterOptions{Indented=true});node.WriteTo(writer);});
  static string Format(TimeSpan t)=>RenderSettings.Duration(t.TotalSeconds);

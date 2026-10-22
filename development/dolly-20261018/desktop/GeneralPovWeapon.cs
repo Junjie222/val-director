@@ -21,7 +21,9 @@ internal static class GeneralPovWeapon
  internal static Action<System.Windows.Media.Media3D.Material,System.Text.Json.JsonElement,string>? MaterialObserver{get;set;}
  internal static Func<System.Text.Json.JsonElement,string,System.Windows.Media.Media3D.Material?>? MaterialFactory{get;set;}
  internal static void ConfigureCosmetics(string directory,string manifestHash)=>PovRigAnimation.LoadBundled().ConfigureCosmetics(directory,manifestHash);
- internal static double ViewmodelFov(ReplayFrame frame)=>Math.Clamp(ViewmodelFovSelector?.Invoke(frame)??70,1,175);
+ internal static double ViewmodelFov(ReplayFrame frame)=>frame.Feel?.ViewmodelFov is { } authored?Math.Clamp(authored,1,175):NativeViewmodelFov(frame);
+ // The recorded / native viewmodel lens (POV feel's weapon FOV scales it; ViewmodelFov above is what renderers draw with).
+ internal static double NativeViewmodelFov(ReplayFrame frame)=>Math.Clamp(ViewmodelFovSelector?.Invoke(frame)??70,1,175);
  sealed record Asset(string Code,string Path,string Sha256);
  static readonly object gate=new();
  static readonly Dictionary<string,Model3DGroup> models=new(StringComparer.Ordinal);
@@ -97,4 +99,6 @@ internal static class GeneralPovWeapon
   // layer; it must never substitute another agent's hands or a floating third-person weapon.
   return PovRigAnimation.Available?PovRigAnimation.LoadBundled().Sample(frame)?.Model:null;
  }
+ // The model renderers draw: Sample plus the frame's POV feel transform (PovFeelModels), identical to Sample at the native defaults.
+ internal static Model3DGroup? SampleShown(ReplayFrame frame)=>PovFeelModels.For(frame,Sample(frame));
 }

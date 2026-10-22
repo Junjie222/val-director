@@ -64,7 +64,8 @@ internal sealed class PovRecoil
   var stiffness=weapon is "AK" or "BattleRifle" or "Burst" or "Carbine" or "LMG" or "MP5" or "DMR" or "Boltsniper" or "Leversniper"?600d:300d;const double damping=.75;
   var omega=Math.Sqrt(stiffness);var wd=omega*Math.Sqrt(1-damping*damping);var peakTime=Math.Atan(wd/(damping*omega))/wd;var peak=Math.Exp(-damping*omega*peakTime)*Math.Sin(wd*peakTime);return Math.Exp(-damping*omega*age)*Math.Sin(wd*age)/peak*(1-Smooth((age-Math.Max(.05,recovery-.08))/.08));
  }
- internal State Sample(int player,long time,string weapon,long segmentStart,long equipmentStart,double ads=0)
+ // weaponScale scales the reconstructed weapon punch (POV feel Viewmodel kick); 1 leaves the native transform bit-identical.
+ internal State Sample(int player,long time,string weapon,long segmentStart,long equipmentStart,double ads=0,double weaponScale=1)
  {
   if(!profiles.TryGetValue(weapon,out var profile)||match.Sample(player,time) is not{Alive:true})return new(Matrix4x4.Identity,0,0,Evidence);
   var sum=0d;var pop=0d;var count=0;
@@ -74,7 +75,7 @@ internal sealed class PovRecoil
    var age=(time-shot.TimeMs)/1000d;sum+=Punch(age,profile.Recovery,weapon);pop+=Pop(profile,age)*profile.MinPop;count++;
   }
   // Smooth bounded sums retain preceding impulses instead of restarting a whole-pose clip.
-  var strength=2.5*Math.Tanh(sum/2.5);var pitch=4.5*Math.Tanh(pop/4.5);
+  var strength=2.5*Math.Tanh(sum/2.5);if(weaponScale!=1)strength*=weaponScale;var pitch=4.5*Math.Tanh(pop/4.5);
   var punch=profile.Punch+(profile.AdsPunch-profile.Punch)*Math.Clamp(ads,0,1);var transform=Matrix4x4.CreateRotationZ((float)(-profile.Rotation*strength*Math.PI/180))*Matrix4x4.CreateTranslation((float)(punch*strength*.01),(float)(profile.Height*strength*.01),0);
   return new(transform,pitch,count,Evidence+"; "+profile.PopSource);
  }
