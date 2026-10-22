@@ -52,7 +52,7 @@ vec3 atmSplashes(vec3 o,vec3 d,float tmax){
  }
  return total;}
 """;
- static string TraceShaderSource=>TraceShader.Replace("ATMOSPHERE_COMMON",AtmosphereGlsl).Replace("ATMOSPHERE_TRACE",AtmosphereTraceGlsl);
+ static string TraceShaderSource=>TraceShader.Replace("ATMOSPHERE_COMMON",AtmosphereGlsl+ObjectLightGlsl).Replace("ATMOSPHERE_TRACE",AtmosphereTraceGlsl);
  bool traceAtmosphereSky;float traceAtmosphereNight;
  // Night in the tracer: the map lamps become explicit lights on lightmapped surfaces too (shadowed, with specular), replacing the bake's
  // lamp share as Night rises. They need lamp lists that reach as far as each lamp does (capped at 30 m like the raster lamp grid); the

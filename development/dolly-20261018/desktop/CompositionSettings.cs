@@ -6,6 +6,8 @@ namespace ValorantMvm;
 // it is evaluated by the path tracer against the scene, never approximated by blurring the finished image.
 sealed record CompositionSettings
 {
+ // Per-frame object snapshot; persisted once as CineProject.SceneObjects, never inside Look/Scene presets.
+ [JsonIgnore] public IReadOnlyList<SceneObject>? Objects {get;init;}
  public double ExposureEv {get;init;}
  public double Temperature {get;init;}
  public double Tint {get;init;}

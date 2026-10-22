@@ -161,7 +161,7 @@ sealed partial class GpuReplayViewport
   try
   {
    var everything=job.Phase==0;
-   if(!job.Started){renderer.BeginTrace(job.Width,job.Height);renderer.BeginTracePasses(job.Width,job.Height);renderer.SetTraceDynamics(job.Frame,job.Model,job.ModelFov,everything?-1:1<<GpuWorldRenderer.LayerWorld);job.Started=true;}
+   if(!job.Started){renderer.BeginTrace(job.Width,job.Height);renderer.BeginTracePasses(job.Width,job.Height);renderer.SetTraceDynamics(job.Frame,job.Model,job.ModelFov,job.Composition,everything?-1:1<<GpuWorldRenderer.LayerWorld);job.Started=true;}
    var budget=System.Diagnostics.Stopwatch.StartNew();
    while(renderer.TraceSamplesDone<job.Samples&&!renderer.TraceConverged&&budget.ElapsedMilliseconds<30)renderer.TraceSample(job.Frame,composition:job.Composition);
    job.Progress?.Invoke(renderer.TraceSamplesDone);

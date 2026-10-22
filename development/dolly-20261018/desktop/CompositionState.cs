@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 namespace ValorantMvm;
 static class CompositionState
 {
- static readonly string[] Names=typeof(CompositionSettings).GetProperties().Where(p=>p.CanWrite).Select(p=>p.Name).ToArray();
+ static readonly string[] Names=typeof(CompositionSettings).GetProperties().Where(p=>p.CanWrite&&p.Name!=nameof(CompositionSettings.Objects)).Select(p=>p.Name).ToArray();
  internal static CompositionSettings? Read(JsonElement? json)
  {
   if(json is not {ValueKind:JsonValueKind.Object} value||!value.EnumerateObject().Any(p=>Names.Contains(p.Name,StringComparer.OrdinalIgnoreCase)))return null;

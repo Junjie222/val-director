@@ -101,6 +101,8 @@ public partial class App : Application
   {try{await LoopMomentsVerification.RunAsync(e.Args[1]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"loop-moments-error.txt"),error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==2&&e.Args[0]=="--verify-look-tools")
   {try{await LookToolsVerification.RunAsync(e.Args[1]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"look-tools-error.txt"),error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length==2&&e.Args[0]=="--verify-scene-objects")
+  {try{await SceneObjectsVerification.RunAsync(e.Args[1]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"scene-objects-error.txt"),error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==2&&e.Args[0]=="--verify-atmosphere")
   {try{await AtmosphereVerification.RunAsync(e.Args[1]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"atmosphere-error.txt"),error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==3&&e.Args[0]=="--atmosphere-shots")

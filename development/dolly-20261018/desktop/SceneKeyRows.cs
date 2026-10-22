@@ -26,7 +26,7 @@ sealed class SceneKeyRows(Func<CompositionSettings> get,Action<CompositionSettin
  public CompositionSettings Shown()=>binding is { } b?b.Editor.Animation.Sample(get(),b.Time):get();
  public KeyToggle Add(string id,FrameworkElement field,Action<KeyMark> tint)
  {
-  var c=SceneKeyCatalog.Get(id);var toggle=new KeyToggle("Key_"+id.Replace('.','_'));var row=new RowRef(c,toggle,field,tint);rows.Add(row);
+  var c=SceneKeyCatalog.Get(id);var toggle=new KeyToggle("Key_"+id.Replace('.','_').Replace('-','_'));var row=new RowRef(c,toggle,field,tint);rows.Add(row);
   toggle.Toggled+=()=>Guard(()=>Toggle(row));toggle.MenuRequested+=()=>Guard(()=>Menu(row));return toggle;
  }
  public event Action<string>? Failed;

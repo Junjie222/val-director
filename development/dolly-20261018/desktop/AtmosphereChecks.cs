@@ -36,7 +36,7 @@ static partial class AtmosphereVerification
    bool Accepted(CompositionSettings s){try{s.Validate();return true;}catch(InvalidDataException){return false;}}
    Require(!Accepted(d with{CloudCoverage=1.01})&&!Accepted(d with{Weather=2})&&!Accepted(d with{CloudBaseM=49})&&!Accepted(d with{Night=-.01})&&!Accepted(d with{RainWind=20.5})&&!Accepted(d with{LightningSeed=100000})&&!Accepted(d with{MoonSize=8.5})
     &&Accepted(d with{CloudCoverage=1,Weather=1,Night=1,RainWind=20,LightningSeed=99999,CloudBaseM=5000,MoonSize=.5}),"Atmosphere values outside their ranges are refused; both ends of each range are accepted");
-   var oldNames=typeof(CompositionSettings).GetProperties().Where(p=>p.CanWrite).Select(p=>p.Name).Except(CompositionSettings.OptionalFields).ToArray();
+   var oldNames=typeof(CompositionSettings).GetProperties().Where(p=>p.CanWrite&&p.GetCustomAttributes(typeof(System.Text.Json.Serialization.JsonIgnoreAttribute),true).Length==0).Select(p=>p.Name).Except(CompositionSettings.OptionalFields).ToArray();
    var plain=JsonNode.Parse(JsonSerializer.Serialize(CompositionState.Merge(null,d with{Bloom=.3})))!.AsObject();
    Require(plain.Select(p=>p.Key).SequenceEqual(oldNames)&&!CompositionSettings.AtmosphereFields.Any(plain.ContainsKey),"A project that does not use the atmosphere saves exactly the earlier Composition fields, in the earlier order (byte-identical)");
    var used=d with{Clouds=true,CloudCoverage=.7,Weather=1,Puddles=.9,Night=.5,CustomLighting=true,Lightning=true,LightningSeed=42};var usedJson=JsonSerializer.Serialize(CompositionState.Merge(null,used));

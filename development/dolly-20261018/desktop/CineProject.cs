@@ -95,6 +95,7 @@ sealed class CineProject
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public EffectSwitches? Effects {get;set;}
  // Scene keys (scene-keys pass): animated Scene/Look properties. Omitted from the file when nothing is animated, so older projects stay byte-identical.
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public List<SceneKeyTrack>? SceneKeys {get;set;}
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public List<SceneObject>? SceneObjects {get;set;}
  [JsonRequired] public string Notes {get;set;}="";
  // Any offset is accepted and stored as UTC (the file only holds +00:00 times).
  public static CineProject CreateNew(string name,string demoSha256,string demoPath,DateTimeOffset? now=null)
@@ -197,7 +198,8 @@ sealed class CineProjectStore(string projectsFolder,string recentFile)
   if(project.SmoothView is { } smooth)SmoothViewSettings.Validate(smooth.Tightness,smooth.Stabilization,smooth.StrafeTilt);
   PovFeelSettings.Validate(project.PovFeel);
   if(project.Composition is {ValueKind:not JsonValueKind.Object}||project.Weather is {ValueKind:not JsonValueKind.Object})throw new InvalidDataException("Reserved Composition/Weather data must be JSON objects.");
-  _=CompositionState.Read(project.Composition);project.Effects?.Validate();project.Render.Passes?.Validate();SceneKeyTracks.Validate(project.SceneKeys,maxTimeMs);
+  _=CompositionState.Read(project.Composition);project.Effects?.Validate();project.Render.Passes?.Validate();SceneObjects.Validate(project.SceneObjects);SceneKeyTracks.Validate(project.SceneKeys,maxTimeMs);
+  if(project.SceneKeys?.Any(t=>ObjectKeyCatalog.Target(t.Property) is { } id&&project.SceneObjects?.Any(o=>o.Id==id)!=true)==true)throw new InvalidDataException("A scene key targets an object that is missing from the project.");
   if(project.Notes is null||project.Notes.Length>MaxNotes)throw new InvalidDataException($"Notes are limited to {MaxNotes} characters.");
  }
  public static CineProject Parse(byte[] bytes,long maxTimeMs=MaxTimeMs)

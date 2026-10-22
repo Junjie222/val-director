@@ -92,7 +92,7 @@ static class SceneKeyCatalog
   F("lens.focus","Focus distance","Depth of field",10,100000,SceneKeyGate.Focus,"camera graph focus",s=>s.FocusDistanceCm,(s,v)=>s with{FocusDistanceCm=v}),
   F("lens.aperture","Aperture","Depth of field",.4,32,SceneKeyGate.Lens,"camera graph aperture",s=>s.ApertureFStop,(s,v)=>s with{ApertureFStop=v})];
  static readonly Dictionary<string,(SceneKeyChannel Channel,int Order)> byId=All.Select((c,i)=>(c,i)).ToDictionary(p=>p.c.Id,p=>(p.c,p.i),StringComparer.Ordinal);
- public static SceneKeyChannel? Find(string id)=>byId.TryGetValue(id,out var c)?c.Channel:null;
+ public static SceneKeyChannel? Find(string id)=>byId.TryGetValue(id,out var c)?c.Channel:ObjectKeyCatalog.Find(id);
  public static SceneKeyChannel Get(string id)=>Find(id)??throw new InvalidDataException($"Unknown scene key property \"{id}\".");
  public static int Order(string id)=>byId.TryGetValue(id,out var c)?c.Order:int.MaxValue;
  // Is the switch that lets this channel act on? (A channel whose switch is off keeps its keys; the panels say why nothing changes.)
@@ -281,7 +281,9 @@ static class SceneKeyTracks
 // (a later edit of the sun or fog wins and is not overwritten).
 sealed record SceneGateChange(CompositionSettings Before,CompositionSettings After,Func<CompositionSettings> Get,Action<CompositionSettings> Set)
 {
- internal void Revert()=>Swap(After,Before);internal void Reapply()=>Swap(Before,After);
+ internal bool ObjectsChanged {get;init;}
+ internal void Revert(){Swap(After,Before);if(ObjectsChanged)SwapObjects(After,Before);}internal void Reapply(){Swap(Before,After);if(ObjectsChanged)SwapObjects(Before,After);}
+ void SwapObjects(CompositionSettings from,CompositionSettings to){var s=Get();if(JsonSerializer.Serialize(s.Objects??[])==JsonSerializer.Serialize(from.Objects??[]))Set(s with{Objects=SceneObjects.Copy(to.Objects)});}
  void Swap(CompositionSettings from,CompositionSettings to){var s=Get();if(!SceneKeyCatalog.SameGates(s,from))return;var next=SceneKeyCatalog.CopyGates(s,to);if(next==s)return;next.Validate();Set(next);}
 }
 sealed class SceneKeyEditor
@@ -312,24 +314,31 @@ sealed class SceneKeyEditor
   var before=SceneKeyTracks.Signature(tracks);var next=SceneKeyTracks.Copy(tracks);var refused=change(next);if(refused is not null){LastMessage=refused;return false;}
   next.RemoveAll(t=>t.Keys.Count==0);foreach(var t in next)t.Keys.Sort((a,b)=>a.TimeMs.CompareTo(b.TimeMs));next.Sort((a,b)=>SceneKeyCatalog.Order(a.Property).CompareTo(SceneKeyCatalog.Order(b.Property)));
   SceneKeyTracks.Validate(next.Count==0?null:next,MaxTimeMs);
-  if(SceneKeyTracks.Signature(next)==before){LastMessage="No change.";return false;}
+  if(SceneKeyTracks.Signature(next)==before&&gate?.ObjectsChanged!=true){LastMessage="No change.";return false;}
   var merge=gesture is not null&&Equals(gesture,lastGesture)&&undo.Count>0;lastGesture=gesture;
   if(!merge)
   {
    if(gesture is not null){openGesture=gesture;gestureBefore=before;gestureRedo=[..redo];}else{openGesture=null;gestureBefore=null;gestureRedo=null;}
    undo.Add((before,gate));gestureDropped=null;if(undo.Count>UndoLimit){gestureDropped=undo[0];undo.RemoveAt(0);}Edits++;
   }
-  redo.Clear();tracks=next;Animation=new(tracks);LastMessage=message;Changed?.Invoke();return true;
+  else if(gate?.ObjectsChanged==true&&undo[^1].Gate is {ObjectsChanged:true} original)undo[^1]=(undo[^1].Keys,original with{After=gate.After});
+  redo.Clear();tracks=next;Animation=new(tracks);if(gate?.ObjectsChanged==true)gate.Reapply();LastMessage=message;Changed?.Invoke();return true;
  }
  // A cancelled drag (right-click or Esc): back to the keys from before it, its undo step withdrawn and the redo list it cleared restored.
  // Edits goes back down by one, so the studio's combined undo order drops the step too. False when the drag never changed a key.
  public bool CancelGesture(object token)
  {
   if(openGesture is null||!Equals(openGesture,token)||!Equals(lastGesture,token)||gestureBefore is null||gestureRedo is null||undo.Count==0)return false;
-  Restore(gestureBefore);undo.RemoveAt(undo.Count-1);if(gestureDropped is { } dropped)undo.Insert(0,dropped);redo.Clear();redo.AddRange(gestureRedo);Edits--;
+  if(undo[^1].Gate is {ObjectsChanged:true} objectEdit)objectEdit.Revert();Restore(gestureBefore);undo.RemoveAt(undo.Count-1);if(gestureDropped is { } dropped)undo.Insert(0,dropped);redo.Clear();redo.AddRange(gestureRedo);Edits--;
   openGesture=null;lastGesture=null;gestureBefore=null;gestureDropped=null;gestureRedo=null;LastMessage="Drag cancelled.";Changed?.Invoke();return true;
  }
  static SceneKeyTrack Ensure(List<SceneKeyTrack> list,string id){var t=list.FirstOrDefault(x=>x.Property==id);if(t is null){t=new(){Property=id};list.Add(t);}return t;}
+ public bool EditObjects(CompositionSettings before,CompositionSettings after,string message,string? removed=null,(string From,string To)? duplicate=null,object? gesture=null)
+ {
+  SceneObjects.Validate(after.Objects);if(JsonSerializer.Serialize(before.Objects??[])==JsonSerializer.Serialize(after.Objects??[])&&removed is null&&duplicate is null)return false;
+  var gate=new SceneGateChange(before,after,()=>RenderSettings.Composition,s=>RenderSettings.Composition=s){ObjectsChanged=true};
+  return Edit(message,list=>{if(removed is not null)list.RemoveAll(t=>ObjectKeyCatalog.Target(t.Property)==removed);if(duplicate is { } d)foreach(var t in SceneKeyTracks.Copy(list.Where(t=>ObjectKeyCatalog.Target(t.Property)==d.From))){t.Property=t.Property.Replace(d.From,d.To,StringComparison.Ordinal);list.Add(t);}return null;},gesture,gate);
+ }
  // Writes (adds or replaces) keys at one moment; a replaced key keeps its ease and turn.
  public bool Put(IReadOnlyList<(string Id,double[] Value)> values,long timeMs,string? message=null,object? gesture=null,SceneGateChange? gate=null)
  {
