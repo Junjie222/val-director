@@ -6,7 +6,8 @@ using System.Windows.Media.Media3D;
 namespace ValorantMvm;
 // Per-agent native look audit (Gekko, Sage, Miks, Clove's decay, Sova's shock dart, Jett's smoke projectile).
 // --audit-native-vfx <new.json> (CPU): every recorded ability class of the audited agents with its status - native (every native visual
-// element the class carries is drawn, as a parameter translation), partial (some drawn, the rest listed with the reason) or not drawn (why)
+// element the class carries is drawn, as a parameter translation), partial (some drawn, the rest listed with the reason), not drawn (why) or
+// no visual (the actor carries no drawable native element: a gameplay pulse or cone whose look belongs to another actor)
 // - the per-instance owner with its basis, and the inferred pieces of its presentation.
 // --verify-native-audit <new-dir> (GPU, off-screen): owner inference against the recorded equipment, material isolation (every material
 // outside the audit set translates exactly as with MVM_AUDIT_OFF=1), the audit material rules, team variants by viewer, the smoke-ball
@@ -27,6 +28,7 @@ static class NativeVfxAudit
    if(e.Material is { } m&&vfx.MaterialData(m) is { } md&&NativeVfx.AuditSuppressed(md) is { } why){missing.Add($"{name}/{e.Name}: {why}{(why.StartsWith("occluder",StringComparison.Ordinal)?" (not a gap)":"")}");continue;}
    if(e.Kind!="mesh"&&vfx.SurfaceFor(e.Material) is null){missing.Add($"{name}/{e.Name}: material {e.Material?.Split('/')[^1]??"(none)"} not bundled");continue;}
    if(e.Kind!="mesh"&&vfx.SpriteSurfaceFor(e.Material) is {FlipColumns:0} sf&&sf.TextureParameter.Contains("Flipbook",StringComparison.OrdinalIgnoreCase)&&NativeVfx.Num(e.Required,"SubImages_Horizontal",1)*NativeVfx.Num(e.Required,"SubImages_Vertical",1)<=1){missing.Add($"{name}/{e.Name}: material-side flipbook whose layout is in the unexported graph");continue;}
+   if(vfx.GraphFlipbook(e,vfx.SurfaceFor(e.Material))){missing.Add($"{name}/{e.Name}: material-side flipbook ('Flipbook' phase) whose layout is in the unexported graph");continue;}
    drawn++;
   }
   return(drawn,missing);
@@ -42,9 +44,10 @@ static class NativeVfxAudit
    if(vfx.ActorFor(first.ClassPath) is not { } actor){list.Add(new(first.ClassPath,agent,first.Kind,g.Count(),"not drawn",[],["class not in the bundle"],[],owners));continue;}
    if(first.Kind=="projectile")
    {
-    var placed=g.Count(o=>NativeVfxScene.ImpactFor(data,o) is not null);
-    if(placed==0){list.Add(new(first.ClassPath,agent,first.Kind,g.Count(),"not drawn",[],["no recorded impact actor for any instance: the flight between launch and impact cannot be placed (the replay records only the launch)"],[],owners));continue;}
-    inferred.Add($"flight between the recorded launch and the assigned recorded impact (ballistic arc or straight segment); {placed} of {g.Count()} instance(s) have an impact");
+    var placed=g.Count(o=>NativeVfxScene.ImpactFor(data,o) is not null);var straight=g.Count(o=>NativeVfxScene.ImpactFor(data,o) is null&&NativeVfxScene.StraightFlight(vfx,o) is not null);
+    if(placed+straight==0){list.Add(new(first.ClassPath,agent,first.Kind,g.Count(),"not drawn",[],["no recorded impact actor for any instance: the flight between launch and impact cannot be placed (the replay records only the launch)"],[],owners));continue;}
+    if(placed>0)inferred.Add($"flight between the recorded launch and the assigned recorded impact (ballistic arc or straight segment); {placed} of {g.Count()} instance(s) have an impact");
+    if(straight>0)inferred.Add($"{straight} of {g.Count()} instance(s) without an impact actor fly straight from the recorded launch along its pitch/yaw at the class's native ProjectileSpeed (gravity 0) for the recorded life; the channel close is taken as the hit");
    }
    if(first.Kind=="ability_pawn")inferred.Add(vfx.PawnTrack(first.ActorGuid) is not null?"root follows the recorded pawn movement samples (linear, shortest-arc yaw); skeletal mesh in bind pose (no animation)":"no recorded pawn track: drawn at the recorded spawn");
    foreach(var c in actor.Components)
@@ -83,7 +86,8 @@ static class NativeVfxAudit
    // gaps: native world-space visuals that should show for an unobstructed viewer and are not drawn; conditional effects and non-visual
    // components are listed but do not make a class partial
    var gaps=missing.Count(m=>!m.EndsWith("not a gap)",StringComparison.Ordinal)&&!m.Contains("(conditional",StringComparison.Ordinal));
-   var status=drawn.Count==0?"not drawn":gaps==0?"native":"partial";
+   // no visual: the recorded actor carries no drawable native element at all (a gameplay pulse or cone whose look belongs to another actor)
+   var status=drawn.Count==0?gaps==0?"no visual":"not drawn":gaps==0?"native":"partial";
    list.Add(new(first.ClassPath,agent,first.Kind,g.Count(),status,[..drawn.Distinct()],[..missing.Distinct()],[..inferred.Distinct()],owners));
   }
   return list;
@@ -91,7 +95,7 @@ static class NativeVfxAudit
  static readonly string[] Rules=[
   "Owner of an actor whose agent two players play: the actor it follows from (assigned impact, channel hand-over within 60 ms, an earlier live actor within 150 cm), else the recorded equipment interval of the same ability slot active at the launch (or ended <= 1.5 s before).",
   "ParticleModuleTeamColor on audited materials with a TeamColor parameter: the module's BaseColor (owner's team) or DefaultEnemyColor by viewer relation.",
-  "Audited materials only: VAT/position textures are never a colour; decal, FOE, damaged, specular, backface and dissolve vectors are not the tint; a material whose only colour source is a gradient LUT maps its grey mask through it; Opacity Rim parameters give a per-vertex rim opacity; scene-depth outline, reverse depth-fade and occluder materials are not drawn; matcaps and Black_* inputs are never the colour, a greyscale silhouette takes its matcap's view-facing colour; parent defaults are not ranked on 'Tex' in their texture names; 'WPO Shrink when near' fades the particle near the camera; a sprite on a material-side flipbook without a layout is not drawn.",
+  "Audited materials only: VAT/position textures are never a colour; decal, FOE, damaged, specular, backface and dissolve vectors are not the tint; a material whose only colour source is a gradient LUT maps its grey mask through it; Opacity Rim and Fresnel_Exponent/Fresnel_Opacity parameters, or a graph dynamic parameter named Fresnel, give a per-vertex rim opacity; scene-depth outline, reverse depth-fade and occluder materials are not drawn; matcaps and Black_* inputs are never the colour, a greyscale silhouette takes its matcap's view-facing colour; parent defaults are not ranked on 'Tex' in their texture names; 'WPO Shrink when near' fades the particle near the camera; a material-side flipbook takes its layout from Rows and Columns/Column and its frame from an Animation Phase/AnimPhase dynamic parameter, and without a layout is not drawn; a ParameterDynamic module whose ParamNames are None feeds the material graph's dynamic parameter names (CachedExpressionData) by slot.",
   "Effect containers named by class defaults or blueprint components play at moments inferred from their property names; spawn/lifetime containers follow the actor, destruction ones stay where it ended."];
  internal static void Write(string file)
  {
@@ -99,6 +103,7 @@ static class NativeVfxAudit
   File.WriteAllText(file,JsonSerializer.Serialize(new{Bundle=Path.GetFileName(File.ReadAllText(Path.Combine(NativeVfx.DataDirectory,"BUNDLE-SOURCE.txt")).Trim()),AuditMaterials=vfx.AuditMaterials.Count,Counts=classes.GroupBy(c=>c.Status).ToDictionary(x=>x.Key,x=>x.Count()),Classes=classes,Rules,Evidence=NativeVfx.Evidence},new JsonSerializerOptions{WriteIndented=true}));
  }
  static void Save(byte[] bgra,int w,int h,string file){var b=BitmapSource.Create(w,h,96,96,PixelFormats.Bgra32,null,bgra,w*4);b.Freeze();var e=new PngBitmapEncoder();e.Frames.Add(BitmapFrame.Create(b));using var s=new FileStream(file,FileMode.CreateNew);e.Save(s);}
+ static double Dark(byte[] a){var n=0;for(var i=0;i<a.Length;i+=4)if(a[i]+a[i+1]+a[i+2]<24)n++;return n/(double)Math.Max(1,a.Length/4);}
  static int Changed(byte[] a,byte[] b){var n=0;for(var i=0;i<Math.Min(a.Length,b.Length);i+=4)if(Math.Abs(a[i]-b[i])+Math.Abs(a[i+1]-b[i+1])+Math.Abs(a[i+2]-b[i+2])>6)n++;return n;}
  static string Signature(IReadOnlyList<NativeVfxScene.Part> parts)=>Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(parts.SelectMany(p=>p.Vertices.SelectMany(BitConverter.GetBytes).Concat(new[]{p.Emission.X,p.Emission.Y,p.Emission.Z,p.Alpha}.SelectMany(BitConverter.GetBytes))).ToArray()));
  public static async Task VerifyAsync(string root)
@@ -112,8 +117,8 @@ static class NativeVfxAudit
    var vfx=NativeVfx.LoadBundled();var data=AbilityData.LoadBundled();var match=MatchData.LoadBundled();var spp=int.TryParse(Environment.GetEnvironmentVariable("MVM_CAPTURE_SPP"),out var n)?n:48;
    // (1) per-class status
    var classes=Classify(vfx,data);stats["Classes"]=classes;
-   Require(classes.Count>=25&&classes.All(c=>c.Status is "native" or "partial" or "not drawn"),"Every recorded audited ability class has a status");
-   Require(classes.Where(c=>c.Status=="not drawn").All(c=>c.NotDrawn.Length>0),"Every class that draws nothing says why");
+   Require(classes.Count>=25&&classes.All(c=>c.Status is "native" or "partial" or "not drawn" or "no visual"),"Every recorded audited ability class has a status");
+   Require(classes.Where(c=>c.Status is "not drawn" or "no visual").All(c=>c.NotDrawn.Length>0),"Every class that draws nothing says why");
    // (2) owners: two Gekkos; recorded equipment and actor chains
    var gekko=data.WorldObjects.Where(o=>o.ClassPath.Contains("/Characters/AggroBot/",StringComparison.Ordinal)&&o.Kind is "world_object" or "projectile" or "ability_pawn").ToList();
    var unresolved=gekko.Where(o=>NativeVfxScene.AuditOwner(data,o).Owner<0).Select(o=>o.ActorGuid).ToArray();stats["GekkoUnresolved"]=unresolved;
@@ -150,6 +155,12 @@ static class NativeVfxAudit
     Require(vfx.SurfaceFor("/Game/Characters/Smonk/S0/VFX/Q/Materials/SMO_CircleParticle_Light_DistanceCheck_MI") is {NearFade:>0},"Clove's camera-offset bloom card fades within its shrink-when-near distance");
     Require(vfx.SurfaceFor("/Game/Characters/Iris/S0/VFX/C/Materials/IRIS_C_BasicExplosionLarge_MI")?.TextureParameter.Contains("Glowball",StringComparison.Ordinal)==true,"Miks' windup glow takes its glow-ball texture, not the quads sheet");
     Require(vfx.SurfaceFor("/Game/Characters/AggroBot/S0/VFX/_Materials/AggroBot_FB_Grayscale_MAT") is { } fb&&!fb.TextureParameter.Contains("matcap",StringComparison.OrdinalIgnoreCase),"A matcap is never taken as the colour texture (Gekko's goo flipbook)");
+    Require(vfx.SurfaceFor("/Game/Characters/Iris/S0/VFX/C/Materials/Iris_C_Dome_Perf_MAT") is {RimPower:8,RimMultiply:.25},"Miks' thumper dome takes its Fresnel_Exponent/Fresnel_Opacity rim (8 / 0.25), not a uniform orange shell");
+    Require(vfx.SurfaceFor("/Game/Characters/Iris/S0/VFX/_Shared/Materials/IRIS_Energy-05_MI") is {FlipColumns:4,FlipRows:4},"Miks' glyph sheet takes its 4 x 4 layout from the Column/Rows parameters");
+    Require(vfx.DynamicNames("/Game/Characters/Hunter/S0/VFX/Materials/AOE_Sphere") is ["Fresnel","FadeDist",_,_],"The bundle carries the material graph's dynamic parameter names (Sova's AOE_Sphere: Fresnel, FadeDist)");
+    Require(vfx.SurfaceFor("/Game/Characters/Thorne/S0/VFX/Materials/ThornWallSkirtNew_3") is null,"Sage's wall-forming skirt (gradient/noise-only graph) is not drawn as an opaque disc");
+    var decay=vfx.System("/Game/Characters/Smonk/S0/VFX/Q/SMO_Q_Explosion_PS")!;
+    Require(decay.Emitters.Where(e=>e.Name is "Impact_FB" or "Smoke_FB").All(e=>vfx.GraphFlipbook(e,vfx.SurfaceFor(e.Material)))&&!decay.Emitters.Where(e=>e.Name=="BubbleAOE").Any(e=>vfx.GraphFlipbook(e,vfx.SurfaceFor(e.Material))),"Clove's decay burst and smoke shell (graph-laid flipbooks fed a 'Flipbook' phase) are not drawn as whole sheets; the bubble is");
    }
    Require(vfx.SurfaceFor("/Game/VFX/Materials/2_UD_AllyShadow_MI") is not null,"A shared material keeps its previous translation outside the audit context (2_UD_AllyShadow_MI)");
    // (5) team variants by viewer: the owner's team sees the ally templates and team colour, the other team the FOE ones
@@ -168,6 +179,24 @@ static class NativeVfxAudit
    // the owner's team sees the 'Ally Orb VFX' system (its shell emitter carries no TeamColor module: neutral), the other team the class default
    // system, whose TeamColor module paints the shell red
    Require(Cos(allyLight,allyModule?.Ally??new Vector3D(1,1,1))>.995&&enemyModule is not null&&Cos(enemyLight,enemyModule.Enemy)>.995&&enemyLight.X>enemyLight.Z*4,"Reclaim-orb bubble shell: the owner's team sees the ally system's colour, the other team the TeamColor module's enemy red");
+   // (5b) Miks' windup glyphs: one 4 x 4 frame per sprite (the Animation Phase dynamic parameter), not the whole sheet; Sova's shock-dart
+   // sphere: rim opacity from its Fresnel dynamic parameter (transparent facing the camera, opaque at the silhouette)
+   var thumper=data.WorldObjects.Where(o=>o.ClassPath.EndsWith("/GameObject_Thumper_Concuss",StringComparison.Ordinal)).OrderBy(o=>o.StartMs).First();
+   var glyphs=NativeVfxScene.World(Frame(thumper.StartMs+500,-1)).Where(p=>p.Source.EndsWith("/RawEnergy05_FB",StringComparison.Ordinal)).ToList();
+   static double USpan(NativeVfxScene.Part p){var us=Enumerable.Range(0,p.Vertices.Length/12).Select(i=>(double)p.Vertices[i*12+6]).ToArray();return us.Max()-us.Min();}
+   stats["MiksGlyphs"]=new{thumper.ActorGuid,Parts=glyphs.Count,MaxUSpan=glyphs.Select(USpan).DefaultIfEmpty(1).Max()};
+   Require(glyphs.Count>0&&glyphs.All(p=>USpan(p)<=.2501),"Miks' windup glyphs draw one 4 x 4 frame each (Animation Phase), not the whole sheet");
+   var boltBlast=data.WorldObjects.Where(o=>o.ClassPath.EndsWith("/GameObject_Hunter_4_ExplosiveBolt_Explosion",StringComparison.Ordinal)).OrderBy(o=>o.StartMs).First();
+   var sphere=NativeVfxScene.World(Frame(boltBlast.StartMs+250,-1)).Where(p=>p.Surface.Material.EndsWith("/AOE_Sphere",StringComparison.Ordinal)).ToList();
+   var rimAlpha=sphere.SelectMany(p=>Enumerable.Range(0,p.Vertices.Length/12).Select(i=>-1-(double)p.Vertices[i*12+11])).ToArray();
+   stats["SovaShockSphere"]=new{boltBlast.ActorGuid,Parts=sphere.Count,RimMin=rimAlpha.DefaultIfEmpty(-1).Min(),RimMax=rimAlpha.DefaultIfEmpty(-1).Max()};
+   Require(sphere.Count>0&&rimAlpha.Min()<.05&&rimAlpha.Max()>.5,"Sova's shock-dart sphere takes a rim opacity from its Fresnel dynamic parameter (clear face-on, opaque at the silhouette)");
+   // (5c) Dizzy's plasma shots (no recorded impact): native FiniteSpeedMovement 10000 cm/s, gravity 0, straight from the recorded launch
+   var shot=data.WorldObjects.First(o=>o.ActorGuid==6282);var tShot=shot.StartMs+150;var shotParts=NativeVfxScene.World(Frame(tShot,-1)).Where(p=>p.Source.StartsWith(shot.ClassPath+" ",StringComparison.Ordinal)).ToList();
+   var launch=shot.LocationCm;var pr=shot.PitchDeg*Math.PI/180;var yr=shot.YawDeg*Math.PI/180;var expected=new Point3D(launch.X+Math.Cos(pr)*Math.Cos(yr)*1500,launch.Y-Math.Cos(pr)*Math.Sin(yr)*1500,launch.Z+Math.Sin(pr)*1500);
+   var shotNearest=shotParts.SelectMany(p=>Enumerable.Range(0,p.Vertices.Length/12).Select(i=>new Point3D(p.Vertices[i*12],p.Vertices[i*12+1],p.Vertices[i*12+2]))).Select(q=>(q-expected).Length).DefaultIfEmpty(double.MaxValue).Min();
+   stats["DizzyShot"]=new{shot.ActorGuid,tShot,Speed=vfx.ProjectileMovement(vfx.ActorFor(shot.ClassPath)!.Path)?.Speed,Parts=shotParts.Count,NearestVertexCm=shotNearest};
+   Require(vfx.ProjectileMovement("/Game/Characters/AggroBot/S0/Ability_E/Projectile_Aggrobot_Zamboni_Rocket") is (10000,0)&&shotParts.Count>0&&shotNearest<150,"Dizzy's plasma shot flies straight from its recorded launch at the native 10000 cm/s (150 ms: 15 m along the launch heading)");
    // (6) Jett's smoke ball: the projectile's play-until-trigger effect container follows the inferred flight
    var smoke=data.WorldObjects.Where(o=>o.ClassPath.EndsWith("/Projectile_Wushu_4_Smoke",StringComparison.Ordinal)&&NativeVfxScene.ImpactFor(data,o) is not null).OrderBy(o=>o.StartMs).First();var impact=NativeVfxScene.ImpactFor(data,smoke)!;
    var tMid=smoke.StartMs+(impact.StartMs-smoke.StartMs)/2;var ball=NativeVfxScene.World(Frame(tMid,-1)).Where(p=>p.Source.Contains("Wushu_4_SmokeBall_Proj",StringComparison.Ordinal)).ToList();
@@ -185,21 +214,22 @@ static class NativeVfxAudit
    try
    {
     for(var i=0;i<400&&w.Gpu.RenderCallbacks<2;i++)await Task.Delay(50);w.SetViewportMode(ViewportDisplayMode.Lit);w.SelectTab(0);var frames=new List<object>();var index=0;
-    foreach(var c in classes.Where(c=>c.Status!="not drawn"))
+    foreach(var c in classes.Where(c=>c.Status is "native" or "partial"))
     {
-     var o=data.WorldObjects.Where(x=>x.ClassPath==c.ClassPath&&(x.Kind!="projectile"||NativeVfxScene.ImpactFor(data,x) is not null)).OrderByDescending(x=>x.EndMsExclusive-x.StartMs).FirstOrDefault();if(o is null)continue;
+     var o=data.WorldObjects.Where(x=>x.ClassPath==c.ClassPath&&(x.Kind!="projectile"||NativeVfxScene.ImpactFor(data,x) is not null||NativeVfxScene.StraightFlight(vfx,x) is not null)).OrderByDescending(x=>x.EndMsExclusive-x.StartMs).FirstOrDefault();if(o is null)continue;
      // the moment of the instance's life (250 ms steps, first 6 s; a projectile's flight) where the class draws the most native parts
-     var last=o.Kind=="projectile"?NativeVfxScene.ImpactFor(data,o)!.StartMs-1:Math.Min(o.EndMsExclusive-1,o.StartMs+6000);var classPath=c.ClassPath;
+     var last=o.Kind=="projectile"?(NativeVfxScene.ImpactFor(data,o)?.StartMs??o.EndMsExclusive)-1:Math.Min(o.EndMsExclusive-1,o.StartMs+6000);var classPath=c.ClassPath;
      int Count(long at)=>NativeVfxScene.World(new ReplayFrame(at,new CameraPose(o.LocationCm.X+300,o.LocationCm.Y,o.LocationCm.Z+200,180,-20,0,80),0,0,false,false,"audit")).Count(p=>p.Source.StartsWith(classPath+" ",StringComparison.Ordinal));
      var t=Enumerable.Range(0,(int)((last-o.StartMs)/250)+1).Select(k=>o.StartMs+k*250L).Select(x=>(T:x,N:Count(x))).OrderByDescending(x=>x.N).ThenBy(x=>x.T).First().T;
      var at=NativeVfxShots.ActorAt(data,vfx,o,t);var target=new Point3D(at.X,at.Y,at.Z+(o.Kind=="world_object"?40:0));var dist=o.Kind=="projectile"?260:c.ClassPath.Contains("Patch_",StringComparison.Ordinal)||c.ClassPath.Contains("Wall",StringComparison.Ordinal)||c.ClassPath.Contains("Explosion",StringComparison.Ordinal)?700:350;
-     var best=(Eye:new Point3D(),Changed:-1,On:Array.Empty<byte>(),Off:Array.Empty<byte>(),W:0,H:0,Parts:0,Sources:Array.Empty<string>());
+     var best=(Eye:new Point3D(),Changed:-1,On:Array.Empty<byte>(),Off:Array.Empty<byte>(),W:0,H:0,Parts:0,Sources:Array.Empty<string>());var bestScore=-1.0;
      foreach(var (az,el) in from e in new[]{25.0,55.0} from a in Enumerable.Range(0,3) select(a*120.0+30,e))
      {
       var eye=target+new Vector3D(Math.Cos(az*Math.PI/180)*Math.Cos(el*Math.PI/180)*dist,Math.Sin(az*Math.PI/180)*Math.Cos(el*Math.PI/180)*dist,Math.Sin(el*Math.PI/180)*dist);
       w.SetFreePoseForChecks(ReynaKitVerification.LookAt(eye,target,70));Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_OFF",null);w.SeekTo(t);await Settle();var on=await w.Gpu.CaptureGpuPixelsAsync();var parts=w.Gpu.LastNativeVfxParts;var sources=w.Gpu.LastNativeVfxSources.Where(s=>s.StartsWith(c.ClassPath+" ",StringComparison.Ordinal)).ToArray();
       Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_OFF","1");w.SeekTo(t+1);await Settle();var none=await w.Gpu.CaptureGpuPixelsAsync();Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_OFF",null);
-      var d=Changed(on.Pixels,none.Pixels);if(d>best.Changed)best=(eye,d,on.Pixels,none.Pixels,on.Width,on.Height,parts,sources);
+      // a camera inside geometry (most of the native-off frame black) ranks below every camera that sees the scene
+      var d=Changed(on.Pixels,none.Pixels);var score=Dark(none.Pixels)>.6?d/1000.0:d;if(score>bestScore){bestScore=score;best=(eye,d,on.Pixels,none.Pixels,on.Width,on.Height,parts,sources);}
      }
      var name=$"{++index:00}-{c.ClassPath.Split('/')[^1]}";Save(best.On,best.W,best.H,Path.Combine(root,name+".png"));Save(best.Off,best.W,best.H,Path.Combine(root,name+"-off.png"));
      var traced=index%4==1;if(traced){w.SetFreePoseForChecks(ReynaKitVerification.LookAt(best.Eye,target,70));w.SeekTo(t);await Settle();var tr=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,960,540,spp);Save(tr,960,540,Path.Combine(root,name+"-traced.png"));}

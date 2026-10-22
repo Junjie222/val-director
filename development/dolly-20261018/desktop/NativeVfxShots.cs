@@ -24,6 +24,7 @@ static class NativeVfxShots
  {
   var s=Math.Max(0,(t-o.StartMs)/1000d);
   if(o.Kind=="projectile"&&NativeVfxScene.ImpactFor(data,o) is { } impact){var p=NativeVfxScene.Flight(o,impact,s).Position;return new(p.X,-p.Y,p.Z);}
+  if(NativeVfxScene.StraightFlight(vfx,o) is { } straight){var m=straight(s);return new(m.OffsetX,-m.OffsetY,m.OffsetZ);}
   if(NativeVfxScene.PawnPath(vfx,o) is { } path){var m=path(s);return new(m.OffsetX,-m.OffsetY,m.OffsetZ);}
   return o.LocationCm;
  }

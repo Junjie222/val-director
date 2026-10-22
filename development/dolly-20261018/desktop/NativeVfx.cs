@@ -547,7 +547,7 @@ internal sealed partial class NativeVfx
    int Rank(JsonProperty t){if(avoid.Any(x=>t.Name.Contains(x,StringComparison.OrdinalIgnoreCase)))return 500;var referenced=audit&&t.Name.StartsWith("__referenced__",StringComparison.Ordinal);var i=Array.FindIndex(prefer,o=>!(referenced&&o.StartsWith("Tex",StringComparison.Ordinal))&&t.Name.Contains(o,StringComparison.OrdinalIgnoreCase));return(i<0?100:i)+(t.Name.Contains("SubUV",StringComparison.OrdinalIgnoreCase)?50:0);}
    if(audit&&own.Count>0&&own.All(t=>Rank(t)>=500))pool=all;
    // a material-side flipbook (Rows/Columns scalars) samples its flipbook sheet: prefer a *_FB texture there (inferred from the names)
-   var flipbook=Scalar(m,"Columns") is > 1&&Scalar(m,"Rows") is > 0;
+   var flipbook=(audit?Scalar(m,"Columns","Column"):Scalar(m,"Columns")) is > 1&&Scalar(m,"Rows") is > 0;
    var color=pool.Where(t=>Rank(t)<500).OrderBy(t=>flipbook&&t.Name.EndsWith("_FB",StringComparison.Ordinal)?-1:Rank(t)).ThenBy(t=>t.Name,StringComparer.Ordinal).Select(t=>(JsonProperty?)t).FirstOrDefault();
    // Parents whose graphs sample a texture the parameters do not name: the texture role is inferred (listed, not general).
    foreach(var (parent,texture) in TextureRoles)if(Field(m,"chain").ValueKind==JsonValueKind.Array&&m.GetProperty("chain").EnumerateArray().Any(c=>Text(c,"path")?.EndsWith(parent,StringComparison.Ordinal)==true))
@@ -640,12 +640,16 @@ internal sealed partial class NativeVfx
    else surface=new("white",material,blend,shading,1,1,[255,255,255,255],emissive,opacity,tint,true,"");
    // Mesh vertex colour switches: parent 0_GenericA01_MAT defaults both to false (its CachedExpressionData static switch values);
    // what the switch multiplies is inferred from its name, the graph is not exported.
-   var flipbookColumns=Scalar(m,"Columns") is > 1 and var fc?(int)Math.Round(fc):0;var flipbookRows=flipbookColumns>0&&Scalar(m,"Rows") is > 0 and var fr?(int)Math.Round(fr):0;
+   // audit: a "Column" scalar (Miks' IRIS_MeshFlipbook_MAT: Column 4, Rows 4) is the column count as well
+   var flipbookColumns=(audit?Scalar(m,"Columns","Column"):Scalar(m,"Columns")) is > 1 and var fc?(int)Math.Round(fc):0;var flipbookRows=flipbookColumns>0&&Scalar(m,"Rows") is > 0 and var fr?(int)Math.Round(fr):0;
    var alphaRole=Field(m,"chain").ValueKind==JsonValueKind.Array&&m.GetProperty("chain").EnumerateArray().Any(c=>VertexAlphaRoles.Any(r=>Text(c,"path")?.EndsWith(r,StringComparison.Ordinal)==true));
    if(surface is not null)surface=surface with{VertexColor=Switch("StaticMeshColor_aToggle",false),VertexAlpha=Switch("StaticMeshAlpha_aToggle",false)||alphaRole,Fades=Scalar(m,"FadeIn") is not null&&Scalar(m,"FadeOut") is not null,FlipColumns=flipbookColumns,FlipRows=flipbookRows,TintVector=tintVector};
    // audit: translucent shells with "Opacity Rim" parameters (Gekko's reclaim-orb bubble, Clove's decay bubble) take a per-vertex rim
    // opacity Multiply x (1 - |N.V|)^Power (inferred from the names: the graph's fresnel combination is not exported).
    if(audit&&surface is {Opaque:false}&&Scalar(m,"Opacity Rim Power") is > 0 and var rimPower&&Scalar(m,"Opacity Rim Multiply") is > 0 and var rimMultiply)surface=surface with{RimPower=rimPower,RimMultiply=rimMultiply,Key=surface.Key+"+rim"};
+   // audit: likewise Fresnel_Exponent/Fresnel_Opacity (Miks' thumper dome Iris_C_Dome_Perf_MAT: 8 / 0.25); drawn uniformly it was an opaque
+   // orange wall filling the view from inside the 5 m dome
+   else if(audit&&surface is {Opaque:false}&&Scalar(m,"Fresnel_Exponent") is > 0 and var fresnelPower&&Scalar(m,"Fresnel_Opacity") is > 0 and var fresnelOpacity)surface=surface with{RimPower=fresnelPower,RimMultiply=fresnelOpacity,Key=surface.Key+"+rim"};
    // audit: "WPO Shrink when near" (Clove's circle particles): the graph shrinks the particle away within ShrinkOffset + ShrinkFadeLength
    // of the camera; translated as an opacity fade over that range (a camera-offset bloom card no longer veils the screen up close).
    if(audit&&surface is not null&&Switch("WPO Shrink when near",false))surface=surface with{NearOffset=Scalar(m,"ShrinkOffset")??100,NearFade=Scalar(m,"ShrinkFadeLength")??100};

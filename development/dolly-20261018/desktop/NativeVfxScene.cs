@@ -62,8 +62,12 @@ internal static partial class NativeVfxScene
    Func<double,Matrix3D> at;string basis;var age=(t-o.StartMs)/1000d;var stop=(o.EndMsExclusive-o.StartMs)/1000d;
    if(o.Kind=="projectile")
    {
-    if(ImpactFor(data,o) is not { } impact)continue;if(t>=impact.StartMs+TailMs)continue;if(t>=impact.StartMs)active=false;stop=Math.Min(stop,(impact.StartMs-o.StartMs)/1000d);
-    at=s=>{var f=Flight(o,impact,s);return Trs((Vector3D)f.Position,f.Rotation,new(1,1,1));};basis=Flight(o,impact,age).Basis;
+    if(ImpactFor(data,o) is not { } impact){if(StraightFlight(vfx,o) is not { } straight)continue;at=straight;basis="inferred straight flight (native ProjectileSpeed, gravity 0) from the recorded launch for the recorded life";}
+    else
+    {
+     if(t>=impact.StartMs+TailMs)continue;if(t>=impact.StartMs)active=false;stop=Math.Min(stop,(impact.StartMs-o.StartMs)/1000d);
+     at=s=>{var f=Flight(o,impact,s);return Trs((Vector3D)f.Position,f.Rotation,new(1,1,1));};basis=Flight(o,impact,age).Basis;
+    }
    }
    else if(PawnPath(vfx,o) is { } path){at=path;basis="recorded pawn movement track";}
    else{var m=Trs((Vector3D)Ue(o.LocationCm),new(o.PitchDeg,o.YawDeg,o.RollDeg),new(1,1,1));at=_=>m;basis="recorded spawn transform";}
@@ -183,12 +187,12 @@ internal static partial class NativeVfxScene
  static void AddSystem(List<Part> parts,NativeVfx vfx,NativeVfx.ParticleSystemData system,Owner owner,Point3D eye,bool pov)
  {
   var now=owner.At(owner.Age);var ribbons=new Dictionary<NativeVfx.Emitter,List<(NativeVfx.Particle P,Point3D C,double Scale)>>();
-  foreach(var p in vfx.Evaluate(system,owner.Age,owner.Seed,owner.StopAge,path:s=>owner.At(s).Transform(new Point3D())))
+  foreach(var raw in vfx.Evaluate(system,owner.Age,owner.Seed,owner.StopAge,path:s=>owner.At(s).Transform(new Point3D())))
   {
-   if(p.Surface is null)continue;var e=p.Emitter;var m=e.LocalSpace?now:owner.At(owner.Age-p.Age);var scale=ScaleOf(m);
+   var p=NativeVfx.InAuditContext?AuditFlipbook(vfx,raw):raw;if(p.Surface is null)continue;var e=p.Emitter;var m=e.LocalSpace?now:owner.At(owner.Age-p.Age);var scale=ScaleOf(m);
    var center=m.Transform(p.Position);if(e.LocalSpace)center+=m.Transform(p.Drift);else center+=p.Drift;
    if(e.Kind=="ribbon"){if(!ribbons.TryGetValue(e,out var list))ribbons[e]=list=[];list.Add((p,center,scale));continue;}
-   if(p.A<=.001||e.Kind!="mesh"&&NativeVfx.InAuditContext&&UnlaidFlipbook(p))continue;var tf=TeamFactor(e,p.Surface);
+   if(p.A<=.001||NativeVfx.InAuditContext&&(e.Kind!="mesh"&&UnlaidFlipbook(p)||vfx.GraphFlipbook(e,p.Surface)))continue;var tf=TeamFactor(e,p.Surface);
    var emission=new System.Numerics.Vector3((float)(p.R*p.Surface.Emissive*p.Surface.Tint.X*tf.X),(float)(p.G*p.Surface.Emissive*p.Surface.Tint.Y*tf.Y),(float)(p.B*p.Surface.Emissive*p.Surface.Tint.Z*tf.Z));var alpha=(float)Math.Clamp(p.A*p.Surface.Opacity,0,1);
    if(e.Kind=="mesh")
    {
@@ -204,7 +208,7 @@ internal static partial class NativeVfxScene
      // material precedence for mesh section i: the emitter's named material override i (NamedMaterialSlots), then the required
      // module material when the mesh type data overrides materials, then the mesh's own slot material
      var named=e.NamedMaterials is { } nm&&section.Slot<nm.Length?nm[section.Slot]:null;
-     var surface=named is not null?vfx.SurfaceFor(named)??p.Surface:overrideMaterial?p.Surface:vfx.SurfaceFor(section.Slot<mesh.Slots.Length?mesh.Slots[section.Slot]:null)??p.Surface;var mf=TeamFactor(e,surface);
+     var surface=named is not null?vfx.SurfaceFor(named)??p.Surface:overrideMaterial?p.Surface:vfx.SurfaceFor(section.Slot<mesh.Slots.Length?mesh.Slots[section.Slot]:null)??p.Surface;var mf=TeamFactor(e,surface);if(NativeVfx.InAuditContext)surface=AuditFresnel(vfx,surface,p);
      AddMesh(parts,section,world,surface,p.R*mf.X,p.G*mf.Y,p.B*mf.Z,p.A,owner.Source+" / "+system.Path+" / "+e.Name,eye,pov,"mesh-particle");
     }
     continue;

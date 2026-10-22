@@ -15,12 +15,12 @@ internal sealed partial class NativeVfx
  internal sealed record FxcSpawner(string Component,string Type,string? Ally,string? Enemy,string? Mesh,Vector3D Location,Vector3D RotationDeg,Vector3D Scale);
  internal sealed record FxcData(string Path,FxcSpawner[] Spawners,IReadOnlyDictionary<string,double> Scalars);
  internal sealed record PawnSample(long TimeMs,Point3D PositionUe,double YawDeg);
- readonly object worldFxGate=new();Dictionary<string,FxcData>? fxcData;Dictionary<string,(string Property,string Fxc)[]>? actorFxc;Dictionary<string,Dictionary<string,string>>? actorFoe;Dictionary<int,PawnSample[]>? pawnTracks;
+ readonly object worldFxGate=new();Dictionary<string,(double Speed,double Gravity)>? movement;Dictionary<string,FxcData>? fxcData;Dictionary<string,(string Property,string Fxc)[]>? actorFxc;Dictionary<string,Dictionary<string,string>>? actorFoe;Dictionary<int,PawnSample[]>? pawnTracks;
  void LoadWorldFx()
  {
   lock(worldFxGate)
   {
-   if(fxcData is not null)return;var root=document.RootElement;var fx=new Dictionary<string,FxcData>(StringComparer.Ordinal);var af=new Dictionary<string,(string,string)[]>(StringComparer.Ordinal);var foe=new Dictionary<string,Dictionary<string,string>>(StringComparer.Ordinal);var pt=new Dictionary<int,PawnSample[]>();
+   if(fxcData is not null)return;var root=document.RootElement;var fx=new Dictionary<string,FxcData>(StringComparer.Ordinal);var af=new Dictionary<string,(string,string)[]>(StringComparer.Ordinal);var foe=new Dictionary<string,Dictionary<string,string>>(StringComparer.Ordinal);var pt=new Dictionary<int,PawnSample[]>();var mv=new Dictionary<string,(double,double)>(StringComparer.Ordinal);
    if(Field(root,"fxc_spawns").ValueKind==JsonValueKind.Object)foreach(var f in root.GetProperty("fxc_spawns").EnumerateObject())
    {
     var spawners=Field(f.Value,"spawners").ValueKind==JsonValueKind.Array?f.Value.GetProperty("spawners").EnumerateArray().Select(s=>new FxcSpawner(Text(s,"component")??"",Text(s,"type")??"",Text(s,"ally"),Text(s,"enemy"),Text(s,"mesh"),Vec(Field(s,"location")),Rot(Field(s,"rotation")),Vec(Field(s,"scale"),1,1,1))).ToArray():[];
@@ -30,11 +30,12 @@ internal sealed partial class NativeVfx
    foreach(var a in root.GetProperty("actors").EnumerateObject())
    {
     if(Field(a.Value,"fxc").ValueKind==JsonValueKind.Object)af[a.Name]=a.Value.GetProperty("fxc").EnumerateObject().Where(x=>x.Value.ValueKind==JsonValueKind.String).Select(x=>(x.Name,x.Value.GetString()!)).ToArray();
+    if(Field(a.Value,"other_components").ValueKind==JsonValueKind.Array)foreach(var o in a.Value.GetProperty("other_components").EnumerateArray())if(Field(o,"movement") is {ValueKind:JsonValueKind.Object} m&&Num(m,"ProjectileSpeed",0)>0)mv[a.Name]=(Num(m,"ProjectileSpeed"),Num(m,"ProjectileGravityScale",double.NaN));
     if(Field(a.Value,"foe_variants").ValueKind==JsonValueKind.Object)foe[a.Name]=a.Value.GetProperty("foe_variants").EnumerateObject().Where(x=>x.Value.ValueKind==JsonValueKind.String).ToDictionary(x=>x.Name,x=>x.Value.GetString()!,StringComparer.Ordinal);
    }
    var tracks=Field(Field(root,"recorded_pawn_tracks"),"tracks");
    if(tracks.ValueKind==JsonValueKind.Object)foreach(var t in tracks.EnumerateObject())if(int.TryParse(t.Name,out var guid))pt[guid]=t.Value.EnumerateArray().Select(s=>new PawnSample((long)s[0].GetDouble(),new(s[1].GetDouble(),s[2].GetDouble(),s[3].GetDouble()),s[4].GetDouble())).OrderBy(s=>s.TimeMs).ToArray();
-   pawnTracks=pt;actorFxc=af;actorFoe=foe;fxcData=fx;
+   pawnTracks=pt;movement=mv;actorFxc=af;actorFoe=foe;fxcData=fx;
   }
  }
  internal FxcData? Fxc(string? path){LoadWorldFx();return path is not null&&fxcData!.TryGetValue(path,out var f)?f:null;}
@@ -42,6 +43,8 @@ internal sealed partial class NativeVfx
  // Enemy-coloured sibling of a component's template (bundle foe_variants; pairing inferred from the names).
  internal string? FoeVariant(string actorPath,string component){LoadWorldFx();return actorFoe!.TryGetValue(actorPath,out var m)&&m.TryGetValue(component,out var f)?f:null;}
  internal PawnSample[]? PawnTrack(int guid){LoadWorldFx();return pawnTracks!.TryGetValue(guid,out var t)?t:null;}
+ // The class's own projectile movement (bundle other_components[].movement: FiniteSpeedMovement ProjectileSpeed cm/s, ProjectileGravityScale).
+ internal (double Speed,double Gravity)? ProjectileMovement(string actorPath){LoadWorldFx();return movement!.TryGetValue(actorPath,out var m)?m:null;}
 
  // ---- audit context: set while an audited actor is placed (NativeVfxScene.World). SurfaceFor applies the audit translation rules only
  // there, with its own cache, so a material shared with another agent keeps its previous translation on that agent.
@@ -87,6 +90,9 @@ internal sealed partial class NativeVfx
   // Sage wall's Wall_Extras card: material "Occluder" (Opaque, Unlit, no inputs) writes depth for the wall's effects; drawn it was a
   // screen-filling white card (inferred from the name and the empty graph inputs).
   if(Field(m,"chain").ValueKind==JsonValueKind.Array&&m.GetProperty("chain").EnumerateArray().Any(c=>Text(c,"path")?.EndsWith("/Occluder",StringComparison.Ordinal)==true))return "occluder material (depth only)";
+  // Sage wall's forming skirt (ThornWallSkirtNew): the graph's only inputs are two greyscale V gradients and a dissolve noise with no
+  // readable colour or opacity role; drawn it was an opaque white disc around the wall base. Not drawn, by decision.
+  if(Field(m,"chain").ValueKind==JsonValueKind.Array&&m.GetProperty("chain").EnumerateArray().Any(c=>Text(c,"path")?.EndsWith("/ThornWallSkirtNew",StringComparison.Ordinal)==true))return "graph-only gradient/noise inputs with no readable colour role (ThornWallSkirtNew), not drawn by decision";
   return null;
  }
  // Vectors that are not a particle's tint: decal-only inputs, the enemy (FOE) colour, damaged-state, specular and backface colours.
@@ -103,6 +109,20 @@ internal sealed partial class NativeVfx
   return ReferenceEquals(t,NoTeam)?null:t;
  }
  internal bool HasTeamColor(string material)=>materials.TryGetValue(material,out var m)&&Field(Field(m,"vectors"),"TeamColor").ValueKind==JsonValueKind.Object;
+ // The material graph's dynamic parameter names in slot order (bundle dynamic_names from CachedExpressionData; null when not bundled).
+ internal string[]? DynamicNames(string? material)=>material is not null&&materials.TryGetValue(material,out var m)&&Field(m,"dynamic_names") is {ValueKind:JsonValueKind.Array} a?a.EnumerateArray().Select(x=>x.GetString()??"").ToArray():null;
+ // The dynamic parameter names an emitter feeds: its ParameterDynamic modules' ParamNames, a None slot taking the material graph's name.
+ readonly ConditionalWeakTable<Emitter,string[]> emitterDynamicNames=new();
+ internal string[] EmitterDynamicNames(Emitter e)=>emitterDynamicNames.GetValue(e,x=>
+ {
+  var names=new List<string>();var slots=DynamicNames(x.Material);
+  foreach(var m in x.Modules)if(ModuleKind(m)=="ParticleModuleParameterDynamic"&&Field(Props(m),"DynamicParams") is {ValueKind:JsonValueKind.Array} a){var i=0;foreach(var d in a.EnumerateArray()){var n=Text(d,"ParamName")??"None";names.Add(n=="None"&&slots is {Length:4}&&i<4?slots[i]:n);i++;}}
+  return [..names];
+ });
+ // A material-side flipbook whose layout lives in the unexported graph: the particle feeds a "Flipbook" phase (dynamic parameter) but the
+ // material names no Rows/Columns and the emitter no sub-images (Clove's decay burst SMO_Q_Impact_TFX, a 3 x 2 sheet, and its smoke shell).
+ // Drawn, the whole sheet showed on one plane; it is not drawn.
+ internal bool GraphFlipbook(Emitter e,Surface? s)=>s is {FlipColumns:0}&&Num(e.Required,"SubImages_Horizontal",1)*Num(e.Required,"SubImages_Vertical",1)<=1&&EmitterDynamicNames(e).Any(n=>n.Equals("Flipbook",StringComparison.OrdinalIgnoreCase));
 }
 
 internal static partial class NativeVfxScene
@@ -132,6 +152,31 @@ internal static partial class NativeVfxScene
  // A sprite whose colour is a flipbook sheet the material lays out itself (texture named *Flipbook*, no Rows/Columns parameters and no
  // Cascade sub-images): the layout is in the unexported graph, so drawing it would show the whole sheet (Gekko's reclaim-orb goo splash).
  static bool UnlaidFlipbook(NativeVfx.Particle p)=>p.Columns*p.Rows==1&&p.Surface is {FlipColumns:0} s&&s.TextureParameter.Contains("Flipbook",StringComparison.OrdinalIgnoreCase);
+ // A particle's dynamic parameter by name: the module's ParamName, else the material graph's name for the same slot (a module whose four
+ // ParamNames are None feeds the material's DynamicParameter slots by index, as the engine does; Sova's AOE_Sphere: Fresnel, FadeDist).
+ internal static double? AuditDynamic(NativeVfx vfx,NativeVfx.Particle p,params string[] names)
+ {
+  if(p.Dynamic is not { } d)return null;foreach(var n in names)if(p.Param(n) is { } v)return v;
+  if(d.Length!=4||vfx.DynamicNames(p.Surface?.Material) is not {Length:4} slots)return null;
+  for(var i=0;i<4;i++)if(d[i].Name=="None"&&names.Contains(slots[i],StringComparer.Ordinal))return d[i].Value;
+  return null;
+ }
+ // A sprite on a material-side flipbook (Rows and Columns/Column material scalars, no Cascade sub-images) whose particle carries an
+ // "Animation Phase" dynamic parameter (Miks' glyph sheet IRIS_Energy-05_FB on IRIS_MeshFlipbook_MAT, 4 x 4): the frame is phase x frames,
+ // row-major, as the AnimPhase rule of the evaluator. Without it the whole 16-glyph sheet was drawn on one quad. Inferred from the names.
+ static NativeVfx.Particle AuditFlipbook(NativeVfx vfx,NativeVfx.Particle p)
+ {
+  if(p.Emitter.Kind=="mesh"||p.Columns*p.Rows!=1||p.Surface is not {FlipColumns:>1,FlipRows:>0} s||AuditDynamic(vfx,p,"Animation Phase","AnimPhase") is not { } phase)return p;
+  var frames=s.FlipColumns*s.FlipRows;var fi=Math.Clamp((int)Math.Floor(Math.Clamp(phase,0,.9999)*frames),0,frames-1);return p with{Columns=s.FlipColumns,Rows=s.FlipRows,Frame=fi,Next=fi,FrameBlend=0};
+ }
+ // A translucent mesh-particle material whose graph names a dynamic parameter "Fresnel" (Sova's shock-dart AOE_Sphere: Fresnel 2 -> 10 over
+ // the particle's life, no other inputs) takes it as the exponent of a rim opacity (1 - |N.V|)^Fresnel. Drawn uniformly the 4 m sphere was
+ // a solid white shell. The wiring is inferred from the name; the names and values are native.
+ static NativeVfx.Surface AuditFresnel(NativeVfx vfx,NativeVfx.Surface s,NativeVfx.Particle p)
+ {
+  if(s.Opaque||s.RimMultiply>0||s.Material!=p.Surface?.Material||AuditDynamic(vfx,p,"Fresnel") is not { } f||f<=0)return s;
+  return s with{RimPower=f,RimMultiply=1};
+ }
 
  // ---- recorded impacts. Each projectile's impact, one-to-one in launch order. Candidates (same agent, compatible effect context) are the
  // world objects created during the flight (up to 500 ms after the projectile's end) and a projectile that takes over exactly when this one
@@ -201,6 +246,15 @@ internal static partial class NativeVfxScene
   return data.WorldObjects.Where(p=>p.Kind=="world_object"&&p.ActorGuid!=o.ActorGuid&&Agent(p.ClassPath)==agent&&p.StartMs<o.StartMs&&p.EndMsExclusive>=o.StartMs-100&&Math.Sqrt(Math.Pow(p.LocationCm.X-o.LocationCm.X,2)+Math.Pow(p.LocationCm.Y-o.LocationCm.Y,2))<=150).OrderByDescending(p=>p.StartMs).FirstOrDefault();
  }
 
+ // ---- a projectile with no recorded impact actor whose class flies straight (FiniteSpeedMovement with ProjectileGravityScale 0: Dizzy's
+ // plasma shots, 10000 cm/s): the recorded launch point along the recorded launch pitch/yaw at the native speed, for the recorded life
+ // (the channel close is taken as the hit; inferred - no hit point is recorded), then held there for the destruction effects.
+ internal static Func<double,Matrix3D>? StraightFlight(NativeVfx vfx,AbilityData.Object o)
+ {
+  if(!InAuditScope(o.ClassPath)||o.Kind!="projectile"||vfx.ActorFor(o.ClassPath) is not { } actor||vfx.ProjectileMovement(actor.Path) is not var (speed,gravity)||speed<=0||gravity!=0)return null;
+  var start=(Vector3D)Ue(o.LocationCm);var rotation=new Vector3D(o.PitchDeg,o.YawDeg,o.RollDeg);var p=o.PitchDeg*Math.PI/180;var y=o.YawDeg*Math.PI/180;var dir=new Vector3D(Math.Cos(p)*Math.Cos(y),Math.Cos(p)*Math.Sin(y),Math.Sin(p));var life=Math.Max(0,(o.EndMsExclusive-o.StartMs)/1000d);
+  return s=>Trs(start+dir*speed*Math.Clamp(s,0,life),rotation,new(1,1,1));
+ }
  // ---- recorded pawn root. An ability pawn (Gekko's Wingman, Thrash) follows its recorded movement samples (corrected parser export,
  // remote_character_movement: capsule centre and yaw), linearly interpolated, yaw by the shortest arc; null without a track.
  internal static Func<double,Matrix3D>? PawnPath(NativeVfx vfx,AbilityData.Object o)
@@ -241,7 +295,8 @@ internal static partial class NativeVfxScene
   var p=property.Replace(" ","",StringComparison.Ordinal).Replace("_","",StringComparison.Ordinal).ToLowerInvariant();
   // <component>.<property>: of the containers blueprint components name, only the projectile's play-until-trigger effect plays on the
   // actor itself (target handlers apply theirs to other players; footstep, melee-impact and use effects have no recorded moment)
-  if(p.Contains('.',StringComparison.Ordinal))return p.Contains("untiltrigger",StringComparison.Ordinal)?FxcWhen.Lifetime:FxcWhen.None;
+  // and a GrenadePlayEffectContainer's effect type (the projectile's detonation burst) plays where the projectile's recorded life ended
+  if(p.Contains('.',StringComparison.Ordinal))return p.Contains("untiltrigger",StringComparison.Ordinal)?FxcWhen.Lifetime:p.StartsWith("grenadeplayeffectcontainer.",StringComparison.Ordinal)?FxcWhen.End:FxcWhen.None;
   if(p.Contains("windup",StringComparison.Ordinal))return p.Contains("projectile",StringComparison.Ordinal)?FxcWhen.None:FxcWhen.Windup;
   if(p.Contains("destroyed",StringComparison.Ordinal)||p.Contains("timedout",StringComparison.Ordinal))return FxcWhen.End;
   if(p.Contains("loop",StringComparison.Ordinal)||p.Contains("active",StringComparison.Ordinal)||p.Contains("timer",StringComparison.Ordinal)||p.Contains("untiltrigger",StringComparison.Ordinal))return FxcWhen.Lifetime;

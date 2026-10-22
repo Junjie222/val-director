@@ -125,7 +125,7 @@ materials = {}
 def material(ref):
     pkg = pkg_of(ref.get('ObjectPath')) if isinstance(ref, dict) else ref
     if not pkg or pkg in materials: return pkg
-    chain = []; current = pkg; textures = {}; scalars = {}; vectors = {}; blend = shading = None; switches = {}; defaults_s = {}; defaults_v = {}; defaults_w = {}; defaults_t = {}
+    chain = []; current = pkg; textures = {}; scalars = {}; vectors = {}; blend = shading = None; switches = {}; defaults_s = {}; defaults_v = {}; defaults_w = {}; defaults_t = {}; dynamic_names = None
     for _ in range(8):
         m = main_export(current)
         if m is None: need(current, 'material'); chain.append({'path': current, 'missing': True}); break
@@ -161,6 +161,13 @@ def material(ref):
             for t in m.get('ReferencedTextures', []) or []:
                 tp = pkg_of((t or {}).get('ObjectPath'));
                 if tp: textures.setdefault('__referenced__' + tp.rsplit('/', 1)[1], tp)
+            # the graph's per-particle dynamic parameter names (CachedExpressionData.DynamicParameterNames, slot order): a Cascade
+            # ParameterDynamic module whose ParamName is None feeds them by index (e.g. Sova's AOE_Sphere: Fresnel, FadeDist)
+            ced = m.get('CachedExpressionData') or {}
+            if not ced.get('DynamicParameterNames') and norm(current) in matprops:
+                try: ced = load(matprops[norm(current)]).get('CachedExpressionData') or {}
+                except Exception: ced = {}
+            if isinstance(ced.get('DynamicParameterNames'), list) and ced['DynamicParameterNames']: dynamic_names = [str(x) for x in ced['DynamicParameterNames']]
             break
         parent = props.get('Parent')
         if not parent: break
@@ -176,6 +183,7 @@ def material(ref):
         else: need(tp, 'texture')
     materials[pkg] = {'chain': chain, 'blend': blend or 'EBlendMode::BLEND_Opaque', 'shading': shading or 'EMaterialShadingModel::MSM_DefaultLit',
                       'scalars': scalars, 'vectors': vectors, 'textures': files, 'switches': switches}
+    if dynamic_names: materials[pkg]['dynamic_names'] = dynamic_names
     return pkg
 
 # ---- particle systems
@@ -277,6 +285,9 @@ def actor(cls):
         entry = {'name': name, 'type': t, 'assets': assets}
         fx = {k: pkg_of(v['ObjectPath']) for k, v in props.items() if isinstance(v, dict) and isinstance(v.get('ObjectPath'), str) and (v.get('ObjectName') or '').startswith("BlueprintGeneratedClass'FXC_")}
         if fx: entry['fxc'] = fx
+        # projectile movement the class sets itself (FiniteSpeedMovement: ProjectileSpeed cm/s, ProjectileGravityScale), kept verbatim
+        mv = {k: props[k] for k in ('ProjectileSpeed', 'ProjectileGravityScale', 'InitialSpeed', 'MaxSpeed') if isinstance(props.get(k), (int, float)) and not isinstance(props.get(k), bool)}
+        if mv and 'Movement' in t: entry['movement'] = mv
         other.append(entry)
     defaults = next((load(f).get('Properties', {}) for n, f in ex.items() if n.startswith('Default__')), {})
     scalars = {k: v for k, v in defaults.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
