@@ -8,6 +8,8 @@ public partial class App : Application
  {
   base.OnStartup(e);
   PresentationBindings.Configure();
+  if(e.Args.Length==2&&e.Args[0]=="--verify-demo-discovery")
+  {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await DemoDiscoveryVerification.RunAsync(e.Args[1]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"demo-discovery-error.txt"),error.ToString());Shutdown(1);}return;}
   if(e.Args.Length>=4&&e.Args[0]=="--capture-map-views")
   {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await MultiReplayVerification.CaptureViewsAsync(e.Args[1],e.Args[2],long.Parse(e.Args[3],System.Globalization.CultureInfo.InvariantCulture),e.Args[4..]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"map-views-error.txt"),error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==2&&e.Args[0]=="--verify-multi-replay")

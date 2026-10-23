@@ -1128,13 +1128,14 @@ static class StudioLauncher
  // Facts shown on the loader's demo card, derived from the replay pack (recorded length, rounds, players, kills; first-person spans exist
  // only for the first replay's owned clip). Map names: Pearl = Pitt, Corrode = Rook (public names of the map codenames).
  internal static DemoInfo Bundled()=>Card(ReplayPacks.Pearl);
- internal static DemoInfo Card(ReplayPack pack)
+ internal static DemoInfo Card(ReplayPack pack)=>Card(pack,null);
+ internal static DemoInfo Card(ReplayPack pack,string? actualPath)
  {
-  var path=pack.ReplayPath;var exists=File.Exists(path);var size=exists?new FileInfo(path).Length:0;var c=pack.Counts;var map=ReplayPacks.MapFor(pack);
+  var path=actualPath??pack.ReplayPath;var exists=File.Exists(path);var size=exists?new FileInfo(path).Length:0;var c=pack.Counts;var map=ReplayPacks.MapFor(pack);
   var title=map?.Describe??$"{pack.MapName} ({pack.MapCodename}) · map not built yet";var minutes=pack.DurationMs/60000;var seconds=pack.DurationMs/1000%60;
   var spans=pack.BuiltIn?"175 s (16)":"none (no owned clip)";
-  string? reason=!exists?(pack.BuiltIn?"The bundled replay is missing.":"The replay copy in its data pack is missing."):map is null?$"The {pack.MapName} map ({pack.MapCodename}) is not built yet.":null;
-  return new DemoInfo(path,title,pack.BuiltIn?"Owned replay · build 13.08":$"{pack.Title} · build {BuildLabel(pack.Build)}",[("Length",$"{minutes}:{seconds:00}"),("Rounds",c.Rounds.ToString(System.Globalization.CultureInfo.InvariantCulture)),("Players",c.Players.ToString(System.Globalization.CultureInfo.InvariantCulture)),("Kills",c.Kills.ToString(System.Globalization.CultureInfo.InvariantCulture)),("First-person spans",spans),("File",$"{size/1048576d:0.0} MB")],reason is null,reason){DurationMs=pack.BuiltIn?0:pack.DurationMs};
+  string? reason=!exists?(actualPath is not null?"This replay file is missing.":pack.BuiltIn?"The bundled replay is missing.":"The replay copy in its data pack is missing."):map is null?$"The {pack.MapName} map ({pack.MapCodename}) is not built yet.":null;
+  return new DemoInfo(path,title,pack.BuiltIn?"Owned replay · build 13.08":$"{pack.Title} · build {BuildLabel(pack.Build)}",[("Length",$"{minutes}:{seconds:00}"),("Rounds",c.Rounds.ToString(System.Globalization.CultureInfo.InvariantCulture)),("Players",c.Players.ToString(System.Globalization.CultureInfo.InvariantCulture)),("Kills",c.Kills.ToString(System.Globalization.CultureInfo.InvariantCulture)),("First-person spans",spans),("File",$"{size/1048576d:0.0} MB")],reason is null,reason){DurationMs=pack.BuiltIn?0:pack.DurationMs,Sha256=pack.ReplaySha256};
  }
  static string BuildLabel(string build){var i=build.LastIndexOf("release-",StringComparison.Ordinal);return i>=0?build[(i+8)..]:build;}
  // A project opened directly (file argument) names its replay by SHA-256: the replay pack holding it, or null (the bundled replay).
@@ -1149,11 +1150,11 @@ static class StudioLauncher
  {
   try
   {
-   if(!File.Exists(path))return new(path,Path.GetFileName(path),"Missing file",[],false,"The file does not exist.");
+   if(!File.Exists(path))return new(path,Path.GetFileName(path),"Missing file",[],false,"The file does not exist."){InspectionPending=true};
    string sha;using(var s=File.OpenRead(path))sha=Convert.ToHexString(SHA256.HashData(s)).ToLowerInvariant();
-   return ReplayPacks.ForSha(sha) is { } pack?Card(pack) with{Path=path}:new(path,Path.GetFileName(path),"VALORANT replay",[("SHA-256",sha[..12]+"…")],false,"Not supported yet: this replay has no data pack (each replay needs its own match data, and its map needs a map pack).");
+   return ReplayPacks.ForSha(sha) is { } pack?Card(pack,path):new(path,Path.GetFileName(path),"VALORANT replay",[("SHA-256",sha[..12]+"…")],false,"Not supported yet: this replay has no data pack (each replay needs its own match data, and its map needs a map pack)."){Sha256=sha};
   }
-  catch(Exception error){return new(path,Path.GetFileName(path),"Unreadable",[],false,error.Message);}
+  catch(Exception error){return new(path,Path.GetFileName(path),"Unreadable",[],false,error.Message){InspectionPending=true};}
  }
 }
 // Normal launch: the start screen (own thread) -> open or create a project -> studio editor, with the loading screen kept above the

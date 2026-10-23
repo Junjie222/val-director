@@ -161,10 +161,24 @@ sealed class LoaderWindow : Window
  readonly Style plainText;
  readonly Style textBox;
  readonly Dictionary<string,FrameworkElement> named=new(StringComparer.Ordinal);
- readonly HashSet<string> browsed=new(StringComparer.OrdinalIgnoreCase);
+ readonly List<DemoInfo> manualDemos=[];
+ List<DemoInfo> bundledDemos=[];
+ IReadOnlyList<DemoInfo> actualDemos=[];
+ DemoDiscovery? discovery;
+ DemoInfo? selectionAnchor;
+ bool closed;
+ string discoveryStatus="Checking VALORANT's Demos folder…";
+ TextBlock? demoFolderStatus;
+ StackPanel? demoPickRows;
+ Pressable? newProjectCreate;
  readonly TextBlock maxGlyph;
  FrameworkElement? page;
  List<DemoInfo> demos=[];
+ internal string? DiscoveryFolderOverride {get;set;}
+ internal TimeSpan DiscoveryPollInterval {get;set;}=TimeSpan.FromSeconds(1);
+ internal DemoInfo? SelectedDemo=>selected;
+ internal string DemoStatusText=>DemoCount();
+ internal string? FieldText(string name)=>named.TryGetValue(name,out var value)&&value is TextBox box?box.Text:null;
  Func<string,DemoInfo>? inspect;
  DemoInfo? selected;
  LoaderProgress? progress;
@@ -195,6 +209,7 @@ sealed class LoaderWindow : Window
   grid.Children.Add(TitleBar());Grid.SetRow(host,1);grid.Children.Add(host);
   frame=new Border{Background=InkB,Child=grid,RenderTransform=frameShift};Content=frame;
   SourceInitialized+=(_,_)=>RoundCorners();StateChanged+=(_,_)=>OnState();DpiChanged+=(_,_)=>OnState();PreviewKeyDown+=OnKeys;
+  Closed+=(_,_)=>{closed=true;discovery?.Dispose();};
  }
  const string Xaml="""
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
@@ -356,9 +371,27 @@ sealed class LoaderWindow : Window
  static bool Same(string a,string b){try{return string.Equals(Path.GetFullPath(a),Path.GetFullPath(b),StringComparison.OrdinalIgnoreCase);}catch(Exception error)when(error is ArgumentException or NotSupportedException or PathTooLongException){return false;}}
  internal void SetDemos(List<DemoInfo> list,Func<string,DemoInfo> inspector,bool navigate)
  {
-  demos=list.Concat(demos.Where(d=>browsed.Contains(d.Path)&&!list.Any(x=>Same(x.Path,d.Path)))).ToList();inspect=inspector;
-  var keep=selected?.Path;selected=keep is null?null:demos.FirstOrDefault(d=>d.Supported&&Same(d.Path,keep));selected??=demos.FirstOrDefault(d=>d.Supported);
+  bundledDemos=list;var restart=discovery is null||inspect!=inspector;inspect=inspector;RefreshDemoList();
+  if(restart)
+  {
+   discovery?.Dispose();var worker=new DemoDiscovery(DiscoveryFolderOverride??DemoDiscovery.DefaultFolder,inspector,DiscoveryPollInterval);discovery=worker;
+   worker.Changed+=snapshot=>
+   {
+    if(Dispatcher.HasShutdownStarted)return;
+    _=Dispatcher.BeginInvoke(()=>{if(closed||discovery!=worker)return;actualDemos=snapshot.Demos;discoveryStatus=snapshot.Status;if(!busy)RefreshDemoList();});
+   };
+   worker.Start();
+  }
   if(navigate&&PageName!="error")GoHome();
+ }
+ void RefreshDemoList()
+ {
+  // Manually browsed files outside the watched directory persist; entries inside it follow the live folder snapshot.
+  var folder=DiscoveryFolderOverride??DemoDiscovery.DefaultFolder;
+  var manual=manualDemos.Where(d=>!Same(Path.GetDirectoryName(d.Path)??"",folder)||actualDemos.Any(a=>Same(a.Path,d.Path)));
+  demos=DemoDiscovery.Merge(actualDemos,manual,bundledDemos);selected=DemoDiscovery.Select(demos,selectionAnchor??selected);selectionAnchor??=selected;
+  if(PageName=="home")FillDemos(null,false);
+  else if(PageName=="new"){FillDemoRows();FillSummary();if(newProjectCreate is not null)newProjectCreate.IsEnabled=selected?.Supported==true;}
  }
  void GoHome(){if(busy)return;ticker?.Stop();Navigate(BuildHome(),"home",PageName is "" or "loading"?0:-1);}
  void Choose(LoaderChoice choice,string title,string? subtitle){Chosen?.Invoke(choice);ShowLoading(title,subtitle,LoaderLaunch.DefaultSteps,InitProfile.Seconds);}
@@ -386,12 +419,13 @@ sealed class LoaderWindow : Window
   content.Children.Add(Rise(Section("01","Recent projects",out recentCount),120,8));
   recentHost=new Border{MinHeight=168};content.Children.Add(recentHost);_=LoadRecentsAsync(recentHost,true);
   var demoHeader=Section("02","Demos",out demoCount);demoHeader.Margin=new(0,20,0,18);content.Children.Add(Rise(demoHeader,200,8));
+  demoFolderStatus=Txt(discoveryStatus,12,DimB,null,double.PositiveInfinity,true);demoFolderStatus.Margin=new(0,-8,0,14);demoFolderStatus.ToolTip=DiscoveryFolderOverride??DemoDiscovery.DefaultFolder;content.Children.Add(demoFolderStatus);
   demoList=new StackPanel();content.Children.Add(demoList);FillDemos(null);
   var scroll=new ScrollViewer{Content=content,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Background=ContentB,Focusable=false};
   Grid.SetColumn(scroll,2);root.Children.Add(scroll);
   return root;
  }
- string DemoCount(){var ready=demos.Count(d=>d.Supported);return demos.Count==0?"":$"{ready} ready"+(demos.Count>ready?$"  ·  {demos.Count-ready} not supported":"");}
+ string DemoCount(){var ready=demos.Count(d=>d.Supported);var pending=demos.Count(d=>d.InspectionPending);var unsupported=demos.Count-ready-pending;return demos.Count==0?"":$"{ready} ready"+(pending>0?$"  ·  {pending} checking":"")+(unsupported>0?$"  ·  {unsupported} not supported":"");}
  // The faint diagonal "cut" shapes behind the rail, Loading and Error pages.
  static FrameworkElement Slashes(HorizontalAlignment side,double opacity=1)
  {
@@ -511,7 +545,7 @@ sealed class LoaderWindow : Window
  Pressable DemoCard(DemoInfo demo,int index,string? badgeOverride=null)
  {
   var ok=demo.Supported&&badgeOverride is null;var isSelected=ok&&selected==demo;var bg=Live(Surface);var border=Live(isSelected?Accent:Line,isSelected?(byte)0x70:(byte)0xFF);
-  var card=new Pressable{Background=bg,BorderBrush=border,BorderThickness=new(1),CornerRadius=new(2),Margin=new(0,0,0,12),Cursor=ok?Cursors.Hand:Cursors.Arrow,Focusable=ok};
+  var card=new Pressable{Background=bg,BorderBrush=border,BorderThickness=new(1),CornerRadius=new(2),Margin=new(0,0,0,12),Cursor=ok?Cursors.Hand:Cursors.Arrow,Focusable=ok,ToolTip=demo.Path};
   var grid=new Grid{Margin=new(20,18,20,18)};grid.ColumnDefinitions.Add(new(){Width=GridLength.Auto});grid.ColumnDefinitions.Add(new());grid.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
   var icon=new Border{Width=56,Height=56,Background=RaisedB,BorderBrush=LineB,BorderThickness=new(1),CornerRadius=new(2),VerticalAlignment=VerticalAlignment.Top,Child=Glyph("\uE714",21,ok?TextB:DimB)};
   ((TextBlock)icon.Child).HorizontalAlignment=HorizontalAlignment.Center;grid.Children.Add(icon);
@@ -531,7 +565,7 @@ sealed class LoaderWindow : Window
   }
   grid.Children.Add(middle);
   var right=new StackPanel{HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Top};Grid.SetColumn(right,2);grid.Children.Add(right);
-  var badgeText=Label(badgeOverride??(ok?"Ready":"Not supported yet"),8.5,ok?AccentB:MutedB,0.24);
+  var badgeText=Label(badgeOverride??(demo.InspectionPending?"Checking":ok?"Ready":"Not supported yet"),8.5,ok?AccentB:MutedB,0.24);
   right.Children.Add(new Border{BorderBrush=ok?Solid(Accent,0x66):LineHiB,BorderThickness=new(1),CornerRadius=new(2),Padding=new(10,6,10,6),HorizontalAlignment=HorizontalAlignment.Right,Child=badgeText});
   if(ok){var go=Label("New project",10,TextB,0.22);var arrowShift=new TranslateTransform();var arrow=Glyph("\uE72A",10,TextB);arrow.Margin=new(8,0,0,0);arrow.RenderTransform=arrowShift;
    var row=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new(0,34,0,0),Opacity=0.7,Children={go,arrow}};right.Children.Add(row);
@@ -539,7 +573,7 @@ sealed class LoaderWindow : Window
    card.Child=new Grid{Children={grid,under,bar}};
    card.Restyle=s=>{Motion.Tint(bg,s.Hot?Rgb(Raised):Rgb(Surface),180);Motion.Tint(border,s.IsKeyboardFocused?Rgb(Accent):s.Hot?Rgb(0x343B45):isSelected?Rgb(Accent,0x70):Rgb(Line),180);Slide(under,s.Hot);
     Motion.Run(row,OpacityProperty,s.Hot?1:0.7,180);Motion.Run(arrowShift,TranslateTransform.XProperty,s.Hot?4:0,280,Motion.Soft);};
-   card.Click+=()=>{selected=demo;ShowNewProject(demo);};
+   card.Click+=()=>{selectionAnchor=selected=demo;ShowNewProject(demo);};
   }
   else{grid.Opacity=badgeOverride is null?0.92:0.8;card.Child=grid;}
   return Reg(card,"demo-"+index);
@@ -603,20 +637,21 @@ sealed class LoaderWindow : Window
   try{info=await Task.Run(()=>inspector(path));}
   catch(Exception error)when(error is not OutOfMemoryException){info=new DemoInfo(path,Path.GetFileName(path),"Could not read this file",[],false,error.Message);}
   finally{busy=false;}
-  browsed.Add(info.Path);demos.Insert(0,info);if(info.Supported)selected=info;
+  manualDemos.RemoveAll(d=>Same(d.Path,info.Path));manualDemos.Insert(0,info);if(info.Supported)selectionAnchor=selected=info;RefreshDemoList();
   if(demoList==list)FillDemos(info);
  }
- void FillDemos(DemoInfo? fresh)
+ void FillDemos(DemoInfo? fresh,bool animate=true)
  {
   if(demoList is null)return;demoList.Children.Clear();foreach(var key in named.Keys.Where(k=>k.StartsWith("demo-",StringComparison.Ordinal)).ToList())named.Remove(key);
-  for(var i=0;i<demos.Count;i++){var card=DemoCard(demos[i],i);demoList.Children.Add(fresh is null?Rise(card,300+i*60):demos[i]==fresh?Rise(card,0):card);}
-  if(demos.Count==0)demoList.Children.Add(Rise(Empty("\uE714","No demos yet","Use Browse demo to pick a .vrf replay from this PC."),300));
+  for(var i=0;i<demos.Count;i++){var card=DemoCard(demos[i],i);demoList.Children.Add(!animate?card:fresh is null?Rise(card,300+i*60):demos[i]==fresh?Rise(card,0):card);}
+  if(demos.Count==0)demoList.Children.Add(Empty("\uE714","No demos yet","Watching VALORANT's Demos folder. You can also use Browse demo to pick a .vrf file."));
+  if(demoFolderStatus is not null)demoFolderStatus.Text=discoveryStatus;
   if(demoCount is not null)demoCount.Text=DemoCount();if(createButton is not null)createButton.IsEnabled=demos.Any(d=>d.Supported);
  }
  // ---------- new project ----------
  void ShowNewProject(DemoInfo? demo)
  {
-  if(busy)return;selected=demo??selected??demos.FirstOrDefault(d=>d.Supported);if(selected is null)return;
+  if(busy)return;selected=demo??selected??demos.FirstOrDefault(d=>d.Supported);if(selected is null)return;selectionAnchor=selected;
   Navigate(BuildNewProject(),"new",1);Dispatcher.BeginInvoke(DispatcherPriority.Input,()=>{nameBox?.Focus();nameBox?.SelectAll();});
  }
  FrameworkElement BuildNewProject()
@@ -636,12 +671,10 @@ sealed class LoaderWindow : Window
   left.Children.Add(Rise(Field("Save in",folderRow,20),240,10));
   var hintRow=new DockPanel{Margin=new(1,12,0,0)};hintIcon=Glyph("\uE8E5",11,DimB);hintIcon.Margin=new(0,0,9,0);hintRow.Children.Add(hintIcon);hint=Txt("",12,DimB);hintRow.Children.Add(hint);
   left.Children.Add(Rise(hintRow,260,6));
-  var rows=new StackPanel();var supported=demos.Where(d=>d.Supported).ToList();
-  foreach(var demo in supported)rows.Children.Add(DemoRow(demo,rows));
-  if(demos.Count>supported.Count){var n=demos.Count-supported.Count;var note=Txt(n==1?"1 other demo is listed as not supported yet.":$"{n} other demos are listed as not supported yet.",12,DimB);note.Margin=new(1,4,0,0);rows.Children.Add(note);}
+  var rows=new StackPanel();demoPickRows=rows;FillDemoRows();
   left.Children.Add(Rise(Field("Demo",rows,24),290,10));
   var buttons=new StackPanel{Orientation=Orientation.Horizontal,Margin=new(0,30,0,0)};
-  var create=Primary("Create project","create","Enter");create.Width=264;create.Click+=Create;buttons.Children.Add(create);
+  var create=Primary("Create project","create","Enter");newProjectCreate=create;create.Width=264;create.Click+=Create;buttons.Children.Add(create);
   var cancel=Link("Cancel",null,"cancel");cancel.Margin=new(28,0,0,0);cancel.VerticalAlignment=VerticalAlignment.Center;cancel.Click+=GoHome;buttons.Children.Add(cancel);
   left.Children.Add(Rise(buttons,340,10));
   var scroll=new ScrollViewer{Content=left,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Focusable=false};root.Children.Add(scroll);
@@ -660,6 +693,12 @@ sealed class LoaderWindow : Window
   var stack=new StackPanel{Margin=new(0,top,0,0)};var l=Label(label,9,MutedB,0.24);l.HorizontalAlignment=HorizontalAlignment.Left;l.Margin=new(1,0,0,11);stack.Children.Add(l);stack.Children.Add(input);return stack;
  }
  readonly List<(DemoInfo Demo,Action<bool> Set)> demoRows=[];
+ void FillDemoRows()
+ {
+  if(demoPickRows is not { } rows)return;rows.Children.Clear();demoRows.Clear();foreach(var key in named.Keys.Where(k=>k.StartsWith("demo-row-",StringComparison.Ordinal)).ToArray())named.Remove(key);
+  foreach(var demo in demos.Where(d=>d.Supported))rows.Children.Add(DemoRow(demo,rows));
+  if(demos.Any(d=>!d.Supported)){var note=Txt("Other demos are listed on Home with their preparation status.",12,DimB);note.Margin=new(1,4,0,0);rows.Children.Add(note);}
+ }
  FrameworkElement DemoRow(DemoInfo demo,StackPanel rows)
  {
   if(rows.Children.Count==0)demoRows.Clear();
@@ -670,12 +709,12 @@ sealed class LoaderWindow : Window
   var row=new Pressable{Background=bg,BorderBrush=border,BorderThickness=new(1),CornerRadius=new(2),Margin=new(0,0,0,8),Child=grid};
   void Set(bool on){Motion.Tint(ring,on?Rgb(Accent):Rgb(LineHi),160);Motion.Tint(border,on?Rgb(Accent,0x80):row.Hot?Rgb(0x343B45):Rgb(Line),160);Motion.Tint(bg,on?Rgb(0x10151C):Rgb(Well),160);
    Motion.Run((ScaleTransform)dot.RenderTransform,ScaleTransform.ScaleXProperty,on?1:0,260,Motion.Pop);Motion.Run((ScaleTransform)dot.RenderTransform,ScaleTransform.ScaleYProperty,on?1:0,260,Motion.Pop);}
-  row.Restyle=p=>Set(selected==demo);row.Click+=()=>{selected=demo;foreach(var (d,set) in demoRows)set(d==demo);FillSummary();};
+  row.Restyle=p=>Set(selected==demo);row.Click+=()=>{selectionAnchor=selected=demo;foreach(var (d,set) in demoRows)set(d==demo);FillSummary();};
   demoRows.Add((demo,Set));Set(selected==demo);return Reg(row,"demo-row-"+(demoRows.Count-1));
  }
  void FillSummary()
  {
-  if(summary is null||selected is null)return;summary.Children.Clear();
+  if(summary is null)return;summary.Children.Clear();if(selected is null){summary.Children.Add(Txt("The selected replay is no longer available. Choose another ready demo.",14,MutedB,null,double.PositiveInfinity,true));return;}
   var l=Label("Demo",9,DimB,0.26);l.HorizontalAlignment=HorizontalAlignment.Left;summary.Children.Add(l);
   var t=Txt(selected.Title,19,TextB,FontWeights.SemiBold);t.Margin=new(0,14,0,0);summary.Children.Add(t);
   var s=Txt(selected.Subtitle,13,MutedB,null,double.PositiveInfinity,true);s.Margin=new(0,4,0,0);summary.Children.Add(s);
