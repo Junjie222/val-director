@@ -419,7 +419,7 @@ sealed class LoaderWindow : Window
   content.Children.Add(Rise(Section("01","Recent projects",out recentCount),120,8));
   recentHost=new Border{MinHeight=168};content.Children.Add(recentHost);_=LoadRecentsAsync(recentHost,true);
   var demoHeader=Section("02","Demos",out demoCount);demoHeader.Margin=new(0,20,0,18);content.Children.Add(Rise(demoHeader,200,8));
-  demoFolderStatus=Txt(discoveryStatus,12,DimB,null,double.PositiveInfinity,true);demoFolderStatus.Margin=new(0,-8,0,14);demoFolderStatus.ToolTip=DiscoveryFolderOverride??DemoDiscovery.DefaultFolder;content.Children.Add(demoFolderStatus);
+  demoFolderStatus=Txt(discoveryStatus,12,DimB,null,double.PositiveInfinity,true);demoFolderStatus.Margin=new(0,-8,0,14);content.Children.Add(demoFolderStatus);
   demoList=new StackPanel();content.Children.Add(demoList);FillDemos(null);
   var scroll=new ScrollViewer{Content=content,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Background=ContentB,Focusable=false};
   Grid.SetColumn(scroll,2);root.Children.Add(scroll);
@@ -545,7 +545,7 @@ sealed class LoaderWindow : Window
  Pressable DemoCard(DemoInfo demo,int index,string? badgeOverride=null)
  {
   var ok=demo.Supported&&badgeOverride is null;var isSelected=ok&&selected==demo;var bg=Live(Surface);var border=Live(isSelected?Accent:Line,isSelected?(byte)0x70:(byte)0xFF);
-  var card=new Pressable{Background=bg,BorderBrush=border,BorderThickness=new(1),CornerRadius=new(2),Margin=new(0,0,0,12),Cursor=ok?Cursors.Hand:Cursors.Arrow,Focusable=ok,ToolTip=demo.Path};
+  var card=new Pressable{Background=bg,BorderBrush=border,BorderThickness=new(1),CornerRadius=new(2),Margin=new(0,0,0,12),Cursor=ok?Cursors.Hand:Cursors.Arrow,Focusable=ok};
   var grid=new Grid{Margin=new(20,18,20,18)};grid.ColumnDefinitions.Add(new(){Width=GridLength.Auto});grid.ColumnDefinitions.Add(new());grid.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
   var icon=new Border{Width=56,Height=56,Background=RaisedB,BorderBrush=LineB,BorderThickness=new(1),CornerRadius=new(2),VerticalAlignment=VerticalAlignment.Top,Child=Glyph("\uE714",21,ok?TextB:DimB)};
   ((TextBlock)icon.Child).HorizontalAlignment=HorizontalAlignment.Center;grid.Children.Add(icon);
