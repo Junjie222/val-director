@@ -1,0 +1,95 @@
+using System.IO;
+namespace ValorantMvm;
+
+// Wires independently hash-checked observed data to the POV sampler. Recorded equipment
+// and realm transitions select source-authored clips; montage phase remains reconstructed.
+internal static class PresentationBindings
+{
+ internal const string ProjectionEvidence="Recorded source/target world and 1P FOV, zoom level and native transition duration; linear transition curve reconstructed because the native curve is unavailable; authored lens scaled by tangent ratio from native 103 degrees.";
+ internal sealed record Projection(double? NativeWorldFov,double? FirstPersonFov,double? AdsFraction);
+ static bool configured;
+ internal const string CosmeticManifestSha256="22fef15d844a1730de916fd4f0267169e964672c6c949044ce1dcf3999b63713";
+ // Replay switch (ReplayPacks.Activate): drop every replay-bound selector so Configure binds the new replay's recorded data.
+ // MaterialFactory/MaterialObserver are content-level and stay.
+ internal static void Reset()
+ {
+  GeneralPovWeapon.AbilitySelector=null;GeneralPovWeapon.CosmeticKeySelector=null;GeneralPovWeapon.CosmeticIdentitySelector=null;GeneralPovWeapon.RecordedReloadStartSelector=null;GeneralPovWeapon.RecordedReloadSelector=null;
+  GeneralPovWeapon.WeaponStateSelector=null;GeneralPovWeapon.ViewmodelFovSelector=null;GeneralPovWeapon.AdsSelector=null;GeneralPovWeapon.WorldFovSelector=null;configured=false;
+ }
+ internal static void Configure()
+ {
+  if(configured)return;
+  GeneralPovWeapon.MaterialFactory=NativeCosmeticMaterials.Create;
+  GeneralPovWeapon.MaterialObserver=NativeCosmeticMaterials.Observe;
+  if(AbilityData.Available)GeneralPovWeapon.AbilitySelector=SelectAbility;
+  if(CosmeticData.Available)
+  {
+   var cosmetics=CosmeticData.LoadBundled();
+   GeneralPovWeapon.CosmeticKeySelector=frame=>Player(frame) is var p&&p>=0&&cosmetics.At(p,frame.TimeMs) is {HasResolvedAppearance:true} c?c.AssetTuple!.Key:null;
+   GeneralPovWeapon.CosmeticIdentitySelector=frame=>Player(frame) is var p&&p>=0?cosmetics.At(p,frame.TimeMs)?.IdentityKey:null;
+   if(File.Exists(Path.Combine(CosmeticData.DataDirectory,"cosmetic-manifest.json")))GeneralPovWeapon.ConfigureCosmetics(CosmeticData.DataDirectory,CosmeticManifestSha256);
+  }
+  if(RecordedWeaponState.Available)
+  {
+   var states=RecordedWeaponState.LoadBundled();
+   RecordedWeaponState.Sample? At(ReplayFrame frame){var p=Player(frame);return p>=0?states.At(p,frame.TimeMs):null;}
+   GeneralPovWeapon.RecordedReloadStartSelector=frame=>At(frame)?.Reload?.StartMs;
+   GeneralPovWeapon.RecordedReloadSelector=frame=>At(frame)?.Reload is { } r?new("reload",r.StartMs,r.EndMsExclusive,r.Source+"; exact recorded end/cancel bound; native montage phase remains reconstructed"):null;
+   GeneralPovWeapon.WeaponStateSelector=frame=>At(frame)?.MainState is {Name:{ } name} s?new(name,s.StartMs,s.EndMsExclusive,"Recorded native owning-weapon state edge; world clock and montage phase remain separate"):null;
+   GeneralPovWeapon.ViewmodelFovSelector=frame=>At(frame)?.Projection is { } z?ProjectionAt(z,frame.TimeMs).FirstPersonFov:null;
+   GeneralPovWeapon.AdsSelector=frame=>At(frame)?.Projection is { } z?ProjectionAt(z,frame.TimeMs).AdsFraction:null;
+   GeneralPovWeapon.WorldFovSelector=frame=>At(frame)?.Projection is { } z&&ProjectionAt(z,frame.TimeMs).NativeWorldFov is { } native?MapLens((frame.RecordedPovCamera??frame.Camera).Fov,native):null;
+  }
+  configured=true;
+ }
+ internal static double MapLens(double authoredFov,double nativeFov)
+ {
+  if(!double.IsFinite(authoredFov)||!double.IsFinite(nativeFov)||authoredFov<=0||authoredFov>=180||nativeFov<=0||nativeFov>=180)throw new InvalidDataException("Native zoom lens is outside its projection bounds.");
+  return Math.Clamp(360/Math.PI*Math.Atan(Math.Tan(authoredFov*Math.PI/360)*Math.Tan(nativeFov*Math.PI/360)/Math.Tan(103*Math.PI/360)),1,175);
+ }
+ internal static Projection ProjectionAt(RecordedWeaponState.Zoom zoom,long timeMs)
+ {
+  var duration=zoom.DurationSeconds;var alpha=zoom.TransitionStateRaw is 1 or 2?1d:duration is >0?Math.Clamp((timeMs-zoom.TransitionStartMs)/(duration.Value*1000),0,1):0;
+  double? Blend(double? source,double? target,double? endpoint)
+  {if(source is { } a&&target is { } b)return a==b?b:a+(b-a)*alpha;return endpoint;}
+  var world=Blend(zoom.SourceFov,zoom.TargetFov,zoom.WorldFov);var fp=Blend(zoom.SourceFov1P,zoom.TargetFov1P,zoom.FirstPersonFov);
+  // Native observed zoom -1 is unzoomed; 0 is the first ADS level, not hip fire.
+  double? ads=null;
+  if(zoom.SourceZoomLevel is { } sourceLevel&&zoom.TargetZoomLevel is { } targetLevel)
+  {var source=sourceLevel>=0?1d:0;var target=targetLevel>=0?1d:0;ads=source+(target-source)*alpha;}
+  return new(world,fp,ads);
+ }
+ internal static int Player(ReplayFrame frame)
+ {
+  var match=MatchData.LoadBundled();return frame.PovCharacterGuid>0?match.IndexOfGuid(frame.PovCharacterGuid):frame.Player>=0?frame.Player:match.RecordingPlayer;
+ }
+ internal static string EquipmentLabel(ReplayFrame frame)
+ {
+  var label=frame.Equipment;var key=GeneralPovWeapon.CosmeticKeySelector?.Invoke(frame);
+  return key is not null&&PovRigAnimation.Available&&PovRigAnimation.LoadBundled().HasCosmetic(key)?label.Replace(" (cosmetic unverified)","",StringComparison.Ordinal):label;
+ }
+ // Iso (codename Sequoia) is identified by the recorded roster, not by the first replay's pawn #1204 (the same player there).
+ static bool IsIso(int characterGuid){var match=MatchData.LoadBundled();var i=match.IndexOfGuid(characterGuid);return i>=0&&match.Players[i].AgentCodename=="Sequoia";}
+ internal static PovRigAnimation.AbilityRequest? SelectAbility(ReplayFrame frame)
+ {
+  if(frame.Pov==PovKind.None||!AbilityData.Available)return null;var player=Player(frame);if(player<0)return null;var data=AbilityData.LoadBundled();var equipment=data.EquippedAt(player,frame.TimeMs);if(equipment is null)return null;
+  // Native ability viewmodels (Sova's bow, Reyna's hands) bound to recorded owner FXC edges; MVM_ABILITY_POV_OFF=1 restores the previous presentation.
+  if(AbilityViewmodels.Select(frame,player,equipment) is { } viewmodel)return viewmodel;
+  const string basis="native_source_clip; recorded_equipment/actor/realm_anchors; animation_selection_and_phase_reconstructed";
+  if(IsIso(equipment.CharacterGuid)&&equipment.ClassName=="Ability_X_Sequoia_ArenaLineCapture")
+  {
+   var cast=data.WorldObjects.FirstOrDefault(x=>x.ClassPath.EndsWith("/GameObject_Sequoia_X_LineCapture",StringComparison.Ordinal)&&x.StartMs>=equipment.StartMs&&x.StartMs<equipment.EndMsExclusive);
+   return cast is not null&&frame.TimeMs>=cast.StartMs?new("Iso_X","cast",cast.StartMs,false,basis):new("Iso_X","equip",equipment.StartMs,false,basis);
+  }
+  if(equipment.ClassName=="Equippable_Sequoia_X_ArenaTeleport")
+  {
+   var realm=data.RealmIntervals.FirstOrDefault(x=>x.Player==player&&x.StartMs>=equipment.StartMs&&x.StartMs<equipment.EndMsExclusive);
+   // The equippable's native base slot is explicitly Arena_noHands. Its pre/post
+   // teleport FXCs overlay ConfirmHit/HitReact and Ready only on entry. Do not
+   // manufacture a visible ready pose during an unbound exit overlay.
+   if(realm is null)return null;var iso=IsIso(equipment.CharacterGuid);var library=iso?"Iso_X":"Realm_Victim";
+   return frame.TimeMs<realm.StartMs?new(library,iso?"confirm_hit":"hit_react",equipment.StartMs,false,basis):new(library,"ready",realm.StartMs,false,basis);
+  }
+  return null;
+ }
+}

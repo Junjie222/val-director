@@ -1,0 +1,59 @@
+using System.Text.Json;
+
+namespace ValorantMvm;
+
+enum ReplayPreparationState { WaitingForFile, Queued, Preparing, WaitingForResources, Ready, NeedsMapAssets, NeedsAgentAssets, UnsupportedVersion, Failed, Cancelled }
+sealed record ReplayPreparationItem(string SourcePath, string? Sha256, ReplayPreparationState State, string Stage, string Message, string? ManifestPath = null, IReadOnlyList<string>? UnavailableLayers = null, IReadOnlyList<string>? LogPaths = null, string? DetailsDirectory = null, bool MatchPrepared = false);
+sealed record ReplayPreparationSnapshot(IReadOnlyList<ReplayPreparationItem> Items, string Status);
+sealed record ReplayPreparationResources(bool CanRun, string Reason = "");
+sealed record ReplayPreparationMap(string Codename, string ManifestPath, string ManifestSha256, bool Placeholder = false, string? NativePackage = null, IReadOnlyList<string>? ReplayBuilds = null, string? CompatibilityBasis = null);
+sealed record ReplayPreparationAgent(string ManifestPath, string ManifestSha256, IReadOnlyList<string> Codes);
+sealed record ReplayPreparationInventory(IReadOnlyList<ReplayPreparationMap> Maps, IReadOnlyList<ReplayPreparationAgent> Agents);
+sealed class ReplayPreparationOptions
+{
+ internal required string AppRoot { get; init; }
+ internal required string SourceFolder { get; init; }
+ internal required string CacheRoot { get; init; }
+ internal required string BundleManifestPath { get; init; }
+ internal string? InstalledPythonPath { get; init; }
+ internal TimeSpan PollInterval { get; init; } = TimeSpan.FromSeconds(1);
+ internal TimeSpan StableFor { get; init; } = TimeSpan.FromSeconds(2);
+ internal TimeSpan JobTimeout { get; init; } = TimeSpan.FromMinutes(10);
+ internal Func<ReplayPreparationInventory> InventoryProvider { get; init; } = () => new([], []);
+ internal Func<ReplayPreparationResources> ResourceGate { get; init; } = () => new(true);
+ // Host may recognize an already validated installed exact-SHA pack and avoid replacing richer manual layers.
+ internal Func<string, bool> IsInstalledReplaySha { get; init; } = _ => false;
+ internal Func<string, Task> ValidatePublishedPackAsync { get; init; } = _ => Task.CompletedTask;
+ internal Func<DateTime> UtcNow { get; init; } = () => DateTime.UtcNow;
+}
+sealed record ReplayPreparationRequest(string Schema, string SourceFile, string SourceSha256, long SourceBytes, long SourceModifiedUtcTicks,
+ string ToolVersion, string AttemptRoot, string PublishRoot, string AppRoot, ReplayPreparationInventory Inventory);
+sealed record ReplayPreparationWorkerResult
+{
+ public string Schema { get; init; } = "mvm-replay-preparation-result-1";
+ public string Status { get; init; } = "failed";
+ public string SourceSha256 { get; init; } = "";
+ public long SourceBytes { get; init; }
+ public string ToolVersion { get; init; } = "";
+ public bool ParserCompleted { get; init; }
+ public int? ParserDiagnostics { get; init; }
+ public string? PublishedManifestPath { get; init; }
+ public string? PublishedManifestSha256 { get; init; }
+ public string? MapCodename { get; init; }
+ public bool MatchPrepared { get; init; }
+ public bool PreparedMatchReused { get; init; }
+ public string? PreparedManifestPath { get; init; }
+ public string? PreparedManifestSha256 { get; init; }
+ public string Stage { get; init; } = "";
+ public string Message { get; init; } = "";
+ public JsonElement UnavailableLayers { get; init; } = JsonSerializer.SerializeToElement(new Dictionary<string, string>());
+ public string[] LogPaths { get; init; } = [];
+}
+interface IReplayPreparationWorker
+{
+ Task<ReplayPreparationWorkerResult> RunAsync(ReplayPreparationRequest request, Action<string, string> status, CancellationToken cancellationToken);
+}
+static class ReplayPreparationJson
+{
+ internal static readonly JsonSerializerOptions Options = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower, PropertyNameCaseInsensitive = false, WriteIndented = true };
+}

@@ -1,0 +1,292 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+
+namespace ValorantMvm;
+
+// Compatibility is an explicit receipt for the currently recovered assets, not a codename-to-future-build guess.
+// The worker rechecks manifest and asset pins before Ready. This provider only reads/hashes manifests, once per stamp
+// generation, so the application's one-second scan never repeatedly hashes scenes, textures or animation libraries.
+static class AutomaticReplayInventory
+{
+ const string CurrentBuild = "++Ares-Core+release-13.08";
+ const string BodyManifestSha256 = "3fdb85cd1acd7cd94a27e527bb29c84c96b18cbe9a0450b8942a426fbef5c731";
+ const string PovManifestSha256 = "dde17da3356e298ed4c117fc815a497b9a33ae5e9b0dc8daf4f8c43c3e9012bc";
+ const string PittReceiptName = ".automatic-replay-pitt-map.json";
+ static readonly object gate = new();
+ sealed record Cached(string Generation, IReadOnlyList<string> Dependencies, ReplayPreparationInventory Inventory);
+ sealed record KnownMap(string Code, string Package, string ManifestSha256, string SceneSha256, string Evidence);
+ static readonly Dictionary<string, Cached> cache = new(StringComparer.OrdinalIgnoreCase);
+ static readonly KnownMap[] knownMaps =
+ [
+  new("Triad", "/Game/Maps/Triad/Triad", "6deb56dc4e0bb13bda7d396787ade2700455d39ea438ba22a78946ee7e01a5f0",
+   "3a5a2ec910ea67b40756e20693e4899868bfc3abd9352d68d6b29db33926fbb8",
+   "Header-only observation 2026-10-25: replay bd16ef1952fa90771513dca590873197b05d03986731677dff6a3b31ca480946; " +
+   "source .local/new-replay-20261023/map-header.json SHA-256 ca634856152c15e53463ef6c9ed3b62999f20100da47c0b1ccf9be40d76d7b2e; " +
+   "scene evidence .local/haven-setup-20261023/map/scene/scene-manifest.json SHA-256 8b2bc78ba8147cffce5a6d150a18122fd947f25bafcfa09770978389ea8ce470."),
+  new("Rook", "/Game/Maps/Rook/Rook", "ed91bbedfa346d4a1e8cba0fa9fe750318b10b469d11cbfee9623c4801005795",
+   "a84bef58e834b4caf206e45bfe352263ff5239b43168cef5725ebc0def78c690",
+   "Header-only observation 2026-10-25: replay 3ec1e1367e1ebc4678d44b42a2b132f0e18ef7566a9e71cb71eecec228fa19df; " +
+   "source packs/map-rook-pass/packs/replays/c3c0d9b3/replay-manifest.json SHA-256 d225e4954f099e86b7e09fdc2c9a3a582d5e64339a58eaf59803345535b60139.")
+ ];
+
+ internal static ReplayPreparationInventory Create(string appRoot)
+ {
+  appRoot = Path.GetFullPath(appRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+  ReplayPreparationPaths.NoReparse(appRoot);
+  if (!Directory.Exists(appRoot)) throw new DirectoryNotFoundException("Replay preparation application root is missing.");
+  lock (gate)
+  {
+   var files = Manifests(appRoot);
+   cache.TryGetValue(appRoot, out var previous);
+   var generation = Generation(files, previous?.Dependencies ?? []);
+   if (previous is not null && previous.Generation == generation) return previous.Inventory;
+   var maps = new List<ReplayPreparationMap>();
+   var agents = new List<ReplayPreparationAgent>();
+   var dependencies = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+   AddPitt(appRoot, maps, dependencies);
+   foreach (var path in files)
+   {
+    try
+    {
+     var (manifest, pin) = ReadManifest(path);
+     using (manifest)
+     {
+      var value = manifest.RootElement;
+      var schema = Text(value, "schema");
+      if (schema == "mvm-map-pack-1")
+      {
+       if (value.TryGetProperty("placeholder", out var placeholder) && placeholder.GetBoolean()) continue;
+       if (value.TryGetProperty("native_compatibility", out _))
+       {
+        var registered = RegisteredMap(value, path, pin, dependencies);
+        if (registered is not null) maps.Add(registered);
+        continue;
+       }
+       var known = knownMaps.FirstOrDefault(m => m.Code == Text(value, "codename") && m.ManifestSha256 == pin);
+       if (known is null) continue;
+       if (!value.TryGetProperty("scene", out var scene) || Text(scene, "sha256") != known.SceneSha256 || !MapFilesExist(value, Path.GetDirectoryName(path)!, dependencies)) continue;
+       maps.Add(new(known.Code, path, pin, false, known.Package, [CurrentBuild],
+        known.Evidence + " Exact recovered map-manifest and scene pins only; no compatibility beyond " + CurrentBuild + " or native visual parity is claimed."));
+      }
+      else if (schema is "mvm-player-assets-1" or "mvm-pov-rigs-1" or "mvm-agent-pack-1")
+      {
+       if (schema == "mvm-player-assets-1" && (path != Path.Combine(appRoot, "source-players", "players-manifest.json") || pin != BodyManifestSha256)) continue;
+       if (schema == "mvm-pov-rigs-1" && (path != Path.Combine(appRoot, "source-pov", "pov-manifest.json") || pin != PovManifestSha256)) continue;
+       // Keep body and POV manifests separate. The worker requires both kinds for each observed roster code.
+       var codes = Codes(value, schema, Path.GetDirectoryName(path)!, dependencies).Order(StringComparer.Ordinal).ToArray();
+       if (codes.Length > 0) agents.Add(new(path, pin, codes));
+      }
+     }
+    }
+    catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidDataException or InvalidOperationException or KeyNotFoundException)
+    {
+     // A missing/changed/malformed manifest contributes no advertised assets; the worker reports the missing requirement.
+    }
+   }
+   var inventory = new ReplayPreparationInventory(maps.ToArray(), agents.ToArray());
+   // AddPitt may have created/replaced its receipt; cache the final stamps rather than the pre-write generation.
+   var dependencyList = dependencies.Order(StringComparer.OrdinalIgnoreCase).ToArray();
+   cache[appRoot] = new(Generation(Manifests(appRoot), dependencyList), dependencyList, inventory);
+   return inventory;
+  }
+ }
+
+ static string Generation(IEnumerable<string> manifests, IEnumerable<string> dependencies) =>
+  string.Join("\n", manifests.Concat(dependencies).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).Select(Stamp));
+
+ static string[] Manifests(string appRoot)
+ {
+  var files = new List<string>
+  {
+   Path.Combine(appRoot, "source-players", "players-manifest.json"),
+   Path.Combine(appRoot, "source-pov", "pov-manifest.json"),
+   Path.Combine(appRoot, PittReceiptName)
+  };
+  var packs = Path.Combine(appRoot, "packs");
+  if (Directory.Exists(packs))
+  {
+   var options = new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 6, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.System | FileAttributes.ReparsePoint };
+   foreach (var name in new[] { "map-manifest.json", "agents-manifest.json" })
+    files.AddRange(Directory.EnumerateFiles(packs, name, options));
+  }
+  return files.Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+ }
+
+ static string Stamp(string path)
+ {
+  try
+  {
+   ReplayPreparationPaths.NoReparse(path);
+   var file = new FileInfo(path);
+   return path + "|" + (file.Exists ? $"{file.Length}|{file.LastWriteTimeUtc.Ticks}|{file.CreationTimeUtc.Ticks}" : "missing");
+  }
+  catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return path + "|unavailable"; }
+ }
+
+ static (JsonDocument Manifest, string Sha256) ReadManifest(string path, int maxBytes = 16 * 1024 * 1024)
+ {
+  ReplayPreparationPaths.NoReparse(path);
+  using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+  if (stream.Length < 2 || stream.Length > maxBytes) throw new InvalidDataException("Asset inventory manifest exceeds its byte limit.");
+  using var bytes = new MemoryStream((int)stream.Length); stream.CopyTo(bytes);
+  var data = bytes.ToArray();
+  return (JsonDocument.Parse(data, new() { MaxDepth = 48 }), Hash(data));
+ }
+
+ static string Text(JsonElement value, string key) => value.ValueKind == JsonValueKind.Object && value.TryGetProperty(key, out var item) && item.ValueKind == JsonValueKind.String ? item.GetString() ?? "" : "";
+ static IEnumerable<string> Codes(JsonElement manifest, string schema, string root, ISet<string> dependencies)
+ {
+  HashSet<string> Complete(string key, bool body)
+  {
+   var codes = new HashSet<string>(StringComparer.Ordinal);
+   if (!manifest.TryGetProperty(key, out var entries) || entries.ValueKind != JsonValueKind.Array) return codes;
+   foreach (var entry in entries.EnumerateArray())
+   {
+    var code = Text(entry, "code");
+    if (code.Length is not (> 0 and <= 64) || !code.All(c => char.IsAsciiLetterOrDigit(c) || c == '_')) continue;
+    bool Object(string name) => entry.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Object;
+    if (!Object("rig") || body && (!Object("appearance") || !Object("skeleton"))) continue;
+    if (!body && (!entry.TryGetProperty("materials", out var materials) || materials.ValueKind != JsonValueKind.Array || materials.GetArrayLength() == 0)) continue;
+    if (ReferencedFilesExist(entry, root, dependencies)) codes.Add(code);
+   }
+   return codes;
+  }
+  if (schema == "mvm-player-assets-1") return Complete("agents", true);
+  if (schema == "mvm-pov-rigs-1") return Complete("agents", false);
+  var bodies = Complete("players", true); bodies.IntersectWith(Complete("pov", false)); return bodies;
+ }
+
+ static bool ReferencedFilesExist(JsonElement value, string root, ISet<string> dependencies)
+ {
+  if (value.ValueKind == JsonValueKind.Object)
+  {
+   if (value.TryGetProperty("file", out var file) && value.TryGetProperty("sha256", out var pin))
+   {
+    if (file.ValueKind != JsonValueKind.String || !ReplayPreparationPaths.IsSha(pin.GetString())) return false;
+    var relative = file.GetString()!;
+    if (Path.IsPathRooted(relative)) return false;
+    var path = ReplayPreparationPaths.Inside(root, relative); dependencies.Add(path);
+    return File.Exists(path);
+   }
+   foreach (var property in value.EnumerateObject())
+    if (property.Name is not ("source" or "tools" or "layer_sources") && !ReferencedFilesExist(property.Value, root, dependencies)) return false;
+  }
+  else if (value.ValueKind == JsonValueKind.Array)
+   foreach (var child in value.EnumerateArray()) if (!ReferencedFilesExist(child, root, dependencies)) return false;
+  return true;
+ }
+
+ static bool MapFilesExist(JsonElement manifest, string root, ISet<string> dependencies)
+ {
+  // Match DataPacks.ReadMap: provenance such as layer_sources and derived_layers is not runtime content.
+  return manifest.TryGetProperty("scene", out var scene) && ReferencedFilesExist(scene, root, dependencies) &&
+   (!manifest.TryGetProperty("layers", out var layers) || ReferencedFilesExist(layers, root, dependencies));
+ }
+
+ static ReplayPreparationMap? RegisteredMap(JsonElement manifest, string path, string manifestPin, ISet<string> dependencies)
+ {
+  var code = Text(manifest, "codename");
+  if (code.Length is not (> 0 and <= 64) || !code.All(c => char.IsAsciiLetterOrDigit(c) || c == '_')) return null;
+  var claim = manifest.GetProperty("native_compatibility");
+  if (claim.ValueKind != JsonValueKind.Object) return null;
+  var package = Text(claim, "native_package");
+  if (package != "/Game/Maps/" + code + "/" + code || !Builds(claim, out var builds)) return null;
+  var basis = Text(claim, "basis");
+  if (string.IsNullOrWhiteSpace(basis) || basis.Length > 4096) return null;
+  if (!claim.TryGetProperty("evidence", out var evidence) || !Reference(evidence)) return null;
+  var relative = Text(evidence, "file");
+  if (Path.IsPathRooted(relative)) return null;
+  var root = Path.GetDirectoryName(path)!;
+  var evidencePath = ReplayPreparationPaths.Inside(root, relative);
+  // Track invalid and missing proofs too: replacing/restoring them must invalidate the cached inventory.
+  dependencies.Add(evidencePath);
+  if (!File.Exists(evidencePath)) return null;
+  var (document, evidencePin) = ReadManifest(evidencePath, 1024 * 1024);
+  using (document)
+  {
+   var proof = document.RootElement;
+   if (evidencePin != Text(evidence, "sha256") || Text(proof, "schema") != "mvm-map-compatibility-evidence-1" ||
+    Text(proof, "codename") != code || Text(proof, "native_package") != package || !Builds(proof, out var observedBuilds) || !builds.SequenceEqual(observedBuilds)) return null;
+   if (Text(proof, "kind") is not ("source_native_metadata" or "source_replay_header")) return null;
+   var propertyProof = Text(proof, "native_property_proof");
+   if (string.IsNullOrWhiteSpace(propertyProof) || propertyProof.Length > 32768) return null;
+   if (!proof.TryGetProperty("property_chain", out var chain) || chain.ValueKind != JsonValueKind.Array || chain.GetArrayLength() is < 1 or > 64) return null;
+   foreach (var property in chain.EnumerateArray())
+   {
+    if (property.ValueKind != JsonValueKind.Object || !property.TryGetProperty("source", out var source) || !Reference(source) ||
+     Text(source, "file").Length > 32768 || Text(property, "json_pointer") is not { Length: > 0 and <= 4096 } pointer ||
+     !pointer.StartsWith('/') || !property.TryGetProperty("value", out _)) return null;
+   }
+   // Native source property chains are retained as evidence; their historical/source paths are never opened here.
+  }
+  if (!manifest.TryGetProperty("scene", out var scene) || !Reference(scene) ||
+   !manifest.TryGetProperty("layers", out var layers) || layers.ValueKind != JsonValueKind.Object || !layers.EnumerateObject().Any() ||
+   !MapFilesExist(manifest, root, dependencies)) return null;
+  return new(code, path, manifestPin, false, package, builds,
+   basis + " Pinned native compatibility evidence: " + relative + " SHA-256 " + evidencePin + ". Only the explicitly observed full replay builds are registered; native visual parity is separate.");
+ }
+
+ static bool Reference(JsonElement value) => value.ValueKind == JsonValueKind.Object &&
+  Text(value, "file") is { Length: > 0 and <= 32768 } file && !string.IsNullOrWhiteSpace(file) && !file.Contains('\0') && Text(value, "sha256") is { Length: 64 } pin &&
+  pin.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
+
+ static bool Builds(JsonElement value, out string[] builds)
+ {
+  builds = [];
+  if (!value.TryGetProperty("replay_builds", out var entries) || entries.ValueKind != JsonValueKind.Array || entries.GetArrayLength() is < 1 or > 16) return false;
+  var found = new HashSet<string>(StringComparer.Ordinal);
+  foreach (var entry in entries.EnumerateArray())
+  {
+   if (entry.ValueKind != JsonValueKind.String || entry.GetString() is not { } build ||
+    !System.Text.RegularExpressions.Regex.IsMatch(build, @"\A\+\+Ares-Core\+release-[0-9]{1,3}\.[0-9]{1,3}\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant) || !found.Add(build)) return false;
+  }
+  builds = found.Order(StringComparer.Ordinal).ToArray(); return true;
+ }
+
+ static void AddPitt(string appRoot, List<ReplayPreparationMap> maps, ISet<string> dependencies)
+ {
+  var bytes = JsonSerializer.SerializeToUtf8Bytes(new
+  {
+   schema = "mvm-map-pack-1", codename = "Pitt", name = "Pearl", placeholder = false,
+   note = "Pinned built-in Pearl scene and recovered layers. Native visual parity remains separately unverified.",
+   scene = new { file = "playback-data/B Site Replay Slice.glb", sha256 = ReplayClip.ExpectedSceneSha256, leaves = 9271, triangle_cap = 3_200_000 },
+   layers = MapPack.PittLayers(),
+   play_area = new { min_cm = new[] { -10000, -16000, -9000 }, max_cm = new[] { 21000, 16000, 11000 } },
+   source = new
+   {
+    replay = "playback-data/owned.vrf", replay_sha256 = ReplayClip.ExpectedReplaySha256, native_package = "/Game/Maps/Pitt/Pitt", replay_build = CurrentBuild,
+    basis = "Header-only observation 2026-10-25 plus desktop/ReplayClip.cs and DataPacks.cs built-in scene/layer pins; source metadata inventory .local/new-replay-20261023/metadata-inventory.json SHA-256 69a9c222c86c507414901d4dd8256e17b8d4257e3e23710b7a5ecb11fdf325f0."
+   }
+  }, ReplayPreparationJson.Options);
+  using var manifest = JsonDocument.Parse(bytes);
+  try { if (!MapFilesExist(manifest.RootElement, appRoot, dependencies)) return; }
+  catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException) { return; }
+  var path = ReplayPreparationPaths.Inside(appRoot, PittReceiptName);
+  WriteChanged(path, bytes);
+  maps.Add(new("Pitt", path, Hash(bytes), false, "/Game/Maps/Pitt/Pitt", [CurrentBuild],
+   "Header-only observation 2026-10-25 of owned replay " + ReplayClip.ExpectedReplaySha256 + "; built-in ReplayClip/DataPacks scene/layer pins and pinned metadata inventory are recorded in the generated receipt. Only " + CurrentBuild + " is advertised; native visual parity is separate."));
+ }
+
+ static void WriteChanged(string path, byte[] bytes)
+ {
+  ReplayPreparationPaths.NoReparse(path);
+  if (File.Exists(path))
+  {
+   using var current = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+   if (current.Length == bytes.Length)
+   {
+    var previous = new byte[bytes.Length]; current.ReadExactly(previous);
+    if (previous.AsSpan().SequenceEqual(bytes)) return;
+   }
+  }
+  var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+  try
+  {
+   using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough)) { output.Write(bytes); output.Flush(true); }
+   ReplayPreparationPaths.NoReparse(path); File.Move(temporary, path, true);
+  }
+  finally { if (File.Exists(temporary)) File.Delete(temporary); }
+ }
+
+ static string Hash(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+}

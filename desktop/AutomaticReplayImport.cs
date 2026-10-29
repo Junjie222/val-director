@@ -1,0 +1,183 @@
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using System.Windows;
+
+namespace ValorantMvm;
+
+// Owns preparation for the application lifetime, rather than the lifetime of the Home window.
+// Publishing only refreshes discovery. The open project's active pack and renderer stay untouched.
+static class AutomaticReplayImport
+{
+ static ReplayPreparationService? service;
+ static long revision;
+ static int rendering, pauses;
+ static string? unavailable;
+ static CancellationTokenSource? recoveryStop;
+ static Task cacheRecovery=Task.CompletedTask;
+ static readonly System.Collections.Concurrent.ConcurrentDictionary<string,ReplayPreparationRecovery.CachedSource> cachedSources=new(StringComparer.OrdinalIgnoreCase);
+ static readonly System.Collections.Concurrent.ConcurrentDictionary<string,string> recoveryErrors=new(StringComparer.OrdinalIgnoreCase);
+ static readonly System.Collections.Concurrent.ConcurrentDictionary<string,byte> accepted=new(StringComparer.OrdinalIgnoreCase);
+ internal static long Revision=>Interlocked.Read(ref revision);
+ internal static string CacheRoot=>Path.Combine(AppContext.BaseDirectory,"prepared-replays");
+ internal static void Start(Application application)
+ {
+  if(service is not null)return;
+  var bundle=Path.Combine(AppContext.BaseDirectory,"replay-tools","preparation-tools.json");
+  if(!File.Exists(bundle)){unavailable="Automatic preparation tools are missing from this installation.";return;}
+  try
+  {
+   var worker=new ReplayPreparationService(new ReplayPreparationOptions
+   {
+    AppRoot=AppContext.BaseDirectory,SourceFolder=DemoDiscovery.DefaultFolder,CacheRoot=CacheRoot,BundleManifestPath=bundle,
+    InventoryProvider=()=>AutomaticReplayInventory.Create(AppContext.BaseDirectory),
+    ValidatePublishedPackAsync=path=>ValidatePackAsync(path),
+    IsInstalledReplaySha=sha=>ReplayPacks.ForSha(sha) is { } pack&&(pack.BuiltIn||pack.Root is { } root&&!IsCached(root)),
+    ResourceGate=Resources
+   });
+   worker.Changed+=snapshot=>
+   {
+    var removed=false;
+    foreach(var item in snapshot.Items.Where(x=>x.Sha256 is not null&&x.State!=ReplayPreparationState.Ready))
+     removed|=accepted.TryRemove(Path.Combine(CacheRoot,"packs",item.Sha256!,"replay-manifest.json"),out _);
+    if(removed)ReplayPacks.Rediscover();Interlocked.Increment(ref revision);
+   };
+   worker.Published+=manifest=>{accepted[Path.GetFullPath(manifest)]=0;ReplayPacks.Rediscover();Interlocked.Increment(ref revision);};
+   service=worker;recoveryStop=new();application.Exit+=(_,_)=>Stop();worker.Start();
+   cacheRecovery=RecoverPublishedSourcesAsync(worker,recoveryStop.Token);
+  }
+  catch(Exception error)when(error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidDataException or InvalidOperationException or System.ComponentModel.Win32Exception)
+  {unavailable="Automatic preparation could not start: "+error.Message;}
+ }
+ internal static bool IsCached(string path)=>Path.GetFullPath(path).StartsWith(Path.GetFullPath(CacheRoot)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase);
+ internal static bool IsCurrentRunAcceptedSha(string sha)=>accepted.ContainsKey(Path.Combine(CacheRoot,"packs",sha,"replay-manifest.json"));
+ internal static void Stop(){recoveryStop?.Cancel();recoveryStop=null;service?.Dispose();service=null;accepted.Clear();cachedSources.Clear();recoveryErrors.Clear();ReplayPacks.Rediscover();}
+ static async Task RecoverPublishedSourcesAsync(ReplayPreparationService worker,CancellationToken cancellationToken)
+ {
+  try
+  {
+   var recovery=await ReplayPreparationRecovery.FindCachedSourcesAsync(AppContext.BaseDirectory,CacheRoot,cancellationToken).ConfigureAwait(false);
+   if(cancellationToken.IsCancellationRequested||!ReferenceEquals(service,worker))return;
+   foreach(var error in recovery.Errors)recoveryErrors[error.Key]=error.Value;
+   foreach(var source in recovery.Sources){cachedSources[source.Sha256]=source;worker.Enqueue(source.SourcePath);}
+   Interlocked.Increment(ref revision);
+  }
+  catch(OperationCanceledException)when(cancellationToken.IsCancellationRequested){}
+  catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
+  {unavailable="Cached replay copies could not be checked: "+error.Message;Interlocked.Increment(ref revision);}
+ }
+ // Cached input candidates are shown as queued/checking. Only Published after the actual CPU
+ // loaders can make their pack discoverable; recovery never activates a replay or changes a project.
+ internal static IEnumerable<DemoInfo> RecoveringCards()
+ {
+  foreach(var source in cachedSources.Values.OrderBy(x=>x.Sha256,StringComparer.OrdinalIgnoreCase))
+  {
+   if(IsCurrentRunAcceptedSha(source.Sha256))continue;
+   var item=Find(source.SourcePath);
+   yield return new(source.SourcePath,"Saved replay copy","Checking prepared replay",[("SHA-256",source.Sha256[..12]+"…")],false,item?.Message??"Queued to validate the saved replay copy.")
+    {Sha256=source.Sha256,PreparationState=item?.State??ReplayPreparationState.Queued};
+  }
+ }
+ internal static Task<string?> ResolveSavedReplayAsync(string sha,string? pathHint,Action<ReplayPreparationItem?>? progress,CancellationToken cancellationToken)=>
+  Task.Run(()=>ResolveSavedReplayCoreAsync(sha,pathHint,progress,cancellationToken),cancellationToken);
+ static async Task<string?> ResolveSavedReplayCoreAsync(string sha,string? pathHint,Action<ReplayPreparationItem?>? progress,CancellationToken cancellationToken)
+ {
+  if(!ReplayPreparationPaths.IsSha(sha))throw new InvalidDataException("The saved project's replay identity is malformed.");
+  var existing=await Task.Run(()=>ReplayPacks.ForSha(sha)?.ReplayPath,cancellationToken).ConfigureAwait(false);
+  if(existing is not null)return existing;
+  var worker=service;if(worker is null)return null;
+  await cacheRecovery.WaitAsync(cancellationToken).ConfigureAwait(false);
+  cancellationToken.ThrowIfCancellationRequested();
+  existing=await Task.Run(()=>ReplayPacks.ForSha(sha)?.ReplayPath,cancellationToken).ConfigureAwait(false);if(existing is not null)return existing;
+  if(recoveryErrors.TryGetValue(sha,out var issue))throw new InvalidDataException("The saved replay copy is blocked: "+issue);
+  var source=cachedSources.TryGetValue(sha,out var cached)?cached:await ReplayPreparationRecovery.FindCachedSourceAsync(AppContext.BaseDirectory,CacheRoot,sha,cancellationToken).ConfigureAwait(false);
+  string? input=source?.SourcePath;
+  if(input is null&&!string.IsNullOrWhiteSpace(pathHint)&&File.Exists(pathHint))
+  {var pin=await ReplayPreparationPaths.HashAsync(pathHint,cancellationToken).ConfigureAwait(false);if(string.Equals(pin,sha,StringComparison.OrdinalIgnoreCase))input=pathHint;}
+  if(input is null)return null;
+  if(source is not null)cachedSources[sha]=source;
+  progress?.Invoke(new(input,sha,ReplayPreparationState.Queued,"queued","Validating the saved project's replay before opening it."));
+  worker.Enqueue(input);Interlocked.Increment(ref revision);
+  return await ReplayPreparationRecovery.WaitForShaAsync(sha,()=>ReplayPacks.ForSha(sha)?.ReplayPath,()=>worker.Snapshot,progress,cancellationToken).ConfigureAwait(false);
+ }
+ internal static Task<object> ValidatePackAsync(string manifest)=>Task.Run<object>(()=>
+ {
+  var pack=ReplayPacks.ReadReplay(manifest);
+  var match=MatchData.Load(pack.MatchDirectory,pack);var shots=ShotEvents.Load(pack.MatchDirectory,pack);
+  return new{Schema="mvm-prepared-replay-desktop-check-1",Status="passed",pack.ReplaySha256,pack.MapCodename,match.DurationMs,
+   Players=match.Players.Count,Rounds=match.Rounds.Count,Kills=match.Kills.Count,match.TrackSamples,Shots=shots.All.Count,shots.ImpactCount,
+   Basis="Actual desktop CPU loaders; no pack activation, window, map upload or GPU rendering"};
+ });
+ internal static ReplayPreparationItem? Find(string path)=>service?.Snapshot.Items.FirstOrDefault(x=>string.Equals(x.SourcePath,Path.GetFullPath(path),StringComparison.OrdinalIgnoreCase));
+ internal static DemoInfo Update(DemoInfo demo)
+ {
+  var item=Find(demo.Path);if(item is null)return demo;
+  if(item.Sha256 is { } sha&&ReplayPacks.ForSha(sha) is { } pack)return StudioLauncher.Card(pack,demo.Path);
+  return demo with{Supported=false,UnsupportedReason=item.Message,PreparationState=item.State,InspectionPending=false,Sha256=item.Sha256??demo.Sha256};
+ }
+ internal static bool IsAcceptedPublication(string manifest)
+ {
+  if(!accepted.ContainsKey(Path.GetFullPath(manifest)))return false;
+  try
+  {
+   var directory=Path.GetDirectoryName(Path.GetFullPath(manifest))!;var sha=Path.GetFileName(directory);
+   if(!ReplayPreparationPaths.IsSha(sha)||!string.Equals(directory,Path.Combine(CacheRoot,"packs",sha),StringComparison.OrdinalIgnoreCase))return false;
+   using var bundle=ReplayPreparationPaths.ReadJson(Path.Combine(AppContext.BaseDirectory,"replay-tools","preparation-tools.json"),256*1024);
+   var version=bundle.RootElement.GetProperty("version").GetString();
+   if(string.IsNullOrEmpty(version)||version.Any(c=>!char.IsAsciiLetterOrDigit(c)&&c is not '.' and not '-' and not '_'))return false;
+   var receipt=Path.Combine(CacheRoot,"records",sha+"-"+version+".json");
+   using var document=ReplayPreparationPaths.ReadJson(receipt,128*1024);
+   var result=document.RootElement.Deserialize<ReplayPreparationWorkerResult>(ReplayPreparationJson.Options);
+   return result is {Status:"ready",ParserCompleted:true,ParserDiagnostics:0}&&result.ToolVersion==version&&result.SourceSha256==sha&&
+    string.Equals(Path.GetFullPath(result.PublishedManifestPath??""),Path.GetFullPath(manifest),StringComparison.OrdinalIgnoreCase)&&
+    string.Equals(ProjectSession.Hash(manifest),result.PublishedManifestSha256,StringComparison.OrdinalIgnoreCase);
+  }
+  catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException or ArgumentException or KeyNotFoundException or InvalidOperationException){return false;}
+ }
+ internal static DemoInfo Pending(string path,string sha)
+ {
+  service?.Enqueue(path);var item=Find(path);
+  return new(path,Path.GetFileName(path),"VALORANT replay",[("SHA-256",sha[..12]+"…")],false,item?.Message??unavailable??"Waiting for automatic replay preparation.")
+   {Sha256=sha,PreparationState=item?.State??(service is null?null:ReplayPreparationState.Queued)};
+ }
+ internal static string Badge(ReplayPreparationState state)=>state switch
+ {
+  ReplayPreparationState.WaitingForFile=>"Waiting for file",ReplayPreparationState.Queued=>"Queued",
+  ReplayPreparationState.Preparing=>"Preparing",ReplayPreparationState.WaitingForResources=>"Waiting for resources",
+  ReplayPreparationState.NeedsMapAssets=>"Map assets needed",ReplayPreparationState.NeedsAgentAssets=>"Agent assets needed",
+  ReplayPreparationState.UnsupportedVersion=>"Unsupported replay",ReplayPreparationState.Failed=>"Preparation failed",
+  ReplayPreparationState.Cancelled=>"Cancelled",_=>"Ready"
+ };
+ internal static void Retry(string path){service?.Retry(path);Interlocked.Increment(ref revision);}
+ internal static void Cancel(string path){service?.Cancel(path);Interlocked.Increment(ref revision);}
+ internal static string Details(string path)
+ {
+  var item=Find(path);if(item is null)return unavailable??"This replay has no preparation attempt yet.";
+  var lines=new List<string>{Path.GetFileName(path),Badge(item.State),item.Stage,item.Message};
+  if(item.Sha256 is { } sha)lines.Add("Replay SHA-256: "+sha);
+  if(item.MatchPrepared)lines.Add("Match data is prepared. Assets are checked separately.");
+  if(item.DetailsDirectory is { } directory)lines.Add("Preparation folder: "+directory);
+  if(item.LogPaths is { } logs)lines.AddRange(logs.Select(log=>"Log: "+log));
+  if(item.UnavailableLayers is { } layers)lines.AddRange(layers.Select(layer=>"Unavailable: "+layer));
+  return string.Join(Environment.NewLine,lines);
+ }
+ internal static void SetRendering(bool value)=>Interlocked.Exchange(ref rendering,value?1:0);
+ internal static IDisposable PauseForRender(){Interlocked.Increment(ref pauses);service?.Refresh();return new Pause();}
+ sealed class Pause:IDisposable{bool disposed;public void Dispose(){if(disposed)return;disposed=true;Interlocked.Decrement(ref pauses);service?.Refresh();}}
+ internal static ReplayPreparationResources Resources()
+ {
+  if(Volatile.Read(ref rendering)!=0||Volatile.Read(ref pauses)>0)return new(false,"Paused while rendering. Preparation resumes automatically.");
+  try
+  {
+   var memory=new MemoryStatus{Length=(uint)Marshal.SizeOf<MemoryStatus>()};
+   if(!GlobalMemoryStatusEx(ref memory))return new(false,"Waiting for an available-memory reading.");
+   if(memory.AvailablePhysical<1200UL*1024*1024)return new(false,"Waiting for more free memory. Preparation resumes automatically.");
+   var disk=new DriveInfo(Path.GetPathRoot(AppContext.BaseDirectory)!);
+   if(disk.AvailableFreeSpace<3L*1024*1024*1024)return new(false,"Preparation needs at least 3 GB of free disk space.");
+   return new(true);
+  }
+  catch(Exception error)when(error is IOException or UnauthorizedAccessException){return new(false,"Waiting for the preparation drive to become available.");}
+ }
+ [StructLayout(LayoutKind.Sequential)] struct MemoryStatus
+ {internal uint Length,Load;internal ulong TotalPhysical,AvailablePhysical,TotalPage,AvailablePage,TotalVirtual,AvailableVirtual,AvailableExtended;}
+ [DllImport("kernel32.dll",SetLastError=true)] [return:MarshalAs(UnmanagedType.Bool)] static extern bool GlobalMemoryStatusEx(ref MemoryStatus memory);
+}

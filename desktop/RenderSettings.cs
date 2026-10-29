@@ -1,0 +1,60 @@
+namespace ValorantMvm;
+
+// Render settings chosen in the Render window; environment variables give the starting values.
+static class RenderSettings
+{
+ // Ranked lowest to highest quality. Time estimates use the measured RTX 5060 path-trace rate (~15 M pixel-samples/s).
+ public static readonly (string Label,string Detail,int Samples)[] Qualities=[
+   ("Fast","For clips: the live scene with lighting, weather, depth of field, sunbeams and dust.",0),
+  ("Preview","Path-traced draft, up to 64 samples, denoised. Test a single frame first.",64),
+  ("High","Path traced, up to 256 samples, denoised. For stills or short shots with a larger time budget.",256),
+  ("Cinematic","Path traced, up to 1024 samples, denoised. Fixed sampling spends the full budget.",1024)];
+ public static readonly (string Label,int Width,int Height)[] Sizes=[("1280 × 720",1280,720),("1920 × 1080",1920,1080),("2560 × 1440",2560,1440),("3840 × 2160 (4K)",3840,2160)];
+ public static readonly string[] Looks=["Game","Warm","Cold"];
+ public static readonly (string Label,double FStop)[] Focuses=[("Off",0),("f/4 (subtle)",4),("f/1.4 (strong)",1.4)];
+ public static readonly int[] Rates=[24,30,60];
+ public static int Quality {get;set;}=Initial();
+ public static int Size {get;set;}=NativePlacement.Offscreen?0:1;// checks expect 1280x720 exports
+ static CompositionSettings composition=new(){Temperature=Environment.GetEnvironmentVariable("MVM_TRACE_LOOK") switch{"warm"=>.55,"cold"=>-.55,_=>0}};
+ // Keep the old preset indexes usable by existing projects and the legacy viewer. The composition object is authoritative.
+ public static int Look {get=>composition.Temperature>.1?1:composition.Temperature<-.1?2:0;set{if(value is <0 or >2)throw new ArgumentOutOfRangeException(nameof(value));Composition=composition with{Temperature=value switch{1=>.55,2=>-.55,_=>0}};}}
+ public static int Focus {get=>!composition.DepthOfField?0:composition.ApertureFStop<2?2:1;set{if(value is <0 or >2)throw new ArgumentOutOfRangeException(nameof(value));Composition=composition with{DepthOfField=value>0,ApertureFStop=value==0?composition.ApertureFStop:Focuses[value].FStop};}}
+ public static CompositionSettings Composition {get=>composition;set{ArgumentNullException.ThrowIfNull(value);value.Validate();composition=value.Objects is null&&composition.Objects is {Count:>0}?value with{Objects=composition.Objects}:value;}}
+ public static CompositionSettings CaptureComposition()=>composition with{};
+ public static void RestoreComposition(CompositionSettings? settings){composition=new();Composition=settings is null?new():settings with{};}
+ // Scene keys of the open project (immutable snapshot). Every renderer that is not handed an explicit grade samples them at its frame's time;
+ // with no keys the baseline object itself is returned, so frames are identical to a project without scene keys.
+ public static SceneKeyAnimation SceneKeys {get;set;}=SceneKeyAnimation.Empty;
+ public static CompositionSettings CompositionAt(long timeMs)=>SceneKeys.Sample(composition,timeMs);
+ public static CompositionSettings Animate(CompositionSettings settings,long timeMs)=>SceneKeys.Sample(settings,timeMs);
+ public static int Rate {get;set;}
+ public static string? CustomFrameRate {get;set;}
+ // Delivery: clip format (movies or sequences), still format, video levels, alpha and camera data. Video is the legacy movie/PNG switch:
+ // setting it only changes the format when the current one is of the other kind (true → H.264, false → 8-bit PNG).
+ public static ExportFormat Format {get;set;}=ExportFormat.H264;
+ public static ExportFormat StillFormat {get;set;}=ExportFormat.Png8;
+ public static VideoRange Range {get;set;}=VideoRange.Limited;
+ public static bool TransparentSky {get;set;}
+ public static bool CameraData {get;set;}
+ public static bool Video {get=>ExportFormats.Of(Format).Movie;set{if(value!=Video)Format=value?ExportFormat.H264:ExportFormat.Png8;}}
+ // Alpha is real only where the renderer has coverage: the path tracer's sky fraction, in formats that store alpha.
+ public static bool TransparentFor(ExportFormat format)=>TransparentSky&&PathTraced&&ExportFormats.Of(format).Alpha;
+ public static RenderPassSettings Passes {get;set;}=new();
+ public static VideoFrameRate FrameRate=>VideoFrameRate.Parse(CustomFrameRate??Fps.ToString(System.Globalization.CultureInfo.InvariantCulture));
+ public static bool OpenFolderWhenDone {get;set;}=!NativePlacement.Offscreen;
+ public static readonly string DefaultOutputFolder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"VALORANT Movie Maker","Renders");
+ public static string OutputFolder {get;set;}=DefaultOutputFolder;
+ static int Initial()
+ {
+  if(Environment.GetEnvironmentVariable("MVM_EXPORT_PATHTRACE")!="1")return 0;
+  var spp=int.TryParse(Environment.GetEnvironmentVariable("MVM_EXPORT_SPP"),out var n)?n:256;return spp<=64?1:spp<=256?2:3;
+ }
+ public static bool PathTraced=>Quality>0;
+ public static int Samples=>Quality==0?0:int.TryParse(Environment.GetEnvironmentVariable("MVM_EXPORT_SPP"),out var n)&&Environment.GetEnvironmentVariable("MVM_EXPORT_PATHTRACE")=="1"&&Quality==Initial()?Math.Clamp(n,1,65536):Qualities[Quality].Samples;
+ public static int ExportWidth=>Sizes[Size].Width;public static int ExportHeight=>Sizes[Size].Height;
+ public static int Fps=>Rates[Rate];
+ public static double FStop=>composition.DepthOfField?composition.ApertureFStop:0;
+ public static string? LookName=>Look switch{1=>"warm",2=>"cold",_=>null};
+ public static double SecondsPerFrame(int quality,int size){var s=Sizes[size];return quality==0?.15:s.Width*(double)s.Height*Qualities[quality].Samples/15e6+1;}
+ public static string Duration(double seconds)=>seconds<60?$"{Math.Max(1,seconds):0} s":seconds<3600?$"{seconds/60:0.#} min":$"{(int)(seconds/3600)} h {(int)(seconds%3600/60)} min";
+}

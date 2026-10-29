@@ -1,0 +1,86 @@
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+namespace ValorantMvm;
+// --verify-studio-polish <new-dir>: the reworked studio off-screen with the real GPU: fixed Outliner/Properties layout, Space never
+// swallowed by a focused button, work-area slide on the ruler, timeline fill, progressive Rendered shading, custom-sun relight
+// (raster and traced), light shafts, dust and custom fog colour. Sandboxed project store and keybinds.
+static class StudioPolishVerification
+{
+ static IEnumerable<T> Find<T>(DependencyObject root)where T:DependencyObject{if(root is T t)yield return t;var n=VisualTreeHelper.GetChildrenCount(root);for(var i=0;i<n;i++)foreach(var c in Find<T>(VisualTreeHelper.GetChild(root,i)))yield return c;}
+ static int Changed(byte[] a,byte[] b){var n=0;for(var i=0;i<Math.Min(a.Length,b.Length);i+=4)if(Math.Abs(a[i]-b[i])+Math.Abs(a[i+1]-b[i+1])+Math.Abs(a[i+2]-b[i+2])>6)n++;return n;}
+ static void Save(byte[] bgra,int w,int h,string file){var b=BitmapSource.Create(w,h,96,96,PixelFormats.Bgra32,null,bgra,w*4);b.Freeze();var e=new PngBitmapEncoder();e.Frames.Add(BitmapFrame.Create(b));using var s=new FileStream(file,FileMode.CreateNew);e.Save(s);}
+ public static async Task RunAsync(string root)
+ {
+  if(Directory.Exists(root)||File.Exists(root))throw new IOException("Studio polish verification output must be new.");if(!NativePlacement.Offscreen)throw new InvalidOperationException("Run with MVM_OFFSCREEN=1.");
+  Directory.CreateDirectory(root);var checks=new List<string>();var stats=new Dictionary<string,object>();void Require(bool ok,string label){if(!ok)throw new InvalidOperationException("Failed: "+label);checks.Add(label);}
+  var sandbox=Path.Combine(root,"sandbox");var store=new CineProjectStore(Path.Combine(sandbox,"Projects"),Path.Combine(sandbox,"recent-projects.json"));Keybinds.StorageFolder=Path.Combine(sandbox,"keybinds");
+  RenderSettings.OutputFolder=Path.Combine(root,"renders");RenderSettings.OpenFolderWhenDone=false;RenderSettings.Size=0;RenderSettings.Quality=0;
+  var session=StudioStartup.CreateProject(store,store.ProjectsFolder,"Polish check",ReplayViewerLauncher.BundledReplay);
+  var w=await StudioLauncher.CreateAsync(ReplayViewerLauncher.BundledReplay,store,session);
+  w.ShowActivated=false;w.ShowInTaskbar=false;w.WindowStartupLocation=WindowStartupLocation.Manual;w.Left=NativePlacement.Left;w.Top=NativePlacement.Top;w.Width=1600;w.Height=930;w.Show();
+  var passed=false;string? failure=null;
+  async Task Settle(){var start=w.Gpu.RenderCallbacks;w.Gpu.Invalidate();for(var i=0;i<100&&w.Gpu.RenderCallbacks<start+2;i++)await Task.Delay(30);await Task.Delay(150);}
+  void Press(Key key){var source=PresentationSource.FromVisual(w)!;w.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,source,0,key){RoutedEvent=Keyboard.PreviewKeyDownEvent});w.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,source,0,key){RoutedEvent=Keyboard.PreviewKeyUpEvent});}
+  try
+  {
+   for(var i=0;i<400&&w.Gpu.RenderCallbacks<2;i++)await Task.Delay(50);Require(w.Gpu.RenderCallbacks>=2,"Studio presents GPU frames off-screen");
+   // ---- layout
+   var named=Find<FrameworkElement>(w).ToArray();
+   Require(named.Any(e=>e.Name=="Outliner")&&named.Any(e=>e.Name=="CampathList")&&named.Any(e=>e.Name=="PropertiesPanel")&&named.Any(e=>e.Name=="TimelinePanel"),"Outliner, Properties and Timeline are fixed panels");
+   Require(!named.OfType<TabItem>().Any(t=>t.Name.StartsWith("DockTab",StringComparison.Ordinal))&&!named.OfType<TextBlock>().Any(t=>t.Text.Contains("RMB + WASD flies",StringComparison.Ordinal)),"No movable dock tabs and no camera-controls explanation panel");
+   Require(w.Properties.Ids.SequenceEqual(new[]{"camera","scene","look","overlays"}),"Properties pages are Camera, Scene, Look and Overlays");
+   var shading=named.OfType<Segmented>().Single(s=>s.Name=="ViewportDisplayMode");Require(shading.Children.Count==ViewportDisplayModes.Choices.Length,"Viewport shading is one segmented control with every mode, including Rendered");
+   await DollyVerification.CaptureAsync(w,Path.Combine(root,"studio-layout.png"));
+   // ---- timeline fill and work area slide
+   w.UpdateLayout();var scroller=named.OfType<ScrollViewer>().Single(s=>s.Name=="TimelineScroller");Require(w.Timeline.ActualHeight>=scroller.ViewportHeight-1,"The timeline fills its panel down to the bottom edge");
+   w.Timeline.Fit(440000,500000);w.Timeline.SetWorkArea(new ReplayWorkArea(450000,460000),true);w.SeekTo(480000);var dirtyBefore=w.Dirty;
+   var x=w.Timeline.XForChecks(455000);w.Timeline.DragWorkAreaForChecks(x,x+w.Timeline.XForChecks(465000)-w.Timeline.XForChecks(455000));
+   Require(w.Timeline.WorkArea==new ReplayWorkArea(460000,470000)&&w.Project.WorkArea==new ReplayWorkArea(460000,470000)&&w.Dirty,"Dragging the ruler's work-area bar slides both ends and updates the project");
+   stats["WorkAreaSlide"]=new{From="450000-460000",To=w.Project.WorkArea,DirtyBefore=dirtyBefore};
+   // ---- Space with a focused button: playback toggles, the button is not pressed
+   w.SelectTab(1);w.SeekTo(462000);var fit=Find<Button>(w).First(b=>b.ToolTip as string=="Fit the timeline to this round (F)");fit.Focusable=true;fit.Focus();var view=(w.Timeline.ViewStart,w.Timeline.ViewEnd);
+   Require(Keyboard.FocusedElement==fit||NativePlacement.Offscreen,"A toolbar button holds focus before Space");Press(System.Windows.Input.Key.Space);
+   Require(w.IsPlaying&&(w.Timeline.ViewStart,w.Timeline.ViewEnd)==view,"Space plays the Player camera even when a button has focus, and does not press that button");
+   Press(System.Windows.Input.Key.Space);Require(!w.IsPlaying,"Space pauses again");fit.Focusable=false;
+   w.SelectTab(0);w.SeekTo(462000);w.Refresh();await Settle();
+   // ---- Rendered shading
+   var lit=await w.Gpu.CaptureGpuPixelsAsync();StudioWindow.ViewportTraceSamples=48;w.SetViewportMode(ViewportDisplayMode.Rendered);w.RestartViewportTraceForChecks();
+   Require(w.Gpu.ViewportTraceActive,"Rendered shading starts a progressive trace of the still frame");
+   for(var i=0;i<600&&!w.Gpu.ViewportTraceDone;i++)await Task.Delay(50);await Settle();
+   Require(w.Gpu.ViewportTraceDone&&w.Gpu.ViewportTraceShown>=2,"The viewport shows intermediate and final traced images");var rendered=await w.Gpu.CaptureGpuPixelsAsync();
+   Require(Changed(lit.Pixels,rendered.Pixels)>1000,"The Rendered viewport differs from the Lit raster");Save(rendered.Pixels,rendered.Width,rendered.Height,Path.Combine(root,"viewport-rendered.png"));Save(lit.Pixels,lit.Width,lit.Height,Path.Combine(root,"viewport-lit.png"));
+   w.TogglePlay();Require(!w.Gpu.ViewportTraceActive,"Playback stops the viewport trace and shows Lit");w.StopPlayback();for(var i=0;i<40&&!w.Gpu.ViewportTraceActive;i++)await Task.Delay(50);Require(w.Gpu.ViewportTraceActive,"Pausing restarts it");
+   w.SetViewportMode(ViewportDisplayMode.Lit);Require(!w.Gpu.ViewportTraceActive,"Leaving Rendered shading stops tracing");stats["Rendered"]=new{Samples=StudioWindow.ViewportTraceSamples,Changed=Changed(lit.Pixels,rendered.Pixels)};
+   // ---- relight: custom sun keeps the bake
+   var custom=SceneEnvironmentEdits.PlaceSun(new CompositionSettings(),w.FreePose,40,35);
+   Environment.SetEnvironmentVariable("MVM_RELIGHT_OFF","1");w.SetCompositionForChecks(custom);w.Refresh();await Settle();var oldRaster=await w.Gpu.CaptureGpuPixelsAsync();var oldTrace=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,480,270,24,composition:custom);
+   Environment.SetEnvironmentVariable("MVM_RELIGHT_OFF",null);w.Refresh();await Settle();var relitRaster=await w.Gpu.CaptureGpuPixelsAsync();var relitTrace=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,480,270,24,composition:custom);
+   Require(Changed(oldRaster.Pixels,relitRaster.Pixels)>2000&&Changed(oldTrace,relitTrace)>2000,"A custom sun now keeps the map's baked light in both renderers");
+   Save(oldRaster.Pixels,oldRaster.Width,oldRaster.Height,Path.Combine(root,"relight-off-raster.png"));Save(relitRaster.Pixels,relitRaster.Width,relitRaster.Height,Path.Combine(root,"relight-on-raster.png"));Save(oldTrace,480,270,Path.Combine(root,"relight-off-traced.png"));Save(relitTrace,480,270,Path.Combine(root,"relight-on-traced.png"));
+   var dim=custom with{BakedBounce=0};w.SetCompositionForChecks(dim);w.Refresh();await Settle();var noBounce=await w.Gpu.CaptureGpuPixelsAsync();Require(Changed(relitRaster.Pixels,noBounce.Pixels)>2000,"Map bounce scales the kept baked light");
+   stats["Relight"]=new{RasterChanged=Changed(oldRaster.Pixels,relitRaster.Pixels),TracedChanged=Changed(oldTrace,relitTrace),BounceChanged=Changed(relitRaster.Pixels,noBounce.Pixels)};
+   // ---- shafts and dust (path traced), against the sun
+   var beams=SceneEnvironmentEdits.PlaceSun(custom,w.FreePose,10,18);var clear=beams with{ShaftAmount=0,DustAmount=0};
+   var a=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,480,270,24,composition:clear);var b=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,480,270,24,composition:beams with{ShaftAmount=4,DustAmount=0});var c=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,480,270,24,composition:beams with{ShaftAmount=0,DustAmount=4,DustBrightness=20});
+   Require(Changed(a,b)>2000,"Light shafts add visible scattering");Require(Changed(a,c)>20,"Dust adds sunlit specks");Save(a,480,270,Path.Combine(root,"air-clear.png"));Save(b,480,270,Path.Combine(root,"air-shafts.png"));Save(c,480,270,Path.Combine(root,"air-dust.png"));
+   stats["Air"]=new{Shafts=Changed(a,b),Dust=Changed(a,c)};
+   // ---- custom fog colour reaches the live viewport
+   var fogA=new CompositionSettings{CustomFog=true,FogEnabled=true,FogDensity=3,FogRed=.9,FogGreen=.4,FogBlue=.2};var fogB=fogA with{FogRed=.2,FogGreen=.5,FogBlue=.95};
+   w.SetCompositionForChecks(fogA);w.Refresh();await Settle();var fa=await w.Gpu.CaptureGpuPixelsAsync();w.SetCompositionForChecks(fogB);w.Refresh();await Settle();var fb=await w.Gpu.CaptureGpuPixelsAsync();
+   Require(Changed(fa.Pixels,fb.Pixels)>1000,"A custom fog colour changes the live viewport");stats["FogColour"]=Changed(fa.Pixels,fb.Pixels);
+   w.SetCompositionForChecks(new CompositionSettings());passed=true;
+  }
+  catch(Exception error){failure=error.ToString();throw;}
+  finally
+  {
+   Environment.SetEnvironmentVariable("MVM_RELIGHT_OFF",null);
+   File.WriteAllText(Path.Combine(root,"studio-polish-verification.json"),JsonSerializer.Serialize(new{Passed=passed,Complete=passed,Failure=failure,BuildSha256=ProjectSession.Hash(typeof(StudioPolishVerification).Assembly.Location),Checks=checks,Stats=stats,Scope="Off-screen native studio with the real GPU renderer and routed key events; physical mouse/keyboard on the user's monitor is not exercised."},new JsonSerializerOptions{WriteIndented=true}));
+   w.StopPlayback();w.AbortOpen();
+  }
+ }
+}

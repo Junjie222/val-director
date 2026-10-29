@@ -1,0 +1,91 @@
+using System.IO;
+using System.Reflection;
+using System.Runtime.Loader;
+using System.Text.Json;
+
+static class Program
+{
+    const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
+    [STAThread]
+    static int Main(string[] args)
+    {
+        var path = Path.GetFullPath(args[0]);
+        var output = Path.GetFullPath(args[1]);
+        if (Directory.Exists(output) || File.Exists(output)) throw new IOException("Output must be new.");
+        Directory.CreateDirectory(output);
+        AssemblyLoadContext.Default.Resolving += (_, name) =>
+        {
+            var candidate = Path.Combine(Path.GetDirectoryName(path)!, name.Name + ".dll");
+            return File.Exists(candidate) ? AssemblyLoadContext.Default.LoadFromAssemblyPath(candidate) : null;
+        };
+        var assembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(path);
+        Type T(string name) => assembly.GetType("ValorantMvm." + name, true)!;
+        var clipType = T("ReplayClip");
+        var segmentType = T("ReplaySegment");
+        object Clip(params (long Start, long End)[] windows)
+        {
+            var segments = Array.CreateInstance(segmentType, windows.Length);
+            for (var i = 0; i < windows.Length; i++) segments.SetValue(Activator.CreateInstance(segmentType, windows[i].Start, windows[i].End), i);
+            var constructor = clipType.GetConstructors(All).Single();
+            return constructor.Invoke([
+                Array.CreateInstance(clipType.GetNestedType("Motion", All)!, 0),
+                Array.CreateInstance(clipType.GetNestedType("StateEvent", All)!, 0),
+                segments, "fixture.vrf", "CPU timing fixture", "unused.glb", false
+            ]);
+        }
+        long[] Times(int fps, params (long Start, long End)[] windows)
+            => (long[])T("ReplaySequenceExport").GetMethod("FrameTimes", All)!.Invoke(null, [Clip(windows), fps])!;
+        var results = new List<object>();
+        var failed = 0;
+        void Check(string name, bool passed, object? detail = null)
+        {
+            results.Add(new { Name = name, Passed = passed, Detail = detail });
+            if (!passed) failed++;
+            Console.WriteLine((passed ? "PASS " : "FAIL ") + name + (detail is null ? "" : ": " + JsonSerializer.Serialize(detail)));
+        }
+        Check("42 ms at 24 FPS emits the final timestamp exactly once", Times(24, (0, 42)).SequenceEqual(new long[] { 0, 42 }), Times(24, (0, 42)));
+        Check("Translated 42 ms segment has the same endpoint policy", Times(24, (1000, 1042)).SequenceEqual(new long[] { 1000, 1042 }), Times(24, (1000, 1042)));
+        Check("Single-point supported segment remains one frame", Times(24, (7, 7)).SequenceEqual(new long[] { 7 }));
+        Check("Disjoint segment endpoints are not repeated", Times(24, (0, 42), (100, 142)).SequenceEqual(new long[] { 0, 42, 100, 142 }));
+        Check("Aligned whole-second segment retains the exact frame grid", Times(24, (0, 1000)).SequenceEqual(Enumerable.Range(0, 25).Select(i => (long)Math.Round(i * 1000d / 24))));
+        foreach (var fps in new[] { 1, 12, 24, 25, 30, 50, 60 })
+        {
+            var okay = true;
+            foreach (var duration in new long[] { 1, 16, 17, 33, 34, 41, 42, 43, 83, 84, 125, 999, 1000, 1001 })
+            {
+                var values = Times(fps, (12345, 12345 + duration));
+                okay &= values[0] == 12345 && values[^1] == 12345 + duration && values.Zip(values.Skip(1)).All(pair => pair.First < pair.Second);
+            }
+            Check($"Endpoint uniqueness and ordering at {fps} FPS across short and normal durations", okay);
+        }
+        foreach (var fps in new[] { 0, 61 })
+        {
+            var rejected = false;
+            try { Times(fps, (0, 42)); } catch (TargetInvocationException e) when (e.InnerException is InvalidDataException) { rejected = true; }
+            Check($"Invalid frame rate {fps} is refused", rejected);
+        }
+        // Native sequence planning reads a real tiny project, but stops before
+        // PrepareSequence constructs a stage or render target.
+        var media = new byte[] { 1 };
+        var sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(media)).ToLowerInvariant();
+        var mediaFolder = Path.Combine(output, "media");
+        Directory.CreateDirectory(mediaFolder);
+        File.WriteAllBytes(Path.Combine(mediaFolder, sha + ".vrf"), media);
+        var shotId = Guid.NewGuid().ToString("D");
+        object Key(long time) => new { Id = Guid.NewGuid().ToString("D"), TimeMs = time, X = 0, Y = 0, Z = 0, Yaw = 0, Pitch = 0, Roll = 0, Fov = 90, Cut = false };
+        var projectPath = Path.Combine(output, "timing.mvmproject");
+        File.WriteAllText(projectPath, JsonSerializer.Serialize(new
+        {
+            SchemaVersion = 2, ProjectId = Guid.NewGuid().ToString("D"), Name = "Timing fixture", CreatedUtc = DateTimeOffset.UtcNow,
+            Demos = new[] { new { Id = sha, RelativePath = "media/" + sha + ".vrf", Metadata = new { file_name = "fixture.vrf", size_bytes = 1, source_sha256 = sha, duration_ms = 1000, branch = "fixture", replay_version = "fixture", metadata_status = "readable", offline_parser_known_layout = false } } },
+            SelectedDemoId = sha,
+            Camera = new { Shots = new[] { new { Id = shotId, Name = "Short shot", DemoId = sha, Keys = new[] { Key(0), Key(42) } } }, SelectedShotId = shotId }
+        }));
+        var nativeSource = T("NativeStage").GetMethod("LoadSequence", All)!.Invoke(null, [projectPath, Path.Combine(output, "frames"), 24, false, null, CancellationToken.None])!;
+        var countMember = nativeSource.GetType().GetProperty("Count", All);
+        var nativeCount = (int)(countMember is null ? nativeSource.GetType().GetField("Count", All)!.GetValue(nativeSource)! : countMember.GetValue(nativeSource)!);
+        Check("Native PNG sequence planning also emits the endpoint only once", nativeCount == 2, nativeCount);
+        File.WriteAllText(Path.Combine(output, "timing.json"), JsonSerializer.Serialize(new { Passed = failed == 0, Failed = failed, Checks = results.Count, Results = results, Scope = "Actual compiled segmented replay frame planning; no replay/scene load, GPU, app window or encoder." }, new JsonSerializerOptions { WriteIndented = true }));
+        return failed == 0 ? 0 : 1;
+    }
+}

@@ -1,0 +1,63 @@
+using System.Text.Json;
+
+namespace ValorantMvm;
+
+// Recovered UE4 HQ lightmaps for the validated Pitt scene (static sun + static SkyLight, no shadow channels: direct sun,
+// shadows and bounce are all baked). Raw DXT5 blocks from the copied BuiltData packages are repacked into one atlas
+// (nothing re-encoded); the lightmap UV channel per primitive comes from the matching source mesh export and the
+// per-node scale/bias/coefficients from MapBuildDataId -> MeshBuildData (per-instance bias for ISM/HISM).
+// Everything is hash-pinned; any mismatch refuses lightmaps. The decode follows UE4's HQ lightmap formula.
+static class SourceLightmaps
+{
+ public const string BindingsSha256="f85e22be4658342a6ca241efcff022892b32427bb640c7ff39c0b3c58d9e338e";
+ public sealed record Set(int Width,int Height,byte[][] Levels,float[] Coefficients,int CoefficientCount,float[] Uv,
+  IReadOnlyDictionary<(int Mesh,int Primitive),(int Offset,int Count)> Primitives,IReadOnlyDictionary<int,float[]> Nodes,int Textures);
+ public static string Folder=>Path.Combine(AppContext.BaseDirectory,"source-lightmaps");
+ // Static SkyLight radiance scale for the recovered cubemap: Intensity x LightColor (8-bit sRGB -> linear, as UE's FColor).
+ public static (float R,float G,float B) SkyRadiance()=>SkyRadiance(ReplayPacks.Pitt);
+ public static (float R,float G,float B) SkyRadiance(MapPack map)
+ {
+  var sky=map.Layer("sun","sky")??throw new InvalidDataException("This map has no recovered sky light.");var path=sky.Path;if(ProjectSession.Hash(path)!=sky.Sha256)throw new InvalidDataException("Recovered sky light changed.");
+  using var json=JsonDocument.Parse(File.ReadAllText(path));var p=json.RootElement.GetProperty("Properties");var intensity=p.GetProperty("Intensity").GetDouble();var c=p.GetProperty("LightColor");
+  static double Lin(int v){var s=v/255d;return s<=.04045?s/12.92:Math.Pow((s+.055)/1.055,2.4);}
+  if(!(intensity>0&&intensity<100))throw new InvalidDataException("Sky light intensity is out of range.");
+  return ((float)(intensity*Lin(c.GetProperty("R").GetInt32())),(float)(intensity*Lin(c.GetProperty("G").GetInt32())),(float)(intensity*Lin(c.GetProperty("B").GetInt32())));
+ }
+ public static Set Load(string sceneSha256)=>Load(ReplayPacks.Pitt,sceneSha256);
+ // The map pack's "lightmaps" layer: lightmap-bindings.json (its SceneSha256 must be the scene's) beside its atlas and UV files.
+ public static Set Load(MapPack map,string sceneSha256)
+ {
+  var layer=map.Layer("lightmaps")??throw new InvalidDataException("This map has no recovered lightmaps.");var path=layer.Path;var Folder=layer.Folder;
+  if(ProjectSession.Hash(path)!=layer.Sha256)throw new InvalidDataException("Recovered lightmap bindings changed.");
+  using var json=JsonDocument.Parse(File.ReadAllText(path));var root=json.RootElement;
+  if(root.GetProperty("SceneSha256").GetString()!=sceneSha256)throw new InvalidDataException("Lightmap bindings belong to another scene.");
+  var atlas=root.GetProperty("Atlas");var uv=root.GetProperty("Uv");
+  var atlasPath=Path.Combine(Folder,atlas.GetProperty("File").GetString()!);var uvPath=Path.Combine(Folder,uv.GetProperty("File").GetString()!);
+  if(ProjectSession.Hash(atlasPath)!=atlas.GetProperty("Sha256").GetString()||ProjectSession.Hash(uvPath)!=uv.GetProperty("Sha256").GetString())throw new InvalidDataException("Recovered lightmap atlas or UVs changed.");
+  int width=atlas.GetProperty("Width").GetInt32(),height=atlas.GetProperty("Height").GetInt32(),levels=atlas.GetProperty("Levels").GetInt32();
+  if(width is <4 or >16384||height is <4 or >16384||levels is <1 or >8)throw new InvalidDataException("Lightmap atlas dimensions are out of range.");
+  var offsets=atlas.GetProperty("LevelOffsets").EnumerateArray().Select(x=>x.GetInt64()).ToArray();var sizes=atlas.GetProperty("LevelBytes").EnumerateArray().Select(x=>x.GetInt64()).ToArray();
+  if(offsets.Length!=levels||sizes.Length!=levels)throw new InvalidDataException("Lightmap atlas level count changed.");
+  // Read directly into the retained mip payloads. A whole-file temporary doubles
+  // atlas memory at startup (Haven's compressed atlas alone is over 213 MiB).
+  using var atlasInput=File.OpenRead(atlasPath);
+  for(var l=0;l<levels;l++)
+  {
+   var expected=(long)Math.Max(1,(width>>l)/4)*Math.Max(1,(height>>l)/4)*16;
+   if(sizes[l]!=expected||offsets[l]<0||sizes[l]>atlasInput.Length||offsets[l]>atlasInput.Length-sizes[l])throw new InvalidDataException("Lightmap atlas level size changed.");
+  }
+  var data=new byte[levels][];
+  for(var l=0;l<levels;l++){data[l]=new byte[(int)sizes[l]];atlasInput.Position=offsets[l];atlasInput.ReadExactly(data[l]);}
+  var uvBytes=File.ReadAllBytes(uvPath);var floats=new float[uvBytes.Length/4];Buffer.BlockCopy(uvBytes,0,floats,0,floats.Length*4);
+  if(floats.Length!=uv.GetProperty("Floats").GetInt32()||floats.Any(x=>!float.IsFinite(x)))throw new InvalidDataException("Lightmap UVs are invalid.");
+  var coef=root.GetProperty("Coefficients").EnumerateArray().Select(row=>row.EnumerateArray().Select(x=>(float)x.GetDouble()).ToArray()).ToArray();
+  if(coef.Length==0||coef.Any(r=>r.Length!=16||r.Any(x=>!float.IsFinite(x))))throw new InvalidDataException("Lightmap coefficients are invalid.");
+  var primitives=new Dictionary<(int,int),(int,int)>();
+  foreach(var mesh in root.GetProperty("Meshes").EnumerateObject())foreach(var row in mesh.Value.EnumerateArray())
+  {var p=row.EnumerateArray().Select(x=>x.GetInt32()).ToArray();if(p[1]<0||p[1]+p[2]*2>floats.Length)throw new InvalidDataException("Lightmap UV range is out of bounds.");primitives.Add((int.Parse(mesh.Name),p[0]),(p[1],p[2]));}
+  var nodes=new Dictionary<int,float[]>();
+  foreach(var node in root.GetProperty("Nodes").EnumerateObject())
+  {var n=node.Value.EnumerateArray().Select(x=>(float)x.GetDouble()).ToArray();if(n.Length!=8||n[0]<0||n[0]>=coef.Length||n[3]<8||n[1]+n[3]>width||n[2]+n[3]>height)throw new InvalidDataException("Lightmap node binding is out of range.");nodes.Add(int.Parse(node.Name),n);}
+  return new(width,height,data,coef.SelectMany(x=>x).ToArray(),coef.Length,floats,primitives,nodes,root.GetProperty("Textures").EnumerateObject().Count());
+ }
+}

@@ -1,0 +1,426 @@
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using System.Windows.Media.Media3D;
+namespace ValorantMvm;
+
+// Per-agent native look audit (Gekko, Sage, Miks' thumper, Clove's decay, Sova's shock dart, Jett's smoke projectile). Bundle data from
+// build_native_vfx.py: fxc_spawns (the spawners each effect container declares, Super chain merged), actors[].fxc (class-default
+// properties and blueprint components naming effect-container classes) and recorded_pawn_tracks (movement samples of recorded ability
+// pawns, corrected export). Every rule here applies only while an audited actor is placed (the audit context: impacts, owners, team
+// variants, effect containers, pawn tracks and the audit material rules, which then translate every material that actor draws, through
+// a separate surface cache). Other actors never enter the context. IsAuditMaterial/AuditMaterials only report which materials the
+// audit context draws that no other actor can reach.
+internal sealed partial class NativeVfx
+{
+ // MVM_AUDIT_OFF=1 restores the presentation before this audit (impact choice, 1P meshes, team swaps, pawn tracks, owners, world effect
+ // containers, team colours and the audit material rules); with the g6 bundle it reproduces the previous build (with a later bundle,
+ // newly bundled systems, materials and skeletal-mesh slots of the audited agents still show). World()/Pov() read the variable once
+ // per call (CacheAuditOff); elsewhere it is read on use.
+ [ThreadStatic] static int auditOffCached;
+ internal static bool AuditOff=>auditOffCached==0?Environment.GetEnvironmentVariable("MVM_AUDIT_OFF")=="1":auditOffCached==1;
+ internal static AuditOffScope CacheAuditOff(){var scope=new AuditOffScope(auditOffCached);auditOffCached=Environment.GetEnvironmentVariable("MVM_AUDIT_OFF")=="1"?1:2;return scope;}
+ internal readonly struct AuditOffScope(int previous):IDisposable{public void Dispose()=>auditOffCached=previous;}
+ internal sealed record FxcSpawner(string Component,string Type,string? Ally,string? Enemy,string? Mesh,Vector3D Location,Vector3D RotationDeg,Vector3D Scale);
+ internal sealed record FxcData(string Path,FxcSpawner[] Spawners,IReadOnlyDictionary<string,double> Scalars);
+ internal sealed record PawnSample(long TimeMs,Point3D PositionUe,double YawDeg);
+ readonly object worldFxGate=new();Dictionary<string,(double Speed,double Gravity)>? movement;Dictionary<string,FxcData>? fxcData;Dictionary<string,(string Property,string Fxc)[]>? actorFxc;Dictionary<string,Dictionary<string,string>>? actorFoe;Dictionary<int,PawnSample[]>? pawnTracks;
+ void LoadWorldFx()
+ {
+  lock(worldFxGate)
+  {
+   if(fxcData is not null)return;var root=document.RootElement;var fx=new Dictionary<string,FxcData>(StringComparer.Ordinal);var af=new Dictionary<string,(string,string)[]>(StringComparer.Ordinal);var foe=new Dictionary<string,Dictionary<string,string>>(StringComparer.Ordinal);var pt=new Dictionary<int,PawnSample[]>();var mv=new Dictionary<string,(double,double)>(StringComparer.Ordinal);
+   if(Field(root,"fxc_spawns").ValueKind==JsonValueKind.Object)foreach(var f in root.GetProperty("fxc_spawns").EnumerateObject())
+   {
+    var spawners=Field(f.Value,"spawners").ValueKind==JsonValueKind.Array?f.Value.GetProperty("spawners").EnumerateArray().Select(s=>new FxcSpawner(Text(s,"component")??"",Text(s,"type")??"",Text(s,"ally"),Text(s,"enemy"),Text(s,"mesh"),Vec(Field(s,"location")),Rot(Field(s,"rotation")),Vec(Field(s,"scale"),1,1,1))).ToArray():[];
+    var scalars=new Dictionary<string,double>(StringComparer.Ordinal);if(Field(f.Value,"scalars").ValueKind==JsonValueKind.Object)foreach(var s in f.Value.GetProperty("scalars").EnumerateObject())if(s.Value.ValueKind==JsonValueKind.Number)scalars[s.Name]=s.Value.GetDouble();
+    fx[f.Name]=new(f.Name,spawners,scalars);
+   }
+   foreach(var a in root.GetProperty("actors").EnumerateObject())
+   {
+    if(Field(a.Value,"fxc").ValueKind==JsonValueKind.Object)af[a.Name]=a.Value.GetProperty("fxc").EnumerateObject().Where(x=>x.Value.ValueKind==JsonValueKind.String).Select(x=>(x.Name,x.Value.GetString()!)).ToArray();
+    if(Field(a.Value,"other_components").ValueKind==JsonValueKind.Array)foreach(var o in a.Value.GetProperty("other_components").EnumerateArray())if(Field(o,"movement") is {ValueKind:JsonValueKind.Object} m&&Num(m,"ProjectileSpeed",0)>0)mv[a.Name]=(Num(m,"ProjectileSpeed"),Num(m,"ProjectileGravityScale",double.NaN));
+    if(Field(a.Value,"foe_variants").ValueKind==JsonValueKind.Object)foe[a.Name]=a.Value.GetProperty("foe_variants").EnumerateObject().Where(x=>x.Value.ValueKind==JsonValueKind.String).ToDictionary(x=>x.Name,x=>x.Value.GetString()!,StringComparer.Ordinal);
+   }
+   var tracks=Field(Field(root,"recorded_pawn_tracks"),"tracks");
+   if(tracks.ValueKind==JsonValueKind.Object)foreach(var t in tracks.EnumerateObject())if(int.TryParse(t.Name,out var guid))pt[guid]=t.Value.EnumerateArray().Select(s=>new PawnSample((long)s[0].GetDouble(),new(s[1].GetDouble(),s[2].GetDouble(),s[3].GetDouble()),s[4].GetDouble())).OrderBy(s=>s.TimeMs).ToArray();
+   pawnTracks=pt;movement=mv;actorFxc=af;actorFoe=foe;fxcData=fx;
+  }
+ }
+ internal FxcData? Fxc(string? path){LoadWorldFx();return path is not null&&fxcData!.TryGetValue(path,out var f)?f:null;}
+ internal IReadOnlyList<(string Property,string Fxc)> ActorFxc(string actorPath){LoadWorldFx();return actorFxc!.TryGetValue(actorPath,out var a)?a:[];}
+ // Enemy-coloured sibling of a component's template (bundle foe_variants; pairing inferred from the names).
+ internal string? FoeVariant(string actorPath,string component){LoadWorldFx();return actorFoe!.TryGetValue(actorPath,out var m)&&m.TryGetValue(component,out var f)?f:null;}
+ internal PawnSample[]? PawnTrack(int guid){LoadWorldFx();return pawnTracks!.TryGetValue(guid,out var t)?t:null;}
+ // The class's own projectile movement (bundle other_components[].movement: FiniteSpeedMovement ProjectileSpeed cm/s, ProjectileGravityScale).
+ internal (double Speed,double Gravity)? ProjectileMovement(string actorPath){LoadWorldFx();return movement!.TryGetValue(actorPath,out var m)?m:null;}
+
+ // ---- audit context: set while an audited actor is placed (NativeVfxScene.World). SurfaceFor applies the audit translation rules only
+ // there, with its own cache, so a material shared with another agent keeps its previous translation on that agent.
+ [ThreadStatic] static bool auditContext;readonly Dictionary<string,Surface?> auditSurfaces=new(StringComparer.Ordinal);
+ // audit materials whose only colour candidate is a graph-only alpha gradient (SurfaceFor, audit context), with the reason
+ readonly Dictionary<string,string> auditGradient=new(StringComparer.Ordinal);
+ internal string? AuditGradientOnly(string? material){if(material is null)return null;using(EnterAudit(true))SurfaceFor(material);return auditGradient.TryGetValue(material,out var why)?why:null;}
+ // the same masks' luminance profile across V (mean of the first and last texel rows and of the brightest row, 0..255): a ribbon's V runs
+ // from one side of the trail to the other, so only a mask that falls off to both V edges is a cross-section (AuditCrossSection)
+ internal sealed record RibbonMask(string Mask,double First,double Last,double Peak){internal bool CrossSection=>Peak>0&&First<=.25*Peak&&Last<=.25*Peak;}
+ readonly Dictionary<string,RibbonMask> auditRibbonMasks=new(StringComparer.Ordinal);
+ internal RibbonMask? AuditRibbonMask(string? material){if(material is null)return null;using(EnterAudit(true))SurfaceFor(material);return auditRibbonMasks.TryGetValue(material,out var r)?r:null;}
+ // Not drawn on a ribbon (audit context): a graph-only alpha-gradient mask that stays bright across V gives the trail no cross-section
+ // (Clove's decay trail: Wraith_hand_energy_mask varies only along U; drawn, the ribbon was a flat opaque band through its LUT).
+ internal string? AuditRibbonGradient(string? material)=>AuditRibbonMask(material) is {CrossSection:false} r?$"graph-only alpha-gradient mask ({r.Mask}) stays bright across the ribbon (its first and last texel rows average {r.First/Math.Max(1e-9,r.Peak):0.00} and {r.Last/Math.Max(1e-9,r.Peak):0.00} of its brightest row) and varies only along the trail: no cross-section; the trail's side falloff, waves and noise are in the unexported graph (drawn, a flat opaque band), not drawn":null;
+ internal static RibbonMask RibbonProfile(string mask,int w,int h,byte[] px)
+ {
+  double Row(int y){double s=0;for(var x=0;x<w;x++){var i=(y*w+x)*4;s+=Math.Max(px[i],Math.Max(px[i+1],px[i+2]));}return s/Math.Max(1,w);}
+  var peak=0.0;for(var y=0;y<h;y++)peak=Math.Max(peak,Row(y));return new(mask,Row(0),Row(Math.Max(0,h-1)),peak);
+ }
+ internal static bool InAuditContext=>auditContext&&!AuditOff;
+ internal static AuditScope EnterAudit(bool on){var scope=new AuditScope(auditContext);auditContext=on;return scope;}
+ internal readonly struct AuditScope(bool previous):IDisposable{public void Dispose()=>auditContext=previous;}
+ // ---- material reach (reporting and isolation evidence; independent of MVM_AUDIT_OFF). Audit: what the audit context draws for an audited
+ // actor - its visible non-1P components' templates with their ally/FOE siblings, mesh slots and overrides (with their _Ally_ variants),
+ // the attached class-default templates and the spawners of the effect containers it plays - and no other actor can reach (Iso's and
+ // Reyna's excluded). Other: everything any non-audited actor can reach (every component, template, HUD particle and effect container).
+ readonly object auditGate=new();(HashSet<string> Audit,HashSet<string> Other)? reach;
+ internal (IReadOnlySet<string> Audit,IReadOnlySet<string> Other) MaterialReach()
+ {
+  lock(auditGate)
+  {
+   if(reach is null)
+   {
+    var mine=new HashSet<string>(StringComparer.Ordinal);var others=new HashSet<string>(StringComparer.Ordinal);
+    void Mat(string? m,HashSet<string> into){if(m is null)return;into.Add(m);if(m.Contains("_Enemy_NoHit_",StringComparison.Ordinal))into.Add(m.Replace("_Enemy_NoHit_","_Ally_",StringComparison.Ordinal));}
+    void Mesh(string? mesh,HashSet<string> into){if(mesh is not null&&meshFiles.TryGetValue(mesh,out var mf))foreach(var slot in mf.Slots)Mat(slot,into);}
+    void Sys(string? path,HashSet<string> into){if(path is null||!systems.TryGetValue(path,out var s))return;foreach(var e in s.Emitters){Mat(e.Material,into);foreach(var n in e.NamedMaterials??[])Mat(n,into);Mesh(e.Mesh,into);}}
+    foreach(var (path,actor) in actors)
+    {
+     if(NativeVfxScene.AuditClass(path))
+     {
+      foreach(var c in actor.Components.Where(c=>c.Visible&&!c.Name.EndsWith("1P",StringComparison.Ordinal))){Sys(c.Particle,mine);Sys(FoeVariant(path,c.Name),mine);Mesh(c.Mesh,mine);foreach(var m in c.Materials)Mat(m,mine);}
+      foreach(var (key,t) in actor.Templates)if(key.StartsWith("Ally ",StringComparison.Ordinal)||NativeVfxScene.AttachedTemplate(key))Sys(t,mine);
+      foreach(var (property,f) in ActorFxc(path))if(NativeVfxScene.When(property)!=NativeVfxScene.FxcWhen.None&&Fxc(f) is { } fx)foreach(var sp in fx.Spawners){Sys(sp.Ally,mine);Sys(sp.Enemy,mine);}
+      continue;
+     }
+     foreach(var c in actor.Components){Sys(c.Particle,others);Mesh(c.Mesh,others);foreach(var m in c.Materials)Mat(m,others);Sys(FoeVariant(path,c.Name),others);}
+     foreach(var t in actor.Templates.Values)Sys(t,others);foreach(var h in actor.HudParticles)Sys(h.Particle,others);
+     foreach(var (_,f) in ActorFxc(path))if(Fxc(f) is { } fx)foreach(var sp in fx.Spawners){Sys(sp.Ally,others);Sys(sp.Enemy,others);Mesh(sp.Mesh,others);}
+    }
+    mine.ExceptWith(others);mine.RemoveWhere(m=>m.Contains("/Characters/Sequoia/",StringComparison.Ordinal)||m.Contains("/Characters/Vampire/",StringComparison.Ordinal));
+    others.IntersectWith(materials.Keys);mine.IntersectWith(materials.Keys);reach=(mine,others);
+   }
+   return reach.Value;
+  }
+ }
+ internal IReadOnlyCollection<string> AuditMaterials=>AuditOff?[]:MaterialReach().Audit;
+ internal bool IsAuditMaterial(string material)=>!AuditOff&&MaterialReach().Audit.Contains(material);
+ // Audit materials not drawn, with the reason: graphs whose look is a scene-depth effect the renderer cannot evaluate per particle.
+ //  Deadeye_SlowZone_Perimiter_Mat (Mosh pit perimeter): a depth-fade outline where the 600 cm cylinder meets the ground; drawn as a
+ //   mesh it was a solid cyan shell.
+ //  Alpha_DepthFade_Reverse (Thrash's UD_FakeShadow card 96 cm above its root): opacity rises with distance behind scene geometry, so the
+ //   card shows only where it is occluded; drawn as a sprite it was a black disc floating above the pawn.
+ internal static string? AuditSuppressed(JsonElement m)
+ {
+  if(Field(m,"chain").ValueKind==JsonValueKind.Array&&m.GetProperty("chain").EnumerateArray().Any(c=>Text(c,"path")?.EndsWith("/Deadeye_SlowZone_Perimiter_Mat",StringComparison.Ordinal)==true))return "scene-depth intersection outline (Deadeye_SlowZone_Perimiter_Mat)";
+  var sw=Field(m,"switches");if(sw.ValueKind==JsonValueKind.Object&&sw.TryGetProperty("Alpha_DepthFade_Reverse_aToggle",out var r)&&r.ValueKind==JsonValueKind.True)return "reverse depth-fade opacity (Alpha_DepthFade_Reverse_aToggle)";
+  // Sage wall's Wall_Extras card: material "Occluder" (Opaque, Unlit, no inputs) writes depth for the wall's effects; drawn it was a
+  // screen-filling white card (inferred from the name and the empty graph inputs).
+  if(Field(m,"chain").ValueKind==JsonValueKind.Array&&m.GetProperty("chain").EnumerateArray().Any(c=>Text(c,"path")?.EndsWith("/Occluder",StringComparison.Ordinal)==true))return "occluder material (depth only)";
+  return null;
+ }
+ // Vectors that are not a particle's tint: decal-only inputs, the enemy (FOE) colour, damaged-state, specular and backface colours.
+ internal static bool AuditTintSkip(string name)=>new[]{"Decal","FOE","Foe","Enemy","Damaged","Specular","Backface","Albedo Low","Dissolve"}.Any(x=>name.Contains(x,StringComparison.Ordinal));
+ // A texture whose colour channels agree everywhere (a greyscale mask).
+ internal static bool AuditGrey(byte[] px){var off=0;for(var i=0;i<px.Length;i+=4)if(Math.Abs(px[i]-px[i+1])>8||Math.Abs(px[i+1]-px[i+2])>8)off++;return off<=px.Length/4/100;}
+ // A texture whose border is black (>= 90% of its border texels) while its alpha over that black border averages > 0.15: the alpha channel
+ // is packed data, not the colour's coverage (SurfaceFor, audit context).
+ internal static bool AuditPackedAlpha(int w,int h,byte[] px)
+ {
+  if(w<4||h<4)return false;var border=0;var black=0;double alpha=0;
+  void At(int x,int y){var i=(y*w+x)*4;border++;if(Math.Max(px[i],Math.Max(px[i+1],px[i+2]))>=16)return;black++;alpha+=px[i+3]/255.0;}
+  for(var x=0;x<w;x++){At(x,0);At(x,h-1);}for(var y=1;y<h-1;y++){At(0,y);At(w-1,y);}
+  return black>=.9*border&&alpha/Math.Max(1,black)>.15;
+ }
+ // An emitter whose particle colour modules (StartColor, ColorOverLife, ColorScaleOverLife tables) carry no hue: every RGB entry neutral.
+ static readonly ConditionalWeakTable<Emitter,StrongBox<bool>> neutralColour=new();
+ internal static bool NeutralColour(Emitter e)=>neutralColour.GetValue(e,x=>new(Neutral(x))).Value;
+ static bool Neutral(Emitter x)
+ {
+  foreach(var m in x.Modules)
+  {
+   if(ModuleKind(m)?.StartsWith("ParticleModuleColor",StringComparison.Ordinal)!=true)continue;var p=Props(m);
+   foreach(var name in new[]{"StartColor","ColorOverLife","ColorScaleOverLife"})
+   {
+    var d=Field(p,name);if(d.ValueKind!=JsonValueKind.Object)continue;var t=Field(d,"Table");var v=Field(t,"Values");if(v.ValueKind!=JsonValueKind.Array||Num(t,"EntryStride",0)!=3)return false;
+    var values=v.EnumerateArray().Select(n=>n.GetDouble()).ToArray();
+    for(var i=0;i+2<values.Length;i+=3){var hi=Math.Max(values[i],Math.Max(values[i+1],values[i+2]));var lo=Math.Min(values[i],Math.Min(values[i+1],values[i+2]));if(hi-lo>.02*Math.Max(1e-6,Math.Abs(hi)))return false;}
+   }
+  }
+  return true;
+ }
+ // A greyscale goo silhouette shaded by a matcap (the audit matcap rule) on a graph with a "ColorSwitch" dynamic parameter, whose emitter
+ // feeds no hue (Thrash's and Wingman's VanishGoo splats Aggrobot_X_32/33/35_goo_MI and Aggrobot_Q_Trail_VanishGoo_02_Inst: particle colour
+ // white or 0.9125 grey, ColorSwitch 0 -> 1 -> 0 over life): the goo's hue is chosen inside the unexported graph, so the translation is a
+ // grey silhouette (drawn, metre-sized dark grey shapes trailed Thrash). Not drawn. An emitter that feeds a hue keeps drawing (Wingman's
+ // yellow bubble trail on Aggrobot_simple_bubbles, ColorSwitch 1).
+ internal bool GraphColour(Emitter e)=>InAuditContext&&graphColour.GetValue(e,x=>new(GraphColourOf(x))).Value;
+ readonly ConditionalWeakTable<Emitter,StrongBox<bool>> graphColour=new();
+ bool GraphColourOf(Emitter e)=>SurfaceFor(e.Material) is { } s&&s.Key.Contains("+audit-matcap:",StringComparison.Ordinal)&&Math.Abs(s.Tint.X-s.Tint.Y)<1e-6&&Math.Abs(s.Tint.Y-s.Tint.Z)<1e-6&&DynamicNames(e.Material)?.Contains("ColorSwitch",StringComparer.Ordinal)==true&&NeutralColour(e);
+ // ParticleModuleTeamColor (Riot): the TeamColor material parameter it writes per particle, BaseColor for the owner's team and
+ // DefaultEnemyColor for the other team (colour-blind variants are not applied).
+ internal sealed record TeamColors(Vector3D Ally,Vector3D Enemy);
+ static readonly ConditionalWeakTable<Emitter,TeamColors> teamColors=new();static readonly TeamColors NoTeam=new(new(1,1,1),new(1,1,1));
+ internal static TeamColors? TeamColorOf(Emitter e)
+ {
+  var t=teamColors.GetValue(e,x=>{foreach(var m in x.Modules)if(ModuleKind(m)=="ParticleModuleTeamColor"){var p=Props(m);Vector3D C(string n){var c=Field(p,n);return new(Num(c,"R",1),Num(c,"G",1),Num(c,"B",1));}return new(C("BaseColor"),C("DefaultEnemyColor"));}return NoTeam;});
+  return ReferenceEquals(t,NoTeam)?null:t;
+ }
+ // ParticleModuleRequired.bKillOnDeactivate: the emitter's particles die when its system deactivates (read for audited projectiles only).
+ internal static bool KillOnDeactivate(Emitter e)=>Bool(e.Required,"bKillOnDeactivate");
+ internal bool HasTeamColor(string material)=>materials.TryGetValue(material,out var m)&&Field(Field(m,"vectors"),"TeamColor").ValueKind==JsonValueKind.Object;
+ // The material graph's dynamic parameter names in slot order (bundle dynamic_names from CachedExpressionData; null when not bundled).
+ internal string[]? DynamicNames(string? material)=>material is not null&&materials.TryGetValue(material,out var m)&&Field(m,"dynamic_names") is {ValueKind:JsonValueKind.Array} a?a.EnumerateArray().Select(x=>x.GetString()??"").ToArray():null;
+ // The dynamic parameter names an emitter feeds: its ParameterDynamic modules' ParamNames, a None slot taking the material graph's name.
+ readonly ConditionalWeakTable<Emitter,string[]> emitterDynamicNames=new();
+ internal string[] EmitterDynamicNames(Emitter e)=>emitterDynamicNames.GetValue(e,x=>
+ {
+  var names=new List<string>();var slots=DynamicNames(x.Material);
+  foreach(var m in x.Modules)if(ModuleKind(m)=="ParticleModuleParameterDynamic"&&Field(Props(m),"DynamicParams") is {ValueKind:JsonValueKind.Array} a){var i=0;foreach(var d in a.EnumerateArray()){var n=Text(d,"ParamName")??"None";names.Add(n=="None"&&slots is {Length:4}&&i<4?slots[i]:n);i++;}}
+  return [..names];
+ });
+ // A material-side flipbook whose layout lives in the unexported graph: the particle feeds a "Flipbook" phase (dynamic parameter) but the
+ // material names no Rows/Columns and the emitter no sub-images (Clove's decay burst SMO_Q_Impact_TFX, a 3 x 2 sheet, and its smoke shell).
+ // Drawn, the whole sheet showed on one plane; it is not drawn.
+ internal bool GraphFlipbook(Emitter e,Surface? s)=>s is {FlipColumns:0}&&Num(e.Required,"SubImages_Horizontal",1)*Num(e.Required,"SubImages_Vertical",1)<=1&&EmitterDynamicNames(e).Any(n=>n.Equals("Flipbook",StringComparison.OrdinalIgnoreCase));
+}
+
+internal static partial class NativeVfxScene
+{
+ // The ability actors this audit presents with their class-default effect containers, CDO particle templates and recorded pawn tracks.
+ // Smokes, Reyna and Iso keep their own streams' presentation.
+ static readonly string[] AuditScope=["/Characters/AggroBot/","/Characters/Thorne/","/Characters/Iris/S0/Ability_4/","/Characters/Iris/S0/Ability_X/","/Characters/Smonk/S0/Ability_Q/","/Characters/Hunter/S0/Ability_4/","/Characters/Wushu/S0/Ability_4/Projectile_"];
+ internal static bool InAuditScope(string classPath)=>!NativeVfx.AuditOff&&AuditClass(classPath);
+ // A class of the audit scope whether or not the audit is on (reporting and isolation evidence).
+ internal static bool AuditClass(string classPath){foreach(var a in AuditScope)if(classPath.Contains(a,StringComparison.Ordinal))return true;return false;}
+ // Components named *1P (PawnMesh1P, CosmeticCharacterMesh1P, WeaponMesh1P) are the owning player's first-person meshes (bOnlyOwnerSee is
+ // set by the native constructors, not serialized): never drawn on a world actor. Inferred from the ShooterGame 1P/3P naming.
+ internal static bool FirstPersonOnly(NativeVfx.Actor actor,NativeVfx.Component c)=>InAuditScope(actor.Path)&&c.Name.EndsWith("1P",StringComparison.Ordinal);
+ // Verification only (--capture-native-shots "only"/"explode"): keep only the world parts whose source passes.
+ internal static Func<string,bool>? SourceFilter;
+ // Viewer relation of the audited actor being placed (null outside the audit scope or when unknown); read by TeamFactor.
+ [ThreadStatic] static bool? relation;
+ // Set while an audited projectile is placed: when its recorded flight ends (impact or channel close) its systems deactivate and the
+ // particles of emitters flagged bKillOnDeactivate end with them (the engine kills them; without this Dizzy's 200 s GlowDark and 10 s
+ // light cards of each plasma shot lingered as a full-screen haze for the 3 s tail). Destruction containers are their own systems.
+ [ThreadStatic] static bool killOnDeactivate;
+ // ParticleModuleTeamColor on an audited material with a TeamColor parameter: the module's ally or enemy colour by viewer relation
+ // replaces the material's TeamColor default when that vector was the tint, else multiplies the emission (inferred wiring). Unknown
+ // relation: unchanged.
+ static Vector3D TeamFactor(NativeVfx.Emitter e,NativeVfx.Surface s)
+ {
+  if(relation is not { } ally||NativeVfx.TeamColorOf(e) is not { } team||!NativeVfx.LoadBundled().HasTeamColor(s.Material))return new(1,1,1);
+  var c=ally?team.Ally:team.Enemy;return s.TintVector=="TeamColor"?new(c.X/Math.Max(1e-6,s.Tint.X),c.Y/Math.Max(1e-6,s.Tint.Y),c.Z/Math.Max(1e-6,s.Tint.Z)):c;
+ }
+
+ // Surface.NearOffset/NearFade (audit "WPO Shrink when near"): opacity over the distance from the camera after the particle's camera offset.
+ static double NearFactor(NativeVfx.Surface s,Point3D center,Point3D eye,double cameraOffset)=>Math.Clamp(((center-eye).Length-cameraOffset-s.NearOffset)/Math.Max(1,s.NearFade),0,1);
+ // A sprite whose colour is a flipbook sheet the material lays out itself (texture named *Flipbook*, no Rows/Columns parameters and no
+ // Cascade sub-images): the layout is in the unexported graph, so drawing it would show the whole sheet (Gekko's reclaim-orb goo splash).
+ static bool UnlaidFlipbook(NativeVfx.Particle p)=>p.Columns*p.Rows==1&&p.Surface is {FlipColumns:0} s&&s.TextureParameter.Contains("Flipbook",StringComparison.OrdinalIgnoreCase);
+ // A particle's dynamic parameter by name: the module's ParamName, else the material graph's name for the same slot (a module whose four
+ // ParamNames are None feeds the material's DynamicParameter slots by index, as the engine does; Sova's AOE_Sphere: Fresnel, FadeDist).
+ internal static double? AuditDynamic(NativeVfx vfx,NativeVfx.Particle p,params string[] names)
+ {
+  if(p.NamedDynamic is not { } d)return null;foreach(var n in names)if(p.Param(n) is { } v)return v;
+  if(d.Length!=4||vfx.DynamicNames(p.Surface?.Material) is not {Length:4} slots)return null;
+  for(var i=0;i<4;i++)if(d[i].Name=="None"&&names.Contains(slots[i],StringComparer.Ordinal))return d[i].Value;
+  return null;
+ }
+ // A sprite on a material-side flipbook (Rows and Columns/Column material scalars, no Cascade sub-images) whose particle carries an
+ // "Animation Phase" dynamic parameter (Miks' glyph sheet IRIS_Energy-05_FB on IRIS_MeshFlipbook_MAT, 4 x 4): the frame is phase x frames,
+ // row-major, as the AnimPhase rule of the evaluator. Without it the whole 16-glyph sheet was drawn on one quad. Inferred from the names.
+ static NativeVfx.Particle AuditFlipbook(NativeVfx vfx,NativeVfx.Particle p)
+ {
+  if(p.Emitter.Kind=="mesh"||p.Columns*p.Rows!=1||p.Surface is not {FlipColumns:>1,FlipRows:>0} s||AuditDynamic(vfx,p,"Animation Phase","AnimPhase") is not { } phase)return p;
+  var frames=s.FlipColumns*s.FlipRows;var fi=Math.Clamp((int)Math.Floor(Math.Clamp(phase,0,.9999)*frames),0,frames-1);return p with{Columns=s.FlipColumns,Rows=s.FlipRows,Frame=fi,Next=fi,FrameBlend=0};
+ }
+ // A textureless translucent material on a flat mesh particle (Clove's SMO_CircleParticle_* circle cards on Simple_Plane, whose only
+ // parameter is "falloff") takes the procedural radial falloff a sprite of that material gets ("falloff" as its exponent, audit context);
+ // drawn as a mesh it was a uniform square under the decay explosion. Inferred from the material name and parameters.
+ static NativeVfx.Surface AuditPlane(NativeVfx vfx,NativeVfx.Surface s,NativeVfx.MeshData mesh)
+ {
+  var b=mesh.Bounds;var flat=Math.Min(b.SizeX,Math.Min(b.SizeY,b.SizeZ))<=.01*Math.Max(b.SizeX,Math.Max(b.SizeY,b.SizeZ));
+  return s.Key=="white"&&!s.Opaque&&flat?vfx.SpriteSurfaceFor(s.Material)??s:s;
+ }
+ // A translucent mesh-particle material whose graph names a dynamic parameter "Fresnel" (Sova's shock-dart AOE_Sphere: Fresnel 2 -> 10 over
+ // the particle's life, no other inputs) takes it as the exponent of a rim opacity (1 - |N.V|)^Fresnel. Drawn uniformly the 4 m sphere was
+ // a solid white shell. The wiring is inferred from the name; the names and values are native.
+ static NativeVfx.Surface AuditFresnel(NativeVfx vfx,NativeVfx.Surface s,NativeVfx.Particle p)
+ {
+  if(s.Opaque||s.RimMultiply>0||s.Material!=p.Surface?.Material||AuditDynamic(vfx,p,"Fresnel") is not { } f||f<=0)return s;
+  return s with{RimPower=f,RimMultiply=1};
+ }
+
+ // ---- recorded impacts. Each projectile's impact, one-to-one in launch order. Candidates (same agent, compatible effect context) are the
+ // world objects created during the flight (up to 500 ms after the projectile's end) and a projectile that takes over exactly when this one
+ // ends (a chained projectile: Dizzy's flight hands over to her orb-spawner fall). Preference: on the launch heading (within 15°), then
+ // created when the projectile's channel closed (within 60 ms), then the earliest; never one an earlier projectile already claimed. The
+ // earlier rule (first object of the agent) gave two Jett smokes thrown 1.1 s apart the same smoke, and a re-thrown thumper the previous
+ // thumper's pulse.
+ static readonly object impactGate=new();static AbilityData? impactData;static Dictionary<int,AbilityData.Object>? impacts;
+ static AbilityData.Object? AssignedImpact(AbilityData data,AbilityData.Object projectile)
+ {
+  if(!InAuditScope(projectile.ClassPath))return data.WorldObjects.Where(o=>o.Kind=="world_object"&&Agent(o.ClassPath)==Agent(projectile.ClassPath)&&o.StartMs>=projectile.StartMs&&o.StartMs<=projectile.EndMsExclusive+500&&(projectile.ContextCharacterGuid==0||o.ContextCharacterGuid==0||o.ContextCharacterGuid==projectile.ContextCharacterGuid)).OrderBy(o=>o.StartMs).FirstOrDefault();
+  lock(impactGate){if(!ReferenceEquals(impactData,data)||impacts is null){impacts=AssignImpacts(data);impactData=data;}return impacts.TryGetValue(projectile.ActorGuid,out var o)?o:null;}
+ }
+ static Dictionary<int,AbilityData.Object> AssignImpacts(AbilityData data)
+ {
+  var result=new Dictionary<int,AbilityData.Object>();var claimed=new HashSet<int>();
+  foreach(var p in data.WorldObjects.Where(o=>o.Kind=="projectile"&&InAuditScope(o.ClassPath)).OrderBy(o=>o.StartMs).ThenBy(o=>o.ActorGuid))
+  {
+   var agent=Agent(p.ClassPath);
+   var candidates=data.WorldObjects.Where(o=>o.ActorGuid!=p.ActorGuid&&!claimed.Contains(o.ActorGuid)&&Agent(o.ClassPath)==agent&&(p.ContextCharacterGuid==0||o.ContextCharacterGuid==0||o.ContextCharacterGuid==p.ContextCharacterGuid)
+    &&(o.Kind=="world_object"&&o.StartMs>=p.StartMs&&o.StartMs<=p.EndMsExclusive+500||o.Kind=="projectile"&&o.StartMs>p.StartMs&&Math.Abs(o.StartMs-p.EndMsExclusive)<=20)).ToList();
+   if(candidates.Count==0)continue;var a=Ue(p.LocationCm);
+   double Heading(AbilityData.Object o){var d=Ue(o.LocationCm)-a;if(d.X*d.X+d.Y*d.Y<50*50)return 0;return Math.Abs(((Math.Atan2(d.Y,d.X)*180/Math.PI-p.YawDeg)%360+540)%360-180);}
+   bool AtEnd(AbilityData.Object o)=>Math.Abs(o.StartMs-p.EndMsExclusive)<=60;
+   var pick=candidates.Where(o=>Heading(o)<=15).OrderBy(o=>AtEnd(o)?0:1).ThenBy(o=>o.StartMs).FirstOrDefault()??candidates.Where(AtEnd).OrderBy(o=>o.StartMs).FirstOrDefault()??candidates.OrderBy(o=>o.StartMs).First();
+   result[p.ActorGuid]=pick;claimed.Add(pick.ActorGuid);
+  }
+  return result;
+ }
+
+ // ---- owner of a recorded ability actor when two players play its agent (two Gekkos here) and the replay's effect context does not name
+ // a player of that agent (context 0, or the target). Recorded linkage, in order: the actor it follows from (the projectile whose assigned
+ // impact it is; a projectile or pawn of the agent whose channel closed within 60 ms of its creation: Dizzy's flight -> orb spawner ->
+ // reclaim orb, Wingman/Thrash -> reclaim orb; an earlier live actor of the agent within 150 cm: Mosh pit -> its reclaim orb), then for a
+ // projectile or pawn the player whose recorded equipment interval of the same ability slot (S0/Ability_4|E|Q|X) was active at the launch
+ // or ended at most 1.5 s before it (the latest). The linkage rules are inferred; the intervals and channels are recorded.
+ static readonly object auditOwnerGate=new();static AbilityData? ownerData;static Dictionary<int,(int Owner,string Basis)>? owners;
+ internal static (int Owner,string Basis) AuditOwner(AbilityData data,AbilityData.Object o)
+ {
+  lock(auditOwnerGate)
+  {
+   if(!ReferenceEquals(ownerData,data)||owners is null){owners=[];ownerData=data;}
+   if(owners.TryGetValue(o.ActorGuid,out var known))return known;var r=ResolveOwner(data,o,0);owners[o.ActorGuid]=r;return r;
+  }
+ }
+ static string Slot(string classPath){var parts=classPath.Split('/');var i=Array.IndexOf(parts,"S0");return i>=0&&i+1<parts.Length?parts[i+1]:"";}
+ static (int,string) ResolveOwner(AbilityData data,AbilityData.Object o,int depth)
+ {
+  var match=MatchData.LoadBundled();var agent=Agent(o.ClassPath);var players=match.Players.Where(p=>p.AgentCodename==agent).ToArray();
+  if(o.ContextCharacterGuid>0&&match.IndexOfGuid(o.ContextCharacterGuid) is var c and >=0&&match.Players[c].AgentCodename==agent)return(c,"recorded effect context");
+  if(players.Length==1)return(players[0].Index,"only player of the agent");if(players.Length==0)return(-1,"no player of the agent");
+  if(depth<6&&Predecessor(data,o) is { } p){var (owner,basis)=ResolveOwner(data,p,depth+1);if(owner>=0)return(owner,$"follows #{p.ActorGuid} ({basis})");}
+  if(o.Kind is "projectile" or "ability_pawn")
+  {
+   var slot=Slot(o.ClassPath);var t=o.StartMs;var classes=data.WorldObjects.Where(x=>x.Kind=="equipment"&&Agent(x.ClassPath)==agent&&Slot(x.ClassPath)==slot).Select(x=>x.ClassPath.Split('/')[^1]).ToHashSet(StringComparer.Ordinal);
+   var e=data.EquipmentIntervals.Where(x=>classes.Contains(x.ClassName)&&x.StartMs<=t+100&&x.EndMsExclusive>=t-1500&&x.Player>=0&&x.Player<match.Players.Count&&match.Players[x.Player].AgentCodename==agent).OrderByDescending(x=>x.StartMs<=t&&t<x.EndMsExclusive).ThenByDescending(x=>x.EndMsExclusive).FirstOrDefault();
+   if(e is not null)return(e.Player,$"recorded {e.ClassName} equip {e.StartMs}-{e.EndMsExclusive} ms");
+  }
+  return(-1,"unresolved (two players of the agent)");
+ }
+ static AbilityData.Object? Predecessor(AbilityData data,AbilityData.Object o)
+ {
+  var agent=Agent(o.ClassPath);
+  var impactOf=data.WorldObjects.FirstOrDefault(p=>p.Kind=="projectile"&&p.ActorGuid!=o.ActorGuid&&Agent(p.ClassPath)==agent&&ReferenceEquals(AssignedImpact(data,p),o));if(impactOf is not null)return impactOf;
+  var chained=data.WorldObjects.Where(p=>p.Kind is "projectile" or "ability_pawn"&&p.ActorGuid!=o.ActorGuid&&Agent(p.ClassPath)==agent&&p.StartMs<o.StartMs&&Math.Abs(p.EndMsExclusive-o.StartMs)<=60).OrderBy(p=>Math.Abs(p.EndMsExclusive-o.StartMs)).FirstOrDefault();if(chained is not null)return chained;
+  if(o.Kind!="world_object")return null;
+  return data.WorldObjects.Where(p=>p.Kind=="world_object"&&p.ActorGuid!=o.ActorGuid&&Agent(p.ClassPath)==agent&&p.StartMs<o.StartMs&&p.EndMsExclusive>=o.StartMs-100&&Math.Sqrt(Math.Pow(p.LocationCm.X-o.LocationCm.X,2)+Math.Pow(p.LocationCm.Y-o.LocationCm.Y,2))<=150).OrderByDescending(p=>p.StartMs).FirstOrDefault();
+ }
+
+ // ---- a projectile with no recorded impact actor whose class flies straight (FiniteSpeedMovement with ProjectileGravityScale 0: Dizzy's
+ // plasma shots, 10000 cm/s): the recorded launch point along the recorded launch pitch/yaw at the native speed, for the recorded life
+ // (the channel close is taken as the hit; inferred - no hit point is recorded), then held there for the destruction effects.
+ internal static Func<double,Matrix3D>? StraightFlight(NativeVfx vfx,AbilityData.Object o)
+ {
+  if(!InAuditScope(o.ClassPath)||o.Kind!="projectile"||vfx.ActorFor(o.ClassPath) is not { } actor||vfx.ProjectileMovement(actor.Path) is not var (speed,gravity)||speed<=0||gravity!=0)return null;
+  var start=(Vector3D)Ue(o.LocationCm);var rotation=new Vector3D(o.PitchDeg,o.YawDeg,o.RollDeg);var p=o.PitchDeg*Math.PI/180;var y=o.YawDeg*Math.PI/180;var dir=new Vector3D(Math.Cos(p)*Math.Cos(y),Math.Cos(p)*Math.Sin(y),Math.Sin(p));var life=Math.Max(0,(o.EndMsExclusive-o.StartMs)/1000d);
+  return s=>Trs(start+dir*speed*Math.Clamp(s,0,life),rotation,new(1,1,1));
+ }
+ // ---- recorded pawn root. An ability pawn (Gekko's Wingman, Thrash) follows its recorded movement samples (corrected parser export,
+ // remote_character_movement: capsule centre and yaw), linearly interpolated, yaw by the shortest arc; null without a track.
+ internal static Func<double,Matrix3D>? PawnPath(NativeVfx vfx,AbilityData.Object o)
+ {
+  if(!InAuditScope(o.ClassPath)||o.Kind!="ability_pawn"||vfx.PawnTrack(o.ActorGuid) is not {Length:>0} track)return null;var times=track.Select(x=>(double)x.TimeMs).ToArray();
+  return s=>
+  {
+   var t=o.StartMs+s*1000;var i=Array.BinarySearch(times,t);if(i<0)i=~i-1;i=Math.Clamp(i,0,track.Length-1);var j=Math.Min(track.Length-1,i+1);var a=track[i];var b=track[j];
+   var f=j==i||b.TimeMs==a.TimeMs?0:Math.Clamp((t-a.TimeMs)/(b.TimeMs-a.TimeMs),0,1);var dy=((b.YawDeg-a.YawDeg)%360+540)%360-180;
+   return Trs((Vector3D)a.PositionUe+((Vector3D)b.PositionUe-(Vector3D)a.PositionUe)*f,new(0,a.YawDeg+dy*f,0),new(1,1,1));
+  };
+ }
+
+ // ---- team variants a class default names "Ally <component>" (Gekko's reclaim orbs: "Ally Orb VFX" for the Orb_VFX component): the
+ // blueprint swaps that component's template for viewers allied with the owner (inferred from the property name; the CDO component holds
+ // the template everyone else sees).
+ // Enemy viewers see the component's enemy-coloured sibling system when the bundle pairs one (Sova's shock trail/AOE *_FOE_VFX).
+ internal static string? TeamTemplate(NativeVfx vfx,NativeVfx.Actor actor,NativeVfx.Component c,bool? ally)=>!InAuditScope(actor.Path)?null:ally==false?vfx.FoeVariant(actor.Path,c.Name):AllyTemplate(actor,c,ally);
+ internal static string? AllyTemplate(NativeVfx.Actor actor,NativeVfx.Component c,bool? ally)
+ {
+  if(ally!=true||!InAuditScope(actor.Path))return null;var key=Norm(c.Name);foreach(var (k,v) in actor.Templates)if(k.StartsWith("Ally ",StringComparison.Ordinal)&&Norm(k[5..])==key)return v;return null;
+  static string Norm(string s)=>s.Replace("_GEN_VARIABLE","",StringComparison.Ordinal).Replace("_","",StringComparison.Ordinal).Replace(" ","",StringComparison.Ordinal).ToLowerInvariant();
+ }
+
+ // ---- class-default effect containers played on a world actor. When each plays is inferred from the property name (the blueprint graph
+ // that calls them is not exported): Landing/Deploy/Spawn/Explosion ("Exposion FXC") from the recorded spawn; *Loop/Active/Timer and a
+ // component's play-until-trigger effect (Comp_Projectile_CosmeticPlayEffectUntilTrigger: Jett's smoke ball) for the recorded lifetime;
+ // Destroyed/Timed Out at the recorded destruction (only when the replay closed the channel; one of them); WindUp before each thump of a
+ // thumper (slams at WindupDuration + k*ThumpDuration from the class defaults, which the recorded concuss pulse spawns at +1.0/+3.0/+5.0 s
+ // match). Spawn and lifetime containers follow the actor (an effect container attaches to its owner); the destruction one stays where the
+ // actor ended. Hit/Ricochet/Travel/StickIndicator/ChargeUp and HUD-only containers have no recorded moment here and are not played. Each
+ // container's spawners: the ally or enemy template by viewer relation (enemy when unknown) at the spawner's Offset/Rotation/Scale; with a
+ // ParticleSystemBaseRadius class default and an actor Radius the system scales by Radius/BaseRadius (inferred: Clove's decay explosion
+ // 400/600). Mesh spawners (Sage's slow-orb mesh in its patch-spawn container) are animated by the container's script and are not drawn.
+ internal enum FxcWhen{None,Spawn,Lifetime,End,Windup}
+ internal static FxcWhen When(string property)
+ {
+  var p=property.Replace(" ","",StringComparison.Ordinal).Replace("_","",StringComparison.Ordinal).ToLowerInvariant();
+  // <component>.<property>: of the containers blueprint components name, only the projectile's play-until-trigger effect plays on the
+  // actor itself (target handlers apply theirs to other players; footstep, melee-impact and use effects have no recorded moment)
+  // and a GrenadePlayEffectContainer's effect type (the projectile's detonation burst) plays where the projectile's recorded life ended
+  if(p.Contains('.',StringComparison.Ordinal))return p.Contains("untiltrigger",StringComparison.Ordinal)?FxcWhen.Lifetime:p.StartsWith("grenadeplayeffectcontainer.",StringComparison.Ordinal)?FxcWhen.End:FxcWhen.None;
+  if(p.Contains("windup",StringComparison.Ordinal))return p.Contains("projectile",StringComparison.Ordinal)?FxcWhen.None:FxcWhen.Windup;
+  if(p.Contains("destroyed",StringComparison.Ordinal)||p.Contains("timedout",StringComparison.Ordinal))return FxcWhen.End;
+  if(p.Contains("loop",StringComparison.Ordinal)||p.Contains("active",StringComparison.Ordinal)||p.Contains("timer",StringComparison.Ordinal)||p.Contains("untiltrigger",StringComparison.Ordinal))return FxcWhen.Lifetime;
+  if(p.Contains("landing",StringComparison.Ordinal)||p.Contains("deploy",StringComparison.Ordinal)||p.Contains("spawn",StringComparison.Ordinal)||p.Contains("exposion",StringComparison.Ordinal)||p.Contains("explosion",StringComparison.Ordinal))return FxcWhen.Spawn;
+  return FxcWhen.None;
+ }
+ // Class-default particle templates the blueprint spawns attached to the actor for its whole life (Clove's decay nade "Projectile Emitter").
+ static readonly string[] AttachedTemplates=["Projectile Emitter"];
+ internal static bool AttachedTemplate(string key)=>AttachedTemplates.Contains(key,StringComparer.Ordinal);
+ // An audited actor with no drawable component of its own is still placed when its class plays effect containers (Sage's slow field).
+ internal static bool HasWorldFx(NativeVfx vfx,AbilityData.Object o,NativeVfx.Actor actor)=>InAuditScope(o.ClassPath)&&vfx.ActorFxc(actor.Path).Count>0;
+ static void AddWorldFx(List<Part> parts,NativeVfx vfx,NativeVfx.Actor actor,AbilityData.Object o,Func<double,Matrix3D> at,double age,double stop,bool? ally,Point3D eye,ICollection<string>? notes)
+ {
+  var tail=TailMs/1000d;
+  foreach(var key in AttachedTemplates)
+  {
+   if(!actor.Templates.TryGetValue(key,out var path)||vfx.System(path) is not { } system||age>stop+tail)continue;
+   AddSystem(parts,vfx,system,new(at,age,stop,o.ActorGuid*7919+key.Length,o.ClassPath+" / "+key+" / "+path),eye,false);notes?.Add($"{o.ClassPath} #{o.ActorGuid}: class default '{key}' attached for the recorded flight");
+  }
+  var endPlayed=false;
+  foreach(var (property,fxcPath) in vfx.ActorFxc(actor.Path).OrderBy(x=>x.Property.Contains("Destroyed",StringComparison.OrdinalIgnoreCase)?0:1).ThenBy(x=>x.Property,StringComparer.Ordinal))
+  {
+   var when=When(property);if(when==FxcWhen.None||vfx.Fxc(fxcPath) is not { } fxc||!fxc.Spawners.Any(s=>s.Ally is not null||s.Enemy is not null))continue;
+   if(when==FxcWhen.End){if(!o.EndRecorded||endPlayed)continue;endPlayed=true;}
+   var life=fxc.Scalars.TryGetValue("InitialLifeSpan",out var l)&&l>0?l:0;
+   List<(double Start,double Length)> windows=when switch{FxcWhen.Spawn=>[(0d,life>0?life:stop)],FxcWhen.Lifetime=>[(0d,stop)],FxcWhen.End=>[(stop,life>0?life:1d)],FxcWhen.Windup=>WindupWindows(actor,stop),_=>new List<(double,double)>()};
+   var scale=fxc.Scalars.TryGetValue("ParticleSystemBaseRadius",out var baseRadius)&&baseRadius>0&&actor.Scalars.TryGetValue("Radius",out var radius)&&radius>0?radius/baseRadius:1;var k=0;
+   foreach(var (start,length) in windows)
+   {
+    k++;var a=age-start;if(a<0||a>length+tail)continue;
+    foreach(var sp in fxc.Spawners)
+    {
+     var template=ally==true?sp.Ally??sp.Enemy:sp.Enemy??sp.Ally;if(vfx.System(template) is not { } system)continue;var local=Trs(sp.Location*scale,sp.RotationDeg,sp.Scale*scale);
+     Func<double,Matrix3D> place;var begin=start;if(when!=FxcWhen.End)place=s=>{var m=local;m.Append(at(Math.Min(begin+s,stop)));return m;};else{var fixedAt=local;fixedAt.Append(at(Math.Min(start,Math.Max(0,stop))));place=_=>fixedAt;}
+     AddSystem(parts,vfx,system,new(place,a,length,o.ActorGuid*131+k*17+sp.Component.Length,o.ClassPath+" / "+property+" / "+template),eye,false);
+    }
+    notes?.Add($"{o.ClassPath} #{o.ActorGuid}: '{property}' {fxcPath.Split('/')[^1]} ({when}, window {start:0.###}+{length:0.###} s, inferred from the property name{(scale!=1?$", scale {scale:0.###}":"")})");
+   }
+  }
+ }
+ static List<(double Start,double Length)> WindupWindows(NativeVfx.Actor actor,double stop)
+ {
+  var list=new List<(double,double)>();if(!actor.Scalars.TryGetValue("WindupDuration",out var w)||!actor.Scalars.TryGetValue("ThumpDuration",out var d)||w<=0||d<=0)return list;
+  for(var slam=w;slam<=stop+1e-6&&list.Count<64;slam+=d)list.Add((slam-w,w));return list;
+ }
+}

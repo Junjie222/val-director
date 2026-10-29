@@ -1,0 +1,284 @@
+using System.Text.Json.Serialization;
+
+namespace ValorantMvm;
+
+// A frame's grading is shared by the live GPU pass and traced resolve. The lens is physically sampled by the path tracer;
+// raster uses the same signed circle of confusion with a depth-layered colour filter.
+sealed record CompositionSettings
+{
+ // Per-frame object snapshot; persisted once as CineProject.SceneObjects, never inside Look/Scene presets.
+ [JsonIgnore] public IReadOnlyList<SceneObject>? Objects {get;init;}
+ [JsonIgnore] internal MovementKeyState? MovementKeys {get;init;}
+ public double ExposureEv {get;init;}
+ public double Temperature {get;init;}
+ public double Tint {get;init;}
+ public double Contrast {get;init;}=1;
+ public double Saturation {get;init;}=1;
+ // Authored world material fade. Zero keeps the original surfaces and adds no project/preset field.
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public double WhiteWorldAmount {get;init;}
+ // Stored as an offset so existing project/preset bytes retain their default shading without an added field.
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public double WhiteWorldShadowDepthOffset {get;init;}
+ public double Bloom {get;init;}
+ public double Vignette {get;init;}
+ public double LetterboxAspect {get;init;}
+ public bool DepthOfField {get;init;}
+ public bool AutoFocus {get;init;}=true;
+ public double FocusDistanceCm {get;init;}=1000;
+ public double ApertureFStop {get;init;}=2.8;
+ // Explicit artistic multiplier, kept separate from physical aperture and focus. Old projects deserialize to the physical 1x lens.
+ public double BlurStrength {get;init;}=1;
+ public bool PreviewEnabled {get;init;}=true;
+ public bool TracedPreview {get;init;}// Legacy preference retained for project round trips. Rendering a preview is an explicit command.
+ public int PreviewSamples {get;init;}=16;
+ public bool CustomLighting {get;init;}
+ public double SunAzimuth {get;init;}=135;
+ public double SunElevation {get;init;}=45;
+ public double SunIntensity {get;init;}=1;
+ public double SkyIntensity {get;init;}=1;
+ public double SunWarmth {get;init;}
+ public double SunAngularSize {get;init;}=.5357;
+ public bool CustomFog {get;init;}
+ public bool FogEnabled {get;init;}=true;
+ public double FogDensity {get;init;}=1;
+ public double FogHeightCm {get;init;}
+ public double FogHeightFalloff {get;init;}=1;
+ public double FogStartCm {get;init;}
+ public double FogRed {get;init;}=.5;
+ public double FogGreen {get;init;}=.6;
+ public double FogBlue {get;init;}=.7;
+ // Relight: share of the map's baked light (bounce, sky, lamps) kept when the user's sun replaces the recorded sun.
+ public double BakedBounce {get;init;}=1;
+ // Volumetric sun shafts (path traced): density multiplier, forward scattering and range from the camera.
+ public double ShaftAmount {get;init;}=1;
+ public double ShaftScatter {get;init;}=.6;
+ public double ShaftRangeM {get;init;}=80;
+ // Sunlit dust motes (path traced): a procedural, seeded particle field around the camera. 0 = off.
+ public double DustAmount {get;init;}
+ public double DustSizeMm {get;init;}=1.2;
+ public double DustRangeM {get;init;}=10;
+ public double DustBrightness {get;init;}=6;
+ public bool AdaptiveSampling {get;init;}=true;
+ public double NoiseThreshold {get;init;}=.02;
+ public int MinimumSamples {get;init;}=16;
+ // Auto exposure. Off by default: Pearl and Corrode pin exposure (post-process
+ // AutoExposureMin = Max brightness 1). While on, the metered exposure plus compensation replaces the manual Exposure value.
+ public bool AutoExposure {get;init;}
+ public double AutoExposureSpeed {get;init;}=2;
+ public double AutoExposureCompensation {get;init;}
+ // Finish: film grain (applied last, on the output pixel grid) and lateral chromatic aberration.
+ public double GrainAmount {get;init;}
+ public double GrainSizePx {get;init;}=1.5;
+ public bool GrainColour {get;init;}
+ public int GrainSeed {get;init;}
+ public double ChromaticAberration {get;init;}
+ // Lens flare. Authored: the map records LensFlareIntensity 0 without its override.
+ public bool LensFlare {get;init;}
+ public double FlareIntensity {get;init;}=1;
+ public double FlareThreshold {get;init;}=.85;
+ public int FlareGhosts {get;init;}=5;
+ public double FlareHalo {get;init;}=.5;
+ public double FlareStreak {get;init;}=.8;
+ public double FlareStreakLength {get;init;}=.6;
+ public double FlareSun {get;init;}=1;
+ public int FlareTint {get;init;}
+ public int FlareStreakTint {get;init;}
+ // Atmosphere (atmosphere pass): an authored sky with a procedural cloud layer and moving cloud shadows, night (moon light, stars, a
+ // night relight that keeps the map lamps) and rain with a wet-surface water shader. Every default is "off" or unused while off: a
+ // project that leaves them alone saves and renders exactly as before. Mirrors Environment Sky/Clouds/Weather cards.
+ public bool Clouds {get;init;}
+ public double CloudCoverage {get;init;}=.5;
+ public double CloudBaseM {get;init;}=600;
+ public double CloudWindSpeed {get;init;}=6;
+ public double CloudWindDirection {get;init;}=60;
+ public double CloudSoftness {get;init;}=.5;
+ public double CloudShadows {get;init;}=.8;
+ public double Night {get;init;}
+ public double Stars {get;init;}=.6;
+ public double MoonSize {get;init;}=2;
+ public int Weather {get;init;}
+ public double RainIntensity {get;init;}=.6;
+ public double RainWind {get;init;}=2;
+ public double RainWindDirection {get;init;}=60;
+ public double Wetness {get;init;}=.8;
+ public double Puddles {get;init;}=.5;
+ public double Ripples {get;init;}=1;
+ public double Splashes {get;init;}=.6;
+ public bool Lightning {get;init;}
+ public double LightningInterval {get;init;}=12;
+ public double LightningStrength {get;init;}=1;
+ public int LightningSeed {get;init;}
+ // Night needs the custom light (the moon is the user's directional light); clouds, night and weather each switch the authored sky on.
+ [JsonIgnore] public bool NightActive=>CustomLighting&&Night>0;
+ [JsonIgnore] public bool Raining=>Weather==1&&RainIntensity>0;
+ [JsonIgnore] public bool WetActive=>Weather==1&&(Wetness>0||Puddles>0);
+ [JsonIgnore] public bool LightningActive=>Weather==1&&Lightning&&LightningStrength>0;
+ [JsonIgnore] public bool AtmosphereSky=>Clouds||NightActive||Weather==1;
+ [JsonIgnore] public bool CloudShadowsActive=>Clouds&&CloudShadows>0&&CloudCoverage>0;
+ [JsonIgnore] public bool AtmosphereActive=>AtmosphereSky;
+ [JsonIgnore] public bool HasImageEffects=>ExposureEv!=0||Temperature!=0||Tint!=0||Contrast!=1||Saturation!=1||Bloom!=0||Vignette!=0||LetterboxAspect!=0||HasLensEffects;
+ // Effects of this pass (auto exposure, aberration, flare): when none is active the composition is exactly the earlier one.
+ [JsonIgnore] public bool HasLensEffects=>AutoExposure||ChromaticAberration>0||FlareActive;
+ [JsonIgnore] public bool FlareActive=>LensFlare&&FlareIntensity>0&&FlareThreshold<1;
+ [JsonIgnore] public bool HasFilmEffects=>GrainAmount>0;
+ public void Validate()
+ {
+  static void Range(double v,double min,double max,string name){if(!double.IsFinite(v)||v<min||v>max)throw new InvalidDataException("Invalid composition "+name+".");}
+  Range(ExposureEv,-4,4,nameof(ExposureEv));Range(Temperature,-1,1,nameof(Temperature));Range(Tint,-1,1,nameof(Tint));Range(Contrast,0,2,nameof(Contrast));Range(Saturation,0,2,nameof(Saturation));Range(Bloom,0,2,nameof(Bloom));Range(Vignette,0,1,nameof(Vignette));
+  Range(WhiteWorldAmount,0,1,nameof(WhiteWorldAmount));
+  Range(WhiteWorldShadowDepthOffset,-1,1,nameof(WhiteWorldShadowDepthOffset));
+  if(LetterboxAspect!=0)Range(LetterboxAspect,1,3,nameof(LetterboxAspect));Range(FocusDistanceCm,10,100000,nameof(FocusDistanceCm));Range(ApertureFStop,.4,32,nameof(ApertureFStop));Range(BlurStrength,1,100,nameof(BlurStrength));if(PreviewSamples is <4 or >64)throw new InvalidDataException("Invalid composition preview samples.");
+  Range(SunAzimuth,-180,180,nameof(SunAzimuth));Range(SunElevation,-10,90,nameof(SunElevation));Range(SunIntensity,0,8,nameof(SunIntensity));Range(SkyIntensity,0,4,nameof(SkyIntensity));Range(SunWarmth,-1,1,nameof(SunWarmth));Range(SunAngularSize,.1,10,nameof(SunAngularSize));
+  Range(FogDensity,0,5,nameof(FogDensity));Range(FogHeightCm,-100000,100000,nameof(FogHeightCm));Range(FogHeightFalloff,0,4,nameof(FogHeightFalloff));Range(FogStartCm,0,100000,nameof(FogStartCm));Range(FogRed,0,1,nameof(FogRed));Range(FogGreen,0,1,nameof(FogGreen));Range(FogBlue,0,1,nameof(FogBlue));
+  Range(BakedBounce,0,1,nameof(BakedBounce));Range(ShaftAmount,0,20,nameof(ShaftAmount));Range(ShaftScatter,0,.95,nameof(ShaftScatter));Range(ShaftRangeM,5,300,nameof(ShaftRangeM));
+  Range(DustAmount,0,5,nameof(DustAmount));Range(DustSizeMm,.2,10,nameof(DustSizeMm));Range(DustRangeM,1,40,nameof(DustRangeM));Range(DustBrightness,0,40,nameof(DustBrightness));
+  Range(NoiseThreshold,.001,.1,nameof(NoiseThreshold));if(MinimumSamples is <8 or >128)throw new InvalidDataException("Minimum samples must be 8–128.");
+  Range(AutoExposureSpeed,.1,20,nameof(AutoExposureSpeed));Range(AutoExposureCompensation,-4,4,nameof(AutoExposureCompensation));
+  Range(GrainAmount,0,1,nameof(GrainAmount));Range(GrainSizePx,.5,6,nameof(GrainSizePx));if(GrainSeed is <0 or >99999)throw new InvalidDataException("Invalid composition GrainSeed.");Range(ChromaticAberration,0,1,nameof(ChromaticAberration));
+  Range(FlareIntensity,0,2,nameof(FlareIntensity));Range(FlareThreshold,.75,1,nameof(FlareThreshold));if(FlareGhosts is <0 or >LensFlareMath.MaxGhosts)throw new InvalidDataException("Invalid composition FlareGhosts.");
+  Range(FlareHalo,0,2,nameof(FlareHalo));Range(FlareStreak,0,3,nameof(FlareStreak));Range(FlareStreakLength,.05,1,nameof(FlareStreakLength));Range(FlareSun,0,2,nameof(FlareSun));
+  if(FlareTint<0||FlareTint>=LensFlareMath.Tints.Length)throw new InvalidDataException("Invalid composition FlareTint.");if(FlareStreakTint<0||FlareStreakTint>=LensFlareMath.StreakTints.Length)throw new InvalidDataException("Invalid composition FlareStreakTint.");
+  Range(CloudCoverage,0,1,nameof(CloudCoverage));Range(CloudBaseM,50,5000,nameof(CloudBaseM));Range(CloudWindSpeed,0,60,nameof(CloudWindSpeed));Range(CloudWindDirection,-180,180,nameof(CloudWindDirection));Range(CloudSoftness,0,1,nameof(CloudSoftness));Range(CloudShadows,0,1,nameof(CloudShadows));
+  Range(Night,0,1,nameof(Night));Range(Stars,0,1,nameof(Stars));Range(MoonSize,.5,8,nameof(MoonSize));if(Weather is <0 or >1)throw new InvalidDataException("Invalid composition Weather.");
+  Range(RainIntensity,0,1,nameof(RainIntensity));Range(RainWind,0,20,nameof(RainWind));Range(RainWindDirection,-180,180,nameof(RainWindDirection));Range(Wetness,0,1,nameof(Wetness));Range(Puddles,0,1,nameof(Puddles));Range(Ripples,0,2,nameof(Ripples));Range(Splashes,0,1,nameof(Splashes));
+  Range(LightningInterval,2,60,nameof(LightningInterval));Range(LightningStrength,0,4,nameof(LightningStrength));if(LightningSeed is <0 or >99999)throw new InvalidDataException("Invalid composition LightningSeed.");
+ }
+ // Fields added by the look-tools pass. A project or preset that leaves them at their defaults is written exactly as before.
+ internal static readonly string[] LookToolFields=[nameof(AutoExposure),nameof(AutoExposureSpeed),nameof(AutoExposureCompensation),nameof(GrainAmount),nameof(GrainSizePx),nameof(GrainColour),nameof(GrainSeed),nameof(ChromaticAberration),
+  nameof(LensFlare),nameof(FlareIntensity),nameof(FlareThreshold),nameof(FlareGhosts),nameof(FlareHalo),nameof(FlareStreak),nameof(FlareStreakLength),nameof(FlareSun),nameof(FlareTint),nameof(FlareStreakTint)];
+ // Fields added by the atmosphere pass; like the look-tool fields they are written only when they differ from their defaults.
+ internal static readonly string[] AtmosphereFields=[nameof(Clouds),nameof(CloudCoverage),nameof(CloudBaseM),nameof(CloudWindSpeed),nameof(CloudWindDirection),nameof(CloudSoftness),nameof(CloudShadows),nameof(Night),nameof(Stars),nameof(MoonSize),
+  nameof(Weather),nameof(RainIntensity),nameof(RainWind),nameof(RainWindDirection),nameof(Wetness),nameof(Puddles),nameof(Ripples),nameof(Splashes),nameof(Lightning),nameof(LightningInterval),nameof(LightningStrength),nameof(LightningSeed)];
+ internal static readonly string[] OptionalFields=[nameof(WhiteWorldAmount),nameof(WhiteWorldShadowDepthOffset),nameof(BlurStrength),..LookToolFields,..AtmosphereFields];
+}
+
+// Editable text is a draft until commit. Refreshes may update the model without discarding a partial or invalid entry.
+sealed class NumericSettingDraft(double min,double max)
+{
+ public string Text {get;private set;}="";
+ public bool IsDirty {get;private set;}
+ public string? Error {get;private set;}
+ public void Edit(string text){Text=text;IsDirty=true;Error=null;}
+ public void Refresh(double modelValue,bool force=false)
+ {if(!force&&IsDirty)return;Text=modelValue.ToString("R",System.Globalization.CultureInfo.InvariantCulture);IsDirty=false;Error=null;}
+ public bool TryCommit(out double value)
+ {
+  if(!double.TryParse(Text,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out value)||!double.IsFinite(value)||value<min||value>max)
+  {Error=string.Create(System.Globalization.CultureInfo.InvariantCulture,$"Enter a number from {min} to {max}.");return false;}
+  Text=value.ToString("R",System.Globalization.CultureInfo.InvariantCulture);IsDirty=false;Error=null;return true;
+ }
+}
+
+static class CompositionProcessor
+{
+ static readonly double[] Linear=Enumerable.Range(0,256).Select(i=>{var c=i/255d;return c<=.04045?c/12.92:Math.Pow((c+.055)/1.055,2.4);}).ToArray();
+ static byte Srgb(double c){c=Math.Clamp(c,0,1);return (byte)Math.Clamp((int)Math.Round(255*(c<=.0031308?c*12.92:1.055*Math.Pow(c,1/2.4)-.055)),0,255);}
+ internal static (double R,double G,double B) Grade(byte r,byte g,byte b,CompositionSettings s)
+ {
+  var exposure=Math.Pow(2,s.ExposureEv);var red=Linear[r]*exposure*Math.Pow(2,s.Temperature*.45+s.Tint*.2);var green=Linear[g]*exposure*Math.Pow(2,-s.Tint*.35);var blue=Linear[b]*exposure*Math.Pow(2,-s.Temperature*.45+s.Tint*.2);
+  red=Math.Max(0,(red-.18)*s.Contrast+.18);green=Math.Max(0,(green-.18)*s.Contrast+.18);blue=Math.Max(0,(blue-.18)*s.Contrast+.18);var l=.2126*red+.7152*green+.0722*blue;
+  return (Math.Max(0,l+(red-l)*s.Saturation),Math.Max(0,l+(green-l)*s.Saturation),Math.Max(0,l+(blue-l)*s.Saturation));
+ }
+ // Render-pass layers: premultiplied top-down BGRA graded as straight colour (unpremultiply, grade, premultiply), with colour above
+ // alpha treated as additive light (grade(light) - grade(black)). Vignette and letterbox as ApplyBgra (bars become transparent);
+ // bloom is a whole-frame effect and stays on the Everything and World passes only.
+ internal static byte[] ApplyPremultipliedBgra(byte[] pixels,int width,int height,CompositionSettings settings)
+ {
+  ArgumentNullException.ThrowIfNull(pixels);settings.Validate();if(width<=0||height<=0||pixels.Length!=checked(width*height*4))throw new ArgumentException("Composition needs one complete BGRA frame.");
+  var output=(byte[])pixels.Clone();if(!settings.HasImageEffects)return output;var barHalf=settings.LetterboxAspect>0?Math.Min(1,width/(settings.LetterboxAspect*height)):1;var black=Grade(0,0,0,settings);
+  Parallel.For(0,height,y=>
+  {
+   var ny=(y+.5)*2/height-1;
+   for(var x=0;x<width;x++)
+   {
+    var i=(y*width+x)*4;if(Math.Abs(ny)>barHalf){output[i]=output[i+1]=output[i+2]=output[i+3]=0;continue;}
+    var nx=(x+.5)*2/width-1;var shade=Math.Clamp(1-settings.Vignette*(nx*nx+ny*ny)*.6,0,1);int a=pixels[i+3];var result=new double[3];
+    if(a>0)
+    {
+     static byte Straight(byte c,int a)=>(byte)Math.Min(255,(Math.Min((int)c,a)*255+a/2)/a);
+     var g=Grade(Straight(pixels[i+2],a),Straight(pixels[i+1],a),Straight(pixels[i],a),settings);result[0]=Encode(g.R*shade)*a/255d;result[1]=Encode(g.G*shade)*a/255d;result[2]=Encode(g.B*shade)*a/255d;
+    }
+    // light above the alpha (glows): graded as light over black
+    int er=Math.Max(0,pixels[i+2]-a),eg=Math.Max(0,pixels[i+1]-a),eb=Math.Max(0,pixels[i]-a);
+    if(er+eg+eb>0){var g=Grade((byte)er,(byte)eg,(byte)eb,settings);result[0]+=Math.Max(0,Encode(g.R*shade)-Encode(black.R*shade));result[1]+=Math.Max(0,Encode(g.G*shade)-Encode(black.G*shade));result[2]+=Math.Max(0,Encode(g.B*shade)-Encode(black.B*shade));}
+    output[i+2]=(byte)Math.Clamp(Math.Round(result[0]),0,255);output[i+1]=(byte)Math.Clamp(Math.Round(result[1]),0,255);output[i]=(byte)Math.Clamp(Math.Round(result[2]),0,255);
+   }
+  });return output;
+ }
+ static double Encode(double c){c=Math.Clamp(c,0,1);return 255*(c<=.0031308?c*12.92:1.055*Math.Pow(c,1/2.4)-.055);}
+ // Top-down BGRA; the input remains untouched. A neutral grade is byte-identical, including alpha.
+ public static byte[] ApplyBgra(byte[] pixels,int width,int height,CompositionSettings settings,LookFrame? frame=null)
+ {
+  ArgumentNullException.ThrowIfNull(pixels);ArgumentNullException.ThrowIfNull(settings);settings.Validate();if(width<=0||height<=0||pixels.Length!=checked(width*height*4))throw new ArgumentException("Composition needs one complete BGRA frame.");
+  var output=(byte[])pixels.Clone();if(!settings.HasImageEffects)return output;if(settings.HasLensEffects){ApplyLens(pixels,output,width,height,settings,frame??LookFrame.None);return output;}var bloomStep=Math.Max(1,(int)Math.Floor(Math.Min(width,height)*.006));var barHalf=settings.LetterboxAspect>0?Math.Min(1,width/(settings.LetterboxAspect*height)):1;
+  Parallel.For(0,height,y=>
+  {
+   var ny=(y+.5)*2/height-1;
+   for(var x=0;x<width;x++)
+   {
+    var i=(y*width+x)*4;if(Math.Abs(ny)>barHalf){output[i]=output[i+1]=output[i+2]=0;output[i+3]=255;continue;}
+    var c=Grade(pixels[i+2],pixels[i+1],pixels[i],settings);var red=c.R;var green=c.G;var blue=c.B;
+    if(settings.Bloom>0)
+    {
+     double br=0,bg=0,bb=0;
+     for(var oy=-1;oy<=1;oy++)for(var ox=-1;ox<=1;ox++)
+     {
+      var xx=Math.Clamp(x+ox*bloomStep,0,width-1);var yy=Math.Clamp(y+oy*bloomStep,0,height-1);var j=(yy*width+xx)*4;var t=Grade(pixels[j+2],pixels[j+1],pixels[j],settings);var weight=(ox==0?2:1)*(oy==0?2:1)/16d;var l=.2126*t.R+.7152*t.G+.0722*t.B;var bright=Math.Max(0,l-.65)/Math.Max(l,.00001);br+=t.R*bright*weight;bg+=t.G*bright*weight;bb+=t.B*bright*weight;
+     }
+     red+=br*settings.Bloom*.8;green+=bg*settings.Bloom*.8;blue+=bb*settings.Bloom*.8;
+    }
+    var nx=(x+.5)*2/width-1;var shade=Math.Clamp(1-settings.Vignette*(nx*nx+ny*ny)*.6,0,1);output[i+2]=Srgb(red*shade);output[i+1]=Srgb(green*shade);output[i]=Srgb(blue*shade);
+   }
+  });return output;
+ }
+ // ---- the look-tools path (auto exposure, chromatic aberration, lens flare). Float arithmetic in the order of the GLSL in GpuLookFx.cs.
+ internal static readonly float[] LinearF=Enumerable.Range(0,256).Select(i=>(float)Linear[i]).ToArray();
+ internal readonly record struct GradeParams(float GainR,float GainG,float GainB,float Contrast,float Saturation);
+ internal static double ExposureFor(CompositionSettings s,LookFrame frame,Func<double> meter)=>s.AutoExposure?frame.AutoExposureEv??AutoExposureMath.TargetEv(meter(),s.AutoExposureCompensation):s.ExposureEv;
+ internal static GradeParams Params(CompositionSettings s,double exposureEv){var e=Math.Pow(2,exposureEv);return new((float)(e*Math.Pow(2,s.Temperature*.45+s.Tint*.2)),(float)(e*Math.Pow(2,-s.Tint*.35)),(float)(e*Math.Pow(2,-s.Temperature*.45+s.Tint*.2)),(float)s.Contrast,(float)s.Saturation);}
+ internal static (float R,float G,float B) GradeF(float r,float g,float b,in GradeParams p)
+ {
+  r*=p.GainR;g*=p.GainG;b*=p.GainB;r=Math.Max(0f,(r-.18f)*p.Contrast+.18f);g=Math.Max(0f,(g-.18f)*p.Contrast+.18f);b=Math.Max(0f,(b-.18f)*p.Contrast+.18f);var l=.2126f*r+.7152f*g+.0722f*b;
+  return(Math.Max(0f,l+(r-l)*p.Saturation),Math.Max(0f,l+(g-l)*p.Saturation),Math.Max(0f,l+(b-l)*p.Saturation));
+ }
+ internal static float EncodeF(float c){c=Math.Clamp(c,0f,1f);return c<=.0031308f?c*12.92f:1.055f*MathF.Pow(c,1f/2.4f)-.055f;}
+ static byte Quantize(float v)=>(byte)Math.Clamp((int)Math.Round(Math.Clamp(v,0f,1f)*255f),0,255);
+ internal static float AberrationScale(CompositionSettings s)=>(float)(s.ChromaticAberration*.006);
+ static void ApplyLens(byte[] pixels,byte[] output,int width,int height,CompositionSettings s,LookFrame frame)
+ {
+  var p=Params(s,ExposureFor(s,frame,()=>AutoExposureMath.MeteredLog2(AutoExposureMath.MeterGrid(pixels,width,height))));
+  (float R,float G,float B) Lin(int x,int y){var k=(Math.Clamp(y,0,height-1)*width+Math.Clamp(x,0,width-1))*4;return(LinearF[pixels[k+2]],LinearF[pixels[k+1]],LinearF[pixels[k]]);}
+  // Bilinear linear-light sample at texel coordinates (pixel centres at integers), clamped at the frame edge.
+  float Sample(float tx,float ty,int channel)
+  {
+   var fx0=MathF.Floor(tx);var fy0=MathF.Floor(ty);var fx=tx-fx0;var fy=ty-fy0;var x=(int)Math.Clamp(fx0,-2f,width+1f);var y=(int)Math.Clamp(fy0,-2f,height+1f);var c=2-channel;
+   float At(int xx,int yy)=>LinearF[pixels[(Math.Clamp(yy,0,height-1)*width+Math.Clamp(xx,0,width-1))*4+c]];
+   var a=At(x,y);var b=At(x+1,y);var d=At(x,y+1);var e=At(x+1,y+1);var top=a+(b-a)*fx;var bottom=d+(e-d)*fx;return top+(bottom-top)*fy;
+  }
+  var maps=s.FlareActive?LensFlareMath.Compute(width,height,(x,y)=>{var c=Lin(x,y);return GradeF(c.R,c.G,c.B,p);},s,frame.Sun):null;
+  var bloomStep=Math.Max(1,(int)Math.Floor(Math.Min(width,height)*.006));var barHalf=s.LetterboxAspect>0?Math.Min(1,width/(s.LetterboxAspect*height)):1;var k=AberrationScale(s);var cx=width*.5f;var cy=height*.5f;
+  var bloom=(float)s.Bloom;var vignette=(float)s.Vignette;
+  Parallel.For(0,height,y=>
+  {
+   Span<float> scratch=stackalloc float[4];var ny=(y+.5)*2/height-1;
+   for(var x=0;x<width;x++)
+   {
+    var i=(y*width+x)*4;if(Math.Abs(ny)>barHalf){output[i]=output[i+1]=output[i+2]=0;output[i+3]=255;continue;}
+    var own=Lin(x,y);float lr=own.R,lg=own.G,lb=own.B;
+    if(k>0){var dx=x+.5f-cx;var dy=y+.5f-cy;lr=Sample(cx+dx*(1f+k)-.5f,cy+dy*(1f+k)-.5f,0);lb=Sample(cx+dx*(1f-k)-.5f,cy+dy*(1f-k)-.5f,2);}
+    var c=GradeF(lr,lg,lb,p);var red=c.R;var green=c.G;var blue=c.B;
+    if(bloom>0)
+    {
+     float br=0,bg=0,bb=0;
+     for(var oy=-1;oy<=1;oy++)for(var ox=-1;ox<=1;ox++){var t=Lin(x+ox*bloomStep,y+oy*bloomStep);var q=GradeF(t.R,t.G,t.B,p);var weight=(ox==0?2f:1f)*(oy==0?2f:1f)/16f;var l=.2126f*q.R+.7152f*q.G+.0722f*q.B;var bright=Math.Max(0f,l-.65f)/Math.Max(l,.00001f);br+=q.R*bright*weight;bg+=q.G*bright*weight;bb+=q.B*bright*weight;}
+     red+=br*bloom*.8f;green+=bg*bloom*.8f;blue+=bb*bloom*.8f;
+    }
+    var nx=(x+.5f)*2f/width-1f;var nyf=(y+.5f)*2f/height-1f;var shade=Math.Clamp(1f-vignette*(nx*nx+nyf*nyf)*.6f,0f,1f);
+    float dr=EncodeF(red*shade),dg=EncodeF(green*shade),db=EncodeF(blue*shade);
+    if(maps is not null){var f=LensFlareMath.Composite(maps,(x+.5f)/width,(y+.5f)/height,dr,dg,db,s,scratch);dr=f.R;dg=f.G;db=f.B;}
+    output[i+2]=Quantize(dr);output[i+1]=Quantize(dg);output[i]=Quantize(db);
+   }
+  });
+ }
+ // Film grain is the last step, on the final output grid (after any supersampling and screen effects).
+ public static byte[] ApplyFilm(byte[] pixels,int width,int height,CompositionSettings settings,long frameKey)=>FilmGrain.Apply(pixels,width,height,settings,frameKey);
+}
