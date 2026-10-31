@@ -8,6 +8,7 @@ sealed partial class GpuWorldRenderer
 {
  internal const string AtmosphereTraceGlsl="""
 uniform int uAtmWorldTris;uniform float uAtmNight;uniform int uAtmNightLamps;uniform ivec3 uRainBase,uRainMove,uRainDims;uniform vec3 uRainFrac,uRainCell,uRainHalf;uniform float uRainStreak,uRainDensity,uRainPixel;
+uniform int uAtmPovMatFirst,uAtmPovMatLast;
 uniform ivec2 uSplashBase,uSplashDims;uniform float uSplashCell,uSplashRange,uSplashPeriod;
 float atmRnd(uint h){return float(h&16777215u)/16777216.0;}
 // Rain streaks crossed by a camera ray before tmax: the raster streak (same cell, seed, axis, length and width) as a soft segment.
@@ -15,23 +16,23 @@ vec3 atmRainStreaks(vec3 o,vec3 d,float tmax){
  if(uAtmWet.w<=0.0||uRainDims.x<=0)return vec3(0.0);vec3 total=vec3(0.0);vec3 axis=normalize(uAtmFall.xyz);
  vec3 lo=vec3(uRainBase)*uRainCell+uRainFrac;vec3 hi=lo+vec3(uRainDims)*uRainCell;vec3 inv=1.0/(abs(d)+1e-20)*sign(d+1e-30);vec3 t0=(lo-o)*inv,t1=(hi-o)*inv;
  float tn=max(max(min(t0.x,t1.x),min(t0.y,t1.y)),max(min(t0.z,t1.z),0.0)),tf=min(min(max(t0.x,t1.x),max(t0.y,t1.y)),min(max(t0.z,t1.z),tmax));if(tn>=tf)return total;
- vec3 sky=atmSkyBase(vec3(0.0,0.0,1.0));vec3 colour=(sky*0.85+uAtmLightColor*0.18+vec3(0.62,0.70,1.0)*uAtmFlash.w*0.6)*(0.5+0.5*uAtmWet.w)*0.45;
  vec3 q=(o+d*tn-uRainFrac)/uRainCell;ivec3 cell=ivec3(floor(q));ivec3 stp=ivec3(sign(d));vec3 next=((vec3(cell)+max(vec3(stp),0.0))*uRainCell+uRainFrac-o)*inv;vec3 delta=abs(uRainCell*inv);float tc=tn;
  if(stp.x==0){next.x=1e30;delta.x=1e30;}if(stp.y==0){next.y=1e30;delta.y=1e30;}if(stp.z==0){next.z=1e30;delta.z=1e30;}
  for(int i=0;i<160&&tc<tf;i++){
   // Candidate anchor cells whose streak can reach this ray interval, including wind-slanted lateral neighbours. Restrict the
   // accepted hit to this half-open interval so a single seeded drop contributes exactly once across adjacent DDA cells.
-  float te=min(tf,min(next.x,min(next.y,next.z)));vec3 a0=o+d*tc,a1=o+d*te;vec3 reach=abs(axis)*(uRainStreak*.725)+vec3(max(.30,tf*uRainPixel*.8));
+   float te=min(tf,min(next.x,min(next.y,next.z)));vec3 a0=o+d*tc,a1=o+d*te;vec3 reach=abs(axis)*(uRainStreak*.575)+vec3(max(.245,tf*uRainPixel*.65));
   ivec3 first=max(uRainBase,ivec3(floor((min(a0,a1)-reach-uRainFrac)/uRainCell))),last=min(uRainBase+uRainDims-1,ivec3(floor((max(a0,a1)+reach-uRainFrac)/uRainCell)));
   for(int iz=first.z;iz<=last.z;iz++)for(int iy=first.y;iy<=last.y;iy++)for(int ix=first.x;ix<=last.x;ix++){
    ivec3 j=ivec3(ix,iy,iz);ivec3 id=j-uRainMove;uint h=pcg(uint(id.x)*73856093u^pcg(uint(id.y)*19349663u^pcg(uint(id.z)*83492791u+7u)));
    if(atmRnd(pcg(h+4u))>uRainDensity)continue;vec3 jit=vec3(atmRnd(h),atmRnd(pcg(h+1u)),atmRnd(pcg(h+2u)));float size=atmRnd(pcg(h+3u));
-   vec3 p=(vec3(j)+jit)*uRainCell+uRainFrac;if(atmCoverHeight(p.xy)>p.z-5.0)continue;vec3 rel=(p-uEye)/uRainHalf;float alpha=1.0-smoothstep(0.72,1.0,length(rel));if(alpha<=0.0)continue;
-   float len=uRainStreak*(0.55+0.9*size);vec3 a=p-axis*len*0.5;vec3 w0=o-a;float b=dot(d,axis);float den=1.0-b*b;if(den<1e-6)continue;
+   vec3 p=(vec3(j)+jit)*uRainCell+uRainFrac;vec3 rel=(p-uEye)/uRainHalf;float alpha=1.0-smoothstep(0.72,1.0,length(rel));if(alpha<=0.0)continue;
+    vec2 profile=atmRainProfile(size);float len=uRainStreak*profile.x;vec3 a=p-axis*len*0.5;vec3 w0=o-a;float b=dot(d,axis);float den=1.0-b*b;if(den<1e-6)continue;
    float s=clamp((dot(w0,axis)-b*dot(w0,d))/den,0.0,len);vec3 c=a+axis*s;float tm=dot(c-o,d);if(tm<=25.0||tm<tc||tm>=te)continue;float dist2=dot(o+d*tm-c,o+d*tm-c);
-   float width=max(0.12+0.18*size,tm*uRainPixel*0.8);if(dist2>width*width)continue;
-   float along=abs(s/len*2.0-1.0);float shape=(1.0-dist2/(width*width))*(1.0-pow(along,3.0));
-   alpha*=0.7*(0.45+0.55*uAtmWet.w)*min(1.0,0.32/width)*smoothstep(25.0,140.0,tm);total+=colour*shape*alpha;}
+   float dist=length(p-uEye);float width=atmRainWidth(size,dist,uRainPixel);if(dist2>width*width)continue;
+   float shape=atmRainShape(vec2(sqrt(max(dist2,0.0))/width,s/len*2.0-1.0));if(shape<=0.0)continue;if(atmCoverHeight(p.xy)>p.z-5.0)continue;
+   alpha*=0.85*(0.45+0.55*uAtmWet.w)*min(1.0,atmRainRadius(size)/width)*smoothstep(25.0,140.0,dist)*profile.y;
+   vec3 towardEye=normalize(uEye-p);total+=(atmRainRadiance(p,towardEye)+atmRainObjectRadiance(p,towardEye))*shape*alpha;}
   if(next.x<next.y&&next.x<next.z){tc=next.x;next.x+=delta.x;cell.x+=stp.x;}else if(next.y<next.z){tc=next.y;next.y+=delta.y;cell.y+=stp.y;}else{tc=next.z;next.z+=delta.z;cell.z+=stp.z;}
  }
  return total;}
@@ -52,8 +53,9 @@ vec3 atmSplashes(vec3 o,vec3 d,float tmax){
  }
  return total;}
 """;
- static string TraceShaderSource=>TraceShader.Replace("ATMOSPHERE_COMMON",AtmosphereGlsl+ObjectLightGlsl).Replace("ATMOSPHERE_TRACE",AtmosphereTraceGlsl);
+ static string TraceShaderSource=>TraceShader.Replace("ATMOSPHERE_COMMON",AtmosphereGlsl+ObjectLightGlsl+RainObjectLightGlsl).Replace("ATMOSPHERE_TRACE",AtmosphereTraceGlsl);
  bool traceAtmosphereSky,traceAtmosphereEffects=true;float traceAtmosphereNight;
+  int tracePovMatFirst=int.MaxValue,tracePovMatLast=-1;
  // Night in the tracer: the map lamps become explicit lights on lightmapped surfaces too (shadowed, with specular), replacing the bake's
  // lamp share as Night rises. They need lamp lists that reach as far as each lamp does (capped at 30 m like the raster lamp grid); the
  // daytime lists keep their earlier contents, so day frames are unchanged.
@@ -92,6 +94,7 @@ vec3 atmSplashes(vec3 o,vec3 d,float tmax){
   if(a.Wet||a.RainOn)EnsureCoverMap(frame.Camera);if(a.Night>0)EnsureLampGrid();GL.UseProgram(p);
   var pixel=2*Math.Tan(frame.Camera.Fov*Math.PI/360)/Math.Max(1,traceW);SetAtmosphereUniforms(p,a,pixel,true);traceAtmosphereSky=a.Sky;traceAtmosphereNight=a.Night;
   int L(string n)=>AtmLoc(p,n);GL.Uniform1(L("uAtmWorldTris"),worldTris);GL.Uniform1(L("uAtmWetOn"),a.Active?1:0);GL.Uniform1(L("uAtmNight"),a.Night);
+   GL.Uniform1(L("uAtmPovWetOn"),a.Wet?1:0);GL.Uniform3(L("uAtmPovEye"),(float)frame.Camera.X,(float)frame.Camera.Y,(float)frame.Camera.Z);GL.Uniform1(L("uAtmPovMatFirst"),tracePovMatFirst);GL.Uniform1(L("uAtmPovMatLast"),tracePovMatLast);
   // Rain and splashes belong to Effects; wet film, sky, clouds and lightning remain part of the World treatment.
   if(traceAtmosphereEffects&&a.RainOn&&a.Rain>0)
   {

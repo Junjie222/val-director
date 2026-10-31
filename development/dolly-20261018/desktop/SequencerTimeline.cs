@@ -47,11 +47,11 @@ static class TimelineInk
  public const string InferredFlag="[agent names inferred]";
  public static (string Text,bool Inferred) SplitFlag(string label){var i=label.IndexOf(InferredFlag,StringComparison.Ordinal);return i<0?(label,false):((label[..i]+label[(i+InferredFlag.Length)..]).Trim(),true);}
  public static string AgentNote(TimelinePlayer p){var a=Agent(p.Label);return p.CodenameOnly?$"{a}: recorded agent codename; display name unknown offline":p.AgentInferred?(p.Codename.Length>0&&p.Codename!=a?$"{a}: display name inferred from agent codename {p.Codename}":$"{a}: agent name inferred"):$"{a}: agent name recorded";}
- public static string TeamNote(TimelinePlayer p)=>p.TeamInferred?$"Team {p.Team}: inferred, not recorded":$"Team {p.Team}: recorded";
+ public static string TeamNote(TimelinePlayer p)=>!MatchTeams.Known(p.Team)?"Team not decoded":p.TeamInferred?$"Team {p.Team}: inferred, not recorded":$"Team {p.Team}: recorded";
  public static string? Basis(IEnumerable<TimelinePlayer> who,bool labelInferred=false)
  {
   var list=who.ToList();var agent=labelInferred||list.Any(p=>p.AgentInferred);var team=list.Any(p=>p.TeamInferred);var parts=new List<string>();
-  if(agent||team)parts.Add(agent&&team?"Agent names and teams inferred":agent?"Agent names inferred":"Teams inferred");
+  if(agent||team)parts.Add(agent&&team?"Agent names and teams inferred":agent?"Agent names inferred":"Teams inferred");if(list.Any(p=>!MatchTeams.Known(p.Team)))parts.Add("Teams not decoded");
   parts.AddRange(list.Where(p=>p.CodenameOnly).Select(p=>$"{Agent(p.Label)} = codename, display name unknown").Distinct());return parts.Count==0?null:string.Join(" · ",parts);
  }
  public static StreamGeometry Poly(params Point[] points){var g=new StreamGeometry();using(var ctx=g.Open()){ctx.BeginFigure(points[0],true,true);for(var i=1;i<points.Length;i++)ctx.LineTo(points[i],true,false);}g.Freeze();return g;}
@@ -122,7 +122,7 @@ sealed class SequencerTimeline : FrameworkElement
  // A scrub drag is in progress.
  public bool IsScrubbing=>gesture==Gesture.Scrub;
  // Moments lane (shown when moments are set and MomentsVisible). MomentClicked: a left click on a label; MomentContext: right click.
- TimelineMoment[] moments=[];bool momentsVisible=true;int selectedMoment=-1;readonly List<(Rect Bounds,TimelineMoment Moment)> momentHits=[];
+ TimelineMoment[] moments=[];bool momentsVisible;int selectedMoment=-1;readonly List<(Rect Bounds,TimelineMoment Moment)> momentHits=[];
  public bool MomentsVisible{get=>momentsVisible;set{if(momentsVisible==value)return;momentsVisible=value;hover=null;InvalidateMeasure();InvalidateVisual();}}
  public int SelectedMoment{get=>selectedMoment;set{if(selectedMoment==value)return;selectedMoment=value;InvalidateVisual();}}
  public event Action<TimelineMoment>? MomentClicked,MomentContext;
@@ -137,7 +137,7 @@ sealed class SequencerTimeline : FrameworkElement
  public bool AllKillsVisible{get=>allKillsVisible;set{if(allKillsVisible==value)return;allKillsVisible=value;hover=null;InvalidateMeasure();InvalidateVisual();}}
  public bool PlayersExpanded{get=>playersExpanded;set{if(playersExpanded==value)return;playersExpanded=value;hover=null;InvalidateMeasure();InvalidateVisual();PlayersExpandedChanged?.Invoke(value);}}
  public int SelectedPlayer{get=>selectedPlayer;set{if(selectedPlayer==value)return;selectedPlayer=value;hover=null;selectedLabelHits.Clear();InvalidateVisual();}}
- public event Action<long>? Scrub;public event Action<int>? KeyClicked,KeyContext,PlayerSelected;public event Action<int,long>? KeyMoved;
+ public event Action? ViewChanged;public event Action<long>? Scrub;public event Action<int>? KeyClicked,KeyContext,PlayerSelected;public event Action<int,long>? KeyMoved;
  public event Action<TimelineMarker>? MarkerClicked;public event Action<bool>? PlayersExpandedChanged;
  // Scene keys: a summary lane (every key time) that expands into one lane per animated property. Property null = every key at that time.
  public event Action<long>? SceneKeyClicked;public event Action<string?,long,long>? SceneKeyMoved;public event Action<string?,long>? SceneKeyContext;public event Action<string>? ScenePropertyClicked;
@@ -208,13 +208,15 @@ sealed class SequencerTimeline : FrameworkElement
   CoverageVisible=true;TimelineBand[] next=[..windows.Select(w=>new TimelineBand(w.StartMs,w.EndMs,PovKind.CameraAndWeapon))];var label=windows.Count>0?"Replay data":null;
   if(!next.SequenceEqual(bands)||label!=coverageLabel){bands=next;coverageLabel=label;InvalidateMeasure();InvalidateVisual();}ApplyKeys(cameraKeys,cameraTrack,selectedKey,editableRange);
  }
- public void Fit(double start,double end){(ViewStart,ViewEnd)=FitView(start,end);selectedLabelHits.Clear();InvalidateVisual();}
+ // Slides the view without zooming; the timeline scrollbar drives this.
+ public void ScrollViewTo(double start){var span=ViewEnd-ViewStart;if(span<=0)return;start=Math.Clamp(start,Min,Math.Max(Min,Max-span));if(start==ViewStart)return;ViewStart=start;ViewEnd=start+span;selectedLabelHits.Clear();ViewChanged?.Invoke();InvalidateVisual();}
+ public void Fit(double start,double end){(ViewStart,ViewEnd)=FitView(start,end);selectedLabelHits.Clear();ViewChanged?.Invoke();InvalidateVisual();}
  // revealTicks: brings [start, end] on screen by panning, never zooming; it lands 2 % inside the edge it was past. Already on
  // screen: no move. Wider than the view: its start is shown.
  public void Reveal(long start,long end)
  {
   var span=ViewEnd-ViewStart;if(span<=0||start>=ViewStart&&end<=ViewEnd)return;var t0=end>ViewEnd&&end-start<=span*0.96?end+span*0.02-span:start-span*0.02;
-  t0=Math.Clamp(t0,Min,Math.Max(Min,Max-span));ViewStart=t0;ViewEnd=t0+span;selectedLabelHits.Clear();InvalidateVisual();
+  t0=Math.Clamp(t0,Min,Math.Max(Min,Max-span));ViewStart=t0;ViewEnd=t0+span;selectedLabelHits.Clear();ViewChanged?.Invoke();InvalidateVisual();
  }
  (double Start,double End) FitView(double start,double end)
  {
@@ -286,9 +288,7 @@ sealed class SequencerTimeline : FrameworkElement
   }
   DrawLoop(dc,w);DrawWorkArea(dc,w);
   dc.Pop();
-  var loopMid=LoopBarTop+LoopBarHeight/2;var running=ActiveLoop is not null;Mid(dc,Icon("",10,running?LoopOn:Label),10,loopMid);Mid(dc,T("Loop",11,running?Text:Label),26,loopMid);
-  var loopState=T(LoopHeaderState,10,running?LoopOn:loopEnabled?Plant:Label);Mid(dc,loopState,HeaderWidth-10-loopState.Width,loopMid);
-  Mid(dc,T("Work area",11,Text),10,WorkBarTop+WorkBarHeight/2-1);var duration=T((WorkArea.DurationMs/1000d).ToString("0.###",TimelineInk.Inv)+" s",10,Label);Mid(dc,duration,HeaderWidth-10-duration.Width,WorkBarTop+WorkBarHeight/2-1);
+  // The coloured bars and handles identify these ranges; keep the ruler free of repeated labels.
   RenderOverlay();
  }
  void DrawHeader(DrawingContext dc,Row row)
@@ -739,7 +739,7 @@ sealed class SequencerTimeline : FrameworkElement
    case Gesture.Pan:
    {
     var dx=p.X-downAt.X;if(Math.Abs(dx)>ClickSlop)panMoved=true;var d=dx/Width2*(panView1-panView0);var a=panView0-d;var b=panView1-d;if(a<Min){b+=Min-a;a=Min;}if(b>Max){a-=b-Max;b=Max;}
-    ViewStart=Math.Max(Min,a);ViewEnd=Math.Min(Max,b);selectedLabelHits.Clear();InvalidateVisual();break;
+    ViewStart=Math.Max(Min,a);ViewEnd=Math.Min(Max,b);selectedLabelHits.Clear();ViewChanged?.Invoke();InvalidateVisual();break;
    }
    case Gesture.None:
    {
@@ -812,7 +812,7 @@ sealed class SequencerTimeline : FrameworkElement
  {
   if(delta==0||ViewEnd<=ViewStart||Max-Min<=100)return;var px=X(playhead);var at=Math.Abs(p.X-px)<=8&&playhead>=ViewStart&&playhead<=ViewEnd?playhead:Math.Clamp(Ms(Math.Max(HeaderWidth,p.X)),ViewStart,ViewEnd);
   var span=Math.Clamp((ViewEnd-ViewStart)*Math.Pow(1.25,-delta/120d),100,Max-Min);
-  var a=at-(at-ViewStart)/(ViewEnd-ViewStart)*span;var b=a+span;if(a<Min){b+=Min-a;a=Min;}if(b>Max){a-=b-Max;b=Max;}ViewStart=Math.Max(Min,a);ViewEnd=Math.Min(Max,b);
+  var a=at-(at-ViewStart)/(ViewEnd-ViewStart)*span;var b=a+span;if(a<Min){b+=Min-a;a=Min;}if(b>Max){a-=b-Max;b=Max;}ViewStart=Math.Max(Min,a);ViewEnd=Math.Min(Max,b);ViewChanged?.Invoke();
   selectedLabelHits.Clear();if(hover is not null){var lines=Describe(p);hover=lines is null?null:new(p,lines);}InvalidateVisual();
  }
  // double-click: keys row -> the keys; a round (any row) -> that round; a POV band -> that band; again on a fitted target -> whole range
@@ -824,6 +824,6 @@ sealed class SequencerTimeline : FrameworkElement
   else if(row is {Kind:Lane.Scene or Lane.SceneProperty}&&sceneTimes.Length>0)target=sceneTimes.Length>1?(sceneTimes[0],sceneTimes[^1]):(sceneTimes[0]-2000,sceneTimes[0]+2000);
   else if(row is {Kind:Lane.Coverage}&&bands.FirstOrDefault(b=>b.Kind!=PovKind.None&&b.StartMs<=ms&&ms<=b.EndMs) is { } band)target=(band.StartMs,band.EndMs);
   else if(rounds.FirstOrDefault(r=>r.StartMs<=ms&&ms<=r.EndMs) is { } round)target=(round.StartMs,round.EndMs);
-  var v=FitView(target.A,target.B);if(Math.Abs(v.Start-ViewStart)<1&&Math.Abs(v.End-ViewEnd)<1)v=FitView(Min,Max);(ViewStart,ViewEnd)=v;hover=null;selectedLabelHits.Clear();InvalidateVisual();
+  var v=FitView(target.A,target.B);if(Math.Abs(v.Start-ViewStart)<1&&Math.Abs(v.End-ViewEnd)<1)v=FitView(Min,Max);(ViewStart,ViewEnd)=v;hover=null;selectedLabelHits.Clear();ViewChanged?.Invoke();InvalidateVisual();
  }
 }

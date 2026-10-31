@@ -2,17 +2,22 @@ using System.Text.Json.Serialization;
 
 namespace ValorantMvm;
 
-// A frame's grading is shared by the live GPU pass and the traced BGRA resolve. DOF is a camera lens setting;
-// it is evaluated by the path tracer against the scene, never approximated by blurring the finished image.
+// A frame's grading is shared by the live GPU pass and traced resolve. The lens is physically sampled by the path tracer;
+// raster uses the same signed circle of confusion with a depth-layered colour filter.
 sealed record CompositionSettings
 {
  // Per-frame object snapshot; persisted once as CineProject.SceneObjects, never inside Look/Scene presets.
  [JsonIgnore] public IReadOnlyList<SceneObject>? Objects {get;init;}
+ [JsonIgnore] internal MovementKeyState? MovementKeys {get;init;}
  public double ExposureEv {get;init;}
  public double Temperature {get;init;}
  public double Tint {get;init;}
  public double Contrast {get;init;}=1;
  public double Saturation {get;init;}=1;
+ // Authored world material fade. Zero keeps the original surfaces and adds no project/preset field.
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public double WhiteWorldAmount {get;init;}
+ // Stored as an offset so existing project/preset bytes retain their default shading without an added field.
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public double WhiteWorldShadowDepthOffset {get;init;}
  public double Bloom {get;init;}
  public double Vignette {get;init;}
  public double LetterboxAspect {get;init;}
@@ -20,6 +25,8 @@ sealed record CompositionSettings
  public bool AutoFocus {get;init;}=true;
  public double FocusDistanceCm {get;init;}=1000;
  public double ApertureFStop {get;init;}=2.8;
+ // Explicit artistic multiplier, kept separate from physical aperture and focus. Old projects deserialize to the physical 1x lens.
+ public double BlurStrength {get;init;}=1;
  public bool PreviewEnabled {get;init;}=true;
  public bool TracedPreview {get;init;}// Legacy preference retained for project round trips. Rendering a preview is an explicit command.
  public int PreviewSamples {get;init;}=16;
@@ -117,7 +124,9 @@ sealed record CompositionSettings
  {
   static void Range(double v,double min,double max,string name){if(!double.IsFinite(v)||v<min||v>max)throw new InvalidDataException("Invalid composition "+name+".");}
   Range(ExposureEv,-4,4,nameof(ExposureEv));Range(Temperature,-1,1,nameof(Temperature));Range(Tint,-1,1,nameof(Tint));Range(Contrast,0,2,nameof(Contrast));Range(Saturation,0,2,nameof(Saturation));Range(Bloom,0,2,nameof(Bloom));Range(Vignette,0,1,nameof(Vignette));
-  if(LetterboxAspect!=0)Range(LetterboxAspect,1,3,nameof(LetterboxAspect));Range(FocusDistanceCm,10,100000,nameof(FocusDistanceCm));Range(ApertureFStop,.4,32,nameof(ApertureFStop));if(PreviewSamples is <4 or >64)throw new InvalidDataException("Invalid composition preview samples.");
+  Range(WhiteWorldAmount,0,1,nameof(WhiteWorldAmount));
+  Range(WhiteWorldShadowDepthOffset,-1,1,nameof(WhiteWorldShadowDepthOffset));
+  if(LetterboxAspect!=0)Range(LetterboxAspect,1,3,nameof(LetterboxAspect));Range(FocusDistanceCm,10,100000,nameof(FocusDistanceCm));Range(ApertureFStop,.4,32,nameof(ApertureFStop));Range(BlurStrength,1,100,nameof(BlurStrength));if(PreviewSamples is <4 or >64)throw new InvalidDataException("Invalid composition preview samples.");
   Range(SunAzimuth,-180,180,nameof(SunAzimuth));Range(SunElevation,-10,90,nameof(SunElevation));Range(SunIntensity,0,8,nameof(SunIntensity));Range(SkyIntensity,0,4,nameof(SkyIntensity));Range(SunWarmth,-1,1,nameof(SunWarmth));Range(SunAngularSize,.1,10,nameof(SunAngularSize));
   Range(FogDensity,0,5,nameof(FogDensity));Range(FogHeightCm,-100000,100000,nameof(FogHeightCm));Range(FogHeightFalloff,0,4,nameof(FogHeightFalloff));Range(FogStartCm,0,100000,nameof(FogStartCm));Range(FogRed,0,1,nameof(FogRed));Range(FogGreen,0,1,nameof(FogGreen));Range(FogBlue,0,1,nameof(FogBlue));
   Range(BakedBounce,0,1,nameof(BakedBounce));Range(ShaftAmount,0,20,nameof(ShaftAmount));Range(ShaftScatter,0,.95,nameof(ShaftScatter));Range(ShaftRangeM,5,300,nameof(ShaftRangeM));
@@ -139,7 +148,7 @@ sealed record CompositionSettings
  // Fields added by the atmosphere pass; like the look-tool fields they are written only when they differ from their defaults.
  internal static readonly string[] AtmosphereFields=[nameof(Clouds),nameof(CloudCoverage),nameof(CloudBaseM),nameof(CloudWindSpeed),nameof(CloudWindDirection),nameof(CloudSoftness),nameof(CloudShadows),nameof(Night),nameof(Stars),nameof(MoonSize),
   nameof(Weather),nameof(RainIntensity),nameof(RainWind),nameof(RainWindDirection),nameof(Wetness),nameof(Puddles),nameof(Ripples),nameof(Splashes),nameof(Lightning),nameof(LightningInterval),nameof(LightningStrength),nameof(LightningSeed)];
- internal static readonly string[] OptionalFields=[..LookToolFields,..AtmosphereFields];
+ internal static readonly string[] OptionalFields=[nameof(WhiteWorldAmount),nameof(WhiteWorldShadowDepthOffset),nameof(BlurStrength),..LookToolFields,..AtmosphereFields];
 }
 
 // Editable text is a draft until commit. Refreshes may update the model without discarding a partial or invalid entry.
@@ -232,7 +241,12 @@ static class CompositionProcessor
   return(Math.Max(0f,l+(r-l)*p.Saturation),Math.Max(0f,l+(g-l)*p.Saturation),Math.Max(0f,l+(b-l)*p.Saturation));
  }
  internal static float EncodeF(float c){c=Math.Clamp(c,0f,1f);return c<=.0031308f?c*12.92f:1.055f*MathF.Pow(c,1f/2.4f)-.055f;}
- static byte Quantize(float v)=>(byte)Math.Clamp((int)Math.Round(Math.Clamp(v,0f,1f)*255f),0,255);
+ internal static float RequireFiniteDisplayColour(float v)
+ {
+  if(!float.IsFinite(v))throw new InvalidDataException("The final image effects produced an invalid colour. This frame was not completed.");
+  return v;
+ }
+ static byte Quantize(float v)=>(byte)Math.Clamp((int)Math.Round(Math.Clamp(RequireFiniteDisplayColour(v),0f,1f)*255f),0,255);
  internal static float AberrationScale(CompositionSettings s)=>(float)(s.ChromaticAberration*.006);
  static void ApplyLens(byte[] pixels,byte[] output,int width,int height,CompositionSettings s,LookFrame frame)
  {

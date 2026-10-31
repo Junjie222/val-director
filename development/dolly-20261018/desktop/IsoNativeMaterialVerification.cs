@@ -23,7 +23,7 @@ internal static class IsoNativeMaterialVerification
   {
    var recorded=data.WorldObjects.Single(x=>x.ActorGuid==wall.Guid);Check(wall.Root==recorded.LocationCm&&wall.Yaw==recorded.YawDeg,"Wall "+wall.Guid+" preserves recorded placement and yaw");
    var part=wall.Parts.Single();Check(part.Indices.Length==2704*3&&!part.Blend&&part.OpaqueAlpha,"Wall "+wall.Guid+" preserves native geometry and opaque depth surface");
-   Check(IsoNativeMaterials.TryGet(part.Material,out var binding)&&binding is{Textured:true,Role:"wall"}&&binding.Emission.X==65,"Wall "+wall.Guid+" uses pinned native patterned HDR emission");
+   Check(IsoNativeMaterials.TryGet(part.Material,out var binding)&&binding is{Textured:true,Role:"wall"}&&binding.Emission==System.Numerics.Vector3.One,"Wall "+wall.Guid+" uses the native background without spreading 65x side-border emission across it");
   }
   var realm=instances.Single(x=>x.Pose.StartsWith("iso_arena_",StringComparison.Ordinal));Check(realm.Parts.Count==16&&realm.Parts.Sum(x=>x.Indices.Length/3)==8980,"All native realm meshes remain present");
   var floor=realm.Parts.Single(p=>IsoNativeMaterials.TryGet(p.Material,out var b)&&b is{Role:"floor"});
@@ -49,7 +49,12 @@ internal static class IsoNativeMaterialVerification
    var sourceColours=new HashSet<int>();for(var i=0;i<expectedPixels.Length;i+=4)sourceColours.Add(expectedPixels[i]|expectedPixels[i+1]<<8|expectedPixels[i+2]<<16);
    textures.Add(new{Role=role,Width=bitmap.PixelWidth,Height=bitmap.PixelHeight,DistinctRgbColours=colours.Count,SourceWidth=expectedBitmap.PixelWidth,SourceHeight=expectedBitmap.PixelHeight,SourceDistinctRgbColours=sourceColours.Count,SourceFile=descriptor.GetProperty("file").GetString(),PixelsMatch=expectedPixels.AsSpan().SequenceEqual(pixels)});
    Check(bitmap.PixelWidth==descriptor.GetProperty("width").GetInt32()&&bitmap.PixelHeight==descriptor.GetProperty("height").GetInt32(),"Native "+role+" dimensions match its pinned source manifest");
-   Check(sourceColours.Count>1&&colours.SetEquals(sourceColours)&&expectedPixels.AsSpan().SequenceEqual(pixels),"Native "+role+" preserves every source pattern pixel instead of a uniform colour");
+   if(role=="wall")
+   {
+    var saturated=0;var nonViolet=0;for(var i=0;i<pixels.Length;i+=4){if(Math.Max(pixels[i],Math.Max(pixels[i+1],pixels[i+2]))>=180)saturated++;if(pixels[i]<=pixels[i+1]||pixels[i]<=pixels[i+2])nonViolet++;}
+    Check(colours.Count>8&&saturated==0&&nonViolet==0,"Opaque Wall1 retains patterned native violet background colours without opaque white translucent-layer highlights");
+   }
+   else Check(sourceColours.Count>1&&colours.SetEquals(sourceColours)&&expectedPixels.AsSpan().SequenceEqual(pixels),"Native "+role+" preserves every source pattern pixel instead of a uniform colour");
   }
   var normal=source.Sample(clip.SeekPov(match,2,540601,103));Check(!normal.Any(x=>x.Pose.StartsWith("iso_arena_",StringComparison.Ordinal)||x.Pose.StartsWith("iso_cover_",StringComparison.Ordinal)),"Realm materials add no arena objects to ordinary map playback");
   var again=source.Sample(frame).Where(x=>x.Pose.StartsWith("iso_cover_",StringComparison.Ordinal)).ToArray();Check(again.Zip(covers).All(x=>ReferenceEquals(x.First.Parts[0].Material,x.Second.Parts[0].Material)),"Arbitrary seeks reuse immutable materials without per-frame cache growth");

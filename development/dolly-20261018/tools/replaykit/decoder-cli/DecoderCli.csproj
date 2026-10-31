@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>BoundedReplayDecoder</AssemblyName>
+    <RestoreSources></RestoreSources>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <!-- Pass a repository-local directory containing the already-built parser
+       libraries. The runtime bundle copies these references beside the exe. -->
+  <Target Name="RequireParserLibraries" BeforeTargets="ResolveReferences">
+    <Error Condition="'$(ParserLibraryDirectory)' == ''" Text="Set ParserLibraryDirectory to the repository-local, prebuilt parser library directory. No network restore or implicit download is supported." />
+    <Error Condition="!Exists('$(ParserLibraryDirectory)/Replay.Valorant.dll')" Text="ParserLibraryDirectory must contain Replay.Valorant.dll and its dependencies." />
+  </Target>
+  <ItemGroup>
+    <Reference Include="Replay.Encoding"><HintPath>$(ParserLibraryDirectory)/Replay.Encoding.dll</HintPath></Reference>
+    <Reference Include="Replay.Models"><HintPath>$(ParserLibraryDirectory)/Replay.Models.dll</HintPath></Reference>
+    <Reference Include="Replay.Unreal"><HintPath>$(ParserLibraryDirectory)/Replay.Unreal.dll</HintPath></Reference>
+    <Reference Include="Replay.Valorant"><HintPath>$(ParserLibraryDirectory)/Replay.Valorant.dll</HintPath></Reference>
+    <Reference Include="OozSharp"><HintPath>$(ParserLibraryDirectory)/OozSharp.dll</HintPath></Reference>
+    <Reference Include="Microsoft.Extensions.Logging.Abstractions"><HintPath>$(ParserLibraryDirectory)/Microsoft.Extensions.Logging.Abstractions.dll</HintPath></Reference>
+    <Reference Include="Microsoft.Extensions.DependencyInjection.Abstractions"><HintPath>$(ParserLibraryDirectory)/Microsoft.Extensions.DependencyInjection.Abstractions.dll</HintPath></Reference>
+  </ItemGroup>
+</Project>

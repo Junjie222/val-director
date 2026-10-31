@@ -319,7 +319,7 @@ static class ProExportVerification
   }
   log.Check(ratesOk,"Blender frame rate for every kind of rate the Render window accepts (presets, decimals, ratios up to 240000/1001): an integer fps within Blender's 1..32767 over a fractional base, within 1e-12 of the exact rate (1e-7 after Blender's 32-bit fps_base)",rateRows);
   var fps60=VideoFrameRate.Parse("60000/1001");var files60=CameraDataExport.Write(Path.Combine(folder,"60000-1001"),"","Preset 60000/1001",samples.Take(6).ToList(),w,h,fps60);
-  var py60=File.ReadAllText(files60.Blender);var rate60=Regex.Match(py60,@"^FPS, FPS_BASE = (\d+), ([0-9.]+)$",RegexOptions.Multiline);var ae60=Regex.Match(File.ReadAllText(files60.AfterEffects),@"FPS = (\d+) / (\d+),").Groups;
+  var py60=File.ReadAllText(files60.Blender);var rate60=Regex.Match(py60,@"^FPS, FPS_BASE = (\d+), ([0-9.]+)\r?$",RegexOptions.Multiline);var ae60=Regex.Match(File.ReadAllText(files60.AfterEffects),@"FPS = (\d+) / (\d+),").Groups;
   var csv60=File.ReadAllLines(files60.Csv).Skip(1).Select(l=>double.Parse(l.Split(',')[2],CultureInfo.InvariantCulture)).ToArray();
   log.Check(rate60.Success&&rate60.Groups[1].Value=="60"&&rate60.Groups[2].Value=="1.001"&&Math.Abs(60/1.001-60000/1001d)<=1e-12&&ae60[1].Value=="60000"&&ae60[2].Value=="1001"&&csv60.Length==6&&csv60.Select((v,i)=>Math.Abs(v-i*1001/60000d)).Max()<=1e-9,
    "The 60000/1001 preset writes Blender FPS, FPS_BASE = 60, 1.001 (59.94006 fps; 60000 would clamp to 32767), After Effects 60000 / 1001 and camera.csv output times of frame x 1001/60000 s",new{Blender=rate60.Value,AfterEffects=ae60[0].Value});
@@ -626,6 +626,26 @@ static class ProExportVerification
    }
    log.Check(gtWithin>=gtSamples*.99&&gtMax<=3&&barPixels>1280*100&&barWrong==0&&cornerGraded<cornerPlain*.8,"Graded path-traced 16-bit PNG (bloom, vignette, 2.39 letterbox, exposure, temperature, contrast) rounds to the graded 8-bit trace (99% within 1/255, max 3/255); letterbox bars are black in both and the vignette darkens the corner",new{Max=gtMax,Within1=(double)gtWithin/gtSamples,BarPixels=barPixels,BarWrong=barWrong,CornerRatio=cornerGraded/Math.Max(1,cornerPlain)});
    stats["TracedGraded"]=new{Max=gtMax,Within1=(double)gtWithin/gtSamples,gt8,gt16};
+   // The authored sky is a per-pixel background. The actual Studio PNG16 path must use the same background subtraction as PNG8,
+   // including geometry/sky edge samples, rather than the old uniform background embedded in the deep-resolve source replacement.
+   try
+   {
+    w.SetCompositionForChecks(new(){Clouds=true,CloudCoverage=.65,CloudShadows=0});
+    var sky8Path=await Clip(ExportFormat.Png8);var sky16Path=await Clip(ExportFormat.Png16);var skyAlphaPath=await Clip(ExportFormat.Png16,transparent:true);
+    var (_,_,sky8)=ReadPng8(Path.Combine(sky8Path,"frame-0000.png"));var sky16=ReadPng16(Path.Combine(sky16Path,"frame-0000.png"));var skyAlpha=ReadPng16(Path.Combine(skyAlphaPath,"frame-0000.png"));var skyQuantized=DeepFrame.Display(sky16.Rgba,1280,720).QuantizedBgra();
+    var skyColours=new HashSet<int>();int skyPixels=0,skyChanged=0,mixedPixels=0,authoredMax=0,solidPixels=0,solidAlphaMax=0;
+    for(var i=0;i<sky8.Length;i+=4)
+    {
+     var alpha=skyAlpha.Rgba[i+3];if(alpha==0){skyPixels++;skyColours.Add(sky8[i]|sky8[i+1]<<8|sky8[i+2]<<16);if(Math.Abs(sky8[i]-tp8[i])+Math.Abs(sky8[i+1]-tp8[i+1])+Math.Abs(sky8[i+2]-tp8[i+2])>6)skyChanged++;}
+     else if(alpha<65535)mixedPixels++;else{solidPixels++;for(var c=0;c<3;c++)solidAlphaMax=Math.Max(solidAlphaMax,Math.Abs((int)Math.Round(skyAlpha.Rgba[i+c]/257d)-sky8[i+2-c]));}
+     for(var c=0;c<3;c++)authoredMax=Math.Max(authoredMax,Math.Abs(skyQuantized[i+c]-sky8[i+c]));
+    }
+    var authored=new{sky8Path,sky16Path,skyAlphaPath,skyPixels,skyChanged,DistinctSkyColours=skyColours.Count,mixedPixels,solidPixels,Max=authoredMax,solidAlphaMax};stats["TracedAuthoredSky"]=authored;
+    log.Check(skyPixels>1280*720/200&&skyChanged>1000&&skyColours.Count>32&&mixedPixels>10&&solidPixels>1280*720/4,"Traced authored-sky fixture has a changing per-pixel sky, opaque geometry and mixed geometry/sky edge coverage",authored);
+    log.Check(sky16.Format==PixelFormats.Rgb48&&authoredMax<=1,"Actual Studio traced PNG16 preserves the authored per-pixel background and foreground resolve within 1/255 of PNG8",authored);
+    log.Check(skyAlpha.Format==PixelFormats.Rgba64&&solidAlphaMax<=1,"Traced authored-sky RGBA16 retains native sky coverage and the same opaque foreground colour within 1/255",authored);
+   }
+   finally{w.SetCompositionForChecks(new());RenderSettings.TransparentSky=false;}
    // Contact sheets for review: what each delivery holds, side by side (half size).
    byte[] HalfSize(Func<int,(double R,double G,double B)> pixel){var o=new byte[640*360*4];for(var y=0;y<360;y++)for(var x=0;x<640;x++){double r=0,g=0,b=0;foreach(var (dx,dy) in new[]{(0,0),(1,0),(0,1),(1,1)}){var c=pixel((y*2+dy)*1280+x*2+dx);r+=c.R;g+=c.G;b+=c.B;}var i=(y*640+x)*4;o[i]=(byte)Math.Round(Math.Clamp(b/4,0,1)*255);o[i+1]=(byte)Math.Round(Math.Clamp(g/4,0,1)*255);o[i+2]=(byte)Math.Round(Math.Clamp(r/4,0,1)*255);o[i+3]=255;}return o;}
    (double,double,double) From8(byte[] px,int p)=>(px[p*4+2]/255d,px[p*4+1]/255d,px[p*4]/255d);
@@ -661,7 +681,7 @@ static class ProExportVerification
     {
      dialog.UpdateLayout();var a=C<ScrollViewer>("RenderSettingsScroll");var b=C<ScrollViewer>("RenderFileScroll");var client=((FrameworkElement)dialog.Content).ActualHeight;
      double Bottom(FrameworkElement e)=>e.TranslatePoint(new Point(0,e.ActualHeight),(FrameworkElement)dialog.Content).Y;
-     var rows=new[]{"RenderOutputFolder","RenderCameraData","RenderSamplingSection"}.Select(n=>(n,C<FrameworkElement>(n))).Select(x=>new{Name=x.n,x.Item2.IsVisible,Bottom=Math.Round(Bottom(x.Item2),1)}).ToArray();
+     var rows=new[]{"RenderOutputFolder","RenderCameraData","RenderSamplingSection","RenderPassesSection"}.Select(n=>(n,C<FrameworkElement>(n))).Select(x=>new{Name=x.n,x.Item2.IsVisible,Bottom=Math.Round(Bottom(x.Item2),1)}).ToArray();
      var ok=a.ScrollableHeight<=0&&b.ScrollableHeight<=0&&rows.All(r=>r.IsVisible&&r.Bottom<=client);allFit&=ok;fits.Add(new{State=state,Ok=ok,Settings=Math.Round(a.ScrollableHeight,1),File=Math.Round(b.ScrollableHeight,1),Client=Math.Round(client,1),Rows=rows});
     }
     Fit("current frame");Png(dialog,Path.Combine(root,"render-dialog-default.png"));C<RadioButton>("RenderTargetShot").IsChecked=true;Fit("shot · H.264");

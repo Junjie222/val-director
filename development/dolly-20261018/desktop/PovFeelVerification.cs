@@ -11,7 +11,7 @@ namespace ValorantMvm;
 // CPU: the settings table, storage and keyframe interpolation; the transform maths; the native look at the defaults (identical frames and
 // models); determinism in any seek order; handheld noise and Weapon follows camera = off (steady-camera placement, screen motion against the
 // world's), the look-sway spring (closed form against a numeric integration), walk bob on the reconstructed gait, the reconstructed-kick
-// scales and the authored kick on recorded shots; weapon FOV independence, per-class pivot offsets and the mirror (sockets, bones, bounds);
+// scales and the authored kick on recorded shots; proportional camera/weapon FOV and independent weapon adjustment, per-class pivot offsets and the mirror (sockets, bones, bounds);
 // the per-class hinges measured on the decoded rigs.
 // GPU (off-screen studio, sandboxed store and keybinds): controls, bypass key, scrub = render, native pixels unchanged at the defaults,
 // deterministic exports, FOV independence against an independent first-person layer mask (with a bloom leakage control), class isolation in
@@ -148,8 +148,9 @@ static class PovFeelVerification
    // camera without the lens ratio (Between to the shown camera)
    var rotOn=D.With("Handheld.Amount",2).With("Handheld.Rotation",1);var rotOff=rotOn.With("Handheld.WeaponFollows",0);
    var centreRel=new List<double>();var centreShift=new List<double>();double[] sumMatched=new double[3],sumPinned=new double[3],sumWorld=new double[3];int[] count=new int[3];var rotFrames=0;
-   foreach(var (p,_,f) in samples.Take(200))
+   foreach(var (p,t,_) in samples.Take(200))foreach(var cameraFov in new[]{80d,103d,120d})
    {
+    var f=Frame(p,t,cameraFov);
     var onR=feel.Apply(f,p,rotOn);var offR=feel.Apply(f,p,rotOff);if(onR.Feel is not { } fon||offR.Feel is not { } foff||onR.Camera!=offR.Camera||offR.Camera==f.Camera)continue;rotFrames++;
     var held=f.Camera;var cam=offR.Camera;var fov=GeneralPovWeapon.ViewmodelFov(offR);var tv=Math.Tan(fov*Math.PI/360);var pinnedVm=PovFeel.Between(held,cam);
     // probes: the screen centre (kind 0), a ring at 30% of the half-frame (kind 1), the class grip and a point 25 cm ahead of it (kind 2)
@@ -167,7 +168,7 @@ static class PovFeelVerification
    stats["WeaponFollowsOffScreen"]=new{Frames=rotFrames,CentreFrames=centreRel.Count,CentreMedianShiftPx=Median(centreShift),CentreMedianRelativeError=centreMedian,CentreMaxRelativeError=centreMax,Centre=Kind(0),Ring30=Kind(1),Weapon=Kind(2)};
    // exact to first order at the centre; off axis the two lenses (camera FOV, weapon FOV) bend motion differently, most at the grip
    Require(rotFrames>150&&centreRel.Count>100&&centreMax<.01&&Mean(sumMatched,1)<.1*Mean(sumWorld,1)&&Mean(sumMatched,1)<.25*Mean(sumPinned,1)&&Mean(sumMatched,2)<Mean(sumPinned,2)&&Mean(sumMatched,2)<.5*Mean(sumWorld,2),
-    $"Weapon follows camera off moves the weapon with the world (rotation-only hand-held motion, {rotFrames} recorded frames): at the screen centre its screen motion matches the world's to {centreMedian:P2} (median; max {centreMax:P2}); at 30% of the half-frame the mean error is {Mean(sumMatched,1):0.00} px of a {Mean(sumWorld,1):0.0} px world shift ({Mean(sumPinned,1):0.0} px without the lens ratio); on the grip, off axis where the lenses differ most, {Mean(sumMatched,2):0.0} px of {Mean(sumWorld,2):0.0} px ({Mean(sumPinned,2):0.0} px without the lens ratio)");
+    $"Weapon follows camera off moves the weapon with the world (rotation-only hand-held motion, {rotFrames} recorded frames at camera FOV 80°, 103° and 120°): at the screen centre its screen motion matches the world's to {centreMedian:P2} (median; max {centreMax:P2}); at 30% of the half-frame the mean error is {Mean(sumMatched,1):0.00} px of a {Mean(sumWorld,1):0.0} px world shift ({Mean(sumPinned,1):0.0} px without the lens ratio); on the grip, off axis where the lenses differ most, {Mean(sumMatched,2):0.0} px of {Mean(sumWorld,2):0.0} px ({Mean(sumPinned,2):0.0} px without the lens ratio)");
    // ---- look sway spring: closed form vs numeric integration, steady state, rest
    var k=PovFeel.LookSpring(4,.4);var ramp=Synth(t=>t<.5?10:10+200*(t-.5),0,3000,8);var wobble=Synth(t=>10+25*Math.Sin(2*Math.PI*.9*t)+4*Math.Sin(2*Math.PI*6*t),0,3000,8);double springErr=0;
    foreach(var s in new[]{ramp,wobble})foreach(var t in new[]{400d,520,560,700,1100,1700,2500,2999})springErr=Math.Max(springErr,Math.Abs(PovFeel.Lag(s,s.Yaw,t,k)-NumericLag(s,t,k)));
@@ -213,10 +214,33 @@ static class PovFeelVerification
    Require(punchFrames>10&&punchExact==punchFrames,$"Viewmodel kick scales the reconstructed weapon punch exactly (0% = none, 200% = double) and leaves the camera pop alone ({punchFrames} shot frames)");
    Require(extraFrames>10&&extraOn>=extraFrames*.95&&extraOff>0,$"The authored extra kick fires on recorded shots ({extraOn}/{extraFrames} shot frames) and is zero 1 ms before a shot that follows 2 s without one ({extraOff})");
    var peak=Enumerable.Range(1,400).Max(i=>PovFeel.KickResponse(i/4000d,1));Require(Math.Abs(peak-1)<1e-3&&PovFeel.KickResponse(0,1)==0&&PovFeel.KickResponse(2,1)==0,"The extra kick is a normalized damped spring: zero at the shot, peak 1, back to exactly zero");
-   // ---- weapon FOV independence
-   var fovProbe=samples.First(x=>GeneralPovWeapon.NativeViewmodelFov(x.F)==70);var wide=D.With("Viewmodel.Fov",100);var wf=feel.Apply(fovProbe.F,fovProbe.P,wide);var narrowCam=Frame(fovProbe.P,fovProbe.T,80);var nf=feel.Apply(narrowCam,fovProbe.P,wide);
-   Require(wf.Camera==fovProbe.F.Camera&&Math.Abs(GeneralPovWeapon.ViewmodelFov(wf)-100)<1e-9&&
-Math.Abs(GeneralPovWeapon.ViewmodelFov(nf)-100)<1e-9&&nf.Camera.Fov!=wf.Camera.Fov&&wf.Feel!.Viewmodel.IsIdentity,"Weapon FOV is independent of the camera: 100° changes only the viewmodel lens, and a different Player camera FOV leaves it at 100°");
+   // ---- camera FOV scales the world and weapon together; Weapon FOV remains a separate relative adjustment
+   var fovProbe=samples.First(x=>GeneralPovWeapon.NativeViewmodelFov(x.F)==70&&Math.Abs(x.F.Camera.Fov-103)<1e-9);var wide=D.With("Viewmodel.Fov",100);var wf=feel.Apply(fovProbe.F,fovProbe.P,wide);
+   Require(wf.Camera==fovProbe.F.Camera&&Math.Abs(GeneralPovWeapon.ViewmodelFov(wf)-100)<1e-9&&GeneralPovWeapon.ViewmodelFov(wf)==wf.Feel!.ViewmodelFov&&wf.Feel!.Viewmodel.IsIdentity,"At camera 103° the independent Weapon FOV 100° changes only the viewmodel lens and keeps the exact baseline framing");
+   var lensPoint=new Point3D(60,-12,-8);var lensWorld=Place(fovProbe.F.Camera,lensPoint);var baseWorld=WorldScreen(fovProbe.F.Camera,lensWorld).Length;var baseWeapon=VmScreen(lensPoint,GeneralPovWeapon.ViewmodelFov(fovProbe.F)).Length;var baseWide=VmScreen(lensPoint,GeneralPovWeapon.ViewmodelFov(wf)).Length;
+   var lensCases=new List<object>();var lensMatch=true;var independentRatio=Math.Tan(50*Math.PI/180)/Math.Tan(35*Math.PI/180);
+   foreach(var cameraFov in new[]{40d,80d,90d,103d,120d,150d})
+   {
+    var f=Frame(fovProbe.P,fovProbe.T,cameraFov);var custom=feel.Apply(f,fovProbe.P,wide);var nativeLens=GeneralPovWeapon.ViewmodelFov(f);var customLens=GeneralPovWeapon.ViewmodelFov(custom);
+    var worldScale=WorldScreen(f.Camera,lensWorld).Length/baseWorld;var weaponScale=VmScreen(lensPoint,nativeLens).Length/baseWeapon;var wideScale=VmScreen(lensPoint,customLens).Length/baseWide;var separateRatio=Math.Tan(customLens*Math.PI/360)/Math.Tan(nativeLens*Math.PI/360);
+    lensMatch&=custom.Camera==f.Camera&&Math.Abs(weaponScale-worldScale)<1e-9&&Math.Abs(wideScale-worldScale)<1e-9&&Math.Abs(separateRatio-independentRatio)<1e-9;
+    lensCases.Add(new{CameraFov=cameraFov,NativeWeaponFov=nativeLens,CustomWeaponFov=customLens,WorldScreenScale=worldScale,WeaponScreenScale=weaponScale,CustomScreenScale=wideScale});
+   }
+   stats["CameraWeaponFov"]=lensCases;Require(lensMatch,"Camera FOV 40°–150° changes a weapon point by the same screen scale as a world point, with both the default and custom weapon lens; Weapon FOV keeps its separate tangent ratio and never changes the camera");
+   // A scoped native world/1P pair is deliberately different. The authored lens is stored before native world ADS;
+   // multiplying by the final world FOV here would incorrectly zoom the weapon a second time.
+   var savedVmLens=GeneralPovWeapon.ViewmodelFovSelector;
+   try
+   {
+    GeneralPovWeapon.ViewmodelFovSelector=_=>45;var recordedLens=fovProbe.F.RecordedPovCamera??fovProbe.F.Camera;
+    var scoped=fovProbe.F with{Camera=fovProbe.F.Camera with{Fov=50},RecordedPovCamera=recordedLens with{Fov=103},Feel=null};
+    var scoped80=scoped with{Camera=scoped.Camera with{Fov=PresentationBindings.MapLens(80,50)},RecordedPovCamera=recordedLens with{Fov=80}};
+    var nativeScoped=GeneralPovWeapon.ViewmodelFov(scoped);var narrowScoped=GeneralPovWeapon.ViewmodelFov(scoped80);var customScoped=feel.Apply(scoped,fovProbe.P,wide);var customScoped80=feel.Apply(scoped80,fovProbe.P,wide);
+    var cameraRatio=Math.Tan(40*Math.PI/180)/Math.Tan(51.5*Math.PI/180);var nativeRatio=Math.Tan(narrowScoped*Math.PI/360)/Math.Tan(nativeScoped*Math.PI/360);var customRatio=Math.Tan(GeneralPovWeapon.ViewmodelFov(customScoped80)*Math.PI/360)/Math.Tan(GeneralPovWeapon.ViewmodelFov(customScoped)*Math.PI/360);
+    Require(nativeScoped==45&&Math.Abs(nativeRatio-cameraRatio)<1e-9&&Math.Abs(customRatio-cameraRatio)<1e-9&&GeneralPovWeapon.ViewmodelFov(scoped80)==narrowScoped,"A scoped 50° world / 45° native weapon keeps the exact 45° lens at authored camera 103°; camera 80° scales native and custom weapon FOV once, without doubling recorded ADS or accumulating on repeat");
+    stats["ScopedCameraWeaponFov"]=new{NativeWorldFov=50,NativeWeaponFov=nativeScoped,AuthoredCameraFov=80,ShownWorldFov=scoped80.Camera.Fov,ShownWeaponFov=narrowScoped,NativeTangentRatio=nativeRatio,CustomTangentRatio=customRatio,ExpectedTangentRatio=cameraRatio};
+   }
+   finally{GeneralPovWeapon.ViewmodelFovSelector=savedVmLens;}
    var zoomed=samples.FirstOrDefault(x=>GeneralPovWeapon.NativeViewmodelFov(x.F)<69);
    if(zoomed.F is not null){var zf=feel.Apply(zoomed.F,zoomed.P,wide);var n=GeneralPovWeapon.NativeViewmodelFov(zoomed.F);var ratio=Math.Tan(GeneralPovWeapon.ViewmodelFov(zf)*Math.PI/360)/Math.Tan(n*Math.PI/360);Require(Math.Abs(ratio-Math.Tan(50*Math.PI/180)/Math.Tan(35*Math.PI/180))<1e-9,$"Under recorded zoom ({n:0.#}° native) the weapon FOV keeps the recorded zoom ratio ({GeneralPovWeapon.ViewmodelFov(zf):0.#}°)");}
    // ---- per-class pivot offsets
@@ -232,15 +256,26 @@ Math.Abs(GeneralPovWeapon.ViewmodelFov(nf)-100)<1e-9&&nf.Camera.Fov!=wf.Camera.F
    Require(muzzleN is { } mn&&muzzleM is { } mm&&Math.Abs(mm.X-mn.X)<1e-9&&Math.Abs(mm.Y+mn.Y)<1e-9&&Math.Abs(mm.Z-mn.Z)<1e-9&&boneN is { } b0&&boneM is { } b1&&Math.Abs(b1.OffsetY+b0.OffsetY)<1e-9&&Math.Abs(b1.OffsetX-b0.OffsetX)<1e-9&&Math.Abs(b1.M12+b0.M12)<1e-9&&Math.Abs(bm.Y+bm.SizeY+bn.Y)<1e-6&&Math.Abs(bm.SizeY-bn.SizeY)<1e-6,
     $"The mirrored model's muzzle socket, arm bones and bounds are the native ones mirrored across the view axis (muzzle y {muzzleN?.Y:0.0} → {muzzleM?.Y:0.0} cm), so muzzle flashes and hand effects follow the left hand");
    // ---- hinges measured on the decoded rigs: R_WeaponPoint in idle, unfired, unscoped frames
-   var hinges=new List<object>();var hingeOk=true;
+   var hinges=new List<object>();var hingeOk=true;var abilityGripSamples=new List<object>();var abilityNativeOnly=true;
    foreach(var c in PovFeelSettings.Classes)
    {
     var pts=new List<Point3D>();
-    foreach(var (p,t,f) in samples){if(pts.Count>=40)break;if(PovFeel.ClassOf(f)!=c||motion.Sample(p,t).IdleWeight<.95||(GeneralPovWeapon.AdsSelector?.Invoke(f)??0)>0||shots.LastForPlayer(p,t,1500) is not null)continue;if(GeneralPovWeapon.Sample(f) is { } m&&rig.ArmBoneUe(m,"R_WeaponPoint") is { } bone)pts.Add(new(bone.OffsetX,-bone.OffsetY,bone.OffsetZ));}
+    foreach(var (p,t,f) in samples)
+    {
+     if(pts.Count>=40)break;if(PovFeel.ClassOf(f)!=c||motion.Sample(p,t).IdleWeight<.95||(GeneralPovWeapon.AdsSelector?.Invoke(f)??0)>0||shots.LastForPlayer(p,t,1500) is not null)continue;
+     if(GeneralPovWeapon.Sample(f) is not { } m||rig.ArmBoneUe(m,"R_WeaponPoint") is not { } bone)continue;pts.Add(new(bone.OffsetX,-bone.OffsetY,bone.OffsetZ));
+     if(c==WeaponClass.Ability)
+     {
+      var request=GeneralPovWeapon.AbilitySelector?.Invoke(f);var wrapped=PovFeelModels.TryUnwrap(m,out _,out _);abilityNativeOnly&=!wrapped&&request is {Layered:not null};
+      abilityGripSamples.Add(new{Player=p,TimeMs=t,f.Equipment,request?.LibraryWeapon,request?.State,request?.Evidence,Pose=GeneralPovWeapon.PoseInfo(f),Wrapped=wrapped,GripCm=new[]{bone.OffsetX,-bone.OffsetY,bone.OffsetZ}});
+     }
+    }
     var h=PovFeel.Hinge(c);var med=pts.Count==0?(Point3D?)null:new Point3D(Median(pts.Select(x=>x.X)),Median(pts.Select(x=>x.Y)),Median(pts.Select(x=>x.Z)));var dist=med is { } q?(q-h).Length:double.NaN;if(pts.Count>=5&&dist>4)hingeOk=false;
     hinges.Add(new{Class=PovFeel.Label(c),Frames=pts.Count,MeasuredCm=med is { } r?new[]{r.X,r.Y,r.Z}:null,UsedCm=new[]{h.X,h.Y,h.Z},DistanceCm=double.IsNaN(dist)?(double?)null:dist});
    }
-   stats["Hinges"]=hinges;Require(hingeOk,"Each class's rotation hinge sits within 4 cm of the measured median R_WeaponPoint (right-hand weapon grip) of its idle native frames");
+   stats["Hinges"]=hinges;stats["AbilityGripSamples"]=abilityGripSamples;
+   Require(abilityGripSamples.Count==40&&abilityNativeOnly,"Ability hinge calibration uses 40 recorded native EqP idle grips before any POV-feel wrapper transform");
+   Require(hingeOk,"Each class's rotation hinge sits within 4 cm of the measured median R_WeaponPoint (right-hand weapon grip) of its idle native frames");
    // ---- the showcase moment: mid-strafe, turning, a rifle, not scoped, inside the recovered map
    var candidates=new List<(int P,long T,double Score)>();
    for(var p=0;p<match.Players.Count;p++)foreach(var sp in sv.Spans(p))for(var t=sp.Start+800;t<sp.End-800;t+=100)
@@ -277,7 +312,7 @@ Math.Abs(GeneralPovWeapon.ViewmodelFov(nf)-100)<1e-9&&nf.Camera.Fov!=wf.Camera.F
    w.ShowPropertySection("camera");w.UpdateLayout();var named=Find<FrameworkElement>(w).ToArray();
    string[] sections=["PovMotionSection","PovWeaponSection","PovViewmodelSection"];string[] fieldNames=["PovHandheldAmount","PovHandheldFrequency","PovHandheldRotation","PovHandheldSeed","PovViewKick","PovViewmodelKick","PovExtraKick","PovCameraShare","PovKickRecovery","PovWalkAmount","PovWalkSway","PovWalkTilt","PovWalkCadence","PovWalkStepSync","PovLookAmount","PovLookSway","PovLookTilt","PovLookResponse","PovLookInertia","PovWeaponFov","PovPivotForward","PovPivotRight","PovPivotUp"];
    var expanders=named.OfType<Expander>().ToArray();var fieldSet=named.OfType<ValueField>().Select(f=>f.Name).ToHashSet();
-   Require(sections.All(s=>expanders.Any(e=>e.Name==s))&&expanders.Single(e=>e.Name=="PovMotionSection").Header as string=="Motion"&&expanders.Single(e=>e.Name=="PovWeaponSection").Header as string=="Weapon"&&expanders.Single(e=>e.Name=="PovViewmodelSection").Header as string=="Viewmodel"&&fieldNames.All(fieldSet.Contains)&&named.Any(e=>e.Name=="PovBobTabs")&&named.Any(e=>e.Name=="PovHand")&&named.Any(e=>e.Name=="PovPivotClass")&&named.Any(e=>e.Name=="PovShowPivot"),
+   Require(sections.All(s=>expanders.Any(e=>e.Name==s))&&expanders.Single(e=>e.Name=="PovMotionSection").Header?.ToString()=="Motion"&&expanders.Single(e=>e.Name=="PovWeaponSection").Header?.ToString()=="Weapon"&&expanders.Single(e=>e.Name=="PovViewmodelSection").Header?.ToString()=="Viewmodel"&&fieldNames.All(fieldSet.Contains)&&named.Any(e=>e.Name=="PovBobTabs")&&named.Any(e=>e.Name=="PovHand")&&named.Any(e=>e.Name=="PovPivotClass")&&named.Any(e=>e.Name=="PovShowPivot"),
     $"The Camera page has Motion, Weapon (Recoil; Weapon bob with Walk | Look tabs) and Viewmodel (weapon FOV, hand, per-class pivot) sections with {fieldNames.Length} value fields");
    Require(w.Properties.Ids.SequenceEqual(new[]{"camera","scene","look","overlays"}),"Properties keeps its Camera, Scene, Look and Overlays pages");
    Require(w.Project.PovFeel is null&&w.FeelSettings.IsDefault,"A new project starts with POV feel at the native defaults (no project field)");
@@ -306,7 +341,7 @@ Math.Abs(GeneralPovWeapon.ViewmodelFov(nf)-100)<1e-9&&nf.Camera.Fov!=wf.Camera.F
    Require(mismatches==0,"Scrubbing, playback and the render path give the same Player camera frame (camera and feel layer) at every tested time");
    w.SeekTo(st);await Settle();var d1=await Raster(w.Current!);var d2=await Raster(w.PovFrame(sp,st));Require(d1.SequenceEqual(d2),"Two exports of the same frame with every effect on are byte-identical (deterministic)");
    Require(Math.Abs(w.Gpu.ViewmodelFov-GeneralPovWeapon.ViewmodelFov(w.Current!))<1e-9&&Math.Abs(w.Gpu.ViewmodelFov-82)<1e-9,$"The viewport draws the weapon at the authored weapon FOV ({w.Gpu.ViewmodelFov:0.#}°)");
-   w.SetLens(90);await Settle();Require(Math.Abs(w.Gpu.ViewmodelFov-82)<1e-9&&Math.Abs(w.Current!.Camera.Fov-90)<.5,"Changing the Player camera FOV to 90° leaves the weapon FOV at 82°");w.SetLens(103);await Settle();
+   w.SetLens(90);await Settle();var weaponLens90=360/Math.PI*Math.Atan(Math.Tan(41*Math.PI/180)/Math.Tan(51.5*Math.PI/180));Require(Math.Abs(w.Gpu.ViewmodelFov-weaponLens90)<1e-9&&Math.Abs(w.Current!.Camera.Fov-90)<.5,"Changing the Player camera FOV to 90° scales the authored 82° weapon lens by the same tangent ratio as the world");w.SetLens(103);await Settle();
    // ---- rendered checks at the showcase moment
    w.SetPovFeelForChecks(PovFeelSettings.Default);await Settle();
    var wideSettings=PovFeelSettings.Default.With("Viewmodel.Fov",100);

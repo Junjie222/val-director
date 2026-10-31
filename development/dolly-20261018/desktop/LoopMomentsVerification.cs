@@ -9,7 +9,7 @@ namespace ValorantMvm;
 // wallbangs against the recorded wall-penetration flag, read straight from the hashed JSON); loop in/out/wrap rules; the timeline's loop bar,
 // ruler header and Moments lane (labels and dots) through routed pointer events and its menus; project round trip (no Loop member unless a
 // loop is set). GPU: the real studio off-screen (sandboxed store and keybinds) with routed key events, real playback wrapping at the out
-// point, a scrub drag and Play cinematic never fought by the loop, the default timeline showing Moments and Keys at 1600x930 and
+// point, a scrub drag and Play cinematic never fought by the loop, Moments hidden/collapsed by default, the optional timeline showing Moments and Keys at 1600x930 and
 // 1904x1041, Outliner Moments double-click and context actions, timeline label clicks, filters, navigation, save/reopen, and screenshots.
 static class LoopMomentsVerification
 {
@@ -73,6 +73,7 @@ static class LoopMomentsVerification
    Require(PlaybackLoop.Where(1000,L(2000,6000))=="before the loop"&&PlaybackLoop.Where(2000,L(2000,6000))=="inside the loop"&&PlaybackLoop.Where(6000,L(2000,6000))=="past the loop","Loop status names where the playhead is (before / inside / past)");
    // ---- 3. timeline: loop bar and Moments lane (routed pointer events)
    var seq=new SequencerTimeline{PointerForChecks=()=>TimelineVerification.cursor};seq.SetRange(0,match.DurationMs,true);seq.SetMatch(TimelineFeed.Rounds(match),TimelineFeed.Players(match),TimelineFeed.Markers(match),P(1204));seq.SetKeys([],"Campath 1",-1);
+   Require(!seq.MomentsVisible,"The Moments timeline lane is hidden by default and can be enabled for highlight editing");seq.MomentsVisible=true;
    seq.SetMoments(TimelineFeed.Moments(moments));TimelineVerification.Lay(seq,1600);TimelineVerification.Pixels(seq,1600);
    var lane=seq.LaneForChecks("Moments")??throw new InvalidOperationException("No Moments lane");var rounds=seq.LaneForChecks("Rounds")!.Value;var kills=seq.LaneForChecks("Kills")!.Value;
    Require(lane.Top==rounds.Top+rounds.Height&&kills.Top==lane.Top+lane.Height&&lane.Height==SequencerTimeline.MomentsHeight,"The Moments lane sits between Rounds and the selected player's events");
@@ -158,13 +159,16 @@ static class LoopMomentsVerification
    async Task Settle(){var start=w.Gpu.RenderCallbacks;w.Gpu.Invalidate();for(var i=0;i<100&&w.Gpu.RenderCallbacks<start+2;i++)await Task.Delay(30);await Task.Delay(150);}
    void Press(Key key){var source=PresentationSource.FromVisual(w)!;w.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,source,0,key){RoutedEvent=Keyboard.PreviewKeyDownEvent});w.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,source,0,key){RoutedEvent=Keyboard.PreviewKeyUpEvent});}
    for(var i=0;i<400&&w.Gpu.RenderCallbacks<2;i++)await Task.Delay(50);Require(w.Gpu.RenderCallbacks>=2&&w.GpuFailure is null,"Studio presents GPU frames off-screen");
+   var momentsSection=Find<Expander>(w).Single(e=>e.Name=="MomentsSection");
+   Require(!momentsSection.IsExpanded&&!w.Timeline.MomentsVisible&&w.Timeline.LaneForChecks("Moments") is null,"The Studio starts with the Moments section collapsed and its optional timeline lane hidden");
+   momentsSection.IsExpanded=true;w.Timeline.MomentsVisible=true;w.UpdateLayout();
    var named=Find<FrameworkElement>(w).ToArray();var panel=w.MomentsOutliner;
    Require(named.Any(e=>e.Name=="Outliner")&&named.Any(e=>e.Name=="CampathList")&&named.Any(e=>e.Name=="MomentsPanel")&&named.Any(e=>e.Name=="MomentsList")&&named.OfType<Button>().Any(b=>b.Name=="LoopToggle")&&named.OfType<Button>().Any(b=>b.Name=="LoopMenu"),"The Outliner has Campaths, Keys and Moments; the transport has the loop toggle and Loop menu");
    Require(panel.RowCount==moments.Count&&w.Timeline.MomentsForChecks.Count==moments.Count&&w.Moments.Count==moments.Count,$"All {moments.Count} moments are listed in the Outliner and on the timeline");
    Require(w.Project.Loop is null&&!w.Timeline.LoopEnabled,"A new project has no loop");
    var timelineScroller=Find<ScrollViewer>(w).First(x=>x.Name=="TimelineScroller");
    void TimelineFits(string size){w.UpdateLayout();var keysLane=w.Timeline.LaneForChecks("Keys");var momentsLane=w.Timeline.LaneForChecks("Moments");var bottom=keysLane is { } kl?kl.Top+kl.Height:double.NaN;stats["TimelineAt"+size]=new{KeysBottom=bottom,Viewport=timelineScroller.ViewportHeight,Offset=timelineScroller.VerticalOffset};
-    Require(momentsLane is not null&&keysLane is not null&&bottom<=timelineScroller.ViewportHeight+.5&&timelineScroller.VerticalOffset==0,$"At {size} the studio's default timeline shows the Moments lane and the whole Keys lane without scrolling (keys end at {bottom:0} of {timelineScroller.ViewportHeight:0} px)");}
+    Require(momentsLane is not null&&keysLane is not null&&bottom<=timelineScroller.ViewportHeight+.5&&timelineScroller.VerticalOffset==0,$"At {size} the studio's optional Moments lane and the whole Keys lane fit without scrolling (keys end at {bottom:0} of {timelineScroller.ViewportHeight:0} px)");}
    TimelineFits("1600x930");
    // keybinds: resolution of the modified defaults, then the real routed path for L
    Require(Keybinds.Fired(Key.OemOpenBrackets,ModifierKeys.Shift).SequenceEqual([KeyAction.SetLoopIn])&&Keybinds.Fired(Key.OemCloseBrackets,ModifierKeys.Shift).SequenceEqual([KeyAction.SetLoopOut])&&Keybinds.Fired(Key.OemOpenBrackets,ModifierKeys.None).SequenceEqual([KeyAction.SetWorkAreaStart])

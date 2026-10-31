@@ -35,7 +35,7 @@ static class MultiReplayVerification
    Check(AbilityData.Available&&AbilityData.LoadBundled().WorldObjects.Count==518&&CosmeticData.LoadBundled().AssetTupleCount==62&&CosmeticData.LoadBundled().WeaponCount==257,"Pearl abilities (518 objects) and cosmetics (62 tuples, 257 weapons)");
    Check(RecordedWeaponState.Available&&RecordedInspections.Available&&RecordedMovementState.Available&&NativeMuzzleProfiles.Available,"Pearl keeps weapon state, inspections, movement modes and native muzzle profiles");
    var pearlCard=StudioLauncher.Bundled();
-   Check(pearlCard.Title=="Pearl (Pitt) · partial B Site"&&pearlCard.Subtitle=="Owned replay · build 13.08"&&pearlCard.Facts.Take(5).SequenceEqual([("Length","16:56"),("Rounds","9"),("Players","10"),("Kills","70"),("First-person spans","175 s (16)")])&&pearlCard.DurationMs==0,"Pearl start-screen card is unchanged (derived from its pack)");
+   Check(pearlCard.Title=="Pearl"&&pearlCard.Subtitle=="Owned replay · build 13.08"&&pearlCard.Facts.Take(5).SequenceEqual([("Length","16:56"),("Rounds","9"),("Players","10"),("Kills","70"),("First-person spans","175 s (16)")])&&pearlCard.DurationMs==0,"Pearl start-screen card uses the public map name and preserves the replay facts");
    var pearlSun=SceneKeyCatalog.RecordedSun();
    var pearlOwnerEffects=NativeVfxScene.OwnerEffects();var sharedVfx=NativeVfx.Available?NativeVfx.LoadBundled():null;
    // ---- Corrode through its pack
@@ -131,7 +131,7 @@ static class MultiReplayVerification
    var listed=await LoaderLaunch.OnLoaderAsync(w=>w.Demos.Select(d=>d.Title+" | "+string.Join(", ",d.Facts.Select(f=>f.Label+" "+f.Value))+(d.Supported?"":" | unsupported: "+d.UnsupportedReason)).ToArray());
    await LoaderLaunch.OnLoaderAsync(w=>{w.Press("new-project");return 0;});await Task.Delay(900);
    var page=await LoaderLaunch.OnLoaderAsync(w=>w.PageName);var created=Path.Combine(root,"start-screen-new-project.png");await LoaderLaunch.OnLoaderAsync(w=>{w.Capture(created);return 0;});
-   Check(listed.Length==cards.Count&&cards.Count>=2&&listed.Any(t=>t.StartsWith("Pearl (Pitt)",StringComparison.Ordinal))&&listed.Any(t=>t.StartsWith("Corrode (Rook)",StringComparison.Ordinal))&&cards.All(c=>c.Supported)&&page=="new","The start screen lists both replays with titles and facts derived from their packs, both openable");
+   Check(listed.Length==cards.Count&&cards.Count>=2&&listed.Any(t=>t=="Pearl")&&listed.Any(t=>t.StartsWith("Corrode",StringComparison.Ordinal))&&cards.All(c=>c.Supported)&&page=="new","The start screen lists both replays by public map name with facts derived from their packs, both openable");
    // choose the Corrode demo, name the project and create it
    var row=await LoaderLaunch.OnLoaderAsync(w=>w.Demos.Where(d=>d.Supported).Select((d,i)=>(d,i)).First(x=>string.Equals(Path.GetFullPath(x.d.Path),Path.GetFullPath(corrode.ReplayPath),StringComparison.OrdinalIgnoreCase)).i);
    const string name="Corrode start-screen check";
@@ -379,7 +379,8 @@ static class MultiReplayVerification
  static async Task<object> SkyDomePass(string root,string name,StudioWindow w,MapPack map,Point3D at,long time,Action<bool,string> Check)
  {
   var spec=map.Layers.GetProperty("sky_dome");var stated=spec.GetProperty("emissive_linear").EnumerateArray().Select(x=>(float)x.GetDouble()).ToArray();
-  Check(w.Gpu.SkyDomeLoaded&&w.Gpu.SkyDomeTriangles==map.Layer("sky_dome","mesh")!.Int("triangles",-1)&&w.Gpu.SkyDomeTextureSize==(map.Layer("sky_dome","texture")!.Int("width",-1),map.Layer("sky_dome","texture")!.Int("height",-1))&&new[]{w.Gpu.SkyDomeEmission.R,w.Gpu.SkyDomeEmission.G,w.Gpu.SkyDomeEmission.B}.SequenceEqual(stated),
+  var statedTriangles=map.Layer("sky_dome","mesh")!.Int("triangles",-1)+(spec.TryGetProperty("additional",out var additional)?additional.EnumerateArray().Sum(part=>part.GetProperty("mesh").GetProperty("triangles").GetInt32()):0);
+  Check(w.Gpu.SkyDomeLoaded&&w.Gpu.SkyDomeTriangles==statedTriangles&&w.Gpu.SkyDomeTextureSize==(map.Layer("sky_dome","texture")!.Int("width",-1),map.Layer("sky_dome","texture")!.Int("height",-1))&&new[]{w.Gpu.SkyDomeEmission.R,w.Gpu.SkyDomeEmission.G,w.Gpu.SkyDomeEmission.B}.SequenceEqual(stated),
    $"{name}: the map pack's sky dome loads ({w.Gpu.SkyDomeTriangles:N0} triangles, {w.Gpu.SkyDomeTextureSize.Width}x{w.Gpu.SkyDomeTextureSize.Height} source texture, emissive DiffuseColor x Brightness {stated[0]:F3}/{stated[1]:F3}/{stated[2]:F3})");
   var sun=SourceLighting.Load(map).SunDirectionNative;sun.Normalize();var eye=at+new Vector3D(0,0,2500);var pose=LookAt(eye,eye-sun*1000,90);
   w.SelectTab(0);w.SeekTo(time);w.SetFreePoseForChecks(pose);var lit=await Grab(w);var drawn=w.Gpu.LastSkyDomeDrawn;var off=await Grab(w,"MVM_SKY_DOME_OFF","1");

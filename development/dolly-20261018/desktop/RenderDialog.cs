@@ -23,6 +23,7 @@ sealed class RenderDialog : Window
  public event EventHandler<RenderPreviewRequest>? PreviewRenderRequested;
  public event EventHandler? PreviewCancelRequested,DraftChanged;
  readonly long shotMs,windowMs;
+ VideoFrameRate? displayedRate;RenderTimeEstimate? traceTime;Action? refreshTiming;
  static Brush Res(string key)=>(Brush)Application.Current.FindResource(key);
  static TextBlock Label(string text,bool muted=false,double size=12)=>new(){Text=text,FontSize=size,Foreground=muted?Res("Muted"):Res("Text"),TextWrapping=TextWrapping.Wrap};
  public bool IncludeCrosshair {get;private set;}
@@ -30,6 +31,7 @@ sealed class RenderDialog : Window
  public void SetPreviewStatus(string text,bool busy=false){previewStatus.Text=text;previewButton.IsEnabled=!busy;cancelPreview.IsEnabled=busy;}
  public void SetPreviewImage(byte[] pixels,int width,int height){var bitmap=BitmapSource.Create(width,height,96,96,PixelFormats.Bgra32,null,pixels,width*4);bitmap.Freeze();previewImage.Source=bitmap;previewPlaceholder.Visibility=Visibility.Collapsed;}
  public void ClearPreviewImage(){previewImage.Source=null;previewPlaceholder.Visibility=Visibility.Visible;}
+ public void SetTraceMetrics(object? metrics){traceTime=RenderTimeEstimate.FromMetrics(metrics);refreshTiming?.Invoke();}
  public RenderDialog(Window owner,string? shotLabel,long shotDurationMs,string windowLabel,long windowDurationMs,bool sequenceAllowed=true,string? shotUnavailable=null,string? windowDescription=null,bool allowBoth=false,bool? crosshairOption=null,Target? initial=null,bool deliveryFormats=true,bool passesAvailable=true)
  {
   if(!passesAvailable)passes=new();
@@ -47,9 +49,12 @@ sealed class RenderDialog : Window
   CheckBox? cross=null;if(crosshairOption is bool on){cross=new CheckBox{Content="Include the default VALORANT crosshair in player views",ToolTip="The player's own crosshair is not stored in this replay.",IsChecked=on,Margin=new(6,2,0,6)};what.Children.Add(cross);}
   if(initial==Target.Shot&&shotTarget.IsEnabled)shotTarget.IsChecked=true;else if(initial==Target.Window&&windowTarget.IsEnabled)windowTarget.IsChecked=true;
   var output=Props.Section(left,"Format",true,"RenderFormatSection");
-  quality=new ComboBox{Name="RenderQuality",ItemsSource=RenderSettings.Qualities.Select((q,i)=>q.Label+(i==2?" · recommended":"")).ToArray(),SelectedIndex=RenderSettings.Quality};Props.Row(output,"Quality",quality);qualityDetail=Props.Note("");output.Children.Add(qualityDetail);
+  quality=new ComboBox{Name="RenderQuality",ItemsSource=RenderSettings.Qualities.Select((q,i)=>q.Label+(i==0?" · recommended for video":$" · path traced, {q.Samples} samples")).ToArray(),SelectedIndex=RenderSettings.Quality};Props.Row(output,"Quality",quality);qualityDetail=Props.Note("");output.Children.Add(qualityDetail);
   size=new ComboBox{Name="RenderResolution",ItemsSource=RenderSettings.Sizes.Select(s=>s.Label).ToArray(),SelectedIndex=RenderSettings.Size};Props.Row(output,"Resolution",size);
-  rate=new TextBox{Name="RenderFrameRate",Text=RenderSettings.FrameRate.ToString(),Margin=new(0),ToolTip="Any frame rate from 1 to 240, including decimals or ratios such as 30000/1001"};var rateRow=new DockPanel();var presets=new Button{Content="Presets ▾",Padding=new(7,2,7,2),Margin=new(4,0,0,0)};DockPanel.SetDock(presets,Dock.Right);rateRow.Children.Add(presets);rateRow.Children.Add(rate);var rateGrid=Props.Row(output,"Frame rate",rateRow);presets.Click+=(s,e)=>{var menu=new ContextMenu();foreach(var value in new[]{"24","25","30","48","50","60","120","24000/1001","30000/1001","60000/1001"}){var item=new MenuItem{Header=value};item.Click+=(a,b)=>rate.Text=value;menu.Items.Add(item);}menu.PlacementTarget=presets;menu.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;menu.IsOpen=true;};
+  displayedRate=RenderSettings.FrameRate;
+  rate=new TextBox{Name="RenderFrameRate",Text=RenderFrameRatePresets.Display(displayedRate.Value),Margin=new(0),ToolTip="Frames per second. Higher rates render more frames. Choose a preset or enter a custom number from 1 to 1000."};var rateRow=new DockPanel();var presets=new Button{Name="RenderFrameRatePresets",Content="Presets ▾",Padding=new(7,2,7,2),Margin=new(4,0,0,0)};DockPanel.SetDock(presets,Dock.Right);rateRow.Children.Add(presets);rateRow.Children.Add(rate);var rateGrid=Props.Row(output,"Frame rate",rateRow);presets.Click+=(s,e)=>{var menu=new ContextMenu();foreach(var value in RenderFrameRatePresets.All){var item=new MenuItem{Header=value.Label};item.Click+=(a,b)=>{rate.Text=value.Display;displayedRate=value.Rate;refreshTiming?.Invoke();};menu.Items.Add(item);}menu.PlacementTarget=presets;menu.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;menu.IsOpen=true;};
+  var speedBox=new TextBox{Name="RenderSpeed",Text=ReplaySpeed.Number(RenderSettings.Speed),Margin=new(0),ToolTip="Replay speed of the clip. Below 1x is slow motion: 0.5x renders twice the frames and runs twice as long. 0.01x to 4x."};var speedRow=new DockPanel();var speedPresets=new Button{Name="RenderSpeedPresets",Content="Presets ▾",Padding=new(7,2,7,2),Margin=new(4,0,0,0)};DockPanel.SetDock(speedPresets,Dock.Right);speedRow.Children.Add(speedPresets);speedRow.Children.Add(speedBox);var speedGrid=Props.Row(output,"Speed",speedRow);speedPresets.Click+=(s,e)=>{var menu=new ContextMenu();foreach(var value in new[]{1,.75,.5,.25,.1,.05}){var item=new MenuItem{Header=ReplaySpeed.Display(value)};item.Click+=(a,b)=>speedBox.Text=ReplaySpeed.Number(value);menu.Items.Add(item);}menu.PlacementTarget=speedPresets;menu.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;menu.IsOpen=true;};speedBox.AddHandler(TextBox.TextChangedEvent,new TextChangedEventHandler((s,e)=>refreshTiming?.Invoke()));
+  bool TryFrameRate(out VideoFrameRate value){if(displayedRate is { } exact){value=exact;return true;}return VideoFrameRate.TryParse(rate.Text,out value);}
   // File: what gets written (AE output module / Blender output properties): container and codec, depth, channels, levels, data.
   // It sits under the frame preview in the right column, so the default window shows every output setting without scrolling.
   // The legacy viewer (MVM_LEGACY_VIEWER) writes 8-bit PNG only, so it shows that fixed format instead of the delivery choices.
@@ -73,8 +78,13 @@ sealed class RenderDialog : Window
   openFolder=new CheckBox{Content="Open folder when finished",IsChecked=RenderSettings.OpenFolderWhenDone,Margin=new(Props.LabelWidth,3,0,3)};file.Children.Add(openFolder);
   cameraData=new CheckBox{Name="RenderCameraData",Content="Camera data · CSV, Blender, After Effects",IsChecked=RenderSettings.CameraData,Margin=new(Props.LabelWidth,3,0,3),ToolTip="Writes camera.csv plus Blender (.py) and After Effects (.jsx) scripts that rebuild this camera, frame for frame."};file.Children.Add(cameraData);
   if(!deliveryFormats)foreach(var hidden in new FrameworkElement[]{formatGrid,formatDetail,stillGrid,stillDetail,channelsGrid,levelsGrid,cameraData})hidden.Visibility=Visibility.Collapsed;
-  // Passes: layer groups x passes, written as frame-synced image sequences beside the render (RenderPasses.cs)
-  var passHost=new StackPanel{Margin=new(0,6,0,0)};var passBody=Props.Section(passHost,"Passes",!passes.IsEmpty,"RenderPassesSection");var passGrid=new Grid{Name="RenderPassesGrid",Margin=new(0,2,0,2)};
+  // Normal renders need no pass configuration. Editing recipes retain the complete custom matrix behind Advanced.
+  var passHost=new StackPanel{Margin=new(0,6,0,0)};var passBody=Props.Section(passHost,"Extra files for editing",false,"RenderPassesSection");
+  var passRecipe=new ComboBox{Name="RenderExtraFiles",ItemsSource=RenderPassPresets.All.Select(p=>p.Label).ToArray()};Props.Row(passBody,"Extra files",passRecipe);
+  var passRecipeDetail=Props.Note("");passRecipeDetail.Name="RenderExtraFilesDetail";passBody.Children.Add(passRecipeDetail);
+  passBody.Children.Add(Props.Note("For an animated white map, use Look → World style → White world and its keyframe button. Extra files are for editing in another app."));
+  var advancedPassBody=new StackPanel();var advancedPasses=new Expander{Name="RenderPassesAdvanced",Header="Advanced · individual passes",IsExpanded=false,Content=advancedPassBody,Margin=new(0,5,0,0)};passBody.Children.Add(advancedPasses);
+  var passGrid=new Grid{Name="RenderPassesGrid",Margin=new(0,2,0,2)};Action SyncPasses=()=>{};
   passGrid.ColumnDefinitions.Add(new(){Width=new GridLength(Props.LabelWidth)});foreach(var _ in RenderPassNames.Passes)passGrid.ColumnDefinitions.Add(new());passGrid.RowDefinitions.Add(new(){Height=new GridLength(22)});
   Button Head(string text,string tip,Action toggle){var b=new Button{Content=text,ToolTip=tip,Focusable=false,Padding=new(2,1,2,1),Margin=new(1,0,1,2),FontSize=11,Background=Brushes.Transparent,BorderBrush=Brushes.Transparent,Foreground=Res("Muted")};b.Click+=(s,e)=>toggle();return b;}
   void Toggle(IEnumerable<(RenderLayer,RenderPass)> cells){var list=cells.ToArray();var on=!list.All(c=>passes.Has(c.Item1,c.Item2));foreach(var (l,p) in list)passes=passes.With(l,p,on);SyncPasses();Update();}
@@ -91,15 +101,20 @@ sealed class RenderDialog : Window
     Grid.SetRow(box,r+1);Grid.SetColumn(box,c+1);passGrid.Children.Add(box);passBoxes[(layer,pass)]=box;
    }
   }
-  passBody.Children.Add(passGrid);
+  advancedPassBody.Children.Add(passGrid);
   // depth range with its float EXR toggle inline (one row), then the layer alpha mode
-  var far=new ValueField("RenderPassDepthFar",RenderPassSettings.MinFarM,RenderPassSettings.MaxFarM,1,0,"m");far.SetValue(passes.DepthFarM);far.ValueChanged+=v=>{passes=passes with{DepthFarM=v};Update();};
-  var exr=new CheckBox{Name="RenderPassDepthExr",Content="Float EXR",IsChecked=passes.DepthExr,Focusable=false,VerticalAlignment=VerticalAlignment.Center,Margin=new(8,0,0,0),ToolTip="Also write depth as 32-bit float OpenEXR in centimetres (channels Y and depth.Z)"};exr.Checked+=(s,e)=>{passes=passes with{DepthExr=true};Update();};exr.Unchecked+=(s,e)=>{passes=passes with{DepthExr=false};Update();};
-  var depthRow=new DockPanel();DockPanel.SetDock(exr,Dock.Right);depthRow.Children.Add(exr);depthRow.Children.Add(far);Props.Row(passBody,"Depth range",depthRow,"16-bit depth maps 0 m (camera) to this distance (white). The EXR keeps raw centimetres.");
-  var layerAlpha=new ComboBox{Name="RenderPassAlpha",ItemsSource=new[]{"Premultiplied","Straight + glow"},SelectedIndex=passes.StraightAlpha?1:0};layerAlpha.SelectionChanged+=(s,e)=>{passes=passes with{StraightAlpha=layerAlpha.SelectedIndex==1};Update();};
-  Props.Row(passBody,"Layer alpha",layerAlpha,"Players, First-person and Effects beauty. Premultiplied: one image per layer. Straight + glow: straight alpha, as editors read PNG by default, plus a glow image per layer to add on top.");
+  var syncingPassOptions=false;
+  var far=new ValueField("RenderPassDepthFar",RenderPassSettings.MinFarM,RenderPassSettings.MaxFarM,1,0,"m");far.SetValue(passes.DepthFarM);far.ValueChanged+=v=>{if(syncingPassOptions)return;passes=passes with{DepthFarM=v};Update();};
+  var exr=new CheckBox{Name="RenderPassDepthExr",Content="Float EXR",IsChecked=passes.DepthExr,Focusable=false,VerticalAlignment=VerticalAlignment.Center,Margin=new(8,0,0,0),ToolTip="Also write depth as 32-bit float OpenEXR in centimetres (channels Y and depth.Z)"};exr.Checked+=(s,e)=>{if(syncingPassOptions)return;passes=passes with{DepthExr=true};SyncPasses();Update();};exr.Unchecked+=(s,e)=>{if(syncingPassOptions)return;passes=passes with{DepthExr=false};SyncPasses();Update();};
+  var depthRow=new DockPanel();DockPanel.SetDock(exr,Dock.Right);depthRow.Children.Add(exr);depthRow.Children.Add(far);Props.Row(advancedPassBody,"Depth range",depthRow,"16-bit depth maps 0 m (camera) to this distance (white). The EXR keeps raw centimetres.");
+  var layerAlpha=new ComboBox{Name="RenderPassAlpha",ItemsSource=new[]{"Premultiplied","Straight + glow"},SelectedIndex=passes.StraightAlpha?1:0};layerAlpha.SelectionChanged+=(s,e)=>{if(syncingPassOptions)return;passes=passes with{StraightAlpha=layerAlpha.SelectedIndex==1};SyncPasses();Update();};
+  Props.Row(advancedPassBody,"Layer alpha",layerAlpha,"Players, First-person and Effects beauty. Premultiplied: one image per layer. Straight + glow: straight alpha, as editors read PNG by default, plus a glow image per layer to add on top.");
   var passFooter=new DockPanel{Margin=new(Props.LabelWidth,2,0,4)};var clearPasses=Props.Command("Clear","RenderPassesClear",()=>{passes=passes with{Streams=[]};SyncPasses();Update();},"No passes");DockPanel.SetDock(clearPasses,Dock.Right);passFooter.Children.Add(clearPasses);passSummary.Foreground=Res("Muted");passFooter.Children.Add(passSummary);passBody.Children.Add(passFooter);
-  void SyncPasses(){foreach(var ((l,p),box) in passBoxes)box.IsChecked=passes.Has(l,p);}
+  SyncPasses=()=>
+  {
+   syncingPassOptions=true;try{foreach(var ((l,p),box) in passBoxes)box.IsChecked=passes.Has(l,p);exr.IsChecked=passes.DepthExr;layerAlpha.SelectedIndex=passes.StraightAlpha?1:0;var key=RenderPassPresets.Match(passes);passRecipe.SelectedIndex=Array.FindIndex(RenderPassPresets.All,p=>p.Key==key);passRecipeDetail.Text=RenderPassPresets.All[passRecipe.SelectedIndex].Detail;}finally{syncingPassOptions=false;}
+  };
+  passRecipe.SelectionChanged+=(s,e)=>{if(syncingPassOptions||passRecipe.SelectedIndex<0)return;var key=RenderPassPresets.All[passRecipe.SelectedIndex].Key;if(key=="custom"){advancedPasses.IsExpanded=true;passRecipeDetail.Text=RenderPassPresets.All[passRecipe.SelectedIndex].Detail;return;}passes=RenderPassPresets.Apply(key,passes);SyncPasses();Update();};
   SyncPasses();
   var sampling=Props.Section(left,"Sampling",false,"RenderSamplingSection");
   adaptive=new CheckBox{Name="CompositionAdaptiveSampling",Content="Adaptive sampling",IsChecked=draft.AdaptiveSampling,Margin=new(Props.LabelWidth,3,0,3),ToolTip="Stop sampling settled pixels. Quality sets the maximum; turn off for a fixed sample count."};sampling.Children.Add(adaptive);adaptive.Checked+=(s,e)=>Edit(v=>v with{AdaptiveSampling=true});adaptive.Unchecked+=(s,e)=>Edit(v=>v with{AdaptiveSampling=false});
@@ -107,17 +122,16 @@ sealed class RenderDialog : Window
   minimum=new ValueField("CompositionMinimumSamples",8,128,1,0);minimum.SetValue(draft.MinimumSamples);minimum.ValueChanged+=v=>Edit(s=>s with{MinimumSamples=(int)Math.Round(v)});Props.Row(sampling,"Min samples",minimum);
   // right column: preview of the final frame at the chosen quality
   var right=new DockPanel();Grid.SetColumn(right,2);columns.Children.Add(right);var previewBody=new StackPanel{Margin=new(0,2,0,2)};var previewSection=new Expander{Header="Frame preview",IsExpanded=true,Content=previewBody};DockPanel.SetDock(previewSection,Dock.Top);right.Children.Add(previewSection);var passScroll=new ScrollViewer{Name="RenderPassesScroll",Content=passHost,VerticalScrollBarVisibility=ScrollBarVisibility.Disabled,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};if(!passesAvailable)passHost.Visibility=Visibility.Collapsed;
-  ScrollViewer fileScroll=null!;
-  // An expanded Passes section scrolls into view with the output controls.
-  if(passBody.Parent is Expander passSection)passSection.Expanded+=(s,e)=>Dispatcher.BeginInvoke(()=>fileScroll.ScrollToEnd(),System.Windows.Threading.DispatcherPriority.Loaded);
-  var previewHost=new Grid{Height=220,Background=Brushes.Black,Margin=new(4,0,4,6)};previewHost.Children.Add(previewImage);previewPlaceholder.HorizontalAlignment=HorizontalAlignment.Center;previewPlaceholder.VerticalAlignment=VerticalAlignment.Center;previewHost.Children.Add(previewPlaceholder);previewBody.Children.Add(new Border{BorderBrush=Res("Divider"),BorderThickness=new(1),Child=previewHost});
+  // Keep the simple selector visible even in a short window; scrolling to the bottom hides it above the viewport.
+  if(passBody.Parent is Expander passSection)passSection.Expanded+=(s,e)=>{if(ReferenceEquals(e.OriginalSource,passSection))Dispatcher.BeginInvoke(()=>passRecipe.BringIntoView(),System.Windows.Threading.DispatcherPriority.Loaded);};
+  var previewHost=new Grid{Height=196,Background=Brushes.Black,Margin=new(4,0,4,6)};previewHost.Children.Add(previewImage);previewPlaceholder.HorizontalAlignment=HorizontalAlignment.Center;previewPlaceholder.VerticalAlignment=VerticalAlignment.Center;previewHost.Children.Add(previewPlaceholder);previewBody.Children.Add(new Border{BorderBrush=Res("Divider"),BorderThickness=new(1),Child=previewHost});
   var previewRow=new DockPanel{Margin=new(4,0,4,4)};cancelPreview=new Button{Name="CompositionCancelPreview",Content="Cancel",IsEnabled=false,Margin=new(4,0,0,0)};DockPanel.SetDock(cancelPreview,Dock.Right);previewRow.Children.Add(cancelPreview);previewButton=new Button{Name="CompositionRenderPreview",Content="Preview frame",Style=(Style)Application.Current.FindResource("Primary"),Margin=new(0)};previewRow.Children.Add(previewButton);previewBody.Children.Add(previewRow);
   previewStatus=Label("Look and scene changes show live in the workspace viewport. Preview here checks the final quality.",true,11);previewStatus.Name="CompositionPreviewStatus";previewStatus.Margin=new(4,2,4,0);previewBody.Children.Add(previewStatus);
-  right.Children.Add(fileScroll=new ScrollViewer{Name="RenderFileScroll",Content=new StackPanel{Children={fileHost,passScroll}},Margin=new(0,6,0,0),VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled});
+  right.Children.Add(new ScrollViewer{Name="RenderFileScroll",Content=new StackPanel{Children={fileHost,passScroll}},Margin=new(0,6,0,0),VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled});
   previewButton.Click+=(s,e)=>{if(!noise.CommitPending()||!minimum.CommitPending()){SetPreviewStatus("Check the highlighted number fields.");return;}PreviewRenderRequested?.Invoke(this,CreatePreviewRequest());};cancelPreview.Click+=(s,e)=>PreviewCancelRequested?.Invoke(this,EventArgs.Empty);
   void Update()
   {
-   var qi=Math.Max(0,quality.SelectedIndex);var clip=still.IsChecked!=true;rate.IsEnabled=presets.IsEnabled=format.IsEnabled=clip;stillFormat.IsEnabled=!clip;qualityDetail.Text=RenderSettings.Qualities[qi].Detail;var si=Math.Max(0,size.SelectedIndex);
+   var qi=Math.Max(0,quality.SelectedIndex);var clip=still.IsChecked!=true;rate.IsEnabled=presets.IsEnabled=speedBox.IsEnabled=speedPresets.IsEnabled=format.IsEnabled=clip;stillFormat.IsEnabled=!clip;qualityDetail.Text=RenderSettings.Qualities[qi].Detail+(clip&&qi>0?" This traces every video frame individually and can take hours. Fast is recommended for clips.":"");var si=Math.Max(0,size.SelectedIndex);
    var clipInfo=ExportFormats.Of((ExportFormat)Math.Max(0,format.SelectedIndex));var stillInfo=ExportFormats.Of(ExportFormats.Stills[Math.Max(0,stillFormat.SelectedIndex)]);var active=clip?clipInfo:stillInfo;var alpha=active.Alpha&&qi>0;
    formatDetail.Text=ExportFormats.DetailOf(clipInfo.Format,qi>0);stillDetail.Text=ExportFormats.DetailOf(stillInfo.Format,qi>0);if(deliveryFormats){formatDetail.Visibility=clip?Visibility.Visible:Visibility.Collapsed;stillDetail.Visibility=clip?Visibility.Collapsed:Visibility.Visible;}
    levels.Visibility=active.Movie?Visibility.Visible:Visibility.Collapsed;levelsNone.Visibility=active.Movie?Visibility.Collapsed:Visibility.Visible;levels.IsEnabled=clip&&(active.Format==ExportFormat.H265||active.Format==ExportFormat.H264&&!VideoEncoding.LegacyH264);
@@ -126,23 +140,30 @@ sealed class RenderDialog : Window
    channels.IsEnabled=alpha;settingChannels=true;try{channels.SelectedIndex=alpha&&wantAlpha?1:0;}finally{settingChannels=false;}
    channels.ToolTip=alpha?"Transparent sky: the path tracer's sky coverage becomes alpha.":"Alpha needs a path-traced quality and ProRes 4444, 16-bit PNG or OpenEXR.";
    // Rows that do not apply to the chosen output are dimmed as well as disabled; only the active format's note is shown.
-   foreach(var (row,on) in new (FrameworkElement,bool)[]{(rateGrid,clip),(formatGrid,clip),(stillGrid,!clip),(channelsGrid,alpha),(levelsGrid,levels.IsEnabled)})row.Opacity=on?1:.45;
-   passSummary.Text=passes.IsEmpty?"No passes":$"{passes.Count} {(passes.Count==1?"stream":"streams")} per frame · PNG"+(passes.DepthExr&&passes.Selected().Any(x=>x.Pass==RenderPass.Depth)?" + EXR":"");
-   if(!VideoFrameRate.TryParse(rate.Text,out var fps)){if(still.IsChecked==true)fps=RenderSettings.FrameRate;else{estimate.Text="Frame rate: enter 1–240 fps.";return;}}
-   var per=RenderSettings.SecondsPerFrame(qi,si);var frames=still.IsChecked==true?1:(int)Math.Ceiling((shotTarget.IsChecked==true?shotMs:windowMs)*fps.Value/1000d);estimate.Text=qi>0&&draft.AdaptiveSampling?$"{frames} {(frames==1?"frame":"frames")} · adaptive, up to {RenderSettings.Qualities[qi].Samples} samples/pixel":$"Fixed-sample estimate: {RenderSettings.Duration(frames*per*PassCost(qi)+(qi>0?8:0))} · {frames} "+(frames==1?"frame":"frames");if(!passes.IsEmpty)estimate.Text+=$" · {passes.Count} pass {(passes.Count==1?"stream":"streams")}";if(qi==0&&draft.DepthOfField)estimate.Text+="\nDepth of field needs a path-traced quality.";
+   foreach(var (row,on) in new (FrameworkElement,bool)[]{(rateGrid,clip),(speedGrid,clip),(formatGrid,clip),(stillGrid,!clip),(channelsGrid,alpha),(levelsGrid,levels.IsEnabled)})row.Opacity=on?1:.45;
+   passSummary.Text=passes.IsEmpty?"Final render only":$"{passes.Count} extra {(passes.Count==1?"file":"files")} per frame · PNG"+(passes.DepthExr&&passes.Selected().Any(x=>x.Pass==RenderPass.Depth)?" + EXR":"");
+   if(!TryFrameRate(out var fps)){if(still.IsChecked==true)fps=RenderSettings.FrameRate;else{estimate.Text="Frame rate: enter 1–1000 fps.";return;}}
+   if(!ReplaySpeed.TryParse(speedBox.Text,out var clipSpeed)){if(still.IsChecked==true)clipSpeed=1;else{estimate.Text="Speed: enter 0.01x to 4x.";return;}}if(still.IsChecked==true)clipSpeed=1;
+   var targetSize=RenderSettings.Sizes[si];var frames=still.IsChecked==true?1:(int)Math.Ceiling((shotTarget.IsChecked==true?shotMs:windowMs)*fps.Value/1000d/clipSpeed);var frameLabel=$"{frames} {(frames==1?"frame":"frames")}";if(clipSpeed!=1)frameLabel+=$" · {frames/fps.Value:0.##} s movie";
+   if(qi==0)estimate.Text=frameLabel+" · Fast video renderer";
+   else if(traceTime is { } timing){var seconds=timing.SecondsFor(targetSize.Width,targetSize.Height,RenderSettings.Qualities[qi].Samples);estimate.Text=$"{(draft.AdaptiveSampling?"Budget estimate":"Measured estimate")}: about {RenderSettings.Duration(frames*seconds*PassCost(qi))} · {frameLabel}";estimate.ToolTip="Based on the last traced frame. Camera, effects and noise convergence can change the total; this is not a guaranteed finish time.";}
+   else estimate.Text=frameLabel+$" · path traced, up to {RenderSettings.Qualities[qi].Samples} samples/frame. Preview one frame to measure the cost.";
+   if(!passes.IsEmpty)estimate.Text+=$" · {passes.Count} extra {(passes.Count==1?"file":"files")}/frame";
+   if(fps.Value/clipSpeed>1000)estimate.Text+=" · Frames will repeat: replay time steps in 1 ms, so frame rate ÷ speed must stay at or under 1000.";
   }
   // traced passes add a World trace when a World stream is selected; raster passes add one cheap draw per layer and data set
   double PassCost(int qi)=>passes.IsEmpty?1:qi>0?(passes.HasLayer(RenderLayer.World)?2:1):1+.35*RenderPassNames.Layers.Count(l=>passes.HasLayer(l));
   void Changed(){Update();DraftChanged?.Invoke(this,EventArgs.Empty);}
   void Edit(Func<CompositionSettings,CompositionSettings> edit){var next=edit(draft);next.Validate();if(next==draft)return;draft=next;Changed();}
-  quality.SelectionChanged+=(s,e)=>Changed();size.SelectionChanged+=(s,e)=>Changed();format.SelectionChanged+=(s,e)=>Update();stillFormat.SelectionChanged+=(s,e)=>Update();rate.AddHandler(TextBox.TextChangedEvent,new TextChangedEventHandler((s,e)=>Update()));foreach(var target in new[]{still,shotTarget,windowTarget})target.Checked+=(s,e)=>Update();Update();
+  refreshTiming=Update;quality.SelectionChanged+=(s,e)=>Changed();size.SelectionChanged+=(s,e)=>Changed();format.SelectionChanged+=(s,e)=>Update();stillFormat.SelectionChanged+=(s,e)=>Update();rate.AddHandler(TextBox.TextChangedEvent,new TextChangedEventHandler((s,e)=>{displayedRate=null;Update();}));foreach(var target in new[]{still,shotTarget,windowTarget})target.Checked+=(s,e)=>Update();Update();
   go.Click+=(s,e)=>
   {
    if(!noise.CommitPending()||!minimum.CommitPending()){estimate.Text="Check the highlighted sampling fields.";return;}
    if(CineProjectStore.FolderProblem(folder.Text.Trim()) is { } problem){estimate.Text=problem;folder.Focus();return;}
-   if(!VideoFrameRate.TryParse(rate.Text,out var selectedRate)){if(still.IsChecked==true)selectedRate=RenderSettings.FrameRate;else{estimate.Text="Frame rate: enter 1–240 fps.";rate.Focus();return;}}
+   if(!TryFrameRate(out var selectedRate)){if(still.IsChecked==true)selectedRate=RenderSettings.FrameRate;else{estimate.Text="Frame rate: enter 1–1000 fps.";rate.Focus();return;}}
+   var selectedSpeed=RenderSettings.Speed;if(still.IsChecked!=true&&!ReplaySpeed.TryParse(speedBox.Text,out selectedSpeed)){estimate.Text="Speed: enter 0.01x to 4x.";speedBox.Focus();return;}
    if(!far.CommitPending()){estimate.Text="Check the depth range.";return;}if(passesAvailable)RenderSettings.Passes=passes;
-   RenderSettings.Quality=Math.Max(0,quality.SelectedIndex);RenderSettings.Size=Math.Max(0,size.SelectedIndex);RenderSettings.CustomFrameRate=selectedRate.ToString();RenderSettings.Format=(ExportFormat)Math.Max(0,format.SelectedIndex);RenderSettings.StillFormat=ExportFormats.Stills[Math.Max(0,stillFormat.SelectedIndex)];RenderSettings.Range=wantFull?VideoRange.Full:VideoRange.Limited;RenderSettings.TransparentSky=wantAlpha;RenderSettings.CameraData=cameraData.IsChecked==true;RenderSettings.RestoreComposition(draft);RenderSettings.OutputFolder=folder.Text.Trim();RenderSettings.OpenFolderWhenDone=openFolder.IsChecked==true;
+   RenderSettings.Quality=Math.Max(0,quality.SelectedIndex);RenderSettings.Size=Math.Max(0,size.SelectedIndex);RenderSettings.CustomFrameRate=selectedRate.ToString();RenderSettings.Speed=selectedSpeed;RenderSettings.Format=(ExportFormat)Math.Max(0,format.SelectedIndex);RenderSettings.StillFormat=ExportFormats.Stills[Math.Max(0,stillFormat.SelectedIndex)];RenderSettings.Range=wantFull?VideoRange.Full:VideoRange.Limited;RenderSettings.TransparentSky=wantAlpha;RenderSettings.CameraData=cameraData.IsChecked==true;RenderSettings.RestoreComposition(draft);RenderSettings.OutputFolder=folder.Text.Trim();RenderSettings.OpenFolderWhenDone=openFolder.IsChecked==true;
    Choice=still.IsChecked==true?Target.Still:shotTarget.IsChecked==true?Target.Shot:Target.Window;IncludeCrosshair=cross?.IsChecked==true;DialogResult=true;
   };
   Closed+=(s,e)=>PreviewCancelRequested?.Invoke(this,EventArgs.Empty);

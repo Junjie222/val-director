@@ -93,7 +93,7 @@ internal static partial class NativeVfxScene
   foreach(var (fx,actor,age,stop) in OwnerEffectsAt(vfx,t))
   {
    if(actor.HudParticles.Length==0&&actor.Templates.Count==0){notes?.Add($"{fx.Container}: no particle components ({fx.Basis})");continue;}
-   var own=fx.Player>=0&&frame.Pov!=PovKind.None&&frame.PovCharacterGuid>0&&viewer==fx.Player;var foe=fx.Player>=0&&viewer>=0&&match.Players[viewer].Team!=match.Players[fx.Player].Team;
+   var own=fx.Player>=0&&frame.Pov!=PovKind.None&&frame.PovCharacterGuid>0&&viewer==fx.Player;var foe=match.SameTeam(viewer,fx.Player) is false;
    Matrix3D? orbFrame=fx.Orb is { } orb?Trs((Vector3D)Ue(orb.LocationCm),new(orb.PitchDeg,orb.YawDeg,orb.RollDeg),new(1,1,1)):null;
    void Spawn(string path,Func<double,Matrix3D> at,string label,int salt,Func<double,Point3D>? target=null)
    {

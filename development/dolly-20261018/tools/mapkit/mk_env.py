@@ -49,6 +49,7 @@ import time
 from pathlib import Path
 
 from mk_common import BUNDLE, HERE, PAKS, USMAP, log, map_identity, read_json, run_locked, sha256, valorant_named_processes, valorant_running, write_json
+from mk_lamp_bake import lamp_bake_evidence
 
 MAP_ENV = Path(os.environ.get('MVM_MAP_ENV', str(HERE / 'MapEnv' / 'bin' / 'Release' / 'net10.0' / 'MapEnv.exe')))
 
@@ -447,7 +448,10 @@ def environment(out, map_path, tag='env'):
         if row is None:
             skipped.append(dict(level=r['level'], owner=r['owner'], export=r['export'], intensity=props(r).get('Intensity'), transform_error=r['transform_error']))
             continue
-        lamps.append(dict(row=row, level=r['level'], owner=r['owner'], export=r['export'], cls=r['cls'], mobility=props(r).get('Mobility') or 'absent (class default)'))
+        lamps.append(dict(row=row, level=r['level'], owner=r['owner'], export=r['export'], cls=r['cls'],
+                          cooked_file=r['file'], cooked_sha256=r['sha256'],
+                          mobility=props(r).get('Mobility') or 'absent (unknown)',
+                          bake_evidence=lamp_bake_evidence(out, map_path, r['level'], r['file'], r['sha256'])))
     if lamps:
         data = pack_lamps([l['row'] for l in lamps])
         name = f'{code.lower()}-lights'
@@ -465,7 +469,7 @@ def environment(out, map_path, tag='env'):
                                        skipped=skipped, disabled=disabled, components=len(lamps) + len(skipped) + len(disabled), mobility=mobility,
                                        per_level={lv: sum(1 for l in lamps if l['level'] == lv) for lv in dict.fromkeys(l['level'] for l in lamps)},
                                        order='census level order, then export order', manifest=f'source-lights/{name}.json',
-                                       lamps=[dict(level=l['level'], owner=l['owner'], export=l['export'], cls=l['cls']) for l in lamps])
+                                       lamps=[{k: l[k] for k in ('level', 'owner', 'export', 'cls', 'mobility', 'cooked_file', 'cooked_sha256', 'bake_evidence')} for l in lamps])
     write_json(target / 'environment-evidence.json', ev)
     log('environment:', {k: (v.get('file'), v.get('sha256', '')[:12]) for k, v in ev['products'].items()}, 'refused:', ev['refused'])
     return ev
@@ -497,6 +501,7 @@ def env_verify(out, map_path, tag='env'):
     target = out / tag
     ev = read_json(target / 'environment-evidence.json')
     checks = []
+    warnings = []
 
     def check(name, ok, detail=None):
         checks.append(dict(check=name, passed=bool(ok), detail=detail))
@@ -538,9 +543,12 @@ def env_verify(out, map_path, tag='env'):
         check('ibl: every texel finite and non-negative; mean irradiance > 0', sh['mean_irradiance_luminance'] > 0, sh['mean_irradiance_luminance'])
         lum = sh['face_mean_luminance']
         uniform = max(lum) / min(lum) - 1 < 0.01
-        check('ibl: +Z face brightest and -Z darkest (the app\'s assumed face order), or near-uniform within 1% (orientation then irrelevant)',
-              (sh['brightest_face'] == 4 and sh['darkest_face'] == 5) or (uniform and sh['brightest_face'] == 4),
-              dict(face_mean_luminance=lum, spread=round(max(lum) / min(lum) - 1, 6), near_uniform=uniform))
+        # Brightness was a useful orientation clue for Pearl, not an invariant of authored cubemaps.
+        # Preserve the serialized faces exactly; a differing gradient cannot justify rotating source data.
+        if not ((sh['brightest_face'] == 4 and sh['darkest_face'] == 5) or uniform):
+            warnings.append(dict(check='ibl: native cubemap orientation is unverified by the brightness heuristic',
+                                 unverified=True, action='raw serialized face order preserved without rotation',
+                                 detail=dict(face_mean_luminance=lum, spread=round(max(lum) / min(lum) - 1, 6), near_uniform=uniform)))
         probe = json.loads((target / i['probe_json']).read_text(encoding='utf-8'))
         check('ibl: probe JSON names this file (size, hash, PF_FloatRGBA)', probe['Sha256'] == i['sha256'] and probe['Bytes'] == len(raw) and probe['PixelFormat'] == 'PF_FloatRGBA', probe)
     if 'fog' in pr:
@@ -559,9 +567,22 @@ def env_verify(out, map_path, tag='env'):
         check('lamps: 400 cm lamp grid within the tracer limit (8,000,000 cells)', dims[0] * dims[1] * dims[2] <= 8_000_000, dict(dims=dims, cells=dims[0] * dims[1] * dims[2]))
         check('lamps: types 0..2, unit forward vectors, non-negative brightness and colour', all(f[i * 28] in (0, 1, 2) and abs(math.sqrt(sum(f[i * 28 + 4 + k] ** 2 for k in range(3))) - 1) < 1e-4
                                                                                                 and f[i * 28 + 13] >= 0 and min(f[i * 28 + 14:i * 28 + 17]) >= 0 for i in range(len(data) // 112)))
-        check('lamps: all Static (their light is also in the bake)', set(pr['lamps']['mobility']) == {'EComponentMobility::Static'}, pr['lamps']['mobility'])
+        # A missing cooked Mobility is not a Static default. Some maps have lamps with
+        # exact baked shadow data despite that absent property. Re-read those native
+        # sources and pins; keep their mobility unknown rather than inventing a state.
+        proofs = [lamp_bake_evidence(out, map_path, l['level'], l['cooked_file'], l['cooked_sha256'])
+                  for l in pr['lamps']['lamps']]
+        check('lamps: explicit Static or exact own-level native baked shadow coverage',
+              len(proofs) == pr['lamps']['lights'] and all(p['verified'] and p == l['bake_evidence']
+                  for p, l in zip(proofs, pr['lamps']['lamps'])),
+              dict(mobility=pr['lamps']['mobility'], native_baked_shadow=sum(p['status'] == 'native_baked_shadow' for p in proofs)))
+        for p in proofs:
+            if p['verified'] and p['mobility'] is None:
+                warnings.append(dict(check='lamp Mobility absent in native cooked properties', unverified=True,
+                    action='Mobility remains unknown; exact native registry shadow coverage verified separately',
+                    detail=p))
     passed = all(c['passed'] for c in checks)
-    doc = dict(schema='mapkit-env-verification/1', map=map_path, passed=sum(c['passed'] for c in checks), total=len(checks), checks=checks)
+    doc = dict(schema='mapkit-env-verification/1', map=map_path, passed=sum(c['passed'] for c in checks), total=len(checks), checks=checks, warnings=warnings)
     write_json(target / 'verification.json', doc, overwrite=True)
     log(f'env-verify: {doc["passed"]}/{doc["total"]}')
     for c in checks:

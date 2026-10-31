@@ -15,6 +15,16 @@ sealed partial class GpuWorldRenderer
  internal RecordedPlayers? PlayerSource=>recordedPlayers;
  readonly Dictionary<(int Guid,int Part),PlayerGpu> playerGpu=[];
  readonly Dictionary<(Material Material,bool Blend,bool Opaque,bool Double,int Fade,string? Effect),GpuMaterial> playerMaterialVariants=[];
+ readonly Dictionary<Material,(int Normal,int Mra)> characterMaterialTextures=new(ReferenceEqualityComparer.Instance);
+ GpuMaterial CharacterMaterial(Material source,GpuMaterial result)
+ {
+  if(!CharacterMaterials.TryGet(source,out var optional)||optional is not { } surface)return result;
+  if(!characterMaterialTextures.TryGetValue(source,out var textures))
+  {
+   textures=(surface.Normal is { } normal?BitmapTexture(normal):0,surface.Mra is { } mra?BitmapTexture(mra):0);characterMaterialTextures.Add(source,textures);ResetDrawState();
+  }
+  return result with{NormalMapped=textures.Normal!=0||result.NormalMapped,NormalTexture=textures.Normal!=0?textures.Normal:result.NormalTexture,MraTexture=textures.Mra!=0?textures.Mra:result.MraTexture};
+ }
  sealed class PlayerGpu
  {internal required GpuMesh Mesh;internal required float[] Vertices;internal required int[] Indices;}
  sealed record TranslucentDraw(GpuMesh Mesh,GpuBounds Bounds,RecordedPlayers.Instance? Player=null,int Group=LayerWorld);
@@ -38,7 +48,7 @@ sealed partial class GpuWorldRenderer
  {
   var step=(int)Math.Round(Math.Clamp(opacity,0,1)*16);var key=(part.Material,part.Blend,part.OpaqueAlpha,part.DoubleSided,step,effect);
   if(playerMaterialVariants.TryGetValue(key,out var cached))return cached;
-  var fade=step/16f;var known=materials.ContainsKey(part.Material);var material=MaterialFor(part.Material);var result=material with{A=material.A*fade,Blend=part.Blend||material.Blend||fade<1,OpaqueAlpha=(part.OpaqueAlpha||material.OpaqueAlpha)&&fade>=1};
+  var fade=step/16f;var known=materials.ContainsKey(part.Material);var material=CharacterMaterial(part.Material,MaterialFor(part.Material));var result=material with{A=material.A*fade,Blend=part.Blend||material.Blend||fade<1,OpaqueAlpha=(part.OpaqueAlpha||material.OpaqueAlpha)&&fade>=1};
   // Reyna Dismiss: the native 3P_Vampire_E_FX translation (GpuNativeFx.cs); without the native bundle, the older violet tint.
   if(effect=="reyna_dismiss"&&DismissFx() is not null)result=result with{Blend=true,OpaqueAlpha=false,Emissive=true,FxMode=1};
   else if(effect=="reyna_dismiss")result=result with{R=result.R*.78f,G=result.G*.42f,B=Math.Min(1f,result.B*1.05f+.12f),A=result.A*.36f,Blend=true,OpaqueAlpha=false};

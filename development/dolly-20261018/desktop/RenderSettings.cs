@@ -5,9 +5,9 @@ static class RenderSettings
 {
  // Ranked lowest to highest quality. Time estimates use the measured RTX 5060 path-trace rate (~15 M pixel-samples/s).
  public static readonly (string Label,string Detail,int Samples)[] Qualities=[
-  ("Draft","Live gameplay renderer. Colour and framing applied; no depth of field.",0),
-  ("Preview","Path traced, up to 64 samples, denoised. Quick look at lighting.",64),
-  ("High","Path traced, up to 256 samples, denoised. Recommended.",256),
+   ("Fast","For clips: the live scene with lighting, weather, depth of field, sunbeams and dust.",0),
+  ("Preview","Path-traced draft, up to 64 samples, denoised. Test a single frame first.",64),
+  ("High","Path traced, up to 256 samples, denoised. For stills or short shots with a larger time budget.",256),
   ("Cinematic","Path traced, up to 1024 samples, denoised. Fixed sampling spends the full budget.",1024)];
  public static readonly (string Label,int Width,int Height)[] Sizes=[("1280 × 720",1280,720),("1920 × 1080",1920,1080),("2560 × 1440",2560,1440),("3840 × 2160 (4K)",3840,2160)];
  public static readonly string[] Looks=["Game","Warm","Cold"];
@@ -29,6 +29,7 @@ static class RenderSettings
  public static CompositionSettings Animate(CompositionSettings settings,long timeMs)=>SceneKeys.Sample(settings,timeMs);
  public static int Rate {get;set;}
  public static string? CustomFrameRate {get;set;}
+ public static double Speed {get;set;}=1;
  // Delivery: clip format (movies or sequences), still format, video levels, alpha and camera data. Video is the legacy movie/PNG switch:
  // setting it only changes the format when the current one is of the other kind (true → H.264, false → 8-bit PNG).
  public static ExportFormat Format {get;set;}=ExportFormat.H264;

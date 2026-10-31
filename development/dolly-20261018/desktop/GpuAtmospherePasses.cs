@@ -13,9 +13,10 @@ sealed partial class GpuWorldRenderer
  const string AtmSkyFragment="""
   #version 330 core
   uniform vec3 uEye,uForward,uRight,uUp;uniform float uTanH,uTanV;uniform vec2 uSize;uniform bool uAtmHdr;out vec4 outColor;
+  uniform float uWhiteWorldAmount;
   ATMOSPHERE
   vec3 encode(vec3 c){c=clamp(c,0.0,1.0);return mix(c*12.92,1.055*pow(c,vec3(1.0/2.4))-0.055,step(vec3(0.0031308),c));}
-  void main(){vec2 s=gl_FragCoord.xy/uSize*2.0-1.0;vec3 d=normalize(uForward+uRight*(s.x*uTanH)+uUp*(s.y*uTanV));vec3 sky=atmSky(uEye,d);outColor=vec4(uAtmHdr?sky:encode(sky),1.0);}
+  void main(){vec2 s=gl_FragCoord.xy/uSize*2.0-1.0;vec3 d=normalize(uForward+uRight*(s.x*uTanH)+uUp*(s.y*uTanV));vec3 sky=atmSky(uEye,d);if(uWhiteWorldAmount>0.0)sky=mix(sky,vec3(1.0),uWhiteWorldAmount);outColor=vec4(uAtmHdr?sky:encode(sky),1.0);}
   """;
  // Rain streaks: one particle per lattice cell. A particle's position is its cell's seeded point plus the fall travelled since replay time
  // zero (whole cells and the remainder are split on the CPU in double precision); the camera only chooses which cells are drawn.
@@ -24,6 +25,7 @@ sealed partial class GpuWorldRenderer
   uniform vec3 uEye,uForward,uRight,uUp;uniform float uTanH,uTanV,uNear,uFar;
   uniform ivec3 uRainBase,uRainMove,uRainDims;uniform vec3 uRainFrac,uRainCell,uRainHalf;uniform float uRainStreak,uRainDensity,uRainPixel;
   ATMOSPHERE
+  RAIN_LIGHTS
   out vec2 vUv;out float vAlpha;out vec3 vColor;
   uint pcg(uint v){uint s=v*747796405u+2891336453u;uint w=((s>>((s>>28u)+4u))^s)*277803737u;return (w>>22u)^w;}
   float rnd(uint h){return float(h&16777215u)/16777216.0;}
@@ -37,17 +39,23 @@ sealed partial class GpuWorldRenderer
    float dist=length(p-uEye);alpha*=smoothstep(25.0,140.0,dist);
    vec2 corner=vec2(gl_VertexID==1||gl_VertexID==2||gl_VertexID==4?1.0:-1.0,gl_VertexID==2||gl_VertexID==4||gl_VertexID==5?1.0:-1.0);
    vec3 axis=normalize(uAtmFall.xyz);vec3 eye=normalize(uEye-p);vec3 side=cross(axis,eye);float sl=length(side);side=sl>0.02?side/sl:uRight;
-   float width=max(0.12+0.18*size,dist*uRainPixel*0.8);alpha*=0.7*(0.45+0.55*uAtmWet.w)*min(1.0,0.32/width);float len=uRainStreak*(0.55+0.9*size);
+   vec2 profile=atmRainProfile(size);float width=atmRainWidth(size,dist,uRainPixel);alpha*=0.85*(0.45+0.55*uAtmWet.w)*min(1.0,atmRainRadius(size)/width)*profile.y;float len=uRainStreak*profile.x;
+   // Every vertex makes the same decision from the anchor. A sphere of half-length + half-width contains the entire
+   // wind-slanted billboard (including both endpoints), so rejected drops cannot contribute a visible head or trail.
+   vec3 delta=p-uEye;float depth=dot(delta,uForward),bound=len*0.5+width;
+   bool outside=depth+bound<=uNear||depth-bound>=uFar||abs(dot(delta,uRight))>depth*uTanH+bound*sqrt(1.0+uTanH*uTanH)||abs(dot(delta,uUp))>depth*uTanV+bound*sqrt(1.0+uTanV*uTanV);
+   if(alpha<=0.0||outside){vUv=corner;vAlpha=0.0;vColor=vec3(0.0);gl_Position=vec4(2.0,2.0,2.0,1.0);return;}
    vec3 world=p+side*width*corner.x+axis*len*0.5*corner.y;
    vUv=corner;vAlpha=alpha;
-   vec3 sky=atmSkyBase(vec3(0.0,0.0,1.0));vColor=(sky*0.85+uAtmLightColor*0.18+vec3(0.62,0.70,1.0)*uAtmFlash.w*0.6)*(0.5+0.5*uAtmWet.w);
+   vColor=atmRainRadiance(p,eye)+atmRainObjectRadiance(p,eye);
    gl_Position=alpha<=0.0?vec4(2.0,2.0,2.0,1.0):project(world);}
   """;
  const string AtmRainFragment="""
   #version 330 core
   in vec2 vUv;in float vAlpha;in vec3 vColor;out vec4 outColor;uniform bool uAtmHdr;
-  vec3 rainColor(){vec3 c=clamp(vColor,0.0,1.0);return uAtmHdr?mix(c/12.92,pow((c+0.055)/1.055,vec3(2.4)),step(vec3(0.04045),c)):vColor;}
-  void main(){float a=(1.0-vUv.x*vUv.x)*(1.0-pow(abs(vUv.y),3.0))*vAlpha;if(a<=0.002)discard;outColor=vec4(rainColor()*a,a);}
+  ATMOSPHERE
+  vec3 rainColor(){vec3 c=max(vColor,vec3(0.0));return uAtmHdr?c:mix(c*12.92,1.055*pow(c,vec3(1.0/2.4))-0.055,step(vec3(0.0031308),c));}
+  void main(){float a=atmRainShape(vUv)*vAlpha;if(a<=0.002)discard;outColor=vec4(rainColor()*a,a);}
   """;
  // Splashes: a ground lattice around the camera; each cell fires seeded impacts on its own clock and the splash sits on the highest static
  // surface there (the cover map), so it lands on roofs and open ground and never inside.
@@ -108,7 +116,7 @@ sealed partial class GpuWorldRenderer
  int atmSsrProgram,ssrColorTexture,ssrFramebuffer,ssrWidth,ssrHeight;SizedInternalFormat ssrFormat;internal int LastReflectionPasses {get;private set;}
  int atmSkyProgram,atmRainProgram,atmSplashProgram,atmVao;
  internal int LastRainParticles {get;private set;}internal int LastSplashCells {get;private set;}
- int AtmProgram(string vertex,string fragment){var p=Link(vertex.Replace("ATMOSPHERE",AtmosphereGlsl),fragment.Replace("ATMOSPHERE",AtmosphereGlsl));GL.UseProgram(p);var c=GL.GetUniformLocation(p,"uAtmCover");if(c>=0)GL.Uniform1(c,15);var l=GL.GetUniformLocation(p,"uAtmLamps");if(l>=0)GL.Uniform1(l,16);return p;}
+ int AtmProgram(string vertex,string fragment){string Source(string s)=>s.Replace("ATMOSPHERE",AtmosphereGlsl).Replace("RAIN_LIGHTS",ObjectLightGlsl+RainObjectLightGlsl);var p=Link(Source(vertex),Source(fragment));GL.UseProgram(p);var c=GL.GetUniformLocation(p,"uAtmCover");if(c>=0)GL.Uniform1(c,15);var l=GL.GetUniformLocation(p,"uAtmLamps");if(l>=0)GL.Uniform1(l,16);return p;}
  void EnsureAtmospherePrograms()
  {
   if(atmSkyProgram!=0)return;atmSkyProgram=AtmProgram(AtmSkyVertex,AtmSkyFragment);atmSsrProgram=AtmProgram(AtmSkyVertex,AtmSsrFragment);atmRainProgram=AtmProgram(AtmRainVertex,AtmRainFragment);atmSplashProgram=AtmProgram(AtmSplashVertex,AtmSplashFragment);atmVao=GL.GenVertexArray();GL.UseProgram(program);
@@ -124,12 +132,14 @@ sealed partial class GpuWorldRenderer
  {
   EnsureAtmospherePrograms();var blend=GL.IsEnabled(EnableCap.Blend);var cull=GL.IsEnabled(EnableCap.CullFace);
   GL.UseProgram(atmSkyProgram);SetCamera(atmSkyProgram,frame.Camera,width,height,out var pixel);SetAtmosphereUniforms(atmSkyProgram,LastAtmosphere,pixel,false);
+  GL.Uniform1(AtmLoc(atmSkyProgram,"uWhiteWorldAmount"),(float)(sceneComposition?.WhiteWorldAmount??0));
   GL.Disable(EnableCap.Blend);GL.Disable(EnableCap.CullFace);GL.Enable(EnableCap.DepthTest);GL.DepthFunc(DepthFunction.Lequal);GL.DepthMask(false);GL.BindVertexArray(atmVao);GL.DrawArrays(PrimitiveType.Triangles,0,3);
   GL.DepthMask(true);if(blend)GL.Enable(EnableCap.Blend);if(cull)GL.Enable(EnableCap.CullFace);GL.BindVertexArray(0);GL.UseProgram(program);ResetDrawState();
  }
  // Before translucency, after the sky: puddle reflections (needs a copy of the frame's colour and depth).
  void DrawAtmosphereReflections(ReplayFrame frame,int width,int height)
  {
+   if(AtmosphereInteractionActive)return;
   EnsureAtmospherePrograms();GL.GetInteger(GetPName.DrawFramebufferBinding,out var draw);GL.GetInteger(GetPName.ReadFramebufferBinding,out var read);
   if(!CopyDepth(draw,width,height)){GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,read);return;}
   var format=HdrOutput?SizedInternalFormat.Rgba32f:DeepDisplayOutput?SizedInternalFormat.Rgba16:SizedInternalFormat.Rgba8;
@@ -158,8 +168,8 @@ sealed partial class GpuWorldRenderer
   var a=LastAtmosphere;if(!a.RainOn||a.Rain<=0)return;EnsureAtmospherePrograms();var blend=GL.IsEnabled(EnableCap.Blend);var cull=GL.IsEnabled(EnableCap.CullFace);
   GL.Enable(EnableCap.Blend);GL.BlendFuncSeparate(BlendingFactorSrc.One,BlendingFactorDest.OneMinusSrcAlpha,BlendingFactorSrc.Zero,BlendingFactorDest.One);GL.Disable(EnableCap.CullFace);GL.Enable(EnableCap.DepthTest);GL.DepthFunc(DepthFunction.Lequal);GL.DepthMask(false);GL.BindVertexArray(atmVao);
   // ---- streaks
-  var cell=AtmosphereRain.CellCm(a.Rain);var half=AtmosphereRain.Half;var lattice=AtmosphereRain.Lattice(a,cell,frame.Camera,frame.TimeMs);
-  GL.UseProgram(atmRainProgram);SetCamera(atmRainProgram,frame.Camera,width,height,out var pixel);SetAtmosphereUniforms(atmRainProgram,a,pixel,false);int R(string n)=>AtmLoc(atmRainProgram,n);
+   var cell=AtmosphereRain.CellCm(a.Rain);var half=AtmosphereRain.Half*(AtmosphereInteractionActive ? .6 : 1);var lattice=AtmosphereRain.Lattice(a,cell,frame.Camera,frame.TimeMs,half);
+  GL.UseProgram(atmRainProgram);SetCamera(atmRainProgram,frame.Camera,width,height,out var pixel);SetAtmosphereUniforms(atmRainProgram,a,pixel,false);if(sceneComposition is { } settings)SetObjectLights(atmRainProgram,settings,frame.TimeMs);else GL.Uniform1(AtmLoc(atmRainProgram,"uObjectLights"),0);int R(string n)=>AtmLoc(atmRainProgram,n);
   GL.Uniform3(R("uRainBase"),lattice.Base.X,lattice.Base.Y,lattice.Base.Z);GL.Uniform3(R("uRainMove"),lattice.Move.X,lattice.Move.Y,lattice.Move.Z);GL.Uniform3(R("uRainDims"),lattice.Dims.X,lattice.Dims.Y,lattice.Dims.Z);
   GL.Uniform3(R("uRainFrac"),(float)lattice.Frac.X,(float)lattice.Frac.Y,(float)lattice.Frac.Z);GL.Uniform3(R("uRainCell"),(float)cell.X,(float)cell.Y,(float)cell.Z);GL.Uniform3(R("uRainHalf"),(float)half.X,(float)half.Y,(float)half.Z);
   GL.Uniform1(R("uRainStreak"),(float)AtmosphereRain.StreakCm(a));GL.Uniform1(R("uRainDensity"),(float)(.35+.65*a.Rain));GL.Uniform1(R("uRainPixel"),(float)pixel);
@@ -167,7 +177,7 @@ sealed partial class GpuWorldRenderer
   // ---- splashes
   if(a.Splashes>0&&coverTexture!=0)
   {
-   var sc=AtmosphereRain.SplashCellCm;var range=AtmosphereRain.SplashRangeCm;var bx=(int)Math.Floor((frame.Camera.X-range)/sc);var by=(int)Math.Floor((frame.Camera.Y-range)/sc);var n=(int)Math.Ceiling(2*range/sc)+1;
+    var sc=AtmosphereRain.SplashCellCm;var range=AtmosphereRain.SplashRangeCm*(AtmosphereInteractionActive ? .6 : 1);var bx=(int)Math.Floor((frame.Camera.X-range)/sc);var by=(int)Math.Floor((frame.Camera.Y-range)/sc);var n=(int)Math.Ceiling(2*range/sc)+1;
    GL.UseProgram(atmSplashProgram);SetCamera(atmSplashProgram,frame.Camera,width,height,out var spx);SetAtmosphereUniforms(atmSplashProgram,a,spx,false);int S(string m)=>AtmLoc(atmSplashProgram,m);
    GL.Uniform2(S("uSplashBase"),bx,by);GL.Uniform2(S("uSplashDims"),n,n);GL.Uniform1(S("uSplashCell"),(float)sc);GL.Uniform1(S("uSplashRange"),(float)range);GL.Uniform1(S("uSplashPeriod"),(float)AtmosphereRain.SplashPeriodS(a.Rain));GL.Uniform1(S("uSplashPixel"),(float)spx);
    GL.DrawArraysInstanced(PrimitiveType.Triangles,0,6,n*n);LastSplashCells=n*n;
@@ -184,16 +194,18 @@ static class AtmosphereRain
  public const double SplashCellCm=38,SplashRangeCm=1000;
  public static double SplashPeriodS(double rain)=>1.15-.75*Math.Clamp(rain,0,1);
  public static System.Windows.Media.Media3D.Vector3D CellCm(double rain){var c=95-50*Math.Clamp(rain,0,1);return new(c,c,c*2.2);}
- // Exposure-time streak: the fall speed over a 1/50 s shutter, longer in heavier rain.
- public static double StreakCm(AtmosphereFrame a)=>Math.Sqrt(a.RainFallX*a.RainFallX+a.RainFallY*a.RainFallY+a.RainFallZ*a.RainFallZ)/50*(.8+.5*a.Rain);
+ // One 1/60-second exposure, with a modest storm stretch; even the largest saved-wind storm drop is under 28 cm long.
+ // Individual millimetre-sized heads and tapered tails vary in shared GLSL, without adding particles during navigation.
+ public static double StreakCm(AtmosphereFrame a)=>Math.Sqrt(a.RainFallX*a.RainFallX+a.RainFallY*a.RainFallY+a.RainFallZ*a.RainFallZ)/60*(.85+.45*a.Rain);
  public readonly record struct Window((int X,int Y,int Z) Base,(int X,int Y,int Z) Move,(int X,int Y,int Z) Dims,System.Windows.Media.Media3D.Vector3D Frac);
- public static Window Lattice(AtmosphereFrame a,System.Windows.Media.Media3D.Vector3D cell,CameraPose camera,long timeMs)
+  public static Window Lattice(AtmosphereFrame a,System.Windows.Media.Media3D.Vector3D cell,CameraPose camera,long timeMs,System.Windows.Media.Media3D.Vector3D? halfExtent=null)
  {
+   var half=halfExtent??Half;
   var t=timeMs/1000d;double mx=a.RainFallX*t,my=a.RainFallY*t,mz=a.RainFallZ*t;
   long fx=(long)Math.Floor(mx/cell.X),fy=(long)Math.Floor(my/cell.Y),fz=(long)Math.Floor(mz/cell.Z);var frac=new System.Windows.Media.Media3D.Vector3D(mx-fx*cell.X,my-fy*cell.Y,mz-fz*cell.Z);
   int B(double eye,double half,double f,double c)=>(int)Math.Floor((eye-half-f)/c);
-  var b=(B(camera.X,Half.X,frac.X,cell.X),B(camera.Y,Half.Y,frac.Y,cell.Y),B(camera.Z,Half.Z,frac.Z,cell.Z));
-  var d=((int)Math.Ceiling(2*Half.X/cell.X)+1,(int)Math.Ceiling(2*Half.Y/cell.Y)+1,(int)Math.Ceiling(2*Half.Z/cell.Z)+1);
+   var b=(B(camera.X,half.X,frac.X,cell.X),B(camera.Y,half.Y,frac.Y,cell.Y),B(camera.Z,half.Z,frac.Z,cell.Z));
+   var d=((int)Math.Ceiling(2*half.X/cell.X)+1,(int)Math.Ceiling(2*half.Y/cell.Y)+1,(int)Math.Ceiling(2*half.Z/cell.Z)+1);
   // Whole cells moved, wrapped to 32 bits (the seed hash works on the bit pattern, so wrapping keeps it exact).
   return new(b,(unchecked((int)fx),unchecked((int)fy),unchecked((int)fz)),d,frac);
  }

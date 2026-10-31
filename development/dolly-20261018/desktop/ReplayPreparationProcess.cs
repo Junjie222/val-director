@@ -1,0 +1,109 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+
+namespace ValorantMvm;
+
+// The only process launcher: an explicitly pinned local Python and worker, with owned-tree cancellation.
+sealed class ReplayPreparationProcess(ReplayPreparationOptions options) : IReplayPreparationWorker
+{
+ public async Task<ReplayPreparationWorkerResult> RunAsync(ReplayPreparationRequest request, Action<string, string> status, CancellationToken cancellationToken)
+ {
+  var (python, worker) = await VerifyToolsAsync(request.ToolVersion, cancellationToken).ConfigureAwait(false);
+  var attempt = ReplayPreparationPaths.Inside(options.AppRoot, request.AttemptRoot);
+  var requestPath = ReplayPreparationPaths.Inside(attempt, "request.json"); var statusPath = ReplayPreparationPaths.Inside(attempt, "status.json"); var resultPath = ReplayPreparationPaths.Inside(attempt, "result.json");
+  var temp = ReplayPreparationPaths.Inside(attempt, "tmp"); ReplayPreparationPaths.EnsureDirectory(attempt, temp);
+  await File.WriteAllTextAsync(requestPath, JsonSerializer.Serialize(request, ReplayPreparationJson.Options), cancellationToken).ConfigureAwait(false);
+  var start = new ProcessStartInfo(python) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = attempt };
+  foreach (var argument in new[] { "-B", "-E", "-s", worker, "--request", requestPath, "--status", statusPath, "--result", resultPath }) start.ArgumentList.Add(argument);
+  start.Environment["TEMP"] = temp; start.Environment["TMP"] = temp; start.Environment.Remove("PYTHONPATH"); start.Environment.Remove("PYTHONHOME");
+  using var process = new Process { StartInfo = start };
+  cancellationToken.ThrowIfCancellationRequested();
+  if (!process.Start()) throw new IOException("Could not start the pinned replay preparation worker");
+  try { process.PriorityClass = ProcessPriorityClass.BelowNormal; } catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception or PlatformNotSupportedException) { }
+  using var registration = cancellationToken.Register(() => { try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { } });
+  using var outputStop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+  var stdout = DrainAsync(process.StandardOutput, outputStop.Token); var stderr = DrainAsync(process.StandardError, outputStop.Token);
+  try
+  {
+   var exit = process.WaitForExitAsync(cancellationToken);
+   while (!exit.IsCompleted)
+   {
+    ReadStatus(statusPath, status);
+    await Task.WhenAny(exit, Task.Delay(250, cancellationToken)).ConfigureAwait(false); cancellationToken.ThrowIfCancellationRequested();
+   }
+   await exit.ConfigureAwait(false); ReadStatus(statusPath, status);
+   outputStop.CancelAfter(TimeSpan.FromSeconds(2));
+   var output = await stdout.ConfigureAwait(false); var errors = await stderr.ConfigureAwait(false);
+   await File.WriteAllTextAsync(ReplayPreparationPaths.Inside(attempt, "worker-stdout.log"), output, CancellationToken.None).ConfigureAwait(false);
+   await File.WriteAllTextAsync(ReplayPreparationPaths.Inside(attempt, "worker-stderr.log"), errors, CancellationToken.None).ConfigureAwait(false);
+   cancellationToken.ThrowIfCancellationRequested();
+   if (!File.Exists(resultPath)) throw new InvalidDataException($"Preparation worker exited {process.ExitCode} without a result. {Tail(errors)}");
+   using var result = ReplayPreparationPaths.ReadJson(resultPath, 1024 * 1024);
+   var parsed = result.RootElement.Deserialize<ReplayPreparationWorkerResult>(ReplayPreparationJson.Options) ?? throw new InvalidDataException("Preparation result is empty");
+   if (process.ExitCode != 0 && parsed.Status == "ready") throw new InvalidDataException("Preparation worker failed despite a Ready result");
+   return parsed;
+  }
+  finally
+  {
+   try { if (!process.HasExited) { process.Kill(entireProcessTree: true); await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); } } catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception or TimeoutException or NotSupportedException) { }
+   outputStop.Cancel(); await Task.WhenAll(stdout, stderr).ConfigureAwait(false);
+  }
+ }
+ async Task<(string Python, string Worker)> VerifyToolsAsync(string version, CancellationToken cancellationToken)
+ {
+  var manifestPath = ReplayPreparationPaths.Inside(options.AppRoot, options.BundleManifestPath);
+  using var document = ReplayPreparationPaths.ReadJson(manifestPath, 256 * 1024); var manifest = document.RootElement;
+  if (manifest.GetProperty("schema").GetString() != "mvm-replay-preparation-tools-1" || manifest.GetProperty("version").GetString() != version) throw new InvalidDataException("Preparation tool version changed; restart to use the new bundle");
+  var bundleRoot = Path.GetDirectoryName(manifestPath)!;
+  var pythonPin = manifest.GetProperty("python"); var pythonValue = pythonPin.GetProperty("path").GetString() ?? "";
+  var python = Path.GetFullPath(Path.IsPathRooted(pythonValue) ? pythonValue : Path.Combine(bundleRoot, pythonValue));
+  var appRoot = Path.GetFullPath(options.AppRoot).TrimEnd(Path.DirectorySeparatorChar);
+  if (!python.StartsWith(appRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+  {
+   var allowed = new List<string>
+   {
+    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Python", "Python312", "python.exe"),
+    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Python312", "python.exe")
+   };
+   if (options.InstalledPythonPath is { } installed && string.Equals(Path.GetFileName(installed), "python.exe", StringComparison.OrdinalIgnoreCase) && string.Equals(Path.GetFileName(Path.GetDirectoryName(installed)), "Python312", StringComparison.OrdinalIgnoreCase)) allowed.Add(Path.GetFullPath(installed));
+   if (!allowed.Any(path => Path.GetFullPath(path).Equals(python, StringComparison.OrdinalIgnoreCase))) throw new InvalidDataException("Python must be bundled or the explicitly pinned installed Python312 runtime");
+  }
+  else ReplayPreparationPaths.Inside(options.AppRoot, python);
+  await VerifyPinAsync(python, pythonPin, cancellationToken).ConfigureAwait(false);
+  var workerPin = manifest.GetProperty("worker"); var worker = ReplayPreparationPaths.Inside(bundleRoot, workerPin.GetProperty("path").GetString() ?? "");
+  await VerifyPinAsync(worker, workerPin, cancellationToken).ConfigureAwait(false);
+  var files = manifest.GetProperty("files"); if (files.ValueKind != JsonValueKind.Array || files.GetArrayLength() is < 1 or > 4096) throw new InvalidDataException("Preparation bundle has no bounded dependency pins");
+  var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+  foreach (var pin in files.EnumerateArray())
+  {
+   var path = ReplayPreparationPaths.Inside(bundleRoot, pin.GetProperty("path").GetString() ?? "");
+   if (!seen.Add(path)) throw new InvalidDataException("Preparation dependency pin is duplicated");
+   await VerifyPinAsync(path, pin, cancellationToken).ConfigureAwait(false);
+  }
+  return (python, worker);
+ }
+ static async Task VerifyPinAsync(string path, JsonElement pin, CancellationToken cancellationToken)
+ {
+  var sha = pin.GetProperty("sha256").GetString();
+  if (!ReplayPreparationPaths.IsSha(sha) || !string.Equals(await ReplayPreparationPaths.HashAsync(path, cancellationToken).ConfigureAwait(false), sha, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Preparation tool/dependency pin does not match: " + Path.GetFileName(path));
+ }
+ static void ReadStatus(string path, Action<string, string> status)
+ {
+  try
+  {
+   if (!File.Exists(path)) return; using var document = ReplayPreparationPaths.ReadJson(path, 64 * 1024); var root = document.RootElement;
+   if (root.GetProperty("schema").GetString() != "mvm-replay-preparation-status-1") return;
+   status(root.TryGetProperty("stage", out var stage) ? stage.GetString() ?? "" : "", root.TryGetProperty("message", out var message) ? message.GetString() ?? "" : "");
+  }
+  catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException) { }
+ }
+ static async Task<string> DrainAsync(StreamReader reader, CancellationToken cancellationToken)
+ {
+  var output = new StringBuilder(); var buffer = new char[2048];
+  try { while (true) { var read = await reader.ReadAsync(buffer, cancellationToken).ConfigureAwait(false); if (read == 0) break; output.Append(buffer, 0, read); if (output.Length > 16 * 1024) output.Remove(0, output.Length - 16 * 1024); } }
+  catch (OperationCanceledException) { } catch (IOException) { }
+  return output.ToString();
+ }
+ static string Tail(string value) => value.Length <= 2048 ? value : value[^2048..];
+}

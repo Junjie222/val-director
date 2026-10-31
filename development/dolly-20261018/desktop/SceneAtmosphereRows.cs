@@ -28,7 +28,7 @@ sealed partial class SceneEnvironmentPanel
   Field(skyPage,"Night","SceneNight",0,1,.01,2,"",s=>s.Night,(s,v)=>Custom(s) with{Night=v},0,"From day (0) to night (1): the sky darkens to a night sky with stars, and the bake keeps its lamps while its sky share follows Map bounce","sky.night");
   Field(skyPage,"Fill light","SceneSkyBrightness",0,4,.05,2,"",s=>s.SkyIntensity,(s,v)=>s with{CustomLighting=true,SkyIntensity=v},0,"Sky light reaching shaded areas","sky.fill");
   Field(skyPage,"Stars","SceneStars",0,1,.01,2,"",s=>s.Stars,(s,v)=>s with{Stars=v},0,"Star brightness in the night sky","sky.stars");
-  FieldNoKey(skyPage,"Moon size","SceneMoonSize",.5,8,.1,1,"°",s=>s.MoonSize,(s,v)=>s with{MoonSize=v},"Angular size of the moon disc (the real moon is 0.5°)");
+  Field(skyPage,"Moon size","SceneMoonSize",.5,8,.1,1,"°",s=>s.MoonSize,(s,v)=>s with{MoonSize=v},0,"Angular size of the moon disc (the real moon is 0.5°)","sky.moon-size");
   // ---- Clouds
   var clouds=Props.Toggle(cloudPage,"Clouds","SceneClouds",on=>Change(s=>s with{Clouds=on},0),"A cloud layer over the map, drifting with the wind; its shadows move over the world");refresh.Add(s=>clouds.IsChecked=s.Clouds);
   Field(cloudPage,"Coverage","SceneCloudCoverage",0,1,.01,2,"",s=>s.CloudCoverage,(s,v)=>s with{Clouds=true,CloudCoverage=v},0,"Share of the sky the clouds cover","clouds.coverage");
@@ -58,7 +58,7 @@ sealed partial class SceneEnvironmentPanel
   Field(body,"Splashes","SceneSplashes",0,1,.01,2,"",s=>s.Splashes,(s,v)=>Rain(s) with{Splashes=v},0,"Drops bursting on the ground around the camera","rain.splashes");
   var bolt=Props.Toggle(body,"Lightning","SceneLightning",v=>Change(s=>s with{Lightning=v,Weather=v?1:s.Weather},0),"Seeded lightning flashes that light the sky, the clouds and open ground");refresh.Add(s=>bolt.IsChecked=s.Lightning);
   Field(body,"Strength","SceneLightningStrength",0,4,.05,2,"",s=>s.LightningStrength,(s,v)=>Rain(s) with{Lightning=true,LightningStrength=v},0,"Brightness of each flash","rain.lightning");
-  FieldNoKey(body,"Interval","SceneLightningInterval",2,60,.5,1,"s",s=>s.LightningInterval,(s,v)=>Rain(s) with{Lightning=true,LightningInterval=v},"Average time between strikes");
+  Field(body,"Interval","SceneLightningInterval",2,60,.5,1,"s",s=>s.LightningInterval,(s,v)=>Rain(s) with{Lightning=true,LightningInterval=v},0,"Average time between strikes","rain.lightning-interval");
   FieldNoKey(body,"Seed","SceneLightningSeed",0,99999,1,0,"",s=>s.LightningSeed,(s,v)=>Rain(s) with{Lightning=true,LightningSeed=(int)Math.Round(v)},"Changes when and where the strikes happen; the same seed always gives the same storm");
  }
  void FieldNoKey(Panel parent,string label,string name,double min,double max,double step,int decimals,string unit,Func<CompositionSettings,double> read,Func<CompositionSettings,double,CompositionSettings> edit,string tip)

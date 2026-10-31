@@ -15,7 +15,10 @@ sealed class SceneKeyBinding(SceneKeyEditor editor,Func<long> time,Action<long> 
 // adds one) and leaves its Scene/Look value alone; other edits change the Scene/Look value as before.
 sealed class SceneKeyRows(Func<CompositionSettings> get,Action<CompositionSettings> set)
 {
- sealed record RowRef(SceneKeyChannel Channel,KeyToggle Toggle,FrameworkElement Field,Action<KeyMark> Tint);
+ sealed class RowRef(SceneKeyChannel channel,KeyToggle toggle,FrameworkElement field,Action<KeyMark> tint)
+ {
+  public SceneKeyChannel Channel {get;set;}=channel;public KeyToggle Toggle {get;}=toggle;public FrameworkElement Field {get;}=field;public Action<KeyMark> Tint {get;}=tint;
+ }
  readonly List<RowRef> rows=[];SceneKeyBinding? binding;
  // Raised after a key or Scene/Look change made from this page (the page refreshes and tells the studio).
  public event Action? Edited;
@@ -28,6 +31,11 @@ sealed class SceneKeyRows(Func<CompositionSettings> get,Action<CompositionSettin
  {
   var c=SceneKeyCatalog.Get(id);var toggle=new KeyToggle("Key_"+id.Replace('.','_').Replace('-','_'));var row=new RowRef(c,toggle,field,tint);rows.Add(row);
   toggle.Toggled+=()=>Guard(()=>Toggle(row));toggle.MenuRequested+=()=>Guard(()=>Menu(row));return toggle;
+ }
+ // Per-class weapon offset controls keep their event wiring while the selected weapon class changes.
+ public void Rebind(KeyToggle toggle,string id)
+ {
+  var row=rows.Single(r=>ReferenceEquals(r.Toggle,toggle));row.Channel=SceneKeyCatalog.Get(id);toggle.Name="Key_"+id.Replace('.','_').Replace('-','_');Refresh();
  }
  public event Action<string>? Failed;
  void Guard(Action a){try{a();}catch(Exception error){Failed?.Invoke(error.Message);}}
@@ -108,7 +116,7 @@ sealed class SceneKeyRows(Func<CompositionSettings> get,Action<CompositionSettin
   foreach(var r in rows)
   {
    var c=r.Channel;var track=b?.Editor.Track(c.Id);var mark=KeyMark.None;string tip;
-   if(track is null||b is null)tip=$"Animate {c.Label}: key its value at the playhead";
+   if(track is null||b is null)tip=$"Animate {c.Label}: click here, move the playhead, then adjust the value to create the next key. Changes ease smoothly by default; right-click a key for its easing.";
    else
    {
     var t=b.Time;var keys=track.Keys;var n=keys.Count;var at=keys.FindIndex(k=>k.TimeMs==t);
@@ -130,14 +138,18 @@ sealed class SceneKeyRows(Func<CompositionSettings> get,Action<CompositionSettin
   return c.Id switch
   {
    "fog.colour"=>$"#{(int)Math.Round(v[0]*255):X2}{(int)Math.Round(v[1]*255):X2}{(int)Math.Round(v[2]*255):X2}",
-   "sun.azimuth" or "sun.elevation" or "sun.softness"=>v[0].ToString("0.#",inv)+"°",
+   "sun.azimuth" or "sun.elevation" or "sun.softness" or "sky.moon-size"=>v[0].ToString("0.#",inv)+"°",
    "fog.start" or "fog.height" or "lens.focus"=>(v[0]/100).ToString("0.##",inv)+" m",
    "shafts.range" or "dust.range"=>v[0].ToString("0.#",inv)+" m",
    "clouds.base"=>v[0].ToString("0",inv)+" m",
    "clouds.wind" or "rain.wind"=>v[0].ToString("0.#",inv)+" m/s",
    "clouds.direction" or "rain.direction"=>v[0].ToString("0.#",inv)+"°",
    "dust.size"=>v[0].ToString("0.#",inv)+" mm",
-   "look.exposure"=>(v[0]>=0?"+":"")+v[0].ToString("0.00",inv)+" EV",
+   "look.exposure" or "look.auto-compensation"=>(v[0]>=0?"+":"")+v[0].ToString("0.00",inv)+" EV",
+   "look.auto-speed"=>v[0].ToString("0.#",inv)+" EV/s",
+   "look.grain-size"=>v[0].ToString("0.##",inv)+" px",
+   "lens.blur-strength"=>v[0].ToString("0.#",inv)+"×",
+   "rain.lightning-interval"=>v[0].ToString("0.#",inv)+" s",
    "lens.aperture"=>"f/"+v[0].ToString("0.#",inv),
    _=>v[0].ToString("0.###",inv)
   };

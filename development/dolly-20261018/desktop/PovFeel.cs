@@ -39,7 +39,7 @@ public readonly record struct VmTransform(Vector3D Cx,Vector3D Cy,Vector3D Cz,Ve
 }
 
 // The per-frame result attached to a presented Player camera frame (null when POV feel is at its defaults): the authored viewmodel transform,
-// the weapon FOV (null = native), the reconstructed-kick scale, the class whose pivot applies and the shown pivot (viewport marker).
+// the independent weapon FOV before camera-lens scaling (null = native), the reconstructed-kick scale, the class whose pivot applies and the shown pivot (viewport marker).
 public sealed record PovFeelFrame(VmTransform Viewmodel,double? ViewmodelFov,double ViewmodelKick,WeaponClass Class,Point3D Pivot);
 
 // The authored viewmodel transform travels with the sampled model: a frozen wrapper group whose Transform is the feel transform, registered
@@ -279,7 +279,7 @@ internal sealed class PovFeel
   // position keep the weapon on the steady camera exactly (--verify-pov-feel measures both).
   if(!s.WeaponFollows&&cam!=held)
   {
-   var k=Math.Tan((e.ViewmodelFov??e.NativeViewmodelFov)*Math.PI/360)/Math.Tan(Math.Clamp(cam.Fov,1,175)*Math.PI/360);
+   var k=Math.Tan(GeneralPovWeapon.CameraScaledViewmodelFov(f,e.ViewmodelFov??e.NativeViewmodelFov)*Math.PI/360)/Math.Tan(Math.Clamp(cam.Fov,1,175)*Math.PI/360);
    vm=VmTransform.Compose(Between(held,cam with{Yaw=CameraMath.Wrap(held.Yaw+e.HhYaw*k),Pitch=Math.Clamp(held.Pitch+e.HhPitch*k,-89.9,89.9)}),vm);
   }
   var feel=new PovFeelFrame(vm,e.ViewmodelFov,s.ViewmodelKick,e.Class,e.Pivot);

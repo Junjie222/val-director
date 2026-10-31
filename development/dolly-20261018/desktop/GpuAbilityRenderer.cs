@@ -13,7 +13,7 @@ sealed partial class GpuWorldRenderer
  internal void InitializeAbilities(){if(AbilityPresentation.Available)abilityPresentation=AbilityPresentation.LoadBundled();}
  IReadOnlyList<RecordedPlayers.Instance> AbilitiesAt(ReplayFrame frame)
  {
-  if(!AbilitiesEnabled)return [];var all=abilityPresentation!.Sample(frame);bool abilities=EffectSwitches.AbilitiesOn,states=EffectSwitches.AgentStatesOn;if(abilities&&states)return all;
+  if(!AbilitiesEnabled)return [];bool abilities=EffectSwitches.AbilitiesOn,states=EffectSwitches.AgentStatesOn;if(!abilities&&!states)return [];var all=abilityPresentation!.Sample(frame);if(abilities&&states)return all;
   // Reconstructed Reyna orb/eye actors belong to Agent states; every other ability instance to Abilities.
   return all.Where(x=>x.Pose.EndsWith("_reconstructed",StringComparison.Ordinal)?states:abilities).ToArray();
  }

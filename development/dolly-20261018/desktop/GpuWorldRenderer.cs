@@ -90,6 +90,7 @@ SourceLighting.Light? sourceLight;
   uniform int uFxMode;uniform vec3 uFxBase,uFxRim,uFxEdge;uniform vec4 uFxShape,uFxDetail,uFxBright;uniform float uFxTime,uFxColorMultiply;uniform sampler2D uFxDetailTexture,uFxFlowTexture,uFxGradientTexture,uFxAlphaTexture;uniform vec4 uFxTex[7];
   uniform sampler2D uTexture,uNormalTexture;uniform vec4 uColor;uniform bool uCutout;uniform float uClip;uniform bool uProfileFlat;uniform vec3 uLightDirection,uSunTint,uSkyTint;uniform sampler2D uShadowMap;uniform bool uShadows;uniform vec3 uShadowCenter,uShadowRight,uShadowUp,uShadowForward;uniform float uShadowHalf,uShadowDepth,uShadowTexel;uniform sampler2D uMraTexture;uniform bool uMra;uniform vec3 uEye;uniform bool uIbl;uniform vec3 uSh[9];uniform float uIblMeanLum;uniform samplerCube uSkyCube;uniform bool uFog;uniform float uFogCollapsed,uFogDensity,uFogFalloff,uFogStart,uFogHeight,uFogMinOpacity;uniform vec3 uFogColor,uFogDirColor;uniform float uEmissive;uniform bool uFlipV,uNormalMapped;
   uniform int uViewportDisplayMode;
+  uniform float uWhiteWorldAmount,uWhiteWorldShadowDepthOffset;
   uniform vec3 uAtmSunLm;uniform float uAtmNight;uniform int uAtmDebug,uAtmActive;
   ATMOSPHERE
   vec3 surfaceNormal(vec2 uv){
@@ -149,7 +150,7 @@ SourceLighting.Light? sourceLight;
   }
   vec3 mraShade(vec3 albedo,vec2 uv){
    if(uAtmCloud.w>0.0)return atmMraShade(albedo,uv);
-   vec3 mra=texture(uMraTexture,uv).rgb;float m=mra.r,r=clamp(mra.g,0.04,1.0),ao=mra.b;
+    vec3 mra=texture(uMraTexture,uv).rgb;float m=mra.r,r=clamp(mra.g,0.04,1.0),ao=mra.b;atmPovWetSurface(m,albedo,r);
    vec3 n=surfaceNormal(uv);vec3 L=-normalize(uLightDirection);float ndl=max(dot(n,L),0.0);float vis=sunVisibility(normalize(vNormal));
    vec3 V=normalize(uEye-vWorldPosition);vec3 H=normalize(L+V);float ndh=max(dot(n,H),0.0),ndv=max(dot(n,V),1e-4),vdh=max(dot(V,H),0.0);
    float a2=r*r*r*r;float d=ndh*ndh*(a2-1.0)+1.0;float D=a2/(3.14159265*d*d);float k=(r+1.0)*(r+1.0)/8.0;
@@ -197,12 +198,15 @@ SourceLighting.Light? sourceLight;
   vec3 srgbToLinear(vec3 c){return mix(c/12.92,pow((c+0.055)/1.055,vec3(2.4)),vec3(greaterThan(c,vec3(0.04045))));}
   // UE4 HQ lightmap: two stacked coefficient halves (UV*(1,.5) and +(0,.5)); log luminance with residual, sqrt-coded
   // chroma, SH directionality against the UE world normal (native (x,-y,z)).
-  vec3 lightmapDiffuse(vec3 n){
+  vec3 lightmapDiffuse(vec3 n,out vec3 ambientFloor){
    int id=int(vLightmap.w+0.5);vec4 s0=texelFetch(uLightmapCoef,ivec2(0,id),0),s1=texelFetch(uLightmapCoef,ivec2(1,id),0),a0=texelFetch(uLightmapCoef,ivec2(2,id),0),a1=texelFetch(uLightmapCoef,ivec2(3,id),0);
    vec4 l0=texture(uLightmapAtlas,vLightmap.xy),l1=texture(uLightmapAtlas,vLightmap.xy+vec2(0.0,vLightmap.z));
    float logL=(l0.w+l1.w*(1.0/255.0)-0.5/255.0)*s0.w+a0.w;vec3 uvw=l0.rgb*l0.rgb*s0.rgb+a0.rgb;float L=exp2(logL)-0.01858136;
-   vec3 un=vec3(n.x,-n.y,n.z);float dir=uLightmapDebug==2?0.6:max(0.0,dot(l1*s1+a1,vec4(un.y,un.z,un.x,1.0)));
-   return max(L*dir*uvw,vec3(0.0));
+   vec4 directional=l1*s1+a1;vec3 un=vec3(n.x,-n.y,n.z);float dir=uLightmapDebug==2?0.6:max(0.0,dot(directional,vec4(un.y,un.z,un.x,1.0)));
+   vec3 lm=max(L*dir*uvw,vec3(0.0));
+   // The minimum of this texel's stored first-order irradiance over every unit normal. It belongs to the local bake, including
+   // its occlusion; an estimated native-sun subtraction must not erase it. Clamp to the actual surface value for rounding/debug.
+   float minimum=max(0.0,directional.w-length(directional.xyz));ambientFloor=uRelight?min(lm,max(L*minimum*uvw,vec3(0.0))):vec3(0.0);return lm;
   }
   // UE4 ILC-style diffuse from SH3 incident lighting: cosine-lobe transfer (pi, 2pi/3, pi/4) / pi, UE basis signs.
   vec3 volumeDiffuse(vec3 n){
@@ -213,6 +217,7 @@ SourceLighting.Light? sourceLight;
   vec3 volumeShade(vec3 albedo,vec2 uv){
    vec3 base=srgbToLinear(albedo);float m=0.0,r=0.7,ao=1.0;
    if(uMra){vec3 mra=texture(uMraTexture,uv).rgb;m=mra.r;r=clamp(mra.g,0.04,1.0);ao=mra.b;}
+    atmPovWetSurface(m,base,r);
    vec3 n=normalize(uNormalToWorld*surfaceNormal(uv));vec3 diffuse=volumeDiffuse(n);vec3 color=base*(1.0-m)*diffuse*ao;
    if(uIbl){
     vec3 V=normalize(uNormalToWorld*(uEye-vWorldPosition));float ndv=max(dot(n,V),1e-4);vec3 F0=mix(vec3(0.04),base,m);vec3 R=reflect(-V,n);
@@ -234,15 +239,15 @@ SourceLighting.Light? sourceLight;
    for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++)lit+=z-bias<=texture(uNativeShadowMap,uv+vec2(x,y)*uShadowTexel).r?1.0:0.0;
    return lit/9.0;
   }
-  vec3 relightLm(vec3 n,vec3 lm){
+  vec3 relightLm(vec3 n,vec3 lm,vec3 ambientFloor){
    const vec3 Y=vec3(0.2126,0.7152,0.0722);vec3 s0=uNativeSunLm*max(dot(n,-uNativeShadowForward),0.0)*nativeSunVisibility(n);
    float lum=dot(lm,Y);float keep=lum>1e-5?clamp((lum-dot(s0,Y))/lum,0.0,1.0):0.0;
-   return lm*keep*uBakeKeep+uRelightSunLm*max(dot(n,-normalize(uLightDirection)),0.0)*sunVisibility(n);
+   return max(lm*keep,ambientFloor)*uBakeKeep+uRelightSunLm*max(dot(n,-normalize(uLightDirection)),0.0)*sunVisibility(n);
   }
-  vec3 atmRelightLm(vec3 n,vec3 lm){
+  vec3 atmRelightLm(vec3 n,vec3 lm,vec3 ambientFloor){
    const vec3 Y=vec3(0.2126,0.7152,0.0722);vec3 s0=uNativeSunLm*max(dot(n,-uNativeShadowForward),0.0)*nativeSunVisibility(n);
    float lum=dot(lm,Y);float keep=lum>1e-5?clamp((lum-dot(s0,Y))/lum,0.0,1.0):0.0;
-   vec3 rest=lm*keep;vec3 lamp=uAtmNight>0.0?atmLampShare(vWorldPosition,rest):vec3(0.0);
+   vec3 rest=max(lm*keep,ambientFloor);vec3 lamp=uAtmNight>0.0?atmLampShare(vWorldPosition,rest):vec3(0.0);
    return (rest-lamp)*uBakeKeep+lamp*mix(uBakeKeep,1.0,uAtmNight)+uRelightSunLm*max(dot(n,-normalize(uLightDirection)),0.0)*atmSunVisibility(n);
   }
   vec3 atmLightmapShade(vec3 albedo,vec2 uv){
@@ -250,7 +255,7 @@ SourceLighting.Light? sourceLight;
    if(uMra){vec3 mra=texture(uMraTexture,uv).rgb;m=mra.r;r=clamp(mra.g,0.04,1.0);ao=mra.b;}
    vec3 n=surfaceNormal(uv);vec2 wet=vec2(0.0);if(uAtmWetOn!=0)wet=atmWetSurface(vWorldPosition,normalize(vNormal),m,base,r,n);
    if(uAtmDebug==1)return vec3(wet.y,wet.x,atmOpenSky(vWorldPosition,normalize(vNormal)))*4.0;if(uAtmDebug==2)return vec3(atmPuddleNoise(vWorldPosition.xy),smoothstep(0.955,0.99,normalize(vNormal).z),0.0)*4.0;if(uAtmDebug==3)return vec3(step(mix(0.72,0.50,uAtmWet.y),atmPuddleNoise(vWorldPosition.xy)),uAtmWet.y,0.0)*4.0;
-   vec3 lm=lightmapDiffuse(n);if(uRelight)lm=atmRelightLm(n,lm);vec3 color=base*(1.0-m)*lm*ao;
+   vec3 ambientFloor;vec3 lm=lightmapDiffuse(n,ambientFloor);if(uRelight)lm=atmRelightLm(n,lm,ambientFloor);vec3 color=base*(1.0-m)*lm*ao;
    if(uIbl){
     vec3 V=normalize(uEye-vWorldPosition);float ndv=max(dot(n,V),1e-4);vec3 F0=mix(vec3(0.04),base,m);vec3 R=reflect(-V,n);
     vec3 env=textureLod(uSkyCube,vec3(R.x,-R.y,R.z),r*6.0).rgb*uSkyLinear;if(uAtmSky.x>0.0)env=atmSkyReflect(vWorldPosition,R,env);
@@ -296,7 +301,7 @@ SourceLighting.Light? sourceLight;
    if(uAtmActive!=0)return atmLightmapShade(albedo,uv);
    vec3 base=uLightmapDebug>0?vec3(0.214):srgbToLinear(albedo);float m=0.0,r=0.7,ao=1.0;
    if(uMra){vec3 mra=texture(uMraTexture,uv).rgb;m=mra.r;r=clamp(mra.g,0.04,1.0);ao=mra.b;}
-   vec3 n=surfaceNormal(uv);vec3 lm=lightmapDiffuse(n);if(uRelight)lm=relightLm(n,lm);vec3 color=base*(1.0-m)*lm*ao;
+   vec3 n=surfaceNormal(uv);vec3 ambientFloor;vec3 lm=lightmapDiffuse(n,ambientFloor);if(uRelight)lm=relightLm(n,lm,ambientFloor);vec3 color=base*(1.0-m)*lm*ao;
    if(uIbl){
     vec3 V=normalize(uEye-vWorldPosition);float ndv=max(dot(n,V),1e-4);vec3 F0=mix(vec3(0.04),base,m);vec3 R=reflect(-V,n);
     vec3 env=textureLod(uSkyCube,vec3(R.x,-R.y,R.z),r*6.0).rgb*uSkyLinear;
@@ -316,11 +321,19 @@ SourceLighting.Light? sourceLight;
   uniform int uSkyDome;
   #endif
   """+SmokeRasterGlsl+"""
-  void main(){outBlend=vec4(1.0);
+  void shadeMaterial(){outBlend=vec4(1.0);
   #ifdef MVM_SKY_DOME
-  if(uSkyDome>0){if(uDataPass)discard;vec3 st=texture(uTexture,vec2(vUv.x,uFlipV?1.0-vUv.y:vUv.y)).rgb;if(uSkyDome==3){outColor=vec4(st,1.0);return;}vec3 e=srgbToLinear(st)*uColor.rgb;if(uSkyDome==2){outColor=vec4(e,length(vWorldPosition-uEye));return;}outColor=vec4(toneOut(applyFogWith(e,uFogColorLinear,uFogDirLinear)*uExposure),1.0);return;}
+  if(uSkyDome>0){if(uDataPass)discard;vec3 st=texture(uTexture,vec2(vUv.x,uFlipV?1.0-vUv.y:vUv.y)).rgb;if(uSkyDome==3){outColor=vec4(st,1.0);return;}vec3 e=srgbToLinear(st)*uColor.rgb;if(uSkyDome==2){outColor=vec4(e,length(vWorldPosition-uEye));return;}outColor=vec4(toneOut(applyFogWith(e,uFogColorLinear,uFogDirLinear)*uExposure),1.0);if(uWhiteWorldAmount>0.0)outColor.rgb=mix(outColor.rgb,vec3(1.0),uWhiteWorldAmount);return;}
   #endif
-  if(uDataPass){vec2 duv=vec2(vUv.x,uFlipV?1.0-vUv.y:vUv.y);if(uFxMode!=0)discard;vec4 dc=texture(uTexture,duv)*uColor;if(uCutout){if(dc.a<uClip)discard;}else if(dc.a<0.5)discard;vec3 dn=surfaceNormal(duv);if(dot(dn,uEye-vWorldPosition)<0.0)dn=-dn;outColor=vec4(vec3(dot(dn,uRight),dot(dn,uUp),-dot(dn,uForward))*(uLayerGroup+1.0),dot(vWorldPosition-uEye,uForward));return;}if(uProfileFlat){outColor=vec4(0.5,0.5,0.5,1.0);return;}if(uViewportDisplayMode>=2){vec3 n=normalize(vNormal);float shade=0.35+0.65*abs(dot(n,normalize(uEye-vWorldPosition)));outColor=uViewportDisplayMode==3?vec4(0.55,0.75,0.88,1.0):vec4(vec3(0.62)*shade,1.0);return;}vec2 uv=vec2(vUv.x,uFlipV?1.0-vUv.y:vUv.y);vec4 tex=texture(uTexture,uv);if(uViewportDisplayMode==1){vec4 c=tex*uColor;if(uCutout){if(c.a<uClip)discard;c.a=1.0;}if(c.a<0.01)discard;outColor=c;outBlend=vec4(c.a);return;}if(uFxMode==4){vec4 sc,sk;if(!smokeFragment(sc,sk))discard;outColor=sc;outBlend=sk;return;}if(uFxMode==1){vec3 V=normalize(uEye-vWorldPosition);vec3 N=normalize(vNormal);vec3 T=normalize(cross(N,abs(N.z)>0.95?vec3(1.0,0.0,0.0):vec3(0.0,0.0,1.0)));vec3 B=cross(N,T);vec3 dn=texture(uFxDetailTexture,uv*uFxDetail.xy+uFxTime*uFxDetail.zw).xyz*2.0-1.0;vec3 nd=normalize(N+0.5*(T*dn.x+B*dn.y));float fa=1.0-clamp(abs(dot(surfaceNormal(uv),V)),0.0,1.0);float fc=1.0-clamp(abs(dot(nd,V)),0.0,1.0);float a=clamp(uFxShape.x*pow(fa,uFxShape.y),0.0,1.0);float bright=mix(uFxBright.z,uFxBright.w,clamp((length(uEye-vWorldPosition)-uFxBright.x)/max(uFxBright.y-uFxBright.x,1.0),0.0,1.0));vec3 e=(uFxBase*uFxColorMultiply*(1.0-fc)+uFxRim*pow(fc,uFxShape.z)+uFxEdge*pow(fc,uFxShape.w))*bright;outColor=vec4(toneOut(e*uExposure),a);return;}if(uFxMode==3){vec3 V=normalize(uEye-vWorldPosition);vec3 N=normalize(vNormal);float mk=texture(uFxDetailTexture,uv*uFxDetail.xy).r;float v=mk*uFxShape.x;float a=clamp(v,0.0,1.0)*uColor.a;if(a<0.01)discard;float edge=clamp(1.0-(v-1.0)*uFxDetail.z,0.0,1.0);vec3 base=uVolumeLit?volumeShade(tex.rgb*uColor.rgb,uv):srgbToLinear(tex.rgb*uColor.rgb)*0.6;vec3 e=uFxEdge*edge*uFxBright.x;outColor=vec4(toneOut((base+e)*uExposure),a);return;}if(uFxMode==2){vec2 flow=(texture(uFxFlowTexture,uv*uFxBright.xy+vec2(0.0,uFxTime*uFxBright.z)).rg-0.5)*vec2(uFxBright.w,0.0);float a=clamp(pow(texture(uFxDetailTexture,uv*uFxDetail.xy+uFxTime*uFxDetail.zw+flow).r,uFxShape.x)*uFxShape.y,0.0,1.0);float g=texture(uFxGradientTexture,uv).r;float ga=texture(uFxAlphaTexture,uv).r;float alpha=clamp(ga*(a+uFxShape.z),0.0,1.0)*clamp(uColor.a,0.0,1.0);vec3 e=(uFxBase*uFxEdge.x+uFxRim*uFxEdge.y)*g*a*clamp(uColor.a,0.0,1.0);outColor=vec4(toneOut(e*uExposure),alpha);return;}if(uFxMode==6){bool tar=uFxTex[6].z>0.5;float ma=clamp(pow(texture(uFxFlowTexture,uv*uFxTex[0].xy+uFxTex[0].zw+uFxTime*uFxTex[1].xy).r,uFxTex[1].z)*uFxTex[1].w,0.0,1.0);vec2 ub=uv*uFxTex[2].xy+uFxTex[2].zw+uFxTime*uFxTex[3].xy;if(tar){vec2 bs=vec2(textureSize(uFxGradientTexture,0));ub=clamp(ub,0.5/bs,1.0-0.5/bs);}float mb=clamp(pow(texture(uFxGradientTexture,ub).r,uFxTex[3].z)*uFxTex[3].w,0.0,1.0);vec4 c=texture(uFxDetailTexture,tar?uv*uFxTex[4].xy+uFxTex[4].zw+uFxTime*uFxTex[6].xy:clamp(uv*uFxTex[4].xy+uFxTex[4].zw+(uFxShape.y>0.5?vec2(vLightmap.z,0.0):vec2(0.0,vLightmap.z)),0.0,1.0));float mc=clamp(pow(uFxShape.x>0.5?c.r:c.a,uFxTex[5].x)*uFxTex[5].y,0.0,1.0);float alpha=clamp(ma*mb*mc*uColor.a,0.0,1.0);vec3 e=(uFxBase+uFxRim*clamp(pow(c.r,uFxTex[5].z)*uFxTex[5].w,0.0,1.0))*uColor.rgb*alpha;outColor=vec4(toneOut(e*uExposure),alpha);return;}if(uNativeParticle){vec2 uv2=vec2(vLightmap.x,uFlipV?1.0-vLightmap.y:vLightmap.y);vec4 nextTex=uNativeSubUv?texture(uTexture,uv2):tex;float mixFrame=uNativeSubUv?clamp(vLightmap.z,0.0,1.0):0.0;vec3 nativeRgb=mix(srgbToLinear(tex.rgb),srgbToLinear(nextTex.rgb),mixFrame)*uNativeEmission;float nativeAlpha=mix(tex.a,nextTex.a,mixFrame)*uColor.a;if(uNativeVertexColor){nativeRgb*=vLightmap.xyz;nativeAlpha*=clamp(-1.0-vLightmap.w,0.0,1.0);}if(nativeAlpha<(uFxMode==5?1e-4:0.01))discard;vec3 nativeE=applyFogWith(nativeRgb,uFogColorLinear,uFogDirLinear)*uExposure;if(uFxMode==5){if(uHdrOutput){outColor=vec4(nativeE*nativeAlpha,nativeAlpha);return;}float peak=max(1.0,max(nativeE.r,max(nativeE.g,nativeE.b)));float c=min(1.0,nativeAlpha*peak);if(c<0.01)discard;outColor=vec4(toneOut(nativeE*(nativeAlpha/c))*c,c);return;}outColor=vec4(toneOut(nativeE),nativeAlpha);return;}vec4 color=tex*uColor;if(uCutout){if(color.a<uClip)discard;color.a=1.0;}if(color.a<0.01)discard;if(uNativeUniformEmission){outColor=vec4(toneOut(applyFogWith(uNativeEmission,uFogColorLinear,uFogDirLinear)*uExposure),color.a);return;}if(uLightmaps&&vLightmap.w>-0.5&&uEmissive<0.5){outColor=vec4(toneOut(applyFogWith(lightmapShade(color.rgb,uv),uFogColorLinear,uFogDirLinear)*uExposure),color.a);return;}if(uVolumeLit&&uEmissive<0.5){outColor=vec4(toneOut(applyFogWith(volumeShade(color.rgb,uv),uFogColorLinear,uFogDirLinear)*uExposure),color.a);return;}if(uMra&&uEmissive<0.5){vec3 dry=mraShade(color.rgb,uv);outColor=vec4(displayOut(applyFog(unbakedObjectShade(color.rgb,uv,uAtmWetOn!=0?atmUnbakedWet(color.rgb,uv,dry):dry))),color.a);return;}vec3 light=uEmissive>0.5?vec3(1.0):clamp((90.0/255.0)*skyAmbient(surfaceNormal(uv))+(190.0/255.0)*uSunTint*max(dot(surfaceNormal(uv),-normalize(uLightDirection)),0.0)*sunVisibility(normalize(vNormal)),0.0,1.0);vec3 dry=color.rgb*light;outColor=vec4(displayOut(applyFog(unbakedObjectShade(color.rgb,uv,uAtmWetOn!=0&&uEmissive<0.5?atmUnbakedWet(color.rgb,uv,dry):dry))),color.a);}
+  if(uDataPass){vec2 duv=vec2(vUv.x,uFlipV?1.0-vUv.y:vUv.y);if(uFxMode!=0)discard;vec4 dc=texture(uTexture,duv)*uColor;if(uCutout){if(dc.a<uClip)discard;}else if(dc.a<0.5)discard;vec3 dn=surfaceNormal(duv);if(dot(dn,uEye-vWorldPosition)<0.0)dn=-dn;outColor=vec4(vec3(dot(dn,uRight),dot(dn,uUp),-dot(dn,uForward))*(uLayerGroup+1.0),dot(vWorldPosition-uEye,uForward));return;}if(uProfileFlat){outColor=vec4(0.5,0.5,0.5,1.0);return;}if(uViewportDisplayMode>=2){vec3 n=normalize(vNormal);float shade=0.35+0.65*abs(dot(n,normalize(uEye-vWorldPosition)));outColor=uViewportDisplayMode==3?vec4(0.55,0.75,0.88,1.0):vec4(vec3(0.62)*shade,1.0);return;}vec2 uv=vec2(vUv.x,uFlipV?1.0-vUv.y:vUv.y);vec4 tex=texture(uTexture,uv);if(uViewportDisplayMode==1){vec4 c=tex*uColor;if(uCutout){if(c.a<uClip)discard;c.a=1.0;}if(c.a<0.01)discard;outColor=c;outBlend=vec4(c.a);return;}if(uFxMode==4){vec4 sc,sk;if(!smokeFragment(sc,sk))discard;outColor=sc;outBlend=sk;return;}if(uFxMode==1){vec3 V=normalize(uEye-vWorldPosition);vec3 N=normalize(vNormal);vec3 T=normalize(cross(N,abs(N.z)>0.95?vec3(1.0,0.0,0.0):vec3(0.0,0.0,1.0)));vec3 B=cross(N,T);vec3 dn=texture(uFxDetailTexture,uv*uFxDetail.xy+uFxTime*uFxDetail.zw).xyz*2.0-1.0;vec3 nd=normalize(N+0.5*(T*dn.x+B*dn.y));float fa=1.0-clamp(abs(dot(surfaceNormal(uv),V)),0.0,1.0);float fc=1.0-clamp(abs(dot(nd,V)),0.0,1.0);float a=clamp(uFxShape.x*pow(fa,uFxShape.y),0.0,1.0);float bright=mix(uFxBright.z,uFxBright.w,clamp((length(uEye-vWorldPosition)-uFxBright.x)/max(uFxBright.y-uFxBright.x,1.0),0.0,1.0));vec3 e=(uFxBase*uFxColorMultiply*(1.0-fc)+uFxRim*pow(fc,uFxShape.z)+uFxEdge*pow(fc,uFxShape.w))*bright;outColor=vec4(toneOut(e*uExposure),a);return;}if(uFxMode==3){vec3 V=normalize(uEye-vWorldPosition);vec3 N=normalize(vNormal);float mk=texture(uFxDetailTexture,uv*uFxDetail.xy).r;float v=mk*uFxShape.x;float a=clamp(v,0.0,1.0)*uColor.a;if(a<0.01)discard;float edge=clamp(1.0-(v-1.0)*uFxDetail.z,0.0,1.0);vec3 base=uVolumeLit?volumeShade(tex.rgb*uColor.rgb,uv):srgbToLinear(tex.rgb*uColor.rgb)*0.6;vec3 e=uFxEdge*edge*uFxBright.x;outColor=vec4(toneOut((base+e)*uExposure),a);return;}if(uFxMode==2){vec2 flow=(texture(uFxFlowTexture,uv*uFxBright.xy+vec2(0.0,uFxTime*uFxBright.z)).rg-0.5)*vec2(uFxBright.w,0.0);float a=clamp(pow(texture(uFxDetailTexture,uv*uFxDetail.xy+uFxTime*uFxDetail.zw+flow).r,uFxShape.x)*uFxShape.y,0.0,1.0);float g=texture(uFxGradientTexture,uv).r;float ga=texture(uFxAlphaTexture,uv).r;float alpha=clamp(ga*(a+uFxShape.z),0.0,1.0)*clamp(uColor.a,0.0,1.0);vec3 e=(uFxBase*uFxEdge.x+uFxRim*uFxEdge.y)*g*a*clamp(uColor.a,0.0,1.0);outColor=vec4(toneOut(e*uExposure),alpha);return;}if(uFxMode==6){bool tar=uFxTex[6].z>0.5;float ma=clamp(pow(texture(uFxFlowTexture,uv*uFxTex[0].xy+uFxTex[0].zw+uFxTime*uFxTex[1].xy).r,uFxTex[1].z)*uFxTex[1].w,0.0,1.0);vec2 ub=uv*uFxTex[2].xy+uFxTex[2].zw+uFxTime*uFxTex[3].xy;if(tar){vec2 bs=vec2(textureSize(uFxGradientTexture,0));ub=clamp(ub,0.5/bs,1.0-0.5/bs);}float mb=clamp(pow(texture(uFxGradientTexture,ub).r,uFxTex[3].z)*uFxTex[3].w,0.0,1.0);vec4 c=texture(uFxDetailTexture,tar?uv*uFxTex[4].xy+uFxTex[4].zw+uFxTime*uFxTex[6].xy:clamp(uv*uFxTex[4].xy+uFxTex[4].zw+(uFxShape.y>0.5?vec2(vLightmap.z,0.0):vec2(0.0,vLightmap.z)),0.0,1.0));float mc=clamp(pow(uFxShape.x>0.5?c.r:c.a,uFxTex[5].x)*uFxTex[5].y,0.0,1.0);float alpha=clamp(ma*mb*mc*uColor.a,0.0,1.0);vec3 e=(uFxBase+uFxRim*clamp(pow(c.r,uFxTex[5].z)*uFxTex[5].w,0.0,1.0))*uColor.rgb*alpha;outColor=vec4(toneOut(e*uExposure),alpha);return;}if(uNativeParticle){vec2 uv2=vec2(vLightmap.x,uFlipV?1.0-vLightmap.y:vLightmap.y);vec4 nextTex=uNativeSubUv?texture(uTexture,uv2):tex;float mixFrame=uNativeSubUv?clamp(vLightmap.z,0.0,1.0):0.0;vec3 nativeRgb=mix(srgbToLinear(tex.rgb),srgbToLinear(nextTex.rgb),mixFrame)*uNativeEmission;float nativeAlpha=mix(tex.a,nextTex.a,mixFrame)*uColor.a;if(uNativeVertexColor){nativeRgb*=vLightmap.xyz;nativeAlpha*=clamp(-1.0-vLightmap.w,0.0,1.0);}if(nativeAlpha<(uFxMode==5?1e-4:0.01))discard;vec3 nativeE=applyFogWith(nativeRgb,uFogColorLinear,uFogDirLinear)*uExposure;if(uFxMode==5){if(uHdrOutput){outColor=vec4(nativeE*nativeAlpha,nativeAlpha);return;}float peak=max(1.0,max(nativeE.r,max(nativeE.g,nativeE.b)));float c=min(1.0,nativeAlpha*peak);if(c<0.01)discard;outColor=vec4(toneOut(nativeE*(nativeAlpha/c))*c,c);return;}outColor=vec4(toneOut(nativeE),nativeAlpha);return;}vec4 color=tex*uColor;if(uCutout){if(color.a<uClip)discard;color.a=1.0;}if(color.a<0.01)discard;if(uWhiteWorldAmount>0.0&&uLayerGroup<0.5)color.rgb=mix(color.rgb,vec3(1.0),uWhiteWorldAmount);if(uNativeUniformEmission){outColor=vec4(toneOut(applyFogWith(uWhiteWorldAmount>0.0&&uLayerGroup<0.5?mix(uNativeEmission,vec3(1.0),uWhiteWorldAmount):uNativeEmission,uFogColorLinear,uFogDirLinear)*uExposure),color.a);return;}if(uLightmaps&&vLightmap.w>-0.5&&uEmissive<0.5){outColor=vec4(toneOut(applyFogWith(lightmapShade(color.rgb,uv),uFogColorLinear,uFogDirLinear)*uExposure),color.a);return;}if(uVolumeLit&&uEmissive<0.5){outColor=vec4(toneOut(applyFogWith(volumeShade(color.rgb,uv),uFogColorLinear,uFogDirLinear)*uExposure),color.a);return;}if(uMra&&uEmissive<0.5){vec3 dry=mraShade(color.rgb,uv);outColor=vec4(displayOut(applyFog(unbakedObjectShade(color.rgb,uv,uAtmWetOn!=0?atmUnbakedWet(color.rgb,uv,dry):dry))),color.a);return;}vec3 light=uEmissive>0.5?vec3(1.0):clamp((90.0/255.0)*skyAmbient(surfaceNormal(uv))+(190.0/255.0)*uSunTint*max(dot(surfaceNormal(uv),-normalize(uLightDirection)),0.0)*sunVisibility(normalize(vNormal)),0.0,1.0);vec3 dry=color.rgb*light;outColor=vec4(displayOut(applyFog(unbakedObjectShade(color.rgb,uv,uAtmWetOn!=0&&uEmissive<0.5?atmUnbakedWet(color.rgb,uv,dry):dry))),color.a);}
+  // A pale neutral material finish keeps the map white even under a dark saved sky. It is scoped to the actual world draw,
+  // retaining its surface-light variation and depth; character/weapon/effect fragments and diagnostic passes are untouched.
+  void main(){shadeMaterial();if(uWhiteWorldAmount<=0.0||uLayerGroup>=0.5||uDataPass||uProfileFlat||uViewportDisplayMode!=0||uFxMode!=0||uNativeParticle)return;
+  #ifdef MVM_SKY_DOME
+   if(uSkyDome>0)return;
+  #endif
+   vec3 lit=uHdrOutput?outColor.rgb:srgbToLinear(outColor.rgb);float light=max(dot(lit,vec3(0.2126,0.7152,0.0722)),0.0);
+   vec3 white=vec3(0.75+1.5*light/(1.0+light));if(uWhiteWorldShadowDepthOffset!=0.0)white=max(vec3(0.02),vec3(2.25)+(white-vec3(2.25))*(1.0+uWhiteWorldShadowDepthOffset));outColor.rgb=mix(outColor.rgb,uHdrOutput?white:ueTonemap(white),uWhiteWorldAmount);}
   """;
  const string ShadowVertexShader="""
   #version 330 core
@@ -428,7 +441,7 @@ SourceLighting.Light? sourceLight;
    try{foreach(var mesh in runIndex<0?actorModels:actorRunModels[runIndex])Cast(mesh);}finally{GL.Uniform1(shActorEnabledLoc,0);}
   }
   if(LayerPresent(LayerPlayers))DrawPlayerShadows(frame,alphaOn);
-  if(LayerPresent(LayerWorld))DrawObjectShadows();
+  if(LayerPresent(LayerWorld)){DrawObjectShadows();DrawDroppedWeaponShadows();}
   if(frame.BoltPresent&&LayerPresent(LayerEffects))foreach(var mesh in bolt)Cast(mesh);
   GL.BindVertexArray(0);GL.BindFramebuffer(FramebufferTarget.Framebuffer,prior);
   GL.UseProgram(program);GL.Uniform1(mShadowsLoc,1);
@@ -478,7 +491,7 @@ SourceLighting.Light? sourceLight;
  }
  // The scene's map pack (built-in Pitt or a discovered pack): which recovered layers exist. Null = an unpacked scene, no layers.
  readonly MapPack? mapPack;
- public GpuWorldRenderer(GltfScene source,RecordedSecondActor? actor=null){scene=source;secondActor=actor;mapPack=ReplayPacks.MapForScene(source.SourceSha256);if(source.ReplayAnimation is not null||source.MatchWorld){InitializePlayers();InitializeAbilities();}}
+ public GpuWorldRenderer(GltfScene source,RecordedSecondActor? actor=null){scene=source;secondActor=actor;mapPack=ReplayPacks.MapForScene(source.SourceSha256);if(source.ReplayAnimation is not null||source.MatchWorld){InitializePlayers();InitializeDroppedWeapons();InitializeAbilities();}}
  // The recovered actor at this frame, except in that player's own POV (SeekPov frame of #968): no body, shadow or traced geometry there.
  RecordedSecondActor.Sample? ActorAt(ReplayFrame frame)=>PlayerSource is not null||frame.IsOwnPovOf(RecordedSecondActor.Guid)?null:secondActor?.Seek(frame.TimeMs);
  // ---- Launch prefetch (validated scene only; MVM_STARTUP_LEGACY=1 skips it). The renderer's hash-pinned CPU inputs decode
@@ -820,23 +833,26 @@ SourceLighting.Light? sourceLight;
  }
  // Recovered lightmaps (validated scene, GPU path only). MVM_SOURCE_LIGHTMAPS_OFF=1 per frame restores the prior shading.
  SourceLightmaps.Set? lightmaps;int lightmapAtlas,lightmapCoef,lightmapsLoc,exposureLoc;
- // ---- Sky dome (map pack "sky_dome", SourceSkyDome): drawn first, without depth test or depth writes and with its own depth range (the
+ // ---- Sky dome (map pack "sky_dome", SourceSkyDome): drawn first with its own depth range (the
  // world pass ends at 500 m, the dome reaches ~9 km), so every world surface covers it. It never enters the shadow map or the tracer BVH;
  // the tracer sees it through a per-trace background image (DrawSkyDomeBackground). MVM_SKY_DOME_OFF=1 at startup leaves it out; set later,
  // it leaves the dome out of each frame (and of the next trace) drawn while it is set.
- public bool SkyDomeLoaded=>skyDome.Count>0;public int SkyDomeTriangles {get;private set;}public (int Width,int Height) SkyDomeTextureSize {get;private set;}public bool LastSkyDomeDrawn {get;private set;}
+ public bool SkyDomeLoaded=>skyDome.Count>0;public int SkyDomeParts {get;private set;}public int SkyDomeTriangles {get;private set;}public (int Width,int Height) SkyDomeTextureSize {get;private set;}public bool LastSkyDomeDrawn {get;private set;}
  public (float R,float G,float B) SkyDomeEmission {get;private set;}
- readonly List<GpuMesh> skyDome=[];int skyDomeTexture,skyDomeLoc=-1;
+ readonly List<GpuMesh> skyDome=[];int skyDomeLoc=-1;
  static string SkyDomeShader(string fragment){var at=fragment.IndexOf('\n',StringComparison.Ordinal);return fragment[..(at+1)]+"#define MVM_SKY_DOME\n"+fragment[(at+1)..];}
  void LoadSkyDome()
  {
-  var dome=SourceSkyDome.Load(mapPack!);skyDomeTexture=UploadBgra(dome.Width,dome.Height,dome.Bgra);SkyDomeEmission=dome.Emission;SkyDomeTriangles=dome.Triangles;SkyDomeTextureSize=(dome.Width,dome.Height);
-  var material=new GpuMaterial(skyDomeTexture,dome.Emission.R,dome.Emission.G,dome.Emission.B,1,true,true,flipV,false,false);double error=0;
-  foreach(var model in dome.Models)
+  var domes=SourceSkyDome.LoadAll(mapPack!);var primary=domes[0];SkyDomeParts=domes.Count;SkyDomeEmission=primary.Emission;SkyDomeTriangles=domes.Sum(part=>part.Triangles);SkyDomeTextureSize=(primary.Width,primary.Height);double error=0;
+  foreach(var dome in domes)
   {
-   var (vertices,indices,bounds)=VerticesOf(scene,null,model,null,ref error);var vao=GL.GenVertexArray();var vbo=GL.GenBuffer();var ebo=GL.GenBuffer();GL.BindVertexArray(vao);
-   GL.BindBuffer(BufferTarget.ArrayBuffer,vbo);GL.BufferData(BufferTarget.ArrayBuffer,vertices.Length*sizeof(float),vertices,BufferUsageHint.StaticDraw);GL.BindBuffer(BufferTarget.ElementArrayBuffer,ebo);GL.BufferData(BufferTarget.ElementArrayBuffer,indices.Length*sizeof(int),indices,BufferUsageHint.StaticDraw);
-   Attributes();GL.BindVertexArray(0);skyDome.Add(new(vao,vbo,ebo,indices.Length,material,true,bounds));
+   var texture=UploadBgra(dome.Width,dome.Height,dome.Bgra);var material=new GpuMaterial(texture,dome.Emission.R,dome.Emission.G,dome.Emission.B,1,true,true,flipV,false,false);
+   foreach(var model in dome.Models)
+   {
+    var (vertices,indices,bounds)=VerticesOf(scene,null,model,null,ref error);var vao=GL.GenVertexArray();var vbo=GL.GenBuffer();var ebo=GL.GenBuffer();GL.BindVertexArray(vao);
+    GL.BindBuffer(BufferTarget.ArrayBuffer,vbo);GL.BufferData(BufferTarget.ArrayBuffer,vertices.Length*sizeof(float),vertices,BufferUsageHint.StaticDraw);GL.BindBuffer(BufferTarget.ElementArrayBuffer,ebo);GL.BufferData(BufferTarget.ElementArrayBuffer,indices.Length*sizeof(int),indices,BufferUsageHint.StaticDraw);
+    Attributes();GL.BindVertexArray(0);skyDome.Add(new(vao,vbo,ebo,indices.Length,material,true,bounds));
+   }
   }
   GL.UseProgram(program);skyDomeLoc=GL.GetUniformLocation(program,"uSkyDome");GL.Uniform1(skyDomeLoc,0);
  }
@@ -844,13 +860,27 @@ SourceLighting.Light? sourceLight;
  void DrawSkyDome(CameraPose pose,int width,int height,int mode)
  {
   var basis=NativeStage.CameraBasis(pose);var right=System.Windows.Media.Media3D.Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();var tanH=(float)Math.Tan(pose.Fov*Math.PI/360);var tanV=tanH*height/width;
-  var depthTest=GL.IsEnabled(EnableCap.DepthTest);var blend=GL.IsEnabled(EnableCap.Blend);
+  var depthTest=GL.IsEnabled(EnableCap.DepthTest);var blend=GL.IsEnabled(EnableCap.Blend);var multi=SkyDomeParts>1;
+  int priorDepthFunc=0,priorDepthMask=1;double priorClearDepth=1;
+  if(multi){GL.GetInteger(GetPName.DepthFunc,out priorDepthFunc);GL.GetInteger(GetPName.DepthWritemask,out priorDepthMask);GL.GetDouble(GetPName.DepthClearValue,out priorClearDepth);}
   GL.UseProgram(program);GL.Uniform3(eyeLoc,(float)pose.X,(float)pose.Y,(float)pose.Z);GL.Uniform3(forwardLoc,(float)basis.Forward.X,(float)basis.Forward.Y,(float)basis.Forward.Z);GL.Uniform3(rightLoc,(float)right.X,(float)right.Y,(float)right.Z);GL.Uniform3(upLoc,(float)basis.Up.X,(float)basis.Up.Y,(float)basis.Up.Z);
   GL.Uniform1(tanHLoc,tanH);GL.Uniform1(tanVLoc,tanV);GL.Uniform1(nearLoc,1000f);GL.Uniform1(farLoc,4_000_000f);GL.Uniform1(actorEnabledLoc,0);GL.Uniform1(flipVLoc,flipV?1:0);GL.Uniform1(GL.GetUniformLocation(program,"uTexture"),0);
-  GL.Uniform1(skyDomeLoc,mode);GL.Uniform4(colorLoc,SkyDomeEmission.R,SkyDomeEmission.G,SkyDomeEmission.B,1f);GL.ActiveTexture(TextureUnit.Texture0);GL.BindTexture(TextureTarget.Texture2D,skyDomeTexture);
-  GL.Disable(EnableCap.DepthTest);GL.DepthMask(false);GL.Disable(EnableCap.CullFace);if(mode==2)GL.Disable(EnableCap.Blend);
-  foreach(var mesh in skyDome){GL.BindVertexArray(mesh.VertexArray);GL.DrawElements(PrimitiveType.Triangles,mesh.Indices,DrawElementsType.UnsignedInt,0);}
-  GL.BindVertexArray(0);GL.Uniform1(skyDomeLoc,0);GL.Uniform1(nearLoc,1f);GL.Uniform1(farLoc,50000f);GL.DepthMask(true);if(depthTest)GL.Enable(EnableCap.DepthTest);if(blend)GL.Enable(EnableCap.Blend);ResetDrawState();
+  GL.Uniform1(skyDomeLoc,mode);GL.ActiveTexture(TextureUnit.Texture0);
+  GL.Disable(EnableCap.CullFace);if(mode==2)GL.Disable(EnableCap.Blend);
+  if(multi){GL.Enable(EnableCap.DepthTest);GL.DepthFunc(DepthFunction.Less);GL.DepthMask(true);GL.ClearDepth(1);GL.Clear(ClearBufferMask.DepthBufferBit);}
+  else{GL.Disable(EnableCap.DepthTest);GL.DepthMask(false);}
+  try
+  {
+   // Source order stays deterministic, while a private sky depth range selects the nearest opaque surface.
+   // Closed native Sun meshes therefore retain their front-surface distance in the tracer background alpha.
+   foreach(var mesh in skyDome){var material=mesh.Material;GL.Uniform4(colorLoc,material.R,material.G,material.B,1f);GL.Uniform1(flipVLoc,material.FlipV?1:0);GL.BindTexture(TextureTarget.Texture2D,material.Texture);GL.BindVertexArray(mesh.VertexArray);GL.DrawElements(PrimitiveType.Triangles,mesh.Indices,DrawElementsType.UnsignedInt,0);}
+  }
+  finally
+  {
+   if(multi){GL.Clear(ClearBufferMask.DepthBufferBit);GL.ClearDepth(priorClearDepth);GL.DepthFunc((DepthFunction)priorDepthFunc);GL.DepthMask(priorDepthMask!=0);}
+   else GL.DepthMask(true);
+   GL.BindVertexArray(0);GL.Uniform1(skyDomeLoc,0);GL.Uniform1(nearLoc,1f);GL.Uniform1(farLoc,50000f);if(depthTest)GL.Enable(EnableCap.DepthTest);else GL.Disable(EnableCap.DepthTest);if(blend)GL.Enable(EnableCap.Blend);ResetDrawState();
+  }
  }
  public bool SourceLightmapsEnabled {get;private set;}
  public int LightmappedWorldModels=>world.Count(x=>x.Lightmapped);
@@ -1028,8 +1058,11 @@ SourceLighting.Light? sourceLight;
  {
   if(program==0)throw new InvalidOperationException("GPU renderer has not loaded its source scene.");
   EnsureActor(frame.TimeMs);
-  var environment=composition??RenderSettings.CompositionAt(frame.TimeMs);sceneComposition=environment;
-  PrepareObjects(environment,frame.TimeMs);GL.UseProgram(program);SetObjectLights(program,environment,frame.TimeMs);
+  var environment=composition??RenderSettings.CompositionAt(frame.TimeMs);if(composition is null&&!environment.PreviewEnabled&&environment.WhiteWorldAmount>0)environment=environment with{WhiteWorldAmount=0};sceneComposition=environment;
+  var whiteWorldAmount=activeDisplayMode==ViewportDisplayMode.Lit?environment.WhiteWorldAmount:0;
+  PrepareObjects(environment,frame.TimeMs);PrepareDroppedWeapons(frame.TimeMs);GL.UseProgram(program);SetObjectLights(program,environment,frame.TimeMs);
+  GL.Uniform1(GL.GetUniformLocation(program,"uWhiteWorldAmount"),(float)whiteWorldAmount);
+  GL.Uniform1(GL.GetUniformLocation(program,"uWhiteWorldShadowDepthOffset"),(float)environment.WhiteWorldShadowDepthOffset);
   realmLightingForFrame=AbilityData.Available&&AbilityData.LoadBundled().CameraInRealm(frame.Camera,frame.TimeMs);
   var litDisplay=activeDisplayMode==ViewportDisplayMode.Lit;var sunOn=litDisplay&&sourceLight is not null&&Environment.GetEnvironmentVariable("MVM_SOURCE_SUN_OFF")!="1";
   SourceShadowsEnabled=sunOn&&shadowProgram!=0&&Environment.GetEnvironmentVariable("MVM_SOURCE_SHADOWS_OFF")!="1";LastShadowCastersDrawn=0;
@@ -1051,7 +1084,7 @@ SourceLighting.Light? sourceLight;
   var relight=(environment.CustomLighting||environment.CloudShadowsActive&&Environment.GetEnvironmentVariable("MVM_ATMOSPHERE_OFF")!="1")&&!realmLightingForFrame&&Environment.GetEnvironmentVariable("MVM_RELIGHT_OFF")!="1";
   SourceLightmapsEnabled=sunOn&&(!environment.CustomLighting||relight)&&lightmaps is not null&&Environment.GetEnvironmentVariable("MVM_SOURCE_LIGHTMAPS_OFF")!="1";SetRelight(SourceLightmapsEnabled&&relight,environment,frame);GL.UseProgram(program);GL.Uniform1(lightmapsLoc,SourceLightmapsEnabled?1:0);GL.Uniform1(GL.GetUniformLocation(program,"uLightmapDebug"),int.TryParse(Environment.GetEnvironmentVariable("MVM_LIGHTMAP_DEBUG"),out var lmDebug)?lmDebug:0);LastLightmappedModelsDrawn=0;
   SourceVolumeEnabled=sunOn&&!realmLightingForFrame&&!environment.CustomLighting&&volume is not null&&Environment.GetEnvironmentVariable("MVM_SOURCE_VOLUME_OFF")!="1";LastActorVolumeSh=null;if(volume is not null)GL.Uniform1(volumeLitLoc,0);
-  GL.Viewport(0,0,width,height);if(activeDisplayMode is ViewportDisplayMode.Wireframe or ViewportDisplayMode.Solid)GL.ClearColor(.07f,.08f,.1f,1);else if(hdrOutput)GL.ClearColor(BackgroundLinear[0],BackgroundLinear[1],BackgroundLinear[2],1);else GL.ClearColor(191f/255,203f/255,208f/255,1);if(layerMask is { } lm){if(lm.Data)GL.ClearColor(0,0,0,-1);else if(!lm.Shows(LayerWorld))GL.ClearColor(0,0,0,0);}GL.Clear(ClearBufferMask.ColorBufferBit|ClearBufferMask.DepthBufferBit);GL.Enable(EnableCap.DepthTest);GL.DepthFunc(DepthFunction.Lequal);GL.Enable(EnableCap.Blend);Blend(BlendingFactor.SrcAlpha,BlendingFactor.OneMinusSrcAlpha);GL.FrontFace(FrontFaceDirection.Ccw);if(layerMask is {Data:true})GL.Disable(EnableCap.Blend);
+  GL.Viewport(0,0,width,height);if(activeDisplayMode is ViewportDisplayMode.Wireframe or ViewportDisplayMode.Solid)GL.ClearColor(.07f,.08f,.1f,1);else if(hdrOutput)GL.ClearColor(WhiteWorldBackground(BackgroundLinear[0],whiteWorldAmount),WhiteWorldBackground(BackgroundLinear[1],whiteWorldAmount),WhiteWorldBackground(BackgroundLinear[2],whiteWorldAmount),1);else GL.ClearColor(WhiteWorldBackground(191f/255,whiteWorldAmount),WhiteWorldBackground(203f/255,whiteWorldAmount),WhiteWorldBackground(208f/255,whiteWorldAmount),1);if(layerMask is { } lm){if(lm.Data)GL.ClearColor(0,0,0,-1);else if(!lm.Shows(LayerWorld))GL.ClearColor(0,0,0,0);}GL.Clear(ClearBufferMask.ColorBufferBit|ClearBufferMask.DepthBufferBit);GL.Enable(EnableCap.DepthTest);GL.DepthFunc(DepthFunction.Lequal);GL.Enable(EnableCap.Blend);Blend(BlendingFactor.SrcAlpha,BlendingFactor.OneMinusSrcAlpha);GL.FrontFace(FrontFaceDirection.Ccw);if(layerMask is {Data:true})GL.Disable(EnableCap.Blend);
   GL.UseProgram(program);GL.Uniform1(DisplayModeLocation,(int)activeDisplayMode);SetDataPass();GL.Uniform1(GL.GetUniformLocation(program,"uTexture"),0);GL.Uniform1(flipVLoc,flipV?1:0);GL.Uniform1(actorEnabledLoc,0);
   var pose=frame.Camera;var basis=NativeStage.CameraBasis(pose);var right=System.Windows.Media.Media3D.Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();var tanH=(float)Math.Tan(pose.Fov*Math.PI/360);var tanV=tanH*height/width;
   GL.Uniform3(eyeLoc,(float)pose.X,(float)pose.Y,(float)pose.Z);GL.Uniform3(forwardLoc,(float)basis.Forward.X,(float)basis.Forward.Y,(float)basis.Forward.Z);GL.Uniform3(rightLoc,(float)right.X,(float)right.Y,(float)right.Z);GL.Uniform3(upLoc,(float)basis.Up.X,(float)basis.Up.Y,(float)basis.Up.Z);GL.Uniform1(tanHLoc,tanH);GL.Uniform1(tanVLoc,tanV);GL.Uniform1(nearLoc,1f);GL.Uniform1(farLoc,50000f);SourceSunEnabled=sunOn;
@@ -1085,6 +1118,7 @@ SourceLighting.Light? sourceLight;
     GL.Uniform1(pActorEnabledLoc,0);
    }
    DrawPlayerPrepass(frame,sourceAlphaForFrame);
+   if(LayerPresent(LayerWorld))DrawDroppedWeaponPrepass(frame,sourceAlphaForFrame);
    DrawAbilityPrepass(frame,sourceAlphaForFrame);
    if(frame.BoltPresent)foreach(var mesh in bolt)if(PrepassEligible(mesh,sourceAlphaForFrame))PrepassMesh(mesh,sourceAlphaForFrame);
    GL.ColorMask(true,true,true,true);GL.UseProgram(program);GL.BindVertexArray(0);
@@ -1112,7 +1146,7 @@ SourceLighting.Light? sourceLight;
    try{foreach(var mesh in actorPose)DrawMesh(mesh);}finally{GL.Uniform1(actorEnabledLoc,0);if(volume is not null)GL.Uniform1(volumeLitLoc,0);}
   }finally{EndLayer();}
   if(BeginLayer(LayerPlayers))try{DrawPlayers(frame,translucent);}finally{EndLayer();}
-  if(BeginLayer(LayerWorld))try{DrawSceneObjects(translucent);}finally{EndLayer();}
+  if(BeginLayer(LayerWorld))try{DrawSceneObjects(translucent);DrawDroppedWeapons(translucent);}finally{EndLayer();}
   if(BeginLayer(LayerEffects))try{DrawAbilities(frame,translucent);if(frame.BoltPresent)foreach(var mesh in bolt)DrawMesh(mesh);}finally{EndLayer();}
   prepassDepthOnly=false;GL.DepthMask(true);sDepth=-1;
   if(layerMask?.Data!=true&&(layerMask?.Shows(LayerWorld)??true)){if(atmosphere.Sky)DrawAtmosphereSky(frame,width,height);if(atmosphere.Wet&&atmosphere.Puddles>0)DrawAtmosphereReflections(frame,width,height);}
@@ -1219,6 +1253,7 @@ SourceLighting.Light? sourceLight;
   }
  }
  // The flat background (191,203,208) as linear Rec.709, shared by scene-linear raster clears and the path tracer.
+ static float WhiteWorldBackground(float original,double amount)=>amount<=0?original:original+(1-original)*(float)amount;
  internal static readonly float[] BackgroundLinear=[.. new[]{191f/255,203f/255,208f/255}.Select(c=>(float)(c<=.04045?c/12.92:Math.Pow((c+.055)/1.055,2.4)))];
  int hdrOutputLoc=-1;bool hdrOutput;
  // Scene-linear output for one export draw (RGBA16F target). Always restored to false by the caller.

@@ -25,6 +25,7 @@ sealed class CineRender
  [JsonRequired] public int Focus {get;set;}
  [JsonRequired] public string? OutputFolder {get;set;}
  public string? FrameRate {get;set;}
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public double? Speed {get;set;}
  public bool Video {get;set;}=true;
  // Optional delivery settings (written only when not the default, so older projects save byte-identically): clip format id when not
  // H.264/8-bit PNG, still format id when not 8-bit PNG, "full" video levels, RGBA with transparent sky, camera data beside renders.
@@ -82,6 +83,7 @@ sealed class CineProject
  public ReplayWorkArea? WorkArea {get;set;}
  public ViewportDisplayMode ViewportMode {get;set;}=ViewportDisplayMode.Lit;
  public ReplayAudioTrack? Audio {get;set;}
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public bool? NativeAudioEnabled {get;set;}
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public CineLoop? Loop {get;set;}
  [JsonRequired] public CineRender Render {get;set;}=new();
  [JsonRequired] public CineCrosshair Crosshair {get;set;}=new();
@@ -189,7 +191,8 @@ sealed class CineProjectStore(string projectsFolder,string recentFile)
   if(r is null||!In(r.Quality,RenderSettings.Qualities.Length)||!In(r.Size,RenderSettings.Sizes.Length)||!In(r.Rate,RenderSettings.Rates.Length)||!In(r.Look,RenderSettings.Looks.Length)||!In(r.Focus,RenderSettings.Focuses.Length))
    throw new InvalidDataException("Render settings are out of range.");
   if(r.OutputFolder is { } output&&(output.Length>1024||output.Any(char.IsControl)||!Path.IsPathFullyQualified(output)))throw new InvalidDataException("The render output folder must be a full local path.");
-  if(r.FrameRate is not null&&!VideoFrameRate.TryParse(r.FrameRate,out _))throw new InvalidDataException("The project frame rate must be 1–240 fps.");
+  if(r.FrameRate is not null&&!VideoFrameRate.TryParse(r.FrameRate,out _))throw new InvalidDataException("The project frame rate must be 1–1000 fps.");
+  if(r.Speed is { } speed&&!ReplaySpeed.Valid(speed))throw new InvalidDataException("The project render speed must be 0.01x to 4x.");
   if(ExportFormats.Parse(r.Format) is { } clip&&ExportFormats.Of(clip).Movie!=r.Video)throw new InvalidDataException("The project's clip format and movie setting disagree.");
   if(ExportFormats.Parse(r.StillFormat) is { } still&&!ExportFormats.Stills.Contains(still))throw new InvalidDataException("The project's still format must be an image format.");
   _=ExportFormats.ParseRange(r.VideoLevels);

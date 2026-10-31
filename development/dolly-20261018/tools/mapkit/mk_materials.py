@@ -642,21 +642,35 @@ def materials_verify(out, map_path, tag='materials'):
     # Alpha roles the scene itself carries (a mapkit scene encodes MASK/BLEND; the alpha layer only covers glTF OPAQUE entries).
     scene = Scene(ev['scene']['file'])
     if check('scene: the GLB is the evidence scene', scene.sha256 == scene_sha):
+        from mk_assemble import BLEND_NUM, Materials
+        native_materials = Materials(Sources(out, f'map-{map_identity(map_path)[0].lower()}-').index)
+        blend_numbers = {name: number for number, name in BLEND_NUM.items()}
         roles, bad_mask, bad_blend, opaque_alpha = {}, [], [], []
         for m in scene.materials:
             r = ev['materials'].get(m['name']) or {}
             if not r.get('mi'):
                 continue
-            key = f'{m["alpha_mode"]} / MI BlendMode {r.get("blend")}'
+            # CUE's parameter summary can report Opaque for an MI whose cooked parent is Masked.
+            # The assembler resolves the cooked override/parent chain; validate that same native state here.
+            package = m.get('package')
+            logical = package[:-7] if package and package.endswith('.uasset') else None
+            if not logical:
+                exported = r['mi'].replace('\\', '/')
+                logical = exported.rsplit('/export/', 1)[-1][:-5] if '/export/' in exported else None
+            native = native_materials.chain_state(logical) if logical else {}
+            blend = blend_numbers.get(native.get('blend'), r.get('blend'))
+            key = f'{m["alpha_mode"]} / effective BlendMode {blend}'
             roles[key] = roles.get(key, 0) + 1
             if m['alpha_mode'] == 'MASK':
-                clip = overrides(read_json(TASK5 / r['mi']).get('Parameters') or {}).get('OpacityMaskClipValue')
+                clip = native.get('clip')
+                if clip is None:
+                    clip = overrides(read_json(TASK5 / r['mi']).get('Parameters') or {}).get('OpacityMaskClipValue')
                 cut = m['cutoff'] if m['cutoff'] is not None else 0.5
-                if r.get('blend') != 1 or clip is None or abs(cut - clip) > 1e-6:
-                    bad_mask.append(dict(material=m['name'], cutoff=cut, clip=clip, blend=r.get('blend')))
-            elif m['alpha_mode'] == 'BLEND' and r.get('blend') not in (1, 2):
-                bad_blend.append(dict(material=m['name'], blend=r.get('blend')))
-            elif m['alpha_mode'] == 'OPAQUE' and r.get('blend') in (1, 2):
+                if blend != 1 or clip is None or abs(cut - clip) > 1e-6:
+                    bad_mask.append(dict(material=m['name'], cutoff=cut, clip=clip, blend=blend))
+            elif m['alpha_mode'] == 'BLEND' and blend not in (1, 2):
+                bad_blend.append(dict(material=m['name'], blend=blend))
+            elif m['alpha_mode'] == 'OPAQUE' and blend in (1, 2):
                 opaque_alpha.append(m['name'])
         check('scene: every glTF MASK has MI BlendMode 1 and alphaCutoff = OpacityMaskClipValue', not bad_mask, dict(roles=roles, refused=bad_mask[:5]))
         check('scene: every glTF BLEND has MI BlendMode 1 or 2', not bad_blend, bad_blend[:5])

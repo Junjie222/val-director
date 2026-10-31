@@ -4,7 +4,7 @@ namespace ValorantMvm;
 static class DeepLook
 {
  static readonly float[] Linear16=Enumerable.Range(0,65536).Select(i=>(float)DeepOverlays.ToLinear(i/65535d)).ToArray();
- static ushort Quantize(float v)=>(ushort)Math.Clamp((int)Math.Round(Math.Clamp(v,0f,1f)*65535f),0,65535);
+ static ushort Quantize(float v)=>(ushort)Math.Clamp((int)Math.Round(Math.Clamp(RequireFiniteDisplayColour(v),0f,1f)*65535f),0,65535);
  internal static ushort[] Compose(ushort[] pixels,int width,int height,CompositionSettings s,LookFrame frame)
  {
   var output=(ushort[])pixels.Clone();

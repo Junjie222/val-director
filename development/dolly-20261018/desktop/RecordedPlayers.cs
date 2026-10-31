@@ -14,7 +14,13 @@ sealed class RecordedPlayers
  internal sealed record Part(float[] Vertices,int[] Indices,Material Material,bool DoubleSided,bool Blend,bool OpaqueAlpha);
  internal sealed record Instance(int Guid,int Player,Point3D Root,double Yaw,IReadOnlyList<Part> Parts,int BodyParts,int GunParts,string Equipment,string Pose,float Opacity=1,bool IsDead=false,long DeathAgeMs=0,string? CosmeticKey=null,string CosmeticStatus="",string? Effect=null);
  sealed record Clip(string Name,int Offset,int Frames,float Length,float Rate,string Keyed,bool Additive,string AdditiveType,int Reference,int ReferenceFrame,string Unsafe);
- internal sealed record AnimationState(int Player,long TimeMs,PlayerSample Sample,string Weapon,BodyMotion.State Motion,bool IsDead,long DeathTimeMs,long DeathAgeMs,string DeathClip,float Opacity);
+  internal sealed record AnimationState(int Player,long TimeMs,PlayerSample Sample,string Weapon,BodyMotion.State Motion,bool IsDead,long DeathTimeMs,long DeathAgeMs,string DeathClip,float Opacity)
+  {
+   internal string DeathEvidence {get;init;}="";internal string? DeathMontagePath {get;init;}internal NativeDeathMontage.Phase? NativeDeathPhase {get;init;}
+   internal bool HideEquippable=>NativeDeathPhase?.HideEquippable==true;
+   internal double DeathSequenceSeconds=>NativeDeathPhase?.SequenceSeconds??DeathAgeMs/1000d;
+   internal double DeathBlendWeight=>NativeDeathPhase?.BlendWeight??BodyMotion.Smooth(0,110,DeathAgeMs);
+  }
  readonly record struct Trs(NQuaternion Rotation,NVector3 Translation,NVector3 Scale)
  {internal Matrix4x4 Matrix=>Matrix4x4.CreateScale(Scale)*Matrix4x4.CreateFromQuaternion(Rotation)*Matrix4x4.CreateTranslation(Translation);}
  sealed record Primitive(NVector3[] Positions,NVector3[] Normals,NVector3[] Uv,int[] Joints,float[] Weights,int[] Indices,Appearance Appearance);
@@ -26,6 +32,8 @@ sealed class RecordedPlayers
   internal readonly Dictionary<string,(Part[] Parts,Matrix4x4 Socket)> Cache=new();internal readonly Queue<string> Order=new();
  }
  readonly MatchData match;readonly Dictionary<string,Rig> rigs=new(StringComparer.Ordinal);readonly Dictionary<string,Part[]> weapons=new(StringComparer.Ordinal);readonly Dictionary<string,NVector3> weaponMuzzles=new(StringComparer.Ordinal);
+  readonly NativeDeathData nativeDeaths;readonly Dictionary<string,NativeDeathMontage> deathMontages;
+  readonly Dictionary<string,string> weaponClasses=new(StringComparer.Ordinal);readonly DroppedWeaponData? droppedWeapons;
  readonly RecordedWeaponState? weaponStates;readonly CosmeticData? cosmetics;readonly Dictionary<string,Part[]> cosmeticWeapons=new(StringComparer.Ordinal);readonly Queue<string> cosmeticOrder=new();
  readonly Dictionary<string,Clip> clips=new(StringComparer.Ordinal);readonly Dictionary<string,bool[]> defaultScaleFaults=new(StringComparer.Ordinal);readonly Dictionary<(string Family,bool Crouched,bool Positive),Clip> aimClips=[];readonly Clip[] clipIndex;readonly string[] coreNames;readonly int[] coreParents;readonly bool[] upperBones;readonly Trs[] coreBind;readonly float[] clipData;readonly BodyMotion motion;readonly MatchKill[][] deaths;readonly ShotEvents shots;
  static readonly ReplayCache<RecordedPlayers> bundled=new();
@@ -41,7 +49,7 @@ sealed class RecordedPlayers
  internal int LastCosmeticWeaponsDrawn {get;private set;}
  internal int LastDefaultWeaponFallbacks {get;private set;}
  internal IReadOnlyList<string> LastCosmeticKeys {get;private set;}=[];
- internal string Evidence=>"Recorded player roots, life, equipment, raw movement modes, native weapon-state edges, view pitch, shot times and available carried cosmetic tuples; inferred Core graph/phase, UE base-mode candidate interpretation (VALORANT packing unvalidated), distance phase, additive blending and death variant; missing native cosmetics explicitly fall back";
+  internal string Evidence=>"Recorded player roots, life, equipment, raw movement modes, native weapon-state edges, view pitch, shot times, carried cosmetics and available fatal-RPC native death montage identities/segment/notify/serialized blend metadata; inferred Core graph/phase, UE base-mode candidate interpretation (VALORANT packing unvalidated), distance phase/additives and any absent native blend curve; missing native death/assets explicitly fall back; corpse tail holds without native physics";
  static string Pin(string root,JsonElement item)
  {
   var relative=item.GetProperty("file").GetString()!;var path=Path.GetFullPath(Path.Combine(root,relative));
@@ -50,9 +58,9 @@ sealed class RecordedPlayers
  }
  internal RecordedPlayers(string root,MatchData source)
  {
-  match=source;motion=new(source);deaths=source.Players.Select(p=>source.Kills.Where(k=>k.Victim==p.Index).ToArray()).ToArray();shots=ShotEvents.LoadBundled();weaponStates=RecordedWeaponState.Available?RecordedWeaponState.LoadBundled():null;cosmetics=CosmeticData.Available?CosmeticData.LoadBundled():null;using var manifest=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(root,"players-manifest.json")));var m=manifest.RootElement;
+   match=source;motion=new(source);deaths=source.Players.Select(p=>source.Kills.Where(k=>k.Victim==p.Index).ToArray()).ToArray();shots=ShotEvents.LoadBundled();nativeDeaths=NativeDeathData.Load(ReplayPacks.Active,source);droppedWeapons=DroppedWeaponData.Available?DroppedWeaponData.LoadBundled():null;weaponStates=RecordedWeaponState.Available?RecordedWeaponState.LoadBundled():null;cosmetics=CosmeticData.Available?CosmeticData.LoadBundled():null;using var manifest=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(root,"players-manifest.json")));var m=manifest.RootElement;
   if(m.GetProperty("schema").GetString()!="mvm-player-assets-1")throw new InvalidDataException("Player asset schema is unsupported.");
-  using var library=JsonDocument.Parse(File.ReadAllBytes(Pin(root,m.GetProperty("clips_json"))));var lib=library.RootElement;
+   using var library=JsonDocument.Parse(File.ReadAllBytes(Pin(root,m.GetProperty("clips_json"))));var lib=library.RootElement;deathMontages=NativeDeathMontage.ReadLibrary(lib);
   var bones=lib.GetProperty("skeleton").GetProperty("bones").EnumerateArray().ToArray();coreNames=bones.Select(x=>x.GetProperty("name").GetString()!).ToArray();
   coreBind=bones.Select(UeTrs).ToArray();coreParents=bones.Select(x=>x.GetProperty("parent").GetInt32()).ToArray();upperBones=coreNames.Select((_,i)=>{for(var b=i;b>=0;b=coreParents[b])if(coreNames[b] is "Spine1" or "MasterWeaponAim")return true;return false;}).ToArray();
   var binary=File.ReadAllBytes(Pin(root,m.GetProperty("clips_bin")));
@@ -92,6 +100,7 @@ sealed class RecordedPlayers
   using var weaponIndex=JsonDocument.Parse(ActorFixtureCatalog.ReadVerified(weaponManifest,GeneralPovWeapon.ManifestSha256,1<<20));
   foreach(var weaponEntry in weaponIndex.RootElement.GetProperty("weapons").EnumerateArray())
   {
+    if(weaponEntry.TryGetProperty("class_path",out var weaponClass)&&weaponClass.GetString() is {Length:>0} classPath&&!weaponClasses.TryAdd(WeaponClassPackage(classPath),Path.GetFileNameWithoutExtension(weaponEntry.GetProperty("file").GetString()!)))throw new InvalidDataException("Native third-person weapon class is ambiguous.");
    var file=Pin(weaponRoot,weaponEntry);var weapon=GltfScene.Load(file,100,Path.GetFileNameWithoutExtension(file),textureShare);var parts=new List<Part>();
    foreach(var model in weapon.Model.Children.OfType<GeometryModel3D>())
    {if(model.Geometry is not MeshGeometry3D geometry||model.Material is null)continue;var v=new float[geometry.Positions.Count*12];for(var i=0;i<geometry.Positions.Count;i++){var p=geometry.Positions[i];var n=geometry.Normals[i];var uv=geometry.TextureCoordinates.Count>i?geometry.TextureCoordinates[i]:default;var k=i*12;v[k]=(float)p.X;v[k+1]=(float)p.Y;v[k+2]=(float)p.Z;v[k+3]=(float)n.X;v[k+4]=(float)n.Y;v[k+5]=(float)n.Z;v[k+6]=(float)uv.X;v[k+7]=(float)uv.Y;v[k+11]=-1;}parts.Add(new(v,geometry.TriangleIndices.ToArray(),model.Material,model.BackMaterial is not null,weapon.GpuBlendMaterials.Contains(model.Material),weapon.GpuOpaqueAlphaMaterials.Contains(model.Material)));}
@@ -126,7 +135,7 @@ sealed class RecordedPlayers
   for(var i=0;i<nodes.Length;i++)if(nodes[i].TryGetProperty("children",out var children))foreach(var c in children.EnumerateArray())parents[c.GetInt32()]=i;
   var joints=doc.GetProperty("skins")[0].GetProperty("joints").EnumerateArray().Select(x=>x.GetInt32()).ToArray();var bind=nodes.Select(NodeTrs).ToArray();var ib=raw.Access(doc.GetProperty("skins")[0].GetProperty("inverseBindMatrices").GetInt32()).Select(x=>new Matrix4x4(x[0],x[1],x[2],x[3],x[4],x[5],x[6],x[7],x[8],x[9],x[10],x[11],x[12],x[13],x[14],x[15])).ToArray();
   using var sk=JsonDocument.Parse(File.ReadAllBytes(skeletonFile));var sn=sk.RootElement.GetProperty("Bones").EnumerateArray().Select(x=>x.GetProperty("Name").GetString()!).ToArray();var sm=sk.RootElement.GetProperty("BoneTranslationRetargeting").EnumerateArray().Select(x=>x.GetString()!).ToArray();var modes=names.Select(n=>{var i=Array.IndexOf(sn,n);return i>=0?sm[i]:"Animation";}).ToArray();
-  var appearance=GltfScene.Load(appearanceFile,100,code,share);var models=appearance.Model.Children.OfType<GeometryModel3D>().ToArray();var bakedPrims=baked.Root.GetProperty("meshes")[0].GetProperty("primitives").EnumerateArray().ToArray();if(models.Length!=bakedPrims.Length)throw new InvalidDataException("Body appearance primitive mapping changed: "+code);
+  var appearance=GltfScene.Load(appearanceFile,100,code,share);CharacterMaterials.Register(appearance,appearanceFile);var models=appearance.Model.Children.OfType<GeometryModel3D>().ToArray();var bakedPrims=baked.Root.GetProperty("meshes")[0].GetProperty("primitives").EnumerateArray().ToArray();if(models.Length!=bakedPrims.Length)throw new InvalidDataException("Body appearance primitive mapping changed: "+code);
   var map=new Dictionary<string,Appearance>(StringComparer.Ordinal);for(var i=0;i<models.Length;i++){var mat=models[i].Material!;var name=baked.Root.GetProperty("materials")[bakedPrims[i].GetProperty("material").GetInt32()].GetProperty("name").GetString()!;map[name]=new(mat,models[i].BackMaterial is not null,appearance.GpuBlendMaterials.Contains(mat),appearance.GpuOpaqueAlphaMaterials.Contains(mat));}
   NVector3[] Vec(float[][] values)=>values.Select(v=>new NVector3(v[0],v[1],v.Length>2?v[2]:0)).ToArray();var primitives=new List<Primitive>();
   foreach(var p in doc.GetProperty("meshes")[0].GetProperty("primitives").EnumerateArray())
@@ -241,16 +250,19 @@ sealed class RecordedPlayers
   // A corpse is anchored to the last supported alive sample; continued dead rows are not motion.
   var death=deaths[player].LastOrDefault(k=>k.TimeMs<=time);if(death is null)return null;var age=time-death.TimeMs;if(age>=DeathLifetimeMs||match.RoundAt(time)?.Number!=match.RoundAt(death.TimeMs)?.Number||match.AliveIntervals(player).Any(a=>a.Start>death.TimeMs&&a.Start<=time))return null;
   var at=death.TimeMs-1;if(match.Sample(player,at) is not {Alive:true} sample)return null;
-  var name=DeathClip(death,sample);var poseAge=age;var motionSample=sample;
+   var selection=DeathClip(death,sample);var nativePhase=selection.Montage?.At((time-selection.StartMs)/1000d);var name=nativePhase?.Sequence??selection.Clip;var evidence=selection.Evidence;var poseAge=age;var motionSample=sample;
   // A recorded corpse relocation (AgentKitStates.CorpseReturn) moves the corpse root and replaces its death clip and phase.
-  if(AgentKitStates.CorpseReturn(player,time,death.TimeMs) is { } moved&&clips.ContainsKey(moved.Clip)){sample=sample with{NativeRootCm=moved.NativeRootCm,ViewYawDeg=moved.YawDeg};name=moved.Clip;poseAge=moved.PoseAgeMs;}
-  return new(player,at,sample,GeneralPovWeapon.EquipmentCode(match.EquipmentAt(player,at))??"",motion.At(player,at,motionSample),true,death.TimeMs,poseAge,name,(float)Math.Clamp((DeathLifetimeMs-age)/(double)DeathFadeMs,0,1));
+   if(AgentKitStates.CorpseReturn(player,time,death.TimeMs) is { } moved&&clips.ContainsKey(moved.Clip)){sample=sample with{NativeRootCm=moved.NativeRootCm,ViewYawDeg=moved.YawDeg};name=moved.Clip;poseAge=moved.PoseAgeMs;nativePhase=null;evidence="recorded corpse-return relocation and native final pose; native physics unavailable";}
+   return new(player,at,sample,GeneralPovWeapon.EquipmentCode(match.EquipmentAt(player,at))??"",motion.At(player,at,motionSample),true,death.TimeMs,poseAge,name,(float)Math.Clamp((DeathLifetimeMs-age)/(double)DeathFadeMs,0,1)){NativeDeathPhase=nativePhase,DeathEvidence=evidence,DeathMontagePath=selection.Montage?.ObjectPath??nativeDeaths.AtDeath(player,death.TimeMs)?.MontageObjectPath};
  }
- string DeathClip(MatchKill death,PlayerSample victim)
+  (string Clip,NativeDeathMontage? Montage,string Evidence,long StartMs) DeathClip(MatchKill death,PlayerSample victim)
  {
+   var native=nativeDeaths.AtDeath(death.Victim,death.TimeMs);
+   if(native is {MontageGuid:>0,MontageObjectPath:{ } path}&&deathMontages.TryGetValue(path,out var montage)&&montage.Segments.All(s=>clips.ContainsKey(s.Sequence)))return(montage.Segments[0].Sequence,montage,"recorded native montage / "+montage.BlendEvidence+"; "+montage.At(0).TailPolicy,native.FatalRpcTimeMs);
+   if(native is null&&NativeVfxScene.RecordedDeathAnimation(death.Victim,death.TimeMs) is { } recorded&&clips.ContainsKey(recorded))return(recorded,null,"recorded native VFX montage name / inferred 110 ms blend; held tail without native physics",death.TimeMs);
   var side="Front";if(match.Sample(death.Killer,death.TimeMs-1) is {Alive:true} killer)
   {var v=killer.NativeRootCm-victim.NativeRootCm;var radians=victim.ViewYawDeg*Math.PI/180;var forward=v.X*Math.Cos(radians)-v.Y*Math.Sin(radians);var right=-v.X*Math.Sin(radians)-v.Y*Math.Cos(radians);side=Math.Abs(forward)>=Math.Abs(right)?forward>=0?"Front":"Back":right>=0?"Right":"Left";}
-  var name=$"TP_Core_Death_{(death.Headshot?"Head":"Body")}_{side}_SM";return clips.ContainsKey(name)?name:"TP_Core_Death_BodyN_Small";
+   var name=$"TP_Core_Death_{(death.Headshot?"Head":"Body")}_{side}_SM";return(clips.ContainsKey(name)?name:"TP_Core_Death_BodyN_Small",null,native is null?"inferred fallback: no recorded native death montage":"inferred fallback: recorded montage unavailable "+(native.MontageObjectPath??"GUID "+native.MontageGuid),death.TimeMs);
  }
  Trs[] AlivePose(AnimationState state,bool fireEnabled=true)
  {
@@ -278,8 +290,8 @@ sealed class RecordedPlayers
  }
  Trs[] CorePose(AnimationState state,bool fireEnabled=true)
  {
-  var pose=AlivePose(state,!state.IsDead&&fireEnabled);if(state.IsDead)
-  {var death=clips[state.DeathClip];var target=ClipPose(death,state.DeathAgeMs/1000f,false);var weight=(float)BodyMotion.Smooth(0,110,state.DeathAgeMs);for(var i=0;i<pose.Length;i++)if(Valid(death,i))pose[i]=Mix(pose[i],target[i],weight);}
+   var pose=AlivePose(state,!state.IsDead&&fireEnabled);if(state.IsDead&&state.NativeDeathPhase?.SegmentStarted!=false)
+   {var death=clips[state.DeathClip];var target=ClipPose(death,(float)state.DeathSequenceSeconds,false);var weight=(float)state.DeathBlendWeight;for(var i=0;i<pose.Length;i++)if(Valid(death,i))pose[i]=Mix(pose[i],target[i],weight);}
   pose[0]=pose[0] with{Translation=coreBind[0].Translation};pose[1]=pose[1] with{Translation=coreBind[1].Translation};return pose;
  }
  internal float[] CorePoseForChecks(int player,long time,bool fireEnabled=true,double? pitch=null)
@@ -301,14 +313,25 @@ sealed class RecordedPlayers
   var player=match.IndexOfGuid(guid);if(player<0||AnimationAt(player,time) is not {IsDead:false} state||!weaponMuzzles.TryGetValue(state.Weapon,out var tip))return null;
   if(cosmetics?.At(player,time)?.AssetTuple is { } tuple&&PovRigAnimation.Available&&PovRigAnimation.LoadBundled().ThirdPersonCosmetic(tuple.Key) is { } nativeModel&&GeneralPovWeapon.MuzzleFor(nativeModel,state.Weapon is "Luger" or "Carbine" or "MP5") is { } sourceTip)
    tip=new NVector3((float)sourceTip.X,(float)sourceTip.Z,(float)-sourceTip.Y)*.01f;
-  var (_,socket)=Pose(rigs[match.Players[player].AgentCodename],state);var local=Native(NVector3.Transform(tip,socket),100);var radians=-state.Sample.ViewYawDeg*Math.PI/180;var c=Math.Cos(radians);var s=Math.Sin(radians);var root=state.Sample.NativeRootCm;
+  var rig=rigs[match.Players[player].AgentCodename];var socket=WeaponSocket(rig,state.Weapon,GlobalsAt(rig,state));var local=Native(NVector3.Transform(tip,socket),100);var radians=-state.Sample.ViewYawDeg*Math.PI/180;var c=Math.Cos(radians);var s=Math.Sin(radians);var root=state.Sample.NativeRootCm;
   return new(root.X+c*local.X-s*local.Y,root.Y+s*local.X+c*local.Y,PresentationRoot(state).Z+local.Z);
  }
- string PoseKey(AnimationState state){var poseAge=state.IsDead?Math.Min(state.DeathAgeMs,(long)Math.Ceiling(clips[state.DeathClip].Length*1000)):0;return $"{state.Player}:{state.TimeMs}:{state.DeathTimeMs}:{poseAge}:{state.DeathClip}";}
+  string PoseKey(AnimationState state){var poseAge=state.IsDead?Math.Min(state.DeathAgeMs,(long)Math.Ceiling(clips[state.DeathClip].Length*1000)):0;return $"{state.Player}:{state.TimeMs}:{state.DeathTimeMs}:{poseAge}:{state.DeathClip}:{state.NativeDeathPhase?.SequenceSeconds:R}:{state.DeathBlendWeight:R}";}
+ // Native death clips split their fall between Skeleton travel and counter-motion in the
+ // pelvis. Stripping only Skeleton makes a front fall travel backwards and plants the
+ // limbs in mid-air. Keep the recorded death anchor, then add the clip's relative travel.
+ // This is authored presentation motion, not recorded ragdoll physics or map collision.
+ // Forced corpse-return clips already have an authoritative relocation and stay in place.
+ NVector3 DeathRootMotion(AnimationState state)
+ {
+   if(!state.IsDead||state.NativeDeathPhase?.SegmentStarted==false||!(state.NativeDeathPhase?.ApplyRootMotion??(state.DeathClip.StartsWith("TP_Core_Death_",StringComparison.Ordinal)&&(state.DeathClip.EndsWith("_SM",StringComparison.Ordinal)||state.DeathClip.EndsWith("_LG",StringComparison.Ordinal)))))return NVector3.Zero;
+  var clip=clips[state.DeathClip];if(!Valid(clip,0))return NVector3.Zero;
+   return(Sample(clip,0,(float)state.DeathSequenceSeconds,false).Translation-Sample(clip,0,(float)(state.NativeDeathPhase?.SequenceStartSeconds??0),false).Translation)*(float)state.DeathBlendWeight;
+ }
  // Bone global transforms (glTF metres, Y up) of the posed body rig, as skinned by Pose().
  Matrix4x4[] Globals(Rig rig,AnimationState state)
  {
-  var corePose=CorePose(state);var local=new Matrix4x4[rig.Names.Length];var global=new Matrix4x4[local.Length];var visited=new bool[local.Length];
+  var corePose=CorePose(state);var deathTravel=DeathRootMotion(state);var local=new Matrix4x4[rig.Names.Length];var global=new Matrix4x4[local.Length];var visited=new bool[local.Length];
   for(var i=0;i<local.Length;i++)
   {
    var core=rig.Core[i];var bind=rig.Bind[i];if(core<0||rig.Face[i]){local[i]=bind.Matrix;continue;}
@@ -316,19 +339,30 @@ sealed class RecordedPlayers
    if(rig.Modes[i]=="Skeleton")t=t with{Translation=bind.Translation};
    // Preserve each agent's neutral face. Jett's recovered AnimationRelative presentation also preserves her authored proportions.
    if(rig.Code=="Wushu"){var reference=coreBind[core];var r=Matrix4x4.CreateFromQuaternion(bind.Rotation)*Matrix4x4.Transpose(Matrix4x4.CreateFromQuaternion(reference.Rotation))*Matrix4x4.CreateFromQuaternion(t.Rotation);t=new(NQuaternion.Normalize(NQuaternion.CreateFromRotationMatrix(r)),t.Translation+bind.Translation-reference.Translation,t.Scale*bind.Scale/reference.Scale);}
-   if(rig.Names[i] is "Skeleton" or "Root")t=t with{Translation=bind.Translation};local[i]=t.Matrix;
+   if(rig.Names[i] is "Skeleton" or "Root")t=t with{Translation=bind.Translation+(rig.Names[i]=="Skeleton"?deathTravel:NVector3.Zero)};local[i]=t.Matrix;
   }
   Matrix4x4 World(int i){if(visited[i])return global[i];visited[i]=true;return global[i]=rig.Parents[i]<0?local[i]:local[i]*World(rig.Parents[i]);}
-  for(var i=0;i<local.Length;i++)World(i);return global;
+  for(var i=0;i<local.Length;i++)World(i);
+  // Native TP_Core_AnimGraph_v2 enables hand-target IK for Luger. Montage Alpha is
+  // not recorded, so keep reload/equip and non-held/death poses on their source clips.
+  var handState=weaponStates?.At(state.Player,state.TimeMs);var handAction=handState?.Reload is not null||handState?.MainState is {Name:"ReadyingState" or "EquipState"};
+  if(RecordedHandIk.Eligible(state.Weapon,state.IsDead,state.HideEquippable,handAction))RecordedHandIk.Apply(rig.Names,rig.Parents,global);
+  return global;
  }
  readonly Dictionary<string,Matrix4x4[]> boneGlobals=new(StringComparer.Ordinal);readonly Queue<string> boneGlobalOrder=new();
+ // Attachments and body skinning share the same exact-time skeleton. Asking for a muzzle
+ // or an ability bone must not skin every body vertex just to read one socket.
+ Matrix4x4[] GlobalsAt(Rig rig,AnimationState state)
+ {
+  lock(boneGlobals){var key=rig.Code+":"+PoseKey(state);if(boneGlobals.TryGetValue(key,out var found))return found;var global=Globals(rig,state);boneGlobals[key]=global;boneGlobalOrder.Enqueue(key);while(boneGlobalOrder.Count>64)boneGlobals.Remove(boneGlobalOrder.Dequeue());return global;}
+ }
  // A body bone's world frame in native space (cm), exactly as the visible body is drawn: the posed rig bone through Native(), turned
  // by the recorded view yaw and placed at the presentation root (as MuzzleAt). X/Y/Z are the bone's glTF axes in native space (glTF
  // bone-local = UE bone-local (X, Z, Y) / 100). Null when the player has no drawn body then (corpses included while drawn).
  internal (Point3D Origin,Vector3D X,Vector3D Y,Vector3D Z)? BoneFrameAt(int player,long time,string bone)
  {
   if(player<0||player>=match.Players.Count||AnimationAt(player,time) is not { } state||!rigs.TryGetValue(match.Players[player].AgentCodename,out var rig))return null;var index=Array.IndexOf(rig.Names,bone);if(index<0)return null;
-  Matrix4x4[] global;lock(boneGlobals){var key=rig.Code+":"+PoseKey(state);if(!boneGlobals.TryGetValue(key,out global!)){global=Globals(rig,state);boneGlobals[key]=global;boneGlobalOrder.Enqueue(key);while(boneGlobalOrder.Count>64)boneGlobals.Remove(boneGlobalOrder.Dequeue());}}
+  var global=GlobalsAt(rig,state);
   var g=global[index];var radians=-state.Sample.ViewYawDeg*Math.PI/180;var c=Math.Cos(radians);var s=Math.Sin(radians);var root=state.Sample.NativeRootCm;var z=PresentationRoot(state).Z;
   Vector3D Turn(NVector3 v)=>new(c*v.X-s*v.Y,s*v.X+c*v.Y,v.Z);var o=Native(NVector3.Transform(NVector3.Zero,g),100);
   return(new(root.X+c*o.X-s*o.Y,root.Y+s*o.X+c*o.Y,z+o.Z),Turn(Native(NVector3.TransformNormal(NVector3.UnitX,g),1)),Turn(Native(NVector3.TransformNormal(NVector3.UnitY,g),1)),Turn(Native(NVector3.TransformNormal(NVector3.UnitZ,g),1)));
@@ -345,16 +379,20 @@ sealed class RecordedPlayers
  (Part[] Parts,Matrix4x4 Socket) Pose(Rig rig,AnimationState state)
  {
   var weapon=state.Weapon;var key=PoseKey(state);if(rig.Cache.TryGetValue(key,out var cached))return cached;
-  var global=Globals(rig,state);var skin=new Matrix4x4[rig.Joints.Length];for(var i=0;i<skin.Length;i++)skin[i]=rig.InverseBind[i]*global[rig.Joints[i]];
+  var global=GlobalsAt(rig,state);var skin=new Matrix4x4[rig.Joints.Length];for(var i=0;i<skin.Length;i++)skin[i]=rig.InverseBind[i]*global[rig.Joints[i]];
   var parts=new List<Part>();foreach(var p in rig.Primitives)
   {
    var v=new float[p.Positions.Length*12];for(var i=0;i<p.Positions.Length;i++){var point=NVector3.Zero;var normal=NVector3.Zero;for(var j=0;j<4;j++){var at=i*4+j;var w=p.Weights[at];if(w<=0)continue;var matrix=skin[p.Joints[at]];point+=NVector3.Transform(p.Positions[i],matrix)*w;normal+=NVector3.TransformNormal(p.Normals[i],matrix)*w;}normal=normal.LengthSquared()>1e-12f?NVector3.Normalize(normal):NVector3.UnitY;Write(v,i,Native(point,100),Native(normal,1),p.Uv[i]);}
    parts.Add(new(v,p.Indices,p.Appearance.Material,p.Appearance.DoubleSided,p.Appearance.Blend,p.Appearance.OpaqueAlpha));
   }
+  var socket=WeaponSocket(rig,weapon,global);
+  cached=(parts.ToArray(),socket);rig.Cache.Add(key,cached);rig.Order.Enqueue(key);while(rig.Order.Count>PoseCacheLimitPerAgent)rig.Cache.Remove(rig.Order.Dequeue());return cached;
+ }
+ static Matrix4x4 WeaponSocket(Rig rig,string weapon,Matrix4x4[] global)
+ {
   var socketIndex=Array.IndexOf(rig.Names,weapon=="Melee"?"R_WeaponPoint":"R_WeaponMaster");if(socketIndex<0)socketIndex=Array.IndexOf(rig.Names,"R_WeaponPoint");
   // Recovered Core_Skeleton WeaponPoint socket: R_WeaponMaster, UE Pitch 90 / Roll -90, zero translation.
-  var socket=(weapon=="Melee"?Matrix4x4.Identity:Matrix4x4.CreateFromQuaternion(new NQuaternion(.5f,.5f,-.5f,-.5f)))*(socketIndex>=0?global[socketIndex]:Matrix4x4.Identity);
-  cached=(parts.ToArray(),socket);rig.Cache.Add(key,cached);rig.Order.Enqueue(key);while(rig.Order.Count>PoseCacheLimitPerAgent)rig.Cache.Remove(rig.Order.Dequeue());return cached;
+  return(weapon=="Melee"?Matrix4x4.Identity:Matrix4x4.CreateFromQuaternion(new NQuaternion(.5f,.5f,-.5f,-.5f)))*(socketIndex>=0?global[socketIndex]:Matrix4x4.Identity);
  }
  static Part[] NativeWeaponParts(Model3D root)
  {
@@ -373,7 +411,16 @@ sealed class RecordedPlayers
  }
  (Part[]? Parts,string? Key,string Status) WeaponFor(AnimationState state)
  {
-  if(!weapons.TryGetValue(state.Weapon,out var fallback))return(null,null,"no supported recorded weapon class");var binding=cosmetics?.At(state.Player,state.TimeMs);var key=binding?.AssetTuple?.Key;
+   var binding=cosmetics?.At(state.Player,state.TimeMs);return WeaponParts(state.Weapon,binding?.AssetTuple?.Key,binding is null?"default fallback: no recorded cosmetic binding":"default fallback: recorded appearance tuple unresolved");
+  }
+  static string WeaponClassPackage(string classPath){var dot=classPath.IndexOf('.',StringComparison.Ordinal);var package=dot>=0?classPath[..dot]:classPath;return package.EndsWith("_C",StringComparison.Ordinal)?package[..^2]:package;}
+  internal (Part[]? Parts,string? Key,string Status) WeaponPartsFor(string equipmentClassPath,string? cosmeticKey)
+  {
+   if(!weaponClasses.TryGetValue(WeaponClassPackage(equipmentClassPath),out var code))return(null,cosmeticKey,"no verified native third-person weapon class");return WeaponParts(code,cosmeticKey,"default fallback: no recorded cosmetic tuple");
+  }
+  (Part[]? Parts,string? Key,string Status) WeaponParts(string code,string? key,string missingBinding)
+  {
+   if(!weapons.TryGetValue(code,out var fallback))return(null,null,"no supported recorded weapon class");
   if(key is not null)
   {
    if(cosmeticWeapons.TryGetValue(key,out var cached))return(cached,key,"native carried cosmetic");
@@ -383,8 +430,15 @@ sealed class RecordedPlayers
    }
    return(fallback,key,"default fallback: exact carried tuple has no native third-person entry");
   }
-  return(fallback,null,binding is null?"default fallback: no recorded cosmetic binding":"default fallback: recorded appearance tuple unresolved");
+   return(fallback,null,missingBinding);
  }
+  bool HiddenAfterRecordedDrop(AnimationState state,long time)
+  {
+   if(!state.IsDead||droppedWeapons is null)return false;
+   var heldAt=state.DeathTimeMs-1;var cosmeticGuid=cosmetics?.EquipmentGuidAt(state.Player,heldAt);var guid=cosmeticGuid is >0?cosmeticGuid:weaponStates?.At(state.Player,heldAt)?.WeaponGuid;if(guid is not int equippableGuid||equippableGuid<=0)return false;
+   var owner=match.Players[state.Player].CharacterGuid;
+   return droppedWeapons.HasObservedDrop(equippableGuid,owner,state.DeathTimeMs,time)||droppedWeapons.HasObservedDropFromHeldInventory(equippableGuid,owner,state.DeathTimeMs,time,new DroppedWeaponData.HeldInventoryProof(equippableGuid,owner,heldAt));
+  }
  internal (string? Key,string Status,int Parts) CosmeticForChecks(int player,long time)
  {if(AnimationAt(player,time) is not { } state)return(null,"no body",0);var selected=WeaponFor(state);return(selected.Key,selected.Status,selected.Parts?.Length??0);}
  internal IReadOnlyList<Instance> Sample(long time,int excludeGuid=-1)
@@ -394,12 +448,12 @@ sealed class RecordedPlayers
    if(player.CharacterGuid==excludeGuid||AnimationAt(player.Index,time) is not { } state)continue;var sample=state.Sample;
    var rig=rigs[player.AgentCodename];var weapon=state.Weapon;
    var (body,socket)=Pose(rig,state);var parts=new List<Part>(body);var guns=0;var selected=WeaponFor(state);
-   if(selected.Parts is { } gun)foreach(var p in gun)
+    if(!state.HideEquippable&&!HiddenAfterRecordedDrop(state,time)&&selected.Parts is { } gun)foreach(var p in gun)
    {
     var v=new float[p.Vertices.Length];for(var i=0;i<v.Length/12;i++){var k=i*12;var point=NVector3.Transform(new NVector3(p.Vertices[k],p.Vertices[k+2],-p.Vertices[k+1])*.01f,socket);var normal=NVector3.TransformNormal(new(p.Vertices[k+3],p.Vertices[k+5],-p.Vertices[k+4]),socket);normal=normal.LengthSquared()>1e-12f?NVector3.Normalize(normal):NVector3.UnitY;Write(v,i,Native(point,100),Native(normal,1),new(p.Vertices[k+6],p.Vertices[k+7],0));}parts.Add(p with{Vertices=v});guns++;
    }
    if(guns>0){if(selected.Status=="native carried cosmetic"){LastCosmeticWeaponsDrawn++;if(selected.Key is { } key)keys.Add(key);}else LastDefaultWeaponFallbacks++;}
-   var action=ActionAt(state);var label=state.IsDead?$"{state.DeathClip} / inferred death variant, nonlooping / {state.DeathAgeMs} ms":$"{(state.Motion.CrouchWeight>.5?"crouch ":"")}{(state.Motion.AirKind.Length>0?state.Motion.AirKind+" (raw-mode candidate)":state.Motion.SpeedCmPerSecond<12?"idle":state.Motion.SpeedCmPerSecond<255?"walk":"walk/run blend")} / {(action is null?"locomotion":action.State+" from recorded weapon state")} / inferred Core graph, phase and additive blending";
+    var action=ActionAt(state);var label=state.IsDead?$"{state.DeathClip} / {state.DeathEvidence} / {state.DeathAgeMs} ms":$"{(state.Motion.CrouchWeight>.5?"crouch ":"")}{(state.Motion.AirKind.Length>0?state.Motion.AirKind+" (raw-mode candidate)":state.Motion.SpeedCmPerSecond<12?"idle":state.Motion.SpeedCmPerSecond<255?"walk":"walk/run blend")} / {(action is null?"locomotion":action.State+" from recorded weapon state")} / inferred Core graph, phase and additive blending";
    var effect=state.IsDead?AgentKitStates.CorpseEffect(player.Index,time,state.DeathTimeMs):AgentKitStates.BodyEffect(player.Index,time);if(effect is not null)label+=" / "+effect+" (recorded ability window)";
    list.Add(new(player.CharacterGuid,player.Index,PresentationRoot(state),sample.ViewYawDeg,parts,body.Length,guns,weapon,label,state.Opacity,state.IsDead,state.DeathAgeMs,selected.Key,selected.Status,effect));
   }

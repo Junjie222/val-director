@@ -18,10 +18,10 @@ from mk_common import log, map_identity, read_json, short_level, write_json
 # Ordered level rules on the level name without the map prefix ('' = persistent level). First match wins.
 LEVEL_RULES = [
     (r'^$', 'persistent', True),
-    (r'(?i)^art_vfx', 'vfx', False),
+    (r'(?i)^(art_)?vfx(?:_|$)', 'vfx', False),
     (r'(?i)^art_(characterscale|keyartcameras?|cameras?)$', 'reference', False),
     (r'(?i)^(art|ground|env|environment|shell|shells|vista|geo|static)(_|$)', 'art', True),
-    (r'(?i)^lighting$', 'lighting', True),
+    (r'(?i)^lighting(?:destruction)?$', 'lighting', True),
     (r'(?i)^lighting_', 'lighting-aux', False),
     (r'(?i)(gameplay|^mode_|^bv|kill_?volume|callout|navmesh|^lanes|activation|livestory|live_?update|truck|sequence|audio|design|blockout|greybox|grayblock|cameras?$|^aux|auxiliaryzones|spawn_?points?|esports)', 'non-art', False),
 ]

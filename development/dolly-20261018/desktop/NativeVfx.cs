@@ -40,7 +40,7 @@ internal sealed partial class NativeVfx
  internal sealed record Hud(string Component,string Particle,Vector3D Offset,string? Socket,bool Camera,string? Perspective=null,string? Key=null,string? AttachPoint=null,Vector3D EmitterOffset=default,Vector3D EmitterRotation=default,Vector3D? EmitterScale=null,double? Duration=null,bool StartActive=true,bool CosmeticMesh=false);
  // Recorded effect-container RPCs (bundle recorded-effects.json, staged from the corrected parser export): Path is recorded where
  // Basis is "recorded", otherwise inferred (Basis says how). Times are replay milliseconds; LocationUe/YawDeg only for at-location effects.
- internal sealed record RecordedEffect(long TimeMs,int CharacterGuid,int Player,string Kind,int? EffectId,string? Path,string Basis,long? StopMs,double? TimedStateDuration,double? BuffDuration,int? Context,Point3D? LocationUe,double YawDeg);
+ internal sealed record RecordedEffect(long TimeMs,int CharacterGuid,int Player,string Kind,int? EffectId,string? Path,string Basis,long? StopMs,double? TimedStateDuration,double? BuffDuration,int? Context,Point3D? LocationUe,double YawDeg,string? DeathMontage=null);
  // Flags: the class default object's boolean properties (parents merged under the class's own), e.g. TeleportingToArena.
  internal sealed record Actor(string Path,Component[] Components,IReadOnlyDictionary<string,double> Scalars,JsonElement Curves,Hud[] HudParticles,IReadOnlyDictionary<string,string> Templates,IReadOnlyDictionary<string,bool>? Flags=null,IReadOnlyDictionary<string,string>? Fxc=null,Spawner[]? Spawners=null,IReadOnlyDictionary<string,(double T,double V)[]>? CurveRefs=null)
  // States: ability state components with a timer (TimedStateComponent/ApplyBuffStateComponent), their TimerLength and the effect
@@ -125,7 +125,7 @@ internal sealed partial class NativeVfx
    using var effects=JsonDocument.Parse(effectBytes);var er=effects.RootElement;if(Text(er,"schema")!="mvm-iso-ult-effects-1"||Text(er,"source_replay_sha256")!=ReplayClip.ExpectedReplaySha256)throw new InvalidDataException("Native VFX recorded effects identity changed.");
    recordedEffects=er.GetProperty("recorded_effects").EnumerateArray().Select(x=>{var l=Field(x,"location_ue");Point3D? loc=l.ValueKind==JsonValueKind.Array&&l.GetArrayLength()==3&&l.EnumerateArray().All(v=>v.ValueKind==JsonValueKind.Number)?new(l[0].GetDouble(),l[1].GetDouble(),l[2].GetDouble()):null;
     long? Long(string n)=>Field(x,n).ValueKind==JsonValueKind.Number?x.GetProperty(n).GetInt64():null;double? Dbl(string n)=>Field(x,n).ValueKind==JsonValueKind.Number?x.GetProperty(n).GetDouble():null;
-    return new RecordedEffect(x.GetProperty("t_ms").GetInt64(),x.GetProperty("character_guid").GetInt32(),x.GetProperty("player").GetInt32(),Text(x,"kind")??"",(int?)Long("effect_id"),Text(x,"container_path"),Text(x,"path_basis")??"",Long("stop_ms"),Dbl("timed_state_duration"),Dbl("buff_duration"),(int?)Long("ctx"),loc,Num(Field(x,"rotation_ue"),"yaw"));}).ToArray();
+    return new RecordedEffect(x.GetProperty("t_ms").GetInt64(),x.GetProperty("character_guid").GetInt32(),x.GetProperty("player").GetInt32(),Text(x,"kind")??"",(int?)Long("effect_id"),Text(x,"container_path"),Text(x,"path_basis")??"",Long("stop_ms"),Dbl("timed_state_duration"),Dbl("buff_duration"),(int?)Long("ctx"),loc,Num(Field(x,"rotation_ue"),"yaw"),Text(x,"death_anim_montage"));}).ToArray();
    RecordedEffectsSha256=effectsHash;
   }
  }
@@ -907,7 +907,10 @@ internal sealed partial class NativeVfx
  // Parents whose bright emissive colour is not their first Color vector (that one is the dark base): Reyna's Devour beam
  // (Vampire_Q_Beam_B: Color dark violet, ColorB the bright tendril) and the Empress eye trail (Vampire_EyeTrail: colorA, colorB). The
  // role is inferred from the values and names; the graphs are not exported.
- static readonly (string Parent,string Vector)[] TintRoles=[("/Vampire_Q_Beam_B","ColorB"),("/Vampire_EyeTrail","colorB")];
+ // Iso's sky motifs expose unnamed Param/Param_01 vectors instead of Color/Tint. Param is the dark violet base,
+ // Param_01 the brighter violet motif; selecting the latter is an explicit inferred graph role using its native HDR value.
+ // The generic name filter otherwise returns white and erases that authored colour across the giant arena motifs.
+ static readonly (string Parent,string Vector)[] TintRoles=[("/Vampire_Q_Beam_B","ColorB"),("/Vampire_EyeTrail","colorB"),("/SEQ_X_SkyPattern_MAT","Param_01")];
  internal Surface? SurfaceFor(string? material)
  {
   if(material is null)return null;var fullMask=Environment.GetEnvironmentVariable("MVM_VFX_FULL_MASK_OFF")!="1";var cacheKey=fullMask?material:material+"|mask-at-colour-size";
@@ -962,7 +965,7 @@ internal sealed partial class NativeVfx
    // audit: decal-only, enemy (FOE), damaged-state, specular and backface vectors are not the particle's tint (see AuditTintSkip).
    Vector3D tint=new(1,1,1);string? tintVector=null;var vectors=Field(m,"vectors");if(vectors.ValueKind==JsonValueKind.Object)foreach(var v in vectors.EnumerateObject())if((v.Name.Contains("Color",StringComparison.OrdinalIgnoreCase)||v.Name.Contains("Tint",StringComparison.OrdinalIgnoreCase))&&!(v.Name=="TeamColor"&&Num(v.Value,"R")==0&&Num(v.Value,"G")==0&&Num(v.Value,"B")==0)&&!(audit&&AuditTintSkip(v.Name))){tint=new(Num(v.Value,"R",1),Num(v.Value,"G",1),Num(v.Value,"B",1));tintVector=v.Name;break;}
    foreach(var (parent,vector) in TintRoles)if(Field(m,"chain").ValueKind==JsonValueKind.Array&&m.GetProperty("chain").EnumerateArray().Any(c=>Text(c,"path")?.EndsWith(parent,StringComparison.Ordinal)==true)&&Field(vectors,vector) is {ValueKind:JsonValueKind.Object} role)
-    tint=new(Num(role,"R",1),Num(role,"G",1),Num(role,"B",1));
+    {tint=new(Num(role,"R",1),Num(role,"G",1),Num(role,"B",1));tintVector=vector;}
    var emissive=Scalar(m,"Emissive Mult","EmissiveMult","Emissive","Emissive Brightness","EmissiveBrightness","Emissive Intensity","EmissiveIntensity","Brightness","Intensity","Glow","Glow Intensity","Mult","ColorMultiplier")??1;var opacity=Scalar(m,"Opacity","OpacityMult","Opacity Mult")??1;
    (int W,int H,byte[] Px) Decode(string file)
    {

@@ -9,6 +9,9 @@ public sealed class ShotEvents
 {
  public const int ExpectedShots=1265,ExpectedImpacts=262;
  public const long MuzzleDurationMs=55,TracerDurationMs=75,ImpactDurationMs=150,KillImpactDurationMs=260,RecoilDurationMs=180;
+ // Player-hit presentation is deliberately shorter than the broad source query window.
+ // The replay records damage points, not blood particle simulation or a larger kill burst.
+ public const long BodyImpactDurationMs=90,BodyKillImpactDurationMs=130,ObjectImpactDurationMs=60;
  public const double InferredRangeCm=5000;
  public const string Evidence="Recorded shot times, firing origins, spread vectors and linked damage points; inferred muzzle, effects and miss-ray length";
  public sealed record Impact(Point3D PointCm,Vector3D Normal,int VictimGuid,int VictimPlayer,string Bone,string Regional,double Damage,bool Killed,bool WallPenetration,double AlongRayCm,double PerpendicularCm);

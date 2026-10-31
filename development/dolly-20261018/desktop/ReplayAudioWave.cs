@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.IO;
+using System.Security.Cryptography;
 namespace ValorantMvm;
 
 // Bounded RIFF/WAVE reader: mono/stereo PCM 8/16/24/32-bit and IEEE float 32-bit.
@@ -9,6 +10,11 @@ sealed class ReplayAudioWave:IDisposable
  readonly FileStream stream;readonly int bytesPerSample,format;readonly long dataOffset;readonly byte[] cache;long cacheStart=-1;int cacheFrames;
  internal int SampleRate {get;}internal int Channels {get;}internal int BitsPerSample {get;}internal int BlockAlign {get;}internal long Frames {get;}
  internal double DurationSeconds=>Frames/(double)SampleRate;
+ // Hash the same open, read-shared handle used for samples; do not validate one path opening and decode another.
+ internal string ComputeSha256()
+ {
+  var position=stream.Position;try{stream.Position=0;return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();}finally{stream.Position=position;}
+ }
  ReplayAudioWave(FileStream file,int rate,int channels,int bits,int encoding,int align,long offset,long bytes)
  {stream=file;SampleRate=rate;Channels=channels;BitsPerSample=bits;format=encoding;BlockAlign=align;bytesPerSample=bits/8;dataOffset=offset;Frames=bytes/align;cache=new byte[align*8192];}
  internal static ReplayAudioWave Open(string path)
@@ -64,7 +70,8 @@ sealed class ReplayAudioWave:IDisposable
   var at=checked((int)(frame-cacheStart)*BlockAlign+channel*bytesPerSample);var s=cache.AsSpan(at,bytesPerSample);double sample;
   if(format==3)sample=BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(s));
   else sample=BitsPerSample switch{8=>(s[0]-128)/128.0,16=>BinaryPrimitives.ReadInt16LittleEndian(s)/32768.0,24=>((s[0]|s[1]<<8|s[2]<<16)<<8>>8)/8388608.0,32=>BinaryPrimitives.ReadInt32LittleEndian(s)/2147483648.0,_=>0};
-  return double.IsFinite(sample)?Math.Clamp(sample,-1,1):0;
+  // Float WAV can carry mix headroom above unity. Keep finite source precision until the chosen output quantizer.
+  return double.IsFinite(sample)?sample:0;
  }
  public void Dispose()=>stream.Dispose();
 }

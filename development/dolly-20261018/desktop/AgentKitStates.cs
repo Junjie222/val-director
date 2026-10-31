@@ -80,7 +80,7 @@ static class AgentKitStates
  internal static bool VisibleTo(RecordedPlayers.Instance player,ReplayFrame frame)
  {
   if(player.Effect!="reyna_dismiss_hidden")return true;var match=MatchData.LoadBundled();var viewer=frame.PovCharacterGuid>0?match.IndexOfGuid(frame.PovCharacterGuid):match.RecordingPlayer;
-  return viewer>=0&&viewer<match.Players.Count&&match.Players[viewer].Team==match.Players[player.Player].Team;
+  return match.SameTeam(viewer,player.Player) is not false;
  }
  static string? IsoBodyEffect(int player,long timeMs)=>NativeVfxScene.IsoBodyDissolve(player,timeMs) is { } d?(d.Container==NativeVfxScene.IsoToArena?"iso_teleport_dissolve@":"iso_return_dissolve@")+(Math.Round(d.Age*60)/60).ToString("0.#####",System.Globalization.CultureInfo.InvariantCulture):null;
  // Third-person corpse look (null = normal): the recorded loser-kill death override of Iso's arena dissolves the captured player's corpse.

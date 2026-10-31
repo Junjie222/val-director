@@ -3,6 +3,7 @@
   python -B make_map_pack.py <new-pack-dir> --scene <scene.glb> --codename Rook --name Corrode [--leaves N] [--note "..."] [--layers layers.json]
                             [--mapkit <pass>/lighting/map-pack-layers.json <pass>/env/map-pack-layers.json <pass>/materials/map-pack-layers.json]
                             [--pair-blend-mra <pass>/export] [--sky-dome <pass>/scene/<code>-sky.glb --export-root <pass>/export]
+                            [--sky-extra <pass>/scene/<code>-sky-part-001.glb ...]
 
 The scene GLB is hard-linked into the pack folder when it is on the same volume (no extra disk), else copied; the original is never
 modified. --layers optionally names a JSON object of map layers (see README: sun, fog, ibl, lightmaps, volume, mra, normals, alpha,
@@ -23,6 +24,10 @@ and the FULL-resolution source texture the GLB embeds at 384 px (named and hash-
 emissive_linear = DiffuseColor x Brightness of the dome's MI (read from its exported .properties.json under --export-root; a parameter the
 MI does not override counts as 1). The multiplier rule is inferred from the parameter names of the unlit emissive base material; its graph
 is not translated. The app draws the dome behind the world and in the tracer's camera-miss background; it lights nothing.
+--sky-extra can repeat for up to 16 opaque unlit mapkit sky-part products. Each keeps its independent full-resolution source image and
+emissive multiplier in sky_dome.additional; the base dome is first. Multipart skies have aggregate caps of 200,000 triangles and
+64,000,000 texture pixels. The native Use Alpha As Emissive / Emissive Mult role is supported only when every decoded source RGB and
+alpha channel is 255, proving RGB and alpha masks are both one; variable masks refuse rather than inventing a shader translation.
 
 The manifest's play_area (native cm) is DERIVED from the scene: the world-space bounds of every mesh primitive's POSITION accessor
 min/max through its node transforms, converted with the app's axes (glTF metres (x, y, z) -> native cm (100x, -100z, 100y)), plus a
@@ -30,7 +35,7 @@ min/max through its node transforms, converted with the app's axes (glTF metres 
 scene.triangle_cap is the importer cap for this scene: the app default (3,200,000) unless the scene's counted triangles (indices / 3 per
 placed primitive) exceed it, then that count rounded up to 100,000 (the app accepts at most 8,000,000).
 """
-import argparse, hashlib, json, os, pathlib, shutil, struct
+import argparse, hashlib, json, math, os, pathlib, re, shutil, struct, zlib
 def sha(p):
     h = hashlib.sha256()
     with open(p, 'rb') as f:
@@ -105,9 +110,64 @@ def pair_blend_mra(out, layers, export_root):
     path = folder/'source-mra-bindings.paired.json'; path.write_text(json.dumps(new, indent=1) + '\n', encoding='utf-8')
     layers['mra'] = {'file': str(path.relative_to(out)).replace('\\', '/'), 'sha256': sha(path), 'count': len(kept)}
     return {'from': {'file': spec['file'], 'sha256': spec['sha256'], 'count': spec.get('count')}, 'changes': changes}
-def sky_dome(out, glb, export_root):
+def validate_layer_pins(out, value):
+    """Validate nested runtime file references, including every additional sky part."""
+    if isinstance(value, list):
+        for item in value: validate_layer_pins(out, item)
+    elif isinstance(value, dict):
+        if 'file' in value:
+            root=pathlib.Path(out).resolve(); relative=pathlib.Path(value['file']); target=(root/relative).resolve()
+            if relative.is_absolute() or not target.is_relative_to(root) or target==root or not target.is_file() or sha(target)!=value.get('sha256'):
+                raise ValueError('Invalid map layer file pin: '+str(value['file']))
+        for key,item in value.items():
+            if isinstance(item,(dict,list)):validate_layer_pins(out,item)
+
+def constant_white_png(path):
+    """Verify the source RGB and alpha are all one before using RGB as an alpha-emission mask.
+
+    Decode one scanline at a time with a bounded inflater. Unsupported PNG encodings fail closed.
+    This does not alter the native image or synthesize an emission texture.
+    """
+    source=pathlib.Path(path)
+    if source.stat().st_size>128*1024*1024:raise ValueError('Alpha-emissive sky PNG exceeds 128 MiB')
+    with source.open('rb') as stream:data=stream.read(128*1024*1024+1)
+    if len(data)>128*1024*1024 or data[:8]!=b'\x89PNG\r\n\x1a\n':raise ValueError('Alpha-emissive sky needs a supported constant white PNG')
+    at=8; compressed=[]; header=None; ended=False
+    while at+12<=len(data):
+        count=struct.unpack_from('>I',data,at)[0];kind=data[at+4:at+8];end=at+12+count
+        if end>len(data):raise ValueError('Truncated constant white PNG')
+        payload=data[at+8:at+8+count]
+        if zlib.crc32(kind+payload)!=struct.unpack_from('>I',data,at+8+count)[0]:raise ValueError('Constant white PNG CRC differs')
+        if kind==b'IHDR':header=struct.unpack('>IIBBBBB',payload)
+        elif kind==b'IDAT':compressed.append(payload)
+        elif kind==b'tRNS':raise ValueError('Alpha-emissive sky needs a constant white PNG without a separate transparency key')
+        elif kind==b'IEND':ended=True;break
+        at=end
+    if not header or not ended or not compressed:raise ValueError('Incomplete constant white PNG')
+    width,height,depth,colour,compression,filtering,interlace=header
+    if not 1<=width<=8192 or not 1<=height<=8192 or depth!=8 or colour not in (2,6) or (compression,filtering,interlace)!=(0,0,0):raise ValueError('Alpha-emissive sky needs a supported constant white PNG')
+    channels=4 if colour==6 else 3;stride=width*channels;previous=bytearray(stride);inflater=zlib.decompressobj();pending=b''.join(compressed)
+    def paeth(a,b,c):
+        p=a+b-c;pa,pb,pc=abs(p-a),abs(p-b),abs(p-c)
+        return a if pa<=pb and pa<=pc else b if pb<=pc else c
+    for _ in range(height):
+        row=inflater.decompress(pending,stride+1);pending=inflater.unconsumed_tail
+        if len(row)!=stride+1 or row[0]>4:raise ValueError('Invalid constant white PNG scanline')
+        kind=row[0];pixels=bytearray(row[1:])
+        for i in range(stride):
+            left=pixels[i-channels] if i>=channels else 0;up=previous[i];upper_left=previous[i-channels] if i>=channels else 0
+            predictor=(0,left,up,(left+up)//2,paeth(left,up,upper_left))[kind]
+            pixels[i]=(pixels[i]+predictor)&255
+        if any(channel!=255 for channel in pixels):raise ValueError('Alpha-emissive sky source is not constant white RGBA; mask conversion requires an explicit supported role')
+        previous=pixels
+    if inflater.decompress(pending,1) or not inflater.eof or inflater.unused_data:raise ValueError('Constant white PNG decoded size differs')
+    return {'source_sha256':sha(path),'width':width,'height':height,'pixels_verified':width*height,'constant_source_rgba':[255,255,255,255],
+            'basis':'Every decoded source RGB and alpha channel is 255 (RGB PNG alpha is implicitly 255); sRGB-decoded RGB and the native alpha mask both equal one.'}
+
+def _sky_part(glb, export_root, extra=False):
     glb = pathlib.Path(glb).resolve(); ev = json.loads(glb.with_name(glb.stem + '.evidence.json').read_text(encoding='utf-8')); summary = ev['summary']
-    if summary.get('product') != 'sky' or summary.get('sha256') != sha(glb): raise SystemExit(f'{glb}: not the mapkit sky product its evidence describes')
+    product=summary.get('product','')
+    if (not re.fullmatch(r'sky-part-[0-9]{3}',product) if extra else product!='sky') or summary.get('sha256') != sha(glb): raise SystemExit(f'{glb}: not the mapkit sky product its evidence describes')
     if len(ev['materials']) != 1 or len(ev['images']) != 1: raise SystemExit('sky dome: expected one material and one image')
     mat, img = ev['materials'][0], ev['images'][0]
     if mat.get('shading') != 'MSM_Unlit' or mat.get('blend') != 'BLEND_Opaque': raise SystemExit(f'sky dome material {mat.get("name")} is not opaque unlit')
@@ -115,27 +175,99 @@ def sky_dome(out, glb, export_root):
     if digest != img['source_sha256']: raise SystemExit(f'{tex} changed since the sky was assembled')
     rel = mat['package'].rsplit('.', 1)[0] + '.properties.json'; found = sorted(pathlib.Path(export_root).glob('*/materials/' + rel))
     if not found: raise SystemExit(f'sky dome MI {rel} not found under {export_root}')
+    if len({sha(p) for p in found})!=1:raise ValueError('Sky material property exports disagree')
     props = json.loads(found[0].read_text(encoding='utf-8'))['Properties']
     scalars = {x['ParameterInfo']['Name']: x['ParameterValue'] for x in props.get('ScalarParameterValues') or []}
     vectors = {x['ParameterInfo']['Name']: x['ParameterValue'] for x in props.get('VectorParameterValues') or []}
     textures = {x['ParameterInfo']['Name']: x['ParameterValue']['ObjectName'] for x in props.get('TextureParameterValues') or []}
     if not any(tex.stem in v for v in textures.values()): raise SystemExit(f'sky dome MI does not bind {tex.stem}')
     colour = vectors.get('DiffuseColor', {'R': 1.0, 'G': 1.0, 'B': 1.0}); brightness = scalars.get('Brightness', 1.0)
+    effective_rel=mat['package'].rsplit('.',1)[0]+'.json';effective=sorted(pathlib.Path(export_root).glob('*/export/'+effective_rel))
+    if effective and len({sha(p) for p in effective})!=1:raise ValueError('Sky effective material exports disagree')
+    native=json.loads(effective[0].read_text(encoding='utf-8')) if effective else {};params=native.get('Parameters') or {};proof=None
+    parameters={'DiffuseColor':[colour[c] for c in 'RGB'] if 'DiffuseColor' in vectors else None,'Brightness':scalars.get('Brightness')}
+    rule='inferred: unlit emissive = sRGB-decoded texture x DiffuseColor x Brightness (parameter names of the base material; graph not translated); drawn behind the world, lights nothing'
+    if (params.get('Switches') or {}).get('Use Alpha As Emissive'):
+        proof=constant_white_png(tex)
+        colour=(params.get('Colors') or {}).get('Emissive Mult')
+        if not isinstance(colour,dict) or any(c not in colour for c in 'RGB'):raise ValueError('Alpha-emissive sky requires its native Emissive Mult')
+        binding=(native.get('Textures') or {}).get('Diffuse') or (native.get('Textures') or {}).get('PM_Diffuse')
+        if not isinstance(binding,str) or binding.rsplit('.',1)[-1]!=tex.stem:raise ValueError('Alpha-emissive sky source is not its native diffuse texture')
+        brightness=1.0;parameters={'Use Alpha As Emissive':True,'Emissive Mult':[colour[c] for c in 'RGB']};proof.update({'effective_parameters_source':str(effective[0].resolve()),'effective_parameters_sha256':sha(effective[0]),'properties_source':str(found[0].resolve()),'properties_sha256':sha(found[0])})
+        rule='inferred: native Use Alpha As Emissive x Emissive Mult; verified constant-white source makes the native alpha mask and sRGB-decoded RGB both one. No material graph translation; drawn behind the world, lights nothing.'
     emissive = [round(colour[c] * brightness, 6) for c in 'RGB']
+    if not all(isinstance(v,(int,float)) and math.isfinite(v) and 0<=v<=16 for v in emissive):raise ValueError('Sky emissive multiplier must be finite and within 0..16')
     b = glb.read_bytes(); n = struct.unpack_from('<I', b, 12)[0]; g = json.loads(b[20:20+n])
     triangles = sum((g['accessors'][p_['indices']]['count'] if 'indices' in p_ else g['accessors'][p_['attributes']['POSITION']]['count']) // 3 for m in g['meshes'] for p_ in m['primitives'])
     if triangles != summary['triangles']: raise SystemExit(f'sky dome GLB holds {triangles} triangles, its evidence {summary["triangles"]}')
-    link(glb, out/'sky'/glb.name); link(tex, out/'sky'/tex.name)
     w, h = img['source_size']
-    return {'mesh': {'file': f'sky/{glb.name}', 'sha256': summary['sha256'], 'triangles': triangles, 'source': str(glb)},
-            'texture': {'file': f'sky/{tex.name}', 'sha256': digest, 'width': w, 'height': h, 'source': str(tex)},
-            'emissive_linear': emissive, 'material': mat['name'], 'material_instance': str(found[0].resolve()),
-            'parameters': {'DiffuseColor': [colour[c] for c in 'RGB'] if 'DiffuseColor' in vectors else None, 'Brightness': scalars.get('Brightness')},
-            'rule': 'inferred: unlit emissive = sRGB-decoded texture x DiffuseColor x Brightness (parameter names of the base material; graph not translated); drawn behind the world, lights nothing'}
+    with tex.open('rb') as stream:header=stream.read(24)
+    if header[:8]!=b'\x89PNG\r\n\x1a\n' or len(header)!=24 or struct.unpack_from('>II',header,16)!=(w,h) or not 1<=w<=8192 or not 1<=h<=8192:raise ValueError('Sky source PNG dimensions differ from evidence or exceed bounds')
+    if not 1<=triangles<=200000:raise ValueError('Sky triangle count exceeds bounds')
+    return {'glb':glb,'texture_source':tex,'mesh_sha256':summary['sha256'],'texture_sha256':digest,'triangles':triangles,'width':w,'height':h,
+            'emissive_linear':emissive,'material':mat['name'],'material_instance':str(found[0].resolve()),'proof':proof,'parameters':parameters,'rule':rule}
+
+def sky_dome(out, glb, export_root, extras=()):
+    extras=list(extras)
+    if len(extras)>16:raise ValueError('Sky accepts at most 16 additional parts')
+    paths=[pathlib.Path(p).resolve() for p in [glb,*extras]]
+    if len(set(paths))!=len(paths):raise ValueError('Sky parts must name distinct products')
+    parts=[_sky_part(path,export_root,i>0) for i,path in enumerate(paths)]
+    if sum(p['triangles'] for p in parts)>200000:raise ValueError('Aggregate sky triangle count exceeds 200000')
+    if len(parts)>1 and sum(p['width']*p['height'] for p in parts)>64000000:raise ValueError('Aggregate sky texture pixels exceed 64000000')
+    staged=[]
+    for i,p in enumerate(parts):
+        folder=pathlib.Path('sky')/(f'part-{i:03d}' if extras else '')
+        mesh_file=(folder/p['glb'].name).as_posix();texture_file=(folder/p['texture_source'].name).as_posix()
+        link(p['glb'],out/mesh_file);link(p['texture_source'],out/texture_file)
+        entry={'mesh': {'file':mesh_file,'sha256':p['mesh_sha256'],'triangles':p['triangles'],'source':str(p['glb'])},
+            'texture': {'file':texture_file,'sha256':p['texture_sha256'],'width':p['width'],'height':p['height'],'source':str(p['texture_source'])},
+            'emissive_linear':p['emissive_linear'],'material':p['material'],'material_instance':p['material_instance'],
+            'parameters':p['parameters'],'rule':p['rule']}
+        if p['proof'] is not None:entry['emissive_proof']=p['proof']
+        staged.append(entry)
+    result=staged[0]
+    if extras:result['additional']=staged[1:]
+    validate_layer_pins(out,result)
+    return result
+def attach_native_compatibility(out, evidence_file, codename):
+    """Freeze explicit compatibility evidence; a map name alone never establishes compatibility."""
+    source=pathlib.Path(evidence_file)
+    if not 2<=source.stat().st_size<=1<<20:raise ValueError('native compatibility evidence must be 2 bytes to 1 MiB')
+    with source.open('rb') as stream:data=stream.read((1<<20)+1)
+    if len(data)>1<<20:raise ValueError('native compatibility evidence grew beyond 1 MiB')
+    evidence=json.loads(data)
+    def need(condition,message):
+        if not condition:raise ValueError(message)
+    need(isinstance(evidence,dict) and evidence.get('schema')=='mvm-map-compatibility-evidence-1','unsupported native compatibility evidence')
+    need(re.fullmatch(r'[A-Za-z0-9_]{1,64}',codename) and evidence.get('codename')==codename,'native compatibility codename mismatch')
+    package='/Game/Maps/'+codename+'/'+codename
+    need(evidence.get('native_package')==package,'native compatibility package mismatch')
+    builds=evidence.get('replay_builds')
+    need(isinstance(builds,list) and 1<=len(builds)<=16 and all(isinstance(b,str) and re.fullmatch(r'\+\+Ares-Core\+release-[0-9]{1,3}\.[0-9]{1,3}',b) for b in builds),'native compatibility needs explicit full replay builds')
+    need(len(set(builds))==len(builds),'duplicate native compatibility builds')
+    need(evidence.get('kind') in ('source_native_metadata','source_replay_header'),'native compatibility needs native source evidence')
+    basis=evidence.get('native_property_proof')
+    need(isinstance(basis,str) and basis.strip() and len(basis.encode('utf-16-le'))//2<=32768,'native property proof is missing or oversized')
+    chain=evidence.get('property_chain')
+    need(isinstance(chain,list) and 1<=len(chain)<=64,'native property chain is missing or oversized')
+    for edge in chain:
+        need(isinstance(edge,dict) and isinstance(edge.get('source'),dict),'native property source is missing')
+        origin=edge['source'];name=origin.get('file');pin=origin.get('sha256');pointer=edge.get('json_pointer')
+        need(isinstance(name,str) and 1<=len(name.encode('utf-16-le'))//2<=32768 and '\0' not in name and isinstance(pin,str) and re.fullmatch('[0-9a-f]{64}',pin),'native property source pin is malformed')
+        need(isinstance(pointer,str) and pointer.startswith('/') and len(pointer.encode('utf-16-le'))//2<=4096 and 'value' in edge,'native property pointer/value is missing')
+    destination=pathlib.Path(out)/'native-compatibility.json'
+    with destination.open('xb') as stream:stream.write(data)
+    summary='Pinned '+evidence['kind']+' identity and build evidence for '+package+'.'
+    return {'native_package':package,'replay_builds':builds,'evidence':{'file':destination.name,'sha256':hashlib.sha256(data).hexdigest()},'basis':summary}
+
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('out'); ap.add_argument('--scene', required=True); ap.add_argument('--codename', required=True); ap.add_argument('--name', required=True)
     ap.add_argument('--leaves', type=int); ap.add_argument('--note', default=''); ap.add_argument('--layers'); ap.add_argument('--mapkit', nargs='+', default=[]); ap.add_argument('--pair-blend-mra'); ap.add_argument('--sky-dome'); ap.add_argument('--export-root')
+    ap.add_argument('--compatibility-evidence',help='Hash-pinned native map/package/build evidence for automatic replay preparation')
+    ap.add_argument('--sky-extra',action='append',default=[],help='Additional opaque unlit mapkit sky-part product, in draw order (requires --sky-dome)')
     a = ap.parse_args(); out = pathlib.Path(a.out).resolve(); scene = pathlib.Path(a.scene).resolve()
+    if a.sky_extra and not a.sky_dome:raise SystemExit('--sky-extra requires --sky-dome')
     if out.exists(): raise SystemExit('pack folder must be new: '+str(out))
     out.mkdir(parents=True); target = out/'scene.glb'
     try: os.link(scene, target); how = 'hardlink'
@@ -149,18 +281,17 @@ def main():
     if a.sky_dome:
         if not a.export_root: raise SystemExit('--sky-dome needs --export-root (the mapkit export folder holding the dome MI)')
         if 'sky_dome' in layers: raise SystemExit('layer sky_dome is named twice')
-        layers['sky_dome'] = sky_dome(out, a.sky_dome, a.export_root)
+        layers['sky_dome'] = sky_dome(out, a.sky_dome, a.export_root,a.sky_extra)
     derived = {'mra': pair_blend_mra(out, layers, a.pair_blend_mra)} if a.pair_blend_mra and 'mra' in layers else {}
     derived = {k: v for k, v in derived.items() if v}
-    for name, spec in layers.items():
-        for part in ([spec] if 'file' in spec else [v for v in spec.values() if isinstance(v, dict) and 'file' in v]):
-            f = (out/part['file']).resolve(); assert str(f).startswith(str(out)+os.sep) and f.exists() and sha(f) == part['sha256'], (name, part['file'])
+    for spec in layers.values():validate_layer_pins(out,spec)
     area, triangles = play_area(target); cap = 3200000 if triangles <= 3200000 else -(-triangles // 100000) * 100000
     if cap > 8000000: raise SystemExit(f'scene has {triangles} triangles; the app accepts at most 8,000,000')
     scene_entry = {'file': 'scene.glb', 'sha256': digest, 'source': str(scene), 'linked': how, 'triangles_indexed': triangles, 'triangle_cap': cap}
     if a.leaves is not None: scene_entry['leaves'] = a.leaves
     manifest = {'schema': 'mvm-map-pack-1', 'codename': a.codename, 'name': a.name, 'placeholder': False, 'note': a.note, 'scene': scene_entry, 'layers': layers, 'play_area': area,
                 **({'layer_sources': sources} if sources else {}), **({'derived_layers': derived} if derived else {}), 'tools': {'wrapper': {'file': str(pathlib.Path(__file__).resolve()), 'sha256': sha(__file__)}}}
+    if a.compatibility_evidence:manifest['native_compatibility']=attach_native_compatibility(out,a.compatibility_evidence,a.codename)
     (out/'map-manifest.json').write_text(json.dumps(manifest, indent=1)+'\n', encoding='utf-8')
     print(json.dumps({'pack': str(out), 'scene_sha256': digest, 'bytes': target.stat().st_size, 'linked': how, 'layers': sorted(layers)}))
 if __name__ == '__main__': main()

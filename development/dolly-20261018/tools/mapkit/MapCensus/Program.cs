@@ -6,6 +6,7 @@
 //    surface after mounting (exit 6); never registers .pak files; TOC SHA-256 + .ucas size/mtime before and after
 //  - no game launch, process memory, network (OnDemandOptions=null), keys or installs; output stays private and local
 // Usage: MapCensus <bundle> <paks> <usmap> <map e.g. /Game/Maps/Rook/Rook> <new-output-dir> [--no-meshes] [--no-closure]
+//        optional --binding-owner-probe <explicit selector JSON> reads selected component reference contexts only.
 // Writes census.json (schema mapkit-census/1):
 //  Levels     the persistent level and every LevelStreaming reference (class, WorldAsset, transform, scalar flags) with
 //             export-class counts per level;
@@ -62,7 +63,7 @@ static class Program
 
 sealed class RefusedException(string message):Exception(message);
 
-static class Census
+static partial class Census
 {
  static readonly string[] Containers={"global.utoc","pakchunk0-WindowsClient.utoc","pakchunk1-WindowsClient.utoc","pakchunk10-WindowsClient.utoc"};
  const BindingFlags Any=BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic;
@@ -86,14 +87,16 @@ static class Census
   if(!StoreTables.TryGetValue(h,out var table)){table=new();for(var i=0;i<h.PackageIds.Length;i++)table[h.PackageIds[i]]=h.StoreEntries[i].ImportedPackages;StoreTables[h]=table;}
   return table.GetValueOrDefault(file.ChunkId.AsPackageId())??[];
  }
- // Package-store binding of an import (no payload read), as MatchedSceneDependencyProbe; falls back to the resolved path name.
+ // Package-store binding uses the import's own package context only. An inherited
+ // blueprint-template index must not be interpreted against its enclosing level.
+ // Foreign contexts fall back to CUE4Parse's owner-based resolved path name.
  // How the last Binding resolved: "package-store" (import -> container header store entry, as the probe) or "resolved-path"
  // (fallback through the resolved object's path name, e.g. a blueprint-template or export reference).
  static string? LastBindingKind;
  static string? Binding(FPackageIndex? index,IPackage pkg,FPackageId[] imports)
  {
   LastBindingKind=null;if(index is null||index.IsNull)return null;
-  if(pkg is IoPackage io&&index.IsImport&&-index.Index-1<io.ImportMap.Length)
+  if(BindingContextPolicy.CanUseEnclosingImportTable(index.Owner,pkg)&&pkg is IoPackage io&&index.IsImport&&-index.Index-1<io.ImportMap.Length)
   {
    var obj=io.ImportMap[-index.Index-1];
    if(obj.IsPackageImport){var r=obj.AsPackageImportRef;if(r.ImportedPackageIndex<imports.Length&&Provider.FilesById.TryGetValue(imports[r.ImportedPackageIndex],out var file)){LastBindingKind="package-store";return file.Path;}}
@@ -143,11 +146,14 @@ static class Census
   {Console.Error.WriteLine("REFUSED: output must not be on the archives' drive or inside the bundle");return 4;}
   var mapPackage=PackageOf(map,".umap");
   if(!Directory.Exists(paks)||!File.Exists(mappingPath)||mapPackage is null||!System.Text.RegularExpressions.Regex.IsMatch(map,@"^/Game/[A-Za-z0-9_/]+$")){Console.Error.WriteLine("Missing input or bad map package path (expected /Game/Maps/<Code>/<Code>)");return 2;}
+  BindingOwnerProbeSpec? bindingProbe;
+  try{bindingProbe=ReadBindingOwnerProbe(args,map,output);}catch(Exception e){Console.Error.WriteLine("Invalid binding owner probe: "+e.GetBaseException().Message);return 2;}
   Process.GetCurrentProcess().PriorityClass=ProcessPriorityClass.BelowNormal;
   Directory.CreateDirectory(output);var empty=Path.Combine(output,"empty-provider-root");Directory.CreateDirectory(empty);
   var containers=new List<Dictionary<string,object?>>();string? refused=null,fatal=null;var exit=0;int mounted=-1,indexed=-1;
   var levels=new List<object>();var components=new List<object>();var meshes=new SortedDictionary<string,object>(StringComparer.Ordinal);var closure=new List<object>();var errors=new List<object>();
   var meshPaths=new SortedSet<string>(StringComparer.Ordinal);var materialPaths=new SortedSet<string>(StringComparer.Ordinal);
+  var bindingProbeRows=new List<object>();
   try
   {
    using var provider=new DefaultFileProvider(empty,SearchOption.TopDirectoryOnly,new VersionContainer(EGame.GAME_Valorant),StringComparer.OrdinalIgnoreCase);
@@ -171,6 +177,13 @@ static class Census
    if(provider.Keys.Count!=0||provider.RequiredKeys.Count!=0)throw new RefusedException("Unexpected encryption key surface");
    indexed=provider.Files.Count;
    if(!provider.TryGetGameFile(mapPackage,out _))throw new InvalidDataException("Map package not in the mounted containers: "+mapPackage);
+   if(bindingProbe is not null)
+   {
+    if(containers.Count!=bindingProbe.SourceTocPins.Count||containers.Any(c=>c["Name"] is not string name||!bindingProbe.SourceTocPins.TryGetValue(name,out var hash)||!Equals(c["TocSha256"],hash)))throw new InvalidDataException("Source TOC identities differ from the pinned diagnostic census.");
+    RunBindingOwnerProbe(bindingProbe,bindingProbeRows,errors);
+   }
+   else
+   {
    // ---- levels: persistent first, then every streaming reference in its declared order (sublevel streaming refs are followed too)
    var queue=new List<(string Package,string? StreamingClass,string? Owner,string? Parent,object? Streaming)>{(mapPackage,null,null,null,null)};var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase){mapPackage};
    for(var li=0;li<queue.Count;li++)
@@ -254,6 +267,7 @@ static class Census
      foreach(var d in deps)todo.Enqueue(d);
     }
    }
+   }
   }
   catch(RefusedException e){refused=e.Message;exit=6;Console.Error.WriteLine("REFUSED: "+e.Message);}
   catch(Exception e){fatal=e.GetBaseException().GetType().Name+": "+e.GetBaseException().Message;exit=7;Console.Error.WriteLine("FATAL: "+fatal);}
@@ -264,6 +278,11 @@ static class Census
    c["UnchangedAfterRun"]=unchanged;if(!unchanged){exit=1;Console.Error.WriteLine("Source container changed during run: "+path);}
   }
   if(exit==0&&errors.Count>0)exit=1;
+  if(bindingProbe is not null)
+  {
+   WriteBindingOwnerProbe(output,bindingProbe,bindingProbeRows,errors,containers,mounted,indexed,refused,fatal,started,watch.Elapsed.TotalSeconds,exit);
+   return exit;
+  }
   var self=Assembly.GetExecutingAssembly().Location;
   var document=new
   {

@@ -5,7 +5,43 @@ SHA-256 pins are exactly the ones the app always used, so its behaviour does not
 set is a **pack**: a folder with a manifest, found under `<app>/packs/` or under any folder listed in the environment
 variable `MVM_DATA_ROOTS` (`;`-separated). The app code is `desktop/DataPacks.cs`.
 
-## One command per replay
+## Compressed schema-8 replay input (repository-local)
+
+Use the generic streaming builders for new matches. Keep output and TEMP/TMP
+inside this repository; they accept the existing compressed exports without
+expanding NDJSON or starting the application/GPU. The output folder must be new.
+
+```powershell
+$env:TEMP = Join-Path (Get-Location) '.local/tmp'
+$env:TMP = $env:TEMP
+python -B tools/replaykit/build_stream_match.py `
+  --export <schema8-export-directory> --vrf <owned-replay.vrf> `
+  --envelope-events <audited-envelope-events.ndjson> --out <new-source-match-directory>
+python -B tools/replaykit/validate_stream_match.py <new-source-match-directory>
+```
+
+`build_stream_match.py` preserves exact primary-pawn samples and records cuts
+at gaps, tick regressions, round starts and teleports. Movement of other pawns
+is retained in `nonprimary-movement.ndjson.gz` as supplemental source evidence;
+the ten-player Studio track format does not render that supplemental channel.
+PlayerState identity, damage, shot rays, inventory and phase timestamps are
+recorded fields. Team membership, winners, replay owner, cosmetics and native
+bone/weapon animation are unavailable unless a separate evidence layer proves
+them. The pack consequently contains no first-person weapon windows. A caller
+must explicitly label any eye-height/FOV presentation convention when staging.
+
+`build_stream_weapon_state.py` builds the optional weapon layer from the same
+streams. The current Haven ability adapter is the local staging helper
+`.local/haven-setup-20261023/match/build_ability_layer.py`; it is pinned to this
+replay's independently confirmed roster. Their audits identify missing channels. The old
+`add_replay.py` command below is a historical pipeline with external path
+dependencies; do not use it for repository-local new-match staging.
+
+Stage with `stage_replay_pack.py` only after validation. Stage the real map and
+agent packs separately; missing map assets must never be labelled ready by
+creating an automatic placeholder.
+
+## Historical one-command pipeline
 
 ```powershell
 & "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe" -B add_replay.py `

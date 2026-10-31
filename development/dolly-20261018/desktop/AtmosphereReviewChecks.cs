@@ -45,14 +45,16 @@ sealed partial class GpuWorldRenderer
   #version 330 core
   uniform vec3 uEye,uProbeRay;uniform int uProbeMode;out vec4 outColor;
   ATMOSPHERE
+  RAIN_LIGHTS
   uint pcg(uint v){uint s=v*747796405u+2891336453u;uint w=((s>>((s>>28u)+4u))^s)*277803737u;return (w>>22u)^w;}
   TRACE
-  float singleDrop(){vec3 axis=normalize(uAtmFall.xyz),p=vec3(95.0,50.0,50.0),d=normalize(uProbeRay);float len=100.0;
+   // Fixed size .5 below: uRainStreak is scaled by the reciprocal length profile, retaining the 100 cm cross-cell test segment.
+   float singleDrop(){vec3 axis=normalize(uAtmFall.xyz),p=vec3(95.0,50.0,50.0),d=normalize(uProbeRay);float len=100.0;
    vec3 a=p-axis*len*.5,w=uEye-a;float b=dot(d,axis),s=clamp((dot(w,axis)-b*dot(w,d))/(1.0-b*b),0.0,len);vec3 c=a+axis*s;float tm=dot(c-uEye,d);
-   float width=max(.27,tm*uRainPixel*.8),dist2=dot(uEye+d*tm-c,uEye+d*tm-c),along=abs(s/len*2.0-1.0);
-   vec3 colour=(atmSkyBase(vec3(0.0,0.0,1.0))*.85+uAtmLightColor*.18+vec3(.62,.70,1.0)*uAtmFlash.w*.6)*(.5+.5*uAtmWet.w)*.45;
-   float alpha=.7*(.45+.55*uAtmWet.w)*min(1.0,.32/width)*smoothstep(25.0,140.0,tm);
-   return colour.r*max(0.0,1.0-dist2/(width*width))*(1.0-pow(along,3.0))*alpha;}
+   float dist=length(p-uEye),width=max(.11,dist*uRainPixel*.65),dist2=dot(uEye+d*tm-c,uEye+d*tm-c);
+   // The independent ray/segment solve tests cell coverage; the separate rain-shape probes cover its optical profile.
+   float alpha=.85*(.45+.55*uAtmWet.w)*min(1.0,.11/width)*smoothstep(25.0,140.0,dist)*.71;
+   return atmRainRadiance(p,normalize(uEye-p)).r*atmRainShape(vec2(sqrt(max(dist2,0.0))/width,s/len*2.0-1.0))*alpha;}
   void main(){float value=uProbeMode==0?atmOpenSky(uEye,vec3(0.0,0.0,1.0)):uProbeMode==1?atmRainStreaks(uEye,normalize(uProbeRay),500.0).r:singleDrop();outColor=vec4(value,0.0,0.0,1.0);}
   """;
   var rain=AtmosphereTraceGlsl.Replace("ivec3 id=j-uRainMove;uint h=","ivec3 id=j-uRainMove;if(any(notEqual(id,ivec3(0))))continue;uint h=",StringComparison.Ordinal)
@@ -74,10 +76,10 @@ sealed partial class GpuWorldRenderer
    found.Add(("Known open cover texel remains exposed",Sample(0,50,50,100),1));found.Add(("Known roof cover texel shelters a lower surface",Sample(0,50,50,-21000),0));
    GL.Uniform1(L("uAtmCoverOn"),0);GL.Uniform4(L("uAtmCoverRect"),-10000f,-10000f,20000f,20000f);GL.Uniform4(L("uAtmSky"),0f,0f,.999f,0f);GL.Uniform4(L("uAtmView"),1f,1f,1f,0f);
    GL.Uniform4(L("uAtmWet"),1f,0f,1f,1f);GL.Uniform4(L("uAtmFall"),0f,0f,-1000f,0f);V("uAtmLight",0,0,1);V("uAtmLightColor",1,1,1);
-   GL.Uniform3(L("uRainBase"),-2,-2,-2);GL.Uniform3(L("uRainDims"),5,5,5);V("uRainCell",100,100,100);V("uRainHalf",10000,10000,10000);GL.Uniform1(L("uRainStreak"),100f);GL.Uniform1(L("uRainDensity"),1f);GL.Uniform1(L("uRainPixel"),.0001f);
+    GL.Uniform3(L("uRainBase"),-2,-2,-2);GL.Uniform3(L("uRainDims"),5,5,5);V("uRainCell",100,100,100);V("uRainHalf",10000,10000,10000);GL.Uniform1(L("uRainStreak"),100f/.75f);GL.Uniform1(L("uRainDensity"),1f);GL.Uniform1(L("uRainPixel"),.0001f);
    V("uProbeRay",.2f,.1f,1);var ray=System.Numerics.Vector3.Normalize(new(.2f,.1f,1));var origin=new System.Numerics.Vector3(95,50,50)-ray*200;
-   var reference=Sample(2,origin.X,origin.Y,origin.Z);found.Add(("Traced rain counts one seeded drop once across adjacent cells",Sample(1,origin.X,origin.Y,origin.Z),reference));
-   GL.Uniform4(L("uAtmFall"),1000f,0f,-1000f,0f);V("uProbeRay",0,0,1);origin=new(123,50,-150);reference=Sample(2,origin.X,origin.Y,origin.Z);found.Add(("Traced wind-slanted rain includes a drop from the adjacent lateral cell",Sample(1,origin.X,origin.Y,origin.Z),reference));
+    var reference=Sample(2,origin.X,origin.Y,origin.Z);found.Add(("Cross-cell rain reference exercises a visible drop",reference>1e-8?1:0,1));found.Add(("Traced rain counts one seeded drop once across adjacent cells",Sample(1,origin.X,origin.Y,origin.Z),reference));
+    GL.Uniform4(L("uAtmFall"),1000f,0f,-1000f,0f);V("uProbeRay",0,0,1);origin=new(123,50,-150);reference=Sample(2,origin.X,origin.Y,origin.Z);found.Add(("Wind-slanted rain reference exercises a visible drop",reference>1e-8?1:0,1));found.Add(("Traced wind-slanted rain includes a drop from the adjacent lateral cell",Sample(1,origin.X,origin.Y,origin.Z),reference));
    return found.ToArray();
   }
   finally

@@ -75,12 +75,14 @@ static class SourceTextureBindings
   }
   var result=new Bound(map,hashes,paths);lock(bound)bound[pack]=result;return result;
  }
- // Decodes every bound file once (parallel), verifying its hash; returns BGRA at <= 1024 px.
+ // Decodes every bound file once, verifying its hash; returns BGRA at <= 1024 px.
+ // WIC and the first BGRA copy both hold the original resolution. Keep one full-size
+ // decode active so large maps do not multiply these temporary buffers by CPU count.
  public static IReadOnlyDictionary<string,Texture> DecodeAll()=>DecodeAll(ReplayPacks.Pitt);
  public static IReadOnlyDictionary<string,Texture> DecodeAll(MapPack pack)
  {
   var b=Bind(pack);var Paths=b.Paths;var Hashes=b.Hashes;var files=b.FileByMaterial.Values.Distinct(StringComparer.Ordinal).ToArray();var result=new ConcurrentDictionary<string,Texture>(StringComparer.Ordinal);var errors=new ConcurrentBag<string>();
-  Parallel.ForEach(files,new ParallelOptions{MaxDegreeOfParallelism=Math.Max(1,Environment.ProcessorCount/2)},file=>
+  Parallel.ForEach(files,new ParallelOptions{MaxDegreeOfParallelism=1},file=>
   {
    var path=Paths[file];if(ProjectSession.Hash(path)!=Hashes[file]){errors.Add($"Source texture changed: {file}.");return;}
    using var stream=File.OpenRead(path);var frame=BitmapDecoder.Create(stream,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad).Frames[0];

@@ -28,7 +28,7 @@ public sealed class RenderProgressOverlay : Grid
  static readonly Color Green=Color.FromRgb(76,194,90),Red=Color.FromRgb(229,83,75),Amber=Color.FromRgb(240,163,48);
  readonly Color accent;readonly Grid backdrop;readonly Border card,stripe,thumbFrame,thumbCaption;readonly TranslateTransform cardSlide=new();readonly ScaleTransform cardScale=new(1,1);
  readonly TextBlock header,title,subtitle,count,elapsedText,leftText,speedText,hint,resultGlyph,resultText,placeholderGlyph,placeholderText,thumbCaptionText;
- readonly Run percentRun,percentSign;readonly Ellipse dot,ring;readonly TextBlock endGlyph;readonly Image thumb;readonly StackPanel resultPanel;
+ readonly Run percentRun,percentSign;readonly TextBlock endGlyph;readonly Image thumb;readonly StackPanel resultPanel;
  readonly Grid track,fillHost,sheenHost;readonly Border fill;readonly Rectangle sheen;readonly TranslateTransform sheenX=new();readonly RectangleGeometry clip=new(){RadiusX=7,RadiusY=7},sheenClip=new(){RadiusX=7,RadiusY=7};
  // 0..1 sweeps the sheen across the filled part (the whole track before the first frame), 1..1.4 rests; animated forever while running
  static readonly DependencyProperty SheenPhaseProperty=DependencyProperty.Register("SheenPhase",typeof(double),typeof(RenderProgressOverlay),new PropertyMetadata(0d,(d,e)=>((RenderProgressOverlay)d).PlaceSheen()));
@@ -67,11 +67,9 @@ public sealed class RenderProgressOverlay : Grid
   // ---- card
   var stack=new StackPanel();
   stripe=new Border{Height=3,CornerRadius=new(7,7,0,0),Background=Solid(accent)};stack.Children.Add(stripe);
-  // header: pulsing status dot + RENDERING
-  dot=new Ellipse{Width=9,Height=9,Fill=Solid(accent),HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
-  ring=new Ellipse{Width=9,Height=9,Stroke=Solid(accent),StrokeThickness=1.5,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,RenderTransformOrigin=new(.5,.5),RenderTransform=new ScaleTransform(1,1)};
+  // header: RENDERING, with a result glyph when the job ends
   endGlyph=Glyph("\uE930",14,Solid(Green));endGlyph.HorizontalAlignment=HorizontalAlignment.Center;endGlyph.Visibility=Visibility.Collapsed;
-  var status=new Grid{Width=20,Height=20,Children={ring,dot,endGlyph}};
+  var status=new Grid{Width=20,Height=20,Children={endGlyph}};
   header=Text("RENDERING",12.5,Solid(Color.FromRgb(90,169,255)),FontWeights.Bold);header.Margin=new(8,0,0,0);header.VerticalAlignment=VerticalAlignment.Center;
   var headRow=new StackPanel{Orientation=Orientation.Horizontal,Children={status,header}};
   stack.Children.Add(new Border{Background=Res("PanelHeader",Color.FromRgb(38,38,38)),BorderBrush=Res("Divider",Color.FromRgb(10,10,10)),BorderThickness=new(0,0,0,1),Padding=new(18,9,18,9),Child=headRow});
@@ -123,7 +121,7 @@ public sealed class RenderProgressOverlay : Grid
   Children.Add(new Viewbox{Stretch=Stretch.Uniform,StretchDirection=StretchDirection.DownOnly,Margin=new(24),Child=card});
   clock=new DispatcherTimer(DispatcherPriority.Normal){Interval=TimeSpan.FromSeconds(1)};clock.Tick+=(s,e)=>{if(IsRunning&&LiveClock)ShowTimes(Elapsed(),Remaining());};
   // a running DispatcherTimer and Forever animations would keep a removed overlay alive and ticking: park them while unloaded
-  Unloaded+=(s,e)=>{clock.Stop();StopSheen();StopPulse();if(hiding){++generation;hiding=false;Visibility=Visibility.Collapsed;}};
+  Unloaded+=(s,e)=>{clock.Stop();StopSheen();if(hiding){++generation;hiding=false;Visibility=Visibility.Collapsed;}};
   Loaded+=(s,e)=>{if(IsRunning&&IsShown)StartLoops();};
   SetState(accent,"RENDERING",null);
  }
@@ -136,7 +134,7 @@ public sealed class RenderProgressOverlay : Grid
   Interlocked.Increment(ref job);this.title.Text=title;this.subtitle.Text=subtitle;this.subtitle.Visibility=string.IsNullOrWhiteSpace(subtitle)?Visibility.Collapsed:Visibility.Visible;
   IsRunning=true;cancelRequested=false;reported=false;lastElapsed=TimeSpan.Zero;lastRemaining=null;unitLower=Unit(unit).ToLowerInvariant();sinceBegin.Restart();sinceReport.Reset();
   var samples=unitLower=="sample";percentRun.Text="0";percentSign.Text="%";count.Text=Preparing();ShowTimes(TimeSpan.Zero,null);
-  speedText.Text=FirstSpeedText();placeholderText.Text=samples?"The image will appear here as samples add up":$"The first {unitLower} will appear here";
+  speedText.Text=FirstSpeedText();placeholderText.Text=samples?"The still preview appears when sampling finishes":$"The first {unitLower} will appear here";
   thumb.Source=null;thumb.Visibility=thumbCaption.Visibility=Visibility.Collapsed;placeholderGlyph.Visibility=placeholderText.Visibility=Visibility.Visible;thumbBitmap=null;
   SetFraction(0,false);SetState(accent,"RENDERING",null);UpdateHint();hint.Visibility=Visibility.Visible;resultPanel.Visibility=Visibility.Collapsed;
   cancel.Visibility=Visibility.Visible;cancel.IsEnabled=true;SetButtonLabel(cancel,"Cancel render");openFolder.Visibility=close.Visibility=Visibility.Collapsed;
@@ -153,7 +151,7 @@ public sealed class RenderProgressOverlay : Grid
  public void End(string message,bool success,bool showOpenFolder)
  {
   if(!Dispatcher.CheckAccess()){var j=Volatile.Read(ref job);Dispatcher.BeginInvoke(()=>{if(j==Volatile.Read(ref job))End(message,success,showOpenFolder);});return;}
-  if(!IsRunning)return;IsRunning=false;clock.Stop();StopSheen();StopPulse();
+  if(!IsRunning)return;IsRunning=false;clock.Stop();StopSheen();
   var color=success?Green:cancelRequested?Amber:Red;var word=success?"FINISHED":cancelRequested?"CANCELLED":"FAILED";var glyph=success?"\uE930":cancelRequested?"\uE7BA":"\uE783";
   if(success){percentRun.Text="100";percentSign.Text="%";SetFraction(1,true);}
   SetState(color,word,glyph);ShowTimes(reported?lastElapsed:sinceBegin.Elapsed,null);leftText.Text=success?"Done":cancelRequested?"Stopped":"Stopped early";
@@ -164,7 +162,7 @@ public sealed class RenderProgressOverlay : Grid
  public void Hide()
  {
   if(!Dispatcher.CheckAccess()){Dispatcher.BeginInvoke(Hide);return;}
-  if(Visibility!=Visibility.Visible||hiding)return;hiding=true;var gen=++generation;clock.Stop();StopPulse();
+  if(Visibility!=Visibility.Visible||hiding)return;hiding=true;var gen=++generation;clock.Stop();
   var ease=new CubicEase{EasingMode=EasingMode.EaseIn};var d=new Duration(TimeSpan.FromMilliseconds(190));
   var fade=new DoubleAnimation(0,d){EasingFunction=ease};fade.Completed+=(s,e)=>{if(gen!=generation)return;hiding=false;Visibility=Visibility.Collapsed;StopSheen();};
   backdrop.BeginAnimation(OpacityProperty,new DoubleAnimation(0,d){EasingFunction=ease});card.BeginAnimation(OpacityProperty,fade);
@@ -175,7 +173,7 @@ public sealed class RenderProgressOverlay : Grid
  internal string ElapsedForChecks=>elapsedText.Text;internal string LeftForChecks=>leftText.Text;internal string SpeedForChecks=>speedText.Text;internal string ResultForChecks=>resultText.Text;
  internal double FillWidthForChecks=>clip.Rect.Width;internal double FillFractionForChecks=>track.ActualWidth<=0?0:clip.Rect.Width/track.ActualWidth;internal bool ThumbnailShownForChecks=>thumb.Visibility==Visibility.Visible&&thumb.Source is not null;
  internal Button CancelForChecks=>cancel;internal Button OpenFolderForChecks=>openFolder;internal Button CloseForChecks=>close;internal FrameworkElement CardForChecks=>card;internal FrameworkElement BackdropForChecks=>backdrop;
- internal bool ClockRunningForChecks=>clock.IsEnabled;internal bool LoopingForChecks=>HasAnimatedProperties||ring.HasAnimatedProperties||ring.RenderTransform.HasAnimatedProperties;
+ internal bool ClockRunningForChecks=>clock.IsEnabled;internal bool LoopingForChecks=>HasAnimatedProperties;
  internal double CardOpacityForChecks=>card.Opacity;internal string HintForChecks=>hint.Text;internal string PlaceholderForChecks=>placeholderText.Text;internal Color AccentForChecks=>accent;internal bool CardSettledForChecks=>card.Opacity==1&&backdrop.Opacity==1&&cardSlide.Y==0&&cardScale.ScaleX==1&&cardScale.ScaleY==1;
  // ---- internals
  string FirstSpeedText()=>"Speed appears after the first "+(unitLower=="sample"?"samples":unitLower);
@@ -214,16 +212,16 @@ public sealed class RenderProgressOverlay : Grid
   return s<60?$"About {s} s left":s<600?(s%60==0?$"About {s/60} min left":$"About {s/60} min {s%60} s left"):s<3600?$"About {(long)Math.Round(s/60d)} min left":$"About {s/3600} h {s%3600/60:00} min left";
  }
  // Same as clicking Cancel (e.g. for an Esc binding while rendering). Raises CancelRequested once per job.
- public void RequestCancel(){if(!IsRunning||cancelRequested)return;cancelRequested=true;cancel.IsEnabled=false;SetButtonLabel(cancel,"Cancelling…");SetState(Amber,"CANCELLING",null);if(IsLoaded)StartPulse();CancelRequested?.Invoke();}
+ public void RequestCancel(){if(!IsRunning||cancelRequested)return;cancelRequested=true;cancel.IsEnabled=false;SetButtonLabel(cancel,"Cancelling…");SetState(Amber,"CANCELLING",null);CancelRequested?.Invoke();}
  static void SetButtonLabel(Button b,string label){if(b.Content is StackPanel p&&p.Children.Count>1&&p.Children[1] is TextBlock t)t.Text=label;}
  void SetState(Color color,string word,string? glyph)
  {
   header.Text=word;header.Foreground=Solid(Color.FromRgb((byte)Math.Min(255,color.R+(255-color.R)*.35),(byte)Math.Min(255,color.G+(255-color.G)*.35),(byte)Math.Min(255,color.B+(255-color.B)*.35)));
-  stripe.Background=Solid(color);dot.Fill=Solid(color);ring.Stroke=Solid(color);
+  stripe.Background=Solid(color);
   var light=Color.FromRgb((byte)Math.Min(255,color.R+40),(byte)Math.Min(255,color.G+40),(byte)Math.Min(255,color.B+40));
   fill.Background=new LinearGradientBrush(light,color,90);
-  if(glyph is null){endGlyph.Visibility=Visibility.Collapsed;dot.Visibility=ring.Visibility=Visibility.Visible;}
-  else{endGlyph.Text=glyph;endGlyph.Foreground=Solid(color);endGlyph.Visibility=Visibility.Visible;dot.Visibility=ring.Visibility=Visibility.Collapsed;}
+  if(glyph is null)endGlyph.Visibility=Visibility.Collapsed;
+  else{endGlyph.Text=glyph;endGlyph.Foreground=Solid(color);endGlyph.Visibility=Visibility.Visible;}
  }
  void SetFraction(double value,bool animate)
  {
@@ -244,8 +242,8 @@ public sealed class RenderProgressOverlay : Grid
   cardScale.BeginAnimation(ScaleTransform.ScaleYProperty,new DoubleAnimation(wasVisible?cardScale.ScaleY:.97,1,new Duration(TimeSpan.FromMilliseconds(340))){EasingFunction=ease});
   _=gen;
  }
- // the 1 s clock and the Forever sheen/pulse run only while loaded (Loaded restarts them), so an overlay never in a tree never ticks
- void StartLoops(){if(!IsLoaded)return;StartSheen();StartPulse();if(LiveClock)clock.Start();}
+ // the 1 s clock and the Forever sheen run only while loaded (Loaded restarts them), so an overlay never in a tree never ticks
+ void StartLoops(){if(!IsLoaded)return;StartSheen();if(LiveClock)clock.Start();}
  void StartSheen(){sheen.Visibility=Visibility.Visible;BeginAnimation(SheenPhaseProperty,new DoubleAnimation(0,1.4,new Duration(TimeSpan.FromMilliseconds(2100))){RepeatBehavior=RepeatBehavior.Forever});}
  void StopSheen(){BeginAnimation(SheenPhaseProperty,null);sheen.Visibility=Visibility.Collapsed;}
  internal void SheenPhaseForChecks(double phase){BeginAnimation(SheenPhaseProperty,null);SetValue(SheenPhaseProperty,phase);}internal void RestartSheenForChecks()=>StartSheen();
@@ -256,13 +254,6 @@ public sealed class RenderProgressOverlay : Grid
   sheenClip.Rect=new Rect(0,0,Math.Max(0,visible),track.ActualHeight);sheen.Opacity=waiting?.5:1;
   var p=(double)GetValue(SheenPhaseProperty);var eased=p>=1?1:.5-Math.Cos(Math.PI*p)/2;sheenX.X=-sheen.Width-12+eased*(visible+sheen.Width+24);
  }
- void StartPulse()
- {
-  var d=new Duration(TimeSpan.FromMilliseconds(1300));var grow=new DoubleAnimation(1,2.6,d){RepeatBehavior=RepeatBehavior.Forever,EasingFunction=new CubicEase{EasingMode=EasingMode.EaseOut}};
-  var s=(ScaleTransform)ring.RenderTransform;s.BeginAnimation(ScaleTransform.ScaleXProperty,grow);s.BeginAnimation(ScaleTransform.ScaleYProperty,grow);
-  ring.BeginAnimation(OpacityProperty,new DoubleAnimation(.9,0,d){RepeatBehavior=RepeatBehavior.Forever});
- }
- void StopPulse(){var s=(ScaleTransform)ring.RenderTransform;s.BeginAnimation(ScaleTransform.ScaleXProperty,null);s.BeginAnimation(ScaleTransform.ScaleYProperty,null);ring.BeginAnimation(OpacityProperty,null);ring.Opacity=0;}
  // Box-filtered thumbnail (at most 320 x 180) built on the caller's thread so a 4K frame never stalls the UI.
  static (byte[] Pixels,int W,int H) Thumbnail(byte[] src,int w,int h)
  {

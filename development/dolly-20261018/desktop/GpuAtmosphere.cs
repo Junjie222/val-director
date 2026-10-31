@@ -18,6 +18,7 @@ sealed partial class GpuWorldRenderer
 uniform vec4 uAtmCloud,uAtmMotion,uAtmSky,uAtmFlash,uAtmWet,uAtmFall,uAtmView;uniform vec3 uAtmLight,uAtmLightColor;
 uniform sampler2D uAtmCover;uniform vec4 uAtmCoverRect;uniform vec2 uAtmCoverZ;uniform int uAtmCoverOn;
 uniform sampler3D uAtmLamps;uniform vec3 uAtmLampMin,uAtmLampSize;uniform int uAtmLampsOn;uniform int uAtmWetOn;
+uniform int uAtmPovWetOn;uniform vec3 uAtmPovEye;
 float atmHash(vec2 p){vec3 q=fract(vec3(p.xyx)*0.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
 float atmHash3(vec3 p){p=fract(p*0.1031);p+=dot(p,p.zyx+31.32);return fract((p.x+p.y)*p.z);}
 float atmNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(atmHash(i),atmHash(i+vec2(1.0,0.0)),f.x),mix(atmHash(i+vec2(0.0,1.0)),atmHash(i+vec2(1.0,1.0)),f.x),f.y);}
@@ -62,9 +63,15 @@ vec4 atmCloudLayer(vec3 o,vec3 d){
  vec2 xy=o.xy+d.xy*t;float c=atmCloudDensity(xy);if(c<=0.002)return vec4(0.0);
  vec2 tw=uAtmLight.xy/max(length(uAtmLight.xy),1e-4);float thick=uAtmCloud.y*0.25;
  float ahead=atmCloudDensity(xy+tw*thick)*0.6+atmCloudDensity(xy+tw*thick*2.4)*0.4;float above=smoothstep(-0.06,0.10,uAtmLight.z);
- float lit=exp(-ahead*1.6)*above;float silver=pow(max(dot(d,uAtmLight),0.0),9.0)*(1.0-c)*1.4*above;
+ // Keep fine structure in the shading, so softness still controls the broad cloud outline and its ground shadow.
+ vec2 detailUv=(xy-uAtmMotion.xy)/uAtmCloud.y;
+ float detail=atmFbm(detailUv*8.0+vec2(12.7,5.4))*0.65+atmNoise(detailUv*35.0+vec2(3.1,19.8))*0.35;
+ float body=c+(detail-0.5)*0.20*c*(1.0-c)*4.0;
+ float optical=max(0.0,c*0.35+ahead*0.65+(detail-0.5)*0.16*c);
+ float lit=exp(-optical*1.1)*above;float silver=pow(max(dot(d,uAtmLight),0.0),12.0)*(1.0-c)*0.10*above;
  vec3 ambient=atmSkyBase(vec3(0.0,0.0,1.0))*0.55+atmSkyBase(normalize(vec3(d.xy,0.05)))*0.45;
- vec3 col=ambient*(0.70+0.28*(1.0-c))+uAtmLightColor*(lit*(0.72+0.45*(1.0-c))+silver);
+ // A restrained direct-light budget leaves room for tonal detail before the display sky's highlight shoulder.
+ vec3 col=ambient*(0.72+0.12*(1.0-body))+uAtmLightColor*(lit*(0.36+0.06*(1.0-body))+silver);
  col*=mix(1.0,0.40,uAtmMotion.z);col+=vec3(0.62,0.70,1.0)*uAtmFlash.w*(0.25+0.75*c)*0.7;
  float a=clamp(c*mix(0.82,1.0,uAtmMotion.z),0.0,1.0)*(1.0-smoothstep(uAtmCloud.y*25.0,uAtmCloud.y*170.0,t)*(1.0-0.75*uAtmMotion.z));return vec4(col*a,a);}
 vec3 atmSoftClip(vec3 c){return mix(c,0.82+0.18*tanh((c-0.82)/0.18),step(vec3(0.82),c));}
@@ -104,15 +111,59 @@ vec2 atmWetSurface(vec3 p,vec3 ng,float metal,inout vec3 base,inout float rough,
  base=mix(base,mix(base*0.55,vec3(0.0153,0.0221,0.0290),0.55),puddle);rough=mix(rough,0.04,puddle);
  vec2 s=atmRipples(p.xy)*(puddle+0.2*wet*flatness);vec3 water=normalize(vec3(-s,1.0));n=normalize(mix(n,water,puddle));if(puddle<1.0&&wet>0.0&&flatness>0.0)n=normalize(n+vec3(-s*0.2*wet,0.0));
  return vec2(wet,puddle);}
+// A thin water coat on first-person materials. Shelter is sampled at the world-space camera; the weapon's local positions must
+// never be looked up in the world's cover map. Standing puddles and ground ripples do not belong on the weapon or arms.
+float atmPovWetSurface(float metal,inout vec3 base,inout float rough){
+ if(uAtmPovWetOn==0||uAtmWet.x<=0.0)return 0.0;float wet=uAtmWet.x*atmOpenSky(uAtmPovEye,vec3(0.0,0.0,1.0));if(wet<=0.002)return 0.0;
+ float porous=clamp((rough-0.35)/0.5,0.0,1.0)*(1.0-metal);base*=mix(vec3(1.0),vec3(0.865,0.910,0.963),wet*(1.0-metal))*mix(1.0,0.72,wet*porous);
+ rough=mix(rough,max(0.07,min(rough*0.565,0.18)),wet);return wet;}
+// A seeded water drop has a 1.3--4.9 mm diameter. The footprint may widen to cover a subpixel, but its integrated coverage is
+// conserved: distant drops stay delicate instead of turning into equally bright, equally thick screen-space lines.
+vec2 atmRainProfile(float size){return vec2(0.35+0.80*size,0.50+0.42*size);}
+float atmRainRadius(float size){return 0.065+0.18*size*size;}
+float atmRainWidth(float size,float distance,float pixel){return max(atmRainRadius(size),distance*pixel*0.65);}
+// A compact rounded head leads a tapering exposure trail. The two soft edge highlights leave the centre translucent instead of
+// filling the entire billboard with one flat white stripe. Positive y follows the falling velocity in both renderer paths.
+float atmRainShape(vec2 uv){
+ float taper=mix(0.24,1.0,smoothstep(-1.0,0.50,uv.y));float x=abs(uv.x)/taper;
+ float body=max(0.0,1.0-x*x);float trail=smoothstep(-1.0,-0.55,uv.y)*(1.0-smoothstep(0.45,1.0,uv.y));
+ float head=max(0.0,1.0-uv.x*uv.x-pow((uv.y-0.45)*2.4,2.0));
+ float rim=exp(-pow((x-0.66)*4.2,2.0))*body;
+ return clamp((body*0.24+rim*0.42)*trail+head*0.58,0.0,1.0);}
+// Display-linear water scattering shared by Lit and Cinematic. Backlighting, a rounded droplet's broad specular response and the
+// map's existing local-light grid give water depth and glints. No accumulated random state and no new light/shadow pass are needed.
+float atmRainPhase(vec3 towardEye,vec3 towardLight){return 0.20+1.65*pow(max(dot(-towardEye,towardLight),0.0),8.0)+0.35*pow(max(dot(towardEye,towardLight),0.0),4.0);}
+vec3 atmRainRadiance(vec3 p,vec3 towardEye){
+ vec3 sky=atmSkyBase(normalize(vec3(towardEye.xy,0.35+abs(towardEye.z))));
+ vec3 colour=sky*0.55+uAtmLightColor*atmRainPhase(towardEye,uAtmLight);
+ if(uAtmLampsOn!=0){vec3 uvw=(p-uAtmLampMin)/uAtmLampSize;if(all(greaterThanEqual(uvw,vec3(0.0)))&&all(lessThanEqual(uvw,vec3(1.0))))colour+=min(textureLod(uAtmLamps,uvw,0.0).rgb,vec3(0.6))*0.65;}
+ colour+=vec3(0.62,0.70,1.0)*uAtmFlash.w*(0.18+0.82*pow(max(dot(-towardEye,uAtmFlash.xyz),0.0),4.0));
+ return min(colour,vec3(3.0))*(0.65+0.35*uAtmWet.w);}
 // Night: the share of the bake's remaining light that the map lamps explain (an unshadowed lamp irradiance grid, bounded by the bake).
 vec3 atmLampShare(vec3 p,vec3 rest){
  if(uAtmLampsOn==0)return vec3(0.0);vec3 uvw=(p-uAtmLampMin)/uAtmLampSize;if(any(lessThan(uvw,vec3(0.0)))||any(greaterThan(uvw,vec3(1.0))))return vec3(0.0);
  const vec3 Y=vec3(0.2126,0.7152,0.0722);float rl=dot(rest,Y);if(rl<=1e-6)return vec3(0.0);float ll=dot(textureLod(uAtmLamps,uvw,0.0).rgb,Y);return rest*(min(rl,ll)/rl);}
 """;
+ // The existing authored lights also catch falling water. This is a bounded per-drop light evaluation, sharing the exact point,
+ // spot cone and range attenuation of the surface lights; it adds no volumetric pass or scene-depth copies during movement.
+ const string RainObjectLightGlsl="""
+ vec3 atmRainObjectRadiance(vec3 p,vec3 towardEye){vec3 colour=vec3(0.0);
+  for(int i=0;i<uObjectLights;i++){vec3 L,energy;float distance;vec2 sampleAt=uObjB[i].w>1.5?vec2(0.5):vec2(-1.0);objectSample(i,p,sampleAt,L,distance,energy);colour+=energy*atmRainPhase(towardEye,L)*0.02;}
+  return min(colour,vec3(2.0));}
+ """;
  // ---------------------------------------------------------------- per-program uniforms
  readonly Dictionary<(int,string),int> atmLocs=[];
  int AtmLoc(int p,string n){if(atmLocs.TryGetValue((p,n),out var l))return l;return atmLocs[(p,n)]=GL.GetUniformLocation(p,n);}
  internal AtmosphereFrame LastAtmosphere {get;private set;}=AtmosphereFrame.Off;
+  CameraPose? atmosphereCamera;
+  internal bool AtmosphereInteractionActive {get;private set;}
+  internal IDisposable UseAtmosphereInteraction(bool active)=>new AtmosphereInteractionScope(this,active);
+  sealed class AtmosphereInteractionScope:IDisposable
+  {
+   GpuWorldRenderer? renderer;readonly bool previous;
+   internal AtmosphereInteractionScope(GpuWorldRenderer owner,bool active){renderer=owner;previous=owner.AtmosphereInteractionActive;owner.AtmosphereInteractionActive=active;}
+   public void Dispose(){if(renderer is not { } owner)return;renderer=null;owner.AtmosphereInteractionActive=previous;}
+  }
  // Sets the shared uniforms on `p` (must be current) and binds the cover map (unit 15) and lamp grid (unit 16).
  void SetAtmosphereUniforms(int p,AtmosphereFrame a,double pixelAngle,bool wetSurfaces)
  {
@@ -122,13 +173,13 @@ vec3 atmLampShare(vec3 p,vec3 rest){
   V4("uAtmWet",a.Wetness,a.Puddles,a.Ripples,a.Rain);V4("uAtmFall",a.RainFallX,a.RainFallY,a.RainFallZ,a.Splashes);V4("uAtmView",(float)pixelAngle,0,0,0);
   var cover=a.Wet||a.RainOn?coverTexture:0;GL.ActiveTexture(TextureUnit.Texture15);GL.BindTexture(TextureTarget.Texture2D,cover);GL.ActiveTexture(TextureUnit.Texture16);GL.BindTexture(TextureTarget.Texture3D,a.Night>0?lampGridTexture:0);GL.ActiveTexture(TextureUnit.Texture0);
   I("uAtmCover",15);I("uAtmLamps",16);I("uAtmCoverOn",cover!=0?1:0);V4("uAtmCoverRect",(float)coverMin.X,(float)coverMin.Y,(float)(2*CoverHalfCm),(float)(2*CoverHalfCm));{var l=AtmLoc(p,"uAtmCoverZ");if(l>=0)GL.Uniform2(l,(float)coverCenterZ,(float)CoverDepthCm);}
-  I("uAtmLampsOn",a.Night>0&&lampGridTexture!=0&&Environment.GetEnvironmentVariable("MVM_ATMOSPHERE_NIGHT_LAMPS_OFF")!="1"?1:0);V3("uAtmLampMin",lampGridMin.X,lampGridMin.Y,lampGridMin.Z);V3("uAtmLampSize",lampGridSize.X,lampGridSize.Y,lampGridSize.Z);I("uAtmWetOn",wetSurfaces&&a.Wet?1:0);
+   I("uAtmLampsOn",a.Night>0&&lampGridTexture!=0&&Environment.GetEnvironmentVariable("MVM_ATMOSPHERE_NIGHT_LAMPS_OFF")!="1"?1:0);V3("uAtmLampMin",lampGridMin.X,lampGridMin.Y,lampGridMin.Z);V3("uAtmLampSize",lampGridSize.X,lampGridSize.Y,lampGridSize.Z);I("uAtmWetOn",wetSurfaces&&a.Wet?1:0);I("uAtmPovWetOn",0);
  }
- // The world program's switches for one Draw: world surfaces get the wet film; players, agents, effects and the viewmodel never do.
+  // The world program's switches for one Draw: static surfaces get the ground film; POV uses a separate sheltered water coat below.
  void SetWorldWet(bool on){var l=AtmLoc(program,"uAtmWetOn");if(l>=0)GL.Uniform1(l,on&&LastAtmosphere.Active?1:0);}
- // The first-person weapon is drawn in its own camera space: no world film or flash there, and no cloud shadow evaluated at local positions
+  // The first-person weapon is drawn in its own camera space: no ground puddles or flash there, and no cloud shadow evaluated at local positions
  // (its custom light takes the cloud shadow at the camera instead).
- void ViewmodelAtmosphere(){var a=LastAtmosphere;GL.Uniform4(AtmLoc(program,"uAtmCloud"),a.Coverage,a.CloudBaseCm,a.Softness,0f);GL.Uniform1(AtmLoc(program,"uAtmWetOn"),0);}
+  void ViewmodelAtmosphere(){var a=LastAtmosphere;GL.Uniform4(AtmLoc(program,"uAtmCloud"),a.Coverage,a.CloudBaseCm,a.Softness,0f);GL.Uniform1(AtmLoc(program,"uAtmWetOn"),0);GL.Uniform1(AtmLoc(program,"uAtmPovWetOn"),a.Wet?1:0);if(atmosphereCamera is { } p)GL.Uniform3(AtmLoc(program,"uAtmPovEye"),(float)p.X,(float)p.Y,(float)p.Z);}
  // ---------------------------------------------------------------- top-down cover map
  // Depth of the static world seen from straight above, in a 160 m square around the camera snapped to 20 m (re-rendered only when the
  // snapped centre moves: the world is static, so a frame's cover depends only on its camera cell). Depth -> world z in atmCoverHeight.
@@ -210,7 +261,7 @@ vec3 atmLampShare(vec3 p,vec3 rest){
  AtmosphereFrame PrepareAtmosphere(ReplayFrame frame,CompositionSettings environment,bool lit,int width)
  {
   var a=lit&&sourceLight is not null&&Environment.GetEnvironmentVariable("MVM_ATMOSPHERE_OFF")!="1"?AtmosphereModel.Frame(environment,frame.TimeMs,sourceLight.SunDirectionNative,realmLightingForFrame):AtmosphereFrame.Off;
-  LastAtmosphere=a;if(!a.Active){if(atmosphereUsed){GL.UseProgram(program);SetAtmosphereUniforms(program,AtmosphereFrame.Off,0,false);GL.Uniform1(AtmLoc(program,"uAtmActive"),0);GL.Uniform1(AtmLoc(program,"uAtmNight"),0f);}return a;}
+   atmosphereCamera=frame.Camera;LastAtmosphere=a;if(!a.Active){if(atmosphereUsed){GL.UseProgram(program);SetAtmosphereUniforms(program,AtmosphereFrame.Off,0,false);GL.Uniform1(AtmLoc(program,"uAtmActive"),0);GL.Uniform1(AtmLoc(program,"uAtmNight"),0f);}return a;}
   atmosphereUsed=true;if(a.Wet||a.RainOn)EnsureCoverMap(frame.Camera);if(a.Night>0)EnsureLampGrid();
   GL.UseProgram(program);SetAtmosphereUniforms(program,a,2*Math.Tan(frame.Camera.Fov*Math.PI/360)/Math.Max(1,width),false);GL.Uniform1(AtmLoc(program,"uAtmActive"),1);
   GL.Uniform1(AtmLoc(program,"uAtmDebug"),int.TryParse(Environment.GetEnvironmentVariable("MVM_ATMOSPHERE_DEBUG"),out var dbg)?dbg:0);var sunLm=SunLmForAtmosphere(environment);GL.Uniform3(AtmLoc(program,"uAtmSunLm"),sunLm.R,sunLm.G,sunLm.B);GL.Uniform1(AtmLoc(program,"uAtmNight"),a.Night);

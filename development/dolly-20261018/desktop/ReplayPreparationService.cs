@@ -1,0 +1,316 @@
+using System.Text.Json;
+
+namespace ValorantMvm;
+
+// Application lifetime scheduling, independent of windows, active projects and the GL renderer.
+sealed class ReplayPreparationService : IDisposable
+{
+ readonly ReplayPreparationOptions options;
+ readonly IReplayPreparationWorker worker;
+ readonly string version, publishRoot, attemptsRoot, recordsRoot, rejectedRoot;
+ readonly object sync = new();
+ readonly SemaphoreSlim scanGate = new(1, 1);
+ readonly CancellationTokenSource stop = new();
+ readonly Dictionary<string, Observation> observations = new(StringComparer.OrdinalIgnoreCase);
+ readonly Dictionary<string, Entry> entries = new(StringComparer.OrdinalIgnoreCase);
+ readonly HashSet<string> manual = new(StringComparer.OrdinalIgnoreCase);
+ Task? loop;
+ Job? active;
+ bool disposed;
+ ReplayPreparationSnapshot? notified;
+ string inventoryIdentity = "";
+ string status = "Watching for stable replay files";
+ readonly record struct Stamp(long Bytes, long Modified, long Created);
+ sealed class Observation(Stamp stamp, DateTime since)
+ { internal Stamp Stamp = stamp; internal DateTime Since = since; internal string? Key; internal string Message = "Waiting for the file to finish writing"; }
+ sealed class Entry(string sha, long bytes)
+ {
+  internal readonly string Sha = sha;
+  internal readonly long Bytes = bytes;
+  internal ReplayPreparationState State = ReplayPreparationState.Queued;
+  internal string Stage = "queued", Message = "Queued for automatic preparation";
+  internal string? Manifest;
+  internal string[] Unavailable = [];
+  internal string[] Logs = [];
+  internal string? DetailsDirectory;
+  internal bool MatchPrepared;
+  internal bool RestartAfterSourceChange;
+  internal bool Installed;
+  internal DateTime RetryAfter;
+ }
+ sealed class Job(Entry entry, string path, Stamp stamp, CancellationTokenSource cancel)
+ { internal readonly Entry Entry = entry; internal readonly string Path = path; internal readonly Stamp Stamp = stamp; internal readonly CancellationTokenSource Cancel = cancel; internal bool ResourceInterrupted, UserCancelled, Accepted; internal string InventoryIdentity = ""; }
+
+ internal ReplayPreparationService(ReplayPreparationOptions options, IReplayPreparationWorker? worker = null)
+ {
+  this.options = options;
+  if (options.PollInterval <= TimeSpan.Zero || options.StableFor < TimeSpan.Zero || options.JobTimeout <= TimeSpan.Zero) throw new ArgumentException("Preparation intervals must be positive");
+  var cacheRoot = ReplayPreparationPaths.Inside(options.AppRoot, options.CacheRoot);
+  ReplayPreparationPaths.EnsureDirectory(options.AppRoot, cacheRoot);
+  publishRoot = ReplayPreparationPaths.Inside(cacheRoot, "packs"); attemptsRoot = ReplayPreparationPaths.Inside(cacheRoot, "attempts"); recordsRoot = ReplayPreparationPaths.Inside(cacheRoot, "records");
+  rejectedRoot = ReplayPreparationPaths.Inside(cacheRoot, "rejected");
+  foreach (var directory in new[] { publishRoot, attemptsRoot, recordsRoot }) ReplayPreparationPaths.EnsureDirectory(cacheRoot, directory);
+  var manifest = ReplayPreparationPaths.Inside(options.AppRoot, options.BundleManifestPath);
+  using var document = ReplayPreparationPaths.ReadJson(manifest, 256 * 1024);
+  if (document.RootElement.GetProperty("schema").GetString() != "mvm-replay-preparation-tools-1") throw new InvalidDataException("Unsupported preparation tool manifest");
+  version = document.RootElement.GetProperty("version").GetString() ?? throw new InvalidDataException("Missing tool version");
+  if (version.Length is < 1 or > 128 || version.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not '.' and not '-' and not '_')) throw new InvalidDataException("Invalid tool version");
+  this.worker = worker ?? new ReplayPreparationProcess(options);
+ }
+ internal event Action<ReplayPreparationSnapshot>? Changed;
+ internal event Action<string>? Published;
+ internal ReplayPreparationSnapshot Snapshot { get { lock (sync) return CreateSnapshot(); } }
+ ReplayPreparationSnapshot CreateSnapshot() => new(observations.OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase).Select(x =>
+  x.Value.Key is { } key && entries.TryGetValue(key, out var entry)
+   ? new ReplayPreparationItem(x.Key, entry.Sha, entry.State, entry.Stage, entry.Message, entry.Manifest, entry.Unavailable, entry.Logs, entry.DetailsDirectory, entry.MatchPrepared)
+   : new ReplayPreparationItem(x.Key, null, ReplayPreparationState.WaitingForFile, "stability", x.Value.Message)).ToArray(), status);
+ internal void Start()
+ {
+  lock (sync)
+  {
+   if (disposed || loop is not null) return;
+   loop = Task.Run(async () => { try { while (!stop.IsCancellationRequested) { await RefreshAsync().ConfigureAwait(false); await Task.Delay(options.PollInterval, stop.Token).ConfigureAwait(false); } } catch (OperationCanceledException) when (stop.IsCancellationRequested) { } });
+  }
+ }
+ internal void Refresh() { lock (sync) if (disposed) return; _ = RefreshAsync(); }
+ internal void Enqueue(string path)
+ {
+  path = Path.GetFullPath(path);
+  if (!string.Equals(Path.GetExtension(path), ".vrf", StringComparison.OrdinalIgnoreCase)) return;
+  lock (sync) { if (disposed) return; manual.Add(path); } Refresh();
+ }
+ internal void Retry(string pathOrSha)
+ {
+  lock (sync)
+  {
+   if (disposed) return;
+   foreach (var entry in Matching(pathOrSha)) if (!ReferenceEquals(active?.Entry, entry)) { entry.State = ReplayPreparationState.Queued; entry.Stage = "queued"; entry.Message = "Retry queued"; entry.Manifest = null; entry.RetryAfter = DateTime.MinValue; }
+  }
+  Notify(); Refresh();
+ }
+ internal void Cancel(string pathOrSha)
+ {
+  lock (sync)
+  {
+   if (disposed) return;
+   foreach (var entry in Matching(pathOrSha))
+   {
+    // Acceptance is sealed by the Ready receipt. Only optional disk cleanup remains; it is no
+    // longer a cancellable preparation and must not be relabelled as a cancelled raw attempt.
+    if (ReferenceEquals(active?.Entry, entry) && active.Accepted) continue;
+    entry.State = ReplayPreparationState.Cancelled; entry.Stage = "cancelled"; entry.Message = "Preparation cancelled; Retry starts a new attempt"; entry.RestartAfterSourceChange = false; if (ReferenceEquals(active?.Entry, entry)) { active.UserCancelled = true; active.Cancel.Cancel(); }
+   }
+  }
+  Notify();
+ }
+ IEnumerable<Entry> Matching(string value) => entries.Values.Where(e => string.Equals(e.Sha, value, StringComparison.OrdinalIgnoreCase) || observations.Any(o => string.Equals(o.Key, value, StringComparison.OrdinalIgnoreCase) && o.Value.Key == e.Sha + "-" + version)).ToArray();
+ // Force even the initial directory scan and immediately-completing hash reads off the caller's UI thread.
+ internal Task RefreshAsync() => Task.Run(RefreshCoreAsync);
+ async Task RefreshCoreAsync()
+ {
+  try { await scanGate.WaitAsync(stop.Token).ConfigureAwait(false); } catch (OperationCanceledException) { return; }
+  try
+  {
+   lock (sync) if (disposed) return;
+   var nextInventory = JsonSerializer.Serialize(options.InventoryProvider(), ReplayPreparationJson.Options);
+   lock (sync)
+   {
+    if (inventoryIdentity != nextInventory)
+    {
+     foreach (var entry in entries.Values.Where(e => !e.Installed && (e.State is ReplayPreparationState.Ready or ReplayPreparationState.NeedsMapAssets or ReplayPreparationState.NeedsAgentAssets)))
+     { entry.State = ReplayPreparationState.Queued; entry.Stage = "queued"; entry.Message = "Asset inventory changed; checking prepared replay"; entry.Manifest = null; }
+     inventoryIdentity = nextInventory;
+    }
+   }
+   await ScanAsync().ConfigureAwait(false);
+   lock (sync)
+   {
+    if (disposed) return;
+    if (active is { } job && !job.Accepted && !job.Cancel.IsCancellationRequested)
+    {
+     if (!SameSource(job.Path, job.Stamp))
+     { job.Entry.RestartAfterSourceChange = true; job.Entry.State = ReplayPreparationState.Cancelled; job.Entry.Message = "Source changed; waiting for a stable file"; job.Cancel.Cancel(); }
+     else
+     {
+      var resource = GetResources();
+      if (!resource.CanRun) { job.ResourceInterrupted = true; job.Entry.State = ReplayPreparationState.WaitingForResources; job.Entry.Message = Limit(resource.Reason); job.Cancel.Cancel(); }
+     }
+    }
+    if (active is null) StartNext();
+   }
+  }
+  catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+  catch (Exception error)
+  { lock (sync) status = "Replay folder or preparation cache is temporarily unavailable: " + Limit(error.Message); }
+  finally { scanGate.Release(); Notify(); }
+ }
+ async Task ScanAsync()
+ {
+  var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+  lock (sync) foreach (var path in manual) paths.Add(path);
+  try { foreach (var path in Directory.EnumerateFiles(options.SourceFolder, "*", SearchOption.TopDirectoryOnly)) if (string.Equals(Path.GetExtension(path), ".vrf", StringComparison.OrdinalIgnoreCase)) paths.Add(Path.GetFullPath(path)); lock (sync) status = "Watching for stable replay files"; }
+  catch (DirectoryNotFoundException) { lock (sync) status = "VALORANT Demos folder was not found; checking automatically"; }
+  catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { lock (sync) status = "Demos folder is temporarily unavailable; checking automatically"; return; }
+  lock (sync) foreach (var removed in observations.Keys.Where(x => !paths.Contains(x)).ToArray()) observations.Remove(removed);
+  foreach (var path in paths.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
+  {
+   stop.Token.ThrowIfCancellationRequested();
+   Stamp stamp;
+   try { ReplayPreparationPaths.NoReparse(path); stamp = ReadStamp(path); }
+   catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { lock (sync) observations.Remove(path); continue; }
+   Observation observation;
+   lock (sync)
+   {
+    if (!observations.TryGetValue(path, out observation!) || observation.Stamp != stamp) { observations[path] = new(stamp, options.UtcNow()); continue; }
+    if (observation.Key is not null || stamp.Bytes <= 0 || options.UtcNow() - observation.Since < options.StableFor) continue;
+   }
+   string sha;
+   try { sha = await ReplayPreparationPaths.HashAsync(path, stop.Token).ConfigureAwait(false); if (!SameSource(path, stamp)) continue; }
+   catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { continue; }
+   var key = sha + "-" + version;
+   Entry entry; bool added;
+   lock (sync)
+   {
+    observation.Key = key;
+    added = !entries.TryGetValue(key, out entry!);
+    if (added) entries[key] = entry = new(sha, stamp.Bytes);
+    else if (entry.RestartAfterSourceChange && !ReferenceEquals(active?.Entry, entry)) { entry.State = ReplayPreparationState.Queued; entry.RestartAfterSourceChange = false; }
+   }
+   if (added && options.IsInstalledReplaySha(sha)) lock (sync) { entry.Installed = true; entry.State = ReplayPreparationState.Ready; entry.Stage = "installed"; entry.Message = "Installed replay pack is available"; }
+   // On restart, let the pinned worker's cheap existing-pack branch re-resolve current map/agent assets.
+   // Its returned publication is independently verified below; a C# receipt alone never makes Ready.
+  }
+ }
+ void StartNext()
+ {
+  var entry = entries.Values.FirstOrDefault(e => (e.State is ReplayPreparationState.Queued or ReplayPreparationState.WaitingForResources) && e.RetryAfter <= options.UtcNow() && observations.Any(o => o.Value.Key == e.Sha + "-" + version && SameSource(o.Key, o.Value.Stamp)));
+  if (entry is null) return;
+  var source = observations.FirstOrDefault(o => o.Value.Key == entry.Sha + "-" + version && SameSource(o.Key, o.Value.Stamp));
+  if (source.Value is null) return;
+  var resources = GetResources();
+  if (!resources.CanRun) { entry.State = ReplayPreparationState.WaitingForResources; entry.Stage = "resources"; entry.Message = Limit(resources.Reason); return; }
+  entry.State = ReplayPreparationState.Preparing; entry.Stage = "starting"; entry.Message = "Preparing replay in the background";
+  var cancel = CancellationTokenSource.CreateLinkedTokenSource(stop.Token); active = new(entry, source.Key, source.Value.Stamp, cancel);
+  var job = active; _ = Task.Run(() => RunAsync(job));
+ }
+ ReplayPreparationResources GetResources()
+ { try { return options.ResourceGate(); } catch (Exception error) { return new(false, "Resource check unavailable: " + Limit(error.Message)); } }
+ ReplayPreparationRequest Request(string path, Stamp stamp, Entry entry, string attempt) => new("mvm-replay-preparation-request-1", path, entry.Sha, stamp.Bytes, stamp.Modified, version, attempt, publishRoot, Path.GetFullPath(options.AppRoot), options.InventoryProvider());
+ async Task RunAsync(Job job)
+ {
+  string? published = null;
+  string? cleanupReceipt = null;
+  ReplayPreparationRequest? request = null;
+  ReplayPreparationWorkerResult? result = null;
+  try
+  {
+   var attempt = ReplayPreparationPaths.Inside(attemptsRoot, job.Entry.Sha[..12] + "-" + Guid.NewGuid().ToString("N")); ReplayPreparationPaths.EnsureDirectory(attemptsRoot, attempt);
+   lock (sync) job.Entry.DetailsDirectory = attempt;
+   request = Request(job.Path, job.Stamp, job.Entry, attempt);
+   job.InventoryIdentity = JsonSerializer.Serialize(request.Inventory, ReplayPreparationJson.Options);
+   using var deadline = CancellationTokenSource.CreateLinkedTokenSource(job.Cancel.Token); deadline.CancelAfter(options.JobTimeout);
+   try { result = await worker.RunAsync(request, (stage, message) => { lock (sync) { if (!ReferenceEquals(active, job) || job.Cancel.IsCancellationRequested) return; job.Entry.Stage = Limit(stage); job.Entry.Message = Limit(message); } Notify(); }, deadline.Token).ConfigureAwait(false); }
+   catch (OperationCanceledException) when (!job.Cancel.IsCancellationRequested) { throw new InvalidDataException("Preparation exceeded its time budget; Retry starts a new attempt"); }
+   job.Cancel.Token.ThrowIfCancellationRequested();
+   if (!SameSource(job.Path, job.Stamp) || !string.Equals(await ReplayPreparationPaths.HashAsync(job.Path, deadline.Token).ConfigureAwait(false), job.Entry.Sha, StringComparison.OrdinalIgnoreCase))
+   { lock (sync) { job.Entry.RestartAfterSourceChange = true; job.Entry.State = ReplayPreparationState.Cancelled; job.Entry.Message = "Source changed; waiting for a stable file"; job.Cancel.Cancel(); } job.Cancel.Token.ThrowIfCancellationRequested(); }
+   if (result.Status == "ready")
+   {
+    try
+    {
+     await ReplayPreparationVerification.ValidateAsync(request, result, deadline.Token).ConfigureAwait(false);
+     await options.ValidatePublishedPackAsync(result.PublishedManifestPath!).WaitAsync(deadline.Token).ConfigureAwait(false);
+    }
+    catch { Quarantine(request, result); throw; }
+   }
+   else ReplayPreparationVerification.ValidateIdentity(request, result);
+   job.Cancel.Token.ThrowIfCancellationRequested();
+   lock (sync)
+   {
+    if (disposed || job.Cancel.IsCancellationRequested) return;
+    if (!SameSource(job.Path, job.Stamp)) { job.Entry.RestartAfterSourceChange = true; job.Entry.State = ReplayPreparationState.Cancelled; job.Entry.Message = "Source changed; waiting for a stable file"; return; }
+    if (job.InventoryIdentity != inventoryIdentity && result.Status is "ready" or "needs_map_assets" or "needs_agent_assets")
+    { job.Entry.State = ReplayPreparationState.Queued; job.Entry.Stage = "queued"; job.Entry.Message = "Asset inventory changed; rechecking prepared replay"; return; }
+    Apply(job.Entry, result);
+    if (job.Entry.State == ReplayPreparationState.WaitingForResources) job.Entry.RetryAfter = options.UtcNow() + TimeSpan.FromSeconds(Math.Max(5, options.PollInterval.TotalSeconds * 5));
+    if (job.Entry.State == ReplayPreparationState.Ready)
+    {
+     var receipt = ReplayPreparationPaths.Inside(recordsRoot, job.Entry.Sha + "-" + version + ".json");
+     var temporary = receipt + "." + Guid.NewGuid().ToString("N") + ".tmp";
+     File.WriteAllText(temporary, JsonSerializer.Serialize(result, ReplayPreparationJson.Options)); File.Move(temporary, receipt, true); published = result.PublishedManifestPath;
+     job.Accepted = true; cleanupReceipt = receipt;
+    }
+   }
+   // Disk deletion and even metadata reads can block in antivirus/filesystem filters. The actual
+   // loaders and atomic Ready receipt have succeeded; prune optional streams without holding sync,
+   // so Snapshot/Find remain responsive, then publish the completion callback in finally.
+   if (cleanupReceipt is not null) RecordAcceptedCleanup(request, result, cleanupReceipt);
+  }
+  catch (OperationCanceledException) when (!job.Cancel.IsCancellationRequested)
+  { lock (sync) { job.Entry.State = ReplayPreparationState.Failed; job.Entry.Stage = "timeout"; job.Entry.Message = "Preparation exceeded its time budget; Retry starts a new attempt"; } }
+  catch (OperationCanceledException)
+  {
+   lock (sync)
+   {
+    if (job.ResourceInterrupted && !job.UserCancelled && !disposed) { job.Entry.State = ReplayPreparationState.WaitingForResources; job.Entry.Stage = "resources"; }
+    else if (job.Entry.State != ReplayPreparationState.Cancelled) { job.Entry.State = ReplayPreparationState.Cancelled; job.Entry.Stage = "cancelled"; job.Entry.Message = "Preparation cancelled"; }
+   }
+  }
+  catch (Exception error)
+  { lock (sync) { if (!disposed && !job.UserCancelled) { job.Entry.State = ReplayPreparationState.Failed; job.Entry.Stage = "failed"; job.Entry.Message = Limit(error.Message); } } }
+  finally
+  {
+   bool refresh;
+   lock (sync)
+   {
+    if (ReferenceEquals(active, job)) active = null;
+    if (job.UserCancelled || job.Cancel.IsCancellationRequested || job.Entry.State != ReplayPreparationState.Ready) published = null;
+    if (!job.UserCancelled && job.Entry.RestartAfterSourceChange && observations.Any(o => o.Value.Key == job.Entry.Sha + "-" + version && SameSource(o.Key, o.Value.Stamp))) { job.Entry.State = ReplayPreparationState.Queued; job.Entry.RestartAfterSourceChange = false; }
+    refresh = job.Entry.State != ReplayPreparationState.WaitingForResources; job.Cancel.Dispose();
+   }
+   Notify(); if (published is not null) { try { Published?.Invoke(published); } catch { } } if (refresh && !stop.IsCancellationRequested) Refresh();
+  }
+ }
+ void RecordAcceptedCleanup(ReplayPreparationRequest request, ReplayPreparationWorkerResult result, string receipt)
+ {
+  ReplayPreparationAttemptCleanup.Report report;
+  try { report = ReplayPreparationAttemptCleanup.DeleteAcceptedStreams(request, result, attemptsRoot, receipt); }
+  catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or KeyNotFoundException or InvalidOperationException or System.Security.SecurityException)
+  { report = new("refused", 0, 0, Limit(error.Message)); }
+  // Cleanup is bounded best effort and cannot invalidate a genuinely accepted pack.
+  try { File.WriteAllText(ReplayPreparationPaths.Inside(request.AttemptRoot, "cleanup-result.json"), JsonSerializer.Serialize(report, ReplayPreparationJson.Options)); }
+  catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or System.Security.SecurityException) { }
+ }
+ void Quarantine(ReplayPreparationRequest request, ReplayPreparationWorkerResult result)
+ {
+  // Only this worker's exact-SHA generated directory may be moved out of the discoverable root.
+  // Keep the rejected bytes for diagnosis; never touch installed/manual packs or source files.
+  try
+  {
+   var directory = ReplayPreparationPaths.Inside(publishRoot, request.SourceSha256);
+   if (result.PublishedManifestPath is null || !string.Equals(Path.GetFullPath(result.PublishedManifestPath), Path.Combine(directory, "replay-manifest.json"), StringComparison.OrdinalIgnoreCase) || !Directory.Exists(directory)) return;
+   ReplayPreparationPaths.EnsureDirectory(options.AppRoot, rejectedRoot);
+   Directory.Move(directory, ReplayPreparationPaths.Inside(rejectedRoot, request.SourceSha256 + "-" + Guid.NewGuid().ToString("N")));
+  }
+  catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
+ }
+ static void Apply(Entry entry, ReplayPreparationWorkerResult result)
+ {
+  entry.State = result.Status switch { "ready" => ReplayPreparationState.Ready, "needs_map_assets" => ReplayPreparationState.NeedsMapAssets, "needs_agent_assets" => ReplayPreparationState.NeedsAgentAssets, "unsupported_version" => ReplayPreparationState.UnsupportedVersion, "waiting_for_resources" => ReplayPreparationState.WaitingForResources, "cancelled" => ReplayPreparationState.Cancelled, _ => ReplayPreparationState.Failed };
+  entry.Stage = Limit(result.Stage.Length > 0 ? result.Stage : result.Status); entry.Message = Limit(result.Message.Length > 0 ? result.Message : result.Status.Replace('_', ' ')); entry.Manifest = result.Status == "ready" ? result.PublishedManifestPath : null;
+  entry.Unavailable = result.UnavailableLayers.ValueKind switch
+  {
+   JsonValueKind.Object => result.UnavailableLayers.EnumerateObject().Take(64).Select(p => Limit(p.Name + ": " + p.Value.ToString())).ToArray(),
+   JsonValueKind.Array => result.UnavailableLayers.EnumerateArray().Take(64).Select(p => Limit(p.ToString())).ToArray(),
+   _ => []
+  };
+  entry.Logs = result.LogPaths.Take(64).ToArray();
+  entry.MatchPrepared = result.MatchPrepared || result.Status == "ready";
+ }
+ static Stamp ReadStamp(string path) { var info = new FileInfo(path); return new(info.Length, info.LastWriteTimeUtc.Ticks, info.CreationTimeUtc.Ticks); }
+ static bool SameSource(string path, Stamp stamp) { try { ReplayPreparationPaths.NoReparse(path); return ReadStamp(path) == stamp; } catch { return false; } }
+ static string Limit(string value) => value.Length <= 2048 ? value : value[..2048];
+ void Notify() { ReplayPreparationSnapshot snapshot; lock (sync) { if (disposed) return; snapshot = CreateSnapshot(); if (notified is not null && notified.Status == snapshot.Status && notified.Items.SequenceEqual(snapshot.Items)) return; notified = snapshot; } try { Changed?.Invoke(snapshot); } catch { } }
+ public void Dispose()
+ { lock (sync) { if (disposed) return; disposed = true; stop.Cancel(); active?.Cancel.Cancel(); } }
+}

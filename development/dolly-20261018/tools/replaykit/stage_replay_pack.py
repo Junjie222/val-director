@@ -14,16 +14,166 @@ by the app (fail-soft) and listed under "absent_layers" with the reason given he
 
   python -B stage_replay_pack.py <new-pack-dir> --replay <vrf> --match <source-match dir> --map-codename Rook --map-name Corrode
       [--abilities f] [--cosmetics f] [--weapon-state f] [--inspections f] [--movement-state f] [--muzzle f]
+      [--deaths f] [--dropped-weapons f] [--audio resolved-session.json]
       [--eye-offset-cm 67.1285 --pov-fov 103 --convention-basis "..."] [--absent layer=reason ...] [--title ...] [--mode ...]
 """
-import argparse, collections, hashlib, json, pathlib, shutil
-def sha(p): return hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()
+import argparse, collections, hashlib, json, math, pathlib, shutil, struct
+def sha(p):
+    digest = hashlib.sha256()
+    with pathlib.Path(p).open('rb') as stream:
+        for block in iter(lambda: stream.read(1 << 20), b''): digest.update(block)
+    return digest.hexdigest()
 def load(p): return json.loads(pathlib.Path(p).read_text(encoding='utf-8'))
+def require(ok, reason):
+    if not ok: raise ValueError(reason)
+
+def inside(root, relative):
+    # Resolve symlinks as well as '..'; copied audio must retain the loader's
+    # exact relative reference graph, with no access outside its source folder.
+    require(isinstance(relative, str) and relative and not pathlib.PureWindowsPath(relative).is_absolute(), 'audio dependency escapes source folder')
+    path = pathlib.Path(relative)
+    require(not path.is_absolute(), 'audio dependency escapes source folder')
+    full = (root / path).resolve()
+    require(full.is_relative_to(root.resolve()), 'audio dependency escapes source folder: ' + relative)
+    return full
+
+def death_counts(d, md, match_sha):
+    require(d.get('match_data_sha256') == match_sha, 'deaths match identity mismatch')
+    rows = d['records']; require(len(rows) == d['count'] and len(rows) <= len(md['kills']), 'deaths record count mismatch')
+    identities = set()
+    for row in rows:
+        index = row['kill_index']; require(type(index) is int and 0 <= index < len(md['kills']), 'death canonical kill index')
+        kill = md['kills'][index]; victim = row['victim_player']; killer = row['killer_player']; t = row['time_ms']
+        require((t, victim, killer) == (kill['time_ms'], kill['victim'], kill['killer']), 'death canonical kill association')
+        require(row['victim_guid'] == md['players'][victim]['character_guid'] and row['killer_guid'] == md['players'][killer]['character_guid'], 'death player identity')
+        identity = (victim, t); require(identity not in identities, 'duplicate death identity'); identities.add(identity)
+        provenance = row['provenance']; require(provenance['status'] == 'recorded' and provenance['candidate_count'] == 1, 'death recorded provenance')
+        require(0 <= row['fatal_rpc_time_ms'] <= md['duration_ms'] and abs(row['fatal_rpc_time_ms'] - t) <= 100 and row['packet_id'] >= 0 and row['montage_guid'] >= 0, 'death RPC time/identity')
+    return {'recorded': len(rows)}
+
+def drop_counts(d, md, match_sha):
+    require(d.get('source_match_sha256') == match_sha, 'dropped weapons match identity mismatch')
+    extraction = d['extraction']; duration = md['duration_ms']
+    require(extraction.get('complete') is True and extraction.get('coverage_end_ms') == duration and extraction.get('outcome') == 'traversal_completed', 'dropped weapons incomplete coverage')
+    units = d['coordinates']
+    require(units.get('spawn_location_scale_to_cm') == 1 and units.get('replicated_movement_location_scale_to_cm') == 100 and units.get('linear_velocity_scale_to_cm_s') == 1 and units.get('movement_location_scale_validated') is True, 'dropped weapons units not validated')
+    actors = d['actors']; require(len(actors) <= 10000 and len({a['id'] for a in actors}) == len(actors), 'dropped weapons actor identity/count')
+    require(all(a['coverage_end_ms'] == duration for a in actors), 'dropped weapons actor coverage')
+    derived = {'actors': len(actors), 'chains': len(d['chains']), 'movement_samples': sum(s['kind'] == 'replicated_movement' for a in actors for s in a['samples'])}
+    require(all(d['counts'].get(key) == value for key, value in derived.items()), 'dropped weapons counts mismatch')
+    return derived
+
+def validate_pcm(path, info):
+    require(path.stat().st_size <= 32 << 20, 'audio PCM clip byte limit')
+    raw = path.read_bytes()
+    require(info.get('sample_format') == 'Float32' and info.get('wave_format_tag') == 3 and info.get('bits_per_sample') == 32 and len(raw) >= 44 and raw[:4] == b'RIFF' and raw[8:12] == b'WAVE', 'audio PCM must be a catalogued Float32 WAV')
+    end = struct.unpack_from('<I', raw, 4)[0] + 8
+    require(end <= len(raw), 'audio PCM truncated WAV')
+    at = 12; rate = channels = 0; samples = None; chunks = 0
+    while at + 8 <= end:
+        chunks += 1; require(chunks <= 4096, 'audio PCM chunk limit')
+        kind = raw[at:at+4]; size = struct.unpack_from('<I', raw, at+4)[0]; start = at+8
+        require(size <= end-start, 'audio PCM truncated chunk')
+        if kind == b'fmt ':
+            require(size >= 16, 'audio PCM format chunk')
+            tag, channels, rate, _, align, bits = struct.unpack_from('<HHIIHH', raw, start)
+            require(tag == 3 and bits == 32 and channels in (1, 2) and align == channels*4, 'audio PCM format/alignment')
+        elif kind == b'data':
+            require(samples is None, 'audio PCM duplicate data chunk'); samples = memoryview(raw)[start:start+size]
+        at = start+size+(size & 1)
+    require(samples is not None and len(samples) > 0 and channels in (1, 2) and 8000 <= rate <= 192000, 'audio PCM format/data missing')
+    require(len(samples) % (channels*4) == 0 and info.get('sample_rate') == rate and info.get('channels') == channels and info.get('sample_data_bytes') == len(samples) and info.get('frame_count') == len(samples)//(channels*4) and info.get('pcm_data_sha256') == hashlib.sha256(samples).hexdigest(), 'audio PCM catalog/data pin mismatch')
+    require(all(math.isfinite(v[0]) for v in struct.iter_unpack('<f', samples)), 'audio PCM nonfinite sample')
+
+def audio_dependencies(session_path, session, replay_sha, build, duration):
+    """Validate and enumerate pinned playback dependencies without resolving media.
+
+    Source files retain their bytes and relative names. This validates packaging
+    identity/closure; it does not claim native audio selection or mix parity.
+    """
+    root = pathlib.Path(session_path).resolve().parent
+    dependencies = {}; byte_count = 0
+    def pinned(base, relative, pin, json_file=False):
+        nonlocal byte_count
+        path = inside(base, relative)
+        require(path.is_file(), 'audio dependency missing: ' + str(path))
+        require(isinstance(pin, str) and len(pin) == 64 and all(c in '0123456789abcdefABCDEF' for c in pin) and sha(path) == pin.lower(), 'audio dependency pin mismatch: ' + str(path))
+        require(path.is_relative_to(root), 'audio dependency escapes session folder')
+        rel = path.relative_to(root).as_posix()
+        if rel not in dependencies:
+            byte_count += path.stat().st_size
+            require(byte_count <= 1 << 30, 'audio dependency disk budget exceeded')
+            dependencies[rel] = {'path': path, 'sha256': pin.lower(), 'bytes': path.stat().st_size}
+        if json_file:
+            require(path.stat().st_size <= 16 << 20, 'audio dependency JSON byte limit')
+            return load(path), path
+        return path
+    def reference(base, ref): return pinned(base, ref['file'], ref['sha256'], True)
+    capture, _ = reference(root, session['captured_events'])
+    require(capture.get('schema') == 'mvm-native-audio-events-1' and capture.get('source_replay_sha256') == replay_sha and capture.get('source_replay_build') == build and capture.get('duration_ms') == duration, 'audio captured identity/duration mismatch')
+    rate = session['timeline_sample_rate']
+    require(type(rate) is int and 8000 <= rate <= 192000 and session['duration_frames'] == (duration * rate + 500) // 1000, 'audio timeline duration mismatch')
+    for key in ('resolution_policy_id', 'listener_policy_id'): require(isinstance(session.get(key), str) and session[key], 'audio policy identity missing')
+    bank, bank_path = reference(root, session['bank_catalog']); bank_root = bank_path.parent
+    require(bank.get('schema') == 'native-replay-audio-bank/1' and bank.get('production_event_mapping_allowed') is True and bank.get('source_replay_sha256') == replay_sha and bank.get('source_replay_build', build) == build, 'audio bank replay/build identity mismatch')
+    pairs = [('encoded_path', 'encoded_sha256'), ('pcm_path', 'pcm_file_sha256'), ('composite_graph_path', 'composite_graph_sha256'), ('source_metadata_path', 'source_metadata_sha256'), ('source_bank_path', 'source_bank_sha256'), ('source_event_metadata_path', 'source_event_metadata_sha256'), ('source_graph_path', 'source_graph_sha256')]
+    def catalog_files(catalog, base):
+        require(len(catalog.get('clips', [])) <= 4096, 'audio clip count limit')
+        for item in catalog.get('clips', []) + catalog.get('event_variant_memberships', []) + catalog.get('native_event_composite_memberships', []):
+            for path_key, pin_key in pairs:
+                require((path_key in item) == (pin_key in item), 'audio dependency path/pin incomplete: ' + path_key)
+                if path_key in item: pinned(base, item[path_key], item[pin_key])
+        for clip in catalog.get('clips', []):
+            validate_pcm(inside(base, clip['pcm_path']), clip)
+    catalog_files(bank, bank_root)
+    for ref in session.get('source_rule_files', []): reference(root, ref)
+    if 'composite_source' in session:
+        composite = session['composite_source']; bridge, _ = reference(root, composite['bridge'])
+        require(composite['bridge']['sha256'] == '7b10d8c633c5da9b10d246ccc799fd08d4d1e505c4610d6ea5aba441db467cf5', 'audio unsupported composite bridge pin')
+        mapping = {}
+        for item in composite['artifact_map']:
+            key = item['source_path'].replace('\\', '/'); value = item['file']
+            require(key not in mapping or mapping[key] == value, 'audio ambiguous composite artifact map')
+            inside(root, value); mapping[key] = value
+        references = {}
+        def collect(value):
+            if isinstance(value, dict):
+                ref = value.get('path', value.get('file'))
+                if isinstance(ref, str) and isinstance(value.get('sha256'), str):
+                    key = ref.replace('\\', '/'); pin = value['sha256']
+                    require(key not in references or references[key] == pin, 'audio ambiguous composite source pin'); references[key] = pin
+                for item in value.values(): collect(item)
+            elif isinstance(value, list):
+                for item in value: collect(item)
+        collect(bridge)
+        def mapped(ref):
+            key = ref.get('path', ref.get('file')).replace('\\', '/')
+            require(key in mapping, 'audio composite artifact map missing reference')
+            return pinned(root, mapping[key], ref['sha256'], True)
+        base_bridge, _ = mapped(bridge['base_source_bridge']); collect(base_bridge)
+        catalog, catalog_path = mapped(bridge['composite_catalog'])
+        for item in catalog.get('clips', []) + catalog.get('native_event_composite_memberships', []):
+            for path_key, pin_key in pairs:
+                if path_key in item:
+                    key = item[path_key].replace('\\', '/'); pin = item[pin_key]
+                    require(key not in references or references[key] == pin, 'audio ambiguous composite catalog pin'); references[key] = pin
+        require(set(mapping) == set(references), 'audio composite artifact map coverage mismatch')
+        for key, pin in references.items(): pinned(root, mapping[key], pin)
+        catalog_files(catalog, catalog_path.parent)
+    captured = capture['events']; resolved = session['events']
+    require(len(captured) <= 100000 and len(resolved) <= 100000, 'audio event count limit')
+    captured_ids = {e['event_id'] for e in captured}; resolved_ids = {e['event_id'] for e in resolved}
+    require(len(captured_ids) == len(captured) and len(resolved_ids) == len(resolved) and resolved_ids <= captured_ids, 'audio captured/resolved event identity mismatch')
+    playable = sum(e.get('resolution_status') == 'Reconstructed' for e in resolved)
+    counts = {'captured': len(captured), 'playable': playable, 'unresolved': len(captured) - playable}
+    require(all(session.get('counts', {}).get(key) == value for key, value in counts.items()), 'audio declared counts mismatch')
+    return counts, dependencies
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('out'); ap.add_argument('--replay', required=True); ap.add_argument('--match', required=True)
     ap.add_argument('--map-codename', required=True); ap.add_argument('--map-name', required=True); ap.add_argument('--map-package')
-    for n in ('abilities', 'cosmetics', 'weapon-state', 'inspections', 'movement-state', 'muzzle'): ap.add_argument('--'+n)
+    for n in ('abilities', 'cosmetics', 'weapon-state', 'inspections', 'movement-state', 'muzzle', 'deaths', 'dropped-weapons', 'audio'): ap.add_argument('--'+n)
     ap.add_argument('--eye-offset-cm', type=float); ap.add_argument('--pov-fov', type=float); ap.add_argument('--convention-basis', default='')
     ap.add_argument('--absent', action='append', default=[]); ap.add_argument('--title'); ap.add_argument('--mode', default='')
     ap.add_argument('--recording-basis', default='')
@@ -57,6 +207,15 @@ def main():
     layer('inspections', a.inspections, 'source-weapon-state/weapon-inspections.json', 'mvm-recorded-inspection-1', lambda d: {'effects': d['effect_count'], 'start_groups': d['distinct_start_group_count'], 'classes': d['native_class_count']})
     layer('movement_state', a.movement_state, 'source-movement-state/movement-state-data.json', 'mvm-recorded-movement-modes-1', lambda d: {'rows': len(d['raw_fields'])})
     layer('muzzle', a.muzzle, 'source-effects/native-muzzle-profiles.json', 'mvm-native-muzzle-profiles-1', lambda d: {'shots': len(d['shots'])})
+    match_sha = sha(match_dir/'match-data.json')
+    layer('deaths', a.deaths, 'source-deaths/death-data.json', 'mvm-death-data-1', lambda d: death_counts(d, md, match_sha))
+    layer('dropped_weapons', a.dropped_weapons, 'source-dropped-weapons/dropped-weapons.json', 'mvm-dropped-weapons-1', lambda d: drop_counts(d, md, match_sha))
+    if a.audio:
+        audio = load(a.audio)
+        require(audio.get('schema') == 'native-replay-audio-session/1' and audio.get('source_replay_sha256') == replay_sha and audio.get('source_replay_build') == md.get('replay_build'), 'audio replay/build identity mismatch')
+        audio_counts, dependencies = audio_dependencies(a.audio, audio, replay_sha, md.get('replay_build'), duration)
+        layers['native_audio'] = put(a.audio, 'source-native-audio/session.json') | {'counts': audio_counts, 'dependencies': [put(value['path'], 'source-native-audio/'+relative) | {'bytes': value['bytes']} for relative, value in sorted(dependencies.items())]}
+    else: absent.setdefault('native_audio', 'not staged')
     for k in ('cosmetics',):
         if k in layers: assert layers[k]['counts']['roster'] == [p['character_guid'] for p in md['players']], 'cosmetic roster must follow the match roster'
     manifest = {'schema': 'mvm-replay-pack-1', 'id': replay_sha[:8], 'title': a.title or md.get('replay_build', ''), 'mode': a.mode,

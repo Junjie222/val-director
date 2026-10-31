@@ -123,6 +123,9 @@ sealed class ValueField : Grid
  // Animation state shown on the bar (Blender's convention): amber on a key, green while interpolated between keys.
  public KeyMark KeyState{get=>keyState;set{if(keyState==value)return;keyState=value;bar.InvalidateVisual();}}
  public double Value=>value;public bool IsEditing=>editing;
+ double? dragUnitsPerPixel;
+ // Optional scrub rate in displayed units; typing and saved values retain the field's complete range.
+ public double? DragUnitsPerPixel{get=>dragUnitsPerPixel;set{if(value is { } rate&&(!double.IsFinite(rate)||rate<=0))throw new ArgumentOutOfRangeException(nameof(value));dragUnitsPerPixel=value;}}
  // A drag's token (one per mouse press) while the bar is being dragged; null for typed values. Scene keys merge one drag into one undo step.
  public object? DragGesture=>bar.Dragging?(object)(Name,bar.Presses):null;public double Minimum=>min;public double Maximum=>max;
  public string? Error {get;private set;}
@@ -130,6 +133,8 @@ sealed class ValueField : Grid
  {
   Name=name;this.min=min;this.max=max;this.step=step;this.decimals=decimals;this.unit=unit;Height=22;
   bar=new Bar(this);Children.Add(bar);Children.Add(box);box.Name=name+"Value";
+  box.PreviewTextInput+=(s,e)=>e.Handled=!CanInsertNumber(e.Text);
+  DataObject.AddPastingHandler(box,(s,e)=>{var text=e.DataObject.GetData(DataFormats.UnicodeText) as string??e.DataObject.GetData(DataFormats.Text) as string;if(text is null||!CanInsertNumber(text))e.CancelCommand();});
   box.KeyDown+=(s,e)=>{if(e.Key==Key.Enter){CommitText();e.Handled=true;}else if(e.Key==Key.Escape){Cancel();e.Handled=true;}};box.LostKeyboardFocus+=(s,e)=>{if(editing&&!CommitText())Cancel();};
   AutomationProperties.SetName(this,name);IsEnabledChanged+=(s,e)=>bar.InvalidateVisual();
  }
@@ -139,6 +144,18 @@ sealed class ValueField : Grid
  public void SetValue(double v){if(!double.IsFinite(v))return;var c=Math.Clamp(v,min,max);if(c==value&&!editing)return;value=c;bar.InvalidateVisual();}
  void Apply(double v,bool snap=true){v=Math.Clamp(v,min,max);if(snap&&step>0)v=Math.Round(Math.Round(v/step)*step,Math.Max(decimals,6));v=Math.Clamp(v,min,max);if(v==value)return;value=v;bar.InvalidateVisual();ValueChanged?.Invoke(v);}
  public void BeginEdit(){if(editing)return;editing=true;Error=null;box.BorderBrush=null;box.Text=Props.Number(value,Math.Max(decimals,1));box.Visibility=Visibility.Visible;bar.Visibility=Visibility.Hidden;box.Focus();box.SelectAll();}
+ bool CanInsertNumber(string text)=>NumericDraft(box.Text.Remove(box.SelectionStart,box.SelectionLength).Insert(box.SelectionStart,text));
+ // Permit incomplete signs, decimals and exponents while typing; completed numbers must be finite and invariant.
+ static bool NumericDraft(string text)
+ {
+  static bool Digit(char c)=>c>='0'&&c<='9';
+  static bool Finite(string s)=>double.TryParse(s,NumberStyles.Float,CultureInfo.InvariantCulture,out var v)&&double.IsFinite(v);
+  var i=0;var digits=0;if(i<text.Length&&(text[i]=='+'||text[i]=='-'))i++;
+  while(i<text.Length&&Digit(text[i])){i++;digits++;}if(i<text.Length&&text[i]=='.'){i++;while(i<text.Length&&Digit(text[i])){i++;digits++;}}
+  if(i==text.Length)return digits==0||Finite(text);if(digits==0||(text[i]!='e'&&text[i]!='E'))return false;i++;
+  if(i<text.Length&&(text[i]=='+'||text[i]=='-'))i++;var exponent=i;while(i<text.Length&&Digit(text[i]))i++;
+  return i==text.Length&&(i==exponent||Finite(text));
+ }
  // Typed entry: returns false (and keeps the draft highlighted) when it is not a number inside the range.
  public bool TypeForChecks(string text){BeginEdit();box.Text=text;return CommitText();}
  public bool CommitText()
@@ -151,12 +168,12 @@ sealed class ValueField : Grid
  }
  public bool CommitPending()=>!editing||CommitText();
  public void Cancel(){Error=null;End();}
- void End(){editing=false;box.Visibility=Visibility.Collapsed;bar.Visibility=Visibility.Visible;if(box.IsKeyboardFocusWithin)Keyboard.ClearFocus();}
+ void End(){var restore=box.IsKeyboardFocusWithin;editing=false;bar.Visibility=Visibility.Visible;if(restore)bar.Focus();box.Visibility=Visibility.Collapsed;}
  sealed class Bar:FrameworkElement
  {
   readonly ValueField owner;Point down;double downValue;bool dragging,pressed;
   public bool Dragging=>dragging;public int Presses {get;private set;}
-  public Bar(ValueField owner){this.owner=owner;Cursor=Cursors.SizeWE;Focusable=false;}
+  public Bar(ValueField owner){this.owner=owner;Cursor=Cursors.SizeWE;Focusable=true;KeyboardNavigation.SetIsTabStop(this,false);}
   protected override void OnRender(DrawingContext dc)
   {
    // Disabled (e.g. Compensation while auto exposure is off): flat, grey fill and dim text, so it reads as unavailable. Animated (Blender's
@@ -173,10 +190,10 @@ sealed class ValueField : Grid
   protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e){base.OnMouseLeftButtonDown(e);down=e.GetPosition(this);downValue=owner.value;pressed=true;Presses++;dragging=false;CaptureMouse();e.Handled=true;}
   protected override void OnMouseMove(MouseEventArgs e)
   {
-   base.OnMouseMove(e);if(!pressed||e.LeftButton!=MouseButtonState.Pressed)return;var p=e.GetPosition(this);var dx=p.X-down.X;if(!dragging&&Math.Abs(dx)<3)return;if(!dragging){dragging=true;DragCancel.Begin(this,Cancel);}
-   var fine=Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)?.1:1;var v=downValue+dx/Math.Max(40,ActualWidth)*(owner.max-owner.min)*fine;if(Keyboard.Modifiers.HasFlag(ModifierKeys.Control)&&owner.step>0)v=Math.Round(v/(owner.step*10))*owner.step*10;owner.Apply(v);
+   base.OnMouseMove(e);if(!pressed||e.LeftButton!=MouseButtonState.Pressed)return;var p=e.GetPosition(this);var dx=p.X-down.X;if(!dragging&&Math.Abs(dx)<3&&Math.Abs(p.Y-down.Y)<3)return;if(!dragging){dragging=true;DragCancel.Begin(this,Cancel);}
+   var fine=Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)?.1:1;var delta=owner.DragUnitsPerPixel is { } rate?dx*rate:dx/Math.Max(40,ActualWidth)*(owner.max-owner.min);var v=downValue+delta*fine;if(Keyboard.Modifiers.HasFlag(ModifierKeys.Control)&&owner.step>0)v=Math.Round(v/(owner.step*10))*owner.step*10;owner.Apply(v);
   }
-  protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e){base.OnMouseLeftButtonUp(e);if(!pressed)return;pressed=false;DragCancel.End(this);ReleaseMouseCapture();if(!dragging)owner.BeginEdit();dragging=false;InvalidateVisual();e.Handled=true;}
+  protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e){base.OnMouseLeftButtonUp(e);if(!pressed)return;var p=e.GetPosition(this);var wasDragging=dragging||Math.Abs(p.X-down.X)>=3||Math.Abs(p.Y-down.Y)>=3;pressed=false;DragCancel.End(this);ReleaseMouseCapture();if(!wasDragging)owner.BeginEdit();dragging=false;InvalidateVisual();e.Handled=true;}
   protected override void OnMouseRightButtonDown(MouseButtonEventArgs e){base.OnMouseRightButtonDown(e);if(pressed){Cancel();e.Handled=true;}}
   protected override void OnLostMouseCapture(MouseEventArgs e){base.OnLostMouseCapture(e);pressed=false;dragging=false;DragCancel.End(this);InvalidateVisual();}
   // Right-click or Esc while the button is held: back to the value from before the press, and the owner undoes what the drag did.
@@ -208,9 +225,9 @@ sealed class ColorField : Grid
  internal object? Gesture=>picking is not null?(object)(Name,picks):null;
  public ColorField(string name,(string Name,Color Color)[] presets)
  {
-  Name=name;ColumnDefinitions.Add(new(){Width=GridLength.Auto});ColumnDefinitions.Add(new());Height=22;
+  Name=name;Focusable=true;KeyboardNavigation.SetIsTabStop(this,false);ColumnDefinitions.Add(new(){Width=GridLength.Auto});ColumnDefinitions.Add(new());Height=22;
   var button=new Button{Content=swatch,Padding=new(0),Margin=new(0),Focusable=false,Background=Brushes.Transparent,BorderBrush=Brushes.Transparent,MinHeight=22,ToolTip="Open the colour picker"};Children.Add(button);
-  hex.Name=name+"Hex";Grid.SetColumn(hex,1);Children.Add(hex);hex.KeyDown+=(o,e)=>{if(e.Key==Key.Enter){CommitHex();Keyboard.ClearFocus();e.Handled=true;}else if(e.Key==Key.Escape){Show();Keyboard.ClearFocus();e.Handled=true;}};hex.LostKeyboardFocus+=(o,e)=>CommitHex();
+  hex.Name=name+"Hex";Grid.SetColumn(hex,1);Children.Add(hex);hex.KeyDown+=(o,e)=>{if(e.Key==Key.Enter){if(CommitHex())EndHexEdit();e.Handled=true;}else if(e.Key==Key.Escape){hex.Text=$"#{color.R:X2}{color.G:X2}{color.B:X2}";EndHexEdit();e.Handled=true;}};hex.LostKeyboardFocus+=(o,e)=>CommitHex();
   square=new HsvSquare(this){Width=200,Height=140};hue=new HueStrip(this){Width=200,Height=14,Margin=new(0,8,0,8)};
   var presetRow=new WrapPanel{Width=200};foreach(var p in presets){var c=p.Color;var b=new Button{Width=30,Height=20,Padding=new(0),Margin=new(0,0,4,4),Focusable=false,ToolTip=p.Name,Background=new SolidColorBrush(c),BorderBrush=TimelineInk.B(0xFF111111),Content=null};b.Click+=(o,e)=>SetFromUser(c);presetRow.Children.Add(b);}
   popup.Child=new Border{Background=TimelineInk.B(0xFF202020),BorderBrush=TimelineInk.B(0xFF3A3A3A),BorderThickness=new(1),CornerRadius=new(4),Padding=new(10),Child=new StackPanel{Children={square,hue,presetRow}}};popup.PlacementTarget=this;
@@ -219,6 +236,7 @@ sealed class ColorField : Grid
  public void SetValue(Color c){if(c==color)return;color=c;(h,s,v)=ToHsv(c);Show();}
  internal void SetFromUser(Color c){if(c==color)return;color=c;(h,s,v)=ToHsv(c);Show();ColorChanged?.Invoke(c);}
  internal bool TypeForChecks(string text){hex.Text=text;return CommitHex();}
+ void EndHexEdit(){if(hex.IsKeyboardFocusWithin)Focus();Show();}
  bool CommitHex()
  {
   if(updating)return true;var t=hex.Text.Trim().TrimStart('#');

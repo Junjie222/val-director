@@ -103,7 +103,11 @@ static class AnimationStudioVerification
     cancellationRaces.Add(new{Preview=traced?"traced-256-spp":"draft-raster",Final="draft-raster",File=Path.GetRelativePath(root,file!),decoded.PixelWidth,decoded.PixelHeight,NonUniformPixels=varied});
    }
    await PreviewThenFinal(false);await PreviewThenFinal(true);stats["PreviewCancellationRaces"]=cancellationRaces;
-   var legacy=StudioStartup.CreateProject(store,store.ProjectsFolder,"Legacy neutral check",ReplayViewerLauncher.BundledReplay);w.SwitchTo(legacy);Check(RenderSettings.Composition==new CompositionSettings(),"Opening a project without composition clears the previous grade and focus settings.");w.SetCompositionForChecks(new(){TracedPreview=false});
+   var legacy=StudioStartup.CreateProject(store,store.ProjectsFolder,"Legacy neutral check",ReplayViewerLauncher.BundledReplay);w.SwitchTo(legacy);
+   var switched=RenderSettings.CaptureComposition();var defaults=new CompositionSettings();
+   stats["LegacyCompositionDifferences"]=typeof(CompositionSettings).GetProperties().Where(p=>!Equals(p.GetValue(switched),p.GetValue(defaults))).Select(p=>new{Name=p.Name,Actual=p.GetValue(switched),Default=p.GetValue(defaults)}).ToArray();
+   // Project application attaches an empty runtime object snapshot; every persisted look/focus field must still reset exactly.
+   Check((switched with{Objects=null})==defaults&&switched.Objects is null or {Count:0},"Opening a project without composition clears the previous grade and focus settings.");w.SetCompositionForChecks(new(){TracedPreview=false});
    w.LookPreview!.Cancel();RenderSettings.RestoreComposition(new(){TracedPreview=false});var traceCounts=new List<int>();
    for(var i=0;i<5;i++){await w.Gpu.CapturePathTracedFrameAsync(pathFrame,320,180,1,null,false).WaitAsync(TimeSpan.FromMinutes(3));traceCounts.Add(w.Gpu.TraceMaterialCount);Check(w.Gpu.TracePlayerBodiesDrawn>0,"Traced frame has independently counted player geometry.");}
    Check(traceCounts.Distinct().Count()==1,"Repeated traced frames reuse dynamic materials without table growth.");stats["TraceMaterialCounts"]=traceCounts;

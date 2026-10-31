@@ -8,6 +8,16 @@ public partial class App : Application
  {
   base.OnStartup(e);
   PresentationBindings.Configure();
+  if(e.Args.Length==2&&e.Args[0]=="--verify-lens-flare-finite")
+  {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{LensFlareFiniteVerification.Run(e.Args[1]);Shutdown(0);}catch(Exception error){var file=Path.GetFullPath(e.Args[1])+".error.txt";Directory.CreateDirectory(Path.GetDirectoryName(file)!);File.WriteAllText(file,error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length==3&&e.Args[0]=="--validate-prepared-replay")
+  {ShutdownMode=ShutdownMode.OnExplicitShutdown;var output=Path.GetFullPath(e.Args[2]);try{var result=await AutomaticReplayImport.ValidatePackAsync(e.Args[1]);Directory.CreateDirectory(Path.GetDirectoryName(output)!);File.WriteAllText(output,System.Text.Json.JsonSerializer.Serialize(result,new System.Text.Json.JsonSerializerOptions{WriteIndented=true}));Shutdown(0);}catch(Exception error){Directory.CreateDirectory(Path.GetDirectoryName(output)!);File.WriteAllText(output,System.Text.Json.JsonSerializer.Serialize(new{Status="failed",Error=error.ToString()}));Shutdown(1);}return;}
+  if(e.Args.Length==3&&e.Args[0]=="--verify-pov-dof")
+  {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await PovDofVerification.RunAsync(e.Args[1],e.Args[2]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"pov-dof-error.txt"),error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length is 2 or 3&&e.Args[0]=="--verify-dof")
+  {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await DofVerification.RunAsync(e.Args[1],e.Args.Length==3?e.Args[2]:null);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"dof-error.txt"),error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length==2&&e.Args[0]=="--verify-preview-feedback")
+  {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await PreviewFeedbackVerification.RunAsync(e.Args[1]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"preview-feedback-error.txt"),error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==2&&e.Args[0]=="--verify-demo-discovery")
   {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await DemoDiscoveryVerification.RunAsync(e.Args[1]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"demo-discovery-error.txt"),error.ToString());Shutdown(1);}return;}
   if(e.Args.Length>=4&&e.Args[0]=="--capture-map-views")

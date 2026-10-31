@@ -65,6 +65,13 @@ def census(out, map_path):
     return data['Counts']
 
 
+def require_verified(report, stage):
+    total = next((report[key] for key in ('total', 'of', 'checks') if type(report.get(key)) is int), None)
+    passed = report.get('passed')
+    if type(passed) is not int or total is None or total <= 0 or passed != total:
+        raise SystemExit(f'{stage} validation failed: {passed}/{total}; preserved report has the details')
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('stage', choices=['run', 'census', 'plan', 'export', 'assemble', 'verify', 'sample', 'compare', 'engine-shapes', 'clean-cache',
@@ -81,6 +88,7 @@ def main(argv=None):
     ap.add_argument('--reference', help='compare: reference scene GLB (e.g. the Pearl app scene)')
     ap.add_argument('--engine-shapes', help='assemble: engine-shape library JSON (default MVM_ENGINE_SHAPES or <task-5>/map-pitt-pass/engine-shapes/engine-shapes.json)')
     ap.add_argument('--display-name', help='assemble: public map name for the scope note (e.g. Corrode)')
+    ap.add_argument('--sky-dome-owner', help='assemble: exact native owner of the primary dome; retain every other sky placement as a separate sky-part product')
     ap.add_argument('--atlas-max', type=int, default=16384, help='lightmaps: largest atlas edge (the app loader accepts up to 16384)')
     ap.add_argument('--reference-lightmaps', help="lighting-compare: the app's existing source-lightmaps folder for the reference scene")
     ap.add_argument('--reference-volume', help="lighting-compare: the app's existing source-volume folder")
@@ -121,10 +129,10 @@ def main(argv=None):
             raise SystemExit('export incomplete; rerun the same command to resume')
     if args.stage in ('assemble', 'run'):
         from mk_assemble import assemble
-        assemble(out, args.map, args.texture_cap, args.display_name, args.engine_shapes)
+        assemble(out, args.map, args.texture_cap, args.display_name, args.engine_shapes, args.sky_dome_owner)
     if args.stage in ('verify', 'run'):
         from mk_verify import verify
-        verify(out, args.map, read_json(args.probe_census) if args.probe_census else None, args.binding_census)
+        require_verified(verify(out, args.map, read_json(args.probe_census) if args.probe_census else None, args.binding_census), 'geometry')
     if args.stage in ('builtdata', 'lightmaps', 'volume', 'lighting-verify', 'lighting', 'run'):
         import mk_lighting
         if args.stage in ('builtdata', 'lighting', 'run'):
@@ -134,7 +142,7 @@ def main(argv=None):
         if args.stage in ('volume', 'lighting', 'run'):
             mk_lighting.volume(out, args.map)
         if args.stage in ('lighting-verify', 'lighting', 'run'):
-            mk_lighting.verify(out, args.map)
+            require_verified(mk_lighting.verify(out, args.map), 'lighting')
     env_tag = args.tag if args.tag and args.stage in ('env', 'environment', 'env-verify', 'env-compare') else 'env'
     if args.stage in ('env', 'envdump', 'environment', 'env-verify', 'run'):
         import mk_env
@@ -143,7 +151,7 @@ def main(argv=None):
         if args.stage in ('env', 'environment', 'run'):
             mk_env.environment(out, args.map, tag=env_tag)
         if args.stage in ('env', 'env-verify', 'run'):
-            mk_env.env_verify(out, args.map, tag=env_tag)
+            require_verified(mk_env.env_verify(out, args.map, tag=env_tag), 'environment')
     if args.stage in ('env', 'backdrop', 'run'):
         from mk_backdrop import backdrop
         backdrop(out, args.map)
@@ -162,7 +170,7 @@ def main(argv=None):
         if args.stage in ('look', 'materials', 'run'):
             mk_materials.materials(out, args.map, args.scene, tag=tag)
         if args.stage in ('look', 'materials-verify', 'run'):
-            mk_materials.materials_verify(out, args.map, tag=tag)
+            require_verified(mk_materials.materials_verify(out, args.map, tag=tag), 'materials')
     if args.stage == 'materials-compare':
         import mk_materials
         if not (args.reference and args.reference_app):

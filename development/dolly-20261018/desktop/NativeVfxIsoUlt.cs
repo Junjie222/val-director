@@ -43,7 +43,7 @@ static partial class NativeVfxScene
  static bool? AllyOf(MatchData match,int owner,ReplayFrame frame)
  {
   var viewer=frame.PovCharacterGuid>0?match.IndexOfGuid(frame.PovCharacterGuid):match.Players.FirstOrDefault(p=>p.IsRecordingPlayer)?.Index??-1;
-  return owner<0||viewer<0||owner>=match.Players.Count?null:match.Players[owner].Team==match.Players[viewer].Team;
+  return match.SameTeam(owner,viewer);
  }
  static NativeVfx.Actor? Particles(NativeVfx.Actor? actor)=>actor is null?null:actor with{Components=actor.Components.Where(c=>c.Type=="ParticleSystemComponent"&&c.Visible).ToArray()};
  // Cover layers drawn natively: the radianite fleck bursts (instance texture Emissive_Base on the generic parent). Not drawn: Wall2/Wall3
@@ -156,11 +156,21 @@ static partial class NativeVfxScene
  // curves played over those durations - a translation of the timeline-to-material binding, which the cooked blueprint holds. FadeOut
  // starts (inferred, from TeleportingToArena and IsCharacterInArena): at the player's recorded arrival for the to-arena screen, at the
  // player's recorded realm end for the from-arena screen.
+ // These newly recovered kit systems require material-graph translations that the generic particle path does not implement.
+ // Native frame review showed a hard rectangular ink card and two faceted strips. Keep the recorded states, assets and 3P data;
+ // do not present the raw packed fields as an accepted first-person game effect.
+ internal static string? RecordedHudUnsupported(string? container)=>container switch
+ {
+  "/Game/Characters/AggroBot/S0/Ability_E/FXC_Aggrobot_GoopFlash_Buff"=>"Native ink Cpack/Alpha Erode/Bulge and grey transmittance graph are not translated; raw fields form a rectangular screen card.",
+  "/Game/Characters/Sequoia/S0/Ability_E/WreckingBall/FXC_Sequoia_E_AbsorberActive"=>"Native shield HUD packed masks, dissolve and camera graph are not translated; the generic surface forms faceted strips.",
+  _=>null
+ };
  static void IsoUltPov(List<Part> parts,NativeVfx vfx,AbilityData data,MatchData match,ReplayFrame frame,int player)
  {
   var t=frame.TimeMs;
   foreach(var r in vfx.RecordedEffects.Where(r=>r.Player==player&&r.Kind is "play" or "oneshot"&&r.Path is not null&&t>=r.TimeMs&&r.TimeMs>=t-60000))
   {
+   if(RecordedHudUnsupported(r.Path) is not null)continue;
    if(vfx.ActorFor(r.Path!) is not { } actor)continue;var huds=actor.HudParticles.Where(h=>h.Perspective=="HUD"&&h.Camera&&h.Socket is null).ToArray();if(huds.Length==0)continue;
    var life=actor.Scalars.TryGetValue("InitialLifeSpan",out var l)&&l>0?l:double.NaN;double end=r.Kind=="play"?(r.StopMs??data.RealmIntervals.Where(x=>x.Player==player).Select(x=>x.EndMsInclusive).DefaultIfEmpty(r.TimeMs).Max()):double.IsNaN(life)?r.TimeMs:r.TimeMs+life*1000;
    var hudClass=vfx.ComponentClass("/Game/Characters/Components/Comp_FXC_HUD_Particle");var destroy=NativeVfx.Flag(hudClass,r.Kind=="play"?"DestroyHUD_OnFXC_Stop":"DestroyHUD_OnFXC_End",false);
@@ -183,6 +193,14 @@ static partial class NativeVfxScene
  // timeline that begins fully dissolved cannot start while she is still drawn in the arena; the one-shot's recorded TimedStateDuration,
  // 0.5 s, is exactly windup -> realm end here). The 2 s emissive/opacity tail past the event is not drawn (materials removed).
  internal const string IsoToArena=IsoX+"FXC_Sequoia_X_TeleportToArena",IsoDissolveComponent=IsoX+"Comp_FXC_Sequoia_X_3PTeleportDissolve";
+ // The kill RPC names this montage explicitly. Do not replace ordinary deaths with an inferred ability-specific clip.
+ // The caller still verifies that the native clip exists; a pack without this recorded field keeps its existing fallback.
+ internal static string? RecordedDeathAnimation(int player,long deathMs)
+ {
+  if(!System.IO.File.Exists(System.IO.Path.Combine(NativeVfx.DataDirectory,"native-vfx.json")))return null;
+  var name=NativeVfx.LoadBundled().RecordedEffects.FirstOrDefault(r=>r.Player==player&&r.Kind=="death_override"&&r.Basis=="recorded"&&Math.Abs(r.TimeMs-deathMs)<=100)?.DeathMontage;
+  return name?.EndsWith("_Montage",StringComparison.Ordinal)==true?name[..^8]:null;
+ }
  internal static (string Container,double Age)? IsoBodyDissolve(int player,long timeMs)
  {
   if(!Enabled||!IsoUltEnabled)return null;var vfx=NativeVfx.LoadBundled();

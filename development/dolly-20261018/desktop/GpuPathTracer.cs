@@ -28,6 +28,7 @@ sealed partial class GpuWorldRenderer
   layout(std430,binding=6) readonly buffer LampIndex{uint lampIndex[];};
   layout(std430,binding=7) readonly buffer Intersections{vec4 intersectionData[];};
   uniform bool uPackedTriangles;
+  layout(std430,binding=9) readonly buffer MatGroups{uint matGroup[];};
   """;
  const string TraceShader="""
   layout(local_size_x=8,local_size_y=8) in;
@@ -39,6 +40,7 @@ sealed partial class GpuWorldRenderer
   uniform ivec2 uSize;uniform int uRowOffset,uRowEnd;uniform bool uDebugGrey;uniform uint uSample;uniform int uMaxBounces;
   uniform vec3 uEye,uForward,uRight,uUp;uniform float uTanH,uTanV,uLensRadius,uFocus;
   uniform vec3 uSunDir,uSunRadiance,uSkyLinear;uniform float uSunCos,uSunIndirect,uSkyIndirect,uEmissiveScale;
+  uniform float uWhiteWorldAmount,uWhiteWorldShadowDepthOffset;
   uniform samplerCube uSkyCube;uniform bool uRealmLighting;uniform vec3 uGridMin;uniform float uCell;uniform ivec3 uGridDim;uniform bool uLamps;uniform bool uGather,uBakedOnly,uHybrid,uGlassShadows;uniform int uDynRoot,uWorldRoot;uniform vec3 uBakeTint;uniform sampler2D uLightmapAtlas,uLightmapCoef;uniform float uShaft,uShaftG,uShaftMax;uniform bool uShaftOnly;uniform bool uRelight;uniform vec3 uNativeSunDir,uNativeSunRadiance;uniform float uBakeKeep;uniform float uDust,uDustCell,uDustRadius,uDustRange,uDustGain,uDustTime;uniform vec4 uFxBright;
   uniform bool uFog;uniform float uFogCollapsed,uFogDensity,uFogFalloff,uFogStart,uFogHeight,uFogMinOpacity;uniform vec3 uFogColorLinear,uFogDirLinear;
   #ifdef MVM_SKY_DOME
@@ -47,7 +49,7 @@ sealed partial class GpuWorldRenderer
   ATMOSPHERE_COMMON
   uint seed;
   #ifdef MVM_PASS_AOVS
-  layout(std430,binding=8) buffer PassAov{vec4 passAov[];};layout(std430,binding=9) readonly buffer MatGroups{uint matGroup[];};
+  layout(std430,binding=8) buffer PassAov{vec4 passAov[];};
   #define PASS_FX(v) if(bounce==0){uint pgm=matGroup[tr.w];if(pgm==3u)fxV+=(v);else if(pgm==1u)fxP+=(v);}
   #define PASS_HIT(nrm) if(pg<0&&bounce==0){pg=int(matGroup[tr.w]);pn=(nrm);pz=dot(p-uEye,uForward);}
   #else
@@ -191,7 +193,7 @@ sealed partial class GpuWorldRenderer
    #ifdef MVM_PASS_AOVS
    int pg=-1;vec3 pn=vec3(0.0),fxV=vec3(0.0),fxP=vec3(0.0);float pz=0.0;
    #endif
-   vec3 radiance=vec3(0.0),through=vec3(1.0),primaryAdditive=vec3(0.0),atmBg=vec3(0.0);bool background=false;vec3 firstHit=vec3(0.0);bool hitSet=false;int glassPasses=0;vec3 aovAlbedo=vec3(0.0),aovNormal=vec3(0.0);float aovDepth=0.0;bool aovSet=false;
+   vec3 radiance=vec3(0.0),through=vec3(1.0),primaryAdditive=vec3(0.0),atmBg=vec3(0.0);bool background=false,whiteWorldHit=false,whiteWorldSky=false;vec3 firstHit=vec3(0.0);bool hitSet=false;int glassPasses=0;vec3 aovAlbedo=vec3(0.0),aovNormal=vec3(0.0);float aovDepth=0.0;bool aovSet=false;
    for(int bounce=0;bounce<=uMaxBounces;bounce++){
     float t;uint ti;vec2 bc;bool hitAny=trace(o,d,1e30,t,ti,bc);
     if(bounce==0&&glassPasses==0&&uDust>0.0)primaryAdditive+=dustMotes(o,d,hitAny?t:1e30);
@@ -207,9 +209,9 @@ sealed partial class GpuWorldRenderer
     if(!hitAny){if(bounce==0){
      #ifdef MVM_SKY_DOME
      // The map's sky dome as this camera sees it (DrawSkyDomeBackground, pixel centre): an emitting surface behind the fog like any hit.
-     vec4 dome=texelFetch(uSkyDomeBg,ivec2(px.x,uSize.y-1-px.y),0);if(uAtmSky.x<=0.0&&dome.a>0.0){radiance+=through*dome.rgb;if(!hitSet){firstHit=o+d*dome.a;hitSet=true;}if(!aovSet){aovSet=true;aovAlbedo=max(dome.rgb,vec3(0.02));aovNormal=-d;aovDepth=dome.a;}break;}
+     vec4 dome=texelFetch(uSkyDomeBg,ivec2(px.x,uSize.y-1-px.y),0);if(uAtmSky.x<=0.0&&dome.a>0.0){radiance+=through*dome.rgb;whiteWorldSky=uWhiteWorldAmount>0.0;if(!hitSet){firstHit=o+d*dome.a;hitSet=true;}if(!aovSet){aovSet=true;aovAlbedo=max(dome.rgb,vec3(0.02));aovNormal=-d;aovDepth=dome.a;}break;}
      #endif
-     background=true;if(uAtmSky.x>0.0)atmBg=atmSky(o,d);}else radiance+=through*sky(d)*(bounce==1?1.0:uSkyIndirect);break;}
+     background=true;if(uAtmSky.x>0.0){atmBg=atmSky(o,d);if(uWhiteWorldAmount>0.0)atmBg=mix(atmBg,vec3(1.0),uWhiteWorldAmount);}}else radiance+=through*sky(d)*(bounce==1?1.0:uSkyIndirect);break;}
     uvec4 tr=tris[ti];Mat m=mats[tr.w];vec3 p=o+d*t;
     if(bounce==0&&glassPasses==0&&uShaft>0.0){
      // One scattering distance per pass along the visible segment; sun visibility includes glass tints.
@@ -235,15 +237,18 @@ sealed partial class GpuWorldRenderer
     vec4 tex=(m.info.x>=5.0&&m.info.x<7.5)?nativeParticleTex(tr,bc):textureLod(sampler2D(m.albedo),uv,0.0);vec3 base=(m.info.x>=5.0&&m.info.x<7.5)?tex.rgb*m.emit.rgb:uDebugGrey&&bounce==0?vec3(0.214):srgbLin(tex.rgb*m.color.rgb);
     if(m.info.x==6.0){vec3 add=through*base*clamp(tex.a*m.color.a,0.0,1.0)*uEmissiveScale;if(bounce==0)primaryAdditive+=max(vec3(0.0),fog(add,p)-fog(vec3(0.0),p));else radiance+=add;PASS_FX(max(vec3(0.0),fog(add,p)-fog(vec3(0.0),p)))o=p+d*0.02;bounce--;glassPasses++;if(glassPasses>=64)break;continue;}
     if(!hitSet){firstHit=p;hitSet=true;}
+    // Camera-visible world surfaces only: reflected/bounced illumination on actors stays as recorded.
+    if(uWhiteWorldAmount>0.0&&bounce==0&&matGroup[tr.w]==0u){base=mix(base,vec3(1.0),uWhiteWorldAmount);whiteWorldHit=true;}
     if(m.info.x==4.0||m.info.x==5.0){PASS_HIT(ns)radiance+=through*base*uEmissiveScale;break;}
     // Recovered emissive parameters: 1 alpha mask x Emissive Mult, 2 unlit x HDR DiffuseColor, 3 constant colour.
     vec3 emission=m.emit.w==2.0?srgbLin(tex.rgb)*m.emit.rgb:m.emit.w==1.0?base*textureLod(sampler2D(m.emask),uv,0.0).r*m.emit.rgb:m.emit.w==3.0?m.emit.rgb:vec3(0.0);
+    if(uWhiteWorldAmount>0.0&&bounce==0&&matGroup[tr.w]==0u&&m.emit.w==2.0)emission=mix(emission,vec3(1.0),uWhiteWorldAmount);
     radiance+=through*emission*uEmissiveScale;
     if(m.emit.w==2.0){PASS_HIT(ns)break;}
     if(m.info.x==3.0){PASS_HIT(ns)radiance+=through*base*uEmissiveScale;break;}
     // Translucent (as the game blends them): a lit surface with probability = opacity, otherwise light passes through
     // (with a small Fresnel reflection). Shadow rays use the opacity-weighted tint in transmit().
-    if(m.info.x==2.0&&glassPasses<8&&rnd()>=tex.a*m.color.a){
+    if(m.info.x==2.0&&glassPasses<8&&rnd()>=tex.a*m.color.a){whiteWorldHit=false;
      glassPasses++;float c=abs(dot(d,ns));float F=0.04+0.96*pow(1.0-c,5.0);vec3 side=dot(d,ng)<0.0?ng:-ng;
      if(rnd()<F){d=reflect(d,ns);o=p+side*0.2;}else o=p-side*0.2;
      bounce--;continue;}
@@ -255,6 +260,7 @@ sealed partial class GpuWorldRenderer
     }
     float metal=0.0,rough=0.7,ao=1.0;if(m.mra!=uvec2(0)){vec3 mra=textureLod(sampler2D(m.mra),uv,0.0).rgb;metal=mra.r;rough=clamp(mra.g,0.04,1.0);ao=mra.b;}
     vec2 atmWater=vec2(0.0);bool atmWorld=uAtmWetOn!=0&&int(ti)<uAtmWorldTris;if(atmWorld&&bounce<=2)atmWater=atmWetSurface(p,ng,metal,base,rough,n);
+    if(int(tr.w)>=uAtmPovMatFirst&&int(tr.w)<=uAtmPovMatLast&&bounce<=2)atmWater=vec2(atmPovWetSurface(metal,base,rough),0.0);
     if(atmWorld&&bounce==0&&uAtmFlash.w>0.0)radiance+=through*base*(1.0-metal)*vec3(0.62,0.70,1.0)*uAtmFlash.w*0.45*atmOpenSky(p,ng)*(0.35+0.65*max(dot(n,uAtmFlash.xyz),0.0));
     if(uBakedOnly&&bounce==0){if(verts[tr.x*3u+2u].w>-0.5)radiance=base*(1.0-metal)*baked(tr,bc,n)*ao;else radiance=vec3(1.0,0.0,1.0);break;}
     bool lmHit=verts[tr.x*3u+2u].w>-0.5;
@@ -331,7 +337,7 @@ sealed partial class GpuWorldRenderer
    #ifdef MVM_ADAPTIVE
    vec3 previousSum=acc.rgb+bg.x*uBackgroundLinear+imageLoad(uPrimaryAdditive,px).rgb;vec3 sampleContribution=background?uBackgroundLinear:vec3(0.0);
    #endif
-   if(background){bg.x+=1.0;if(uAtmSky.x>0.0){bg.z+=atmBg.r;bg.w+=atmBg.g;}}else{vec3 c=fog(radiance,firstHit);if(!all(lessThan(abs(c),vec3(1e4))))c=vec3(0.0);acc.rgb+=c;
+   if(background){bg.x+=1.0;if(uAtmSky.x>0.0){bg.z+=atmBg.r;bg.w+=atmBg.g;}}else{vec3 c=fog(radiance,firstHit);if(whiteWorldHit){float light=max(dot(c,vec3(0.2126,0.7152,0.0722)),0.0);vec3 white=vec3(0.75+1.5*light/(1.0+light));if(uWhiteWorldShadowDepthOffset!=0.0)white=max(vec3(0.02),vec3(2.25)+(white-vec3(2.25))*(1.0+uWhiteWorldShadowDepthOffset));c=mix(c,white,uWhiteWorldAmount);}else if(whiteWorldSky)c=mix(c,vec3(8.0),uWhiteWorldAmount);if(!all(lessThan(abs(c),vec3(1e4))))c=vec3(0.0);acc.rgb+=c;
     #ifdef MVM_ADAPTIVE
     sampleContribution=c;
     #endif
@@ -386,11 +392,11 @@ sealed partial class GpuWorldRenderer
  // with sky coverage as alpha; over the flat background it reproduces the opaque frame (mix(fg,bg,f)).
  static string Resolve16Source(string tonemap)
  {
-  const string store="vec3 o=f>=1.0?bgOut:mix(ueTonemap(max(vec3(0.0),(h.rgb-additive-uBackgroundLinear*f)/max(1.0-f,1e-4))+additive+bloom),bgOut,f);imageStore(uOut,px,vec4(o.b,o.g,o.r,1.0));}";
+  const string store="vec3 o=f>=1.0?bgOut:mix(ueTonemap(max(vec3(0.0),(h.rgb-additive-bgLin*f)/max(1.0-f,1e-4))+additive+bloom),bgOut,f);imageStore(uOut,px,vec4(o.b,o.g,o.r,1.0));}";
   const string image="layout(rgba8,binding=2) uniform writeonly image2D uOut;";
   if(!ResolveShader.Contains(store)||!ResolveShader.Contains(image))throw new InvalidOperationException("Resolve shader markers not found.");
   return ResolveShader.Replace("TONEMAP",tonemap).Replace(image,"layout(rgba16,binding=2) uniform writeonly image2D uOut;uniform bool uStraight;")
-   .Replace(store,"vec3 fg=ueTonemap(max(vec3(0.0),(h.rgb-additive-uBackgroundLinear*f)/max(1.0-f,1e-4))+additive+bloom);vec3 o=f>=1.0?bgOut:mix(fg,bgOut,f);imageStore(uOut,px,uStraight?(f>=1.0?vec4(bgOut,0.0):vec4(fg,1.0-f)):vec4(o,1.0));}");
+   .Replace(store,"vec3 fg=ueTonemap(max(vec3(0.0),(h.rgb-additive-bgLin*f)/max(1.0-f,1e-4))+additive+bloom);vec3 o=f>=1.0?bgOut:mix(fg,bgOut,f);imageStore(uOut,px,uStraight?(f>=1.0?vec4(bgOut,0.0):vec4(fg,1.0-f)):vec4(o,1.0));}");
  }
  const string HdrShader="""
   #version 460
@@ -478,7 +484,7 @@ sealed partial class GpuWorldRenderer
   var mats=new List<float>();
   for(var mi=0;mi<matList.Count;mi++)mats.AddRange(MatRecord(matList[mi],matDouble[mi],matName[mi],emissive,texturesOn,alphaOn));
   int Buffer(int binding,Array data,int bytes,int capacityBytes){var b=GL.GenBuffer();GL.BindBuffer(BufferTarget.ShaderStorageBuffer,b);GL.BufferData(BufferTarget.ShaderStorageBuffer,capacityBytes,IntPtr.Zero,BufferUsageHint.DynamicDraw);var h=System.Runtime.InteropServices.GCHandle.Alloc(data,System.Runtime.InteropServices.GCHandleType.Pinned);try{GL.BufferSubData(BufferTarget.ShaderStorageBuffer,IntPtr.Zero,bytes,h.AddrOfPinnedObject());}finally{h.Free();}GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,binding,b);return b;}
-  worldNodes=nodes.Length/8;worldVerts=vertexArray.Length/12;worldTris=sorted.Length/4;worldMats=mats.Count/20;
+  worldNodes=nodes.Length/8;worldVerts=vertexArray.Length/12;worldTris=sorted.Length/4;worldMats=mats.Count/20;EnsureTraceMaterialGroups();
   traceFastBvh=Environment.GetEnvironmentVariable("MVM_TRACE_FAST_BVH")!="0";
   if(traceFastBvh){var packed=PackTraceBvh(nodes);worldBranchCount=packed.Branches;worldTraceRoot=packed.Root;traceBvhDepth=packed.Depth;traceNodes=Buffer(0,packed.Nodes,packed.Nodes.Length*4,checked((packed.Nodes.Length+((DynNodes+1)/2)*16)*4));}
   else traceNodes=Buffer(0,nodes,nodes.Length*4,(nodes.Length+DynNodes*8)*4);
@@ -583,7 +589,7 @@ sealed partial class GpuWorldRenderer
  {
   // This buffer describes one frame. Animated particle colours/alpha must not
   // accumulate material keys across seeks or a long sequence export.
-  dynRoot=0;TraceDynamicTriangles=0;traceDynamicMaterials=0;TraceSharedWorldMaterialParts=0;traceSmokeParams.Clear();if(parts.Count==0){UploadTraceSmoke();return;}
+   dynRoot=0;TraceDynamicTriangles=0;traceDynamicMaterials=0;TraceSharedWorldMaterialParts=0;tracePovMatFirst=int.MaxValue;tracePovMatLast=-1;traceSmokeParams.Clear();if(parts.Count==0){UploadTraceSmoke();return;}
   var verts=new List<float>();var tris=new List<uint>();var dynamicMaterials=new Dictionary<(GpuMaterial,int),int>();var groupRecords=new List<uint>();
   for(var p=0;p<parts.Count;p++)
   {
@@ -594,7 +600,8 @@ sealed partial class GpuWorldRenderer
    var world=traceMatIndex!.TryGetValue(m,out var wi)&&wi<worldMats;if(world&&group!=LayerWorld)TraceSharedWorldMaterialParts++;
    int mi;if(world&&group==LayerWorld)mi=wi;
    else if(!dynamicMaterials.TryGetValue((m,group),out mi)){mi=worldMats+dynamicMaterials.Count;if(dynamicMaterials.Count>=DynMats)throw new InvalidDataException("Too many dynamic materials.");dynamicMaterials[(m,group)]=mi;groupRecords.Add((uint)group);Sub(traceMats,mi*20*4,world?traceWorldMatRecords.AsSpan(wi*20,20).ToArray():MatRecord(m,dbl,null,traceEmissive!,traceTextures,Environment.GetEnvironmentVariable("MVM_SOURCE_ALPHA_OFF")!="1"));}
-   var b=(uint)(verts.Count/12);verts.AddRange(v);for(var k=0;k<ix.Length;k+=3){tris.Add(b+(uint)ix[k]);tris.Add(b+(uint)ix[k+1]);tris.Add(b+(uint)ix[k+2]);tris.Add((uint)mi);}
+    if(group==LayerFirstPerson){tracePovMatFirst=Math.Min(tracePovMatFirst,mi);tracePovMatLast=Math.Max(tracePovMatLast,mi);}
+    var b=(uint)(verts.Count/12);verts.AddRange(v);for(var k=0;k<ix.Length;k+=3){tris.Add(b+(uint)ix[k]);tris.Add(b+(uint)ix[k+1]);tris.Add(b+(uint)ix[k+2]);tris.Add((uint)mi);}
   }
   traceDynamicMaterials=dynamicMaterials.Count;if(traceMatGroups!=0&&groupRecords.Count>0)Sub(traceMatGroups,worldMats*4,groupRecords.ToArray());
   UploadTraceSmoke();var va=verts.ToArray();var ta=tris.ToArray();if(va.Length/12>DynVerts||ta.Length/4>DynTris)throw new InvalidDataException("Dynamic geometry exceeds the reserved trace capacity.");
@@ -611,7 +618,7 @@ sealed partial class GpuWorldRenderer
  {
   var dynamicClock=Stopwatch.StartNew();traceAtmosphereEffects=(layers&(1<<LayerEffects))!=0;
   var parts=new List<(float[],int[],GpuMaterial,bool)>();var groups=new List<int>();bool Has(int g)=>(layers&(1<<g))!=0;void Tag(int g){while(groups.Count<parts.Count)groups.Add(g);}
-  if(Has(LayerWorld))parts.AddRange(ObjectTraceParts(composition??RenderSettings.CompositionAt(frame.TimeMs),frame.TimeMs));Tag(LayerWorld);
+  if(Has(LayerWorld)){parts.AddRange(ObjectTraceParts(composition??RenderSettings.CompositionAt(frame.TimeMs),frame.TimeMs));parts.AddRange(DroppedWeaponTraceParts(frame));}Tag(LayerWorld);
   if(Has(LayerEffects))parts.AddRange(ShotTraceParts(frame,viewmodelRoot,viewmodelFov));Tag(LayerEffects);
   TracePlayerBodiesDrawn=0;if(Environment.GetEnvironmentVariable("MVM_TRACE_ACTOR_OFF")!="1"&&Has(LayerPlayers)){parts.AddRange(PlayerTraceParts(frame));TracePlayerBodiesDrawn=PlayersAt(frame).Count;}Tag(LayerPlayers);
   if(Has(LayerEffects)){parts.AddRange(AbilityTraceParts(frame));parts.AddRange(NativeVfxTraceParts(frame));if(viewmodelRoot is not null)parts.AddRange(NativeVfxHandTraceParts(frame,viewmodelRoot,viewmodelFov));}Tag(LayerEffects);
@@ -745,25 +752,48 @@ sealed partial class GpuWorldRenderer
  public void BeginTrace(int width,int height)
  {
   if(width<=0||height<=0)throw new ArgumentOutOfRangeException(nameof(width));
+   CancelTraceChunks();traceOutputReadbacks.Clear();traceReadbackStage="resolve";
   var prepareClock=Stopwatch.StartNew();traceDispatches=traceSynchronizations=0;traceDynamicMs=traceSamplingMs=traceGpuSamplingMs=traceSynchronizationMs=traceResolveMs=0;traceAdaptiveSampling=false;tracePassAovs=false;TraceConverged=false;tracePixelSamples=traceConvergedPixels=0;traceMinPixelSamples=traceMaxPixelSamples=0;
   InitializeTracer();
   if(accumTex==0||traceW!=width||traceH!=height)
   {
    foreach(var t in new[]{out16Tex,accumTex,accumBgTex,primaryAdditiveTex,outTex,auxTex,aux2Tex,demodTex,demod2Tex,geomTex,hdrTex,sampleCountsTex,varianceTex})if(t!=0)GL.DeleteTexture(t);
-   int Make(SizedInternalFormat f){var id=GL.GenTexture();GL.BindTexture(TextureTarget.Texture2D,id);GL.TexStorage2D(TextureTarget2d.Texture2D,1,f,width,height);return id;}
-   out16Tex=0;accumTex=Make(SizedInternalFormat.Rgba32f);accumBgTex=Make(SizedInternalFormat.Rgba32f);primaryAdditiveTex=Make(SizedInternalFormat.Rgba32f);auxTex=Make(SizedInternalFormat.Rgba32f);aux2Tex=Make(SizedInternalFormat.Rgba32f);demodTex=Make(SizedInternalFormat.Rgba32f);demod2Tex=Make(SizedInternalFormat.Rgba32f);geomTex=Make(SizedInternalFormat.Rgba32f);sampleCountsTex=Make(SizedInternalFormat.R32f);varianceTex=Make(SizedInternalFormat.Rgba32f);hdrLevels=(int)Math.Floor(Math.Log2(Math.Max(width,height)))+1;hdrTex=GL.GenTexture();GL.BindTexture(TextureTarget.Texture2D,hdrTex);GL.TexStorage2D(TextureTarget2d.Texture2D,hdrLevels,SizedInternalFormat.Rgba16f,width,height);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMinFilter,(int)TextureMinFilter.LinearMipmapLinear);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMagFilter,(int)TextureMagFilter.Linear);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapS,(int)TextureWrapMode.ClampToEdge);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapT,(int)TextureWrapMode.ClampToEdge);outTex=Make(SizedInternalFormat.Rgba8);traceW=width;traceH=height;
+   out16Tex=accumTex=accumBgTex=primaryAdditiveTex=outTex=auxTex=aux2Tex=demodTex=demod2Tex=geomTex=hdrTex=sampleCountsTex=varianceTex=0;traceW=traceH=0;
+   traceTextureStorage.Clear();var created=new List<int>();
+   int Make(SizedInternalFormat f,string name,int levels=1){var id=GL.GenTexture();created.Add(id);GL.BindTexture(TextureTarget.Texture2D,id);GL.TexStorage2D(TextureTarget2d.Texture2D,levels,f,width,height);RequireTraceTextureStorage(id,width,height,name);return id;}
+   try
+   {
+    accumTex=Make(SizedInternalFormat.Rgba32f,"accumulation");accumBgTex=Make(SizedInternalFormat.Rgba32f,"background counts");primaryAdditiveTex=Make(SizedInternalFormat.Rgba32f,"additive light");
+    auxTex=Make(SizedInternalFormat.Rgba32f,"albedo and depth");aux2Tex=Make(SizedInternalFormat.Rgba32f,"normal");demodTex=Make(SizedInternalFormat.Rgba32f,"denoiser input");demod2Tex=Make(SizedInternalFormat.Rgba32f,"denoiser output");geomTex=Make(SizedInternalFormat.Rgba32f,"denoiser geometry");sampleCountsTex=Make(SizedInternalFormat.R32f,"per-pixel sample counts");varianceTex=Make(SizedInternalFormat.Rgba32f,"variance");
+    hdrLevels=(int)Math.Floor(Math.Log2(Math.Max(width,height)))+1;hdrTex=Make(SizedInternalFormat.Rgba16f,"HDR resolve",hdrLevels);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMinFilter,(int)TextureMinFilter.LinearMipmapLinear);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMagFilter,(int)TextureMagFilter.Linear);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapS,(int)TextureWrapMode.ClampToEdge);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapT,(int)TextureWrapMode.ClampToEdge);
+    outTex=Make(SizedInternalFormat.Rgba8,"display resolve");traceW=width;traceH=height;
+   }
+   catch
+   {
+    foreach(var texture in created)GL.DeleteTexture(texture);
+    out16Tex=accumTex=accumBgTex=primaryAdditiveTex=outTex=auxTex=aux2Tex=demodTex=demod2Tex=geomTex=hdrTex=sampleCountsTex=varianceTex=0;
+    traceTextureStorage.Clear();traceW=traceH=0;throw;
+   }
   }
   var zero=new float[4];GL.ClearTexImage(accumTex,0,GlPixelFormat.Rgba,PixelType.Float,zero);GL.ClearTexImage(accumBgTex,0,GlPixelFormat.Rgba,PixelType.Float,zero);GL.ClearTexImage(primaryAdditiveTex,0,GlPixelFormat.Rgba,PixelType.Float,zero);GL.ClearTexImage(auxTex,0,GlPixelFormat.Rgba,PixelType.Float,zero);GL.ClearTexImage(aux2Tex,0,GlPixelFormat.Rgba,PixelType.Float,zero);TraceSamplesDone=0;
   GL.ClearTexImage(sampleCountsTex,0,GlPixelFormat.Red,PixelType.Float,zero);GL.ClearTexImage(varianceTex,0,GlPixelFormat.Rgba,PixelType.Float,zero);
+  RequireTraceCommand("initializing render samples");
   tracePrepareMs=prepareClock.Elapsed.TotalMilliseconds;
  }
- // One sample per pixel, dispatched in row bands so no single dispatch approaches the driver timeout.
+  // Offline exports keep the full-sample path. The live viewport uses StepTraceSample, which yields between bands.
  public void TraceSample(ReplayFrame frame,int maxBounces=5,CompositionSettings? composition=null)
+   =>TraceSampleCore(frame,maxBounces,composition,false);
+  bool TraceSampleCore(ReplayFrame frame,int maxBounces,CompositionSettings? composition,bool interactive)
  {
+   if(interactive&&traceChunkFence!=IntPtr.Zero)
+   {
+    if(CompleteTraceChunk())return true;
+    if(traceChunkFence!=IntPtr.Zero)return false;
+   }
   var sampleClock=Stopwatch.StartNew();
-  var lens=composition??RenderSettings.CompositionAt(frame.TimeMs);
+  var lens=composition??RenderSettings.CompositionAt(frame.TimeMs);traceWhiteWorldAmount=lens.WhiteWorldAmount;
   if(TraceSamplesDone==0){traceAdaptiveSampling=lens.AdaptiveSampling&&Environment.GetEnvironmentVariable("MVM_TRACE_ADAPTIVE_OFF")!="1";traceNoiseThreshold=lens.NoiseThreshold;traceMinimumSamples=Math.Max(16,lens.MinimumSamples);}
-  if(TraceConverged)return;
+   if(TraceConverged)return true;
   if(traceAdaptiveSampling&&(adaptiveTraceProgram==0||traceStatisticsProgram==0))
   {
    // A fixed render has no dependency on the adaptive estimator/reduction programs.
@@ -771,13 +801,15 @@ sealed partial class GpuWorldRenderer
    if(adaptiveTraceProgram==0)adaptiveTraceProgram=Program(prefix+"\n#define MVM_ADAPTIVE\n"+TraceShaderSource);if(traceStatisticsProgram==0)traceStatisticsProgram=Program(TraceStatisticsShader);
   }
   var settings=LoadTraceSettings();var light=sourceLight??throw new InvalidOperationException(scene.SourceSha256==ReplayClip.ExpectedSceneSha256?"Path tracing needs the recovered source sun.":"Path tracing needs the map's recovered lighting (sun, sky and lightmaps); this map's pack has none yet. Use the raster renderer.");
-  if(SkyDomeLoaded&&TraceSamplesDone==0)DrawSkyDomeBackground(frame.Camera);
+   if(SkyDomeLoaded&&TraceSamplesDone==0&&traceChunkRow==0)DrawSkyDomeBackground(frame.Camera);
   if(tracePassAovs&&(traceAdaptiveSampling?passAdaptiveTraceProgram:passTraceProgram)==0)
   {
    var prefix=TraceCommon+(traceFastBvh?"\n#define MVM_FAST_BVH\n":"\n")+(SkyDomeLoaded?"#define MVM_SKY_DOME\n":"")+"\n#define MVM_PASS_AOVS\n";
    if(traceAdaptiveSampling)passAdaptiveTraceProgram=Program(prefix+"\n#define MVM_ADAPTIVE\n"+TraceShaderSource);else passTraceProgram=Program(prefix+TraceShaderSource);
   }
   var activeTraceProgram=tracePassAovs?(traceAdaptiveSampling?passAdaptiveTraceProgram:passTraceProgram):traceAdaptiveSampling?adaptiveTraceProgram:traceProgram;GL.UseProgram(activeTraceProgram);int U(string n)=>TraceUniform(activeTraceProgram,n);
+  GL.Uniform1(U("uWhiteWorldAmount"),(float)lens.WhiteWorldAmount);
+  GL.Uniform1(U("uWhiteWorldShadowDepthOffset"),(float)lens.WhiteWorldShadowDepthOffset);
   if(SkyDomeLoaded){GL.ActiveTexture(TextureUnit.Texture8);GL.BindTexture(TextureTarget.Texture2D,skyDomeBgTex);GL.ActiveTexture(TextureUnit.Texture0);GL.Uniform1(U("uSkyDomeBg"),8);}
   var pose=frame.Camera;var basis=NativeStage.CameraBasis(pose);var right=Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();var tanH=Math.Tan(pose.Fov*Math.PI/360);var tanV=tanH*traceH/traceW;
   var inRealm=AbilityData.Available&&AbilityData.LoadBundled().CameraInRealm(pose,frame.TimeMs);
@@ -787,12 +819,13 @@ sealed partial class GpuWorldRenderer
   GL.Uniform3(U("uEye"),(float)pose.X,(float)pose.Y,(float)pose.Z);GL.Uniform3(U("uForward"),(float)basis.Forward.X,(float)basis.Forward.Y,(float)basis.Forward.Z);GL.Uniform3(U("uRight"),(float)right.X,(float)right.Y,(float)right.Z);GL.Uniform3(U("uUp"),(float)basis.Up.X,(float)basis.Up.Y,(float)basis.Up.Z);
   GL.Uniform1(U("uTanH"),(float)tanH);GL.Uniform1(U("uTanV"),(float)tanV);
   var fstop=composition is null&&double.TryParse(Environment.GetEnvironmentVariable("MVM_TRACE_FSTOP"),System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var fs)?fs:lens.DepthOfField?lens.ApertureFStop:0;
-  if(TraceSamplesDone==1&&fstop>0)
+   if(TraceSamplesDone==1&&fstop>0&&traceChunkRow==0)
   {
    // focus on the screen centre: first-sample depth there (pinhole), else 10 m
    var px=new float[4];GL.GetTextureSubImage(auxTex,0,traceW/2,traceH/2,0,1,1,1,GlPixelFormat.Rgba,PixelType.Float,16,px);var hitPx=new float[4];GL.GetTextureSubImage(aux2Tex,0,traceW/2,traceH/2,0,1,1,1,GlPixelFormat.Rgba,PixelType.Float,16,hitPx);
+   RequireTraceCommand("focus depth readback");
    TraceFocusCm=composition is null&&double.TryParse(Environment.GetEnvironmentVariable("MVM_TRACE_FOCUS_CM"),System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var fc)?fc:!lens.AutoFocus?lens.FocusDistanceCm:hitPx[3]>0?px[3]/hitPx[3]:1000;
-   var focal=1.8/Math.Tan(pose.Fov*Math.PI/360);TraceLensRadiusCm=focal/(2*fstop);
+   TraceLensRadiusCm=LookLens.ApertureRadiusCm(pose.Fov,fstop,lens.BlurStrength);
   }
   if(TraceSamplesDone==0){TraceFocusCm=0;TraceLensRadiusCm=0;}
   GL.Uniform1(U("uLensRadius"),fstop>0&&TraceSamplesDone>0?(float)TraceLensRadiusCm:0f);GL.Uniform1(U("uFocus"),(float)Math.Max(TraceFocusCm,10));
@@ -830,46 +863,67 @@ sealed partial class GpuWorldRenderer
   var fogOn=sourceFog is not null&&(!lens.CustomFog||lens.FogEnabled)&&Environment.GetEnvironmentVariable("MVM_SOURCE_FOG_OFF")!="1"&&(lens.CustomFog||!inRealm);GL.Uniform1(U("uFog"),fogOn?1:0);
   if(fogOn){var fog=EnvironmentFog(lens,sourceFog!);double density=fog.Density/1000,falloff=fog.HeightFalloff/1000;GL.Uniform1(U("uFogCollapsed"),(float)(density*Math.Pow(2,-Math.Max(-127,falloff*(pose.Z-fog.FogHeightCm)))));GL.Uniform1(U("uFogDensity"),(float)density);GL.Uniform1(U("uFogFalloff"),(float)falloff);GL.Uniform1(U("uFogStart"),(float)fog.StartDistanceCm);GL.Uniform1(U("uFogHeight"),(float)fog.FogHeightCm);GL.Uniform1(U("uFogMinOpacity"),(float)(1-fog.MaxOpacity));GL.Uniform3(U("uFogColorLinear"),(float)(fogT.R*fog.InscatteringLinear.R),(float)(fogT.G*fog.InscatteringLinear.G),(float)(fogT.B*fog.InscatteringLinear.B));GL.Uniform3(U("uFogDirLinear"),(float)(sunT.R*fog.DirectionalLinear.R),(float)(sunT.G*fog.DirectionalLinear.G),(float)(sunT.B*fog.DirectionalLinear.B));}
   GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,0,traceNodes);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,1,traceVerts);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,2,traceTris);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,3,traceMats);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,4,traceLamps);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,5,traceCells);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,6,traceLampIndex);
-  GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,7,traceIntersections);if(tracePassAovs){GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,8,tracePassAov);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,9,traceMatGroups);}
+  GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,7,traceIntersections);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,9,traceMatGroups);if(tracePassAovs)GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,8,tracePassAov);
   GL.Uniform3(U("uGridMin"),gridMin.X,gridMin.Y,gridMin.Z);GL.Uniform1(U("uCell"),LampCellCm);GL.Uniform3(U("uGridDim"),gridDim.X,gridDim.Y,gridDim.Z);GL.Uniform1(U("uLamps"),inRealm||Environment.GetEnvironmentVariable("MVM_TRACE_LAMPS_OFF")=="1"?0:1);ApplyNightLamps(activeTraceProgram);
   GL.BindImageTexture(0,accumTex,0,false,0,TextureAccess.ReadWrite,SizedInternalFormat.Rgba32f);GL.BindImageTexture(1,accumBgTex,0,false,0,TextureAccess.ReadWrite,SizedInternalFormat.Rgba32f);GL.BindImageTexture(3,auxTex,0,false,0,TextureAccess.ReadWrite,SizedInternalFormat.Rgba32f);GL.BindImageTexture(4,aux2Tex,0,false,0,TextureAccess.ReadWrite,SizedInternalFormat.Rgba32f);GL.BindImageTexture(6,primaryAdditiveTex,0,false,0,TextureAccess.ReadWrite,SizedInternalFormat.Rgba32f);
   if(traceAdaptiveSampling){GL.BindImageTexture(5,sampleCountsTex,0,false,0,TextureAccess.ReadWrite,SizedInternalFormat.R32f);GL.BindImageTexture(7,varianceTex,0,false,0,TextureAccess.ReadWrite,SizedInternalFormat.Rgba32f);}
   const int Band=180;
   if(traceSampleQuery==0)traceSampleQuery=GL.GenQuery();GL.BeginQuery(QueryTarget.TimeElapsed,traceSampleQuery);
+   if(interactive)
+   {
+    traceChunkEnd=Math.Min(traceH,traceChunkRow+traceChunkRows);
+    GL.Uniform1(U("uRowOffset"),traceChunkRow);GL.Uniform1(U("uRowEnd"),traceChunkEnd);
+    GL.DispatchCompute((traceW+7)/8,(traceChunkEnd-traceChunkRow+7)/8,1);traceDispatches++;
+    GL.MemoryBarrier(MemoryBarrierFlags.ShaderImageAccessBarrierBit);GL.EndQuery(QueryTarget.TimeElapsed);
+    traceChunkFence=GL.FenceSync(SyncCondition.SyncGpuCommandsComplete,WaitSyncFlags.None);GL.Flush();
+    GL.UseProgram(program);traceSamplingMs+=sampleClock.Elapsed.TotalMilliseconds;return false;
+   }
   for(var row=0;row<traceH;row+=Band){GL.Uniform1(U("uRowOffset"),row);GL.Uniform1(U("uRowEnd"),Math.Min(traceH,row+Band));GL.DispatchCompute((traceW+7)/8,(Math.Min(Band,traceH-row)+7)/8,1);traceDispatches++;}
   // Bands touch disjoint pixels. A single barrier between samples preserves image dependencies;
   // six full GPU drains per 1080p sample previously discarded useful driver scheduling overlap.
   GL.MemoryBarrier(MemoryBarrierFlags.ShaderImageAccessBarrierBit);GL.EndQuery(QueryTarget.TimeElapsed);
   var waitClock=Stopwatch.StartNew();GL.Finish();traceSynchronizationMs+=waitClock.Elapsed.TotalMilliseconds;traceSynchronizations++;
-  GL.GetQueryObject(traceSampleQuery,GetQueryObjectParam.QueryResult,out long sampleNs);traceGpuSamplingMs+=sampleNs/1e6;
+  RequireTraceCommand("path-tracing samples");GL.GetQueryObject(traceSampleQuery,GetQueryObjectParam.QueryResult,out long sampleNs);traceGpuSamplingMs+=sampleNs/1e6;
   TraceSamplesDone++;if(traceAdaptiveSampling&&TraceSamplesDone%32==0)ReadAdaptiveStatistics();GL.UseProgram(program);
   traceSamplingMs+=sampleClock.Elapsed.TotalMilliseconds;
+   return true;
  }
  // The sky dome for the trace camera at trace size: linear unfogged emission, eye distance in alpha (0 = no dome). Raster rows run bottom-up,
  // so the trace reads row uSize.y-1-y. The tracer fogs it with its own fog at that distance, like a surface hit.
- int skyDomeBgTex,skyDomeBgFbo,skyDomeBgW,skyDomeBgH;
+ int skyDomeBgTex,skyDomeBgFbo,skyDomeBgDepth,skyDomeBgW,skyDomeBgH;
  internal int LastSkyDomeBackgroundPixels {get;private set;}
  void DrawSkyDomeBackground(CameraPose pose)
  {
   if(skyDomeBgTex==0||skyDomeBgW!=traceW||skyDomeBgH!=traceH)
   {
-   if(skyDomeBgTex!=0)GL.DeleteTexture(skyDomeBgTex);if(skyDomeBgFbo==0)skyDomeBgFbo=GL.GenFramebuffer();
-   skyDomeBgTex=GL.GenTexture();GL.BindTexture(TextureTarget.Texture2D,skyDomeBgTex);GL.TexStorage2D(TextureTarget2d.Texture2D,1,SizedInternalFormat.Rgba32f,traceW,traceH);
+   if(skyDomeBgTex!=0)GL.DeleteTexture(skyDomeBgTex);if(skyDomeBgDepth!=0){GL.DeleteRenderbuffer(skyDomeBgDepth);skyDomeBgDepth=0;}if(skyDomeBgFbo==0)skyDomeBgFbo=GL.GenFramebuffer();
+   skyDomeBgTex=GL.GenTexture();GL.BindTexture(TextureTarget.Texture2D,skyDomeBgTex);GL.TexStorage2D(TextureTarget2d.Texture2D,1,SizedInternalFormat.Rgba32f,traceW,traceH);RequireTraceTextureStorage(skyDomeBgTex,traceW,traceH,"sky background");
    GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMinFilter,(int)TextureMinFilter.Nearest);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMagFilter,(int)TextureMagFilter.Nearest);
    (skyDomeBgW,skyDomeBgH)=(traceW,traceH);
+   if(SkyDomeParts>1)
+   {
+    GL.GetInteger(GetPName.RenderbufferBinding,out var priorRenderbuffer);skyDomeBgDepth=GL.GenRenderbuffer();
+    try{GL.BindRenderbuffer(RenderbufferTarget.Renderbuffer,skyDomeBgDepth);GL.RenderbufferStorage(RenderbufferTarget.Renderbuffer,RenderbufferStorage.DepthComponent24,traceW,traceH);}
+    finally{GL.BindRenderbuffer(RenderbufferTarget.Renderbuffer,priorRenderbuffer);}
+   }
   }
   GL.GetInteger(GetPName.DrawFramebufferBinding,out int previousDraw);GL.GetInteger(GetPName.ReadFramebufferBinding,out int previousRead);var viewport=new int[4];GL.GetInteger(GetPName.Viewport,viewport);
-  GL.BindFramebuffer(FramebufferTarget.Framebuffer,skyDomeBgFbo);GL.FramebufferTexture2D(FramebufferTarget.Framebuffer,FramebufferAttachment.ColorAttachment0,TextureTarget.Texture2D,skyDomeBgTex,0);
-  if(GL.CheckFramebufferStatus(FramebufferTarget.Framebuffer)!=FramebufferErrorCode.FramebufferComplete)throw new InvalidOperationException("Sky dome background target is incomplete.");
-  GL.Viewport(0,0,traceW,traceH);GL.ClearColor(0,0,0,0);GL.Clear(ClearBufferMask.ColorBufferBit);if(Environment.GetEnvironmentVariable("MVM_SKY_DOME_OFF")!="1")DrawSkyDome(pose,traceW,traceH,2);
-  var rgba=new float[traceW*traceH*4];GL.ReadPixels(0,0,traceW,traceH,GlPixelFormat.Rgba,PixelType.Float,rgba);var covered=0;for(var i=3;i<rgba.Length;i+=4)if(rgba[i]>0)covered++;LastSkyDomeBackgroundPixels=covered;
-  GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer,previousDraw);GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,previousRead);GL.Viewport(viewport[0],viewport[1],viewport[2],viewport[3]);
+  try
+  {
+   GL.BindFramebuffer(FramebufferTarget.Framebuffer,skyDomeBgFbo);GL.FramebufferTexture2D(FramebufferTarget.Framebuffer,FramebufferAttachment.ColorAttachment0,TextureTarget.Texture2D,skyDomeBgTex,0);
+   GL.FramebufferRenderbuffer(FramebufferTarget.Framebuffer,FramebufferAttachment.DepthAttachment,RenderbufferTarget.Renderbuffer,skyDomeBgDepth);
+   if(GL.CheckFramebufferStatus(FramebufferTarget.Framebuffer)!=FramebufferErrorCode.FramebufferComplete)throw new InvalidOperationException("Sky dome background target is incomplete.");
+   GL.Viewport(0,0,traceW,traceH);GL.ClearColor(0,0,0,0);GL.Clear(ClearBufferMask.ColorBufferBit);if(Environment.GetEnvironmentVariable("MVM_SKY_DOME_OFF")!="1")DrawSkyDome(pose,traceW,traceH,2);
+   var rgba=new float[traceW*traceH*4];GL.ReadPixels(0,0,traceW,traceH,GlPixelFormat.Rgba,PixelType.Float,rgba);RequireTraceCommand("sky background readback");var covered=0;for(var i=3;i<rgba.Length;i+=4)if(rgba[i]>0)covered++;LastSkyDomeBackgroundPixels=covered;
+  }
+  finally{GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer,previousDraw);GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,previousRead);GL.Viewport(viewport[0],viewport[1],viewport[2],viewport[3]);}
  }
  public bool TraceDenoised {get;private set;}
  public byte[] ResolveTrace(CompositionSettings? composition=null)=>(byte[])ResolveTraceCore(composition,FrameDepth.Display8,false);
  // Deep exports: Display16 runs the same resolve into a 16-bit image (optionally straight foreground + sky coverage alpha);
  // SceneLinear returns the half-float HDR buffer (exposure applied) before bloom, tonemapping and grading.
  public DeepFrame ResolveTraceDeep(CompositionSettings? composition,FrameDepth depth,bool transparentSky)=>depth==FrameDepth.Display8?throw new ArgumentOutOfRangeException(nameof(depth)):(DeepFrame)ResolveTraceCore(composition,depth,transparentSky);
+ double traceWhiteWorldAmount;
  object ResolveTraceCore(CompositionSettings? composition,FrameDepth depth,bool transparentSky)
  {
   var resolveClock=Stopwatch.StartNew();
@@ -890,24 +944,28 @@ sealed partial class GpuWorldRenderer
    }
    finalDemod=a;
   }
-  var bgLin=new[]{191f/255,203f/255,208f/255}.Select(c=>(float)(c<=.04045?c/12.92:Math.Pow((c+.055)/1.055,2.4))).ToArray();
+  var whiteWorld=composition?.WhiteWorldAmount??traceWhiteWorldAmount;
+  var bgLin=new[]{191f/255,203f/255,208f/255}.Select(c=>WhiteWorldBackground((float)(c<=.04045?c/12.92:Math.Pow((c+.055)/1.055,2.4)),whiteWorld)).ToArray();
   GL.UseProgram(hdrProgram);int Hu(string n)=>GL.GetUniformLocation(hdrProgram,n);
   GL.Uniform1(Hu("uAdaptive"),traceAdaptiveSampling?1:0);GL.BindImageTexture(7,sampleCountsTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.R32f);
   GL.Uniform2(Hu("uSize"),traceW,traceH);GL.Uniform1(Hu("uSamples"),(float)TraceSamplesDone);GL.Uniform1(Hu("uExposure"),LightmapExposure);GL.Uniform1(Hu("uDenoised"),TraceDenoised?1:0);GL.Uniform3(Hu("uBackgroundLinear"),bgLin[0],bgLin[1],bgLin[2]);GL.Uniform1(Hu("uAtmSkyBg"),traceAtmosphereSky?1:0);
   GL.BindImageTexture(0,accumTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(1,accumBgTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(3,auxTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(5,finalDemod,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(6,primaryAdditiveTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.Rgba32f);GL.BindImageTexture(2,hdrTex,0,false,0,TextureAccess.WriteOnly,SizedInternalFormat.Rgba16f);
   GL.DispatchCompute(gx,gy,1);GL.MemoryBarrier(MemoryBarrierFlags.ShaderImageAccessBarrierBit|MemoryBarrierFlags.TextureFetchBarrierBit);
+  RequireTraceCommand("HDR resolve");
   GL.BindTexture(TextureTarget.Texture2D,hdrTex);GL.GenerateMipmap(GenerateMipmapTarget.Texture2D);
+  RequireTraceCommand("HDR mipmaps");
   if(depth==FrameDepth.SceneLinear)
   {
    // hdr = mix(radiance·exposure, background, f) + additive cards, alpha f = sky fraction. Opaque: as stored, alpha 1. Transparent sky:
    // premultiplied foreground (minus the flat background share), alpha 1 − f; over the background it reproduces the opaque buffer.
    var hdr=new float[traceW*traceH*4];GL.BindTexture(TextureTarget.Texture2D,hdrTex);GL.GetTexImage(TextureTarget.Texture2D,0,GlPixelFormat.Rgba,PixelType.Float,hdr);GL.UseProgram(program);
+   RequireTraceCommand("scene-linear image readback");RecordTraceReadback(hdr,1,"scene-linear",false);
    for(var i=0;i<hdr.Length;i+=4){var f=Math.Clamp(hdr[i+3],0f,1f);if(transparentSky){for(var c=0;c<3;c++)hdr[i+c]=Math.Max(0f,hdr[i+c]-bgLin[c]*f);hdr[i+3]=1-f;}else hdr[i+3]=1;}
    traceResolveMs+=resolveClock.Elapsed.TotalMilliseconds;return DeepFrame.SceneLinear(hdr,traceW,traceH,transparentSky);
   }
   var deep=depth==FrameDepth.Display16;
   if(deep&&resolve16Program==0)resolve16Program=Program(Resolve16Source(traceTonemapSource??throw new InvalidOperationException("The path tracer is not initialized.")));
-  if(deep&&out16Tex==0){out16Tex=GL.GenTexture();GL.BindTexture(TextureTarget.Texture2D,out16Tex);GL.TexStorage2D(TextureTarget2d.Texture2D,1,SizedInternalFormat.Rgba16,traceW,traceH);}
+  if(deep&&out16Tex==0){out16Tex=GL.GenTexture();try{GL.BindTexture(TextureTarget.Texture2D,out16Tex);GL.TexStorage2D(TextureTarget2d.Texture2D,1,SizedInternalFormat.Rgba16,traceW,traceH);RequireTraceTextureStorage(out16Tex,traceW,traceH,"16-bit display resolve");}catch{GL.DeleteTexture(out16Tex);out16Tex=0;throw;}}
   var resolver=deep?resolve16Program:resolveProgram;
   GL.UseProgram(resolver);int U(string n)=>GL.GetUniformLocation(resolver,n);
   GL.Uniform1(U("uAdaptive"),traceAdaptiveSampling?1:0);GL.BindImageTexture(7,sampleCountsTex,0,false,0,TextureAccess.ReadOnly,SizedInternalFormat.R32f);
@@ -915,12 +973,14 @@ sealed partial class GpuWorldRenderer
   // calls may still request their historical resolve bloom through the environment.
   var bloom=composition is not null?0:double.TryParse(Environment.GetEnvironmentVariable("MVM_TRACE_BLOOM"),System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var bl)?bl:0.25;
   GL.ActiveTexture(TextureUnit.Texture7);GL.BindTexture(TextureTarget.Texture2D,hdrTex);GL.ActiveTexture(TextureUnit.Texture0);GL.Uniform1(U("uHdr"),7);GL.Uniform1(U("uBloom"),(float)bloom);GL.Uniform1(U("uMaxLod"),(float)(hdrLevels-1));GL.Uniform3(U("uBackgroundLinear"),bgLin[0],bgLin[1],bgLin[2]);
-  GL.Uniform2(U("uSize"),traceW,traceH);GL.Uniform3(U("uBackground"),191f/255,203f/255,208f/255);GL.Uniform1(U("uAtmSkyBg"),traceAtmosphereSky?1:0);GL.Uniform1(U("uSamples"),(float)TraceSamplesDone);GL.Uniform1(U("uExposure"),LightmapExposure);
+  GL.Uniform2(U("uSize"),traceW,traceH);GL.Uniform3(U("uBackground"),WhiteWorldBackground(191f/255,whiteWorld),WhiteWorldBackground(203f/255,whiteWorld),WhiteWorldBackground(208f/255,whiteWorld));GL.Uniform1(U("uAtmSkyBg"),traceAtmosphereSky?1:0);GL.Uniform1(U("uSamples"),(float)TraceSamplesDone);GL.Uniform1(U("uExposure"),LightmapExposure);
   if(deep)GL.Uniform1(U("uStraight"),transparentSky?1:0);
   GL.BindImageTexture(2,deep?out16Tex:outTex,0,false,0,TextureAccess.WriteOnly,deep?SizedInternalFormat.Rgba16:SizedInternalFormat.Rgba8);
   GL.DispatchCompute((traceW+7)/8,(traceH+7)/8,1);GL.MemoryBarrier(MemoryBarrierFlags.TextureUpdateBarrierBit|MemoryBarrierFlags.ShaderImageAccessBarrierBit);
-  if(deep){var d=new ushort[traceW*traceH*4];GL.BindTexture(TextureTarget.Texture2D,out16Tex);GL.GetTexImage(TextureTarget.Texture2D,0,GlPixelFormat.Rgba,PixelType.UnsignedShort,d);GL.UseProgram(program);traceResolveMs+=resolveClock.Elapsed.TotalMilliseconds;return DeepFrame.Display(d,traceW,traceH,transparentSky);}
+  RequireTraceCommand("display resolve");
+  if(deep){var d=new ushort[traceW*traceH*4];GL.BindTexture(TextureTarget.Texture2D,out16Tex);GL.GetTexImage(TextureTarget.Texture2D,0,GlPixelFormat.Rgba,PixelType.UnsignedShort,d);GL.UseProgram(program);RequireTraceCommand("16-bit display image readback");RecordTraceReadback(d,ushort.MaxValue,"display-16",!transparentSky);traceResolveMs+=resolveClock.Elapsed.TotalMilliseconds;return DeepFrame.Display(d,traceW,traceH,transparentSky);}
   var pixels=new byte[traceW*traceH*4];GL.BindTexture(TextureTarget.Texture2D,outTex);GL.GetTexImage(TextureTarget.Texture2D,0,GlPixelFormat.Rgba,PixelType.UnsignedByte,pixels);GL.UseProgram(program);
+  RequireTraceCommand("8-bit display image readback");RecordTraceReadback(pixels,byte.MaxValue,"display-8",true);
   traceResolveMs+=resolveClock.Elapsed.TotalMilliseconds;
   return pixels;
  }

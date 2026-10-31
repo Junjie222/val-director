@@ -31,25 +31,51 @@ sealed partial class GpuWorldRenderer
   return GeneralPovWeapon.AdsSelector?.Invoke(NativeShotFrame(current,shot,match,shot.TimeMs,raw)) is >0?NativeMuzzleProfiles.Perspective.FirstPersonZoomed:NativeMuzzleProfiles.Perspective.FirstPerson;
  }
  static ShotEffectPart? NativeMuzzleQuad(NativeMuzzlePresentation.Sprite sprite,int effectId,string kind,Point3D anchor,MuzzleBasis emitter,Point3D eye,string placement,MuzzleBasis? worldAxisBasis=null)
+ {return NativeSpriteQuad(sprite,effectId,kind,anchor,emitter,eye,placement,worldAxisBasis,null);}
+ // A supplied view basis enables the complete native sprite alignment contract. The
+ // muzzle wrapper retains its existing unlocked reconstruction until separately migrated.
+ static ShotEffectPart? NativeSpriteQuad(NativeMuzzlePresentation.Sprite sprite,int effectId,string kind,Point3D anchor,MuzzleBasis emitter,Point3D eye,string placement,MuzzleBasis? worldAxisBasis,MuzzleBasis? cameraBasis)
  {
   var worldAxes=worldAxisBasis??new MuzzleBasis(new(1,0,0),new(0,-1,0),new(0,0,1));var lockAxes=sprite.LocalSpace?emitter:worldAxes;
+  // Sprite axes are authored in UE space, then reflected on Y for the viewer.
+  // Right is that reflected UE +Y; preserve NativeVfxScene.Sprite's final transport.
+  var lockX=lockAxes.Forward;var lockY=lockAxes.Right;var lockZ=lockAxes.Up;var center=anchor+emitter.Map(sprite.OffsetCm);
+  if(cameraBasis is not null&&(eye-center).LengthSquared<1e-8)return null;
   Vector3D horizontal,vertical;var axis=sprite.AxisLock;
-  if(axis.EndsWith("EPAL_X",StringComparison.Ordinal)||axis.EndsWith("EPAL_NEGATIVE_X",StringComparison.Ordinal)){horizontal=lockAxes.Right;vertical=lockAxes.Up;}
-  else if(axis.EndsWith("EPAL_Y",StringComparison.Ordinal)||axis.EndsWith("EPAL_NEGATIVE_Y",StringComparison.Ordinal)){horizontal=lockAxes.Forward;vertical=lockAxes.Up;}
-  else if(axis.EndsWith("EPAL_Z",StringComparison.Ordinal)||axis.EndsWith("EPAL_NEGATIVE_Z",StringComparison.Ordinal)){horizontal=lockAxes.Forward;vertical=lockAxes.Right;}
+  if(axis.EndsWith("EPAL_X",StringComparison.Ordinal)){horizontal=lockY;vertical=lockZ;}
+  else if(axis.EndsWith("EPAL_Y",StringComparison.Ordinal)){horizontal=lockX;vertical=lockZ;}
+  else if(axis.EndsWith("EPAL_Z",StringComparison.Ordinal)){horizontal=lockX;vertical=lockY;}
+  else if(axis.EndsWith("EPAL_NEGATIVE_X",StringComparison.Ordinal)){horizontal=-lockY;vertical=-lockZ;}
+  else if(axis.EndsWith("EPAL_NEGATIVE_Y",StringComparison.Ordinal)){horizontal=-lockX;vertical=-lockZ;}
+  else if(axis.EndsWith("EPAL_NEGATIVE_Z",StringComparison.Ordinal)){horizontal=-lockX;vertical=-lockY;}
+  else if(axis.Contains("EPAL_ROTATE_",StringComparison.Ordinal))
+  {
+   horizontal=axis.EndsWith("_X",StringComparison.Ordinal)?lockX:axis.EndsWith("_Y",StringComparison.Ordinal)?lockY:lockZ;
+   var facing=eye-center;if(facing.LengthSquared<1e-8)return null;facing.Normalize();vertical=Vector3D.CrossProduct(facing,horizontal);if(vertical.LengthSquared<1e-12)return null;vertical.Normalize();
+  }
   else
   {
-   var facing=eye-(anchor+emitter.Map(sprite.OffsetCm));if(facing.LengthSquared<1e-8)facing=emitter.Forward;facing.Normalize();
+   var facing=eye-center;if(facing.LengthSquared<1e-8)facing=emitter.Forward;facing.Normalize();
    if(sprite.ScreenAlignment.EndsWith("PSA_Velocity",StringComparison.Ordinal))
    {
-    // The native particle's long axis follows velocity projected onto its camera
-    // plane. A missing/parallel velocity has no recovered orientation; omit it.
-    var velocity=emitter.Map(sprite.VelocityCmPerSecond);vertical=velocity-facing*Vector3D.DotProduct(velocity,facing);if(vertical.LengthSquared<1e-12)return null;vertical.Normalize();horizontal=Vector3D.CrossProduct(facing,vertical);horizontal.Normalize();placement+="; native velocity-aligned long axis";
+    if(cameraBasis is not null)
+    {
+     // Native velocity alignment keeps its unprojected long axis. Y reflection
+     // reverses the UE cross-product order in the final viewer coordinates.
+     vertical=sprite.LocalSpace?emitter.Map(sprite.VelocityCmPerSecond):sprite.VelocityCmPerSecond;if(vertical.LengthSquared<1e-12)return null;vertical.Normalize();horizontal=Vector3D.CrossProduct(vertical,facing);if(horizontal.LengthSquared<1e-12)return null;horizontal.Normalize();placement+="; native unprojected velocity alignment";
+    }
+    else
+    {
+     var velocity=emitter.Map(sprite.VelocityCmPerSecond);vertical=velocity-facing*Vector3D.DotProduct(velocity,facing);if(vertical.LengthSquared<1e-12)return null;vertical.Normalize();horizontal=Vector3D.CrossProduct(facing,vertical);horizontal.Normalize();placement+="; reconstructed projected muzzle velocity alignment";
+    }
    }
+   else if(cameraBasis is { } camera&&sprite.ScreenAlignment.EndsWith("PSA_FacingCameraPosition",StringComparison.Ordinal))
+   {horizontal=Vector3D.CrossProduct(new(0,0,1),facing);if(horizontal.LengthSquared<1e-12)horizontal=camera.Right;horizontal.Normalize();vertical=Vector3D.CrossProduct(facing,horizontal);vertical.Normalize();}
+   else if(cameraBasis is { } plane){horizontal=plane.Right;vertical=plane.Up;}
    else{horizontal=Vector3D.CrossProduct(facing,Math.Abs(facing.Z)>.99?new(0,1,0):new(0,0,1));horizontal.Normalize();vertical=Vector3D.CrossProduct(horizontal,facing);vertical.Normalize();}
   }
-  var c=Math.Cos(sprite.RotationRadians);var s=Math.Sin(sprite.RotationRadians);var u=horizontal*c+vertical*s;var v=vertical*c-horizontal*s;var normal=Vector3D.CrossProduct(u,v);if(normal.LengthSquared>1e-12)normal.Normalize();
-  var center=anchor+emitter.Map(sprite.OffsetCm);var vertices=new float[48];var corners=new[]{(0d,0d),(1d,0d),(1d,1d),(0d,1d)};
+  var c=Math.Cos(sprite.RotationRadians);var s=Math.Sin(sprite.RotationRadians);var u=horizontal*c-vertical*s;var v=vertical*c+horizontal*s;var normal=Vector3D.CrossProduct(u,v);if(normal.LengthSquared>1e-12)normal.Normalize();
+  var vertices=new float[48];var corners=new[]{(0d,0d),(1d,0d),(1d,1d),(0d,1d)};
   (double U,double V) Uv(double x,double y,int image)
   {if(sprite.FlipU)x=1-x;if(sprite.FlipV)y=1-y;var a=(x+image%sprite.Columns)/sprite.Columns;var b=(y+image/sprite.Columns)/sprite.Rows;return sprite.Surface.Rotate90?(b,1-a):(a,b);}
   for(var i=0;i<4;i++)

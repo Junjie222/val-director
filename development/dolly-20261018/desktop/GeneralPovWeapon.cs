@@ -21,7 +21,14 @@ internal static class GeneralPovWeapon
  internal static Action<System.Windows.Media.Media3D.Material,System.Text.Json.JsonElement,string>? MaterialObserver{get;set;}
  internal static Func<System.Text.Json.JsonElement,string,System.Windows.Media.Media3D.Material?>? MaterialFactory{get;set;}
  internal static void ConfigureCosmetics(string directory,string manifestHash)=>PovRigAnimation.LoadBundled().ConfigureCosmetics(directory,manifestHash);
- internal static double ViewmodelFov(ReplayFrame frame)=>frame.Feel?.ViewmodelFov is { } authored?Math.Clamp(authored,1,175):NativeViewmodelFov(frame);
+ internal static double ViewmodelFov(ReplayFrame frame)=>CameraScaledViewmodelFov(frame,frame.Feel?.ViewmodelFov??NativeViewmodelFov(frame));
+ // RecordedPovCamera retains the authored Player lens before native ADS maps the world camera. The native 1P lens already
+ // includes its own recorded ADS, so only the authored camera ratio belongs here; using the zoomed world lens would apply ADS twice.
+ internal static double CameraScaledViewmodelFov(ReplayFrame frame,double independentFov)
+ {
+  var weapon=Math.Clamp(independentFov,1,175);var camera=Math.Clamp((frame.RecordedPovCamera??frame.Camera).Fov,1,175);
+  return camera==103?weapon:Math.Clamp(360/Math.PI*Math.Atan(Math.Tan(weapon*Math.PI/360)*Math.Tan(camera*Math.PI/360)/Math.Tan(103*Math.PI/360)),1,175);
+ }
  // The recorded / native viewmodel lens (POV feel's weapon FOV scales it; ViewmodelFov above is what renderers draw with).
  internal static double NativeViewmodelFov(ReplayFrame frame)=>Math.Clamp(ViewmodelFovSelector?.Invoke(frame)??70,1,175);
  sealed record Asset(string Code,string Path,string Sha256);

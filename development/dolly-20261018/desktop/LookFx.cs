@@ -17,10 +17,10 @@ readonly record struct LookSun(float U,float V,float Visibility);
 // a planar focus surface at forward distance s. A point at forward depth z is spread over a disc of radius R·|1/z − 1/s| in tan units.
 static class LookLens
 {
- internal static double ApertureRadiusCm(double fovDeg,double fstop)=>1.8/Math.Tan(fovDeg*Math.PI/360)/(2*fstop);
+ internal static double ApertureRadiusCm(double fovDeg,double fstop,double blurStrength=1)=>1.8/Math.Tan(fovDeg*Math.PI/360)/(2*fstop)*Math.Clamp(double.IsFinite(blurStrength)?blurStrength:1,1,100);
  // Signed circle-of-confusion radius as a fraction of the image width: negative in front of the focus distance, positive behind it.
- internal static double CocWidthFraction(double depthCm,double focusCm,double fovDeg,double fstop)
- {var tanH=Math.Tan(fovDeg*Math.PI/360);var inverse=double.IsPositiveInfinity(depthCm)?0:1/Math.Max(depthCm,1e-3);return ApertureRadiusCm(fovDeg,fstop)*(1/Math.Max(focusCm,10)-inverse)/(2*tanH);}
+ internal static double CocWidthFraction(double depthCm,double focusCm,double fovDeg,double fstop,double blurStrength=1)
+ {var tanH=Math.Tan(fovDeg*Math.PI/360);var inverse=double.IsPositiveInfinity(depthCm)?0:1/Math.Max(depthCm,1e-3);return ApertureRadiusCm(fovDeg,fstop,blurStrength)*(1/Math.Max(focusCm,10)-inverse)/(2*tanH);}
  // The tracer's autofocus: the pinhole depth at the screen centre, else 10 m.
  internal const double SkyFocusCm=1000;
  internal const float SunMargin=.15f;
@@ -149,7 +149,9 @@ static class LensFlareMath
  internal static readonly float[] GhostScales=[-.50f,.35f,-.80f,.62f,-1.10f,.85f,-1.45f,1.20f];
  internal static readonly (string Name,float R,float G,float B)[] Tints=[("Warm",1f,217/255f,184/255f),("White",1,1,1),("Gold",1,200/255f,87/255f),("Cool",184/255f,212/255f,1),("Teal",127/255f,224/255f,212/255f),("Rose",1,166/255f,196/255f),("Violet",196/255f,166/255f,1),("Ember",1,138/255f,92/255f)];
  internal static readonly (string Name,float R,float G,float B)[] StreakTints=[("Blue",92/255f,148/255f,1),("Cyan",92/255f,240/255f,1),("White",1,1,1),("Amber",1,177/255f,77/255f),("Red",1,92/255f,92/255f),("Magenta",1,92/255f,216/255f)];
- internal static float Smooth(float a,float b,float x){var t=Math.Clamp((x-a)/(b-a),0f,1f);return t*t*(3f-2f*t);}
+ // A black neighbourhood has peak == 0, so its relative thresholds coincide.
+ // Treat that interval as a step; 0/0 would poison every subsequent flare map.
+ internal static float Smooth(float a,float b,float x){if(a==b)return x<a?0f:1f;var t=Math.Clamp((x-a)/(b-a),0f,1f);return t*t*(3f-2f*t);}
  internal static float Luma(float r,float g,float b)=>.2126f*r+.7152f*g+.0722f*b;
  internal static (int Width,int Height) WorkSize(int width,int height){var w=Math.Clamp((width+3)/4,1,MaxWork);return(w,Math.Max(1,(int)Math.Round((double)w*height/width)));}
  internal static (int Width,int Height) BlobSize((int Width,int Height) work)=>(Math.Max(1,(work.Width+1)/2),Math.Max(1,(work.Height+1)/2));

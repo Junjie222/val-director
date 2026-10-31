@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.IO;
 namespace ValorantMvm;
 
@@ -23,7 +22,6 @@ sealed class ReplayAudioTrack
  public static ReplayAudioTrack FromWaveFile(string path,long replayStartMs=0)
  {
   path=Path.GetFullPath(path);using var wave=ReplayAudioWave.Open(path);
-  using var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
-  return new(){FilePath=path,ReplayStartMs=replayStartMs,Sha256=Convert.ToHexString(SHA256.HashData(file)).ToLowerInvariant()};
+  return new(){FilePath=path,ReplayStartMs=replayStartMs,Sha256=wave.ComputeSha256()};
  }
 }

@@ -5,9 +5,9 @@ namespace ValorantMvm;
 sealed partial class GpuWorldRenderer
 {
  internal sealed record ShotEffectPart(float[] Vertices,int[] Indices,int Palette,string Kind,int EffectId,bool RecordedEndpoint,NativeMuzzlePresentation.Sprite? NativeSprite=null,Point3D? NativeAnchor=null,string NativePlacement="");
- internal const string ShotEffectEvidence=ShotEvents.Evidence+"; native source muzzle sprite subset when bundled, explicit cosmetic-base/accuracy/random/attachment reconstruction; procedural tracers and linked hit sparks, no reconstructed world hit decals";
+ internal const string ShotEffectEvidence=ShotEvents.Evidence+"; native source muzzle sprite subset when bundled, explicit cosmetic-base/accuracy/random/attachment reconstruction; native non-blood character-hit source sprites/curves when bundled (viewer/damage/random/material execution reconstructed), otherwise compact reconstructed player-hit mist; procedural tracers and object hit glints, no native blood simulation or reconstructed world hit decals";
  readonly Dictionary<int,GpuMesh> shotGpu=[];readonly Dictionary<int,GpuMaterial> shotMaterials=[];
- int shotFlashTexture;internal const int ShotFlashTextureSize=64;
+ int shotFlashTexture,shotBodyTexture;internal const int ShotFlashTextureSize=64;
  internal int LastShotMuzzlesDrawn {get;private set;}
  internal int LastShotTracersDrawn {get;private set;}
  internal int LastShotImpactsDrawn {get;private set;}
@@ -25,6 +25,13 @@ sealed partial class GpuWorldRenderer
    if(shotFlashTexture==0){GL.ActiveTexture(TextureUnit.Texture0);shotFlashTexture=UploadBgra(ShotFlashTextureSize,ShotFlashTextureSize,ShotFlashTexturePixels());GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapS,(int)TextureWrapMode.ClampToEdge);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapT,(int)TextureWrapMode.ClampToEdge);ResetDrawState();}
    var flash=new GpuMaterial(shotFlashTexture,1,1,1,fade*(type==0?.9f:.72f),true,true,false,true,false);shotMaterials.Add(palette,flash);return flash;
   }
+  if(type is 3 or 4)
+  {
+   if(shotBodyTexture==0){GL.ActiveTexture(TextureUnit.Texture0);shotBodyTexture=UploadBgra(ShotFlashTextureSize,ShotFlashTextureSize,ShotBodyTexturePixels());GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapS,(int)TextureWrapMode.ClampToEdge);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapT,(int)TextureWrapMode.ClampToEdge);ResetDrawState();}
+   // A player hit is a faint translucent, scene-lit response. It is neither an
+   // opaque red object nor a light source; the actual native blood art is not bundled.
+   var hit=type==4?new GpuMaterial(shotBodyTexture,.42f,.055f,.035f,fade*.68f,false,true,false,true,false):new GpuMaterial(shotBodyTexture,.72f,.53f,.26f,fade*.52f,false,true,false,true,false);shotMaterials.Add(palette,hit);return hit;
+  }
   var (r,g,b)=type switch{2=>(1f,.72f,.27f),3=>(1f,.39f,.12f),_=>(1f,.15f,.055f)};
   var material=new GpuMaterial(whiteTexture,r*fade,g*fade,b*fade,1,true,false,false,false,false){OpaqueAlpha=true};shotMaterials.Add(palette,material);return material;
  }
@@ -39,6 +46,18 @@ sealed partial class GpuWorldRenderer
    pixels[at]=(byte)Math.Round(255*(.035+.80*heat));pixels[at+1]=(byte)Math.Round(255*(.34+.64*heat));pixels[at+2]=255;pixels[at+3]=(byte)Math.Round(255*alpha);
   }
   // Zero the texture border explicitly, so filtered edges never form a square seam.
+  for(var n=0;n<ShotFlashTextureSize;n++){pixels[n*4+3]=0;pixels[((ShotFlashTextureSize-1)*ShotFlashTextureSize+n)*4+3]=0;pixels[(n*ShotFlashTextureSize)*4+3]=0;pixels[(n*ShotFlashTextureSize+ShotFlashTextureSize-1)*4+3]=0;}return pixels;
+ }
+ internal static byte[] ShotBodyTexturePixels()
+ {
+  var pixels=new byte[ShotFlashTextureSize*ShotFlashTextureSize*4];
+  for(var y=0;y<ShotFlashTextureSize;y++)for(var x=0;x<ShotFlashTextureSize;x++)
+  {
+   var px=(x+.5)/ShotFlashTextureSize*2-1;var py=(y+.5)/ShotFlashTextureSize*2-1;var angle=Math.Atan2(py,px);
+   var radius=Math.Sqrt(px*px+py*py)/(1+.12*Math.Sin(angle*5)+.06*Math.Cos(angle*9));
+   var edge=Math.Clamp((1-radius)/.88,0,1);var mottling=.78+.12*Math.Sin(px*23+py*11)*Math.Sin(py*19-px*7);var alpha=edge*edge*(3-2*edge)*mottling*.58;var at=(y*ShotFlashTextureSize+x)*4;
+   pixels[at]=pixels[at+1]=pixels[at+2]=255;pixels[at+3]=(byte)Math.Round(255*alpha);
+  }
   for(var n=0;n<ShotFlashTextureSize;n++){pixels[n*4+3]=0;pixels[((ShotFlashTextureSize-1)*ShotFlashTextureSize+n)*4+3]=0;pixels[(n*ShotFlashTextureSize)*4+3]=0;pixels[(n*ShotFlashTextureSize+ShotFlashTextureSize-1)*4+3]=0;}return pixels;
  }
  static int ShotPalette(int type,double fade)=>type*8+Math.Clamp((int)Math.Ceiling(Math.Clamp(fade,0,1)*8)-1,0,7);
@@ -73,6 +92,12 @@ sealed partial class GpuWorldRenderer
    foreach(var width in new[]{axis*radius,other*radius})Quad(start-width,end-width,end+width,start+width);
    var center=muzzle+direction*(length*.2);var view=center-eye;if(view.LengthSquared<1e-8)view=direction;view.Normalize();var right=Vector3D.CrossProduct(view,Math.Abs(view.Z)>.9?new(0,1,0):new(0,0,1));right.Normalize();var vertical=Vector3D.CrossProduct(right,view);right*=radius*.85;vertical*=radius*.85;Quad(center-right-vertical,center+right-vertical,center+right+vertical,center-right+vertical);
   }
+  internal void SoftParticle(Point3D center,Point3D eye,Vector3D axis,double width,double length)
+  {
+   var view=eye-center;if(view.LengthSquared<1e-12)view=new(1,0,0);view.Normalize();var vertical=axis-view*Vector3D.DotProduct(axis,view);
+   if(vertical.LengthSquared<1e-10)vertical=Vector3D.CrossProduct(view,Math.Abs(view.Z)>.9?new(0,1,0):new(0,0,1));vertical.Normalize();var right=Vector3D.CrossProduct(view,vertical);right.Normalize();right*=width*.5;vertical*=length*.5;
+   Quad(center-right-vertical,center+right-vertical,center+right+vertical,center-right+vertical);
+  }
   internal ShotEffectPart Part(int palette,string kind,int id,bool recorded=true)=>new(vertices.ToArray(),indices.ToArray(),palette,kind,id,recorded);
  }
  internal static bool ShotHasCoverage(ShotEvents.Shot shot,long timeMs,MatchData match)
@@ -96,6 +121,7 @@ sealed partial class GpuWorldRenderer
  {
   var parts=new List<ShotEffectPart>();
   if(NativeMuzzlePresentation.Available)parts.AddRange(NativeWorldMuzzleGeometry(frame,events,match,muzzleAt));
+  var nativeHits=NativeHitPresentation.Available;if(nativeHits)parts.AddRange(NativeWorldHitGeometry(frame,events));
   foreach(var shot in events.ActiveAt(frame.TimeMs))
   {
    if(!ShotHasCoverage(shot,frame.TimeMs,match))continue;var own=shot.ShooterGuid==frame.PovCharacterGuid;var muzzle=(!own?muzzleAt?.Invoke(shot.ShooterGuid,frame.TimeMs):null)??InferredWorldMuzzle(shot);var attachedWeapon=GeneralPovWeapon.EquipmentCode(match.EquipmentAt(shot.Shooter,frame.TimeMs))==GeneralPovWeapon.EquipmentCode(shot.Weapon);
@@ -116,11 +142,23 @@ sealed partial class GpuWorldRenderer
    }
    foreach(var impact in shot.Impacts)
    {
-    var killed=impact.Killed&&impact.VictimPlayer>=0;var life=killed?ShotEvents.KillImpactDurationMs:ShotEvents.ImpactDurationMs;var phase=ShotEvents.Phase(shot,frame.TimeMs,life);if(phase<0)continue;
-    var spark=new ShotMeshBuilder();var n=impact.Normal;var side=Vector3D.CrossProduct(n,Math.Abs(n.Z)>.9?new(0,1,0):new(0,0,1));side.Normalize();var up=Vector3D.CrossProduct(side,n);var center=impact.PointCm+n*1.2;var count=killed?7:5;
-    for(var k=0;k<count;k++){var a=k*2*Math.PI/count+shot.EffectId*.23;var radial=side*Math.Cos(a)+up*Math.Sin(a);var travel=(killed?18:12)*(phase+.12);var start=center+radial*travel+n*phase*5;var end=start+radial*((killed?12:8)*(1-phase))+n*(3+phase*6);spark.Tube(start,end,killed?1.1:.7,4);}
-    // Brief compact core distinguishes a confirmed damage point without a screen overlay.
-    if(phase<.32)spark.Flame(center,n,killed?9:5,killed?4:2.5,shot.EffectId);parts.Add(spark.Part(ShotPalette(killed?4:3,1-phase),killed?"kill-impact":"impact",shot.EffectId));
+    if(impact.VictimPlayer>=0)
+    {
+     if(nativeHits)continue;
+     var bodyPhase=ShotEvents.Phase(shot,frame.TimeMs,impact.Killed?ShotEvents.BodyKillImpactDurationMs:ShotEvents.BodyImpactDurationMs);if(bodyPhase<0)continue;
+     var mist=new ShotMeshBuilder();var n=impact.Normal;var side=Vector3D.CrossProduct(n,Math.Abs(n.Z)>.9?new(0,1,0):new(0,0,1));side.Normalize();var up=Vector3D.CrossProduct(side,n);var eye=new Point3D(frame.Camera.X,frame.Camera.Y,frame.Camera.Z);var center=impact.PointCm+n*.8;
+     // Damage locations are recorded. Directional droplets and their random phase
+     // are restrained reconstruction: no enlarged death fireball or opaque star.
+     mist.SoftParticle(center+n*(bodyPhase*2),eye,up,3.5+bodyPhase*2,4+bodyPhase*2);
+     for(var k=0;k<4;k++){var angle=k*Math.PI*.5+shot.EffectId*.23;var radial=side*Math.Cos(angle)+up*Math.Sin(angle);var direction=n*.6+radial*.8;var p=center+direction*(bodyPhase*8)+new Vector3D(0,0,-bodyPhase*bodyPhase*2);mist.SoftParticle(p,eye,direction,1.1-bodyPhase*.35,2.6-bodyPhase*.8);}
+     parts.Add(mist.Part(ShotPalette(4,Math.Pow(1-bodyPhase,1.3)),impact.Killed?"kill-impact":"impact",shot.EffectId));continue;
+    }
+    var phase=ShotEvents.Phase(shot,frame.TimeMs,ShotEvents.ObjectImpactDurationMs);if(phase<0)continue;
+    var spark=new ShotMeshBuilder();var normal=impact.Normal;var tangent=Vector3D.CrossProduct(normal,Math.Abs(normal.Z)>.9?new(0,1,0):new(0,0,1));tangent.Normalize();var bitangent=Vector3D.CrossProduct(tangent,normal);var objectCenter=impact.PointCm+normal*.3;var objectEye=new Point3D(frame.Camera.X,frame.Camera.Y,frame.Camera.Z);
+    // Shield/object hits can be centimetres from the POV eye. A large opaque
+    // star there covers the subject; retain only three tiny, soft contact glints.
+    for(var k=0;k<3;k++){var angle=k*Math.PI*2/3+shot.EffectId*.23;var radial=tangent*Math.Cos(angle)+bitangent*Math.Sin(angle);spark.SoftParticle(objectCenter+radial*(phase*1.4),objectEye,radial,.45,1.7-phase*.6);}
+    parts.Add(spark.Part(ShotPalette(3,1-phase),"impact",shot.EffectId));
    }
   }
   return parts;
@@ -150,22 +188,22 @@ sealed partial class GpuWorldRenderer
  }
  void DrawShotParts(IReadOnlyList<ShotEffectPart> parts)
  {
-  if(parts.Count==0)return;GL.UseProgram(program);GL.Uniform1(actorEnabledLoc,0);if(volume is not null)GL.Uniform1(volumeLitLoc,0);GL.Enable(EnableCap.DepthTest);GL.DepthFunc(DepthFunction.Lequal);ResetDrawState();var wasTranslucent=translucentPass;translucentPass=true;
+  if(parts.Count==0)return;GL.UseProgram(program);SetLayerGroup(LayerEffects);GL.Uniform1(actorEnabledLoc,0);if(volume is not null)GL.Uniform1(volumeLitLoc,0);GL.Enable(EnableCap.DepthTest);GL.DepthFunc(DepthFunction.Lequal);ResetDrawState();var wasTranslucent=translucentPass;translucentPass=true;
   try{foreach(var part in parts)DrawMesh(ShotMesh(part));}finally{translucentPass=wasTranslucent;GL.DepthMask(true);ResetDrawState();}
  }
  internal void DrawShotEffects(ReplayFrame frame)
  {
-  LastShotMuzzlesDrawn=LastShotTracersDrawn=LastShotImpactsDrawn=0;LastShotEffectIds=[];if(!ShotEffectsEnabled)return;
+  LastShotMuzzlesDrawn=LastShotTracersDrawn=LastShotImpactsDrawn=0;LastShotEffectIds=[];if(!ShotEffectsEnabled||!EffectSwitches.MuzzleOn&&!EffectSwitches.TracersOn&&!EffectSwitches.ImpactsOn)return;
   Func<int,long,Point3D?>? muzzleAt=recordedPlayers is { } players?players.MuzzleAt:null;var parts=SwitchedShotParts(WorldShotGeometry(frame,ShotEvents.LoadBundled(),MatchData.LoadBundled(),muzzleAt));LastShotMuzzlesDrawn=parts.Count(p=>p.Kind=="muzzle");LastShotTracersDrawn=parts.Count(p=>p.Kind=="tracer");LastShotImpactsDrawn=parts.Count(p=>p.Kind is "impact" or "kill-impact");LastShotEffectIds=parts.Select(p=>p.EffectId).Distinct().ToArray();DrawShotParts(parts);
  }
  internal void DrawPovShotEffects(ReplayFrame frame,double horizontalFov,int width,int height,Model3D? weaponRoot)
  {
-  LastPovShotMuzzlesDrawn=0;if(!ShotEffectsEnabled)return;var parts=SwitchedShotParts(PovShotGeometry(frame,weaponRoot,ShotEvents.LoadBundled(),MatchData.LoadBundled()));LastPovShotMuzzlesDrawn=parts.Count(p=>p.Kind=="pov-muzzle");if(parts.Count==0)return;
+  LastPovShotMuzzlesDrawn=0;if(!ShotEffectsEnabled||!EffectSwitches.MuzzleOn)return;var parts=SwitchedShotParts(PovShotGeometry(frame,weaponRoot,ShotEvents.LoadBundled(),MatchData.LoadBundled()));LastPovShotMuzzlesDrawn=parts.Count(p=>p.Kind=="pov-muzzle");if(parts.Count==0)return;
   var tanH=(float)Math.Tan(horizontalFov*Math.PI/360);GL.UseProgram(program);GL.Uniform3(eyeLoc,0f,0f,0f);GL.Uniform3(forwardLoc,1f,0f,0f);GL.Uniform3(rightLoc,0f,-1f,0f);GL.Uniform3(upLoc,0f,0f,1f);GL.Uniform1(tanHLoc,tanH);GL.Uniform1(tanVLoc,tanH*height/width);GL.Uniform1(nearLoc,.05f);GL.Uniform1(farLoc,1000f);GL.Uniform1(mShadowsLoc,0);GL.Uniform1(fogLoc,0);GL.Uniform1(iblLoc,0);GL.Uniform1(lightmapsLoc,0);DrawShotParts(parts);
  }
  List<(float[],int[],GpuMaterial,bool)> ShotTraceParts(ReplayFrame frame,Model3D? viewmodelRoot,double viewmodelFov)
  {
-  var parts=new List<(float[],int[],GpuMaterial,bool)>();if(!ShotEffectsEnabled)return parts;var events=ShotEvents.LoadBundled();var match=MatchData.LoadBundled();
+  var parts=new List<(float[],int[],GpuMaterial,bool)>();if(!ShotEffectsEnabled||!EffectSwitches.MuzzleOn&&!EffectSwitches.TracersOn&&!EffectSwitches.ImpactsOn)return parts;var events=ShotEvents.LoadBundled();var match=MatchData.LoadBundled();
   void Add(ShotEffectPart part,bool pov)
   {
    var source=part.Vertices;var v=new float[source.Length];var basis=NativeStage.CameraBasis(frame.Camera);var right=Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();var scale=Math.Tan(frame.Camera.Fov*Math.PI/360)/Math.Tan(viewmodelFov*Math.PI/360);
@@ -176,7 +214,7 @@ sealed partial class GpuWorldRenderer
    }
    parts.Add((v,part.Indices,part.NativeSprite is null?ShotMaterial(part.Palette):NativeMuzzleMaterial(part.NativeSprite),true));
   }
-  Func<int,long,Point3D?>? muzzleAt=recordedPlayers is { } players?players.MuzzleAt:null;foreach(var part in SwitchedShotParts(WorldShotGeometry(frame,events,match,muzzleAt)))Add(part,false);if(viewmodelRoot is not null&&Environment.GetEnvironmentVariable("MVM_TRACE_VIEWMODEL_OFF")!="1")foreach(var part in SwitchedShotParts(PovShotGeometry(frame,viewmodelRoot,events,match)))Add(part,true);return parts;
+  Func<int,long,Point3D?>? muzzleAt=recordedPlayers is { } players?players.MuzzleAt:null;foreach(var part in SwitchedShotParts(WorldShotGeometry(frame,events,match,muzzleAt)))Add(part,false);if(EffectSwitches.MuzzleOn&&viewmodelRoot is not null&&Environment.GetEnvironmentVariable("MVM_TRACE_VIEWMODEL_OFF")!="1")foreach(var part in SwitchedShotParts(PovShotGeometry(frame,viewmodelRoot,events,match)))Add(part,true);return parts;
  }
  // Project effect switches (EffectSwitches.cs): drop switched-off families, scale the rest. Default switches return the input.
  internal static IReadOnlyList<ShotEffectPart> SwitchedShotParts(IReadOnlyList<ShotEffectPart> parts)
@@ -195,5 +233,5 @@ sealed partial class GpuWorldRenderer
   return result;
  }
  internal void DisposeShotEffects()
- {DisposeNativeMuzzles();DisposeNativeVfx();foreach(var mesh in shotGpu.Values){GL.DeleteVertexArray(mesh.VertexArray);GL.DeleteBuffer(mesh.VertexBuffer);GL.DeleteBuffer(mesh.IndexBuffer);}shotGpu.Clear();shotMaterials.Clear();if(shotFlashTexture!=0){GL.DeleteTexture(shotFlashTexture);shotFlashTexture=0;}}
+ {DisposeNativeMuzzles();DisposeNativeVfx();foreach(var mesh in shotGpu.Values){GL.DeleteVertexArray(mesh.VertexArray);GL.DeleteBuffer(mesh.VertexBuffer);GL.DeleteBuffer(mesh.IndexBuffer);}shotGpu.Clear();shotMaterials.Clear();if(shotFlashTexture!=0){GL.DeleteTexture(shotFlashTexture);shotFlashTexture=0;}if(shotBodyTexture!=0){GL.DeleteTexture(shotBodyTexture);shotBodyTexture=0;}}
 }

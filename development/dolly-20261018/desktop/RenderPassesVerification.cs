@@ -280,7 +280,25 @@ static class RenderPassesVerification
     var I=isoFrame!;var ih=Holdouts(I);stats["IsoRasterHoldouts"]=ih;Sheet(I,all,Path.Combine(root,"iso-raster-passes-sheet.png"),$"Raster passes · Iso Kill Contract · {isoSource!.TimeMs/1000d:0.000} s · Iso POV");
     Require(ih.FxFull>=2000&&ih.FxMiss<=ih.FxFull/50,$"Iso arena: the Effects layer is opaque wherever Everything sees opaque ability geometry ({ih.FxFull} pixels)");
     Require(ih.FxDataMiss<=ih.FxFull/100&&ih.FxDataLeak<=ih.FxNone/1000&&ih.FxDepthBad<=ih.FxFull/200,"Iso arena: Effects depth/normal coverage and depth equal Everything's opaque ability geometry (held out by map and players, cut under the gun)");
-    Require(ih.FxUnderGun<=ih.FpFull/200,"Iso arena: the Effects layer is cut under the first-person gun");
+    // Owner camera/hand particles intentionally draw over the gun. Isolate them without changing the opaque arena, gun pose or
+    // normal draw order; the original under-gun threshold still applies to the complete world-effects layer.
+    var priorPovFilter=NativeVfxScene.PovSourceFilter;PassFrame worldOnly;string worldBefore,worldDuring;
+    string WorldSignature()=>Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(NativeVfxScene.World(isoSource).Select(p=>new{p.Source,p.Vertices,p.Indices,p.Alpha,p.Additive,p.Lit,Material=p.Surface.Material,Texture=p.Surface.Key}))));
+    var gun=GeneralPovWeapon.SampleShown(isoSource)!;var gunBounds=gun.Bounds;var gunPose=GeneralPovWeapon.PoseInfo(isoSource);var rig=PovRigAnimation.LoadBundled();var grip=rig.ArmBoneUe(gun,"R_WeaponPoint");
+    var cameraParts=NativeVfxScene.Pov(isoSource);var equippedParts=NativeVfxScene.Hands(isoSource,gun);var containers=AbilityViewmodels.HandsOf(gun).Select(s=>s.Effect.Spec.Fxc).ToHashSet(StringComparer.Ordinal);
+    var handParts=NativeVfxScene.PovHands(isoSource,b=>rig.ArmBoneUe(gun,b)).Where(p=>!containers.Any(c=>p.Source.StartsWith(c,StringComparison.Ordinal))).Concat(equippedParts).ToArray();
+    var povSources=cameraParts.Concat(handParts).Select(p=>p.Source).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();worldBefore=WorldSignature();
+    try{NativeVfxScene.PovSourceFilter=_=>false;worldDuring=WorldSignature();worldOnly=await w.Gpu.CapturePassesAsync(isoSource,W,H,all,CancellationToken.None,true,null,look);}
+    finally{NativeVfxScene.PovSourceFilter=priorPovFilter;}
+    var wh=Holdouts(worldOnly);var restored=await w.Gpu.CapturePassesAsync(isoSource,W,H,all,CancellationToken.None,true,null,look);var restoredGun=GeneralPovWeapon.SampleShown(isoSource)!;
+    var firstPersonSame=I.Layers[RenderLayer.FirstPerson].Beauty!.AsSpan().SequenceEqual(worldOnly.Layers[RenderLayer.FirstPerson].Beauty!)&&I.Layers[RenderLayer.FirstPerson].Matte!.AsSpan().SequenceEqual(worldOnly.Layers[RenderLayer.FirstPerson].Matte!);
+    var overlapChanged=0;for(var p=0;p<W*H;p++)if(I.EverythingGroups![p*4+2]==255&&I.Layers[RenderLayer.Effects].Matte![p]>8&&worldOnly.Layers[RenderLayer.Effects].Matte![p]<=8)overlapChanged++;
+    stats["IsoPovIsolation"]=new{Sources=povSources,CameraParts=cameraParts.Count,HandParts=handParts.Length,WorldBefore=worldBefore,WorldDuring=worldDuring,WorldAfter=WorldSignature(),FullUnderGun=ih.FxUnderGun,WorldUnderGun=wh.FxUnderGun,overlapChanged,firstPersonSame,GunPose=gunPose,GunBounds=gunBounds.ToString()};
+    Sheet(worldOnly,all,Path.Combine(root,"iso-raster-world-effects-only-sheet.png"),"Iso arena · native owner POV effects isolated off");
+    Require(worldBefore==worldDuring&&worldBefore==WorldSignature()&&firstPersonSame&&gunBounds==restoredGun.Bounds&&Equals(gunPose,GeneralPovWeapon.PoseInfo(isoSource))&&grip==rig.ArmBoneUe(restoredGun,"R_WeaponPoint"),"Iso arena: owner POV isolation preserves native world source geometry and the exact first-person gun pixels and pose");
+    Require(wh.FxUnderGun<=wh.FpFull/200,"Iso arena: the world Effects layer is cut under the first-person gun");
+    Require(povSources.Length>0&&cameraParts.Count+handParts.Length>0&&overlapChanged>1000,"Iso arena: nonempty native owner POV source paths account for the intended Effects overlap on the gun");
+    Require(SameFrame(I,restored),"Iso arena: restoring the null owner POV filter restores every original pass byte");
     Require(ih.FxOpaqueOverHidden<=Math.Max(20,(ih.WorldFull+ih.PlayerFull)/500),"Iso arena: no opaque Effects alpha where Everything sees only the map or a player");
     Require(ih.WorldLeak==0&&ih.FpMiss<=ih.FpFull/200&&ih.FpLeak<=ih.FpNone/500,"Iso arena: players hold out behind the map and the first-person layer matches Everything");
     var ie=I.Layers[RenderLayer.Everything].Beauty!;var isoOrdinary=await w.Gpu.CaptureExportFrameAsync(isoSource,W,H,CancellationToken.None,true,null,look);Require(isoOrdinary.AsSpan().SequenceEqual(ie),"Iso arena: raster Everything beauty is byte-identical to the ordinary export frame");

@@ -24,12 +24,12 @@ static class ExportFormats
   new(ExportFormat.Exr,"exr","OpenEXR sequence · half float","Scene-linear Rec.709 radiance before tonemap and grade · ZIP",".exr",false,FrameDepth.SceneLinear,true)];
  internal static readonly ExportFormat[] Stills=[ExportFormat.Png8,ExportFormat.Png16,ExportFormat.Exr];
  internal static Info Of(ExportFormat format)=>All[(int)format];
- // What the chosen format holds as shown in Render (the legacy H.264 movie, MVM_MOVIE_LEGACY=1, is untagged BT.601). A raster (Draft)
+ // What the chosen format holds as shown in Render (the legacy H.264 movie, MVM_MOVIE_LEGACY=1, is untagged BT.601). A raster (Fast)
  // EXR is linear but not all radiance: display-referred surfaces and the flat background are linearized display values.
  internal static string DetailOf(ExportFormat format,bool traced=true)=>format switch
  {
   ExportFormat.H264 when VideoEncoding.LegacyH264=>"8-bit 4:2:0 · legacy BT.601, untagged (MVM_MOVIE_LEGACY) · AAC audio",
-  ExportFormat.Exr when !traced=>"Linear Rec.709 before tonemap and grade · Draft: display-referred surfaces and background are linearized, not radiance · ZIP",
+   ExportFormat.Exr when !traced=>"Linear Rec.709 before tonemap and grade · Fast: display-referred surfaces and background are linearized, not radiance · ZIP",
   _=>Of(format).Detail
  };
  internal static ExportFormat? Parse(string? id)=>id is null?null:(All.FirstOrDefault(i=>i.Id==id)??throw new InvalidDataException("Unknown render format \""+id+"\".")).Format;

@@ -20,12 +20,13 @@ sealed partial class GpuWorldRenderer
  // Starts one group's draws: false skips them; a holdout group writes depth only.
  bool BeginLayer(int group)
  {
-  if(layerMask is not { } m)return true;if(m.Shows(group)){SetLayerGroup(group);return true;}if(!m.Holds(group))return false;
+  SetLayerGroup(group);
+  if(layerMask is not { } m)return true;if(m.Shows(group))return true;if(!m.Holds(group))return false;
   GL.ColorMask(false,false,false,false);holding=true;return true;
  }
  void EndLayer(){if(!holding)return;GL.ColorMask(true,true,true,true);holding=false;}
  void SetDataPass(){if(dataPassLoc==-2)dataPassLoc=GL.GetUniformLocation(program,"uDataPass");if(dataPassLoc>=0)GL.Uniform1(dataPassLoc,layerMask is {Data:true}?1:0);}
- void SetLayerGroup(int group){if(layerMask is not {Data:true})return;if(layerGroupLoc==-2)layerGroupLoc=GL.GetUniformLocation(program,"uLayerGroup");if(layerGroupLoc>=0)GL.Uniform1(layerGroupLoc,(float)group);}
+ void SetLayerGroup(int group){if(layerGroupLoc==-2)layerGroupLoc=GL.GetUniformLocation(program,"uLayerGroup");if(layerGroupLoc>=0)GL.Uniform1(layerGroupLoc,(float)group);}
  // Every colour blend goes through here. A LayerAlpha draw keeps the colour factors and makes alpha the coverage of what is drawn.
  void Blend(BlendingFactor source,BlendingFactor destination)
  {

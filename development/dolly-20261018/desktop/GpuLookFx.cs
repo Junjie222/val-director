@@ -13,7 +13,7 @@ sealed partial class GpuWorldRenderer
   #version 410 core
   out vec4 outColor;
   uniform float uLinear[256];
-  float sstep(float a,float b,float x){float t=clamp((x-a)/(b-a),0.0,1.0);return t*t*(3.0-2.0*t);}
+  float sstep(float a,float b,float x){if(a==b)return x<a?0.0:1.0;float t=clamp((x-a)/(b-a),0.0,1.0);return t*t*(3.0-2.0*t);}
   float luma(vec3 c){return 0.2126*c.r+0.7152*c.g+0.0722*c.b;}
   vec4 bil(sampler2D t,ivec2 size,vec2 uv){vec2 p=uv*vec2(size)-0.5;vec2 f0=floor(p);vec2 f=p-f0;ivec2 i=ivec2(clamp(f0,vec2(-2.0),vec2(size)+1.0));ivec2 lo=clamp(i,ivec2(0),size-1);ivec2 hi=clamp(i+1,ivec2(0),size-1);
    vec4 a=texelFetch(t,lo,0);vec4 b=texelFetch(t,ivec2(hi.x,lo.y),0);vec4 c=texelFetch(t,ivec2(lo.x,hi.y),0);vec4 d=texelFetch(t,hi,0);vec4 top=a+(b-a)*f.x;vec4 bottom=c+(d-c)*f.x;return top+(bottom-top)*f.y;}
@@ -112,10 +112,11 @@ sealed partial class GpuWorldRenderer
  // Viewport-only focus aids from the tracer's thin-lens CoC (in output pixels): 1 focus (CoC under 1 px painted magenta over a muted
  // picture), 2 blur map (sharp stays grey; in front of focus orange, behind blue, full strength at 2 % of the frame width), 3 zebra.
  const string FxFocusAid="""
-  uniform sampler2D uDepth,uAux,uAux2;uniform int uMode,uTraced;uniform ivec2 uTraceSize;uniform float uNear,uFar,uFocus,uCocScale,uOutputWidth,uTanH,uTanV;
+  uniform sampler2D uDepth,uAux,uAux2,uViewDepth;uniform int uMode,uTraced,uViewDepthOn;uniform ivec2 uTraceSize;uniform float uNear,uFar,uFocus,uCocScale,uOutputWidth,uTanH,uTanV;
   void main(){ivec2 p=ivec2(gl_FragCoord.xy);vec3 orig=texelFetch(uSrc,p,0).rgb;vec2 uv=(vec2(p)+0.5)/vec2(uSrcSize);float inv=0.0;
    if(uTraced!=0){ivec2 t=clamp(ivec2(int(uv.x*float(uTraceSize.x)),int((1.0-uv.y)*float(uTraceSize.y))),ivec2(0),uTraceSize-1);float hits=texelFetch(uAux2,t,0).a;if(hits>0.0){float radial=texelFetch(uAux,t,0).a/hits;vec2 n=uv*2.0-1.0;float along=radial/sqrt(1.0+n.x*n.x*uTanH*uTanH+n.y*n.y*uTanV*uTanV);inv=1.0/max(along,0.001);}}
-   else{float d=texelFetch(uDepth,p,0).r;if(d<1.0){float z=d*2.0-1.0;float a=(uFar+uNear)/(uFar-uNear);float b=2.0*uFar*uNear/(uFar-uNear);inv=(a-z)/b;}}
+   else{float d=texelFetch(uDepth,p,0).r;if(d<1.0){float z=d*2.0-1.0;float a=(uFar+uNear)/(uFar-uNear);float b=2.0*uFar*uNear/(uFar-uNear);inv=(a-z)/b;}
+    if(uViewDepthOn!=0){float vd=texelFetch(uViewDepth,p,0).r;if(vd<1.0)inv=(1000.05-(vd*2.0-1.0)*999.95)/100.0;}}
    float coc=uCocScale*(1.0/uFocus-inv)*uOutputWidth;float m=clamp(abs(coc)/(0.02*uOutputWidth),0.0,1.0);vec3 col=orig;
    vec3 grey=vec3(luma(orig));
    if(uMode==1){float f=clamp(1.0-abs(coc),0.0,1.0);col=mix(mix(grey,orig,0.4)*0.8,vec3(1.0,0.1,0.75),f*0.6);}
@@ -134,6 +135,11 @@ sealed partial class GpuWorldRenderer
   """;
 
  readonly Dictionary<string,int> fxPrograms=[];int fxVao,probeProgram,probeVao,probeQueryPassed,probeQueryTotal;
+ sealed class DeferredSunProbe
+ {
+  internal int Passed,Total;internal bool Pending;internal float Visibility,U,V;internal int Width,Height;
+ }
+ readonly DeferredSunProbe movingWorldSun=new(),movingViewmodelSun=new();
  sealed class FxTarget{public int Texture,Framebuffer,Width,Height;}
  readonly Dictionary<string,FxTarget> fxTargets=[];int kernelTexture,streakTexture;
  int depthCopyTexture,depthCopyFramebuffer,depthCopyWidth,depthCopyHeight;SizedInternalFormat depthCopyFormat;
@@ -180,27 +186,45 @@ sealed partial class GpuWorldRenderer
   return [..Enumerable.Range(0,grid.Length/4).Select(i=>grid[i*4])];
  }
  // How much of the sun's disc is open sky in the bound framebuffer's depth (an occlusion query against the far plane), before edge fade.
- float ProbeSunVisibility(float u,float v,int width,int height)
+ float ProbeSunVisibility(float u,float v,int width,int height,DeferredSunProbe? deferred=null)
  {
   if(probeProgram==0)
   {
    var vertex=Compile(ShaderType.VertexShader,FxProbeVertex);var fragment=Compile(ShaderType.FragmentShader,FxProbeFragment);probeProgram=GL.CreateProgram();GL.AttachShader(probeProgram,vertex);GL.AttachShader(probeProgram,fragment);GL.LinkProgram(probeProgram);GL.GetProgram(probeProgram,GetProgramParameterName.LinkStatus,out var linked);GL.DeleteShader(vertex);GL.DeleteShader(fragment);
    if(linked==0)throw new InvalidOperationException("OpenGL sun probe rejected: "+GL.GetProgramInfoLog(probeProgram));probeVao=GL.GenVertexArray();probeQueryPassed=GL.GenQuery();probeQueryTotal=GL.GenQuery();
   }
+  var passedQuery=probeQueryPassed;var totalQuery=probeQueryTotal;
+  if(deferred is not null)
+  {
+   if(deferred.Passed==0){deferred.Passed=GL.GenQuery();deferred.Total=GL.GenQuery();}
+   if(deferred.Width!=width||deferred.Height!=height||Math.Abs(deferred.U-u)+Math.Abs(deferred.V-v)>.05f)deferred.Visibility=0;
+   if(deferred.Pending)
+   {
+    GL.GetQueryObject(deferred.Passed,GetQueryObjectParam.QueryResultAvailable,out int passedReady);GL.GetQueryObject(deferred.Total,GetQueryObjectParam.QueryResultAvailable,out int totalReady);
+    if(passedReady==0||totalReady==0)return deferred.Visibility;
+    GL.GetQueryObject(deferred.Passed,GetQueryObjectParam.QueryResult,out int previousPassed);GL.GetQueryObject(deferred.Total,GetQueryObjectParam.QueryResult,out int previousTotal);
+    if(deferred.Width==width&&deferred.Height==height&&Math.Abs(deferred.U-u)+Math.Abs(deferred.V-v)<=.05f)deferred.Visibility=previousTotal<=0?0f:Math.Clamp((float)previousPassed/previousTotal,0f,1f);
+    deferred.Pending=false;
+   }
+   passedQuery=deferred.Passed;totalQuery=deferred.Total;
+  }
   var radius=LookLens.ProbeRadius(height);var (cx,cy)=LookLens.ProbeCentre(u,v,width,height,radius);
   GL.UseProgram(probeProgram);GL.BindVertexArray(probeVao);GL.Uniform2(GL.GetUniformLocation(probeProgram,"uCenter"),cx/width*2f-1f,1f-cy/height*2f);GL.Uniform2(GL.GetUniformLocation(probeProgram,"uRadius"),radius/width*2f,radius/height*2f);
   GL.ColorMask(false,false,false,false);GL.DepthMask(false);GL.Enable(EnableCap.DepthTest);GL.Disable(EnableCap.CullFace);GL.Disable(EnableCap.Blend);
-  GL.DepthFunc(DepthFunction.Lequal);GL.BeginQuery(QueryTarget.SamplesPassed,probeQueryPassed);GL.DrawArrays(PrimitiveType.Triangles,0,96);GL.EndQuery(QueryTarget.SamplesPassed);
-  GL.DepthFunc(DepthFunction.Always);GL.BeginQuery(QueryTarget.SamplesPassed,probeQueryTotal);GL.DrawArrays(PrimitiveType.Triangles,0,96);GL.EndQuery(QueryTarget.SamplesPassed);
+  GL.DepthFunc(DepthFunction.Lequal);GL.BeginQuery(QueryTarget.SamplesPassed,passedQuery);GL.DrawArrays(PrimitiveType.Triangles,0,96);GL.EndQuery(QueryTarget.SamplesPassed);
+  GL.DepthFunc(DepthFunction.Always);GL.BeginQuery(QueryTarget.SamplesPassed,totalQuery);GL.DrawArrays(PrimitiveType.Triangles,0,96);GL.EndQuery(QueryTarget.SamplesPassed);
   GL.DepthFunc(DepthFunction.Lequal);GL.ColorMask(true,true,true,true);GL.DepthMask(true);GL.Disable(EnableCap.DepthTest);
-  GL.GetQueryObject(probeQueryPassed,GetQueryObjectParam.QueryResult,out int passed);GL.GetQueryObject(probeQueryTotal,GetQueryObjectParam.QueryResult,out int total);
+  if(deferred is not null){deferred.Pending=true;deferred.U=u;deferred.V=v;deferred.Width=width;deferred.Height=height;return deferred.Visibility;}
+  GL.GetQueryObject(passedQuery,GetQueryObjectParam.QueryResult,out int passed);GL.GetQueryObject(totalQuery,GetQueryObjectParam.QueryResult,out int total);
   return total<=0?0f:Math.Clamp((float)passed/total,0f,1f);
  }
  // The sun on screen for a raster frame: projected from the (custom or recorded) sun direction, probed against the scene depth.
  internal LookSun? RasterSun(CameraPose camera,CompositionSettings s,int width,int height)
+  =>RasterSun(camera,s,width,height,null);
+ LookSun? RasterSun(CameraPose camera,CompositionSettings s,int width,int height,DeferredSunProbe? deferred)
  {
   if(sourceLight is null||realmLightingForFrame||s.FlareSun<=0)return null;var at=LookLens.Project(camera,-EnvironmentSunDirection(s,sourceLight.SunDirectionNative),width,height);if(at is not { } uv)return null;
-  return new LookSun(uv.U,uv.V,ProbeSunVisibility(uv.U,uv.V,width,height)*LookLens.EdgeFade(uv.U,uv.V));
+  return new LookSun(uv.U,uv.V,ProbeSunVisibility(uv.U,uv.V,width,height,deferred)*LookLens.EdgeFade(uv.U,uv.V));
  }
  // The raster look reads the WORLD depth right after the world pass: the first-person viewmodel then clears depth for the gun (drawn with its
  // own near-field projection), so a probe after it would find open sky everywhere except the gun. ProbeWorldSun runs before DrawViewmodel,
@@ -210,9 +234,19 @@ sealed partial class GpuWorldRenderer
   s.Validate();LookSun? sun=null;if(s.HasImageEffects&&s.HasLensEffects&&s.FlareActive&&width>0&&height>0)Guarded(width,height,_=>sun=RasterSun(camera,s,width,height),copyColour:false);
   LastWorldSun=sun;return sun;
  }
+ // Moving previews reuse completed visibility queries. Idle views and every export keep the exact blocking probe above.
+ internal LookSun? ProbeWorldSunInteractive(CameraPose camera,CompositionSettings s,int width,int height)
+ {
+  s.Validate();LookSun? sun=null;if(s.HasImageEffects&&s.HasLensEffects&&s.FlareActive&&width>0&&height>0)Guarded(width,height,_=>sun=RasterSun(camera,s,width,height,movingWorldSun),copyColour:false);
+  LastWorldSun=sun;return sun;
+ }
  internal LookSun? SunPastViewmodel(LookSun? sun,int width,int height)
  {
   if(sun is not { } s||s.Visibility<=0)return sun;var open=1f;Guarded(width,height,_=>open=ProbeSunVisibility(s.U,s.V,width,height),copyColour:false);return s with{Visibility=s.Visibility*open};
+ }
+ internal LookSun? SunPastViewmodelInteractive(LookSun? sun,int width,int height)
+ {
+  if(sun is not { } s||s.Visibility<=0)return sun;var open=1f;Guarded(width,height,_=>open=ProbeSunVisibility(s.U,s.V,width,height,movingViewmodelSun),copyColour:false);return s with{Visibility=s.Visibility*open};
  }
  internal LookSun? LastWorldSun {get;private set;}
  // The same for a traced frame, from the tracer's own record of which camera rays reached the sky (no extra rays are traced).
@@ -288,7 +322,7 @@ sealed partial class GpuWorldRenderer
  void Guarded(int width,int height,Action<int> body,bool copyColour=true,bool deep=false)
  {
   GL.GetInteger(GetPName.DrawFramebufferBinding,out var draw);GL.GetInteger(GetPName.ReadFramebufferBinding,out var read);GL.GetInteger(GetPName.CurrentProgram,out var oldProgram);GL.GetInteger(GetPName.VertexArrayBinding,out var oldVao);GL.GetInteger(GetPName.ActiveTexture,out var active);var viewport=new int[4];GL.GetInteger(GetPName.Viewport,viewport);
-  var bound=new int[4];for(var i=0;i<4;i++){GL.ActiveTexture(TextureUnit.Texture0+i);GL.GetInteger(GetPName.TextureBinding2D,out bound[i]);}var clear=new float[4];GL.GetFloat(GetPName.ColorClearValue,clear);GL.GetInteger(GetPName.DepthFunc,out var depthFunc);GL.GetInteger(GetPName.DepthWritemask,out var depthMask);
+  var bound=new int[5];for(var i=0;i<bound.Length;i++){GL.ActiveTexture(TextureUnit.Texture0+i);GL.GetInteger(GetPName.TextureBinding2D,out bound[i]);}var clear=new float[4];GL.GetFloat(GetPName.ColorClearValue,clear);GL.GetInteger(GetPName.DepthFunc,out var depthFunc);GL.GetInteger(GetPName.DepthWritemask,out var depthMask);
   var caps=new[]{EnableCap.DepthTest,EnableCap.CullFace,EnableCap.Blend,EnableCap.ScissorTest,EnableCap.FramebufferSrgb,EnableCap.Dither};var enabled=caps.Select(GL.IsEnabled).ToArray();
   try
   {
@@ -299,7 +333,7 @@ sealed partial class GpuWorldRenderer
   finally
   {
    for(var i=0;i<caps.Length;i++){if(enabled[i])GL.Enable(caps[i]);else GL.Disable(caps[i]);}GL.DepthFunc((DepthFunction)depthFunc);GL.DepthMask(depthMask!=0);GL.ColorMask(true,true,true,true);GL.ClearColor(clear[0],clear[1],clear[2],clear[3]);
-   for(var i=3;i>=0;i--){GL.ActiveTexture(TextureUnit.Texture0+i);GL.BindTexture(TextureTarget.Texture2D,bound[i]);}GL.ActiveTexture((TextureUnit)active);GL.BindVertexArray(oldVao);GL.UseProgram(oldProgram);
+   for(var i=bound.Length-1;i>=0;i--){GL.ActiveTexture(TextureUnit.Texture0+i);GL.BindTexture(TextureTarget.Texture2D,bound[i]);}GL.ActiveTexture((TextureUnit)active);GL.BindVertexArray(oldVao);GL.UseProgram(oldProgram);
    GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer,draw);GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,read);GL.Viewport(viewport[0],viewport[1],viewport[2],viewport[3]);ResetDrawState();
   }
  }
@@ -333,8 +367,8 @@ sealed partial class GpuWorldRenderer
  {
   focusDepthReady=false;if(mode<=0||!s.DepthOfField||width<=0||height<=0)return;depthCopyError=null;Guarded(width,height,draw=>focusDepthReady=CopyDepth(draw,width,height),copyColour:false);
  }
- // Viewport-only: paints the tracer's thin-lens blur over the shown frame. Raster depth is the world depth copied by CaptureFocusDepth
- // (before the viewmodel, so gun pixels show the world behind the gun); the Rendered view uses the tracer's own first-hit distances. Never called for exports, screenshots of exports or traced output.
+ // Viewport-only: paints the shared thin-lens CoC over the shown frame. Use the gun's own near-field projection at gun pixels and
+ // the retained world projection everywhere else. Rendered uses its combined first-hit distances. Never included in exports.
  public void DrawFocusAid(int width,int height,int mode,CameraPose camera,CompositionSettings s,bool traced,int outputWidth)
  {
   var depthReady=focusDepthReady;focusDepthReady=false;if(mode<=0||!s.DepthOfField||width<=0||height<=0)return;
@@ -346,9 +380,10 @@ sealed partial class GpuWorldRenderer
    var tanH=Math.Tan(camera.Fov*Math.PI/360);var tanV=tanH*height/width;double focus;
    if(!s.AutoFocus)focus=s.FocusDistanceCm;else if(traced&&TraceFocusCm>0)focus=TraceFocusCm;else focus=traced?LookLens.SkyFocusCm:CentreDepthCm(width,height);LastFocusAidFocusCm=focus;
    var fp=FxProgram("focus",FxFocusAid);SetSource(fp,width,height);int U(string n)=>GL.GetUniformLocation(fp,n);
-   GL.Uniform1(U("uMode"),mode);GL.Uniform1(U("uTraced"),traced?1:0);GL.Uniform1(U("uNear"),1f);GL.Uniform1(U("uFar"),50000f);GL.Uniform1(U("uFocus"),(float)Math.Max(focus,10));GL.Uniform1(U("uCocScale"),(float)(LookLens.ApertureRadiusCm(camera.Fov,s.ApertureFStop)/(2*tanH)));GL.Uniform1(U("uOutputWidth"),(float)outputWidth);
+   GL.Uniform1(U("uMode"),mode);GL.Uniform1(U("uTraced"),traced?1:0);GL.Uniform1(U("uNear"),1f);GL.Uniform1(U("uFar"),50000f);GL.Uniform1(U("uFocus"),(float)Math.Max(focus,10));GL.Uniform1(U("uCocScale"),(float)(LookLens.ApertureRadiusCm(camera.Fov,s.ApertureFStop,s.BlurStrength)/(2*tanH)));GL.Uniform1(U("uOutputWidth"),(float)outputWidth);
    GL.Uniform1(U("uTanH"),(float)tanH);GL.Uniform1(U("uTanV"),(float)tanV);GL.Uniform2(U("uTraceSize"),Math.Max(1,traceW),Math.Max(1,traceH));
-   GL.ActiveTexture(TextureUnit.Texture1);GL.BindTexture(TextureTarget.Texture2D,traced?0:depthCopyTexture);GL.Uniform1(U("uDepth"),1);GL.ActiveTexture(TextureUnit.Texture2);GL.BindTexture(TextureTarget.Texture2D,traced?auxTex:0);GL.Uniform1(U("uAux"),2);GL.ActiveTexture(TextureUnit.Texture3);GL.BindTexture(TextureTarget.Texture2D,traced?aux2Tex:0);GL.Uniform1(U("uAux2"),3);GL.ActiveTexture(TextureUnit.Texture0);
+   GL.ActiveTexture(TextureUnit.Texture1);GL.BindTexture(TextureTarget.Texture2D,traced?0:depthCopyTexture);GL.Uniform1(U("uDepth"),1);GL.ActiveTexture(TextureUnit.Texture2);GL.BindTexture(TextureTarget.Texture2D,traced?auxTex:0);GL.Uniform1(U("uAux"),2);GL.ActiveTexture(TextureUnit.Texture3);GL.BindTexture(TextureTarget.Texture2D,traced?aux2Tex:0);GL.Uniform1(U("uAux2"),3);
+   var gunDepth=!traced&&rasterViewmodelDepthReady&&rasterViewmodelDepthWidth==width&&rasterViewmodelDepthHeight==height;GL.ActiveTexture(TextureUnit.Texture4);GL.BindTexture(TextureTarget.Texture2D,gunDepth?rasterViewmodelDepthTexture:0);GL.Uniform1(U("uViewDepth"),4);GL.Uniform1(U("uViewDepthOn"),gunDepth?1:0);GL.ActiveTexture(TextureUnit.Texture0);
    GL.BindVertexArray(fxVao);GL.DrawArrays(PrimitiveType.Triangles,0,3);
   });
  }

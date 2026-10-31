@@ -22,7 +22,7 @@ sealed class ReplayPack
  internal int? RecordingGuid {get;init;}internal string RecordingBasis {get;init;}="";internal double? EyeOffsetCm {get;init;}internal double? PovFov {get;init;}internal string ConventionBasis {get;init;}="";
  internal required string MatchDirectory {get;init;}internal required string MatchDataSha256 {get;init;}internal required string TracksSha256 {get;init;}internal required string GunfireSha256 {get;init;}internal required string ManifestSha256 {get;init;}
  internal required ReplayCounts Counts {get;init;}
- internal PackLayer? Abilities {get;init;}internal PackLayer? Cosmetics {get;init;}internal PackLayer? WeaponState {get;init;}internal PackLayer? Inspections {get;init;}internal PackLayer? MovementState {get;init;}internal PackLayer? Muzzle {get;init;}
+ internal PackLayer? Abilities {get;init;}internal PackLayer? Cosmetics {get;init;}internal PackLayer? WeaponState {get;init;}internal PackLayer? Inspections {get;init;}internal PackLayer? MovementState {get;init;}internal PackLayer? Muzzle {get;init;}internal PackLayer? Deaths {get;init;}internal PackLayer? DroppedWeapons {get;init;}internal PackLayer? NativeAudio {get;init;}
  internal IReadOnlyDictionary<string,string> Absent {get;init;}=new Dictionary<string,string>();
  // Only the built-in replay has the owned first-person clip (16 validated weapon windows, POV viewmodel layers).
  internal bool HasFirstPersonClip=>BuiltIn;
@@ -76,7 +76,7 @@ sealed class MapPack
   ["lamps"]=new{file="source-lights/pitt-lights.bin",sha256=GpuWorldRenderer.LampsSha256},
   ["emissive"]=new{file="source-emissive/emissive.json",sha256=GpuWorldRenderer.EmissiveSha256}
  });
- internal string Describe=>Placeholder?$"{Name} ({Codename}) · placeholder footprint, map not built yet":BuiltIn?$"{Name} ({Codename}) · partial B Site":$"{Name} ({Codename})";
+ internal string Describe=>Placeholder?$"{Name} · placeholder footprint, map not built yet":Name;
 }
 sealed record AgentPack(string Root,IReadOnlyList<JsonElement> Players,IReadOnlyList<JsonElement> Pov)
 {internal IEnumerable<string> PlayerCodes=>Players.Select(p=>p.GetProperty("code").GetString()!);internal IEnumerable<string> PovCodes=>Pov.Select(p=>p.GetProperty("code").GetString()!);}
@@ -95,6 +95,9 @@ static class ReplayPacks
   Id="a7d26c1e",Title="Owned replay · build 13.08",ReplaySha256=ReplayClip.ExpectedReplaySha256,ReplayBytes=31084418,Build="++Ares-Core+release-13.08",DurationMs=MatchData.ExpectedDurationMs,
   MapCodename="Pitt",MapName="Pearl",ReplayPath=Path.Combine(ReplayClip.DataDirectory,"owned.vrf"),BuiltIn=true,RecordingGuid=MatchData.RecordingCharacterGuid,RecordingBasis="owned first-person clip actor",
   MatchDirectory=Path.Combine(AppContext.BaseDirectory,"source-match"),MatchDataSha256=MatchData.MatchDataSha256,TracksSha256=MatchData.TracksSha256,GunfireSha256=MatchData.GunfireSha256,ManifestSha256=MatchData.ManifestSha256,
+  Deaths=new(Path.Combine(AppContext.BaseDirectory,"source-deaths","death-data.json"),NativeDeathData.BuiltInDataSha256,default),
+  DroppedWeapons=new(Path.Combine(AppContext.BaseDirectory,"source-dropped-weapons","dropped-weapons.json"),DroppedWeaponData.BuiltInDataSha256,default),
+  NativeAudio=File.Exists(Path.Combine(AppContext.BaseDirectory,"source-native-audio","pearl","session.json"))?new(Path.Combine(AppContext.BaseDirectory,"source-native-audio","pearl","session.json"),"274a11bb64a804eebf668d290a555c8da55cfbac1f22cb91c1c3a1f3ec5b9b50",JsonSerializer.SerializeToElement(new{captured=701,playable=700,unresolved=1})):null,
   Counts=new(10,9,70,0,MatchData.ExpectedTrackSamples,16,ShotEvents.ExpectedShots,ShotEvents.ExpectedImpacts,new Dictionary<string,int>{["Kill"]=70,["Death"]=70,["RoundStart"]=9}),
   Abilities=new(Path.Combine(AppContext.BaseDirectory,"source-abilities","ability-data.json"),AbilityData.DataSha256,default),
   Cosmetics=new(Path.Combine(AppContext.BaseDirectory,"source-cosmetics","cosmetic-data.json"),CosmeticData.DataSha256,default),
@@ -127,6 +130,7 @@ static class ReplayPacks
  {
   var roots=new List<string>{Path.Combine(AppContext.BaseDirectory,"packs")};
   if(Environment.GetEnvironmentVariable("MVM_DATA_ROOTS") is { Length: >0 } extra)roots.AddRange(extra.Split(';',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries));
+  roots.Add(Path.Combine(AppContext.BaseDirectory,"prepared-replays","packs"));
   return roots.Where(Directory.Exists).Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase);
  }
  static void Discover()
@@ -138,7 +142,10 @@ static class ReplayPacks
    foreach(var root in Roots())
    {
     foreach(var file in Directory.EnumerateFiles(root,"replay-manifest.json",options).Order(StringComparer.OrdinalIgnoreCase))
-    {try{var p=ReadReplay(file);if(p.ReplaySha256==Pearl.ReplaySha256||replays.Any(x=>x.ReplaySha256==p.ReplaySha256))throw new InvalidDataException("duplicate replay pack");replays.Add(p);}catch(Exception e)when(e is InvalidDataException or JsonException or IOException or KeyNotFoundException or InvalidOperationException or FormatException){errors.Add(file+": "+e.Message);}}
+    {
+     if(string.Equals(root,Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"prepared-replays","packs")),StringComparison.OrdinalIgnoreCase)&&!AutomaticReplayImport.IsAcceptedPublication(file))continue;
+     try{var p=ReadReplay(file);if(p.ReplaySha256==Pearl.ReplaySha256||replays.Any(x=>x.ReplaySha256==p.ReplaySha256)){if(string.Equals(root,Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"prepared-replays","packs")),StringComparison.OrdinalIgnoreCase))continue;throw new InvalidDataException("duplicate replay pack");}replays.Add(p);}catch(Exception e)when(e is InvalidDataException or JsonException or IOException or KeyNotFoundException or InvalidOperationException or FormatException){errors.Add(file+": "+e.Message);}
+    }
     foreach(var file in Directory.EnumerateFiles(root,"map-manifest.json",options).Order(StringComparer.OrdinalIgnoreCase))
     {try{var m=ReadMap(file);if(m.SceneSha256==Pitt.SceneSha256||mapList.Any(x=>x.SceneSha256==m.SceneSha256))throw new InvalidDataException("duplicate map scene");mapList.Add(m);}catch(Exception e)when(e is InvalidDataException or JsonException or IOException or KeyNotFoundException or InvalidOperationException or FormatException){errors.Add(file+": "+e.Message);}}
     foreach(var file in Directory.EnumerateFiles(root,"agents-manifest.json",options).Order(StringComparer.OrdinalIgnoreCase))
@@ -156,7 +163,7 @@ static class ReplayPacks
  }
  static string Hex(JsonElement e){var s=e.GetString()??"";if(s.Length!=64||!s.All(Uri.IsHexDigit))throw new InvalidDataException("Pack SHA-256 is malformed.");return s.ToLowerInvariant();}
  static JsonElement Parse(string file){var bytes=File.ReadAllBytes(file);if(bytes.Length>4<<20)throw new InvalidDataException("Pack manifest is too large.");using var doc=JsonDocument.Parse(bytes);return doc.RootElement.Clone();}
- static ReplayPack ReadReplay(string file)
+ internal static ReplayPack ReadReplay(string file)
  {
   var root=Path.GetDirectoryName(Path.GetFullPath(file))!;var m=Parse(file);if(m.GetProperty("schema").GetString()!="mvm-replay-pack-1")throw new InvalidDataException("unsupported replay pack schema");
   var layers=m.GetProperty("layers");var match=layers.GetProperty("match");
@@ -179,7 +186,7 @@ static class ReplayPacks
    ConventionBasis=conv.ValueKind==JsonValueKind.Object&&conv.TryGetProperty("basis",out var cb)?cb.GetString()??"":"",
    MatchDirectory=Path.GetDirectoryName(data)!,MatchDataSha256=dataSha,TracksSha256=tracksSha,GunfireSha256=gunSha,ManifestSha256=manSha,
    Counts=new(c.GetProperty("players").GetInt32(),c.GetProperty("rounds").GetInt32(),c.GetProperty("kills").GetInt32(),c.GetProperty("self_kills").GetInt32(),c.GetProperty("track_samples").GetInt32(),c.GetProperty("weapon_windows").GetInt32(),c.GetProperty("shots").GetInt32(),c.GetProperty("impacts").GetInt32(),ev),
-   Abilities=Layer("abilities"),Cosmetics=Layer("cosmetics"),WeaponState=Layer("weapon_state"),Inspections=Layer("inspections"),MovementState=Layer("movement_state"),Muzzle=Layer("muzzle"),Absent=absent
+   Abilities=Layer("abilities"),Cosmetics=Layer("cosmetics"),WeaponState=Layer("weapon_state"),Inspections=Layer("inspections"),MovementState=Layer("movement_state"),Muzzle=Layer("muzzle"),Deaths=Layer("deaths"),DroppedWeapons=Layer("dropped_weapons"),NativeAudio=Layer("native_audio"),Absent=absent
   };
  }
  static MapPack ReadMap(string file)

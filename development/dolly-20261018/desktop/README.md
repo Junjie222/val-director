@@ -1,4 +1,28 @@
-# Owned replay playback slice
+# Cinematic Studio desktop source
+
+This directory contains the current Windows WPF/.NET 10 desktop application.
+The executable is `VALORANT-MVM-Dolly-Trial.exe`. Keep its complete staged or
+published runtime folder together; native assets, replay packs, FFmpeg and other
+runtime data are required alongside the executable.
+
+Current source includes the Pearl and Corrode replay workspaces, camera and scene
+editing, scene objects, authored atmosphere, native ability effects, raster and
+traced rendering, render passes, and image/sequence export. Read the repository
+[README](../../../README.md) for the current package entry point and handoff.
+Feature availability is broader than the early playback slice documented below;
+reconstruction and rendering limits still apply.
+
+Integration builds use an isolated staging directory with explicitly selected
+native resource roots. A source checkout alone does not contain the complete
+private runtime assets. Use the recorded build, verification and package evidence
+for the selected candidate; source features do not by themselves establish that a
+particular packaged binary passed acceptance.
+
+## Historical playback slice
+
+The following notes describe the original limited playback build and retain its
+commands and constraints for historical reference. They are not the current
+application's launch or replay-support instructions.
 
 Double-click `Valorant-MVM-Replay-BaseMaterial.exe` in the complete publish folder.
 The approved dark/gold viewer opens directly to first-person POV at 50.834 seconds,

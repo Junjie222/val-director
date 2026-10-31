@@ -14,8 +14,8 @@ static class VideoExportVerification
   void Check(string name,bool ok,object? detail=null){checks.Add(new{Name=name,Passed=ok,Detail=detail});passed&=ok;}
   static async Task<bool> Throws<T>(Func<Task> action) where T:Exception{try{await action();return false;}catch(T){return true;}}
   var fps=VideoFrameRate.Parse("30000/1001");
-  Check("rational_and_decimal_fps",fps.Numerator==30000&&fps.Denominator==1001&&VideoFrameRate.Parse("29.97").FfmpegValue=="2997/100"&&VideoFrameRate.Parse("240").Value==240&&VideoFrameRate.Parse("1").Value==1);
-  Check("invalid_fps_rejected",new[]{"0","241","0/1","24/0","1/2","1/0/2","NaN","24fps","29.9700001","-24",""}.All(s=>!VideoFrameRate.TryParse(s,out _))&&!VideoFrameRate.TryParse(null,out _));
+  Check("rational_and_decimal_fps",fps.Numerator==30000&&fps.Denominator==1001&&VideoFrameRate.Parse("29.97").FfmpegValue=="2997/100"&&VideoFrameRate.Parse("240").Value==240&&VideoFrameRate.Parse("300").Value==300&&VideoFrameRate.Parse("1000").Value==1000&&VideoFrameRate.Parse("1").Value==1);
+  Check("invalid_fps_rejected",new[]{"0","1001","0/1","24/0","1/2","1/0/2","NaN","24fps","29.9700001","-24",""}.All(s=>!VideoFrameRate.TryParse(s,out _))&&!VideoFrameRate.TryParse(null,out _));
   var times=VideoFrameRate.Parse("24").FrameTimes(1000,2000);var rational=fps.FrameTimes(0,1001);
   Check("exclusive_work_area_clock",times.Length==24&&times[0]==1000&&times[^1]==1958&&rational.Length==30&&rational[0]==0&&rational[^1]==967&&VideoFrameRate.Parse("60").FrameTimes(0,17).SequenceEqual(new long[]{0,16}));
   Check("invalid_frame_areas_rejected",await Throws<InvalidDataException>(()=>Task.FromResult(fps.FrameTimes(5,5)))&&await Throws<InvalidDataException>(()=>Task.FromResult(fps.FrameTimes(-1,1000))));
@@ -68,6 +68,13 @@ static class VideoExportVerification
    for(var i=0;i<116;i++)await writer.WriteFrameAsync(Frame(i%30));await writer.CompleteAsync();
   }
   await VerifyAudioDuration(paddedMovie,116/24d,"padded_audio");
+  var slowTimes=VideoFrameRate.Parse("24").FrameTimes(1000,2000,.5);Check("slow_motion_frame_clock",slowTimes.Length==48&&slowTimes[0]==1000&&slowTimes[1]==1020&&slowTimes[^1]<2000&&slowTimes.Distinct().Count()==48&&VideoFrameRate.Parse("24").FrameTimes(1000,2000,1).SequenceEqual(times)&&VideoFrameRate.Parse("120").FrameTimes(0,1000,2).Length==60);
+  Check("playback_speed_input",ReplaySpeed.TryParse("0.1",out var typedSpeed)&&typedSpeed==.1&&ReplaySpeed.TryParse(" 0.05x",out typedSpeed)&&typedSpeed==.05&&ReplaySpeed.TryParse("4X",out typedSpeed)&&typedSpeed==4&&new[]{"0.005","5","0","-1","NaN","slow",""}.All(t=>!ReplaySpeed.TryParse(t,out _))&&!ReplaySpeed.TryParse(null,out _)&&ReplaySpeed.Display(.25)=="0.25x");
+  var slowMovie=Path.Combine(root,"slow-audio.mp4");await using(var writer=await VideoExport.StartAsync(slowMovie,64,48,VideoFrameRate.Parse("24"),wav))
+  {
+   writer.AudioSpeed=.5;for(var i=0;i<60;i++)await writer.WriteFrameAsync(Frame(i%30));await writer.CompleteAsync();
+  }
+  await VerifyAudioDuration(slowMovie,60/24d,"slow_motion_audio");
   var oldHash=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(mp4)));Check("existing_movie_preserved",await Throws<IOException>(()=>VideoExport.StartAsync(mp4,64,48,fps))&&Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(mp4)))==oldHash);
   var cancelled=Path.Combine(root,"cancelled.mp4");using(var stop=new CancellationTokenSource())
   {

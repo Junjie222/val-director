@@ -77,21 +77,23 @@ public sealed class MatchData
   var pj=d.GetProperty("players").EnumerateArray().ToArray();Require(pj.Length==10&&cn.Players==10,"10 players");
   var players=pj.Select((p,i)=>new MatchPlayer(p.GetProperty("index").GetInt32(),p.GetProperty("character_guid").GetInt32(),p.GetProperty("player_state_guid").GetInt32(),p.GetProperty("agent_codename").GetString()!,p.GetProperty("agent_name").GetString()!,
    p.GetProperty("agent_name_inferred").GetBoolean(),p.GetProperty("team").GetString()![0],p.GetProperty("team_inferred").GetBoolean(),p.GetProperty("is_recording_player").GetBoolean(),p.GetProperty("color_argb").GetUInt32(),p.GetProperty("label").GetString()!)).ToArray();
-  // Iris is the asset codename. Its cooked Iris_UIData.DisplayName resolves to Miks (agent-display-names-2 evidence).
-  for(var i=0;i<players.Length;i++)if(players[i].AgentCodename=="Iris")players[i]=players[i] with{AgentName="Miks",AgentNameInferred=false,Label=$"Miks · {players[i].Team} · #{players[i].CharacterGuid}"};
-  Require(players.Select((p,i)=>p.Index==i).All(x=>x)&&(builtIn?players.Count(p=>p.IsRecordingPlayer)==1&&players.Single(p=>p.IsRecordingPlayer).CharacterGuid==RecordingCharacterGuid:players.Count(p=>p.IsRecordingPlayer)==(pack.RecordingGuid is null?0:1)&&players.Where(p=>p.IsRecordingPlayer).All(p=>p.CharacterGuid==pack.RecordingGuid))&&players.Select(p=>p.CharacterGuid).Distinct().Count()==10&&players.Count(p=>p.Team=='A')==5,"player roster");
+  // Normalize codename-only presentation centrally, so player strips, nameplates and camera labels agree.
+  // Native identity and the original hash-pinned replay products are untouched.
+  for(var i=0;i<players.Length;i++)players[i]=AgentDisplayNames.Normalize(players[i]);
+  var allowUnknownTeams=!builtIn&&d.TryGetProperty("team_evidence",out var teamEvidence)&&teamEvidence.ValueKind==JsonValueKind.Object&&teamEvidence.TryGetProperty("status",out var teamStatus)&&teamStatus.ValueKind==JsonValueKind.String&&teamStatus.GetString()=="unavailable";
+  Require(players.Select((p,i)=>p.Index==i).All(x=>x)&&(builtIn?players.Count(p=>p.IsRecordingPlayer)==1&&players.Single(p=>p.IsRecordingPlayer).CharacterGuid==RecordingCharacterGuid:players.Count(p=>p.IsRecordingPlayer)==(pack.RecordingGuid is null?0:1)&&players.Where(p=>p.IsRecordingPlayer).All(p=>p.CharacterGuid==pack.RecordingGuid))&&players.Select(p=>p.CharacterGuid).Distinct().Count()==10&&MatchTeams.RosterValid(players,allowUnknownTeams),"player roster");
   var rounds=d.GetProperty("rounds").EnumerateArray().Select(r=>new MatchRound(r.GetProperty("number").GetInt32(),r.GetProperty("start_ms").GetInt64(),r.GetProperty("end_ms").GetInt64())
    {WinnerInferred=r.TryGetProperty("winner_inferred",out var w)&&w.GetString() is {Length:1} team?team[0]:'?',WinReasonInferred=r.TryGetProperty("win_reason_inferred",out var why)?why.GetString()??"":"",EndPhaseMs=r.TryGetProperty("end_phase_ms",out var end)&&end.ValueKind==JsonValueKind.Number?end.GetInt64():-1}).ToArray();
   Require(rounds.Length==cn.Rounds&&rounds.Length>0&&rounds.Select((r,i)=>r.Number==i+1&&r.StartMs<=r.EndMs&&(i==0||r.StartMs==rounds[i-1].EndMs+1)).All(x=>x)&&rounds[^1].EndMs==duration,$"{cn.Rounds} contiguous rounds");
   bool Index(int i)=>i>=0&&i<10;
   var kills=d.GetProperty("kills").EnumerateArray().Select(k=>new MatchKill(k.GetProperty("time_ms").GetInt64(),k.GetProperty("killer").GetInt32(),k.GetProperty("victim").GetInt32(),k.GetProperty("weapon").GetString()!,k.GetProperty("headshot").GetBoolean()){Wallbang=k.TryGetProperty("wallbang",out var wb)&&wb.GetBoolean()}).ToArray();
-  // A recorded self-kill (killer == victim, e.g. Raze's own rocket in c3c0d9b3) stays a self-kill; every other kill must cross teams.
-  Require(kills.Length==cn.Kills&&kills.Count(k=>k.Killer==k.Victim)==cn.SelfKills&&(!builtIn||cn.SelfKills==0)&&kills.All(k=>Index(k.Killer)&&Index(k.Victim)&&(k.Killer==k.Victim||players[k.Killer].Team!=players[k.Victim].Team)&&k.TimeMs>=0&&k.TimeMs<=duration)&&kills.Zip(kills.Skip(1)).All(p=>p.First.TimeMs<=p.Second.TimeMs),$"{cn.Kills} kills ({cn.SelfKills} self), all others cross-team");
+  // Recorded self-kills remain self-kills. Other kills cross teams when teams are known; unavailable teams carry no such claim.
+  Require(kills.Length==cn.Kills&&kills.Count(k=>k.Killer==k.Victim)==cn.SelfKills&&(!builtIn||cn.SelfKills==0)&&kills.All(k=>Index(k.Killer)&&Index(k.Victim)&&(k.Killer==k.Victim||MatchTeams.Relation(players[k.Killer],players[k.Victim]) is not true)&&k.TimeMs>=0&&k.TimeMs<=duration)&&kills.Zip(kills.Skip(1)).All(p=>p.First.TimeMs<=p.Second.TimeMs),$"{cn.Kills} kills ({cn.SelfKills} self), all others cross-team where known");
   var ej=d.GetProperty("events").EnumerateArray().ToArray();
   var events=ej.Select(e=>new MatchEvent(e.GetProperty("time_ms").GetInt64(),Enum.Parse<MatchEventKind>(e.GetProperty("kind").GetString()!),e.GetProperty("player").GetInt32(),e.GetProperty("other_player").GetInt32(),e.GetProperty("label").GetString()!)).ToArray();
   var timeline=Enumerable.Range(0,events.Length).Where(i=>!ej[i].TryGetProperty("timeline_marker",out var shown)||shown.GetBoolean()).Select(i=>ej[i].TryGetProperty("timeline_label",out var l)?events[i] with{Label=l.GetString()!}:events[i]).ToArray();
-  events=events.Select(e=>e with{Label=e.Label.Replace("Iris","Miks",StringComparison.Ordinal)}).ToArray();
-  timeline=timeline.Select(e=>e with{Label=e.Label.Replace("Iris","Miks",StringComparison.Ordinal)}).ToArray();
+  events=events.Select(e=>e with{Label=AgentDisplayNames.References(e.Label)}).ToArray();
+  timeline=timeline.Select(e=>e with{Label=AgentDisplayNames.References(e.Label)}).ToArray();
   Require(Enumerable.Range(0,events.Length).Where(i=>ej[i].TryGetProperty("timeline_marker",out var shown)&&!shown.GetBoolean()).All(i=>events[i].Kind==MatchEventKind.Ultimate&&events.Take(i).LastOrDefault(e=>e.Kind==MatchEventKind.Ultimate&&e.Player==events[i].Player) is { } prev&&events[i].TimeMs-prev.TimeMs<3000),"collapsed ultimate events chain to their marker");
   Require(events.Zip(events.Skip(1)).All(p=>p.First.TimeMs<=p.Second.TimeMs)&&events.All(e=>e.Kind==MatchEventKind.RoundStart?e.Player==-1:Index(e.Player))&&events.Count(e=>e.Kind==MatchEventKind.Kill)==cn.Kills&&events.Count(e=>e.Kind==MatchEventKind.Death)==cn.Kills&&events.Count(e=>e.Kind==MatchEventKind.RoundStart)==cn.Rounds&&(builtIn||Enum.GetValues<MatchEventKind>().All(k=>events.Count(e=>e.Kind==k)==cn.EventCount(k.ToString()))),"events");
   // player-tracks.bin: "MVMTRK1\0", version 1, 10 players, then per player struct-of-arrays (see match-data.json player_tracks)
@@ -122,6 +124,7 @@ public sealed class MatchData
  PlayerData P(int player)=>player>=0&&player<data.Length?data[player]:throw new ArgumentOutOfRangeException(nameof(player),"Player index must be 0-9.");
  static int Upper(long[] values,long t){var lo=0;var hi=values.Length;while(lo<hi){var mid=(lo+hi)>>1;if(values[mid]<=t)lo=mid+1;else hi=mid;}return lo;}
  public int IndexOfGuid(int characterGuid)=>Players.FirstOrDefault(p=>p.CharacterGuid==characterGuid)?.Index??-1;
+ public bool? SameTeam(int first,int second)=>first>=0&&first<Players.Count&&second>=0&&second<Players.Count?MatchTeams.Relation(Players[first],Players[second]):null;
  public IReadOnlyList<PovBand> PovBands(int player)=>P(player).Bands;
  public IReadOnlyList<(long Start,long End)> AliveIntervals(int player)=>P(player).Alive;
  public bool IsAlive(int player,long timeMs){foreach(var (s,e) in P(player).Alive){if(timeMs<s)return false;if(timeMs<=e)return true;}return false;}

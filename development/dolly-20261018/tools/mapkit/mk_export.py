@@ -70,6 +70,9 @@ def export(out, only=None, max_jobs=None, timeout_minutes=90, refusal_retries=6)
         else:
             status[job.stem] = dict(exit=code, error='no provenance written', tail=lines[-20:])
         write_json(status_path, status, overwrite=True)
+        if code not in (None, 0) and not (folder / 'provenance.json').exists():
+            log('export process did not finish; stopping before the next job (resume later)')
+            break
     write_json(status_path, status, overwrite=True)
     passed = index_exports(out, prefix)['passed']
     pending = [j.stem for j in jobs if not (target / j.stem / 'provenance.json').exists()

@@ -163,6 +163,9 @@ sealed class LoaderWindow : Window
  readonly Dictionary<string,FrameworkElement> named=new(StringComparer.Ordinal);
  readonly List<DemoInfo> manualDemos=[];
  List<DemoInfo> bundledDemos=[];
+ IReadOnlyList<DemoInfo> registryDemos=[];
+ bool liveRegistry;
+ long requestedRegistryRevision=long.MinValue;
  IReadOnlyList<DemoInfo> actualDemos=[];
  DemoDiscovery? discovery;
  DemoInfo? selectionAnchor;
@@ -194,6 +197,8 @@ sealed class LoaderWindow : Window
  int shownStep=-1;
  long frames;
  bool counting,busy;
+ CancellationTokenSource? projectOpenCancel;
+ Action? preparationCancel;
  int hintVersion;
  // New project's suggested name, worked out with the recent list on the thread pool (it probes the folder for free names).
  string suggestedName="Untitled film";
@@ -209,7 +214,7 @@ sealed class LoaderWindow : Window
   grid.Children.Add(TitleBar());Grid.SetRow(host,1);grid.Children.Add(host);
   frame=new Border{Background=InkB,Child=grid,RenderTransform=frameShift};Content=frame;
   SourceInitialized+=(_,_)=>RoundCorners();StateChanged+=(_,_)=>OnState();DpiChanged+=(_,_)=>OnState();PreviewKeyDown+=OnKeys;
-  Closed+=(_,_)=>{closed=true;discovery?.Dispose();};
+  Closed+=(_,_)=>{closed=true;projectOpenCancel?.Cancel();preparationCancel?.Invoke();discovery?.Dispose();};
  }
  const string Xaml="""
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
@@ -362,6 +367,7 @@ sealed class LoaderWindow : Window
  void OnKeys(object sender,KeyEventArgs e)
  {
   var ctrl=(Keyboard.Modifiers&ModifierKeys.Control)!=0;
+  if(e.Key==Key.Escape&&preparationCancel is { } cancel){cancel();e.Handled=true;return;}
   if(busy)return;
   if(PageName=="home"&&ctrl&&e.Key==Key.N&&demos.Any(d=>d.Supported)){ShowNewProject(null);e.Handled=true;}
   else if(PageName=="home"&&ctrl&&e.Key==Key.O){OpenProject(null);e.Handled=true;}
@@ -371,29 +377,62 @@ sealed class LoaderWindow : Window
  static bool Same(string a,string b){try{return string.Equals(Path.GetFullPath(a),Path.GetFullPath(b),StringComparison.OrdinalIgnoreCase);}catch(Exception error)when(error is ArgumentException or NotSupportedException or PathTooLongException){return false;}}
  internal void SetDemos(List<DemoInfo> list,Func<string,DemoInfo> inspector,bool navigate)
  {
-  bundledDemos=list;var restart=discovery is null||inspect!=inspector;inspect=inspector;RefreshDemoList();
+  bundledDemos=list;liveRegistry=inspector==(Func<string,DemoInfo>)StudioLauncher.Inspect;registryDemos=liveRegistry?list:[];requestedRegistryRevision=long.MinValue;
+  var restart=discovery is null||inspect!=inspector;inspect=inspector;RefreshDemoList();
   if(restart)
   {
-   discovery?.Dispose();var worker=new DemoDiscovery(DiscoveryFolderOverride??DemoDiscovery.DefaultFolder,inspector,DiscoveryPollInterval);discovery=worker;
+   discovery?.Dispose();var worker=new DemoDiscovery(DiscoveryFolderOverride??DemoDiscovery.DefaultFolder,inspector,DiscoveryPollInterval,()=>AutomaticReplayImport.Revision);discovery=worker;
    worker.Changed+=snapshot=>
    {
     if(Dispatcher.HasShutdownStarted)return;
-    _=Dispatcher.BeginInvoke(()=>{if(closed||discovery!=worker)return;actualDemos=snapshot.Demos;discoveryStatus=snapshot.Status;if(!busy)RefreshDemoList();});
+    _=Dispatcher.BeginInvoke(()=>{if(closed||discovery!=worker)return;actualDemos=snapshot.Demos;discoveryStatus=snapshot.Status;RequestRegistryCards(worker);if(!busy)RefreshDemoList();});
    };
    worker.Start();
   }
+  if(discovery is { } current)RequestRegistryCards(current);
   if(navigate&&PageName!="error")GoHome();
+ }
+ void RequestRegistryCards(DemoDiscovery worker)
+ {
+  if(!liveRegistry||closed||discovery!=worker)return;var revision=AutomaticReplayImport.Revision;
+  if(requestedRegistryRevision==revision)return;requestedRegistryRevision=revision;_=RefreshRegistryCardsAsync(worker,revision);
+ }
+ async Task RefreshRegistryCardsAsync(DemoDiscovery worker,long revision)
+ {
+  // A cached pack may become accepted while the real Demos folder is empty. Read the current
+  // registry off the loader thread, then update only the rows/summary of the existing page.
+  List<DemoInfo>? cards=null;
+  for(var attempt=0;attempt<3;attempt++)
+  {
+   try{cards=await Task.Run(StudioLauncher.Cards).ConfigureAwait(false);break;}
+   catch(Exception error)when(error is not OutOfMemoryException){if(attempt<2)await Task.Delay(500).ConfigureAwait(false);}
+  }
+  if(Dispatcher.HasShutdownStarted)return;
+  _=Dispatcher.BeginInvoke(()=>
+  {
+   if(closed||discovery!=worker||!liveRegistry)return;
+   if(revision!=AutomaticReplayImport.Revision){RequestRegistryCards(worker);return;}
+   if(cards is not null)registryDemos=cards;else requestedRegistryRevision=long.MinValue;
+   if(!busy)RefreshDemoList();
+  });
  }
  void RefreshDemoList()
  {
   // Manually browsed files outside the watched directory persist; entries inside it follow the live folder snapshot.
   var folder=DiscoveryFolderOverride??DemoDiscovery.DefaultFolder;
-  var manual=manualDemos.Where(d=>!Same(Path.GetDirectoryName(d.Path)??"",folder)||actualDemos.Any(a=>Same(a.Path,d.Path)));
-  demos=DemoDiscovery.Merge(actualDemos,manual,bundledDemos);selected=DemoDiscovery.Select(demos,selectionAnchor??selected);selectionAnchor??=selected;
+  var manual=manualDemos.Where(d=>!Same(Path.GetDirectoryName(d.Path)??"",folder)||actualDemos.Any(a=>Same(a.Path,d.Path))).Select(AutomaticReplayImport.Update);
+  // Injected lists/custom inspectors used by checks remain intact. In normal operation, cached
+  // cards come from the refreshed registry and disappear immediately when acceptance is revoked.
+  var bundled=liveRegistry?bundledDemos.Where(d=>!AutomaticReplayImport.IsCached(d.Path)).Concat(DemoDiscovery.CurrentRegistryCards(registryDemos,AutomaticReplayImport.IsCached,AutomaticReplayImport.IsCurrentRunAcceptedSha)):bundledDemos;
+  demos=DemoDiscovery.Merge(actualDemos,manual,bundled);var anchor=selectionAnchor??selected;
+  if(PageName=="new"&&anchor is not null)
+   selected=anchor.Sha256 is {Length:>0} expectedSha?demos.FirstOrDefault(d=>string.Equals(d.Sha256,expectedSha,StringComparison.OrdinalIgnoreCase)):demos.FirstOrDefault(d=>Same(d.Path,anchor.Path));
+  else selected=DemoDiscovery.Select(demos,anchor);
+  selectionAnchor??=selected;
   if(PageName=="home")FillDemos(null,false);
   else if(PageName=="new"){FillDemoRows();FillSummary();if(newProjectCreate is not null)newProjectCreate.IsEnabled=selected?.Supported==true;}
  }
- void GoHome(){if(busy)return;ticker?.Stop();Navigate(BuildHome(),"home",PageName is "" or "loading"?0:-1);}
+ void GoHome(){if(busy)return;preparationCancel=null;ticker?.Stop();Navigate(BuildHome(),"home",PageName is "" or "loading"?0:-1);}
  void Choose(LoaderChoice choice,string title,string? subtitle){Chosen?.Invoke(choice);ShowLoading(title,subtitle,LoaderLaunch.DefaultSteps,InitProfile.Seconds);}
  // ---------- home ----------
  FrameworkElement BuildHome()
@@ -563,10 +602,21 @@ sealed class LoaderWindow : Window
    var why=new DockPanel{Margin=new(0,12,0,0)};var g=Glyph("\uE7BA",12,MutedB);g.Margin=new(0,2,9,0);g.VerticalAlignment=VerticalAlignment.Top;why.Children.Add(g);
    why.Children.Add(Txt(demo.UnsupportedReason??"This demo cannot be loaded by this build.",12.5,MutedB,null,double.PositiveInfinity,true));middle.Children.Add(why);
   }
+  if(ok&&demo.PreparationState==ReplayPreparationState.Ready){var note=Txt("Movement and shots are ready. Native abilities, death animations and game audio need further preparation.",12.5,MutedB,null,double.PositiveInfinity,true);note.Margin=new(0,10,0,0);middle.Children.Add(note);}
   grid.Children.Add(middle);
   var right=new StackPanel{HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Top};Grid.SetColumn(right,2);grid.Children.Add(right);
-  var badgeText=Label(badgeOverride??(demo.InspectionPending?"Checking":ok?"Ready":"Not supported yet"),8.5,ok?AccentB:MutedB,0.24);
+  var badgeText=Label(badgeOverride??(demo.InspectionPending?"Checking":ok?"Ready":demo.PreparationState is { } state?AutomaticReplayImport.Badge(state):"Not supported yet"),8.5,ok?AccentB:MutedB,0.24);
   right.Children.Add(new Border{BorderBrush=ok?Solid(Accent,0x66):LineHiB,BorderThickness=new(1),CornerRadius=new(2),Padding=new(10,6,10,6),HorizontalAlignment=HorizontalAlignment.Right,Child=badgeText});
+  if(demo.PreparationState is { } preparation)
+  {
+   if(!ok)
+   {
+   var terminal=preparation is ReplayPreparationState.Failed or ReplayPreparationState.Cancelled or ReplayPreparationState.UnsupportedVersion or ReplayPreparationState.NeedsMapAssets or ReplayPreparationState.NeedsAgentAssets;
+   var action=Link(terminal?"Retry":"Cancel",null,"prepare-"+index);action.Margin=new(0,10,0,0);
+   action.Click+=()=>{if(terminal)AutomaticReplayImport.Retry(demo.Path);else AutomaticReplayImport.Cancel(demo.Path);};right.Children.Add(action);
+   }
+   var details=Link("Copy details",null,"prepare-details-"+index);details.Click+=()=>{try{Clipboard.SetText(AutomaticReplayImport.Details(demo.Path));}catch(System.Runtime.InteropServices.ExternalException){}};right.Children.Add(details);
+  }
   if(ok){var go=Label("New project",10,TextB,0.22);var arrowShift=new TranslateTransform();var arrow=Glyph("\uE72A",10,TextB);arrow.Margin=new(8,0,0,0);arrow.RenderTransform=arrowShift;
    var row=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new(0,34,0,0),Opacity=0.7,Children={go,arrow}};right.Children.Add(row);
    var under=Underline(2,AccentB);var bar=new Rectangle{Width=2,Fill=AccentB,HorizontalAlignment=HorizontalAlignment.Left,Opacity=isSelected?1:0,Margin=new(-1,-1,0,-1)};
@@ -600,9 +650,31 @@ sealed class LoaderWindow : Window
  internal async Task OpenProjectAsync(string path)
  {
   if(busy)return;busy=true;var list=demos.ToArray();var inspector=inspect;
-  try{var (project,demo)=await Task.Run(()=>ResolveProject(path,list,inspector));busy=false;Choose(new LoaderChoice(demo.Path,Path.GetFullPath(path),null,null),project.Name,demo.Title);}
+  using var cancel=new CancellationTokenSource();projectOpenCancel=cancel;
+  try
+  {
+   (CineProject Project,DemoInfo Demo) resolved;
+   try{resolved=await Task.Run(()=>ResolveProject(path,list,inspector),cancel.Token);}
+   catch(InvalidDataException)
+   {
+    var project=await Task.Run(()=>CineProjectStore.Read(path),cancel.Token);
+    ShowReplayPreparation(project.Name,"Checking the saved project's replay copy…",()=>cancel.Cancel());
+    IProgress<ReplayPreparationItem?> progress=new Progress<ReplayPreparationItem?>(item=>{if(!closed&&ReferenceEquals(projectOpenCancel,cancel)&&!cancel.IsCancellationRequested)ShowReplayPreparation(project.Name,item?.Message??"Waiting for replay validation…",()=>cancel.Cancel());});
+    var replay=await AutomaticReplayImport.ResolveSavedReplayAsync(project.Demo.Sha256,project.Demo.PathHint,progress.Report,cancel.Token);
+    if(replay is null)throw;
+    resolved=await Task.Run(()=>
+    {
+     var demo=(inspector??StudioLauncher.Inspect)(replay);
+     if(!demo.Supported||!string.Equals(CineProjectStore.HashFile(replay),project.Demo.Sha256,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException(demo.UnsupportedReason??"The saved project's exact replay could not be validated.");
+     if(demo.DurationMs>0)CineProjectStore.Validate(project,demo.DurationMs);return(project,demo);
+    },cancel.Token);
+   }
+   cancel.Token.ThrowIfCancellationRequested();projectOpenCancel=null;preparationCancel=null;busy=false;
+   Choose(new LoaderChoice(resolved.Demo.Path,Path.GetFullPath(path),null,null),resolved.Project.Name,resolved.Demo.Title);
+  }
+  catch(OperationCanceledException){busy=false;EndReplayPreparation();}
   catch(Exception error)when(error is not OutOfMemoryException){busy=false;ShowError("This project can't be opened. "+error.Message,Details(error));}
-  finally{busy=false;}
+  finally{if(ReferenceEquals(projectOpenCancel,cancel))projectOpenCancel=null;preparationCancel=null;busy=false;}
  }
  // The project's demo must be a supported demo whose SHA-256 matches; PathHint is only a place to look. Once the demo is known, its
  // recorded length (DemoInfo.DurationMs) bounds the campaths and playhead, as the caller's CineProjectStore.Open will.
@@ -709,7 +781,7 @@ sealed class LoaderWindow : Window
   var row=new Pressable{Background=bg,BorderBrush=border,BorderThickness=new(1),CornerRadius=new(2),Margin=new(0,0,0,8),Child=grid};
   void Set(bool on){Motion.Tint(ring,on?Rgb(Accent):Rgb(LineHi),160);Motion.Tint(border,on?Rgb(Accent,0x80):row.Hot?Rgb(0x343B45):Rgb(Line),160);Motion.Tint(bg,on?Rgb(0x10151C):Rgb(Well),160);
    Motion.Run((ScaleTransform)dot.RenderTransform,ScaleTransform.ScaleXProperty,on?1:0,260,Motion.Pop);Motion.Run((ScaleTransform)dot.RenderTransform,ScaleTransform.ScaleYProperty,on?1:0,260,Motion.Pop);}
-  row.Restyle=p=>Set(selected==demo);row.Click+=()=>{selectionAnchor=selected=demo;foreach(var (d,set) in demoRows)set(d==demo);FillSummary();};
+  row.Restyle=p=>Set(selected==demo);row.Click+=()=>{selectionAnchor=selected=demo;foreach(var (d,set) in demoRows)set(d==demo);if(newProjectCreate is not null)newProjectCreate.IsEnabled=demo.Supported;FillSummary();};
   demoRows.Add((demo,Set));Set(selected==demo);return Reg(row,"demo-row-"+(demoRows.Count-1));
  }
  void FillSummary()
@@ -771,14 +843,23 @@ sealed class LoaderWindow : Window
  }
  // ---------- loading ----------
  // Re-entering Loading with the same steps (the caller's BeginLoading right after a choice) updates the page in place.
- internal void ShowLoading(string title,string? subtitle,IReadOnlyList<LoaderStep> steps,double start)
+ internal void ShowLoading(string title,string? subtitle,IReadOnlyList<LoaderStep> steps,double start,Action? cancel=null)
  {
+  preparationCancel=cancel;
   var same=PageName=="loading"&&progress is not null&&progress.Steps.Select(s=>s.Label).SequenceEqual(steps.Select(s=>s.Label));
   progress=new LoaderProgress(steps,start);shownFraction=0;shownStep=-1;
   if(same&&loadTitle is not null&&loadSub is not null&&loadFill is not null){loadTitle.Text=title;if(subtitle is not null)loadSub.Text=subtitle;loadFill.BeginAnimation(WidthProperty,null);loadFill.Width=0;if(loadLast is not null)loadLast.Text="";}
   else Navigate(BuildLoading(title,subtitle??"",steps),"loading",PageName==""?0:1);
   ticker?.Stop();ticker=new DispatcherTimer(DispatcherPriority.Render,Dispatcher){Interval=TimeSpan.FromMilliseconds(100)};ticker.Tick+=(_,_)=>Refresh();ticker.Start();Refresh();
  }
+ internal void ShowReplayPreparation(string title,string message,Action cancel)
+ {
+  busy=true;
+  if(PageName=="loading"&&preparationCancel is not null&&loadTitle is not null&&loadSub is not null){preparationCancel=cancel;loadTitle.Text=title;loadSub.Text=message;return;}
+  ShowLoading(title,message,[new("Validating saved replay",1,"saved replay validated")],InitProfile.Seconds,cancel);
+ }
+ internal void FinishReplayPreparationWait(){preparationCancel=null;busy=false;}
+ internal void EndReplayPreparation(){FinishReplayPreparationWait();if(!closed)GoHome();}
  FrameworkElement BuildLoading(string title,string subtitle,IReadOnlyList<LoaderStep> steps)
  {
   named.Clear();stepRows.Clear();var root=new Grid();
@@ -805,6 +886,7 @@ sealed class LoaderWindow : Window
   loadElapsed=new Tracked("0:00",13,0.06,FontWeights.SemiBold,FontStretches.SemiCondensed,TextB){Margin=new(12,0,0,0),VerticalAlignment=VerticalAlignment.Center};foot.Children.Add(loadElapsed);
   loadLast=Txt("",11.5,DimB);loadLast.VerticalAlignment=VerticalAlignment.Center;DockPanel.SetDock(loadLast,Dock.Right);foot.Children.Insert(0,loadLast);
   column.Children.Add(Rise(foot,200+steps.Count*55,6));
+  if(preparationCancel is not null){var back=Link("Cancel opening",null,"cancel-replay-opening");back.Margin=new(0,24,0,0);back.HorizontalAlignment=HorizontalAlignment.Left;back.Click+=()=>preparationCancel?.Invoke();column.Children.Add(back);}
   root.Children.Add(Slashes(HorizontalAlignment.Right,0.6));root.Children.Add(column);return root;
  }
  FrameworkElement StepRow(int index,string label)
@@ -864,7 +946,7 @@ sealed class LoaderWindow : Window
  // ---------- error ----------
  internal void ShowError(string message,string? details=null)
  {
-  ticker?.Stop();busy=false;named.Clear();ErrorText=message;ErrorDetails=details is null?message:message+Environment.NewLine+Environment.NewLine+details;var copied=ErrorDetails;
+  ticker?.Stop();busy=false;preparationCancel=null;named.Clear();ErrorText=message;ErrorDetails=details is null?message:message+Environment.NewLine+Environment.NewLine+details;var copied=ErrorDetails;
   var root=new Grid();var column=new StackPanel{Width=680,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,Margin=new(0,0,0,40)};
   var icon=new Grid{Width=46,Height=46,HorizontalAlignment=HorizontalAlignment.Left,Children={new Ellipse{Stroke=DangerB,StrokeThickness=1.5}}};
   var mark=new Tracked("!",20,0,FontWeights.Bold,FontStretches.Normal,DangerB){HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};icon.Children.Add(mark);

@@ -308,6 +308,19 @@ def placement_matrix(p):
     return world, (max(errors) if errors else None)
 
 
+def material_names(rows):
+    """Runtime layers bind glTF names, so distinct native packages cannot share one name."""
+    groups = {}
+    for package, row in rows.items():
+        groups.setdefault(row['name'].casefold(), set()).add(package)
+    names = {package: row['name'] if len(groups[row['name'].casefold()]) == 1 else
+             row['name'] + '__' + hashlib.sha256(str(package).encode('utf-8')).hexdigest()[:16]
+             for package, row in rows.items()}
+    if len({name.casefold() for name in names.values()}) != len(names):
+        raise ValueError('Native material identities still collide after package qualification')
+    return names
+
+
 def build_scene(out, code, map_path, product, rows, census, variants, index, cap_max, display, census_sha, plan_sha):
     scene_dir = out / 'scene'
     glb_path = scene_dir / f'{code.lower()}-{product}.glb'
@@ -363,6 +376,7 @@ def build_scene(out, code, map_path, product, rows, census, variants, index, cap
     w = GlbWriter(asset)
     w.doc['samplers'].append(dict(wrapS=10497, wrapT=10497, magFilter=9729, minFilter=9729))
     image_index, material_index, material_rows, image_rows = {}, {}, [], []
+    names = material_names(mat_rows)
     unlit_used = False
 
     def material_for(package):
@@ -399,7 +413,7 @@ def build_scene(out, code, map_path, product, rows, census, variants, index, cap
         pbr = dict(baseColorFactor=r['colour'] + [alpha], metallicFactor=0, roughnessFactor=1)
         if tex is not None:
             pbr['baseColorTexture'] = dict(index=tex, texCoord=0)
-        m = dict(name=r['name'], pbrMetallicRoughness=pbr, doubleSided=True,
+        m = dict(name=names[package], pbrMetallicRoughness=pbr, doubleSided=True,
                  extras=dict(mvmSourceMaterial=package, mvmBlendMode=r['blend'], mvmShadingModel=r['shading'], mvmTwoSidedNative=r.get('two_sided_native')))
         if alpha_mode != 'OPAQUE':
             m['alphaMode'] = alpha_mode
@@ -410,7 +424,7 @@ def build_scene(out, code, map_path, product, rows, census, variants, index, cap
             unlit_used = True
         w.doc['materials'].append(m)
         material_index[key] = len(w.doc['materials']) - 1
-        material_rows.append(dict(index=material_index[key], package=package, name=r['name'], status=r['status'], blend=r['blend'],
+        material_rows.append(dict(index=material_index[key], package=package, name=names[package], native_name=r['name'], status=r['status'], blend=r['blend'],
                                   domain=r['domain'], shading=r['shading'], alpha_mode=alpha_mode, cutoff=cutoff, alpha=alpha,
                                   texture=r['texture']['path'] if r.get('texture') else None, texture_key=r.get('texture_key'),
                                   colour=r['colour'], chain_complete=r.get('chain_complete'), notes=r['notes']))
@@ -559,7 +573,20 @@ def assemble_sample(out, map_path, keys, cap_max=384):
     return build_scene(out, code, map_path, 'sample', rows, census, variants, index, cap_max, None, sha256(census_path), sha256(plan_path))
 
 
-def assemble(out, map_path, cap_max=384, display=None, engine_shapes=None):
+def sky_products(rows, dome_owner=None):
+    """Partition explicit native placements without guessing a dome or losing sky objects."""
+    if dome_owner is None:
+        return [('sky', rows)] if rows else []
+    selected = [row for row in rows if row['owner'] == dome_owner]
+    if len(selected) != 1:
+        raise ValueError('--sky-dome-owner must identify exactly one native sky placement')
+    additional = [row for row in rows if row is not selected[0]]
+    if len(additional) > 16:
+        raise ValueError('Sky supports at most 16 additional native placements')
+    return [('sky', selected)] + [(f'sky-part-{i:03d}', [row]) for i, row in enumerate(additional, 1)]
+
+
+def assemble(out, map_path, cap_max=384, display=None, engine_shapes=None, sky_dome_owner=None):
     code, _ = map_identity(map_path)
     out = Path(out)
     census_path, plan_path = out / 'census' / 'census.json', out / 'plan' / 'placements.json'
@@ -574,8 +601,9 @@ def assemble(out, map_path, cap_max=384, display=None, engine_shapes=None):
         f'{len(index["props"])} property chains, {len(index["failed"])} failed items')
     census_sha, plan_sha = sha256(census_path), sha256(plan_path)
     results = {}
-    for product, cls in (('world', 'art'), ('sky', 'sky')):
-        rows = [p for p in placements if p['cls'] == cls and (p['include'] or cls == 'sky')]
+    products = [('world', [p for p in placements if p['cls'] == 'art' and p['include']])]
+    products += sky_products([p for p in placements if p['cls'] == 'sky'], sky_dome_owner)
+    for product, rows in products:
         if rows:
             results[product] = build_scene(out, code, map_path, product, rows, census, variants, index, cap_max, display, census_sha, plan_sha)
     write_json(out / 'scene' / 'scene-manifest.json', dict(schema='mapkit-scene-manifest/1', map=map_path, code=code, products=results,

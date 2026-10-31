@@ -31,7 +31,7 @@ sealed class PropertiesHost : DockPanel
  public string Selected=>selected;public string[] Ids=>[..pages.Select(p=>p.Id)];
  public PropertiesHost()
  {
-  Name="PropertiesPanel";Background=Props.Ink("Panel",0xFF1C1C1C);
+  Name="PropertiesPanel";Focusable=true;KeyboardNavigation.SetIsTabStop(this,false);Background=Props.Ink("Panel",0xFF1C1C1C);
   var stripBorder=new Border{Child=strip,Background=TimelineInk.B(0xFF181818),BorderBrush=Props.Ink("Divider",0xFF0A0A0A),BorderThickness=new(0,0,1,0)};DockPanel.SetDock(stripBorder,Dock.Left);Children.Add(stripBorder);
   var bar=new DockPanel{LastChildFill=true};var searchBox=BuildSearch();DockPanel.SetDock(searchBox,Dock.Right);bar.Children.Add(searchBox);bar.Children.Add(title);
   var header=new Border{Height=30,Background=Props.Ink("PanelHeader",0xFF262626),BorderBrush=Props.Ink("Divider",0xFF0A0A0A),BorderThickness=new(0,0,0,1),Child=bar};DockPanel.SetDock(header,Dock.Top);Children.Add(header);
@@ -48,7 +48,7 @@ sealed class PropertiesHost : DockPanel
  {
   placeholder.Foreground=Props.Muted;search.Foreground=Props.Text;search.CaretBrush=Props.Text;System.Windows.Automation.AutomationProperties.SetName(search,"Search properties");
   var glass=new TextBlock{Text="",FontFamily=new("Segoe MDL2 Assets"),FontSize=11,Foreground=Props.Muted,VerticalAlignment=VerticalAlignment.Center,Margin=new(0,0,6,0)};
-  var clear=new Button{Content=new TextBlock{Text="",FontFamily=new("Segoe MDL2 Assets"),FontSize=9},Focusable=false,Padding=new(4,0,4,0),MinHeight=0,Visibility=Visibility.Collapsed,ToolTip="Clear search",Background=Brushes.Transparent,BorderThickness=new(0)};clear.Click+=(s,e)=>{search.Text="";Keyboard.ClearFocus();};
+  var clear=new Button{Content=new TextBlock{Text="",FontFamily=new("Segoe MDL2 Assets"),FontSize=9},Focusable=false,Padding=new(4,0,4,0),MinHeight=0,Visibility=Visibility.Collapsed,ToolTip="Clear search",Background=Brushes.Transparent,BorderThickness=new(0)};clear.Click+=(s,e)=>{search.Text="";EndSearch();};
   var grid=new Grid();grid.ColumnDefinitions.Add(new(){Width=GridLength.Auto});grid.ColumnDefinitions.Add(new());grid.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
   grid.Children.Add(glass);Grid.SetColumn(placeholder,1);grid.Children.Add(placeholder);Grid.SetColumn(search,1);grid.Children.Add(search);Grid.SetColumn(clear,2);grid.Children.Add(clear);
   var box=new Border{Child=grid,Width=168,Height=22,Margin=new(0,0,6,0),Padding=new(7,0,3,0),CornerRadius=new(3),Background=TimelineInk.B(0xFF151515),BorderBrush=TimelineInk.B(0xFF333333),BorderThickness=new(1),VerticalAlignment=VerticalAlignment.Center};
@@ -60,7 +60,7 @@ sealed class PropertiesHost : DockPanel
    if(e.Key==Key.Down&&results.Items.Count>0){results.SelectedIndex=Math.Min(results.Items.Count-1,results.SelectedIndex+1);e.Handled=true;}
    else if(e.Key==Key.Up&&results.Items.Count>0){results.SelectedIndex=Math.Max(0,results.SelectedIndex-1);e.Handled=true;}
    else if(e.Key==Key.Enter){if((results.SelectedItem??(results.Items.Count>0?results.Items[0]:null)) is SearchHit hit)Jump(hit);e.Handled=true;}
-   else if(e.Key==Key.Escape){search.Text="";popup.IsOpen=false;Keyboard.ClearFocus();e.Handled=true;}
+   else if(e.Key==Key.Escape){search.Text="";popup.IsOpen=false;EndSearch();e.Handled=true;}
   };
   results.ItemTemplate=(DataTemplate)XamlReader.Parse("""
   <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"><StackPanel Margin="2,3,2,3"><TextBlock Text="{Binding Label}" Foreground="#E6E6E6" FontSize="12"/><TextBlock Text="{Binding Path}" Foreground="#8C8C8C" FontSize="10.5"/></StackPanel></DataTemplate>
@@ -97,8 +97,9 @@ sealed class PropertiesHost : DockPanel
   popup.IsOpen=false;Select(hit.PageId);foreach(var e in hit.Sections)e.IsExpanded=true;if(hit.Target is Expander own)own.IsExpanded=true;
   UpdateLayout();hit.Target.BringIntoView();UpdateLayout();
   if(scroller.IsAncestorOf(hit.Target)){var top=hit.Target.TransformToAncestor(scroller).Transform(new Point(0,0)).Y;scroller.ScrollToVerticalOffset(Math.Max(0,scroller.VerticalOffset+top-scroller.ViewportHeight*.3));UpdateLayout();}
-  LastJump=hit;Dispatcher.BeginInvoke(()=>Props.Flash(hit.Target),System.Windows.Threading.DispatcherPriority.Loaded);if(search.IsKeyboardFocusWithin)Keyboard.ClearFocus();
+  LastJump=hit;Dispatcher.BeginInvoke(()=>Props.Flash(hit.Target),System.Windows.Threading.DispatcherPriority.Loaded);EndSearch();
  }
+ void EndSearch(){if(search.IsKeyboardFocusWithin)Focus();}
  internal bool IsInView(FrameworkElement target)
  {
   if(!target.IsVisible||!scroller.IsAncestorOf(target))return false;var top=target.TransformToAncestor(scroller).Transform(new Point(0,0)).Y;return top>=-1&&top+Math.Min(target.ActualHeight,24)<=scroller.ViewportHeight+1;

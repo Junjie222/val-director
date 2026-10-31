@@ -608,21 +608,42 @@ static partial class NativeVfxVerification
   // (every channel >= 235) the effect adds over the effects-off frame are counted per variant.
   async Task DartAsync()
   {
+   var priorViewer=NativeVfxScene.ViewerAllyOverride;try
+   {
+   // The original counterfactual measures the blue native template. Audited actors now select its red FOE sibling for enemies;
+   // control the relation explicitly, retain the original white-streak bounds, and verify the FOE lineage independently below.
+   NativeVfxScene.ViewerAllyOverride=true;
    var dart=data.WorldObjects.Where(o=>o.ClassPath.EndsWith("/Projectile_Hunter_4_ExplosiveBolt",StringComparison.Ordinal)).OrderByDescending(o=>o.EndMsExclusive-o.StartMs).First();var hit=NativeVfxScene.ImpactFor(data,dart)!;
    var dt=dart.StartMs+(long)((hit.StartMs-dart.StartMs)*.5);var fl=NativeVfxScene.Flight(dart,hit,(dt-dart.StartMs)/1000d);var target=Native(fl.Position);var dir=Native((Point3D)NativeVfx.RotateUe(new(1,0,0),fl.Rotation))-new Point3D();dir.Normalize();
    var side=Vector3D.CrossProduct(dir,new(0,0,1));if(side.LengthSquared<1e-6)side=new(0,1,0);side.Normalize();w.SelectTab(0);w.SeekTo(dt);w.SetFreePoseForChecks(ReynaKitVerification.LookAt(target-dir*110+side*55+new Vector3D(0,0,22),target,70));
    int fw=0,fh=0;async Task<byte[]> With(params string[] names){foreach(var x in names)Environment.SetEnvironmentVariable(x,"1");try{await Settle();var c=await w.Gpu.CaptureGpuPixelsAsync();fw=c.Width;fh=c.Height;return c.Pixels;}finally{foreach(var x in names)Environment.SetEnvironmentVariable(x,null);}}
+   async Task<int> TrailPixels(string family,string label)
+   {
+    var priorFilter=NativeVfxScene.SourceFilter;NativeVfxScene.SourceFilter=source=>source.Contains(family,StringComparison.Ordinal);
+    try{var trailOff=await With("MVM_NATIVE_VFX_OFF");var trailOn=await With();Save(trailOff,fw,fh,Path.Combine(root,"sova-dart-"+label+"-trail-off.png"));Save(trailOn,fw,fh,Path.Combine(root,"sova-dart-"+label+"-trail-on.png"));return Changed(trailOn,trailOff);}
+    finally{NativeVfxScene.SourceFilter=priorFilter;}
+   }
    var off=await With("MVM_NATIVE_VFX_OFF");var main=await With(StreamSwitches.Select(x=>x.Variable).ToArray());var all=await With("MVM_VFX_HDR_COVERAGE_ALL");var hdrOff=await With("MVM_VFX_HDR_COVERAGE_OFF");var maskOld=await With("MVM_VFX_FULL_MASK_OFF");var now=await With();var still=await With();
    foreach(var (n,px) in new[]{("off",off),("main",main),("hdr-all",all),("mask-at-colour-size",maskOld),("now",now)})Save(px,fw,fh,Path.Combine(root,"sova-dart-"+n+".png"));
    var traced=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,960,540,spp);Save(traced,960,540,Path.Combine(root,"sova-dart-traced.png"));
    bool White(byte[] px,int i)=>WhiteHot(px[i+2],px[i+1],px[i]);
    int NewWhite(byte[] px){var k=0;for(var i=0;i<px.Length;i+=4)if(White(px,i)&&!White(off,i))k++;return k;}
    var dartParts=NativeVfxScene.World(w.Current!).Where(p=>p.Source.Contains("Hunter_4_TeslaTrail_VFX",StringComparison.Ordinal)).ToList();
+   var allyTrailPixels=await TrailPixels("Hunter_4_TeslaTrail_VFX","ally");
    var sources=dartParts.GroupBy(p=>p.Source.Split(" / ")[^1]).Select(g=>new{Emitter=g.Key,Count=g.Count(),PeakEmission=g.Max(x=>Math.Max(x.Emission.X,Math.Max(x.Emission.Y,x.Emission.Z))),MaxAlpha=g.Max(x=>x.Alpha),g.First().Surface.Blend,g.First().Surface.Width,g.First().Surface.Height}).ToArray();
    var r=new{TimeMs=dt,dart.ActorGuid,Jitter=Changed(now,still),Changed=Changed(now,off),NowVsHdrOff=Changed(now,hdrOff),NowVsHdrOffAnyLevel=Changed(now,hdrOff,0),NowVsMain=Changed(now,main),MaskChange=Changed(now,maskOld),WhiteMain=NewWhite(main),WhiteHdrAll=NewWhite(all),WhiteNow=NewWhite(now),
-    HdrCoverageParts=dartParts.Count(GpuWorldRenderer.UsesHdrCoverage),Sources=sources};stats["sova-dart"]=r;
-   Require(r.Jitter==0&&r.Changed>=200&&r.HdrCoverageParts==0&&r.NowVsHdrOff==0,"Sova's shock dart draws with the old per-fragment blend (no part uses HDR coverage; no pixel differs by more than 6 levels from the MVM_VFX_HDR_COVERAGE_OFF=1 frame; captures flicker by a level here and there), same time and camera");
+    Viewer="ally",IsolatedTrailPixels=allyTrailPixels,NativeSources=dartParts.Select(p=>p.Source).Distinct().ToArray(),HdrCoverageParts=dartParts.Count(GpuWorldRenderer.UsesHdrCoverage),Sources=sources};stats["sova-dart"]=r;
+   Require(dartParts.Count>0&&allyTrailPixels>=200&&r.Jitter==0&&r.Changed>=200&&r.HdrCoverageParts==0&&r.NowVsHdrOff==0,"Sova's shock dart draws with the old per-fragment blend (nonempty visible native ally trail, no part uses HDR coverage; no pixel differs by more than 6 levels from the MVM_VFX_HDR_COVERAGE_OFF=1 frame; captures flicker by a level here and there), same time and camera");
    Require(r.WhiteHdrAll>=4000&&r.WhiteNow<=r.WhiteHdrAll/8,"Applied to every agent, HDR coverage turned the dart's trail into a flat white streak (the reason it is scoped to Reyna's kit); scoped, the trail adds at most an eighth of those white pixels");
+   NativeVfxScene.ViewerAllyOverride=false;
+   var foeOff=await With("MVM_NATIVE_VFX_OFF");var foeHdrOff=await With("MVM_VFX_HDR_COVERAGE_OFF");var foeNow=await With();var foeStill=await With();
+   foreach(var (name,px) in new[]{("off",foeOff),("hdr-off",foeHdrOff),("now",foeNow)})Save(px,fw,fh,Path.Combine(root,"sova-dart-foe-"+name+".png"));
+   var foeParts=NativeVfxScene.World(w.Current!).Where(p=>p.Source.Contains("Hunter_4_TeslaTrail_FOE_VFX",StringComparison.Ordinal)).ToArray();
+   var foeTrailPixels=await TrailPixels("Hunter_4_TeslaTrail_FOE_VFX","foe");
+   var foe=new{TimeMs=dt,dart.ActorGuid,Viewer="enemy",IsolatedTrailPixels=foeTrailPixels,Jitter=Changed(foeNow,foeStill),Changed=Changed(foeNow,foeOff),NowVsHdrOff=Changed(foeNow,foeHdrOff),NowVsHdrOffAnyLevel=Changed(foeNow,foeHdrOff,0),HdrCoverageParts=foeParts.Count(GpuWorldRenderer.UsesHdrCoverage),Sources=foeParts.GroupBy(p=>p.Source).Select(g=>new{Source=g.Key,Count=g.Count(),PeakEmission=g.Max(p=>Math.Max(p.Emission.X,Math.Max(p.Emission.Y,p.Emission.Z)))}).ToArray()};stats["sova-dart-foe"]=foe;
+   Require(foeParts.Length>0&&foeTrailPixels>=200&&foe.Jitter==0&&foe.Changed>=200&&foe.NowVsHdrOff==0&&foe.HdrCoverageParts==0,"Sova's enemy shock dart retains its nonempty visible native FOE trail and tolerance-bounded HDR-off parity at the same time and camera");
+   }
+   finally{NativeVfxScene.ViewerAllyOverride=priorViewer;}
   }
   try
   {

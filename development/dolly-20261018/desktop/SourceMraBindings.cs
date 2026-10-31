@@ -50,7 +50,9 @@ static class SourceMraBindings
    if(mra!=c.Mra||p.GetProperty("BlendMode").GetInt32()!=0||!p.GetProperty("HasTopSpecularMasks").GetBoolean())errors.Add($"Recovered MRA binding no longer meets the rule: {c.Name}.");
   });
   var textures=new ConcurrentDictionary<string,Texture>(StringComparer.Ordinal);
-  Parallel.ForEach(files,f=>
+  // Decode original-resolution WIC/BGRA buffers serially; the retained pixels and
+  // exact box-halving rule are unchanged, without a CPU-count-sized memory spike.
+  Parallel.ForEach(files,new ParallelOptions{MaxDegreeOfParallelism=1},f=>
   {
    var path=Safe(f.Key);if(ProjectSession.Hash(path)!=f.Value){errors.Add($"Recovered MRA texture changed: {f.Key}.");return;}
    using var stream=File.OpenRead(path);

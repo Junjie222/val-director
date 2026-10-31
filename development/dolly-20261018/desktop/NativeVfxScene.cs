@@ -70,7 +70,7 @@ internal static partial class NativeVfxScene
  {internal Func<double,Matrix3D> At=>at;internal double Age=>age;internal double StopAge=>stopAge;internal int Seed=>seed;internal string Source=>source;internal Func<double,Point3D>? Target=>target;}
  internal static IReadOnlyList<Part> World(ReplayFrame frame,ICollection<string>? notes=null)
  {
-  var parts=new List<Part>();if(!Enabled)return parts;var vfx=NativeVfx.LoadBundled();var data=AbilityData.LoadBundled();var t=frame.TimeMs;using var auditOff=NativeVfx.CacheAuditOff();
+  var parts=new List<Part>();if(!Enabled)return parts;var vfx=NativeVfx.LoadBundled();var data=AbilityData.LoadBundled();var t=frame.TimeMs;using var auditOff=NativeVfx.CacheAuditOff();using var particleScope=BeginParticleSamples(frame,vfx);
   var view=View.Of(frame.Camera);activeVfxView=view;var eye=view.Eye;
   foreach(var o in data.WorldObjects)
   {
@@ -104,13 +104,16 @@ internal static partial class NativeVfxScene
   if(SourceFilter is { } keep)parts.RemoveAll(p=>!keep(p.Source));return Sorted(parts);
  }
  // Camera-attached owner effects in the POV pass's camera space (x forward, y left, z up, cm).
+ // Verification-only source isolation, applied after native generation. Null returns the original list without copying or mutation.
+ internal static Func<string,bool>? PovSourceFilter;
+ internal static IReadOnlyList<Part> FilterPovForChecks(IReadOnlyList<Part> parts)=>PovSourceFilter is { } keep?parts.Where(p=>keep(p.Source)).ToArray():parts;
  internal static IReadOnlyList<Part> Pov(ReplayFrame frame,ICollection<string>? notes=null)
  {
   var parts=new List<Part>();if(!Enabled||frame.PovCharacterGuid<=0||frame.Pov==PovKind.None)return parts;var vfx=NativeVfx.LoadBundled();var data=AbilityData.LoadBundled();var match=MatchData.LoadBundled();
   var player=match.IndexOfGuid(frame.PovCharacterGuid);if(player<0)return parts;activeVfxView=View.Pov;using var auditOff=NativeVfx.CacheAuditOff();
   AddPovOwnerEffects(parts,vfx,frame,player,notes);
   if(IsoUltEnabled)IsoUltPov(parts,vfx,data,match,frame,player);
-  return Sorted(parts);
+  return FilterPovForChecks(Sorted(parts));
  }
  // Back to front: primitives (systems, component meshes) by distance, a system's emitters in list order, particles by distance.
  // MVM_VFX_DEPTH_SORT=1 restores the old per-part distance order.
@@ -151,7 +154,7 @@ internal static partial class NativeVfxScene
  {
   if(ViewerAllyOverride is { } forced)return forced;var match=MatchData.LoadBundled();var owner=OwnerOf(o);
   var viewer=frame.PovCharacterGuid>0?match.IndexOfGuid(frame.PovCharacterGuid):match.Players.FirstOrDefault(p=>p.IsRecordingPlayer)?.Index??-1;
-  return owner<0||viewer<0?null:match.Players[owner].Team==match.Players[viewer].Team;
+  return match.SameTeam(owner,viewer);
  }
  // Team material variants a blueprint swaps in by viewer relation (the CDO holds the enemy one): *_Enemy_NoHit_* -> *_Ally_* for allies.
  static string? TeamVariant(NativeVfx vfx,string? material,bool? ally)
@@ -215,7 +218,7 @@ internal static partial class NativeVfxScene
  static void AddSystem(List<Part> parts,NativeVfx vfx,NativeVfx.ParticleSystemData system,Owner owner,View view,bool pov,bool? ally=null,bool smoke=false)
  {
   var now=owner.At(owner.Age);var ribbons=new Dictionary<NativeVfx.Emitter,List<(NativeVfx.Particle P,Point3D C,double Scale)>>();var eye=view.Eye;var beams=new List<(NativeVfx.Particle P,Point3D C,double Scale)>();var start=parts.Count;void Tag(int from,int order){for(var k=from;k<parts.Count;k++)parts[k]=parts[k] with{Order=order};}
-  var live=vfx.Evaluate(system,owner.Age,owner.Seed,owner.StopAge,path:s=>owner.At(s).Transform(new Point3D()),ally:ally,frame:owner.At);
+  var live=CameraParticles(vfx,system,owner,ally,now);
   var hidden=Undrawn(live);
   foreach(var raw in live)
   {
@@ -402,21 +405,27 @@ internal static partial class NativeVfxScene
  // scroll: a stamp-scroll material's AlphaScrollV/U (dynamic parameter 0), carried in vertex slot 10 (unused by mesh parts otherwise).
  internal static void AddMesh(List<Part> parts,NativeVfx.MeshSection section,Matrix3D world,NativeVfx.Surface surface,double r,double g,double b,double a,string source,Point3D eye,bool pov,string kind,double? scroll=null)
  {
-  var n=section.Positions.Length;var v=new float[n*12];var normalMatrix=world;normalMatrix.OffsetX=normalMatrix.OffsetY=normalMatrix.OffsetZ=0;if(normalMatrix.HasInverse){normalMatrix.Invert();normalMatrix=Transpose(normalMatrix);}
-  var centroid=new Vector3D();var lit=surface.Opaque&&!surface.Unlit;var vc=!lit&&(surface.VertexColor||surface.VertexAlpha)?section.Colors:null;
+  var n=section.Positions.Length;var lit=surface.Opaque&&!surface.Unlit;var vc=!lit&&(surface.VertexColor||surface.VertexAlpha)?section.Colors:null;
   // audit rim opacity (Surface.RimPower/RimMultiply): per-vertex alpha from the view angle, through the vertex-colour slots
   var rim=!lit&&surface.RimMultiply>0;
-  for(var i=0;i<n;i++)
+  var meshKey=new CameraMeshKey(section,world,surface,scroll);float[] v;Vector3D centroid;
+  if(!rim&&TryCameraMesh(meshKey,out var cached)){v=cached.Vertices;centroid=cached.Centroid;}
+  else
   {
-   var p=world.Transform(section.Positions[i]);var nn=normalMatrix.Transform(section.Normals[i]);if(nn.LengthSquared>1e-12)nn.Normalize();var k=i*12;centroid+=(Vector3D)p;
-   v[k]=(float)p.X;v[k+1]=(float)p.Y;v[k+2]=(float)p.Z;v[k+3]=(float)nn.X;v[k+4]=(float)nn.Y;v[k+5]=(float)nn.Z;v[k+6]=(float)section.Uvs[i].X;v[k+7]=(float)section.Uvs[i].Y;
-   if(rim){var view=eye-p;if(view.LengthSquared>1e-12)view.Normalize();var ra=Math.Clamp(surface.RimMultiply*Math.Pow(1-Math.Min(1,Math.Abs(Vector3D.DotProduct(nn,view))),surface.RimPower),0,1);v[k+8]=vc is not null&&surface.VertexColor?vc[i].X:1;v[k+9]=vc is not null&&surface.VertexColor?vc[i].Y:1;v[k+10]=vc is not null&&surface.VertexColor?vc[i].Z:1;v[k+11]=(float)(-1-ra*(vc is not null&&surface.VertexAlpha?vc[i].W:1));}
-   else if(vc is not null){v[k+8]=surface.VertexColor?vc[i].X:1;v[k+9]=surface.VertexColor?vc[i].Y:1;v[k+10]=surface.VertexColor?vc[i].Z:1;v[k+11]=-1-(surface.VertexAlpha?vc[i].W:1);}
-   else{v[k+8]=(float)section.Uvs[i].X;v[k+9]=(float)section.Uvs[i].Y;v[k+10]=(float)(scroll??0);v[k+11]=-1;}
+   v=new float[n*12];centroid=new();var normalMatrix=world;normalMatrix.OffsetX=normalMatrix.OffsetY=normalMatrix.OffsetZ=0;if(normalMatrix.HasInverse){normalMatrix.Invert();normalMatrix=Transpose(normalMatrix);}
+   for(var i=0;i<n;i++)
+   {
+    var p=world.Transform(section.Positions[i]);var nn=normalMatrix.Transform(section.Normals[i]);if(nn.LengthSquared>1e-12)nn.Normalize();var k=i*12;centroid+=(Vector3D)p;
+    v[k]=(float)p.X;v[k+1]=(float)p.Y;v[k+2]=(float)p.Z;v[k+3]=(float)nn.X;v[k+4]=(float)nn.Y;v[k+5]=(float)nn.Z;v[k+6]=(float)section.Uvs[i].X;v[k+7]=(float)section.Uvs[i].Y;
+    if(rim){var view=eye-p;if(view.LengthSquared>1e-12)view.Normalize();var ra=Math.Clamp(surface.RimMultiply*Math.Pow(1-Math.Min(1,Math.Abs(Vector3D.DotProduct(nn,view))),surface.RimPower),0,1);v[k+8]=vc is not null&&surface.VertexColor?vc[i].X:1;v[k+9]=vc is not null&&surface.VertexColor?vc[i].Y:1;v[k+10]=vc is not null&&surface.VertexColor?vc[i].Z:1;v[k+11]=(float)(-1-ra*(vc is not null&&surface.VertexAlpha?vc[i].W:1));}
+    else if(vc is not null){v[k+8]=surface.VertexColor?vc[i].X:1;v[k+9]=surface.VertexColor?vc[i].Y:1;v[k+10]=surface.VertexColor?vc[i].Z:1;v[k+11]=-1-(surface.VertexAlpha?vc[i].W:1);}
+    else{v[k+8]=(float)section.Uvs[i].X;v[k+9]=(float)section.Uvs[i].Y;v[k+10]=(float)(scroll??0);v[k+11]=-1;}
+   }
+   if(n>0)centroid/=n;
+   Native(v);if(!rim)KeepCameraMesh(meshKey,v,centroid);
   }
-  if(n>0)centroid/=n;
   var emission=new System.Numerics.Vector3((float)(r*surface.Emissive*surface.Tint.X),(float)(g*surface.Emissive*surface.Tint.Y),(float)(b*surface.Emissive*surface.Tint.Z));
-  parts.Add(new(Native(v),section.Indices,surface,emission,(float)Math.Clamp(a*surface.Opacity,0,1),surface.Additive,lit,kind,source,lit?-1:((Point3D)centroid-eye).Length,vc is not null||rim){ParticleColor=new((float)r,(float)g,(float)b)});
+  parts.Add(new(v,section.Indices,surface,emission,(float)Math.Clamp(a*surface.Opacity,0,1),surface.Additive,lit,kind,source,lit?-1:((Point3D)centroid-eye).Length,vc is not null||rim){ParticleColor=new((float)r,(float)g,(float)b)});
  }
  static Matrix3D Transpose(Matrix3D m)=>new(m.M11,m.M21,m.M31,0,m.M12,m.M22,m.M32,0,m.M13,m.M23,m.M33,0,0,0,0,1);
  // UE (x,y,z) -> app native (x,-y,z) for positions and normals; winding is preserved by the caller's facing-independent draw.

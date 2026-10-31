@@ -12,7 +12,7 @@ namespace ValorantMvm;
 enum SceneKeyKind{Float,Angle,Colour}
 // A channel's switch in the panels: animating it turns that switch on for the project (turns its Environment on when an env.*
 // strip is armed); a switch the user later turns off gates the keys again (Custom sun, Fog, Depth of field, manual focus).
-enum SceneKeyGate{None,Sun,Fog,Lens,Focus,Clouds,Rain}
+enum SceneKeyGate{None,Sun,Fog,Lens,Focus,Clouds,Rain,AutoExposure,Flare}
 sealed record SceneKeyChannel(string Id,string Label,string Group,SceneKeyKind Kind,double Min,double Max,SceneKeyGate Gate,string Mirrors,Func<CompositionSettings,double[]> Read,Func<CompositionSettings,double[],CompositionSettings> Write)
 {
  public int Components=>Kind==SceneKeyKind.Colour?3:1;
@@ -40,7 +40,7 @@ sealed class SceneKeyTrack
  [JsonRequired] public List<SceneKey> Keys {get;set;}=[];
 }
 
-static class SceneKeyCatalog
+static partial class SceneKeyCatalog
 {
  static SceneKeyChannel F(string id,string label,string group,double min,double max,SceneKeyGate gate,string mirrors,Func<CompositionSettings,double> read,Func<CompositionSettings,double,CompositionSettings> write,SceneKeyKind kind=SceneKeyKind.Float)
   =>new(id,label,group,kind,min,max,gate,mirrors,s=>[read(s)],(s,v)=>write(s,v[0]));
@@ -87,29 +87,30 @@ static class SceneKeyCatalog
   F("look.tint","Tint","Colour",-1,1,SceneKeyGate.None,"env.tint",s=>s.Tint,(s,v)=>s with{Tint=v}),
   F("look.contrast","Contrast","Colour",0,2,SceneKeyGate.None,"env.contrast",s=>s.Contrast,(s,v)=>s with{Contrast=v}),
   F("look.saturation","Saturation","Colour",0,2,SceneKeyGate.None,"env.saturation",s=>s.Saturation,(s,v)=>s with{Saturation=v}),
+  F("look.white-world","White world","World style",0,1,SceneKeyGate.None,"authored world material fade",s=>s.WhiteWorldAmount,(s,v)=>s with{WhiteWorldAmount=v}),
   F("look.bloom","Bloom","Finish",0,2,SceneKeyGate.None,"env.bloom",s=>s.Bloom,(s,v)=>s with{Bloom=v}),
   F("look.vignette","Vignette","Finish",0,1,SceneKeyGate.None,"env.vignette",s=>s.Vignette,(s,v)=>s with{Vignette=v}),
   F("lens.focus","Focus distance","Depth of field",10,100000,SceneKeyGate.Focus,"camera graph focus",s=>s.FocusDistanceCm,(s,v)=>s with{FocusDistanceCm=v}),
-  F("lens.aperture","Aperture","Depth of field",.4,32,SceneKeyGate.Lens,"camera graph aperture",s=>s.ApertureFStop,(s,v)=>s with{ApertureFStop=v})];
+  F("lens.aperture","Aperture","Depth of field",.4,32,SceneKeyGate.Lens,"camera graph aperture",s=>s.ApertureFStop,(s,v)=>s with{ApertureFStop=v}),..ExtraChannels(),..MovementKeyCatalog.All];
  static readonly Dictionary<string,(SceneKeyChannel Channel,int Order)> byId=All.Select((c,i)=>(c,i)).ToDictionary(p=>p.c.Id,p=>(p.c,p.i),StringComparer.Ordinal);
  public static SceneKeyChannel? Find(string id)=>byId.TryGetValue(id,out var c)?c.Channel:ObjectKeyCatalog.Find(id);
  public static SceneKeyChannel Get(string id)=>Find(id)??throw new InvalidDataException($"Unknown scene key property \"{id}\".");
  public static int Order(string id)=>byId.TryGetValue(id,out var c)?c.Order:int.MaxValue;
  // Is the switch that lets this channel act on? (A channel whose switch is off keeps its keys; the panels say why nothing changes.)
  // Fog keys act only on the custom fog: without it (Scene › Reset fog) the renderers draw the map's own fog (GpuSceneEnvironment).
- public static bool GateOpen(CompositionSettings s,SceneKeyChannel c)=>c.Gate switch{SceneKeyGate.Sun=>s.CustomLighting,SceneKeyGate.Fog=>s.CustomFog&&s.FogEnabled,SceneKeyGate.Lens=>s.DepthOfField,SceneKeyGate.Focus=>s.DepthOfField&&!s.AutoFocus,SceneKeyGate.Clouds=>s.Clouds,SceneKeyGate.Rain=>s.Weather==1&&(c.Id!="rain.lightning"||s.Lightning),_=>true};
- public static string? GateNote(CompositionSettings s,SceneKeyChannel c)=>c.Gate switch{SceneKeyGate.Sun=>"Custom sun is off: the recorded map sun is used",SceneKeyGate.Fog=>s.CustomFog?"Fog is off":"Custom fog is off: the map's own fog is used",SceneKeyGate.Lens=>"Depth of field is off",SceneKeyGate.Focus=>"Focus at screen centre is on (or depth of field is off)",SceneKeyGate.Clouds=>"Clouds are off",SceneKeyGate.Rain=>s.Weather==1?"Lightning is off":"Weather is off",_=>null};
+ public static bool GateOpen(CompositionSettings s,SceneKeyChannel c)=>c.Gate switch{SceneKeyGate.Sun=>s.CustomLighting,SceneKeyGate.Fog=>s.CustomFog&&s.FogEnabled,SceneKeyGate.Lens=>s.DepthOfField,SceneKeyGate.Focus=>s.DepthOfField&&!s.AutoFocus,SceneKeyGate.Clouds=>s.Clouds,SceneKeyGate.Rain=>s.Weather==1&&(!LightningChannel(c)||s.Lightning),SceneKeyGate.AutoExposure=>s.AutoExposure,SceneKeyGate.Flare=>s.LensFlare,_=>MovementKeyCatalog.GateOpen(s,c)};
+ public static string? GateNote(CompositionSettings s,SceneKeyChannel c)=>c.Gate switch{SceneKeyGate.Sun=>"Custom sun is off: the recorded map sun is used",SceneKeyGate.Fog=>s.CustomFog?"Fog is off":"Custom fog is off: the map's own fog is used",SceneKeyGate.Lens=>"Depth of field is off",SceneKeyGate.Focus=>"Continuous centre focus is on (or depth of field is off)",SceneKeyGate.Clouds=>"Clouds are off",SceneKeyGate.Rain=>s.Weather==1?"Lightning is off":"Weather is off",SceneKeyGate.AutoExposure=>"Auto exposure is off",SceneKeyGate.Flare=>"Lens flare is off",_=>MovementKeyCatalog.GateNote(s,c)};
  // Animating a sun or fog channel turns its switch on, as editing the same field does, but starts from what was on screen: the recorded
  // sun's direction at its own strength, the map fog's height, start and colour (its directional inscattering is not carried over).
  // Lens channels are only keyable while their fields are enabled.
  // The fields OpenGate writes (both switches): a key that opened a switch is undone together with it (SceneGateChange).
  public static bool SameGates(CompositionSettings a,CompositionSettings b)=>CopyGates(a,b)==a;
- public static CompositionSettings CopyGates(CompositionSettings to,CompositionSettings from)=>to with
+ public static CompositionSettings CopyGates(CompositionSettings to,CompositionSettings from)=>MovementKeyCatalog.CopyGates(to with
  {
   CustomLighting=from.CustomLighting,SunAzimuth=from.SunAzimuth,SunElevation=from.SunElevation,SunIntensity=from.SunIntensity,SkyIntensity=from.SkyIntensity,SunWarmth=from.SunWarmth,BakedBounce=from.BakedBounce,
   CustomFog=from.CustomFog,FogEnabled=from.FogEnabled,FogDensity=from.FogDensity,FogHeightFalloff=from.FogHeightFalloff,FogHeightCm=from.FogHeightCm,FogStartCm=from.FogStartCm,FogRed=from.FogRed,FogGreen=from.FogGreen,FogBlue=from.FogBlue,
-  Clouds=from.Clouds,Weather=from.Weather,Lightning=from.Lightning
- };
+  Clouds=from.Clouds,Weather=from.Weather,Lightning=from.Lightning,AutoExposure=from.AutoExposure,LensFlare=from.LensFlare
+ },from);
  public static CompositionSettings OpenGate(CompositionSettings s,SceneKeyChannel c)
  {
   switch(c.Gate)
@@ -122,8 +123,10 @@ static class SceneKeyCatalog
    }
    case SceneKeyGate.Fog:return s with{FogEnabled=true};
    case SceneKeyGate.Clouds:return s with{Clouds=true};
-   case SceneKeyGate.Rain:return s with{Weather=1,Lightning=s.Lightning||c.Id=="rain.lightning"};
-   default:return s;
+   case SceneKeyGate.Rain:return s with{Weather=1,Lightning=s.Lightning||LightningChannel(c)};
+   case SceneKeyGate.AutoExposure:return s with{AutoExposure=true};
+   case SceneKeyGate.Flare:return s with{LensFlare=true};
+   default:return MovementKeyCatalog.OpenGate(s,c);
   }
  }
  // Time-of-day looks. Values are adapted to this renderer: exposure as EV of 's
