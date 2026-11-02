@@ -4,6 +4,8 @@
 
 Turn compatible VALORANT replays into cinematic shots with camera paths, bone-attached cameras, scene editing and frame-sequence export.
 
+**Prefer working in Blender?** VALORANT-AGR is our standalone backend project for that workflow, built around the replay-preparation pipeline used by MVM. The AGR repository currently contains project documentation; standalone tooling and the Blender importer are planned.
+
 **Windows source build.** No downloadable release is published here. Use the .NET 10 SDK and a compatible local replay/asset bundle.
 
 <p align="center">
