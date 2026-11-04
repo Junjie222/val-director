@@ -23,8 +23,8 @@ try{
  $env:TEMP=Join-Path $root '.local/tmp';$env:TMP=$env:TEMP;$env:DOTNET_CLI_HOME=Join-Path $root '.local/dotnet-home'
  $env:DOTNET_GENERATE_ASPNET_CERTIFICATE='false';$env:DOTNET_SKIP_FIRST_TIME_EXPERIENCE='1';$env:DOTNET_CLI_TELEMETRY_OPTOUT='1';$env:DOTNET_GCHeapHardLimit='0x'+([long]$limits.Managed).ToString('x');$env:DOTNET_PROCESSOR_COUNT='1'
  foreach($name in @(Get-ChildItem Env:MVM_*|Select-Object -ExpandProperty Name)){if($name -ne 'MVM_R3_BASELINE'){Remove-Item -LiteralPath ('Env:'+$name)}}
- $assembly=Join-Path $root 'desktop/bin/Release/net10.0-windows/VALORANT-MVM-Dolly-Trial.dll'
- $project=switch($Mode){'DesktopBuild'{'desktop/ValorantMvm.csproj'} 'TestBuild'{'tests/BoneIntegration/BoneIntegration.csproj'} 'TimingBuild'{'tests/Timing/Timing.csproj'} 'MediaBuild'{'tests/MediaChecks/MediaChecks.csproj'} default{$null}}
+ $assembly=Join-Path $root 'src/ValorantMvm/bin/Release/net10.0-windows/VALORANT-MVM-Dolly-Trial.dll'
+ $project=switch($Mode){'DesktopBuild'{'src/ValorantMvm/ValorantMvm.csproj'} 'TestBuild'{'tests/BoneIntegration/BoneIntegration.csproj'} 'TimingBuild'{'tests/Timing/Timing.csproj'} 'MediaBuild'{'tests/MediaChecks/MediaChecks.csproj'} default{$null}}
  if($isBuild){$argsList=[string[]]@('build',(Join-Path $root $project),'-c','Release','--disable-build-servers','-m:1','--ignore-failed-sources','-v:quiet');if($NoRestore){$argsList+='--no-restore'};if($NuGetConfig){$argsList+=[string[]]@('--configfile',(Resolve-Path -LiteralPath $NuGetConfig).Path)};$outputRoot=Split-Path -Parent (Join-Path $root $project)}
  else{
   $sha=(Get-FileHash -LiteralPath $assembly -Algorithm SHA256).Hash.ToLowerInvariant()
