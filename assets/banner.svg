@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 240" role="img" aria-label="VALORANT-MVM">
+  <rect width="1200" height="240" rx="12" fill="#141416"/>
+  <g font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
+    <text x="80" y="128" font-size="56" font-weight="700" fill="#f4f4f5">VALORANT-MVM</text>
+    <text x="82" y="168" font-size="22" fill="#8b8b93">demo → cinematic</text>
+  </g>
+</svg>
