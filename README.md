@@ -49,6 +49,21 @@ VALORANT's own replays let you watch a match back. VALORANT-MVM turns a recorded
 
 Everything happens in one window. Campaths and scene objects sit on the left, the viewport in the middle, and Camera, Scene, Look and Overlays properties on the right. Along the bottom, the timeline shows every player, round and death in the match, so you can find a moment and frame it without leaving the Studio.
 
+<table>
+  <tr>
+    <td width="33%"><img src="assets/screenshots/viewport-solid.png" width="100%" alt="Gekko's recorded first-person camera on Pearl in Solid viewport shading: untextured grey geometry"></td>
+    <td width="33%"><img src="assets/screenshots/viewport-material.webp" width="100%" alt="The same Pearl frame in Material viewport shading: textures without lighting"></td>
+    <td width="33%"><img src="assets/screenshots/viewport-lit.webp" width="100%" alt="The same Pearl frame in Lit viewport shading: textures with the map's lighting and shadows"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Solid</sub></td>
+    <td align="center"><sub>Material</sub></td>
+    <td align="center"><sub>Lit</sub></td>
+  </tr>
+</table>
+
+<sub>One frame of a recorded player camera in three viewport shading modes. Wireframe and Rendered (live path tracing) are the other two.</sub>
+
 ## Features
 
 - **Camera paths.** Key a path while the replay plays, fly it with a free camera, choose the motion between keys, and keep it in saved projects with undo and redo. Keybinds are rebindable.
