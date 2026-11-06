@@ -28,5 +28,10 @@ packs/
 Renders/
 Projects/
 UserData/
-
 /docs/
+test-results/
+*.mvmproject/
+scene-fixtures/
+diagnostic-fixtures/
+playback-data/
+media/ffmpeg*.exe

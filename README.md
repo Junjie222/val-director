@@ -3,10 +3,11 @@
 </p>
 
 <p align="center">
+  <img src="https://img.shields.io/badge/status-source_preview-orange.svg" alt="Status: source preview">
   <img src="https://img.shields.io/badge/platform-Windows_x64-blue.svg" alt="Platform: Windows x64">
   <img src="https://img.shields.io/badge/.NET-10-512BD4.svg" alt=".NET 10">
   <img src="https://img.shields.io/badge/renderer-OpenGL_4.6_path_tracer-8A2BE2.svg" alt="Renderer: OpenGL 4.6 path tracer">
-  <img src="https://img.shields.io/badge/license-not_declared-lightgrey.svg" alt="License: not declared">
+  <img src="https://img.shields.io/badge/license-GPL--3.0--or--later-green.svg" alt="License: GPL-3.0-or-later">
 </p>
 
 <p align="center"><b>A cinematic studio for your own VALORANT replays.</b><br>
@@ -15,6 +16,9 @@ Fly a camera through the match, key a path, set the light and the look, and rend
 <p align="center">
   <img src="assets/screenshots/haven-garden.jpg" width="100%" alt="A sunlit garden on Haven with a blossoming tree, path-traced in VALORANT-MVM">
 </p>
+
+> [!IMPORTANT]
+> **This is a developer source preview, not a release.** The app draws everything from VALORANT data exported from your own game install and from your own replays. The tools that export that data and prepare replays are not in this repository yet, so the app builds on any Windows x64 machine but cannot open a match on another PC. A runnable release, with the preparation pipeline, is the next milestone.
 
 ## The Studio
 
@@ -37,16 +41,19 @@ Everything happens in one window. Campaths and scene objects sit on the left, th
   </tr>
 </table>
 
-<sub>Path-traced at 1920×1080, 256 samples, from a recorded Haven match; every pose and position comes from the replay. The Studio is shown on Pearl. All images come from the current development build, which is newer than this source snapshot.</sub>
+<sub>Path-traced from a recorded Haven match; every pose and position comes from the replay. The Studio is shown on Pearl. Images are from a development build with locally prepared data.</sub>
 
 ## Features
 
-- **Camera paths.** Key a path while the replay plays, fly it with a free camera, choose the motion between keys, and keep it all in saved projects with undo and redo.
-- **Bone cameras.** Lock the camera to any bone of a player's rig, such as the head or a hand, with your own offset.
-- **The whole match.** Every player is reconstructed from the recording, with their agent, weapon and first-person view, plus ability effects and a timeline of rounds, kills and moments.
-- **Light and look.** The map's own sun, sky and baked lighting, your own sun and fog, light shafts, depth of field, colour and lens presets, all keyable over time.
-- **Rendering.** A fast raster preview, and a path tracer for final frames, live in the viewport too.
-- **Export.** 8/16-bit PNG and half-float OpenEXR sequences, render passes, video through FFmpeg, and camera data for other tools.
+- **Camera paths.** Key a path while the replay plays, fly it with a free camera, choose the motion between keys, and keep it in saved projects with undo and redo. Keybinds are rebindable.
+- **Player and bone cameras.** Watch any player's first-person view with optional smoothing, or lock the camera to a bone of a player's rig, such as the head or a hand, with your own offset.
+- **The whole match.** Every player is reconstructed from the recording with their agent, weapon and first-person arms, plus ability effects where they have been mapped. The timeline marks rounds, kills and deaths, and a Moments panel lists every kill to jump to.
+- **Light, weather and look.** The map's own sun, sky and baked lighting, or your own sun and fog; clouds, rain and wet surfaces; light shafts, depth of field, lens flare, eye adaptation, colour and lens presets. Scene and look settings can be keyed over time.
+- **Scene objects.** Place props and lights in the map.
+- **Moment effects.** Optional authored effects tied to recorded kills and deaths, such as colour waves and flower blooms.
+- **Time.** Speed ramps from 0.01× to 4× for slow motion, and frozen moments that hold the replay still while the camera orbits.
+- **Rendering.** A fast OpenGL raster preview, and a GPU path tracer with adaptive sampling and denoising for final frames, also live in the viewport.
+- **Export.** PNG (8/16-bit) and half-float OpenEXR sequences; MP4 (H.264, H.265 10-bit) and QuickTime ProRes through FFmpeg with replay or attached audio; render passes (beauty, depth, normal, matte per layer); camera data as CSV plus Blender and After Effects scripts. Up to 3840 × 2160 and 1–1000 fps.
 
 ## Where the source is
 
@@ -56,81 +63,76 @@ All of the app is in [`src/ValorantMvm`](src/ValorantMvm), a single WPF project 
 | --- | --- |
 | [`App`](src/ValorantMvm/App) | Startup, the Home screen and demo discovery, older standalone windows (`App.xaml` and the diagnostics theme stay at the project root, where WPF resolves them) |
 | [`Studio`](src/ValorantMvm/Studio) | The editor: outliner and properties panels, timeline, overlays, keybinds, render dialog |
-| [`Camera`](src/ValorantMvm/Camera) | Camera paths and keys, free-camera navigation, bone cameras |
+| [`Camera`](src/ValorantMvm/Camera) | Camera paths and keys, free-camera navigation, bone cameras, scene keys |
 | [`Replay`](src/ValorantMvm/Replay) | Loading prepared replays: match data, rounds and moments, recorded players, weapons and deaths |
 | [`Characters`](src/ValorantMvm/Characters) | Agent bodies, first-person viewmodels, animation, recoil, cosmetics and character materials |
-| [`Effects`](src/ValorantMvm/Effects) | Abilities and native VFX, smokes, muzzle flashes, hits and impacts |
+| [`Effects`](src/ValorantMvm/Effects) | Abilities and native VFX, smokes, muzzle flashes, hits and impacts, moment effects |
 | [`Scene`](src/ValorantMvm/Scene) | The map scene, scene objects, recovered lighting, fog, sky and atmosphere, look settings |
 | [`Rendering`](src/ValorantMvm/Rendering) | Frame rendering, render passes and settings; [`Gpu`](src/ValorantMvm/Rendering/Gpu) holds the OpenGL raster renderer and the path tracer |
-| [`Export`](src/ValorantMvm/Export) | PNG/EXR sequences, video and camera-data export |
+| [`Export`](src/ValorantMvm/Export) | PNG/EXR sequences, video, time curves and camera-data export |
 | [`Audio`](src/ValorantMvm/Audio) | Replay audio, attached audio and mixing |
 | [`Projects`](src/ValorantMvm/Projects) | Project files, saved scenes, built-in presets and data packs |
-| [`Verification`](src/ValorantMvm/Verification) | Built-in self-checks and diagnostics, run from the command line |
+| [`Verification`](src/ValorantMvm/Verification) | Built-in self-checks used during development; most need prepared data and a GPU. The runners in [`tests`](tests) need neither. |
 
-Elsewhere: [`tests`](tests) holds the bone-camera, timing and media test runners, [`scripts`](scripts) the guarded build and test wrapper, and [`assets`](assets) the images on this page.
+[`tests`](tests) holds the bone-camera, timing and media test runners, and [`assets`](assets) the images on this page.
 
-## Running from source
+## Building
 
-You need Windows x64, the .NET 10 SDK, and a compatible local replay and asset bundle prepared from your own install. This repository contains source only; there is no packaged release yet.
-
-1. Build:
-
-   ```powershell
-   ./scripts/Invoke-Checked.ps1 -Mode DesktopBuild -Attempt desktop-1
-   ```
-
-2. Stage your bundle's `source-*`, `playback-data`, `scene-fixtures`, `timeline-fixture` and `media` folders beside the executable, and add a licensed win-x64 GLFW runtime with its notices. Point `MVM_DATA_ROOTS` at your replay/map/agent `packs` folder; it is used alongside the `source-*` folders, not instead of them.
-3. Start `src/ValorantMvm/bin/Release/net10.0-windows/VALORANT-MVM-Dolly-Trial.exe` with no arguments to reach Home. Open a replay, create a shot, and start in **Fast** (raster) mode. Use **Save As** for your project and render one small still before a sequence.
-
-<details>
-<summary>Tests</summary>
-
-Run serially, with a fresh attempt name each time:
+You need Windows x64 and the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0). Packages restore from nuget.org.
 
 ```powershell
-./scripts/Invoke-Checked.ps1 -Mode TestBuild -Attempt bone-build-1
-./scripts/Invoke-Checked.ps1 -Mode Bone -Attempt bone-1
-./scripts/Invoke-Checked.ps1 -Mode TimingBuild -Attempt timing-build-1
-./scripts/Invoke-Checked.ps1 -Mode Timing -Attempt timing-1
-./scripts/Invoke-Checked.ps1 -Mode MediaBuild -Attempt media-build-1
-./scripts/Invoke-Checked.ps1 -Mode Media -Attempt media-1
+dotnet build src/ValorantMvm/ValorantMvm.csproj -c Release
 ```
 
-All three suites pass on this layout: **114 bone-camera**, **15 timing** and **83 media/export** checks, on small fixtures. Bone checks cover persistence, scrubbing both ways, missing targets, follow modes, controls, audio sampling and two 320×240 PNG exports; their pose data is a synthetic fixture, not a full animation graph. Setting `MVM_R3_BASELINE` to the hash-pinned historical R3 DLL (not distributed here) adds a binary comparison, for 142 checks. Media checks run media-only, with external-app checks off.
+The app is `src/ValorantMvm/bin/Release/net10.0-windows/Valorant-MVM.exe`. The renderer needs an OpenGL 4.6 GPU; path tracing also needs `GL_ARB_bindless_texture`.
 
-Use `-NuGetConfig path/to/offline.config` for an offline cache (keep that file out of Git), and `-NoRestore` to reuse restored inputs. Receipts go to the ignored `.local/records`.
+Movie export needs FFmpeg, which is not bundled: put `ffmpeg.exe` on `PATH` or in a `media` folder next to the app. PNG and EXR sequences need nothing extra.
 
-</details>
+The Studio needs no Python: it matches a replay to its prepared pack by SHA-256. Only the older project window reads replay headers, through a small standard-library Python script in `src/ValorantMvm/tools`. For that it looks for Python 3.11 to 3.14 in `%LOCALAPPDATA%\Programs\Python` and `Program Files`, then for `python.exe` on `PATH` (the Microsoft Store alias is skipped).
 
-<details>
-<summary>Build details and resource limits</summary>
+### Data
 
-The project restores SharpGLTF.Core 1.0.6 and OpenTK.GLWpfControl 4.3.6 from NuGet and builds with zero warnings.
+On its own, the build starts but has no match to open. It reads data prepared from your own install and replays: data folders next to the app, plus per-replay, map and agent packs in a `packs` folder next to the app or under the folders listed in `MVM_DATA_ROOTS` (separated by `;`). Pack files are hash-checked when they load. The tools that write this data are not published yet.
 
-The build wrappers keep an 800 MiB free-memory floor to start and 400 MiB while running. The desktop compiler is held to a 1 GiB managed heap, 1536 MiB working set and 2 GiB private memory; focused tests to 128/256/512 MiB, and test compilers to a 350 MiB working set. A job stops only its own child processes under pressure. Certificate generation and telemetry are off. Don't lower these limits to force a large scene through.
+### Tests
 
-</details>
+The three test runners use small synthetic fixtures and need no game data or GPU. The media checks also need `ffmpeg.exe` and `ffprobe.exe` (with libx264, libx265 and prores_ks) in the same folder on `PATH`. Build the app first, then each runner, and give each run an output path that does not exist yet:
 
-<details>
-<summary>Status and known limits</summary>
+```powershell
+dotnet build tests/BoneIntegration/BoneIntegration.csproj -c Release
+dotnet build tests/Timing/Timing.csproj -c Release
+dotnet build tests/MediaChecks/MediaChecks.csproj -c Release
 
-- Players, weapons and abilities are reconstructed from recorded data where it exists. Some animation phases and visual states are inferred, and this is not a complete native match reconstruction.
-- Full scenes need much more RAM than the fixture tests. Warming the first-person view before Home can briefly hold about 265 MiB of buffers.
-- The original large black-frame scene, the full real rig and animation graph, and normal Studio startup still need user acceptance in this snapshot.
-- Replay-native audio and the automatic replay-preparation tools are not included; preparing new recordings from this snapshot is not supported yet. Audio you attach yourself works.
-- Clear environment overrides left by earlier builds. After the traced renderer fails to start, use a fresh renderer; switching preview modes does not reset it.
+$dll = (Resolve-Path src/ValorantMvm/bin/Release/net10.0-windows/Valorant-MVM.dll).Path
+$sha = (Get-FileHash $dll -Algorithm SHA256).Hash.ToLowerInvariant()
+New-Item -ItemType Directory test-results/bone | Out-Null
+dotnet tests/BoneIntegration/bin/Release/net10.0-windows/BoneIntegration.dll cpu $dll $sha test-results/bone/tests.json
+dotnet tests/Timing/bin/Release/net10.0-windows/Timing.dll $dll test-results/timing
+dotnet tests/MediaChecks/bin/Release/net10.0-windows/MediaChecks.dll $dll test-results/media
+```
 
-</details>
+Each runner exits with 0 when every check passes. `test-results/` is ignored by git.
 
-<details>
-<summary>Source provenance</summary>
+## Status and known limits
 
-This snapshot preserves the integration desktop plus the R3 rendering and export reliability changes and R4 bone cameras. All 336 production C#/XAML files match the sealed R4 inputs recorded in `source-manifest.json` byte for byte; only their folders changed when the source was grouped by feature, and the manifest paths follow. The project file replaces machine-specific asset-copying rules with the same NuGet dependencies. Earlier checkouts and their asset-bearing history are kept privately and are not imported here.
+- Players, weapons and abilities are reconstructed from recorded data where it exists. Some animation phases, visual states and effect placements are inferred, and this is not a complete native reconstruction of the match.
+- Some presentation (cosmetics and several agents' ability effects) is currently tied to the development replays by hash and is not yet general; on other replays those parts are skipped.
+- Moment effects are authored art; only their timing and positions come from the replay.
+- Full scenes need much more memory than the tests; development runs on a 16 GB machine.
+- Replay preparation and data export are not included yet (see above).
 
-</details>
+## Offline and local only
+
+Valorant-MVM works offline on local files. It never launches the game, never injects into or reads from the game process, and never connects to the game or its services. Apart from the screenshots in [`assets/screenshots`](assets/screenshots), this repository ships no game assets, replays or replay-derived data; you bring your own, prepared from your own install.
 
 ## Related
 
-VALORANT-BLENDER is the sister project for Blender users. It imports the same prepared replays into Blender (today the map and every player's recorded movement and aim), so you can light, frame and render there.
+VALORANT-BLENDER is the sister project for Blender users. It imports the same prepared replays into Blender, so you can light, frame and render there.
 
-<sub>Game assets and replays are never distributed here; you bring your own. No live-game process access is needed. Not affiliated with or endorsed by Riot Games. VALORANT is a trademark of Riot Games, Inc.</sub>
+## Licence
+
+Valorant-MVM is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. See [LICENSE](LICENSE). Copyright (C) 2026 Junjie222. Every file in `src/` and `tests/` is covered by this licence.
+
+Third-party packages and published methods are credited in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+Valorant-MVM was created under Riot Games' "Legal Jibber Jabber" policy using assets owned by Riot Games. Riot Games does not endorse or sponsor this project.
