@@ -17,29 +17,31 @@ Fly a camera through the match, key a path, set the light and the look, and rend
   <img src="assets/media/haven-reyna.jpg" width="100%" alt="Reyna running through a sunlit courtyard on Haven, rendered in VALORANT-MVM">
 </p>
 
-> [!IMPORTANT]
-> **This is a developer source preview, not a release.** The app draws everything from VALORANT data exported from your own game install and from your own replays. The tools that export that data and prepare replays are not in this repository yet, so the app builds on any Windows x64 machine but cannot open a match on another PC. A runnable release, with the preparation pipeline, is the next milestone.
-
 ## The Studio
 
 <p align="center">
-  <img src="assets/screenshots/studio.png" width="100%" alt="The VALORANT-MVM Studio: campaths and keys on the left, the shot camera viewport with player tags in the middle, Look properties on the right, and the match timeline with every player, rounds and deaths along the bottom">
+  <img src="assets/screenshots/studio.png" width="100%" alt="The VALORANT-MVM Studio: campath keys on the left, the shot camera viewport in the middle, Scene properties on the right, and the match timeline with every player, rounds, kills and deaths along the bottom">
 </p>
 
 Everything happens in one window. Campaths and scene objects sit on the left, the viewport in the middle, and Camera, Scene, Look and Overlays properties on the right. Along the bottom, the timeline shows every player, round and death in the match, so you can find a moment and frame it without leaving the Studio.
 
 ## Rendered in VALORANT-MVM
 
-<table>
-  <tr>
-    <td width="50%"><img src="assets/media/pearl-tracking.webp" width="100%" alt="Low tracking shot following Reyna across Pearl"></td>
-    <td width="50%"><img src="assets/media/pearl-first-person.webp" width="100%" alt="First-person view on Pearl as an enemy runs into the corridor"></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="assets/media/haven-first-person.webp" width="100%" alt="First-person walk out of a fog-filled alley into sunlight on Haven"></td>
-    <td width="50%"><img src="assets/media/sheriff-duel.jpg" width="100%" alt="Two players aiming pistols, shot from a low angle against a pale sky"></td>
-  </tr>
-</table>
+<p align="center">
+  <img src="assets/media/pearl-tracking.webp" width="100%" alt="Low tracking shot following Reyna across Pearl">
+</p>
+
+<p align="center">
+  <img src="assets/media/pearl-first-person.webp" width="100%" alt="First-person view on Pearl as an enemy runs into the corridor">
+</p>
+
+<p align="center">
+  <img src="assets/media/haven-first-person.webp" width="100%" alt="First-person walk out of a fog-filled alley into sunlight on Haven">
+</p>
+
+<p align="center">
+  <img src="assets/media/sheriff-duel.jpg" width="100%" alt="Two players aiming pistols, shot from a low angle against a pale sky">
+</p>
 
 <sub>Rendered from recorded matches. Positions, aim and timing come from the replay; the camera is keyed in the Studio.</sub>
 
@@ -54,27 +56,6 @@ Everything happens in one window. Campaths and scene objects sit on the left, th
 - **Time.** Speed ramps from 0.01× to 4× for slow motion, and frozen moments that hold the replay still while the camera orbits.
 - **Rendering.** A fast OpenGL raster preview, and a GPU path tracer with adaptive sampling and denoising for final frames, also live in the viewport.
 - **Export.** PNG (8/16-bit) and half-float OpenEXR sequences; MP4 (H.264, H.265 10-bit) and QuickTime ProRes through FFmpeg with replay or attached audio; render passes (beauty, depth, normal, matte per layer); camera data as CSV plus Blender and After Effects scripts. Up to 3840 × 2160 and 1–1000 fps.
-
-## Where the source is
-
-All of the app is in [`src/ValorantMvm`](src/ValorantMvm), a single WPF project for .NET 10, grouped by feature:
-
-| Folder | What's in it |
-| --- | --- |
-| [`App`](src/ValorantMvm/App) | Startup, the Home screen and demo discovery, older standalone windows (`App.xaml` and the diagnostics theme stay at the project root, where WPF resolves them) |
-| [`Studio`](src/ValorantMvm/Studio) | The editor: outliner and properties panels, timeline, overlays, keybinds, render dialog |
-| [`Camera`](src/ValorantMvm/Camera) | Camera paths and keys, free-camera navigation, bone cameras, scene keys |
-| [`Replay`](src/ValorantMvm/Replay) | Loading prepared replays: match data, rounds and moments, recorded players, weapons and deaths |
-| [`Characters`](src/ValorantMvm/Characters) | Agent bodies, first-person viewmodels, animation, recoil, cosmetics and character materials |
-| [`Effects`](src/ValorantMvm/Effects) | Abilities and native VFX, smokes, muzzle flashes, hits and impacts, moment effects |
-| [`Scene`](src/ValorantMvm/Scene) | The map scene, scene objects, recovered lighting, fog, sky and atmosphere, look settings |
-| [`Rendering`](src/ValorantMvm/Rendering) | Frame rendering, render passes and settings; [`Gpu`](src/ValorantMvm/Rendering/Gpu) holds the OpenGL raster renderer and the path tracer |
-| [`Export`](src/ValorantMvm/Export) | PNG/EXR sequences, video, time curves and camera-data export |
-| [`Audio`](src/ValorantMvm/Audio) | Replay audio, attached audio and mixing |
-| [`Projects`](src/ValorantMvm/Projects) | Project files, saved scenes, built-in presets and data packs |
-| [`Verification`](src/ValorantMvm/Verification) | Built-in self-checks used during development; most need prepared data and a GPU. The runners in [`tests`](tests) need neither. |
-
-[`tests`](tests) holds the bone-camera, timing and media test runners, and [`assets`](assets) the images on this page.
 
 ## Building
 
