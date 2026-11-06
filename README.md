@@ -21,15 +21,11 @@ VALORANT's own replays let you watch a match back. VALORANT-MVM turns a recorded
 
 ## Rendered in VALORANT-MVM
 
-<p align="center">
-  <img src="assets/media/pearl-first-person.webp" width="100%" alt="First-person view on Pearl as an enemy runs into the corridor">
-</p>
-
-<p align="center">
-  <img src="assets/media/haven-first-person.webp" width="100%" alt="First-person walk out of a fog-filled alley into sunlight on Haven">
-</p>
-
 <table>
+  <tr>
+    <td width="50%"><img src="assets/media/pearl-first-person.webp" width="100%" alt="First-person view on Pearl as an enemy runs into the corridor"></td>
+    <td width="50%"><img src="assets/media/haven-first-person.webp" width="100%" alt="First-person walk out of a fog-filled alley into sunlight on Haven"></td>
+  </tr>
   <tr>
     <td width="50%"><img src="assets/media/haven-reyna.jpg" width="100%" alt="Reyna running through a sunlit courtyard on Haven"></td>
     <td width="50%"><img src="assets/media/sheriff-duel.jpg" width="100%" alt="Two players aiming pistols, shot from a low angle against a pale sky"></td>
