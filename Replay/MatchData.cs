@@ -195,10 +195,10 @@ public sealed class MatchData
   ReplayPacks.ActiveMap?.PlayArea is { } a&&(nativeCm.X<a[0]||nativeCm.Y<a[1]||nativeCm.Z<a[2]||nativeCm.X>a[3]||nativeCm.Y>a[4]||nativeCm.Z>a[5]);
  public static Point3D TagAnchorCm(PlayerSample s)=>new(s.NativeRootCm.X,s.NativeRootCm.Y,s.NativeRootCm.Z+(s.Crouched?TagCrouchedCm:TagStandingCm));
  // Alive players with a recorded sample at t, for PlayerTagsOverlay.Update.
- public IReadOnlyList<(string Label,Point3D NativeHeadCm,uint Argb)> Tags(long timeMs,int excludePlayer=-1)
+ public IReadOnlyList<(string Label,Point3D NativeHeadCm,uint Argb)> Tags(long timeMs,int excludePlayer=-1,IReadOnlySet<int>? hidden=null)
  {
   var tags=new List<(string,Point3D,uint)>();
-  for(var i=0;i<data.Length;i++)if(i!=excludePlayer&&Sample(i,timeMs) is {Alive:true} s)tags.Add((Players[i].Label,TagAnchorCm(s),Players[i].ColorArgb));
+  for(var i=0;i<data.Length;i++)if(i!=excludePlayer&&hidden?.Contains(i)!=true&&Sample(i,timeMs) is {Alive:true} s)tags.Add((Players[i].Label,TagAnchorCm(s),Players[i].ColorArgb));
   return tags;
  }
 }

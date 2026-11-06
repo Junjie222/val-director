@@ -31,6 +31,7 @@ sealed partial class StudioWindow
   if(skinRedo.Count==0)return;skinUndo.Add(CopySkins(project.SkinOverrides));project.SkinOverrides=skinRedo[^1];skinRedo.RemoveAt(skinRedo.Count-1);dirty=true;skinPanel?.Sync();Refresh();Note("Weapon skin choice restored.");
  }
  ReplayFrame WithCinematicSkin(ReplayFrame frame,int who)=>WithWorldSkins(CinematicSkins.Apply(frame,who,project.SkinOverrides));
- // Every frame the studio draws carries the choices for held third-person weapons. No choices leaves the frame untouched.
- ReplayFrame WithWorldSkins(ReplayFrame frame)=>ReferenceEquals(frame.WorldSkins,project.SkinOverrides)?frame:frame with{WorldSkins=project.SkinOverrides};
+ // Every frame the studio draws carries the choices for held third-person weapons and the hidden players (StudioPlayerVisibility.cs).
+ // No choices leaves the frame untouched.
+ ReplayFrame WithWorldSkins(ReplayFrame frame)=>ReferenceEquals(frame.WorldSkins,project.SkinOverrides)&&ReferenceEquals(frame.Hidden,hiddenPlayers)?frame:frame with{WorldSkins=project.SkinOverrides,Hidden=hiddenPlayers};
 }

@@ -11,7 +11,7 @@ static class BuiltInPresets
  static readonly Entry[] Entries=
  [
   new(PresetKind.Look,"Clean","Neutral colour and a clean lens; a useful starting point.",new()),
-  new(PresetKind.Look,"White world","A white map and sky with surface depth; players, weapons and effects keep their colours. Key the White world amount to animate the fade.",new(){WhiteWorldAmount=1}),
+  new(PresetKind.Look,"White world","A white map and sky with surface depth and a softly polished floor; players, weapons and effects keep their colours. Key the White world amount to animate the fade.",new(){WhiteWorldAmount=1,WhiteWorldReflectionAmount=.35,WhiteWorldReflectionSoftness=.2}),
   new(PresetKind.Look,"Soft film","Gentle contrast, restrained colour and fine film grain.",new(){Contrast=.9,Saturation=.9,Temperature=.08,Bloom=.12,Vignette=.12,GrainAmount=.09,GrainSizePx=1,GrainSeed=2718}),
   new(PresetKind.Look,"Warm highlights","A warm, soft finish with a little glow around bright details.",new(){Temperature=.28,Tint=.02,Contrast=.96,Saturation=.96,Bloom=.18,Vignette=.1,LensFlare=true,FlareIntensity=.28,FlareThreshold=.9,FlareGhosts=2,FlareHalo=.18,FlareStreak=.2,FlareStreakLength=.3,FlareSun=.35}),
   new(PresetKind.Look,"Cool steel","Cooler colour and restrained saturation with crisp contrast.",new(){Temperature=-.22,Tint=.025,Contrast=1.07,Saturation=.82,Bloom=.06,Vignette=.16,GrainAmount=.045,GrainSizePx=1,GrainSeed=2718}),

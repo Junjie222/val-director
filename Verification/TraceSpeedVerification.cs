@@ -52,7 +52,7 @@ static class TraceSpeedVerification
    Check(!GpuWorldRenderer.TraceVariantCovers(need,need with{Off=need.Off&~1})&&!GpuWorldRenderer.TraceVariantCovers(need with{Off=0},need with{Prefix=p+"\n#define MVM_ADAPTIVE\n"})&&!GpuWorldRenderer.TraceVariantCovers(need with{Off=0},need with{LowNoise=true}),"A fallback never compiles out a reached feature and never differs in sampling, pass, adaptive or Low-noise defines");
   }
   // Shared stack: the only per-function stacks left are behind MVM_LOCAL_STACK (the measured control).
-  var stackDeclarations=source.Split("int stack[64];").Length-1;Check(stackDeclarations==2&&source.Contains("#define STACK_DECL int stack[64];",StringComparison.Ordinal)&&source.Split("STACK_DECL int sp=0;").Length-1==6,"Traversals share one invocation stack");
+  var stackDeclarations=source.Split("int stack[TRACE_STACK];").Length-1;Check(stackDeclarations==2&&source.Contains("#define STACK_DECL int stack[TRACE_STACK];",StringComparison.Ordinal)&&source.Split("STACK_DECL int sp=0;").Length-1==7,"Traversals (including the sunbeam map pass) share one invocation stack");
   // Atmosphere and placed lights: off in a default project, reachable when authored.
   var sun=new System.Windows.Media.Media3D.Vector3D(.3,.2,-.9);
   Check(!GpuWorldRenderer.TraceAtmosphereReachable(AtmosphereFrame.Off)&&!GpuWorldRenderer.TraceAtmosphereReachable(AtmosphereModel.Frame(new(),1000,sun,false)),"A default project compiles the atmosphere out");
@@ -110,7 +110,8 @@ static class TraceSpeedVerification
   {
    var (specialize,localStack)=program switch{Kernel.Full=>("0",(string?)null),Kernel.LocalStack or Kernel.PreviousLauncher or Kernel.PreviousCode=>("0","1"),_=>((string?)null,(string?)null)};
    Environment.SetEnvironmentVariable("MVM_TRACE_SPECIALIZE",specialize);Environment.SetEnvironmentVariable("MVM_TRACE_LOCAL_STACK",localStack);Environment.SetEnvironmentVariable("MVM_TRACE_GLASS_SHADOWS",glassShadows?"1":null);
-   GpuWorldRenderer.WideTraceVariantForChecks=program==Kernel.Wide;(bool,bool,bool)? traversal=null;
+   // These checks compare traversal programs byte for byte: every one traces exact sunbeam rays (the map is --verify-render-speed's).
+   Environment.SetEnvironmentVariable("MVM_TRACE_SHAFT_MAP_OFF","1");GpuWorldRenderer.WideTraceVariantForChecks=program==Kernel.Wide;(bool,bool,bool)? traversal=null;
    try
    {
     if(program is Kernel.PreviousLauncher or Kernel.PreviousCode){traversal=Renderer.SetTraceTraversalForChecks(false,false,program==Kernel.PreviousCode);}
@@ -118,7 +119,7 @@ static class TraceSpeedVerification
    }
    finally
    {
-    Environment.SetEnvironmentVariable("MVM_TRACE_SPECIALIZE",null);Environment.SetEnvironmentVariable("MVM_TRACE_LOCAL_STACK",null);Environment.SetEnvironmentVariable("MVM_TRACE_GLASS_SHADOWS",null);GpuWorldRenderer.WideTraceVariantForChecks=false;
+    Environment.SetEnvironmentVariable("MVM_TRACE_SPECIALIZE",null);Environment.SetEnvironmentVariable("MVM_TRACE_LOCAL_STACK",null);Environment.SetEnvironmentVariable("MVM_TRACE_GLASS_SHADOWS",null);Environment.SetEnvironmentVariable("MVM_TRACE_SHAFT_MAP_OFF",null);GpuWorldRenderer.WideTraceVariantForChecks=false;
     if(traversal is { } t)Renderer.SetTraceTraversalForChecks(t.Item1,t.Item2,t.Item3);
    }
   }
@@ -193,9 +194,9 @@ static class TraceSpeedVerification
     var oldQuality=RenderSettings.Quality;var oldBudget=RenderSettings.CustomSampleBudget;RenderSettings.Quality=1;RenderSettings.CustomSampleBudget=8;
     async Task<PassFrame> Passes(bool previous)
     {
-     Environment.SetEnvironmentVariable("MVM_TRACE_SPECIALIZE",previous?"0":null);Environment.SetEnvironmentVariable("MVM_TRACE_LOCAL_STACK",previous?"1":null);(bool,bool,bool)? traversal=previous?session.Renderer.SetTraceTraversalForChecks(false,false,false):null;
+     Environment.SetEnvironmentVariable("MVM_TRACE_SHAFT_MAP_OFF","1");Environment.SetEnvironmentVariable("MVM_TRACE_SPECIALIZE",previous?"0":null);Environment.SetEnvironmentVariable("MVM_TRACE_LOCAL_STACK",previous?"1":null);(bool,bool,bool)? traversal=previous?session.Renderer.SetTraceTraversalForChecks(false,false,false):null;
      try{return await gpu.CapturePassesAsync(jett,320,240,passes,CancellationToken.None,true,null,new CompositionSettings{AdaptiveSampling=false}).WaitAsync(TimeSpan.FromMinutes(10));}
-     finally{Environment.SetEnvironmentVariable("MVM_TRACE_SPECIALIZE",null);Environment.SetEnvironmentVariable("MVM_TRACE_LOCAL_STACK",null);if(traversal is { } t)session.Renderer.SetTraceTraversalForChecks(t.Item1,t.Item2,t.Item3);}
+     finally{Environment.SetEnvironmentVariable("MVM_TRACE_SHAFT_MAP_OFF",null);Environment.SetEnvironmentVariable("MVM_TRACE_SPECIALIZE",null);Environment.SetEnvironmentVariable("MVM_TRACE_LOCAL_STACK",null);if(traversal is { } t)session.Renderer.SetTraceTraversalForChecks(t.Item1,t.Item2,t.Item3);}
     }
     static bool Same(PassFrame a,PassFrame b)
     {

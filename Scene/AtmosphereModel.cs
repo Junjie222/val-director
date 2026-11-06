@@ -99,14 +99,15 @@ static class AtmosphereModel
   return moon?open with{Night=1,SunIntensity=.32,SunWarmth=-.7,SunAngularSize=2.5,SkyIntensity=.45,BakedBounce=.1,SunElevation=Math.Max(open.SunElevation,25)}
    :open with{Night=0,SunIntensity=1,SunWarmth=0,SunAngularSize=.5357,SkyIntensity=1,BakedBounce=1};
  }
+ // The looks set light, sky and clouds only; exposure (manual or auto) stays as the user left it.
  public static readonly string[] Times=["Day","Dusk","Night","Dark day"];
  public static CompositionSettings TimeOfDay(CompositionSettings s,int which)=>which switch
  {
-  0=>LightSource(s,false) with{SunElevation=Math.Max(SceneKeyCatalog.RecordedSun().Elevation,40),SunWarmth=.05,AutoExposure=false,AutoExposureCompensation=0},
-  1=>LightSource(s,false) with{SunElevation=3,SunWarmth=.85,SunIntensity=.9,SunAngularSize=1.2,SkyIntensity=.6,BakedBounce=.55,Night=.15,Clouds=true,CloudCoverage=Math.Max(s.Clouds?s.CloudCoverage:0,.42),AutoExposure=false,AutoExposureCompensation=0},
+  0=>LightSource(s,false) with{SunElevation=Math.Max(SceneKeyCatalog.RecordedSun().Elevation,40),SunWarmth=.05},
+  1=>LightSource(s,false) with{SunElevation=3,SunWarmth=.85,SunIntensity=.9,SunAngularSize=1.2,SkyIntensity=.6,BakedBounce=.55,Night=.15,Clouds=true,CloudCoverage=Math.Max(s.Clouds?s.CloudCoverage:0,.42)},
   // Dark day: the night light on a daytime sky, so the map stays dark and moody under a bright sky with the sun still visible.
-  3=>LightSource(s,true) with{Night=0,SkyIntensity=1,SunElevation=38,AutoExposure=true,AutoExposureCompensation=-2},
-  _=>LightSource(s,true) with{SunElevation=38,Stars=Math.Max(s.Stars,.6),AutoExposure=true,AutoExposureCompensation=-2}
+  3=>LightSource(s,true) with{Night=0,SkyIntensity=1,SunElevation=38},
+  _=>LightSource(s,true) with{SunElevation=38,Stars=Math.Max(s.Stars,.6)}
  };
  public static readonly string[] WeatherLooks=["Drizzle","Rain","Storm"];
  public static CompositionSettings WeatherLook(CompositionSettings s,int which)=>which switch

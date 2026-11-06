@@ -151,6 +151,9 @@ sealed partial class GpuReplayViewport : Grid
  internal bool ShowCampaths {get;set;}=true;
  internal ViewportDisplayMode DisplayMode {get;set;}=ViewportDisplayMode.Lit;
  internal object TraceMetrics=>renderer.TraceMetrics;
+ // The last completed export or preview frame (traced jobs and passes), never the banded Rendered viewport: the Render dialog calibrates
+ // its estimate from it. MVM_RENDER_ESTIMATE_OFF=1 makes FrameTraceMetrics the last trace of any kind, as before.
+ internal object? FrameTraceMetrics=>Environment.GetEnvironmentVariable("MVM_RENDER_ESTIMATE_OFF")=="1"?renderer.TraceMetrics:frameTraceMetrics;object? frameTraceMetrics;
  internal object TraceTextureAllocations=>renderer.TraceTextureAllocations;
  internal object TraceOutputReadbacks=>renderer.TraceOutputReadbacks;
  internal int LastCampathLinesDrawn=>renderer.LastCampathLinesDrawn;
@@ -556,8 +559,8 @@ sealed partial class GpuReplayViewport : Grid
       if(!job.ValidatedOutput&&renderer.TraceSamplesDone>0){ValidateTraceJobOutput(job);job.ValidatedOutput=true;}
      }
      job.Progress?.Invoke(renderer.TraceSamplesDone);
-     if((renderer.TraceSamplesDone>=job.Samples||renderer.TraceConverged)&&job.DeepResult is { } deepResult){traceJob=null;deepResult.TrySetResult(FinishDeep(job));Dispatcher.BeginInvoke(new Action(Invalidate),System.Windows.Threading.DispatcherPriority.Background);}
-     else if(renderer.TraceSamplesDone>=job.Samples||renderer.TraceConverged){traceJob=null;var finished=FinishTraced(job.Frame,job.Composition,renderer.ResolveTrace(job.Composition),job.Width,job.Height,false);job.Result.TrySetResult(finished);Dispatcher.BeginInvoke(new Action(Invalidate),System.Windows.Threading.DispatcherPriority.Background);}
+     if((renderer.TraceSamplesDone>=job.Samples||renderer.TraceConverged)&&job.DeepResult is { } deepResult){traceJob=null;frameTraceMetrics=renderer.TraceMetrics;deepResult.TrySetResult(FinishDeep(job));Dispatcher.BeginInvoke(new Action(Invalidate),System.Windows.Threading.DispatcherPriority.Background);}
+     else if(renderer.TraceSamplesDone>=job.Samples||renderer.TraceConverged){traceJob=null;frameTraceMetrics=renderer.TraceMetrics;var finished=FinishTraced(job.Frame,job.Composition,renderer.ResolveTrace(job.Composition),job.Width,job.Height,false);job.Result.TrySetResult(finished);Dispatcher.BeginInvoke(new Action(Invalidate),System.Windows.Threading.DispatcherPriority.Background);}
      else Dispatcher.BeginInvoke(new Action(Invalidate),System.Windows.Threading.DispatcherPriority.Background);// a nested InvalidateVisual does not schedule another callback
     }
     catch(Exception error){traceJob=null;job.Error(error);}

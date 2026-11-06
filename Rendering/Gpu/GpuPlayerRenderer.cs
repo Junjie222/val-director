@@ -52,6 +52,8 @@ sealed partial class GpuWorldRenderer
   var selected=frame.PovBodyGuid>0?sampledPlayers:sampledPlayers.Where(p=>!CameraInsidePlayer(p,frame.Camera)).ToArray();
   // Reyna's Empress Dismiss hides her from enemy viewers (AgentKitStates.VisibleTo).
   if(selected.Any(p=>p.Effect=="reyna_dismiss_hidden"))selected=selected.Where(p=>AgentKitStates.VisibleTo(p,frame)).ToArray();
+  // Hidden players (PlayerVisibility.cs) leave with body, held weapon/ability and corpse; their own POV keeps them.
+  if(frame.Hidden is not null)selected=selected.Where(p=>!frame.HidesPlayer(p.Player)).ToArray();
   // Offscreen acceptance can isolate a specific corpse from nearby living actors.
   return int.TryParse(Environment.GetEnvironmentVariable("MVM_PLAYERS_ONLY_GUID"),out var only)?selected.Where(p=>p.Guid==only).ToArray():selected;
  }

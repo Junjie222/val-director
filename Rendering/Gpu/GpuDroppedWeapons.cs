@@ -10,7 +10,7 @@ sealed partial class GpuWorldRenderer
  readonly Dictionary<(string Actor,int Part,string Asset),DroppedGpu> droppedGpu=[];
  readonly List<(RecordedDroppedWeapons.WorldPart Source,GpuMesh Mesh)> droppedParts=[];
  RecordedDroppedWeapons? recordedDroppedWeapons;ReplayPack? droppedPack;
- long droppedTime=long.MinValue;bool droppedWereEnabled;
+ long droppedTime=long.MinValue;bool droppedWereEnabled;HiddenPlayers? droppedHidden;int droppedKeep=-1;
  IReadOnlyList<RecordedDroppedWeapons.WorldPart> droppedSample=[];
  IReadOnlyList<RecordedDroppedWeapons.WorldPart>? droppedTraceSource;
  List<(float[],int[],GpuMaterial,bool)> droppedTrace=[];
@@ -34,15 +34,17 @@ sealed partial class GpuWorldRenderer
    var provider=File.Exists(playerManifest)?RecordedPlayers.LoadBundled():null;return new(data,provider is null?null:provider.WeaponPartsFor);
   });
  }
- internal void PrepareDroppedWeapons(long time)
+ internal void PrepareDroppedWeapons(long time,ReplayFrame? frame=null)
  {
   if(!HasDroppedReplayContext)
   {
    if(droppedGpu.Count>0||droppedParts.Count>0)DisposeDroppedWeapons();LastDroppedWeaponsDrawn=LastDroppedWeaponPartsDrawn=LastDroppedWeaponNativeCosmeticsDrawn=LastDroppedWeaponFallbacks=0;return;
   }
   if(!ReferenceEquals(droppedPack,ReplayPacks.Active)){DisposeDroppedWeapons();InitializeDroppedWeapons();}
-  var enabled=DroppedWeaponsEnabled;if(droppedTime==time&&droppedWereEnabled==enabled)return;droppedTime=time;droppedWereEnabled=enabled;
+  var enabled=DroppedWeaponsEnabled;var hidden=frame?.Hidden;var keep=frame is {Pov:not PovKind.None} f?f.PovCharacterGuid:-1;if(droppedTime==time&&droppedWereEnabled==enabled&&ReferenceEquals(droppedHidden,hidden)&&droppedKeep==keep)return;droppedTime=time;droppedWereEnabled=enabled;droppedHidden=hidden;droppedKeep=keep;
   droppedSample=enabled?recordedDroppedWeapons!.MeshesAt(time):[];droppedParts.Clear();
+  // Weapons a hidden player dropped leave with them (PlayerVisibility.cs).
+  if(frame is {Hidden:not null}&&droppedSample.Count>0)droppedSample=droppedSample.Where(p=>recordedDroppedWeapons!.DroppedByAt(p,time) is not int owner||!frame.HidesGuid(owner)).ToArray();
   var active=new HashSet<(string Actor,int Part,string Asset)>();
   foreach(var source in droppedSample)
   {
@@ -73,7 +75,7 @@ sealed partial class GpuWorldRenderer
   finally{prepassDepthOnly=old;ClearPlayer();ResetDrawState();}
  }
  internal void DrawDroppedWeaponPrepass(ReplayFrame frame,bool alphaOn)
- {PrepareDroppedWeapons(frame.TimeMs);GL.Uniform1(pActorEnabledLoc,0);foreach(var (_,mesh) in droppedParts)if(PrepassEligible(mesh,alphaOn))PrepassMesh(mesh,alphaOn);GL.Uniform1(pActorEnabledLoc,0);}
+ {PrepareDroppedWeapons(frame.TimeMs,frame);GL.Uniform1(pActorEnabledLoc,0);foreach(var (_,mesh) in droppedParts)if(PrepassEligible(mesh,alphaOn))PrepassMesh(mesh,alphaOn);GL.Uniform1(pActorEnabledLoc,0);}
  // Invoke only for the regular dynamic shadow map, after the native bake-reference map's early return.
  internal void DrawDroppedWeaponShadows()
  {
@@ -82,7 +84,7 @@ sealed partial class GpuWorldRenderer
  }
  List<(float[],int[],GpuMaterial,bool)> DroppedWeaponTraceParts(ReplayFrame frame)
  {
-  PrepareDroppedWeapons(frame.TimeMs);if(ReferenceEquals(droppedTraceSource,droppedSample))return droppedTrace;droppedTraceSource=droppedSample;droppedTrace=[];
+  PrepareDroppedWeapons(frame.TimeMs,frame);if(ReferenceEquals(droppedTraceSource,droppedSample))return droppedTrace;droppedTraceSource=droppedSample;droppedTrace=[];
   foreach(var (source,mesh) in droppedParts)
   {
    var v=source.Vertices;var w=new float[v.Length];for(var k=0;k<v.Length;k+=12){w[k]=v[k];w[k+1]=v[k+1];w[k+2]=v[k+2];w[k+3]=v[k+6];w[k+4]=v[k+3];w[k+5]=v[k+4];w[k+6]=v[k+5];w[k+7]=v[k+7];w[k+11]=-1;}droppedTrace.Add((w,source.Part.Indices,mesh.Material,source.Part.DoubleSided));

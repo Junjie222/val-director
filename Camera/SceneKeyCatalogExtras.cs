@@ -5,8 +5,8 @@ static partial class SceneKeyCatalog
 {
  static SceneKeyChannel[] ExtraChannels()=>[
   F("look.white-world-shadow-depth","White world shadow depth","World style",0,2,SceneKeyGate.None,"authored white-map shading",s=>1+s.WhiteWorldShadowDepthOffset,(s,v)=>s with{WhiteWorldShadowDepthOffset=v-1}),
-  F("look.white-world-reflections","White world floor reflections","World style",0,1,SceneKeyGate.None,"path-traced floor reflection",s=>s.WhiteWorldReflectionAmount,(s,v)=>s with{WhiteWorldReflectionAmount=v}),
-  F("look.white-world-reflection-softness","White world reflection softness","World style",0,1,SceneKeyGate.None,"path-traced reflection roughness",s=>s.WhiteWorldReflectionSoftness,(s,v)=>s with{WhiteWorldReflectionSoftness=v}),
+  F("look.white-world-reflections","White world floor reflections","World style",0,1,SceneKeyGate.None,"floor reflection",s=>s.WhiteWorldReflectionAmount,(s,v)=>s with{WhiteWorldReflectionAmount=v}),
+  F("look.white-world-reflection-softness","White world reflection softness","World style",0,1,SceneKeyGate.None,"floor reflection roughness",s=>s.WhiteWorldReflectionSoftness,(s,v)=>s with{WhiteWorldReflectionSoftness=v}),
   F("look.auto-compensation","Auto exposure compensation","Exposure",-4,4,SceneKeyGate.AutoExposure,"",s=>s.AutoExposureCompensation,(s,v)=>s with{AutoExposureCompensation=v}),
   F("look.auto-speed","Auto exposure adapt speed","Exposure",.1,20,SceneKeyGate.AutoExposure,"",s=>s.AutoExposureSpeed,(s,v)=>s with{AutoExposureSpeed=v}),
   F("look.aberration","Chromatic aberration","Finish",0,1,SceneKeyGate.None,"",s=>s.ChromaticAberration,(s,v)=>s with{ChromaticAberration=v}),

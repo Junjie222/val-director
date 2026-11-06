@@ -23,7 +23,7 @@ static partial class AtmosphereVerification
   require(cloudsShown&&scene.SkyPageForChecks.Visibility==Visibility.Visible,"The Sky tabs switch between the Sun & Sky and Clouds pages");
   // ---- one-click looks, light source, readouts
   w.SetCompositionForChecks(d);Click("SceneTimeNight");var nightSet=RenderSettings.Composition;sky.IsExpanded=false;Props.RefreshHeaders(scene);var nightReadout=skyHeader.Readout;
-  require(nightSet is {NightActive:true,Night:1,CustomLighting:true,AutoExposure:true}&&nightReadout.StartsWith("Moon ",StringComparison.Ordinal)&&nightReadout.EndsWith("° · night",StringComparison.Ordinal),$"Night turns the moon on with a night sky and auto exposure; the Sky readout says \"{nightReadout}\"");
+  require(nightSet is {NightActive:true,Night:1,CustomLighting:true}&&nightSet.AutoExposure==d.AutoExposure&&nightSet.AutoExposureCompensation==d.AutoExposureCompensation&&nightReadout.StartsWith("Moon ",StringComparison.Ordinal)&&nightReadout.EndsWith("° · night",StringComparison.Ordinal),$"Night turns the moon on with a night sky and leaves exposure alone; the Sky readout says \"{nightReadout}\"");
   Find<Segmented>(scene).First(s=>s.Name=="SceneLightSource").ClickForChecks(0);require(RenderSettings.Composition is {Night:0,SunIntensity:1,BakedBounce:1,CustomLighting:true},"Light › Sun returns to daylight");
   Props.RefreshHeaders(scene);require(skyHeader.Readout.StartsWith("Sun ",StringComparison.Ordinal),$"The Sky readout says \"{skyHeader.Readout}\" by day");
   Click("SceneTimeDusk");require(RenderSettings.Composition is {Clouds:true,Night:>0 and <.5}&&RenderSettings.Composition.SunElevation<5&&RenderSettings.Composition.SunWarmth>.5,"Dusk: a low warm sun, a little twilight and a few clouds");

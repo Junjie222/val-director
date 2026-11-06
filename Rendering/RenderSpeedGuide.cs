@@ -25,10 +25,10 @@ static class RenderSpeedGuide
   return db<31?"Heavy grain":db<35?"Visible grain":db<40?"Light grain":db<43?"Clean":"Very clean";
  }
  internal static double Seconds(int width,int height,int samples)=>width*(double)height*samples/PixelSamplesPerSecond+FrameOverheadSeconds;
- internal static string Expected(int width,int height,int samples,bool lowNoise,RenderTimeEstimate? measured)
+ internal static string Expected(int width,int height,int samples,bool lowNoise,RenderTimeEstimate? measured,bool adaptive=true)
  {
   if(samples<=0)return "Live renderer · no grain";
-  var seconds=measured?.SecondsFor(width,height,samples) is double s&&double.IsFinite(s)?s:Seconds(width,height,samples);
+  var seconds=measured?.SecondsFor(width,height,samples,lowNoise,adaptive) is double s&&double.IsFinite(s)?s:Seconds(width,height,samples);
   return $"{Grain(samples,lowNoise)} (estimate) · about {RenderSettings.Duration(seconds)} per frame{(measured is null?"":" (measured)")}";
  }
 }

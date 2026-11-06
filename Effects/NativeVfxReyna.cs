@@ -95,6 +95,7 @@ internal static partial class NativeVfxScene
   var t=frame.TimeMs;var match=MatchData.LoadBundled();var viewer=CheckViewer??(frame.PovCharacterGuid>0?match.IndexOfGuid(frame.PovCharacterGuid):match.RecordingPlayer);var physicalPov=frame.Pov!=PovKind.None&&frame.PovBodyGuid>0;
   foreach(var (fx,actor,age,stop) in OwnerEffectsAt(vfx,t))
   {
+   if(frame.HidesPlayer(fx.Player))continue;
    if(actor.HudParticles.Length==0&&actor.Templates.Count==0){notes?.Add($"{fx.Container}: no particle components ({fx.Basis})");continue;}
    var own=fx.Player>=0&&physicalPov&&viewer==fx.Player;var foe=match.SameTeam(viewer,fx.Player) is false;
    Matrix3D? orbFrame=fx.Orb is { } orb?Trs((Vector3D)Ue(orb.LocationCm),new(orb.PitchDeg,orb.YawDeg,orb.RollDeg),new(1,1,1)):null;

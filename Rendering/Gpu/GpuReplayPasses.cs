@@ -179,7 +179,7 @@ sealed partial class GpuReplayViewport
    {
     var resolved=renderer.ResolveTrace(job.Composition);job.Look=TracedLook(job.Frame,job.Composition,resolved,job.Width,job.Height,false);var graded=CompositionProcessor.ApplyBgra(resolved,job.Width,job.Height,job.Composition,job.Look);raw.Graded=graded;
     var shown=(byte[])graded.Clone();AgentKitStates.ApplyBgra(shown,job.Width,job.Height,job.Frame);raw.Everything=CompositionProcessor.ApplyFilm(shown,job.Width,job.Height,job.Composition,job.Frame.TimeMs);
-    raw.Aov=renderer.ReadTracePassAovs();raw.Samples=renderer.ReadTraceSampleCounts();raw.TraceMetrics=renderer.TraceMetrics;
+    raw.Aov=renderer.ReadTracePassAovs();raw.Samples=renderer.ReadTraceSampleCounts();raw.TraceMetrics=renderer.TraceMetrics;frameTraceMetrics=raw.TraceMetrics;
     if(RenderPassNames.Layers.Any(l=>l is RenderLayer.Players or RenderLayer.FirstPerson or RenderLayer.Effects&&NeedsColour(s,l)))
     {
      raw.NoEffects=CompositionProcessor.ApplyBgra(renderer.ResolveTraceWithout(raw.Aov,true,false,job.Composition),job.Width,job.Height,job.Composition,job.Look);

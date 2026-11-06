@@ -58,6 +58,9 @@ sealed class DroppedWeaponData
  }
  static int? RelationAt(IReadOnlyList<Relation> values,long time)
  {var lo=0;var hi=values.Count;while(lo<hi){var mid=(lo+hi)>>1;if(values[mid].Observation.TimeMs<=time)lo=mid+1;else hi=mid;}return lo>0&&values[lo-1].Guid!=0?values[lo-1].Guid:null;}
+ // Player visibility: the recorded former owner of a pickup at time: its own owner relation, else its linked ground actor's owner or the
+ // link's last owner; null when none is recorded.
+ internal int? DroppedByAt(Actor actor,long time)=>actor.OwnerAt(time)??links.Where(l=>l.Projectile.Id==actor.Id).Select(l=>l.Ground.OwnerAt(time)??l.LastOwnerGuid).FirstOrDefault(g=>g is >0);
  // Owner evidence is not read from a later ground frame. Native hide notifies cover the initial flight; this keeps the gun hidden afterwards.
  internal bool HasObservedDrop(int equippableGuid,int formerOwnerGuid,long deathTimeMs,long timeMs)
  {

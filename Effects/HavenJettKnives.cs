@@ -14,7 +14,7 @@ internal static class HavenJettKnives
  internal const string TrailBeam="/Game/Characters/Wushu/S0/VFX/Ability_X/Wushu_X_TrailBeam",TrailMesh="/Game/Characters/Wushu/S0/VFX/Ability_X/Wushu_X_TrailMesh";
  internal const double FlightCmPerSecond=6000,RangeCm=6000,PostImpactSeconds=.2,StartOffsetCm=45;
  static readonly double[] FanDegrees=[-6,-3,0,3,6];
- const int GuidBase=900_000_000;
+ internal const int GuidBase=900_000_000;
  internal sealed record Knife(int Index,int Player,long StartMs,int Slot,Point3D Start,Point3D End,int? Victim,bool Fan,string EndBasis)
  {
   internal double FlightSeconds=>(End-Start).Length/FlightCmPerSecond;
@@ -106,7 +106,7 @@ internal static partial class NativeVfxScene
   if(!HavenJettKnives.Enabled)return;var t=frame.TimeMs;var match=MatchData.LoadBundled();var viewer=frame.PovCharacterGuid>0?match.IndexOfGuid(frame.PovCharacterGuid):match.RecordingPlayer;
   foreach(var knife in HavenJettKnives.All())
   {
-   if(knife.StartMs>t)break;if(!knife.Active(t))continue;var age=(t-knife.StartMs)/1000d;var ally=ViewerAllyOverride??match.SameTeam(viewer,knife.Player);var source=$"Jett knife {knife.Index} / player {knife.Player}";
+   if(knife.StartMs>t)break;if(!knife.Active(t)||frame.HidesPlayer(knife.Player))continue;var age=(t-knife.StartMs)/1000d;var ally=ViewerAllyOverride??match.SameTeam(viewer,knife.Player);var source=$"Jett knife {knife.Index} / player {knife.Player}";
    var rotation=Rotator(Ue(knife.End-knife.Start));var seed=unchecked(knife.Index*7919+knife.Player*31);
    Matrix3D Along(double s)=>Trs((Vector3D)Ue(knife.At(s)),rotation,new(1,1,1));var startFrame=Trs((Vector3D)Ue(knife.Start),rotation,new(1,1,1));
    if(vfx.System(HavenJettKnives.TrailBeam) is { } beam)AddSystem(parts,vfx,beam,new(_=>startFrame,age,knife.FlightSeconds,seed,source+" / beam",s=>Ue(knife.At(s))),eye,false,ally);

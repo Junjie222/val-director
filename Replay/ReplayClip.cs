@@ -17,6 +17,13 @@ public sealed record ReplayFrame(long TimeMs,CameraPose Camera,int Magazine,int 
  // while the original player's body remains visible from that remote camera.
  public int PovBodyGuid=>HavenSovaMotion.IsDronePov(this)?-1:PovCharacterGuid;
  public bool IsOwnPovOf(uint characterGuid)=>PovBodyGuid>0&&(uint)PovBodyGuid==characterGuid;
+ // The project's hidden players (PlayerVisibility.cs); null = everyone visible, the frame renders exactly as before.
+ internal HiddenPlayers? Hidden {get;init;}
+ // A POV frame keeps the player it looks through (the camera chose them); every other hidden player is out of the frame.
+ internal bool HidesGuid(int characterGuid)=>Hidden is { } h&&characterGuid>0&&h.Guids.Contains(characterGuid)&&!(Pov!=PovKind.None&&PovCharacterGuid==characterGuid);
+ internal bool HidesPlayer(int player)=>Hidden is { } h&&player>=0&&h.Indexes.Contains(player)&&!(Pov!=PovKind.None&&PovCharacterGuid>0&&h.GuidOf(player)==PovCharacterGuid);
+ // The recorded gunfire this frame draws: without hidden shooters (the POV player's own shots stay).
+ internal ShotEvents Shots(ShotEvents source)=>Hidden is { } h?h.Shots(source,Pov!=PovKind.None?PovCharacterGuid:-1):source;
 }
 public sealed record ReplaySegment(long StartMs,long EndMs);
 public sealed class ReplayClip

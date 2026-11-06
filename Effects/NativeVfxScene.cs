@@ -84,6 +84,7 @@ internal static partial class NativeVfxScene
    // Only world actors: equipment objects are held abilities (their 1P/3P weapon meshes follow the owner, not a world point); the
    // Iso arena/orbs/shields/covers keep their dedicated native presentation.
    if(o.Kind is not("world_object" or "projectile" or "ability_pawn")||t<o.StartMs||t>=o.EndMsExclusive+TailMs)continue;
+   if(frame.Hidden is not null&&frame.HidesPlayer(PlayerVisibility.OwnerOf(o)))continue;// Player visibility: ability actors leave with their owner
    if(vfx.ActorFor(o.ClassPath) is not { } actor||actor.Components.Length==0&&!HasWorldFx(vfx,o,actor))continue;var active=t<o.EndMsExclusive;
    Func<double,Matrix3D> at;string basis;var age=(t-o.StartMs)/1000d;var stop=(o.EndMsExclusive-o.StartMs)/1000d;
    if(o.Kind=="projectile")

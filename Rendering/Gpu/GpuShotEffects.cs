@@ -144,7 +144,7 @@ sealed partial class GpuWorldRenderer
    {
     if(impact.VictimPlayer>=0)
     {
-     if(nativeHits)continue;
+     if(nativeHits||frame.HidesPlayer(impact.VictimPlayer))continue;
      var bodyPhase=ShotEvents.Phase(shot,frame.TimeMs,impact.Killed?ShotEvents.BodyKillImpactDurationMs:ShotEvents.BodyImpactDurationMs);if(bodyPhase<0)continue;
      var mist=new ShotMeshBuilder();var n=impact.Normal;var side=Vector3D.CrossProduct(n,Math.Abs(n.Z)>.9?new(0,1,0):new(0,0,1));side.Normalize();var up=Vector3D.CrossProduct(side,n);var eye=new Point3D(frame.Camera.X,frame.Camera.Y,frame.Camera.Z);var center=impact.PointCm+n*.8;
      // Damage locations are recorded. Directional droplets and their random phase
@@ -194,16 +194,16 @@ sealed partial class GpuWorldRenderer
  internal void DrawShotEffects(ReplayFrame frame)
  {
   LastShotMuzzlesDrawn=LastShotTracersDrawn=LastShotImpactsDrawn=0;LastShotEffectIds=[];if(!ShotEffectsEnabled||!EffectSwitches.MuzzleOn&&!EffectSwitches.TracersOn&&!EffectSwitches.ImpactsOn)return;
-  Func<int,long,Point3D?>? muzzleAt=recordedPlayers is { } players?players.MuzzleAt:null;var parts=SwitchedShotParts(WorldShotGeometry(frame,ShotEvents.LoadBundled(),MatchData.LoadBundled(),muzzleAt));LastShotMuzzlesDrawn=parts.Count(p=>p.Kind=="muzzle");LastShotTracersDrawn=parts.Count(p=>p.Kind=="tracer");LastShotImpactsDrawn=parts.Count(p=>p.Kind is "impact" or "kill-impact");LastShotEffectIds=parts.Select(p=>p.EffectId).Distinct().ToArray();DrawShotParts(parts);
+  Func<int,long,Point3D?>? muzzleAt=recordedPlayers is { } players?players.MuzzleAt:null;var parts=SwitchedShotParts(WorldShotGeometry(frame,frame.Shots(ShotEvents.LoadBundled()),MatchData.LoadBundled(),muzzleAt));LastShotMuzzlesDrawn=parts.Count(p=>p.Kind=="muzzle");LastShotTracersDrawn=parts.Count(p=>p.Kind=="tracer");LastShotImpactsDrawn=parts.Count(p=>p.Kind is "impact" or "kill-impact");LastShotEffectIds=parts.Select(p=>p.EffectId).Distinct().ToArray();DrawShotParts(parts);
  }
  internal void DrawPovShotEffects(ReplayFrame frame,double horizontalFov,int width,int height,Model3D? weaponRoot)
  {
-  LastPovShotMuzzlesDrawn=0;if(!ShotEffectsEnabled||!EffectSwitches.MuzzleOn)return;var parts=SwitchedShotParts(PovShotGeometry(frame,weaponRoot,ShotEvents.LoadBundled(),MatchData.LoadBundled()));LastPovShotMuzzlesDrawn=parts.Count(p=>p.Kind=="pov-muzzle");if(parts.Count==0)return;
+  LastPovShotMuzzlesDrawn=0;if(!ShotEffectsEnabled||!EffectSwitches.MuzzleOn)return;var parts=SwitchedShotParts(PovShotGeometry(frame,weaponRoot,frame.Shots(ShotEvents.LoadBundled()),MatchData.LoadBundled()));LastPovShotMuzzlesDrawn=parts.Count(p=>p.Kind=="pov-muzzle");if(parts.Count==0)return;
   var tanH=(float)Math.Tan(horizontalFov*Math.PI/360);GL.UseProgram(program);GL.Uniform3(eyeLoc,0f,0f,0f);GL.Uniform3(forwardLoc,1f,0f,0f);GL.Uniform3(rightLoc,0f,-1f,0f);GL.Uniform3(upLoc,0f,0f,1f);GL.Uniform1(tanHLoc,tanH);GL.Uniform1(tanVLoc,tanH*height/width);GL.Uniform1(nearLoc,.05f);GL.Uniform1(farLoc,1000f);GL.Uniform1(mShadowsLoc,0);GL.Uniform1(fogLoc,0);GL.Uniform1(iblLoc,0);GL.Uniform1(lightmapsLoc,0);DrawShotParts(parts);
  }
  List<(float[],int[],GpuMaterial,bool)> ShotTraceParts(ReplayFrame frame,Model3D? viewmodelRoot,double viewmodelFov)
  {
-  var parts=new List<(float[],int[],GpuMaterial,bool)>();if(!ShotEffectsEnabled||!EffectSwitches.MuzzleOn&&!EffectSwitches.TracersOn&&!EffectSwitches.ImpactsOn)return parts;var events=ShotEvents.LoadBundled();var match=MatchData.LoadBundled();
+  var parts=new List<(float[],int[],GpuMaterial,bool)>();if(!ShotEffectsEnabled||!EffectSwitches.MuzzleOn&&!EffectSwitches.TracersOn&&!EffectSwitches.ImpactsOn)return parts;var events=frame.Shots(ShotEvents.LoadBundled());var match=MatchData.LoadBundled();
   void Add(ShotEffectPart part,bool pov)
   {
    var source=part.Vertices;var v=new float[source.Length];var basis=NativeStage.CameraBasis(frame.Camera);var right=Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();var scale=Math.Tan(frame.Camera.Fov*Math.PI/360)/Math.Tan(viewmodelFov*Math.PI/360);

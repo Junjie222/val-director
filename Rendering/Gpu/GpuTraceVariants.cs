@@ -53,6 +53,8 @@ sealed partial class GpuWorldRenderer
  // Checks: an unused constant in the variant prefix (8 hex digits) gives fresh keys and defeats the driver's shader cache, so a check sees
  // a cold compile; the wide flag draws every sample with the wide variant the live viewport falls back to.
  internal static string? TraceVariantSaltForChecks;internal static bool WideTraceVariantForChecks;
+ // MVM_TRACE_SEED=<uint>: check-only random-sequence salt, to measure seed noise (two renders that differ only in their samples).
+ static string TraceSeedSalt=>uint.TryParse(Environment.GetEnvironmentVariable("MVM_TRACE_SEED"),out var salt)&&salt!=0?$"#define MVM_SEED_SALT {salt}u\n":"";
  static string TraceVariantSalt=>TraceVariantSaltForChecks is { } salt?$"const uint mvmCheckSalt=0x{salt[..8]}u;\n":"";
  internal bool SetParallelCompileForChecks(bool on){var old=traceParallelCompile;traceParallelCompile=on&&traceParallelSupported;return old;}
  internal void ResetTraceCompileStatsForChecks(){TraceVariantCompiles=0;MaxTraceCompileStallMs=TraceCompileWallMs=0;TraceFallbackSamples=TraceVariantWaits=0;}

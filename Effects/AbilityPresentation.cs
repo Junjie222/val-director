@@ -79,6 +79,17 @@ internal sealed class AbilityPresentation
     result.Add(new(source.ActorGuid,-1,sample.NativeRootCm,sample.ViewYawDeg,shield,shield.Length,0,source.ClassPath,"iso_shield_native_frame_static_subset"));
    }
   }
+  // Player visibility: an ability object leaves with its owner (unattributed objects stay).
+  if(frame.Hidden is not null)result.RemoveAll(x=>frame.HidesPlayer(OwnerOf(x)));
   return result;
+ }
+ Dictionary<int,AbilityData.Object>? objects;
+ // The owning player of a sampled ability instance: Jett's knives carry their thrower; recorded actors resolve like their native effects
+ // (PlayerVisibility.OwnerOf). -1 = unattributed.
+ internal int OwnerOf(RecordedPlayers.Instance instance)
+ {
+  if(instance.Pose=="jett_knife_native_mesh_inferred_flight"){var knives=HavenJettKnives.All();var i=instance.Guid-HavenJettKnives.GuidBase;return i>=0&&i<knives.Count?knives[i].Player:-1;}
+  objects??=data.WorldObjects.Concat(data.PresentationWorldObjects).GroupBy(o=>o.ActorGuid).ToDictionary(g=>g.Key,g=>g.First());
+  return objects.TryGetValue(instance.Guid,out var o)?PlayerVisibility.OwnerOf(o):-1;
  }
 }

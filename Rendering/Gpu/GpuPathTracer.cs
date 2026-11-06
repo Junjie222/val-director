@@ -107,6 +107,7 @@ sealed partial class GpuWorldRenderer
   uniform vec3 uSunDir,uSunRadiance,uSkyLinear;uniform float uSunCos,uSunIndirect,uSkyIndirect,uEmissiveScale;
   uniform float uWhiteWorldAmount,uWhiteWorldShadowDepthOffset;
   uniform float uWhiteWorldReflectionAmount,uWhiteWorldReflectionSoftness;
+  uniform bool uWhiteReflectFix;
   uniform int uWaveCount;uniform vec4 uWaveA[8],uWaveB[8];uniform vec3 uWaveGlowColor;
   uniform int uTurfCount,uTurfWorldMaterials;uniform vec4 uTurf[96];
   // Grass ground under flower bloom (FlowerBloom.Turf): x/y/z = linear grass albedo, w = coverage, on upward-facing world surfaces only.
@@ -309,6 +310,34 @@ sealed partial class GpuWorldRenderer
     }
     if(sp==0)break;descriptor=stack[--sp];
    }return T;}
+  #if defined(MVM_SHAFT_MAP)&&!defined(MVM_NO_SHAFT)
+  #define MVM_SHAFT_MAP_TRAVERSAL
+  #endif
+  #if defined(MVM_SHAFT_MAP_TRAVERSAL)&&defined(MVM_SHAFT_MAP_BUILD)
+  // Sunbeam map pass (GpuTraceShaftMap.cs, its own program): the nearest hit transmit() would count as opaque, i.e. from the sun side the
+  // sunward-most blocker.
+  float firstBlocker(vec3 o,vec3 d,float tmax){
+   vec3 inv=1.0/(abs(d)+1e-20)*sign(d+1e-30);float best=tmax;STACK_DECL int sp=0;
+   int descriptor=uWorldRoot;if(uDynRoot!=0){stack[sp++]=descriptor;descriptor=uDynRoot;}
+   while(true){
+    if(descriptor<0){int first=descriptor&0x07ffffff,count=int((uint(descriptor)>>27u)&15u)+1;
+     for(int i=first;i<first+count;i++){float cand=best;vec2 b;if(!tri(o,d,uint(i),cand,b))continue;uvec4 t=tris[i];float kind=mats[t.w].info.x;
+      if(kind==1.0&&matAlpha(t,b)<mats[t.w].info.y)continue;
+      if(kind==4.0||kind>=5.0||kind==2.0)continue;
+      best=cand;}
+    }else{
+     #ifdef MVM_WIDE_BVH
+     vec4 tw;ivec4 cw;wideHits(descriptor,o,inv,best,tw,cw);wideSort(tw,cw);
+     if(tw.w<1e38)stack[sp++]=cw.w;if(tw.z<1e38)stack[sp++]=cw.z;if(tw.y<1e38)stack[sp++]=cw.y;if(tw.x<1e38){descriptor=cw.x;continue;}
+     #else
+     Node l=nodes[descriptor*2],r=nodes[descriptor*2+1];float tl,tr;bool hl=box(o,inv,l.a.xyz,l.b.xyz,best,tl),hr=box(o,inv,r.a.xyz,r.b.xyz,best,tr);int li=floatBitsToInt(l.a.w),ri=floatBitsToInt(r.a.w);
+     if(hl&&hr){if(tl<tr){stack[sp++]=ri;descriptor=li;}else{stack[sp++]=li;descriptor=ri;}continue;}
+     if(hl){descriptor=li;continue;}if(hr){descriptor=ri;continue;}
+     #endif
+    }
+    if(sp==0)break;descriptor=stack[--sp];
+   }return best;}
+  #endif
   #else
   vec3 transmit(vec3 o,vec3 d,float tmax){
    vec3 inv=1.0/(abs(d)+1e-20)*sign(d+1e-30);vec3 T=vec3(1.0);STACK_DECL int sp=0;stack[sp++]=uWorldRoot;if(uDynRoot!=0)stack[sp++]=uDynRoot;
@@ -372,6 +401,19 @@ sealed partial class GpuWorldRenderer
   }
   ATMOSPHERE_TRACE
   void basis(vec3 n,out vec3 t,out vec3 b){vec3 a=abs(n.z)<0.999?vec3(0,0,1):vec3(1,0,0);t=normalize(cross(a,n));b=cross(n,t);}
+  #ifdef MVM_SHAFT_MAP_TRAVERSAL
+  // Sunbeam visibility from the map (GpuTraceShaftMap.cs): stored = -(sunward distance of the blocker from the eye plane). Every scattering
+  // point lies inside the outer grid. The jitter hashes the current random state without advancing it, so the sample's sequence is unchanged.
+  layout(r32f,binding=2) uniform image2D uShaftMap;uniform int uShaftMapN;uniform vec4 uShaftMapR;uniform float uShaftMapStart;
+  vec3 shaftSun(vec3 x,vec3 Ls){
+   vec3 tb,bb;basis(Ls,tb,bb);vec3 r=x-uEye;vec2 q=vec2(dot(r,tb),dot(r,bb));float a=max(abs(q.x),abs(q.y));
+   int c=a<uShaftMapR.x*0.999?0:a<uShaftMapR.y*0.999?1:a<uShaftMapR.z*0.999?2:3;
+   uint h=pcg(seed^0x68e31da4u);vec2 j=vec2(float(h&65535u),float(h>>16u))/65536.0-0.5;
+   ivec2 t=clamp(ivec2(floor((q/uShaftMapR[c]*0.5+0.5)*float(uShaftMapN)+j)),ivec2(0),ivec2(uShaftMapN-1));
+   return -imageLoad(uShaftMap,ivec2(t.x,t.y+c*uShaftMapN)).r>dot(r,Ls)+0.01?vec3(0.0):vec3(1.0);}
+  #else
+  vec3 shaftSun(vec3 x,vec3 Ls){return transmit(x,Ls,1e30);}
+  #endif
   vec3 cosineDir(vec3 n){float r1=rnd(),r2=rnd();float phi=6.2831853*r1;float s=sqrt(r2);vec3 t,b;basis(n,t,b);return normalize(t*cos(phi)*s+b*sin(phi)*s+n*sqrt(1.0-r2));}
   // Heitz 2018, exact visible GGX normals. The view-conditioned PDF must also
   // replace the NDF PDF below; the BRDF and recovered material values stay fixed.
@@ -402,11 +444,19 @@ sealed partial class GpuWorldRenderer
    vec3 F0=mix(vec3(0.04),base,m);vec3 F=F0+(1.0-F0)*pow(1.0-vdh,5.0);float k=a/2.0;
    return base*(1.0-m)/3.14159265+D(ndh,a)*G1(ndv,k)*G1(ndl,k)*F/max(4.0*ndv*ndl,1e-4);}
   void main(){
+   #if defined(MVM_SHAFT_MAP_TRAVERSAL)&&defined(MVM_SHAFT_MAP_BUILD)
+   {ivec2 q=ivec2(gl_GlobalInvocationID.xy)+ivec2(0,uRowOffset);if(q.x>=uShaftMapN||q.y>=4*uShaftMapN)return;int c=q.y/uShaftMapN;vec3 Ls=-normalize(uSunDir);vec3 tb,bb;basis(Ls,tb,bb);
+    vec2 g=(vec2(q.x,q.y-c*uShaftMapN)+0.5)/float(uShaftMapN)*2.0-1.0;vec3 o=uEye+(tb*g.x+bb*g.y)*uShaftMapR[c]+Ls*uShaftMapStart;
+    imageStore(uShaftMap,q,vec4(firstBlocker(o,-Ls,1e30)-uShaftMapStart));return;}
+   #endif
    ivec2 px=ivec2(gl_GlobalInvocationID.xy)+ivec2(0,uRowOffset);if(px.x>=uSize.x||px.y>=uRowEnd)return;
    #ifdef MVM_ADAPTIVE
    vec4 varianceState=imageLoad(uVariance,px);if(varianceState.a<0.0)return;float pixelSamples=imageLoad(uSampleCounts,px).r;float transportEvents=floor(varianceState.a/8.0);bool transportRequired=mod(floor(varianceState.a/4.0),2.0)>0.0;float quietStreak=mod(varianceState.a,4.0);bool transportObserved=false;
    #endif
    seed=pcg(uint(px.x)*9781u^pcg(uint(px.y)*6271u^pcg(uSample*26699u+1u)));
+   #ifdef MVM_SEED_SALT
+   seed=pcg(seed^MVM_SEED_SALT);
+   #endif
    #ifdef MVM_LOW_NOISE
    qmcPixel=pcg(uint(px.x)*9781u^pcg(uint(px.y)*6271u+977u));
    #endif
@@ -415,7 +465,7 @@ sealed partial class GpuWorldRenderer
    #ifdef MVM_PASS_AOVS
    int pg=-1;vec3 pn=vec3(0.0),fxV=vec3(0.0),fxP=vec3(0.0);float pz=0.0;
    #endif
-   vec3 radiance=vec3(0.0),through=vec3(1.0),primaryAdditive=vec3(0.0),atmBg=vec3(0.0);bool background=false,whiteWorldHit=false,whiteWorldSky=false;vec3 whiteWorldBase=vec3(0.0);float whiteWorldReflection=0.0;vec3 firstHit=vec3(0.0);bool hitSet=false;int glassPasses=0;vec3 aovAlbedo=vec3(0.0),aovNormal=vec3(0.0);float aovDepth=0.0;bool aovSet=false;
+   vec3 radiance=vec3(0.0),through=vec3(1.0),primaryAdditive=vec3(0.0),atmBg=vec3(0.0);bool background=false,whiteWorldHit=false,whiteWorldSky=false;vec3 whiteWorldBase=vec3(0.0);float whiteWorldReflection=0.0;bool reflectWhite=false;float coatThrough=1.0;vec3 firstHit=vec3(0.0);bool hitSet=false;int glassPasses=0;vec3 aovAlbedo=vec3(0.0),aovNormal=vec3(0.0);float aovDepth=0.0;bool aovSet=false;
    for(int bounce=0;bounce<=uMaxBounces;bounce++){
     float t;uint ti;vec2 bc;
     #ifdef MVM_LOW_NOISE
@@ -431,19 +481,19 @@ sealed partial class GpuWorldRenderer
     if(GATE_SHAFT&&!hitAny&&bounce==0&&glassPasses==0){
      // sky pixels scatter too, so beams continue past the horizon instead of stopping at the last surface
      float seg=uShaftMax;QMC_AT(2u)float ts=rnd()*seg;vec3 x=o+d*ts;vec3 Ls=-normalize(uSunDir);float cth=dot(d,Ls);float g=uShaftG;
-     float phase=(1.0-g*g)/(12.5663706*pow(1.0+g*g-2.0*g*cth,1.5));primaryAdditive+=uShaftGain*uShaft*seg*exp(-uShaft*ts)*phase*uSunRadiance*transmit(x,Ls,1e30)*(GATE_CLOUD?atmCloudShadow(x):1.0);}
+     float phase=(1.0-g*g)/(12.5663706*pow(1.0+g*g-2.0*g*cth,1.5));primaryAdditive+=uShaftGain*uShaft*seg*exp(-uShaft*ts)*phase*uSunRadiance*shaftSun(x,Ls)*(GATE_CLOUD?atmCloudShadow(x):1.0);}
     if(!hitAny){if(bounce==0){
      #ifdef MVM_SKY_DOME
      // The map's sky dome as this camera sees it (DrawSkyDomeBackground, pixel centre): an emitting surface behind the fog like any hit.
      vec4 dome=texelFetch(uSkyDomeBg,ivec2(px.x,uSize.y-1-px.y),0);if(!GATE_ATMSKY&&dome.a>0.0){radiance+=through*dome.rgb;whiteWorldSky=GATE_WHITE;if(!hitSet){firstHit=o+d*dome.a;hitSet=true;}if(!aovSet){aovSet=true;aovAlbedo=max(dome.rgb,vec3(0.02));aovNormal=-d;aovDepth=dome.a;}break;}
      #endif
-     background=true;if(GATE_ATMSKY){atmBg=atmSky(o,d);if(GATE_WHITE)atmBg=mix(atmBg,vec3(1.0),uWhiteWorldAmount);}}else radiance+=through*sky(d)*(bounce==1?1.0:uSkyIndirect);break;}
+     background=true;if(GATE_ATMSKY){atmBg=atmSky(o,d);if(GATE_WHITE)atmBg=mix(atmBg,vec3(1.0),uWhiteWorldAmount);}}else if(bounce==1&&uWhiteReflectFix&&whiteWorldReflection>0.0){reflectWhite=false;radiance+=through*mix(sky(d),vec3(1.0),uWhiteWorldAmount);}else radiance+=through*sky(d)*(bounce==1?1.0:uSkyIndirect);break;}
     uvec4 tr=tris[ti];Mat m=mats[tr.w];vec3 p=o+d*t;
     if(GATE_SHAFT&&bounce==0&&glassPasses==0){
      // One scattering distance per pass along the visible segment; sun visibility includes glass tints.
      float seg=min(t,uShaftMax);QMC_AT(2u)float ts=rnd()*seg;vec3 x=o+d*ts;vec3 Ls=-normalize(uSunDir);float cth=dot(d,Ls);float g=uShaftG;
      float phase=(1.0-g*g)/(12.5663706*pow(1.0+g*g-2.0*g*cth,1.5));
-     radiance+=through*uShaftGain*uShaft*seg*exp(-uShaft*ts)*phase*uSunRadiance*transmit(x,Ls,1e30)*(GATE_CLOUD?atmCloudShadow(x):1.0);through*=exp(-uShaft*seg);if(uShaftOnly)break;}
+     radiance+=through*uShaftGain*uShaft*seg*exp(-uShaft*ts)*phase*uSunRadiance*shaftSun(x,Ls)*(GATE_CLOUD?atmCloudShadow(x):1.0);through*=exp(-uShaft*seg);if(uShaftOnly)break;}
     vec3 p0=verts[tr.x*3u].xyz,p1=verts[tr.y*3u].xyz,p2=verts[tr.z*3u].xyz;vec3 ng=normalize(cross(p1-p0,p2-p0));
     float w0=1.0-bc.x-bc.y;vec3 ns=normalize(verts[tr.x*3u+1u].xyz*w0+verts[tr.y*3u+1u].xyz*bc.x+verts[tr.z*3u+1u].xyz*bc.y);
     if(dot(ng,d)>0.0)ng=-ng;if(dot(ns,ng)<0.0)ns=-ns;
@@ -463,15 +513,18 @@ sealed partial class GpuWorldRenderer
     vec4 tex=(m.info.x>=5.0&&m.info.x<7.5)?nativeParticleTex(tr,bc):textureLod(sampler2D(m.albedo),uv,0.0);vec3 base=(m.info.x>=5.0&&m.info.x<7.5)?tex.rgb*m.emit.rgb:uDebugGrey&&bounce==0?vec3(0.214):srgbLin(tex.rgb*m.color.rgb);
     if(m.info.x==6.0){vec3 add=through*base*clamp(tex.a*m.color.a,0.0,1.0)*uEmissiveScale;if(bounce==0)primaryAdditive+=max(vec3(0.0),fog(add,p)-fog(vec3(0.0),p));else radiance+=add;PASS_FX(max(vec3(0.0),fog(add,p)-fog(vec3(0.0),p)))o=p+d*0.02;bounce--;glassPasses++;if(glassPasses>=64)break;continue;}
     if(!hitSet){firstHit=p;hitSet=true;}
-    // Camera-visible world surfaces only: reflected/bounced illumination on actors stays as recorded.
-    if(GATE_WHITE&&bounce==0&&matGroup[tr.w]==0u){base=mix(base,vec3(1.0),uWhiteWorldAmount);whiteWorldHit=true;}
+    // Camera-visible world surfaces, and the map seen in the white-world floor coat (MVM_WHITE_REFLECT_TRACE_FIX_OFF=1: camera hits only).
+    // Bounced illumination on actors stays as recorded.
+    bool whiteHere=GATE_WHITE&&matGroup[tr.w]==0u&&(bounce==0||bounce==1&&uWhiteReflectFix&&whiteWorldReflection>0.0);
+    if(bounce==1&&uWhiteReflectFix&&whiteWorldReflection>0.0)reflectWhite=whiteHere;
+    if(whiteHere){base=mix(base,vec3(1.0),uWhiteWorldAmount);if(bounce==0)whiteWorldHit=true;}
     if(uTurfCount>0&&tr.w<uint(uTurfWorldMaterials)&&!(m.info.x>=5.0&&m.info.x<7.5)){vec4 t=turf(p,ng);base=mix(base,t.rgb,t.w);}
     if(uBloodCount>0&&tr.w<uint(uTurfWorldMaterials)&&!(m.info.x>=5.0&&m.info.x<7.5)){float b=blood(p,ng);base=mix(base,vec3(0.09,0.004,0.005),b);}
     if(GATE_WAVE&&bounce==0&&!(m.info.x>=5.0&&m.info.x<7.5)){vec2 cw=colourWave(p);base=mix(base,vec3(dot(base,vec3(0.2126,0.7152,0.0722))),cw.x);radiance+=through*uWaveGlowColor*cw.y*0.6;}
     if(m.info.x==4.0||m.info.x==5.0){PASS_HIT(ns)radiance+=through*base*uEmissiveScale;break;}
     // Recovered emissive parameters: 1 alpha mask x Emissive Mult, 2 unlit x HDR DiffuseColor, 3 constant colour.
     vec3 emission=m.emit.w==2.0?srgbLin(tex.rgb)*m.emit.rgb:m.emit.w==1.0?base*textureLod(sampler2D(m.emask),uv,0.0).r*m.emit.rgb:m.emit.w==3.0?m.emit.rgb:vec3(0.0);
-    if(GATE_WHITE&&bounce==0&&matGroup[tr.w]==0u&&m.emit.w==2.0)emission=mix(emission,vec3(1.0),uWhiteWorldAmount);
+    if(whiteHere&&m.emit.w==2.0)emission=mix(emission,vec3(1.0),uWhiteWorldAmount);
     radiance+=through*emission*uEmissiveScale;
     if(m.emit.w==2.0){PASS_HIT(ns)break;}
     if(m.info.x==3.0){PASS_HIT(ns)radiance+=through*base*uEmissiveScale;break;}
@@ -540,7 +593,7 @@ sealed partial class GpuWorldRenderer
      float wnv=max(dot(ng,V),1e-4),wnl=dot(ng,wl),wnh=max(dot(ng,wh),1e-4),wvh=max(dot(V,wh),0.0);
      if(wnl<=0.0)break;
      // Unit coat BRDF / matching direction PDF; amount mixes coat and white diffuse.
-     through*=whiteWorldReflection*D(wnh,wa)*G1(wnv,wa/2.0)*G1(wnl,wa/2.0)/(4.0*wnv*max(ggxDirectionPdf(wnh,max(wvh,1e-4),wnv,wa),1e-20));
+     through*=whiteWorldReflection*D(wnh,wa)*G1(wnv,wa/2.0)*G1(wnl,wa/2.0)/(4.0*wnv*max(ggxDirectionPdf(wnh,max(wvh,1e-4),wnv,wa),1e-20));coatThrough=dot(through,vec3(0.2126,0.7152,0.0722));
      #ifdef MVM_ADAPTIVE
      transportRequired=true;transportObserved=true;
      #endif
@@ -589,7 +642,10 @@ sealed partial class GpuWorldRenderer
    #ifdef MVM_ADAPTIVE
    vec3 previousSum=acc.rgb+bg.x*uBackgroundLinear+imageLoad(uPrimaryAdditive,px).rgb;vec3 sampleContribution=background?uBackgroundLinear:vec3(0.0);
    #endif
-   if(background){bg.x+=1.0;if(GATE_ATMSKY){bg.z+=atmBg.r;bg.w+=atmBg.g;}}else{vec3 c=fog(whiteWorldReflection>0.0?whiteWorldBase:radiance,firstHit);if(whiteWorldHit){float light=max(dot(c,vec3(0.2126,0.7152,0.0722)),0.0);vec3 white=vec3(0.75+1.5*light/(1.0+light));if(uWhiteWorldShadowDepthOffset!=0.0)white=max(vec3(0.02),vec3(2.25)+(white-vec3(2.25))*(1.0+uWhiteWorldShadowDepthOffset));c=mix(c,white,uWhiteWorldAmount);if(whiteWorldReflection>0.0)c=c*(1.0-whiteWorldReflection)+max(vec3(0.0),fog(radiance,firstHit)-fog(vec3(0.0),firstHit));}else if(whiteWorldSky)c=mix(c,vec3(8.0),uWhiteWorldAmount);if(any(isnan(c))||any(isinf(c)))c=vec3(0.0);else c=clamp(c,vec3(0.0),vec3(1e4));acc.rgb+=c;
+   if(background){bg.x+=1.0;if(GATE_ATMSKY){bg.z+=atmBg.r;bg.w+=atmBg.g;}}else{vec3 c=fog(whiteWorldReflection>0.0?whiteWorldBase:radiance,firstHit);if(whiteWorldHit){float light=max(dot(c,vec3(0.2126,0.7152,0.0722)),0.0);vec3 white=vec3(0.75+1.5*light/(1.0+light));if(uWhiteWorldShadowDepthOffset!=0.0)white=max(vec3(0.02),vec3(2.25)+(white-vec3(2.25))*(1.0+uWhiteWorldShadowDepthOffset));c=mix(c,white,uWhiteWorldAmount);if(whiteWorldReflection>0.0){if(reflectWhite){
+     // The reflected map takes the same white-map luminance treatment as a camera hit (radiance is the coat weight times what the ray sees).
+     vec3 seen=radiance/max(coatThrough,1e-6);float rl=max(dot(seen,vec3(0.2126,0.7152,0.0722)),0.0);vec3 rw=vec3(0.75+1.5*rl/(1.0+rl));if(uWhiteWorldShadowDepthOffset!=0.0)rw=max(vec3(0.02),vec3(2.25)+(rw-vec3(2.25))*(1.0+uWhiteWorldShadowDepthOffset));radiance=mix(seen,rw,uWhiteWorldAmount)*coatThrough;}
+     c=c*(1.0-whiteWorldReflection)+max(vec3(0.0),fog(radiance,firstHit)-fog(vec3(0.0),firstHit));}}else if(whiteWorldSky)c=mix(c,vec3(8.0),uWhiteWorldAmount);if(any(isnan(c))||any(isinf(c)))c=vec3(0.0);else c=clamp(c,vec3(0.0),vec3(1e4));acc.rgb+=c;
     #ifdef MVM_ADAPTIVE
     sampleContribution=c;
     #endif
@@ -705,12 +761,15 @@ sealed partial class GpuWorldRenderer
  public int TraceBvhNodes {get;private set;}
  public double TraceBuildMs {get;private set;}
  // Timings describe the work actually performed, rather than estimating GPU capability from its name.
- public sealed record TracePerformance(int Width,int Height,int Samples,int Dispatches,int Synchronizations,double PrepareMs,double DynamicMs,double SamplingMs,double GpuSamplingMs,double SynchronizationMs,double ResolveMs,bool PackedTriangles,long PackedTriangleBytes,bool FastBvh,int Branches,int BvhDepth,int SettingsLoads,int UniformLookups,AdaptiveTraceStatistics Adaptive,bool NearDistanceCull,bool VisibleGgx,bool NearFirstShadows) {public bool RegisterTraversal{get;init;}public bool RegisterShadows{get;init;}public string Variant{get;init;}="";public double CompileMs{get;init;}public bool LowNoise{get;init;}}
- public TracePerformance TraceMetrics=>new(traceW,traceH,TraceSamplesDone,traceDispatches,traceSynchronizations,tracePrepareMs,traceDynamicMs,traceSamplingMs,traceGpuSamplingMs,traceSynchronizationMs,traceResolveMs,tracePackedTriangles,tracePackedTriangleBytes,traceFastBvh,worldBranchCount,traceBvhDepth,traceSettingsLoads,traceUniformLookups,TraceAdaptiveStatistics,traceNearCull,traceVisibleGgx,traceNearShadow){RegisterTraversal=traceRegisterTraversal,RegisterShadows=traceRegisterShadow,Variant=traceVariantDefines,CompileMs=traceCompileMs,LowNoise=traceVariantDefines.Contains("MVM_LOW_NOISE",StringComparison.Ordinal)};
+ public sealed record TracePerformance(int Width,int Height,int Samples,int Dispatches,int Synchronizations,double PrepareMs,double DynamicMs,double SamplingMs,double GpuSamplingMs,double SynchronizationMs,double ResolveMs,bool PackedTriangles,long PackedTriangleBytes,bool FastBvh,int Branches,int BvhDepth,int SettingsLoads,int UniformLookups,AdaptiveTraceStatistics Adaptive,bool NearDistanceCull,bool VisibleGgx,bool NearFirstShadows) {public bool RegisterTraversal{get;init;}public bool RegisterShadows{get;init;}public string Variant{get;init;}="";public double CompileMs{get;init;}public bool LowNoise{get;init;}public double OneTimeMs{get;init;}public bool Interactive{get;init;}public double ShaftMapMs{get;init;}}
+ public TracePerformance TraceMetrics=>new(traceW,traceH,TraceSamplesDone,traceDispatches,traceSynchronizations,tracePrepareMs,traceDynamicMs,traceSamplingMs,traceGpuSamplingMs,traceSynchronizationMs,traceResolveMs,tracePackedTriangles,tracePackedTriangleBytes,traceFastBvh,worldBranchCount,traceBvhDepth,traceSettingsLoads,traceUniformLookups,TraceAdaptiveStatistics,traceNearCull,traceVisibleGgx,traceNearShadow){RegisterTraversal=traceRegisterTraversal,RegisterShadows=traceRegisterShadow,Variant=traceVariantDefines,CompileMs=traceCompileMs,LowNoise=traceVariantDefines.Contains("MVM_LOW_NOISE",StringComparison.Ordinal),OneTimeMs=traceOneTimeMs,Interactive=traceInteractive,ShaftMapMs=traceShaftMapMs};
  int traceDispatches,traceSynchronizations,traceSettingsLoads,traceUniformLookups,traceSampleQuery,tracePendingQuery,traceSpareQuery;
  // The submitted sample whose GPU time has not been read yet (export path only).
  void DrainTraceSampleQuery(){if(tracePendingQuery==0)return;GL.GetQueryObject(tracePendingQuery,GetQueryObjectParam.QueryResult,out long ns);traceGpuSamplingMs+=ns/1e6;traceSpareQuery=tracePendingQuery;tracePendingQuery=0;}
  double tracePrepareMs,traceDynamicMs,traceSamplingMs,traceGpuSamplingMs,traceSynchronizationMs,traceResolveMs;
+ // One-time work inside PrepareMs (scene build, trace-size textures) and whether a live viewport band traced this frame: the Render
+ // dialog estimate keeps the first out of every frame and never calibrates from the second.
+ double traceOneTimeMs,traceShaftMapMs;bool traceInteractive;
  readonly Dictionary<(int Program,string Name),int> traceUniforms=[];
  TraceSettings? sourceTraceSettings;
  int TraceUniform(int p,string name){if(traceUniforms.TryGetValue((p,name),out var location))return location;traceUniformLookups++;return traceUniforms[(p,name)]=GL.GetUniformLocation(p,name);}
@@ -755,7 +814,7 @@ sealed partial class GpuWorldRenderer
    var material=MaterialFor(model.Material);if(!matIndex.TryGetValue(material,out var mi)){mi=matList.Count;matIndex[material]=mi;matList.Add(material);matDouble.Add(model.BackMaterial is not null);matName.Add(model.Material is not null&&scene.GpuSourceMaterialNames.TryGetValue(model.Material,out var sn)?sn:null);}else if(matDouble[mi]!=(model.BackMaterial is not null))matDouble[mi]=true;
    var (v,ix,_)=Vertices(model,null);PackTraceLeaf(v,ix,mi,vertexArray,triArray,ref vertexOffset,ref triangleOffset);
   }
-  var (nodes,order)=BuildBvh(vertexArray,triArray);
+  var (nodes,order)=BuildBvh(vertexArray,triArray);MeasureTraceWorld(vertexArray);
   var sorted=new uint[triArray.Length];for(var i=0;i<order.Length;i++)Array.Copy(triArray,order[i]*4,sorted,i*4,4);
   var alphaOn=Environment.GetEnvironmentVariable("MVM_SOURCE_ALPHA_OFF")!="1";
   var mats=new List<float>();
@@ -1037,9 +1096,11 @@ sealed partial class GpuWorldRenderer
   if(width<=0||height<=0)throw new ArgumentOutOfRangeException(nameof(width));
    CancelTraceChunks();traceOutputReadbacks.Clear();traceReadbackStage="resolve";
   DrainTraceSampleQuery();var prepareClock=Stopwatch.StartNew();traceDispatches=traceSynchronizations=0;traceDynamicMs=traceSamplingMs=traceGpuSamplingMs=traceSynchronizationMs=traceResolveMs=0;traceAdaptiveSampling=false;tracePassAovs=false;TraceConverged=false;tracePixelSamples=traceConvergedPixels=0;traceMinPixelSamples=traceMaxPixelSamples=0;
-  InitializeTracer();
+  traceInteractive=false;traceShaftMapMs=traceOneTimeMs=0;var oneTimeClock=Stopwatch.StartNew();var cold=traceProgram==0;
+  InitializeTracer();if(!cold)oneTimeClock.Reset();
   if(accumTex==0||traceW!=width||traceH!=height)
   {
+   oneTimeClock.Start();
    foreach(var t in new[]{out16Tex,accumTex,accumBgTex,primaryAdditiveTex,outTex,auxTex,aux2Tex,demodTex,demod2Tex,geomTex,hdrTex,sampleCountsTex,varianceTex})if(t!=0)GL.DeleteTexture(t);
    out16Tex=accumTex=accumBgTex=primaryAdditiveTex=outTex=auxTex=aux2Tex=demodTex=demod2Tex=geomTex=hdrTex=sampleCountsTex=varianceTex=0;traceW=traceH=0;
    traceTextureStorage.Clear();var created=new List<int>();
@@ -1049,7 +1110,7 @@ sealed partial class GpuWorldRenderer
     accumTex=Make(SizedInternalFormat.Rgba32f,"accumulation");accumBgTex=Make(SizedInternalFormat.Rgba32f,"background counts");primaryAdditiveTex=Make(SizedInternalFormat.Rgba32f,"additive light");
     auxTex=Make(SizedInternalFormat.Rgba32f,"albedo and depth");aux2Tex=Make(SizedInternalFormat.Rgba32f,"normal");demodTex=Make(SizedInternalFormat.Rgba32f,"denoiser input");demod2Tex=Make(SizedInternalFormat.Rgba32f,"denoiser output");geomTex=Make(SizedInternalFormat.Rgba32f,"denoiser geometry");sampleCountsTex=Make(SizedInternalFormat.R32f,"per-pixel sample counts");varianceTex=Make(SizedInternalFormat.Rgba32f,"variance");
     hdrLevels=(int)Math.Floor(Math.Log2(Math.Max(width,height)))+1;hdrTex=Make(SizedInternalFormat.Rgba16f,"HDR resolve",hdrLevels);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMinFilter,(int)TextureMinFilter.LinearMipmapLinear);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMagFilter,(int)TextureMagFilter.Linear);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapS,(int)TextureWrapMode.ClampToEdge);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapT,(int)TextureWrapMode.ClampToEdge);
-    outTex=Make(SizedInternalFormat.Rgba8,"display resolve");traceW=width;traceH=height;
+    outTex=Make(SizedInternalFormat.Rgba8,"display resolve");traceW=width;traceH=height;traceOneTimeMs=oneTimeClock.Elapsed.TotalMilliseconds;
    }
    catch
    {
@@ -1061,7 +1122,7 @@ sealed partial class GpuWorldRenderer
   var zero=new float[4];GL.ClearTexImage(accumTex,0,GlPixelFormat.Rgba,PixelType.Float,zero);GL.ClearTexImage(accumBgTex,0,GlPixelFormat.Rgba,PixelType.Float,zero);GL.ClearTexImage(primaryAdditiveTex,0,GlPixelFormat.Rgba,PixelType.Float,zero);GL.ClearTexImage(auxTex,0,GlPixelFormat.Rgba,PixelType.Float,zero);GL.ClearTexImage(aux2Tex,0,GlPixelFormat.Rgba,PixelType.Float,zero);TraceSamplesDone=0;
   GL.ClearTexImage(sampleCountsTex,0,GlPixelFormat.Red,PixelType.Float,zero);GL.ClearTexImage(varianceTex,0,GlPixelFormat.Rgba,PixelType.Float,zero);
   RequireTraceCommand("initializing render samples");
-  tracePrepareMs=prepareClock.Elapsed.TotalMilliseconds;
+  tracePrepareMs=prepareClock.Elapsed.TotalMilliseconds;if(cold&&traceOneTimeMs==0)traceOneTimeMs=oneTimeClock.Elapsed.TotalMilliseconds;
  }
   // Offline exports keep the full-sample path. The live viewport uses StepTraceSample, which yields between bands.
  // False while the sample's program is still compiling in the background: nothing was traced and the caller retries on a later frame.
@@ -1074,7 +1135,7 @@ sealed partial class GpuWorldRenderer
     if(CompleteTraceChunk())return true;
     if(traceChunkFence!=IntPtr.Zero)return false;
    }
-  var sampleClock=Stopwatch.StartNew();static double Env(string name,double fallback)=>double.TryParse(Environment.GetEnvironmentVariable(name),System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var v)?v:fallback;
+  if(interactive)traceInteractive=true;var sampleClock=Stopwatch.StartNew();static double Env(string name,double fallback)=>double.TryParse(Environment.GetEnvironmentVariable(name),System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var v)?v:fallback;
   var lens=composition??RenderSettings.CompositionAt(frame.TimeMs);traceWhiteWorldAmount=lens.WhiteWorldAmount;
   if(TraceSamplesDone==0){traceAdaptiveSampling=lens.AdaptiveSampling&&Environment.GetEnvironmentVariable("MVM_TRACE_ADAPTIVE_OFF")!="1";traceNoiseThreshold=double.TryParse(Environment.GetEnvironmentVariable("MVM_TRACE_NOISE"),System.Globalization.CultureInfo.InvariantCulture,out var noiseOverride)?noiseOverride:lens.NoiseThreshold;traceMinimumSamples=Math.Max(16,lens.MinimumSamples);}
    if(TraceConverged)return true;
@@ -1085,8 +1146,10 @@ sealed partial class GpuWorldRenderer
   var atmosphere=sourceLight is not null&&Environment.GetEnvironmentVariable("MVM_ATMOSPHERE_OFF")!="1"?AtmosphereModel.Frame(lens,frame.TimeMs,sourceLight.SunDirectionNative,inRealm):AtmosphereFrame.Off;
   var shaft=inRealm?0f:(float)(Env("MVM_TRACE_SHAFTS",2e-5)*lens.ShaftAmount*(lens.CustomFog?(lens.FogEnabled?lens.FogDensity:0):1));var dust=inRealm?0f:(float)lens.DustAmount;
   var relight=lens.CustomLighting&&!inRealm&&Environment.GetEnvironmentVariable("MVM_RELIGHT_OFF")!="1";
+  // Exports with sunbeams read sun visibility from the per-frame map (GpuTraceShaftMap.cs); otherwise the program is the exact-ray one.
+  var shaftMap=ShaftMapWanted(shaft>0,Environment.GetEnvironmentVariable("MVM_TRACE_GLASS_SHADOWS")=="1",interactive,traceRegisterShadow,traceFastBvh);
   var features=new TraceFeatures(dust>0,shaft>0,TraceAtmosphereReachable(atmosphere),(float)lens.WhiteWorldAmount>0,ObjectLightCount(lens,frame.TimeMs)>0,relight,traceMaterialKinds,lens.LowNoiseSampling);
-  var variantKey=new TraceVariantKey(TraceSamplingDefines+(SkyDomeLoaded?"#define MVM_SKY_DOME\n":"")+(tracePassAovs?"\n#define MVM_PASS_AOVS\n":"")+(traceAdaptiveSampling?"\n#define MVM_ADAPTIVE\n":"")+TraceVariantSalt,TraceOffBits(features,Environment.GetEnvironmentVariable("MVM_TRACE_SPECIALIZE")!="0",tracePackedTriangles),features.LowNoise);
+  var variantKey=new TraceVariantKey(TraceSamplingDefines+(SkyDomeLoaded?"#define MVM_SKY_DOME\n":"")+(tracePassAovs?"\n#define MVM_PASS_AOVS\n":"")+(traceAdaptiveSampling?"\n#define MVM_ADAPTIVE\n":"")+(shaftMap?"#define MVM_SHAFT_MAP\n":"")+TraceVariantSalt+TraceSeedSalt,TraceOffBits(features,Environment.GetEnvironmentVariable("MVM_TRACE_SPECIALIZE")!="0",tracePackedTriangles),features.LowNoise);
   if(WideTraceVariantForChecks)variantKey=variantKey with{Off=variantKey.Off&TracePackedOnlyBit};
   // A variant compile is not sampling: its GL-thread time stays out of SamplingMs and so out of the measured estimate.
   var compileBefore=traceCompileMs;var variant=TraceVariant(variantKey,interactive);if(variant is null)return false;
@@ -1101,6 +1164,7 @@ sealed partial class GpuWorldRenderer
   GL.Uniform1(U("uWhiteWorldShadowDepthOffset"),(float)lens.WhiteWorldShadowDepthOffset);
   GL.Uniform1(U("uWhiteWorldReflectionAmount"),(float)lens.WhiteWorldReflectionAmount);
   GL.Uniform1(U("uWhiteWorldReflectionSoftness"),(float)lens.WhiteWorldReflectionSoftness);
+  GL.Uniform1(U("uWhiteReflectFix"),Environment.GetEnvironmentVariable("MVM_WHITE_REFLECT_TRACE_FIX_OFF")!="1"?1:0);
   if(SkyDomeLoaded){GL.ActiveTexture(TextureUnit.Texture8);GL.BindTexture(TextureTarget.Texture2D,skyDomeBgTex);GL.ActiveTexture(TextureUnit.Texture0);GL.Uniform1(U("uSkyDomeBg"),8);}
   var pose=frame.Camera;var basis=NativeStage.CameraBasis(pose);var right=Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();var tanH=Math.Tan(pose.Fov*Math.PI/360);var tanV=tanH*traceH/traceW;
   GL.Uniform1(U("uRealmLighting"),inRealm?1:0);
@@ -1126,7 +1190,7 @@ sealed partial class GpuWorldRenderer
   var sunT=Tint("MVM_TRACE_SUN_TINT");var customTint=EnvironmentSunTint(lens);sunT=(sunT.R*customTint.R,sunT.G*customTint.G,sunT.B*customTint.B);var skyT=Tint("MVM_TRACE_SKY_TINT");var fogT=Tint("MVM_TRACE_FOG_TINT");
   {var fxb=DismissFxForRender()?.Brightness??new(0,2000,1,1);GL.Uniform4(U("uFxBright"),fxb.X,fxb.Y,fxb.Z,fxb.W);}GL.Uniform1(U("uShaft"),shaft);GL.Uniform1(U("uShaftGain"),(float)ShaftGain(lens.ShaftAmount));GL.Uniform1(U("uShaftG"),(float)Env("MVM_TRACE_SHAFTS_G",lens.ShaftScatter));GL.Uniform1(U("uShaftMax"),(float)Env("MVM_TRACE_SHAFTS_MAX",lens.ShaftRangeM*100));
   GL.Uniform1(U("uDust"),dust);GL.Uniform1(U("uDustCell"),40f);GL.Uniform1(U("uDustRadius"),(float)(lens.DustSizeMm/20));GL.Uniform1(U("uDustRange"),(float)(lens.DustRangeM*100));GL.Uniform1(U("uDustGain"),(float)lens.DustBrightness);GL.Uniform1(U("uDustTime"),(float)(frame.TimeMs/1000d%10000));{var flow=lens.DustFlowAt(frame.TimeMs/1000d%10000);GL.Uniform3(U("uDustFlow"),(float)flow.X,(float)flow.Y,(float)flow.Z);GL.Uniform1(U("uDustRate"),(float)lens.DustSwayRate);}GL.Uniform1(U("uSmkTime"),(float)(frame.TimeMs/1000d%10000));
-  GL.Uniform1(U("uCullSign"),Environment.GetEnvironmentVariable("MVM_TRACE_CULL_FLIP")=="1"?-1f:1f);
+  var cullSign=Environment.GetEnvironmentVariable("MVM_TRACE_CULL_FLIP")=="1"?-1f:1f;GL.Uniform1(U("uCullSign"),cullSign);
   GL.Uniform1(U("uGather"),inRealm||lens.CustomLighting||Environment.GetEnvironmentVariable("MVM_TRACE_GI")=="path"?0:1);GL.Uniform1(U("uLightmapAtlas"),5);GL.Uniform1(U("uLightmapCoef"),6);
   GL.ActiveTexture(TextureUnit.Texture5);GL.BindTexture(TextureTarget.Texture2D,lightmapAtlas);GL.ActiveTexture(TextureUnit.Texture6);GL.BindTexture(TextureTarget.Texture2D,lightmapCoef);GL.ActiveTexture(TextureUnit.Texture0);
   // Relight: a custom sun keeps the hybrid bake (bounce, sky, lamps) minus the recorded sun's own share. MVM_RELIGHT_OFF=1 = old pure path.
@@ -1155,6 +1219,12 @@ sealed partial class GpuWorldRenderer
   GL.Uniform3(U("uGridMin"),gridMin.X,gridMin.Y,gridMin.Z);GL.Uniform1(U("uCell"),LampCellCm);GL.Uniform3(U("uGridDim"),gridDim.X,gridDim.Y,gridDim.Z);GL.Uniform1(U("uLamps"),inRealm||Environment.GetEnvironmentVariable("MVM_TRACE_LAMPS_OFF")=="1"?0:1);ApplyNightLamps(activeTraceProgram);
   GL.BindImageTexture(0,accumTex,0,false,0,TextureAccess.ReadWrite,SizedInternalFormat.Rgba32f);GL.BindImageTexture(1,accumBgTex,0,false,0,TextureAccess.ReadWrite,SizedInternalFormat.Rgba32f);GL.BindImageTexture(3,auxTex,0,false,0,TextureAccess.ReadWrite,SizedInternalFormat.Rgba32f);GL.BindImageTexture(4,aux2Tex,0,false,0,TextureAccess.ReadWrite,SizedInternalFormat.Rgba32f);GL.BindImageTexture(6,primaryAdditiveTex,0,false,0,TextureAccess.ReadWrite,SizedInternalFormat.Rgba32f);
   if(traceAdaptiveSampling){GL.BindImageTexture(5,sampleCountsTex,0,false,0,TextureAccess.ReadWrite,SizedInternalFormat.R32f);GL.BindImageTexture(7,varianceTex,0,false,0,TextureAccess.ReadWrite,SizedInternalFormat.Rgba32f);}
+  if(shaftMap)
+  {
+   var radii=ShaftMapRadii(Env("MVM_TRACE_SHAFTS_MAX",lens.ShaftRangeM*100),fstop>0?LookLens.ApertureRadiusCm(pose.Fov,fstop,lens.BlurStrength):0);
+   if(TraceSamplesDone==0&&!BuildShaftMap(variantKey,activeTraceProgram,new((float)pose.X,(float)pose.Y,(float)pose.Z),new((float)sun.X,(float)sun.Y,(float)sun.Z),radii,cullSign)){GL.UseProgram(program);return false;}
+   GL.Uniform1(U("uShaftMapN"),shaftMapSize);GL.Uniform4(U("uShaftMapR"),radii[0],radii[1],radii[2],radii[3]);GL.BindImageTexture(2,shaftMapTex,0,false,0,TextureAccess.ReadWrite,SizedInternalFormat.R32f);
+  }
   const int Band=180;
   if(traceSampleQuery==0)traceSampleQuery=GL.GenQuery();GL.BeginQuery(QueryTarget.TimeElapsed,traceSampleQuery);
    if(interactive)

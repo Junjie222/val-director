@@ -13,7 +13,7 @@ sealed partial class GpuWorldRenderer
   foreach(var shot in events.All.Where(s=>s.TimeMs<=frame.TimeMs&&frame.TimeMs-s.TimeMs<native.MaximumLookbackMs))
   {
    var shooterView=frame.Pov!=PovKind.None&&frame.PovBodyGuid>0&&frame.PovBodyGuid==shot.ShooterGuid;
-   foreach(var impact in shot.Impacts.Where(i=>i.VictimPlayer>=0))
+   foreach(var impact in shot.Impacts.Where(i=>i.VictimPlayer>=0&&!frame.HidesPlayer(i.VictimPlayer)))
    {
     var sampled=native.Sample(shot,impact,frame.TimeMs,eye,shooterView);var basis=MuzzleAxes(sampled.Direction);
     foreach(var particle in sampled.Particles)

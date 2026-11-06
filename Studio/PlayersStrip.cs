@@ -9,6 +9,7 @@ namespace ValorantMvm;
 // the team colour, the agent label, K/D and a POV badge on the recording player; the selected chip is highlighted. Click selects and
 // raises PlayerSelected(index into the list given to SetPlayers). Labels are agent + team + number only; no person names. The hover text
 // says what is recorded vs inferred (TimelinePlayer flags); a player known only by its agent codename gets a dim "codename" tag.
+// Right-click a chip: Show only this player / Hide or Show this player / Show all players (VisibilityRequested); hidden chips are dimmed.
 sealed class PlayersStrip : FrameworkElement
 {
  public const double StripHeight=40,ArrowWidth=26,ChipGap=4,TeamGap=22,MaxChip=156,MinChip=58;
@@ -16,6 +17,9 @@ sealed class PlayersStrip : FrameworkElement
  IReadOnlyList<TimelinePlayer> players=[];int selected=-1,hover=None,pressed=None;readonly ToolTip tip=new();
  readonly Dictionary<(string,double,Brush,bool,double),FormattedText> texts=[];
  public event Action<int>? PlayerSelected;
+ public event Action<int,PlayerVisibility.Command>? VisibilityRequested;
+ IReadOnlyCollection<int> hidden=[];
+ internal const double HiddenOpacity=.38;
  public int Selected=>selected;
  internal Func<Point>? PointerForChecks;internal int RenderCount {get;private set;}internal string? HoverText {get;private set;}
  static Brush B(uint argb)=>TimelineInk.B(argb);
@@ -24,6 +28,20 @@ sealed class PlayersStrip : FrameworkElement
  static readonly Pen ChipPen=TimelineInk.P(0xFF303030,1),SelectedPen=TimelineInk.P(0xFF3A78B8,1.5),LinePen=TimelineInk.P(0xFF101010,1),DividerPen=TimelineInk.P(0xFF353535,1);
  public PlayersStrip(){ClipToBounds=true;Focusable=false;ToolTip=tip;ToolTipService.SetInitialShowDelay(this,350);ToolTipService.SetIsEnabled(this,false);}
  public void SetPlayers(IReadOnlyList<TimelinePlayer> list,int selectedIndex){players=list;selected=selectedIndex>=0&&selectedIndex<list.Count?selectedIndex:-1;hover=pressed=None;InvalidateVisual();}
+ // Hidden chips draw dimmed; the set is the project's (PlayerVisibility.cs).
+ public void SetHidden(IReadOnlyCollection<int>? players){var next=players??[];if(hidden.Count==next.Count&&hidden.All(next.Contains))return;hidden=[..next];InvalidateVisual();}
+ internal bool IsHidden(int index)=>hidden.Contains(index);
+ // Checks inspect a menu instead of opening it (off-screen popups would still need a desktop).
+ internal Action<ContextMenu>? MenuForChecks {get;set;}
+ internal ContextMenu? OpenMenuForChecks(int index){ContextMenu? shown=null;var hook=MenuForChecks;MenuForChecks=m=>shown=m;try{OpenMenu(index);}finally{MenuForChecks=hook;}return shown;}
+ void OpenMenu(int index)
+ {
+  if(index<0||index>=players.Count)return;var menu=new ContextMenu{PlacementTarget=this};
+  void Add(PlayerVisibility.Command command,bool enabled=true){var item=new MenuItem{Header=PlayerVisibility.MenuText(command),IsEnabled=enabled};item.Click+=(s,e)=>VisibilityRequested?.Invoke(index,command);menu.Items.Add(item);}
+  Add(PlayerVisibility.Command.ShowOnly,players.Count>1&&(hidden.Contains(index)||hidden.Count<players.Count-1));Add(hidden.Contains(index)?PlayerVisibility.Command.Show:PlayerVisibility.Command.Hide);
+  menu.Items.Add(new Separator());Add(PlayerVisibility.Command.ShowAll,hidden.Count>0);
+  if(MenuForChecks is { } hook)hook(menu);else menu.IsOpen=true;
+ }
  public void Cycle(int direction)
  {
   if(players.Count==0)return;var order=TimelineInk.TeamOrder(players);var at=Array.IndexOf(order,selected);
@@ -64,7 +82,10 @@ sealed class PlayersStrip : FrameworkElement
  }
  void DrawChip(DrawingContext dc,int i,Rect r)
  {
-  var p=players[i];var sel=i==selected;var mid=r.Y+r.Height/2;
+  var p=players[i];var sel=i==selected;var mid=r.Y+r.Height/2;var dim=hidden.Contains(i);if(dim)dc.PushOpacity(HiddenOpacity);try{DrawChipCore(dc,p,i,r,sel,mid);}finally{if(dim)dc.Pop();}
+ }
+ void DrawChipCore(DrawingContext dc,TimelinePlayer p,int i,Rect r,bool sel,double mid)
+ {
   dc.DrawRoundedRectangle(sel?ChipSelected:i==hover?ChipHover:Chip,sel?SelectedPen:ChipPen,r,4,4);
   dc.PushClip(new RectangleGeometry(r,4,4));dc.DrawRectangle(B(p.ColorArgb),null,new Rect(r.X,r.Y,4,r.Height));dc.Pop();
   var agent=TimelineInk.Agent(p.Label);var tag=TimelineInk.Tag(p.Label);var x=r.X+11;
@@ -95,7 +116,7 @@ sealed class PlayersStrip : FrameworkElement
  string? Describe(int hit)=>hit switch
  {
   Prev=>"Previous player",Next=>"Next player",None=>null,
-  _=>$"{players[hit].Label}{(players[hit].IsRecording?" · recording player (POV)":"")}\nK/D {players[hit].Kills}/{players[hit].Deaths} (whole match)\n{TimelineInk.AgentNote(players[hit])}\n{TimelineInk.TeamNote(players[hit])}\nPerson names are not decoded"
+  _=>$"{players[hit].Label}{(players[hit].IsRecording?" · recording player (POV)":"")}{(hidden.Contains(hit)?" · hidden (right-click to show)":"")}\nK/D {players[hit].Kills}/{players[hit].Deaths} (whole match)\n{TimelineInk.AgentNote(players[hit])}\n{TimelineInk.TeamNote(players[hit])}\nPerson names are not decoded"
  };
  Point Pos(MouseEventArgs e)=>PointerForChecks?.Invoke()??e.GetPosition(this);
  protected override void OnMouseMove(MouseEventArgs e)
@@ -104,6 +125,7 @@ sealed class PlayersStrip : FrameworkElement
   tip.Content=HoverText;ToolTipService.SetIsEnabled(this,HoverText is not null);InvalidateVisual();
  }
  protected override void OnMouseLeave(MouseEventArgs e){base.OnMouseLeave(e);if(hover==None)return;hover=None;HoverText=null;ToolTipService.SetIsEnabled(this,false);InvalidateVisual();}
+ protected override void OnMouseRightButtonUp(MouseButtonEventArgs e){var hit=HitAt(Pos(e));if(hit<0)return;e.Handled=true;OpenMenu(hit);}
  protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e){pressed=HitAt(Pos(e));if(pressed==None)return;CaptureMouse();e.Handled=true;}
  protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
  {

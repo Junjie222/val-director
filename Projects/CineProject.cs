@@ -100,6 +100,9 @@ sealed class CineProject
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public EffectSwitches? Effects {get;set;}
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public AudioMix? AudioMix {get;set;}
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public List<CineSkinOverride>? SkinOverrides {get;set;}
+ // Players hidden from the viewport and every render (PlayerVisibility.cs): MatchPlayer indexes, sorted. Omitted while everyone is
+ // visible, so older projects open with everyone visible and round-trip unchanged.
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public List<int>? HiddenPlayers {get;set;}
  // Scene keys (scene-keys pass): animated Scene/Look properties. Omitted from the file when nothing is animated, so older projects stay byte-identical.
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public List<SceneKeyTrack>? SceneKeys {get;set;}
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public List<SceneObject>? SceneObjects {get;set;}
@@ -206,7 +209,7 @@ sealed class CineProjectStore(string projectsFolder,string recentFile)
   if(project.Crosshair is null)throw new InvalidDataException("Crosshair settings are missing.");
   if(project.SmoothView is { } smooth)SmoothViewSettings.Validate(smooth.Tightness,smooth.Stabilization,smooth.StrafeTilt);
   PovFeelSettings.Validate(project.PovFeel);
-  CinematicSkins.Validate(project.SkinOverrides);
+  CinematicSkins.Validate(project.SkinOverrides);PlayerVisibility.Validate(project.HiddenPlayers);
   if(project.Composition is {ValueKind:not JsonValueKind.Object}||project.Weather is {ValueKind:not JsonValueKind.Object})throw new InvalidDataException("Reserved Composition/Weather data must be JSON objects.");
   _=CompositionState.Read(project.Composition);project.Effects?.Validate();project.AudioMix?.Validate();project.Render.Passes?.Validate();ValorantMvm.TimeCurve.Validate(project.Render.TimeCurve);FrozenMoment.Validate(project.Render.Freezes);SceneObjects.Validate(project.SceneObjects);SceneKeyTracks.Validate(project.SceneKeys,maxTimeMs);
   if(project.SceneKeys?.Any(t=>ObjectKeyCatalog.Target(t.Property) is { } id&&project.SceneObjects?.Any(o=>o.Id==id)!=true)==true)throw new InvalidDataException("A scene key targets an object that is missing from the project.");

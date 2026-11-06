@@ -25,6 +25,9 @@ public sealed class ShotEvents
  ShotEvents(Shot[] source)
  {shots=source;All=Array.AsReadOnly(source);ImpactCount=source.Sum(s=>s.Impacts.Count);players=source.GroupBy(s=>s.Shooter).ToDictionary(g=>g.Key,g=>g.ToArray());guids=source.GroupBy(s=>s.ShooterGuid).ToDictionary(g=>g.Key,g=>g.ToArray());}
  public static ShotEvents LoadBundled()=>bundled.Get(p=>Load(p.MatchDirectory,p));
+ // Player visibility: drops hidden shooters' shots (MatchPlayer indexes); order and every other field unchanged. Hits on hidden bodies stay
+ // recorded (a visible shooter's tracer still ends at its recorded damage point); the body-hit renderers skip them (ReplayFrame.HidesPlayer).
+ internal ShotEvents Without(IReadOnlySet<int> players)=>players.Count==0?this:new([..shots.Where(s=>!players.Contains(s.Shooter))]);
  public static bool Available=>File.Exists(Path.Combine(MatchData.DataDirectory,"gunfire.json"));
  static void Require(bool ok,string message){if(!ok)throw new InvalidDataException("Recorded gunfire is inconsistent: "+message);}
  public static ShotEvents Load(string directory)=>Load(directory,ReplayPacks.Pearl);

@@ -110,7 +110,7 @@ internal static partial class NativeVfxScene
   foreach(var window in catalog.Windows)
   {
    if(!window.Active(t))continue;var fx=window.Effect;var actor=window.Actor;var path=fx.Path!;
-   if(physicalPov&&viewer==fx.Player)continue;
+   if(physicalPov&&viewer==fx.Player||frame.HidesPlayer(fx.Player))continue;
    var age=(t-fx.TimeMs)/1000d;var stopped=age>=window.StopAge;var ally=ViewerAllyOverride??match.SameTeam(viewer,fx.Player);var emitted=new HashSet<string>(StringComparer.Ordinal);
    using var audit=NativeVfx.EnterAudit(AuditClass(path));
    string Side(string particle)=>ally==false&&actor.Alliance.Length>0&&vfx.System(particle+"_FOE") is not null?particle+"_FOE":particle;

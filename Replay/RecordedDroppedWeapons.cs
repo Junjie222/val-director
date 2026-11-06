@@ -62,6 +62,8 @@ sealed class RecordedDroppedWeapons
   }
   poses=Array.AsReadOnly(result.ToArray());return poses;
  }
+ // Player visibility: the character GUID that last held this pickup (null when unrecorded; such a pickup stays visible).
+ internal int? DroppedByAt(WorldPart part,long time)=>data.DroppedByAt(part.Pose.Actor,time);
  internal IReadOnlyList<WorldPart> MeshesAt(long time)
  {
   if(time==meshTime)return meshes;meshTime=time;var sampled=PosesAt(time);var active=new HashSet<string>(sampled.Select(p=>p.Actor.Id),StringComparer.Ordinal);foreach(var id in activeMeshes.Keys.Where(k=>!active.Contains(k)).ToArray())activeMeshes.Remove(id);
