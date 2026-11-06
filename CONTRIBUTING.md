@@ -8,7 +8,7 @@ On its own, the build starts but has no match to open. It reads data prepared fr
 
 ## Python
 
-The Studio needs no Python: it matches a replay to its prepared pack by SHA-256. Only the older project window reads replay headers, through a small standard-library Python script in `src/ValorantMvm/tools`. For that it looks for Python 3.11 to 3.14 in `%LOCALAPPDATA%\Programs\Python` and `Program Files`, then for `python.exe` on `PATH` (the Microsoft Store alias is skipped).
+The Studio needs no Python: it matches a replay to its prepared pack by SHA-256. Only the older project window reads replay headers, through a small standard-library Python script in `ValorantMvm/tools`. For that it looks for Python 3.11 to 3.14 in `%LOCALAPPDATA%\Programs\Python` and `Program Files`, then for `python.exe` on `PATH` (the Microsoft Store alias is skipped).
 
 ## Tests
 
@@ -19,7 +19,7 @@ dotnet build tests/BoneIntegration/BoneIntegration.csproj -c Release
 dotnet build tests/Timing/Timing.csproj -c Release
 dotnet build tests/MediaChecks/MediaChecks.csproj -c Release
 
-$dll = (Resolve-Path src/ValorantMvm/bin/Release/net10.0-windows/Valorant-MVM.dll).Path
+$dll = (Resolve-Path ValorantMvm/bin/Release/net10.0-windows/Valorant-MVM.dll).Path
 $sha = (Get-FileHash $dll -Algorithm SHA256).Hash.ToLowerInvariant()
 New-Item -ItemType Directory test-results/bone | Out-Null
 dotnet tests/BoneIntegration/bin/Release/net10.0-windows/BoneIntegration.dll cpu $dll $sha test-results/bone/tests.json

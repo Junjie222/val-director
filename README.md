@@ -88,10 +88,10 @@ VALORANT-MVM works offline on local files. It never launches the game, never inj
 You need Windows x64, the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) and a GPU with OpenGL 4.6 (path tracing also needs `GL_ARB_bindless_texture`).
 
 ```powershell
-dotnet build src/ValorantMvm/ValorantMvm.csproj -c Release
+dotnet build ValorantMvm/ValorantMvm.csproj -c Release
 ```
 
-The app is `src/ValorantMvm/bin/Release/net10.0-windows/Valorant-MVM.exe`. Movie export needs `ffmpeg.exe` on `PATH` or in a `media` folder next to the app; PNG and EXR sequences need nothing extra. Without prepared data the build starts but has no match to open (see [Status](#status)).
+The app is `ValorantMvm/bin/Release/net10.0-windows/Valorant-MVM.exe`. Movie export needs `ffmpeg.exe` on `PATH` or in a `media` folder next to the app; PNG and EXR sequences need nothing extra. Without prepared data the build starts but has no match to open (see [Status](#status)).
 
 Data layout, Python details and the test runners are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -101,7 +101,7 @@ VALORANT-BLENDER is the sister project for Blender users. It imports the same pr
 
 ## Licence
 
-VALORANT-MVM is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. See [LICENSE](LICENSE). Copyright (C) 2026 Junjie222. Every file in `src/` and `tests/` is covered by this licence.
+VALORANT-MVM is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. See [LICENSE](LICENSE). Copyright (C) 2026 Junjie222. Every file in `ValorantMvm/` and `tests/` is covered by this licence.
 
 Third-party packages and published methods are credited in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 

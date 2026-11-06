@@ -4,7 +4,7 @@ Valorant-MVM is licensed under the GNU General Public License v3.0 or later (see
 
 ## NuGet packages
 
-Restored from nuget.org by `src/ValorantMvm/ValorantMvm.csproj`. Two are referenced directly; the rest come in as dependencies.
+Restored from nuget.org by `ValorantMvm/ValorantMvm.csproj`. Two are referenced directly; the rest come in as dependencies.
 
 | Package | Version | Licence | Copyright | Project |
 | --- | --- | --- | --- | --- |
@@ -131,5 +131,5 @@ Some shading reads Unreal Engine 4 data conventions so that data exported from t
 ## Not bundled
 
 - **FFmpeg** is not included. Movie export (MP4 H.264/H.265, QuickTime ProRes) runs an `ffmpeg.exe` that you supply yourself, either in a `media` folder next to the app or on `PATH`. FFmpeg is licensed separately by its authors (LGPL/GPL, depending on the build); see https://ffmpeg.org/legal.html. PNG and OpenEXR sequences need no external tools.
-- **Python** is not included. The Studio does not need it. The replay-header reader in `src/ValorantMvm/tools`, used only by the older project window, runs on an installed Python 3.11 or later (a python.org install, or `python.exe` on `PATH`) and uses only its standard library.
+- **Python** is not included. The Studio does not need it. The replay-header reader in `ValorantMvm/tools`, used only by the older project window, runs on an installed Python 3.11 or later (a python.org install, or `python.exe` on `PATH`) and uses only its standard library.
 - **VALORANT game data and replays** are not included and are never distributed by this project. VALORANT and all of its assets are the property of Riot Games, Inc.
