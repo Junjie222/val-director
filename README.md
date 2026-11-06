@@ -15,9 +15,6 @@ Fly a camera through the match, key a path, set the light and the look, and rend
   <img src="assets/media/pearl-tracking.webp" width="100%" alt="Low tracking shot following Reyna across Pearl, rendered in VALORANT-MVM">
 </p>
 
-> [!NOTE]
-> **Source preview.** The Studio builds and runs, but the tools that prepare a replay for it are still being finished, so it can't open your own matches yet. Star or watch the repo to hear when that lands.
-
 ## What it is
 
 VALORANT's own replays let you watch a match back. VALORANT-MVM turns a recorded match into a 3D scene you direct: a free camera anywhere in the map, keyframed camera paths, your own sun, fog and lens, slow motion and frozen moments, and offline path-traced renders at up to 4K and 1000 fps, with render passes and camera data for your editor. It is made for frag movies, montages and cinematics.
