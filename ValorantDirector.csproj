@@ -2,7 +2,7 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType><TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings>
-    <AssemblyName>Valorant-MVM</AssemblyName><RootNamespace>ValorantMvm</RootNamespace>
+    <AssemblyName>Valorant-Director</AssemblyName><RootNamespace>ValorantMvm</RootNamespace>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors><UseSharedCompilation>false</UseSharedCompilation>
   </PropertyGroup>
   <ItemGroup>

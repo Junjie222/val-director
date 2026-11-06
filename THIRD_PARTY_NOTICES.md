@@ -1,10 +1,10 @@
 # Third-party notices
 
-Valorant-MVM is licensed under the GNU General Public License v3.0 or later (see [LICENSE](LICENSE)). It builds on the open-source packages and published methods below. Each keeps its own licence.
+Valorant Director is licensed under the GNU General Public License v3.0 or later (see [LICENSE](LICENSE)). It builds on the open-source packages and published methods below. Each keeps its own licence.
 
 ## NuGet packages
 
-Restored from nuget.org by `ValorantMvm.csproj`. Two are referenced directly; the rest come in as dependencies.
+Restored from nuget.org by `ValorantDirector.csproj`. Two are referenced directly; the rest come in as dependencies.
 
 | Package | Version | Licence | Copyright | Project |
 | --- | --- | --- | --- | --- |

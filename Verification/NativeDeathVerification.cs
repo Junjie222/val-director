@@ -21,7 +21,7 @@ static class NativeDeathVerification
   app=Path.GetFullPath(app);output=Path.GetFullPath(output);Directory.CreateDirectory(output);
   AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY",app+Path.DirectorySeparatorChar);
   AssemblyLoadContext.Default.Resolving+=(context,name)=>File.Exists(Path.Combine(app,name.Name+".dll"))?context.LoadFromAssemblyPath(Path.Combine(app,name.Name+".dll")):null;
-  var assemblyFile=Path.GetFullPath(Environment.GetEnvironmentVariable("MVM_DEATH_TEST_ASSEMBLY")??Path.Combine(app,"Valorant-MVM.dll"));var assembly=AssemblyLoadContext.Default.LoadFromAssemblyPath(assemblyFile);Type T(string name)=>assembly.GetType("ValorantMvm."+name)!;
+  var assemblyFile=Path.GetFullPath(Environment.GetEnvironmentVariable("MVM_DEATH_TEST_ASSEMBLY")??Path.Combine(app,"Valorant-Director.dll"));var assembly=AssemblyLoadContext.Default.LoadFromAssemblyPath(assemblyFile);Type T(string name)=>assembly.GetType("ValorantMvm."+name)!;
   var checks=new List<object>();var failures=0;void Check(bool passed,string name,object? evidence=null){checks.Add(new{Passed=passed,Name=name,Evidence=evidence});if(!passed)failures++;Console.WriteLine((passed?"PASS ":"FAIL ")+name);}
   var packs=(IEnumerable)T("ReplayPacks").GetProperty("All",Flags)!.GetValue(null)!;
   if(Environment.GetEnvironmentVariable("MVM_DEATH_TEST_DATA_ROOT") is {Length:>0} deathRoot)

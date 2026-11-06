@@ -206,7 +206,7 @@ sealed class LoaderWindow : Window
  {
   InheritanceBehavior=InheritanceBehavior.SkipToThemeNext;
   Resources=(ResourceDictionary)XamlReader.Parse(Xaml);plainText=new Style(typeof(TextBlock));plainText.Seal();textBox=(Style)Resources[typeof(TextBox)];
-  Title="VALORANT Movie Maker";Width=1200;Height=740;MinWidth=980;MinHeight=640;WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.CanResize;
+  Title="Valorant Director";Width=1200;Height=740;MinWidth=980;MinHeight=640;WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.CanResize;
   Background=InkB;Foreground=TextB;FontFamily=Body;FontSize=13;UseLayoutRounding=true;SnapsToDevicePixels=true;
   WindowChrome.SetWindowChrome(this,new WindowChrome{CaptionHeight=40,ResizeBorderThickness=new(6),GlassFrameThickness=new(0,0,0,1),CornerRadius=new(0),UseAeroCaptionButtons=false});
   maxGlyph=Glyph("\uE922",10,Live(Muted));
@@ -328,7 +328,7 @@ sealed class LoaderWindow : Window
   var brand=new StackPanel{Orientation=Orientation.Horizontal,Margin=new(20,0,0,0),VerticalAlignment=VerticalAlignment.Center};
   brand.Children.Add(new ShapePath{Data=Geometry.Parse("M0,12 L4.5,0 L7.5,0 L3,12 Z"),Fill=TextB,VerticalAlignment=VerticalAlignment.Center});
   brand.Children.Add(new ShapePath{Data=Geometry.Parse("M6,12 L10.5,0 L13.5,0 L9,12 Z"),Fill=AccentB,VerticalAlignment=VerticalAlignment.Center});
-  var name=Label("Valorant Movie Maker",9.5,MutedB,0.3);name.Margin=new(12,0,0,0);name.VerticalAlignment=VerticalAlignment.Center;brand.Children.Add(name);bar.Children.Add(brand);
+  var name=Label("Valorant Director",9.5,MutedB,0.3);name.Margin=new(12,0,0,0);name.VerticalAlignment=VerticalAlignment.Center;brand.Children.Add(name);bar.Children.Add(brand);
   var buttons=new StackPanel{Orientation=Orientation.Horizontal};Grid.SetColumn(buttons,2);
   buttons.Children.Add(Chrome(Glyph("\uE921",10,Live(Muted)),()=>WindowState=WindowState.Minimized,false,"minimize"));
   buttons.Children.Add(Chrome(maxGlyph,()=>WindowState=WindowState==WindowState.Maximized?WindowState.Normal:WindowState.Maximized,false,"maximize"));
@@ -443,8 +443,7 @@ sealed class LoaderWindow : Window
   var stack=new StackPanel{Margin=new(48,46,44,0)};
   stack.Children.Add(Rise(new Rectangle{Width=28,Height=2,Fill=AccentB,HorizontalAlignment=HorizontalAlignment.Left},0,0));
   var over=Label("Valorant",12.5,MutedB,0.38);over.Margin=new(0,24,0,0);stack.Children.Add(Rise(over,40,10));
-  var movie=Heading("Movie",76);movie.Margin=new(0,18,0,0);stack.Children.Add(Rise(movie,80,18));
-  var maker=Heading("Maker",76);maker.Margin=new(0,12,0,0);stack.Children.Add(Rise(maker,130,18));
+  var movie=Heading("Director",76);movie.Margin=new(0,18,0,0);stack.Children.Add(Rise(movie,80,18));
   var about=Txt("Frame cinematic camera paths over your own replays. Everything stays on this PC.",14,MutedB,null,262,true);about.Margin=new(0,26,0,0);stack.Children.Add(Rise(about,180,10));
   var actions=new StackPanel{Margin=new(0,40,0,0),Width=264,HorizontalAlignment=HorizontalAlignment.Left};
   var create=Primary("New project","new-project","Ctrl+N");create.Click+=()=>ShowNewProject(null);create.IsEnabled=demos.Any(d=>d.Supported);createButton=create;
@@ -635,7 +634,7 @@ sealed class LoaderWindow : Window
   if(path is null)
   {
    var folder=LoaderLaunch.Store.ProjectsFolder;var exists=await ExistsAsync(()=>Directory.Exists(folder));if(busy)return;
-   var dialog=new Microsoft.Win32.OpenFileDialog{Title="Open project",Filter="VALORANT Movie Maker project (*.mvmcine)|*.mvmcine",InitialDirectory=exists is true?folder:""};
+   var dialog=new Microsoft.Win32.OpenFileDialog{Title="Open project",Filter="Valorant Director project (*.mvmcine)|*.mvmcine",InitialDirectory=exists is true?folder:""};
    if(dialog.ShowDialog(this)!=true)return;path=dialog.FileName;
   }
   await OpenProjectAsync(path);

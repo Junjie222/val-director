@@ -66,7 +66,7 @@ static class CameraDataExport
   var title=name.Replace("\\","/").Replace("\"","'").Replace("\r"," ").Replace("\n"," ");
   var blender=new StringBuilder();(double X,double Y,double Z)? last=null;
   blender.Append($$"""
-   # VALORANT Movie Maker camera: "{{title}}" ({{samples.Count}} frames, {{width}}x{{height}}, {{fps}} fps).
+   # Valorant Director camera: "{{title}}" ({{samples.Count}} frames, {{width}}x{{height}}, {{fps}} fps).
    # Blender: Scripting workspace > Open this file > Run Script. Adds one camera keyed on every rendered frame and makes it the scene camera.
    # Units: metres (1 m = 100 game cm). Axes: MVM world (right-handed, Z up; = Unreal X, -Unreal Y, Z), the same handedness as Blender.
    # Lens: horizontal sensor fit on a 36 mm sensor, so the horizontal field of view matches the render. Render frame N = FIRST_FRAME + N.
@@ -130,7 +130,7 @@ static class CameraDataExport
   // ExtendScript reads a script without a BOM in the system code page, so the After Effects script stays pure ASCII (\uXXXX in the name).
   var ae=new StringBuilder();var seconds=samples.Count*(double)fps.Denominator/fps.Numerator;var aeTitle=JsAscii(title);
   ae.Append($$"""
-   // VALORANT Movie Maker camera: "{{aeTitle}}" ({{samples.Count}} frames, {{width}}x{{height}}, {{fps}} fps).
+   // Valorant Director camera: "{{aeTitle}}" ({{samples.Count}} frames, {{width}}x{{height}}, {{fps}} fps).
    // After Effects: File > Scripts > Run Script File. Creates a comp with a two-node camera keyed (linear) on every rendered frame.
    // Units: SCALE px per game cm (1 by default). Axes: AE x = MVM x, AE y = -MVM z (down), AE z = MVM y. Zoom matches the horizontal
    // field of view; Z Rotation is the camera roll. Comp time = rendered frame index / fps.

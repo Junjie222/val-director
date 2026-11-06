@@ -38,7 +38,7 @@ static class PreviewFeedbackVerification
  {
   if(Directory.Exists(root)||File.Exists(root))throw new IOException("Preview-feedback output must be a new path.");
   Directory.CreateDirectory(root);var completed=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-  var control=new GLWpfControl();var window=new Window{Title="VALORANT MVM isolated preview feedback checks",Content=control,Width=660,Height=400,ShowActivated=false,ShowInTaskbar=false,WindowStartupLocation=WindowStartupLocation.Manual,Left=NativePlacement.Left,Top=NativePlacement.Top};
+  var control=new GLWpfControl();var window=new Window{Title="Valorant Director isolated preview feedback checks",Content=control,Width=660,Height=400,ShowActivated=false,ShowInTaskbar=false,WindowStartupLocation=WindowStartupLocation.Manual,Left=NativePlacement.Left,Top=NativePlacement.Top};
   var ran=false;var checks=new List<string>();var stats=new Dictionary<string,object>();
   void Require(bool ok,string label){if(!ok)throw new InvalidDataException(label);checks.Add(label);}
   Require(GpuWorldRenderer.InteractiveTraceRows(8,100)==8,"An expensive trace band reduces to the eight-row floor.");

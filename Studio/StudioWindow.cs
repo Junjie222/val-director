@@ -86,7 +86,7 @@ sealed partial class StudioWindow : Window
  internal StudioWindow(ReplayClip clip,MatchData match,GltfScene scene,CineProjectStore store,CineProjectSession? session,CineProject project)
  {
   this.clip=clip;this.match=match;this.store=store;this.session=session;this.project=project;smooth=new SmoothView(match,clip);feel=new PovFeel(match,smooth);nativeAudioPreview=new(Dispatcher,Path.Combine(AppContext.BaseDirectory,"native-audio-preview-cache"));LoadNativeAudio();GpuWorldRenderer.PovViewFilter=f=>Present(f,f.Player,out _,out _);DarkTitle(this);
-  Title="VALORANT Movie Maker";Width=1600;Height=930;MinWidth=1100;MinHeight=700;Background=Res("Base",21,21,21);
+  Title="Valorant Director";Width=1600;Height=930;MinWidth=1100;MinHeight=700;Background=Res("Base",21,21,21);
   movementKeys=new(KeyValues,SetKeyValues);composition=new(KeyValues,SetKeyValues);sceneEnvironment=new SceneEnvironmentPanel(ShownPose,KeyValues,SetKeyValues);editor=NewEditor();moments=MatchMoments.For(match);ApplyProject(project,false);
   var muted=Res("Muted",140,140,140);
   var root=new Grid();Content=root;
@@ -156,7 +156,7 @@ sealed partial class StudioWindow : Window
   gpu=new GpuReplayViewport(scene,authoredCamera:tab==0);gpu.UseMinimalChrome();gpu.Failed+=error=>{GpuFailure=error;status.Text="GPU preview stopped: "+error.Message;status.ToolTip=error.ToString();};viewport.Children.Add(gpu);gpu.ViewportTraceProgress+=OnViewportTraceProgress;gpu.ViewportTraceFailed+=error=>{traceBadge.Visibility=Visibility.Collapsed;status.Text="Rendered view stopped: "+error.Message;};
   meterTimer.Tick+=(s,e)=>composition.ShowMeteredExposure(RenderSettings.Composition.AutoExposure?gpu.LiveAutoExposureEv:null);meterTimer.Start();
   lookPreview=new LookPreviewController(gpu,()=>!playing&&!rendering&&!looking&&!flyMode&&!flying,(m,b)=>{});composition.SettingsChanged+=OnCompositionChanged;sceneEnvironment.SettingsChanged+=OnSceneEnvironmentChanged;
-  string? PresetName(string title,string value)=>Prompt(title,"Preset name",value,title.StartsWith("Rename",StringComparison.Ordinal)?"Rename":"Save");bool PresetSure(string message)=>NativePlacement.Offscreen||MessageBox.Show(this,message,"VALORANT Movie Maker",MessageBoxButton.OKCancel,MessageBoxImage.Question)==MessageBoxResult.OK;
+  string? PresetName(string title,string value)=>Prompt(title,"Preset name",value,title.StartsWith("Rename",StringComparison.Ordinal)?"Rename":"Save");bool PresetSure(string message)=>NativePlacement.Offscreen||MessageBox.Show(this,message,"Valorant Director",MessageBoxButton.OKCancel,MessageBoxImage.Question)==MessageBoxResult.OK;
    composition.PresetPrompt=PresetName;composition.PresetConfirm=PresetSure;sceneEnvironment.PresetPrompt=PresetName;sceneEnvironment.PresetConfirm=PresetSure;composition.Message+=Note;sceneEnvironment.Message+=Note;composition.FocusAidChanged+=OnFocusAidChanged;composition.FocusSelectedPlayerRequested+=FocusSelectedPlayer;
    // Presets use the same baseline transaction as every other sidebar edit.
    composition.CanFocusGun=()=>tab==1&&Current?.FirstPersonWeapon==true&&gpu.ViewmodelContent is not null&&!rendering;composition.FocusGunRequested+=()=>FocusGunAsync().Forget(this);
@@ -547,7 +547,7 @@ sealed partial class StudioWindow : Window
    viewportTip.Text=tab==0?(flyMode?$"Fly mode · {Keybinds.Describe(KeyAction.ToggleUi)} or Esc to leave":followPath?"Following campath":""):f?.AnimationRule==GeneralPovWeapon.Rule?GeneralPovWeapon.AbilitySelector?.Invoke(f) is not null?"Recorded camera + equipped ability":"Recorded camera + equipped weapon":band switch{PovKind.CameraAndWeapon=>"Recorded view + weapon",PovKind.CameraOnly=>"Recorded camera · ability or weapon pose unavailable",_=>"No recorded POV here"};
    followButton.Content=followPath?"Follow campath: on":"Follow campath: off";var smoothText=SmoothStatus();if(smoothReadout.Text!=smoothText)smoothReadout.Text=smoothText;feelPanel.ShowLive(tab==1?f:null,lastFeel,tab==1);
    var glyph=playing?pauseGlyph:playGlyph;if(!ReferenceEquals(playButton.Content,glyph))playButton.Content=glyph;
-   var title=$"{(dirty?"* ":"")}{project.Name} — VALORANT Movie Maker";if(title!=lastTitle){Title=title;lastTitle=title;}
+   var title=$"{(dirty?"* ":"")}{project.Name} — Valorant Director";if(title!=lastTitle){Title=title;lastTitle=title;}
    if(boneCamera is not null){boneCamera.SetOwner(editor.Active.Id);boneCamera.Sync(editor.Active.BoneAttachment,tab==0&&followPath,editor.AttachmentResolved,rendering||tab!=0);}Props.RefreshHeaders(cameraPageRoot);
    readout.Text=$"{Clock(time)} · {(tab==0?editor.Active.Name+" · "+Plural(editor.Active.Keys.Count,"key"):p.Label+" · "+(f is null?"":PresentationBindings.EquipmentLabel(f)))} · speed {speed:0.##}x{(seq.ActiveLoop is not null?" · loop":seq.LoopEnabled?" · loop incomplete":"")}";
   }
@@ -1150,7 +1150,7 @@ sealed partial class StudioWindow : Window
  internal bool SaveProjectAs(string? forcedPath=null)
  {
   if(rendering||!CommitEnvironmentEdits())return false;var path=forcedPath;
-  if(path is null){var picker=new Microsoft.Win32.SaveFileDialog{Title="Save project",Filter="VALORANT Movie Maker project (*.mvmcine)|*.mvmcine",FileName=project.Name,InitialDirectory=store.ProjectsFolder,OverwritePrompt=false};if(picker.ShowDialog(this)!=true)return false;path=picker.FileName;}
+  if(path is null){var picker=new Microsoft.Win32.SaveFileDialog{Title="Save project",Filter="Valorant Director project (*.mvmcine)|*.mvmcine",FileName=project.Name,InitialDirectory=store.ProjectsFolder,OverwritePrompt=false};if(picker.ShowDialog(this)!=true)return false;path=picker.FileName;}
   path=Path.GetFullPath(path);if(!path.EndsWith(CineProjectStore.Extension,StringComparison.OrdinalIgnoreCase))path+=CineProjectStore.Extension;
   if(session is not null&&string.Equals(path,Path.GetFullPath(session.PathName),StringComparison.OrdinalIgnoreCase))return SaveProject();
   if(File.Exists(path)){status.Text="A project with that name already exists there. Choose a new name (projects are never overwritten).";return false;}
@@ -1179,7 +1179,7 @@ sealed partial class StudioWindow : Window
  async Task SaveThumbnailAsync(CineProjectSession s){try{var (pixels,w,h)=await gpu.CaptureGpuPixelsAsync().WaitAsync(TimeSpan.FromSeconds(10));s.SaveThumbnail(pixels,w,h);}catch(Exception){}}
  bool ConfirmDiscard()
  {
-  if(!dirty||NativePlacement.Offscreen)return true;var answer=MessageBox.Show(this,$"Save changes to {project.Name}?","VALORANT Movie Maker",MessageBoxButton.YesNoCancel,MessageBoxImage.Question);
+  if(!dirty||NativePlacement.Offscreen)return true;var answer=MessageBox.Show(this,$"Save changes to {project.Name}?","Valorant Director",MessageBoxButton.YesNoCancel,MessageBoxImage.Question);
   return answer==MessageBoxResult.No||answer==MessageBoxResult.Yes&&SaveProject();
  }
  internal void SwitchTo(CineProjectSession s)
@@ -1195,7 +1195,7 @@ sealed partial class StudioWindow : Window
  }
  void OpenProject()
  {
-  if(!ConfirmDiscard())return;var picker=new Microsoft.Win32.OpenFileDialog{Title="Open project",Filter="VALORANT Movie Maker project (*.mvmcine)|*.mvmcine",InitialDirectory=store.ProjectsFolder};if(picker.ShowDialog(this)!=true)return;
+  if(!ConfirmDiscard())return;var picker=new Microsoft.Win32.OpenFileDialog{Title="Open project",Filter="Valorant Director project (*.mvmcine)|*.mvmcine",InitialDirectory=store.ProjectsFolder};if(picker.ShowDialog(this)!=true)return;
   SwitchTo(OpenChecked(picker.FileName));
  }
  CineProjectSession OpenChecked(string path){if(CineProjectStore.Read(path,match.DurationMs).Demo.Sha256!=replay.ReplaySha256)throw new InvalidDataException("That project belongs to a different demo.");return store.Open(path,match.DurationMs);}
@@ -1483,7 +1483,7 @@ sealed partial class StudioWindow : Window
 static class TaskForget
 {
  // Fire-and-forget for UI entry points: failures reach the window's status bar instead of vanishing.
- internal static void Forget(this Task task,Window owner)=>task.ContinueWith(t=>{if(t.Exception is { } e){var m=e.GetBaseException().Message;if(owner is StudioWindow s)s.ReportError(m);else if(!NativePlacement.Offscreen)MessageBox.Show(owner,m,"VALORANT Movie Maker");}},TaskScheduler.FromCurrentSynchronizationContext());
+ internal static void Forget(this Task task,Window owner)=>task.ContinueWith(t=>{if(t.Exception is { } e){var m=e.GetBaseException().Message;if(owner is StudioWindow s)s.ReportError(m);else if(!NativePlacement.Offscreen)MessageBox.Show(owner,m,"Valorant Director");}},TaskScheduler.FromCurrentSynchronizationContext());
 }
 // Opens the studio editor for the validated replay (whole-match data) with a project session (or an untitled project).
 static class StudioLauncher
@@ -1613,7 +1613,7 @@ static class StudioStartup
      {if(!LoaderLaunch.IsOpen){exit(0);return;}await LoaderLaunch.OnLoaderAsync(w=>{w.EndReplayPreparation();return 0;});continue;}
      catch(Exception error)
      {
-      if(!LoaderLaunch.IsOpen){if(!NativePlacement.Offscreen)MessageBox.Show("Could not open the saved project: "+error.Message,"VALORANT Movie Maker",MessageBoxButton.OK,MessageBoxImage.Error);exit(1);return;}
+      if(!LoaderLaunch.IsOpen){if(!NativePlacement.Offscreen)MessageBox.Show("Could not open the saved project: "+error.Message,"Valorant Director",MessageBoxButton.OK,MessageBoxImage.Error);exit(1);return;}
       pendingError="Could not open the saved project: "+error.Message;continue;
      }
      finally
@@ -1655,7 +1655,7 @@ static class StudioStartup
    catch(Exception error)
    {
     if(window is not null){studioOpen=false;window.AbortOpen();}
-    if(fallback&&!LoaderLaunch.IsOpen){if(!NativePlacement.Offscreen)MessageBox.Show("Could not open VALORANT Movie Maker: "+error.Message,"VALORANT Movie Maker",MessageBoxButton.OK,MessageBoxImage.Error);exit(1);return;}
+    if(fallback&&!LoaderLaunch.IsOpen){if(!NativePlacement.Offscreen)MessageBox.Show("Could not open Valorant Director: "+error.Message,"Valorant Director",MessageBoxButton.OK,MessageBoxImage.Error);exit(1);return;}
     if(LoaderLaunch.IsOpen){LoaderLaunch.Fail("Could not open: "+error.Message);}else pendingError="Could not open: "+error.Message;
    }
   }

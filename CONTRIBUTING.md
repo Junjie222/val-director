@@ -1,6 +1,6 @@
 # Contributing
 
-VALORANT-MVM is a source preview. Build steps are in the [README](README.md#building); this page covers the details a developer needs on top of that.
+Valorant Director is a source preview. Build steps are in the [README](README.md#building); this page covers the details a developer needs on top of that.
 
 ## Data
 
@@ -19,7 +19,7 @@ dotnet build tests/BoneIntegration/BoneIntegration.csproj -c Release
 dotnet build tests/Timing/Timing.csproj -c Release
 dotnet build tests/MediaChecks/MediaChecks.csproj -c Release
 
-$dll = (Resolve-Path bin/Release/net10.0-windows/Valorant-MVM.dll).Path
+$dll = (Resolve-Path bin/Release/net10.0-windows/Valorant-Director.dll).Path
 $sha = (Get-FileHash $dll -Algorithm SHA256).Hash.ToLowerInvariant()
 New-Item -ItemType Directory test-results/bone | Out-Null
 dotnet tests/BoneIntegration/bin/Release/net10.0-windows/BoneIntegration.dll cpu $dll $sha test-results/bone/tests.json

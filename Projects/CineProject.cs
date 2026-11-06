@@ -225,7 +225,7 @@ sealed class CineProjectStore(string projectsFolder,string recentFile)
    using(var envelope=JsonDocument.Parse(text))
    {
     var root=envelope.RootElement;
-    if(root.ValueKind!=JsonValueKind.Object||!root.TryGetProperty("Format",out var format)||format.ValueKind!=JsonValueKind.String)throw new InvalidDataException("This is not a VALORANT Movie Maker project (no Format).");
+    if(root.ValueKind!=JsonValueKind.Object||!root.TryGetProperty("Format",out var format)||format.ValueKind!=JsonValueKind.String)throw new InvalidDataException("This is not a Valorant Director project (no Format).");
     if(format.GetString()!=CineProject.FormatId)throw new InvalidDataException($"Unknown project format \"{format.GetString()}\"; this build reads {CineProject.FormatId}.");
    }
    project=JsonSerializer.Deserialize<CineProject>(text,Options);

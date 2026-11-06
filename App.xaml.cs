@@ -384,7 +384,7 @@ public partial class App : Application
   {
    var path=e.Args.Length==1?Path.GetFullPath(e.Args[0]):seed;
    if(e.Args.Length==1&&!File.Exists(path))throw new FileNotFoundException("Project file is missing.",path);
-   var project=File.Exists(path)?ProjectSession.Open(path):null;var main=new MainWindow(project){Title="VALORANT MVM - B Site development snapshot"};
+   var project=File.Exists(path)?ProjectSession.Open(path):null;var main=new MainWindow(project){Title="Valorant Director - B Site development snapshot"};
    if(project?.Document.Scene is not null){main.ShowAuthoring();main.Status.Text="Frozen B Site snapshot loaded. Preview scene opens the existing camera studio; the timeline moves only your camera.";}
    else main.Status.Text="B Site development build. Open the bundled sample project to start; no game connection.";
    main.Show();

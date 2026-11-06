@@ -49,7 +49,7 @@ public sealed class NativeStageWindow : Window
   if(cinematicReplay&&(replaySource is null||imported is null||edit is null))throw new InvalidDataException("Authored replay camera requires a source-gated replay and an isolated camera take.");
   NameScope.SetNameScope(this,new NameScope());shot=CameraMath.CopyShot(source);bridge=edit;replay=replaySource;this.cinematicReplay=cinematicReplay;sourceScene=imported;this.experimentalGpu=experimentalGpu&&replaySource is not null;sharedGpu=sharedGpuViewport is not null;
   if(int.TryParse(Environment.GetEnvironmentVariable("MVM_PROFILE_TIMER_INTERVAL_MS"),out var diagnosticInterval)&&diagnosticInterval is >=10 and <=33)timer.Interval=TimeSpan.FromMilliseconds(diagnosticInterval);
-  Title="VALORANT Movie Maker - "+shot.Name;Width=1440;Height=900;MinWidth=1100;MinHeight=700;Background=Brush("Base",21,21,21);
+  Title="Valorant Director - "+shot.Name;Width=1440;Height=900;MinWidth=1100;MinHeight=700;Background=Brush("Base",21,21,21);
   Stage=new NativeStage(shot,imported,replay is not null,authoredCamera:cinematicReplay);Stage.UseMinimalChrome();
   var muted=Brush("Muted",140,140,140);var accent=Brush("Accent",14,112,224);
   // ---- shell grid

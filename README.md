@@ -1,4 +1,4 @@
-<h1 align="center">VALORANT-MVM</h1>
+<h1 align="center">Valorant Director</h1>
 
 <p align="center"><b>A cinematic studio for your own VALORANT replays.</b><br>
 Fly a camera through the match, key a path, set the light and the look, and render path-traced frames or video.</p>
@@ -12,14 +12,14 @@ Fly a camera through the match, key a path, set the light and the look, and rend
 </p>
 
 <p align="center">
-  <img src="assets/media/pearl-tracking.webp" width="100%" alt="Low tracking shot following Reyna across Pearl, rendered in VALORANT-MVM">
+  <img src="assets/media/pearl-tracking.webp" width="100%" alt="Low tracking shot following Reyna across Pearl, rendered in Valorant Director">
 </p>
 
 ## What it is
 
-VALORANT's own replays let you watch a match back. VALORANT-MVM turns a recorded match into a 3D scene you direct: a free camera anywhere in the map, keyframed camera paths, your own sun, fog and lens, slow motion and frozen moments, and offline path-traced renders at up to 4K and 1000 fps, with render passes and camera data for your editor. It is made for frag movies, montages and cinematics.
+VALORANT's own replays let you watch a match back. Valorant Director turns a recorded match into a 3D scene you direct: a free camera anywhere in the map, keyframed camera paths, your own sun, fog and lens, slow motion and frozen moments, and offline path-traced renders at up to 4K and 1000 fps, with render passes and camera data for your editor. It is made for frag movies, montages and cinematics.
 
-## Rendered in VALORANT-MVM
+## Rendered in Valorant Director
 
 <table>
   <tr>
@@ -37,7 +37,7 @@ VALORANT's own replays let you watch a match back. VALORANT-MVM turns a recorded
 ## The Studio
 
 <p align="center">
-  <img src="assets/screenshots/studio.png" width="100%" alt="The VALORANT-MVM Studio: campath keys on the left, the shot camera viewport in the middle, Scene properties on the right, and the match timeline with every player, rounds, kills and deaths along the bottom">
+  <img src="assets/screenshots/studio.png" width="100%" alt="The Valorant Director Studio: campath keys on the left, the shot camera viewport in the middle, Scene properties on the right, and the match timeline with every player, rounds, kills and deaths along the bottom">
 </p>
 
 Everything happens in one window. Campaths and scene objects sit on the left, the viewport in the middle, and Camera, Scene, Look and Overlays properties on the right. Along the bottom, the timeline shows every player, round and death in the match, so you can find a moment and frame it without leaving the Studio.
@@ -81,17 +81,17 @@ Moment effects are authored art; only their timing and positions come from the r
 
 ## Offline and local only
 
-VALORANT-MVM works offline on local files. It never launches the game, never injects into or reads from the game process, and never connects to the game or its services. Apart from the images and clips in [`assets`](assets), this repository ships no game assets, replays or replay-derived data; you bring your own, prepared from your own install.
+Valorant Director works offline on local files. It never launches the game, never injects into or reads from the game process, and never connects to the game or its services. Apart from the images and clips in [`assets`](assets), this repository ships no game assets, replays or replay-derived data; you bring your own, prepared from your own install.
 
 ## Building
 
 You need Windows x64, the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) and a GPU with OpenGL 4.6 (path tracing also needs `GL_ARB_bindless_texture`).
 
 ```powershell
-dotnet build ValorantMvm.csproj -c Release
+dotnet build ValorantDirector.csproj -c Release
 ```
 
-The app is `bin/Release/net10.0-windows/Valorant-MVM.exe`. Movie export needs `ffmpeg.exe` on `PATH` or in a `media` folder next to the app; PNG and EXR sequences need nothing extra. Without prepared data the build starts but has no match to open (see [Status](#status)).
+The app is `bin/Release/net10.0-windows/Valorant-Director.exe`. Movie export needs `ffmpeg.exe` on `PATH` or in a `media` folder next to the app; PNG and EXR sequences need nothing extra. Without prepared data the build starts but has no match to open (see [Status](#status)).
 
 Data layout, Python details and the test runners are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
@@ -101,8 +101,8 @@ VALORANT-BLENDER is the sister project for Blender users. It imports the same pr
 
 ## Licence
 
-VALORANT-MVM is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. See [LICENSE](LICENSE). Copyright (C) 2026 Junjie222. Every source file in this repository is covered by this licence.
+Valorant Director is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. See [LICENSE](LICENSE). Copyright (C) 2026 Junjie222. Every source file in this repository is covered by this licence.
 
 Third-party packages and published methods are credited in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-VALORANT-MVM was created under Riot Games' "Legal Jibber Jabber" policy using assets owned by Riot Games. Riot Games does not endorse or sponsor this project.
+Valorant Director was created under Riot Games' "Legal Jibber Jabber" policy using assets owned by Riot Games. Riot Games does not endorse or sponsor this project.

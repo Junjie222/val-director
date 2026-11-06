@@ -23,7 +23,7 @@ static class ReplayViewerLauncher
   if(experimentalGpu)System.Windows.Media.RenderOptions.ProcessRenderMode=System.Windows.Interop.RenderMode.SoftwareOnly;
   InitProfile.Mark("open replay");var import=StartLoads(experimentalGpu);var clip=await ReplayClip.OpenReplayAsync(replay);InitProfile.Mark("replay opened");var scene=await LoadSceneAsync(clip,import);InitProfile.Mark("scene loaded");
   if(experimentalGpu)GpuWorldRenderer.PrefetchLeaves(scene);
-  var window=new NativeStageWindow(clip.CameraEnvelope(),scene,null,clip,experimentalGpu){Title=experimentalGpu?"VALORANT MVM - GPU Compact + BasePistol + AK POV (experimental)":"VALORANT MVM - replay POV",ShowActivated=false};
+  var window=new NativeStageWindow(clip.CameraEnvelope(),scene,null,clip,experimentalGpu){Title=experimentalGpu?"Valorant Director - GPU Compact + BasePistol + AK POV (experimental)":"Valorant Director - replay POV",ShowActivated=false};
   InitProfile.Mark("window built");return window;
  }
  internal static (NativeStageWindow Window,ReplayCinematicTake Take) CreateCinematic(ReplayClip clip,GltfScene scene,long time,string path,GpuReplayViewport? shared=null)
@@ -41,14 +41,14 @@ static class ReplayViewerLauncher
  static (NativeStageWindow Window,ReplayCinematicTake Take) CreateCinematicWindow(ReplayClip clip,GltfScene scene,ReplayCinematicTake take,GpuReplayViewport? shared=null)
  {
   var window=new NativeStageWindow(take.Shot,scene,take.CreateBridge(),clip,true,true,shared)
-   {Title="VALORANT MVM - authored camera over owned replay",ShowActivated=false};
+   {Title="Valorant Director - authored camera over owned replay",ShowActivated=false};
   return(window,take);
  }
  public static async Task<NativeStageWindow> CreateReconstructedAsync(string replay,bool experimentalGpu=false)
  {
   if(experimentalGpu)System.Windows.Media.RenderOptions.ProcessRenderMode=System.Windows.Interop.RenderMode.SoftwareOnly;
   var import=StartLoads(experimentalGpu);var clip=await ReplayClip.OpenReconstructedAsync(replay);var scene=await LoadSceneAsync(clip,import);if(experimentalGpu)GpuWorldRenderer.PrefetchLeaves(scene);
-  return new NativeStageWindow(clip.CameraEnvelope(),scene,null,clip,experimentalGpu){Title="VALORANT MVM - RECONSTRUCTED ANIMATION PREVIEW (approximate)",ShowActivated=false};
+  return new NativeStageWindow(clip.CameraEnvelope(),scene,null,clip,experimentalGpu){Title="Valorant Director - RECONSTRUCTED ANIMATION PREVIEW (approximate)",ShowActivated=false};
  }
  internal static Task<GltfScene> LoadSceneAsync(ReplayClip clip,Task<GltfScene>? import=null)=>GltfScene.StartupLegacy?Task.Run(()=>
  {
@@ -93,7 +93,7 @@ sealed class ReplayOpenWindow : Window
 {
  public ReplayOpenWindow(string message)
  {
-  Title="VALORANT MVM - open replay";Width=700;Height=280;Background=(System.Windows.Media.Brush)Application.Current.Resources["Base"];ShowActivated=false;
+  Title="Valorant Director - open replay";Width=700;Height=280;Background=(System.Windows.Media.Brush)Application.Current.Resources["Base"];ShowActivated=false;
   var panel=new System.Windows.Controls.StackPanel{Margin=new(24)};Content=panel;panel.Children.Add(new System.Windows.Controls.TextBlock{Text="Open your replay",FontSize=22});panel.Children.Add(new System.Windows.Controls.TextBlock{Text=message,TextWrapping=TextWrapping.Wrap,Margin=new(0,12,0,20)});
   var button=new System.Windows.Controls.Button{Content="Open replay",Style=(Style)Application.Current.Resources["Primary"],HorizontalAlignment=HorizontalAlignment.Left};panel.Children.Add(button);
   button.Click+=async(s,e)=>{var picker=new Microsoft.Win32.OpenFileDialog{Title="Open replay",Filter="VALORANT replay (*.vrf)|*.vrf"};if(picker.ShowDialog(this)!=true)return;button.IsEnabled=false;try{var viewer=await ReplayViewerLauncher.CreateAsync(picker.FileName,true);viewer.Show();Close();}catch(Exception error){((System.Windows.Controls.TextBlock)panel.Children[1]).Text=error.Message;}finally{button.IsEnabled=true;}};

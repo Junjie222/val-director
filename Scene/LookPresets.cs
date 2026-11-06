@@ -99,7 +99,7 @@ static class LookPresets
   if(root.ValueKind!=JsonValueKind.Object)throw new InvalidDataException("A preset is a JSON object.");
   var keys=root.EnumerateObject().Select(p=>p.Name).ToArray();if(keys.Length!=keys.Distinct(StringComparer.Ordinal).Count())throw new InvalidDataException("A preset repeats a key.");
   if(!keys.Order(StringComparer.Ordinal).SequenceEqual(new[]{"Format","Kind","Name","Values","Version"}))throw new InvalidDataException("A preset has exactly Format, Version, Kind, Name and Values.");
-  if(root.GetProperty("Format").ValueKind!=JsonValueKind.String||root.GetProperty("Format").GetString()!=Format)throw new InvalidDataException("Not a VALORANT Movie Maker preset.");
+  if(root.GetProperty("Format").ValueKind!=JsonValueKind.String||root.GetProperty("Format").GetString()!=Format)throw new InvalidDataException("Not a Valorant Director preset.");
   if(root.GetProperty("Version").ValueKind!=JsonValueKind.Number||!root.GetProperty("Version").TryGetInt32(out var version)||version!=Version)throw new InvalidDataException("Unsupported preset version.");
   if(root.GetProperty("Kind").ValueKind!=JsonValueKind.String||root.GetProperty("Kind").GetString()!=KindName(kind))throw new InvalidDataException("This is not a "+KindName(kind)+" preset.");
   if(root.GetProperty("Name").ValueKind!=JsonValueKind.String||root.GetProperty("Name").GetString()!=name)throw new InvalidDataException("The preset's name does not match its file.");

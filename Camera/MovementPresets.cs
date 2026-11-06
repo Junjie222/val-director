@@ -71,7 +71,7 @@ internal static class MovementPresets
   try{parsed=JsonDocument.Parse(bytes,new JsonDocumentOptions{MaxDepth=4});}catch(JsonException error){throw new InvalidDataException("The movement preset is not valid JSON: "+error.Message,error);}
   using var doc=parsed;var root=doc.RootElement;if(root.ValueKind!=JsonValueKind.Object)throw new InvalidDataException("A movement preset is a JSON object.");
   var keys=root.EnumerateObject().Select(p=>p.Name).ToArray();if(!keys.Order(StringComparer.Ordinal).SequenceEqual(new[]{"Format","Kind","Name","Values","Version"}))throw new InvalidDataException("A movement preset has exactly Format, Version, Kind, Name and Values.");
-  if(root.GetProperty("Format").ValueKind!=JsonValueKind.String||root.GetProperty("Format").GetString()!=Format)throw new InvalidDataException("Not a VALORANT Movie Maker movement preset.");
+  if(root.GetProperty("Format").ValueKind!=JsonValueKind.String||root.GetProperty("Format").GetString()!=Format)throw new InvalidDataException("Not a Valorant Director movement preset.");
   if(root.GetProperty("Version").ValueKind!=JsonValueKind.Number||!root.GetProperty("Version").TryGetInt32(out var version)||version!=Version)throw new InvalidDataException("Unsupported movement preset version.");
   if(root.GetProperty("Kind").ValueKind!=JsonValueKind.String||root.GetProperty("Kind").GetString()!="movement")throw new InvalidDataException("This is not a movement preset.");
   if(root.GetProperty("Name").ValueKind!=JsonValueKind.String||root.GetProperty("Name").GetString()!=name)throw new InvalidDataException("The movement preset's name does not match its file.");

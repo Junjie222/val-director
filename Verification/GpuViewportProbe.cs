@@ -13,7 +13,7 @@ static class GpuViewportProbe
   if(Directory.Exists(root))throw new IOException("GPU probe output must be new.");Directory.CreateDirectory(root);
   if(Process.GetProcessesByName("VALORANT-Win64-Shipping").Length>0)throw new InvalidOperationException("GPU probe skipped while VALORANT is running.");
   if(!NativePlacement.Available)throw new InvalidOperationException("GPU probe requires a secondary display.");
-  var control=new GLWpfControl();var window=new Window{Title="VALORANT MVM isolated GPU probe - closes automatically",Content=control,Width=720,Height=480,ShowActivated=false,ShowInTaskbar=false,Topmost=true,WindowStartupLocation=WindowStartupLocation.Manual,Left=NativePlacement.Left,Top=NativePlacement.ProbeTop};
+  var control=new GLWpfControl();var window=new Window{Title="Valorant Director isolated GPU probe - closes automatically",Content=control,Width=720,Height=480,ShowActivated=false,ShowInTaskbar=false,Topmost=true,WindowStartupLocation=WindowStartupLocation.Manual,Left=NativePlacement.Left,Top=NativePlacement.ProbeTop};
   var frames=0;string? vendor=null,renderer=null,version=null;var clock=Stopwatch.StartNew();
   control.Render+=delta=>
   {
