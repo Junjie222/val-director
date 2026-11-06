@@ -14,7 +14,7 @@
 Fly a camera through the match, key a path, set the light and the look, and render path-traced frames or video.</p>
 
 <p align="center">
-  <img src="assets/screenshots/haven-garden.jpg" width="100%" alt="A sunlit garden on Haven with a blossoming tree, path-traced in VALORANT-MVM">
+  <img src="assets/media/haven-reyna.jpg" width="100%" alt="Reyna running through a sunlit courtyard on Haven, rendered in VALORANT-MVM">
 </p>
 
 > [!IMPORTANT]
@@ -32,16 +32,16 @@ Everything happens in one window. Campaths and scene objects sit on the left, th
 
 <table>
   <tr>
-    <td width="50%"><img src="assets/screenshots/reyna.jpg" width="100%" alt="Reyna standing in a courtyard on Haven"></td>
-    <td width="50%"><img src="assets/screenshots/sova.jpg" width="100%" alt="Sova aiming a pistol beside a white wall on Haven"></td>
+    <td width="50%"><img src="assets/media/pearl-tracking.webp" width="100%" alt="Low tracking shot following Reyna across Pearl"></td>
+    <td width="50%"><img src="assets/media/pearl-first-person.webp" width="100%" alt="First-person view on Pearl as an enemy runs into the corridor"></td>
   </tr>
   <tr>
-    <td width="50%"><img src="assets/screenshots/vandal.jpg" width="100%" alt="A player holding a Vandal by a doorway on Haven"></td>
-    <td width="50%"><img src="assets/screenshots/jett-pov.jpg" width="100%" alt="Jett's first-person view with her knives out on Haven"></td>
+    <td width="50%"><img src="assets/media/haven-first-person.webp" width="100%" alt="First-person walk out of a fog-filled alley into sunlight on Haven"></td>
+    <td width="50%"><img src="assets/media/sheriff-duel.jpg" width="100%" alt="Two players aiming pistols, shot from a low angle against a pale sky"></td>
   </tr>
 </table>
 
-<sub>Path-traced from a recorded Haven match; every pose and position comes from the replay. The Studio is shown on Pearl. Images are from a development build with locally prepared data.</sub>
+<sub>Rendered from recorded matches. Positions, aim and timing come from the replay; the camera is keyed in the Studio.</sub>
 
 ## Features
 
@@ -123,7 +123,7 @@ Each runner exits with 0 when every check passes. `test-results/` is ignored by 
 
 ## Offline and local only
 
-Valorant-MVM works offline on local files. It never launches the game, never injects into or reads from the game process, and never connects to the game or its services. Apart from the screenshots in [`assets/screenshots`](assets/screenshots), this repository ships no game assets, replays or replay-derived data; you bring your own, prepared from your own install.
+Valorant-MVM works offline on local files. It never launches the game, never injects into or reads from the game process, and never connects to the game or its services. Apart from the images and clips in [`assets`](assets), this repository ships no game assets, replays or replay-derived data; you bring your own, prepared from your own install.
 
 ## Related
 
