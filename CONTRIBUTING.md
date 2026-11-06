@@ -1,0 +1,34 @@
+# Contributing
+
+VALORANT-MVM is a source preview. Build steps are in the [README](README.md#building); this page covers the details a developer needs on top of that.
+
+## Data
+
+On its own, the build starts but has no match to open. It reads data prepared from your own install and replays: data folders next to the app, plus per-replay, map and agent packs in a `packs` folder next to the app or under the folders listed in `MVM_DATA_ROOTS` (separated by `;`). Pack files are hash-checked when they load. The tools that write this data are not published yet.
+
+## Python
+
+The Studio needs no Python: it matches a replay to its prepared pack by SHA-256. Only the older project window reads replay headers, through a small standard-library Python script in `src/ValorantMvm/tools`. For that it looks for Python 3.11 to 3.14 in `%LOCALAPPDATA%\Programs\Python` and `Program Files`, then for `python.exe` on `PATH` (the Microsoft Store alias is skipped).
+
+## Tests
+
+The three test runners use small synthetic fixtures and need no game data or GPU. The media checks also need `ffmpeg.exe` and `ffprobe.exe` (with libx264, libx265 and prores_ks) in the same folder on `PATH`. Build the app first, then each runner, and give each run an output path that does not exist yet:
+
+```powershell
+dotnet build tests/BoneIntegration/BoneIntegration.csproj -c Release
+dotnet build tests/Timing/Timing.csproj -c Release
+dotnet build tests/MediaChecks/MediaChecks.csproj -c Release
+
+$dll = (Resolve-Path src/ValorantMvm/bin/Release/net10.0-windows/Valorant-MVM.dll).Path
+$sha = (Get-FileHash $dll -Algorithm SHA256).Hash.ToLowerInvariant()
+New-Item -ItemType Directory test-results/bone | Out-Null
+dotnet tests/BoneIntegration/bin/Release/net10.0-windows/BoneIntegration.dll cpu $dll $sha test-results/bone/tests.json
+dotnet tests/Timing/bin/Release/net10.0-windows/Timing.dll $dll test-results/timing
+dotnet tests/MediaChecks/bin/Release/net10.0-windows/MediaChecks.dll $dll test-results/media
+```
+
+Each runner exits with 0 when every check passes. `test-results/` is ignored by git.
+
+## Licence
+
+By contributing you agree that your contribution is licensed under GPL-3.0-or-later, the same as the rest of the project.
