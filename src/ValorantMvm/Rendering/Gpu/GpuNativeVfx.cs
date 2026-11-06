@@ -17,7 +17,7 @@ sealed partial class GpuWorldRenderer
  // tonemap(E / peak) until full coverage, then tonemap(E x opacity). Translucent parts draw it over the scene x (1 - c); additive parts,
  // which transmit the scene, screen it over the scene (cover x (1 - dst) + dst). Neither can pass white. Against the HDR composite
  // tonemap(scene x (1 - opacity) + E x opacity) (additive: tonemap(scene + E x opacity)) of the translated emission, evaluated offline
- // with this tonemapper over dark, mid and sky backgrounds (tools/agent-vfx/hdr_blend_sim.py, docs/reyna-hdr-blend-evidence.json), it is
+ // with this tonemapper over dark, mid and sky backgrounds (an offline blend simulation), it is
  // closer than the old blend. The discard applies to the coverage (c < 0.01), so a bright part's soft edge fades instead of stepping.
  // Scope: Reyna's kit only (sources under /Game/Characters/Vampire/: her owner-effect containers and ability actors), whose HDR colours
  // are native material vectors reviewed against traced frames. The blend is only as right as the translated emission, and other
@@ -27,7 +27,7 @@ sealed partial class GpuWorldRenderer
  // applies it to every agent's parts (evaluation), MVM_VFX_HDR_COVERAGE_OFF=1 to none. A blending approximation without bloom, not the
  // engine pipeline.
  internal const int FxHdrCoverage=5;
- internal static bool HdrCoverageScope(NativeVfxScene.Part part)=>part.Source.StartsWith("/Game/Characters/Vampire/",StringComparison.Ordinal)||Environment.GetEnvironmentVariable("MVM_VFX_HDR_COVERAGE_ALL")=="1";
+ internal static bool HdrCoverageScope(NativeVfxScene.Part part)=>part.Source.StartsWith("/Game/Characters/Vampire/",StringComparison.Ordinal)||part.Source.Contains("/Wushu_X_Trail",StringComparison.Ordinal)||Environment.GetEnvironmentVariable("MVM_VFX_HDR_COVERAGE_ALL")=="1";
  static bool HdrCoverage(NativeVfxScene.Part part)=>Math.Max(part.Emission.X,Math.Max(part.Emission.Y,part.Emission.Z))>1&&HdrCoverageScope(part)&&Environment.GetEnvironmentVariable("MVM_VFX_HDR_COVERAGE_OFF")!="1";
  // the parts NativeVfxMaterial draws in FX mode 5 (not lit meshes, screen buffs or stamp-scroll translations)
  internal static bool UsesHdrCoverage(NativeVfxScene.Part part)=>!part.Lit&&HdrCoverage(part)&&NativeVfx.LoadBundled() is var v&&v.ScreenBuff(part.Surface.Material) is null&&v.Trail(part.Surface.Material) is null;
@@ -76,7 +76,7 @@ sealed partial class GpuWorldRenderer
  // against the arms' depth (same near/far as DrawViewmodel) without writing it.
  internal int LastPovHandVfxParts {get;private set;}internal int LastHandNativeVfxParts=>LastPovHandVfxParts;
  static IReadOnlyList<NativeVfxScene.Part> PovHandParts(ReplayFrame frame,System.Windows.Media.Media3D.Model3D? root)
- {if(root is null||!PovRigAnimation.Available||!NativeVfxEnabled||!EffectSwitches.AbilitiesOn)return [];var rig=PovRigAnimation.LoadBundled();var equipped=NativeVfxScene.Hands(frame,root);var containers=AbilityViewmodels.HandsOf(root).Select(s=>s.Effect.Spec.Fxc).ToHashSet(StringComparer.Ordinal);return NativeVfxScene.FilterPovForChecks(SwitchedVfx(NativeVfxScene.PovHands(frame,bone=>rig.ArmBoneUe(root,bone)).Where(p=>!containers.Any(c=>p.Source.StartsWith(c,StringComparison.Ordinal))).Concat(equipped).ToArray()));}
+ {if(root is null||!PovRigAnimation.Available||!NativeVfxEnabled||!EffectSwitches.AbilitiesOn)return [];var rig=PovRigAnimation.LoadBundled();var equipped=NativeVfxScene.Hands(frame,root);var containers=AbilityViewmodels.HandsOf(root).Select(s=>s.Effect.Spec.Fxc).ToHashSet(StringComparer.Ordinal);return NativeVfxScene.FilterPovForChecks(SwitchedVfx(NativeVfxScene.PovHands(frame,bone=>rig.ArmBoneUe(root,bone)).Where(p=>!containers.Any(c=>p.Source.StartsWith(c,StringComparison.Ordinal))).Concat(equipped).Concat(NativeVfxScene.HavenCloveNotifyHands(frame)).ToArray()));}
  internal void DrawPovHandVfx(ReplayFrame frame,double horizontalFov,int width,int height,System.Windows.Media.Media3D.Model3D? root)
  {
   LastPovHandVfxParts=0;var parts=PovHandParts(frame,root);LastPovHandVfxParts=parts.Count;if(parts.Count==0)return;

@@ -105,7 +105,7 @@ sealed partial class GpuWorldRenderer
    bool keep=s.a>0.002||max(s.r,max(s.g,s.b))>0.0005;
    // A linear target composites emitted radiance directly; no display inversion or affine approximation.
    if(uHdrOutput){c=vec4(applyFogWith(C,uFogColorLinear,uFogDirLinear)*a*uExposure,a);k=vec4(a);return keep;}
-   // Translucent layers composite as the tracer does, in linear HDR: h(F + (1 - a) B), h the filmic tonemap, F the fogged emission and B
+   // Translucent layers composite as the tracer does, in linear HDR: h(F + (1 - a) B), h the ACES tonemap, F the fogged emission and B
    // the scene behind (after exposure). The raster target is display-referred: a one-sided layer (uSmkExact) reads the pixels behind it
    // (copied before the draw) and inverts them through the tonemap's grey response (uSmkInvLut, refined twice so that coloured pixels
    // round-trip through the full tonemap), then replaces the pixel. A two-sided layer (front and back faces in one draw) uses the
@@ -113,13 +113,13 @@ sealed partial class GpuWorldRenderer
    // B = 0.04 and 1.5 (exact for opaque and clear layers and at those two levels).
    if(uSmkLinearBlend){
     vec3 F=applyFogWith(C,uFogColorLinear,uFogDirLinear)*a*uExposure;
-    if(uSmkExact){vec4 D=texelFetch(uSmkBackdrop,ivec2(gl_FragCoord.xy)-uSmkOrigin,0);vec3 G=vec3(smkInv(D.r),smkInv(D.g),smkInv(D.b));vec3 B=G;for(int i=0;i<2;i++){vec3 R=ueTonemap(B);B=max(B+G-vec3(smkInv(R.r),smkInv(R.g),smkInv(R.b)),vec3(0.0));}c=vec4(ueTonemap(F+(1.0-a)*B),a+D.a*(1.0-a));k=vec4(1.0);return keep;}
-    const float BLO=0.04,BHI=1.5;vec3 dlo=ueTonemap(vec3(BLO)),dhi=ueTonemap(vec3(BHI));
-    vec3 flo=ueTonemap(F+(1.0-a)*BLO),fhi=ueTonemap(F+(1.0-a)*BHI);vec3 slope=clamp((fhi-flo)/max(dhi-dlo,vec3(1e-4)),0.0,1.0);
+    if(uSmkExact){vec4 D=texelFetch(uSmkBackdrop,ivec2(gl_FragCoord.xy)-uSmkOrigin,0);vec3 G=vec3(smkInv(D.r),smkInv(D.g),smkInv(D.b));vec3 B=G;for(int i=0;i<2;i++){vec3 R=acesTonemap(B);B=max(B+G-vec3(smkInv(R.r),smkInv(R.g),smkInv(R.b)),vec3(0.0));}c=vec4(acesTonemap(F+(1.0-a)*B),a+D.a*(1.0-a));k=vec4(1.0);return keep;}
+    const float BLO=0.04,BHI=1.5;vec3 dlo=acesTonemap(vec3(BLO)),dhi=acesTonemap(vec3(BHI));
+    vec3 flo=acesTonemap(F+(1.0-a)*BLO),fhi=acesTonemap(F+(1.0-a)*BHI);vec3 slope=clamp((fhi-flo)/max(dhi-dlo,vec3(1e-4)),0.0,1.0);
     c=vec4(max(flo-slope*dlo,vec3(0.0)),a);k=vec4(1.0-slope,a);return keep;}
    // MVM_SMOKE_LINEAR_BLEND_OFF=1 (earlier): a layer with display-range colour is tonemapped unpremultiplied and composited by its
    // opacity; HDR emission (colour above 1) and near-zero opacity stay additive.
-   vec3 add=ueTonemap(applyFogWith(E,uFogColorLinear,uFogDirLinear)*uExposure);vec3 over=ueTonemap(applyFogWith(C,uFogColorLinear,uFogDirLinear)*uExposure)*a;
+   vec3 add=acesTonemap(applyFogWith(E,uFogColorLinear,uFogDirLinear)*uExposure);vec3 over=acesTonemap(applyFogWith(C,uFogColorLinear,uFogDirLinear)*uExposure)*a;
    c=vec4(mix(over,add,max(smoothstep(1.0,4.0,max(C.r,max(C.g,C.b))),1.0-clamp(a*20.0,0.0,1.0))),a);return keep;}
   """+"\n";
  // Tracer: inserted before tri()/trace(); smoke parameters live in SSBO binding 10 at the material's info.y.
@@ -134,17 +134,9 @@ sealed partial class GpuWorldRenderer
  // Raster translucent smoke layers composite in linear HDR (backdrop copy, or the dual-source fit for two-sided layers; SmokeRasterGlsl);
  // MVM_SMOKE_LINEAR_BLEND_OFF=1 = the earlier display-space blend.
  static bool SmokeLinearBlend=>Environment.GetEnvironmentVariable("MVM_SMOKE_LINEAR_BLEND_OFF")!="1";
- // The grey response of ueTonemap (UE filmic curve, then sRGB encoding; the shader's colour operations leave grey unchanged), for its
+ // The grey response of acesTonemap (the CPU mirror AcesTonemap, sRGB-encoded; its matrices leave grey unchanged), for its
  // inverse table: 1024 display values -> scene value after exposure, by bisection.
- static double FilmGrey(double x)
- {
-  const double slope=.88,toe=.55,shoulder=.26,blackClip=0,whiteClip=.04;double toeScale=1+blackClip-toe,shoulderScale=1+whiteClip-shoulder,bt=(.18+blackClip)/toeScale-1;
-  var toeMatch=Math.Log10(.18)-.5*Math.Log((1+bt)/(1-bt))*(toeScale/slope);var straightMatch=(1-toe)/slope-toeMatch;var shoulderMatch=shoulder/slope-straightMatch;
-  var lc=Math.Log10(Math.Max(x,1e-10));var straight=slope*(lc+straightMatch);var toeC=lc<toeMatch?-blackClip+2*toeScale/(1+Math.Exp(-2*slope/toeScale*(lc-toeMatch))):straight;
-  var shoulderC=lc>shoulderMatch?1+whiteClip-2*shoulderScale/(1+Math.Exp(2*slope/shoulderScale*(lc-shoulderMatch))):straight;
-  var t=Math.Clamp((lc-toeMatch)/(shoulderMatch-toeMatch),0,1);if(shoulderMatch<toeMatch)t=1-t;t=(3-2*t)*t*t;return Math.Max(toeC+(shoulderC-toeC)*t,0);
- }
- static double DisplayGrey(double x){var c=Math.Clamp(FilmGrey(x),0,1);return c>=.00313067?1.055*Math.Pow(c,1/2.4)-.055:12.92*c;}
+ static double DisplayGrey(double x)=>AcesTonemap.Map(x,x,x)[1];
  int SmokeInvLut()
  {
   if(smokeInvLut!=0)return smokeInvLut;const int N=1024;var lut=new float[N];

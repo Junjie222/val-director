@@ -60,7 +60,7 @@ static class StudioVerification
    Require(tracedPath is not null&&tracedPath!=draftPath&&File.Exists(tracedPath),FormattableString.Invariant($"Path-traced still render (Preview, 64 samples) saves the current frame ({traceWatch.Elapsed.TotalSeconds:0.0} s)"));
    var traced=Png(tracedPath!);Require(traced.Width==1280&&traced.Height==720&&Changed(traced.Pixels,draft.Pixels)>10000,"Path-traced still differs from the draft (different renderer)");stats["TracedStillSeconds"]=traceWatch.Elapsed.TotalSeconds;
    RenderSettings.Quality=0;
-   Require(RenderSettings.Qualities.Select(q=>q.Samples).SequenceEqual(RenderSettings.Qualities.Select(q=>q.Samples).Order())&&RenderSettings.Qualities[^1].Detail.Contains("Best",StringComparison.Ordinal),"Render qualities are ranked lowest to highest, with the best one labelled");
+   Require(RenderSettings.QualityDisplayOrder.Select(i=>RenderSettings.Qualities[i].Samples).SequenceEqual(new[]{0,16,64,256,1024}),"Render quality display rows rank sample budgets while project IDs remain stable");
    // Right mouse in the player view: opens a shot camera at this exact view, in this window, on the same renderer.
    var surface=viewer.GpuViewport.RenderSurface;var down=new MouseButtonEventArgs(Mouse.PrimaryDevice,0,MouseButton.Right){RoutedEvent=UIElement.MouseRightButtonDownEvent};surface.RaiseEvent(down);
    var take=viewer.ActiveTake;

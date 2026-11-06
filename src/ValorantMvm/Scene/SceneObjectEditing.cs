@@ -1,0 +1,24 @@
+namespace ValorantMvm;
+
+// Scrub rates use displayed units, independent of the complete native-space validation range.
+static class SceneObjectEditing
+{
+ internal static ValueField Field(string id,double min,double max)
+ {
+  var position=id is "x" or "y" or "z";var scale=id is "sx" or "sy" or "sz";
+  var unit=position||id is "range" or "radius" or "width" or "height"?"cm":id=="temperature"?"K":"";
+  var field=new ValueField("Object_"+id,min,max,id=="temperature"?100:scale?.01:.1,position?1:id=="temperature"?0:2,unit);
+  field.DragUnitsPerPixel=id switch
+  {
+   "x" or "y" or "z" or "width" or "height"=>1,
+   "yaw" or "pitch" or "roll" or "radius"=>.5,
+   "sx" or "sy" or "sz"=>.01,
+   "temperature"=>100,
+   "intensity"=>.05,
+   "range"=>5,
+   "inner" or "outer"=>.25,
+   _=>.1
+  };
+  return field;
+ }
+}

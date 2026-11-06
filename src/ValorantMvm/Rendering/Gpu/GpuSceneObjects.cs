@@ -3,9 +3,15 @@ using System.Windows.Media.Media3D;
 namespace ValorantMvm;
 sealed partial class GpuWorldRenderer
 {
- NativePropCatalog? props;readonly Dictionary<(string,int),GpuMesh> objectGpu=[];readonly List<(SceneObjectPose Pose,RecordedPlayers.Part Part,float[] World,GpuMesh Mesh)> objectParts=[];
+ sealed class ObjectGpu
+ {
+  internal required GpuMesh Mesh;internal required float[] Source,World;internal required int[] Indices;internal Matrix3D Transform;
+  internal bool Matches(RecordedPlayers.Part part,Matrix3D transform)=>ReferenceEquals(Source,part.Vertices)&&Transform==transform;
+ }
+ NativePropCatalog? props;readonly Dictionary<(string,int),ObjectGpu> objectGpu=[];readonly List<(SceneObjectPose Pose,RecordedPlayers.Part Part,float[] World,GpuMesh Mesh)> objectParts=[];
  readonly HashSet<Material> objectMaterials=new(ReferenceEqualityComparer.Instance);
  internal int SceneObjectMeshCount=>objectGpu.Count;internal int SceneObjectOwnedMaterialCount=>objectMaterials.Count;internal int LastSceneProps {get;private set;}
+ internal int SceneObjectVertexUpdates {get;private set;}internal int SceneObjectIndexUploads {get;private set;}
  GpuMaterial ObjectMaterial(RecordedPlayers.Part part){if(!materials.ContainsKey(part.Material))objectMaterials.Add(part.Material);return PlayerMaterial(part);}
  void ReleaseObjectMaterials(HashSet<Material> used)
  {
@@ -30,14 +36,30 @@ sealed partial class GpuWorldRenderer
    props??=new(scene);var parts=props.Load(pose.Object.Asset!);
    for(var i=0;i<parts.Length;i++)
    {
-    var part=parts[i];var v=ObjectVertices(part,pose.Transform);var key=(pose.Object.Id,i);active.Add(key);
-    if(!objectGpu.TryGetValue(key,out var mesh)){var vao=GL.GenVertexArray();var vb=GL.GenBuffer();var eb=GL.GenBuffer();GL.BindVertexArray(vao);GL.BindBuffer(BufferTarget.ArrayBuffer,vb);GL.BindBuffer(BufferTarget.ElementArrayBuffer,eb);Attributes();GL.BindVertexArray(0);mesh=new(vao,vb,eb,part.Indices.Length,ObjectMaterial(part),part.DoubleSided,new(0,0,0,0,0,0,true));}
-    GL.BindVertexArray(mesh.VertexArray);GL.BindBuffer(BufferTarget.ArrayBuffer,mesh.VertexBuffer);GL.BufferData(BufferTarget.ArrayBuffer,v.Length*sizeof(float),v,BufferUsageHint.DynamicDraw);GL.BindBuffer(BufferTarget.ElementArrayBuffer,mesh.IndexBuffer);GL.BufferData(BufferTarget.ElementArrayBuffer,part.Indices.Length*sizeof(int),part.Indices,BufferUsageHint.StaticDraw);GL.BindVertexArray(0);
-    var min=new Point3D(double.MaxValue,double.MaxValue,double.MaxValue);var max=new Point3D(double.MinValue,double.MinValue,double.MinValue);for(var k=0;k<v.Length;k+=12){min=new(Math.Min(min.X,v[k]),Math.Min(min.Y,v[k+1]),Math.Min(min.Z,v[k+2]));max=new(Math.Max(max.X,v[k]),Math.Max(max.Y,v[k+1]),Math.Max(max.Z,v[k+2]));}
-    mesh=mesh with{Indices=part.Indices.Length,Material=ObjectMaterial(part),DoubleSided=part.DoubleSided,Bounds=new((min.X+max.X)/2,(min.Y+max.Y)/2,(min.Z+max.Z)/2,(max.X-min.X)/2,(max.Y-min.Y)/2,(max.Z-min.Z)/2,false)};objectGpu[key]=mesh;objectParts.Add((pose,part,v,mesh));
+    var part=parts[i];var key=(pose.Object.Id,i);active.Add(key);
+    if(!objectGpu.TryGetValue(key,out var cached))
+    {
+     var vao=GL.GenVertexArray();var vb=GL.GenBuffer();var eb=GL.GenBuffer();GL.BindVertexArray(vao);GL.BindBuffer(BufferTarget.ArrayBuffer,vb);GL.BindBuffer(BufferTarget.ElementArrayBuffer,eb);Attributes();GL.BindVertexArray(0);
+     cached=new(){Mesh=new(vao,vb,eb,0,ObjectMaterial(part),part.DoubleSided,new(0,0,0,0,0,0,true)),Source=[],World=[],Indices=[]};objectGpu.Add(key,cached);
+    }
+    var mesh=cached.Mesh;
+    // A free-camera move does not change prop geometry. Animated/attached props
+    // invalidate by their exact evaluated transform; asset swaps by source array.
+    if(!cached.Matches(part,pose.Transform))
+    {
+     var v=ObjectVertices(part,pose.Transform);GL.BindBuffer(BufferTarget.ArrayBuffer,mesh.VertexBuffer);GL.BufferData(BufferTarget.ArrayBuffer,v.Length*sizeof(float),v,BufferUsageHint.DynamicDraw);SceneObjectVertexUpdates++;
+     var min=new Point3D(double.MaxValue,double.MaxValue,double.MaxValue);var max=new Point3D(double.MinValue,double.MinValue,double.MinValue);for(var k=0;k<v.Length;k+=12){min=new(Math.Min(min.X,v[k]),Math.Min(min.Y,v[k+1]),Math.Min(min.Z,v[k+2]));max=new(Math.Max(max.X,v[k]),Math.Max(max.Y,v[k+1]),Math.Max(max.Z,v[k+2]));}
+     mesh=mesh with{Bounds=v.Length==0?new(0,0,0,0,0,0,true):new((min.X+max.X)/2,(min.Y+max.Y)/2,(min.Z+max.Z)/2,(max.X-min.X)/2,(max.Y-min.Y)/2,(max.Z-min.Z)/2,false)};
+     cached.Source=part.Vertices;cached.Transform=pose.Transform;cached.World=v;
+    }
+    if(!ReferenceEquals(cached.Indices,part.Indices))
+    {
+     GL.BindVertexArray(mesh.VertexArray);GL.BindBuffer(BufferTarget.ElementArrayBuffer,mesh.IndexBuffer);GL.BufferData(BufferTarget.ElementArrayBuffer,part.Indices.Length*sizeof(int),part.Indices,BufferUsageHint.StaticDraw);GL.BindVertexArray(0);cached.Indices=part.Indices;SceneObjectIndexUploads++;
+    }
+    mesh=mesh with{Indices=part.Indices.Length,Material=ObjectMaterial(part),DoubleSided=part.DoubleSided};cached.Mesh=mesh;objectParts.Add((pose,part,cached.World,mesh));
    }
   }
-  foreach(var key in objectGpu.Keys.Where(k=>!active.Contains(k)).ToArray()){var m=objectGpu[key];GL.DeleteVertexArray(m.VertexArray);GL.DeleteBuffer(m.VertexBuffer);GL.DeleteBuffer(m.IndexBuffer);objectGpu.Remove(key);}ReleaseObjectMaterials(new(objectParts.Select(p=>p.Part.Material),ReferenceEqualityComparer.Instance));ResetDrawState();
+  foreach(var key in objectGpu.Keys.Where(k=>!active.Contains(k)).ToArray()){var m=objectGpu[key].Mesh;GL.DeleteVertexArray(m.VertexArray);GL.DeleteBuffer(m.VertexBuffer);GL.DeleteBuffer(m.IndexBuffer);objectGpu.Remove(key);}ReleaseObjectMaterials(new(objectParts.Select(p=>p.Part.Material),ReferenceEqualityComparer.Instance));ResetDrawState();
  }
  void DrawSceneObjects(List<TranslucentDraw> translucent)
  {

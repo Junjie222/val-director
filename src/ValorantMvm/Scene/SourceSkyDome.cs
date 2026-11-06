@@ -4,7 +4,7 @@ using System.Windows.Media.Media3D;
 using System.Text.Json;
 namespace ValorantMvm;
 
-// A map's authored sky dome (map pack layer "sky_dome", written by tools/replaykit/make_map_pack.py --sky-dome from the tools/mapkit
+// A map's authored sky dome (map pack layer "sky_dome", written by the map-pack preparation tool from the map's
 // <code>-sky.glb and its evidence): {mesh:{file,sha256,triangles}, texture:{file,sha256,width,height}, emissive_linear:[r,g,b]}.
 // The mesh is the placed dome in the world GLB's units and axes; the texture is the full-resolution source image the GLB embeds at 384 px;
 // Optional additional:[{mesh,texture,emissive_linear},...] parts keep manifest order after the base dome and share a private sky depth pass.

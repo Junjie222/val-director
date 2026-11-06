@@ -4,7 +4,7 @@ namespace ValorantMvm;
 static class DeepLook
 {
  static readonly float[] Linear16=Enumerable.Range(0,65536).Select(i=>(float)DeepOverlays.ToLinear(i/65535d)).ToArray();
- static ushort Quantize(float v)=>(ushort)Math.Clamp((int)Math.Round(Math.Clamp(v,0f,1f)*65535f),0,65535);
+ static ushort Quantize(float v)=>(ushort)Math.Clamp((int)Math.Round(Math.Clamp(RequireFiniteDisplayColour(v),0f,1f)*65535f),0,65535);
  internal static ushort[] Compose(ushort[] pixels,int width,int height,CompositionSettings s,LookFrame frame)
  {
   var output=(ushort[])pixels.Clone();
@@ -17,7 +17,7 @@ static class DeepLook
    float At(int xx,int yy)=>Linear16[pixels[(Math.Clamp(yy,0,height-1)*width+Math.Clamp(xx,0,width-1))*4+c]];
    var a=At(x,y);var b=At(x+1,y);var d=At(x,y+1);var e=At(x+1,y+1);var top=a+(b-a)*fx;var bottom=d+(e-d)*fx;return top+(bottom-top)*fy;
   }
-  var maps=s.FlareActive?LensFlareMath.Compute(width,height,(x,y)=>{var c=Lin(x,y);return GradeF(c.R,c.G,c.B,p);},s,frame.Sun):null;
+  var maps=s.FlareActive?LensFlareMath.Compute(width,height,(x,y)=>{var c=Lin(x,y);return s.ClassicFlare?c:GradeF(c.R,c.G,c.B,p);},s,frame.Sun):null;
   var bloomStep=Math.Max(1,(int)Math.Floor(Math.Min(width,height)*.006));var barHalf=s.LetterboxAspect>0?Math.Min(1,width/(s.LetterboxAspect*height)):1;var k=AberrationScale(s);var cx=width*.5f;var cy=height*.5f;
   var bloom=(float)s.Bloom;var vignette=(float)s.Vignette;
   Parallel.For(0,height,y=>

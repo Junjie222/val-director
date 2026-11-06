@@ -25,6 +25,13 @@ static class LookLens
  internal const double SkyFocusCm=1000;
  internal const float SunMargin=.15f;
  // Where a direction toward the sun lands on a top-down frame, or null when it is behind the camera or well outside the frame.
+ // The flare source the user anchored in place of the sun. It is not hidden by geometry: an anchor is an authored light, not a measured one.
+ internal static LookSun? Anchored(CameraPose camera,CompositionSettings s,int width,int height)
+ {
+  if(s.FlareSun<=0)return null;if(s.FlareAnchor==1)return new LookSun((float)s.FlareAnchorX,(float)s.FlareAnchorY,1);
+  var toward=new Vector3D(s.FlareAnchorWorldX-camera.X,s.FlareAnchorWorldY-camera.Y,s.FlareAnchorWorldZ-camera.Z);if(toward.LengthSquared<1)return null;
+  return Project(camera,toward,width,height) is { } uv?new LookSun(uv.U,uv.V,EdgeFade(uv.U,uv.V)):null;
+ }
  internal static (float U,float V)? Project(CameraPose pose,Vector3D towardSun,int width,int height)
  {
   var basis=NativeStage.CameraBasis(pose);var right=Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();towardSun.Normalize();
@@ -143,17 +150,22 @@ static class FilmGrain
 // output size give the same flare. The GPU passes (GpuLookFx.cs) run these exact formulas on identical precomputed tables.
 static class LensFlareMath
 {
- internal const int MaxGhosts=8,MaxWork=480,HaloTaps=64,Blades=6;
+ internal const int MaxGhosts=8,MaxWork=480,HaloTaps=64,Blades=6,MaxPrefilterTaps=65;
+ internal const float ClassicSourceGain=4f;
+ internal static readonly string[] Models=["Current","Classic (legacy)"];
  internal const float Ceil=1.05f,IsoRadius=.045f,IsoLo=.04f,IsoHi=.20f,WideRadius=.13f,WideLo=.75f,WideHi=.95f,WideIsoLo=.30f,WideIsoHi=.70f,RelMargin=.06f,RelSoft=.06f,MinLo=.10f,MinHi=.30f,Border=.05f;
  internal const float GhostRadius=.04f,BlobGain=50f,BladeRoundness=.15f,GhostGain=1.2f,GhostFringe=.012f,HaloGain=.25f,HaloFringe=.02f,StreakGain=260f,SunRadius=.012f,BudgetArea=.01f,BudgetPow=.6f,BudgetLo=.75f,BudgetHi=.95f,FadeSpan=.2f;
  internal static readonly float[] GhostScales=[-.50f,.35f,-.80f,.62f,-1.10f,.85f,-1.45f,1.20f];
  internal static readonly (string Name,float R,float G,float B)[] Tints=[("Warm",1f,217/255f,184/255f),("White",1,1,1),("Gold",1,200/255f,87/255f),("Cool",184/255f,212/255f,1),("Teal",127/255f,224/255f,212/255f),("Rose",1,166/255f,196/255f),("Violet",196/255f,166/255f,1),("Ember",1,138/255f,92/255f)];
  internal static readonly (string Name,float R,float G,float B)[] StreakTints=[("Blue",92/255f,148/255f,1),("Cyan",92/255f,240/255f,1),("White",1,1,1),("Amber",1,177/255f,77/255f),("Red",1,92/255f,92/255f),("Magenta",1,92/255f,216/255f)];
- internal static float Smooth(float a,float b,float x){var t=Math.Clamp((x-a)/(b-a),0f,1f);return t*t*(3f-2f*t);}
+ // A black neighbourhood has peak == 0, so its relative thresholds coincide.
+ // Treat that interval as a step; 0/0 would poison every subsequent flare map.
+ internal static float Smooth(float a,float b,float x){if(a==b)return x<a?0f:1f;var t=Math.Clamp((x-a)/(b-a),0f,1f);return t*t*(3f-2f*t);}
  internal static float Luma(float r,float g,float b)=>.2126f*r+.7152f*g+.0722f*b;
  internal static (int Width,int Height) WorkSize(int width,int height){var w=Math.Clamp((width+3)/4,1,MaxWork);return(w,Math.Max(1,(int)Math.Round((double)w*height/width)));}
  internal static (int Width,int Height) BlobSize((int Width,int Height) work)=>(Math.Max(1,(work.Width+1)/2),Math.Max(1,(work.Height+1)/2));
  internal static float ThresholdFade(double threshold)=>Smooth(0,1,Math.Clamp((1f-(float)threshold)/FadeSpan,0f,1f));
+ internal static float CompositeGain(CompositionSettings s)=>(float)s.FlareIntensity*(s.ClassicFlare?1f:ThresholdFade(s.FlareThreshold));
  // Per-ghost constants (scale, chromatic split, tint × gain) and the halo ring directions, identical on both paths.
  internal static (float Scale,float Fringe,float R,float G,float B)[] Ghosts()
  {
@@ -178,6 +190,13 @@ static class LensFlareMath
  }
  internal static readonly float[] PrefilterOffsets=[..Enumerable.Range(-4,9).Select(y=>y*.375f)];
  internal static readonly float[] PrefilterWeights=Normalize([..Enumerable.Range(-4,9).Select(y=>MathF.Exp(-y*y/8f))]);
+ // Keep the original nine taps at 1x. Wider streaks add densely spaced taps rather than pulling nine samples apart into visible bands.
+ internal static (float[] Offsets,float[] Weights) StreakPrefilter(double thickness)
+ {
+  if(thickness==1)return(PrefilterOffsets,PrefilterWeights);
+  var half=(int)Math.Ceiling(4*thickness);var sigma=(float)thickness;
+  return([..Enumerable.Range(-half,2*half+1).Select(y=>y*.375f)],Normalize([..Enumerable.Range(-half,2*half+1).Select(y=>MathF.Exp(-y*y/(8f*sigma*sigma)))]));
+ }
  static float[] Normalize(float[] w){var s=w.Sum();return [..w.Select(v=>v/s)];}
  internal static float Border2(float u,float v,float aspect)=>Smooth(0,Border,Math.Min(u,1-u)*aspect)*Smooth(0,Border,Math.Min(v,1-v));
 
@@ -189,14 +208,15 @@ static class LensFlareMath
   int x0=Math.Clamp(ix,0,w-1),x1=Math.Clamp(ix+1,0,w-1),y0=Math.Clamp(iy,0,h-1),y1=Math.Clamp(iy+1,0,h-1);
   for(var c=0;c<4;c++){var a=map[(y0*w+x0)*4+c];var b=map[(y0*w+x1)*4+c];var d=map[(y1*w+x0)*4+c];var e=map[(y1*w+x1)*4+c];var top=a+(b-a)*fx;var bottom=d+(e-d)*fx;rgba[c]=top+(bottom-top)*fy;}
  }
- // `grade` maps one top-down source pixel to graded linear RGB (the same grade as the composition, without aberration or bloom).
+ // `grade` maps one top-down source pixel to graded linear RGB, or neutral linear RGB for Classic. Classic's fixed sensitivity
+ // finds ordinary bright lights without changing the image exposure, contrast or colour balance.
  internal static Maps Compute(int width,int height,Func<int,int,(float R,float G,float B)> grade,CompositionSettings s,LookSun? sun)
  {
   var (qw,qh)=WorkSize(width,height);var aspect=(float)width/height;var threshold=(float)s.FlareThreshold;
   // 1. bright: gated graded colour and plain mean luminance per work texel
   var bright=new float[qw*qh*4];
   Parallel.For(0,qh,j=>{var (y0,y1)=AutoExposureMath.Cell(j,qh,height);for(var i=0;i<qw;i++){var (x0,x1)=AutoExposureMath.Cell(i,qw,width);float r=0,g=0,b=0,l=0;
-   for(var y=y0;y<y1;y++)for(var x=x0;x<x1;x++){var c=grade(x,y);var lum=Luma(c.R,c.G,c.B);var gate=Smooth(threshold,Ceil,lum);r+=c.R*gate;g+=c.G*gate;b+=c.B*gate;l+=lum;}
+   for(var y=y0;y<y1;y++)for(var x=x0;x<x1;x++){var c=grade(x,y);if(s.ClassicFlare)c=(c.R*ClassicSourceGain,c.G*ClassicSourceGain,c.B*ClassicSourceGain);var lum=Luma(c.R,c.G,c.B);var gate=Smooth(threshold,Ceil,lum);r+=c.R*gate;g+=c.G*gate;b+=c.B*gate;l+=lum;}
    var n=(float)((y1-y0)*(x1-x0));var k=(j*qw+i)*4;bright[k]=r/n;bright[k+1]=g/n;bright[k+2]=b/n;bright[k+3]=l/n;}});
   // 2. source: small, isolated sources only, faded at the frame edge; plus the sun found from its direction
   var source=new float[qw*qh*4];var isoR=IsoRadius*qh;var wideR=WideRadius*qh;var sunStrength=(float)s.FlareSun;
@@ -228,8 +248,8 @@ static class LensFlareMath
   var streak=new float[qw*qh*4];
   if(s.FlareStreak>0)
   {
-   var pre=new float[qw*qh*4];
-   Parallel.For(0,qh,j=>{Span<float> t=stackalloc float[4];for(var i=0;i<qw;i++){float r=0,g=0,b=0;for(var k=0;k<9;k++){Bilinear(source,qw,qh,(i+.5f)/qw,(j+.5f+PrefilterOffsets[k])/qh,t);r+=t[0]*PrefilterWeights[k];g+=t[1]*PrefilterWeights[k];b+=t[2]*PrefilterWeights[k];}var o=(j*qw+i)*4;pre[o]=r;pre[o+1]=g;pre[o+2]=b;pre[o+3]=1;}});
+   var pre=new float[qw*qh*4];var filter=StreakPrefilter(s.FlareStreakThickness);
+   Parallel.For(0,qh,j=>{Span<float> t=stackalloc float[4];for(var i=0;i<qw;i++){float r=0,g=0,b=0;for(var k=0;k<filter.Offsets.Length;k++){Bilinear(source,qw,qh,(i+.5f)/qw,(j+.5f+filter.Offsets[k])/qh,t);r+=t[0]*filter.Weights[k];g+=t[1]*filter.Weights[k];b+=t[2]*filter.Weights[k];}var o=(j*qw+i)*4;pre[o]=r;pre[o+1]=g;pre[o+2]=b;pre[o+3]=1;}});
    var weights=StreakWeights(qw,s.FlareStreakLength);var tint=StreakTints[s.FlareStreakTint];var gain=(float)s.FlareStreak;
    Parallel.For(0,qh,j=>{for(var i=0;i<qw;i++){float r=0,g=0,b=0;for(var x=0;x<qw;x++){var w=weights[Math.Abs(x-i)];if(w==0)continue;var k=(j*qw+x)*4;r+=pre[k]*w;g+=pre[k+1]*w;b+=pre[k+2]*w;}
     var l=Luma(r,g,b)*1.7f;r+=(tint.R*l-r)*.85f;g+=(tint.G*l-g)*.85f;b+=(tint.B*l-b)*.85f;var o=(j*qw+i)*4;streak[o]=(1f-MathF.Exp(-StreakGain*r))*gain;streak[o+1]=(1f-MathF.Exp(-StreakGain*g))*gain;streak[o+2]=(1f-MathF.Exp(-StreakGain*b))*gain;streak[o+3]=1;}});
@@ -237,12 +257,12 @@ static class LensFlareMath
   // 6. budget: full while little of the frame is near white; a visible sun keeps it
   float area=0;Span<float> q=stackalloc float[4];for(var y=0;y<16;y++)for(var x=0;x<16;x++){Bilinear(bright,qw,qh,(x+.5f)/16f,(y+.5f)/16f,q);area+=Smooth(BudgetLo,BudgetHi,q[3]);}area/=256f;
   var budget=MathF.Pow(Math.Clamp(BudgetArea/Math.Max(area,1e-9f),0f,1f),BudgetPow);if(sun is {Visibility:>0} visible&&sunStrength>0)budget=Math.Max(budget,visible.Visibility);
-  return new(qw,qh,ghost,streak,budget,bright,source);
+  return new(qw,qh,ghost,streak,s.ClassicFlare?1f:budget,bright,source);
  }
  // Screen blend of the saturated flare onto a display-space colour.
  internal static (float R,float G,float B) Composite(Maps maps,float u,float v,float r,float g,float b,CompositionSettings s,Span<float> scratch)
  {
-  var tint=Tints[s.FlareTint];var gain=(float)s.FlareIntensity*ThresholdFade(s.FlareThreshold)*maps.Budget;
+  var tint=Tints[s.FlareTint];var gain=CompositeGain(s)*maps.Budget;
   Bilinear(maps.Ghost,maps.WorkWidth,maps.WorkHeight,u,v,scratch);float gr=scratch[0]*tint.R,gg=scratch[1]*tint.G,gb=scratch[2]*tint.B;
   Bilinear(maps.Streak,maps.WorkWidth,maps.WorkHeight,u,v,scratch);
   var fr=1f-MathF.Exp(-Math.Max((gr+scratch[0])*gain,0f));var fg=1f-MathF.Exp(-Math.Max((gg+scratch[1])*gain,0f));var fb=1f-MathF.Exp(-Math.Max((gb+scratch[2])*gain,0f));

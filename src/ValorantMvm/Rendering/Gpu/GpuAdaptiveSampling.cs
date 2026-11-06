@@ -19,7 +19,7 @@ sealed partial class GpuWorldRenderer
    if(i==0u){uint before=atomicAdd(totalLow,counts[0]);if(before>0xffffffffu-counts[0])atomicAdd(totalHigh,1u);atomicAdd(activePixels,unfinished[0]);atomicMin(minimumSamples,smallest[0]);atomicMax(maximumSamples,largest[0]);}
   }
   """;
- int adaptiveTraceProgram,sampleCountsTex,varianceTex,traceStatisticsProgram,traceStatisticsBuffer;
+ int sampleCountsTex,varianceTex,traceStatisticsProgram,traceStatisticsBuffer;
  bool traceAdaptiveSampling;double traceNoiseThreshold;int traceMinimumSamples;
  long tracePixelSamples,traceConvergedPixels;int traceMinPixelSamples,traceMaxPixelSamples;
  readonly uint[] traceSummaryData=new uint[5];

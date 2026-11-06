@@ -7,12 +7,14 @@ namespace ValorantMvm;
 // A rational clock avoids silently turning 30000/1001 into 30 fps during video encoding.
 readonly record struct VideoFrameRate
 {
+ // Frame times land on the millisecond replay clock, so 1000 fps is the highest rate where every frame is a distinct moment.
+ internal const int MaxFps=1000;
  public int Numerator {get;}
  public int Denominator {get;}
  public double Value=>Numerator/(double)Denominator;
  public string FfmpegValue=>$"{Numerator}/{Denominator}";
  VideoFrameRate(int numerator,int denominator){Numerator=numerator;Denominator=denominator;}
- public static VideoFrameRate Parse(string text)=>TryParse(text,out var value)?value:throw new InvalidDataException("Frame rate must be 1–240 fps, for example 24, 29.97 or 30000/1001.");
+ public static VideoFrameRate Parse(string text)=>TryParse(text,out var value)?value:throw new InvalidDataException("Frame rate must be 1–1000 fps, for example 24, 29.97 or 30000/1001.");
  public static VideoFrameRate FromDouble(double value)=>Parse(value.ToString("0.######",CultureInfo.InvariantCulture));
  public static bool TryParse(string? text,out VideoFrameRate value)
  {
@@ -24,27 +26,38 @@ readonly record struct VideoFrameRate
   }
   else
   {
-   if(!decimal.TryParse(text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var number)||number<1||number>240)return false;
+   if(!decimal.TryParse(text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out var number)||number<1||number>MaxFps)return false;
    // Six decimal places is more precise than the millisecond replay source clock; reject extra precision rather than round it.
    var scaled=number*1_000_000m;if(decimal.Truncate(scaled)!=scaled)return false;n=(long)scaled;d=1_000_000;
   }
-  if(n<=0||d<=0||n/(double)d is <1 or >240)return false;
+  if(n<=0||d<=0||n/(double)d is <1 or >MaxFps)return false;
   var gcd=Gcd(n,d);n/=gcd;d/=gcd;if(n>int.MaxValue||d>int.MaxValue)return false;
   value=new((int)n,(int)d);return true;
  }
  static long Gcd(long a,long b){while(b!=0){var t=b;b=a%b;a=t;}return a;}
- internal void Validate(){if(Numerator<=0||Denominator<=0||Value is <1 or >240)throw new InvalidDataException("Frame rate must be 1–240 fps.");}
+ internal void Validate(){if(Numerator<=0||Denominator<=0||Value is <1 or >MaxFps)throw new InvalidDataException("Frame rate must be 1–1000 fps.");}
  public override string ToString()=>Denominator==1?Numerator.ToString(CultureInfo.InvariantCulture):FfmpegValue;
  // Work-area end is exclusive: a 1 second, 24 fps work area produces 24 frames and a 1 second movie.
- public long[] FrameTimes(long startMs,long endMs)
+ // speed below 1 is slow motion: frames sit closer together on the replay clock, so the movie runs longer than its work area.
+ public long[] FrameTimes(long startMs,long endMs,double speed=1)
  {
   Validate();if(startMs<0||endMs<=startMs)throw new InvalidDataException("The render work area must have an end after its start.");
-  var countDecimal=decimal.Ceiling((endMs-(decimal)startMs)*Numerator/(1000m*Denominator));
+  if(!ReplaySpeed.Valid(speed))throw new InvalidDataException(ReplaySpeed.Range);var step=(decimal)speed;var countDecimal=decimal.Ceiling((endMs-(decimal)startMs)*Numerator/(1000m*Denominator*step));
   if(countDecimal>int.MaxValue)throw new InvalidDataException("The render work area contains too many frames.");
   var count=(int)countDecimal;var frames=new long[count];
-  for(var i=0;i<count;i++)frames[i]=startMs+(long)decimal.Floor(i*1000m*Denominator/Numerator);
+  for(var i=0;i<count;i++)frames[i]=startMs+(long)decimal.Floor(i*1000m*Denominator*step/Numerator);
   return frames;
  }
+}
+
+// Speed of the replay against real time, for playback and slow-motion renders. Typed as 0.1 or 0.1x.
+static class ReplaySpeed
+{
+ internal const double Min=.01,Max=4;internal const string Range="Speed must be 0.01x to 4x.";
+ internal static bool Valid(double speed)=>double.IsFinite(speed)&&speed is >=Min and <=Max;
+ internal static bool TryParse(string? text,out double speed){speed=0;text=text?.Trim().TrimEnd('x','X').TrimEnd();return double.TryParse(text,NumberStyles.AllowDecimalPoint,CultureInfo.InvariantCulture,out speed)&&Valid(speed);}
+ internal static string Number(double speed)=>speed.ToString("0.###",CultureInfo.InvariantCulture);
+ internal static string Display(double speed)=>Number(speed)+"x";
 }
 
 sealed record VideoExportResult(string OutputPath,long Frames,VideoFrameRate Fps,int Width,int Height,bool AudioIncluded,ExportFormat Format=ExportFormat.H264,VideoRange Range=VideoRange.Limited)
@@ -97,6 +110,8 @@ sealed class VideoExport : IAsyncDisposable
   this.process=process;this.temporaryPath=temporaryPath;this.outputPath=outputPath;this.width=width;this.height=height;this.encoding=encoding;frameBytes=checked(width*height*(encoding.Deep?8:4));this.fps=fps;this.audioPath=audioPath;jobToken=ct;
   readErrors=ReadErrorsAsync(process,errors);cancellation=ct.Register(AbortProcess);
  }
+ // A slow-motion movie gets its real-time audio slowed with it (pitch falls, like tape), so sound stays on its frames.
+ internal double AudioSpeed {get;set;}=1;
  public long FramesWritten=>frames;
  public string OutputPath=>outputPath;
  public VideoEncoding Encoding=>encoding;
@@ -107,7 +122,7 @@ sealed class VideoExport : IAsyncDisposable
   {
    try{var file=Path.Combine(folder.Trim().Trim('"'),"ffmpeg.exe");if(File.Exists(file))return Path.GetFullPath(file);}catch(ArgumentException){}catch(NotSupportedException){}
   }
-  throw new FileNotFoundException("The movie encoder is missing. Restore media/ffmpeg.exe from the VALORANT Movie Maker package.");
+  throw new FileNotFoundException("FFmpeg was not found: put ffmpeg.exe on PATH or in a media folder next to the app (see README).");
  }
  public static Task<VideoExport> StartAsync(string path,int width,int height,VideoFrameRate fps,string? audioPath=null,CancellationToken ct=default)=>StartAsync(path,width,height,fps,new VideoEncoding(),audioPath,ct);
  public static Task<VideoExport> StartAsync(string path,int width,int height,VideoFrameRate fps,VideoEncoding encoding,string? audioPath=null,CancellationToken ct=default)
@@ -197,7 +212,7 @@ sealed class VideoExport : IAsyncDisposable
   var exactDuration=frames*(decimal)fps.Denominator/fps.Numerator;var audioSamples=ReplayAudioSampleClock.ForVideoFrames(frames,fps.Numerator,fps.Denominator);
   muxTemporaryPath=Path.Combine(Path.GetDirectoryName(outputPath)!,"."+Path.GetFileNameWithoutExtension(outputPath)+"-"+Guid.NewGuid().ToString("N")+".muxing"+encoding.Info.Extension);
   var info=new ProcessStartInfo(FindEncoder()){UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true};void Add(params string[] args){foreach(var arg in args)info.ArgumentList.Add(arg);}
-  Add("-hide_banner","-loglevel","error","-nostats","-n","-i",temporaryPath,"-i",audioPath!,"-map","0:v:0","-map","1:a:0","-c:v","copy");if(encoding.ProRes)Add("-c:a","pcm_s16le");else Add("-c:a","aac","-b:a","192k");Add("-ar","48000","-ac","2","-af",$"aresample=48000,apad=whole_len={audioSamples.ToString(CultureInfo.InvariantCulture)},atrim=end_sample={audioSamples.ToString(CultureInfo.InvariantCulture)}","-t",exactDuration.ToString("0.################",CultureInfo.InvariantCulture),"-movflags",encoding.ProRes?"+faststart+write_colr":"+faststart",muxTemporaryPath);
+  Add("-hide_banner","-loglevel","error","-nostats","-n","-i",temporaryPath,"-i",audioPath!,"-map","0:v:0","-map","1:a:0","-c:v","copy");if(encoding.ProRes)Add("-c:a","pcm_s16le");else Add("-c:a","aac","-b:a","192k");Add("-ar","48000","-ac","2","-af",$"aresample=48000,{(AudioSpeed==1?"":$"asetrate={Math.Round(48000*AudioSpeed).ToString(CultureInfo.InvariantCulture)},aresample=48000,")}apad=whole_len={audioSamples.ToString(CultureInfo.InvariantCulture)},atrim=end_sample={audioSamples.ToString(CultureInfo.InvariantCulture)}","-t",exactDuration.ToString("0.################",CultureInfo.InvariantCulture),"-movflags",encoding.ProRes?"+faststart+write_colr":"+faststart",muxTemporaryPath);
   using var mux=new Process{StartInfo=info};var log=new StringBuilder();Task? read=null;var started=false;muxProcess=mux;
   using var stop=ct.Register(AbortProcess);
   try

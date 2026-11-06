@@ -296,7 +296,7 @@ static partial class NativeVfxVerification
    var coreSurface=vfx.SurfaceFor(core);var shellSurface=vfx.SurfaceFor(shell);
    Require(coreSurface is {Opaque:true,Unlit:true}&&coreSurface.Blend.EndsWith("BLEND_Opaque",StringComparison.Ordinal)&&shellSurface is {Unlit:false}&&shellSurface.Blend.EndsWith("BLEND_Opaque",StringComparison.Ordinal),
     "The recon bolt's core (Hunter_Q_Emissive_MI, unlit) and shell (Hunter_Q_Arrow_MI, lit) use their instance blend override Opaque, not the parent's translucent blend");
-   Require(flight.WhiteHot>=20,"The opaque unlit core renders white-hot in raster (HDR emission (10,500,10000) x its texture saturates the filmic tonemap)");
+   Require(flight.WhiteHot>=20,"The opaque unlit core renders white-hot in raster (HDR emission (10,500,10000) x its texture saturates the ACES tonemap)");
    Require(flight.TracedBlue>0,"The traced close-up adds blue-dominant pixels around the bolt (native trail/glow and HDR bloom)");
   }
   // HDR coverage (GpuNativeVfx.HdrCoverage, FX mode 5) with synthetic unlit translucent quads 30 cm in front of a sky-facing camera (no

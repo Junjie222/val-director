@@ -120,7 +120,7 @@ static class CompositionVerification
 
   // A requested preview snapshots the same full look/lens state used by final output, with bounded CPU-described work.
   var previewSource=authored with{PreviewEnabled=true,TracedPreview=true};
-  var previewSamples=new[]{0,64,128,256};
+  var previewSamples=new[]{0,64,128,256,16};
   for(var quality=0;quality<previewSamples.Length;quality++)
   {
    var request=RenderPreviewRequest.Create(previewSource,quality,3840,2160);
@@ -145,7 +145,7 @@ static class CompositionVerification
    "Later grade, focus and legacy preview edits cannot alter an existing preview request snapshot");
   Refused<ArgumentNullException>(()=>RenderPreviewRequest.Create(null!,1,640,360),"A preview request refuses null composition");
   Refused<InvalidDataException>(()=>RenderPreviewRequest.Create(neutral with{ExposureEv=5},1,640,360),"A preview request validates its captured composition");
-  foreach(var invalidQuality in new[]{-1,4})Refused<ArgumentOutOfRangeException>(()=>RenderPreviewRequest.Create(neutral,invalidQuality,640,360),"A preview request refuses quality "+invalidQuality);
+  foreach(var invalidQuality in new[]{-1,5})Refused<ArgumentOutOfRangeException>(()=>RenderPreviewRequest.Create(neutral,invalidQuality,640,360),"A preview request refuses quality "+invalidQuality);
   foreach(var dimensions in new[]{(Width:0,Height:360),(Width:-1,Height:360),(Width:640,Height:0),(Width:640,Height:-1),(Width:15,Height:16),(Width:16,Height:15),(Width:16385,Height:16)})
    Refused<ArgumentOutOfRangeException>(()=>RenderPreviewRequest.Create(neutral,1,dimensions.Width,dimensions.Height),"A preview request refuses unsupported dimensions "+dimensions.Width+" by "+dimensions.Height);
 

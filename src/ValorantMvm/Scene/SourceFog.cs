@@ -4,8 +4,9 @@ namespace ValorantMvm;
 
 // Recovered Pitt_Lighting ExponentialHeightFog4 (the map's only height fog). Hash-pinned. Source values:
 // density, height falloff, max opacity, start distance, fog and directional inscattering colours, fog height.
-// The shading follows the public UE4 exponential height-fog line integral (density and falloff /1000 per cm,
-// exp2 form). Directional inscattering exponent 4 and start 10,000 cm are UE defaults, because the export omits them.
+// The shading is an analytic exponential height-fog line integral (density and falloff /1000 per cm, exp2 form),
+// matching the exported data's units. Directional inscattering exponent 4 and start 10,000 cm are the engine's
+// documented defaults, because the export omits them.
 // The Ares fog shader itself is not recovered.
 static class SourceFog
 {

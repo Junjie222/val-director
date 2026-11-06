@@ -68,6 +68,7 @@ internal sealed class AbilityPresentation
    }
   }
   result.AddRange(AgentKitStates.WorldActors(data,frame.TimeMs));
+  result.AddRange(HavenChamberWorld.Sample(data,frame.TimeMs));result.AddRange(HavenJettKnives.Sample(frame.TimeMs));
   if(Environment.GetEnvironmentVariable("MVM_ABILITY_SHIELDS_OFF")!="1")
   {
    var match=MatchData.LoadBundled();foreach(var source in data.At(frame.TimeMs).Where(x=>x.Kind=="iso_shield"&&x.ContextCharacterGuid!=frame.PovCharacterGuid))

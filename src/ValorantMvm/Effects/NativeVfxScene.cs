@@ -72,8 +72,15 @@ internal static partial class NativeVfxScene
  {
   var parts=new List<Part>();if(!Enabled)return parts;var vfx=NativeVfx.LoadBundled();var data=AbilityData.LoadBundled();var t=frame.TimeMs;using var auditOff=NativeVfx.CacheAuditOff();using var particleScope=BeginParticleSamples(frame,vfx);
   var view=View.Of(frame.Camera);activeVfxView=view;var eye=view.Eye;
-  foreach(var o in data.WorldObjects)
+  int? viewedDrone=null;
+  if(HavenSovaMotion.IsDronePov(frame))
   {
+   var match=MatchData.LoadBundled();var player=PresentationBindings.Player(frame);
+   if(player>=0&&player<match.Players.Count)viewedDrone=match.PossessedPawnAt(player,t);
+  }
+  foreach(var o in data.PresentationWorldObjects)
+  {
+   if(o.PresentationAnchorOnly||HavenSovaMotion.HideOwnDrone(frame,o,viewedDrone))continue;
    // Only world actors: equipment objects are held abilities (their 1P/3P weapon meshes follow the owner, not a world point); the
    // Iso arena/orbs/shields/covers keep their dedicated native presentation.
    if(o.Kind is not("world_object" or "projectile" or "ability_pawn")||t<o.StartMs||t>=o.EndMsExclusive+TailMs)continue;
@@ -89,8 +96,10 @@ internal static partial class NativeVfxScene
     }
    }
    else if(PawnPath(vfx,o) is { } path){at=path;basis="recorded pawn movement track";}
-   else{var m=Trs((Vector3D)Ue(o.LocationCm),new(o.PitchDeg,o.YawDeg,o.RollDeg),new(1,1,1));at=_=>m;basis="recorded spawn transform";}
-   var ally=Ally(o,frame);notes?.Add($"{o.ClassPath} #{o.ActorGuid}: {basis}; viewer {(ally is null?"relation unknown (CDO materials)":ally.Value?"ally":"enemy")}");
+   else{var m=Trs((Vector3D)Ue(o.LocationCm),new(o.PitchDeg,o.YawDeg,o.RollDeg),new(1,1,1));at=_=>m;basis=o.OrientationEvidence=="recorded rotation"?"recorded spawn transform":"recorded spawn location/lifecycle; "+o.OrientationEvidence;}
+   var ally=Ally(o,frame);
+   if(TryAddOmenSmokeZone(parts,vfx,actor,o,age,eye,ally,notes))continue;
+   notes?.Add($"{o.ClassPath} #{o.ActorGuid}: {basis}; viewer {(ally is null?"relation unknown (CDO materials)":ally.Value?"ally":"enemy")}");
    relation=InAuditScope(o.ClassPath)?ally:null;killOnDeactivate=InAuditScope(o.ClassPath)&&o.Kind=="projectile";using var auditScope=NativeVfx.EnterAudit(InAuditScope(o.ClassPath));
    AddActor(parts,vfx,actor,new(at,age,stop,o.ActorGuid,o.ClassPath),active,view,false,ally);
    if(InAuditScope(o.ClassPath))AddWorldFx(parts,vfx,actor,o,at,age,stop,ally,eye,notes);
@@ -100,6 +109,8 @@ internal static partial class NativeVfxScene
   // Owner effect containers on recorded ability windows (Reyna's kit: NativeVfxReyna.cs), as seen in the world.
   AddOwnerEffects(parts,vfx,frame,eye,notes);
   if(IsoUltEnabled)IsoUltWorld(parts,vfx,data,MatchData.LoadBundled(),frame,eye,notes);
+  AddRecordedKitEffects(parts,vfx,frame,eye,notes);
+  AddJettKnifeTrails(parts,vfx,frame,eye,notes);
   if(CheckParts is { } extra)parts.AddRange(extra(frame));
   if(SourceFilter is { } keep)parts.RemoveAll(p=>!keep(p.Source));return Sorted(parts);
  }
@@ -168,7 +179,7 @@ internal static partial class NativeVfxScene
   var byName=actor.Components.ToDictionary(c=>c.Name,StringComparer.Ordinal);
   Matrix3D Local(NativeVfx.Component c,int depth=0)
   {var m=Trs(c.Location,c.RotationDeg,c.Scale);if(depth<8&&c.Parent is { } p&&byName.TryGetValue(p,out var parent))m.Append(Local(parent,depth+1));return m;}
-  foreach(var c in actor.Components.Where(c=>c.Visible&&(pov||!FirstPersonOnly(actor,c))))
+  foreach(var c in actor.Components.Where(c=>c.Visible&&(pov||!FirstPersonOnly(actor,c))&&AgentKitStates.LeerComponentVisible(actor.Path,c.Name,ally)))
   {
    var local=Local(c);
    // A particle component that does not auto-activate is started by blueprint script. The replay records only the actor's spawn,
@@ -217,6 +228,7 @@ internal static partial class NativeVfxScene
  static void AddSystem(List<Part> parts,NativeVfx vfx,NativeVfx.ParticleSystemData system,Owner owner,Point3D eye,bool pov,bool? ally=null,bool smoke=false)=>AddSystem(parts,vfx,system,owner,pov?View.Pov:activeVfxView with{Eye=eye},pov,ally,smoke);
  static void AddSystem(List<Part> parts,NativeVfx vfx,NativeVfx.ParticleSystemData system,Owner owner,View view,bool pov,bool? ally=null,bool smoke=false)
  {
+  if(Translatable(system) is not { } drawn)return;system=drawn;
   var now=owner.At(owner.Age);var ribbons=new Dictionary<NativeVfx.Emitter,List<(NativeVfx.Particle P,Point3D C,double Scale)>>();var eye=view.Eye;var beams=new List<(NativeVfx.Particle P,Point3D C,double Scale)>();var start=parts.Count;void Tag(int from,int order){for(var k=from;k<parts.Count;k++)parts[k]=parts[k] with{Order=order};}
   var live=CameraParticles(vfx,system,owner,ally,now);
   var hidden=Undrawn(live);
@@ -283,7 +295,7 @@ internal static partial class NativeVfxScene
   return hidden;
  }
  // A mesh particle's rotation (no scale or translation). Not camera facing: the MeshRotation payload (degrees, pitch/yaw/roll) in the
- // emitter frame (the frame at birth for world-space emitters). Camera facing (TypeDataMesh bCameraFacing), per UE4's documented
+ // emitter frame (the frame at birth for world-space emitters). Camera facing (TypeDataMesh bCameraFacing), by the exported
  // CameraFacingOption: XAxisFacing_* turn the mesh X axis toward the camera with the named local axis (Z, -Z, Y, -Y) as close to
  // world up as it gets (NoUp: the shortest turn of X); LockedAxis_* keep X on the AxisLockOption axis (EPAL_NONE taken as X; emitter
  // axes for local space) and VelocityAligned_* keep X along the particle velocity, each turning the named axis toward the camera
@@ -360,7 +372,7 @@ internal static partial class NativeVfxScene
    parts.Add(new(Native(v),[0,1,2,0,2,3],surface,emission,alpha,surface.Additive,false,"ribbon",source,(a.C-eye).Length));
   }
  }
- // A sprite quad as UE4's sprite vertex factory spans it (engine behaviour translated, not exported code). Tangents by alignment:
+ // A sprite quad spanned from the exported screen-alignment setting. Tangents by alignment:
  // PSA_Square/PSA_Rectangle use the camera's own right and up (view-plane facing); PSA_FacingCameraPosition turns toward the camera
  // position with world Z up; PSA_Velocity spans (direction to camera x velocity, velocity) with the velocity unprojected; axis locks
  // replace the camera axes with fixed emitter axes (EPAL_X: Y right, Z up; EPAL_Y: X, Z; EPAL_Z: X, Y; the negative locks negate

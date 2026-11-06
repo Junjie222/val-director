@@ -16,6 +16,16 @@ sealed partial class GpuWorldRenderer
  readonly Dictionary<(int Guid,int Part),PlayerGpu> playerGpu=[];
  readonly Dictionary<(Material Material,bool Blend,bool Opaque,bool Double,int Fade,string? Effect),GpuMaterial> playerMaterialVariants=[];
  readonly Dictionary<Material,(int Normal,int Mra)> characterMaterialTextures=new(ReferenceEqualityComparer.Instance);
+ readonly Dictionary<int,(Point3D Root,float[] Sh)> playerVolumeSamples=[];
+ internal int PlayerVolumeSearches {get;private set;}internal int PlayerBoundsBuilds {get;private set;}
+ static readonly float[] playerNormalToWorld=[1,0,0,0,1,0,0,0,1];
+ float[] PlayerVolume(RecordedPlayers.Instance player)
+ {
+  // Opaque and translucent parts use the same recovered lighting at the same
+  // exact root. Avoid searching the complete light volume again for each part.
+  if(playerVolumeSamples.TryGetValue(player.Guid,out var cached)&&cached.Root==player.Root)return cached.Sh;
+  var sh=SampleVolume(player.Root.X,player.Root.Y,player.Root.Z+90);playerVolumeSamples[player.Guid]=(player.Root,sh);PlayerVolumeSearches++;return sh;
+ }
  GpuMaterial CharacterMaterial(Material source,GpuMaterial result)
  {
   if(!CharacterMaterials.TryGet(source,out var optional)||optional is not { } surface)return result;
@@ -26,17 +36,20 @@ sealed partial class GpuWorldRenderer
   return result with{NormalMapped=textures.Normal!=0||result.NormalMapped,NormalTexture=textures.Normal!=0?textures.Normal:result.NormalTexture,MraTexture=textures.Mra!=0?textures.Mra:result.MraTexture};
  }
  sealed class PlayerGpu
- {internal required GpuMesh Mesh;internal required float[] Vertices;internal required int[] Indices;}
+ {
+  internal required GpuMesh Mesh;internal required float[] Vertices;internal required int[] Indices;
+  internal float[]? BoundsVertices;internal Point3D BoundsRoot;internal double BoundsYaw;internal GpuBounds WorldBounds;
+ }
  sealed record TranslucentDraw(GpuMesh Mesh,GpuBounds Bounds,RecordedPlayers.Instance? Player=null,int Group=LayerWorld);
- long playersTime=long.MinValue;int playersExclude=int.MinValue;bool playersStates;IReadOnlyList<RecordedPlayers.Instance> sampledPlayers=[];
+ long playersTime=long.MinValue;int playersExclude=int.MinValue;bool playersStates;IReadOnlyList<CineSkinOverride>? playersSkins;IReadOnlyList<RecordedPlayers.Instance> sampledPlayers=[];
  internal void InitializePlayers(){if(RecordedPlayers.Available)recordedPlayers=RecordedPlayers.LoadBundled();}
  IReadOnlyList<RecordedPlayers.Instance> PlayersAt(ReplayFrame frame)
  {
   if(!PlayersEnabled)return [];
-  if(playersTime!=frame.TimeMs||playersExclude!=frame.PovCharacterGuid||playersStates!=AgentKitStates.Enabled){playersTime=frame.TimeMs;playersExclude=frame.PovCharacterGuid;playersStates=AgentKitStates.Enabled;sampledPlayers=recordedPlayers!.Sample(frame.TimeMs,frame.PovCharacterGuid);}
+  if(playersTime!=frame.TimeMs||playersExclude!=frame.PovBodyGuid||playersStates!=AgentKitStates.Enabled||!ReferenceEquals(playersSkins,frame.WorldSkins)){playersTime=frame.TimeMs;playersExclude=frame.PovBodyGuid;playersStates=AgentKitStates.Enabled;playersSkins=frame.WorldSkins;sampledPlayers=recordedPlayers!.Sample(frame.TimeMs,frame.PovBodyGuid,frame.WorldSkins);}
   // A shot camera begins at the recording POV. Keep a body from enclosing the eye while
   // the camera is inside its capsule; re-evaluate at the same replay time while flying.
-  var selected=frame.PovCharacterGuid>0?sampledPlayers:sampledPlayers.Where(p=>!CameraInsidePlayer(p,frame.Camera)).ToArray();
+  var selected=frame.PovBodyGuid>0?sampledPlayers:sampledPlayers.Where(p=>!CameraInsidePlayer(p,frame.Camera)).ToArray();
   // Reyna's Empress Dismiss hides her from enemy viewers (AgentKitStates.VisibleTo).
   if(selected.Any(p=>p.Effect=="reyna_dismiss_hidden"))selected=selected.Where(p=>AgentKitStates.VisibleTo(p,frame)).ToArray();
   // Offscreen acceptance can isolate a specific corpse from nearby living actors.
@@ -48,6 +61,10 @@ sealed partial class GpuWorldRenderer
  {
   var step=(int)Math.Round(Math.Clamp(opacity,0,1)*16);var key=(part.Material,part.Blend,part.OpaqueAlpha,part.DoubleSided,step,effect);
   if(playerMaterialVariants.TryGetValue(key,out var cached))return cached;
+  var measureClock=FreecamMeasure.Active?System.Diagnostics.Stopwatch.StartNew():null;try{return PlayerMaterialCore(part,opacity,effect,key,step);}finally{if(measureClock is not null){FreecamMeasure.MaterialBuilds++;FreecamMeasure.MaterialMs+=measureClock.Elapsed.TotalMilliseconds;}}
+ }
+ GpuMaterial PlayerMaterialCore(RecordedPlayers.Part part,float opacity,string? effect,(Material Material,bool Blend,bool OpaqueAlpha,bool DoubleSided,int Step,string? Effect) key,int step)
+ {
   var fade=step/16f;var known=materials.ContainsKey(part.Material);var material=CharacterMaterial(part.Material,MaterialFor(part.Material));var result=material with{A=material.A*fade,Blend=part.Blend||material.Blend||fade<1,OpaqueAlpha=(part.OpaqueAlpha||material.OpaqueAlpha)&&fade>=1};
   // Reyna Dismiss: the native 3P_Vampire_E_FX translation (GpuNativeFx.cs); without the native bundle, the older violet tint.
   if(effect=="reyna_dismiss"&&DismissFx() is not null)result=result with{Blend=true,OpaqueAlpha=false,Emissive=true,FxMode=1};
@@ -75,7 +92,13 @@ sealed partial class GpuWorldRenderer
   return cached.Mesh;
  }
  static (float C,float S) PlayerAngle(RecordedPlayers.Instance player){var a=-player.Yaw*Math.PI/180;return((float)Math.Cos(a),(float)Math.Sin(a));}
- static GpuBounds PlayerWorldBounds(RecordedPlayers.Instance player,RecordedPlayers.Part part)
+ GpuBounds PlayerWorldBounds(RecordedPlayers.Instance player,int index)
+ {
+  var part=player.Parts[index];var cached=playerGpu[(player.Guid,index)];
+  if(ReferenceEquals(cached.BoundsVertices,part.Vertices)&&cached.BoundsRoot==player.Root&&cached.BoundsYaw==player.Yaw)return cached.WorldBounds;
+  var bounds=ComputePlayerWorldBounds(player,part);cached.BoundsVertices=part.Vertices;cached.BoundsRoot=player.Root;cached.BoundsYaw=player.Yaw;cached.WorldBounds=bounds;PlayerBoundsBuilds++;return bounds;
+ }
+ static GpuBounds ComputePlayerWorldBounds(RecordedPlayers.Instance player,RecordedPlayers.Part part)
  {
   if(part.Vertices.Length==0)return new(0,0,0,0,0,0,true);
   var (c,s)=PlayerAngle(player);double minX=double.PositiveInfinity,minY=minX,minZ=minX,maxX=double.NegativeInfinity,maxY=maxX,maxZ=maxX;
@@ -89,7 +112,7 @@ sealed partial class GpuWorldRenderer
  void UsePlayer(RecordedPlayers.Instance player)
  {
   var (c,s)=PlayerAngle(player);GL.Uniform1(actorEnabledLoc,1);GL.Uniform3(actorOriginLoc,(float)player.Root.X,(float)player.Root.Y,(float)player.Root.Z);GL.Uniform1(actorCosLoc,c);GL.Uniform1(actorSinLoc,s);
-  if(SourceVolumeEnabled)UseVolume(SampleVolume(player.Root.X,player.Root.Y,player.Root.Z+90),[1,0,0,0,1,0,0,0,1]);
+  if(SourceVolumeEnabled)UseVolume(PlayerVolume(player),playerNormalToWorld);
  }
  void ClearPlayer(){GL.Uniform1(actorEnabledLoc,0);if(volume is not null)GL.Uniform1(volumeLitLoc,0);}
  void DrawTranslucent(TranslucentDraw draw)
@@ -106,7 +129,7 @@ sealed partial class GpuWorldRenderer
    foreach(var player in players)
    {
     UsePlayer(player);
-    for(var i=0;i<player.Parts.Count;i++){if(!PlayerGunsEnabled&&i>=player.BodyParts)continue;var mesh=PlayerMesh(player,i);if(mesh.Material.Blend)translucent.Add(new(mesh,PlayerWorldBounds(player,player.Parts[i]),player,LayerPlayers));else DrawMesh(mesh);}
+    for(var i=0;i<player.Parts.Count;i++){if(!PlayerGunsEnabled&&i>=player.BodyParts)continue;var mesh=PlayerMesh(player,i);if(mesh.Material.Blend)translucent.Add(new(mesh,PlayerWorldBounds(player,i),player,LayerPlayers));else DrawMesh(mesh);}
     LastPlayerBodiesDrawn++;if(PlayerGunsEnabled&&player.GunParts>0){LastPlayerGunsDrawn++;if(player.CosmeticStatus=="native carried cosmetic"){LastPlayerNativeCosmeticsDrawn++;if(player.CosmeticKey is { } key)nativeKeys.Add(key);}}guids.Add(player.Guid);
    }
   }
@@ -146,6 +169,18 @@ sealed partial class GpuWorldRenderer
   }
   return parts;
  }
+ // Builds the GPU materials (textures, variants) of prewarmed weapon cosmetics, at most `budget` per call, on the GL thread while the
+ // Studio is idle, so playback does not build them (measured 90-160 ms each) the first time a skin appears. Returns false when none remain.
+ internal bool PrewarmPlayerMaterials(int budget)
+ {
+  if(recordedPlayers is null)return false;var built=0;
+  foreach(var part in recordedPlayers.PrewarmedWeaponParts())
+  {
+   var key=(part.Material,part.Blend,part.OpaqueAlpha,part.DoubleSided,16,(string?)null);if(playerMaterialVariants.ContainsKey(key))continue;
+   if(built>=budget)return true;PlayerMaterial(part);built++;
+  }
+  return false;
+ }
  internal void DisposePlayers()
- {foreach(var entry in playerGpu.Values){GL.DeleteVertexArray(entry.Mesh.VertexArray);GL.DeleteBuffer(entry.Mesh.VertexBuffer);GL.DeleteBuffer(entry.Mesh.IndexBuffer);}playerGpu.Clear();}
+ {foreach(var entry in playerGpu.Values){GL.DeleteVertexArray(entry.Mesh.VertexArray);GL.DeleteBuffer(entry.Mesh.VertexBuffer);GL.DeleteBuffer(entry.Mesh.IndexBuffer);}playerGpu.Clear();playerVolumeSamples.Clear();}
 }

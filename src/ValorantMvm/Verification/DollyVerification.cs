@@ -95,7 +95,7 @@ static class DollyVerification
    Key(w,System.Windows.Input.Key.Tab);Require(w.PanelsHidden&&w.FlyMode,"Tab hides the panels and enters fly mode in the Shot camera");Key(w,System.Windows.Input.Key.Tab);Require(!w.PanelsHidden&&!w.FlyMode,"Tab again brings the panels back and leaves fly mode");
    Require(w.SaveProject()&&!w.Dirty&&File.Exists(session.PathName),"Ctrl+S saves the project");
    var reopened=store.Open(session.PathName,MatchData.ExpectedDurationMs).Project;var savedShot=reopened.Shots.Single(s=>s.Id==reopened.ActiveShotId);
-   Require(savedShot.Keys.Count==2&&savedShot.Interpolation==CameraInterpolation.Spline&&reopened.SelectedPlayer==other&&reopened.ActiveTab==CineProject.TabShot,"The reopened project has the campath (2 spline keys), selected player and tab");
+   Require(savedShot.Keys.Count==2&&savedShot.Interpolation==CameraInterpolation.Cinematic&&reopened.SelectedPlayer==other&&reopened.ActiveTab==CineProject.TabShot,"The reopened project has the campath (2 cinematic keys), selected player and tab");
   }
   finally{w.Close();}
   File.WriteAllText(Path.Combine(root,"dolly-verification.json"),JsonSerializer.Serialize(new{Passed=true,Checks=checks,Stats=stats,Scope="Off-screen studio window driven through routed key/mouse events and its own methods; physical input, the hidden cursor and on-monitor behaviour are not tested."},new JsonSerializerOptions{WriteIndented=true}));

@@ -54,9 +54,14 @@ static class AtmosphereModel
  // seeded direction 10-40 degrees above the horizon. Returns (intensity, direction toward the flash).
  public static (double Flash,Vector3D Toward) Lightning(CompositionSettings s,double t)
  {
-  if(!double.IsFinite(t)||t<0)return (0,new(0,0,1));var interval=Math.Max(1,s.LightningInterval);var seed=(uint)s.LightningSeed;
-  var k=(uint)Math.Floor(t/interval);if(k>0&&t<Start(k))k--;double Start(uint e)=>e*interval+.5+Random(e+seed)*interval*.35;
-  var age=t-Start(k);var key=k*37u+seed;
+  if(!double.IsFinite(t)||t<0)return (0,new(0,0,1));var interval=Math.Max(1,s.LightningInterval);var seed=(uint)s.LightningSeed;double age;uint key;
+  if(s.LightningCue>0)
+  {
+   // Storm cues: a strike starts 60 ms after the most recent cued kill (recorded times); the same three-stroke flash, keyed by that kill.
+   var cues=StormCues.Times(s.LightningCue);var i=Array.BinarySearch(cues,(long)Math.Floor(t*1000)-60);if(i<0)i=~i-1;if(i<0)return (0,new(0,0,1));
+   age=t-(cues[i]+60)/1000d;key=(uint)(cues[i]%1_000_003)*37u+seed;if(age>1.5)return (0,new(0,0,1));
+  }
+  else{var k=(uint)Math.Floor(t/interval);if(k>0&&t<Start(k))k--;double Start(uint e)=>e*interval+.5+Random(e+seed)*interval*.35;age=t-Start(k);key=k*37u+seed;}
   double Pulse(double start,double duration,double gain){var x=age-start;return x>=0&&x<duration?gain*Math.Exp(-x*6/duration):0;}
   var second=.08+Random(key+81)*.13;var third=second+.13+Random(key+82)*.09;
   var flash=s.LightningStrength*(Pulse(0,.16,1)+Pulse(second,.12,.4+.4*Random(key+83))+Pulse(third,.24,.15+.25*Random(key+84)));
@@ -94,11 +99,13 @@ static class AtmosphereModel
   return moon?open with{Night=1,SunIntensity=.32,SunWarmth=-.7,SunAngularSize=2.5,SkyIntensity=.45,BakedBounce=.1,SunElevation=Math.Max(open.SunElevation,25)}
    :open with{Night=0,SunIntensity=1,SunWarmth=0,SunAngularSize=.5357,SkyIntensity=1,BakedBounce=1};
  }
- public static readonly string[] Times=["Day","Dusk","Night"];
+ public static readonly string[] Times=["Day","Dusk","Night","Dark day"];
  public static CompositionSettings TimeOfDay(CompositionSettings s,int which)=>which switch
  {
   0=>LightSource(s,false) with{SunElevation=Math.Max(SceneKeyCatalog.RecordedSun().Elevation,40),SunWarmth=.05,AutoExposure=false,AutoExposureCompensation=0},
   1=>LightSource(s,false) with{SunElevation=3,SunWarmth=.85,SunIntensity=.9,SunAngularSize=1.2,SkyIntensity=.6,BakedBounce=.55,Night=.15,Clouds=true,CloudCoverage=Math.Max(s.Clouds?s.CloudCoverage:0,.42),AutoExposure=false,AutoExposureCompensation=0},
+  // Dark day: the night light on a daytime sky, so the map stays dark and moody under a bright sky with the sun still visible.
+  3=>LightSource(s,true) with{Night=0,SkyIntensity=1,SunElevation=38,AutoExposure=true,AutoExposureCompensation=-2},
   _=>LightSource(s,true) with{SunElevation=38,Stars=Math.Max(s.Stars,.6),AutoExposure=true,AutoExposureCompensation=-2}
  };
  public static readonly string[] WeatherLooks=["Drizzle","Rain","Storm"];
@@ -109,7 +116,7 @@ static class AtmosphereModel
   _=>s with{Weather=1,RainIntensity=1,RainWind=7,Wetness=1,Puddles=.8,Ripples=1.5,Splashes=1,Lightning=true,LightningInterval=9,LightningStrength=1.5,Clouds=true,CloudCoverage=.95}
  };
  internal static CompositionSettings ResetClouds(CompositionSettings s){var d=new CompositionSettings();return s with{Clouds=false,CloudCoverage=d.CloudCoverage,CloudBaseM=d.CloudBaseM,CloudWindSpeed=d.CloudWindSpeed,CloudWindDirection=d.CloudWindDirection,CloudSoftness=d.CloudSoftness,CloudShadows=d.CloudShadows};}
- internal static CompositionSettings ResetWeather(CompositionSettings s){var d=new CompositionSettings();return s with{Weather=0,RainIntensity=d.RainIntensity,RainWind=d.RainWind,RainWindDirection=d.RainWindDirection,Wetness=d.Wetness,Puddles=d.Puddles,Ripples=d.Ripples,Splashes=d.Splashes,Lightning=false,LightningInterval=d.LightningInterval,LightningStrength=d.LightningStrength,LightningSeed=d.LightningSeed};}
+ internal static CompositionSettings ResetWeather(CompositionSettings s){var d=new CompositionSettings();return s with{Weather=0,RainIntensity=d.RainIntensity,RainWind=d.RainWind,RainWindDirection=d.RainWindDirection,Wetness=d.Wetness,Puddles=d.Puddles,Ripples=d.Ripples,Splashes=d.Splashes,Lightning=false,LightningInterval=d.LightningInterval,LightningStrength=d.LightningStrength,LightningSeed=d.LightningSeed,LightningCue=d.LightningCue};}
  internal static CompositionSettings ResetSkyLight(CompositionSettings s){var d=new CompositionSettings();return s with{SkyIntensity=d.SkyIntensity,Night=0,Stars=d.Stars,MoonSize=d.MoonSize};}
 }
 
@@ -120,6 +127,26 @@ static class AtmosphereEdits
  {
   Clouds=from.Clouds,CloudCoverage=from.CloudCoverage,CloudBaseM=from.CloudBaseM,CloudWindSpeed=from.CloudWindSpeed,CloudWindDirection=from.CloudWindDirection,CloudSoftness=from.CloudSoftness,CloudShadows=from.CloudShadows,
   Night=from.Night,Stars=from.Stars,MoonSize=from.MoonSize,Weather=from.Weather,RainIntensity=from.RainIntensity,RainWind=from.RainWind,RainWindDirection=from.RainWindDirection,Wetness=from.Wetness,Puddles=from.Puddles,
-  Ripples=from.Ripples,Splashes=from.Splashes,Lightning=from.Lightning,LightningInterval=from.LightningInterval,LightningStrength=from.LightningStrength,LightningSeed=from.LightningSeed
+  Ripples=from.Ripples,Splashes=from.Splashes,Lightning=from.Lightning,LightningInterval=from.LightningInterval,LightningStrength=from.LightningStrength,LightningSeed=from.LightningSeed,LightningCue=from.LightningCue,
+  // Flower bloom is scene content, so the same resets keep it.
+  Flowers=from.Flowers,FlowerSpecies=from.FlowerSpecies,FlowerReachM=from.FlowerReachM,FlowerGrowSpeed=from.FlowerGrowSpeed,FlowerDensity=from.FlowerDensity,FlowerSize=from.FlowerSize,FlowerHoldS=from.FlowerHoldS,FlowerClimbWalls=from.FlowerClimbWalls,FlowerSeed=from.FlowerSeed,
+  ColourWave=from.ColourWave,ColourWaveMode=from.ColourWaveMode,ColourWaveRest=from.ColourWaveRest,ColourWaveSpeed=from.ColourWaveSpeed,ColourWaveReachM=from.ColourWaveReachM,ColourWaveSoftnessM=from.ColourWaveSoftnessM,ColourWaveHoldS=from.ColourWaveHoldS,ColourWaveGlow=from.ColourWaveGlow,Blood=from.Blood,BloodAmount=from.BloodAmount,BloodHoldS=from.BloodHoldS
  };
+}
+
+// Kill times that cue lightning (recorded): every kill, headshots, or each killer's 2nd and later kill within 3 s. Cached per active pack.
+static class StormCues
+{
+ internal static readonly string[] Names=["Timer","Every kill","Headshots","Multi-kills"];
+ static readonly System.Runtime.CompilerServices.ConditionalWeakTable<MatchData,long[][]> cache=new();
+ internal static long[] Times(int cue)
+ {
+  MatchData match;try{match=MatchData.LoadBundled();}catch(InvalidDataException){return [];}
+  return cache.GetValue(match,m=>
+  {
+   var kills=m.Kills.OrderBy(k=>k.TimeMs).ToArray();
+   long[] Multi()=>[..kills.Where(k=>kills.Any(o=>o.Killer==k.Killer&&o.TimeMs<k.TimeMs&&k.TimeMs-o.TimeMs<=3000)).Select(k=>k.TimeMs).Distinct()];
+   return [[],[..kills.Select(k=>k.TimeMs).Distinct()],[..kills.Where(k=>k.Headshot).Select(k=>k.TimeMs).Distinct()],Multi()];
+  })[Math.Clamp(cue,0,3)];
+ }
 }

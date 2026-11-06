@@ -53,7 +53,8 @@ vec3 atmSplashes(vec3 o,vec3 d,float tmax){
  }
  return total;}
 """;
- static string TraceShaderSource=>TraceShader.Replace("ATMOSPHERE_COMMON",AtmosphereGlsl+ObjectLightGlsl+RainObjectLightGlsl).Replace("ATMOSPHERE_TRACE",AtmosphereTraceGlsl);
+ static string? traceShaderSource;
+ static string TraceShaderSource=>traceShaderSource??=TraceShader.Replace("ATMOSPHERE_COMMON",AtmosphereGlsl+ObjectLightGlsl+RainObjectLightGlsl).Replace("ATMOSPHERE_TRACE",AtmosphereTraceGlsl);
  bool traceAtmosphereSky,traceAtmosphereEffects=true;float traceAtmosphereNight;
   int tracePovMatFirst=int.MaxValue,tracePovMatLast=-1;
  // Night in the tracer: the map lamps become explicit lights on lightmapped surfaces too (shadowed, with specular), replacing the bake's
@@ -88,9 +89,8 @@ vec3 atmSplashes(vec3 o,vec3 d,float tmax){
   GL.Uniform3(AtmLoc(p,"uGridMin"),nightGridMin.X,nightGridMin.Y,nightGridMin.Z);GL.Uniform3(AtmLoc(p,"uGridDim"),nightGridDim.X,nightGridDim.Y,nightGridDim.Z);
  }
  // Sets the atmosphere for one trace sample on the active trace program (the frame's settings and time).
- void SetTraceAtmosphere(int p,ReplayFrame frame,CompositionSettings lens,bool inRealm)
+ void SetTraceAtmosphere(int p,ReplayFrame frame,AtmosphereFrame a)
  {
-  var a=sourceLight is not null&&Environment.GetEnvironmentVariable("MVM_ATMOSPHERE_OFF")!="1"?AtmosphereModel.Frame(lens,frame.TimeMs,sourceLight.SunDirectionNative,inRealm):AtmosphereFrame.Off;
   if(a.Wet||a.RainOn)EnsureCoverMap(frame.Camera);if(a.Night>0)EnsureLampGrid();GL.UseProgram(p);
   var pixel=2*Math.Tan(frame.Camera.Fov*Math.PI/360)/Math.Max(1,traceW);SetAtmosphereUniforms(p,a,pixel,true);traceAtmosphereSky=a.Sky;traceAtmosphereNight=a.Night;
   int L(string n)=>AtmLoc(p,n);GL.Uniform1(L("uAtmWorldTris"),worldTris);GL.Uniform1(L("uAtmWetOn"),a.Active?1:0);GL.Uniform1(L("uAtmNight"),a.Night);

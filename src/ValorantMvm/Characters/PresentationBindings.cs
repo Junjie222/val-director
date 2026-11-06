@@ -15,6 +15,8 @@ internal static class PresentationBindings
  {
   GeneralPovWeapon.AbilitySelector=null;GeneralPovWeapon.CosmeticKeySelector=null;GeneralPovWeapon.CosmeticIdentitySelector=null;GeneralPovWeapon.RecordedReloadStartSelector=null;GeneralPovWeapon.RecordedReloadSelector=null;
   GeneralPovWeapon.WeaponStateSelector=null;GeneralPovWeapon.ViewmodelFovSelector=null;GeneralPovWeapon.AdsSelector=null;GeneralPovWeapon.WorldFovSelector=null;configured=false;
+  RecordedPlayers.AbilityPartsSelector=null;
+  RecordedPlayers.AbilityReplacesWeaponSelector=null;
  }
  internal static void Configure()
  {
@@ -22,12 +24,19 @@ internal static class PresentationBindings
   GeneralPovWeapon.MaterialFactory=NativeCosmeticMaterials.Create;
   GeneralPovWeapon.MaterialObserver=NativeCosmeticMaterials.Observe;
   if(AbilityData.Available)GeneralPovWeapon.AbilitySelector=SelectAbility;
+  if(AbilityData.Available)RecordedPlayers.AbilityPartsSelector=ThirdPersonAbilityAttachments.Select;
+  if(AbilityData.Available)RecordedPlayers.AbilityReplacesWeaponSelector=ThirdPersonAbilityAttachments.ReplacesWeapon;
   if(CosmeticData.Available)
   {
    var cosmetics=CosmeticData.LoadBundled();
    GeneralPovWeapon.CosmeticKeySelector=frame=>Player(frame) is var p&&p>=0&&cosmetics.At(p,frame.TimeMs) is {HasResolvedAppearance:true} c?c.AssetTuple!.Key:null;
    GeneralPovWeapon.CosmeticIdentitySelector=frame=>Player(frame) is var p&&p>=0?cosmetics.At(p,frame.TimeMs)?.IdentityKey:null;
+
+  }
+  if(PovRigAnimation.Available)
+  {
    if(File.Exists(Path.Combine(CosmeticData.DataDirectory,"cosmetic-manifest.json")))GeneralPovWeapon.ConfigureCosmetics(CosmeticData.DataDirectory,CosmeticManifestSha256);
+   if(CinematicSkinCatalog.CustomPack is { } pack)PovRigAnimation.LoadBundled().ConfigureCosmetics(pack.Directory,pack.Manifest.GetProperty("sha256").GetString()!,pack.Manifest.GetProperty("file").GetString()!,append:true);
   }
   if(RecordedWeaponState.Available)
   {
@@ -65,16 +74,19 @@ internal static class PresentationBindings
  }
  internal static string EquipmentLabel(ReplayFrame frame)
  {
-  var label=frame.Equipment;var key=GeneralPovWeapon.CosmeticKeySelector?.Invoke(frame);
+  var label=frame.Equipment;var key=GeneralPovWeapon.CosmeticKey(frame);
   return key is not null&&PovRigAnimation.Available&&PovRigAnimation.LoadBundled().HasCosmetic(key)?label.Replace(" (cosmetic unverified)","",StringComparison.Ordinal):label;
  }
  // Iso (codename Sequoia) is identified by the recorded roster, not by the first replay's pawn #1204 (the same player there).
  static bool IsIso(int characterGuid){var match=MatchData.LoadBundled();var i=match.IndexOfGuid(characterGuid);return i>=0&&match.Players[i].AgentCodename=="Sequoia";}
  internal static PovRigAnimation.AbilityRequest? SelectAbility(ReplayFrame frame)
  {
-  if(frame.Pov==PovKind.None||!AbilityData.Available)return null;var player=Player(frame);if(player<0)return null;var data=AbilityData.LoadBundled();var equipment=data.EquippedAt(player,frame.TimeMs);if(equipment is null)return null;
+  if(frame.Pov==PovKind.None||HavenSovaMotion.IsDronePov(frame)||!AbilityData.Available)return null;var player=Player(frame);if(player<0)return null;
+  if(HavenChamber.Select(frame,player) is { } chamber)return chamber;
+  var data=AbilityData.LoadBundled();var equipment=data.EquippedAt(player,frame.TimeMs);if(equipment is null)return null;
   // Native ability viewmodels (Sova's bow, Reyna's hands) bound to recorded owner FXC edges; MVM_ABILITY_POV_OFF=1 restores the previous presentation.
   if(AbilityViewmodels.Select(frame,player,equipment) is { } viewmodel)return viewmodel;
+  if(HavenIsoPresentation.Select(frame,player,equipment,data,MatchData.LoadBundled()) is { } isoView)return isoView;
   const string basis="native_source_clip; recorded_equipment/actor/realm_anchors; animation_selection_and_phase_reconstructed";
   if(IsIso(equipment.CharacterGuid)&&equipment.ClassName=="Ability_X_Sequoia_ArenaLineCapture")
   {

@@ -6,7 +6,7 @@ namespace ValorantMvm;
 
 // Delivery formats. Movies stream through the bundled ffmpeg (Rec.709 matrix and tags); image sequences are written in-process.
 // Display8 is the existing 8-bit gameplay/trace output. Display16 keeps the same display transform (tonemap, grade, sRGB) at 16 bits
-// per channel. SceneLinear is the HDR buffer before tonemapping and grading (see docs/PRO_EXPORT.md for what each renderer stores).
+// per channel. SceneLinear is the HDR buffer before tonemapping and grading (the export code below shows what each renderer stores).
 enum ExportFormat{H264,H265,ProRes422HQ,ProRes4444,Png8,Png16,Exr}
 enum FrameDepth{Display8,Display16,SceneLinear}
 enum VideoRange{Limited,Full}
@@ -50,7 +50,7 @@ sealed class DeepFrame
  }
  public static DeepFrame Display(ushort[] rgba,int width,int height,bool transparent=false)=>new(width,height,FrameDepth.Display16,rgba,null,transparent);
  public static DeepFrame SceneLinear(float[] rgba,int width,int height,bool transparent=false)=>new(width,height,FrameDepth.SceneLinear,null,rgba,transparent);
- // Progress thumbnails only (point-sampled down to at most maxWidth): 16-bit rounds to 8 bits; scene-linear frames get the filmic
+ // Progress thumbnails only (point-sampled down to at most maxWidth): 16-bit rounds to 8 bits; scene-linear frames get the ACES
  // tonemap, so the thumbnail shows the final look rather than clipped radiance (approximate: no bloom or grade). Alpha over black.
  public (byte[] Bgra,int Width,int Height) PreviewBgra(int maxWidth=960)
  {
@@ -61,7 +61,7 @@ sealed class DeepFrame
    {
     var i=(y*step*Width+x*step)*4;var o=(y*pw+x)*4;output[o+3]=255;
     if(Rgba16 is { } d){var a=d[i+3]/65535d;output[o]=(byte)((d[i+2]*a+128.5)/257);output[o+1]=(byte)((d[i+1]*a+128.5)/257);output[o+2]=(byte)((d[i]*a+128.5)/257);}
-    else if(Linear is { } l){var c=FilmicTonemap.Map(Finite(l[i]),Finite(l[i+1]),Finite(l[i+2]));output[o]=(byte)Math.Round(c[2]*255);output[o+1]=(byte)Math.Round(c[1]*255);output[o+2]=(byte)Math.Round(c[0]*255);}
+    else if(Linear is { } l){var c=AcesTonemap.Map(Finite(l[i]),Finite(l[i+1]),Finite(l[i+2]));output[o]=(byte)Math.Round(c[2]*255);output[o+1]=(byte)Math.Round(c[1]*255);output[o+2]=(byte)Math.Round(c[0]*255);}
    }
   });
   return(output,pw,ph);
@@ -226,47 +226,19 @@ static class DeepOverlays
  }
 }
 
-// The UE filmic tonemap (GpuWorldRenderer.ueTonemap) in double precision on the CPU: scene-linear previews (EXR progress thumbnails) and
+// The ACES tonemap (GpuWorldRenderer.acesTonemap) in double precision on the CPU: scene-linear previews (EXR progress thumbnails) and
 // the scene-linear vs display comparisons in --verify-pro-export.
-static class FilmicTonemap
+// ACES fitted curve, Stephen Hill (BakingLab, MIT).
+static class AcesTonemap
 {
- static readonly double[,] SrgbAp1={{0.613191478,0.339512089,0.0473663312},{0.0702069045,0.916335817,0.0134500113},{0.0206188714,0.109567294,0.869606747}};
- static readonly double[,] Ap1Srgb={{1.70505155,-0.62179068,-0.0832583971},{-0.130257144,1.14080289,-0.0105485284},{-0.024003275,-0.128968769,1.15297171}};
- static readonly double[,] Ap1Ap0={{0.695452241,0.140678697,0.163869062},{0.0447945634,0.859671118,0.0955343182},{-0.0055258826,0.0040252103,1.00150067}};
- static readonly double[,] Ap0Ap1={{1.45143932,-0.236510747,-0.214928569},{-0.0765537734,1.1762297,-0.0996759264},{0.0083161484,-0.0060324498,0.997716301}};
- static readonly double[,] Wide={{0.815769156,0.156560801,0.00510710758},{0.0256322531,0.975807515,0.00135810885},{0.00207815509,0.0327550199,1.04444266}};
- static readonly double[,] Blue={{0.938639378,0,0.0613606221},{0,0.830794133,0.169205867},{0,0,1}};
- static readonly double[,] BlueInv={{1.06537488,0,-0.0653710053},{0,1.20366352,-0.20366772},{0,0,1}};
- static readonly double[] Y={0.2722287168,0.6740817658,0.0536895174};
+ static readonly double[,] Input={{0.59719,0.35458,0.04823},{0.07600,0.90834,0.01566},{0.02840,0.13383,0.83777}};
+ static readonly double[,] Output={{1.60475,-0.53108,-0.07367},{-0.10208,1.10813,-0.00605},{-0.00327,-0.07276,1.07602}};
  static double[] M(double[,] m,double[] v)=>[m[0,0]*v[0]+m[0,1]*v[1]+m[0,2]*v[2],m[1,0]*v[0]+m[1,1]*v[1]+m[1,2]*v[2],m[2,0]*v[0]+m[2,1]*v[1]+m[2,2]*v[2]];
- static double[] Mix(double[] a,double[] b,double t)=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t];
- static double Dot(double[] a,double[] b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
- static double[] Film(double[] ap1)
- {
-  const double slope=.88,toe=.55,shoulder=.26,blackClip=0,whiteClip=.04;
-  var ap0=M(Ap1Ap0,ap1);double mn=Math.Min(ap0[0],Math.Min(ap0[1],ap0[2])),mx=Math.Max(ap0[0],Math.Max(ap0[1],ap0[2]));var sat=(Math.Max(mx,1e-10)-Math.Max(mn,1e-10))/Math.Max(mx,1e-2);
-  var x=(sat-.4)/.2;var st=Math.Max(1-Math.Abs(.5*x),0);var s=.5*(1+Math.Sign(x)*(1-st*st));
-  var ch0=Math.Sqrt(Math.Max(ap0[2]*(ap0[2]-ap0[1])+ap0[1]*(ap0[1]-ap0[0])+ap0[0]*(ap0[0]-ap0[2]),0));var yc=(ap0[2]+ap0[1]+ap0[0]+1.75*ch0)/3;var gain=.05*s;const double mid=.08;
-  var glow=yc<=2.0/3*mid?gain:yc>=2*mid?0:gain*(mid/yc-.5);ap0=[ap0[0]*(1+glow),ap0[1]*(1+glow),ap0[2]*(1+glow)];
-  double hue=ap0[0]==ap0[1]&&ap0[1]==ap0[2]?0:Math.Atan2(Math.Sqrt(3)*(ap0[1]-ap0[2]),2*ap0[0]-ap0[1]-ap0[2])*180/Math.PI;if(hue<0)hue+=360;var chh=hue>180?hue-360:hue;
-  var hw=Math.Clamp(1-Math.Abs(2*chh/135),0,1);hw=hw*hw*(3-2*hw);hw*=hw;ap0[0]+=hw*sat*(.03-ap0[0])*(1-.82);
-  var w=M(Ap0Ap1,ap0);w=[Math.Max(w[0],0),Math.Max(w[1],0),Math.Max(w[2],0)];var l=Dot(w,Y);w=[l+(w[0]-l)*.96,l+(w[1]-l)*.96,l+(w[2]-l)*.96];
-  double toeScale=1+blackClip-toe,shoulderScale=1+whiteClip-shoulder;const double inMatch=.18,outMatch=.18;var bt=(outMatch+blackClip)/toeScale-1;
-  var toeMatch=Math.Log10(inMatch)-.5*Math.Log((1+bt)/(1-bt))*(toeScale/slope);var straightMatch=(1-toe)/slope-toeMatch;var shoulderMatch=shoulder/slope-straightMatch;
-  var tone=new double[3];
-  for(var c=0;c<3;c++)
-  {
-   var lc=Math.Log10(Math.Max(w[c],1e-10));var straight=slope*(lc+straightMatch);var toeC=-blackClip+2*toeScale/(1+Math.Exp(-2*slope/toeScale*(lc-toeMatch)));var shoulderC=1+whiteClip-2*shoulderScale/(1+Math.Exp(2*slope/shoulderScale*(lc-shoulderMatch)));
-   if(!(lc<toeMatch))toeC=straight;if(!(lc>shoulderMatch))shoulderC=straight;var t=Math.Clamp((lc-toeMatch)/(shoulderMatch-toeMatch),0,1);if(shoulderMatch<toeMatch)t=1-t;t=(3-2*t)*t*t;tone[c]=toeC+(shoulderC-toeC)*t;
-  }
-  var tl=Dot(tone,Y);return[Math.Max(tl+(tone[0]-tl)*.93,0),Math.Max(tl+(tone[1]-tl)*.93,0),Math.Max(tl+(tone[2]-tl)*.93,0)];
- }
+ static double Fit(double v)=>(v*(v+0.0245786)-0.000090537)/(v*(0.983729*v+0.4329510)+0.238081);
  // Linear Rec.709 → sRGB-encoded display values in [0,1], exactly as the shaders write them.
  public static double[] Map(double r,double g,double b)
  {
-  var ap1=M(SrgbAp1,[r,g,b]);var luma=Dot(ap1,Y);
-  if(luma>1e-6){var chroma=new[]{ap1[0]/luma-1,ap1[1]/luma-1,ap1[2]/luma-1};var d=Dot(chroma,chroma);var expand=(1-Math.Pow(2,-4*d))*(1-Math.Pow(2,-4*luma*luma));ap1=Mix(ap1,M(Wide,ap1),expand);}
-  ap1=Mix(ap1,M(Blue,ap1),.6);ap1=Film(ap1);ap1=Mix(ap1,M(BlueInv,ap1),.6);var c=M(Ap1Srgb,ap1);
+  var a=M(Input,[r,g,b]);var c=M(Output,[Fit(a[0]),Fit(a[1]),Fit(a[2])]);
   return c.Select(v=>{v=Math.Clamp(v,0,1);return v>=.00313067?1.055*Math.Pow(v,1/2.4)-.055:v*12.92;}).ToArray();
  }
 }

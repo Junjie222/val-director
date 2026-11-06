@@ -53,24 +53,30 @@ sealed partial class GpuReplayViewport : Grid
  internal string? FocusAidProblem=>renderer.FocusAidProblem;
  internal double? LiveAutoExposureEv=>liveExposure.Current;
  internal void BeginExposureSequence(double frameSeconds){exportExposure=new();exportFrameSeconds=frameSeconds>0&&double.IsFinite(frameSeconds)?frameSeconds:1/30d;}
+ internal void SetExposureFrameSeconds(double frameSeconds){if(frameSeconds>0&&double.IsFinite(frameSeconds))exportFrameSeconds=frameSeconds;}
  internal void EndExposureSequence()=>exportExposure=null;
  double LiveExposure(float[] grid)
  {
   var s=RenderSettings.Composition;var target=AutoExposureMath.TargetEv(AutoExposureMath.MeteredLog2(grid),s.AutoExposureCompensation);var now=liveExposureClock.Elapsed.TotalSeconds;var dt=Math.Clamp(now-liveExposureLast,0,.25);liveExposureLast=now;
   return liveExposure.Next(target,dt,s.AutoExposureSpeed,snap:!ExposureAdapting);
  }
- double ExportExposure(double target,CompositionSettings s)=>exportExposure?.Next(target,exportFrameSeconds,s.AutoExposureSpeed)??target;
+ double ExportExposure(double target,CompositionSettings s,bool commitState=true)
+  =>commitState?exportExposure?.Next(target,exportFrameSeconds,s.AutoExposureSpeed)??target
+   :exportExposure?.Current is { } current?AutoExposureMath.Adapt(current,target,exportFrameSeconds,s.AutoExposureSpeed):target;
  // Traced frames: the sun from the tracer's own sky hits and the exposure metered on the resolved frame.
- LookFrame TracedLook(ReplayFrame frame,CompositionSettings s,byte[] resolved,int width,int height,bool live)
+ LookFrame TracedLook(ReplayFrame frame,CompositionSettings s,byte[] resolved,int width,int height,bool live,bool commitState=true)
  {
-  var sun=s.FlareActive?renderer.TracedSun(frame.Camera,frame.TimeMs,s):null;LastTracedSun=sun;double? ev=null;
-  if(s.AutoExposure){var target=AutoExposureMath.TargetEv(AutoExposureMath.MeteredLog2(AutoExposureMath.MeterGrid(resolved,width,height)),s.AutoExposureCompensation);ev=live?liveExposure.Next(target,0,s.AutoExposureSpeed,snap:true):ExportExposure(target,s);}
+  var sun=s.FlareActive?renderer.TracedSun(frame.Camera,frame.TimeMs,s):null;if(commitState)LastTracedSun=sun;double? ev=null;
+  if(s.AutoExposure){var target=AutoExposureMath.TargetEv(AutoExposureMath.MeteredLog2(AutoExposureMath.MeterGrid(resolved,width,height)),s.AutoExposureCompensation);ev=live?(commitState?liveExposure.Next(target,0,s.AutoExposureSpeed,snap:true):target):ExportExposure(target,s,commitState);}
   return new LookFrame(frame.TimeMs,ev,sun);
  }
  // Checks: the sun the last traced frame and the last raster export flared from (the live viewport's is the renderer's LastSun).
  internal LookSun? LastTracedSun {get;private set;}internal LookSun? LastExportSun {get;private set;}internal LookSun? LastExportWorldSun {get;private set;}internal double? LastExportExposureEv {get;private set;}
  byte[] FinishTraced(ReplayFrame frame,CompositionSettings s,byte[] resolved,int width,int height,bool live)
-  =>FinishTracedImage(frame,s,resolved,width,height,TracedLook(frame,s,resolved,width,height,live),AgentKitStates.Screen(frame));
+ {
+  var pixels=FinishTracedImage(frame,s,resolved,width,height,TracedLook(frame,s,resolved,width,height,live),AgentKitStates.Screen(frame));
+  renderer.RecordTraceComposition(pixels);return pixels;
+ }
  // The CPU half of a traced frame (no GL, no shared state): safe on a worker thread.
  static byte[] FinishTracedImage(ReplayFrame frame,CompositionSettings s,byte[] resolved,int width,int height,LookFrame look,(System.Windows.Media.Color Tint,float Center,float Edge)? screen)
  {
@@ -134,6 +140,8 @@ sealed partial class GpuReplayViewport : Grid
  internal int LastSecondActorModelsDrawn=>renderer.LastSecondActorModelsDrawn;
  internal bool PlayersEnabled=>renderer.PlayersEnabled;
  internal RecordedPlayers? PlayerSource=>renderer.PlayerSource;
+ // Set by the Studio while idle: the next render builds one prewarmed weapon material before drawing (GL context current).
+ internal bool PrewarmStepRequested {get;set;}internal bool PrewarmMaterialsPending {get;private set;}=true;
  internal int LastPlayerNativeCosmeticsDrawn=>renderer.LastPlayerNativeCosmeticsDrawn;
  internal IReadOnlyList<string> LastPlayerNativeCosmeticKeys=>renderer.LastPlayerNativeCosmeticKeys;
  internal int LastPlayerBodiesDrawn=>renderer.LastPlayerBodiesDrawn;
@@ -194,7 +202,7 @@ sealed partial class GpuReplayViewport : Grid
   public ReplayFrame Frame=>frame;public CompositionSettings Composition=>composition;public Model3D? Model=>model;public double ModelFov=>modelFov;public int Width=>width;public int Height=>height;public int Samples=>samples;public Action<int>? Progress=>progress;public bool Started,ValidatedOutput;public TaskCompletionSource<byte[]> Result {get;}=new(TaskCreationOptions.RunContinuationsAsynchronously);}
  TraceJob? traceJob;
  internal bool TraceBusy=>traceJob is not null;
- internal double TraceFocusCm=>renderer.TraceFocusCm;internal double TraceLensRadiusCm=>renderer.TraceLensRadiusCm; internal int TraceTriangles=>renderer.TraceTriangles;internal int TraceBvhNodes=>renderer.TraceBvhNodes;internal double TraceBuildMs=>renderer.TraceBuildMs;
+ internal double TraceFocusCm=>renderer.TraceFocusCm;internal double TraceLensRadiusCm=>renderer.TraceLensRadiusCm; internal int TraceTriangles=>renderer.TraceTriangles;internal int TraceBvhNodes=>renderer.TraceBvhNodes;internal double TraceCompileMs=>renderer.TraceMetrics.CompileMs;internal double TraceBuildMs=>renderer.TraceBuildMs;
  // Offline path-traced frame (BGRA, top-down) of the world at this replay frame. World only: no viewmodel or actor yet.
  internal void CancelTrace(){if(traceJob is { } job){traceJob=null;job.Cancel();}CancelTracePasses();}
  // Rendered shading: a progressive trace of one still frame for the live viewport. It yields to any export/preview TraceJob.
@@ -441,6 +449,7 @@ sealed partial class GpuReplayViewport : Grid
   try
   {
    if(renderer.WorldModels==0)renderer.Initialize();
+   if(PrewarmStepRequested){PrewarmStepRequested=false;PrewarmMaterialsPending=renderer.PrewarmPlayerMaterials(1);}
     using var captureQuality=renderer.UseAtmosphereInteraction(false);
     if(viewportTrace is null&&traceJob is null&&tracePasses is null)renderer.CancelTraceChunks();
    ReleaseAbandonedTracePasses();
@@ -461,8 +470,8 @@ sealed partial class GpuReplayViewport : Grid
      using var liveQuality=renderer.UseAtmosphereInteraction(InteractionActive);
     using var display=renderer.UseViewportDisplayMode(DisplayMode==ViewportDisplayMode.Rendered?ViewportDisplayMode.Lit:DisplayMode);
     if(profileSkipWorld){GL.Viewport(0,0,width,height);GL.ClearColor(191f/255,203f/255,208f/255,1);GL.Clear(ClearBufferMask.ColorBufferBit|ClearBufferMask.DepthBufferBit);}
-    else renderer.Draw(current,width,height);
-    renderer.DrawShotEffects(current);renderer.DrawNativeVfx(current);
+    else renderer.Draw(current,width,height);FreecamMeasure.Lap("rain-end");
+    renderer.DrawShotEffects(current);renderer.DrawNativeVfx(current);FreecamMeasure.Lap("shot-and-native-vfx");
     // The sun probe and the focus-aid depth read the world depth here: the viewmodel below clears depth for the gun.
     var lookShown=DisplayMode is ViewportDisplayMode.Lit or ViewportDisplayMode.Rendered;var previewShown=false;var look=RenderSettings.CompositionAt(current.TimeMs);
      if(lookShown)renderer.ApplyRasterLens(width,height,current.Camera,look,current.TimeMs);
@@ -471,11 +480,11 @@ sealed partial class GpuReplayViewport : Grid
       if(gunDrawn)liveSun=InteractionActive?renderer.SunPastViewmodelInteractive(liveSun,width,height):renderer.SunPastViewmodel(liveSun,width,height);
     if(profileGpuViewmodel&&!authoredCamera&&current.FirstPersonWeapon)renderer.DrawPovShotEffects(current,viewmodelCamera.FieldOfView,width,height,viewmodelVisual.Content);
     if(profileGpuViewmodel&&!authoredCamera&&current.FirstPersonWeapon)renderer.DrawPovHandVfx(current,viewmodelCamera.FieldOfView,width,height,viewmodelVisual.Content);
-    if(!authoredCamera)renderer.DrawPovNativeVfx(current,width,height);
+    if(!authoredCamera)renderer.DrawPovNativeVfx(current,width,height);FreecamMeasure.Lap("lens-viewmodel-pov");
      if(gunDrawn&&lookShown&&look.PreviewEnabled&&look.DepthOfField)renderer.ApplyRasterViewmodelLens(width,height,current.Camera,look);
       if(gunDrawn&&lookShown)renderer.CaptureViewmodelFocusDepth(width,height,FocusAid,look);
     if(lookShown){if(look.PreviewEnabled)renderer.ApplyComposition(width,height,look,new LookFrame(current.TimeMs,null,liveSun),null,LiveExposure);if(DisplayMode==ViewportDisplayMode.Lit)previewShown=renderer.DrawTracePreview(width,height);}
-    renderer.DrawScreenEffects(current,width,height);
+    renderer.DrawScreenEffects(current,width,height);FreecamMeasure.Lap("composition-screen");
     if(lookShown&&!previewShown&&look.PreviewEnabled)renderer.ApplyFilmGrain(width,height,look,current.TimeMs);
     if(lookShown&&FocusAid>0)renderer.DrawFocusAid(width,height,FocusAid,current.Camera,look,false,RenderSettings.ExportWidth);
     if(authoredCamera&&ShowCampaths)renderer.DrawCampaths(current,width,height);
@@ -541,10 +550,10 @@ sealed partial class GpuReplayViewport : Grid
      var budget=Stopwatch.StartNew();
      while(renderer.TraceSamplesDone<job.Samples&&!renderer.TraceConverged&&budget.ElapsedMilliseconds<30)
      {
-      renderer.TraceSample(job.Frame,composition:job.Composition);
-      // Exercise the actual export format, targets and readback before spending
-      // the remaining sample budget. This never rejects a valid dark camera.
-      if(!job.ValidatedOutput&&renderer.TraceSamplesDone>0){renderer.ValidateTraceOutput(job.Composition,job.Depth,job.TransparentSky);job.ValidatedOutput=true;}
+      if(!renderer.TraceSample(job.Frame,composition:job.Composition))break;// its program is still compiling: poll again next frame
+      // Exercise the actual format/readback and the full-size 8-bit CPU finish before
+      // spending the remaining sample budget. A valid dark camera is still accepted.
+      if(!job.ValidatedOutput&&renderer.TraceSamplesDone>0){ValidateTraceJobOutput(job);job.ValidatedOutput=true;}
      }
      job.Progress?.Invoke(renderer.TraceSamplesDone);
      if((renderer.TraceSamplesDone>=job.Samples||renderer.TraceConverged)&&job.DeepResult is { } deepResult){traceJob=null;deepResult.TrySetResult(FinishDeep(job));Dispatcher.BeginInvoke(new Action(Invalidate),System.Windows.Threading.DispatcherPriority.Background);}
@@ -594,6 +603,16 @@ sealed partial class GpuReplayViewport : Grid
    if(presentationProbe&&PresentationClock is not null)PresentationDraws.Add((PresentationClock.Elapsed.TotalMilliseconds,presentationProbeDraws));
   }
   catch(Exception error){Fail(error);}
+ }
+ void ValidateTraceJobOutput(TraceJob job)
+ {
+  var resolved=renderer.ValidateTraceOutput(job.Composition,job.Depth,job.TransparentSky);
+  if(resolved is not byte[] pixels)return;
+  // Predict exposure without consuming a sequence step or replacing the last completed
+  // frame's sun measurement. FinishTracedImage is the same path as the eventual output.
+  var look=TracedLook(job.Frame,job.Composition,pixels,job.Width,job.Height,false,commitState:false);
+  var finished=FinishTracedImage(job.Frame,job.Composition,pixels,job.Width,job.Height,look,AgentKitStates.Screen(job.Frame));
+  renderer.RecordTraceComposition(finished,preflight:true);
  }
  // Deep traced frames: 16-bit display frames take the same CPU grade and screen tint as the 8-bit trace; scene-linear frames none.
  DeepFrame FinishDeep(TraceJob job)

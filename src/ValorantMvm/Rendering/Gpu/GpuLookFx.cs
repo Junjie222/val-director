@@ -13,7 +13,7 @@ sealed partial class GpuWorldRenderer
   #version 410 core
   out vec4 outColor;
   uniform float uLinear[256];
-  float sstep(float a,float b,float x){float t=clamp((x-a)/(b-a),0.0,1.0);return t*t*(3.0-2.0*t);}
+  float sstep(float a,float b,float x){if(a==b)return x<a?0.0:1.0;float t=clamp((x-a)/(b-a),0.0,1.0);return t*t*(3.0-2.0*t);}
   float luma(vec3 c){return 0.2126*c.r+0.7152*c.g+0.0722*c.b;}
   vec4 bil(sampler2D t,ivec2 size,vec2 uv){vec2 p=uv*vec2(size)-0.5;vec2 f0=floor(p);vec2 f=p-f0;ivec2 i=ivec2(clamp(f0,vec2(-2.0),vec2(size)+1.0));ivec2 lo=clamp(i,ivec2(0),size-1);ivec2 hi=clamp(i+1,ivec2(0),size-1);
    vec4 a=texelFetch(t,lo,0);vec4 b=texelFetch(t,ivec2(hi.x,lo.y),0);vec4 c=texelFetch(t,ivec2(lo.x,hi.y),0);vec4 d=texelFetch(t,hi,0);vec4 top=a+(b-a)*f.x;vec4 bottom=c+(d-c)*f.x;return top+(bottom-top)*f.y;}
@@ -30,9 +30,9 @@ sealed partial class GpuWorldRenderer
    outColor=vec4(sum/float((ys.y-ys.x)*(xs.y-xs.x)),0.0,0.0,1.0);}
   """;
  const string FxBright="""
-  uniform ivec2 uWork;uniform float uThreshold;
+  uniform ivec2 uWork;uniform float uThreshold;uniform int uClassic;
   void main(){ivec2 q=ivec2(gl_FragCoord.xy);ivec2 xs=cell(q.x,uWork.x,uSrcSize.x);ivec2 ys=cell(q.y,uWork.y,uSrcSize.y);float r=0.0,g=0.0,b=0.0,l=0.0;
-   for(int y=ys.x;y<ys.y;y++)for(int x=xs.x;x<xs.y;x++){vec3 c=gradeF(srcLin(x,y));float lum=luma(c);float gate=sstep(uThreshold,1.05,lum);r+=c.r*gate;g+=c.g*gate;b+=c.b*gate;l+=lum;}
+   for(int y=ys.x;y<ys.y;y++)for(int x=xs.x;x<xs.y;x++){vec3 raw=srcLin(x,y);vec3 c=uClassic!=0?raw*4.0:gradeF(raw);float lum=luma(c);float gate=sstep(uThreshold,1.05,lum);r+=c.r*gate;g+=c.g*gate;b+=c.b*gate;l+=lum;}
    float n=float((ys.y-ys.x)*(xs.y-xs.x));outColor=vec4(r/n,g/n,b/n,l/n);}
   """;
  const string FxSource="""
@@ -69,8 +69,8 @@ sealed partial class GpuWorldRenderer
    outColor=vec4(r,g,b,1.0);}
   """;
  const string FxPrefilter="""
-  uniform sampler2D uMap;uniform ivec2 uWork;uniform float uOffsets[9],uWeights[9];
-  void main(){ivec2 q=ivec2(gl_FragCoord.xy);float r=0.0,g=0.0,b=0.0;for(int k=0;k<9;k++){vec4 t=bil(uMap,uWork,vec2((float(q.x)+0.5)/float(uWork.x),(float(q.y)+0.5+uOffsets[k])/float(uWork.y)));r+=t.r*uWeights[k];g+=t.g*uWeights[k];b+=t.b*uWeights[k];}outColor=vec4(r,g,b,1.0);}
+  uniform sampler2D uMap;uniform ivec2 uWork;uniform int uTapCount;uniform float uOffsets[65],uWeights[65];
+  void main(){ivec2 q=ivec2(gl_FragCoord.xy);float r=0.0,g=0.0,b=0.0;for(int k=0;k<65;k++){if(k>=uTapCount)break;vec4 t=bil(uMap,uWork,vec2((float(q.x)+0.5)/float(uWork.x),(float(q.y)+0.5+uOffsets[k])/float(uWork.y)));r+=t.r*uWeights[k];g+=t.g*uWeights[k];b+=t.b*uWeights[k];}outColor=vec4(r,g,b,1.0);}
   """;
  const string FxStreak="""
   uniform sampler2D uMap,uWeightsTex;uniform ivec2 uWork;uniform vec3 uTint;uniform float uStreak;
@@ -78,9 +78,9 @@ sealed partial class GpuWorldRenderer
    float l=luma(vec3(r,g,b))*1.7;r+=(uTint.r*l-r)*0.85;g+=(uTint.g*l-g)*0.85;b+=(uTint.b*l-b)*0.85;outColor=vec4((1.0-exp(-260.0*r))*uStreak,(1.0-exp(-260.0*g))*uStreak,(1.0-exp(-260.0*b))*uStreak,1.0);}
   """;
  const string FxBudget="""
-  uniform sampler2D uBright;uniform ivec2 uWork;uniform float uSunVisibility;
+  uniform sampler2D uBright;uniform ivec2 uWork;uniform float uSunVisibility;uniform int uClassic;
   void main(){float area=0.0;for(int y=0;y<16;y++)for(int x=0;x<16;x++)area+=sstep(0.75,0.95,bil(uBright,uWork,vec2((float(x)+0.5)/16.0,(float(y)+0.5)/16.0)).a);area/=256.0;
-   float budget=pow(clamp(0.01/max(area,1e-9),0.0,1.0),0.6);if(uSunVisibility>0.0)budget=max(budget,uSunVisibility);outColor=vec4(budget,0.0,0.0,1.0);}
+   float budget=pow(clamp(0.01/max(area,1e-9),0.0,1.0),0.6);if(uSunVisibility>0.0)budget=max(budget,uSunVisibility);outColor=vec4(uClassic!=0?1.0:budget,0.0,0.0,1.0);}
   """;
  const string FxComposite="""
   uniform float uBloom,uVignette,uBarHalf,uCa;uniform vec2 uCenter;uniform int uFlare;uniform sampler2D uGhost,uStreak,uBudget;uniform ivec2 uWork;uniform vec3 uFlareTint;uniform float uFlareGain;
@@ -223,6 +223,7 @@ sealed partial class GpuWorldRenderer
   =>RasterSun(camera,s,width,height,null);
  LookSun? RasterSun(CameraPose camera,CompositionSettings s,int width,int height,DeferredSunProbe? deferred)
  {
+  if(s.FlareAnchor!=0)return LookLens.Anchored(camera,s,width,height);
   if(sourceLight is null||realmLightingForFrame||s.FlareSun<=0)return null;var at=LookLens.Project(camera,-EnvironmentSunDirection(s,sourceLight.SunDirectionNative),width,height);if(at is not { } uv)return null;
   return new LookSun(uv.U,uv.V,ProbeSunVisibility(uv.U,uv.V,width,height,deferred)*LookLens.EdgeFade(uv.U,uv.V));
  }
@@ -252,6 +253,7 @@ sealed partial class GpuWorldRenderer
  // The same for a traced frame, from the tracer's own record of which camera rays reached the sky (no extra rays are traced).
  internal LookSun? TracedSun(CameraPose camera,long timeMs,CompositionSettings s)
  {
+  if(s.FlareAnchor!=0)return LookLens.Anchored(camera,s,traceW,traceH);
   if(sourceLight is null||traceW<=0||s.FlareSun<=0||(AbilityData.Available&&AbilityData.LoadBundled().CameraInRealm(camera,timeMs)))return null;var at=LookLens.Project(camera,-EnvironmentSunDirection(s,sourceLight.SunDirectionNative),traceW,traceH);if(at is not { } uv)return null;
   var radius=LookLens.ProbeRadius(traceH);var (cx,cy)=LookLens.ProbeCentre(uv.U,uv.V,traceW,traceH,radius);float open=0;var bg=new float[4];var hit=new float[4];
   for(var y=-1;y<=1;y++)for(var x=-1;x<=1;x++)
@@ -273,11 +275,14 @@ sealed partial class GpuWorldRenderer
   if(!s.AutoExposure)ev=s.ExposureEv;else if(frame.AutoExposureEv is { } fixedEv)ev=fixedEv;else{var grid=MeterComposition(width,height);ev=exposure?.Invoke(grid)??AutoExposureMath.TargetEv(AutoExposureMath.MeteredLog2(grid),s.AutoExposureCompensation);}
   LastAutoExposureEv=s.AutoExposure?ev:null;var grade=CompositionProcessor.Params(s,ev);
   var flare=s.FlareActive;FxTarget? ghost=null,streak=null,budget=null;var work=LensFlareMath.WorkSize(Math.Max(1,width/Math.Max(1,supersample)),Math.Max(1,height/Math.Max(1,supersample)));
+  // Streak convolution is cubic in map width and the halo takes 192 taps per texel. While navigating, use smaller
+  // intermediate maps; the existing interaction scope ends before captures/exports and idle redraws restore full quality.
+  work=InteractiveLensPreview.FlareWorkSize(work,AtmosphereInteractionActive);
   if(flare)
   {
    LookSun? sun=frame.Sun;if(sun is null&&camera is not null){GL.BindFramebuffer(FramebufferTarget.Framebuffer,draw);GL.Viewport(0,0,width,height);sun=RasterSun(camera,s,width,height);}LastSun=sun;
    var (qw,qh)=work;var blobSize=LensFlareMath.BlobSize(work);
-   var bright=Target("bright",qw,qh);var bp=FxProgram("bright",FxBright);SetSource(bp,width,height,grade);GL.Uniform2(GL.GetUniformLocation(bp,"uWork"),qw,qh);GL.Uniform1(GL.GetUniformLocation(bp,"uThreshold"),(float)s.FlareThreshold);Pass(bp,bright);
+   var bright=Target("bright",qw,qh);var bp=FxProgram("bright",FxBright);SetSource(bp,width,height,grade);GL.Uniform2(GL.GetUniformLocation(bp,"uWork"),qw,qh);GL.Uniform1(GL.GetUniformLocation(bp,"uThreshold"),(float)s.FlareThreshold);GL.Uniform1(GL.GetUniformLocation(bp,"uClassic"),s.ClassicFlare?1:0);Pass(bp,bright);
    var source=Target("source",qw,qh);var sp=FxProgram("source",FxSource);GL.UseProgram(sp);GL.Uniform2(GL.GetUniformLocation(sp,"uWork"),qw,qh);GL.Uniform1(GL.GetUniformLocation(sp,"uAspect"),(float)width/height);GL.Uniform1(GL.GetUniformLocation(sp,"uSunStrength"),(float)s.FlareSun);
    GL.Uniform3(GL.GetUniformLocation(sp,"uSun"),sun?.U??0f,sun?.V??0f,sun?.Visibility??0f);GL.Uniform2(GL.GetUniformLocation(sp,"uRing"),16,RingUniform);Pass(sp,source,("uBright",bright.Texture));
    var half=Target("half",blobSize.Width,blobSize.Height);var hp=FxProgram("half",FxHalf);GL.UseProgram(hp);GL.Uniform2(GL.GetUniformLocation(hp,"uWork"),qw,qh);Pass(hp,half,("uMap",source.Texture));
@@ -290,18 +295,18 @@ sealed partial class GpuWorldRenderer
    streak=Target("streak",qw,qh);
    if(s.FlareStreak>0)
    {
-    var pre=Target("prefilter",qw,qh);var pp=FxProgram("prefilter",FxPrefilter);GL.UseProgram(pp);GL.Uniform2(GL.GetUniformLocation(pp,"uWork"),qw,qh);GL.Uniform1(GL.GetUniformLocation(pp,"uOffsets"),9,LensFlareMath.PrefilterOffsets);GL.Uniform1(GL.GetUniformLocation(pp,"uWeights"),9,LensFlareMath.PrefilterWeights);Pass(pp,pre,("uMap",source.Texture));
+    var pre=Target("prefilter",qw,qh);var pp=FxProgram("prefilter",FxPrefilter);GL.UseProgram(pp);var filter=LensFlareMath.StreakPrefilter(s.FlareStreakThickness);GL.Uniform2(GL.GetUniformLocation(pp,"uWork"),qw,qh);GL.Uniform1(GL.GetUniformLocation(pp,"uTapCount"),filter.Offsets.Length);GL.Uniform1(GL.GetUniformLocation(pp,"uOffsets"),filter.Offsets.Length,filter.Offsets);GL.Uniform1(GL.GetUniformLocation(pp,"uWeights"),filter.Weights.Length,filter.Weights);Pass(pp,pre,("uMap",source.Texture));
     DataTexture(ref streakTexture,qw,1,LensFlareMath.StreakWeights(qw,s.FlareStreakLength));var tint=LensFlareMath.StreakTints[s.FlareStreakTint];
     var stp=FxProgram("streak",FxStreak);GL.UseProgram(stp);GL.Uniform2(GL.GetUniformLocation(stp,"uWork"),qw,qh);GL.Uniform3(GL.GetUniformLocation(stp,"uTint"),tint.R,tint.G,tint.B);GL.Uniform1(GL.GetUniformLocation(stp,"uStreak"),(float)s.FlareStreak);Pass(stp,streak,("uMap",pre.Texture),("uWeightsTex",streakTexture));
    }
    else{GL.BindFramebuffer(FramebufferTarget.Framebuffer,streak.Framebuffer);GL.ClearColor(0,0,0,0);GL.Clear(ClearBufferMask.ColorBufferBit);}
-   budget=Target("budget",1,1);var bu=FxProgram("budget",FxBudget);GL.UseProgram(bu);GL.Uniform2(GL.GetUniformLocation(bu,"uWork"),qw,qh);GL.Uniform1(GL.GetUniformLocation(bu,"uSunVisibility"),s.FlareSun>0?sun?.Visibility??0f:0f);Pass(bu,budget,("uBright",bright.Texture));
+   budget=Target("budget",1,1);var bu=FxProgram("budget",FxBudget);GL.UseProgram(bu);GL.Uniform2(GL.GetUniformLocation(bu,"uWork"),qw,qh);GL.Uniform1(GL.GetUniformLocation(bu,"uClassic"),s.ClassicFlare?1:0);GL.Uniform1(GL.GetUniformLocation(bu,"uSunVisibility"),s.FlareSun>0?sun?.Visibility??0f:0f);Pass(bu,budget,("uBright",bright.Texture));
   }
   else LastSun=null;
   GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer,draw);GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,draw);GL.Viewport(0,0,width,height);
   var cp=FxProgram("composite",FxComposite);SetSource(cp,width,height,grade);int U(string n)=>GL.GetUniformLocation(cp,n);
   GL.Uniform1(U("uBloom"),(float)s.Bloom);GL.Uniform1(U("uVignette"),(float)s.Vignette);GL.Uniform1(U("uBarHalf"),(float)(s.LetterboxAspect>0?Math.Min(1,width/(s.LetterboxAspect*height)):1));GL.Uniform1(U("uCa"),CompositionProcessor.AberrationScale(s));GL.Uniform2(U("uCenter"),width*.5f,height*.5f);
-  GL.Uniform1(U("uFlare"),flare?1:0);GL.Uniform2(U("uWork"),work.Width,work.Height);var flareTint=LensFlareMath.Tints[s.FlareTint];GL.Uniform3(U("uFlareTint"),flareTint.R,flareTint.G,flareTint.B);GL.Uniform1(U("uFlareGain"),(float)s.FlareIntensity*LensFlareMath.ThresholdFade(s.FlareThreshold));
+  GL.Uniform1(U("uFlare"),flare?1:0);GL.Uniform2(U("uWork"),work.Width,work.Height);var flareTint=LensFlareMath.Tints[s.FlareTint];GL.Uniform3(U("uFlareTint"),flareTint.R,flareTint.G,flareTint.B);GL.Uniform1(U("uFlareGain"),LensFlareMath.CompositeGain(s));
   GL.BindVertexArray(fxVao);
   if(flare){GL.ActiveTexture(TextureUnit.Texture1);GL.BindTexture(TextureTarget.Texture2D,ghost!.Texture);GL.Uniform1(U("uGhost"),1);GL.ActiveTexture(TextureUnit.Texture2);GL.BindTexture(TextureTarget.Texture2D,streak!.Texture);GL.Uniform1(U("uStreak"),2);GL.ActiveTexture(TextureUnit.Texture3);GL.BindTexture(TextureTarget.Texture2D,budget!.Texture);GL.Uniform1(U("uBudget"),3);GL.ActiveTexture(TextureUnit.Texture0);}
   else{GL.Uniform1(U("uGhost"),0);GL.Uniform1(U("uStreak"),0);GL.Uniform1(U("uBudget"),0);}

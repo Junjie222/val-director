@@ -200,8 +200,8 @@ static class ShotEditorVerification
   Check(refusals.All(r=>Refused(()=>CameraMath.ValidateDraft(r.Shot,Max))),"ValidateDraft refuses "+string.Join(", ",refusals.Select(r=>r.Label)));
   // 4. Editor operations, snapping, ordering and undo/redo.
   var list=new List<CameraShot>();var changed=0;var messages=0;var editor=new CinematicShotEditor(list,ReplayClip.ExpectedReplaySha256,Max,World);editor.Changed+=()=>changed++;editor.MessageChanged+=()=>messages++;
-  Check(list.Count==1&&ReferenceEquals(editor.Shots[0],list[0])&&editor.Active.Name=="Campath 1"&&editor.Active.Keys.Count==0&&editor.Active.Interpolation==CameraInterpolation.Spline&&editor.PathPose(1000) is null&&!editor.CanUndo&&!editor.CanRedo,
-   "A new project starts with one empty spline \"Campath 1\" and no camera path");
+  Check(list.Count==1&&ReferenceEquals(editor.Shots[0],list[0])&&editor.Active.Name=="Campath 1"&&editor.Active.Keys.Count==0&&editor.Active.Interpolation==CameraInterpolation.Cinematic&&editor.PathPose(1000) is null&&!editor.CanUndo&&!editor.CanRedo,
+   "A new project starts with one empty cinematic \"Campath 1\" and no camera path");
   var p1=new CameraPose(100,200,300,10,5,0,90);var p2=new CameraPose(900,-200,350,-170,-10,3,70);var p3=new CameraPose(500,0,320,175,0,-2,80);
   editor.Capture(10_000,p1);Check(editor.Active.Keys.Count==1&&editor.PathPose(0)==p1&&editor.PathPose(900_000)==p1&&changed==1&&editor.CanUndo,"One key gives that view at every replay time");
   var history=new List<string>{J(list)};editor.Capture(30_000,p2);history.Add(J(list));editor.Capture(20_000,p3);history.Add(J(list));
@@ -345,7 +345,7 @@ static class ShotEditorVerification
   {
    var r=proof.RootElement;var frames=r.GetProperty("Frames").EnumerateArray().ToArray();
    Check(r.GetProperty("Complete").GetBoolean()&&r.GetProperty("Kind").GetString()=="exported_authored_campath_over_owned_replay"&&!r.GetProperty("LiveCapture").GetBoolean()&&r.GetProperty("Shading").GetString()==shading&&
-    r.GetProperty("Renderer").GetString()=="synthetic_test_pattern"&&r.GetProperty("Interpolation").GetString()=="Spline"&&r.GetProperty("Fps").GetInt32()==12&&r.GetProperty("Width").GetInt32()==w&&r.GetProperty("Height").GetInt32()==h&&r.GetProperty("FrameCount").GetInt32()==25,
+    r.GetProperty("Renderer").GetString()=="synthetic_test_pattern"&&r.GetProperty("Interpolation").GetString()=="Cinematic"&&r.GetProperty("Fps").GetInt32()==12&&r.GetProperty("Width").GetInt32()==w&&r.GetProperty("Height").GetInt32()==h&&r.GetProperty("FrameCount").GetInt32()==25,
     $"proof.json is complete, labelled as authored export (not live capture), shading \"{shading}\"");
    Check(r.GetProperty("WorldSource").GetString()=="synthetic_world_no_recorded_state"&&r.GetProperty("WorldSourceSha256").ValueKind==JsonValueKind.Null&&r.GetProperty("CameraTakeSha256").ValueKind==JsonValueKind.Null&&
     !r.GetProperty("Overlays").GetBoolean()&&r.GetProperty("OverlayLayers").GetArrayLength()==0&&!r.GetProperty("FirstPersonOverlay").GetBoolean()&&r.GetProperty("ProvenanceDeclaredByCaller").GetBoolean()&&r.GetProperty("CameraMode").GetString()=="independent_authored"&&

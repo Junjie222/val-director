@@ -11,11 +11,16 @@ public sealed class RecordedWeaponState
  public sealed record Zoom(double? SourceFov,double? TargetFov,double? SourceFov1P,double? TargetFov1P,int? SourceZoomLevel,int? TargetZoomLevel,
   double? DurationSeconds,int? TransitionStateRaw,long ObservedMs,long TransitionStartMs,double? WorldFov,double? FirstPersonFov,string Evidence);
  public sealed record Reload(long StartMs,long EndMsExclusive,string? EffectClass,string? EffectPackage,long? EffectId,double? StartMovementTime,double? StopMovementTime,string Source);
+ public sealed record EquipmentInterval(int WeaponGuid,string? ClassPath,long StartMs,long EndMsExclusive);
  public sealed record Sample(int WeaponGuid,State? MainState,State? ZoomState,Zoom? Projection,Reload? Reload,int? Magazine,int? Reserve)
- {public IReadOnlyList<RecordedInspections.Inspection> Inspections{get;init;}=[];}
+ {public IReadOnlyList<RecordedInspections.Inspection> Inspections{get;init;}=[];
+  // Actor identity and the exact owning inventory interval. Gun abilities (e.g. Chamber Q/X) are guns,
+  // so they are intentionally absent from AbilityData.EquipmentIntervals. Preserve their source class
+  // rather than guessing it from an ammo count, shot, or actor spawn. AtWeapon has no inventory owner.
+  public string? ClassPath{get;init;}public long? EquipmentStartMs{get;init;}public long? EquipmentEndMsExclusive{get;init;}}
  sealed record Equip(long Start,long End,int Actor);
  sealed record Ammo(long Time,string Role,int Value);
- sealed record Weapon(long SpawnMs,long CloseMs,State[] Main,State[] ZoomStates,Zoom[] Projection,Reload[] Reloads,Ammo[] Ammo);
+ sealed record Weapon(long SpawnMs,long CloseMs,State[] Main,State[] ZoomStates,Zoom[] Projection,Reload[] Reloads,Ammo[] Ammo,string? ClassPath);
  readonly Equip[][] equipment;readonly Dictionary<int,Weapon> weapons;readonly RecordedInspections? inspections;readonly long durationMs;
  public static string DataDirectory=>Path.Combine(AppContext.BaseDirectory,"source-weapon-state");
  // Per replay (ReplayPack.WeaponState); a replay without the layer has no recorded weapon state (fail-soft).
@@ -61,7 +66,7 @@ public sealed class RecordedWeaponState
    Need(main.All(s=>s.StartMs<s.EndMsExclusive)&&main.Zip(main.Skip(1)).All(p=>p.First.EndMsExclusive==p.Second.StartMs),"main state order");
    Need(reloads.All(r=>r.StartMs<r.EndMsExclusive)&&reloads.Zip(reloads.Skip(1)).All(p=>p.First.EndMsExclusive<=p.Second.StartMs),"reload order");
    var spawn=w.GetProperty("spawn_ms").GetInt64();var close=w.GetProperty("close_ms").GetInt64();Need(spawn<close,"weapon lifetime");
-   weapons.Add(w.GetProperty("actor_guid").GetInt32(),new(spawn,close,main,zoomStates,zooms,reloads,ammo));
+   weapons.Add(w.GetProperty("actor_guid").GetInt32(),new(spawn,close,main,zoomStates,zooms,reloads,ammo,Text(w,"class_path")));
   }
   Need(builtIn?weapons.Count==257&&weapons.Values.Sum(w=>w.Reloads.Length)==91:weapons.Count==layer.Count("weapons")&&weapons.Values.Sum(w=>w.Reloads.Length)==layer.Count("reloads"),"weapon and reload counts");
   RecordedInspections? inspections=pearlDirectory is not null?File.Exists(Path.Combine(pearlDirectory,RecordedInspections.FileName))?RecordedInspections.Load(pearlDirectory):null:pack.Inspections is { } inspectionLayer&&File.Exists(inspectionLayer.Path)?RecordedInspections.Load(inspectionLayer,pack):null;
@@ -72,7 +77,8 @@ public sealed class RecordedWeaponState
  {
   if(player<0||player>=10)throw new ArgumentOutOfRangeException(nameof(player));if(timeMs<0||timeMs>durationMs)return null;
   var es=equipment[player];var ei=Last(es,timeMs,e=>e.Start);if(ei<0||timeMs>es[ei].End||es[ei].Actor==0)return null;var actor=es[ei].Actor;
-  var sampled=AtWeapon(actor,timeMs);return sampled?.Inspections.Any(e=>e.Player!=player)==true?sampled with{Inspections=sampled.Inspections.Where(e=>e.Player==player).ToArray()}:sampled;
+  var sampled=AtWeapon(actor,timeMs);if(sampled is null)return null;
+  return sampled with{EquipmentStartMs=es[ei].Start,EquipmentEndMsExclusive=es[ei].End+1,Inspections=sampled.Inspections.Where(e=>e.Player==player).ToArray()};
  }
  public Sample? AtWeapon(int weaponGuid,long timeMs)
  {
@@ -81,9 +87,14 @@ public sealed class RecordedWeaponState
   var zi=Last(w.Projection,timeMs,z=>z.ObservedMs);var ri=Last(w.Reloads,timeMs,r=>r.StartMs);var reload=ri>=0&&timeMs<w.Reloads[ri].EndMsExclusive?w.Reloads[ri]:null;
   int? AmmoAt(string role){for(var i=Last(w.Ammo,timeMs,a=>a.Time);i>=0;i--)if(w.Ammo[i].Role==role)return w.Ammo[i].Value;return null;}
   return new(weaponGuid,StateAt(w.Main),StateAt(w.ZoomStates),zi<0?null:w.Projection[zi],reload,AmmoAt("MagazineAmmo"),AmmoAt("ReserveAmmo"))
-  {Inspections=inspections?.ActiveForWeapon(weaponGuid,timeMs)??[]};
+  {Inspections=inspections?.ActiveForWeapon(weaponGuid,timeMs)??[],ClassPath=w.ClassPath};
  }
  public Reload? ReloadAt(int player,long timeMs)=>At(player,timeMs)?.Reload;
+ public IReadOnlyList<EquipmentInterval> EquippedIntervals(int player)
+ {
+  if(player<0||player>=equipment.Length)throw new ArgumentOutOfRangeException(nameof(player));
+  return equipment[player].Where(e=>e.Actor!=0&&weapons.ContainsKey(e.Actor)).Select(e=>new EquipmentInterval(e.Actor,weapons[e.Actor].ClassPath,e.Start,e.End+1)).ToArray();
+ }
  public long? InspectionInterruptionAt(int player,long startMs,long timeMs)
  {
   var current=At(player,timeMs);if(current is null||!weapons.TryGetValue(current.WeaponGuid,out var weapon))return null;

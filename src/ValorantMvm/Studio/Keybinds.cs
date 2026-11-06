@@ -43,7 +43,7 @@ static class Keybinds
  static string? loadWarning;
  public static bool IsHoldAction(KeyAction a)=>a is >=MoveForward and <=LookDown;
  // Playback shortcuts keep working when focus remains on a player chip, tab or button. Text entry still belongs to the editor field.
- public static bool IsGlobalCommand(KeyAction a)=>a==PlayPause;
+ public static bool IsGlobalCommand(KeyAction a)=>a is PlayPause or Undo or Redo;
  public static readonly (string Name,KeyAction[] Actions)[] Groups=[
   ("Camera",[MoveForward,MoveBack,MoveLeft,MoveRight,MoveUp,MoveDown,MoveFast,MoveSlow,RollLeft,RollRight,LookLeft,LookRight,LookUp,LookDown,SpeedUp,SpeedDown]),
   ("Playback",[PlayPause,SeekBack,SeekForward,ToggleLoop,SetLoopIn,SetLoopOut,PreviousKill,NextKill,PreviousEvent,NextEvent]),
@@ -108,8 +108,8 @@ static class Keybinds
  public static string DisplayInput(string input)=>display.TryGetValue(input,out var s)?s:input.Length==2&&input[0]=='D'&&char.IsDigit(input[1])?input[1..]:input.StartsWith("NumPad",StringComparison.Ordinal)?"Num "+input[6..]:input;
  public static string DescribeBinding(InputBinding b)=>(b.Ctrl?"Ctrl+":"")+(b.Alt?"Alt+":"")+(b.Shift?"Shift+":"")+DisplayInput(b.Input);
  static InputBinding B(string input,bool ctrl=false,bool shift=false)=>new(input,ctrl,false,shift);
- // Defaults mirror the user's own Dolly settings (M3 drops a key, N play/pause, Mouse 5 plays the cinematic, Backspace stops, Space up, Ctrl down,
- // Z/C roll, look 0.12 degrees per mouse count = 0.6 here); the user also asked for Q/E tilt, so Q/E are the second roll bindings,
+ // Defaults follow camera bindings (M3 drops a key, N play/pause, Mouse 5 plays the cinematic, Backspace stops, Space up, Ctrl down,
+ // Z/C roll, look 0.12 degrees per mouse count = 0.6 here); Q/E tilt is offered too, so Q/E are the second roll bindings,
  // plus fixed extras as second bindings: numpad +/- step the fly speed and Ctrl+Shift+Z redoes. The playback loop sits beside the
  // work area's [ / ] as Shift+[ / Shift+] with L to toggle; Shift+Page Up / Down step the selected player's kills next to Page Up / Down
  // for keys, Ctrl+Page Up / Down every match event.

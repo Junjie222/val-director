@@ -41,7 +41,7 @@ internal static partial class NativeVfxScene
    var ph=phases[i];var local=age-ph.Start;if(local<0||age>=ph.End||vfx.ActorFor(ph.Fxc) is not { } fxc)continue;var seed=o.ActorGuid*17+i+1;
    foreach(var s in fxc.Spawners??[])
    {
-    var path=ally==false?s.Enemy??s.Ally:s.Ally??s.Enemy;if(vfx.System(path) is not { } system)continue;var m=Trs(default,default,s.Scale);m.Append(m0);
+    var path=ally==false?s.Enemy??s.Ally:s.Ally??s.Enemy;if(vfx.System(path) is not { } system)continue;var m=Trs(s.Offset,s.RotationDeg,s.Scale);m.Append(m0);
     AddSystem(parts,vfx,system,new(_=>m,local,ph.Stop,seed,o.ClassPath+" / "+ph.Key+" / "+s.Component),eye,false,ally,true);
    }
    foreach(var c in fxc.Components.Where(c=>c.Visible&&c.Type=="ParticleSystemComponent"))
@@ -102,9 +102,10 @@ internal static partial class NativeVfxScene
  internal static IReadOnlyList<object> SmokeReport(long timeMs)
  {
   var report=new List<object>();if(!Enabled)return report;var vfx=NativeVfx.LoadBundled();var data=AbilityData.LoadBundled();var frame=new ReplayFrame(timeMs,new CameraPose(0,0,0,0,0,0,90),0,0,false,false,"dump");
-  foreach(var o in data.WorldObjects.Where(o=>o.Kind=="world_object"&&timeMs>=o.StartMs&&timeMs<o.EndMsExclusive+TailMs))
+  foreach(var o in data.PresentationWorldObjects.Where(o=>!o.PresentationAnchorOnly&&o.Kind=="world_object"&&timeMs>=o.StartMs&&timeMs<o.EndMsExclusive+TailMs))
   {
-   if(vfx.ActorFor(o.ClassPath) is not { } actor||!IsSmokeZone(actor))continue;var ally=Ally(o,frame);var phases=SmokePhases(vfx,actor,o,ally,out var truncated);var age=(timeMs-o.StartMs)/1000d;
+   if(vfx.ActorFor(o.ClassPath) is not { } actor||!IsSmokeZone(actor)&&!IsOmenSmokeZone(actor))continue;
+   var ally=Ally(o,frame);bool truncated;var phases=IsOmenSmokeZone(actor)?OmenSmokePhases(actor,o,ally,out truncated):SmokePhases(vfx,actor,o,ally,out truncated);var age=(timeMs-o.StartMs)/1000d;
    report.Add(new{o.ActorGuid,o.ClassPath,o.StartMs,o.EndMsExclusive,Age=age,Truncated=truncated,Viewer=ally is null?"unknown":ally.Value?"ally":"enemy",Scalars=actor.Scalars.Where(x=>x.Key.StartsWith("Smoke",StringComparison.Ordinal)).ToDictionary(x=>x.Key,x=>x.Value),
     Curves=actor.CurveRefs?.Keys.ToArray(),Phases=phases.Select(ph=>{var live=age>=ph.Start&&age<ph.End;var system=vfx.System(ph.System);
      return new{ph.Key,ph.Fxc,ph.Start,ph.Stop,ph.End,ph.System,ph.Variant,Live=live,Emitters=live&&system is not null?vfx.Evaluate(system,age-ph.Start,o.ActorGuid,ph.Stop,ally:ally).GroupBy(x=>x.Emitter).Select(g=>{var look=vfx.SmokeLookFor(g.Key.Material);

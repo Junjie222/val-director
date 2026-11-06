@@ -8,6 +8,31 @@ sealed record CompositionSettings
 {
  // Per-frame object snapshot; persisted once as CineProject.SceneObjects, never inside Look/Scene presets.
  [JsonIgnore] public IReadOnlyList<SceneObject>? Objects {get;init;}
+ // Flower bloom (moment effects): AUTHORED flowers grown from each recorded death, off by default (FlowerBloom.cs).
+ public bool Flowers {get;init;}
+ public int FlowerSpecies {get;init;}
+ public double FlowerReachM {get;init;}=1.6;
+ public double FlowerGrowSpeed {get;init;}=1.1;
+ public double FlowerDensity {get;init;}=1;
+ public double FlowerSize {get;init;}=1;
+ public double FlowerHoldS {get;init;}=14;
+ public bool FlowerClimbWalls {get;init;}=true;
+ public int FlowerSeed {get;init;}
+ // Colour wave (moment effects): the picture drains to grey on a kill and colour spreads back from the body, off by default (ColourWaves.cs).
+ public bool ColourWave {get;init;}
+ public int ColourWaveMode {get;init;}
+ public double ColourWaveRest {get;init;}
+ public double ColourWaveSpeed {get;init;}=5;
+ public double ColourWaveReachM {get;init;}=30;
+ public double ColourWaveSoftnessM {get;init;}=1.5;
+ public double ColourWaveHoldS {get;init;}
+ public double ColourWaveGlow {get;init;}
+ // Blood (moment effects): a floor pool under each fallen body and splatter on the surface behind the victim, off by default (BloodFx.cs).
+ public bool Blood {get;init;}
+ public double BloodAmount {get;init;}=1;
+ public double BloodHoldS {get;init;}=20;
+ // Storm cues: 0 = lightning on its timer; 1-3 = strikes on recorded kills (every kill, headshots, multi-kills). See StormCues.
+ public int LightningCue {get;init;}
  [JsonIgnore] internal MovementKeyState? MovementKeys {get;init;}
  public double ExposureEv {get;init;}
  public double Temperature {get;init;}
@@ -18,6 +43,9 @@ sealed record CompositionSettings
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public double WhiteWorldAmount {get;init;}
  // Stored as an offset so existing project/preset bytes retain their default shading without an added field.
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public double WhiteWorldShadowDepthOffset {get;init;}
+ // Optional glossy coat on upward-facing white-world surfaces; scene reflections are path traced.
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public double WhiteWorldReflectionAmount {get;init;}
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public double WhiteWorldReflectionSoftness {get;init;}
  public double Bloom {get;init;}
  public double Vignette {get;init;}
  public double LetterboxAspect {get;init;}
@@ -57,9 +85,15 @@ sealed record CompositionSettings
  public double DustSizeMm {get;init;}=1.2;
  public double DustRangeM {get;init;}=10;
  public double DustBrightness {get;init;}=6;
+ // Dust motion: 0 float (the original gentle sway), 1 wind, 2 rise, 3 fall, 4 swirl. Speed in cm/s; Direction is the wind heading in degrees.
+ public int DustMotion {get;init;}
+ public double DustSpeed {get;init;}=40;
+ public double DustDirection {get;init;}
  public bool AdaptiveSampling {get;init;}=true;
  public double NoiseThreshold {get;init;}=.02;
  public int MinimumSamples {get;init;}=16;
+ // Low-noise sampling: stratified (Owen-scrambled Sobol) samples for the camera-visible dimensions. Off renders exactly as before.
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public bool LowNoiseSampling {get;init;}
  // Auto exposure. Off by default: Pearl and Corrode pin exposure (post-process
  // AutoExposureMin = Max brightness 1). While on, the metered exposure plus compensation replaces the manual Exposure value.
  public bool AutoExposure {get;init;}
@@ -73,15 +107,25 @@ sealed record CompositionSettings
  public double ChromaticAberration {get;init;}
  // Lens flare. Authored: the map records LensFlareIntensity 0 without its override.
  public bool LensFlare {get;init;}
+ // 0 preserves the existing graded-light response; 1 is the exposure-independent Classic response.
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public int FlareModel {get;init;}
  public double FlareIntensity {get;init;}=1;
  public double FlareThreshold {get;init;}=.85;
  public int FlareGhosts {get;init;}=5;
  public double FlareHalo {get;init;}=.5;
  public double FlareStreak {get;init;}=.8;
  public double FlareStreakLength {get;init;}=.6;
+ public double FlareStreakThickness {get;init;}=1;
  public double FlareSun {get;init;}=1;
  public int FlareTint {get;init;}
  public int FlareStreakTint {get;init;}
+ // Flare anchor: 0 the sun, 1 a fixed point on screen (X/Y 0-1 from the top left), 2 a pinned world point (cm). An anchored flare replaces the sun source.
+ public int FlareAnchor {get;init;}
+ public double FlareAnchorX {get;init;}=.5;
+ public double FlareAnchorY {get;init;}=.5;
+ public double FlareAnchorWorldX {get;init;}
+ public double FlareAnchorWorldY {get;init;}
+ public double FlareAnchorWorldZ {get;init;}
  // Atmosphere (atmosphere pass): an authored sky with a procedural cloud layer and moving cloud shadows, night (moon light, stars, a
  // night relight that keeps the map lamps) and rain with a wet-surface water shader. Every default is "off" or unused while off: a
  // project that leaves them alone saves and renders exactly as before. Mirrors Environment Sky/Clouds/Weather cards.
@@ -116,9 +160,17 @@ sealed record CompositionSettings
  [JsonIgnore] public bool CloudShadowsActive=>Clouds&&CloudShadows>0&&CloudCoverage>0;
  [JsonIgnore] public bool AtmosphereActive=>AtmosphereSky;
  [JsonIgnore] public bool HasImageEffects=>ExposureEv!=0||Temperature!=0||Tint!=0||Contrast!=1||Saturation!=1||Bloom!=0||Vignette!=0||LetterboxAspect!=0||HasLensEffects;
- // Effects of this pass (auto exposure, aberration, flare): when none is active the composition is exactly the earlier one.
+ // Lens effects (auto exposure, aberration, flare): when none is active the composition is exactly the one without lens effects.
  [JsonIgnore] public bool HasLensEffects=>AutoExposure||ChromaticAberration>0||FlareActive;
+ internal static readonly string[] DustMotions=["Float","Wind","Rise","Fall","Swirl"];
+ // The whole dust field slides by this much (cm) at a replay time, so motes keep their places relative to each other and scrubbing stays exact.
+ internal (double X,double Y,double Z) DustFlowAt(double seconds)
+ {
+  var d=DustSpeed*seconds;switch(DustMotion){case 1:{var a=DustDirection*Math.PI/180;return(Math.Cos(a)*d,Math.Sin(a)*d,0);}case 2:return(0,0,d);case 3:return(0,0,-d);default:return(0,0,0);}
+ }
+ internal double DustSwayRate=>DustMotion==4?1+DustSpeed/10:1;
  [JsonIgnore] public bool FlareActive=>LensFlare&&FlareIntensity>0&&FlareThreshold<1;
+ [JsonIgnore] internal bool ClassicFlare=>FlareModel==1;
  [JsonIgnore] public bool HasFilmEffects=>GrainAmount>0;
  public void Validate()
  {
@@ -126,16 +178,24 @@ sealed record CompositionSettings
   Range(ExposureEv,-4,4,nameof(ExposureEv));Range(Temperature,-1,1,nameof(Temperature));Range(Tint,-1,1,nameof(Tint));Range(Contrast,0,2,nameof(Contrast));Range(Saturation,0,2,nameof(Saturation));Range(Bloom,0,2,nameof(Bloom));Range(Vignette,0,1,nameof(Vignette));
   Range(WhiteWorldAmount,0,1,nameof(WhiteWorldAmount));
   Range(WhiteWorldShadowDepthOffset,-1,1,nameof(WhiteWorldShadowDepthOffset));
+  Range(WhiteWorldReflectionAmount,0,1,nameof(WhiteWorldReflectionAmount));Range(WhiteWorldReflectionSoftness,0,1,nameof(WhiteWorldReflectionSoftness));
   if(LetterboxAspect!=0)Range(LetterboxAspect,1,3,nameof(LetterboxAspect));Range(FocusDistanceCm,10,100000,nameof(FocusDistanceCm));Range(ApertureFStop,.4,32,nameof(ApertureFStop));Range(BlurStrength,1,100,nameof(BlurStrength));if(PreviewSamples is <4 or >64)throw new InvalidDataException("Invalid composition preview samples.");
   Range(SunAzimuth,-180,180,nameof(SunAzimuth));Range(SunElevation,-10,90,nameof(SunElevation));Range(SunIntensity,0,8,nameof(SunIntensity));Range(SkyIntensity,0,4,nameof(SkyIntensity));Range(SunWarmth,-1,1,nameof(SunWarmth));Range(SunAngularSize,.1,10,nameof(SunAngularSize));
   Range(FogDensity,0,5,nameof(FogDensity));Range(FogHeightCm,-100000,100000,nameof(FogHeightCm));Range(FogHeightFalloff,0,4,nameof(FogHeightFalloff));Range(FogStartCm,0,100000,nameof(FogStartCm));Range(FogRed,0,1,nameof(FogRed));Range(FogGreen,0,1,nameof(FogGreen));Range(FogBlue,0,1,nameof(FogBlue));
   Range(BakedBounce,0,1,nameof(BakedBounce));Range(ShaftAmount,0,20,nameof(ShaftAmount));Range(ShaftScatter,0,.95,nameof(ShaftScatter));Range(ShaftRangeM,5,300,nameof(ShaftRangeM));
+  if(DustMotion is <0 or >=4+1)throw new InvalidDataException("Invalid composition DustMotion.");Range(DustSpeed,0,500,nameof(DustSpeed));Range(DustDirection,-180,180,nameof(DustDirection));
+  if(FlareAnchor is <0 or >2)throw new InvalidDataException("Invalid composition FlareAnchor.");Range(FlareAnchorX,0,1,nameof(FlareAnchorX));Range(FlareAnchorY,0,1,nameof(FlareAnchorY));Range(FlareAnchorWorldX,-1e6,1e6,nameof(FlareAnchorWorldX));Range(FlareAnchorWorldY,-1e6,1e6,nameof(FlareAnchorWorldY));Range(FlareAnchorWorldZ,-1e6,1e6,nameof(FlareAnchorWorldZ));
+  Range(BloodAmount,.2,3,nameof(BloodAmount));Range(BloodHoldS,0,600,nameof(BloodHoldS));
+  if(LightningCue is <0 or >3)throw new InvalidDataException("Invalid composition lightning cue.");
+  if(ColourWaveMode is <0 or >1)throw new InvalidDataException("Invalid composition colour wave mode.");Range(ColourWaveRest,0,1,nameof(ColourWaveRest));Range(ColourWaveSpeed,.5,60,nameof(ColourWaveSpeed));Range(ColourWaveReachM,1,200,nameof(ColourWaveReachM));Range(ColourWaveSoftnessM,.1,20,nameof(ColourWaveSoftnessM));Range(ColourWaveHoldS,0,600,nameof(ColourWaveHoldS));Range(ColourWaveGlow,0,4,nameof(ColourWaveGlow));
+  if(FlowerSpecies is <0 or >4||FlowerSeed is <0 or >99999)throw new InvalidDataException("Invalid composition flower bloom.");Range(FlowerReachM,.3,8,nameof(FlowerReachM));Range(FlowerGrowSpeed,.1,5,nameof(FlowerGrowSpeed));Range(FlowerDensity,0,1,nameof(FlowerDensity));Range(FlowerSize,.3,3,nameof(FlowerSize));Range(FlowerHoldS,0,600,nameof(FlowerHoldS));
   Range(DustAmount,0,5,nameof(DustAmount));Range(DustSizeMm,.2,10,nameof(DustSizeMm));Range(DustRangeM,1,40,nameof(DustRangeM));Range(DustBrightness,0,40,nameof(DustBrightness));
   Range(NoiseThreshold,.001,.1,nameof(NoiseThreshold));if(MinimumSamples is <8 or >128)throw new InvalidDataException("Minimum samples must be 8–128.");
   Range(AutoExposureSpeed,.1,20,nameof(AutoExposureSpeed));Range(AutoExposureCompensation,-4,4,nameof(AutoExposureCompensation));
   Range(GrainAmount,0,1,nameof(GrainAmount));Range(GrainSizePx,.5,6,nameof(GrainSizePx));if(GrainSeed is <0 or >99999)throw new InvalidDataException("Invalid composition GrainSeed.");Range(ChromaticAberration,0,1,nameof(ChromaticAberration));
   Range(FlareIntensity,0,2,nameof(FlareIntensity));Range(FlareThreshold,.75,1,nameof(FlareThreshold));if(FlareGhosts is <0 or >LensFlareMath.MaxGhosts)throw new InvalidDataException("Invalid composition FlareGhosts.");
-  Range(FlareHalo,0,2,nameof(FlareHalo));Range(FlareStreak,0,3,nameof(FlareStreak));Range(FlareStreakLength,.05,1,nameof(FlareStreakLength));Range(FlareSun,0,2,nameof(FlareSun));
+  if(FlareModel is <0 or >1)throw new InvalidDataException("Invalid composition FlareModel.");
+  Range(FlareHalo,0,2,nameof(FlareHalo));Range(FlareStreak,0,3,nameof(FlareStreak));Range(FlareStreakLength,.05,1,nameof(FlareStreakLength));Range(FlareStreakThickness,.1,8,nameof(FlareStreakThickness));Range(FlareSun,0,2,nameof(FlareSun));
   if(FlareTint<0||FlareTint>=LensFlareMath.Tints.Length)throw new InvalidDataException("Invalid composition FlareTint.");if(FlareStreakTint<0||FlareStreakTint>=LensFlareMath.StreakTints.Length)throw new InvalidDataException("Invalid composition FlareStreakTint.");
   Range(CloudCoverage,0,1,nameof(CloudCoverage));Range(CloudBaseM,50,5000,nameof(CloudBaseM));Range(CloudWindSpeed,0,60,nameof(CloudWindSpeed));Range(CloudWindDirection,-180,180,nameof(CloudWindDirection));Range(CloudSoftness,0,1,nameof(CloudSoftness));Range(CloudShadows,0,1,nameof(CloudShadows));
   Range(Night,0,1,nameof(Night));Range(Stars,0,1,nameof(Stars));Range(MoonSize,.5,8,nameof(MoonSize));if(Weather is <0 or >1)throw new InvalidDataException("Invalid composition Weather.");
@@ -144,11 +204,11 @@ sealed record CompositionSettings
  }
  // Fields added by the look-tools pass. A project or preset that leaves them at their defaults is written exactly as before.
  internal static readonly string[] LookToolFields=[nameof(AutoExposure),nameof(AutoExposureSpeed),nameof(AutoExposureCompensation),nameof(GrainAmount),nameof(GrainSizePx),nameof(GrainColour),nameof(GrainSeed),nameof(ChromaticAberration),
-  nameof(LensFlare),nameof(FlareIntensity),nameof(FlareThreshold),nameof(FlareGhosts),nameof(FlareHalo),nameof(FlareStreak),nameof(FlareStreakLength),nameof(FlareSun),nameof(FlareTint),nameof(FlareStreakTint)];
+  nameof(LensFlare),nameof(FlareModel),nameof(FlareIntensity),nameof(FlareThreshold),nameof(FlareGhosts),nameof(FlareHalo),nameof(FlareStreak),nameof(FlareStreakLength),nameof(FlareStreakThickness),nameof(FlareSun),nameof(FlareTint),nameof(FlareStreakTint),nameof(FlareAnchor),nameof(FlareAnchorX),nameof(FlareAnchorY),nameof(FlareAnchorWorldX),nameof(FlareAnchorWorldY),nameof(FlareAnchorWorldZ)];
  // Fields added by the atmosphere pass; like the look-tool fields they are written only when they differ from their defaults.
  internal static readonly string[] AtmosphereFields=[nameof(Clouds),nameof(CloudCoverage),nameof(CloudBaseM),nameof(CloudWindSpeed),nameof(CloudWindDirection),nameof(CloudSoftness),nameof(CloudShadows),nameof(Night),nameof(Stars),nameof(MoonSize),
-  nameof(Weather),nameof(RainIntensity),nameof(RainWind),nameof(RainWindDirection),nameof(Wetness),nameof(Puddles),nameof(Ripples),nameof(Splashes),nameof(Lightning),nameof(LightningInterval),nameof(LightningStrength),nameof(LightningSeed)];
- internal static readonly string[] OptionalFields=[nameof(WhiteWorldAmount),nameof(WhiteWorldShadowDepthOffset),nameof(BlurStrength),..LookToolFields,..AtmosphereFields];
+  nameof(Weather),nameof(RainIntensity),nameof(RainWind),nameof(RainWindDirection),nameof(Wetness),nameof(Puddles),nameof(Ripples),nameof(Splashes),nameof(Lightning),nameof(LightningInterval),nameof(LightningStrength),nameof(LightningSeed),nameof(DustMotion),nameof(DustSpeed),nameof(DustDirection)];
+ internal static readonly string[] OptionalFields=[nameof(Blood),nameof(BloodAmount),nameof(BloodHoldS),nameof(LightningCue),nameof(ColourWave),nameof(ColourWaveMode),nameof(ColourWaveRest),nameof(ColourWaveSpeed),nameof(ColourWaveReachM),nameof(ColourWaveSoftnessM),nameof(ColourWaveHoldS),nameof(ColourWaveGlow),nameof(Flowers),nameof(FlowerSpecies),nameof(FlowerReachM),nameof(FlowerGrowSpeed),nameof(FlowerDensity),nameof(FlowerSize),nameof(FlowerHoldS),nameof(FlowerClimbWalls),nameof(FlowerSeed),nameof(LowNoiseSampling),nameof(WhiteWorldAmount),nameof(WhiteWorldShadowDepthOffset),nameof(WhiteWorldReflectionAmount),nameof(WhiteWorldReflectionSoftness),nameof(BlurStrength),..LookToolFields,..AtmosphereFields];
 }
 
 // Editable text is a draft until commit. Refreshes may update the model without discarding a partial or invalid entry.
@@ -241,7 +301,12 @@ static class CompositionProcessor
   return(Math.Max(0f,l+(r-l)*p.Saturation),Math.Max(0f,l+(g-l)*p.Saturation),Math.Max(0f,l+(b-l)*p.Saturation));
  }
  internal static float EncodeF(float c){c=Math.Clamp(c,0f,1f);return c<=.0031308f?c*12.92f:1.055f*MathF.Pow(c,1f/2.4f)-.055f;}
- static byte Quantize(float v)=>(byte)Math.Clamp((int)Math.Round(Math.Clamp(v,0f,1f)*255f),0,255);
+ internal static float RequireFiniteDisplayColour(float v)
+ {
+  if(!float.IsFinite(v))throw new InvalidDataException("The final image effects produced an invalid colour. This frame was not completed.");
+  return v;
+ }
+ static byte Quantize(float v)=>(byte)Math.Clamp((int)Math.Round(Math.Clamp(RequireFiniteDisplayColour(v),0f,1f)*255f),0,255);
  internal static float AberrationScale(CompositionSettings s)=>(float)(s.ChromaticAberration*.006);
  static void ApplyLens(byte[] pixels,byte[] output,int width,int height,CompositionSettings s,LookFrame frame)
  {
@@ -254,7 +319,7 @@ static class CompositionProcessor
    float At(int xx,int yy)=>LinearF[pixels[(Math.Clamp(yy,0,height-1)*width+Math.Clamp(xx,0,width-1))*4+c]];
    var a=At(x,y);var b=At(x+1,y);var d=At(x,y+1);var e=At(x+1,y+1);var top=a+(b-a)*fx;var bottom=d+(e-d)*fx;return top+(bottom-top)*fy;
   }
-  var maps=s.FlareActive?LensFlareMath.Compute(width,height,(x,y)=>{var c=Lin(x,y);return GradeF(c.R,c.G,c.B,p);},s,frame.Sun):null;
+  var maps=s.FlareActive?LensFlareMath.Compute(width,height,(x,y)=>{var c=Lin(x,y);return s.ClassicFlare?c:GradeF(c.R,c.G,c.B,p);},s,frame.Sun):null;
   var bloomStep=Math.Max(1,(int)Math.Floor(Math.Min(width,height)*.006));var barHalf=s.LetterboxAspect>0?Math.Min(1,width/(s.LetterboxAspect*height)):1;var k=AberrationScale(s);var cx=width*.5f;var cy=height*.5f;
   var bloom=(float)s.Bloom;var vignette=(float)s.Vignette;
   Parallel.For(0,height,y=>

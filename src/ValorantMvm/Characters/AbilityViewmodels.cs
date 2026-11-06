@@ -9,7 +9,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Media.Media3D;
 namespace ValorantMvm;
 
-// First-person ability viewmodels for every recorded ability class (source-vfx/ability-pov, staged by tools/ability-pov/stage_ability_pov.py):
+// First-person ability viewmodels for every recorded ability class (source-vfx/ability-pov, staged by the ability preparation tool):
 // the native 1P montages and sequences named by each ability's FXC Comp_FXC_PlayAnimation components and CDO slot maps, the equippable
 // 1P mesh with its SCS attachments (Sova's bow and arrow, Gekko's creatures, Jett's knives), the FXC 1P particle components attached to
 // hand/mesh sockets (Reyna's Leer orb, Miks' finger glows) and the recorded owner EffectManager play/stop edges that anchor them. A
@@ -22,10 +22,10 @@ internal static class AbilityViewmodels
 {
  internal sealed record Layer(string Target,string Clip,double Seconds,double Weight,string[] BoneFilter);
  internal sealed record Pose(string ArmsReference,string? ArmsIdle,double IdleSeconds,string? ArmsRun,string? ArmsWalk,string? ArmsCrouchWalk,string? GunBase,double GunBaseSeconds,bool GunBaseLoops,string? GunRun,IReadOnlyList<Layer> Layers,string[] HiddenComponents,string Phase,string Evidence)
- {internal IReadOnlyList<HandEffect> Effects{get;init;}=[];internal double BaseSeconds{get;init;}}
+ {internal IReadOnlyList<HandEffect> Effects{get;init;}=[];internal double BaseSeconds{get;init;}internal int? ResourceCount{get;init;}}
  internal sealed record Segment(string Clip,double StartPos,double AnimStart,double AnimEnd,double Rate);
  internal sealed record Section(string Name,string Next,double Time);
- internal sealed record Montage(string Fxc,string Target,string Name,double Length,double RateScale,double PlayRate,double BlendIn,double BlendOut,bool AutoBlendOut,bool StopWithEffect,Segment[] Segments,Section[] Sections,string[] BoneFilter);
+ internal sealed record Montage(string Fxc,string Target,string Name,double Length,double RateScale,double PlayRate,double BlendIn,double BlendOut,bool AutoBlendOut,bool StopWithEffect,Segment[] Segments,Section[] Sections,string[] BoneFilter){internal double StartTime{get;init;}internal double[] MotionDirections{get;init;}=[];}
  internal sealed record Ability(string EquipmentClass,string Agent,string Library,IReadOnlyDictionary<string,string> Slots,Montage[] Montages,string? Rig,(string Component,string Fxc)[] Hides,Particle[] Particles);
  // A 1P particle component: its system, the socket it rides (arms, 1P mesh or camera) and its relative transform, in UE terms.
  internal sealed record Particle(string Fxc,string Component,string System,string Target,string? Bone,double[] SocketQ,double[] SocketT,double[] SocketS,double[] RelQ,double[] RelT,double[] RelS);
@@ -71,7 +71,7 @@ internal static class AbilityViewmodels
      m.TryGetProperty("play_rate",out var pr)&&pr.ValueKind==JsonValueKind.Number?pr.GetDouble():1,m.GetProperty("blend_in").GetDouble(),m.GetProperty("blend_out").GetDouble(),m.GetProperty("auto_blend_out").ValueKind!=JsonValueKind.False,m.GetProperty("stop_with_effect").GetBoolean(),
      m.GetProperty("segments").EnumerateArray().Select(s=>new Segment(s.GetProperty("clip").GetString()!,s.GetProperty("start_pos").GetDouble(),s.GetProperty("anim_start").GetDouble(),s.GetProperty("anim_end").GetDouble(),s.GetProperty("rate").GetDouble())).ToArray(),
      m.GetProperty("sections").EnumerateArray().Select(s=>new Section(s.GetProperty("name").GetString()!,s.GetProperty("next").GetString()!,s.GetProperty("time").GetDouble())).OrderBy(s=>s.Time).ToArray(),
-     m.TryGetProperty("bone_filter",out var bf)?Strings(bf):[])).ToArray();
+     m.TryGetProperty("bone_filter",out var bf)?Strings(bf):[]){StartTime=m.TryGetProperty("start_time",out var st)&&st.ValueKind==JsonValueKind.Number?st.GetDouble():0,MotionDirections=m.TryGetProperty("motion_directions_degrees",out var md)&&md.ValueKind==JsonValueKind.Array?md.EnumerateArray().Select(x=>x.GetDouble()).ToArray():m.TryGetProperty("motion_direction_degrees",out var direction)&&direction.ValueKind==JsonValueKind.Number?[direction.GetDouble()]:[]}).ToArray();
     var rig=a.TryGetProperty("rig",out var r)&&r.ValueKind==JsonValueKind.String?r.GetString():null;var hides=new List<(string,string)>();
     if(rig is not null)foreach(var g in root.GetProperty("rigs").EnumerateArray())if(g.GetProperty("code").GetString()==rig)foreach(var at in g.GetProperty("attachments").EnumerateArray())if(at.TryGetProperty("hide_from_fxc",out var hf))hides.Add((at.GetProperty("component").GetString()!,hf.GetString()!));
     var particles=a.TryGetProperty("particles",out var ps)?ps.EnumerateArray().Select(p=>{var sk=p.GetProperty("socket");var rel=p.GetProperty("relative");
@@ -87,10 +87,15 @@ internal static class AbilityViewmodels
   }
  }
  internal static bool Supports(string equipmentClass)=>Enabled&&Load() is { } d&&d.Abilities.ContainsKey(equipmentClass);
+ // Native clips are replay-independent, but FXC play/stop observations are not.
+ // The original bundle embeds Pearl's edges; another replay must provide its own
+ // hash-pinned layer, and an absent layer must never borrow Pearl character GUIDs.
+ static readonly ConditionalWeakTable<RecordedAbilityEffects.Data,Effect[]> replayEffectProjections=new();
+ internal static IReadOnlyList<Effect> EffectsForReplay(Data data)=>ReplayPacks.Active.BuiltIn?data.Effects:replayEffectProjections.GetValue(RecordedAbilityEffects.LoadBundled(),d=>d.Effects.Select(e=>new Effect(e.CharacterGuid,e.Path,e.TimeMs,e.StopMs,e.Kind=="play")).ToArray());
  // Montage position after `elapsed` seconds of play: sections advance to their Next; a missing Next ends the montage (UE semantics).
  static (double Position,double? NaturalEnd) Position(Montage m,double elapsed)
  {
-  var rate=Math.Max(1e-6,m.RateScale*m.PlayRate);var remaining=elapsed*rate;var section=m.Sections[0];var played=0d;
+  var rate=Math.Max(1e-6,m.RateScale*m.PlayRate);var start=Math.Clamp(m.StartTime,0,m.Length);var section=m.Sections.LastOrDefault(s=>s.Time<=start)??m.Sections[0];var offset=Math.Max(0,start-section.Time);var remaining=elapsed*rate+offset;var played=-offset;
   for(var guard=0;guard<4096;guard++)
   {
    var index=Array.IndexOf(m.Sections,section);var end=index+1<m.Sections.Length?m.Sections[index+1].Time:m.Length;var span=Math.Max(0,end-section.Time);
@@ -103,18 +108,48 @@ internal static class AbilityViewmodels
  {
   var segment=m.Segments.LastOrDefault(s=>s.StartPos<=position+1e-9)??m.Segments[0];return(segment.Clip,segment.AnimStart+Math.Max(0,position-segment.StartPos)*segment.Rate);
  }
+ // A pure native montage sample for explicitly labelled graph/equip fallbacks.
+ // It creates no recorded effect, cast or timestamp; the caller owns the source
+ // readiness/equipment window and must not add this sample to the FXC inventory.
+ internal static IReadOnlyList<Layer> SampleMontageLayers(Ability ability,string fxc,double elapsedSeconds)
+ {
+  if(!double.IsFinite(elapsedSeconds)||elapsedSeconds<0)return [];var layers=new List<Layer>();
+  foreach(var montage in ability.Montages.Where(m=>m.Fxc==fxc))
+  {
+   var(position,end)=Position(montage,elapsedSeconds);if(montage.AutoBlendOut&&end is{ } naturalEnd&&elapsedSeconds>=naturalEnd)continue;
+   var weight=montage.BlendIn<=0?1:Math.Clamp(elapsedSeconds/montage.BlendIn,0,1);
+   if(montage.AutoBlendOut&&end is{ } natural&&montage.BlendOut>0)weight*=Math.Clamp((natural-elapsedSeconds)/montage.BlendOut,0,1);
+   if(weight<=1e-6)continue;var(clip,seconds)=SegmentAt(montage,position);layers.Add(new(montage.Target,clip,seconds,weight,montage.BoneFilter));
+  }
+  return layers;
+ }
  internal sealed record Instance(string Fxc,string Target,string Montage,long StartMs,long? StopMs,double StopBlend,double Weight,string Clip,double Seconds,bool Ended);
  // Every montage instance of this ability window at `timeMs`, from the recorded owner FXC edges inside the recorded equipment interval.
- internal static IReadOnlyList<Instance> Instances(Data data,Ability ability,AbilityData.Equipment equipment,long timeMs)
+ internal static IReadOnlyList<Instance> Instances(Data data,Ability ability,AbilityData.Equipment equipment,long timeMs,IReadOnlyList<Effect>? recordedEffects=null,Func<int,long,double?>? directionAt=null)
  {
-  var effects=data.Effects.Where(e=>e.CharacterGuid==equipment.CharacterGuid&&e.PlayMs>=equipment.StartMs&&e.PlayMs<equipment.EndMsExclusive&&e.PlayMs<=timeMs).ToArray();
-  var started=new List<(Montage M,Effect E)>();foreach(var e in effects)foreach(var m in ability.Montages.Where(m=>m.Fxc==e.Fxc))started.Add((m,e));
+  var effects=(recordedEffects??EffectsForReplay(data)).Where(e=>e.CharacterGuid==equipment.CharacterGuid&&e.PlayMs>=equipment.StartMs&&e.PlayMs<equipment.EndMsExclusive&&e.PlayMs<=timeMs).ToArray();
+  double? MotionDirection(int player,long start)
+  {
+   var match=MatchData.LoadBundled();if(match.Sample(player,start) is not{Alive:true} a)return null;
+   foreach(var step in new long[]{100,160,50})if(match.Sample(player,Math.Min(start+step,equipment.EndMsExclusive-1)) is{Alive:true} b)
+   {var dx=b.NativeRootCm.X-a.NativeRootCm.X;var dy=b.NativeRootCm.Y-a.NativeRootCm.Y;var distance=dx*dx+dy*dy;if(distance>=25&&distance<1e6)return BodyMotion.Direction(dx,dy,a.ViewYawDeg);}
+   return null;
+  }
+  var started=new List<(Montage M,Effect E)>();foreach(var e in effects)
+  {
+   var candidates=ability.Montages.Where(m=>m.Fxc==e.Fxc).ToArray();var angle=candidates.Any(m=>m.MotionDirections.Length>0)?(directionAt??MotionDirection)(equipment.Player,e.PlayMs):null;
+   foreach(var group in candidates.GroupBy(m=>m.Target))
+   {
+    var selected=angle is { } direction&&double.IsFinite(direction)?group.Where(m=>m.MotionDirections.Length>0).OrderBy(m=>m.MotionDirections.Min(d=>Math.Abs(Math.IEEERemainder(direction-d,360)))).FirstOrDefault():null;
+    foreach(var m in group)if(m.MotionDirections.Length==0||ReferenceEquals(m,selected))started.Add((m,e));
+   }
+  }
   var result=new List<Instance>();
   for(var i=0;i<started.Count;i++)
   {
    var (m,e)=started[i];var age=(timeMs-e.PlayMs)/1000d;long? stop=null;var blend=m.BlendOut;
    if(m.StopWithEffect&&e.StopMs is { } s&&s<=timeMs){stop=s;}
-   // A later montage on the same slot group stops this one with the newcomer's BlendIn (UAnimInstance::Montage_Play group rule).
+   // A later montage on the same slot group stops this one with the newcomer's BlendIn (one montage per slot group at a time).
    foreach(var (n,ne) in started.Skip(i+1))if(n.Target==m.Target&&(n.BoneFilter.Length==0)==(m.BoneFilter.Length==0)&&ne.PlayMs>=e.PlayMs&&(stop is null||ne.PlayMs<stop)){stop=ne.PlayMs;blend=n.BlendIn;break;}
    var (position,naturalEnd)=Position(m,age);var ended=false;
    var weight=m.BlendIn<=0?1:Math.Clamp(age/m.BlendIn,0,1);
@@ -130,11 +165,11 @@ internal static class AbilityViewmodels
   }
   return result;
  }
- internal static PovRigAnimation.AbilityRequest? Select(ReplayFrame frame,int player,AbilityData.Equipment equipment)
+ internal static PovRigAnimation.AbilityRequest? Select(ReplayFrame frame,int player,AbilityData.Equipment equipment,IReadOnlyList<Effect>? recordedEffects=null)
  {
   if(!Enabled||Load() is not { } data||!data.Abilities.TryGetValue(equipment.ClassName,out var ability))return null;
   var match=MatchData.LoadBundled();if(player<0||player>=match.Players.Count||match.Players[player].AgentCodename!=ability.Agent)return null;
-  var t=frame.TimeMs;var instances=Instances(data,ability,equipment,t);var layers=new List<Layer>();
+  var t=frame.TimeMs;var replayEffects=recordedEffects??EffectsForReplay(data);var instances=Instances(data,ability,equipment,t,replayEffects);var layers=new List<Layer>();
   foreach(var i in instances.Where(i=>!i.Ended&&i.Weight>0))layers.Add(new(i.Target,i.Clip,i.Seconds,i.Weight,ability.Montages.First(m=>m.Name==i.Montage&&m.Target==i.Target).BoneFilter));
   string? S(string key)=>ability.Slots.TryGetValue(key,out var v)?v:null;
   // Slot sequences play at their native RateScale (sequence players apply it; montage segments use their own AnimPlayRate).
@@ -143,13 +178,15 @@ internal static class AbilityViewmodels
   var gunBase=S("gun_idle");var gunSeconds=held*Rate(gunBase);var gunLoops=true;
   if(S("gun_hold") is { } hold)foreach(var i in instances.Where(i=>i.Target=="gun"&&i.Ended))
   {
-   var source=data.Effects.FirstOrDefault(e=>e.CharacterGuid==equipment.CharacterGuid&&e.Fxc==i.Fxc&&e.PlayMs==i.StartMs);var m=ability.Montages.First(x=>x.Name==i.Montage&&x.Target=="gun");
+   var source=replayEffects.FirstOrDefault(e=>e.CharacterGuid==equipment.CharacterGuid&&e.Fxc==i.Fxc&&e.PlayMs==i.StartMs);var m=ability.Montages.First(x=>x.Name==i.Montage&&x.Target=="gun");
    if(source is{Continuous:true}&&(source.StopMs is null||source.StopMs>t)&&!m.StopWithEffect&&m.BoneFilter.Length==0){var natural=Position(m,1e6).NaturalEnd??m.Length;gunBase=hold;gunSeconds=Math.Max(0,(t-i.StartMs)/1000d-natural)*Rate(hold);gunLoops=true;}
   }
-  var hidden=ability.Hides.Where(h=>data.Effects.Any(e=>e.CharacterGuid==equipment.CharacterGuid&&e.Fxc==h.Fxc&&e.PlayMs>=equipment.StartMs&&e.PlayMs<=t&&e.PlayMs<equipment.EndMsExclusive)).Select(h=>h.Component).ToArray();
+  var hidden=ability.Hides.Where(h=>replayEffects.Any(e=>e.CharacterGuid==equipment.CharacterGuid&&e.Fxc==h.Fxc&&e.PlayMs>=equipment.StartMs&&e.PlayMs<=t&&e.PlayMs<equipment.EndMsExclusive)).Select(h=>h.Component).ToArray();
+  int? resourceCount=null;if(equipment.ClassName==HavenJettResources.DaggerClass&&RecordedAbilityEffects.Available)
+  {resourceCount=RecordedAbilityEffects.AmmoAt(RecordedAbilityEffects.LoadBundled().Resources,equipment.ActorGuid,t);hidden=hidden.Concat(HavenJettResources.Hidden(resourceCount)).Distinct(StringComparer.Ordinal).ToArray();}
   // 1P particle components of the containers recorded inside this interval (continuous ones until their recorded stop plus a tail).
   var effects=new List<HandEffect>();
-  if(FxEnabled)foreach(var p in ability.Particles)foreach(var e in data.Effects)
+  if(FxEnabled)foreach(var p in ability.Particles)foreach(var e in replayEffects)
   {
    if(e.CharacterGuid!=equipment.CharacterGuid||e.Fxc!=p.Fxc||e.PlayMs<equipment.StartMs||e.PlayMs>=equipment.EndMsExclusive||e.PlayMs>t||p.Target=="camera"&&NativeVfxScene.DrawsOwnerCameraEffects(p.Fxc))continue;
    if(e.Continuous?e.StopMs is { } stop&&t-stop>4000:t-e.PlayMs>8000)continue;effects.Add(new(p,e.PlayMs,e.StopMs,e.Continuous));
@@ -157,7 +194,9 @@ internal static class AbilityViewmodels
   var top=instances.Where(i=>!i.Ended&&i.Weight>0&&i.Target=="arms").OrderBy(i=>i.StartMs).LastOrDefault();var phase=top is null?"idle":top.Montage;
   var evidence="Native 1P montages from recorded owner FXC play/stop edges ("+string.Join(", ",instances.Select(i=>i.Montage+"@"+i.StartMs+(i.StopMs is { } s?"-"+s:"")))+"); native BlendIn/BlendOut and sections; CDO idle/gait slots; "
    +"INFERRED: default attach socket, bow hold state after the draw montage, slot bone filters, arrow hidden from recorded release, particle attach targets; look aim offset, hand IK, anim-graph states and string-to-hand ModifyBone not evaluated";
-  var pose=new Pose(ability.Slots["arms_reference"],S("arms_idle"),held*Rate(S("arms_idle")),S("arms_run"),S("arms_walk"),S("arms_crouch_walk"),gunBase,gunSeconds,gunLoops,S("gun_run"),layers,hidden,phase,evidence){Effects=effects,BaseSeconds=held*Rate(ability.Slots["arms_reference"])};
+  if(resourceCount is not null)evidence+="; replicated dagger resource count="+resourceCount+"; INFERRED numbered floating knife visibility from native ThrowFXCArray/socket order; native visibility bytecode unavailable";
+  if(ability.Montages.Any(m=>m.MotionDirections.Length>0))evidence+="; INFERRED native directional montage selection from recorded root displacement and owner view yaw; no dash-direction wire byte recovered";
+  var pose=new Pose(ability.Slots["arms_reference"],S("arms_idle"),held*Rate(S("arms_idle")),S("arms_run"),S("arms_walk"),S("arms_crouch_walk"),gunBase,gunSeconds,gunLoops,S("gun_run"),layers,hidden,phase,evidence){Effects=effects,BaseSeconds=held*Rate(ability.Slots["arms_reference"]),ResourceCount=resourceCount};
   return new(ability.Library,phase,equipment.StartMs,false,evidence){Layered=pose};
  }
  // Reviewed in the viewmodel (ability-pov review sheets): native 1P particle systems and emitter materials whose material graph is not

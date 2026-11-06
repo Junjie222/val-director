@@ -22,6 +22,9 @@ sealed record RenderTimeEstimate(int Width,int Height,int Samples,long PixelSamp
   if(width<=0||height<=0||sampleBudget<=0)return double.NaN;
   var scale=(double)width*height/((double)Width*Height);
   var sampling=SamplingSeconds*((double)width*height*sampleBudget/PixelSamples);
+  // BeginTrace measures PrepareMs afresh for every frame: it mixes optional
+  // cold initialization/allocation with required texture clears. Retain it until
+  // profiling separates those costs; subtracting it all would hide real work.
   return PrepareSeconds+DynamicSeconds+ResolveSeconds*scale+sampling;
  }
 }

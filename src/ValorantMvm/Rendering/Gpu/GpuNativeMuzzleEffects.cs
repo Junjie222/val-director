@@ -85,7 +85,7 @@ sealed partial class GpuWorldRenderer
  internal static IReadOnlyList<ShotEffectPart> NativeWorldMuzzleGeometry(ReplayFrame frame,ShotEvents events,MatchData match,Func<int,long,Point3D?>? muzzleAt=null)
  {
   if(!NativeMuzzlesEnabled)return [];var native=NativeMuzzlePresentation.LoadBundled();var parts=new List<ShotEffectPart>();var eye=new Point3D(frame.Camera.X,frame.Camera.Y,frame.Camera.Z);
-  foreach(var shot in events.All.Where(s=>s.TimeMs<=frame.TimeMs&&frame.TimeMs-s.TimeMs<native.MaximumBurstLookbackMs&&s.ShooterGuid!=frame.PovCharacterGuid))
+  foreach(var shot in events.All.Where(s=>s.TimeMs<=frame.TimeMs&&frame.TimeMs-s.TimeMs<native.MaximumBurstLookbackMs&&s.ShooterGuid!=frame.PovBodyGuid))
   {
    if(match.Sample(shot.Shooter,shot.TimeMs) is not{Alive:true}||match.Sample(shot.Shooter,frame.TimeMs) is null)continue;
    var output=native.Sample(shot.EffectId,shot.WeaponGuid,shot.TimeMs,frame.TimeMs,NativeMuzzleProfiles.Perspective.ThirdPerson);var basis=MuzzleAxes(shot.Direction);

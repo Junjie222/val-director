@@ -31,16 +31,18 @@ sealed partial class GpuWorldRenderer
   if(opaque&&(minAlpha!=1||maxAlpha!=1))throw new InvalidDataException("The GPU did not return a complete opaque image. This frame was not completed.");
   return new(sum/(values.Length/4d*3),maximum,nonzero,minAlpha,maxAlpha);
  }
- void RecordTraceReadback<T>(T[] values,double fullScale,string depth,bool opaque) where T:unmanaged,System.Numerics.INumberBase<T>
+ void RecordTraceReadback<T>(T[] values,double fullScale,string depth,bool opaque,string? stage=null) where T:unmanaged,System.Numerics.INumberBase<T>
  {
   var measured=MeasureTraceReadback(values,fullScale,opaque);
   if(traceOutputReadbacks.Count==16)traceOutputReadbacks.RemoveAt(0);
-  traceOutputReadbacks.Add(new(traceReadbackStage,TraceSamplesDone,depth,measured));
+  traceOutputReadbacks.Add(new(stage??traceReadbackStage,TraceSamplesDone,depth,measured));
  }
- internal void ValidateTraceOutput(CompositionSettings composition,FrameDepth depth,bool transparentSky)
+ internal void RecordTraceComposition(byte[] pixels,bool preflight=false)
+  =>RecordTraceReadback(pixels,byte.MaxValue,"display-8",true,preflight?"first-sample composition preflight":"final composition");
+ internal object ValidateTraceOutput(CompositionSettings composition,FrameDepth depth,bool transparentSky)
  {
   traceReadbackStage="first-sample preflight";
-  try{ResolveTraceCore(composition,depth,transparentSky);}
+  try{return ResolveTraceCore(composition,depth,transparentSky);}
   finally{traceReadbackStage="resolve";}
  }
  static void RequireTraceCommand(string stage)

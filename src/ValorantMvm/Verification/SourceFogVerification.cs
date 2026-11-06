@@ -82,7 +82,7 @@ static class SourceFogVerification
      SourceSky=new{Hex=light.SkyHex,Tint=new[]{light.SkyTint.R,light.SkyTint.G,light.SkyTint.B}},
      FogOffMatchesMraBuild=true,FogSha256=SourceFog.FogSha256,Fog=gpu.Fog is { } f?new{f.Density,f.HeightFalloff,f.MaxOpacity,f.StartDistanceCm,f.FogHeightCm,f.InscatteringHex,f.DirectionalHex}:null,PriorControlSha256=new[]{PriorSun460000Sha256,PriorSun459000Sha256},ShadowMap=new{Size=GpuWorldRenderer.ShadowSize,GpuWorldRenderer.ShadowHalfCm,GpuWorldRenderer.ShadowDepthCm},Candidates=candidates.Count,StrongestDeterministic=true,
      Pairs=pairs,Observations=observations,
-     Inferred="UE4 public exponential height-fog line integral (density and falloff /1000 per cm, exp2), display-space sRGB fog colours, directional inscattering exponent 4 and start 10000 cm (UE defaults; not in export). Fog applies to world, actor and bolt geometry, not to the clear-colour background.",
+     Inferred="Analytic exponential height-fog line integral (density and falloff /1000 per cm, exp2), display-space sRGB fog colours, directional inscattering exponent 4 and start 10000 cm (UE defaults; not in export). Fog applies to world, actor and bolt geometry, not to the clear-colour background.",
      Limit="No volumetric fog, sky/atmosphere, Ares fog shader, bloom or tonemapping (the post-process volume only pins exposure to 1). Viewmodel and WPF fallback unchanged."
     },new JsonSerializerOptions{WriteIndented=true}));
    }

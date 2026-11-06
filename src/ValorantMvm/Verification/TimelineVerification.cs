@@ -87,6 +87,7 @@ static class TimelineVerification
   if(Directory.Exists(root)||File.Exists(root))throw new IOException("Timeline verification output must be new.");
   Directory.CreateDirectory(root);var checks=new List<Dictionary<string,object>>();var renders=new List<Dictionary<string,object>>();var failed=0;
   void Check(bool ok,string name,string detail=""){checks.Add(new(){["name"]=name,["passed"]=ok,["detail"]=detail});if(!ok)failed++;}
+  foreach(var name in TimelineInteractionVerification.Run())Check(true,name);
   void Render(FrameworkElement el,double width,string file,string what){var r=Png(el,width,Path.Combine(root,file));renders.Add(new(){["file"]=file,["what"]=what,["width"]=r.Width,["height"]=r.Height,["sha256"]=r.Sha});}
   var folder=dataFolder??DefaultData;var f=Load(folder);var rec=f.Recording;int I(int guid)=>f.Guids.IndexOf(guid);
   Check(f.Players.Count==10&&(int)f.Facts["kills_csv"]==70&&f.Rounds.Count==9,"Real data: 10 players, 70 kills (kills.csv), 9 rounds (rounds.csv)",$"players {f.Players.Count}, kills {f.Facts["kills_csv"]}, rounds {f.Rounds.Count}");
@@ -118,7 +119,7 @@ static class TimelineVerification
   var dedupe=new SequencerTimeline{CoverageVisible=true,AllKillsVisible=true};dedupe.SetMatch(f.Rounds,f.Players,[..f.Markers,..byTime.Select(m=>new TimelineMarker(m.TimeMs+12,m.OtherPlayer,m.Player,MatchEventKind.Death,m.Label))],rec);var withDeaths=dedupe.KillMarksForChecks;
   dedupe.SetMatch(f.Rounds,f.Players,[..f.Markers,new TimelineMarker(5000,0,-1,MatchEventKind.Death,"world")],rec);
   Check(withDeaths==70&&dedupe.KillMarksForChecks==71,"A Death marker that repeats a Kill is drawn once; a Death without a Kill (world) is still drawn",$"{withDeaths} / {dedupe.KillMarksForChecks}");
-  // Reproduce the reported Iso 7/6 screenshot with the actual bundled display-name mapping and exact recorded events.
+  // Reproduce a fixed Iso 7/6 timeline state with the actual bundled display-name mapping and exact recorded events.
   var userMatch=MatchData.LoadBundled();var iso=userMatch.Players.Single(p=>p.AgentName=="Iso").Index;var jett=userMatch.Players.Single(p=>p.CharacterGuid==866).Index;
   var userSeq=new SequencerTimeline{PointerForChecks=()=>cursor};userSeq.SetRange(0,userMatch.DurationMs,true);userSeq.SetMatch(TimelineFeed.Rounds(userMatch),TimelineFeed.Players(userMatch),TimelineFeed.Markers(userMatch),jett);userSeq.SetKeys([],"Campath 1",-1);userSeq.AllKillsVisible=true;userSeq.SelectedPlayer=iso;
   var isoExpected=userMatch.Kills.Where(k=>k.Killer==iso||k.Victim==iso).ToArray();var isoEvents=userSeq.SelectedEventsForChecks;
@@ -213,6 +214,7 @@ static class TimelineVerification
   log.Clear();v0=(seq.ViewStart,seq.ViewEnd);Down(seq,MouseButton.Right,new Point(seq.XForChecks(463000),ky));Move(seq,new Point(seq.XForChecks(463000)+50,ky));Up(seq,MouseButton.Right,new Point(seq.XForChecks(463000)+50,ky));
   Check(log.Count==0&&seq.ViewStart<v0.ViewStart,"Right-drag that starts on a key pans and raises no KeyContext",string.Join(",",log));
   // wheel zoom around the cursor; near the playhead it anchors on the playhead
+  seq.Fit(300000,700000);var viewEvents=0;void CountView()=>viewEvents++;seq.ViewChanged+=CountView;var slideSpan=seq.ViewEnd-seq.ViewStart;seq.ScrollViewTo(100000);Check(seq.ViewStart==100000&&Math.Abs(seq.ViewEnd-seq.ViewStart-slideSpan)<1e-6&&viewEvents==1&&log.Count==0,"The timeline slider moves the view without zooming, scrubbing or raising marker events",$"{seq.ViewStart}–{seq.ViewEnd}; view events {viewEvents}");seq.ScrollViewTo(-5);Check(seq.ViewStart==0,"The timeline slider stops at the start");seq.ScrollViewTo(9_000_000);Check(Math.Abs(seq.ViewEnd-seq.Max)<1e-6&&Math.Abs(seq.ViewEnd-seq.ViewStart-slideSpan)<1e-6,"The timeline slider stops at the end");seq.ViewChanged-=CountView;
   seq.Fit(300000,700000);seq.Playhead=462000;Lay(seq,1600);log.Clear();var wx=1000.0;var before=seq.MsForChecks(wx);span=seq.ViewEnd-seq.ViewStart;var handled=Wheel(seq,new Point(wx,Lane("Rounds")),120);
   Check(handled&&Math.Abs(seq.MsForChecks(wx)-before)<1e-6&&Math.Abs((seq.ViewEnd-seq.ViewStart)-span/1.25)<1e-6&&log.Count==0,"Wheel up zooms in ×1.25 and keeps the time under the cursor",$"{before:0.###} -> {seq.MsForChecks(wx):0.###}; span {span:0} -> {seq.ViewEnd-seq.ViewStart:0}");
   Wheel(seq,new Point(wx,Lane("Rounds")),-120);Check(Math.Abs((seq.ViewEnd-seq.ViewStart)-span)<1e-6&&Math.Abs(seq.MsForChecks(wx)-before)<1e-6,"Wheel down zooms back out around the same time");

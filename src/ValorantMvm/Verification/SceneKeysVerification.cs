@@ -34,7 +34,7 @@ static class SceneKeysVerification
   {
    // ================= CPU: sampling
    var b=new CompositionSettings();
-   Require(SceneKeyCatalog.All.Length==59+MovementKeyCatalog.All.Length&&SceneKeyCatalog.All.Select(c=>c.Id).Distinct().Count()==SceneKeyCatalog.All.Length,"Scene key catalog contains59 Scene/Look properties plus movement channels, each with a unique id");
+   Require(SceneKeyCatalog.All.Length==63+MovementKeyCatalog.All.Length&&SceneKeyCatalog.All.Select(c=>c.Id).Distinct().Count()==SceneKeyCatalog.All.Length,"Scene key catalog contains 63 Scene/Look properties plus movement channels, each with a unique id");
    bool Accepted(CompositionSettings s){try{s.Validate();return true;}catch(InvalidDataException){return false;}}
    var rangeMisses=SceneKeyCatalog.All.Where(c=>!c.Id.StartsWith("pov.",StringComparison.Ordinal)&&!c.Id.StartsWith("smooth.",StringComparison.Ordinal)).Where(c=>!new[]{c.Min,c.Max}.All(v=>{var arr=Enumerable.Repeat(v,c.Components).ToArray();var s=c.Write(b,arr);return Accepted(s)&&c.Same(c.Read(s),arr);})||new[]{Math.BitDecrement(c.Min),Math.BitIncrement(c.Max)}.Any(v=>Accepted(c.Write(b,Enumerable.Repeat(v,c.Components).ToArray())))).Select(c=>c.Id).ToArray();
    stats["RangeMisses"]=rangeMisses;Require(rangeMisses.Length==0,"Every property's range is exactly the range CompositionSettings accepts: both ends are accepted and round-trip, and the next value past either end is refused");

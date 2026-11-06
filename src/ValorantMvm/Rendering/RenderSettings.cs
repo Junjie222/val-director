@@ -3,17 +3,34 @@ namespace ValorantMvm;
 // Render settings chosen in the Render window; environment variables give the starting values.
 static class RenderSettings
 {
- // Ranked lowest to highest quality. Time estimates use the measured RTX 5060 path-trace rate (~15 M pixel-samples/s).
+ // Stable project IDs: append new qualities; never reorder this array. Use QualityDisplayOrder for UI rows.
+ // Time estimates use RenderSpeedGuide's measured RTX 5060 path-trace rate.
  public static readonly (string Label,string Detail,int Samples)[] Qualities=[
    ("Fast","For clips: the live scene with lighting, weather, depth of field, sunbeams and dust.",0),
   ("Preview","Path-traced draft, up to 64 samples, denoised. Test a single frame first.",64),
   ("High","Path traced, up to 256 samples, denoised. For stills or short shots with a larger time budget.",256),
-  ("Cinematic","Path traced, up to 1024 samples, denoised. Fixed sampling spends the full budget.",1024)];
+  ("Cinematic","Path traced, up to 1024 samples, denoised. Fixed sampling spends the full budget.",1024),
+  ("Cinematic Lite","Path traced, up to 16 samples, denoised. Same lighting, reflections and lens; more noise than Preview. Preview one frame first.",16)];
+ public const int CinematicLiteQuality=4;
+ public static readonly int[] QualityDisplayOrder=[0,CinematicLiteQuality,1,2,3];
+ public static int QualityFromDisplayRow(int row)=>row>=0&&row<QualityDisplayOrder.Length?QualityDisplayOrder[row]:throw new ArgumentOutOfRangeException(nameof(row));
+ public static int QualityDisplayRow(int quality){var row=Array.IndexOf(QualityDisplayOrder,quality);return row>=0?row:throw new ArgumentOutOfRangeException(nameof(quality));}
  public static readonly (string Label,int Width,int Height)[] Sizes=[("1280 × 720",1280,720),("1920 × 1080",1920,1080),("2560 × 1440",2560,1440),("3840 × 2160 (4K)",3840,2160)];
  public static readonly string[] Looks=["Game","Warm","Cold"];
  public static readonly (string Label,double FStop)[] Focuses=[("Off",0),("f/4 (subtle)",4),("f/1.4 (strong)",1.4)];
  public static readonly int[] Rates=[24,30,60];
  public static int Quality {get;set;}=Initial();
+ public const int MaximumSampleBudget=65536;
+ static int? customSampleBudget;
+ // Null retains preset/environment behavior and keeps older project files unchanged.
+ public static int? CustomSampleBudget {get=>customSampleBudget;set{ValidateSampleBudget(value);customSampleBudget=value;}}
+ public static void ValidateSampleBudget(int? value){if(value is <1 or >MaximumSampleBudget)throw new ArgumentOutOfRangeException(nameof(value),"Samples must be 1–65536.");}
+ public static int EffectiveSamples(int quality,int? sampleBudget=null)
+ {
+  if(quality<0||quality>=Qualities.Length)throw new ArgumentOutOfRangeException(nameof(quality));ValidateSampleBudget(sampleBudget);
+  if(quality==0)return 0;if(sampleBudget is int budget)return budget;
+  return int.TryParse(Environment.GetEnvironmentVariable("MVM_EXPORT_SPP"),out var n)&&Environment.GetEnvironmentVariable("MVM_EXPORT_PATHTRACE")=="1"&&quality==Initial()?Math.Clamp(n,1,MaximumSampleBudget):Qualities[quality].Samples;
+ }
  public static int Size {get;set;}=NativePlacement.Offscreen?0:1;// checks expect 1280x720 exports
  static CompositionSettings composition=new(){Temperature=Environment.GetEnvironmentVariable("MVM_TRACE_LOOK") switch{"warm"=>.55,"cold"=>-.55,_=>0}};
  // Keep the old preset indexes usable by existing projects and the legacy viewer. The composition object is authoritative.
@@ -29,6 +46,11 @@ static class RenderSettings
  public static CompositionSettings Animate(CompositionSettings settings,long timeMs)=>SceneKeys.Sample(settings,timeMs);
  public static int Rate {get;set;}
  public static string? CustomFrameRate {get;set;}
+ public static double Speed {get;set;}=1;
+ // Speed ramps for work-area renders (TimeCurve.cs); while active they replace Speed. Null or all 1x = off.
+ internal static TimeCurvePoint[]? TimeCurve {get;set;}
+ // Frozen moments for work-area renders (FrozenMoment.cs).
+ internal static FreezePoint[]? Freezes {get;set;}
  // Delivery: clip format (movies or sequences), still format, video levels, alpha and camera data. Video is the legacy movie/PNG switch:
  // setting it only changes the format when the current one is of the other kind (true → H.264, false → 8-bit PNG).
  public static ExportFormat Format {get;set;}=ExportFormat.H264;
@@ -47,14 +69,14 @@ static class RenderSettings
  static int Initial()
  {
   if(Environment.GetEnvironmentVariable("MVM_EXPORT_PATHTRACE")!="1")return 0;
-  var spp=int.TryParse(Environment.GetEnvironmentVariable("MVM_EXPORT_SPP"),out var n)?n:256;return spp<=64?1:spp<=256?2:3;
+  var spp=int.TryParse(Environment.GetEnvironmentVariable("MVM_EXPORT_SPP"),out var n)?n:256;return spp<=16?CinematicLiteQuality:spp<=64?1:spp<=256?2:3;
  }
  public static bool PathTraced=>Quality>0;
- public static int Samples=>Quality==0?0:int.TryParse(Environment.GetEnvironmentVariable("MVM_EXPORT_SPP"),out var n)&&Environment.GetEnvironmentVariable("MVM_EXPORT_PATHTRACE")=="1"&&Quality==Initial()?Math.Clamp(n,1,65536):Qualities[Quality].Samples;
+ public static int Samples=>EffectiveSamples(Quality,CustomSampleBudget);
  public static int ExportWidth=>Sizes[Size].Width;public static int ExportHeight=>Sizes[Size].Height;
  public static int Fps=>Rates[Rate];
  public static double FStop=>composition.DepthOfField?composition.ApertureFStop:0;
  public static string? LookName=>Look switch{1=>"warm",2=>"cold",_=>null};
- public static double SecondsPerFrame(int quality,int size){var s=Sizes[size];return quality==0?.15:s.Width*(double)s.Height*Qualities[quality].Samples/15e6+1;}
+ public static double SecondsPerFrame(int quality,int size){var s=Sizes[size];return quality==0?.15:RenderSpeedGuide.Seconds(s.Width,s.Height,Qualities[quality].Samples);}
  public static string Duration(double seconds)=>seconds<60?$"{Math.Max(1,seconds):0} s":seconds<3600?$"{seconds/60:0.#} min":$"{(int)(seconds/3600)} h {(int)(seconds%3600/60)} min";
 }

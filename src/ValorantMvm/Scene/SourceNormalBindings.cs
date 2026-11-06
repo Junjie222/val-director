@@ -8,7 +8,7 @@ namespace ValorantMvm;
 // under the same rule as the verified WallPanelA trial (BlendMode 0, NMINT A 1, top normals,
 // MSM_AresEnvironment). Every file is hash-pinned through the manifest; any mismatch refuses
 // the binding instead of guessing. Roughness/MRA, intensity scaling and lighting stay untouched.
-static class SourceNormalBindings
+static partial class SourceNormalBindings
 {
  public const string ManifestSha256="fc62e615670582a413b1bf1a2dc83027ef8949f0afa9d0ad5565168bad597de7";
  public static readonly IReadOnlySet<string> Materials=new HashSet<string>(StringComparer.Ordinal){
@@ -24,6 +24,7 @@ static class SourceNormalBindings
   {
    if(names.TryGetValue(map,out var known))return known;var layer=map.Layer("normals");var set=new HashSet<string>(StringComparer.Ordinal);
    if(layer is not null){if(ProjectSession.Hash(layer.Path)!=layer.Sha256)throw new InvalidDataException("Source normal binding manifest changed.");using var json=JsonDocument.Parse(File.ReadAllText(layer.Path));foreach(var item in json.RootElement.GetProperty("Bindings").EnumerateArray())set.Add(item.GetProperty("Material").GetString()!);}
+   foreach(var item in SupplementEntries(map))if(!set.Add(item.GetProperty("Material").GetString()!))throw new InvalidDataException("Supplemental normals cannot replace an existing binding.");
    names[map]=set;return set;
   }
  }
@@ -65,7 +66,9 @@ static class SourceNormalBindings
    else if(texture.NormalSha256!=hash)throw new InvalidDataException($"Conflicting hashes for shared normal texture {file}.");
    result.Add(texture with{Material=name});
   }
-  if(result.Count!=allowed.Count||result.Count!=layer.Count(result.Count))throw new InvalidDataException("Source normal binding manifest is incomplete.");
+  if(result.Count!=layer.Count(result.Count))throw new InvalidDataException("Source normal binding manifest is incomplete.");
+  foreach(var binding in LoadSupplement(map)){if(result.Any(x=>x.Material==binding.Material))throw new InvalidDataException("Supplemental normals cannot replace an existing binding.");result.Add(binding);}
+  if(result.Count!=allowed.Count)throw new InvalidDataException("Source normal binding manifest is incomplete.");
   return result;
  }
  static string Safe(string folder,string file)

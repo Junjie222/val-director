@@ -285,7 +285,16 @@ static class SceneKeyTracks
 sealed record SceneGateChange(CompositionSettings Before,CompositionSettings After,Func<CompositionSettings> Get,Action<CompositionSettings> Set)
 {
  internal bool ObjectsChanged {get;init;}
- internal void Revert(){Swap(After,Before);if(ObjectsChanged)SwapObjects(After,Before);}internal void Reapply(){Swap(Before,After);if(ObjectsChanged)SwapObjects(Before,After);}
+ // A sidebar transaction can change baseline values and animation keys together. Restore only the fields this transaction owns,
+ // so undoing a look never replaces unrelated object, movement or environment state.
+ internal bool ValuesChanged {get;init;}
+ internal Action? UndoValue {get;init;}internal Action? RedoValue {get;init;}
+ internal bool ExternalChanged=>UndoValue is not null;
+ static readonly System.Reflection.PropertyInfo[] ValueProperties=typeof(CompositionSettings).GetProperties(System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.Public|System.Reflection.BindingFlags.NonPublic).Where(p=>p.CanRead&&p.CanWrite).ToArray();
+ static bool SameValue(System.Reflection.PropertyInfo p,CompositionSettings a,CompositionSettings b)=>p.Name==nameof(CompositionSettings.Objects)?(a.Objects??[]).SequenceEqual(b.Objects??[]):Equals(p.GetValue(a),p.GetValue(b));
+ internal static bool SameValues(CompositionSettings a,CompositionSettings b)=>ReferenceEquals(a,b)||ValueProperties.All(p=>SameValue(p,a,b));
+ void SwapValues(CompositionSettings from,CompositionSettings to){var s=Get() with{};foreach(var p in ValueProperties)if(!SameValue(p,from,to))p.SetValue(s,p.GetValue(to));s.Validate();Set(s);}
+ internal void Revert(){if(ExternalChanged){UndoValue!();return;}if(ValuesChanged)SwapValues(After,Before);else{Swap(After,Before);if(ObjectsChanged)SwapObjects(After,Before);}}internal void Reapply(){if(ExternalChanged){RedoValue!();return;}if(ValuesChanged)SwapValues(Before,After);else{Swap(Before,After);if(ObjectsChanged)SwapObjects(Before,After);}}
  void SwapObjects(CompositionSettings from,CompositionSettings to){var s=Get();if(JsonSerializer.Serialize(s.Objects??[])==JsonSerializer.Serialize(from.Objects??[]))Set(s with{Objects=SceneObjects.Copy(to.Objects)});}
  void Swap(CompositionSettings from,CompositionSettings to){var s=Get();if(!SceneKeyCatalog.SameGates(s,from))return;var next=SceneKeyCatalog.CopyGates(s,to);if(next==s)return;next.Validate();Set(next);}
 }
@@ -299,6 +308,12 @@ sealed class SceneKeyEditor
  public int Edits {get;private set;}
  public int KeyCount=>tracks.Sum(t=>t.Keys.Count);
  public bool CanUndo=>undo.Count>0;public bool CanRedo=>redo.Count>0;
+ // Effects, audio and lens controls share the same chronological history as scene values and keys.
+ public bool ChangeValue<T>(T before,T after,Action<T> set,string message,object? gesture=null)
+ {
+  if(EqualityComparer<T>.Default.Equals(before,after))return false;
+  var s=RenderSettings.Composition;return Edit(message,_=>null,gesture,new(s,s,()=>RenderSettings.Composition,v=>RenderSettings.Composition=v){UndoValue=()=>set(before),RedoValue=()=>set(after)});
+ }
  public string LastMessage {get;private set;}="";
  public event Action? Changed;
  public void Load(IEnumerable<SceneKeyTrack>? source){lastGesture=openGesture=null;tracks=SceneKeyTracks.Copy(source);undo.Clear();redo.Clear();Animation=new(tracks);Changed?.Invoke();}
@@ -317,22 +332,26 @@ sealed class SceneKeyEditor
   var before=SceneKeyTracks.Signature(tracks);var next=SceneKeyTracks.Copy(tracks);var refused=change(next);if(refused is not null){LastMessage=refused;return false;}
   next.RemoveAll(t=>t.Keys.Count==0);foreach(var t in next)t.Keys.Sort((a,b)=>a.TimeMs.CompareTo(b.TimeMs));next.Sort((a,b)=>SceneKeyCatalog.Order(a.Property).CompareTo(SceneKeyCatalog.Order(b.Property)));
   SceneKeyTracks.Validate(next.Count==0?null:next,MaxTimeMs);
-  if(SceneKeyTracks.Signature(next)==before&&gate?.ObjectsChanged!=true){LastMessage="No change.";return false;}
+  if(SceneKeyTracks.Signature(next)==before&&gate?.ObjectsChanged!=true&&gate?.ValuesChanged!=true&&gate?.ExternalChanged!=true){LastMessage="No change.";return false;}
   var merge=gesture is not null&&Equals(gesture,lastGesture)&&undo.Count>0;lastGesture=gesture;
   if(!merge)
   {
    if(gesture is not null){openGesture=gesture;gestureBefore=before;gestureRedo=[..redo];}else{openGesture=null;gestureBefore=null;gestureRedo=null;}
    undo.Add((before,gate));gestureDropped=null;if(undo.Count>UndoLimit){gestureDropped=undo[0];undo.RemoveAt(0);}Edits++;
   }
-  else if(gate?.ObjectsChanged==true&&undo[^1].Gate is {ObjectsChanged:true} original)undo[^1]=(undo[^1].Keys,original with{After=gate.After});
-  redo.Clear();tracks=next;Animation=new(tracks);if(gate?.ObjectsChanged==true)gate.Reapply();LastMessage=message;Changed?.Invoke();return true;
+  else if(gate is not null)
+  {
+   var original=undo[^1].Gate;
+   undo[^1]=(undo[^1].Keys,original is null?gate:original with{After=gate.After,ValuesChanged=original.ValuesChanged||gate.ValuesChanged,RedoValue=gate.RedoValue??original.RedoValue});
+  }
+  redo.Clear();tracks=next;Animation=new(tracks);if(gate?.ObjectsChanged==true||gate?.ValuesChanged==true||gate?.ExternalChanged==true)gate.Reapply();LastMessage=message;Changed?.Invoke();return true;
  }
  // A cancelled drag (right-click or Esc): back to the keys from before it, its undo step withdrawn and the redo list it cleared restored.
  // Edits goes back down by one, so the studio's combined undo order drops the step too. False when the drag never changed a key.
  public bool CancelGesture(object token)
  {
   if(openGesture is null||!Equals(openGesture,token)||!Equals(lastGesture,token)||gestureBefore is null||gestureRedo is null||undo.Count==0)return false;
-  if(undo[^1].Gate is {ObjectsChanged:true} objectEdit)objectEdit.Revert();Restore(gestureBefore);undo.RemoveAt(undo.Count-1);if(gestureDropped is { } dropped)undo.Insert(0,dropped);redo.Clear();redo.AddRange(gestureRedo);Edits--;
+  if(undo[^1].Gate is { } valueEdit&&(valueEdit.ObjectsChanged||valueEdit.ValuesChanged||valueEdit.ExternalChanged))valueEdit.Revert();Restore(gestureBefore);undo.RemoveAt(undo.Count-1);if(gestureDropped is { } dropped)undo.Insert(0,dropped);redo.Clear();redo.AddRange(gestureRedo);Edits--;
   openGesture=null;lastGesture=null;gestureBefore=null;gestureDropped=null;gestureRedo=null;LastMessage="Drag cancelled.";Changed?.Invoke();return true;
  }
  static SceneKeyTrack Ensure(List<SceneKeyTrack> list,string id){var t=list.FirstOrDefault(x=>x.Property==id);if(t is null){t=new(){Property=id};list.Add(t);}return t;}
@@ -345,7 +364,7 @@ sealed class SceneKeyEditor
  // Writes (adds or replaces) keys at one moment; a replaced key keeps its ease and turn.
  public bool Put(IReadOnlyList<(string Id,double[] Value)> values,long timeMs,string? message=null,object? gesture=null,SceneGateChange? gate=null)
  {
-  if(values.Count==0)return false;
+  if(values.Count==0&&gate?.ValuesChanged!=true)return false;
   return Edit(message??(values.Count==1?$"{Label(values[0].Id)} keyed at {TimelineInk.Clock(timeMs)}.":$"{values.Count} properties keyed at {TimelineInk.Clock(timeMs)}."),list=>
   {
    if(timeMs<0||timeMs>MaxTimeMs)return "Keys must be inside the match.";
@@ -369,6 +388,44 @@ sealed class SceneKeyEditor
  }
  public bool SetTurn(string id,long timeMs,string? turn)=>Edit("Sun turn direction set.",list=>{var k=list.FirstOrDefault(t=>t.Property==id)?.Keys.FirstOrDefault(x=>x.TimeMs==timeMs);if(k is null)return "No key there.";k.Turn=turn;return null;});
  // Retimes one property's key (id) or every key at that moment (id null). A collision with another key of the same property is refused.
+ // Selections from the timeline, moved, eased, deleted or copied together as in After Effects.
+ public bool MoveMany(IReadOnlyCollection<(string Id,long Time)> items,long delta)
+ {
+  if(delta==0||items.Count==0){LastMessage="No change.";return false;}var first=items.Min(k=>k.Time);var last=items.Max(k=>k.Time);delta=Math.Clamp(delta,-first,MaxTimeMs-last);if(delta==0){LastMessage="No change.";return false;}
+  return Edit($"{items.Count} scene key{(items.Count==1?"":"s")} moved.",list=>
+  {
+   foreach(var t in list)
+   {
+    var chosen=t.Keys.Where(k=>items.Contains((t.Property,k.TimeMs))).ToArray();if(chosen.Length==0)continue;
+    foreach(var k in chosen)if(t.Keys.Any(o=>!chosen.Contains(o)&&o.TimeMs==k.TimeMs+delta))return $"{Label(t.Property)} already has a key at {TimelineInk.Clock(k.TimeMs+delta)}.";
+    foreach(var k in chosen)k.TimeMs+=delta;
+   }
+   return null;
+  });
+ }
+ public bool SetEaseMany(IReadOnlyCollection<(string Id,long Time)> items,string ease)
+ {
+  if(!SceneKeyEase.All.Contains(ease))throw new ArgumentException("Unknown ease.",nameof(ease));
+  return Edit($"{items.Count} scene key{(items.Count==1?"":"s")}: {SceneKeyEase.Label(ease).ToLowerInvariant()}.",list=>{var n=0;foreach(var t in list)foreach(var k in t.Keys)if(items.Contains((t.Property,k.TimeMs))){k.Ease=ease;n++;}return n==0?"No keys selected.":null;});
+ }
+ public bool DeleteMany(IReadOnlyCollection<(string Id,long Time)> items)=>Edit($"{items.Count} scene key{(items.Count==1?"":"s")} deleted.",list=>list.Sum(t=>t.Keys.RemoveAll(k=>items.Contains((t.Property,k.TimeMs))))==0?"No keys selected.":null);
+ internal (string Id,long Offset,double[] Value,string Ease)[] CopyKeys(IReadOnlyCollection<(string Id,long Time)> items)
+ {
+  if(items.Count==0)return [];var first=items.Min(k=>k.Time);return [..tracks.SelectMany(t=>t.Keys.Where(k=>items.Contains((t.Property,k.TimeMs))).Select(k=>(t.Property,k.TimeMs-first,(double[])k.Value.Clone(),k.Ease)))];
+ }
+ public bool PasteKeys(IReadOnlyList<(string Id,long Offset,double[] Value,string Ease)> copied,long atMs)
+ {
+  if(copied.Count==0){LastMessage="Nothing copied.";return false;}
+  return Edit($"{copied.Count} scene key{(copied.Count==1?"":"s")} pasted at {TimelineInk.Clock(atMs)}.",list=>
+  {
+   foreach(var c in copied)
+   {
+    var time=atMs+c.Offset;if(time>MaxTimeMs)return "The copied keys run past the end of the replay.";var t=list.FirstOrDefault(x=>x.Property==c.Id);if(t is null){t=new SceneKeyTrack{Property=c.Id};list.Add(t);}
+    t.Keys.RemoveAll(k=>k.TimeMs==time);t.Keys.Add(new SceneKey{TimeMs=time,Value=(double[])c.Value.Clone(),Ease=c.Ease});
+   }
+   return null;
+  });
+ }
  public bool Move(string? id,long fromMs,long toMs)
  {
   toMs=Math.Clamp(toMs,0,MaxTimeMs);if(toMs==fromMs){LastMessage="No change.";return false;}

@@ -33,7 +33,8 @@ public sealed class RenderProgressOverlay : Grid
  // 0..1 sweeps the sheen across the filled part (the whole track before the first frame), 1..1.4 rests; animated forever while running
  static readonly DependencyProperty SheenPhaseProperty=DependencyProperty.Register("SheenPhase",typeof(double),typeof(RenderProgressOverlay),new PropertyMetadata(0d,(d,e)=>((RenderProgressOverlay)d).PlaceSheen()));
  readonly Button cancel,openFolder,close;readonly DispatcherTimer clock;readonly System.Diagnostics.Stopwatch sinceReport=new(),sinceBegin=new();
- TimeSpan lastElapsed;TimeSpan? lastRemaining;double fraction;bool hiding,cancelRequested,reported;int generation,job;WriteableBitmap? thumbBitmap;string unitLower="frame";string? hintOverride;
+ readonly RenderEta eta=new();
+ TimeSpan lastElapsed;double fraction;bool hiding,cancelRequested,reported;int generation,job;WriteableBitmap? thumbBitmap;string unitLower="frame";string? hintOverride;
  // FrameHint matches ReplaySequenceExport.RunCampathAsync / RunCoreAsync (each PNG written atomically, cancellation checked between frames,
  // committed frames kept); set Hint for an exporter with other rules.
  const string FrameHint="Each finished frame is saved as soon as it completes. Cancel keeps the frames already written.",SampleHint="Path tracing adds samples to this one image; it gets cleaner as the count rises.";
@@ -132,7 +133,7 @@ public sealed class RenderProgressOverlay : Grid
  {
   if(!Dispatcher.CheckAccess()){Dispatcher.Invoke(()=>Begin(title,subtitle,unit));return;}
   Interlocked.Increment(ref job);this.title.Text=title;this.subtitle.Text=subtitle;this.subtitle.Visibility=string.IsNullOrWhiteSpace(subtitle)?Visibility.Collapsed:Visibility.Visible;
-  IsRunning=true;cancelRequested=false;reported=false;lastElapsed=TimeSpan.Zero;lastRemaining=null;unitLower=Unit(unit).ToLowerInvariant();sinceBegin.Restart();sinceReport.Reset();
+  IsRunning=true;cancelRequested=false;reported=false;lastElapsed=TimeSpan.Zero;eta.Reset();unitLower=Unit(unit).ToLowerInvariant();sinceBegin.Restart();sinceReport.Reset();
   var samples=unitLower=="sample";percentRun.Text="0";percentSign.Text="%";count.Text=Preparing();ShowTimes(TimeSpan.Zero,null);
   speedText.Text=FirstSpeedText();placeholderText.Text=samples?"The still preview appears when sampling finishes":$"The first {unitLower} will appear here";
   thumb.Source=null;thumb.Visibility=thumbCaption.Visibility=Visibility.Collapsed;placeholderGlyph.Visibility=placeholderText.Visibility=Visibility.Visible;thumbBitmap=null;
@@ -140,6 +141,8 @@ public sealed class RenderProgressOverlay : Grid
   cancel.Visibility=Visibility.Visible;cancel.IsEnabled=true;SetButtonLabel(cancel,"Cancel render");openFolder.Visibility=close.Visibility=Visibility.Collapsed;
   Show();StartLoops();
  }
+ // remaining is retained for caller compatibility; completed-unit timings own the
+ // displayed ETA so startup-biased caller estimates cannot replace calibration.
  public void Report(int done,int total,string unit,TimeSpan elapsed,TimeSpan? remaining,byte[]? lastFrameBgra,int w,int h)
  {
   var j=Volatile.Read(ref job);var small=lastFrameBgra is not null&&w>0&&h>0&&lastFrameBgra.Length>=(long)w*h*4?Thumbnail(lastFrameBgra,w,h):default;
@@ -151,10 +154,10 @@ public sealed class RenderProgressOverlay : Grid
  public void End(string message,bool success,bool showOpenFolder)
  {
   if(!Dispatcher.CheckAccess()){var j=Volatile.Read(ref job);Dispatcher.BeginInvoke(()=>{if(j==Volatile.Read(ref job))End(message,success,showOpenFolder);});return;}
-  if(!IsRunning)return;IsRunning=false;clock.Stop();StopSheen();
+  if(!IsRunning)return;lastElapsed=LiveClock?Elapsed():reported?lastElapsed:sinceBegin.Elapsed;IsRunning=false;clock.Stop();StopSheen();
   var color=success?Green:cancelRequested?Amber:Red;var word=success?"FINISHED":cancelRequested?"CANCELLED":"FAILED";var glyph=success?"\uE930":cancelRequested?"\uE7BA":"\uE783";
   if(success){percentRun.Text="100";percentSign.Text="%";SetFraction(1,true);}
-  SetState(color,word,glyph);ShowTimes(reported?lastElapsed:sinceBegin.Elapsed,null);leftText.Text=success?"Done":cancelRequested?"Stopped":"Stopped early";
+  SetState(color,word,glyph);ShowTimes(lastElapsed,null);leftText.Text=success?"Done":cancelRequested?"Stopped":"Stopped early";
   resultGlyph.Text=glyph;resultGlyph.Foreground=Solid(color);resultText.Text=message;resultPanel.Visibility=Visibility.Visible;hint.Visibility=Visibility.Collapsed;
   cancel.Visibility=Visibility.Collapsed;openFolder.Visibility=showOpenFolder?Visibility.Visible:Visibility.Collapsed;close.Visibility=Visibility.Visible;
   if(!IsShown)Show();
@@ -176,18 +179,17 @@ public sealed class RenderProgressOverlay : Grid
  internal bool ClockRunningForChecks=>clock.IsEnabled;internal bool LoopingForChecks=>HasAnimatedProperties;
  internal double CardOpacityForChecks=>card.Opacity;internal string HintForChecks=>hint.Text;internal string PlaceholderForChecks=>placeholderText.Text;internal Color AccentForChecks=>accent;internal bool CardSettledForChecks=>card.Opacity==1&&backdrop.Opacity==1&&cardSlide.Y==0&&cardScale.ScaleX==1&&cardScale.ScaleY==1;
  // ---- internals
- string FirstSpeedText()=>"Speed appears after the first "+(unitLower=="sample"?"samples":unitLower);
+ string FirstSpeedText()=>"Calibrating "+unitLower+" speed…";
  string Preparing()=>unitLower=="sample"?"Preparing the first samples…":$"Preparing the first {unitLower}…";
  void Apply(int forJob,int done,int total,string unit,TimeSpan elapsed,TimeSpan? remaining,(byte[] Pixels,int W,int H) small)
  {
   // total<=0: the caller does not know the total (yet). Indeterminate: no percentage, empty bar with the waiting sheen; never 100%.
   if(!IsRunning||forJob!=job)return;var known=total>0;done=known?Math.Clamp(done,0,total):Math.Max(0,done);reported=true;
-  var u=Unit(unit);unitLower=u.ToLowerInvariant();UpdateHint();
+  var u=Unit(unit);if(unitLower!=u.ToLowerInvariant())eta.Reset();unitLower=u.ToLowerInvariant();UpdateHint();
   percentRun.Text=known?((int)Math.Floor(done*100d/total)).ToString(CultureInfo.InvariantCulture):"–";percentSign.Text=known?"%":"";
   count.Text=known?string.Create(CultureInfo.InvariantCulture,$"{u} {done:N0} of {total:N0}"):done>0?string.Create(CultureInfo.InvariantCulture,$"{u} {done:N0} · total not known yet"):Preparing();
-  lastElapsed=elapsed<TimeSpan.Zero?TimeSpan.Zero:elapsed;lastRemaining=remaining;sinceReport.Restart();ShowTimes(lastElapsed,remaining);
-  var seconds=lastElapsed.TotalSeconds;
-  speedText.Text=done<=0||seconds<=0?FirstSpeedText():Speed(seconds/done,unitLower);
+  lastElapsed=elapsed<TimeSpan.Zero?TimeSpan.Zero:elapsed;eta.Observe(done,total,lastElapsed);sinceReport.Restart();ShowTimes(lastElapsed,eta.Remaining(lastElapsed));
+  speedText.Text=eta.SecondsPerUnit is { } seconds?Speed(seconds,unitLower):FirstSpeedText();
   SetFraction(known?done/(double)total:0,true);
   if(small.Pixels is { } pixels)
   {
@@ -197,8 +199,8 @@ public sealed class RenderProgressOverlay : Grid
   }
  }
  TimeSpan Elapsed()=>reported?lastElapsed+sinceReport.Elapsed:sinceBegin.Elapsed;
- TimeSpan? Remaining()=>lastRemaining is { } r?r-sinceReport.Elapsed:null;
- void ShowTimes(TimeSpan elapsed,TimeSpan? remaining){elapsedText.Text="Elapsed "+Clock(elapsed);leftText.Text=remaining is { } r?Left(r):"Estimating time left…";}
+ TimeSpan? Remaining()=>eta.Remaining(Elapsed());
+ void ShowTimes(TimeSpan elapsed,TimeSpan? remaining){elapsedText.Text="Elapsed "+Clock(elapsed);leftText.Text=remaining is { } r?Left(r):"Calibrating time left…";}
  static string Clock(TimeSpan t)=>t.TotalHours>=1?string.Create(CultureInfo.InvariantCulture,$"{(int)t.TotalHours}:{t.Minutes:00}:{t.Seconds:00}"):string.Create(CultureInfo.InvariantCulture,$"{t.Minutes}:{t.Seconds:00}");
  internal static string Speed(double secondsEach,string unit)
  {

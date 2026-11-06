@@ -24,7 +24,7 @@ sealed partial class GpuWorldRenderer
  void DrawAbilities(ReplayFrame frame,List<TranslucentDraw> translucent)
  {
   var instances=AbilitiesAt(frame);AbilityCounters(instances);if(instances.Count==0)return;GL.UseProgram(program);ResetDrawState();
-  try{foreach(var instance in instances){UsePlayer(instance);for(var i=0;i<instance.Parts.Count;i++){var mesh=PlayerMesh(instance,i);if(mesh.Material.Blend)translucent.Add(new(mesh,PlayerWorldBounds(instance,instance.Parts[i]),instance,LayerEffects));else DrawMesh(mesh);}}}
+  try{foreach(var instance in instances){UsePlayer(instance);for(var i=0;i<instance.Parts.Count;i++){var mesh=PlayerMesh(instance,i);if(mesh.Material.Blend)translucent.Add(new(mesh,PlayerWorldBounds(instance,i),instance,LayerEffects));else DrawMesh(mesh);}}}
   finally{ClearPlayer();GL.DepthMask(true);ResetDrawState();}
  }
  internal void DrawAbilityPrepass(ReplayFrame frame,bool alphaOn)

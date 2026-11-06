@@ -9,7 +9,7 @@ namespace ValorantMvm;
 sealed partial class GpuWorldRenderer
 {
  internal const int PassAovVec4=5;
- bool tracePassAovs;int tracePassAov,traceMatGroups,passTraceProgram,passAdaptiveTraceProgram,traceDynamicMaterials;long tracePassAovBytes;
+ bool tracePassAovs;int tracePassAov,traceMatGroups,traceDynamicMaterials;long tracePassAovBytes;
  internal bool TracePassAovs=>tracePassAovs;
  // Shared by ordinary tracing and AOV tracing: a small per-material classification buffer, never a per-pixel allocation.
  void EnsureTraceMaterialGroups()

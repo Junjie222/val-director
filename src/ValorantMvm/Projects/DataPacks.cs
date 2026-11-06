@@ -1,9 +1,9 @@
 using System.Text.Json;
 namespace ValorantMvm;
-// Per-replay, per-map and agent data packs (multi-replay pass). The first owned replay (Pearl / Pitt) is BUILT IN: its pins, counts and
+// Per-replay, per-map and agent data packs. The first replay (Pearl / Pitt) is BUILT IN: its pins, counts and
 // folders are exactly the constants the loaders always used, so a Pearl session reads the same files and runs the same checks. Every
-// other replay, map or agent set is a folder with a manifest written by development/dolly-20261018/tools/replaykit (replays, agents,
-// placeholder maps) or tools/mapkit (maps), found under <app>/packs or under a root listed in MVM_DATA_ROOTS (';'-separated):
+// other replay, map or agent set is a folder with a manifest written by the preparation tools (replays, agents,
+// placeholder maps and maps; not published yet), found under <app>/packs or under a root listed in MVM_DATA_ROOTS (';'-separated):
 //   replay-manifest.json  mvm-replay-pack-1   identity, map codename, recording player, conventions, per-layer SHA-256 pins and counts
 //   map-manifest.json     mvm-map-pack-1      scene GLB pin and leaf count, optional lighting/material layers (absent = flat shading)
 //   agents-manifest.json  mvm-agent-pack-1    extra 3P bodies / 1P arms in the bundled manifest formats (never replaces a bundled agent)
@@ -23,6 +23,7 @@ sealed class ReplayPack
  internal required string MatchDirectory {get;init;}internal required string MatchDataSha256 {get;init;}internal required string TracksSha256 {get;init;}internal required string GunfireSha256 {get;init;}internal required string ManifestSha256 {get;init;}
  internal required ReplayCounts Counts {get;init;}
  internal PackLayer? Abilities {get;init;}internal PackLayer? Cosmetics {get;init;}internal PackLayer? WeaponState {get;init;}internal PackLayer? Inspections {get;init;}internal PackLayer? MovementState {get;init;}internal PackLayer? Muzzle {get;init;}internal PackLayer? Deaths {get;init;}internal PackLayer? DroppedWeapons {get;init;}internal PackLayer? NativeAudio {get;init;}
+ internal PackLayer? RecordedEffects {get;init;}internal PackLayer? AbilityPresentation {get;init;}internal PackLayer? AbilityMotion {get;init;}
  internal IReadOnlyDictionary<string,string> Absent {get;init;}=new Dictionary<string,string>();
  // Only the built-in replay has the owned first-person clip (16 validated weapon windows, POV viewmodel layers).
  internal bool HasFirstPersonClip=>BuiltIn;
@@ -112,8 +113,8 @@ static class ReplayPacks
  // Selecting another replay rebinds the presentation selectors to its data; re-selecting the active replay changes nothing.
  internal static void Activate(ReplayPack pack)
  {
-  lock(gate){if(ReferenceEquals(active??Pearl,pack))return;active=pack;}
-  PresentationBindings.Reset();PresentationBindings.Configure();
+  bool changed;lock(gate){changed=!ReferenceEquals(active??Pearl,pack);active=pack;}
+  if(changed)PresentationBindings.Reset();PresentationBindings.Configure();
  }
  internal static IReadOnlyList<string> DiscoveryErrors{get{Discover();lock(gate)return errors.ToArray();}}
  internal static IReadOnlyList<ReplayPack> All{get{Discover();lock(gate)return [Pearl,..discovered!];}}
@@ -186,7 +187,7 @@ static class ReplayPacks
    ConventionBasis=conv.ValueKind==JsonValueKind.Object&&conv.TryGetProperty("basis",out var cb)?cb.GetString()??"":"",
    MatchDirectory=Path.GetDirectoryName(data)!,MatchDataSha256=dataSha,TracksSha256=tracksSha,GunfireSha256=gunSha,ManifestSha256=manSha,
    Counts=new(c.GetProperty("players").GetInt32(),c.GetProperty("rounds").GetInt32(),c.GetProperty("kills").GetInt32(),c.GetProperty("self_kills").GetInt32(),c.GetProperty("track_samples").GetInt32(),c.GetProperty("weapon_windows").GetInt32(),c.GetProperty("shots").GetInt32(),c.GetProperty("impacts").GetInt32(),ev),
-   Abilities=Layer("abilities"),Cosmetics=Layer("cosmetics"),WeaponState=Layer("weapon_state"),Inspections=Layer("inspections"),MovementState=Layer("movement_state"),Muzzle=Layer("muzzle"),Deaths=Layer("deaths"),DroppedWeapons=Layer("dropped_weapons"),NativeAudio=Layer("native_audio"),Absent=absent
+   Abilities=Layer("abilities"),Cosmetics=Layer("cosmetics"),WeaponState=Layer("weapon_state"),Inspections=Layer("inspections"),MovementState=Layer("movement_state"),Muzzle=Layer("muzzle"),Deaths=Layer("deaths"),DroppedWeapons=Layer("dropped_weapons"),NativeAudio=Layer("native_audio"),RecordedEffects=Layer("recorded_effects"),AbilityPresentation=Layer("ability_presentation"),AbilityMotion=Layer("ability_motion"),Absent=absent
   };
  }
  static MapPack ReadMap(string file)

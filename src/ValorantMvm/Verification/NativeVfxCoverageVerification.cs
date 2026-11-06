@@ -156,7 +156,7 @@ static class NativeVfxCoverageVerification
   require(Math.Abs(rotorNow.Position.Y-reference)<.25&&Math.Abs(rotorNow.Position.Y-rotorPlain.Position.Y)>1,"Sova's bolt-impact rotator follows its VelocityOverLifetime curve (within one 60 Hz step of a 0.1 ms reference integral), not the unscaled spawn velocity");
   require(sparksNow.Count>0&&Mean(sparksNow)<Mean(sparksPlain)*.8&&shellNow.Position.Z<shellPlain.Position.Z&&shellNow.Velocity.Z<-1,"Thrash's sparks are pulled toward the attractor point and its burst shells fall under their AccelerationOverLifetime curve");
   require(replay.Select(p=>p.Position).SequenceEqual(sparksNow.Select(p=>p.Position)),"Stepped emitters are deterministic and seekable: re-seeking after other times gives identical particles");
-  // (o) sprites as UE4's sprite vertex factory spans them: camera-plane facing for PSA_Square/Rectangle, position facing for
+  // (o) sprites spanned by their screen alignment: camera-plane facing for PSA_Square/Rectangle, position facing for
   // PSA_FacingCameraPosition, unmirrored texture, rotation toward screen-down, pivot offsets, axis locks and velocity alignment
   var cam=new NativeVfxScene.View(new Point3D(-300,0,0),new(1,0,0),new(0,1,0),new(0,0,1));
   NativeVfx.Particle Sprite1(string extra,string modules="")=>At(Sys(Emitter("S",Life(2)+","+Module("Size","\"StartSize\":"+Const(20,40,20))+(modules.Length>0?","+modules:""),extra:extra)),.5).Single();

@@ -50,6 +50,22 @@ static partial class NativeVfxScene
  // (Wall Background Transparent, Wall Exoflower) and the BaseContact/MainDecal layers sample only packed-channel/LUT/noise textures
  // that their unexported graphs combine, so no texture role can be read from the parameters.
  internal static readonly string[] IsoCoverNativeLayers=["Particle Spawn High","Particle Spawn Low"];
+ // Particle materials whose whole look is built by an unexported graph: no instance parameter names a texture role, so the generic
+ // name-ranked translation drew a placeholder. Their emitters are omitted on every path (AddSystem), with these reasons; the rest of the
+ // system is unchanged. MVM_VFX_UNTRANSLATED_ON=1 draws them again (comparison only). Both are ps_suppressed_3P's (the shared 3P
+ // suppression template of FXC_Sequoia_Player_Suppressed, -98 cm, i.e. at the feet), drawn on Haven by the recorded-kit dispatcher.
+ internal static readonly IReadOnlyDictionary<string,string> UntranslatedParticleMaterials=new Dictionary<string,string>(StringComparer.Ordinal)
+ {
+  ["/Game/Characters/Grenadier/S0/VFX/Materials/3P_SuppressionParticles_MAT"]="base material without instance parameters; its unexported graph combines pixel, noise, tech-pattern and LUT defaults with distance scaling (StartDistance/EndDistance/MaxSize), so no colour role is readable; name-ranked, tex_pixelsE_01 drew a grey checker column at the feet",
+  ["/Game/Characters/Grenadier/S0/VFX/Materials/Suppression_V2_MAT"]="procedural triangle graph (Side/OuterTriRadius/CoreTriRadius scalars, no shape texture); without the graph it is a plain square with a white centre",
+ };
+ internal static bool UntranslatedParticlesOn=>Environment.GetEnvironmentVariable("MVM_VFX_UNTRANSLATED_ON")=="1";
+ internal static string? UntranslatedParticle(NativeVfx.Emitter e)=>e.Material is { } m&&UntranslatedParticleMaterials.TryGetValue(m,out var why)?why:null;
+ static readonly System.Runtime.CompilerServices.ConditionalWeakTable<NativeVfx.ParticleSystemData,System.Runtime.CompilerServices.StrongBox<NativeVfx.ParticleSystemData?>> translatable=new();
+ // The system without its untranslated emitters (the same instance when it has none, null when none remain); memoised per system so the
+ // particle sample cache keeps hitting.
+ internal static NativeVfx.ParticleSystemData? Translatable(NativeVfx.ParticleSystemData system)=>UntranslatedParticlesOn?system:translatable.GetValue(system,s=>
+ {var kept=s.Emitters.Where(e=>UntranslatedParticle(e) is null).ToArray();return new(kept.Length==s.Emitters.Length?s:kept.Length==0?null:s with{Emitters=kept});}).Value;
  static void IsoUltWorld(List<Part> parts,NativeVfx vfx,AbilityData data,MatchData match,ReplayFrame frame,Point3D eye,ICollection<string>? notes)
  {
   if(vfx.RecordedEffects.Count==0)return;var t=frame.TimeMs;var ult=IsoUlt(vfx,data,match);var cameraArena=data.ArenaForCamera(frame.Camera);
@@ -142,7 +158,8 @@ static partial class NativeVfxScene
    var first=match.Sample(r.Player,r.TimeMs)??match.Sample(r.Player,r.TimeMs+50);if(first is null)continue;var player=r.Player;var start=r.TimeMs;
    Matrix3D Follow(double s){var x=match.Sample(player,start+(long)Math.Round(s*1000)) is {Alive:true} p?p:first.Value;return IsoAt(x.NativeRootCm,x.ViewYawDeg);}
    // TriangleCore_V2's Suppression_V2_MAT draws its triangle procedurally (Side/OuterTriRadius/CoreTriRadius scalars, no shape texture):
-   // with the graph unexported it would be a plain quad, so that emitter is left out; Rectangles_V2 (Fragile_C mesh) is drawn.
+   // with the graph unexported it would be a plain quad, so that emitter is left out. Rectangles_V2's 3P_SuppressionParticles_MAT has no
+   // readable colour role either: AddSystem omits both (UntranslatedParticleMaterials); this filter remains for MVM_VFX_UNTRANSLATED_ON=1.
    var list=new List<Part>();
    AddActor(list,vfx,comps,new(Follow,(t-start)/1000d,(stop-start)/1000d,(r.EffectId??0)*11+3,IsoSuppressed+" / player "+player),true,eye,false);
    parts.AddRange(list.Where(p=>!p.Source.EndsWith("/ TriangleCore_V2",StringComparison.Ordinal)));

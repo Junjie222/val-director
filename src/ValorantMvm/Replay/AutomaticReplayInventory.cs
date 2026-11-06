@@ -20,13 +20,10 @@ static class AutomaticReplayInventory
  [
   new("Triad", "/Game/Maps/Triad/Triad", "6deb56dc4e0bb13bda7d396787ade2700455d39ea438ba22a78946ee7e01a5f0",
    "3a5a2ec910ea67b40756e20693e4899868bfc3abd9352d68d6b29db33926fbb8",
-   "Header-only observation 2026-10-25: replay bd16ef1952fa90771513dca590873197b05d03986731677dff6a3b31ca480946; " +
-   "source .local/new-replay-20261023/map-header.json SHA-256 ca634856152c15e53463ef6c9ed3b62999f20100da47c0b1ccf9be40d76d7b2e; " +
-   "scene evidence .local/haven-setup-20261023/map/scene/scene-manifest.json SHA-256 8b2bc78ba8147cffce5a6d150a18122fd947f25bafcfa09770978389ea8ce470."),
+   "Header-only observation 2026-10-25 of a development replay's map header and the prepared scene manifest."),
   new("Rook", "/Game/Maps/Rook/Rook", "ed91bbedfa346d4a1e8cba0fa9fe750318b10b469d11cbfee9623c4801005795",
    "a84bef58e834b4caf206e45bfe352263ff5239b43168cef5725ebc0def78c690",
-   "Header-only observation 2026-10-25: replay 3ec1e1367e1ebc4678d44b42a2b132f0e18ef7566a9e71cb71eecec228fa19df; " +
-   "source packs/map-rook-pass/packs/replays/c3c0d9b3/replay-manifest.json SHA-256 d225e4954f099e86b7e09fdc2c9a3a582d5e64339a58eaf59803345535b60139.")
+   "Header-only observation 2026-10-25 of a development replay's prepared replay manifest.")
  ];
 
  internal static ReplayPreparationInventory Create(string appRoot)
@@ -255,7 +252,7 @@ static class AutomaticReplayInventory
    source = new
    {
     replay = "playback-data/owned.vrf", replay_sha256 = ReplayClip.ExpectedReplaySha256, native_package = "/Game/Maps/Pitt/Pitt", replay_build = CurrentBuild,
-    basis = "Header-only observation 2026-10-25 plus desktop/ReplayClip.cs and DataPacks.cs built-in scene/layer pins; source metadata inventory .local/new-replay-20261023/metadata-inventory.json SHA-256 69a9c222c86c507414901d4dd8256e17b8d4257e3e23710b7a5ecb11fdf325f0."
+    basis = "Header-only observation 2026-10-25 plus the ReplayClip.cs and DataPacks.cs built-in scene/layer pins."
    }
   }, ReplayPreparationJson.Options);
   using var manifest = JsonDocument.Parse(bytes);

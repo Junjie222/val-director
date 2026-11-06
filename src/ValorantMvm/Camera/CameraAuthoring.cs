@@ -20,7 +20,7 @@ public sealed class CameraKey
 // Spline (Dolly pass): centripetal Catmull-Rom position traversed with a monotone C1 time map (it can swing past keys on sharp turns:
 // 73 cm past a 1,000 cm leg in the hairpin check; clamped only to +/-1e6); yaw/roll shortest-arc and pitch/FOV monotone cubic (PCHIP, clamped per segment, no overshoot).
 // Linear/EaseInOut sampling is bit-identical to the base build.
-public enum CameraInterpolation { Linear=0,EaseInOut=1,Spline=2 }
+public enum CameraInterpolation { Linear=0,EaseInOut=1,Spline=2,Cinematic=3 }
 public sealed class CameraShot
 {
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public BoneCameraAttachment? BoneAttachment {get;set;}
@@ -89,6 +89,7 @@ public static class CameraMath
   if(shot.Keys.Count<2)throw new InvalidDataException("A shot needs two keys.");
   if(!Enum.IsDefined(shot.Interpolation))throw new InvalidDataException("Camera interpolation mode is unsupported.");
   if(timeMs<=shot.Keys[0].TimeMs)return Pose(shot.Keys[0]);
+  if(shot.Interpolation==CameraInterpolation.Cinematic)return CinematicCamera.Sample(shot,timeMs);
   if(shot.Interpolation==CameraInterpolation.Spline)return SampleSpline(shot.Keys,timeMs);
   for(var i=1;i<shot.Keys.Count;i++)
   {
@@ -120,7 +121,7 @@ public static class CameraMath
   {
    if(key is null||!Guid.TryParse(key.Id,out _)||!ids.Add(key.Id))throw new InvalidDataException("Each campath key needs its own unique ID.");
    if(key.TimeMs<0||key.TimeMs>maxMs||key.TimeMs<=previous)throw new InvalidDataException($"Campath key times must be strictly increasing and within 0-{maxMs} ms.");
-   if(key.Cut&&(previous<0||shot.Interpolation==CameraInterpolation.Spline))throw new InvalidDataException("Hard cuts are kept only on keys loaded from older Linear/Ease takes, never on a first key or a spline campath.");
+   if(key.Cut&&(previous<0||shot.Interpolation is CameraInterpolation.Spline or CameraInterpolation.Cinematic))throw new InvalidDataException("Hard cuts are kept only on keys loaded from older Linear/Ease takes, never on a first key or a spline/cinematic campath.");
    ValidatePose(Pose(key));previous=key.TimeMs;
   }
  }
@@ -151,7 +152,7 @@ public static class CameraMath
   }
   return new(position[0],position[1],position[2],Angle(k=>k.Yaw),Math.Clamp(Monotone(p0.Pitch,a.Pitch,b.Pitch,p3.Pitch),-90,90),Angle(k=>k.Roll),Monotone(p0.Fov,a.Fov,b.Fov,p3.Fov));
  }
- // Fritsch-Butland / PCHIP derivatives on segment v1..v2, clamped to the segment range.
+ // Monotone cubic (PCHIP, Fritsch-Carlson with Butland's end/slope rule) derivatives, the same slope rule uses, on segment v1..v2, clamped to the segment range.
  static double Pchip(double t0,double t1,double t2,double t3,double v0,double v1,double v2,double v3,bool prev,bool next,double t,bool shapedEnds)
  {
   static double Interior(double hl,double hr,double sl,double sr){if(sl==0||sr==0||(sl>0)!=(sr>0))return 0;double w1=2*hr+hl,w2=hr+2*hl;return (w1+w2)/(w1/sl+w2/sr);}

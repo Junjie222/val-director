@@ -48,7 +48,7 @@ sealed partial class CinematicShotEditor
  // set, also by outcomes that change nothing ("No change.", a refused move, a missed delete, a refused render), which raise no Changed.
  public event Action? Changed;
  public event Action? MessageChanged;
- CameraShot Empty(string name)=>new(){Id=Guid.NewGuid().ToString("D"),Name=name,DemoId=demo,Keys=[],Interpolation=CameraInterpolation.Spline};
+ CameraShot Empty(string name)=>new(){Id=Guid.NewGuid().ToString("D"),Name=name,DemoId=demo,Keys=[],Interpolation=CameraInterpolation.Cinematic};
  [GeneratedRegex(@"^Campath (\d{1,6})$")] private static partial Regex CampathName();
  static string NextName(IEnumerable<CameraShot> list)=>"Campath "+(list.Select(s=>CampathName().Match(s.Name)).Where(m=>m.Success).Select(m=>int.Parse(m.Groups[1].Value)).DefaultIfEmpty(0).Max()+1);
  static string CleanName(string? name)
@@ -101,7 +101,7 @@ sealed partial class CinematicShotEditor
  // Deleting the only campath leaves a fresh empty "Campath 1"; when it already is one, nothing changes (no undo step).
  public void DeleteActive()
  {
-  var lone=Active;if(shots.Count==1&&lone.Keys.Count==0&&lone.BoneAttachment is null&&lone.Interpolation==CameraInterpolation.Spline&&lone.Name==NextName([]))
+  var lone=Active;if(shots.Count==1&&lone.Keys.Count==0&&lone.BoneAttachment is null&&lone.Interpolation==CameraInterpolation.Cinematic&&lone.Name==NextName([]))
   {LastMessage=$"No change: {lone.Name} is the only campath and already empty.";return;}
   Edit((list,active)=>
   {
@@ -116,7 +116,7 @@ sealed partial class CinematicShotEditor
   if(!Enum.IsDefined(mode))throw new InvalidDataException("Camera interpolation mode is unsupported.");
   Edit((list,active)=>
   {
-   var cuts=mode==CameraInterpolation.Spline?active.Keys.Count(k=>k.Cut):0;active.Interpolation=mode;if(cuts>0)foreach(var key in active.Keys)key.Cut=false;
+   var cuts=mode is CameraInterpolation.Spline or CameraInterpolation.Cinematic?active.Keys.Count(k=>k.Cut):0;active.Interpolation=mode;if(cuts>0)foreach(var key in active.Keys)key.Cut=false;
    pendingMessage=$"{active.Name}: {mode} interpolation."+(cuts==0?"":cuts==1?" Its hard cut is now an ordinary key; Undo restores it.":$" Its {cuts} hard cuts are now ordinary keys; Undo restores them.");return 0;
   });
  }

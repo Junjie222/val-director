@@ -7,7 +7,7 @@ using System.Windows.Media.Media3D;
 namespace ValorantMvm;
 
 // Player camera Properties: Motion, Weapon and Viewmodel (POV feel, PovFeel.cs). The features follow handheld camera, weapon
-// recoil, weapon bob / look sway and viewmodel pivot controls (docs/POV_FEEL.md maps each one); the layout is our Properties style: label
+// recoil, weapon bob / look sway and viewmodel pivot controls (PovFeel.cs maps each one); the layout is our Properties style: label
 // column, drag-or-type value fields, segmented tabs, a live readout per section and a reset per group. Every edit goes through one callback
 // that stores only the non-default channels in the project.
 sealed class PovFeelPanel

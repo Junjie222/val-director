@@ -34,7 +34,7 @@ sealed partial class GpuWorldRenderer
  }
  // Operates on the caller's currently bound draw framebuffer. Resolve its MSAA colour before sampling, then
  // draw back into that same target. Neither scene geometry nor the depth buffer is changed.
- // Auto exposure, aberration and flare use the look-tools program (GpuLookFx.cs); without them this is the earlier pass, unchanged.
+ // Auto exposure, aberration and flare use the look-tools program (GpuLookFx.cs); without them the composition draw is unchanged.
  // `camera` lets the flare find the sun; `exposure` turns a meter grid into the exposure to use (adaptation state lives with the caller).
  public void ApplyComposition(int width,int height,CompositionSettings? settings=null,LookFrame? look=null,CameraPose? camera=null,Func<float[],double>? exposure=null,int supersample=1,bool deep=false)
  {

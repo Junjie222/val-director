@@ -157,6 +157,7 @@ public sealed class MatchData
  public PlayerSample? Sample(int player,long timeMs)
  {
   var p=P(player);var k=p.Track;if(Resolve(k,timeMs) is not { } h)return null;
+  if(!h.Observed&&Players[player].AgentCodename=="Wraith"&&HavenOmenTimeline.HasTeleportCut(Players[player].CharacterGuid,k.T[h.A],k.T[h.B]))return null;
   Point3D Root(int i)=>new(k.X[i]/100d,-(k.Y[i]/100d),k.Z[i]/100d);var a=Root(h.A);var b=Root(h.B);
   var root=h.Observed?a:new Point3D(L(a.X,b.X,h.Alpha),L(a.Y,b.Y,h.Alpha),L(a.Z,b.Z,h.Alpha));
   var yaw=h.Observed?CameraMath.Wrap(Deg(k.Yaw[h.A])):A(Deg(k.Yaw[h.A]),Deg(k.Yaw[h.B]),h.Alpha);var pitch=h.Observed?CameraMath.Wrap(Deg(k.Pitch[h.A])):A(Deg(k.Pitch[h.A]),Deg(k.Pitch[h.B]),h.Alpha);
@@ -169,6 +170,7 @@ public sealed class MatchData
  {
   if(!double.IsFinite(fov)||fov<=0||fov>=180)throw new ArgumentOutOfRangeException(nameof(fov));
   var k=P(player).Track;if(PovKindAt(player,timeMs)==PovKind.None||!IsAlive(player,timeMs)||Resolve(k,timeMs) is not { } h)return null;
+  if(!h.Observed&&Players[player].AgentCodename=="Wraith"&&HavenOmenTimeline.HasTeleportCut(Players[player].CharacterGuid,k.T[h.A],k.T[h.B]))return null;
   CameraPose Pose(int i)=>new(k.X[i]/100d,-(k.Y[i]/100d),k.Z[i]/100d+eyeOffsetCm,CameraMath.Wrap(90+Deg(k.Yaw[i])),CameraMath.Wrap(Deg(k.Pitch[i])),0,fov);
   var a=Pose(h.A);if(h.Observed)return a;var b=Pose(h.B);var t=h.Alpha;
   return new(L(a.X,b.X,t),L(a.Y,b.Y,t),L(a.Z,b.Z,t),A(a.Yaw,b.Yaw,t),A(a.Pitch,b.Pitch,t),0,fov);
@@ -178,7 +180,13 @@ public sealed class MatchData
  {
   if(PovCamera(player,timeMs,fov) is { } live)return(live,true);
   var bands=P(player).Bands;var held=bands.LastOrDefault(b=>b.Kind!=PovKind.None&&b.StartMs<=timeMs)??bands.First(b=>b.Kind!=PovKind.None);
-  var t=Math.Clamp(timeMs,held.StartMs,held.EndMs);return(PovCamera(player,t,fov)??throw new InvalidDataException("POV band without a camera sample."),false);
+  var t=Math.Clamp(timeMs,held.StartMs,held.EndMs);if(PovCamera(player,t,fov) is { } camera)return(camera,false);
+  // Source FXCs can add a small teleport cut inside an otherwise valid recorded
+  // POV band. Hold its observed source endpoint; never retry the interior time
+  // or interpolate a route to the destination. Other band failures stay errors.
+  var k=P(player).Track;
+  if(Players[player].AgentCodename=="Wraith"&&Resolve(k,t) is {Observed:false} cut&&HavenOmenTimeline.HasTeleportCut(Players[player].CharacterGuid,k.T[cut.A],k.T[cut.B])&&PovCamera(player,k.T[cut.A],fov) is { } source)return(source,false);
+  throw new InvalidDataException("POV band without a camera sample.");
  }
  // Every recorded sample lies in native x -462..11108, |y| <= 6018, z 280..1228 cm except Iso's ultimate arena (about x -50000, z -49900);
  // this box adds 95 m or more on every side. A position outside it is recorded but the world has nothing there.

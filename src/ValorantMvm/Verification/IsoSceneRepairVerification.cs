@@ -8,7 +8,7 @@ using System.Windows.Media.Imaging;
 
 namespace ValorantMvm;
 
-// Root-owned serial native acceptance for the reported frame and scene-authoring workflow.
+// Serial native checks for a fixed Iso-arena regression frame and the scene-authoring workflow.
 static class IsoSceneRepairVerification
 {
  static IEnumerable<T> Find<T>(DependencyObject root) where T:DependencyObject

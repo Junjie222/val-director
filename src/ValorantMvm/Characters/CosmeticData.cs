@@ -29,6 +29,8 @@ public sealed class CosmeticData
  sealed record Owner(long Time,int Guid);
  sealed record Weapon(long Spawn,long Close,Appearance[] Appearances,Owner[] Owners);
  readonly Equip[][] equipment;readonly Dictionary<int,Weapon> weapons;readonly int[] characterGuids;
+ // Every resolved carried-appearance tuple in the replay, earliest first (the playback prewarm list).
+ public IReadOnlyList<string> TupleKeysByFirstUse()=>weapons.Values.SelectMany(w=>w.Appearances.Where(a=>a.Tuple is not null).Select(a=>(a.Time,a.Tuple!.Key))).GroupBy(x=>x.Key,StringComparer.Ordinal).OrderBy(g=>g.Min(x=>x.Time)).Select(g=>g.Key).ToArray();
  public long DurationMs{get;}public int WeaponCount=>weapons.Count;public int AssetTupleCount{get;}public IReadOnlyList<int> CharacterGuids=>characterGuids;
  CosmeticData(Equip[][] eq,Dictionary<int,Weapon> w,int[] chars,long duration,int tupleCount){equipment=eq;weapons=w;characterGuids=chars;DurationMs=duration;AssetTupleCount=tupleCount;}
  static readonly ReplayCache<CosmeticData> bundled=new();

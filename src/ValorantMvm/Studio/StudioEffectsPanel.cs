@@ -25,6 +25,8 @@ sealed class EffectSwitchesPanel : StackPanel
  internal static string[] ActiveOverrides(int index)=>[..Overrides[index].All.Where(Set),..Overrides[index].Part.Where(Set)];
  readonly CheckBox[] boxes=new CheckBox[EffectSwitches.Names.Length];readonly ValueField[] fields=new ValueField[EffectSwitches.Names.Length];readonly TextBlock[] badges=new TextBlock[EffectSwitches.Names.Length];bool updating;
  public event Action? Changed;
+ internal event Action? GestureStarted;internal event Action<object>? GestureCancelled;
+ object? lastGesture;internal object? Gesture=>fields.FirstOrDefault(f=>f?.DragGesture is not null)?.DragGesture;
  public EffectSwitchesPanel()
  {
   Name="EffectSwitchesPanel";Margin=new(0,2,0,2);
@@ -38,6 +40,7 @@ sealed class EffectSwitchesPanel : StackPanel
    var field=new ValueField("Effect"+EffectSwitches.Names[i]+"Strength",0,EffectSwitch.MaxStrength*100,1,0,"%"){ToolTip=Tips[i]};Grid.SetColumn(field,1);row.Children.Add(field);
    System.Windows.Automation.AutomationProperties.SetName(field,EffectSwitches.Labels[i]+" strength");
    box.Checked+=(s,e)=>Edit(index,true,null);box.Unchecked+=(s,e)=>Edit(index,false,null);field.ValueChanged+=v=>Edit(index,null,v/100);
+   field.DragCancelled+=token=>GestureCancelled?.Invoke(token);
    row.MouseRightButtonUp+=(s,e)=>{var menu=new ContextMenu();var reset=new MenuItem{Header="Reset to 100 %"};reset.Click+=(a,b)=>Edit(index,true,1);menu.Items.Add(reset);menu.PlacementTarget=row;menu.Placement=PlacementMode.MousePoint;menu.IsOpen=true;e.Handled=true;};
    boxes[i]=box;fields[i]=field;Children.Add(row);
   }
@@ -46,7 +49,7 @@ sealed class EffectSwitchesPanel : StackPanel
  }
  void Edit(int index,bool? enabled,double? strength)
  {
-  if(updating)return;var current=EffectSwitches.Current[index];var next=current with{Enabled=enabled??current.Enabled,Strength=Math.Round(strength??current.Strength,4)};if(next==current)return;
+  if(updating)return;var current=EffectSwitches.Current[index];var next=current with{Enabled=enabled??current.Enabled,Strength=Math.Round(strength??current.Strength,4)};if(next==current)return;var gesture=Gesture;if(gesture is not null&&!Equals(gesture,lastGesture))GestureStarted?.Invoke();lastGesture=gesture;
   EffectSwitches.Current=EffectSwitches.Current.With(index,next);Refresh();Changed?.Invoke();
  }
  public void Refresh()

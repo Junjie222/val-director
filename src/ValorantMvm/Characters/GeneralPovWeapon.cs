@@ -11,6 +11,8 @@ internal static class GeneralPovWeapon
  internal static Func<ReplayFrame,PovRigAnimation.AbilityRequest?>? AbilitySelector{get;set;}
  internal static Func<ReplayFrame,string?>? CosmeticKeySelector{get;set;}
  internal static Func<ReplayFrame,string?>? CosmeticIdentitySelector{get;set;}
+ internal static string? CosmeticKey(ReplayFrame frame)=>frame.AuthoredCosmeticKey??CosmeticKeySelector?.Invoke(frame);
+ internal static string? CosmeticIdentity(ReplayFrame frame)=>frame.AuthoredCosmeticKey is { } key?"cinematic:"+key:CosmeticIdentitySelector?.Invoke(frame);
  internal static Func<ReplayFrame,long?>? RecordedReloadStartSelector{get;set;}
  internal static Func<ReplayFrame,PovRigAnimation.WeaponStateRequest?>? RecordedReloadSelector{get;set;}
  internal static Func<ReplayFrame,PovRigAnimation.WeaponStateRequest?>? WeaponStateSelector{get;set;}
@@ -74,8 +76,18 @@ internal static class GeneralPovWeapon
  // Kept separate from ReplayClip.SeekPov: source camera-only bands stay honest, while the editor draws matching inferred equipment.
  internal static ReplayFrame ForPresentation(ReplayFrame frame)
  {
-   if(frame.Pov==PovKind.None)return frame;var recorded=frame.RecordedPovCamera??frame.Camera;frame=frame with{RecordedPovCamera=recorded,Camera=ApplyCameraMotion(frame,recorded)};if(WorldFovSelector?.Invoke(frame) is{} fov)frame=frame with{Camera=frame.Camera with{Fov=Math.Clamp(fov,1,175)}};
-   var ability=AbilitySelector?.Invoke(frame);var hasCosmetic=PovRigAnimation.Available&&PovRigAnimation.LoadBundled().HasCosmetic(CosmeticKeySelector?.Invoke(frame));if(ability is null&&!Supports(frame.Equipment)||ability is null&&!hasCosmetic&&frame.FirstPersonWeapon&&UsesOriginalRecorderRig(frame)&&frame.AnimationRule!=Rule)return frame;
+   if(frame.Pov==PovKind.None||HavenSovaMotion.IsDronePov(frame))return frame;
+   if(ReplayPacks.Active.AbilityMotion is not null)
+   {
+    var player=PresentationBindings.Player(frame);var match=MatchData.LoadBundled();
+    if(player>=0&&player<match.Players.Count)
+    {
+     var drone=HavenSovaMotion.Present(frame,match.PossessedPawnAt(player,frame.TimeMs));
+     if(HavenSovaMotion.IsDronePov(drone))return drone;
+    }
+   }
+   var recorded=frame.RecordedPovCamera??frame.Camera;frame=frame with{RecordedPovCamera=recorded,Camera=ApplyCameraMotion(frame,recorded)};if(WorldFovSelector?.Invoke(frame) is{} fov)frame=frame with{Camera=frame.Camera with{Fov=Math.Clamp(fov,1,175)}};
+   var ability=AbilitySelector?.Invoke(frame);var hasCosmetic=PovRigAnimation.Available&&PovRigAnimation.LoadBundled().HasCosmetic(CosmeticKey(frame));if(ability is null&&!Supports(frame.Equipment)||ability is null&&!hasCosmetic&&frame.FirstPersonWeapon&&UsesOriginalRecorderRig(frame)&&frame.AnimationRule!=Rule)return frame;
   if(!PovRigAnimation.Available)return frame with{FirstPersonWeapon=false};
    var rig=PovRigAnimation.LoadBundled();var agent=rig.ResolveAgent(frame);var code=EquipmentCode(frame.Equipment);if(agent is null||ability is null&&(code is null||!rig.Supports(agent,code)))return frame with{FirstPersonWeapon=false};
    return frame with{FirstPersonWeapon=true,AnimationRule=Rule,AnimationConfidence="source_rig_inferred_phase",
@@ -94,13 +106,14 @@ internal static class GeneralPovWeapon
   }
  }
  internal static string? SequenceName(ReplayFrame frame)=>PoseInfo(frame) is { } info?info.ArmClip+" / inferred phase":null;
- internal static PovRigAnimation.PoseInfo? PoseInfo(ReplayFrame frame)=>PovRigAnimation.Available?PovRigAnimation.LoadBundled().Sample(frame)?.Info:null;
+ internal static PovRigAnimation.PoseInfo? PoseInfo(ReplayFrame frame)=>!HavenSovaMotion.IsDronePov(frame)&&PovRigAnimation.Available?PovRigAnimation.LoadBundled().Sample(frame)?.Info:null;
  internal static Point3D? MuzzleFor(Model3D model,bool silenced=false)=>PovRigAnimation.Available?PovRigAnimation.LoadBundled().MuzzleFor(model,silenced):null;
  internal static Point3D? MuzzleFor(Model3D model,string socket)=>PovRigAnimation.Available?PovRigAnimation.LoadBundled().MuzzleFor(model,socket):null;
  internal static PovRigAnimation.MuzzleFrame? MuzzleFrameFor(Model3D model,string socket)=>PovRigAnimation.Available?PovRigAnimation.LoadBundled().MuzzleFrameFor(model,socket):null;
  internal static CameraPose ApplyCameraMotion(ReplayFrame frame,CameraPose recorded)=>CosmeticRecoilEnabled&&PovRigAnimation.Available?PovRigAnimation.LoadBundled().ApplyCameraMotion(frame,recorded):recorded;
  internal static Model3DGroup? Sample(ReplayFrame frame,GltfScene? original=null)
  {
+   if(HavenSovaMotion.IsDronePov(frame))return null;
    var ability=AbilitySelector?.Invoke(frame);var code=EquipmentCode(frame.Equipment);if(ability is null&&(code is null||!Supports(frame.Equipment)))return null;
   // The private library binds the selected agent's own skin and animates the matching gun. Missing data omits the
   // layer; it must never substitute another agent's hands or a floating third-person weapon.

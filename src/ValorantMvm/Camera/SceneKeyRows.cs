@@ -47,23 +47,26 @@ sealed class SceneKeyRows(Func<CompositionSettings> get,Action<CompositionSettin
  public bool Apply(Func<CompositionSettings,CompositionSettings> edit,object? gesture=null)
  {
   if(gesture is null){gestureToken=null;gestureBaseline=null;}else if(!Equals(gesture,gestureToken)){gestureToken=gesture;gestureBaseline=get();GestureStarted?.Invoke();}
-  var baseline=get();var shown=Shown();var after=edit(shown);after.Validate();if(after==shown)return false;
+  var baseline=get();var shown=Shown();var after=edit(shown);after.Validate();if(SceneGateChange.SameValues(after,shown))return false;
   var result=after;var keyed=new List<(string,double[])>();
   if(binding is { } b)foreach(var t in b.Editor.Tracks){var c=SceneKeyCatalog.Get(t.Property);var v=c.Read(after);if(!c.Same(v,c.Read(shown)))keyed.Add((c.Id,v));result=c.Write(result,c.Read(baseline));}
-  if(result!=baseline){result.Validate();set(result);}
-  if(keyed.Count>0)binding!.Editor.Put(keyed,binding.Time,null,gesture);
-  return true;
+  if(binding is { } bound)
+  {
+   var values=!SceneGateChange.SameValues(result,baseline)?new SceneGateChange(baseline,result,get,set){ValuesChanged=true}:null;
+   return bound.Editor.Put(keyed,bound.Time,keyed.Count==0?"Property values updated.":null,gesture,values);
+  }
+  if(!SceneGateChange.SameValues(result,baseline)){result.Validate();set(result);}return true;
  }
  // Resets (Reset sun, Reset fog, Reset look) act on the Scene/Look values themselves and never add keys: an animated property keeps
  // its keys (Remove all clears them), and keys behind a switch the reset turns off wait, dimmed, until it is on again.
  public bool ApplyToValues(Func<CompositionSettings,CompositionSettings> edit)
- {gestureToken=null;gestureBaseline=null;var baseline=get();var after=edit(baseline);after.Validate();if(after==baseline)return false;set(after);return true;}
+ {gestureToken=null;gestureBaseline=null;var baseline=get();var after=edit(baseline);after.Validate();if(SceneGateChange.SameValues(after,baseline))return false;if(binding is { } b)return b.Editor.Put([],b.Time,"Property values updated.",null,new(baseline,after,get,set){ValuesChanged=true});set(after);return true;}
  // Right-click or Esc during a drag: the Scene/Look values and the scene keys go back to how they were before the drag, with no undo
  // step. False when this drag changed nothing.
  public bool CancelGesture(object token)
  {
   if(gestureBaseline is not { } before||!Equals(token,gestureToken))return false;gestureToken=null;gestureBaseline=null;
-  var keys=binding?.Editor.CancelGesture(token)??false;var values=get()!=before;if(values){before.Validate();set(before);}
+  var keys=binding?.Editor.CancelGesture(token)??false;var values=!SceneGateChange.SameValues(get(),before);if(values){before.Validate();set(before);}
   if(keys||values)Edited?.Invoke();GestureCancelled?.Invoke();return true;
  }
  static string Clock(long t)=>TimelineInk.Clock(t);
@@ -106,7 +109,7 @@ sealed class SceneKeyRows(Func<CompositionSettings> get,Action<CompositionSettin
    menu.Items.Add(turn);
   }
   menu.Items.Add(new Separator());
-  Item("Use this value outside the keys",()=>{var shown=Shown();var next2=c.Write(get(),c.Read(shown));next2.Validate();set(next2);},track is not null);
+  Item("Use this value outside the keys",()=>{var shown=Shown();ApplyToValues(s=>c.Write(s,c.Read(shown)));},track is not null);
   Item(track is null?"Stop animating":$"Stop animating (remove {keys.Count} key{(keys.Count==1?"":"s")})",()=>e.RemoveTrack(c.Id),track is not null);
   menu.IsOpen=true;
  }

@@ -29,6 +29,16 @@ sealed partial class GpuWorldRenderer
   """;
  const string RasterLensFragment="""
   uniform int uDof;uniform sampler2D uRasterNear,uRasterFar;uniform float uShaft,uScatter,uShaftRange,uTanH,uTanV;uniform vec3 uAirTint;
+  uniform int uVolShaft;uniform sampler2D uVolShadow;uniform vec3 uVolEye,uVolForward,uVolRight,uVolUp,uVolCenter,uVolSRight,uVolSUp,uVolSForward,uVolToward;uniform float uVolHalf,uVolDepth,uVolGain;
+  // Sun rays through the air: march the view ray against the sun shadow map, so beams show from any angle where sunlit air is in view.
+  vec3 volumetricShafts(ivec2 p,float inv,inout vec3 c){
+   vec2 ndc=(vec2(p)+0.5)/vec2(uRasterSize)*2.0-1.0;vec3 dir=normalize(uVolForward+uVolRight*(ndc.x*uTanH)+uVolUp*(ndc.y*uTanV));
+   float len=min(inv>0.0?1.0/inv/max(dot(dir,uVolForward),0.05):uShaftRange,uShaftRange);float k=uShaft*0.00002;float fog=1.0-exp(-k*len);if(inv>0.0)c*=1.0-fog;
+   float jitter=fract(52.9829189*fract(dot(vec2(p),vec2(0.06711056,0.00583715))));float lit=0.0;const int N=40;
+   for(int i=0;i<N;i++){float t=(float(i)+jitter)/float(N)*len;vec3 d=uVolEye+dir*t-uVolCenter;vec2 uv=vec2(dot(d,uVolSRight),dot(d,uVolSUp))/uVolHalf*0.5+0.5;float z=dot(d,uVolSForward)/uVolDepth*0.5+0.5;
+    lit+=uv.x<0.0||uv.y<0.0||uv.x>1.0||uv.y>1.0||z>1.0?1.0:(z-0.0004<=texture(uVolShadow,uv).r?1.0:0.0);}
+   lit/=float(N);float g=uScatter;float mu=dot(dir,uVolToward);float phase=(1.0-g*g)/(12.5663706*pow(max(0.001,1.0+g*g-2.0*g*mu),1.5));
+   return uAirTint*fog*lit*phase*uVolGain;}
   vec3 encodeRaster(vec3 c){c=clamp(c,0.0,1.0);return mix(c*12.92,1.055*pow(c,vec3(1.0/2.4))-0.055,step(vec3(0.0031308),c));}
   void main(){ivec2 p=ivec2(gl_FragCoord.xy);vec4 original=texelFetch(uSrc,p,0);float inv=inverseDepth(p);vec3 c=colour(p);
    if(uSkipSky!=0&&inv<=0.0){outColor=original;return;}
@@ -40,7 +50,8 @@ sealed partial class GpuWorldRenderer
      if(sum.a>0.00001)c=mix(c,sum.rgb/sum.a,smoothstep(0.5,1.5,radius));
     }
    }
-   if(uShaft>0.0){float distance=inv>0.0?min(1.0/inv,uShaftRange):uShaftRange;float fog=1.0-exp(-uShaft*distance*0.00002);
+   if(uShaft>0.0&&uVolShaft!=0)c+=volumetricShafts(p,inv,c);
+   else if(uShaft>0.0){float distance=inv>0.0?min(1.0/inv,uShaftRange):uShaftRange;float fog=1.0-exp(-uShaft*distance*0.00002);
     // The same medium that scatters sunlight also extinguishes a surface behind it, including pixels with a hidden sun.
     // Match the tracer's hit-segment coefficient; this live approximation works after tonemapping, in linearized display.
     if(inv>0.0)c*=1.0-fog;float visibility=uRasterSun.z>0.0?openSun():0.0;
@@ -58,6 +69,11 @@ sealed partial class GpuWorldRenderer
   void main(){float inv=inverseDepth(uRasterSize/2);outColor=vec4(inv>0.0?max(10.0,1.0/inv):1000.0,0.0,0.0,1.0);}
   """;
  bool rasterWorldDepthReady,rasterFocusReady,rasterViewmodelDepthReady;
+ // The main sun shadow map as last bound (BindShadowMap), for the raster sun-ray march.
+ (Point3D Center,Vector3D Right,Vector3D Up,Vector3D Forward)? lensShadow;
+ // Visible sun rays: in-scattered light is lifted over the medium's extinction as Light shafts rises above 1, in raster and tracer alike.
+ // At the default amount (1) and below the gain is 1, so existing renders keep their look; amount 3 lifts beams 16x (MVM_SHAFT_GAIN overrides).
+ internal static double ShaftGain(double amount)=>double.TryParse(Environment.GetEnvironmentVariable("MVM_SHAFT_GAIN"),System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var g)?g:amount<=1?1:1+(amount-1)*7.5;
  int rasterViewmodelDepthTexture,rasterViewmodelDepthFramebuffer,rasterViewmodelDepthWidth,rasterViewmodelDepthHeight;SizedInternalFormat rasterViewmodelDepthFormat;
 
  void RasterDepthUniforms(int program,int width,int height,int texture,double near,double far,LookSun sun)
@@ -118,7 +134,7 @@ sealed partial class GpuWorldRenderer
  }
  const string RasterDustVertex="""
   #version 410 core
-  uniform vec3 uEye,uForward,uRight,uUp,uAirTint;uniform float uTanH,uTanV,uDustRange,uDustCell,uDustRadius,uDustAmount,uDustGain,uDustTime;
+  uniform vec3 uEye,uForward,uRight,uUp,uAirTint;uniform float uTanH,uTanV,uDustRange,uDustCell,uDustRadius,uDustAmount,uDustGain,uDustTime,uDustRate;uniform vec3 uDustFlow;
   uniform ivec3 uDustBase;
   DEPTH
   ATMOSPHERE
@@ -126,7 +142,7 @@ sealed partial class GpuWorldRenderer
   uint hashDust(uint x){x^=x>>16u;x*=0x7feb352du;x^=x>>15u;x*=0x846ca68bu;x^=x>>16u;return x;}
   float randomDust(uint x){return float(hashDust(x)>>8u)*(1.0/16777216.0);}
   void main(){int i=gl_InstanceID;ivec3 cell=uDustBase+ivec3(i%21,(i/21)%21,i/(21*21));uint h=hashDust(uint(cell.x)*73856093u^uint(cell.y)*19349663u^uint(cell.z)*83492791u);
-   vec3 jitter=vec3(randomDust(h),randomDust(h+1u),randomDust(h+2u));vec3 drift=vec3(sin(uDustTime*0.3+randomDust(h+7u)*6.28)*8.0,cos(uDustTime*0.23+randomDust(h+8u)*6.28)*8.0,uDustTime*2.0);
+   vec3 jitter=vec3(randomDust(h),randomDust(h+1u),randomDust(h+2u));vec3 drift=vec3(sin(uDustTime*uDustRate*0.3+randomDust(h+7u)*6.28)*8.0,cos(uDustTime*uDustRate*0.23+randomDust(h+8u)*6.28)*8.0,uDustTime*2.0)+uDustFlow;
    vec3 position=(vec3(cell)+jitter)*uDustCell+drift;vec3 delta=position-uEye;float dist=length(delta);float z=dot(delta,uForward);float visible=atmOpenSky(position,vec3(0.0,0.0,1.0));
    float keep=step(randomDust(h+3u),clamp(uDustAmount*0.22,0.0,1.0))*smoothstep(50.0,100.0,dist)*(1.0-smoothstep(uDustRange*0.7,uDustRange,dist));
    vec2 corner=vec2(gl_VertexID==1||gl_VertexID==2||gl_VertexID==4?1.0:-1.0,gl_VertexID==2||gl_VertexID==4||gl_VertexID==5?1.0:-1.0);
@@ -161,7 +177,8 @@ sealed partial class GpuWorldRenderer
   rasterWorldDepthReady=rasterFocusReady=rasterViewmodelDepthReady=false;if(width<=0||height<=0)return;s.Validate();var dof=(forExport||s.PreviewEnabled)&&s.DepthOfField;var fog=s.CustomFog?(s.FogEnabled?s.FogDensity:0):1;
   var hasLight=!realmLightingForFrame&&(s.CustomLighting||sourceLight is not null);var sunStrength=s.CustomLighting?s.SunIntensity:1;
   var projected=hasLight?LookLens.Project(camera,-EnvironmentSunDirection(s,sourceLight?.SunDirectionNative??new Vector3D(0,0,-1)),width,height):null;
-  var shafts=hasLight&&projected is not null&&s.ShaftAmount>0&&fog>0;var dust=hasLight&&s.DustAmount>0&&s.DustBrightness>0&&sunStrength>0;
+  var volumetric=hasLight&&lensShadow is not null&&Environment.GetEnvironmentVariable("MVM_RASTER_SHAFTS_SCREEN")!="1";
+  var shafts=hasLight&&(projected is not null||volumetric)&&s.ShaftAmount>0&&fog>0;var dust=hasLight&&s.DustAmount>0&&s.DustBrightness>0&&sunStrength>0;
   if(!dof&&!shafts&&!dust)return;
   Guarded(width,height,draw=>
   {
@@ -173,13 +190,22 @@ sealed partial class GpuWorldRenderer
     var focusTarget=Target("raster-focus",1,1);var focusProgram=FxProgram("raster-focus",RasterDepthGlsl+RasterFocusFragment);GL.UseProgram(focusProgram);RasterDepthUniforms(focusProgram,width,height,depthCopyTexture,1,50000,sun);Pass(focusProgram,focusTarget);rasterFocusReady=true;
    }
    GL.BindFramebuffer(FramebufferTarget.Framebuffer,draw);GL.Viewport(0,0,width,height);
-   if(dof||shafts&&projected is not null)
+   if(dof||shafts)
    {
     var source=RasterColourCopy(draw,width,height,depth);var maps=dof?RasterBlurPyramids(width,height,source,depthCopyTexture,camera,s,depth,1,50000,sun,false):(0,0);
     GL.BindFramebuffer(FramebufferTarget.Framebuffer,draw);GL.Viewport(0,0,width,height);
     var program=FxProgram("raster-lens",RasterDepthGlsl+RasterLensCommon+RasterLensFragment);RasterLensUniforms(program,width,height,source,depthCopyTexture,camera,s,depth,1,50000,sun,false);RasterPyramidUniforms(program,maps);int U(string n)=>GL.GetUniformLocation(program,n);
     GL.Uniform1(U("uDof"),dof?1:0);
     GL.Uniform1(U("uShaft"),shafts?(float)(s.ShaftAmount*fog):0);GL.Uniform1(U("uScatter"),(float)s.ShaftScatter);GL.Uniform1(U("uShaftRange"),(float)(s.ShaftRangeM*100));GL.Uniform1(U("uTanH"),(float)tanH);GL.Uniform1(U("uTanV"),(float)tanV);GL.Uniform3(U("uAirTint"),(float)(tint.R*sunStrength),(float)(tint.G*sunStrength),(float)(tint.B*sunStrength));
+    GL.Uniform1(U("uVolShaft"),shafts&&volumetric?1:0);
+    if(shafts&&volumetric&&lensShadow is { } ls)
+    {
+     var basis=NativeStage.CameraBasis(camera);var right=Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();var toward=-EnvironmentSunDirection(s,sourceLight?.SunDirectionNative??new Vector3D(0,0,-1));toward.Normalize();
+     void V(string n,Vector3D v)=>GL.Uniform3(U(n),(float)v.X,(float)v.Y,(float)v.Z);
+     V("uVolEye",new(camera.X,camera.Y,camera.Z));V("uVolForward",basis.Forward);V("uVolRight",right);V("uVolUp",basis.Up);V("uVolCenter",(Vector3D)ls.Center);V("uVolSRight",ls.Right);V("uVolSUp",ls.Up);V("uVolSForward",ls.Forward);V("uVolToward",toward);
+     GL.Uniform1(U("uVolHalf"),(float)ShadowHalfCm);GL.Uniform1(U("uVolDepth"),(float)ShadowDepthCm);GL.Uniform1(U("uVolGain"),(float)ShaftGain(s.ShaftAmount));
+     GL.ActiveTexture(TextureUnit.Texture13);GL.BindTexture(TextureTarget.Texture2D,shadowTexture);GL.ActiveTexture(TextureUnit.Texture0);GL.Uniform1(U("uVolShadow"),13);
+    }
     GL.BindVertexArray(fxVao);GL.DrawArrays(PrimitiveType.Triangles,0,3);
    }
    if(dust)
@@ -192,7 +218,7 @@ sealed partial class GpuWorldRenderer
     GL.ActiveTexture(TextureUnit.Texture15);GL.BindTexture(TextureTarget.Texture2D,coverTexture);GL.ActiveTexture(TextureUnit.Texture0);GL.Uniform1(AtmLoc(program,"uAtmCoverOn"),coverTexture!=0?1:0);int U(string n)=>GL.GetUniformLocation(program,n);var basis=NativeStage.CameraBasis(camera);var right=Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();
     void V(string n,Vector3D v)=>GL.Uniform3(U(n),(float)v.X,(float)v.Y,(float)v.Z);
     V("uEye",new(camera.X,camera.Y,camera.Z));V("uForward",basis.Forward);V("uRight",right);V("uUp",basis.Up);GL.Uniform1(U("uTanH"),(float)tanH);GL.Uniform1(U("uTanV"),(float)tanV);
-    var range=s.DustRangeM*100;var cell=range/10;var time=timeMs/1000d%10000;GL.Uniform3(U("uDustBase"),(int)Math.Floor(camera.X/cell)-10,(int)Math.Floor(camera.Y/cell)-10,(int)Math.Floor((camera.Z-time*2)/cell)-10);
+    var range=s.DustRangeM*100;var cell=range/10;var time=timeMs/1000d%10000;var flow=s.DustFlowAt(time);GL.Uniform3(U("uDustFlow"),(float)flow.X,(float)flow.Y,(float)flow.Z);GL.Uniform1(U("uDustRate"),(float)s.DustSwayRate);GL.Uniform3(U("uDustBase"),(int)Math.Floor((camera.X-flow.X)/cell)-10,(int)Math.Floor((camera.Y-flow.Y)/cell)-10,(int)Math.Floor((camera.Z-flow.Z-time*2)/cell)-10);
     GL.Uniform1(U("uDustRange"),(float)range);GL.Uniform1(U("uDustCell"),(float)cell);GL.Uniform1(U("uDustRadius"),(float)(s.DustSizeMm/20));GL.Uniform1(U("uDustAmount"),(float)s.DustAmount);GL.Uniform1(U("uDustGain"),(float)(s.DustBrightness*sunStrength));GL.Uniform1(U("uDustTime"),(float)time);GL.Uniform3(U("uAirTint"),(float)tint.R,(float)tint.G,(float)tint.B);
     GL.GetInteger(GetPName.BlendSrcRgb,out var sourceRgb);GL.GetInteger(GetPName.BlendDstRgb,out var targetRgb);GL.GetInteger(GetPName.BlendSrcAlpha,out var sourceAlpha);GL.GetInteger(GetPName.BlendDstAlpha,out var targetAlpha);GL.GetInteger(GetPName.BlendEquationRgb,out var equationRgb);GL.GetInteger(GetPName.BlendEquationAlpha,out var equationAlpha);
     try{GL.Enable(EnableCap.Blend);GL.BlendEquation(BlendEquationMode.FuncAdd);GL.BlendFunc(BlendingFactor.One,BlendingFactor.One);GL.BindVertexArray(fxVao);GL.DrawArraysInstanced(PrimitiveType.Triangles,0,6,21*21*21);}

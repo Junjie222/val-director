@@ -42,7 +42,7 @@ static partial class AtmosphereVerification
    try
    {
     // Use the same deep capture as the Still command, with this isolated proof's explicit per-shot sample budget.
-    Environment.SetEnvironmentVariable("MVM_EXPORT_PATHTRACE",spp>0?"1":null);Environment.SetEnvironmentVariable("MVM_EXPORT_SPP",spp.ToString(System.Globalization.CultureInfo.InvariantCulture));RenderSettings.Quality=spp<=0?0:spp<=64?1:spp<=256?2:3;
+    Environment.SetEnvironmentVariable("MVM_EXPORT_PATHTRACE",spp>0?"1":null);Environment.SetEnvironmentVariable("MVM_EXPORT_SPP",spp.ToString(System.Globalization.CultureInfo.InvariantCulture));RenderSettings.Quality=spp<=0?0:spp<=16?RenderSettings.CinematicLiteQuality:spp<=64?1:spp<=256?2:3;
     return await gpu.CaptureDeepFrameAsync(frame,width,height,depth,CancellationToken.None,pov,composition:settings);
    }
    finally{RenderSettings.Quality=quality;Environment.SetEnvironmentVariable("MVM_EXPORT_PATHTRACE",trace);Environment.SetEnvironmentVariable("MVM_EXPORT_SPP",samples);}

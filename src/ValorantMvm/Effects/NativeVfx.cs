@@ -51,7 +51,8 @@ internal sealed partial class NativeVfx
  // A blueprint component the app does not draw (audio, montage, death camera, state/visibility FXC components; bundle g6+): its class and
  // the asset names its properties reference.
  internal sealed record OtherComponent(string Name,string Type,string[] Assets);
- internal sealed record Spawner(string Component,string? Ally,string? Enemy,Vector3D Scale,bool StopOnEffectStop,string? StopBehavior);
+ internal sealed record Spawner(string Component,string? Ally,string? Enemy,Vector3D Scale,bool StopOnEffectStop,string? StopBehavior)
+ {internal Vector3D Offset{get;init;}internal Vector3D RotationDeg{get;init;}}
  // Colors: the mesh's COLOR_0 as stored (UNORM, no sRGB decode, as UE's VertexColor reads FColor); null when the mesh has no colour stream.
  internal sealed record MeshSection(Point3D[] Positions,Vector3D[] Normals,System.Windows.Point[] Uvs,int[] Indices,int Slot,Vector4[]? Colors=null);
  internal sealed record MeshData(string Path,MeshSection[] Sections,string?[] Slots,Rect3D Bounds);
@@ -64,7 +65,15 @@ internal sealed partial class NativeVfx
  static readonly object gate=new();static NativeVfx? bundled;
  internal static NativeVfx LoadBundled(){lock(gate)return bundled??=new(DataDirectory);}
  IReadOnlyList<RecordedEffect> recordedEffects=[];
- internal IReadOnlyList<RecordedEffect> RecordedEffects=>ReplayPacks.Active.ReplaySha256==ReplayClip.ExpectedReplaySha256?recordedEffects:[];readonly Dictionary<string,JsonElement> componentClasses=new(StringComparer.Ordinal);
+ internal IReadOnlyList<RecordedEffect> RecordedEffects=>ReplayPacks.Active.BuiltIn?recordedEffects:RecordedAbilityEffects.LoadBundled().Project(d=>d.Effects.Select(e=>
+ {
+  // Preserve the recorded FXC.FinalLocation without inventing an endpoint.
+  // Haven Jett samples put this firing origin at root XY, root Z + 76 cm;
+  // other native containers must retain their own parameter semantics.
+  Point3D? location=e.FinalLocationUe is{Length:3} p&&p.All(double.IsFinite)?new(p[0],p[1],p[2]):null;
+  var yaw=location is not null&&MatchData.LoadBundled().Sample(e.Player,e.TimeMs) is{} owner&&double.IsFinite(owner.ViewYawDeg)?owner.ViewYawDeg:0;
+  return new RecordedEffect(e.TimeMs,e.CharacterGuid,e.Player,e.Kind,e.EffectId,e.Path,e.Basis,e.StopMs,e.TimedStateDuration,e.BuffDuration,e.Context,location,yaw);
+ }).ToArray());readonly Dictionary<string,JsonElement> componentClasses=new(StringComparer.Ordinal);
  // Class default properties of an FXC component class (bundle component_classes, e.g. Comp_FXC_HUD_Particle), when exported.
  internal JsonElement? ComponentClass(string path)=>componentClasses.TryGetValue(path,out var c)?c:null;
  // Skeleton sockets (bundle skeleton_sockets: SkeletalMeshSocket exports of the listed skeletons): parent bone and the relative
@@ -109,7 +118,7 @@ internal sealed partial class NativeVfx
    var other=Field(a.Value,"other_components").ValueKind==JsonValueKind.Array?a.Value.GetProperty("other_components").EnumerateArray().Select(o=>new OtherComponent(Text(o,"name")??"",Text(o,"type")??"",Field(o,"assets").ValueKind==JsonValueKind.Array?o.GetProperty("assets").EnumerateArray().Select(x=>x.GetString()??"").ToArray():[])).ToArray():[];
    var states=Field(a.Value,"states").ValueKind==JsonValueKind.Array?a.Value.GetProperty("states").EnumerateArray().Select(x=>new State(Text(x,"name")??"",Num(x,"timer"),Field(x,"effects").ValueKind==JsonValueKind.Array?x.GetProperty("effects").EnumerateArray().Where(v=>v.ValueKind==JsonValueKind.String).Select(v=>v.GetString()!).ToArray():[])).ToArray():[];
    var fxc=new Dictionary<string,string>(StringComparer.Ordinal);if(Field(a.Value,"fxc").ValueKind==JsonValueKind.Object)foreach(var x in a.Value.GetProperty("fxc").EnumerateObject())if(x.Value.ValueKind==JsonValueKind.String)fxc[x.Name]=x.Value.GetString()!;
-   var spawners=Field(a.Value,"spawners").ValueKind==JsonValueKind.Array?a.Value.GetProperty("spawners").EnumerateArray().Select(x=>new Spawner(Text(x,"component")??"",Text(x,"ally"),Text(x,"enemy"),Vec(Field(x,"scale"),1,1,1),Bool(x,"stop_on_effect_stop"),Text(x,"stop_behavior"))).ToArray():[];
+   var spawners=Field(a.Value,"spawners").ValueKind==JsonValueKind.Array?a.Value.GetProperty("spawners").EnumerateArray().Select(x=>new Spawner(Text(x,"component")??"",Text(x,"ally"),Text(x,"enemy"),Vec(Field(x,"scale"),1,1,1),Bool(x,"stop_on_effect_stop"),Text(x,"stop_behavior")){Offset=Vec(Field(x,"offset")),RotationDeg=Rot(Field(x,"rotation"))}).ToArray():[];
    var curveRefs=new Dictionary<string,(double T,double V)[]>(StringComparer.Ordinal);if(Field(a.Value,"curve_refs").ValueKind==JsonValueKind.Object)foreach(var x in a.Value.GetProperty("curve_refs").EnumerateObject())if(Field(x.Value,"keys").ValueKind==JsonValueKind.Array)curveRefs[x.Name]=x.Value.GetProperty("keys").EnumerateArray().Select(k=>(Num(k,"time"),Num(k,"value"))).OrderBy(k=>k.Item1).ToArray();
    actors[a.Name]=new(a.Name,[..comps],scalars,Field(a.Value,"curves"),hud,templates,flags,fxc,spawners,curveRefs){Other=other,States=states,Alliance=Field(a.Value,"alliance").ValueKind==JsonValueKind.Array?a.Value.GetProperty("alliance").EnumerateArray().Where(v=>v.ValueKind==JsonValueKind.String).Select(v=>v.GetString()!).ToArray():[]};
   }
@@ -182,7 +191,7 @@ internal sealed partial class NativeVfx
    var list=new List<Emitter>();var i=0;var disabled=0;
    foreach(var e in emitters.EnumerateArray())
    {
-    // UE's runtime enables an emitter by its LOD level (UParticleLODLevel::bEnabled: FParticleEmitterInstance/HasAnyEnabledLODs); the
+    // An emitter is enabled by its LOD level's enabled flag (an emitter with no enabled LOD level draws nothing); the
     // required module's own bEnabled is not consulted (engine behaviour, inferred: the smoke cores (Clove CoverLayer, Miks Exterior) carry
     // LOD enabled with RequiredModule bEnabled false). MVM_VFX_REQUIRED_GATE=1 restores the earlier RequiredModule gate.
     var index=i++;var required=Props(Field(e,"required"));if(Field(e,"enabled").ValueKind==JsonValueKind.False||RequiredGate&&!Bool(required,"bEnabled",true)){disabled++;continue;}
@@ -206,7 +215,7 @@ internal sealed partial class NativeVfx
  // Verification only: a system built from emitter JSON in bundle form (no assets: materials resolve to no surface; a mesh emitter
  // evaluates without its mesh being loaded).
  internal static ParticleSystemData Synthetic(string path,string emittersJson)=>ParseSystem(path,JsonDocument.Parse(emittersJson).RootElement,_=>true);
- // Cascade module type without the _Seeded suffix: a seeded variant (FParticleRandomSeedInfo) differs from its base module only in
+ // Cascade module type without the _Seeded suffix: a seeded variant (its random-seed info) differs from its base module only in
  // the random stream it draws from, and every stream here is reconstructed.
  internal static string ModuleType(JsonElement module){var t=Text(module,"type")??"";return t.EndsWith("_Seeded",StringComparison.Ordinal)?t[..^7]:t;}
  internal static string? Package(string? objectPath){if(objectPath is null)return null;var p=objectPath.Split('\'')[0];var dot=p.LastIndexOf('.');return dot>p.LastIndexOf('/')?p[..dot]:p;}
@@ -455,7 +464,7 @@ internal sealed partial class NativeVfx
  // ParticleModuleEventReceiverSpawn, for spawn and death events: every event of its type (EventGeneratorType; unset = any) that an
  // EventGenerator entry of another emitter of the system reports under the receiver's EventName (the entry's CustomName) spawns
  // SpawnCount particles at the event location (bUsePSysLocation: the system origin), with the event velocity times
- // InheritVelocityScale when bInheritVelocity, as UE4's ForceSpawn starts them before the receiver's spawn modules run. A generator
+ // InheritVelocityScale when bInheritVelocity, as forced spawns, started before the receiver's spawn modules run. A generator
  // reports a spawn event per spawned particle and a death event per particle its lifetime kills (before deactivation), every
  // Frequency-th one when Frequency > 1. Locations pass between emitters in simulation space unconverted, as UE passes them (placed
  // through the owner transform for world space). Event-born generators report too, bounded to four generations as the Iso evaluator
@@ -571,14 +580,14 @@ internal sealed partial class NativeVfx
  {
   ["ParticleModuleParameterDynamic"]="values evaluated exactly; the translated material uses only an engine FlipBook AnimPhase, the other slots feed the unexported graph",
  };
- // ParticleModuleMeshMaterial: the material a mesh emitter's MeshMaterials list gives the mesh's section-th section (UE4 takes it before
+ // ParticleModuleMeshMaterial: the material a mesh emitter's MeshMaterials list gives the mesh's section-th section (it takes precedence over
  // the TypeDataMesh bOverrideMaterial emitter material and the mesh's own section material); null when the list has none for it.
  internal static string? MeshMaterialOverride(Emitter e,int section)
  {
   foreach(var m in e.Modules)if(ModuleType(m)=="ParticleModuleMeshMaterial"&&Field(Props(m),"MeshMaterials") is {ValueKind:JsonValueKind.Array} list&&section<list.GetArrayLength()&&Package(Text(list[section],"ObjectPath")) is { } material)return material;
   return null;
  }
- // The required module's draw limit (UE4 defaults: bUseMaxDrawCount true, MaxDrawCount 500; zero or less draws every particle).
+ // The required module's draw limit (asset defaults: bUseMaxDrawCount true, MaxDrawCount 500; zero or less draws every particle).
  internal static int MaxDrawCount(Emitter e)=>!Bool(e.Required,"bUseMaxDrawCount",true)?int.MaxValue:(int)Num(e.Required,"MaxDrawCount",500) is var n&&n>0?n:int.MaxValue;
  // ef = the particle's spawn time in emitter seconds (spawn-module distributions); now = the current emitter time in seconds
  // (update modules with bEmitterTime); rel = age / lifetime (over-life modules). parentVelocity: the owner's velocity at spawn
@@ -638,7 +647,7 @@ internal sealed partial class NativeVfx
      var radius=Dist(p,"StartRadius",ef,R(9))?[0]??0;var height=Dist(p,"StartHeight",ef,R(10))?[0]??0;var phi=R(11)*2*Math.PI;var r=Bool(p,"SurfaceOnly")?radius:radius*Math.Sqrt(R(12));var h=(R(13)-.5)*height;
      var axis=Text(p,"HeightAxis")??"PMLPC_HEIGHTAXIS_Z";var radial=axis.EndsWith("_X",StringComparison.Ordinal)?new Vector3D(0,Math.Cos(phi),Math.Sin(phi)):axis.EndsWith("_Y",StringComparison.Ordinal)?new Vector3D(Math.Cos(phi),0,Math.Sin(phi)):new Vector3D(Math.Cos(phi),Math.Sin(phi),0);
      var along=axis.EndsWith("_X",StringComparison.Ordinal)?new Vector3D(1,0,0):axis.EndsWith("_Y",StringComparison.Ordinal)?new Vector3D(0,1,0):new Vector3D(0,0,1);
-     // Positive_/Negative_ axis flags (UParticleModuleLocationPrimitiveBase::DetermineUnitDirection): both off removes that axis (the
+     // Positive_/Negative_ axis flags pick the unit direction per axis: both off removes that axis (the
      // other radial axis then spans [-radius, radius]), one off keeps only the other sign; the height axis likewise
      var (na,nb)=axis.EndsWith("_X",StringComparison.Ordinal)?("Y","Z"):axis.EndsWith("_Y",StringComparison.Ordinal)?("X","Z"):("X","Y");
      bool Off(string a)=>!Bool(p,"Positive_"+a,true)&&!Bool(p,"Negative_"+a,true);double Sign(string a,double v)=>Bool(p,"Positive_"+a,true)&&Bool(p,"Negative_"+a,true)?v:Bool(p,"Positive_"+a,true)?Math.Abs(v):Bool(p,"Negative_"+a,true)?-Math.Abs(v):0;
@@ -648,7 +657,7 @@ internal sealed partial class NativeVfx
      loc+=radialVec+along*h+V3(Dist(p,"StartLocation",ef,R(14),3),default);if(Bool(p,"Velocity"))vel+=radialVec*(Dist(p,"VelocityScale",ef,R(15))?[0]??1);break;
     }
     // LocationPrimitiveTriangle: a point of the isosceles triangle with apex +Height/2 on X and its base (half-width Height*tan(Angle/2))
-    // at -Height/2, by normalised random barycentric weights, spread over Thickness on Z, plus StartOffset (UE4's construction)
+    // at -Height/2, by normalised random barycentric weights, spread over Thickness on Z, plus StartOffset
     case "ParticleModuleLocationPrimitiveTriangle":
     {
      var offset=V3(Dist(p,"StartOffset",ef,R(35),3),default);var height=Dist(p,"Height",ef,R(36))?[0]??0;var angle=Dist(p,"Angle",ef,R(37))?[0]??0;var thickness=Dist(p,"Thickness",ef,R(38))?[0]??0;var half=height*Math.Tan(.5*angle*Math.PI/180);
@@ -670,7 +679,7 @@ internal sealed partial class NativeVfx
     case "ParticleModuleMeshRotation":{var r=V3(Dist(p,"StartRotation",ef,R(22),3),default);meshRot+=new Vector3D(r.Y*360,r.Z*360,r.X*360);break;}
     case "ParticleModuleMeshRotationRate":{var r=V3(Dist(p,"StartRotationRate",ef,R(23),3),default);meshRate+=new Vector3D(r.Y*360,r.Z*360,r.X*360);break;}
     // ParticleModuleLocationDirect: each tick the particle is moved onto Location(relative life) + its spawn-time LocationOffset
-    // (UParticleModuleLocationDirect::Update with the default ScaleFactor 1 overwrites the velocity-driven motion), in emitter space.
+    // (with the default ScaleFactor 1 this overwrites the velocity-driven motion), in emitter space.
     // ParticleModuleMeshRotationRateOverLife (RotRate over relative life, turns/s; bScaleRotRate scales the start rate instead of
     // adding): integrated after the module loop over the particle's age in 16 steps, so any frame stays directly seekable.
     case "ParticleModuleSubUV":sub=Dist(p,"SubImageIndex",rel,R(24))?[0]??0;break;
@@ -772,8 +781,8 @@ internal sealed partial class NativeVfx
  // LocationDirect aims at Location(t)+LocationOffset, ScaleFactor.X of the gap as velocity and the rest moved at once, so the
  // particle lands on it), then Location += Velocity*dt, then SourceMovement (final update) adds SourceMovementScale(t) times the
  // owner's movement over the step (world-space emitters). Vectors stay in the emitter frame; for world-space emitters (frame given)
- // a direct location is placed through the owner's current transform into the birth frame. Module semantics follow UE4's documented
- // behaviour.
+ // a direct location is placed through the owner's current transform into the birth frame. Module semantics are this project's own
+ // interpretation of the exported module properties.
  static (Point3D Position,Vector3D Drift,Vector3D Velocity) Step(List<(string Type,JsonElement Props,Vector3D Value)> motion,Vector3D loc,Vector3D vel,double age,double ef,double life,Func<int,double> R,Func<double,Matrix3D>? world,double sysBirth)
  {
   const double dt=StepSeconds;var n=(int)Math.Min(36000,Math.Floor(age/dt));var pos=loc;var baseVel=vel;var v=vel;

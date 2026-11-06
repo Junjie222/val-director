@@ -171,7 +171,7 @@ static class ProExportVerification
   log.Stats["Movies"]=results;
  }
  // ---------- MVM_MOVIE_LEGACY=1: the earlier H.264 movie byte for byte. The hashes are the movies the a19fb4b build (DLL 079f6508…8a4b)
- // wrote for the unchanged --verify-video suite (also the Production-r1 package evidence); the same suite on the legacy path must match.
+ // wrote for the unchanged --verify-video suite; the same suite on the legacy path must match.
  static readonly (string File,string Sha256)[] LegacyMovies=[("rational-motion.mp4","2d488af6b65c1d1f4dfd63a2ee97feed90affe6b6d6f1f3a88b4e4f2cfd4d853"),("slow-three-frames.mp4","15842d604e891a8430a08e68474bfc053a2524210dc512652c6340b42dade38f"),("with-audio.mp4","9043d29d41793eb135d133e575a58edeeef455f77af1c3a440ddf647190933eb"),("padded-audio.mp4","c6d0fb96202b145f2e945bf42e1328400e59df77c43e29702d270d96f046d41f")];
  // The a19fb4b build's Studio work-area MP4 proof fields, in order.
  const string LegacyProofKeys="Complete,Kind,SourceReplaySha256,SceneSha256,StartMs,EndMs,EndExclusive,Fps,FrameTimesMs,Camera,Player,Width,Height,AudioSource,Composition,Renderer,Samples,TraceMetrics,MovieSha256";
@@ -528,15 +528,15 @@ static class ProExportVerification
    var rasterExr=await ReadExr(Path.Combine(exr,"frame-0000.exr"),1280,720);var diffs=new List<double>();double maxLinear=0;var negative=0;
    for(var i=0;i<rasterExr.Rgba.Length;i+=4)
    {
-    // Each raster surface is either tonemapped radiance (the filmic curve maps it back) or a linearized display value (sRGB encode
+    // Each raster surface is either tonemapped radiance (the ACES curve maps it back) or a linearized display value (sRGB encode
     // maps it back); the background is the latter. Translucent blends and supersampled edges average in linear light instead.
-    var m=FilmicTonemap.Map(rasterExr.Rgba[i],rasterExr.Rgba[i+1],rasterExr.Rgba[i+2]);maxLinear=Math.Max(maxLinear,Math.Max(rasterExr.Rgba[i],Math.Max(rasterExr.Rgba[i+1],rasterExr.Rgba[i+2])));if(rasterExr.Rgba[i]<0||rasterExr.Rgba[i+1]<0||rasterExr.Rgba[i+2]<0)negative++;
+    var m=AcesTonemap.Map(rasterExr.Rgba[i],rasterExr.Rgba[i+1],rasterExr.Rgba[i+2]);maxLinear=Math.Max(maxLinear,Math.Max(rasterExr.Rgba[i],Math.Max(rasterExr.Rgba[i+1],rasterExr.Rgba[i+2])));if(rasterExr.Rgba[i]<0||rasterExr.Rgba[i+1]<0||rasterExr.Rgba[i+2]<0)negative++;
     var e=new[]{rasterExr.Rgba[i],rasterExr.Rgba[i+1],rasterExr.Rgba[i+2]}.Select(v=>{var c=Math.Clamp((double)v,0,1);return c<=.0031308?c*12.92:1.055*Math.Pow(c,1/2.4)-.055;}).ToArray();
     diffs.Add(Math.Min(Math.Max(Math.Abs(m[0]*255-p8[i+2]),Math.Max(Math.Abs(m[1]*255-p8[i+1]),Math.Abs(m[2]*255-p8[i]))),Math.Max(Math.Abs(e[0]*255-p8[i+2]),Math.Max(Math.Abs(e[1]*255-p8[i+1]),Math.Abs(e[2]*255-p8[i])))));
    }
    var median=Percentile(diffs,.5);var p90=Percentile(diffs,.9);
    var over3=diffs.Count(d=>d>3)/(double)diffs.Count;
-   log.Check(median<=1&&p90<=3&&negative==0,"Draft EXR is the pre-tonemap buffer: the filmic tonemap (or, for display-referred surfaces and the background, the sRGB encode) of its linear values reproduces the 8-bit render (median ≤1/255, 90th percentile ≤3/255; the rest are translucent blends and edges averaged in linear light)",new{Median=median,P90=p90,P95=Percentile(diffs,.95),P99=Percentile(diffs,.99),FractionOver3=over3,Negative=negative});
+   log.Check(median<=1&&p90<=3&&negative==0,"Draft EXR is the pre-tonemap buffer: the ACES tonemap (or, for display-referred surfaces and the background, the sRGB encode) of its linear values reproduces the 8-bit render (median ≤1/255, 90th percentile ≤3/255; the rest are translucent blends and edges averaged in linear light)",new{Median=median,P90=p90,P95=Percentile(diffs,.95),P99=Percentile(diffs,.99),FractionOver3=over3,Negative=negative});
    log.Check(maxLinear>1,"Draft EXR holds values above 1.0 (scene-linear HDR, not display values)",new{MaxLinear=maxLinear});
    stats["DraftExr"]=new{Median=median,P90=p90,FractionOver3=over3,MaxLinear=maxLinear};
    // Camera data written with the render matches the shot camera at every frame time.
@@ -548,11 +548,11 @@ static class ProExportVerification
    // Deep raster capture is deterministic.
    var frame=w.FrameAtForChecks(462000);var d1=await w.Gpu.CaptureDeepFrameAsync(frame,640,360,FrameDepth.SceneLinear,CancellationToken.None,false);var d2=await w.Gpu.CaptureDeepFrameAsync(frame,640,360,FrameDepth.SceneLinear,CancellationToken.None,false);
    log.Check(d1.Linear!.AsSpan().SequenceEqual(d2.Linear!),"Repeated scene-linear raster captures of one frame are identical");
-   // EXR progress thumbnails use the filmic tonemap, so they look like the final frame instead of clipped radiance.
+   // EXR progress thumbnails use the ACES tonemap, so they look like the final frame instead of clipped radiance.
    var plain8=await w.Gpu.CaptureExportFrameAsync(frame,640,360,CancellationToken.None,false,composition:new());var thumb=d1.PreviewBgra();var thumbErr=new List<double>();var clampErr=new List<double>();
    for(var i=0;i<plain8.Length;i+=4){double e=0,c=0;for(var k=0;k<3;k++){e=Math.Max(e,Math.Abs(thumb.Bgra[i+k]-plain8[i+k]));var v=Math.Clamp(d1.Linear![i+2-k],0f,1f);c=Math.Max(c,Math.Abs((v<=.0031308?v*12.92:1.055*Math.Pow(v,1/2.4)-.055)*255-plain8[i+k]));}thumbErr.Add(e);clampErr.Add(c);}
    var thumbMedian=Percentile(thumbErr,.5);var clampMedian=Percentile(clampErr,.5);
-   log.Check(thumb.Width==640&&thumbMedian<=2&&thumbMedian<clampMedian,"EXR progress thumbnails show the filmic look (median within 2/255 of the 8-bit render; a plain clamp + sRGB encode is further off)",new{FilmicMedian=thumbMedian,FilmicP90=Percentile(thumbErr,.9),ClampMedian=clampMedian});
+   log.Check(thumb.Width==640&&thumbMedian<=2&&thumbMedian<clampMedian,"EXR progress thumbnails show the tonemapped look (median within 2/255 of the 8-bit render; a plain clamp + sRGB encode is further off)",new{TonemapMedian=thumbMedian,TonemapP90=Percentile(thumbErr,.9),ClampMedian=clampMedian});
    // 4K Draft EXR (2×2 SSAA, a 7680×4320 half-float target): the supersampled frame is reduced while it is read back in bands, so the
    // managed allocation stays near the 3840×2160 result instead of the ~1.2 GB a full readback plus a flipped copy needed.
    GC.Collect();GC.WaitForPendingFinalizers();var before=GC.GetTotalAllocatedBytes(true);var clock=Stopwatch.StartNew();
@@ -588,12 +588,12 @@ static class ProExportVerification
    {
     var i=p*4;var alpha=ta.Rgba[i+3];maxHdr=Math.Max(maxHdr,tl.Rgba[i]);
     for(var c=0;c<3;c++)recomposed=Math.Max(recomposed,Math.Abs(ta.Rgba[i+c]+bg[c]*(1-alpha)-tl.Rgba[i+c])/Math.Max(1,tl.Rgba[i+c]));
-    if(alpha>=.999f){var m=FilmicTonemap.Map(tl.Rgba[i],tl.Rgba[i+1],tl.Rgba[i+2]);solidWorst=Math.Max(solidWorst,Math.Max(Math.Abs(m[0]*255-tp8[i+2]),Math.Max(Math.Abs(m[1]*255-tp8[i+1]),Math.Abs(m[2]*255-tp8[i]))));solid++;}
+    if(alpha>=.999f){var m=AcesTonemap.Map(tl.Rgba[i],tl.Rgba[i+1],tl.Rgba[i+2]);solidWorst=Math.Max(solidWorst,Math.Max(Math.Abs(m[0]*255-tp8[i+2]),Math.Max(Math.Abs(m[1]*255-tp8[i+1]),Math.Abs(m[2]*255-tp8[i]))));solid++;}
     // Sky: the premultiplied colour at alpha 0 is the light added in front of the background (dust, shafts, additive cards); the
-    // resolve shows background + filmic(background + added) - filmic(background).
-    else if(alpha<=.001f){var a=FilmicTonemap.Map(bg[0]+ta.Rgba[i],bg[1]+ta.Rgba[i+1],bg[2]+ta.Rgba[i+2]);var b0=FilmicTonemap.Map(bg[0],bg[1],bg[2]);double[] flat=[191,203,208];for(var c=0;c<3;c++)skyWorst=Math.Max(skyWorst,Math.Abs(flat[c]+(a[c]-b0[c])*255-tp8[i+2-c]));skyAdded=Math.Max(skyAdded,Math.Max(ta.Rgba[i],Math.Max(ta.Rgba[i+1],ta.Rgba[i+2])));sky++;}else partial++;
+    // resolve shows background + aces(background + added) - aces(background).
+    else if(alpha<=.001f){var a=AcesTonemap.Map(bg[0]+ta.Rgba[i],bg[1]+ta.Rgba[i+1],bg[2]+ta.Rgba[i+2]);var b0=AcesTonemap.Map(bg[0],bg[1],bg[2]);double[] flat=[191,203,208];for(var c=0;c<3;c++)skyWorst=Math.Max(skyWorst,Math.Abs(flat[c]+(a[c]-b0[c])*255-tp8[i+2-c]));skyAdded=Math.Max(skyAdded,Math.Max(ta.Rgba[i],Math.Max(ta.Rgba[i+1],ta.Rgba[i+2])));sky++;}else partial++;
    }
-   log.Check(solidWorst<=1.5&&solid>1280*720/4,"Path-traced EXR is the HDR buffer before tonemap: the filmic tonemap of every geometry pixel reproduces the 8-bit trace within 1.5/255",new{solidWorst,solid});
+   log.Check(solidWorst<=1.5&&solid>1280*720/4,"Path-traced EXR is the HDR buffer before tonemap: the ACES tonemap of every geometry pixel reproduces the 8-bit trace within 1.5/255",new{solidWorst,solid});
    log.Check(sky>1280*720/200&&skyWorst<=1.5,"Path-traced transparent EXR: sky pixels have alpha 0 and carry exactly the light added in front of the background (the 8-bit trace's sky is rebuilt from it within 1.5/255)",new{sky,partial,skyWorst,MaxAddedLinear=skyAdded});
    log.Check(recomposed<=2e-3,"Transparent EXR is premultiplied: foreground + background × (1 − alpha) rebuilds the opaque EXR",new{recomposed});
    log.Check(maxHdr>1,"Path-traced EXR holds HDR values above 1.0",new{maxHdr});
@@ -649,10 +649,10 @@ static class ProExportVerification
    // Contact sheets for review: what each delivery holds, side by side (half size).
    byte[] HalfSize(Func<int,(double R,double G,double B)> pixel){var o=new byte[640*360*4];for(var y=0;y<360;y++)for(var x=0;x<640;x++){double r=0,g=0,b=0;foreach(var (dx,dy) in new[]{(0,0),(1,0),(0,1),(1,1)}){var c=pixel((y*2+dy)*1280+x*2+dx);r+=c.R;g+=c.G;b+=c.B;}var i=(y*640+x)*4;o[i]=(byte)Math.Round(Math.Clamp(b/4,0,1)*255);o[i+1]=(byte)Math.Round(Math.Clamp(g/4,0,1)*255);o[i+2]=(byte)Math.Round(Math.Clamp(r/4,0,1)*255);o[i+3]=255;}return o;}
    (double,double,double) From8(byte[] px,int p)=>(px[p*4+2]/255d,px[p*4+1]/255d,px[p*4]/255d);
-   (double,double,double) Filmic(float[] l,int p,double scale){var m=FilmicTonemap.Map(l[p*4]*scale,l[p*4+1]*scale,l[p*4+2]*scale);return(m[0],m[1],m[2]);}
+   (double,double,double) Tonemapped(float[] l,int p,double scale){var m=AcesTonemap.Map(l[p*4]*scale,l[p*4+1]*scale,l[p*4+2]*scale);return(m[0],m[1],m[2]);}
    (double,double,double) Checker(ushort[] rgba,int p){var a=rgba[p*4+3]/65535d;var x=p%1280;var y=p/1280;var k=((x/24+y/24)&1)==0?.85:.6;return(rgba[p*4]/65535d*a+k*(1-a),rgba[p*4+1]/65535d*a+k*(1-a),rgba[p*4+2]/65535d*a+k*(1-a));}
-   Sheet(Path.Combine(root,"traced-contact-sheet.png"),[HalfSize(p=>From8(tp8,p)),HalfSize(p=>Filmic(tl.Rgba,p,1)),HalfSize(p=>{var a=pr.A![p]/4095d;return(a,a,a);}),HalfSize(p=>Checker(t16a.Rgba,p))]);
-   Sheet(Path.Combine(root,"draft-contact-sheet.png"),[HalfSize(p=>From8(p8,p)),HalfSize(p=>Filmic(rasterExr.Rgba,p,1)),HalfSize(p=>Filmic(rasterExr.Rgba,p,.25)),HalfSize(p=>{var v=p16.Rgba[p*4]/65535d;return(v,p16.Rgba[p*4+1]/65535d,p16.Rgba[p*4+2]/65535d);})]);
+   Sheet(Path.Combine(root,"traced-contact-sheet.png"),[HalfSize(p=>From8(tp8,p)),HalfSize(p=>Tonemapped(tl.Rgba,p,1)),HalfSize(p=>{var a=pr.A![p]/4095d;return(a,a,a);}),HalfSize(p=>Checker(t16a.Rgba,p))]);
+   Sheet(Path.Combine(root,"draft-contact-sheet.png"),[HalfSize(p=>From8(p8,p)),HalfSize(p=>Tonemapped(rasterExr.Rgba,p,1)),HalfSize(p=>Tonemapped(rasterExr.Rgba,p,.25)),HalfSize(p=>{var v=p16.Rgba[p*4]/65535d;return(v,p16.Rgba[p*4+1]/65535d,p16.Rgba[p*4+2]/65535d);})]);
    // Stills: the still format applies to the current-frame command.
    RenderSettings.Quality=0;RenderSettings.CameraData=true;foreach(var still in ExportFormats.Stills)
    {

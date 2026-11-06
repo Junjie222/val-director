@@ -72,7 +72,7 @@ public sealed class GltfScene
   return LoadLegacy(path,scale,displayName,null);
  }
  // Triangle cap: 3.2 M for every scene, except a scene pinned by a map pack that declares its own (scene.triangle_cap, at most 8 M;
- // tools/replaykit/make_map_pack.py sets it from the scene's counted triangles). The first replay's Pitt scene keeps 3.2 M.
+ // the map-pack preparation tool sets it from the scene's counted triangles). The first replay's Pitt scene keeps 3.2 M.
  internal const int DefaultTriangleCap=3_200_000;
  static int TriangleCapFor(string sha256)=>ReplayPacks.MapForScene(sha256)?.TriangleCap??DefaultTriangleCap;
  static string CapMessage(int cap)=>cap==DefaultTriangleCap?"Scene exceeds 3.2 million triangles.":$"Scene exceeds its map pack's triangle cap ({cap.ToString(System.Globalization.CultureInfo.InvariantCulture)}).";

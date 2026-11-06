@@ -10,12 +10,19 @@ internal sealed class AbilityData
 {
  internal const string DataSha256="48c0f7790b2196bae26c82f12610e3e19fecc652e5c4504f56da37c0f6071dcb";
  internal sealed record Object(int ActorGuid,string ClassPath,string ArchetypePath,string Kind,long StartMs,long EndMsExclusive,bool EndRecorded,Point3D LocationCm,double YawDeg,int ContextCharacterGuid,double PitchDeg=0,double RollDeg=0)
- {internal bool Active(long timeMs)=>timeMs>=StartMs&&timeMs<EndMsExclusive;}
+ {internal bool Active(long timeMs)=>timeMs>=StartMs&&timeMs<EndMsExclusive;
+  internal int InstigatorPawnGuid {get;init;}internal int OwnerActorGuid {get;init;}
+  internal bool PresentationAnchorOnly {get;init;}
+  internal string OrientationEvidence {get;init;}="recorded rotation";internal string OwnerEvidence {get;init;}="";
+ }
  internal sealed record Equipment(int Player,int CharacterGuid,int ActorGuid,string ClassName,long StartMs,long EndMsExclusive)
  {internal bool Active(long timeMs)=>timeMs>=StartMs&&timeMs<EndMsExclusive;}
  internal sealed record Realm(int Player,int CharacterGuid,int ArenaGuid,long StartMs,long EndMsInclusive,int RecordedSamples)
  {internal bool Active(long timeMs)=>timeMs>=StartMs&&timeMs<=EndMsInclusive;}
  internal IReadOnlyList<Object> WorldObjects {get;}
+ readonly ReplayPack? sourcePack;readonly object presentationGate=new();IReadOnlyList<Object>? presentationObjects;
+ // Original decoded objects/counts remain authoritative. Optional, pinned presentation evidence restores only audited effect classes.
+ internal IReadOnlyList<Object> PresentationWorldObjects {get{lock(presentationGate)return presentationObjects??=ReplayAbilityPresentation.Load(sourcePack,WorldObjects,DurationMs);}}
  internal IReadOnlyList<Equipment> EquipmentIntervals {get;}
  internal IReadOnlyList<Realm> RealmIntervals {get;}
  internal long DurationMs {get;}
@@ -25,7 +32,7 @@ internal sealed class AbilityData
  internal static bool Available=>Environment.GetEnvironmentVariable("MVM_ABILITIES_OFF")!="1"&&ReplayPacks.Active.Abilities is { } layer&&File.Exists(layer.Path);
  static readonly ReplayCache<AbilityData> bundled=new();
  internal static AbilityData LoadBundled()=>bundled.Get(p=>p.BuiltIn?Load(DirectoryPath):Load(p.Abilities??throw new InvalidDataException("This replay has no recorded ability data: "+p.AbsentReason("abilities")),p));
- AbilityData(Object[] objects,Equipment[] equipment,Realm[] realms,long duration){WorldObjects=objects;EquipmentIntervals=equipment;RealmIntervals=realms;DurationMs=duration;}
+ AbilityData(Object[] objects,Equipment[] equipment,Realm[] realms,long duration,ReplayPack? pack=null){WorldObjects=objects;EquipmentIntervals=equipment;RealmIntervals=realms;DurationMs=duration;sourcePack=pack;}
  static void Need(bool condition,string message){if(!condition)throw new InvalidDataException("Recorded abilities are inconsistent: "+message);}
  internal static AbilityData Load(string directory)=>Load(new PackLayer(Path.Combine(directory,"ability-data.json"),DataSha256,default),ReplayPacks.Pearl);
  // Pearl keeps its fixed counts (518 objects, Iso 5/8/2, 219 equipment intervals, 2 realms). Another replay's counts come from its
@@ -45,7 +52,7 @@ internal sealed class AbilityData
   Need(builtIn?objects.Count(x=>x.Kind=="iso_orb")==5&&objects.Count(x=>x.Kind=="iso_shield")==8&&objects.Count(x=>x.Kind=="iso_arena")==2:objects.GroupBy(x=>x.Kind).All(g=>layer.Counts.TryGetProperty("kinds",out var k)&&k.TryGetProperty(g.Key,out var n)&&n.GetInt32()==g.Count()),"source object kind counts");
   Need((builtIn?equipment.Length==219:equipment.Length==layer.Count("equipment"))&&equipment.All(x=>x.Player is >=0 and <10&&x.StartMs>=0&&x.StartMs<x.EndMsExclusive&&x.EndMsExclusive<=duration+1),"equipment bounds");
   Need((builtIn?realms.Length==2:realms.Length==layer.Count("realms"))&&realms.All(x=>x.StartMs<=x.EndMsInclusive&&x.RecordedSamples>0&&objects.Any(o=>o.ActorGuid==x.ArenaGuid&&o.Kind=="iso_arena")),"realm identity");
-  return new(objects,equipment,realms,duration);
+  return new(objects,equipment,realms,duration,pack);
  }
  internal IReadOnlyList<Object> At(long timeMs)=>timeMs<0||timeMs>DurationMs?[]:WorldObjects.Where(x=>x.Active(timeMs)).ToArray();
  internal Equipment? EquippedAt(int player,long timeMs)=>EquipmentIntervals.LastOrDefault(x=>x.Player==player&&x.Active(timeMs));

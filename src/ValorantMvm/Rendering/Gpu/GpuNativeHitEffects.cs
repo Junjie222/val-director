@@ -12,7 +12,7 @@ sealed partial class GpuWorldRenderer
   // pose is unavailable. Detached particles retain their complete source burst window.
   foreach(var shot in events.All.Where(s=>s.TimeMs<=frame.TimeMs&&frame.TimeMs-s.TimeMs<native.MaximumLookbackMs))
   {
-   var shooterView=frame.Pov!=PovKind.None&&frame.PovCharacterGuid>0&&frame.PovCharacterGuid==shot.ShooterGuid;
+   var shooterView=frame.Pov!=PovKind.None&&frame.PovBodyGuid>0&&frame.PovBodyGuid==shot.ShooterGuid;
    foreach(var impact in shot.Impacts.Where(i=>i.VictimPlayer>=0))
    {
     var sampled=native.Sample(shot,impact,frame.TimeMs,eye,shooterView);var basis=MuzzleAxes(sampled.Direction);

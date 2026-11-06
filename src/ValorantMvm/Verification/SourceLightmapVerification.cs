@@ -6,7 +6,7 @@ using System.Windows.Media.Imaging;
 
 namespace ValorantMvm;
 
-// Native A/B of the recovered UE4 HQ lightmaps (+ UE4 filmic tonemap on lightmapped leaves) at identical replay time,
+// Native A/B of the recovered HQ lightmaps (+ the ACES fitted tonemap on lightmapped leaves) at identical replay time,
 // camera and everything else. Only MVM_SOURCE_LIGHTMAPS_OFF differs; off frames must equal the AA build.
 static class SourceLightmapVerification
 {
@@ -83,7 +83,7 @@ static class SourceLightmapVerification
      LightmapsOffMatchesAaBuild=true,BindingsSha256=SourceLightmaps.BindingsSha256,LightmappedWorldModels=gpu.LightmappedWorldModels,WorldModels=gpu.WorldModels,LightmapTextures=gpu.LightmapTextures,Atlas=new{gpu.LightmapAtlasSize.Width,gpu.LightmapAtlasSize.Height},Exposure=GpuWorldRenderer.LightmapExposure,PriorControlSha256=new[]{PriorSun460000Sha256,PriorSun459000Sha256},ShadowMap=new{Size=GpuWorldRenderer.ShadowSize,GpuWorldRenderer.ShadowHalfCm,GpuWorldRenderer.ShadowDepthCm},Candidates=candidates.Count,StrongestDeterministic=true,
      Pairs=pairs,Observations=observations,
      Source="Lightmap texels (raw DXT5 blocks), per-mesh lightmap UV channel and LightMapCoordinateIndex, MapBuildDataId -> MeshBuildData scale/add vectors, coordinate scale/bias and per-instance bias, fixed auto exposure (min = max brightness 1).",
-     Inferred="UE4 HQ lightmap decode and UE4 default filmic tonemapper reproduced from the engine's published formulas (not bit-verified against the game); exposure 1.0 assumed from the volume settings; texture colours treated as sRGB; sky-only reflections scaled by lightmap/sky luminance; default roughness 0.7 where no MRA is bound.",
+     Inferred="HQ lightmap decode written from the published encoding (not bit-verified against the game); display tonemap is the ACES fitted curve (Stephen Hill, BakingLab, MIT), not the game's; exposure 1.0 assumed from the volume settings; texture colours treated as sRGB; sky-only reflections scaled by lightmap/sky luminance; default roughness 0.7 where no MRA is bound.",
      Limit="Lightmapped world leaves only. Unbound leaves, the viewmodel, actor 968 and the WPF fallback keep the prior shading. No reflection captures, SSAO, bloom or volumetric lightmap for dynamic objects."
     },new JsonSerializerOptions{WriteIndented=true}));
    }

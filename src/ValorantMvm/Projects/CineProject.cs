@@ -19,12 +19,16 @@ sealed class CineDemoRef
 sealed class CineRender
 {
  [JsonRequired] public int Quality {get;set;}
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public int? SampleBudget {get;set;}
  [JsonRequired] public int Size {get;set;}=1;
  [JsonRequired] public int Rate {get;set;}
  [JsonRequired] public int Look {get;set;}
  [JsonRequired] public int Focus {get;set;}
  [JsonRequired] public string? OutputFolder {get;set;}
  public string? FrameRate {get;set;}
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public double? Speed {get;set;}
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public TimeCurvePoint[]? TimeCurve {get;set;}
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public FreezePoint[]? Freezes {get;set;}
  public bool Video {get;set;}=true;
  // Optional delivery settings (written only when not the default, so older projects save byte-identically): clip format id when not
  // H.264/8-bit PNG, still format id when not 8-bit PNG, "full" video levels, RGBA with transparent sky, camera data beside renders.
@@ -94,6 +98,8 @@ sealed class CineProject
  public JsonElement? Weather {get;set;}                    // reserved (weather pass); must be an object when present
  // Effect switches (Properties > Overlays > Effects); omitted while every switch is at its default, so older files round-trip unchanged.
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public EffectSwitches? Effects {get;set;}
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public AudioMix? AudioMix {get;set;}
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public List<CineSkinOverride>? SkinOverrides {get;set;}
  // Scene keys (scene-keys pass): animated Scene/Look properties. Omitted from the file when nothing is animated, so older projects stay byte-identical.
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public List<SceneKeyTrack>? SceneKeys {get;set;}
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public List<SceneObject>? SceneObjects {get;set;}
@@ -189,8 +195,10 @@ sealed class CineProjectStore(string projectsFolder,string recentFile)
   var r=project.Render;
   if(r is null||!In(r.Quality,RenderSettings.Qualities.Length)||!In(r.Size,RenderSettings.Sizes.Length)||!In(r.Rate,RenderSettings.Rates.Length)||!In(r.Look,RenderSettings.Looks.Length)||!In(r.Focus,RenderSettings.Focuses.Length))
    throw new InvalidDataException("Render settings are out of range.");
+  if(r.SampleBudget is <1 or >RenderSettings.MaximumSampleBudget)throw new InvalidDataException("Render samples must be 1–65536.");
   if(r.OutputFolder is { } output&&(output.Length>1024||output.Any(char.IsControl)||!Path.IsPathFullyQualified(output)))throw new InvalidDataException("The render output folder must be a full local path.");
-  if(r.FrameRate is not null&&!VideoFrameRate.TryParse(r.FrameRate,out _))throw new InvalidDataException("The project frame rate must be 1–240 fps.");
+  if(r.FrameRate is not null&&!VideoFrameRate.TryParse(r.FrameRate,out _))throw new InvalidDataException("The project frame rate must be 1–1000 fps.");
+  if(r.Speed is { } speed&&!ReplaySpeed.Valid(speed))throw new InvalidDataException("The project render speed must be 0.01x to 4x.");
   if(ExportFormats.Parse(r.Format) is { } clip&&ExportFormats.Of(clip).Movie!=r.Video)throw new InvalidDataException("The project's clip format and movie setting disagree.");
   if(ExportFormats.Parse(r.StillFormat) is { } still&&!ExportFormats.Stills.Contains(still))throw new InvalidDataException("The project's still format must be an image format.");
   _=ExportFormats.ParseRange(r.VideoLevels);
@@ -198,8 +206,9 @@ sealed class CineProjectStore(string projectsFolder,string recentFile)
   if(project.Crosshair is null)throw new InvalidDataException("Crosshair settings are missing.");
   if(project.SmoothView is { } smooth)SmoothViewSettings.Validate(smooth.Tightness,smooth.Stabilization,smooth.StrafeTilt);
   PovFeelSettings.Validate(project.PovFeel);
+  CinematicSkins.Validate(project.SkinOverrides);
   if(project.Composition is {ValueKind:not JsonValueKind.Object}||project.Weather is {ValueKind:not JsonValueKind.Object})throw new InvalidDataException("Reserved Composition/Weather data must be JSON objects.");
-  _=CompositionState.Read(project.Composition);project.Effects?.Validate();project.Render.Passes?.Validate();SceneObjects.Validate(project.SceneObjects);SceneKeyTracks.Validate(project.SceneKeys,maxTimeMs);
+  _=CompositionState.Read(project.Composition);project.Effects?.Validate();project.AudioMix?.Validate();project.Render.Passes?.Validate();ValorantMvm.TimeCurve.Validate(project.Render.TimeCurve);FrozenMoment.Validate(project.Render.Freezes);SceneObjects.Validate(project.SceneObjects);SceneKeyTracks.Validate(project.SceneKeys,maxTimeMs);
   if(project.SceneKeys?.Any(t=>ObjectKeyCatalog.Target(t.Property) is { } id&&project.SceneObjects?.Any(o=>o.Id==id)!=true)==true)throw new InvalidDataException("A scene key targets an object that is missing from the project.");
   if(project.Notes is null||project.Notes.Length>MaxNotes)throw new InvalidDataException($"Notes are limited to {MaxNotes} characters.");
  }
@@ -245,7 +254,7 @@ sealed class CineProjectStore(string projectsFolder,string recentFile)
   if(input.Length>cap)throw new InvalidDataException(cap==MaxBytes?"The project file is larger than 4 MiB.":"File is too large.");
   var bytes=new byte[(int)input.Length];input.ReadExactly(bytes);return bytes;
  }
- static string ProjectFile(string path)
+ internal static string ProjectFile(string path)
  {
   if(string.IsNullOrWhiteSpace(path)||path.Any(char.IsControl))throw new InvalidDataException("Choose a .mvmcine project file.");
   path=Path.GetFullPath(path);

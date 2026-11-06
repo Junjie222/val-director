@@ -3,7 +3,7 @@ using System.Text.Json;
 using System.Windows.Media.Media3D;
 namespace ValorantMvm;
 
-// Exact reported-frame CPU geometry regression. Native GPU/cut-boundary review is separate.
+// Exact fixed-frame CPU geometry regression. Native GPU/cut-boundary review is separate.
 internal static class PovSightVerification
 {
  internal sealed record Hit(int Part,int Triangle,int[] Vertices,double Distance);

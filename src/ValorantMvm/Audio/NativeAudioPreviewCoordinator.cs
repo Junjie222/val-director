@@ -36,6 +36,7 @@ sealed class NativeAudioPreviewCoordinator:IDisposable
  }
  sealed class Pending
  {
+  internal AudioMix Mix {get;init;}=AudioMix.Default;
   readonly object gate=new();readonly CancellationTokenSource stop=new();bool finished;
   internal readonly long Generation,Start,End;
   internal readonly NativeReplayAudioSession Session;
@@ -55,6 +56,10 @@ sealed class NativeAudioPreviewCoordinator:IDisposable
   cacheRoot=Path.GetFullPath(cacheRoot);RefuseLinks(cacheRoot);Directory.CreateDirectory(cacheRoot);
   var folder=Path.Combine(cacheRoot,"native-preview-"+Guid.NewGuid().ToString("N"));if(Directory.Exists(folder)||File.Exists(folder))throw new IOException("Native audio cache run directory already exists.");Directory.CreateDirectory(folder);CacheDirectory=folder;
  }
+ AudioMix mix=AudioMix.Default;
+ // New levels make every prepared window stale; they are prepared again at the playhead.
+ internal AudioMix Mix=>mix;
+ internal void SetMix(AudioMix value){Verify();if(value==mix)return;mix=value;generation++;pending?.Cancel();desired=null;ClearChunks();Changed?.Invoke();}
  internal void SetSession(NativeReplayAudioSession? value)
  {
   Verify();if(ReferenceEquals(session,value))return;generation++;pending?.Cancel();desired=null;ClearChunks();session=value;transportPlaying=false;problem=null;replayTimeMs=0;playbackRate=1;
@@ -158,9 +163,9 @@ sealed class NativeAudioPreviewCoordinator:IDisposable
  {
   if(Volatile.Read(ref disposed)!=0||pending is not null||session is null||desired is not { } start||chunks.ContainsKey(start))return;
   if(!ReserveFile())return;
-  var end=Math.Min(session.DurationFrames,checked(start+session.TimelineSampleRate*(long)WindowSeconds));var name=identity+"-"+start+".wav";var file=Path.Combine(CacheDirectory,name);
+  var end=Math.Min(session.DurationFrames,checked(start+session.TimelineSampleRate*(long)WindowSeconds));var name=identity+"-"+mix.Key+"-"+start+".wav";var file=Path.Combine(CacheDirectory,name);
   if(ownedFiles.Contains(file)||File.Exists(file)){problem="A native audio cache file could not be released.";Changed?.Invoke();return;}
-  ownedFiles.Add(file);var request=new Pending(generation,session,start,end,file,listener);pending=request;request.Work=PrepareAndPostAsync(request);Changed?.Invoke();
+  ownedFiles.Add(file);var request=new Pending(generation,session,start,end,file,listener){Mix=mix};pending=request;request.Work=PrepareAndPostAsync(request);Changed?.Invoke();
  }
  async Task PrepareAndPostAsync(Pending request)
  {
@@ -168,7 +173,7 @@ sealed class NativeAudioPreviewCoordinator:IDisposable
   try
   {
    var frames=checked((long)decimal.Round((request.End-request.Start)*(decimal)OutputRate/request.Session.TimelineSampleRate,0,MidpointRounding.AwayFromZero));
-   result=await NativeAudioWaveRenderer.RenderAsync(request.Session,new(request.Start,request.End,OutputRate,frames){Listener=request.Listener},request.Path,request.Token).ConfigureAwait(false);
+   result=await NativeAudioWaveRenderer.RenderAsync(request.Session,new(request.Start,request.End,OutputRate,frames){Listener=request.Listener,Mix=request.Mix},request.Path,request.Token).ConfigureAwait(false);
   }
   catch(Exception failure)when(failure is not (OutOfMemoryException or StackOverflowException)){error=failure;}
   if(Volatile.Read(ref disposed)!=0)

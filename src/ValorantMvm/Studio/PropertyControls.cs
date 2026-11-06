@@ -119,6 +119,7 @@ sealed class ValueField : Grid
  public event Action<object>? DragCancelled;
  // Simulates a drag through these values, then releases it or cancels it.
  internal void DragForChecks(IEnumerable<double> values,bool cancel){bar.BeginForChecks();foreach(var v in values)Apply(v);if(cancel)bar.Cancel();else bar.EndForChecks();}
+ internal void ScrubForChecks(IEnumerable<double> pixels,double width,bool fine=false,bool whole=false,bool cancel=false){var start=value;bar.BeginForChecks();foreach(var x in pixels)Scrub(start,x,width,fine,whole);if(cancel)bar.Cancel();else bar.EndForChecks();}
  internal bool DragActiveForChecks(IEnumerable<double> values){bar.BeginForChecks();foreach(var v in values)Apply(v);return DragCancel.Active;}
  // Animation state shown on the bar (Blender's convention): amber on a key, green while interpolated between keys.
  public KeyMark KeyState{get=>keyState;set{if(keyState==value)return;keyState=value;bar.InvalidateVisual();}}
@@ -143,6 +144,8 @@ sealed class ValueField : Grid
  // Model -> view, without raising ValueChanged.
  public void SetValue(double v){if(!double.IsFinite(v))return;var c=Math.Clamp(v,min,max);if(c==value&&!editing)return;value=c;bar.InvalidateVisual();}
  void Apply(double v,bool snap=true){v=Math.Clamp(v,min,max);if(snap&&step>0)v=Math.Round(Math.Round(v/step)*step,Math.Max(decimals,6));v=Math.Clamp(v,min,max);if(v==value)return;value=v;bar.InvalidateVisual();ValueChanged?.Invoke(v);}
+ void Scrub(double start,double pixels,double width,bool fine,bool whole)
+ {var delta=DragUnitsPerPixel is { } rate?pixels*rate:pixels/Math.Max(40,width)*(max-min);var next=start+delta*(fine?.1:1);if(whole&&step>0)next=Math.Round(next/(step*10))*step*10;Apply(next);}
  public void BeginEdit(){if(editing)return;editing=true;Error=null;box.BorderBrush=null;box.Text=Props.Number(value,Math.Max(decimals,1));box.Visibility=Visibility.Visible;bar.Visibility=Visibility.Hidden;box.Focus();box.SelectAll();}
  bool CanInsertNumber(string text)=>NumericDraft(box.Text.Remove(box.SelectionStart,box.SelectionLength).Insert(box.SelectionStart,text));
  // Permit incomplete signs, decimals and exponents while typing; completed numbers must be finite and invariant.
@@ -191,7 +194,7 @@ sealed class ValueField : Grid
   protected override void OnMouseMove(MouseEventArgs e)
   {
    base.OnMouseMove(e);if(!pressed||e.LeftButton!=MouseButtonState.Pressed)return;var p=e.GetPosition(this);var dx=p.X-down.X;if(!dragging&&Math.Abs(dx)<3&&Math.Abs(p.Y-down.Y)<3)return;if(!dragging){dragging=true;DragCancel.Begin(this,Cancel);}
-   var fine=Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)?.1:1;var delta=owner.DragUnitsPerPixel is { } rate?dx*rate:dx/Math.Max(40,ActualWidth)*(owner.max-owner.min);var v=downValue+delta*fine;if(Keyboard.Modifiers.HasFlag(ModifierKeys.Control)&&owner.step>0)v=Math.Round(v/(owner.step*10))*owner.step*10;owner.Apply(v);
+   owner.Scrub(downValue,dx,ActualWidth,Keyboard.Modifiers.HasFlag(ModifierKeys.Shift),Keyboard.Modifiers.HasFlag(ModifierKeys.Control));
   }
   protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e){base.OnMouseLeftButtonUp(e);if(!pressed)return;var p=e.GetPosition(this);var wasDragging=dragging||Math.Abs(p.X-down.X)>=3||Math.Abs(p.Y-down.Y)>=3;pressed=false;DragCancel.End(this);ReleaseMouseCapture();if(!wasDragging)owner.BeginEdit();dragging=false;InvalidateVisual();e.Handled=true;}
   protected override void OnMouseRightButtonDown(MouseButtonEventArgs e){base.OnMouseRightButtonDown(e);if(pressed){Cancel();e.Handled=true;}}

@@ -8,10 +8,10 @@ namespace ValorantMvm;
 // Outliner "Moments" section: MatchMoments grouped by round (a Blender-outliner style list). Click selects, double-click activates (the
 // studio jumps 2 s before), right-click asks for the context menu. Rows never take keyboard focus. The kind / player filter is a session
 // preference (not saved in projects). Other players' moments are dimmed like on the timeline.
-sealed class MomentsPanel : DockPanel
+sealed partial class MomentsPanel : DockPanel
 {
  readonly StackPanel rows=new(){Name="MomentsList",Margin=new(0,2,0,6)};readonly TextBlock count=new(){FontSize=10.5,VerticalAlignment=VerticalAlignment.Center,Margin=new(0,0,6,0)};
- readonly Button filterButton;IReadOnlyList<MatchMoment> all=[];MatchData? match;int selectedPlayer=-1,selected=-1;
+ readonly Button filterButton,hunterButton;readonly ScrollViewer scroller;IReadOnlyList<MatchMoment> all=[];MatchData? match;int selectedPlayer=-1,selected=-1;
  static readonly HashSet<MomentKind> hidden=[];static bool onlySelectedPlayer;
  public event Action<MatchMoment>? Selected,Activated,ContextRequested;public event Action? FilterChanged;
  public IReadOnlyList<MatchMoment> Shown {get;private set;}=[];public int SelectedId=>selected;
@@ -23,10 +23,11 @@ sealed class MomentsPanel : DockPanel
  {
   Name="MomentsPanel";Background=Brushes.Transparent;count.Foreground=Props.Muted;
   filterButton=StudioChrome.Icon("","Filter moments",OpenFilter,"MomentsFilter");
-  var head=StudioChrome.Header("Moments",count,filterButton);DockPanel.SetDock(head,Dock.Top);Children.Add(head);
-  Children.Add(new ScrollViewer{Name="MomentsScroller",Content=rows,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Focusable=false});
+  hunterButton=StudioChrome.Icon("","Clip hunter: every kill in a sortable table",ToggleHunter,"MomentsHunter");
+  var head=StudioChrome.Header("Moments",count,hunterButton,filterButton);DockPanel.SetDock(head,Dock.Top);Children.Add(head);
+  Children.Add(scroller=new ScrollViewer{Name="MomentsScroller",Content=rows,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Focusable=false});
  }
- public void SetMoments(MatchData m,IReadOnlyList<MatchMoment> list){match=m;all=list;Rebuild();FilterChanged?.Invoke();}
+ public void SetMoments(MatchData m,IReadOnlyList<MatchMoment> list){match=m;all=list;Rebuild();if(hunterMode)RebuildHunter();FilterChanged?.Invoke();}
  public void SetSelectedPlayer(int player){if(selectedPlayer==player)return;selectedPlayer=player;Rebuild();if(onlySelectedPlayer)FilterChanged?.Invoke();}
  // Selecting (here, from the timeline or by a jump) scrolls the row into view.
  public void Select(int id)

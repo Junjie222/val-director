@@ -53,6 +53,32 @@ internal sealed class PovRigAnimation
  internal int InspectionRouteCount=>inspectionRoutes.Count;
  internal int AgentCount=>agents.Count;internal int WeaponCount=>guns.Count;internal int ClipCount=>clips.Count;internal int CachedPoses=>cache.Count;
  internal int CachedCosmeticRigs=>cosmeticRigCache.Count;internal int CachedThirdPersonCosmetics=>thirdPersonCache.Count;internal int ConfiguredCosmeticCount=>cosmeticGuns.Count;
+ readonly Dictionary<(string Agent,string Weapon),Matrix4x4?> heldGunReferences=new();
+ // Reconstructed third-person registration from a matching native first-person neutral grip.
+ // Both rigs use glTF metres. Camera/procedural transforms cancel; no measured screenshot offset is stored.
+ internal Matrix4x4? HeldGunInRightHand(string agent,string weapon)
+ {
+  lock(gate)
+  {
+   var key=(agent,weapon);if(heldGunReferences.TryGetValue(key,out var cached))return cached;
+   Matrix4x4? result=null;
+   if(agents.TryGetValue(agent,out var arm)&&guns.TryGetValue(weapon,out var gun))
+   {
+    var basis=NativeRestClip(FindNative(null,weapon,"arms","idle"));
+    if(basis is not null&&Array.IndexOf(arm.Names,"R_Hand")>=0&&Array.IndexOf(arm.Names,"R_WeaponPoint")>=0)
+    {
+     var armGlobal=Pose(arm,basis,basis,0);var gunIdle=NativeRestClip(FindNative(null,weapon,"gun","idle"));var reference=Pose(gun,gunIdle,gunIdle,0);
+     var attach=gun.AttachBone is { } bone?gun.AttachSocket*Bone(arm,armGlobal,bone):Inverse(Bone(gun,reference,"Root"))*Bone(arm,armGlobal,"R_WeaponPoint");
+     if(Matrix4x4.Invert(Bone(arm,armGlobal,"R_Hand"),out var inverseHand))
+     {
+      var registration=attach*inverseHand;
+      if(Matrix4x4.Decompose(registration,out var scale,out _,out var position)&&float.IsFinite(position.X)&&float.IsFinite(position.Y)&&float.IsFinite(position.Z)&&position.Length()<2&&scale.X is >.5f and <2&&scale.Y is >.5f and <2&&scale.Z is >.5f and <2)result=registration;
+     }
+    }
+   }
+   heldGunReferences.Add(key,result);return result;
+  }
+ }
  internal int CorrectedDefaultScaleBones=>defaultScaleFaults.Where(x=>!x.Key.EndsWith("_Frame0",StringComparison.Ordinal)).Sum(x=>x.Value.Count(v=>v));
  internal IEnumerable<string> AgentCodes=>agents.Keys;internal IEnumerable<string> WeaponCodes=>guns.Keys;
  internal string? CosmeticManifestPath=>cosmeticManifestPath;internal string? CosmeticManifestHash=>cosmeticManifestHash;
@@ -69,25 +95,31 @@ internal sealed class PovRigAnimation
   if(m.GetProperty("schema").GetString()!="mvm-pov-rigs-1")throw new InvalidDataException("First-person rig schema is unsupported.");
   var raw=File.ReadAllBytes(Pin(m.GetProperty("animation_binary")));if(raw.Length<16||!raw.AsSpan(0,8).SequenceEqual("MVMPOV01"u8)||raw.Length%4!=0)throw new InvalidDataException("First-person clip binary is invalid.");
   // Ability viewmodel clips (source-vfx/ability-pov, hash-pinned by the bundle manifest) append after the main library's floats.
-  var ability=AbilityViewmodels.Available?AbilityViewmodels.Load():null;if(AbilityViewmodels.LoadFailure is { } loadFailure)AbilityRigFailures["ability-pov"]=loadFailure;data=new float[raw.Length/4+(ability?.Animation.Length??0)/4];Buffer.BlockCopy(raw,0,data,0,raw.Length);if(ability is not null)Buffer.BlockCopy(ability.Animation,0,data,raw.Length,ability.Animation.Length);
+  var ability=AbilityViewmodels.Available?AbilityViewmodels.Load():null;if(AbilityViewmodels.LoadFailure is { } loadFailure)AbilityRigFailures["ability-pov"]=loadFailure;using JsonDocument? customDocument=CinematicSkinCatalog.CustomPack is {Clips:{ } descriptor} customPack?JsonDocument.Parse(CinematicSkinCatalog.ReadPinned(customPack.Directory,descriptor)):null;
+  var customManifest=customDocument?.RootElement;var customBytes=customManifest is { } customRoot?CinematicSkinCatalog.ReadPinned(CinematicSkinCatalog.CustomDirectory,customRoot.GetProperty("animation_binary"),128<<20):Array.Empty<byte>();
+  if(customManifest is { } schema&&schema.GetProperty("schema").GetString()!="mvm-pov-clips-1"||customBytes.Length>0&&(customBytes.Length<16||customBytes.Length%4!=0||!customBytes.AsSpan(0,8).SequenceEqual("MVMPOV01"u8)))throw new InvalidDataException("Custom skin animation library is invalid.");
+  var customStart=raw.Length+(ability?.Animation.Length??0);data=new float[(customStart+customBytes.Length)/4];Buffer.BlockCopy(raw,0,data,0,raw.Length);if(ability is not null)Buffer.BlockCopy(ability.Animation,0,data,raw.Length,ability.Animation.Length);if(customBytes.Length>0)Buffer.BlockCopy(customBytes,0,data,customStart,customBytes.Length);
   void AddClip(JsonElement c,int start,int end)
   {
     var boneNames=c.GetProperty("bones").EnumerateArray().Select(x=>x.GetString()!).ToArray();var clip=new Clip(c.GetProperty("name").GetString()!,c.GetProperty("target").GetString()!,c.GetProperty("weapon").GetString()!,c.GetProperty("state").GetString()!,start+c.GetProperty("byte_offset").GetInt32()/4,c.GetProperty("frames").GetInt32(),c.GetProperty("length").GetDouble(),c.GetProperty("rate").GetDouble(),boneNames,c.GetProperty("keyed").GetString()!,c.GetProperty("reliable").GetString()!,c.TryGetProperty("additive",out var ad)&&ad.GetBoolean(),c.TryGetProperty("reference",out var re)&&re.ValueKind==JsonValueKind.String?re.GetString():null,c.TryGetProperty("reference_frame",out var rf)?rf.GetInt32():0,c.TryGetProperty("slot",out var sl)?sl.GetString():null,c.TryGetProperty("additive_type",out var at)?at.GetString():null);
    if(clip.Frames<1||clip.Frames>8192||boneNames.Length<1||boneNames.Length>1024||clip.Keyed.Length!=boneNames.Length||clip.Reliable.Length!=boneNames.Length||clip.Offset<start+4||clip.Offset+(long)clip.Frames*boneNames.Length*10>end||!double.IsFinite(clip.Rate)||clip.Rate<0||clip.Rate>1000)throw new InvalidDataException("First-person clip bounds are invalid.");clips.Add(clip);
   }
   foreach(var c in m.GetProperty("clips").EnumerateArray())AddClip(c,0,raw.Length/4);
-  if(ability is not null)foreach(var c in AbilityViewmodels.Clips(ability))AddClip(c,raw.Length/4,data.Length);
-  if(m.TryGetProperty("native_clip_routes",out var routes))foreach(var route in routes.EnumerateArray())
+  if(ability is not null)foreach(var c in AbilityViewmodels.Clips(ability))AddClip(c,raw.Length/4,customStart/4);
+  if(customManifest is { } extra)foreach(var c in extra.GetProperty("clips").EnumerateArray())AddClip(c,customStart/4,data.Length);
+  foreach(var library in customManifest is { } customLibrary?new[]{m,customLibrary}:new[]{m})
+  {
+  if(library.TryGetProperty("native_clip_routes",out var routes))foreach(var route in routes.EnumerateArray())
   {
    var key=route.GetProperty("variant_key").GetString()!;var weapon=route.GetProperty("weapon_code").GetString()!;var states=route.GetProperty("states");
    foreach(var state in states.EnumerateObject())foreach(var target in new[]{"arms","gun","gun_core"})if(state.Value.TryGetProperty(target,out var name)&&name.ValueKind==JsonValueKind.String&&!clips.Any(c=>c.Name==name.GetString()&&c.Target==target))throw new InvalidDataException("Native cosmetic clip route references a missing sequence: "+key+" / "+state.Name+" / "+target);
    nativeClipRoutes.Add(key,(weapon,states.Clone(),"Native source CDO/FXC tuple-specific clip bindings; "+(route.TryGetProperty("animation_family",out var family)?family.GetString():"unknown family")));foreach(var state in states.EnumerateObject())if(state.Value.TryGetProperty("gun",out var direct)&&direct.ValueKind==JsonValueKind.String)nativeStandaloneGunClips.Add(direct.GetString()!);
   }
-  if(m.TryGetProperty("native_inspect_routes",out var inspectRoutes))foreach(var route in inspectRoutes.EnumerateArray())
+  if(library.TryGetProperty("native_inspect_routes",out var inspectRoutes))foreach(var route in inspectRoutes.EnumerateArray())
   {
    var targets=new Dictionary<string,PovInspectionMotion.Target>(StringComparer.Ordinal);foreach(var target in new[]{"arms","gun_core","gun"})if(route.TryGetProperty(target,out var value)&&value.ValueKind==JsonValueKind.Object)targets.Add(target,PovInspectionMotion.Read(value,name=>clips.FirstOrDefault(c=>c.Target==target&&c.Name==name)?.Length));inspectionRoutes.Add(route.GetProperty("effect_package").GetString()!,targets);if(targets.TryGetValue("gun",out var direct))foreach(var segment in direct.Segments)nativeStandaloneGunClips.Add(segment.Clip);
   }
-  if(m.TryGetProperty("native_cosmetic_layers",out var layers))foreach(var layer in layers.EnumerateArray()){cosmeticLayers.Add(layer.GetProperty("variant_key").GetString()!,layer.Clone());if(layer.TryGetProperty("post_action_additive_gun",out var direct))nativeStandaloneGunClips.Add(direct.GetString()!);}
+  if(library.TryGetProperty("native_cosmetic_layers",out var layers))foreach(var layer in layers.EnumerateArray()){cosmeticLayers.Add(layer.GetProperty("variant_key").GetString()!,layer.Clone());if(layer.TryGetProperty("post_action_additive_gun",out var direct))nativeStandaloneGunClips.Add(direct.GetString()!);}
   // A native standalone layer's reference pose belongs to the same graph too.
   // Preserve its skin-only transforms rather than replacing them with mesh bind.
   // Only gun-target references reachable from explicit native seeds are admitted.
@@ -99,7 +131,8 @@ internal sealed class PovRigAnimation
     if(nativeStandaloneGunClips.Add(clip.Reference!))references.Enqueue(clip.Reference!);
    }
   }
-  if(m.TryGetProperty("native_sight_accessories",out var sights))foreach(var sight in sights.EnumerateArray())sightEntries.Add(sight.GetProperty("variant_key").GetString()!,sight.Clone());
+  if(library.TryGetProperty("native_sight_accessories",out var sights))foreach(var sight in sights.EnumerateArray())sightEntries.Add(sight.GetProperty("variant_key").GetString()!,sight.Clone());
+  }
   IdentifyDefaultScaleFaults();foreach(var a in m.GetProperty("agents").EnumerateArray()){var code=a.GetProperty("code").GetString()!;agents.Add(code,ReadRig(code,a));}
   // Agent packs add 1P arms only for roster agents the bundled manifest lacks (a bundled agent is never replaced); files are pinned
   // and confined to their pack. They share the bundled Core clips, so animation selection and phase stay inferred as for every agent.
@@ -148,6 +181,7 @@ internal sealed class PovRigAnimation
    if(parts.Count==0&&!allowEmpty||joints.Length!=ib.Length)throw new InvalidDataException("First-person rig has no supported geometry: "+code);var omitted=d.GetProperty("materials").EnumerateArray().Select(m=>m.GetProperty("name").GetString()!).Where(name=>!materials.ContainsKey(name)).ToArray();var result=new Rig{Name=code,Names=names,Parents=parents,Joints=joints,Bind=nodes.Select(Node).ToArray(),InverseBind=ib,Parts=parts.ToArray(),OmittedMaterialSlots=omitted};
    if(entry.TryGetProperty("core_rig",out var core)&&core.ValueKind==JsonValueKind.Object)result.CoreRig=ReadRig(code+" native core",core,directory,true);
    if(entry.TryGetProperty("attach_socket",out var socketEntry)&&socketEntry.ValueKind==JsonValueKind.Object){result.AttachBone=socketEntry.GetProperty("bone").GetString();result.AttachSocket=SocketTransform(socketEntry);}
+   if(entry.TryGetProperty("component_relative",out var componentRelative)&&componentRelative.ValueKind==JsonValueKind.Object)result.AttachSocket=SocketTransform(componentRelative)*result.AttachSocket;
    if(entry.TryGetProperty("attachments",out var attachments))result.Attachments=attachments.EnumerateArray().Where(a=>a.TryGetProperty("rig",out _)).Select((a,i)=>new Attachment(a.TryGetProperty("reference_socket_bone",out var sb)?sb.GetString()!:a.TryGetProperty("socket_bone",out sb)?sb.GetString()!:a.GetProperty("socket").GetString()!,a.TryGetProperty("root_bone",out var rb)?rb.GetString():null,ReadRig(code+" attachment "+i,a,directory,true),a.TryGetProperty("attach_to",out var to)&&to.GetString()=="arms",(a.TryGetProperty("component_relative",out var relative)?SocketTransform(relative):Matrix4x4.Identity)*SocketTransform(a),a.TryGetProperty("component",out var component)?component.GetString():null)).ToArray();return result;
  }
  // A UE relative transform (quaternion X,Y,Z,W; centimetres; scale) in this rig space (glTF metres): the SocketTransform rule.
@@ -158,12 +192,12 @@ internal sealed class PovRigAnimation
   var hasReference=entry.TryGetProperty("reference_socket_rotation_ue_quat",out var rotation);if(!hasReference&&!entry.TryGetProperty("rotation_ue_quat",out rotation))return Matrix4x4.Identity;
   var q=F(rotation);var t=entry.TryGetProperty(hasReference?"reference_socket_translation_ue_cm":"translation_ue_cm",out var translation)?F(translation):[0,0,0];var s=entry.TryGetProperty(hasReference?"reference_socket_scale":"scale",out var scale)?F(scale):[1,1,1];return new Trs(NQuaternion.Normalize(new(q[0],q[2],q[1],-q[3])),new NVector3(t[0],t[2],t[1])*.01f,new(s[0],s[2],s[1])).Matrix;
  }
- internal void ConfigureCosmetics(string directory,string manifestHash,string manifestName="cosmetic-manifest.json")
+ internal void ConfigureCosmetics(string directory,string manifestHash,string manifestName="cosmetic-manifest.json",bool append=false)
  {
   lock(gate)
   {
-   if(Path.GetFileName(manifestName)!=manifestName)throw new InvalidDataException("Invalid cosmetic manifest name.");using var json=JsonDocument.Parse(ActorFixtureCatalog.ReadVerified(Path.Combine(directory,manifestName),manifestHash,16<<20));if(json.RootElement.GetProperty("schema").GetString()!="mvm-cosmetic-rigs-1")throw new InvalidDataException("Unsupported cosmetic rig schema.");cosmeticGuns.Clear();cosmeticRigCache.Clear();thirdPersonCache.Clear();nativeNullSpeedLoaders.Clear();cache.Clear();order.Clear();
-   cosmeticManifestPath=Path.GetFullPath(Path.Combine(directory,manifestName));cosmeticManifestHash=manifestHash;
+   if(Path.GetFileName(manifestName)!=manifestName)throw new InvalidDataException("Invalid cosmetic manifest name.");using var json=JsonDocument.Parse(ActorFixtureCatalog.ReadVerified(Path.Combine(directory,manifestName),manifestHash,16<<20));if(json.RootElement.GetProperty("schema").GetString()!="mvm-cosmetic-rigs-1")throw new InvalidDataException("Unsupported cosmetic rig schema.");if(!append){cosmeticGuns.Clear();nativeNullSpeedLoaders.Clear();}cosmeticRigCache.Clear();thirdPersonCache.Clear();cache.Clear();order.Clear();
+   if(!append){cosmeticManifestPath=Path.GetFullPath(Path.Combine(directory,manifestName));cosmeticManifestHash=manifestHash;}
    if(json.RootElement.TryGetProperty("native_contexts",out var contextDescriptor))
    {
     using var contexts=JsonDocument.Parse(ActorFixtureCatalog.ReadVerified(Pin(contextDescriptor,directory),contextDescriptor.GetProperty("sha256").GetString()!,16<<20));
@@ -255,7 +289,7 @@ internal sealed class PovRigAnimation
   static double Frame(Clip c,double seconds,bool loop){var frame=Math.Max(0,seconds)*c.Rate;var end=Math.Min(c.Frames-1,c.Length*c.Rate);return loop?end<=0?0:frame%end:Math.Min(end,frame);}
  void IdentifyDefaultScaleFaults()
  {
-  // The approved converter documents VALORANT's ACL default scale as 1 instead of additive 0. Some
+  // The asset converter documents VALORANT's ACL default scale as 1 instead of additive 0. Some
   // decoded clips retain that default and accumulate a constant 2x scale on every keyed ancestor.
   // Recognise only the exact constant 2x-reference signature; authored varying scale is untouched.
   foreach(var c in clips.Where(x=>x.Additive))
@@ -376,10 +410,11 @@ internal sealed class PovRigAnimation
  }
  internal (Model3DGroup Model,PoseInfo Info)? Sample(ReplayFrame frame,string? forceState=null,double? forceSeconds=null,bool useRecordedCosmetic=false)
  {
+  if(HavenSovaMotion.IsDronePov(frame))return null;
   var player=ResolvePlayer(frame);var ability=forceState is null?GeneralPovWeapon.AbilitySelector?.Invoke(frame):null;var code=ability?.LibraryWeapon??GeneralPovWeapon.EquipmentCode(frame.Equipment);if(player<0||code is null||frame.Pov==PovKind.None)return null;var agent=match.Players[player].AgentCodename;if(!agents.ContainsKey(agent)||ability is null&&!Supports(agent,code))return null;
   lock(gate)
   {
-   var arm=agents[agent];if(!guns.TryGetValue(code,out var gun))abilityRigs.TryGetValue(code,out gun);var layered=ability?.Layered;var cosmetic=layered is null&&(forceState is null||useRecordedCosmetic)?GeneralPovWeapon.CosmeticKeySelector?.Invoke(frame):null;var cosmeticEvidence=cosmetic is null?"Default source appearance (no resolved recorded tuple)":"Recorded tuple lacks a compatible staged native rig";if(ability is null&&cosmetic is not null&&cosmeticGuns.TryGetValue(cosmetic,out var variant)&&variant.Weapon==code){gun=CosmeticRig(cosmetic);cosmeticEvidence="Recorded tuple native cosmetic rig; "+variant.Evidence;}
+   var arm=agents[agent];if(!guns.TryGetValue(code,out var gun))abilityRigs.TryGetValue(code,out gun);var layered=ability?.Layered;var cosmetic=layered is null&&(forceState is null||useRecordedCosmetic)?GeneralPovWeapon.CosmeticKey(frame):null;var cosmeticEvidence=cosmetic is null?"Default source appearance (no resolved recorded tuple)":"Recorded tuple lacks a compatible staged native rig";if(ability is null&&cosmetic is not null&&cosmeticGuns.TryGetValue(cosmetic,out var variant)&&variant.Weapon==code){gun=CosmeticRig(cosmetic);cosmeticEvidence=(frame.AuthoredCosmeticKey is null?"Recorded tuple native cosmetic rig; ":"Authored cinematic skin using native cosmetic rig; ")+variant.Evidence;}
    Clip? Select(string target,string name)=>NativeRestClip(ability is null?FindNative(cosmetic,code,target,name):Find(code,target,name));
    Clip? Gait(string slot){var state=slot switch{"WalkAnimSlot1P"=>"walk","RunAnimSlot1P"=>"run","CrouchWalkAnimSlot1P"=>"crouch_walk",_=>"move"};if(cosmetic is not null&&nativeClipRoutes.TryGetValue(cosmetic,out var route)&&route.Weapon==code){var selected=Select("arms",state);if(route.States.TryGetProperty(state,out var nativeState)&&nativeState.TryGetProperty("arms",out _)||selected is not null||code=="Melee")return selected;}return clips.FirstOrDefault(c=>c.Weapon==code&&c.Target=="arms"&&c.State=="move"&&c.Slot==slot)??Select("arms","move");}
    var basis=layered is not null?clips.FirstOrDefault(c=>c.Target=="arms"&&c.Name==layered.ArmsReference):(ability is null?Select("arms","idle"):Find(code,"arms","reference"))??Select("arms","idle")??Select("arms",ability?.State??"idle");if(basis is null)return null;
@@ -401,7 +436,7 @@ internal sealed class PovRigAnimation
     if(item.TimeMs>frame.TimeMs)break;var age=(frame.TimeMs-item.TimeMs)/1000d;if(age>=fireDuration||!Valid(item))continue;var weight=Smooth(age/.008)*(1-Smooth((age-Math.Max(.01,fireDuration-.1))/.1));if(reloadState is not null&&item.TimeMs<reloadState.StartMs)weight*=1-Smooth((frame.TimeMs-reloadState.StartMs)/100d);if(weight>1e-8)active.Add((item,age,weight));
    }
    var recordedReflex=cosmetic=="3edcba769f808f6c4dd9"&&CosmeticData.LoadBundled().At(player,frame.TimeMs) is{} sightBinding&&sightBinding.Attachments.Any(a=>a.Asset.Path?.EndsWith("/Attachment_AK_ReflexPrimaryAsset",StringComparison.Ordinal)==true);var sightCompat=recordedReflex&&ads<=.25&&Environment.GetEnvironmentVariable("MVM_NATIVE_SIGHT_COMPAT_OFF")!="1";
-   var rigidSightEnabled=Environment.GetEnvironmentVariable("MVM_CIRCLE_RIGID_SIGHT_COMPAT_OFF")!="1";var inspectionEnabled=Environment.GetEnvironmentVariable("MVM_NATIVE_INSPECT_OFF")!="1";var kick=frame.Feel?.ViewmodelKick??1;var identity=GeneralPovWeapon.CosmeticIdentitySelector?.Invoke(frame);var key=$"{agent}:{code}:{frame.TimeMs}:{forceState}:{forceSeconds:R}:{ability}:{cosmetic}:{identity}:{GeneralPovWeapon.CosmeticRecoilEnabled}:{sourceState}:{ads:R}:{sightCompat}:{rigidSightEnabled}:{inspectionEnabled}"+(kick!=1?":kick"+kick.ToString("R",System.Globalization.CultureInfo.InvariantCulture):"");if(cache.TryGetValue(key,out var cached))return cached;
+   var rigidSightEnabled=Environment.GetEnvironmentVariable("MVM_CIRCLE_RIGID_SIGHT_COMPAT_OFF")!="1";var inspectionEnabled=Environment.GetEnvironmentVariable("MVM_NATIVE_INSPECT_OFF")!="1";var kick=frame.Feel?.ViewmodelKick??1;var identity=GeneralPovWeapon.CosmeticIdentity(frame);var key=$"{player}:{agent}:{code}:{frame.TimeMs}:{forceState}:{forceSeconds:R}:{ability}:{cosmetic}:{identity}:{GeneralPovWeapon.CosmeticRecoilEnabled}:{sourceState}:{ads:R}:{sightCompat}:{rigidSightEnabled}:{inspectionEnabled}"+(kick!=1?":kick"+kick.ToString("R",System.Globalization.CultureInfo.InvariantCulture):"");if(cache.TryGetValue(key,out var cached))return cached;
    var armLocal=Absolute(arm,basis);if(ads>0&&Select("arms","ads_idle") is{} alt){var alternate=Absolute(arm,alt);for(var i=0;i<armLocal.Length;i++)armLocal[i]=Mix(armLocal[i],alternate[i],ads);}var sampledGunFrame=gunIdle is null?0:Frame(gunIdle,plan.IdleSeconds,true);var sampledCoreFrame=coreIdle is null?0:Frame(coreIdle,plan.IdleSeconds,true);var gunLocal=gun is null?null:Absolute(gun,gunBasis,sampledGunFrame);var coreRig=gun?.CoreRig;var coreLocal=coreRig is null?null:Absolute(coreRig,coreBasis,sampledCoreFrame);
    void GunBlend(string action,double age,bool cycle,double weight)
    {
@@ -480,7 +515,7 @@ internal sealed class PovRigAnimation
    RecordedInspections.Inspection? inspection=null;long? inspectionPhaseStart=null;var inspectionInterrupted=false;var outgoingEffectIds=new HashSet<long>();var inspectionSamples=new Dictionary<string,PovInspectionMotion.Pose>(StringComparer.Ordinal);var outgoingSamples=new Dictionary<string,PovInspectionMotion.Pose>(StringComparer.Ordinal);
    if(inspectionEnabled&&forceState is null&&ability is null&&inspectionRoutes.Count>0&&RecordedWeaponState.Available&&match.Sample(player,frame.TimeMs) is{Alive:true})
    {
-    var carried=CosmeticData.Available?CosmeticData.LoadBundled().At(player,frame.TimeMs):null;var candidates=RecordedWeaponState.LoadBundled().RecentInspectionsAt(player,frame.TimeMs,long.MaxValue).Where(e=>e.StartMs>=plan.SegmentStartMs&&e.StartMs>=(carried?.EquipStartMs??equipStart)&&inspectionRoutes.TryGetValue(e.Package,out var targets)&&targets.Count>0).OrderByDescending(e=>e.StartMs).ThenByDescending(e=>e.EffectId).ToArray();
+    var carried=CosmeticData.Available?CosmeticData.LoadBundled().At(player,frame.TimeMs):null;var candidates=(frame.AuthoredCosmeticKey is null?RecordedWeaponState.LoadBundled().RecentInspectionsAt(player,frame.TimeMs,long.MaxValue):[]).Where(e=>e.StartMs>=plan.SegmentStartMs&&e.StartMs>=(carried?.EquipStartMs??equipStart)&&inspectionRoutes.TryGetValue(e.Package,out var targets)&&targets.Count>0).OrderByDescending(e=>e.StartMs).ThenByDescending(e=>e.EffectId).ToArray();
     inspection=candidates.FirstOrDefault();
     if(inspection is not null)
     {
@@ -579,7 +614,7 @@ internal sealed class PovRigAnimation
  internal double StateLength(string weapon,string state)=>Find(weapon,"arms",state)?.Length??0;
  string FireActionAt(ReplayFrame frame)
  {
-  var key=GeneralPovWeapon.CosmeticKeySelector?.Invoke(frame);if(key is null||!nativeClipRoutes.TryGetValue(key,out var route)||!route.States.TryGetProperty("fire_ads",out _))return "fire";
+  var key=GeneralPovWeapon.CosmeticKey(frame);if(key is null||!nativeClipRoutes.TryGetValue(key,out var route)||!route.States.TryGetProperty("fire_ads",out _))return "fire";
   var player=ResolvePlayer(frame);var shot=player<0?null:ShotEvents.LoadBundled().LastForPlayer(player,frame.TimeMs,6000);var at=shot is null?frame:frame with{TimeMs=shot.TimeMs};
   // Keep the firing mode anchored to the shot rather than changing an in-flight
   // recovery clip when the player releases ADS. The transition threshold is reconstructed.
@@ -587,7 +622,7 @@ internal sealed class PovRigAnimation
  }
  internal double FireDurationAt(ReplayFrame frame)
  {
-  var weapon=GeneralPovWeapon.EquipmentCode(frame.Equipment);if(weapon is null)return 0;var key=GeneralPovWeapon.CosmeticKeySelector?.Invoke(frame);var action=FireActionAt(frame);
+  var weapon=GeneralPovWeapon.EquipmentCode(frame.Equipment);if(weapon is null)return 0;var key=GeneralPovWeapon.CosmeticKey(frame);var action=FireActionAt(frame);
   var core=FindNative(key,weapon,"gun_core",action);if(core is null&&!(key is not null&&nativeClipRoutes.TryGetValue(key,out var route)&&route.States.TryGetProperty(action,out var state)&&state.TryGetProperty("gun_core",out _)))core=Find(weapon,"gun",action);
   return new[]{FindNative(key,weapon,"arms",action)?.Length??0,FindNative(key,weapon,"gun",action)?.Length??0,core?.Length??0}.Max();
  }

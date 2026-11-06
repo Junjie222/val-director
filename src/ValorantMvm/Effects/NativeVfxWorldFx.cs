@@ -268,16 +268,19 @@ internal static partial class NativeVfxScene
  static readonly object impactGate=new();static AbilityData? impactData;static Dictionary<int,AbilityData.Object>? impacts;
  static AbilityData.Object? AssignedImpact(AbilityData data,AbilityData.Object projectile)
  {
-  if(!InAuditScope(projectile.ClassPath))return data.WorldObjects.Where(o=>o.Kind=="world_object"&&Agent(o.ClassPath)==Agent(projectile.ClassPath)&&o.StartMs>=projectile.StartMs&&o.StartMs<=projectile.EndMsExclusive+500&&(projectile.ContextCharacterGuid==0||o.ContextCharacterGuid==0||o.ContextCharacterGuid==projectile.ContextCharacterGuid)).OrderBy(o=>o.StartMs).FirstOrDefault();
+  var recordedOwner=data.PresentationWorldObjects.Where(o=>o.Kind=="world_object"&&o.OwnerActorGuid==projectile.ActorGuid&&o.StartMs>=projectile.StartMs&&o.StartMs<=projectile.EndMsExclusive+500).Take(2).ToArray();
+  if(recordedOwner.Length==1)return recordedOwner[0];
+  if(!NativeVfx.AuditOff&&HavenSovaImpactBindings.Supports(projectile))return HavenSovaImpactBindings.ImpactFor(data.PresentationWorldObjects,projectile);
+  if(!InAuditScope(projectile.ClassPath))return data.PresentationWorldObjects.Where(o=>o.Kind=="world_object"&&Agent(o.ClassPath)==Agent(projectile.ClassPath)&&o.StartMs>=projectile.StartMs&&o.StartMs<=projectile.EndMsExclusive+500&&(projectile.ContextCharacterGuid==0||o.ContextCharacterGuid==0||o.ContextCharacterGuid==projectile.ContextCharacterGuid)).OrderBy(o=>o.StartMs).FirstOrDefault();
   lock(impactGate){if(!ReferenceEquals(impactData,data)||impacts is null){impacts=AssignImpacts(data);impactData=data;}return impacts.TryGetValue(projectile.ActorGuid,out var o)?o:null;}
  }
  static Dictionary<int,AbilityData.Object> AssignImpacts(AbilityData data)
  {
   var result=new Dictionary<int,AbilityData.Object>();var claimed=new HashSet<int>();
-  foreach(var p in data.WorldObjects.Where(o=>o.Kind=="projectile"&&InAuditScope(o.ClassPath)).OrderBy(o=>o.StartMs).ThenBy(o=>o.ActorGuid))
+  foreach(var p in data.PresentationWorldObjects.Where(o=>o.Kind=="projectile"&&InAuditScope(o.ClassPath)).OrderBy(o=>o.StartMs).ThenBy(o=>o.ActorGuid))
   {
    var agent=Agent(p.ClassPath);
-   var candidates=data.WorldObjects.Where(o=>o.ActorGuid!=p.ActorGuid&&!claimed.Contains(o.ActorGuid)&&Agent(o.ClassPath)==agent&&(p.ContextCharacterGuid==0||o.ContextCharacterGuid==0||o.ContextCharacterGuid==p.ContextCharacterGuid)
+   var candidates=data.PresentationWorldObjects.Where(o=>o.ActorGuid!=p.ActorGuid&&!claimed.Contains(o.ActorGuid)&&Agent(o.ClassPath)==agent&&(p.ContextCharacterGuid==0||o.ContextCharacterGuid==0||o.ContextCharacterGuid==p.ContextCharacterGuid)
     &&(o.Kind=="world_object"&&o.StartMs>=p.StartMs&&o.StartMs<=p.EndMsExclusive+500||o.Kind=="projectile"&&o.StartMs>p.StartMs&&Math.Abs(o.StartMs-p.EndMsExclusive)<=20)).ToList();
    if(candidates.Count==0)continue;var a=Ue(p.LocationCm);
    double Heading(AbilityData.Object o){var d=Ue(o.LocationCm)-a;if(d.X*d.X+d.Y*d.Y<50*50)return 0;return Math.Abs(((Math.Atan2(d.Y,d.X)*180/Math.PI-p.YawDeg)%360+540)%360-180);}
@@ -312,7 +315,7 @@ internal static partial class NativeVfxScene
   if(depth<6&&Predecessor(data,o) is { } p){var (owner,basis)=ResolveOwner(data,p,depth+1);if(owner>=0)return(owner,$"follows #{p.ActorGuid} ({basis})");}
   if(o.Kind is "projectile" or "ability_pawn")
   {
-   var slot=Slot(o.ClassPath);var t=o.StartMs;var classes=data.WorldObjects.Where(x=>x.Kind=="equipment"&&Agent(x.ClassPath)==agent&&Slot(x.ClassPath)==slot).Select(x=>x.ClassPath.Split('/')[^1]).ToHashSet(StringComparer.Ordinal);
+   var slot=Slot(o.ClassPath);var t=o.StartMs;var classes=data.PresentationWorldObjects.Where(x=>x.Kind=="equipment"&&Agent(x.ClassPath)==agent&&Slot(x.ClassPath)==slot).Select(x=>x.ClassPath.Split('/')[^1]).ToHashSet(StringComparer.Ordinal);
    var e=data.EquipmentIntervals.Where(x=>classes.Contains(x.ClassName)&&x.StartMs<=t+100&&x.EndMsExclusive>=t-1500&&x.Player>=0&&x.Player<match.Players.Count&&match.Players[x.Player].AgentCodename==agent).OrderByDescending(x=>x.StartMs<=t&&t<x.EndMsExclusive).ThenByDescending(x=>x.EndMsExclusive).FirstOrDefault();
    if(e is not null)return(e.Player,$"recorded {e.ClassName} equip {e.StartMs}-{e.EndMsExclusive} ms");
   }
@@ -321,10 +324,10 @@ internal static partial class NativeVfxScene
  static AbilityData.Object? Predecessor(AbilityData data,AbilityData.Object o)
  {
   var agent=Agent(o.ClassPath);
-  var impactOf=data.WorldObjects.FirstOrDefault(p=>p.Kind=="projectile"&&p.ActorGuid!=o.ActorGuid&&Agent(p.ClassPath)==agent&&ReferenceEquals(AssignedImpact(data,p),o));if(impactOf is not null)return impactOf;
-  var chained=data.WorldObjects.Where(p=>p.Kind is "projectile" or "ability_pawn"&&p.ActorGuid!=o.ActorGuid&&Agent(p.ClassPath)==agent&&p.StartMs<o.StartMs&&Math.Abs(p.EndMsExclusive-o.StartMs)<=60).OrderBy(p=>Math.Abs(p.EndMsExclusive-o.StartMs)).FirstOrDefault();if(chained is not null)return chained;
+  var impactOf=data.PresentationWorldObjects.FirstOrDefault(p=>p.Kind=="projectile"&&p.ActorGuid!=o.ActorGuid&&Agent(p.ClassPath)==agent&&ReferenceEquals(AssignedImpact(data,p),o));if(impactOf is not null)return impactOf;
+  var chained=data.PresentationWorldObjects.Where(p=>p.Kind is "projectile" or "ability_pawn"&&p.ActorGuid!=o.ActorGuid&&Agent(p.ClassPath)==agent&&p.StartMs<o.StartMs&&Math.Abs(p.EndMsExclusive-o.StartMs)<=60).OrderBy(p=>Math.Abs(p.EndMsExclusive-o.StartMs)).FirstOrDefault();if(chained is not null)return chained;
   if(o.Kind!="world_object")return null;
-  return data.WorldObjects.Where(p=>p.Kind=="world_object"&&p.ActorGuid!=o.ActorGuid&&Agent(p.ClassPath)==agent&&p.StartMs<o.StartMs&&p.EndMsExclusive>=o.StartMs-100&&Math.Sqrt(Math.Pow(p.LocationCm.X-o.LocationCm.X,2)+Math.Pow(p.LocationCm.Y-o.LocationCm.Y,2))<=150).OrderByDescending(p=>p.StartMs).FirstOrDefault();
+  return data.PresentationWorldObjects.Where(p=>p.Kind=="world_object"&&p.ActorGuid!=o.ActorGuid&&Agent(p.ClassPath)==agent&&p.StartMs<o.StartMs&&p.EndMsExclusive>=o.StartMs-100&&Math.Sqrt(Math.Pow(p.LocationCm.X-o.LocationCm.X,2)+Math.Pow(p.LocationCm.Y-o.LocationCm.Y,2))<=150).OrderByDescending(p=>p.StartMs).FirstOrDefault();
  }
 
  // ---- a projectile with no recorded impact actor whose class flies straight (FiniteSpeedMovement with ProjectileGravityScale 0: Dizzy's
@@ -340,6 +343,7 @@ internal static partial class NativeVfxScene
  // remote_character_movement: capsule centre and yaw), linearly interpolated, yaw by the shortest arc; null without a track.
  internal static Func<double,Matrix3D>? PawnPath(NativeVfx vfx,AbilityData.Object o)
  {
+  if(HavenSovaMotion.Path(o) is { } recorded)return recorded;
   if(!InAuditScope(o.ClassPath)||o.Kind!="ability_pawn"||vfx.PawnTrack(o.ActorGuid) is not {Length:>0} track)return null;var times=track.Select(x=>(double)x.TimeMs).ToArray();
   return s=>
   {

@@ -19,7 +19,7 @@ static class SceneEnvironmentEdits
   SkyIntensity=source.SkyIntensity,SunWarmth=source.SunWarmth,SunAngularSize=source.SunAngularSize,
   CustomFog=source.CustomFog,FogEnabled=source.FogEnabled,FogDensity=source.FogDensity,FogHeightCm=source.FogHeightCm,
   FogHeightFalloff=source.FogHeightFalloff,FogStartCm=source.FogStartCm,FogRed=source.FogRed,FogGreen=source.FogGreen,FogBlue=source.FogBlue,BakedBounce=source.BakedBounce,
-  ShaftAmount=source.ShaftAmount,ShaftScatter=source.ShaftScatter,ShaftRangeM=source.ShaftRangeM,DustAmount=source.DustAmount,DustSizeMm=source.DustSizeMm,DustRangeM=source.DustRangeM,DustBrightness=source.DustBrightness
+  ShaftAmount=source.ShaftAmount,ShaftScatter=source.ShaftScatter,ShaftRangeM=source.ShaftRangeM,DustAmount=source.DustAmount,DustSizeMm=source.DustSizeMm,DustRangeM=source.DustRangeM,DustBrightness=source.DustBrightness,DustMotion=source.DustMotion,DustSpeed=source.DustSpeed,DustDirection=source.DustDirection
  }).WithAtmosphereOf(source);
  internal static double CameraAzimuth(CameraPose camera)=>CameraMath.Wrap(90-camera.Yaw);
  internal static CompositionSettings PlaceSun(CompositionSettings s,CameraPose camera,double relativeYaw=0,double? elevation=null)=>s with
@@ -29,9 +29,9 @@ static class SceneEnvironmentEdits
  internal static CompositionSettings FogPreset(CompositionSettings s,int preset)=>s with
  {CustomFog=true,FogEnabled=preset!=3,FogDensity=preset switch{0=>.35,1=>1.2,2=>2.5,_=>s.FogDensity},FogHeightFalloff=1,FogStartCm=preset==0?700:0,FogRed=.62,FogGreen=.72,FogBlue=.8};
  internal static CompositionSettings ResetSun(CompositionSettings s)=>(PreserveEnvironment(new CompositionSettings(),s) with
- {CustomFog=s.CustomFog,FogEnabled=s.FogEnabled,FogDensity=s.FogDensity,FogHeightCm=s.FogHeightCm,FogHeightFalloff=s.FogHeightFalloff,FogStartCm=s.FogStartCm,FogRed=s.FogRed,FogGreen=s.FogGreen,FogBlue=s.FogBlue,ShaftAmount=s.ShaftAmount,ShaftScatter=s.ShaftScatter,ShaftRangeM=s.ShaftRangeM,DustAmount=s.DustAmount,DustSizeMm=s.DustSizeMm,DustRangeM=s.DustRangeM,DustBrightness=s.DustBrightness}).WithAtmosphereOf(s) with{Night=0};
+ {CustomFog=s.CustomFog,FogEnabled=s.FogEnabled,FogDensity=s.FogDensity,FogHeightCm=s.FogHeightCm,FogHeightFalloff=s.FogHeightFalloff,FogStartCm=s.FogStartCm,FogRed=s.FogRed,FogGreen=s.FogGreen,FogBlue=s.FogBlue,ShaftAmount=s.ShaftAmount,ShaftScatter=s.ShaftScatter,ShaftRangeM=s.ShaftRangeM,DustAmount=s.DustAmount,DustSizeMm=s.DustSizeMm,DustRangeM=s.DustRangeM,DustBrightness=s.DustBrightness,DustMotion=s.DustMotion,DustSpeed=s.DustSpeed,DustDirection=s.DustDirection}).WithAtmosphereOf(s) with{Night=0};
  internal static CompositionSettings ResetFog(CompositionSettings s)=>(PreserveEnvironment(new CompositionSettings(),s) with
- {CustomLighting=s.CustomLighting,SunAzimuth=s.SunAzimuth,SunElevation=s.SunElevation,SunIntensity=s.SunIntensity,SkyIntensity=s.SkyIntensity,SunWarmth=s.SunWarmth,SunAngularSize=s.SunAngularSize,BakedBounce=s.BakedBounce,ShaftAmount=s.ShaftAmount,ShaftScatter=s.ShaftScatter,ShaftRangeM=s.ShaftRangeM,DustAmount=s.DustAmount,DustSizeMm=s.DustSizeMm,DustRangeM=s.DustRangeM,DustBrightness=s.DustBrightness}).WithAtmosphereOf(s);
+ {CustomLighting=s.CustomLighting,SunAzimuth=s.SunAzimuth,SunElevation=s.SunElevation,SunIntensity=s.SunIntensity,SkyIntensity=s.SkyIntensity,SunWarmth=s.SunWarmth,SunAngularSize=s.SunAngularSize,BakedBounce=s.BakedBounce,ShaftAmount=s.ShaftAmount,ShaftScatter=s.ShaftScatter,ShaftRangeM=s.ShaftRangeM,DustAmount=s.DustAmount,DustSizeMm=s.DustSizeMm,DustRangeM=s.DustRangeM,DustBrightness=s.DustBrightness,DustMotion=s.DustMotion,DustSpeed=s.DustSpeed,DustDirection=s.DustDirection}).WithAtmosphereOf(s);
  internal static CompositionSettings FogAtCamera(CompositionSettings s,CameraPose camera)=>s with{CustomFog=true,FogEnabled=true,FogHeightCm=Math.Clamp(camera.Z,-100000,100000)};
 }
 
@@ -47,7 +47,12 @@ sealed partial class SceneEnvironmentPanel : StackPanel
  static readonly CompositionSettings Defaults=new();
  internal static CompositionSettings ResetSky(CompositionSettings s)=>s with{SkyIntensity=Defaults.SkyIntensity};
  internal static CompositionSettings ResetShafts(CompositionSettings s)=>s with{ShaftAmount=Defaults.ShaftAmount,ShaftScatter=Defaults.ShaftScatter,ShaftRangeM=Defaults.ShaftRangeM};
- internal static CompositionSettings ResetDust(CompositionSettings s)=>s with{DustAmount=Defaults.DustAmount,DustSizeMm=Defaults.DustSizeMm,DustRangeM=Defaults.DustRangeM,DustBrightness=Defaults.DustBrightness};
+ // Keeps the on/off state; everything else returns to its default.
+ internal static CompositionSettings ResetFlowers(CompositionSettings s){var d=new CompositionSettings();return s with{FlowerSpecies=d.FlowerSpecies,FlowerReachM=d.FlowerReachM,FlowerGrowSpeed=d.FlowerGrowSpeed,FlowerDensity=d.FlowerDensity,FlowerSize=d.FlowerSize,FlowerHoldS=d.FlowerHoldS,FlowerClimbWalls=d.FlowerClimbWalls,FlowerSeed=d.FlowerSeed};}
+ internal static CompositionSettings ResetColourWave(CompositionSettings s){var d=new CompositionSettings();return s with{ColourWaveMode=d.ColourWaveMode,ColourWaveRest=d.ColourWaveRest,ColourWaveSpeed=d.ColourWaveSpeed,ColourWaveReachM=d.ColourWaveReachM,ColourWaveSoftnessM=d.ColourWaveSoftnessM,ColourWaveHoldS=d.ColourWaveHoldS,ColourWaveGlow=d.ColourWaveGlow};}
+ internal static CompositionSettings ResetBlood(CompositionSettings s){var d=new CompositionSettings();return s with{BloodAmount=d.BloodAmount,BloodHoldS=d.BloodHoldS};}
+ internal static CompositionSettings ResetMoments(CompositionSettings s)=>ResetBlood(ResetColourWave(ResetFlowers(s)));
+ internal static CompositionSettings ResetDust(CompositionSettings s)=>s with{DustMotion=0,DustSpeed=40,DustDirection=0,DustAmount=Defaults.DustAmount,DustSizeMm=Defaults.DustSizeMm,DustRangeM=Defaults.DustRangeM,DustBrightness=Defaults.DustBrightness};
  static string N(double v,string format)=>v.ToString(format,CultureInfo.InvariantCulture);
  // Section readouts show the values at the playhead (scene keys applied).
  CompositionSettings Shown()=>keys.Shown();
@@ -103,12 +108,39 @@ sealed partial class SceneEnvironmentPanel : StackPanel
   Field(dust,"Amount","SceneDustAmount",0,5,.05,2,"",s=>s.DustAmount,(s,v)=>s with{DustAmount=v},2,"Floating dust specks lit by the sun. 0 = off. Fast approximation in Lit; sampled particles in Rendered and traced renders.","dust.amount");
   Field(dust,"Size","SceneDustSize",.2,10,.1,1,"mm",s=>s.DustSizeMm,(s,v)=>s with{DustSizeMm=v},2,"Speck diameter","dust.size");
   Field(dust,"Brightness","SceneDustBrightness",0,40,.5,1,"",s=>s.DustBrightness,(s,v)=>s with{DustBrightness=v},2,"How strongly sunlit specks glint","dust.brightness");
+  var dustMotion=Props.Choice("SceneDustMotion",CompositionSettings.DustMotions,i=>Change(v=>v with{DustMotion=i},2));Props.KeyRow(dust,"Motion",dustMotion,null,"How the specks move: a gentle float, wind, rising, falling or a faster swirl");refresh.Add(s=>dustMotion.SelectedIndex=s.DustMotion);
+  Field(dust,"Speed","SceneDustSpeed",0,500,1,0,"cm/s",s=>s.DustSpeed,(s,v)=>s with{DustSpeed=v},2,"How fast the specks move in Wind, Rise, Fall and Swirl",null);
+  Field(dust,"Direction","SceneDustDirection",-180,180,1,0,"°",s=>s.DustDirection,(s,v)=>s with{DustDirection=v},2,"Which way the wind carries the specks",null);
   Field(dust,"Range","SceneDustRange",1,40,.5,1,"m",s=>s.DustRangeM,(s,v)=>s with{DustRangeM=v},2,"Specks are placed up to this far from the camera","dust.range");
   Props.Buttons(dust,Props.Command("Sunbeams","SceneVolumePreset",()=>Change(v=>v with{ShaftAmount=3,ShaftScatter=.8,ShaftRangeM=60,DustAmount=1.5,DustSizeMm=1.2,DustBrightness=8,DustRangeM=8},2),"Strong light shafts with visible dust"),Props.Command("Clear air","SceneVolumeClear",()=>Change(v=>v with{ShaftAmount=1,ShaftScatter=.6,ShaftRangeM=80,DustAmount=0},2),"Default shafts, no dust"));
+  // ---- Moment effects: authored art grown from recorded moments (FlowerBloom.cs). Placement on bodies and surfaces is inferred.
+  var useFlowers=new CheckBox{Name="SceneFlowersEnabled",Focusable=false,ToolTip="Grow flowers from every death"};
+  useFlowers.Checked+=(s,e)=>Change(v=>v with{Flowers=true},2);useFlowers.Unchecked+=(s,e)=>Change(v=>v with{Flowers=false},2);
+  var flowers=Props.Section(this,"Moment effects",false,"SceneMomentSection",()=>{var s=Shown();return !s.Flowers&&!s.ColourWave&&!s.Blood?"Off":string.Join(" · ",new[]{s.Flowers?"Flower bloom":null,s.ColourWave?"Colour wave":null,s.Blood?"Blood":null}.OfType<string>());},()=>ChangeValues(ResetMoments,2),()=>{var s=Capture();return ResetMoments(s)!=s;},useFlowers);
+  refresh.Add(s=>useFlowers.IsChecked=s.Flowers);
+  var species=Props.Choice("SceneFlowerSpecies",FlowerBloom.SpeciesNames,i=>Change(v=>v with{FlowerSpecies=i},2));Props.KeyRow(flowers,"Flowers",species,null,"Mixed blends daisies, poppies, lilies and cosmos");refresh.Add(s=>species.SelectedIndex=s.FlowerSpecies);
+  Field(flowers,"Reach","SceneFlowerReach",.3,8,.1,1,"m",s=>s.FlowerReachM,(s,v)=>s with{FlowerReachM=v},2,"How far the flowers spread from the body",null);
+  Field(flowers,"Grow speed","SceneFlowerGrowSpeed",.1,5,.05,2,"m/s",s=>s.FlowerGrowSpeed,(s,v)=>s with{FlowerGrowSpeed=v},2,"How fast the growing edge moves across the floor and up walls",null);
+  Field(flowers,"Density","SceneFlowerDensity",0,1,.05,2,"",s=>s.FlowerDensity,(s,v)=>s with{FlowerDensity=v},2,"Share of flowers kept",null);
+  Field(flowers,"Size","SceneFlowerSize",.3,3,.05,2,"×",s=>s.FlowerSize,(s,v)=>s with{FlowerSize=v},2,"Flower size",null);
+  Field(flowers,"Hold","SceneFlowerHold",0,600,1,0,"s",s=>s.FlowerHoldS,(s,v)=>s with{FlowerHoldS=v},2,"How long the flowers stay before they wither",null);
+  var climb=Props.Toggle(flowers,"Climb walls","SceneFlowerClimb",on=>Change(v=>v with{FlowerClimbWalls=on},2),"Let the flowers grow up nearby walls");refresh.Add(s=>climb.IsChecked=s.FlowerClimbWalls);
+  Field(flowers,"Seed","SceneFlowerSeed",0,99999,1,0,"",s=>s.FlowerSeed,(s,v)=>s with{FlowerSeed=(int)Math.Round(v)},2,"Changes the pattern",null);
+  var wave=Props.Toggle(flowers,"Colour wave","SceneColourWave",on=>Change(v=>v with{ColourWave=on},2),"On each kill the picture drains to grey and colour spreads back from the body");refresh.Add(s=>wave.IsChecked=s.ColourWave);
+  var waveMode=Props.Choice("SceneColourWaveMode",ColourWaves.Modes,i=>Change(v=>v with{ColourWaveMode=i},2));Props.KeyRow(flowers,"Wave",waveMode,null,"Colour returns from the body, or grey spreads out from it and recedes");refresh.Add(s=>waveMode.SelectedIndex=s.ColourWaveMode);
+  Field(flowers,"Rest saturation","SceneColourWaveRest",0,1,.05,2,"",s=>s.ColourWaveRest,(s,v)=>s with{ColourWaveRest=v},2,"How much colour the grey part keeps",null);
+  Field(flowers,"Wave speed","SceneColourWaveSpeed",.5,60,.5,1,"m/s",s=>s.ColourWaveSpeed,(s,v)=>s with{ColourWaveSpeed=v},2,"How fast the wave front travels",null);
+  Field(flowers,"Wave reach","SceneColourWaveReach",1,200,1,0,"m",s=>s.ColourWaveReachM,(s,v)=>s with{ColourWaveReachM=v},2,"How far the wave travels (straight-line, so it passes through walls)",null);
+  Field(flowers,"Edge softness","SceneColourWaveSoftness",.1,20,.1,1,"m",s=>s.ColourWaveSoftnessM,(s,v)=>s with{ColourWaveSoftnessM=v},2,"Width of the wave front",null);
+  Field(flowers,"Edge glow","SceneColourWaveGlow",0,4,.05,2,"",s=>s.ColourWaveGlow,(s,v)=>s with{ColourWaveGlow=v},2,"Warm light along the wave front",null);
+  var bloodOn=Props.Toggle(flowers,"Blood","SceneBlood",on=>Change(v=>v with{Blood=on},2),"A pool spreads under each fallen body and splatter lands on the wall behind the victim");refresh.Add(s=>bloodOn.IsChecked=s.Blood);
+  Field(flowers,"Blood amount","SceneBloodAmount",.2,3,.05,2,"×",s=>s.BloodAmount,(s,v)=>s with{BloodAmount=v},2,"Size of the pool and the splatter",null);
+  Field(flowers,"Blood hold","SceneBloodHold",0,600,1,0,"s",s=>s.BloodHoldS,(s,v)=>s with{BloodHoldS=v},2,"How long the blood stays before it fades",null);
+  Field(flowers,"Wave hold","SceneColourWaveHold",0,600,1,0,"s",s=>s.ColourWaveHoldS,(s,v)=>s with{ColourWaveHoldS=v},2,"How long the wave holds at full reach before the picture returns to normal",null);
   Refresh();
  }
- ValueField Field(Panel parent,string label,string name,double min,double max,double step,int decimals,string unit,Func<CompositionSettings,double> read,Func<CompositionSettings,double,CompositionSettings> edit,int element,string tip,string key)
- {var f=new ValueField(name,min,max,step,decimals,unit);Props.KeyRow(parent,label,f,keys.Add(key,f,m=>f.KeyState=m),tip);fields.Add(f);f.ValueChanged+=v=>Change(s=>edit(s,v),element,f.DragGesture);f.DragCancelled+=CancelGesture;refresh.Add(s=>f.SetValue(read(s)));return f;}
+ ValueField Field(Panel parent,string label,string name,double min,double max,double step,int decimals,string unit,Func<CompositionSettings,double> read,Func<CompositionSettings,double,CompositionSettings> edit,int element,string tip,string? key)
+ {var f=new ValueField(name,min,max,step,decimals,unit);Props.KeyRow(parent,label,f,key is null?null:keys.Add(key,f,m=>f.KeyState=m),tip);fields.Add(f);f.ValueChanged+=v=>Change(s=>edit(s,v),element,f.DragGesture);f.DragCancelled+=CancelGesture;refresh.Add(s=>f.SetValue(read(s)));return f;}
  internal ValueField FieldForChecks(string name)=>fields.First(f=>f.Name==name);
  // 0 = sun, 1 = fog: opens that section (other sections keep their state).
  internal void SelectElement(int index){selected=index==1?1:0;var section=selected==0?sunSection:fogSection;section.IsExpanded=true;section.BringIntoView();}

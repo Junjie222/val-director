@@ -11,9 +11,9 @@ sealed class RenderPreviewRequest : EventArgs
  public string Description=>$"{RenderSettings.Qualities[Quality].Label} · {Width} × {Height}"+(Samples==0?" · raster":$" · {Samples} samples");
  RenderPreviewRequest(CompositionSettings composition,int quality,int width,int height,int samples)
  {Composition=composition with{};Quality=quality;Width=width;Height=height;Samples=samples;}
- public static RenderPreviewRequest Create(CompositionSettings composition,int quality,int width,int height)
+ public static RenderPreviewRequest Create(CompositionSettings composition,int quality,int width,int height,int? sampleBudget=null)
  {
-  ArgumentNullException.ThrowIfNull(composition);composition.Validate();if(quality is <0 or >3)throw new ArgumentOutOfRangeException(nameof(quality));if(width is <16 or >16384||height is <16 or >16384)throw new ArgumentOutOfRangeException(nameof(width));
-  var scale=Math.Min(1,Math.Min(1280d/width,720d/height));var w=(int)Math.Round(width*scale);var h=(int)Math.Round(height*scale);if(w<16||h<16)throw new ArgumentException("The preview aspect ratio is too wide or tall.");return new(composition,quality,w,h,quality switch{0=>0,1=>64,2=>128,_=>256});
+  RenderSettings.ValidateSampleBudget(sampleBudget);ArgumentNullException.ThrowIfNull(composition);composition.Validate();if(quality<0||quality>=RenderSettings.Qualities.Length)throw new ArgumentOutOfRangeException(nameof(quality));if(width is <16 or >16384||height is <16 or >16384)throw new ArgumentOutOfRangeException(nameof(width));
+  var scale=Math.Min(1,Math.Min(1280d/width,720d/height));var w=(int)Math.Round(width*scale);var h=(int)Math.Round(height*scale);if(w<16||h<16)throw new ArgumentException("The preview aspect ratio is too wide or tall.");return new(composition,quality,w,h,quality==0?0:sampleBudget??Math.Min(256,quality==2?128:RenderSettings.Qualities[quality].Samples));
  }
 }

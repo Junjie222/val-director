@@ -5,12 +5,18 @@ public sealed record ReplayFrame(long TimeMs,CameraPose Camera,int Magazine,int 
  bool FirstPersonWeapon=true,PovKind Pov=PovKind.CameraAndWeapon,int Player=-1,int PovCharacterGuid=-1)
 {
  public CameraPose? RecordedPovCamera {get;init;}
+ // Cinematic appearance only; recorded inventory, ammunition and cosmetic observations are unchanged.
+ public string? AuthoredCosmeticKey {get;init;}
+ // The project's skin choices for held third-person weapons. Compared by reference, so a changed choice is a different frame; null = recorded.
+ internal IReadOnlyList<CineSkinOverride>? WorldSkins {get;init;}
  // Smooth View only: the unsmoothed presented camera, whose screen centre is where the player recorded aiming (null = not smoothed).
  public CameraPose? AimCamera {get;init;}
  // POV feel only (PovFeel.cs): the authored viewmodel transform, weapon FOV and reconstructed-kick scale for every renderer (null = native).
  public PovFeelFrame? Feel {get;init;}
- // A POV frame never draws the POV player's own body (or its shadow): the camera would sit inside it. Renderers ask this per body.
- public bool IsOwnPovOf(uint characterGuid)=>PovCharacterGuid>0&&(uint)PovCharacterGuid==characterGuid;
+ // A remotely possessed camera retains player identity for inventory/team state,
+ // while the original player's body remains visible from that remote camera.
+ public int PovBodyGuid=>HavenSovaMotion.IsDronePov(this)?-1:PovCharacterGuid;
+ public bool IsOwnPovOf(uint characterGuid)=>PovBodyGuid>0&&(uint)PovBodyGuid==characterGuid;
 }
 public sealed record ReplaySegment(long StartMs,long EndMs);
 public sealed class ReplayClip

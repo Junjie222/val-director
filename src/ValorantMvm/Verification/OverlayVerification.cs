@@ -202,6 +202,9 @@ static class OverlayVerification
    Require(startOpacity<.01&&fadeAnimated&&fadedIn,FormattableString.Invariant($"Card fades/slides in: opacity {startOpacity:0.00} right after Begin, animated, settles at full opacity and position ({fadeSamples.Count(o=>o>0&&o<1)} intermediate opacities sampled)"));
    Require(progress.BackdropForChecks.ActualWidth==1280&&progress.BackdropForChecks.ActualHeight==720,"Dimmed backdrop covers the whole viewport");
    progress.SheenPhaseForChecks(.5);await Capture(Path.Combine(root,"progress-preparing.png"),stage);progress.RestartSheenForChecks();
+   RenderEtaVerification.Verify((name,passed)=>Require(passed,name));
+   progress.Report(11,48,"Frame",TimeSpan.FromSeconds(38.5),TimeSpan.FromSeconds(126),null,0,0);
+   Require(progress.LeftForChecks=="Calibrating time left…"&&progress.SpeedForChecks=="Calibrating frame speed…","First report calibrates rather than trusting cumulative startup speed or caller ETA");
    progress.Report(12,48,"Frame",TimeSpan.FromSeconds(42),TimeSpan.FromSeconds(126),frameBytes,fw,fh);var filled25=await Until(()=>Math.Abs(progress.FillFractionForChecks-.25)<1e-9);
    Require(progress.PercentForChecks=="25%"&&progress.CountForChecks=="Frame 12 of 48","Report(12,48) shows 25% and 'Frame 12 of 48'");
    Require(progress.ElapsedForChecks=="Elapsed 0:42"&&progress.LeftForChecks=="About 2 min 6 s left"&&progress.SpeedForChecks=="3.5 s per frame","Elapsed 0:42, 'About 2 min 6 s left' and 3.5 s per frame");
@@ -219,11 +222,14 @@ static class OverlayVerification
    await Capture(Path.Combine(root,"progress-cancelled.png"),stage);
    progress.Begin("Rendering player camera","Player camera  ·  1920 × 1080  ·  High (path traced, 256 samples)","Sample");
    var sampleTexts=new[]{progress.CountForChecks,progress.SpeedForChecks,progress.PlaceholderForChecks,progress.HintForChecks};stats["SamplePreparingTexts"]=sampleTexts;
-   Require(progress.CountForChecks=="Preparing the first samples\u2026"&&progress.SpeedForChecks=="Speed appears after the first samples"&&progress.PlaceholderForChecks=="The image will appear here as samples add up"&&progress.HintForChecks.Contains("samples to this one image",StringComparison.Ordinal)&&sampleTexts.All(t=>!t.Contains("frame",StringComparison.OrdinalIgnoreCase)),
+   Require(progress.CountForChecks=="Preparing the first samples\u2026"&&progress.SpeedForChecks=="Calibrating sample speed…"&&progress.PlaceholderForChecks=="The still preview appears when sampling finishes"&&progress.HintForChecks.Contains("samples to this one image",StringComparison.Ordinal)&&sampleTexts.All(t=>!t.Contains("frame",StringComparison.OrdinalIgnoreCase)),
     "Begin(..., \"Sample\"): before the first Report every line talks about samples of one image, never frames");
    await Capture(Path.Combine(root,"progress-samples-preparing.png"),stage);
+   progress.Report(1,1024,"Sample",TimeSpan.FromSeconds(10d/3),null,null,0,0);
    progress.Report(3,1024,"Sample",TimeSpan.FromSeconds(10),TimeSpan.FromSeconds(3400),null,0,0);
    Require(progress.SpeedForChecks=="3.3 s per sample"&&progress.CountForChecks=="Sample 3 of 1,024","Slow path tracing (3 samples in 10 s) reads '3.3 s per sample', not '0 samples per second'");
+   progress.Begin("Rendering player camera","Player camera  ·  1920 × 1080  ·  High (path traced, 256 samples)","Sample");
+   progress.Report(1,256,"Sample",TimeSpan.FromSeconds(9.4/128),null,null,0,0);
    progress.Report(128,256,"Sample",TimeSpan.FromSeconds(9.4),TimeSpan.FromSeconds(9.4),frameBytes,fw,fh);var filled50=await Until(()=>Math.Abs(progress.FillFractionForChecks-.5)<1e-9);
    Require(filled50&&progress.PercentForChecks=="50%"&&progress.CountForChecks=="Sample 128 of 256"&&progress.SpeedForChecks=="14 samples per second"&&progress.LeftForChecks=="About 10 s left","Sample progress: 50%, 'Sample 128 of 256', 14 samples per second, about 10 s left");
    Require(progress.HintForChecks.Contains("samples to this one image",StringComparison.Ordinal)&&!progress.HintForChecks.Contains("frame",StringComparison.OrdinalIgnoreCase),"Sample jobs: the hint talks about samples of one image, not saved frames");
@@ -235,7 +241,7 @@ static class OverlayVerification
    Task.Run(()=>progress.Report(250,256,"Sample",TimeSpan.FromSeconds(18),TimeSpan.FromSeconds(.4),frameBytes,fw,fh)).Wait();// queued behind this method
    progress.End("Render cancelled.",false);progress.Begin("Rendering shot camera","Campath 3  ·  1280 × 720  ·  30 fps");
    await progress.Dispatcher.InvokeAsync(()=>{},System.Windows.Threading.DispatcherPriority.ContextIdle);await Task.Delay(50);// everything queued before has run
-   Require(progress.IsRunning&&progress.PercentForChecks=="0%"&&progress.CountForChecks=="Preparing the first frame\u2026"&&!progress.ThumbnailShownForChecks,"A worker Report queued for the previous job is dropped after End + Begin (the new job stays at 0%, no thumbnail)");
+   Require(progress.IsRunning&&progress.PercentForChecks=="0%"&&progress.CountForChecks=="Preparing the first frame\u2026"&&!progress.ThumbnailShownForChecks&&progress.LeftForChecks=="Calibrating time left…"&&progress.SpeedForChecks=="Calibrating frame speed…","A worker Report queued for the previous job is dropped after End + Begin (new count, thumbnail and ETA stay reset)");
    Task.Run(()=>progress.End("The previous job failed.",false)).Wait();progress.Begin("Rendering shot camera","Campath 3  ·  1280 × 720  ·  30 fps");
    await progress.Dispatcher.InvokeAsync(()=>{},System.Windows.Threading.DispatcherPriority.ContextIdle);await Task.Delay(50);
    Require(progress.IsRunning&&progress.HeaderForChecks=="RENDERING"&&progress.CancelForChecks.Visibility==Visibility.Visible,"A worker End queued for the previous job does not end the new one");
@@ -261,10 +267,10 @@ static class OverlayVerification
    // units are singular; a missing total is indeterminate, never 100%
    Require(RenderProgressOverlay.Unit("frames")=="Frame"&&RenderProgressOverlay.Unit("Frame")=="Frame"&&RenderProgressOverlay.Unit("samples")=="Sample"&&RenderProgressOverlay.Unit("SPP")=="Sample"&&RenderProgressOverlay.Unit("")=="Frame"
     &&RenderProgressOverlay.Unit(" tiles ")=="Tile"&&RenderProgressOverlay.Unit("pass")=="Pass","Units become singular and capitalised: frames -> Frame, samples/spp -> Sample, tiles -> Tile, 'pass' stays Pass, empty -> Frame");
-   progress.Begin("Rendering shot camera","Campath 1  ·  1280 × 720  ·  30 fps");progress.Report(5,10,"frames",TimeSpan.FromSeconds(5),TimeSpan.FromSeconds(5),null,0,0);
+   progress.Begin("Rendering shot camera","Campath 1  ·  1280 × 720  ·  30 fps");progress.Report(4,10,"frames",TimeSpan.FromSeconds(4),null,null,0,0);progress.Report(5,10,"frames",TimeSpan.FromSeconds(5),TimeSpan.FromSeconds(5),null,0,0);
    Require(progress.CountForChecks=="Frame 5 of 10"&&progress.SpeedForChecks=="1.0 s per frame"&&progress.PercentForChecks=="50%"&&progress.PlaceholderForChecks=="The first frame will appear here","Report with unit 'frames' reads 'Frame 5 of 10' and '1.0 s per frame' (not 'Frames 5 of 10' / 'per frames')");
    progress.Report(5,0,"Frame",TimeSpan.FromSeconds(6),null,null,0,0);var emptied=await Until(()=>progress.FillFractionForChecks==0&&progress.CardSettledForChecks);
-   Require(emptied&&progress.IsRunning&&progress.HeaderForChecks=="RENDERING"&&progress.PercentForChecks=="–"&&progress.CountForChecks=="Frame 5 · total not known yet"&&progress.LeftForChecks=="Estimating time left…",
+   Require(emptied&&progress.IsRunning&&progress.HeaderForChecks=="RENDERING"&&progress.PercentForChecks=="–"&&progress.CountForChecks=="Frame 5 · total not known yet"&&progress.LeftForChecks=="Calibrating time left…",
     "Report(5, total 0) is indeterminate: no percentage ('–'), 'Frame 5 · total not known yet', empty bar, still RENDERING (never 'Frame 1 of 1' or 100%)");
    progress.SheenPhaseForChecks(.5);await Capture(Path.Combine(root,"progress-indeterminate.png"),stage);progress.RestartSheenForChecks();
    progress.Report(0,-3,"Frame",TimeSpan.FromSeconds(6),null,null,0,0);Require(progress.CountForChecks=="Preparing the first frame…"&&progress.PercentForChecks=="–","Report(0, negative total) shows 'Preparing the first frame…' with no percentage");

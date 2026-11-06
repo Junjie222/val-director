@@ -13,7 +13,7 @@ static class SourceAlphaBindings
  public sealed record Binding(bool Translucent,float Clip);
  static readonly Dictionary<MapPack,IReadOnlyDictionary<string,Binding>> loaded=new(ReferenceEqualityComparer.Instance);
  public static IReadOnlyDictionary<string,Binding> Load()=>Load(ReplayPacks.Pitt);
- // The map pack's "alpha" layer (built-in Pitt: 82 bindings plus the four approved additional Pitt overrides); cached per map.
+ // The map pack's "alpha" layer (built-in Pitt: 82 bindings plus four additional Pitt overrides); cached per map.
  public static IReadOnlyDictionary<string,Binding> Load(MapPack map)
  {
   lock(loaded)if(loaded.TryGetValue(map,out var cached))return cached;
@@ -35,7 +35,7 @@ static class SourceAlphaBindings
    if(!result.TryAdd(name,new(translucent,(float)clip)))throw new InvalidDataException($"Duplicate alpha binding {name}.");
   }
   if(result.Count!=layer.Count(-1))throw new InvalidDataException("Source alpha manifest is incomplete.");
-  // These four source overrides were omitted by the original candidate audit. Their
+  // These four source overrides are absent from the original 82-binding audit. Their
   // GLB materials are OPAQUE, while their recovered MIs explicitly override Masked.
   // Retain the existing 82 bindings and add only independently pinned source roles.
   // A map pack may carry its own "additional" part (same per-binding rule; Pitt's four-name approval list applies to Pitt only).

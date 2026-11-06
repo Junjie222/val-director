@@ -6,7 +6,7 @@ namespace ValorantMvm;
 // A resolved policy is separate from recorded selectors. Current supported playback is explicitly reconstructed.
 sealed record NativeAudioDiagnostic(string EventId,string Code);
 sealed record NativeAudioRenderPlan(long ReplayStartFrame,long ReplayEndFrame,int OutputSampleRate,long ExactOutputFrames,double PlaybackRate=1)
-{internal NativeAudioListenerContext? Listener {get;init;}}
+{internal NativeAudioListenerContext? Listener {get;init;}internal AudioMix? Mix {get;init;}}
 sealed record NativeAudioEvaluation(double[] InterleavedStereo,IReadOnlyList<NativeAudioDiagnostic> Diagnostics,IReadOnlyList<string> ContributingEventIds,double PeakAmplitude);
 
 internal readonly record struct NativeAudioListenerFrame(int? CharacterGuid,char Team,double X,double Y,double Z);
@@ -18,7 +18,7 @@ internal sealed record NativeAudioListenerContext(string Identity,Func<double,Na
 static class NativeAudioAudibility
 {
  internal const string PolicyId="recorded_audience_and_start_range_reconstructed_v1";
- internal sealed record Route(int SpeakerActorGuid,bool FirstPersonOnly,bool? Self,bool? Allies,bool? Enemies,double? MaxStartRangeCm,bool Invalid=false,bool UnsupportedSpecificAudience=false);
+ internal sealed record Route(int SpeakerActorGuid,bool FirstPersonOnly,bool? Self,bool? Allies,bool? Enemies,double? MaxStartRangeCm,bool Invalid=false,bool UnsupportedSpecificAudience=false,bool ThirdPersonOnly=false);
  internal readonly record struct Decision(bool Audible,string? Diagnostic=null);
  internal static Route Read(JsonElement raw,bool firstPersonOnly)
  {
@@ -62,6 +62,7 @@ static class NativeAudioAudibility
   if(listener is not {} at)return new(false,"listener_identity_unavailable");
   var emitter=route.SpeakerActorGuid>0?context.EmitterAtMs(route.SpeakerActorGuid,startMs):null;
   if(emitter is not {} from||from.CharacterGuid<=0)return new(false,"emitter_identity_unavailable");
+  if(route.ThirdPersonOnly)return at.CharacterGuid==from.CharacterGuid?new(false,"third_person_source_listener_is_owner"):new(true);
   if(route.FirstPersonOnly)
    return at.CharacterGuid==from.CharacterGuid?new(true):new(false,"first_person_source_listener_mismatch");
   bool? permission;
@@ -92,7 +93,7 @@ sealed partial class NativeReplayAudioSession
 {
  internal const int MaxBlockFrames=65_536;
  const int MaxJsonBytes=16<<20,MaxClipBytes=32<<20,MaxSourceBankBytes=64<<20,MaxBankPcmBytes=128<<20;
- readonly AudioEvent[] events;
+ AudioEvent[] events;
  readonly IReadOnlyList<NativeAudioDiagnostic> diagnostics;
  internal string ReplaySha256 {get;}
  internal string ReplayBuild {get;}
@@ -112,7 +113,7 @@ sealed partial class NativeReplayAudioSession
  internal JsonElement CapturedSource {get;}
 
  sealed record Member(string NativePath,string Language,HashSet<uint> Media,HashSet<uint> Decoded,HashSet<uint> SoundBanks,HashSet<uint> RecordedGuids);
- sealed record AudioEvent(string Id,PcmClip Clip,long Start,long? Stop,long Offset,bool Loop,double Left,double Right,double Pitch,NativeAudioAudibility.Route Route);
+ sealed record AudioEvent(string Id,PcmClip Clip,long Start,long? Stop,long Offset,bool Loop,double Left,double Right,double Pitch,NativeAudioAudibility.Route Route,AudioFamily Family=AudioFamily.Agents,bool Distance=false);
  sealed class PcmClip
  {
   readonly float[] samples;
@@ -226,7 +227,7 @@ sealed partial class NativeReplayAudioSession
    }
    if(offset>=clip.Frames){Skip("invalid_clip_offset");continue;}
    if(component){if(!composite!.Commit(selected!.Index)){Skip("duplicate_composite_observed_row");continue;}problems.Add(new(id,"source_component_binding_reconstructed"));problems.Add(new(id,"native_clock_mapping_unverified"));problems.Add(new(id,"native_variant_and_listener_selection_unverified"));}
-   playable.Add(new(id,clip,start,stop,offset,loop=="finite_loop",left,right,pitch,NativeAudioAudibility.Read(raw,component&&selected!.Perspective==1204257842)));
+   playable.Add(new(id,clip,start,stop,offset,loop=="finite_loop",left,right,pitch,NativeAudioAudibility.Read(raw,component&&selected!.Perspective==1204257842),AudioMix.Classify(raw.TryGetProperty("native_event_reference",out var familyRef)&&familyRef.ValueKind==JsonValueKind.Object&&familyRef.TryGetProperty("package_map_path",out var familyPath)?familyPath.GetString():null,component)));
   }
   foreach(var id in recorded.Keys.Where(id=>!mentioned.Contains(id)))problems.Add(new(id,"unresolved_captured_event"));
   return new(manifest,Hash(manifestBytes),captured,Hash(capturedBytes),Hash(bankBytes),playable.OrderBy(e=>e.Id,StringComparer.Ordinal).ToArray(),problems);
@@ -247,6 +248,9 @@ sealed partial class NativeReplayAudioSession
     var audibility=NativeAudioAudibility.Decide(e.Route,listener,e.Start*1000d/TimelineSampleRate);
     if(!audibility.Audible){if(audibility.Diagnostic is {} reason)resampling.Add(new(e.Id,reason));continue;}
    }
+   var mixGain=plan.Mix?.Gain(e.Family)??1;if(mixGain<=0)continue;
+   if(e.Distance&&plan.Listener is {} hearing)mixGain*=WeaponDistanceGain(hearing,e);
+   if(mixGain<=0)continue;
    work+=outputFrameCount;if(work>4_194_304)throw Bad("Native audio overlap exceeds this block's bounded mixing work.");
    var active=false;
    for(var i=0;i<outputFrameCount;i++)
@@ -255,7 +259,7 @@ sealed partial class NativeReplayAudioSession
     if(timeline>=plan.ReplayEndFrame||timeline<e.Start||e.Stop is { } stop&&timeline>=stop)continue;
     var frame=e.Offset+(timeline-e.Start)*e.Clip.Rate/TimelineSampleRate*e.Pitch;
     if(e.Loop)frame%=e.Clip.Frames;else if(frame>=e.Clip.Frames)continue;
-    var sample=e.Clip.Sample(frame);output[i*2]+=sample.Left*e.Left;output[i*2+1]+=sample.Right*e.Right;active=true;
+    var sample=e.Clip.Sample(frame);output[i*2]+=sample.Left*e.Left*mixGain;output[i*2+1]+=sample.Right*e.Right*mixGain;active=true;
    }
    if(active){contributing.Add(e.Id);if(e.Pitch!=1||plan.PlaybackRate!=1||e.Clip.Rate!=plan.OutputSampleRate)resampling.Add(new(e.Id,"linear_resampling_approximation"));}
   }

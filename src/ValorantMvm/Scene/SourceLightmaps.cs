@@ -2,11 +2,12 @@ using System.Text.Json;
 
 namespace ValorantMvm;
 
-// Recovered UE4 HQ lightmaps for the validated Pitt scene (static sun + static SkyLight, no shadow channels: direct sun,
+// Recovered HQ lightmaps for the validated Pitt scene (static sun + static SkyLight, no shadow channels: direct sun,
 // shadows and bounce are all baked). Raw DXT5 blocks from the copied BuiltData packages are repacked into one atlas
 // (nothing re-encoded); the lightmap UV channel per primitive comes from the matching source mesh export and the
 // per-node scale/bias/coefficients from MapBuildDataId -> MeshBuildData (per-instance bias for ISM/HISM).
-// Everything is hash-pinned; any mismatch refuses lightmaps. The decode follows UE4's HQ lightmap formula.
+// Everything is hash-pinned; any mismatch refuses lightmaps. The decode is this project's own reading of the
+// exported HQ lightmap data format (log luminance + residual, sqrt chroma, SH directionality).
 static class SourceLightmaps
 {
  public const string BindingsSha256="f85e22be4658342a6ca241efcff022892b32427bb640c7ff39c0b3c58d9e338e";
