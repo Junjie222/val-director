@@ -115,15 +115,17 @@ sealed class VideoExport : IAsyncDisposable
  public long FramesWritten=>frames;
  public string OutputPath=>outputPath;
  public VideoEncoding Encoding=>encoding;
- public static string FindEncoder()
+ // media\ffmpeg.exe beside the app, else the first ffmpeg.exe on PATH; null when there is none (StartupChecks warns on Home).
+ internal static string? TryFindEncoder(string baseDirectory,string? path)
  {
-  var bundled=Path.Combine(AppContext.BaseDirectory,"media","ffmpeg.exe");if(File.Exists(bundled))return bundled;
-  foreach(var folder in (Environment.GetEnvironmentVariable("PATH")??"").Split(Path.PathSeparator,StringSplitOptions.RemoveEmptyEntries))
+  var bundled=Path.Combine(baseDirectory,"media","ffmpeg.exe");if(File.Exists(bundled))return bundled;
+  foreach(var folder in (path??"").Split(Path.PathSeparator,StringSplitOptions.RemoveEmptyEntries))
   {
    try{var file=Path.Combine(folder.Trim().Trim('"'),"ffmpeg.exe");if(File.Exists(file))return Path.GetFullPath(file);}catch(ArgumentException){}catch(NotSupportedException){}
   }
-  throw new FileNotFoundException("FFmpeg was not found: put ffmpeg.exe on PATH or in a media folder next to the app (see README).");
+  return null;
  }
+ public static string FindEncoder()=>TryFindEncoder(AppContext.BaseDirectory,Environment.GetEnvironmentVariable("PATH"))??throw new FileNotFoundException("FFmpeg was not found: put ffmpeg.exe on PATH or in a media folder next to the app (see README).");
  public static Task<VideoExport> StartAsync(string path,int width,int height,VideoFrameRate fps,string? audioPath=null,CancellationToken ct=default)=>StartAsync(path,width,height,fps,new VideoEncoding(),audioPath,ct);
  public static Task<VideoExport> StartAsync(string path,int width,int height,VideoFrameRate fps,VideoEncoding encoding,string? audioPath=null,CancellationToken ct=default)
  {

@@ -32,9 +32,10 @@ sealed partial class GpuWorldRenderer
   }return result;
  }
  """;
- void SetObjectLights(int shader,CompositionSettings settings,long time)
+ // Screen props add their own area light after the scene's lights (GpuScreenProps.cs); the tracer passes the screens of its own frame.
+ void SetObjectLights(int shader,CompositionSettings settings,long time,IReadOnlyList<(SceneObjectPose Pose,ScreenRuntime.State State)>? screens=null)
  {
-  var lights=SceneObjects.At(settings,time).Where(o=>o.Object.Kind!="prop"&&o.Object.Intensity>0).Take(SceneObjects.MaxLights).ToArray();GL.Uniform1(GL.GetUniformLocation(shader,"uObjectLights"),lights.Length);
+  var lights=SceneObjects.At(settings,time).Where(o=>o.Object.IsLight&&o.Object.Intensity>0).Take(SceneObjects.MaxLights).ToArray();var count=lights.Length;if((screens??screenStates).Count>0)count=AppendScreenLights(shader,count,screens??screenStates);GL.Uniform1(GL.GetUniformLocation(shader,"uObjectLights"),count);
   for(var i=0;i<lights.Length;i++)
   {
    var p=lights[i];var o=p.Object;var pos=p.Position;var f=p.Direction(new(1,0,0));var r=p.Direction(new(0,1,0));var u=p.Direction(new(0,0,1));var c=SceneObjects.Colour(o);static float Linear(double v)=>(float)(v<=.04045?v/12.92:Math.Pow((v+.055)/1.055,2.4));

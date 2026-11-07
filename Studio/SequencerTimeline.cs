@@ -60,7 +60,8 @@ static class TimelineInk
 }
 
 // Timeline over the whole match. The ruler carries two bars: the playback loop (green, upper) and the render work area (blue, lower).
-// An optional Moments lane under Rounds labels highlights (multi-kills, clutches, ...). The selected-player lane is always scoped to that player; optional global kills have a separate,
+// Keyframe lanes come right under Rounds (campath keys, Scene keys and their property lanes) so a short panel shows them without scrolling;
+// the match lanes follow. An optional Moments lane labels highlights (multi-kills, clutches, ...). The selected-player lane is always scoped to that player; optional global kills have a separate,
 // explicitly named Match events lane. Kill/death ink has the same meaning on either team. One row per player appears only when
 // PlayersExpanded (team bar, agent, K/D; alive bars and markers), Player-camera coverage (POV + weapon solid, camera only hatched, none
 // empty) and shot-camera keys. Left-drag on empty track scrubs; drag a key to retime it; right-drag pans (middle stays free for AddKey);
@@ -68,7 +69,7 @@ static class TimelineInk
 // overlay visual, so moving the playhead during playback does not redraw the tracks.
 sealed class SequencerTimeline : FrameworkElement
 {
- public const double HeaderWidth=168,RulerHeight=44,LoopBarTop=19,LoopBarHeight=7,WorkBarTop=31,WorkBarHeight=10,RowHeight=28,RoundsHeight=24,MomentsHeight=22,KillsHeight=40,MatchEventsHeight=24,PlayerHeight=20,CoverageHeight=32,BottomPad=8;
+ public const double HeaderWidth=168,RulerHeight=44,LoopBarTop=19,LoopBarHeight=7,WorkBarTop=31,WorkBarHeight=10,RowHeight=24,RoundsHeight=24,MomentsHeight=22,KillsHeight=30,MatchEventsHeight=24,PlayerHeight=20,SceneLaneHeight=18,CoverageHeight=32,BottomPad=2;
  enum Lane{Rounds,Moments,Kills,MatchEvents,Player,Coverage,Keys,Scene,SceneProperty}
  readonly record struct Row(Lane Kind,double Top,double Height,int Player);
  readonly record struct KillMark(TimelineMarker Marker,int Killer,int Victim);
@@ -142,7 +143,7 @@ sealed class SequencerTimeline : FrameworkElement
  public bool AllKillsVisible{get=>allKillsVisible;set{if(allKillsVisible==value)return;allKillsVisible=value;hover=null;InvalidateMeasure();InvalidateVisual();}}
  public bool PlayersExpanded{get=>playersExpanded;set{if(playersExpanded==value)return;playersExpanded=value;hover=null;InvalidateMeasure();InvalidateVisual();PlayersExpandedChanged?.Invoke(value);}}
  public int SelectedPlayer{get=>selectedPlayer;set{if(selectedPlayer==value)return;selectedPlayer=value;hover=null;selectedLabelHits.Clear();InvalidateVisual();}}
- public event Action? ViewChanged;public event Action<long>? Scrub;public event Action<int>? KeyClicked,KeyContext,PlayerSelected;public event Action<int,long>? KeyMoved;
+ public event Action? ViewChanged;public event Action<long>? Scrub;public event Action<int>? KeyClicked,KeyDoubleClicked,KeyContext,PlayerSelected;public event Action<int,long>? KeyMoved;
  public event Action<TimelineMarker>? MarkerClicked;public event Action<bool>? PlayersExpandedChanged;
  // Scene keys: a summary lane (every key time) that expands into one lane per animated property. Property null = every key at that time.
  // Selected scene keys, as (property, time). Press selects, Shift or Ctrl adds, dragging an empty lane draws a selection box.
@@ -157,8 +158,13 @@ sealed class SequencerTimeline : FrameworkElement
   InvalidateVisual();
  }
  public event Action<long>? SceneKeyClicked;public event Action<string?,long,long>? SceneKeyMoved;public event Action<string?,long>? SceneKeyContext;public event Action<string>? ScenePropertyClicked;
- IReadOnlyList<SceneLane> sceneLanes=[];long[] sceneTimes=[];string sceneSig="";bool sceneExpanded=true;
- public bool SceneExpanded{get=>sceneExpanded;set{if(sceneExpanded==value)return;sceneExpanded=value;hover=null;InvalidateMeasure();InvalidateVisual();}}
+ IReadOnlyList<SceneLane> sceneLanes=[];long[] sceneTimes=[];string sceneSig="";bool? sceneChoice;double visibleHeight;
+ // Property lanes open by themselves while they all fit in VisibleHeight (the panel's viewport; 0 = unknown, open) and fold into the
+ // summary lane when they would not. A header click is the user's choice and holds for the rest of the session.
+ public bool SceneExpanded{get=>sceneChoice??(visibleHeight<=0||SceneLanesBottom<=visibleHeight+.5);set{if(sceneChoice==value)return;var was=SceneExpanded;sceneChoice=value;if(was==value)return;hover=null;InvalidateMeasure();InvalidateVisual();}}
+ public bool SceneExpandedByUser=>sceneChoice is not null;
+ double SceneLanesBottom=>RulerHeight+(rounds.Count>0||spikes.Length>0?RoundsHeight:0)+(cameraLabel is not null?RowHeight:0)+RowHeight+sceneLanes.Count*SceneLaneHeight;
+ public double VisibleHeight{get=>visibleHeight;set{var next=double.IsFinite(value)?Math.Max(0,value):0;if(next==visibleHeight)return;var was=SceneExpanded;visibleHeight=next;if(was!=SceneExpanded){hover=null;InvalidateMeasure();InvalidateVisual();}}}
  public void SetSceneKeys(IReadOnlyList<SceneLane> lanes)
  {
   var sig=string.Join("|",lanes.Select(l=>l.Id+":"+l.Gated+":"+string.Join(",",l.Keys.Select(k=>k.TimeMs+"/"+k.Ease+"/"+k.Value))));if(sig==sceneSig)return;sceneSig=sig;sceneLanes=lanes;
@@ -188,7 +194,8 @@ sealed class SequencerTimeline : FrameworkElement
  internal string SelectedHeaderForChecks=>selectedPlayer>=0&&selectedPlayer<players.Count?$"{Short(selectedPlayer)} · {kills.Count(k=>k.Killer==selectedPlayer)} kills · {kills.Count(k=>k.Victim==selectedPlayer)} deaths":"Select a player";
  internal IReadOnlyList<(long TimeMs,int Killer,int Victim,string Kind,string Label,uint Color)> SelectedEventsForChecks=>[..kills.Where(k=>Emphasis(k)!=0).Select(k=>(k.Marker.TimeMs,k.Killer,k.Victim,Emphasis(k)==1?"Kill":"Death",SelectedLabel(k),Emphasis(k)==1?KillArgb:DeathArgb))];
  internal (double Top,double Height)? LaneForChecks(string lane,int player=-1){if(lane=="WorkArea")return(WorkBarTop,WorkBarHeight);if(lane=="Loop")return(LoopBarTop,LoopBarHeight);var kind=Enum.Parse<Lane>(lane);foreach(var r in Rows())if(r.Kind==kind&&(kind!=Lane.Player||r.Player==player))return(r.Top,r.Height);return null;}
- internal (double Start,double End) FitViewForChecks(double start,double end)=>FitView(start,end);
+ internal (double Start,double End) FitViewForChecks(double start,double end)=>FitView(start,end);internal long[] KeyTimesForChecks=>[..keys.Select(k=>k.TimeMs)];
+ internal IReadOnlyList<(string Lane,double Top,double Height,int Index)> RowsForChecks=>[..Rows().Select(r=>(r.Kind.ToString(),r.Top,r.Height,r.Player))];
  public SequencerTimeline(){ClipToBounds=true;Focusable=false;Cursor=Cursors.Arrow;ForceCursor=true;VerticalAlignment=VerticalAlignment.Top;AddVisualChild(overlay);scrubPanTimer=new DispatcherTimer(DispatcherPriority.Input,Dispatcher){Interval=TimeSpan.FromMilliseconds(16)};scrubPanTimer.Tick+=ScrubPanTick;Unloaded+=(_,_)=>EndGesture();}
  protected override int VisualChildrenCount=>1;
  protected override Visual GetVisualChild(int index)=>index==0?overlay:throw new ArgumentOutOfRangeException(nameof(index));
@@ -247,12 +254,12 @@ sealed class SequencerTimeline : FrameworkElement
  {
   var list=new List<Row>();var y=RulerHeight;void Add(Lane kind,double height,int player=-1){list.Add(new(kind,y,height,player));y+=height;}
   if(rounds.Count>0||spikes.Length>0)Add(Lane.Rounds,RoundsHeight);
-  if(momentsVisible&&moments.Length>0)Add(Lane.Moments,MomentsHeight);
+  if(cameraLabel is not null)Add(Lane.Keys,RowHeight);
+  if(sceneLanes.Count>0){Add(Lane.Scene,RowHeight);if(SceneExpanded)for(var i=0;i<sceneLanes.Count;i++)Add(Lane.SceneProperty,SceneLaneHeight,i);}
   if(players.Count>0||kills.Length>0){Add(Lane.Kills,KillsHeight);if(playersExpanded)foreach(var i in TimelineInk.TeamOrder(players))Add(Lane.Player,PlayerHeight,i);}
+  if(momentsVisible&&moments.Length>0)Add(Lane.Moments,MomentsHeight);
   if(allKillsVisible&&kills.Length>0)Add(Lane.MatchEvents,MatchEventsHeight);
   if(coverageVisible&&!string.IsNullOrEmpty(coverageLabel))Add(Lane.Coverage,CoverageHeight);
-  if(cameraLabel is not null)Add(Lane.Keys,RowHeight);
-  if(sceneLanes.Count>0){Add(Lane.Scene,RowHeight);if(sceneExpanded)for(var i=0;i<sceneLanes.Count;i++)Add(Lane.SceneProperty,PlayerHeight,i);}
   return list;
  }
  Row? RowAt(double y){foreach(var r in Rows())if(y>=r.Top&&y<r.Top+r.Height)return r;return null;}
@@ -321,8 +328,8 @@ sealed class SequencerTimeline : FrameworkElement
    case Lane.Kills:
    {
     var caption=selectedPlayer<0?"Select a player":$"{kills.Count(k=>k.Killer==selectedPlayer)} kills · {kills.Count(k=>k.Victim==selectedPlayer)} deaths";KillsCaptionForChecks=caption;
-    Mid(dc,T(selectedPlayer<0?"Player events":Short(selectedPlayer),12,Text,true,HeaderWidth-20),10,row.Top+12);
-    Mid(dc,T(caption,10.5,Label,false,HeaderWidth-20),10,row.Top+29);
+    Mid(dc,T(selectedPlayer<0?"Player events":Short(selectedPlayer),12,Text,true,HeaderWidth-20),10,row.Top+9);
+    Mid(dc,T(caption,10.5,Label,false,HeaderWidth-20),10,row.Top+22);
     break;
    }
    case Lane.MatchEvents:Mid(dc,T("Match events",11.5,Text,false,HeaderWidth-45),10,mid);var total=T(kills.Length.ToString(TimelineInk.Inv),10,Label);Mid(dc,total,HeaderWidth-10-total.Width,mid);break;
@@ -350,7 +357,7 @@ sealed class SequencerTimeline : FrameworkElement
    }
    case Lane.Scene:
    {
-    Mid(dc,Icon(sceneExpanded?"\uE70D":"\uE76C",9,Label),10,mid);Mid(dc,Icon("\uE706",11,SceneInk),24,mid);var n=T(sceneLanes.Count==1?"1 property":$"{sceneLanes.Count} properties",10.5,Label);Mid(dc,n,HeaderWidth-8-n.Width,mid);Mid(dc,T("Scene keys",12,Text,false,HeaderWidth-52-n.Width),42,mid);
+    Mid(dc,Icon(SceneExpanded?"\uE70D":"\uE76C",9,Label),10,mid);Mid(dc,Icon("\uE706",11,SceneInk),24,mid);var n=T(sceneLanes.Count==1?"1 property":$"{sceneLanes.Count} properties",10.5,Label);Mid(dc,n,HeaderWidth-8-n.Width,mid);Mid(dc,T("Scene keys",12,Text,false,HeaderWidth-52-n.Width),42,mid);
     break;
    }
    case Lane.SceneProperty:
@@ -436,7 +443,7 @@ sealed class SequencerTimeline : FrameworkElement
   var top=row.Top;var visible=kills.Where(k=>Emphasis(k)!=0&&X(k.Marker.TimeMs)>=HeaderWidth-4&&X(k.Marker.TimeMs)<=w+4).ToArray();
   foreach(var k in visible)
   {
-   var x=X(k.Marker.TimeMs);dc.DrawLine(TimelineInk.P(Emphasis(k)==1?KillArgb:DeathArgb,2,true),new Point(x,top+24),new Point(x,top+35));
+   var x=X(k.Marker.TimeMs);dc.DrawLine(TimelineInk.P(Emphasis(k)==1?KillArgb:DeathArgb,2,true),new Point(x,top+17),new Point(x,top+27));
   }
   // At overview scale, name a cluster explicitly instead of silently dropping colliding event labels. Every tick keeps its exact time.
   var groups=new List<List<KillMark>>();foreach(var k in visible){if(groups.Count==0||X(k.Marker.TimeMs)-X(groups[^1][^1].Marker.TimeMs)>=105)groups.Add([]);groups[^1].Add(k);}
@@ -444,7 +451,7 @@ sealed class SequencerTimeline : FrameworkElement
   {
    var nKill=group.Count(k=>Emphasis(k)==1);var nDeath=group.Count-nKill;
    var label=group.Count==1?SelectedLabel(group[0]):nDeath==0?$"Kill: {nKill}":nKill==0?$"Death: {nDeath}":$"Kill: {nKill} · Death: {nDeath}";
-   var x=group.Average(k=>X(k.Marker.TimeMs));var ink=nDeath==0?B(KillArgb):nKill==0?B(DeathArgb):Text;var text=T(label,10.5,ink,false,102);var left=Math.Clamp(x-text.Width/2,HeaderWidth+2,Math.Max(HeaderWidth+2,w-12-text.Width));dc.DrawText(text,new Point(left,top+3));LabelsDrawn.Add(label);selectedLabelHits.Add((new Rect(left,top+2,text.Width,18),[..group.Select(k=>k.Marker)]));
+   var x=group.Average(k=>X(k.Marker.TimeMs));var ink=nDeath==0?B(KillArgb):nKill==0?B(DeathArgb):Text;var text=T(label,10.5,ink,false,102);var left=Math.Clamp(x-text.Width/2,HeaderWidth+2,Math.Max(HeaderWidth+2,w-12-text.Width));dc.DrawText(text,new Point(left,top+1));LabelsDrawn.Add(label);selectedLabelHits.Add((new Rect(left,top+1,text.Width,16),[..group.Select(k=>k.Marker)]));
   }
  }
  void DrawMatchEvents(DrawingContext dc,Row row,double w)
@@ -634,8 +641,8 @@ sealed class SequencerTimeline : FrameworkElement
    Lane.MatchEvents=>["Match events",$"All {kills.Length} recorded kills; separate from the selected player's events","Tick colour = killer's team"],
    Lane.Player=>[players[row.Player].Label,$"{players[row.Player].Kills} kills · {players[row.Player].Deaths} deaths (whole match)",TimelineInk.AgentNote(players[row.Player]),TimelineInk.TeamNote(players[row.Player]),"Person names are not decoded","Click to select this player"],
    Lane.Coverage=>[coverageLabel??"","Solid: POV + weapon (first-person weapon rebuilt)","Hatched: POV camera only (weapon not rebuilt)","Empty: no POV (dead / between rounds)",PovBasis],
-   Lane.Keys=>[$"{cameraLabel} · {keys.Count} keys","Drag a key to retime it · right-click a key for options"],
-   Lane.Scene=>["Scene keys",$"{sceneLanes.Count} animated {(sceneLanes.Count==1?"property":"properties")} · {sceneLanes.Sum(l=>l.Keys.Count)} keys",sceneExpanded?"Click to collapse":"Click to show each property"],
+   Lane.Keys=>[$"{cameraLabel} · {keys.Count} keys","Click a key to select it · double-click to go to it · drag to retime · right-click for options"],
+   Lane.Scene=>["Scene keys",$"{sceneLanes.Count} animated {(sceneLanes.Count==1?"property":"properties")} · {sceneLanes.Sum(l=>l.Keys.Count)} keys",SceneExpanded?"Click to collapse":sceneChoice is null?"Folded to fit the panel · click to show each property":"Click to show each property"],
    Lane.SceneProperty=>[..new[]{sceneLanes[row.Player].Label,$"{sceneLanes[row.Player].Keys.Count} keys · outside them it follows its Scene/Look value",sceneLanes[row.Player].Gated?"Its switch is off: the keys have no effect":"","Click to show it in Properties"}.Where(s=>s.Length>0)],
    _=>null
   };
@@ -647,7 +654,7 @@ sealed class SequencerTimeline : FrameworkElement
     if(near.Count==1){var m=near[0];return [..new[]{m.Title,m.Detail,m.EndMs>m.StartMs?$"{TimelineInk.Clock(m.StartMs)} – {TimelineInk.Clock(m.EndMs)}  ({TimelineInk.Sec(m.EndMs-m.StartMs)}){RoundSuffix(m.StartMs)}":When(m.StartMs),m.Basis,"Click to jump 2 s before · right-click for options"}.Where(x=>x.Length>0)];}
     return [$"{near.Count} moments here · zoom in to separate",..near.Take(6).Select(m=>$"{TimelineInk.Clock(m.StartMs)}  {m.Title}"),..(near.Count>6?new[]{$"+{near.Count-6} more"}:[])];
    }
-   case Lane.Keys:{var i=KeyAt(p);if(i<0)return null;var k=keys[i];return [$"Key {i+1} · {TimelineInk.Sec(k.TimeMs)}",$"FOV {k.Fov.ToString("0.#",TimelineInk.Inv)}°{(k.Cut?" · hard cut (older take)":"")}","Drag to retime · right-click for options"];}
+   case Lane.Keys:{var i=KeyAt(p);if(i<0)return null;var k=keys[i];return [$"Key {i+1} · {TimelineInk.Sec(k.TimeMs)}",$"FOV {k.Fov.ToString("0.#",TimelineInk.Inv)}°{(k.Cut?" · hard cut (older take)":"")}","Click to select · double-click to go to it · drag to retime · right-click for options"];}
    case Lane.Scene:
    {
     var (hit,_,t)=SceneKeyAt(p);if(!hit)return null;var at=sceneLanes.Where(l=>l.Keys.Any(k=>k.TimeMs==t)).ToList();
@@ -705,6 +712,8 @@ sealed class SequencerTimeline : FrameworkElement
    RenderOverlay();return false;
   }
   if(clicks==2&&SceneKeyAt(p) is {Hit:true} seek){SceneKeyClicked?.Invoke(seek.TimeMs);return true;}
+  // a click on a key selects it (KeyClicked on release); the second click of a double-click on a key goes to it instead of fitting the view
+  var doubleKey=clicks==2?KeyAt(p):-1;if(doubleKey>=0){KeyDoubleClicked?.Invoke(doubleKey);return true;}
   if(clicks==2){FitAt(p);return true;}
   downAt=p;var key=KeyAt(p);var scene=SceneKeyAt(p);
   if(key>=0){gesture=Gesture.PendingKey;gestureIndex=key;gestureKey=keys[key].Id;dragMs=keys[key].TimeMs;}
@@ -732,6 +741,8 @@ sealed class SequencerTimeline : FrameworkElement
  }
  // A press held at p (not released, not moved), and a right-click there, through the same paths as the mouse.
  internal bool PressForChecks(Point p)=>WithPointer(p,()=>LeftDown(p,1));
+ internal bool ClickForChecks(Point p,int clicks=1)=>WithPointer(p,()=>{var down=LeftDown(p,clicks);LeftUp(p);return down;});
+ internal string? HoverForChecks(Point p)=>Describe(p) is { } lines?string.Join('\n',lines):null;
  internal bool RightClickForChecks(Point p)=>WithPointer(p,()=>RightDown(p)&&RightUp());
  internal bool PressPendingForChecks=>gesture is Gesture.PendingKey or Gesture.PendingScene;
  bool WithPointer(Point p,Func<bool> f){var saved=PointerForChecks;PointerForChecks=()=>p;try{return f();}finally{PointerForChecks=saved;}}

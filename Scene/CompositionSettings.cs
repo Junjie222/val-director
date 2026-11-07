@@ -29,6 +29,8 @@ sealed record CompositionSettings
  public double ColourWaveGlow {get;init;}
  // Blood (moment effects): a floor pool under each fallen body and splatter on the surface behind the victim, off by default (BloodFx.cs).
  public bool Blood {get;init;}
+ // Look > World style: spray paint bleaches with White world like the map (off by default: paint whose own setting says so keeps its colours).
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public bool PaintBleached {get;init;}
  public double BloodAmount {get;init;}=1;
  public double BloodHoldS {get;init;}=20;
  // Storm cues: 0 = lightning on its timer; 1-3 = strikes on recorded kills (every kill, headshots, multi-kills). See StormCues.
@@ -151,6 +153,13 @@ sealed record CompositionSettings
  public double LightningInterval {get;init;}=12;
  public double LightningStrength {get;init;}=1;
  public int LightningSeed {get;init;}
+ // Rain on lens (LensRain.cs): drops on the camera lens while it rains, a final screen-space pass. Off by default and unsaved while off.
+ public bool RainLens {get;init;}
+ public double RainLensAmount {get;init;}=.5;
+ public double RainLensDropSize {get;init;}=1;
+ [JsonIgnore] public bool RainLensActive=>RainLens&&Weather==1;
+ // Screen-space finish on the output grid: rain on the lens, then film grain.
+ [JsonIgnore] public bool HasFinishEffects=>HasFilmEffects||RainLensActive;
  // Night needs the custom light (the moon is the user's directional light); clouds, night and weather each switch the authored sky on.
  [JsonIgnore] public bool NightActive=>CustomLighting&&Night>0;
  [JsonIgnore] public bool Raining=>Weather==1&&RainIntensity>0;
@@ -201,14 +210,15 @@ sealed record CompositionSettings
   Range(Night,0,1,nameof(Night));Range(Stars,0,1,nameof(Stars));Range(MoonSize,.5,8,nameof(MoonSize));if(Weather is <0 or >1)throw new InvalidDataException("Invalid composition Weather.");
   Range(RainIntensity,0,1,nameof(RainIntensity));Range(RainWind,0,20,nameof(RainWind));Range(RainWindDirection,-180,180,nameof(RainWindDirection));Range(Wetness,0,1,nameof(Wetness));Range(Puddles,0,1,nameof(Puddles));Range(Ripples,0,2,nameof(Ripples));Range(Splashes,0,1,nameof(Splashes));
   Range(LightningInterval,2,60,nameof(LightningInterval));Range(LightningStrength,0,4,nameof(LightningStrength));if(LightningSeed is <0 or >99999)throw new InvalidDataException("Invalid composition LightningSeed.");
+  Range(RainLensAmount,0,1,nameof(RainLensAmount));Range(RainLensDropSize,.25,3,nameof(RainLensDropSize));
  }
  // Fields added by the look-tools pass. A project or preset that leaves them at their defaults is written exactly as before.
  internal static readonly string[] LookToolFields=[nameof(AutoExposure),nameof(AutoExposureSpeed),nameof(AutoExposureCompensation),nameof(GrainAmount),nameof(GrainSizePx),nameof(GrainColour),nameof(GrainSeed),nameof(ChromaticAberration),
   nameof(LensFlare),nameof(FlareModel),nameof(FlareIntensity),nameof(FlareThreshold),nameof(FlareGhosts),nameof(FlareHalo),nameof(FlareStreak),nameof(FlareStreakLength),nameof(FlareStreakThickness),nameof(FlareSun),nameof(FlareTint),nameof(FlareStreakTint),nameof(FlareAnchor),nameof(FlareAnchorX),nameof(FlareAnchorY),nameof(FlareAnchorWorldX),nameof(FlareAnchorWorldY),nameof(FlareAnchorWorldZ)];
  // Fields added by the atmosphere pass; like the look-tool fields they are written only when they differ from their defaults.
  internal static readonly string[] AtmosphereFields=[nameof(Clouds),nameof(CloudCoverage),nameof(CloudBaseM),nameof(CloudWindSpeed),nameof(CloudWindDirection),nameof(CloudSoftness),nameof(CloudShadows),nameof(Night),nameof(Stars),nameof(MoonSize),
-  nameof(Weather),nameof(RainIntensity),nameof(RainWind),nameof(RainWindDirection),nameof(Wetness),nameof(Puddles),nameof(Ripples),nameof(Splashes),nameof(Lightning),nameof(LightningInterval),nameof(LightningStrength),nameof(LightningSeed),nameof(DustMotion),nameof(DustSpeed),nameof(DustDirection)];
- internal static readonly string[] OptionalFields=[nameof(Blood),nameof(BloodAmount),nameof(BloodHoldS),nameof(LightningCue),nameof(ColourWave),nameof(ColourWaveMode),nameof(ColourWaveRest),nameof(ColourWaveSpeed),nameof(ColourWaveReachM),nameof(ColourWaveSoftnessM),nameof(ColourWaveHoldS),nameof(ColourWaveGlow),nameof(Flowers),nameof(FlowerSpecies),nameof(FlowerReachM),nameof(FlowerGrowSpeed),nameof(FlowerDensity),nameof(FlowerSize),nameof(FlowerHoldS),nameof(FlowerClimbWalls),nameof(FlowerSeed),nameof(LowNoiseSampling),nameof(WhiteWorldAmount),nameof(WhiteWorldShadowDepthOffset),nameof(WhiteWorldReflectionAmount),nameof(WhiteWorldReflectionSoftness),nameof(BlurStrength),..LookToolFields,..AtmosphereFields];
+  nameof(Weather),nameof(RainIntensity),nameof(RainWind),nameof(RainWindDirection),nameof(Wetness),nameof(Puddles),nameof(Ripples),nameof(Splashes),nameof(Lightning),nameof(LightningInterval),nameof(LightningStrength),nameof(LightningSeed),nameof(DustMotion),nameof(DustSpeed),nameof(DustDirection),nameof(RainLens),nameof(RainLensAmount),nameof(RainLensDropSize)];
+ internal static readonly string[] OptionalFields=[nameof(Blood),nameof(PaintBleached),nameof(BloodAmount),nameof(BloodHoldS),nameof(LightningCue),nameof(ColourWave),nameof(ColourWaveMode),nameof(ColourWaveRest),nameof(ColourWaveSpeed),nameof(ColourWaveReachM),nameof(ColourWaveSoftnessM),nameof(ColourWaveHoldS),nameof(ColourWaveGlow),nameof(Flowers),nameof(FlowerSpecies),nameof(FlowerReachM),nameof(FlowerGrowSpeed),nameof(FlowerDensity),nameof(FlowerSize),nameof(FlowerHoldS),nameof(FlowerClimbWalls),nameof(FlowerSeed),nameof(LowNoiseSampling),nameof(WhiteWorldAmount),nameof(WhiteWorldShadowDepthOffset),nameof(WhiteWorldReflectionAmount),nameof(WhiteWorldReflectionSoftness),nameof(BlurStrength),..LookToolFields,..AtmosphereFields];
 }
 
 // Editable text is a draft until commit. Refreshes may update the model without discarding a partial or invalid entry.
@@ -344,6 +354,8 @@ static class CompositionProcessor
    }
   });
  }
- // Film grain is the last step, on the final output grid (after any supersampling and screen effects).
- public static byte[] ApplyFilm(byte[] pixels,int width,int height,CompositionSettings settings,long frameKey)=>FilmGrain.Apply(pixels,width,height,settings,frameKey);
+ // The finish on the final output grid (after any supersampling and screen effects): rain on the lens, then film grain last. The frame key is
+ // the frame's replay time in ms. With rain on the lens off this is exactly the grain alone.
+ public static byte[] ApplyFilm(byte[] pixels,int width,int height,CompositionSettings settings,long frameKey)=>FilmGrain.Apply(LensRain.Apply(pixels,width,height,settings,frameKey),width,height,settings,frameKey);
+ public static ushort[] ApplyFilm(ushort[] pixels,int width,int height,CompositionSettings settings,long frameKey)=>FilmGrain.Apply(LensRain.Apply(pixels,width,height,settings,frameKey),width,height,settings,frameKey);
 }

@@ -134,11 +134,13 @@ sealed partial class CinematicShotEditor
  }
  static CameraKey NewKey(long time,CameraPose pose)=>new(){Id=Guid.NewGuid().ToString("D"),TimeMs=time,X=pose.X,Y=pose.Y,Z=pose.Z,Yaw=pose.Yaw,Pitch=pose.Pitch,Roll=pose.Roll,Fov=pose.Fov,Cut=false};
  // Following an attachment already includes its angular offset. Capture the underlying authored view so a new key cannot apply it twice.
- public void CaptureView(long timeMs,CameraPose visiblePose,bool following,CameraPose emptyFallback)
+ public void CaptureView(long timeMs,CameraPose visiblePose,bool following,CameraPose emptyFallback)=>Capture(timeMs,AuthoredView(timeMs,visiblePose,following,emptyFallback));
+ // Replace selected key with the visible view, with the same attachment rule as CaptureView.
+ public bool ReplaceKeyView(string keyId,long timeMs,CameraPose visiblePose,bool following,CameraPose emptyFallback)=>ReplaceKey(keyId,AuthoredView(timeMs,visiblePose,following,emptyFallback));
+ CameraPose AuthoredView(long timeMs,CameraPose visiblePose,bool following,CameraPose emptyFallback)
  {
   CameraMath.ValidatePose(visiblePose);
-  var pose=following&&Active.BoneAttachment is not null?BoneCameraPath.BasePose(Active,timeMs,emptyFallback) with{Fov=visiblePose.Fov}:visiblePose;
-  Capture(timeMs,pose);
+  return following&&Active.BoneAttachment is not null?BoneCameraPath.BasePose(Active,timeMs,emptyFallback) with{Fov=visiblePose.Fov}:visiblePose;
  }
  public void SetFollowedLens(long timeMs,double fov,CameraPose emptyFallback)
  {
@@ -162,6 +164,19 @@ sealed partial class CinematicShotEditor
    pendingMessage=$"Key {active.Keys.IndexOf(added)+1} of {active.Keys.Count} captured at {timeMs/1000d:0.000} s. Replay keeps playing.";return 0;
   });
  }
+ // Replace selected key: writes a view into one key of the active campath by its ID, keeping its time, ID and cut. One undo step; false
+ // when the key is not in the active campath or already has this view (nothing recorded).
+ public bool ReplaceKey(string keyId,CameraPose pose)
+ {
+  CameraMath.ValidatePose(pose);var index=Active.Keys.FindIndex(k=>k.Id==keyId);if(index<0){LastMessage="That key is not in the active campath.";return false;}
+  var edits=Edits;
+  Edit((list,active)=>
+  {
+   var key=active.Keys[index];key.X=pose.X;key.Y=pose.Y;key.Z=pose.Z;key.Yaw=pose.Yaw;key.Pitch=pose.Pitch;key.Roll=pose.Roll;key.Fov=pose.Fov;pendingKey=key.Id;
+   pendingMessage=$"Key {index+1} at {key.TimeMs/1000d:0.000} s replaced with the current view.";unchangedMessage=$"Key {index+1} already has this view.";return 0;
+  });
+  return Edits!=edits;
+ }
  public bool DeleteKeyAt(long timeMs,long toleranceMs=16)
  {
   var index=Nearest(Active.Keys,timeMs,Math.Max(0,toleranceMs));if(index<0){LastMessage="No key at this time.";return false;}
@@ -183,6 +198,47 @@ sealed partial class CinematicShotEditor
    unchangedMessage=$"Key stays at {original/1000d:0.000} s: another key holds {target/1000d:0.000} s and the nearest free time is its own.";
    pendingMessage=time==target?$"Key moved to {time/1000d:0.000} s.":$"Key moved to {time/1000d:0.000} s ({Math.Abs(time-target)} ms from another key's time).";return 0;
   });
+ }
+ // Retiming the whole active campath (Fit / Scale): each key keeps its ID, pose, cut and place in the order, the campath its
+ // interpolation; only times change, by one linear map rounded to whole ms. Rounding collisions are nudged 1 ms apart (forward, then
+ // back from hi) so times stay strictly increasing inside lo..hi. One undo step; a refusal (false, LastMessage says why) changes nothing.
+ public const double MinScale=0.01,MaxScale=100;
+ static string Sec(long ms)=>$"{ms/1000d:0.000} s";
+ // Fit: the first key goes to startMs, the last to endMs, the keys between keep their fraction of the span.
+ public bool FitToRange(long startMs,long endMs)
+ {
+  var keys=Active.Keys;if(keys.Count<2){LastMessage="Fit needs a campath with at least two keys.";return false;}
+  if(startMs<0||endMs>duration||endMs<=startMs){LastMessage=$"The range {Sec(startMs)} – {Sec(endMs)} must lie within the match (0 – {Sec(duration)}) and end after it starts.";return false;}
+  if(endMs-startMs<keys.Count-1){LastMessage=$"{endMs-startMs} ms cannot hold {keys.Count} keys 1 ms apart.";return false;}
+  long first=keys[0].TimeMs,last=keys[^1].TimeMs;var ratio=(double)(endMs-startMs)/(last-first);
+  return Retime(t=>startMs+(t-first)*ratio,startMs,endMs,(name,_)=>$"{name} fitted to {Sec(startMs)} – {Sec(endMs)}: {keys.Count} keys, timing ×{ratio:0.###}.",$"{Active.Name} already spans {Sec(startMs)} – {Sec(endMs)}.");
+ }
+ // Scale: every key's distance to pivotMs is multiplied by factor (MinScale..MaxScale). Keys pushed outside the match refuse the scale
+ // rather than being clamped, which would change their relative timing.
+ public bool ScaleAround(long pivotMs,double factor)
+ {
+  var keys=Active.Keys;if(keys.Count<2){LastMessage="Scale needs a campath with at least two keys.";return false;}
+  if(!double.IsFinite(factor)||factor<MinScale||factor>MaxScale){LastMessage=$"The scale factor must be between {MinScale} and {MaxScale} (2 = twice as long, 0.5 = half as long).";return false;}
+  if(pivotMs<0||pivotMs>duration){LastMessage=$"The pivot {Sec(pivotMs)} is outside the match (0 – {Sec(duration)}).";return false;}
+  double Map(long t)=>pivotMs+(t-pivotMs)*factor;double lo=Math.Round(Map(keys[0].TimeMs),MidpointRounding.AwayFromZero),hi=Math.Round(Map(keys[^1].TimeMs),MidpointRounding.AwayFromZero);
+  if(lo<0||hi>duration){LastMessage=$"Scaling ×{factor:0.###} around {Sec(pivotMs)} would move keys outside the match ({Sec((long)Math.Max(lo,-86_400_000))} – {Sec((long)Math.Min(hi,86_400_000))}; the match is 0 – {Sec(duration)}). Use a smaller factor or move the playhead.";return false;}
+  return Retime(Map,0,duration,(name,next)=>$"{name} scaled ×{factor:0.###} around {Sec(pivotMs)}: {Sec(next[0])} – {Sec(next[^1])}.",$"Scaling ×{factor:0.###} leaves the key times as they are.");
+ }
+ bool Retime(Func<long,double> map,long lo,long hi,Func<string,long[],string> done,string same)
+ {
+  var times=Active.Keys.Select(k=>k.TimeMs).ToArray();var n=times.Length;var next=new long[n];
+  for(var i=0;i<n;i++)next[i]=Math.Clamp((long)Math.Round(map(times[i]),MidpointRounding.AwayFromZero),lo,hi);
+  for(var i=1;i<n;i++)if(next[i]<=next[i-1])next[i]=next[i-1]+1;
+  if(next[^1]>hi){next[^1]=hi;for(var i=n-2;i>=0;i--)if(next[i]>=next[i+1])next[i]=next[i+1]-1;}
+  if(next[0]<lo)throw new InvalidDataException($"{n} keys do not fit 1 ms apart in {Sec(lo)} – {Sec(hi)}.");
+  var edits=Edits;
+  Edit((list,active)=>{for(var i=0;i<n;i++)active.Keys[i].TimeMs=next[i];pendingMessage=done(active.Name,next);unchangedMessage=same;return 0;});return Edits!=edits;
+ }
+ // The Scale dialog's text: "2", "0.5", "1,5", "2x", "×0.75", "50%"; null when it is not a finite number.
+ public static double? ParseScaleFactor(string? text)
+ {
+  var t=(text??"").Trim().Replace(',','.');var percent=t.EndsWith('%');t=t.TrimEnd('%').Trim().Trim('x','X','×').Trim();
+  if(t.Length==0||!double.TryParse(t,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var v)||!double.IsFinite(v))return null;return percent?v/100:v;
  }
  // The authored camera at a replay time: none without keys, the single key's view, or the sampled path (held outside its keys).
  public CameraPose? PathPose(long timeMs,CameraPose? emptyFallback=null)

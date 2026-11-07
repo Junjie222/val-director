@@ -9,9 +9,9 @@ namespace ValorantMvm;
 // (sun, fog, air) are edited live in the workspace. Cancel never applies the dialog's draft.
 sealed class RenderDialog : Window
 {
- public enum Target{Still,Shot,Window}
+ public enum Target{Still,Shot,Window,Thumbnail}
  public Target Choice {get;private set;}=Target.Still;
- readonly RadioButton still,shotTarget,windowTarget;readonly ComboBox quality,size,format,stillFormat,channels,levels,levelsNone;readonly TextBox folder,rate;readonly CheckBox openFolder,adaptive,lowNoise,cameraData;readonly TextBlock estimate,qualityDetail,previewStatus,formatDetail,stillDetail,expected;
+ readonly RadioButton still,thumbnail,shotTarget,windowTarget;readonly ComboBox quality,size,format,stillFormat,channels,levels,levelsNone;readonly TextBox folder,rate;readonly CheckBox openFolder,adaptive,lowNoise,cameraData;readonly TextBlock estimate,qualityDetail,previewStatus,formatDetail,stillDetail,expected;
  readonly ValueField noise,minimum;readonly ComboBox samples;readonly Button resetSamples;int? sampleBudget=RenderSettings.CustomSampleBudget;bool syncingSamples;readonly Button previewButton,cancelPreview;
  readonly Image previewImage=new(){Name="RenderPreviewImage",Stretch=Stretch.Uniform};
  readonly TextBlock previewPlaceholder=Label("Preview this paused frame at the chosen quality",true);
@@ -41,7 +41,7 @@ sealed class RenderDialog : Window
  // Frame count of the work area under a time curve and/or frozen moments, at a frame rate and typed speed; null without either.
  internal Func<VideoFrameRate,double,int>? TimeCurveFrames {get;init;}
  internal bool CurveSetsSpeed {get;init;}
- public RenderDialog(Window owner,string? shotLabel,long shotDurationMs,string windowLabel,long windowDurationMs,bool sequenceAllowed=true,string? shotUnavailable=null,string? windowDescription=null,bool allowBoth=false,bool? crosshairOption=null,Target? initial=null,bool deliveryFormats=true,bool passesAvailable=true)
+ public RenderDialog(Window owner,string? shotLabel,long shotDurationMs,string windowLabel,long windowDurationMs,bool sequenceAllowed=true,string? shotUnavailable=null,string? windowDescription=null,bool allowBoth=false,bool? crosshairOption=null,Target? initial=null,bool deliveryFormats=true,bool passesAvailable=true,bool thumbnailAvailable=false)
  {
   if(!passesAvailable)passes=new();
   Owner=owner;Title="Render";Width=900;Height=740;MinWidth=780;MinHeight=520;MaxHeight=Math.Max(520,SystemParameters.WorkArea.Height-40);ResizeMode=ResizeMode.CanResize;WindowStartupLocation=WindowStartupLocation.CenterOwner;Background=Res("Panel");ShowInTaskbar=false;shotMs=shotDurationMs;windowMs=windowDurationMs;
@@ -53,6 +53,8 @@ sealed class RenderDialog : Window
   var what=Props.Section(left,"Output",true,"RenderOutputSection");
   RadioButton TargetChoice(string title,string detail,bool enabled=true){var name=Label(title);var description=Label(detail,true,11);return new(){GroupName="what",IsEnabled=enabled,HorizontalContentAlignment=HorizontalAlignment.Stretch,Margin=new(6,2,0,6),Content=new StackPanel{Children={name,description}}};}
   still=TargetChoice("Current frame","One image of the current camera, in the still format.");still.Name="RenderTargetStill";still.IsChecked=true;what.Children.Add(still);
+  // Thumbnail (ThumbnailStill.cs): the current frame as plate + 16-bit players matte + cut-out, in one new folder.
+  thumbnail=TargetChoice("Thumbnail","Plate, players matte and cut-out of the current frame, in one folder.",passesAvailable&&thumbnailAvailable);thumbnail.Name="RenderTargetThumbnail";thumbnail.ToolTip="Writes plate.png (the frame), players_matte.png (16-bit matte of the visible players) and cutout.png (the frame with that matte as alpha) at this quality and resolution. Show only one player in the player strip to cut out that player alone.";if(!(passesAvailable&&thumbnailAvailable))thumbnail.Visibility=Visibility.Collapsed;what.Children.Add(thumbnail);
   shotTarget=TargetChoice(shotLabel is null?"Shot camera":"Shot camera — "+shotLabel,shotLabel is null?shotUnavailable??"Add two camera keys to render a shot.":"The work area with the campath camera.",shotLabel is not null&&sequenceAllowed);shotTarget.Name="RenderTargetShot";what.Children.Add(shotTarget);
   windowTarget=TargetChoice("Player POV — "+windowLabel,windowDescription??"The work area from the player's recorded view.",sequenceAllowed&&(allowBoth||shotLabel is null));windowTarget.Name="RenderTargetPov";what.Children.Add(windowTarget);
   CheckBox? cross=null;if(crosshairOption is bool on){cross=new CheckBox{Content="Include the default VALORANT crosshair in player views",ToolTip="The player's own crosshair is not stored in this replay.",IsChecked=on,Margin=new(6,2,0,6)};what.Children.Add(cross);}
@@ -156,45 +158,46 @@ sealed class RenderDialog : Window
   void Update()
   {
    if(samples is null||resetSamples is null||adaptive is null||noise is null||minimum is null||lowNoise is null||expected is null)return;
-   var qi=RenderSettings.QualityFromDisplayRow(Math.Max(0,quality.SelectedIndex));if(qi>0&&TrySamples(out _))sampleBudget=SnapshotSampleBudget();var effectiveSamples=RenderSettings.EffectiveSamples(qi,sampleBudget);samples.IsEnabled=resetSamples.IsEnabled=qi>0;adaptive.IsEnabled=noise.IsEnabled=minimum.IsEnabled=lowNoise.IsEnabled=qi>0;var clip=still.IsChecked!=true;rate.IsEnabled=presets.IsEnabled=speedBox.IsEnabled=speedPresets.IsEnabled=format.IsEnabled=clip;stillFormat.IsEnabled=!clip;qualityDetail.Text=qi>0&&sampleBudget is not null?$"ACTIVE: {effectiveSamples} samples per frame (custom override), denoised. {RenderSettings.Qualities[qi].Label} preset selected.":RenderSettings.Qualities[qi].Detail;minimum.ToolTip=$"Adaptive minimum is bounded by the {effectiveSamples}-sample total budget.";var si=Math.Max(0,size.SelectedIndex);expected.Text=RenderSpeedGuide.Expected(RenderSettings.Sizes[si].Width,RenderSettings.Sizes[si].Height,qi>0?effectiveSamples:0,draft.LowNoiseSampling,traceTime,draft.AdaptiveSampling);
-   var clipInfo=ExportFormats.Of((ExportFormat)Math.Max(0,format.SelectedIndex));var stillInfo=ExportFormats.Of(ExportFormats.Stills[Math.Max(0,stillFormat.SelectedIndex)]);var active=clip?clipInfo:stillInfo;var alpha=active.Alpha&&qi>0;
-   formatDetail.Text=ExportFormats.DetailOf(clipInfo.Format,qi>0);stillDetail.Text=ExportFormats.DetailOf(stillInfo.Format,qi>0);if(deliveryFormats){formatDetail.Visibility=clip?Visibility.Visible:Visibility.Collapsed;stillDetail.Visibility=clip?Visibility.Collapsed:Visibility.Visible;}
+   var qi=RenderSettings.QualityFromDisplayRow(Math.Max(0,quality.SelectedIndex));if(qi>0&&TrySamples(out _))sampleBudget=SnapshotSampleBudget();var effectiveSamples=RenderSettings.EffectiveSamples(qi,sampleBudget);samples.IsEnabled=resetSamples.IsEnabled=qi>0;adaptive.IsEnabled=noise.IsEnabled=minimum.IsEnabled=lowNoise.IsEnabled=qi>0;var thumb=thumbnail.IsChecked==true;var single=still.IsChecked==true||thumb;var clip=!single;rate.IsEnabled=presets.IsEnabled=speedBox.IsEnabled=speedPresets.IsEnabled=format.IsEnabled=clip;stillFormat.IsEnabled=!clip&&!thumb;passBody.IsEnabled=!thumb;if(passBody.Parent is Expander passExpander)passExpander.IsEnabled=!thumb;qualityDetail.Text=qi>0&&sampleBudget is not null?$"ACTIVE: {effectiveSamples} samples per frame (custom override), denoised. {RenderSettings.Qualities[qi].Label} preset selected.":RenderSettings.Qualities[qi].Detail;minimum.ToolTip=$"Adaptive minimum is bounded by the {effectiveSamples}-sample total budget.";var si=Math.Max(0,size.SelectedIndex);expected.Text=RenderSpeedGuide.Expected(RenderSettings.Sizes[si].Width,RenderSettings.Sizes[si].Height,qi>0?effectiveSamples:0,draft.LowNoiseSampling,traceTime,draft.AdaptiveSampling);
+   var clipInfo=ExportFormats.Of((ExportFormat)Math.Max(0,format.SelectedIndex));var stillInfo=ExportFormats.Of(ExportFormats.Stills[Math.Max(0,stillFormat.SelectedIndex)]);var active=clip?clipInfo:thumb?ExportFormats.Of(ExportFormat.Png8):stillInfo;var alpha=active.Alpha&&qi>0;
+   formatDetail.Text=ExportFormats.DetailOf(clipInfo.Format,qi>0);stillDetail.Text=thumb?"Thumbnail: 8-bit PNG plate and cut-out, 16-bit PNG players matte.":ExportFormats.DetailOf(stillInfo.Format,qi>0);if(deliveryFormats){formatDetail.Visibility=clip?Visibility.Visible:Visibility.Collapsed;stillDetail.Visibility=clip?Visibility.Collapsed:Visibility.Visible;}
    levels.Visibility=active.Movie?Visibility.Visible:Visibility.Collapsed;levelsNone.Visibility=active.Movie?Visibility.Collapsed:Visibility.Visible;levels.IsEnabled=clip&&(active.Format==ExportFormat.H265||active.Format==ExportFormat.H264&&!VideoEncoding.LegacyH264);
    var fixedLimited=clip&&(active.Format is ExportFormat.ProRes422HQ or ExportFormat.ProRes4444||active.Format==ExportFormat.H264&&VideoEncoding.LegacyH264);settingLevels=true;try{levels.SelectedIndex=!fixedLimited&&wantFull?1:0;}finally{settingLevels=false;}
    levels.ToolTip=fixedLimited?(active.Format==ExportFormat.H264?"The legacy H.264 movie (MVM_MOVIE_LEGACY) is always limited range.":"ProRes is always limited range."):levels.IsEnabled?"Limited suits web and broadcast delivery; full needs players that honour the range tag.":"Levels apply to H.264 and H.265 movies.";
    channels.IsEnabled=alpha;settingChannels=true;try{channels.SelectedIndex=alpha&&wantAlpha?1:0;}finally{settingChannels=false;}
    channels.ToolTip=alpha?"Transparent sky: the path tracer's sky coverage becomes alpha.":"Alpha needs a path-traced quality and ProRes 4444, 16-bit PNG or OpenEXR.";
    // Rows that do not apply to the chosen output are dimmed as well as disabled; only the active format's note is shown.
-   foreach(var (row,on) in new (FrameworkElement,bool)[]{(rateGrid,clip),(speedGrid,clip),(formatGrid,clip),(stillGrid,!clip),(channelsGrid,alpha),(levelsGrid,levels.IsEnabled)})row.Opacity=on?1:.45;
-   passSummary.Text=passes.IsEmpty?"Final render only":$"{passes.Count} extra {(passes.Count==1?"file":"files")} per frame · PNG"+(passes.DepthExr&&passes.Selected().Any(x=>x.Pass==RenderPass.Depth)?" + EXR":"");
+   foreach(var (row,on) in new (FrameworkElement,bool)[]{(rateGrid,clip),(speedGrid,clip),(formatGrid,clip),(stillGrid,!clip&&!thumb),(channelsGrid,alpha),(levelsGrid,levels.IsEnabled)})row.Opacity=on?1:.45;
+   passSummary.Text=thumb?"Thumbnail: plate, players matte and cut-out":passes.IsEmpty?"Final render only":$"{passes.Count} extra {(passes.Count==1?"file":"files")} per frame · PNG"+(passes.DepthExr&&passes.Selected().Any(x=>x.Pass==RenderPass.Depth)?" + EXR":"");
    if(qi>0&&!TrySamples(out _)){estimate.Text="Samples: enter a whole number from 1 to 65536.";return;}
-   if(!TryFrameRate(out var fps)){if(still.IsChecked==true)fps=RenderSettings.FrameRate;else{estimate.Text="Frame rate: enter 1–1000 fps.";return;}}
-   if(!ReplaySpeed.TryParse(speedBox.Text,out var clipSpeed)){if(still.IsChecked==true)clipSpeed=1;else{estimate.Text="Speed: enter 0.01x to 4x.";return;}}if(still.IsChecked==true)clipSpeed=1;
+   if(!TryFrameRate(out var fps)){if(single)fps=RenderSettings.FrameRate;else{estimate.Text="Frame rate: enter 1–1000 fps.";return;}}
+   if(!ReplaySpeed.TryParse(speedBox.Text,out var clipSpeed)){if(single)clipSpeed=1;else{estimate.Text="Speed: enter 0.01x to 4x.";return;}}if(single)clipSpeed=1;
    if(CurveSetsSpeed){speedBox.IsEnabled=false;speedBox.ToolTip="A time curve sets the speed. Right-click the work-area bar to change or clear it.";clipSpeed=1;}
-   int? curveFrames=still.IsChecked!=true&&TimeCurveFrames is { } curveCount?curveCount(fps,clipSpeed):null;
-   var targetSize=RenderSettings.Sizes[si];var frames=curveFrames??(still.IsChecked==true?1:(int)Math.Ceiling((shotTarget.IsChecked==true?shotMs:windowMs)*fps.Value/1000d/clipSpeed));var frameLabel=$"{frames} {(frames==1?"frame":"frames")}";if(clipSpeed!=1||curveFrames is not null)frameLabel+=$" · {frames/fps.Value:0.##} s movie"+(curveFrames is null?"":CurveSetsSpeed?" · time curve":" · frozen moments");
+   int? curveFrames=!single&&TimeCurveFrames is { } curveCount?curveCount(fps,clipSpeed):null;
+   var targetSize=RenderSettings.Sizes[si];var frames=curveFrames??(single?1:(int)Math.Ceiling((shotTarget.IsChecked==true?shotMs:windowMs)*fps.Value/1000d/clipSpeed));var frameLabel=$"{frames} {(frames==1?"frame":"frames")}";if(clipSpeed!=1||curveFrames is not null)frameLabel+=$" · {frames/fps.Value:0.##} s movie"+(curveFrames is null?"":CurveSetsSpeed?" · time curve":" · frozen moments");
    if(qi==0)estimate.Text=frameLabel+" · Fast video renderer";
    else if(traceTime is { } timing){var seconds=timing.SecondsFor(targetSize.Width,targetSize.Height,effectiveSamples,draft.LowNoiseSampling,draft.AdaptiveSampling);estimate.Text=$"{(draft.AdaptiveSampling?"Adaptive estimate":"Measured estimate")}: about {RenderSettings.Duration(frames*seconds*PassCost(qi))} · {frameLabel}";estimate.ToolTip="Based on the last previewed or rendered frame. Camera, effects and noise convergence can change the total; this is not a guaranteed finish time.";}
    else estimate.Text=frameLabel+$" · path traced, up to {effectiveSamples} samples/frame. Preview one frame to measure the cost.";
-   if(!passes.IsEmpty)estimate.Text+=$" · {passes.Count} extra {(passes.Count==1?"file":"files")}/frame";
+   if(thumb)estimate.Text+=" · plate, players matte and cut-out";else if(!passes.IsEmpty)estimate.Text+=$" · {passes.Count} extra {(passes.Count==1?"file":"files")}/frame";
    if(fps.Value/clipSpeed>1000)estimate.Text+=" · Frames will repeat: replay time steps in 1 ms, so frame rate ÷ speed must stay at or under 1000.";
   }
   // traced passes add a World trace when a World stream is selected; raster passes add one cheap draw per layer and data set
-  double PassCost(int qi)=>passes.IsEmpty?1:qi>0?(passes.HasLayer(RenderLayer.World)?2:1):1+.35*RenderPassNames.Layers.Count(l=>passes.HasLayer(l));
+  double PassCost(int qi){var p=thumbnail.IsChecked==true?ThumbnailStill.Passes:passes;return p.IsEmpty?1:qi>0?(p.HasLayer(RenderLayer.World)?2:1):1+.35*RenderPassNames.Layers.Count(l=>p.HasLayer(l));}
   void Changed(){Update();DraftChanged?.Invoke(this,EventArgs.Empty);}
   void Edit(Func<CompositionSettings,CompositionSettings> edit){var next=edit(draft);next.Validate();if(next==draft)return;draft=next;Changed();}
-  refreshTiming=Update;quality.SelectionChanged+=(s,e)=>{ResetSamples();Changed();};size.SelectionChanged+=(s,e)=>Changed();format.SelectionChanged+=(s,e)=>Update();stillFormat.SelectionChanged+=(s,e)=>Update();rate.AddHandler(TextBox.TextChangedEvent,new TextChangedEventHandler((s,e)=>{displayedRate=null;Update();}));foreach(var target in new[]{still,shotTarget,windowTarget})target.Checked+=(s,e)=>Update();Update();Loaded+=(s,e)=>Update();
+  refreshTiming=Update;quality.SelectionChanged+=(s,e)=>{ResetSamples();Changed();};size.SelectionChanged+=(s,e)=>Changed();format.SelectionChanged+=(s,e)=>Update();stillFormat.SelectionChanged+=(s,e)=>Update();rate.AddHandler(TextBox.TextChangedEvent,new TextChangedEventHandler((s,e)=>{displayedRate=null;Update();}));foreach(var target in new[]{still,thumbnail,shotTarget,windowTarget})target.Checked+=(s,e)=>Update();Update();Loaded+=(s,e)=>Update();
   go.Click+=(s,e)=>
   {
    if(RenderSettings.QualityFromDisplayRow(Math.Max(0,quality.SelectedIndex))>0&&!TrySamples(out _)){estimate.Text="Samples: enter a whole number from 1 to 65536.";samples.Focus();return;}
    sampleBudget=SnapshotSampleBudget();
    if(!noise.CommitPending()||!minimum.CommitPending()){estimate.Text="Check the highlighted sampling fields.";return;}
    if(CineProjectStore.FolderProblem(folder.Text.Trim()) is { } problem){estimate.Text=problem;folder.Focus();return;}
-   if(!TryFrameRate(out var selectedRate)){if(still.IsChecked==true)selectedRate=RenderSettings.FrameRate;else{estimate.Text="Frame rate: enter 1–1000 fps.";rate.Focus();return;}}
-   var selectedSpeed=RenderSettings.Speed;if(still.IsChecked!=true&&!ReplaySpeed.TryParse(speedBox.Text,out selectedSpeed)){estimate.Text="Speed: enter 0.01x to 4x.";speedBox.Focus();return;}
+   var singleFrame=still.IsChecked==true||thumbnail.IsChecked==true;
+   if(!TryFrameRate(out var selectedRate)){if(singleFrame)selectedRate=RenderSettings.FrameRate;else{estimate.Text="Frame rate: enter 1–1000 fps.";rate.Focus();return;}}
+   var selectedSpeed=RenderSettings.Speed;if(!singleFrame&&!ReplaySpeed.TryParse(speedBox.Text,out selectedSpeed)){estimate.Text="Speed: enter 0.01x to 4x.";speedBox.Focus();return;}
    if(!far.CommitPending()){estimate.Text="Check the depth range.";return;}if(passesAvailable)RenderSettings.Passes=passes;
    RenderSettings.Quality=RenderSettings.QualityFromDisplayRow(Math.Max(0,quality.SelectedIndex));RenderSettings.CustomSampleBudget=RenderSettings.Quality==0?null:sampleBudget;RenderSettings.Size=Math.Max(0,size.SelectedIndex);RenderSettings.CustomFrameRate=selectedRate.ToString();RenderSettings.Speed=selectedSpeed;RenderSettings.Format=(ExportFormat)Math.Max(0,format.SelectedIndex);RenderSettings.StillFormat=ExportFormats.Stills[Math.Max(0,stillFormat.SelectedIndex)];RenderSettings.Range=wantFull?VideoRange.Full:VideoRange.Limited;RenderSettings.TransparentSky=wantAlpha;RenderSettings.CameraData=cameraData.IsChecked==true;RenderSettings.RestoreComposition(draft);RenderSettings.OutputFolder=folder.Text.Trim();RenderSettings.OpenFolderWhenDone=openFolder.IsChecked==true;
-   Choice=still.IsChecked==true?Target.Still:shotTarget.IsChecked==true?Target.Shot:Target.Window;IncludeCrosshair=cross?.IsChecked==true;DialogResult=true;
+   Choice=still.IsChecked==true?Target.Still:thumbnail.IsChecked==true?Target.Thumbnail:shotTarget.IsChecked==true?Target.Shot:Target.Window;IncludeCrosshair=cross?.IsChecked==true;DialogResult=true;
   };
   Closed+=(s,e)=>PreviewCancelRequested?.Invoke(this,EventArgs.Empty);
  }

@@ -56,6 +56,9 @@ sealed partial class SceneEnvironmentPanel
   Field(body,"Puddles","ScenePuddles",0,1,.01,2,"",s=>s.Puddles,(s,v)=>Rain(s) with{Puddles=v},0,"Standing water on flat open ground, with reflections","rain.puddles");
   Field(body,"Ripples","SceneRipples",0,2,.01,2,"",s=>s.Ripples,(s,v)=>Rain(s) with{Ripples=v},0,"Rain-drop rings on standing water","rain.ripples");
   Field(body,"Splashes","SceneSplashes",0,1,.01,2,"",s=>s.Splashes,(s,v)=>Rain(s) with{Splashes=v},0,"Drops bursting on the ground around the camera","rain.splashes");
+  var lens=Props.Toggle(body,"Rain on lens","SceneRainLens",v=>Change(s=>s with{RainLens=v,Weather=v?1:s.Weather},0),"Drops land on the camera lens, refract the picture behind them, then bead, fade or run down. Heavier rain lands more; when the rain stops they dry out");refresh.Add(s=>lens.IsChecked=s.RainLens);
+  Field(body,"Amount","SceneRainLensAmount",0,1,.01,2,"",s=>s.RainLensAmount,(s,v)=>Rain(s) with{RainLens=true,RainLensAmount=v},0,"How many drops reach the lens (multiplied by the rain intensity)","rain.lens-amount");
+  Field(body,"Drop size","SceneRainLensDropSize",.25,3,.05,2,"×",s=>s.RainLensDropSize,(s,v)=>Rain(s) with{RainLens=true,RainLensDropSize=v},0,"Size of the drops on the lens; bigger drops run down more often","rain.lens-size");
   var bolt=Props.Toggle(body,"Lightning","SceneLightning",v=>Change(s=>s with{Lightning=v,Weather=v?1:s.Weather},0),"Seeded lightning flashes that light the sky, the clouds and open ground");refresh.Add(s=>bolt.IsChecked=s.Lightning);
   Field(body,"Strength","SceneLightningStrength",0,4,.05,2,"",s=>s.LightningStrength,(s,v)=>Rain(s) with{Lightning=true,LightningStrength=v},0,"Brightness of each flash","rain.lightning");
   Field(body,"Interval","SceneLightningInterval",2,60,.5,1,"s",s=>s.LightningInterval,(s,v)=>Rain(s) with{Lightning=true,LightningInterval=v},0,"Average time between strikes","rain.lightning-interval");

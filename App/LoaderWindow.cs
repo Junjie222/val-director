@@ -454,6 +454,7 @@ sealed class LoaderWindow : Window
   root.Children.Add(rail);
   var divider=new Rectangle{Fill=LineB};Grid.SetColumn(divider,1);root.Children.Add(divider);
   var content=new StackPanel{Margin=new(44,40,40,40)};
+  noticeHost=new Border();content.Children.Add(noticeHost);NoticesLoading=FillNoticesAsync(noticeHost);
   content.Children.Add(Rise(Section("01","Recent projects",out recentCount),120,8));
   recentHost=new Border{MinHeight=168};content.Children.Add(recentHost);_=LoadRecentsAsync(recentHost,true);
   var demoHeader=Section("02","Demos",out demoCount);demoHeader.Margin=new(0,20,0,18);content.Children.Add(Rise(demoHeader,200,8));
@@ -494,6 +495,49 @@ sealed class LoaderWindow : Window
   var t=Label(title,12.5,TextB,0.22);t.HorizontalAlignment=HorizontalAlignment.Center;t.Margin=new(0,16,0,0);stack.Children.Add(t);
   var b=Txt(text,12.5,MutedB,null,420,true);b.TextAlignment=TextAlignment.Center;b.HorizontalAlignment=HorizontalAlignment.Center;b.Margin=new(0,10,0,0);stack.Children.Add(b);
   grid.Children.Add(stack);return grid;
+ }
+ // ---------- notices: the last session's crash and the startup checks ----------
+ // Above Recent projects, only when there is something to say: "Last session closed unexpectedly" (Open report, Copy details, Open
+ // recovered copy, dismiss; offered once: shown = marked seen) and each startup issue (OpenGL in red, warnings in amber). A passing
+ // PC with no crash shows nothing and the area takes no space. Startup issues arrive when their checks finish (CrashReporter, StartupChecks).
+ Border? noticeHost;readonly List<string> noticeIds=[];readonly Dictionary<string,string> noticeTexts=new(StringComparer.Ordinal);
+ internal Task? NoticesLoading {get;private set;}
+ internal IReadOnlyList<string> NoticeIds=>noticeIds;
+ internal string? NoticeText(string id)=>noticeTexts.TryGetValue(id,out var t)?t:null;
+ internal double NoticeHostHeight{get{noticeHost?.UpdateLayout();return noticeHost?.ActualHeight??0;}}
+ async Task FillNoticesAsync(Border target,bool animate=true)
+ {
+  IReadOnlyList<StartupIssue> issues;try{issues=await StartupChecks.Issues;}catch(Exception){issues=[];}
+  await Dispatcher.Yield(DispatcherPriority.Normal);// after Navigate has made this page current
+  if(closed||noticeHost!=target||PageName!="home")return;
+  foreach(var key in named.Keys.Where(k=>k.StartsWith("crash-",StringComparison.Ordinal)||k.StartsWith("startup-",StringComparison.Ordinal)).ToList())named.Remove(key);
+  noticeIds.Clear();noticeTexts.Clear();var stack=new StackPanel{Margin=new(0,0,0,28)};var delay=60.0;
+  if(CrashReporter.Previous is { } crash)
+  {
+   var when=crash.TimeUtc.ToLocalTime().ToString("d MMM yyyy, HH:mm",CultureInfo.InvariantCulture);
+   var body=$"{when} · {crash.Summary}. "+(crash.RecoveryPath is null?"":"Unsaved changes were kept in a recovered copy. ")+"A report was saved on this PC.";
+   var links=new List<Pressable>{Link("Open report","","crash-open-report"),Link("Copy details","","crash-copy-details")};
+   links[0].Click+=()=>CrashReporter.OpenReport(crash.ReportPath);links[1].Click+=()=>CrashReporter.Copy(crash.Text);
+   if(crash.RecoveryPath is { } recovery){var open=Link("Open recovered copy","","crash-open-recovery");open.Click+=()=>_=OpenProjectAsync(recovery);links.Add(open);}
+   var dismiss=Link("Dismiss",null,"crash-dismiss");dismiss.Click+=()=>{CrashReporter.Previous=null;if(noticeHost is { } host)NoticesLoading=FillNoticesAsync(host,false);};links.Add(dismiss);
+   var card=Notice("crash","Last session closed unexpectedly",body,Danger,"",links);stack.Children.Add(animate?Rise(card,delay,8):card);delay+=50;
+   CrashReporter.MarkSeen(crash);
+  }
+  foreach(var issue in issues){var card=Notice(issue.Id,issue.Title,issue.Text,issue.Blocking?Danger:0xE0A84F,issue.Blocking?"":"",[]);stack.Children.Add(animate?Rise(card,delay,8):card);delay+=50;}
+  target.Child=stack.Children.Count==0?null:stack;
+ }
+ FrameworkElement Notice(string id,string title,string body,uint tone,string glyph,IReadOnlyList<Pressable> links)
+ {
+  noticeIds.Add(id);noticeTexts[id]=title+Environment.NewLine+body;
+  var grid=new Grid{Margin=new(20,16,20,links.Count>0?8:16)};grid.ColumnDefinitions.Add(new(){Width=GridLength.Auto});grid.ColumnDefinitions.Add(new());
+  var icon=Glyph(glyph,16,Solid(tone));icon.VerticalAlignment=VerticalAlignment.Top;icon.Margin=new(0,2,16,0);grid.Children.Add(icon);
+  var text=new StackPanel();Grid.SetColumn(text,1);grid.Children.Add(text);
+  text.Children.Add(Txt(title,14.5,TextB,FontWeights.SemiBold));
+  var b=Txt(body,12.5,MutedB,null,double.PositiveInfinity,true);b.Margin=new(0,5,0,0);text.Children.Add(b);
+  if(links.Count>0){var row=new WrapPanel{Margin=new(0,4,0,0)};foreach(var l in links){l.Margin=new(0,0,26,0);row.Children.Add(l);}text.Children.Add(row);}
+  var card=new Grid{Margin=new(0,0,0,10)};card.Children.Add(new Border{Background=PanelB,BorderBrush=LineB,BorderThickness=new(1),CornerRadius=new(2)});
+  card.Children.Add(new Rectangle{Width=2,Fill=Solid(tone),HorizontalAlignment=HorizontalAlignment.Left});card.Children.Add(grid);
+  return Reg(card,(id=="crash"?"crash-":"startup-")+(id=="crash"?"notice":id));
  }
  // The recent list is read (and pruned) off the UI thread: File.Exists on a slow or offline share must never freeze the screen.
  internal Task? RecentsLoading {get;private set;}

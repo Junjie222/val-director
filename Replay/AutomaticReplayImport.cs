@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
 
@@ -168,16 +167,12 @@ static class AutomaticReplayImport
   if(Volatile.Read(ref rendering)!=0||Volatile.Read(ref pauses)>0)return new(false,"Paused while rendering. Preparation resumes automatically.");
   try
   {
-   var memory=new MemoryStatus{Length=(uint)Marshal.SizeOf<MemoryStatus>()};
-   if(!GlobalMemoryStatusEx(ref memory))return new(false,"Waiting for an available-memory reading.");
-   if(memory.AvailablePhysical<1200UL*1024*1024)return new(false,"Waiting for more free memory. Preparation resumes automatically.");
+   if(HostMemory.Read() is not { } memory)return new(false,"Waiting for an available-memory reading.");
+   if(memory.Available<1200UL*1024*1024)return new(false,"Waiting for more free memory. Preparation resumes automatically.");
    var disk=new DriveInfo(Path.GetPathRoot(AppContext.BaseDirectory)!);
    if(disk.AvailableFreeSpace<3L*1024*1024*1024)return new(false,"Preparation needs at least 3 GB of free disk space.");
    return new(true);
   }
   catch(Exception error)when(error is IOException or UnauthorizedAccessException){return new(false,"Waiting for the preparation drive to become available.");}
  }
- [StructLayout(LayoutKind.Sequential)] struct MemoryStatus
- {internal uint Length,Load;internal ulong TotalPhysical,AvailablePhysical,TotalPage,AvailablePage,TotalVirtual,AvailableVirtual,AvailableExtended;}
- [DllImport("kernel32.dll",SetLastError=true)] [return:MarshalAs(UnmanagedType.Bool)] static extern bool GlobalMemoryStatusEx(ref MemoryStatus memory);
 }

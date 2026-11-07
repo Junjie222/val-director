@@ -30,10 +30,12 @@ sealed partial class GpuWorldRenderer
  }
  void PrepareObjects(CompositionSettings settings,long time)
  {
-  objectParts.Clear();var active=new HashSet<(string,int)>();var objects=SceneObjects.At(settings,time).Where(p=>p.Object.Kind=="prop").ToArray();LastSceneProps=objects.Length;
+  objectParts.Clear();screenStates.Clear();var active=new HashSet<(string,int)>();var objects=SceneObjects.At(settings,time).Where(p=>p.Object.Kind is "prop" or "screen").ToArray();LastSceneProps=objects.Count(p=>p.Object.Kind=="prop");
   foreach(var pose in objects)
   {
-   props??=new(scene);var parts=props.Load(pose.Object.Asset!);
+   ScreenRuntime.State? screen=null;RecordedPlayers.Part[] parts;
+   if(pose.Object.Kind=="screen"){screen=ScreenRuntime.Evaluate(pose.Object,time,liveScreens);screenStates.Add((pose,screen));parts=screen.Model.Parts;}
+   else{props??=new(scene);parts=props.Load(pose.Object.Asset!);}
    for(var i=0;i<parts.Length;i++)
    {
     var part=parts[i];var key=(pose.Object.Id,i);active.Add(key);
@@ -56,10 +58,11 @@ sealed partial class GpuWorldRenderer
     {
      GL.BindVertexArray(mesh.VertexArray);GL.BindBuffer(BufferTarget.ElementArrayBuffer,mesh.IndexBuffer);GL.BufferData(BufferTarget.ElementArrayBuffer,part.Indices.Length*sizeof(int),part.Indices,BufferUsageHint.StaticDraw);GL.BindVertexArray(0);cached.Indices=part.Indices;SceneObjectIndexUploads++;
     }
-    mesh=mesh with{Indices=part.Indices.Length,Material=ObjectMaterial(part),DoubleSided=part.DoubleSided};cached.Mesh=mesh;objectParts.Add((pose,part,cached.World,mesh));
+    var glass=screen is not null&&screen.Model.IsScreen(i)?ScreenMaterial(pose,screen):null;
+    mesh=mesh with{Indices=part.Indices.Length,Material=glass??ObjectMaterial(part),DoubleSided=part.DoubleSided};cached.Mesh=mesh;objectParts.Add((pose,part,cached.World,mesh));
    }
   }
-  foreach(var key in objectGpu.Keys.Where(k=>!active.Contains(k)).ToArray()){var m=objectGpu[key].Mesh;GL.DeleteVertexArray(m.VertexArray);GL.DeleteBuffer(m.VertexBuffer);GL.DeleteBuffer(m.IndexBuffer);objectGpu.Remove(key);}ReleaseObjectMaterials(new(objectParts.Select(p=>p.Part.Material),ReferenceEqualityComparer.Instance));ResetDrawState();
+  foreach(var key in objectGpu.Keys.Where(k=>!active.Contains(k)).ToArray()){var m=objectGpu[key].Mesh;GL.DeleteVertexArray(m.VertexArray);GL.DeleteBuffer(m.VertexBuffer);GL.DeleteBuffer(m.IndexBuffer);objectGpu.Remove(key);}ReleaseObjectMaterials(new(objectParts.Select(p=>p.Part.Material),ReferenceEqualityComparer.Instance));if(screenTextures.Count>0||screenStates.Count>0)ReleaseScreenTextures([..screenStates.Select(s=>s.Pose.Object.Id)]);if(liveScreens)lastLiveScreens=[..screenStates];else lastExactScreens=[..screenStates];ResetDrawState();
  }
  void DrawSceneObjects(List<TranslucentDraw> translucent)
  {
@@ -71,6 +74,6 @@ sealed partial class GpuWorldRenderer
  }
  List<(float[],int[],GpuMaterial,bool)> ObjectTraceParts(CompositionSettings settings,long time)
  {
-  PrepareObjects(settings,time);var result=new List<(float[],int[],GpuMaterial,bool)>();foreach(var (_,part,v,m) in objectParts){var w=new float[v.Length];for(var k=0;k<v.Length;k+=12){w[k]=v[k];w[k+1]=v[k+1];w[k+2]=v[k+2];w[k+3]=v[k+6];w[k+4]=v[k+3];w[k+5]=v[k+4];w[k+6]=v[k+5];w[k+7]=v[k+7];w[k+11]=-1;}result.Add((w,part.Indices,m.Material,part.DoubleSided));}return result;
+  PrepareObjects(settings,time);traceScreens=[..screenStates];var result=new List<(float[],int[],GpuMaterial,bool)>();foreach(var (_,part,v,m) in objectParts){var w=new float[v.Length];for(var k=0;k<v.Length;k+=12){w[k]=v[k];w[k+1]=v[k+1];w[k+2]=v[k+2];w[k+3]=v[k+6];w[k+4]=v[k+3];w[k+5]=v[k+4];w[k+6]=v[k+5];w[k+7]=v[k+7];w[k+11]=-1;}result.Add((w,part.Indices,m.Material,part.DoubleSided));}return result;
  }
 }

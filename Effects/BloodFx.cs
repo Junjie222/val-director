@@ -9,6 +9,8 @@ static class BloodFx
 {
  internal const int MaxDecals=16;internal const double GrowS=1.6,FadeS=1.5,PoolCm=60,SplatterCm=42,SplatterReachCm=320;
  internal static bool TestOnly=>Environment.GetEnvironmentVariable("MVM_BLOOD")=="1";
+ // Over Look > White world, blood keeps its red (raster and tracer stain the white map); =1 restores the bleached look. Read every frame.
+ internal static bool WhiteWorldOff=>Environment.GetEnvironmentVariable("MVM_BLOOD_WHITE_WORLD_OFF")=="1";
  internal readonly record struct Decal(Point3D Centre,Vector3D Normal,double RadiusCm,int Kind,double Strength);
  sealed record Placed(Point3D? Pool,Vector3D PoolNormal,Point3D? Splat,Vector3D SplatNormal);
  static readonly object gate=new();static readonly Dictionary<(int,long),Placed> placed=[];static object? boundRays,boundPack;

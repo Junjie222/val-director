@@ -90,7 +90,7 @@ static class AtmosphereModel
  public static string LightReadout(CompositionSettings s)=>!s.CustomLighting?"Map sun":s.NightActive&&s.Night>=.5?"Moon "+N(s.SunElevation,"0")+"° · night":"Sun "+N(s.SunElevation,"0")+"°"+(s.NightActive?" · twilight":"");
  public static string SkyReadout(CompositionSettings s)=>LightReadout(s)+(s.Clouds?" · clouds "+N(s.CloudCoverage*100,"0")+"%":"");
  public static string RainWord(double v)=>v<.3?"light":v<.7?"moderate":"heavy";
- public static string WeatherReadout(CompositionSettings s)=>s.Weather==0?"Clear":"Rain · "+RainWord(s.RainIntensity)+(s.LightningActive?" · lightning":"");
+ public static string WeatherReadout(CompositionSettings s)=>s.Weather==0?"Clear":"Rain · "+RainWord(s.RainIntensity)+(s.LightningActive?" · lightning":"")+(s.RainLens?" · lens drops":"");
  // Sun | Moon: the moon is the custom directional light with a night sky, dim cool light, soft shadows and a night relight (the bake's sky
  // share at "Map bounce", the map lamps kept). Choosing a light applies its starting values; every value stays editable and keyable.
  public static CompositionSettings LightSource(CompositionSettings s,bool moon)
@@ -117,7 +117,7 @@ static class AtmosphereModel
   _=>s with{Weather=1,RainIntensity=1,RainWind=7,Wetness=1,Puddles=.8,Ripples=1.5,Splashes=1,Lightning=true,LightningInterval=9,LightningStrength=1.5,Clouds=true,CloudCoverage=.95}
  };
  internal static CompositionSettings ResetClouds(CompositionSettings s){var d=new CompositionSettings();return s with{Clouds=false,CloudCoverage=d.CloudCoverage,CloudBaseM=d.CloudBaseM,CloudWindSpeed=d.CloudWindSpeed,CloudWindDirection=d.CloudWindDirection,CloudSoftness=d.CloudSoftness,CloudShadows=d.CloudShadows};}
- internal static CompositionSettings ResetWeather(CompositionSettings s){var d=new CompositionSettings();return s with{Weather=0,RainIntensity=d.RainIntensity,RainWind=d.RainWind,RainWindDirection=d.RainWindDirection,Wetness=d.Wetness,Puddles=d.Puddles,Ripples=d.Ripples,Splashes=d.Splashes,Lightning=false,LightningInterval=d.LightningInterval,LightningStrength=d.LightningStrength,LightningSeed=d.LightningSeed,LightningCue=d.LightningCue};}
+ internal static CompositionSettings ResetWeather(CompositionSettings s){var d=new CompositionSettings();return s with{Weather=0,RainIntensity=d.RainIntensity,RainWind=d.RainWind,RainWindDirection=d.RainWindDirection,Wetness=d.Wetness,Puddles=d.Puddles,Ripples=d.Ripples,Splashes=d.Splashes,Lightning=false,LightningInterval=d.LightningInterval,LightningStrength=d.LightningStrength,LightningSeed=d.LightningSeed,LightningCue=d.LightningCue,RainLens=false,RainLensAmount=d.RainLensAmount,RainLensDropSize=d.RainLensDropSize};}
  internal static CompositionSettings ResetSkyLight(CompositionSettings s){var d=new CompositionSettings();return s with{SkyIntensity=d.SkyIntensity,Night=0,Stars=d.Stars,MoonSize=d.MoonSize};}
 }
 
@@ -128,7 +128,7 @@ static class AtmosphereEdits
  {
   Clouds=from.Clouds,CloudCoverage=from.CloudCoverage,CloudBaseM=from.CloudBaseM,CloudWindSpeed=from.CloudWindSpeed,CloudWindDirection=from.CloudWindDirection,CloudSoftness=from.CloudSoftness,CloudShadows=from.CloudShadows,
   Night=from.Night,Stars=from.Stars,MoonSize=from.MoonSize,Weather=from.Weather,RainIntensity=from.RainIntensity,RainWind=from.RainWind,RainWindDirection=from.RainWindDirection,Wetness=from.Wetness,Puddles=from.Puddles,
-  Ripples=from.Ripples,Splashes=from.Splashes,Lightning=from.Lightning,LightningInterval=from.LightningInterval,LightningStrength=from.LightningStrength,LightningSeed=from.LightningSeed,LightningCue=from.LightningCue,
+  Ripples=from.Ripples,Splashes=from.Splashes,Lightning=from.Lightning,LightningInterval=from.LightningInterval,LightningStrength=from.LightningStrength,LightningSeed=from.LightningSeed,LightningCue=from.LightningCue,RainLens=from.RainLens,RainLensAmount=from.RainLensAmount,RainLensDropSize=from.RainLensDropSize,
   // Flower bloom is scene content, so the same resets keep it.
   Flowers=from.Flowers,FlowerSpecies=from.FlowerSpecies,FlowerReachM=from.FlowerReachM,FlowerGrowSpeed=from.FlowerGrowSpeed,FlowerDensity=from.FlowerDensity,FlowerSize=from.FlowerSize,FlowerHoldS=from.FlowerHoldS,FlowerClimbWalls=from.FlowerClimbWalls,FlowerSeed=from.FlowerSeed,
   ColourWave=from.ColourWave,ColourWaveMode=from.ColourWaveMode,ColourWaveRest=from.ColourWaveRest,ColourWaveSpeed=from.ColourWaveSpeed,ColourWaveReachM=from.ColourWaveReachM,ColourWaveSoftnessM=from.ColourWaveSoftnessM,ColourWaveHoldS=from.ColourWaveHoldS,ColourWaveGlow=from.ColourWaveGlow,Blood=from.Blood,BloodAmount=from.BloodAmount,BloodHoldS=from.BloodHoldS

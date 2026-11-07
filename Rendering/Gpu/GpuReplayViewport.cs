@@ -81,7 +81,7 @@ sealed partial class GpuReplayViewport : Grid
  static byte[] FinishTracedImage(ReplayFrame frame,CompositionSettings s,byte[] resolved,int width,int height,LookFrame look,(System.Windows.Media.Color Tint,float Center,float Edge)? screen)
  {
   var pixels=CompositionProcessor.ApplyBgra(resolved,width,height,s,look);AgentKitStates.ApplyScreen(pixels,width,height,screen);
-  return s.HasFilmEffects?CompositionProcessor.ApplyFilm(pixels,width,height,s,frame.TimeMs):pixels;
+  return s.HasFinishEffects?CompositionProcessor.ApplyFilm(pixels,width,height,s,frame.TimeMs):pixels;
  }
  int exportSupersample=1,exportWidth,exportHeight,allocatedWidth,allocatedHeight,exportFramebuffer,exportTexture,exportDepth;bool exportTextureIsRenderbuffer;
  public event Action<Exception>? Failed;
@@ -90,6 +90,7 @@ sealed partial class GpuReplayViewport : Grid
  internal int NormalMappedWorldModels=>renderer.NormalMappedWorldModels;
  internal int LastNormalMappedModelsDrawn=>renderer.LastNormalMappedModelsDrawn;
  internal string GpuName=>renderer.Vendor+" / "+renderer.Renderer;
+ internal IReadOnlyList<(SceneObjectPose Pose,ScreenRuntime.State State)> ScreenStatesForChecks=>renderer.ScreenStatesForChecks;internal IReadOnlyList<(SceneObjectPose Pose,ScreenRuntime.State State)> LiveScreenStatesForChecks=>renderer.LiveScreenStatesForChecks;internal int ScreenUploadsForChecks=>renderer.ScreenUploads;
  // Multisample anti-aliasing for preview and export (MVM_GPU_MSAA=0|1 disables, default 4).
  internal static int ExportSupersample=>int.TryParse(Environment.GetEnvironmentVariable("MVM_GPU_EXPORT_SSAA"),out var n)?Math.Clamp(n,1,3):2;
  internal static byte[] DownsampleBgra(byte[] big,int width,int height,int ss)=>Downsample(big,width,height,ss);
@@ -262,7 +263,7 @@ sealed partial class GpuReplayViewport : Grid
   {
    // The render callback already box-reduced the supersampled frame during readback.
    var f=await request.Task.WaitAsync(cancellation);
-   if(f.Rgba16 is { } d){for(var i=3;i<d.Length;i+=4)d[i]=65535;return DeepFrame.Display(FilmGrain.Apply(d,width,height,exportComposition!,frame.TimeMs),width,height);}
+   if(f.Rgba16 is { } d){for(var i=3;i<d.Length;i+=4)d[i]=65535;return DeepFrame.Display(CompositionProcessor.ApplyFilm(d,width,height,exportComposition!,frame.TimeMs),width,height);}
    var l=f.Linear!;for(var i=3;i<l.Length;i+=4)l[i]=1;return DeepFrame.SceneLinear(l,width,height);
   }
   catch{if(ReferenceEquals(requestedDeep,request))requestedDeep=null;throw;}
@@ -322,7 +323,7 @@ sealed partial class GpuReplayViewport : Grid
   exportFrame=frame;exportComposition=(composition??RenderSettings.CompositionAt(frame.TimeMs)) with{};exportComposition.Validate();exportViewmodel=viewmodelVisual.Content;exportViewmodelFov=viewmodelCamera.FieldOfView;
   exportInspection=false;exportLayer=layerBackground;exportIncludesFirstPersonOverlay=includeFirstPersonOverlay??!authoredCamera;Invalidate();
   var settings=exportComposition;
-  try{var pixels=await request.Task.WaitAsync(cancellation);pixels=ss>1?Downsample(pixels,width,height,ss):pixels;return settings is {HasFilmEffects:true}?CompositionProcessor.ApplyFilm(pixels,width,height,settings,frame.TimeMs):pixels;}
+  try{var pixels=await request.Task.WaitAsync(cancellation);pixels=ss>1?Downsample(pixels,width,height,ss):pixels;return settings is {HasFinishEffects:true}?CompositionProcessor.ApplyFilm(pixels,width,height,settings,frame.TimeMs):pixels;}
   catch{if(ReferenceEquals(requestedExport,request))requestedExport=null;throw;}
  }
  // Diagnostic asset inspection only: an explicitly authored pose over a recorded
@@ -402,7 +403,7 @@ sealed partial class GpuReplayViewport : Grid
   var vm=new Viewport3D{Camera=viewmodelCamera,IsHitTestVisible=false,Visibility=authoredCamera||profileHideViewmodel||profileGpuViewmodel?Visibility.Collapsed:Visibility.Visible};var light=new Model3DGroup();light.Children.Add(new AmbientLight(Color.FromRgb(90,90,90)));light.Children.Add(new DirectionalLight(Color.FromRgb(190,190,190),new(1,0,0)));vm.Children.Add(new ModelVisual3D{Content=light});vm.Children.Add(viewmodelVisual);surface.Children.Add(vm);vmView=vm;
   var footer=new Border{Background=new SolidColorBrush(Color.FromRgb(28,27,25)),Child=readout};SetRow(footer,2);Children.Add(footer);
   var markerLayer=new Grid{IsHitTestVisible=false};markerLayer.Children.Add(marker);Children.Add(markerLayer);
-  gl.Render+=OnRender;
+  gl.Render+=OnRender;ScreenMedia.FrameDecoded+=OnScreenDecoded;
   gl.Start(new GLWpfControlSettings{MajorVersion=4,MinorVersion=Environment.GetEnvironmentVariable("MVM_GL_41")=="1"?1:6,RenderContinuously=profileGlContinuous,Samples=MsaaSamples>1?MsaaSamples:0});
   gl.SizeChanged+=(sender,args)=>Invalidate();
   IsVisibleChanged+=(sender,args)=>{if(IsVisible)Invalidate();};
@@ -444,6 +445,8 @@ sealed partial class GpuReplayViewport : Grid
   catch(Exception error){Fail(error);}
  }
  public void Invalidate(){if(!stopped&&!failed)gl.InvalidateVisual();}
+ // A screen prop's background preview decode finished: show the new frame.
+ void OnScreenDecoded()=>Dispatcher.BeginInvoke(new Action(Invalidate),System.Windows.Threading.DispatcherPriority.Background);
   // A free-camera edit changes only the view over the same recorded frame; keep sampled world/weapon state intact.
   internal void SetCameraPose(CameraPose pose){if(stopped||failed||current is null)return;current=current with{Camera=pose};Invalidate();}
  void OnRender(TimeSpan delta)
@@ -470,7 +473,7 @@ sealed partial class GpuReplayViewport : Grid
    if(tracedView){GL.Viewport(0,0,width,height);GL.ClearColor(0,0,0,1);GL.Clear(ClearBufferMask.ColorBufferBit|ClearBufferMask.DepthBufferBit);renderer.DrawTracePreview(width,height);if(FocusAid>0&&viewportTrace is { } shown)renderer.DrawFocusAid(width,height,FocusAid,shown.Frame.Camera,shown.Composition,true,RenderSettings.ExportWidth);}
    if(drawLive)
    {
-     using var liveQuality=renderer.UseAtmosphereInteraction(InteractionActive);
+     using var liveQuality=renderer.UseAtmosphereInteraction(InteractionActive);using var liveScreens=renderer.UseLiveScreens();
     using var display=renderer.UseViewportDisplayMode(DisplayMode==ViewportDisplayMode.Rendered?ViewportDisplayMode.Lit:DisplayMode);
     if(profileSkipWorld){GL.Viewport(0,0,width,height);GL.ClearColor(191f/255,203f/255,208f/255,1);GL.Clear(ClearBufferMask.ColorBufferBit|ClearBufferMask.DepthBufferBit);}
     else renderer.Draw(current,width,height);FreecamMeasure.Lap("rain-end");
@@ -488,6 +491,8 @@ sealed partial class GpuReplayViewport : Grid
       if(gunDrawn&&lookShown)renderer.CaptureViewmodelFocusDepth(width,height,FocusAid,look);
     if(lookShown){if(look.PreviewEnabled)renderer.ApplyComposition(width,height,look,new LookFrame(current.TimeMs,null,liveSun),null,LiveExposure);if(DisplayMode==ViewportDisplayMode.Lit)previewShown=renderer.DrawTracePreview(width,height);}
     renderer.DrawScreenEffects(current,width,height);FreecamMeasure.Lap("composition-screen");
+    // Rain on the lens is a Scene effect: it shows with the Look preview off too; grain stays last.
+    if(lookShown&&!previewShown)renderer.ApplyRainLens(width,height,look,current.TimeMs);
     if(lookShown&&!previewShown&&look.PreviewEnabled)renderer.ApplyFilmGrain(width,height,look,current.TimeMs);
     if(lookShown&&FocusAid>0)renderer.DrawFocusAid(width,height,FocusAid,current.Camera,look,false,RenderSettings.ExportWidth);
     if(authoredCamera&&ShowCampaths)renderer.DrawCampaths(current,width,height);
@@ -622,7 +627,7 @@ sealed partial class GpuReplayViewport : Grid
  {
   var deep=renderer.ResolveTraceDeep(job.Composition,job.Depth,job.TransparentSky);
   if(deep.Rgba16 is { } d)deep=DeepFrame.Display(DeepOverlays.Compose(d,job.Width,job.Height,job.Composition,TracedLook(job.Frame,job.Composition,deep.QuantizedBgra(),job.Width,job.Height,false)),job.Width,job.Height,deep.Transparent);
-  DeepOverlays.ScreenTint(deep,job.Frame);return deep.Rgba16 is { } display?DeepFrame.Display(FilmGrain.Apply(display,job.Width,job.Height,job.Composition,job.Frame.TimeMs),job.Width,job.Height,deep.Transparent):deep;
+  DeepOverlays.ScreenTint(deep,job.Frame);return deep.Rgba16 is { } display?DeepFrame.Display(CompositionProcessor.ApplyFilm(display,job.Width,job.Height,job.Composition,job.Frame.TimeMs),job.Width,job.Height,deep.Transparent):deep;
  }
  void Fail(Exception error)
  {
@@ -631,6 +636,6 @@ sealed partial class GpuReplayViewport : Grid
  internal void FailForDiagnostic()=>Fail(new InvalidOperationException("Diagnostic GPU surface failure"));
  public void Stop()
  {
-  if(stopped)return;stopped=true;requestedPasses?.Result.TrySetCanceled();requestedPasses=null;AbandonTracePasses(null);traceJob?.Cancel();traceJob=null;requestedExport?.TrySetCanceled();requestedExport=null;requestedDeep?.TrySetCanceled();requestedDeep=null;requestedReadback?.TrySetCanceled();requestedReadback=null;gl.Render-=OnRender;if(gl is IDisposable disposable)disposable.Dispose();
+  if(stopped)return;stopped=true;requestedPasses?.Result.TrySetCanceled();requestedPasses=null;AbandonTracePasses(null);traceJob?.Cancel();traceJob=null;requestedExport?.TrySetCanceled();requestedExport=null;requestedDeep?.TrySetCanceled();requestedDeep=null;requestedReadback?.TrySetCanceled();requestedReadback=null;gl.Render-=OnRender;ScreenMedia.FrameDecoded-=OnScreenDecoded;if(gl is IDisposable disposable)disposable.Dispose();
  }
 }

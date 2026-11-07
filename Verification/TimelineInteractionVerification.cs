@@ -64,8 +64,8 @@ static class TimelineInteractionVerification
   void Up(){seq.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice,Environment.TickCount,MouseButton.Left){RoutedEvent=Mouse.MouseUpEvent});}
   Down(seq.XForChecks(50000),scroller.VerticalOffset+8);Up();
   require(seeks.SequenceEqual(new[]{50000L})&&seq.SceneSelection.Count==0,"Clicking the pinned ruler scrubs instead of selecting a scene key behind it");
-  seeks.Clear();Down(seq.XForChecks(50000),290);Up();
-  require(seeks.Count==0&&seq.SceneSelection.SequenceEqual(new[]{("p9",50000L)}),"A scene key below the pinned ruler keeps its original row hit coordinates");
+  seeks.Clear();var p9=seq.RowsForChecks.First(r=>r.Lane=="SceneProperty"&&r.Index==9);Down(seq.XForChecks(50000),p9.Top+p9.Height/2);Up();
+  require(p9.Top>scroller.VerticalOffset+SequencerTimeline.RulerHeight&&seeks.Count==0&&seq.SceneSelection.SequenceEqual(new[]{("p9",50000L)}),"A scene key below the pinned ruler keeps its original row hit coordinates");
   seq.SetWorkArea(new ReplayWorkArea(45000,55000));Down(seq.XForChecks(45000),scroller.VerticalOffset+SequencerTimeline.WorkBarTop+4);
   pointer=new(seq.XForChecks(46000),pointer.Y);seq.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice,Environment.TickCount){RoutedEvent=Mouse.MouseMoveEvent});Up();
   require(seq.WorkArea.StartMs==46000&&seq.WorkArea.EndMs==55000,"Work-area handles on the pinned ruler retain their trim hit coordinates");

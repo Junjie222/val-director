@@ -66,6 +66,24 @@ public partial class App : Application
    ShutdownMode=ShutdownMode.OnExplicitShutdown;try{Shutdown(WeaponHoldingVerification.Run(e.Args[1]));}
    catch(Exception error){var file=Path.GetFullPath(e.Args[1])+".error.txt";Directory.CreateDirectory(Path.GetDirectoryName(file)!);File.WriteAllText(file,error.ToString());Shutdown(1);}return;
   }
+  if(e.Args.Length is 3 or 4&&e.Args[0]=="--verify-blood-white-world-gpu")
+  {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await BloodWhiteWorldVerification.RunGpuAsync(e.Args[1],e.Args[2],e.Args.Length==4?e.Args[3]:null);Shutdown(0);}catch(Exception error){File.WriteAllText(Path.TrimEndingDirectorySeparator(e.Args[2])+".error.txt",error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length==2&&e.Args[0]=="--verify-spray-paint")
+  {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{Shutdown(SprayPaintVerification.Run(e.Args[1]));}catch(Exception error){var file=Path.GetFullPath(e.Args[1])+".error.txt";Directory.CreateDirectory(Path.GetDirectoryName(file)!);File.WriteAllText(file,error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length==3&&e.Args[0]=="--verify-spray-paint-gpu")
+  {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await SprayPaintVerification.RunGpuAsync(e.Args[1],e.Args[2]);Shutdown(0);}catch(Exception error){File.WriteAllText(Path.TrimEndingDirectorySeparator(Path.GetFullPath(e.Args[2]))+".error.txt",error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length==2&&e.Args[0]=="--verify-spray-paint-studio")
+  {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await SprayPaintVerification.RunStudioAsync(e.Args[1]);Shutdown(0);}catch(Exception error){File.WriteAllText(Path.TrimEndingDirectorySeparator(Path.GetFullPath(e.Args[1]))+".error.txt",error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length==2&&e.Args[0]=="--verify-screen-props")
+  {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{Shutdown(ScreenPropsVerification.Run(e.Args[1]));}catch(Exception error){var file=Path.GetFullPath(e.Args[1])+".error.txt";Directory.CreateDirectory(Path.GetDirectoryName(file)!);File.WriteAllText(file,error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length==2&&e.Args[0]=="--verify-screen-props-gpu")
+  {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await ScreenPropsVerification.RunGpuAsync(e.Args[1]);Shutdown(0);}catch(Exception error){File.WriteAllText(Path.TrimEndingDirectorySeparator(Path.GetFullPath(e.Args[1]))+".error.txt",error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length==3&&e.Args[0]=="--verify-rain-lens-gpu")
+  {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await RainLensVerification.RunGpuAsync(e.Args[1],e.Args[2]);Shutdown(0);}catch(Exception error){File.WriteAllText(Path.TrimEndingDirectorySeparator(e.Args[2])+".error.txt",error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length==2&&e.Args[0]=="--verify-rain-lens")
+  {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{Shutdown(RainLensVerification.Run(e.Args[1]));}catch(Exception error){var file=Path.GetFullPath(e.Args[1])+".error.txt";Directory.CreateDirectory(Path.GetDirectoryName(file)!);File.WriteAllText(file,error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length==2&&e.Args[0]=="--verify-blood-white-world")
+  {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{Shutdown(BloodWhiteWorldVerification.Run(e.Args[1]));}catch(Exception error){var file=Path.GetFullPath(e.Args[1])+".error.txt";Directory.CreateDirectory(Path.GetDirectoryName(file)!);File.WriteAllText(file,error.ToString());Shutdown(1);}return;}
   if(e.Args.Length is 3 or 5&&e.Args[0]=="--verify-white-world-reflections-gpu")
   {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{var inv=System.Globalization.CultureInfo.InvariantCulture;await WhiteWorldReflectionVerification.RunGpuAsync(e.Args[1],e.Args[2],e.Args.Length==5?int.Parse(e.Args[3],inv):8,e.Args.Length==5?long.Parse(e.Args[4],inv):2004478);Shutdown(0);}catch(Exception error){File.WriteAllText(Path.TrimEndingDirectorySeparator(e.Args[2])+".error.txt",error.ToString());Shutdown(1);}return;}
   if(e.Args.Length>=2&&e.Args[0] is "--verify-cinematic-skins" or "--verify-white-world-reflections")
@@ -208,6 +226,24 @@ public partial class App : Application
   {try{await ProExportVerification.RunAsync(e.Args[1],e.Args.Length==3?e.Args[2]:"all");Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"pro-export-error.txt"),error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==2&&e.Args[0]=="--verify-render-passes")
   {try{await RenderPassesVerification.RunAsync(e.Args[1]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"render-passes-error.txt"),error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length is 2 or 3&&e.Args[0]=="--verify-level-view")
+  {try{await LevelViewVerification.RunAsync(e.Args[1],e.Args.Length==3&&e.Args[2]=="cpu");Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"level-view-error.txt"),error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length is 2 or 3&&e.Args[0]=="--verify-replace-key")
+  {try{await ReplaceKeyVerification.RunAsync(e.Args[1],e.Args.Length==3&&e.Args[2]=="cpu");Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"replace-key-error.txt"),error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length is 2 or 3&&e.Args[0]=="--verify-fit-campath")
+  {try{await FitCampathVerification.RunAsync(e.Args[1],e.Args.Length==3&&e.Args[2]=="cpu");Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"fit-campath-error.txt"),error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length is 2 or 3&&e.Args[0]=="--verify-save-while-rendering")
+  {try{await SaveWhileRenderingVerification.RunAsync(e.Args[1],e.Args.Length==3?e.Args[2]:"all");Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"save-while-rendering-error.txt"),error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length is 2 or 3&&e.Args[0]=="--verify-memory-watchdog")
+  {try{await MemoryWatchdogVerification.RunAsync(e.Args[1],e.Args.Length==3?e.Args[2]:"all");Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"memory-watchdog-error.txt"),error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length is 2 or 3&&e.Args[0]=="--verify-crash-safety")
+  {try{await CrashSafetyVerification.RunAsync(e.Args[1],e.Args.Length==3?e.Args[2]:"all");Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"crash-safety-error.txt"),error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length==3&&e.Args[0]==CrashSafetyVerification.ProbeFlag)
+  {await CrashSafetyVerification.ProbeAsync(this,e.Args[1],e.Args[2]);return;}
+  if(e.Args.Length is 2 or 3&&e.Args[0]=="--verify-clean-playback")
+  {try{await CleanPlaybackVerification.RunAsync(e.Args[1],e.Args.Length==3?e.Args[2]:"all");Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"clean-playback-error.txt"),error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length is 2 or 3&&e.Args[0]=="--verify-frame-step")
+  {try{await FrameStepVerification.RunAsync(e.Args[1],e.Args.Length==3&&e.Args[2]=="cpu");Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"frame-step-error.txt"),error.ToString());Shutdown(1);}return;}
   if(e.Args.Length is 2 or 3&&e.Args[0]=="--verify-time-curve")
   {try{await TimeCurveVerification.RunAsync(e.Args[1],e.Args.Length==3&&e.Args[2]=="cpu");Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"time-curve-error.txt"),error.ToString());Shutdown(1);}return;}
   if(e.Args.Length is 2 or 3&&e.Args[0]=="--verify-pov-feel")
@@ -216,6 +252,10 @@ public partial class App : Application
   {try{await SmoothViewVerification.RunAsync(e.Args[1],e.Args.Length==3&&e.Args[2]=="cpu");Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"smooth-view-error.txt"),error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==2&&e.Args[0]=="--verify-loop-moments")
   {try{await LoopMomentsVerification.RunAsync(e.Args[1]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"loop-moments-error.txt"),error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length==2&&e.Args[0]=="--verify-thumbnail-still")
+  {try{ThumbnailStillVerification.Run(e.Args[1]);Shutdown(0);}catch(Exception error){File.WriteAllText(e.Args[1]+".error.txt",error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length==2&&e.Args[0]=="--verify-thumbnail-still-render")
+  {try{await ThumbnailStillVerification.RunAsync(e.Args[1]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"thumbnail-still-render-error.txt"),error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==2&&e.Args[0]=="--verify-player-visibility-toggle")
   {try{PlayerToggleVerification.Run(e.Args[1]);Shutdown(0);}catch(Exception error){File.WriteAllText(e.Args[1]+".error.txt",error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==2&&e.Args[0]=="--verify-player-visibility-render")
@@ -376,7 +416,11 @@ public partial class App : Application
   var seed=Path.Combine(AppContext.BaseDirectory,"sample-project","B Site static snapshot.mvmproject");
   // Studio (dolly pass): start screen -> project -> studio editor. MVM_LEGACY_VIEWER=1 opens the previous viewer exactly as before.
   if(studioLaunch)
-  {await StudioStartup.RunAsync(this,e.Args.Length==1?e.Args[0]:null);return;}
+  {
+   // Crash safety and startup checks (CrashReporter, StartupChecks): off-screen runs skip both; MVM_CRASH_REPORTS_OFF=1 skips the reporter.
+   CrashReporter.CrashDialog=ErrorDialog.ShowCrash;CrashReporter.Install(this);StartupChecks.Start(RenderSettings.OutputFolder);
+   await StudioStartup.RunAsync(this,e.Args.Length==1?e.Args[0]:null);return;
+  }
   if(e.Args.Length==0||(e.Args.Length==1&&string.Equals(Path.GetExtension(e.Args[0]),".vrf",StringComparison.OrdinalIgnoreCase))){await ReplayViewerLauncher.ShowAsync(e.Args.Length==1?e.Args[0]:ReplayViewerLauncher.BundledReplay);return;}
   if(e.Args.Length==1&&e.Args[0].EndsWith(".mvmshot.json",StringComparison.OrdinalIgnoreCase))
   {try{(await ReplayViewerLauncher.OpenCinematicAsync(e.Args[0])).Show();}catch(Exception error){new ReplayOpenWindow("Could not open the camera take: "+error.Message).Show();}return;}

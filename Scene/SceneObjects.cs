@@ -14,6 +14,11 @@ sealed record SceneObject
  public double Red {get;init;}=1;public double Green {get;init;}=1;public double Blue {get;init;}=1;public double Temperature {get;init;}
  public double Intensity {get;init;}=4;public double RangeCm {get;init;}=1500;public double RadiusCm {get;init;}=5;public double WidthCm {get;init;}=100;public double HeightCm {get;init;}=100;
  public double InnerCone {get;init;}=20;public double OuterCone {get;init;}=40;public bool Shadows {get;init;}=true;
+ // Screen props only (ScreenProps.cs); never written for lights and props, so their saved form is unchanged.
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public ScreenSettings? Screen {get;init;}
+ // Spray groups ("paint") and image sprays ("decal") only (SprayPaint.cs).
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public PaintSettings? Paint {get;init;}
+ [JsonIgnore] public bool IsLight=>Kind is "point" or "spot" or "rect";
  public override string ToString()=>(Hidden?"○ ":"● ")+Name;
 }
 sealed record SceneObjectPose(SceneObject Object,Matrix3D Transform)
@@ -26,14 +31,18 @@ static class SceneObjects
  public const int MaxObjects=64,MaxLights=16;
  public static void Validate(IReadOnlyList<SceneObject>? list)
  {
-  if(list is null)return;if(list.Any(x=>x is null))throw new InvalidDataException("Scene objects cannot be null.");if(list.Count>MaxObjects||list.Count(x=>x.Kind!="prop")>MaxLights)throw new InvalidDataException("A scene supports 64 objects and 16 lights.");
+  if(list is null)return;if(list.Any(x=>x is null))throw new InvalidDataException("Scene objects cannot be null.");if(list.Count>MaxObjects||list.Count(x=>x.IsLight)>MaxLights)throw new InvalidDataException("A scene supports 64 objects and 16 lights.");
   var ids=new HashSet<string>(StringComparer.Ordinal);
   foreach(var o in list)
   {
    if(o is null||!Guid.TryParseExact(o.Id,"D",out _)||!ids.Add(o.Id))throw new InvalidDataException("Scene objects need unique GUID ids.");
    if(string.IsNullOrWhiteSpace(o.Name)||o.Name.Length>80||o.Name.Any(char.IsControl))throw new InvalidDataException("Object names need 1–80 characters.");
-   if(o.Kind is not ("point" or "spot" or "rect" or "prop"))throw new InvalidDataException("Unknown scene object kind.");
+   if(o.Kind is not ("point" or "spot" or "rect" or "prop" or "screen" or "paint" or "decal"))throw new InvalidDataException("Unknown scene object kind.");
    if(o.Kind=="prop"&&!AssetId(o.Asset)||o.Kind!="prop"&&o.Asset is not null)throw new InvalidDataException("Choose a native prop from the catalog.");
+   if((o.Kind=="screen")!=(o.Screen is not null))throw new InvalidDataException("Only screen objects carry screen settings.");o.Screen?.Validate();
+   if(SprayPaint.IsPaint(o)!=(o.Paint is not null))throw new InvalidDataException("Only spray groups and image sprays carry paint.");o.Paint?.Validate(o.Kind);
+   if(SprayPaint.IsPaint(o)&&o.Attachment!="world")throw new InvalidDataException("Paint stays on the map: it cannot be attached to a player.");
+   if(o.Kind=="paint"&&(o.X,o.Y,o.Z,o.Yaw,o.Pitch,o.Roll,o.ScaleX,o.ScaleY,o.ScaleZ)!=(0,0,0,0,0,0,1,1,1))throw new InvalidDataException("A spray group's strokes are in map space; it has no transform.");
    if(o.Attachment is not ("world" or "root" or "head")||o.Player is < -1 or >63||o.Attachment!="world"&&o.Player<0)throw new InvalidDataException("Choose a recorded player for the attachment.");
    foreach(var f in ObjectKeyCatalog.Fields){var v=f.Read(o);if(v.Any(x=>!double.IsFinite(x)||x<f.Min||x>f.Max))throw new InvalidDataException($"{o.Name}: {f.Label} is out of range.");}
    if(o.Temperature!=0&&o.Temperature<1000)throw new InvalidDataException("Temperature must be 0 (colour) or 1000–40000 K.");

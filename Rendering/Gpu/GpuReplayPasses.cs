@@ -219,7 +219,7 @@ static class TracedPassComposer
     var denominator=layer switch{RenderLayer.Players=>N-cV-cF,RenderLayer.FirstPerson=>N-cV,_=>N};var count=layer switch{RenderLayer.Players=>cP,RenderLayer.FirstPerson=>cF,_=>cV};
     alpha[i]=denominator>.5f?Math.Clamp(count/denominator,0,1):0;
    }
-   var matte=new byte[n];for(var i=0;i<n;i++)matte[i]=(byte)Math.Round(alpha[i]*255);image.Matte=matte;
+   var matte=new byte[n];var fine=new ushort[n];for(var i=0;i<n;i++){matte[i]=(byte)Math.Round(alpha[i]*255);fine[i]=(ushort)Math.Round(alpha[i]*65535);}image.Matte=matte;image.Matte16=fine;
    if(VisibleColour(settings,layer))
    {
     var cut=raw.NoAdditive!;var beauty=new byte[n*4];

@@ -39,8 +39,8 @@ sealed partial class GpuWorldRenderer
  internal static string PerSampleTraceSourceForChecks(string prefix,TraceFeatures f,bool specialize,bool packedTriangles)=>TraceCommon+prefix+TraceFeatureDefines(f,specialize,packedTriangles)+TraceShaderSource;
  // Every atmosphere uniform the trace kernel reads is zero or off unless one of these holds.
  internal static bool TraceAtmosphereReachable(AtmosphereFrame a)=>a.Active||a.Night>0||a.Flash>0||a.Rain>0||a.Wetness>0||a.Wet||a.RainOn;
- // The count SetObjectLights uploads as uObjectLights.
- internal static int ObjectLightCount(CompositionSettings settings,long time)=>Math.Min(SceneObjects.MaxLights,SceneObjects.At(settings,time).Count(o=>o.Object.Kind!="prop"&&o.Object.Intensity>0));
+ // The count SetObjectLights uploads as uObjectLights (screens that may light count too; a black picture adds none).
+ internal static int ObjectLightCount(CompositionSettings settings,long time)=>Math.Min(SceneObjects.MaxLights,SceneObjects.At(settings,time).Count(o=>o.Object.IsLight&&o.Object.Intensity>0||o.Object.Screen is {On:true,Light:>0,Brightness:>0}));
  internal static string TraceSourceForChecks=>TraceCommon+TraceShaderSource;
  sealed class TraceVariantBuild(int shader,int program,string defines)
  {public int Shader=shader;public readonly int Program=program;public readonly string Defines=defines;public bool Ready;public readonly Stopwatch Clock=Stopwatch.StartNew();}

@@ -70,7 +70,7 @@ sealed record CineLoop
 }
 sealed class CineProject
 {
- public const string FormatId="mvm-cine-project-1",TabShot="shot",TabPlayer="player";
+ public const string FormatId="mvm-cine-project-1",TabShot="shot",TabPlayer="player";public const double DefaultFov=103;// the lens a new project starts with
  [JsonRequired] public string Format {get;set;}=FormatId;
  [JsonRequired] public string Name {get;set;}="";
  [JsonRequired] public DateTimeOffset CreatedUtc {get;set;}
@@ -81,8 +81,8 @@ sealed class CineProject
  [JsonRequired] public long PlayheadMs {get;set;}
  [JsonRequired] public string ActiveTab {get;set;}=TabShot;
  [JsonRequired] public int SelectedPlayer {get;set;}=-1;   // MatchPlayer.Index; -1 = the recording player
- public double PlayerCameraFov {get;set;}=103;             // optional for projects written before independent lens controls
- public double ShotCameraFov {get;set;}=103;
+ public double PlayerCameraFov {get;set;}=DefaultFov;            // optional for projects written before independent lens controls
+ public double ShotCameraFov {get;set;}=DefaultFov;
  public ReplayWorkArea? WorkArea {get;set;}
  public ViewportDisplayMode ViewportMode {get;set;}=ViewportDisplayMode.Lit;
  public ReplayAudioTrack? Audio {get;set;}
@@ -456,15 +456,23 @@ sealed class CineProjectSession
    catch(Exception error)when(error is IOException or UnauthorizedAccessException){}
    finally{try{if(File.Exists(temporary))File.Delete(temporary);}catch(Exception error)when(error is IOException or UnauthorizedAccessException){}}
   }
-  var name=Path.GetFileNameWithoutExtension(PathName);if(name.Length>80)name=name[..80];
-  foreach(var folder in new[]{Path.GetDirectoryName(PathName)!,store.ProjectsFolder}.Distinct(StringComparer.OrdinalIgnoreCase))
+  var destination=WriteRecoveryCopy(PathName,Project.Name,store.ProjectsFolder,bytes);if(destination is not null){recoveryPath=destination;recoveryHash=CineProjectStore.Hash(bytes);}
+  return destination;
+ }
+ // <name>.unsaved-recovery.<guid>.mvmcine beside the project (its folder must exist), else in the Projects folder (created when missing).
+ // Never overwrites; null when neither folder can be written. Also used by the crash handler (CrashReporter), where projectPath is null
+ // for a project that was never saved and name is its display name.
+ internal static string? WriteRecoveryCopy(string? projectPath,string name,string projectsFolder,byte[] bytes)
+ {
+  name=projectPath is null?string.Concat(name.Select(c=>Path.GetInvalidFileNameChars().Contains(c)?'_':c)).Trim():Path.GetFileNameWithoutExtension(projectPath);if(name.Length==0)name="Untitled";if(name.Length>80)name=name[..80];
+  foreach(var folder in (projectPath is null?[projectsFolder]:new[]{Path.GetDirectoryName(projectPath)!,projectsFolder}).Distinct(StringComparer.OrdinalIgnoreCase))
   {
    string? temporary=null;
    try
    {
-    if(!Directory.Exists(folder)){if(!string.Equals(folder,store.ProjectsFolder,StringComparison.OrdinalIgnoreCase))continue;Directory.CreateDirectory(folder);}
+    if(!Directory.Exists(folder)){if(!string.Equals(folder,projectsFolder,StringComparison.OrdinalIgnoreCase))continue;Directory.CreateDirectory(folder);}
     var destination=Path.Combine(folder,name+".unsaved-recovery."+Guid.NewGuid().ToString("N")+CineProjectStore.Extension);temporary=destination+".tmp";
-    WriteNew(temporary,bytes);File.Move(temporary,destination);temporary=null;recoveryPath=destination;recoveryHash=CineProjectStore.Hash(bytes);return destination;
+    WriteNew(temporary,bytes);File.Move(temporary,destination);temporary=null;return destination;
    }
    catch(Exception error)when(error is IOException or UnauthorizedAccessException){}
    finally{if(temporary is not null)try{File.Delete(temporary);}catch(Exception error)when(error is IOException or UnauthorizedAccessException){}}

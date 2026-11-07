@@ -139,7 +139,7 @@ static class TimelineVerification
   foreach(var expectedEvent in isoEvents)
   {
    userSeq.Fit(expectedEvent.TimeMs-1000,expectedEvent.TimeMs+1000);Lay(userSeq,1600);Move(userSeq,new Point(0,0));var eventPixels=Pixels(userSeq,1600);var row=userSeq.LaneForChecks("Kills")!.Value;
-   Check(userSeq.LabelsDrawn.Contains(expectedEvent.Label)&&At(eventPixels,1600,Math.Floor(userSeq.XForChecks(expectedEvent.TimeMs)),row.Top+30)==expectedEvent.Color,$"Iso {expectedEvent.Kind.ToLowerInvariant()} at {expectedEvent.TimeMs} ms renders the exact counterparty label and semantic tick color");
+   Check(userSeq.LabelsDrawn.Contains(expectedEvent.Label)&&At(eventPixels,1600,Math.Floor(userSeq.XForChecks(expectedEvent.TimeMs)),row.Top+22)==expectedEvent.Color,$"Iso {expectedEvent.Kind.ToLowerInvariant()} at {expectedEvent.TimeMs} ms renders the exact counterparty label and semantic tick color");
   }
   userSeq.Fit(67639,87639);Lay(userSeq,1600);Move(userSeq,new Point(userSeq.XForChecks(77639),UserLane("Kills")));Check((userSeq.HoverText??"").StartsWith("Iso died to Miks")&&!(userSeq.HoverText??"").Contains("›"),"The death hover explicitly says Iso died to Miks without a generic killer/victim arrow");Render(userSeq,1600,"timeline-iso-death-detail.png","20-second view of Iso's recorded death to Miks");
   userSeq.SelectedPlayer=jett;Check(userSeq.SelectedEventsForChecks.All(e=>e.Color==(e.Kind=="Kill"?SequencerTimeline.KillArgb:SequencerTimeline.DeathArgb)),"Changing to the other team preserves the same kill/death color meanings");
@@ -235,8 +235,9 @@ static class TimelineVerification
   Check(defuseTip.Contains("Spike defused · Reyna · A · #1306")&&defuseTip.Contains("Agent names and teams inferred"),"The defuse hover card names the defuser and carries the inferred line",defuseTip.Replace("\n"," / "));
   dx=seq.XForChecks(600000);Down(seq,MouseButton.Left,new Point(dx,Lane("Kills")),2);Up(seq,MouseButton.Left,new Point(dx,Lane("Kills")));
   Check(seq.ViewStart==0&&seq.ViewEnd==1016006,"Double-click on an already fitted round goes back to the whole match",$"{seq.ViewStart}–{seq.ViewEnd}");
-  dx=seq.XForChecks(463000);Down(seq,MouseButton.Left,new Point(dx,ky),2);Up(seq,MouseButton.Left,new Point(dx,ky));var fitk=seq.FitViewForChecks(459000,469500);
-  Check(Math.Abs(seq.ViewStart-fitk.Start)<1e-6&&Math.Abs(seq.ViewEnd-fitk.End)<1e-6,"Double-click on the keys row fits the keys",$"{seq.ViewStart:0}–{seq.ViewEnd:0}");
+  // a double-click on a key itself goes to that key (KeyDoubleClicked, --verify-replace-key); empty space in the keys row fits the keys
+  dx=seq.XForChecks(600000);Down(seq,MouseButton.Left,new Point(dx,ky),2);Up(seq,MouseButton.Left,new Point(dx,ky));var fitk=seq.FitViewForChecks(459000,469500);
+  Check(Math.Abs(seq.ViewStart-fitk.Start)<1e-6&&Math.Abs(seq.ViewEnd-fitk.End)<1e-6,"Double-click on empty space in the keys row fits the keys",$"{seq.ViewStart:0}–{seq.ViewEnd:0}");
   // playhead moves only redraw the overlay
   seq.Fit(440000,480000);Lay(seq,1600);var renders0=seq.RenderCount;var pxA=Pixels(seq,1600);var renders1=seq.RenderCount;seq.Playhead=470000;var pxB=Pixels(seq,1600);
   var at=(int)Math.Round(seq.XForChecks(470000));Check(seq.RenderCount==renders1&&At(pxA,1600,at,Lane("Rounds")+5)!=At(pxB,1600,at,Lane("Rounds")+5),"Moving the playhead redraws only the overlay (no OnRender) and the new playhead is drawn",$"OnRender calls {renders0}->{renders1}->{seq.RenderCount}");
@@ -260,6 +261,17 @@ static class TimelineVerification
   var lc=legacy.RenderCount;legacy.SetTracks([new ReplaySegment(458759,470228)],[..keys.Select(Copy)],"Shot camera",2,null);Lay(legacy,1600);var legacySame=legacy.RenderCount-lc;
   legacy.SetTracks([new ReplaySegment(458759,470228)],keys,"Shot camera",2,(460000,466000));Lay(legacy,1600);var legacyRange=legacy.RenderCount-lc;
   Check(legacySame==0&&legacyRange==1,"Per-frame SetTracks with new but equal arrays does not re-render; a changed editable range does",$"unchanged {legacySame}, changed {legacyRange}");
+  // keyframe lanes first: campath and Scene keys sit under Rounds; Scene property lanes open while they fit the panel, fold when they would not
+  var auto=new SequencerTimeline();auto.SetRange(0,1016006,false);auto.Fit(455000,475000);auto.SetMatch(f.Rounds,f.Players,f.Markers,rec);auto.SetKeys([Key(461000),Key(468000)],"Campath",-1);auto.Playhead=464000;
+  SceneLane Prop(int i)=>new("p"+i,"Property "+(i+1),[new SceneLaneKey(462000+i*300,"linear","1"),new SceneLaneKey(467000-i*300,"linear","2")],false);
+  auto.VisibleHeight=160;auto.SetSceneKeys([..Enumerable.Range(0,2).Select(Prop)]);Lay(auto,1600);var autoRounds=auto.LaneForChecks("Rounds")!.Value;var autoKeys=auto.LaneForChecks("Keys")!.Value;var autoScene=auto.LaneForChecks("Scene")!.Value;
+  Check(autoKeys.Top==autoRounds.Top+autoRounds.Height&&autoScene.Top==autoKeys.Top+autoKeys.Height&&auto.LaneForChecks("Kills")!.Value.Top>=auto.RowsForChecks.Where(r=>r.Lane=="SceneProperty").Max(r=>r.Top+r.Height),"Campath and Scene key lanes sit right under Rounds, above the match lanes");
+  Check(auto.SceneExpanded&&!auto.SceneExpandedByUser&&auto.RowsForChecks.Count(r=>r.Lane=="SceneProperty")==2&&auto.RowsForChecks.Where(r=>r.Lane=="SceneProperty").Max(r=>r.Top+r.Height)<=160,"Scene property lanes that fit the visible height open by themselves");Render(auto,1600,"timeline-keyframes-open.png","Campath + 2 Scene properties under Rounds, lanes open (fit 160 px)");
+  auto.SetSceneKeys([..Enumerable.Range(0,6).Select(Prop)]);Lay(auto,1600);autoScene=auto.LaneForChecks("Scene")!.Value;
+  Check(!auto.SceneExpanded&&auto.LaneForChecks("SceneProperty") is null&&autoScene.Top+autoScene.Height<=160&&auto.SceneTimesForChecks.Length==12,"Scene property lanes that would not fit fold into the Scene keys lane, which keeps every key time in view");Render(auto,1600,"timeline-keyframes-folded.png","Campath + 6 Scene properties folded into the summary lane (160 px visible)");
+  auto.ClickSceneHeaderForChecks();Lay(auto,1600);Check(auto.SceneExpanded&&auto.SceneExpandedByUser&&auto.RowsForChecks.Count(r=>r.Lane=="SceneProperty")==6,"Clicking the Scene keys header opens every property lane anyway");
+  auto.SetSceneKeys([..Enumerable.Range(0,7).Select(Prop)]);auto.VisibleHeight=150;Lay(auto,1600);Check(auto.SceneExpanded,"The user's open choice holds when lanes or the panel height change");
+  auto.ClickSceneHeaderForChecks();auto.SetSceneKeys([Prop(0)]);auto.VisibleHeight=400;Lay(auto,1600);Check(!auto.SceneExpanded&&auto.LaneForChecks("SceneProperty") is null,"A collapse choice holds too, even when the lanes would fit");
   var threw="";
   try
   {

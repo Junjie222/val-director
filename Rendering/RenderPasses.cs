@@ -70,6 +70,8 @@ sealed record RenderPassSettings
 sealed class PassLayerImage
 {
  public byte[]? Beauty;public byte[]? Matte;public float[]? Depth;public float[]? Normal;public byte[]? Surface;
+ // Players / First-person / Effects: the same matte at 16-bit precision (0..65535), for the Thumbnail still; pass streams stay 8-bit.
+ public ushort[]? Matte16;
 }
 sealed class PassFrame(int width,int height)
 {
@@ -106,7 +108,7 @@ static class RenderPassComposer
     // the group layers are premultiplied and ungraded on the GPU: grade them here, unpremultiplied (no bloom)
     if(layer is not (RenderLayer.Everything or RenderLayer.World))small=CompositionProcessor.ApplyPremultipliedBgra(small,w,h,composition);
     image.Beauty=small;
-    if(layer is not (RenderLayer.Everything or RenderLayer.World)){var m=new byte[w*h];for(var i=0;i<m.Length;i++)m[i]=small[i*4+3];image.Matte=m;}
+    if(layer is not (RenderLayer.Everything or RenderLayer.World)){var m=new byte[w*h];for(var i=0;i<m.Length;i++)m[i]=small[i*4+3];image.Matte=m;image.Matte16=Alpha16(colour,m,w,h,ss);}
    }
    if(raw.Data.TryGetValue(layer,out var data))
    {
@@ -116,6 +118,13 @@ static class RenderPassComposer
    if(!wantsBeauty&&layer!=RenderLayer.Everything)image.Beauty=null;
   }
   return frame;
+ }
+ // The supersampled alpha mean at 16 bits; zero where the 8-bit matte is (letterbox bars clear a layer's alpha after grading).
+ static ushort[] Alpha16(byte[] big,byte[] matte,int w,int h,int ss)
+ {
+  var result=new ushort[w*h];var bw=w*ss;var d=ss*ss*255;
+  Parallel.For(0,h,y=>{for(var x=0;x<w;x++){var o=y*w+x;if(matte[o]==0)continue;var sum=0;for(var yy=0;yy<ss;yy++)for(var xx=0;xx<ss;xx++)sum+=big[((y*ss+yy)*bw+x*ss+xx)*4+3];result[o]=(ushort)((sum*65535L+d/2)/d);}});
+  return result;
  }
  internal static byte[] GroupCoverage(byte[] groups,int w,int h,int ss)
  {

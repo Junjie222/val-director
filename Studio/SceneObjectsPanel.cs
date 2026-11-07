@@ -4,7 +4,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Media3D;
 namespace ValorantMvm;
-sealed class SceneObjectsPanel : StackPanel
+sealed partial class SceneObjectsPanel : StackPanel
 {
  readonly SceneKeyBinding binding;readonly Func<CameraPose> camera;readonly MatchData match;readonly NativePropCatalog catalog;readonly ListBox outliner;readonly StackPanel detail=new();readonly ComboBox picker=new(){IsEditable=true,IsTextSearchEnabled=false,MaxDropDownHeight=300};
  readonly List<Action> refresh=[];SceneKeyRows rows;bool updating;string? selected;readonly List<ValueField> fields=[];readonly ComboBox category=new(){Name="NativePropCategory",ItemsSource=new[]{"All","Vegetation","Props","Weapons","Abilities","Map"},SelectedIndex=0};
@@ -17,10 +17,11 @@ sealed class SceneObjectsPanel : StackPanel
   Name="SceneObjectsPanel";Focusable=true;binding=keys;camera=pose;this.match=match;catalog=new(scene);outliner=list;rows=NewRows();var body=Props.Section(this,"Scene objects",true,"SceneObjectsSection",()=>RenderSettings.Composition.Objects is {Count:>0} a?$"{a.Count} objects":"No objects");
   Props.Buttons(body,Props.Command("Point","ObjectAddPoint",()=>Add("point")),Props.Command("Spotlight","ObjectAddSpot",()=>Add("spot"),"Add a cone-shaped light in front of the camera, aimed where you look."),Props.Command("Area","ObjectAddRect",()=>Add("rect")));
   Props.Buttons(body,Props.Command("Downward spotlight","ObjectAddDownwardSpot",AddDownwardSpotlight,"Place a spotlight 3 m above the point 3 m in front of the camera, aimed straight down. Move it with the coloured axes."));
+  AddScreenButtons(body);
   Props.Row(body,"Asset category",category);category.SelectionChanged+=(s,e)=>{if(updating)return;updating=true;try{picker.SelectedItem=null;picker.Text="";FilterProps();}finally{updating=false;}};
   picker.Name="NativePropPicker";FilterProps();picker.MinWidth=120;picker.ToolTip="Search native plants, props, weapons, abilities and map meshes. Canopy/trunk parts are labelled separately.";picker.AddHandler(TextBox.TextChangedEvent,new TextChangedEventHandler((s,e)=>{if(updating||picker.SelectedItem is not null)return;FilterProps();picker.IsDropDownOpen=true;}));Props.Row(body,"Native prop",picker);
   Props.Buttons(body,Props.Command("Place prop","ObjectAddProp",()=>{if(picker.SelectedItem is NativePropEntry p)Add("prop",p);else Message?.Invoke("Choose a recovered mesh from the list.");}));body.Children.Add(detail);
-  outliner.SelectionChanged+=(s,e)=>{if(!updating&&outliner.SelectedItem is SceneObject o)Select(o.Id);};Rebuild();
+  outliner.SelectionChanged+=(s,e)=>{if(!updating&&outliner.SelectedItem is SceneObject o)Select(o.Id);};PaintSection();Rebuild();
  }
  void FilterProps(){var group=category.SelectedItem as string??"All";var q=picker.Text;picker.ItemsSource=catalog.Entries.Where(x=>(group=="All"||x.Group==group)&&(x.Name+" "+x.Group+" "+x.Source).Contains(q,StringComparison.OrdinalIgnoreCase)).OrderBy(x=>x.Group=="Vegetation"?0:1).ThenBy(x=>x.Name,StringComparer.OrdinalIgnoreCase).Take(250).ToArray();}
  SceneKeyRows NewRows(){var r=new SceneKeyRows(()=>RenderSettings.Composition,s=>RenderSettings.Composition=s);r.Bind(binding);r.GestureStarted+=()=>GestureStarted?.Invoke();r.GestureCancelled+=()=>GestureCancelled?.Invoke();r.Failed+=m=>Message?.Invoke(m);r.Edited+=()=>{Refresh();Changed?.Invoke();};return r;}
@@ -56,7 +57,7 @@ sealed class SceneObjectsPanel : StackPanel
  internal void Edit(Func<SceneObject,SceneObject> edit,object? gesture=null)
  {if(selected is null)return;try{if(rows.Apply(s=>s with{Objects=s.Objects?.Select(o=>o.Id==selected?edit(o):o).ToArray()},gesture)){Refresh();Changed?.Invoke();}}catch(Exception e){Message?.Invoke(e.Message);}}
  internal bool SetTransformMode(bool rotation)
- {if(Selected is null)return false;DragCancel.CancelActive();RotationMode=rotation;OpenEditor();SelectionChanged?.Invoke();Message?.Invoke(rotation?"Rotate object: drag a coloured ring. G returns to move; Shift makes fine adjustments.":"Move object: drag a coloured axis or a position value. R switches to rotate; Shift makes fine adjustments.");return true;}
+ {if(Selected is null||Selected.Kind=="paint")return false;DragCancel.CancelActive();RotationMode=rotation;OpenEditor();SelectionChanged?.Invoke();Message?.Invoke(rotation?"Rotate object: drag a coloured ring. G returns to move; Shift makes fine adjustments.":"Move object: drag a coloured axis or a position value. R switches to rotate; Shift makes fine adjustments.");return true;}
  internal void Rotate(Vector3D localAxis,double degrees,object token)
  {if(!double.IsFinite(degrees)||Math.Abs(degrees)<1e-12)return;Edit(o=>{var a=SceneObjectTransforms.RotateLocal(o.Yaw,o.Pitch,o.Roll,localAxis,degrees);return o with{Yaw=a.Yaw,Pitch=a.Pitch,Roll=a.Roll};},token);}
  internal void Move(Vector3D worldDelta,object token)
@@ -68,12 +69,15 @@ sealed class SceneObjectsPanel : StackPanel
  {
   updating=true;try{outliner.ItemsSource=RenderSettings.Composition.Objects;outliner.SelectedItem=Selected;detail.Children.Clear();refresh.Clear();fields.Clear();rows=NewRows();if(Selected is not { } o){detail.Children.Add(Props.Note("Select an object to edit it."));return;}
    var name=new TextBox{Name="ObjectName",Text=o.Name};Props.Row(detail,"Name",name);refresh.Add(()=>{if(!name.IsKeyboardFocusWithin&&Shown is { } shown)name.Text=shown.Name;});void Rename(){if(!updating)Edit(v=>v with{Name=name.Text.Trim()});}name.LostKeyboardFocus+=(s,e)=>Rename();name.KeyDown+=(s,e)=>{if(e.Key==Key.Enter){Rename();if(name.IsKeyboardFocusWithin&&!outliner.Focus())Focus();e.Handled=true;}};
-   Props.Buttons(detail,Props.Command("Duplicate","ObjectDuplicate",Duplicate),Props.Command("Delete","ObjectDelete",Delete));Props.Buttons(detail,Props.Command("Move (G)","ObjectMoveMode",()=>SetTransformMode(false)),Props.Command("Rotate (R)","ObjectRotateMode",()=>SetTransformMode(true)));detail.Children.Add(Props.Note("Drag white values to update live. Shift = fine; Esc or right-click cancels a drag."));var visible=Props.Toggle(detail,"Visible","ObjectVisible",v=>{if(!updating)Edit(x=>x with{Hidden=!v});});refresh.Add(()=>visible.IsChecked=Shown?.Hidden==false);
+   Props.Buttons(detail,Props.Command("Duplicate","ObjectDuplicate",Duplicate),Props.Command("Delete","ObjectDelete",Delete));if(o.Kind!="paint")Props.Buttons(detail,Props.Command("Move (G)","ObjectMoveMode",()=>SetTransformMode(false)),Props.Command("Rotate (R)","ObjectRotateMode",()=>SetTransformMode(true)));if(!SprayPaint.IsPaint(o))detail.Children.Add(Props.Note("Drag white values to update live. Shift = fine; Esc or right-click cancels a drag."));var visible=Props.Toggle(detail,"Visible","ObjectVisible",v=>{if(!updating)Edit(x=>x with{Hidden=!v});});refresh.Add(()=>visible.IsChecked=Shown?.Hidden==false);
+   // Spray groups have no transform (their strokes are in map space); image sprays are placed, turned and sized but never attached.
+   if(o.Kind=="paint"){PaintRows(o);return;}if(o.Kind=="decal"){foreach(var id in new[]{"x","y","z","yaw","pitch","roll","width","height"})Field(detail,id);DecalRows(o);return;}
    if(o.Kind=="spot")Props.Buttons(detail,Props.Command("Point down","ObjectSpotPointDown",PointDown,"Aim this spotlight vertically down, keeping its position and attachment."));
    foreach(var id in new[]{"x","y","z","yaw","pitch","roll","sx","sy","sz"})Field(detail,id);
    var attach=new ComboBox{Name="ObjectAttachment",ItemsSource=new[]{"World","Player root","Player head"},SelectedIndex=o.Attachment=="root"?1:o.Attachment=="head"?2:0};Props.Row(detail,"Attach to",attach,"Missing, dead or unobserved players hide the object. Head uses the recorded view and eye-height anchor.");attach.SelectionChanged+=(s,e)=>{if(!updating)Edit(v=>v with{Attachment=attach.SelectedIndex==1?"root":attach.SelectedIndex==2?"head":"world",Player=v.Player<0?match.RecordingPlayer:v.Player});};
    var player=new ComboBox{Name="ObjectPlayer",ItemsSource=match.Players,DisplayMemberPath="Label",SelectedIndex=o.Player>=0&&o.Player<match.Players.Count?o.Player:match.RecordingPlayer};Props.Row(detail,"Player",player);refresh.Add(()=>{if(Shown is { } v){attach.SelectedIndex=v.Attachment=="root"?1:v.Attachment=="head"?2:0;player.SelectedIndex=v.Player>=0?v.Player:match.RecordingPlayer;}});player.SelectionChanged+=(s,e)=>{if(!updating&&player.SelectedIndex>=0)Edit(v=>v with{Player=player.SelectedIndex});};
-   if(o.Kind!="prop")
+   if(o.Kind=="screen")ScreenRows(o);
+   if(o.IsLight)
    {
     var colour=new ColorField("ObjectColour",[("White",Colors.White),("Blue",Color.FromRgb(80,130,255)),("Warm",Color.FromRgb(255,150,70))]);Props.KeyRow(detail,"Colour",colour,rows.Add(ObjectKeyCatalog.Id(o.Id,"colour"),colour,m=>colour.KeyState=m));colour.ColorChanged+=c=>{if(!updating)Edit(v=>v with{Red=c.R/255d,Green=c.G/255d,Blue=c.B/255d,Temperature=0},colour.Gesture);};colour.DragCancelled+=Cancel;refresh.Add(()=>{if(Shown is { } v)colour.SetValue(Color.FromRgb((byte)(v.Red*255),(byte)(v.Green*255),(byte)(v.Blue*255)));});
     foreach(var id in new[]{"temperature","intensity","range","radius"})Field(detail,id);if(o.Kind=="rect")foreach(var id in new[]{"width","height"})Field(detail,id);if(o.Kind=="spot")
@@ -82,7 +86,7 @@ sealed class SceneObjectsPanel : StackPanel
      detail.Children.Add(Props.Note("Inner cone is full brightness; outer cone is the soft edge. The viewport cone is a placement guide. The light illuminates surfaces; it does not add a visible beam in fog."));
     }
    }
-   var shadows=Props.Toggle(detail,"Shadows","ObjectShadows",v=>{if(!updating)Edit(x=>x with{Shadows=v});},o.Kind=="prop"?"Prop casts directional sun shadows in raster; traced geometry also occludes light.":"Shadow rays in Rendered view and traced exports. Raster point, spot and area lights are unshadowed.");refresh.Add(()=>shadows.IsChecked=Shown?.Shadows==true);
+   var shadows=Props.Toggle(detail,"Shadows","ObjectShadows",v=>{if(!updating)Edit(x=>x with{Shadows=v});},o.Kind is "prop" or "screen"?"Casts directional sun shadows in raster; traced geometry also occludes light.":"Shadow rays in Rendered view and traced exports. Raster point, spot and area lights are unshadowed.");refresh.Add(()=>shadows.IsChecked=Shown?.Shadows==true);
   }finally{updating=false;Refresh();}
  }
  void Field(Panel p,string id)
@@ -92,5 +96,5 @@ sealed class SceneObjectsPanel : StackPanel
  }
  internal bool Commit()=>fields.All(f=>f.CommitPending());
  internal void Refresh(){if(selected is not null&&Selected is null){selected=null;Rebuild();return;}updating=true;try{foreach(var r in refresh)r();rows.Refresh();outliner.ItemsSource=RenderSettings.Composition.Objects;outliner.SelectedItem=Selected;}finally{updating=false;}}
- internal void ProjectChanged(){selected=null;Rebuild();SelectionChanged?.Invoke();}
+ internal void ProjectChanged(){PaintCancel();selected=null;Rebuild();SelectionChanged?.Invoke();}
 }

@@ -124,6 +124,11 @@ sealed partial class GpuWorldRenderer
    else{float blob=turfNoise(q/2.6)*0.7+turfNoise(q/0.9)*0.3;float fall=1.0-smoothstep(0.1*R,R*1.3,r);e=smoothstep(0.78-0.5*fall,0.84-0.5*fall,blob);}
    cover=max(cover,e*s);}
    return cover;}
+  // Blood over White world (MVM_BLOOD_WHITE_WORLD_OFF=1 = bleached): the same red stain the map's blood uses, multiplied into the white
+  // target so it keeps the white map's shading; a colour-wave drain greys it like everything else.
+  uniform bool uBloodWhiteWorld;
+  vec3 bloodStain(float b,float drain){vec3 s=mix(vec3(1.0),vec3(0.42,0.035,0.04),b);return mix(s,vec3(dot(s,vec3(0.2126,0.7152,0.0722))),drain);}
+  """+PaintTraceGlsl+"""
   // Colour wave (ColourWaves.cs): x = how much to desaturate, y = front glow at a world position. Waves arrive newest first; in Colour returns
   // the newest kill alone sets the grey (it supersedes older ones), in Colour drains every wave adds its grey sphere. The glow is a thin rim.
   vec2 colourWave(vec3 p){float desat=0.0,glow=0.0;for(int i=0;i<uWaveCount;i++){float d=distance(p,uWaveA[i].xyz);float inside=1.0-smoothstep(max(0.0,uWaveA[i].w-uWaveB[i].x),uWaveA[i].w,d);if(i==0||uWaveB[i].z>0.5)desat=max(desat,uWaveB[i].y*(uWaveB[i].z<0.5?1.0-inside:inside));float f=(d-uWaveA[i].w)/max(8.0,uWaveB[i].x*0.15);glow+=uWaveB[i].w*exp(-f*f);}return vec2(desat,glow);}
@@ -465,7 +470,10 @@ sealed partial class GpuWorldRenderer
    #ifdef MVM_PASS_AOVS
    int pg=-1;vec3 pn=vec3(0.0),fxV=vec3(0.0),fxP=vec3(0.0);float pz=0.0;
    #endif
-   vec3 radiance=vec3(0.0),through=vec3(1.0),primaryAdditive=vec3(0.0),atmBg=vec3(0.0);bool background=false,whiteWorldHit=false,whiteWorldSky=false;vec3 whiteWorldBase=vec3(0.0);float whiteWorldReflection=0.0;bool reflectWhite=false;float coatThrough=1.0;vec3 firstHit=vec3(0.0);bool hitSet=false;int glassPasses=0;vec3 aovAlbedo=vec3(0.0),aovNormal=vec3(0.0);float aovDepth=0.0;bool aovSet=false;
+   vec3 radiance=vec3(0.0),through=vec3(1.0),primaryAdditive=vec3(0.0),atmBg=vec3(0.0);bool background=false,whiteWorldHit=false,whiteWorldSky=false;vec3 whiteWorldBase=vec3(0.0);float whiteWorldReflection=0.0,whiteBlood=0.0,whiteWave=0.0;bool reflectWhite=false;float coatThrough=1.0;vec3 firstHit=vec3(0.0);bool hitSet=false;int glassPasses=0;vec3 aovAlbedo=vec3(0.0),aovNormal=vec3(0.0);float aovDepth=0.0;bool aovSet=false;
+   #ifdef MVM_PAINT
+   vec4 whitePaint=vec4(0.0);float whitePaintKeep=0.0;
+   #endif
    for(int bounce=0;bounce<=uMaxBounces;bounce++){
     float t;uint ti;vec2 bc;
     #ifdef MVM_LOW_NOISE
@@ -517,10 +525,15 @@ sealed partial class GpuWorldRenderer
     // Bounced illumination on actors stays as recorded.
     bool whiteHere=GATE_WHITE&&matGroup[tr.w]==0u&&(bounce==0||bounce==1&&uWhiteReflectFix&&whiteWorldReflection>0.0);
     if(bounce==1&&uWhiteReflectFix&&whiteWorldReflection>0.0)reflectWhite=whiteHere;
-    if(whiteHere){base=mix(base,vec3(1.0),uWhiteWorldAmount);if(bounce==0)whiteWorldHit=true;}
+    if(whiteHere){base=mix(base,vec3(1.0),uWhiteWorldAmount);if(bounce==0){whiteWorldHit=true;whiteBlood=0.0;}}
     if(uTurfCount>0&&tr.w<uint(uTurfWorldMaterials)&&!(m.info.x>=5.0&&m.info.x<7.5)){vec4 t=turf(p,ng);base=mix(base,t.rgb,t.w);}
-    if(uBloodCount>0&&tr.w<uint(uTurfWorldMaterials)&&!(m.info.x>=5.0&&m.info.x<7.5)){float b=blood(p,ng);base=mix(base,vec3(0.09,0.004,0.005),b);}
-    if(GATE_WAVE&&bounce==0&&!(m.info.x>=5.0&&m.info.x<7.5)){vec2 cw=colourWave(p);base=mix(base,vec3(dot(base,vec3(0.2126,0.7152,0.0722))),cw.x);radiance+=through*uWaveGlowColor*cw.y*0.6;}
+    if(uBloodCount>0&&tr.w<uint(uTurfWorldMaterials)&&!(m.info.x>=5.0&&m.info.x<7.5)){float b=blood(p,ng);base=mix(base,vec3(0.09,0.004,0.005),b);if(whiteHere&&bounce==0&&uBloodWhiteWorld)whiteBlood=b;}
+    #ifdef MVM_PAINT
+    // Spray paint on map surfaces (GpuSprayPaint.cs): the linear paint colour replaces the albedo; a camera hit on the white map keeps it for the white target.
+    if(whiteHere&&bounce==0)whitePaint=vec4(0.0);
+    if(tr.w<uint(uTurfWorldMaterials)&&!(m.info.x>=5.0&&m.info.x<7.5)){float pk;vec4 pc=paintAt(p,ng,bounce==0?t*uPaintPixel:4.0,pk);if(pc.a>0.0){vec3 pl=srgbLin(pc.rgb);base=mix(base,pl,pc.a);if(whiteHere&&bounce==0){whitePaint=vec4(pl,pc.a);whitePaintKeep=pk;}}}
+    #endif
+    if(GATE_WAVE&&bounce==0&&!(m.info.x>=5.0&&m.info.x<7.5)){vec2 cw=colourWave(p);whiteWave=cw.x;base=mix(base,vec3(dot(base,vec3(0.2126,0.7152,0.0722))),cw.x);radiance+=through*uWaveGlowColor*cw.y*0.6;}
     if(m.info.x==4.0||m.info.x==5.0){PASS_HIT(ns)radiance+=through*base*uEmissiveScale;break;}
     // Recovered emissive parameters: 1 alpha mask x Emissive Mult, 2 unlit x HDR DiffuseColor, 3 constant colour.
     vec3 emission=m.emit.w==2.0?srgbLin(tex.rgb)*m.emit.rgb:m.emit.w==1.0?base*textureLod(sampler2D(m.emask),uv,0.0).r*m.emit.rgb:m.emit.w==3.0?m.emit.rgb:vec3(0.0);
@@ -582,6 +595,8 @@ sealed partial class GpuWorldRenderer
     // A geometric normal gives a smooth studio floor instead of the original map's normal texture.
     if(GATE_WHITE&&bounce==0&&whiteWorldHit&&uWhiteWorldReflectionAmount>0.0&&uMaxBounces>0&&ng.z>0.65){
      whiteWorldReflection=uWhiteWorldAmount*uWhiteWorldReflectionAmount*smoothstep(0.65,0.9,ng.z);
+     // Blood stays wet but red: the coat thins to a sheen over it.
+     if(whiteBlood>0.0)whiteWorldReflection*=1.0-0.75*whiteBlood;
      // Preserve the baked diffuse/bounce contribution used by the normal hybrid path.
      if(uHybrid&&lmHit){vec3 lm=baked(tr,bc,n);vec3 ls=-normalize(uRelight?uNativeSunDir:uSunDir);vec3 su=(uRelight?uNativeSunRadiance:uSunRadiance)*max(dot(n,ls),0.0)/3.14159265;
       float visible;if(uRelight){vec3 vn=dot(n,ls)>0.0&&dot(ng,ls)>0.0?transmit(po,ls,1e30):vec3(0.0);visible=max(vn.r,max(vn.g,vn.b))>0.0?1.0:0.0;}else visible=max(sunVis.r,max(sunVis.g,sunVis.b))>0.0?1.0:0.0;
@@ -642,7 +657,11 @@ sealed partial class GpuWorldRenderer
    #ifdef MVM_ADAPTIVE
    vec3 previousSum=acc.rgb+bg.x*uBackgroundLinear+imageLoad(uPrimaryAdditive,px).rgb;vec3 sampleContribution=background?uBackgroundLinear:vec3(0.0);
    #endif
-   if(background){bg.x+=1.0;if(GATE_ATMSKY){bg.z+=atmBg.r;bg.w+=atmBg.g;}}else{vec3 c=fog(whiteWorldReflection>0.0?whiteWorldBase:radiance,firstHit);if(whiteWorldHit){float light=max(dot(c,vec3(0.2126,0.7152,0.0722)),0.0);vec3 white=vec3(0.75+1.5*light/(1.0+light));if(uWhiteWorldShadowDepthOffset!=0.0)white=max(vec3(0.02),vec3(2.25)+(white-vec3(2.25))*(1.0+uWhiteWorldShadowDepthOffset));c=mix(c,white,uWhiteWorldAmount);if(whiteWorldReflection>0.0){if(reflectWhite){
+   if(background){bg.x+=1.0;if(GATE_ATMSKY){bg.z+=atmBg.r;bg.w+=atmBg.g;}}else{vec3 c=fog(whiteWorldReflection>0.0?whiteWorldBase:radiance,firstHit);if(whiteWorldHit){float light=max(dot(c,vec3(0.2126,0.7152,0.0722)),0.0);vec3 white=vec3(0.75+1.5*light/(1.0+light));if(uWhiteWorldShadowDepthOffset!=0.0)white=max(vec3(0.02),vec3(2.25)+(white-vec3(2.25))*(1.0+uWhiteWorldShadowDepthOffset));if(whiteBlood>0.0)white*=bloodStain(whiteBlood,whiteWave);
+    #ifdef MVM_PAINT
+    if(whitePaint.a>0.0)white*=paintStain(whitePaint.rgb,whitePaint.a,whitePaintKeep,whiteWave);
+    #endif
+    c=mix(c,white,uWhiteWorldAmount);if(whiteWorldReflection>0.0){if(reflectWhite){
      // The reflected map takes the same white-map luminance treatment as a camera hit (radiance is the coat weight times what the ray sees).
      vec3 seen=radiance/max(coatThrough,1e-6);float rl=max(dot(seen,vec3(0.2126,0.7152,0.0722)),0.0);vec3 rw=vec3(0.75+1.5*rl/(1.0+rl));if(uWhiteWorldShadowDepthOffset!=0.0)rw=max(vec3(0.02),vec3(2.25)+(rw-vec3(2.25))*(1.0+uWhiteWorldShadowDepthOffset));radiance=mix(seen,rw,uWhiteWorldAmount)*coatThrough;}
      c=c*(1.0-whiteWorldReflection)+max(vec3(0.0),fog(radiance,firstHit)-fog(vec3(0.0),firstHit));}}else if(whiteWorldSky)c=mix(c,vec3(8.0),uWhiteWorldAmount);if(any(isnan(c))||any(isinf(c)))c=vec3(0.0);else c=clamp(c,vec3(0.0),vec3(1e4));acc.rgb+=c;
@@ -1149,7 +1168,8 @@ sealed partial class GpuWorldRenderer
   // Exports with sunbeams read sun visibility from the per-frame map (GpuTraceShaftMap.cs); otherwise the program is the exact-ray one.
   var shaftMap=ShaftMapWanted(shaft>0,Environment.GetEnvironmentVariable("MVM_TRACE_GLASS_SHADOWS")=="1",interactive,traceRegisterShadow,traceFastBvh);
   var features=new TraceFeatures(dust>0,shaft>0,TraceAtmosphereReachable(atmosphere),(float)lens.WhiteWorldAmount>0,ObjectLightCount(lens,frame.TimeMs)>0,relight,traceMaterialKinds,lens.LowNoiseSampling);
-  var variantKey=new TraceVariantKey(TraceSamplingDefines+(SkyDomeLoaded?"#define MVM_SKY_DOME\n":"")+(tracePassAovs?"\n#define MVM_PASS_AOVS\n":"")+(traceAdaptiveSampling?"\n#define MVM_ADAPTIVE\n":"")+(shaftMap?"#define MVM_SHAFT_MAP\n":"")+TraceVariantSalt+TraceSeedSalt,TraceOffBits(features,Environment.GetEnvironmentVariable("MVM_TRACE_SPECIALIZE")!="0",tracePackedTriangles),features.LowNoise);
+  var paint=SprayPaint.Build(lens,frame.TimeMs);
+  var variantKey=new TraceVariantKey(TraceSamplingDefines+(SkyDomeLoaded?"#define MVM_SKY_DOME\n":"")+(paint.Any?"#define MVM_PAINT\n":"")+(tracePassAovs?"\n#define MVM_PASS_AOVS\n":"")+(traceAdaptiveSampling?"\n#define MVM_ADAPTIVE\n":"")+(shaftMap?"#define MVM_SHAFT_MAP\n":"")+TraceVariantSalt+TraceSeedSalt,TraceOffBits(features,Environment.GetEnvironmentVariable("MVM_TRACE_SPECIALIZE")!="0",tracePackedTriangles),features.LowNoise);
   if(WideTraceVariantForChecks)variantKey=variantKey with{Off=variantKey.Off&TracePackedOnlyBit};
   // A variant compile is not sampling: its GL-thread time stays out of SamplingMs and so out of the measured estimate.
   var compileBefore=traceCompileMs;var variant=TraceVariant(variantKey,interactive);if(variant is null)return false;
@@ -1164,6 +1184,8 @@ sealed partial class GpuWorldRenderer
   GL.Uniform1(U("uWhiteWorldShadowDepthOffset"),(float)lens.WhiteWorldShadowDepthOffset);
   GL.Uniform1(U("uWhiteWorldReflectionAmount"),(float)lens.WhiteWorldReflectionAmount);
   GL.Uniform1(U("uWhiteWorldReflectionSoftness"),(float)lens.WhiteWorldReflectionSoftness);
+  GL.Uniform1(U("uBloodWhiteWorld"),BloodFx.WhiteWorldOff?0:1);
+  LastTracePaintFrame=paint;if(paint.Any){PreparePaint(paint);GL.UseProgram(activeTraceProgram);SetPaintUniforms(U,paint);GL.Uniform1(U("uPaintPixel"),(float)(2*Math.Tan(frame.Camera.Fov*Math.PI/360)/traceW));}
   GL.Uniform1(U("uWhiteReflectFix"),Environment.GetEnvironmentVariable("MVM_WHITE_REFLECT_TRACE_FIX_OFF")!="1"?1:0);
   if(SkyDomeLoaded){GL.ActiveTexture(TextureUnit.Texture8);GL.BindTexture(TextureTarget.Texture2D,skyDomeBgTex);GL.ActiveTexture(TextureUnit.Texture0);GL.Uniform1(U("uSkyDomeBg"),8);}
   var pose=frame.Camera;var basis=NativeStage.CameraBasis(pose);var right=Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();var tanH=Math.Tan(pose.Fov*Math.PI/360);var tanV=tanH*traceH/traceW;
@@ -1211,7 +1233,7 @@ sealed partial class GpuWorldRenderer
   // fallback environment, never Pearl's sky capture, lamps or baked irradiance.
   var skyR=inRealm?(.65f,.65f,.75f):SourceLightmaps.SkyRadiance(mapPack!);GL.Uniform3(U("uSkyLinear"),(float)(skyT.R*skyScale*skyR.Item1),(float)(skyT.G*skyScale*skyR.Item2),(float)(skyT.B*skyScale*skyR.Item3));GL.ActiveTexture(TextureUnit.Texture4);GL.BindTexture(TextureTarget.TextureCubeMap,skyCubeTexture);GL.Uniform1(U("uSkyCube"),4);GL.ActiveTexture(TextureUnit.Texture0);
   SetTraceAtmosphere(activeTraceProgram,frame,atmosphere);
-  SetObjectLights(activeTraceProgram,lens,frame.TimeMs);
+  SetObjectLights(activeTraceProgram,lens,frame.TimeMs,traceScreens);
   var fogOn=sourceFog is not null&&(!lens.CustomFog||lens.FogEnabled)&&Environment.GetEnvironmentVariable("MVM_SOURCE_FOG_OFF")!="1"&&(lens.CustomFog||!inRealm);GL.Uniform1(U("uFog"),fogOn?1:0);
   if(fogOn){var fog=EnvironmentFog(lens,sourceFog!);double density=fog.Density/1000,falloff=fog.HeightFalloff/1000;GL.Uniform1(U("uFogCollapsed"),(float)(density*Math.Pow(2,-Math.Max(-127,falloff*(pose.Z-fog.FogHeightCm)))));GL.Uniform1(U("uFogDensity"),(float)density);GL.Uniform1(U("uFogFalloff"),(float)falloff);GL.Uniform1(U("uFogStart"),(float)fog.StartDistanceCm);GL.Uniform1(U("uFogHeight"),(float)fog.FogHeightCm);GL.Uniform1(U("uFogMinOpacity"),(float)(1-fog.MaxOpacity));GL.Uniform3(U("uFogColorLinear"),(float)(fogT.R*fog.InscatteringLinear.R),(float)(fogT.G*fog.InscatteringLinear.G),(float)(fogT.B*fog.InscatteringLinear.B));GL.Uniform3(U("uFogDirLinear"),(float)(sunT.R*fog.DirectionalLinear.R),(float)(sunT.G*fog.DirectionalLinear.G),(float)(sunT.B*fog.DirectionalLinear.B));}
   GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,0,traceNodes);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,1,traceVerts);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,2,traceTris);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,3,traceMats);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,4,traceLamps);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,5,traceCells);GL.BindBufferBase(BufferRangeTarget.ShaderStorageBuffer,6,traceLampIndex);

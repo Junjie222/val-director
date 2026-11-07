@@ -23,6 +23,9 @@ static partial class SceneKeyCatalog
   F("lens.flare-thickness","Flare streak thickness","Lens flare",.1,8,SceneKeyGate.Flare,"vertical spread",s=>s.FlareStreakThickness,(s,v)=>s with{FlareStreakThickness=v}),
   F("lens.blur-strength","Blur strength","Depth of field",1,100,SceneKeyGate.Lens,"",s=>s.BlurStrength,(s,v)=>s with{BlurStrength=v}),
   F("sky.moon-size","Moon size","Sky",.5,8,SceneKeyGate.None,"",s=>s.MoonSize,(s,v)=>s with{MoonSize=v}),
-  F("rain.lightning-interval","Lightning interval","Weather",2,60,SceneKeyGate.Rain,"",s=>s.LightningInterval,(s,v)=>s with{LightningInterval=v})];
+  F("rain.lightning-interval","Lightning interval","Weather",2,60,SceneKeyGate.Rain,"",s=>s.LightningInterval,(s,v)=>s with{LightningInterval=v}),
+  F("rain.lens-amount","Lens drop amount","Weather",0,1,SceneKeyGate.Rain,"",s=>s.RainLensAmount,(s,v)=>s with{RainLensAmount=v}),
+  F("rain.lens-size","Lens drop size","Weather",.25,3,SceneKeyGate.Rain,"",s=>s.RainLensDropSize,(s,v)=>s with{RainLensDropSize=v})];
  static bool LightningChannel(SceneKeyChannel c)=>c.Id is "rain.lightning" or "rain.lightning-interval";
+ static bool LensChannel(SceneKeyChannel c)=>c.Id is "rain.lens-amount" or "rain.lens-size";
 }

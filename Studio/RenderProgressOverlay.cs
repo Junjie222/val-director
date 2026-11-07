@@ -28,7 +28,7 @@ public sealed class RenderProgressOverlay : Grid
  static readonly Color Green=Color.FromRgb(76,194,90),Red=Color.FromRgb(229,83,75),Amber=Color.FromRgb(240,163,48);
  readonly Color accent;readonly Grid backdrop;readonly Border card,stripe,thumbFrame,thumbCaption;readonly TranslateTransform cardSlide=new();readonly ScaleTransform cardScale=new(1,1);
  readonly TextBlock header,title,subtitle,count,elapsedText,leftText,speedText,hint,resultGlyph,resultText,placeholderGlyph,placeholderText,thumbCaptionText;
- readonly Run percentRun,percentSign;readonly TextBlock endGlyph;readonly Image thumb;readonly StackPanel resultPanel;
+ readonly Run percentRun,percentSign;readonly TextBlock endGlyph,noteText;readonly Image thumb;readonly StackPanel resultPanel,notePanel;
  readonly Grid track,fillHost,sheenHost;readonly Border fill;readonly Rectangle sheen;readonly TranslateTransform sheenX=new();readonly RectangleGeometry clip=new(){RadiusX=7,RadiusY=7},sheenClip=new(){RadiusX=7,RadiusY=7};
  // 0..1 sweeps the sheen across the filled part (the whole track before the first frame), 1..1.4 rests; animated forever while running
  static readonly DependencyProperty SheenPhaseProperty=DependencyProperty.Register("SheenPhase",typeof(double),typeof(RenderProgressOverlay),new PropertyMetadata(0d,(d,e)=>((RenderProgressOverlay)d).PlaceSheen()));
@@ -41,6 +41,9 @@ public sealed class RenderProgressOverlay : Grid
  // Line under the bar while running. Null (default) = a generic line for the reported unit (frames or samples); set it when the caller's own save/cancel rules differ.
  public string? Hint{get=>hintOverride;set{if(!Dispatcher.CheckAccess()){Dispatcher.Invoke(()=>Hint=value);return;}hintOverride=value;UpdateHint();}}
  void UpdateHint()=>hint.Text=hintOverride??(unitLower=="sample"?SampleHint:FrameHint);
+ // An amber line under the hint (the Studio memory watchdog's warning as a render starts). Begin clears it; it stays on the result card.
+ public string? Note{get=>notePanel.Visibility==Visibility.Visible?noteText.Text:null;set{if(!Dispatcher.CheckAccess()){Dispatcher.Invoke(()=>Note=value);return;}noteText.Text=value??"";notePanel.Visibility=string.IsNullOrEmpty(value)?Visibility.Collapsed:Visibility.Visible;}}
+ internal string? NoteForChecks=>Note;
  static Brush Res(string key,Color fallback)=>Application.Current?.TryFindResource(key) as Brush??new SolidColorBrush(fallback);
  static Color ResColor(string key,Color fallback)=>Application.Current?.TryFindResource(key) is SolidColorBrush b?b.Color:fallback;
  // Singular, capitalised unit: "frame(s)" -> Frame, "sample(s)"/"spp" -> Sample; any other word loses a plural "s" (not "ss"); empty -> Frame.
@@ -107,6 +110,8 @@ public sealed class RenderProgressOverlay : Grid
   track.SizeChanged+=(s,e)=>{clip.BeginAnimation(RectangleGeometry.RectProperty,null);clip.Rect=new Rect(0,0,fraction*track.ActualWidth,track.ActualHeight);PlaceSheen();};
   // result / hint line
   hint=Text(FrameHint,12,muted);hint.TextWrapping=TextWrapping.Wrap;hint.Margin=new(0,12,0,0);body.Children.Add(hint);
+  var noteGlyph=Glyph("\uE7BA",13,Solid(Amber));noteGlyph.VerticalAlignment=VerticalAlignment.Top;noteGlyph.Margin=new(0,1,9,0);noteText=Text("",12.5,Solid(Amber));noteText.TextWrapping=TextWrapping.Wrap;noteText.MaxWidth=640;
+  notePanel=new StackPanel{Name="RenderNote",Orientation=Orientation.Horizontal,Margin=new(0,10,0,0),Visibility=Visibility.Collapsed,Children={noteGlyph,noteText}};body.Children.Add(notePanel);
   resultGlyph=Glyph("\uE930",16,Solid(Green));resultGlyph.VerticalAlignment=VerticalAlignment.Top;resultGlyph.Margin=new(0,1,10,0);
   resultText=Text("",13,textBrush);resultText.TextWrapping=TextWrapping.Wrap;
   resultPanel=new StackPanel{Orientation=Orientation.Horizontal,Margin=new(0,14,0,0),Visibility=Visibility.Collapsed,Children={resultGlyph,resultText}};body.Children.Add(resultPanel);
@@ -137,7 +142,7 @@ public sealed class RenderProgressOverlay : Grid
   var samples=unitLower=="sample";percentRun.Text="0";percentSign.Text="%";count.Text=Preparing();ShowTimes(TimeSpan.Zero,null);
   speedText.Text=FirstSpeedText();placeholderText.Text=samples?"The still preview appears when sampling finishes":$"The first {unitLower} will appear here";
   thumb.Source=null;thumb.Visibility=thumbCaption.Visibility=Visibility.Collapsed;placeholderGlyph.Visibility=placeholderText.Visibility=Visibility.Visible;thumbBitmap=null;
-  SetFraction(0,false);SetState(accent,"RENDERING",null);UpdateHint();hint.Visibility=Visibility.Visible;resultPanel.Visibility=Visibility.Collapsed;
+  SetFraction(0,false);SetState(accent,"RENDERING",null);UpdateHint();hint.Visibility=Visibility.Visible;resultPanel.Visibility=Visibility.Collapsed;Note=null;
   cancel.Visibility=Visibility.Visible;cancel.IsEnabled=true;SetButtonLabel(cancel,"Cancel render");openFolder.Visibility=close.Visibility=Visibility.Collapsed;
   Show();StartLoops();
  }

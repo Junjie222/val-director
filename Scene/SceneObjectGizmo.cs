@@ -13,7 +13,7 @@ sealed class SceneObjectGizmo : FrameworkElement
  public SceneObjectGizmo(SceneObjectsPanel panel,Func<ReplayFrame?> frame){this.panel=panel;this.frame=frame;Focusable=true;Cursor=Cursors.SizeAll;ToolTip="G: move with world axes. R: rotate with local rings. Shift: fine. Esc or right-click cancels.";}
  protected override void OnRender(DrawingContext dc)
  {
-  axes.Clear();if(frame() is not { } f||panel.SelectedId is not { } id)return;var pose=SceneObjects.At(RenderSettings.CompositionAt(f.TimeMs),f.TimeMs).FirstOrDefault(p=>p.Object.Id==id);if(pose is null)return;
+  axes.Clear();if(frame() is not { } f||panel.SelectedId is not { } id)return;var pose=SceneObjects.At(RenderSettings.CompositionAt(f.TimeMs),f.TimeMs).FirstOrDefault(p=>p.Object.Id==id);if(pose is null||pose.Object.Kind=="paint")return;
   var pos=pose.Position;var camera=f.Camera;
   if(pose.Object.Kind=="spot")foreach(var (a,b,inner) in ConeSegments(pose))if(PlayerTagsOverlay.Project(camera,ActualWidth,ActualHeight,a) is { } from&&PlayerTagsOverlay.Project(camera,ActualWidth,ActualHeight,b) is { } to){dc.DrawLine(coneShadow,from,to);dc.DrawLine(inner?coneInner:coneOuter,from,to);}
   var size=Math.Clamp((pos-new Point3D(camera.X,camera.Y,camera.Z)).Length*.1,20,250);var origin=PlayerTagsOverlay.Project(camera,ActualWidth,ActualHeight,pos);if(origin is not { } start)return;
@@ -47,8 +47,11 @@ sealed class SceneObjectGizmo : FrameworkElement
  }
  int Pick(Point p)
  {var pick=-1;var best=9d;for(var i=axes.Count-1;i>=0;i--){var a=axes[i];var d=a.B-a.A;if(d.LengthSquared<.01)continue;var t=Math.Clamp(Vector.Multiply(p-a.A,d)/d.LengthSquared,0,1);var distance=(p-(a.A+d*t)).Length;if(distance<best){best=distance;pick=i;}}return pick;}
- protected override HitTestResult? HitTestCore(PointHitTestParameters hit)=>dragging is not null||Pick(hit.HitPoint)>=0?new PointHitTestResult(this,hit.HitPoint):null;
- protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e){var i=Pick(e.GetPosition(this));if(i<0)return;dragging=axes[i];last=e.GetPosition(this);dragCamera=frame()?.Camera;radial=RingPoint(last,dragging.Value);rotationRaw=rotationApplied=0;token=new();Focus();CaptureMouse();DragCancel.Begin(this,()=>{Cancel();return true;});e.Handled=true;}
+ protected override HitTestResult? HitTestCore(PointHitTestParameters hit)=>dragging is not null||panel.PickingScreenPart||Pick(hit.HitPoint)>=0?new PointHitTestResult(this,hit.HitPoint):null;
+ // Picking a screen part of an own model: the click's camera ray.
+ internal static Vector3D Ray(CameraPose c,Point pointer,double width,double height)
+ {var basis=NativeStage.CameraBasis(c);var right=Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();var tanH=Math.Tan(c.Fov*Math.PI/360);var tanV=tanH*height/width;var ray=basis.Forward+right*((2*pointer.X/width-1)*tanH)+basis.Up*((1-2*pointer.Y/height)*tanV);ray.Normalize();return ray;}
+ protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e){if(panel.PickingScreenPart){if(frame() is { } pf&&ActualWidth>0&&ActualHeight>0)panel.PickScreenPart(new(pf.Camera.X,pf.Camera.Y,pf.Camera.Z),Ray(pf.Camera,e.GetPosition(this),ActualWidth,ActualHeight));else panel.CancelPick();InvalidateVisual();e.Handled=true;return;}var i=Pick(e.GetPosition(this));if(i<0)return;dragging=axes[i];last=e.GetPosition(this);dragCamera=frame()?.Camera;radial=RingPoint(last,dragging.Value);rotationRaw=rotationApplied=0;token=new();Focus();CaptureMouse();DragCancel.Begin(this,()=>{Cancel();return true;});e.Handled=true;}
  Vector3D? RingPoint(Point pointer,Handle handle)
  {
   if(dragCamera is not { } c||ActualWidth<=0||ActualHeight<=0)return null;var basis=NativeStage.CameraBasis(c);var right=Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();var tanH=Math.Tan(c.Fov*Math.PI/360);var ray=basis.Forward+right*((2*pointer.X/ActualWidth-1)*tanH)+basis.Up*((1-2*pointer.Y/ActualHeight)*tanH*ActualHeight/ActualWidth);ray.Normalize();
@@ -69,5 +72,5 @@ sealed class SceneObjectGizmo : FrameworkElement
  void Cancel(){if(token is { } t)panel.Cancel(t);token=null;dragging=null;radial=null;dragCamera=null;DragCancel.End(this);ReleaseMouseCapture();InvalidateVisual();}
  protected override void OnLostMouseCapture(MouseEventArgs e){base.OnLostMouseCapture(e);if(dragging is not null)Cancel();}
  protected override void OnMouseRightButtonDown(MouseButtonEventArgs e){if(dragging is null)return;Cancel();e.Handled=true;}
- protected override void OnKeyDown(KeyEventArgs e){if(e.Key!=Key.Escape||dragging is null)return;Cancel();e.Handled=true;}
+ protected override void OnKeyDown(KeyEventArgs e){if(e.Key==Key.Escape&&panel.PickingScreenPart){panel.CancelPick();e.Handled=true;return;}if(e.Key!=Key.Escape||dragging is null)return;Cancel();e.Handled=true;}
 }

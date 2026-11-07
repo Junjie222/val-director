@@ -76,7 +76,7 @@ static class LoopMomentsVerification
    Require(!seq.MomentsVisible,"The Moments timeline lane is hidden by default and can be enabled for highlight editing");seq.MomentsVisible=true;
    seq.SetMoments(TimelineFeed.Moments(moments));TimelineVerification.Lay(seq,1600);TimelineVerification.Pixels(seq,1600);
    var lane=seq.LaneForChecks("Moments")??throw new InvalidOperationException("No Moments lane");var rounds=seq.LaneForChecks("Rounds")!.Value;var kills=seq.LaneForChecks("Kills")!.Value;
-   Require(lane.Top==rounds.Top+rounds.Height&&kills.Top==lane.Top+lane.Height&&lane.Height==SequencerTimeline.MomentsHeight,"The Moments lane sits between Rounds and the selected player's events");
+   var keysRow=seq.LaneForChecks("Keys")!.Value;Require(keysRow.Top==rounds.Top+rounds.Height&&kills.Top==keysRow.Top+keysRow.Height&&lane.Top==kills.Top+kills.Height&&lane.Height==SequencerTimeline.MomentsHeight,"The keyframe lane sits right under Rounds; the Moments lane follows the selected player's events");
    Require(seq.LaneForChecks("Loop") is {Top:SequencerTimeline.LoopBarTop} loopLane&&loopLane.Top+loopLane.Height<SequencerTimeline.WorkBarTop-3&&SequencerTimeline.WorkBarTop+SequencerTimeline.WorkBarHeight<=SequencerTimeline.RulerHeight&&SequencerTimeline.LoopBarTop>=17,"The loop bar is its own strip on the ruler, above the work-area bar and below the tick labels");
    Require(seq.MomentLabelsDrawn.Count+seq.MomentDotsDrawn==moments.Count&&seq.MomentLabelsDrawn.Count>=15,$"Whole match: every moment is a label or (on collision) a dot ({seq.MomentLabelsDrawn.Count} labels, {seq.MomentDotsDrawn} dots)");
    stats["WholeMatchLane"]=new{Labels=seq.MomentLabelsDrawn.Count,Dots=seq.MomentDotsDrawn};

@@ -180,7 +180,7 @@ public sealed class GltfScene
   using var json=JsonDocument.Parse(bytes.AsMemory(20,(int)BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(12,4))));var root=json.RootElement;if(!root.GetProperty("asset").TryGetProperty("extras",out var extras)||extras.ValueKind!=JsonValueKind.Object||!extras.TryGetProperty("mvmReplayBoltNode",out var value))return -1;
   if(!value.TryGetInt32(out var index)||index<0||index>=root.GetProperty("nodes").GetArrayLength())throw new InvalidDataException("Invalid replay bolt mesh node.");return index;
  }
- static void Preflight(byte[] bytes)
+ internal static void Preflight(byte[] bytes)
  {
   uint U(int offset)=>BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(offset,4));
   if(U(0)!=0x46546c67||U(4)!=2||U(8)!=bytes.Length||U(16)!=0x4e4f534a)throw new InvalidDataException("Invalid GLB 2 container.");var length=U(12);if(length==0||length>16*1024*1024||length>bytes.Length-20)throw new InvalidDataException("Invalid GLB JSON chunk.");

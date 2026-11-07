@@ -15,7 +15,7 @@ static class HavenAgentPolishVerification
   PresentationBindings.Reset();ReplayPacks.Activate(pack);
   if(AbilityData.Available&&GeneralPovWeapon.AbilitySelector is null)throw new InvalidDataException("Same-pack activation did not restore presentation bindings.");
   var reports=new List<object>();var passed=true;
-  foreach(var name in new[]{"ReplayAbilityPresentationVerification","HavenJettVerification","CorpseContactVerification","FlowerBloomVerification","TimeCurveVerification","ColourWaveVerification","ClipHunterVerification","BloodVerification","StormCueVerification","HavenIsoPresentationVerification","HavenCloveVerification","HavenReynaVerification","HavenSovaVerification","HavenSovaMotionVerification","HavenOmenTimelineVerification","HavenOmenSmokeVerification","HavenChamberVerification","IsoArenaSquareVerification"})
+  foreach(var name in new[]{"ReplayAbilityPresentationVerification","HavenJettVerification","CorpseContactVerification","FlowerBloomVerification","TimeCurveVerification","ColourWaveVerification","ClipHunterVerification","BloodVerification","BloodWhiteWorldVerification","RainLensVerification","StormCueVerification","HavenIsoPresentationVerification","HavenCloveVerification","HavenReynaVerification","HavenSovaVerification","HavenSovaMotionVerification","HavenOmenTimelineVerification","HavenOmenSmokeVerification","HavenChamberVerification","IsoArenaSquareVerification"})
   {
    var clock=Stopwatch.StartNew();string? error=null;var code=0;
    try

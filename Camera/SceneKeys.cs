@@ -98,8 +98,8 @@ static partial class SceneKeyCatalog
  public static int Order(string id)=>byId.TryGetValue(id,out var c)?c.Order:int.MaxValue;
  // Is the switch that lets this channel act on? (A channel whose switch is off keeps its keys; the panels say why nothing changes.)
  // Fog keys act only on the custom fog: without it (Scene › Reset fog) the renderers draw the map's own fog (GpuSceneEnvironment).
- public static bool GateOpen(CompositionSettings s,SceneKeyChannel c)=>c.Gate switch{SceneKeyGate.Sun=>s.CustomLighting,SceneKeyGate.Fog=>s.CustomFog&&s.FogEnabled,SceneKeyGate.Lens=>s.DepthOfField,SceneKeyGate.Focus=>s.DepthOfField&&!s.AutoFocus,SceneKeyGate.Clouds=>s.Clouds,SceneKeyGate.Rain=>s.Weather==1&&(!LightningChannel(c)||s.Lightning),SceneKeyGate.AutoExposure=>s.AutoExposure,SceneKeyGate.Flare=>s.LensFlare,_=>MovementKeyCatalog.GateOpen(s,c)};
- public static string? GateNote(CompositionSettings s,SceneKeyChannel c)=>c.Gate switch{SceneKeyGate.Sun=>"Custom sun is off: the recorded map sun is used",SceneKeyGate.Fog=>s.CustomFog?"Fog is off":"Custom fog is off: the map's own fog is used",SceneKeyGate.Lens=>"Depth of field is off",SceneKeyGate.Focus=>"Continuous centre focus is on (or depth of field is off)",SceneKeyGate.Clouds=>"Clouds are off",SceneKeyGate.Rain=>s.Weather==1?"Lightning is off":"Weather is off",SceneKeyGate.AutoExposure=>"Auto exposure is off",SceneKeyGate.Flare=>"Lens flare is off",_=>MovementKeyCatalog.GateNote(s,c)};
+ public static bool GateOpen(CompositionSettings s,SceneKeyChannel c)=>c.Gate switch{SceneKeyGate.Sun=>s.CustomLighting,SceneKeyGate.Fog=>s.CustomFog&&s.FogEnabled,SceneKeyGate.Lens=>s.DepthOfField,SceneKeyGate.Focus=>s.DepthOfField&&!s.AutoFocus,SceneKeyGate.Clouds=>s.Clouds,SceneKeyGate.Rain=>s.Weather==1&&(!LightningChannel(c)||s.Lightning)&&(!LensChannel(c)||s.RainLens),SceneKeyGate.AutoExposure=>s.AutoExposure,SceneKeyGate.Flare=>s.LensFlare,_=>MovementKeyCatalog.GateOpen(s,c)};
+ public static string? GateNote(CompositionSettings s,SceneKeyChannel c)=>c.Gate switch{SceneKeyGate.Sun=>"Custom sun is off: the recorded map sun is used",SceneKeyGate.Fog=>s.CustomFog?"Fog is off":"Custom fog is off: the map's own fog is used",SceneKeyGate.Lens=>"Depth of field is off",SceneKeyGate.Focus=>"Continuous centre focus is on (or depth of field is off)",SceneKeyGate.Clouds=>"Clouds are off",SceneKeyGate.Rain=>s.Weather!=1?"Weather is off":LensChannel(c)?"Rain on lens is off":"Lightning is off",SceneKeyGate.AutoExposure=>"Auto exposure is off",SceneKeyGate.Flare=>"Lens flare is off",_=>MovementKeyCatalog.GateNote(s,c)};
  // Animating a sun or fog channel turns its switch on, as editing the same field does, but starts from what was on screen: the recorded
  // sun's direction at its own strength, the map fog's height, start and colour (its directional inscattering is not carried over).
  // Lens channels are only keyable while their fields are enabled.
@@ -109,7 +109,7 @@ static partial class SceneKeyCatalog
  {
   CustomLighting=from.CustomLighting,SunAzimuth=from.SunAzimuth,SunElevation=from.SunElevation,SunIntensity=from.SunIntensity,SkyIntensity=from.SkyIntensity,SunWarmth=from.SunWarmth,BakedBounce=from.BakedBounce,
   CustomFog=from.CustomFog,FogEnabled=from.FogEnabled,FogDensity=from.FogDensity,FogHeightFalloff=from.FogHeightFalloff,FogHeightCm=from.FogHeightCm,FogStartCm=from.FogStartCm,FogRed=from.FogRed,FogGreen=from.FogGreen,FogBlue=from.FogBlue,
-  Clouds=from.Clouds,Weather=from.Weather,Lightning=from.Lightning,AutoExposure=from.AutoExposure,LensFlare=from.LensFlare
+  Clouds=from.Clouds,Weather=from.Weather,Lightning=from.Lightning,RainLens=from.RainLens,AutoExposure=from.AutoExposure,LensFlare=from.LensFlare
  },from);
  public static CompositionSettings OpenGate(CompositionSettings s,SceneKeyChannel c)
  {
@@ -123,7 +123,7 @@ static partial class SceneKeyCatalog
    }
    case SceneKeyGate.Fog:return s with{FogEnabled=true};
    case SceneKeyGate.Clouds:return s with{Clouds=true};
-   case SceneKeyGate.Rain:return s with{Weather=1,Lightning=s.Lightning||LightningChannel(c)};
+   case SceneKeyGate.Rain:return s with{Weather=1,Lightning=s.Lightning||LightningChannel(c),RainLens=s.RainLens||LensChannel(c)};
    case SceneKeyGate.AutoExposure:return s with{AutoExposure=true};
    case SceneKeyGate.Flare:return s with{LensFlare=true};
    default:return MovementKeyCatalog.OpenGate(s,c);
@@ -227,6 +227,7 @@ sealed class SceneKeyAnimation
   var s=baseline;foreach(var t in tracks)if(Sample(t,timeMs) is { } v)s=t.Channel.Write(s,v);return s;
  }
  public double[]? SampleProperty(string id,double timeMs)=>tracks.FirstOrDefault(t=>t.Channel.Id==id) is { } t?Sample(t,timeMs):null;
+ public bool Has(string id)=>tracks.Any(t=>t.Channel.Id==id);
 }
 
 // OKLab blend of sRGB 0–1 colours (Björn Ottosson), as LerpOklabRgb.

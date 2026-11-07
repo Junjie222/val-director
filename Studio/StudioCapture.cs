@@ -3,7 +3,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 namespace ValorantMvm;
-// --capture-studio <new-dir> [replay-ms] [ui|lighting|all]: opens the studio editor off-screen in a sandboxed project and saves
+// --capture-studio <new-dir> [replay-ms] [ui|lighting|all|timeline]: opens the studio editor off-screen in a sandboxed project and saves
 // full-window screenshots (GPU viewport included) of each properties page, and/or same-camera lighting comparisons (live raster and
 // path-traced) for the map sun, the old sun-only custom lighting, the relit custom sun and the sunbeam/dust preset. Never touches the
 // user's projects, keybinds or layout.
@@ -29,6 +29,7 @@ static class StudioCapture
     await Shot("studio-default");
     foreach(var section in w.PropertySectionsForChecks){w.ShowPropertySection(section);await Shot("studio-"+section);}
    }
+   if(mode=="timeline")await TimelineKeys(w,root,Settle,report);
    if(mode is "lighting" or "all")
    {
     var pose=Environment.GetEnvironmentVariable("MVM_CAPTURE_POSE") is {Length:>0} text?text.Split(',').Select(v=>double.Parse(v,System.Globalization.CultureInfo.InvariantCulture)).ToArray():null;
@@ -51,5 +52,29 @@ static class StudioCapture
    }
   }
   finally{File.WriteAllText(Path.Combine(root,"capture.json"),JsonSerializer.Serialize(report,new JsonSerializerOptions{WriteIndented=true}));w.AbortOpen();}
+ }
+ // timeline mode: the default Studio layout with a 2-key campath and 3, then 5 animated Look properties (2 keys each); each state is a
+ // full-window capture plus a crop of the timeline panel, with the lane rows and the scroller's content vs viewport height.
+ static async Task TimelineKeys(StudioWindow w,string root,Func<Task> settle,List<object> report)
+ {
+  static IEnumerable<T> Find<T>(DependencyObject d) where T:DependencyObject{for(var i=0;i<VisualTreeHelper.GetChildrenCount(d);i++){var c=VisualTreeHelper.GetChild(d,i);if(c is T t)yield return t;foreach(var x in Find<T>(c))yield return x;}}
+  var scroller=Find<System.Windows.Controls.ScrollViewer>(w).First(s=>s.Name=="TimelineScroller");var panel=Find<FrameworkElement>(w).First(e=>e.Name=="TimelinePanel");
+  const long a=462000,b=466000;w.SelectTab(0);w.SeekTo(a);w.AddKey();w.SeekTo(b);w.AddKey();
+  string[] ids=["look.exposure","look.saturation","look.contrast","look.vignette","look.bloom"];var added=0;
+  void Animate(int count){for(;added<count;added++){var c=SceneKeyCatalog.Get(ids[added]);w.SceneKeys.Put([(c.Id,Enumerable.Repeat(c.Min+(c.Max-c.Min)*.3,c.Components).ToArray())],a+500);w.SceneKeys.Put([(c.Id,Enumerable.Repeat(c.Min+(c.Max-c.Min)*.6,c.Components).ToArray())],b-500);}}
+  async Task State(string name)
+  {
+   w.SeekTo((a+b)/2);w.Timeline.Fit(a-2000,b+2000);scroller.ScrollToVerticalOffset(0);w.UpdateLayout();await settle();w.UpdateLayout();
+   var full=Path.Combine(root,name+".png");await DollyVerification.CaptureAsync(w,full);
+   var box=panel.TransformToAncestor((Visual)w.Content).TransformBounds(new Rect(panel.RenderSize));BitmapSource src;using(var s=File.OpenRead(full))src=BitmapFrame.Create(s,BitmapCreateOptions.None,BitmapCacheOption.OnLoad);
+   var crop=new CroppedBitmap(src,new Int32Rect((int)Math.Round(box.X),(int)Math.Round(box.Y),Math.Min(src.PixelWidth-(int)Math.Round(box.X),(int)Math.Round(box.Width)),Math.Min(src.PixelHeight-(int)Math.Round(box.Y),(int)Math.Round(box.Height))));
+   var enc=new PngBitmapEncoder();enc.Frames.Add(BitmapFrame.Create(crop));using(var f=new FileStream(Path.Combine(root,name+"-timeline-crop.png"),FileMode.CreateNew))enc.Save(f);
+   var rows=w.Timeline.RowsForChecks;var keyRows=rows.Where(r=>r.Lane is "Keys" or "Scene" or "SceneProperty").ToArray();var keyBottom=keyRows.Length==0?0:keyRows.Max(r=>r.Top+r.Height);var contentBottom=rows.Count==0?0:rows.Max(r=>r.Top+r.Height);
+   report.Add(new{Name=name,Properties=w.Timeline.SceneLaneCountForChecks,CampathKeys=w.Editor.Active.Keys.Count,w.Timeline.SceneExpanded,PropertyLanesShown=rows.Count(r=>r.Lane=="SceneProperty"),TimelinePanelHeight=panel.ActualHeight,
+    ViewportHeight=scroller.ViewportHeight,ExtentHeight=scroller.ExtentHeight,ScrollableHeight=scroller.ScrollableHeight,ContentRowsBottom=contentBottom,DesiredHeight=w.Timeline.DesiredSize.Height,KeyframeLanesBottom=keyBottom,
+    KeyframeLanesVisibleWithoutScrolling=keyBottom<=scroller.ViewportHeight+.5,NeedsScrollToReachKeyframes=Math.Max(0,keyBottom-scroller.ViewportHeight),Rows=rows.Select(r=>new{r.Lane,r.Top,r.Height,r.Index})});
+  }
+  Animate(3);await State("timeline-3-properties");Animate(5);await State("timeline-5-properties");
+  w.Timeline.ClickSceneHeaderForChecks();await State("timeline-5-properties-header-clicked");
  }
 }
