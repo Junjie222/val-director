@@ -114,6 +114,23 @@ public partial class App : Application
   {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{LensFlareFiniteVerification.Run(e.Args[1]);Shutdown(0);}catch(Exception error){var file=Path.GetFullPath(e.Args[1])+".error.txt";Directory.CreateDirectory(Path.GetDirectoryName(file)!);File.WriteAllText(file,error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==3&&e.Args[0]=="--validate-prepared-replay")
   {ShutdownMode=ShutdownMode.OnExplicitShutdown;var output=Path.GetFullPath(e.Args[2]);try{var result=await AutomaticReplayImport.ValidatePackAsync(e.Args[1]);Directory.CreateDirectory(Path.GetDirectoryName(output)!);File.WriteAllText(output,System.Text.Json.JsonSerializer.Serialize(result,new System.Text.Json.JsonSerializerOptions{WriteIndented=true}));Shutdown(0);}catch(Exception error){Directory.CreateDirectory(Path.GetDirectoryName(output)!);File.WriteAllText(output,System.Text.Json.JsonSerializer.Serialize(new{Status="failed",Error=error.ToString()}));Shutdown(1);}return;}
+  if(e.Args.Length==5&&e.Args[0]=="--validate-recorded-vfx-assets")
+  {
+   ShutdownMode=ShutdownMode.OnExplicitShutdown;
+   var output=Path.GetFullPath(e.Args[4]);Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+   try
+   {
+    var report=await Task.Run(()=>NativeVfx.ValidateRecordedAssets(e.Args[1],e.Args[2],e.Args[3]));
+    File.WriteAllText(output,System.Text.Json.JsonSerializer.Serialize(report,new System.Text.Json.JsonSerializerOptions{WriteIndented=true}));
+    Shutdown(0);
+   }
+   catch(Exception error)
+   {
+    File.WriteAllText(output,System.Text.Json.JsonSerializer.Serialize(new{Status="failed",Error=error.Message}));
+    Shutdown(1);
+   }
+   return;
+  }
   if(e.Args.Length==3&&e.Args[0]=="--verify-pov-dof")
   {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await PovDofVerification.RunAsync(e.Args[1],e.Args[2]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"pov-dof-error.txt"),error.ToString());Shutdown(1);}return;}
   if(e.Args.Length is 2 or 3&&e.Args[0]=="--verify-dof")

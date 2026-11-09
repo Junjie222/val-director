@@ -93,10 +93,14 @@ internal sealed partial class NativeVfx
  static string? ModuleKind(JsonElement module){var t=Text(module,"type");return t is not null&&t.EndsWith("_Seeded",StringComparison.Ordinal)?t[..^7]:t;}
  static Vector3D Vec(JsonElement e,double x=0,double y=0,double z=0)=>e.ValueKind==JsonValueKind.Object?new(Num(e,"X",x),Num(e,"Y",y),Num(e,"Z",z)):new(x,y,z);
  static Vector3D Rot(JsonElement e)=>e.ValueKind==JsonValueKind.Object?new(Num(e,"Pitch"),Num(e,"Yaw"),Num(e,"Roll")):default;
- internal NativeVfx(string dir)
+ internal NativeVfx(string dir):this(dir,(PinnedAssets?)null){}
+ internal NativeVfx(string dir,string manifestSha256):this(dir,new PinnedAssets(dir,manifestSha256)){}
+ NativeVfx(string dir,PinnedAssets? pins)
  {
-  directory=dir;var bytes=File.ReadAllBytes(Path.Combine(dir,"native-vfx.json"));using(var manifest=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(dir,"manifest.json"))))
-  if(Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()!=Text(manifest.RootElement,"native-vfx.json"))throw new InvalidDataException("Native VFX bundle changed after packaging.");
+  pinnedAssets=pins;directory=pins?.Root??dir;
+  var bytes=pins is null?File.ReadAllBytes(Path.Combine(directory,"native-vfx.json")):pins.Read("native-vfx.json",128<<20);
+  using var manifest=pins is null?JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory,"manifest.json"))):null;
+  if(pins is null&&Convert.ToHexStringLower(SHA256.HashData(bytes))!=Text(manifest!.RootElement,"native-vfx.json"))throw new InvalidDataException("Native VFX bundle changed after packaging.");
   document=JsonDocument.Parse(bytes);var root=document.RootElement;if(Text(root,"schema")!="mvm-native-vfx-1")throw new InvalidDataException("Native VFX schema changed.");
   foreach(var m in root.GetProperty("materials").EnumerateObject())materials[m.Name]=m.Value;
   foreach(var m in root.GetProperty("meshes").EnumerateObject())if(Text(m.Value,"file") is { } f)meshFiles[m.Name]=(f,Field(m.Value,"slots").ValueKind==JsonValueKind.Array?m.Value.GetProperty("slots").EnumerateArray().Select(x=>x.ValueKind==JsonValueKind.String?x.GetString():null).ToArray():[]);
@@ -127,9 +131,11 @@ internal sealed partial class NativeVfx
   // Recorded effect timeline (optional): hash-pinned by both the bundle and its manifest file list.
   if(Text(root,"recorded_effects_sha256") is { } effectsHash)
   {
-   var file=Path.Combine(dir,"recorded-effects.json");var effectBytes=File.ReadAllBytes(file);using var manifest=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(dir,"manifest.json")));
-   var listed=Field(manifest.RootElement,"files").ValueKind==JsonValueKind.Array&&manifest.RootElement.GetProperty("files").EnumerateArray().Any(f=>Text(f,"file")=="recorded-effects.json"&&Text(f,"sha256")==effectsHash);
-   if(!listed||Convert.ToHexString(SHA256.HashData(effectBytes)).ToLowerInvariant()!=effectsHash)throw new InvalidDataException("Native VFX recorded effects changed after packaging.");
+   const string effectsFile="recorded-effects.json";
+   var effectBytes=pins is null?File.ReadAllBytes(Path.Combine(directory,effectsFile)):pins.Read(effectsFile,16<<20);
+   var listed=pins is not null?pins.Matches(effectsFile,effectsHash):Field(manifest!.RootElement,"files").ValueKind==JsonValueKind.Array&&
+    manifest.RootElement.GetProperty("files").EnumerateArray().Any(f=>Text(f,"file")==effectsFile&&Text(f,"sha256")==effectsHash);
+   if(!listed||pins is null&&Convert.ToHexStringLower(SHA256.HashData(effectBytes))!=effectsHash)throw new InvalidDataException("Native VFX recorded effects changed after packaging.");
    using var effects=JsonDocument.Parse(effectBytes);var er=effects.RootElement;if(Text(er,"schema")!="mvm-iso-ult-effects-1"||Text(er,"source_replay_sha256")!=ReplayClip.ExpectedReplaySha256)throw new InvalidDataException("Native VFX recorded effects identity changed.");
    recordedEffects=er.GetProperty("recorded_effects").EnumerateArray().Select(x=>{var l=Field(x,"location_ue");Point3D? loc=l.ValueKind==JsonValueKind.Array&&l.GetArrayLength()==3&&l.EnumerateArray().All(v=>v.ValueKind==JsonValueKind.Number)?new(l[0].GetDouble(),l[1].GetDouble(),l[2].GetDouble()):null;
     long? Long(string n)=>Field(x,n).ValueKind==JsonValueKind.Number?x.GetProperty(n).GetInt64():null;double? Dbl(string n)=>Field(x,n).ValueKind==JsonValueKind.Number?x.GetProperty(n).GetDouble():null;
@@ -250,9 +256,9 @@ internal sealed partial class NativeVfx
   screenBuffs[material]=result;return result;
  }
  // Named texture parameters (instance values, then the parent graph's parameter defaults from its description); null when absent.
- internal string? TextureParam(JsonElement material,string name){var t=Field(Field(material,"texture_params"),name);return Text(t,"file") is { } f?Path.Combine(directory,f):null;}
+ internal string? TextureParam(JsonElement material,string name){var t=Field(Field(material,"texture_params"),name);return Text(t,"file") is { } f?TextureFile(f):null;}
  // A parent-graph texture the parameters do not name (CUE4Parse ReferencedTextures), matched by asset name.
- internal string? ReferencedTexture(JsonElement material,string assetName){var t=Field(Field(material,"textures"),"__referenced__"+assetName);return Text(t,"file") is { } f?Path.Combine(directory,f):null;}
+ internal string? ReferencedTexture(JsonElement material,string assetName){var t=Field(Field(material,"textures"),"__referenced__"+assetName);return Text(t,"file") is { } f?TextureFile(f):null;}
  // The Devour/soul-orb HUD tar sprite material (parent Vampire_Q_Hud_TarGlide).
  internal bool IsHudTarGlide(string? material)=>material is not null&&materials.TryGetValue(material,out var m)&&Field(m,"chain").ValueKind==JsonValueKind.Array&&m.GetProperty("chain").EnumerateArray().Any(c=>Text(c,"path")?.EndsWith("/Vampire_Q_Hud_TarGlide",StringComparison.Ordinal)==true);
  // Reyna's stamp-scroll meshes: the Dismiss HUD trails (parents Vampire_E_Trail / Vampire_E_Trail_B, dynamic AlphaScrollV) and the
@@ -280,14 +286,14 @@ internal sealed partial class NativeVfx
   {
    double S(string n,double f)=>Scalar(m,n)??f;double[] Tex(string x)=>[S($"Texture{x}Utile",1),S($"Texture{x}Vtile",1),S($"Texture{x}UOffset",0),S($"Texture{x}VOffset",0),S($"Texture{x}UScoll",0),S($"Texture{x}VScoll",0),S($"Texture{x}Pwr",1),S($"Texture{x}Multiply",1)];
    var ct=Tex("C");ct[4]=Scalar(m,"TextureCPwr_Alpha")??ct[6];ct[5]=Scalar(m,"TextureCMultiply_Alpha")??ct[7];var swirl=m.GetProperty("chain").EnumerateArray().Any(x=>Text(x,"path")?.EndsWith("_Swirl",StringComparison.Ordinal)==true);
-   bool opaque;try{using var stream=File.OpenRead(c);var bmp=new FormatConvertedBitmap(BitmapDecoder.Create(stream,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad).Frames[0],PixelFormats.Bgra32,null,0);var px=new byte[bmp.PixelWidth*bmp.PixelHeight*4];bmp.CopyPixels(px,bmp.PixelWidth*4,0);opaque=true;for(var i=3;i<px.Length;i+=4)if(px[i]<250){opaque=false;break;}}
-   catch(Exception x) when(x is IOException or NotSupportedException or InvalidOperationException or FileFormatException){opaque=false;}
+   bool opaque;try{using var stream=OpenTexture(c);var bmp=new FormatConvertedBitmap(BitmapDecoder.Create(stream,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad).Frames[0],PixelFormats.Bgra32,null,0);var px=new byte[bmp.PixelWidth*bmp.PixelHeight*4];bmp.CopyPixels(px,bmp.PixelWidth*4,0);opaque=true;for(var i=3;i<px.Length;i+=4)if(px[i]<250){opaque=false;break;}}
+   catch(Exception x) when(pinnedAssets is null&&(x is IOException or NotSupportedException or InvalidOperationException or FileFormatException)){opaque=false;}
    var tar=Parent(m,"/Vampire_C_Eye_TarGlide_Radial");
    result=new(a,b,c,opaque,Tex("A"),Tex("B"),ct,Color(m,"Color",out _)??new(0,0,0),Color(m,"ColorB",out _)??new(0,0,0),swirl,tar,tar?[S("TextureCUScoll",0),S("TextureCVScoll",0)]:null);
   }
   trails[key]=result;return result;
  }
- internal string? TexturePath(JsonElement material,string name){var t=Field(Field(material,"textures"),name);return Text(t,"file") is { } f?Path.Combine(directory,f):null;}
+ internal string? TexturePath(JsonElement material,string name){var t=Field(Field(material,"textures"),name);return Text(t,"file") is { } f?TextureFile(f):null;}
  static double Max(JsonElement p,string name)
  {var d=Field(p,name);var t=Field(d,"Table");var v=Field(t,"Values");if(v.ValueKind==JsonValueKind.Array&&v.GetArrayLength()>0)return v.EnumerateArray().Max(x=>x.GetDouble());return Num(d,"MaxValue",Num(d,"Constant",0));}
  // Hash noise in [0,1) per (seed, emitter, particle, stream). Native random state is not recorded; this is the reconstructed stream.
@@ -872,8 +878,8 @@ internal sealed partial class NativeVfx
   if(path is null)return null;if(meshes.TryGetValue(path,out var cached))return cached;MeshData? result=null;
   if(meshFiles.TryGetValue(path,out var entry))
   {
-   var file=Path.GetFullPath(Path.Combine(directory,entry.File));if(!file.StartsWith(Path.GetFullPath(directory)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Native VFX mesh escaped its directory.");
-   using var stream=File.OpenRead(file);var model=ModelRoot.ReadGLB(stream,new ReadSettings{Validation=SharpGLTF.Validation.ValidationMode.Skip});var sections=new List<MeshSection>();var min=new Point3D(double.MaxValue,double.MaxValue,double.MaxValue);var max=new Point3D(double.MinValue,double.MinValue,double.MinValue);
+   using var stream=pinnedAssets is { } pins?pins.OpenMesh(entry.File):File.OpenRead(LegacyAssetPath(entry.File,"mesh"));
+   var model=ModelRoot.ReadGLB(stream,new ReadSettings{Validation=pinnedAssets is null?SharpGLTF.Validation.ValidationMode.Skip:SharpGLTF.Validation.ValidationMode.Strict});var sections=new List<MeshSection>();var min=new Point3D(double.MaxValue,double.MaxValue,double.MaxValue);var max=new Point3D(double.MinValue,double.MinValue,double.MinValue);
    foreach(var node in model.LogicalNodes.Where(n=>n.Mesh is not null))
    {
     var world=node.WorldMatrix;Matrix4x4.Invert(world,out var inverse);var normalMatrix=Matrix4x4.Transpose(inverse);
@@ -1001,8 +1007,8 @@ internal sealed partial class NativeVfx
    var emissive=Scalar(m,"Emissive Mult","EmissiveMult","Emissive","Emissive Brightness","EmissiveBrightness","Emissive Intensity","EmissiveIntensity","Brightness","Intensity","Glow","Glow Intensity","Mult","ColorMultiplier")??1;var opacity=Scalar(m,"Opacity","OpacityMult","Opacity Mult")??1;
    (int W,int H,byte[] Px) Decode(string file)
    {
-    var path=Path.GetFullPath(Path.Combine(directory,file));if(!path.StartsWith(Path.GetFullPath(directory)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Native VFX texture escaped its directory.");
-    using var stream=File.OpenRead(path);var decoder=BitmapDecoder.Create(stream,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad);var bmp=new FormatConvertedBitmap(decoder.Frames[0],PixelFormats.Bgra32,null,0);
+    var path=pinnedAssets is null?LegacyAssetPath(file,"texture"):TextureFile(file);
+    using var stream=OpenTexture(path);var decoder=BitmapDecoder.Create(stream,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad);var bmp=new FormatConvertedBitmap(decoder.Frames[0],PixelFormats.Bgra32,null,0);
     var w=bmp.PixelWidth;var h=bmp.PixelHeight;if(w>4096||h>4096)throw new InvalidDataException("Native VFX texture exceeds bounded decode.");var px=new byte[w*h*4];bmp.CopyPixels(px,w*4,0);return(w,h,px);
    }
    if(color is { } c&&Text(c.Value,"file") is { } file)
