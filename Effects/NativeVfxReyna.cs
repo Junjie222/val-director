@@ -31,11 +31,12 @@ internal static partial class NativeVfxScene
   internal bool OwnerActiveAt(long timeMs)=>OwnerPawn?.Contains(timeMs)??true;
  }
  static readonly ReplayCache<IReadOnlyList<OwnerEffect>> ownerEffects=new();
- internal static IReadOnlyList<OwnerEffect> OwnerEffects()=>ownerEffects.Get(_=>BuildOwnerEffects());
- static IReadOnlyList<OwnerEffect> BuildOwnerEffects()
+ internal static IReadOnlyList<OwnerEffect> OwnerEffects()=>OwnerEffectsFor(ReplayPacks.Active);
+ static IReadOnlyList<OwnerEffect> OwnerEffectsFor(ReplayPack pack)=>ownerEffects.GetFor(pack,BuildOwnerEffects);
+ static IReadOnlyList<OwnerEffect> BuildOwnerEffects(ReplayPack pack)
  {
-  var list=new List<OwnerEffect>();var data=AbilityData.LoadBundled();
-  foreach(var w in AgentKitStates.All())
+  var list=new List<OwnerEffect>();var data=AbilityData.LoadForPack(pack);var states=AgentKitStates.AllForPack(pack);
+  foreach(var w in states)
   {
    var seed=unchecked(w.Player*7919+(int)(w.StartMs%1_000_003));
    switch(w.Kind)
@@ -62,8 +63,8 @@ internal static partial class NativeVfxScene
     case "devour_auto":list.Add(new(w.Player,VampireQ+"FXC_Vampire_Q_Heal_BloodPoolInUse_AutoActivate",w.StartMs,w.EndMs,"orb",w.Orb,w.Basis,seed+8){OwnerPawn=w.OwnerPawn});break;
    }
   }
-  foreach(var orb in AgentKitStates.TimedOutOrbs(data))list.Add(new(-1,VampireQ+"FXC_Vampire_HealPoolTimeExpire",orb.EndMsExclusive,orb.EndMsExclusive+1000,"orb",orb,"FXC_TimeOut: recorded orb close 3.0 s after its spawn (native OrbLifetimeDuration); native InitialLifeSpan 1.0 s",unchecked(orb.ActorGuid*31)));
-  var match=MatchData.LoadBundled();return list.Select(fx=>
+  foreach(var orb in AgentKitStates.TimedOutOrbs(data,states))list.Add(new(-1,VampireQ+"FXC_Vampire_HealPoolTimeExpire",orb.EndMsExclusive,orb.EndMsExclusive+1000,"orb",orb,"FXC_TimeOut: recorded orb close 3.0 s after its spawn (native OrbLifetimeDuration); native InitialLifeSpan 1.0 s",unchecked(orb.ActorGuid*31)));
+  var match=MatchData.LoadForPack(pack);return list.Select(fx=>
   {
    var end=AgentKitStates.OwnerEndMs(match,fx.Player,fx.StartMs,long.MaxValue);
    if(fx.Anchor=="character")end=fx.OwnerPawn?.LimitEnd(end)??end;

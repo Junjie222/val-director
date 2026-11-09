@@ -43,7 +43,7 @@ public sealed class MatchData
   public required long[] EquipT;public required string[] EquipName;public required long[] Shots;public required (long Start,long End,int Pawn)[] Possession;
   public RecordedPawnSpan[]? Generations;public long? TerminalPawnEnd;
  }
- readonly PlayerData[] data;readonly double eyeOffsetCm;
+ readonly PlayerData[] data;readonly double eyeOffsetCm;readonly ReplayPack pack;
  public long DurationMs {get;}public IReadOnlyList<MatchPlayer> Players {get;}public IReadOnlyList<MatchRound> Rounds {get;}public IReadOnlyList<MatchKill> Kills {get;}
  public IReadOnlyList<MatchEvent> Events {get;}public int RecordingPlayer {get;}
  // Events for timeline markers: the raw list, except that one player's recorded characterUltimateUsed events less than 3 s apart share one marker
@@ -51,8 +51,8 @@ public sealed class MatchData
  public IReadOnlyList<MatchEvent> TimelineEvents {get;}
  public IReadOnlyList<ReplaySegment> WeaponWindows {get;}public double EyeOffsetCm=>eyeOffsetCm;public double PovHorizontalFov {get;}public int TrackSamples {get;}
  internal string? SourceMatchSha256{get;private init;}
- MatchData(PlayerData[] d,double eye,double fov,long duration,MatchPlayer[] players,MatchRound[] rounds,MatchKill[] kills,MatchEvent[] events,MatchEvent[] timeline,ReplaySegment[] windows)
- {data=d;eyeOffsetCm=eye;PovHorizontalFov=fov;DurationMs=duration;Players=players;Rounds=rounds;Kills=kills;Events=events;TimelineEvents=timeline;WeaponWindows=windows;RecordingPlayer=Array.FindIndex(players,p=>p.IsRecordingPlayer);TrackSamples=d.Sum(p=>p.Track.T.Length);}
+ MatchData(ReplayPack pack,PlayerData[] d,double eye,double fov,long duration,MatchPlayer[] players,MatchRound[] rounds,MatchKill[] kills,MatchEvent[] events,MatchEvent[] timeline,ReplaySegment[] windows)
+ {this.pack=pack;data=d;eyeOffsetCm=eye;PovHorizontalFov=fov;DurationMs=duration;Players=players;Rounds=rounds;Kills=kills;Events=events;TimelineEvents=timeline;WeaponWindows=windows;RecordingPlayer=Array.FindIndex(players,p=>p.IsRecordingPlayer);TrackSamples=d.Sum(p=>p.Track.T.Length);}
  static readonly ReplayCache<MatchData> bundled=new();
  // Cached per active replay after the first successful hash-checked load (about 26 MB for Pearl); a failed load is not cached.
  public static MatchData LoadBundled()=>bundled.Get(p=>Load(p.MatchDirectory,p));
@@ -140,7 +140,7 @@ public sealed class MatchData
    result[i]=new PlayerData{Track=track,Alive=alive,Bands=bands,CrouchT=crouch.Select(c=>c.Item1).ToArray(),CrouchV=crouch.Select(c=>c.Item2!=0).ToArray(),EquipT=equip.Select(e=>e.Item1).ToArray(),EquipName=equip.Select(e=>e.Item2).ToArray(),Generations=generations,TerminalPawnEnd=terminalEnd,
     Shots=p.GetProperty("shot_times_ms").EnumerateArray().Select(x=>x.GetInt64()).ToArray(),Possession=p.GetProperty("possessing_other_pawn").EnumerateArray().Select(x=>(x[0].GetInt64(),x[1].GetInt64(),x[2].GetInt32())).Where(x=>x.Item3!=0).ToArray()};// pawn 0 = no pawn (c3c0d9b3: Jett #1596 after her pawn closed)
   }
-  var match=new MatchData(result,eye,fov,duration,players,rounds,kills,events,timeline,windows){SourceMatchSha256=pack.MatchDataSha256};
+  var match=new MatchData(pack,result,eye,fov,duration,players,rounds,kills,events,timeline,windows){SourceMatchSha256=pack.MatchDataSha256};
   Require(match.TrackSamples==cn.TrackSamples&&d.GetProperty("counts").GetProperty("track_samples").GetInt32()==cn.TrackSamples,"track sample count");
   foreach(var k in kills)Require(match.IsAlive(k.Victim,k.TimeMs-1)&&!match.IsAlive(k.Victim,k.TimeMs),"victim alive until its kill");
   return match;
@@ -205,12 +205,12 @@ public sealed class MatchData
  public PlayerSample? Sample(int player,long timeMs)
  {
   var p=P(player);var k=p.Track;if(Resolve(k,timeMs) is not { } h)return null;
-  if(!h.Observed&&Players[player].AgentCodename=="Wraith"&&HavenOmenTimeline.HasTeleportCut(Players[player].CharacterGuid,k.T[h.A],k.T[h.B]))return null;
+  if(!h.Observed&&Players[player].AgentCodename=="Wraith"&&HavenOmenTimeline.HasTeleportCut(pack,Players[player].CharacterGuid,k.T[h.A],k.T[h.B]))return null;
   Point3D Root(int i)=>new(k.X[i]/100d,-(k.Y[i]/100d),k.Z[i]/100d);var a=Root(h.A);var b=Root(h.B);
   var root=h.Observed?a:new Point3D(L(a.X,b.X,h.Alpha),L(a.Y,b.Y,h.Alpha),L(a.Z,b.Z,h.Alpha));
   var yaw=h.Observed?CameraMath.Wrap(Deg(k.Yaw[h.A])):A(Deg(k.Yaw[h.A]),Deg(k.Yaw[h.B]),h.Alpha);var pitch=h.Observed?CameraMath.Wrap(Deg(k.Pitch[h.A])):A(Deg(k.Pitch[h.A]),Deg(k.Pitch[h.B]),h.Alpha);
   var c=LastPawnObservation(p,p.CrouchT,timeMs);var alive=IsAlive(player,timeMs);var pawn=PossessedPawnAt(player,timeMs);
-  var status=(alive?h.Observed?"Observed":"Interpolated estimate":"Dead (recorded rows continue after the kill)")+(pawn is { } o?$" / player state controls pawn #{o}; body shown":"")+(OutsidePlayArea(root)?" / off the map (outside the play area)":"");
+  var status=(alive?h.Observed?"Observed":"Interpolated estimate":"Dead (recorded rows continue after the kill)")+(pawn is { } o?$" / player state controls pawn #{o}; body shown":"")+(IsOutsidePlayArea(root)?" / off the map (outside the play area)":"");
   return new PlayerSample(alive,status,root,yaw,pitch,c>=0&&p.CrouchV[c]);
  }
  // Same convention as ReplayClip's camera: native (x,-y,z+eye), yaw Wrap(90+yaw), pitch Wrap(pitch), interpolated in the same order.
@@ -218,7 +218,7 @@ public sealed class MatchData
  {
   if(!double.IsFinite(fov)||fov<=0||fov>=180)throw new ArgumentOutOfRangeException(nameof(fov));
   var k=P(player).Track;if(PovKindAt(player,timeMs)==PovKind.None||!IsAlive(player,timeMs)||Resolve(k,timeMs) is not { } h)return null;
-  if(!h.Observed&&Players[player].AgentCodename=="Wraith"&&HavenOmenTimeline.HasTeleportCut(Players[player].CharacterGuid,k.T[h.A],k.T[h.B]))return null;
+  if(!h.Observed&&Players[player].AgentCodename=="Wraith"&&HavenOmenTimeline.HasTeleportCut(pack,Players[player].CharacterGuid,k.T[h.A],k.T[h.B]))return null;
   CameraPose Pose(int i)=>new(k.X[i]/100d,-(k.Y[i]/100d),k.Z[i]/100d+eyeOffsetCm,CameraMath.Wrap(90+Deg(k.Yaw[i])),CameraMath.Wrap(Deg(k.Pitch[i])),0,fov);
   var a=Pose(h.A);if(h.Observed)return a;var b=Pose(h.B);var t=h.Alpha;
   return new(L(a.X,b.X,t),L(a.Y,b.Y,t),L(a.Z,b.Z,t),A(a.Yaw,b.Yaw,t),A(a.Pitch,b.Pitch,t),0,fov);
@@ -233,14 +233,16 @@ public sealed class MatchData
   // POV band. Hold its observed source endpoint; never retry the interior time
   // or interpolate a route to the destination. Other band failures stay errors.
   var k=P(player).Track;
-  if(Players[player].AgentCodename=="Wraith"&&Resolve(k,t) is {Observed:false} cut&&HavenOmenTimeline.HasTeleportCut(Players[player].CharacterGuid,k.T[cut.A],k.T[cut.B])&&PovCamera(player,k.T[cut.A],fov) is { } source)return(source,false);
+  if(Players[player].AgentCodename=="Wraith"&&Resolve(k,t) is {Observed:false} cut&&HavenOmenTimeline.HasTeleportCut(pack,Players[player].CharacterGuid,k.T[cut.A],k.T[cut.B])&&PovCamera(player,k.T[cut.A],fov) is { } source)return(source,false);
   throw new InvalidDataException("POV band without a camera sample.");
  }
  // Every recorded sample lies in native x -462..11108, |y| <= 6018, z 280..1228 cm except Iso's ultimate arena (about x -50000, z -49900);
  // this box adds 95 m or more on every side. A position outside it is recorded but the world has nothing there.
  // Another replay uses its map pack's play area (MapPack.PlayArea); a map without one (placeholder) never claims a position is off the map.
- public static bool OutsidePlayArea(Point3D nativeCm)=>ReplayPacks.Active.BuiltIn?nativeCm.X< -10000||nativeCm.X>21000||Math.Abs(nativeCm.Y)>16000||nativeCm.Z< -9000||nativeCm.Z>11000:
-  ReplayPacks.ActiveMap?.PlayArea is { } a&&(nativeCm.X<a[0]||nativeCm.Y<a[1]||nativeCm.Z<a[2]||nativeCm.X>a[3]||nativeCm.Y>a[4]||nativeCm.Z>a[5]);
+ public static bool OutsidePlayArea(Point3D nativeCm)=>OutsidePackPlayArea(ReplayPacks.Active,nativeCm);
+ internal bool IsOutsidePlayArea(Point3D nativeCm)=>OutsidePackPlayArea(pack,nativeCm);
+ static bool OutsidePackPlayArea(ReplayPack pack,Point3D nativeCm)=>pack.BuiltIn?nativeCm.X< -10000||nativeCm.X>21000||Math.Abs(nativeCm.Y)>16000||nativeCm.Z< -9000||nativeCm.Z>11000:
+  ReplayPacks.MapFor(pack)?.PlayArea is { } a&&(nativeCm.X<a[0]||nativeCm.Y<a[1]||nativeCm.Z<a[2]||nativeCm.X>a[3]||nativeCm.Y>a[4]||nativeCm.Z>a[5]);
  public static Point3D TagAnchorCm(PlayerSample s)=>new(s.NativeRootCm.X,s.NativeRootCm.Y,s.NativeRootCm.Z+(s.Crouched?TagCrouchedCm:TagStandingCm));
  // Alive players with a recorded sample at t, for PlayerTagsOverlay.Update.
  public IReadOnlyList<(string Label,Point3D NativeHeadCm,uint Argb)> Tags(long timeMs,int excludePlayer=-1,IReadOnlySet<int>? hidden=null)

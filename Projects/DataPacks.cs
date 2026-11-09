@@ -91,7 +91,21 @@ sealed record AgentPack(string Root,IReadOnlyList<JsonElement> Players,IReadOnly
 sealed class ReplayCache<T> where T:class
 {
  readonly object gate=new();ReplayPack? pack;T? value;
- internal T Get(Func<ReplayPack,T> load){lock(gate)return GetLocked(ReplayPacks.Active,load);}
+ internal T Get(Func<ReplayPack,T> load)
+ {
+  while(true)
+  {
+   lock(gate)
+   {
+    var (selected,version)=ReplayPacks.ActiveSelection;
+    if(value is { } cached&&ReferenceEquals(pack,selected))return cached;
+    var loaded=load(selected);
+    // Nested loaders may have read the active replay again during the load.
+    if(ReplayPacks.ActiveSelection.Version!=version)continue;
+    value=loaded;pack=selected;return loaded;
+   }
+  }
+ }
  internal T GetFor(ReplayPack p,Func<ReplayPack,T> load){lock(gate)return GetLocked(p,load);}
  T GetLocked(ReplayPack p,Func<ReplayPack,T> load)
  {if(value is null||!ReferenceEquals(pack,p)){var v=load(p);value=v;pack=p;}return value;}

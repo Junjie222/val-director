@@ -1403,7 +1403,195 @@ static class Program
         var countMember = nativeSource.GetType().GetProperty("Count", All);
         var nativeCount = (int)(countMember is null ? nativeSource.GetType().GetField("Count", All)!.GetValue(nativeSource)! : countMember.GetValue(nativeSource)!);
         Check("Native PNG sequence planning also emits the endpoint only once", nativeCount == 2, nativeCount);
-        File.WriteAllText(Path.Combine(output, "timing.json"), JsonSerializer.Serialize(new { Passed = failed == 0, Failed = failed, Checks = results.Count, Results = results, Scope = "Actual compiled segmented replay frame planning and actor state lookups; no replay/scene load, GPU, app window or encoder." }, new JsonSerializerOptions { WriteIndented = true }));
+        CheckReplayCacheActivationRace(T, Check, output);
+        File.WriteAllText(Path.Combine(output, "timing.json"), JsonSerializer.Serialize(new { Passed = failed == 0, Failed = failed, Checks = results.Count, Results = results, Scope = "Compiled replay frame planning, actor state, pack selection and replay cache isolation checks. No full replay or scene load, GPU, app window or encoder." }, new JsonSerializerOptions { WriteIndented = true }));
         return failed == 0 ? 0 : 1;
+    }
+
+    static void CheckReplayCacheActivationRace(Func<string, Type> type, Action<string, bool, object?> check, string output)
+    {
+        var registry = type("ReplayPacks");
+        var replayType = type("ReplayPack");
+        var cacheType = type("ReplayCache`1").MakeGenericType(typeof(object));
+        var get = cacheType.GetMethod("Get", All)!;
+        var getFor = cacheType.GetMethod("GetFor", All)!;
+        var loaderType = get.GetParameters()[0].ParameterType;
+        var activate = registry.GetMethod("Activate", All)!;
+        var active = registry.GetProperty("Active", All)!;
+        var timeout = TimeSpan.FromSeconds(5);
+        object Active() => active.GetValue(null)!;
+        void Activate(object replay) => activate.Invoke(null, [replay]);
+        object Replay(string id)
+        {
+            var replay = Activator.CreateInstance(replayType, nonPublic: true)!;
+            replayType.GetProperty("Id", All)!.SetValue(replay, id);
+            replayType.GetProperty("Build", All)!.SetValue(replay, "++Ares-Core+release-13.09");
+            return replay;
+        }
+        object Cache() => Activator.CreateInstance(cacheType, nonPublic: true)!;
+        Delegate Loader(Func<object, object> callback) => callback.Method.CreateDelegate(loaderType, callback.Target);
+        object Read(object cache, Func<object, object> callback) => get.Invoke(cache, [Loader(callback)])!;
+        void Wait(ManualResetEventSlim signal)
+        {
+            if (!signal.Wait(timeout)) throw new TimeoutException("Replay cache race did not reach its synchronization point.");
+        }
+
+        var previous = Active();
+        var first = Replay("cache-race-a");
+        var second = Replay("cache-race-b");
+        try
+        {
+            ExerciseRace(throwWhileObsolete: false);
+            ExerciseRace(throwWhileObsolete: true);
+
+            Activate(second);
+            var explicitCache = Cache();
+            var explicitCalls = 0;
+            var explicitSawActive = false;
+            var explicitValue = getFor.Invoke(explicitCache, [first, Loader(requested =>
+            {
+                explicitCalls++;
+                explicitSawActive = ReferenceEquals(Active(), second);
+                return requested;
+            })]);
+            check("Explicit replay cache loading stays bound to its requested pack",
+                ReferenceEquals(explicitValue, first) && explicitSawActive && explicitCalls == 1, null);
+
+            var stableCache = Cache();
+            var stableFailure = new InvalidDataException("Stable replay cache loader failure");
+            Exception? observedFailure = null;
+            try { _ = Read(stableCache, _ => throw stableFailure); }
+            catch (TargetInvocationException error) { observedFailure = error.InnerException; }
+            check("A stable replay cache loader failure is propagated unchanged",
+                ReferenceEquals(observedFailure, stableFailure) && ReferenceEquals(Read(stableCache, requested => requested), second), null);
+            CheckRecordedKitOwnerReservation(type, check, output, first);
+        }
+        finally { Activate(previous); }
+
+        void ExerciseRace(bool throwWhileObsolete)
+        {
+            Activate(first);
+            var cache = Cache();
+            var calls = 0;
+            var initialKeyWasFirst = false;
+            var observedSecond = false;
+            var obsoleteFailure = new InvalidDataException("Obsolete replay cache loader failure");
+            using var loaderEntered = new ManualResetEventSlim();
+            using var secondActive = new ManualResetEventSlim();
+            using var loaderReadActive = new ManualResetEventSlim();
+            using var firstRestored = new ManualResetEventSlim();
+            var pending = Task.Run(() => Read(cache, requested =>
+            {
+                if (Interlocked.Increment(ref calls) != 1) return Active();
+                initialKeyWasFirst = ReferenceEquals(requested, first);
+                loaderEntered.Set();
+                Wait(secondActive);
+                var selected = Active();
+                observedSecond = ReferenceEquals(selected, second);
+                loaderReadActive.Set();
+                Wait(firstRestored);
+                if (throwWhileObsolete) throw obsoleteFailure;
+                return selected;
+            }));
+            try
+            {
+                Wait(loaderEntered);
+                Activate(second);
+                secondActive.Set();
+                Wait(loaderReadActive);
+                Activate(first);
+            }
+            finally
+            {
+                secondActive.Set();
+                firstRestored.Set();
+            }
+            object? value = null;
+            Exception? failure = null;
+            try { value = pending.WaitAsync(timeout).GetAwaiter().GetResult(); }
+            catch (TargetInvocationException error) { failure = error.InnerException; }
+            var cacheHit = Read(cache, requested => requested);
+            check(throwWhileObsolete
+                ? "Replay cache propagates an obsolete loader failure without publishing it"
+                : "Replay cache discards a mixed active value after switching away and back",
+                initialKeyWasFirst && observedSecond && ReferenceEquals(cacheHit, first) &&
+                (throwWhileObsolete
+                    ? calls == 1 && value is null && ReferenceEquals(failure, obsoleteFailure)
+                    : calls == 2 && ReferenceEquals(value, first) && failure is null),
+                new { Calls = calls, InitialKeyWasFirst = initialKeyWasFirst, ObservedSecond = observedSecond,
+                    ReturnedFirst = ReferenceEquals(value, first), CachedFirst = ReferenceEquals(cacheHit, first), Failure = failure?.Message });
+        }
+    }
+
+    static void CheckRecordedKitOwnerReservation(Func<string, Type> type, Action<string, bool, object?> check,
+        string output, object requestedReplay)
+    {
+        const string reynaDismiss = "/Game/Characters/Vampire/S0/Ability_E/FXC_Vampire_E_Escape_Active";
+        const long duration = 2000;
+        const int character = 41;
+        var directory = Path.Combine(output, "explicit-recorded-kit");
+        Directory.CreateDirectory(directory);
+        string Digest(byte[] bytes) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
+        var replaySha = new string('a', 64);
+        var abilities = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            schema = "mvm-ability-data-1", source_replay_sha256 = replaySha, duration_ms = duration,
+            objects = Array.Empty<object>(), realm_intervals = Array.Empty<object>(),
+            equipment = new[] { new { player_index = 0, character_guid = character, actor_guid = 52,
+                class_name = "Ability_Vampire_E_Escape", start_ms = 100, end_ms_exclusive = 1200 } }
+        });
+        var abilityPath = Path.Combine(directory, "ability-data.json");
+        File.WriteAllBytes(abilityPath, abilities);
+        var layer = Activator.CreateInstance(type("PackLayer"), abilityPath, Digest(abilities),
+            JsonSerializer.SerializeToElement(new { objects = 0, equipment = 1, realms = 0 }))!;
+        var replayType = requestedReplay.GetType();
+        replayType.GetProperty("ReplaySha256", All)!.SetValue(requestedReplay, replaySha);
+        replayType.GetProperty("DurationMs", All)!.SetValue(requestedReplay, duration);
+        replayType.GetProperty("Abilities", All)!.SetValue(requestedReplay, layer);
+
+        var native = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            schema = "mvm-native-vfx-1", actors = new { }, materials = new { }, meshes = new { }, particles = new { }
+        });
+        File.WriteAllBytes(Path.Combine(directory, "native-vfx.json"), native);
+        File.WriteAllText(Path.Combine(directory, "manifest.json"), JsonSerializer.Serialize(new Dictionary<string, string>
+        { ["native-vfx.json"] = Digest(native) }));
+        var vfx = type("NativeVfx").GetConstructor(All, null, [typeof(string)], null)!.Invoke([directory]);
+        var matchType = type("MatchData");
+        var match = RuntimeHelpers.GetUninitializedObject(matchType);
+        var players = Array.CreateInstance(type("MatchPlayer"), 1);
+        players.SetValue(Activator.CreateInstance(type("MatchPlayer"), 0, character, 13, "Vampire", "Reyna",
+            false, 'A', false, true, 0u, "Reyna"), 0);
+        var playerData = matchType.GetNestedType("PlayerData", All)!;
+        var tracks = Array.CreateInstance(playerData, 1);
+        tracks.SetValue(Activator.CreateInstance(playerData, nonPublic: true), 0);
+        matchType.GetField("data", All)!.SetValue(match, tracks);
+        matchType.GetField("<Players>k__BackingField", All)!.SetValue(match, players);
+        matchType.GetField("<Rounds>k__BackingField", All)!.SetValue(match, Array.CreateInstance(type("MatchRound"), 0));
+        matchType.GetField("<Kills>k__BackingField", All)!.SetValue(match, Array.CreateInstance(type("MatchKill"), 0));
+        object? catalog = null;
+        Exception? failure = null;
+        var matchCache = matchType.GetField("bundled", All)!.GetValue(null)!;
+        var cacheType = matchCache.GetType();
+        var key = cacheType.GetField("pack", All)!;
+        var value = cacheType.GetField("value", All)!;
+        lock (cacheType.GetField("gate", All)!.GetValue(matchCache)!)
+        {
+            var priorKey = key.GetValue(matchCache);
+            var priorValue = value.GetValue(matchCache);
+            key.SetValue(matchCache, requestedReplay);
+            value.SetValue(matchCache, match);
+            try { catalog = type("NativeVfxScene").GetMethod("BuildRecordedKit", All)!.Invoke(null, [requestedReplay, vfx, match]); }
+            catch (TargetInvocationException error) { failure = error.InnerException; }
+            finally
+            {
+                key.SetValue(matchCache, priorKey);
+                value.SetValue(matchCache, priorValue);
+            }
+        }
+        var reserved = (Func<string, bool>?)catalog?.GetType().GetProperty("ReservedForDedicatedRoute", All)?.GetValue(catalog);
+        check("Explicit recorded kit builds Reyna reservations from its own pack while another replay is active",
+            failure is null && reserved is not null && reserved(reynaDismiss + "_InvulnOnly") && !reserved(reynaDismiss),
+            failure?.Message);
     }
 }

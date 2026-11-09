@@ -157,7 +157,7 @@ public sealed class ReplayClip
   {
    var equipment=m.EquipmentAt(player,timeMs) is { } name?name+" (cosmetic unverified)":"unknown";
    var evidence="recorded POV camera only (first-person weapon not rebuilt)"+(m.PossessedPawnAt(player,timeMs) is { } pawn?$"; player state controls pawn #{pawn}, the idle body's camera is shown":"")
-    +(MatchData.OutsidePlayArea(new(camera.X,camera.Y,camera.Z))?"; recorded position is off the map (outside the play area, e.g. an ultimate arena); the world does not show it":"");
+    +(m.IsOutsidePlayArea(new(camera.X,camera.Y,camera.Z))?"; recorded position is off the map (outside the play area, e.g. an ultimate arena); the world does not show it":"");
    return new(timeMs,camera,-1,-1,BoltAt(timeMs),m.ShotWithin(player,timeMs),evidence,equipment,"pov_camera_only","recorded_camera",false,false,PovKind.CameraOnly,player,guid);
   }
   var (held,_)=m.PovCameraOrLastValid(player,timeMs,fov);

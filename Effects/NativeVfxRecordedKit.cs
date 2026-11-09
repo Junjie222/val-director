@@ -39,7 +39,7 @@ internal static partial class NativeVfxScene
  }
  static RecordedKitCatalog BuildRecordedKit(ReplayPack pack,NativeVfx vfx,MatchData match)
  {
-  var windows=new List<RecordedKitWindow>();var omitted=new List<RecordedKitOmission>();var handled=OwnerEffectContainers.ToHashSet(StringComparer.Ordinal);
+  var windows=new List<RecordedKitWindow>();var omitted=new List<RecordedKitOmission>();var handled=OwnerEffectsFor(pack).Select(x=>x.Container).ToHashSet(StringComparer.Ordinal);
   // Pearl's dedicated layer is established. On a new replay it owns X particles only when its recorded realm association exists;
   // without that association IsoUltWorld returns early, so ordinary source-clocked 3P components must remain eligible here.
   var effects=vfx.RecordedEffectsFor(pack);
@@ -110,8 +110,8 @@ internal static partial class NativeVfxScene
   =>AddUnclaimedRecordedKitEffects(parts,vfx,frame,eye,notes,null);
  static void AddUnclaimedRecordedKitEffects(List<Part> parts,NativeVfx vfx,ReplayFrame frame,Point3D eye,ICollection<string>? notes,HashSet<RecordedComponent>? claimed)
  {
-  if(Environment.GetEnvironmentVariable("MVM_RECORDED_KIT_VFX_OFF")=="1")return;var catalog=KitCatalog();var t=frame.TimeMs;var match=MatchData.LoadBundled();
-  Func<string?,NativeVfx.MeshData?>? resolveMesh=ReplayPacks.Active.BuiltIn?null:vfx.RecordedKitMesh;
+  if(Environment.GetEnvironmentVariable("MVM_RECORDED_KIT_VFX_OFF")=="1")return;var pack=ReplayPacks.Active;var catalog=KitCatalogFor(pack);var t=frame.TimeMs;var match=MatchData.LoadForPack(pack);
+  Func<string?,NativeVfx.MeshData?>? resolveMesh=pack.BuiltIn?null:vfx.RecordedKitMesh;
   var viewer=frame.PovCharacterGuid>0?match.IndexOfGuid(frame.PovCharacterGuid):match.RecordingPlayer;var physicalPov=frame.Pov!=PovKind.None&&frame.PovBodyGuid>0;
   if(notes is not null)foreach(var skip in catalog.Omitted.Where(o=>t>=o.StartMs&&t<o.StartMs+2000))notes.Add($"{skip.Container} / player {skip.Player}: omitted ({skip.Reason})");
   foreach(var window in catalog.Windows)

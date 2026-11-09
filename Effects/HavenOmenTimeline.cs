@@ -9,11 +9,13 @@ internal static class HavenOmenTimeline
 {
  internal const string ShortTeleportArrive="/Game/Characters/Wraith/S0/Ability_E/FXC_Wraith_E_ShortTeleport_Arrive";
  static readonly ReplayCache<IReadOnlyDictionary<int,RecordedAbilityEffects.Effect[]>> arrivals=new();
- static IReadOnlyDictionary<int,RecordedAbilityEffects.Effect[]> Arrivals()=>arrivals.Get(_=>RecordedAbilityEffects.LoadBundled().Effects
+ static IReadOnlyDictionary<int,RecordedAbilityEffects.Effect[]> Arrivals(ReplayPack pack)=>arrivals.GetFor(pack,p=>RecordedAbilityEffects.LoadForPack(p).Effects
   .Where(e=>e.Kind=="oneshot"&&e.Basis=="recorded"&&e.Path==ShortTeleportArrive)
   .GroupBy(e=>e.CharacterGuid).ToDictionary(g=>g.Key,g=>g.OrderBy(e=>e.TimeMs).ToArray()));
  internal static bool HasTeleportCut(int characterGuid,long previousSampleMs,long nextSampleMs)
-  =>characterGuid>0&&previousSampleMs<nextSampleMs&&Arrivals().TryGetValue(characterGuid,out var effects)
+  =>HasTeleportCut(ReplayPacks.Active,characterGuid,previousSampleMs,nextSampleMs);
+ internal static bool HasTeleportCut(ReplayPack pack,int characterGuid,long previousSampleMs,long nextSampleMs)
+  =>characterGuid>0&&previousSampleMs<nextSampleMs&&Arrivals(pack).TryGetValue(characterGuid,out var effects)
    &&effects.Any(e=>e.TimeMs>=previousSampleMs&&e.TimeMs<nextSampleMs&&e.OwnerActiveAt(previousSampleMs)&&e.OwnerActiveAt(nextSampleMs));
  internal static bool ContainsBoundary(IReadOnlyList<long> times,long previousSampleMs,long nextSampleMs)
  {

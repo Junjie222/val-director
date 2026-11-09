@@ -47,12 +47,13 @@ static class AgentKitStates
  }
  static readonly ReplayCache<IReadOnlyList<Window>> windows=new();
  internal static bool Enabled=>AbilityData.Available&&EffectSwitches.AgentStatesOn;
- internal static IReadOnlyList<Window> All()=>windows.Get(pack=>
+ internal static IReadOnlyList<Window> All()=>AllForPack(ReplayPacks.Active);
+ internal static IReadOnlyList<Window> AllForPack(ReplayPack pack)=>windows.GetFor(pack,p=>
  {
-  var effects=pack.BuiltIn
-   ?(NativeVfx.BundleAvailable?NativeVfx.LoadBundled().RecordedEffects:null)
-   :RecordedAbilityEffects.ForPresentation();
-  return Build(AbilityData.LoadBundled(),MatchData.LoadBundled(),effects);
+  var effects=p.BuiltIn
+   ?(NativeVfx.BundleAvailable?NativeVfx.LoadBundled().RecordedEffectsFor(p):null)
+   :RecordedAbilityEffects.ForPresentation(p);
+  return Build(AbilityData.LoadForPack(p),MatchData.LoadForPack(p),effects);
  });
  internal static IReadOnlyList<Window> Build(AbilityData data,MatchData match,IReadOnlyList<NativeVfx.RecordedEffect>? effects=null)
  {
@@ -112,7 +113,9 @@ static class AgentKitStates
  // Soul orbs that close about OrbLifetimeDuration (3.0 s, native) after their recorded spawn with no Dismiss/Devour consuming them: the
  // pool's FXC_TimeOut (FXC_Vampire_HealPoolTimeExpire). The time-out reading is inferred from the native lifetime.
  internal static IReadOnlyList<AbilityData.Object> TimedOutOrbs(AbilityData data)
- {var used=All().Where(w=>w.Orb is not null).Select(w=>w.Orb!.ActorGuid).ToHashSet();return data.PresentationWorldObjects.Where(o=>IsSoulOrb(o)&&o.EndRecorded&&o.EndMsExclusive-o.StartMs is >=2950 and <=3100&&!used.Contains(o.ActorGuid)).ToArray();}
+  =>TimedOutOrbs(data,All());
+ internal static IReadOnlyList<AbilityData.Object> TimedOutOrbs(AbilityData data,IReadOnlyList<Window> states)
+ {var used=states.Where(w=>w.Orb is not null).Select(w=>w.Orb!.ActorGuid).ToHashSet();return data.PresentationWorldObjects.Where(o=>IsSoulOrb(o)&&o.EndRecorded&&o.EndMsExclusive-o.StartMs is >=2950 and <=3100&&!used.Contains(o.ActorGuid)).ToArray();}
  internal static Window? At(int player,string kind,long timeMs)=>Enabled?All().FirstOrDefault(w=>w.Player==player&&w.Kind==kind&&w.Active(timeMs)):null;
  // Third-person body look for the player at this time (null = normal). InvulnOnly Dismiss swaps her body to the native
  // 3P_Vampire_E_FX after MaterialSwapDelay 0.15 s and removes it RemoveMaterialDelay 0.4 s after its buff state ends (native

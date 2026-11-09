@@ -24,7 +24,7 @@ internal static class RecordedAbilityEffects
  static readonly Data Empty=new([],[]);static readonly ReplayCache<Data> cache=new();
  internal static bool Available=>ReplayPacks.Active.RecordedEffects is { } layer&&File.Exists(layer.Path);
  internal static Data LoadBundled()=>LoadForPack(ReplayPacks.Active);
- static Data LoadForPack(ReplayPack pack)=>cache.GetFor(pack,p=>p.RecordedEffects is { } layer?Load(layer,p):Empty);
+ internal static Data LoadForPack(ReplayPack pack)=>cache.GetFor(pack,p=>p.RecordedEffects is { } layer?Load(layer,p):Empty);
  internal static IReadOnlyList<NativeVfx.RecordedEffect> ForPresentation()=>ForPresentation(ReplayPacks.Active);
  internal static IReadOnlyList<NativeVfx.RecordedEffect> ForPresentation(ReplayPack pack)=>LoadForPack(pack).Project(data=>data.Effects.Select(effect=>
  {
