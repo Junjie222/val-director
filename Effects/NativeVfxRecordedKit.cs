@@ -106,6 +106,7 @@ internal static partial class NativeVfxScene
  static void AddRecordedKitEffects(List<Part> parts,NativeVfx vfx,ReplayFrame frame,Point3D eye,ICollection<string>? notes)
  {
   if(Environment.GetEnvironmentVariable("MVM_RECORDED_KIT_VFX_OFF")=="1")return;var catalog=KitCatalog();var t=frame.TimeMs;var match=MatchData.LoadBundled();
+  Func<string?,NativeVfx.MeshData?>? resolveMesh=ReplayPacks.Active.BuiltIn?null:vfx.RecordedKitMesh;
   var viewer=frame.PovCharacterGuid>0?match.IndexOfGuid(frame.PovCharacterGuid):match.RecordingPlayer;var physicalPov=frame.Pov!=PovKind.None&&frame.PovBodyGuid>0;
   if(notes is not null)foreach(var skip in catalog.Omitted.Where(o=>t>=o.StartMs&&t<o.StartMs+2000))notes.Add($"{skip.Container} / player {skip.Player}: omitted ({skip.Reason})");
   foreach(var window in catalog.Windows)
@@ -120,7 +121,7 @@ internal static partial class NativeVfxScene
     if(KitSystem(vfx,particle,stopped) is not { } system)return;
     var source=$"{path} / {component} / player {fx.Player}";
     if(notes is not null&&!UntranslatedParticlesOn)foreach(var e in system.Emitters)if(UntranslatedParticle(e) is { } why)notes.Add($"{source} / {e.Name}: omitted ({why})");
-    AddSystem(parts,vfx,system,new(at,age,window.StopAge,unchecked((fx.EffectId??0)*7919+fx.Player*31+Stable(component)),source),eye,false,ally);
+    AddSystem(parts,vfx,system,new(at,age,window.StopAge,unchecked((fx.EffectId??0)*7919+fx.Player*31+Stable(component)),source),eye,false,ally,resolveMesh:resolveMesh);
     notes?.Add($"{source}: {window.Basis}; {basis}; {(ally is null?"viewer relation unknown (native base template)":ally.Value?"ally":"enemy")}");
    }
    foreach(var h in actor.HudParticles.Where(KitHud))

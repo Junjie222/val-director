@@ -879,6 +879,28 @@ internal sealed partial class NativeVfx
   double P=pitchYawRoll.X*Math.PI/180,Y=pitchYawRoll.Y*Math.PI/180,Rr=pitchYawRoll.Z*Math.PI/180;double SP=Math.Sin(P),CP=Math.Cos(P),SY=Math.Sin(Y),CY=Math.Cos(Y),SR=Math.Sin(Rr),CR=Math.Cos(Rr);
   var x=new Vector3D(CP*CY,CP*SY,SP);var y=new Vector3D(SR*SP*CY-CR*SY,SR*SP*SY+CR*CY,-SR*CP);var z=new Vector3D(-(CR*SP*CY+SR*SY),CY*SR-CR*SP*SY,CR*CP);return x*v.X+y*v.Y+z*v.Z;
  }
+ readonly Dictionary<string,long> unavailableKitMeshes=new(StringComparer.Ordinal);
+ internal MeshData? RecordedKitMesh(string? path)
+ {
+  if(path is null||pinnedAssets is not null)return Mesh(path);
+  lock(unavailableKitMeshes)
+  {
+   var retry=unavailableKitMeshes.TryGetValue(path,out var retryAfter);
+   if(retry&&Environment.TickCount64<retryAfter)return null;
+   try
+   {
+    var mesh=Mesh(path);
+    if(retry)unavailableKitMeshes.Remove(path);
+    return mesh;
+   }
+   catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException or SharpGLTF.Validation.ModelException)
+   {
+    if(!retry)global::System.Diagnostics.Trace.TraceWarning("Recorded kit mesh {0} is unavailable ({1}).",path,error.GetType().Name);
+    unavailableKitMeshes[path]=Environment.TickCount64+1000;
+    return null;
+   }
+  }
+ }
  // Static/skeletal mesh sections in UE space and centimetres (glTF x,y,z = UE X,Z,Y in metres; bind pose; LOD0 as exported).
  // Skin weights are not used. Vertex colours: an all-zero COLOR_0 is CUE4Parse's placeholder for a mesh without a colour stream (all
  // 194 exported skeletal mesh-info files agree: bHasVertexColors matches non-zero COLOR_0; for static meshes this is inferred from the

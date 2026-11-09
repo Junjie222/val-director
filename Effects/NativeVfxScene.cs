@@ -227,8 +227,8 @@ internal static partial class NativeVfxScene
  // their required module's MaxDrawCount particles (bUseMaxDrawCount, UE defaults true/500), the longest-lived first: Cascade draws
  // the first entries of its active-particle array, whose order spawn order stands in for (inferred).
  [ThreadStatic] static View activeVfxView;
- static void AddSystem(List<Part> parts,NativeVfx vfx,NativeVfx.ParticleSystemData system,Owner owner,Point3D eye,bool pov,bool? ally=null,bool smoke=false)=>AddSystem(parts,vfx,system,owner,pov?View.Pov:activeVfxView with{Eye=eye},pov,ally,smoke);
- static void AddSystem(List<Part> parts,NativeVfx vfx,NativeVfx.ParticleSystemData system,Owner owner,View view,bool pov,bool? ally=null,bool smoke=false,Action<string>? omitMaterial=null)
+ static void AddSystem(List<Part> parts,NativeVfx vfx,NativeVfx.ParticleSystemData system,Owner owner,Point3D eye,bool pov,bool? ally=null,bool smoke=false,Func<string?,NativeVfx.MeshData?>? resolveMesh=null)=>AddSystem(parts,vfx,system,owner,pov?View.Pov:activeVfxView with{Eye=eye},pov,ally,smoke,resolveMesh:resolveMesh);
+ static void AddSystem(List<Part> parts,NativeVfx vfx,NativeVfx.ParticleSystemData system,Owner owner,View view,bool pov,bool? ally=null,bool smoke=false,Action<string>? omitMaterial=null,Func<string?,NativeVfx.MeshData?>? resolveMesh=null)
  {
   if(Translatable(system) is not { } drawn)return;system=drawn;
   var now=owner.At(owner.Age);var ribbons=new Dictionary<NativeVfx.Emitter,List<(NativeVfx.Particle P,Point3D C,double Scale)>>();var eye=view.Eye;var beams=new List<(NativeVfx.Particle P,Point3D C,double Scale)>();var start=parts.Count;void Tag(int from,int order){for(var k=from;k<parts.Count;k++)parts[k]=parts[k] with{Order=order};}
@@ -245,7 +245,8 @@ internal static partial class NativeVfxScene
    if(p.A<=.001||NativeVfx.InAuditContext&&particleSurface is not null&&(e.Kind!="mesh"&&(UnlaidFlipbook(p)||vfx.AuditGradientOnly(particleSurface.Material) is not null)||vfx.GraphFlipbook(e,particleSurface)||vfx.GraphColour(e)))continue;
    if(e.Kind=="mesh")
    {
-    if(vfx.Mesh(e.Mesh) is not { } mesh)continue;var td=NativeVfx.Field(e.TypeData,"properties");var overrideMaterial=td.ValueKind==System.Text.Json.JsonValueKind.Object&&td.TryGetProperty("bOverrideMaterial",out var o)&&o.ValueKind==System.Text.Json.JsonValueKind.True;
+    if((resolveMesh is null?vfx.Mesh(e.Mesh):resolveMesh(e.Mesh)) is not { } mesh)continue;
+    var td=NativeVfx.Field(e.TypeData,"properties");var overrideMaterial=td.ValueKind==System.Text.Json.JsonValueKind.Object&&td.TryGetProperty("bOverrideMaterial",out var o)&&o.ValueKind==System.Text.Json.JsonValueKind.True;
     // CameraOffset moves mesh particles along the direction to the camera too (UE's mesh transform adds the camera payload offset)
     if(p.CameraOffset!=0&&eye-center is var toCamera&&toCamera.LengthSquared>1e-6){toCamera.Normalize();center+=toCamera*p.CameraOffset;}
     var world=new Matrix3D();world.Scale(new Vector3D(p.Size.X*scale,p.Size.Y*scale,p.Size.Z*scale));world.Append(MeshOrientation(p,m,center,view));world.Translate((Vector3D)center);var meshFrom=parts.Count;
