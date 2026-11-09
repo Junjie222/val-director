@@ -514,18 +514,43 @@ static class Program
             Properties = new { Intensity = 1, LightColor = new { R = 255, G = 255, B = 255 } }
         }));
         var fallbackSkyPin = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(skyPath)));
+        var malformedFogPath = Path.Combine(optionalLighting, "fog.json");
+        File.WriteAllText(malformedFogPath, JsonSerializer.Serialize(new
+        {
+            Type = "ExponentialHeightFogComponent", Outer = new { ObjectName = "FogFixture" },
+            Properties = new
+            {
+                FogDensity = .01, FogHeightFalloff = .2, FogMaxOpacity = .5, StartDistance = 0,
+                RelativeLocation = new { Z = 0 },
+                FogInscatteringLuminance = new { Hex = (string?)null, R = 1, G = 1, B = 1 },
+                DirectionalInscatteringLuminance = new { Hex = "FFFFFF", R = 1, G = 1, B = 1 }
+            }
+        }));
+        var malformedFogPin = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(malformedFogPath)));
         File.WriteAllText(optionalLightingManifest, JsonSerializer.Serialize(new
         {
             schema = "mvm-map-pack-1", codename = "Fixture", name = "Damaged optional lighting",
             scene = new { file = "scene.glb", sha256 = sharedScene }, layers = new
             {
                 sun = new { sky = new { file = "sky.json", sha256 = fallbackSkyPin } },
+                fog = new { file = "fog.json", sha256 = malformedFogPin, outer = "FogFixture" },
                 lightmaps = new { file = "bindings.json", sha256 = expectedPin },
-                volume = new { file = "volume.bin", sha256 = expectedPin }
+                volume = new { file = "volume.bin", sha256 = expectedPin },
+                sky_dome = new
+                {
+                    mesh = new { file = "sky-dome.glb", sha256 = expectedPin, triangles = 1 },
+                    texture = new { file = "sky-dome.png", sha256 = expectedPin, width = 1, height = 1 },
+                    emissive_linear = new[] { 1, 1, 1 }
+                }
             }
         }));
         File.WriteAllBytes(Path.Combine(optionalLighting, "bindings.json"), [3, 4]);
         var optionalMap = registry.GetMethod("ReadMap", All)!.Invoke(null, [optionalLightingManifest])!;
+        var loadFog = T("SourceFog").GetMethod("Load", All, null, [optionalMap.GetType()], null)!;
+        Exception? rejectedFog = null;
+        try { loadFog.Invoke(null, [optionalMap]); }
+        catch (TargetInvocationException error) { rejectedFog = error.InnerException; }
+        Check("Pinned fog with a missing colour reports invalid data", rejectedFog is InvalidDataException, rejectedFog?.Message);
         var sourceScene = Activator.CreateInstance(T("GltfScene"))!;
         sourceScene.GetType().GetProperty("SourceSha256", All)!.SetValue(sourceScene, sharedScene);
         var rendererType = T("GpuWorldRenderer");
@@ -549,9 +574,13 @@ static class Program
         var missingVolume = ReadOptionalLighting("LoadVolume", "volume", false);
         Check("Raster skips a missing optional light volume before uploading any state", missingVolume.Skipped,
             missingVolume.Error?.Message);
-        Check("Built-in raster lightmaps and light volume retain strict pin checks",
+        var missingDome = ReadOptionalLighting("LoadSkyDome", "skyDome", false);
+        Check("Raster skips an incomplete optional sky dome before uploading any state", missingDome.Skipped,
+            missingDome.Error?.Message);
+        Check("Built-in raster lighting retains strict pin checks",
             ReadOptionalLighting("UploadLightmaps", "lightmaps", true).Error is InvalidDataException &&
-            ReadOptionalLighting("LoadVolume", "volume", true).Error is FileNotFoundException);
+            ReadOptionalLighting("LoadVolume", "volume", true).Error is FileNotFoundException &&
+            ReadOptionalLighting("LoadSkyDome", "skyDome", true).Error is FileNotFoundException);
         var resetPacks = registry.GetMethod("Rediscover", All)!;
         var replayType = T("ReplayPack");
         object? SelectMap(string build, object? pin = null, string codename = "Fixture")

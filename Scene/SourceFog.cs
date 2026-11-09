@@ -24,7 +24,8 @@ static class SourceFog
   using var json=JsonDocument.Parse(File.ReadAllText(path));var root=json.RootElement;
   if(root.GetProperty("Type").GetString()!="ExponentialHeightFogComponent"||root.GetProperty("Outer").GetProperty("ObjectName").GetString()!=layer.Text("outer"))
    throw new InvalidDataException(map.BuiltIn?"Recovered fog is not the Pitt height fog.":"Recovered fog is not this map's height fog.");
-  var p=root.GetProperty("Properties");var a=p.GetProperty("FogInscatteringLuminance").GetProperty("Hex").GetString()!;var d=p.GetProperty("DirectionalInscatteringLuminance").GetProperty("Hex").GetString()!;
+  var p=root.GetProperty("Properties");var a=p.GetProperty("FogInscatteringLuminance").GetProperty("Hex").GetString();var d=p.GetProperty("DirectionalInscatteringLuminance").GetProperty("Hex").GetString();
+  if(a is not {Length:>=6}||d is not {Length:>=6})throw new InvalidDataException("Recovered fog colour is invalid.");
   return new(p.GetProperty("FogDensity").GetDouble(),p.GetProperty("FogHeightFalloff").GetDouble(),p.GetProperty("FogMaxOpacity").GetDouble(),p.GetProperty("StartDistance").GetDouble(),
    p.GetProperty("RelativeLocation").GetProperty("Z").GetDouble(),Display(a),Display(d),a,d){InscatteringLinear=Linear(p.GetProperty("FogInscatteringLuminance")),DirectionalLinear=Linear(p.GetProperty("DirectionalInscatteringLuminance"))};
  }

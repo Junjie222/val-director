@@ -600,7 +600,9 @@ SourceLighting.Light? sourceLight;
  {
   AnisoEnabled=Environment.GetEnvironmentVariable("MVM_GPU_ANISO_OFF")!="1";GL.GetFloat((GetPName)0x84FF,out float maxAniso);AnisoLevel=Math.Clamp(maxAniso,1f,16f);
   Vendor=GL.GetString(StringName.Vendor);Renderer=GL.GetString(StringName.Renderer);CrashReporter.NoteGpu(Vendor,Renderer,GL.GetString(StringName.Version),"renderer");
-  var vert=Compile(ShaderType.VertexShader,VertexShader);var domeLayer=mapPack?.Has("sky_dome")==true&&Environment.GetEnvironmentVariable("MVM_SKY_DOME_OFF")!="1";var frag=Compile(ShaderType.FragmentShader,domeLayer?SkyDomeShader(FragmentShader.Replace("ATMOSPHERE",AtmosphereGlsl).Replace("vec3 volumeShade(",ObjectLightGlsl+ObjectRasterGlsl+"\nvec3 volumeShade(")):FragmentShader.Replace("ATMOSPHERE",AtmosphereGlsl).Replace("vec3 volumeShade(",ObjectLightGlsl+ObjectRasterGlsl+"\nvec3 volumeShade("));
+  var domeLayer=Environment.GetEnvironmentVariable("MVM_SKY_DOME_OFF")!="1"&&ReadOptionalLighting("sky dome",()=>mapPack?.Has("sky_dome")==true);
+  var fragment=FragmentShader.Replace("ATMOSPHERE",AtmosphereGlsl).Replace("vec3 volumeShade(",ObjectLightGlsl+ObjectRasterGlsl+"\nvec3 volumeShade(");
+  var vert=Compile(ShaderType.VertexShader,VertexShader);var frag=Compile(ShaderType.FragmentShader,domeLayer?SkyDomeShader(fragment):fragment);
   program=GL.CreateProgram();GL.AttachShader(program,vert);GL.AttachShader(program,frag);GL.LinkProgram(program);GL.GetProgram(program,GetProgramParameterName.LinkStatus,out var linked);if(linked==0)throw new InvalidOperationException("OpenGL program rejected: "+GL.GetProgramInfoLog(program));GL.DeleteShader(vert);GL.DeleteShader(frag);
   GL.UseProgram(program);GL.Uniform1(GL.GetUniformLocation(program,"uNormalTexture"),1);GL.Uniform1(GL.GetUniformLocation(program,"uPaintSeg"),PaintSegUnit);GL.Uniform1(GL.GetUniformLocation(program,"uPaintIndex"),PaintIndexUnit);GL.Uniform1(GL.GetUniformLocation(program,"uPaintImages"),PaintImageUnit);GL.Uniform1(GL.GetUniformLocation(program,"uAtmCover"),15);GL.Uniform1(GL.GetUniformLocation(program,"uAtmLamps"),16);
   eyeLoc=GL.GetUniformLocation(program,"uEye");forwardLoc=GL.GetUniformLocation(program,"uForward");rightLoc=GL.GetUniformLocation(program,"uRight");upLoc=GL.GetUniformLocation(program,"uUp");tanHLoc=GL.GetUniformLocation(program,"uTanH");tanVLoc=GL.GetUniformLocation(program,"uTanV");nearLoc=GL.GetUniformLocation(program,"uNear");farLoc=GL.GetUniformLocation(program,"uFar");lightLoc=GL.GetUniformLocation(program,"uLightDirection");cutoutLoc=GL.GetUniformLocation(program,"uCutout");clipLoc=GL.GetUniformLocation(program,"uClip");sunTintLoc=GL.GetUniformLocation(program,"uSunTint");skyTintLoc=GL.GetUniformLocation(program,"uSkyTint");colorLoc=GL.GetUniformLocation(program,"uColor");emissiveLoc=GL.GetUniformLocation(program,"uEmissive");flipVLoc=GL.GetUniformLocation(program,"uFlipV");normalMappedLoc=GL.GetUniformLocation(program,"uNormalMapped");actorEnabledLoc=GL.GetUniformLocation(program,"uActorEnabled");actorOriginLoc=GL.GetUniformLocation(program,"uActorOrigin");actorCosLoc=GL.GetUniformLocation(program,"uActorCos");actorSinLoc=GL.GetUniformLocation(program,"uActorSin");
@@ -622,9 +624,14 @@ SourceLighting.Light? sourceLight;
   // Recovered map layers, each only when the scene's map pack has it (built-in Pitt: all of them, in this order). None = flat base colour.
   if(mapPack is { } layers)
   {
-   if(layers.Has("sun")){sourceLight=inputs is not null?Ready(inputs.Light):SourceLighting.Load(layers);InitializeShadows();}if(layers.Has("mra"))UploadMra();
-   if(layers.Has("fog"))sourceFog=inputs is not null?Ready(inputs.Fog):SourceFog.Load(layers);if(layers.Has("ibl"))sourceIbl=inputs is not null?Ready(inputs.Ibl):SourceIbl.Load(layers);
-   if(layers.Has("lightmaps")&&layers.Has("sun"))UploadLightmaps();if(layers.Has("volume"))LoadVolume();if(domeLayer)LoadSkyDome();
+   sourceLight=ReadOptionalLighting("sun",()=>layers.Has("sun")?(inputs is not null?Ready(inputs.Light):SourceLighting.Load(layers)):null);
+   if(sourceLight is not null)InitializeShadows();
+   if(layers.Has("mra"))UploadMra();
+   sourceFog=ReadOptionalLighting("fog",()=>layers.Has("fog")?(inputs is not null?Ready(inputs.Fog):SourceFog.Load(layers)):null);
+   sourceIbl=ReadOptionalLighting("cubemap",()=>layers.Has("ibl")?(inputs is not null?Ready(inputs.Ibl):SourceIbl.Load(layers)):null);
+   if(sourceLight is not null&&ReadOptionalLighting("lightmaps",()=>layers.Has("lightmaps")))UploadLightmaps();
+   if(ReadOptionalLighting("volume",()=>layers.Has("volume")))LoadVolume();
+   if(domeLayer)LoadSkyDome();
   }
   iblLoc=GL.GetUniformLocation(program,"uIbl");iblMeanLoc=GL.GetUniformLocation(program,"uIblMeanLum");shLoc=GL.GetUniformLocation(program,"uSh");
   GL.UseProgram(program);GL.Uniform1(iblLoc,0);GL.Uniform1(GL.GetUniformLocation(program,"uSkyCube"),4);
@@ -948,7 +955,9 @@ SourceLighting.Light? sourceLight;
  static string SkyDomeShader(string fragment){var at=fragment.IndexOf('\n',StringComparison.Ordinal);return fragment[..(at+1)]+"#define MVM_SKY_DOME\n"+fragment[(at+1)..];}
  void LoadSkyDome()
  {
-  var domes=SourceSkyDome.LoadAll(mapPack!);var primary=domes[0];SkyDomeParts=domes.Count;SkyDomeEmission=primary.Emission;SkyDomeTriangles=domes.Sum(part=>part.Triangles);SkyDomeTextureSize=(primary.Width,primary.Height);double error=0;
+  var domes=ReadOptionalLighting("sky dome",()=>SourceSkyDome.LoadAll(mapPack!));
+  if(domes is null)return;
+  var primary=domes[0];SkyDomeParts=domes.Count;SkyDomeEmission=primary.Emission;SkyDomeTriangles=domes.Sum(part=>part.Triangles);SkyDomeTextureSize=(primary.Width,primary.Height);double error=0;
   foreach(var dome in domes)
   {
    skyDomeBounds.Union(dome.Bounds);
@@ -1011,15 +1020,16 @@ SourceLighting.Light? sourceLight;
  public int VolumeSamples=>volume is null?0:volume.Length/31;
  public float[]? LastActorVolumeSh {get;private set;}
  public float[]? LastViewVolumeSh {get;private set;}
- T? ReadOptionalLighting<T>(string layer,Func<T> read) where T:class
+ T? ReadOptionalLighting<T>(string layer,Func<T?> read)
  {
   try{return read();}
   catch(Exception error)when(mapPack is {BuiltIn:false}&&error is
    (IOException or InvalidDataException or UnauthorizedAccessException or JsonException or
-    KeyNotFoundException or ArgumentException or InvalidOperationException or FormatException or OverflowException))
+    KeyNotFoundException or ArgumentException or InvalidOperationException or FormatException or OverflowException or
+    NotSupportedException or SharpGLTF.Validation.ModelException))
   {
    Trace.TraceWarning("{0} lighting layer {1} is unavailable. {2}",mapPack.Codename,layer,error.Message);
-   return null;
+   return default;
   }
  }
  void LoadVolume()
