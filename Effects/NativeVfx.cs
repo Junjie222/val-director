@@ -17,7 +17,8 @@ internal sealed partial class NativeVfx
 {
  // MVM_NATIVE_VFX_DIR (checks only): load another hash-checked bundle folder instead of the bundled one, e.g. an earlier tag for before/after.
  internal static string DataDirectory=>Environment.GetEnvironmentVariable("MVM_NATIVE_VFX_DIR") is {Length:>0} dir?dir:Path.Combine(AppContext.BaseDirectory,"source-vfx");
- internal static bool Available=>Environment.GetEnvironmentVariable("MVM_NATIVE_VFX_OFF")!="1"&&File.Exists(Path.Combine(DataDirectory,"native-vfx.json"));
+ internal static bool BundleAvailable=>Environment.GetEnvironmentVariable("MVM_NATIVE_VFX_OFF")!="1"&&File.Exists(Path.Combine(DataDirectory,"native-vfx.json"));
+ internal static bool Available=>BundleAvailable&&AbilityPatchCompatible;
  internal const string Evidence="Native exported blueprint components, Cascade modules, material-instance parameters, textures and meshes from the local install; particle random state, blueprint script and material graphs are reconstructed (parameter-level translation).";
  // VertexColor/VertexAlpha: the material's StaticMeshColor_aToggle/StaticMeshAlpha_aToggle static switches (generic VFX parent
  // 0_GenericA01_MAT, default false). That they multiply colour/opacity by the mesh vertex colour is inferred from their names.

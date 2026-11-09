@@ -38,13 +38,15 @@ internal static class ThirdPersonAbilityAnimations
  internal sealed record Layer(Route Route,string Clip,double Seconds,double Weight,long StartMs,string Evidence);
  internal sealed record Result(bool Applied,bool Arms,IReadOnlyList<Layer> Layers,string Evidence);
  static readonly Result None=new(false,false,[],"");
+ static readonly Data incompatible=new();
  static readonly object gate=new();static Data? cached;static bool loaded;
  static readonly List<string> failures=[];
  internal static string[] Failures{get{lock(gate)return failures.ToArray();}}
  static void Note(string message){lock(gate)if(failures.Count<64&&!failures.Contains(message))failures.Add(message);}
- internal static bool Enabled=>Environment.GetEnvironmentVariable("MVM_TP_ABILITIES_OFF")!="1";
+ internal static bool Enabled=>Environment.GetEnvironmentVariable("MVM_TP_ABILITIES_OFF")!="1"&&NativeVfx.AbilityPatchCompatible;
  internal static Data Load()
  {
+  if(!NativeVfx.AbilityPatchCompatible)return incompatible;
   lock(gate)
   {
    if(loaded)return cached!;loaded=true;

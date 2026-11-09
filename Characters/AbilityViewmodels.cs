@@ -35,9 +35,9 @@ internal static class AbilityViewmodels
  static readonly object gate=new();static AbilityViewmodels.Data? bundled;static bool loaded;
  static readonly ConditionalWeakTable<System.Windows.Media.Media3D.Material,Surface> surfaces=new();
  internal static string DataDirectory=>Path.Combine(NativeVfx.DataDirectory,"ability-pov");
- internal static bool Enabled=>Environment.GetEnvironmentVariable("MVM_ABILITY_POV_OFF")!="1";
+ internal static bool Enabled=>Environment.GetEnvironmentVariable("MVM_ABILITY_POV_OFF")!="1"&&NativeVfx.AbilityPatchCompatible;
  internal static bool FxEnabled=>Environment.GetEnvironmentVariable("MVM_ABILITY_POV_FX_OFF")!="1";
- internal static bool Available=>File.Exists(Path.Combine(DataDirectory,"ability-pov.json"));
+ internal static bool Available=>NativeVfx.AbilityPatchCompatible&&File.Exists(Path.Combine(DataDirectory,"ability-pov.json"));
  internal sealed class Data
  {
   internal required JsonDocument Document;internal required byte[] Animation;internal required IReadOnlyDictionary<string,Ability> Abilities;internal required IReadOnlyList<Effect> Effects;internal required IReadOnlyDictionary<string,double> RateScales;
@@ -47,6 +47,7 @@ internal static class AbilityViewmodels
  internal static string? LoadFailure{get;private set;}
  internal static Data? Load()
  {
+  if(!NativeVfx.AbilityPatchCompatible)return null;
   lock(gate)
   {
    if(loaded)return bundled;loaded=true;if(!Available)return null;

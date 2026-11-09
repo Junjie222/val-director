@@ -241,10 +241,13 @@ static class AutomaticReplayInventory
   Text(value, "file") is { Length: > 0 and <= 32768 } file && !string.IsNullOrWhiteSpace(file) && !file.Contains('\0') && Text(value, "sha256") is { Length: 64 } pin &&
   pin.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
 
- internal static string[]? AgentReplayBuilds(JsonElement manifest)
+ internal static string[]? AgentReplayBuilds(JsonElement manifest)=>OptionalReplayBuilds(manifest,"Agent pack");
+
+ internal static string[]? OptionalReplayBuilds(JsonElement manifest,string source)
  {
+  if (manifest.ValueKind!=JsonValueKind.Object) throw new InvalidDataException(source+" manifest must be a JSON object.");
   if (!manifest.TryGetProperty("replay_builds", out _)) return null;
-  if (!Builds(manifest, out var builds)) throw new InvalidDataException("Agent pack replay_builds must list distinct full replay patch names.");
+  if (!Builds(manifest, out var builds)) throw new InvalidDataException(source+" replay_builds must list distinct full replay patch names.");
   return builds;
  }
 

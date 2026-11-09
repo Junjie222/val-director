@@ -208,6 +208,54 @@ static class Program
             Environment.SetEnvironmentVariable("MVM_DATA_ROOTS", previousRoots);
             resetPacks.Invoke(null, null);
         }
+        var abilityRoot = Path.Combine(output, "ability-bundle");
+        Directory.CreateDirectory(Path.Combine(abilityRoot, "ability-pov"));
+        File.WriteAllText(Path.Combine(abilityRoot, "manifest.json"), JsonSerializer.Serialize(new { replay_builds = new[] { oldBuild } }));
+        File.WriteAllText(Path.Combine(abilityRoot, "native-vfx.json"), "{}");
+        File.WriteAllText(Path.Combine(abilityRoot, "ability-pov", "ability-pov.json"), "{}");
+        var activeField = registry.GetField("active", All)!;
+        var previousActive = activeField.GetValue(null);
+        var previousVfxRoot = Environment.GetEnvironmentVariable("MVM_NATIVE_VFX_DIR");
+        var nativeVfx = T("NativeVfx").GetProperty("Available", All)!;
+        var abilityPov = T("AbilityViewmodels");
+        var abilityLoad = abilityPov.GetMethod("Load", All)!;
+        var abilityLoaded = abilityPov.GetField("loaded", All)!;
+        var abilityCache = abilityPov.GetField("bundled", All)!;
+        var previousLoaded = abilityLoaded.GetValue(null);
+        var previousCache = abilityCache.GetValue(null);
+        void SelectAbilityReplay(string build)
+        {
+            var replay = Activator.CreateInstance(replayType, nonPublic: true)!;
+            replayType.GetProperty("Build", All)!.SetValue(replay, build);
+            activeField.SetValue(null, replay);
+        }
+        try
+        {
+            Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_DIR", abilityRoot);
+            abilityCache.SetValue(null, null);
+            abilityLoaded.SetValue(null, false);
+            SelectAbilityReplay(newBuild);
+            Check("An incompatible ability bundle leaves a cold cache untouched",
+                !(bool)nativeVfx.GetValue(null)! && abilityLoad.Invoke(null, null) is null && !(bool)abilityLoaded.GetValue(null)!);
+
+            var warm = RuntimeHelpers.GetUninitializedObject(T("AbilityViewmodels+Data"));
+            abilityCache.SetValue(null, warm);
+            abilityLoaded.SetValue(null, true);
+            SelectAbilityReplay(oldBuild);
+            var matching = (bool)nativeVfx.GetValue(null)! && ReferenceEquals(abilityLoad.Invoke(null, null), warm);
+            SelectAbilityReplay(newBuild);
+            var refused = abilityLoad.Invoke(null, null) is null;
+            SelectAbilityReplay(oldBuild);
+            Check("Native ability caches remain available only to a matching replay build",
+                matching && refused && ReferenceEquals(abilityLoad.Invoke(null, null), warm));
+        }
+        finally
+        {
+            abilityCache.SetValue(null, previousCache);
+            abilityLoaded.SetValue(null, previousLoaded);
+            activeField.SetValue(null, previousActive);
+            Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_DIR", previousVfxRoot);
+        }
         // Native sequence planning reads a real tiny project, but stops before
         // PrepareSequence constructs a stage or render target.
         var media = new byte[] { 1 };

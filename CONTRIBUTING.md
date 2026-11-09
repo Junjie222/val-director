@@ -8,6 +8,8 @@ On its own, the build starts but has no match to open. It reads data prepared fr
 
 Supplemental agent packs can declare a top-level replay_builds array in agents-manifest.json. Use full replay branch names such as ++Ares-Core+release-13.09. Matching packs take priority for the roster entries they supply. Packs without the field keep the legacy fallback.
 
+The shared native ability bundle can declare the same field in its manifest.json. Studio uses the bundle's replay presentation only for listed builds. Existing bundles can omit the field.
+
 ## Python
 
 The Studio needs no Python: it matches a replay to its prepared pack by SHA-256. Only the older project window reads replay headers, through a small standard-library Python script in `tools`. For that it looks for Python 3.11 to 3.14 in `%LOCALAPPDATA%\Programs\Python` and `Program Files`, then for `python.exe` on `PATH` (the Microsoft Store alias is skipped).

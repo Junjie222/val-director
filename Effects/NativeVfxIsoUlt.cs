@@ -246,8 +246,9 @@ static partial class NativeVfxScene
  static readonly Dictionary<string,IsoDissolveParameters?> isoDissolves=new(StringComparer.Ordinal);
  internal static IsoDissolveParameters? IsoDissolve(string? container=null)
  {
+  if(!NativeVfx.AbilityPatchCompatible)return null;
   container??=IsoToArena;lock(isoDissolves)if(isoDissolves.TryGetValue(container,out var cached))return cached;IsoDissolveParameters? result=null;
-  if(NativeVfx.Available&&NativeVfx.LoadBundled() is var vfx&&vfx.ActorFor(container) is { } fxc&&vfx.ActorFor(IsoDissolveComponent) is not null&&vfx.MaterialData("/Game/Characters/Sequoia/S0/VFX/X/Materials/SEQ_X_TP_MI") is { } m)
+  if(NativeVfx.BundleAvailable&&NativeVfx.LoadBundled() is var vfx&&vfx.ActorFor(container) is { } fxc&&vfx.ActorFor(IsoDissolveComponent) is not null&&vfx.MaterialData("/Game/Characters/Sequoia/S0/VFX/X/Materials/SEQ_X_TP_MI") is { } m)
   {
    Vector3D C(string n)=>NativeVfx.Color(m,n,out _)??new(0,0,0);double S(string n,double f)=>NativeVfx.Scalar(m,n)??f;(double T,double V,string Mode,double Arrive,double Leave)[] Track(params string[] names){foreach(var n in names)if(NativeVfx.TimelineTrack(fxc,n) is {Length:>0} k)return k;return [];}
    result=new(C("ColorBG"),C("EdgeColor"),C("RimColor"),C("HighlightColor"),S("Emissive Brightness",10),S("EdgeThicknes",3),S("RimExp",1.2),S("RimFade",7),S("DM_ScaleU",.7),S("DM_ScaleV",.7),vfx.TexturePath(m,"DissolveMask"),vfx.TexturePath(m,"Emissive Color"),

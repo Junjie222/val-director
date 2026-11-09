@@ -42,7 +42,7 @@ static class AgentKitStates
  }
  static readonly ReplayCache<IReadOnlyList<Window>> windows=new();
  internal static bool Enabled=>AbilityData.Available&&EffectSwitches.AgentStatesOn;
- internal static IReadOnlyList<Window> All()=>windows.Get(_=>Build(AbilityData.LoadBundled(),MatchData.LoadBundled(),NativeVfx.Available?NativeVfx.LoadBundled().RecordedEffects:null));
+ internal static IReadOnlyList<Window> All()=>windows.Get(_=>Build(AbilityData.LoadBundled(),MatchData.LoadBundled(),NativeVfx.BundleAvailable?NativeVfx.LoadBundled().RecordedEffects:null));
  internal static IReadOnlyList<Window> Build(AbilityData data,MatchData match,IReadOnlyList<NativeVfx.RecordedEffect>? effects=null)
  {
   var list=new List<Window>();bool IsReyna(AbilityData.Equipment e)=>e.Player>=0&&e.Player<match.Players.Count&&match.Players[e.Player].AgentCodename==Reyna;

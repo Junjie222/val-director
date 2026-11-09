@@ -12,7 +12,7 @@ internal static class HavenChamberWorld
 {
  static readonly object gate=new();static IReadOnlyDictionary<string,RecordedPlayers.Part[]>? cached;
  internal static string DataDirectory=>Path.Combine(NativeVfx.DataDirectory,"chamber-world");
- internal static bool Available=>AbilityData.Available&&File.Exists(Path.Combine(DataDirectory,"world-manifest.json"))&&Environment.GetEnvironmentVariable("MVM_CHAMBER_ACTORS_OFF")!="1";
+ internal static bool Available=>AbilityData.Available&&NativeVfx.AbilityPatchCompatible&&File.Exists(Path.Combine(DataDirectory,"world-manifest.json"))&&Environment.GetEnvironmentVariable("MVM_CHAMBER_ACTORS_OFF")!="1";
  internal static string? LoadFailure{get;private set;}
  static IReadOnlyDictionary<string,RecordedPlayers.Part[]> Load()
  {
