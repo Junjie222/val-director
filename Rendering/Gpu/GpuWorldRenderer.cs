@@ -638,7 +638,11 @@ SourceLighting.Light? sourceLight;
     {
      GL.UseProgram(program);
      GL.Uniform3(GL.GetUniformLocation(program,"uSkyLinear"),radiance.R,radiance.G,radiance.B);
-     if(hasBake)UploadLightmaps();
+     if(hasBake)
+     {
+      GL.GetInteger(GetPName.MaxTextureSize,out int maxTextureSize);
+      UploadLightmaps(maxTextureSize);
+     }
     }
    }
    if(ReadOptionalLighting("volume",()=>layers.Has("volume")))LoadVolume();
@@ -1068,9 +1072,16 @@ SourceLighting.Light? sourceLight;
   for(var c=0;c<27;c++)sh[c]=(float)(sh[c]/total);return sh;
  }
  void UseVolume(float[] sh,float[] normalToWorld){GL.Uniform3(volShLoc,9,sh);GL.UniformMatrix3(normalToWorldLoc,1,false,normalToWorld);GL.Uniform1(volumeLitLoc,1);}
- void UploadLightmaps()
+ void UploadLightmaps(int maxTextureSize)
  {
-  var set=ReadOptionalLighting("lightmaps",()=>inputs is not null?Ready(inputs.Lightmaps):SourceLightmaps.Load(mapPack!,scene.SourceSha256));
+  if(maxTextureSize<=0)throw new InvalidOperationException("OpenGL reported an invalid texture size limit.");
+  var set=ReadOptionalLighting("lightmaps",()=>
+  {
+   if(inputs is null)return SourceLightmaps.LoadForGpu(mapPack!,scene.SourceSha256,maxTextureSize);
+   var prefetched=Ready(inputs.Lightmaps);
+   SourceLightmaps.RequireGpuTextureSize(prefetched.Width,prefetched.Height,prefetched.CoefficientCount,maxTextureSize);
+   return prefetched;
+  });
   if(set is null)return;
   lightmapAtlas=GL.GenTexture();GL.ActiveTexture(TextureUnit.Texture5);GL.BindTexture(TextureTarget.Texture2D,lightmapAtlas);
   for(var l=0;l<set.Levels.Length;l++)GL.CompressedTexImage2D(TextureTarget.Texture2D,l,(InternalFormat)0x83F3,set.Width>>l,set.Height>>l,0,set.Levels[l].Length,set.Levels[l]);

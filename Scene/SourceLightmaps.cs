@@ -27,8 +27,18 @@ static class SourceLightmaps
   return ((float)(intensity*Lin(c.GetProperty("R").GetInt32())),(float)(intensity*Lin(c.GetProperty("G").GetInt32())),(float)(intensity*Lin(c.GetProperty("B").GetInt32())));
  }
  public static Set Load(string sceneSha256)=>Load(ReplayPacks.Pitt,sceneSha256);
+ public static Set Load(MapPack map,string sceneSha256)=>Load(map,sceneSha256,null);
+ internal static Set LoadForGpu(MapPack map,string sceneSha256,int maxTextureSize)=>Load(map,sceneSha256,maxTextureSize);
+ internal static void RequireGpuTextureSize(int width,int height,int coefficientRows,int maxTextureSize)
+ {
+  if(maxTextureSize<=0)throw new ArgumentOutOfRangeException(nameof(maxTextureSize));
+  if(width>maxTextureSize||height>maxTextureSize)
+   throw new NotSupportedException($"The lightmap atlas needs {width}x{height} texels, but the GPU texture limit is {maxTextureSize}.");
+  if(4>maxTextureSize||coefficientRows>maxTextureSize)
+   throw new NotSupportedException($"The lightmap coefficients need 4x{coefficientRows} texels, but the GPU texture limit is {maxTextureSize}.");
+ }
  // The map pack's "lightmaps" layer: lightmap-bindings.json (its SceneSha256 must be the scene's) beside its atlas and UV files.
- public static Set Load(MapPack map,string sceneSha256)
+ static Set Load(MapPack map,string sceneSha256,int? maxTextureSize)
  {
   var layer=map.Layer("lightmaps")??throw new InvalidDataException("This map has no recovered lightmaps.");
   ReplayPreparationPaths.NoReparse(layer.Path);
@@ -39,6 +49,10 @@ static class SourceLightmaps
   using var json=JsonDocument.Parse(reader.ReadToEnd());var root=json.RootElement;
   if(root.GetProperty("SceneSha256").GetString()!=sceneSha256)throw new InvalidDataException("Lightmap bindings belong to another scene.");
   var atlas=root.GetProperty("Atlas");var uv=root.GetProperty("Uv");
+  int width=atlas.GetProperty("Width").GetInt32(),height=atlas.GetProperty("Height").GetInt32(),levels=atlas.GetProperty("Levels").GetInt32();
+  if(width is <4 or >16384||height is <4 or >16384||levels is <1 or >8||(width>>(levels-1))==0||(height>>(levels-1))==0)
+   throw new InvalidDataException("Lightmap atlas dimensions are out of range.");
+  if(maxTextureSize is { } limit)RequireGpuTextureSize(width,height,root.GetProperty("Coefficients").GetArrayLength(),limit);
   FileStream OpenSidecar(JsonElement entry)
   {
    var path=ReplayPacks.Inside(layer.Folder,entry.GetProperty("File").GetString()!);
@@ -49,9 +63,6 @@ static class SourceLightmaps
   // read-shared handle. There is no second in-memory copy of the atlas.
   using var atlasStream=OpenSidecar(atlas);var atlasLength=atlasStream.Length;
   if(atlasLength>Array.MaxLength)throw new InvalidDataException("Lightmap atlas is too large.");
-  int width=atlas.GetProperty("Width").GetInt32(),height=atlas.GetProperty("Height").GetInt32(),levels=atlas.GetProperty("Levels").GetInt32();
-  if(width is <4 or >16384||height is <4 or >16384||levels is <1 or >8||(width>>(levels-1))==0||(height>>(levels-1))==0)
-   throw new InvalidDataException("Lightmap atlas dimensions are out of range.");
   var offsets=atlas.GetProperty("LevelOffsets").EnumerateArray().Select(x=>x.GetInt64()).ToArray();var sizes=atlas.GetProperty("LevelBytes").EnumerateArray().Select(x=>x.GetInt64()).ToArray();
   if(offsets.Length<levels||sizes.Length<levels)throw new InvalidDataException("Lightmap atlas level size changed.");
   long end=0;

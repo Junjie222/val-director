@@ -504,6 +504,47 @@ static class Program
         var oldScene = Variant("older pack", oldBuild);
         var newScene = Variant("newer pack", newBuild);
         var registry = T("ReplayPacks");
+        object HardwareLightmapMap(string name, int width, int rows)
+        {
+            var folder = Path.Combine(output, name);
+            Directory.CreateDirectory(folder);
+            var bindings = Path.Combine(folder, "bindings.json");
+            File.WriteAllText(bindings, JsonSerializer.Serialize(new
+            {
+                SceneSha256 = sharedScene,
+                Atlas = new { File = "missing-atlas.bin", Sha256 = sharedScene, Width = width, Height = 8, Levels = 1,
+                    LevelOffsets = new[] { 0 }, LevelBytes = new[] { width * 8 } },
+                Uv = new { File = "missing-uv.bin", Sha256 = sharedScene, Floats = 0 },
+                Coefficients = Enumerable.Range(0, rows).Select(_ => new float[16]),
+                Meshes = new { }, Nodes = new { }, Textures = new { }
+            }));
+            var pin = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(bindings)));
+            var manifest = Path.Combine(folder, "map-manifest.json");
+            File.WriteAllText(manifest, JsonSerializer.Serialize(new
+            {
+                schema = "mvm-map-pack-1", codename = "Fixture", name,
+                scene = new { file = "scene.glb", sha256 = sharedScene },
+                layers = new { lightmaps = new { file = "bindings.json", sha256 = pin } }
+            }));
+            return registry.GetMethod("ReadMap", All)!.Invoke(null, [manifest])!;
+        }
+        Exception? ReadHardwareLightmaps(object map, int limit)
+        {
+            var lightmapType = T("SourceLightmaps");
+            var capped = lightmapType.GetMethod("LoadForGpu", All, null, [map.GetType(), typeof(string), typeof(int)], null)!;
+            try
+            {
+                capped.Invoke(null, [map, sharedScene, limit]);
+                return null;
+            }
+            catch (TargetInvocationException error) { return error.InnerException; }
+        }
+        var oversizedAtlas = ReadHardwareLightmaps(HardwareLightmapMap("atlas-device-limit", 16, 1), 8);
+        Check("GPU admission rejects an oversized atlas before opening its payload",
+            oversizedAtlas is NotSupportedException && oversizedAtlas.Message.Contains("16x8", StringComparison.Ordinal), oversizedAtlas?.Message);
+        var oversizedCoefficients = ReadHardwareLightmaps(HardwareLightmapMap("coefficient-device-limit", 8, 9), 8);
+        Check("GPU admission rejects oversized coefficients before opening atlas bytes",
+            oversizedCoefficients is NotSupportedException && oversizedCoefficients.Message.Contains("4x9", StringComparison.Ordinal), oversizedCoefficients?.Message);
         var optionalLighting = Path.Combine(output, "damaged-optional-lighting");
         Directory.CreateDirectory(optionalLighting);
         var optionalLightingManifest = Path.Combine(optionalLighting, "map-manifest.json");
@@ -563,7 +604,7 @@ static class Program
             rendererType.GetField("scene", All)!.SetValue(renderer, sourceScene);
             try
             {
-                rendererType.GetMethod(method, All)!.Invoke(renderer, null);
+                rendererType.GetMethod(method, All)!.Invoke(renderer, method == "UploadLightmaps" ? [16384] : null);
                 return (rendererType.GetField(field, All)!.GetValue(renderer) is null, null);
             }
             catch (TargetInvocationException error) { return (false, error.InnerException); }
