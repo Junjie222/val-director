@@ -114,6 +114,10 @@ sealed class ReplayCache<T> where T:class
 static class ReplayPacks
 {
  static readonly object gate=new();static ReplayPack? active;static long activationVersion;static List<ReplayPack>? discovered;static List<MapPack>? maps;static List<AgentPack>? agents;static readonly List<string> errors=[];
+ static readonly object installedGate=new();
+ readonly record struct InstalledStamp(string Path,long Length,long Modified,long Created);
+ sealed record InstalledSnapshot(string AppRoot,InstalledStamp[] Manifests,InstalledStamp[] Inputs,bool Retry);
+ static InstalledSnapshot? installedSnapshot;
  static bool pittReceiptChecked;static string? pittReceiptPin;
  // The first owned replay with its existing app folders and pins.
  internal static ReplayPack Pearl {get;}=new()
@@ -238,6 +242,65 @@ static class ReplayPacks
   var prepared=Path.Combine(AppContext.BaseDirectory,"prepared-replays","packs");
   return AssetRoots(AppContext.BaseDirectory).Concat(Directory.Exists(prepared)?new[]{prepared}:Array.Empty<string>()).Distinct(StringComparer.OrdinalIgnoreCase);
  }
+ // Home polls installed pack metadata independently of the replay preparation worker.
+ internal static bool RefreshInstalledPacks(Func<bool>? canRefresh)
+ {
+  if(canRefresh?.Invoke()==false)return false;
+  lock(installedGate)
+  {
+   var root=AppContext.BaseDirectory;var manifests=InstalledManifests(root);var previous=installedSnapshot;
+   var changed=previous is null||previous.AppRoot!=root||!manifests.SequenceEqual(previous.Manifests);
+   var retry=false;
+   var paths=changed||previous!.Retry?InstalledInputs(manifests,out retry):previous.Inputs.Select(file=>file.Path);
+   var inputs=paths.Select(StampInstalledFile).ToArray();
+   changed|=previous is null||!inputs.SequenceEqual(previous.Inputs)||previous.Retry&&!retry;
+   if(canRefresh?.Invoke()==false)return false;
+   installedSnapshot=new(root,manifests,inputs,retry);
+   if(changed)RediscoverInventory();
+   return changed;
+  }
+ }
+ static InstalledStamp[] InstalledManifests(string appRoot)
+ {
+  var options=new EnumerationOptions{RecurseSubdirectories=true,MaxRecursionDepth=6,IgnoreInaccessible=true,
+   AttributesToSkip=FileAttributes.System|FileAttributes.ReparsePoint,MatchCasing=MatchCasing.CaseInsensitive};
+  var paths=new HashSet<string>(StringComparer.OrdinalIgnoreCase);var stamps=new List<InstalledStamp>();
+  foreach(var root in AssetRoots(appRoot))
+  {
+   try
+   {
+    foreach(var path in Directory.EnumerateFiles(root,"*-manifest.json",options).Order(StringComparer.OrdinalIgnoreCase))
+     if(Path.GetFileName(path).ToLowerInvariant() is "map-manifest.json" or "replay-manifest.json" or "agents-manifest.json" &&
+        !AutomaticReplayImport.IsCached(path)&&paths.Add(path))stamps.Add(StampInstalledFile(path));
+   }
+   catch(Exception error)when(error is IOException or UnauthorizedAccessException){/* A pack root may disappear between scans. */}
+  }
+  return stamps.ToArray();
+ }
+ static IEnumerable<string> InstalledInputs(IEnumerable<InstalledStamp> manifests,out bool retry)
+ {
+  retry=false;
+  var paths=new HashSet<string>(StringComparer.OrdinalIgnoreCase){Pitt.ScenePath,Pearl.ReplayPath};
+  foreach(var manifest in manifests)
+  {
+   try
+   {
+    switch(Path.GetFileName(manifest.Path).ToLowerInvariant())
+    {
+     case "map-manifest.json":paths.Add(ReadMap(manifest.Path).ScenePath);break;
+     case "replay-manifest.json":paths.Add(ReadReplay(manifest.Path).ReplayPath);break;
+    }
+   }
+   catch(Exception error)when(PackReadFailure(error)){retry|=error is IOException or UnauthorizedAccessException;}
+  }
+  return paths.Order(StringComparer.OrdinalIgnoreCase);
+ }
+ static InstalledStamp StampInstalledFile(string path)
+ {
+  try{var file=new FileInfo(path);if(file.Exists)return new(path,file.Length,file.LastWriteTimeUtc.Ticks,file.CreationTimeUtc.Ticks);}
+  catch(Exception error)when(error is IOException or UnauthorizedAccessException){ }
+  return new(path,-1,0,0);
+ }
  static void Discover()
  {
   lock(gate)
@@ -271,7 +334,13 @@ static class ReplayPacks
   return full;
  }
  static string Hex(JsonElement e){var s=e.GetString()??"";if(s.Length!=64||!s.All(Uri.IsHexDigit))throw new InvalidDataException("Pack SHA-256 is malformed.");return s.ToLowerInvariant();}
- static JsonElement Parse(string file)=>Parse(File.ReadAllBytes(file));
+ static byte[] ReadManifestBytes(string file)
+ {
+  using var input=File.OpenRead(file);
+  if(input.Length>4<<20)throw new InvalidDataException("Pack manifest is too large.");
+  var bytes=new byte[(int)input.Length];input.ReadExactly(bytes);return bytes;
+ }
+ static JsonElement Parse(string file)=>Parse(ReadManifestBytes(file));
  static JsonElement Parse(byte[] bytes){if(bytes.Length>4<<20)throw new InvalidDataException("Pack manifest is too large.");using var doc=JsonDocument.Parse(bytes);return doc.RootElement.Clone();}
  static bool SupportsMap(JsonElement identity,string package,string build,bool legacyScalarBuild=false)
  {
@@ -298,7 +367,7 @@ static class ReplayPacks
   }
   return new(package,Hex(pin.GetProperty("manifest_sha256")),location);
  }
- internal static ReplayPack ReadReplay(string file)=>ReadReplayBytes(file,File.ReadAllBytes(file));
+ internal static ReplayPack ReadReplay(string file)=>ReadReplayBytes(file,ReadManifestBytes(file));
  internal static ReplayPack ReadReplayBytes(string file,byte[] bytes)
  {
   var root=Path.GetDirectoryName(Path.GetFullPath(file))!;var m=Parse(bytes);if(m.GetProperty("schema").GetString()!="mvm-replay-pack-1")throw new InvalidDataException("unsupported replay pack schema");
@@ -328,7 +397,7 @@ static class ReplayPacks
  }
  internal static MapPack ReadMap(string file)
  {
-  var root=Path.GetDirectoryName(Path.GetFullPath(file))!;var bytes=File.ReadAllBytes(file);var m=Parse(bytes);if(m.GetProperty("schema").GetString()!="mvm-map-pack-1")throw new InvalidDataException("unsupported map pack schema");
+  var root=Path.GetDirectoryName(Path.GetFullPath(file))!;var bytes=ReadManifestBytes(file);var m=Parse(bytes);if(m.GetProperty("schema").GetString()!="mvm-map-pack-1")throw new InvalidDataException("unsupported map pack schema");
   var scene=m.GetProperty("scene");
   var placeholder=m.TryGetProperty("placeholder",out var p)&&p.GetBoolean();var farVistas=MapFarVista.Read(scene);
   if(placeholder&&farVistas.Count!=0)throw new InvalidDataException("Placeholder maps cannot declare far vistas.");

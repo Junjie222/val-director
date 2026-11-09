@@ -1774,7 +1774,9 @@ static class StudioLauncher
   var title=map?.Describe??$"{pack.MapName} ({pack.MapCodename}) · map not built yet";var minutes=pack.DurationMs/60000;var seconds=pack.DurationMs/1000%60;
   var spans=pack.BuiltIn?"175 s (16)":"none (no owned clip)";
   var automatic=pack.Root is { } root&&AutomaticReplayImport.IsCached(root);
-  string? reason=!exists?(actualPath is not null?"This replay file is missing.":pack.BuiltIn?"The bundled replay is missing.":"The replay copy in its data pack is missing."):map is null||map.Placeholder?$"The {pack.MapName} map ({pack.MapCodename}) needs its real map assets.":null;
+  string? reason=!exists?(actualPath is not null?"This replay file is missing.":pack.BuiltIn?"The bundled replay is missing.":"The replay copy in its data pack is missing."):
+   map is null||map.Placeholder?$"The {pack.MapName} map ({pack.MapCodename}) needs its real map assets.":
+   !File.Exists(map.ScenePath)?$"The {pack.MapName} map scene is missing from its map pack.":null;
   return new DemoInfo(path,title,pack.BuiltIn?"Owned replay · build 13.08":$"{(automatic?"Automatically prepared":pack.Title)} · build {BuildLabel(pack.Build)}",[("Length",$"{minutes}:{seconds:00}"),("Rounds",c.Rounds.ToString(System.Globalization.CultureInfo.InvariantCulture)),("Players",c.Players.ToString(System.Globalization.CultureInfo.InvariantCulture)),("Kills",c.Kills.ToString(System.Globalization.CultureInfo.InvariantCulture)),("First-person spans",spans),("File",$"{size/1048576d:0.0} MB")],reason is null,reason){DurationMs=pack.BuiltIn?0:pack.DurationMs,Sha256=pack.ReplaySha256,PreparationState=automatic?ReplayPreparationState.Ready:null};
  }
  static string BuildLabel(string build){var i=build.LastIndexOf("release-",StringComparison.Ordinal);return i>=0?build[(i+8)..]:build;}
@@ -1795,12 +1797,19 @@ static class StudioLauncher
  }
  // Every replay this build can open: the bundled one first, then each discovered replay pack.
  internal static List<DemoInfo> Cards()=>DemoDiscovery.Merge([],AutomaticReplayImport.RecoveringCards(),ReplayPacks.All.Select(Card));
- internal static DemoInfo Inspect(string path)
+ internal static DemoDiscovery WatchInstalledDemos(string folder,TimeSpan interval,Func<bool>? canRefresh=null)=>
+  new(folder,Inspect,interval,()=>AutomaticReplayImport.PollInstalledPacks(canRefresh),InspectPath);
+ internal static DemoInfo Inspect(string path)=>InspectPath(path,null);
+ // A browsed alias keeps its inspected identity and path while installed assets change.
+ // Opening the replay still verifies its contents; this UI refresh does not rehash it.
+ internal static DemoInfo RefreshInstalledAlias(DemoInfo demo)=>demo.Sha256 is {Length:>0} sha&&ReplayPacks.ForSha(sha) is { } pack?
+  Card(pack,demo.Path):AutomaticReplayImport.Update(demo);
+ static DemoInfo InspectPath(string path,string? sha)
  {
   try
   {
    if(!File.Exists(path))return new(path,Path.GetFileName(path),"Missing file",[],false,"The file does not exist."){InspectionPending=true};
-   string sha;using(var s=File.OpenRead(path))sha=Convert.ToHexString(SHA256.HashData(s)).ToLowerInvariant();
+   if(sha is null){using var s=File.OpenRead(path);sha=Convert.ToHexStringLower(SHA256.HashData(s));}
    return ReplayPacks.ForSha(sha) is { } pack?Card(pack,path):AutomaticReplayImport.Pending(path,sha);
   }
   catch(Exception error){return new(path,Path.GetFileName(path),"Unreadable",[],false,error.Message){InspectionPending=true};}

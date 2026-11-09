@@ -2,7 +2,8 @@ namespace ValorantMvm;
 
 // Read-only polling is deliberate: metadata catches moves/deletes and recovery after an inaccessible folder without
 // FileSystemWatcher overflow/re-registration races. Only a stable new/changed file is hashed, on a worker thread.
-sealed class DemoDiscovery(string folder,Func<string,DemoInfo> inspect,TimeSpan interval,Func<long>? revision=null) : IDisposable
+sealed class DemoDiscovery(string folder,Func<string,DemoInfo> inspect,TimeSpan interval,Func<long>? revision=null,
+ Func<string,string,DemoInfo>? inspectKnownSha=null) : IDisposable
 {
  internal static string DefaultFolder=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"VALORANT","Saved","Demos");
  internal sealed record Snapshot(IReadOnlyList<DemoInfo> Demos,string Status);
@@ -60,7 +61,7 @@ sealed class DemoDiscovery(string folder,Func<string,DemoInfo> inspect,TimeSpan 
     else if(entry.Info.InspectionPending&&DateTime.UtcNow>=entry.RetryAfter)
     {
      DemoInfo info;
-     try{info=inspect(path);}
+     try{info=inspectKnownSha is not null&&entry.Info.Sha256 is {Length:>0} sha?inspectKnownSha(path,sha):inspect(path);}
      catch(Exception error)when(error is IOException or UnauthorizedAccessException or System.Security.SecurityException){info=Pending(path,"This file is busy or unavailable; retrying automatically.");}
      if(ReadStamp(path)!=stamp)info=Pending(path,"The replay changed while being read; checking again when it settles.");
      entry=new(stamp,info,DateTime.UtcNow+interval+interval);cache[path]=entry;

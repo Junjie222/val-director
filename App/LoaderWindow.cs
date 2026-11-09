@@ -149,7 +149,8 @@ sealed class LoaderWindow : Window
 {
  public event Action<LoaderChoice>? Chosen;
  internal bool ClosingByFinish {get;private set;}
- internal string PageName {get;private set;}="";
+ volatile string pageName="";
+ internal string PageName=>pageName;
  internal LoaderProgress? Progress=>progress;
  // CompositionTarget.Rendering callbacks on the loader thread: proof that its UI thread keeps ticking, not presented frames.
  internal long RenderTicks=>frames;
@@ -170,7 +171,7 @@ sealed class LoaderWindow : Window
  IReadOnlyList<DemoInfo> actualDemos=[];
  DemoDiscovery? discovery;
  DemoInfo? selectionAnchor;
- bool closed;
+ volatile bool closed;
  string discoveryStatus="Checking VALORANT's Demos folder…";
  TextBlock? demoFolderStatus;
  StackPanel? demoPickRows;
@@ -197,7 +198,7 @@ sealed class LoaderWindow : Window
  double shownFraction;
  int shownStep=-1;
  long frames;
- bool counting,busy;
+ bool counting;volatile bool busy;
  CancellationTokenSource? projectOpenCancel;
  Action? preparationCancel;
  int hintVersion;
@@ -347,7 +348,7 @@ sealed class LoaderWindow : Window
  // ---------- navigation ----------
  void Navigate(FrameworkElement next,string name,int direction)
  {
-  var old=page;page=next;PageName=name;var shift=new TranslateTransform(direction*56,0);next.RenderTransform=shift;
+  var old=page;page=next;pageName=name;var shift=new TranslateTransform(direction*56,0);next.RenderTransform=shift;
   foreach(var stale in host.Children.OfType<FrameworkElement>().Where(c=>c!=old).ToList())host.Children.Remove(stale);
   host.Children.Add(next);
   if(direction==0){next.Opacity=0;Motion.Run(next,OpacityProperty,1,380);}
@@ -382,7 +383,9 @@ sealed class LoaderWindow : Window
   var restart=discovery is null||inspect!=inspector;inspect=inspector;RefreshDemoList();
   if(restart)
   {
-   discovery?.Dispose();var worker=new DemoDiscovery(DiscoveryFolderOverride??DemoDiscovery.DefaultFolder,inspector,DiscoveryPollInterval,()=>AutomaticReplayImport.Revision);discovery=worker;
+   discovery?.Dispose();var folder=DiscoveryFolderOverride??DemoDiscovery.DefaultFolder;
+   var worker=liveRegistry?StudioLauncher.WatchInstalledDemos(folder,DiscoveryPollInterval,()=>!closed&&!busy&&PageName is "home" or "new"):
+    new DemoDiscovery(folder,inspector,DiscoveryPollInterval,()=>AutomaticReplayImport.Revision);discovery=worker;
    worker.Changed+=snapshot=>
    {
     if(Dispatcher.HasShutdownStarted)return;
@@ -421,12 +424,13 @@ sealed class LoaderWindow : Window
  {
   // Manually browsed files outside the watched directory persist; entries inside it follow the live folder snapshot.
   var folder=DiscoveryFolderOverride??DemoDiscovery.DefaultFolder;
-  var manual=manualDemos.Where(d=>!Same(Path.GetDirectoryName(d.Path)??"",folder)||actualDemos.Any(a=>Same(a.Path,d.Path))).Select(AutomaticReplayImport.Update);
+  DemoInfo RefreshAlias(DemoInfo demo)=>liveRegistry?StudioLauncher.RefreshInstalledAlias(demo):AutomaticReplayImport.Update(demo);
+  var manual=manualDemos.Where(d=>!Same(Path.GetDirectoryName(d.Path)??"",folder)||actualDemos.Any(a=>Same(a.Path,d.Path))).Select(RefreshAlias);
   // The live registry replaces its initial snapshot. A replay passed on the command line has its own row.
   var bundled=liveRegistry?DemoDiscovery.CurrentRegistryCards(registryDemos,AutomaticReplayImport.IsCached,AutomaticReplayImport.IsCurrentRunAcceptedSha):bundledDemos;
   if(requestedDemo is { } requested)
   {
-   var updated=AutomaticReplayImport.Update(requested);
+   var updated=RefreshAlias(requested);
    var duplicate=bundled.Any(card=>Same(card.Path,updated.Path)||updated.Sha256 is {Length:>0} sha&&string.Equals(card.Sha256,sha,StringComparison.OrdinalIgnoreCase));
    if(!duplicate)bundled=DemoDiscovery.CurrentRegistryCards([updated],AutomaticReplayImport.IsCached,AutomaticReplayImport.IsCurrentRunAcceptedSha).Concat(bundled);
   }

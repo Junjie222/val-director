@@ -17,6 +17,11 @@ static class AutomaticReplayImport
  static readonly System.Collections.Concurrent.ConcurrentDictionary<string,ReplayPreparationRecovery.CachedSource> cachedSources=new(StringComparer.OrdinalIgnoreCase);
  static readonly System.Collections.Concurrent.ConcurrentDictionary<string,string> accepted=new(StringComparer.OrdinalIgnoreCase);
  internal static long Revision=>Interlocked.Read(ref revision);
+ internal static long PollInstalledPacks(Func<bool>? canRefresh)
+ {
+  if(ReplayPacks.RefreshInstalledPacks(canRefresh))return Interlocked.Increment(ref revision);
+  return Revision;
+ }
  internal static string CacheRoot=>Path.Combine(AppContext.BaseDirectory,"prepared-replays");
  internal static void Start(Application application)
  {

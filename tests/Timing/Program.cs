@@ -1085,7 +1085,9 @@ static class Program
             return registry.GetMethod("ReadMap", All)!.Invoke(null, [manifest])!;
         }
         var standaloneRoot = Path.Combine(output, "standalone-map-discovery");
-        CheckStandaloneMapDiscovery(T, Check, standaloneRoot, VistaScene(Path.Combine(standaloneRoot, "source"), 73));
+        var standaloneSource = VistaScene(Path.Combine(standaloneRoot, "source"), 73);
+        CheckStandaloneMapDiscovery(T, Check, standaloneRoot, standaloneSource);
+        CheckInstalledDemoPolling(T, Check, output, standaloneSource);
         var vistaImporter = T("GltfScene").GetMethod("LoadForStartupCheck", All)!;
         object LoadVista(string scene, bool legacy, object? map, double scale = 100) =>
             vistaImporter.Invoke(null, [scene, scale, legacy, null, map])!;
@@ -1739,6 +1741,172 @@ static class Program
             var unaccepted = Card("Previously ready cached request", true, cachedPath, 'c');
             CheckCard("A requested cached replay cannot keep a ready row after acceptance is revoked",
                 Refresh(true, initialReady, freshReady, unaccepted), freshReady);
+        }
+    }
+
+    static void CheckInstalledDemoPolling(Func<string, Type> type, Action<string, bool, object?> check, string output, string sceneSource)
+    {
+        const string codename = "InstalledFixture";
+        const string build = "++Ares-Core+release-13.09";
+        const string nativePackage = "/Game/Maps/InstalledFixture/InstalledFixture";
+        var app = Directory.CreateDirectory(Path.Combine(output, "installed-demo-polling")).FullName;
+        var watched = Directory.CreateDirectory(Path.Combine(app, "packs", "fixture-replay")).FullName;
+        var mapRoot = Path.Combine(app, "packs", "fixture-map");
+        var manifest = Path.Combine(mapRoot, "map-manifest.json");
+        var world = Path.Combine(mapRoot, "world.glb");
+        var replayPath = Path.Combine(watched, "replay.vrf");
+        var aliasPath = Path.Combine(output, "installed-replay-alias.vrf");
+        string Pin(byte[] bytes) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
+        var replayBytes = "Installed replay card fixture"u8.ToArray();
+        var replaySha = Pin(replayBytes);
+        var scene = File.ReadAllBytes(sceneSource);
+        var map = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            schema = "mvm-map-pack-1", codename, name = "Installed fixture", placeholder = false,
+            scene = new { file = "world.glb", sha256 = Pin(scene), leaves = 2 }
+        });
+        var mapSha = Pin(map);
+        File.WriteAllBytes(replayPath, replayBytes);
+        File.WriteAllBytes(aliasPath, replayBytes);
+        var match = new[] { "match-data.json", "player-tracks.bin", "gunfire.json", "manifest.json" }
+            .ToDictionary(file => file, file => new { file = "match/" + file, sha256 = new string('b', 64) });
+        File.WriteAllBytes(Path.Combine(watched, "replay-manifest.json"), JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            schema = "mvm-replay-pack-1", id = "installed-fixture", replay_sha256 = replaySha, replay_bytes = replayBytes.Length,
+            build, duration_ms = 1000, map = new { codename, name = "Installed fixture", package = nativePackage },
+            replay = new { file = "replay.vrf", sha256 = replaySha }, recording_player = new { character_guid = (int?)null },
+            layers = new { match }, counts = new { players = 10, rounds = 1, kills = 0, self_kills = 0, track_samples = 0,
+                weapon_windows = 0, shots = 0, impacts = 0, events = new { } },
+            preparation = new { schema = "mvm-replay-preparation-receipt-1", map_inventory = new
+                { codename, native_package = nativePackage, replay_builds = new[] { build }, manifest_sha256 = mapSha, manifest_path = manifest } }
+        }));
+
+        var registry = type("ReplayPacks");
+        var reset = registry.GetMethod("Rediscover", All)!;
+        var activeSelection = registry.GetProperty("ActiveSelection", All)!;
+        var preparation = type("AutomaticReplayImport");
+        var discovery = type("DemoDiscovery");
+        var launcher = type("StudioLauncher");
+        var demo = type("DemoInfo");
+        var watchInstalled = launcher.GetMethod("WatchInstalledDemos", All);
+        var refreshInstalledAlias = launcher.GetMethod("RefreshInstalledAlias", All);
+        var refreshAlias = refreshInstalledAlias ?? preparation.GetMethod("Update", All)!;
+        var scan = discovery.GetMethod("ScanOnceAsync", All)!;
+        var inspect = launcher.GetMethod("Inspect", All)!.CreateDelegate(typeof(Func<,>).MakeGenericType(typeof(string), demo));
+        var revision = preparation.GetProperty("Revision", All)!.GetMethod!.CreateDelegate<Func<long>>();
+        IDisposable Watch(string folder) => (IDisposable)(watchInstalled is null
+            ? discovery.GetConstructors(All).Single().Invoke([folder, inspect, TimeSpan.FromMilliseconds(40), revision])
+            : watchInstalled.Invoke(null, [folder, TimeSpan.FromMilliseconds(40), null])!);
+        object[] Poll(IDisposable watcher)
+        {
+            var task = (Task)scan.Invoke(watcher, null)!;
+            task.GetAwaiter().GetResult();
+            var snapshot = task.GetType().GetProperty("Result")!.GetValue(task)!;
+            return ((System.Collections.IEnumerable)snapshot.GetType().GetProperty("Demos", All)!.GetValue(snapshot)!).Cast<object>().ToArray();
+        }
+        (bool Supported, bool Pending, string? Sha, string? Reason) ReadCard(object card) =>
+            ((bool)demo.GetProperty("Supported", All)!.GetValue(card)!, (bool)demo.GetProperty("InspectionPending", All)!.GetValue(card)!,
+                (string?)demo.GetProperty("Sha256", All)!.GetValue(card), (string?)demo.GetProperty("UnsupportedReason", All)!.GetValue(card));
+        (bool Supported, bool Pending, string? Sha, string? Reason) Read(IDisposable watcher) => ReadCard(Poll(watcher).Single());
+        bool Known((bool Supported, bool Pending, string? Sha, string? Reason) card) => card.Sha == replaySha && !card.Pending;
+        bool SameAlias(object card, bool supported) => Known(ReadCard(card)) && ReadCard(card).Supported == supported &&
+            (string?)demo.GetProperty("Path", All)!.GetValue(card) == aliasPath;
+        object LoaderAlias(object card, bool requested)
+        {
+            var loader = type("LoaderWindow");
+            var window = RuntimeHelpers.GetUninitializedObject(loader);
+            System.Collections.IList Rows(params object[] cards)
+            {
+                var list = (System.Collections.IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(demo))!;
+                foreach (var row in cards) list.Add(row);
+                return list;
+            }
+            loader.GetProperty("DiscoveryFolderOverride", All)!.SetValue(window, watched);
+            loader.GetField("liveRegistry", All)!.SetValue(window, true);
+            foreach (var name in new[] { "bundledDemos", "registryDemos", "actualDemos" })
+                loader.GetField(name, All)!.SetValue(window, Rows());
+            loader.GetField("manualDemos", All)!.SetValue(window, requested ? Rows() : Rows(card));
+            if (requested) loader.GetField("requestedDemo", All)!.SetValue(window, card);
+            loader.GetMethod("RefreshDemoList", All)!.Invoke(window, null);
+            return ((System.Collections.IList)loader.GetField("demos", All)!.GetValue(window)!)[0]!;
+        }
+        var previousApp = AppContext.GetData("APP_CONTEXT_BASE_DIRECTORY");
+        var previousRoots = Environment.GetEnvironmentVariable("MVM_DATA_ROOTS");
+        IDisposable? watcher = null;
+        try
+        {
+            AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", app + Path.DirectorySeparatorChar);
+            Environment.SetEnvironmentVariable("MVM_DATA_ROOTS", null);
+            reset.Invoke(null, null);
+            var before = activeSelection.GetValue(null);
+            var noService = preparation.GetField("service", All)!.GetValue(null) is null;
+            watcher = Watch(watched);
+            Poll(watcher);
+            var initial = Read(watcher);
+            check("Installed replay polling initially reports missing map assets without preparation tools",
+                noService && Known(initial) && !initial.Supported && initial.Reason?.Contains("needs its real map assets", StringComparison.Ordinal) == true, initial.ToString());
+            var alias = inspect.DynamicInvoke(aliasPath)!;
+            check("The external alias initially identifies the same blocked replay", SameAlias(alias, false), ReadCard(alias).ToString());
+            using var aliasLock = File.Open(aliasPath, FileMode.Open, FileAccess.Read, FileShare.None);
+
+            using var absent = Watch(Path.Combine(app, "no-watched-folder"));
+            var notifications = 0;
+            var changed = new Action<object>(_ => Interlocked.Increment(ref notifications));
+            discovery.GetEvent("Changed", All)!.GetAddMethod(nonPublic: true)!.Invoke(absent, [changed]);
+            Poll(absent);
+            var beforeInstall = notifications;
+            using (File.Open(replayPath, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                Directory.CreateDirectory(mapRoot);
+                File.WriteAllBytes(world, scene);
+                File.WriteAllBytes(manifest, map);
+                var ready = Read(watcher);
+                check("Installing the pinned map makes the same locked replay ready without rehashing", Known(ready) && ready.Supported, ready.ToString());
+                check("Installed map changes notify even when the watched replay folder is absent", Poll(absent).Length == 0 && notifications > beforeInstall, notifications);
+                check("The loader refreshes a browsed external alias after map installation", SameAlias(LoaderAlias(alias, false), true), null);
+                check("The loader refreshes a command-line external alias after map installation", SameAlias(LoaderAlias(alias, true), true), null);
+                alias = refreshAlias.Invoke(null, [alias])!;
+                check("Installing the pinned map makes the locked external alias ready at its own path", SameAlias(alias, true), ReadCard(alias).ToString());
+            }
+            if (watchInstalled is null)
+            {
+                // Seed the old poller with a ready card so the scene-removal regression also runs on the baseline.
+                watcher.Dispose();
+                reset.Invoke(null, null);
+                watcher = Watch(watched);
+                Poll(watcher);
+                _ = Read(watcher);
+            }
+            if (refreshInstalledAlias is null)
+            {
+                // Give the legacy updater a ready card to test the reverse transition independently.
+                var pack = registry.GetMethod("ForSha", All)!.Invoke(null, [replaySha]);
+                alias = launcher.GetMethod("Card", All, [type("ReplayPack"), typeof(string)])!.Invoke(null, [pack, aliasPath])!;
+            }
+            using (File.Open(replayPath, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                File.Delete(world);
+                var blocked = Read(watcher);
+                check("Removing the pinned scene blocks the same installed replay while its manifest remains", Known(blocked) && !blocked.Supported && Pin(File.ReadAllBytes(manifest)) == mapSha, blocked.ToString());
+                check("The loader blocks a browsed external alias after scene removal", SameAlias(LoaderAlias(alias, false), false), null);
+                check("The loader blocks a command-line external alias after scene removal", SameAlias(LoaderAlias(alias, true), false), null);
+                alias = refreshAlias.Invoke(null, [alias])!;
+                var aliasBlocked = SameAlias(alias, false);
+                check("Removing the pinned scene blocks the same locked external alias", aliasBlocked, ReadCard(alias).ToString());
+                File.WriteAllBytes(world, scene);
+                var repaired = Read(watcher);
+                check("Restoring the exact scene makes the same locked replay ready again", !blocked.Supported && Known(repaired) && repaired.Supported && Pin(File.ReadAllBytes(manifest)) == mapSha, repaired.ToString());
+                alias = refreshAlias.Invoke(null, [alias])!;
+                check("Restoring the exact scene makes the same locked external alias ready again", aliasBlocked && SameAlias(alias, true), ReadCard(alias).ToString());
+            }
+            check("Installed replay polling preserves the active replay selection and generation", Equals(before, activeSelection.GetValue(null)), null);
+        }
+        finally
+        {
+            watcher?.Dispose();
+            AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", previousApp);
+            Environment.SetEnvironmentVariable("MVM_DATA_ROOTS", previousRoots);
+            reset.Invoke(null, null);
         }
     }
 
