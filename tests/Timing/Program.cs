@@ -1,6 +1,7 @@
 using System.IO;
 using System.Reflection;
 using System.Runtime.Loader;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 
 static class Program
@@ -64,6 +65,38 @@ static class Program
             try { Times(fps, (0, 42)); } catch (TargetInvocationException e) when (e.InnerException is InvalidDataException) { rejected = true; }
             Check($"Invalid frame rate {fps} is refused", rejected);
         }
+        var matchType = T("MatchData");
+        var playerType = matchType.GetNestedType("PlayerData", All)!;
+        object Match(bool split)
+        {
+            var player = Activator.CreateInstance(playerType, nonPublic: true)!;
+            playerType.GetField("EquipT", All)!.SetValue(player, new long[] { 100, 340 });
+            playerType.GetField("EquipName", All)!.SetValue(player, new[] { "first", "replacement" });
+            playerType.GetField("Shots", All)!.SetValue(player, new long[] { 175, 345 });
+            if (split)
+            {
+                var generations = Array.CreateInstance(segmentType, 2);
+                generations.SetValue(Activator.CreateInstance(segmentType, 90L, 200L), 0);
+                generations.SetValue(Activator.CreateInstance(segmentType, 300L, 600L), 1);
+                playerType.GetField("Generations", All)?.SetValue(player, generations);
+            }
+            var players = Array.CreateInstance(playerType, 1);
+            players.SetValue(player, 0);
+            var match = RuntimeHelpers.GetUninitializedObject(matchType);
+            matchType.GetField("data", All)!.SetValue(match, players);
+            return match;
+        }
+        string? Equip(object match, long time)
+            => (string?)matchType.GetMethod("EquipmentAt")!.Invoke(match, [0, time]);
+        long EquipStart(object match, long time)
+            => (long)matchType.GetMethod("EquipmentStartAt")!.Invoke(match, [0, time])!;
+        bool ShotWithin(object match, long time)
+            => (bool)matchType.GetMethod("ShotWithin")!.Invoke(match, [0, time, 350L])!;
+        var splitMatch = Match(split: true);
+        Check("A replacement gap clears predecessor equipment and recent fire", Equip(splitMatch, 201) is null && EquipStart(splitMatch, 201) == 201 && !ShotWithin(splitMatch, 201));
+        Check("The successor starts without predecessor state and uses its own observations",
+            Equip(splitMatch, 300) is null && !ShotWithin(splitMatch, 300) && Equip(splitMatch, 340) == "replacement" && EquipStart(splitMatch, 340) == 340 && ShotWithin(splitMatch, 345));
+        Check("Legacy single-actor tracks still hold their recorded state", Equip(Match(split: false), 201) == "first" && ShotWithin(Match(split: false), 201));
         // Native sequence planning reads a real tiny project, but stops before
         // PrepareSequence constructs a stage or render target.
         var media = new byte[] { 1 };
@@ -85,7 +118,7 @@ static class Program
         var countMember = nativeSource.GetType().GetProperty("Count", All);
         var nativeCount = (int)(countMember is null ? nativeSource.GetType().GetField("Count", All)!.GetValue(nativeSource)! : countMember.GetValue(nativeSource)!);
         Check("Native PNG sequence planning also emits the endpoint only once", nativeCount == 2, nativeCount);
-        File.WriteAllText(Path.Combine(output, "timing.json"), JsonSerializer.Serialize(new { Passed = failed == 0, Failed = failed, Checks = results.Count, Results = results, Scope = "Actual compiled segmented replay frame planning; no replay/scene load, GPU, app window or encoder." }, new JsonSerializerOptions { WriteIndented = true }));
+        File.WriteAllText(Path.Combine(output, "timing.json"), JsonSerializer.Serialize(new { Passed = failed == 0, Failed = failed, Checks = results.Count, Results = results, Scope = "Actual compiled segmented replay frame planning and actor state lookups; no replay/scene load, GPU, app window or encoder." }, new JsonSerializerOptions { WriteIndented = true }));
         return failed == 0 ? 0 : 1;
     }
 }

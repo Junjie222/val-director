@@ -36,6 +36,7 @@ public sealed class MatchData
  {
   public required Track Track;public required (long Start,long End)[] Alive;public required PovBand[] Bands;public required long[] CrouchT;public required bool[] CrouchV;
   public required long[] EquipT;public required string[] EquipName;public required long[] Shots;public required (long Start,long End,int Pawn)[] Possession;
+  public ReplaySegment[]? Generations;
  }
  readonly PlayerData[] data;readonly double eyeOffsetCm;
  public long DurationMs {get;}public IReadOnlyList<MatchPlayer> Players {get;}public IReadOnlyList<MatchRound> Rounds {get;}public IReadOnlyList<MatchKill> Kills {get;}
@@ -112,8 +113,15 @@ public sealed class MatchData
    Require(alive.Select((a,j)=>a.Item1<=a.Item2&&(j==0||a.Item1>alive[j-1].Item2)).All(x=>x),"alive intervals");
    Require(bands.Length>0&&bands[0].StartMs==0&&bands[^1].EndMs==duration&&bands.Select((b,j)=>b.StartMs<=b.EndMs&&Enum.IsDefined(b.Kind)&&(j==0||b.StartMs==bands[j-1].EndMs+1&&b.Kind!=bands[j-1].Kind)).All(x=>x),"POV bands tile the match");
    Require(players[i].IsRecordingPlayer?bands.Where(b=>b.Kind==PovKind.CameraAndWeapon).Select(b=>new ReplaySegment(b.StartMs,b.EndMs)).SequenceEqual(windows):bands.All(b=>b.Kind!=PovKind.CameraAndWeapon),$"weapon bands are the recording player's {windows.Length} windows");
+   ReplaySegment[]? generations=null;
+   if(p.TryGetProperty("actor_generations",out var generationRows))
+   {
+    generations=generationRows.EnumerateArray().Select(g=>new ReplaySegment(g.GetProperty("start_ms").GetInt64(),g.GetProperty("end_ms").GetInt64())).ToArray();
+    Require(generations.Length>=2&&generations.All(g=>g.StartMs>=0&&g.StartMs<=g.EndMs&&g.EndMs<=duration)&&
+     generations.Zip(generations.Skip(1)).All(g=>g.First.EndMs<g.Second.StartMs),"non-overlapping actor generations");
+   }
    var crouch=Pairs("crouch_held_toggles");var equip=p.GetProperty("equipment").EnumerateArray().Select(x=>(x[0].GetInt64(),x[2].GetString()!)).ToArray();
-   result[i]=new PlayerData{Track=track,Alive=alive,Bands=bands,CrouchT=crouch.Select(c=>c.Item1).ToArray(),CrouchV=crouch.Select(c=>c.Item2!=0).ToArray(),EquipT=equip.Select(e=>e.Item1).ToArray(),EquipName=equip.Select(e=>e.Item2).ToArray(),
+   result[i]=new PlayerData{Track=track,Alive=alive,Bands=bands,CrouchT=crouch.Select(c=>c.Item1).ToArray(),CrouchV=crouch.Select(c=>c.Item2!=0).ToArray(),EquipT=equip.Select(e=>e.Item1).ToArray(),EquipName=equip.Select(e=>e.Item2).ToArray(),Generations=generations,
     Shots=p.GetProperty("shot_times_ms").EnumerateArray().Select(x=>x.GetInt64()).ToArray(),Possession=p.GetProperty("possessing_other_pawn").EnumerateArray().Select(x=>(x[0].GetInt64(),x[1].GetInt64(),x[2].GetInt32())).Where(x=>x.Item3!=0).ToArray()};// pawn 0 = no pawn (c3c0d9b3: Jett #1596 after her pawn closed)
   }
   var match=new MatchData(result,eye,fov,duration,players,rounds,kills,events,timeline,windows);
@@ -132,9 +140,20 @@ public sealed class MatchData
  {var b=P(player).Bands;var lo=0;var hi=b.Length-1;if(timeMs<0||timeMs>DurationMs)return PovKind.None;while(lo<hi){var mid=(lo+hi+1)>>1;if(b[mid].StartMs<=timeMs)lo=mid;else hi=mid-1;}return b[lo].Kind;}
  public MatchRound? RoundAt(long timeMs)=>Rounds.FirstOrDefault(r=>timeMs>=r.StartMs&&timeMs<=r.EndMs);
  // Recorded AresInventory current equippable name (parser name or class short name); cosmetics are not resolved.
- public string? EquipmentAt(int player,long timeMs){var p=P(player);var i=Upper(p.EquipT,timeMs)-1;return i>=0?p.EquipName[i]:null;}
- public long EquipmentStartAt(int player,long timeMs){var p=P(player);var i=Upper(p.EquipT,timeMs)-1;return i>=0?p.EquipT[i]:timeMs;}
- public bool ShotWithin(int player,long timeMs,long windowMs=350){var p=P(player);var i=Upper(p.Shots,timeMs)-1;return i>=0&&timeMs<p.Shots[i]+windowMs;}
+ // Recorded held state belongs to the pawn that emitted it, including when
+ // the same PlayerState later possesses a replacement of that pawn.
+ static int LastPawnObservation(PlayerData player,long[] times,long timeMs)
+ {
+  var index=Upper(times,timeMs)-1;
+  if(index<0||player.Generations is null)return index;
+  foreach(var generation in player.Generations)
+   if(timeMs>=generation.StartMs&&timeMs<=generation.EndMs)
+    return times[index]>=generation.StartMs?index:-1;
+  return -1;
+ }
+ public string? EquipmentAt(int player,long timeMs){var p=P(player);var i=LastPawnObservation(p,p.EquipT,timeMs);return i>=0?p.EquipName[i]:null;}
+ public long EquipmentStartAt(int player,long timeMs){var p=P(player);var i=LastPawnObservation(p,p.EquipT,timeMs);return i>=0?p.EquipT[i]:timeMs;}
+ public bool ShotWithin(int player,long timeMs,long windowMs=350){var p=P(player);var i=LastPawnObservation(p,p.Shots,timeMs);return i>=0&&timeMs<p.Shots[i]+windowMs;}
  public IReadOnlyList<long> ShotTimes(int player)=>P(player).Shots;
  internal IReadOnlyList<int> SampleTimes(int player)=>P(player).Track.T;
  // (previous, next) sample times around every cut after the first sample: no value is produced strictly between them.
@@ -161,7 +180,7 @@ public sealed class MatchData
   Point3D Root(int i)=>new(k.X[i]/100d,-(k.Y[i]/100d),k.Z[i]/100d);var a=Root(h.A);var b=Root(h.B);
   var root=h.Observed?a:new Point3D(L(a.X,b.X,h.Alpha),L(a.Y,b.Y,h.Alpha),L(a.Z,b.Z,h.Alpha));
   var yaw=h.Observed?CameraMath.Wrap(Deg(k.Yaw[h.A])):A(Deg(k.Yaw[h.A]),Deg(k.Yaw[h.B]),h.Alpha);var pitch=h.Observed?CameraMath.Wrap(Deg(k.Pitch[h.A])):A(Deg(k.Pitch[h.A]),Deg(k.Pitch[h.B]),h.Alpha);
-  var c=Upper(p.CrouchT,timeMs)-1;var alive=IsAlive(player,timeMs);var pawn=PossessedPawnAt(player,timeMs);
+  var c=LastPawnObservation(p,p.CrouchT,timeMs);var alive=IsAlive(player,timeMs);var pawn=PossessedPawnAt(player,timeMs);
   var status=(alive?h.Observed?"Observed":"Interpolated estimate":"Dead (recorded rows continue after the kill)")+(pawn is { } o?$" / player state controls pawn #{o}; body shown":"")+(OutsidePlayArea(root)?" / off the map (outside the play area)":"");
   return new PlayerSample(alive,status,root,yaw,pitch,c>=0&&p.CrouchV[c]);
  }
