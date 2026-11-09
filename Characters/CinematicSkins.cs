@@ -41,7 +41,7 @@ static class CinematicSkins
  }
  internal static string WeaponName(string code)=>code switch
  {
-  "AK"=>"Vandal","Carbine"=>"Phantom","BasePistol"=>"Classic","Compact"=>"Bandit","Burst"=>"Bulldog","BattleRifle"=>"Warden","LMG"=>"Ares","DMR"=>"Guardian","Luger"=>"Ghost","Revolver"=>"Sheriff","Slim"=>"Shorty","Boltsniper"=>"Operator","Leversniper"=>"Marshal","MP5"=>"Spectre","Melee"=>"Knife",_=>code
+  "AK"=>"Vandal","Carbine"=>"Phantom","BasePistol"=>"Classic","Compact"=>"Bandit","Burst"=>"Bulldog","BattleRifle"=>"Warden","LMG"=>"Ares","HMG"=>"Odin","DoubleSniper"=>"Outlaw","DMR"=>"Guardian","Luger"=>"Ghost","Revolver"=>"Sheriff","Slim"=>"Shorty","Boltsniper"=>"Operator","Leversniper"=>"Marshal","MP5"=>"Spectre","Melee"=>"Knife",_=>code
  };
 }
 

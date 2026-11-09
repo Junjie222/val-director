@@ -201,7 +201,9 @@ sealed class RecordedPlayers
  static NVector3 Native(NVector3 v,float scale)=>new(v.X*scale,-v.Z*scale,v.Y*scale);
  static void Write(float[] output,int i,NVector3 p,NVector3 n,NVector3 uv){var k=i*12;output[k]=p.X;output[k+1]=p.Y;output[k+2]=p.Z;output[k+3]=n.X;output[k+4]=n.Y;output[k+5]=n.Z;output[k+6]=uv.X;output[k+7]=uv.Y;output[k+11]=-1;}
  static Trs Mix(Trs a,Trs b,float w)=>new(NQuaternion.Normalize(NQuaternion.Slerp(a.Rotation,b.Rotation,w)),NVector3.Lerp(a.Translation,b.Translation,w),NVector3.Lerp(a.Scale,b.Scale,w));
- static string Family(string weapon)=>weapon switch{"Compact"=>"BasePistol","DMR"=>"Dmr",_=>weapon};
+ // The staged body library has no Odin or Outlaw third-person clips. Until their own clips are exported, the Odin borrows
+ // the Ares (LMG) hold and the Outlaw the Marshal (Leversniper) hold: an inferred stand-in, not native animation.
+ static string Family(string weapon)=>weapon switch{"Compact"=>"BasePistol","DMR"=>"Dmr","HMG"=>"LMG","DoubleSniper"=>"Leversniper",_=>weapon};
  Clip? FireClip(string weapon)
  {
   var prefix=$"TP_Core_{Family(weapon)}_S0_";
@@ -523,7 +525,12 @@ sealed class RecordedPlayers
   var socket=HeldWeaponSocket(rig,state,global);
   cached=(parts.ToArray(),socket);rig.Cache.Add(key,cached);rig.Order.Enqueue(key);while(rig.Order.Count>PoseCacheLimitPerAgent)rig.Cache.Remove(rig.Order.Dequeue());return cached;
  }
- readonly Dictionary<string,Matrix4x4?> heldGunRegistrations=new(StringComparer.Ordinal);
+ readonly Dictionary<(string Agent,string Weapon),Matrix4x4?> heldGunRegistrations=new();
+ internal static Matrix4x4? CachedHeldGrip(Dictionary<(string Agent,string Weapon),Matrix4x4?> cache,string agent,string weapon,Func<Matrix4x4?> load)
+ {
+  var key=(agent,weapon);if(cache.TryGetValue(key,out var existing))return existing;
+  var value=load();cache.Add(key,value);return value;
+ }
  bool HeldWeaponAction(AnimationState state)
  {
   var recorded=weaponStates?.At(state.Player,state.TimeMs);return recorded?.Reload is not null||recorded?.MainState is {Name:"ReadyingState" or "EquipState"};
@@ -535,10 +542,10 @@ sealed class RecordedPlayers
   var hand=Array.IndexOf(rig.Names,"R_Hand");if(hand<0||!PovRigAnimation.Available)return fallback;
   // The generic Core_Skeleton socket is not an owning-agent grip reference. Match
   // the native default gun's neutral relation to its corresponding agent's wrist.
-  // Keep this bounded to default Ghost; the native animated primary hand also
-  // anchors equip/reload so their state edges cannot pop between registrations. Death/cosmetic sockets
+  // The native animated primary hand also anchors equip/reload so their state
+  // edges cannot pop between registrations. Death/cosmetic sockets
   // retain their existing native/presentation path. Raster, trace and muzzle share it.
-  if(!heldGunRegistrations.TryGetValue(rig.Code,out var reference)){reference=PovRigAnimation.LoadBundled().HeldGunInRightHand(rig.Code,state.Weapon);heldGunRegistrations.Add(rig.Code,reference);}
+  var reference=CachedHeldGrip(heldGunRegistrations,rig.Code,state.Weapon,()=>PovRigAnimation.LoadBundled().HeldGunInRightHand(rig.Code,state.Weapon));
   return RecordedWeaponAttachment.TrySocket(state.Weapon,state.IsDead,state.HideEquippable,action,reference,global[hand],out var attached)?attached:fallback;
  }
  static Matrix4x4 WeaponSocket(Rig rig,string weapon,Matrix4x4[] global)

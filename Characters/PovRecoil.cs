@@ -61,7 +61,7 @@ internal sealed class PovRecoil
   if(age<=0||age>=recovery)return 0;
   // Gun primary aim spring is 300/.75; native Gun_Zoomable overrides stiffness to 600.
   // Its actual runtime integration/order is absent, so the unit-mass impulse is explicit reconstruction.
-  var stiffness=weapon is "AK" or "BattleRifle" or "Burst" or "Carbine" or "LMG" or "MP5" or "DMR" or "Boltsniper" or "Leversniper"?600d:300d;const double damping=.75;
+  var stiffness=weapon is "AK" or "BattleRifle" or "Burst" or "Carbine" or "LMG" or "HMG" or "MP5" or "DMR" or "Boltsniper" or "Leversniper" or "DoubleSniper"?600d:300d;const double damping=.75;
   var omega=Math.Sqrt(stiffness);var wd=omega*Math.Sqrt(1-damping*damping);var peakTime=Math.Atan(wd/(damping*omega))/wd;var peak=Math.Exp(-damping*omega*peakTime)*Math.Sin(wd*peakTime);return Math.Exp(-damping*omega*age)*Math.Sin(wd*age)/peak*(1-Smooth((age-Math.Max(.05,recovery-.08))/.08));
  }
  // weaponScale scales the reconstructed weapon punch (POV feel Viewmodel kick); 1 leaves the native transform bit-identical.

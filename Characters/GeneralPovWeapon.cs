@@ -6,7 +6,7 @@ namespace ValorantMvm;
 // Default class meshes and camera/hand placement are inferred; this is not recorded first-person bone motion.
 internal static class GeneralPovWeapon
 {
- internal const string ManifestSha256="09e635cee35ec1d46bda66eb213c88374925dd23c2e6c40731af405db0ad0ac6";
+ internal const string ManifestSha256="36b09144dadda03a138cfe6fa7b8878c9ebe4cc2f08f1fdaf4a06ec2fb98f666";
  internal const string Rule="reconstructed_pov_weapon";
  internal static Func<ReplayFrame,PovRigAnimation.AbilityRequest?>? AbilitySelector{get;set;}
  internal static Func<ReplayFrame,string?>? CosmeticKeySelector{get;set;}
@@ -38,16 +38,24 @@ internal static class GeneralPovWeapon
  static readonly Dictionary<string,Model3DGroup> models=new(StringComparer.Ordinal);
  static readonly Lazy<IReadOnlyDictionary<string,Asset>> assets=new(LoadAssets,true);
  internal static string DataDirectory=>Path.Combine(AppContext.BaseDirectory,"source-players","weapons");
+ // MVM_RESTORED_GUNS_OFF=1 leaves the Odin and Outlaw undrawn, as before their native assets were added.
+ static readonly bool restoredGunsOff=Environment.GetEnvironmentVariable("MVM_RESTORED_GUNS_OFF")=="1";
  internal static string? EquipmentCode(string? equipment)
  {
   if(equipment is null)return null;var end=equipment.IndexOf(" (",StringComparison.Ordinal);if(end>=0)equipment=equipment[..end];
+  var code=EquipmentClass(equipment);return restoredGunsOff&&code is "HMG" or "DoubleSniper"?null:code;
+ }
+ static string? EquipmentClass(string equipment)
+ {
   return equipment switch
   {
-   "Vandal" or "AK"=>"AK","Classic" or "BasePistol"=>"BasePistol","Compact Pistol" or "Compact" or "CompactRogue"=>"Compact",
-   "Phantom" or "Carbine"=>"Carbine","Bulldog" or "Burst"=>"Burst","Warden" or "BattleRifle"=>"BattleRifle",
-   "LightMachineGun" or "LMG"=>"LMG","DMR" or "Guardian"=>"DMR","Ghost" or "Luger"=>"Luger","Sheriff" or "Revolver"=>"Revolver",
-   "Shorty" or "Slim"=>"Slim","Operator" or "Boltsniper"=>"Boltsniper","Marshal" or "Leversniper"=>"Leversniper",
-   "Spectre" or "MP5"=>"MP5","Ability_Melee_Base" or "Melee"=>"Melee",_=>null
+   "Vandal" or "AK" or "AssaultRifle_AK"=>"AK","Classic" or "BasePistol"=>"BasePistol","Bandit" or "Compact Pistol" or "Compact" or "CompactRogue" or "CompactPistol"=>"Compact",
+   "Phantom" or "Carbine" or "AssaultRifle_ACR"=>"Carbine","Bulldog" or "Burst" or "AssaultRifle_Burst"=>"Burst","Warden" or "BattleRifle"=>"BattleRifle",
+   "Ares" or "LightMachineGun" or "LMG"=>"LMG","Odin" or "HMG" or "HeavyMachineGun"=>"HMG",
+   "Outlaw" or "DS_Gun" or "Doublesniper" or "DoubleSniper"=>"DoubleSniper",
+   "DMR" or "Guardian"=>"DMR","Ghost" or "Luger" or "LugerPistol"=>"Luger","Sheriff" or "Revolver" or "RevolverPistol"=>"Revolver",
+   "Shorty" or "Slim" or "SawedOffShotgun"=>"Slim","Operator" or "Boltsniper" or "BoltSniper"=>"Boltsniper","Marshal" or "Leversniper" or "LeverSniperRifle"=>"Leversniper",
+   "Spectre" or "MP5" or "SubMachineGun_MP5"=>"MP5","Ability_Melee_Base" or "Melee"=>"Melee",_=>null
   };
  }
  static IReadOnlyDictionary<string,Asset> LoadAssets()
@@ -59,7 +67,7 @@ internal static class GeneralPovWeapon
   foreach(var w in root.GetProperty("weapons").EnumerateArray())
   {
    var code=w.GetProperty("code").GetString()!;var file=w.GetProperty("file").GetString()!;var hash=w.GetProperty("sha256").GetString()!;
-   if(EquipmentCode(code)!=code||file!=code+".glb"||hash.Length!=64||!hash.All(Uri.IsHexDigit))throw new InvalidDataException("Reconstructed weapon identity or path changed.");
+   if(EquipmentClass(code)!=code||file!=code+".glb"||hash.Length!=64||!hash.All(Uri.IsHexDigit))throw new InvalidDataException("Reconstructed weapon identity or path changed.");
    var path=Path.Combine(DataDirectory,file);if(File.Exists(path))result.Add(code,new(code,path,hash));
   }
   return result;
@@ -93,7 +101,7 @@ internal static class GeneralPovWeapon
    return frame with{FirstPersonWeapon=true,AnimationRule=Rule,AnimationConfidence="source_rig_inferred_phase",
     MotionEvidence=frame.AnimationRule==Rule?frame.MotionEvidence:frame.MotionEvidence+"; reconstructed matching-agent 1P arms and matching recorded weapon class; decoded asset animation, inferred selection/phase and resolved cosmetic provenance"};
  }
- // Shared local weapon-space geometry for third-person attachment. At most the 15 manifest classes stay resident.
+ // Shared local weapon-space geometry for third-person attachment. Only manifest classes stay resident.
  internal static Model3DGroup? GetModel(string code)
  {
   if(!assets.Value.TryGetValue(code,out var asset))return null;

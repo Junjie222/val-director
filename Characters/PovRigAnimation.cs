@@ -14,7 +14,7 @@ namespace ValorantMvm;
 // select them deterministically; animation state, cycle phase and default cosmetics remain inferred.
 internal sealed class PovRigAnimation
 {
- internal const string ManifestSha256="dde17da3356e298ed4c117fc815a497b9a33ae5e9b0dc8daf4f8c43c3e9012bc";
+ internal const string ManifestSha256="a93b92cfb222801b99e176f086772ed6b9762a2f355a12b45e2e09a687549f18";
  internal const int PoseCacheLimit=64;
  internal sealed record PoseInfo(string Agent,string Weapon,string State,string ArmClip,string? GunClip,int ArmFrame,int GunFrame,int ArmParts,int GunParts,Point3D Muzzle,string Evidence)
  {internal double ArmSubframe{get;init;}internal double GunSubframe{get;init;}internal double SpeedCmPerSecond{get;init;}internal double GaitCycle{get;init;}internal int ActiveFireImpulses{get;init;}internal string? CosmeticKey{get;init;}internal bool NativeClipRoute{get;init;}internal bool NativeGunClipRoute{get;init;}internal bool HasNativeRouteLibrary{get;init;}internal string? GunCoreClip{get;init;}internal double GunCoreSubframe{get;init;}internal bool NativeGunCoreClipRoute{get;init;}internal bool NativeHandheldExpected{get;init;}internal int GunMainParts{get;init;}internal int GunCoreParts{get;init;}internal int GunMainVertices{get;init;}internal int GunCoreVertices{get;init;}internal int[] NativeHandheldPartIndices{get;init;}=[];internal int NativeHandheldVertices{get;init;}internal int OmittedMaterialSlots{get;init;}internal string[] ParkedAttachmentSockets{get;init;}=[];internal long? InspectionEffectId{get;init;}internal string? InspectionPackage{get;init;}internal bool InspectionManualPhaseInferred{get;init;}internal long? InspectionPhaseStartMs{get;init;}internal long[] InspectionOutgoingEffectIds{get;init;}=[];internal string? CosmeticPostActionClip{get;init;}internal bool SightCompatibilityApplied{get;init;}internal int SightCompatibilityOmittedTriangles{get;init;}internal int SightAccessoryParts{get;init;}internal int SightCompatibilityRigidTriangles{get;init;}}
@@ -431,13 +431,28 @@ internal sealed class PovRigAnimation
  {
   return match.EquipmentStartAt(player,time);
  }
+ internal static bool UseBaseMeleeForMissingIdle(string weapon,string cosmeticWeapon,bool hasCompatibleArmsIdle)
+  =>weapon=="Melee"&&cosmeticWeapon==weapon&&!hasCompatibleArmsIdle;
  internal (Model3DGroup Model,PoseInfo Info)? Sample(ReplayFrame frame,string? forceState=null,double? forceSeconds=null,bool useRecordedCosmetic=false)
  {
   if(HavenSovaMotion.IsDronePov(frame))return null;
   var player=ResolvePlayer(frame);var ability=forceState is null?GeneralPovWeapon.AbilitySelector?.Invoke(frame):null;var code=ability?.LibraryWeapon??GeneralPovWeapon.EquipmentCode(frame.Equipment);if(player<0||code is null||frame.Pov==PovKind.None)return null;var agent=match.Players[player].AgentCodename;if(!agents.ContainsKey(agent)||ability is null&&!Supports(agent,code))return null;
   lock(gate)
   {
-   var arm=agents[agent];if(!guns.TryGetValue(code,out var gun))abilityRigs.TryGetValue(code,out gun);var layered=ability?.Layered;var cosmetic=layered is null&&(forceState is null||useRecordedCosmetic)?GeneralPovWeapon.CosmeticKey(frame):null;var cosmeticEvidence=cosmetic is null?"Default source appearance (no resolved recorded tuple)":"Recorded tuple lacks a compatible staged native rig";if(ability is null&&cosmetic is not null&&cosmeticGuns.TryGetValue(cosmetic,out var variant)&&variant.Weapon==code){gun=CosmeticRig(cosmetic);cosmeticEvidence=(frame.AuthoredCosmeticKey is null?"Recorded tuple native cosmetic rig; ":"Authored cinematic skin using native cosmetic rig; ")+variant.Evidence;}
+   var arm=agents[agent];if(!guns.TryGetValue(code,out var gun))abilityRigs.TryGetValue(code,out gun);var layered=ability?.Layered;var cosmetic=layered is null&&(forceState is null||useRecordedCosmetic)?GeneralPovWeapon.CosmeticKey(frame):null;var cosmeticEvidence=cosmetic is null?"Default source appearance (no resolved recorded tuple)":"Recorded tuple lacks a compatible staged native rig";
+   if(ability is null&&cosmetic is not null&&cosmeticGuns.TryGetValue(cosmetic,out var variant)&&variant.Weapon==code)
+   {
+    // Validate the native rig first. A malformed rig still fails its original guards.
+    var nativeGun=CosmeticRig(cosmetic);
+    if(UseBaseMeleeForMissingIdle(code,variant.Weapon,NativeRestClip(FindNative(cosmetic,code,"arms","idle")) is not null))
+    {
+     // Keep the matching base melee and its base clip routing together. Applying the
+     // base grip to a different cosmetic blade/handle would be an incompatible pose.
+     gun=guns[code];cosmetic=null;
+     cosmeticEvidence="Same base melee rig and idle fallback: native cosmetic arms idle unavailable; cosmetic appearance unverified";
+    }
+    else{gun=nativeGun;cosmeticEvidence=(frame.AuthoredCosmeticKey is null?"Recorded tuple native cosmetic rig; ":"Authored cinematic skin using native cosmetic rig; ")+variant.Evidence;}
+   }
    Clip? Select(string target,string name)=>NativeRestClip(ability is null?FindNative(cosmetic,code,target,name):Find(code,target,name));
    Clip? Gait(string slot){var state=slot switch{"WalkAnimSlot1P"=>"walk","RunAnimSlot1P"=>"run","CrouchWalkAnimSlot1P"=>"crouch_walk",_=>"move"};if(cosmetic is not null&&nativeClipRoutes.TryGetValue(cosmetic,out var route)&&route.Weapon==code){var selected=Select("arms",state);if(route.States.TryGetProperty(state,out var nativeState)&&nativeState.TryGetProperty("arms",out _)||selected is not null||code=="Melee")return selected;}return clips.FirstOrDefault(c=>c.Weapon==code&&c.Target=="arms"&&c.State=="move"&&c.Slot==slot)??Select("arms","move");}
    var basis=layered is not null?clips.FirstOrDefault(c=>c.Target=="arms"&&c.Name==layered.ArmsReference):(ability is null?Select("arms","idle"):Find(code,"arms","reference"))??Select("arms","idle")??Select("arms",ability?.State??"idle");if(basis is null)return null;

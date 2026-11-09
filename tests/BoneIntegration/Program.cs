@@ -163,7 +163,10 @@ static class Program
   var data=Activator.CreateInstance(dataType,true)!;void Field(object owner,string name,object value)=>owner.GetType().GetField(name,All)!.SetValue(owner,value);
   Field(data,"Track",track);Field(data,"Alive",new (long,long)[]{(0,84)});Field(data,"Bands",new[]{new PovBand(0,84,PovKind.CameraOnly)});Field(data,"CrouchT",new long[]{0});Field(data,"CrouchV",new[]{false});Field(data,"EquipT",new long[]{0});Field(data,"EquipName",new[]{"BasePistol"});Field(data,"Shots",Array.Empty<long>());Field(data,"Possession",Array.Empty<(long,long,int)>());
   var rows=Array.CreateInstance(dataType,1);rows.SetValue(data,0);var roster=new[]{new MatchPlayer(0,100,200,"Fixture","Fixture",false,'A',false,true,0xffffffff,"Fixture player")};
-  var match=matchType.GetConstructors(All).Single(c=>c.GetParameters().Length==10).Invoke([rows,60d,103d,84L,roster,new[]{new MatchRound(1,0,84)},Array.Empty<MatchKill>(),Array.Empty<MatchEvent>(),Array.Empty<MatchEvent>(),Array.Empty<ReplaySegment>()]);
+  // MatchData now owns its replay scope. Keep this synthetic fixture on the original built-in scope;
+  // no replay bytes or agent assets are loaded by obtaining the pack descriptor.
+  var pack=T("ReplayPacks").GetProperty("Pearl",All)!.GetValue(null)!;
+  var match=matchType.GetConstructors(All).Single(c=>c.GetParameters().Length==11&&c.GetParameters()[0].ParameterType==T("ReplayPack")).Invoke([pack,rows,60d,103d,84L,roster,new[]{new MatchRound(1,0,84)},Array.Empty<MatchKill>(),Array.Empty<MatchEvent>(),Array.Empty<MatchEvent>(),Array.Empty<ReplaySegment>()]);
   var source=System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(T("RecordedPlayers"));Field(source,"match",match);Field(source,"motion",Activator.CreateInstance(T("BodyMotion"),All,null,[match],null)!);
   var rigType=T("RecordedPlayers").GetNestedType("Rig",BindingFlags.NonPublic)!;var rig=Activator.CreateInstance(rigType,true)!;Field(rig,"Names",new[]{"Root","Head"});Field(rig,"Code","Fixture");
   var rigs=(System.Collections.IDictionary)Activator.CreateInstance(T("RecordedPlayers").GetField("rigs",All)!.FieldType)!;rigs.Add("Fixture",rig);Field(source,"rigs",rigs);
@@ -205,3 +208,4 @@ static class Bootstrap
  }
 }
 
+
