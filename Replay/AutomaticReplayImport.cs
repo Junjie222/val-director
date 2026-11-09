@@ -95,16 +95,17 @@ static class AutomaticReplayImport
   Exception? cacheFailure=null;
   // A worker can be replacing its own cache directory. Its accepted publication will be
   // rehashed by WaitForShaAsync. Otherwise inspect the current disk, including in-session repairs.
-  if(cachedSources.TryGetValue(sha,out var cached)&&worker.Snapshot.Items.Any(item=>
+  var joinPreparation=cachedSources.TryGetValue(sha,out var cached)&&worker.Snapshot.Items.Any(item=>
    item.State==ReplayPreparationState.Preparing&&string.Equals(item.Sha256,sha,StringComparison.OrdinalIgnoreCase)&&
-   string.Equals(item.SourcePath,cached.SourcePath,StringComparison.OrdinalIgnoreCase)))source=cached;
+   string.Equals(item.SourcePath,cached.SourcePath,StringComparison.OrdinalIgnoreCase));
+  if(joinPreparation)source=cached;
   else
   {
    try{source=await ReplayPreparationRecovery.FindCachedSourceAsync(AppContext.BaseDirectory,CacheRoot,sha,cancellationToken).ConfigureAwait(false);}
    catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException or System.Security.SecurityException){cacheFailure=error;}
   }
   string? input=source?.SourcePath;
-  if(input is null&&!string.IsNullOrWhiteSpace(pathHint)&&File.Exists(pathHint))
+  if(input is null&&!string.IsNullOrWhiteSpace(pathHint)&&string.Equals(Path.GetExtension(pathHint),".vrf",StringComparison.OrdinalIgnoreCase)&&File.Exists(pathHint))
   {var pin=await ReplayPreparationPaths.HashAsync(pathHint,cancellationToken).ConfigureAwait(false);if(string.Equals(pin,sha,StringComparison.OrdinalIgnoreCase))input=pathHint;}
   if(input is null)
   {
@@ -113,7 +114,9 @@ static class AutomaticReplayImport
   }
   if(source is not null)cachedSources[sha]=source;
   progress?.Invoke(new(input,sha,ReplayPreparationState.Queued,"queued","Validating the saved project's replay before opening it."));
-  worker.Enqueue(input);Interlocked.Increment(ref revision);
+  cancellationToken.ThrowIfCancellationRequested();
+  if(joinPreparation)worker.Enqueue(input);else worker.EnqueueSavedReplay(input,sha);
+  Interlocked.Increment(ref revision);
   return await ReplayPreparationRecovery.WaitForShaAsync(sha,()=>ReplayPacks.ForSha(sha)?.ReplayPath,()=>worker.Snapshot,progress,cancellationToken).ConfigureAwait(false);
  }
  static async Task<string> ResolveAcceptedSourceAsync(ReplayPack pack,string? pathHint,CancellationToken cancellationToken)

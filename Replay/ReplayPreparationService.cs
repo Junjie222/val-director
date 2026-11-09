@@ -78,21 +78,36 @@ sealed class ReplayPreparationService : IDisposable
   }
  }
  internal void Refresh() { lock (sync) if (disposed) return; _ = RefreshAsync(); }
- internal void Enqueue(string path)
+ internal void Enqueue(string path) => EnqueueInput(path, null);
+ internal void EnqueueSavedReplay(string path, string verifiedSha) => EnqueueInput(path, verifiedSha);
+ void EnqueueInput(string path, string? verifiedSha)
  {
   path = Path.GetFullPath(path);
   if (!string.Equals(Path.GetExtension(path), ".vrf", StringComparison.OrdinalIgnoreCase)) return;
-  lock (sync) { if (disposed) return; manual.Add(path); } Refresh();
+  bool retry = false;
+  lock (sync)
+  {
+   if (disposed) return;
+   manual.Add(path);
+   // Reopening a saved project with a freshly verified source is an explicit retry of a failure.
+   // Background discovery, cancellations and unresolved asset/build requirements keep their states.
+   if (verifiedSha is not null && entries.TryGetValue(verifiedSha + "-" + version, out var entry) && entry.State == ReplayPreparationState.Failed)
+   { QueueRetry(entry); retry = true; }
+  }
+  if (retry) Notify();
+  Refresh();
  }
  internal void Retry(string pathOrSha)
  {
   lock (sync)
   {
    if (disposed) return;
-   foreach (var entry in Matching(pathOrSha)) if (!ReferenceEquals(active?.Entry, entry)) { entry.State = ReplayPreparationState.Queued; entry.Stage = "queued"; entry.Message = "Retry queued"; entry.Manifest = null; entry.RetryAfter = DateTime.MinValue; }
+   foreach (var entry in Matching(pathOrSha)) if (!ReferenceEquals(active?.Entry, entry)) QueueRetry(entry);
   }
   Notify(); Refresh();
  }
+ static void QueueRetry(Entry entry)
+ { entry.State = ReplayPreparationState.Queued; entry.Stage = "queued"; entry.Message = "Retry queued"; entry.Manifest = null; entry.RetryAfter = DateTime.MinValue; }
  internal void Cancel(string pathOrSha)
  {
   lock (sync)
