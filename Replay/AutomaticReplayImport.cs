@@ -15,7 +15,6 @@ static class AutomaticReplayImport
  static CancellationTokenSource? recoveryStop;
  static Task cacheRecovery=Task.CompletedTask;
  static readonly System.Collections.Concurrent.ConcurrentDictionary<string,ReplayPreparationRecovery.CachedSource> cachedSources=new(StringComparer.OrdinalIgnoreCase);
- static readonly System.Collections.Concurrent.ConcurrentDictionary<string,string> recoveryErrors=new(StringComparer.OrdinalIgnoreCase);
  static readonly System.Collections.Concurrent.ConcurrentDictionary<string,string> accepted=new(StringComparer.OrdinalIgnoreCase);
  internal static long Revision=>Interlocked.Read(ref revision);
  internal static string CacheRoot=>Path.Combine(AppContext.BaseDirectory,"prepared-replays");
@@ -54,14 +53,13 @@ static class AutomaticReplayImport
  }
  internal static bool IsCached(string path)=>Path.GetFullPath(path).StartsWith(Path.GetFullPath(CacheRoot)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase);
  internal static bool IsCurrentRunAcceptedSha(string sha)=>accepted.ContainsKey(Path.Combine(CacheRoot,"packs",sha,"replay-manifest.json"));
- internal static void Stop(){recoveryStop?.Cancel();recoveryStop=null;service?.Dispose();service=null;accepted.Clear();cachedSources.Clear();recoveryErrors.Clear();ReplayPacks.Rediscover();}
+ internal static void Stop(){recoveryStop?.Cancel();recoveryStop=null;service?.Dispose();service=null;accepted.Clear();cachedSources.Clear();ReplayPacks.Rediscover();}
  static async Task RecoverPublishedSourcesAsync(ReplayPreparationService worker,CancellationToken cancellationToken)
  {
   try
   {
    var recovery=await ReplayPreparationRecovery.FindCachedSourcesAsync(AppContext.BaseDirectory,CacheRoot,cancellationToken).ConfigureAwait(false);
    if(cancellationToken.IsCancellationRequested||!ReferenceEquals(service,worker))return;
-   foreach(var error in recovery.Errors)recoveryErrors[error.Key]=error.Value;
    foreach(var source in recovery.Sources){cachedSources[source.Sha256]=source;worker.Enqueue(source.SourcePath);}
    Interlocked.Increment(ref revision);
   }
@@ -92,12 +90,26 @@ static class AutomaticReplayImport
   await cacheRecovery.WaitAsync(cancellationToken).ConfigureAwait(false);
   cancellationToken.ThrowIfCancellationRequested();
   existing=await Task.Run(()=>ReplayPacks.ForSha(sha)?.ReplayPath,cancellationToken).ConfigureAwait(false);if(existing is not null)return existing;
-  if(recoveryErrors.TryGetValue(sha,out var issue))throw new InvalidDataException("The saved replay copy is blocked: "+issue);
-  var source=cachedSources.TryGetValue(sha,out var cached)?cached:await ReplayPreparationRecovery.FindCachedSourceAsync(AppContext.BaseDirectory,CacheRoot,sha,cancellationToken).ConfigureAwait(false);
+  ReplayPreparationRecovery.CachedSource? source=null;
+  Exception? cacheFailure=null;
+  // A worker can be replacing its own cache directory. Its accepted publication will be
+  // rehashed by WaitForShaAsync. Otherwise inspect the current disk, including in-session repairs.
+  if(cachedSources.TryGetValue(sha,out var cached)&&worker.Snapshot.Items.Any(item=>
+   item.State==ReplayPreparationState.Preparing&&string.Equals(item.Sha256,sha,StringComparison.OrdinalIgnoreCase)&&
+   string.Equals(item.SourcePath,cached.SourcePath,StringComparison.OrdinalIgnoreCase)))source=cached;
+  else
+  {
+   try{source=await ReplayPreparationRecovery.FindCachedSourceAsync(AppContext.BaseDirectory,CacheRoot,sha,cancellationToken).ConfigureAwait(false);}
+   catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException or System.Security.SecurityException){cacheFailure=error;}
+  }
   string? input=source?.SourcePath;
   if(input is null&&!string.IsNullOrWhiteSpace(pathHint)&&File.Exists(pathHint))
   {var pin=await ReplayPreparationPaths.HashAsync(pathHint,cancellationToken).ConfigureAwait(false);if(string.Equals(pin,sha,StringComparison.OrdinalIgnoreCase))input=pathHint;}
-  if(input is null)return null;
+  if(input is null)
+  {
+   if(cacheFailure is not null)throw new InvalidDataException("The saved replay copy is blocked: "+cacheFailure.Message,cacheFailure);
+   return null;
+  }
   if(source is not null)cachedSources[sha]=source;
   progress?.Invoke(new(input,sha,ReplayPreparationState.Queued,"queued","Validating the saved project's replay before opening it."));
   worker.Enqueue(input);Interlocked.Increment(ref revision);

@@ -398,6 +398,58 @@ static class Program
         Check("Cached source recovery preserves a verified legacy relative VRF path",
             recoveredPaths.Contains(legacyCopy.Source) && RecoverBySha(legacyCopy.Sha) == legacyCopy.Source);
 
+        var reopenApp = Path.Combine(output, "reopen-app");
+        var reopenCopy = Path.Combine(reopenApp, "prepared-replays", "packs", wrongCopy.Sha, "replay.vrf");
+        var original = Path.Combine(output, "original.vrf");
+        Directory.CreateDirectory(Path.GetDirectoryName(reopenCopy)!);
+        File.Copy(wrongCopy.Source, reopenCopy);
+        File.WriteAllBytes(original, [3, 4]);
+        var importType = T("AutomaticReplayImport");
+        var serviceField = importType.GetField("service", All)!;
+        var resolver = importType.GetMethod("ResolveSavedReplayAsync", All)!;
+        var reopenBase = AppContext.GetData("APP_CONTEXT_BASE_DIRECTORY");
+        try
+        {
+            AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", reopenApp + Path.DirectorySeparatorChar);
+            // A startup scan with only an invalid copy queues nothing. Stop at the resolver's
+            // progress callback before a selected input reaches this inert worker.
+            var worker = RuntimeHelpers.GetUninitializedObject(serviceField.FieldType);
+            serviceField.SetValue(null, worker);
+            ((Task)importType.GetMethod("RecoverPublishedSourcesAsync", All)!
+                .Invoke(null, [worker, CancellationToken.None])!).GetAwaiter().GetResult();
+            (string? Source, bool Invalid) SelectSavedSource(string? hint)
+            {
+                string? selected = null;
+                using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                Action<object> observe = item =>
+                {
+                    selected = (string?)item.GetType().GetProperty("SourcePath", All)!.GetValue(item);
+                    throw new OperationCanceledException();
+                };
+                var report = observe.Method.CreateDelegate(resolver.GetParameters()[2].ParameterType, observe.Target);
+                try
+                {
+                    ((Task)resolver.Invoke(null, [wrongCopy.Sha, hint, report, cancel.Token])!).GetAwaiter().GetResult();
+                    return (selected, false);
+                }
+                catch (OperationCanceledException) { return (selected, false); }
+                catch (InvalidDataException) { return (selected, true); }
+            }
+            Check("A corrupt cached replay cannot block the exact original saved replay",
+                SelectSavedSource(original) == (original, false));
+            Check("The saved replay resolver rejects wrong bytes in both locations",
+                SelectSavedSource(wrongCopy.Source) == (null, true));
+            File.Copy(original, reopenCopy, overwrite: true);
+            Check("A saved replay can reopen after repairing its cache in the same session",
+                SelectSavedSource(null) == (reopenCopy, false));
+        }
+        finally
+        {
+            serviceField.SetValue(null, null);
+            importType.GetMethod("Stop", All)!.Invoke(null, null);
+            AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", reopenBase);
+        }
+
         var smokeCheck = T("HavenOmenSmokeVerification").GetMethod("Run", All)!;
         Check("Native smoke phase and projected decal checks", (int)smokeCheck.Invoke(null, [Path.Combine(output, "native-smoke")])! == 0);
         T("SourceLightmapLoadVerification").GetMethod("Run", All)!.Invoke(null, [Path.Combine(output, "lightmap-load")]);
