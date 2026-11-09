@@ -798,21 +798,49 @@ static class Program
             Far(new System.Windows.Media.Media3D.Rect3D(-190_000_000, -190_000_000, -80_000_000, 380_000_000, 380_000_000, 320_000_000)) >
                 Math.Sqrt(Math.Pow(190_070_000, 2) + Math.Pow(190_020_000, 2) + Math.Pow(239_985_000, 2)));
 
-        var abilityRoot = Path.Combine(output, "ability-bundle");
-        Directory.CreateDirectory(Path.Combine(abilityRoot, "ability-pov"));
-        File.WriteAllText(Path.Combine(abilityRoot, "manifest.json"), JsonSerializer.Serialize(new { replay_builds = new[] { oldBuild } }));
-        File.WriteAllText(Path.Combine(abilityRoot, "native-vfx.json"), "{}");
-        File.WriteAllText(Path.Combine(abilityRoot, "ability-pov", "ability-pov.json"), "{}");
+        string AbilityBundle(string folder, string? build)
+        {
+            var root = Path.Combine(output, folder);
+            Directory.CreateDirectory(Path.Combine(root, "ability-pov"));
+            var vfx = JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                schema = "mvm-native-vfx-1", materials = new { }, meshes = new { }, particles = new { },
+                actors = new Dictionary<string, object> { [folder] = new { } }
+            });
+            var pov = JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                schema = "mvm-ability-pov-2", animation_binary = new { file = "animation.bin" },
+                abilities = Array.Empty<object>(), recorded_effects = Array.Empty<object>(), clips = Array.Empty<object>()
+            });
+            var animation = new byte[16];
+            "MVMPOV01"u8.CopyTo(animation);
+            string Put(string file, byte[] bytes)
+            {
+                File.WriteAllBytes(Path.Combine(root, file), bytes);
+                return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
+            }
+            var manifest = new Dictionary<string, object>
+            {
+                ["native-vfx.json"] = Put("native-vfx.json", vfx),
+                ["files"] = new[] { new { file = "ability-pov/ability-pov.json", sha256 = Put("ability-pov/ability-pov.json", pov) },
+                    new { file = "ability-pov/animation.bin", sha256 = Put("ability-pov/animation.bin", animation) } }
+            };
+            if (build is not null) manifest["replay_builds"] = new[] { build };
+            File.WriteAllText(Path.Combine(root, "manifest.json"), JsonSerializer.Serialize(manifest));
+            return root;
+        }
+        var abilityRoot = AbilityBundle("ability-bundle", oldBuild);
+        var nextAbilityRoot = AbilityBundle("newer-ability-bundle", newBuild);
+        var legacyAbilityRoot = AbilityBundle("legacy-ability-bundle", null);
         var activeField = registry.GetField("active", All)!;
         var previousActive = activeField.GetValue(null);
         var previousVfxRoot = Environment.GetEnvironmentVariable("MVM_NATIVE_VFX_DIR");
-        var nativeVfx = T("NativeVfx").GetProperty("Available", All)!;
+        var nativeType = T("NativeVfx");
+        var nativeVfx = nativeType.GetProperty("Available", All)!;
+        var nativeLoad = nativeType.GetMethod("LoadBundled", All)!;
         var abilityPov = T("AbilityViewmodels");
         var abilityLoad = abilityPov.GetMethod("Load", All)!;
-        var abilityLoaded = abilityPov.GetField("loaded", All)!;
         var abilityCache = abilityPov.GetField("bundled", All)!;
-        var previousLoaded = abilityLoaded.GetValue(null);
-        var previousCache = abilityCache.GetValue(null);
         void SelectAbilityReplay(string build)
         {
             var replay = Activator.CreateInstance(replayType, nonPublic: true)!;
@@ -822,27 +850,41 @@ static class Program
         try
         {
             Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_DIR", abilityRoot);
-            abilityCache.SetValue(null, null);
-            abilityLoaded.SetValue(null, false);
+            var initialCache = abilityCache.GetValue(null);
             SelectAbilityReplay(newBuild);
             Check("An incompatible ability bundle leaves a cold cache untouched",
-                !(bool)nativeVfx.GetValue(null)! && abilityLoad.Invoke(null, null) is null && !(bool)abilityLoaded.GetValue(null)!);
+                !(bool)nativeVfx.GetValue(null)! && abilityLoad.Invoke(null, null) is null && ReferenceEquals(abilityCache.GetValue(null), initialCache));
 
-            var warm = RuntimeHelpers.GetUninitializedObject(T("AbilityViewmodels+Data"));
-            abilityCache.SetValue(null, warm);
-            abilityLoaded.SetValue(null, true);
             SelectAbilityReplay(oldBuild);
-            var matching = (bool)nativeVfx.GetValue(null)! && ReferenceEquals(abilityLoad.Invoke(null, null), warm);
+            var warm = abilityLoad.Invoke(null, null);
+            var originalVfx = nativeLoad.Invoke(null, null);
+            var matching = (bool)nativeVfx.GetValue(null)! && warm is not null;
             SelectAbilityReplay(newBuild);
             var refused = abilityLoad.Invoke(null, null) is null;
             SelectAbilityReplay(oldBuild);
             Check("Native ability caches remain available only to a matching replay build",
                 matching && refused && ReferenceEquals(abilityLoad.Invoke(null, null), warm));
+
+            Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_DIR", nextAbilityRoot);
+            SelectAbilityReplay(newBuild);
+            var nextPov = abilityLoad.Invoke(null, null);
+            var nextVfx = nativeLoad.Invoke(null, null);
+            Check("World and first-person ability caches load the newly selected compatible bundle",
+                (bool)nativeVfx.GetValue(null)! && nextPov is not null && nextVfx is not null &&
+                !ReferenceEquals(warm, nextPov) && !ReferenceEquals(originalVfx, nextVfx) &&
+                ReferenceEquals(nextPov, abilityLoad.Invoke(null, null)) && ReferenceEquals(nextVfx, nativeLoad.Invoke(null, null)));
+
+            Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_DIR", legacyAbilityRoot);
+            SelectAbilityReplay(oldBuild);
+            var povAvailable = abilityPov.GetProperty("Available", All)!;
+            Check("Legacy shared ability assets remain available on the original replay build",
+                (bool)nativeVfx.GetValue(null)! && (bool)povAvailable.GetValue(null)!);
+            SelectAbilityReplay(newBuild);
+            Check("A newer replay requires an explicit shared ability build declaration",
+                !(bool)nativeVfx.GetValue(null)! && !(bool)povAvailable.GetValue(null)! && abilityLoad.Invoke(null, null) is null);
         }
         finally
         {
-            abilityCache.SetValue(null, previousCache);
-            abilityLoaded.SetValue(null, previousLoaded);
             activeField.SetValue(null, previousActive);
             Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_DIR", previousVfxRoot);
         }

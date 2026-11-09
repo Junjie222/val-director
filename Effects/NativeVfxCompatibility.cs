@@ -10,25 +10,22 @@ internal sealed partial class NativeVfx
  static string[]? compatibleBuilds;
 
  // The shared bundle stays fixed while a replay is active. Cache its claim, then check the active patch on every use.
- internal static bool AbilityPatchCompatible
+ internal static bool AbilityPatchCompatible=>IsAbilityPatchCompatible(DataDirectory);
+ internal static bool IsAbilityPatchCompatible(string directory)
  {
-  get
+  var build=ReplayPacks.Active.Build;
+  lock(compatibilityGate)
   {
-   var build=ReplayPacks.Active.Build;
-   var directory=DataDirectory;
-   lock(compatibilityGate)
+   if(!string.Equals(compatibilityDirectory,directory,StringComparison.OrdinalIgnoreCase))
    {
-    if(!string.Equals(compatibilityDirectory,directory,StringComparison.OrdinalIgnoreCase))
-    {
-     compatibleBuilds=ReadCompatibleBuilds(directory);
-     compatibilityDirectory=directory;
-    }
-    return compatibleBuilds is null||compatibleBuilds.Contains(build,StringComparer.Ordinal);
+    compatibleBuilds=ReadCompatibleBuilds(directory);
+    compatibilityDirectory=directory;
    }
+   return compatibleBuilds is null?build==ReplayPacks.Pearl.Build:compatibleBuilds.Contains(build,StringComparer.Ordinal);
   }
  }
 
- // Null is a legacy manifest with no claim. An unreadable or invalid manifest allows no builds.
+ // Legacy manifests cover the bundled replay's build. An unreadable or invalid manifest allows no builds.
  static string[]? ReadCompatibleBuilds(string directory)
  {
   var path=Path.Combine(directory,"manifest.json");

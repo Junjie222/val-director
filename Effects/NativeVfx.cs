@@ -70,7 +70,15 @@ internal sealed partial class NativeVfx
  readonly Dictionary<string,JsonElement> materials=new(StringComparer.Ordinal);readonly Dictionary<string,(string File,string?[] Slots)> meshFiles=new(StringComparer.Ordinal);readonly Dictionary<string,Surface?> surfaces=new(StringComparer.Ordinal);readonly Dictionary<string,MeshData?> meshes=new(StringComparer.Ordinal);
  readonly string directory;readonly JsonDocument document;
  static readonly object gate=new();static NativeVfx? bundled;
- internal static NativeVfx LoadBundled(){lock(gate)return bundled??=new(DataDirectory);}
+ internal static NativeVfx LoadBundled()
+ {
+  var directory=DataDirectory;
+  lock(gate)
+  {
+   if(bundled is null||!string.Equals(bundled.directory,directory,StringComparison.OrdinalIgnoreCase))bundled=new(directory);
+   return bundled;
+  }
+ }
  IReadOnlyList<RecordedEffect> recordedEffects=[];
  internal IReadOnlyList<RecordedEffect> RecordedEffects=>ReplayPacks.Active.BuiltIn?recordedEffects:RecordedAbilityEffects.ForPresentation();
  readonly Dictionary<string,JsonElement> componentClasses=new(StringComparer.Ordinal);

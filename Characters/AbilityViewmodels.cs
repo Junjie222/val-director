@@ -37,12 +37,19 @@ internal static class AbilityViewmodels
   internal long LimitOwnerEnd(long endExclusive)=>OwnerPawn?.LimitEnd(endExclusive)??endExclusive;
  }
  internal sealed record Surface(Vector3 Emission,bool Additive,string Evidence);
- static readonly object gate=new();static AbilityViewmodels.Data? bundled;static bool loaded;
+ static readonly object gate=new();static AbilityViewmodels.Data? bundled;static string? loadedDirectory;
  static readonly ConditionalWeakTable<System.Windows.Media.Media3D.Material,Surface> surfaces=new();
  internal static string DataDirectory=>Path.Combine(NativeVfx.DataDirectory,"ability-pov");
  internal static bool Enabled=>Environment.GetEnvironmentVariable("MVM_ABILITY_POV_OFF")!="1"&&NativeVfx.AbilityPatchCompatible;
  internal static bool FxEnabled=>Environment.GetEnvironmentVariable("MVM_ABILITY_POV_FX_OFF")!="1";
- internal static bool Available=>NativeVfx.AbilityPatchCompatible&&File.Exists(Path.Combine(DataDirectory,"ability-pov.json"));
+ internal static bool Available
+ {
+  get
+  {
+   var directory=NativeVfx.DataDirectory;
+   return NativeVfx.IsAbilityPatchCompatible(directory)&&File.Exists(Path.Combine(directory,"ability-pov","ability-pov.json"));
+  }
+ }
  internal sealed class Data
  {
   internal required JsonDocument Document;internal required byte[] Animation;internal required IReadOnlyDictionary<string,Ability> Abilities;internal required IReadOnlyList<Effect> Effects;internal required IReadOnlyDictionary<string,double> RateScales;
@@ -52,20 +59,24 @@ internal static class AbilityViewmodels
  internal static string? LoadFailure{get;private set;}
  internal static Data? Load()
  {
-  if(!NativeVfx.AbilityPatchCompatible)return null;
+  var directory=NativeVfx.DataDirectory;
+  if(!NativeVfx.IsAbilityPatchCompatible(directory))return null;
   lock(gate)
   {
-   if(loaded)return bundled;loaded=true;if(!Available)return null;
-   try{return bundled=ReadBundle();}catch(Exception error)when(error is InvalidDataException or IOException or JsonException or KeyNotFoundException or InvalidOperationException){LoadFailure=error.Message;return null;}
+   if(string.Equals(loadedDirectory,directory,StringComparison.OrdinalIgnoreCase))return bundled;
+   loadedDirectory=directory;bundled=null;LoadFailure=null;
+   var povDirectory=Path.Combine(directory,"ability-pov");
+   if(!File.Exists(Path.Combine(povDirectory,"ability-pov.json")))return null;
+   try{return bundled=ReadBundle(directory,povDirectory);}catch(Exception error)when(error is InvalidDataException or IOException or JsonException or KeyNotFoundException or InvalidOperationException){LoadFailure=error.Message;return null;}
   }
  }
- static Data ReadBundle()
+ static Data ReadBundle(string directory,string povDirectory)
  {
   {
    // Hash-pinned by the bundle's own manifest (the same self-describing manifest NativeVfx checks for native-vfx.json).
-   using var manifest=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(NativeVfx.DataDirectory,"manifest.json")));
+   using var manifest=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory,"manifest.json")));
    var pinned=new Dictionary<string,string>(StringComparer.Ordinal);foreach(var f in manifest.RootElement.GetProperty("files").EnumerateArray())pinned.TryAdd(f.GetProperty("file").GetString()!,f.GetProperty("sha256").GetString()!);
-   byte[] Read(string name){var bytes=File.ReadAllBytes(Path.Combine(DataDirectory,name));if(!pinned.TryGetValue("ability-pov/"+name,out var want)||Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()!=want)throw new InvalidDataException("Ability viewmodel data changed after bundling: "+name);return bytes;}
+   byte[] Read(string name){var bytes=File.ReadAllBytes(Path.Combine(povDirectory,name));if(!pinned.TryGetValue("ability-pov/"+name,out var want)||Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()!=want)throw new InvalidDataException("Ability viewmodel data changed after bundling: "+name);return bytes;}
    var doc=JsonDocument.Parse(Read("ability-pov.json"));var root=doc.RootElement;if(root.GetProperty("schema").GetString()!="mvm-ability-pov-2")throw new InvalidDataException("Ability viewmodel schema changed.");
    var bin=Read(root.GetProperty("animation_binary").GetProperty("file").GetString()!);if(bin.Length<16||!bin.AsSpan(0,8).SequenceEqual("MVMPOV01"u8)||bin.Length%4!=0)throw new InvalidDataException("Ability viewmodel clip binary is invalid.");
    static string[] Strings(JsonElement e)=>e.ValueKind==JsonValueKind.Array?e.EnumerateArray().Select(x=>x.GetString()!).ToArray():[];
