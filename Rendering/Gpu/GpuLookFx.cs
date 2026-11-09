@@ -345,25 +345,48 @@ sealed partial class GpuWorldRenderer
  // A single-sample copy of the bound framebuffer's depth, in the same depth format (required by a depth blit).
  bool CopyDepth(int source,int width,int height)
  {
-  GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,source);var attachment=source==0?FramebufferAttachment.Depth:FramebufferAttachment.DepthAttachment;
-  GL.GetFramebufferAttachmentParameter(FramebufferTarget.ReadFramebuffer,attachment,FramebufferParameterName.FramebufferAttachmentDepthSize,out int depthBits);
-  GL.GetFramebufferAttachmentParameter(FramebufferTarget.ReadFramebuffer,source==0?FramebufferAttachment.Stencil:FramebufferAttachment.StencilAttachment,FramebufferParameterName.FramebufferAttachmentStencilSize,out int stencilBits);
-  GL.GetFramebufferAttachmentParameter(FramebufferTarget.ReadFramebuffer,attachment,FramebufferParameterName.FramebufferAttachmentComponentType,out int componentType);
-  while(GL.GetError()!=ErrorCode.NoError){}
-  if(depthBits<=0){depthCopyError="no depth attachment";return false;}var isFloat=componentType==(int)All.Float;
-  var format=stencilBits>0?(isFloat?SizedInternalFormat.Depth32fStencil8:SizedInternalFormat.Depth24Stencil8):isFloat?SizedInternalFormat.DepthComponent32f:depthBits>=32?SizedInternalFormat.DepthComponent32:depthBits<=16?SizedInternalFormat.DepthComponent16:SizedInternalFormat.DepthComponent24;
-  if(depthCopyFramebuffer==0||depthCopyWidth!=width||depthCopyHeight!=height||depthCopyFormat!=format)
+  GL.GetInteger(GetPName.DrawFramebufferBinding,out var draw);
+  GL.GetInteger(GetPName.ReadFramebufferBinding,out var read);
+  GL.GetInteger(GetPName.TextureBinding2D,out var texture);
+  var scissor=GL.IsEnabled(EnableCap.ScissorTest);
+  depthCopyError=null;
+  try
   {
-   if(depthCopyFramebuffer!=0){GL.DeleteFramebuffer(depthCopyFramebuffer);GL.DeleteTexture(depthCopyTexture);}
-   depthCopyTexture=GL.GenTexture();GL.BindTexture(TextureTarget.Texture2D,depthCopyTexture);GL.TexStorage2D(TextureTarget2d.Texture2D,1,format,width,height);
-   GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMinFilter,(int)TextureMinFilter.Nearest);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMagFilter,(int)TextureMagFilter.Nearest);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureCompareMode,(int)All.None);
-   // Bound to both targets while its draw/read buffers are set: ReadBuffer applies to the READ binding, which must never be the viewport.
-   depthCopyFramebuffer=GL.GenFramebuffer();GL.BindFramebuffer(FramebufferTarget.Framebuffer,depthCopyFramebuffer);GL.FramebufferTexture2D(FramebufferTarget.Framebuffer,stencilBits>0?FramebufferAttachment.DepthStencilAttachment:FramebufferAttachment.DepthAttachment,TextureTarget.Texture2D,depthCopyTexture,0);
-   GL.DrawBuffer(DrawBufferMode.None);GL.ReadBuffer(ReadBufferMode.None);depthCopyWidth=width;depthCopyHeight=height;depthCopyFormat=format;
+   GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,source);var attachment=source==0?FramebufferAttachment.Depth:FramebufferAttachment.DepthAttachment;
+   GL.GetFramebufferAttachmentParameter(FramebufferTarget.ReadFramebuffer,attachment,FramebufferParameterName.FramebufferAttachmentDepthSize,out int depthBits);
+   GL.GetFramebufferAttachmentParameter(FramebufferTarget.ReadFramebuffer,source==0?FramebufferAttachment.Stencil:FramebufferAttachment.StencilAttachment,FramebufferParameterName.FramebufferAttachmentStencilSize,out int stencilBits);
+   GL.GetFramebufferAttachmentParameter(FramebufferTarget.ReadFramebuffer,attachment,FramebufferParameterName.FramebufferAttachmentComponentType,out int componentType);
+   while(GL.GetError()!=ErrorCode.NoError){}
+   if(depthBits<=0){depthCopyError="no depth attachment";return false;}var isFloat=componentType==(int)All.Float;
+   var format=stencilBits>0?(isFloat?SizedInternalFormat.Depth32fStencil8:SizedInternalFormat.Depth24Stencil8):isFloat?SizedInternalFormat.DepthComponent32f:depthBits>=32?SizedInternalFormat.DepthComponent32:depthBits<=16?SizedInternalFormat.DepthComponent16:SizedInternalFormat.DepthComponent24;
+   if(depthCopyFramebuffer==0||depthCopyWidth!=width||depthCopyHeight!=height||depthCopyFormat!=format)
+   {
+    if(depthCopyFramebuffer!=0)
+    {
+     if(draw==depthCopyFramebuffer)draw=0;
+     if(read==depthCopyFramebuffer)read=0;
+     if(texture==depthCopyTexture)texture=0;
+     GL.DeleteFramebuffer(depthCopyFramebuffer);GL.DeleteTexture(depthCopyTexture);
+    }
+    depthCopyTexture=GL.GenTexture();GL.BindTexture(TextureTarget.Texture2D,depthCopyTexture);GL.TexStorage2D(TextureTarget2d.Texture2D,1,format,width,height);
+    GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMinFilter,(int)TextureMinFilter.Nearest);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMagFilter,(int)TextureMagFilter.Nearest);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureCompareMode,(int)All.None);
+    // ReadBuffer applies to the read binding. Set it on the copy, never on the source.
+    depthCopyFramebuffer=GL.GenFramebuffer();GL.BindFramebuffer(FramebufferTarget.Framebuffer,depthCopyFramebuffer);GL.FramebufferTexture2D(FramebufferTarget.Framebuffer,stencilBits>0?FramebufferAttachment.DepthStencilAttachment:FramebufferAttachment.DepthAttachment,TextureTarget.Texture2D,depthCopyTexture,0);
+    GL.DrawBuffer(DrawBufferMode.None);GL.ReadBuffer(ReadBufferMode.None);depthCopyWidth=width;depthCopyHeight=height;depthCopyFormat=format;
+   }
+   if(scissor)GL.Disable(EnableCap.ScissorTest);
+   GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,source);GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer,depthCopyFramebuffer);GL.BlitFramebuffer(0,0,width,height,0,0,width,height,ClearBufferMask.DepthBufferBit,BlitFramebufferFilter.Nearest);
+   var error=GL.GetError();
+   if(error!=ErrorCode.NoError)depthCopyError=$"{error} (depth {depthBits} bits, stencil {stencilBits}, type {componentType})";
+   return error==ErrorCode.NoError;
   }
-  GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,source);GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer,depthCopyFramebuffer);GL.BlitFramebuffer(0,0,width,height,0,0,width,height,ClearBufferMask.DepthBufferBit,BlitFramebufferFilter.Nearest);
-  var error=GL.GetError();GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,source);GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer,source);
-  if(error!=ErrorCode.NoError)depthCopyError=$"{error} (depth {depthBits} bits, stencil {stencilBits}, type {componentType})";return error==ErrorCode.NoError;
+  finally
+  {
+   if(scissor)GL.Enable(EnableCap.ScissorTest);
+   GL.BindTexture(TextureTarget.Texture2D,texture);
+   GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer,draw);
+   GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,read);
+  }
  }
  internal string? FocusAidProblem {get;private set;}string? depthCopyError;bool focusDepthReady;
  internal double? LastFocusAidFocusCm {get;private set;}
