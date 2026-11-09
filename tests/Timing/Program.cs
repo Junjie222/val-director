@@ -568,6 +568,66 @@ static class Program
                     cause.Message.Contains("texture size refused", StringComparison.Ordinal), error.InnerException?.Message);
             }
         }
+        var textureRoot = Path.Combine(output, "optional-source-textures");
+        Directory.CreateDirectory(textureRoot);
+        var missingTexturePath = Path.Combine(textureRoot, "optional.png");
+        var retainedTexturePath = Path.Combine(textureRoot, "retained.png");
+        File.Copy(Path.Combine(output, "mra-1x2", "mra.png"), missingTexturePath);
+        File.Copy(Path.Combine(output, "mra-2x2", "mra.png"), retainedTexturePath);
+        string TexturePin(string path) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path)));
+        var textureBindingsPath = Path.Combine(textureRoot, "textures.json");
+        File.WriteAllText(textureBindingsPath, JsonSerializer.Serialize(new
+        {
+            SceneSha256 = sharedScene,
+            Bindings = new[]
+            {
+                new { Material = "Optional", File = "optional.png", Sha256 = TexturePin(missingTexturePath) },
+                new { Material = "Retained", File = "retained.png", Sha256 = TexturePin(retainedTexturePath) }
+            }
+        }));
+        var textureMapPath = Path.Combine(textureRoot, "map-manifest.json");
+        File.WriteAllText(textureMapPath, JsonSerializer.Serialize(new
+        {
+            schema = "mvm-map-pack-1", codename = "Fixture", name = "Source texture recovery",
+            scene = new { file = "scene.glb", sha256 = sharedScene },
+            layers = new { textures = new { file = "textures.json", sha256 = TexturePin(textureBindingsPath), count = 2 } }
+        }));
+        var textureMap = registry.GetMethod("ReadMap", All)!.Invoke(null, [textureMapPath])!;
+        var textureType = T("SourceTextureBindings");
+        var strictTextures = textureType.GetMethod("DecodeAll", All, null, [textureMap.GetType()], null)!;
+        var startupTextures = textureType.GetMethod("DecodeForStartup", All)!;
+        System.Collections.IDictionary DecodeTextures(MethodInfo decode)
+            => (System.Collections.IDictionary)decode.Invoke(null, [textureMap])!;
+        bool RejectsTexture(MethodInfo decode, Type failure)
+        {
+            try { DecodeTextures(decode); return false; }
+            catch (TargetInvocationException error) { return error.InnerException?.GetType() == failure; }
+        }
+        var validTextures = DecodeTextures(startupTextures);
+        var validRetained = validTextures["retained.png"]!;
+        var bgra = validRetained.GetType().GetProperty("Bgra", All)!;
+        var optionalBytes = File.ReadAllBytes(missingTexturePath);
+        File.Delete(missingTexturePath);
+        Check("Strict source texture validation rejects a missing referenced PNG", RejectsTexture(strictTextures, typeof(FileNotFoundException)));
+        bool KeepsRetainedSourceTexture()
+        {
+            try
+            {
+                var loaded = DecodeTextures(startupTextures);
+                return loaded.Count == 1 && loaded["retained.png"] is { } retained &&
+                    ((byte[])bgra.GetValue(retained)!).SequenceEqual((byte[])bgra.GetValue(validRetained)!);
+            }
+            catch (TargetInvocationException) { return false; }
+        }
+        Check("Imported map startup keeps the healthy native texture when another PNG is missing", KeepsRetainedSourceTexture());
+        File.WriteAllBytes(missingTexturePath, [1, 2, 3]);
+        Check("Strict source texture validation rejects an altered PNG", RejectsTexture(strictTextures, typeof(InvalidDataException)));
+        Check("Imported map startup keeps the healthy native texture when another PNG is altered", KeepsRetainedSourceTexture());
+        textureMap.GetType().GetProperty("BuiltIn", All)!.SetValue(textureMap, true);
+        Check("Built-in source textures keep strict pin checks", RejectsTexture(startupTextures, typeof(InvalidDataException)));
+        textureMap.GetType().GetProperty("BuiltIn", All)!.SetValue(textureMap, false);
+        File.WriteAllBytes(missingTexturePath, optionalBytes);
+        Check("Repairing the missing source PNG restores both bindings with the same pack", DecodeTextures(startupTextures).Count == 2);
         object HardwareLightmapMap(string name, int width, int rows)
         {
             var folder = Path.Combine(output, name);

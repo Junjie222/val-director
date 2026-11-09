@@ -79,24 +79,38 @@ static class SourceTextureBindings
  // WIC and the first BGRA copy both hold the original resolution. Keep one full-size
  // decode active so large maps do not multiply these temporary buffers by CPU count.
  public static IReadOnlyDictionary<string,Texture> DecodeAll()=>DecodeAll(ReplayPacks.Pitt);
- public static IReadOnlyDictionary<string,Texture> DecodeAll(MapPack pack)
+ public static IReadOnlyDictionary<string,Texture> DecodeAll(MapPack pack)=>DecodeAll(pack,skipUnavailable:false);
+ internal static IReadOnlyDictionary<string,Texture> DecodeForStartup(MapPack pack)=>DecodeAll(pack,skipUnavailable:true);
+ static IReadOnlyDictionary<string,Texture> DecodeAll(MapPack pack,bool skipUnavailable)
  {
   var result=new Dictionary<string,Texture>(StringComparer.Ordinal);
-  VisitDecoded(pack,result.Add);
+  VisitDecoded(pack,result.Add,skipUnavailable);
   return result;
  }
- internal static void VisitDecoded(MapPack pack,Action<string,Texture> visit)
+ internal static void VisitDecoded(MapPack pack,Action<string,Texture> visit,bool skipUnavailable)
  {
   var bindings=Bind(pack);
   foreach(var file in bindings.FileByMaterial.Values.Distinct(StringComparer.Ordinal))
   {
-   using var stream=File.OpenRead(bindings.Paths[file]);
-   if(Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant()!=bindings.Hashes[file])throw new InvalidDataException($"Source texture changed: {file}.");
-   stream.Position=0;
-   var frame=BitmapDecoder.Create(stream,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad).Frames[0];
-   BitmapSource bitmap=frame.Format==PixelFormats.Bgra32?frame:new FormatConvertedBitmap(frame,PixelFormats.Bgra32,null,0);int w=bitmap.PixelWidth,h=bitmap.PixelHeight;var px=new byte[w*h*4];bitmap.CopyPixels(px,w*4,0);
-   while(w>1024||h>1024){int nw=Math.Max(1,w/2),nh=Math.Max(1,h/2);var next=new byte[nw*nh*4];for(var y=0;y<nh;y++)for(var x=0;x<nw;x++)for(var c=0;c<4;c++){int x0=x*2,y0=y*2,x1=Math.Min(w-1,x0+1),y1=Math.Min(h-1,y0+1);next[(y*nw+x)*4+c]=(byte)((px[(y0*w+x0)*4+c]+px[(y0*w+x1)*4+c]+px[(y1*w+x0)*4+c]+px[(y1*w+x1)*4+c]+2)/4);}px=next;w=nw;h=nh;}
-   visit(file,new(w,h,px));
+   Texture decoded;
+   try{decoded=DecodeFile(file,bindings.Paths[file],bindings.Hashes[file]);}
+   catch(Exception error)when(skipUnavailable&&!pack.BuiltIn&&error is
+    (IOException or InvalidDataException or UnauthorizedAccessException or FormatException or NotSupportedException))
+   {
+    System.Diagnostics.Trace.TraceWarning("{0} source texture {1} is unavailable. {2}",pack.Codename,file,error.Message);
+    continue;
+   }
+   visit(file,decoded);
   }
+ }
+ static Texture DecodeFile(string file,string path,string pin)
+ {
+  using var stream=File.OpenRead(path);
+  if(Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant()!=pin)throw new InvalidDataException($"Source texture changed: {file}.");
+  stream.Position=0;
+  var frame=BitmapDecoder.Create(stream,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad).Frames[0];
+  BitmapSource bitmap=frame.Format==PixelFormats.Bgra32?frame:new FormatConvertedBitmap(frame,PixelFormats.Bgra32,null,0);int w=bitmap.PixelWidth,h=bitmap.PixelHeight;var px=new byte[w*h*4];bitmap.CopyPixels(px,w*4,0);
+  while(w>1024||h>1024){int nw=Math.Max(1,w/2),nh=Math.Max(1,h/2);var next=new byte[nw*nh*4];for(var y=0;y<nh;y++)for(var x=0;x<nw;x++)for(var c=0;c<4;c++){int x0=x*2,y0=y*2,x1=Math.Min(w-1,x0+1),y1=Math.Min(h-1,y0+1);next[(y*nw+x)*4+c]=(byte)((px[(y0*w+x0)*4+c]+px[(y0*w+x1)*4+c]+px[(y1*w+x0)*4+c]+px[(y1*w+x1)*4+c]+2)/4);}px=next;w=nw;h=nh;}
+  return new(w,h,px);
  }
 }

@@ -615,9 +615,9 @@ SourceLighting.Light? sourceLight;
   if(scene.GpuSourceTexture.Count>0&&mapPack is { } textureMap)
   {
    if(inputs is not null||GltfScene.StartupLegacy||Environment.GetEnvironmentVariable("MVM_STREAM_SOURCE_TEXTURES_OFF")=="1")
-    hiDecoded=inputs is not null?Ready(inputs.Hi):SourceTextureBindings.DecodeAll(textureMap);
+    hiDecoded=inputs is not null?Ready(inputs.Hi):SourceTextureBindings.DecodeForStartup(textureMap);
    else UploadSourceTextures(textureMap);
-   sourceTexturesLoaded=true;
+   sourceTexturesLoaded=hiDecoded is {Count:>0}||GlHiUploads>0;
   }
   Mark("hi-textures prepared");
   lightmapsLoc=GL.GetUniformLocation(program,"uLightmaps");exposureLoc=GL.GetUniformLocation(program,"uExposure");hdrOutputLoc=GL.GetUniformLocation(program,"uHdrOutput");GL.UseProgram(program);GL.Uniform1(lightmapsLoc,0);GL.Uniform1(exposureLoc,LightmapExposure);
@@ -820,7 +820,7 @@ SourceLighting.Light? sourceLight;
      HiTexture(file,decoded,hi.Color,hi.Mode,hi.Cutoff,false);
      if(scene.GpuSourceAlpha.ContainsKey(material))HiTexture(file,decoded,hi.Color,hi.Mode,hi.Cutoff,true);
     }
-   });
+   },skipUnavailable:true);
   }
   catch
   {
