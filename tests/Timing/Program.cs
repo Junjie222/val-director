@@ -291,6 +291,55 @@ static class Program
                 Check("Prepared rig selection refuses a vanished path despite an identical manifest elsewhere", Refuses(() => ResolveBody()));
                 Check("A legacy preparation receipt without rig selections keeps its existing route",
                     readSelection.Invoke(null, [JsonSerializer.SerializeToElement(new { preparation = new { } })]) is null);
+
+                var replaySha = new string('b', 64);
+                const string fixtureTool = "fixture-1";
+                var cache = Path.Combine(app, "prepared-replays");
+                var published = Path.Combine(cache, "packs", replaySha, "replay-manifest.json");
+                var ready = Path.Combine(cache, "records", $"{replaySha}-{fixtureTool}.json");
+                var bundle = Path.Combine(app, "replay-tools", "preparation-tools.json");
+                foreach (var file in new[] { published, ready, bundle }) Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                File.WriteAllText(bundle, JsonSerializer.Serialize(new { version = fixtureTool }));
+                object Layer(string file) => new { file = "source-match/" + file, sha256 = replaySha };
+                void Publish(string title) => File.WriteAllText(published, JsonSerializer.Serialize(new
+                {
+                    schema = "mvm-replay-pack-1", id = "fixture", title, build = agentBuild, duration_ms = 1000,
+                    source_sha256 = replaySha, source_bytes = 1, tool_version = fixtureTool, parser_completed = true, parser_diagnostics = 0,
+                    replay_sha256 = replaySha, replay_bytes = 1, replay = new { file = "replay.vrf", sha256 = replaySha },
+                    map = new { codename = "Fixture", name = "Fixture" }, recording_player = new { character_guid = 1 },
+                    layers = new { match = new Dictionary<string, object> { ["manifest.json"] = Layer("manifest.json"),
+                        ["match-data.json"] = Layer("match-data.json"), ["player-tracks.bin"] = Layer("player-tracks.bin"), ["gunfire.json"] = Layer("gunfire.json") } },
+                    counts = new { players = 10, rounds = 1, kills = 0, self_kills = 0, track_samples = 20,
+                        weapon_windows = 0, shots = 0, impacts = 0, events = new { } }
+                }));
+                void WriteReady() => File.WriteAllText(ready, JsonSerializer.Serialize(new
+                {
+                    schema = "mvm-replay-preparation-result-1", status = "ready", parser_completed = true,
+                    parser_diagnostics = 0, source_sha256 = replaySha, source_bytes = 1,
+                    tool_version = fixtureTool, published_manifest_path = published, published_manifest_sha256 = Digest(published)
+                }));
+                string? DiscoverTitle(string? roots)
+                {
+                    Environment.SetEnvironmentVariable("MVM_DATA_ROOTS", roots);
+                    packRegistry.GetMethod("Rediscover", All)!.Invoke(null, null);
+                    var pack = packRegistry.GetMethod("ForSha", All)!.Invoke(null, [replaySha]);
+                    return (string?)pack?.GetType().GetProperty("Title", All)!.GetValue(pack);
+                }
+                Publish("Accepted fixture");
+                WriteReady();
+                Check("An unaccepted cached replay stays hidden through configured root aliases",
+                    DiscoverTitle(null) is null && DiscoverTitle(app) is null && DiscoverTitle(Path.GetDirectoryName(published)) is null);
+                var accepted = (IDictionary<string, string>)T("AutomaticReplayImport").GetField("accepted", All)!.GetValue(null)!;
+                accepted.Add(published, Digest(published));
+                try
+                {
+                    var validTitle = DiscoverTitle(null);
+                    Publish("Replacement fixture");
+                    WriteReady();
+                    Check("Cached replay discovery is bound to the current-run accepted manifest digest",
+                        validTitle == "Accepted fixture" && DiscoverTitle(null) is null && DiscoverTitle(app) is null);
+                }
+                finally { accepted.Remove(published); }
             }
             finally
             {

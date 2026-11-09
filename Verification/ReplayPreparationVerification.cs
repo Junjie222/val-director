@@ -28,6 +28,13 @@ static class ReplayPreparationPaths
   if (stream.Length > maxBytes) throw new InvalidDataException("Preparation JSON exceeds its byte limit");
   return JsonDocument.Parse(stream, new() { MaxDepth = 48 });
  }
+ internal static byte[] ReadBytes(string path, int maxBytes)
+ {
+  NoReparse(path); using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+  var length = stream.Length;
+  if (length <= 0 || length > maxBytes) throw new InvalidDataException("Preparation file exceeds its byte limit or is empty");
+  var bytes = new byte[(int)length]; stream.ReadExactly(bytes); return bytes;
+ }
  internal static async Task<string> HashAsync(string path, CancellationToken cancellationToken)
  {
   NoReparse(path); await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
@@ -43,15 +50,16 @@ static class ReplayPreparationVerification
   if (result.LogPaths.Length > 64 || (result.UnavailableLayers.ValueKind == JsonValueKind.Array && result.UnavailableLayers.GetArrayLength() > 64) || (result.UnavailableLayers.ValueKind == JsonValueKind.Object && result.UnavailableLayers.EnumerateObject().Count() > 64)) throw new InvalidDataException("Preparation result list exceeds its limit");
   foreach (var path in result.LogPaths) ReplayPreparationPaths.Inside(request.AppRoot, path);
  }
- internal static async Task ValidateAsync(ReplayPreparationRequest request, ReplayPreparationWorkerResult result, CancellationToken cancellationToken)
+ internal static async Task<byte[]> ValidateAsync(ReplayPreparationRequest request, ReplayPreparationWorkerResult result, CancellationToken cancellationToken)
  {
   ValidateIdentity(request, result);
   if (result.Status != "ready" || !result.ParserCompleted || result.ParserDiagnostics != 0 || !ReplayPreparationPaths.IsSha(result.PublishedManifestSha256) || string.IsNullOrWhiteSpace(result.PublishedManifestPath)) throw new InvalidDataException("Preparation did not provide a completed clean parser and pinned publication");
   var manifest = ReplayPreparationPaths.Inside(request.PublishRoot, result.PublishedManifestPath);
   if (!string.Equals(manifest, Path.Combine(Path.GetFullPath(request.PublishRoot), request.SourceSha256, "replay-manifest.json"), StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Published replay is not at its exact-SHA cache destination");
-  if (new FileInfo(manifest).Length > 4 * 1024 * 1024) throw new InvalidDataException("Published replay manifest exceeds its byte limit");
-  if (!string.Equals(await ReplayPreparationPaths.HashAsync(manifest, cancellationToken).ConfigureAwait(false), result.PublishedManifestSha256, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Published replay manifest hash does not match");
-  using var document = ReplayPreparationPaths.ReadJson(manifest, 4 * 1024 * 1024); var root = document.RootElement;
+  cancellationToken.ThrowIfCancellationRequested();
+  var manifestBytes = ReplayPreparationPaths.ReadBytes(manifest, 4 * 1024 * 1024);
+  if (!string.Equals(Convert.ToHexStringLower(SHA256.HashData(manifestBytes)), result.PublishedManifestSha256, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Published replay manifest hash does not match");
+  using var document = JsonDocument.Parse(manifestBytes, new() { MaxDepth = 48 }); var root = document.RootElement;
   if (root.GetProperty("schema").GetString() != "mvm-replay-pack-1" || root.GetProperty("source_sha256").GetString() != request.SourceSha256 || root.GetProperty("source_bytes").GetInt64() != request.SourceBytes || root.GetProperty("tool_version").GetString() != request.ToolVersion) throw new InvalidDataException("Published replay identity does not match its source/tool");
   if (root.GetProperty("parser_completed").ValueKind != JsonValueKind.True || root.GetProperty("parser_diagnostics").GetInt32() != 0) throw new InvalidDataException("Published replay parser was incomplete or reported diagnostics");
   if (PreparedAgentSelection.Read(root) is { } selection)
@@ -72,6 +80,7 @@ static class ReplayPreparationVerification
    if (bytes <= 0 || bytes > 1024L * 1024 * 1024 || (total += bytes) > 1024L * 1024 * 1024) throw new InvalidDataException("Published replay exceeds its byte budget");
    if (!seen.Add(path) || !ReplayPreparationPaths.IsSha(pin) || bytes <= 0 || new FileInfo(path).Length != bytes || !string.Equals(await ReplayPreparationPaths.HashAsync(path, cancellationToken).ConfigureAwait(false), pin, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Published replay file pin or byte count does not match");
   }
+  return manifestBytes;
  }
 }
 

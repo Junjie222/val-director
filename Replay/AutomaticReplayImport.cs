@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows;
 
@@ -15,7 +16,7 @@ static class AutomaticReplayImport
  static Task cacheRecovery=Task.CompletedTask;
  static readonly System.Collections.Concurrent.ConcurrentDictionary<string,ReplayPreparationRecovery.CachedSource> cachedSources=new(StringComparer.OrdinalIgnoreCase);
  static readonly System.Collections.Concurrent.ConcurrentDictionary<string,string> recoveryErrors=new(StringComparer.OrdinalIgnoreCase);
- static readonly System.Collections.Concurrent.ConcurrentDictionary<string,byte> accepted=new(StringComparer.OrdinalIgnoreCase);
+ static readonly System.Collections.Concurrent.ConcurrentDictionary<string,string> accepted=new(StringComparer.OrdinalIgnoreCase);
  internal static long Revision=>Interlocked.Read(ref revision);
  internal static string CacheRoot=>Path.Combine(AppContext.BaseDirectory,"prepared-replays");
  internal static void Start(Application application)
@@ -29,7 +30,7 @@ static class AutomaticReplayImport
    {
     AppRoot=AppContext.BaseDirectory,SourceFolder=DemoDiscovery.DefaultFolder,CacheRoot=CacheRoot,BundleManifestPath=bundle,
     InventoryProvider=()=>AutomaticReplayInventory.Create(AppContext.BaseDirectory),
-    ValidatePublishedPackAsync=path=>ValidatePackAsync(path),
+    ValidatePublishedPackAsync=ValidatePackBytesAsync,
     IsInstalledReplaySha=sha=>ReplayPacks.ForSha(sha) is { } pack&&(pack.BuiltIn||pack.Root is { } root&&!IsCached(root)),
     ResourceGate=Resources
    });
@@ -40,7 +41,11 @@ static class AutomaticReplayImport
      removed|=accepted.TryRemove(Path.Combine(CacheRoot,"packs",item.Sha256!,"replay-manifest.json"),out _);
     if(removed)ReplayPacks.Rediscover();Interlocked.Increment(ref revision);
    };
-   worker.Published+=manifest=>{accepted[Path.GetFullPath(manifest)]=0;ReplayPacks.Rediscover();Interlocked.Increment(ref revision);};
+   worker.Published+=(manifest,pin)=>
+   {
+    if(!ReferenceEquals(service,worker))return;
+    accepted[Path.GetFullPath(manifest)]=pin;ReplayPacks.Rediscover();Interlocked.Increment(ref revision);
+   };
    service=worker;recoveryStop=new();application.Exit+=(_,_)=>Stop();worker.Start();
    cacheRecovery=RecoverPublishedSourcesAsync(worker,recoveryStop.Token);
   }
@@ -98,9 +103,10 @@ static class AutomaticReplayImport
   worker.Enqueue(input);Interlocked.Increment(ref revision);
   return await ReplayPreparationRecovery.WaitForShaAsync(sha,()=>ReplayPacks.ForSha(sha)?.ReplayPath,()=>worker.Snapshot,progress,cancellationToken).ConfigureAwait(false);
  }
- internal static Task<object> ValidatePackAsync(string manifest)=>Task.Run<object>(()=>
+ internal static Task<object> ValidatePackAsync(string manifest)=>ValidatePackBytesAsync(manifest,null);
+ static Task<object> ValidatePackBytesAsync(string manifest,byte[]? bytes)=>Task.Run<object>(()=>
  {
-  var pack=ReplayPacks.ReadReplay(manifest);
+  var pack=bytes is null?ReplayPacks.ReadReplay(manifest):ReplayPacks.ReadReplayBytes(manifest,bytes);
   var match=MatchData.Load(pack.MatchDirectory,pack);var shots=ShotEvents.Load(pack.MatchDirectory,pack);
   pack.AgentSelection?.ValidateRoster(match.Players);
   var effects=pack.RecordedEffects is { } layer?RecordedAbilityEffects.LoadWithMatch(layer,pack,match):null;
@@ -118,24 +124,28 @@ static class AutomaticReplayImport
   if(item.Sha256 is { } sha&&ReplayPacks.ForSha(sha) is { } pack)return StudioLauncher.Card(pack,demo.Path);
   return demo with{Supported=false,UnsupportedReason=item.Message,PreparationState=item.State,InspectionPending=false,Sha256=item.Sha256??demo.Sha256};
  }
- internal static bool IsAcceptedPublication(string manifest)
+ internal static byte[]? ReadAcceptedPublication(string manifest)
  {
-  if(!accepted.ContainsKey(Path.GetFullPath(manifest)))return false;
   try
   {
-   var directory=Path.GetDirectoryName(Path.GetFullPath(manifest))!;var sha=Path.GetFileName(directory);
-   if(!ReplayPreparationPaths.IsSha(sha)||!string.Equals(directory,Path.Combine(CacheRoot,"packs",sha),StringComparison.OrdinalIgnoreCase))return false;
+   manifest=Path.GetFullPath(manifest);
+   if(!accepted.TryGetValue(manifest,out var pin))return null;
+   var directory=Path.GetDirectoryName(manifest)!;var sha=Path.GetFileName(directory);
+   if(!ReplayPreparationPaths.IsSha(sha)||!string.Equals(directory,Path.Combine(CacheRoot,"packs",sha),StringComparison.OrdinalIgnoreCase))return null;
    using var bundle=ReplayPreparationPaths.ReadJson(Path.Combine(AppContext.BaseDirectory,"replay-tools","preparation-tools.json"),256*1024);
    var version=bundle.RootElement.GetProperty("version").GetString();
-   if(string.IsNullOrEmpty(version)||version.Any(c=>!char.IsAsciiLetterOrDigit(c)&&c is not '.' and not '-' and not '_'))return false;
+   if(string.IsNullOrEmpty(version)||version.Any(c=>!char.IsAsciiLetterOrDigit(c)&&c is not '.' and not '-' and not '_'))return null;
    var receipt=Path.Combine(CacheRoot,"records",sha+"-"+version+".json");
    using var document=ReplayPreparationPaths.ReadJson(receipt,128*1024);
    var result=document.RootElement.Deserialize<ReplayPreparationWorkerResult>(ReplayPreparationJson.Options);
-   return result is {Status:"ready",ParserCompleted:true,ParserDiagnostics:0}&&result.ToolVersion==version&&result.SourceSha256==sha&&
-    string.Equals(Path.GetFullPath(result.PublishedManifestPath??""),Path.GetFullPath(manifest),StringComparison.OrdinalIgnoreCase)&&
-    string.Equals(ProjectSession.Hash(manifest),result.PublishedManifestSha256,StringComparison.OrdinalIgnoreCase);
+   if(result is not {Status:"ready",ParserCompleted:true,ParserDiagnostics:0}||result.ToolVersion!=version||result.SourceSha256!=sha||
+    !string.Equals(Path.GetFullPath(result.PublishedManifestPath??""),manifest,StringComparison.OrdinalIgnoreCase)||
+    !string.Equals(result.PublishedManifestSha256,pin,StringComparison.OrdinalIgnoreCase))return null;
+   var bytes=ReplayPreparationPaths.ReadBytes(manifest,4*1024*1024);
+   return string.Equals(Convert.ToHexStringLower(SHA256.HashData(bytes)),pin,StringComparison.OrdinalIgnoreCase)&&
+    accepted.TryGetValue(manifest,out var current)&&string.Equals(current,pin,StringComparison.OrdinalIgnoreCase)?bytes:null;
   }
-  catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException or ArgumentException or KeyNotFoundException or InvalidOperationException){return false;}
+  catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException or ArgumentException or KeyNotFoundException or InvalidOperationException){return null;}
  }
  internal static DemoInfo Pending(string path,string sha)
  {

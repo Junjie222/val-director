@@ -222,8 +222,10 @@ static class ReplayPacks
    {
     foreach(var file in Directory.EnumerateFiles(root,"replay-manifest.json",options).Order(StringComparer.OrdinalIgnoreCase))
     {
-     if(string.Equals(root,Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"prepared-replays","packs")),StringComparison.OrdinalIgnoreCase)&&!AutomaticReplayImport.IsAcceptedPublication(file))continue;
-     try{var p=ReadReplay(file);if(p.ReplaySha256==Pearl.ReplaySha256||replays.Any(x=>x.ReplaySha256==p.ReplaySha256)){if(string.Equals(root,Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"prepared-replays","packs")),StringComparison.OrdinalIgnoreCase))continue;throw new InvalidDataException("duplicate replay pack");}replays.Add(p);}catch(Exception e)when(e is InvalidDataException or JsonException or IOException or KeyNotFoundException or InvalidOperationException or FormatException){errors.Add(file+": "+e.Message);}
+     var cached=AutomaticReplayImport.IsCached(file);
+     var bytes=cached?AutomaticReplayImport.ReadAcceptedPublication(file):null;
+     if(cached&&bytes is null)continue;
+     try{var p=bytes is null?ReadReplay(file):ReadReplayBytes(file,bytes);if(p.ReplaySha256==Pearl.ReplaySha256||replays.Any(x=>x.ReplaySha256==p.ReplaySha256)){if(cached)continue;throw new InvalidDataException("duplicate replay pack");}replays.Add(p);}catch(Exception e)when(e is InvalidDataException or JsonException or IOException or KeyNotFoundException or InvalidOperationException or FormatException){errors.Add(file+": "+e.Message);}
     }
     foreach(var file in Directory.EnumerateFiles(root,"map-manifest.json",options).Order(StringComparer.OrdinalIgnoreCase))
     {try{var m=ReadMap(file);if(!mapList.Any(x=>string.Equals(x.ManifestPath,m.ManifestPath,StringComparison.OrdinalIgnoreCase)))mapList.Add(m);}catch(Exception e)when(e is InvalidDataException or JsonException or IOException or KeyNotFoundException or InvalidOperationException or FormatException){errors.Add(file+": "+e.Message);}}
@@ -267,9 +269,10 @@ static class ReplayPacks
   }
   return new(package,Hex(pin.GetProperty("manifest_sha256")),location);
  }
- internal static ReplayPack ReadReplay(string file)
+ internal static ReplayPack ReadReplay(string file)=>ReadReplayBytes(file,File.ReadAllBytes(file));
+ internal static ReplayPack ReadReplayBytes(string file,byte[] bytes)
  {
-  var root=Path.GetDirectoryName(Path.GetFullPath(file))!;var m=Parse(file);if(m.GetProperty("schema").GetString()!="mvm-replay-pack-1")throw new InvalidDataException("unsupported replay pack schema");
+  var root=Path.GetDirectoryName(Path.GetFullPath(file))!;var m=Parse(bytes);if(m.GetProperty("schema").GetString()!="mvm-replay-pack-1")throw new InvalidDataException("unsupported replay pack schema");
   var layers=m.GetProperty("layers");var match=layers.GetProperty("match");
   string Pin(string name,out string sha){var f=match.GetProperty(name);sha=Hex(f.GetProperty("sha256"));var path=Inside(root,f.GetProperty("file").GetString()!);if(Path.GetFileName(path)!=name)throw new InvalidDataException("match layer file name changed");return path;}
   var data=Pin("match-data.json",out var dataSha);Pin("player-tracks.bin",out var tracksSha);Pin("gunfire.json",out var gunSha);Pin("manifest.json",out var manSha);

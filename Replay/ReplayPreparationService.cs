@@ -62,7 +62,7 @@ sealed class ReplayPreparationService : IDisposable
   this.worker = worker ?? new ReplayPreparationProcess(options);
  }
  internal event Action<ReplayPreparationSnapshot>? Changed;
- internal event Action<string>? Published;
+ internal event Action<string, string>? Published;
  internal ReplayPreparationSnapshot Snapshot { get { lock (sync) return CreateSnapshot(); } }
  ReplayPreparationSnapshot CreateSnapshot() => new(observations.OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase).Select(x =>
   x.Value.Key is { } key && entries.TryGetValue(key, out var entry)
@@ -203,7 +203,7 @@ sealed class ReplayPreparationService : IDisposable
  ReplayPreparationRequest Request(Job job, string attempt) => new("mvm-replay-preparation-request-1", job.Path, job.Entry.Sha, job.Stamp.Bytes, job.Stamp.Modified, version, attempt, publishRoot, Path.GetFullPath(options.AppRoot), job.Inventory);
  async Task RunAsync(Job job)
  {
-  string? published = null;
+  (string Path, string Sha256)? published = null;
   string? cleanupReceipt = null;
   ReplayPreparationRequest? request = null;
   ReplayPreparationWorkerResult? result = null;
@@ -222,8 +222,8 @@ sealed class ReplayPreparationService : IDisposable
    {
     try
     {
-     await ReplayPreparationVerification.ValidateAsync(request, result, deadline.Token).ConfigureAwait(false);
-     await options.ValidatePublishedPackAsync(result.PublishedManifestPath!).WaitAsync(deadline.Token).ConfigureAwait(false);
+     var manifestBytes = await ReplayPreparationVerification.ValidateAsync(request, result, deadline.Token).ConfigureAwait(false);
+     await options.ValidatePublishedPackAsync(result.PublishedManifestPath!, manifestBytes).WaitAsync(deadline.Token).ConfigureAwait(false);
     }
     catch { Quarantine(request, result); throw; }
    }
@@ -241,7 +241,8 @@ sealed class ReplayPreparationService : IDisposable
     {
      var receipt = ReplayPreparationPaths.Inside(recordsRoot, job.Entry.Sha + "-" + version + ".json");
      var temporary = receipt + "." + Guid.NewGuid().ToString("N") + ".tmp";
-     File.WriteAllText(temporary, JsonSerializer.Serialize(result, ReplayPreparationJson.Options)); File.Move(temporary, receipt, true); published = result.PublishedManifestPath;
+     File.WriteAllText(temporary, JsonSerializer.Serialize(result, ReplayPreparationJson.Options)); File.Move(temporary, receipt, true);
+     published = (result.PublishedManifestPath!, result.PublishedManifestSha256!);
      job.Accepted = true; cleanupReceipt = receipt;
     }
    }
@@ -272,7 +273,7 @@ sealed class ReplayPreparationService : IDisposable
     if (!job.UserCancelled && job.Entry.RestartAfterSourceChange && observations.Any(o => o.Value.Key == job.Entry.Sha + "-" + version && SameSource(o.Key, o.Value.Stamp))) { job.Entry.State = ReplayPreparationState.Queued; job.Entry.RestartAfterSourceChange = false; }
     refresh = job.Entry.State != ReplayPreparationState.WaitingForResources; job.Cancel.Dispose();
    }
-   Notify(); if (published is not null) { try { Published?.Invoke(published); } catch { } } if (refresh && !stop.IsCancellationRequested) Refresh();
+   Notify(); if (published is { } ready) { try { Published?.Invoke(ready.Path, ready.Sha256); } catch { } } if (refresh && !stop.IsCancellationRequested) Refresh();
   }
  }
  void RecordAcceptedCleanup(ReplayPreparationRequest request, ReplayPreparationWorkerResult result, string receipt)

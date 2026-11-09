@@ -37,7 +37,7 @@ sealed class ReplayPreparationOptions
  internal Func<ReplayPreparationResources> ResourceGate { get; init; } = () => new(true);
  // Host may recognize an already validated installed exact-SHA pack and avoid replacing richer manual layers.
  internal Func<string, bool> IsInstalledReplaySha { get; init; } = _ => false;
- internal Func<string, Task> ValidatePublishedPackAsync { get; init; } = _ => Task.CompletedTask;
+ internal Func<string, byte[], Task> ValidatePublishedPackAsync { get; init; } = (_, _) => Task.CompletedTask;
  internal Func<DateTime> UtcNow { get; init; } = () => DateTime.UtcNow;
 }
 sealed record ReplayPreparationRequest(string Schema, string SourceFile, string SourceSha256, long SourceBytes, long SourceModifiedUtcTicks,
