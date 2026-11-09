@@ -1011,11 +1011,24 @@ SourceLighting.Light? sourceLight;
  public int VolumeSamples=>volume is null?0:volume.Length/31;
  public float[]? LastActorVolumeSh {get;private set;}
  public float[]? LastViewVolumeSh {get;private set;}
+ T? ReadOptionalLighting<T>(string layer,Func<T> read) where T:class
+ {
+  try{return read();}
+  catch(Exception error)when(mapPack is {BuiltIn:false}&&error is
+   (IOException or InvalidDataException or UnauthorizedAccessException or JsonException or
+    KeyNotFoundException or ArgumentException or InvalidOperationException or FormatException or OverflowException))
+  {
+   Trace.TraceWarning("{0} lighting layer {1} is unavailable. {2}",mapPack.Codename,layer,error.Message);
+   return null;
+  }
+ }
  void LoadVolume()
  {
-  volume=inputs is not null?Ready(inputs.Volume):ReadVolumeSamples(mapPack!);
+  var samples=ReadOptionalLighting("volume",()=>inputs is not null?Ready(inputs.Volume):ReadVolumeSamples(mapPack!));
+  if(samples is null)return;
   volumeLitLoc=GL.GetUniformLocation(program,"uVolumeLit");volShLoc=GL.GetUniformLocation(program,"uVolSh");normalToWorldLoc=GL.GetUniformLocation(program,"uNormalToWorld");
   GL.UseProgram(program);GL.Uniform1(volumeLitLoc,0);GL.UniformMatrix3(normalToWorldLoc,1,false,new float[]{1,0,0,0,1,0,0,0,1});
+  volume=samples;
  }
  internal static float[] ReadVolumeSamples(MapPack map)
  {
@@ -1036,7 +1049,14 @@ SourceLighting.Light? sourceLight;
  void UseVolume(float[] sh,float[] normalToWorld){GL.Uniform3(volShLoc,9,sh);GL.UniformMatrix3(normalToWorldLoc,1,false,normalToWorld);GL.Uniform1(volumeLitLoc,1);}
  void UploadLightmaps()
  {
-  lightmaps=inputs is not null?Ready(inputs.Lightmaps):SourceLightmaps.Load(mapPack!,scene.SourceSha256);var set=lightmaps;
+  (float R,float G,float B) sky=default;
+  var set=ReadOptionalLighting("lightmaps",()=>
+  {
+   var loaded=inputs is not null?Ready(inputs.Lightmaps):SourceLightmaps.Load(mapPack!,scene.SourceSha256);
+   sky=inputs is not null?Ready(inputs.Sky):SourceLightmaps.SkyRadiance(mapPack!);
+   return loaded;
+  });
+  if(set is null)return;
   lightmapAtlas=GL.GenTexture();GL.ActiveTexture(TextureUnit.Texture5);GL.BindTexture(TextureTarget.Texture2D,lightmapAtlas);
   for(var l=0;l<set.Levels.Length;l++)GL.CompressedTexImage2D(TextureTarget.Texture2D,l,(InternalFormat)0x83F3,set.Width>>l,set.Height>>l,0,set.Levels[l].Length,set.Levels[l]);
   GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureBaseLevel,0);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMaxLevel,set.Levels.Length-1);
@@ -1048,7 +1068,8 @@ SourceLighting.Light? sourceLight;
   GL.ActiveTexture(TextureUnit.Texture0);
   var error=GL.GetError();if(error!=OpenTK.Graphics.OpenGL4.ErrorCode.NoError)throw new InvalidOperationException("Lightmap upload failed: "+error);
   GL.UseProgram(program);GL.Uniform1(GL.GetUniformLocation(program,"uLightmapAtlas"),5);GL.Uniform1(GL.GetUniformLocation(program,"uLightmapCoef"),6);
-  var sky=inputs is not null?Ready(inputs.Sky):SourceLightmaps.SkyRadiance(mapPack!);GL.Uniform3(GL.GetUniformLocation(program,"uSkyLinear"),sky.R,sky.G,sky.B);
+  GL.Uniform3(GL.GetUniformLocation(program,"uSkyLinear"),sky.R,sky.G,sky.B);
+  lightmaps=set;
  }
  static bool ShadowCellEligible(GpuMaterial m)=>m.OpaqueAlpha&&m.A>=1f&&!m.Blend&&!m.Emissive&&!m.SourceTranslucent&&m.AlphaTexture==0;
  readonly List<GpuMesh> shadowCells=[];

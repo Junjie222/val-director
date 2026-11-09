@@ -504,6 +504,54 @@ static class Program
         var oldScene = Variant("older pack", oldBuild);
         var newScene = Variant("newer pack", newBuild);
         var registry = T("ReplayPacks");
+        var optionalLighting = Path.Combine(output, "damaged-optional-lighting");
+        Directory.CreateDirectory(optionalLighting);
+        var optionalLightingManifest = Path.Combine(optionalLighting, "map-manifest.json");
+        var expectedPin = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(new byte[] { 1, 2 }));
+        var skyPath = Path.Combine(optionalLighting, "sky.json");
+        File.WriteAllText(skyPath, JsonSerializer.Serialize(new
+        {
+            Properties = new { Intensity = 1, LightColor = new { R = 255, G = 255, B = 255 } }
+        }));
+        var fallbackSkyPin = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(skyPath)));
+        File.WriteAllText(optionalLightingManifest, JsonSerializer.Serialize(new
+        {
+            schema = "mvm-map-pack-1", codename = "Fixture", name = "Damaged optional lighting",
+            scene = new { file = "scene.glb", sha256 = sharedScene }, layers = new
+            {
+                sun = new { sky = new { file = "sky.json", sha256 = fallbackSkyPin } },
+                lightmaps = new { file = "bindings.json", sha256 = expectedPin },
+                volume = new { file = "volume.bin", sha256 = expectedPin }
+            }
+        }));
+        File.WriteAllBytes(Path.Combine(optionalLighting, "bindings.json"), [3, 4]);
+        var optionalMap = registry.GetMethod("ReadMap", All)!.Invoke(null, [optionalLightingManifest])!;
+        var sourceScene = Activator.CreateInstance(T("GltfScene"))!;
+        sourceScene.GetType().GetProperty("SourceSha256", All)!.SetValue(sourceScene, sharedScene);
+        var rendererType = T("GpuWorldRenderer");
+        (bool Skipped, Exception? Error) ReadOptionalLighting(string method, string field, bool builtIn)
+        {
+            optionalMap.GetType().GetProperty("BuiltIn", All)!.SetValue(optionalMap, builtIn);
+            // A rejected input must return before this upload entry point can touch OpenGL.
+            var renderer = RuntimeHelpers.GetUninitializedObject(rendererType);
+            rendererType.GetField("mapPack", All)!.SetValue(renderer, optionalMap);
+            rendererType.GetField("scene", All)!.SetValue(renderer, sourceScene);
+            try
+            {
+                rendererType.GetMethod(method, All)!.Invoke(renderer, null);
+                return (rendererType.GetField(field, All)!.GetValue(renderer) is null, null);
+            }
+            catch (TargetInvocationException error) { return (false, error.InnerException); }
+        }
+        var damagedLightmaps = ReadOptionalLighting("UploadLightmaps", "lightmaps", false);
+        Check("Raster skips damaged optional lightmaps before uploading any state", damagedLightmaps.Skipped,
+            damagedLightmaps.Error?.Message);
+        var missingVolume = ReadOptionalLighting("LoadVolume", "volume", false);
+        Check("Raster skips a missing optional light volume before uploading any state", missingVolume.Skipped,
+            missingVolume.Error?.Message);
+        Check("Built-in raster lightmaps and light volume retain strict pin checks",
+            ReadOptionalLighting("UploadLightmaps", "lightmaps", true).Error is InvalidDataException &&
+            ReadOptionalLighting("LoadVolume", "volume", true).Error is FileNotFoundException);
         var resetPacks = registry.GetMethod("Rediscover", All)!;
         var replayType = T("ReplayPack");
         object? SelectMap(string build, object? pin = null, string codename = "Fixture")
