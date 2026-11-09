@@ -772,6 +772,32 @@ static class Program
         Check("Map geometry validation refuses changed scene bytes",
             RefusesMapGeometry(vistaScene, "map scene changed"));
 
+        var skyScene = VistaScene(Path.Combine(vistaRoot, "extended-sky"), 2_400_000);
+        var skyPin = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(skyScene)));
+        var skyLoader = T("GltfScene").GetMethod("LoadSkyDomeMesh", All);
+        object LoadSky(string path, string pin, int triangles) => skyLoader!.Invoke(null, [path, pin, triangles])!;
+        Check("An exact pinned sky mesh keeps its native coordinates beyond the world limit",
+            skyLoader is not null && LoadSky(skyScene, skyPin, 2) is var authoredSky &&
+            (System.Windows.Media.Media3D.Rect3D)authoredSky.GetType().GetProperty("Bounds", All)!.GetValue(authoredSky)! is var skyBounds &&
+            skyBounds.X == 0 && skyBounds.SizeX == 240_000_100 &&
+            VistaError(() => LoadVista(skyScene, false, null)) is not null &&
+            VistaError(() => LoadVista(skyScene, true, null)) is not null);
+        var excessiveSky = VistaScene(Path.Combine(vistaRoot, "excessive-sky"), 3_000_001);
+        var excessivePin = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(excessiveSky)));
+        Check("The sky mesh loader refuses changed bytes, excess triangles and coordinates above its fixed bound",
+            skyLoader is not null &&
+            VistaError(() => LoadSky(skyScene, new string('a', 64), 2))?.Contains("mesh changed", StringComparison.OrdinalIgnoreCase) == true &&
+            VistaError(() => LoadSky(skyScene, skyPin, 1)) is not null &&
+            VistaError(() => LoadSky(excessiveSky, excessivePin, 2)) is not null);
+        var skyFar = T("SourceSkyDome").GetMethod("FarDistance", All);
+        var eye = new System.Windows.Media.Media3D.Point3D(-70_000, 20_000, 15_000);
+        float Far(System.Windows.Media.Media3D.Rect3D bounds) => (float)skyFar!.Invoke(null, [bounds, eye])!;
+        Check("Sky projection retains the legacy range and covers extended authored corners from the camera",
+            skyFar is not null &&
+            Far(new System.Windows.Media.Media3D.Rect3D(-900_000, -900_000, -900_000, 1_800_000, 1_800_000, 1_800_000)) == 4_000_000 &&
+            Far(new System.Windows.Media.Media3D.Rect3D(-190_000_000, -190_000_000, -80_000_000, 380_000_000, 380_000_000, 320_000_000)) >
+                Math.Sqrt(Math.Pow(190_070_000, 2) + Math.Pow(190_020_000, 2) + Math.Pow(239_985_000, 2)));
+
         var abilityRoot = Path.Combine(output, "ability-bundle");
         Directory.CreateDirectory(Path.Combine(abilityRoot, "ability-pov"));
         File.WriteAllText(Path.Combine(abilityRoot, "manifest.json"), JsonSerializer.Serialize(new { replay_builds = new[] { oldBuild } }));

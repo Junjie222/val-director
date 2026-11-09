@@ -938,18 +938,20 @@ SourceLighting.Light? sourceLight;
  // Recovered lightmaps (validated scene, GPU path only). MVM_SOURCE_LIGHTMAPS_OFF=1 per frame restores the prior shading.
  SourceLightmaps.Set? lightmaps;int lightmapAtlas,lightmapCoef,lightmapsLoc,exposureLoc;
  // ---- Sky dome (map pack "sky_dome", SourceSkyDome): drawn first with its own depth range (the
- // world pass ends at 500 m, the dome reaches ~9 km), so every world surface covers it. It never enters the shadow map or the tracer BVH;
+ // world pass ends at 500 m), so every world surface covers it. It never enters the shadow map or the tracer BVH;
  // the tracer sees it through a per-trace background image (DrawSkyDomeBackground). MVM_SKY_DOME_OFF=1 at startup leaves it out; set later,
  // it leaves the dome out of each frame (and of the next trace) drawn while it is set.
  public bool SkyDomeLoaded=>skyDome.Count>0;public int SkyDomeParts {get;private set;}public int SkyDomeTriangles {get;private set;}public (int Width,int Height) SkyDomeTextureSize {get;private set;}public bool LastSkyDomeDrawn {get;private set;}
  public (float R,float G,float B) SkyDomeEmission {get;private set;}
  readonly List<GpuMesh> skyDome=[];int skyDomeLoc=-1;
+ Rect3D skyDomeBounds=Rect3D.Empty;
  static string SkyDomeShader(string fragment){var at=fragment.IndexOf('\n',StringComparison.Ordinal);return fragment[..(at+1)]+"#define MVM_SKY_DOME\n"+fragment[(at+1)..];}
  void LoadSkyDome()
  {
   var domes=SourceSkyDome.LoadAll(mapPack!);var primary=domes[0];SkyDomeParts=domes.Count;SkyDomeEmission=primary.Emission;SkyDomeTriangles=domes.Sum(part=>part.Triangles);SkyDomeTextureSize=(primary.Width,primary.Height);double error=0;
   foreach(var dome in domes)
   {
+   skyDomeBounds.Union(dome.Bounds);
    var texture=UploadBgra(dome.Width,dome.Height,dome.Bgra);var material=new GpuMaterial(texture,dome.Emission.R,dome.Emission.G,dome.Emission.B,1,true,true,flipV,false,false);
    foreach(var model in dome.Models)
    {
@@ -968,7 +970,7 @@ SourceLighting.Light? sourceLight;
   int priorDepthFunc=0,priorDepthMask=1;double priorClearDepth=1;
   if(multi){GL.GetInteger(GetPName.DepthFunc,out priorDepthFunc);GL.GetInteger(GetPName.DepthWritemask,out priorDepthMask);GL.GetDouble(GetPName.DepthClearValue,out priorClearDepth);}
   GL.UseProgram(program);GL.Uniform3(eyeLoc,(float)pose.X,(float)pose.Y,(float)pose.Z);GL.Uniform3(forwardLoc,(float)basis.Forward.X,(float)basis.Forward.Y,(float)basis.Forward.Z);GL.Uniform3(rightLoc,(float)right.X,(float)right.Y,(float)right.Z);GL.Uniform3(upLoc,(float)basis.Up.X,(float)basis.Up.Y,(float)basis.Up.Z);
-  GL.Uniform1(tanHLoc,tanH);GL.Uniform1(tanVLoc,tanV);GL.Uniform1(nearLoc,1000f);GL.Uniform1(farLoc,4_000_000f);GL.Uniform1(actorEnabledLoc,0);GL.Uniform1(flipVLoc,flipV?1:0);GL.Uniform1(GL.GetUniformLocation(program,"uTexture"),0);
+  GL.Uniform1(tanHLoc,tanH);GL.Uniform1(tanVLoc,tanV);GL.Uniform1(nearLoc,1000f);GL.Uniform1(farLoc,SourceSkyDome.FarDistance(skyDomeBounds,new(pose.X,pose.Y,pose.Z)));GL.Uniform1(actorEnabledLoc,0);GL.Uniform1(flipVLoc,flipV?1:0);GL.Uniform1(GL.GetUniformLocation(program,"uTexture"),0);
   GL.Uniform1(skyDomeLoc,mode);GL.ActiveTexture(TextureUnit.Texture0);
   GL.Disable(EnableCap.CullFace);if(mode==2)GL.Disable(EnableCap.Blend);
   if(multi){GL.Enable(EnableCap.DepthTest);GL.DepthFunc(DepthFunction.Less);GL.DepthMask(true);GL.ClearDepth(1);GL.Clear(ClearBufferMask.DepthBufferBit);}

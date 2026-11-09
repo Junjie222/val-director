@@ -71,22 +71,32 @@ public sealed class GltfScene
  // anything is parsed (one hash per file) and named progress steps (InitProfile marks for the replay scene only).
  internal static GltfScene Load(string path,double scale,string? displayName,TextureShare? share,(string Sha256,string Message)? expected=null,Action<string>? progress=null,MapPack? map=null)
  =>StartupLegacy?LoadLegacy(path,scale,displayName,null,expected,map):LoadFast(path,scale,displayName,null,share,expected,progress,map);
+ // Sky geometry has its own draw pass and never supplies world geometry. Admit the larger coordinates
+ // only for the exact mesh and triangle budget specified by the sky layer.
+ internal static GltfScene LoadSkyDomeMesh(string path,string sha,int triangles)
+ {
+  if(triangles is <1 or >SourceSkyDome.MaxTriangles)throw new InvalidDataException("Sky dome triangle count is out of range.");
+  var expected=(sha,"Sky dome mesh changed.");
+  return StartupLegacy?LoadLegacy(path,100,null,null,expected,skyTriangles:triangles):
+   LoadFast(path,100,null,null,null,expected,null,skyTriangles:triangles);
+ }
  // Triangle cap: 3.2 M for every scene, except a scene pinned by a map pack that declares its own (scene.triangle_cap, at most 8 M;
  // the map-pack preparation tool sets it from the scene's counted triangles). The first replay's Pitt scene keeps 3.2 M.
  internal const int DefaultTriangleCap=3_200_000;
- static MapPack? ResolveMap(string path,string sha,MapPack? map,(string Sha256,string Message)? expected)
+ static MapPack? ResolveMap(string path,string sha,MapPack? map,(string Sha256,string Message)? expected,bool skyDome)
  {
   if(expected is { } pin&&sha!=pin.Sha256)throw new InvalidDataException(pin.Message);
+  if(skyDome)return null;
   if(map is not null&&sha!=map.SceneSha256)throw new InvalidDataException("The map scene changed. Restore its map pack.");
   return map??ReplayPacks.MapForScene(sha,path);
  }
  static string CapMessage(int cap)=>cap==DefaultTriangleCap?"Scene exceeds 3.2 million triangles.":$"Scene exceeds its map pack's triangle cap ({cap.ToString(System.Globalization.CultureInfo.InvariantCulture)}).";
- static GltfScene LoadLegacy(string path,double scale,string? displayName,SceneLoadTiming? timing,(string Sha256,string Message)? expected=null,MapPack? map=null)
+ static GltfScene LoadLegacy(string path,double scale,string? displayName,SceneLoadTiming? timing,(string Sha256,string Message)? expected=null,MapPack? map=null,int? skyTriangles=null)
  {
   if(!double.IsFinite(scale)||scale<=0||scale>10000)throw new InvalidDataException("Scene scale must be finite, positive and at most 10000.");
   if(!string.Equals(Path.GetExtension(path),".glb",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Select a self-contained static .glb.");
   byte[] bytes;using(var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)){if(input.Length<20||input.Length>MaximumBytes)throw new InvalidDataException("GLB size must be between 20 bytes and 256 MiB.");bytes=new byte[(int)input.Length];input.ReadExactly(bytes);}
-  var sha=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();map=ResolveMap(path,sha,map,expected);
+  var sha=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();map=ResolveMap(path,sha,map,expected,skyTriangles.HasValue);
   try{Preflight(bytes);}catch(JsonException error){throw new InvalidDataException("Invalid GLB JSON chunk.",error);}
   try
   {
@@ -95,7 +105,8 @@ public sealed class GltfScene
    var scene=model.DefaultScene??model.LogicalScenes.FirstOrDefault()??throw new InvalidDataException("GLB has no scene.");var result=new GltfScene{Name=displayName??Path.GetFileNameWithoutExtension(path),ScopeNote=ReadScopeNote(bytes),SourceSha256=sha,SourceMap=map};var cameraRelative=ReadCameraRelativeNodes(bytes);var replayBolt=ReadReplayBoltNode(bytes);var visited=new HashSet<Node>();var materials=new Dictionary<SharpGLTF.Schema2.Material,System.Windows.Media.Media3D.Material>();long decodedPixels=0;
    var farVistas=MapFarVista.AppliesTo(map,path,scale)?ReadFarVistaNodes(bytes,map!.FarVistas):[];
    var emittedFarVistas=new HashSet<int>();
-   var cap=map?.TriangleCap??DefaultTriangleCap;
+   var cap=skyTriangles??map?.TriangleCap??DefaultTriangleCap;
+   var coordinateLimit=skyTriangles.HasValue?SourceSkyDome.MaxCoordinateCm:MapFarVista.WorldLimitCm;
    // The bundled glTF sampler repeats each UV unit. A relative WPF viewport instead
    // stretches one image across the entire mesh UV bounds (including U ranges > 1).
    var legacyRelativeBrush=Environment.GetEnvironmentVariable("MVM_PROFILE_WPF_LEGACY_RELATIVE_BRUSH")=="1";
@@ -126,6 +137,8 @@ public sealed class GltfScene
     var relative=cameraRelative.Contains(node.LogicalIndex);
     var bolt=node.LogicalIndex==replayBolt;
     var far=farVistas.Contains(node.LogicalIndex);
+    var limit=far?MapFarVista.VistaLimitCm:coordinateLimit;
+    if(skyTriangles.HasValue&&(relative||bolt))throw new InvalidDataException("Sky dome requires static world geometry.");
     if(far&&(relative||bolt||node.Mesh is null||node.VisualChildren.Any()))throw new InvalidDataException("A map far vista must be a static world leaf.");
     if(bolt&&(relative||node.Mesh is null||node.VisualChildren.Any()))throw new InvalidDataException("Replay bolt must be a static world leaf mesh.");
     if(relative&&(node.Mesh is null||node.VisualChildren.Any()))throw new InvalidDataException("Camera-relative nodes must be static leaf meshes.");
@@ -146,7 +159,7 @@ public sealed class GltfScene
       {
        if(++result.TriangleCount>cap)throw new InvalidDataException(CapMessage(cap));
        if(relative)result.CameraRelativeTriangleCount++;
-       var indices=reversed?new[]{triangle.Item1,triangle.Item3,triangle.Item2}:new[]{triangle.Item1,triangle.Item2,triangle.Item3};var points=indices.Select(index=>ScenePoint(Vector3.Transform(positions[index],matrix),scale,far)).ToArray();var face=Vector3D.CrossProduct(points[1]-points[0],points[2]-points[0]);if(face.LengthSquared<1e-16)continue;face.Normalize();
+       var indices=reversed?new[]{triangle.Item1,triangle.Item3,triangle.Item2}:new[]{triangle.Item1,triangle.Item2,triangle.Item3};var points=indices.Select(index=>ScenePoint(Vector3.Transform(positions[index],matrix),scale,limit)).ToArray();var face=Vector3D.CrossProduct(points[1]-points[0],points[2]-points[0]);if(face.LengthSquared<1e-16)continue;face.Normalize();
        for(var i=0;i<3;i++)
        {
         var index=indices[i];var n=normals is not null?Normal(Vector3.TransformNormal(normals[index],normalMatrix)):face;if(!double.IsFinite(n.LengthSquared)||n.LengthSquared<1e-16)throw new InvalidDataException("Invalid mesh normal.");n.Normalize();
@@ -223,10 +236,9 @@ public sealed class GltfScene
  // Content-keyed decode cache across GLBs (actor 968's nine pose files carry the same three PNGs). One load at a time.
  internal sealed class TextureShare{internal readonly Dictionary<TextureKey,DecodedTexture> Decoded=new();internal int Reused,DecodedCount;}
  sealed record TexturePlan(int OriginalWidth,int OriginalHeight,DecodedTexture? Texture,System.Runtime.ExceptionServices.ExceptionDispatchInfo? Error);
- static Point3D ScenePoint(Vector3 point,double scale,bool far)
+ static Point3D ScenePoint(Vector3 point,double scale,double limit)
  {
   var p=new Point3D(point.X*scale,-point.Z*scale,point.Y*scale);
-  var limit=far?MapFarVista.VistaLimitCm:MapFarVista.WorldLimitCm;
   if(!double.IsFinite(p.X)||!double.IsFinite(p.Y)||!double.IsFinite(p.Z)||Math.Abs(p.X)>limit||Math.Abs(p.Y)>limit||Math.Abs(p.Z)>limit)
    throw new InvalidDataException("Transformed scene positions exceed supported bounds.");
   return p;
@@ -245,7 +257,7 @@ public sealed class GltfScene
  }
  static Vector3D SceneNormal(Vector3 n)=>new(n.X,-n.Z,n.Y);
  // budget: triangles this primitive may count before the scene would pass 3.2 M (stops with OverBudget, no geometry).
- static PrimitiveOut BuildPrimitive(PrimitiveJob job,double scale,long budget)
+ static PrimitiveOut BuildPrimitive(PrimitiveJob job,double scale,long budget,double coordinateLimit)
  {
   var output=new PrimitiveOut();
   try
@@ -265,11 +277,12 @@ public sealed class GltfScene
    var map=normals is not null&&dense?new int[count]:null;if(map is not null)Array.Fill(map,-1);var sparseMap=normals is not null&&!dense?new Dictionary<int,int>():null;var reuse=normals is null?new Dictionary<(int Source,Vector3D Normal),int>():null;
    var outNormals=new List<Vector3D>();var outUv=uv is null?null:new List<Point>();var outIndices=new List<int>();var source=new List<int>();var emitted=output.Emitted;
    // An index outside the accessor reaches positions[i] exactly as the sequential importer did (same exception).
+   var limit=job.FarVista?MapFarVista.VistaLimitCm:coordinateLimit;
    Point3D P(int i)
    {
-    if(points is null){if(!sparsePoints!.TryGetValue(i,out var p))sparsePoints[i]=p=ScenePoint(Vector3.Transform(positions[i],matrix),scale,job.FarVista);return p;}
-    if((uint)i>=(uint)points.Length)return ScenePoint(Vector3.Transform(positions[i],matrix),scale,job.FarVista);
-    if(!pointKnown![i]){points[i]=ScenePoint(Vector3.Transform(positions[i],matrix),scale,job.FarVista);pointKnown[i]=true;}return points[i];
+    if(points is null){if(!sparsePoints!.TryGetValue(i,out var p))sparsePoints[i]=p=ScenePoint(Vector3.Transform(positions[i],matrix),scale,limit);return p;}
+    if((uint)i>=(uint)points.Length)return ScenePoint(Vector3.Transform(positions[i],matrix),scale,limit);
+    if(!pointKnown![i]){points[i]=ScenePoint(Vector3.Transform(positions[i],matrix),scale,limit);pointKnown[i]=true;}return points[i];
    }
    Vector3D N(int index)
    {
@@ -381,12 +394,12 @@ public sealed class GltfScene
   if(!root.GetProperty("asset").TryGetProperty("extras",out var extras)||extras.ValueKind!=JsonValueKind.Object||!extras.TryGetProperty("mvmReplayBoltNode",out var value))return -1;
   if(!value.TryGetInt32(out var index)||index<0||index>=root.GetProperty("nodes").GetArrayLength())throw new InvalidDataException("Invalid replay bolt mesh node.");return index;
  }
- static GltfScene LoadFast(string path,double scale,string? displayName,SceneLoadTiming? timing,TextureShare? share,(string Sha256,string Message)? expected,Action<string>? progress,MapPack? map=null)
+ static GltfScene LoadFast(string path,double scale,string? displayName,SceneLoadTiming? timing,TextureShare? share,(string Sha256,string Message)? expected,Action<string>? progress,MapPack? map=null,int? skyTriangles=null)
  {
   if(!double.IsFinite(scale)||scale<=0||scale>10000)throw new InvalidDataException("Scene scale must be finite, positive and at most 10000.");
   if(!string.Equals(Path.GetExtension(path),".glb",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Select a self-contained static .glb.");
   byte[] bytes;using(var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)){if(input.Length<20||input.Length>MaximumBytes)throw new InvalidDataException("GLB size must be between 20 bytes and 256 MiB.");bytes=new byte[(int)input.Length];input.ReadExactly(bytes);}
-  lastFastBuild=default;var sha=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();map=ResolveMap(path,sha,map,expected);
+  lastFastBuild=default;var sha=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();map=ResolveMap(path,sha,map,expected,skyTriangles.HasValue);
   JsonDocument json;try{json=PreflightDocument(bytes);}catch(JsonException error){throw new InvalidDataException("Invalid GLB JSON chunk.",error);}
   progress?.Invoke("map file read");
   try
@@ -408,6 +421,7 @@ public sealed class GltfScene
     var relative=cameraRelative.Contains(node.LogicalIndex);
     var bolt=node.LogicalIndex==replayBolt;
     var far=farVistas.Contains(node.LogicalIndex);
+    if(skyTriangles.HasValue&&(relative||bolt))throw new InvalidDataException("Sky dome requires static world geometry.");
     if(far&&(relative||bolt||node.Mesh is null||node.VisualChildren.Any()))throw new InvalidDataException("A map far vista must be a static world leaf.");
     if(bolt&&(relative||node.Mesh is null||node.VisualChildren.Any()))throw new InvalidDataException("Replay bolt must be a static world leaf mesh.");
     if(relative&&(node.Mesh is null||node.VisualChildren.Any()))throw new InvalidDataException("Camera-relative nodes must be static leaf meshes.");
@@ -431,9 +445,10 @@ public sealed class GltfScene
    try{foreach(var node in scene.VisualChildren)Visit(node,0,Matrix4x4.Identity,false);}catch(Exception error)when(error is not OutOfMemoryException){visitError=System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error);}
    // Schedule only up to the first job whose upper-bound running total passes the cap; each gets the budget the bound leaves.
    var budgets=new long[jobs.Count];long bound=0;var scheduled=0;
-   var cap=map?.TriangleCap??DefaultTriangleCap;while(scheduled<jobs.Count){budgets[scheduled]=cap-bound;bound+=TriangleBound(jobs[scheduled].Primitive);scheduled++;if(bound>cap)break;}
+   var cap=skyTriangles??map?.TriangleCap??DefaultTriangleCap;while(scheduled<jobs.Count){budgets[scheduled]=cap-bound;bound+=TriangleBound(jobs[scheduled].Primitive);scheduled++;if(bound>cap)break;}
+   var coordinateLimit=skyTriangles.HasValue?SourceSkyDome.MaxCoordinateCm:MapFarVista.WorldLimitCm;
    var geometryClock=System.Diagnostics.Stopwatch.StartNew();var outputs=new PrimitiveOut?[jobs.Count];
-   Parallel.For(0,scheduled,i=>outputs[i]=BuildPrimitive(jobs[i],scale,budgets[i]));lastFastBuild=(jobs.Count,scheduled,0,outputs.Count(o=>o?.Sparse==true));
+   Parallel.For(0,scheduled,i=>outputs[i]=BuildPrimitive(jobs[i],scale,budgets[i],coordinateLimit));lastFastBuild=(jobs.Count,scheduled,0,outputs.Count(o=>o?.Sparse==true));
    if(timing is not null)timing.GeometryWallMilliseconds+=geometryClock.Elapsed.TotalMilliseconds;progress?.Invoke("map geometry built");
    var planClock=System.Diagnostics.Stopwatch.StartNew();var plans=PlanTextures(jobs,outputs,map,share,out var planWorkMs);progress?.Invoke("map textures decoded");
    if(timing is not null){timing.TexturePlanWallMilliseconds+=planClock.Elapsed.TotalMilliseconds;timing.MaterialMilliseconds+=planWorkMs;}
@@ -464,7 +479,7 @@ public sealed class GltfScene
    {
     var job=jobs[i];var output=outputs[i];var budget=cap-(long)result.TriangleCount;
     // Not built, or stopped by an upper-bound budget the exact total does not reach: build it here with the exact budget.
-    if(output is null||output.OverBudget&&output.Triangles<=budget){output=BuildPrimitive(job,scale,budget);lastFastBuild.Inline++;if(output.Sparse)lastFastBuild.Sparse++;}
+    if(output is null||output.OverBudget&&output.Triangles<=budget){output=BuildPrimitive(job,scale,budget,coordinateLimit);lastFastBuild.Inline++;if(output.Sparse)lastFastBuild.Sparse++;}
     // The sequential importer counted each triangle before its corners: past the cap, the cap refusal comes first.
     if(output.Triangles>budget)throw new InvalidDataException(CapMessage(cap));
     output.Error?.Throw();result.TriangleCount+=output.Triangles;

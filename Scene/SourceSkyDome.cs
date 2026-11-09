@@ -15,7 +15,9 @@ namespace ValorantMvm;
 // the SkyLight cubemap only, never mapped onto a dome).
 static class SourceSkyDome
 {
- internal sealed record Dome(IReadOnlyList<GeometryModel3D> Models,int Width,int Height,byte[] Bgra,(float R,float G,float B) Emission,int Triangles,string TextureSha256);
+ internal const int MaxTriangles=200_000;
+ internal const double MaxCoordinateCm=300_000_000;
+ internal sealed record Dome(IReadOnlyList<GeometryModel3D> Models,int Width,int Height,byte[] Bgra,(float R,float G,float B) Emission,int Triangles,string TextureSha256,Rect3D Bounds);
  sealed record Part(MapPack.LayerFile Mesh,MapPack.LayerFile Texture,(float R,float G,float B) Emission,int Triangles);
  // Existing callers intentionally keep the original base-dome result and metrics.
  internal static Dome Load(MapPack map)=>LoadPart(ReadPart(map,Specification(map)));
@@ -34,7 +36,7 @@ static class SourceSkyDome
    if(width is <1 or >8192||height is <1 or >8192)throw new InvalidDataException("Multi-part sky textures require bounded width and height.");
    pixels+=(long)width*height;triangles+=part.Triangles;
   }
-  if(pixels>64_000_000||triangles>200_000)throw new InvalidDataException("Multi-part sky exceeds its combined texture or triangle budget.");
+  if(pixels>64_000_000||triangles>MaxTriangles)throw new InvalidDataException("Multi-part sky exceeds its combined texture or triangle budget.");
   return parts.Select(LoadPart).ToArray();
  }
  static JsonElement Specification(MapPack map)
@@ -52,20 +54,30 @@ static class SourceSkyDome
   }
   var mesh=File("mesh");var texture=File("texture");var e=spec.GetProperty("emissive_linear").EnumerateArray().Select(x=>x.GetDouble()).ToArray();
   if(e.Length!=3||!e.All(v=>double.IsFinite(v)&&v>=0&&v<=16))throw new InvalidDataException("Sky dome emissive multiplier is out of range.");
-  var triangles=mesh.Int("triangles",-1);if(triangles is <1 or >200_000)throw new InvalidDataException("Sky dome triangle count is out of range.");
+  var triangles=mesh.Int("triangles",-1);if(triangles is <1 or >MaxTriangles)throw new InvalidDataException("Sky dome triangle count is out of range.");
   return new(mesh,texture,((float)e[0],(float)e[1],(float)e[2]),triangles);
  }
  static Dome LoadPart(Part part)
  {
   var mesh=part.Mesh;var texture=part.Texture;var triangles=part.Triangles;
   if(ProjectSession.Hash(texture.Path)!=texture.Sha256)throw new InvalidDataException("Sky dome texture changed.");
-  var scene=GltfScene.Load(mesh.Path,100,null,null,(mesh.Sha256,"Sky dome mesh changed."));
+  var scene=GltfScene.LoadSkyDomeMesh(mesh.Path,mesh.Sha256,triangles);
   var models=scene.Model.Children.OfType<GeometryModel3D>().ToArray();var counted=models.Sum(m=>m.Geometry is MeshGeometry3D g?g.TriangleIndices.Count/3:0);
   if(models.Length==0||counted!=triangles||scene.CameraRelativeModel.Children.Count>0)throw new InvalidDataException($"Sky dome mesh holds {counted} triangles, its pack states {triangles}.");
   using var stream=File.OpenRead(texture.Path);var frame=BitmapDecoder.Create(stream,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad).Frames[0];
   BitmapSource bitmap=frame.Format==PixelFormats.Bgra32?frame:new FormatConvertedBitmap(frame,PixelFormats.Bgra32,null,0);int w=bitmap.PixelWidth,h=bitmap.PixelHeight;
   if(w is <1 or >8192||h is <1 or >8192||w!=texture.Int("width",w)||h!=texture.Int("height",h))throw new InvalidDataException("Sky dome texture size changed.");
   var px=new byte[w*h*4];bitmap.CopyPixels(px,w*4,0);
-  return new(models,w,h,px,part.Emission,triangles,texture.Sha256);
+  return new(models,w,h,px,part.Emission,triangles,texture.Sha256,scene.Bounds);
+ }
+
+ // A corner bounds every view-axis depth even when the camera is outside the dome.
+ internal static float FarDistance(Rect3D bounds,Point3D eye)
+ {
+  const float defaultFar=4_000_000f;
+  if(bounds.IsEmpty)return defaultFar;
+  static double Extent(double min,double size,double eye)=>Math.Max(Math.Abs(min-eye),Math.Abs(min+size-eye));
+  var x=Extent(bounds.X,bounds.SizeX,eye.X);var y=Extent(bounds.Y,bounds.SizeY,eye.Y);var z=Extent(bounds.Z,bounds.SizeZ,eye.Z);
+  return Math.Max(defaultFar,(float)(1.01*Math.Sqrt(x*x+y*y+z*z)));
  }
 }
