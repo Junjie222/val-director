@@ -15,7 +15,11 @@ sealed record ReplayPreparationAgent(string ManifestPath, string ManifestSha256,
  [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
  public IReadOnlyList<string>? PovCodes { get; init; }
 }
-sealed record ReplayPreparationInventory(IReadOnlyList<ReplayPreparationMap> Maps, IReadOnlyList<ReplayPreparationAgent> Agents);
+sealed record ReplayPreparationInventory(IReadOnlyList<ReplayPreparationMap> Maps, IReadOnlyList<ReplayPreparationAgent> Agents)
+{
+ [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+ public string? AgentSelection { get; init; }
+}
 sealed class ReplayPreparationOptions
 {
  internal required string AppRoot { get; init; }

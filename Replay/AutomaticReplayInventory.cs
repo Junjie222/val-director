@@ -45,11 +45,13 @@ static class AutomaticReplayInventory
    {
     try
     {
-     var (manifest, pin) = ReadManifest(path);
+     var supplemental = string.Equals(Path.GetFileName(path), "agents-manifest.json", StringComparison.OrdinalIgnoreCase);
+     var (manifest, pin) = supplemental ? ReadAgentManifest(path) : ReadManifest(path);
      using (manifest)
      {
       var value = manifest.RootElement;
       var schema = Text(value, "schema");
+      if (supplemental != (schema == "mvm-agent-pack-1")) continue;
       if (schema == "mvm-map-pack-1")
       {
        if (value.TryGetProperty("placeholder", out var placeholder) && placeholder.GetBoolean()) continue;
@@ -78,17 +80,16 @@ static class AutomaticReplayInventory
        var (bodyCodes, povCodes) = AgentRoles(value, schema, root, dependencies);
        // Older workers read Codes only. Keep their original same-manifest coverage rule.
        var codes = schema == "mvm-agent-pack-1" ? bodyCodes.Intersect(povCodes, StringComparer.Ordinal).ToArray() : bodyCodes.Concat(povCodes).ToArray();
-       if (bodyCodes.Length > 0 || povCodes.Length > 0)
-        agents.Add(new(path, pin, codes) { BodyCodes = bodyCodes, PovCodes = povCodes });
+       agents.Add(new(path, pin, codes) { BodyCodes = bodyCodes, PovCodes = povCodes });
       }
      }
     }
-    catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidDataException or InvalidOperationException or KeyNotFoundException)
+    catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidDataException or InvalidOperationException or KeyNotFoundException or FormatException or ArgumentException)
     {
      // A missing/changed/malformed manifest contributes no advertised assets; the worker reports the missing requirement.
     }
    }
-   var inventory = new ReplayPreparationInventory(maps.ToArray(), agents.ToArray());
+   var inventory = new ReplayPreparationInventory(maps.ToArray(), agents.ToArray()) { AgentSelection = "desktop-order-1" };
    // AddPitt may have created/replaced its receipt; cache the final stamps rather than the pre-write generation.
    var dependencyList = dependencies.Order(StringComparer.OrdinalIgnoreCase).ToArray();
    cache[appRoot] = new(Generation(Manifests(appRoot), dependencyList), dependencyList, inventory);
@@ -97,16 +98,21 @@ static class AutomaticReplayInventory
  }
 
  static string Generation(IEnumerable<string> manifests, IEnumerable<string> dependencies) =>
-  string.Join("\n", manifests.Concat(dependencies).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).Select(Stamp));
+  string.Join("\n", manifests.Concat(dependencies.Order(StringComparer.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase).Select(Stamp));
 
- static string[] Manifests(string appRoot)
- {
-  var files = new List<string>
-  {
+ static string[] Manifests(string appRoot) =>
+ [
+   .. PackManifests(appRoot, "map-manifest.json").Append(Path.Combine(appRoot, PittReceiptName)).Order(StringComparer.OrdinalIgnoreCase),
    Path.Combine(appRoot, "source-players", "players-manifest.json"),
    Path.Combine(appRoot, "source-pov", "pov-manifest.json"),
-   Path.Combine(appRoot, PittReceiptName)
-  };
+   .. AgentManifests(appRoot)
+ ];
+
+ internal static string[] AgentManifests(string appRoot) => PackManifests(appRoot, "agents-manifest.json");
+
+ static string[] PackManifests(string appRoot, string name)
+ {
+  var files = new List<string>();
   // The preparation worker accepts assets under its AGENTS.md workspace.
   var workspace = new DirectoryInfo(appRoot);
   while (workspace is not null && !File.Exists(Path.Combine(workspace.FullName, "AGENTS.md"))) workspace = workspace.Parent;
@@ -119,15 +125,14 @@ static class AutomaticReplayInventory
    try
    {
     ReplayPreparationPaths.NoReparse(packs);
-    foreach (var name in new[] { "map-manifest.json", "agents-manifest.json" })
-     files.AddRange(Directory.EnumerateFiles(packs, name, options));
+    files.AddRange(Directory.EnumerateFiles(packs, name, options).Order(StringComparer.OrdinalIgnoreCase));
    }
    catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
    {
     // A root can disappear during discovery or resolve through a reparse point.
    }
   }
-  return files.Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+  return files.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
  }
 
  static string Stamp(string path)
@@ -140,6 +145,8 @@ static class AutomaticReplayInventory
   }
   catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return path + "|unavailable"; }
  }
+
+ internal static (JsonDocument Manifest, string Sha256) ReadAgentManifest(string path) => ReadManifest(path, 4 * 1024 * 1024);
 
  static (JsonDocument Manifest, string Sha256) ReadManifest(string path, int maxBytes = 16 * 1024 * 1024)
  {
@@ -167,7 +174,11 @@ static class AutomaticReplayInventory
     if (!Pinned(entry, "rig") || body && (!Pinned(entry, "appearance") || !Pinned(entry, "skeleton"))) continue;
     if (!body && (!entry.TryGetProperty("materials", out var materials) || materials.ValueKind != JsonValueKind.Array ||
      materials.GetArrayLength() == 0 || materials.EnumerateArray().Any(material => !Pinned(material, "base_color")))) continue;
-    if (ReferencedFilesExist(entry, root, dependencies)) codes.Add(code);
+    try { if (ReferencedFilesExist(entry, root, dependencies)) codes.Add(code); }
+    catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
+    {
+     // Keep the declared candidate for ordered selection, even if its assets cannot be advertised as complete.
+    }
    }
    return codes.Order(StringComparer.Ordinal).ToArray();
   }

@@ -126,12 +126,12 @@ static class Program
                 manifests.Contains(defaultMap) && manifests.Count(p => p == additionalMap) == 1 && manifests.Count(p => p == additionalAgent) == 1);
             Check("Automatic preparation omits roots outside the worker workspace", !manifests.Contains(outsideMap));
 
-            string RolePack(string label, bool body, bool pov, bool malformed = false)
+            string RolePack(string label, bool body, bool pov, bool malformed = false, string? parent = null, bool missing = false)
             {
-                var folder = Path.Combine(configured, label);
+                var folder = Path.Combine(parent ?? configured, label);
                 Directory.CreateDirectory(folder);
                 var bytes = new byte[] { 1, 2, 3 };
-                File.WriteAllBytes(Path.Combine(folder, "asset.bin"), bytes);
+                if (!missing) File.WriteAllBytes(Path.Combine(folder, "asset.bin"), bytes);
                 var asset = new { file = "asset.bin", sha256 = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes)) };
                 var players = body ? new object[] { new { code = "FixtureAgent", rig = asset, appearance = asset, skeleton = asset } } : [];
                 var arms = pov ? new object[] { new { code = "FixtureAgent", rig = asset, materials = new[] { new { base_color = asset } } } } : [];
@@ -160,6 +160,65 @@ static class Program
             Check("Split-role inventory preserves legacy codes and omits structurally invalid packs",
                 HasCodes(bodyManifest, "Codes") && HasCodes(armsManifest, "Codes") &&
                 HasCodes(completeManifest, "Codes", "FixtureAgent") && !byManifest.ContainsKey(malformedManifest));
+
+            var zRoot = Path.Combine(workspace, "z-first");
+            var aRoot = Path.Combine(workspace, "a-second");
+            var defaultAgent = RolePack("default", true, true, parent: Path.Combine(app, "packs"));
+            var zLater = RolePack("z-later", true, true, parent: zRoot);
+            var zMissing = RolePack("a-missing", true, true, parent: zRoot, missing: true);
+            var aAgent = RolePack("a-first", true, true, parent: aRoot);
+            var outsideAgent = RolePack("outside-agent", true, true, parent: outside);
+            var preparedAgent = RolePack("cache-agent", true, true, parent: Path.Combine(app, "prepared-replays", "packs"));
+            var expectedOrder = new[] { defaultAgent, zMissing, zLater, aAgent };
+            object OrderedInventory(string roots)
+            {
+                Environment.SetEnvironmentVariable("MVM_DATA_ROOTS", roots);
+                return T("AutomaticReplayInventory").GetMethod("Create", All)!.Invoke(null, [app])!;
+            }
+            object[] AgentEntries(object value) =>
+                ((System.Collections.IEnumerable)value.GetType().GetProperty("Agents", All)!.GetValue(value)!).Cast<object>().ToArray();
+            string AgentPath(object entry) => (string)entry.GetType().GetProperty("ManifestPath", All)!.GetValue(entry)!;
+            var ordered = OrderedInventory($"{zRoot};{aRoot};{outside}");
+            var missingCandidate = AgentEntries(ordered).FirstOrDefault(entry => AgentPath(entry) == zMissing);
+            Check("Strict inventory keeps the ordered candidate with missing assets but no available roles",
+                (string?)ordered.GetType().GetProperty("AgentSelection", All)?.GetValue(ordered) == "desktop-order-1" &&
+                AgentEntries(ordered).Select(AgentPath).SequenceEqual(expectedOrder) &&
+                missingCandidate?.GetType().GetProperty("BodyCodes", All)?.GetValue(missingCandidate) is IReadOnlyList<string> missingBodies &&
+                missingBodies.Count == 0);
+            var reordered = OrderedInventory($"{aRoot};{zRoot};{outside}");
+            Check("Reordering configured roots invalidates the agent inventory cache",
+                AgentEntries(reordered).Select(AgentPath).SequenceEqual(new[] { defaultAgent, aAgent, zMissing, zLater }));
+
+            const string baseDirectoryKey = "APP_CONTEXT_BASE_DIRECTORY";
+            var previousBaseDirectory = AppContext.GetData(baseDirectoryKey);
+            var packRegistry = T("ReplayPacks");
+            var activePack = packRegistry.GetField("active", All)!;
+            var previousActivePack = activePack.GetValue(null);
+            var testReplay = Activator.CreateInstance(T("ReplayPack"), nonPublic: true)!;
+            var mapPin = testReplay.GetType().GetProperty("MapPin", All)!;
+            const string agentBuild = "++Ares-Core+release-13.09";
+            string[] RuntimeAgentPaths() =>
+                ((System.Collections.IEnumerable)packRegistry.GetMethod("AgentsForBuild", All)!.Invoke(null, [agentBuild])!)
+                .Cast<object>().Select(p => Path.Combine((string)p.GetType().GetProperty("Root", All)!.GetValue(p)!, "agents-manifest.json")).ToArray();
+            try
+            {
+                AppContext.SetData(baseDirectoryKey, app + Path.DirectorySeparatorChar);
+                Environment.SetEnvironmentVariable("MVM_DATA_ROOTS", $"{zRoot};{aRoot};{outside}");
+                packRegistry.GetMethod("Rediscover", All)!.Invoke(null, null);
+                activePack.SetValue(null, testReplay);
+                mapPin.SetValue(testReplay, RuntimeHelpers.GetUninitializedObject(mapPin.PropertyType));
+                var preparedPaths = RuntimeAgentPaths();
+                mapPin.SetValue(testReplay, null);
+                var manualPaths = RuntimeAgentPaths();
+                Check("Prepared replay discovery uses the worker scope and manual discovery keeps its roots",
+                    preparedPaths.SequenceEqual(expectedOrder) && manualPaths.SequenceEqual(expectedOrder.Concat(new[] { outsideAgent, preparedAgent })));
+            }
+            finally
+            {
+                activePack.SetValue(null, previousActivePack);
+                AppContext.SetData(baseDirectoryKey, previousBaseDirectory);
+                packRegistry.GetMethod("Rediscover", All)!.Invoke(null, null);
+            }
         }
         finally { Environment.SetEnvironmentVariable("MVM_DATA_ROOTS", previousRoots); }
         var smokeCheck = T("HavenOmenSmokeVerification").GetMethod("Run", All)!;
@@ -186,11 +245,12 @@ static class Program
         var registry = T("ReplayPacks");
         var resetPacks = registry.GetMethod("Rediscover", All)!;
         var replayType = T("ReplayPack");
-        object? SelectMap(string build)
+        object? SelectMap(string build, object? pin = null)
         {
             var replay = Activator.CreateInstance(replayType, nonPublic: true)!;
             replayType.GetProperty("Build", All)!.SetValue(replay, build);
             replayType.GetProperty("MapCodename", All)!.SetValue(replay, "Fixture");
+            replayType.GetProperty("MapPin", All)!.SetValue(replay, pin);
             return registry.GetMethod("MapFor", All, null, [replayType], null)!.Invoke(null, [replay]);
         }
         string? ScenePath(object? map) => (string?)map?.GetType().GetProperty("ScenePath", All)!.GetValue(map);
@@ -205,6 +265,18 @@ static class Program
                 sceneLookup.Invoke(null, [sharedScene, null]) is null &&
                 ScenePath(sceneLookup.Invoke(null, [sharedScene, newScene])) == newScene);
             Check("An explicitly incompatible map build is not selected", SelectMap("++Ares-Core+release-13.10") is null);
+
+            var verifiedFolder = Path.Combine(mapRoot, "verified copy");
+            Directory.CreateDirectory(verifiedFolder);
+            var verifiedManifest = Path.Combine(verifiedFolder, "map-manifest.json");
+            File.Copy(Path.Combine(Path.GetDirectoryName(newScene)!, "map-manifest.json"), verifiedManifest);
+            var verifiedScene = Path.Combine(verifiedFolder, "scene.glb");
+            var mapDigest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(verifiedManifest)));
+            var pin = Activator.CreateInstance(T("PreparedMapPin"), "/Game/Maps/Fixture/Fixture", mapDigest, verifiedManifest);
+            resetPacks.Invoke(null, null);
+            Check("Prepared replays use the verified location when map manifests are identical",
+                ScenePath(SelectMap(newBuild, pin)) == verifiedScene && ScenePath(SelectMap(newBuild)) == newScene &&
+                ScenePath(sceneLookup.Invoke(null, [sharedScene, verifiedScene])) == verifiedScene);
         }
         finally
         {

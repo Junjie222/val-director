@@ -15,7 +15,7 @@ sealed record PackLayer(string Path,string Sha256,JsonElement Counts)
 {internal int Count(string name,int fallback=-1)=>Counts.ValueKind==JsonValueKind.Object&&Counts.TryGetProperty(name,out var v)&&v.ValueKind==JsonValueKind.Number?v.GetInt32():fallback;}
 sealed record ReplayCounts(int Players,int Rounds,int Kills,int SelfKills,int TrackSamples,int WeaponWindows,int Shots,int Impacts,IReadOnlyDictionary<string,int> Events)
 {internal int EventCount(string kind)=>Events.TryGetValue(kind,out var n)?n:0;}
-sealed record PreparedMapPin(string NativePackage,string ManifestSha256);
+sealed record PreparedMapPin(string NativePackage,string ManifestSha256,string? ManifestPath=null);
 sealed class ReplayPack
 {
  internal required string Id {get;init;}internal required string Title {get;init;}internal required string ReplaySha256 {get;init;}internal required long ReplayBytes {get;init;}
@@ -37,7 +37,7 @@ sealed class MapPack
 {
  internal required string Codename {get;init;}internal required string Name {get;init;}internal required bool BuiltIn {get;init;}internal required bool Placeholder {get;init;}
  internal required string ScenePath {get;init;}internal required string SceneSha256 {get;init;}internal int? Leaves {get;init;}internal string? Root {get;init;}internal string Note {get;init;}="";
- internal string? ManifestSha256 {get;init;}internal JsonElement NativeCompatibility {get;init;}
+ internal string? ManifestSha256 {get;init;}internal string? ManifestPath {get;init;}internal JsonElement NativeCompatibility {get;init;}
  // Native-cm box (min x,y,z, max x,y,z) outside which a recorded position has no map around it (e.g. an ultimate arena). Pitt: the measured box;
  // a pack: "play_area" {min_cm, max_cm} (make_map_pack.py derives it from the scene bounds plus 10 m); none (placeholder) = no off-map claim.
  internal double[]? PlayArea {get;init;}
@@ -126,11 +126,27 @@ static class ReplayPacks
  }
  internal static IReadOnlyList<string> DiscoveryErrors{get{Discover();lock(gate)return errors.ToArray();}}
  internal static IReadOnlyList<ReplayPack> All{get{Discover();lock(gate)return [Pearl,..discovered!];}}
- internal static IReadOnlyList<MapPack> Maps{get{Discover();lock(gate)return [Pitt,..maps!];}}
+ static IReadOnlyList<MapPack> MapLocations{get{Discover();lock(gate)return [Pitt,..maps!];}}
+ internal static IReadOnlyList<MapPack> Maps=>MapLocations.DistinctBy(m=>m.ManifestSha256).ToArray();
  internal static IReadOnlyList<AgentPack> Agents{get{Discover();lock(gate)return agents!.ToArray();}}
  internal static IEnumerable<AgentPack> AgentsForBuild(string build)=>
-  Agents.Where(pack=>pack.ReplayBuilds is null||pack.ReplayBuilds.Contains(build,StringComparer.Ordinal))
+  (Active.MapPin is null?Agents:PreparedAgents()).Where(pack=>pack.ReplayBuilds is null||pack.ReplayBuilds.Contains(build,StringComparer.Ordinal))
    .OrderBy(pack=>pack.ReplayBuilds is null);
+ static IReadOnlyList<AgentPack> PreparedAgents()
+ {
+  var packs=new List<AgentPack>();
+  foreach(var file in AutomaticReplayInventory.AgentManifests(AppContext.BaseDirectory))
+  {
+   try
+   {
+    var (document,_)=AutomaticReplayInventory.ReadAgentManifest(file);
+    using(document)packs.Add(ReadAgents(document.RootElement,Path.GetDirectoryName(file)!));
+   }
+   catch(Exception e)when(e is IOException or UnauthorizedAccessException or JsonException or InvalidDataException or InvalidOperationException or KeyNotFoundException or FormatException or ArgumentException)
+   {/* Use the same valid manifest set as automatic preparation. */}
+  }
+  return packs;
+ }
  internal static ReplayPack? ForSha(string sha256)=>All.FirstOrDefault(p=>string.Equals(p.ReplaySha256,sha256,StringComparison.OrdinalIgnoreCase));
  // A real map pack wins over a placeholder of the same codename; among equals the built-in map, then the first found (path order).
  internal static MapPack? MapFor(string codename)=>Maps.Where(m=>string.Equals(m.Codename,codename,StringComparison.OrdinalIgnoreCase)).OrderBy(m=>m.Placeholder).FirstOrDefault();
@@ -138,12 +154,16 @@ static class ReplayPacks
  // Identical geometry in different packs cannot identify which layers a copied scene should use.
  internal static MapPack? MapForScene(string sceneSha256,string? scenePath=null)
  {
-  var matches=Maps.Where(m=>m.SceneSha256==sceneSha256).ToArray();
+  var matches=MapLocations.Where(m=>m.SceneSha256==sceneSha256).ToArray();
   if(matches.Length==1)return matches[0];
-  if(matches.Length==0||scenePath is null)return null;
-  var path=Path.GetFullPath(scenePath);
-  var atPath=matches.Where(m=>string.Equals(m.ScenePath,path,StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
-  return atPath.Length==1?atPath[0]:null;
+  if(matches.Length==0)return null;
+  if(scenePath is not null)
+  {
+   var path=Path.GetFullPath(scenePath);
+   var atPath=matches.Where(m=>string.Equals(m.ScenePath,path,StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+   if(atPath.Length==1)return atPath[0];
+  }
+  return matches.All(m=>m.ManifestSha256==matches[0].ManifestSha256)?matches[0]:null;
  }
  internal static MapPack? MapFor(ReplayPack pack)
  {
@@ -154,8 +174,11 @@ static class ReplayPacks
     (m.NativeCompatibility.ValueKind==JsonValueKind.Undefined||SupportsMap(m.NativeCompatibility,$"/Game/Maps/{m.Codename}/{m.Codename}",pack.Build)))
     .OrderBy(m=>m.Placeholder).ThenByDescending(m=>!m.Placeholder&&m.NativeCompatibility.ValueKind!=JsonValueKind.Undefined).FirstOrDefault();
   }
-  var map=Maps.FirstOrDefault(m=>!m.Placeholder&&m.Codename==pack.MapCodename&&m.ManifestSha256==pin.ManifestSha256&&
-   (m.NativeCompatibility.ValueKind==JsonValueKind.Undefined||SupportsMap(m.NativeCompatibility,pin.NativePackage,pack.Build)));
+  var matches=MapLocations.Where(m=>!m.Placeholder&&m.Codename==pack.MapCodename&&m.ManifestSha256==pin.ManifestSha256&&
+   (m.NativeCompatibility.ValueKind==JsonValueKind.Undefined||SupportsMap(m.NativeCompatibility,pin.NativePackage,pack.Build))).ToArray();
+  // Identical manifests may exist beside different copies of their payloads. Prefer the location the worker verified.
+  var map=pin.ManifestPath is { } location&&matches.Length>1
+   ?matches.FirstOrDefault(m=>string.Equals(m.ManifestPath,location,StringComparison.OrdinalIgnoreCase)):matches.FirstOrDefault();
   if(map is not null||pack.MapCodename!=Pitt.Codename||pack.Build!=Pearl.Build)return map;
   return PittReceiptPin()==pin.ManifestSha256?Pitt:null;
  }
@@ -202,7 +225,7 @@ static class ReplayPacks
      try{var p=ReadReplay(file);if(p.ReplaySha256==Pearl.ReplaySha256||replays.Any(x=>x.ReplaySha256==p.ReplaySha256)){if(string.Equals(root,Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"prepared-replays","packs")),StringComparison.OrdinalIgnoreCase))continue;throw new InvalidDataException("duplicate replay pack");}replays.Add(p);}catch(Exception e)when(e is InvalidDataException or JsonException or IOException or KeyNotFoundException or InvalidOperationException or FormatException){errors.Add(file+": "+e.Message);}
     }
     foreach(var file in Directory.EnumerateFiles(root,"map-manifest.json",options).Order(StringComparer.OrdinalIgnoreCase))
-    {try{var m=ReadMap(file);if(mapList.Any(x=>x.ManifestSha256==m.ManifestSha256))throw new InvalidDataException("duplicate map manifest");mapList.Add(m);}catch(Exception e)when(e is InvalidDataException or JsonException or IOException or KeyNotFoundException or InvalidOperationException or FormatException){errors.Add(file+": "+e.Message);}}
+    {try{var m=ReadMap(file);if(!mapList.Any(x=>string.Equals(x.ManifestPath,m.ManifestPath,StringComparison.OrdinalIgnoreCase)))mapList.Add(m);}catch(Exception e)when(e is InvalidDataException or JsonException or IOException or KeyNotFoundException or InvalidOperationException or FormatException){errors.Add(file+": "+e.Message);}}
     foreach(var file in Directory.EnumerateFiles(root,"agents-manifest.json",options).Order(StringComparer.OrdinalIgnoreCase))
     {try{agentList.Add(ReadAgents(file));}catch(Exception e)when(e is InvalidDataException or JsonException or IOException or KeyNotFoundException or InvalidOperationException or FormatException){errors.Add(file+": "+e.Message);}}
    }
@@ -234,7 +257,14 @@ static class ReplayPacks
   if(string.IsNullOrEmpty(code)||code.Length>64||!code.All(c=>char.IsAsciiLetterOrDigit(c)||c=='_')||package!=$"/Game/Maps/{code}/{code}"||
    string.IsNullOrEmpty(build)||pin.GetProperty("codename").GetString()!=code||(pin.TryGetProperty("placeholder",out var placeholder)&&placeholder.GetBoolean())||
    !SupportsMap(pin,package,build,legacyScalarBuild:true))throw new InvalidDataException("Prepared replay map receipt differs from the replay's native map and build.");
-  return new(package,Hex(pin.GetProperty("manifest_sha256")));
+  string? location=null;
+  if(pin.TryGetProperty("manifest_path",out var path)&&path.ValueKind==JsonValueKind.String&&
+   path.GetString() is {Length:>0 and <=32768} candidate&&Path.IsPathFullyQualified(candidate))
+  {
+   try{location=Path.GetFullPath(candidate);}
+   catch(ArgumentException error){throw new InvalidDataException("Prepared replay map location is malformed.",error);}
+  }
+  return new(package,Hex(pin.GetProperty("manifest_sha256")),location);
  }
  internal static ReplayPack ReadReplay(string file)
  {
@@ -268,7 +298,7 @@ static class ReplayPacks
   var scene=m.GetProperty("scene");
   return new(){Codename=m.GetProperty("codename").GetString()!,Name=m.GetProperty("name").GetString()!,BuiltIn=false,Placeholder=m.TryGetProperty("placeholder",out var p)&&p.GetBoolean(),
    ScenePath=Inside(root,scene.GetProperty("file").GetString()!),SceneSha256=Hex(scene.GetProperty("sha256")),Leaves=scene.TryGetProperty("leaves",out var l)&&l.ValueKind==JsonValueKind.Number?l.GetInt32():null,Root=root,
-   ManifestSha256=Convert.ToHexStringLower(SHA256.HashData(bytes)),NativeCompatibility=m.TryGetProperty("native_compatibility",out var native)?native:default,
+   ManifestSha256=Convert.ToHexStringLower(SHA256.HashData(bytes)),ManifestPath=Path.GetFullPath(file),NativeCompatibility=m.TryGetProperty("native_compatibility",out var native)?native:default,
    Note=m.TryGetProperty("note",out var n)?n.GetString()??"":"",Layers=m.TryGetProperty("layers",out var y)?y.Clone():default,PlayArea=m.TryGetProperty("play_area",out var a)&&a.ValueKind==JsonValueKind.Object?Box(a):null,
    TriangleCap=scene.TryGetProperty("triangle_cap",out var tc)&&tc.ValueKind==JsonValueKind.Number?(tc.GetInt32() is var cap and >=1 and <=8_000_000?cap:throw new InvalidDataException("map triangle_cap must be 1..8,000,000")):GltfScene.DefaultTriangleCap};
  }
@@ -277,9 +307,10 @@ static class ReplayPacks
   var v=a.GetProperty("min_cm").EnumerateArray().Concat(a.GetProperty("max_cm").EnumerateArray()).Select(x=>x.GetDouble()).ToArray();
   if(v.Length!=6||!v.All(double.IsFinite)||v[0]>=v[3]||v[1]>=v[4]||v[2]>=v[5])throw new InvalidDataException("map play_area is malformed");return v;
  }
- static AgentPack ReadAgents(string file)
+ static AgentPack ReadAgents(string file)=>ReadAgents(Parse(file),Path.GetDirectoryName(Path.GetFullPath(file))!);
+ static AgentPack ReadAgents(JsonElement m,string root)
  {
-  var root=Path.GetDirectoryName(Path.GetFullPath(file))!;var m=Parse(file);if(m.GetProperty("schema").GetString()!="mvm-agent-pack-1")throw new InvalidDataException("unsupported agent pack schema");
+  if(m.GetProperty("schema").GetString()!="mvm-agent-pack-1")throw new InvalidDataException("unsupported agent pack schema");
   ValidateAgentEntries(m,root);
   var players=m.GetProperty("players").EnumerateArray().Select(x=>x.Clone()).ToArray();var pov=m.GetProperty("pov").EnumerateArray().Select(x=>x.Clone()).ToArray();
   return new(root,players,pov,AutomaticReplayInventory.AgentReplayBuilds(m));
