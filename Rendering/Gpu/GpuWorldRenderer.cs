@@ -37,7 +37,7 @@ sealed partial class GpuWorldRenderer
  public int SourceAlphaWorldModels=>world.Count(x=>x.Material.AlphaTexture!=0);
  public int LastSourceTranslucentDrawn {get;private set;}
  public int LastSourceCutoutDrawn {get;private set;}
- int sunTintLoc,skyTintLoc,mraLoc;SourceMraBindings.Set? mraSet;readonly Dictionary<string,int> mraTextures=new(StringComparer.Ordinal);bool disableMraForFrame;
+ int sunTintLoc,skyTintLoc,mraLoc=-1;SourceMraBindings.Set? mraSet;readonly Dictionary<string,int> mraTextures=new(StringComparer.Ordinal);bool disableMraForFrame;
  public bool SourceMraEnabled {get;private set;}
  public int SourceMraWorldModels=>world.Count(x=>x.Material.MraTexture!=0);
  public int LastMraModelsDrawn {get;private set;}
@@ -394,7 +394,7 @@ SourceLighting.Light? sourceLight;
  int shadowProgram,shadowFramebuffer,shadowTexture,shCenterLoc,shRLoc,shULoc,shFLoc,shHalfLoc,shDepthLoc,shActorEnabledLoc,shActorOriginLoc,shActorCosLoc,shActorSinLoc,shFlipVLoc,shAlphaLoc;
  int nativeShadowTexture,nativeShadowFramebuffer,mNativeCenterLoc=-1,mNativeRightLoc,mNativeUpLoc,mNativeForwardLoc,mRelightLoc=-1,mNativeSunLmLoc,mRelightSunLmLoc,mBakeKeepLoc,mRelightSeamLoc;
  public bool RelightEnabled {get;private set;}
- int mShadowsLoc,mShadowCenterLoc,mShadowRightLoc,mShadowUpLoc,mShadowForwardLoc,mShadowHalfLoc,mShadowDepthLoc,mShadowTexelLoc;
+ int mShadowsLoc=-1,mShadowCenterLoc,mShadowRightLoc,mShadowUpLoc,mShadowForwardLoc,mShadowHalfLoc,mShadowDepthLoc,mShadowTexelLoc;
  public bool SourceShadowsEnabled {get;private set;}
  public int LastShadowCastersDrawn {get;private set;}
  void InitializeShadows()

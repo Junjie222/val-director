@@ -167,6 +167,47 @@ static class Program
             Environment.SetEnvironmentVariable("MVM_DATA_ROOTS", previousRoots);
             resetPacks.Invoke(null, null);
         }
+        var agentRoot = Path.Combine(output, "agent-variants");
+        string AgentVariant(string label, string[]? builds)
+        {
+            var folder = Path.Combine(agentRoot, label);
+            Directory.CreateDirectory(folder);
+            var manifest = new Dictionary<string, object>
+            {
+                ["schema"] = "mvm-agent-pack-1", ["players"] = Array.Empty<object>(), ["pov"] = Array.Empty<object>()
+            };
+            if (builds is not null) manifest["replay_builds"] = builds;
+            File.WriteAllText(Path.Combine(folder, "agents-manifest.json"), JsonSerializer.Serialize(manifest));
+            return folder;
+        }
+        var legacyAgents = AgentVariant("A legacy", null);
+        var oldAgents = AgentVariant("B 13.08", [oldBuild]);
+        var newAgents = AgentVariant("C 13.09", [newBuild]);
+        AgentVariant("D invalid", [newBuild, newBuild]);
+        AgentVariant("E empty", []);
+        try
+        {
+            Environment.SetEnvironmentVariable("MVM_DATA_ROOTS", agentRoot);
+            resetPacks.Invoke(null, null);
+            string[] AgentRoots(string build)
+            {
+                var select = registry.GetMethod("AgentsForBuild", All);
+                var packs = (System.Collections.IEnumerable)(select is null
+                    ? registry.GetProperty("Agents", All)!.GetValue(null)!
+                    : select.Invoke(null, [build])!);
+                return packs.Cast<object>().Select(p => (string)p.GetType().GetProperty("Root", All)!.GetValue(p)!).ToArray();
+            }
+            Check("Supplemental agents prefer the declared replay patch, then legacy packs",
+                AgentRoots(oldBuild).SequenceEqual(new[] { oldAgents, legacyAgents }) &&
+                AgentRoots(newBuild).SequenceEqual(new[] { newAgents, legacyAgents }));
+            Check("An unlisted replay patch sees only legacy supplemental agents",
+                AgentRoots("++Ares-Core+release-13.10").SequenceEqual(new[] { legacyAgents }));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("MVM_DATA_ROOTS", previousRoots);
+            resetPacks.Invoke(null, null);
+        }
         // Native sequence planning reads a real tiny project, but stops before
         // PrepareSequence constructs a stage or render target.
         var media = new byte[] { 1 };

@@ -69,6 +69,7 @@ static class AutomaticReplayInventory
       {
        if (schema == "mvm-player-assets-1" && (path != Path.Combine(appRoot, "source-players", "players-manifest.json") || pin != BodyManifestSha256)) continue;
        if (schema == "mvm-pov-rigs-1" && (path != Path.Combine(appRoot, "source-pov", "pov-manifest.json") || pin != PovManifestSha256)) continue;
+       if (schema == "mvm-agent-pack-1") _ = AgentReplayBuilds(value);
        // Keep body and POV manifests separate. The worker requires both kinds for each observed roster code.
        var codes = Codes(value, schema, Path.GetDirectoryName(path)!, dependencies).Order(StringComparer.Ordinal).ToArray();
        if (codes.Length > 0) agents.Add(new(path, pin, codes));
@@ -239,6 +240,13 @@ static class AutomaticReplayInventory
  static bool Reference(JsonElement value) => value.ValueKind == JsonValueKind.Object &&
   Text(value, "file") is { Length: > 0 and <= 32768 } file && !string.IsNullOrWhiteSpace(file) && !file.Contains('\0') && Text(value, "sha256") is { Length: 64 } pin &&
   pin.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
+
+ internal static string[]? AgentReplayBuilds(JsonElement manifest)
+ {
+  if (!manifest.TryGetProperty("replay_builds", out _)) return null;
+  if (!Builds(manifest, out var builds)) throw new InvalidDataException("Agent pack replay_builds must list distinct full replay patch names.");
+  return builds;
+ }
 
  static bool Builds(JsonElement value, out string[] builds)
  {

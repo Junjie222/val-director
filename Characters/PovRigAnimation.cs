@@ -133,10 +133,20 @@ internal sealed class PovRigAnimation
   }
   if(library.TryGetProperty("native_sight_accessories",out var sights))foreach(var sight in sights.EnumerateArray())sightEntries.Add(sight.GetProperty("variant_key").GetString()!,sight.Clone());
   }
-  IdentifyDefaultScaleFaults();foreach(var a in m.GetProperty("agents").EnumerateArray()){var code=a.GetProperty("code").GetString()!;agents.Add(code,ReadRig(code,a));}
-  // Agent packs add 1P arms only for roster agents the bundled manifest lacks (a bundled agent is never replaced); files are pinned
-  // and confined to their pack. They share the bundled Core clips, so animation selection and phase stay inferred as for every agent.
-  foreach(var pack in ReplayPacks.Agents)foreach(var a in pack.Pov){var code=a.GetProperty("code").GetString()!;if(!agents.ContainsKey(code)&&match.Players.Any(p=>p.AgentCodename==code))agents.Add(code,ReadRig(code,a,pack.Root));}
+  IdentifyDefaultScaleFaults();
+  var supplemental=ReplayPacks.AgentsForBuild(ReplayPacks.Active.Build).ToArray();
+  void AddSupplemental(bool patchSpecific)
+  {
+   foreach(var pack in supplemental.Where(pack=>(pack.ReplayBuilds is not null)==patchSpecific))foreach(var a in pack.Pov)
+   {
+    var code=a.GetProperty("code").GetString()!;if(!agents.ContainsKey(code)&&match.Players.Any(p=>p.AgentCodename==code))agents.Add(code,ReadRig(code,a,pack.Root));
+   }
+  }
+  // Patch-specific arms take priority. All supplemental arms still use the bundled Core clips.
+  AddSupplemental(true);
+  foreach(var a in m.GetProperty("agents").EnumerateArray())
+  {var code=a.GetProperty("code").GetString()!;if(!agents.ContainsKey(code))agents.Add(code,ReadRig(code,a));}
+  AddSupplemental(false);
   foreach(var g in m.GetProperty("weapons").EnumerateArray()){var code=g.GetProperty("code").GetString()!;guns.Add(code,ReadRig(code,g));}
   // An ability rig whose geometry or materials cannot be read is left out (its ability keeps arms-only montages) instead of failing the library.
   if(ability is not null)foreach(var g in AbilityViewmodels.Rigs(ability)){var code=g.GetProperty("code").GetString()!;try{abilityRigs.Add(code,ReadRig(code,g,AbilityViewmodels.DataDirectory,true));}catch(Exception error)when(error is InvalidDataException or IOException or FormatException or KeyNotFoundException or NotSupportedException){AbilityRigFailures[code]=error.Message;}}

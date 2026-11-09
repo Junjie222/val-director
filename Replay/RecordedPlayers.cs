@@ -90,18 +90,26 @@ sealed class RecordedPlayers
    var fields=name.Split('_');var family=fields.Length>4&&fields[3]=="S0"?fields[2]:"";aimClips.TryAdd((family,name.Contains("Crouch",StringComparison.Ordinal),name.EndsWith("AimN_UB",StringComparison.Ordinal)),clip);
   }
   var textureShare=new GltfScene.TextureShare();
-  foreach(var a in m.GetProperty("agents").EnumerateArray())
+  var bundledBodies=m.GetProperty("agents").EnumerateArray().ToArray();
+  if(bundledBodies.Length!=8||bundledBodies.Select(a=>a.GetProperty("code").GetString()).Distinct(StringComparer.Ordinal).Count()!=8)
+   throw new InvalidDataException("The bundled body pack changed.");
+  var supplemental=ReplayPacks.AgentsForBuild(ReplayPacks.Active.Build).ToArray();
+  void AddSupplemental(bool patchSpecific)
   {
-   var code=a.GetProperty("code").GetString()!;var rigPath=Pin(root,a.GetProperty("rig"));var appearancePath=Pin(root,a.GetProperty("appearance"));var skeletonPath=Pin(root,a.GetProperty("skeleton"));
-   rigs.Add(code,ReadRig(code,rigPath,appearancePath,skeletonPath,textureShare));
+   foreach(var pack in supplemental.Where(pack=>(pack.ReplayBuilds is not null)==patchSpecific))foreach(var a in pack.Players)
+   {
+    var code=a.GetProperty("code").GetString()!;if(rigs.ContainsKey(code)||!match.Players.Any(p=>p.AgentCodename==code))continue;
+    rigs.Add(code,ReadRig(code,Pin(pack.Root,a.GetProperty("rig")),Pin(pack.Root,a.GetProperty("appearance")),Pin(pack.Root,a.GetProperty("skeleton")),textureShare));
+   }
   }
-  if(rigs.Count!=8)throw new InvalidDataException("The bundled body pack changed.");
-  // Agent packs add bodies only for roster agents the bundled pack lacks (never replacing a bundled agent); the rig count follows the roster.
-  foreach(var pack in ReplayPacks.Agents)foreach(var a in pack.Players)
+  // An explicit matching patch may override a bundled rig. Unversioned packs only fill missing roster entries.
+  AddSupplemental(true);
+  foreach(var a in bundledBodies)
   {
-   var code=a.GetProperty("code").GetString()!;if(rigs.ContainsKey(code)||!match.Players.Any(p=>p.AgentCodename==code))continue;
-   rigs.Add(code,ReadRig(code,Pin(pack.Root,a.GetProperty("rig")),Pin(pack.Root,a.GetProperty("appearance")),Pin(pack.Root,a.GetProperty("skeleton")),textureShare));
+   var code=a.GetProperty("code").GetString()!;if(rigs.ContainsKey(code))continue;
+   rigs.Add(code,ReadRig(code,Pin(root,a.GetProperty("rig")),Pin(root,a.GetProperty("appearance")),Pin(root,a.GetProperty("skeleton")),textureShare));
   }
+  AddSupplemental(false);
   if(match.Players.Any(p=>!rigs.ContainsKey(p.AgentCodename)))throw new InvalidDataException("The recorded player roster has no matching body asset: "+string.Join(", ",match.Players.Select(p=>p.AgentCodename).Where(c=>!rigs.ContainsKey(c)).Distinct())+".");
   var weaponRoot=Path.Combine(root,"weapons");
   var weaponManifest=Path.Combine(weaponRoot,"weapons-manifest.json");

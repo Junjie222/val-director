@@ -83,7 +83,7 @@ sealed class MapPack
  });
  internal string Describe=>Placeholder?$"{Name} · placeholder footprint, map not built yet":Name;
 }
-sealed record AgentPack(string Root,IReadOnlyList<JsonElement> Players,IReadOnlyList<JsonElement> Pov)
+sealed record AgentPack(string Root,IReadOnlyList<JsonElement> Players,IReadOnlyList<JsonElement> Pov,string[]? ReplayBuilds=null)
 {internal IEnumerable<string> PlayerCodes=>Players.Select(p=>p.GetProperty("code").GetString()!);internal IEnumerable<string> PovCodes=>Pov.Select(p=>p.GetProperty("code").GetString()!);}
 // Replay-scoped cache: a value loaded for one replay is never served while another replay is active.
 sealed class ReplayCache<T> where T:class
@@ -125,6 +125,9 @@ static class ReplayPacks
  internal static IReadOnlyList<ReplayPack> All{get{Discover();lock(gate)return [Pearl,..discovered!];}}
  internal static IReadOnlyList<MapPack> Maps{get{Discover();lock(gate)return [Pitt,..maps!];}}
  internal static IReadOnlyList<AgentPack> Agents{get{Discover();lock(gate)return agents!.ToArray();}}
+ internal static IEnumerable<AgentPack> AgentsForBuild(string build)=>
+  Agents.Where(pack=>pack.ReplayBuilds is null||pack.ReplayBuilds.Contains(build,StringComparer.Ordinal))
+   .OrderBy(pack=>pack.ReplayBuilds is null);
  internal static ReplayPack? ForSha(string sha256)=>All.FirstOrDefault(p=>string.Equals(p.ReplaySha256,sha256,StringComparison.OrdinalIgnoreCase));
  // A real map pack wins over a placeholder of the same codename; among equals the built-in map, then the first found (path order).
  internal static MapPack? MapFor(string codename)=>Maps.Where(m=>string.Equals(m.Codename,codename,StringComparison.OrdinalIgnoreCase)).OrderBy(m=>m.Placeholder).FirstOrDefault();
@@ -277,6 +280,6 @@ static class ReplayPacks
   var players=m.GetProperty("players").EnumerateArray().Select(x=>x.Clone()).ToArray();var pov=m.GetProperty("pov").EnumerateArray().Select(x=>x.Clone()).ToArray();
   foreach(var e in players)foreach(var k in new[]{"rig","appearance","skeleton"}){Inside(root,e.GetProperty(k).GetProperty("file").GetString()!);Hex(e.GetProperty(k).GetProperty("sha256"));}
   foreach(var e in pov){Inside(root,e.GetProperty("rig").GetProperty("file").GetString()!);foreach(var mat in e.GetProperty("materials").EnumerateArray())Inside(root,mat.GetProperty("base_color").GetProperty("file").GetString()!);}
-  return new(root,players,pov);
+  return new(root,players,pov,AutomaticReplayInventory.AgentReplayBuilds(m));
  }
 }
