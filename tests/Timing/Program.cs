@@ -368,8 +368,13 @@ static class Program
                     File.WriteAllBytes(acceptedOriginal, [9]);
                     Check("An accepted manifest cannot admit wrong cached and original replay bytes", ReopenAccepted() == (null, true));
 
+                    var originalPin = accepted[published];
                     Publish("Replacement fixture");
                     WriteReady();
+                    accepted[published] = Digest(published);
+                    Check("A new accepted digest does not make an older discovered replay current",
+                        forSha.Invoke(null, [replaySha]) is null && DiscoverTitle(null) == "Replacement fixture");
+                    accepted[published] = originalPin;
                     Check("Cached replay discovery is bound to the current-run accepted manifest digest",
                         validTitle == "Accepted fixture" && DiscoverTitle(null) is null && DiscoverTitle(app) is null);
                 }

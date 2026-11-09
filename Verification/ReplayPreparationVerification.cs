@@ -62,6 +62,20 @@ static class ReplayPreparationVerification
   using var document = JsonDocument.Parse(manifestBytes, new() { MaxDepth = 48 }); var root = document.RootElement;
   if (root.GetProperty("schema").GetString() != "mvm-replay-pack-1" || root.GetProperty("source_sha256").GetString() != request.SourceSha256 || root.GetProperty("source_bytes").GetInt64() != request.SourceBytes || root.GetProperty("tool_version").GetString() != request.ToolVersion) throw new InvalidDataException("Published replay identity does not match its source/tool");
   if (root.GetProperty("parser_completed").ValueKind != JsonValueKind.True || root.GetProperty("parser_diagnostics").GetInt32() != 0) throw new InvalidDataException("Published replay parser was incomplete or reported diagnostics");
+  var map = root.GetProperty("map");
+  var build = root.GetProperty("build").GetString() ?? "";
+  var mapPin = ReplayPacks.ReadMapPin(root, map, build) ?? throw new InvalidDataException("Prepared replay is missing its map inventory receipt.");
+  var codename = map.GetProperty("codename").GetString();
+  var locations = request.Inventory.Maps
+   .Where(candidate => !candidate.Placeholder && candidate.Codename == codename && candidate.NativePackage == mapPin.NativePackage &&
+    candidate.ReplayBuilds?.Contains(build, StringComparer.Ordinal) == true &&
+    string.Equals(candidate.ManifestSha256, mapPin.ManifestSha256, StringComparison.OrdinalIgnoreCase) &&
+    Path.IsPathFullyQualified(candidate.ManifestPath))
+   .Select(candidate => Path.GetFullPath(candidate.ManifestPath));
+  if (mapPin.ManifestPath is { } location
+   ? !locations.Contains(location, StringComparer.OrdinalIgnoreCase)
+   : locations.Distinct(StringComparer.OrdinalIgnoreCase).Take(2).Count() != 1)
+   throw new InvalidDataException("Prepared replay map differs from the request asset inventory.");
   if (PreparedAgentSelection.Read(root) is { } selection)
   {
    var inventory = request.Inventory.Agents.ToLookup(agent => Path.GetFullPath(agent.ManifestPath), StringComparer.OrdinalIgnoreCase);

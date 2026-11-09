@@ -22,7 +22,7 @@ sealed class ReplayPreparationService : IDisposable
  string status = "Watching for stable replay files";
  readonly record struct Stamp(long Bytes, long Modified, long Created);
  sealed class Observation(Stamp stamp, DateTime since)
- { internal Stamp Stamp = stamp; internal DateTime Since = since; internal string? Key; internal string Message = "Waiting for the file to finish writing"; }
+ { internal Stamp Stamp = stamp; internal DateTime Since = since; internal string? Key; internal bool Rejected; internal string Message = "Waiting for the file to finish writing"; }
  sealed class Entry(string sha, long bytes)
  {
   internal readonly string Sha = sha;
@@ -30,6 +30,8 @@ sealed class ReplayPreparationService : IDisposable
   internal ReplayPreparationState State = ReplayPreparationState.Queued;
   internal string Stage = "queued", Message = "Queued for automatic preparation";
   internal string? Manifest;
+  internal string? PublishedPin;
+  internal bool HasCachedSource;
   internal string[] Unavailable = [];
   internal string[] Logs = [];
   internal string? DetailsDirectory;
@@ -64,6 +66,16 @@ sealed class ReplayPreparationService : IDisposable
  }
  internal event Action<ReplayPreparationSnapshot>? Changed;
  internal event Action<string, string>? Published;
+ internal event Action? InventoryChanged;
+ internal bool IsCurrentPublication(string manifest, string pin)
+ {
+  var sha = Path.GetFileName(Path.GetDirectoryName(manifest));
+  lock (sync)
+   return !disposed && entries.TryGetValue(sha + "-" + version, out var entry) &&
+    entry.State == ReplayPreparationState.Ready &&
+    string.Equals(entry.Manifest, manifest, StringComparison.OrdinalIgnoreCase) &&
+    string.Equals(entry.PublishedPin, pin, StringComparison.OrdinalIgnoreCase);
+ }
  internal ReplayPreparationSnapshot Snapshot { get { lock (sync) return CreateSnapshot(); } }
  ReplayPreparationSnapshot CreateSnapshot() => new(observations.OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase).Select(x =>
   x.Value.Key is { } key && entries.TryGetValue(key, out var entry)
@@ -134,15 +146,18 @@ sealed class ReplayPreparationService : IDisposable
    lock (sync) if (disposed) return;
    var inventory = options.InventoryProvider();
    var nextInventory = inventory.AssetRevision + "\n" + JsonSerializer.Serialize(inventory, ReplayPreparationJson.Options);
+   bool inventoryChanged;
    lock (sync)
    {
-    if (inventoryIdentity != nextInventory)
+    inventoryChanged = inventoryIdentity != nextInventory;
+    if (inventoryChanged)
     {
      foreach (var entry in entries.Values.Where(e => !e.Installed && (e.State is ReplayPreparationState.Ready or ReplayPreparationState.NeedsMapAssets or ReplayPreparationState.NeedsAgentAssets)))
      { entry.State = ReplayPreparationState.Queued; entry.Stage = "queued"; entry.Message = "Asset inventory changed; checking prepared replay"; entry.Manifest = null; }
      inventoryIdentity = nextInventory;
     }
    }
+   if (inventoryChanged) { try { InventoryChanged?.Invoke(); } catch { } }
    await ScanAsync().ConfigureAwait(false);
    lock (sync)
    {
@@ -172,7 +187,15 @@ sealed class ReplayPreparationService : IDisposable
   try { foreach (var path in Directory.EnumerateFiles(options.SourceFolder, "*", SearchOption.TopDirectoryOnly)) if (string.Equals(Path.GetExtension(path), ".vrf", StringComparison.OrdinalIgnoreCase)) paths.Add(Path.GetFullPath(path)); lock (sync) status = "Watching for stable replay files"; }
   catch (DirectoryNotFoundException) { lock (sync) status = "VALORANT Demos folder was not found; checking automatically"; }
   catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { lock (sync) status = "Demos folder is temporarily unavailable; checking automatically"; return; }
-  lock (sync) foreach (var removed in observations.Keys.Where(x => !paths.Contains(x)).ToArray()) observations.Remove(removed);
+  lock (sync)
+  {
+   // Prefer a watched original. Keep a verified publication's own replay available when the original moves.
+   var available = observations.Where(o => o.Value.Key is not null && paths.Contains(o.Key) && File.Exists(o.Key))
+    .Select(o => o.Value.Key!).ToHashSet(StringComparer.OrdinalIgnoreCase);
+   foreach (var entry in entries.Values)
+    if (entry.HasCachedSource && !available.Contains(entry.Sha + "-" + version)) paths.Add(CachedSource(entry.Sha));
+   foreach (var removed in observations.Keys.Where(x => !paths.Contains(x)).ToArray()) observations.Remove(removed);
+  }
   foreach (var path in paths.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
   {
    stop.Token.ThrowIfCancellationRequested();
@@ -185,11 +208,16 @@ sealed class ReplayPreparationService : IDisposable
    lock (sync)
    {
     if (!observations.TryGetValue(path, out observation!) || observation.Stamp != stamp) { observations[path] = new(stamp, options.UtcNow()); continue; }
-    if (observation.Key is not null || stamp.Bytes <= 0 || options.UtcNow() - observation.Since < options.StableFor) continue;
+    if (observation.Key is not null || observation.Rejected || stamp.Bytes <= 0 || options.UtcNow() - observation.Since < options.StableFor) continue;
    }
    string sha;
    try { sha = await ReplayPreparationPaths.HashAsync(path, stop.Token).ConfigureAwait(false); if (!SameSource(path, stamp)) continue; }
    catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { continue; }
+   if (CachedSourceIdentity(path) is { } expected && !string.Equals(sha, expected, StringComparison.OrdinalIgnoreCase))
+   {
+    lock (sync) { observation.Rejected = true; observation.Message = "Cached replay copy failed its source SHA-256"; }
+    continue;
+   }
    var key = sha + "-" + version;
    Entry entry; bool added;
    lock (sync)
@@ -213,7 +241,7 @@ sealed class ReplayPreparationService : IDisposable
   var resources = GetResources();
   if (!resources.CanRun) { entry.State = ReplayPreparationState.WaitingForResources; entry.Stage = "resources"; entry.Message = Limit(resources.Reason); return; }
   entry.State = ReplayPreparationState.Preparing; entry.Stage = "starting"; entry.Message = "Preparing replay in the background";
-  var republishesSource = string.Equals(source.Key, Path.Combine(publishRoot, entry.Sha, "replay.vrf"), StringComparison.OrdinalIgnoreCase);
+  var republishesSource = string.Equals(source.Key, CachedSource(entry.Sha), StringComparison.OrdinalIgnoreCase);
   var cancel = CancellationTokenSource.CreateLinkedTokenSource(stop.Token); active = new(entry, source.Key, source.Value.Stamp, cancel, inventory, inventoryIdentity, republishesSource);
   var job = active; _ = Task.Run(() => RunAsync(job));
  }
@@ -247,7 +275,12 @@ sealed class ReplayPreparationService : IDisposable
      var manifestBytes = await ReplayPreparationVerification.ValidateAsync(request, result, deadline.Token).ConfigureAwait(false);
      await options.ValidatePublishedPackAsync(result.PublishedManifestPath!, manifestBytes).WaitAsync(deadline.Token).ConfigureAwait(false);
     }
-    catch { Quarantine(request, result); throw; }
+    catch
+    {
+     // A cached-source job can hold the only surviving copy of the replay.
+     if (!job.RepublishesSource) Quarantine(request, result);
+     throw;
+    }
    }
    else ReplayPreparationVerification.ValidateIdentity(request, result);
    job.Cancel.Token.ThrowIfCancellationRequested();
@@ -265,6 +298,8 @@ sealed class ReplayPreparationService : IDisposable
      var receipt = ReplayPreparationPaths.Inside(recordsRoot, job.Entry.Sha + "-" + version + ".json");
      var temporary = receipt + "." + Guid.NewGuid().ToString("N") + ".tmp";
      File.WriteAllText(temporary, JsonSerializer.Serialize(result, ReplayPreparationJson.Options)); File.Move(temporary, receipt, true);
+     job.Entry.PublishedPin = result.PublishedManifestSha256;
+     job.Entry.HasCachedSource = true;
      published = (result.PublishedManifestPath!, result.PublishedManifestSha256!);
      job.Accepted = true; cleanupReceipt = receipt;
     }
@@ -296,7 +331,10 @@ sealed class ReplayPreparationService : IDisposable
     if (!job.UserCancelled && job.Entry.RestartAfterSourceChange && observations.Any(o => o.Value.Key == job.Entry.Sha + "-" + version && SameSource(o.Key, o.Value.Stamp))) { job.Entry.State = ReplayPreparationState.Queued; job.Entry.RestartAfterSourceChange = false; }
     refresh = job.Entry.State != ReplayPreparationState.WaitingForResources; job.Cancel.Dispose();
    }
-   Notify(); if (published is { } ready) { try { Published?.Invoke(ready.Path, ready.Sha256); } catch { } } if (refresh && !stop.IsCancellationRequested) Refresh();
+   Notify();
+   if (published is { } ready && IsCurrentPublication(ready.Path, ready.Sha256))
+   { try { Published?.Invoke(ready.Path, ready.Sha256); } catch { } }
+   if (refresh && !stop.IsCancellationRequested) Refresh();
   }
  }
  void RecordAcceptedCleanup(ReplayPreparationRequest request, ReplayPreparationWorkerResult result, string receipt)
@@ -324,6 +362,7 @@ sealed class ReplayPreparationService : IDisposable
  }
  static void Apply(Entry entry, ReplayPreparationWorkerResult result)
  {
+  entry.PublishedPin = null;
   entry.State = result.Status switch { "ready" => ReplayPreparationState.Ready, "needs_map_assets" => ReplayPreparationState.NeedsMapAssets, "needs_agent_assets" => ReplayPreparationState.NeedsAgentAssets, "unsupported_version" => ReplayPreparationState.UnsupportedVersion, "waiting_for_resources" => ReplayPreparationState.WaitingForResources, "cancelled" => ReplayPreparationState.Cancelled, _ => ReplayPreparationState.Failed };
   entry.Stage = Limit(result.Stage.Length > 0 ? result.Stage : result.Status); entry.Message = Limit(result.Message.Length > 0 ? result.Message : result.Status.Replace('_', ' ')); entry.Manifest = result.Status == "ready" ? result.PublishedManifestPath : null;
   entry.Unavailable = result.UnavailableLayers.ValueKind switch
@@ -342,6 +381,12 @@ sealed class ReplayPreparationService : IDisposable
   catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return null; }
  }
  static bool SameSource(string path, Stamp stamp) => TryReadStamp(path) == stamp;
+ string CachedSource(string sha) => Path.Combine(publishRoot, sha, "replay.vrf");
+ string? CachedSourceIdentity(string path)
+ {
+  var sha = Path.GetFileName(Path.GetDirectoryName(path));
+  return ReplayPreparationPaths.IsSha(sha) && string.Equals(path, CachedSource(sha!), StringComparison.OrdinalIgnoreCase) ? sha : null;
+ }
  static string Limit(string value) => value.Length <= 2048 ? value : value[..2048];
  void Notify() { ReplayPreparationSnapshot snapshot; lock (sync) { if (disposed) return; snapshot = CreateSnapshot(); if (notified is not null && notified.Status == snapshot.Status && notified.Items.SequenceEqual(snapshot.Items)) return; notified = snapshot; } try { Changed?.Invoke(snapshot); } catch { } }
  public void Dispose()

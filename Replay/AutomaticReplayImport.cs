@@ -8,7 +8,7 @@ namespace ValorantMvm;
 // Publishing only refreshes discovery. The open project's active pack and renderer stay untouched.
 static class AutomaticReplayImport
 {
- static ReplayPreparationService? service;
+ static volatile ReplayPreparationService? service;
  static long revision;
  static int rendering, pauses;
  static string? unavailable;
@@ -33,17 +33,26 @@ static class AutomaticReplayImport
     IsInstalledReplaySha=sha=>ReplayPacks.ForSha(sha) is { } pack&&(pack.BuiltIn||pack.Root is { } root&&!IsCached(root)),
     ResourceGate=Resources
    });
-   worker.Changed+=snapshot=>
+   worker.Changed+=_=>
    {
+    if(!ReferenceEquals(service,worker))return;
     var removed=false;
-    foreach(var item in snapshot.Items.Where(x=>x.Sha256 is not null&&x.State!=ReplayPreparationState.Ready))
-     removed|=accepted.TryRemove(Path.Combine(CacheRoot,"packs",item.Sha256!,"replay-manifest.json"),out _);
+    foreach(var publication in accepted)
+     if(!worker.IsCurrentPublication(publication.Key,publication.Value))removed|=accepted.TryRemove(publication);
     if(removed)ReplayPacks.Rediscover();Interlocked.Increment(ref revision);
+   };
+   worker.InventoryChanged+=()=>
+   {
+    if(!ReferenceEquals(service,worker))return;
+    ReplayPacks.Rediscover();Interlocked.Increment(ref revision);
    };
    worker.Published+=(manifest,pin)=>
    {
-    if(!ReferenceEquals(service,worker))return;
-    accepted[Path.GetFullPath(manifest)]=pin;ReplayPacks.Rediscover();Interlocked.Increment(ref revision);
+    if(!ReferenceEquals(service,worker)||!worker.IsCurrentPublication(manifest,pin))return;
+    manifest=Path.GetFullPath(manifest);accepted[manifest]=pin;
+    if(!ReferenceEquals(service,worker)||!worker.IsCurrentPublication(manifest,pin))
+    {accepted.TryRemove(new KeyValuePair<string,string>(manifest,pin));return;}
+    ReplayPacks.Rediscover();Interlocked.Increment(ref revision);
    };
    service=worker;recoveryStop=new();application.Exit+=(_,_)=>Stop();worker.Start();
    cacheRecovery=RecoverPublishedSourcesAsync(worker,recoveryStop.Token);
@@ -52,8 +61,16 @@ static class AutomaticReplayImport
   {unavailable="Automatic preparation could not start: "+error.Message;}
  }
  internal static bool IsCached(string path)=>Path.GetFullPath(path).StartsWith(Path.GetFullPath(CacheRoot)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase);
- internal static bool IsCurrentRunAcceptedSha(string sha)=>accepted.ContainsKey(Path.Combine(CacheRoot,"packs",sha,"replay-manifest.json"));
- internal static void Stop(){recoveryStop?.Cancel();recoveryStop=null;service?.Dispose();service=null;accepted.Clear();cachedSources.Clear();ReplayPacks.Rediscover();}
+ internal static bool IsCurrentRunAcceptedSha(string sha)=>TryGetAcceptedPin(Path.Combine(CacheRoot,"packs",sha,"replay-manifest.json"),out _);
+ internal static bool IsCurrentRunAcceptedSha(string sha,string manifestPin)=>
+  TryGetAcceptedPin(Path.Combine(CacheRoot,"packs",sha,"replay-manifest.json"),out var current)&&string.Equals(current,manifestPin,StringComparison.OrdinalIgnoreCase);
+ static bool TryGetAcceptedPin(string manifest,out string pin)
+ {
+  if(accepted.TryGetValue(manifest,out var current)&&(service?.IsCurrentPublication(manifest,current)??true))
+  {pin=current;return true;}
+  pin="";return false;
+ }
+ internal static void Stop(){recoveryStop?.Cancel();recoveryStop=null;service?.Dispose();accepted.Clear();service=null;cachedSources.Clear();ReplayPacks.Rediscover();}
  static async Task RecoverPublishedSourcesAsync(ReplayPreparationService worker,CancellationToken cancellationToken)
  {
   try
@@ -164,7 +181,7 @@ static class AutomaticReplayImport
   try
   {
    manifest=Path.GetFullPath(manifest);
-   if(!accepted.TryGetValue(manifest,out var pin))return null;
+   if(!TryGetAcceptedPin(manifest,out var pin))return null;
    var directory=Path.GetDirectoryName(manifest)!;var sha=Path.GetFileName(directory);
    if(!ReplayPreparationPaths.IsSha(sha)||!string.Equals(directory,Path.Combine(CacheRoot,"packs",sha),StringComparison.OrdinalIgnoreCase))return null;
    using var bundle=ReplayPreparationPaths.ReadJson(Path.Combine(AppContext.BaseDirectory,"replay-tools","preparation-tools.json"),256*1024);
@@ -178,7 +195,7 @@ static class AutomaticReplayImport
     !string.Equals(result.PublishedManifestSha256,pin,StringComparison.OrdinalIgnoreCase))return null;
    var bytes=ReplayPreparationPaths.ReadBytes(manifest,4*1024*1024);
    return string.Equals(Convert.ToHexStringLower(SHA256.HashData(bytes)),pin,StringComparison.OrdinalIgnoreCase)&&
-    accepted.TryGetValue(manifest,out var current)&&string.Equals(current,pin,StringComparison.OrdinalIgnoreCase)?bytes:null;
+    TryGetAcceptedPin(manifest,out var current)&&string.Equals(current,pin,StringComparison.OrdinalIgnoreCase)?bytes:null;
   }
   catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException or ArgumentException or KeyNotFoundException or InvalidOperationException){return null;}
  }
