@@ -35,23 +35,36 @@ static class ReplayPreparationRecovery
  {
   cancellationToken.ThrowIfCancellationRequested(); var pack = ReplayPreparationPaths.Inside(packs, sha256);
   if (!Directory.Exists(pack)) return null;
+  var manifest = Path.Combine(pack, "replay-manifest.json");
+  var sha = sha256.ToLowerInvariant();
+  string source;
+  long? expectedBytes;
   try
   {
-   var manifest = ReplayPreparationPaths.Inside(pack, "replay-manifest.json");
    using var document = ReplayPreparationPaths.ReadJson(manifest, 4 * 1024 * 1024); var root = document.RootElement;
-   var sha = sha256.ToLowerInvariant(); var bytes = root.GetProperty("source_bytes").GetInt64(); var version = root.GetProperty("tool_version").GetString();
+   var bytes = root.GetProperty("source_bytes").GetInt64(); var version = root.GetProperty("tool_version").GetString();
    if (root.GetProperty("schema").GetString() != "mvm-replay-pack-1" || !SameSha(root.GetProperty("source_sha256"), sha) || !SameSha(root.GetProperty("replay_sha256"), sha) || bytes is <= 0 or > 1024L * 1024 * 1024 || root.GetProperty("replay_bytes").GetInt64() != bytes || string.IsNullOrWhiteSpace(version) || version.Length > 128) throw new InvalidDataException("Cached replay source identity is inconsistent");
    var replay = root.GetProperty("replay");
    if (!SameSha(replay.GetProperty("sha256"), sha) || replay.GetProperty("bytes").GetInt64() != bytes) throw new InvalidDataException("Cached replay copy pin differs from its source identity");
    var relative = replay.GetProperty("file").GetString();
    if (string.IsNullOrWhiteSpace(relative) || Path.IsPathRooted(relative) || !string.Equals(Path.GetExtension(relative), ".vrf", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Cached replay copy must be a pack-relative VRF file");
-   var source = ReplayPreparationPaths.Inside(pack, relative); var before = Stamp(source);
-   if (before.Bytes != bytes || !string.Equals(await ReplayPreparationPaths.HashAsync(source, cancellationToken).ConfigureAwait(false), sha, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Cached replay copy failed its source SHA-256 or byte pin");
-   ReplayPreparationPaths.NoReparse(source);
-   if (Stamp(source) != before) throw new InvalidDataException("Cached replay copy changed while being validated");
-   return new(sha, bytes, source, manifest);
+   source = ReplayPreparationPaths.Inside(pack, relative);
+   expectedBytes = bytes;
   }
-  catch (Exception error) when (error is JsonException or KeyNotFoundException or InvalidOperationException or ArgumentException or FormatException) { throw new InvalidDataException("Cached replay source manifest is invalid: " + error.Message, error); }
+  catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or KeyNotFoundException or InvalidOperationException or ArgumentException or FormatException)
+  {
+   // A damaged receipt can hide the only copy of the demo. Only the canonical filename and exact directory SHA can recover it.
+   source = ReplayPreparationPaths.Inside(pack, "replay.vrf");
+   if (!File.Exists(source)) throw new InvalidDataException("Cached replay source manifest is invalid and the canonical copy is missing: " + error.Message, error);
+   expectedBytes = null;
+  }
+  var before = Stamp(source);
+  if (before.Bytes <= 0 || (expectedBytes is { } bytesPin ? before.Bytes != bytesPin : before.Bytes > 256L * 1024 * 1024) ||
+      !string.Equals(await ReplayPreparationPaths.HashAsync(source, cancellationToken).ConfigureAwait(false), sha, StringComparison.OrdinalIgnoreCase))
+   throw new InvalidDataException("Cached replay copy failed its source SHA-256 or byte pin");
+  ReplayPreparationPaths.NoReparse(source);
+  if (Stamp(source) != before) throw new InvalidDataException("Cached replay copy changed while being validated");
+  return new(sha, before.Bytes, source, manifest);
  }
  static bool SameSha(JsonElement value, string expected) => value.ValueKind == JsonValueKind.String && ReplayPreparationPaths.IsSha(value.GetString()) && string.Equals(value.GetString(), expected, StringComparison.OrdinalIgnoreCase);
  static (long Bytes, long Modified, long Created) Stamp(string path) { var file = new FileInfo(path); return (file.Length, file.LastWriteTimeUtc.Ticks, file.CreationTimeUtc.Ticks); }

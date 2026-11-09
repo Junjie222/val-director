@@ -349,6 +349,55 @@ static class Program
             }
         }
         finally { Environment.SetEnvironmentVariable("MVM_DATA_ROOTS", previousRoots); }
+
+        var recoveryApp = Path.Combine(output, "recovery-app");
+        var recoveryCache = Path.Combine(recoveryApp, "prepared-replays");
+        (string Sha, string Source, string Manifest, int Bytes) CachedCopy(byte[] expected, string relative, byte[]? actual = null)
+        {
+            var digest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(expected));
+            var folder = Path.Combine(recoveryCache, "packs", digest);
+            var copy = Path.Combine(folder, relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
+            File.WriteAllBytes(copy, actual ?? expected);
+            return (digest, copy, Path.Combine(folder, "replay-manifest.json"), expected.Length);
+        }
+        var missingManifest = CachedCopy([1, 2], "replay.vrf");
+        var corruptManifest = CachedCopy([2, 3], "replay.vrf");
+        var wrongCopy = CachedCopy([3, 4], "replay.vrf", [3, 5]);
+        var legacyCopy = CachedCopy([4, 5], Path.Combine("legacy", "saved.vrf"));
+        File.WriteAllText(corruptManifest.Manifest, "{invalid");
+        File.WriteAllBytes(Path.Combine(Path.GetDirectoryName(legacyCopy.Manifest)!, "replay.vrf"), [4, 6]);
+        File.WriteAllText(legacyCopy.Manifest, JsonSerializer.Serialize(new
+        {
+            schema = "mvm-replay-pack-1", source_sha256 = legacyCopy.Sha, source_bytes = legacyCopy.Bytes,
+            tool_version = "legacy-1", replay_sha256 = legacyCopy.Sha, replay_bytes = legacyCopy.Bytes,
+            replay = new { file = "legacy/saved.vrf", sha256 = legacyCopy.Sha, bytes = legacyCopy.Bytes }
+        }));
+        var recoveryType = T("ReplayPreparationRecovery");
+        object? AwaitRecovery(string method, params object[] arguments)
+        {
+            var task = (Task)recoveryType.GetMethod(method, All)!.Invoke(null, arguments)!;
+            task.GetAwaiter().GetResult();
+            return task.GetType().GetProperty("Result", All)!.GetValue(task);
+        }
+        string? CachedPath(object? source) => (string?)source?.GetType().GetProperty("SourcePath", All)!.GetValue(source);
+        string? RecoverBySha(string digest)
+        {
+            try { return CachedPath(AwaitRecovery("FindCachedSourceAsync", recoveryApp, recoveryCache, digest, CancellationToken.None)); }
+            catch (Exception error) when (error is IOException or InvalidDataException) { return null; }
+        }
+        var recovered = AwaitRecovery("FindCachedSourcesAsync", recoveryApp, recoveryCache, CancellationToken.None)!;
+        var recoveredSources = (System.Collections.IEnumerable)recovered.GetType().GetProperty("Sources", All)!.GetValue(recovered)!;
+        var recoveredPaths = recoveredSources.Cast<object>().Select(source => CachedPath(source)!).ToHashSet(StringComparer.Ordinal);
+        var recoveryErrors = (IReadOnlyDictionary<string, string>)recovered.GetType().GetProperty("Errors", All)!.GetValue(recovered)!;
+        Check("Startup and saved projects recover exact cached VRFs when the manifest is missing or corrupt",
+            recoveredPaths.Contains(missingManifest.Source) && recoveredPaths.Contains(corruptManifest.Source) &&
+            RecoverBySha(missingManifest.Sha) == missingManifest.Source && RecoverBySha(corruptManifest.Sha) == corruptManifest.Source);
+        Check("Cached source recovery refuses a canonical filename with different replay bytes",
+            !recoveredPaths.Contains(wrongCopy.Source) && recoveryErrors.ContainsKey(wrongCopy.Sha) && RecoverBySha(wrongCopy.Sha) is null);
+        Check("Cached source recovery preserves a verified legacy relative VRF path",
+            recoveredPaths.Contains(legacyCopy.Source) && RecoverBySha(legacyCopy.Sha) == legacyCopy.Source);
+
         var smokeCheck = T("HavenOmenSmokeVerification").GetMethod("Run", All)!;
         Check("Native smoke phase and projected decal checks", (int)smokeCheck.Invoke(null, [Path.Combine(output, "native-smoke")])! == 0);
         T("SourceLightmapLoadVerification").GetMethod("Run", All)!.Invoke(null, [Path.Combine(output, "lightmap-load")]);

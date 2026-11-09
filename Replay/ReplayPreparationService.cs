@@ -38,10 +38,11 @@ sealed class ReplayPreparationService : IDisposable
   internal bool Installed;
   internal DateTime RetryAfter;
  }
- sealed class Job(Entry entry, string path, Stamp stamp, CancellationTokenSource cancel, ReplayPreparationInventory inventory, string inventoryIdentity)
+ sealed class Job(Entry entry, string path, Stamp stamp, CancellationTokenSource cancel, ReplayPreparationInventory inventory, string inventoryIdentity, bool republishesSource)
  {
   internal readonly Entry Entry = entry; internal readonly string Path = path; internal readonly Stamp Stamp = stamp; internal readonly CancellationTokenSource Cancel = cancel;
   internal readonly ReplayPreparationInventory Inventory = inventory; internal readonly string InventoryIdentity = inventoryIdentity;
+  internal readonly bool RepublishesSource = republishesSource;
   internal bool ResourceInterrupted, UserCancelled, Accepted;
  }
 
@@ -133,7 +134,7 @@ sealed class ReplayPreparationService : IDisposable
     if (disposed) return;
     if (active is { } job && !job.Accepted && !job.Cancel.IsCancellationRequested)
     {
-     if (!SameSource(job.Path, job.Stamp))
+     if (!job.RepublishesSource && !SameSource(job.Path, job.Stamp))
      { job.Entry.RestartAfterSourceChange = true; job.Entry.State = ReplayPreparationState.Cancelled; job.Entry.Message = "Source changed; waiting for a stable file"; job.Cancel.Cancel(); }
      else
      {
@@ -160,6 +161,8 @@ sealed class ReplayPreparationService : IDisposable
   foreach (var path in paths.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
   {
    stop.Token.ThrowIfCancellationRequested();
+   // The worker can atomically replace this directory while publishing. Check its final copy at acceptance.
+   lock (sync) if (active is { RepublishesSource: true } job && string.Equals(path, job.Path, StringComparison.OrdinalIgnoreCase)) continue;
    Stamp stamp;
    try { ReplayPreparationPaths.NoReparse(path); stamp = ReadStamp(path); }
    catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { lock (sync) observations.Remove(path); continue; }
@@ -195,7 +198,8 @@ sealed class ReplayPreparationService : IDisposable
   var resources = GetResources();
   if (!resources.CanRun) { entry.State = ReplayPreparationState.WaitingForResources; entry.Stage = "resources"; entry.Message = Limit(resources.Reason); return; }
   entry.State = ReplayPreparationState.Preparing; entry.Stage = "starting"; entry.Message = "Preparing replay in the background";
-  var cancel = CancellationTokenSource.CreateLinkedTokenSource(stop.Token); active = new(entry, source.Key, source.Value.Stamp, cancel, inventory, inventoryIdentity);
+  var republishesSource = string.Equals(source.Key, Path.Combine(publishRoot, entry.Sha, "replay.vrf"), StringComparison.OrdinalIgnoreCase);
+  var cancel = CancellationTokenSource.CreateLinkedTokenSource(stop.Token); active = new(entry, source.Key, source.Value.Stamp, cancel, inventory, inventoryIdentity, republishesSource);
   var job = active; _ = Task.Run(() => RunAsync(job));
  }
  ReplayPreparationResources GetResources()
@@ -216,7 +220,10 @@ sealed class ReplayPreparationService : IDisposable
    try { result = await worker.RunAsync(request, (stage, message) => { lock (sync) { if (!ReferenceEquals(active, job) || job.Cancel.IsCancellationRequested) return; job.Entry.Stage = Limit(stage); job.Entry.Message = Limit(message); } Notify(); }, deadline.Token).ConfigureAwait(false); }
    catch (OperationCanceledException) when (!job.Cancel.IsCancellationRequested) { throw new InvalidDataException("Preparation exceeded its time budget; Retry starts a new attempt"); }
    job.Cancel.Token.ThrowIfCancellationRequested();
-   if (!SameSource(job.Path, job.Stamp) || !string.Equals(await ReplayPreparationPaths.HashAsync(job.Path, deadline.Token).ConfigureAwait(false), job.Entry.Sha, StringComparison.OrdinalIgnoreCase))
+   var replacesSource = job.RepublishesSource && result.Status == "ready";
+   var sourceStamp = replacesSource ? TryReadStamp(job.Path) : job.Stamp;
+   if (sourceStamp is not { } acceptedStamp || acceptedStamp.Bytes != job.Stamp.Bytes || !SameSource(job.Path, acceptedStamp) ||
+       !string.Equals(await ReplayPreparationPaths.HashAsync(job.Path, deadline.Token).ConfigureAwait(false), job.Entry.Sha, StringComparison.OrdinalIgnoreCase))
    { lock (sync) { job.Entry.RestartAfterSourceChange = true; job.Entry.State = ReplayPreparationState.Cancelled; job.Entry.Message = "Source changed; waiting for a stable file"; job.Cancel.Cancel(); } job.Cancel.Token.ThrowIfCancellationRequested(); }
    if (result.Status == "ready")
    {
@@ -232,7 +239,8 @@ sealed class ReplayPreparationService : IDisposable
    lock (sync)
    {
     if (disposed || job.Cancel.IsCancellationRequested) return;
-    if (!SameSource(job.Path, job.Stamp)) { job.Entry.RestartAfterSourceChange = true; job.Entry.State = ReplayPreparationState.Cancelled; job.Entry.Message = "Source changed; waiting for a stable file"; return; }
+    if (sourceStamp is not { } finalStamp || !SameSource(job.Path, finalStamp)) { job.Entry.RestartAfterSourceChange = true; job.Entry.State = ReplayPreparationState.Cancelled; job.Entry.Message = "Source changed; waiting for a stable file"; return; }
+    if (replacesSource) observations[job.Path] = new(finalStamp, options.UtcNow()) { Key = job.Entry.Sha + "-" + version };
     if (job.InventoryIdentity != inventoryIdentity && result.Status is "ready" or "needs_map_assets" or "needs_agent_assets")
     { job.Entry.State = ReplayPreparationState.Queued; job.Entry.Stage = "queued"; job.Entry.Message = "Asset inventory changed; rechecking prepared replay"; return; }
     Apply(job.Entry, result);
@@ -313,7 +321,12 @@ sealed class ReplayPreparationService : IDisposable
   entry.MatchPrepared = result.MatchPrepared || result.Status == "ready";
  }
  static Stamp ReadStamp(string path) { var info = new FileInfo(path); return new(info.Length, info.LastWriteTimeUtc.Ticks, info.CreationTimeUtc.Ticks); }
- static bool SameSource(string path, Stamp stamp) { try { ReplayPreparationPaths.NoReparse(path); return ReadStamp(path) == stamp; } catch { return false; } }
+ static Stamp? TryReadStamp(string path)
+ {
+  try { ReplayPreparationPaths.NoReparse(path); return ReadStamp(path); }
+  catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return null; }
+ }
+ static bool SameSource(string path, Stamp stamp) => TryReadStamp(path) == stamp;
  static string Limit(string value) => value.Length <= 2048 ? value : value[..2048];
  void Notify() { ReplayPreparationSnapshot snapshot; lock (sync) { if (disposed) return; snapshot = CreateSnapshot(); if (notified is not null && notified.Status == snapshot.Status && notified.Items.SequenceEqual(snapshot.Items)) return; notified = snapshot; } try { Changed?.Invoke(snapshot); } catch { } }
  public void Dispose()
