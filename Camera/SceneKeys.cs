@@ -4,8 +4,8 @@ namespace ValorantMvm;
 
 // Scene keys: Scene and Look properties keyed over replay time. Mirrors Scene keys (lens/CameraEditorSceneKeysJs.h,
 // Movie/SceneKeyframeMath.h, SceneKeyframeTrackMath.h), re-implemented over CompositionSettings. Tracks are sparse: only an animated
-// property has one. locked semantics apply: before a property's first key, after its last key and while it has a single
-// key it follows its Scene/Look value; inside the span floats and angles follow a cubic Bezier (angles wrap the shortest way unless a
+// property has one. Like After Effects, the first and last values hold outside the keyed span; a single key holds at all times.
+// Inside the span floats and angles follow a cubic Bezier (angles wrap the shortest way unless a
 // key turns the other way), colours blend in OKLab with one ease curve and Hold steps. Ease sides follow After Effects: a linear side
 // stays linear and only a flat side eases (sampler makes a missing side flat once the other is active, so its Ease in and
 // Ease out curves coincide). Handles sit at one third of the segment, so time stays linear inside a segment.
@@ -200,10 +200,12 @@ sealed class SceneKeyAnimation
    default:return (right?1:-1)*span/3;
   }
  }
- // null = inactive (the property follows its Scene/Look value at this time).
+ // null = invalid time. Nonempty tracks hold their nearest endpoint outside the keyed span.
  double[]? Sample(Track t,double time)
  {
-  var times=t.Times;var n=times.Length;if(n<2||!double.IsFinite(time)||time<times[0]||time>times[n-1])return null;
+  var times=t.Times;var n=times.Length;if(!double.IsFinite(time))return null;
+  if(time<=times[0])return (double[])t.Values[0].Clone();
+  if(time>=times[n-1])return (double[])t.Values[n-1].Clone();
   var r=Array.BinarySearch(times,(long)Math.Floor(time));r=r>=0?r+1:~r;while(r<n&&times[r]<=time)r++;
   if(r>=n)return (double[])t.Values[n-1].Clone();if(r==0)return (double[])t.Values[0].Clone();
   var i=r-1;var a=t.Values[i];var b=t.Values[r];if(t.Right[i]==Side.Step||time==times[i])return (double[])a.Clone();

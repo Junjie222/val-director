@@ -291,8 +291,8 @@ sealed class ColorField : Grid
 
 // The key toggle at the right of an animatable row (UE Details key button / Blender keyframe dot). Hollow grey: not animated (click
 // animates it with a key at the playhead). Filled amber: a key at the playhead (click deletes it). Amber outline: animated between keys
-// (click adds a key). Dim: animated, but this moment is outside its keys, so it follows the Scene/Look value. Red: one key, needs another.
-enum KeyMark{None,OnKey,Between,Outside,Incomplete}
+// (click adds a key). Dim outline: outside the keyed span, holding the nearest key's value. A single key holds at every moment.
+enum KeyMark{None,OnKey,Between,Outside}
 sealed class KeyToggle : FrameworkElement
 {
  KeyMark mark;bool gated;
@@ -310,13 +310,12 @@ sealed class KeyToggle : FrameworkElement
  {
   var w=ActualWidth;var h=ActualHeight;dc.DrawRectangle(Brushes.Transparent,null,new Rect(0,0,w,h));if(!IsEnabled)dc.PushOpacity(.3);
   var cx=Math.Round(w/2)+.5;var cy=Math.Round(h/2)+.5;var r=IsMouseOver?6:5.5;var shape=TimelineInk.Poly(new(cx,cy-r),new(cx+r,cy),new(cx,cy+r),new(cx-r,cy));
-  const uint amber=0xFFF0A330,red=0xFFE05A4A;
+  const uint amber=0xFFF0A330;
   switch(mark)
   {
    case KeyMark.OnKey:dc.DrawGeometry(TimelineInk.B(gated?0xFF8A7650u:amber),TimelineInk.P(0xFF101010,1),shape);break;
    case KeyMark.Between:dc.DrawGeometry(TimelineInk.B(0xFF1C1C1C),TimelineInk.P(gated?0xFF8A7650u:amber,1.6),shape);break;
    case KeyMark.Outside:dc.DrawGeometry(null,TimelineInk.P(TimelineInk.Alpha(amber,0x80),1.3),shape);break;
-   case KeyMark.Incomplete:dc.DrawGeometry(null,TimelineInk.P(red,1.6),shape);break;
    default:dc.DrawGeometry(null,TimelineInk.P(IsMouseOver?0xFFB0B0B0u:0xFF5E5E5Eu,1.2),shape);break;
   }
   if(!IsEnabled)dc.Pop();

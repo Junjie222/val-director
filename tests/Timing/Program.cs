@@ -47,6 +47,7 @@ static class Program
             if (!passed) failed++;
             Console.WriteLine((passed ? "PASS " : "FAIL ") + name + (detail is null ? "" : ": " + JsonSerializer.Serialize(detail)));
         }
+        SceneKeyHoldChecks.Run(T, Check);
         Check("42 ms at 24 FPS emits the final timestamp exactly once", Times(24, (0, 42)).SequenceEqual(new long[] { 0, 42 }), Times(24, (0, 42)));
         Check("Translated 42 ms segment has the same endpoint policy", Times(24, (1000, 1042)).SequenceEqual(new long[] { 1000, 1042 }), Times(24, (1000, 1042)));
         Check("Single-point supported segment remains one frame", Times(24, (7, 7)).SequenceEqual(new long[] { 7 }));

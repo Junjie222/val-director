@@ -109,7 +109,7 @@ sealed class SceneKeyRows(Func<CompositionSettings> get,Action<CompositionSettin
    menu.Items.Add(turn);
   }
   menu.Items.Add(new Separator());
-  Item("Use this value outside the keys",()=>{var shown=Shown();ApplyToValues(s=>c.Write(s,c.Read(shown)));},track is not null);
+  Item("Use this value when animation is removed",()=>{var shown=Shown();ApplyToValues(s=>c.Write(s,c.Read(shown)));},track is not null);
   Item(track is null?"Stop animating":$"Stop animating (remove {keys.Count} key{(keys.Count==1?"":"s")})",()=>e.RemoveTrack(c.Id),track is not null);
   menu.IsOpen=true;
  }
@@ -123,14 +123,14 @@ sealed class SceneKeyRows(Func<CompositionSettings> get,Action<CompositionSettin
    else
    {
     var t=b.Time;var keys=track.Keys;var n=keys.Count;var at=keys.FindIndex(k=>k.TimeMs==t);
-    if(n==1){mark=KeyMark.Incomplete;tip=$"{c.Label}: 1 key at {Clock(keys[0].TimeMs)}. Key it at another moment to animate it."+(at>=0?" Click deletes this key.":" Click keys it here.");}
-    else if(at>=0){mark=KeyMark.OnKey;tip=$"{c.Label}: key {at+1} of {n} at {Clock(t)} ({SceneKeyEase.Label(keys[at].Ease)}). Click deletes it; right-click for ease and more.";}
+    if(at>=0){mark=KeyMark.OnKey;tip=$"{c.Label}: key {at+1} of {n} at {Clock(t)} ({SceneKeyEase.Label(keys[at].Ease)}). Click deletes it; right-click for ease and more.";}
+    else if(n==1){mark=KeyMark.Outside;tip=$"{c.Label}: 1 key at {Clock(keys[0].TimeMs)}. Its value holds before and after this key. Click keys it here.";}
     else if(t>keys[0].TimeMs&&t<keys[^1].TimeMs){mark=KeyMark.Between;tip=$"{c.Label}: animated, {n} keys. Click keys the value shown here.";}
-    else{mark=KeyMark.Outside;tip=$"{c.Label}: {n} keys ({Clock(keys[0].TimeMs)} – {Clock(keys[^1].TimeMs)}). Outside them it follows its Scene/Look value. Click keys it here.";}
+    else{mark=KeyMark.Outside;tip=$"{c.Label}: {n} keys ({Clock(keys[0].TimeMs)} – {Clock(keys[^1].TimeMs)}). The first value holds before the keys and the last value holds after them. Click keys it here.";}
     if(!SceneKeyCatalog.GateOpen(baseline,c))tip+=" "+SceneKeyCatalog.GateNote(baseline,c)+": the keys have no effect.";
    }
    r.Toggle.Mark=mark;r.Toggle.Gated=track is not null&&!SceneKeyCatalog.GateOpen(baseline,c);if(!Equals(r.Toggle.ToolTip,tip))r.Toggle.ToolTip=tip;r.Toggle.IsEnabled=r.Field.IsEnabled||track is not null;
-   r.Tint(mark is KeyMark.OnKey or KeyMark.Between?mark:KeyMark.None);
+   r.Tint(mark==KeyMark.Outside?KeyMark.Between:mark);
   }
  }
  // "3 animated · 8 keys"

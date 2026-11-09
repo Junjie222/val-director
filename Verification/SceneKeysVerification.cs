@@ -7,8 +7,8 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Media.Media3D;
 namespace ValorantMvm;
-// --verify-scene-keys <new-dir>: animated Scene/Look keys. CPU: locked sampling rules (baseline outside a span, single key
-// incomplete, eases, hold, auto tangents, wrapped angles with turn direction, OKLab colour), the project format (omitted when unused,
+// --verify-scene-keys <new-dir>: animated Scene/Look keys. CPU: endpoint and single-key holds, eases, hold steps,
+// auto tangents, wrapped angles with turn direction, OKLab colour, the project format (omitted when unused,
 // strict refusal) and the editor (undo, drag merge, retime collisions). Real GPU, off-screen studio: key toggles on every Scene/Look
 // row, a day-to-dusk look, an exposure punch on a recorded ultimate keyed through the Look panel, a rack focus from Jett to her
 // victim in the path tracer, per-frame sampling in raster and traced capture and in a rendered work area, timeline lanes, undo order,
@@ -32,16 +32,16 @@ static class SceneKeysVerification
   var passed=false;string? failure=null;StudioWindow? w=null;
   try
   {
-   // ================= CPU: sampling
+   // ================= CPU: sampling (endpoint holds and SceneKeyframeMath interpolation)
    var b=new CompositionSettings();
-   Require(SceneKeyCatalog.All.Length==63+MovementKeyCatalog.All.Length&&SceneKeyCatalog.All.Select(c=>c.Id).Distinct().Count()==SceneKeyCatalog.All.Length,"Scene key catalog contains 63 Scene/Look properties plus movement channels, each with a unique id");
+   Require(SceneKeyCatalog.All.Length==67+MovementKeyCatalog.All.Length&&SceneKeyCatalog.All.Select(c=>c.Id).Distinct().Count()==SceneKeyCatalog.All.Length,"Scene key catalog contains 67 Scene/Look properties plus movement channels, each with a unique id");
    bool Accepted(CompositionSettings s){try{s.Validate();return true;}catch(InvalidDataException){return false;}}
-   var rangeMisses=SceneKeyCatalog.All.Where(c=>!c.Id.StartsWith("pov.",StringComparison.Ordinal)&&!c.Id.StartsWith("smooth.",StringComparison.Ordinal)).Where(c=>!new[]{c.Min,c.Max}.All(v=>{var arr=Enumerable.Repeat(v,c.Components).ToArray();var s=c.Write(b,arr);return Accepted(s)&&c.Same(c.Read(s),arr);})||new[]{Math.BitDecrement(c.Min),Math.BitIncrement(c.Max)}.Any(v=>Accepted(c.Write(b,Enumerable.Repeat(v,c.Components).ToArray())))).Select(c=>c.Id).ToArray();
-   stats["RangeMisses"]=rangeMisses;Require(rangeMisses.Length==0,"Every property's range is exactly the range CompositionSettings accepts: both ends are accepted and round-trip, and the next value past either end is refused");
+   var rangeMisses=SceneKeyCatalog.All.Where(c=>!c.Id.StartsWith("pov.",StringComparison.Ordinal)&&!c.Id.StartsWith("smooth.",StringComparison.Ordinal)).Where(c=>!new[]{c.Min,c.Max}.All(v=>{var arr=Enumerable.Repeat(v,c.Components).ToArray();var s=c.Write(b,arr);return Accepted(s)&&c.Same(c.Read(s),arr);})||new[]{c.Min-Math.Max(1e-9,Math.Abs(c.Min)*1e-9),c.Max+Math.Max(1e-9,Math.Abs(c.Max)*1e-9)}.Any(v=>Accepted(c.Write(b,Enumerable.Repeat(v,c.Components).ToArray())))).Select(c=>c.Id).ToArray();
+   stats["RangeMisses"]=rangeMisses;Require(rangeMisses.Length==0,"Every property's range is exactly the range CompositionSettings accepts: both ends are accepted and round-trip, and a value just past either end is refused");
    var lin=A("look.exposure",K(1000,0),K(3000,2));
-   Require(ReferenceEquals(SceneKeyAnimation.Empty.Sample(b,5),b)&&ReferenceEquals(lin.Sample(b,999),b)&&ReferenceEquals(lin.Sample(b,3001),b),"Before the first and after the last key a property follows its Scene/Look value (no hold), and the baseline object is returned unchanged");
+   Require(ReferenceEquals(SceneKeyAnimation.Empty.Sample(b,5),b)&&lin.Sample(b with{ExposureEv=-3},999).ExposureEv==0&&lin.Sample(b,3001).ExposureEv==2,"An unanimated property keeps its baseline; animated properties hold the first value before the keys and the last value after them");
    Require(lin.Sample(b,1000).ExposureEv==0&&Near(lin.Sample(b,2000).ExposureEv,1)&&lin.Sample(b,3000).ExposureEv==2&&Near(lin.Sample(b,2500.5).ExposureEv,1.5005),"Linear keys interpolate exactly, inclusive of both end keys");
-   var single=A("look.exposure",K(2000,3));Require(single.Sample(b,2000).ExposureEv==0&&single.Sample(b,2500).ExposureEv==0,"A single key is incomplete: the property keeps its Scene/Look value");
+   var single=A("look.exposure",K(2000,3));Require(single.Sample(b,1999).ExposureEv==3&&single.Sample(b,2000).ExposureEv==3&&single.Sample(b,2500).ExposureEv==3,"A single key holds its authored value before, at and after its time");
    var ease=A("look.exposure",K(0,0,SceneKeyEase.Ease),K(1000,1,SceneKeyEase.Ease));Require(Near(ease.Sample(b,250).ExposureEv,.15625)&&Near(ease.Sample(b,500).ExposureEv,.5),"Ease in / out is the flat-handle cubic (smoothstep: 0.15625 at a quarter)");
    var easeIn=A("look.exposure",K(0,0),K(1000,1,SceneKeyEase.EaseIn));var easeOut=A("look.exposure",K(0,0,SceneKeyEase.EaseOut),K(1000,1));
    Require(Near(easeIn.Sample(b,250).ExposureEv,.296875)&&Near(easeOut.Sample(b,250).ExposureEv,.109375)&&Near(easeIn.Sample(b,250).ExposureEv,1-easeOut.Sample(b,750).ExposureEv),"Ease in flattens only the arrival and ease out only the departure; they mirror each other (a linear side stays linear)");
@@ -119,9 +119,9 @@ static class SceneKeysVerification
    // ---- exposure punch on a recorded ultimate, keyed through the Look panel like a user
    var ult=match.Events.Where(e=>e.Kind==MatchEventKind.Ultimate&&(e.TimeMs+3000<t0||e.TimeMs-3000>t1+2000)).OrderBy(e=>Math.Abs(e.TimeMs-t0)).First();var u=ult.TimeMs;w.ShowPropertySection("look");
    var expo=look.FieldForChecks("CompositionExposure");var expoKey=look.Keys.ToggleForChecks("look.exposure");
-   w.SeekTo(u-500);expoKey.ClickForChecks();Require(w.SceneKeys.Track("look.exposure") is {Keys.Count:1}&&expoKey.Mark==KeyMark.Incomplete&&w.Dirty,"Clicking ◇ animates Exposure with a first key; one key is flagged as incomplete");
+   w.SeekTo(u-500);expoKey.ClickForChecks();Require(w.SceneKeys.Track("look.exposure") is {Keys.Count:1}&&expoKey.Mark==KeyMark.OnKey&&w.Dirty,"Clicking ◇ animates Exposure with a first key, marked as an ordinary authored key");
    w.SeekTo(u);Require(expo.TypeForChecks("1.5")&&w.SceneKeys.KeyAt("look.exposure",u)!.Value[0]==1.5&&RenderSettings.Composition.ExposureEv==0&&expoKey.Mark==KeyMark.OnKey&&expo.KeyState==KeyMark.OnKey,"Typing a value into an animated field keys it at the playhead and leaves the Look value alone");
-   w.SeekTo(u+900);Require(expoKey.Mark==KeyMark.Outside&&expo.Value==0&&expo.KeyState==KeyMark.None,"After the last key Exposure shows its Look value again");expoKey.ClickForChecks();Require(w.SceneKeys.Track("look.exposure")!.Keys.Count==3&&expoKey.Mark==KeyMark.OnKey,"Clicking ◇ keys the value shown there, closing the punch");
+   w.SeekTo(u+900);Require(expoKey.Mark==KeyMark.Outside&&expo.Value==1.5&&expo.KeyState==KeyMark.Between,"After the last key Exposure holds that key's value with an animated tint");expoKey.ClickForChecks();Require(w.SceneKeys.Track("look.exposure")!.Keys.Count==3&&expoKey.Mark==KeyMark.OnKey&&w.SceneKeys.KeyAt("look.exposure",u+900)!.Value[0]==1.5,"Clicking ◇ keys the held value shown there");Require(expo.TypeForChecks("0")&&w.SceneKeys.KeyAt("look.exposure",u+900)!.Value[0]==0,"An explicit return key closes the exposure punch");
    Require(w.SceneKeys.SetEase("look.exposure",u-500,SceneKeyEase.Linear)&&w.SceneKeys.SetEase("look.exposure",u,SceneKeyEase.EaseOut),"Keys take an ease from the key menu (linear attack, eased release)");
    w.SeekTo(u+200);Require(expo.KeyState==KeyMark.Between&&expo.Value>0&&expo.Value<1.5,"Between keys the Look page shows the animated value");
    w.SeekTo(u);w.Timeline.Fit(u-1500,u+1900);ShowLanes();await Shot("studio-look-exposure-punch");
@@ -150,7 +150,7 @@ static class SceneKeysVerification
    w.SeekTo(tm);await Settle();var elevationField=scene.FieldForChecks("SceneSunElevation");var dayEl=w.SceneKeys.KeyAt("sun.elevation",t0)!.Value[0];
    Require(elevationField.Value<dayEl&&elevationField.Value>2&&elevationField.KeyState==KeyMark.Between&&scene.Keys.ToggleForChecks("sun.elevation").Mark==KeyMark.Between,"Between keys the Scene page shows the interpolated value with the animated tint");
    w.SeekTo(t0);Require(scene.Keys.ToggleForChecks("sun.elevation").Mark==KeyMark.OnKey&&elevationField.KeyState==KeyMark.OnKey&&elevationField.Value==dayEl,"On a key the toggle is filled and the field shows the key's value");
-   w.SeekTo(t0-1000);Require(scene.Keys.ToggleForChecks("sun.elevation").Mark==KeyMark.Outside&&elevationField.KeyState==KeyMark.None&&elevationField.Value==RenderSettings.Composition.SunElevation,"Outside the keys the toggle is dim and the field shows the Scene value");
+   w.SeekTo(t0-1000);Require(scene.Keys.ToggleForChecks("sun.elevation").Mark==KeyMark.Outside&&elevationField.KeyState==KeyMark.Between&&elevationField.Value==dayEl,"Before the first key the toggle has a dim outline and the animated field holds the first key's value");
    Require(w.Timeline.SceneLaneCountForChecks==8&&w.Timeline.SceneTimesForChecks.Contains(t0)&&w.Timeline.SceneTimesForChecks.Contains(t1),"The timeline shows a Scene keys lane with one lane per animated property");
    var day=await View(t0);var dusk=await View(t1);var between=await View(tm);var before=await View(t0-1000);
    Save(day,vw,vh,Path.Combine(root,"day-to-dusk-1-day.png"));Save(between,vw,vh,Path.Combine(root,"day-to-dusk-2-mid.png"));Save(dusk,vw,vh,Path.Combine(root,"day-to-dusk-3-dusk.png"));
