@@ -50,7 +50,7 @@ static partial class AtmosphereVerification
    Require(SceneEnvironmentEdits.PreserveEnvironment(used,new CompositionSettings()).Clouds&&SceneEnvironmentEdits.ResetFog(used).Weather==1&&SceneEnvironmentEdits.ResetSun(used) is {Clouds:true,Weather:1,Night:0,CustomLighting:false},
     "Reset look and Reset fog keep the atmosphere; Reset sun keeps clouds and weather and ends the night with the custom light");
    var atmKeys=SceneKeyCatalog.All.Where(c=>c.Id is "sky.night" or "sky.stars"||c.Id.StartsWith("clouds.",StringComparison.Ordinal)||c.Id.StartsWith("rain.",StringComparison.Ordinal)).ToArray();
-   Require(atmKeys.Length==16&&atmKeys.All(c=>c.Mirrors.Length>0),"16 atmosphere properties are keyable, each naming the control it mirrors");stats["Keyable"]=new JsonArray([..atmKeys.Select(c=>(JsonNode)c.Id)]);
+   Require(atmKeys.Count(c=>c.Mirrors.Length>0)==16,"16 keyable atmosphere properties name the control they mirror; later additions without a counterpart name none");stats["Keyable"]=new JsonArray([..atmKeys.Select(c=>(JsonNode)c.Id)]);
    var cov=SceneKeyCatalog.Get("clouds.coverage");
    Require(!SceneKeyCatalog.GateOpen(d,cov)&&SceneKeyCatalog.GateOpen(SceneKeyCatalog.OpenGate(d,cov),cov)&&SceneKeyCatalog.GateNote(d,cov)=="Clouds are off"&&SceneKeyCatalog.OpenGate(d,SceneKeyCatalog.Get("rain.puddles")).Weather==1&&SceneKeyCatalog.GateNote(d,SceneKeyCatalog.Get("rain.puddles"))=="Weather is off",
     "Cloud and rain keys follow the Clouds and Weather switches; keying one turns its switch on");
