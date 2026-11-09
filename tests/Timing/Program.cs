@@ -189,6 +189,22 @@ static class Program
             Check("Reordering configured roots invalidates the agent inventory cache",
                 AgentEntries(reordered).Select(AgentPath).SequenceEqual(new[] { defaultAgent, aAgent, zMissing, zLater }));
 
+            var repairedAsset = Path.Combine(Path.GetDirectoryName(zLater)!, "asset.bin");
+            var corruptTime = DateTime.UtcNow.AddMinutes(-1);
+            File.WriteAllBytes(repairedAsset, [9, 9, 9]);
+            File.SetLastWriteTimeUtc(repairedAsset, corruptTime);
+            var corrupt = OrderedInventory($"{aRoot};{zRoot};{outside}");
+            File.WriteAllBytes(repairedAsset, [1, 2, 3]);
+            File.SetLastWriteTimeUtc(repairedAsset, corruptTime.AddSeconds(2));
+            var repaired = OrderedInventory($"{aRoot};{zRoot};{outside}");
+            var revision = repaired.GetType().GetProperty("AssetRevision", All);
+            var wireOptions = (JsonSerializerOptions)T("ReplayPreparationJson").GetField("Options", All)!.GetValue(null)!;
+            Check("An in-place asset repair changes the local revision without changing the worker request",
+                revision?.GetValue(corrupt) is string corruptRevision && revision.GetValue(repaired) is string repairedRevision &&
+                corruptRevision != repairedRevision && JsonSerializer.Serialize(corrupt, corrupt.GetType(), wireOptions) ==
+                JsonSerializer.Serialize(repaired, repaired.GetType(), wireOptions) &&
+                ReferenceEquals(repaired, OrderedInventory($"{aRoot};{zRoot};{outside}")));
+
             const string baseDirectoryKey = "APP_CONTEXT_BASE_DIRECTORY";
             var previousBaseDirectory = AppContext.GetData(baseDirectoryKey);
             var packRegistry = T("ReplayPacks");

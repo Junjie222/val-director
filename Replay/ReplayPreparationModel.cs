@@ -19,6 +19,9 @@ sealed record ReplayPreparationInventory(IReadOnlyList<ReplayPreparationMap> Map
 {
  [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
  public string? AgentSelection { get; init; }
+ // The scheduler watches local dependency stamps; the worker still receives only pinned manifests.
+ [JsonIgnore]
+ internal string AssetRevision { get; init; } = "";
 }
 sealed class ReplayPreparationOptions
 {

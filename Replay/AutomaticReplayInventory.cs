@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 
 namespace ValorantMvm;
@@ -34,13 +35,16 @@ static class AutomaticReplayInventory
   lock (gate)
   {
    var files = Manifests(appRoot);
+   var fileStamps = files.ToDictionary(path => path, Stamp, StringComparer.OrdinalIgnoreCase);
    cache.TryGetValue(appRoot, out var previous);
-   var generation = Generation(files, previous?.Dependencies ?? []);
+   var generation = Generation(files, previous?.Dependencies ?? [], path => fileStamps.TryGetValue(path, out var stamp) ? stamp : Stamp(path));
    if (previous is not null && previous.Generation == generation) return previous.Inventory;
    var maps = new List<ReplayPreparationMap>();
    var agents = new List<ReplayPreparationAgent>();
-   var dependencies = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+   var dependencies = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
    AddPitt(appRoot, maps, dependencies);
+   var pittReceipt = Path.Combine(appRoot, PittReceiptName);
+   fileStamps[pittReceipt] = Stamp(pittReceipt);
    foreach (var path in files)
    {
     try
@@ -89,16 +93,18 @@ static class AutomaticReplayInventory
      // A missing/changed/malformed manifest contributes no advertised assets; the worker reports the missing requirement.
     }
    }
-   var inventory = new ReplayPreparationInventory(maps.ToArray(), agents.ToArray()) { AgentSelection = "desktop-order-1" };
-   // AddPitt may have created/replaced its receipt; cache the final stamps rather than the pre-write generation.
-   var dependencyList = dependencies.Order(StringComparer.OrdinalIgnoreCase).ToArray();
-   cache[appRoot] = new(Generation(Manifests(appRoot), dependencyList), dependencyList, inventory);
+   var dependencyList = dependencies.Keys.Order(StringComparer.OrdinalIgnoreCase).ToArray();
+   // Record the observed stamps. A repair during discovery is picked up on the next scan.
+   generation = Generation(files, dependencyList, path => fileStamps.TryGetValue(path, out var stamp) ? stamp : dependencies[path]);
+   var inventory = new ReplayPreparationInventory(maps.ToArray(), agents.ToArray())
+   { AgentSelection = "desktop-order-1", AssetRevision = Hash(Encoding.UTF8.GetBytes(generation)) };
+   cache[appRoot] = new(generation, dependencyList, inventory);
    return inventory;
   }
  }
 
- static string Generation(IEnumerable<string> manifests, IEnumerable<string> dependencies) =>
-  string.Join("\n", manifests.Concat(dependencies.Order(StringComparer.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase).Select(Stamp));
+ static string Generation(IEnumerable<string> manifests, IEnumerable<string> dependencies, Func<string, string> stamp) =>
+  string.Join("\n", manifests.Concat(dependencies).Distinct(StringComparer.OrdinalIgnoreCase).Select(stamp));
 
  static string[] Manifests(string appRoot) =>
  [
@@ -159,7 +165,7 @@ static class AutomaticReplayInventory
  }
 
  static string Text(JsonElement value, string key) => value.ValueKind == JsonValueKind.Object && value.TryGetProperty(key, out var item) && item.ValueKind == JsonValueKind.String ? item.GetString() ?? "" : "";
- static (string[] Bodies, string[] Pov) AgentRoles(JsonElement manifest, string schema, string root, ISet<string> dependencies)
+ static (string[] Bodies, string[] Pov) AgentRoles(JsonElement manifest, string schema, string root, IDictionary<string, string> dependencies)
  {
   static bool Pinned(JsonElement entry, string name) =>
    entry.ValueKind == JsonValueKind.Object && entry.TryGetProperty(name, out var value) && Reference(value);
@@ -187,7 +193,15 @@ static class AutomaticReplayInventory
   return (Complete("players", true), Complete("pov", false));
  }
 
- static bool ReferencedFilesExist(JsonElement value, string root, ISet<string> dependencies)
+ static string TrackDependency(string root, string relative, IDictionary<string, string> dependencies)
+ {
+  var path = ReplayPacks.Inside(root, relative);
+  if (!dependencies.ContainsKey(path)) dependencies.Add(path, Stamp(path));
+  ReplayPreparationPaths.NoReparse(path);
+  return path;
+ }
+
+ static bool ReferencedFilesExist(JsonElement value, string root, IDictionary<string, string> dependencies)
  {
   if (value.ValueKind == JsonValueKind.Object)
   {
@@ -196,8 +210,7 @@ static class AutomaticReplayInventory
     if (file.ValueKind != JsonValueKind.String || !ReplayPreparationPaths.IsSha(pin.GetString())) return false;
     var relative = file.GetString()!;
     if (Path.IsPathRooted(relative)) return false;
-    var path = ReplayPreparationPaths.Inside(root, relative); dependencies.Add(path);
-    return File.Exists(path);
+    return File.Exists(TrackDependency(root, relative, dependencies));
    }
    foreach (var property in value.EnumerateObject())
     if (property.Name is not ("source" or "tools" or "layer_sources") && !ReferencedFilesExist(property.Value, root, dependencies)) return false;
@@ -207,14 +220,14 @@ static class AutomaticReplayInventory
   return true;
  }
 
- static bool MapFilesExist(JsonElement manifest, string root, ISet<string> dependencies)
+ static bool MapFilesExist(JsonElement manifest, string root, IDictionary<string, string> dependencies)
  {
   // Match DataPacks.ReadMap: provenance such as layer_sources and derived_layers is not runtime content.
   return manifest.TryGetProperty("scene", out var scene) && ReferencedFilesExist(scene, root, dependencies) &&
    (!manifest.TryGetProperty("layers", out var layers) || ReferencedFilesExist(layers, root, dependencies));
  }
 
- static ReplayPreparationMap? RegisteredMap(JsonElement manifest, string path, string manifestPin, ISet<string> dependencies)
+ static ReplayPreparationMap? RegisteredMap(JsonElement manifest, string path, string manifestPin, IDictionary<string, string> dependencies)
  {
   var code = Text(manifest, "codename");
   if (code.Length is not (> 0 and <= 64) || !code.All(c => char.IsAsciiLetterOrDigit(c) || c == '_')) return null;
@@ -228,9 +241,8 @@ static class AutomaticReplayInventory
   var relative = Text(evidence, "file");
   if (Path.IsPathRooted(relative)) return null;
   var root = Path.GetDirectoryName(path)!;
-  var evidencePath = ReplayPreparationPaths.Inside(root, relative);
   // Track invalid and missing proofs too: replacing/restoring them must invalidate the cached inventory.
-  dependencies.Add(evidencePath);
+  var evidencePath = TrackDependency(root, relative, dependencies);
   if (!File.Exists(evidencePath)) return null;
   var (document, evidencePin) = ReadManifest(evidencePath, 1024 * 1024);
   using (document)
@@ -284,7 +296,7 @@ static class AutomaticReplayInventory
   builds = found.Order(StringComparer.Ordinal).ToArray(); return true;
  }
 
- static void AddPitt(string appRoot, List<ReplayPreparationMap> maps, ISet<string> dependencies)
+ static void AddPitt(string appRoot, List<ReplayPreparationMap> maps, IDictionary<string, string> dependencies)
  {
   var bytes = JsonSerializer.SerializeToUtf8Bytes(new
   {

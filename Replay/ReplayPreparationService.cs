@@ -38,8 +38,12 @@ sealed class ReplayPreparationService : IDisposable
   internal bool Installed;
   internal DateTime RetryAfter;
  }
- sealed class Job(Entry entry, string path, Stamp stamp, CancellationTokenSource cancel)
- { internal readonly Entry Entry = entry; internal readonly string Path = path; internal readonly Stamp Stamp = stamp; internal readonly CancellationTokenSource Cancel = cancel; internal bool ResourceInterrupted, UserCancelled, Accepted; internal string InventoryIdentity = ""; }
+ sealed class Job(Entry entry, string path, Stamp stamp, CancellationTokenSource cancel, ReplayPreparationInventory inventory, string inventoryIdentity)
+ {
+  internal readonly Entry Entry = entry; internal readonly string Path = path; internal readonly Stamp Stamp = stamp; internal readonly CancellationTokenSource Cancel = cancel;
+  internal readonly ReplayPreparationInventory Inventory = inventory; internal readonly string InventoryIdentity = inventoryIdentity;
+  internal bool ResourceInterrupted, UserCancelled, Accepted;
+ }
 
  internal ReplayPreparationService(ReplayPreparationOptions options, IReplayPreparationWorker? worker = null)
  {
@@ -112,7 +116,8 @@ sealed class ReplayPreparationService : IDisposable
   try
   {
    lock (sync) if (disposed) return;
-   var nextInventory = JsonSerializer.Serialize(options.InventoryProvider(), ReplayPreparationJson.Options);
+   var inventory = options.InventoryProvider();
+   var nextInventory = inventory.AssetRevision + "\n" + JsonSerializer.Serialize(inventory, ReplayPreparationJson.Options);
    lock (sync)
    {
     if (inventoryIdentity != nextInventory)
@@ -136,7 +141,7 @@ sealed class ReplayPreparationService : IDisposable
       if (!resource.CanRun) { job.ResourceInterrupted = true; job.Entry.State = ReplayPreparationState.WaitingForResources; job.Entry.Message = Limit(resource.Reason); job.Cancel.Cancel(); }
      }
     }
-    if (active is null) StartNext();
+    if (active is null) StartNext(inventory);
    }
   }
   catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
@@ -181,7 +186,7 @@ sealed class ReplayPreparationService : IDisposable
    // Its returned publication is independently verified below; a C# receipt alone never makes Ready.
   }
  }
- void StartNext()
+ void StartNext(ReplayPreparationInventory inventory)
  {
   var entry = entries.Values.FirstOrDefault(e => (e.State is ReplayPreparationState.Queued or ReplayPreparationState.WaitingForResources) && e.RetryAfter <= options.UtcNow() && observations.Any(o => o.Value.Key == e.Sha + "-" + version && SameSource(o.Key, o.Value.Stamp)));
   if (entry is null) return;
@@ -190,12 +195,12 @@ sealed class ReplayPreparationService : IDisposable
   var resources = GetResources();
   if (!resources.CanRun) { entry.State = ReplayPreparationState.WaitingForResources; entry.Stage = "resources"; entry.Message = Limit(resources.Reason); return; }
   entry.State = ReplayPreparationState.Preparing; entry.Stage = "starting"; entry.Message = "Preparing replay in the background";
-  var cancel = CancellationTokenSource.CreateLinkedTokenSource(stop.Token); active = new(entry, source.Key, source.Value.Stamp, cancel);
+  var cancel = CancellationTokenSource.CreateLinkedTokenSource(stop.Token); active = new(entry, source.Key, source.Value.Stamp, cancel, inventory, inventoryIdentity);
   var job = active; _ = Task.Run(() => RunAsync(job));
  }
  ReplayPreparationResources GetResources()
  { try { return options.ResourceGate(); } catch (Exception error) { return new(false, "Resource check unavailable: " + Limit(error.Message)); } }
- ReplayPreparationRequest Request(string path, Stamp stamp, Entry entry, string attempt) => new("mvm-replay-preparation-request-1", path, entry.Sha, stamp.Bytes, stamp.Modified, version, attempt, publishRoot, Path.GetFullPath(options.AppRoot), options.InventoryProvider());
+ ReplayPreparationRequest Request(Job job, string attempt) => new("mvm-replay-preparation-request-1", job.Path, job.Entry.Sha, job.Stamp.Bytes, job.Stamp.Modified, version, attempt, publishRoot, Path.GetFullPath(options.AppRoot), job.Inventory);
  async Task RunAsync(Job job)
  {
   string? published = null;
@@ -206,8 +211,7 @@ sealed class ReplayPreparationService : IDisposable
   {
    var attempt = ReplayPreparationPaths.Inside(attemptsRoot, job.Entry.Sha[..12] + "-" + Guid.NewGuid().ToString("N")); ReplayPreparationPaths.EnsureDirectory(attemptsRoot, attempt);
    lock (sync) job.Entry.DetailsDirectory = attempt;
-   request = Request(job.Path, job.Stamp, job.Entry, attempt);
-   job.InventoryIdentity = JsonSerializer.Serialize(request.Inventory, ReplayPreparationJson.Options);
+   request = Request(job, attempt);
    using var deadline = CancellationTokenSource.CreateLinkedTokenSource(job.Cancel.Token); deadline.CancelAfter(options.JobTimeout);
    try { result = await worker.RunAsync(request, (stage, message) => { lock (sync) { if (!ReferenceEquals(active, job) || job.Cancel.IsCancellationRequested) return; job.Entry.Stage = Limit(stage); job.Entry.Message = Limit(message); } Notify(); }, deadline.Token).ConfigureAwait(false); }
    catch (OperationCanceledException) when (!job.Cancel.IsCancellationRequested) { throw new InvalidDataException("Preparation exceeded its time budget; Retry starts a new attempt"); }
