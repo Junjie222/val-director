@@ -183,6 +183,7 @@ static class Program
         Check("The successor starts without predecessor state and uses its own observations",
             Equip(splitMatch, 300) is null && !ShotWithin(splitMatch, 300) && Equip(splitMatch, 340) == "replacement" && EquipStart(splitMatch, 340) == 340 && ShotWithin(splitMatch, 345));
         Check("Legacy single-actor tracks still hold their recorded state", Equip(Match(split: false), 201) == "first" && ShotWithin(Match(split: false), 201));
+        CheckLoaderRegistry(T, Check, output);
         var workspace = Path.Combine(output, "asset-workspace");
         var app = Path.Combine(workspace, "app");
         var configured = Path.Combine(workspace, "configured");
@@ -1487,6 +1488,88 @@ static class Program
         CheckRegisteredMapScenePin(T("AutomaticReplayInventory"), Check, output);
         File.WriteAllText(Path.Combine(output, "timing.json"), JsonSerializer.Serialize(new { Passed = failed == 0, Failed = failed, Checks = results.Count, Results = results, Scope = "Compiled replay frame planning, actor state, pack selection and replay cache isolation checks. No full replay or scene load, GPU, app window or encoder." }, new JsonSerializerOptions { WriteIndented = true }));
         return failed == 0 ? 0 : 1;
+    }
+
+    static void CheckLoaderRegistry(Func<string, Type> type, Action<string, bool, object?> check, string output)
+    {
+        var demo = type("DemoInfo");
+        var loader = type("LoaderWindow");
+        var listType = typeof(List<>).MakeGenericType(demo);
+        var refresh = loader.GetMethod("RefreshDemoList", All)!;
+        var replay = Path.Combine(output, "registered-replay.vrf");
+        object Card(string title, bool supported, string? path = null, char sha = 'a')
+        {
+            var card = Activator.CreateInstance(demo, path ?? replay, title, "Fixture", Array.Empty<(string, string)>(), supported,
+                supported ? null : "Missing exact map assets")!;
+            demo.GetProperty("Sha256", All)!.SetValue(card, new string(sha, 64));
+            return card;
+        }
+        System.Collections.IList Rows(params object[] cards)
+        {
+            var list = (System.Collections.IList)Activator.CreateInstance(listType)!;
+            foreach (var card in cards) list.Add(card);
+            return list;
+        }
+        var requestedDemo = loader.GetField("requestedDemo", All);
+        System.Collections.IList Refresh(bool live, object initial, object? current, object? requested = null, object? watched = null, object? manual = null)
+        {
+            // Exercise the real list refresh while leaving the WPF page uninitialized.
+            var window = RuntimeHelpers.GetUninitializedObject(loader);
+            loader.GetProperty("DiscoveryFolderOverride", All)!.SetValue(window, Path.Combine(output, "watched-demos"));
+            loader.GetField("liveRegistry", All)!.SetValue(window, live);
+            loader.GetField("bundledDemos", All)!.SetValue(window, Rows(initial));
+            loader.GetField("registryDemos", All)!.SetValue(window, current is null ? Rows() : Rows(current));
+            loader.GetField("actualDemos", All)!.SetValue(window, watched is null ? Rows() : Rows(watched));
+            loader.GetField("manualDemos", All)!.SetValue(window, manual is null ? Rows() : Rows(manual));
+            requestedDemo?.SetValue(window, requested);
+            refresh.Invoke(window, null);
+            return (System.Collections.IList)loader.GetField("demos", All)!.GetValue(window)!;
+        }
+        var initialBlocked = Card("Initial blocked replay", false);
+        var freshReady = Card("Fresh ready replay", true);
+        var initialReady = Card("Initial ready replay", true);
+        var freshBlocked = Card("Fresh blocked replay", false);
+        void CheckCard(string name, System.Collections.IList actual, object expected)
+        {
+            var card = actual.Count == 1 ? actual[0] : null;
+            check(name, ReferenceEquals(card, expected), new
+            {
+                actual.Count,
+                Title = card is null ? null : demo.GetProperty("Title", All)!.GetValue(card),
+                Supported = card is null ? null : demo.GetProperty("Supported", All)!.GetValue(card)
+            });
+        }
+        CheckCard("Loader refresh replaces a blocked initial registry card with its ready row", Refresh(true, initialBlocked, freshReady), freshReady);
+        CheckCard("Loader refresh replaces a ready initial registry card when the replay is blocked", Refresh(true, initialReady, freshBlocked), freshBlocked);
+        var disappeared = Refresh(true, initialReady, null);
+        check("Loader refresh removes an initial replay missing from the current registry", disappeared.Count == 0, disappeared.Count);
+        CheckCard("Loader refresh preserves the injected static inspector list", Refresh(false, initialReady, freshBlocked), initialReady);
+        if (requestedDemo is not null)
+        {
+            var requestedPath = Path.Combine(output, "requested-replay.vrf");
+            var requested = Card("Requested replay", true, requestedPath, 'b');
+            var watchedOrManual = Card("Current replay inspection", false, requestedPath, 'b');
+            var withRequested = Refresh(true, initialBlocked, freshReady, requested);
+            var withWatched = Refresh(true, initialBlocked, freshReady, requested, watched: watchedOrManual);
+            var withManual = Refresh(true, initialBlocked, freshReady, requested, manual: watchedOrManual);
+            check("Loader refresh keeps a requested replay beside the registry and gives current inspections precedence",
+                withRequested.Count == 2 && withRequested.Contains(requested) && withRequested.Contains(freshReady) &&
+                withWatched.Count == 2 && withWatched.Contains(watchedOrManual) && withWatched.Contains(freshReady) &&
+                withManual.Count == 2 && withManual.Contains(watchedOrManual) && withManual.Contains(freshReady), null);
+
+            var blockedAlias = Card("Requested blocked alias", false, requestedPath);
+            var readyAlias = Card("Requested ready alias", true, requestedPath);
+            CheckCard("A fresh ready registry row takes precedence over a blocked requested path for the same replay",
+                Refresh(true, initialBlocked, freshReady, blockedAlias), freshReady);
+            CheckCard("A fresh blocked registry row takes precedence over a ready requested path for the same replay",
+                Refresh(true, initialReady, freshBlocked, readyAlias), freshBlocked);
+
+            var cacheRoot = (string)type("AutomaticReplayImport").GetProperty("CacheRoot", All)!.GetValue(null)!;
+            var cachedPath = Path.Combine(cacheRoot, "packs", new string('c', 64), "replay.vrf");
+            var unaccepted = Card("Previously ready cached request", true, cachedPath, 'c');
+            CheckCard("A requested cached replay cannot keep a ready row after acceptance is revoked",
+                Refresh(true, initialReady, freshReady, unaccepted), freshReady);
+        }
     }
 
     static void CheckRegisteredMapScenePin(Type inventory, Action<string, bool, object?> check, string output)

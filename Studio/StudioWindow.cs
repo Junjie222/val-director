@@ -1846,8 +1846,9 @@ static class StudioStartup
    }
    else
    {
-    var demos=StudioLauncher.Cards();if(demoArg is not null&&!demos.Any(d=>string.Equals(Path.GetFullPath(demoArg),Path.GetFullPath(d.Path),ic)))demos.Insert(0,StudioLauncher.Inspect(demoArg));
-    try{var shown=LoaderLaunch.ShowAsync(demos,StudioLauncher.Inspect);if(pendingError is not null){LoaderLaunch.Fail(pendingError);pendingError=null;}choice=await shown;}
+    var demos=StudioLauncher.Cards();
+    var requested=demoArg is not null&&!demos.Any(d=>string.Equals(Path.GetFullPath(demoArg),Path.GetFullPath(d.Path),ic))?StudioLauncher.Inspect(demoArg):null;
+    try{var shown=LoaderLaunch.ShowAsync(demos,StudioLauncher.Inspect,requested);if(pendingError is not null){LoaderLaunch.Fail(pendingError);pendingError=null;}choice=await shown;}
     catch(OperationCanceledException){return;}
     catch(InvalidOperationException){if(projectArg is not null){exit(1);return;}choice=new LoaderChoice(bundled.Path,null,null,null);fallback=true;}// No saved project may fall back to an unrelated replay.
     if(choice is null){exit(0);return;}

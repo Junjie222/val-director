@@ -183,7 +183,7 @@ static class LoaderLaunch
  // after the user closed one. If that window closes before the call registers (a close racing the call), the call resolves as
  // that close did: null for the user, cancelled for Finish.
  // inspectDemo runs on a thread-pool thread when the user browses to a demo, so it must not touch WPF objects.
- public static Task<LoaderChoice?> ShowAsync(IReadOnlyList<DemoInfo> demos,Func<string,DemoInfo> inspectDemo)
+ public static Task<LoaderChoice?> ShowAsync(IReadOnlyList<DemoInfo> demos,Func<string,DemoInfo> inspectDemo,DemoInfo? requestedDemo=null)
  {
   ArgumentNullException.ThrowIfNull(demos);ArgumentNullException.ThrowIfNull(inspectDemo);
   var d=Ensure(true)!;var result=new TaskCompletionSource<LoaderChoice?>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -198,7 +198,7 @@ static class LoaderLaunch
   if(failed is not null){result.TrySetException(Unavailable(failed));return result.Task;}
   if(raced){if(byFinish)result.TrySetCanceled();else result.TrySetResult(null);return result.Task;}
   previous?.TrySetCanceled();
-  var list=demos.ToList();d.BeginInvoke(()=>Current?.SetDemos(list,inspectDemo,ready is null));
+  var list=demos.ToList();d.BeginInvoke(()=>Current?.SetDemos(list,inspectDemo,ready is null,requestedDemo));
   if(ready is not null)result.TrySetResult(ready);
   return result.Task;
  }

@@ -163,6 +163,7 @@ sealed class LoaderWindow : Window
  readonly Dictionary<string,FrameworkElement> named=new(StringComparer.Ordinal);
  readonly List<DemoInfo> manualDemos=[];
  List<DemoInfo> bundledDemos=[];
+ DemoInfo? requestedDemo;
  IReadOnlyList<DemoInfo> registryDemos=[];
  bool liveRegistry;
  long requestedRegistryRevision=long.MinValue;
@@ -375,9 +376,9 @@ sealed class LoaderWindow : Window
   else if(e.Key==Key.Enter&&PageName=="new"&&Keyboard.FocusedElement is TextBox or null or LoaderWindow){Create();e.Handled=true;}
  }
  static bool Same(string a,string b){try{return string.Equals(Path.GetFullPath(a),Path.GetFullPath(b),StringComparison.OrdinalIgnoreCase);}catch(Exception error)when(error is ArgumentException or NotSupportedException or PathTooLongException){return false;}}
- internal void SetDemos(List<DemoInfo> list,Func<string,DemoInfo> inspector,bool navigate)
+ internal void SetDemos(List<DemoInfo> list,Func<string,DemoInfo> inspector,bool navigate,DemoInfo? requested=null)
  {
-  bundledDemos=list;liveRegistry=inspector==(Func<string,DemoInfo>)StudioLauncher.Inspect;registryDemos=liveRegistry?list:[];requestedRegistryRevision=long.MinValue;
+  bundledDemos=list;requestedDemo=requested;liveRegistry=inspector==(Func<string,DemoInfo>)StudioLauncher.Inspect;registryDemos=liveRegistry?list:[];requestedRegistryRevision=long.MinValue;
   var restart=discovery is null||inspect!=inspector;inspect=inspector;RefreshDemoList();
   if(restart)
   {
@@ -421,9 +422,14 @@ sealed class LoaderWindow : Window
   // Manually browsed files outside the watched directory persist; entries inside it follow the live folder snapshot.
   var folder=DiscoveryFolderOverride??DemoDiscovery.DefaultFolder;
   var manual=manualDemos.Where(d=>!Same(Path.GetDirectoryName(d.Path)??"",folder)||actualDemos.Any(a=>Same(a.Path,d.Path))).Select(AutomaticReplayImport.Update);
-  // Injected lists/custom inspectors used by checks remain intact. In normal operation, cached
-  // cards come from the refreshed registry and disappear immediately when acceptance is revoked.
-  var bundled=liveRegistry?bundledDemos.Where(d=>!AutomaticReplayImport.IsCached(d.Path)).Concat(DemoDiscovery.CurrentRegistryCards(registryDemos,AutomaticReplayImport.IsCached,AutomaticReplayImport.IsCurrentRunAcceptedSha)):bundledDemos;
+  // The live registry replaces its initial snapshot. A replay passed on the command line has its own row.
+  var bundled=liveRegistry?DemoDiscovery.CurrentRegistryCards(registryDemos,AutomaticReplayImport.IsCached,AutomaticReplayImport.IsCurrentRunAcceptedSha):bundledDemos;
+  if(requestedDemo is { } requested)
+  {
+   var updated=AutomaticReplayImport.Update(requested);
+   var duplicate=bundled.Any(card=>Same(card.Path,updated.Path)||updated.Sha256 is {Length:>0} sha&&string.Equals(card.Sha256,sha,StringComparison.OrdinalIgnoreCase));
+   if(!duplicate)bundled=DemoDiscovery.CurrentRegistryCards([updated],AutomaticReplayImport.IsCached,AutomaticReplayImport.IsCurrentRunAcceptedSha).Concat(bundled);
+  }
   demos=DemoDiscovery.Merge(actualDemos,manual,bundled);var anchor=selectionAnchor??selected;
   if(PageName=="new"&&anchor is not null)
    selected=anchor.Sha256 is {Length:>0} expectedSha?demos.FirstOrDefault(d=>string.Equals(d.Sha256,expectedSha,StringComparison.OrdinalIgnoreCase)):demos.FirstOrDefault(d=>Same(d.Path,anchor.Path));
