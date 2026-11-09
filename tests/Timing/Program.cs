@@ -961,7 +961,7 @@ static class Program
         }
 
         var validateRecorded = nativeType.GetMethod("ValidateRecordedAssets", All)!;
-        string RecordedMeshBundle(string folder, float[]? firstMatrix)
+        string RecordedMeshBundle(string folder, float[]? firstMatrix, string[]? extraFiles = null)
         {
             var glb = VistaScene(folder, 1, firstMatrix: firstMatrix);
             const string mesh = "/Game/Fixture/SM_RecordedMaterialFixture";
@@ -979,6 +979,7 @@ static class Program
                 ["replay_builds"] = new[] { newBuild }, ["native-vfx.json"] = metadataPin,
                 ["files"] = new[] { new { file = Path.GetFileName(metadata), sha256 = metadataPin },
                     new { file = Path.GetFileName(glb), sha256 = Digest(glb) } }
+                    .Concat((extraFiles ?? []).Select(file => new { file, sha256 = new string('0', 64) }))
             }));
             return Digest(manifest);
         }
@@ -996,6 +997,28 @@ static class Program
         Check("Recorded effect asset validation rejects a pin-correct non-decomposable mesh",
             rejectedRecordedMesh is InvalidDataException && rejectedRecordedMesh.Message.Contains("world.glb", StringComparison.Ordinal),
             rejectedRecordedMesh?.Message);
+
+        var oversizedRecordedBundle = Path.Combine(output, "oversized-recorded-vfx-bundle");
+        var largeMeshFiles = Enumerable.Range(0, 4).Select(index => $"large-{index}.glb").ToArray();
+        var oversizedRecordedPin = RecordedMeshBundle(oversizedRecordedBundle, null, largeMeshFiles);
+        Exception? rejectedOversizedBundle = null;
+        try
+        {
+            foreach (var file in largeMeshFiles)
+            {
+                using var stream = File.Create(Path.Combine(oversizedRecordedBundle, file));
+                stream.SetLength(64L << 20);
+            }
+            _ = validateRecorded.Invoke(null, [oversizedRecordedBundle, oversizedRecordedPin, newBuild]);
+        }
+        catch (TargetInvocationException error) { rejectedOversizedBundle = error.InnerException; }
+        finally
+        {
+            foreach (var file in largeMeshFiles) File.Delete(Path.Combine(oversizedRecordedBundle, file));
+        }
+        Check("Recorded effect admission rejects an oversized bundle before hashing its payloads",
+            rejectedOversizedBundle is InvalidDataException && rejectedOversizedBundle.Message.Contains("total byte limit", StringComparison.Ordinal),
+            rejectedOversizedBundle?.Message);
 
         // Native sequence planning reads a real tiny project, but stops before
         // PrepareSequence constructs a stage or render target.

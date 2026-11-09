@@ -42,8 +42,10 @@ internal sealed partial class NativeVfx
 
  sealed class PinnedAssets
  {
+  const int MaxRecordedBytes=256<<20;
   internal string Root{get;}
   readonly Dictionary<string,string> files=new(StringComparer.OrdinalIgnoreCase);
+  readonly Dictionary<string,long>? recordedFileLengths;
 
   internal PinnedAssets(string root,string manifestSha256):this(root,manifestSha256,null){}
   internal PinnedAssets(string root,string manifestSha256,string? replayBuild)
@@ -64,9 +66,22 @@ internal sealed partial class NativeVfx
    }
    if(!Matches("native-vfx.json",Text(manifest,"native-vfx.json")))
     throw new InvalidDataException("Native VFX data pin does not match the file list.");
-   if(replayBuild is not null&&
-      AutomaticReplayInventory.OptionalReplayBuilds(manifest,"Recorded VFX assets")?.Contains(replayBuild,StringComparer.Ordinal)!=true)
-    throw new InvalidDataException("Recorded VFX assets do not declare this replay build.");
+   if(replayBuild is not null)
+   {
+    if(AutomaticReplayInventory.OptionalReplayBuilds(manifest,"Recorded VFX assets")?.Contains(replayBuild,StringComparer.Ordinal)!=true)
+     throw new InvalidDataException("Recorded VFX assets do not declare this replay build.");
+    recordedFileLengths=new(StringComparer.OrdinalIgnoreCase);
+    long remaining=MaxRecordedBytes;
+    foreach(var file in files.Keys)
+    {
+     var path=Path.Combine(Root,file);
+     ReplayPreparationPaths.NoReparse(path);
+     var length=new FileInfo(path).Length;
+     if(length>remaining)throw new InvalidDataException("Recorded VFX assets exceed the 256 MiB total byte limit.");
+     recordedFileLengths.Add(file,length);
+     remaining-=length;
+    }
+   }
   }
 
   internal int VerifyRecordedFiles(NativeVfx bundle)
@@ -120,13 +135,15 @@ internal sealed partial class NativeVfx
 
   internal bool Matches(string relative,string? sha)=>files.TryGetValue(relative,out var pin)&&pin.Equals(sha,StringComparison.OrdinalIgnoreCase);
 
-  static FileStream OpenVerified(string path,string sha,int maximum)
+  static FileStream OpenVerified(string path,string sha,int maximum,long? expectedLength=null)
   {
    ReplayPreparationPaths.NoReparse(path);
    var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,64<<10,FileOptions.SequentialScan);
    try
    {
-    if(stream.Length<2||stream.Length>maximum)throw new InvalidDataException("Native VFX asset exceeds its byte limit: "+Path.GetFileName(path));
+    var length=stream.Length;
+    if(length<2||length>maximum)throw new InvalidDataException("Native VFX asset exceeds its byte limit: "+Path.GetFileName(path));
+    if(expectedLength is not null&&length!=expectedLength)throw new InvalidDataException("Native VFX asset size changed after preflight: "+Path.GetFileName(path));
     if(!Convert.ToHexString(SHA256.HashData(stream)).Equals(sha,StringComparison.OrdinalIgnoreCase))
      throw new InvalidDataException("Native VFX asset changed after packaging: "+Path.GetFileName(path));
     stream.Position=0;
@@ -141,7 +158,7 @@ internal sealed partial class NativeVfx
    return pin;
   }
 
-  FileStream Open(string relative,int maximum)=>OpenVerified(Path.Combine(Root,relative),Pin(relative),maximum);
+  FileStream Open(string relative,int maximum)=>OpenVerified(Path.Combine(Root,relative),Pin(relative),maximum,recordedFileLengths?[relative]);
 
   internal byte[] Read(string relative,int maximum)
   {
