@@ -930,7 +930,7 @@ static class Program
         const string vistaLevel = "ShooterGame/Content/Maps/Fixture/Fixture_Art_Vista.umap";
         const string vistaOwner = "StaticMeshActor_FarFixture";
         const string vistaComponent = "StaticMeshComponent0";
-        string VistaScene(string folder, float distance, bool duplicateSource = false, float[]? firstMatrix = null)
+        string VistaScene(string folder, float distance, bool duplicateSource = false, float[]? firstMatrix = null, float[]? secondaryUv = null)
         {
             Directory.CreateDirectory(folder);
             var path = Path.Combine(folder, "world.glb");
@@ -942,24 +942,42 @@ static class Program
                 new { mesh = 0, translation = new[] { distance, 0f, 0f }, extras }
             };
             if (duplicateSource) nodes.Add(new { mesh = 0, translation = new[] { distance, 0f, 10f }, extras });
+            var vertices = new List<float> { 0, 0, 0, 1, 0, 0, 0, 1, 0 };
+            var attributes = new Dictionary<string, int> { ["POSITION"] = 0 };
+            var accessors = new List<object>
+            {
+                new { bufferView = 0, componentType = 5126, count = 3, type = "VEC3",
+                    min = new[] { 0, 0, 0 }, max = new[] { 1, 1, 0 } }
+            };
+            var bufferViews = new List<object> { new { buffer = 0, byteLength = 36 } };
+            if (secondaryUv is not null)
+            {
+                void AddUv(string name, float[] coordinates)
+                {
+                    attributes.Add(name, accessors.Count);
+                    accessors.Add(new { bufferView = bufferViews.Count, componentType = 5126, count = 3, type = "VEC2" });
+                    bufferViews.Add(new { buffer = 0, byteOffset = vertices.Count * 4, byteLength = coordinates.Length * 4 });
+                    vertices.AddRange(coordinates);
+                }
+                AddUv("TEXCOORD_0", [0, 0, 1, 0, 0, 1]);
+                AddUv("TEXCOORD_1", secondaryUv);
+            }
+            var bytes = vertices.Count * 4;
             var json = JsonSerializer.SerializeToUtf8Bytes(new
             {
                 asset = new { version = "2.0" }, scene = 0,
                 scenes = new[] { new { nodes = Enumerable.Range(0, nodes.Count).ToArray() } },
                 nodes,
-                meshes = new[] { new { primitives = new[] { new { attributes = new { POSITION = 0 } } } } },
-                accessors = new[] { new { bufferView = 0, componentType = 5126, count = 3, type = "VEC3",
-                    min = new[] { 0, 0, 0 }, max = new[] { 1, 1, 0 } } },
-                bufferViews = new[] { new { buffer = 0, byteLength = 36 } },
-                buffers = new[] { new { byteLength = 36 } }
+                meshes = new[] { new { primitives = new[] { new { attributes } } } },
+                accessors, bufferViews, buffers = new[] { new { byteLength = bytes } }
             });
             var padded = (json.Length + 3) & ~3;
             using var writer = new BinaryWriter(File.Create(path));
-            writer.Write(0x46546c67u); writer.Write(2u); writer.Write(12 + 8 + padded + 8 + 36);
+            writer.Write(0x46546c67u); writer.Write(2u); writer.Write(12 + 8 + padded + 8 + bytes);
             writer.Write(padded); writer.Write(0x4e4f534au); writer.Write(json);
             for (var i = json.Length; i < padded; i++) writer.Write((byte)32);
-            writer.Write(36); writer.Write(0x004e4942u);
-            foreach (var coordinate in new float[] { 0, 0, 0, 1, 0, 0, 0, 1, 0 }) writer.Write(coordinate);
+            writer.Write(bytes); writer.Write(0x004e4942u);
+            foreach (var coordinate in vertices) writer.Write(coordinate);
             return path;
         }
         object VistaMap(string scene, string owner = vistaOwner, bool duplicateSource = false, int? leaves = null)
@@ -1000,9 +1018,28 @@ static class Program
         File.AppendAllText(Path.Combine(Path.GetDirectoryName(changedManifestScene)!, "map-manifest.json"), "\n");
         var copiedVista = Path.Combine(vistaRoot, "copy.glb");
         File.Copy(vistaScene, copiedVista);
+        var secondaryUvScene = VistaScene(Path.Combine(vistaRoot, "secondary-uv"), 12_000,
+            firstMatrix: [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+            secondaryUv: [0.125f, 0.25f, 1.5f, -0.5f, -0.25f, 0.75f]);
+        var secondaryUvMap = VistaMap(secondaryUvScene);
+        bool PreservesSecondaryUvs(object scene)
+        {
+            var uv = scene.GetType().GetProperty("MapSecondaryUvs", All)?.GetValue(scene) as
+                IDictionary<System.Windows.Media.Media3D.GeometryModel3D, System.Numerics.Vector2[]>;
+            if (uv is null || uv.Count != 2) return false;
+            var model = (System.Windows.Media.Media3D.Model3DGroup)scene.GetType().GetProperty("Model", All)!.GetValue(scene)!;
+            var mirrored = (System.Windows.Media.Media3D.GeometryModel3D)model.Children[0];
+            var translated = (System.Windows.Media.Media3D.GeometryModel3D)model.Children[1];
+            var a = new System.Numerics.Vector2(0.125f, 0.25f);
+            var b = new System.Numerics.Vector2(1.5f, -0.5f);
+            var c = new System.Numerics.Vector2(-0.25f, 0.75f);
+            return uv[mirrored].SequenceEqual([a, c, b]) && uv[translated].SequenceEqual([a, b, c]);
+        }
         foreach (var legacy in new[] { false, true })
         {
             var label = legacy ? "Legacy" : "Fast";
+            Check(label + " map importer preserves UV1 in emitted vertex order, including reflected geometry",
+                PreservesSecondaryUvs(LoadVista(secondaryUvScene, legacy, secondaryUvMap)));
             var accepted = false;
             var importError = VistaError(() =>
             {
@@ -1037,7 +1074,12 @@ static class Program
             geometry.GetProperty("Status").GetString() == "passed" && geometry.GetProperty("MapCodename").GetString() == "Fixture" &&
             geometry.GetProperty("Triangles").GetInt32() == 2 && geometry.GetProperty("Leaves").GetInt32() == 2 &&
             geometry.GetProperty("FarVistaLeaves").GetInt32() == 1 &&
+            geometry.TryGetProperty("SecondaryUvLeaves", out var oldUvLeaves) && oldUvLeaves.GetInt32() == 0 &&
             geometry.GetProperty("SceneSha256").GetString() == Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(vistaScene))));
+        var uvGeometry = JsonSerializer.SerializeToElement(ValidateMapGeometry(secondaryUvScene));
+        Check("Map geometry validation reports UV1 leaves and vertex coverage",
+            uvGeometry.TryGetProperty("SecondaryUvLeaves", out var uvLeaves) && uvLeaves.GetInt32() == 2 &&
+            uvGeometry.GetProperty("SecondaryUvVertices").GetInt32() == 6);
         var wrongLeafCountScene = VistaScene(Path.Combine(vistaRoot, "wrong-leaves"), 12_000);
         _ = VistaMap(wrongLeafCountScene, leaves: 3);
         bool RefusesMapGeometry(string scene, string message)

@@ -92,6 +92,7 @@ static class ReplayViewerLauncher
   var bounds=scene.Bounds;
   return new{Schema=MapGeometryCheckSchema,Status="passed",MapCodename=map.Codename,map.ManifestSha256,SceneSha256=scene.SourceSha256,
    Triangles=scene.TriangleCount,Leaves=scene.Model.Children.Count,FarVistaLeaves=scene.FarVistaModels.Count,
+   SecondaryUvLeaves=scene.MapSecondaryUvs.Count,SecondaryUvVertices=scene.MapSecondaryUvs.Values.Sum(uv=>uv.Length),
    NearMinCm=new[]{bounds.X,bounds.Y,bounds.Z},NearMaxCm=new[]{bounds.X+bounds.SizeX,bounds.Y+bounds.SizeY,bounds.Z+bounds.SizeZ},
    Basis="Studio CPU world geometry loader"};
  }

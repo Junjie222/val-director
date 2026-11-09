@@ -47,6 +47,8 @@ public sealed class GltfScene
  internal Dictionary<System.Windows.Media.Media3D.Material,string> GpuSourceMaterialNames {get;}=new(ReferenceEqualityComparer.Instance);
  // Validated scene only: glTF node/mesh/primitive and source vertex index of every emitted world vertex (lightmap UVs).
  internal Dictionary<GeometryModel3D,(int Node,int Mesh,int Primitive,int[] Source)> GpuLeafSource {get;}=new(ReferenceEqualityComparer.Instance);
+ // Imported map UV1, in the same vertex order as the corresponding geometry.
+ internal Dictionary<GeometryModel3D,Vector2[]> MapSecondaryUvs {get;}=new(ReferenceEqualityComparer.Instance);
  internal HashSet<GeometryModel3D> FarVistaModels {get;}=new(ReferenceEqualityComparer.Instance);
  internal int PeakVertexReuseCache {get;private set;}
  // Beyond this transient cache budget, emit vertices normally. Geometry is never dropped.
@@ -174,6 +176,7 @@ public sealed class GltfScene
       if(geometry.Positions.Count==0)continue;geometry.Freeze();if(timing is not null)timing.GeometryMilliseconds+=geometryClock!.Elapsed.TotalMilliseconds;
       var materialClock=timing is null?null:System.Diagnostics.Stopwatch.StartNew();var material=MaterialFor(primitive.Material);if(timing is not null)timing.MaterialMilliseconds+=materialClock!.Elapsed.TotalMilliseconds;
       var visual=new GeometryModel3D(geometry,material){BackMaterial=primitive.Material?.DoubleSided==true?material:null};visual.Freeze();if(!relative&&!bolt&&map?.Has("lightmaps")==true)result.GpuLeafSource.Add(visual,(node.LogicalIndex,mesh.LogicalIndex,primitive.LogicalIndex,sourceIndices.ToArray()));(relative?result.CameraRelativeModel:bolt?result.ReplayBoltModel:result.Model).Children.Add(visual);
+      if(!relative&&!bolt&&map is {BuiltIn:false})result.KeepSecondaryUvs(primitive,visual,sourceIndices);
       if(far&&result.TagFarVista(visual,geometry,material))emittedFarVistas.Add(node.LogicalIndex);
      }
     }
@@ -254,6 +257,20 @@ public sealed class GltfScene
    throw new InvalidDataException("Map far vistas cannot use translucent source alpha.");
   FarVistaModels.Add(model);
   return geometry.Positions.Any(point=>Math.Abs(point.X)>MapFarVista.WorldLimitCm||Math.Abs(point.Y)>MapFarVista.WorldLimitCm||Math.Abs(point.Z)>MapFarVista.WorldLimitCm);
+ }
+ void KeepSecondaryUvs(MeshPrimitive primitive,GeometryModel3D model,IReadOnlyList<int> source)
+ {
+  if(primitive.GetVertexAccessor("TEXCOORD_1") is not { } accessor)return;
+  var uv=accessor.AsVector2Array();
+  if(uv.Count!=primitive.GetVertexAccessor("POSITION")!.Count)throw new InvalidDataException("UV1 count differs from the source positions.");
+  var ordered=new Vector2[source.Count];
+  for(var i=0;i<source.Count;i++)
+  {
+   var pair=uv[source[i]];
+   if(!float.IsFinite(pair.X)||!float.IsFinite(pair.Y))throw new InvalidDataException("Invalid UV1 coordinates.");
+   ordered[i]=pair;
+  }
+  MapSecondaryUvs.Add(model,ordered);
  }
  static Vector3D SceneNormal(Vector3 n)=>new(n.X,-n.Z,n.Y);
  // budget: triangles this primitive may count before the scene would pass 3.2 M (stops with OverBudget, no geometry).
@@ -489,6 +506,7 @@ public sealed class GltfScene
     if(!job.Relative&&!job.FarVista){var bounds=result.Bounds;foreach(var point in output.Emitted)bounds.Union(point);result.Bounds=bounds;}
     var materialClock=timing is null?0:System.Diagnostics.Stopwatch.GetTimestamp();var material=MaterialFor(job.Primitive.Material);if(timing is not null)timing.MaterialMilliseconds+=System.Diagnostics.Stopwatch.GetElapsedTime(materialClock).TotalMilliseconds;
     var visual=new GeometryModel3D(geometry,material){BackMaterial=job.Primitive.Material?.DoubleSided==true?material:null};visual.Freeze();if(!job.Relative&&!job.Bolt&&map?.Has("lightmaps")==true)result.GpuLeafSource.Add(visual,(job.Node,job.Mesh,job.Primitive.LogicalIndex,output.Source));(job.Relative?result.CameraRelativeModel:job.Bolt?result.ReplayBoltModel:result.Model).Children.Add(visual);
+    if(!job.Relative&&!job.Bolt&&map is {BuiltIn:false})result.KeepSecondaryUvs(job.Primitive,visual,output.Source);
     if(job.FarVista&&result.TagFarVista(visual,geometry,material))emittedFarVistas.Add(job.Node);
    }
    visitError?.Throw();if(!emittedFarVistas.SetEquals(farVistas))throw new InvalidDataException("Map far vista has no renderable geometry beyond ordinary world bounds.");result.DistinctBaseColorBitmaps=distinctBitmaps.Count;
