@@ -11,7 +11,7 @@ static class AutomaticReplayInventory
  const string CurrentBuild = "++Ares-Core+release-13.08";
  const string BodyManifestSha256 = "3fdb85cd1acd7cd94a27e527bb29c84c96b18cbe9a0450b8942a426fbef5c731";
  const string PovManifestSha256 = "dde17da3356e298ed4c117fc815a497b9a33ae5e9b0dc8daf4f8c43c3e9012bc";
- const string PittReceiptName = ".automatic-replay-pitt-map.json";
+ internal const string PittReceiptName = ".automatic-replay-pitt-map.json";
  static readonly object gate = new();
  sealed record Cached(string Generation, IReadOnlyList<string> Dependencies, ReplayPreparationInventory Inventory);
  sealed record KnownMap(string Code, string Package, string ManifestSha256, string SceneSha256, string Evidence);
