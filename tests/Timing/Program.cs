@@ -120,6 +120,8 @@ static class Program
         finally { Environment.SetEnvironmentVariable("MVM_DATA_ROOTS", previousRoots); }
         var smokeCheck = T("HavenOmenSmokeVerification").GetMethod("Run", All)!;
         Check("Native smoke phase and projected decal checks", (int)smokeCheck.Invoke(null, [Path.Combine(output, "native-smoke")])! == 0);
+        T("SourceLightmapLoadVerification").GetMethod("Run", All)!.Invoke(null, [Path.Combine(output, "lightmap-load")]);
+        Check("Pinned lightmap atlas ranges and bytes", true);
         // Native sequence planning reads a real tiny project, but stops before
         // PrepareSequence constructs a stage or render target.
         var media = new byte[] { 1 };

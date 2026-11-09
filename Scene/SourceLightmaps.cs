@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace ValorantMvm;
@@ -34,21 +35,27 @@ static class SourceLightmaps
   if(root.GetProperty("SceneSha256").GetString()!=sceneSha256)throw new InvalidDataException("Lightmap bindings belong to another scene.");
   var atlas=root.GetProperty("Atlas");var uv=root.GetProperty("Uv");
   var atlasPath=Path.Combine(Folder,atlas.GetProperty("File").GetString()!);var uvPath=Path.Combine(Folder,uv.GetProperty("File").GetString()!);
-  if(ProjectSession.Hash(atlasPath)!=atlas.GetProperty("Sha256").GetString()||ProjectSession.Hash(uvPath)!=uv.GetProperty("Sha256").GetString())throw new InvalidDataException("Recovered lightmap atlas or UVs changed.");
+  // Hash the entire atlas, including padding, and read the mips from the same
+  // read-shared handle. There is no second in-memory copy of the atlas.
+  using var atlasStream=File.OpenRead(atlasPath);var atlasLength=atlasStream.Length;
+  if(atlasLength>Array.MaxLength)throw new InvalidDataException("Lightmap atlas is too large.");
+  if(Convert.ToHexStringLower(SHA256.HashData(atlasStream))!=atlas.GetProperty("Sha256").GetString()||ProjectSession.Hash(uvPath)!=uv.GetProperty("Sha256").GetString())throw new InvalidDataException("Recovered lightmap atlas or UVs changed.");
   int width=atlas.GetProperty("Width").GetInt32(),height=atlas.GetProperty("Height").GetInt32(),levels=atlas.GetProperty("Levels").GetInt32();
   if(width is <4 or >16384||height is <4 or >16384||levels is <1 or >8)throw new InvalidDataException("Lightmap atlas dimensions are out of range.");
   var offsets=atlas.GetProperty("LevelOffsets").EnumerateArray().Select(x=>x.GetInt64()).ToArray();var sizes=atlas.GetProperty("LevelBytes").EnumerateArray().Select(x=>x.GetInt64()).ToArray();
-  if(offsets.Length!=levels||sizes.Length!=levels)throw new InvalidDataException("Lightmap atlas level count changed.");
-  // Read directly into the retained mip payloads. A whole-file temporary doubles
-  // atlas memory at startup (Haven's compressed atlas alone is over 213 MiB).
-  using var atlasInput=File.OpenRead(atlasPath);
+  if(offsets.Length<levels||sizes.Length<levels)throw new InvalidDataException("Lightmap atlas level size changed.");
   for(var l=0;l<levels;l++)
   {
    var expected=(long)Math.Max(1,(width>>l)/4)*Math.Max(1,(height>>l)/4)*16;
-   if(sizes[l]!=expected||offsets[l]<0||sizes[l]>atlasInput.Length||offsets[l]>atlasInput.Length-sizes[l])throw new InvalidDataException("Lightmap atlas level size changed.");
+   if(sizes[l]!=expected||offsets[l]<0||offsets[l]>atlasLength-expected)throw new InvalidDataException("Lightmap atlas level size changed.");
   }
   var data=new byte[levels][];
-  for(var l=0;l<levels;l++){data[l]=new byte[(int)sizes[l]];atlasInput.Position=offsets[l];atlasInput.ReadExactly(data[l]);}
+  for(var l=0;l<levels;l++)
+  {
+   atlasStream.Position=offsets[l];
+   data[l]=new byte[(int)sizes[l]];
+   atlasStream.ReadExactly(data[l]);
+  }
   var uvBytes=File.ReadAllBytes(uvPath);var floats=new float[uvBytes.Length/4];Buffer.BlockCopy(uvBytes,0,floats,0,floats.Length*4);
   if(floats.Length!=uv.GetProperty("Floats").GetInt32()||floats.Any(x=>!float.IsFinite(x)))throw new InvalidDataException("Lightmap UVs are invalid.");
   var coef=root.GetProperty("Coefficients").EnumerateArray().Select(row=>row.EnumerateArray().Select(x=>(float)x.GetDouble()).ToArray()).ToArray();

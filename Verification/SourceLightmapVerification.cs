@@ -26,6 +26,7 @@ static class SourceLightmapVerification
   if(Process.GetProcessesByName("VALORANT-Win64-Shipping").Length>0)throw new InvalidOperationException("Native comparison paused while VALORANT is running.");
   if(!NativePlacement.Available)throw new InvalidOperationException("Set MVM_OFFSCREEN=1 or attach a secondary display.");
   Directory.CreateDirectory(output);
+  SourceLightmapLoadVerification.Run(Path.Combine(output,"atlas-load"));
   var names=new[]{"MVM_SOURCE_ACTOR_968","MVM_PROFILE_GPU_VIEWMODEL","MVM_WALLPANEL_NORMAL_OFF","MVM_SOURCE_NORMALS_OFF","MVM_SOURCE_SUN_OFF","MVM_SOURCE_SHADOWS_OFF","MVM_SOURCE_MRA_OFF","MVM_SOURCE_FOG_OFF","MVM_SOURCE_ALPHA_OFF","MVM_SOURCE_IBL_OFF","MVM_SOURCE_TEXTURES_OFF","MVM_GPU_ANISO_OFF","MVM_GPU_MSAA","MVM_GPU_EXPORT_SSAA","MVM_SOURCE_LIGHTMAPS_OFF","MVM_LIGHTMAP_DEBUG"};
   var prior=names.ToDictionary(x=>x,Environment.GetEnvironmentVariable);
   Environment.SetEnvironmentVariable("MVM_SOURCE_ACTOR_968","1");Environment.SetEnvironmentVariable("MVM_PROFILE_GPU_VIEWMODEL","1");
