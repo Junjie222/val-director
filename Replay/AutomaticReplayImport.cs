@@ -84,12 +84,13 @@ static class AutomaticReplayImport
  static async Task<string?> ResolveSavedReplayCoreAsync(string sha,string? pathHint,Action<ReplayPreparationItem?>? progress,CancellationToken cancellationToken)
  {
   if(!ReplayPreparationPaths.IsSha(sha))throw new InvalidDataException("The saved project's replay identity is malformed.");
-  var existing=await Task.Run(()=>ReplayPacks.ForSha(sha)?.ReplayPath,cancellationToken).ConfigureAwait(false);
-  if(existing is not null)return existing;
+  var existing=await Task.Run(()=>ReplayPacks.ForSha(sha),cancellationToken).ConfigureAwait(false);
+  if(existing is not null)return await ResolveAcceptedSourceAsync(existing,pathHint,cancellationToken).ConfigureAwait(false);
   var worker=service;if(worker is null)return null;
   await cacheRecovery.WaitAsync(cancellationToken).ConfigureAwait(false);
   cancellationToken.ThrowIfCancellationRequested();
-  existing=await Task.Run(()=>ReplayPacks.ForSha(sha)?.ReplayPath,cancellationToken).ConfigureAwait(false);if(existing is not null)return existing;
+  existing=await Task.Run(()=>ReplayPacks.ForSha(sha),cancellationToken).ConfigureAwait(false);
+  if(existing is not null)return await ResolveAcceptedSourceAsync(existing,pathHint,cancellationToken).ConfigureAwait(false);
   ReplayPreparationRecovery.CachedSource? source=null;
   Exception? cacheFailure=null;
   // A worker can be replacing its own cache directory. Its accepted publication will be
@@ -114,6 +115,25 @@ static class AutomaticReplayImport
   progress?.Invoke(new(input,sha,ReplayPreparationState.Queued,"queued","Validating the saved project's replay before opening it."));
   worker.Enqueue(input);Interlocked.Increment(ref revision);
   return await ReplayPreparationRecovery.WaitForShaAsync(sha,()=>ReplayPacks.ForSha(sha)?.ReplayPath,()=>worker.Snapshot,progress,cancellationToken).ConfigureAwait(false);
+ }
+ static async Task<string> ResolveAcceptedSourceAsync(ReplayPack pack,string? pathHint,CancellationToken cancellationToken)
+ {
+  if(pack.Root is not { } root||!IsCached(root))return pack.ReplayPath;
+  async Task<bool> MatchesAsync(string path)
+  {
+   try
+   {
+    return new FileInfo(path).Length==pack.ReplayBytes&&
+     string.Equals(await ReplayPreparationPaths.HashAsync(path,cancellationToken).ConfigureAwait(false),pack.ReplaySha256,StringComparison.OrdinalIgnoreCase);
+   }
+   catch(Exception error)when(error is IOException or UnauthorizedAccessException or System.Security.SecurityException or ArgumentException or NotSupportedException){return false;}
+  }
+  if(await MatchesAsync(pack.ReplayPath).ConfigureAwait(false))return pack.ReplayPath;
+  // Studio resolves the verified original's SHA to the same accepted match pack.
+  if(!string.IsNullOrWhiteSpace(pathHint)&&!string.Equals(pathHint,pack.ReplayPath,StringComparison.OrdinalIgnoreCase)&&
+     await MatchesAsync(pathHint).ConfigureAwait(false))return pathHint;
+  cancellationToken.ThrowIfCancellationRequested();
+  throw new InvalidDataException("The prepared replay copy is missing or changed. Locate the exact original replay to reopen this project.");
  }
  internal static Task<object> ValidatePackAsync(string manifest)=>ValidatePackBytesAsync(manifest,null);
  static Task<object> ValidatePackBytesAsync(string manifest,byte[]? bytes)=>Task.Run<object>(()=>

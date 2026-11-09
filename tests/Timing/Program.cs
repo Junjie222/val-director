@@ -292,7 +292,8 @@ static class Program
                 Check("A legacy preparation receipt without rig selections keeps its existing route",
                     readSelection.Invoke(null, [JsonSerializer.SerializeToElement(new { preparation = new { } })]) is null);
 
-                var replaySha = new string('b', 64);
+                byte[] acceptedBytes = [7];
+                var replaySha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(acceptedBytes));
                 const string fixtureTool = "fixture-1";
                 var cache = Path.Combine(app, "prepared-replays");
                 var published = Path.Combine(cache, "packs", replaySha, "replay-manifest.json");
@@ -334,6 +335,37 @@ static class Program
                 try
                 {
                     var validTitle = DiscoverTitle(null);
+                    var cachedReplay = Path.Combine(Path.GetDirectoryName(published)!, "replay.vrf");
+                    var acceptedOriginal = Path.Combine(output, "accepted-original.vrf");
+                    File.WriteAllBytes(cachedReplay, acceptedBytes);
+                    File.WriteAllBytes(acceptedOriginal, acceptedBytes);
+                    var savedProject = Path.Combine(output, "accepted-saved.mvmcine");
+                    var project = T("CineProject").GetMethod("CreateNew", All)!.Invoke(null, ["Accepted saved replay", replaySha, acceptedOriginal, null]);
+                    File.WriteAllBytes(savedProject, (byte[])T("CineProjectStore").GetMethod("Serialize", All)!.Invoke(null, [project])!);
+                    var studio = T("StudioLauncher");
+                    var forSha = packRegistry.GetMethod("ForSha", All)!;
+                    var acceptedPack = forSha.Invoke(null, [replaySha]);
+                    (string? Path, bool Refused) ReopenAccepted()
+                    {
+                        try
+                        {
+                            var task = (Task)studio.GetMethod("ResolveSavedProjectAsync", All)!.Invoke(null,
+                                [savedProject, null, CancellationToken.None])!;
+                            task.GetAwaiter().GetResult();
+                            var result = task.GetType().GetProperty("Result", All)!.GetValue(task)!;
+                            return ((string)result.GetType().GetField("Item2", All)!.GetValue(result)!, false);
+                        }
+                        catch (InvalidDataException) { return (null, true); }
+                    }
+                    Check("Saved projects use an intact accepted replay copy", ReopenAccepted() == (cachedReplay, false));
+                    File.WriteAllBytes(cachedReplay, [8]);
+                    var reopened = ReopenAccepted();
+                    Check("A damaged accepted replay reopens with the exact original and the same prepared pack",
+                        reopened == (acceptedOriginal, false) && acceptedPack is not null &&
+                        ReferenceEquals(studio.GetMethod("ResolvePack", All)!.Invoke(null, [reopened.Path]), acceptedPack));
+                    File.WriteAllBytes(acceptedOriginal, [9]);
+                    Check("An accepted manifest cannot admit wrong cached and original replay bytes", ReopenAccepted() == (null, true));
+
                     Publish("Replacement fixture");
                     WriteReady();
                     Check("Cached replay discovery is bound to the current-run accepted manifest digest",
