@@ -558,6 +558,7 @@ SourceLighting.Light? sourceLight;
  // The scene's map pack (built-in Pitt or a discovered pack): which recovered layers exist. Null = an unpacked scene, no layers.
  readonly MapPack? mapPack;
  readonly bool mapPreview;
+ bool StreamWorldBatches=>mapPreview||!GltfScene.StartupLegacy&&mapPack is {BuiltIn:false,Placeholder:false};
  public GpuWorldRenderer(GltfScene source,RecordedSecondActor? actor=null):this(source,actor,false){}
  GpuWorldRenderer(GltfScene source,RecordedSecondActor? actor,bool mapPreview)
  {
@@ -920,16 +921,14 @@ SourceLighting.Light? sourceLight;
   var item=new DrawItem(mesh,first,count);items.Add(item);
   if(farVista&&!mesh.Material.Blend&&!mesh.Material.SourceTranslucent)farVistaItems.Add(item);
  }
- // Fast start: every leaf's vertex array is converted once (in parallel, usually already during the window build via
- // PrefetchLeaves) and reused for its batch, its GpuMesh entry and its shadow cell; legacy converted it 2-3 times (2N+E).
- // Same arrays, same batch/cell order and the same GL calls, so the uploaded buffers are byte-identical.
+ // Bundled maps can reuse prefetched leaves for both world and shadow batches. Imported maps only stage one
+ // world batch at a time and reuse those GPU meshes for shadows.
  void BuildWorld()
  {
   if(GltfScene.StartupLegacy&&!mapPreview){BuildWorldLegacy();return;}
   var models=scene.Model.Children.OfType<GeometryModel3D>().ToList();var batching=Environment.GetEnvironmentVariable("MVM_GPU_BATCH_OFF")!="1";
   var allowIncompleteUv=mapPack is {BuiltIn:false};
-  // A still preview needs each CPU batch only until upload. Its shadow pass reuses the same GPU meshes.
-  var leaves=mapPreview?null:inputs?.Leaves is { } prepared&&Ready(prepared) is { } ready&&ReferenceEquals(inputs.LeafLightmaps,lightmaps)&&ready.Length==models.Count?
+  var leaves=StreamWorldBatches?null:inputs?.Leaves is { } prepared&&Ready(prepared) is { } ready&&ReferenceEquals(inputs.LeafLightmaps,lightmaps)&&ready.Length==models.Count?
    ready:BuildLeaves(scene,lightmaps,models,allowIncompleteUv);
   PreuploadHiTextures(models);
   for(var i=0;i<models.Count;)
@@ -1132,7 +1131,7 @@ SourceLighting.Light? sourceLight;
   GL.ActiveTexture(TextureUnit.Texture0);
   var error=GL.GetError();if(error!=OpenTK.Graphics.OpenGL4.ErrorCode.NoError)throw new InvalidOperationException("Lightmap upload failed: "+error);
   GL.UseProgram(program);GL.Uniform1(GL.GetUniformLocation(program,"uLightmapAtlas"),5);GL.Uniform1(GL.GetUniformLocation(program,"uLightmapCoef"),6);
-  lightmaps=mapPreview?set with{Levels=[]}:set;
+  lightmaps=StreamWorldBatches?set with{Levels=[]}:set;
  }
  static bool ShadowCellEligible(GpuMaterial m)=>m.OpaqueAlpha&&m.A>=1f&&!m.Blend&&!m.Emissive&&!m.SourceTranslucent&&m.AlphaTexture==0;
  readonly List<GpuMesh> shadowCells=[];
