@@ -1197,7 +1197,7 @@ static class Program
             var incompatibleSharedStatus = Status(abilityRoot);
             Check("Pinned recorded effects remain eligible with a missing or incompatible shared ability route",
                 missingSharedStatus == "Pending" && incompatibleSharedStatus == "Pending", new[] { missingSharedStatus, incompatibleSharedStatus });
-            Check("An available shared ability route still takes precedence over pinned recorded effects", Status(nextAbilityRoot) == "Unavailable");
+            Check("An available shared ability route keeps pinned recorded effects eligible", Status(nextAbilityRoot) == "Pending");
         }
         finally
         {

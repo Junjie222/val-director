@@ -21,9 +21,9 @@ internal static partial class NativeVfxScene
  internal static long ParticleSampleCacheHits {get;private set;}
  internal static long ParticleSampleCacheMisses {get;private set;}
  internal static bool ParticleSampleCacheBypassForChecks {get;set;}
- static ParticleSampleScope BeginParticleSamples(ReplayFrame frame,NativeVfx vfx)
+ static ParticleSampleScope BeginParticleSamples(ReplayFrame frame,NativeVfx vfx,bool cache=true)
  {
-  var previous=particleSampleScope;particleSampleScope=!ParticleSampleCacheBypassForChecks;
+  var previous=particleSampleScope;particleSampleScope=cache&&!ParticleSampleCacheBypassForChecks;
   if(particleSampleScope)
   {
    var key=new ParticleCacheFrame(vfx,ReplayPacks.Active.ReplaySha256,frame.TimeMs,frame.PovCharacterGuid,frame.Player,frame.Pov,NativeVfx.RequiredGate,NativeVfx.KillOnDeactivateOn,NativeVfx.AuditOff,NativeVfx.TarEnabled,Environment.GetEnvironmentVariable("MVM_VFX_FULL_MASK_OFF")!="1",AgentKitStates.Enabled);

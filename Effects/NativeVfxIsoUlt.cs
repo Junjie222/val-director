@@ -33,11 +33,13 @@ static partial class NativeVfxScene
  // The recorded ult window: arrival = the recorded WhileInArena play on the caster (the teleport); departure = the caster's recorded
  // TeleportFromArena one-shot (the return windup). Null without a recorded ult.
  internal static IsoUltTimes? IsoUlt(NativeVfx vfx,AbilityData data,MatchData match)
+ =>IsoUltForEffects(vfx.RecordedEffects,data,match);
+ static IsoUltTimes? IsoUltForEffects(IReadOnlyList<NativeVfx.RecordedEffect> effects,AbilityData data,MatchData match)
  {
-  var arrival=vfx.RecordedEffects.FirstOrDefault(r=>r.Path==IsoWhileInArena&&r.Basis=="recorded"&&r.Player>=0&&r.Player<match.Players.Count&&match.Players[r.Player].AgentCodename=="Sequoia");if(arrival is null)return null;
-  var caster=arrival.Player;var victim=vfx.RecordedEffects.Where(r=>r.Path==IsoWhileInArena&&r.Player!=caster&&r.OwnerActiveAt(arrival.TimeMs)&&arrival.OwnerActiveAt(r.TimeMs)&&Math.Abs(r.TimeMs-arrival.TimeMs)<50).Select(r=>r.Player).DefaultIfEmpty(-1).First();
+  var arrival=effects.FirstOrDefault(r=>r.Path==IsoWhileInArena&&r.Basis=="recorded"&&r.Player>=0&&r.Player<match.Players.Count&&match.Players[r.Player].AgentCodename=="Sequoia");if(arrival is null)return null;
+  var caster=arrival.Player;var victim=effects.Where(r=>r.Path==IsoWhileInArena&&r.Player!=caster&&r.OwnerActiveAt(arrival.TimeMs)&&arrival.OwnerActiveAt(r.TimeMs)&&Math.Abs(r.TimeMs-arrival.TimeMs)<50).Select(r=>r.Player).DefaultIfEmpty(-1).First();
   var realm=data.RealmIntervals.FirstOrDefault(r=>r.Player==caster&&arrival.OwnerActiveAt(r.StartMs)&&r.StartMs>=arrival.TimeMs-100&&r.StartMs<=arrival.TimeMs+1000);if(realm is null)return null;
-  var windup=vfx.RecordedEffects.FirstOrDefault(r=>r.Path==IsoFromArena&&r.Player==caster&&r.OwnerPawn==arrival.OwnerPawn&&r.TimeMs>arrival.TimeMs);
+  var windup=effects.FirstOrDefault(r=>r.Path==IsoFromArena&&r.Player==caster&&r.OwnerPawn==arrival.OwnerPawn&&r.TimeMs>arrival.TimeMs);
   var hasDeparture=windup is not null||arrival.OwnerActiveAt(realm.EndMsInclusive);
   var departure=windup?.TimeMs??arrival.LimitOwnerEnd(realm.EndMsInclusive);
   return new(caster,victim,realm.ArenaGuid,arrival.TimeMs,departure,"recorded FXC_Sequoia_X_WhileInArena play on the caster",hasDeparture?"recorded FXC_Sequoia_X_TeleportFromArena one-shot on the caster":"caster pawn ended without a same-pawn departure"){HasDeparture=hasDeparture};

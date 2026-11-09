@@ -44,6 +44,7 @@ internal sealed partial class NativeVfx
  // Basis is "recorded", otherwise inferred (Basis says how). Times are replay milliseconds; LocationUe/YawDeg only for at-location effects.
  internal sealed record RecordedEffect(long TimeMs,int CharacterGuid,int Player,string Kind,int? EffectId,string? Path,string Basis,long? StopMs,double? TimedStateDuration,double? BuffDuration,int? Context,Point3D? LocationUe,double YawDeg,string? DeathMontage=null)
  {
+  internal int SourceRowIndex{get;init;}=-1;
   internal RecordedPawnSpan? OwnerPawn{get;init;}
   internal bool OwnerActiveAt(long time)=>OwnerPawn?.Contains(time)??true;
   internal long LimitOwnerEnd(long endExclusive)=>OwnerPawn?.LimitEnd(endExclusive)??endExclusive;
@@ -80,7 +81,8 @@ internal sealed partial class NativeVfx
   }
  }
  IReadOnlyList<RecordedEffect> recordedEffects=[];
- internal IReadOnlyList<RecordedEffect> RecordedEffects=>ReplayPacks.Active.BuiltIn?recordedEffects:RecordedAbilityEffects.ForPresentation();
+ internal IReadOnlyList<RecordedEffect> RecordedEffects=>RecordedEffectsFor(ReplayPacks.Active);
+ internal IReadOnlyList<RecordedEffect> RecordedEffectsFor(ReplayPack pack)=>pack.BuiltIn?recordedEffects:RecordedAbilityEffects.ForPresentation(pack);
  readonly Dictionary<string,JsonElement> componentClasses=new(StringComparer.Ordinal);
  // Class default properties of an FXC component class (bundle component_classes, e.g. Comp_FXC_HUD_Particle), when exported.
  internal JsonElement? ComponentClass(string path)=>componentClasses.TryGetValue(path,out var c)?c:null;

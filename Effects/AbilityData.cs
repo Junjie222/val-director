@@ -31,7 +31,8 @@ internal sealed class AbilityData
  // Fail-soft: a replay pack without an ability layer switches recorded abilities (and the Iso layers built on them) off.
  internal static bool Available=>Environment.GetEnvironmentVariable("MVM_ABILITIES_OFF")!="1"&&ReplayPacks.Active.Abilities is { } layer&&File.Exists(layer.Path);
  static readonly ReplayCache<AbilityData> bundled=new();
- internal static AbilityData LoadBundled()=>bundled.Get(p=>p.BuiltIn?Load(DirectoryPath):Load(p.Abilities??throw new InvalidDataException("This replay has no recorded ability data: "+p.AbsentReason("abilities")),p));
+ internal static AbilityData LoadBundled()=>LoadForPack(ReplayPacks.Active);
+ internal static AbilityData LoadForPack(ReplayPack pack)=>bundled.GetFor(pack,p=>p.BuiltIn?Load(DirectoryPath):Load(p.Abilities??throw new InvalidDataException("This replay has no recorded ability data: "+p.AbsentReason("abilities")),p));
  AbilityData(Object[] objects,Equipment[] equipment,Realm[] realms,long duration,ReplayPack? pack=null){WorldObjects=objects;EquipmentIntervals=equipment;RealmIntervals=realms;DurationMs=duration;sourcePack=pack;}
  static void Need(bool condition,string message){if(!condition)throw new InvalidDataException("Recorded abilities are inconsistent: "+message);}
  internal static AbilityData Load(string directory)=>Load(new PackLayer(Path.Combine(directory,"ability-data.json"),DataSha256,default),ReplayPacks.Pearl);

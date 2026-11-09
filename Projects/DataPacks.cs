@@ -98,7 +98,7 @@ sealed class ReplayCache<T> where T:class
 }
 static class ReplayPacks
 {
- static readonly object gate=new();static ReplayPack? active;static List<ReplayPack>? discovered;static List<MapPack>? maps;static List<AgentPack>? agents;static readonly List<string> errors=[];
+ static readonly object gate=new();static ReplayPack? active;static long activationVersion;static List<ReplayPack>? discovered;static List<MapPack>? maps;static List<AgentPack>? agents;static readonly List<string> errors=[];
  static bool pittReceiptChecked;static string? pittReceiptPin;
  // The first owned replay with its existing app folders and pins.
  internal static ReplayPack Pearl {get;}=new()
@@ -120,10 +120,11 @@ static class ReplayPacks
  internal static MapPack Pitt {get;}=new(){Codename="Pitt",Name="Pearl",BuiltIn=true,Placeholder=false,PlayArea=[-10000,-16000,-9000,21000,16000,11000],ScenePath=Path.Combine(ReplayClip.DataDirectory,"B Site Replay Slice.glb"),SceneSha256=ReplayClip.ExpectedSceneSha256,Leaves=9271,Root=AppContext.BaseDirectory,Layers=MapPack.PittLayers()};
  // The replay every replay-scoped loader reads. Pearl unless a session opened another replay.
  internal static ReplayPack Active{get{lock(gate)return active??Pearl;}}
+ internal static (ReplayPack Pack,long Version) ActiveSelection{get{lock(gate)return (active??Pearl,activationVersion);}}
  // Selecting another replay rebinds the presentation selectors. Reopening also retries unavailable recorded effects.
  internal static void Activate(ReplayPack pack)
  {
-  bool changed;lock(gate){changed=!ReferenceEquals(active??Pearl,pack);active=pack;}
+  bool changed;lock(gate){changed=!ReferenceEquals(active??Pearl,pack);active=pack;if(changed)activationVersion++;}
   NativeVfxScene.RediscoverRecordedWorld(retryOnly:!changed);
   if(changed)PresentationBindings.Reset();PresentationBindings.Configure();
  }

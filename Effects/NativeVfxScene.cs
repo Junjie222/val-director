@@ -71,7 +71,12 @@ internal static partial class NativeVfxScene
  {internal Func<double,Matrix3D> At=>at;internal double Age=>age;internal double StopAge=>stopAge;internal int Seed=>seed;internal string Source=>source;internal Func<double,Point3D>? Target=>target;internal bool FixedTransform=>fixedTransform;}
  internal static IReadOnlyList<Part> World(ReplayFrame frame,ICollection<string>? notes=null)
  {
-  var parts=new List<Part>();if(!Enabled)return parts;var vfx=NativeVfx.LoadBundled();var data=AbilityData.LoadBundled();var t=frame.TimeMs;using var auditOff=NativeVfx.CacheAuditOff();using var particleScope=BeginParticleSamples(frame,vfx);
+  var parts=new List<Part>();if(!Enabled)return parts;
+  AddSharedWorld(parts,frame,notes,null);return Sorted(parts);
+ }
+ static void AddSharedWorld(List<Part> parts,ReplayFrame frame,ICollection<string>? notes,HashSet<RecordedComponent>? claimed)
+ {
+  var first=parts.Count;var vfx=NativeVfx.LoadBundled();var data=AbilityData.LoadBundled();var t=frame.TimeMs;using var auditOff=NativeVfx.CacheAuditOff();using var particleScope=BeginParticleSamples(frame,vfx);
   var view=View.Of(frame.Camera);activeVfxView=view;var eye=view.Eye;
   int? viewedDrone=null;
   if(HavenSovaMotion.IsDronePov(frame))
@@ -111,10 +116,16 @@ internal static partial class NativeVfxScene
   // Owner effect containers on recorded ability windows (Reyna's kit: NativeVfxReyna.cs), as seen in the world.
   AddOwnerEffects(parts,vfx,frame,eye,notes);
   if(IsoUltEnabled)IsoUltWorld(parts,vfx,data,MatchData.LoadBundled(),frame,eye,notes);
-  AddRecordedKitEffects(parts,vfx,frame,eye,notes);
+  if(claimed is null)AddRecordedKitEffects(parts,vfx,frame,eye,notes);
+  else AddUnclaimedRecordedKitEffects(parts,vfx,frame,eye,notes,claimed);
   AddJettKnifeTrails(parts,vfx,frame,eye,notes);
   if(CheckParts is { } extra)parts.AddRange(extra(frame));
-  if(SourceFilter is { } keep)parts.RemoveAll(p=>!keep(p.Source));return Sorted(parts);
+  if(SourceFilter is { } keep)
+  {
+   var kept=first;
+   for(var i=first;i<parts.Count;i++)if(keep(parts[i].Source))parts[kept++]=parts[i];
+   parts.RemoveRange(kept,parts.Count-kept);
+  }
  }
  // Camera-attached owner effects in the POV pass's camera space (x forward, y left, z up, cm).
  // Verification-only source isolation, applied after native generation. Null returns the original list without copying or mutation.

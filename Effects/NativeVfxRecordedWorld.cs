@@ -5,6 +5,7 @@ namespace ValorantMvm;
 
 internal static partial class NativeVfxScene
 {
+ readonly record struct RecordedComponent(int SourceRowIndex,string Name);
  sealed record RecordedWorldWindow(RecordedAbilityEffects.Effect Effect,NativeVfx.Hud Component,NativeVfx.ParticleSystemData System,long EndMs);
  sealed record RecordedWorldAssets(NativeVfx Bundle,string ManifestPin,RecordedWorldWindow[] Windows)
  {
@@ -86,7 +87,7 @@ internal static partial class NativeVfxScene
  // The Info panel reports the local selection and existing raster catalog without opening a bundle or sampling a particle.
  internal static (RecordedWorldAssetStatus Status,int Bindings) RecordedWorldStatus(ReplayPack pack)
  {
-  if(!ReferenceEquals(ReplayPacks.Active,pack)||pack.BuiltIn||Enabled||
+  if(!ReferenceEquals(ReplayPacks.Active,pack)||pack.BuiltIn||
      pack.RecordedEffects is not { } layer||!File.Exists(layer.Path))return (RecordedWorldAssetStatus.Unavailable,0);
   if(RecordedWorldDisabled||!EffectSwitches.AbilitiesOn)return (RecordedWorldAssetStatus.Disabled,0);
   if(!RecordedPlayers.Available)return (RecordedWorldAssetStatus.NeedsPlayers,0);
@@ -100,29 +101,48 @@ internal static partial class NativeVfxScene
   }
  }
 
- // Imported replay FXC uses its own verified assets, clocks and living body pose.
- // Dedicated effects, first-person presentation and traced rendering keep their established routes.
- internal static IReadOnlyList<Part> RecordedWorld(ReplayFrame frame)
+ internal static IReadOnlyList<Part> RasterWorld(ReplayFrame frame)
  {
-  var pack=ReplayPacks.Active;
-  if(pack.BuiltIn||Enabled||pack.RecordedEffects is not { } layer||!File.Exists(layer.Path)||
+  if(!EffectSwitches.AbilitiesOn)return [];
+  var (pack,version)=ReplayPacks.ActiveSelection;
+  var shared=Enabled;
+  var parts=SampleRecordedWorld(frame,pack,shared,out var claimed);
+  if(ReplayPacks.ActiveSelection.Version!=version)return [];
+  // Append to the same buffer so the two routes share the primitive group order.
+  if(shared)AddSharedWorld(parts,frame,null,claimed);
+  return ReplayPacks.ActiveSelection.Version==version?Sorted(parts):[];
+ }
+
+ // The pinned-only route is retained for callers that isolate this asset path.
+ internal static IReadOnlyList<Part> RecordedWorld(ReplayFrame frame)
+  =>Enabled?[]:Sorted(SampleRecordedWorld(frame,ReplayPacks.Active,false,out _));
+
+ static List<Part> SampleRecordedWorld(ReplayFrame frame,ReplayPack pack,bool shared,out HashSet<RecordedComponent>? claimed)
+ {
+  claimed=null;
+  if(pack.BuiltIn||pack.RecordedEffects is not { } layer||!File.Exists(layer.Path)||
      !RecordedPlayers.Available||RecordedWorldDisabled||RecordedWorldConfiguration(pack).Assets is not { } config)return [];
   var assets=GetRecordedWorldAssets(pack,layer,config.Directory,config.Pin);
   if(assets is null||assets.Windows.Length==0||!ReferenceEquals(ReplayPacks.Active,pack))return [];
+  var sharedKit=shared?KitCatalogFor(pack):null;
   try
   {
    var parts=new List<Part>();
+   HashSet<RecordedComponent>? emitted=null;
    var time=frame.TimeMs;
    var view=View.Of(frame.Camera);
    var match=MatchData.LoadForPack(pack);
    var povOwner=frame.Pov!=PovKind.None&&frame.PovBodyGuid>0?match.IndexOfGuid(frame.PovBodyGuid):-1;
+   var keep=SourceFilter;
    using var auditOff=NativeVfx.CacheAuditOff();
-   using var particleScope=BeginParticleSamples(frame,assets.Bundle);
+   // Both bundles can draw on one raster frame. Keep the shared bundle's paused-frame cache in that case.
+   using var particleScope=BeginParticleSamples(frame,assets.Bundle,cache:!shared);
    foreach(var window in assets.Windows)
    {
     var fx=window.Effect;
     if(fx.OwnerPawn is not { } pawn||time<fx.TimeMs||time>=window.EndMs||
-       fx.Player==povOwner||frame.HidesPlayer(fx.Player)||match.RecordedPawnAt(fx.Player,time)!=pawn)continue;
+       fx.Player==povOwner||frame.HidesPlayer(fx.Player)||match.RecordedPawnAt(fx.Player,time)!=pawn||
+       sharedKit?.ReservedForDedicatedRoute(fx.Path)==true)continue;
     if(!ReferenceEquals(ReplayPacks.Active,pack))return [];
     var bone=window.Component.AttachPoint!;
     if(RecordedPlayers.LoadBundled().BoneFrameUe(fx.Player,time,bone) is not { } pose)continue;
@@ -130,13 +150,24 @@ internal static partial class NativeVfxScene
     var age=(time-fx.TimeMs)/1000d;
     var stopAge=(window.EndMs-fx.TimeMs)/1000d;
     var source=$"{fx.Path} / {window.Component.Component} / player {fx.Player}";
+    var first=parts.Count;
     AddSystem(parts,assets.Bundle,window.System,new(_=>transform,age,stopAge,
      unchecked((fx.EffectId??0)*7919+fx.Player*31+Stable(window.Component.Component)),source),view,false,omitMaterial:assets.OmitMaterial);
+    var kept=first;
+    for(var i=first;i<parts.Count;i++)
+    {
+     var part=parts[i];
+     if(part.Surface.PinnedTexture&&(keep is null||keep(part.Source)))
+      parts[kept++]=part with{RecordedAssetPin=assets.ManifestPin};
+    }
+    parts.RemoveRange(kept,parts.Count-kept);
+    // The row index is scoped to this active pack's validated effects layer.
+    // A material rejection, missing pose or empty emitter frame leaves the shared component eligible.
+    if(shared&&kept>first)(emitted??=[]).Add(new(fx.SourceRowIndex,window.Component.Component));
    }
-   var keep=SourceFilter;
-   parts.RemoveAll(part=>!part.Surface.PinnedTexture||(keep is not null&&!keep(part.Source)));
-   for(var i=0;i<parts.Count;i++)parts[i]=parts[i] with{RecordedAssetPin=assets.ManifestPin};
-   return ReferenceEquals(ReplayPacks.Active,pack)?Sorted(parts):[];
+   if(!ReferenceEquals(ReplayPacks.Active,pack))return [];
+   claimed=emitted;
+   return parts;
   }
   catch(Exception error)when(RecordedAssetFailure(error))
   {

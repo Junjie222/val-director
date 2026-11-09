@@ -12,9 +12,10 @@ internal static partial class NativeVfxScene
  internal sealed record RecordedKitOmission(int Player,string Container,long StartMs,string Reason);
  internal sealed record RecordedKitWindow(NativeVfx.RecordedEffect Effect,NativeVfx.Actor Actor,double StopAge,double TailAge,long HardEndMs,string Basis)
  {internal bool Active(long timeMs)=>timeMs>=Effect.TimeMs&&timeMs<HardEndMs&&(timeMs-Effect.TimeMs)/1000d<StopAge+TailAge;}
- sealed record RecordedKitCatalog(IReadOnlyList<RecordedKitWindow> Windows,IReadOnlyList<RecordedKitOmission> Omitted);
+ sealed record RecordedKitCatalog(IReadOnlyList<RecordedKitWindow> Windows,IReadOnlyList<RecordedKitOmission> Omitted,Func<string,bool> ReservedForDedicatedRoute);
  static readonly ReplayCache<RecordedKitCatalog> recordedKit=new();
- static RecordedKitCatalog KitCatalog()=>recordedKit.Get(_=>BuildRecordedKit(NativeVfx.LoadBundled(),MatchData.LoadBundled()));
+ static RecordedKitCatalog KitCatalog()=>KitCatalogFor(ReplayPacks.Active);
+ static RecordedKitCatalog KitCatalogFor(ReplayPack pack)=>recordedKit.GetFor(pack,p=>BuildRecordedKit(p,NativeVfx.LoadBundled(),MatchData.LoadForPack(p)));
  internal static IReadOnlyList<RecordedKitOmission> RecordedKitOmissions=>KitCatalog().Omitted;
  internal static IReadOnlyList<RecordedKitWindow> RecordedKitWindows=>KitCatalog().Windows;
 
@@ -36,16 +37,18 @@ internal static partial class NativeVfxScene
    .Concat((actor.Spawners??[]).Where(s=>KitName(s.Component)).SelectMany(s=>new[]{s.Ally,s.Enemy}).OfType<string>()).Distinct(StringComparer.Ordinal);
   foreach(var path in paths)if(KitSystem(vfx,path) is { } system)yield return system;
  }
- static RecordedKitCatalog BuildRecordedKit(NativeVfx vfx,MatchData match)
+ static RecordedKitCatalog BuildRecordedKit(ReplayPack pack,NativeVfx vfx,MatchData match)
  {
   var windows=new List<RecordedKitWindow>();var omitted=new List<RecordedKitOmission>();var handled=OwnerEffectContainers.ToHashSet(StringComparer.Ordinal);
   // Pearl's dedicated layer is established. On a new replay it owns X particles only when its recorded realm association exists;
   // without that association IsoUltWorld returns early, so ordinary source-clocked 3P components must remain eligible here.
-  var dedicatedIso=ReplayPacks.Active.BuiltIn||IsoUlt(vfx,AbilityData.LoadBundled(),match) is not null;
-  foreach(var fx in vfx.RecordedEffects)
+  var effects=vfx.RecordedEffectsFor(pack);
+  var dedicatedIso=pack.BuiltIn||IsoUltForEffects(effects,AbilityData.LoadForPack(pack),match) is not null;
+  bool Reserved(string path)=>handled.Contains(path)||dedicatedIso&&path.StartsWith(IsoX,StringComparison.Ordinal);
+  foreach(var fx in effects)
   {
    if(fx.Basis!="recorded"||fx.Kind is not("play" or "oneshot")||fx.Path is not { } path||!path.StartsWith("/Game/Characters/",StringComparison.Ordinal)||!path.Contains("/FXC_",StringComparison.Ordinal))continue;
-   if(handled.Contains(path)||dedicatedIso&&path.StartsWith(IsoX,StringComparison.Ordinal))continue;
+   if(Reserved(path))continue;
    void Omit(string reason)=>omitted.Add(new(fx.Player,path,fx.TimeMs,reason));
    if(fx.Player<0||fx.Player>=match.Players.Count||match.Players[fx.Player].CharacterGuid!=fx.CharacterGuid){Omit("recorded character GUID does not match the owner roster");continue;}
    if(vfx.ActorFor(path) is not { } actor){Omit("native FXC components are not staged");continue;}
@@ -75,7 +78,7 @@ internal static partial class NativeVfxScene
    var hard=fx.LimitOwnerEnd(AgentKitStates.OwnerEndMs(match,fx.Player,fx.TimeMs,long.MaxValue));stop=Math.Min(stop,Math.Max(0,(hard-fx.TimeMs)/1000d));
    windows.Add(new(fx,actor,stop,tail,hard,basis));
   }
-  return new(windows.OrderBy(w=>w.Effect.TimeMs).ToArray(),omitted);
+  return new(windows.OrderBy(w=>w.Effect.TimeMs).ToArray(),omitted,Reserved);
  }
  static Func<double,Matrix3D>? KitBoneOwner(NativeVfx vfx,NativeVfx.RecordedEffect fx,long now,string name,Matrix3D local)
  {
@@ -104,6 +107,8 @@ internal static partial class NativeVfxScene
  }
  // Called by World after the dedicated Reyna and Iso layers. No GPU state, scenes, project writes or event mutation occurs here.
  static void AddRecordedKitEffects(List<Part> parts,NativeVfx vfx,ReplayFrame frame,Point3D eye,ICollection<string>? notes)
+  =>AddUnclaimedRecordedKitEffects(parts,vfx,frame,eye,notes,null);
+ static void AddUnclaimedRecordedKitEffects(List<Part> parts,NativeVfx vfx,ReplayFrame frame,Point3D eye,ICollection<string>? notes,HashSet<RecordedComponent>? claimed)
  {
   if(Environment.GetEnvironmentVariable("MVM_RECORDED_KIT_VFX_OFF")=="1")return;var catalog=KitCatalog();var t=frame.TimeMs;var match=MatchData.LoadBundled();
   Func<string?,NativeVfx.MeshData?>? resolveMesh=ReplayPacks.Active.BuiltIn?null:vfx.RecordedKitMesh;
@@ -118,6 +123,7 @@ internal static partial class NativeVfxScene
    string Side(string particle)=>ally==false&&actor.Alliance.Length>0&&vfx.System(particle+"_FOE") is not null?particle+"_FOE":particle;
    void Spawn(string particle,Func<double,Matrix3D> at,string component,string basis)
    {
+    if(claimed?.Contains(new(fx.SourceRowIndex,component))==true)return;
     if(KitSystem(vfx,particle,stopped) is not { } system)return;
     var source=$"{path} / {component} / player {fx.Player}";
     if(notes is not null&&!UntranslatedParticlesOn)foreach(var e in system.Emitters)if(UntranslatedParticle(e) is { } why)notes.Add($"{source} / {e.Name}: omitted ({why})");

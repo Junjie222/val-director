@@ -1172,7 +1172,7 @@ sealed partial class StudioWindow : Window
   else
   {
    if(world is not null&&!NativeVfx.Available)lines.Add("The shared native effect bundle is unavailable for this replay.");
-   if(!replay.BuiltIn&&!NativeVfxScene.Enabled&&facts is {Effects.Count:>0})
+   if(!replay.BuiltIn&&facts is {Effects.Count:>0})
    {
     var (status,bindings)=NativeVfxScene.RecordedWorldStatus(replay);
     lines.Add(status switch

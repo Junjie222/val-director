@@ -10,6 +10,7 @@ internal static class RecordedAbilityEffects
 {
  internal sealed record Effect(long TimeMs,int CharacterGuid,int Player,string Kind,int? EffectId,string Path,string Basis,long? StopMs,double? TimedStateDuration,double? BuffDuration,int? Context,double[]? FinalLocationUe)
  {
+  internal int SourceRowIndex{get;init;}=-1;
   internal RecordedPawnSpan? OwnerPawn{get;init;}
   internal bool OwnerActiveAt(long time)=>OwnerPawn?.Contains(time)??true;
   internal long LimitOwnerEnd(long endExclusive)=>OwnerPawn?.LimitEnd(endExclusive)??endExclusive;
@@ -22,13 +23,15 @@ internal static class RecordedAbilityEffects
  }
  static readonly Data Empty=new([],[]);static readonly ReplayCache<Data> cache=new();
  internal static bool Available=>ReplayPacks.Active.RecordedEffects is { } layer&&File.Exists(layer.Path);
- internal static Data LoadBundled()=>cache.Get(pack=>pack.RecordedEffects is { } layer?Load(layer,pack):Empty);
- internal static IReadOnlyList<NativeVfx.RecordedEffect> ForPresentation()=>LoadBundled().Project(data=>data.Effects.Select(effect=>
+ internal static Data LoadBundled()=>LoadForPack(ReplayPacks.Active);
+ static Data LoadForPack(ReplayPack pack)=>cache.GetFor(pack,p=>p.RecordedEffects is { } layer?Load(layer,p):Empty);
+ internal static IReadOnlyList<NativeVfx.RecordedEffect> ForPresentation()=>ForPresentation(ReplayPacks.Active);
+ internal static IReadOnlyList<NativeVfx.RecordedEffect> ForPresentation(ReplayPack pack)=>LoadForPack(pack).Project(data=>data.Effects.Select(effect=>
  {
   // The recorded endpoint belongs to the effect. Its owner's facing only orients the presentation.
   Point3D? location=effect.FinalLocationUe is {Length:3} p&&p.All(double.IsFinite)?new(p[0],p[1],p[2]):null;
-  var yaw=location is not null&&MatchData.LoadBundled().Sample(effect.Player,effect.TimeMs) is { } owner&&double.IsFinite(owner.ViewYawDeg)?owner.ViewYawDeg:0;
-  return new NativeVfx.RecordedEffect(effect.TimeMs,effect.CharacterGuid,effect.Player,effect.Kind,effect.EffectId,effect.Path,effect.Basis,effect.StopMs,effect.TimedStateDuration,effect.BuffDuration,effect.Context,location,yaw){OwnerPawn=effect.OwnerPawn};
+  var yaw=location is not null&&MatchData.LoadForPack(pack).Sample(effect.Player,effect.TimeMs) is { } owner&&double.IsFinite(owner.ViewYawDeg)?owner.ViewYawDeg:0;
+  return new NativeVfx.RecordedEffect(effect.TimeMs,effect.CharacterGuid,effect.Player,effect.Kind,effect.EffectId,effect.Path,effect.Basis,effect.StopMs,effect.TimedStateDuration,effect.BuffDuration,effect.Context,location,yaw){OwnerPawn=effect.OwnerPawn,SourceRowIndex=effect.SourceRowIndex};
  }).ToArray());
  internal static Data Load(PackLayer layer,ReplayPack pack)=>LoadCore(layer,pack,null);
  internal static Data LoadWithMatch(PackLayer layer,ReplayPack pack,MatchData match)=>LoadCore(layer,pack,match);
@@ -52,7 +55,7 @@ internal static class RecordedAbilityEffects
   if(v2)Need(match!.Players.All(p=>participants.GetValueOrDefault(p.CharacterGuid,-1)==p.Index),"participant roster differs from source match");
   static int? I(JsonElement e,string name)=>e.TryGetProperty(name,out var value)&&value.ValueKind==JsonValueKind.Number?value.GetInt32():null;
   static double? D(JsonElement e,string name)=>e.TryGetProperty(name,out var value)&&value.ValueKind==JsonValueKind.Number?value.GetDouble():null;
-  Effect ReadEffect(JsonElement e)
+  Effect ReadEffect(JsonElement e,int sourceRowIndex)
   {
    var effect=new Effect(e.GetProperty("time_ms").GetInt64(),e.GetProperty("character_guid").GetInt32(),e.GetProperty("player").GetInt32(),e.GetProperty("kind").GetString()!,I(e,"effect_id"),e.GetProperty("path").GetString()!,e.GetProperty("path_basis").GetString()!,e.GetProperty("stop_ms").ValueKind==JsonValueKind.Number?e.GetProperty("stop_ms").GetInt64():null,D(e,"timed_state_duration"),D(e,"buff_duration"),I(e,"context_guid"),e.TryGetProperty("final_location_ue",out var location)&&location.ValueKind==JsonValueKind.Array?location.EnumerateArray().Select(x=>x.GetDouble()).ToArray():null);
    if(!v2)return effect;
@@ -60,7 +63,7 @@ internal static class RecordedAbilityEffects
    var pawn=match!.RecordedPawnAt(effect.Player,effect.TimeMs);
    Need(pawn is { } owner&&I(e,"native_character_guid")==owner.CharacterGuid&&
     (effect.StopMs is not { } stop||effect.Kind=="play"&&owner.Contains(stop)),"effect edges must stay within one recorded pawn generation");
-   return effect with{OwnerPawn=pawn};
+   return effect with{OwnerPawn=pawn,SourceRowIndex=sourceRowIndex};
   }
   var effects=root.GetProperty("effects").EnumerateArray().Select(ReadEffect).ToArray();
   var resources=root.GetProperty("resources").EnumerateArray().Select(e=>new Resource(e.GetProperty("time_ms").GetInt64(),e.GetProperty("actor_guid").GetInt32(),I(e,"ammo"),I(e,"max_ammo"))).ToArray();
