@@ -114,6 +114,22 @@ public partial class App : Application
   {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{LensFlareFiniteVerification.Run(e.Args[1]);Shutdown(0);}catch(Exception error){var file=Path.GetFullPath(e.Args[1])+".error.txt";Directory.CreateDirectory(Path.GetDirectoryName(file)!);File.WriteAllText(file,error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==3&&e.Args[0]=="--validate-prepared-replay")
   {ShutdownMode=ShutdownMode.OnExplicitShutdown;var output=Path.GetFullPath(e.Args[2]);try{var result=await AutomaticReplayImport.ValidatePackAsync(e.Args[1]);Directory.CreateDirectory(Path.GetDirectoryName(output)!);File.WriteAllText(output,System.Text.Json.JsonSerializer.Serialize(result,new System.Text.Json.JsonSerializerOptions{WriteIndented=true}));Shutdown(0);}catch(Exception error){Directory.CreateDirectory(Path.GetDirectoryName(output)!);File.WriteAllText(output,System.Text.Json.JsonSerializer.Serialize(new{Status="failed",Error=error.ToString()}));Shutdown(1);}return;}
+  if(e.Args.Length==3&&e.Args[0]=="--validate-map-geometry")
+  {
+   ShutdownMode=ShutdownMode.OnExplicitShutdown;
+   try
+   {
+    var output=Path.GetFullPath(e.Args[2]);Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+    using var report=File.Open(output,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+    object result;var code=0;
+    try{result=await ReplayViewerLauncher.ValidateMapGeometryAsync(e.Args[1]);}
+    catch(Exception error){result=new{Schema=ReplayViewerLauncher.MapGeometryCheckSchema,Status="failed",Error=error.Message};code=1;}
+    System.Text.Json.JsonSerializer.Serialize(report,result,new System.Text.Json.JsonSerializerOptions{WriteIndented=true});
+    Shutdown(code);
+   }
+   catch(Exception error){Console.Error.WriteLine(error.Message);Shutdown(2);}
+   return;
+  }
   if(e.Args.Length==5&&e.Args[0]=="--validate-recorded-vfx-assets")
   {
    ShutdownMode=ShutdownMode.OnExplicitShutdown;

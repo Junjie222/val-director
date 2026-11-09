@@ -622,7 +622,7 @@ static class Program
             foreach (var coordinate in new float[] { 0, 0, 0, 1, 0, 0, 0, 1, 0 }) writer.Write(coordinate);
             return path;
         }
-        object VistaMap(string scene, string owner = vistaOwner, bool duplicateSource = false)
+        object VistaMap(string scene, string owner = vistaOwner, bool duplicateSource = false, int? leaves = null)
         {
             var manifest = Path.Combine(Path.GetDirectoryName(scene)!, "map-manifest.json");
             var digest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(scene)));
@@ -631,7 +631,7 @@ static class Program
             File.WriteAllText(manifest, JsonSerializer.Serialize(new
             {
                 schema = "mvm-map-pack-1", codename = "Fixture", name = "Far vista fixture",
-                scene = new { file = "world.glb", sha256 = digest, far_vistas = farVistas }
+                scene = new { file = "world.glb", sha256 = digest, far_vistas = farVistas, leaves }
             }));
             return registry.GetMethod("ReadMap", All)!.Invoke(null, [manifest])!;
         }
@@ -687,6 +687,30 @@ static class Program
             Check(label + " importer refuses changed far vista manifest bytes at the same path",
                 VistaError(() => LoadVista(changedManifestScene, legacy, changedManifestMap))?.Contains("manifest changed", StringComparison.Ordinal) == true);
         }
+
+        var mapGeometryCheck = T("ReplayViewerLauncher").GetMethod("ValidateMapGeometryAsync", All);
+        object ValidateMapGeometry(string scene) =>
+            ((Task<object>)mapGeometryCheck!.Invoke(null, [Path.Combine(Path.GetDirectoryName(scene)!, "map-manifest.json")])!)
+                .GetAwaiter().GetResult();
+        Check("Map geometry validation uses the Studio loader and reports the exact pinned scene",
+            mapGeometryCheck is not null && JsonSerializer.SerializeToElement(ValidateMapGeometry(vistaScene)) is var geometry &&
+            geometry.GetProperty("Status").GetString() == "passed" && geometry.GetProperty("MapCodename").GetString() == "Fixture" &&
+            geometry.GetProperty("Triangles").GetInt32() == 2 && geometry.GetProperty("Leaves").GetInt32() == 2 &&
+            geometry.GetProperty("FarVistaLeaves").GetInt32() == 1 &&
+            geometry.GetProperty("SceneSha256").GetString() == Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(vistaScene))));
+        var wrongLeafCountScene = VistaScene(Path.Combine(vistaRoot, "wrong-leaves"), 12_000);
+        _ = VistaMap(wrongLeafCountScene, leaves: 3);
+        bool RefusesMapGeometry(string scene, string message)
+        {
+            if (mapGeometryCheck is null) return false;
+            try { _ = ValidateMapGeometry(scene); return false; }
+            catch (InvalidDataException error) { return error.Message.Contains(message, StringComparison.Ordinal); }
+        }
+        Check("Map geometry validation enforces the Studio world leaf count",
+            RefusesMapGeometry(wrongLeafCountScene, "3 world leaves"));
+        File.AppendAllText(vistaScene, "drift");
+        Check("Map geometry validation refuses changed scene bytes",
+            RefusesMapGeometry(vistaScene, "map scene changed"));
 
         var abilityRoot = Path.Combine(output, "ability-bundle");
         Directory.CreateDirectory(Path.Combine(abilityRoot, "ability-pov"));

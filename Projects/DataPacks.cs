@@ -297,7 +297,7 @@ static class ReplayPacks
    Abilities=Layer("abilities"),Cosmetics=Layer("cosmetics"),WeaponState=Layer("weapon_state"),Inspections=Layer("inspections"),MovementState=Layer("movement_state"),Muzzle=Layer("muzzle"),Deaths=Layer("deaths"),DroppedWeapons=Layer("dropped_weapons"),NativeAudio=Layer("native_audio"),RecordedEffects=Layer("recorded_effects"),AbilityPresentation=Layer("ability_presentation"),AbilityMotion=Layer("ability_motion"),Absent=absent
   };
  }
- static MapPack ReadMap(string file)
+ internal static MapPack ReadMap(string file)
  {
   var root=Path.GetDirectoryName(Path.GetFullPath(file))!;var bytes=File.ReadAllBytes(file);var m=Parse(bytes);if(m.GetProperty("schema").GetString()!="mvm-map-pack-1")throw new InvalidDataException("unsupported map pack schema");
   var scene=m.GetProperty("scene");

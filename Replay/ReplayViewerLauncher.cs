@@ -83,6 +83,18 @@ static class ReplayViewerLauncher
   if(map.Leaves is { } leaves&&scene.Model.Children.Count!=leaves)throw new InvalidDataException("The "+map.Name+" map scene does not have its pack's "+leaves+" world leaves.");
   scene.MatchWorld=true;if(map.Note.Length is >0 and <=512&&!map.Note.Any(char.IsControl))scene.UseReplayScopeNote(map.Note);InitProfile.Mark("viewmodels loaded");return scene;
  });
+ internal const string MapGeometryCheckSchema="mvm-map-geometry-desktop-check-1";
+ internal static async Task<object> ValidateMapGeometryAsync(string manifest)
+ {
+  var map=ReplayPacks.ReadMap(manifest);
+  if(map.Placeholder)throw new InvalidDataException("A placeholder does not supply native world geometry.");
+  var scene=await LoadMapSceneAsync(map);
+  var bounds=scene.Bounds;
+  return new{Schema=MapGeometryCheckSchema,Status="passed",MapCodename=map.Codename,map.ManifestSha256,SceneSha256=scene.SourceSha256,
+   Triangles=scene.TriangleCount,Leaves=scene.Model.Children.Count,FarVistaLeaves=scene.FarVistaModels.Count,
+   NearMinCm=new[]{bounds.X,bounds.Y,bounds.Z},NearMaxCm=new[]{bounds.X+bounds.SizeX,bounds.Y+bounds.SizeY,bounds.Z+bounds.SizeZ},
+   Basis="Studio CPU world geometry loader"};
+ }
  public static async Task ShowAsync(string path)
  {
   try{var window=await CreateAsync(path,true);window.Show();}
