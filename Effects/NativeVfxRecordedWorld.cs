@@ -86,7 +86,7 @@ internal static partial class NativeVfxScene
  // The Info panel reports the local selection and existing raster catalog without opening a bundle or sampling a particle.
  internal static (RecordedWorldAssetStatus Status,int Bindings) RecordedWorldStatus(ReplayPack pack)
  {
-  if(!ReferenceEquals(ReplayPacks.Active,pack)||pack.BuiltIn||pack.Abilities is not null||
+  if(!ReferenceEquals(ReplayPacks.Active,pack)||pack.BuiltIn||Enabled||
      pack.RecordedEffects is not { } layer||!File.Exists(layer.Path))return (RecordedWorldAssetStatus.Unavailable,0);
   if(RecordedWorldDisabled||!EffectSwitches.AbilitiesOn)return (RecordedWorldAssetStatus.Disabled,0);
   if(!RecordedPlayers.Available)return (RecordedWorldAssetStatus.NeedsPlayers,0);
@@ -105,7 +105,7 @@ internal static partial class NativeVfxScene
  internal static IReadOnlyList<Part> RecordedWorld(ReplayFrame frame)
  {
   var pack=ReplayPacks.Active;
-  if(pack.BuiltIn||pack.Abilities is not null||pack.RecordedEffects is not { } layer||!File.Exists(layer.Path)||
+  if(pack.BuiltIn||Enabled||pack.RecordedEffects is not { } layer||!File.Exists(layer.Path)||
      !RecordedPlayers.Available||RecordedWorldDisabled||RecordedWorldConfiguration(pack).Assets is not { } config)return [];
   var assets=GetRecordedWorldAssets(pack,layer,config.Directory,config.Pin);
   if(assets is null||assets.Windows.Length==0||!ReferenceEquals(ReplayPacks.Active,pack))return [];

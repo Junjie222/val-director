@@ -1069,9 +1069,12 @@ static class Program
         var previousAppBase = AppContext.GetData("APP_CONTEXT_BASE_DIRECTORY");
         var previousRecordedDirectory = Environment.GetEnvironmentVariable("MVM_RECORDED_VFX_DIR");
         var previousRecordedPin = Environment.GetEnvironmentVariable("MVM_RECORDED_VFX_MANIFEST_SHA256");
+        var recordedSwitches = new[] { "MVM_NATIVE_VFX_OFF", "MVM_ABILITIES_OFF", "MVM_RECORDED_KIT_VFX_OFF", "MVM_PLAYERS_OFF" };
+        var previousRecordedSwitches = recordedSwitches.ToDictionary(name => name, Environment.GetEnvironmentVariable);
         try
         {
             AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", selectionApp + Path.DirectorySeparatorChar);
+            foreach (var name in recordedSwitches) Environment.SetEnvironmentVariable(name, null);
             SelectAbilityReplay(newBuild);
             object Config() => configMethod.Invoke(null, [activeField.GetValue(null)])!;
             object? Assets(object config) => config.GetType().GetProperty("Assets", All)!.GetValue(config);
@@ -1095,6 +1098,31 @@ static class Program
                 Assets(incomplete) is null && (bool)incomplete.GetType().GetProperty("Invalid", All)!.GetValue(incomplete)! &&
                 Equals(diagnostic, (diagnosticDirectory, new string('c', 64))) &&
                 Equals(refreshed, (selectionRoot, new string('d', 64))));
+
+            var replay = activeField.GetValue(null)!;
+            var effectsPath = Path.Combine(selectionApp, "recorded-effects.json");
+            var sharedAbilityPath = Path.Combine(selectionApp, "shared-abilities.json");
+            File.WriteAllText(effectsPath, "{}");
+            var playerDirectory = Directory.CreateDirectory(Path.Combine(selectionApp, "source-players"));
+            File.WriteAllText(Path.Combine(playerDirectory.FullName, "players-manifest.json"), "{}");
+            var layerType = T("PackLayer");
+            replayType.GetProperty("RecordedEffects", All)!.SetValue(replay,
+                Activator.CreateInstance(layerType, effectsPath, selectionPin, default(JsonElement)));
+            replayType.GetProperty("Abilities", All)!.SetValue(replay,
+                Activator.CreateInstance(layerType, sharedAbilityPath, selectionPin, default(JsonElement)));
+            var statusMethod = T("NativeVfxScene").GetMethod("RecordedWorldStatus", All)!;
+            string Status(string sharedRoot)
+            {
+                Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_DIR", sharedRoot);
+                var result = statusMethod.Invoke(null, [replay])!;
+                return result.GetType().GetField("Item1")!.GetValue(result)!.ToString()!;
+            }
+            var missingSharedStatus = Status(nextAbilityRoot);
+            File.WriteAllText(sharedAbilityPath, "{}");
+            var incompatibleSharedStatus = Status(abilityRoot);
+            Check("Pinned recorded effects remain eligible with a missing or incompatible shared ability route",
+                missingSharedStatus == "Pending" && incompatibleSharedStatus == "Pending", new[] { missingSharedStatus, incompatibleSharedStatus });
+            Check("An available shared ability route still takes precedence over pinned recorded effects", Status(nextAbilityRoot) == "Unavailable");
         }
         finally
         {
@@ -1102,6 +1130,8 @@ static class Program
             activeField.SetValue(null, previousActive);
             Environment.SetEnvironmentVariable("MVM_RECORDED_VFX_DIR", previousRecordedDirectory);
             Environment.SetEnvironmentVariable("MVM_RECORDED_VFX_MANIFEST_SHA256", previousRecordedPin);
+            Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_DIR", previousVfxRoot);
+            foreach (var (name, value) in previousRecordedSwitches) Environment.SetEnvironmentVariable(name, value);
             resetPacks.Invoke(null, null);
         }
 

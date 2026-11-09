@@ -1169,20 +1169,23 @@ sealed partial class StudioWindow : Window
    lines.Add(world is null?"Recorded world-ability data is unavailable.":"Recorded world-ability data is available.");
   if(lines.Count==0)return "No recorded ability data is available for this replay.";
   if(!EffectSwitches.AbilitiesOn||Environment.GetEnvironmentVariable("MVM_ABILITIES_OFF")=="1")lines.Add("Ability presentation is turned off.");
-  else if(world is not null&&!NativeVfx.Available)lines.Add("The shared native effect bundle is unavailable for this replay.");
-  else if(!replay.BuiltIn&&replay.Abilities is null&&facts is {Effects.Count:>0})
+  else
   {
-   var (status,bindings)=NativeVfxScene.RecordedWorldStatus(replay);
-   lines.Add(status switch
+   if(world is not null&&!NativeVfx.Available)lines.Add("The shared native effect bundle is unavailable for this replay.");
+   if(!replay.BuiltIn&&!NativeVfxScene.Enabled&&facts is {Effects.Count:>0})
    {
-    NativeVfxScene.RecordedWorldAssetStatus.Disabled=>"Recorded third-person raster effects are turned off.",
-    NativeVfxScene.RecordedWorldAssetStatus.NeedsPlayers=>"Recorded third-person raster effects require available player poses.",
-    NativeVfxScene.RecordedWorldAssetStatus.Unconfigured=>"No pinned assets are configured for recorded third-person raster effects.",
-    NativeVfxScene.RecordedWorldAssetStatus.Pending=>"Checks for the configured third-person raster assets are pending.",
-    NativeVfxScene.RecordedWorldAssetStatus.NoBindings=>"The verified third-person raster assets match zero recorded effect windows.",
-    NativeVfxScene.RecordedWorldAssetStatus.Bound=>$"Pinned third-person raster assets have {Plural(bindings,"binding")} to recorded effect windows. Visibility depends on the player pose and supported particle parts.",
-    _=>"The configured third-person raster assets are unavailable for this replay."
-   });
+    var (status,bindings)=NativeVfxScene.RecordedWorldStatus(replay);
+    lines.Add(status switch
+    {
+     NativeVfxScene.RecordedWorldAssetStatus.Disabled=>"Recorded third-person raster effects are turned off.",
+     NativeVfxScene.RecordedWorldAssetStatus.NeedsPlayers=>"Recorded third-person raster effects require available player poses.",
+     NativeVfxScene.RecordedWorldAssetStatus.Unconfigured=>"No pinned assets are configured for recorded third-person raster effects.",
+     NativeVfxScene.RecordedWorldAssetStatus.Pending=>"Checks for the configured third-person raster assets are pending.",
+     NativeVfxScene.RecordedWorldAssetStatus.NoBindings=>"The verified third-person raster assets match zero recorded effect windows.",
+     NativeVfxScene.RecordedWorldAssetStatus.Bound=>$"Pinned third-person raster assets have {Plural(bindings,"binding")} to recorded effect windows. Visibility depends on the player pose and supported particle parts.",
+     _=>"The configured third-person raster assets are unavailable for this replay."
+    });
+   }
   }
   return string.Join(" ",lines);
  }

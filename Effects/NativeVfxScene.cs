@@ -35,7 +35,7 @@ internal static partial class NativeVfxScene
   // the POV pass's camera space before the native flip: x forward, y right, z up
   internal static readonly View Pov=new(new Point3D(0,0,0),new(1,0,0),new(0,1,0),new(0,0,1));
  }
- internal static bool Enabled=>NativeVfx.Available&&AbilityData.Available;
+ internal static bool Enabled=>AbilityData.Available&&NativeVfx.Available;
  // Verification only (--verify-native-vfx): extra parts (synthetic, no assets) appended to the world parts of every frame.
  internal static Func<ReplayFrame,IEnumerable<Part>>? CheckParts;
  const long TailMs=3000;
