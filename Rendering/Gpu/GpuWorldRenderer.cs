@@ -864,8 +864,16 @@ SourceLighting.Light? sourceLight;
  // leaf for blended/source-translucent materials (those are depth-sorted per leaf). Triangle order is unchanged.
  sealed record DrawItem(GpuMesh Mesh,int First,int Count);
  readonly List<DrawItem> items=[];
+ readonly List<DrawItem> farVistaItems=[];
  public int DrawItems=>items.Count;
+ internal int LastFarVistaModelsDrawn {get;private set;}
  const int BatchLimit=256;
+ const float WorldFarCm=50_000f,FarVistaFarCm=4_000_000f;
+ void AddWorldItem(GpuMesh mesh,int first,int count,bool farVista)
+ {
+  var item=new DrawItem(mesh,first,count);items.Add(item);
+  if(farVista&&!mesh.Material.Blend&&!mesh.Material.SourceTranslucent)farVistaItems.Add(item);
+ }
  // Fast start: every leaf's vertex array is converted once (in parallel, usually already during the window build via
  // PrefetchLeaves) and reused for its batch, its GpuMesh entry and its shadow cell; legacy converted it 2-3 times (2N+E).
  // Same arrays, same batch/cell order and the same GL calls, so the uploaded buffers are byte-identical.
@@ -878,12 +886,12 @@ SourceLighting.Light? sourceLight;
   PreuploadHiTextures(models);
   for(var i=0;i<models.Count;)
   {
-   var first=models[i];var material=MaterialFor(first.Material);var end=i+1;
+   var first=models[i];var material=MaterialFor(first.Material);var farVista=scene.FarVistaModels.Contains(first);var end=i+1;
    if(batching&&!material.Blend&&!material.SourceTranslucent)
-    while(end<models.Count&&end-i<BatchLimit&&ReferenceEquals(models[end].Material,first.Material)&&(models[end].BackMaterial is null)==(first.BackMaterial is null))end++;
+    while(end<models.Count&&end-i<BatchLimit&&ReferenceEquals(models[end].Material,first.Material)&&(models[end].BackMaterial is null)==(first.BackMaterial is null)&&scene.FarVistaModels.Contains(models[end])==farVista)end++;
    var mesh=UploadLeaves(Enumerable.Range(i,end-i).Select(k=>leaves[k]).ToList(),first);
    for(var k=i;k<end;k++)world.Add(new GpuMesh(0,0,0,leaves[k].Indices.Length,material,models[k].BackMaterial is not null,leaves[k].Bounds){Lightmapped=leaves[k].Lightmapped});
-   items.Add(new DrawItem(mesh,i,end-i));i=end;
+   AddWorldItem(mesh,i,end-i,farVista);i=end;
   }
   if(batching)
   {
@@ -901,12 +909,12 @@ SourceLighting.Light? sourceLight;
   var models=scene.Model.Children.OfType<GeometryModel3D>().ToList();var batching=Environment.GetEnvironmentVariable("MVM_GPU_BATCH_OFF")!="1";
   for(var i=0;i<models.Count;)
   {
-   var first=models[i];var material=MaterialFor(first.Material);var end=i+1;
+   var first=models[i];var material=MaterialFor(first.Material);var farVista=scene.FarVistaModels.Contains(first);var end=i+1;
    if(batching&&!material.Blend&&!material.SourceTranslucent)
-    while(end<models.Count&&end-i<BatchLimit&&ReferenceEquals(models[end].Material,first.Material)&&(models[end].BackMaterial is null)==(first.BackMaterial is null))end++;
+    while(end<models.Count&&end-i<BatchLimit&&ReferenceEquals(models[end].Material,first.Material)&&(models[end].BackMaterial is null)==(first.BackMaterial is null)&&scene.FarVistaModels.Contains(models[end])==farVista)end++;
    var run=models.GetRange(i,end-i);var mesh=UploadMany(run);
    foreach(var model in run){var (_,indices,bounds)=Vertices(model,null);world.Add(new GpuMesh(0,0,0,indices.Length,material,model.BackMaterial is not null,bounds){Lightmapped=LeafLightmap(model) is not null});}
-   items.Add(new DrawItem(mesh,i,run.Count));i=end;
+   AddWorldItem(mesh,i,run.Count,farVista);i=end;
   }
   // Shadow casters that never need their texture (opaque alpha, not emissive/blended/source-alpha) are merged by
   // 32 m cell regardless of material: a depth-only pass is order-independent, so the shadow map is unchanged.
@@ -975,7 +983,7 @@ SourceLighting.Light? sourceLight;
   {
    if(multi){GL.Clear(ClearBufferMask.DepthBufferBit);GL.ClearDepth(priorClearDepth);GL.DepthFunc((DepthFunction)priorDepthFunc);GL.DepthMask(priorDepthMask!=0);}
    else GL.DepthMask(true);
-   GL.BindVertexArray(0);GL.Uniform1(skyDomeLoc,0);GL.Uniform1(nearLoc,1f);GL.Uniform1(farLoc,50000f);if(depthTest)GL.Enable(EnableCap.DepthTest);else GL.Disable(EnableCap.DepthTest);if(blend)GL.Enable(EnableCap.Blend);ResetDrawState();
+   GL.BindVertexArray(0);GL.Uniform1(skyDomeLoc,0);GL.Uniform1(nearLoc,1f);GL.Uniform1(farLoc,WorldFarCm);if(depthTest)GL.Enable(EnableCap.DepthTest);else GL.Disable(EnableCap.DepthTest);if(blend)GL.Enable(EnableCap.Blend);ResetDrawState();
   }
  }
  public bool SourceLightmapsEnabled {get;private set;}
@@ -1150,6 +1158,46 @@ SourceLighting.Light? sourceLight;
   foreach(var plane in planes)if(Outside(mesh.Bounds,plane))return false;
   return true;
  }
+ bool DrawFarVistas(ReplayFrame frame,int width,int height,Point3D eye,Vector3D forward,ClipPlane[] nearPlanes,bool wet,bool sky)
+ {
+  LastFarVistaModelsDrawn=0;
+  if(farVistaItems.Count==0||Environment.GetEnvironmentVariable("MVM_FAR_VISTAS_OFF")=="1"||layerMask is { } mask&&!mask.Shows(LayerWorld))return false;
+  var start=new ClipPlane(forward,eye,-WorldFarCm);var end=new ClipPlane(-forward,eye,FarVistaFarCm);
+  ClipPlane[] farPlanes=nearPlanes.Length==0?[start,end]:[start,end,..nearPlanes.AsSpan(2)];
+  var visible=new List<(GpuMesh Mesh,int Leaves)>();
+  foreach(var item in farVistaItems)
+  {
+   var leaves=0;
+   for(var k=item.First;k<item.First+item.Count;k++)
+   {
+    var leaf=world[k];if(!Visible(leaf,farPlanes))continue;
+    leaves++;
+    if(Visible(leaf,nearPlanes))continue; // Count a leaf crossing the split only once in the world totals.
+    LastWorldModelsDrawn++;if(SourceLightmapsEnabled&&leaf.Lightmapped)LastLightmappedModelsDrawn++;
+   }
+   if(leaves>0)visible.Add((item.Mesh,leaves));
+  }
+  if(visible.Count==0)return false;
+
+  // Both sky and far geometry are behind the entire near pass. Fill the custom sky before the far geometry,
+  // so the later near depth clear cannot make the late sky overwrite a vista or its cutout holes.
+  if(sky)DrawAtmosphereSky(frame,width,height);
+  SetLayerGroup(LayerWorld);
+  GL.Uniform1(nearLoc,WorldFarCm);GL.Uniform1(farLoc,FarVistaFarCm);
+  if(wet)SetWorldWet(true);
+  try
+  {
+   foreach(var (mesh,leaves) in visible){DrawMesh(mesh,leaves);LastFarVistaModelsDrawn+=leaves;}
+  }
+  finally
+  {
+   if(wet)SetWorldWet(false);
+   // Retain the far color and the ordinary near projection for geometry, effects and depth-based postprocessing.
+   GL.DepthMask(true);GL.Clear(ClearBufferMask.DepthBufferBit);
+   GL.Uniform1(nearLoc,1f);GL.Uniform1(farLoc,WorldFarCm);ResetDrawState();
+  }
+  return sky;
+ }
  public void Draw(ReplayFrame frame,int width,int height,CompositionSettings? composition=null)
  {
   if(program==0)throw new InvalidOperationException("GPU renderer has not loaded its source scene.");
@@ -1188,7 +1236,7 @@ SourceLighting.Light? sourceLight;
   GL.Viewport(0,0,width,height);if(activeDisplayMode is ViewportDisplayMode.Wireframe or ViewportDisplayMode.Solid)GL.ClearColor(.07f,.08f,.1f,1);else if(hdrOutput)GL.ClearColor(WhiteWorldBackground(BackgroundLinear[0],whiteWorldAmount),WhiteWorldBackground(BackgroundLinear[1],whiteWorldAmount),WhiteWorldBackground(BackgroundLinear[2],whiteWorldAmount),1);else GL.ClearColor(WhiteWorldBackground(191f/255,whiteWorldAmount),WhiteWorldBackground(203f/255,whiteWorldAmount),WhiteWorldBackground(208f/255,whiteWorldAmount),1);if(layerMask is { } lm){if(lm.Data)GL.ClearColor(0,0,0,-1);else if(!lm.Shows(LayerWorld))GL.ClearColor(0,0,0,0);}GL.Clear(ClearBufferMask.ColorBufferBit|ClearBufferMask.DepthBufferBit);GL.Enable(EnableCap.DepthTest);GL.DepthFunc(DepthFunction.Lequal);GL.Enable(EnableCap.Blend);Blend(BlendingFactor.SrcAlpha,BlendingFactor.OneMinusSrcAlpha);GL.FrontFace(FrontFaceDirection.Ccw);if(layerMask is {Data:true})GL.Disable(EnableCap.Blend);
   GL.UseProgram(program);GL.Uniform1(DisplayModeLocation,(int)activeDisplayMode);SetDataPass();GL.Uniform1(GL.GetUniformLocation(program,"uTexture"),0);GL.Uniform1(flipVLoc,flipV?1:0);GL.Uniform1(actorEnabledLoc,0);
   var pose=frame.Camera;var basis=NativeStage.CameraBasis(pose);var right=System.Windows.Media.Media3D.Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();var tanH=(float)Math.Tan(pose.Fov*Math.PI/360);var tanV=tanH*height/width;
-  GL.Uniform3(eyeLoc,(float)pose.X,(float)pose.Y,(float)pose.Z);GL.Uniform3(forwardLoc,(float)basis.Forward.X,(float)basis.Forward.Y,(float)basis.Forward.Z);GL.Uniform3(rightLoc,(float)right.X,(float)right.Y,(float)right.Z);GL.Uniform3(upLoc,(float)basis.Up.X,(float)basis.Up.Y,(float)basis.Up.Z);GL.Uniform1(tanHLoc,tanH);GL.Uniform1(tanVLoc,tanV);GL.Uniform1(nearLoc,1f);GL.Uniform1(farLoc,50000f);SourceSunEnabled=sunOn;
+  GL.Uniform3(eyeLoc,(float)pose.X,(float)pose.Y,(float)pose.Z);GL.Uniform3(forwardLoc,(float)basis.Forward.X,(float)basis.Forward.Y,(float)basis.Forward.Z);GL.Uniform3(rightLoc,(float)right.X,(float)right.Y,(float)right.Z);GL.Uniform3(upLoc,(float)basis.Up.X,(float)basis.Up.Y,(float)basis.Up.Z);GL.Uniform1(tanHLoc,tanH);GL.Uniform1(tanVLoc,tanV);GL.Uniform1(nearLoc,1f);GL.Uniform1(farLoc,WorldFarCm);SourceSunEnabled=sunOn;
   if(SourceSunEnabled){var sun=EnvironmentSunDirection(environment,sourceLight!.SunDirectionNative);var tint=EnvironmentSunTint(environment);var sunStrength=environment.CustomLighting?environment.SunIntensity:1;var skyStrength=environment.CustomLighting?environment.SkyIntensity:1;GL.Uniform3(lightLoc,(float)sun.X,(float)sun.Y,(float)sun.Z);GL.Uniform3(sunTintLoc,(float)(sourceLight.SunTint.R*tint.R*sunStrength),(float)(sourceLight.SunTint.G*tint.G*sunStrength),(float)(sourceLight.SunTint.B*tint.B*sunStrength));GL.Uniform3(skyTintLoc,(float)(sourceLight.SkyTint.R*skyStrength),(float)(sourceLight.SkyTint.G*skyStrength),(float)(sourceLight.SkyTint.B*skyStrength));}
   else{GL.Uniform3(lightLoc,(float)basis.Forward.X,(float)basis.Forward.Y,(float)basis.Forward.Z);GL.Uniform3(sunTintLoc,1f,1f,1f);GL.Uniform3(skyTintLoc,1f,1f,1f);}
   var atmosphere=PrepareAtmosphere(frame,environment,SourceSunEnabled,width);FreecamMeasure.Lap("atmosphere");
@@ -1196,12 +1244,13 @@ SourceLighting.Light? sourceLight;
   disableSourceNormalsForFrame=!litDisplay||Environment.GetEnvironmentVariable("MVM_SOURCE_NORMALS_OFF")=="1";
   var cull=Environment.GetEnvironmentVariable("MVM_GPU_DISABLE_FRUSTUM_CULL")!="1";
   var eye=new Point3D(pose.X,pose.Y,pose.Z);LastWorldModelsDrawn=0;LastNormalMappedModelsDrawn=0;LastSourceNormalModelsDrawn=0;lastSourceNormalDraws.Clear();
-  var planes=cull?new[]{new ClipPlane(basis.Forward,eye,-1),new ClipPlane(-basis.Forward,eye,50000),
+  var planes=cull?new[]{new ClipPlane(basis.Forward,eye,-1),new ClipPlane(-basis.Forward,eye,WorldFarCm),
    new ClipPlane(right+basis.Forward*tanH,eye,0),new ClipPlane(-right+basis.Forward*tanH,eye,0),
    new ClipPlane(basis.Up+basis.Forward*tanV,eye,0),new ClipPlane(-basis.Up+basis.Forward*tanV,eye,0)}:[];
   GL.Uniform1(GL.GetUniformLocation(program,"uProfileFlat"),Environment.GetEnvironmentVariable("MVM_PROFILE_FLAT_SHADER")=="1"?1:0);LastTrianglesDrawn=0;
   var domeMode=(layerMask is null||layerMask is {Data:false} domeMask&&domeMask.Shows(LayerWorld))&&SkyDomeLoaded&&!realmLightingForFrame&&Environment.GetEnvironmentVariable("MVM_SKY_DOME_OFF")!="1"?activeDisplayMode switch{ViewportDisplayMode.Lit=>1,ViewportDisplayMode.Material=>3,_=>0}:0;LastSkyDomeDrawn=domeMode>0;if(domeMode>0)DrawSkyDome(pose,width,height,domeMode);
   ResetDrawState();var translucent=new List<TranslucentDraw>();LastBlendWorldModelsDrawn=0;
+  var skyDrawn=DrawFarVistas(frame,width,height,eye,basis.Forward,planes,atmosphere.Active,atmosphere.Sky&&layerMask?.Data!=true);
   var visibleItems=new List<(GpuMesh Mesh,int Leaves)>();
   foreach(var item in items){var leaves=0;for(var k=item.First;k<item.First+item.Count;k++)if(!cull||Visible(world[k],planes)){leaves++;if(SourceLightmapsEnabled&&world[k].Lightmapped)LastLightmappedModelsDrawn++;}if(leaves>0)visibleItems.Add((item.Mesh,leaves));}
   var visible=visibleItems.Select(x=>x.Mesh).ToList();FreecamMeasure.Lap("cull");
@@ -1210,7 +1259,7 @@ SourceLighting.Light? sourceLight;
   if(PrepassEnabled)
   {
    GL.UseProgram(prepassProgram);GL.ColorMask(false,false,false,false);GL.ActiveTexture(TextureUnit.Texture0);
-   GL.Uniform3(pEyeLoc,(float)pose.X,(float)pose.Y,(float)pose.Z);GL.Uniform3(pForwardLoc,(float)basis.Forward.X,(float)basis.Forward.Y,(float)basis.Forward.Z);GL.Uniform3(pRightLoc,(float)right.X,(float)right.Y,(float)right.Z);GL.Uniform3(pUpLoc,(float)basis.Up.X,(float)basis.Up.Y,(float)basis.Up.Z);GL.Uniform1(pTanHLoc,tanH);GL.Uniform1(pTanVLoc,tanV);GL.Uniform1(pNearLoc,1f);GL.Uniform1(pFarLoc,50000f);GL.Uniform1(pActorEnabledLoc,0);
+   GL.Uniform3(pEyeLoc,(float)pose.X,(float)pose.Y,(float)pose.Z);GL.Uniform3(pForwardLoc,(float)basis.Forward.X,(float)basis.Forward.Y,(float)basis.Forward.Z);GL.Uniform3(pRightLoc,(float)right.X,(float)right.Y,(float)right.Z);GL.Uniform3(pUpLoc,(float)basis.Up.X,(float)basis.Up.Y,(float)basis.Up.Z);GL.Uniform1(pTanHLoc,tanH);GL.Uniform1(pTanVLoc,tanV);GL.Uniform1(pNearLoc,1f);GL.Uniform1(pFarLoc,WorldFarCm);GL.Uniform1(pActorEnabledLoc,0);
    foreach(var mesh in visible)if(PrepassEligible(mesh,sourceAlphaForFrame))PrepassMesh(mesh,sourceAlphaForFrame);
    if(prepassSample is { } pa)
    {
@@ -1254,7 +1303,7 @@ SourceLighting.Light? sourceLight;
   if(BeginLayer(LayerWorld))try{if(turfCount>0)GL.Uniform1(GL.GetUniformLocation(program,"uTurfCount"),0);if(bloodCount>0)GL.Uniform1(GL.GetUniformLocation(program,"uBloodCount"),0);SuspendPaint(true);DrawSceneObjects(translucent);DrawDroppedWeapons(translucent);}finally{if(turfCount>0||bloodCount>0){GL.UseProgram(program);GL.Uniform1(GL.GetUniformLocation(program,"uTurfCount"),turfCount);GL.Uniform1(GL.GetUniformLocation(program,"uBloodCount"),bloodCount);}SuspendPaint(false);EndLayer();}
   if(BeginLayer(LayerEffects))try{DrawMoments();DrawAbilities(frame,translucent);if(frame.BoltPresent)foreach(var mesh in bolt)DrawMesh(mesh);}finally{EndLayer();}FreecamMeasure.Lap("abilities");
   prepassDepthOnly=false;GL.DepthMask(true);sDepth=-1;
-  if(layerMask?.Data!=true&&(layerMask?.Shows(LayerWorld)??true)){if(atmosphere.Sky)DrawAtmosphereSky(frame,width,height);if(atmosphere.Wet&&atmosphere.Puddles>0)DrawAtmosphereReflections(frame,width,height);}
+  if(layerMask?.Data!=true&&(layerMask?.Shows(LayerWorld)??true)){if(atmosphere.Sky&&!skyDrawn)DrawAtmosphereSky(frame,width,height);if(atmosphere.Wet&&atmosphere.Puddles>0)DrawAtmosphereReflections(frame,width,height);}
   // World and player translucency share the completed opaque depth buffer and
   // one back-to-front ordering; player commands restore their local transforms.
   void DrawSorted(List<TranslucentDraw> draws)

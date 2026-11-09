@@ -47,6 +47,7 @@ public sealed class GltfScene
  internal Dictionary<System.Windows.Media.Media3D.Material,string> GpuSourceMaterialNames {get;}=new(ReferenceEqualityComparer.Instance);
  // Validated scene only: glTF node/mesh/primitive and source vertex index of every emitted world vertex (lightmap UVs).
  internal Dictionary<GeometryModel3D,(int Node,int Mesh,int Primitive,int[] Source)> GpuLeafSource {get;}=new(ReferenceEqualityComparer.Instance);
+ internal HashSet<GeometryModel3D> FarVistaModels {get;}=new(ReferenceEqualityComparer.Instance);
  internal int PeakVertexReuseCache {get;private set;}
  // Beyond this transient cache budget, emit vertices normally. Geometry is never dropped.
  internal const int MaximumVertexReuseCache=65_536;
@@ -92,11 +93,12 @@ public sealed class GltfScene
    using var stream=new MemoryStream(bytes,false);var model=ModelRoot.ReadGLB(stream,new ReadSettings{Validation=SharpGLTF.Validation.ValidationMode.Strict});
    if(model.LogicalSkins.Count>0||model.LogicalAnimations.Count>0)throw new InvalidDataException("This importer supports static scenes; skinning and animation are not supported.");
    var scene=model.DefaultScene??model.LogicalScenes.FirstOrDefault()??throw new InvalidDataException("GLB has no scene.");var result=new GltfScene{Name=displayName??Path.GetFileNameWithoutExtension(path),ScopeNote=ReadScopeNote(bytes),SourceSha256=sha,SourceMap=map};var cameraRelative=ReadCameraRelativeNodes(bytes);var replayBolt=ReadReplayBoltNode(bytes);var visited=new HashSet<Node>();var materials=new Dictionary<SharpGLTF.Schema2.Material,System.Windows.Media.Media3D.Material>();long decodedPixels=0;
+   var farVistas=MapFarVista.AppliesTo(map,path,scale)?ReadFarVistaNodes(bytes,map!.FarVistas):[];
+   var emittedFarVistas=new HashSet<int>();
    var cap=map?.TriangleCap??DefaultTriangleCap;
    // The bundled glTF sampler repeats each UV unit. A relative WPF viewport instead
    // stretches one image across the entire mesh UV bounds (including U ranges > 1).
    var legacyRelativeBrush=Environment.GetEnvironmentVariable("MVM_PROFILE_WPF_LEGACY_RELATIVE_BRUSH")=="1";
-   Point3D Point(Vector3 point){var p=new Point3D(point.X*scale,-point.Z*scale,point.Y*scale);if(!double.IsFinite(p.X)||!double.IsFinite(p.Y)||!double.IsFinite(p.Z)||Math.Abs(p.X)>1_000_000||Math.Abs(p.Y)>1_000_000||Math.Abs(p.Z)>1_000_000)throw new InvalidDataException("Transformed scene positions exceed supported bounds.");return p;}
    Vector3D Normal(Vector3 n)=>new(n.X,-n.Z,n.Y);
    System.Windows.Media.Media3D.Material MaterialFor(SharpGLTF.Schema2.Material? source)
    {
@@ -123,6 +125,8 @@ public sealed class GltfScene
     if(depth>128||!visited.Add(node))throw new InvalidDataException("Invalid or excessively deep scene hierarchy.");
     var relative=cameraRelative.Contains(node.LogicalIndex);
     var bolt=node.LogicalIndex==replayBolt;
+    var far=farVistas.Contains(node.LogicalIndex);
+    if(far&&(relative||bolt||node.Mesh is null||node.VisualChildren.Any()))throw new InvalidDataException("A map far vista must be a static world leaf.");
     if(bolt&&(relative||node.Mesh is null||node.VisualChildren.Any()))throw new InvalidDataException("Replay bolt must be a static world leaf mesh.");
     if(relative&&(node.Mesh is null||node.VisualChildren.Any()))throw new InvalidDataException("Camera-relative nodes must be static leaf meshes.");
     if(node.Mesh is Mesh mesh)
@@ -130,6 +134,7 @@ public sealed class GltfScene
      var matrix=node.WorldMatrix;if(!Matrix4x4.Invert(matrix,out var inverse))throw new InvalidDataException("Node transform is singular.");var normalMatrix=Matrix4x4.Transpose(inverse);var reversed=matrix.GetDeterminant()<0;
      foreach(var primitive in mesh.Primitives)
      {
+      if(far&&primitive.Material?.Alpha==AlphaMode.BLEND)throw new InvalidDataException("Map far vistas require opaque or masked materials.");
       if(primitive.MorphTargetsCount>0||primitive.DrawPrimitiveType!=PrimitiveType.TRIANGLES)throw new InvalidDataException("Only static triangle primitives are supported.");
       if(primitive.GetVertexAccessor("COLOR_0") is not null||primitive.GetVertexAccessor("COLOR_1") is not null)throw new InvalidDataException("Vertex colors are not supported by this renderer. Bake them into base-color textures or material colors, then reimport the GLB.");
       var positions=primitive.GetVertexAccessor("POSITION")?.AsVector3Array()??throw new InvalidDataException("Primitive has no positions.");var normals=primitive.GetVertexAccessor("NORMAL")?.AsVector3Array();var channel=primitive.Material?.FindChannel("BaseColor");var uv=primitive.GetVertexAccessor("TEXCOORD_"+(channel?.Texture is not null?channel.Value.TextureCoordinate:0))?.AsVector2Array();if(channel?.Texture is not null&&uv is null)throw new InvalidDataException("Textured primitive has no matching UV coordinates.");
@@ -141,14 +146,14 @@ public sealed class GltfScene
       {
        if(++result.TriangleCount>cap)throw new InvalidDataException(CapMessage(cap));
        if(relative)result.CameraRelativeTriangleCount++;
-       var indices=reversed?new[]{triangle.Item1,triangle.Item3,triangle.Item2}:new[]{triangle.Item1,triangle.Item2,triangle.Item3};var points=indices.Select(index=>Point(Vector3.Transform(positions[index],matrix))).ToArray();var face=Vector3D.CrossProduct(points[1]-points[0],points[2]-points[0]);if(face.LengthSquared<1e-16)continue;face.Normalize();
+       var indices=reversed?new[]{triangle.Item1,triangle.Item3,triangle.Item2}:new[]{triangle.Item1,triangle.Item2,triangle.Item3};var points=indices.Select(index=>ScenePoint(Vector3.Transform(positions[index],matrix),scale,far)).ToArray();var face=Vector3D.CrossProduct(points[1]-points[0],points[2]-points[0]);if(face.LengthSquared<1e-16)continue;face.Normalize();
        for(var i=0;i<3;i++)
        {
         var index=indices[i];var n=normals is not null?Normal(Vector3.TransformNormal(normals[index],normalMatrix)):face;if(!double.IsFinite(n.LengthSquared)||n.LengthSquared<1e-16)throw new InvalidDataException("Invalid mesh normal.");n.Normalize();
         var texcoord=new Point();if(uv is not null){var t=uv[index];if(!float.IsFinite(t.X)||!float.IsFinite(t.Y))throw new InvalidDataException("Invalid UV coordinates.");texcoord=new Point(t.X,t.Y);}
         if(!vertices.TryGetValue((index,n),out var outputIndex))
         {
-         outputIndex=geometry.Positions.Count;if(vertices.Count<MaximumVertexReuseCache){vertices.Add((index,n),outputIndex);result.PeakVertexReuseCache=Math.Max(result.PeakVertexReuseCache,vertices.Count);}geometry.Positions.Add(points[i]);sourceIndices.Add(index);geometry.Normals.Add(n);if(uv is not null)geometry.TextureCoordinates.Add(texcoord);if(!relative){var bounds=result.Bounds;bounds.Union(points[i]);result.Bounds=bounds;}
+         outputIndex=geometry.Positions.Count;if(vertices.Count<MaximumVertexReuseCache){vertices.Add((index,n),outputIndex);result.PeakVertexReuseCache=Math.Max(result.PeakVertexReuseCache,vertices.Count);}geometry.Positions.Add(points[i]);sourceIndices.Add(index);geometry.Normals.Add(n);if(uv is not null)geometry.TextureCoordinates.Add(texcoord);if(!relative&&!far){var bounds=result.Bounds;bounds.Union(points[i]);result.Bounds=bounds;}
         }
         geometry.TriangleIndices.Add(outputIndex);
        }
@@ -156,11 +161,12 @@ public sealed class GltfScene
       if(geometry.Positions.Count==0)continue;geometry.Freeze();if(timing is not null)timing.GeometryMilliseconds+=geometryClock!.Elapsed.TotalMilliseconds;
       var materialClock=timing is null?null:System.Diagnostics.Stopwatch.StartNew();var material=MaterialFor(primitive.Material);if(timing is not null)timing.MaterialMilliseconds+=materialClock!.Elapsed.TotalMilliseconds;
       var visual=new GeometryModel3D(geometry,material){BackMaterial=primitive.Material?.DoubleSided==true?material:null};visual.Freeze();if(!relative&&!bolt&&map?.Has("lightmaps")==true)result.GpuLeafSource.Add(visual,(node.LogicalIndex,mesh.LogicalIndex,primitive.LogicalIndex,sourceIndices.ToArray()));(relative?result.CameraRelativeModel:bolt?result.ReplayBoltModel:result.Model).Children.Add(visual);
+      if(far&&result.TagFarVista(visual,geometry,material))emittedFarVistas.Add(node.LogicalIndex);
      }
     }
     foreach(var child in node.VisualChildren)Visit(child,depth+1);
    }
-   foreach(var node in scene.VisualChildren)Visit(node,0);if(cameraRelative.Any(i=>!visited.Any(n=>n.LogicalIndex==i))||(replayBolt>=0&&!visited.Any(n=>n.LogicalIndex==replayBolt)))throw new InvalidDataException("State or camera-relative node is outside the active scene.");if(result.Bounds.IsEmpty||result.Model.Children.Count==0)throw new InvalidDataException("Scene has no renderable world triangle geometry.");result.Model.Freeze();result.CameraRelativeModel.Freeze();result.ReplayBoltModel.Freeze();return result;
+   foreach(var node in scene.VisualChildren)Visit(node,0);if(!emittedFarVistas.SetEquals(farVistas))throw new InvalidDataException("Map far vista has no renderable geometry beyond ordinary world bounds.");if(cameraRelative.Any(i=>!visited.Any(n=>n.LogicalIndex==i))||(replayBolt>=0&&!visited.Any(n=>n.LogicalIndex==replayBolt)))throw new InvalidDataException("State or camera-relative node is outside the active scene.");if(result.Bounds.IsEmpty||result.Model.Children.Count==0)throw new InvalidDataException("Scene has no renderable world triangle geometry.");result.Model.Freeze();result.CameraRelativeModel.Freeze();result.ReplayBoltModel.Freeze();return result;
   }
   catch(InvalidDataException){throw;}catch(Exception error)when(error is not OutOfMemoryException){throw new InvalidDataException("GLB rejected: "+error.Message,error);}
  }
@@ -205,7 +211,7 @@ public sealed class GltfScene
  //   any job the bound skipped or stopped early, so the refusal point, message and error order equal the sequential importer;
  // * a structural refusal found while visiting nodes is raised after the jobs visited before it, where the sequential
  //   importer would have reached it (a cap or geometry error in an earlier primitive still wins).
- sealed record PrimitiveJob(int Node,int Mesh,MeshPrimitive Primitive,Matrix4x4 Matrix,Matrix4x4 NormalMatrix,bool Reversed,bool Relative,bool Bolt);
+ sealed record PrimitiveJob(int Node,int Mesh,MeshPrimitive Primitive,Matrix4x4 Matrix,Matrix4x4 NormalMatrix,bool Reversed,bool Relative,bool Bolt,bool FarVista);
  sealed class PrimitiveOut{public MeshGeometry3D? Geometry;public List<Point3D> Emitted=[];public int[] Source=[];public int Triangles,Inserted;public bool OverBudget,Sparse;public double Ms;public System.Runtime.ExceptionServices.ExceptionDispatchInfo? Error;}
  static long TriangleBound(MeshPrimitive primitive)=>(primitive.IndexAccessor?.Count??primitive.GetVertexAccessor("POSITION")!.Count)/3;
  // Fast-importer bookkeeping of the last load on this thread (--verify-startup): jobs, jobs built in parallel, jobs built
@@ -217,7 +223,26 @@ public sealed class GltfScene
  // Content-keyed decode cache across GLBs (actor 968's nine pose files carry the same three PNGs). One load at a time.
  internal sealed class TextureShare{internal readonly Dictionary<TextureKey,DecodedTexture> Decoded=new();internal int Reused,DecodedCount;}
  sealed record TexturePlan(int OriginalWidth,int OriginalHeight,DecodedTexture? Texture,System.Runtime.ExceptionServices.ExceptionDispatchInfo? Error);
- static Point3D ScenePoint(Vector3 point,double scale){var p=new Point3D(point.X*scale,-point.Z*scale,point.Y*scale);if(!double.IsFinite(p.X)||!double.IsFinite(p.Y)||!double.IsFinite(p.Z)||Math.Abs(p.X)>1_000_000||Math.Abs(p.Y)>1_000_000||Math.Abs(p.Z)>1_000_000)throw new InvalidDataException("Transformed scene positions exceed supported bounds.");return p;}
+ static Point3D ScenePoint(Vector3 point,double scale,bool far)
+ {
+  var p=new Point3D(point.X*scale,-point.Z*scale,point.Y*scale);
+  var limit=far?MapFarVista.VistaLimitCm:MapFarVista.WorldLimitCm;
+  if(!double.IsFinite(p.X)||!double.IsFinite(p.Y)||!double.IsFinite(p.Z)||Math.Abs(p.X)>limit||Math.Abs(p.Y)>limit||Math.Abs(p.Z)>limit)
+   throw new InvalidDataException("Transformed scene positions exceed supported bounds.");
+  return p;
+ }
+ static HashSet<int> ReadFarVistaNodes(byte[] bytes,IReadOnlyList<MapFarVista> vistas)
+ {
+  using var json=JsonDocument.Parse(bytes.AsMemory(20,(int)BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(12,4))));
+  return MapFarVista.Validate(json.RootElement,vistas);
+ }
+ bool TagFarVista(GeometryModel3D model,MeshGeometry3D geometry,System.Windows.Media.Media3D.Material material)
+ {
+  if(GpuSourceAlpha.TryGetValue(material,out var alpha)&&alpha.Translucent)
+   throw new InvalidDataException("Map far vistas cannot use translucent source alpha.");
+  FarVistaModels.Add(model);
+  return geometry.Positions.Any(point=>Math.Abs(point.X)>MapFarVista.WorldLimitCm||Math.Abs(point.Y)>MapFarVista.WorldLimitCm||Math.Abs(point.Z)>MapFarVista.WorldLimitCm);
+ }
  static Vector3D SceneNormal(Vector3 n)=>new(n.X,-n.Z,n.Y);
  // budget: triangles this primitive may count before the scene would pass 3.2 M (stops with OverBudget, no geometry).
  static PrimitiveOut BuildPrimitive(PrimitiveJob job,double scale,long budget)
@@ -242,9 +267,9 @@ public sealed class GltfScene
    // An index outside the accessor reaches positions[i] exactly as the sequential importer did (same exception).
    Point3D P(int i)
    {
-    if(points is null){if(!sparsePoints!.TryGetValue(i,out var p))sparsePoints[i]=p=ScenePoint(Vector3.Transform(positions[i],matrix),scale);return p;}
-    if((uint)i>=(uint)points.Length)return ScenePoint(Vector3.Transform(positions[i],matrix),scale);
-    if(!pointKnown![i]){points[i]=ScenePoint(Vector3.Transform(positions[i],matrix),scale);pointKnown[i]=true;}return points[i];
+    if(points is null){if(!sparsePoints!.TryGetValue(i,out var p))sparsePoints[i]=p=ScenePoint(Vector3.Transform(positions[i],matrix),scale,job.FarVista);return p;}
+    if((uint)i>=(uint)points.Length)return ScenePoint(Vector3.Transform(positions[i],matrix),scale,job.FarVista);
+    if(!pointKnown![i]){points[i]=ScenePoint(Vector3.Transform(positions[i],matrix),scale,job.FarVista);pointKnown[i]=true;}return points[i];
    }
    Vector3D N(int index)
    {
@@ -374,12 +399,16 @@ public sealed class GltfScene
    if(model.LogicalSkins.Count>0||model.LogicalAnimations.Count>0)throw new InvalidDataException("This importer supports static scenes; skinning and animation are not supported.");
    var scene=model.DefaultScene??model.LogicalScenes.FirstOrDefault()??throw new InvalidDataException("GLB has no scene.");var root=json.RootElement;var result=new GltfScene{Name=displayName??Path.GetFileNameWithoutExtension(path),ScopeNote=ScopeNoteOf(root),SourceSha256=sha,SourceMap=map};var cameraRelative=CameraRelativeNodesOf(root);var replayBolt=ReplayBoltNodeOf(root);
    progress?.Invoke("map glTF parsed");
+   var farVistas=MapFarVista.AppliesTo(map,path,scale)?MapFarVista.Validate(root,map!.FarVistas):[];
    var visited=new HashSet<Node>();var jobs=new List<PrimitiveJob>();
+   var emittedFarVistas=new HashSet<int>();
    void Visit(Node node,int depth,Matrix4x4 parentWorld,bool hasParent)
    {
     if(depth>128||!visited.Add(node))throw new InvalidDataException("Invalid or excessively deep scene hierarchy.");
     var relative=cameraRelative.Contains(node.LogicalIndex);
     var bolt=node.LogicalIndex==replayBolt;
+    var far=farVistas.Contains(node.LogicalIndex);
+    if(far&&(relative||bolt||node.Mesh is null||node.VisualChildren.Any()))throw new InvalidDataException("A map far vista must be a static world leaf.");
     if(bolt&&(relative||node.Mesh is null||node.VisualChildren.Any()))throw new InvalidDataException("Replay bolt must be a static world leaf mesh.");
     if(relative&&(node.Mesh is null||node.VisualChildren.Any()))throw new InvalidDataException("Camera-relative nodes must be static leaf meshes.");
     var world=hasParent?node.LocalMatrix*parentWorld:node.LocalMatrix;
@@ -388,10 +417,11 @@ public sealed class GltfScene
      if(!Matrix4x4.Invert(world,out var inverse))throw new InvalidDataException("Node transform is singular.");var normalMatrix=Matrix4x4.Transpose(inverse);var reversed=world.GetDeterminant()<0;
      foreach(var primitive in mesh.Primitives)
      {
+      if(far&&primitive.Material?.Alpha==AlphaMode.BLEND)throw new InvalidDataException("Map far vistas require opaque or masked materials.");
       if(primitive.MorphTargetsCount>0||primitive.DrawPrimitiveType!=PrimitiveType.TRIANGLES)throw new InvalidDataException("Only static triangle primitives are supported.");
       if(primitive.GetVertexAccessor("COLOR_0") is not null||primitive.GetVertexAccessor("COLOR_1") is not null)throw new InvalidDataException("Vertex colors are not supported by this renderer. Bake them into base-color textures or material colors, then reimport the GLB.");
       if(primitive.GetVertexAccessor("POSITION") is null)throw new InvalidDataException("Primitive has no positions.");var channel=primitive.Material?.FindChannel("BaseColor");if(channel?.Texture is not null&&primitive.GetVertexAccessor("TEXCOORD_"+channel.Value.TextureCoordinate) is null)throw new InvalidDataException("Textured primitive has no matching UV coordinates.");
-      jobs.Add(new(node.LogicalIndex,mesh.LogicalIndex,primitive,world,normalMatrix,reversed,relative,bolt));
+      jobs.Add(new(node.LogicalIndex,mesh.LogicalIndex,primitive,world,normalMatrix,reversed,relative,bolt,far));
      }
     }
     foreach(var child in node.VisualChildren)Visit(child,depth+1,world,true);
@@ -441,11 +471,12 @@ public sealed class GltfScene
     if(job.Relative)result.CameraRelativeTriangleCount+=output.Triangles;result.PeakVertexReuseCache=Math.Max(result.PeakVertexReuseCache,output.Inserted);
     if(output.Geometry is not { } geometry)continue;
     if(timing is not null)timing.GeometryMilliseconds+=output.Ms;
-    if(!job.Relative){var bounds=result.Bounds;foreach(var point in output.Emitted)bounds.Union(point);result.Bounds=bounds;}
+    if(!job.Relative&&!job.FarVista){var bounds=result.Bounds;foreach(var point in output.Emitted)bounds.Union(point);result.Bounds=bounds;}
     var materialClock=timing is null?0:System.Diagnostics.Stopwatch.GetTimestamp();var material=MaterialFor(job.Primitive.Material);if(timing is not null)timing.MaterialMilliseconds+=System.Diagnostics.Stopwatch.GetElapsedTime(materialClock).TotalMilliseconds;
     var visual=new GeometryModel3D(geometry,material){BackMaterial=job.Primitive.Material?.DoubleSided==true?material:null};visual.Freeze();if(!job.Relative&&!job.Bolt&&map?.Has("lightmaps")==true)result.GpuLeafSource.Add(visual,(job.Node,job.Mesh,job.Primitive.LogicalIndex,output.Source));(job.Relative?result.CameraRelativeModel:job.Bolt?result.ReplayBoltModel:result.Model).Children.Add(visual);
+    if(job.FarVista&&result.TagFarVista(visual,geometry,material))emittedFarVistas.Add(job.Node);
    }
-   visitError?.Throw();result.DistinctBaseColorBitmaps=distinctBitmaps.Count;
+   visitError?.Throw();if(!emittedFarVistas.SetEquals(farVistas))throw new InvalidDataException("Map far vista has no renderable geometry beyond ordinary world bounds.");result.DistinctBaseColorBitmaps=distinctBitmaps.Count;
    if(cameraRelative.Any(i=>!visited.Any(n=>n.LogicalIndex==i))||(replayBolt>=0&&!visited.Any(n=>n.LogicalIndex==replayBolt)))throw new InvalidDataException("State or camera-relative node is outside the active scene.");if(result.Bounds.IsEmpty||result.Model.Children.Count==0)throw new InvalidDataException("Scene has no renderable world triangle geometry.");result.Model.Freeze();result.CameraRelativeModel.Freeze();result.ReplayBoltModel.Freeze();
    progress?.Invoke("map scene assembled");return result;
   }

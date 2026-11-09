@@ -585,6 +585,109 @@ static class Program
             Environment.SetEnvironmentVariable("MVM_DATA_ROOTS", previousRoots);
             resetPacks.Invoke(null, null);
         }
+        var vistaRoot = Path.Combine(output, "far-vista-fixtures");
+        Directory.CreateDirectory(vistaRoot);
+        const string vistaLevel = "ShooterGame/Content/Maps/Fixture/Fixture_Art_Vista.umap";
+        const string vistaOwner = "StaticMeshActor_FarFixture";
+        const string vistaComponent = "StaticMeshComponent0";
+        string VistaScene(string folder, float distance, bool duplicateSource = false)
+        {
+            Directory.CreateDirectory(folder);
+            var path = Path.Combine(folder, "world.glb");
+            var extras = new { mvmSourceMap = vistaLevel, mvmSourceOwner = vistaOwner,
+                mvmSourceComponent = vistaComponent, mvmInstanceIndex = 0 };
+            var nodes = new List<object>
+            {
+                new { mesh = 0 },
+                new { mesh = 0, translation = new[] { distance, 0f, 0f }, extras }
+            };
+            if (duplicateSource) nodes.Add(new { mesh = 0, translation = new[] { distance, 0f, 10f }, extras });
+            var json = JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                asset = new { version = "2.0" }, scene = 0,
+                scenes = new[] { new { nodes = Enumerable.Range(0, nodes.Count).ToArray() } },
+                nodes,
+                meshes = new[] { new { primitives = new[] { new { attributes = new { POSITION = 0 } } } } },
+                accessors = new[] { new { bufferView = 0, componentType = 5126, count = 3, type = "VEC3",
+                    min = new[] { 0, 0, 0 }, max = new[] { 1, 1, 0 } } },
+                bufferViews = new[] { new { buffer = 0, byteLength = 36 } },
+                buffers = new[] { new { byteLength = 36 } }
+            });
+            var padded = (json.Length + 3) & ~3;
+            using var writer = new BinaryWriter(File.Create(path));
+            writer.Write(0x46546c67u); writer.Write(2u); writer.Write(12 + 8 + padded + 8 + 36);
+            writer.Write(padded); writer.Write(0x4e4f534au); writer.Write(json);
+            for (var i = json.Length; i < padded; i++) writer.Write((byte)32);
+            writer.Write(36); writer.Write(0x004e4942u);
+            foreach (var coordinate in new float[] { 0, 0, 0, 1, 0, 0, 0, 1, 0 }) writer.Write(coordinate);
+            return path;
+        }
+        object VistaMap(string scene, string owner = vistaOwner, bool duplicateSource = false)
+        {
+            var manifest = Path.Combine(Path.GetDirectoryName(scene)!, "map-manifest.json");
+            var digest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(scene)));
+            var farVistas = Enumerable.Range(1, duplicateSource ? 2 : 1)
+                .Select(node => new { node, level = vistaLevel, owner, component = vistaComponent, instance = 0 }).ToArray();
+            File.WriteAllText(manifest, JsonSerializer.Serialize(new
+            {
+                schema = "mvm-map-pack-1", codename = "Fixture", name = "Far vista fixture",
+                scene = new { file = "world.glb", sha256 = digest, far_vistas = farVistas }
+            }));
+            return registry.GetMethod("ReadMap", All)!.Invoke(null, [manifest])!;
+        }
+        var vistaImporter = T("GltfScene").GetMethod("LoadForStartupCheck", All)!;
+        object LoadVista(string scene, bool legacy, object? map, double scale = 100) =>
+            vistaImporter.Invoke(null, [scene, scale, legacy, null, map])!;
+        string? VistaError(Func<object> load)
+        {
+            try { _ = load(); return null; }
+            catch (TargetInvocationException error) when (error.InnerException is InvalidDataException data) { return data.Message; }
+        }
+        var vistaScene = VistaScene(Path.Combine(vistaRoot, "valid"), 12_000);
+        var vistaMap = VistaMap(vistaScene);
+        var wrongVista = VistaMap(VistaScene(Path.Combine(vistaRoot, "wrong-owner"), 12_000), "DifferentOwner");
+        var tooFarScene = VistaScene(Path.Combine(vistaRoot, "over-limit"), 15_001);
+        var tooFarMap = VistaMap(tooFarScene);
+        var nearScene = VistaScene(Path.Combine(vistaRoot, "near-claim"), 100);
+        var nearMap = VistaMap(nearScene);
+        var duplicateScene = VistaScene(Path.Combine(vistaRoot, "duplicate-source"), 12_000, duplicateSource: true);
+        var duplicateMap = VistaMap(duplicateScene);
+        var duplicateDeclaration = VistaScene(Path.Combine(vistaRoot, "duplicate-declaration"), 12_000, duplicateSource: true);
+        Check("A far vista manifest cannot authorize two nodes for one source placement",
+            VistaError(() => VistaMap(duplicateDeclaration, duplicateSource: true))?.Contains("Duplicate", StringComparison.Ordinal) == true);
+        var changedManifestScene = VistaScene(Path.Combine(vistaRoot, "changed-manifest"), 12_000);
+        var changedManifestMap = VistaMap(changedManifestScene);
+        File.AppendAllText(Path.Combine(Path.GetDirectoryName(changedManifestScene)!, "map-manifest.json"), "\n");
+        var copiedVista = Path.Combine(vistaRoot, "copy.glb");
+        File.Copy(vistaScene, copiedVista);
+        foreach (var legacy in new[] { false, true })
+        {
+            var label = legacy ? "Legacy" : "Fast";
+            var accepted = false;
+            var importError = VistaError(() =>
+            {
+                var scene = LoadVista(vistaScene, legacy, vistaMap);
+                var models = scene.GetType().GetProperty("FarVistaModels", All)?.GetValue(scene);
+                var count = (int?)models?.GetType().GetProperty("Count", All)?.GetValue(models);
+                var bounds = (System.Windows.Media.Media3D.Rect3D)scene.GetType().GetProperty("Bounds", All)!.GetValue(scene)!;
+                accepted = count == 1 && bounds.X == 0 && bounds.SizeX == 100;
+                return scene;
+            });
+            Check(label + " importer preserves the exact pinned far vista outside near bounds", accepted, importError);
+            Check(label + " importer refuses the far vista on a copied GLB or altered scale",
+                VistaError(() => LoadVista(copiedVista, legacy, vistaMap)) is not null &&
+                VistaError(() => LoadVista(vistaScene, legacy, vistaMap, 120)) is not null);
+            var wrongScene = Path.Combine(vistaRoot, "wrong-owner", "world.glb");
+            Check(label + " importer refuses mismatched vista source identity and coordinates above the fixed cap",
+                VistaError(() => LoadVista(wrongScene, legacy, wrongVista))?.Contains("far vista", StringComparison.OrdinalIgnoreCase) == true &&
+                VistaError(() => LoadVista(tooFarScene, legacy, tooFarMap)) is not null);
+            Check(label + " importer refuses a duplicate GLB placement and a near geometry claim",
+                VistaError(() => LoadVista(duplicateScene, legacy, duplicateMap))?.Contains("source identity", StringComparison.Ordinal) == true &&
+                VistaError(() => LoadVista(nearScene, legacy, nearMap))?.Contains("beyond ordinary world bounds", StringComparison.Ordinal) == true);
+            Check(label + " importer refuses changed far vista manifest bytes at the same path",
+                VistaError(() => LoadVista(changedManifestScene, legacy, changedManifestMap))?.Contains("manifest changed", StringComparison.Ordinal) == true);
+        }
+
         var abilityRoot = Path.Combine(output, "ability-bundle");
         Directory.CreateDirectory(Path.Combine(abilityRoot, "ability-pov"));
         File.WriteAllText(Path.Combine(abilityRoot, "manifest.json"), JsonSerializer.Serialize(new { replay_builds = new[] { oldBuild } }));
