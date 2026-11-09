@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -29,25 +30,75 @@ static class SourceLightmaps
  // The map pack's "lightmaps" layer: lightmap-bindings.json (its SceneSha256 must be the scene's) beside its atlas and UV files.
  public static Set Load(MapPack map,string sceneSha256)
  {
-  var layer=map.Layer("lightmaps")??throw new InvalidDataException("This map has no recovered lightmaps.");var path=layer.Path;var Folder=layer.Folder;
-  if(ProjectSession.Hash(path)!=layer.Sha256)throw new InvalidDataException("Recovered lightmap bindings changed.");
-  using var json=JsonDocument.Parse(File.ReadAllText(path));var root=json.RootElement;
+  var layer=map.Layer("lightmaps")??throw new InvalidDataException("This map has no recovered lightmaps.");
+  ReplayPreparationPaths.NoReparse(layer.Path);
+  using var bindings=File.OpenRead(layer.Path);
+  if(Convert.ToHexStringLower(SHA256.HashData(bindings))!=layer.Sha256)throw new InvalidDataException("Recovered lightmap bindings changed.");
+  bindings.Position=0;
+  using var reader=new StreamReader(bindings);
+  using var json=JsonDocument.Parse(reader.ReadToEnd());var root=json.RootElement;
   if(root.GetProperty("SceneSha256").GetString()!=sceneSha256)throw new InvalidDataException("Lightmap bindings belong to another scene.");
   var atlas=root.GetProperty("Atlas");var uv=root.GetProperty("Uv");
-  var atlasPath=Path.Combine(Folder,atlas.GetProperty("File").GetString()!);var uvPath=Path.Combine(Folder,uv.GetProperty("File").GetString()!);
+  FileStream OpenSidecar(JsonElement entry)
+  {
+   var path=ReplayPacks.Inside(layer.Folder,entry.GetProperty("File").GetString()!);
+   ReplayPreparationPaths.NoReparse(path);
+   return File.OpenRead(path);
+  }
   // Hash the entire atlas, including padding, and read the mips from the same
   // read-shared handle. There is no second in-memory copy of the atlas.
-  using var atlasStream=File.OpenRead(atlasPath);var atlasLength=atlasStream.Length;
+  using var atlasStream=OpenSidecar(atlas);var atlasLength=atlasStream.Length;
   if(atlasLength>Array.MaxLength)throw new InvalidDataException("Lightmap atlas is too large.");
-  if(Convert.ToHexStringLower(SHA256.HashData(atlasStream))!=atlas.GetProperty("Sha256").GetString()||ProjectSession.Hash(uvPath)!=uv.GetProperty("Sha256").GetString())throw new InvalidDataException("Recovered lightmap atlas or UVs changed.");
   int width=atlas.GetProperty("Width").GetInt32(),height=atlas.GetProperty("Height").GetInt32(),levels=atlas.GetProperty("Levels").GetInt32();
-  if(width is <4 or >16384||height is <4 or >16384||levels is <1 or >8)throw new InvalidDataException("Lightmap atlas dimensions are out of range.");
+  if(width is <4 or >16384||height is <4 or >16384||levels is <1 or >8||(width>>(levels-1))==0||(height>>(levels-1))==0)
+   throw new InvalidDataException("Lightmap atlas dimensions are out of range.");
   var offsets=atlas.GetProperty("LevelOffsets").EnumerateArray().Select(x=>x.GetInt64()).ToArray();var sizes=atlas.GetProperty("LevelBytes").EnumerateArray().Select(x=>x.GetInt64()).ToArray();
   if(offsets.Length<levels||sizes.Length<levels)throw new InvalidDataException("Lightmap atlas level size changed.");
-  for(var l=0;l<levels;l++)
+  long end=0;
+  foreach(var l in Enumerable.Range(0,levels).OrderBy(l=>offsets[l]))
   {
    var expected=(long)Math.Max(1,(width>>l)/4)*Math.Max(1,(height>>l)/4)*16;
    if(sizes[l]!=expected||offsets[l]<0||offsets[l]>atlasLength-expected)throw new InvalidDataException("Lightmap atlas level size changed.");
+   if(offsets[l]<end)throw new InvalidDataException("Lightmap atlas level ranges overlap.");
+   end=offsets[l]+expected;
+  }
+  using var uvStream=OpenSidecar(uv);
+  var floatCount=uv.GetProperty("Floats").GetInt32();
+  if(floatCount<0||uvStream.Length!=(long)floatCount*sizeof(float)||uvStream.Length>Array.MaxLength)
+   throw new InvalidDataException("Lightmap UVs are invalid.");
+  if(Convert.ToHexStringLower(SHA256.HashData(atlasStream))!=atlas.GetProperty("Sha256").GetString())
+   throw new InvalidDataException("Recovered lightmap atlas or UVs changed.");
+  var floats=new float[floatCount];var uvBytes=MemoryMarshal.AsBytes(floats.AsSpan());
+  uvStream.ReadExactly(uvBytes);
+  if(Convert.ToHexStringLower(SHA256.HashData(uvBytes))!=uv.GetProperty("Sha256").GetString())
+   throw new InvalidDataException("Recovered lightmap atlas or UVs changed.");
+  if(floats.Any(x=>!float.IsFinite(x)))throw new InvalidDataException("Lightmap UVs are invalid.");
+  var coef=root.GetProperty("Coefficients").EnumerateArray().Select(row=>row.EnumerateArray().Select(x=>(float)x.GetDouble()).ToArray()).ToArray();
+  if(coef.Length==0||coef.Any(r=>r.Length!=16||r.Any(x=>!float.IsFinite(x))))throw new InvalidDataException("Lightmap coefficients are invalid.");
+  var primitives=new Dictionary<(int,int),(int,int)>();
+  foreach(var mesh in root.GetProperty("Meshes").EnumerateObject())
+  {
+   if(!int.TryParse(mesh.Name,out var meshId)||meshId<0)throw new InvalidDataException("Lightmap mesh index is invalid.");
+   foreach(var row in mesh.Value.EnumerateArray())
+   {
+    var p=row.EnumerateArray().Select(x=>x.GetInt32()).ToArray();
+    if(p.Length!=3||p[0]<0||p[1]<0||p[2]<0||p[1]+2L*p[2]>floats.Length)
+     throw new InvalidDataException("Lightmap UV range is out of bounds.");
+    primitives.Add((meshId,p[0]),(p[1],p[2]));
+   }
+  }
+  var nodes=new Dictionary<int,float[]>();
+  foreach(var node in root.GetProperty("Nodes").EnumerateObject())
+  {
+   var row=node.Value;
+   if(!int.TryParse(node.Name,out var nodeId)||nodeId<0||row.GetArrayLength()!=8||
+      !row[0].TryGetInt32(out var coefficient)||coefficient<0||coefficient>=coef.Length||
+      !row[1].TryGetInt32(out var x)||x<0||!row[2].TryGetInt32(out var y)||y<0||
+      !row[3].TryGetInt32(out var tile)||tile<8||tile>width-x||tile>height-y)
+    throw new InvalidDataException("Lightmap node binding is out of range.");
+   var n=row.EnumerateArray().Select(value=>(float)value.GetDouble()).ToArray();
+   if(n.Any(value=>!float.IsFinite(value)))throw new InvalidDataException("Lightmap node binding is out of range.");
+   nodes.Add(nodeId,n);
   }
   var data=new byte[levels][];
   for(var l=0;l<levels;l++)
@@ -56,16 +107,6 @@ static class SourceLightmaps
    data[l]=new byte[(int)sizes[l]];
    atlasStream.ReadExactly(data[l]);
   }
-  var uvBytes=File.ReadAllBytes(uvPath);var floats=new float[uvBytes.Length/4];Buffer.BlockCopy(uvBytes,0,floats,0,floats.Length*4);
-  if(floats.Length!=uv.GetProperty("Floats").GetInt32()||floats.Any(x=>!float.IsFinite(x)))throw new InvalidDataException("Lightmap UVs are invalid.");
-  var coef=root.GetProperty("Coefficients").EnumerateArray().Select(row=>row.EnumerateArray().Select(x=>(float)x.GetDouble()).ToArray()).ToArray();
-  if(coef.Length==0||coef.Any(r=>r.Length!=16||r.Any(x=>!float.IsFinite(x))))throw new InvalidDataException("Lightmap coefficients are invalid.");
-  var primitives=new Dictionary<(int,int),(int,int)>();
-  foreach(var mesh in root.GetProperty("Meshes").EnumerateObject())foreach(var row in mesh.Value.EnumerateArray())
-  {var p=row.EnumerateArray().Select(x=>x.GetInt32()).ToArray();if(p[1]<0||p[1]+p[2]*2>floats.Length)throw new InvalidDataException("Lightmap UV range is out of bounds.");primitives.Add((int.Parse(mesh.Name),p[0]),(p[1],p[2]));}
-  var nodes=new Dictionary<int,float[]>();
-  foreach(var node in root.GetProperty("Nodes").EnumerateObject())
-  {var n=node.Value.EnumerateArray().Select(x=>(float)x.GetDouble()).ToArray();if(n.Length!=8||n[0]<0||n[0]>=coef.Length||n[3]<8||n[1]+n[3]>width||n[2]+n[3]>height)throw new InvalidDataException("Lightmap node binding is out of range.");nodes.Add(int.Parse(node.Name),n);}
   return new(width,height,data,coef.SelectMany(x=>x).ToArray(),coef.Length,floats,primitives,nodes,root.GetProperty("Textures").EnumerateObject().Count());
  }
 }
