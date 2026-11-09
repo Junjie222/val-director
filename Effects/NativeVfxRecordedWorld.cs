@@ -6,7 +6,16 @@ namespace ValorantMvm;
 internal static partial class NativeVfxScene
 {
  sealed record RecordedWorldWindow(RecordedAbilityEffects.Effect Effect,NativeVfx.Hud Component,NativeVfx.ParticleSystemData System,long EndMs);
- sealed record RecordedWorldAssets(NativeVfx Bundle,string ManifestPin,RecordedWorldWindow[] Windows);
+ sealed record RecordedWorldAssets(NativeVfx Bundle,string ManifestPin,RecordedWorldWindow[] Windows)
+ {
+  readonly HashSet<string> materialOmissions=new(StringComparer.Ordinal);
+  internal void OmitMaterial(string part)
+  {
+   if(part.Length>512)part=part[..512];
+   lock(materialOmissions)if(materialOmissions.Count<128&&materialOmissions.Add(part))
+    System.Diagnostics.Trace.TraceWarning("Recorded world VFX omitted an unverified material: {0}",part);
+  }
+ }
  static readonly object recordedWorldGate=new();
  static (ReplayPack Pack,string Directory,string Pin)? recordedWorldKey;
  static RecordedWorldAssets? recordedWorldAssets;
@@ -72,7 +81,7 @@ internal static partial class NativeVfxScene
     var stopAge=(window.EndMs-fx.TimeMs)/1000d;
     var source=$"{fx.Path} / {window.Component.Component} / player {fx.Player}";
     AddSystem(parts,assets.Bundle,window.System,new(_=>transform,age,stopAge,
-     unchecked((fx.EffectId??0)*7919+fx.Player*31+Stable(window.Component.Component)),source),view,false);
+     unchecked((fx.EffectId??0)*7919+fx.Player*31+Stable(window.Component.Component)),source),view,false,omitMaterial:assets.OmitMaterial);
    }
    var keep=SourceFilter;
    parts.RemoveAll(part=>!part.Surface.PinnedTexture||(keep is not null&&!keep(part.Source)));
@@ -136,6 +145,53 @@ internal static partial class NativeVfxScene
        "ParticleModuleSourceMovement" or "ParticleModuleLocationWorldOffset" or "ParticleModuleOrbit")return false;
   }
   return true;
+ }
+
+ // An absent assignment can defer to the next source. A present but unresolved assignment cannot.
+ static bool RecordedMaterialReference(JsonElement value,out string? material)
+ {
+  material=NativeVfx.Package(NativeVfx.Text(value,"ObjectPath"));
+  return value.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null)&&
+   !(material is null&&NativeVfx.Text(value,"ObjectName")=="None");
+ }
+
+ static bool RecordedNamedMaterial(NativeVfx.Emitter emitter,int slot,out string? material)
+ {
+  material=null;
+  var names=NativeVfx.Field(emitter.Required,"NamedMaterialOverrides");
+  if(names.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)return false;
+  if(names.ValueKind!=JsonValueKind.Array)return true;
+  if(slot>=names.GetArrayLength())return false;
+  var name=names[slot];
+  if(name.ValueKind==JsonValueKind.Null||name.ValueKind==JsonValueKind.String&&name.GetString()=="None")return false;
+  if(name.ValueKind==JsonValueKind.String&&emitter.NamedMaterials is { } resolved&&slot<resolved.Length)material=resolved[slot];
+  return true;
+ }
+
+ static string? RecordedRequiredMaterial(NativeVfx.Emitter emitter)=>
+  RecordedMaterialReference(NativeVfx.Field(emitter.Required,"Material"),out var material)?material:
+  RecordedNamedMaterial(emitter,0,out _)?null:emitter.Material;
+
+ static string? RecordedSpriteMaterial(NativeVfx.Emitter emitter)=>
+  RecordedNamedMaterial(emitter,0,out var material)?material:RecordedRequiredMaterial(emitter);
+
+ static string? RecordedMeshMaterial(NativeVfx.Emitter emitter,NativeVfx.MeshData mesh,int section,int slot)
+ {
+  foreach(var module in emitter.Modules)
+  {
+   if(NativeVfx.ModuleType(module)!="ParticleModuleMeshMaterial")continue;
+   var materials=NativeVfx.Field(NativeVfx.Field(module,"properties"),"MeshMaterials");
+   if(materials.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)continue;
+   if(materials.ValueKind!=JsonValueKind.Array)return null;
+   if(section<materials.GetArrayLength()&&RecordedMaterialReference(materials[section],out var material))return material;
+  }
+  if(RecordedNamedMaterial(emitter,slot,out var named))return named;
+  return NativeVfx.Field(NativeVfx.Field(emitter.TypeData,"properties"),"bOverrideMaterial").ValueKind switch
+  {
+   JsonValueKind.True=>RecordedRequiredMaterial(emitter),
+   JsonValueKind.False or JsonValueKind.Undefined=>slot<mesh.Slots.Length?mesh.Slots[slot]:null,
+   _=>null
+  };
  }
 
  static bool RecordedAssetFailure(Exception error)=>error is IOException or InvalidDataException or UnauthorizedAccessException or

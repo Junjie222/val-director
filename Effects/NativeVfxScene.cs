@@ -228,7 +228,7 @@ internal static partial class NativeVfxScene
  // the first entries of its active-particle array, whose order spawn order stands in for (inferred).
  [ThreadStatic] static View activeVfxView;
  static void AddSystem(List<Part> parts,NativeVfx vfx,NativeVfx.ParticleSystemData system,Owner owner,Point3D eye,bool pov,bool? ally=null,bool smoke=false)=>AddSystem(parts,vfx,system,owner,pov?View.Pov:activeVfxView with{Eye=eye},pov,ally,smoke);
- static void AddSystem(List<Part> parts,NativeVfx vfx,NativeVfx.ParticleSystemData system,Owner owner,View view,bool pov,bool? ally=null,bool smoke=false)
+ static void AddSystem(List<Part> parts,NativeVfx vfx,NativeVfx.ParticleSystemData system,Owner owner,View view,bool pov,bool? ally=null,bool smoke=false,Action<string>? omitMaterial=null)
  {
   if(Translatable(system) is not { } drawn)return;system=drawn;
   var now=owner.At(owner.Age);var ribbons=new Dictionary<NativeVfx.Emitter,List<(NativeVfx.Particle P,Point3D C,double Scale)>>();var eye=view.Eye;var beams=new List<(NativeVfx.Particle P,Point3D C,double Scale)>();var start=parts.Count;void Tag(int from,int order){for(var k=from;k<parts.Count;k++)parts[k]=parts[k] with{Order=order};}
@@ -236,33 +236,49 @@ internal static partial class NativeVfxScene
   var hidden=Undrawn(live);
   foreach(var raw in live)
   {
-   var p=NativeVfx.InAuditContext?AuditFlipbook(vfx,raw):raw;if(p.Surface is null||hidden.Contains(raw)||killOnDeactivate&&owner.Age>owner.StopAge&&NativeVfx.KillOnDeactivate(p.Emitter))continue;var e=p.Emitter;var m=e.LocalSpace?now:owner.At(owner.Age-p.Age);var scale=ScaleOf(m);
+   var p=NativeVfx.InAuditContext?AuditFlipbook(vfx,raw):raw;var particleSurface=p.Surface;
+   if(particleSurface is null&&omitMaterial is null||hidden.Contains(raw)||killOnDeactivate&&owner.Age>owner.StopAge&&NativeVfx.KillOnDeactivate(p.Emitter))continue;
+   var e=p.Emitter;var m=e.LocalSpace?now:owner.At(owner.Age-p.Age);var scale=ScaleOf(m);
    var center=m.Transform(p.Position);if(e.LocalSpace)center+=m.Transform(p.Drift);else center+=p.Drift;
    if(e.Kind=="ribbon"){if(NativeVfx.InAuditContext&&vfx.AuditRibbonGradient(e.Material) is not null)continue;if(!ribbons.TryGetValue(e,out var list))ribbons[e]=list=[];list.Add((p,center,scale));continue;}
    if(e.Kind=="beam"){if(owner.Target is not null)beams.Add((p,center,scale));continue;}
-   if(p.A<=.001||NativeVfx.InAuditContext&&(e.Kind!="mesh"&&(UnlaidFlipbook(p)||vfx.AuditGradientOnly(p.Surface.Material) is not null)||vfx.GraphFlipbook(e,p.Surface)||vfx.GraphColour(e)))continue;var tf=TeamFactor(e,p.Surface);
-   var emission=new System.Numerics.Vector3((float)(p.R*p.Surface.Emissive*p.Surface.Tint.X*tf.X),(float)(p.G*p.Surface.Emissive*p.Surface.Tint.Y*tf.Y),(float)(p.B*p.Surface.Emissive*p.Surface.Tint.Z*tf.Z));var alpha=(float)Math.Clamp(p.A*p.Surface.Opacity,0,1);
+   if(p.A<=.001||NativeVfx.InAuditContext&&particleSurface is not null&&(e.Kind!="mesh"&&(UnlaidFlipbook(p)||vfx.AuditGradientOnly(particleSurface.Material) is not null)||vfx.GraphFlipbook(e,particleSurface)||vfx.GraphColour(e)))continue;
    if(e.Kind=="mesh")
    {
     if(vfx.Mesh(e.Mesh) is not { } mesh)continue;var td=NativeVfx.Field(e.TypeData,"properties");var overrideMaterial=td.ValueKind==System.Text.Json.JsonValueKind.Object&&td.TryGetProperty("bOverrideMaterial",out var o)&&o.ValueKind==System.Text.Json.JsonValueKind.True;
     // CameraOffset moves mesh particles along the direction to the camera too (UE's mesh transform adds the camera payload offset)
     if(p.CameraOffset!=0&&eye-center is var toCamera&&toCamera.LengthSquared>1e-6){toCamera.Normalize();center+=toCamera*p.CameraOffset;}
     var world=new Matrix3D();world.Scale(new Vector3D(p.Size.X*scale,p.Size.Y*scale,p.Size.Z*scale));world.Append(MeshOrientation(p,m,center,view));world.Translate((Vector3D)center);var meshFrom=parts.Count;
-    foreach(var section in mesh.Sections)
+    for(var sectionIndex=0;sectionIndex<mesh.Sections.Length;sectionIndex++)
     {
+     var section=mesh.Sections[sectionIndex];
      // material precedence for mesh section i: the emitter's named material override i (NamedMaterialSlots), then the required
      // module material when the mesh type data overrides materials, then the mesh's own slot material
      var named=e.NamedMaterials is { } nm&&section.Slot<nm.Length?nm[section.Slot]:null;
-     var surface=vfx.SurfaceFor(NativeVfx.MeshMaterialOverride(e,Array.IndexOf(mesh.Sections,section)))??(named is not null?vfx.SurfaceFor(named)??p.Surface:overrideMaterial?p.Surface:vfx.SurfaceFor(section.Slot<mesh.Slots.Length?mesh.Slots[section.Slot]:null)??p.Surface);
-     var mf=TeamFactor(e,surface);if(NativeVfx.InAuditContext){if(vfx.AuditGradientOnly(surface.Material) is not null)continue;surface=AuditPlane(vfx,AuditFresnel(vfx,surface,p),mesh);}
      var slot=section.Slot<mesh.Slots.Length?mesh.Slots[section.Slot]:null;
+     NativeVfx.Surface surface;
+     if(omitMaterial is not null)
+     {
+      var choice=RecordedMeshMaterial(e,mesh,sectionIndex,section.Slot);
+      if(vfx.SurfaceFor(choice) is not {PinnedTexture:true} pinned)
+      {omitMaterial($"{system.Path} / {e.Name} / mesh section {sectionIndex}");continue;}
+      surface=pinned;
+     }
+     else surface=vfx.SurfaceFor(NativeVfx.MeshMaterialOverride(e,Array.IndexOf(mesh.Sections,section)))??
+      (named is not null?vfx.SurfaceFor(named)??particleSurface!:overrideMaterial?particleSurface!:vfx.SurfaceFor(slot)??particleSurface!);
+     var mf=TeamFactor(e,surface);if(NativeVfx.InAuditContext){if(vfx.AuditGradientOnly(surface.Material) is not null)continue;surface=AuditPlane(vfx,AuditFresnel(vfx,surface,p),mesh);}
      if(smoke&&DeferredDecal(surface))continue;
      if(smoke&&vfx.SmokeLookFor(named??(overrideMaterial?e.Material:slot??e.Material)) is { } look){AddSmokeMesh(parts,section,world,look,p,surface,center,p.Size.X*scale*MeshRadius(mesh),eye,owner.Source+" / "+system.Path+" / "+e.Name);continue;}
      AddMesh(parts,section,world,surface,p.R*mf.X,p.G*mf.Y,p.B*mf.Z,p.A,owner.Source+" / "+system.Path+" / "+e.Name,eye,pov,"mesh-particle",vfx.Trail(surface.Material) is not null&&p.NamedDynamic is {Length:>0} dynamic?dynamic[0].Value:null);
     }
     Tag(meshFrom,e.Index);continue;
    }
-   var quad=Sprite(p,m,center,view,scale);if(quad is null)continue;if(p.Surface.NearFade>0){alpha*=(float)NearFactor(p.Surface,center,eye,p.CameraOffset);if(alpha<=.001)continue;}var spriteSurface=p.Surface.Blend.EndsWith("BLEND_Masked",StringComparison.Ordinal)&&p.Param("Erode") is { } erode?vfx.ErodedSurface(p.Surface,erode):p.Surface;
+   if(omitMaterial is not null&&(particleSurface is not {PinnedTexture:true}||particleSurface.Material!=RecordedSpriteMaterial(e)))
+   {omitMaterial($"{system.Path} / {e.Name}");continue;}
+   if(particleSurface is null)continue;
+   var tf=TeamFactor(e,particleSurface);
+   var emission=new System.Numerics.Vector3((float)(p.R*particleSurface.Emissive*particleSurface.Tint.X*tf.X),(float)(p.G*particleSurface.Emissive*particleSurface.Tint.Y*tf.Y),(float)(p.B*particleSurface.Emissive*particleSurface.Tint.Z*tf.Z));var alpha=(float)Math.Clamp(p.A*particleSurface.Opacity,0,1);
+   var quad=Sprite(p,m,center,view,scale);if(quad is null)continue;if(particleSurface.NearFade>0){alpha*=(float)NearFactor(particleSurface,center,eye,p.CameraOffset);if(alpha<=.001)continue;}var spriteSurface=particleSurface.Blend.EndsWith("BLEND_Masked",StringComparison.Ordinal)&&p.Param("Erode") is { } erode?vfx.ErodedSurface(particleSurface,erode):particleSurface;
    parts.Add(new(Native(quad.Value.Vertices),[0,1,2,0,2,3],spriteSurface,emission,alpha,spriteSurface.Additive,false,"sprite",owner.Source+" / "+system.Path+" / "+e.Name,(center-eye).Length){Order=e.Index});
   }
   var head=now.Transform(new Point3D());var active=owner.Age<owner.StopAge;
