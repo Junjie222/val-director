@@ -1,6 +1,7 @@
 using System.IO;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Windows.Media.Media3D;
 namespace ValorantMvm;
 
 // Owner EffectManager RPCs and resource observations from this replay's GUID-cache
@@ -17,6 +18,13 @@ internal static class RecordedAbilityEffects
  static readonly Data Empty=new([],[]);static readonly ReplayCache<Data> cache=new();
  internal static bool Available=>ReplayPacks.Active.RecordedEffects is { } layer&&File.Exists(layer.Path);
  internal static Data LoadBundled()=>cache.Get(pack=>pack.RecordedEffects is { } layer?Load(layer,pack):Empty);
+ internal static IReadOnlyList<NativeVfx.RecordedEffect> ForPresentation()=>LoadBundled().Project(data=>data.Effects.Select(effect=>
+ {
+  // The recorded endpoint belongs to the effect. Its owner's facing only orients the presentation.
+  Point3D? location=effect.FinalLocationUe is {Length:3} p&&p.All(double.IsFinite)?new(p[0],p[1],p[2]):null;
+  var yaw=location is not null&&MatchData.LoadBundled().Sample(effect.Player,effect.TimeMs) is { } owner&&double.IsFinite(owner.ViewYawDeg)?owner.ViewYawDeg:0;
+  return new NativeVfx.RecordedEffect(effect.TimeMs,effect.CharacterGuid,effect.Player,effect.Kind,effect.EffectId,effect.Path,effect.Basis,effect.StopMs,effect.TimedStateDuration,effect.BuffDuration,effect.Context,location,yaw);
+ }).ToArray());
  internal static Data Load(PackLayer layer,ReplayPack pack)
  {
   var bytes=File.ReadAllBytes(layer.Path);Need(bytes.Length is >0 and <(16<<20)&&Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()==layer.Sha256,"hash");

@@ -66,15 +66,8 @@ internal sealed partial class NativeVfx
  static readonly object gate=new();static NativeVfx? bundled;
  internal static NativeVfx LoadBundled(){lock(gate)return bundled??=new(DataDirectory);}
  IReadOnlyList<RecordedEffect> recordedEffects=[];
- internal IReadOnlyList<RecordedEffect> RecordedEffects=>ReplayPacks.Active.BuiltIn?recordedEffects:RecordedAbilityEffects.LoadBundled().Project(d=>d.Effects.Select(e=>
- {
-  // Preserve the recorded FXC.FinalLocation without inventing an endpoint.
-  // Haven Jett samples put this firing origin at root XY, root Z + 76 cm;
-  // other native containers must retain their own parameter semantics.
-  Point3D? location=e.FinalLocationUe is{Length:3} p&&p.All(double.IsFinite)?new(p[0],p[1],p[2]):null;
-  var yaw=location is not null&&MatchData.LoadBundled().Sample(e.Player,e.TimeMs) is{} owner&&double.IsFinite(owner.ViewYawDeg)?owner.ViewYawDeg:0;
-  return new RecordedEffect(e.TimeMs,e.CharacterGuid,e.Player,e.Kind,e.EffectId,e.Path,e.Basis,e.StopMs,e.TimedStateDuration,e.BuffDuration,e.Context,location,yaw);
- }).ToArray());readonly Dictionary<string,JsonElement> componentClasses=new(StringComparer.Ordinal);
+ internal IReadOnlyList<RecordedEffect> RecordedEffects=>ReplayPacks.Active.BuiltIn?recordedEffects:RecordedAbilityEffects.ForPresentation();
+ readonly Dictionary<string,JsonElement> componentClasses=new(StringComparer.Ordinal);
  // Class default properties of an FXC component class (bundle component_classes, e.g. Comp_FXC_HUD_Particle), when exported.
  internal JsonElement? ComponentClass(string path)=>componentClasses.TryGetValue(path,out var c)?c:null;
  // Skeleton sockets (bundle skeleton_sockets: SkeletalMeshSocket exports of the listed skeletons): parent bone and the relative
