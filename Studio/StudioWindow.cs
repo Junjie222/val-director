@@ -67,8 +67,8 @@ sealed partial class StudioWindow : Window
  internal CinematicShotEditor Editor=>editor;internal GpuReplayViewport Gpu=>gpu;internal CineProject Project=>project;internal CineProjectSession? Session=>session;internal bool Dirty=>dirty;internal string StatusText=>status.Text;
  internal ReplayClip ClipForChecks=>clip;internal ReplayPack Replay=>replay;internal MatchData MatchForChecks=>match;
  // Read the map name from the open replay/loaded scene, including the bundled Pearl replay.
- string MapInfoLine=>ReplayPacks.MapForScene(gpu.SourceScene.SourceSha256) is { } map?(map.Placeholder?$"Map: {map.Name}; placeholder footprint.":map.HasSourceLighting?$"Map: {map.Name} · loaded scene with recovered lighting and materials.":$"Map: {map.Name} · loaded scene (base colour, flat shading)."):$"Map: {replay.MapName} · loaded scene.";
- string SceneLabel=>ReplayPacks.MapForScene(gpu.SourceScene.SourceSha256) is { } map?map.Name+(map.Placeholder?" placeholder footprint":" scene"):replay.MapName+" scene";
+ string MapInfoLine=>gpu.SourceScene.SourceMap is { } map?(map.Placeholder?$"Map: {map.Name}; placeholder footprint.":map.HasSourceLighting?$"Map: {map.Name} · loaded scene with recovered lighting and materials.":$"Map: {map.Name} · loaded scene (base colour, flat shading)."):$"Map: {replay.MapName} · loaded scene.";
+ string SceneLabel=>gpu.SourceScene.SourceMap is { } map?map.Name+(map.Placeholder?" placeholder footprint":" scene"):replay.MapName+" scene";
  internal void SetFreePoseForChecks(CameraPose pose)=>MoveFree(pose);
  internal string StatusTextForChecks=>status.Text;
  // The exact frame a Shot work-area render draws at t (shot camera, no player weapon layer).

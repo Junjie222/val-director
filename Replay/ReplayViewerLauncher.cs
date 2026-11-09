@@ -14,7 +14,7 @@ static class ReplayViewerLauncher
   if(GltfScene.StartupLegacy)return null;
   if(gpu&&Environment.GetEnvironmentVariable("MVM_SOURCE_ACTOR_968")=="1")RecordedSecondActor.Preload();
   if(gpu)GpuWorldRenderer.PrefetchSourceInputs();
-  var path=BundledScene;var import=Task.Run(()=>GltfScene.Load(path,100,null,null,null,InitProfile.Mark));
+  var path=BundledScene;var import=Task.Run(()=>GltfScene.Load(path,100,null,null,null,InitProfile.Mark,ReplayPacks.Pitt));
   _=import.ContinueWith(t=>_=t.Exception,CancellationToken.None,TaskContinuationOptions.OnlyOnFaulted,TaskScheduler.Default);// a refused import surfaces through LoadSceneAsync
   InitProfile.Mark("loads started");return import;
  }
@@ -52,7 +52,7 @@ static class ReplayViewerLauncher
  }
  internal static Task<GltfScene> LoadSceneAsync(ReplayClip clip,Task<GltfScene>? import=null)=>GltfScene.StartupLegacy?Task.Run(()=>
  {
-  var scene=GltfScene.Load(clip.ScenePath,100);InitProfile.Mark("glb parsed");
+  var scene=GltfScene.Load(clip.ScenePath,100,null,null,map:ReplayPacks.Pitt);InitProfile.Mark("glb parsed");
   if(scene.SourceSha256!=ReplayClip.ExpectedSceneSha256||scene.ReplayBoltModel.Children.Count!=2||scene.CameraRelativeTriangleCount!=17393)throw new InvalidDataException("Replay scene does not match this validated slice.");
   scene.UseReplayScopeNote(clip.ScopeNote);
   scene.ReplayAnimation=ViewmodelAnimation.Load(clip.AnimationDataPath,scene,clip.ShotTimesMs);
@@ -63,7 +63,7 @@ static class ReplayViewerLauncher
   return scene;
  }):Task.Run(async()=>
  {
-  var scene=import is not null&&string.Equals(clip.ScenePath,BundledScene,StringComparison.Ordinal)?await import:GltfScene.Load(clip.ScenePath,100,null,null,null,InitProfile.Mark);InitProfile.Mark("glb parsed");
+  var scene=import is not null&&string.Equals(clip.ScenePath,BundledScene,StringComparison.Ordinal)?await import:GltfScene.Load(clip.ScenePath,100,null,null,null,InitProfile.Mark,ReplayPacks.Pitt);InitProfile.Mark("glb parsed");
   if(scene.SourceSha256!=ReplayClip.ExpectedSceneSha256||scene.ReplayBoltModel.Children.Count!=2||scene.CameraRelativeTriangleCount!=17393)throw new InvalidDataException("Replay scene does not match this validated slice.");
   scene.UseReplayScopeNote(clip.ScopeNote);
   // The four viewmodel loaders only read the frozen scene, so they run together; results are taken in the old order.
@@ -79,7 +79,7 @@ static class ReplayViewerLauncher
  // Another replay's world: its map pack's scene (SHA-256 pinned by the pack) without the first replay's clip/viewmodel layers.
  internal static Task<GltfScene> LoadMapSceneAsync(MapPack map)=>Task.Run(()=>
  {
-  var scene=GltfScene.Load(map.ScenePath,100,map.Name,null,(map.SceneSha256,"The "+map.Name+" map scene changed. Restore its map pack."),InitProfile.Mark);InitProfile.Mark("glb parsed");
+  var scene=GltfScene.Load(map.ScenePath,100,map.Name,null,(map.SceneSha256,"The "+map.Name+" map scene changed. Restore its map pack."),InitProfile.Mark,map);InitProfile.Mark("glb parsed");
   if(map.Leaves is { } leaves&&scene.Model.Children.Count!=leaves)throw new InvalidDataException("The "+map.Name+" map scene does not have its pack's "+leaves+" world leaves.");
   scene.MatchWorld=true;if(map.Note.Length is >0 and <=512&&!map.Note.Any(char.IsControl))scene.UseReplayScopeNote(map.Note);InitProfile.Mark("viewmodels loaded");return scene;
  });

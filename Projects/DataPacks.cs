@@ -128,11 +128,26 @@ static class ReplayPacks
  internal static ReplayPack? ForSha(string sha256)=>All.FirstOrDefault(p=>string.Equals(p.ReplaySha256,sha256,StringComparison.OrdinalIgnoreCase));
  // A real map pack wins over a placeholder of the same codename; among equals the built-in map, then the first found (path order).
  internal static MapPack? MapFor(string codename)=>Maps.Where(m=>string.Equals(m.Codename,codename,StringComparison.OrdinalIgnoreCase)).OrderBy(m=>m.Placeholder).FirstOrDefault();
- internal static MapPack? MapForScene(string sceneSha256)=>Maps.FirstOrDefault(m=>m.SceneSha256==sceneSha256);
+ // Standalone scene loads retain layers for a unique scene, or for a single matching pack path.
+ // Identical geometry in different packs cannot identify which layers a copied scene should use.
+ internal static MapPack? MapForScene(string sceneSha256,string? scenePath=null)
+ {
+  var matches=Maps.Where(m=>m.SceneSha256==sceneSha256).ToArray();
+  if(matches.Length==1)return matches[0];
+  if(matches.Length==0||scenePath is null)return null;
+  var path=Path.GetFullPath(scenePath);
+  var atPath=matches.Where(m=>string.Equals(m.ScenePath,path,StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+  return atPath.Length==1?atPath[0]:null;
+ }
  internal static MapPack? MapFor(ReplayPack pack)
  {
   if(pack.BuiltIn)return Pitt;
-  if(pack.MapPin is not { } pin)return MapFor(pack.MapCodename);
+  if(pack.MapPin is not { } pin)
+  {
+   return Maps.Where(m=>string.Equals(m.Codename,pack.MapCodename,StringComparison.OrdinalIgnoreCase)&&
+    (m.NativeCompatibility.ValueKind==JsonValueKind.Undefined||SupportsMap(m.NativeCompatibility,$"/Game/Maps/{m.Codename}/{m.Codename}",pack.Build)))
+    .OrderBy(m=>m.Placeholder).ThenByDescending(m=>!m.Placeholder&&m.NativeCompatibility.ValueKind!=JsonValueKind.Undefined).FirstOrDefault();
+  }
   var map=Maps.FirstOrDefault(m=>!m.Placeholder&&m.Codename==pack.MapCodename&&m.ManifestSha256==pin.ManifestSha256&&
    (m.NativeCompatibility.ValueKind==JsonValueKind.Undefined||SupportsMap(m.NativeCompatibility,pin.NativePackage,pack.Build)));
   if(map is not null||pack.MapCodename!=Pitt.Codename||pack.Build!=Pearl.Build)return map;
@@ -181,7 +196,7 @@ static class ReplayPacks
      try{var p=ReadReplay(file);if(p.ReplaySha256==Pearl.ReplaySha256||replays.Any(x=>x.ReplaySha256==p.ReplaySha256)){if(string.Equals(root,Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"prepared-replays","packs")),StringComparison.OrdinalIgnoreCase))continue;throw new InvalidDataException("duplicate replay pack");}replays.Add(p);}catch(Exception e)when(e is InvalidDataException or JsonException or IOException or KeyNotFoundException or InvalidOperationException or FormatException){errors.Add(file+": "+e.Message);}
     }
     foreach(var file in Directory.EnumerateFiles(root,"map-manifest.json",options).Order(StringComparer.OrdinalIgnoreCase))
-    {try{var m=ReadMap(file);if(m.SceneSha256==Pitt.SceneSha256||mapList.Any(x=>x.SceneSha256==m.SceneSha256))throw new InvalidDataException("duplicate map scene");mapList.Add(m);}catch(Exception e)when(e is InvalidDataException or JsonException or IOException or KeyNotFoundException or InvalidOperationException or FormatException){errors.Add(file+": "+e.Message);}}
+    {try{var m=ReadMap(file);if(mapList.Any(x=>x.ManifestSha256==m.ManifestSha256))throw new InvalidDataException("duplicate map manifest");mapList.Add(m);}catch(Exception e)when(e is InvalidDataException or JsonException or IOException or KeyNotFoundException or InvalidOperationException or FormatException){errors.Add(file+": "+e.Message);}}
     foreach(var file in Directory.EnumerateFiles(root,"agents-manifest.json",options).Order(StringComparer.OrdinalIgnoreCase))
     {try{agentList.Add(ReadAgents(file));}catch(Exception e)when(e is InvalidDataException or JsonException or IOException or KeyNotFoundException or InvalidOperationException or FormatException){errors.Add(file+": "+e.Message);}}
    }

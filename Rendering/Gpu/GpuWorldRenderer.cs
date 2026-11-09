@@ -549,7 +549,7 @@ SourceLighting.Light? sourceLight;
  }
  // The scene's map pack (built-in Pitt or a discovered pack): which recovered layers exist. Null = an unpacked scene, no layers.
  readonly MapPack? mapPack;
- public GpuWorldRenderer(GltfScene source,RecordedSecondActor? actor=null){scene=source;secondActor=actor;mapPack=ReplayPacks.MapForScene(source.SourceSha256);WorldRays.Bind(source);if(source.ReplayAnimation is not null||source.MatchWorld){InitializePlayers();InitializeDroppedWeapons();InitializeAbilities();}}
+ public GpuWorldRenderer(GltfScene source,RecordedSecondActor? actor=null){scene=source;secondActor=actor;mapPack=source.SourceMap;WorldRays.Bind(source);if(source.ReplayAnimation is not null||source.MatchWorld){InitializePlayers();InitializeDroppedWeapons();InitializeAbilities();}}
  // The recovered actor at this frame, except in that player's own POV (SeekPov frame of #968): no body, shadow or traced geometry there.
  RecordedSecondActor.Sample? ActorAt(ReplayFrame frame)=>PlayerSource is not null||frame.IsOwnPovOf(RecordedSecondActor.Guid)||frame.HidesGuid((int)RecordedSecondActor.Guid)?null:secondActor?.Seek(frame.TimeMs);
  // ---- Launch prefetch (validated scene only; MVM_STARTUP_LEGACY=1 skips it). The renderer's hash-pinned CPU inputs decode
@@ -582,14 +582,14 @@ SourceLighting.Light? sourceLight;
  {
   lock(prefetchLock)
   {
-   if(prefetch is not { } p||p.Scene is not null||scene.SourceSha256!=ReplayClip.ExpectedSceneSha256)return;
+   if(prefetch is not { } p||p.Scene is not null||!ReferenceEquals(scene.SourceMap,ReplayPacks.Pitt))return;
    p.Scene=scene;var lightmapTask=p.Lightmaps;
    p.Leaves=lightmapTask.ContinueWith(t=>{var set=t.GetAwaiter().GetResult();lock(prefetchLock)p.LeafLightmaps=set;var leaves=BuildLeaves(scene,set,scene.Model.Children.OfType<GeometryModel3D>().ToList());InitProfile.Mark("world leaves converted");return leaves;},TaskScheduler.Default);
   }
  }
  static SourcePrefetch? TakePrefetch(GltfScene scene)
  {
-  if(GltfScene.StartupLegacy||scene.SourceSha256!=ReplayClip.ExpectedSceneSha256)return null;
+  if(GltfScene.StartupLegacy||!ReferenceEquals(scene.SourceMap,ReplayPacks.Pitt))return null;
   lock(prefetchLock){if(prefetch is not { } p||(p.Scene is not null&&!ReferenceEquals(p.Scene,scene)))return null;prefetch=null;if(p.Scene is null){p.Leaves=null;}return p;}
  }
  static int Compile(ShaderType type,string text)
@@ -610,7 +610,7 @@ SourceLighting.Light? sourceLight;
   if(scene.GpuWallPanelNormalMaterials.Count>0)wallPanelNormalTexture=UploadWallPanelNormal();
   if(scene.GpuSourceNormalMaterials.Count>0)UploadSourceNormals();
   Mark("normals");InitializePrepass();
-  if(scene.GpuSourceTexture.Count>0)hiDecoded=inputs is not null?Ready(inputs.Hi):SourceTextureBindings.DecodeAll(mapPack??ReplayPacks.Pitt);Mark("hi-textures decoded");
+  if(scene.GpuSourceTexture.Count>0&&mapPack is { } textureMap)hiDecoded=inputs is not null?Ready(inputs.Hi):SourceTextureBindings.DecodeAll(textureMap);Mark("hi-textures decoded");
   lightmapsLoc=GL.GetUniformLocation(program,"uLightmaps");exposureLoc=GL.GetUniformLocation(program,"uExposure");hdrOutputLoc=GL.GetUniformLocation(program,"uHdrOutput");GL.UseProgram(program);GL.Uniform1(lightmapsLoc,0);GL.Uniform1(exposureLoc,LightmapExposure);
   // Recovered map layers, each only when the scene's map pack has it (built-in Pitt: all of them, in this order). None = flat base colour.
   if(mapPack is { } layers)
@@ -643,7 +643,7 @@ SourceLighting.Light? sourceLight;
   if(secondActor is not null&&(GltfScene.StartupLegacy||secondActor.MeshesReady))UploadActor(false);
   Mark("actor+bolt");if(Environment.GetEnvironmentVariable("MVM_PROFILE_INIT") is { Length: >0 } initFile)File.AppendAllText(initFile,"renderer: "+string.Join(" | ",initLog)+Environment.NewLine);InitProfile.Mark("renderer initialized");
   // Leaf count per scene: the built-in Pitt scene keeps its 9,271; a map pack states its own (absent = every scene leaf).
-  if(world.Count!=scene.Model.Children.Count||world.Count!=(ReplayPacks.MapForScene(scene.SourceSha256)?.Leaves??scene.Model.Children.Count))throw new InvalidDataException("GPU prototype did not upload every world geometry leaf.");
+  if(world.Count!=scene.Model.Children.Count||world.Count!=(mapPack?.Leaves??scene.Model.Children.Count))throw new InvalidDataException("GPU prototype did not upload every world geometry leaf.");
   if(secondActor is not null&&actorUploaded&&(actorModels.Count!=5||actorRunModels.Any(x=>x.Count!=5)))
    throw new InvalidDataException("Recovered actor pose mesh leaves changed.");
   // The atlas levels and MRA pixels (~370 MB) are only read by their upload; keep the bindings, drop the CPU copies.
@@ -1045,7 +1045,7 @@ SourceLighting.Light? sourceLight;
  // plus a SHA-256 over every world vertex/index array (no GL needed).
  internal static (int Leaves,bool Identical,string Sha256,int Lightmapped,double MaxError) CheckLeafConversion(GltfScene scene)
  {
-  var lightmaps=ReplayPacks.MapForScene(scene.SourceSha256) is { } map&&map.Has("lightmaps")?SourceLightmaps.Load(map,scene.SourceSha256):null;var models=scene.Model.Children.OfType<GeometryModel3D>().ToList();
+  var lightmaps=scene.SourceMap is { } map&&map.Has("lightmaps")?SourceLightmaps.Load(map,scene.SourceSha256):null;var models=scene.Model.Children.OfType<GeometryModel3D>().ToList();
   var parallel=BuildLeaves(scene,lightmaps,models);var same=true;var lit=0;var maxError=0d;using var hash=System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
   for(var i=0;i<models.Count;i++)
   {

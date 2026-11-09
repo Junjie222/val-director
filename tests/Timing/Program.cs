@@ -122,6 +122,51 @@ static class Program
         Check("Native smoke phase and projected decal checks", (int)smokeCheck.Invoke(null, [Path.Combine(output, "native-smoke")])! == 0);
         T("SourceLightmapLoadVerification").GetMethod("Run", All)!.Invoke(null, [Path.Combine(output, "lightmap-load")]);
         Check("Pinned lightmap atlas ranges and bytes", true);
+        var mapRoot = Path.Combine(output, "map-variants");
+        var sharedScene = new string('a', 64);
+        string Variant(string label, string build)
+        {
+            var folder = Path.Combine(mapRoot, label);
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, "map-manifest.json"), JsonSerializer.Serialize(new
+            {
+                schema = "mvm-map-pack-1", codename = "Fixture", name = label,
+                scene = new { file = "scene.glb", sha256 = sharedScene },
+                native_compatibility = new { native_package = "/Game/Maps/Fixture/Fixture", replay_builds = new[] { build } }
+            }));
+            return Path.Combine(folder, "scene.glb");
+        }
+        const string oldBuild = "++Ares-Core+release-13.08", newBuild = "++Ares-Core+release-13.09";
+        var oldScene = Variant("older pack", oldBuild);
+        var newScene = Variant("newer pack", newBuild);
+        var registry = T("ReplayPacks");
+        var resetPacks = registry.GetMethod("Rediscover", All)!;
+        var replayType = T("ReplayPack");
+        object? SelectMap(string build)
+        {
+            var replay = Activator.CreateInstance(replayType, nonPublic: true)!;
+            replayType.GetProperty("Build", All)!.SetValue(replay, build);
+            replayType.GetProperty("MapCodename", All)!.SetValue(replay, "Fixture");
+            return registry.GetMethod("MapFor", All, null, [replayType], null)!.Invoke(null, [replay]);
+        }
+        string? ScenePath(object? map) => (string?)map?.GetType().GetProperty("ScenePath", All)!.GetValue(map);
+        try
+        {
+            Environment.SetEnvironmentVariable("MVM_DATA_ROOTS", mapRoot);
+            resetPacks.Invoke(null, null);
+            var sceneLookup = registry.GetMethod("MapForScene", All)!;
+            Check("Patch map packs with identical geometry remain independently selectable",
+                ScenePath(SelectMap(oldBuild)) == oldScene && ScenePath(SelectMap(newBuild)) == newScene);
+            Check("Standalone map lookup needs a path for shared geometry",
+                sceneLookup.Invoke(null, [sharedScene, null]) is null &&
+                ScenePath(sceneLookup.Invoke(null, [sharedScene, newScene])) == newScene);
+            Check("An explicitly incompatible map build is not selected", SelectMap("++Ares-Core+release-13.10") is null);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("MVM_DATA_ROOTS", previousRoots);
+            resetPacks.Invoke(null, null);
+        }
         // Native sequence planning reads a real tiny project, but stops before
         // PrepareSequence constructs a stage or render target.
         var media = new byte[] { 1 };

@@ -22,7 +22,9 @@ sealed partial class GpuWorldRenderer
   if(shotSurfaceQueries is null||!ReferenceEquals(shotSurfaceReplay,replay))
   {
    if(world.Count!=scene.Model.Children.Count)throw new InvalidOperationException("Shot surface queries require the complete initialized world leaf list.");
-   if(ReplayPacks.MapFor(replay) is { } expected&&expected.SceneSha256!=scene.SourceSha256)throw new InvalidDataException("Shot surface replay and loaded map scene differ.");
+   if(ReplayPacks.MapFor(replay) is { } expected&&(expected.SceneSha256!=scene.SourceSha256||
+    !ReferenceEquals(expected,mapPack)&&(expected.ManifestSha256 is null||expected.ManifestSha256!=mapPack?.ManifestSha256)))
+    throw new InvalidDataException("Shot surface replay and loaded map scene differ.");
    var events=ShotEvents.LoadBundled();if(!ReferenceEquals(ReplayPacks.Active,replay))throw new InvalidOperationException("Replay changed while binding shot surface source data.");
    shotSurfaceReplay=replay;shotSurfaceBindings=null;shotSurfaceMetadataFailure=null;shotSurfaceLeafCount=shotSurfaceUnknownLeaves=0;
    shotSurfaceQueries=new(scene.SourceSha256,replay.GunfireSha256,events.All,BuildShotSurfaceLeaves);

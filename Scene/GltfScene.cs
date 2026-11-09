@@ -54,6 +54,7 @@ public sealed class GltfScene
  public string ScopeNote {get;private set;}="";
  internal void UseReplayScopeNote(string note){if(string.IsNullOrWhiteSpace(note)||note.Length>512||note.Any(char.IsControl))throw new InvalidDataException("Replay scope note is invalid.");ScopeNote=note;}
  public string SourceSha256 {get;private set;}="";
+ internal MapPack? SourceMap {get;private init;}
  public const long MaximumBytes=256*1024*1024;
  public static GltfScene Load(string path,double scale,string? displayName=null)
  =>LoadCore(path,scale,displayName,null);
@@ -67,29 +68,31 @@ public sealed class GltfScene
  internal int DistinctBaseColorBitmaps {get;private set;}
  // Launch overload: optional content-keyed texture sharing across GLBs (actor 968 poses), a hash the bytes must match before
  // anything is parsed (one hash per file) and named progress steps (InitProfile marks for the replay scene only).
- internal static GltfScene Load(string path,double scale,string? displayName,TextureShare? share,(string Sha256,string Message)? expected=null,Action<string>? progress=null)
- {
-  if(!StartupLegacy)return LoadFast(path,scale,displayName,null,share,expected,progress);
-  if(expected is { } pin&&ProjectSession.Hash(path)!=pin.Sha256)throw new InvalidDataException(pin.Message);
-  return LoadLegacy(path,scale,displayName,null);
- }
+ internal static GltfScene Load(string path,double scale,string? displayName,TextureShare? share,(string Sha256,string Message)? expected=null,Action<string>? progress=null,MapPack? map=null)
+ =>StartupLegacy?LoadLegacy(path,scale,displayName,null,expected,map):LoadFast(path,scale,displayName,null,share,expected,progress,map);
  // Triangle cap: 3.2 M for every scene, except a scene pinned by a map pack that declares its own (scene.triangle_cap, at most 8 M;
  // the map-pack preparation tool sets it from the scene's counted triangles). The first replay's Pitt scene keeps 3.2 M.
  internal const int DefaultTriangleCap=3_200_000;
- static int TriangleCapFor(string sha256)=>ReplayPacks.MapForScene(sha256)?.TriangleCap??DefaultTriangleCap;
+ static MapPack? ResolveMap(string path,string sha,MapPack? map,(string Sha256,string Message)? expected)
+ {
+  if(expected is { } pin&&sha!=pin.Sha256)throw new InvalidDataException(pin.Message);
+  if(map is not null&&sha!=map.SceneSha256)throw new InvalidDataException("The map scene changed. Restore its map pack.");
+  return map??ReplayPacks.MapForScene(sha,path);
+ }
  static string CapMessage(int cap)=>cap==DefaultTriangleCap?"Scene exceeds 3.2 million triangles.":$"Scene exceeds its map pack's triangle cap ({cap.ToString(System.Globalization.CultureInfo.InvariantCulture)}).";
- static GltfScene LoadLegacy(string path,double scale,string? displayName,SceneLoadTiming? timing)
+ static GltfScene LoadLegacy(string path,double scale,string? displayName,SceneLoadTiming? timing,(string Sha256,string Message)? expected=null,MapPack? map=null)
  {
   if(!double.IsFinite(scale)||scale<=0||scale>10000)throw new InvalidDataException("Scene scale must be finite, positive and at most 10000.");
   if(!string.Equals(Path.GetExtension(path),".glb",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Select a self-contained static .glb.");
   byte[] bytes;using(var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)){if(input.Length<20||input.Length>MaximumBytes)throw new InvalidDataException("GLB size must be between 20 bytes and 256 MiB.");bytes=new byte[(int)input.Length];input.ReadExactly(bytes);}
+  var sha=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();map=ResolveMap(path,sha,map,expected);
   try{Preflight(bytes);}catch(JsonException error){throw new InvalidDataException("Invalid GLB JSON chunk.",error);}
   try
   {
    using var stream=new MemoryStream(bytes,false);var model=ModelRoot.ReadGLB(stream,new ReadSettings{Validation=SharpGLTF.Validation.ValidationMode.Strict});
    if(model.LogicalSkins.Count>0||model.LogicalAnimations.Count>0)throw new InvalidDataException("This importer supports static scenes; skinning and animation are not supported.");
-   var scene=model.DefaultScene??model.LogicalScenes.FirstOrDefault()??throw new InvalidDataException("GLB has no scene.");var result=new GltfScene{Name=displayName??Path.GetFileNameWithoutExtension(path),ScopeNote=ReadScopeNote(bytes),SourceSha256=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant()};var cameraRelative=ReadCameraRelativeNodes(bytes);var replayBolt=ReadReplayBoltNode(bytes);var visited=new HashSet<Node>();var materials=new Dictionary<SharpGLTF.Schema2.Material,System.Windows.Media.Media3D.Material>();long decodedPixels=0;
-   var cap=TriangleCapFor(result.SourceSha256);
+   var scene=model.DefaultScene??model.LogicalScenes.FirstOrDefault()??throw new InvalidDataException("GLB has no scene.");var result=new GltfScene{Name=displayName??Path.GetFileNameWithoutExtension(path),ScopeNote=ReadScopeNote(bytes),SourceSha256=sha,SourceMap=map};var cameraRelative=ReadCameraRelativeNodes(bytes);var replayBolt=ReadReplayBoltNode(bytes);var visited=new HashSet<Node>();var materials=new Dictionary<SharpGLTF.Schema2.Material,System.Windows.Media.Media3D.Material>();long decodedPixels=0;
+   var cap=map?.TriangleCap??DefaultTriangleCap;
    // The bundled glTF sampler repeats each UV unit. A relative WPF viewport instead
    // stretches one image across the entire mesh UV bounds (including U ranges > 1).
    var legacyRelativeBrush=Environment.GetEnvironmentVariable("MVM_PROFILE_WPF_LEGACY_RELATIVE_BRUSH")=="1";
@@ -107,13 +110,13 @@ public sealed class GltfScene
      decodedPixels+=(long)bitmap.PixelWidth*bitmap.PixelHeight;if(decodedPixels>64_000_000||bitmap.PixelHeight>8192)throw new InvalidDataException("Decoded texture budget exceeded (64 million pixels).");
      var converted=new FormatConvertedBitmap(bitmap,PixelFormats.Bgra32,null,0);var stride=converted.PixelWidth*4;var pixels=new byte[stride*converted.PixelHeight];converted.CopyPixels(pixels,stride,0);
      var red=MaterialColorMath.TintTable(color.X);var green=MaterialColorMath.TintTable(color.Y);var blue=MaterialColorMath.TintTable(color.Z);
-     var alphaBinding=ReplayPacks.MapForScene(result.SourceSha256) is { } alphaMap&&alphaMap.Has("alpha")&&(source?.Alpha??AlphaMode.OPAQUE)==AlphaMode.OPAQUE&&source?.Name is { } alphaName&&SourceAlphaBindings.Load(alphaMap).TryGetValue(alphaName,out var found)?found:null;var keptAlpha=alphaBinding is null?null:new byte[pixels.Length/4];
+     var alphaBinding=map is { } alphaMap&&alphaMap.Has("alpha")&&(source?.Alpha??AlphaMode.OPAQUE)==AlphaMode.OPAQUE&&source?.Name is { } alphaName&&SourceAlphaBindings.Load(alphaMap).TryGetValue(alphaName,out var found)?found:null;var keptAlpha=alphaBinding is null?null:new byte[pixels.Length/4];
      for(var i=0;i<pixels.Length;i+=4){pixels[i]=blue[pixels[i]];pixels[i+1]=green[pixels[i+1]];pixels[i+2]=red[pixels[i+2]];var alpha=(byte)Math.Clamp(pixels[i+3]*color.W,0,255);if(keptAlpha is not null)keptAlpha[i/4]=alpha;pixels[i+3]=(source?.Alpha??AlphaMode.OPAQUE) switch{AlphaMode.OPAQUE=>255,AlphaMode.MASK=>alpha/255d>=(source?.AlphaCutoff??.5f)?(byte)255:(byte)0,_=>alpha};}
      var tinted=BitmapSource.Create(converted.PixelWidth,converted.PixelHeight,96,96,PixelFormats.Bgra32,null,pixels,stride);tinted.Freeze();
      if(keptAlpha is not null){var withAlpha=(byte[])pixels.Clone();for(var k=0;k<keptAlpha.Length;k++)withAlpha[k*4+3]=keptAlpha[k];var gpuBitmap=BitmapSource.Create(converted.PixelWidth,converted.PixelHeight,96,96,PixelFormats.Bgra32,null,withAlpha,stride);gpuBitmap.Freeze();pendingAlpha=(gpuBitmap,alphaBinding!.Translucent,alphaBinding.Clip);}brush=new ImageBrush(tinted){TileMode=TileMode.Tile,Viewport=new Rect(0,0,1,1),ViewportUnits=legacyRelativeBrush?BrushMappingMode.RelativeToBoundingBox:BrushMappingMode.Absolute};result.TexturedMaterials++;
     }
     else brush=new SolidColorBrush(Color.FromScRgb(color.W,color.X,color.Y,color.Z));
-     brush.Freeze();System.Windows.Media.Media3D.Material material=source?.Unlit==true?new EmissiveMaterial(brush):new DiffuseMaterial(brush);material.Freeze();if(source is not null)materials.Add(source,material);if(ReplayPacks.MapForScene(result.SourceSha256) is { } textureMap&&channel?.Texture is not null&&source?.Name is { } hiName&&SourceTextureBindings.Materials(textureMap).TryGetValue(hiName,out var hiFile))result.GpuSourceTexture[material]=(hiFile,color,source.Alpha,source.AlphaCutoff,false);if((source?.Alpha??AlphaMode.OPAQUE)==AlphaMode.OPAQUE&&channel?.Texture is not null)result.GpuOpaqueAlphaMaterials.Add(material);if(source?.Alpha==AlphaMode.MASK&&channel?.Texture is not null)result.GpuMaskCutoff[material]=source.AlphaCutoff;if(pendingAlpha is { } kept){result.GpuSourceAlpha[material]=kept;pendingAlpha=null;}if(source?.Alpha==AlphaMode.BLEND)result.GpuBlendMaterials.Add(material);if(source?.Name is "Kingdom2_0_M0_AddScreenA_MI" or "Kingdom2_0_M0_AddScreenB_MI")result.GpuUnlitPosterMaterials.Add(material);if(result.SourceSha256==ReplayClip.ExpectedSceneSha256&&source?.Name=="Kingdom2_M0_WallPanelA_MI")result.GpuWallPanelNormalMaterials.Add(material);if(ReplayPacks.MapForScene(result.SourceSha256) is { } normalMap&&normalMap.Has("normals")&&source?.Name is { } sourceName&&SourceNormalBindings.MaterialsFor(normalMap).Contains(sourceName))result.GpuSourceNormalMaterials.Add(material,sourceName);if(source?.Name is { } anyName)result.GpuSourceMaterialNames.TryAdd(material,anyName);return material;
+     brush.Freeze();System.Windows.Media.Media3D.Material material=source?.Unlit==true?new EmissiveMaterial(brush):new DiffuseMaterial(brush);material.Freeze();if(source is not null)materials.Add(source,material);if(map is { } textureMap&&channel?.Texture is not null&&source?.Name is { } hiName&&SourceTextureBindings.Materials(textureMap).TryGetValue(hiName,out var hiFile))result.GpuSourceTexture[material]=(hiFile,color,source.Alpha,source.AlphaCutoff,false);if((source?.Alpha??AlphaMode.OPAQUE)==AlphaMode.OPAQUE&&channel?.Texture is not null)result.GpuOpaqueAlphaMaterials.Add(material);if(source?.Alpha==AlphaMode.MASK&&channel?.Texture is not null)result.GpuMaskCutoff[material]=source.AlphaCutoff;if(pendingAlpha is { } kept){result.GpuSourceAlpha[material]=kept;pendingAlpha=null;}if(source?.Alpha==AlphaMode.BLEND)result.GpuBlendMaterials.Add(material);if(source?.Name is "Kingdom2_0_M0_AddScreenA_MI" or "Kingdom2_0_M0_AddScreenB_MI")result.GpuUnlitPosterMaterials.Add(material);if(ReferenceEquals(map,ReplayPacks.Pitt)&&source?.Name=="Kingdom2_M0_WallPanelA_MI")result.GpuWallPanelNormalMaterials.Add(material);if(map is { } normalMap&&normalMap.Has("normals")&&source?.Name is { } sourceName&&SourceNormalBindings.MaterialsFor(normalMap).Contains(sourceName))result.GpuSourceNormalMaterials.Add(material,sourceName);if(source?.Name is { } anyName)result.GpuSourceMaterialNames.TryAdd(material,anyName);return material;
    }
    void Visit(Node node,int depth)
    {
@@ -152,7 +155,7 @@ public sealed class GltfScene
       }
       if(geometry.Positions.Count==0)continue;geometry.Freeze();if(timing is not null)timing.GeometryMilliseconds+=geometryClock!.Elapsed.TotalMilliseconds;
       var materialClock=timing is null?null:System.Diagnostics.Stopwatch.StartNew();var material=MaterialFor(primitive.Material);if(timing is not null)timing.MaterialMilliseconds+=materialClock!.Elapsed.TotalMilliseconds;
-      var visual=new GeometryModel3D(geometry,material){BackMaterial=primitive.Material?.DoubleSided==true?material:null};visual.Freeze();if(!relative&&!bolt&&ReplayPacks.MapForScene(result.SourceSha256)?.Has("lightmaps")==true)result.GpuLeafSource.Add(visual,(node.LogicalIndex,mesh.LogicalIndex,primitive.LogicalIndex,sourceIndices.ToArray()));(relative?result.CameraRelativeModel:bolt?result.ReplayBoltModel:result.Model).Children.Add(visual);
+      var visual=new GeometryModel3D(geometry,material){BackMaterial=primitive.Material?.DoubleSided==true?material:null};visual.Freeze();if(!relative&&!bolt&&map?.Has("lightmaps")==true)result.GpuLeafSource.Add(visual,(node.LogicalIndex,mesh.LogicalIndex,primitive.LogicalIndex,sourceIndices.ToArray()));(relative?result.CameraRelativeModel:bolt?result.ReplayBoltModel:result.Model).Children.Add(visual);
      }
     }
     foreach(var child in node.VisualChildren)Visit(child,depth+1);
@@ -353,12 +356,12 @@ public sealed class GltfScene
   if(!root.GetProperty("asset").TryGetProperty("extras",out var extras)||extras.ValueKind!=JsonValueKind.Object||!extras.TryGetProperty("mvmReplayBoltNode",out var value))return -1;
   if(!value.TryGetInt32(out var index)||index<0||index>=root.GetProperty("nodes").GetArrayLength())throw new InvalidDataException("Invalid replay bolt mesh node.");return index;
  }
- static GltfScene LoadFast(string path,double scale,string? displayName,SceneLoadTiming? timing,TextureShare? share,(string Sha256,string Message)? expected,Action<string>? progress)
+ static GltfScene LoadFast(string path,double scale,string? displayName,SceneLoadTiming? timing,TextureShare? share,(string Sha256,string Message)? expected,Action<string>? progress,MapPack? map=null)
  {
   if(!double.IsFinite(scale)||scale<=0||scale>10000)throw new InvalidDataException("Scene scale must be finite, positive and at most 10000.");
   if(!string.Equals(Path.GetExtension(path),".glb",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Select a self-contained static .glb.");
   byte[] bytes;using(var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)){if(input.Length<20||input.Length>MaximumBytes)throw new InvalidDataException("GLB size must be between 20 bytes and 256 MiB.");bytes=new byte[(int)input.Length];input.ReadExactly(bytes);}
-  lastFastBuild=default;var sha=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();if(expected is { } pin&&sha!=pin.Sha256)throw new InvalidDataException(pin.Message);
+  lastFastBuild=default;var sha=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();map=ResolveMap(path,sha,map,expected);
   JsonDocument json;try{json=PreflightDocument(bytes);}catch(JsonException error){throw new InvalidDataException("Invalid GLB JSON chunk.",error);}
   progress?.Invoke("map file read");
   try
@@ -369,7 +372,7 @@ public sealed class GltfScene
    // them (launch-perf harness S2/S3, --verify-startup). Every other GLB, including any changed replay scene, stays Strict.
    using var stream=new MemoryStream(bytes,false);var model=ModelRoot.ReadGLB(stream,new ReadSettings{Validation=pinned?SharpGLTF.Validation.ValidationMode.Skip:SharpGLTF.Validation.ValidationMode.Strict});
    if(model.LogicalSkins.Count>0||model.LogicalAnimations.Count>0)throw new InvalidDataException("This importer supports static scenes; skinning and animation are not supported.");
-   var scene=model.DefaultScene??model.LogicalScenes.FirstOrDefault()??throw new InvalidDataException("GLB has no scene.");var root=json.RootElement;var result=new GltfScene{Name=displayName??Path.GetFileNameWithoutExtension(path),ScopeNote=ScopeNoteOf(root),SourceSha256=sha};var cameraRelative=CameraRelativeNodesOf(root);var replayBolt=ReplayBoltNodeOf(root);
+   var scene=model.DefaultScene??model.LogicalScenes.FirstOrDefault()??throw new InvalidDataException("GLB has no scene.");var root=json.RootElement;var result=new GltfScene{Name=displayName??Path.GetFileNameWithoutExtension(path),ScopeNote=ScopeNoteOf(root),SourceSha256=sha,SourceMap=map};var cameraRelative=CameraRelativeNodesOf(root);var replayBolt=ReplayBoltNodeOf(root);
    progress?.Invoke("map glTF parsed");
    var visited=new HashSet<Node>();var jobs=new List<PrimitiveJob>();
    void Visit(Node node,int depth,Matrix4x4 parentWorld,bool hasParent)
@@ -398,11 +401,11 @@ public sealed class GltfScene
    try{foreach(var node in scene.VisualChildren)Visit(node,0,Matrix4x4.Identity,false);}catch(Exception error)when(error is not OutOfMemoryException){visitError=System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error);}
    // Schedule only up to the first job whose upper-bound running total passes the cap; each gets the budget the bound leaves.
    var budgets=new long[jobs.Count];long bound=0;var scheduled=0;
-   var cap=TriangleCapFor(sha);while(scheduled<jobs.Count){budgets[scheduled]=cap-bound;bound+=TriangleBound(jobs[scheduled].Primitive);scheduled++;if(bound>cap)break;}
+   var cap=map?.TriangleCap??DefaultTriangleCap;while(scheduled<jobs.Count){budgets[scheduled]=cap-bound;bound+=TriangleBound(jobs[scheduled].Primitive);scheduled++;if(bound>cap)break;}
    var geometryClock=System.Diagnostics.Stopwatch.StartNew();var outputs=new PrimitiveOut?[jobs.Count];
    Parallel.For(0,scheduled,i=>outputs[i]=BuildPrimitive(jobs[i],scale,budgets[i]));lastFastBuild=(jobs.Count,scheduled,0,outputs.Count(o=>o?.Sparse==true));
    if(timing is not null)timing.GeometryWallMilliseconds+=geometryClock.Elapsed.TotalMilliseconds;progress?.Invoke("map geometry built");
-   var planClock=System.Diagnostics.Stopwatch.StartNew();var plans=PlanTextures(jobs,outputs,ReplayPacks.MapForScene(sha),share,out var planWorkMs);progress?.Invoke("map textures decoded");
+   var planClock=System.Diagnostics.Stopwatch.StartNew();var plans=PlanTextures(jobs,outputs,map,share,out var planWorkMs);progress?.Invoke("map textures decoded");
    if(timing is not null){timing.TexturePlanWallMilliseconds+=planClock.Elapsed.TotalMilliseconds;timing.MaterialMilliseconds+=planWorkMs;}
    var materials=new Dictionary<SharpGLTF.Schema2.Material,System.Windows.Media.Media3D.Material>();long decodedPixels=0;var distinctBitmaps=new HashSet<BitmapSource>(ReferenceEqualityComparer.Instance);
    var legacyRelativeBrush=Environment.GetEnvironmentVariable("MVM_PROFILE_WPF_LEGACY_RELATIVE_BRUSH")=="1";
@@ -414,7 +417,7 @@ public sealed class GltfScene
     {
      if(channel.Value.TextureTransform is not null)throw new InvalidDataException("Texture transforms are not supported; bake them into UV coordinates.");
      var content=texture.PrimaryImage.Content;if(!content.IsPng&&!content.IsJpg)throw new InvalidDataException("Embedded base-color texture must be PNG or JPEG.");
-     var alphaBinding=ReplayPacks.MapForScene(result.SourceSha256) is { } alphaMap&&alphaMap.Has("alpha")&&(source?.Alpha??AlphaMode.OPAQUE)==AlphaMode.OPAQUE&&source?.Name is { } alphaName&&SourceAlphaBindings.Load(alphaMap).TryGetValue(alphaName,out var found)?found:null;
+     var alphaBinding=map is { } alphaMap&&alphaMap.Has("alpha")&&(source?.Alpha??AlphaMode.OPAQUE)==AlphaMode.OPAQUE&&source?.Name is { } alphaName&&SourceAlphaBindings.Load(alphaMap).TryGetValue(alphaName,out var found)?found:null;
      var mode=source?.Alpha??AlphaMode.OPAQUE;var cutoff=source?.AlphaCutoff??.5f;
      var plan=source is not null&&plans.TryGetValue(source,out var p)&&(p.Error is not null||p.Texture is not null&&(alphaBinding is null||p.Texture.Alpha is not null))?p:null;
      var (originalWidth,originalHeight)=plan is null?ImageHeader(content):(plan.OriginalWidth,plan.OriginalHeight);
@@ -425,7 +428,7 @@ public sealed class GltfScene
      brush=new ImageBrush(decoded.Tinted){TileMode=TileMode.Tile,Viewport=new Rect(0,0,1,1),ViewportUnits=legacyRelativeBrush?BrushMappingMode.RelativeToBoundingBox:BrushMappingMode.Absolute};result.TexturedMaterials++;
     }
     else brush=new SolidColorBrush(Color.FromScRgb(color.W,color.X,color.Y,color.Z));
-     brush.Freeze();System.Windows.Media.Media3D.Material material=source?.Unlit==true?new EmissiveMaterial(brush):new DiffuseMaterial(brush);material.Freeze();if(source is not null)materials.Add(source,material);if(ReplayPacks.MapForScene(result.SourceSha256) is { } textureMap&&channel?.Texture is not null&&source?.Name is { } hiName&&SourceTextureBindings.Materials(textureMap).TryGetValue(hiName,out var hiFile))result.GpuSourceTexture[material]=(hiFile,color,source.Alpha,source.AlphaCutoff,false);if((source?.Alpha??AlphaMode.OPAQUE)==AlphaMode.OPAQUE&&channel?.Texture is not null)result.GpuOpaqueAlphaMaterials.Add(material);if(source?.Alpha==AlphaMode.MASK&&channel?.Texture is not null)result.GpuMaskCutoff[material]=source.AlphaCutoff;if(pendingAlpha is { } kept){result.GpuSourceAlpha[material]=kept;pendingAlpha=null;}if(source?.Alpha==AlphaMode.BLEND)result.GpuBlendMaterials.Add(material);if(source?.Name is "Kingdom2_0_M0_AddScreenA_MI" or "Kingdom2_0_M0_AddScreenB_MI")result.GpuUnlitPosterMaterials.Add(material);if(result.SourceSha256==ReplayClip.ExpectedSceneSha256&&source?.Name=="Kingdom2_M0_WallPanelA_MI")result.GpuWallPanelNormalMaterials.Add(material);if(ReplayPacks.MapForScene(result.SourceSha256) is { } normalMap&&normalMap.Has("normals")&&source?.Name is { } sourceName&&SourceNormalBindings.MaterialsFor(normalMap).Contains(sourceName))result.GpuSourceNormalMaterials.Add(material,sourceName);if(source?.Name is { } anyName)result.GpuSourceMaterialNames.TryAdd(material,anyName);return material;
+     brush.Freeze();System.Windows.Media.Media3D.Material material=source?.Unlit==true?new EmissiveMaterial(brush):new DiffuseMaterial(brush);material.Freeze();if(source is not null)materials.Add(source,material);if(map is { } textureMap&&channel?.Texture is not null&&source?.Name is { } hiName&&SourceTextureBindings.Materials(textureMap).TryGetValue(hiName,out var hiFile))result.GpuSourceTexture[material]=(hiFile,color,source.Alpha,source.AlphaCutoff,false);if((source?.Alpha??AlphaMode.OPAQUE)==AlphaMode.OPAQUE&&channel?.Texture is not null)result.GpuOpaqueAlphaMaterials.Add(material);if(source?.Alpha==AlphaMode.MASK&&channel?.Texture is not null)result.GpuMaskCutoff[material]=source.AlphaCutoff;if(pendingAlpha is { } kept){result.GpuSourceAlpha[material]=kept;pendingAlpha=null;}if(source?.Alpha==AlphaMode.BLEND)result.GpuBlendMaterials.Add(material);if(source?.Name is "Kingdom2_0_M0_AddScreenA_MI" or "Kingdom2_0_M0_AddScreenB_MI")result.GpuUnlitPosterMaterials.Add(material);if(ReferenceEquals(map,ReplayPacks.Pitt)&&source?.Name=="Kingdom2_M0_WallPanelA_MI")result.GpuWallPanelNormalMaterials.Add(material);if(map is { } normalMap&&normalMap.Has("normals")&&source?.Name is { } sourceName&&SourceNormalBindings.MaterialsFor(normalMap).Contains(sourceName))result.GpuSourceNormalMaterials.Add(material,sourceName);if(source?.Name is { } anyName)result.GpuSourceMaterialNames.TryAdd(material,anyName);return material;
    }
    for(var i=0;i<jobs.Count;i++)
    {
@@ -440,7 +443,7 @@ public sealed class GltfScene
     if(timing is not null)timing.GeometryMilliseconds+=output.Ms;
     if(!job.Relative){var bounds=result.Bounds;foreach(var point in output.Emitted)bounds.Union(point);result.Bounds=bounds;}
     var materialClock=timing is null?0:System.Diagnostics.Stopwatch.GetTimestamp();var material=MaterialFor(job.Primitive.Material);if(timing is not null)timing.MaterialMilliseconds+=System.Diagnostics.Stopwatch.GetElapsedTime(materialClock).TotalMilliseconds;
-    var visual=new GeometryModel3D(geometry,material){BackMaterial=job.Primitive.Material?.DoubleSided==true?material:null};visual.Freeze();if(!job.Relative&&!job.Bolt&&ReplayPacks.MapForScene(result.SourceSha256)?.Has("lightmaps")==true)result.GpuLeafSource.Add(visual,(job.Node,job.Mesh,job.Primitive.LogicalIndex,output.Source));(job.Relative?result.CameraRelativeModel:job.Bolt?result.ReplayBoltModel:result.Model).Children.Add(visual);
+    var visual=new GeometryModel3D(geometry,material){BackMaterial=job.Primitive.Material?.DoubleSided==true?material:null};visual.Freeze();if(!job.Relative&&!job.Bolt&&map?.Has("lightmaps")==true)result.GpuLeafSource.Add(visual,(job.Node,job.Mesh,job.Primitive.LogicalIndex,output.Source));(job.Relative?result.CameraRelativeModel:job.Bolt?result.ReplayBoltModel:result.Model).Children.Add(visual);
    }
    visitError?.Throw();result.DistinctBaseColorBitmaps=distinctBitmaps.Count;
    if(cameraRelative.Any(i=>!visited.Any(n=>n.LogicalIndex==i))||(replayBolt>=0&&!visited.Any(n=>n.LogicalIndex==replayBolt)))throw new InvalidDataException("State or camera-relative node is outside the active scene.");if(result.Bounds.IsEmpty||result.Model.Children.Count==0)throw new InvalidDataException("Scene has no renderable world triangle geometry.");result.Model.Freeze();result.CameraRelativeModel.Freeze();result.ReplayBoltModel.Freeze();
@@ -450,7 +453,7 @@ public sealed class GltfScene
   finally{json.Dispose();}
  }
  // --verify-startup hooks: either importer explicitly, and the top-down matrices against SharpGLTF's Node.WorldMatrix.
- internal static GltfScene LoadForStartupCheck(string path,double scale,bool legacy,TextureShare? share=null)=>legacy?LoadLegacy(path,scale,null,null):LoadFast(path,scale,null,null,share,null,null);
+ internal static GltfScene LoadForStartupCheck(string path,double scale,bool legacy,TextureShare? share=null,MapPack? map=null)=>legacy?LoadLegacy(path,scale,null,null,map:map):LoadFast(path,scale,null,null,share,null,null,map);
  internal static (int Nodes,int Mismatches,int MaxDepth) CompareWorldMatrices(string path)
  {
   using var stream=File.OpenRead(path);var model=ModelRoot.ReadGLB(stream,new ReadSettings{Validation=SharpGLTF.Validation.ValidationMode.Strict});
