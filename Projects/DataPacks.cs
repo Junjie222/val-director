@@ -120,10 +120,11 @@ static class ReplayPacks
  internal static MapPack Pitt {get;}=new(){Codename="Pitt",Name="Pearl",BuiltIn=true,Placeholder=false,PlayArea=[-10000,-16000,-9000,21000,16000,11000],ScenePath=Path.Combine(ReplayClip.DataDirectory,"B Site Replay Slice.glb"),SceneSha256=ReplayClip.ExpectedSceneSha256,Leaves=9271,Root=AppContext.BaseDirectory,Layers=MapPack.PittLayers()};
  // The replay every replay-scoped loader reads. Pearl unless a session opened another replay.
  internal static ReplayPack Active{get{lock(gate)return active??Pearl;}}
- // Selecting another replay rebinds the presentation selectors to its data; re-selecting the active replay changes nothing.
+ // Selecting another replay rebinds the presentation selectors. Reopening also retries unavailable recorded effects.
  internal static void Activate(ReplayPack pack)
  {
   bool changed;lock(gate){changed=!ReferenceEquals(active??Pearl,pack);active=pack;}
+  NativeVfxScene.RediscoverRecordedWorld(retryOnly:!changed);
   if(changed)PresentationBindings.Reset();PresentationBindings.Configure();
  }
  internal static IReadOnlyList<string> DiscoveryErrors{get{Discover();lock(gate)return errors.ToArray();}}
@@ -203,7 +204,11 @@ static class ReplayPacks
   }
  }
  internal static MapPack? ActiveMap=>MapFor(Active);
- internal static void Rediscover(){lock(gate){discovered=null;maps=null;agents=null;pittReceiptPin=null;pittReceiptChecked=false;errors.Clear();}}
+ internal static void Rediscover()
+ {
+  lock(gate){discovered=null;maps=null;agents=null;pittReceiptPin=null;pittReceiptChecked=false;errors.Clear();}
+  NativeVfxScene.RediscoverRecordedWorld();
+ }
  internal static IEnumerable<string> AssetRoots(string appRoot)
  {
   var roots=new List<string>{Path.Combine(appRoot,"packs")};

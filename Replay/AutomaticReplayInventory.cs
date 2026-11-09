@@ -275,6 +275,9 @@ static class AutomaticReplayInventory
 
  internal static string[]? AgentReplayBuilds(JsonElement manifest)=>OptionalReplayBuilds(manifest,"Agent pack");
 
+ internal static bool IsFullReplayBuild(string build)=>System.Text.RegularExpressions.Regex.IsMatch(build,
+  @"\A\+\+Ares-Core\+release-[0-9]{1,3}\.[0-9]{1,3}\z",System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
  internal static string[]? OptionalReplayBuilds(JsonElement manifest,string source)
  {
   if (manifest.ValueKind!=JsonValueKind.Object) throw new InvalidDataException(source+" manifest must be a JSON object.");
@@ -290,8 +293,7 @@ static class AutomaticReplayInventory
   var found = new HashSet<string>(StringComparer.Ordinal);
   foreach (var entry in entries.EnumerateArray())
   {
-   if (entry.ValueKind != JsonValueKind.String || entry.GetString() is not { } build ||
-    !System.Text.RegularExpressions.Regex.IsMatch(build, @"\A\+\+Ares-Core\+release-[0-9]{1,3}\.[0-9]{1,3}\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant) || !found.Add(build)) return false;
+   if (entry.ValueKind != JsonValueKind.String || entry.GetString() is not { } build || !IsFullReplayBuild(build) || !found.Add(build)) return false;
   }
   builds = found.Order(StringComparer.Ordinal).ToArray(); return true;
  }

@@ -17,6 +17,8 @@ internal static partial class NativeVfxScene
   }
  }
  static readonly object recordedWorldGate=new();
+ readonly record struct RecordedWorldConfig((string Directory,string Pin)? Assets,bool Invalid=false);
+ static (ReplayPack Pack,string AppRoot,RecordedWorldConfig Config)? localRecordedWorld;
  static (ReplayPack Pack,string Directory,string Pin)? recordedWorldKey;
  static RecordedWorldAssets? recordedWorldAssets;
  internal enum RecordedWorldAssetStatus { Disabled,NeedsPlayers,Unconfigured,Pending,Unavailable,NoBindings,Bound }
@@ -24,24 +26,72 @@ internal static partial class NativeVfxScene
  static bool RecordedWorldDisabled=>Environment.GetEnvironmentVariable("MVM_NATIVE_VFX_OFF")=="1"||
   Environment.GetEnvironmentVariable("MVM_ABILITIES_OFF")=="1"||Environment.GetEnvironmentVariable("MVM_RECORDED_KIT_VFX_OFF")=="1";
 
- static (string Directory,string Pin)? RecordedWorldConfiguration()
+ static (string Directory,string Pin)? ReadLocalRecordedWorldSelection(string appRoot,string build)
+ {
+  if(!AutomaticReplayInventory.IsFullReplayBuild(build)||appRoot.StartsWith(@"\\",StringComparison.Ordinal))return null;
+  var directory=ReplayPreparationPaths.Inside(appRoot,Path.Combine("packs","recorded-vfx",build));
+  try
+  {
+   using var json=ReplayPreparationPaths.ReadJson(Path.Combine(directory,"selection.json"),4096);
+   var selection=json.RootElement;
+   if(selection.ValueKind!=JsonValueKind.Object||selection.EnumerateObject().Count()!=3||
+      NativeVfx.Text(selection,"schema")!="mvm-recorded-vfx-selection-1"||
+      NativeVfx.Text(selection,"replay_build")!=build||
+      NativeVfx.Text(selection,"manifest_sha256") is not { } pin||!ReplayPreparationPaths.IsSha(pin))
+    throw new InvalidDataException("Recorded VFX selection must name this replay build and its asset manifest SHA-256.");
+   return (directory,pin.ToLowerInvariant());
+  }
+  catch(FileNotFoundException){return null;}
+  catch(DirectoryNotFoundException){return null;}
+ }
+
+ static RecordedWorldConfig RecordedWorldConfiguration(ReplayPack pack)
  {
   var directory=Environment.GetEnvironmentVariable("MVM_RECORDED_VFX_DIR");
   var pin=Environment.GetEnvironmentVariable("MVM_RECORDED_VFX_MANIFEST_SHA256");
-  return !string.IsNullOrWhiteSpace(directory)&&Path.IsPathFullyQualified(directory)&&ReplayPreparationPaths.IsSha(pin)?(directory,pin!):null;
+  // An explicit diagnostic selection takes precedence as a pair.
+  if(directory is not null||pin is not null)
+   return !string.IsNullOrWhiteSpace(directory)&&Path.IsPathFullyQualified(directory)&&ReplayPreparationPaths.IsSha(pin)
+    ?new((directory,pin!.ToLowerInvariant())):new(null,Invalid:true);
+  var root=AppContext.BaseDirectory;
+  lock(recordedWorldGate)
+  {
+   if(localRecordedWorld is { } cached&&ReferenceEquals(cached.Pack,pack)&&cached.AppRoot==root)return cached.Config;
+   RecordedWorldConfig config;
+   try{config=new(ReadLocalRecordedWorldSelection(root,pack.Build));}
+   catch(Exception error)when(RecordedAssetFailure(error))
+   {
+    System.Diagnostics.Trace.TraceWarning("Recorded world VFX selection unavailable: {0}",error.Message);
+    config=new(null,Invalid:true);
+   }
+   localRecordedWorld=(pack,root,config);
+   return config;
+  }
+ }
+
+ internal static void RediscoverRecordedWorld(bool retryOnly=false)
+ {
+  lock(recordedWorldGate)
+  {
+   if(retryOnly&&recordedWorldAssets is not null)return;
+   localRecordedWorld=null;
+   recordedWorldKey=null;
+   recordedWorldAssets=null;
+  }
  }
 
  static bool SameRecordedWorldKey(ReplayPack pack,string directory,string pin)=>recordedWorldKey is { } key&&
   ReferenceEquals(key.Pack,pack)&&key.Directory==directory&&key.Pin==pin;
 
- // The Info panel reads the existing raster catalog without opening an asset or sampling a particle.
+ // The Info panel reports the local selection and existing raster catalog without opening a bundle or sampling a particle.
  internal static (RecordedWorldAssetStatus Status,int Bindings) RecordedWorldStatus(ReplayPack pack)
  {
   if(!ReferenceEquals(ReplayPacks.Active,pack)||pack.BuiltIn||pack.Abilities is not null||
      pack.RecordedEffects is not { } layer||!File.Exists(layer.Path))return (RecordedWorldAssetStatus.Unavailable,0);
   if(RecordedWorldDisabled||!EffectSwitches.AbilitiesOn)return (RecordedWorldAssetStatus.Disabled,0);
   if(!RecordedPlayers.Available)return (RecordedWorldAssetStatus.NeedsPlayers,0);
-  if(RecordedWorldConfiguration() is not { } config)return (RecordedWorldAssetStatus.Unconfigured,0);
+  var selection=RecordedWorldConfiguration(pack);
+  if(selection.Assets is not { } config)return (selection.Invalid?RecordedWorldAssetStatus.Unavailable:RecordedWorldAssetStatus.Unconfigured,0);
   lock(recordedWorldGate)
   {
    if(!SameRecordedWorldKey(pack,config.Directory,config.Pin))return (RecordedWorldAssetStatus.Pending,0);
@@ -56,7 +106,7 @@ internal static partial class NativeVfxScene
  {
   var pack=ReplayPacks.Active;
   if(pack.BuiltIn||pack.Abilities is not null||pack.RecordedEffects is not { } layer||!File.Exists(layer.Path)||
-     !RecordedPlayers.Available||RecordedWorldDisabled||RecordedWorldConfiguration() is not { } config)return [];
+     !RecordedPlayers.Available||RecordedWorldDisabled||RecordedWorldConfiguration(pack).Assets is not { } config)return [];
   var assets=GetRecordedWorldAssets(pack,layer,config.Directory,config.Pin);
   if(assets is null||assets.Windows.Length==0||!ReferenceEquals(ReplayPacks.Active,pack))return [];
   try

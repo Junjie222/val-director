@@ -888,6 +888,78 @@ static class Program
             activeField.SetValue(null, previousActive);
             Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_DIR", previousVfxRoot);
         }
+
+        var selectionApp = Path.Combine(output, "recorded-vfx-app");
+        var selectionRoot = Path.Combine(selectionApp, "packs", "recorded-vfx", newBuild);
+        Directory.CreateDirectory(selectionRoot);
+        var selectionPath = Path.Combine(selectionRoot, "selection.json");
+        const string selectionSchema = "mvm-recorded-vfx-selection-1";
+        var selectionPin = new string('b', 64);
+        void WriteSelection(string build, string pin) => File.WriteAllText(selectionPath,
+            JsonSerializer.Serialize(new { schema = selectionSchema, replay_build = build, manifest_sha256 = pin }));
+        var localSelection = T("NativeVfxScene").GetMethod("ReadLocalRecordedWorldSelection", All);
+        object? ReadSelection(string build) => localSelection!.Invoke(null, [selectionApp, build]);
+        bool RefusesSelection(string build)
+        {
+            if (localSelection is null) return false;
+            try { _ = ReadSelection(build); return false; }
+            catch (TargetInvocationException error) when (error.InnerException is InvalidDataException) { return true; }
+        }
+        WriteSelection(newBuild, selectionPin.ToUpperInvariant());
+        Check("Recorded effect selection uses the exact app-local build path and its independent pin",
+            localSelection is not null && ReadSelection(newBuild) is ValueTuple<string, string> selected &&
+            selected.Item1 == selectionRoot && selected.Item2 == selectionPin &&
+            ReadSelection(oldBuild) is null && ReadSelection(@"..\..\outside") is null);
+        WriteSelection(oldBuild, selectionPin);
+        var wrongSelectionBuild = RefusesSelection(newBuild);
+        WriteSelection(newBuild, "not-a-sha");
+        var wrongSelectionPin = RefusesSelection(newBuild);
+        File.WriteAllText(selectionPath, $$"""{"schema":"{{selectionSchema}}","replay_build":"{{newBuild}}","manifest_sha256":"{{selectionPin}}","manifest_sha256":"{{selectionPin}}"}""");
+        var duplicateSelectionField = RefusesSelection(newBuild);
+        File.WriteAllText(selectionPath, new string(' ', 4097));
+        Check("Recorded effect selection refuses mismatched builds, malformed pins, duplicates and oversized receipts",
+            wrongSelectionBuild && wrongSelectionPin && duplicateSelectionField && RefusesSelection(newBuild));
+
+        var configMethod = T("NativeVfxScene").GetMethod("RecordedWorldConfiguration", All)!;
+        var previousAppBase = AppContext.GetData("APP_CONTEXT_BASE_DIRECTORY");
+        var previousRecordedDirectory = Environment.GetEnvironmentVariable("MVM_RECORDED_VFX_DIR");
+        var previousRecordedPin = Environment.GetEnvironmentVariable("MVM_RECORDED_VFX_MANIFEST_SHA256");
+        try
+        {
+            AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", selectionApp + Path.DirectorySeparatorChar);
+            SelectAbilityReplay(newBuild);
+            object Config() => configMethod.Invoke(null, [activeField.GetValue(null)])!;
+            object? Assets(object config) => config.GetType().GetProperty("Assets", All)!.GetValue(config);
+            Environment.SetEnvironmentVariable("MVM_RECORDED_VFX_DIR", null);
+            Environment.SetEnvironmentVariable("MVM_RECORDED_VFX_MANIFEST_SHA256", null);
+            WriteSelection(newBuild, selectionPin);
+            var normal = Assets(Config());
+            var diagnosticDirectory = Path.Combine(output, "diagnostic-recorded-vfx");
+            Environment.SetEnvironmentVariable("MVM_RECORDED_VFX_DIR", diagnosticDirectory);
+            var incomplete = Config();
+            Environment.SetEnvironmentVariable("MVM_RECORDED_VFX_MANIFEST_SHA256", new string('c', 64));
+            var diagnostic = Assets(Config());
+            Environment.SetEnvironmentVariable("MVM_RECORDED_VFX_DIR", null);
+            Environment.SetEnvironmentVariable("MVM_RECORDED_VFX_MANIFEST_SHA256", null);
+            WriteSelection(newBuild, new string('d', 64));
+            var cached = Assets(Config());
+            resetPacks.Invoke(null, null);
+            var refreshed = Assets(Config());
+            Check("Recorded effect selection retries after rediscovery and diagnostic overrides require both pins",
+                Equals(normal, (selectionRoot, selectionPin)) && Equals(cached, normal) &&
+                Assets(incomplete) is null && (bool)incomplete.GetType().GetProperty("Invalid", All)!.GetValue(incomplete)! &&
+                Equals(diagnostic, (diagnosticDirectory, new string('c', 64))) &&
+                Equals(refreshed, (selectionRoot, new string('d', 64))));
+        }
+        finally
+        {
+            AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", previousAppBase);
+            activeField.SetValue(null, previousActive);
+            Environment.SetEnvironmentVariable("MVM_RECORDED_VFX_DIR", previousRecordedDirectory);
+            Environment.SetEnvironmentVariable("MVM_RECORDED_VFX_MANIFEST_SHA256", previousRecordedPin);
+            resetPacks.Invoke(null, null);
+        }
+
         // Native sequence planning reads a real tiny project, but stops before
         // PrepareSequence constructs a stage or render target.
         var media = new byte[] { 1 };
