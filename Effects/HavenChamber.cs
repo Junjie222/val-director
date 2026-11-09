@@ -30,6 +30,11 @@ internal static class HavenChamber
   if(player<0||player>=match.Players.Count||match.Players[player].AgentCodename!=Agent)return null;
   var sample=states.At(player,timeMs);
   if(sample is not{ClassPath:{ } path,EquipmentStartMs:{ } start,EquipmentEndMsExclusive:{ } end}||GunClass(path) is not{ } code)return null;
+  if(match.HasPawnBoundaries(player))
+  {
+   if(match.RecordedPawnAt(player,timeMs) is not{ } pawn||start<pawn.StartMs)return null;
+   end=pawn.LimitEnd(end);
+  }
   return new(player,match.Players[player].CharacterGuid,sample.WeaponGuid,code,start,end);
  }
  internal static PovRigAnimation.AbilityRequest? Select(ReplayFrame frame,int player)
@@ -50,8 +55,8 @@ internal static class HavenChamber
   if(equipment.ClassName==Headhunter&&InferredReadyEnabled&&frame.TimeMs>=equipment.StartMs&&frame.TimeMs<Math.Min(equipment.EndMsExclusive,equipment.StartMs+300)&&request.Layered is{ } basePose&&data.Abilities.TryGetValue(Headhunter,out var pistol))
   {
    var nativeState=RecordedWeaponState.LoadBundled().At(player,frame.TimeMs)?.MainState;
-   var observedReady=effects.Any(e=>e.CharacterGuid==equipment.CharacterGuid&&e.PlayMs>=equipment.StartMs&&e.PlayMs<=frame.TimeMs&&e.Fxc is PistolFastEquip or "/Game/Characters/Deadeye/S0/Ability_Q/Gun/FXC/FXC_Deadeye_S0_SlowPistol_InstantEquip");
-   var fired=effects.Any(e=>e.CharacterGuid==equipment.CharacterGuid&&e.PlayMs>=equipment.StartMs&&e.PlayMs<=frame.TimeMs&&e.Fxc is PistolFire or PistolFireZoomed);
+   var observedReady=effects.Any(e=>e.CharacterGuid==equipment.CharacterGuid&&e.PlayMs>=equipment.StartMs&&e.PlayMs<=frame.TimeMs&&e.OwnerActiveAt(frame.TimeMs)&&e.Fxc is PistolFastEquip or "/Game/Characters/Deadeye/S0/Ability_Q/Gun/FXC/FXC_Deadeye_S0_SlowPistol_InstantEquip");
+   var fired=effects.Any(e=>e.CharacterGuid==equipment.CharacterGuid&&e.PlayMs>=equipment.StartMs&&e.PlayMs<=frame.TimeMs&&e.OwnerActiveAt(frame.TimeMs)&&e.Fxc is PistolFire or PistolFireZoomed);
    if(!observedReady&&!fired&&(nativeState is null||nativeState.Name is "ReadyingState" or "EquipState"))
    {
     var layers=AbilityViewmodels.SampleMontageLayers(pistol,PistolFastEquip,(frame.TimeMs-equipment.StartMs)/1000d);
@@ -66,15 +71,15 @@ internal static class HavenChamber
  {
   if(player<0||player>=match.Players.Count||match.Players[player].AgentCodename!=Agent||!data.Abilities.TryGetValue(Teleport,out var ability))return null;
   var guid=match.Players[player].CharacterGuid;
-  var effect=effects.LastOrDefault(e=>e.CharacterGuid==guid&&e.PlayMs<=timeMs&&e.Fxc is TeleportDepart or TeleportArrive);if(effect is null)return null;
-  var equipment=new AbilityData.Equipment(player,guid,0,Teleport,effect.PlayMs,match.DurationMs+1);
+  var effect=effects.LastOrDefault(e=>e.CharacterGuid==guid&&e.PlayMs<=timeMs&&e.OwnerActiveAt(timeMs)&&e.Fxc is TeleportDepart or TeleportArrive);if(effect is null)return null;
+  var equipment=new AbilityData.Equipment(player,guid,0,Teleport,effect.PlayMs,effect.LimitOwnerEnd(match.DurationMs+1));
   return AbilityViewmodels.Instances(data,ability,equipment,timeMs,effects).Any(i=>i.Target=="arms"&&!i.Ended&&i.Weight>0)?equipment:null;
  }
  internal static AbilityData.Equipment? CardTransitionEquipment(AbilityViewmodels.Data data,MatchData match,AbilityData inventory,int player,long timeMs,IReadOnlyList<AbilityViewmodels.Effect> effects)
  {
   if(player<0||player>=match.Players.Count||match.Players[player].AgentCodename!=Agent||!data.Abilities.TryGetValue(CardTransition,out var ability)||inventory.EquippedAt(player,timeMs) is not{ClassName:"Ability_Deadeye_4_Trap" or "Ability_Deadeye_E_Teleporter_Tethers"})return null;
-  var guid=match.Players[player].CharacterGuid;var effect=effects.LastOrDefault(e=>e.CharacterGuid==guid&&e.PlayMs<=timeMs&&e.Fxc is TrapToTeleport or TeleportToTrap);if(effect is null)return null;
-  var equipment=new AbilityData.Equipment(player,guid,0,CardTransition,effect.PlayMs,match.DurationMs+1);
+  var guid=match.Players[player].CharacterGuid;var effect=effects.LastOrDefault(e=>e.CharacterGuid==guid&&e.PlayMs<=timeMs&&e.OwnerActiveAt(timeMs)&&e.Fxc is TrapToTeleport or TeleportToTrap);if(effect is null)return null;
+  var equipment=new AbilityData.Equipment(player,guid,0,CardTransition,effect.PlayMs,effect.LimitOwnerEnd(match.DurationMs+1));
   return AbilityViewmodels.Instances(data,ability,equipment,timeMs,effects).Any(i=>i.Target=="arms"&&!i.Ended&&i.Weight>0)?equipment:null;
  }
  // Gunfire RPCs are separate from EffectManager RPCs. The recorded owner/actor/fire-mode join selects
@@ -93,7 +98,8 @@ internal static class HavenChamber
   {
    var equipment=GunEquipment(match,states,shot.Shooter,shot.TimeMs);
    if(equipment is null||equipment.ActorGuid!=shot.WeaponGuid||equipment.CharacterGuid!=shot.ShooterGuid||FireEffect(equipment.ClassName,shot.FireMode) is not{ } fxc)continue;
-   effects.Add(new(shot.ShooterGuid,fxc,shot.TimeMs,null,false));
+   var pawn=match.HasPawnBoundaries(shot.Shooter)?match.RecordedPawnAt(shot.Shooter,shot.TimeMs):null;
+   effects.Add(new(shot.ShooterGuid,fxc,shot.TimeMs,null,false){OwnerPawn=pawn});
   }
   return effects;
  }

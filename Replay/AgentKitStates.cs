@@ -28,7 +28,12 @@ static class AgentKitStates
  // Native ability state timers (exported TimerLength / DurationMagnitude); --verify-reyna checks them against the bundle.
  internal const long DismissBuffMs=1500,DismissUnequipMs=600,EmpressCastMs=1000,DevourUnequipMs=500,EmpressBuffMs=30000,OrbHealWindowMs=3100;
  internal sealed record Window(int Player,string Kind,long StartMs,long EndMs,bool Recorded,string? Variant=null,string Basis="",AbilityData.Object? Orb=null)
- {internal long? ActiveEndMs{get;init;}internal bool Active(long t)=>t>=StartMs&&t<EndMs;}
+ {
+  internal long? ActiveEndMs{get;init;}
+  internal RecordedPawnSpan? OwnerPawn{get;init;}
+  internal bool OwnerActiveAt(long timeMs)=>OwnerPawn?.Contains(timeMs)??true;
+  internal bool Active(long t)=>t>=StartMs&&t<EndMs&&OwnerActiveAt(t);
+ }
  internal static bool IsSoulOrb(AbilityData.Object o)=>o.ClassPath.EndsWith("/GameObject_Vampire_Q_Heal_HealPool_High",StringComparison.Ordinal);
  // Leer exports ally, enemy and enemy-already-blinded particle components together. They are perspective alternatives, not three
  // simultaneous eyes. Unknown teams use the base ally look (inferred); a blinded-recipient variant needs recorded hit-state proof.
@@ -51,36 +56,44 @@ static class AgentKitStates
  });
  internal static IReadOnlyList<Window> Build(AbilityData data,MatchData match,IReadOnlyList<NativeVfx.RecordedEffect>? effects=null)
  {
-  var list=new List<Window>();bool IsReyna(AbilityData.Equipment e)=>e.Player>=0&&e.Player<match.Players.Count&&match.Players[e.Player].AgentCodename==Reyna;
+  var list=new List<Window>();
+  bool IsReyna(AbilityData.Equipment e)=>e.Player>=0&&e.Player<match.Players.Count&&match.Players[e.Player].AgentCodename==Reyna&&(!match.HasPawnBoundaries(e.Player)||match.RecordedPawnAt(e.Player,e.StartMs) is not null);
   var source=(effects??[]).Where(f=>f.Basis=="recorded"&&f.Kind is "play" or "oneshot"&&f.Path?.StartsWith("/Game/Characters/Vampire/",StringComparison.Ordinal)==true).ToArray();
-  NativeVfx.RecordedEffect? Fx(AbilityData.Equipment e,params string[] paths)=>source.FirstOrDefault(f=>f.Player==e.Player&&f.CharacterGuid==e.CharacterGuid&&f.TimeMs>=e.StartMs-5&&f.TimeMs<e.EndMsExclusive&&paths.Contains(f.Path,StringComparer.Ordinal));
+  NativeVfx.RecordedEffect? Fx(AbilityData.Equipment e,params string[] paths)=>source.FirstOrDefault(f=>f.Player==e.Player&&f.CharacterGuid==e.CharacterGuid&&f.OwnerActiveAt(e.StartMs)&&f.TimeMs>=e.StartMs-5&&f.TimeMs<e.EndMsExclusive&&paths.Contains(f.Path,StringComparer.Ordinal));
+  RecordedPawnSpan? EquipPawn(AbilityData.Equipment e)=>match.HasPawnBoundaries(e.Player)?match.RecordedPawnAt(e.Player,e.StartMs):null;
+  long LimitEnd(RecordedPawnSpan? pawn,long end)=>pawn?.LimitEnd(end)??end;
   var orbs=data.PresentationWorldObjects.Where(IsSoulOrb).ToArray();var escapes=data.EquipmentIntervals.Where(e=>IsReyna(e)&&e.ClassName=="Ability_Vampire_E_Escape").ToArray();var consumed=new HashSet<int>();
   foreach(var e in data.EquipmentIntervals.Where(e=>IsReyna(e)&&e.ClassName=="Ability_Vampire_X_Frenzy"))
   {
    var cast=Fx(e,ReynaX+"FXC_Vampire_X_Frenzy_Cast");var frenzy=Fx(e,ReynaX+"FXC_Vampire_X_Frenzy_WorldPostProcess");
-   list.Add(new(e.Player,"empress_cast",cast?.TimeMs??e.StartMs,cast?.StopMs??e.EndMsExclusive,true,Basis:cast?.StopMs is not null?"recorded Frenzy_Cast owner FXC play/stop edges":"recorded X equip interval (native CastDelay 1.0 s runs FXC_Vampire_X_Frenzy_Cast)"));
-   if(frenzy?.StopMs is { } stop){list.Add(new(e.Player,"empress",frenzy.TimeMs,OwnerEndMs(match,e.Player,frenzy.TimeMs,stop),true,Basis:"recorded Frenzy_WorldPostProcess owner FXC play/stop edges"));continue;}
-   var start=e.EndMsExclusive;var end=start+EmpressBuffMs;foreach(var k in match.Kills.Where(k=>k.Killer==e.Player&&k.TimeMs>start).OrderBy(k=>k.TimeMs)){if(k.TimeMs>=end)break;end=k.TimeMs+EmpressBuffMs;}
-   list.Add(new(e.Player,"empress",start,OwnerEndMs(match,e.Player,e.StartMs,end),false,Basis:"inferred: recorded cast end + native 30 s buff, renewed by recorded kills (documented kit), ended by recorded death/round end"));
+   var pawn=frenzy?.OwnerPawn??cast?.OwnerPawn??EquipPawn(e);var castEnd=cast?.StopMs??e.EndMsExclusive;
+   list.Add(new(e.Player,"empress_cast",cast?.TimeMs??e.StartMs,LimitEnd(pawn,castEnd),true,Basis:cast?.StopMs is not null?"recorded Frenzy_Cast owner FXC play/stop edges":"recorded X equip interval (native CastDelay 1.0 s runs FXC_Vampire_X_Frenzy_Cast)"){OwnerPawn=pawn});
+   if(frenzy?.StopMs is { } stop){list.Add(new(e.Player,"empress",frenzy.TimeMs,LimitEnd(pawn,OwnerEndMs(match,e.Player,frenzy.TimeMs,stop)),true,Basis:"recorded Frenzy_WorldPostProcess owner FXC play/stop edges"){OwnerPawn=pawn});continue;}
+   var start=e.EndMsExclusive;var end=start+EmpressBuffMs;foreach(var k in match.Kills.Where(k=>k.Killer==e.Player&&k.TimeMs>start&&(pawn?.Contains(k.TimeMs)??true)).OrderBy(k=>k.TimeMs)){if(k.TimeMs>=end)break;end=k.TimeMs+EmpressBuffMs;}
+   end=OwnerEndMs(match,e.Player,e.StartMs,end);
+   list.Add(new(e.Player,"empress",start,LimitEnd(pawn,end),false,Basis:"inferred: recorded cast end + native 30 s buff, renewed by recorded kills (documented kit), ended by recorded death/round end"){OwnerPawn=pawn});
   }
   foreach(var e in escapes)
   {
    var active=Fx(e,ReynaE+"FXC_Vampire_E_Escape_Active",ReynaE+"FXC_Vampire_E_Escape_Active_InvulnOnly");var outro=Fx(e,ReynaE+"FXC_Vampire_X_Escape_Deactivate",ReynaE+"FXC_Vampire_X_Escape_DeactivateUlt");
+   var pawn=active?.OwnerPawn??outro?.OwnerPawn??EquipPawn(e);var start=active?.TimeMs??e.StartMs;var observedEnd=OwnerEndMs(match,e.Player,start,outro?.StopMs??e.EndMsExclusive);var end=LimitEnd(pawn,observedEnd);
+   if(end<=start)continue;
    var invis=active is not null?active.Path==ReynaE+"FXC_Vampire_E_Escape_Active":outro is not null?outro.Path==ReynaE+"FXC_Vampire_X_Escape_DeactivateUlt":list.Any(w=>w.Player==e.Player&&w.Kind=="empress"&&w.Active(e.StartMs));
-   var candidates=orbs.Where(o=>o.EndRecorded&&o.StartMs<=e.StartMs&&Math.Abs(o.EndMsExclusive-e.StartMs)<=5&&!consumed.Contains(o.ActorGuid)).Take(2).ToArray();
+   var candidates=orbs.Where(o=>o.EndRecorded&&o.StartMs<=e.StartMs&&Math.Abs(o.EndMsExclusive-e.StartMs)<=5&&(pawn?.Contains(o.EndMsExclusive)??true)&&!consumed.Contains(o.ActorGuid)).Take(2).ToArray();
    var orb=candidates.Length==1&&escapes.Count(x=>Math.Abs(x.StartMs-candidates[0].EndMsExclusive)<=5)==1?candidates[0]:null;if(orb is not null)consumed.Add(orb.ActorGuid);
-   var start=active?.TimeMs??e.StartMs;var end=OwnerEndMs(match,e.Player,start,outro?.StopMs??e.EndMsExclusive);var split=Math.Clamp(active?.StopMs??outro?.TimeMs??Math.Max(start,end-DismissUnequipMs),start,end);var variant=invis?"invis":"invuln";
-   list.Add(new(e.Player,"dismiss",start,end,true,variant,active is not null?"recorded Escape owner FXC variant and play/stop edges; pool linkage inferred":"recorded E equip interval; variant inferred from the Empress window (documented kit)",orb){ActiveEndMs=split});
-   list.Add(new(e.Player,"dismiss_end",outro?.TimeMs??split,end,outro?.StopMs is not null,variant,outro?.StopMs is not null?"recorded Deactivate owner FXC play/stop edges":"inferred: last native UnequipDelay 0.6 s of the recorded interval",orb));
+   var split=Math.Clamp(active?.StopMs??outro?.TimeMs??Math.Max(start,observedEnd-DismissUnequipMs),start,end);var variant=invis?"invis":"invuln";
+   list.Add(new(e.Player,"dismiss",start,end,true,variant,active is not null?"recorded Escape owner FXC variant and play/stop edges; pool linkage inferred":"recorded E equip interval; variant inferred from the Empress window (documented kit)",orb){ActiveEndMs=split,OwnerPawn=pawn});
+   list.Add(new(e.Player,"dismiss_end",outro?.TimeMs??split,end,outro?.StopMs is not null,variant,outro?.StopMs is not null?"recorded Deactivate owner FXC play/stop edges":"inferred: last native UnequipDelay 0.6 s of the recorded interval",orb){OwnerPawn=pawn});
   }
   foreach(var e in data.EquipmentIntervals.Where(e=>IsReyna(e)&&e.ClassName=="Ability_Vampire_Q_Heal").OrderBy(e=>e.StartMs).ThenBy(e=>e.Player))
   {
-   var heal=Fx(e,ReynaQ+"FXC_Vampire_Q_BloodPoolInUse");var orb=heal?.Context is { } context?orbs.FirstOrDefault(o=>o.ActorGuid==context&&o.StartMs<=heal.TimeMs&&!consumed.Contains(o.ActorGuid)):ConsumedOrb(orbs,escapes,e.StartMs,consumed);if(orb is not null)consumed.Add(orb.ActorGuid);
+   var heal=Fx(e,ReynaQ+"FXC_Vampire_Q_BloodPoolInUse");var pawn=heal?.OwnerPawn??EquipPawn(e);
+   var orb=heal?.Context is { } context?orbs.FirstOrDefault(o=>o.ActorGuid==context&&o.StartMs<=heal.TimeMs&&!consumed.Contains(o.ActorGuid)):ConsumedOrb(orbs,escapes,e.StartMs,consumed,pawn);if(orb is not null)consumed.Add(orb.ActorGuid);
    var start=heal?.TimeMs??e.StartMs;var end=OwnerEndMs(match,e.Player,start,heal?.StopMs??(orb is null?e.StartMs+3000:Math.Max(e.EndMsExclusive,orb.EndMsExclusive)));
-   list.Add(new(e.Player,"devour",start,end,heal?.StopMs is not null,Basis:heal?.StopMs is not null?"recorded BloodPoolInUse owner FXC play/stop edges and effect-context pool GUID":orb is null?"inferred: recorded Q cast start + 3 s (no unique recorded soul orb close), capped by recorded death/round end":"recorded Q cast to the recorded close of the soul orb it consumed (linkage inferred), capped by recorded death/round end",Orb:orb));
+   list.Add(new(e.Player,"devour",start,LimitEnd(pawn,end),heal?.StopMs is not null,Basis:heal?.StopMs is not null?"recorded BloodPoolInUse owner FXC play/stop edges and effect-context pool GUID":orb is null?"inferred: recorded Q cast start + 3 s (no unique recorded soul orb close), capped by recorded death/round end":"recorded Q cast to the recorded close of the soul orb it consumed (linkage inferred), capped by recorded death/round end",Orb:orb){OwnerPawn=pawn});
   }
   foreach(var heal in source.Where(f=>f.Path==ReynaQ+"FXC_Vampire_Q_Heal_BloodPoolInUse_AutoActivate"&&f.StopMs is not null&&f.Player>=0&&f.Player<match.Players.Count&&match.Players[f.Player].AgentCodename==Reyna))
-   list.Add(new(heal.Player,"devour_auto",heal.TimeMs,OwnerEndMs(match,heal.Player,heal.TimeMs,heal.StopMs!.Value),true,Basis:"recorded Empress automatic-heal owner FXC play/stop and effect-context pool GUID; no Q cast invented",Orb:data.PresentationWorldObjects.FirstOrDefault(o=>o.ActorGuid==heal.Context)));
+   list.Add(new(heal.Player,"devour_auto",heal.TimeMs,heal.LimitOwnerEnd(OwnerEndMs(match,heal.Player,heal.TimeMs,heal.StopMs!.Value)),true,Basis:"recorded Empress automatic-heal owner FXC play/stop and effect-context pool GUID; no Q cast invented",Orb:data.PresentationWorldObjects.FirstOrDefault(o=>o.ActorGuid==heal.Context)){OwnerPawn=heal.OwnerPawn});
   return list.Where(w=>w.EndMs>w.StartMs).OrderBy(w=>w.StartMs).ThenBy(w=>w.Kind,StringComparer.Ordinal).ToArray();
  }
  // States and character-attached particle tails cannot cross the owner's recorded death or the next round. Match round ends are
@@ -91,9 +104,9 @@ static class AgentKitStates
   var round=match.RoundAt(startMs)?.EndMs??long.MaxValue;var roundEnd=round==long.MaxValue?round:round+1;return Math.Max(startMs,Math.Min(endMs,Math.Min(death,roundEnd)));
  }
  // The soul orb a Devour cast consumed: alive before the cast, closing within OrbHealWindowMs of it, not taken by a Dismiss.
- internal static AbilityData.Object? ConsumedOrb(IReadOnlyList<AbilityData.Object> orbs,IReadOnlyList<AbilityData.Equipment> escapes,long castMs,ISet<int>? consumed=null)
+ internal static AbilityData.Object? ConsumedOrb(IReadOnlyList<AbilityData.Object> orbs,IReadOnlyList<AbilityData.Equipment> escapes,long castMs,ISet<int>? consumed=null,RecordedPawnSpan? pawn=null)
  {
-  var candidates=orbs.Where(o=>o.EndRecorded&&o.StartMs<=castMs-50&&o.EndMsExclusive>castMs&&o.EndMsExclusive<=castMs+OrbHealWindowMs&&consumed?.Contains(o.ActorGuid)!=true&&!escapes.Any(x=>Math.Abs(o.EndMsExclusive-x.StartMs)<=5)).Take(2).ToArray();
+  var candidates=orbs.Where(o=>o.EndRecorded&&o.StartMs<=castMs-50&&o.EndMsExclusive>castMs&&o.EndMsExclusive<=castMs+OrbHealWindowMs&&(pawn?.Contains(o.EndMsExclusive)??true)&&consumed?.Contains(o.ActorGuid)!=true&&!escapes.Any(x=>Math.Abs(o.EndMsExclusive-x.StartMs)<=5)).Take(2).ToArray();
   return candidates.Length==1?candidates[0]:null;
  }
  // Soul orbs that close about OrbLifetimeDuration (3.0 s, native) after their recorded spawn with no Dismiss/Devour consuming them: the
@@ -108,7 +121,7 @@ static class AgentKitStates
  // Otherwise Iso's teleport/return dissolve.
  internal static string? BodyEffect(int player,long timeMs)
  {
-  if(!Enabled||All().FirstOrDefault(w=>w.Player==player&&w.Kind=="dismiss"&&timeMs>=w.StartMs&&timeMs<w.EndMs+400) is not { } d)return IsoBodyEffect(player,timeMs);var split=d.ActiveEndMs??Math.Max(d.StartMs,d.EndMs-DismissUnequipMs);
+  if(!Enabled||All().FirstOrDefault(w=>w.Player==player&&w.Kind=="dismiss"&&w.OwnerActiveAt(timeMs)&&timeMs>=w.StartMs&&timeMs<w.EndMs+400) is not { } d)return IsoBodyEffect(player,timeMs);var split=d.ActiveEndMs??Math.Max(d.StartMs,d.EndMs-DismissUnequipMs);
   if(d.Variant=="invis")return timeMs<split?"reyna_dismiss_hidden":null;
   return timeMs>=d.StartMs+150&&timeMs<split+400?"reyna_dismiss":null;
  }

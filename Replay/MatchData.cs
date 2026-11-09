@@ -14,6 +14,11 @@ public sealed record MatchRound(int Number,long StartMs,long EndMs){public char 
 public sealed record MatchKill(long TimeMs,int Killer,int Victim,string Weapon,bool Headshot){public bool Wallbang {get;init;}}
 public sealed record MatchEvent(long TimeMs,MatchEventKind Kind,int Player,int OtherPlayer,string Label);
 public sealed record PovBand(long StartMs,long EndMs,PovKind Kind);
+internal readonly record struct RecordedPawnSpan(int CharacterGuid,long StartMs,long EndMs)
+{
+ internal bool Contains(long time)=>time>=StartMs&&time<=EndMs;
+ internal long LimitEnd(long endExclusive)=>Math.Min(endExclusive,EndMs+1);
+}
 // ViewYawDeg/ViewPitchDeg are the recorded UE view angles (wrapped to -180..180), not the native camera yaw (native = Wrap(90+yaw)).
 public readonly record struct PlayerSample(bool Alive,string Status,Point3D NativeRootCm,double ViewYawDeg,double ViewPitchDeg,bool Crouched);
 // Whole-match data of the owned replay, built offline by tools-match/build_match_data.py from the audited parser export and pinned here.
@@ -36,7 +41,7 @@ public sealed class MatchData
  {
   public required Track Track;public required (long Start,long End)[] Alive;public required PovBand[] Bands;public required long[] CrouchT;public required bool[] CrouchV;
   public required long[] EquipT;public required string[] EquipName;public required long[] Shots;public required (long Start,long End,int Pawn)[] Possession;
-  public ReplaySegment[]? Generations;
+  public RecordedPawnSpan[]? Generations;public long? TerminalPawnEnd;
  }
  readonly PlayerData[] data;readonly double eyeOffsetCm;
  public long DurationMs {get;}public IReadOnlyList<MatchPlayer> Players {get;}public IReadOnlyList<MatchRound> Rounds {get;}public IReadOnlyList<MatchKill> Kills {get;}
@@ -45,11 +50,13 @@ public sealed class MatchData
  // (the first, labelled with their count; Jett #866 has 4 within 0.516 s). Events keeps every raw event.
  public IReadOnlyList<MatchEvent> TimelineEvents {get;}
  public IReadOnlyList<ReplaySegment> WeaponWindows {get;}public double EyeOffsetCm=>eyeOffsetCm;public double PovHorizontalFov {get;}public int TrackSamples {get;}
+ internal string? SourceMatchSha256{get;private init;}
  MatchData(PlayerData[] d,double eye,double fov,long duration,MatchPlayer[] players,MatchRound[] rounds,MatchKill[] kills,MatchEvent[] events,MatchEvent[] timeline,ReplaySegment[] windows)
  {data=d;eyeOffsetCm=eye;PovHorizontalFov=fov;DurationMs=duration;Players=players;Rounds=rounds;Kills=kills;Events=events;TimelineEvents=timeline;WeaponWindows=windows;RecordingPlayer=Array.FindIndex(players,p=>p.IsRecordingPlayer);TrackSamples=d.Sum(p=>p.Track.T.Length);}
  static readonly ReplayCache<MatchData> bundled=new();
  // Cached per active replay after the first successful hash-checked load (about 26 MB for Pearl); a failed load is not cached.
  public static MatchData LoadBundled()=>bundled.Get(p=>Load(p.MatchDirectory,p));
+ internal static MatchData LoadForPack(ReplayPack pack)=>bundled.GetFor(pack,p=>Load(p.MatchDirectory,p));
  static byte[] ReadPinned(string path,string sha256,long maximum)
  {
   if(!File.Exists(path))throw new InvalidDataException("Whole-match data is missing: "+Path.GetFileName(path)+". Restore this build's source-match folder.");
@@ -99,7 +106,7 @@ public sealed class MatchData
   Require(events.Zip(events.Skip(1)).All(p=>p.First.TimeMs<=p.Second.TimeMs)&&events.All(e=>e.Kind==MatchEventKind.RoundStart?e.Player==-1:Index(e.Player))&&events.Count(e=>e.Kind==MatchEventKind.Kill)==cn.Kills&&events.Count(e=>e.Kind==MatchEventKind.Death)==cn.Kills&&events.Count(e=>e.Kind==MatchEventKind.RoundStart)==cn.Rounds&&(builtIn||Enum.GetValues<MatchEventKind>().All(k=>events.Count(e=>e.Kind==k)==cn.EventCount(k.ToString()))),"events");
   // player-tracks.bin: "MVMTRK1\0", version 1, 10 players, then per player struct-of-arrays (see match-data.json player_tracks)
   Require(BitConverter.IsLittleEndian&&bin.AsSpan(0,8).SequenceEqual("MVMTRK1\0"u8)&&BinaryPrimitives.ReadUInt32LittleEndian(bin.AsSpan(8))==1&&BinaryPrimitives.ReadUInt32LittleEndian(bin.AsSpan(12))==10,"track header");
-  var result=new PlayerData[10];
+  var result=new PlayerData[10];var pawnGuids=players.Select(p=>p.CharacterGuid).ToHashSet();
   for(var i=0;i<10;i++)
   {
    var p=pj[i];var guid=BinaryPrimitives.ReadInt32LittleEndian(bin.AsSpan(16+16*i));var n=BinaryPrimitives.ReadInt32LittleEndian(bin.AsSpan(20+16*i));var off=BinaryPrimitives.ReadInt64LittleEndian(bin.AsSpan(24+16*i));
@@ -113,18 +120,27 @@ public sealed class MatchData
    Require(alive.Select((a,j)=>a.Item1<=a.Item2&&(j==0||a.Item1>alive[j-1].Item2)).All(x=>x),"alive intervals");
    Require(bands.Length>0&&bands[0].StartMs==0&&bands[^1].EndMs==duration&&bands.Select((b,j)=>b.StartMs<=b.EndMs&&Enum.IsDefined(b.Kind)&&(j==0||b.StartMs==bands[j-1].EndMs+1&&b.Kind!=bands[j-1].Kind)).All(x=>x),"POV bands tile the match");
    Require(players[i].IsRecordingPlayer?bands.Where(b=>b.Kind==PovKind.CameraAndWeapon).Select(b=>new ReplaySegment(b.StartMs,b.EndMs)).SequenceEqual(windows):bands.All(b=>b.Kind!=PovKind.CameraAndWeapon),$"weapon bands are the recording player's {windows.Length} windows");
-   ReplaySegment[]? generations=null;
+   RecordedPawnSpan[]? generations=null;
+   long? terminalEnd=null;
    if(p.TryGetProperty("actor_generations",out var generationRows))
    {
-    generations=generationRows.EnumerateArray().Select(g=>new ReplaySegment(g.GetProperty("start_ms").GetInt64(),g.GetProperty("end_ms").GetInt64())).ToArray();
-    Require(generations.Length>=2&&generations.All(g=>g.StartMs>=0&&g.StartMs<=g.EndMs&&g.EndMs<=duration)&&
-     generations.Zip(generations.Skip(1)).All(g=>g.First.EndMs<g.Second.StartMs),"non-overlapping actor generations");
+    generations=generationRows.EnumerateArray().Select(g=>new RecordedPawnSpan(g.GetProperty("character_guid").GetInt32(),g.GetProperty("start_ms").GetInt64(),g.GetProperty("end_ms").GetInt64())).ToArray();
+    Require(generations.Length>=2&&generations[0].CharacterGuid==guid&&
+     generations.All(g=>g.CharacterGuid>0&&g.StartMs>=0&&g.StartMs<=g.EndMs&&g.EndMs<=duration)&&
+     generations.Zip(generations.Skip(1)).All(g=>g.First.EndMs<g.Second.StartMs)&&
+     generations.Skip(1).All(g=>pawnGuids.Add(g.CharacterGuid)),"unique non-overlapping actor generations");
+   }
+   else if(p.TryGetProperty("actor_lifecycle",out var lifecycle)&&lifecycle.ValueKind==JsonValueKind.Object)
+   {
+    var end=lifecycle.GetProperty("available_until_ms").GetInt64();
+    Require(end>=0&&end<duration&&lifecycle.GetProperty("destroyed_ms").GetInt64()==end+1,"terminal actor lifetime");
+    terminalEnd=end;
    }
    var crouch=Pairs("crouch_held_toggles");var equip=p.GetProperty("equipment").EnumerateArray().Select(x=>(x[0].GetInt64(),x[2].GetString()!)).ToArray();
-   result[i]=new PlayerData{Track=track,Alive=alive,Bands=bands,CrouchT=crouch.Select(c=>c.Item1).ToArray(),CrouchV=crouch.Select(c=>c.Item2!=0).ToArray(),EquipT=equip.Select(e=>e.Item1).ToArray(),EquipName=equip.Select(e=>e.Item2).ToArray(),Generations=generations,
+   result[i]=new PlayerData{Track=track,Alive=alive,Bands=bands,CrouchT=crouch.Select(c=>c.Item1).ToArray(),CrouchV=crouch.Select(c=>c.Item2!=0).ToArray(),EquipT=equip.Select(e=>e.Item1).ToArray(),EquipName=equip.Select(e=>e.Item2).ToArray(),Generations=generations,TerminalPawnEnd=terminalEnd,
     Shots=p.GetProperty("shot_times_ms").EnumerateArray().Select(x=>x.GetInt64()).ToArray(),Possession=p.GetProperty("possessing_other_pawn").EnumerateArray().Select(x=>(x[0].GetInt64(),x[1].GetInt64(),x[2].GetInt32())).Where(x=>x.Item3!=0).ToArray()};// pawn 0 = no pawn (c3c0d9b3: Jett #1596 after her pawn closed)
   }
-  var match=new MatchData(result,eye,fov,duration,players,rounds,kills,events,timeline,windows);
+  var match=new MatchData(result,eye,fov,duration,players,rounds,kills,events,timeline,windows){SourceMatchSha256=pack.MatchDataSha256};
   Require(match.TrackSamples==cn.TrackSamples&&d.GetProperty("counts").GetProperty("track_samples").GetInt32()==cn.TrackSamples,"track sample count");
   foreach(var k in kills)Require(match.IsAlive(k.Victim,k.TimeMs-1)&&!match.IsAlive(k.Victim,k.TimeMs),"victim alive until its kill");
   return match;
@@ -132,6 +148,19 @@ public sealed class MatchData
  PlayerData P(int player)=>player>=0&&player<data.Length?data[player]:throw new ArgumentOutOfRangeException(nameof(player),"Player index must be 0-9.");
  static int Upper(long[] values,long t){var lo=0;var hi=values.Length;while(lo<hi){var mid=(lo+hi)>>1;if(values[mid]<=t)lo=mid+1;else hi=mid;}return lo;}
  public int IndexOfGuid(int characterGuid)=>Players.FirstOrDefault(p=>p.CharacterGuid==characterGuid)?.Index??-1;
+ internal bool HasPawnBoundaries(int player)
+ {var state=P(player);return state.Generations is not null||state.TerminalPawnEnd is not null;}
+ internal RecordedPawnSpan? RecordedPawnAt(int player,long time)
+ {
+  var state=P(player);
+  if(state.Generations is { } generations)
+  {
+   foreach(var generation in generations)if(generation.Contains(time))return generation;
+   return null;
+  }
+  var end=state.TerminalPawnEnd??DurationMs;
+  return time>=0&&time<=end?new(Players[player].CharacterGuid,0,end):null;
+ }
  public bool? SameTeam(int first,int second)=>first>=0&&first<Players.Count&&second>=0&&second<Players.Count?MatchTeams.Relation(Players[first],Players[second]):null;
  public IReadOnlyList<PovBand> PovBands(int player)=>P(player).Bands;
  public IReadOnlyList<(long Start,long End)> AliveIntervals(int player)=>P(player).Alive;

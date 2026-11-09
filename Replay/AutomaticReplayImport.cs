@@ -102,7 +102,7 @@ static class AutomaticReplayImport
  {
   var pack=ReplayPacks.ReadReplay(manifest);
   var match=MatchData.Load(pack.MatchDirectory,pack);var shots=ShotEvents.Load(pack.MatchDirectory,pack);
-  var effects=pack.RecordedEffects is { } layer?RecordedAbilityEffects.Load(layer,pack):null;
+  var effects=pack.RecordedEffects is { } layer?RecordedAbilityEffects.LoadWithMatch(layer,pack,match):null;
   if(effects is not null&&effects.Effects.Any(effect=>match.IndexOfGuid(effect.CharacterGuid)!=effect.Player))
    throw new InvalidDataException("Recorded ability effect owners differ from the prepared match roster.");
   return new{Schema="mvm-prepared-replay-desktop-check-1",Status="passed",pack.ReplaySha256,pack.MapCodename,match.DurationMs,

@@ -414,11 +414,16 @@ sealed class RecordedPlayers
    var observed=motion.At(state.Player,time,sample);var direction=observed.SpeedCmPerSecond>=12?observed.DirectionDegrees:double.NaN;
    // Dash FXC can precede its first movement packet. Use a short, continuous
    // recorded displacement for that event's direction, without inventing travel.
-   if(!double.IsFinite(direction))foreach(var delay in new[]{100,160,50})
+   if(!double.IsFinite(direction))
    {
-    if(match.Sample(state.Player,time+delay) is not {Alive:true} later)continue;var laterMotion=motion.At(state.Player,time+delay,later);if(laterMotion.SegmentStartMs!=observed.SegmentStartMs)continue;
-    var dx=later.NativeRootCm.X-sample.NativeRootCm.X;var dy=later.NativeRootCm.Y-sample.NativeRootCm.Y;var distance=Math.Sqrt(dx*dx+dy*dy);if(distance<5||distance>1000)continue;
-    direction=BodyMotion.Direction(dx,dy,sample.ViewYawDeg);break;
+    var pawn=match.HasPawnBoundaries(state.Player)?match.RecordedPawnAt(state.Player,time):null;
+    foreach(var delay in new[]{100,160,50})
+    {
+     var laterTime=time+delay;if(pawn is{ } owner&&!owner.Contains(laterTime))continue;
+     if(match.Sample(state.Player,laterTime) is not {Alive:true} later)continue;var laterMotion=motion.At(state.Player,laterTime,later);if(laterMotion.SegmentStartMs!=observed.SegmentStartMs)continue;
+     var dx=later.NativeRootCm.X-sample.NativeRootCm.X;var dy=later.NativeRootCm.Y-sample.NativeRootCm.Y;var distance=Math.Sqrt(dx*dx+dy*dy);if(distance<5||distance>1000)continue;
+     direction=BodyMotion.Direction(dx,dy,sample.ViewYawDeg);break;
+    }
    }
    return(sample.ViewPitchDeg,direction);
   }
@@ -434,7 +439,7 @@ sealed class RecordedPlayers
    // Chamber's fire RPCs are separate from EffectManager. The adapter joins the
    // recorded owner/actor/fire-mode to the native gun CDO's effect identity; it
    // supplies shot starts only, without manufacturing a cast or stop edge.
-   abilityEffects=chamberBodyEffects.Get(_=>(RecordedAbilityEffects.Available?RecordedAbilityEffects.LoadBundled().Effects:[]).Concat(HavenChamber.GunEffects().Select(e=>new RecordedAbilityEffects.Effect(e.PlayMs,e.CharacterGuid,match.IndexOfGuid(e.CharacterGuid),e.Continuous?"play":"oneshot",null,e.Fxc,"recorded_gunfire_with_native_CDO_binding",e.StopMs,null,null,null,null))).OrderBy(e=>e.TimeMs).ToArray());
+   abilityEffects=chamberBodyEffects.Get(_=>(RecordedAbilityEffects.Available?RecordedAbilityEffects.LoadBundled().Effects:[]).Concat(HavenChamber.GunEffects().Select(e=>new RecordedAbilityEffects.Effect(e.PlayMs,e.CharacterGuid,match.IndexOfGuid(e.CharacterGuid),e.Continuous?"play":"oneshot",null,e.Fxc,"recorded_gunfire_with_native_CDO_binding",e.StopMs,null,null,null,null){OwnerPawn=e.OwnerPawn})).OrderBy(e=>e.TimeMs).ToArray());
   }
   var held=equipped is null?null:new ThirdPersonAbilityAnimations.Held(equipped.ClassName,equipped.StartMs);
   var ability=ThirdPersonAbilityAnimations.Apply(state.Player,rig.Code,state.TimeMs,state.Sample.ViewPitchDeg,state.Motion.SpeedCmPerSecond>=12?state.Motion.DirectionDegrees:double.NaN,rig.Names,rig.Parents,rig.BindMatrices,rig.Modes,local,state.IsDead,AbilityVariant,new(state.Motion.SpeedCmPerSecond,state.Motion.CrouchWeight,state.Motion.GaitCycles),held,abilityEffects);

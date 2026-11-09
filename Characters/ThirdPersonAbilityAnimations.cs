@@ -179,7 +179,9 @@ internal static class ThirdPersonAbilityAnimations
   if(!ownerIndex.Owners.TryGetValue((player,agent),out var ownerEffects))return [];
   foreach(var e in ownerEffects)
   {
-   if(e.TimeMs>time)break;var candidates=data.ByEffect[e.Path];
+   if(e.TimeMs>time)break;
+   if(!e.OwnerActiveAt(time))continue;
+   var candidates=data.ByEffect[e.Path];
    var variant=variantAt?.Invoke(e.TimeMs)??(pitch,direction);
    foreach(var slot in candidates.Where(r=>r.Agent==agent).GroupBy(r=>r.Slot))foreach(var (route,weight) in Variants(slot.ToArray(),variant.Item1,variant.Item2))if(weight>1e-6)started.Add((route,e,weight));
   }

@@ -25,7 +25,11 @@ internal static partial class NativeVfxScene
  // Anchor: "character" (the owner's bones / camera) or "orb" (the recorded soul orb).
  internal static IEnumerable<string> OwnerEffectContainers=>OwnerEffects().Select(x=>x.Container).Distinct();
  internal sealed record OwnerEffect(int Player,string Container,long StartMs,long StopMs,string Anchor,AbilityData.Object? Orb,string Basis,int Seed)
- {internal long HardEndMs{get;init;}=long.MaxValue;}
+ {
+  internal long HardEndMs{get;init;}=long.MaxValue;
+  internal RecordedPawnSpan? OwnerPawn{get;init;}
+  internal bool OwnerActiveAt(long timeMs)=>OwnerPawn?.Contains(timeMs)??true;
+ }
  static readonly ReplayCache<IReadOnlyList<OwnerEffect>> ownerEffects=new();
  internal static IReadOnlyList<OwnerEffect> OwnerEffects()=>ownerEffects.Get(_=>BuildOwnerEffects());
  static IReadOnlyList<OwnerEffect> BuildOwnerEffects()
@@ -39,27 +43,32 @@ internal static partial class NativeVfxScene
     case "dismiss":
     {
      var split=w.ActiveEndMs??Math.Max(w.StartMs,w.EndMs-AgentKitStates.DismissUnequipMs);var invis=w.Variant=="invis";
-     list.Add(new(w.Player,VampireE+(invis?"FXC_Vampire_E_Escape_Active":"FXC_Vampire_E_Escape_Active_InvulnOnly"),w.StartMs,split,"character",null,w.Basis,seed));
+     list.Add(new(w.Player,VampireE+(invis?"FXC_Vampire_E_Escape_Active":"FXC_Vampire_E_Escape_Active_InvulnOnly"),w.StartMs,split,"character",null,w.Basis,seed){OwnerPawn=w.OwnerPawn});
      if(w.Orb is { } orb)list.Add(new(w.Player,VampireE+"FXC_Vampire_E_Escaped_PoolConsume",w.StartMs,w.StartMs+1000,"orb",orb,"soul orb recorded closing at the E start; this container's activation is inferred from its name; native InitialLifeSpan 1.0 s",seed+1));
      break;
     }
-    case "dismiss_end":list.Add(new(w.Player,VampireE+(w.Variant=="invis"?"FXC_Vampire_X_Escape_DeactivateUlt":"FXC_Vampire_X_Escape_Deactivate"),w.StartMs,w.EndMs,"character",null,w.Basis,seed+2));break;
-    case "empress_cast":list.Add(new(w.Player,VampireX+"FXC_Vampire_X_Frenzy_Cast",w.StartMs,w.EndMs,"character",null,w.Basis,seed+3));break;
-    case "empress":list.Add(new(w.Player,VampireX+"FXC_Vampire_X_Frenzy_WorldPostProcess",w.StartMs,w.EndMs,"character",null,w.Basis,seed+4));break;
+    case "dismiss_end":list.Add(new(w.Player,VampireE+(w.Variant=="invis"?"FXC_Vampire_X_Escape_DeactivateUlt":"FXC_Vampire_X_Escape_Deactivate"),w.StartMs,w.EndMs,"character",null,w.Basis,seed+2){OwnerPawn=w.OwnerPawn});break;
+    case "empress_cast":list.Add(new(w.Player,VampireX+"FXC_Vampire_X_Frenzy_Cast",w.StartMs,w.EndMs,"character",null,w.Basis,seed+3){OwnerPawn=w.OwnerPawn});break;
+    case "empress":list.Add(new(w.Player,VampireX+"FXC_Vampire_X_Frenzy_WorldPostProcess",w.StartMs,w.EndMs,"character",null,w.Basis,seed+4){OwnerPawn=w.OwnerPawn});break;
     case "devour":
     {
      var cast=data.EquipmentIntervals.FirstOrDefault(e=>e.Player==w.Player&&e.ClassName=="Ability_Vampire_Q_Heal"&&e.StartMs==w.StartMs);
-     list.Add(new(w.Player,VampireQ+"FXC_Vampire_Q_Heal_Cast",w.StartMs,w.StartMs+2000,"character",null,"recorded Q activation; native InitialLifeSpan 2.0 s; the container holds audio, VO and the 1P/3P cast montages only (no particle components)",seed+7));
+     list.Add(new(w.Player,VampireQ+"FXC_Vampire_Q_Heal_Cast",w.StartMs,w.StartMs+2000,"character",null,"recorded Q activation; native InitialLifeSpan 2.0 s; the container holds audio, VO and the 1P/3P cast montages only (no particle components)",seed+7){OwnerPawn=w.OwnerPawn});
      if(w.Orb is not { } orb)break;var inUse=w.Recorded?w.StartMs:Math.Min(orb.EndMsExclusive,cast?.EndMsExclusive??w.StartMs+AgentKitStates.DevourUnequipMs);
-     list.Add(new(w.Player,VampireQ+"FXC_Vampire_Q_BloodPoolInUse",inUse,w.EndMs,"orb",orb,w.Recorded?w.Basis:"FXC_InUse: recorded Q unequip to the recorded close of the consumed orb (linkage inferred)",seed+5));
+     if(w.OwnerActiveAt(inUse))list.Add(new(w.Player,VampireQ+"FXC_Vampire_Q_BloodPoolInUse",inUse,w.EndMs,"orb",orb,w.Recorded?w.Basis:"FXC_InUse: recorded Q unequip to the recorded close of the consumed orb (linkage inferred)",seed+5){OwnerPawn=w.OwnerPawn});
      list.Add(new(w.Player,VampireQ+"FXC_Vampire_Heal_OrbConsumed",orb.EndMsExclusive,orb.EndMsExclusive+500,"orb",orb,"FXC_HealComplete at the recorded orb close; native InitialLifeSpan 0.5 s",seed+6));
      break;
     }
-    case "devour_auto":list.Add(new(w.Player,VampireQ+"FXC_Vampire_Q_Heal_BloodPoolInUse_AutoActivate",w.StartMs,w.EndMs,"orb",w.Orb,w.Basis,seed+8));break;
+    case "devour_auto":list.Add(new(w.Player,VampireQ+"FXC_Vampire_Q_Heal_BloodPoolInUse_AutoActivate",w.StartMs,w.EndMs,"orb",w.Orb,w.Basis,seed+8){OwnerPawn=w.OwnerPawn});break;
    }
   }
   foreach(var orb in AgentKitStates.TimedOutOrbs(data))list.Add(new(-1,VampireQ+"FXC_Vampire_HealPoolTimeExpire",orb.EndMsExclusive,orb.EndMsExclusive+1000,"orb",orb,"FXC_TimeOut: recorded orb close 3.0 s after its spawn (native OrbLifetimeDuration); native InitialLifeSpan 1.0 s",unchecked(orb.ActorGuid*31)));
-  var match=MatchData.LoadBundled();return list.Select(fx=>fx with{HardEndMs=AgentKitStates.OwnerEndMs(match,fx.Player,fx.StartMs,long.MaxValue)}).OrderBy(x=>x.StartMs).ThenBy(x=>x.Container,StringComparer.Ordinal).ToArray();
+  var match=MatchData.LoadBundled();return list.Select(fx=>
+  {
+   var end=AgentKitStates.OwnerEndMs(match,fx.Player,fx.StartMs,long.MaxValue);
+   if(fx.Anchor=="character")end=fx.OwnerPawn?.LimitEnd(end)??end;
+   return fx with{HardEndMs=end};
+  }).OrderBy(x=>x.StartMs).ThenBy(x=>x.Container,StringComparer.Ordinal).ToArray();
  }
  // How long a stopped container keeps evaluating: EffectTailTime when the container sets one; a container with InitialLifeSpan is
  // destroyed at the end of its window (no tail); otherwise 2 s (inferred).
@@ -77,12 +86,18 @@ internal static partial class NativeVfxScene
  static Matrix3D EmitterLocal(NativeVfx.Hud h)=>h.Key is "EmitterTemplate1P" or "EmitterTemplate3P"?Trs(h.Offset.LengthSquared>0?h.Offset:h.EmitterOffset,h.EmitterRotation,h.EmitterScale??new(1,1,1)):Trs(h.Offset,default,new(1,1,1));
  // A bone of the owner's drawn body as an emitter frame (UE space), after the component's emitter transform. Times other than now are
  // sampled every 20 ms (world-space particle birth frames). Null when she has no living body now.
- static Func<double,Matrix3D>? BoneOwner(int player,long startMs,long nowMs,string bone,Matrix3D local)
+ static Func<double,Matrix3D>? BoneOwner(int player,long startMs,long nowMs,string bone,Matrix3D local,RecordedPawnSpan? pawn=null)
  {
-  if(!RecordedPlayers.Available||RecordedPlayers.LoadBundled().BoneFrameUe(player,nowMs,bone) is not { } now)return null;var players=RecordedPlayers.LoadBundled();var cache=new Dictionary<long,Matrix3D>();
+  if(pawn?.Contains(nowMs)==false||!RecordedPlayers.Available||RecordedPlayers.LoadBundled().BoneFrameUe(player,nowMs,bone) is not { } now)return null;var players=RecordedPlayers.LoadBundled();var cache=new Dictionary<long,Matrix3D>();
   Matrix3D With(Matrix3D m){if(local.IsIdentity)return m;var r=local;r.Append(m);return r;}
   var current=With(now);
-  return s=>{var ms=startMs+(long)Math.Round(s*1000);if(ms==nowMs)return current;ms=ms/20*20;if(!cache.TryGetValue(ms,out var m))cache[ms]=m=players.BoneFrameUe(player,ms,bone) is { } f?With(f):current;return m;};
+  return s=>
+  {
+   var ms=startMs+(long)Math.Round(s*1000);if(ms==nowMs||pawn?.Contains(ms)==false)return current;
+   var quantized=ms/20*20;if(pawn?.Contains(quantized)!=false)ms=quantized;
+   if(!cache.TryGetValue(ms,out var m))cache[ms]=m=players.BoneFrameUe(player,ms,bone) is { } f?With(f):current;
+   return m;
+  };
  }
  internal static Point3D? BoneUe(int player,long timeMs,string bone)=>RecordedPlayers.Available&&RecordedPlayers.LoadBundled().BoneFrameUe(player,timeMs,bone) is { } m?new Point3D(m.OffsetX,m.OffsetY,m.OffsetZ):null;
  static int Stable(string text){unchecked{var h=(int)2166136261;foreach(var c in text)h=(h^c)*16777619;return h&0xffff;}}
@@ -113,13 +128,13 @@ internal static partial class NativeVfxScene
     var label=$"{fx.Container} / {h.Component}";var salt=Stable(h.Component);
     if(h.Key=="EmitterTemplate3P"&&!own&&fx.Player>=0&&(h.Socket??h.AttachPoint) is { } bone)
     {
-     if(BoneOwner(fx.Player,fx.StartMs,t,bone,EmitterLocal(h)) is not { } at){notes?.Add($"{label}: bone {bone} unavailable (no living body)");continue;}
+     if(BoneOwner(fx.Player,fx.StartMs,t,bone,EmitterLocal(h),fx.OwnerPawn) is not { } at){notes?.Add($"{label}: bone {bone} unavailable (no living body)");continue;}
      var path=Side(h.Particle);notes?.Add($"{label}: {path.Split('/')[^1]} on bone {bone} ({fx.Basis}; bone from the inferred Core locomotion pose{(path!=h.Particle?"; FOE sibling for an enemy viewer, inferred":"")})");Spawn(path,at,label,salt);
     }
     else if(h.Key=="Template"&&h.Component.StartsWith("OnVampire",StringComparison.Ordinal))
     {
      // OnVampireParticle3P: third person only; attached to her chest bone (inferred from the Vampire_Q_Chest mesh and its small offsets)
-     if(own||fx.Player<0||BoneOwner(fx.Player,fx.StartMs,t,"Spine4",Matrix3D.Identity) is not { } at)continue;var path=Side(h.Particle);notes?.Add($"{label}: {path.Split('/')[^1]} on Spine4 (attachment inferred{(path!=h.Particle?"; FOE sibling for an enemy viewer, inferred":"")})");Spawn(path,at,label,salt);
+     if(own||fx.Player<0||BoneOwner(fx.Player,fx.StartMs,t,"Spine4",Matrix3D.Identity,fx.OwnerPawn) is not { } at)continue;var path=Side(h.Particle);notes?.Add($"{label}: {path.Split('/')[^1]} on Spine4 (attachment inferred{(path!=h.Particle?"; FOE sibling for an enemy viewer, inferred":"")})");Spawn(path,at,label,salt);
     }
     else if(h.Key=="Template"&&!h.Component.StartsWith("Beam",StringComparison.Ordinal)&&orbFrame is { } m){notes?.Add($"{label}: at the recorded soul orb #{fx.Orb!.ActorGuid} ({fx.Basis})");Spawn(h.Particle,_=>m,label,salt);}
    }
@@ -134,9 +149,13 @@ internal static partial class NativeVfxScene
     var key=own?"1P_ActivatedParticleTemplate":foe?"3P_ActivatedParticleTemplate_Foe":"3P_ActivatedParticleTemplate";
     if(actor.Templates.TryGetValue(key,out var activated)){notes?.Add($"{fx.Container} {key}: at the recorded soul orb #{fx.Orb!.ActorGuid}");Spawn(activated,_=>of,fx.Container+" / "+key,2);}
     var beamKey=foe?"3P_BeamTemplate_Foe":"3P_BeamTemplate";
-    if(!own&&actor.Templates.TryGetValue(beamKey,out var beam))
+    if(!own&&fx.OwnerActiveAt(t)&&actor.Templates.TryGetValue(beamKey,out var beam))
     {
-     var player=fx.Player;var start=fx.StartMs;Point3D? Centre(double s)=>match.Sample(player,start+(long)Math.Round(s*1000)) is {Alive:true} x?Ue(x.NativeRootCm):null;
+     Point3D? Centre(double s)
+     {
+      var time=fx.StartMs+(long)Math.Round(s*1000);
+      return fx.OwnerActiveAt(time)&&match.Sample(fx.Player,time) is {Alive:true} x?Ue(x.NativeRootCm):null;
+     }
      if(Centre(age) is { } now){var last=now;notes?.Add($"{fx.Container} {beamKey}: orb #{fx.Orb!.ActorGuid} to her recorded capsule centre (endpoint inferred)");Spawn(beam,_=>of,fx.Container+" / "+beamKey,3,s=>last=Centre(s)??last);}
     }
     else if(own)notes?.Add($"{fx.Container} 1P_BeamTemplate: not drawn (first-person endpoint is an unexported socket lerp)");
@@ -151,7 +170,7 @@ internal static partial class NativeVfxScene
   var t=frame.TimeMs;Model3D? arms=null;var armsLoaded=false;
   foreach(var (fx,actor,age,stop) in OwnerEffectsAt(vfx,t))
   {
-   if(fx.Player!=player)continue;var delay=actor.Scalars.TryGetValue("ScreenVFXDelay",out var d)?d:0;
+   if(fx.Player!=player||!fx.OwnerActiveAt(t))continue;var delay=actor.Scalars.TryGetValue("ScreenVFXDelay",out var d)?d:0;
    foreach(var h in actor.HudParticles.Where(h=>h.Camera&&h.Key is "HUD_Particle_Template" or "EmitterTemplate1P"))
    {
     var label=$"{fx.Container} / {h.Component}";if(vfx.System(h.Particle) is not { } system)continue;if(system.Emitters.Length==0){notes?.Add($"{label}: {h.Particle.Split('/')[^1]} has no natively enabled emitters");continue;}

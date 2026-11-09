@@ -30,7 +30,12 @@ internal static class AbilityViewmodels
  // A 1P particle component: its system, the socket it rides (arms, 1P mesh or camera) and its relative transform, in UE terms.
  internal sealed record Particle(string Fxc,string Component,string System,string Target,string? Bone,double[] SocketQ,double[] SocketT,double[] SocketS,double[] RelQ,double[] RelT,double[] RelS);
  internal sealed record HandEffect(Particle Spec,long PlayMs,long? StopMs,bool Continuous);
- internal sealed record Effect(int CharacterGuid,string Fxc,long PlayMs,long? StopMs,bool Continuous);
+ internal sealed record Effect(int CharacterGuid,string Fxc,long PlayMs,long? StopMs,bool Continuous)
+ {
+  internal RecordedPawnSpan? OwnerPawn{get;init;}
+  internal bool OwnerActiveAt(long timeMs)=>OwnerPawn?.Contains(timeMs)??true;
+  internal long LimitOwnerEnd(long endExclusive)=>OwnerPawn?.LimitEnd(endExclusive)??endExclusive;
+ }
  internal sealed record Surface(Vector3 Emission,bool Additive,string Evidence);
  static readonly object gate=new();static AbilityViewmodels.Data? bundled;static bool loaded;
  static readonly ConditionalWeakTable<System.Windows.Media.Media3D.Material,Surface> surfaces=new();
@@ -92,7 +97,7 @@ internal static class AbilityViewmodels
  // The original bundle embeds Pearl's edges; another replay must provide its own
  // hash-pinned layer, and an absent layer must never borrow Pearl character GUIDs.
  static readonly ConditionalWeakTable<RecordedAbilityEffects.Data,Effect[]> replayEffectProjections=new();
- internal static IReadOnlyList<Effect> EffectsForReplay(Data data)=>ReplayPacks.Active.BuiltIn?data.Effects:replayEffectProjections.GetValue(RecordedAbilityEffects.LoadBundled(),d=>d.Effects.Select(e=>new Effect(e.CharacterGuid,e.Path,e.TimeMs,e.StopMs,e.Kind=="play")).ToArray());
+ internal static IReadOnlyList<Effect> EffectsForReplay(Data data)=>ReplayPacks.Active.BuiltIn?data.Effects:replayEffectProjections.GetValue(RecordedAbilityEffects.LoadBundled(),d=>d.Effects.Select(e=>new Effect(e.CharacterGuid,e.Path,e.TimeMs,e.StopMs,e.Kind=="play"){OwnerPawn=e.OwnerPawn}).ToArray());
  // Montage position after `elapsed` seconds of play: sections advance to their Next; a missing Next ends the montage (UE semantics).
  static (double Position,double? NaturalEnd) Position(Montage m,double elapsed)
  {
@@ -125,20 +130,25 @@ internal static class AbilityViewmodels
   return layers;
  }
  internal sealed record Instance(string Fxc,string Target,string Montage,long StartMs,long? StopMs,double StopBlend,double Weight,string Clip,double Seconds,bool Ended);
+ static Effect[] EquipmentEffects(IReadOnlyList<Effect> effects,AbilityData.Equipment equipment,long timeMs)=>effects.Where(e=>e.CharacterGuid==equipment.CharacterGuid&&e.PlayMs>=equipment.StartMs&&e.PlayMs<equipment.EndMsExclusive&&e.PlayMs<=timeMs&&e.OwnerActiveAt(timeMs)).ToArray();
  // Every montage instance of this ability window at `timeMs`, from the recorded owner FXC edges inside the recorded equipment interval.
  internal static IReadOnlyList<Instance> Instances(Data data,Ability ability,AbilityData.Equipment equipment,long timeMs,IReadOnlyList<Effect>? recordedEffects=null,Func<int,long,double?>? directionAt=null)
+  =>Instances(ability,equipment,timeMs,EquipmentEffects(recordedEffects??EffectsForReplay(data),equipment,timeMs),directionAt);
+ static IReadOnlyList<Instance> Instances(Ability ability,AbilityData.Equipment equipment,long timeMs,IReadOnlyList<Effect> effects,Func<int,long,double?>? directionAt)
  {
-  var effects=(recordedEffects??EffectsForReplay(data)).Where(e=>e.CharacterGuid==equipment.CharacterGuid&&e.PlayMs>=equipment.StartMs&&e.PlayMs<equipment.EndMsExclusive&&e.PlayMs<=timeMs).ToArray();
-  double? MotionDirection(int player,long start)
+  double? MotionDirection(Effect effect)
   {
-   var match=MatchData.LoadBundled();if(match.Sample(player,start) is not{Alive:true} a)return null;
-   foreach(var step in new long[]{100,160,50})if(match.Sample(player,Math.Min(start+step,equipment.EndMsExclusive-1)) is{Alive:true} b)
+   var match=MatchData.LoadBundled();var player=equipment.Player;var start=effect.PlayMs;
+   if(match.Sample(player,start) is not{Alive:true} a)return null;
+   var end=effect.LimitOwnerEnd(equipment.EndMsExclusive);
+   foreach(var step in new long[]{100,160,50})if(match.Sample(player,Math.Min(start+step,end-1)) is{Alive:true} b)
    {var dx=b.NativeRootCm.X-a.NativeRootCm.X;var dy=b.NativeRootCm.Y-a.NativeRootCm.Y;var distance=dx*dx+dy*dy;if(distance>=25&&distance<1e6)return BodyMotion.Direction(dx,dy,a.ViewYawDeg);}
    return null;
   }
   var started=new List<(Montage M,Effect E)>();foreach(var e in effects)
   {
-   var candidates=ability.Montages.Where(m=>m.Fxc==e.Fxc).ToArray();var angle=candidates.Any(m=>m.MotionDirections.Length>0)?(directionAt??MotionDirection)(equipment.Player,e.PlayMs):null;
+   var candidates=ability.Montages.Where(m=>m.Fxc==e.Fxc).ToArray();
+   var angle=candidates.Any(m=>m.MotionDirections.Length>0)?(directionAt is null?MotionDirection(e):directionAt(equipment.Player,e.PlayMs)):null;
    foreach(var group in candidates.GroupBy(m=>m.Target))
    {
     var selected=angle is { } direction&&double.IsFinite(direction)?group.Where(m=>m.MotionDirections.Length>0).OrderBy(m=>m.MotionDirections.Min(d=>Math.Abs(Math.IEEERemainder(direction-d,360)))).FirstOrDefault():null;
@@ -170,7 +180,7 @@ internal static class AbilityViewmodels
  {
   if(!Enabled||Load() is not { } data||!data.Abilities.TryGetValue(equipment.ClassName,out var ability))return null;
   var match=MatchData.LoadBundled();if(player<0||player>=match.Players.Count||match.Players[player].AgentCodename!=ability.Agent)return null;
-  var t=frame.TimeMs;var replayEffects=recordedEffects??EffectsForReplay(data);var instances=Instances(data,ability,equipment,t,replayEffects);var layers=new List<Layer>();
+  var t=frame.TimeMs;var equipmentEffects=EquipmentEffects(recordedEffects??EffectsForReplay(data),equipment,t);var instances=Instances(ability,equipment,t,equipmentEffects,null);var layers=new List<Layer>();
   foreach(var i in instances.Where(i=>!i.Ended&&i.Weight>0))layers.Add(new(i.Target,i.Clip,i.Seconds,i.Weight,ability.Montages.First(m=>m.Name==i.Montage&&m.Target==i.Target).BoneFilter));
   string? S(string key)=>ability.Slots.TryGetValue(key,out var v)?v:null;
   // Slot sequences play at their native RateScale (sequence players apply it; montage segments use their own AnimPlayRate).
@@ -179,17 +189,17 @@ internal static class AbilityViewmodels
   var gunBase=S("gun_idle");var gunSeconds=held*Rate(gunBase);var gunLoops=true;
   if(S("gun_hold") is { } hold)foreach(var i in instances.Where(i=>i.Target=="gun"&&i.Ended))
   {
-   var source=replayEffects.FirstOrDefault(e=>e.CharacterGuid==equipment.CharacterGuid&&e.Fxc==i.Fxc&&e.PlayMs==i.StartMs);var m=ability.Montages.First(x=>x.Name==i.Montage&&x.Target=="gun");
+   var source=equipmentEffects.FirstOrDefault(e=>e.Fxc==i.Fxc&&e.PlayMs==i.StartMs);var m=ability.Montages.First(x=>x.Name==i.Montage&&x.Target=="gun");
    if(source is{Continuous:true}&&(source.StopMs is null||source.StopMs>t)&&!m.StopWithEffect&&m.BoneFilter.Length==0){var natural=Position(m,1e6).NaturalEnd??m.Length;gunBase=hold;gunSeconds=Math.Max(0,(t-i.StartMs)/1000d-natural)*Rate(hold);gunLoops=true;}
   }
-  var hidden=ability.Hides.Where(h=>replayEffects.Any(e=>e.CharacterGuid==equipment.CharacterGuid&&e.Fxc==h.Fxc&&e.PlayMs>=equipment.StartMs&&e.PlayMs<=t&&e.PlayMs<equipment.EndMsExclusive)).Select(h=>h.Component).ToArray();
+  var hidden=ability.Hides.Where(h=>equipmentEffects.Any(e=>e.Fxc==h.Fxc)).Select(h=>h.Component).ToArray();
   int? resourceCount=null;if(equipment.ClassName==HavenJettResources.DaggerClass&&RecordedAbilityEffects.Available)
   {resourceCount=RecordedAbilityEffects.AmmoAt(RecordedAbilityEffects.LoadBundled().Resources,equipment.ActorGuid,t);hidden=hidden.Concat(HavenJettResources.Hidden(resourceCount)).Distinct(StringComparer.Ordinal).ToArray();}
   // 1P particle components of the containers recorded inside this interval (continuous ones until their recorded stop plus a tail).
   var effects=new List<HandEffect>();
-  if(FxEnabled)foreach(var p in ability.Particles)foreach(var e in replayEffects)
+  if(FxEnabled)foreach(var p in ability.Particles)foreach(var e in equipmentEffects)
   {
-   if(e.CharacterGuid!=equipment.CharacterGuid||e.Fxc!=p.Fxc||e.PlayMs<equipment.StartMs||e.PlayMs>=equipment.EndMsExclusive||e.PlayMs>t||p.Target=="camera"&&NativeVfxScene.DrawsOwnerCameraEffects(p.Fxc))continue;
+   if(e.Fxc!=p.Fxc||p.Target=="camera"&&NativeVfxScene.DrawsOwnerCameraEffects(p.Fxc))continue;
    if(e.Continuous?e.StopMs is { } stop&&t-stop>4000:t-e.PlayMs>8000)continue;effects.Add(new(p,e.PlayMs,e.StopMs,e.Continuous));
   }
   var top=instances.Where(i=>!i.Ended&&i.Weight>0&&i.Target=="arms").OrderBy(i=>i.StartMs).LastOrDefault();var phase=top is null?"idle":top.Montage;

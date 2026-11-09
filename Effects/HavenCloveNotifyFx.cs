@@ -58,7 +58,7 @@ internal static partial class NativeVfxScene
   var m=Trs(HavenCloveNotifyClock.OffsetUe,default,new(1,1,1));
   foreach(var effect in cloveNotifyCasts.Get(_=>vfx.RecordedEffects.Where(e=>e.Kind=="play"&&e.Path==CloveCastOutro).GroupBy(e=>(e.CharacterGuid,e.TimeMs,e.EffectId)).Select(g=>g.First()).ToArray()))
   {
-   if(effect.CharacterGuid!=frame.PovCharacterGuid)continue;
+   if(effect.CharacterGuid!=frame.PovCharacterGuid||!effect.OwnerActiveAt(frame.TimeMs))continue;
    var age=HavenCloveNotifyClock.AgeSeconds(effect.TimeMs,frame.TimeMs);if(age<0||age>=end)continue;
    // The native notify kills on montage interruption. No independent montage-interrupt
    // packet is decoded here: natural native emitter loops/lifetimes are preserved.

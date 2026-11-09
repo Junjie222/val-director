@@ -89,7 +89,10 @@ sealed record AgentPack(string Root,IReadOnlyList<JsonElement> Players,IReadOnly
 sealed class ReplayCache<T> where T:class
 {
  readonly object gate=new();ReplayPack? pack;T? value;
- internal T Get(Func<ReplayPack,T> load){lock(gate){var p=ReplayPacks.Active;if(value is null||!ReferenceEquals(pack,p)){var v=load(p);value=v;pack=p;}return value;}}
+ internal T Get(Func<ReplayPack,T> load){lock(gate)return GetLocked(ReplayPacks.Active,load);}
+ internal T GetFor(ReplayPack p,Func<ReplayPack,T> load){lock(gate)return GetLocked(p,load);}
+ T GetLocked(ReplayPack p,Func<ReplayPack,T> load)
+ {if(value is null||!ReferenceEquals(pack,p)){var v=load(p);value=v;pack=p;}return value;}
 }
 static class ReplayPacks
 {

@@ -72,16 +72,16 @@ internal static partial class NativeVfxScene
    {Omit("event-receiver particle chain has no native container lifespan/tail bound; end not invented");continue;}
    var tail=hasNativeTail?nativeTail:boundedByContainer?0:
     systems.SelectMany(s=>s.Emitters).Where(e=>!e.KillOnDeactivate&&double.IsFinite(e.MaxLife)&&e.MaxLife>=0).Select(e=>e.MaxLife).DefaultIfEmpty(0).Max();
-   var hard=AgentKitStates.OwnerEndMs(match,fx.Player,fx.TimeMs,long.MaxValue);stop=Math.Min(stop,Math.Max(0,(hard-fx.TimeMs)/1000d));
+   var hard=fx.LimitOwnerEnd(AgentKitStates.OwnerEndMs(match,fx.Player,fx.TimeMs,long.MaxValue));stop=Math.Min(stop,Math.Max(0,(hard-fx.TimeMs)/1000d));
    windows.Add(new(fx,actor,stop,tail,hard,basis));
   }
   return new(windows.OrderBy(w=>w.Effect.TimeMs).ToArray(),omitted);
  }
- static Func<double,Matrix3D>? KitBoneOwner(NativeVfx vfx,int player,long start,long now,string name,Matrix3D local)
+ static Func<double,Matrix3D>? KitBoneOwner(NativeVfx vfx,NativeVfx.RecordedEffect fx,long now,string name,Matrix3D local)
  {
   if(vfx.Socket(KitCoreSkeleton,name) is { } socket)
-  {local.Append(Trs(socket.Location,socket.RotationDeg,socket.Scale));return BoneOwner(player,start,now,socket.Bone,local);}
-  return BoneOwner(player,start,now,name,local);
+  {local.Append(Trs(socket.Location,socket.RotationDeg,socket.Scale));name=socket.Bone;}
+  return BoneOwner(fx.Player,fx.TimeMs,now,name,local,fx.OwnerPawn);
  }
  static Matrix3D KitComponentLocal(NativeVfx.Component component,IReadOnlyDictionary<string,NativeVfx.Component> components,int depth=0)
  {
@@ -89,15 +89,16 @@ internal static partial class NativeVfxScene
   if(depth<8&&component.Parent is { } parent&&components.TryGetValue(parent,out var p))local.Append(KitComponentLocal(p,components,depth+1));
   return local;
  }
- static Func<double,Matrix3D>? KitActorOwner(MatchData match,int player,long start,long now,Matrix3D local)
+ static Func<double,Matrix3D>? KitActorOwner(MatchData match,NativeVfx.RecordedEffect fx,long now,Matrix3D local)
  {
-  if(match.Sample(player,now) is not {Alive:true} current)return null;var cache=new Dictionary<long,Matrix3D>();
+  if(match.Sample(fx.Player,now) is not {Alive:true} current)return null;var cache=new Dictionary<long,Matrix3D>();
   Matrix3D Place(PlayerSample sample)
   {var p=sample.NativeRootCm;var m=local;m.Append(Trs(new(p.X,-p.Y,p.Z),new(0,sample.ViewYawDeg,0),new(1,1,1)));return m;}
   return seconds=>
   {
-   var ms=start+(long)Math.Round(seconds*1000);ms=ms/20*20;
-   if(!cache.TryGetValue(ms,out var frame))cache[ms]=frame=Place(match.Sample(player,ms) is {Alive:true} sample?sample:current);
+   var ms=fx.TimeMs+(long)Math.Round(seconds*1000);var quantized=ms/20*20;
+   if(fx.OwnerActiveAt(quantized))ms=quantized;
+   if(!cache.TryGetValue(ms,out var frame))cache[ms]=frame=Place(fx.OwnerActiveAt(ms)&&match.Sample(fx.Player,ms) is {Alive:true} sample?sample:current);
    return frame;
   };
  }
@@ -126,21 +127,21 @@ internal static partial class NativeVfxScene
    {
     if((h.Socket??h.AttachPoint) is not {Length:>0} bone){notes?.Add($"{path} / {h.Component}: omitted (native 3P attach bone absent)");continue;}
     if(!emitted.Add(h.Component))continue;
-    if(KitBoneOwner(vfx,fx.Player,fx.TimeMs,t,bone,EmitterLocal(h)) is not { } at){notes?.Add($"{path} / {h.Component}: omitted (displayed body bone/socket {bone} unavailable)");continue;}
+    if(KitBoneOwner(vfx,fx,t,bone,EmitterLocal(h)) is not { } at){notes?.Add($"{path} / {h.Component}: omitted (displayed body bone/socket {bone} unavailable)");continue;}
     Spawn(Side(h.Particle),at,h.Component,"native 3P component on displayed body bone/socket "+bone);
    }
    var components=actor.Components.ToDictionary(c=>c.Name,StringComparer.Ordinal);
    foreach(var c in actor.Components.Where(KitComponent))
    {
     if(!emitted.Add(c.Name))continue;var local=KitComponentLocal(c,components);
-    var at=c.Socket is {Length:>0} socket?KitBoneOwner(vfx,fx.Player,fx.TimeMs,t,socket,local):KitActorOwner(match,fx.Player,fx.TimeMs,t,local);
+    var at=c.Socket is {Length:>0} socket?KitBoneOwner(vfx,fx,t,socket,local):KitActorOwner(match,fx,t,local);
     if(at is null){notes?.Add($"{path} / {c.Name}: omitted (recorded owner transform or native body socket unavailable)");continue;}
     Spawn(Side(c.Particle!),at,c.Name,"native component relative transform; FXC actor attachment reconstructed on recorded owner capsule (native body socket when specified)");
    }
    foreach(var sp in actor.Spawners??[])
    {
     if(!KitName(sp.Component)||!emitted.Add(sp.Component))continue;var particle=ally==true?sp.Ally??sp.Enemy:sp.Enemy??sp.Ally;if(particle is null)continue;
-    if(KitActorOwner(match,fx.Player,fx.TimeMs,t,Trs(sp.Offset,sp.RotationDeg,sp.Scale)) is not { } at){notes?.Add($"{path} / {sp.Component}: omitted (recorded owner transform unavailable)");continue;}
+    if(KitActorOwner(match,fx,t,Trs(sp.Offset,sp.RotationDeg,sp.Scale)) is not { } at){notes?.Add($"{path} / {sp.Component}: omitted (recorded owner transform unavailable)");continue;}
     Spawn(particle,at,sp.Component,"native team spawner offset/rotation/scale applied once; FXC actor attachment reconstructed on recorded owner capsule");
    }
    if(fx.LocationUe is { } location)notes?.Add($"{path}: recorded unclassified location {location}; retained as evidence, not used as a beam target or impact position");

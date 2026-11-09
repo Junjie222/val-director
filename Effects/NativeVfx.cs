@@ -41,7 +41,12 @@ internal sealed partial class NativeVfx
  internal sealed record Hud(string Component,string Particle,Vector3D Offset,string? Socket,bool Camera,string? Perspective=null,string? Key=null,string? AttachPoint=null,Vector3D EmitterOffset=default,Vector3D EmitterRotation=default,Vector3D? EmitterScale=null,double? Duration=null,bool StartActive=true,bool CosmeticMesh=false);
  // Recorded effect-container RPCs (bundle recorded-effects.json, staged from the corrected parser export): Path is recorded where
  // Basis is "recorded", otherwise inferred (Basis says how). Times are replay milliseconds; LocationUe/YawDeg only for at-location effects.
- internal sealed record RecordedEffect(long TimeMs,int CharacterGuid,int Player,string Kind,int? EffectId,string? Path,string Basis,long? StopMs,double? TimedStateDuration,double? BuffDuration,int? Context,Point3D? LocationUe,double YawDeg,string? DeathMontage=null);
+ internal sealed record RecordedEffect(long TimeMs,int CharacterGuid,int Player,string Kind,int? EffectId,string? Path,string Basis,long? StopMs,double? TimedStateDuration,double? BuffDuration,int? Context,Point3D? LocationUe,double YawDeg,string? DeathMontage=null)
+ {
+  internal RecordedPawnSpan? OwnerPawn{get;init;}
+  internal bool OwnerActiveAt(long time)=>OwnerPawn?.Contains(time)??true;
+  internal long LimitOwnerEnd(long endExclusive)=>OwnerPawn?.LimitEnd(endExclusive)??endExclusive;
+ }
  // Flags: the class default object's boolean properties (parents merged under the class's own), e.g. TeleportingToArena.
  internal sealed record Actor(string Path,Component[] Components,IReadOnlyDictionary<string,double> Scalars,JsonElement Curves,Hud[] HudParticles,IReadOnlyDictionary<string,string> Templates,IReadOnlyDictionary<string,bool>? Flags=null,IReadOnlyDictionary<string,string>? Fxc=null,Spawner[]? Spawners=null,IReadOnlyDictionary<string,(double T,double V)[]>? CurveRefs=null)
  // States: ability state components with a timer (TimedStateComponent/ApplyBuffStateComponent), their TimerLength and the effect

@@ -75,10 +75,11 @@ static class Program
             playerType.GetField("Shots", All)!.SetValue(player, new long[] { 175, 345 });
             if (split)
             {
-                var generations = Array.CreateInstance(segmentType, 2);
-                generations.SetValue(Activator.CreateInstance(segmentType, 90L, 200L), 0);
-                generations.SetValue(Activator.CreateInstance(segmentType, 300L, 600L), 1);
-                playerType.GetField("Generations", All)?.SetValue(player, generations);
+                var pawnType = T("RecordedPawnSpan");
+                var generations = Array.CreateInstance(pawnType, 2);
+                generations.SetValue(Activator.CreateInstance(pawnType, 23, 90L, 200L), 0);
+                generations.SetValue(Activator.CreateInstance(pawnType, 41, 300L, 600L), 1);
+                playerType.GetField("Generations", All)!.SetValue(player, generations);
             }
             var players = Array.CreateInstance(playerType, 1);
             players.SetValue(player, 0);
@@ -93,6 +94,14 @@ static class Program
         bool ShotWithin(object match, long time)
             => (bool)matchType.GetMethod("ShotWithin")!.Invoke(match, [0, time, 350L])!;
         var splitMatch = Match(split: true);
+        int? PawnAt(long time)
+        {
+            var pawn = matchType.GetMethod("RecordedPawnAt", All)!.Invoke(splitMatch, [0, time]);
+            return (int?)pawn?.GetType().GetProperty("CharacterGuid")!.GetValue(pawn);
+        }
+        Check("Pawn lookups preserve both native identities and the exact replacement gap",
+            PawnAt(89) is null && PawnAt(90) == 23 && PawnAt(200) == 23 && PawnAt(201) is null &&
+            PawnAt(299) is null && PawnAt(300) == 41 && PawnAt(600) == 41 && PawnAt(601) is null);
         Check("A replacement gap clears predecessor equipment and recent fire", Equip(splitMatch, 201) is null && EquipStart(splitMatch, 201) == 201 && !ShotWithin(splitMatch, 201));
         Check("The successor starts without predecessor state and uses its own observations",
             Equip(splitMatch, 300) is null && !ShotWithin(splitMatch, 300) && Equip(splitMatch, 340) == "replacement" && EquipStart(splitMatch, 340) == 340 && ShotWithin(splitMatch, 345));

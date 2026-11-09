@@ -18,8 +18,8 @@ static class HavenCloveGhost
  {internal bool Active(long timeMs)=>timeMs>=StartMs&&timeMs<EndMs;}
  static readonly ReplayCache<IReadOnlyList<Window>> windows=new();
  internal static IReadOnlyList<Window> Build(IReadOnlyList<RecordedAbilityEffects.Effect> effects)
-  =>effects.Where(e=>e.Path==Fxc&&e.Kind=="play"&&e.CharacterGuid>0&&e.StopMs is { } stop&&stop>e.TimeMs)
-   .Select(e=>new Window(e.CharacterGuid,e.TimeMs,e.StopMs!.Value)).OrderBy(e=>e.StartMs).ToArray();
+  =>effects.Where(e=>e.Path==Fxc&&e.Kind=="play"&&e.CharacterGuid>0&&e.OwnerActiveAt(e.TimeMs)&&e.StopMs is not null)
+   .Select(e=>new Window(e.CharacterGuid,e.TimeMs,e.LimitOwnerEnd(e.StopMs!.Value))).Where(w=>w.EndMs>w.StartMs).OrderBy(e=>e.StartMs).ToArray();
  internal static Window? At(int characterGuid,long timeMs)
  {
   if(ReplayPacks.Active.ReplaySha256!=HavenCloveNotifyClock.ReplaySha256||!RecordedAbilityEffects.Available)return null;

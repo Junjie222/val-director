@@ -28,16 +28,19 @@ static partial class NativeVfxScene
  // timer 4.3 s, both relative to the cover activation. The activation itself is not recorded; it is anchored at the first recorded realm
  // sample, as the static cover is (inferred).
  const double CoverWallEventS=.8,CoverSelfDestructS=4.3;
- internal sealed record IsoUltTimes(int Caster,int Victim,int ArenaGuid,long ArrivalMs,long DepartureMs,string ArrivalBasis,string DepartureBasis);
+ internal sealed record IsoUltTimes(int Caster,int Victim,int ArenaGuid,long ArrivalMs,long DepartureMs,string ArrivalBasis,string DepartureBasis)
+ {internal bool HasDeparture{get;init;}=true;}
  // The recorded ult window: arrival = the recorded WhileInArena play on the caster (the teleport); departure = the caster's recorded
  // TeleportFromArena one-shot (the return windup). Null without a recorded ult.
  internal static IsoUltTimes? IsoUlt(NativeVfx vfx,AbilityData data,MatchData match)
  {
   var arrival=vfx.RecordedEffects.FirstOrDefault(r=>r.Path==IsoWhileInArena&&r.Basis=="recorded"&&r.Player>=0&&r.Player<match.Players.Count&&match.Players[r.Player].AgentCodename=="Sequoia");if(arrival is null)return null;
-  var caster=arrival.Player;var victim=vfx.RecordedEffects.Where(r=>r.Path==IsoWhileInArena&&r.Player!=caster&&Math.Abs(r.TimeMs-arrival.TimeMs)<50).Select(r=>r.Player).DefaultIfEmpty(-1).First();
-  var realm=data.RealmIntervals.FirstOrDefault(r=>r.Player==caster&&r.StartMs>=arrival.TimeMs-100&&r.StartMs<=arrival.TimeMs+1000);if(realm is null)return null;
-  var departure=vfx.RecordedEffects.FirstOrDefault(r=>r.Path==IsoFromArena&&r.Player==caster&&r.TimeMs>arrival.TimeMs)?.TimeMs??realm.EndMsInclusive;
-  return new(caster,victim,realm.ArenaGuid,arrival.TimeMs,departure,"recorded FXC_Sequoia_X_WhileInArena play on the caster","recorded FXC_Sequoia_X_TeleportFromArena one-shot on the caster");
+  var caster=arrival.Player;var victim=vfx.RecordedEffects.Where(r=>r.Path==IsoWhileInArena&&r.Player!=caster&&r.OwnerActiveAt(arrival.TimeMs)&&arrival.OwnerActiveAt(r.TimeMs)&&Math.Abs(r.TimeMs-arrival.TimeMs)<50).Select(r=>r.Player).DefaultIfEmpty(-1).First();
+  var realm=data.RealmIntervals.FirstOrDefault(r=>r.Player==caster&&arrival.OwnerActiveAt(r.StartMs)&&r.StartMs>=arrival.TimeMs-100&&r.StartMs<=arrival.TimeMs+1000);if(realm is null)return null;
+  var windup=vfx.RecordedEffects.FirstOrDefault(r=>r.Path==IsoFromArena&&r.Player==caster&&r.OwnerPawn==arrival.OwnerPawn&&r.TimeMs>arrival.TimeMs);
+  var hasDeparture=windup is not null||arrival.OwnerActiveAt(realm.EndMsInclusive);
+  var departure=windup?.TimeMs??arrival.LimitOwnerEnd(realm.EndMsInclusive);
+  return new(caster,victim,realm.ArenaGuid,arrival.TimeMs,departure,"recorded FXC_Sequoia_X_WhileInArena play on the caster",hasDeparture?"recorded FXC_Sequoia_X_TeleportFromArena one-shot on the caster":"caster pawn ended without a same-pawn departure"){HasDeparture=hasDeparture};
  }
  static Matrix3D IsoAt(Point3D native,double yawDeg)=>Trs((Vector3D)Ue(native),new(0,yawDeg,0),new(1,1,1));
  static bool? AllyOf(MatchData match,int owner,ReplayFrame frame)
@@ -87,7 +90,7 @@ static partial class NativeVfxScene
    {AddActor(parts,vfx,intro,new(_=>at,(t-ult.ArrivalMs)/1000d,(ult.DepartureMs-ult.ArrivalMs)/1000d,ult.ArenaGuid*17+1,IsoArenaIntro),true,eye,false);notes?.Add("Iso arena intro dome: inferred start at the recorded arrival "+ult.ArrivalMs);}
    // (c) dome outro: FXC_Sequoia_X_ArenaOutro's Dome_outro (SEQ_X_Map_Outro_PS) from the recorded departure windup for the container's
    // InitialLifeSpan (inferred link: the outro has no recorded RPC).
-   if(vfx.ActorFor(IsoArenaOutro) is { } outroActor&&Particles(outroActor) is { } outro)
+   if(ult.HasDeparture&&vfx.ActorFor(IsoArenaOutro) is { } outroActor&&Particles(outroActor) is { } outro)
    {
     var life=outroActor.Scalars.TryGetValue("InitialLifeSpan",out var l)?l:5;
     if(t>=ult.DepartureMs&&t<ult.DepartureMs+life*1000){AddActor(parts,vfx,outro,new(_=>at,(t-ult.DepartureMs)/1000d,life,ult.ArenaGuid*17+2,IsoArenaOutro),true,eye,false);notes?.Add("Iso arena outro: inferred start at the recorded departure windup "+ult.DepartureMs);}
@@ -112,13 +115,13 @@ static partial class NativeVfxScene
   // (the equip) to its recorded stop (the teleport), at the drawn body rig's R_Hand/L_Hand bones with the components' native
   // EmitterOffset3P/Rotation3P/Scale3P. Inferred: the TP ult equip/cast montages are not drawn, so the particles follow the hands of the
   // app's displayed 3P pose; the HandsVFXIntro (X_Equip) timeline's target is not exported and is not applied.
-  foreach(var r in vfx.RecordedEffects.Where(r=>r.Path==IsoEquippedIdle&&r.Kind=="play"&&t>=r.TimeMs))
+  foreach(var r in vfx.RecordedEffects.Where(r=>r.Path==IsoEquippedIdle&&r.Kind=="play"&&t>=r.TimeMs&&r.OwnerActiveAt(t)))
   {
    if(viewer==r.Player&&frame.Pov!=PovKind.None||frame.HidesPlayer(r.Player)||vfx.ActorFor(IsoEquippedIdle) is not { } hands)continue;var stop=((r.StopMs??t)-r.TimeMs)/1000d;var age=(t-r.TimeMs)/1000d;if(age>=stop+HandTailS)continue;
    foreach(var h in hands.HudParticles.Where(h=>h.Perspective=="3P"&&h.AttachPoint is not null))
    {
     if(vfx.System(h.Particle) is not { } system||BodyBoneUe(r.Player,t,h.AttachPoint!) is not { } now)continue;var local=Trs(h.EmitterOffset,h.EmitterRotation,h.EmitterScale??new(1,1,1));var player=r.Player;var bone=h.AttachPoint!;var start=r.TimeMs;
-    Matrix3D At(double s){var m=local;m.Append(BodyBoneUe(player,start+(long)Math.Round(s*1000),bone,true)??now);return m;}
+    Matrix3D At(double s){var m=local;m.Append(BodyBoneUe(player,start+(long)Math.Round(s*1000),bone,true,r.OwnerPawn)??now);return m;}
     AddSystem(parts,vfx,system,new(At,age,stop,(r.EffectId??0)*13+h.Component.Length+h.Key!.Length,IsoEquippedIdle+" / "+h.Component+" / "+h.Key+" / player "+player),eye,false);
    }
   }
@@ -126,12 +129,12 @@ static partial class NativeVfxScene
   // player). Its 3P template SEQ_X_Killshot_PS at the corpse's Root bone + EmitterOffset3P (0, 0, 175), from the recorded death, bounded by
   // the container's DissolveTimeline length (inferred: the 1 s InitialLifeSpan would cut the timelines the finisher base keeps playing).
   // The corpse's hex dissolve on the same timeline is applied by the player renderer (AgentKitStates.CorpseEffect).
-  foreach(var r in vfx.RecordedEffects.Where(r=>r.Kind=="death_override"&&r.Path==IsoLoserKill&&t>=r.TimeMs))
+  foreach(var r in vfx.RecordedEffects.Where(r=>r.Kind=="death_override"&&r.Path==IsoLoserKill&&t>=r.TimeMs&&r.OwnerActiveAt(t)))
   {
    if(frame.HidesPlayer(r.Player)||frame.HidesPlayer(ult.Caster)||vfx.ActorFor(IsoLoserKill) is not { } loser)continue;var life=NativeVfx.TimelineLength(loser,"DissolveTimeline")??4;var age=(t-r.TimeMs)/1000d;if(age>=life)continue;
    foreach(var h in loser.HudParticles.Where(h=>h.Perspective=="3P"&&h.AttachPoint is not null))
    {
-    var bone=BodyBoneUe(r.Player,t,h.AttachPoint!)??CorpseRootUe(match,r.Player,r.TimeMs);if(bone is not { } b||vfx.System(h.Particle) is not { } system)continue;var m=Trs(h.EmitterOffset,h.EmitterRotation,h.EmitterScale??new(1,1,1));m.Append(b);
+    var bone=BodyBoneUe(r.Player,t,h.AttachPoint!)??(r.OwnerActiveAt(r.TimeMs-1)?CorpseRootUe(match,r.Player,r.TimeMs):null);if(bone is not { } b||vfx.System(h.Particle) is not { } system)continue;var m=Trs(h.EmitterOffset,h.EmitterRotation,h.EmitterScale??new(1,1,1));m.Append(b);
     AddSystem(parts,vfx,system,new(_=>m,age,life,(int)(r.TimeMs%100000)*17+h.Component.Length,IsoLoserKill+" / "+h.Component+" / player "+r.Player),eye,false);notes?.Add($"Iso loser kill player {r.Player}: recorded death override at {r.TimeMs}");
    }
   }
@@ -141,24 +144,26 @@ static partial class NativeVfxScene
   foreach(var r in vfx.RecordedEffects.Where(r=>r.Kind=="at_location"&&r.Path==IsoMarker&&r.LocationUe is not null&&t>=r.TimeMs))
   {
    if(frame.HidesPlayer(r.Player))continue;
-   var realmEnd=data.RealmIntervals.Where(x=>x.Player==r.Player&&x.StartMs>=r.TimeMs-100).Select(x=>x.EndMsInclusive).DefaultIfEmpty(r.TimeMs).Min();
-   var end=vfx.RecordedEffects.Where(x=>x.Player==r.Player&&x.TimeMs>r.TimeMs&&(x.Path==IsoForceCorpse||x.Path==IsoCorpseTimeout)).Select(x=>x.TimeMs).DefaultIfEmpty(realmEnd).Min();
+   var realmEnd=data.RealmIntervals.Where(x=>x.Player==r.Player&&r.OwnerActiveAt(x.StartMs)&&x.StartMs>=r.TimeMs-100).Select(x=>(long?)x.EndMsInclusive).Min();
+   var returned=vfx.RecordedEffects.Where(x=>x.Player==r.Player&&x.OwnerPawn==r.OwnerPawn&&x.TimeMs>r.TimeMs&&(x.Path==IsoForceCorpse||x.Path==IsoCorpseTimeout)).Select(x=>(long?)x.TimeMs).Min();
+   var end=r.LimitOwnerEnd(returned??realmEnd??r.TimeMs);var hasReturn=r.OwnerPawn is null||returned is not null||realmEnd is { } re&&r.OwnerActiveAt(re);
    var ally=AllyOf(match,r.Player,frame);var key=ally==true?"AllyTemplate":"EnemyTemplate";var m=Trs((Vector3D)r.LocationUe!.Value,new(0,r.YawDeg,0),new(1,1,1));
    if(t<end&&vfx.ActorFor(IsoMarker)?.HudParticles.FirstOrDefault(h=>h.Key==key) is { } marker&&vfx.System(marker.Particle) is { } markerSystem)
    {AddSystem(parts,vfx,markerSystem,new(_=>m,(t-r.TimeMs)/1000d,(end-r.TimeMs)/1000d,(r.EffectId??0)*7+1,IsoMarker+" / "+key+" / player "+r.Player),eye,false);notes?.Add($"Iso return marker player {r.Player}: recorded location, class inferred, inferred end {end}");}
    var finishActor=vfx.ActorFor(IsoMarkerFinish);var finishLife=finishActor?.Scalars.TryGetValue("InitialLifeSpan",out var fl)==true?fl:1;
-   if(t>=end&&t<end+finishLife*1000&&finishActor?.HudParticles.FirstOrDefault(h=>h.Key==key) is { } finish&&vfx.System(finish.Particle) is { } finishSystem)
+   if(hasReturn&&t>=end&&t<end+finishLife*1000&&finishActor?.HudParticles.FirstOrDefault(h=>h.Key==key) is { } finish&&vfx.System(finish.Particle) is { } finishSystem)
     AddSystem(parts,vfx,finishSystem,new(_=>m,(t-end)/1000d,finishLife,(r.EffectId??0)*7+2,IsoMarkerFinish+" / "+key+" / player "+r.Player),eye,false);
   }
   // (f) 3P suppression: FXC_Sequoia_Player_Suppressed's ParticleSystem component (ps_suppressed_3P, -98 cm) on each recorded play, following
   // the player's recorded root, from the recorded play to the recorded stop plus the container's EffectTailTime. Not over the
   // player's own first-person view (inferred: a 3P component).
-  foreach(var r in vfx.RecordedEffects.Where(r=>r.Path==IsoSuppressed&&r.Kind=="play"&&t>=r.TimeMs))
+  foreach(var r in vfx.RecordedEffects.Where(r=>r.Path==IsoSuppressed&&r.Kind=="play"&&t>=r.TimeMs&&r.OwnerActiveAt(t)))
   {
    if(viewer==r.Player&&frame.Pov!=PovKind.None||frame.HidesPlayer(r.Player)||vfx.ActorFor(IsoSuppressed) is not { } actor||Particles(actor) is not {Components.Length:>0} comps)continue;
-   var stop=r.StopMs??data.RealmIntervals.Where(x=>x.Player==r.Player).Select(x=>x.EndMsInclusive).DefaultIfEmpty(r.TimeMs).Max();var tail=actor.Scalars.TryGetValue("EffectTailTime",out var tt)?tt:0;if(t>=stop+tail*1000)continue;
-   var first=match.Sample(r.Player,r.TimeMs)??match.Sample(r.Player,r.TimeMs+50);if(first is null)continue;var player=r.Player;var start=r.TimeMs;
-   Matrix3D Follow(double s){var x=match.Sample(player,start+(long)Math.Round(s*1000)) is {Alive:true} p?p:first.Value;return IsoAt(x.NativeRootCm,x.ViewYawDeg);}
+   var stop=r.LimitOwnerEnd(r.StopMs??RealmStop(data,r));var tail=actor.Scalars.TryGetValue("EffectTailTime",out var tt)?tt:0;if(t>=stop+tail*1000)continue;
+   PlayerSample? Sample(long time)=>r.OwnerActiveAt(time)?match.Sample(r.Player,time):null;
+   var first=Sample(r.TimeMs)??Sample(r.TimeMs+50);if(first is null)continue;var player=r.Player;var start=r.TimeMs;
+   Matrix3D Follow(double s){var x=Sample(start+(long)Math.Round(s*1000)) is {Alive:true} p?p:first.Value;return IsoAt(x.NativeRootCm,x.ViewYawDeg);}
    // TriangleCore_V2's Suppression_V2_MAT draws its triangle procedurally (Side/OuterTriRadius/CoreTriRadius scalars, no shape texture):
    // with the graph unexported it would be a plain quad, so that emitter is left out. Rectangles_V2's 3P_SuppressionParticles_MAT has no
    // readable colour role either: AddSystem omits both (UntranslatedParticleMaterials); this filter remains for MVM_VFX_UNTRANSLATED_ON=1.
@@ -167,6 +172,7 @@ static partial class NativeVfxScene
    parts.AddRange(list.Where(p=>!p.Source.EndsWith("/ TriangleCore_V2",StringComparison.Ordinal)));
   }
  }
+ static long RealmStop(AbilityData data,NativeVfx.RecordedEffect r)=>data.RealmIntervals.Where(x=>x.Player==r.Player&&r.OwnerActiveAt(x.StartMs)).Select(x=>x.EndMsInclusive).DefaultIfEmpty(r.TimeMs).Max();
  // Camera-attached HUD particles of the recorded containers on the POV player (screen transitions, suppression). End: the recorded stop
  // (continuous), else the container's InitialLifeSpan (one-shot); the HUD component's ParticleDuration bounds activation (inferred
  // meaning). Comp_FXC_HUD_Particle's class defaults DestroyHUD_OnFXC_Stop/End (native, true) remove the HUD particles at that end;
@@ -187,11 +193,11 @@ static partial class NativeVfxScene
  static void IsoUltPov(List<Part> parts,NativeVfx vfx,AbilityData data,MatchData match,ReplayFrame frame,int player)
  {
   var t=frame.TimeMs;
-  foreach(var r in vfx.RecordedEffects.Where(r=>r.Player==player&&r.Kind is "play" or "oneshot"&&r.Path is not null&&t>=r.TimeMs&&r.TimeMs>=t-60000))
+  foreach(var r in vfx.RecordedEffects.Where(r=>r.Player==player&&r.Kind is "play" or "oneshot"&&r.Path is not null&&t>=r.TimeMs&&r.TimeMs>=t-60000&&r.OwnerActiveAt(t)))
   {
    if(RecordedHudUnsupported(r.Path) is not null)continue;
    if(vfx.ActorFor(r.Path!) is not { } actor)continue;var huds=actor.HudParticles.Where(h=>h.Perspective=="HUD"&&h.Camera&&h.Socket is null).ToArray();if(huds.Length==0)continue;
-   var life=actor.Scalars.TryGetValue("InitialLifeSpan",out var l)&&l>0?l:double.NaN;double end=r.Kind=="play"?(r.StopMs??data.RealmIntervals.Where(x=>x.Player==player).Select(x=>x.EndMsInclusive).DefaultIfEmpty(r.TimeMs).Max()):double.IsNaN(life)?r.TimeMs:r.TimeMs+life*1000;
+   var life=actor.Scalars.TryGetValue("InitialLifeSpan",out var l)&&l>0?l:double.NaN;double end=r.Kind=="play"?r.LimitOwnerEnd(r.StopMs??RealmStop(data,r)):double.IsNaN(life)?r.TimeMs:r.TimeMs+life*1000;
    var hudClass=vfx.ComponentClass("/Game/Characters/Components/Comp_FXC_HUD_Particle");var destroy=NativeVfx.Flag(hudClass,r.Kind=="play"?"DestroyHUD_OnFXC_Stop":"DestroyHUD_OnFXC_End",false);
    var tail=destroy?0:actor.Scalars.TryGetValue("EffectTailTime",out var tt)?tt:0;var age=(t-r.TimeMs)/1000d;if(t>=end+tail*1000)continue;
    var fade=IsoScreenFade(vfx,data,actor,r,t);
@@ -217,18 +223,18 @@ static partial class NativeVfxScene
  internal static string? RecordedDeathAnimation(int player,long deathMs)
  {
   if(!System.IO.File.Exists(System.IO.Path.Combine(NativeVfx.DataDirectory,"native-vfx.json")))return null;
-  var name=NativeVfx.LoadBundled().RecordedEffects.FirstOrDefault(r=>r.Player==player&&r.Kind=="death_override"&&r.Basis=="recorded"&&Math.Abs(r.TimeMs-deathMs)<=100)?.DeathMontage;
+  var name=NativeVfx.LoadBundled().RecordedEffects.FirstOrDefault(r=>r.Player==player&&r.Kind=="death_override"&&r.Basis=="recorded"&&r.OwnerActiveAt(deathMs)&&Math.Abs(r.TimeMs-deathMs)<=100)?.DeathMontage;
   return name?.EndsWith("_Montage",StringComparison.Ordinal)==true?name[..^8]:null;
  }
  internal static (string Container,double Age)? IsoBodyDissolve(int player,long timeMs)
  {
   if(!Enabled||!IsoUltEnabled)return null;var vfx=NativeVfx.LoadBundled();
-  foreach(var r in vfx.RecordedEffects)if(r.Player==player&&r.Path==IsoToArena&&r.Kind=="oneshot"&&timeMs>=r.TimeMs&&timeMs<r.TimeMs+DissolveLengthMs(vfx,IsoToArena))return(IsoToArena,(timeMs-r.TimeMs)/1000d);
-  foreach(var r in vfx.RecordedEffects)if(r.Player==player&&r.Path==IsoFromArena&&r.Kind=="oneshot"&&IsoReturnMs(r) is { } start&&timeMs>=start&&timeMs<start+ReturnDissolveMs(vfx))return(IsoFromArena,(timeMs-start)/1000d);
+  foreach(var r in vfx.RecordedEffects)if(r.Player==player&&r.Path==IsoToArena&&r.Kind=="oneshot"&&r.OwnerActiveAt(timeMs)&&timeMs>=r.TimeMs&&timeMs<r.TimeMs+DissolveLengthMs(vfx,IsoToArena))return(IsoToArena,(timeMs-r.TimeMs)/1000d);
+  foreach(var r in vfx.RecordedEffects)if(r.Player==player&&r.Path==IsoFromArena&&r.Kind=="oneshot"&&r.OwnerActiveAt(timeMs)&&IsoReturnMs(r) is { } start&&timeMs>=start&&timeMs<start+ReturnDissolveMs(vfx))return(IsoFromArena,(timeMs-start)/1000d);
   return null;
  }
  // The caster's recorded realm end after the from-arena windup one-shot (the inferred start of the return dissolve).
- internal static long? IsoReturnMs(NativeVfx.RecordedEffect windup)=>AbilityData.LoadBundled().RealmIntervals.Where(x=>x.Player==windup.Player&&x.StartMs<=windup.TimeMs&&x.EndMsInclusive>=windup.TimeMs).Select(x=>(long?)x.EndMsInclusive).FirstOrDefault();
+ internal static long? IsoReturnMs(NativeVfx.RecordedEffect windup)=>AbilityData.LoadBundled().RealmIntervals.Where(x=>x.Player==windup.Player&&x.Active(windup.TimeMs)&&windup.OwnerActiveAt(x.StartMs)&&windup.OwnerActiveAt(x.EndMsInclusive)).Select(x=>(long?)x.EndMsInclusive).FirstOrDefault();
  internal static long ReturnDissolveMs(NativeVfx vfx)=>vfx.ActorFor(IsoFromArena) is { } a&&NativeVfx.TimelineEvent(a,"RemoveDissolveMaterials") is > 0 and var e?(long)Math.Round(e*1000):0;
  // Body/corpse effect strings (AgentKitStates) -> the dissolve container and its timeline age.
  internal static (string Container,float Age)? IsoDissolveEffect(string? effect)
@@ -258,9 +264,11 @@ static partial class NativeVfxScene
  }
  // A drawn body bone as a UE-space frame (rows = the bone's UE-local axes; glTF bone-local = UE (X, Z, Y)), from RecordedPlayers' posed rig
  // (corpses included while drawn). Past times (`quantised`) step at 1/30 s so world-space particles reuse cached poses.
- static Matrix3D? BodyBoneUe(int player,long time,string bone,bool quantised=false)
+ static Matrix3D? BodyBoneUe(int player,long time,string bone,bool quantised=false,RecordedPawnSpan? pawn=null)
  {
-  if(!RecordedPlayers.Available)return null;if(quantised)time=(long)(Math.Round(time*30/1000d)*1000/30);if(RecordedPlayers.LoadBundled().BoneFrameAt(player,time,bone) is not { } f)return null;
+  if(!RecordedPlayers.Available||pawn?.Contains(time)==false)return null;
+  if(quantised){var step=(long)(Math.Round(time*30/1000d)*1000/30);if(pawn?.Contains(step)!=false)time=step;}
+  if(RecordedPlayers.LoadBundled().BoneFrameAt(player,time,bone) is not { } f)return null;
   var x=Ue(f.X);var y=Ue(f.Z);var z=Ue(f.Y);var o=Ue(f.Origin);return new(x.X,x.Y,x.Z,0,y.X,y.Y,y.Z,0,z.X,z.Y,z.Z,0,o.X,o.Y,o.Z,1);
  }
  // Without drawn bodies (MVM_PLAYERS_OFF): the corpse root from the last alive recorded sample (capsule centre minus its half height).
@@ -276,7 +284,7 @@ static partial class NativeVfxScene
  {
   var parts=new List<Part>();if(!Enabled||!IsoUltEnabled||frame.PovCharacterGuid<=0||frame.Pov==PovKind.None)return parts;var vfx=NativeVfx.LoadBundled();var match=MatchData.LoadBundled();
   var player=match.IndexOfGuid(frame.PovCharacterGuid);if(player<0||vfx.ActorFor(IsoEquippedIdle) is not { } hands)return parts;var t=frame.TimeMs;activeVfxView=View.Pov;
-  foreach(var r in vfx.RecordedEffects.Where(r=>r.Player==player&&r.Path==IsoEquippedIdle&&r.Kind=="play"&&t>=r.TimeMs))
+  foreach(var r in vfx.RecordedEffects.Where(r=>r.Player==player&&r.Path==IsoEquippedIdle&&r.Kind=="play"&&t>=r.TimeMs&&r.OwnerActiveAt(t)))
   {
    var stop=((r.StopMs??t)-r.TimeMs)/1000d;var age=(t-r.TimeMs)/1000d;if(age>=stop+HandTailS)continue;
    foreach(var h in hands.HudParticles.Where(h=>h.Perspective=="1P"&&h.AttachPoint is not null))
@@ -295,7 +303,7 @@ static partial class NativeVfxScene
  internal static double? IsoLoserDissolveAge(int player,long timeMs,long deathMs)
  {
   if(!Enabled||!IsoUltEnabled)return null;var vfx=NativeVfx.LoadBundled();
-  foreach(var r in vfx.RecordedEffects)if(r.Player==player&&r.Kind=="death_override"&&r.Path==IsoLoserKill&&Math.Abs(r.TimeMs-deathMs)<=100&&timeMs>=r.TimeMs&&timeMs<r.TimeMs+DissolveLengthMs(vfx,IsoLoserKill))return(timeMs-r.TimeMs)/1000d;
+  foreach(var r in vfx.RecordedEffects)if(r.Player==player&&r.Kind=="death_override"&&r.Path==IsoLoserKill&&r.OwnerActiveAt(deathMs)&&r.OwnerActiveAt(timeMs)&&Math.Abs(r.TimeMs-deathMs)<=100&&timeMs>=r.TimeMs&&timeMs<r.TimeMs+DissolveLengthMs(vfx,IsoLoserKill))return(timeMs-r.TimeMs)/1000d;
   return null;
  }
  // FXC_Sequoia_X_ForceCorpseAnim (recorded play on the captured player after the duel) returns the loser's corpse: its native
@@ -305,9 +313,9 @@ static partial class NativeVfxScene
  internal static (Point3D NativeRootCm,double YawDeg,string Clip,long PoseAgeMs)? IsoCorpseReturn(int player,long timeMs,long deathMs)
  {
   if(!Enabled||!IsoUltEnabled)return null;var vfx=NativeVfx.LoadBundled();
-  if(!vfx.RecordedEffects.Any(r=>r.Player==player&&r.Kind=="death_override"&&r.Path==IsoLoserKill&&Math.Abs(r.TimeMs-deathMs)<=100))return null;
-  var force=vfx.RecordedEffects.FirstOrDefault(r=>r.Player==player&&r.Path==IsoForceCorpse&&r.TimeMs>deathMs);if(force is null||timeMs<force.TimeMs)return null;
-  var marker=vfx.RecordedEffects.LastOrDefault(r=>r.Player==player&&r.Kind=="at_location"&&r.Path==IsoMarker&&r.LocationUe is not null&&r.TimeMs<deathMs);if(marker is null)return null;
+  var death=vfx.RecordedEffects.FirstOrDefault(r=>r.Player==player&&r.Kind=="death_override"&&r.Path==IsoLoserKill&&r.OwnerActiveAt(deathMs)&&r.OwnerActiveAt(timeMs)&&Math.Abs(r.TimeMs-deathMs)<=100);if(death is null)return null;
+  var force=vfx.RecordedEffects.FirstOrDefault(r=>r.Player==player&&r.OwnerPawn==death.OwnerPawn&&r.Path==IsoForceCorpse&&r.TimeMs>deathMs);if(force is null||timeMs<force.TimeMs)return null;
+  var marker=vfx.RecordedEffects.LastOrDefault(r=>r.Player==player&&r.OwnerPawn==death.OwnerPawn&&r.Kind=="at_location"&&r.Path==IsoMarker&&r.LocationUe is not null&&r.TimeMs<deathMs);if(marker is null)return null;
   var m=marker.LocationUe!.Value;return(new(m.X,-m.Y,m.Z+RecordedSecondActor.CapsuleHalfHeightCm),marker.YawDeg,"TP_Core_Death_BigN",10000+(timeMs-force.TimeMs));
  }
  internal static double IsoScreenFade(NativeVfx vfx,AbilityData data,NativeVfx.Actor actor,NativeVfx.RecordedEffect r,long t)
@@ -316,8 +324,8 @@ static partial class NativeVfxScene
   var inKeys=NativeVfx.TimelineTrack(actor,"FadeIn");var outKeys=NativeVfx.TimelineTrack(actor,"FadeOut");var x=(t-r.TimeMs)/1000d;
   var a=1-Math.Clamp(NativeVfx.EvalCurve(inKeys,x/Math.Max(1e-3,fadeIn),0),0,1);
   var toArena=actor.Flags?.TryGetValue("TeleportingToArena",out var to)!=true||to;
-  var realm=data.RealmIntervals.FirstOrDefault(z=>z.Player==r.Player&&z.EndMsInclusive>=r.TimeMs-100);
-  var arrival=vfx.RecordedEffects.Where(z=>z.Player==r.Player&&z.Path==IsoWhileInArena&&z.TimeMs>=r.TimeMs).Select(z=>(long?)z.TimeMs).FirstOrDefault();
+  var realm=data.RealmIntervals.FirstOrDefault(z=>z.Player==r.Player&&r.OwnerActiveAt(z.StartMs)&&r.OwnerActiveAt(z.EndMsInclusive)&&z.EndMsInclusive>=r.TimeMs-100);
+  var arrival=vfx.RecordedEffects.Where(z=>z.Player==r.Player&&z.OwnerPawn==r.OwnerPawn&&z.Path==IsoWhileInArena&&z.TimeMs>=r.TimeMs).Select(z=>(long?)z.TimeMs).FirstOrDefault();
   long? outStart=toArena?arrival:realm?.EndMsInclusive;
   var b=outStart is { } o&&t>=o?1-Math.Clamp(NativeVfx.EvalCurve(outKeys,(t-o)/1000d/Math.Max(1e-3,fadeOut),0),0,1):1;
   return Math.Clamp(a*b,0,1);

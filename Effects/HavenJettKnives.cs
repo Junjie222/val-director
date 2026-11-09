@@ -40,9 +40,9 @@ internal static class HavenJettKnives
   var result=new List<Knife>();
   foreach(var fx in effects.Where(e=>e.Path.StartsWith(ThrowPrefix,StringComparison.Ordinal)))
   {
-   if(fx.Player<0||fx.Player>=match.Players.Count||match.Sample(fx.Player,fx.TimeMs) is not {Alive:true} owner)continue;
+   if(fx.Player<0||fx.Player>=match.Players.Count||!fx.OwnerActiveAt(fx.TimeMs)||match.Sample(fx.Player,fx.TimeMs) is not {Alive:true} owner)continue;
    var origin=fx.FinalLocationUe is{Length:3} p?new Point3D(p[0],-p[1],p[2]):owner.NativeRootCm+new Vector3D(0,0,76);var all=fx.Path==ThrowAll;
-   var kill=all?null:match.Kills.FirstOrDefault(k=>k.Killer==fx.Player&&Math.Abs(k.TimeMs-fx.TimeMs)<=40&&k.Weapon.Contains("Dagger",StringComparison.Ordinal));
+   var kill=all?null:match.Kills.FirstOrDefault(k=>k.Killer==fx.Player&&fx.OwnerActiveAt(k.TimeMs)&&Math.Abs(k.TimeMs-fx.TimeMs)<=40&&k.Weapon.Contains("Dagger",StringComparison.Ordinal));
    var slot=all?0:int.TryParse(fx.Path[ThrowPrefix.Length..],out var number)?number:1;
    Vector3D View(double yawOffset){var yaw=(owner.ViewYawDeg+yawOffset)*Math.PI/180;var pitch=owner.ViewPitchDeg*Math.PI/180;return new(Math.Cos(pitch)*Math.Cos(yaw),-Math.Cos(pitch)*Math.Sin(yaw),Math.Sin(pitch));}
    void Add(Vector3D direction,int knife,Point3D? end,int? victim,string basis)

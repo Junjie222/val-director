@@ -41,6 +41,7 @@ internal static class HavenIsoPresentation
  internal static PovRigAnimation.AbilityRequest? Select(ReplayFrame frame,int player,AbilityData.Equipment equipment,AbilityData data,MatchData match)
  {
   if(ReplayPacks.Active.ReplaySha256!=ReplaySha256||frame.Pov==PovKind.None||!equipment.Active(frame.TimeMs)||equipment.Player!=player||player<0||player>=match.Players.Count)return null;
+  if(match.HasPawnBoundaries(player)&&match.RecordedPawnAt(player,equipment.StartMs)?.Contains(frame.TimeMs)!=true)return null;
   if(RecordedAbilityEffects.Available)return SelectRecordedAt(frame.TimeMs,player,equipment,RecordedAbilityEffects.LoadBundled().Effects);
   return SelectAt(frame.TimeMs,player,equipment,data,match,Entries());
  }
@@ -48,7 +49,7 @@ internal static class HavenIsoPresentation
  {
   if(!equipment.Active(timeMs)||equipment.Player!=player)return null;
   const string evidence="native_source_clip; recorded_Haven_owner_FXC_identity_start_stop; native_role_named_clip_binding; animation_sampling_reconstructed";
-  bool InInterval(RecordedAbilityEffects.Effect e)=>e.Player==player&&e.Kind=="play"&&e.TimeMs>=equipment.StartMs-EquipOrderingToleranceMs&&e.TimeMs<equipment.EndMsExclusive&&e.TimeMs<=timeMs;
+  bool InInterval(RecordedAbilityEffects.Effect e)=>e.Player==player&&e.Kind=="play"&&e.OwnerActiveAt(equipment.StartMs)&&e.OwnerActiveAt(timeMs)&&e.TimeMs>=equipment.StartMs-EquipOrderingToleranceMs&&e.TimeMs<equipment.EndMsExclusive&&e.TimeMs<=timeMs;
   if(equipment.ClassName==CaptureClass)
   {
    var cast=effects.LastOrDefault(e=>InInterval(e)&&e.Path==CastFxc);
