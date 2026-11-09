@@ -104,6 +104,60 @@ class MapCompatibilityEvidenceTests(unittest.TestCase):
         self.assertTrue(result.stderr.strip())
         self.assertFalse(self.output.exists(), "Rejected inputs published a route")
 
+    def use_native_archive_sample(self):
+        census_rows = self.census["Archives"]["Containers"]
+        export_rows = self.provenance["Containers"]
+        for row in (census_rows[0], export_rows[0]):
+            row.update(TocBytes=512, TocFlags=13, TocVersion=5, UcasLastWriteUtc="2026-11-07T21:08:13.2500962Z")
+        export_rows.append(census_rows[0] | {"Name": "mapworld.utoc", "TocSha256": "d" * 64})
+        self.archive = {
+            "schema": "mvm-native-archive-sample-1", "build": BUILD,
+            "installed_executable_sha256": EXE, "all_samples_matched": True,
+            "build_scan_sha256": hashlib.sha256(json.dumps(self.scan, sort_keys=True).encode()).hexdigest(),
+            "census_sha256": hashlib.sha256(json.dumps(self.census, sort_keys=True).encode()).hexdigest(),
+            "provenance_sha256": hashlib.sha256(json.dumps(self.provenance, sort_keys=True).encode()).hexdigest(),
+            "containers": [{
+                "name": row["Name"], "toc_sha256": row["TocSha256"], "toc_bytes": 512, "ucas_bytes": 8192,
+                "ucas_modified_ns": 1794085693250096200, "signed_block_count": 2,
+                "sample_blocks": [
+                    {"index": 0, "offset": 0, "bytes": 16, "sha1": "a" * 40},
+                    {"index": 1, "offset": 16, "bytes": 16, "sha1": "b" * 40},
+                ],
+            } for row in export_rows],
+            "unique_signed_blocks": 4, "sample_bytes": 64,
+        }
+
+    def test_accepts_a_native_archive_sample_for_the_exact_inputs(self):
+        self.use_native_archive_sample()
+        result = self.run_tool()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        evidence = json.loads(self.output.read_text(encoding="utf-8"))
+        self.assertEqual(evidence["replay_builds"], [BUILD])
+        self.assertEqual(evidence["scene_sha256"], self.scene_pin)
+        self.assertTrue(any(edge["json_pointer"] == "/containers/1/toc_sha256" and edge["value"] == "d" * 64
+                            for edge in evidence["property_chain"]))
+
+    def test_rejects_a_native_sample_that_omits_a_signed_archive(self):
+        self.use_native_archive_sample()
+        self.archive["containers"].pop()
+        self.archive.update(unique_signed_blocks=2, sample_bytes=32)
+        self.assert_rejected()
+
+    def test_rejects_a_native_sample_that_pins_different_metadata_provenance(self):
+        self.use_native_archive_sample()
+        self.archive["provenance_sha256"] = "c" * 64
+        self.assert_rejected()
+
+    def test_rejects_a_native_sample_for_a_different_archive_write_time(self):
+        self.use_native_archive_sample()
+        self.archive["containers"][0]["ucas_modified_ns"] += 100
+        self.assert_rejected()
+
+    def test_rejects_a_native_sample_with_inconsistent_ranges_or_counts(self):
+        self.use_native_archive_sample()
+        self.archive["containers"][0]["sample_blocks"][1]["offset"] = 8184
+        self.assert_rejected()
+
     def test_emits_evidence_for_exact_native_package_and_build(self):
         result = self.run_tool()
         self.assertEqual(result.returncode, 0, result.stderr)

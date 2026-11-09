@@ -12,9 +12,12 @@ The shared native ability bundle can declare the same field in its manifest.json
 
 ### Map registration
 
-For a locally extracted map, generate a compatibility receipt from the metadata export provenance, world census, assembled scene manifest, installed build scan, and signed archive sample. Keep the metadata export and scene output alongside their original manifests.
+Start with outputs from the local extraction tools and keep the metadata export and scene alongside their original manifests. With VALORANT closed, scan the shipping executable and verify stored block hashes from the same installation. The archive tool requires signed version 5 containers and samples up to eight blocks per container referenced by the census or metadata export. [IoStore block table layout](https://github.com/FabianFG/CUE4Parse/blob/ecc4878950336126f125af0747190edf474b2a21/CUE4Parse/UE4/IO/Objects/FIoStoreTocResource.cs#L119-L126)
 
 ```powershell
+$install = "C:\Riot Games\VALORANT\live"
+python -B tools/installed_native_build_scan.py --executable "$install\ShooterGame\Binaries\Win64\VALORANT-Win64-Shipping.exe" --output build-scan.json
+python -B tools/native_archive_sample.py --install-root $install --census census.json --provenance provenance.json --build-scan build-scan.json --output archive-receipt.json
 python -B tools/map_compatibility_evidence.py --provenance provenance.json --census census.json --scene-manifest scene-manifest.json --build-scan build-scan.json --archive-receipt archive-receipt.json --output native-compatibility.json
 ```
 
