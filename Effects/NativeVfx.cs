@@ -185,6 +185,7 @@ internal sealed partial class NativeVfx
  }
  internal static bool RequiredGate=>Environment.GetEnvironmentVariable("MVM_VFX_REQUIRED_GATE")=="1";
  internal static bool KillOnDeactivateOn=>Environment.GetEnvironmentVariable("MVM_VFX_KILL_ON_DEACTIVATE_OFF")!="1";
+ internal static bool FixedWorldMotionOn=>Environment.GetEnvironmentVariable("MVM_NATIVE_WORLD_MOTION_OFF")!="1";
  internal static bool AuthoredProjectedDecal(JsonElement typeData)=>Text(typeData,"type")=="ParticleModuleTypeDataMesh"&&Bool(Props(typeData),"bIsDecal");
  static ParticleSystemData ParseSystem(string path,JsonElement emitters,Func<string,bool> meshKnown,JsonElement namedSlots=default)
  {
@@ -404,24 +405,24 @@ internal sealed partial class NativeVfx
  // (world-space emitters) or now (local-space emitters).
  // ally: the viewer's relation to the effect's owner (TeamColor modules; null = unknown). frame: the owner transform at a system age
  // (owner velocity for VelocityInheritParent; also gives `path` when that is not passed).
- internal List<Particle> Evaluate(ParticleSystemData system,double age,int seed,double stopAge=double.PositiveInfinity,int maxPerEmitter=400,Func<double,Point3D>? path=null,bool? ally=null,Func<double,Matrix3D>? frame=null)
+ internal List<Particle> Evaluate(ParticleSystemData system,double age,int seed,double stopAge=double.PositiveInfinity,int maxPerEmitter=400,Func<double,Point3D>? path=null,bool? ally=null,Func<double,Matrix3D>? frame=null,bool fixedWorldMotion=false)
  {
-  var output=new List<Particle>();if(age<0)return output;path??=frame is null?null:s=>frame(s).Transform(new Point3D());
+  var output=new List<Particle>();if(age<0)return output;path??=frame is null?null:s=>frame(s).Transform(new Point3D());fixedWorldMotion&=FixedWorldMotionOn;
   foreach(var e in system.Emitters)
   {
    if(e.Kind=="unsupported")continue;var surface=TeamTint(e,e.Kind is "sprite" or "ribbon" or "beam"?SpriteSurfaceFor(e.Material):SurfaceFor(e.Material),ally);var t=age-e.Delay;if(t<0)continue;var lookback=e.MaxLife>0?e.MaxLife:double.PositiveInfinity;var count=0;var first=output.Count;
    void Add(long id,double birth,double loopStart,(Point3D Position,Vector3D Velocity)? at=null)
    {
-    if(count>=maxPerEmitter)return;var p=Spawned(system,e,surface,seed,id,birth,loopStart,t,stopAge,maxPerEmitter,path,ally,frame,at);
+    if(count>=maxPerEmitter)return;var p=Spawned(system,e,surface,seed,id,birth,loopStart,t,stopAge,maxPerEmitter,path,ally,frame,at,fixedWorldMotion);
     if(p is null||(e.KillOnDeactivate&&KillOnDeactivateOn||double.IsPositiveInfinity(p.Life))&&age>=stopAge)return;output.Add(p);count++;
    }
    foreach(var (id,birth,loopStart) in EmitterBirths(e,seed,t,stopAge,lookback,maxPerEmitter,path,()=>count>=maxPerEmitter))Add(id,birth,loopStart);
-   foreach(var (id,sysTime,at) in EventSpawns(system,e,age,seed,stopAge,maxPerEmitter,path,ally,frame)){if(count>=maxPerEmitter)break;var (birth,loopStart)=EmitterTimeAt(e,sysTime);Add(id,birth,loopStart,at);}
+   foreach(var (id,sysTime,at) in EventSpawns(system,e,age,seed,stopAge,maxPerEmitter,path,ally,frame,fixedWorldMotion:fixedWorldMotion)){if(count>=maxPerEmitter)break;var (birth,loopStart)=EmitterTimeAt(e,sysTime);Add(id,birth,loopStart,at);}
    // LocationEmitterDirect: the i-th live particle sits on the i-th live particle of the named emitter (location and velocity, every
    // update). Cascade indexes its active-particle array, which a death reorders; spawn order stands in for that order (inferred).
    if(e.Modules.FirstOrDefault(m=>ModuleType(m)=="ParticleModuleLocationEmitterDirect") is {ValueKind:JsonValueKind.Object} direct&&system.Emitters.FirstOrDefault(x=>!ReferenceEquals(x,e)&&x.Name==Text(Props(direct),"EmitterName")) is { } leader)
    {
-    var lead=Evaluate(new(system.Path,[leader],0),age,seed,stopAge,maxPerEmitter,path,ally,frame).OrderByDescending(x=>x.Age).ThenBy(x=>x.Id).ToList();
+    var lead=Evaluate(new(system.Path,[leader],0),age,seed,stopAge,maxPerEmitter,path,ally,frame,fixedWorldMotion).OrderByDescending(x=>x.Age).ThenBy(x=>x.Id).ToList();
     var mine=Enumerable.Range(first,output.Count-first).OrderByDescending(i=>output[i].Age).ThenBy(i=>output[i].Id).ToList();
     for(var k=0;k<mine.Count&&k<lead.Count;k++)output[mine[k]]=output[mine[k]] with{Position=lead[k].Position,Drift=lead[k].Drift,Velocity=lead[k].Velocity};
    }
@@ -454,15 +455,15 @@ internal sealed partial class NativeVfx
  }
  // One particle of emitter e born at emitter time `birth` (its loop starting at loopStart), as it is at emitter time t: its spawn
  // context (LocationEmitter source, owner velocity for VelocityInheritParent) and, for event spawns, the event location/velocity.
- Particle? Spawned(ParticleSystemData system,Emitter e,Surface? surface,int seed,long id,double birth,double loopStart,double t,double stopAge,int max,Func<double,Point3D>? path,bool? ally,Func<double,Matrix3D>? frame,(Point3D Position,Vector3D Velocity)? at=null)
+ Particle? Spawned(ParticleSystemData system,Emitter e,Surface? surface,int seed,long id,double birth,double loopStart,double t,double stopAge,int max,Func<double,Point3D>? path,bool? ally,Func<double,Matrix3D>? frame,(Point3D Position,Vector3D Velocity)? at=null,bool fixedWorldMotion=false)
  {
   var a=t-birth;if(a<0)return null;var sysBirth=birth+e.Delay;var once=double.IsPositiveInfinity(e.Duration);
   // LocationEmitter: each particle spawns at a live particle of the named emitter of the same system (Random or Sequential pick);
   // VelocityInheritParent: the owner's velocity when the particle spawns (needs the owner frame).
   var fromEmitter=e.Modules.FirstOrDefault(m=>ModuleType(m)=="ParticleModuleLocationEmitter");var source=fromEmitter.ValueKind==JsonValueKind.Object?system.Emitters.FirstOrDefault(x=>!ReferenceEquals(x,e)&&x.Name==Text(Props(fromEmitter),"EmitterName")):null;
   var inherit=frame is not null&&e.Modules.Any(m=>ModuleType(m)=="ParticleModuleVelocityInheritParent");
-  var spawnSource=source is null?null:SourceParticle(system,source,fromEmitter,sysBirth,seed,stopAge,max,path,ally,frame,Unit(seed,e.Index,id,33),id);
-  return Sample(e,surface,seed,id,a,birth-loopStart,once?t:Math.Min(e.Duration,t-loopStart),inherit?ParentVelocity(frame!,sysBirth):null,spawnSource,frame,sysBirth,at,ally);
+  var spawnSource=source is null?null:SourceParticle(system,source,fromEmitter,sysBirth,seed,stopAge,max,path,ally,frame,Unit(seed,e.Index,id,33),id,fixedWorldMotion);
+  return Sample(e,surface,seed,id,a,birth-loopStart,once?t:Math.Min(e.Duration,t-loopStart),inherit?ParentVelocity(frame!,sysBirth):null,spawnSource,frame,sysBirth,at,ally,fixedWorldMotion);
  }
  // ParticleModuleEventReceiverSpawn, for spawn and death events: every event of its type (EventGeneratorType; unset = any) that an
  // EventGenerator entry of another emitter of the system reports under the receiver's EventName (the entry's CustomName) spawns
@@ -473,7 +474,7 @@ internal sealed partial class NativeVfx
  // through the owner transform for world space). Event-born generators report too, bounded to four generations as the Iso evaluator
  // did; SpawnCount is rounded and collision events are not simulated (no scene collision). Seekable: the events of a
  // given age are recomputed from the generator's births.
- internal IEnumerable<(long Id,double SysTime,(Point3D Position,Vector3D Velocity) At)> EventSpawns(ParticleSystemData system,Emitter receiver,double age,int seed,double stopAge,int cap,Func<double,Point3D>? path,bool? ally,Func<double,Matrix3D>? frame,int depth=0,double? since=null)
+ internal IEnumerable<(long Id,double SysTime,(Point3D Position,Vector3D Velocity) At)> EventSpawns(ParticleSystemData system,Emitter receiver,double age,int seed,double stopAge,int cap,Func<double,Point3D>? path,bool? ally,Func<double,Matrix3D>? frame,int depth=0,double? since=null,bool fixedWorldMotion=false)
  {
   var results=new List<(long,double,(Point3D,Vector3D))>();if(depth>3)return results;
   var modules=receiver.Modules.Where(m=>ModuleType(m)=="ParticleModuleEventReceiverSpawn").ToArray();if(modules.Length==0)return results;
@@ -494,16 +495,16 @@ internal sealed partial class NativeVfx
       // generator births whose events can still have live receiver particles (from activation when every Frequency-th one counts)
       var from=frequency>1||double.IsInfinity(receiverLife)||death&&double.IsInfinity(gLife)?0:Math.Max(0,age-receiverLife-(death?gLife:0));var gt=age-g.Delay;if(gt<0)continue;
       var births=EmitterBirths(g,seed,gt,stopAge,gt-(from-g.Delay),4000,path,()=>false).Select(b=>(b.Id,b.Birth,b.LoopStart,At:((Point3D Position,Vector3D Velocity)?)null)).ToList();
-      foreach(var eventBirth in EventSpawns(system,g,age,seed,stopAge,cap,path,ally,frame,depth+1,from))
+      foreach(var eventBirth in EventSpawns(system,g,age,seed,stopAge,cap,path,ally,frame,depth+1,from,fixedWorldMotion))
       {var et=EmitterTimeAt(g,eventBirth.SysTime);births.Add((eventBirth.Id,et.Birth,et.LoopStart,eventBirth.At));}
       births=births.Where(b=>b.Birth+g.Delay>=from-1e-9).OrderBy(b=>b.Birth).ThenBy(b=>b.Id).ToList();
       var events=new List<(long Id,double Time,Particle P,double Rel)>();
       foreach(var (id,birth,loopStart,context) in births)
       {
-       var born=Spawned(system,g,null,seed,id,birth,loopStart,birth,stopAge,cap,path,ally,frame,context);if(born is null)continue;
+       var born=Spawned(system,g,null,seed,id,birth,loopStart,birth,stopAge,cap,path,ally,frame,context,fixedWorldMotion);if(born is null)continue;
        if(!death){events.Add((id,birth+g.Delay,born,0));continue;}
        if(double.IsPositiveInfinity(born.Life))continue;var dies=birth+born.Life;if(dies+g.Delay>age||dies+g.Delay>=stopAge)continue;
-       var dying=Spawned(system,g,null,seed,id,birth,loopStart,dies-1e-6,stopAge,cap,path,ally,frame,context);if(dying is not null)events.Add((id,dies+g.Delay,dying,1));
+       var dying=Spawned(system,g,null,seed,id,birth,loopStart,dies-1e-6,stopAge,cap,path,ally,frame,context,fixedWorldMotion);if(dying is not null)events.Add((id,dies+g.Delay,dying,1));
       }
       if(death)events=events.OrderBy(x=>x.Time).ThenBy(x=>x.Id).ToList();
       for(var k=0;k<events.Count;k++)
@@ -535,9 +536,9 @@ internal sealed partial class NativeVfx
  // The source particle a LocationEmitter spawn copies: the named emitter's live particles at the spawn time in spawn order, picked at
  // random (ELESM_Random, the default) or sequentially (ELESM_Sequential: the next index per spawn, wrapping; the spawn ordinal is
  // taken from the particle's spawn id). Positions are used in the source's own emitter frame (both frames coincide at the owner).
- (Point3D Position,Vector3D Velocity,double Rotation)? SourceParticle(ParticleSystemData system,Emitter source,JsonElement module,double sysBirth,int seed,double stopAge,int max,Func<double,Point3D>? path,bool? ally,Func<double,Matrix3D>? frame,double random,long id)
+ (Point3D Position,Vector3D Velocity,double Rotation)? SourceParticle(ParticleSystemData system,Emitter source,JsonElement module,double sysBirth,int seed,double stopAge,int max,Func<double,Point3D>? path,bool? ally,Func<double,Matrix3D>? frame,double random,long id,bool fixedWorldMotion)
  {
-  var live=Evaluate(new(system.Path,[source],0),sysBirth,seed,stopAge,max,path,ally,frame).OrderByDescending(x=>x.Age).ThenBy(x=>x.Id).ToList();if(live.Count==0)return null;
+  var live=Evaluate(new(system.Path,[source],0),sysBirth,seed,stopAge,max,path,ally,frame,fixedWorldMotion).OrderByDescending(x=>x.Age).ThenBy(x=>x.Id).ToList();if(live.Count==0)return null;
   var sequential=(Text(Props(module),"SelectionMethod")??"").EndsWith("ELESM_Sequential",StringComparison.Ordinal);var ordinal=id%1000;
   var pick=live[sequential?(int)((ordinal+1)%live.Count):Math.Min(live.Count-1,(int)(random*live.Count))];return(pick.Position+pick.Drift,pick.Velocity,pick.Rotation);
  }
@@ -599,7 +600,7 @@ internal sealed partial class NativeVfx
  // world-space emitters, source movement).
  // at: an event spawn's start (ForceSpawn's location and velocity, in simulation space): the modules' offsets turn with the emitter
  // rotation from there, in place of the emitter origin.
- Particle? Sample(Emitter e,Surface? surface,int seed,long id,double age,double ef,double now,Vector3D? parentVelocity=null,(Point3D Position,Vector3D Velocity,double Rotation)? source=null,Func<double,Matrix3D>? frame=null,double sysBirth=0,(Point3D Position,Vector3D Velocity)? at=null,bool? ally=null)
+ Particle? Sample(Emitter e,Surface? surface,int seed,long id,double age,double ef,double now,Vector3D? parentVelocity=null,(Point3D Position,Vector3D Velocity,double Rotation)? source=null,Func<double,Matrix3D>? frame=null,double sysBirth=0,(Point3D Position,Vector3D Velocity)? at=null,bool? ally=null,bool fixedWorldMotion=false)
  {
   double R(int stream)=>Unit(seed,e.Index,id,stream);
   double life=0;Vector3D size=new(1,1,1);Vector3D loc=default,vel=default,acc=default;double drag=0;double cr=1,cg=1,cb=1,ca=1;double rot=0,rotRate=0;Vector3D meshRot=default,meshRate=default;double sub=-1;double camOffset=0;double pivotU=.5,pivotV=.5;var axisLock="";double movieFps=0;var movieStart=1;
@@ -616,6 +617,8 @@ internal sealed partial class NativeVfx
   if(sized)size=baseSize;else baseSize=size;
   if(at is { } eventStart)vel=e.RotationDeg.LengthSquared>1e-9?UnrotateUe(eventStart.Velocity,e.RotationDeg):eventStart.Velocity;
   var stepped=e.Modules.Any(m=>Stepped.Contains(ModuleType(m)));var motion=stepped?new List<(string Type,JsonElement Props,Vector3D Value)>():null;JsonElement bySpeed=default,rateLife=default,dynamicModule=default;var spin=new List<(string Type,JsonElement Props)>();
+  var inverseOwner=fixedWorldMotion&&e.LocalSpace&&motion is null&&birthFrame is { } frozenOwner?FixedFrameParticleMotion.InverseLinearBasis(frozenOwner):null;
+  Vector3D worldLaunch=default,worldAcceleration=default;
   foreach(var m in e.Modules)
   {
    var p=Props(m);var type=ModuleType(m);if(motion is not null&&Motion.Contains(type))
@@ -672,10 +675,20 @@ internal sealed partial class NativeVfx
     case "ParticleModuleVelocityInheritParent":if(parentVelocity is { } owner){var scale=V3(Dist(p,"Scale",ef,R(46),3),new(1,1,1));vel+=new Vector3D(owner.X*scale.X,owner.Y*scale.Y,owner.Z*scale.Z);}break;
     case "ParticleModuleSizeScaleBySpeed":bySpeed=p;break;
     case "ParticleModuleRotationRateMultiplyLife":rateLife=p;break;
-    case "ParticleModuleVelocity":{vel+=V3(Dist(p,"StartVelocity",ef,R(16),3),default);var radial=Dist(p,"StartVelocityRadial",ef,R(17))?[0]??0;if(radial!=0&&loc.LengthSquared>1e-9){var d=loc;d.Normalize();vel+=d*radial;}break;}
+    case "ParticleModuleVelocity":
+    {
+     var launch=V3(Dist(p,"StartVelocity",ef,R(16),3),default);
+     if(inverseOwner is { } basis&&Bool(p,"bInWorldSpace")&&!Bool(p,"bApplyOwnerScale"))worldLaunch+=basis.Transform(launch);else vel+=launch;
+     var radial=Dist(p,"StartVelocityRadial",ef,R(17))?[0]??0;if(radial!=0&&loc.LengthSquared>1e-9){var d=loc;d.Normalize();vel+=d*radial;}break;
+    }
     case "ParticleModuleVelocityCone":{var angle=(Dist(p,"Angle",ef,R(16))?[0]??0)*Math.PI;var speed=Dist(p,"Velocity",ef,R(17))?[0]??0;var dir=Vec(Field(p,"Direction"),0,0,1);if(dir.LengthSquared<1e-9)dir=new(0,0,1);dir.Normalize();var side=Vector3D.CrossProduct(dir,Math.Abs(dir.Z)>.9?new(1,0,0):new(0,0,1));side.Normalize();var up=Vector3D.CrossProduct(dir,side);var th=R(18)*angle;var ph=R(19)*2*Math.PI;vel+=(dir*Math.Cos(th)+(side*Math.Cos(ph)+up*Math.Sin(ph))*Math.Sin(th))*speed;break;}
     case "ParticleModuleAcceleration":acc+=V3(Dist(p,"Acceleration",ef,R(18),3),default);break;
-    case "ParticleModuleAccelerationConstant":acc+=Vec(Field(p,"Acceleration"));break;
+    case "ParticleModuleAccelerationConstant":
+    {
+     var acceleration=Vec(Field(p,"Acceleration"));
+     if(inverseOwner is { } basis&&Bool(p,"bAlwaysInWorldSpace"))worldAcceleration+=basis.Transform(acceleration);else acc+=acceleration;
+     break;
+    }
     case "ParticleModuleAccelerationDrag":drag+=Dist(p,"DragCoefficientRaw",ef,R(19))?[0]??Dist(p,"DragCoefficient",ef,R(19))?[0]??0;break;
     case "ParticleModuleRotation":rot+=Dist(p,"StartRotation",ef,R(20))?[0]??0;break;
     case "ParticleModuleRotationRate":rotRate+=Dist(p,"StartRotationRate",ef,R(21))?[0]??0;break;
@@ -703,6 +716,12 @@ internal sealed partial class NativeVfx
   // linear drag and constant acceleration integrate in closed form, so any frame is directly seekable
   var travel=drag>1e-6?(1-Math.Exp(-drag*age))/drag:age;var position=(Point3D)(loc+vel*travel);var drift=acc*(.5*age*age);var velocityNow=vel*(drag>1e-6?Math.Exp(-drag*age):1)+acc*age;
   if(motion is not null)(position,drift,velocityNow)=Step(motion,loc,vel,age,ef,lifeSpan,R,e.LocalSpace?null:frame,sysBirth);
+  var fixedMotion=new FixedFrameParticleMotion(worldLaunch,worldAcceleration);
+  if(worldLaunch!=default||worldAcceleration!=default)
+  {
+   drift+=fixedMotion.Drift(age);var ownerVelocity=fixedMotion.Velocity(age,drag>1e-6?Math.Exp(-drag*age):1);
+   velocityNow+=e.RotationDeg.LengthSquared>1e-9?UnrotateUe(ownerVelocity,e.RotationDeg):ownerVelocity;
+  }
   var meshNow=spin.Count==0?meshRot+meshRate*age:Spin(spin,meshRot,meshRate,age,lifeSpan,R);
   // RotationRateMultiplyLife: the rate is the spawn rate times LifeMultiplier(relative time) on each 60 Hz step (UE resets the rate to
   // its base every update before multiplying)
@@ -711,6 +730,7 @@ internal sealed partial class NativeVfx
   // module's documented intent (its code is not available here)
   if(bySpeed.ValueKind==JsonValueKind.Object){var speed=velocityNow.Length;var ss=Field(bySpeed,"SpeedScale");var mx=Field(bySpeed,"MaxScale");size.X*=Math.Clamp(speed*Num(ss,"X",1),1,Math.Max(1,Num(mx,"X",1)));size.Y*=Math.Clamp(speed*Num(ss,"Y",1),1,Math.Max(1,Num(mx,"Y",1)));}
   if(e.RotationDeg.LengthSquared>1e-9){position=(Point3D)RotateUe((Vector3D)position,e.RotationDeg);velocityNow=RotateUe(velocityNow,e.RotationDeg);}position+=at is { } spawnedAt?(Vector3D)spawnedAt.Position:e.Origin;
+  if(worldLaunch!=default)position+=fixedMotion.Travel(travel);
   var required=e.Required;var columns=Math.Max(1,(int)Num(required,"SubImages_Horizontal",1));var rows=Math.Max(1,(int)Num(required,"SubImages_Vertical",1));var interp=Text(required,"InterpolationMethod")??"PSUVIM_None";
   // SubUVMovie: StartingFrame 1 = the first image, N = image N-1, 0 = a random start; a negative frame rate plays backwards (inferred)
   var images=columns*rows;if(movieFps>0&&movieStart==1)sub=age*movieFps%images;else if(movieFps!=0){var start=movieStart==0?Math.Floor(R(34)*(images-1)):Math.Min(images-1,movieStart-1);sub=((start+age*movieFps)%images+images)%images;}else if(interp.EndsWith("PSUVIM_Random",StringComparison.Ordinal)||interp.EndsWith("PSUVIM_Random_Blend",StringComparison.Ordinal))sub=Math.Floor(R(29)*images);else if(sub<0)sub=interp.EndsWith("PSUVIM_None",StringComparison.Ordinal)?-1:rel*images;

@@ -66,8 +66,8 @@ internal static partial class NativeVfxScene
  }
  // Target: the world point (UE space) a Beam2 emitter's user-set target follows (the owning blueprint sets it); beams without one are
  // not drawn.
- sealed class Owner(Func<double,Matrix3D> at,double age,double stopAge,int seed,string source,Func<double,Point3D>? target=null)
- {internal Func<double,Matrix3D> At=>at;internal double Age=>age;internal double StopAge=>stopAge;internal int Seed=>seed;internal string Source=>source;internal Func<double,Point3D>? Target=>target;}
+ sealed class Owner(Func<double,Matrix3D> at,double age,double stopAge,int seed,string source,Func<double,Point3D>? target=null,bool fixedTransform=false)
+ {internal Func<double,Matrix3D> At=>at;internal double Age=>age;internal double StopAge=>stopAge;internal int Seed=>seed;internal string Source=>source;internal Func<double,Point3D>? Target=>target;internal bool FixedTransform=>fixedTransform;}
  internal static IReadOnlyList<Part> World(ReplayFrame frame,ICollection<string>? notes=null)
  {
   var parts=new List<Part>();if(!Enabled)return parts;var vfx=NativeVfx.LoadBundled();var data=AbilityData.LoadBundled();var t=frame.TimeMs;using var auditOff=NativeVfx.CacheAuditOff();using var particleScope=BeginParticleSamples(frame,vfx);

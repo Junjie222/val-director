@@ -416,7 +416,7 @@ internal static partial class NativeVfxScene
     {
      var template=ally==true?sp.Ally??sp.Enemy:sp.Enemy??sp.Ally;if(vfx.System(template) is not { } system)continue;var local=Trs(sp.Location*scale,sp.RotationDeg,sp.Scale*scale);
      Func<double,Matrix3D> place;var begin=start;if(when!=FxcWhen.End)place=s=>{var m=local;m.Append(at(Math.Min(begin+s,stop)));return m;};else{var fixedAt=local;fixedAt.Append(at(Math.Min(start,Math.Max(0,stop))));place=_=>fixedAt;}
-     AddSystem(parts,vfx,system,new(place,a,length,o.ActorGuid*131+k*17+sp.Component.Length,o.ClassPath+" / "+property+" / "+template),eye,false);
+     AddSystem(parts,vfx,system,new(place,a,length,o.ActorGuid*131+k*17+sp.Component.Length,o.ClassPath+" / "+property+" / "+template,fixedTransform:when==FxcWhen.End),eye,false);
     }
     notes?.Add($"{o.ClassPath} #{o.ActorGuid}: '{property}' {fxcPath.Split('/')[^1]} ({when}, window {start:0.###}+{length:0.###} s, inferred from the property name{(scale!=1?$", scale {scale:0.###}":"")})");
    }

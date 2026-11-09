@@ -9,7 +9,7 @@ internal static partial class NativeVfxScene
  const int ParticleCacheSystems=64,ParticleCacheParticles=8192;
  const int MeshCacheEntries=64,MeshCacheBytes=16*1024*1024;
  readonly record struct ParticleCacheFrame(NativeVfx Data,string ReplaySha,long Time,int Viewer,int Player,PovKind Pov,bool Required,bool Kill,bool AuditOff,bool Tar,bool FullMask,bool KitStates);
- readonly record struct ParticleCacheKey(NativeVfx.ParticleSystemData System,string Source,int Seed,double Age,double Stop,bool? Ally,bool Audit,bool Kill,Matrix3D Transform);
+ readonly record struct ParticleCacheKey(NativeVfx.ParticleSystemData System,string Source,int Seed,double Age,double Stop,bool? Ally,bool Audit,bool Kill,Matrix3D Transform,bool FixedWorldMotion);
  readonly record struct CameraMeshKey(NativeVfx.MeshSection Section,Matrix3D Transform,NativeVfx.Surface Surface,double? Scroll);
  readonly record struct CameraMesh(float[] Vertices,Vector3D Centroid);
  [ThreadStatic] static Dictionary<ParticleCacheKey,IReadOnlyList<NativeVfx.Particle>>? particleSamples;
@@ -42,9 +42,10 @@ internal static partial class NativeVfxScene
  }
  static IReadOnlyList<NativeVfx.Particle> CameraParticles(NativeVfx vfx,NativeVfx.ParticleSystemData system,Owner owner,bool? ally,Matrix3D now)
  {
-  var key=new ParticleCacheKey(system,owner.Source,owner.Seed,owner.Age,owner.StopAge,ally,NativeVfx.InAuditContext,killOnDeactivate,now);
+  var fixedWorldMotion=owner.FixedTransform&&NativeVfx.FixedWorldMotionOn;
+  var key=new ParticleCacheKey(system,owner.Source,owner.Seed,owner.Age,owner.StopAge,ally,NativeVfx.InAuditContext,killOnDeactivate,now,fixedWorldMotion);
   if(particleSampleScope&&particleSamples!.TryGetValue(key,out var found)){ParticleSampleCacheHits++;return found;}
-  var live=vfx.Evaluate(system,owner.Age,owner.Seed,owner.StopAge,path:s=>owner.At(s).Transform(new Point3D()),ally:ally,frame:owner.At);ParticleSampleCacheMisses++;
+  var live=vfx.Evaluate(system,owner.Age,owner.Seed,owner.StopAge,path:s=>owner.At(s).Transform(new Point3D()),ally:ally,frame:owner.At,fixedWorldMotion:fixedWorldMotion);ParticleSampleCacheMisses++;
   if(particleSampleScope&&particleSamples!.Count<ParticleCacheSystems&&live.Count<=ParticleCacheParticles-particleSampleCount){particleSamples.Add(key,live);particleSampleCount+=live.Count;}
   return live;
  }
