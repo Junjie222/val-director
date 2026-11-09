@@ -1,0 +1,26 @@
+# Changelog
+
+Valorant Director is a pre-alpha source preview. Entries describe what changed and what was checked; "checked off-screen" means the automated checks and rendered frames in this repository's test runners, not a hands-on session.
+
+## 0.1.0 pre-alpha (unreleased)
+
+### Added
+
+- **Odin and Outlaw.** Both guns are drawn from their own assets in first person (idle and fire) and third person. Third person borrows the Ares and Marshal hold animations until their own are exported. Equip, reload, aim and the Odin's magazine are not included yet. `MVM_RESTORED_GUNS_OFF=1` leaves both undrawn.
+- **Select several campath keys.** Drag empty space in the campath lane to highlight keys; Shift or Ctrl adds to the selection; Delete removes the selection in one undoable step.
+- **Shot render range.** A Shot render runs from the first campath key to the last. A Player POV render still uses the work area, as does a campath with fewer than two keys. `MVM_SHOT_RANGE_WORK_AREA=1` restores the work area for Shot renders.
+- **Version on the start screen.**
+- Hush and Fade appear under their display names.
+- Recorded ability effect packs are found under the folders listed in `MVM_DATA_ROOTS`.
+
+### Changed
+
+- Scene keys hold their first value before the first key and their last value after the last key.
+- Recorded movement modes are read per pawn lifetime, so a replacement character does not inherit the earlier one's state.
+- Class names recorded by newer replays (for example `AssaultRifle_AK`, `LugerPistol`) resolve to their weapon.
+
+### Known gaps
+
+- Frenzy, Stinger, Bucky and Judge are not drawn.
+- Most agent abilities are not reconstructed. Game audio is not recovered.
+- Map and agent data must be prepared from your own install; the preparation workflow is not complete.
