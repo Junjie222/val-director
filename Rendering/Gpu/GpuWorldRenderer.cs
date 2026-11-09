@@ -162,14 +162,22 @@ SourceLighting.Light? sourceLight;
    vec4 c0=vec4(-1.0,-0.0275,-0.572,0.022),c1=vec4(1.0,0.0425,1.04,-0.04);vec4 q=r*c0+c1;float a004=min(q.x*q.x,exp2(-9.28*ndv))*q.x+q.y;vec2 AB=vec2(-1.04,1.04)*a004+q.zw;
    return (90.0/255.0)*env*(F0*AB.x+AB.y)*ao;
   }
-  vec3 applyFogWith(vec3 c,vec3 fogColor,vec3 fogDirColor){
-   if(!uFog)return c;
+  void fogTerms(vec3 fogDirColor,out float factor,out vec3 dirIn){
    vec3 ray=vWorldPosition-uEye;float len=max(length(ray),1e-3);float originTerms=uFogCollapsed;float rayZ=ray.z;float rayLen=len;
    if(uFogStart>0.0){float t=uFogStart/len;float exZ=t*ray.z;rayLen=max((1.0-t)*len,0.0);rayZ=ray.z-exZ;originTerms=uFogDensity*exp2(-max(-127.0,uFogFalloff*(uEye.z+exZ-uFogHeight)));}
    float falloff=max(-127.0,uFogFalloff*rayZ);float lineIntegral=abs(falloff)>0.01?(1.0-exp2(-falloff))/falloff:0.69314718-0.24022651*falloff;
-   float integral=originTerms*lineIntegral;float factor=max(clamp(exp2(-integral*rayLen),0.0,1.0),uFogMinOpacity);
-   vec3 dirIn=fogDirColor*pow(clamp(dot(ray/len,-normalize(uLightDirection)),0.0,1.0),4.0)*(1.0-clamp(exp2(-integral*max(rayLen-10000.0,0.0)),0.0,1.0));
+   float integral=originTerms*lineIntegral;factor=max(clamp(exp2(-integral*rayLen),0.0,1.0),uFogMinOpacity);
+   dirIn=fogDirColor*pow(clamp(dot(ray/len,-normalize(uLightDirection)),0.0,1.0),4.0)*(1.0-clamp(exp2(-integral*max(rayLen-10000.0,0.0)),0.0,1.0));
+  }
+  vec3 applyFogWith(vec3 c,vec3 fogColor,vec3 fogDirColor){
+   if(!uFog)return c;
+   float factor;vec3 dirIn;fogTerms(fogDirColor,factor,dirIn);
    return c*factor+fogColor*(1.0-factor)+dirIn;
+  }
+  vec3 applyFogPremultiplied(vec3 emission,vec3 fogColor,vec3 fogDirColor,float coverage){
+   if(!uFog)return emission;
+   float factor;vec3 dirIn;fogTerms(fogDirColor,factor,dirIn);
+   return emission*factor+(fogColor*(1.0-factor)+dirIn)*coverage;
   }
   vec3 applyFog(vec3 c){return applyFogWith(c,uFogColor,uFogDirColor);}
   vec3 atmMraShade(vec3 albedo,vec2 uv){

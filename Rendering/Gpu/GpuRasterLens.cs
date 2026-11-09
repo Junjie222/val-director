@@ -220,9 +220,9 @@ sealed partial class GpuWorldRenderer
     V("uEye",new(camera.X,camera.Y,camera.Z));V("uForward",basis.Forward);V("uRight",right);V("uUp",basis.Up);GL.Uniform1(U("uTanH"),(float)tanH);GL.Uniform1(U("uTanV"),(float)tanV);
     var range=s.DustRangeM*100;var cell=range/10;var time=timeMs/1000d%10000;var flow=s.DustFlowAt(time);GL.Uniform3(U("uDustFlow"),(float)flow.X,(float)flow.Y,(float)flow.Z);GL.Uniform1(U("uDustRate"),(float)s.DustSwayRate);GL.Uniform3(U("uDustBase"),(int)Math.Floor((camera.X-flow.X)/cell)-10,(int)Math.Floor((camera.Y-flow.Y)/cell)-10,(int)Math.Floor((camera.Z-flow.Z-time*2)/cell)-10);
     GL.Uniform1(U("uDustRange"),(float)range);GL.Uniform1(U("uDustCell"),(float)cell);GL.Uniform1(U("uDustRadius"),(float)(s.DustSizeMm/20));GL.Uniform1(U("uDustAmount"),(float)s.DustAmount);GL.Uniform1(U("uDustGain"),(float)(s.DustBrightness*sunStrength));GL.Uniform1(U("uDustTime"),(float)time);GL.Uniform3(U("uAirTint"),(float)tint.R,(float)tint.G,(float)tint.B);
-    GL.GetInteger(GetPName.BlendSrcRgb,out var sourceRgb);GL.GetInteger(GetPName.BlendDstRgb,out var targetRgb);GL.GetInteger(GetPName.BlendSrcAlpha,out var sourceAlpha);GL.GetInteger(GetPName.BlendDstAlpha,out var targetAlpha);GL.GetInteger(GetPName.BlendEquationRgb,out var equationRgb);GL.GetInteger(GetPName.BlendEquationAlpha,out var equationAlpha);
+    var blend=CaptureBlendState();
     try{GL.Enable(EnableCap.Blend);GL.BlendEquation(BlendEquationMode.FuncAdd);GL.BlendFunc(BlendingFactor.One,BlendingFactor.One);GL.BindVertexArray(fxVao);GL.DrawArraysInstanced(PrimitiveType.Triangles,0,6,21*21*21);}
-    finally{GL.BlendFuncSeparate((BlendingFactorSrc)sourceRgb,(BlendingFactorDest)targetRgb,(BlendingFactorSrc)sourceAlpha,(BlendingFactorDest)targetAlpha);GL.BlendEquationSeparate((BlendEquationMode)equationRgb,(BlendEquationMode)equationAlpha);GL.Disable(EnableCap.Blend);}
+    finally{blend.Restore();}
     }
     finally{GL.ActiveTexture(TextureUnit.Texture15);GL.BindTexture(TextureTarget.Texture2D,priorCover);GL.ActiveTexture(TextureUnit.Texture16);GL.BindTexture(TextureTarget.Texture3D,priorLamps);GL.ActiveTexture(TextureUnit.Texture0);}
    }

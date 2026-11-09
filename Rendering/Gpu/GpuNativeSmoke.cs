@@ -98,13 +98,16 @@ sealed partial class GpuWorldRenderer
  // Raster: inserted before the fragment shader's main(); FX mode 4 calls smokeFragment (colour and dual-source blend factor).
  const string SmokeRasterGlsl="\n#define SMK(s,uv) texture(s,uv)\nuniform vec4 uSmk[16];uniform float uSmkTime;uniform bool uSmkLinearBlend,uSmkExact;uniform sampler2D uSmkBackdrop,uSmkInvLut;uniform ivec2 uSmkOrigin;\n"+SmokeLookGlsl+"\n"+"""
   float smkInv(float d){return texture(uSmkInvLut,vec2((clamp(d,0.0,1.0)*1023.0+0.5)/1024.0,0.5)).r;}
+  vec4 smokeLinearOutput(vec3 emission,float coverage){
+   return vec4(applyFogPremultiplied(emission,uFogColorLinear,uFogDirLinear,coverage)*uExposure,coverage);}
   bool smokeFragment(out vec4 c,out vec4 k){
    vec4 s=smokeLook(uFxDetailTexture,uFxFlowTexture,uFxGradientTexture,uFxAlphaTexture,uSmk,vUv,normalize(vNormal),normalize(uEye-vWorldPosition),vWorldPosition,uSmkTime);
-   vec3 E=max(s.rgb,vec3(0.0));float a=clamp(s.a,0.0,1.0);vec3 C=E/max(a,1e-4);k=vec4(a);
+   vec3 E=max(s.rgb,vec3(0.0));float a=clamp(s.a,0.0,1.0);k=vec4(a);
    if(mod(uSmk[13].z,2.0)>0.5){c=vec4(toneOut(applyFogWith(E,uFogColorLinear,uFogDirLinear)*uExposure),1.0);k=vec4(1.0);return s.a>=uSmk[13].y;}
    bool keep=s.a>0.002||max(s.r,max(s.g,s.b))>0.0005;
    // A linear target composites emitted radiance directly; no display inversion or affine approximation.
-   if(uHdrOutput){c=vec4(applyFogWith(C,uFogColorLinear,uFogDirLinear)*a*uExposure,a);k=vec4(a);return keep;}
+   if(uHdrOutput){c=smokeLinearOutput(E,a);return keep;}
+   vec3 C=E/max(a,1e-4);
    // Translucent layers composite as the tracer does, in linear HDR: h(F + (1 - a) B), h the ACES tonemap, F the fogged emission and B
    // the scene behind (after exposure). The raster target is display-referred: a one-sided layer (uSmkExact) reads the pixels behind it
    // (copied before the draw) and inverts them through the tonemap's grey response (uSmkInvLut, refined twice so that coloured pixels
@@ -128,7 +131,7 @@ sealed partial class GpuWorldRenderer
    Mat m=mats[t.w];float w0=1.0-b.x-b.y;vec3 ns=normalize(verts[t.x*3u+1u].xyz*w0+verts[t.y*3u+1u].xyz*b.x+verts[t.z*3u+1u].xyz*b.y);int base=int(m.info.y+0.5);vec4 p[16];for(int i=0;i<16;i++)p[i]=smk[base+i];
    return smokeLook(sampler2D(m.albedo),sampler2D(m.normal),sampler2D(m.mra),sampler2D(m.emask),p,triUv(t,b),ns,-d,o+d*th,uSmkTime);}
   """+"\n";
- int smkLoc=-1,smkTimeLoc=-1,smkBlendLoc=-1,smkExactLoc=-1,smkBackdropLoc=-1,smkInvLutLoc=-1,smkOriginLoc=-1;float smokeTime;bool smokeDualSource;
+ int smkLoc=-1,smkTimeLoc=-1,smkBlendLoc=-1,smkExactLoc=-1,smkBackdropLoc=-1,smkInvLutLoc=-1,smkOriginLoc=-1;float smokeTime;
  int smokeBackdropFbo,smokeBackdropTex,smokeBackdropW,smokeBackdropH,smokeInvLut;bool smokeBackdropDeep;readonly List<float> traceSmokeParams=[];int traceSmokeBuffer;
  void InitNativeSmoke(){smkLoc=GL.GetUniformLocation(program,"uSmk");smkTimeLoc=GL.GetUniformLocation(program,"uSmkTime");smkBlendLoc=GL.GetUniformLocation(program,"uSmkLinearBlend");smkExactLoc=GL.GetUniformLocation(program,"uSmkExact");smkBackdropLoc=GL.GetUniformLocation(program,"uSmkBackdrop");smkInvLutLoc=GL.GetUniformLocation(program,"uSmkInvLut");smkOriginLoc=GL.GetUniformLocation(program,"uSmkOrigin");}
  // Raster translucent smoke layers composite in linear HDR (backdrop copy, or the dual-source fit for two-sided layers; SmokeRasterGlsl);
@@ -185,12 +188,14 @@ sealed partial class GpuWorldRenderer
  internal int LastSmokeLinearDraws {get;private set;}internal int LastSmokeBackdropCopies {get;private set;}internal int LastSmokePlainDraws {get;private set;}
  void SetSmoke(NativeVfx.SmokeInstance smoke)
  {
-  if(activeDisplayMode!=ViewportDisplayMode.Lit){GL.BlendFunc(BlendingFactor.SrcAlpha,BlendingFactor.OneMinusSrcAlpha);lastNativeAdditive=null;lastFxMaterial=null;LastSmokePlainDraws++;return;}
+  if(activeDisplayMode!=ViewportDisplayMode.Lit){Blend(BlendingFactor.SrcAlpha,BlendingFactor.OneMinusSrcAlpha);lastNativeAdditive=null;lastFxMaterial=null;LastSmokePlainDraws++;return;}
   var linear=SmokeLinearBlend;var exact=linear&&!HdrOutput&&translucentPass&&!smoke.Look.Shell&&!smoke.Look.TwoSided;if(exact){SmokeBackdrop();LastSmokeBackdropCopies++;}if(linear)LastSmokeLinearDraws++;
   var (a,b,lut,noise)=SmokeTextures(smoke.Look);
   GL.ActiveTexture(TextureUnit.Texture11);GL.BindTexture(TextureTarget.Texture2D,a);GL.ActiveTexture(TextureUnit.Texture12);GL.BindTexture(TextureTarget.Texture2D,b);GL.ActiveTexture(TextureUnit.Texture13);GL.BindTexture(TextureTarget.Texture2D,lut);GL.ActiveTexture(TextureUnit.Texture14);GL.BindTexture(TextureTarget.Texture2D,noise);GL.ActiveTexture(TextureUnit.Texture0);
   GL.Uniform1(fxDetailTextureLoc,11);GL.Uniform1(fxFlowLoc,12);GL.Uniform1(fxGradientLoc,13);GL.Uniform1(fxAlphaLoc,14);GL.Uniform4(smkLoc,16,smoke.Params);GL.Uniform1(smkTimeLoc,smokeTime);GL.Uniform1(smkBlendLoc,linear?1:0);GL.Uniform1(smkExactLoc,exact?1:0);
-  if(linear){GL.BlendFuncSeparate(BlendingFactorSrc.One,BlendingFactorDest.OneMinusSrc1Color,BlendingFactorSrc.One,BlendingFactorDest.OneMinusSrc1Alpha);smokeDualSource=true;}else GL.BlendFunc(BlendingFactor.One,BlendingFactor.OneMinusSrcAlpha);lastNativeAdditive=null;lastFxMaterial=null;
+  if(linear&&!HdrOutput)GL.BlendFuncSeparate(BlendingFactorSrc.One,BlendingFactorDest.OneMinusSrc1Color,BlendingFactorSrc.One,BlendingFactorDest.OneMinusSrc1Alpha);
+  else Blend(BlendingFactor.One,BlendingFactor.OneMinusSrcAlpha);
+  lastNativeAdditive=null;lastFxMaterial=null;
  }
  // Trace material record (kind 9): albedo/normal/mra/emask handles carry the look's A/B/LUT/noise textures; color.r = shell, color.a = clip;
  // info = (9, parameter base in SSBO 10, double-sided (one-sided looks are culled per eye on the CPU), 0).

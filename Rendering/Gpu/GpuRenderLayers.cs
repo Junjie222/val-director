@@ -34,4 +34,23 @@ sealed partial class GpuWorldRenderer
   var additive=destination==BlendingFactor.One;
   GL.BlendFuncSeparate((BlendingFactorSrc)source,(BlendingFactorDest)destination,additive?BlendingFactorSrc.Zero:BlendingFactorSrc.One,additive?BlendingFactorDest.One:BlendingFactorDest.OneMinusSrcAlpha);
  }
+ readonly record struct RasterBlendState(int SourceRgb,int DestinationRgb,int SourceAlpha,int DestinationAlpha,int EquationRgb,int EquationAlpha,bool Enabled)
+ {
+  internal void Restore()
+  {
+   GL.BlendFuncSeparate((BlendingFactorSrc)SourceRgb,(BlendingFactorDest)DestinationRgb,(BlendingFactorSrc)SourceAlpha,(BlendingFactorDest)DestinationAlpha);
+   GL.BlendEquationSeparate((BlendEquationMode)EquationRgb,(BlendEquationMode)EquationAlpha);
+   if(Enabled)GL.Enable(EnableCap.Blend);else GL.Disable(EnableCap.Blend);
+  }
+ }
+ static RasterBlendState CaptureBlendState()
+ {
+  GL.GetInteger(GetPName.BlendSrcRgb,out var sourceRgb);
+  GL.GetInteger(GetPName.BlendDstRgb,out var destinationRgb);
+  GL.GetInteger(GetPName.BlendSrcAlpha,out var sourceAlpha);
+  GL.GetInteger(GetPName.BlendDstAlpha,out var destinationAlpha);
+  GL.GetInteger(GetPName.BlendEquationRgb,out var equationRgb);
+  GL.GetInteger(GetPName.BlendEquationAlpha,out var equationAlpha);
+  return new(sourceRgb,destinationRgb,sourceAlpha,destinationAlpha,equationRgb,equationAlpha,GL.IsEnabled(EnableCap.Blend));
+ }
 }

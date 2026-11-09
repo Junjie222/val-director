@@ -55,13 +55,24 @@ sealed partial class GpuWorldRenderer
  }
  void DrawNativeVfxParts(IReadOnlyList<NativeVfxScene.Part> parts)
  {
+  var blend=CaptureBlendState();
+  GL.GetInteger(GetPName.DepthWritemask,out var depthWrite);
+  var colourWrite=new int[4];GL.GetInteger(GetPName.ColorWritemask,colourWrite);
   GL.UseProgram(program);GL.Uniform1(actorEnabledLoc,0);if(volume is not null)GL.Uniform1(volumeLitLoc,0);ResetDrawState();var wasTranslucent=translucentPass;
   try
   {
+   GL.BlendEquation(BlendEquationMode.FuncAdd);
    SetLayerGroup(LayerEffects);translucentPass=false;foreach(var part in parts.Where(p=>p.Lit||p.Shell))DrawMesh(NativeVfxMeshFor(part));
-   translucentPass=true;if(layerMask is null&&!hdrOutput&&Environment.GetEnvironmentVariable("MVM_VFX_ALPHA_WRITE")!="1")GL.ColorMask(true,true,true,false);if(layerMask is not {Data:true})foreach(var part in parts.Where(p=>!p.Lit&&!p.Shell)){if(part.ReverseDepth)GL.DepthFunc(DepthFunction.Greater);try{DrawMesh(NativeVfxMeshFor(part));}finally{if(part.ReverseDepth)GL.DepthFunc(DepthFunction.Lequal);}}
+   translucentPass=true;if(layerMask is null&&!hdrOutput&&Environment.GetEnvironmentVariable("MVM_VFX_ALPHA_WRITE")!="1")GL.ColorMask(colourWrite[0]!=0,colourWrite[1]!=0,colourWrite[2]!=0,false);if(layerMask is not {Data:true})foreach(var part in parts.Where(p=>!p.Lit&&!p.Shell)){if(part.ReverseDepth)GL.DepthFunc(DepthFunction.Greater);try{DrawMesh(NativeVfxMeshFor(part));}finally{if(part.ReverseDepth)GL.DepthFunc(DepthFunction.Lequal);}}
   }
-  finally{translucentPass=wasTranslucent;GL.ColorMask(true,true,true,true);GL.DepthMask(true);ResetDrawState();if(smokeDualSource){GL.BlendFunc(BlendingFactor.One,BlendingFactor.OneMinusSrcAlpha);smokeDualSource=false;}}
+  finally
+  {
+   translucentPass=wasTranslucent;
+   GL.ColorMask(colourWrite[0]!=0,colourWrite[1]!=0,colourWrite[2]!=0,colourWrite[3]!=0);
+   GL.DepthMask(depthWrite!=0);
+   blend.Restore();
+   ResetDrawState();
+  }
  }
  internal void DrawNativeVfx(ReplayFrame frame)
  {
