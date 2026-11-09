@@ -19,6 +19,10 @@ Valorant Director is a pre-alpha source preview. Entries describe what changed a
 - Recorded movement modes are read per pawn lifetime, so a replacement character does not inherit the earlier one's state.
 - Class names recorded by newer replays (for example `AssaultRifle_AK`, `LugerPistol`) resolve to their weapon.
 
+### Fixed
+
+- Clove's hair no longer has see-through holes where the hair clips are. Its texture alpha is a highlight mask, not opacity, and the game's material is opaque. `MVM_NATIVE_BLEND_OVERRIDES_OFF=1` loads it as before.
+
 ### Known gaps
 
 - Frenzy, Stinger, Bucky and Judge are not drawn.

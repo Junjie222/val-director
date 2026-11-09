@@ -102,7 +102,7 @@ public sealed class GltfScene
   try{Preflight(bytes);}catch(JsonException error){throw new InvalidDataException("Invalid GLB JSON chunk.",error);}
   try
   {
-   using var stream=new MemoryStream(bytes,false);var model=ModelRoot.ReadGLB(stream,new ReadSettings{Validation=SharpGLTF.Validation.ValidationMode.Strict});
+   using var stream=new MemoryStream(bytes,false);var model=ModelRoot.ReadGLB(stream,new ReadSettings{Validation=SharpGLTF.Validation.ValidationMode.Strict});NativeBlendOverrides.Apply(model);
    if(model.LogicalSkins.Count>0||model.LogicalAnimations.Count>0)throw new InvalidDataException("This importer supports static scenes; skinning and animation are not supported.");
    var scene=model.DefaultScene??model.LogicalScenes.FirstOrDefault()??throw new InvalidDataException("GLB has no scene.");var result=new GltfScene{Name=displayName??Path.GetFileNameWithoutExtension(path),ScopeNote=ReadScopeNote(bytes),SourceSha256=sha,SourceMap=map};var cameraRelative=ReadCameraRelativeNodes(bytes);var replayBolt=ReadReplayBoltNode(bytes);var visited=new HashSet<Node>();var materials=new Dictionary<SharpGLTF.Schema2.Material,System.Windows.Media.Media3D.Material>();long decodedPixels=0;
    var farVistas=MapFarVista.AppliesTo(map,path,scale)?ReadFarVistaNodes(bytes,map!.FarVistas):[];
@@ -425,7 +425,7 @@ public sealed class GltfScene
    // Trade-off (documented): SharpGLTF Strict validation costs 0.4-1.1 s on the replay scene and is skipped ONLY for these
    // SHA-256-pinned bytes, which every earlier build accepted under Strict; Skip reads identical geometry and image bytes from
    // them (launch-perf harness S2/S3, --verify-startup). Every other GLB, including any changed replay scene, stays Strict.
-   using var stream=new MemoryStream(bytes,false);var model=ModelRoot.ReadGLB(stream,new ReadSettings{Validation=pinned?SharpGLTF.Validation.ValidationMode.Skip:SharpGLTF.Validation.ValidationMode.Strict});
+   using var stream=new MemoryStream(bytes,false);var model=ModelRoot.ReadGLB(stream,new ReadSettings{Validation=pinned?SharpGLTF.Validation.ValidationMode.Skip:SharpGLTF.Validation.ValidationMode.Strict});NativeBlendOverrides.Apply(model);
    if(model.LogicalSkins.Count>0||model.LogicalAnimations.Count>0)throw new InvalidDataException("This importer supports static scenes; skinning and animation are not supported.");
    var scene=model.DefaultScene??model.LogicalScenes.FirstOrDefault()??throw new InvalidDataException("GLB has no scene.");var root=json.RootElement;var result=new GltfScene{Name=displayName??Path.GetFileNameWithoutExtension(path),ScopeNote=ScopeNoteOf(root),SourceSha256=sha,SourceMap=map};var cameraRelative=CameraRelativeNodesOf(root);var replayBolt=ReplayBoltNodeOf(root);
    progress?.Invoke("map glTF parsed");
