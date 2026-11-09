@@ -650,7 +650,7 @@ static class Program
         const string vistaLevel = "ShooterGame/Content/Maps/Fixture/Fixture_Art_Vista.umap";
         const string vistaOwner = "StaticMeshActor_FarFixture";
         const string vistaComponent = "StaticMeshComponent0";
-        string VistaScene(string folder, float distance, bool duplicateSource = false)
+        string VistaScene(string folder, float distance, bool duplicateSource = false, float[]? firstMatrix = null)
         {
             Directory.CreateDirectory(folder);
             var path = Path.Combine(folder, "world.glb");
@@ -658,7 +658,7 @@ static class Program
                 mvmSourceComponent = vistaComponent, mvmInstanceIndex = 0 };
             var nodes = new List<object>
             {
-                new { mesh = 0 },
+                firstMatrix is null ? new { mesh = 0 } : new { mesh = 0, matrix = firstMatrix },
                 new { mesh = 0, translation = new[] { distance, 0f, 0f }, extras }
             };
             if (duplicateSource) nodes.Add(new { mesh = 0, translation = new[] { distance, 0f, 10f }, extras });
@@ -959,6 +959,43 @@ static class Program
             Environment.SetEnvironmentVariable("MVM_RECORDED_VFX_MANIFEST_SHA256", previousRecordedPin);
             resetPacks.Invoke(null, null);
         }
+
+        var validateRecorded = nativeType.GetMethod("ValidateRecordedAssets", All)!;
+        string RecordedMeshBundle(string folder, float[]? firstMatrix)
+        {
+            var glb = VistaScene(folder, 1, firstMatrix: firstMatrix);
+            const string mesh = "/Game/Fixture/SM_RecordedMaterialFixture";
+            var metadata = Path.Combine(folder, "native-vfx.json");
+            File.WriteAllText(metadata, JsonSerializer.Serialize(new
+            {
+                schema = "mvm-native-vfx-1", actors = new { }, materials = new { }, particles = new { },
+                meshes = new Dictionary<string, object> { [mesh] = new { file = Path.GetFileName(glb), slots = Array.Empty<string>() } }
+            }));
+            string Digest(string file) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(file)));
+            var metadataPin = Digest(metadata);
+            var manifest = Path.Combine(folder, "manifest.json");
+            File.WriteAllText(manifest, JsonSerializer.Serialize(new Dictionary<string, object>
+            {
+                ["replay_builds"] = new[] { newBuild }, ["native-vfx.json"] = metadataPin,
+                ["files"] = new[] { new { file = Path.GetFileName(metadata), sha256 = metadataPin },
+                    new { file = Path.GetFileName(glb), sha256 = Digest(glb) } }
+            }));
+            return Digest(manifest);
+        }
+        var validRecordedMesh = Path.Combine(output, "valid-recorded-vfx-mesh");
+        var validRecordedPin = RecordedMeshBundle(validRecordedMesh, null);
+        var recordedMeshReport = validateRecorded.Invoke(null, [validRecordedMesh, validRecordedPin, newBuild])!;
+        Check("Recorded effect asset validation accepts a pinned valid mesh",
+            (string?)recordedMeshReport.GetType().GetProperty("Status", All)!.GetValue(recordedMeshReport) == "passed" &&
+            (int?)recordedMeshReport.GetType().GetProperty("Meshes", All)!.GetValue(recordedMeshReport) == 1);
+        var shearedRecordedMesh = Path.Combine(output, "sheared-recorded-vfx-mesh");
+        var shearedRecordedPin = RecordedMeshBundle(shearedRecordedMesh, [1, 0, 0, 0, .5f, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+        Exception? rejectedRecordedMesh = null;
+        try { _ = validateRecorded.Invoke(null, [shearedRecordedMesh, shearedRecordedPin, newBuild]); }
+        catch (TargetInvocationException error) { rejectedRecordedMesh = error.InnerException; }
+        Check("Recorded effect asset validation rejects a pin-correct non-decomposable mesh",
+            rejectedRecordedMesh is InvalidDataException && rejectedRecordedMesh.Message.Contains("world.glb", StringComparison.Ordinal),
+            rejectedRecordedMesh?.Message);
 
         // Native sequence planning reads a real tiny project, but stops before
         // PrepareSequence constructs a stage or render target.

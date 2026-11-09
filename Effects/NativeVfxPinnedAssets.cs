@@ -2,6 +2,8 @@ using System.Buffers.Binary;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text.Json;
+using SharpGLTF.Schema2;
+using SharpGLTF.Validation;
 
 namespace ValorantMvm;
 
@@ -78,10 +80,14 @@ internal sealed partial class NativeVfx
    foreach(var file in files.Keys)
    {
     if(file.Equals("native-vfx.json",StringComparison.OrdinalIgnoreCase))continue;
+    if(file.EndsWith(".glb",StringComparison.OrdinalIgnoreCase))
+    {
+     _=ReadMesh(file);
+     continue;
+    }
     using var stream=Path.GetExtension(file).ToLowerInvariant() switch
     {
      ".png"=>OpenTexture(TexturePath(file)),
-     ".glb"=>OpenMesh(file),
      ".json"=>Open(file,16<<20),
      _=>throw new InvalidDataException("Recorded VFX assets contain an unsupported file type.")
     };
@@ -178,7 +184,17 @@ internal sealed partial class NativeVfx
    _=Pin(relative);
   }
 
-  internal Stream OpenMesh(string relative)
+  internal ModelRoot ReadMesh(string relative)
+  {
+   using var stream=OpenMesh(relative);
+   try { return ModelRoot.ReadGLB(stream,new ReadSettings{Validation=ValidationMode.Strict}); }
+   catch(ModelException error)
+   {
+    throw new InvalidDataException("Native VFX GLB failed validation: "+relative+". "+error.Message,error);
+   }
+  }
+
+  Stream OpenMesh(string relative)
   {
    RequireMeshPin(relative);
    var stream=Open(relative,64<<20);

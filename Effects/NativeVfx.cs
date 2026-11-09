@@ -888,8 +888,14 @@ internal sealed partial class NativeVfx
   if(path is null)return null;if(meshes.TryGetValue(path,out var cached))return cached;MeshData? result=null;
   if(meshFiles.TryGetValue(path,out var entry))
   {
-   using var stream=pinnedAssets is { } pins?pins.OpenMesh(entry.File):File.OpenRead(LegacyAssetPath(entry.File,"mesh"));
-   var model=ModelRoot.ReadGLB(stream,new ReadSettings{Validation=pinnedAssets is null?SharpGLTF.Validation.ValidationMode.Skip:SharpGLTF.Validation.ValidationMode.Strict});var sections=new List<MeshSection>();var min=new Point3D(double.MaxValue,double.MaxValue,double.MaxValue);var max=new Point3D(double.MinValue,double.MinValue,double.MinValue);
+   ModelRoot model;
+   if(pinnedAssets is { } pins)model=pins.ReadMesh(entry.File);
+   else
+   {
+    using var stream=File.OpenRead(LegacyAssetPath(entry.File,"mesh"));
+    model=ModelRoot.ReadGLB(stream,new ReadSettings{Validation=SharpGLTF.Validation.ValidationMode.Skip});
+   }
+   var sections=new List<MeshSection>();var min=new Point3D(double.MaxValue,double.MaxValue,double.MaxValue);var max=new Point3D(double.MinValue,double.MinValue,double.MinValue);
    foreach(var node in model.LogicalNodes.Where(n=>n.Mesh is not null))
    {
     var world=node.WorldMatrix;Matrix4x4.Invert(world,out var inverse);var normalMatrix=Matrix4x4.Transpose(inverse);
