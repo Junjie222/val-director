@@ -186,6 +186,7 @@ internal sealed partial class NativeVfx
  }
  internal static bool RequiredGate=>Environment.GetEnvironmentVariable("MVM_VFX_REQUIRED_GATE")=="1";
  internal static bool KillOnDeactivateOn=>Environment.GetEnvironmentVariable("MVM_VFX_KILL_ON_DEACTIVATE_OFF")!="1";
+ internal static bool AuthoredProjectedDecal(JsonElement typeData)=>Text(typeData,"type")=="ParticleModuleTypeDataMesh"&&Bool(Props(typeData),"bIsDecal");
  static ParticleSystemData ParseSystem(string path,JsonElement emitters,Func<string,bool> meshKnown,JsonElement namedSlots=default)
  {
    var list=new List<Emitter>();var i=0;var disabled=0;
@@ -200,7 +201,10 @@ internal sealed partial class NativeVfx
     // Beam2 without an enabled noise module is a straight strip between its source and target (drawn only when the caller supplies the
     // target its blueprint sets); noisy beams stay unsupported.
     var kind=tdType is null||tdType=="ParticleModuleTypeDataGpu"?"sprite":tdType=="ParticleModuleTypeDataMesh"?"mesh":tdType=="ParticleModuleTypeDataRibbon"?"ribbon":tdType=="ParticleModuleTypeDataBeam2"&&!modules.Any(m=>ModuleKind(m)=="ParticleModuleBeamNoise")?"beam":"unsupported";
-    var mesh=kind=="mesh"&&Field(Props(td),"Mesh") is {ValueKind:JsonValueKind.Object} meshRef?Package(Text(meshRef,"ObjectPath")):null;if(kind=="mesh"&&(mesh is null||!meshKnown(mesh)))kind="unsupported";
+    var mesh=kind=="mesh"&&Field(Props(td),"Mesh") is {ValueKind:JsonValueKind.Object} meshRef?Package(Text(meshRef,"ObjectPath")):null;
+    // An authored decal uses the mesh as its projection volume. Loading that
+    // volume as regular particle geometry would render the wrong surface.
+    if(kind=="mesh"&&(AuthoredProjectedDecal(td)||mesh is null||!meshKnown(mesh)))kind="unsupported";
     var lifetimes=modules.Where(m=>ModuleKind(m)=="ParticleModuleLifetime").Select(m=>Max(Props(m),"Lifetime")).ToArray();var maxLife=lifetimes.Length==0?0:lifetimes.Max();
     var material=Package(Text(Field(required,"Material"),"ObjectPath"))??Text(e,"material");
     var dynamicNames=modules.Where(m=>Text(m,"type") is "ParticleModuleParameterDynamic" or "ParticleModuleParameterDynamic_Seeded").Select(m=>Field(Props(m),"DynamicParams")).Where(a=>a.ValueKind==JsonValueKind.Array).Select(a=>a.EnumerateArray().Select(x=>Text(x,"ParamName")??"").ToArray()).FirstOrDefault();

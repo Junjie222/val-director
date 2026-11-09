@@ -97,6 +97,29 @@ static class Program
         Check("The successor starts without predecessor state and uses its own observations",
             Equip(splitMatch, 300) is null && !ShotWithin(splitMatch, 300) && Equip(splitMatch, 340) == "replacement" && EquipStart(splitMatch, 340) == 340 && ShotWithin(splitMatch, 345));
         Check("Legacy single-actor tracks still hold their recorded state", Equip(Match(split: false), 201) == "first" && ShotWithin(Match(split: false), 201));
+        var workspace = Path.Combine(output, "asset-workspace");
+        var app = Path.Combine(workspace, "app");
+        var configured = Path.Combine(workspace, "configured");
+        var outside = Path.Combine(output, "outside-workspace");
+        foreach (var folder in new[] { Path.Combine(app, "packs"), configured, outside }) Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(workspace, "AGENTS.md"), "");
+        var defaultMap = Path.Combine(app, "packs", "map-manifest.json");
+        var additionalMap = Path.Combine(configured, "map-manifest.json");
+        var additionalAgent = Path.Combine(configured, "agents-manifest.json");
+        var outsideMap = Path.Combine(outside, "map-manifest.json");
+        foreach (var fixture in new[] { defaultMap, additionalMap, additionalAgent, outsideMap }) File.WriteAllText(fixture, "{}");
+        var previousRoots = Environment.GetEnvironmentVariable("MVM_DATA_ROOTS");
+        try
+        {
+            Environment.SetEnvironmentVariable("MVM_DATA_ROOTS", $"{configured};{outside};{configured}");
+            var manifests = (string[])T("AutomaticReplayInventory").GetMethod("Manifests", All)!.Invoke(null, [app])!;
+            Check("Automatic preparation sees default and configured map and agent packs once",
+                manifests.Contains(defaultMap) && manifests.Count(p => p == additionalMap) == 1 && manifests.Count(p => p == additionalAgent) == 1);
+            Check("Automatic preparation omits roots outside the worker workspace", !manifests.Contains(outsideMap));
+        }
+        finally { Environment.SetEnvironmentVariable("MVM_DATA_ROOTS", previousRoots); }
+        var smokeCheck = T("HavenOmenSmokeVerification").GetMethod("Run", All)!;
+        Check("Native smoke phase and projected decal checks", (int)smokeCheck.Invoke(null, [Path.Combine(output, "native-smoke")])! == 0);
         // Native sequence planning reads a real tiny project, but stops before
         // PrepareSequence constructs a stage or render target.
         var media = new byte[] { 1 };

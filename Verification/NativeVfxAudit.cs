@@ -25,6 +25,7 @@ static class NativeVfxAudit
   if(system.Disabled>0)missing.Add($"{name}: {system.Disabled} emitter(s) disabled in the asset (not a gap)");
   foreach(var e in system.Emitters)
   {
+   if(NativeVfx.AuthoredProjectedDecal(e.TypeData)){missing.Add($"{name}/{e.Name}: authored mesh decal requires deferred surface projection");continue;}
    if(e.Kind=="unsupported"){var td=NativeVfx.Text(e.TypeData,"type")??"";missing.Add($"{name}/{e.Name}: {(td=="ParticleModuleTypeDataMesh"?$"mesh {e.Mesh??NativeVfx.Package(NativeVfx.Text(NativeVfx.Field(NativeVfx.Field(e.TypeData,"properties"),"Mesh"),"ObjectPath"))?.Split('/')[^1]} not bundled{((e.Mesh??NativeVfx.Text(NativeVfx.Field(NativeVfx.Field(e.TypeData,"properties"),"Mesh"),"ObjectPath")??"").Contains("ParticleCube",StringComparison.Ordinal)?" (engine ParticleCube: a projected decal volume)":" (export missing)")}":td.Replace("ParticleModuleTypeData","")+" emitter (not drawn by the evaluator)")}");continue;}
    if(e.Material is { } m&&vfx.MaterialData(m) is { } md&&NativeVfx.AuditSuppressed(md) is { } why){missing.Add($"{name}/{e.Name}: {why}{(why.StartsWith("occluder",StringComparison.Ordinal)?" (not a gap)":"")}");continue;}
    if((e.Kind=="ribbon"?vfx.AuditRibbonGradient(e.Material):vfx.AuditGradientOnly(e.Material)) is { } gradient){missing.Add($"{name}/{e.Name}: {gradient}");continue;}

@@ -156,12 +156,16 @@ static class ReplayPacks
  }
  internal static MapPack? ActiveMap=>MapFor(Active);
  internal static void Rediscover(){lock(gate){discovered=null;maps=null;agents=null;pittReceiptPin=null;pittReceiptChecked=false;errors.Clear();}}
+ internal static IEnumerable<string> AssetRoots(string appRoot)
+ {
+  var roots=new List<string>{Path.Combine(appRoot,"packs")};
+  if(Environment.GetEnvironmentVariable("MVM_DATA_ROOTS") is { Length: >0 } extra)roots.AddRange(extra.Split(';',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries));
+  return roots.Where(Directory.Exists).Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase);
+ }
  internal static IEnumerable<string> Roots()
  {
-  var roots=new List<string>{Path.Combine(AppContext.BaseDirectory,"packs")};
-  if(Environment.GetEnvironmentVariable("MVM_DATA_ROOTS") is { Length: >0 } extra)roots.AddRange(extra.Split(';',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries));
-  roots.Add(Path.Combine(AppContext.BaseDirectory,"prepared-replays","packs"));
-  return roots.Where(Directory.Exists).Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase);
+  var prepared=Path.Combine(AppContext.BaseDirectory,"prepared-replays","packs");
+  return AssetRoots(AppContext.BaseDirectory).Concat(Directory.Exists(prepared)?new[]{prepared}:Array.Empty<string>()).Distinct(StringComparer.OrdinalIgnoreCase);
  }
  static void Discover()
  {

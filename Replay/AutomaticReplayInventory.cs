@@ -99,12 +99,25 @@ static class AutomaticReplayInventory
    Path.Combine(appRoot, "source-pov", "pov-manifest.json"),
    Path.Combine(appRoot, PittReceiptName)
   };
-  var packs = Path.Combine(appRoot, "packs");
-  if (Directory.Exists(packs))
+  // The preparation worker accepts assets under its AGENTS.md workspace.
+  var workspace = new DirectoryInfo(appRoot);
+  while (workspace is not null && !File.Exists(Path.Combine(workspace.FullName, "AGENTS.md"))) workspace = workspace.Parent;
+  var options = new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 6, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.System | FileAttributes.ReparsePoint };
+  foreach (var packs in ReplayPacks.AssetRoots(appRoot))
   {
-   var options = new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 6, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.System | FileAttributes.ReparsePoint };
-   foreach (var name in new[] { "map-manifest.json", "agents-manifest.json" })
-    files.AddRange(Directory.EnumerateFiles(packs, name, options));
+   var boundary = workspace?.FullName ?? appRoot;
+   var relative = Path.GetRelativePath(boundary, packs);
+   if (Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)) continue;
+   try
+   {
+    ReplayPreparationPaths.NoReparse(packs);
+    foreach (var name in new[] { "map-manifest.json", "agents-manifest.json" })
+     files.AddRange(Directory.EnumerateFiles(packs, name, options));
+   }
+   catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+   {
+    // A root can disappear during discovery or resolve through a reparse point.
+   }
   }
   return files.Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
  }

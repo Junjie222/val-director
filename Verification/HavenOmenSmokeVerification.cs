@@ -31,6 +31,14 @@ internal static class HavenOmenSmokeVerification
   var bound=NativeVfxScene.OmenSmokePhases(actor,zone with{EndRecorded=false},true,out _);
   Check("unrecorded_replay_bound_never_invents_outro",bound.Count==1);
   Check("reverse_queries_do_not_change_phase_plan",ally.SequenceEqual(NativeVfxScene.OmenSmokePhases(actor,zone,true,out _))&&early.SequenceEqual(NativeVfxScene.OmenSmokePhases(actor,zone with{EndMsExclusive=62084},true,out _)));
+  // Synthetic considers every named mesh present. A supplied projection mesh
+  // must not make an authored decal drawable as ordinary particle geometry.
+  const string emitters="""
+  [{"name":"projector","typedata":{"type":"ParticleModuleTypeDataMesh","properties":{"bIsDecal":true,"Mesh":{"ObjectPath":"/Engine/EngineMeshes/ParticleCube.2"}}}},
+   {"name":"ordinary","typedata":{"type":"ParticleModuleTypeDataMesh","properties":{"bIsDecal":false,"Mesh":{"ObjectPath":"/Game/Fixture/Mesh.2"}}}}]
+  """;
+  var meshEmitters=NativeVfx.Synthetic("/Verification/DecalMeshType",emitters).Emitters;
+  Check("authored_decal_is_not_drawn_as_mesh_when_geometry_is_present",meshEmitters is [{Kind:"unsupported",Mesh:"/Engine/EngineMeshes/ParticleCube"},{Kind:"mesh",Mesh:"/Game/Fixture/Mesh"}]);
   File.WriteAllText(Path.Combine(output,"verification.json"),JsonSerializer.Serialize(new{Passed=checks.Values.All(x=>x),Checks=checks,Scope="CPU direct-template phase/readiness fixtures only. Runtime hook, native assets, material graph and pixels remain separate acceptance."},new JsonSerializerOptions{WriteIndented=true}));
   return checks.Values.All(x=>x)?0:1;
  }
