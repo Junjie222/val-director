@@ -54,6 +54,12 @@ static class ReplayPreparationVerification
   using var document = ReplayPreparationPaths.ReadJson(manifest, 4 * 1024 * 1024); var root = document.RootElement;
   if (root.GetProperty("schema").GetString() != "mvm-replay-pack-1" || root.GetProperty("source_sha256").GetString() != request.SourceSha256 || root.GetProperty("source_bytes").GetInt64() != request.SourceBytes || root.GetProperty("tool_version").GetString() != request.ToolVersion) throw new InvalidDataException("Published replay identity does not match its source/tool");
   if (root.GetProperty("parser_completed").ValueKind != JsonValueKind.True || root.GetProperty("parser_diagnostics").GetInt32() != 0) throw new InvalidDataException("Published replay parser was incomplete or reported diagnostics");
+  if (PreparedAgentSelection.Read(root) is { } selection)
+  {
+   var inventory = request.Inventory.Agents.ToLookup(agent => Path.GetFullPath(agent.ManifestPath), StringComparer.OrdinalIgnoreCase);
+   if (selection.Pins.Any(pin => !inventory[pin.ManifestPath].Any(agent => string.Equals(agent.ManifestSha256, pin.ManifestSha256, StringComparison.OrdinalIgnoreCase))))
+    throw new InvalidDataException("Prepared agent selection differs from the request asset inventory.");
+  }
   var counts = root.GetProperty("counts");
   if (counts.GetProperty("players").GetInt32() != 10 || counts.GetProperty("rounds").GetInt32() <= 0 || counts.GetProperty("track_samples").GetInt32() < 20) throw new InvalidDataException("Published replay has empty or invalid match counts");
   var files = root.GetProperty("files"); if (files.ValueKind != JsonValueKind.Array || files.GetArrayLength() is < 1 or > 4096) throw new InvalidDataException("Published replay has no bounded file pins");

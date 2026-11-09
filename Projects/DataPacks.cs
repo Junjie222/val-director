@@ -21,6 +21,7 @@ sealed class ReplayPack
  internal required string Id {get;init;}internal required string Title {get;init;}internal required string ReplaySha256 {get;init;}internal required long ReplayBytes {get;init;}
  internal required string Build {get;init;}internal required long DurationMs {get;init;}internal required string MapCodename {get;init;}internal required string MapName {get;init;}
  internal PreparedMapPin? MapPin {get;init;}
+ internal PreparedAgentSelection? AgentSelection {get;init;}
  internal required string ReplayPath {get;init;}internal required bool BuiltIn {get;init;}internal string? Root {get;init;}
  internal int? RecordingGuid {get;init;}internal string RecordingBasis {get;init;}="";internal double? EyeOffsetCm {get;init;}internal double? PovFov {get;init;}internal string ConventionBasis {get;init;}="";
  internal required string MatchDirectory {get;init;}internal required string MatchDataSha256 {get;init;}internal required string TracksSha256 {get;init;}internal required string GunfireSha256 {get;init;}internal required string ManifestSha256 {get;init;}
@@ -282,7 +283,7 @@ static class ReplayPacks
   return new()
   {
    Id=m.GetProperty("id").GetString()!,Title=m.TryGetProperty("title",out var t)&&t.GetString() is { Length: >0 } title?title:"Owned replay",ReplaySha256=sha,ReplayBytes=m.GetProperty("replay_bytes").GetInt64(),Build=build,
-   DurationMs=duration,MapCodename=map.GetProperty("codename").GetString()!,MapName=map.GetProperty("name").GetString()!,MapPin=ReadMapPin(m,map,build),ReplayPath=Inside(root,replay.GetProperty("file").GetString()!),BuiltIn=false,Root=root,
+   DurationMs=duration,MapCodename=map.GetProperty("codename").GetString()!,MapName=map.GetProperty("name").GetString()!,MapPin=ReadMapPin(m,map,build),AgentSelection=PreparedAgentSelection.Read(m),ReplayPath=Inside(root,replay.GetProperty("file").GetString()!),BuiltIn=false,Root=root,
    RecordingGuid=rec.GetProperty("character_guid").ValueKind==JsonValueKind.Number?rec.GetProperty("character_guid").GetInt32():null,RecordingBasis=rec.TryGetProperty("basis",out var b)?b.GetString()??"":"",
    EyeOffsetCm=conv.ValueKind==JsonValueKind.Object&&conv.GetProperty("eye_offset_cm").ValueKind==JsonValueKind.Number?conv.GetProperty("eye_offset_cm").GetDouble():null,
    PovFov=conv.ValueKind==JsonValueKind.Object&&conv.GetProperty("pov_horizontal_fov").ValueKind==JsonValueKind.Number?conv.GetProperty("pov_horizontal_fov").GetDouble():null,

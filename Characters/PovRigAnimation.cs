@@ -91,7 +91,10 @@ internal sealed class PovRigAnimation
  }
  internal PovRigAnimation(string directory,MatchData source)
  {
-   root=directory;match=source;motion=new(source);recoil=new(directory,source);continuityCuts=match.Players.Select(p=>match.Cuts(p.Index).Select(c=>c.Next).ToArray()).ToArray();var manifest=ActorFixtureCatalog.ReadVerified(Path.Combine(root,"pov-manifest.json"),ManifestSha256,16<<20);using var json=JsonDocument.Parse(manifest);var m=json.RootElement;
+   var replay=ReplayPacks.Active;
+   root=directory;match=source;motion=new(source);recoil=new(directory,source);continuityCuts=match.Players.Select(p=>match.Cuts(p.Index).Select(c=>c.Next).ToArray()).ToArray();
+   var manifestPath=Path.Combine(root,"pov-manifest.json");
+   var manifest=ActorFixtureCatalog.ReadVerified(manifestPath,ManifestSha256,16<<20);using var json=JsonDocument.Parse(manifest);var m=json.RootElement;
   if(m.GetProperty("schema").GetString()!="mvm-pov-rigs-1")throw new InvalidDataException("First-person rig schema is unsupported.");
   var raw=File.ReadAllBytes(Pin(m.GetProperty("animation_binary")));if(raw.Length<16||!raw.AsSpan(0,8).SequenceEqual("MVMPOV01"u8)||raw.Length%4!=0)throw new InvalidDataException("First-person clip binary is invalid.");
   // Ability viewmodel clips (source-vfx/ability-pov, hash-pinned by the bundle manifest) append after the main library's floats.
@@ -134,19 +137,29 @@ internal sealed class PovRigAnimation
   if(library.TryGetProperty("native_sight_accessories",out var sights))foreach(var sight in sights.EnumerateArray())sightEntries.Add(sight.GetProperty("variant_key").GetString()!,sight.Clone());
   }
   IdentifyDefaultScaleFaults();
-  var supplemental=ReplayPacks.AgentsForBuild(ReplayPacks.Active.Build).ToArray();
-  void AddSupplemental(bool patchSpecific)
+  if(replay.AgentSelection is { } prepared)
   {
-   foreach(var pack in supplemental.Where(pack=>(pack.ReplayBuilds is not null)==patchSpecific))foreach(var a in pack.Pov)
+   foreach(var row in prepared.Resolve(replay,match.Players,PreparedRigRole.Pov,manifestPath,m,ManifestSha256))
    {
-    var code=a.GetProperty("code").GetString()!;if(!agents.ContainsKey(code)&&match.Players.Any(p=>p.AgentCodename==code))agents.Add(code,ReadRig(code,a,pack.Root));
+    var code=row.Entry.GetProperty("code").GetString()!;agents.Add(code,ReadRig(code,row.Entry,row.Root));
    }
   }
-  // Patch-specific arms take priority. All supplemental arms still use the bundled Core clips.
-  AddSupplemental(true);
-  foreach(var a in m.GetProperty("agents").EnumerateArray())
-  {var code=a.GetProperty("code").GetString()!;if(!agents.ContainsKey(code))agents.Add(code,ReadRig(code,a));}
-  AddSupplemental(false);
+  else
+  {
+   var supplemental=ReplayPacks.AgentsForBuild(replay.Build).ToArray();
+   void AddSupplemental(bool patchSpecific)
+   {
+    foreach(var pack in supplemental.Where(pack=>(pack.ReplayBuilds is not null)==patchSpecific))foreach(var a in pack.Pov)
+    {
+     var code=a.GetProperty("code").GetString()!;if(!agents.ContainsKey(code)&&match.Players.Any(p=>p.AgentCodename==code))agents.Add(code,ReadRig(code,a,pack.Root));
+    }
+   }
+   // Patch-specific arms take priority. All supplemental arms still use the bundled Core clips.
+   AddSupplemental(true);
+   foreach(var a in m.GetProperty("agents").EnumerateArray())
+   {var code=a.GetProperty("code").GetString()!;if(!agents.ContainsKey(code))agents.Add(code,ReadRig(code,a));}
+   AddSupplemental(false);
+  }
   foreach(var g in m.GetProperty("weapons").EnumerateArray()){var code=g.GetProperty("code").GetString()!;guns.Add(code,ReadRig(code,g));}
   // An ability rig whose geometry or materials cannot be read is left out (its ability keeps arms-only montages) instead of failing the library.
   if(ability is not null)foreach(var g in AbilityViewmodels.Rigs(ability)){var code=g.GetProperty("code").GetString()!;try{abilityRigs.Add(code,ReadRig(code,g,AbilityViewmodels.DataDirectory,true));}catch(Exception error)when(error is InvalidDataException or IOException or FormatException or KeyNotFoundException or NotSupportedException){AbilityRigFailures[code]=error.Message;}}

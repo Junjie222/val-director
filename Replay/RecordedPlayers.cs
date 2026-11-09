@@ -66,7 +66,12 @@ sealed class RecordedPlayers
  }
  internal RecordedPlayers(string root,MatchData source)
  {
-   match=source;motion=new(source);deaths=source.Players.Select(p=>source.Kills.Where(k=>k.Victim==p.Index).ToArray()).ToArray();shots=ShotEvents.LoadBundled();nativeDeaths=NativeDeathData.Load(ReplayPacks.Active,source);droppedWeapons=DroppedWeaponData.Available?DroppedWeaponData.LoadBundled():null;weaponStates=RecordedWeaponState.Available?RecordedWeaponState.LoadBundled():null;cosmetics=CosmeticData.Available?CosmeticData.LoadBundled():null;using var manifest=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(root,"players-manifest.json")));var m=manifest.RootElement;
+   var replay=ReplayPacks.Active;
+   match=source;motion=new(source);deaths=source.Players.Select(p=>source.Kills.Where(k=>k.Victim==p.Index).ToArray()).ToArray();shots=ShotEvents.LoadBundled();nativeDeaths=NativeDeathData.Load(replay,source);droppedWeapons=DroppedWeaponData.Available?DroppedWeaponData.LoadBundled():null;weaponStates=RecordedWeaponState.Available?RecordedWeaponState.LoadBundled():null;cosmetics=CosmeticData.Available?CosmeticData.LoadBundled():null;
+   var manifestPath=Path.Combine(root,"players-manifest.json");
+   var (manifestDocument,manifestSha)=replay.AgentSelection is null
+    ?(JsonDocument.Parse(File.ReadAllBytes(manifestPath)),""):AutomaticReplayInventory.ReadManifest(manifestPath);
+   using var manifest=manifestDocument;var m=manifest.RootElement;
   if(m.GetProperty("schema").GetString()!="mvm-player-assets-1")throw new InvalidDataException("Player asset schema is unsupported.");
    using var library=JsonDocument.Parse(File.ReadAllBytes(Pin(root,m.GetProperty("clips_json"))));var lib=library.RootElement;deathMontages=NativeDeathMontage.ReadLibrary(lib);
   var bones=lib.GetProperty("skeleton").GetProperty("bones").EnumerateArray().ToArray();coreNames=bones.Select(x=>x.GetProperty("name").GetString()!).ToArray();
@@ -93,23 +98,32 @@ sealed class RecordedPlayers
   var bundledBodies=m.GetProperty("agents").EnumerateArray().ToArray();
   if(bundledBodies.Length!=8||bundledBodies.Select(a=>a.GetProperty("code").GetString()).Distinct(StringComparer.Ordinal).Count()!=8)
    throw new InvalidDataException("The bundled body pack changed.");
-  var supplemental=ReplayPacks.AgentsForBuild(ReplayPacks.Active.Build).ToArray();
-  void AddSupplemental(bool patchSpecific)
+  void AddBody(string directory,JsonElement entry)
   {
-   foreach(var pack in supplemental.Where(pack=>(pack.ReplayBuilds is not null)==patchSpecific))foreach(var a in pack.Players)
+   var code=entry.GetProperty("code").GetString()!;
+   rigs.Add(code,ReadRig(code,Pin(directory,entry.GetProperty("rig")),Pin(directory,entry.GetProperty("appearance")),Pin(directory,entry.GetProperty("skeleton")),textureShare));
+  }
+  if(replay.AgentSelection is { } prepared)
+  {
+   foreach(var row in prepared.Resolve(replay,match.Players,PreparedRigRole.Body,manifestPath,m,manifestSha))AddBody(row.Root,row.Entry);
+  }
+  else
+  {
+   var supplemental=ReplayPacks.AgentsForBuild(replay.Build).ToArray();
+   void AddSupplemental(bool patchSpecific)
    {
-    var code=a.GetProperty("code").GetString()!;if(rigs.ContainsKey(code)||!match.Players.Any(p=>p.AgentCodename==code))continue;
-    rigs.Add(code,ReadRig(code,Pin(pack.Root,a.GetProperty("rig")),Pin(pack.Root,a.GetProperty("appearance")),Pin(pack.Root,a.GetProperty("skeleton")),textureShare));
+    foreach(var pack in supplemental.Where(pack=>(pack.ReplayBuilds is not null)==patchSpecific))foreach(var a in pack.Players)
+    {
+     var code=a.GetProperty("code").GetString()!;if(rigs.ContainsKey(code)||!match.Players.Any(p=>p.AgentCodename==code))continue;
+     AddBody(pack.Root,a);
+    }
    }
+   // An explicit matching patch may override a bundled rig. Unversioned packs only fill missing roster entries.
+   AddSupplemental(true);
+   foreach(var a in bundledBodies)
+   {var code=a.GetProperty("code").GetString()!;if(!rigs.ContainsKey(code))AddBody(root,a);}
+   AddSupplemental(false);
   }
-  // An explicit matching patch may override a bundled rig. Unversioned packs only fill missing roster entries.
-  AddSupplemental(true);
-  foreach(var a in bundledBodies)
-  {
-   var code=a.GetProperty("code").GetString()!;if(rigs.ContainsKey(code))continue;
-   rigs.Add(code,ReadRig(code,Pin(root,a.GetProperty("rig")),Pin(root,a.GetProperty("appearance")),Pin(root,a.GetProperty("skeleton")),textureShare));
-  }
-  AddSupplemental(false);
   if(match.Players.Any(p=>!rigs.ContainsKey(p.AgentCodename)))throw new InvalidDataException("The recorded player roster has no matching body asset: "+string.Join(", ",match.Players.Select(p=>p.AgentCodename).Where(c=>!rigs.ContainsKey(c)).Distinct())+".");
   var weaponRoot=Path.Combine(root,"weapons");
   var weaponManifest=Path.Combine(weaponRoot,"weapons-manifest.json");

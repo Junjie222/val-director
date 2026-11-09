@@ -228,6 +228,69 @@ static class Program
                 var manualPaths = RuntimeAgentPaths();
                 Check("Prepared replay discovery uses the worker scope and manual discovery keeps its roots",
                     preparedPaths.SequenceEqual(expectedOrder) && manualPaths.SequenceEqual(expectedOrder.Concat(new[] { outsideAgent, preparedAgent })));
+
+                var shadow = RolePack("a-shadow", true, true, parent: Path.Combine(app, "packs"));
+                var verified = RolePack("z-verified", true, true, parent: Path.Combine(app, "packs"));
+                File.WriteAllBytes(Path.Combine(Path.GetDirectoryName(shadow)!, "asset.bin"), [9]);
+                string Digest(string file) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(file)));
+                var bundledPath = Path.Combine(app, "source-players", "players-manifest.json");
+                var bundledPovPath = Path.Combine(app, "source-pov", "pov-manifest.json");
+                Directory.CreateDirectory(Path.GetDirectoryName(bundledPath)!);
+                Directory.CreateDirectory(Path.GetDirectoryName(bundledPovPath)!);
+                var bundled = JsonSerializer.SerializeToElement(new { schema = "mvm-player-assets-1", agents = new[] { new { code = "BundledOnly" } } });
+                var bundledPov = JsonSerializer.SerializeToElement(new { schema = "mvm-pov-rigs-1", agents = new[] { new { code = "BundledOnly" } } });
+                File.WriteAllText(bundledPath, bundled.GetRawText());
+                File.WriteAllText(bundledPovPath, bundledPov.GetRawText());
+                object Pin(string role, string code, string scope, string manifest, int rowIndex) => new
+                {
+                    role, code, scope, manifest_path = manifest, manifest_sha256 = Digest(manifest), row_index = rowIndex
+                };
+                JsonElement Claim(params object[] pins) => JsonSerializer.SerializeToElement(new
+                {
+                    preparation = new
+                    {
+                        agent_inventory = new
+                        {
+                            schema = "mvm-prepared-agent-selection-1",
+                            roles = pins
+                        }
+                    }
+                });
+                mapPin.SetValue(testReplay, RuntimeHelpers.GetUninitializedObject(mapPin.PropertyType));
+                testReplay.GetType().GetProperty("Build", All)!.SetValue(testReplay, agentBuild);
+                var selector = T("PreparedAgentSelection");
+                var readSelection = selector.GetMethod("Read", All)!;
+                var roster = Array.CreateInstance(T("MatchPlayer"), 1);
+                roster.SetValue(Activator.CreateInstance(T("MatchPlayer"), 0, 1, 100, "FixtureAgent", "Fixture",
+                    false, 'A', false, false, 0u, "Fixture"), 0);
+                var bodyPin = Pin("body", "FixtureAgent", "supplemental", verified, 0);
+                var povPin = Pin("pov", "FixtureAgent", "supplemental", verified, 0);
+                var selection = readSelection.Invoke(null, [Claim(bodyPin, povPin, Pin("body", "BundledOnly", "bundled", bundledPath, 0),
+                    Pin("pov", "BundledOnly", "bundled", bundledPovPath, 0))])!;
+                string[] ResolvePinned(object selected, string role, string path, JsonElement manifest)
+                {
+                    var rows = (System.Collections.IEnumerable)selector.GetMethod("Resolve", All)!.Invoke(selected,
+                        [testReplay, roster, Enum.Parse(T("PreparedRigRole"), role), path, manifest, Digest(path), app])!;
+                    return rows.Cast<object>().Select(r => (string)r.GetType().GetProperty("Root", All)!.GetValue(r)!).ToArray();
+                }
+                bool Refuses(Action act)
+                {
+                    try { act(); return false; }
+                    catch (TargetInvocationException error) when (error.InnerException is InvalidDataException) { return true; }
+                }
+                string[] ResolveBody() => ResolvePinned(selection, "Body", bundledPath, bundled);
+                Check("Prepared rigs use the exact verified copy for body and POV and load unshadowed bundled rows",
+                    Digest(shadow) == Digest(verified) && ResolveBody().SequenceEqual(new[] { Path.GetDirectoryName(verified)!, Path.GetDirectoryName(bundledPath)! }) &&
+                    ResolvePinned(selection, "Pov", bundledPovPath, bundledPov).SequenceEqual(new[] { Path.GetDirectoryName(verified)!, Path.GetDirectoryName(bundledPovPath)! }));
+                Check("Prepared rig receipts reject duplicate roles and missing eager bundled rows",
+                    Refuses(() => readSelection.Invoke(null, [Claim(bodyPin, bodyPin)])) &&
+                    Refuses(() => ResolvePinned(readSelection.Invoke(null, [Claim(bodyPin, povPin)])!, "Body", bundledPath, bundled)));
+                File.AppendAllText(verified, " ");
+                Check("Prepared rig selection refuses a changed manifest at its recorded path", Refuses(() => ResolveBody()));
+                File.Move(verified, verified + ".moved");
+                Check("Prepared rig selection refuses a vanished path despite an identical manifest elsewhere", Refuses(() => ResolveBody()));
+                Check("A legacy preparation receipt without rig selections keeps its existing route",
+                    readSelection.Invoke(null, [JsonSerializer.SerializeToElement(new { preparation = new { } })]) is null);
             }
             finally
             {

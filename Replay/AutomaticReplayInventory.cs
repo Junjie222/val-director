@@ -154,7 +154,7 @@ static class AutomaticReplayInventory
 
  internal static (JsonDocument Manifest, string Sha256) ReadAgentManifest(string path) => ReadManifest(path, 4 * 1024 * 1024);
 
- static (JsonDocument Manifest, string Sha256) ReadManifest(string path, int maxBytes = 16 * 1024 * 1024)
+ internal static (JsonDocument Manifest, string Sha256) ReadManifest(string path, int maxBytes = 16 * 1024 * 1024)
  {
   ReplayPreparationPaths.NoReparse(path);
   using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
