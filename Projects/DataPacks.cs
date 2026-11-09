@@ -280,9 +280,22 @@ static class ReplayPacks
  static AgentPack ReadAgents(string file)
  {
   var root=Path.GetDirectoryName(Path.GetFullPath(file))!;var m=Parse(file);if(m.GetProperty("schema").GetString()!="mvm-agent-pack-1")throw new InvalidDataException("unsupported agent pack schema");
+  ValidateAgentEntries(m,root);
   var players=m.GetProperty("players").EnumerateArray().Select(x=>x.Clone()).ToArray();var pov=m.GetProperty("pov").EnumerateArray().Select(x=>x.Clone()).ToArray();
-  foreach(var e in players)foreach(var k in new[]{"rig","appearance","skeleton"}){Inside(root,e.GetProperty(k).GetProperty("file").GetString()!);Hex(e.GetProperty(k).GetProperty("sha256"));}
-  foreach(var e in pov){Inside(root,e.GetProperty("rig").GetProperty("file").GetString()!);foreach(var mat in e.GetProperty("materials").EnumerateArray())Inside(root,mat.GetProperty("base_color").GetProperty("file").GetString()!);}
   return new(root,players,pov,AutomaticReplayInventory.AgentReplayBuilds(m));
+ }
+ internal static void ValidateAgentEntries(JsonElement manifest,string root)
+ {
+  foreach(var e in manifest.GetProperty("players").EnumerateArray())
+  {
+   if(e.GetProperty("code").GetString() is null)throw new InvalidDataException("Agent body code is missing.");
+   foreach(var k in new[]{"rig","appearance","skeleton"}){Inside(root,e.GetProperty(k).GetProperty("file").GetString()!);Hex(e.GetProperty(k).GetProperty("sha256"));}
+  }
+  foreach(var e in manifest.GetProperty("pov").EnumerateArray())
+  {
+   if(e.GetProperty("code").GetString() is null)throw new InvalidDataException("Agent POV code is missing.");
+   Inside(root,e.GetProperty("rig").GetProperty("file").GetString()!);
+   foreach(var mat in e.GetProperty("materials").EnumerateArray())Inside(root,mat.GetProperty("base_color").GetProperty("file").GetString()!);
+  }
  }
 }

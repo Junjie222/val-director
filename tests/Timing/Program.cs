@@ -125,6 +125,41 @@ static class Program
             Check("Automatic preparation sees default and configured map and agent packs once",
                 manifests.Contains(defaultMap) && manifests.Count(p => p == additionalMap) == 1 && manifests.Count(p => p == additionalAgent) == 1);
             Check("Automatic preparation omits roots outside the worker workspace", !manifests.Contains(outsideMap));
+
+            string RolePack(string label, bool body, bool pov, bool malformed = false)
+            {
+                var folder = Path.Combine(configured, label);
+                Directory.CreateDirectory(folder);
+                var bytes = new byte[] { 1, 2, 3 };
+                File.WriteAllBytes(Path.Combine(folder, "asset.bin"), bytes);
+                var asset = new { file = "asset.bin", sha256 = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes)) };
+                var players = body ? new object[] { new { code = "FixtureAgent", rig = asset, appearance = asset, skeleton = asset } } : [];
+                var arms = pov ? new object[] { new { code = "FixtureAgent", rig = asset, materials = new[] { new { base_color = asset } } } } : [];
+                if (malformed) arms = [new { code = "FixtureAgent", rig = asset }];
+                var manifest = Path.Combine(folder, "agents-manifest.json");
+                File.WriteAllText(manifest, JsonSerializer.Serialize(new
+                {
+                    schema = "mvm-agent-pack-1", replay_builds = new[] { "++Ares-Core+release-13.09" }, players, pov = arms
+                }));
+                return manifest;
+            }
+            var bodyManifest = RolePack("body-only", body: true, pov: false);
+            var armsManifest = RolePack("pov-only", body: false, pov: true);
+            var completeManifest = RolePack("complete", body: true, pov: true);
+            var malformedManifest = RolePack("malformed", body: true, pov: true, malformed: true);
+            var inventory = T("AutomaticReplayInventory").GetMethod("Create", All)!.Invoke(null, [app])!;
+            var candidates = (System.Collections.IEnumerable)inventory.GetType().GetProperty("Agents", All)!.GetValue(inventory)!;
+            var byManifest = candidates.Cast<object>().ToDictionary(p => (string)p.GetType().GetProperty("ManifestPath", All)!.GetValue(p)!);
+            bool HasCodes(string manifest, string property, params string[] codes) =>
+                byManifest.TryGetValue(manifest, out var entry) &&
+                entry.GetType().GetProperty(property, All)?.GetValue(entry) is IReadOnlyList<string> actual &&
+                actual.SequenceEqual(codes);
+            Check("Preparation advertises complete body and POV roles from separate patch packs",
+                HasCodes(bodyManifest, "BodyCodes", "FixtureAgent") && HasCodes(bodyManifest, "PovCodes") &&
+                HasCodes(armsManifest, "BodyCodes") && HasCodes(armsManifest, "PovCodes", "FixtureAgent"));
+            Check("Split-role inventory preserves legacy codes and omits structurally invalid packs",
+                HasCodes(bodyManifest, "Codes") && HasCodes(armsManifest, "Codes") &&
+                HasCodes(completeManifest, "Codes", "FixtureAgent") && !byManifest.ContainsKey(malformedManifest));
         }
         finally { Environment.SetEnvironmentVariable("MVM_DATA_ROOTS", previousRoots); }
         var smokeCheck = T("HavenOmenSmokeVerification").GetMethod("Run", All)!;

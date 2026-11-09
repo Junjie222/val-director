@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace ValorantMvm;
 
@@ -7,7 +8,13 @@ sealed record ReplayPreparationItem(string SourcePath, string? Sha256, ReplayPre
 sealed record ReplayPreparationSnapshot(IReadOnlyList<ReplayPreparationItem> Items, string Status);
 sealed record ReplayPreparationResources(bool CanRun, string Reason = "");
 sealed record ReplayPreparationMap(string Codename, string ManifestPath, string ManifestSha256, bool Placeholder = false, string? NativePackage = null, IReadOnlyList<string>? ReplayBuilds = null, string? CompatibilityBasis = null);
-sealed record ReplayPreparationAgent(string ManifestPath, string ManifestSha256, IReadOnlyList<string> Codes);
+sealed record ReplayPreparationAgent(string ManifestPath, string ManifestSha256, IReadOnlyList<string> Codes)
+{
+ [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+ public IReadOnlyList<string>? BodyCodes { get; init; }
+ [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+ public IReadOnlyList<string>? PovCodes { get; init; }
+}
 sealed record ReplayPreparationInventory(IReadOnlyList<ReplayPreparationMap> Maps, IReadOnlyList<ReplayPreparationAgent> Agents);
 sealed class ReplayPreparationOptions
 {

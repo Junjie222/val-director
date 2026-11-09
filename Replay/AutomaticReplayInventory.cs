@@ -69,10 +69,17 @@ static class AutomaticReplayInventory
       {
        if (schema == "mvm-player-assets-1" && (path != Path.Combine(appRoot, "source-players", "players-manifest.json") || pin != BodyManifestSha256)) continue;
        if (schema == "mvm-pov-rigs-1" && (path != Path.Combine(appRoot, "source-pov", "pov-manifest.json") || pin != PovManifestSha256)) continue;
-       if (schema == "mvm-agent-pack-1") _ = AgentReplayBuilds(value);
-       // Keep body and POV manifests separate. The worker requires both kinds for each observed roster code.
-       var codes = Codes(value, schema, Path.GetDirectoryName(path)!, dependencies).Order(StringComparer.Ordinal).ToArray();
-       if (codes.Length > 0) agents.Add(new(path, pin, codes));
+       var root = Path.GetDirectoryName(path)!;
+       if (schema == "mvm-agent-pack-1")
+       {
+        _ = AgentReplayBuilds(value);
+        ReplayPacks.ValidateAgentEntries(value, root);
+       }
+       var (bodyCodes, povCodes) = AgentRoles(value, schema, root, dependencies);
+       // Older workers read Codes only. Keep their original same-manifest coverage rule.
+       var codes = schema == "mvm-agent-pack-1" ? bodyCodes.Intersect(povCodes, StringComparer.Ordinal).ToArray() : bodyCodes.Concat(povCodes).ToArray();
+       if (bodyCodes.Length > 0 || povCodes.Length > 0)
+        agents.Add(new(path, pin, codes) { BodyCodes = bodyCodes, PovCodes = povCodes });
       }
      }
     }
@@ -145,26 +152,28 @@ static class AutomaticReplayInventory
  }
 
  static string Text(JsonElement value, string key) => value.ValueKind == JsonValueKind.Object && value.TryGetProperty(key, out var item) && item.ValueKind == JsonValueKind.String ? item.GetString() ?? "" : "";
- static IEnumerable<string> Codes(JsonElement manifest, string schema, string root, ISet<string> dependencies)
+ static (string[] Bodies, string[] Pov) AgentRoles(JsonElement manifest, string schema, string root, ISet<string> dependencies)
  {
-  HashSet<string> Complete(string key, bool body)
+  static bool Pinned(JsonElement entry, string name) =>
+   entry.ValueKind == JsonValueKind.Object && entry.TryGetProperty(name, out var value) && Reference(value);
+  string[] Complete(string key, bool body)
   {
    var codes = new HashSet<string>(StringComparer.Ordinal);
-   if (!manifest.TryGetProperty(key, out var entries) || entries.ValueKind != JsonValueKind.Array) return codes;
+   if (!manifest.TryGetProperty(key, out var entries) || entries.ValueKind != JsonValueKind.Array) return [];
    foreach (var entry in entries.EnumerateArray())
    {
     var code = Text(entry, "code");
     if (code.Length is not (> 0 and <= 64) || !code.All(c => char.IsAsciiLetterOrDigit(c) || c == '_')) continue;
-    bool Object(string name) => entry.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Object;
-    if (!Object("rig") || body && (!Object("appearance") || !Object("skeleton"))) continue;
-    if (!body && (!entry.TryGetProperty("materials", out var materials) || materials.ValueKind != JsonValueKind.Array || materials.GetArrayLength() == 0)) continue;
+    if (!Pinned(entry, "rig") || body && (!Pinned(entry, "appearance") || !Pinned(entry, "skeleton"))) continue;
+    if (!body && (!entry.TryGetProperty("materials", out var materials) || materials.ValueKind != JsonValueKind.Array ||
+     materials.GetArrayLength() == 0 || materials.EnumerateArray().Any(material => !Pinned(material, "base_color")))) continue;
     if (ReferencedFilesExist(entry, root, dependencies)) codes.Add(code);
    }
-   return codes;
+   return codes.Order(StringComparer.Ordinal).ToArray();
   }
-  if (schema == "mvm-player-assets-1") return Complete("agents", true);
-  if (schema == "mvm-pov-rigs-1") return Complete("agents", false);
-  var bodies = Complete("players", true); bodies.IntersectWith(Complete("pov", false)); return bodies;
+  if (schema == "mvm-player-assets-1") return (Complete("agents", true), []);
+  if (schema == "mvm-pov-rigs-1") return ([], Complete("agents", false));
+  return (Complete("players", true), Complete("pov", false));
  }
 
  static bool ReferencedFilesExist(JsonElement value, string root, ISet<string> dependencies)
