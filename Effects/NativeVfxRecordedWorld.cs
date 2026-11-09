@@ -19,7 +19,7 @@ internal static partial class NativeVfxScene
  }
  static readonly object recordedWorldGate=new();
  readonly record struct RecordedWorldConfig((string Directory,string Pin)? Assets,bool Invalid=false);
- static (ReplayPack Pack,string AppRoot,RecordedWorldConfig Config)? localRecordedWorld;
+ static (ReplayPack Pack,string AppRoot,string? DataRoots,RecordedWorldConfig Config)? localRecordedWorld;
  static (ReplayPack Pack,string Directory,string Pin)? recordedWorldKey;
  static RecordedWorldAssets? recordedWorldAssets;
  static long recordedWorldRefreshRequest;
@@ -31,7 +31,26 @@ internal static partial class NativeVfxScene
  static (string Directory,string Pin)? ReadLocalRecordedWorldSelection(string appRoot,string build)
  {
   if(!AutomaticReplayInventory.IsFullReplayBuild(build)||appRoot.StartsWith(@"\\",StringComparison.Ordinal))return null;
-  var directory=ReplayPreparationPaths.Inside(appRoot,Path.Combine("packs","recorded-vfx",build));
+  return ReadRecordedWorldSelection(Path.Combine(appRoot,"packs"),build);
+ }
+
+ static string RecordedWorldLocalPath(string path)
+ {
+  if(!Path.IsPathFullyQualified(path))
+   throw new InvalidDataException("Recorded VFX selection must use a fully qualified local path.");
+  var full=Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+  if(full.StartsWith(@"\\",StringComparison.Ordinal))
+   throw new InvalidDataException("Recorded VFX selection cannot use network or device paths.");
+  if(full.AsSpan(Path.GetPathRoot(full)!.Length).Contains(':'))
+   throw new InvalidDataException("Recorded VFX selection cannot use alternate data streams.");
+  ReplayPreparationPaths.NoReparse(full);
+  return full;
+ }
+
+ static (string Directory,string Pin)? ReadRecordedWorldSelection(string packsRoot,string build)
+ {
+  if(!AutomaticReplayInventory.IsFullReplayBuild(build))return null;
+  var directory=ReplayPreparationPaths.Inside(RecordedWorldLocalPath(packsRoot),Path.Combine("recorded-vfx",build));
   try
   {
    using var json=ReplayPreparationPaths.ReadJson(Path.Combine(directory,"selection.json"),4096);
@@ -52,15 +71,32 @@ internal static partial class NativeVfxScene
   var directory=Environment.GetEnvironmentVariable("MVM_RECORDED_VFX_DIR");
   var pin=Environment.GetEnvironmentVariable("MVM_RECORDED_VFX_MANIFEST_SHA256");
   // An explicit diagnostic selection takes precedence as a pair.
-  if(directory is not null||pin is not null)
-   return !string.IsNullOrWhiteSpace(directory)&&Path.IsPathFullyQualified(directory)&&ReplayPreparationPaths.IsSha(pin)
-    ?new RecordedWorldConfig((directory,pin!.ToLowerInvariant())):new RecordedWorldConfig(null,Invalid:true);
-  return null;
+  if(directory is null&&pin is null)return null;
+  if(string.IsNullOrWhiteSpace(directory)||!ReplayPreparationPaths.IsSha(pin))return new(null,Invalid:true);
+  try{return new((RecordedWorldLocalPath(directory),pin!.ToLowerInvariant()));}
+  catch(Exception error)when(RecordedAssetFailure(error)){return new(null,Invalid:true);}
  }
 
- static RecordedWorldConfig ReadLocalRecordedWorldConfiguration(string root,string build)
+ static RecordedWorldConfig ReadRecordedWorldConfiguration(string root,string build)
  {
-  try{return new(ReadLocalRecordedWorldSelection(root,build));}
+  try
+  {
+   if(!AutomaticReplayInventory.IsFullReplayBuild(build))return new(null);
+   // The app-local receipt is authoritative, including a malformed receipt: never silently fall back.
+   if(ReadLocalRecordedWorldSelection(root,build) is { } local)return new(local);
+   var localRoot=RecordedWorldLocalPath(Path.Combine(root,"packs"));
+   (string Directory,string Pin)? selected=null;
+   foreach(var assetRoot in ReplayPacks.AssetRoots(root).Select(RecordedWorldLocalPath)
+    .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase))
+   {
+    if(assetRoot.Equals(localRoot,StringComparison.OrdinalIgnoreCase))continue;
+    if(ReadRecordedWorldSelection(assetRoot,build) is not { } candidate)continue;
+    // Equal manifest pins at different locations can still have different/missing payloads.
+    if(selected is not null)throw new InvalidDataException("Multiple external recorded VFX selections match this replay build.");
+    selected=candidate;
+   }
+   return new(selected);
+  }
   catch(Exception error)when(RecordedAssetFailure(error))
   {
    System.Diagnostics.Trace.TraceWarning("Recorded world VFX selection unavailable: {0}",error.Message);
@@ -68,15 +104,31 @@ internal static partial class NativeVfxScene
   }
  }
 
+ // Poll only exact-build receipts, not a recursive asset tree or unpinned VFX metadata.
+ internal static string[] RecordedWorldSelectionFiles(string assetRoot)
+ {
+  try
+  {
+   var root=ReplayPreparationPaths.Inside(RecordedWorldLocalPath(assetRoot),"recorded-vfx");
+   if(!Directory.Exists(root))return [];
+   var options=new EnumerationOptions{AttributesToSkip=FileAttributes.System|FileAttributes.ReparsePoint};
+   return Directory.EnumerateDirectories(root,"*",options)
+    .Where(path=>AutomaticReplayInventory.IsFullReplayBuild(Path.GetFileName(path)))
+    .Select(path=>ReplayPreparationPaths.Inside(path,"selection.json")).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+  }
+  catch(Exception error)when(RecordedAssetFailure(error)){return [];}
+ }
+
  static RecordedWorldConfig RecordedWorldConfiguration(ReplayPack pack)
  {
   if(RecordedWorldOverride() is { } configured)return configured;
   var root=AppContext.BaseDirectory;
+  var dataRoots=Environment.GetEnvironmentVariable("MVM_DATA_ROOTS");
   lock(recordedWorldGate)
   {
-   if(localRecordedWorld is { } cached&&ReferenceEquals(cached.Pack,pack)&&cached.AppRoot==root)return cached.Config;
-   var config=ReadLocalRecordedWorldConfiguration(root,pack.Build);
-   localRecordedWorld=(pack,root,config);
+   if(localRecordedWorld is { } cached&&ReferenceEquals(cached.Pack,pack)&&cached.AppRoot==root&&cached.DataRoots==dataRoots)return cached.Config;
+   var config=ReadRecordedWorldConfiguration(root,pack.Build);
+   localRecordedWorld=(pack,root,dataRoots,config);
    return config;
   }
  }
@@ -87,8 +139,9 @@ internal static partial class NativeVfxScene
   if(!ReferenceEquals(selection.Pack,pack)||pack.BuiltIn||pack.RecordedEffects is not { } layer)return false;
   var request=Interlocked.Increment(ref recordedWorldRefreshRequest);
   var root=AppContext.BaseDirectory;
+  var dataRoots=Environment.GetEnvironmentVariable("MVM_DATA_ROOTS");
   (RecordedWorldConfig Config,bool Local) ReadConfiguration()=>RecordedWorldOverride() is { } configured
-   ?(configured,false):(ReadLocalRecordedWorldConfiguration(root,pack.Build),true);
+   ?(configured,false):(ReadRecordedWorldConfiguration(root,pack.Build),true);
   var candidate=await Task.Run(()=>
   {
    var config=ReadConfiguration();
@@ -98,8 +151,10 @@ internal static partial class NativeVfxScene
   if(!candidate.Unchanged||!canPublish())return false;
   lock(recordedWorldGate)
   {
-   if(request!=Volatile.Read(ref recordedWorldRefreshRequest)||ReplayPacks.ActiveSelection!=selection)return false;
-   localRecordedWorld=candidate.Local?(pack,root,candidate.Configuration):null;
+   if(request!=Volatile.Read(ref recordedWorldRefreshRequest)||ReplayPacks.ActiveSelection!=selection||
+      root!=AppContext.BaseDirectory||dataRoots!=Environment.GetEnvironmentVariable("MVM_DATA_ROOTS")||
+      RecordedWorldOverride()!=(candidate.Local?(RecordedWorldConfig?)null:candidate.Configuration))return false;
+   localRecordedWorld=candidate.Local?(pack,root,dataRoots,candidate.Configuration):null;
    // An unchanged verified bundle can keep its warmed mesh and material caches.
    if(candidate.Configuration.Assets is { } key&&candidate.Assets is { } verified&&SameRecordedWorldKey(pack,key.Directory,key.Pin))
     recordedWorldAssets??=verified;
@@ -113,8 +168,10 @@ internal static partial class NativeVfxScene
  {
   lock(recordedWorldGate)
   {
-   if(retryOnly&&recordedWorldAssets is not null)return;
+   // Inventory changes invalidate selection discovery and any in-flight publication, even with a warm bundle.
+   Interlocked.Increment(ref recordedWorldRefreshRequest);
    localRecordedWorld=null;
+   if(retryOnly&&recordedWorldAssets is not null)return;
    recordedWorldKey=null;
    recordedWorldAssets=null;
   }

@@ -267,6 +267,8 @@ static class ReplayPacks
   var paths=new HashSet<string>(StringComparer.OrdinalIgnoreCase);var stamps=new List<InstalledStamp>();
   foreach(var root in AssetRoots(appRoot))
   {
+   foreach(var path in NativeVfxScene.RecordedWorldSelectionFiles(root))
+    if(paths.Add(path))stamps.Add(StampInstalledFile(path));
    try
    {
     foreach(var path in Directory.EnumerateFiles(root,"*-manifest.json",options).Order(StringComparer.OrdinalIgnoreCase))
