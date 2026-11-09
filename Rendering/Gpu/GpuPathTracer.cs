@@ -827,7 +827,7 @@ sealed partial class GpuWorldRenderer
   var models=scene.Model.Children.OfType<GeometryModel3D>().ToList();
   var vertexArray=new float[checked(models.Sum(m=>((MeshGeometry3D)m.Geometry).Positions.Count)*12)];
   var triArray=new uint[checked(models.Sum(m=>((MeshGeometry3D)m.Geometry).TriangleIndices.Count/3)*4)];int vertexOffset=0,triangleOffset=0;var matIndex=new Dictionary<GpuMaterial,int>(ReferenceEqualityComparer.Instance);var matList=new List<GpuMaterial>();var matDouble=new List<bool>();var matName=new List<string?>();var emissive=LoadEmissive();
-  var texturesOn=hiDecoded is not null&&Environment.GetEnvironmentVariable("MVM_SOURCE_TEXTURES_OFF")!="1";
+  var texturesOn=sourceTexturesLoaded&&Environment.GetEnvironmentVariable("MVM_SOURCE_TEXTURES_OFF")!="1";
   foreach(var model in models)
   {
    var material=MaterialFor(model.Material);if(!matIndex.TryGetValue(material,out var mi)){mi=matList.Count;matIndex[material]=mi;matList.Add(material);matDouble.Add(model.BackMaterial is not null);matName.Add(model.Material is not null&&scene.GpuSourceMaterialNames.TryGetValue(model.Material,out var sn)?sn:null);}else if(matDouble[mi]!=(model.BackMaterial is not null))matDouble[mi]=true;

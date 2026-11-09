@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -81,16 +81,22 @@ static class SourceTextureBindings
  public static IReadOnlyDictionary<string,Texture> DecodeAll()=>DecodeAll(ReplayPacks.Pitt);
  public static IReadOnlyDictionary<string,Texture> DecodeAll(MapPack pack)
  {
-  var b=Bind(pack);var Paths=b.Paths;var Hashes=b.Hashes;var files=b.FileByMaterial.Values.Distinct(StringComparer.Ordinal).ToArray();var result=new ConcurrentDictionary<string,Texture>(StringComparer.Ordinal);var errors=new ConcurrentBag<string>();
-  Parallel.ForEach(files,new ParallelOptions{MaxDegreeOfParallelism=1},file=>
+  var result=new Dictionary<string,Texture>(StringComparer.Ordinal);
+  VisitDecoded(pack,result.Add);
+  return result;
+ }
+ internal static void VisitDecoded(MapPack pack,Action<string,Texture> visit)
+ {
+  var bindings=Bind(pack);
+  foreach(var file in bindings.FileByMaterial.Values.Distinct(StringComparer.Ordinal))
   {
-   var path=Paths[file];if(ProjectSession.Hash(path)!=Hashes[file]){errors.Add($"Source texture changed: {file}.");return;}
-   using var stream=File.OpenRead(path);var frame=BitmapDecoder.Create(stream,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad).Frames[0];
+   using var stream=File.OpenRead(bindings.Paths[file]);
+   if(Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant()!=bindings.Hashes[file])throw new InvalidDataException($"Source texture changed: {file}.");
+   stream.Position=0;
+   var frame=BitmapDecoder.Create(stream,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad).Frames[0];
    BitmapSource bitmap=frame.Format==PixelFormats.Bgra32?frame:new FormatConvertedBitmap(frame,PixelFormats.Bgra32,null,0);int w=bitmap.PixelWidth,h=bitmap.PixelHeight;var px=new byte[w*h*4];bitmap.CopyPixels(px,w*4,0);
    while(w>1024||h>1024){int nw=Math.Max(1,w/2),nh=Math.Max(1,h/2);var next=new byte[nw*nh*4];for(var y=0;y<nh;y++)for(var x=0;x<nw;x++)for(var c=0;c<4;c++){int x0=x*2,y0=y*2,x1=Math.Min(w-1,x0+1),y1=Math.Min(h-1,y0+1);next[(y*nw+x)*4+c]=(byte)((px[(y0*w+x0)*4+c]+px[(y0*w+x1)*4+c]+px[(y1*w+x0)*4+c]+px[(y1*w+x1)*4+c]+2)/4);}px=next;w=nw;h=nh;}
-   result[file]=new(w,h,px);
-  });
-  if(!errors.IsEmpty)throw new InvalidDataException(string.Join(" ",errors.Take(3)));
-  return result;
+   visit(file,new(w,h,px));
+  }
  }
 }

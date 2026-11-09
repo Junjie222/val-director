@@ -24,7 +24,7 @@ sealed partial class GpuWorldRenderer
  public SourceFog.Fog? Fog=>sourceFog;
  int iblLoc,iblMeanLoc,shLoc,skyCubeTexture;SourceIbl.Ibl? sourceIbl;
  public bool SourceIblEnabled {get;private set;}
- IReadOnlyDictionary<string,SourceTextureBindings.Texture>? hiDecoded;bool hiForFrame;
+ IReadOnlyDictionary<string,SourceTextureBindings.Texture>? hiDecoded;bool sourceTexturesLoaded,hiForFrame;
  public float AnisoLevel {get;private set;}
  public bool SourceTexturesEnabled=>hiForFrame;public bool AnisoEnabled {get;private set;}
  public int SourceTextureWorldModels=>world.Count(x=>x.Material.HiTexture!=0);
@@ -610,7 +610,14 @@ SourceLighting.Light? sourceLight;
   if(scene.GpuWallPanelNormalMaterials.Count>0)wallPanelNormalTexture=UploadWallPanelNormal();
   if(scene.GpuSourceNormalMaterials.Count>0)UploadSourceNormals();
   Mark("normals");InitializePrepass();
-  if(scene.GpuSourceTexture.Count>0&&mapPack is { } textureMap)hiDecoded=inputs is not null?Ready(inputs.Hi):SourceTextureBindings.DecodeAll(textureMap);Mark("hi-textures decoded");
+  if(scene.GpuSourceTexture.Count>0&&mapPack is { } textureMap)
+  {
+   if(inputs is not null||GltfScene.StartupLegacy||Environment.GetEnvironmentVariable("MVM_STREAM_SOURCE_TEXTURES_OFF")=="1")
+    hiDecoded=inputs is not null?Ready(inputs.Hi):SourceTextureBindings.DecodeAll(textureMap);
+   else UploadSourceTextures(textureMap);
+   sourceTexturesLoaded=true;
+  }
+  Mark("hi-textures prepared");
   lightmapsLoc=GL.GetUniformLocation(program,"uLightmaps");exposureLoc=GL.GetUniformLocation(program,"uExposure");hdrOutputLoc=GL.GetUniformLocation(program,"uHdrOutput");GL.UseProgram(program);GL.Uniform1(lightmapsLoc,0);GL.Uniform1(exposureLoc,LightmapExposure);
   // Recovered map layers, each only when the scene's map pack has it (built-in Pitt: all of them, in this order). None = flat base colour.
   if(mapPack is { } layers)
@@ -775,6 +782,28 @@ SourceLighting.Light? sourceLight;
   var key=KeyOf(file,color,mode,cutoff,keepAlpha);if(shareTextures&&hiTextures.TryGetValue(key,out var shared))return shared;
   var id=UploadBgra(decoded.Width,decoded.Height,GltfScene.TintLikeImport(decoded.Bgra,color,mode,cutoff,keepAlpha));GlHiUploads++;if(shareTextures)hiTextures[key]=id;return id;
  }
+ // Upload every material variant before advancing to the next decoded source file.
+ void UploadSourceTextures(MapPack map)
+ {
+  var byFile=scene.GpuSourceTexture.ToLookup(binding=>binding.Value.File,StringComparer.Ordinal);
+  try
+  {
+   SourceTextureBindings.VisitDecoded(map,(file,decoded)=>
+   {
+    foreach(var (material,hi) in byFile[file])
+    {
+     HiTexture(file,decoded,hi.Color,hi.Mode,hi.Cutoff,false);
+     if(scene.GpuSourceAlpha.ContainsKey(material))HiTexture(file,decoded,hi.Color,hi.Mode,hi.Cutoff,true);
+    }
+   });
+  }
+  catch
+  {
+   foreach(var texture in hiTextures.Values)GL.DeleteTexture(texture);
+   hiTextures.Clear();GlHiUploads=0;
+   throw;
+  }
+ }
  // Tints every hi-res texture the world will bind (first-use order) on workers, 32 at a time to bound memory, then uploads.
  void PreuploadHiTextures(List<GeometryModel3D> models)
  {
@@ -814,10 +843,15 @@ SourceLighting.Light? sourceLight;
     sourceTranslucent=kept.Translucent;clip=kept.Clip;
    }
    int hiTexture=0,hiAlphaTexture=0;
-   if(hiDecoded is not null&&scene.GpuSourceTexture.TryGetValue(material,out var hi)&&hiDecoded.TryGetValue(hi.File,out var decoded))
+   if(scene.GpuSourceTexture.TryGetValue(material,out var hi))
    {
-    hiTexture=HiTexture(hi.File,decoded,hi.Color,hi.Mode,hi.Cutoff,false);
-    if(alphaTexture!=0)hiAlphaTexture=HiTexture(hi.File,decoded,hi.Color,hi.Mode,hi.Cutoff,true);
+    int SourceTexture(bool keepAlpha)
+    {
+     if(hiTextures.TryGetValue(KeyOf(hi.File,hi.Color,hi.Mode,hi.Cutoff,keepAlpha),out var uploaded))return uploaded;
+     return hiDecoded is not null&&hiDecoded.TryGetValue(hi.File,out var decoded)?HiTexture(hi.File,decoded,hi.Color,hi.Mode,hi.Cutoff,keepAlpha):0;
+    }
+    hiTexture=SourceTexture(false);
+    if(alphaTexture!=0)hiAlphaTexture=SourceTexture(true);
    }
    result=new(texture,1,1,1,(float)brush.Opacity,material is EmissiveMaterial||scene.GpuUnlitPosterMaterials.Contains(material),true,flipV,scene.GpuBlendMaterials.Contains(material),wallPanel||sourceNormal is not null,normalTexture,sourceNormal,mraTexture,alphaTexture,sourceTranslucent,clip){OpaqueAlpha=scene.GpuOpaqueAlphaMaterials.Contains(material),MaskClip=scene.GpuMaskCutoff.TryGetValue(material,out var maskClip)?maskClip:0,HiTexture=hiTexture,HiAlphaTexture=hiAlphaTexture};
   }
@@ -1135,7 +1169,7 @@ SourceLighting.Light? sourceLight;
   SourceShadowsEnabled=sunOn&&shadowProgram!=0&&Environment.GetEnvironmentVariable("MVM_SOURCE_SHADOWS_OFF")!="1";LastShadowCastersDrawn=0;
   if(SourceShadowsEnabled)DrawShadowMap(frame,EnvironmentSunDirection(environment,sourceLight!.SunDirectionNative));else{GL.UseProgram(program);GL.Uniform1(mShadowsLoc,0);}FreecamMeasure.Lap("shadow-map");
   sourceAlphaForFrame=Environment.GetEnvironmentVariable("MVM_SOURCE_ALPHA_OFF")!="1";LastSourceTranslucentDrawn=0;LastSourceCutoutDrawn=0;
-  hiForFrame=hiDecoded is not null&&Environment.GetEnvironmentVariable("MVM_SOURCE_TEXTURES_OFF")!="1";
+  hiForFrame=sourceTexturesLoaded&&Environment.GetEnvironmentVariable("MVM_SOURCE_TEXTURES_OFF")!="1";
     SourceIblEnabled=sunOn&&!realmLightingForFrame&&sourceIbl is not null&&Environment.GetEnvironmentVariable("MVM_SOURCE_IBL_OFF")!="1";GL.Uniform1(iblLoc,SourceIblEnabled?1:0);
   SourceFogEnabled=sunOn&&sourceFog is not null&&(!environment.CustomFog||environment.FogEnabled)&&Environment.GetEnvironmentVariable("MVM_SOURCE_FOG_OFF")!="1"&&(environment.CustomFog||!realmLightingForFrame);
   if(SourceFogEnabled)
