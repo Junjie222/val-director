@@ -27,7 +27,10 @@ internal static class RecordedAbilityEffects
  }).ToArray());
  internal static Data Load(PackLayer layer,ReplayPack pack)
  {
-  var bytes=File.ReadAllBytes(layer.Path);Need(bytes.Length is >0 and <(16<<20)&&Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()==layer.Sha256,"hash");
+  using var stream=File.OpenRead(layer.Path);
+  Need(stream.Length is >0 and <(16<<20),"byte limit");
+  var bytes=new byte[(int)stream.Length];stream.ReadExactly(bytes);
+  Need(Convert.ToHexStringLower(SHA256.HashData(bytes))==layer.Sha256,"hash");
   using var document=JsonDocument.Parse(bytes);var root=document.RootElement;
   Need(root.GetProperty("schema").GetString()=="mvm-recorded-ability-effects-1"&&root.GetProperty("source_replay_sha256").GetString()==pack.ReplaySha256&&root.GetProperty("duration_ms").GetInt64()==pack.DurationMs,"source replay identity");
   var participants=root.GetProperty("participants").EnumerateArray().ToDictionary(p=>p.GetProperty("character_guid").GetInt32(),p=>p.GetProperty("player").GetInt32());

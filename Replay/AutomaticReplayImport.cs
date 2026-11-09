@@ -102,8 +102,12 @@ static class AutomaticReplayImport
  {
   var pack=ReplayPacks.ReadReplay(manifest);
   var match=MatchData.Load(pack.MatchDirectory,pack);var shots=ShotEvents.Load(pack.MatchDirectory,pack);
+  var effects=pack.RecordedEffects is { } layer?RecordedAbilityEffects.Load(layer,pack):null;
+  if(effects is not null&&effects.Effects.Any(effect=>match.IndexOfGuid(effect.CharacterGuid)!=effect.Player))
+   throw new InvalidDataException("Recorded ability effect owners differ from the prepared match roster.");
   return new{Schema="mvm-prepared-replay-desktop-check-1",Status="passed",pack.ReplaySha256,pack.MapCodename,match.DurationMs,
    Players=match.Players.Count,Rounds=match.Rounds.Count,Kills=match.Kills.Count,match.TrackSamples,Shots=shots.All.Count,shots.ImpactCount,
+   RecordedEffectEvents=effects?.Effects.Count,RecordedEffectResourceSamples=effects?.Resources.Count,
    Basis="Actual desktop CPU loaders; no pack activation, window, map upload or GPU rendering"};
  });
  internal static ReplayPreparationItem? Find(string path)=>service?.Snapshot.Items.FirstOrDefault(x=>string.Equals(x.SourcePath,Path.GetFullPath(path),StringComparison.OrdinalIgnoreCase));
