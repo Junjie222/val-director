@@ -23,6 +23,14 @@ python -B tools/map_compatibility_evidence.py --provenance provenance.json --cen
 
 Pass the generated file to the map pack writer with `--compatibility-evidence`. Studio checks the recorded scene SHA-256 against the map manifest and advertises the exact replay build in the receipt. A receipt establishes map routing. Visual parity is verified separately.
 
+### Map preview without a replay
+
+Render one lit view of an exported map using the desktop renderer. Set the camera position in native centimetres and yaw, pitch, and horizontal field of view in degrees. The command saves `map.png` and `preview.json` to a new directory.
+
+```powershell
+.\bin\Release\net10.0-windows\Valorant-Director.exe --render-map .\packs\maps\Plummet\map-manifest.json .\test-results\plummet-preview "8400,-12000,260.41,45,-4,64" 320 180
+```
+
 ## Python
 
 The Studio needs no Python: it matches a replay to its prepared pack by SHA-256. Only the older project window reads replay headers, through a small standard-library Python script in `tools`. For that it looks for Python 3.11 to 3.14 in `%LOCALAPPDATA%\Programs\Python` and `Program Files`, then for `python.exe` on `PATH` (the Microsoft Store alias is skipped).

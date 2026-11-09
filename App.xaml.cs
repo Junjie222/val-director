@@ -104,6 +104,13 @@ public partial class App : Application
   {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await FrameRender.DumpFlowerBloomAsync(e.Args[1],e.Args[2]);Shutdown(0);}catch(Exception error){File.WriteAllText(Path.GetFullPath(e.Args[2])+".error.txt",error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==3&&e.Args[0]=="--dump-world-presentation")
   {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await FrameRender.DumpWorldPresentationAsync(e.Args[1],e.Args[2]);Shutdown(0);}catch(Exception error){File.WriteAllText(Path.GetFullPath(e.Args[2])+".error.txt",error.ToString());Shutdown(1);}return;}
+  if(e.Args.FirstOrDefault()=="--render-map")
+  {
+   ShutdownMode=ShutdownMode.OnExplicitShutdown;
+   try{await MapRasterPreview.RunAsync(e.Args[1..]);Shutdown(0);}
+   catch(Exception error){Console.Error.WriteLine(error.Message);Shutdown(1);}
+   return;
+  }
   // Allocate replay-bound rigs only after studio selection; avoid loading Pearl then Haven.
   if(e.Args.Length==6&&e.Args[0]=="--render-pathtraced")
   {try{var inv=System.Globalization.CultureInfo.InvariantCulture;await FrameRender.RunTracedAsync(e.Args[1],long.Parse(e.Args[2],inv),int.Parse(e.Args[3],inv),int.Parse(e.Args[4],inv),int.Parse(e.Args[5],inv));Shutdown(0);}catch(Exception error){File.WriteAllText(e.Args[1]+".error.txt",error.ToString());Shutdown(1);}return;}

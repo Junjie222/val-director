@@ -557,7 +557,20 @@ SourceLighting.Light? sourceLight;
  }
  // The scene's map pack (built-in Pitt or a discovered pack): which recovered layers exist. Null = an unpacked scene, no layers.
  readonly MapPack? mapPack;
- public GpuWorldRenderer(GltfScene source,RecordedSecondActor? actor=null){scene=source;secondActor=actor;mapPack=source.SourceMap;WorldRays.Bind(source);if(source.ReplayAnimation is not null||source.MatchWorld){InitializePlayers();InitializeDroppedWeapons();InitializeAbilities();}}
+ readonly bool mapPreview;
+ public GpuWorldRenderer(GltfScene source,RecordedSecondActor? actor=null):this(source,actor,false){}
+ GpuWorldRenderer(GltfScene source,RecordedSecondActor? actor,bool mapPreview)
+ {
+  scene=source;secondActor=actor;mapPack=source.SourceMap;this.mapPreview=mapPreview;
+  if(mapPreview)return;
+  WorldRays.Bind(source);
+  if(source.ReplayAnimation is not null||source.MatchWorld){InitializePlayers();InitializeDroppedWeapons();InitializeAbilities();}
+ }
+ internal static GpuWorldRenderer ForMapPreview(GltfScene scene)
+ {
+  scene.MatchWorld=false;
+  return new(scene,null,true);
+ }
  // The recovered actor at this frame, except in that player's own POV (SeekPov frame of #968): no body, shadow or traced geometry there.
  RecordedSecondActor.Sample? ActorAt(ReplayFrame frame)=>PlayerSource is not null||frame.IsOwnPovOf(RecordedSecondActor.Guid)||frame.HidesGuid((int)RecordedSecondActor.Guid)?null:secondActor?.Seek(frame.TimeMs);
  // ---- Launch prefetch (validated scene only; MVM_STARTUP_LEGACY=1 skips it). The renderer's hash-pinned CPU inputs decode
@@ -912,21 +925,29 @@ SourceLighting.Light? sourceLight;
  // Same arrays, same batch/cell order and the same GL calls, so the uploaded buffers are byte-identical.
  void BuildWorld()
  {
-  if(GltfScene.StartupLegacy){BuildWorldLegacy();return;}
+  if(GltfScene.StartupLegacy&&!mapPreview){BuildWorldLegacy();return;}
   var models=scene.Model.Children.OfType<GeometryModel3D>().ToList();var batching=Environment.GetEnvironmentVariable("MVM_GPU_BATCH_OFF")!="1";
-  var leaves=inputs?.Leaves is { } prepared&&Ready(prepared) is { } ready&&ReferenceEquals(inputs.LeafLightmaps,lightmaps)&&ready.Length==models.Count?ready:BuildLeaves(scene,lightmaps,models,allowIncompleteUv:mapPack is {BuiltIn:false});
-  foreach(var leaf in leaves)MaximumFloatPositionErrorCm=Math.Max(MaximumFloatPositionErrorCm,leaf.MaxError);
+  var allowIncompleteUv=mapPack is {BuiltIn:false};
+  // A still preview needs each CPU batch only until upload. Its shadow pass reuses the same GPU meshes.
+  var leaves=mapPreview?null:inputs?.Leaves is { } prepared&&Ready(prepared) is { } ready&&ReferenceEquals(inputs.LeafLightmaps,lightmaps)&&ready.Length==models.Count?
+   ready:BuildLeaves(scene,lightmaps,models,allowIncompleteUv);
   PreuploadHiTextures(models);
   for(var i=0;i<models.Count;)
   {
    var first=models[i];var material=MaterialFor(first.Material);var farVista=scene.FarVistaModels.Contains(first);var end=i+1;
    if(batching&&!material.Blend&&!material.SourceTranslucent)
     while(end<models.Count&&end-i<BatchLimit&&ReferenceEquals(models[end].Material,first.Material)&&(models[end].BackMaterial is null)==(first.BackMaterial is null)&&scene.FarVistaModels.Contains(models[end])==farVista)end++;
-   var mesh=UploadLeaves(Enumerable.Range(i,end-i).Select(k=>leaves[k]).ToList(),first);
-   for(var k=i;k<end;k++)world.Add(new GpuMesh(0,0,0,leaves[k].Indices.Length,material,models[k].BackMaterial is not null,leaves[k].Bounds){Lightmapped=leaves[k].Lightmapped});
+   IReadOnlyList<LeafData> batch=leaves is null?BuildLeaves(scene,lightmaps,models.GetRange(i,end-i),allowIncompleteUv):
+    Enumerable.Range(i,end-i).Select(k=>leaves[k]).ToList();
+   var mesh=UploadLeaves(batch,first);
+   for(var k=i;k<end;k++)
+   {
+    var leaf=batch[k-i];MaximumFloatPositionErrorCm=Math.Max(MaximumFloatPositionErrorCm,leaf.MaxError);
+    world.Add(new GpuMesh(0,0,0,leaf.Indices.Length,material,models[k].BackMaterial is not null,leaf.Bounds){Lightmapped=leaf.Lightmapped});
+   }
    AddWorldItem(mesh,i,end-i,farVista);i=end;
   }
-  if(batching)
+  if(batching&&leaves is not null)
   {
    var cells=new Dictionary<(long,long),List<int>>();
    for(var k=0;k<models.Count;k++)
@@ -1111,7 +1132,7 @@ SourceLighting.Light? sourceLight;
   GL.ActiveTexture(TextureUnit.Texture0);
   var error=GL.GetError();if(error!=OpenTK.Graphics.OpenGL4.ErrorCode.NoError)throw new InvalidOperationException("Lightmap upload failed: "+error);
   GL.UseProgram(program);GL.Uniform1(GL.GetUniformLocation(program,"uLightmapAtlas"),5);GL.Uniform1(GL.GetUniformLocation(program,"uLightmapCoef"),6);
-  lightmaps=set;
+  lightmaps=mapPreview?set with{Levels=[]}:set;
  }
  static bool ShadowCellEligible(GpuMaterial m)=>m.OpaqueAlpha&&m.A>=1f&&!m.Blend&&!m.Emissive&&!m.SourceTranslucent&&m.AlphaTexture==0;
  readonly List<GpuMesh> shadowCells=[];
@@ -1276,7 +1297,7 @@ SourceLighting.Light? sourceLight;
    var blood=BloodFx.Uniforms(activeDisplayMode==ViewportDisplayMode.Lit?BloodFx.Active(environment,frame.TimeMs):[]);bloodCount=blood.Count;bloodUniforms=blood;GL.Uniform1(GL.GetUniformLocation(program,"uBloodCount"),blood.Count);if(blood.Count>0){GL.Uniform4(GL.GetUniformLocation(program,"uBloodA"),BloodFx.MaxDecals,blood.A);GL.Uniform4(GL.GetUniformLocation(program,"uBloodB"),BloodFx.MaxDecals,blood.B);}}
   {var waves=ColourWaves.Uniforms(activeDisplayMode==ViewportDisplayMode.Lit?ColourWaves.Active(environment,frame.TimeMs):[]);GL.Uniform1(GL.GetUniformLocation(program,"uWaveCount"),waves.Count);if(waves.Count>0){GL.Uniform4(GL.GetUniformLocation(program,"uWaveA"),ColourWaves.MaxWaves,waves.A);GL.Uniform4(GL.GetUniformLocation(program,"uWaveB"),ColourWaves.MaxWaves,waves.B);GL.Uniform3(GL.GetUniformLocation(program,"uWaveGlowColor"),ColourWaves.GlowColor[0],ColourWaves.GlowColor[1],ColourWaves.GlowColor[2]);}}
   GL.Uniform1(GL.GetUniformLocation(program,"uWhiteWorldShadowDepthOffset"),(float)environment.WhiteWorldShadowDepthOffset);GL.Uniform1(GL.GetUniformLocation(program,"uBloodWhiteWorld"),BloodFx.WhiteWorldOff?0:1);SetRasterPaint(environment,frame.TimeMs);
-  realmLightingForFrame=AbilityData.Available&&AbilityData.LoadBundled().CameraInRealm(frame.Camera,frame.TimeMs);
+  realmLightingForFrame=!mapPreview&&AbilityData.Available&&AbilityData.LoadBundled().CameraInRealm(frame.Camera,frame.TimeMs);
   maskCutoutForFrame=Environment.GetEnvironmentVariable("MVM_MASK_CUTOUT_OFF")!="1";
   var litDisplay=activeDisplayMode==ViewportDisplayMode.Lit;var sunOn=litDisplay&&sourceLight is not null&&Environment.GetEnvironmentVariable("MVM_SOURCE_SUN_OFF")!="1";
   SourceShadowsEnabled=sunOn&&shadowProgram!=0&&Environment.GetEnvironmentVariable("MVM_SOURCE_SHADOWS_OFF")!="1";LastShadowCastersDrawn=0;
