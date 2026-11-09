@@ -629,7 +629,18 @@ SourceLighting.Light? sourceLight;
    if(layers.Has("mra"))UploadMra();
    sourceFog=ReadOptionalLighting("fog",()=>layers.Has("fog")?(inputs is not null?Ready(inputs.Fog):SourceFog.Load(layers)):null);
    sourceIbl=ReadOptionalLighting("cubemap",()=>layers.Has("ibl")?(inputs is not null?Ready(inputs.Ibl):SourceIbl.Load(layers)):null);
-   if(sourceLight is not null&&ReadOptionalLighting("lightmaps",()=>layers.Has("lightmaps")))UploadLightmaps();
+   var hasBake=sourceLight is not null&&ReadOptionalLighting("lightmaps",()=>layers.Has("lightmaps"));
+   if(sourceLight is not null&&(hasBake||sourceIbl is not null))
+   {
+    var sky=ReadOptionalLighting<(float R,float G,float B)?>("sky radiance",
+     ()=>inputs is not null?Ready(inputs.Sky):SourceLightmaps.SkyRadiance(layers));
+    if(sky is { } radiance)
+    {
+     GL.UseProgram(program);
+     GL.Uniform3(GL.GetUniformLocation(program,"uSkyLinear"),radiance.R,radiance.G,radiance.B);
+     if(hasBake)UploadLightmaps();
+    }
+   }
    if(ReadOptionalLighting("volume",()=>layers.Has("volume")))LoadVolume();
    if(domeLayer)LoadSkyDome();
   }
@@ -1059,13 +1070,7 @@ SourceLighting.Light? sourceLight;
  void UseVolume(float[] sh,float[] normalToWorld){GL.Uniform3(volShLoc,9,sh);GL.UniformMatrix3(normalToWorldLoc,1,false,normalToWorld);GL.Uniform1(volumeLitLoc,1);}
  void UploadLightmaps()
  {
-  (float R,float G,float B) sky=default;
-  var set=ReadOptionalLighting("lightmaps",()=>
-  {
-   var loaded=inputs is not null?Ready(inputs.Lightmaps):SourceLightmaps.Load(mapPack!,scene.SourceSha256);
-   sky=inputs is not null?Ready(inputs.Sky):SourceLightmaps.SkyRadiance(mapPack!);
-   return loaded;
-  });
+  var set=ReadOptionalLighting("lightmaps",()=>inputs is not null?Ready(inputs.Lightmaps):SourceLightmaps.Load(mapPack!,scene.SourceSha256));
   if(set is null)return;
   lightmapAtlas=GL.GenTexture();GL.ActiveTexture(TextureUnit.Texture5);GL.BindTexture(TextureTarget.Texture2D,lightmapAtlas);
   for(var l=0;l<set.Levels.Length;l++)GL.CompressedTexImage2D(TextureTarget.Texture2D,l,(InternalFormat)0x83F3,set.Width>>l,set.Height>>l,0,set.Levels[l].Length,set.Levels[l]);
@@ -1078,7 +1083,6 @@ SourceLighting.Light? sourceLight;
   GL.ActiveTexture(TextureUnit.Texture0);
   var error=GL.GetError();if(error!=OpenTK.Graphics.OpenGL4.ErrorCode.NoError)throw new InvalidOperationException("Lightmap upload failed: "+error);
   GL.UseProgram(program);GL.Uniform1(GL.GetUniformLocation(program,"uLightmapAtlas"),5);GL.Uniform1(GL.GetUniformLocation(program,"uLightmapCoef"),6);
-  GL.Uniform3(GL.GetUniformLocation(program,"uSkyLinear"),sky.R,sky.G,sky.B);
   lightmaps=set;
  }
  static bool ShadowCellEligible(GpuMaterial m)=>m.OpaqueAlpha&&m.A>=1f&&!m.Blend&&!m.Emissive&&!m.SourceTranslucent&&m.AlphaTexture==0;
