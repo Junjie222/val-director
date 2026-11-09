@@ -3,6 +3,8 @@ using System.Reflection;
 using System.Runtime.Loader;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 
 static class Program
 {
@@ -504,6 +506,68 @@ static class Program
         var oldScene = Variant("older pack", oldBuild);
         var newScene = Variant("newer pack", newBuild);
         var registry = T("ReplayPacks");
+        byte[] LoadSmallMra(int width, int height)
+        {
+            var folder = Path.Combine(output, $"mra-{width}x{height}");
+            Directory.CreateDirectory(folder);
+            var png = Path.Combine(folder, "mra.png");
+            var pixels = Enumerable.Range(0, width * height).SelectMany(i => new byte[] { (byte)(30 + i), 90, 180 }).ToArray();
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(width, height, 96, 96, PixelFormats.Rgb24, null, pixels, width * 3)));
+            using (var stream = File.Create(png)) encoder.Save(stream);
+            var material = Path.Combine(folder, "material.json");
+            const string nativeMra = "/Game/Fixture/Default_MRA.Default_MRA";
+            File.WriteAllText(material, JsonSerializer.Serialize(new
+            {
+                Textures = new { PM_SpecularMasks = nativeMra },
+                Parameters = new { BlendMode = 0, HasTopSpecularMasks = true }
+            }));
+            string Hash(string file) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(file)));
+            var bindings = Path.Combine(folder, "bindings.json");
+            File.WriteAllText(bindings, JsonSerializer.Serialize(new
+            {
+                SceneSha256 = sharedScene,
+                Bindings = new[] { new { Material = "Fixture", MaterialFile = "material.json", MaterialSha256 = Hash(material),
+                    Mra = nativeMra, MraFile = "mra.png", MraSha256 = Hash(png) } }
+            }));
+            var manifest = Path.Combine(folder, "map-manifest.json");
+            File.WriteAllText(manifest, JsonSerializer.Serialize(new
+            {
+                schema = "mvm-map-pack-1", codename = "Fixture", name = "Small MRA",
+                scene = new { file = "scene.glb", sha256 = sharedScene },
+                layers = new { mra = new { file = "bindings.json", sha256 = Hash(bindings), count = 1 } }
+            }));
+            var map = registry.GetMethod("ReadMap", All)!.Invoke(null, [manifest])!;
+            var set = T("SourceMraBindings").GetMethod("Load", All, null, [map.GetType()], null)!.Invoke(null, [map])!;
+            var textures = (System.Collections.IDictionary)set.GetType().GetProperty("Textures", All)!.GetValue(set)!;
+            var texture = textures["mra.png"]!;
+            if ((int)texture.GetType().GetProperty("Width", All)!.GetValue(texture)! != width ||
+                (int)texture.GetType().GetProperty("Height", All)!.GetValue(texture)! != height)
+                throw new InvalidDataException("MRA texture dimensions changed.");
+            return (byte[])texture.GetType().GetProperty("Rgb", All)!.GetValue(texture)!;
+        }
+        try
+        {
+            Check("Native 2x2 MRA keeps its dimensions and RGB texels",
+                LoadSmallMra(2, 2).SequenceEqual(new byte[] { 30, 90, 180, 31, 90, 180, 32, 90, 180, 33, 90, 180 }));
+        }
+        catch (TargetInvocationException error)
+        {
+            Check("Native 2x2 MRA keeps its dimensions and RGB texels", false, error.InnerException?.Message);
+        }
+        foreach (var (width, height) in new[] { (1, 2), (2, 1) })
+        {
+            try
+            {
+                LoadSmallMra(width, height);
+                Check($"MRA rejects {width}x{height}", false);
+            }
+            catch (TargetInvocationException error)
+            {
+                Check($"MRA rejects {width}x{height}", error.InnerException is InvalidDataException cause &&
+                    cause.Message.Contains("texture size refused", StringComparison.Ordinal), error.InnerException?.Message);
+            }
+        }
         object HardwareLightmapMap(string name, int width, int rows)
         {
             var folder = Path.Combine(output, name);

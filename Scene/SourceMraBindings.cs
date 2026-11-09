@@ -57,7 +57,7 @@ static class SourceMraBindings
    var path=Safe(f.Key);if(ProjectSession.Hash(path)!=f.Value){errors.Add($"Recovered MRA texture changed: {f.Key}.");return;}
    using var stream=File.OpenRead(path);
    var frame=new PngBitmapDecoder(stream,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad).Frames[0];
-   if(frame.PixelWidth is <4 or >4096||frame.PixelHeight is <4 or >4096){errors.Add($"MRA texture size refused: {f.Key}.");return;}
+   if(frame.PixelWidth is <2 or >4096||frame.PixelHeight is <2 or >4096){errors.Add($"MRA texture size refused: {f.Key}.");return;}
    BitmapSource bitmap=frame.Format==PixelFormats.Bgra32?frame:new FormatConvertedBitmap(frame,PixelFormats.Bgra32,null,0);
    int w=bitmap.PixelWidth,h=bitmap.PixelHeight;var bgra=new byte[w*h*4];bitmap.CopyPixels(bgra,w*4,0);
    while(w>1024||h>1024)
