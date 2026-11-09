@@ -1403,6 +1403,7 @@ static class Program
             resetPacks.Invoke(null, null);
         }
 
+        CheckRecordedWorldRefresh(T, Check, output);
         var validateRecorded = nativeType.GetMethod("ValidateRecordedAssets", All)!;
         string RecordedMeshBundle(string folder, float[]? firstMatrix, string[]? extraFiles = null)
         {
@@ -1488,6 +1489,173 @@ static class Program
         CheckRegisteredMapScenePin(T("AutomaticReplayInventory"), Check, output);
         File.WriteAllText(Path.Combine(output, "timing.json"), JsonSerializer.Serialize(new { Passed = failed == 0, Failed = failed, Checks = results.Count, Results = results, Scope = "Compiled replay frame planning, actor state, pack selection and replay cache isolation checks. No full replay or scene load, GPU, app window or encoder." }, new JsonSerializerOptions { WriteIndented = true }));
         return failed == 0 ? 0 : 1;
+    }
+
+    static void CheckRecordedWorldRefresh(Func<string, Type> type, Action<string, bool, object?> check, string output)
+    {
+        const string build = "++Ares-Core+release-13.09";
+        const string otherBuild = "++Ares-Core+release-13.10";
+        const string effect = "/Game/Characters/Fixture/FXC_Fixture";
+        const string particle = "/Game/Characters/Fixture/PS_Fixture";
+        const long duration = 1000;
+        const int owner = 41;
+        var app = Directory.CreateDirectory(Path.Combine(output, "recorded-world-refresh")).FullName;
+        File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(app, "source-players")).FullName, "players-manifest.json"), "{}");
+        var replaySha = new string('a', 64);
+        var matchSha = new string('b', 64);
+        string Digest(byte[] bytes) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
+        var dependency = "{}"u8.ToArray();
+        var native = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            schema = "mvm-native-vfx-1", materials = new { }, meshes = new { },
+            actors = new Dictionary<string, object> { [effect] = new { hud = new[] { new { component = "Fixture3P", particle,
+                perspective = "3P", key = "EmitterTemplate3P", attach_point = "root", start_active = true } } } },
+            particles = new Dictionary<string, object> { [particle] = new { emitters = new[] { new { required = new
+                { properties = new { bUseLocalSpace = true } } } } } }
+        });
+        (string Path, string ManifestPin) Stage(string targetBuild)
+        {
+            var directory = Directory.CreateDirectory(Path.Combine(app, "packs", "recorded-vfx", targetBuild)).FullName;
+            var manifest = JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, object>
+            {
+                ["replay_builds"] = new[] { targetBuild }, ["native-vfx.json"] = Digest(native),
+                ["files"] = new[] { new { file = "native-vfx.json", sha256 = Digest(native) },
+                    new { file = "dependency.json", sha256 = Digest(dependency) } }
+            });
+            File.WriteAllBytes(Path.Combine(directory, "native-vfx.json"), native);
+            File.WriteAllBytes(Path.Combine(directory, "dependency.json"), dependency);
+            File.WriteAllBytes(Path.Combine(directory, "manifest.json"), manifest);
+            return (directory, Digest(manifest));
+        }
+        void Select((string Path, string ManifestPin) pack, string targetBuild) => File.WriteAllText(Path.Combine(pack.Path, "selection.json"),
+            JsonSerializer.Serialize(new { schema = "mvm-recorded-vfx-selection-1", replay_build = targetBuild, manifest_sha256 = pack.ManifestPin }));
+        Select(Stage(otherBuild), otherBuild);
+        var effects = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            schema = "mvm-recorded-ability-effects-2", source_replay_sha256 = replaySha, source_match_sha256 = matchSha,
+            duration_ms = duration, participants = Enumerable.Range(0, 10).Select(i => new { character_guid = owner + i, player = i }),
+            effects = new[] { new { time_ms = 100, character_guid = owner, native_character_guid = owner, player = 0,
+                kind = "play", path = effect, path_basis = "recorded", stop_ms = 300 } },
+            resources = Array.Empty<object>()
+        });
+        var effectsPath = Path.Combine(app, "recorded-effects.json");
+        File.WriteAllBytes(effectsPath, effects);
+        var replayType = type("ReplayPack");
+        var replay = Activator.CreateInstance(replayType, nonPublic: true)!;
+        replayType.GetProperty("Build", All)!.SetValue(replay, build);
+        replayType.GetProperty("ReplaySha256", All)!.SetValue(replay, replaySha);
+        replayType.GetProperty("MatchDataSha256", All)!.SetValue(replay, matchSha);
+        replayType.GetProperty("DurationMs", All)!.SetValue(replay, duration);
+        replayType.GetProperty("RecordedEffects", All)!.SetValue(replay, Activator.CreateInstance(type("PackLayer"), effectsPath,
+            Digest(effects), JsonSerializer.SerializeToElement(new { effects = 1, resources = 0 })));
+
+        var matchType = type("MatchData");
+        var match = RuntimeHelpers.GetUninitializedObject(matchType);
+        var playerType = type("MatchPlayer");
+        var players = Array.CreateInstance(playerType, 10);
+        for (var i = 0; i < players.Length; i++)
+            players.SetValue(Activator.CreateInstance(playerType, i, owner + i, 100 + i, "Fixture", "Fixture",
+                false, i < 5 ? 'A' : 'B', false, i == 0, 0u, $"Fixture {i}"), i);
+        var playerData = matchType.GetNestedType("PlayerData", All)!;
+        var tracks = Array.CreateInstance(playerData, players.Length);
+        tracks.SetValue(Activator.CreateInstance(playerData, nonPublic: true), 0);
+        matchType.GetField("data", All)!.SetValue(match, tracks);
+        matchType.GetField("<DurationMs>k__BackingField", All)!.SetValue(match, duration);
+        matchType.GetField("<Players>k__BackingField", All)!.SetValue(match, players);
+        matchType.GetField("<Rounds>k__BackingField", All)!.SetValue(match, Array.CreateInstance(type("MatchRound"), 0));
+        matchType.GetField("<Kills>k__BackingField", All)!.SetValue(match, Array.CreateInstance(type("MatchKill"), 0));
+        matchType.GetProperty("SourceMatchSha256", All)!.SetValue(match, matchSha);
+        var matchCache = matchType.GetField("bundled", All)!.GetValue(null)!;
+        var cacheType = matchCache.GetType();
+        var cacheGate = cacheType.GetField("gate", All)!.GetValue(matchCache)!;
+        var key = cacheType.GetField("pack", All)!;
+        var value = cacheType.GetField("value", All)!;
+        var replayPacks = type("ReplayPacks");
+        var active = replayPacks.GetField("active", All)!;
+        var priorActive = active.GetValue(null);
+        var priorApp = AppContext.GetData("APP_CONTEXT_BASE_DIRECTORY");
+        var switches = new[] { "MVM_RECORDED_VFX_DIR", "MVM_RECORDED_VFX_MANIFEST_SHA256", "MVM_NATIVE_VFX_OFF",
+            "MVM_ABILITIES_OFF", "MVM_RECORDED_KIT_VFX_OFF", "MVM_PLAYERS_OFF" };
+        var priorSwitches = switches.ToDictionary(name => name, Environment.GetEnvironmentVariable);
+        var scene = type("NativeVfxScene");
+        var status = scene.GetMethod("RecordedWorldStatus", All)!;
+        var refresh = scene.GetMethod("RefreshRecordedWorldAsync", All);
+        var reset = scene.GetMethod("RediscoverRecordedWorld", All)!;
+        var raster = scene.GetMethod("RasterWorld", All)!;
+        var pose = Activator.CreateInstance(type("CameraPose"), 0d, 0d, 0d, 0d, 0d, 0d, 60d)!;
+        var frame = Activator.CreateInstance(type("ReplayFrame"), 0L, pose, -1, -1, false, false, "Verification",
+            "CompactRogue", "strict_segmented", "source_inferred", false, false, Enum.Parse(type("PovKind"), "None"), -1, -1)!;
+        (string Status, int Bindings) Status()
+        {
+            var result = status.Invoke(null, [replay])!;
+            return (result.GetType().GetField("Item1")!.GetValue(result)!.ToString()!,
+                (int)result.GetType().GetField("Item2")!.GetValue(result)!);
+        }
+        void Refresh(bool canPublish = true)
+        {
+            if (refresh is not null)
+                ((Task<bool>)refresh.Invoke(null, [replay, new Func<bool>(() => canPublish)])!).GetAwaiter().GetResult();
+            else if (canPublish)
+                raster.Invoke(null, [frame]);
+        }
+        void CheckStatus(string name, string expected, int bindings = 0)
+        {
+            var actual = Status();
+            check(name, actual == (expected, bindings), new { actual.Status, actual.Bindings });
+        }
+        object? priorKey, priorValue;
+        lock (cacheGate)
+        {
+            priorKey = key.GetValue(matchCache);
+            priorValue = value.GetValue(matchCache);
+            key.SetValue(matchCache, replay);
+            value.SetValue(matchCache, match);
+        }
+        try
+        {
+            AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", app + Path.DirectorySeparatorChar);
+            foreach (var name in switches) Environment.SetEnvironmentVariable(name, null);
+            active.SetValue(null, replay);
+            Refresh();
+            CheckStatus("Recorded effect refresh ignores a neighboring bundle for another build", "Unconfigured");
+            var exact = Stage(build);
+            Select(exact, build);
+            Refresh();
+            CheckStatus("Recorded effect refresh binds an exact newly installed bundle on the active replay", "Bound", 1);
+            // Establish the old route's working control separately so both lifecycle regressions run on the baseline.
+            if (refresh is null) { reset.Invoke(null, [false]); Refresh(); }
+            var dependencyPath = Path.Combine(exact.Path, "dependency.json");
+            File.Delete(dependencyPath);
+            if (refresh is not null)
+            {
+                Refresh(canPublish: false);
+                CheckStatus("A discarded recorded effect refresh preserves the current binding", "Bound", 1);
+            }
+            Refresh();
+            CheckStatus("Recorded effect refresh rejects a missing pinned dependency on the active replay", "Unavailable");
+            if (refresh is null) { reset.Invoke(null, [false]); Refresh(); }
+            File.WriteAllBytes(dependencyPath, dependency);
+            Refresh();
+            CheckStatus("Recorded effect refresh rebinds a repaired dependency under the unchanged manifest pin", "Bound", 1);
+            if (refresh is not null)
+            {
+                var rediscover = replayPacks.GetMethod("RediscoverInventory", All) ?? replayPacks.GetMethod("Rediscover", All)!;
+                rediscover.Invoke(null, null);
+                CheckStatus("Replay inventory refresh preserves the verified recorded effect binding", "Bound", 1);
+            }
+        }
+        finally
+        {
+            active.SetValue(null, priorActive);
+            AppContext.SetData("APP_CONTEXT_BASE_DIRECTORY", priorApp);
+            foreach (var (name, oldValue) in priorSwitches) Environment.SetEnvironmentVariable(name, oldValue);
+            reset.Invoke(null, [false]);
+            lock (cacheGate)
+            {
+                key.SetValue(matchCache, priorKey);
+                value.SetValue(matchCache, priorValue);
+            }
+        }
     }
 
     static void CheckLoaderRegistry(Func<string, Type> type, Action<string, bool, object?> check, string output)

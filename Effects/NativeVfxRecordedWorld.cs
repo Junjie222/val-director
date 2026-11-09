@@ -22,6 +22,7 @@ internal static partial class NativeVfxScene
  static (ReplayPack Pack,string AppRoot,RecordedWorldConfig Config)? localRecordedWorld;
  static (ReplayPack Pack,string Directory,string Pin)? recordedWorldKey;
  static RecordedWorldAssets? recordedWorldAssets;
+ static long recordedWorldRefreshRequest;
  internal enum RecordedWorldAssetStatus { Disabled,NeedsPlayers,Unconfigured,Pending,Unavailable,NoBindings,Bound }
 
  static bool RecordedWorldDisabled=>Environment.GetEnvironmentVariable("MVM_NATIVE_VFX_OFF")=="1"||
@@ -46,27 +47,65 @@ internal static partial class NativeVfxScene
   catch(DirectoryNotFoundException){return null;}
  }
 
- static RecordedWorldConfig RecordedWorldConfiguration(ReplayPack pack)
+ static RecordedWorldConfig? RecordedWorldOverride()
  {
   var directory=Environment.GetEnvironmentVariable("MVM_RECORDED_VFX_DIR");
   var pin=Environment.GetEnvironmentVariable("MVM_RECORDED_VFX_MANIFEST_SHA256");
   // An explicit diagnostic selection takes precedence as a pair.
   if(directory is not null||pin is not null)
    return !string.IsNullOrWhiteSpace(directory)&&Path.IsPathFullyQualified(directory)&&ReplayPreparationPaths.IsSha(pin)
-    ?new((directory,pin!.ToLowerInvariant())):new(null,Invalid:true);
+    ?new RecordedWorldConfig((directory,pin!.ToLowerInvariant())):new RecordedWorldConfig(null,Invalid:true);
+  return null;
+ }
+
+ static RecordedWorldConfig ReadLocalRecordedWorldConfiguration(string root,string build)
+ {
+  try{return new(ReadLocalRecordedWorldSelection(root,build));}
+  catch(Exception error)when(RecordedAssetFailure(error))
+  {
+   System.Diagnostics.Trace.TraceWarning("Recorded world VFX selection unavailable: {0}",error.Message);
+   return new(null,Invalid:true);
+  }
+ }
+
+ static RecordedWorldConfig RecordedWorldConfiguration(ReplayPack pack)
+ {
+  if(RecordedWorldOverride() is { } configured)return configured;
   var root=AppContext.BaseDirectory;
   lock(recordedWorldGate)
   {
    if(localRecordedWorld is { } cached&&ReferenceEquals(cached.Pack,pack)&&cached.AppRoot==root)return cached.Config;
-   RecordedWorldConfig config;
-   try{config=new(ReadLocalRecordedWorldSelection(root,pack.Build));}
-   catch(Exception error)when(RecordedAssetFailure(error))
-   {
-    System.Diagnostics.Trace.TraceWarning("Recorded world VFX selection unavailable: {0}",error.Message);
-    config=new(null,Invalid:true);
-   }
+   var config=ReadLocalRecordedWorldConfiguration(root,pack.Build);
    localRecordedWorld=(pack,root,config);
    return config;
+  }
+ }
+
+ internal static async Task<bool> RefreshRecordedWorldAsync(ReplayPack pack,Func<bool> canPublish)
+ {
+  var selection=ReplayPacks.ActiveSelection;
+  if(!ReferenceEquals(selection.Pack,pack)||pack.BuiltIn||pack.RecordedEffects is not { } layer)return false;
+  var request=Interlocked.Increment(ref recordedWorldRefreshRequest);
+  var root=AppContext.BaseDirectory;
+  (RecordedWorldConfig Config,bool Local) ReadConfiguration()=>RecordedWorldOverride() is { } configured
+   ?(configured,false):(ReadLocalRecordedWorldConfiguration(root,pack.Build),true);
+  var candidate=await Task.Run(()=>
+  {
+   var config=ReadConfiguration();
+   var assets=config.Config.Assets is { } selected?LoadRecordedWorldAssets(pack,layer,selected.Directory,selected.Pin):null;
+   return (Configuration:config.Config,config.Local,Assets:assets,Unchanged:config==ReadConfiguration());
+  });
+  if(!candidate.Unchanged||!canPublish())return false;
+  lock(recordedWorldGate)
+  {
+   if(request!=Volatile.Read(ref recordedWorldRefreshRequest)||ReplayPacks.ActiveSelection!=selection)return false;
+   localRecordedWorld=candidate.Local?(pack,root,candidate.Configuration):null;
+   // An unchanged verified bundle can keep its warmed mesh and material caches.
+   if(candidate.Configuration.Assets is { } key&&candidate.Assets is { } verified&&SameRecordedWorldKey(pack,key.Directory,key.Pin))
+    recordedWorldAssets??=verified;
+   else recordedWorldAssets=candidate.Assets;
+   recordedWorldKey=candidate.Configuration.Assets is { } selected?(pack,selected.Directory,selected.Pin):null;
+   return true;
   }
  }
 
@@ -184,34 +223,39 @@ internal static partial class NativeVfxScene
    if(SameRecordedWorldKey(pack,directory,pin))return recordedWorldAssets;
    recordedWorldKey=(pack,directory,pin);
    recordedWorldAssets=null;
-   try
+   return recordedWorldAssets=LoadRecordedWorldAssets(pack,layer,directory,pin);
+  }
+ }
+
+ static RecordedWorldAssets? LoadRecordedWorldAssets(ReplayPack pack,PackLayer layer,string directory,string pin)
+ {
+  try
+  {
+   var bundle=NativeVfx.LoadRecordedAssets(directory,pin,pack.Build,out _);
+   var match=MatchData.LoadForPack(pack);
+   var windows=new List<RecordedWorldWindow>();
+   foreach(var effect in RecordedAbilityEffects.LoadWithMatch(layer,pack,match).Effects)
    {
-    var bundle=NativeVfx.LoadRecordedAssets(directory,pin,pack.Build,out _);
-    var match=MatchData.LoadForPack(pack);
-    var windows=new List<RecordedWorldWindow>();
-    foreach(var effect in RecordedAbilityEffects.LoadWithMatch(layer,pack,match).Effects)
+    if(effect.Kind!="play"||effect.Basis!="recorded"||effect.OwnerPawn is not { } pawn||effect.StopMs is not { } stop||
+       bundle.ActorFor(effect.Path) is not { } actor||actor.Path!=effect.Path||actor.Alliance.Length!=0)continue;
+    var end=pawn.LimitEnd(AgentKitStates.OwnerEndMs(match,effect.Player,effect.TimeMs,stop));
+    if(end<=effect.TimeMs)continue;
+    foreach(var component in actor.HudParticles)
     {
-     if(effect.Kind!="play"||effect.Basis!="recorded"||effect.OwnerPawn is not { } pawn||effect.StopMs is not { } stop||
-        bundle.ActorFor(effect.Path) is not { } actor||actor.Path!=effect.Path||actor.Alliance.Length!=0)continue;
-     var end=pawn.LimitEnd(AgentKitStates.OwnerEndMs(match,effect.Player,effect.TimeMs,stop));
-     if(end<=effect.TimeMs)continue;
-     foreach(var component in actor.HudParticles)
-     {
-      if(!component.ExplicitActivation||!component.StartActive||component.Camera||component.CosmeticMesh||component.Duration is not null||
-         component.Key!="EmitterTemplate3P"||component.Perspective!="3P"||
-         component.Socket is not null||string.IsNullOrEmpty(component.AttachPoint)||
-         bundle.System(component.Particle) is not {Emitters.Length:>0} system||
-         system.Emitters.Any(emitter=>!RecordedWorldEmitter(emitter)))continue;
-      windows.Add(new(effect,component,system,end));
-     }
+     if(!component.ExplicitActivation||!component.StartActive||component.Camera||component.CosmeticMesh||component.Duration is not null||
+        component.Key!="EmitterTemplate3P"||component.Perspective!="3P"||
+        component.Socket is not null||string.IsNullOrEmpty(component.AttachPoint)||
+        bundle.System(component.Particle) is not {Emitters.Length:>0} system||
+        system.Emitters.Any(emitter=>!RecordedWorldEmitter(emitter)))continue;
+     windows.Add(new(effect,component,system,end));
     }
-    return recordedWorldAssets=new(bundle,pin.ToLowerInvariant(),[..windows]);
    }
-   catch(Exception error)when(RecordedAssetFailure(error))
-   {
-    System.Diagnostics.Trace.TraceWarning("Recorded world VFX unavailable: {0}",error.Message);
-    return null;
-   }
+   return new(bundle,pin.ToLowerInvariant(),[..windows]);
+  }
+  catch(Exception error)when(RecordedAssetFailure(error))
+  {
+   System.Diagnostics.Trace.TraceWarning("Recorded world VFX unavailable: {0}",error.Message);
+   return null;
   }
  }
 

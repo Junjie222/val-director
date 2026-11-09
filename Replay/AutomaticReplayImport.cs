@@ -39,12 +39,12 @@ static class AutomaticReplayImport
     var removed=false;
     foreach(var publication in accepted)
      if(!worker.IsCurrentPublication(publication.Key,publication.Value))removed|=accepted.TryRemove(publication);
-    if(removed)ReplayPacks.Rediscover();Interlocked.Increment(ref revision);
+    if(removed)ReplayPacks.RediscoverInventory();Interlocked.Increment(ref revision);
    };
    worker.InventoryChanged+=()=>
    {
     if(!ReferenceEquals(service,worker))return;
-    ReplayPacks.Rediscover();Interlocked.Increment(ref revision);
+    ReplayPacks.RediscoverInventory();Interlocked.Increment(ref revision);
    };
    worker.Published+=(manifest,pin)=>
    {
@@ -52,7 +52,7 @@ static class AutomaticReplayImport
     manifest=Path.GetFullPath(manifest);accepted[manifest]=pin;
     if(!ReferenceEquals(service,worker)||!worker.IsCurrentPublication(manifest,pin))
     {accepted.TryRemove(new KeyValuePair<string,string>(manifest,pin));return;}
-    ReplayPacks.Rediscover();Interlocked.Increment(ref revision);
+    ReplayPacks.RediscoverInventory();Interlocked.Increment(ref revision);
    };
    service=worker;recoveryStop=new();application.Exit+=(_,_)=>Stop();worker.Start();
    cacheRecovery=RecoverPublishedSourcesAsync(worker,recoveryStop.Token);

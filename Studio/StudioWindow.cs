@@ -1227,9 +1227,32 @@ sealed partial class StudioWindow : Window
  }
  void ShowInfo()
  {
-  if(infoWindow is not null){infoWindow.Activate();return;}var text=InfoText+"\n\nSmooth View smooths recorded view angles for presentation; its true-aim crosshair marks recorded aim. POV feel adds authored camera motion, reconstructed weapon kick, bob, sway, weapon FOV, handedness and class pivots.";
-  text+="\n\nSky, clouds, moon/night and rain are authored (no native source). Wet-film ratios and puddle colour translate measured native material parameters; the rest of the water appearance is authored.";
-  infoWindow=new Window{Owner=this,Title="Replay info and limits",Width=560,Height=460,Background=Res("Panel",28,28,28),ShowInTaskbar=false,WindowStartupLocation=WindowStartupLocation.CenterOwner,Content=new ScrollViewer{Content=new TextBlock{Text=text,TextWrapping=TextWrapping.Wrap,Margin=new(16)}}};DarkTitle(infoWindow);
+  if(infoWindow is not null){infoWindow.Activate();return;}
+  string Details()=>InfoText+"\n\nSmooth View smooths recorded view angles for presentation; its true-aim crosshair marks recorded aim. POV feel adds authored camera motion, reconstructed weapon kick, bob, sway, weapon FOV, handedness and class pivots."+
+   "\n\nSky, clouds, moon/night and rain are authored (no native source). Wet-film ratios and puddle colour translate measured native material parameters; the rest of the water appearance is authored.";
+  var text=new TextBlock{Text=Details(),TextWrapping=TextWrapping.Wrap,Margin=new(16)};
+  var content=new StackPanel();
+  var window=new Window{Owner=this,Title="Replay info and limits",Width=560,Height=460,Background=Res("Panel",28,28,28),ShowInTaskbar=false,WindowStartupLocation=WindowStartupLocation.CenterOwner,Content=new ScrollViewer{Content=content}};
+  if(!replay.BuiltIn&&replay.RecordedEffects is not null)
+  {
+   const string label="Refresh installed ability effects";
+   var refresh=new Button{Content=label,HorizontalAlignment=HorizontalAlignment.Left,Margin=new(16,16,16,0),Padding=new(10,4,10,4)};
+   refresh.Click+=async(_,_)=>
+   {
+    if(rendering){refresh.ToolTip="Finish the current render before refreshing ability effects.";return;}
+    refresh.IsEnabled=false;refresh.Content="Checking installed ability effects…";refresh.ToolTip=null;
+    try
+    {
+     var applied=await NativeVfxScene.RefreshRecordedWorldAsync(replay,()=>!rendering&&ReferenceEquals(infoWindow,window));
+     if(applied){text.Text=Details();gpu.Invalidate();}
+     else refresh.ToolTip="The check was interrupted. Refresh again when Studio is ready.";
+    }
+    catch(Exception error){refresh.ToolTip=error.Message;}
+    finally{refresh.Content=label;refresh.IsEnabled=true;}
+   };
+   content.Children.Add(refresh);
+  }
+  content.Children.Add(text);infoWindow=window;DarkTitle(infoWindow);
   if(NativePlacement.Offscreen){infoWindow.WindowStartupLocation=WindowStartupLocation.Manual;infoWindow.Left=NativePlacement.Left;infoWindow.Top=NativePlacement.Top;}infoWindow.Closed+=(s,e)=>infoWindow=null;infoWindow.Show();
  }
  void OpenFolder(string? path){if(path is null||NativePlacement.Offscreen)return;try{Process.Start(new ProcessStartInfo("explorer.exe",File.Exists(path)?$"/select,\"{path}\"":$"\"{path}\""){UseShellExecute=true});}catch(Exception){}}

@@ -220,10 +220,12 @@ static class ReplayPacks
   }
  }
  internal static MapPack? ActiveMap=>MapFor(Active);
- internal static void Rediscover()
+ internal static void Rediscover()=>RediscoverPacks(retryOnly:false);
+ internal static void RediscoverInventory()=>RediscoverPacks(retryOnly:true);
+ static void RediscoverPacks(bool retryOnly)
  {
   lock(gate){discovered=null;maps=null;agents=null;pittReceiptPin=null;pittReceiptChecked=false;errors.Clear();}
-  NativeVfxScene.RediscoverRecordedWorld();
+  NativeVfxScene.RediscoverRecordedWorld(retryOnly);
  }
  internal static IEnumerable<string> AssetRoots(string appRoot)
  {
