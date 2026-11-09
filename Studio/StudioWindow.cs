@@ -1151,14 +1151,49 @@ sealed partial class StudioWindow : Window
   if(!uiHidden&&hidden&&timelineRow.ActualHeight>0)timelinePanelHeight=timelineRow.ActualHeight;uiHidden=hidden;var v=hidden?Visibility.Collapsed:Visibility.Visible;foreach(var p in sidePanels)p.Visibility=v;SyncPanelSizes();hint.Visibility=v;
  }
  void ShowKeybinds(){var d=new KeybindsDialog(this);if(NativePlacement.Offscreen){d.WindowStartupLocation=WindowStartupLocation.Manual;d.Left=NativePlacement.Left;d.Top=NativePlacement.Top;}d.ShowDialog();SyncSpeed();UpdateReadouts();}
+ static T? AbilityInfoData<T>(Func<T> load) where T:class
+ {
+  try{return load();}
+  catch(Exception error)when(error is IOException or UnauthorizedAccessException or JsonException or InvalidDataException or
+                            ArgumentException or FormatException or InvalidOperationException or KeyNotFoundException){return null;}
+ }
+ string AbilityInfoText()
+ {
+  if(!ReferenceEquals(ReplayPacks.Active,replay))return "Ability presentation status is available for the active replay.";
+  var lines=new List<string>();
+  var facts=RecordedAbilityEffects.Available?AbilityInfoData(RecordedAbilityEffects.LoadBundled):null;
+  if(replay.RecordedEffects is not null)
+   lines.Add(facts is null?"Recorded effect data is unavailable.":$"This replay contains {Plural(facts.Effects.Count,"recorded effect event")}.");
+  var world=replay.Abilities is { } layer&&File.Exists(layer.Path)?AbilityInfoData(AbilityData.LoadBundled):null;
+  if(replay.Abilities is not null)
+   lines.Add(world is null?"Recorded world-ability data is unavailable.":"Recorded world-ability data is available.");
+  if(lines.Count==0)return "No recorded ability data is available for this replay.";
+  if(!EffectSwitches.AbilitiesOn||Environment.GetEnvironmentVariable("MVM_ABILITIES_OFF")=="1")lines.Add("Ability presentation is turned off.");
+  else if(world is not null&&!NativeVfx.Available)lines.Add("The shared native effect bundle is unavailable for this replay.");
+  else if(!replay.BuiltIn&&replay.Abilities is null&&facts is {Effects.Count:>0})
+  {
+   var (status,bindings)=NativeVfxScene.RecordedWorldStatus(replay);
+   lines.Add(status switch
+   {
+    NativeVfxScene.RecordedWorldAssetStatus.Disabled=>"Recorded third-person raster effects are turned off.",
+    NativeVfxScene.RecordedWorldAssetStatus.NeedsPlayers=>"Recorded third-person raster effects require available player poses.",
+    NativeVfxScene.RecordedWorldAssetStatus.Unconfigured=>"No pinned assets are configured for recorded third-person raster effects.",
+    NativeVfxScene.RecordedWorldAssetStatus.Pending=>"Checks for the configured third-person raster assets are pending.",
+    NativeVfxScene.RecordedWorldAssetStatus.NoBindings=>"The verified third-person raster assets match zero recorded effect windows.",
+    NativeVfxScene.RecordedWorldAssetStatus.Bound=>$"Pinned third-person raster assets have {Plural(bindings,"binding")} to recorded effect windows. Visibility depends on the player pose and supported particle parts.",
+    _=>"The configured third-person raster assets are unavailable for this replay."
+   });
+  }
+  return string.Join(" ",lines);
+ }
  // Replay info and limits, derived from the open replay (counts, roster, loaded map and absent layers).
  internal string InfoText
  {
   get
   {
-   var iso=match.Players.Any(p=>p.AgentCodename=="Sequoia");var miks=match.Players.Any(p=>p.AgentCodename=="Iris");var self=match.Kills.Count(k=>k.Killer==k.Victim);
+   var miks=match.Players.Any(p=>p.AgentCodename=="Iris");var self=match.Kills.Count(k=>k.Killer==k.Victim);
    string Count(int n,string one)=>n.ToString(System.Globalization.CultureInfo.InvariantCulture)+" "+one+(n==1?"":"s");
-   var abilities=iso?"Iso's ultimate hands and recorded world effects are supported; other ability effects remain incomplete.":AbilityData.Available?"Recorded ability world effects are drawn where the native effect bundle resolves their class; other ability effects remain incomplete.":"Recorded abilities are off for this replay: "+replay.AbsentReason("abilities")+".";
+   var abilities=AbilityInfoText();
    var tail="";
    if(!replay.BuiltIn)
    {

@@ -198,9 +198,11 @@ static class MultiReplayVerification
    for(var i=0;i<1200&&w.Gpu.RenderCallbacks<2&&w.GpuFailure is null;i++)await Task.Delay(50);
    Check(w.GpuFailure is null&&w.Gpu.RenderCallbacks>=2,name+": the studio draws its first GPU frames");var openSeconds=openClock.Elapsed.TotalSeconds;if(opened is not null)await opened();
    var match=w.MatchForChecks;Check(ReferenceEquals(match,MatchData.LoadBundled())&&w.Replay.ReplaySha256==ReplayPacks.Active.ReplaySha256,name+": the studio uses the active replay's match data");
-   // A new project's playhead and the Info text are derived from the replay; the first replay keeps 7:40 and its original text.
+   // A new project's playhead and Info facts are derived from the replay; Pearl keeps its original 7:40 starting point.
    var openedMs=w.TimeMs;var info=w.InfoText;var home=match.RecordingPlayer>=0?match.RecordingPlayer:0;
-   if(w.Replay.BuiltIn)Check(openedMs==460000&&info==PearlInfoText,name+": a new project opens at 7:40 and the Info text is the original first-replay text");
+   if(w.Replay.BuiltIn)Check(openedMs==460000&&info.StartsWith($"Recorded data, whole match (0:00–{TimelineInk.Clock(1016006)}): 9 rounds, 10 players, 70 kills.",StringComparison.Ordinal)&&
+    info.Contains("Recorded world-ability data is available.",StringComparison.Ordinal)&&!info.Contains("Iso's ultimate hands",StringComparison.Ordinal),
+    name+": a new project opens at 7:40 and reports recorded ability data without inferring support from the roster");
    else Check(openedMs==match.Kills.First(k=>k.Killer==home&&k.Victim!=home).TimeMs-3000&&info.StartsWith($"Recorded data, whole match (0:00–{TimelineInk.Clock(match.DurationMs)}): {match.Rounds.Count} rounds, 10 players, {match.Kills.Count} kills (1 self-kill).",StringComparison.Ordinal)&&!info.Contains("Miks",StringComparison.Ordinal)&&!info.Contains("Iso's",StringComparison.Ordinal)&&!info.Contains("B Site",StringComparison.Ordinal)&&info.Contains("Recording player: "+match.Players[home].Label,StringComparison.Ordinal),name+": a new project opens 3 s before the recording player's first kill; the Info text is derived (rounds, kills, self-kill, roster, map, recording player)");
    Check(w.Gpu.PlayersEnabled,name+": recorded players are enabled on this map");
    if(w.Replay.BuiltIn)Check(!ReplayPacks.MapFor(w.Replay)!.Has("sky_dome")&&!w.Gpu.SkyDomeLoaded&&!w.Gpu.LastSkyDomeDrawn,name+": no sky dome layer; the sky stays the flat background (the recovered cubemap only lights)");
@@ -403,10 +405,5 @@ static class MultiReplayVerification
   return new{Pose=pose,SunDirectionNative=new[]{sun.X,sun.Y,sun.Z},SunCentroidPx=new[]{Math.Round(sx,1),Math.Round(sy,1)},SunOffAxisDeg=Math.Round(offAxis,2),ChangedFraction=changed/(double)total,ExportChangedFraction=exportedChanged/(double)exportedTotal,TracedBackgroundPixels=tracedPixels,TracedChangedFraction=tracedChanged/(double)tracedTotal,
    Emission=stated,Shots=new[]{name+"-sky-dome-sun.png",name+"-sky-dome-off.png",name+"-sky-dome-export-1280x720.png",name+"-sky-dome-traced-16spp.png",name+"-sky-dome-traced-off-16spp.png"}};
  }
- // The Info text of the first replay before multi-replay support (StudioWindow.ShowInfo at a19fb4b), with its fixed counts.
- static string PearlInfoText=>$"Recorded data, whole match (0:00–{TimelineInk.Clock(1016006)}): 9 rounds, 10 players, 70 kills.\n\n"+
-  "Player camera follows recorded aim, equipment, firing, reload and zoom states. Native rigs use the selected agent's own arms and the carried weapon's recorded skin, level and colour, including pickups. Animation blending, camera punch and some skin shaders remain reconstructed. Iso's ultimate hands and recorded world effects are supported; other ability effects remain incomplete. Dead players and gaps have no POV.\n\n"+
-  "Shot camera: your own camera over recorded player positions, equipment and life events. Bodies use native locomotion, firing and death clips. Animation graph, phase, attachments and corpse lifetime are reconstructed.\n\n"+
-  "Agent display names come from the recorded agent codenames; Miks is identified from the local cooked display-name string for Iris. Teams are inferred from spawn side and agree with every kill. Player names are not decoded. The crosshair is VALORANT's default (the player's own settings are not in the replay). Complex skin material effects, particle simulation and audio are incomplete. The map is a partial B Site extraction; paired native footage is still needed to assess exact visual parity.";
  static async Task Settle(StudioWindow w){var start=w.Gpu.RenderCallbacks;w.Gpu.Invalidate();for(var i=0;i<200&&w.Gpu.RenderCallbacks<start+3;i++)await Task.Delay(30);await Task.Delay(300);}
 }

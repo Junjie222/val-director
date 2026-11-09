@@ -10,20 +10,45 @@ internal static partial class NativeVfxScene
  static readonly object recordedWorldGate=new();
  static (ReplayPack Pack,string Directory,string Pin)? recordedWorldKey;
  static RecordedWorldAssets? recordedWorldAssets;
+ internal enum RecordedWorldAssetStatus { Disabled,NeedsPlayers,Unconfigured,Pending,Unavailable,NoBindings,Bound }
+
+ static bool RecordedWorldDisabled=>Environment.GetEnvironmentVariable("MVM_NATIVE_VFX_OFF")=="1"||
+  Environment.GetEnvironmentVariable("MVM_ABILITIES_OFF")=="1"||Environment.GetEnvironmentVariable("MVM_RECORDED_KIT_VFX_OFF")=="1";
+
+ static (string Directory,string Pin)? RecordedWorldConfiguration()
+ {
+  var directory=Environment.GetEnvironmentVariable("MVM_RECORDED_VFX_DIR");
+  var pin=Environment.GetEnvironmentVariable("MVM_RECORDED_VFX_MANIFEST_SHA256");
+  return !string.IsNullOrWhiteSpace(directory)&&Path.IsPathFullyQualified(directory)&&ReplayPreparationPaths.IsSha(pin)?(directory,pin!):null;
+ }
+
+ static bool SameRecordedWorldKey(ReplayPack pack,string directory,string pin)=>recordedWorldKey is { } key&&
+  ReferenceEquals(key.Pack,pack)&&key.Directory==directory&&key.Pin==pin;
+
+ // The Info panel reads the existing raster catalog without opening an asset or sampling a particle.
+ internal static (RecordedWorldAssetStatus Status,int Bindings) RecordedWorldStatus(ReplayPack pack)
+ {
+  if(!ReferenceEquals(ReplayPacks.Active,pack)||pack.BuiltIn||pack.Abilities is not null||
+     pack.RecordedEffects is not { } layer||!File.Exists(layer.Path))return (RecordedWorldAssetStatus.Unavailable,0);
+  if(RecordedWorldDisabled||!EffectSwitches.AbilitiesOn)return (RecordedWorldAssetStatus.Disabled,0);
+  if(!RecordedPlayers.Available)return (RecordedWorldAssetStatus.NeedsPlayers,0);
+  if(RecordedWorldConfiguration() is not { } config)return (RecordedWorldAssetStatus.Unconfigured,0);
+  lock(recordedWorldGate)
+  {
+   if(!SameRecordedWorldKey(pack,config.Directory,config.Pin))return (RecordedWorldAssetStatus.Pending,0);
+   if(recordedWorldAssets is not { } assets)return (RecordedWorldAssetStatus.Unavailable,0);
+   return assets.Windows.Length==0?(RecordedWorldAssetStatus.NoBindings,0):(RecordedWorldAssetStatus.Bound,assets.Windows.Length);
+  }
+ }
 
  // Imported replay FXC uses its own verified assets, clocks and living body pose.
  // Dedicated effects, first-person presentation and traced rendering keep their established routes.
  internal static IReadOnlyList<Part> RecordedWorld(ReplayFrame frame)
  {
   var pack=ReplayPacks.Active;
-  if(pack.BuiltIn||pack.Abilities is not null||pack.RecordedEffects is not { } layer||!File.Exists(layer.Path)||!RecordedPlayers.Available||
-     Environment.GetEnvironmentVariable("MVM_NATIVE_VFX_OFF")=="1"||
-     Environment.GetEnvironmentVariable("MVM_ABILITIES_OFF")=="1"||
-     Environment.GetEnvironmentVariable("MVM_RECORDED_KIT_VFX_OFF")=="1")return [];
-  var directory=Environment.GetEnvironmentVariable("MVM_RECORDED_VFX_DIR");
-  var pin=Environment.GetEnvironmentVariable("MVM_RECORDED_VFX_MANIFEST_SHA256");
-  if(string.IsNullOrWhiteSpace(directory)||!Path.IsPathFullyQualified(directory)||!ReplayPreparationPaths.IsSha(pin))return [];
-  var assets=GetRecordedWorldAssets(pack,layer,directory,pin!);
+  if(pack.BuiltIn||pack.Abilities is not null||pack.RecordedEffects is not { } layer||!File.Exists(layer.Path)||
+     !RecordedPlayers.Available||RecordedWorldDisabled||RecordedWorldConfiguration() is not { } config)return [];
+  var assets=GetRecordedWorldAssets(pack,layer,config.Directory,config.Pin);
   if(assets is null||assets.Windows.Length==0||!ReferenceEquals(ReplayPacks.Active,pack))return [];
   try
   {
@@ -66,10 +91,8 @@ internal static partial class NativeVfxScene
  {
   lock(recordedWorldGate)
   {
-   var key=(pack,directory,pin);
-   if(recordedWorldKey is { } current&&ReferenceEquals(current.Pack,pack)&&current.Directory==directory&&current.Pin==pin)
-    return recordedWorldAssets;
-   recordedWorldKey=key;
+   if(SameRecordedWorldKey(pack,directory,pin))return recordedWorldAssets;
+   recordedWorldKey=(pack,directory,pin);
    recordedWorldAssets=null;
    try
    {
