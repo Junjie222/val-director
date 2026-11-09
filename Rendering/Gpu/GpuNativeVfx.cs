@@ -30,18 +30,22 @@ sealed partial class GpuWorldRenderer
  internal static bool HdrCoverageScope(NativeVfxScene.Part part)=>part.Source.StartsWith("/Game/Characters/Vampire/",StringComparison.Ordinal)||part.Source.Contains("/Wushu_X_Trail",StringComparison.Ordinal)||Environment.GetEnvironmentVariable("MVM_VFX_HDR_COVERAGE_ALL")=="1";
  static bool HdrCoverage(NativeVfxScene.Part part)=>Math.Max(part.Emission.X,Math.Max(part.Emission.Y,part.Emission.Z))>1&&HdrCoverageScope(part)&&Environment.GetEnvironmentVariable("MVM_VFX_HDR_COVERAGE_OFF")!="1";
  // the parts NativeVfxMaterial draws in FX mode 5 (not lit meshes, screen buffs or stamp-scroll translations)
- internal static bool UsesHdrCoverage(NativeVfxScene.Part part)=>!part.Lit&&HdrCoverage(part)&&NativeVfx.LoadBundled() is var v&&v.ScreenBuff(part.Surface.Material) is null&&v.Trail(part.Surface.Material) is null;
+ internal static bool UsesHdrCoverage(NativeVfxScene.Part part)=>part.RecordedAssetPin is null&&!part.Lit&&HdrCoverage(part)&&NativeVfx.LoadBundled() is var v&&v.ScreenBuff(part.Surface.Material) is null&&v.Trail(part.Surface.Material) is null;
  // traced: the tracer has no stamp-scroll kind; tar parts keep their generic surface there (unchanged traced look).
  GpuMaterial NativeVfxMaterial(NativeVfxScene.Part part,bool traced=false)
  {
-  var s=part.Surface;var key=s.Material+"|"+s.Key;
+  var s=part.Surface;var key=part.RecordedAssetPin is { } pin?pin+"|"+s.Material+"|"+s.Key:s.Material+"|"+s.Key;
   if(!nativeVfxTextures.TryGetValue(key,out var texture)){GL.ActiveTexture(TextureUnit.Texture0);texture=UploadBgra(s.Width,s.Height,s.Bgra);nativeVfxTextures.Add(key,texture);ResetDrawState();}
   if(part.Lit)return new(texture,(float)s.Tint.X,(float)s.Tint.Y,(float)s.Tint.Z,1,false,true,false,false,false){OpaqueAlpha=true};
   if(part.Smoke is { } smoke)return new(texture,1,1,1,part.Alpha,true,true,false,true,false){FxMode=4,Smoke=smoke};
-  if(NativeVfx.LoadBundled().ScreenBuff(s.Material) is not null)return new(texture,1,1,1,part.Alpha,true,true,false,true,false){FxMode=2,FxMaterial=s.Material};
-  if(NativeVfx.LoadBundled().Trail(s.Material) is {Tar:var tar}&&!(traced&&tar))return new(texture,part.ParticleColor.X,part.ParticleColor.Y,part.ParticleColor.Z,part.Alpha,true,true,false,true,false){FxMode=6,FxMaterial=s.Material};
+  if(part.RecordedAssetPin is null)
+  {
+   var bundle=NativeVfx.LoadBundled();
+   if(bundle.ScreenBuff(s.Material) is not null)return new(texture,1,1,1,part.Alpha,true,true,false,true,false){FxMode=2,FxMaterial=s.Material};
+   if(bundle.Trail(s.Material) is {Tar:var tar}&&!(traced&&tar))return new(texture,part.ParticleColor.X,part.ParticleColor.Y,part.ParticleColor.Z,part.Alpha,true,true,false,true,false){FxMode=6,FxMaterial=s.Material};
+  }
   // vertex-coloured mesh parts carry colour in the sub-UV slots, so they never sub-UV blend (mesh parts have no sub-UV frames)
-  return new(texture,1,1,1,part.Alpha,true,true,false,true,false){NativeParticle=true,NativeSubUv=!part.VertexColor,NativeVertexColor=part.VertexColor,NativeAdditive=part.Additive,NativeEmission=part.Emission,FxMode=HdrCoverage(part)?FxHdrCoverage:0};
+  return new(texture,1,1,1,part.Alpha,true,true,false,true,false){NativeParticle=true,NativeSubUv=!part.VertexColor,NativeVertexColor=part.VertexColor,NativeAdditive=part.Additive,NativeEmission=part.Emission,FxMode=part.RecordedAssetPin is null&&HdrCoverage(part)?FxHdrCoverage:0};
  }
  GpuMesh NativeVfxMeshFor(NativeVfxScene.Part part)
  {
@@ -61,7 +65,7 @@ sealed partial class GpuWorldRenderer
  }
  internal void DrawNativeVfx(ReplayFrame frame)
  {
-  LastNativeVfxParts=0;LastNativeVfxSources=[];LastSmokeLinearDraws=LastSmokeBackdropCopies=LastSmokePlainDraws=0;if(!NativeVfxEnabled||!EffectSwitches.AbilitiesOn)return;var parts=SwitchedVfx(NativeVfxScene.World(frame));LastNativeVfxParts=parts.Count;LastNativeVfxSources=parts.Select(p=>p.Source).Distinct().ToArray();if(parts.Count==0)return;
+  LastNativeVfxParts=0;LastNativeVfxSources=[];LastSmokeLinearDraws=LastSmokeBackdropCopies=LastSmokePlainDraws=0;if(!EffectSwitches.AbilitiesOn)return;var parts=SwitchedVfx(NativeVfxEnabled?NativeVfxScene.World(frame):NativeVfxScene.RecordedWorld(frame));LastNativeVfxParts=parts.Count;LastNativeVfxSources=parts.Select(p=>p.Source).Distinct().ToArray();if(parts.Count==0)return;
   SetSmokeTime(frame.TimeMs/1000d);GL.Enable(EnableCap.DepthTest);GL.DepthFunc(DepthFunction.Lequal);DrawNativeVfxParts(parts);
  }
  // Camera-attached owner effects (e.g. Reyna's Dismiss screen particles) use the world camera's field of view and draw over

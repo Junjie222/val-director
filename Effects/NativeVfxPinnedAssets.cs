@@ -22,14 +22,20 @@ internal sealed partial class NativeVfx
 
  internal static object ValidateRecordedAssets(string directory,string manifestSha256,string replayBuild)
  {
+  var bundle=LoadRecordedAssets(directory,manifestSha256,replayBuild,out var files);
+  return new{Status="passed",ReplayBuild=replayBuild,ManifestSha256=manifestSha256.ToLowerInvariant(),
+   Files=files,Actors=bundle.ActorCount,Systems=bundle.SystemCount,Emitters=bundle.EmitterCount,
+   Meshes=bundle.MeshCount,Materials=bundle.MaterialPaths.Count};
+ }
+
+ internal static NativeVfx LoadRecordedAssets(string directory,string manifestSha256,string replayBuild,out int files)
+ {
   var pins=new PinnedAssets(directory,manifestSha256,replayBuild);
   var bundle=new NativeVfx(directory,pins);
   if(bundle.RecordedEffectsSha256 is not null)
    throw new InvalidDataException("Recorded VFX assets must use the active replay's timeline.");
-  var files=pins.VerifyRecordedFiles(bundle);
-  return new{Status="passed",ReplayBuild=replayBuild,ManifestSha256=manifestSha256.ToLowerInvariant(),
-   Files=files,Actors=bundle.ActorCount,Systems=bundle.SystemCount,Emitters=bundle.EmitterCount,
-   Meshes=bundle.MeshCount,Materials=bundle.MaterialPaths.Count};
+  files=pins.VerifyRecordedFiles(bundle);
+  return bundle;
  }
 
  sealed class PinnedAssets

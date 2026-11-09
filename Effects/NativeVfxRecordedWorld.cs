@@ -1,0 +1,120 @@
+using System.IO;
+using System.Text.Json;
+
+namespace ValorantMvm;
+
+internal static partial class NativeVfxScene
+{
+ sealed record RecordedWorldWindow(RecordedAbilityEffects.Effect Effect,NativeVfx.Hud Component,NativeVfx.ParticleSystemData System,long EndMs);
+ sealed record RecordedWorldAssets(NativeVfx Bundle,string ManifestPin,RecordedWorldWindow[] Windows);
+ static readonly object recordedWorldGate=new();
+ static (ReplayPack Pack,string Directory,string Pin)? recordedWorldKey;
+ static RecordedWorldAssets? recordedWorldAssets;
+
+ // Imported replay FXC uses its own verified assets, clocks and living body pose.
+ // Dedicated effects, first-person presentation and traced rendering keep their established routes.
+ internal static IReadOnlyList<Part> RecordedWorld(ReplayFrame frame)
+ {
+  var pack=ReplayPacks.Active;
+  if(pack.BuiltIn||pack.Abilities is not null||pack.RecordedEffects is not { } layer||!File.Exists(layer.Path)||!RecordedPlayers.Available||
+     Environment.GetEnvironmentVariable("MVM_NATIVE_VFX_OFF")=="1"||
+     Environment.GetEnvironmentVariable("MVM_ABILITIES_OFF")=="1"||
+     Environment.GetEnvironmentVariable("MVM_RECORDED_KIT_VFX_OFF")=="1")return [];
+  var directory=Environment.GetEnvironmentVariable("MVM_RECORDED_VFX_DIR");
+  var pin=Environment.GetEnvironmentVariable("MVM_RECORDED_VFX_MANIFEST_SHA256");
+  if(string.IsNullOrWhiteSpace(directory)||!Path.IsPathFullyQualified(directory)||!ReplayPreparationPaths.IsSha(pin))return [];
+  var assets=GetRecordedWorldAssets(pack,layer,directory,pin!);
+  if(assets is null||assets.Windows.Length==0||!ReferenceEquals(ReplayPacks.Active,pack))return [];
+  try
+  {
+   var parts=new List<Part>();
+   var time=frame.TimeMs;
+   var view=View.Of(frame.Camera);
+   var match=MatchData.LoadForPack(pack);
+   var povOwner=frame.Pov!=PovKind.None&&frame.PovBodyGuid>0?match.IndexOfGuid(frame.PovBodyGuid):-1;
+   using var auditOff=NativeVfx.CacheAuditOff();
+   using var particleScope=BeginParticleSamples(frame,assets.Bundle);
+   foreach(var window in assets.Windows)
+   {
+    var fx=window.Effect;
+    if(fx.OwnerPawn is not { } pawn||time<fx.TimeMs||time>=window.EndMs||
+       fx.Player==povOwner||frame.HidesPlayer(fx.Player)||match.RecordedPawnAt(fx.Player,time)!=pawn)continue;
+    if(!ReferenceEquals(ReplayPacks.Active,pack))return [];
+    var bone=window.Component.AttachPoint!;
+    if(RecordedPlayers.LoadBundled().BoneFrameUe(fx.Player,time,bone) is not { } pose)continue;
+    var transform=EmitterLocal(window.Component);transform.Append(pose);
+    var age=(time-fx.TimeMs)/1000d;
+    var stopAge=(window.EndMs-fx.TimeMs)/1000d;
+    var source=$"{fx.Path} / {window.Component.Component} / player {fx.Player}";
+    AddSystem(parts,assets.Bundle,window.System,new(_=>transform,age,stopAge,
+     unchecked((fx.EffectId??0)*7919+fx.Player*31+Stable(window.Component.Component)),source),view,false);
+   }
+   var keep=SourceFilter;
+   parts.RemoveAll(part=>!part.Surface.PinnedTexture||(keep is not null&&!keep(part.Source)));
+   for(var i=0;i<parts.Count;i++)parts[i]=parts[i] with{RecordedAssetPin=assets.ManifestPin};
+   return ReferenceEquals(ReplayPacks.Active,pack)?Sorted(parts):[];
+  }
+  catch(Exception error)when(RecordedAssetFailure(error))
+  {
+   lock(recordedWorldGate)if(ReferenceEquals(recordedWorldAssets,assets))recordedWorldAssets=null;
+   System.Diagnostics.Trace.TraceWarning("Recorded world VFX disabled: {0}",error.Message);
+   return [];
+  }
+ }
+
+ static RecordedWorldAssets? GetRecordedWorldAssets(ReplayPack pack,PackLayer layer,string directory,string pin)
+ {
+  lock(recordedWorldGate)
+  {
+   var key=(pack,directory,pin);
+   if(recordedWorldKey is { } current&&ReferenceEquals(current.Pack,pack)&&current.Directory==directory&&current.Pin==pin)
+    return recordedWorldAssets;
+   recordedWorldKey=key;
+   recordedWorldAssets=null;
+   try
+   {
+    var bundle=NativeVfx.LoadRecordedAssets(directory,pin,pack.Build,out _);
+    var match=MatchData.LoadForPack(pack);
+    var windows=new List<RecordedWorldWindow>();
+    foreach(var effect in RecordedAbilityEffects.LoadWithMatch(layer,pack,match).Effects)
+    {
+     if(effect.Kind!="play"||effect.Basis!="recorded"||effect.OwnerPawn is not { } pawn||effect.StopMs is not { } stop||
+        bundle.ActorFor(effect.Path) is not { } actor||actor.Path!=effect.Path||actor.Alliance.Length!=0)continue;
+     var end=pawn.LimitEnd(AgentKitStates.OwnerEndMs(match,effect.Player,effect.TimeMs,stop));
+     if(end<=effect.TimeMs)continue;
+     foreach(var component in actor.HudParticles)
+     {
+      if(!component.ExplicitActivation||!component.StartActive||component.Camera||component.CosmeticMesh||component.Duration is not null||
+         component.Key!="EmitterTemplate3P"||component.Perspective!="3P"||
+         component.Socket is not null||string.IsNullOrEmpty(component.AttachPoint)||
+         bundle.System(component.Particle) is not {Emitters.Length:>0} system||
+         system.Emitters.Any(emitter=>!RecordedWorldEmitter(emitter)))continue;
+      windows.Add(new(effect,component,system,end));
+     }
+    }
+    return recordedWorldAssets=new(bundle,pin.ToLowerInvariant(),[..windows]);
+   }
+   catch(Exception error)when(RecordedAssetFailure(error))
+   {
+    System.Diagnostics.Trace.TraceWarning("Recorded world VFX unavailable: {0}",error.Message);
+    return null;
+   }
+  }
+ }
+
+ static bool RecordedWorldEmitter(NativeVfx.Emitter emitter)
+ {
+  if(!emitter.LocalSpace||emitter.Kind is not ("sprite" or "mesh"))return false;
+  foreach(var module in emitter.Modules)
+  {
+   var type=NativeVfx.ModuleType(module);
+   if(!NativeVfx.EvaluatedModules.Contains(type)||
+      type is "ParticleModuleTeamColor" or "ParticleModuleSpawnPerUnit" or "ParticleModuleVelocityInheritParent" or
+       "ParticleModuleSourceMovement" or "ParticleModuleLocationWorldOffset" or "ParticleModuleOrbit")return false;
+  }
+  return true;
+ }
+
+ static bool RecordedAssetFailure(Exception error)=>error is IOException or InvalidDataException or UnauthorizedAccessException or
+  ArgumentException or FormatException or NotSupportedException or InvalidOperationException or KeyNotFoundException or JsonException;
+}

@@ -17,6 +17,7 @@ internal static partial class NativeVfxScene
   internal bool Shell=>Smoke?.Look.Shell==true;
   // The particle's own colour (Color / ColorOverLife modules), for material translations that apply it themselves (Reyna's trails and swirls).
   internal System.Numerics.Vector3 ParticleColor {get;init;}=System.Numerics.Vector3.One;
+  internal string? RecordedAssetPin {get;init;}
   // Translucency order: a particle system is one primitive, sorted against others by the distance of its bounds' centre (GroupDepth,
   // as UE sorts translucent primitives; Group keeps one system's parts together on ties); inside it the emitters draw in their Cascade
   // list order (Order), so a later emitter (e.g. the soul orb's energy core) draws over an earlier one (its tar). NaN = a part of its

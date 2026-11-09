@@ -24,7 +24,7 @@ internal sealed partial class NativeVfx
  // 0_GenericA01_MAT, default false). That they multiply colour/opacity by the mesh vertex colour is inferred from their names.
  // Fades: the material exposes both FadeIn and FadeOut scalars (Iso's SEQ_X_1P_transition_MAT), which the owning FXC's fade timelines drive.
  internal sealed record Surface(string Key,string Material,string Blend,string Shading,int Width,int Height,byte[] Bgra,double Emissive,double Opacity,Vector3D Tint,bool LuminanceAlpha,string TextureParameter,bool VertexColor=false,bool VertexAlpha=false,bool Fades=false,int FlipColumns=0,int FlipRows=0,string? TintParameter=null,MaterialFlipbook? Flipbook=null,string? TintVector=null,double RimPower=0,double RimMultiply=0,double NearOffset=0,double NearFade=0)
- {internal bool Additive=>Blend.Contains("Additive",StringComparison.Ordinal);internal bool Opaque=>Blend.EndsWith("BLEND_Opaque",StringComparison.Ordinal)||Blend.EndsWith("BLEND_Masked",StringComparison.Ordinal);internal bool Unlit=>Shading.EndsWith("MSM_Unlit",StringComparison.Ordinal);}
+ {internal bool Additive=>Blend.Contains("Additive",StringComparison.Ordinal);internal bool Opaque=>Blend.EndsWith("BLEND_Opaque",StringComparison.Ordinal)||Blend.EndsWith("BLEND_Masked",StringComparison.Ordinal);internal bool Unlit=>Shading.EndsWith("MSM_Unlit",StringComparison.Ordinal);internal bool PinnedTexture{get;init;}}
  // NamedMaterials: the required module's NamedMaterialOverrides resolved through the system's NamedMaterialSlots (mesh section i uses
  // entry i; a sprite uses entry 0). Generates: the (CustomName, event type) pairs of its ParticleModuleEventGenerator; Receives: its
  // ParticleModuleEventReceiverSpawn (event name, type, module properties).
@@ -38,7 +38,8 @@ internal sealed partial class NativeVfx
  // team-enemy/team-ally (Comp_FXC_SpawnParticle_Team at the effect location) or component (a ParticleSystemComponent template).
  // Duration: the HUD component's ParticleDuration (seconds), when set.
  // StartActive false = started later by the container's script; CosmeticMesh: AttachToCosmeticMesh.
- internal sealed record Hud(string Component,string Particle,Vector3D Offset,string? Socket,bool Camera,string? Perspective=null,string? Key=null,string? AttachPoint=null,Vector3D EmitterOffset=default,Vector3D EmitterRotation=default,Vector3D? EmitterScale=null,double? Duration=null,bool StartActive=true,bool CosmeticMesh=false);
+ internal sealed record Hud(string Component,string Particle,Vector3D Offset,string? Socket,bool Camera,string? Perspective=null,string? Key=null,string? AttachPoint=null,Vector3D EmitterOffset=default,Vector3D EmitterRotation=default,Vector3D? EmitterScale=null,double? Duration=null,bool StartActive=true,bool CosmeticMesh=false)
+ {internal bool ExplicitActivation{get;init;}}
  // Recorded effect-container RPCs (bundle recorded-effects.json, staged from the corrected parser export): Path is recorded where
  // Basis is "recorded", otherwise inferred (Basis says how). Times are replay milliseconds; LocationUe/YawDeg only for at-location effects.
  internal sealed record RecordedEffect(long TimeMs,int CharacterGuid,int Player,string Kind,int? EffectId,string? Path,string Basis,long? StopMs,double? TimedStateDuration,double? BuffDuration,int? Context,Point3D? LocationUe,double YawDeg,string? DeathMontage=null)
@@ -115,7 +116,8 @@ internal sealed partial class NativeVfx
    }
    var scalars=new Dictionary<string,double>(StringComparer.Ordinal);if(Field(a.Value,"scalars").ValueKind==JsonValueKind.Object)foreach(var s in a.Value.GetProperty("scalars").EnumerateObject())if(s.Value.ValueKind==JsonValueKind.Number)scalars[s.Name]=s.Value.GetDouble();
    var hud=Field(a.Value,"hud").ValueKind==JsonValueKind.Array?a.Value.GetProperty("hud").EnumerateArray().Where(h=>Text(h,"particle") is not null).Select(h=>new Hud(Text(h,"component")??"",Text(h,"particle")!,Vec(Field(h,"offset")),Text(h,"socket"),Bool(h,"attach_camera"),
-    Text(h,"perspective"),Text(h,"key"),Text(h,"attach_point"),Vec(Field(h,"emitter_offset")),Rot(Field(h,"emitter_rotation")),Field(h,"emitter_scale").ValueKind==JsonValueKind.Object?Vec(Field(h,"emitter_scale"),1,1,1):null,Field(h,"duration").ValueKind==JsonValueKind.Number?h.GetProperty("duration").GetDouble():null,Bool(h,"start_active",true),Bool(h,"cosmetic_mesh"))).ToArray():[];
+    Text(h,"perspective"),Text(h,"key"),Text(h,"attach_point"),Vec(Field(h,"emitter_offset")),Rot(Field(h,"emitter_rotation")),Field(h,"emitter_scale").ValueKind==JsonValueKind.Object?Vec(Field(h,"emitter_scale"),1,1,1):null,Field(h,"duration").ValueKind==JsonValueKind.Number?h.GetProperty("duration").GetDouble():null,Bool(h,"start_active",true),Bool(h,"cosmetic_mesh"))
+    {ExplicitActivation=Field(h,"start_active").ValueKind is JsonValueKind.True or JsonValueKind.False}).ToArray():[];
    var templates=new Dictionary<string,string>(StringComparer.Ordinal);if(Field(a.Value,"templates").ValueKind==JsonValueKind.Object)foreach(var x in a.Value.GetProperty("templates").EnumerateObject())if(x.Value.ValueKind==JsonValueKind.String)templates[x.Name]=x.Value.GetString()!;
    var flags=new Dictionary<string,bool>(StringComparer.Ordinal);if(Field(a.Value,"flags").ValueKind==JsonValueKind.Object)foreach(var x in a.Value.GetProperty("flags").EnumerateObject())if(x.Value.ValueKind is JsonValueKind.True or JsonValueKind.False)flags[x.Name]=x.Value.GetBoolean();
    var other=Field(a.Value,"other_components").ValueKind==JsonValueKind.Array?a.Value.GetProperty("other_components").EnumerateArray().Select(o=>new OtherComponent(Text(o,"name")??"",Text(o,"type")??"",Field(o,"assets").ValueKind==JsonValueKind.Array?o.GetProperty("assets").EnumerateArray().Select(x=>x.GetString()??"").ToArray():[])).ToArray():[];
@@ -1090,7 +1092,7 @@ internal sealed partial class NativeVfx
      for(var y=0;y<mh;y++)for(var x=0;x<mw;x++){var dx=(x+.5)/mw-.5;var dy=(y+.5)/mh-.5;if(dx*dx+dy*dy>=.25)continue;var j=(y*mw+x)*4;b+=mpx[j];g+=mpx[j+1];r+=mpx[j+2];count++;}
      if(count>0){b/=count*255;g/=count*255;r/=count*255;for(var i=0;i<px.Length;i+=4){px[i]=(byte)Math.Round(px[i]*b);px[i+1]=(byte)Math.Round(px[i+1]*g);px[i+2]=(byte)Math.Round(px[i+2]*r);}key+="+audit-matcap:"+capFile;}
     }
-    surface=new(key,material,blend,shading,w,h,px,emissive,opacity,tint,opaqueAlpha,c.Name);
+    surface=new(key,material,blend,shading,w,h,px,emissive,opacity,tint,opaqueAlpha,c.Name){PinnedTexture=pinnedAssets is not null};
     var expression=Field(m,"expression");var slot=Field(expression,"dynamic_parameters") is {ValueKind:JsonValueKind.Array} names?names.EnumerateArray().Select(x=>x.ValueKind==JsonValueKind.String?x.GetString():null).ToList().IndexOf("AnimPhase"):-1;
     if(slot is>=0 and<4&&Field(expression,"functions") is {ValueKind:JsonValueKind.Array} functions&&functions.EnumerateArray().Any(f=>f.ValueKind==JsonValueKind.String&&f.GetString()=="/Engine/Functions/Engine_MaterialFunctions02/Texturing/FlipBook"))
     {
