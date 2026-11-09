@@ -1084,6 +1084,8 @@ static class Program
             }));
             return registry.GetMethod("ReadMap", All)!.Invoke(null, [manifest])!;
         }
+        var standaloneRoot = Path.Combine(output, "standalone-map-discovery");
+        CheckStandaloneMapDiscovery(T, Check, standaloneRoot, VistaScene(Path.Combine(standaloneRoot, "source"), 73));
         var vistaImporter = T("GltfScene").GetMethod("LoadForStartupCheck", All)!;
         object LoadVista(string scene, bool legacy, object? map, double scale = 100) =>
             vistaImporter.Invoke(null, [scene, scale, legacy, null, map])!;
@@ -1737,6 +1739,127 @@ static class Program
             var unaccepted = Card("Previously ready cached request", true, cachedPath, 'c');
             CheckCard("A requested cached replay cannot keep a ready row after acceptance is revoked",
                 Refresh(true, initialReady, freshReady, unaccepted), freshReady);
+        }
+    }
+
+    static void CheckStandaloneMapDiscovery(Func<string, Type> type, Action<string, bool, object?> check, string root, string source)
+    {
+        var registry = type("ReplayPacks");
+        var reset = registry.GetMethod("Rediscover", All)!;
+        var lookup = registry.GetMethod("MapForScene", All)!;
+        var projects = type("ProjectSession");
+        var import = projects.GetMethod("ImportSceneAsync", All)!;
+        var load = projects.GetMethod("LoadImportedScene", All)!;
+        var loadAsync = projects.GetMethod("LoadImportedSceneAsync", All)!;
+        var sourceMap = type("GltfScene").GetProperty("SourceMap", All)!;
+        var manifestPin = type("MapPack").GetProperty("ManifestSha256", All)!;
+        string Digest(string path) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path)));
+        var sourcePin = Digest(source);
+        var packs = Directory.CreateDirectory(Path.Combine(root, "packs")).FullName;
+        var projectPath = Path.Combine(Directory.CreateDirectory(Path.Combine(root, "project")).FullName, "Standalone.mvmproject");
+        var project = projects.GetMethod("Create", All)!.Invoke(null, [projectPath])!;
+        var save = projects.GetMethod("Save", All)!;
+        void Import() => Task.Run(() => (Task)import.Invoke(project, [source, 100d])!).GetAwaiter().GetResult();
+        string? MapPin(object? map) => map is null ? null : (string?)manifestPin.GetValue(map);
+        string? SyncPin() => MapPin(sourceMap.GetValue(load.Invoke(project, null)));
+        string? AsyncPin()
+        {
+            var task = (Task)loadAsync.Invoke(project, [CancellationToken.None])!;
+            task.GetAwaiter().GetResult();
+            return MapPin(sourceMap.GetValue(task.GetType().GetProperty("Result")!.GetValue(task)));
+        }
+        (string Manifest, string World, string Pin) Install(string name, string label, int triangleCap = 2)
+        {
+            var directory = Directory.CreateDirectory(Path.Combine(packs, name)).FullName;
+            var world = Path.Combine(directory, "world.glb");
+            if (!File.Exists(world)) File.Copy(source, world);
+            var fog = Path.Combine(directory, "fog.json");
+            File.WriteAllText(fog, JsonSerializer.Serialize(new { label }));
+            var manifest = Path.Combine(directory, "map-manifest.json");
+            File.WriteAllText(manifest, JsonSerializer.Serialize(new
+            {
+                schema = "mvm-map-pack-1", codename = "StandaloneFixture", name = label,
+                scene = new { file = "world.glb", sha256 = sourcePin, leaves = 2, triangle_cap = triangleCap },
+                layers = new { fog = new { file = "fog.json", sha256 = Digest(fog) } }
+            }));
+            return (manifest, world, Digest(manifest));
+        }
+        var previousRoots = Environment.GetEnvironmentVariable("MVM_DATA_ROOTS");
+        try
+        {
+            Environment.SetEnvironmentVariable("MVM_DATA_ROOTS", packs);
+            reset.Invoke(null, null);
+            save.Invoke(project, null);
+            Import();
+            save.Invoke(project, null);
+            check("A standalone scene opens without an installed map", AsyncPin() is null, null);
+
+            Install("primary", "Installed restrictive map", triangleCap: 1);
+            string? importError = null;
+            try { Import(); }
+            catch (InvalidDataException error) { importError = error.Message; }
+            check("Standalone scene import sees a newly installed map's exact triangle limit",
+                importError?.Contains("map pack's triangle cap (1)", StringComparison.Ordinal) == true, importError);
+
+            var installed = Install("primary", "Installed map");
+            var installedPin = AsyncPin();
+            check("Async standalone scene open attaches a map installed after an earlier open", installedPin == installed.Pin, installedPin);
+
+            // Seed a known installed baseline so replacement and removal fail independently of the install regression.
+            reset.Invoke(null, null);
+            var baselinePin = MapPin(lookup.Invoke(null, [sourcePin, installed.World]));
+            check("The standalone fixture starts with the exact installed map pin", baselinePin == installed.Pin, baselinePin);
+            var replacement = Install("primary", "Replacement map layers");
+            var replacementPin = SyncPin();
+            check("Synchronous standalone scene open uses replacement layers for the same scene SHA",
+                replacementPin == replacement.Pin && replacement.Pin != installed.Pin, replacementPin);
+
+            var alternate = Install("alternate", "Alternate map layers");
+            var ambiguousPin = AsyncPin();
+            var exactPin = MapPin(lookup.Invoke(null, [sourcePin, replacement.World]));
+            check("A standalone project copy refuses ambiguous layers while the exact map path still resolves",
+                ambiguousPin is null && exactPin == replacement.Pin, new { ambiguousPin, exactPin });
+
+            File.Delete(alternate.Manifest);
+            var remainingPin = AsyncPin();
+            check("Removing the alternate map restores the standalone scene's unique layer binding", remainingPin == replacement.Pin, remainingPin);
+
+            var copy = (string)projects.GetMethod("ResolveScene", All)!.Invoke(project, null)!;
+            var original = File.ReadAllBytes(copy);
+            string? ReopenErrorAfter(Action change)
+            {
+                try { change(); _ = AsyncPin(); return null; }
+                catch (InvalidDataException error) { return error.Message; }
+                finally { File.WriteAllBytes(copy, original); }
+            }
+            var tamperError = ReopenErrorAfter(() => File.AppendAllText(copy, "fixture tamper"));
+            check("An installed map cannot authorize a changed standalone project copy",
+                tamperError?.Contains("Imported scene copy changed", StringComparison.Ordinal) == true, tamperError);
+            var truncationError = ReopenErrorAfter(() => File.WriteAllBytes(copy, original[..12]));
+            check("A truncated standalone project copy keeps the original recovery message",
+                truncationError is not null && truncationError == tamperError, truncationError);
+
+            var malformed = Path.Combine(Directory.CreateDirectory(Path.Combine(packs, "a-malformed")).FullName, "map-manifest.json");
+            File.WriteAllText(malformed, JsonSerializer.Serialize(new
+            {
+                schema = "mvm-map-pack-1", codename = "UnrelatedFixture", name = "Malformed unrelated map",
+                scene = new { file = "invalid\0world.glb", sha256 = sourcePin }
+            }));
+            string? reopenedPin = null, reopenError = null;
+            try { reopenedPin = AsyncPin(); }
+            catch (Exception error) when (error is ArgumentException or InvalidDataException or IOException) { reopenError = error.Message; }
+            finally { File.Delete(malformed); }
+            check("A malformed unrelated map path does not block a valid standalone scene reopen",
+                reopenedPin == replacement.Pin, new { reopenedPin, reopenError });
+
+            File.Delete(replacement.Manifest);
+            var removedPin = SyncPin();
+            check("Removing the last installed map drops its standalone scene layers", removedPin is null, removedPin);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("MVM_DATA_ROOTS", previousRoots);
+            reset.Invoke(null, null);
         }
     }
 

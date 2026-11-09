@@ -251,16 +251,18 @@ static class ReplayPacks
      var cached=AutomaticReplayImport.IsCached(file);
      var bytes=cached?AutomaticReplayImport.ReadAcceptedPublication(file):null;
      if(cached&&bytes is null)continue;
-     try{var p=bytes is null?ReadReplay(file):ReadReplayBytes(file,bytes);if(p.ReplaySha256==Pearl.ReplaySha256||replays.Any(x=>x.ReplaySha256==p.ReplaySha256)){if(cached)continue;throw new InvalidDataException("duplicate replay pack");}replays.Add(p);}catch(Exception e)when(e is InvalidDataException or JsonException or IOException or KeyNotFoundException or InvalidOperationException or FormatException){errors.Add(file+": "+e.Message);}
+    try{var p=bytes is null?ReadReplay(file):ReadReplayBytes(file,bytes);if(p.ReplaySha256==Pearl.ReplaySha256||replays.Any(x=>x.ReplaySha256==p.ReplaySha256)){if(cached)continue;throw new InvalidDataException("duplicate replay pack");}replays.Add(p);}catch(Exception e)when(PackReadFailure(e)){errors.Add(file+": "+e.Message);}
     }
     foreach(var file in Directory.EnumerateFiles(root,"map-manifest.json",options).Order(StringComparer.OrdinalIgnoreCase))
-    {try{var m=ReadMap(file);if(!mapList.Any(x=>string.Equals(x.ManifestPath,m.ManifestPath,StringComparison.OrdinalIgnoreCase)))mapList.Add(m);}catch(Exception e)when(e is InvalidDataException or JsonException or IOException or KeyNotFoundException or InvalidOperationException or FormatException){errors.Add(file+": "+e.Message);}}
+    {try{var m=ReadMap(file);if(!mapList.Any(x=>string.Equals(x.ManifestPath,m.ManifestPath,StringComparison.OrdinalIgnoreCase)))mapList.Add(m);}catch(Exception e)when(PackReadFailure(e)){errors.Add(file+": "+e.Message);}}
     foreach(var file in Directory.EnumerateFiles(root,"agents-manifest.json",options).Order(StringComparer.OrdinalIgnoreCase))
-    {try{agentList.Add(ReadAgents(file));}catch(Exception e)when(e is InvalidDataException or JsonException or IOException or KeyNotFoundException or InvalidOperationException or FormatException){errors.Add(file+": "+e.Message);}}
+    {try{agentList.Add(ReadAgents(file));}catch(Exception e)when(PackReadFailure(e)){errors.Add(file+": "+e.Message);}}
    }
    discovered=replays;maps=mapList;agents=agentList;
   }
  }
+ static bool PackReadFailure(Exception error)=>error is InvalidDataException or JsonException or IOException or UnauthorizedAccessException or
+  KeyNotFoundException or InvalidOperationException or FormatException or ArgumentException;
  // A pack-relative file: no rooted path, no escape from the pack folder.
  internal static string Inside(string root,string relative)
  {

@@ -28,12 +28,23 @@ public sealed partial class ProjectSession
  }
  public async Task ImportSceneAsync(string source,double scale)
  {
-  var inspected=await Task.Run(()=>GltfScene.Load(source,scale));var hash=await Task.Run(()=>Hash(source));var size=new FileInfo(source).Length;using var writerLock=AcquireWriterLock();VerifyExpected();
+  var inspected=await Task.Run(()=>{ReplayPacks.RediscoverInventory();return GltfScene.Load(source,scale);});
+  var hash=inspected.SourceSha256;var size=new FileInfo(source).Length;using var writerLock=AcquireWriterLock();VerifyExpected();
   var old=Document.Scene;var next=new SceneReference{Name=Path.GetFileNameWithoutExtension(source),Sha256=hash,RelativePath=Path.Combine("scenes",hash+".glb"),UnitScale=scale,ScopeNote=string.IsNullOrEmpty(inspected.ScopeNote)?null:inspected.ScopeNote};
   Document.Scene=next;string destination;try{ValidateSceneReference();destination=ResolveScene();}finally{Document.Scene=old;}
   Directory.CreateDirectory(Path.GetDirectoryName(destination)!);var temporary=destination+"."+Guid.NewGuid().ToString("N")+".tmp.glb";
   try
-  {if(!File.Exists(destination)){await using(var input=new FileStream(source,FileMode.Open,FileAccess.Read,FileShare.Read,65536,true))await using(var output=new FileStream(temporary,FileMode.CreateNew,FileAccess.Write,FileShare.None,65536,true))await input.CopyToAsync(output);if(new FileInfo(temporary).Length!=size||Hash(temporary)!=hash)throw new InvalidDataException("Scene changed during import; original preserved.");await Task.Run(()=>GltfScene.Load(temporary,scale));File.Move(temporary,destination);}else{if(Hash(destination)!=hash)throw new InvalidDataException("Existing scene copy does not match its hash.");await Task.Run(()=>GltfScene.Load(destination,scale));}}
+  {
+   if(!File.Exists(destination))
+   {
+    await using(var input=new FileStream(source,FileMode.Open,FileAccess.Read,FileShare.Read,65536,true))
+    await using(var output=new FileStream(temporary,FileMode.CreateNew,FileAccess.Write,FileShare.None,65536,true))await input.CopyToAsync(output);
+    const string changed="Scene changed during import; original preserved.";
+    if(new FileInfo(temporary).Length!=size)throw new InvalidDataException(changed);
+    await Task.Run(()=>LoadPinnedSceneCopy(temporary,scale,null,hash,changed));File.Move(temporary,destination);
+   }
+   else await Task.Run(()=>LoadPinnedSceneCopy(destination,scale,null,hash,"Existing scene copy does not match its hash."));
+  }
   finally{if(File.Exists(temporary))File.Delete(temporary);}
   Document.Scene=next;Dirty=true;
  }
@@ -47,5 +58,14 @@ public sealed partial class ProjectSession
   return Task.Run(()=>{cancellation.ThrowIfCancellationRequested();var scene=LoadSceneSnapshot(path,hash,scale,name);cancellation.ThrowIfCancellationRequested();return scene;},cancellation);
  }
  static GltfScene LoadSceneSnapshot(string path,string hash,double scale,string name)
- {if(!File.Exists(path))throw new FileNotFoundException("Imported scene copy is missing. Reimport the original GLB.",path);if(Hash(path)!=hash)throw new InvalidDataException("Imported scene copy changed; original identity is preserved. Reimport or restore it.");return GltfScene.Load(path,scale,name);}
+ {
+  if(!File.Exists(path))throw new FileNotFoundException("Imported scene copy is missing. Reimport the original GLB.",path);
+  ReplayPacks.RediscoverInventory();
+  return LoadPinnedSceneCopy(path,scale,name,hash,"Imported scene copy changed; original identity is preserved. Reimport or restore it.");
+ }
+ static GltfScene LoadPinnedSceneCopy(string path,double scale,string? name,string hash,string changed)
+ {
+  if(new FileInfo(path).Length is <20 or >GltfScene.MaximumBytes)throw new InvalidDataException(changed);
+  return GltfScene.Load(path,scale,name,null,(hash,changed));
+ }
 }
