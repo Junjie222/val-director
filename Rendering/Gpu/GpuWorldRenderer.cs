@@ -903,7 +903,7 @@ SourceLighting.Light? sourceLight;
  {
   if(GltfScene.StartupLegacy){BuildWorldLegacy();return;}
   var models=scene.Model.Children.OfType<GeometryModel3D>().ToList();var batching=Environment.GetEnvironmentVariable("MVM_GPU_BATCH_OFF")!="1";
-  var leaves=inputs?.Leaves is { } prepared&&Ready(prepared) is { } ready&&ReferenceEquals(inputs.LeafLightmaps,lightmaps)&&ready.Length==models.Count?ready:BuildLeaves(scene,lightmaps,models);
+  var leaves=inputs?.Leaves is { } prepared&&Ready(prepared) is { } ready&&ReferenceEquals(inputs.LeafLightmaps,lightmaps)&&ready.Length==models.Count?ready:BuildLeaves(scene,lightmaps,models,allowIncompleteUv:mapPack is {BuiltIn:false});
   foreach(var leaf in leaves)MaximumFloatPositionErrorCm=Math.Max(MaximumFloatPositionErrorCm,leaf.MaxError);
   PreuploadHiTextures(models);
   for(var i=0;i<models.Count;)
@@ -1020,11 +1020,15 @@ SourceLighting.Light? sourceLight;
  // Fixed exposure from the Pitt post-process volume (auto exposure min = max brightness = 1, no bias override value).
  public const float LightmapExposure=1f;
  delegate void LeafWriter(int vertex,Span<float> target);
- LeafWriter? LeafLightmap(GeometryModel3D model)=>LeafLightmapOf(scene,lightmaps,model);
- static LeafWriter? LeafLightmapOf(GltfScene scene,SourceLightmaps.Set? lightmaps,GeometryModel3D model)
+ LeafWriter? LeafLightmap(GeometryModel3D model)=>LeafLightmapOf(scene,lightmaps,model,allowIncompleteUv:mapPack is {BuiltIn:false});
+ static LeafWriter? LeafLightmapOf(GltfScene scene,SourceLightmaps.Set? lightmaps,GeometryModel3D model,bool allowIncompleteUv=false)
  {
   if(lightmaps is null||!scene.GpuLeafSource.TryGetValue(model,out var leaf)||!lightmaps.Nodes.TryGetValue(leaf.Node,out var node)||!lightmaps.Primitives.TryGetValue((leaf.Mesh,leaf.Primitive),out var range))return null;
-  if(leaf.Source.Any(s=>s<0||s>=range.Count))throw new InvalidDataException("Lightmap UVs do not cover a scene primitive.");
+  if(leaf.Source.Any(s=>s<0||s>=range.Count))
+  {
+   if(allowIncompleteUv)return null;
+   throw new InvalidDataException("Lightmap UVs do not cover a scene primitive.");
+  }
   var set=lightmaps;float w=set.Width,h=set.Height,tileX=node[1],tileY=node[2],size=node[3],sx=node[4],sy=node[5],bx=node[6],by=node[7],coef=node[0];
   return (vertex,target)=>{var s=range.Offset+leaf.Source[vertex]*2;var u=set.Uv[s]*sx+bx;var v=set.Uv[s+1]*sy+by;target[0]=(tileX+u*size)/w;target[1]=(tileY+v*.5f*size)/h;target[2]=.5f*size/h;target[3]=coef;};
  }
@@ -1125,10 +1129,10 @@ SourceLighting.Light? sourceLight;
   return (vertices,geometry.TriangleIndices.ToArray(),bounds);
  }
  readonly record struct LeafData(float[] Vertices,int[] Indices,GpuBounds Bounds,bool Lightmapped,double MaxError);
- static LeafData[] BuildLeaves(GltfScene scene,SourceLightmaps.Set? lightmaps,IReadOnlyList<GeometryModel3D> models)
+ static LeafData[] BuildLeaves(GltfScene scene,SourceLightmaps.Set? lightmaps,IReadOnlyList<GeometryModel3D> models,bool allowIncompleteUv=false)
  {
   var leaves=new LeafData[models.Count];
-  Parallel.For(0,models.Count,i=>{var model=models[i];var lm=LeafLightmapOf(scene,lightmaps,model);var error=0d;var (v,ix,b)=VerticesOf(scene,lm,model,null,ref error);leaves[i]=new(v,ix,b,lm is not null,error);});
+  Parallel.For(0,models.Count,i=>{var model=models[i];var lm=LeafLightmapOf(scene,lightmaps,model,allowIncompleteUv);var error=0d;var (v,ix,b)=VerticesOf(scene,lm,model,null,ref error);leaves[i]=new(v,ix,b,lm is not null,error);});
   return leaves;
  }
  // --verify-startup: the parallel per-leaf conversion against a sequential pass of the same conversion, byte for byte,

@@ -622,6 +622,33 @@ static class Program
             ReadOptionalLighting("UploadLightmaps", "lightmaps", true).Error is InvalidDataException &&
             ReadOptionalLighting("LoadVolume", "volume", true).Error is FileNotFoundException &&
             ReadOptionalLighting("LoadSkyDome", "skyDome", true).Error is FileNotFoundException);
+        var coveredLeaf = new System.Windows.Media.Media3D.GeometryModel3D();
+        var shortLeaf = new System.Windows.Media.Media3D.GeometryModel3D();
+        var leafSources = (IDictionary<System.Windows.Media.Media3D.GeometryModel3D, (int, int, int, int[])>)
+            sourceScene.GetType().GetProperty("GpuLeafSource", All)!.GetValue(sourceScene)!;
+        leafSources.Add(coveredLeaf, (0, 0, 0, [0, 1]));
+        leafSources.Add(shortLeaf, (1, 1, 0, [0, 1, 2]));
+        var lightmapSet = Activator.CreateInstance(T("SourceLightmaps").GetNestedType("Set", All)!, 8, 8,
+            new[] { new byte[64] }, new float[16], 1, new float[4],
+            new Dictionary<(int, int), (int, int)> { [(0, 0)] = (0, 2), [(1, 0)] = (0, 2) },
+            new Dictionary<int, float[]> { [0] = [0, 0, 0, 8, 1, 1, 0, 0], [1] = [0, 0, 0, 8, 1, 1, 0, 0] }, 1)!;
+        var leafRenderer = RuntimeHelpers.GetUninitializedObject(rendererType);
+        rendererType.GetField("mapPack", All)!.SetValue(leafRenderer, optionalMap);
+        rendererType.GetField("scene", All)!.SetValue(leafRenderer, sourceScene);
+        rendererType.GetField("lightmaps", All)!.SetValue(leafRenderer, lightmapSet);
+        var leafLighting = rendererType.GetMethod("LeafLightmap", All)!;
+        (bool Bound, Exception? Error) ReadLeafLighting(System.Windows.Media.Media3D.GeometryModel3D model, bool builtIn)
+        {
+            optionalMap.GetType().GetProperty("BuiltIn", All)!.SetValue(optionalMap, builtIn);
+            try { return (leafLighting.Invoke(leafRenderer, [model]) is not null, null); }
+            catch (TargetInvocationException error) { return (false, error.InnerException); }
+        }
+        var skippedLeaf = ReadLeafLighting(shortLeaf, false);
+        Check("Imported raster skips only a leaf with insufficient lightmap UVs",
+            !skippedLeaf.Bound && skippedLeaf.Error is null && ReadLeafLighting(coveredLeaf, false).Bound,
+            skippedLeaf.Error?.Message);
+        Check("Built-in raster still refuses insufficient lightmap UVs",
+            ReadLeafLighting(shortLeaf, true).Error is InvalidDataException);
         var resetPacks = registry.GetMethod("Rediscover", All)!;
         var replayType = T("ReplayPack");
         object? SelectMap(string build, object? pin = null, string codename = "Fixture")
