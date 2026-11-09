@@ -5,8 +5,8 @@ using System.Text.Json;
 namespace ValorantMvm;
 
 // Compatibility is an explicit receipt for the currently recovered assets, not a codename-to-future-build guess.
-// The worker rechecks manifest and asset pins before Ready. This provider only reads/hashes manifests, once per stamp
-// generation, so the application's one-second scan never repeatedly hashes scenes, textures or animation libraries.
+// The worker rechecks manifest and asset pins before Ready. This provider reuses file stamps between scans and hashes
+// declared lightmap payloads only when their own stamps change.
 static class AutomaticReplayInventory
 {
  const string CurrentBuild = "++Ares-Core+release-13.08";
@@ -14,7 +14,9 @@ static class AutomaticReplayInventory
  const string PovManifestSha256 = "dde17da3356e298ed4c117fc815a497b9a33ae5e9b0dc8daf4f8c43c3e9012bc";
  internal const string PittReceiptName = ".automatic-replay-pitt-map.json";
  static readonly object gate = new();
- sealed record Cached(string Generation, IReadOnlyList<string> Dependencies, ReplayPreparationInventory Inventory);
+ sealed record LightmapDigest(string Stamp, string? Sha256);
+ sealed record Cached(string Generation, IReadOnlyList<string> Dependencies, ReplayPreparationInventory Inventory,
+  Dictionary<string, LightmapDigest> LightmapDigests, bool RetryLightmaps);
  sealed record KnownMap(string Code, string Package, string ManifestSha256, string SceneSha256, string Evidence);
  static readonly Dictionary<string, Cached> cache = new(StringComparer.OrdinalIgnoreCase);
  static readonly KnownMap[] knownMaps =
@@ -38,11 +40,46 @@ static class AutomaticReplayInventory
    var fileStamps = files.ToDictionary(path => path, Stamp, StringComparer.OrdinalIgnoreCase);
    cache.TryGetValue(appRoot, out var previous);
    var generation = Generation(files, previous?.Dependencies ?? [], path => fileStamps.TryGetValue(path, out var stamp) ? stamp : Stamp(path));
-   if (previous is not null && previous.Generation == generation) return previous.Inventory;
+   if (previous is { RetryLightmaps: false } && previous.Generation == generation) return previous.Inventory;
    var maps = new List<ReplayPreparationMap>();
    var agents = new List<ReplayPreparationAgent>();
    var dependencies = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-   AddPitt(appRoot, maps, dependencies);
+   var lightmapDigests = previous is null ? new(StringComparer.OrdinalIgnoreCase)
+    : new Dictionary<string, LightmapDigest>(previous.LightmapDigests, StringComparer.OrdinalIgnoreCase);
+   var retryLightmaps = false;
+   bool CheckLightmaps(string path, string pin, string scenePin)
+   {
+    try
+    {
+     using var bindings = SourceLightmaps.ReadBindings(path, pin, scenePin, 16 << 20);
+     var atlas = SourceLightmaps.ReadSidecar(bindings.RootElement.GetProperty("Atlas"));
+     var uv = SourceLightmaps.ReadSidecar(bindings.RootElement.GetProperty("Uv"));
+     var folder = Path.GetDirectoryName(path)!;
+     // Record both locations before checking either file, including when they are missing.
+     var atlasPath = TrackDependency(folder, atlas.File, dependencies);
+     var uvPath = TrackDependency(folder, uv.File, dependencies);
+     return CheckSidecar(atlasPath, atlas.Sha256) && CheckSidecar(uvPath, uv.Sha256);
+    }
+    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+    {
+     retryLightmaps = true;
+     return false;
+    }
+   }
+   bool CheckSidecar(string path, string pin)
+   {
+    if (!File.Exists(path)) return false;
+    var stamp = dependencies[path];
+    if (lightmapDigests.TryGetValue(path, out var previousDigest) && previousDigest.Stamp == stamp)
+     return previousDigest.Sha256 == pin;
+    ReplayPreparationPaths.NoReparse(path);
+    using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 64 << 10, FileOptions.SequentialScan);
+    var sha = stream.Length <= Array.MaxLength ? Convert.ToHexStringLower(SHA256.HashData(stream)) : null;
+    if (Stamp(path) != stamp) { retryLightmaps = true; return false; }
+    lightmapDigests[path] = new(stamp, sha);
+    return sha == pin;
+   }
+   AddPitt(appRoot, maps, dependencies, CheckLightmaps);
    var pittReceipt = Path.Combine(appRoot, PittReceiptName);
    fileStamps[pittReceipt] = Stamp(pittReceipt);
    foreach (var path in files)
@@ -61,13 +98,13 @@ static class AutomaticReplayInventory
        if (value.TryGetProperty("placeholder", out var placeholder) && placeholder.GetBoolean()) continue;
        if (value.TryGetProperty("native_compatibility", out _))
        {
-        var registered = RegisteredMap(value, path, pin, dependencies);
+        var registered = RegisteredMap(value, path, pin, dependencies, CheckLightmaps);
         if (registered is not null) maps.Add(registered);
         continue;
        }
        var known = knownMaps.FirstOrDefault(m => m.Code == Text(value, "codename") && m.ManifestSha256 == pin);
        if (known is null) continue;
-       if (!value.TryGetProperty("scene", out var scene) || Text(scene, "sha256") != known.SceneSha256 || !MapFilesExist(value, Path.GetDirectoryName(path)!, dependencies)) continue;
+       if (!value.TryGetProperty("scene", out var scene) || Text(scene, "sha256") != known.SceneSha256 || !MapFilesExist(value, Path.GetDirectoryName(path)!, dependencies, CheckLightmaps)) continue;
        maps.Add(new(known.Code, path, pin, false, known.Package, [CurrentBuild],
         known.Evidence + " Exact recovered map-manifest and scene pins only; no compatibility beyond " + CurrentBuild + " or native visual parity is claimed."));
       }
@@ -98,7 +135,8 @@ static class AutomaticReplayInventory
    generation = Generation(files, dependencyList, path => fileStamps.TryGetValue(path, out var stamp) ? stamp : dependencies[path]);
    var inventory = new ReplayPreparationInventory(maps.ToArray(), agents.ToArray())
    { AgentSelection = "desktop-order-1", AssetRevision = Hash(Encoding.UTF8.GetBytes(generation)) };
-   cache[appRoot] = new(generation, dependencyList, inventory);
+   foreach (var path in lightmapDigests.Keys.Where(path => !dependencies.ContainsKey(path)).ToArray()) lightmapDigests.Remove(path);
+   cache[appRoot] = new(generation, dependencyList, inventory, lightmapDigests, retryLightmaps);
    return inventory;
   }
  }
@@ -220,14 +258,17 @@ static class AutomaticReplayInventory
   return true;
  }
 
- static bool MapFilesExist(JsonElement manifest, string root, IDictionary<string, string> dependencies)
+ static bool MapFilesExist(JsonElement manifest, string root, IDictionary<string, string> dependencies, Func<string, string, string, bool> checkLightmaps)
  {
   // Match DataPacks.ReadMap: provenance such as layer_sources and derived_layers is not runtime content.
-  return manifest.TryGetProperty("scene", out var scene) && ReferencedFilesExist(scene, root, dependencies) &&
-   (!manifest.TryGetProperty("layers", out var layers) || ReferencedFilesExist(layers, root, dependencies));
+  if (!manifest.TryGetProperty("scene", out var scene) || !ReferencedFilesExist(scene, root, dependencies)) return false;
+  if (!manifest.TryGetProperty("layers", out var layers)) return true;
+  if (!ReferencedFilesExist(layers, root, dependencies)) return false;
+  if (layers.ValueKind != JsonValueKind.Object || !layers.TryGetProperty("lightmaps", out var lightmaps) || lightmaps.ValueKind != JsonValueKind.Object) return true;
+  return Reference(lightmaps) && checkLightmaps(TrackDependency(root, Text(lightmaps, "file"), dependencies), Text(lightmaps, "sha256"), Text(scene, "sha256"));
  }
 
- static ReplayPreparationMap? RegisteredMap(JsonElement manifest, string path, string manifestPin, IDictionary<string, string> dependencies)
+ static ReplayPreparationMap? RegisteredMap(JsonElement manifest, string path, string manifestPin, IDictionary<string, string> dependencies, Func<string, string, string, bool> checkLightmaps)
  {
   var code = Text(manifest, "codename");
   if (code.Length is not (> 0 and <= 64) || !code.All(c => char.IsAsciiLetterOrDigit(c) || c == '_')) return null;
@@ -265,7 +306,7 @@ static class AutomaticReplayInventory
    // Native source property chains are retained as evidence; their historical/source paths are never opened here.
   }
   if (!manifest.TryGetProperty("layers", out var layers) || layers.ValueKind != JsonValueKind.Object || !layers.EnumerateObject().Any() ||
-   !MapFilesExist(manifest, root, dependencies)) return null;
+   !MapFilesExist(manifest, root, dependencies, checkLightmaps)) return null;
   return new(code, path, manifestPin, false, package, builds,
    basis + " Pinned native compatibility evidence: " + relative + " SHA-256 " + evidencePin + ". Only the explicitly observed full replay builds are registered; native visual parity is separate.");
  }
@@ -299,7 +340,7 @@ static class AutomaticReplayInventory
   builds = found.Order(StringComparer.Ordinal).ToArray(); return true;
  }
 
- static void AddPitt(string appRoot, List<ReplayPreparationMap> maps, IDictionary<string, string> dependencies)
+ static void AddPitt(string appRoot, List<ReplayPreparationMap> maps, IDictionary<string, string> dependencies, Func<string, string, string, bool> checkLightmaps)
  {
   var bytes = JsonSerializer.SerializeToUtf8Bytes(new
   {
@@ -315,8 +356,8 @@ static class AutomaticReplayInventory
    }
   }, ReplayPreparationJson.Options);
   using var manifest = JsonDocument.Parse(bytes);
-  try { if (!MapFilesExist(manifest.RootElement, appRoot, dependencies)) return; }
-  catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException) { return; }
+  try { if (!MapFilesExist(manifest.RootElement, appRoot, dependencies, checkLightmaps)) return; }
+  catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or InvalidOperationException or KeyNotFoundException or ArgumentException) { return; }
   var path = ReplayPreparationPaths.Inside(appRoot, PittReceiptName);
   WriteChanged(path, bytes);
   maps.Add(new("Pitt", path, Hash(bytes), false, "/Game/Maps/Pitt/Pitt", [CurrentBuild],

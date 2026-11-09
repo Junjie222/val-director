@@ -37,31 +37,46 @@ static class SourceLightmaps
   if(4>maxTextureSize||coefficientRows>maxTextureSize)
    throw new NotSupportedException($"The lightmap coefficients need 4x{coefficientRows} texels, but the GPU texture limit is {maxTextureSize}.");
  }
- // The map pack's "lightmaps" layer: lightmap-bindings.json (its SceneSha256 must be the scene's) beside its atlas and UV files.
+ internal static JsonDocument ReadBindings(string path,string pin,string sceneSha256,int? maxBytes=null)
+ {
+  ReplayPreparationPaths.NoReparse(path);
+  using var bindings=File.OpenRead(path);
+  if(maxBytes is { } limit&&bindings.Length>limit)throw new InvalidDataException("Lightmap bindings exceed their byte limit.");
+  if(!Convert.ToHexStringLower(SHA256.HashData(bindings)).Equals(pin,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Recovered lightmap bindings changed.");
+  bindings.Position=0;
+  using var reader=new StreamReader(bindings);
+  var json=JsonDocument.Parse(reader.ReadToEnd());
+  if(json.RootElement.ValueKind==JsonValueKind.Object&&json.RootElement.TryGetProperty("SceneSha256",out var scene)&&
+     scene.ValueKind==JsonValueKind.String&&scene.GetString()==sceneSha256)return json;
+  json.Dispose();
+  throw new InvalidDataException("Lightmap bindings belong to another scene.");
+ }
+ internal static (string File,string Sha256) ReadSidecar(JsonElement entry)
+ {
+  var file=entry.GetProperty("File").GetString();var sha=entry.GetProperty("Sha256").GetString();
+  if(string.IsNullOrWhiteSpace(file)||!ReplayPreparationPaths.IsSha(sha))throw new InvalidDataException("Lightmap sidecar pin is invalid.");
+  return (file,sha!.ToLowerInvariant());
+ }
+ // The map pack's "lightmaps" layer: lightmap-bindings.json beside its atlas and UV files.
  static Set Load(MapPack map,string sceneSha256,int? maxTextureSize)
  {
   var layer=map.Layer("lightmaps")??throw new InvalidDataException("This map has no recovered lightmaps.");
-  ReplayPreparationPaths.NoReparse(layer.Path);
-  using var bindings=File.OpenRead(layer.Path);
-  if(Convert.ToHexStringLower(SHA256.HashData(bindings))!=layer.Sha256)throw new InvalidDataException("Recovered lightmap bindings changed.");
-  bindings.Position=0;
-  using var reader=new StreamReader(bindings);
-  using var json=JsonDocument.Parse(reader.ReadToEnd());var root=json.RootElement;
-  if(root.GetProperty("SceneSha256").GetString()!=sceneSha256)throw new InvalidDataException("Lightmap bindings belong to another scene.");
+  using var json=ReadBindings(layer.Path,layer.Sha256,sceneSha256);var root=json.RootElement;
   var atlas=root.GetProperty("Atlas");var uv=root.GetProperty("Uv");
   int width=atlas.GetProperty("Width").GetInt32(),height=atlas.GetProperty("Height").GetInt32(),levels=atlas.GetProperty("Levels").GetInt32();
   if(width is <4 or >16384||height is <4 or >16384||levels is <1 or >8||(width>>(levels-1))==0||(height>>(levels-1))==0)
    throw new InvalidDataException("Lightmap atlas dimensions are out of range.");
   if(maxTextureSize is { } limit)RequireGpuTextureSize(width,height,root.GetProperty("Coefficients").GetArrayLength(),limit);
-  FileStream OpenSidecar(JsonElement entry)
+  FileStream OpenSidecar(string file)
   {
-   var path=ReplayPacks.Inside(layer.Folder,entry.GetProperty("File").GetString()!);
+   var path=ReplayPacks.Inside(layer.Folder,file);
    ReplayPreparationPaths.NoReparse(path);
    return File.OpenRead(path);
   }
   // Hash the entire atlas, including padding, and read the mips from the same
   // read-shared handle. There is no second in-memory copy of the atlas.
-  using var atlasStream=OpenSidecar(atlas);var atlasLength=atlasStream.Length;
+  var atlasFile=ReadSidecar(atlas);
+  using var atlasStream=OpenSidecar(atlasFile.File);var atlasLength=atlasStream.Length;
   if(atlasLength>Array.MaxLength)throw new InvalidDataException("Lightmap atlas is too large.");
   var offsets=atlas.GetProperty("LevelOffsets").EnumerateArray().Select(x=>x.GetInt64()).ToArray();var sizes=atlas.GetProperty("LevelBytes").EnumerateArray().Select(x=>x.GetInt64()).ToArray();
   if(offsets.Length<levels||sizes.Length<levels)throw new InvalidDataException("Lightmap atlas level size changed.");
@@ -73,15 +88,16 @@ static class SourceLightmaps
    if(offsets[l]<end)throw new InvalidDataException("Lightmap atlas level ranges overlap.");
    end=offsets[l]+expected;
   }
-  using var uvStream=OpenSidecar(uv);
+  var uvFile=ReadSidecar(uv);
+  using var uvStream=OpenSidecar(uvFile.File);
   var floatCount=uv.GetProperty("Floats").GetInt32();
   if(floatCount<0||uvStream.Length!=(long)floatCount*sizeof(float)||uvStream.Length>Array.MaxLength)
    throw new InvalidDataException("Lightmap UVs are invalid.");
-  if(Convert.ToHexStringLower(SHA256.HashData(atlasStream))!=atlas.GetProperty("Sha256").GetString())
+  if(Convert.ToHexStringLower(SHA256.HashData(atlasStream))!=atlasFile.Sha256)
    throw new InvalidDataException("Recovered lightmap atlas or UVs changed.");
   var floats=new float[floatCount];var uvBytes=MemoryMarshal.AsBytes(floats.AsSpan());
   uvStream.ReadExactly(uvBytes);
-  if(Convert.ToHexStringLower(SHA256.HashData(uvBytes))!=uv.GetProperty("Sha256").GetString())
+  if(Convert.ToHexStringLower(SHA256.HashData(uvBytes))!=uvFile.Sha256)
    throw new InvalidDataException("Recovered lightmap atlas or UVs changed.");
   if(floats.Any(x=>!float.IsFinite(x)))throw new InvalidDataException("Lightmap UVs are invalid.");
   var coef=root.GetProperty("Coefficients").EnumerateArray().Select(row=>row.EnumerateArray().Select(x=>(float)x.GetDouble()).ToArray()).ToArray();

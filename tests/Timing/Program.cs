@@ -1746,15 +1746,21 @@ static class Program
         const string package = "/Game/Maps/SceneFixture/SceneFixture";
         string[] builds = ["++Ares-Core+release-13.09"];
         string Pin(string path) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path)));
-        bool Registers(string label, bool includeScenePin, bool correctScenePin)
+        string Stage(string label, bool includeScenePin, bool correctScenePin, Func<string, string, object>? stageLayers = null)
         {
             var root = Path.Combine(output, "registered-scene-pin", label);
             var pack = Path.Combine(root, "packs", code);
             Directory.CreateDirectory(pack);
             var scene = Path.Combine(pack, "scene.glb");
             File.WriteAllBytes(scene, [1, 2, 3]);
-            var layer = Path.Combine(pack, "layer.json");
-            File.WriteAllText(layer, "{}");
+            var scenePin = Pin(scene);
+            object Layers()
+            {
+                if (stageLayers is not null) return stageLayers(pack, scenePin);
+                var layer = Path.Combine(pack, "layer.json");
+                File.WriteAllText(layer, "{}");
+                return new { fog = new { file = "layer.json", sha256 = Pin(layer) } };
+            }
             var proof = new Dictionary<string, object>
             {
                 ["schema"] = "mvm-map-compatibility-evidence-1", ["codename"] = code, ["native_package"] = package,
@@ -1762,28 +1768,91 @@ static class Program
                 ["property_chain"] = new[] { new { source = new { file = "assembly.json", sha256 = new string('b', 64) },
                     json_pointer = "/map", value = package } }
             };
-            if (includeScenePin) proof["scene_sha256"] = correctScenePin ? Pin(scene) : new string('c', 64);
+            if (includeScenePin) proof["scene_sha256"] = correctScenePin ? scenePin : new string('c', 64);
             var evidence = Path.Combine(pack, "native-compatibility.json");
             File.WriteAllText(evidence, JsonSerializer.Serialize(proof));
             File.WriteAllText(Path.Combine(pack, "map-manifest.json"), JsonSerializer.Serialize(new
             {
                 schema = "mvm-map-pack-1", codename = code, name = code, placeholder = false,
-                scene = new { file = "scene.glb", sha256 = Pin(scene) },
-                layers = new { fog = new { file = "layer.json", sha256 = Pin(layer) } },
+                scene = new { file = "scene.glb", sha256 = scenePin },
+                layers = Layers(),
                 native_compatibility = new { native_package = package, replay_builds = builds, basis = "Fixture.",
                     evidence = new { file = "native-compatibility.json", sha256 = Pin(evidence) } }
             }));
+            return root;
+        }
+        (object Result, string? MapPin) Inspect(string root)
+        {
             var result = inventory.GetMethod("Create", All)!.Invoke(null, [root])!;
             var maps = (System.Collections.IEnumerable)result.GetType().GetProperty("Maps", All)!.GetValue(result)!;
-            return maps.Cast<object>().Any(map => Equals(map.GetType().GetProperty("Codename", All)!.GetValue(map), code));
+            var map = maps.Cast<object>().SingleOrDefault(map => Equals(map.GetType().GetProperty("Codename", All)!.GetValue(map), code));
+            return (result, (string?)map?.GetType().GetProperty("ManifestSha256", All)!.GetValue(map));
         }
         var previousRoots = Environment.GetEnvironmentVariable("MVM_DATA_ROOTS");
         try
         {
             Environment.SetEnvironmentVariable("MVM_DATA_ROOTS", null);
-            check("Native map evidence with a matching scene pin registers the map", Registers("matching", true, true), null);
-            check("Native map evidence cannot be reused with a different scene pin", !Registers("mismatch", true, false), null);
-            check("Legacy native map evidence without a scene pin still registers", Registers("legacy", false, false), null);
+            check("Native map evidence with a matching scene pin registers the map", Inspect(Stage("matching", true, true)).MapPin is not null, null);
+            check("Native map evidence cannot be reused with a different scene pin", Inspect(Stage("mismatch", true, false)).MapPin is null, null);
+            check("Legacy native map evidence without a scene pin still registers", Inspect(Stage("legacy", false, false)).MapPin is not null, null);
+
+            var atlasBytes = Enumerable.Range(0, 64).Select(i => (byte)i).ToArray();
+            var uvBytes = new byte[8];
+            const string atlasFile = "lightmap-atlas.bin", uvFile = "lightmap-uv.bin", bindingsFile = "lightmap-bindings.json";
+            var lit = Stage("lightmap-sidecars", true, true, (pack, scenePin) =>
+            {
+                var folder = Directory.CreateDirectory(Path.Combine(pack, "lightmaps")).FullName;
+                var atlas = Path.Combine(folder, atlasFile);
+                var uv = Path.Combine(folder, uvFile);
+                var bindings = Path.Combine(folder, bindingsFile);
+                File.WriteAllBytes(atlas, atlasBytes);
+                File.WriteAllBytes(uv, uvBytes);
+                File.WriteAllText(bindings, JsonSerializer.Serialize(new
+                {
+                    SceneSha256 = scenePin,
+                    Atlas = new { File = atlasFile, Sha256 = Pin(atlas), Width = 8, Height = 8, Levels = 1,
+                        LevelOffsets = new[] { 0 }, LevelBytes = new[] { atlasBytes.Length } },
+                    Uv = new { File = uvFile, Sha256 = Pin(uv), Floats = 2 },
+                    Coefficients = new[] { new float[16] }, Meshes = new { }, Nodes = new { }, Textures = new { }
+                }), System.Text.Encoding.Unicode);
+                return new { lightmaps = new { file = "lightmaps/" + bindingsFile, sha256 = Pin(bindings) } };
+            });
+            var mapFolder = Path.Combine(lit, "packs", code);
+            var manifestPin = Pin(Path.Combine(mapFolder, "map-manifest.json"));
+            var atlasPath = Path.Combine(mapFolder, "lightmaps", atlasFile);
+            var uvPath = Path.Combine(mapFolder, "lightmaps", uvFile);
+            var healthy = Inspect(lit);
+            check("Native map inventory accepts pinned UTF-16 lightmap bindings and reuses an unchanged scan",
+                healthy.MapPin == manifestPin && ReferenceEquals(healthy.Result, Inspect(lit).Result), healthy.MapPin);
+
+            File.Delete(atlasPath);
+            var missingAtlas = Inspect(lit);
+            File.Delete(uvPath);
+            var missingBoth = Inspect(lit);
+            File.WriteAllBytes(atlasPath, atlasBytes);
+            var missingUv = Inspect(lit);
+            check("Native map inventory tracks both missing lightmap sidecars and withdraws the declared bake",
+                missingAtlas.MapPin is null && missingBoth.MapPin is null && missingUv.MapPin is null &&
+                !ReferenceEquals(missingAtlas.Result, missingBoth.Result) && !ReferenceEquals(missingBoth.Result, missingUv.Result),
+                new { MissingAtlas = missingAtlas.MapPin, MissingBoth = missingBoth.MapPin, MissingUv = missingUv.MapPin });
+            File.WriteAllBytes(uvPath, uvBytes);
+            check("Restoring missing lightmap sidecars restores the same map manifest", Inspect(lit).MapPin == manifestPin, manifestPin);
+
+            foreach (var (path, bytes) in new[] { (atlasPath, atlasBytes), (uvPath, uvBytes) })
+            {
+                var corrupt = (byte[])bytes.Clone();
+                corrupt[0] ^= 1;
+                var before = File.GetLastWriteTimeUtc(path);
+                File.WriteAllBytes(path, corrupt);
+                File.SetLastWriteTimeUtc(path, before.AddSeconds(2));
+                var damaged = Inspect(lit);
+                check("Native map inventory rejects same-size damage to " + Path.GetFileName(path), damaged.MapPin is null, damaged.MapPin);
+                File.WriteAllBytes(path, bytes);
+                File.SetLastWriteTimeUtc(path, before.AddSeconds(4));
+                var repaired = Inspect(lit);
+                check("Exact lightmap sidecar repair restores the same map manifest for " + Path.GetFileName(path),
+                    repaired.MapPin == manifestPin, repaired.MapPin);
+            }
         }
         finally { Environment.SetEnvironmentVariable("MVM_DATA_ROOTS", previousRoots); }
     }
