@@ -1404,8 +1404,57 @@ static class Program
         var nativeCount = (int)(countMember is null ? nativeSource.GetType().GetField("Count", All)!.GetValue(nativeSource)! : countMember.GetValue(nativeSource)!);
         Check("Native PNG sequence planning also emits the endpoint only once", nativeCount == 2, nativeCount);
         CheckReplayCacheActivationRace(T, Check, output);
+        CheckRegisteredMapScenePin(T("AutomaticReplayInventory"), Check, output);
         File.WriteAllText(Path.Combine(output, "timing.json"), JsonSerializer.Serialize(new { Passed = failed == 0, Failed = failed, Checks = results.Count, Results = results, Scope = "Compiled replay frame planning, actor state, pack selection and replay cache isolation checks. No full replay or scene load, GPU, app window or encoder." }, new JsonSerializerOptions { WriteIndented = true }));
         return failed == 0 ? 0 : 1;
+    }
+
+    static void CheckRegisteredMapScenePin(Type inventory, Action<string, bool, object?> check, string output)
+    {
+        const string code = "SceneFixture";
+        const string package = "/Game/Maps/SceneFixture/SceneFixture";
+        string[] builds = ["++Ares-Core+release-13.09"];
+        string Pin(string path) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path)));
+        bool Registers(string label, bool includeScenePin, bool correctScenePin)
+        {
+            var root = Path.Combine(output, "registered-scene-pin", label);
+            var pack = Path.Combine(root, "packs", code);
+            Directory.CreateDirectory(pack);
+            var scene = Path.Combine(pack, "scene.glb");
+            File.WriteAllBytes(scene, [1, 2, 3]);
+            var layer = Path.Combine(pack, "layer.json");
+            File.WriteAllText(layer, "{}");
+            var proof = new Dictionary<string, object>
+            {
+                ["schema"] = "mvm-map-compatibility-evidence-1", ["codename"] = code, ["native_package"] = package,
+                ["replay_builds"] = builds, ["kind"] = "source_native_metadata", ["native_property_proof"] = "Fixture.",
+                ["property_chain"] = new[] { new { source = new { file = "assembly.json", sha256 = new string('b', 64) },
+                    json_pointer = "/map", value = package } }
+            };
+            if (includeScenePin) proof["scene_sha256"] = correctScenePin ? Pin(scene) : new string('c', 64);
+            var evidence = Path.Combine(pack, "native-compatibility.json");
+            File.WriteAllText(evidence, JsonSerializer.Serialize(proof));
+            File.WriteAllText(Path.Combine(pack, "map-manifest.json"), JsonSerializer.Serialize(new
+            {
+                schema = "mvm-map-pack-1", codename = code, name = code, placeholder = false,
+                scene = new { file = "scene.glb", sha256 = Pin(scene) },
+                layers = new { fog = new { file = "layer.json", sha256 = Pin(layer) } },
+                native_compatibility = new { native_package = package, replay_builds = builds, basis = "Fixture.",
+                    evidence = new { file = "native-compatibility.json", sha256 = Pin(evidence) } }
+            }));
+            var result = inventory.GetMethod("Create", All)!.Invoke(null, [root])!;
+            var maps = (System.Collections.IEnumerable)result.GetType().GetProperty("Maps", All)!.GetValue(result)!;
+            return maps.Cast<object>().Any(map => Equals(map.GetType().GetProperty("Codename", All)!.GetValue(map), code));
+        }
+        var previousRoots = Environment.GetEnvironmentVariable("MVM_DATA_ROOTS");
+        try
+        {
+            Environment.SetEnvironmentVariable("MVM_DATA_ROOTS", null);
+            check("Native map evidence with a matching scene pin registers the map", Registers("matching", true, true), null);
+            check("Native map evidence cannot be reused with a different scene pin", !Registers("mismatch", true, false), null);
+            check("Legacy native map evidence without a scene pin still registers", Registers("legacy", false, false), null);
+        }
+        finally { Environment.SetEnvironmentVariable("MVM_DATA_ROOTS", previousRoots); }
     }
 
     static void CheckReplayCacheActivationRace(Func<string, Type> type, Action<string, bool, object?> check, string output)

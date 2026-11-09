@@ -237,6 +237,7 @@ static class AutomaticReplayInventory
   if (package != "/Game/Maps/" + code + "/" + code || !Builds(claim, out var builds)) return null;
   var basis = Text(claim, "basis");
   if (string.IsNullOrWhiteSpace(basis) || basis.Length > 4096) return null;
+  if (!manifest.TryGetProperty("scene", out var scene) || !Reference(scene)) return null;
   if (!claim.TryGetProperty("evidence", out var evidence) || !Reference(evidence)) return null;
   var relative = Text(evidence, "file");
   if (Path.IsPathRooted(relative)) return null;
@@ -250,6 +251,7 @@ static class AutomaticReplayInventory
    var proof = document.RootElement;
    if (evidencePin != Text(evidence, "sha256") || Text(proof, "schema") != "mvm-map-compatibility-evidence-1" ||
     Text(proof, "codename") != code || Text(proof, "native_package") != package || !Builds(proof, out var observedBuilds) || !builds.SequenceEqual(observedBuilds)) return null;
+   if (proof.TryGetProperty("scene_sha256", out _) && Text(proof, "scene_sha256") != Text(scene, "sha256")) return null;
    if (Text(proof, "kind") is not ("source_native_metadata" or "source_replay_header")) return null;
    var propertyProof = Text(proof, "native_property_proof");
    if (string.IsNullOrWhiteSpace(propertyProof) || propertyProof.Length > 32768) return null;
@@ -262,8 +264,7 @@ static class AutomaticReplayInventory
    }
    // Native source property chains are retained as evidence; their historical/source paths are never opened here.
   }
-  if (!manifest.TryGetProperty("scene", out var scene) || !Reference(scene) ||
-   !manifest.TryGetProperty("layers", out var layers) || layers.ValueKind != JsonValueKind.Object || !layers.EnumerateObject().Any() ||
+  if (!manifest.TryGetProperty("layers", out var layers) || layers.ValueKind != JsonValueKind.Object || !layers.EnumerateObject().Any() ||
    !MapFilesExist(manifest, root, dependencies)) return null;
   return new(code, path, manifestPin, false, package, builds,
    basis + " Pinned native compatibility evidence: " + relative + " SHA-256 " + evidencePin + ". Only the explicitly observed full replay builds are registered; native visual parity is separate.");

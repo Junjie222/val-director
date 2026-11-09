@@ -10,6 +10,16 @@ Supplemental agent packs can declare a top-level replay_builds array in agents-m
 
 The shared native ability bundle can declare the same field in its manifest.json. Studio uses the bundle's replay presentation only for listed builds. Existing bundles can omit the field.
 
+### Map registration
+
+For a locally extracted map, generate a compatibility receipt from the metadata export provenance, world census, assembled scene manifest, installed build scan, and signed archive sample. Keep the metadata export and scene output alongside their original manifests.
+
+```powershell
+python -B tools/map_compatibility_evidence.py --provenance provenance.json --census census.json --scene-manifest scene-manifest.json --build-scan build-scan.json --archive-receipt archive-receipt.json --output native-compatibility.json
+```
+
+Pass the generated file to the map pack writer with `--compatibility-evidence`. Studio checks the recorded scene SHA-256 against the map manifest and advertises the exact replay build in the receipt. A receipt establishes map routing. Visual parity is verified separately.
+
 ## Python
 
 The Studio needs no Python: it matches a replay to its prepared pack by SHA-256. Only the older project window reads replay headers, through a small standard-library Python script in `tools`. For that it looks for Python 3.11 to 3.14 in `%LOCALAPPDATA%\Programs\Python` and `Program Files`, then for `python.exe` on `PATH` (the Microsoft Store alias is skipped).
