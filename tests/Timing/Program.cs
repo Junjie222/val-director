@@ -506,11 +506,11 @@ static class Program
         var registry = T("ReplayPacks");
         var resetPacks = registry.GetMethod("Rediscover", All)!;
         var replayType = T("ReplayPack");
-        object? SelectMap(string build, object? pin = null)
+        object? SelectMap(string build, object? pin = null, string codename = "Fixture")
         {
             var replay = Activator.CreateInstance(replayType, nonPublic: true)!;
             replayType.GetProperty("Build", All)!.SetValue(replay, build);
-            replayType.GetProperty("MapCodename", All)!.SetValue(replay, "Fixture");
+            replayType.GetProperty("MapCodename", All)!.SetValue(replay, codename);
             replayType.GetProperty("MapPin", All)!.SetValue(replay, pin);
             return registry.GetMethod("MapFor", All, null, [replayType], null)!.Invoke(null, [replay]);
         }
@@ -538,6 +538,66 @@ static class Program
             Check("Prepared replays use the verified location when map manifests are identical",
                 ScenePath(SelectMap(newBuild, pin)) == verifiedScene && ScenePath(SelectMap(newBuild)) == newScene &&
                 ScenePath(sceneLookup.Invoke(null, [sharedScene, verifiedScene])) == verifiedScene);
+            File.Move(verifiedManifest, verifiedManifest + ".backup");
+            resetPacks.Invoke(null, null);
+            Check("A sole unverified map copy cannot replace a prepared replay's pinned location",
+                SelectMap(newBuild, pin) is null);
+            var updated = Activator.CreateInstance(T("PreparedMapPin"), "/Game/Maps/Fixture/Fixture", mapDigest,
+                Path.Combine(Path.GetDirectoryName(newScene)!, "map-manifest.json"));
+            var legacyPin = Activator.CreateInstance(T("PreparedMapPin"), "/Game/Maps/Fixture/Fixture", mapDigest, null);
+            Check("A verified relocation and a legacy pathless receipt still resolve matching maps",
+                ScenePath(SelectMap(newBuild, updated)) == newScene && ScenePath(SelectMap(newBuild, legacyPin)) == newScene);
+            File.Move(verifiedManifest + ".backup", verifiedManifest);
+            resetPacks.Invoke(null, null);
+            Check("A restored prepared map location is usable again", ScenePath(SelectMap(newBuild, pin)) == verifiedScene);
+
+            var readMapPin = registry.GetMethod("ReadMapPin", All)!;
+            var mapIdentity = JsonSerializer.SerializeToElement(new { codename = "Fixture", package = "/Game/Maps/Fixture/Fixture" });
+            object? ReadLocation(object? location)
+            {
+                var replay = JsonSerializer.SerializeToElement(new
+                {
+                    preparation = new
+                    {
+                        schema = "mvm-replay-preparation-receipt-1",
+                        map_inventory = new { codename = "Fixture", native_package = "/Game/Maps/Fixture/Fixture",
+                            manifest_sha256 = mapDigest, replay_builds = new[] { newBuild }, manifest_path = location }
+                    }
+                });
+                return readMapPin.Invoke(null, [replay, mapIdentity, newBuild]);
+            }
+            bool RefusesLocation(object location)
+            {
+                try { _ = ReadLocation(location); return false; }
+                catch (TargetInvocationException error) when (error.InnerException is InvalidDataException) { return true; }
+            }
+            Check("Malformed supplied map locations cannot fall back to legacy pathless selection",
+                RefusesLocation("map-manifest.json") && RefusesLocation(123) && RefusesLocation("") && ReadLocation(null) is not null);
+
+            const string appBaseKey = "APP_CONTEXT_BASE_DIRECTORY";
+            var originalAppBase = AppContext.GetData(appBaseKey);
+            var builtInApp = Path.Combine(output, "built-in-map-receipt");
+            Directory.CreateDirectory(builtInApp);
+            try
+            {
+                AppContext.SetData(appBaseKey, builtInApp + Path.DirectorySeparatorChar);
+                var pitt = registry.GetProperty("Pitt", All)!.GetValue(null)!;
+                var pittScene = (string)pitt.GetType().GetProperty("SceneSha256", All)!.GetValue(pitt)!;
+                var builtInReceipt = Path.Combine(builtInApp, ".automatic-replay-pitt-map.json");
+                File.WriteAllText(builtInReceipt, JsonSerializer.Serialize(new
+                {
+                    schema = "mvm-map-pack-1", codename = "Pitt", name = "Pearl",
+                    scene = new { file = "scene.glb", sha256 = pittScene }
+                }));
+                var receiptDigest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(builtInReceipt)));
+                object BuiltInPin(string? location) => Activator.CreateInstance(T("PreparedMapPin"), "/Game/Maps/Pitt/Pitt", receiptDigest, location)!;
+                resetPacks.Invoke(null, null);
+                Check("The built-in fallback uses its own prepared location and legacy receipt only",
+                    ReferenceEquals(SelectMap(oldBuild, BuiltInPin(builtInReceipt), "Pitt"), pitt) &&
+                    ReferenceEquals(SelectMap(oldBuild, BuiltInPin(null), "Pitt"), pitt) &&
+                    SelectMap(oldBuild, BuiltInPin(Path.Combine(builtInApp, "other.json")), "Pitt") is null);
+            }
+            finally { AppContext.SetData(appBaseKey, originalAppBase); }
         }
         finally
         {

@@ -176,14 +176,16 @@ static class ReplayPacks
     (m.NativeCompatibility.ValueKind==JsonValueKind.Undefined||SupportsMap(m.NativeCompatibility,$"/Game/Maps/{m.Codename}/{m.Codename}",pack.Build)))
     .OrderBy(m=>m.Placeholder).ThenByDescending(m=>!m.Placeholder&&m.NativeCompatibility.ValueKind!=JsonValueKind.Undefined).FirstOrDefault();
   }
-  var matches=MapLocations.Where(m=>!m.Placeholder&&m.Codename==pack.MapCodename&&m.ManifestSha256==pin.ManifestSha256&&
-   (m.NativeCompatibility.ValueKind==JsonValueKind.Undefined||SupportsMap(m.NativeCompatibility,pin.NativePackage,pack.Build))).ToArray();
-  // Identical manifests may exist beside different copies of their payloads. Prefer the location the worker verified.
-  var map=pin.ManifestPath is { } location&&matches.Length>1
-   ?matches.FirstOrDefault(m=>string.Equals(m.ManifestPath,location,StringComparison.OrdinalIgnoreCase)):matches.FirstOrDefault();
+  // Identical manifests can sit beside different payloads. Relocation needs a new worker receipt.
+  var location=pin.ManifestPath;
+  var map=MapLocations.FirstOrDefault(m=>!m.Placeholder&&m.Codename==pack.MapCodename&&m.ManifestSha256==pin.ManifestSha256&&
+   (location is null||string.Equals(m.ManifestPath,location,StringComparison.OrdinalIgnoreCase))&&
+   (m.NativeCompatibility.ValueKind==JsonValueKind.Undefined||SupportsMap(m.NativeCompatibility,pin.NativePackage,pack.Build)));
   if(map is not null||pack.MapCodename!=Pitt.Codename||pack.Build!=Pearl.Build)return map;
+  if(location is not null&&!string.Equals(location,PittReceiptPath,StringComparison.OrdinalIgnoreCase))return null;
   return PittReceiptPin()==pin.ManifestSha256?Pitt:null;
  }
+ static string PittReceiptPath=>Path.Combine(AppContext.BaseDirectory,AutomaticReplayInventory.PittReceiptName);
  static string? PittReceiptPin()
  {
   // Automatic inventory represents the built-in map with a generated receipt outside the discoverable packs tree.
@@ -192,7 +194,7 @@ static class ReplayPacks
    if(pittReceiptChecked)return pittReceiptPin;
    try
    {
-    var path=Path.Combine(AppContext.BaseDirectory,AutomaticReplayInventory.PittReceiptName);ReplayPreparationPaths.NoReparse(path);
+    var path=PittReceiptPath;ReplayPreparationPaths.NoReparse(path);
     var receipt=ReadMap(path);
     if(!receipt.Placeholder&&receipt.Codename==Pitt.Codename&&receipt.SceneSha256==Pitt.SceneSha256)pittReceiptPin=receipt.ManifestSha256;
    }
@@ -262,9 +264,10 @@ static class ReplayPacks
    string.IsNullOrEmpty(build)||pin.GetProperty("codename").GetString()!=code||(pin.TryGetProperty("placeholder",out var placeholder)&&placeholder.GetBoolean())||
    !SupportsMap(pin,package,build,legacyScalarBuild:true))throw new InvalidDataException("Prepared replay map receipt differs from the replay's native map and build.");
   string? location=null;
-  if(pin.TryGetProperty("manifest_path",out var path)&&path.ValueKind==JsonValueKind.String&&
-   path.GetString() is {Length:>0 and <=32768} candidate&&Path.IsPathFullyQualified(candidate))
+  if(pin.TryGetProperty("manifest_path",out var path)&&path.ValueKind!=JsonValueKind.Null)
   {
+   if(path.ValueKind!=JsonValueKind.String||path.GetString() is not {Length:>0 and <=32768} candidate||!Path.IsPathFullyQualified(candidate))
+    throw new InvalidDataException("Prepared replay map location is malformed.");
    try{location=Path.GetFullPath(candidate);}
    catch(ArgumentException error){throw new InvalidDataException("Prepared replay map location is malformed.",error);}
   }
