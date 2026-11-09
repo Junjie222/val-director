@@ -1024,6 +1024,42 @@ sealed partial class GpuWorldRenderer
  }
  public const string EmissiveSha256="a43806d96f2050aa1983f4f538315e54aefaa63cdbd725ea0a3e45c78ac22305";
  public int TraceEmissiveMaterials {get;private set;}
+ // Upload the supplied linear R8 levels verbatim. The material selects its sampler.
+ internal static int UploadLinearMask(int width,int height,IReadOnlyList<byte[]> levels)
+ {
+  if(width<=0||height<=0||levels.Count==0||levels.Count>System.Numerics.BitOperations.Log2((uint)Math.Max(width,height))+1)
+   throw new InvalidDataException("Invalid linear mask dimensions or mip count.");
+  for(var level=0;level<levels.Count;level++)
+  {
+   var w=Math.Max(1,width>>level);
+   var h=Math.Max(1,height>>level);
+   if(levels[level].LongLength!=(long)w*h)throw new InvalidDataException($"Invalid linear mask mip {level} length.");
+  }
+  GL.GetInteger(GetPName.MaxTextureSize,out var maxSize);
+  if(width>maxSize||height>maxSize)throw new NotSupportedException("Linear mask exceeds the GPU texture size limit.");
+  GL.GetInteger(GetPName.UnpackAlignment,out var unpackAlignment);
+  var texture=GL.GenTexture();
+  try
+  {
+   GL.BindTexture(TextureTarget.Texture2D,texture);
+   GL.PixelStore(PixelStoreParameter.UnpackAlignment,1);
+   for(var level=0;level<levels.Count;level++)
+   {
+    var w=Math.Max(1,width>>level);
+    var h=Math.Max(1,height>>level);
+    GL.TexImage2D(TextureTarget.Texture2D,level,PixelInternalFormat.R8,w,h,0,GlPixelFormat.Red,PixelType.UnsignedByte,levels[level]);
+   }
+   GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureBaseLevel,0);
+   GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMaxLevel,levels.Count-1);
+   return texture;
+  }
+  catch
+  {
+   GL.DeleteTexture(texture);
+   throw;
+  }
+  finally{GL.PixelStore(PixelStoreParameter.UnpackAlignment,unpackAlignment);}
+ }
  Dictionary<string,(float R,float G,float B,float Mode,int Mask)> LoadEmissive()
  {
   // Recovered emissive bindings come from the scene's map pack ("emissive" layer; built-in Pitt: emissive.json); a map without them has none.
@@ -1036,12 +1072,15 @@ sealed partial class GpuWorldRenderer
    if(mult.Length!=3||mult.Any(x=>!float.IsFinite(x)||x<0||x>100)||mode is <1 or >3)throw new InvalidDataException("Emissive binding out of range: "+e.Name);
    if(mode==1)
    {
-    var file=Path.Combine(folder,v.GetProperty("Mask").GetString()!);if(ProjectSession.Hash(file)!=v.GetProperty("MaskSha256").GetString())throw new InvalidDataException("Emissive mask changed: "+e.Name);
-    using var stream=File.OpenRead(file);System.Windows.Media.Imaging.BitmapSource frame=new System.Windows.Media.Imaging.PngBitmapDecoder(stream,System.Windows.Media.Imaging.BitmapCreateOptions.PreservePixelFormat,System.Windows.Media.Imaging.BitmapCacheOption.OnLoad).Frames[0];
+    var file=Path.Combine(folder,v.GetProperty("Mask").GetString()!);
+    using var stream=File.OpenRead(file);
+    if(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream)).ToLowerInvariant()!=v.GetProperty("MaskSha256").GetString())
+     throw new InvalidDataException("Emissive mask changed: "+e.Name);
+    stream.Position=0;
+    System.Windows.Media.Imaging.BitmapSource frame=new System.Windows.Media.Imaging.PngBitmapDecoder(stream,System.Windows.Media.Imaging.BitmapCreateOptions.PreservePixelFormat,System.Windows.Media.Imaging.BitmapCacheOption.OnLoad).Frames[0];
     if(frame.Format!=System.Windows.Media.PixelFormats.Gray8)frame=new System.Windows.Media.Imaging.FormatConvertedBitmap(frame,System.Windows.Media.PixelFormats.Gray8,null,0);
     var px=new byte[frame.PixelWidth*frame.PixelHeight];frame.CopyPixels(px,frame.PixelWidth,0);
-    mask=GL.GenTexture();GL.BindTexture(TextureTarget.Texture2D,mask);GL.PixelStore(PixelStoreParameter.UnpackAlignment,1);
-    GL.TexImage2D(TextureTarget.Texture2D,0,PixelInternalFormat.R8,frame.PixelWidth,frame.PixelHeight,0,GlPixelFormat.Red,PixelType.UnsignedByte,px);GL.PixelStore(PixelStoreParameter.UnpackAlignment,4);
+    mask=UploadLinearMask(frame.PixelWidth,frame.PixelHeight,[px]);
     GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMinFilter,(int)TextureMinFilter.Linear);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMagFilter,(int)TextureMagFilter.Linear);
     GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapS,(int)TextureWrapMode.Repeat);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapT,(int)TextureWrapMode.Repeat);
    }

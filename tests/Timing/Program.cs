@@ -628,6 +628,16 @@ static class Program
         textureMap.GetType().GetProperty("BuiltIn", All)!.SetValue(textureMap, false);
         File.WriteAllBytes(missingTexturePath, optionalBytes);
         Check("Repairing the missing source PNG restores both bindings with the same pack", DecodeTextures(startupTextures).Count == 2);
+        var uploadLinearMask = T("GpuWorldRenderer").GetMethod("UploadLinearMask", All);
+        bool RefusesLinearMask(int width, int height, byte[][] levels)
+        {
+            if (uploadLinearMask is null) return false;
+            try { uploadLinearMask.Invoke(null, [width, height, levels]); return false; }
+            catch (TargetInvocationException error) { return error.InnerException is InvalidDataException; }
+        }
+        Check("Linear mask upload rejects invalid mip geometry before using OpenGL",
+            RefusesLinearMask(0, 2, [[0, 0]]) && RefusesLinearMask(1, 1, [[0], [0]]) &&
+            RefusesLinearMask(2, 2, [[0, 0, 0, 0], []]) && RefusesLinearMask(2, 2, []));
         object HardwareLightmapMap(string name, int width, int rows)
         {
             var folder = Path.Combine(output, name);
