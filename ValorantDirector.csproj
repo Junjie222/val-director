@@ -4,13 +4,14 @@
     <UseWPF>true</UseWPF><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Valorant-Director</AssemblyName><RootNamespace>ValorantMvm</RootNamespace>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors><UseSharedCompilation>false</UseSharedCompilation>
+    <Version>0.1.0</Version><InformationalVersion>0.1.0 pre-alpha</InformationalVersion><IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="SharpGLTF.Core" Version="1.0.6" />
     <PackageReference Include="OpenTK.GLWpfControl" Version="4.3.6" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Remove="tests\**;assets\**" /><None Remove="tests\**;assets\**" /><Page Remove="tests\**" />
+    <Compile Remove="tests\**;assets\**;tools\**" /><None Remove="tests\**;assets\**" /><Page Remove="tests\**" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="tools\*.py" CopyToOutputDirectory="PreserveNewest" />

@@ -460,7 +460,7 @@ sealed class LoaderWindow : Window
   var open=Secondary("Open project","\uE8E5","open-project","Ctrl+O");open.Click+=()=>OpenProject(null);open.Margin=new(0,10,0,0);
   var browse=Secondary("Browse demo","\uE8B7","browse-demo");browse.Click+=BrowseDemo;browse.Margin=new(0,10,0,0);
   actions.Children.Add(Rise(create,240));actions.Children.Add(Rise(open,290));actions.Children.Add(Rise(browse,340));stack.Children.Add(actions);rail.Children.Add(stack);
-  var foot=Label("Offline  ·  local files only",9,DimB,0.24);foot.Margin=new(48,0,0,30);foot.VerticalAlignment=VerticalAlignment.Bottom;foot.HorizontalAlignment=HorizontalAlignment.Left;rail.Children.Add(foot);
+  var foot=Label("Offline  ·  local files only  ·  "+AppVersion.Text,9,DimB,0.24);foot.Margin=new(48,0,0,30);foot.VerticalAlignment=VerticalAlignment.Bottom;foot.HorizontalAlignment=HorizontalAlignment.Left;rail.Children.Add(foot);
   root.Children.Add(rail);
   var divider=new Rectangle{Fill=LineB};Grid.SetColumn(divider,1);root.Children.Add(divider);
   var content=new StackPanel{Margin=new(44,40,40,40)};
