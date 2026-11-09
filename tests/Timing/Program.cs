@@ -640,6 +640,7 @@ static class Program
                 sun = new { sky = new { file = "sky.json", sha256 = fallbackSkyPin } },
                 fog = new { file = "fog.json", sha256 = malformedFogPin, outer = "FogFixture" },
                 lightmaps = new { file = "bindings.json", sha256 = expectedPin },
+                mra = new { file = "mra-bindings.json", sha256 = expectedPin, count = 1 },
                 volume = new { file = "volume.bin", sha256 = expectedPin },
                 sky_dome = new
                 {
@@ -659,12 +660,13 @@ static class Program
         var sourceScene = Activator.CreateInstance(T("GltfScene"))!;
         sourceScene.GetType().GetProperty("SourceSha256", All)!.SetValue(sourceScene, sharedScene);
         var rendererType = T("GpuWorldRenderer");
-        (bool Skipped, Exception? Error) ReadOptionalLighting(string method, string field, bool builtIn)
+        (bool Skipped, Exception? Error) ReadOptionalLayer(string method, string field, bool builtIn, object? map = null)
         {
-            optionalMap.GetType().GetProperty("BuiltIn", All)!.SetValue(optionalMap, builtIn);
+            map ??= optionalMap;
+            map.GetType().GetProperty("BuiltIn", All)!.SetValue(map, builtIn);
             // A rejected input must return before this upload entry point can touch OpenGL.
             var renderer = RuntimeHelpers.GetUninitializedObject(rendererType);
-            rendererType.GetField("mapPack", All)!.SetValue(renderer, optionalMap);
+            rendererType.GetField("mapPack", All)!.SetValue(renderer, map);
             rendererType.GetField("scene", All)!.SetValue(renderer, sourceScene);
             try
             {
@@ -673,19 +675,28 @@ static class Program
             }
             catch (TargetInvocationException error) { return (false, error.InnerException); }
         }
-        var damagedLightmaps = ReadOptionalLighting("UploadLightmaps", "lightmaps", false);
+        var damagedLightmaps = ReadOptionalLayer("UploadLightmaps", "lightmaps", false);
         Check("Raster skips damaged optional lightmaps before uploading any state", damagedLightmaps.Skipped,
             damagedLightmaps.Error?.Message);
-        var missingVolume = ReadOptionalLighting("LoadVolume", "volume", false);
+        var missingMra = ReadOptionalLayer("UploadMra", "mraSet", false);
+        Check("Raster skips missing optional MRA before uploading any state", missingMra.Skipped, missingMra.Error?.Message);
+        Check("Built-in MRA retains strict pin checks",
+            ReadOptionalLayer("UploadMra", "mraSet", true).Error is FileNotFoundException);
+        var smallMraFolder = Path.Combine(output, "mra-2x2");
+        var smallMraMap = registry.GetMethod("ReadMap", All)!.Invoke(null, [Path.Combine(smallMraFolder, "map-manifest.json")])!;
+        File.Delete(Path.Combine(smallMraFolder, "mra.png"));
+        var missingMraTexture = ReadOptionalLayer("UploadMra", "mraSet", false, smallMraMap);
+        Check("Raster skips an MRA texture missing during parallel decoding", missingMraTexture.Skipped, missingMraTexture.Error?.Message);
+        var missingVolume = ReadOptionalLayer("LoadVolume", "volume", false);
         Check("Raster skips a missing optional light volume before uploading any state", missingVolume.Skipped,
             missingVolume.Error?.Message);
-        var missingDome = ReadOptionalLighting("LoadSkyDome", "skyDome", false);
+        var missingDome = ReadOptionalLayer("LoadSkyDome", "skyDome", false);
         Check("Raster skips an incomplete optional sky dome before uploading any state", missingDome.Skipped,
             missingDome.Error?.Message);
         Check("Built-in raster lighting retains strict pin checks",
-            ReadOptionalLighting("UploadLightmaps", "lightmaps", true).Error is InvalidDataException &&
-            ReadOptionalLighting("LoadVolume", "volume", true).Error is FileNotFoundException &&
-            ReadOptionalLighting("LoadSkyDome", "skyDome", true).Error is FileNotFoundException);
+            ReadOptionalLayer("UploadLightmaps", "lightmaps", true).Error is InvalidDataException &&
+            ReadOptionalLayer("LoadVolume", "volume", true).Error is FileNotFoundException &&
+            ReadOptionalLayer("LoadSkyDome", "skyDome", true).Error is FileNotFoundException);
         var coveredLeaf = new System.Windows.Media.Media3D.GeometryModel3D();
         var shortLeaf = new System.Windows.Media.Media3D.GeometryModel3D();
         var leafSources = (IDictionary<System.Windows.Media.Media3D.GeometryModel3D, (int, int, int, int[])>)

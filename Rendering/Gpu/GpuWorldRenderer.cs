@@ -600,7 +600,7 @@ SourceLighting.Light? sourceLight;
  {
   AnisoEnabled=Environment.GetEnvironmentVariable("MVM_GPU_ANISO_OFF")!="1";GL.GetFloat((GetPName)0x84FF,out float maxAniso);AnisoLevel=Math.Clamp(maxAniso,1f,16f);
   Vendor=GL.GetString(StringName.Vendor);Renderer=GL.GetString(StringName.Renderer);CrashReporter.NoteGpu(Vendor,Renderer,GL.GetString(StringName.Version),"renderer");
-  var domeLayer=Environment.GetEnvironmentVariable("MVM_SKY_DOME_OFF")!="1"&&ReadOptionalLighting("sky dome",()=>mapPack?.Has("sky_dome")==true);
+  var domeLayer=Environment.GetEnvironmentVariable("MVM_SKY_DOME_OFF")!="1"&&ReadOptionalMapLayer("sky dome",()=>mapPack?.Has("sky_dome")==true);
   var fragment=FragmentShader.Replace("ATMOSPHERE",AtmosphereGlsl).Replace("vec3 volumeShade(",ObjectLightGlsl+ObjectRasterGlsl+"\nvec3 volumeShade(");
   var vert=Compile(ShaderType.VertexShader,VertexShader);var frag=Compile(ShaderType.FragmentShader,domeLayer?SkyDomeShader(fragment):fragment);
   program=GL.CreateProgram();GL.AttachShader(program,vert);GL.AttachShader(program,frag);GL.LinkProgram(program);GL.GetProgram(program,GetProgramParameterName.LinkStatus,out var linked);if(linked==0)throw new InvalidOperationException("OpenGL program rejected: "+GL.GetProgramInfoLog(program));GL.DeleteShader(vert);GL.DeleteShader(frag);
@@ -624,15 +624,15 @@ SourceLighting.Light? sourceLight;
   // Recovered map layers, each only when the scene's map pack has it (built-in Pitt: all of them, in this order). None = flat base colour.
   if(mapPack is { } layers)
   {
-   sourceLight=ReadOptionalLighting("sun",()=>layers.Has("sun")?(inputs is not null?Ready(inputs.Light):SourceLighting.Load(layers)):null);
+   sourceLight=ReadOptionalMapLayer("sun",()=>layers.Has("sun")?(inputs is not null?Ready(inputs.Light):SourceLighting.Load(layers)):null);
    if(sourceLight is not null)InitializeShadows();
    if(layers.Has("mra"))UploadMra();
-   sourceFog=ReadOptionalLighting("fog",()=>layers.Has("fog")?(inputs is not null?Ready(inputs.Fog):SourceFog.Load(layers)):null);
-   sourceIbl=ReadOptionalLighting("cubemap",()=>layers.Has("ibl")?(inputs is not null?Ready(inputs.Ibl):SourceIbl.Load(layers)):null);
-   var hasBake=sourceLight is not null&&ReadOptionalLighting("lightmaps",()=>layers.Has("lightmaps"));
+   sourceFog=ReadOptionalMapLayer("fog",()=>layers.Has("fog")?(inputs is not null?Ready(inputs.Fog):SourceFog.Load(layers)):null);
+   sourceIbl=ReadOptionalMapLayer("cubemap",()=>layers.Has("ibl")?(inputs is not null?Ready(inputs.Ibl):SourceIbl.Load(layers)):null);
+   var hasBake=sourceLight is not null&&ReadOptionalMapLayer("lightmaps",()=>layers.Has("lightmaps"));
    if(sourceLight is not null&&(hasBake||sourceIbl is not null))
    {
-    var sky=ReadOptionalLighting<(float R,float G,float B)?>("sky radiance",
+    var sky=ReadOptionalMapLayer<(float R,float G,float B)?>("sky radiance",
      ()=>inputs is not null?Ready(inputs.Sky):SourceLightmaps.SkyRadiance(layers));
     if(sky is { } radiance)
     {
@@ -645,7 +645,7 @@ SourceLighting.Light? sourceLight;
      }
     }
    }
-   if(ReadOptionalLighting("volume",()=>layers.Has("volume")))LoadVolume();
+   if(ReadOptionalMapLayer("volume",()=>layers.Has("volume")))LoadVolume();
    if(domeLayer)LoadSkyDome();
   }
   iblLoc=GL.GetUniformLocation(program,"uIbl");iblMeanLoc=GL.GetUniformLocation(program,"uIblMeanLum");shLoc=GL.GetUniformLocation(program,"uSh");
@@ -757,9 +757,11 @@ SourceLighting.Light? sourceLight;
  }
  void UploadMra()
  {
-  mraSet=inputs is not null?Ready(inputs.Mra):SourceMraBindings.Load(mapPack!);mraLoc=GL.GetUniformLocation(program,"uMra");GL.UseProgram(program);GL.Uniform1(GL.GetUniformLocation(program,"uMraTexture"),3);GL.Uniform1(mraLoc,0);
+  var set=ReadOptionalMapLayer("MRA",()=>inputs is not null?Ready(inputs.Mra):SourceMraBindings.Load(mapPack!));
+  if(set is null)return;
+  mraLoc=GL.GetUniformLocation(program,"uMra");GL.UseProgram(program);GL.Uniform1(GL.GetUniformLocation(program,"uMraTexture"),3);GL.Uniform1(mraLoc,0);
   var byFile=new Dictionary<string,int>(StringComparer.Ordinal);GL.PixelStore(PixelStoreParameter.UnpackAlignment,1);
-  foreach(var (file,t) in mraSet.Textures.OrderBy(x=>x.Key,StringComparer.Ordinal))
+  foreach(var (file,t) in set.Textures.OrderBy(x=>x.Key,StringComparer.Ordinal))
   {
    var id=GL.GenTexture();GL.ActiveTexture(TextureUnit.Texture3);GL.BindTexture(TextureTarget.Texture2D,id);
    GL.TexImage2D(TextureTarget.Texture2D,0,PixelInternalFormat.Rgb8,t.Width,t.Height,0,GlPixelFormat.Rgb,PixelType.UnsignedByte,t.Rgb);
@@ -768,7 +770,8 @@ SourceLighting.Light? sourceLight;
    byFile.Add(file,id);
   }
   GL.PixelStore(PixelStoreParameter.UnpackAlignment,4);GL.ActiveTexture(TextureUnit.Texture0);
-  foreach(var (name,file) in mraSet.FileByMaterial)mraTextures.Add(name,byFile[file]);
+  foreach(var (name,file) in set.FileByMaterial)mraTextures.Add(name,byFile[file]);
+  mraSet=set;
  }
  // GL texture sharing (fast start only): equal frozen bitmaps, or equal (file, tint, mode, cutoff, keepAlpha) for hi-res source
  // textures, upload once and share one id. Same bytes and sampler parameters, so every sampled texel is unchanged.
@@ -970,7 +973,7 @@ SourceLighting.Light? sourceLight;
  static string SkyDomeShader(string fragment){var at=fragment.IndexOf('\n',StringComparison.Ordinal);return fragment[..(at+1)]+"#define MVM_SKY_DOME\n"+fragment[(at+1)..];}
  void LoadSkyDome()
  {
-  var domes=ReadOptionalLighting("sky dome",()=>SourceSkyDome.LoadAll(mapPack!));
+  var domes=ReadOptionalMapLayer("sky dome",()=>SourceSkyDome.LoadAll(mapPack!));
   if(domes is null)return;
   var primary=domes[0];SkyDomeParts=domes.Count;SkyDomeEmission=primary.Emission;SkyDomeTriangles=domes.Sum(part=>part.Triangles);SkyDomeTextureSize=(primary.Width,primary.Height);double error=0;
   foreach(var dome in domes)
@@ -1039,21 +1042,23 @@ SourceLighting.Light? sourceLight;
  public int VolumeSamples=>volume is null?0:volume.Length/31;
  public float[]? LastActorVolumeSh {get;private set;}
  public float[]? LastViewVolumeSh {get;private set;}
- T? ReadOptionalLighting<T>(string layer,Func<T?> read)
+ T? ReadOptionalMapLayer<T>(string layer,Func<T?> read)
  {
-  try{return read();}
-  catch(Exception error)when(mapPack is {BuiltIn:false}&&error is
-   (IOException or InvalidDataException or UnauthorizedAccessException or JsonException or
+  static bool ReadFailure(Exception error)=>error is
+   IOException or InvalidDataException or UnauthorizedAccessException or JsonException or
     KeyNotFoundException or ArgumentException or InvalidOperationException or FormatException or OverflowException or
-    NotSupportedException or SharpGLTF.Validation.ModelException))
+    NotSupportedException or SharpGLTF.Validation.ModelException;
+  try{return read();}
+  catch(Exception error)when(mapPack is {BuiltIn:false}&&(ReadFailure(error)||
+   error is AggregateException failures&&failures.InnerExceptions.Count>0&&failures.Flatten().InnerExceptions.All(ReadFailure)))
   {
-   Trace.TraceWarning("{0} lighting layer {1} is unavailable. {2}",mapPack.Codename,layer,error.Message);
+   Trace.TraceWarning("{0} optional map layer {1} is unavailable. {2}",mapPack.Codename,layer,error.Message);
    return default;
   }
  }
  void LoadVolume()
  {
-  var samples=ReadOptionalLighting("volume",()=>inputs is not null?Ready(inputs.Volume):ReadVolumeSamples(mapPack!));
+  var samples=ReadOptionalMapLayer("volume",()=>inputs is not null?Ready(inputs.Volume):ReadVolumeSamples(mapPack!));
   if(samples is null)return;
   volumeLitLoc=GL.GetUniformLocation(program,"uVolumeLit");volShLoc=GL.GetUniformLocation(program,"uVolSh");normalToWorldLoc=GL.GetUniformLocation(program,"uNormalToWorld");
   GL.UseProgram(program);GL.Uniform1(volumeLitLoc,0);GL.UniformMatrix3(normalToWorldLoc,1,false,new float[]{1,0,0,0,1,0,0,0,1});
@@ -1079,7 +1084,7 @@ SourceLighting.Light? sourceLight;
  void UploadLightmaps(int maxTextureSize)
  {
   if(maxTextureSize<=0)throw new InvalidOperationException("OpenGL reported an invalid texture size limit.");
-  var set=ReadOptionalLighting("lightmaps",()=>
+  var set=ReadOptionalMapLayer("lightmaps",()=>
   {
    if(inputs is null)return SourceLightmaps.LoadForGpu(mapPack!,scene.SourceSha256,maxTextureSize);
    var prefetched=Ready(inputs.Lightmaps);
