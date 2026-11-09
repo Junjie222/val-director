@@ -40,8 +40,10 @@ sealed class RenderDialog : Window
  public void SetTraceMetrics(object? metrics){traceTime=RenderTimeEstimate.FromMetrics(metrics);refreshTiming?.Invoke();}
  // Frame count of the work area under a time curve and/or frozen moments, at a frame rate and typed speed; null without either.
  internal Func<VideoFrameRate,double,int>? TimeCurveFrames {get;init;}
+ // The same count over the Shot camera's own range, which follows its campath keys rather than the work area.
+ internal Func<VideoFrameRate,double,int>? ShotTimeCurveFrames {get;init;}
  internal bool CurveSetsSpeed {get;init;}
- public RenderDialog(Window owner,string? shotLabel,long shotDurationMs,string windowLabel,long windowDurationMs,bool sequenceAllowed=true,string? shotUnavailable=null,string? windowDescription=null,bool allowBoth=false,bool? crosshairOption=null,Target? initial=null,bool deliveryFormats=true,bool passesAvailable=true,bool thumbnailAvailable=false)
+ public RenderDialog(Window owner,string? shotLabel,long shotDurationMs,string windowLabel,long windowDurationMs,bool sequenceAllowed=true,string? shotUnavailable=null,string? windowDescription=null,bool allowBoth=false,bool? crosshairOption=null,Target? initial=null,bool deliveryFormats=true,bool passesAvailable=true,bool thumbnailAvailable=false,string? shotDescription=null)
  {
   if(!passesAvailable)passes=new();
   Owner=owner;Title="Render";Width=900;Height=740;MinWidth=780;MinHeight=520;MaxHeight=Math.Max(520,SystemParameters.WorkArea.Height-40);ResizeMode=ResizeMode.CanResize;WindowStartupLocation=WindowStartupLocation.CenterOwner;Background=Res("Panel");ShowInTaskbar=false;shotMs=shotDurationMs;windowMs=windowDurationMs;
@@ -55,7 +57,7 @@ sealed class RenderDialog : Window
   still=TargetChoice("Current frame","One image of the current camera, in the still format.");still.Name="RenderTargetStill";still.IsChecked=true;what.Children.Add(still);
   // Thumbnail (ThumbnailStill.cs): the current frame as plate + 16-bit players matte + cut-out, in one new folder.
   thumbnail=TargetChoice("Thumbnail","Plate, players matte and cut-out of the current frame, in one folder.",passesAvailable&&thumbnailAvailable);thumbnail.Name="RenderTargetThumbnail";thumbnail.ToolTip="Writes plate.png (the frame), players_matte.png (16-bit matte of the visible players) and cutout.png (the frame with that matte as alpha) at this quality and resolution. Show only one player in the player strip to cut out that player alone.";if(!(passesAvailable&&thumbnailAvailable))thumbnail.Visibility=Visibility.Collapsed;what.Children.Add(thumbnail);
-  shotTarget=TargetChoice(shotLabel is null?"Shot camera":"Shot camera — "+shotLabel,shotLabel is null?shotUnavailable??"Add two camera keys to render a shot.":"The work area with the campath camera.",shotLabel is not null&&sequenceAllowed);shotTarget.Name="RenderTargetShot";what.Children.Add(shotTarget);
+  shotTarget=TargetChoice(shotLabel is null?"Shot camera":"Shot camera — "+shotLabel,shotLabel is null?shotUnavailable??"Add two camera keys to render a shot.":shotDescription??"The work area with the campath camera.",shotLabel is not null&&sequenceAllowed);shotTarget.Name="RenderTargetShot";what.Children.Add(shotTarget);
   windowTarget=TargetChoice("Player POV — "+windowLabel,windowDescription??"The work area from the player's recorded view.",sequenceAllowed&&(allowBoth||shotLabel is null));windowTarget.Name="RenderTargetPov";what.Children.Add(windowTarget);
   CheckBox? cross=null;if(crosshairOption is bool on){cross=new CheckBox{Content="Include the default VALORANT crosshair in player views",ToolTip="The player's own crosshair is not stored in this replay.",IsChecked=on,Margin=new(6,2,0,6)};what.Children.Add(cross);}
   if(initial==Target.Shot&&shotTarget.IsEnabled)shotTarget.IsChecked=true;else if(initial==Target.Window&&windowTarget.IsEnabled)windowTarget.IsChecked=true;
@@ -173,7 +175,7 @@ sealed class RenderDialog : Window
    if(!TryFrameRate(out var fps)){if(single)fps=RenderSettings.FrameRate;else{estimate.Text="Frame rate: enter 1–1000 fps.";return;}}
    if(!ReplaySpeed.TryParse(speedBox.Text,out var clipSpeed)){if(single)clipSpeed=1;else{estimate.Text="Speed: enter 0.01x to 4x.";return;}}if(single)clipSpeed=1;
    if(CurveSetsSpeed){speedBox.IsEnabled=false;speedBox.ToolTip="A time curve sets the speed. Right-click the work-area bar to change or clear it.";clipSpeed=1;}
-   int? curveFrames=!single&&TimeCurveFrames is { } curveCount?curveCount(fps,clipSpeed):null;
+   int? curveFrames=!single&&(shotTarget.IsChecked==true?ShotTimeCurveFrames??TimeCurveFrames:TimeCurveFrames) is { } curveCount?curveCount(fps,clipSpeed):null;
    var targetSize=RenderSettings.Sizes[si];var frames=curveFrames??(single?1:(int)Math.Ceiling((shotTarget.IsChecked==true?shotMs:windowMs)*fps.Value/1000d/clipSpeed));var frameLabel=$"{frames} {(frames==1?"frame":"frames")}";if(clipSpeed!=1||curveFrames is not null)frameLabel+=$" · {frames/fps.Value:0.##} s movie"+(curveFrames is null?"":CurveSetsSpeed?" · time curve":" · frozen moments");
    if(qi==0)estimate.Text=frameLabel+" · Fast video renderer";
    else if(traceTime is { } timing){var seconds=timing.SecondsFor(targetSize.Width,targetSize.Height,effectiveSamples,draft.LowNoiseSampling,draft.AdaptiveSampling);estimate.Text=$"{(draft.AdaptiveSampling?"Adaptive estimate":"Measured estimate")}: about {RenderSettings.Duration(frames*seconds*PassCost(qi))} · {frameLabel}";estimate.ToolTip="Based on the last previewed or rendered frame. Camera, effects and noise convergence can change the total; this is not a guaranteed finish time.";}

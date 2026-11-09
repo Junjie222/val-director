@@ -145,15 +145,34 @@ sealed class SequencerTimeline : FrameworkElement
  public int SelectedPlayer{get=>selectedPlayer;set{if(selectedPlayer==value)return;selectedPlayer=value;hover=null;selectedLabelHits.Clear();InvalidateVisual();}}
  public event Action? ViewChanged;public event Action<long>? Scrub;public event Action<int>? KeyClicked,KeyDoubleClicked,KeyContext,PlayerSelected;public event Action<int,long>? KeyMoved;
  public event Action<TimelineMarker>? MarkerClicked;public event Action<bool>? PlayersExpandedChanged;
+ // Camera selection uses IDs, so edits and retiming cannot redirect a batch delete to a different key.
+ readonly HashSet<string> keySelection=[];string? keySelectionScope;
+ public IReadOnlyCollection<string> KeySelection=>keySelection;
+ public string? PrimarySelectedKeyId=>selected>=0&&selected<keys.Count&&keySelection.Contains(keys[selected].Id)?keys[selected].Id:keys.FirstOrDefault(k=>keySelection.Contains(k.Id))?.Id;
+ public event Action? KeySelectionChanged;
+ internal ModifierKeys? ModifiersForChecks;ModifierKeys SelectionModifiers=>ModifiersForChecks??Keyboard.Modifiers;
+ public void ClearKeySelection(){if(keySelection.Count==0&&selected<0)return;keySelection.Clear();selected=-1;InvalidateVisual();KeySelectionChanged?.Invoke();}
+ public void SelectCameraKey(int index,bool additive=false)
+ {
+  if(index<0||index>=keys.Count)return;ClearSceneSelection();var id=keys[index].Id;
+  if(additive&&!keySelection.Add(id))keySelection.Remove(id);else if(!additive){keySelection.Clear();keySelection.Add(id);}
+  selected=keySelection.Contains(id)?index:keys.ToList().FindIndex(k=>keySelection.Contains(k.Id));InvalidateVisual();KeySelectionChanged?.Invoke();
+ }
  // Scene keys: a summary lane (every key time) that expands into one lane per animated property. Property null = every key at that time.
  // Selected scene keys, as (property, time). Press selects, Shift or Ctrl adds, dragging an empty lane draws a selection box.
- readonly HashSet<(string Id,long Time)> sceneSelection=[];Point marqueeTo;bool marqueeMoved;
+ readonly HashSet<(string Id,long Time)> sceneSelection=[];Point marqueeTo;bool marqueeMoved,marqueeCamera,marqueeAdding;ModifierKeys keyDownModifiers;
  public IReadOnlyCollection<(string Id,long Time)> SceneSelection=>sceneSelection;public event Action<IReadOnlyCollection<(string Id,long Time)>,long>? SceneKeysMoved;
  IEnumerable<(string Id,long Time)> SceneItems(string? id,long time)=>sceneLanes.Where(l=>(id is null||l.Id==id)&&l.Keys.Any(k=>k.TimeMs==time)).Select(l=>(l.Id,time));
  public void ClearSceneSelection(){if(sceneSelection.Count==0)return;sceneSelection.Clear();InvalidateVisual();}
  void SelectMarquee()
  {
   double x0=Math.Min(downAt.X,marqueeTo.X),x1=Math.Max(downAt.X,marqueeTo.X),y0=Math.Min(downAt.Y,marqueeTo.Y),y1=Math.Max(downAt.Y,marqueeTo.Y);
+  if(marqueeCamera)
+  {
+   if(!marqueeAdding)keySelection.Clear();var row=Rows().FirstOrDefault(r=>r.Kind==Lane.Keys);
+   if(row.Height>0&&row.Top<=y1&&row.Top+row.Height>=y0)foreach(var k in keys)if(X(k.TimeMs)>=x0&&X(k.TimeMs)<=x1)keySelection.Add(k.Id);
+   ClearSceneSelection();selected=keys.ToList().FindIndex(k=>keySelection.Contains(k.Id));InvalidateVisual();return;
+  }
   foreach(var row in Rows()){if(row.Top>y1||row.Top+row.Height<y0)continue;if(row.Kind==Lane.Scene){foreach(var l in sceneLanes)foreach(var k in l.Keys)if(X(k.TimeMs)>=x0&&X(k.TimeMs)<=x1)sceneSelection.Add((l.Id,k.TimeMs));}else if(row.Kind==Lane.SceneProperty){var l=sceneLanes[row.Player];foreach(var k in l.Keys)if(X(k.TimeMs)>=x0&&X(k.TimeMs)<=x1)sceneSelection.Add((l.Id,k.TimeMs));}}
   InvalidateVisual();
  }
@@ -213,11 +232,16 @@ sealed class SequencerTimeline : FrameworkElement
  // SetKeys/SetTracks may be called every frame: a call whose keys (id, time, cut, FOV), label, selection and range are unchanged does not
  // re-render the tracks (the keys list is often the same instance mutated in place, so contents are compared, not references).
  public void SetKeys(IReadOnlyList<CameraKey> cameraKeys,string? label,int selectedKey)=>ApplyKeys(cameraKeys,label,selectedKey,null);
+ public void SetScopedKeys(IReadOnlyList<CameraKey> cameraKeys,string? label,int selectedKey,string selectionScope)=>ApplyKeys(cameraKeys,label,selectedKey,null,selectionScope);
  (string Id,long TimeMs,bool Cut,double Fov)[] keySig=[];
- void ApplyKeys(IReadOnlyList<CameraKey> cameraKeys,string? label,int selectedKey,(long Start,long End)? range)
+ void ApplyKeys(IReadOnlyList<CameraKey> cameraKeys,string? label,int selectedKey,(long Start,long End)? range,string? selectionScope=null)
  {
   var sig=cameraKeys.Select(k=>(k.Id,k.TimeMs,k.Cut,k.Fov)).ToArray();keys=cameraKeys;
-  if(sig.SequenceEqual(keySig)&&label==cameraLabel&&selectedKey==selected&&range==editable)return;
+  var scope=selectionScope??label;var scopeChanged=scope!=keySelectionScope;
+  if(scopeChanged){if(gesture==Gesture.Marquee)EndGesture();keySelection.Clear();keySelectionScope=scope;}
+  keySelection.RemoveWhere(id=>!cameraKeys.Any(k=>k.Id==id));
+  if(selectedKey>=0&&selectedKey<cameraKeys.Count&&(scopeChanged||selectedKey!=selected)&&!keySelection.Contains(cameraKeys[selectedKey].Id)){keySelection.Clear();keySelection.Add(cameraKeys[selectedKey].Id);}
+  if(!scopeChanged&&sig.SequenceEqual(keySig)&&label==cameraLabel&&selectedKey==selected&&range==editable)return;
   keySig=sig;cameraLabel=label;selected=selectedKey;editable=range;
   // a key list that changes mid-gesture (AddKey, delete, undo while dragging) keeps following the pressed key by id; gone -> no event
   if(gestureKey is not null){var i=GestureKey();if(i>=0)gestureIndex=i;else if(gesture==Gesture.Pan){gestureIndex=-1;gestureKey=null;}else EndGesture();}
@@ -352,7 +376,7 @@ sealed class SequencerTimeline : FrameworkElement
    }
    case Lane.Keys:
    {
-    Mid(dc,Icon("",11,Label),10,mid);var n=T(keys.Count==1?"1 key":$"{keys.Count} keys",10.5,Label);Mid(dc,n,HeaderWidth-8-n.Width,mid);Mid(dc,T(cameraLabel??"",12,Text,false,HeaderWidth-44-n.Width),30,mid);
+    Mid(dc,Icon("",11,Label),10,mid);var n=T(keySelection.Count>1?$"{keySelection.Count} selected":keys.Count==1?"1 key":$"{keys.Count} keys",10.5,keySelection.Count>1?KeySelected:Label);Mid(dc,n,HeaderWidth-8-n.Width,mid);Mid(dc,T(cameraLabel??"",12,Text,false,HeaderWidth-44-n.Width),30,mid);
     break;
    }
    case Lane.Scene:
@@ -486,10 +510,15 @@ sealed class SequencerTimeline : FrameworkElement
   var y=row.Top;
   if(editable is { } range){dc.DrawRectangle(Dim,null,new Rect(HeaderWidth,y,Math.Max(0,w-HeaderWidth),row.Height));var ex0=X(range.Start);var ex1=X(range.End);dc.DrawRectangle(B(0xFF1C1C1C),null,new Rect(ex0,y,Math.Max(0,ex1-ex0),row.Height));}
   if(keys.Count>1){var k0=X(keys[0].TimeMs);var k1=X(keys[^1].TimeMs);dc.DrawRectangle(Range,null,new Rect(k0,y+9,Math.Max(0,k1-k0),row.Height-18));}
+  bool Chosen(CameraKey key)
+  {
+   if(gesture!=Gesture.Marquee||!marqueeCamera||!marqueeMoved)return keySelection.Contains(key.Id);
+   var x=X(key.TimeMs);return (marqueeAdding&&keySelection.Contains(key.Id))||(x>=Math.Min(downAt.X,marqueeTo.X)&&x<=Math.Max(downAt.X,marqueeTo.X));
+  }
   for(var i=0;i<keys.Count;i++)
   {
    var x=X(keys[i].TimeMs);if(x<HeaderWidth-8||x>w+8)continue;var ghost=gesture==Gesture.DragKey&&keys[i].Id==gestureKey;if(ghost)dc.PushOpacity(.35);
-   Diamond(dc,x,y+row.Height/2,6,i==selected?KeySelected:keys[i].Cut?CutFill:KeyFill,i==selected?SelectedPen:KeyPen);if(ghost)dc.Pop();
+   var chosen=Chosen(keys[i]);Diamond(dc,x,y+row.Height/2,6,chosen?KeySelected:keys[i].Cut?CutFill:KeyFill,chosen?SelectedPen:KeyPen);if(ghost)dc.Pop();
   }
  }
  // ---- scene keys
@@ -643,7 +672,7 @@ sealed class SequencerTimeline : FrameworkElement
    Lane.Coverage=>[coverageLabel??"","Solid: POV + weapon (first-person weapon rebuilt)","Hatched: POV camera only (weapon not rebuilt)","Empty: no POV (dead / between rounds)",PovBasis],
    Lane.Keys=>[$"{cameraLabel} · {keys.Count} keys","Click a key to select it · double-click to go to it · drag to retime · right-click for options"],
    Lane.Scene=>["Scene keys",$"{sceneLanes.Count} animated {(sceneLanes.Count==1?"property":"properties")} · {sceneLanes.Sum(l=>l.Keys.Count)} keys",SceneExpanded?"Click to collapse":sceneChoice is null?"Folded to fit the panel · click to show each property":"Click to show each property"],
-   Lane.SceneProperty=>[..new[]{sceneLanes[row.Player].Label,$"{sceneLanes[row.Player].Keys.Count} keys · outside them it follows its Scene/Look value",sceneLanes[row.Player].Gated?"Its switch is off: the keys have no effect":"","Click to show it in Properties"}.Where(s=>s.Length>0)],
+   Lane.SceneProperty=>[..new[]{sceneLanes[row.Player].Label,$"{sceneLanes[row.Player].Keys.Count} keys · the first value holds before them and the last value holds after them",sceneLanes[row.Player].Gated?"Its switch is off: the keys have no effect":"","Click to show it in Properties"}.Where(s=>s.Length>0)],
    _=>null
   };
   switch(row.Kind)
@@ -654,7 +683,7 @@ sealed class SequencerTimeline : FrameworkElement
     if(near.Count==1){var m=near[0];return [..new[]{m.Title,m.Detail,m.EndMs>m.StartMs?$"{TimelineInk.Clock(m.StartMs)} – {TimelineInk.Clock(m.EndMs)}  ({TimelineInk.Sec(m.EndMs-m.StartMs)}){RoundSuffix(m.StartMs)}":When(m.StartMs),m.Basis,"Click to jump 2 s before · right-click for options"}.Where(x=>x.Length>0)];}
     return [$"{near.Count} moments here · zoom in to separate",..near.Take(6).Select(m=>$"{TimelineInk.Clock(m.StartMs)}  {m.Title}"),..(near.Count>6?new[]{$"+{near.Count-6} more"}:[])];
    }
-   case Lane.Keys:{var i=KeyAt(p);if(i<0)return null;var k=keys[i];return [$"Key {i+1} · {TimelineInk.Sec(k.TimeMs)}",$"FOV {k.Fov.ToString("0.#",TimelineInk.Inv)}°{(k.Cut?" · hard cut (older take)":"")}","Click to select · double-click to go to it · drag to retime · right-click for options"];}
+   case Lane.Keys:{var i=KeyAt(p);if(i<0)return ["Campath keys","Drag to highlight multiple keys, then Delete · Ctrl+Z restores them","Shift/Ctrl adds to the selection · click empty space to scrub · use the ruler to drag-scrub"];var k=keys[i];return [$"Key {i+1} · {TimelineInk.Sec(k.TimeMs)}",$"FOV {k.Fov.ToString("0.#",TimelineInk.Inv)}°{(k.Cut?" · hard cut (older take)":"")}","Click to select · Shift/Ctrl-click to add or remove · drag to retime this key · double-click to go to it","Drag empty space in this lane to highlight keys, then Delete · Ctrl+Z restores them"];}
    case Lane.Scene:
    {
     var (hit,_,t)=SceneKeyAt(p);if(!hit)return null;var at=sceneLanes.Where(l=>l.Keys.Any(k=>k.TimeMs==t)).ToList();
@@ -715,17 +744,22 @@ sealed class SequencerTimeline : FrameworkElement
   // a click on a key selects it (KeyClicked on release); the second click of a double-click on a key goes to it instead of fitting the view
   var doubleKey=clicks==2?KeyAt(p):-1;if(doubleKey>=0){KeyDoubleClicked?.Invoke(doubleKey);return true;}
   if(clicks==2){FitAt(p);return true;}
-  downAt=p;var key=KeyAt(p);var scene=SceneKeyAt(p);
+  downAt=p;keyDownModifiers=SelectionModifiers;var key=KeyAt(p);var scene=SceneKeyAt(p);
   if(key>=0){gesture=Gesture.PendingKey;gestureIndex=key;gestureKey=keys[key].Id;dragMs=keys[key].TimeMs;}
   else if(MomentsAt(p) is {Count:>0} hit){gesture=Gesture.PendingMoment;gestureMoment=hit[0];}
   else if(scene.Hit)
   {
-   var items=SceneItems(scene.Id,scene.TimeMs).ToArray();var adding=(Keyboard.Modifiers&(ModifierKeys.Shift|ModifierKeys.Control))!=0;
+   ClearKeySelection();var items=SceneItems(scene.Id,scene.TimeMs).ToArray();var adding=(SelectionModifiers&(ModifierKeys.Shift|ModifierKeys.Control))!=0;
    if(adding&&items.All(sceneSelection.Contains))foreach(var item in items)sceneSelection.Remove(item);else{if(!adding&&!items.All(sceneSelection.Contains))sceneSelection.Clear();foreach(var item in items)sceneSelection.Add(item);}
    gesture=Gesture.PendingScene;gestureScene=scene.Id;sceneFrom=dragMs=scene.TimeMs;InvalidateVisual();
   }
   else if(MarkersNear(p) is {Count:>0} near){gesture=Gesture.PendingMarker;gestureMarker=near[0];}
-  else if(RowAt(p.Y) is {Kind:Lane.Scene or Lane.SceneProperty}){if((Keyboard.Modifiers&(ModifierKeys.Shift|ModifierKeys.Control))==0)ClearSceneSelection();gesture=Gesture.Marquee;marqueeTo=p;marqueeMoved=false;Cursor=Cursors.Cross;}
+  else if(RowAt(p.Y) is {Kind:Lane.Keys or Lane.Scene or Lane.SceneProperty} selectionRow)
+  {
+   marqueeCamera=selectionRow.Kind==Lane.Keys;marqueeAdding=(SelectionModifiers&(ModifierKeys.Shift|ModifierKeys.Control))!=0;
+   if(!marqueeCamera){ClearKeySelection();if(!marqueeAdding)ClearSceneSelection();}
+   gesture=Gesture.Marquee;marqueeTo=p;marqueeMoved=false;Cursor=Cursors.Cross;DragCancel.Begin(this,CancelDrag);
+  }
   else BeginScrub(p);
   if(PointerForChecks is null)CaptureMouse();RenderOverlay();return true;
  }
@@ -737,6 +771,7 @@ sealed class SequencerTimeline : FrameworkElement
  void BeginCancellable(){cancellable=true;DragCancel.Begin(this,CancelDrag);DragStarted?.Invoke();}
  internal bool CancelDrag()
  {
+  if(gesture==Gesture.Marquee){EndGesture();InvalidateVisual();return true;}
   if(!cancellable)return false;var work=gesture is Gesture.WorkStart or Gesture.WorkEnd or Gesture.WorkMove;var restore=workDownRaw;EndGesture();if(work&&workArea!=restore)SetWorkArea(restore,true);DragCancelled?.Invoke();return true;
  }
  // A press held at p (not released, not moved), and a right-click there, through the same paths as the mouse.
@@ -801,11 +836,11 @@ sealed class SequencerTimeline : FrameworkElement
   switch(gesture)
   {
    // a key or marker press moved up to ClickSlop (3 px) is still a click
-   case Gesture.PendingKey when Math.Abs(p.X-downAt.X)>ClickSlop:gesture=Gesture.DragKey;BeginCancellable();dragMs=DragTime(p.X);Cursor=Cursors.SizeWE;InvalidateVisual();break;
+   case Gesture.PendingKey when Math.Abs(p.X-downAt.X)>ClickSlop:gesture=Gesture.DragKey;SelectCameraKey(GestureKey());BeginCancellable();dragMs=DragTime(p.X);Cursor=Cursors.SizeWE;InvalidateVisual();break;
    case Gesture.DragKey:dragMs=DragTime(p.X);RenderOverlay();break;
    case Gesture.PendingScene when Math.Abs(p.X-downAt.X)>ClickSlop:gesture=Gesture.DragScene;BeginCancellable();dragMs=DragTime(p.X);Cursor=Cursors.SizeWE;InvalidateVisual();break;
    case Gesture.DragScene:dragMs=DragTime(p.X);RenderOverlay();break;
-   case Gesture.Marquee:marqueeTo=p;if(Math.Abs(p.X-downAt.X)>ClickSlop||Math.Abs(p.Y-downAt.Y)>ClickSlop)marqueeMoved=true;RenderOverlay();break;
+   case Gesture.Marquee:marqueeTo=p;if(Math.Abs(p.X-downAt.X)>ClickSlop||Math.Abs(p.Y-downAt.Y)>ClickSlop)marqueeMoved=true;InvalidateVisual();RenderOverlay();break;
    case Gesture.WorkStart:SetWorkAreaStart(DragTime(p.X));Cursor=Cursors.SizeWE;break;
    case Gesture.WorkEnd:SetWorkAreaEnd(DragTime(p.X));Cursor=Cursors.SizeWE;break;
    case Gesture.WorkMove:MoveWorkArea(p.X);break;
@@ -833,9 +868,12 @@ sealed class SequencerTimeline : FrameworkElement
   var g=gesture;if(g is Gesture.None or Gesture.Pan)return false;if(g is Gesture.DragKey or Gesture.DragScene)dragMs=DragTime(p.X);var sceneId=gestureScene;var from=sceneFrom;
   if(g==Gesture.WorkStart)SetWorkAreaStart(DragTime(p.X));else if(g==Gesture.WorkEnd)SetWorkAreaEnd(DragTime(p.X));else if(g==Gesture.WorkMove)MoveWorkArea(p.X);
   else if(g==Gesture.LoopStart)DragLoopMark(true,DragTime(p.X));else if(g==Gesture.LoopEnd)DragLoopMark(false,DragTime(p.X));else if(g==Gesture.LoopMove)MoveLoop(p.X);
-  var boxed=g==Gesture.Marquee&&marqueeMoved;if(boxed){marqueeTo=p;SelectMarquee();}var scrubTo=g==Gesture.Marquee&&!marqueeMoved?Clamp(Ms(p.X)):(long?)null;
-  var index=GestureKey();var marker=gestureMarker;var moment=gestureMoment;var ms=dragMs;EndGesture();if(scrubTo is { } tap)Scrub?.Invoke(tap);if(g is Gesture.LoopStart or Gesture.LoopEnd or Gesture.LoopMove){InvalidateVisual();if(ActiveLoop is not null)LoopArmed?.Invoke();}
-  if(g==Gesture.PendingKey&&index>=0)KeyClicked?.Invoke(index);
+  if(g==Gesture.Marquee&&(Math.Abs(p.X-downAt.X)>ClickSlop||Math.Abs(p.Y-downAt.Y)>ClickSlop))marqueeMoved=true;
+  var cameraBox=g==Gesture.Marquee&&marqueeCamera;var boxed=g==Gesture.Marquee&&marqueeMoved;if(boxed){marqueeTo=p;SelectMarquee();}
+  if(cameraBox&&!boxed&&!marqueeAdding){keySelection.Clear();selected=-1;ClearSceneSelection();}
+  var scrubTo=g==Gesture.Marquee&&!marqueeMoved?Clamp(Ms(p.X)):(long?)null;
+  var index=GestureKey();var marker=gestureMarker;var moment=gestureMoment;var ms=dragMs;EndGesture();if(cameraBox){InvalidateVisual();KeySelectionChanged?.Invoke();}if(scrubTo is { } tap)Scrub?.Invoke(tap);if(g is Gesture.LoopStart or Gesture.LoopEnd or Gesture.LoopMove){InvalidateVisual();if(ActiveLoop is not null)LoopArmed?.Invoke();}
+  if(g==Gesture.PendingKey&&index>=0){SelectCameraKey(index,(keyDownModifiers&(ModifierKeys.Shift|ModifierKeys.Control))!=0);if(keySelection.Contains(keys[index].Id))KeyClicked?.Invoke(index);}
   else if(g==Gesture.DragKey&&index>=0&&ms!=keys[index].TimeMs)KeyMoved?.Invoke(index,ms);
   else if(g==Gesture.PendingMarker&&marker is not null)MarkerClicked?.Invoke(marker);
   else if(g==Gesture.PendingMoment&&moment is not null)MomentClicked?.Invoke(moment);
@@ -894,7 +932,7 @@ sealed class SequencerTimeline : FrameworkElement
  void OpenLoopMenu(long? at)=>Show(LoopMenu(at));
  protected override void OnLostMouseCapture(MouseEventArgs e){base.OnLostMouseCapture(e);if(gesture!=Gesture.None&&PointerForChecks is null)EndGesture();}
  protected override void OnMouseLeave(MouseEventArgs e){base.OnMouseLeave(e);if(gesture==Gesture.None&&hover is not null){hover=null;RenderOverlay();}}
- void EndGesture(){scrubPanTimer.Stop();var redraw=gesture is Gesture.DragKey or Gesture.DragScene;DragCancel.End(this);cancellable=false;gesture=Gesture.None;gestureMarker=null;gestureMoment=null;contextMoment=null;gestureIndex=-1;gestureKey=null;gestureScene=null;sceneRightHit=false;panWorkArea=false;Cursor=Cursors.Arrow;if(IsMouseCaptured)ReleaseMouseCapture();if(redraw)InvalidateVisual();RenderOverlay();}
+ void EndGesture(){scrubPanTimer.Stop();var redraw=gesture is Gesture.DragKey or Gesture.DragScene or Gesture.Marquee;DragCancel.End(this);cancellable=false;gesture=Gesture.None;gestureMarker=null;gestureMoment=null;contextMoment=null;gestureIndex=-1;gestureKey=null;gestureScene=null;sceneRightHit=false;panWorkArea=false;Cursor=Cursors.Arrow;if(IsMouseCaptured)ReleaseMouseCapture();if(redraw)InvalidateVisual();RenderOverlay();}
  protected override void OnMouseWheel(MouseWheelEventArgs e){Zoom(Pos(e),e.Delta);e.Handled=true;}
  void Zoom(Point p,int delta)
  {

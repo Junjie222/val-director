@@ -182,6 +182,13 @@ sealed partial class CinematicShotEditor
   var index=Nearest(Active.Keys,timeMs,Math.Max(0,toleranceMs));if(index<0){LastMessage="No key at this time.";return false;}
   Edit((list,active)=>{var key=active.Keys[index];active.Keys.RemoveAt(index);pendingMessage=$"Key at {key.TimeMs/1000d:0.000} s deleted.";return 0;});return true;
  }
+ // Delete a timeline selection by stable IDs, scoped to the active campath, as one undoable edit.
+ public int DeleteKeys(IEnumerable<string> keyIds)
+ {
+  var ids=keyIds.ToHashSet(StringComparer.Ordinal);var count=Active.Keys.Count(k=>ids.Contains(k.Id));
+  if(count==0){LastMessage="No selected campath keys.";return 0;}
+  return Edit((list,active)=>{var removed=active.Keys.RemoveAll(k=>ids.Contains(k.Id));pendingMessage=$"{removed} campath key{(removed==1?"":"s")} deleted. Undo restores them.";return removed;});
+ }
  // Moves a key in time (clamped to the match). Times stay strictly increasing: landing on another key nudges 1 ms forward
  // (backward at the end of the match); keys re-sort, so LastKeyId tracks the moved key.
  public void MoveKey(int index,long newTimeMs)
