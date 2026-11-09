@@ -601,10 +601,10 @@ sealed partial class StudioWindow : Window
   freePose=view with{Fov=Math.Clamp(view.Fov,10,150),Roll=0};followPath=false;pathPlayback=false;cinematicReturn=null;if(tab!=0)SetTabCore(0);else Refresh();dirty=true;
   status.Text="Shot camera starts from "+match.Players[player].Label+"'s recorded view.";
  }
- void MoveFree(CameraPose pose)
+ void MoveFree(CameraPose pose,bool refreshCamera=true)
  {
   if(tab!=0||rendering)return;if(followPath){followPath=false;pathPlayback=false;cinematicReturn=null;}
-   CameraMath.ValidatePose(pose);if(freePose.Fov!=pose.Fov){project.ShotCameraFov=pose.Fov;dirty=true;}freePose=pose;RefreshCameraPose();
+   CameraMath.ValidatePose(pose);if(freePose.Fov!=pose.Fov){project.ShotCameraFov=pose.Fov;dirty=true;}freePose=pose;if(refreshCamera)RefreshCameraPose();
  }
  void RestoreShotPose(CameraPose pose){CameraMath.ValidatePose(pose);dirty=true;if(tab==0)MoveFree(pose);else{freePose=pose;project.ShotCameraFov=pose.Fov;Refresh();}}
  bool tagsVisible=true,campathsVisible=true;
@@ -683,9 +683,12 @@ sealed partial class StudioWindow : Window
  }
   internal void StopPlayback(){PauseAudio();if(!playing)return;playing=false;gpu.ExposureAdapting=false;pathPlayback=false;SyncPresentationTimer();clock.Stop();SyncInteractionPreview();gpu.Invalidate();RefreshPropertyUi();SyncCleanPlayback(true);if(Current is { } f)lookPreview?.Request(f);UpdateViewportTrace();}
  long lastAdvance=-1;internal int PlaybackFramesForChecks {get;private set;}
- void OnPlaybackFrame(object? sender,EventArgs e)
+ void OnPlaybackFrame()
  {
-  var elapsed=clock.ElapsedMilliseconds;if(elapsed==lastAdvance)return;lastAdvance=elapsed;var t=playFrom+(long)Math.Round(elapsed*speed);PlaybackFramesForChecks++;
+  var elapsed=clock.ElapsedMilliseconds;var advances=elapsed!=lastAdvance;
+  // When playback advances, its new frame can present the new camera too.
+  if(flying)OnFly(refreshCamera:!advances);
+  if(!advances)return;lastAdvance=elapsed;var t=playFrom+(long)Math.Round(elapsed*speed);PlaybackFramesForChecks++;
   // Loop: at or past the out point playback goes back to the in point (Play cinematic owns the playhead; a scrub drag is never fought).
   if(!pathPlayback&&!seq.IsScrubbing&&seq.ActiveLoop is { } loop&&PlaybackLoop.Advance(time,t,loop) is var wrapped&&wrapped!=t){playFrom=wrapped;clock.Restart();lastAdvance=-1;LoopWraps++;SetTime(wrapped);UpdateAudioPreview(true,wrapped,speed,forceSeek:true);return;}
   var end=pathPlayback&&editor.Active.Keys.Count>=2?editor.Active.Keys[^1].TimeMs:match.DurationMs;if(t>=end){SetTime(end);var path=pathPlayback;StopPlayback();if(path)status.Text="Campath finished. "+Keybinds.Describe(KeyAction.Stop)+" gives the free camera back.";return;}SetTime(t);
@@ -1048,7 +1051,7 @@ sealed partial class StudioWindow : Window
   if(displayFrame){if(now-lastPresentationPulseMs<3)return;lastDisplayPulseMs=now;}
   else if(now-lastPresentationPulseMs<16||presentationFrameHooked&&now-lastDisplayPulseMs<50)return;
   lastPresentationPulseMs=now;
-  if(flying)OnFly(this,EventArgs.Empty);if(playing)OnPlaybackFrame(this,EventArgs.Empty);
+  if(playing)OnPlaybackFrame();else if(flying)OnFly(refreshCamera:true);
  }
  bool presentationFrameHooked;double lastDisplayPulseMs=double.NegativeInfinity;
  void OnPresentationFrame(object? sender,EventArgs e)
@@ -1071,22 +1074,31 @@ sealed partial class StudioWindow : Window
  }
   internal void StartFly(){if(flying||rendering)return;lookPreview?.Cancel();StopViewportTrace();flying=true;SyncInteractionPreview();flyClock.Restart();SyncPresentationTimer();}
   internal void StopFly(){held.Clear();flyVelocity=default;rollVelocity=0;if(!flying)return;flying=false;SyncPresentationTimer();SyncInteractionPreview();gpu.Invalidate();UpdateReadouts();if(Current is { } f)lookPreview?.Request(f);UpdateViewportTrace();}
- void OnFly(object? sender,EventArgs e){if(!FreecamMeasure.Active){FlyStep(flyClock.Elapsed.TotalSeconds);return;}var c=Stopwatch.StartNew();FlyStep(flyClock.Elapsed.TotalSeconds);FreecamMeasure.FlyMs+=c.Elapsed.TotalMilliseconds;FreecamMeasure.Ticks++;}
- internal void FlyStep(double dt)
+ void OnFly(bool refreshCamera){if(!FreecamMeasure.Active){FlyStep(flyClock.Elapsed.TotalSeconds,refreshCamera);return;}var c=Stopwatch.StartNew();FlyStep(flyClock.Elapsed.TotalSeconds,refreshCamera);FreecamMeasure.FlyMs+=c.Elapsed.TotalMilliseconds;FreecamMeasure.Ticks++;}
+ internal void FlyStep(double dt)=>FlyStep(dt,refreshCamera:true);
+ internal void FlyStep(double dt,bool refreshCamera)
  {
   // One slow frame advances at most 100 ms of flight, so a stall cannot carry the camera on as though the key stayed held through it.
   flyClock.Restart();if(dt<=0||tab!=0||rendering)return;dt=Math.Min(dt,.1);
-  double f=(H(KeyAction.MoveForward)?1:0)-(H(KeyAction.MoveBack)?1:0),r=(H(KeyAction.MoveRight)?1:0)-(H(KeyAction.MoveLeft)?1:0),u=(H(KeyAction.MoveUp)?1:0)-(H(KeyAction.MoveDown)?1:0);
-  double roll=(H(KeyAction.RollRight)?1:0)-(H(KeyAction.RollLeft)?1:0),lx=(H(KeyAction.LookRight)?1:0)-(H(KeyAction.LookLeft)?1:0),ly=(H(KeyAction.LookDown)?1:0)-(H(KeyAction.LookUp)?1:0);
+  var directionHeld=false;
+  int Axis(KeyAction positive,KeyAction negative)
+  {
+   var plus=H(positive);var minus=H(negative);directionHeld|=plus||minus;
+   return (plus?1:0)-(minus?1:0);
+  }
+  var f=Axis(KeyAction.MoveForward,KeyAction.MoveBack);var r=Axis(KeyAction.MoveRight,KeyAction.MoveLeft);var u=Axis(KeyAction.MoveUp,KeyAction.MoveDown);
+  var roll=Axis(KeyAction.RollRight,KeyAction.RollLeft);var lx=Axis(KeyAction.LookRight,KeyAction.LookLeft);var ly=Axis(KeyAction.LookDown,KeyAction.LookUp);
+  if(!directionHeld){StopFly();return;}
+  // Opposite keys cancel motion. Keep tracking them so either can resume on release of the other.
+  if(f==0&&r==0&&u==0&&roll==0&&lx==0&&ly==0){flyVelocity=default;rollVelocity=0;return;}
   var speedCm=Keybinds.FlySpeedCmS*(H(KeyAction.MoveFast)?4:1)*(H(KeyAction.MoveSlow)?.2:1);
   var start=ShotPose(time);var basis=NativeStage.CameraBasis(start);var side=Vector3D.CrossProduct(basis.Forward,new Vector3D(0,0,1));if(side.Length<1e-6)side=new Vector3D(1,0,0);side.Normalize();
   var target=basis.Forward*f+side*r+new Vector3D(0,0,u);if(target.Length>1)target.Normalize();target*=speedCm;
   var mx=CameraMotion.Integrate(flyVelocity.X,target.X,dt);var my=CameraMotion.Integrate(flyVelocity.Y,target.Y,dt);var mz=CameraMotion.Integrate(flyVelocity.Z,target.Z,dt);var mr=CameraMotion.Integrate(rollVelocity,roll*60,dt);
   flyVelocity=new(mx.Velocity,my.Velocity,mz.Velocity);rollVelocity=mr.Velocity;
-   var idle=f==0&&r==0&&u==0&&roll==0&&lx==0&&ly==0;if(idle){StopFly();return;}
   var step=new Vector3D(mx.Displacement,my.Displacement,mz.Displacement);var pose=start with{X=start.X+step.X,Y=start.Y+step.Y,Z=start.Z+step.Z,Roll=CameraMath.Wrap(start.Roll+mr.Displacement)};
   if(lx!=0||ly!=0)pose=CameraNavigation.Look(pose,lx*90*dt/.2,ly*90*dt/.2);
-  if(step.Length>1e-4||Math.Abs(mr.Displacement)>1e-5||lx!=0||ly!=0)Act(()=>MoveFree(pose));
+  if(step.Length>1e-4||Math.Abs(mr.Displacement)>1e-5||lx!=0||ly!=0)Act(()=>MoveFree(pose,refreshCamera));
  }
  // ---- Rendered shading: progressive path tracing of the still viewport (Blender's Rendered mode). Any change restarts it;
  // playback, flying and looking show the Lit raster instead. Renders and previews take the tracer over.

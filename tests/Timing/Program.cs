@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Runtime.Loader;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using FlyKey = System.Windows.Input.Key;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
@@ -66,6 +67,80 @@ static class Program
             var rejected = false;
             try { Times(fps, (0, 42)); } catch (TargetInvocationException e) when (e.InnerException is InvalidDataException) { rejected = true; }
             Check($"Invalid frame rate {fps} is refused", rejected);
+        }
+        var studioType = T("StudioWindow");
+        var keybindsType = T("Keybinds");
+        var physicalKey = studioType.GetField("PhysicalKeyForChecks", All)!;
+        var keybindsFolder = keybindsType.GetProperty("StorageFolder", All)!;
+        var previousKeybindsFolder = keybindsType.GetField("folder", All)!.GetValue(null);
+        var previousPhysicalKey = physicalKey.GetValue(null);
+        var cameraType = T("CameraPose");
+        var startingPose = Activator.CreateInstance(cameraType, 0d, 0d, 0d, 0d, 0d, 0d, 60d)!;
+        var flyStep = studioType.GetMethod("FlyStep", All, [typeof(double)])!;
+        var flyStepForPlayback = studioType.GetMethod("FlyStep", All, [typeof(double), typeof(bool)]);
+        (object Window, HashSet<FlyKey> Held) FlyWindow(params FlyKey[] pressed)
+        {
+            var window = RuntimeHelpers.GetUninitializedObject(studioType);
+            var held = new HashSet<FlyKey>(pressed);
+            studioType.GetField("held", All)!.SetValue(window, held);
+            studioType.GetField("flyClock", All)!.SetValue(window, new System.Diagnostics.Stopwatch());
+            studioType.GetField("freePose", All)!.SetValue(window, startingPose);
+            return (window, held);
+        }
+        object FlyPose(object window) => studioType.GetProperty("FreePose", All)!.GetValue(window)!;
+        string? PlaybackFlyStep(object window)
+        {
+            try
+            {
+                // A playback tick owns presentation of its next frame. This fixture deliberately has no UI.
+                if (flyStepForPlayback is null) flyStep.Invoke(window, [.05]);
+                else flyStepForPlayback.Invoke(window, [.05, false]);
+                return null;
+            }
+            catch (TargetInvocationException e) when (e.InnerException is NullReferenceException)
+            {
+                return e.InnerException.GetType().Name;
+            }
+        }
+        bool MovedAlongTrack(object window, int direction)
+        {
+            var pose = FlyPose(window);
+            return (double)cameraType.GetProperty("X")!.GetValue(pose)! == 0 &&
+                (double)cameraType.GetProperty("Y")!.GetValue(pose)! * direction > 0 &&
+                (double)cameraType.GetProperty("Z")!.GetValue(pose)! == 0;
+        }
+        try
+        {
+            keybindsFolder.SetValue(null, Path.Combine(output, "fly-keybinds"));
+            var physical = new HashSet<FlyKey>();
+            physicalKey.SetValue(null, new Func<FlyKey, bool>(physical.Contains));
+            foreach (var (released, direction) in new[] { (FlyKey.S, 1), (FlyKey.W, -1) })
+            {
+                physical.UnionWith([FlyKey.W, FlyKey.S]);
+                var (opposed, held) = FlyWindow(FlyKey.W, FlyKey.S);
+                flyStep.Invoke(opposed, [.05]);
+                var stopped = Equals(FlyPose(opposed), startingPose);
+                var retained = held.SetEquals(physical);
+                physical.Remove(released);
+                var resumeError = PlaybackFlyStep(opposed);
+                var moved = MovedAlongTrack(opposed, direction);
+                Check($"Opposing flight keys hold position and releasing {released} resumes the other", stopped && retained && resumeError is null && moved,
+                    new { Stopped = stopped, Retained = retained, Resumed = moved, Error = resumeError });
+            }
+
+            physical.Clear();
+            physical.Add(FlyKey.W);
+            var (playingFlight, _) = FlyWindow(FlyKey.W);
+            studioType.GetField("playing", All)!.SetValue(playingFlight, true);
+            var error = PlaybackFlyStep(playingFlight);
+            var movedWhilePlaying = MovedAlongTrack(playingFlight, 1);
+            Check("Playback flight updates the camera pose without refreshing the previous replay frame", error is null && movedWhilePlaying,
+                new { Moved = movedWhilePlaying, Error = error });
+        }
+        finally
+        {
+            physicalKey.SetValue(null, previousPhysicalKey);
+            keybindsFolder.SetValue(null, previousKeybindsFolder);
         }
         var matchType = T("MatchData");
         var playerType = matchType.GetNestedType("PlayerData", All)!;

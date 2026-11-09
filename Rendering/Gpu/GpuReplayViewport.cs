@@ -455,7 +455,7 @@ sealed partial class GpuReplayViewport : Grid
   try
   {
    if(renderer.WorldModels==0)renderer.Initialize();
-   if(PrewarmStepRequested){PrewarmStepRequested=false;PrewarmMaterialsPending=renderer.PrewarmPlayerMaterials(1);}
+   if(PrewarmStepRequested&&!InteractionActive){PrewarmStepRequested=false;PrewarmMaterialsPending=renderer.PrewarmPlayerMaterials(1);}
     using var captureQuality=renderer.UseAtmosphereInteraction(false);
     if(viewportTrace is null&&traceJob is null&&tracePasses is null)renderer.CancelTraceChunks();
    ReleaseAbandonedTracePasses();
