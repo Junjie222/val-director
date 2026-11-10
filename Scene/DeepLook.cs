@@ -17,7 +17,7 @@ static class DeepLook
    float At(int xx,int yy)=>Linear16[pixels[(Math.Clamp(yy,0,height-1)*width+Math.Clamp(xx,0,width-1))*4+c]];
    var a=At(x,y);var b=At(x+1,y);var d=At(x,y+1);var e=At(x+1,y+1);var top=a+(b-a)*fx;var bottom=d+(e-d)*fx;return top+(bottom-top)*fy;
   }
-  var maps=s.FlareActive?LensFlareMath.Compute(width,height,(x,y)=>{var c=Lin(x,y);return s.ClassicFlare?c:GradeF(c.R,c.G,c.B,p);},s,frame.Sun):null;
+  var maps=s.FlareActive?LensFlareMath.Compute(width,height,(x,y)=>{var c=Lin(x,y);return s.ClassicFlare?c:GradeF(c.R,c.G,c.B,p);},s,frame.Sun,Lin):null;
   var bloomStep=Math.Max(1,(int)Math.Floor(Math.Min(width,height)*.006));var barHalf=s.LetterboxAspect>0?Math.Min(1,width/(s.LetterboxAspect*height)):1;var k=AberrationScale(s);var cx=width*.5f;var cy=height*.5f;
   var bloom=(float)s.Bloom;var vignette=(float)s.Vignette;
   Parallel.For(0,height,y=>

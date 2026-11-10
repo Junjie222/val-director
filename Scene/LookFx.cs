@@ -210,13 +210,19 @@ static class LensFlareMath
  }
  // `grade` maps one top-down source pixel to graded linear RGB, or neutral linear RGB for Classic. Classic's fixed sensitivity
  // finds ordinary bright lights without changing the image exposure, contrast or colour balance.
- internal static Maps Compute(int width,int height,Func<int,int,(float R,float G,float B)> grade,CompositionSettings s,LookSun? sun)
+ // Over Look > White world the white map is paper, not light. Small white gaps between dark shapes (an arm against the map) used to
+ // count as isolated lights and streak across the picture. As White world rises a neutral pixel stops being a flare source; coloured
+ // ones (muzzle flashes, abilities, the sun and the flare anchor) still flare. MVM_FLARE_WHITE_WORLD_OFF=1 = every bright pixel counts.
+ internal static float WhiteWorldShare(CompositionSettings s)=>Environment.GetEnvironmentVariable("MVM_FLARE_WHITE_WORLD_OFF")=="1"?0f:(float)s.WhiteWorldAmount;
+ internal static float WhiteWorldGate(float share,(float R,float G,float B) raw){var mx=Math.Max(raw.R,Math.Max(raw.G,raw.B));var mn=Math.Min(raw.R,Math.Min(raw.G,raw.B));return 1f-share*(1f-Smooth(.08f,.25f,mx>1e-4f?(mx-mn)/mx:0f));}
+ // `raw` is the same pixel before the grade (linear display light); without it White world does not thin the sources.
+ internal static Maps Compute(int width,int height,Func<int,int,(float R,float G,float B)> grade,CompositionSettings s,LookSun? sun,Func<int,int,(float R,float G,float B)>? raw=null)
  {
-  var (qw,qh)=WorkSize(width,height);var aspect=(float)width/height;var threshold=(float)s.FlareThreshold;
+  var (qw,qh)=WorkSize(width,height);var aspect=(float)width/height;var threshold=(float)s.FlareThreshold;var white=raw is null?0f:WhiteWorldShare(s);
   // 1. bright: gated graded colour and plain mean luminance per work texel
   var bright=new float[qw*qh*4];
   Parallel.For(0,qh,j=>{var (y0,y1)=AutoExposureMath.Cell(j,qh,height);for(var i=0;i<qw;i++){var (x0,x1)=AutoExposureMath.Cell(i,qw,width);float r=0,g=0,b=0,l=0;
-   for(var y=y0;y<y1;y++)for(var x=x0;x<x1;x++){var c=grade(x,y);if(s.ClassicFlare)c=(c.R*ClassicSourceGain,c.G*ClassicSourceGain,c.B*ClassicSourceGain);var lum=Luma(c.R,c.G,c.B);var gate=Smooth(threshold,Ceil,lum);r+=c.R*gate;g+=c.G*gate;b+=c.B*gate;l+=lum;}
+   for(var y=y0;y<y1;y++)for(var x=x0;x<x1;x++){var c=grade(x,y);if(s.ClassicFlare)c=(c.R*ClassicSourceGain,c.G*ClassicSourceGain,c.B*ClassicSourceGain);var lum=Luma(c.R,c.G,c.B);var gate=Smooth(threshold,Ceil,lum);if(white>0)gate*=WhiteWorldGate(white,raw!(x,y));r+=c.R*gate;g+=c.G*gate;b+=c.B*gate;l+=lum;}
    var n=(float)((y1-y0)*(x1-x0));var k=(j*qw+i)*4;bright[k]=r/n;bright[k+1]=g/n;bright[k+2]=b/n;bright[k+3]=l/n;}});
   // 2. source: small, isolated sources only, faded at the frame edge; plus the sun found from its direction
   var source=new float[qw*qh*4];var isoR=IsoRadius*qh;var wideR=WideRadius*qh;var sunStrength=(float)s.FlareSun;
