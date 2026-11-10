@@ -130,6 +130,7 @@ Some shading reads Unreal Engine 4 data conventions so that data exported from t
 
 ## Not bundled
 
+- **The .NET runtime** is not included. The app runs on Microsoft's .NET 10 Desktop Runtime for Windows x64, which is installed separately and licensed by Microsoft. `Start Valorant Director.cmd` offers to download and install it from Microsoft when it is missing, or see https://dotnet.microsoft.com/download/dotnet/10.0.
 - **FFmpeg** is not included. Movie export (MP4 H.264/H.265, QuickTime ProRes) runs an `ffmpeg.exe` that you supply yourself, either in a `media` folder next to the app or on `PATH`. FFmpeg is licensed separately by its authors (LGPL/GPL, depending on the build); see https://ffmpeg.org/legal.html. PNG and OpenEXR sequences need no external tools.
 - **Python** is not included. The Studio does not need it. The replay-header reader in `tools`, used only by the older project window, runs on an installed Python 3.11 or later (a python.org install, or `python.exe` on `PATH`) and uses only its standard library.
 - **VALORANT game data and replays** are not included and are never distributed by this project. VALORANT and all of its assets are the property of Riot Games, Inc.
