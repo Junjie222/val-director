@@ -137,7 +137,7 @@ sealed class SceneKeyRows(Func<CompositionSettings> get,Action<CompositionSettin
  public string Summary()=>binding is not { } b||b.Editor.Tracks.Count==0?"Nothing animated":$"{b.Editor.Tracks.Count} animated · {b.Editor.KeyCount} key{(b.Editor.KeyCount==1?"":"s")}";
  internal static string Format(SceneKeyChannel c,double[] v)
  {
-  var inv=CultureInfo.InvariantCulture;
+  var inv=CultureInfo.InvariantCulture;if(c.Kind==SceneKeyKind.Switch)return v[0]>=.5?"On":"Off";
   return c.Id switch
   {
    "fog.colour" or "blood.colour"=>$"#{(int)Math.Round(v[0]*255):X2}{(int)Math.Round(v[1]*255):X2}{(int)Math.Round(v[2]*255):X2}",

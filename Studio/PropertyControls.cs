@@ -21,9 +21,10 @@ static class Props
  // A collapsible category. The body is a plain StackPanel of rows. `summary` is the one-line readout shown while the section is
  // collapsed; `reset` puts the section's values back and its button appears only while `modified` says something differs. `toggle` is an
  // optional on/off switch in the header (the section's effect), clickable without opening or closing the section.
- internal static StackPanel Section(Panel parent,string title,bool open=true,string? name=null,Func<string>? summary=null,Action? reset=null,Func<bool>? modified=null,CheckBox? toggle=null)
+ // `key` is the header switch's key toggle (a keyed switch holds until its next key); it sits beside the title.
+ internal static StackPanel Section(Panel parent,string title,bool open=true,string? name=null,Func<string>? summary=null,Action? reset=null,Func<bool>? modified=null,CheckBox? toggle=null,KeyToggle? key=null)
  {
-  var body=new StackPanel{Margin=new(0,2,0,2)};var header=new SectionHeader(title,name,summary,reset,modified,toggle);var e=new Expander{Header=header,IsExpanded=open,Content=body,Margin=new(0,0,0,1)};if(name is not null)e.Name=name;header.Attach(e);parent.Children.Add(e);return body;
+  var body=new StackPanel{Margin=new(0,2,0,2)};var header=new SectionHeader(title,name,summary,reset,modified,toggle,key);var e=new Expander{Header=header,IsExpanded=open,Content=body,Margin=new(0,0,0,1)};if(name is not null)e.Name=name;header.Attach(e);parent.Children.Add(e);return body;
  }
  // Every section header under `root` re-reads its readout and reset state.
  internal static void RefreshHeaders(DependencyObject root){foreach(var h in Logical(root).OfType<Expander>().Select(e=>e.Header).OfType<SectionHeader>())h.Update();}
@@ -43,6 +44,13 @@ static class Props
  internal static Grid KeyRow(Panel parent,string label,UIElement control,KeyToggle? key,string? tip=null)
  {
   var grid=Row(parent,label,control,tip);grid.ColumnDefinitions.Add(new(){Width=new GridLength(KeyColumn)});if(key is not null){Grid.SetColumn(key,2);grid.Children.Add(key);AutomationProperties.SetName(key,"Animate "+label);}return grid;
+ }
+ // A switch row with a key column, for a switch that can be keyed (the key toggle is made from the box, as SceneKeyRows.Add needs it).
+ internal static CheckBox ToggleKey(Panel parent,string label,string name,Func<CheckBox,KeyToggle> key,Action<bool> changed,string? tip=null)
+ {
+  var box=new CheckBox{Name=name,Content=label,Margin=new(0,3,0,3),ToolTip=tip,Focusable=false,VerticalAlignment=VerticalAlignment.Center};box.SetValue(SearchLabelProperty,label);box.Checked+=(s,e)=>changed(true);box.Unchecked+=(s,e)=>changed(false);
+  var grid=new Grid{MinHeight=24};grid.ColumnDefinitions.Add(new(){Width=new GridLength(LabelWidth)});grid.ColumnDefinitions.Add(new());grid.ColumnDefinitions.Add(new(){Width=new GridLength(KeyColumn)});
+  Grid.SetColumn(box,1);grid.Children.Add(box);var toggle=key(box);Grid.SetColumn(toggle,2);grid.Children.Add(toggle);AutomationProperties.SetName(toggle,"Animate "+label);parent.Children.Add(grid);return box;
  }
  internal static CheckBox Toggle(Panel parent,string label,string name,Action<bool> changed,string? tip=null)
  {
@@ -75,11 +83,11 @@ sealed class SectionHeader : Grid
  public string Title {get;}
  internal string Readout=>readout.Visibility==Visibility.Visible?readout.Text:"";
  internal Button? ResetButton=>reset;internal CheckBox? Toggle {get;}
- public SectionHeader(string title,string? name,Func<string>? summary,Action? reset,Func<bool>? modified,CheckBox? toggle=null)
+ public SectionHeader(string title,string? name,Func<string>? summary,Action? reset,Func<bool>? modified,CheckBox? toggle=null,KeyToggle? key=null)
  {
   Title=title;this.summary=summary;this.modified=modified;Background=Brushes.Transparent;ColumnDefinitions.Add(new(){Width=GridLength.Auto});ColumnDefinitions.Add(new());ColumnDefinitions.Add(new(){Width=GridLength.Auto});
   var heading=new TextBlock{Text=title,VerticalAlignment=VerticalAlignment.Center};
-  if(toggle is null)Children.Add(heading);else{toggle.Margin=new(0,0,6,0);toggle.Padding=new(0);AutomationProperties.SetName(toggle,title+" on");Toggle=toggle;Children.Add(new StackPanel{Orientation=Orientation.Horizontal,Children={toggle,heading}});}
+  if(toggle is null)Children.Add(heading);else{toggle.Margin=new(0,0,6,0);toggle.Padding=new(0);AutomationProperties.SetName(toggle,title+" on");Toggle=toggle;var front=new StackPanel{Orientation=Orientation.Horizontal,Children={toggle,heading}};if(key is not null){key.Margin=new(4,-3,0,-3);AutomationProperties.SetName(key,"Animate "+title+" on");front.Children.Add(key);}Children.Add(front);}
   readout=new TextBlock{FontWeight=FontWeights.Normal,FontSize=11,Foreground=Props.Muted,Margin=new(10,0,6,0),TextTrimming=TextTrimming.CharacterEllipsis,VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Right,Visibility=Visibility.Collapsed};
   if(name is not null)readout.Name=name+"Readout";SetColumn(readout,1);Children.Add(readout);
   if(reset is not null)
@@ -304,6 +312,8 @@ sealed class KeyToggle : FrameworkElement
  internal void ClickForChecks()=>Toggled?.Invoke();
  protected override void OnMouseEnter(MouseEventArgs e){base.OnMouseEnter(e);InvalidateVisual();}
  protected override void OnMouseLeave(MouseEventArgs e){base.OnMouseLeave(e);InvalidateVisual();}
+ // The press is taken here so a key toggle in a section header does not also open or close the section.
+ protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e){base.OnMouseLeftButtonDown(e);e.Handled=true;}
  protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e){base.OnMouseLeftButtonUp(e);Toggled?.Invoke();e.Handled=true;}
  protected override void OnMouseRightButtonUp(MouseButtonEventArgs e){base.OnMouseRightButtonUp(e);MenuRequested?.Invoke();e.Handled=true;}
  protected override void OnRender(DrawingContext dc)

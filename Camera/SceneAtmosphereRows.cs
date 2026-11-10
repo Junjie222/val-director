@@ -30,7 +30,7 @@ sealed partial class SceneEnvironmentPanel
   Field(skyPage,"Stars","SceneStars",0,1,.01,2,"",s=>s.Stars,(s,v)=>s with{Stars=v},0,"Star brightness in the night sky","sky.stars");
   Field(skyPage,"Moon size","SceneMoonSize",.5,8,.1,1,"°",s=>s.MoonSize,(s,v)=>s with{MoonSize=v},0,"Angular size of the moon disc (the real moon is 0.5°)","sky.moon-size");
   // ---- Clouds
-  var clouds=Props.Toggle(cloudPage,"Clouds","SceneClouds",on=>Change(s=>s with{Clouds=on},0),"A cloud layer over the map, drifting with the wind; its shadows move over the world");refresh.Add(s=>clouds.IsChecked=s.Clouds);
+  var clouds=Props.ToggleKey(cloudPage,"Clouds","SceneClouds",b=>SwitchKey("clouds.on",b),on=>Change(s=>s with{Clouds=on},0),"A cloud layer over the map, drifting with the wind; its shadows move over the world");refresh.Add(s=>clouds.IsChecked=s.Clouds);
   Field(cloudPage,"Coverage","SceneCloudCoverage",0,1,.01,2,"",s=>s.CloudCoverage,(s,v)=>s with{Clouds=true,CloudCoverage=v},0,"Share of the sky the clouds cover","clouds.coverage");
   Field(cloudPage,"Height","SceneCloudBase",50,5000,10,0,"m",s=>s.CloudBaseM,(s,v)=>s with{Clouds=true,CloudBaseM=v},0,"World height of the cloud layer; higher clouds look smaller and their shadows move slower","clouds.base");
   Field(cloudPage,"Wind","SceneCloudWind",0,60,.5,1,"m/s",s=>s.CloudWindSpeed,(s,v)=>s with{Clouds=true,CloudWindSpeed=v},0,"How fast the clouds and their shadows drift (by replay time)","clouds.wind");
@@ -42,7 +42,7 @@ sealed partial class SceneEnvironmentPanel
  void BuildWeather()
  {
   var on=new CheckBox{Name="SceneWeatherEnabled",Focusable=false,ToolTip="Weather on or off (the wet ground goes with it)",VerticalAlignment=VerticalAlignment.Center};
-  var body=Props.Section(this,"Weather",false,"SceneWeatherSection",()=>AtmosphereModel.WeatherReadout(Shown()),()=>ChangeValues(AtmosphereModel.ResetWeather,0),()=>{var s=Capture();return AtmosphereModel.ResetWeather(s)!=s;},on);
+  var body=Props.Section(this,"Weather",false,"SceneWeatherSection",()=>AtmosphereModel.WeatherReadout(Shown()),()=>ChangeValues(AtmosphereModel.ResetWeather,0),()=>{var s=Capture();return AtmosphereModel.ResetWeather(s)!=s;},on,keys.Add("weather.on",on,_=>{}));
   on.Checked+=(s,e)=>Change(v=>v with{Weather=1},0);on.Unchecked+=(s,e)=>Change(v=>v with{Weather=0},0);refresh.Add(s=>on.IsChecked=s.Weather==1);
   var type=new Segmented("SceneWeatherType");type.Add("Off","No precipitation, dry ground","SceneWeatherOff");type.Add("Rain","Rain streaks, splashes and a wet map with puddles","SceneWeatherRain");
   type.SelectionChanged+=i=>Change(v=>v with{Weather=i},0);Props.KeyRow(body,"Weather",type,null,"The precipitation and the ground it leaves");refresh.Add(s=>type.Selected=s.Weather);
@@ -56,10 +56,10 @@ sealed partial class SceneEnvironmentPanel
   Field(body,"Puddles","ScenePuddles",0,1,.01,2,"",s=>s.Puddles,(s,v)=>Rain(s) with{Puddles=v},0,"Standing water on flat open ground, with reflections","rain.puddles");
   Field(body,"Ripples","SceneRipples",0,2,.01,2,"",s=>s.Ripples,(s,v)=>Rain(s) with{Ripples=v},0,"Rain-drop rings on standing water","rain.ripples");
   Field(body,"Splashes","SceneSplashes",0,1,.01,2,"",s=>s.Splashes,(s,v)=>Rain(s) with{Splashes=v},0,"Drops bursting on the ground around the camera","rain.splashes");
-  var lens=Props.Toggle(body,"Rain on lens","SceneRainLens",v=>Change(s=>s with{RainLens=v,Weather=v?1:s.Weather},0),"Drops land on the camera lens, refract the picture behind them, then bead, fade or run down. Heavier rain lands more; when the rain stops they dry out");refresh.Add(s=>lens.IsChecked=s.RainLens);
+  var lens=Props.ToggleKey(body,"Rain on lens","SceneRainLens",b=>SwitchKey("weather.lens-on",b),v=>Change(s=>s with{RainLens=v,Weather=v?1:s.Weather},0),"Drops land on the camera lens, refract the picture behind them, then bead, fade or run down. Heavier rain lands more; when the rain stops they dry out");refresh.Add(s=>lens.IsChecked=s.RainLens);
   Field(body,"Amount","SceneRainLensAmount",0,1,.01,2,"",s=>s.RainLensAmount,(s,v)=>Rain(s) with{RainLens=true,RainLensAmount=v},0,"How many drops reach the lens (multiplied by the rain intensity)","rain.lens-amount");
   Field(body,"Drop size","SceneRainLensDropSize",.25,3,.05,2,"×",s=>s.RainLensDropSize,(s,v)=>Rain(s) with{RainLens=true,RainLensDropSize=v},0,"Size of the drops on the lens; bigger drops run down more often","rain.lens-size");
-  var bolt=Props.Toggle(body,"Lightning","SceneLightning",v=>Change(s=>s with{Lightning=v,Weather=v?1:s.Weather},0),"Seeded lightning flashes that light the sky, the clouds and open ground");refresh.Add(s=>bolt.IsChecked=s.Lightning);
+  var bolt=Props.ToggleKey(body,"Lightning","SceneLightning",b=>SwitchKey("weather.lightning-on",b),v=>Change(s=>s with{Lightning=v,Weather=v?1:s.Weather},0),"Seeded lightning flashes that light the sky, the clouds and open ground");refresh.Add(s=>bolt.IsChecked=s.Lightning);
   Field(body,"Strength","SceneLightningStrength",0,4,.05,2,"",s=>s.LightningStrength,(s,v)=>Rain(s) with{Lightning=true,LightningStrength=v},0,"Brightness of each flash","rain.lightning");
   Field(body,"Interval","SceneLightningInterval",2,60,.5,1,"s",s=>s.LightningInterval,(s,v)=>Rain(s) with{Lightning=true,LightningInterval=v},0,"Average time between strikes","rain.lightning-interval");
   var cue=Props.Choice("SceneLightningCue",StormCues.Names,i=>Change(s=>Rain(s) with{Lightning=true,LightningCue=i},0));Props.KeyRow(body,"Cued by",cue,null,"Timer strikes on the interval; the others strike on the replay's recorded kills");refresh.Add(s=>cue.SelectedIndex=s.LightningCue);

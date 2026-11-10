@@ -41,6 +41,27 @@ static partial class SceneKeyCatalog
   F("wave.softness","Colour wave edge softness","Colour wave",.1,20,SceneKeyGate.ColourWave,"",s=>s.ColourWaveSoftnessM,(s,v)=>s with{ColourWaveSoftnessM=v}),
   F("wave.glow","Colour wave edge glow","Colour wave",0,4,SceneKeyGate.ColourWave,"",s=>s.ColourWaveGlow,(s,v)=>s with{ColourWaveGlow=v}),
   F("wave.hold","Colour wave hold","Colour wave",0,600,SceneKeyGate.ColourWave,"",s=>s.ColourWaveHoldS,(s,v)=>s with{ColourWaveHoldS=v})];
+ // On/off switches of the Scene and Look pages. A keyed switch holds until its next key (SceneKeyKind.Switch); the value written is
+ // the switch alone, so the section's own values and their keys are untouched.
+ static SceneKeyChannel B(string id,string label,string group,SceneKeyGate gate,Func<CompositionSettings,bool> read,Func<CompositionSettings,bool,CompositionSettings> write)
+  =>new(id,label,group,SceneKeyKind.Switch,0,1,gate,"",s=>[read(s)?1:0],(s,v)=>write(s,v[0]>=.5));
+ static SceneKeyChannel[] SwitchChannels()=>[
+  B("sun.on","Custom sun on","Sun",SceneKeyGate.None,s=>s.CustomLighting,(s,on)=>s with{CustomLighting=on}),
+  // The Fog switch: on is the map's fog or the custom fog; off needs the custom fog switched off.
+  B("fog.on","Fog on","Fog",SceneKeyGate.None,s=>!s.CustomFog||s.FogEnabled,(s,on)=>on?(s.CustomFog?s with{FogEnabled=true}:s):s with{CustomFog=true,FogEnabled=false}),
+  B("clouds.on","Clouds on","Clouds",SceneKeyGate.None,s=>s.Clouds,(s,on)=>s with{Clouds=on}),
+  B("weather.on","Weather on","Weather",SceneKeyGate.None,s=>s.Weather==1,(s,on)=>s with{Weather=on?1:0}),
+  B("weather.lens-on","Rain on lens on","Weather",SceneKeyGate.Rain,s=>s.RainLens,(s,on)=>s with{RainLens=on}),
+  B("weather.lightning-on","Lightning on","Weather",SceneKeyGate.Rain,s=>s.Lightning,(s,on)=>s with{Lightning=on}),
+  B("flowers.on","Flower bloom on","Flower bloom",SceneKeyGate.None,s=>s.Flowers,(s,on)=>s with{Flowers=on}),
+  B("wave.on","Colour wave on","Colour wave",SceneKeyGate.None,s=>s.ColourWave,(s,on)=>s with{ColourWave=on}),
+  B("blood.on","Blood on","Blood",SceneKeyGate.None,s=>s.Blood,(s,on)=>s with{Blood=on}),
+  B("look.auto-exposure","Auto exposure on","Exposure",SceneKeyGate.None,s=>s.AutoExposure,(s,on)=>s with{AutoExposure=on}),
+  B("look.player-overlap","Player overlap","World style",SceneKeyGate.None,s=>s.PlayerOverlap,(s,on)=>s with{PlayerOverlap=on}),
+  B("look.paint-colours","Paint keeps its colours","World style",SceneKeyGate.None,s=>!s.PaintBleached,(s,on)=>s with{PaintBleached=!on}),
+  B("lens.flare-on","Lens flare on","Lens flare",SceneKeyGate.None,s=>s.LensFlare,(s,on)=>s with{LensFlare=on}),
+  B("lens.dof-on","Depth of field on","Depth of field",SceneKeyGate.None,s=>s.DepthOfField,(s,on)=>s with{DepthOfField=on}),
+  B("lens.auto-focus","Continuous centre focus","Depth of field",SceneKeyGate.Lens,s=>s.AutoFocus,(s,on)=>s with{AutoFocus=on})];
  static bool LightningChannel(SceneKeyChannel c)=>c.Id is "rain.lightning" or "rain.lightning-interval";
  static bool LensChannel(SceneKeyChannel c)=>c.Id is "rain.lens-amount" or "rain.lens-size";
 }

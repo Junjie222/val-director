@@ -9,7 +9,8 @@ namespace ValorantMvm;
 // key turns the other way), colours blend in OKLab with one ease curve and Hold steps. Ease sides follow After Effects: a linear side
 // stays linear and only a flat side eases (sampler makes a missing side flat once the other is active, so its Ease in and
 // Ease out curves coincide). Handles sit at one third of the segment, so time stays linear inside a segment.
-enum SceneKeyKind{Float,Angle,Colour}
+// Switch: an on/off property keyed as 1 or 0. It never blends: each key holds until the next one, whatever its ease.
+enum SceneKeyKind{Float,Angle,Colour,Switch}
 // A channel's switch in the panels: animating it turns that switch on for the project (turns its Environment on when an env.*
 // strip is armed); a switch the user later turns off gates the keys again (Custom sun, Fog, Depth of field, manual focus).
 enum SceneKeyGate{None,Sun,Fog,Lens,Focus,Clouds,Rain,AutoExposure,Flare,Blood,ColourWave}
@@ -91,7 +92,7 @@ static partial class SceneKeyCatalog
   F("look.bloom","Bloom","Finish",0,2,SceneKeyGate.None,"env.bloom",s=>s.Bloom,(s,v)=>s with{Bloom=v}),
   F("look.vignette","Vignette","Finish",0,1,SceneKeyGate.None,"env.vignette",s=>s.Vignette,(s,v)=>s with{Vignette=v}),
   F("lens.focus","Focus distance","Depth of field",10,100000,SceneKeyGate.Focus,"camera graph focus",s=>s.FocusDistanceCm,(s,v)=>s with{FocusDistanceCm=v}),
-  F("lens.aperture","Aperture","Depth of field",.4,32,SceneKeyGate.Lens,"camera graph aperture",s=>s.ApertureFStop,(s,v)=>s with{ApertureFStop=v}),..ExtraChannels(),..MovementKeyCatalog.All];
+  F("lens.aperture","Aperture","Depth of field",.4,32,SceneKeyGate.Lens,"camera graph aperture",s=>s.ApertureFStop,(s,v)=>s with{ApertureFStop=v}),..ExtraChannels(),..SwitchChannels(),..MovementKeyCatalog.All];
  static readonly Dictionary<string,(SceneKeyChannel Channel,int Order)> byId=All.Select((c,i)=>(c,i)).ToDictionary(p=>p.c.Id,p=>(p.c,p.i),StringComparer.Ordinal);
  public static SceneKeyChannel? Find(string id)=>byId.TryGetValue(id,out var c)?c.Channel:ObjectKeyCatalog.Find(id);
  public static SceneKeyChannel Get(string id)=>Find(id)??throw new InvalidDataException($"Unknown scene key property \"{id}\".");
@@ -171,7 +172,7 @@ sealed class SceneKeyAnimation
   {
    var c=SceneKeyCatalog.Get(t.Property);var keys=t.Keys.OrderBy(k=>k.TimeMs).ToArray();
    static (Side,Side) Sides(string ease)=>ease switch{SceneKeyEase.Linear=>(Side.Linear,Side.Linear),SceneKeyEase.EaseIn=>(Side.Flat,Side.Linear),SceneKeyEase.EaseOut=>(Side.Linear,Side.Flat),SceneKeyEase.Smooth=>(Side.Auto,Side.Auto),SceneKeyEase.Hold=>(Side.Linear,Side.Step),_=>(Side.Flat,Side.Flat)};
-   var sides=keys.Select(k=>Sides(k.Ease)).ToArray();var turn=keys.Select(k=>k.Turn==SceneKeyEase.Increasing?1:k.Turn==SceneKeyEase.Decreasing?2:0).ToArray();
+   var sides=keys.Select(k=>c.Kind==SceneKeyKind.Switch?(Side.Linear,Side.Step):Sides(k.Ease)).ToArray();var turn=keys.Select(k=>k.Turn==SceneKeyEase.Increasing?1:k.Turn==SceneKeyEase.Decreasing?2:0).ToArray();
    var unwrapped=new double[keys.Length];for(var i=0;i<keys.Length;i++)unwrapped[i]=c.Kind==SceneKeyKind.Colour?0:i>0&&c.Kind==SceneKeyKind.Angle?unwrapped[i-1]+AngleDelta(keys[i-1].Value[0],keys[i].Value[0],turn[i-1]):keys[i].Value[0];
    return new Track(c,[..keys.Select(k=>k.TimeMs)],[..keys.Select(k=>(double[])k.Value.Clone())],[..sides.Select(s=>s.Item1)],[..sides.Select(s=>s.Item2)],turn,unwrapped);
   })];
@@ -378,7 +379,7 @@ sealed class SceneKeyEditor
    if(timeMs<0||timeMs>MaxTimeMs)return "Keys must be inside the match.";
    foreach(var (id,value) in values)
    {
-    var c=SceneKeyCatalog.Get(id);var v=c.Kind==SceneKeyKind.Angle?[CameraMath.Wrap(value[0])]:value.Select(x=>Math.Clamp(x,c.Min,c.Max)).ToArray();var t=Ensure(list,id);var k=t.Keys.FirstOrDefault(x=>x.TimeMs==timeMs);
+    var c=SceneKeyCatalog.Get(id);var v=c.Kind==SceneKeyKind.Angle?[CameraMath.Wrap(value[0])]:c.Kind==SceneKeyKind.Switch?[value[0]>=.5?1d:0d]:value.Select(x=>Math.Clamp(x,c.Min,c.Max)).ToArray();var t=Ensure(list,id);var k=t.Keys.FirstOrDefault(x=>x.TimeMs==timeMs);
     if(k is not null)k.Value=v;else{if(t.Keys.Count>=SceneKeyTracks.MaxKeys)return $"{c.Label} already has {SceneKeyTracks.MaxKeys} keys.";t.Keys.Add(new(){TimeMs=timeMs,Value=v});}
    }
    return null;

@@ -56,6 +56,8 @@ sealed partial class SceneEnvironmentPanel : StackPanel
  internal static CompositionSettings ResetMoments(CompositionSettings s)=>ResetBlood(ResetColourWave(ResetFlowers(s)));
  internal static CompositionSettings ResetDust(CompositionSettings s)=>s with{DustMotion=0,DustSpeed=40,DustDirection=0,DustAmount=Defaults.DustAmount,DustSizeMm=Defaults.DustSizeMm,DustRangeM=Defaults.DustRangeM,DustBrightness=Defaults.DustBrightness};
  static string N(double v,string format)=>v.ToString(format,CultureInfo.InvariantCulture);
+ // The key toggle of a switch row: the label goes semi-bold on a key.
+ KeyToggle SwitchKey(string id,CheckBox box)=>keys.Add(id,box,m=>box.FontWeight=m==KeyMark.OnKey?FontWeights.SemiBold:FontWeights.Normal);
  // Switching the custom sun or the fog on from the panel (its header switch or one of its fields) starts from what was on screen, the
  // recorded sun and the map's own fog, as a first key on a diamond does. Values already chosen are kept: they come back as they were.
  static bool SunUntouched(CompositionSettings s)=>s.SunAzimuth==Defaults.SunAzimuth&&s.SunElevation==Defaults.SunElevation&&s.SunIntensity==Defaults.SunIntensity&&s.SunWarmth==Defaults.SunWarmth&&s.SkyIntensity==Defaults.SkyIntensity&&s.BakedBounce==Defaults.BakedBounce;
@@ -81,7 +83,7 @@ sealed partial class SceneEnvironmentPanel : StackPanel
   // ---- Sun
   var useSun=new CheckBox{Name="SceneSunEnabled",Focusable=false,ToolTip="Custom sun: move the sun. The map's baked bounce light, sky and lamps are kept (see Map bounce). Off uses the recorded map sun."};
   useSun.Checked+=(s,e)=>Change(v=>SunOn(v),0);useSun.Unchecked+=(s,e)=>Change(v=>v with{CustomLighting=false},0);
-  var sun=Props.Section(this,"Sun",true,"SceneSunSection",()=>{var s=Shown();return !s.CustomLighting?"Map sun":N(s.SunElevation,"0.#")+"° high · intensity "+N(s.SunIntensity,"0.00");},()=>ChangeValues(SceneEnvironmentEdits.ResetSun,0),()=>{var s=Capture();return SceneEnvironmentEdits.ResetSun(s)!=s;},useSun);sunSection=(Expander)Children[^1];
+  var sun=Props.Section(this,"Sun",true,"SceneSunSection",()=>{var s=Shown();return !s.CustomLighting?"Map sun":N(s.SunElevation,"0.#")+"° high · intensity "+N(s.SunIntensity,"0.00");},()=>ChangeValues(SceneEnvironmentEdits.ResetSun,0),()=>{var s=Capture();return SceneEnvironmentEdits.ResetSun(s)!=s;},useSun,keys.Add("sun.on",useSun,_=>{}));sunSection=(Expander)Children[^1];
   refresh.Add(s=>useSun.IsChecked=s.CustomLighting);
   sky=new SunPlacementMap{Name="SceneSunSky",Height=104,ToolTip="Drag to place the sun around your current view; up is higher. Arrow keys move 5°, Shift 1°."};Props.KeyRow(sun,"Direction",sky,keys.Add("sun.azimuth",sky,m=>sky.KeyState=m));sky.Placed+=(azimuth,elevation)=>Change(v=>SunOn(v) with{SunAzimuth=azimuth,SunElevation=elevation},0,sky.Gesture);sky.DragCancelled+=CancelGesture;
   position=Props.Note("");sun.Children.Add(position);
@@ -98,7 +100,7 @@ sealed partial class SceneEnvironmentPanel : StackPanel
   // ---- Fog
   var useFog=new CheckBox{Name="SceneFogEnabled",Focusable=false,ToolTip="Enable fog. Off removes the map fog too."};
   useFog.Checked+=(s,e)=>Change(v=>FogOn(v),1);useFog.Unchecked+=(s,e)=>Change(v=>v with{CustomFog=true,FogEnabled=false},1);
-  var fog=Props.Section(this,"Fog",true,"SceneFogSection",()=>{var s=Shown();return !s.CustomFog?"Map fog":!s.FogEnabled?"Off":"density "+N(s.FogDensity,"0.00")+$" · #{(int)Math.Round(s.FogRed*255):X2}{(int)Math.Round(s.FogGreen*255):X2}{(int)Math.Round(s.FogBlue*255):X2}";},()=>ChangeValues(SceneEnvironmentEdits.ResetFog,1),()=>{var s=Capture();return SceneEnvironmentEdits.ResetFog(s)!=s;},useFog);fogSection=(Expander)Children[^1];
+  var fog=Props.Section(this,"Fog",true,"SceneFogSection",()=>{var s=Shown();return !s.CustomFog?"Map fog":!s.FogEnabled?"Off":"density "+N(s.FogDensity,"0.00")+$" · #{(int)Math.Round(s.FogRed*255):X2}{(int)Math.Round(s.FogGreen*255):X2}{(int)Math.Round(s.FogBlue*255):X2}";},()=>ChangeValues(SceneEnvironmentEdits.ResetFog,1),()=>{var s=Capture();return SceneEnvironmentEdits.ResetFog(s)!=s;},useFog,keys.Add("fog.on",useFog,_=>{}));fogSection=(Expander)Children[^1];
   refresh.Add(s=>useFog.IsChecked=!s.CustomFog||s.FogEnabled);
   Props.Buttons(fog,Props.Command("Haze","SceneFogPreset0",()=>Change(v=>SceneEnvironmentEdits.FogPreset(v,0),1)),Props.Command("Mist","SceneFogPreset1",()=>Change(v=>SceneEnvironmentEdits.FogPreset(v,1),1)),Props.Command("Heavy","SceneFogPreset2",()=>Change(v=>SceneEnvironmentEdits.FogPreset(v,2),1)),Props.Command("Clear","SceneFogPreset3",()=>Change(v=>SceneEnvironmentEdits.FogPreset(v,3),1)));
   (string,Color)[] palette=[("Pearl",Color.FromRgb(184,193,195)),("Blue",Color.FromRgb(138,176,207)),("Warm",Color.FromRgb(218,191,150)),("White",Color.FromRgb(226,230,229)),("Teal",Color.FromRgb(124,180,181)),("Violet",Color.FromRgb(164,156,192))];
@@ -134,7 +136,7 @@ sealed partial class SceneEnvironmentPanel : StackPanel
   // surfaces is inferred. Each effect is its own section with its switch in the header, like Weather and Fog.
   var useFlowers=new CheckBox{Name="SceneFlowersEnabled",Focusable=false,ToolTip="Grow flowers from every death"};
   useFlowers.Checked+=(s,e)=>Change(v=>v with{Flowers=true},2);useFlowers.Unchecked+=(s,e)=>Change(v=>v with{Flowers=false},2);
-  var flowers=Props.Section(this,"Flower bloom",false,"SceneMomentSection",()=>{var s=Shown();return !s.Flowers?"Off":FlowerBloom.SpeciesNames[s.FlowerSpecies]+" · "+N(s.FlowerReachM,"0.0")+" m";},()=>ChangeValues(ResetFlowers,2),()=>{var s=Capture();return ResetFlowers(s)!=s;},useFlowers);
+  var flowers=Props.Section(this,"Flower bloom",false,"SceneMomentSection",()=>{var s=Shown();return !s.Flowers?"Off":FlowerBloom.SpeciesNames[s.FlowerSpecies]+" · "+N(s.FlowerReachM,"0.0")+" m";},()=>ChangeValues(ResetFlowers,2),()=>{var s=Capture();return ResetFlowers(s)!=s;},useFlowers,keys.Add("flowers.on",useFlowers,_=>{}));
   refresh.Add(s=>useFlowers.IsChecked=s.Flowers);
   var species=Props.Choice("SceneFlowerSpecies",FlowerBloom.SpeciesNames,i=>Change(v=>v with{FlowerSpecies=i},2));Props.KeyRow(flowers,"Flowers",species,null,"Mixed blends daisies, poppies, lilies and cosmos");refresh.Add(s=>species.SelectedIndex=s.FlowerSpecies);
   Field(flowers,"Reach","SceneFlowerReach",.3,8,.1,1,"m",s=>s.FlowerReachM,(s,v)=>s with{FlowerReachM=v},2,"How far the flowers spread from the body",null);
@@ -148,7 +150,7 @@ sealed partial class SceneEnvironmentPanel : StackPanel
   // ---- Colour wave
   var useWave=new CheckBox{Name="SceneColourWave",Focusable=false,ToolTip="On each kill the picture drains to grey and colour spreads back from the body"};
   useWave.Checked+=(s,e)=>Change(v=>v with{ColourWave=true},2);useWave.Unchecked+=(s,e)=>Change(v=>v with{ColourWave=false},2);
-  var wave=Props.Section(this,"Colour wave",false,"SceneColourWaveSection",()=>{var s=Shown();return !s.ColourWave?"Off":ColourWaves.Modes[s.ColourWaveMode]+" · "+N(s.ColourWaveSpeed,"0.#")+" m/s";},()=>ChangeValues(ResetColourWave,2),()=>{var s=Capture();return ResetColourWave(s)!=s;},useWave);
+  var wave=Props.Section(this,"Colour wave",false,"SceneColourWaveSection",()=>{var s=Shown();return !s.ColourWave?"Off":ColourWaves.Modes[s.ColourWaveMode]+" · "+N(s.ColourWaveSpeed,"0.#")+" m/s";},()=>ChangeValues(ResetColourWave,2),()=>{var s=Capture();return ResetColourWave(s)!=s;},useWave,keys.Add("wave.on",useWave,_=>{}));
   refresh.Add(s=>useWave.IsChecked=s.ColourWave);
   CompositionSettings Wave(CompositionSettings s)=>s with{ColourWave=true};
   var waveMode=Props.Choice("SceneColourWaveMode",ColourWaves.Modes,i=>Change(v=>Wave(v) with{ColourWaveMode=i},2));Props.KeyRow(wave,"Wave",waveMode,null,"Colour returns from the body, or grey spreads out from it and recedes");refresh.Add(s=>waveMode.SelectedIndex=s.ColourWaveMode);
@@ -161,7 +163,7 @@ sealed partial class SceneEnvironmentPanel : StackPanel
   // ---- Blood
   var useBlood=new CheckBox{Name="SceneBlood",Focusable=false,ToolTip="A pool spreads under each fallen body and splatter lands on the surface behind the victim"};
   useBlood.Checked+=(s,e)=>Change(v=>v with{Blood=true},2);useBlood.Unchecked+=(s,e)=>Change(v=>v with{Blood=false},2);
-  var blood=Props.Section(this,"Blood",false,"SceneBloodSection",()=>{var s=Shown();return !s.Blood?"Off":N(s.BloodAmount,"0.00")+"×"+(s.BloodSeed!=0?" · seed "+s.BloodSeed:"");},()=>ChangeValues(ResetBlood,2),()=>{var s=Capture();return ResetBlood(s)!=s;},useBlood);
+  var blood=Props.Section(this,"Blood",false,"SceneBloodSection",()=>{var s=Shown();return !s.Blood?"Off":N(s.BloodAmount,"0.00")+"×"+(s.BloodSeed!=0?" · seed "+s.BloodSeed:"");},()=>ChangeValues(ResetBlood,2),()=>{var s=Capture();return ResetBlood(s)!=s;},useBlood,keys.Add("blood.on",useBlood,_=>{}));
   refresh.Add(s=>useBlood.IsChecked=s.Blood);
   CompositionSettings Bleed(CompositionSettings s)=>s with{Blood=true};
   Field(blood,"Amount","SceneBloodAmount",0,3,.05,2,"×",s=>s.BloodAmount,(s,v)=>Bleed(s) with{BloodAmount=v},2,"Overall size of the pool and the splatter. Key it at 0 and then higher to make the blood appear or grow when you want.","blood.amount");
