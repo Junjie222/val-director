@@ -31,7 +31,7 @@ sealed record CompositionSettings
  public bool Blood {get;init;}
  // Look > World style: spray paint bleaches with White world like the map (off by default: paint whose own setting says so keeps its colours).
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public bool PaintBleached {get;init;}
- // Look > World style: while White world is active the map never covers a player (bodies and their guns draw over it). Raster only.
+ // Look > World style: while White world is active the map never covers a player (bodies and their guns draw over it), in both renderers.
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public bool PlayerOverlap {get;init;}
  public double BloodAmount {get;init;}=1;
  public double BloodHoldS {get;init;}=20;

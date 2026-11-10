@@ -108,6 +108,9 @@ sealed partial class GpuWorldRenderer
   uniform float uWhiteWorldAmount,uWhiteWorldShadowDepthOffset;
   uniform float uWhiteWorldReflectionAmount,uWhiteWorldReflectionSoftness;
   uniform bool uWhiteReflectFix;
+  // Look > World style > Player overlap: over White world a camera ray takes the nearest player (bodies and their guns) even when the
+  // map stands in front of it, as the raster draws them. gPlayersOnly limits one closest-hit trace to player geometry.
+  uniform bool uPlayersOver;bool gPlayersOnly=false;
   uniform int uWaveCount;uniform vec4 uWaveA[8],uWaveB[8];uniform vec3 uWaveGlowColor;
   uniform int uTurfCount,uTurfWorldMaterials;uniform vec4 uTurf[96];
   // Grass ground under flower bloom (FlowerBloom.Turf): x/y/z = linear grass albedo, w = coverage, on upward-facing world surfaces only.
@@ -187,11 +190,11 @@ sealed partial class GpuWorldRenderer
    vec3 p0,e1,e2;if(GATE_PACKED){p0=intersectionData[ti*3u].xyz;e1=intersectionData[ti*3u+1u].xyz;e2=intersectionData[ti*3u+2u].xyz;}
    else{uvec4 t=tris[ti];p0=verts[t.x*3u].xyz;e1=verts[t.y*3u].xyz-p0;e2=verts[t.z*3u].xyz-p0;}vec3 pv=cross(d,e2);float det=dot(e1,pv);if(abs(det)<1e-9)return false;
    float id=1.0/det;vec3 tv=o-p0;float u=dot(tv,pv)*id;if(u<0.0||u>1.0)return false;vec3 qv=cross(tv,e1);float v=dot(d,qv)*id;if(v<0.0||u+v>1.0)return false;float tt=dot(e2,qv)*id;
-   if(tt<=0.01||tt>=best)return false;if(det*uCullSign<0.0&&mats[tris[ti].w].info.z<0.5)return false;bary=vec2(u,v);best=tt;return true;}
+   if(tt<=0.01||tt>=best)return false;if(det*uCullSign<0.0&&mats[tris[ti].w].info.z<0.5)return false;if(gPlayersOnly&&matGroup[tris[ti].w]!=1u)return false;bary=vec2(u,v);best=tt;return true;}
   // Closest hit; cutout texels below the clip are skipped, translucent surfaces are hit with probability alpha.
   #ifndef MVM_FAST_BVH
   bool trace(vec3 o,vec3 d,float tmax,out float tHit,out uint triIndex,out vec2 bary){
-   vec3 inv=1.0/(abs(d)+1e-20)*sign(d+1e-30);tHit=tmax;bool any=false;STACK_DECL int sp=0;stack[sp++]=0;if(uDynRoot>0)stack[sp++]=uDynRoot;
+   vec3 inv=1.0/(abs(d)+1e-20)*sign(d+1e-30);tHit=tmax;bool any=false;STACK_DECL int sp=0;if(!gPlayersOnly)stack[sp++]=0;if(uDynRoot>0)stack[sp++]=uDynRoot;
    while(sp>0){
     Node n=nodes[stack[--sp]];float tn;if(!box(o,inv,n.a.xyz,n.b.xyz,tHit,tn))continue;
     int first=floatBitsToInt(n.a.w),count=floatBitsToInt(n.b.w);
@@ -222,7 +225,7 @@ sealed partial class GpuWorldRenderer
   #ifdef MVM_REGISTER_TRAVERSAL
   bool traceRegister(vec3 o,vec3 d,float tmax,out float tHit,out uint triIndex,out vec2 bary){
    vec3 inv=1.0/(abs(d)+1e-20)*sign(d+1e-30);tHit=tmax;bool any=false;STACK_DECL int sp=0;
-   int descriptor=uWorldRoot;if(uDynRoot!=0){stack[sp++]=descriptor;descriptor=uDynRoot;}
+   int descriptor=uWorldRoot;if(uDynRoot!=0){if(!gPlayersOnly)stack[sp++]=descriptor;descriptor=uDynRoot;}
    while(true){
     if(descriptor<0){int first=descriptor&0x07ffffff,count=int((uint(descriptor)>>27u)&15u)+1;
      for(int i=first;i<first+count;i++){float cand=tHit;vec2 b;if(!tri(o,d,uint(i),cand,b))continue;uvec4 t=tris[i];float kind=mats[t.w].info.x;
@@ -247,7 +250,7 @@ sealed partial class GpuWorldRenderer
    #if defined(MVM_REGISTER_TRAVERSAL) && !defined(MVM_NEAR_CULL)
    return traceRegister(o,d,tmax,tHit,triIndex,bary);
    #else
-   vec3 inv=1.0/(abs(d)+1e-20)*sign(d+1e-30);tHit=tmax;bool any=false;STACK_DECL int sp=0;stack[sp++]=uWorldRoot;if(uDynRoot!=0)stack[sp++]=uDynRoot;
+   vec3 inv=1.0/(abs(d)+1e-20)*sign(d+1e-30);tHit=tmax;bool any=false;STACK_DECL int sp=0;if(!gPlayersOnly)stack[sp++]=uWorldRoot;if(uDynRoot!=0)stack[sp++]=uDynRoot;
    #ifdef MVM_NEAR_CULL
    // Pending siblings were bounded before nearer descendants updated tHit. Keep
    // their entry distance so those now behind the closest hit do no more work.
@@ -488,7 +491,9 @@ sealed partial class GpuWorldRenderer
     #ifdef MVM_LOW_NOISE
     qmcLeft=0;
     #endif
-    bool hitAny=trace(o,d,1e30,t,ti,bc);
+    bool hitAny=false;
+    if(uPlayersOver&&bounce==0&&glassPasses==0&&uDynRoot!=0){gPlayersOnly=true;hitAny=trace(o,d,1e30,t,ti,bc);gPlayersOnly=false;}
+    if(!hitAny)hitAny=trace(o,d,1e30,t,ti,bc);
     if(GATE_DUST&&bounce==0&&glassPasses==0)primaryAdditive+=dustMotes(o,d,hitAny?t:1e30);
     if(GATE_WEATHER&&bounce==0&&glassPasses==0){vec3 weather=atmRainStreaks(o,d,hitAny?t:1e30)+atmSplashes(o,d,hitAny?t:1e30);primaryAdditive+=weather;
      #ifdef MVM_PASS_AOVS
@@ -1225,7 +1230,7 @@ sealed partial class GpuWorldRenderer
   traceVariantDefines=variant.Defines;var activeTraceProgram=variant.Program;
   if(SkyDomeLoaded&&TraceSamplesDone==0&&traceChunkRow==0)DrawSkyDomeBackground(frame.Camera);
   GL.UseProgram(activeTraceProgram);int U(string n)=>TraceUniform(activeTraceProgram,n);
-  GL.Uniform1(U("uWhiteWorldAmount"),(float)lens.WhiteWorldAmount);
+  GL.Uniform1(U("uWhiteWorldAmount"),(float)lens.WhiteWorldAmount);GL.Uniform1(U("uPlayersOver"),lens.WhiteWorldAmount>0&&lens.PlayerOverlap&&Environment.GetEnvironmentVariable("MVM_PLAYER_OVERLAP_OFF")!="1"?1:0);
   {var turf=FlowerBloom.TurfUniforms(FlowerBloom.Turf(BloomSettings(lens),frame.TimeMs));GL.Uniform1(U("uTurfCount"),turf.Count);GL.Uniform1(U("uTurfWorldMaterials"),worldMats);
    var blood=BloodFx.Uniforms(BloodFx.Active(lens,frame.TimeMs));GL.Uniform1(U("uBloodCount"),blood.Count);if(blood.Count>0){GL.Uniform4(U("uBloodA"),BloodFx.MaxDecals,blood.A);GL.Uniform4(U("uBloodB"),BloodFx.MaxDecals,blood.B);GL.Uniform4(U("uBloodLook"),1,BloodFx.Look(lens));GL.Uniform3(U("uBloodStain"),1,BloodFx.Stain(lens));GL.Uniform3(U("uBloodBase"),1,BloodFx.TracedBase(lens));}if(turf.Count>0)GL.Uniform4(U("uTurf"),FlowerBloom.MaxTurf,turf.Data);}
   {var waves=ColourWaves.Uniforms(ColourWaves.Active(lens,frame.TimeMs));GL.Uniform1(U("uWaveCount"),waves.Count);if(waves.Count>0){GL.Uniform4(U("uWaveA"),ColourWaves.MaxWaves,waves.A);GL.Uniform4(U("uWaveB"),ColourWaves.MaxWaves,waves.B);GL.Uniform3(U("uWaveGlowColor"),ColourWaves.GlowColor[0],ColourWaves.GlowColor[1],ColourWaves.GlowColor[2]);}}
