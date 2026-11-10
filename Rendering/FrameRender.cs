@@ -22,7 +22,7 @@ static class FrameRender
   {
    var map=ReplayPacks.MapFor(pack)??throw new InvalidDataException("Native trace probe needs the replay's own map pack.");
    clip=ReplayClip.MatchOnly(map,replay);InitProfile.Mark("trace probe map import");var scene=await ReplayViewerLauncher.LoadMapSceneAsync(map);
-   InitProfile.Mark("trace probe map imported");packGpu=new GpuReplayViewport(scene);viewer=new System.Windows.Window{Content=packGpu,ShowActivated=false};
+   InitProfile.Mark("trace probe map imported");WorldRays.Bind(scene);packGpu=new GpuReplayViewport(scene);viewer=new System.Windows.Window{Content=packGpu,ShowActivated=false};
   }
   else{clip=await ReplayClip.OpenReplayAsync(replay);viewer=await ReplayViewerLauncher.CreateAsync(replay,true);}
   try
@@ -42,6 +42,16 @@ static class FrameRender
    if(Environment.GetEnvironmentVariable("MVM_TRACE_LOW_NOISE")=="1")RenderSettings.Composition=RenderSettings.Composition with{LowNoiseSampling=true};// look-development stills only
    // MVM_TRACE_COMPOSITION=<scene/look json>, MVM_TRACE_RASTER=1 (the export raster renderer instead of the tracer): look-development stills only
    if(Environment.GetEnvironmentVariable("MVM_TRACE_COMPOSITION") is {Length:>0} look)RenderSettings.Composition=System.Text.Json.JsonSerializer.Deserialize<CompositionSettings>(File.ReadAllText(look),new System.Text.Json.JsonSerializerOptions{PropertyNameCaseInsensitive=true})!;
+   // MVM_TRACE_PROJECT=<project.mvmcine>: that project's look and scene objects (spray paint, lights, props), as the Studio would render
+   // them at this time without its scene keys; MVM_TRACE_WHITE=<0..1> then sets White world. Look-development stills only.
+   if(Environment.GetEnvironmentVariable("MVM_TRACE_PROJECT") is {Length:>0} project)
+   {
+    using var doc=System.Text.Json.JsonDocument.Parse(File.ReadAllText(project));var options=new System.Text.Json.JsonSerializerOptions{PropertyNameCaseInsensitive=true};
+    var composed=doc.RootElement.TryGetProperty("Composition",out var ce)?System.Text.Json.JsonSerializer.Deserialize<CompositionSettings>(ce.GetRawText(),options)!:new CompositionSettings();
+    var objects=doc.RootElement.TryGetProperty("SceneObjects",out var oe)&&oe.ValueKind==System.Text.Json.JsonValueKind.Array?System.Text.Json.JsonSerializer.Deserialize<SceneObject[]>(oe.GetRawText(),options):null;
+    SceneObjects.Validate(objects);RenderSettings.Composition=composed with{Objects=objects};
+   }
+   if(double.TryParse(Environment.GetEnvironmentVariable("MVM_TRACE_WHITE"),System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var whiteWorld))RenderSettings.Composition=RenderSettings.Composition with{WhiteWorldAmount=Math.Clamp(whiteWorld,0,1)};
    // MVM_BENCH_FRAMES=N [MVM_BENCH_FPS=60]: trace N consecutive frames in this one process, as a sequence render does, and record each
    // frame's wall time and tracer breakdown in <output>.bench.json (performance measurement only).
    if(int.TryParse(Environment.GetEnvironmentVariable("MVM_BENCH_FRAMES"),out var benchFrames)&&benchFrames>1)
