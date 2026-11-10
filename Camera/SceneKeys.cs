@@ -102,14 +102,14 @@ static partial class SceneKeyCatalog
  public static string? GateNote(CompositionSettings s,SceneKeyChannel c)=>c.Gate switch{SceneKeyGate.Sun=>"Custom sun is off: the recorded map sun is used",SceneKeyGate.Fog=>s.CustomFog?"Fog is off":"Custom fog is off: the map's own fog is used",SceneKeyGate.Lens=>"Depth of field is off",SceneKeyGate.Focus=>"Continuous centre focus is on (or depth of field is off)",SceneKeyGate.Clouds=>"Clouds are off",SceneKeyGate.Rain=>s.Weather!=1?"Weather is off":LensChannel(c)?"Rain on lens is off":"Lightning is off",SceneKeyGate.AutoExposure=>"Auto exposure is off",SceneKeyGate.Flare=>"Lens flare is off",SceneKeyGate.Blood=>"Blood is off",SceneKeyGate.ColourWave=>"Colour wave is off",_=>MovementKeyCatalog.GateNote(s,c)};
  // Animating a sun or fog channel turns its switch on, as editing the same field does, but starts from what was on screen: the recorded
  // sun's direction at its own strength, the map fog's height, start and colour (its directional inscattering is not carried over).
- // Lens channels are only keyable while their fields are enabled.
+ // A first key on a lens channel switches depth of field on (and manual focus, for the focus distance).
  // The fields OpenGate writes (both switches): a key that opened a switch is undone together with it (SceneGateChange).
  public static bool SameGates(CompositionSettings a,CompositionSettings b)=>CopyGates(a,b)==a;
  public static CompositionSettings CopyGates(CompositionSettings to,CompositionSettings from)=>MovementKeyCatalog.CopyGates(to with
  {
   CustomLighting=from.CustomLighting,SunAzimuth=from.SunAzimuth,SunElevation=from.SunElevation,SunIntensity=from.SunIntensity,SkyIntensity=from.SkyIntensity,SunWarmth=from.SunWarmth,BakedBounce=from.BakedBounce,
   CustomFog=from.CustomFog,FogEnabled=from.FogEnabled,FogDensity=from.FogDensity,FogHeightFalloff=from.FogHeightFalloff,FogHeightCm=from.FogHeightCm,FogStartCm=from.FogStartCm,FogRed=from.FogRed,FogGreen=from.FogGreen,FogBlue=from.FogBlue,
-  Clouds=from.Clouds,Weather=from.Weather,Lightning=from.Lightning,RainLens=from.RainLens,AutoExposure=from.AutoExposure,LensFlare=from.LensFlare,Blood=from.Blood,ColourWave=from.ColourWave
+  Clouds=from.Clouds,Weather=from.Weather,Lightning=from.Lightning,RainLens=from.RainLens,AutoExposure=from.AutoExposure,LensFlare=from.LensFlare,Blood=from.Blood,ColourWave=from.ColourWave,DepthOfField=from.DepthOfField,AutoFocus=from.AutoFocus
  },from);
  public static CompositionSettings OpenGate(CompositionSettings s,SceneKeyChannel c)
  {
@@ -126,6 +126,9 @@ static partial class SceneKeyCatalog
    case SceneKeyGate.Rain:return s with{Weather=1,Lightning=s.Lightning||LightningChannel(c),RainLens=s.RainLens||LensChannel(c)};
    case SceneKeyGate.AutoExposure:return s with{AutoExposure=true};
    case SceneKeyGate.Flare:return s with{LensFlare=true};
+   // A first key on a depth of field value switches the lens on; one on the focus distance also takes over from continuous focus.
+   case SceneKeyGate.Lens:return s with{DepthOfField=true};
+   case SceneKeyGate.Focus:return s with{DepthOfField=true,AutoFocus=false};
    case SceneKeyGate.Blood:return s with{Blood=true};
    case SceneKeyGate.ColourWave:return s with{ColourWave=true};
    default:return MovementKeyCatalog.OpenGate(s,c);

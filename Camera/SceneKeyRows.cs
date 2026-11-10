@@ -129,7 +129,7 @@ sealed class SceneKeyRows(Func<CompositionSettings> get,Action<CompositionSettin
     else{mark=KeyMark.Outside;tip=$"{c.Label}: {n} keys ({Clock(keys[0].TimeMs)} – {Clock(keys[^1].TimeMs)}). The first value holds before the keys and the last value holds after them. Click keys it here.";}
     if(!SceneKeyCatalog.GateOpen(baseline,c))tip+=" "+SceneKeyCatalog.GateNote(baseline,c)+": the keys have no effect.";
    }
-   r.Toggle.Mark=mark;r.Toggle.Gated=track is not null&&!SceneKeyCatalog.GateOpen(baseline,c);if(!Equals(r.Toggle.ToolTip,tip))r.Toggle.ToolTip=tip;r.Toggle.IsEnabled=r.Field.IsEnabled||track is not null;
+   r.Toggle.Mark=mark;r.Toggle.Gated=track is not null&&!SceneKeyCatalog.GateOpen(baseline,c);if(!Equals(r.Toggle.ToolTip,tip))r.Toggle.ToolTip=tip;r.Toggle.IsEnabled=r.Field.IsEnabled||track is not null||c.Gate is SceneKeyGate.AutoExposure or SceneKeyGate.Flare or SceneKeyGate.Lens or SceneKeyGate.Focus;
    r.Tint(mark==KeyMark.Outside?KeyMark.Between:mark);
   }
  }
