@@ -203,6 +203,31 @@ static partial class SprayPaintVerification
    // Paint tool off: P again, and Esc.
    Check(w.KeyDownForChecks(Key.P,ModifierKeys.None)&&panel.Tool==SceneObjectsPanel.PaintTool.Off,"P turns the tool off again");w.KeyDownForChecks(Key.P,ModifierKeys.None);Check(w.KeyDownForChecks(Key.Escape,ModifierKeys.None)&&panel.Tool==SceneObjectsPanel.PaintTool.Off,"Esc turns the Paint tool off");
    panel.Select(decal.Id);panel.Delete();Check(RenderSettings.Composition.Objects!.All(o=>o.Kind!="decal"),"Delete removes the image spray");
+   // Typed graffiti: the Text tool sprays the typed text as an image spray; it is retyped and reseeded from its rows.
+   int PinkCount(byte[] px){var n=0;for(var i=0;i+3<px.Length;i+=4)if(Pink(px,i))n++;return n;}
+   SceneObjectsPanel.DrawOnNew=false;SceneObjectsPanel.BrushText="HELLO";SceneObjectsPanel.BrushTextSeed=3;SceneObjectsPanel.BrushTextStyle=0;SceneObjectsPanel.TextHeightCm=120;panel.SetPaintTool(SceneObjectsPanel.PaintTool.Text);
+   Check(Named<TextBox>("PaintText") is not null&&Named<ComboBox>("PaintTextFont") is not null&&Named<ComboBox>("PaintTextStyle") is not null&&Named<ValueField>("PaintTextSeed") is not null&&Named<ValueField>("PaintTextHeight") is not null&&Named<CheckBox>("PaintDrawOnNew") is not null,"Paint has the Text tool's rows: text, font, style, height, seed, and Draw on new paint");
+   await Settle();var noText=await w.Gpu.CaptureGpuPixelsAsync();w.PaintPressAt(new(sw*.62,sh*.72),surface);await Settle();var typed=RenderSettings.Composition.Objects!.LastOrDefault(o=>o.Kind=="decal");
+   Check(typed is {Paint:{Text:"HELLO",TextSeed:3,ImageName:"Text: HELLO"}}&&typed.HeightCm==120&&panel.SelectedId==typed.Id&&Named<TextBox>("PaintDecalText") is not null&&Named<ValueField>("PaintDecalTextSeed") is not null&&Named<ComboBox>("PaintDecalFont") is not null&&Named<ColorField>("PaintDecalTextColour") is not null,"Clicking a surface with the Text tool sprays the typed text: an image spray that keeps its text, font, style, colour and seed");
+   var withText=await w.Gpu.CaptureGpuPixelsAsync();ScreenPropsVerification.WritePng(Path.Combine(root,"studio-lit-text.png"),withText.Pixels,withText.Width,withText.Height);sstats["LitTextPixels"]=PinkCount(withText.Pixels)-PinkCount(noText.Pixels);
+   Check(PinkCount(withText.Pixels)>PinkCount(noText.Pixels)+300,"The typed text shows in the Lit viewport in the brush colour");
+   await DollyVerification.CaptureAsync(w,Path.Combine(root,"studio-ui-text-selected.png"));
+   var firstSha=typed!.Paint!.ImageSha256;Check(Named<ValueField>("PaintDecalTextSeed")!.TypeForChecks("11"),"The text seed takes a typed value");var reseeded=RenderSettings.Composition.Objects!.Single(o=>o.Id==typed.Id);
+   Check(reseeded.Paint is {TextSeed:11,Text:"HELLO"}&&reseeded.Paint.ImageSha256!=firstSha,"A new text seed redraws the lettering");
+   panel.RetypeForChecks("GG WP");var retyped=RenderSettings.Composition.Objects!.Single(o=>o.Id==typed.Id);
+   Check(retyped.Paint is {Text:"GG WP",TextSeed:11,ImageName:"Text: GG WP"}&&retyped.HeightCm==reseeded.HeightCm&&retyped.WidthCm!=reseeded.WidthCm,"Retyping keeps the height and refits the width");
+   await Settle();var retypedLit=await w.Gpu.CaptureGpuPixelsAsync();ScreenPropsVerification.WritePng(Path.Combine(root,"studio-lit-text-retyped.png"),retypedLit.Pixels,retypedLit.Width,retypedLit.Height);
+   w.UndoAny();Check(RenderSettings.Composition.Objects!.Single(o=>o.Id==typed.Id).Paint is {Text:"HELLO",TextSeed:11},"Undo puts the previous text back");w.RedoAny();
+   var pink=System.Windows.Media.Color.FromRgb(245,46,133);var one=GraffitiText.Render("HELLO",GraffitiText.DefaultFont,0,3,pink);
+   Check(one.Png.AsSpan().SequenceEqual(GraffitiText.Render("HELLO",GraffitiText.DefaultFont,0,3,pink).Png)&&!one.Png.AsSpan().SequenceEqual(GraffitiText.Render("HELLO",GraffitiText.DefaultFont,0,4,pink).Png),"The same seed draws the same lettering; another seed draws another");
+   for(var style=0;style<GraffitiText.Styles.Length;style++)File.WriteAllBytes(Path.Combine(root,"text-style-"+GraffitiText.Styles[style].ToLowerInvariant()+".png"),GraffitiText.Render("Valorant 13",GraffitiText.DefaultFont,style,5,pink).Png);
+   Check(w.SaveProject()&&store.Open(session.PathName).Project.SceneObjects!.Single(o=>o.Id==typed.Id).Paint==RenderSettings.Composition.Objects!.Single(o=>o.Id==typed.Id).Paint,"The typed spray saves with the project and reopens with its text settings");
+   panel.SetPaintTool(SceneObjectsPanel.PaintTool.Off);panel.Select(typed.Id);panel.Delete();Check(RenderSettings.Composition.Objects!.All(o=>o.Kind!="decal"),"Delete removes the typed spray");
+   // The Scene page's effect sections, opened for a picture of their header switches and key toggles.
+   foreach(var name in new[]{"SceneShaftSection","SceneDustSection","SceneColourWaveSection","SceneBloodSection"})if(Named<Expander>(name) is { } section)section.IsExpanded=true;
+   Named<Expander>("SceneDustSection")?.BringIntoView();await Settle();await DollyVerification.CaptureAsync(w,Path.Combine(root,"studio-ui-scene-air.png"));
+   Named<Expander>("SceneBloodSection")?.BringIntoView();await Settle();await DollyVerification.CaptureAsync(w,Path.Combine(root,"studio-ui-scene-blood.png"));
+   Check(Named<CheckBox>("SceneBlood") is not null&&Named<CheckBox>("SceneColourWave") is not null&&Named<CheckBox>("SceneFlowersEnabled") is not null&&Named<CheckBox>("SceneDustEnabled") is not null&&Named<CheckBox>("SceneShaftsEnabled") is not null&&Named<CheckBox>("SceneSunEnabled") is not null,"Sun, Light shafts, Dust, Flower bloom, Colour wave and Blood each have a header switch");
    var menu=w.ObjectAddMenu(new Button());Check(menu.Items.OfType<MenuItem>().Any(m=>Equals(m.Header,"Spray group"))&&menu.Items.OfType<MenuItem>().Any(m=>Equals(m.Header,"Image spray…")),"Outliner + offers Spray group and Image spray…");
    await Settle();await DollyVerification.CaptureAsync(w,Path.Combine(root,"studio-ui-final.png"));
    File.WriteAllText(Path.Combine(root,"verification.json"),JsonSerializer.Serialize(new{Passed=true,Checks=checks,Stats=sstats},new JsonSerializerOptions{WriteIndented=true}));

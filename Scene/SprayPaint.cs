@@ -35,6 +35,13 @@ sealed record PaintSettings
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public string? Image {get;init;}
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public string? ImageSha256 {get;init;}
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public string? ImageName {get;init;}
+ // Typed graffiti (image sprays placed by the Text tool, GraffitiText.cs): the picture is drawn from these, so the lettering can be
+ // retyped. Colour is "#RRGGBB". Absent on ordinary image sprays, whose saved form is unchanged.
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public string? Text {get;init;}
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public string? TextFont {get;init;}
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public string? TextColour {get;init;}
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public int TextStyle {get;init;}
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public int TextSeed {get;init;}
  public double Opacity {get;init;}=1;
  // Image sprays: keep colours over White world (spray strokes carry their own setting). DepthCm: how far in front of and behind its
  // plane the image reaches (times Scale X).
@@ -50,6 +57,7 @@ sealed record PaintSettings
   if(kind=="paint")
   {
    if(Image is not null||ImageSha256 is not null||ImageName is not null)throw new InvalidDataException("A spray group has no image.");
+   if(Text is not null||TextFont is not null||TextColour is not null||TextStyle!=0||TextSeed!=0)throw new InvalidDataException("A spray group has no typed text.");
    if(Strokes is null||Strokes.Length>SprayPaint.MaxStrokes||Strokes.Any(s=>s is null))throw new InvalidDataException($"A spray group holds up to {SprayPaint.MaxStrokes} strokes.");
    var total=0;
    foreach(var s in Strokes)
@@ -70,6 +78,8 @@ sealed record PaintSettings
    if(Strokes is not null)throw new InvalidDataException("An image spray has no strokes.");
    if(!ScreenSettings.Sha(ImageSha256)||!ScreenSettings.RelativeFile(Image,Folder,ImageSha256,[".png"]))throw new InvalidDataException("An image spray needs a copied PNG in paint-images.");
    if(ImageName is not {Length:>0 and <=200}||ImageName.Any(char.IsControl))throw new InvalidDataException("An image spray needs its file name.");
+   if(Text is null){if(TextFont is not null||TextColour is not null||TextStyle!=0||TextSeed!=0)throw new InvalidDataException("Text settings belong to typed graffiti.");}
+   else if(GraffitiText.Problem(Text,TextFont,TextStyle,TextSeed,TextColour) is { } problem)throw new InvalidDataException(problem);
   }
   else throw new InvalidDataException("Paint settings belong to spray groups and image sprays.");
  }

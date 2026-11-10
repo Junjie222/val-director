@@ -43,7 +43,7 @@ sealed partial class StudioWindow
  void ShowPaintCursor(Point pointer,FrameworkElement surface)
  {
   if(PaintRay(pointer,surface) is not { } r||WorldRays.Current?.Hit(r.Eye,r.Ray,1_000_000) is not { } hit||Current is not { } f){paintCursor!.Clear();return;}
-  var tanH=Math.Tan(f.Camera.Fov*Math.PI/360);var tool=objectPanel!.Tool;var size=tool==SceneObjectsPanel.PaintTool.Image?SceneObjectsPanel.ImageWidthCm/2:SceneObjectsPanel.Brush.Size;
+  var tanH=Math.Tan(f.Camera.Fov*Math.PI/360);var tool=objectPanel!.Tool;var size=tool==SceneObjectsPanel.PaintTool.Image?SceneObjectsPanel.ImageWidthCm/2:tool==SceneObjectsPanel.PaintTool.Text?SceneObjectsPanel.TextHeightCm*GraffitiText.Aspect(SceneObjectsPanel.BrushText,SceneObjectsPanel.BrushTextFont,SceneObjectsPanel.BrushTextStyle,SceneObjectsPanel.BrushTextSeed)/2:SceneObjectsPanel.Brush.Size;
   var radius=size/Math.Max(1e-3,hit.Distance*tanH)*surface.ActualWidth/2;var at=surface.TranslatePoint(pointer,paintCursor);paintCursor!.Show(at,radius,tool);
  }
  internal void TogglePaintTool()
@@ -65,7 +65,7 @@ sealed class PaintCursor : FrameworkElement
  protected override void OnRender(DrawingContext dc)
  {
   if(!shown)return;
-  if(tool==SceneObjectsPanel.PaintTool.Image){var r=new Rect(at.X-radius,at.Y-radius*.5,radius*2,radius);dc.DrawRectangle(null,shade,r);dc.DrawRectangle(null,dashed,r);}
+  if(tool is SceneObjectsPanel.PaintTool.Image or SceneObjectsPanel.PaintTool.Text){var r=new Rect(at.X-radius,at.Y-radius*.5,radius*2,radius);dc.DrawRectangle(null,shade,r);dc.DrawRectangle(null,dashed,r);}
   else{dc.DrawEllipse(null,shade,at,radius,radius);dc.DrawEllipse(null,tool==SceneObjectsPanel.PaintTool.Eraser?dashed:ink,at,radius,radius);}
   dc.DrawEllipse(Brushes.White,null,at,1.5,1.5);
  }
