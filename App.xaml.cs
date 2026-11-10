@@ -69,6 +69,10 @@ public partial class App : Application
    ShutdownMode=ShutdownMode.OnExplicitShutdown;try{Shutdown(WeaponHoldingVerification.Run(e.Args[1]));}
    catch(Exception error){var file=Path.GetFullPath(e.Args[1])+".error.txt";Directory.CreateDirectory(Path.GetDirectoryName(file)!);File.WriteAllText(file,error.ToString());Shutdown(1);}return;
   }
+  if(e.Args.Length==2&&e.Args[0]=="--verify-actors-studio")
+  {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await ActorVerification.RunStudioAsync(e.Args[1]);Shutdown(0);}catch(Exception error){File.WriteAllText(Path.TrimEndingDirectorySeparator(Path.GetFullPath(e.Args[1]))+".error.txt",error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length==3&&e.Args[0]=="--verify-actors-gpu")
+  {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await ActorVerification.RunGpuAsync(e.Args[1],e.Args[2]);Shutdown(0);}catch(Exception error){File.WriteAllText(Path.TrimEndingDirectorySeparator(e.Args[2])+".error.txt",error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==3&&e.Args[0]=="--verify-blood-look-gpu")
   {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await BloodLookVerification.RunGpuAsync(e.Args[1],e.Args[2]);Shutdown(0);}catch(Exception error){File.WriteAllText(Path.TrimEndingDirectorySeparator(e.Args[2])+".error.txt",error.ToString());Shutdown(1);}return;}
   if(e.Args.Length is 3 or 4&&e.Args[0]=="--verify-blood-white-world-gpu")

@@ -991,7 +991,7 @@ sealed partial class GpuWorldRenderer
  // layers: bit mask of the layer groups traced (render passes trace the World plate with no dynamic geometry); -1 = all.
  public void SetTraceDynamics(ReplayFrame frame,Model3D? viewmodelRoot,double viewmodelFov,CompositionSettings? composition=null,int layers=-1)
  {
-  var dynamicClock=Stopwatch.StartNew();traceAtmosphereEffects=(layers&(1<<LayerEffects))!=0;
+  var dynamicClock=Stopwatch.StartNew();traceAtmosphereEffects=(layers&(1<<LayerEffects))!=0;ActorsFrom(composition??RenderSettings.CompositionAt(frame.TimeMs),frame.TimeMs);
   var parts=new List<(float[],int[],GpuMaterial,bool)>();var groups=new List<int>();bool Has(int g)=>(layers&(1<<g))!=0;void Tag(int g){while(groups.Count<parts.Count)groups.Add(g);}
   if(Has(LayerWorld)){parts.AddRange(ObjectTraceParts(composition??RenderSettings.CompositionAt(frame.TimeMs),frame.TimeMs));parts.AddRange(DroppedWeaponTraceParts(frame));}Tag(LayerWorld);
   if(Has(LayerEffects))parts.AddRange(ShotTraceParts(frame,viewmodelRoot,viewmodelFov));Tag(LayerEffects);

@@ -1323,7 +1323,7 @@ SourceLighting.Light? sourceLight;
   if(program==0)throw new InvalidOperationException("GPU renderer has not loaded its source scene.");
   FreecamMeasure.Lap("before-world-draw");
   EnsureActor(frame.TimeMs);FreecamMeasure.Lap("ensure-actor");
-  var environment=composition??RenderSettings.CompositionAt(frame.TimeMs);if(composition is null&&!environment.PreviewEnabled&&environment.WhiteWorldAmount>0)environment=environment with{WhiteWorldAmount=0};sceneComposition=environment;
+  var environment=composition??RenderSettings.CompositionAt(frame.TimeMs);if(composition is null&&!environment.PreviewEnabled&&environment.WhiteWorldAmount>0)environment=environment with{WhiteWorldAmount=0};sceneComposition=environment;ActorsFrom(environment,frame.TimeMs);
   var whiteWorldAmount=activeDisplayMode==ViewportDisplayMode.Lit?environment.WhiteWorldAmount:0;
   PrepareObjects(environment,frame.TimeMs);PrepareDroppedWeapons(frame.TimeMs,frame);PrepareMoments(environment,frame.TimeMs);GL.UseProgram(program);SetObjectLights(program,environment,frame.TimeMs);FreecamMeasure.Lap("prepare-objects");
   GL.Uniform1(GL.GetUniformLocation(program,"uWhiteWorldAmount"),(float)whiteWorldAmount);

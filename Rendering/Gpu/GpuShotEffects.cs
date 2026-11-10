@@ -194,7 +194,7 @@ sealed partial class GpuWorldRenderer
  internal void DrawShotEffects(ReplayFrame frame)
  {
   LastShotMuzzlesDrawn=LastShotTracersDrawn=LastShotImpactsDrawn=0;LastShotEffectIds=[];if(!ShotEffectsEnabled||!EffectSwitches.MuzzleOn&&!EffectSwitches.TracersOn&&!EffectSwitches.ImpactsOn)return;
-  Func<int,long,Point3D?>? muzzleAt=recordedPlayers is { } players?players.MuzzleAt:null;var parts=SwitchedShotParts(WorldShotGeometry(frame,frame.Shots(ShotEvents.LoadBundled()),MatchData.LoadBundled(),muzzleAt));LastShotMuzzlesDrawn=parts.Count(p=>p.Kind=="muzzle");LastShotTracersDrawn=parts.Count(p=>p.Kind=="tracer");LastShotImpactsDrawn=parts.Count(p=>p.Kind is "impact" or "kill-impact");LastShotEffectIds=parts.Select(p=>p.EffectId).Distinct().ToArray();DrawShotParts(parts);
+  Func<int,long,Point3D?>? muzzleAt=recordedPlayers is { } players?players.MuzzleAt:null;var parts=SwitchedShotParts([..WorldShotGeometry(frame,frame.Shots(ShotEvents.LoadBundled()),MatchData.LoadBundled(),muzzleAt),..ActorShotGeometry(frame)]);LastShotMuzzlesDrawn=parts.Count(p=>p.Kind=="muzzle");LastShotTracersDrawn=parts.Count(p=>p.Kind=="tracer");LastShotImpactsDrawn=parts.Count(p=>p.Kind is "impact" or "kill-impact");LastShotEffectIds=parts.Select(p=>p.EffectId).Distinct().ToArray();DrawShotParts(parts);
  }
  internal void DrawPovShotEffects(ReplayFrame frame,double horizontalFov,int width,int height,Model3D? weaponRoot)
  {
@@ -214,7 +214,7 @@ sealed partial class GpuWorldRenderer
    }
    parts.Add((v,part.Indices,part.NativeSprite is null?ShotMaterial(part.Palette):NativeMuzzleMaterial(part.NativeSprite),true));
   }
-  Func<int,long,Point3D?>? muzzleAt=recordedPlayers is { } players?players.MuzzleAt:null;foreach(var part in SwitchedShotParts(WorldShotGeometry(frame,events,match,muzzleAt)))Add(part,false);if(EffectSwitches.MuzzleOn&&viewmodelRoot is not null&&Environment.GetEnvironmentVariable("MVM_TRACE_VIEWMODEL_OFF")!="1")foreach(var part in SwitchedShotParts(PovShotGeometry(frame,viewmodelRoot,events,match)))Add(part,true);return parts;
+  Func<int,long,Point3D?>? muzzleAt=recordedPlayers is { } players?players.MuzzleAt:null;foreach(var part in SwitchedShotParts([..WorldShotGeometry(frame,events,match,muzzleAt),..ActorShotGeometry(frame)]))Add(part,false);if(EffectSwitches.MuzzleOn&&viewmodelRoot is not null&&Environment.GetEnvironmentVariable("MVM_TRACE_VIEWMODEL_OFF")!="1")foreach(var part in SwitchedShotParts(PovShotGeometry(frame,viewmodelRoot,events,match)))Add(part,true);return parts;
  }
  // Project effect switches (EffectSwitches.cs): drop switched-off families, scale the rest. Default switches return the input.
  internal static IReadOnlyList<ShotEffectPart> SwitchedShotParts(IReadOnlyList<ShotEffectPart> parts)

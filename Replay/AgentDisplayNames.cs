@@ -16,6 +16,7 @@ static class AgentDisplayNames
   ["Paprika"]="Hush",["BountyHunter"]="Fade"
  };
  static readonly Regex reference=new(@"(?<![\p{L}\p{N}_])("+string.Join("|",names.Keys.Select(Regex.Escape))+@")(?= #[0-9]+\b)",RegexOptions.CultureInvariant);
+ internal static string Name(string codename)=>names.GetValueOrDefault(codename,codename);
  internal static MatchPlayer Normalize(MatchPlayer player)
  {
   if(!names.TryGetValue(player.AgentCodename,out var name)||

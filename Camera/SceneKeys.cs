@@ -236,6 +236,8 @@ sealed class SceneKeyAnimation
  }
  public double[]? SampleProperty(string id,double timeMs)=>tracks.FirstOrDefault(t=>t.Channel.Id==id) is { } t?Sample(t,timeMs):null;
  public bool Has(string id)=>tracks.Any(t=>t.Channel.Id==id);
+ // The first and last key times of one property, or null while it is not animated.
+ public (long First,long Last)? Span(string id)=>tracks.FirstOrDefault(t=>t.Channel.Id==id) is { } t?(t.Times[0],t.Times[^1]):null;
 }
 
 // OKLab blend of sRGB 0–1 colours (Björn Ottosson), as LerpOklabRgb.
@@ -371,7 +373,7 @@ sealed class SceneKeyEditor
   return Edit(message,list=>{if(removed is not null)list.RemoveAll(t=>ObjectKeyCatalog.Target(t.Property)==removed);if(duplicate is { } d)foreach(var t in SceneKeyTracks.Copy(list.Where(t=>ObjectKeyCatalog.Target(t.Property)==d.From))){t.Property=t.Property.Replace(d.From,d.To,StringComparison.Ordinal);list.Add(t);}return null;},gesture,gate);
  }
  // Writes (adds or replaces) keys at one moment; a replaced key keeps its ease and turn.
- public bool Put(IReadOnlyList<(string Id,double[] Value)> values,long timeMs,string? message=null,object? gesture=null,SceneGateChange? gate=null)
+ public bool Put(IReadOnlyList<(string Id,double[] Value)> values,long timeMs,string? message=null,object? gesture=null,SceneGateChange? gate=null,string? ease=null)
  {
   if(values.Count==0&&gate?.ValuesChanged!=true)return false;
   return Edit(message??(values.Count==1?$"{Label(values[0].Id)} keyed at {TimelineInk.Clock(timeMs)}.":$"{values.Count} properties keyed at {TimelineInk.Clock(timeMs)}."),list=>
@@ -380,7 +382,7 @@ sealed class SceneKeyEditor
    foreach(var (id,value) in values)
    {
     var c=SceneKeyCatalog.Get(id);var v=c.Kind==SceneKeyKind.Angle?[CameraMath.Wrap(value[0])]:c.Kind==SceneKeyKind.Switch?[value[0]>=.5?1d:0d]:value.Select(x=>Math.Clamp(x,c.Min,c.Max)).ToArray();var t=Ensure(list,id);var k=t.Keys.FirstOrDefault(x=>x.TimeMs==timeMs);
-    if(k is not null)k.Value=v;else{if(t.Keys.Count>=SceneKeyTracks.MaxKeys)return $"{c.Label} already has {SceneKeyTracks.MaxKeys} keys.";t.Keys.Add(new(){TimeMs=timeMs,Value=v});}
+    if(k is not null){k.Value=v;if(ease is not null)k.Ease=ease;}else{if(t.Keys.Count>=SceneKeyTracks.MaxKeys)return $"{c.Label} already has {SceneKeyTracks.MaxKeys} keys.";t.Keys.Add(new(){TimeMs=timeMs,Value=v,Ease=ease??SceneKeyEase.Default});}
    }
    return null;
   },gesture,gate);

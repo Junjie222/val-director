@@ -9,7 +9,7 @@ namespace ValorantMvm;
 
 // Recorded roots, life intervals and equipment remain authoritative. Core animation selection,
 // phase, body yaw, attachment and default cosmetics are presentation estimates.
-sealed class RecordedPlayers
+sealed partial class RecordedPlayers
 {
  internal sealed record Part(float[] Vertices,int[] Indices,Material Material,bool DoubleSided,bool Blend,bool OpaqueAlpha);
  internal sealed record Instance(int Guid,int Player,Point3D Root,double Yaw,IReadOnlyList<Part> Parts,int BodyParts,int GunParts,string Equipment,string Pose,float Opacity=1,bool IsDead=false,long DeathAgeMs=0,string? CosmeticKey=null,string CosmeticStatus="",string? Effect=null);
@@ -23,6 +23,8 @@ sealed class RecordedPlayers
   internal sealed record AnimationState(int Player,long TimeMs,PlayerSample Sample,string Weapon,BodyMotion.State Motion,bool IsDead,long DeathTimeMs,long DeathAgeMs,string DeathClip,float Opacity)
   {
    internal Vector3D CorpseOffset {get;init;}internal string DeathEvidence {get;init;}="";internal string? DeathMontagePath {get;init;}internal NativeDeathMontage.Phase? NativeDeathPhase {get;init;}
+   // An authored actor (RecordedActors.cs): Player is then no roster index and every recorded lookup is skipped.
+   internal AuthoredActor? Actor {get;init;}
    internal bool HideEquippable=>NativeDeathPhase?.HideEquippable==true;
    internal double DeathSequenceSeconds=>NativeDeathPhase?.SequenceSeconds??DeathAgeMs/1000d;
    internal double DeathBlendWeight=>NativeDeathPhase?.BlendWeight??BodyMotion.Smooth(0,110,DeathAgeMs);
@@ -212,6 +214,7 @@ sealed class RecordedPlayers
  }
  (ShotEvents.Shot Shot,float Seconds,float Weight)[] FireLayers(AnimationState state,Clip fire)
  {
+  if(state.Actor is { } actor)return AuthoredFireLayers(state,actor,fire);
   var lower=Math.Max(state.Motion.SegmentStartMs,match.EquipmentStartAt(state.Player,state.TimeMs));var current=weaponStates?.At(state.Player,state.TimeMs);var layers=new List<(ShotEvents.Shot Shot,float Seconds,float Weight)>();
   foreach(var shot in shots.ForPlayer(state.Player))
   {
@@ -225,6 +228,7 @@ sealed class RecordedPlayers
  sealed record WeaponAction(string State,Clip Clip,long Start,long End);
  WeaponAction? ActionAt(AnimationState state)
  {
+  if(state.Actor is { } actor)return AuthoredAction(state,actor);
   if(state.IsDead||weaponStates?.At(state.Player,state.TimeMs) is not { } observed)return null;string? action=null;long start=0,end=0;
   if(observed.Reload is { } reload){action="Reload";start=reload.StartMs;end=reload.EndMsExclusive;}
   else if(observed.MainState is {Name:"ReadyingState" or "EquipState"} main){action="Equip";start=main.StartMs;end=main.EndMsExclusive;}
@@ -396,7 +400,7 @@ sealed class RecordedPlayers
   var rig=rigs[match.Players[player].AgentCodename];var socket=HeldWeaponSocket(rig,state,GlobalsAt(rig,state));var local=Native(NVector3.Transform(tip,socket),100);var radians=-state.Sample.ViewYawDeg*Math.PI/180;var c=Math.Cos(radians);var s=Math.Sin(radians);var root=state.Sample.NativeRootCm;
   return new(root.X+c*local.X-s*local.Y,root.Y+s*local.X+c*local.Y,PresentationRoot(state).Z+local.Z);
  }
-  string PoseKey(AnimationState state){var poseAge=state.IsDead?Math.Min(state.DeathAgeMs,(long)Math.Ceiling(clips[state.DeathClip].Length*1000)):0;return $"{state.Player}:{state.TimeMs}:{state.DeathTimeMs}:{poseAge}:{state.DeathClip}:{state.NativeDeathPhase?.SequenceSeconds:R}:{state.DeathBlendWeight:R}:tp{ThirdPersonAbilityAnimations.Enabled}";}
+  string PoseKey(AnimationState state){if(state.Actor is { } actor)return $"actor:{actor.Signature}:{state.TimeMs}";var poseAge=state.IsDead?Math.Min(state.DeathAgeMs,(long)Math.Ceiling(clips[state.DeathClip].Length*1000)):0;return $"{state.Player}:{state.TimeMs}:{state.DeathTimeMs}:{poseAge}:{state.DeathClip}:{state.NativeDeathPhase?.SequenceSeconds:R}:{state.DeathBlendWeight:R}:tp{ThirdPersonAbilityAnimations.Enabled}";}
  // Native death clips split their fall between Skeleton travel and counter-motion in the
  // pelvis. Stripping only Skeleton makes a front fall travel backwards and plants the
  // limbs in mid-air. Keep the recorded death anchor, then add the clip's relative travel.
@@ -445,9 +449,9 @@ sealed class RecordedPlayers
   }
   // A native montage is chosen at its recorded play edge. Re-selecting a pitch
   // or dash montage every frame would switch clips without another native play.
-  var equipped=AbilityData.Available?AbilityData.LoadBundled().EquippedAt(state.Player,state.TimeMs):null;
+  var equipped=state.Actor is null&&AbilityData.Available?AbilityData.LoadBundled().EquippedAt(state.Player,state.TimeMs):null;
   IReadOnlyList<RecordedAbilityEffects.Effect>? abilityEffects=null;
-  if(rig.Code==HavenChamber.Agent&&weaponStates is not null)
+  if(rig.Code==HavenChamber.Agent&&weaponStates is not null&&state.Actor is null)
   {
    // A recorded card/ability equip takes precedence over a gun-state fallback,
    // matching the held-model provider's inventory selection.
@@ -458,7 +462,7 @@ sealed class RecordedPlayers
    abilityEffects=chamberBodyEffects.Get(_=>(RecordedAbilityEffects.Available?RecordedAbilityEffects.LoadBundled().Effects:[]).Concat(HavenChamber.GunEffects().Select(e=>new RecordedAbilityEffects.Effect(e.PlayMs,e.CharacterGuid,match.IndexOfGuid(e.CharacterGuid),e.Continuous?"play":"oneshot",null,e.Fxc,"recorded_gunfire_with_native_CDO_binding",e.StopMs,null,null,null,null){OwnerPawn=e.OwnerPawn})).OrderBy(e=>e.TimeMs).ToArray());
   }
   var held=equipped is null?null:new ThirdPersonAbilityAnimations.Held(equipped.ClassName,equipped.StartMs);
-  var ability=ThirdPersonAbilityAnimations.Apply(state.Player,rig.Code,state.TimeMs,state.Sample.ViewPitchDeg,state.Motion.SpeedCmPerSecond>=12?state.Motion.DirectionDegrees:double.NaN,rig.Names,rig.Parents,rig.BindMatrices,rig.Modes,local,state.IsDead,AbilityVariant,new(state.Motion.SpeedCmPerSecond,state.Motion.CrouchWeight,state.Motion.GaitCycles),held,abilityEffects);
+  var ability=state.Actor is not null?new ThirdPersonAbilityAnimations.Result(false,false,[],"authored actor: no ability animation"):ThirdPersonAbilityAnimations.Apply(state.Player,rig.Code,state.TimeMs,state.Sample.ViewPitchDeg,state.Motion.SpeedCmPerSecond>=12?state.Motion.DirectionDegrees:double.NaN,rig.Names,rig.Parents,rig.BindMatrices,rig.Modes,local,state.IsDead,AbilityVariant,new(state.Motion.SpeedCmPerSecond,state.Motion.CrouchWeight,state.Motion.GaitCycles),held,abilityEffects);
   Matrix4x4 World(int i){if(visited[i])return global[i];visited[i]=true;return global[i]=rig.Parents[i]<0?local[i]:local[i]*World(rig.Parents[i]);}
   for(var i=0;i<local.Length;i++)World(i);
   // Native TP_Core_AnimGraph_v2 enables hand-target IK for Luger. Montage Alpha is
@@ -550,6 +554,7 @@ sealed class RecordedPlayers
  }
  bool HeldWeaponAction(AnimationState state)
  {
+  if(state.Actor is not null)return ActionAt(state) is not null;
   var recorded=weaponStates?.At(state.Player,state.TimeMs);return recorded?.Reload is not null||recorded?.MainState is {Name:"ReadyingState" or "EquipState"};
  }
  readonly Dictionary<(string Agent,string Weapon),Matrix4x4?> heldLeftHandRegistrations=new();
@@ -615,6 +620,7 @@ sealed class RecordedPlayers
  IReadOnlyList<CineSkinOverride>? authoredSkins;
  (Part[]? Parts,string? Key,string Status) WeaponFor(AnimationState state)
  {
+   if(state.Actor is not null)return WeaponParts(state.Weapon,null,"authored actor: default weapon");
    // An authored skin without a native third-person model keeps the recorded look. Dropped weapons use WeaponPartsFor and stay recorded.
    if(CinematicSkins.Resolve(authoredSkins,state.Player,state.Weapon) is { } authored){var native=WeaponParts(state.Weapon,authored,"");if(native.Status=="native carried cosmetic")return native;}
    var binding=cosmetics?.At(state.Player,state.TimeMs);return WeaponParts(state.Weapon,binding?.AssetTuple?.Key,binding is null?"default fallback: no recorded cosmetic binding":"default fallback: recorded appearance tuple unresolved");
@@ -665,10 +671,7 @@ sealed class RecordedPlayers
     abilityContext=new(player.Index,time,player.AgentCodename,player.CharacterGuid,Bone);
    }
    FreecamMeasure.Lap("players/ability-globals");var replacesWeapon=abilityContext is{ } context&&AbilityReplacesWeaponSelector?.Invoke(context)==true;
-    if(!replacesWeapon&&!state.HideEquippable&&!HiddenAfterRecordedDrop(state,time)&&selected.Parts is { } gun)foreach(var p in gun)
-   {
-    var v=new float[p.Vertices.Length];for(var i=0;i<v.Length/12;i++){var k=i*12;var point=NVector3.Transform(new NVector3(p.Vertices[k],p.Vertices[k+2],-p.Vertices[k+1])*.01f,socket);var normal=NVector3.TransformNormal(new(p.Vertices[k+3],p.Vertices[k+5],-p.Vertices[k+4]),socket);normal=normal.LengthSquared()>1e-12f?NVector3.Normalize(normal):NVector3.UnitY;Write(v,i,Native(point,100),Native(normal,1),new(p.Vertices[k+6],p.Vertices[k+7],0));}parts.Add(p with{Vertices=v});guns++;
-   }
+    if(!replacesWeapon&&!state.HideEquippable&&!HiddenAfterRecordedDrop(state,time)&&selected.Parts is { } gun)foreach(var p in gun){parts.Add(Held(p,socket));guns++;}
    FreecamMeasure.Lap("players/gun");if(guns>0){if(selected.Status=="native carried cosmetic"){LastCosmeticWeaponsDrawn++;if(selected.Key is { } key)keys.Add(key);}else LastDefaultWeaponFallbacks++;}
    if(abilityContext is{ } heldContext&&AbilityPartsSelector is { } heldAbility)
    {
