@@ -465,6 +465,23 @@ sealed class RecordedPlayers
   // not recorded, so keep reload/equip and non-held/death poses on their source clips.
   var handAction=HeldWeaponAction(state);
   if(!ability.Arms&&RecordedHandIk.Eligible(state.Weapon,state.IsDead,state.HideEquippable,handAction))RecordedHandIk.Apply(rig.Names,rig.Parents,global);
+  // The support hand of every other held gun. The gun follows the right hand's first-person grip (HeldWeaponSocket) while the body clip
+  // put the left hand wherever its generic pose had it, so on some agents (Hush with a Vandal) the hand cut through the handguard. It is
+  // moved along the gun toward its place in the same first-person grip. Equip and reload keep their clips. MVM_TP_LEFT_HAND_OFF=1 = the clip's hand.
+  else if(!ability.Arms&&!handAction&&!RecordedHandIk.LeftOnGunOff&&HeldGripSocket(rig,state,global) is { } gunSocket
+   &&CachedHeldGrip(heldLeftHandRegistrations,rig.Code,state.Weapon,()=>PovRigAnimation.LoadBundled().HeldLeftHandInGun(rig.Code,state.Weapon)) is { } leftInGun)
+  {
+   // The hand slides along the gun's length (the axis to its muzzle) to where the first-person support hand sits, clear of the
+   // magazine the body clip leaves it in on a rifle. Its height on the gun and its turn stay the clip's: the first-person hand hangs
+   // lower and is turned for the camera, which reads wrong from outside.
+   var lh=Array.IndexOf(rig.Names,"L_Hand");
+   if(lh>=0&&weaponMuzzles.TryGetValue(state.Weapon,out var tip)&&Matrix4x4.Invert(gunSocket,out var toGun))
+   {
+    var axis=MathF.Abs(tip.X)>=MathF.Abs(tip.Y)&&MathF.Abs(tip.X)>=MathF.Abs(tip.Z)?NVector3.UnitX:MathF.Abs(tip.Y)>=MathF.Abs(tip.Z)?NVector3.UnitY:NVector3.UnitZ;
+    var clip=NVector3.Transform(global[lh].Translation,toGun);var target=global[lh];target.Translation=NVector3.Transform(clip+axis*NVector3.Dot(leftInGun.Translation-clip,axis),gunSocket);
+    RecordedHandIk.ApplyLeft(rig.Names,rig.Parents,global,target);
+   }
+  }
   return global;
  }
  readonly Dictionary<string,Matrix4x4[]> boneGlobals=new(StringComparer.Ordinal);readonly Queue<string> boneGlobalOrder=new();
@@ -535,18 +552,21 @@ sealed class RecordedPlayers
  {
   var recorded=weaponStates?.At(state.Player,state.TimeMs);return recorded?.Reload is not null||recorded?.MainState is {Name:"ReadyingState" or "EquipState"};
  }
- Matrix4x4 HeldWeaponSocket(Rig rig,AnimationState state,Matrix4x4[] global)
+ readonly Dictionary<(string Agent,string Weapon),Matrix4x4?> heldLeftHandRegistrations=new();
+ Matrix4x4 HeldWeaponSocket(Rig rig,AnimationState state,Matrix4x4[] global)=>HeldGripSocket(rig,state,global)??WeaponSocket(rig,state.Weapon,global);
+ // The gun's frame from the right hand's first-person grip, or null where the generic skeleton socket is used instead.
+ Matrix4x4? HeldGripSocket(Rig rig,AnimationState state,Matrix4x4[] global)
  {
-  var fallback=WeaponSocket(rig,state.Weapon,global);var action=HeldWeaponAction(state);
-  if(!RecordedWeaponAttachment.Eligible(state.Weapon,state.IsDead,state.HideEquippable,action)||WeaponFor(state).Status=="native carried cosmetic")return fallback;
-  var hand=Array.IndexOf(rig.Names,"R_Hand");if(hand<0||!PovRigAnimation.Available)return fallback;
+  var action=HeldWeaponAction(state);
+  if(!RecordedWeaponAttachment.Eligible(state.Weapon,state.IsDead,state.HideEquippable,action)||WeaponFor(state).Status=="native carried cosmetic")return null;
+  var hand=Array.IndexOf(rig.Names,"R_Hand");if(hand<0||!PovRigAnimation.Available)return null;
   // The generic Core_Skeleton socket is not an owning-agent grip reference. Match
   // the native default gun's neutral relation to its corresponding agent's wrist.
   // The native animated primary hand also anchors equip/reload so their state
   // edges cannot pop between registrations. Death/cosmetic sockets
   // retain their existing native/presentation path. Raster, trace and muzzle share it.
   var reference=CachedHeldGrip(heldGunRegistrations,rig.Code,state.Weapon,()=>PovRigAnimation.LoadBundled().HeldGunInRightHand(rig.Code,state.Weapon));
-  return RecordedWeaponAttachment.TrySocket(state.Weapon,state.IsDead,state.HideEquippable,action,reference,global[hand],out var attached)?attached:fallback;
+  return RecordedWeaponAttachment.TrySocket(state.Weapon,state.IsDead,state.HideEquippable,action,reference,global[hand],out var attached)?attached:null;
  }
  static Matrix4x4 WeaponSocket(Rig rig,string weapon,Matrix4x4[] global)
  {

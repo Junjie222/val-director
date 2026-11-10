@@ -79,6 +79,32 @@ internal sealed class PovRigAnimation
    heldGunReferences.Add(key,result);return result;
   }
  }
+ readonly Dictionary<(string Agent,string Weapon),Matrix4x4?> heldLeftHandReferences=new();
+ // The support hand's place on the gun in the same neutral first-person grip: L_Hand in the gun's frame (glTF metres). Null when the
+ // rig has no left hand, or the hand rests away from the gun (more than 60 cm from the gun's origin) as on one-handed weapons.
+ internal Matrix4x4? HeldLeftHandInGun(string agent,string weapon)
+ {
+  lock(gate)
+  {
+   var key=(agent,weapon);if(heldLeftHandReferences.TryGetValue(key,out var cached))return cached;
+   Matrix4x4? result=null;
+   if(agents.TryGetValue(agent,out var arm)&&guns.TryGetValue(weapon,out var gun))
+   {
+    var basis=NativeRestClip(FindNative(null,weapon,"arms","idle"));
+    if(basis is not null&&Array.IndexOf(arm.Names,"L_Hand")>=0&&Array.IndexOf(arm.Names,"R_WeaponPoint")>=0)
+    {
+     var armGlobal=Pose(arm,basis,basis,0);var gunIdle=NativeRestClip(FindNative(null,weapon,"gun","idle"));var reference=Pose(gun,gunIdle,gunIdle,0);
+     var attach=gun.AttachBone is { } bone?gun.AttachSocket*Bone(arm,armGlobal,bone):Inverse(Bone(gun,reference,"Root"))*Bone(arm,armGlobal,"R_WeaponPoint");
+     if(Matrix4x4.Invert(attach,out var inverseGun))
+     {
+      var relation=Bone(arm,armGlobal,"L_Hand")*inverseGun;
+      if(Matrix4x4.Decompose(relation,out var scale,out _,out var position)&&float.IsFinite(position.X)&&float.IsFinite(position.Y)&&float.IsFinite(position.Z)&&position.Length()<.6f&&scale.X is >.5f and <2&&scale.Y is >.5f and <2&&scale.Z is >.5f and <2)result=relation;
+     }
+    }
+   }
+   heldLeftHandReferences.Add(key,result);return result;
+  }
+ }
  internal int CorrectedDefaultScaleBones=>defaultScaleFaults.Where(x=>!x.Key.EndsWith("_Frame0",StringComparison.Ordinal)).Sum(x=>x.Value.Count(v=>v));
  internal IEnumerable<string> AgentCodes=>agents.Keys;internal IEnumerable<string> WeaponCodes=>guns.Keys;
  internal string? CosmeticManifestPath=>cosmeticManifestPath;internal string? CosmeticManifestHash=>cosmeticManifestHash;

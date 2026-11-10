@@ -19,6 +19,16 @@ internal static class RecordedHandIk
   var plan=chains.GetValue(names,n=>new(Build("R",n,parents,"R_Weapon_HandTarget"),Build("L",n,parents,"L_Weapon_HandOffset")));
   return(Solve(plan.Right,global)?1:0)+(Solve(plan.Left,global)?1:0);
  }
+ // The left arm solved to a given hand frame (the support hand's place on a held gun) instead of the rig's own effector bone. A target
+ // more than `reachLimit` from where the body clip has the hand is left alone: the clip means the hand to be off the gun there.
+ internal static bool LeftOnGunOff=>Environment.GetEnvironmentVariable("MVM_TP_LEFT_HAND_OFF")=="1";
+ internal static bool ApplyLeft(string[] names,int[] parents,Matrix4x4[] global,Matrix4x4 target,float reachLimit=.45f)
+ {
+  if(names.Length!=parents.Length||names.Length!=global.Length||!Finite(target))return false;
+  var plan=chains.GetValue(names,n=>new(Build("R",n,parents,"R_Weapon_HandTarget"),Build("L",n,parents,"L_Weapon_HandOffset")));
+  if(plan.Left is not { } left||Vector3.Distance(global[left.Hand].Translation,target.Translation)>reachLimit)return false;
+  return Solve(left,global,target);
+ }
  static Arm? Build(string side,string[] names,int[] parents,string effector)
  {
   var upper=Array.IndexOf(names,side+"_Shoulder");var lower=Array.IndexOf(names,side+"_Elbow");var hand=Array.IndexOf(names,side+"_Hand");var target=Array.IndexOf(names,effector);var pole=Array.IndexOf(names,side+"_Hand_IKpv_IUE");
@@ -31,13 +41,13 @@ internal static class RecordedHandIk
   if(nodes.Contains(target)||nodes.Contains(pole)||nodes.Count>512)return null;
   return new(upper,lower,hand,target,pole,nodes.ToArray(),parentNodes.ToArray());
  }
- static bool Solve(Arm? arm,Matrix4x4[] global)
+ static bool Solve(Arm? arm,Matrix4x4[] global,Matrix4x4? target=null)
  {
   if(arm is null)return false;
-  var upper=global[arm.Upper];var lower=global[arm.Lower];var hand=global[arm.Hand];var effector=global[arm.Effector];
-  var root=upper.Translation;var elbow=lower.Translation;var end=hand.Translation;var target=effector.Translation;var pole=global[arm.Pole].Translation;
+  var upper=global[arm.Upper];var lower=global[arm.Lower];var hand=global[arm.Hand];var effector=target??global[arm.Effector];
+  var root=upper.Translation;var elbow=lower.Translation;var end=hand.Translation;var goal=effector.Translation;var pole=global[arm.Pole].Translation;
   if(!Finite(upper)||!Finite(lower)||!Finite(hand)||!Finite(effector)||!Finite(global[arm.Pole]))return false;
-  var upperLength=Vector3.Distance(root,elbow);var lowerLength=Vector3.Distance(elbow,end);var toTarget=target-root;var distance=toTarget.Length();
+  var upperLength=Vector3.Distance(root,elbow);var lowerLength=Vector3.Distance(elbow,end);var toTarget=goal-root;var distance=toTarget.Length();
   if(upperLength<Epsilon||lowerLength<Epsilon||distance<Epsilon)return false;
   var direction=toTarget/distance;var reach=upperLength+lowerLength;
   var stretch=1+(MaxStretchScale-1)*Math.Clamp((distance/reach-StartStretchRatio)/(MaxStretchScale-StartStretchRatio),0,1);
