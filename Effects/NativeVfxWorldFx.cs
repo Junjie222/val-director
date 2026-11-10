@@ -216,7 +216,7 @@ internal static partial class NativeVfxScene
  // relation: unchanged.
  static Vector3D TeamFactor(NativeVfx.Emitter e,NativeVfx.Surface s)
  {
-  if(relation is not { } ally||NativeVfx.TeamColorOf(e) is not { } team||!NativeVfx.LoadBundled().HasTeamColor(s.Material))return new(1,1,1);
+  if(relation is not { } ally||NativeVfx.TeamColorOf(e) is not { } team||!(activeBundle??NativeVfx.LoadBundled()).HasTeamColor(s.Material))return new(1,1,1);
   var c=ally?team.Ally:team.Enemy;return s.TintVector=="TeamColor"?new(c.X/Math.Max(1e-6,s.Tint.X),c.Y/Math.Max(1e-6,s.Tint.Y),c.Z/Math.Max(1e-6,s.Tint.Z)):c;
  }
 

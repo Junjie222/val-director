@@ -206,8 +206,39 @@ internal static partial class NativeVfxScene
   if(ReplayPacks.ActiveSelection.Version!=version)return [];
   // Append to the same buffer so the two routes share the primitive group order.
   if(shared)AddSharedWorld(parts,frame,null,claimed);
-  else if(ScopedEnabled)AddSharedWorld(parts,frame,null,null,true);
+  else AddUnsharedWorld(parts,frame,pack);
   return ReplayPacks.ActiveSelection.Version==version?Sorted(parts):[];
+ }
+
+ // MVM_PINNED_WORLD_ACTORS_OFF=1: the pinned per-build pack draws only its recorded player effects, as before.
+ static readonly bool pinnedActorsOff=Environment.GetEnvironmentVariable("MVM_PINNED_WORLD_ACTORS_OFF")=="1";
+ static bool PinnedActorsConfigured(ReplayPack pack)=>!pinnedActorsOff&&AbilityData.Available&&!pack.BuiltIn&&pack.RecordedEffects is { } layer&&File.Exists(layer.Path)&&
+  RecordedPlayers.Available&&!RecordedWorldDisabled&&RecordedWorldConfiguration(pack).Assets is not null;
+ // True when world actors can be drawn for the active replay by any route (whole shared bundle, a scoped claim or the pinned pack).
+ internal static bool WorldActorsPossible=>Enabled||ScopedEnabled||PinnedActorsConfigured(ReplayPacks.Active);
+ // Recorded world actors (smoke zones, projectiles, ability pawns) of the classes the pinned per-build pack carries, drawn from
+ // that pack's own assets. The pack is exported from the replay's own game build and declares it, so no cross-build claim is
+ // involved. Parts keep the pack's pin, like its recorded player effects. Returns the pack's bundle when it could be read.
+ static NativeVfx? AddPinnedWorldActors(List<Part> parts,ReplayFrame frame,ReplayPack pack,ICollection<string>? notes=null)
+ {
+  if(!PinnedActorsConfigured(pack)||pack.RecordedEffects is not { } layer||RecordedWorldConfiguration(pack).Assets is not { } config)return null;
+  var assets=GetRecordedWorldAssets(pack,layer,config.Directory,config.Pin);
+  if(assets is null||!ReferenceEquals(ReplayPacks.Active,pack))return null;
+  var first=parts.Count;
+  try
+  {
+   AddSharedWorld(parts,frame,notes,null,true,assets.Bundle);
+   var kept=first;
+   for(var i=first;i<parts.Count;i++)if(parts[i].Surface.PinnedTexture)parts[kept++]=parts[i] with{RecordedAssetPin=assets.ManifestPin};
+   parts.RemoveRange(kept,parts.Count-kept);
+   return assets.Bundle;
+  }
+  catch(Exception error)when(RecordedAssetFailure(error))
+  {
+   parts.RemoveRange(first,parts.Count-first);
+   System.Diagnostics.Trace.TraceWarning("Pinned world actors skipped: {0}",error.Message);
+   return null;
+  }
  }
 
  // The pinned-only route is retained for callers that isolate this asset path.

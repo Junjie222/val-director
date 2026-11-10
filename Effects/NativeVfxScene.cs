@@ -73,13 +73,24 @@ internal static partial class NativeVfxScene
  {internal Func<double,Matrix3D> At=>at;internal double Age=>age;internal double StopAge=>stopAge;internal int Seed=>seed;internal string Source=>source;internal Func<double,Point3D>? Target=>target;internal bool FixedTransform=>fixedTransform;}
  internal static IReadOnlyList<Part> World(ReplayFrame frame,ICollection<string>? notes=null)
  {
-  var parts=new List<Part>();var scoped=!Enabled&&ScopedEnabled;if(!Enabled&&!scoped)return parts;
-  AddSharedWorld(parts,frame,notes,null,scoped);return Sorted(parts);
+  var parts=new List<Part>();
+  if(Enabled)AddSharedWorld(parts,frame,notes,null);else AddUnsharedWorld(parts,frame,ReplayPacks.Active,notes);
+  return Sorted(parts);
  }
- // scoped: only world actors of classes the active build's scoped claims name; owner, kit and agent-specific passes stay off.
- static void AddSharedWorld(List<Part> parts,ReplayFrame frame,ICollection<string>? notes,HashSet<RecordedComponent>? claimed,bool scoped=false)
+ // World actors when the shared bundle does not cover the replay's build as a whole: first the classes the pinned per-build pack
+ // carries (its own assets), then the classes a scoped claim admits from the shared bundle that the pack did not draw.
+ static void AddUnsharedWorld(List<Part> parts,ReplayFrame frame,ReplayPack pack,ICollection<string>? notes=null)
  {
-  var first=parts.Count;var vfx=NativeVfx.LoadBundled();var data=AbilityData.LoadBundled();var t=frame.TimeMs;using var auditOff=NativeVfx.CacheAuditOff();using var particleScope=BeginParticleSamples(frame,vfx);
+  var pinned=AddPinnedWorldActors(parts,frame,pack,notes);
+  if(ScopedEnabled)AddSharedWorld(parts,frame,notes,null,true,null,pinned is null?null:path=>pinned.ActorFor(path) is not null);
+ }
+ // The bundle the world pass is drawing from on this thread (the shared one unless a pinned pack is being drawn).
+ [ThreadStatic] static NativeVfx? activeBundle;
+ // scoped: only world actors (owner, kit and agent-specific passes stay off) of classes the active build's scoped claims name, or,
+ // with bundle given, of the classes that bundle carries. skipClass leaves out classes another pass already drew.
+ static void AddSharedWorld(List<Part> parts,ReplayFrame frame,ICollection<string>? notes,HashSet<RecordedComponent>? claimed,bool scoped=false,NativeVfx? bundle=null,Func<string,bool>? skipClass=null)
+ {
+  var first=parts.Count;var vfx=bundle??NativeVfx.LoadBundled();activeBundle=vfx;var data=AbilityData.LoadBundled();var t=frame.TimeMs;using var auditOff=NativeVfx.CacheAuditOff();using var particleScope=BeginParticleSamples(frame,vfx);
   var view=View.Of(frame.Camera);activeVfxView=view;var eye=view.Eye;
   int? viewedDrone=null;
   if(HavenSovaMotion.IsDronePov(frame))
@@ -93,7 +104,7 @@ internal static partial class NativeVfxScene
    // Only world actors: equipment objects are held abilities (their 1P/3P weapon meshes follow the owner, not a world point); the
    // Iso arena/orbs/shields/covers keep their dedicated native presentation.
    if(o.Kind is not("world_object" or "projectile" or "ability_pawn")||t<o.StartMs||t>=o.EndMsExclusive+TailMs)continue;
-   if(scoped&&!NativeVfx.IsClassPatchCompatible(o.ClassPath))continue;
+   if(skipClass?.Invoke(o.ClassPath)==true||scoped&&bundle is null&&!NativeVfx.IsClassPatchCompatible(o.ClassPath))continue;
    if(frame.Hidden is not null&&frame.HidesPlayer(PlayerVisibility.OwnerOf(o)))continue;// Player visibility: ability actors leave with their owner
    if(vfx.ActorFor(o.ClassPath) is not { } actor||actor.Components.Length==0&&!HasWorldFx(vfx,o,actor))continue;var active=t<o.EndMsExclusive;
    Func<double,Matrix3D> at;string basis;var age=(t-o.StartMs)/1000d;var stop=(o.EndMsExclusive-o.StartMs)/1000d;

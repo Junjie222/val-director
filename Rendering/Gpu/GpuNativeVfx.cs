@@ -117,7 +117,7 @@ sealed partial class GpuWorldRenderer
  }
  List<(float[],int[],GpuMaterial,bool)> NativeVfxTraceParts(ReplayFrame frame)
  {
-  var parts=new List<(float[],int[],GpuMaterial,bool)>();if(!NativeVfxEnabled&&!NativeVfxScene.ScopedEnabled||!EffectSwitches.AbilitiesOn)return parts;var basis=NativeStage.CameraBasis(frame.Camera);var right=Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();
+  var parts=new List<(float[],int[],GpuMaterial,bool)>();if(!NativeVfxScene.WorldActorsPossible||!EffectSwitches.AbilitiesOn)return parts;var basis=NativeStage.CameraBasis(frame.Camera);var right=Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();
   void Add(NativeVfxScene.Part part,bool pov)
   {
    var source=part.Vertices;var v=new float[source.Length];
