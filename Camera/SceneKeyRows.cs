@@ -140,7 +140,11 @@ sealed class SceneKeyRows(Func<CompositionSettings> get,Action<CompositionSettin
   var inv=CultureInfo.InvariantCulture;
   return c.Id switch
   {
-   "fog.colour"=>$"#{(int)Math.Round(v[0]*255):X2}{(int)Math.Round(v[1]*255):X2}{(int)Math.Round(v[2]*255):X2}",
+   "fog.colour" or "blood.colour"=>$"#{(int)Math.Round(v[0]*255):X2}{(int)Math.Round(v[1]*255):X2}{(int)Math.Round(v[2]*255):X2}",
+   "blood.amount" or "blood.pool" or "blood.splatter" or "blood.droplets"=>v[0].ToString("0.##",inv)+"×",
+   "blood.hold" or "wave.hold"=>v[0].ToString("0.#",inv)+" s",
+   "wave.speed"=>v[0].ToString("0.#",inv)+" m/s",
+   "wave.reach" or "wave.softness"=>v[0].ToString("0.#",inv)+" m",
    "sun.azimuth" or "sun.elevation" or "sun.softness" or "sky.moon-size"=>v[0].ToString("0.#",inv)+"°",
    "fog.start" or "fog.height" or "lens.focus"=>(v[0]/100).ToString("0.##",inv)+" m",
    "shafts.range" or "dust.range"=>v[0].ToString("0.#",inv)+" m",

@@ -284,6 +284,8 @@ var count=10+(int)(H01(h,80)*7);
     var keep=density*scale;var levels=new double[bake.Sites.Length];var signature=17;
     for(var i=0;i<levels.Length;i++){levels[i]=bake.Sites[i].Rank<keep?Level(bake.Sites[i],seconds,settings):0;signature=unchecked(signature*31+(int)(levels[i]*32));}
     signature=unchecked(signature*31+(int)Math.Round(wither*64));
+    // Size is used when the mesh is built, so a settled bloom is rebuilt when only Size changes.
+    signature=unchecked(signature*31+(int)Math.Round(settings.Size*1000));
     if(entry.Part is null||entry.Signature!=signature)
     {
      var (v,ix)=Build(bake,seconds,settings,keep);entry.Part=ix.Length==0?null:new RecordedPlayers.Part(v,ix,PaletteMaterial,true,false,true);entry.Signature=signature;

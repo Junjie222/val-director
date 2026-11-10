@@ -10,7 +10,7 @@ internal static class BloodVerification
   void Need(bool value,string why){if(!value)throw new InvalidDataException("Blood failed: "+why);checks.Add(why);}
   var plain=new CompositionSettings();Need(!CompositionState.Merge(null,plain).GetRawText().Contains("Blood",StringComparison.Ordinal),"An untouched project writes no blood fields");
   var used=plain with{Blood=true,BloodAmount=2,BloodHoldS=45};Need(CompositionState.Read(CompositionState.Merge(null,used))==used,"Blood settings round-trip through the project");
-  foreach(var (bad,name) in new[]{(plain with{BloodAmount=0},"amount"),(plain with{BloodHoldS=-1},"hold")}){var refused=false;try{bad.Validate();}catch(InvalidDataException){refused=true;}Need(refused,"An invalid blood "+name+" is refused");}
+  foreach(var (bad,name) in new[]{(plain with{BloodAmount=3.5},"amount"),(plain with{BloodHoldS=-1},"hold")}){var refused=false;try{bad.Validate();}catch(InvalidDataException){refused=true;}Need(refused,"An invalid blood "+name+" is refused");}
   Need(SceneEnvironmentEdits.PreserveEnvironment(used,new CompositionSettings()).BloodAmount==2&&SceneEnvironmentPanel.ResetMoments(used) is {Blood:true,BloodAmount:1},"Reset look keeps blood; Reset moment effects keeps it on and restores the defaults");
   if(!BloodFx.TestOnly)Need(BloodFx.Active(plain,500_000).Count==0,"Off by default: no decals");
   if(WorldRays.Current is not null)

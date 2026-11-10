@@ -102,18 +102,20 @@ SourceLighting.Light? sourceLight;
   vec4 turf(vec3 p,vec3 n){if(n.z<0.6)return vec4(0.0);float edge=turfNoise(p.xy/11.0)*0.6+turfNoise(p.xy/3.5)*0.4;float cover=0.0;for(int i=0;i<uTurfCount;i++){vec3 d=p-uTurf[i].xyz;if(abs(d.z)>30.0)continue;float r=uTurf[i].w;cover=max(cover,1.0-smoothstep(r*0.5,r,length(d.xy)+(edge-0.5)*r*0.6));}
    if(cover<=0.0)return vec4(0.0);float g=turfNoise(p.xy/1.6)*0.5+turfNoise(p.xy/0.55)*0.35+turfNoise(p.xy/7.0)*0.15;vec3 c=mix(vec3(0.060,0.095,0.032),vec3(0.135,0.180,0.060),g);return vec4(mix(c,vec3(dot(c,vec3(0.2126,0.7152,0.0722))),0.2),cover*0.9);}
   uniform int uBloodCount;uniform vec4 uBloodA[16],uBloodB[16];
+  // Scene > Blood look (BloodFx.Look): xy = seed offset, z = splatter density (0.5 = original), w = droplet scale; uBloodStain = its colour.
+  uniform vec4 uBloodLook;uniform vec3 uBloodStain;
   // Blood decals (BloodFx.cs): a floor pool with a noisy rim, or wall splatter blotches thinning toward the edge. w = coverage.
   float blood(vec3 p,vec3 n){float cover=0.0;for(int i=0;i<uBloodCount;i++){vec3 N=uBloodB[i].xyz;if(dot(n,N)<0.55)continue;vec3 d=p-uBloodA[i].xyz;float h=dot(d,N);if(abs(h)>12.0)continue;
    vec3 t=d-N*h;float r=length(t);float R=uBloodA[i].w;if(r>R*1.6)continue;float kind=floor(uBloodB[i].w/10.0);float s=uBloodB[i].w-kind*10.0;
-   vec3 u=normalize(cross(N,abs(N.z)<0.9?vec3(0.0,0.0,1.0):vec3(1.0,0.0,0.0)));vec2 q=vec2(dot(t,u),dot(t,cross(N,u)))+uBloodA[i].xy*0.37;float e;
+   vec3 u=normalize(cross(N,abs(N.z)<0.9?vec3(0.0,0.0,1.0):vec3(1.0,0.0,0.0)));vec2 q=vec2(dot(t,u),dot(t,cross(N,u)))+uBloodA[i].xy*0.37+uBloodLook.xy;float e;
    if(kind<0.5){float rim=turfNoise(q/9.0)*0.55+turfNoise(q/3.0)*0.2;e=1.0-smoothstep(R*(0.62+rim)-4.0,R*(0.62+rim),r);}
-   else{float blob=turfNoise(q/2.6)*0.7+turfNoise(q/0.9)*0.3;float fall=1.0-smoothstep(0.1*R,R*1.3,r);e=smoothstep(0.78-0.5*fall,0.84-0.5*fall,blob);}
+   else{float blob=turfNoise(q/(2.6*uBloodLook.w))*0.7+turfNoise(q/(0.9*uBloodLook.w))*0.3;float fall=1.0-smoothstep(0.1*R,R*1.3,r);float dense=(uBloodLook.z-0.5)*0.7;e=smoothstep(0.78-0.5*fall-dense,0.84-0.5*fall-dense,blob);}
    cover=max(cover,e*s);}
    return cover;}
   // Blood over White world (MVM_BLOOD_WHITE_WORLD_OFF=1 = bleached): the same red stain the map's blood uses, multiplied into the white
   // target so it keeps the white map's shading; a colour-wave drain greys it like everything else.
   uniform bool uBloodWhiteWorld;
-  vec3 bloodStain(float b,float drain){vec3 s=mix(vec3(1.0),vec3(0.42,0.035,0.04),b);return mix(s,vec3(dot(s,vec3(0.2126,0.7152,0.0722))),drain);}
+  vec3 bloodStain(float b,float drain){vec3 s=mix(vec3(1.0),uBloodStain,b);return mix(s,vec3(dot(s,vec3(0.2126,0.7152,0.0722))),drain);}
   """+PaintGlsl+"""
   // Spray paint at this fragment (GpuSprayPaint.cs): the world size of a pixel, and the paint mixed into the base colour for White world.
   float paintFp=0.0,paintKeep=0.0;vec4 paintHere=vec4(0.0);
@@ -396,7 +398,7 @@ SourceLighting.Light? sourceLight;
    // Tints the lit result, so the map's lighting and shadows stay.
    if(uTurfCount>0&&uLayerGroup<0.5&&!uDataPass&&!uProfileFlat&&uViewportDisplayMode==0&&uFxMode==0&&!uNativeParticle){vec4 t=turf(vWorldPosition,normalize(vNormal));if(t.w>0.0){float l=dot(outColor.rgb,vec3(0.2126,0.7152,0.0722));float tl=dot(t.rgb,vec3(0.2126,0.7152,0.0722));outColor.rgb=mix(outColor.rgb,t.rgb*(l/max(tl,1e-3))*0.8,t.w);}}
    float bloodCover=0.0,waveDesat=0.0;
-   if(uBloodCount>0&&uLayerGroup<0.5&&!uDataPass&&!uProfileFlat&&uViewportDisplayMode==0&&uFxMode==0&&!uNativeParticle){float b=blood(vWorldPosition,normalize(vNormal));bloodCover=b;if(b>0.0)outColor.rgb*=mix(vec3(1.0),vec3(0.42,0.035,0.04),b);}
+   if(uBloodCount>0&&uLayerGroup<0.5&&!uDataPass&&!uProfileFlat&&uViewportDisplayMode==0&&uFxMode==0&&!uNativeParticle){float b=blood(vWorldPosition,normalize(vNormal));bloodCover=b;if(b>0.0)outColor.rgb*=mix(vec3(1.0),uBloodStain,b);}
    if(uWaveCount>0&&uLayerGroup<1.5&&!uDataPass&&!uProfileFlat&&uViewportDisplayMode==0&&uFxMode==0&&!uNativeParticle){vec2 cw=colourWave(vWorldPosition);waveDesat=cw.x;float l=dot(outColor.rgb,vec3(0.2126,0.7152,0.0722));outColor.rgb=mix(outColor.rgb,vec3(l),cw.x)+uWaveGlowColor*cw.y*(uHdrOutput?1.0:0.35);}
    if(uWhiteWorldAmount<=0.0||uLayerGroup>=0.5||uDataPass||uProfileFlat||uViewportDisplayMode!=0||uFxMode!=0||uNativeParticle)return;
   #ifdef MVM_SKY_DOME
@@ -1317,7 +1319,7 @@ SourceLighting.Light? sourceLight;
   PrepareObjects(environment,frame.TimeMs);PrepareDroppedWeapons(frame.TimeMs,frame);PrepareMoments(environment,frame.TimeMs);GL.UseProgram(program);SetObjectLights(program,environment,frame.TimeMs);FreecamMeasure.Lap("prepare-objects");
   GL.Uniform1(GL.GetUniformLocation(program,"uWhiteWorldAmount"),(float)whiteWorldAmount);
   {var turf=FlowerBloom.TurfUniforms(activeDisplayMode==ViewportDisplayMode.Lit?FlowerBloom.Turf(BloomSettings(environment),frame.TimeMs):[]);turfCount=turf.Count;GL.Uniform1(GL.GetUniformLocation(program,"uTurfCount"),turf.Count);if(turf.Count>0)GL.Uniform4(GL.GetUniformLocation(program,"uTurf"),FlowerBloom.MaxTurf,turf.Data);
-   var blood=BloodFx.Uniforms(activeDisplayMode==ViewportDisplayMode.Lit?BloodFx.Active(environment,frame.TimeMs):[]);bloodCount=blood.Count;bloodUniforms=blood;GL.Uniform1(GL.GetUniformLocation(program,"uBloodCount"),blood.Count);if(blood.Count>0){GL.Uniform4(GL.GetUniformLocation(program,"uBloodA"),BloodFx.MaxDecals,blood.A);GL.Uniform4(GL.GetUniformLocation(program,"uBloodB"),BloodFx.MaxDecals,blood.B);}}
+   var blood=BloodFx.Uniforms(activeDisplayMode==ViewportDisplayMode.Lit?BloodFx.Active(environment,frame.TimeMs):[]);bloodCount=blood.Count;bloodUniforms=blood;GL.Uniform1(GL.GetUniformLocation(program,"uBloodCount"),blood.Count);if(blood.Count>0){GL.Uniform4(GL.GetUniformLocation(program,"uBloodA"),BloodFx.MaxDecals,blood.A);GL.Uniform4(GL.GetUniformLocation(program,"uBloodB"),BloodFx.MaxDecals,blood.B);bloodLook=BloodFx.Look(environment);GL.Uniform4(GL.GetUniformLocation(program,"uBloodLook"),1,bloodLook);GL.Uniform3(GL.GetUniformLocation(program,"uBloodStain"),1,BloodFx.Stain(environment));}}
   {var waves=ColourWaves.Uniforms(activeDisplayMode==ViewportDisplayMode.Lit?ColourWaves.Active(environment,frame.TimeMs):[]);GL.Uniform1(GL.GetUniformLocation(program,"uWaveCount"),waves.Count);if(waves.Count>0){GL.Uniform4(GL.GetUniformLocation(program,"uWaveA"),ColourWaves.MaxWaves,waves.A);GL.Uniform4(GL.GetUniformLocation(program,"uWaveB"),ColourWaves.MaxWaves,waves.B);GL.Uniform3(GL.GetUniformLocation(program,"uWaveGlowColor"),ColourWaves.GlowColor[0],ColourWaves.GlowColor[1],ColourWaves.GlowColor[2]);}}
   GL.Uniform1(GL.GetUniformLocation(program,"uWhiteWorldShadowDepthOffset"),(float)environment.WhiteWorldShadowDepthOffset);GL.Uniform1(GL.GetUniformLocation(program,"uBloodWhiteWorld"),BloodFx.WhiteWorldOff?0:1);SetRasterPaint(environment,frame.TimeMs);
   realmLightingForFrame=!mapPreview&&AbilityData.Available&&AbilityData.LoadBundled().CameraInRealm(frame.Camera,frame.TimeMs);

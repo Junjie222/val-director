@@ -79,14 +79,14 @@ sealed partial class GpuWorldRenderer
  // in it), so a soft reflection fades out at its edges instead of ending on the march's hit/miss boundary.
  // Blood decals for the composite (the world shader's functions, verbatim): white floor reflections thin to a wet sheen over blood.
  const string WhiteSsrBlood="""
-  uniform int uBloodCount;uniform vec4 uBloodA[16],uBloodB[16];uniform bool uBloodWhiteWorld;
+  uniform int uBloodCount;uniform vec4 uBloodA[16],uBloodB[16];uniform bool uBloodWhiteWorld;uniform vec4 uBloodLook;
   float turfHash(vec2 i){return fract(sin(dot(mod(i,4096.0),vec2(127.1,311.7)))*43758.5453);}
   float turfNoise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(turfHash(i),turfHash(i+vec2(1,0)),f.x),mix(turfHash(i+vec2(0,1)),turfHash(i+vec2(1,1)),f.x),f.y);}
   float blood(vec3 p,vec3 n){float cover=0.0;for(int i=0;i<uBloodCount;i++){vec3 N=uBloodB[i].xyz;if(dot(n,N)<0.55)continue;vec3 d=p-uBloodA[i].xyz;float h=dot(d,N);if(abs(h)>12.0)continue;
    vec3 t=d-N*h;float r=length(t);float R=uBloodA[i].w;if(r>R*1.6)continue;float kind=floor(uBloodB[i].w/10.0);float s=uBloodB[i].w-kind*10.0;
-   vec3 u=normalize(cross(N,abs(N.z)<0.9?vec3(0.0,0.0,1.0):vec3(1.0,0.0,0.0)));vec2 q=vec2(dot(t,u),dot(t,cross(N,u)))+uBloodA[i].xy*0.37;float e;
+   vec3 u=normalize(cross(N,abs(N.z)<0.9?vec3(0.0,0.0,1.0):vec3(1.0,0.0,0.0)));vec2 q=vec2(dot(t,u),dot(t,cross(N,u)))+uBloodA[i].xy*0.37+uBloodLook.xy;float e;
    if(kind<0.5){float rim=turfNoise(q/9.0)*0.55+turfNoise(q/3.0)*0.2;e=1.0-smoothstep(R*(0.62+rim)-4.0,R*(0.62+rim),r);}
-   else{float blob=turfNoise(q/2.6)*0.7+turfNoise(q/0.9)*0.3;float fall=1.0-smoothstep(0.1*R,R*1.3,r);e=smoothstep(0.78-0.5*fall,0.84-0.5*fall,blob);}
+   else{float blob=turfNoise(q/(2.6*uBloodLook.w))*0.7+turfNoise(q/(0.9*uBloodLook.w))*0.3;float fall=1.0-smoothstep(0.1*R,R*1.3,r);float dense=(uBloodLook.z-0.5)*0.7;e=smoothstep(0.78-0.5*fall-dense,0.84-0.5*fall-dense,blob);}
    cover=max(cover,e*s);}
    return cover;}
   """;
@@ -175,7 +175,7 @@ sealed partial class GpuWorldRenderer
   GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer,draw);GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,read);GL.Viewport(0,0,width,height);
   GL.UseProgram(whiteSsrCompositeProgram);SetCamera(whiteSsrCompositeProgram,frame.Camera,width,height,out _);int C(string n)=>AtmLoc(whiteSsrCompositeProgram,n);
   GL.Uniform1(C("uOverWorld"),playersOverWorld?1:0);GL.Uniform1(C("uSsrDepth"),18);GL.Uniform1(C("uWorldDepth"),19);GL.Uniform1(C("uHit"),20);GL.Uniform1(C("uInfo"),21);GL.Uniform2(C("uBuf"),(float)bw,(float)bh);
-  GL.Uniform1(C("uWhiteReflect"),(float)amount);var bloodOn=!BloodFx.WhiteWorldOff&&bloodUniforms.Count>0;GL.Uniform1(C("uBloodWhiteWorld"),bloodOn?1:0);GL.Uniform1(C("uBloodCount"),bloodOn?bloodUniforms.Count:0);if(bloodOn){GL.Uniform4(C("uBloodA"),BloodFx.MaxDecals,bloodUniforms.A);GL.Uniform4(C("uBloodB"),BloodFx.MaxDecals,bloodUniforms.B);}GL.Uniform1(C("uWhiteSoftness"),(float)softness);GL.Uniform1(C("uMaxBufLod"),(float)(whiteBufLevels-1));
+  GL.Uniform1(C("uWhiteReflect"),(float)amount);var bloodOn=!BloodFx.WhiteWorldOff&&bloodUniforms.Count>0;GL.Uniform1(C("uBloodWhiteWorld"),bloodOn?1:0);GL.Uniform1(C("uBloodCount"),bloodOn?bloodUniforms.Count:0);if(bloodOn){GL.Uniform4(C("uBloodA"),BloodFx.MaxDecals,bloodUniforms.A);GL.Uniform4(C("uBloodB"),BloodFx.MaxDecals,bloodUniforms.B);GL.Uniform4(C("uBloodLook"),1,bloodLook);}GL.Uniform1(C("uWhiteSoftness"),(float)softness);GL.Uniform1(C("uMaxBufLod"),(float)(whiteBufLevels-1));
   GL.Enable(EnableCap.Blend);GL.BlendFuncSeparate(BlendingFactorSrc.SrcAlpha,BlendingFactorDest.OneMinusSrcAlpha,BlendingFactorSrc.Zero,BlendingFactorDest.One);
   GL.DrawArrays(PrimitiveType.Triangles,0,3);LastWhiteReflectionPasses++;
   GL.BlendFunc(BlendingFactor.SrcAlpha,BlendingFactor.OneMinusSrcAlpha);if(!blend)GL.Disable(EnableCap.Blend);if(cull)GL.Enable(EnableCap.CullFace);if(depth)GL.Enable(EnableCap.DepthTest);GL.DepthMask(true);GL.BindVertexArray(0);GL.UseProgram(program);ResetDrawState();

@@ -39,7 +39,7 @@ static class BloodWhiteWorldVerification
   Check(Before(world,"vec3 white=vec3(0.75+1.5*light/(1.0+light));","wv*=bloodStain(bloodCover,waveDesat);")&&Before(world,"wv*=bloodStain(bloodCover,waveDesat);","outColor.rgb=mix(outColor.rgb,wv,uWhiteWorldAmount);"),"Raster stains the white target after the white-world treatment is computed");
   Check(world.Contains("if(uBloodWhiteWorld&&bloodCover>0.0)wv*=bloodStain(bloodCover,waveDesat);",StringComparison.Ordinal),"Raster stains only blood pixels and only with the switch on (other frames are untouched)");
   var stain=Between(world,"vec3 bloodStain(","}");
-  Check(stain.Contains("vec3(0.42,0.035,0.04)",StringComparison.Ordinal)&&world.Contains("outColor.rgb*=mix(vec3(1.0),vec3(0.42,0.035,0.04),b)",StringComparison.Ordinal),"The white-world stain is the same red the map's blood uses");
+  Check(stain.Contains("uBloodStain",StringComparison.Ordinal)&&world.Contains("outColor.rgb*=mix(vec3(1.0),uBloodStain,b)",StringComparison.Ordinal)&&BloodFx.Stain(new CompositionSettings()).SequenceEqual(new[]{.42f,.035f,.04f}),"The white-world stain is the same colour the map's blood uses (the original red by default)");
   Check(stain.Length>0&&stain==Between(trace,"vec3 bloodStain(","}"),"Raster and tracer share one stain function (colour-wave drain included)");
   // Tracer: the camera hit's coverage carried to the white-map treatment.
   Check(trace.Contains("uniform bool uBloodWhiteWorld;",StringComparison.Ordinal)&&trace.Contains("if(whiteHere&&bounce==0&&uBloodWhiteWorld)whiteBlood=b;",StringComparison.Ordinal),"Tracer records blood coverage on camera-visible white map hits");

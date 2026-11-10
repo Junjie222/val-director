@@ -35,6 +35,16 @@ sealed record CompositionSettings
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public bool PlayerOverlap {get;init;}
  public double BloodAmount {get;init;}=1;
  public double BloodHoldS {get;init;}=20;
+ // Blood look. Pool and splatter sizes multiply Blood amount (0 removes that part); density is how much of the splatter's area is
+ // covered; droplet size scales the blotches; reach is how far behind the victim a surface may be to catch the splatter; the seed
+ // changes the pattern. The colour is the stain the blood multiplies into the lit surface. Defaults draw the original blood.
+ public double BloodPoolSize {get;init;}=1;
+ public double BloodSplatterSize {get;init;}=1;
+ public double BloodSplatterDensity {get;init;}=.5;
+ public double BloodDropletSize {get;init;}=1;
+ public double BloodSplatterReachM {get;init;}=3.2;
+ public int BloodSeed {get;init;}
+ public double BloodRed {get;init;}=.42;public double BloodGreen {get;init;}=.035;public double BloodBlue {get;init;}=.04;
  // Storm cues: 0 = lightning on its timer; 1-3 = strikes on recorded kills (every kill, headshots, multi-kills). See StormCues.
  public int LightningCue {get;init;}
  [JsonIgnore] internal MovementKeyState? MovementKeys {get;init;}
@@ -196,7 +206,8 @@ sealed record CompositionSettings
   Range(BakedBounce,0,1,nameof(BakedBounce));Range(ShaftAmount,0,20,nameof(ShaftAmount));Range(ShaftScatter,0,.95,nameof(ShaftScatter));Range(ShaftRangeM,5,300,nameof(ShaftRangeM));
   if(DustMotion is <0 or >=4+1)throw new InvalidDataException("Invalid composition DustMotion.");Range(DustSpeed,0,500,nameof(DustSpeed));Range(DustDirection,-180,180,nameof(DustDirection));
   if(FlareAnchor is <0 or >2)throw new InvalidDataException("Invalid composition FlareAnchor.");Range(FlareAnchorX,0,1,nameof(FlareAnchorX));Range(FlareAnchorY,0,1,nameof(FlareAnchorY));Range(FlareAnchorWorldX,-1e6,1e6,nameof(FlareAnchorWorldX));Range(FlareAnchorWorldY,-1e6,1e6,nameof(FlareAnchorWorldY));Range(FlareAnchorWorldZ,-1e6,1e6,nameof(FlareAnchorWorldZ));
-  Range(BloodAmount,.2,3,nameof(BloodAmount));Range(BloodHoldS,0,600,nameof(BloodHoldS));
+  Range(BloodAmount,0,3,nameof(BloodAmount));Range(BloodHoldS,0,600,nameof(BloodHoldS));Range(BloodPoolSize,0,3,nameof(BloodPoolSize));Range(BloodSplatterSize,0,3,nameof(BloodSplatterSize));Range(BloodSplatterDensity,0,1,nameof(BloodSplatterDensity));Range(BloodDropletSize,.25,4,nameof(BloodDropletSize));Range(BloodSplatterReachM,.5,20,nameof(BloodSplatterReachM));
+  if(BloodSeed is <0 or >99999)throw new InvalidDataException("Invalid composition BloodSeed.");Range(BloodRed,0,1,nameof(BloodRed));Range(BloodGreen,0,1,nameof(BloodGreen));Range(BloodBlue,0,1,nameof(BloodBlue));
   if(LightningCue is <0 or >3)throw new InvalidDataException("Invalid composition lightning cue.");
   if(ColourWaveMode is <0 or >1)throw new InvalidDataException("Invalid composition colour wave mode.");Range(ColourWaveRest,0,1,nameof(ColourWaveRest));Range(ColourWaveSpeed,.5,60,nameof(ColourWaveSpeed));Range(ColourWaveReachM,1,200,nameof(ColourWaveReachM));Range(ColourWaveSoftnessM,.1,20,nameof(ColourWaveSoftnessM));Range(ColourWaveHoldS,0,600,nameof(ColourWaveHoldS));Range(ColourWaveGlow,0,4,nameof(ColourWaveGlow));
   if(FlowerSpecies is <0 or >4||FlowerSeed is <0 or >99999)throw new InvalidDataException("Invalid composition flower bloom.");Range(FlowerReachM,.3,8,nameof(FlowerReachM));Range(FlowerGrowSpeed,.1,5,nameof(FlowerGrowSpeed));Range(FlowerDensity,0,1,nameof(FlowerDensity));Range(FlowerSize,.3,3,nameof(FlowerSize));Range(FlowerHoldS,0,600,nameof(FlowerHoldS));
@@ -220,7 +231,8 @@ sealed record CompositionSettings
  // Fields added by the atmosphere pass; like the look-tool fields they are written only when they differ from their defaults.
  internal static readonly string[] AtmosphereFields=[nameof(Clouds),nameof(CloudCoverage),nameof(CloudBaseM),nameof(CloudWindSpeed),nameof(CloudWindDirection),nameof(CloudSoftness),nameof(CloudShadows),nameof(Night),nameof(Stars),nameof(MoonSize),
   nameof(Weather),nameof(RainIntensity),nameof(RainWind),nameof(RainWindDirection),nameof(Wetness),nameof(Puddles),nameof(Ripples),nameof(Splashes),nameof(Lightning),nameof(LightningInterval),nameof(LightningStrength),nameof(LightningSeed),nameof(DustMotion),nameof(DustSpeed),nameof(DustDirection),nameof(RainLens),nameof(RainLensAmount),nameof(RainLensDropSize)];
- internal static readonly string[] OptionalFields=[nameof(Blood),nameof(PaintBleached),nameof(PlayerOverlap),nameof(BloodAmount),nameof(BloodHoldS),nameof(LightningCue),nameof(ColourWave),nameof(ColourWaveMode),nameof(ColourWaveRest),nameof(ColourWaveSpeed),nameof(ColourWaveReachM),nameof(ColourWaveSoftnessM),nameof(ColourWaveHoldS),nameof(ColourWaveGlow),nameof(Flowers),nameof(FlowerSpecies),nameof(FlowerReachM),nameof(FlowerGrowSpeed),nameof(FlowerDensity),nameof(FlowerSize),nameof(FlowerHoldS),nameof(FlowerClimbWalls),nameof(FlowerSeed),nameof(LowNoiseSampling),nameof(WhiteWorldAmount),nameof(WhiteWorldShadowDepthOffset),nameof(WhiteWorldReflectionAmount),nameof(WhiteWorldReflectionSoftness),nameof(BlurStrength),..LookToolFields,..AtmosphereFields];
+ internal static readonly string[] BloodLookFields=[nameof(BloodPoolSize),nameof(BloodSplatterSize),nameof(BloodSplatterDensity),nameof(BloodDropletSize),nameof(BloodSplatterReachM),nameof(BloodSeed),nameof(BloodRed),nameof(BloodGreen),nameof(BloodBlue)];
+ internal static readonly string[] OptionalFields=[nameof(Blood),nameof(PaintBleached),nameof(PlayerOverlap),nameof(BloodAmount),nameof(BloodHoldS),..BloodLookFields,nameof(LightningCue),nameof(ColourWave),nameof(ColourWaveMode),nameof(ColourWaveRest),nameof(ColourWaveSpeed),nameof(ColourWaveReachM),nameof(ColourWaveSoftnessM),nameof(ColourWaveHoldS),nameof(ColourWaveGlow),nameof(Flowers),nameof(FlowerSpecies),nameof(FlowerReachM),nameof(FlowerGrowSpeed),nameof(FlowerDensity),nameof(FlowerSize),nameof(FlowerHoldS),nameof(FlowerClimbWalls),nameof(FlowerSeed),nameof(LowNoiseSampling),nameof(WhiteWorldAmount),nameof(WhiteWorldShadowDepthOffset),nameof(WhiteWorldReflectionAmount),nameof(WhiteWorldReflectionSoftness),nameof(BlurStrength),..LookToolFields,..AtmosphereFields];
 }
 
 // Editable text is a draft until commit. Refreshes may update the model without discarding a partial or invalid entry.

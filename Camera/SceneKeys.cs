@@ -12,7 +12,7 @@ namespace ValorantMvm;
 enum SceneKeyKind{Float,Angle,Colour}
 // A channel's switch in the panels: animating it turns that switch on for the project (turns its Environment on when an env.*
 // strip is armed); a switch the user later turns off gates the keys again (Custom sun, Fog, Depth of field, manual focus).
-enum SceneKeyGate{None,Sun,Fog,Lens,Focus,Clouds,Rain,AutoExposure,Flare}
+enum SceneKeyGate{None,Sun,Fog,Lens,Focus,Clouds,Rain,AutoExposure,Flare,Blood,ColourWave}
 sealed record SceneKeyChannel(string Id,string Label,string Group,SceneKeyKind Kind,double Min,double Max,SceneKeyGate Gate,string Mirrors,Func<CompositionSettings,double[]> Read,Func<CompositionSettings,double[],CompositionSettings> Write)
 {
  public int Components=>Kind==SceneKeyKind.Colour?3:1;
@@ -98,8 +98,8 @@ static partial class SceneKeyCatalog
  public static int Order(string id)=>byId.TryGetValue(id,out var c)?c.Order:int.MaxValue;
  // Is the switch that lets this channel act on? (A channel whose switch is off keeps its keys; the panels say why nothing changes.)
  // Fog keys act only on the custom fog: without it (Scene › Reset fog) the renderers draw the map's own fog (GpuSceneEnvironment).
- public static bool GateOpen(CompositionSettings s,SceneKeyChannel c)=>c.Gate switch{SceneKeyGate.Sun=>s.CustomLighting,SceneKeyGate.Fog=>s.CustomFog&&s.FogEnabled,SceneKeyGate.Lens=>s.DepthOfField,SceneKeyGate.Focus=>s.DepthOfField&&!s.AutoFocus,SceneKeyGate.Clouds=>s.Clouds,SceneKeyGate.Rain=>s.Weather==1&&(!LightningChannel(c)||s.Lightning)&&(!LensChannel(c)||s.RainLens),SceneKeyGate.AutoExposure=>s.AutoExposure,SceneKeyGate.Flare=>s.LensFlare,_=>MovementKeyCatalog.GateOpen(s,c)};
- public static string? GateNote(CompositionSettings s,SceneKeyChannel c)=>c.Gate switch{SceneKeyGate.Sun=>"Custom sun is off: the recorded map sun is used",SceneKeyGate.Fog=>s.CustomFog?"Fog is off":"Custom fog is off: the map's own fog is used",SceneKeyGate.Lens=>"Depth of field is off",SceneKeyGate.Focus=>"Continuous centre focus is on (or depth of field is off)",SceneKeyGate.Clouds=>"Clouds are off",SceneKeyGate.Rain=>s.Weather!=1?"Weather is off":LensChannel(c)?"Rain on lens is off":"Lightning is off",SceneKeyGate.AutoExposure=>"Auto exposure is off",SceneKeyGate.Flare=>"Lens flare is off",_=>MovementKeyCatalog.GateNote(s,c)};
+ public static bool GateOpen(CompositionSettings s,SceneKeyChannel c)=>c.Gate switch{SceneKeyGate.Sun=>s.CustomLighting,SceneKeyGate.Fog=>s.CustomFog&&s.FogEnabled,SceneKeyGate.Lens=>s.DepthOfField,SceneKeyGate.Focus=>s.DepthOfField&&!s.AutoFocus,SceneKeyGate.Clouds=>s.Clouds,SceneKeyGate.Rain=>s.Weather==1&&(!LightningChannel(c)||s.Lightning)&&(!LensChannel(c)||s.RainLens),SceneKeyGate.AutoExposure=>s.AutoExposure,SceneKeyGate.Flare=>s.LensFlare,SceneKeyGate.Blood=>s.Blood,SceneKeyGate.ColourWave=>s.ColourWave,_=>MovementKeyCatalog.GateOpen(s,c)};
+ public static string? GateNote(CompositionSettings s,SceneKeyChannel c)=>c.Gate switch{SceneKeyGate.Sun=>"Custom sun is off: the recorded map sun is used",SceneKeyGate.Fog=>s.CustomFog?"Fog is off":"Custom fog is off: the map's own fog is used",SceneKeyGate.Lens=>"Depth of field is off",SceneKeyGate.Focus=>"Continuous centre focus is on (or depth of field is off)",SceneKeyGate.Clouds=>"Clouds are off",SceneKeyGate.Rain=>s.Weather!=1?"Weather is off":LensChannel(c)?"Rain on lens is off":"Lightning is off",SceneKeyGate.AutoExposure=>"Auto exposure is off",SceneKeyGate.Flare=>"Lens flare is off",SceneKeyGate.Blood=>"Blood is off",SceneKeyGate.ColourWave=>"Colour wave is off",_=>MovementKeyCatalog.GateNote(s,c)};
  // Animating a sun or fog channel turns its switch on, as editing the same field does, but starts from what was on screen: the recorded
  // sun's direction at its own strength, the map fog's height, start and colour (its directional inscattering is not carried over).
  // Lens channels are only keyable while their fields are enabled.
@@ -109,7 +109,7 @@ static partial class SceneKeyCatalog
  {
   CustomLighting=from.CustomLighting,SunAzimuth=from.SunAzimuth,SunElevation=from.SunElevation,SunIntensity=from.SunIntensity,SkyIntensity=from.SkyIntensity,SunWarmth=from.SunWarmth,BakedBounce=from.BakedBounce,
   CustomFog=from.CustomFog,FogEnabled=from.FogEnabled,FogDensity=from.FogDensity,FogHeightFalloff=from.FogHeightFalloff,FogHeightCm=from.FogHeightCm,FogStartCm=from.FogStartCm,FogRed=from.FogRed,FogGreen=from.FogGreen,FogBlue=from.FogBlue,
-  Clouds=from.Clouds,Weather=from.Weather,Lightning=from.Lightning,RainLens=from.RainLens,AutoExposure=from.AutoExposure,LensFlare=from.LensFlare
+  Clouds=from.Clouds,Weather=from.Weather,Lightning=from.Lightning,RainLens=from.RainLens,AutoExposure=from.AutoExposure,LensFlare=from.LensFlare,Blood=from.Blood,ColourWave=from.ColourWave
  },from);
  public static CompositionSettings OpenGate(CompositionSettings s,SceneKeyChannel c)
  {
@@ -126,6 +126,8 @@ static partial class SceneKeyCatalog
    case SceneKeyGate.Rain:return s with{Weather=1,Lightning=s.Lightning||LightningChannel(c),RainLens=s.RainLens||LensChannel(c)};
    case SceneKeyGate.AutoExposure:return s with{AutoExposure=true};
    case SceneKeyGate.Flare:return s with{LensFlare=true};
+   case SceneKeyGate.Blood:return s with{Blood=true};
+   case SceneKeyGate.ColourWave:return s with{ColourWave=true};
    default:return MovementKeyCatalog.OpenGate(s,c);
   }
  }

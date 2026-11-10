@@ -131,7 +131,7 @@ static class AtmosphereEdits
   Ripples=from.Ripples,Splashes=from.Splashes,Lightning=from.Lightning,LightningInterval=from.LightningInterval,LightningStrength=from.LightningStrength,LightningSeed=from.LightningSeed,LightningCue=from.LightningCue,RainLens=from.RainLens,RainLensAmount=from.RainLensAmount,RainLensDropSize=from.RainLensDropSize,
   // Flower bloom is scene content, so the same resets keep it.
   Flowers=from.Flowers,FlowerSpecies=from.FlowerSpecies,FlowerReachM=from.FlowerReachM,FlowerGrowSpeed=from.FlowerGrowSpeed,FlowerDensity=from.FlowerDensity,FlowerSize=from.FlowerSize,FlowerHoldS=from.FlowerHoldS,FlowerClimbWalls=from.FlowerClimbWalls,FlowerSeed=from.FlowerSeed,
-  ColourWave=from.ColourWave,ColourWaveMode=from.ColourWaveMode,ColourWaveRest=from.ColourWaveRest,ColourWaveSpeed=from.ColourWaveSpeed,ColourWaveReachM=from.ColourWaveReachM,ColourWaveSoftnessM=from.ColourWaveSoftnessM,ColourWaveHoldS=from.ColourWaveHoldS,ColourWaveGlow=from.ColourWaveGlow,Blood=from.Blood,BloodAmount=from.BloodAmount,BloodHoldS=from.BloodHoldS
+  ColourWave=from.ColourWave,ColourWaveMode=from.ColourWaveMode,ColourWaveRest=from.ColourWaveRest,ColourWaveSpeed=from.ColourWaveSpeed,ColourWaveReachM=from.ColourWaveReachM,ColourWaveSoftnessM=from.ColourWaveSoftnessM,ColourWaveHoldS=from.ColourWaveHoldS,ColourWaveGlow=from.ColourWaveGlow,Blood=from.Blood,BloodAmount=from.BloodAmount,BloodHoldS=from.BloodHoldS,BloodPoolSize=from.BloodPoolSize,BloodSplatterSize=from.BloodSplatterSize,BloodSplatterDensity=from.BloodSplatterDensity,BloodDropletSize=from.BloodDropletSize,BloodSplatterReachM=from.BloodSplatterReachM,BloodSeed=from.BloodSeed,BloodRed=from.BloodRed,BloodGreen=from.BloodGreen,BloodBlue=from.BloodBlue
  };
 }
 

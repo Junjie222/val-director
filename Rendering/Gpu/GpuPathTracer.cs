@@ -116,18 +116,20 @@ sealed partial class GpuWorldRenderer
   vec4 turf(vec3 p,vec3 n){if(n.z<0.6)return vec4(0.0);float edge=turfNoise(p.xy/11.0)*0.6+turfNoise(p.xy/3.5)*0.4;float cover=0.0;for(int i=0;i<uTurfCount;i++){vec3 d=p-uTurf[i].xyz;if(abs(d.z)>30.0)continue;float r=uTurf[i].w;cover=max(cover,1.0-smoothstep(r*0.5,r,length(d.xy)+(edge-0.5)*r*0.6));}
    if(cover<=0.0)return vec4(0.0);float g=turfNoise(p.xy/1.6)*0.5+turfNoise(p.xy/0.55)*0.35+turfNoise(p.xy/7.0)*0.15;vec3 c=mix(vec3(0.060,0.095,0.032),vec3(0.135,0.180,0.060),g);return vec4(mix(c,vec3(dot(c,vec3(0.2126,0.7152,0.0722))),0.2),cover*0.9);}
   uniform int uBloodCount;uniform vec4 uBloodA[16],uBloodB[16];
+  // Scene > Blood look (BloodFx.Look): xy = seed offset, z = splatter density (0.5 = original), w = droplet scale; its stain and traced base colour.
+  uniform vec4 uBloodLook;uniform vec3 uBloodStain,uBloodBase;
   // Blood decals (BloodFx.cs): a floor pool with a noisy rim, or wall splatter blotches thinning toward the edge. w = coverage.
   float blood(vec3 p,vec3 n){float cover=0.0;for(int i=0;i<uBloodCount;i++){vec3 N=uBloodB[i].xyz;if(dot(n,N)<0.55)continue;vec3 d=p-uBloodA[i].xyz;float h=dot(d,N);if(abs(h)>12.0)continue;
    vec3 t=d-N*h;float r=length(t);float R=uBloodA[i].w;if(r>R*1.6)continue;float kind=floor(uBloodB[i].w/10.0);float s=uBloodB[i].w-kind*10.0;
-   vec3 u=normalize(cross(N,abs(N.z)<0.9?vec3(0.0,0.0,1.0):vec3(1.0,0.0,0.0)));vec2 q=vec2(dot(t,u),dot(t,cross(N,u)))+uBloodA[i].xy*0.37;float e;
+   vec3 u=normalize(cross(N,abs(N.z)<0.9?vec3(0.0,0.0,1.0):vec3(1.0,0.0,0.0)));vec2 q=vec2(dot(t,u),dot(t,cross(N,u)))+uBloodA[i].xy*0.37+uBloodLook.xy;float e;
    if(kind<0.5){float rim=turfNoise(q/9.0)*0.55+turfNoise(q/3.0)*0.2;e=1.0-smoothstep(R*(0.62+rim)-4.0,R*(0.62+rim),r);}
-   else{float blob=turfNoise(q/2.6)*0.7+turfNoise(q/0.9)*0.3;float fall=1.0-smoothstep(0.1*R,R*1.3,r);e=smoothstep(0.78-0.5*fall,0.84-0.5*fall,blob);}
+   else{float blob=turfNoise(q/(2.6*uBloodLook.w))*0.7+turfNoise(q/(0.9*uBloodLook.w))*0.3;float fall=1.0-smoothstep(0.1*R,R*1.3,r);float dense=(uBloodLook.z-0.5)*0.7;e=smoothstep(0.78-0.5*fall-dense,0.84-0.5*fall-dense,blob);}
    cover=max(cover,e*s);}
    return cover;}
   // Blood over White world (MVM_BLOOD_WHITE_WORLD_OFF=1 = bleached): the same red stain the map's blood uses, multiplied into the white
   // target so it keeps the white map's shading; a colour-wave drain greys it like everything else.
   uniform bool uBloodWhiteWorld;
-  vec3 bloodStain(float b,float drain){vec3 s=mix(vec3(1.0),vec3(0.42,0.035,0.04),b);return mix(s,vec3(dot(s,vec3(0.2126,0.7152,0.0722))),drain);}
+  vec3 bloodStain(float b,float drain){vec3 s=mix(vec3(1.0),uBloodStain,b);return mix(s,vec3(dot(s,vec3(0.2126,0.7152,0.0722))),drain);}
   """+PaintTraceGlsl+"""
   // Colour wave (ColourWaves.cs): x = how much to desaturate, y = front glow at a world position. Waves arrive newest first; in Colour returns
   // the newest kill alone sets the grey (it supersedes older ones), in Colour drains every wave adds its grey sphere. The glow is a thin rim.
@@ -534,7 +536,7 @@ sealed partial class GpuWorldRenderer
     if(bounce==1&&uWhiteReflectFix&&whiteWorldReflection>0.0)reflectWhite=whiteHere;
     if(whiteHere){base=mix(base,vec3(1.0),uWhiteWorldAmount);if(bounce==0){whiteWorldHit=true;whiteBlood=0.0;}}
     if(uTurfCount>0&&tr.w<uint(uTurfWorldMaterials)&&!(m.info.x>=5.0&&m.info.x<7.5)){vec4 t=turf(p,ng);base=mix(base,t.rgb,t.w);}
-    if(uBloodCount>0&&tr.w<uint(uTurfWorldMaterials)&&!(m.info.x>=5.0&&m.info.x<7.5)){float b=blood(p,ng);base=mix(base,vec3(0.09,0.004,0.005),b);if(whiteHere&&bounce==0&&uBloodWhiteWorld)whiteBlood=b;}
+    if(uBloodCount>0&&tr.w<uint(uTurfWorldMaterials)&&!(m.info.x>=5.0&&m.info.x<7.5)){float b=blood(p,ng);base=mix(base,uBloodBase,b);if(whiteHere&&bounce==0&&uBloodWhiteWorld)whiteBlood=b;}
     #ifdef MVM_PAINT
     // Spray paint on map surfaces (GpuSprayPaint.cs): the linear paint colour replaces the albedo; a camera hit on the white map keeps it for the white target.
     if(whiteHere&&bounce==0)whitePaint=vec4(0.0);
@@ -1225,7 +1227,7 @@ sealed partial class GpuWorldRenderer
   GL.UseProgram(activeTraceProgram);int U(string n)=>TraceUniform(activeTraceProgram,n);
   GL.Uniform1(U("uWhiteWorldAmount"),(float)lens.WhiteWorldAmount);
   {var turf=FlowerBloom.TurfUniforms(FlowerBloom.Turf(BloomSettings(lens),frame.TimeMs));GL.Uniform1(U("uTurfCount"),turf.Count);GL.Uniform1(U("uTurfWorldMaterials"),worldMats);
-   var blood=BloodFx.Uniforms(BloodFx.Active(lens,frame.TimeMs));GL.Uniform1(U("uBloodCount"),blood.Count);if(blood.Count>0){GL.Uniform4(U("uBloodA"),BloodFx.MaxDecals,blood.A);GL.Uniform4(U("uBloodB"),BloodFx.MaxDecals,blood.B);}if(turf.Count>0)GL.Uniform4(U("uTurf"),FlowerBloom.MaxTurf,turf.Data);}
+   var blood=BloodFx.Uniforms(BloodFx.Active(lens,frame.TimeMs));GL.Uniform1(U("uBloodCount"),blood.Count);if(blood.Count>0){GL.Uniform4(U("uBloodA"),BloodFx.MaxDecals,blood.A);GL.Uniform4(U("uBloodB"),BloodFx.MaxDecals,blood.B);GL.Uniform4(U("uBloodLook"),1,BloodFx.Look(lens));GL.Uniform3(U("uBloodStain"),1,BloodFx.Stain(lens));GL.Uniform3(U("uBloodBase"),1,BloodFx.TracedBase(lens));}if(turf.Count>0)GL.Uniform4(U("uTurf"),FlowerBloom.MaxTurf,turf.Data);}
   {var waves=ColourWaves.Uniforms(ColourWaves.Active(lens,frame.TimeMs));GL.Uniform1(U("uWaveCount"),waves.Count);if(waves.Count>0){GL.Uniform4(U("uWaveA"),ColourWaves.MaxWaves,waves.A);GL.Uniform4(U("uWaveB"),ColourWaves.MaxWaves,waves.B);GL.Uniform3(U("uWaveGlowColor"),ColourWaves.GlowColor[0],ColourWaves.GlowColor[1],ColourWaves.GlowColor[2]);}}
   GL.Uniform1(U("uWhiteWorldShadowDepthOffset"),(float)lens.WhiteWorldShadowDepthOffset);
   GL.Uniform1(U("uWhiteWorldReflectionAmount"),(float)lens.WhiteWorldReflectionAmount);

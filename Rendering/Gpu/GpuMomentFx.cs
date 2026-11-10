@@ -8,7 +8,7 @@ sealed partial class GpuWorldRenderer
  readonly Dictionary<string,MomentGpu> momentGpu=[];readonly List<(RecordedPlayers.Part Part,GpuMesh Mesh)> momentParts=[];
  internal int LastMomentTriangles {get;private set;}
  // Grass-ground patches set for this frame (FlowerBloom.Turf); props and dropped weapons are drawn with none.
- int turfCount,bloodCount;(int Count,float[] A,float[] B) bloodUniforms=(0,[],[]);
+ int turfCount,bloodCount;(int Count,float[] A,float[] B) bloodUniforms=(0,[],[]);float[] bloodLook=[0,0,.5f,1];
  static FlowerBloom.Settings? BloomSettings(CompositionSettings settings)=>FlowerBloom.From(settings);
  void PrepareMoments(CompositionSettings settings,long time)
  {

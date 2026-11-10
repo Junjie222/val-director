@@ -34,7 +34,7 @@ static class SceneKeysVerification
   {
    // ================= CPU: sampling (endpoint holds and SceneKeyframeMath interpolation)
    var b=new CompositionSettings();
-   Require(SceneKeyCatalog.All.Length==67+MovementKeyCatalog.All.Length&&SceneKeyCatalog.All.Select(c=>c.Id).Distinct().Count()==SceneKeyCatalog.All.Length,"Scene key catalog contains 67 Scene/Look properties plus movement channels, each with a unique id");
+   Require(SceneKeyCatalog.All.Length==80+MovementKeyCatalog.All.Length&&SceneKeyCatalog.All.Select(c=>c.Id).Distinct().Count()==SceneKeyCatalog.All.Length,"Scene key catalog contains 80 Scene/Look properties plus movement channels, each with a unique id");
    bool Accepted(CompositionSettings s){try{s.Validate();return true;}catch(InvalidDataException){return false;}}
    var rangeMisses=SceneKeyCatalog.All.Where(c=>!c.Id.StartsWith("pov.",StringComparison.Ordinal)&&!c.Id.StartsWith("smooth.",StringComparison.Ordinal)).Where(c=>!new[]{c.Min,c.Max}.All(v=>{var arr=Enumerable.Repeat(v,c.Components).ToArray();var s=c.Write(b,arr);return Accepted(s)&&c.Same(c.Read(s),arr);})||new[]{c.Min-Math.Max(1e-9,Math.Abs(c.Min)*1e-9),c.Max+Math.Max(1e-9,Math.Abs(c.Max)*1e-9)}.Any(v=>Accepted(c.Write(b,Enumerable.Repeat(v,c.Components).ToArray())))).Select(c=>c.Id).ToArray();
    stats["RangeMisses"]=rangeMisses;Require(rangeMisses.Length==0,"Every property's range is exactly the range CompositionSettings accepts: both ends are accepted and round-trip, and a value just past either end is refused");
@@ -110,7 +110,7 @@ static class SceneKeysVerification
    var match=MatchData.LoadBundled();var scene=w.SceneEnvironment;var look=w.Composition;
    // ---- key toggles on every animatable row
    var sceneToggles=Find<KeyToggle>(scene).ToArray();var lookToggles=Find<KeyToggle>(look).ToArray();
-   Require(sceneToggles.Length==37&&lookToggles.Length==22&&sceneToggles.Concat(lookToggles).All(t=>t.Parent is Grid g&&Grid.GetColumn(t)==2&&g.ColumnDefinitions.Count==3),"Every Scene (37) and Look (22) animatable property row has a key toggle in its own right-hand column");
+   Require(sceneToggles.Length==50&&lookToggles.Length==28&&sceneToggles.Concat(lookToggles).All(t=>t.Parent is Grid g&&Grid.GetColumn(t)==2&&g.ColumnDefinitions.Count==3),"Every Scene (50) and Look (28) animatable property row has a key toggle in its own right-hand column");
    Require(sceneToggles.Concat(lookToggles).All(t=>t.Mark==KeyMark.None)&&w.Timeline.SceneLaneCountForChecks==0&&!w.Dirty,"A new project has nothing animated and no Scene keys lane");
    Require(Find<FrameworkElement>(scene).Any(e=>e.Name=="SceneKeysSection")&&!Find<TextBlock>(scene).Any(t=>t.Text.Length>140),"The Scene page opens with a compact Scene keys section (status, Key all, Remove all, Time of day) and no help-text block");
    var scroller=Find<ScrollViewer>(w).FirstOrDefault(s=>s.Name=="TimelineScroller");

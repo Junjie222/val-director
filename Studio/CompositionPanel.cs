@@ -12,6 +12,8 @@ sealed class CompositionPanel : StackPanel
  readonly List<Action<CompositionSettings>> refresh=[];readonly List<ValueField> fields=[];
  readonly Func<CompositionSettings> get;readonly Action<CompositionSettings> set;readonly SceneKeyRows keys;bool updating;readonly PresetBar presets;readonly Segmented aid;int focusAid;
  Button? gunFocusButton;
+ // The amount the World style header switch brings back.
+ double lastWhite=1;
  public event EventHandler? SettingsChanged;public event Action<int>? FocusAidChanged;public event Action? FocusSelectedPlayerRequested,FocusGunRequested;public event Action<string>? Message;
  internal event Action<CompositionSettings,CompositionSettings>? PresetApplied;
  internal Func<string,string,string?> PresetPrompt {get;set;}=(title,value)=>null;internal Func<string,bool> PresetConfirm {get;set;}=_=>true;
@@ -87,8 +89,10 @@ sealed class CompositionPanel : StackPanel
   Field(colour,"Contrast","CompositionContrast","look.contrast",0,2,.01,2,"",s=>s.Contrast,(s,v)=>s with{Contrast=v});
   Field(colour,"Saturation","CompositionSaturation","look.saturation",0,2,.01,2,"",s=>s.Saturation,(s,v)=>s with{Saturation=v});
   // ---- world style: this changes world materials before lighting, leaving character and weapon materials in colour.
+  var useWhite=new CheckBox{Name="CompositionWhiteWorldEnabled",Focusable=false,ToolTip="White world on or off (off sets it to 0; on brings the last amount back)"};
+  useWhite.Checked+=(s,e)=>Change(v=>v.WhiteWorldAmount>0?v:v with{WhiteWorldAmount=lastWhite});useWhite.Unchecked+=(s,e)=>Change(v=>{if(v.WhiteWorldAmount>0)lastWhite=v.WhiteWorldAmount;return v with{WhiteWorldAmount=0};});refresh.Add(s=>useWhite.IsChecked=s.WhiteWorldAmount>0);
   var worldStyle=Props.Section(this,"World style",true,"LookWorldStyleSection",()=>Shown().WhiteWorldAmount>0?"White world "+N(Shown().WhiteWorldAmount*100,"0")+"%":"Original map",
-   ()=>ChangeValues(s=>s with{WhiteWorldAmount=0,WhiteWorldShadowDepthOffset=0,WhiteWorldReflectionAmount=0,WhiteWorldReflectionSoftness=0,PaintBleached=false,PlayerOverlap=false}),()=>Capture().WhiteWorldAmount!=0||Capture().WhiteWorldShadowDepthOffset!=0||Capture().WhiteWorldReflectionAmount!=0||Capture().WhiteWorldReflectionSoftness!=0||Capture().PaintBleached||Capture().PlayerOverlap);
+   ()=>ChangeValues(s=>s with{WhiteWorldAmount=0,WhiteWorldShadowDepthOffset=0,WhiteWorldReflectionAmount=0,WhiteWorldReflectionSoftness=0,PaintBleached=false,PlayerOverlap=false}),()=>Capture().WhiteWorldAmount!=0||Capture().WhiteWorldShadowDepthOffset!=0||Capture().WhiteWorldReflectionAmount!=0||Capture().WhiteWorldReflectionSoftness!=0||Capture().PaintBleached||Capture().PlayerOverlap,useWhite);
   Field(worldStyle,"White world","CompositionWhiteWorldAmount","look.white-world",0,1,.01,2,"",s=>s.WhiteWorldAmount,(s,v)=>s with{WhiteWorldAmount=v},"Fade the map and sky toward white while players, weapons, blood and effects keep their colours. Map lighting, normals and shadows keep a sense of depth. Use the diamond to key 0 before a kill and 1 after it; add a final key to keep the look until the end of the shot.");
   Field(worldStyle,"Shadow depth","CompositionWhiteWorldShadowDepth","look.white-world-shadow-depth",0,2,.05,2,"×",s=>1+s.WhiteWorldShadowDepthOffset,(s,v)=>s with{WhiteWorldShadowDepthOffset=v-1},"White-map shading: 0 = flat white, 1 = the original depth, 2 = deeper shadows. Acts only while White world is above zero; players, weapons and effects keep their materials. The diamond animates this control independently.");
   Field(worldStyle,"Floor reflections","CompositionWhiteWorldReflections","look.white-world-reflections",0,1,.01,2,"",s=>s.WhiteWorldReflectionAmount,(s,v)=>s with{WhiteWorldReflectionAmount=v},"Glossy reflections on upward-facing map surfaces while White world is active. Players and weapons keep their colours in the reflection. The Lit viewport and Fast renders reflect what is on screen; path-traced renders trace the whole scene.");
@@ -110,9 +114,11 @@ sealed class CompositionPanel : StackPanel
   var seed=Field(finish,"Grain seed","CompositionGrainSeed",0,99999,1,0,"",s=>s.GrainSeed,(s,v)=>s with{GrainSeed=(int)Math.Round(v)},"Changes the grain pattern; the same seed renders the same grain every time");
   refresh.Add(s=>{grainType.Selected=s.GrainColour?1:0;grainType.IsEnabled=s.GrainAmount>0;grainSize.IsEnabled=s.GrainAmount>0;seed.IsEnabled=s.GrainAmount>0;});
   // ---- lens flare
+  var flare=new CheckBox{Name="CompositionLensFlare",Focusable=false,ToolTip="Lens flare: ghosts, halo and an anamorphic streak from the sun and small bright lights. An authored effect, not VALORANT's: the map's post-process volumes do not turn a lens flare on."};
+  flare.Checked+=(s,e)=>Change(v=>v with{LensFlare=true});flare.Unchecked+=(s,e)=>Change(v=>v with{LensFlare=false});
   var lens=Props.Section(this,"Lens",false,"LookFlareSection",()=>{var s=Shown();return !s.LensFlare?"No flare":Join([s.ClassicFlare?"Classic":"",N(s.FlareIntensity,"0.00")+"×",s.FlareGhosts>0?s.FlareGhosts+" ghosts":"",s.FlareHalo>0?"halo":"",s.FlareStreak>0?"streak":"",LensFlareMath.Tints[s.FlareTint].Name.ToLowerInvariant()],"Flare");},
-   ()=>ChangeValues(ResetFlare),()=>{var s=Capture();return ResetFlare(s)!=s;});
-  var flare=Props.Toggle(lens,"Lens flare","CompositionLensFlare",on=>Change(v=>v with{LensFlare=on}),"Ghosts, halo and an anamorphic streak from the sun and small bright lights. An authored effect, not VALORANT's: the map's post-process volumes do not turn a lens flare on.");refresh.Add(s=>flare.IsChecked=s.LensFlare);
+   ()=>ChangeValues(ResetFlare),()=>{var s=Capture();return ResetFlare(s)!=s;},flare);
+  refresh.Add(s=>flare.IsChecked=s.LensFlare);
   var looks=new System.Windows.Controls.Primitives.UniformGrid{Columns=2};for(var i=0;i<FlarePresets.Length;i++){var p=FlarePresets[i];var b=Props.Command(p.Name,"CompositionFlarePreset"+i,()=>Change(p.Apply),p.Name+" flare: resets the flare controls to this look");b.Margin=new(0,0,3,3);b.Padding=new(2,3,2,3);b.FontSize=11.5;looks.Children.Add(b);}
   Props.KeyRow(lens,"Look",looks,null);
   var flareFields=new List<FrameworkElement>{looks};
@@ -134,9 +140,11 @@ sealed class CompositionPanel : StackPanel
   refresh.Add(s=>{foreach(var f in flareFields)f.IsEnabled=s.LensFlare;});
   lens.Children.Add(Props.Note("Classic keeps flare strength independent of exposure. Use a Screen point or World point anchor to place a flare directly. Aim the Sun anchor toward the visible sun; a flat bright sky alone does not create a flare."));
   // ---- depth of field (path traced) and its viewport-only focus aids
+  var dof=new CheckBox{Name="CompositionDepthOfField",Focusable=false,ToolTip="Depth of field: lens blur. Fast depth-based preview in Lit; physical lens sampling in Rendered and traced renders"};
+  dof.Checked+=(s,e)=>Change(v=>v with{DepthOfField=true});dof.Unchecked+=(s,e)=>Change(v=>v with{DepthOfField=false});
   var dofBody=Props.Section(this,"Depth of field",false,"LookLensSection",()=>{var s=Shown();return !s.DepthOfField?"Off":"f/"+N(s.ApertureFStop,"0.0")+" · "+(s.AutoFocus?"centre auto":"manual "+N(s.FocusDistanceCm/100,s.FocusDistanceCm<100?"0.000":"0.0")+" m")+(s.BlurStrength!=1?" · "+N(s.BlurStrength,"0.#")+"×":"")+(focusAid>0?" · aid":"");},
-   ()=>ChangeValues(ResetDepth),()=>{var s=Capture();return ResetDepth(s)!=s;});
-  var dof=Props.Toggle(dofBody,"Depth of field","CompositionDepthOfField",on=>Change(v=>v with{DepthOfField=on}),"Lens blur: fast depth-based preview in Lit; physical lens sampling in Rendered and traced renders");refresh.Add(s=>dof.IsChecked=s.DepthOfField);
+   ()=>ChangeValues(ResetDepth),()=>{var s=Capture();return ResetDepth(s)!=s;},dof);
+  refresh.Add(s=>dof.IsChecked=s.DepthOfField);
   var auto=Props.Toggle(dofBody,"Continuous centre focus","CompositionAutoFocus",on=>Change(v=>v with{AutoFocus=on}),"Continuously follows world depth at the centre of the screen. The manual distance is ignored while this is on. Focus gun switches to manual focus.");refresh.Add(s=>{auto.IsChecked=s.AutoFocus;auto.IsEnabled=s.DepthOfField;});
   var distance=Field(dofBody,"Focus distance","CompositionFocusDistance","lens.focus",.1,1000,.001,3,"m",s=>s.FocusDistanceCm/100,(s,v)=>s with{FocusDistanceCm=v*100},"Manual forward distance from the camera. A first-person weapon is usually about 0.3–0.8 m away. Drag for centimetres, hold Shift for millimetres, or type a distance.");distance.DragUnitsPerPixel=.01;refresh.Add(s=>distance.IsEnabled=s.DepthOfField&&!s.AutoFocus);
   var gunFocus=gunFocusButton=Props.Command("Focus gun","CompositionFocusGun",()=>FocusGunRequested?.Invoke(),"Switch to manual focus at the actual visible first-person weapon and hands. This keeps their main surfaces in focus and lets the distant world blur.");Props.Row(dofBody,"POV focus",gunFocus);refresh.Add(s=>gunFocus.IsEnabled=s.DepthOfField&&CanFocusGun());
