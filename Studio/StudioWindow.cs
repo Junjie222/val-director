@@ -108,7 +108,7 @@ sealed partial class StudioWindow : Window
    Item("Previous key",G(KeyAction.PreviousKey),()=>JumpKey(-1)),Item("Next key",G(KeyAction.NextKey),()=>JumpKey(1)),new Separator(),Item("New campath","",()=>editor.NewShot()),Item("Duplicate campath","",()=>editor.Duplicate()),Item("Rename campath…","",RenameCampath),Item("Delete campath","",()=>editor.DeleteActive()),
    new Separator(),Item("Key animated scene properties",G(KeyAction.KeyScene),KeyAllScene),Item("Remove all scene keys","",()=>{if(sceneKeys.Tracks.Count>0&&(NativePlacement.Offscreen||MessageBox.Show(this,$"Stop animating every Scene and Look property? This removes {sceneKeys.KeyCount} keys. Undo restores them.","Remove all scene keys",MessageBoxButton.OKCancel,MessageBoxImage.Question)==MessageBoxResult.OK))sceneKeys.RemoveAll();}),
    new Separator(),Item("Controls & keybinds…","F1",ShowKeybinds));
-  Top("View",Item("Shot camera","",()=>SetTab(0)),Item("Player camera","",()=>SetTab(1)),Item("Shot camera from this player's view","",TakeOverFromPlayer),Item("Level view",G(KeyAction.LevelView),LevelLiveView),new Separator(),Item("Fly mode / hide panels","Tab",ToggleUi),CleanPlaybackMenu(),Item("Fit timeline to this round","F",FitRound),Item("Show every player's row","",()=>seq.PlayersExpanded=!seq.PlayersExpanded),Item("Show POV coverage","",()=>seq.CoverageVisible=!seq.CoverageVisible),Item("Show match events","",()=>seq.AllKillsVisible=!seq.AllKillsVisible),Item("Show moments","",()=>seq.MomentsVisible=!seq.MomentsVisible),new Separator(),Item("Outliner","",()=>{outlinerShown=!outlinerShown;SyncPanelSizes();}),Item("Properties","",()=>{propertiesShown=!propertiesShown;SyncPanelSizes();}));
+  Top("View",Item("Shot camera","",()=>SetTab(0)),Item("Player camera","",()=>SetTab(1)),Item("Shot camera from this player's view","",TakeOverFromPlayer),Item("Camera graph","",ToggleGraph),Item("Level view",G(KeyAction.LevelView),LevelLiveView),new Separator(),Item("Fly mode / hide panels","Tab",ToggleUi),CleanPlaybackMenu(),Item("Fit timeline to this round","F",FitRound),Item("Show every player's row","",()=>seq.PlayersExpanded=!seq.PlayersExpanded),Item("Show POV coverage","",()=>seq.CoverageVisible=!seq.CoverageVisible),Item("Show match events","",()=>seq.AllKillsVisible=!seq.AllKillsVisible),Item("Show moments","",()=>seq.MomentsVisible=!seq.MomentsVisible),new Separator(),Item("Outliner","",()=>{outlinerShown=!outlinerShown;SyncPanelSizes();}),Item("Properties","",()=>{propertiesShown=!propertiesShown;SyncPanelSizes();}));
    var screens=new MenuItem{Header="Add screen"};foreach(var (label,model) in new[]{("CRT TV",ScreenSettings.Crt),("Flat screen",ScreenSettings.Flat),("Floating panel",ScreenSettings.Panel)})screens.Items.Add(Item(label,"",()=>{properties.Select("scene");objectPanel?.AddScreen(model);}));
    screens.Items.Add(Item("Screen from your model (.glb)…","",()=>{properties.Select("scene");objectPanel?.AddCustomScreenFromMenu();}));
    Top("Scene",Item("Add spotlight","",()=>{properties.Select("scene");objectPanel?.Add("spot");}),Item("Add downward spotlight","",()=>{properties.Select("scene");objectPanel?.AddDownwardSpotlight();}),screens,new Separator(),Item("Paint tool",G(KeyAction.PaintTool),TogglePaintTool),Item("New spray group","",()=>{properties.Select("scene");objectPanel?.NewPaintGroup();}),Item("Image spray…","",()=>{properties.Select("scene");if(tab!=0)SetTab(0);objectPanel?.ChooseBrushImage();}),new Separator(),Item("Scene objects","",()=>{properties.Select("scene");objectPanel?.OpenEditor();}));
@@ -248,11 +248,12 @@ sealed partial class StudioWindow : Window
   tracks.Click+=(s,e)=>{trackMenu.PlacementTarget=tracks;trackMenu.Placement=PlacementMode.Bottom;trackMenu.IsOpen=true;};tr.Children.Add(tracks);Button? workMenu=null;workMenu=Tool("Work area ▾","Render range: drag the bar on the ruler, or use these commands",()=>{var m=new ContextMenu();void Add(string label,Action action){var item=new MenuItem{Header=label};item.Click+=(s,e)=>Act(action);m.Items.Add(item);}Add("Start at playhead  "+G(KeyAction.SetWorkAreaStart),()=>seq.SetWorkAreaStart(time));Add("End at playhead  "+G(KeyAction.SetWorkAreaEnd),()=>seq.SetWorkAreaEnd(time));Add("Fit work area",()=>seq.Fit(seq.WorkArea.StartMs,seq.WorkArea.EndMs));if(editor.Active.Keys.Count>=2)Add("Use active campath range",()=>seq.SetWorkArea(new(editor.Active.Keys[0].TimeMs,editor.Active.Keys[^1].TimeMs),true));Add("Use this round",()=>{if(match.RoundAt(time) is { } r)seq.SetWorkArea(new(r.StartMs,r.EndMs),true);});Add("Whole replay",seq.ResetWorkArea);m.Items.Add(new Separator());if(seq.Loop is not null)Add("Work area to loop",WorkAreaToLoop);Add("Loop to work area",seq.LoopToWorkArea);m.PlacementTarget=workMenu;m.Placement=PlacementMode.Bottom;m.IsOpen=true;},null);tr.Children.Add(workMenu);
   Button? loopMenu=null;loopMenu=Tool("Loop ▾","Playback loop: in / out, on / off and the work area",()=>ShowMenu(seq.LoopMenu(null),loopMenu),null);loopMenu.Name="LoopMenu";tr.Children.Add(loopMenu);
   tr.Children.Add(Tool(IconLabel("\uE740","Fit round"),"Fit the timeline to this round (F)",FitRound));
+  graphButton=Tool(IconLabel("","Graph"),"Camera graph: the active campath's position, rotation, FOV and speed as curves. Drag a key up or down to change its value, sideways to retime it.",ToggleGraph);graphButton.Name="GraphToggle";tr.Children.Add(graphButton);
   strip.Height=40;strip.Margin=new(0,2,0,2);DockPanel.SetDock(strip,Dock.Top);tpanel.Children.Add(strip);
   var timelineBar=new ScrollBar{Name="TimelineViewBar",Orientation=Orientation.Horizontal,Height=12,Margin=new(SequencerTimeline.HeaderWidth,1,10,2),Focusable=false,ToolTip="Slide along the timeline. Wheel on the timeline zooms."};DockPanel.SetDock(timelineBar,Dock.Bottom);tpanel.Children.Add(timelineBar);var syncingTimelineBar=false;
   void SyncTimelineBar(){var span=seq.ViewEnd-seq.ViewStart;syncingTimelineBar=true;timelineBar.Minimum=seq.Min;timelineBar.Maximum=Math.Max(seq.Min,seq.Max-span);timelineBar.ViewportSize=span;timelineBar.LargeChange=span*.8;timelineBar.SmallChange=span*.1;timelineBar.Value=seq.ViewStart;timelineBar.IsEnabled=seq.Max-seq.Min-span>=1;syncingTimelineBar=false;}
   seq.ViewChanged+=SyncTimelineBar;timelineBar.ValueChanged+=(s,e)=>{if(!syncingTimelineBar)seq.ScrollViewTo(e.NewValue);};timelineBar.PreviewMouseWheel+=(s,e)=>{timelineBar.Value-=Math.Sign(e.Delta)*timelineBar.SmallChange;e.Handled=true;};SyncTimelineBar();
-  var timelineScroller=new ScrollViewer{Name="TimelineScroller",Content=seq,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Focusable=false};tpanel.Children.Add(timelineScroller);
+  var timelineScroller=new ScrollViewer{Name="TimelineScroller",Content=seq,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Focusable=false};var timelineArea=new Grid();timelineArea.Children.Add(timelineScroller);timelineArea.Children.Add(graph);tpanel.Children.Add(timelineArea);timelineLanes=timelineScroller;
   // the viewport height also lets the Scene property lanes fold into their summary lane when they would not fit
   void FitTimeline(){seq.MinHeight=Math.Max(0,timelineScroller.ViewportHeight);seq.VisibleHeight=timelineScroller.ViewportHeight;}
   timelineScroller.SizeChanged+=(s,e)=>FitTimeline();timelineScroller.ScrollChanged+=(s,e)=>{seq.VerticalViewOffset=timelineScroller.VerticalOffset;if(e.ViewportHeightChange!=0)FitTimeline();};
@@ -268,6 +269,9 @@ sealed partial class StudioWindow : Window
   momentsPanel.Selected+=m=>seq.SelectedMoment=m.Id;momentsPanel.Activated+=m=>Act(()=>GoToMoment(m));momentsPanel.ContextRequested+=m=>Act(()=>MomentMenu(m));momentsPanel.KillActivated+=r=>Act(()=>{SelectPlayer(r.Killer);SeekTo(Math.Max(0,r.TimeMs-2000));});
   seq.MomentClicked+=m=>Act(()=>GoToMoment(moments[m.Id]));seq.MomentContext+=m=>Act(()=>{momentsPanel.Select(m.Id);seq.SelectedMoment=m.Id;MomentMenu(moments[m.Id]);});
   seq.SpeedRampRequested+=(at,recipe)=>Act(()=>{if(TimeCurve.Ramp(RenderSettings.TimeCurve,at,recipe) is { } ramped){RenderSettings.TimeCurve=ramped;seq.TimeCurve=ramped;dirty=true;}});seq.TimeCurveCleared+=()=>Act(()=>{RenderSettings.TimeCurve=null;seq.TimeCurve=null;dirty=true;});seq.FreezeRequested+=(at,recipe)=>Act(()=>{RenderSettings.Freezes=FrozenMoment.Add(RenderSettings.Freezes,at,recipe);seq.Freezes=RenderSettings.Freezes;dirty=true;});seq.FreezesCleared+=()=>Act(()=>{RenderSettings.Freezes=null;seq.Freezes=null;dirty=true;});
+  seq.ViewChanged+=()=>graph.SetView(seq.ViewStart,seq.ViewEnd);graph.SetView(seq.ViewStart,seq.ViewEnd);graph.Scrub+=ms=>Act(()=>SeekTo(ms));graph.ViewRequested+=(start,end)=>seq.Fit(start,end);
+  graph.KeySelected+=id=>Act(()=>{var i=editor.Active.Keys.FindIndex(k=>k.Id==id);if(i>=0)seq.SelectCameraKey(i);});graph.KeyActivated+=id=>Act(()=>GoToKey(editor.Active.Keys.FindIndex(k=>k.Id==id)));
+  graph.KeyEdited+=(id,ms,pose)=>Act(()=>{if(editor.EditKey(id,ms,pose)){selectedKeyId=editor.LastKeyId??selectedKeyId;dirty=true;}RebuildKeys();Note(editor.LastMessage);});
   seq.Scrub+=ms=>Act(()=>SeekTo(ms));seq.KeySelectionChanged+=()=>Act(OnKeySelectionChanged);seq.KeyDoubleClicked+=i=>Act(()=>GoToKey(i));seq.KeyMoved+=(i,ms)=>Act(()=>{editor.MoveKey(i,ms);selectedKeyId=editor.LastKeyId??selectedKeyId;RebuildKeys();Note(editor.LastMessage);});seq.KeyContext+=i=>Act(()=>KeyMenu(i));
   seq.MarkerClicked+=m=>Act(()=>{if(m.Player!=player&&m.OtherPlayer!=player&&m.Player>=0)SelectPlayer(m.Player);SeekTo(Math.Max(0,m.TimeMs-2000));});seq.PlayerSelected+=i=>Act(()=>SelectPlayer(i));strip.PlayerSelected+=i=>Act(()=>SelectPlayer(i));strip.VisibilityRequested+=(i,c)=>Act(()=>SetPlayerVisibility(i,c));
   editor.Changed+=OnEditorChanged;keybindsChanged=()=>Dispatcher.BeginInvoke(()=>{SyncSpeed();UpdateReadouts();});Keybinds.Changed+=keybindsChanged;
@@ -440,7 +444,7 @@ sealed partial class StudioWindow : Window
   var noPov=tab==1&&f.Pov==PovKind.None;banner.Visibility=noPov?Visibility.Visible:Visibility.Collapsed;
   if(noPov)povBanner.Text=$"No recorded POV for {match.Players[player].Label} at {Clock(time)} (dead, between rounds or no movement samples). The view holds their last recorded camera.";
    objectGizmo?.InvalidateVisual();if(PropertyUiDue())RefreshPropertyUi();
-   seq.Playhead=time;UpdateAudioPreview(playing&&!rendering,time,speed);lookPreview?.Request(f);UpdateViewportTrace();
+   seq.Playhead=time;if(graphOn)graph.Playhead=time;UpdateAudioPreview(playing&&!rendering,time,speed);lookPreview?.Request(f);UpdateViewportTrace();
  }
   bool PropertyUiDue()
   {
@@ -794,6 +798,16 @@ sealed partial class StudioWindow : Window
   if(rendering)return;var ids=seq.KeySelection.ToArray();if(ids.Length==0)return;
   editor.DeleteKeys(ids);selectedKeyId=null;seq.ClearKeySelection();RebuildKeys();Note(editor.LastMessage);
  }
+ // Camera graph: shown in place of the timeline lanes (the transport, players strip and time scroll bar stay).
+ readonly CampathGraph graph=new(){Name="CampathGraph",Visibility=Visibility.Collapsed};FrameworkElement? timelineLanes;Button? graphButton;bool graphOn;
+ internal CampathGraph GraphForChecks=>graph;internal bool GraphShown=>graphOn;
+ internal void ToggleGraph()
+ {
+  graphOn=!graphOn;graph.Visibility=graphOn?Visibility.Visible:Visibility.Collapsed;if(timelineLanes is not null)timelineLanes.Visibility=graphOn?Visibility.Collapsed:Visibility.Visible;
+  if(graphButton is not null)graphButton.Foreground=graphOn?Res("Accent",240,163,48):Res("Text",212,212,212);
+  if(graphOn){graph.SetView(seq.ViewStart,seq.ViewEnd);graph.SetShot(editor.Active,match.DurationMs);graph.SelectedKeyId=selectedKeyId;graph.Playhead=time;}
+  status.Text=graphOn?"Camera graph: drag a key to change its value or time. Click a channel on the left to work on it.":"Timeline lanes.";
+ }
  void OnKeySelectionChanged()
  {
   selectedKeyId=seq.PrimarySelectedKeyId;RebuildKeys();gpu.SetCampaths(editor.Shots,editor.Active.Id,SelectedKeyIndex);
@@ -865,7 +879,7 @@ sealed partial class StudioWindow : Window
  }
  void RebuildKeys()
  {
-  var keys=editor.Active.Keys;var selected=SelectedKeyIndex;seq.SetScopedKeys(keys,editor.Active.Name,selected,editor.Active.Id);keyRows.Children.Clear();keyHeader.Text=keys.Count==0?"No keys yet.":$"{Plural(keys.Count,"key")}  ·  {(keys.Count>=2?Clock(keys[0].TimeMs)+" – "+Clock(keys[^1].TimeMs):Clock(keys[0].TimeMs))}";
+  var keys=editor.Active.Keys;var selected=SelectedKeyIndex;seq.SetScopedKeys(keys,editor.Active.Name,selected,editor.Active.Id);if(graphOn){graph.SetShot(editor.Active,match.DurationMs);graph.SelectedKeyId=selectedKeyId;}keyRows.Children.Clear();keyHeader.Text=keys.Count==0?"No keys yet.":$"{Plural(keys.Count,"key")}  ·  {(keys.Count>=2?Clock(keys[0].TimeMs)+" – "+Clock(keys[^1].TimeMs):Clock(keys[0].TimeMs))}";
   for(var i=0;i<keys.Count;i++)
   {
    var k=keys[i];var index=i;var row=new Grid{Background=seq.KeySelection.Contains(k.Id)?Res("Selection",28,74,130):Brushes.Transparent,Cursor=Cursors.Hand,Margin=new(0,1,0,1)};

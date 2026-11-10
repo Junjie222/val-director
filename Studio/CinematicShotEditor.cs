@@ -206,6 +206,24 @@ sealed partial class CinematicShotEditor
    pendingMessage=time==target?$"Key moved to {time/1000d:0.000} s.":$"Key moved to {time/1000d:0.000} s ({Math.Abs(time-target)} ms from another key's time).";return 0;
   });
  }
+ // Graph edit: one key's time and view together, as a single undo step. The time follows MoveKey's rule (clamped to the match,
+ // nudged a millisecond off a time another key holds); the key keeps its ID and cut. False when nothing changed.
+ public bool EditKey(string keyId,long newTimeMs,CameraPose pose)
+ {
+  CameraMath.ValidatePose(pose);var index=Active.Keys.FindIndex(k=>k.Id==keyId);if(index<0){LastMessage="That key is not in the active campath.";return false;}
+  var target=Math.Clamp(newTimeMs,0,duration);var edits=Edits;
+  Edit((list,active)=>
+  {
+   var key=active.Keys[index];var occupied=active.Keys.Where(k=>k!=key).Select(k=>k.TimeMs).ToHashSet();var time=target;
+   while(occupied.Contains(time)&&time<duration)time++;
+   if(occupied.Contains(time)){time=target;while(occupied.Contains(time)&&time>0)time--;}
+   if(occupied.Contains(time))throw new InvalidDataException("There is no free millisecond for this key.");
+   key.TimeMs=time;key.X=pose.X;key.Y=pose.Y;key.Z=pose.Z;key.Yaw=pose.Yaw;key.Pitch=pose.Pitch;key.Roll=pose.Roll;key.Fov=pose.Fov;
+   active.Keys.Sort((a,b)=>a.TimeMs.CompareTo(b.TimeMs));pendingKey=key.Id;
+   pendingMessage=$"Key {active.Keys.IndexOf(key)+1} edited in the graph ({time/1000d:0.000} s).";unchangedMessage="Key unchanged.";return 0;
+  });
+  return Edits!=edits;
+ }
  // Retiming the whole active campath (Fit / Scale): each key keeps its ID, pose, cut and place in the order, the campath its
  // interpolation; only times change, by one linear map rounded to whole ms. Rounding collisions are nudged 1 ms apart (forward, then
  // back from hi) so times stay strictly increasing inside lo..hi. One undo step; a refusal (false, LastMessage says why) changes nothing.
