@@ -31,6 +31,8 @@ sealed record CompositionSettings
  public bool Blood {get;init;}
  // Look > World style: spray paint bleaches with White world like the map (off by default: paint whose own setting says so keeps its colours).
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public bool PaintBleached {get;init;}
+ // Look > World style: while White world is active the map never covers a player (bodies and their guns draw over it). Raster only.
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public bool PlayerOverlap {get;init;}
  public double BloodAmount {get;init;}=1;
  public double BloodHoldS {get;init;}=20;
  // Storm cues: 0 = lightning on its timer; 1-3 = strikes on recorded kills (every kill, headshots, multi-kills). See StormCues.
@@ -218,7 +220,7 @@ sealed record CompositionSettings
  // Fields added by the atmosphere pass; like the look-tool fields they are written only when they differ from their defaults.
  internal static readonly string[] AtmosphereFields=[nameof(Clouds),nameof(CloudCoverage),nameof(CloudBaseM),nameof(CloudWindSpeed),nameof(CloudWindDirection),nameof(CloudSoftness),nameof(CloudShadows),nameof(Night),nameof(Stars),nameof(MoonSize),
   nameof(Weather),nameof(RainIntensity),nameof(RainWind),nameof(RainWindDirection),nameof(Wetness),nameof(Puddles),nameof(Ripples),nameof(Splashes),nameof(Lightning),nameof(LightningInterval),nameof(LightningStrength),nameof(LightningSeed),nameof(DustMotion),nameof(DustSpeed),nameof(DustDirection),nameof(RainLens),nameof(RainLensAmount),nameof(RainLensDropSize)];
- internal static readonly string[] OptionalFields=[nameof(Blood),nameof(PaintBleached),nameof(BloodAmount),nameof(BloodHoldS),nameof(LightningCue),nameof(ColourWave),nameof(ColourWaveMode),nameof(ColourWaveRest),nameof(ColourWaveSpeed),nameof(ColourWaveReachM),nameof(ColourWaveSoftnessM),nameof(ColourWaveHoldS),nameof(ColourWaveGlow),nameof(Flowers),nameof(FlowerSpecies),nameof(FlowerReachM),nameof(FlowerGrowSpeed),nameof(FlowerDensity),nameof(FlowerSize),nameof(FlowerHoldS),nameof(FlowerClimbWalls),nameof(FlowerSeed),nameof(LowNoiseSampling),nameof(WhiteWorldAmount),nameof(WhiteWorldShadowDepthOffset),nameof(WhiteWorldReflectionAmount),nameof(WhiteWorldReflectionSoftness),nameof(BlurStrength),..LookToolFields,..AtmosphereFields];
+ internal static readonly string[] OptionalFields=[nameof(Blood),nameof(PaintBleached),nameof(PlayerOverlap),nameof(BloodAmount),nameof(BloodHoldS),nameof(LightningCue),nameof(ColourWave),nameof(ColourWaveMode),nameof(ColourWaveRest),nameof(ColourWaveSpeed),nameof(ColourWaveReachM),nameof(ColourWaveSoftnessM),nameof(ColourWaveHoldS),nameof(ColourWaveGlow),nameof(Flowers),nameof(FlowerSpecies),nameof(FlowerReachM),nameof(FlowerGrowSpeed),nameof(FlowerDensity),nameof(FlowerSize),nameof(FlowerHoldS),nameof(FlowerClimbWalls),nameof(FlowerSeed),nameof(LowNoiseSampling),nameof(WhiteWorldAmount),nameof(WhiteWorldShadowDepthOffset),nameof(WhiteWorldReflectionAmount),nameof(WhiteWorldReflectionSoftness),nameof(BlurStrength),..LookToolFields,..AtmosphereFields];
 }
 
 // Editable text is a draft until commit. Refreshes may update the model without discarding a partial or invalid entry.

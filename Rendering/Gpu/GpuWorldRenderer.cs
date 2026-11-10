@@ -1380,20 +1380,38 @@ SourceLighting.Light? sourceLight;
   worldDepthReady=false;if(whiteReflect)CaptureWorldDepth(width,height);var mapTranslucent=translucent.Count;
   LastSecondActorModelsDrawn=0;LastSecondActorRoot=null;LastSecondActorPoseIndex=-1;
   var actorSample=ActorAt(frame);
-  if(actorSample is { } sample&&BeginLayer(LayerPlayers))try
+  void DrawPlayerLayer(List<TranslucentDraw> blended)
   {
-   var runIndex=Environment.GetEnvironmentVariable("MVM_ACTOR_STATIC_POSE")=="1"?-1:secondActor!.RunPoseIndex(sample);
-   var actorPose=runIndex<0?actorModels:actorRunModels[runIndex];
-   LastSecondActorModelsDrawn=actorPose.Count;LastSecondActorRoot=sample.NativeRootCm;LastSecondActorPoseIndex=runIndex;
-   var angle=-sample.SourceViewYawDeg*Math.PI/180;
-   GL.Uniform1(actorEnabledLoc,1);
-   GL.Uniform3(actorOriginLoc,(float)sample.NativeRootCm.X,(float)sample.NativeRootCm.Y,(float)(sample.NativeRootCm.Z-RecordedSecondActor.FeetOffsetCm));
-   GL.Uniform1(actorCosLoc,(float)Math.Cos(angle));GL.Uniform1(actorSinLoc,(float)Math.Sin(angle));
-   if(SourceVolumeEnabled){LastActorVolumeSh=SampleVolume(sample.NativeRootCm.X,sample.NativeRootCm.Y,sample.NativeRootCm.Z-RecordedSecondActor.FeetOffsetCm+90);UseVolume(LastActorVolumeSh,[1,0,0,0,1,0,0,0,1]);}
-   try{foreach(var mesh in actorPose)DrawMesh(mesh);}finally{GL.Uniform1(actorEnabledLoc,0);if(volume is not null)GL.Uniform1(volumeLitLoc,0);}
-  }finally{EndLayer();}
-  FreecamMeasure.Lap("actor968");
-  if(BeginLayer(LayerPlayers))try{DrawPlayers(frame,translucent);}finally{EndLayer();}FreecamMeasure.Lap("players");
+   if(actorSample is { } sample&&BeginLayer(LayerPlayers))try
+   {
+    var runIndex=Environment.GetEnvironmentVariable("MVM_ACTOR_STATIC_POSE")=="1"?-1:secondActor!.RunPoseIndex(sample);
+    var actorPose=runIndex<0?actorModels:actorRunModels[runIndex];
+    LastSecondActorModelsDrawn=actorPose.Count;LastSecondActorRoot=sample.NativeRootCm;LastSecondActorPoseIndex=runIndex;
+    var angle=-sample.SourceViewYawDeg*Math.PI/180;
+    GL.Uniform1(actorEnabledLoc,1);
+    GL.Uniform3(actorOriginLoc,(float)sample.NativeRootCm.X,(float)sample.NativeRootCm.Y,(float)(sample.NativeRootCm.Z-RecordedSecondActor.FeetOffsetCm));
+    GL.Uniform1(actorCosLoc,(float)Math.Cos(angle));GL.Uniform1(actorSinLoc,(float)Math.Sin(angle));
+    if(SourceVolumeEnabled){LastActorVolumeSh=SampleVolume(sample.NativeRootCm.X,sample.NativeRootCm.Y,sample.NativeRootCm.Z-RecordedSecondActor.FeetOffsetCm+90);UseVolume(LastActorVolumeSh,[1,0,0,0,1,0,0,0,1]);}
+    try{foreach(var mesh in actorPose)DrawMesh(mesh);}finally{GL.Uniform1(actorEnabledLoc,0);if(volume is not null)GL.Uniform1(volumeLitLoc,0);}
+   }finally{EndLayer();}
+   FreecamMeasure.Lap("actor968");
+   if(BeginLayer(LayerPlayers))try{DrawPlayers(frame,blended);}finally{EndLayer();}FreecamMeasure.Lap("players");
+  }
+  // Player overlap (Look > World style, White world only): the map never covers a player. The map's own sky and translucent surfaces go
+  // down first; one colourless pass of the players then puts the far depth on every pixel they cover, so the normal player draw that
+  // follows sorts the players among themselves and against later objects and effects, but not against the map. Not in data passes or
+  // with the depth prepass. MVM_PLAYER_OVERLAP_OFF=1 = off.
+  playersOverWorld=whiteWorldAmount>0&&environment.PlayerOverlap&&!PrepassEnabled&&layerMask?.Data!=true&&Environment.GetEnvironmentVariable("MVM_PLAYER_OVERLAP_OFF")!="1";
+  if(playersOverWorld)
+  {
+   GL.DepthMask(true);sDepth=-1;
+   if((layerMask?.Shows(LayerWorld)??true)&&atmosphere.Sky&&!skyDrawn){DrawAtmosphereSky(frame,width,height);skyDrawn=true;}
+   DrawSorted(translucent.GetRange(0,mapTranslucent));translucent.RemoveRange(0,mapTranslucent);mapTranslucent=0;
+   GL.GetInteger(GetPName.DepthFunc,out var mapDepthFunc);GL.UseProgram(program);ResetDrawState();
+   GL.ColorMask(false,false,false,false);GL.DepthFunc(DepthFunction.Always);GL.DepthRange(1,1);
+   try{DrawPlayerLayer([]);}finally{GL.DepthRange(0,1);GL.DepthFunc((DepthFunction)mapDepthFunc);GL.ColorMask(true,true,true,true);ResetDrawState();}
+  }
+  DrawPlayerLayer(translucent);
   if(BeginLayer(LayerWorld))try{if(turfCount>0)GL.Uniform1(GL.GetUniformLocation(program,"uTurfCount"),0);if(bloodCount>0)GL.Uniform1(GL.GetUniformLocation(program,"uBloodCount"),0);SuspendPaint(true);DrawSceneObjects(translucent);DrawDroppedWeapons(translucent);}finally{if(turfCount>0||bloodCount>0){GL.UseProgram(program);GL.Uniform1(GL.GetUniformLocation(program,"uTurfCount"),turfCount);GL.Uniform1(GL.GetUniformLocation(program,"uBloodCount"),bloodCount);}SuspendPaint(false);EndLayer();}
   if(BeginLayer(LayerEffects))try{DrawMoments();DrawAbilities(frame,translucent);if(frame.BoltPresent)foreach(var mesh in bolt)DrawMesh(mesh);}finally{EndLayer();}FreecamMeasure.Lap("abilities");
   prepassDepthOnly=false;GL.DepthMask(true);sDepth=-1;
@@ -1537,7 +1555,7 @@ SourceLighting.Light? sourceLight;
  // Last-set GL state for DrawMesh; ResetDrawState() whenever another pass or program may have changed it.
  int sFlip=-1,sMra=-1,sMraTex=-1,sMapped=-1,sCull=-1,sNormalTex=-1,sCutout=-1,sTex=-1,sEmissive=-1;float sClip=float.NaN;(float,float,float,float) sColor=(float.NaN,0,0,0);
  void ResetDrawState(){lastNativeUniformEmission=lastNativeParticle=lastNativeSubUv=lastNativeAdditive=lastNativeVertexColor=null;lastFxMode=null;sDepth=-1;sFlip=sMra=sMraTex=sMapped=sCull=sNormalTex=sCutout=sTex=sEmissive=-1;sClip=float.NaN;sColor=(float.NaN,0,0,0);}
- bool prepassDepthOnly,translucentPass;int sDepth=-1;
+ bool prepassDepthOnly,translucentPass,playersOverWorld;int sDepth=-1;
  public long LastTrianglesDrawn {get;private set;}
  void DrawMesh(GpuMesh mesh,int weight=1)
  {

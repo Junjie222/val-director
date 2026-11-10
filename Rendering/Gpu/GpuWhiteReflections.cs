@@ -14,13 +14,13 @@ sealed partial class GpuWorldRenderer
 {
  const string WhiteSsrCommon="""
   #version 330 core
-  uniform sampler2D uSsrDepth,uWorldDepth;uniform vec3 uEye,uForward,uRight,uUp;uniform float uTanH,uTanV,uNear,uFar;uniform vec2 uSize,uBuf;
+  uniform sampler2D uSsrDepth,uWorldDepth;uniform bool uOverWorld;uniform vec3 uEye,uForward,uRight,uUp;uniform float uTanH,uTanV,uNear,uFar;uniform vec2 uSize,uBuf;
   float linearDepth(float d){float z=d*2.0-1.0;return 2.0*uFar*uNear/((uFar+uNear)-z*(uFar-uNear));}
   vec3 worldAt(vec2 uv,float d){vec2 s=uv*2.0-1.0;float z=linearDepth(d);return uEye+uForward*z+uRight*(s.x*uTanH*z)+uUp*(s.y*uTanV*z);}
   vec3 neighbour(ivec2 ip,ivec2 o){ivec2 q=clamp(ip+o,ivec2(0),ivec2(uSize)-1);return worldAt((vec2(q)+0.5)/uSize,texelFetch(uWorldDepth,q,0).r);}
   // A map pixel nothing nearer was drawn into, facing up: its position and geometric normal (full-resolution texel ip).
   bool floorAt(ivec2 ip,out vec3 p,out vec3 ng){
-   float d=texelFetch(uSsrDepth,ip,0).r;p=vec3(0.0);ng=vec3(0.0,0.0,1.0);if(d>=1.0||d<texelFetch(uWorldDepth,ip,0).r)return false;
+   float d=texelFetch(uSsrDepth,ip,0).r;p=vec3(0.0);ng=vec3(0.0,0.0,1.0);float mapDepth=texelFetch(uWorldDepth,ip,0).r;if(d>=1.0||d<mapDepth||uOverWorld&&d>mapDepth)return false;
    p=worldAt((vec2(ip)+0.5)/uSize,d);
    // The flatter side of each neighbour pair, so a map edge does not tilt the floor normal; a three-pixel baseline keeps depth
    // quantization from scattering neighbouring reflection rays.
@@ -163,18 +163,18 @@ sealed partial class GpuWorldRenderer
   // The map's own colour, then the march into the reflection buffer.
   GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer,whiteMapFramebuffer);GL.Viewport(0,0,bw,bh);
   GL.UseProgram(whiteSsrMapProgram);SetCamera(whiteSsrMapProgram,frame.Camera,width,height,out _);int M(string n)=>AtmLoc(whiteSsrMapProgram,n);
-  GL.Uniform1(M("uSsrColor"),17);GL.Uniform1(M("uSsrDepth"),18);GL.Uniform1(M("uWorldDepth"),19);GL.Uniform2(M("uBuf"),(float)bw,(float)bh);GL.DrawArrays(PrimitiveType.Triangles,0,3);
+  GL.Uniform1(M("uOverWorld"),playersOverWorld?1:0);GL.Uniform1(M("uSsrColor"),17);GL.Uniform1(M("uSsrDepth"),18);GL.Uniform1(M("uWorldDepth"),19);GL.Uniform2(M("uBuf"),(float)bw,(float)bh);GL.DrawArrays(PrimitiveType.Triangles,0,3);
   GL.ActiveTexture(TextureUnit.Texture22);GL.BindTexture(TextureTarget.Texture2D,whiteBufMap);GL.GenerateMipmap(GenerateMipmapTarget.Texture2D);
   GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer,whiteBufFramebuffer);GL.ClearColor(0,0,0,0);GL.Clear(ClearBufferMask.ColorBufferBit);
   GL.UseProgram(whiteSsrProgram);SetCamera(whiteSsrProgram,frame.Camera,width,height,out _);int L(string n)=>AtmLoc(whiteSsrProgram,n);
-  GL.Uniform1(L("uSsrColor"),17);GL.Uniform1(L("uSsrDepth"),18);GL.Uniform1(L("uWorldDepth"),19);GL.Uniform1(L("uMapColor"),22);GL.Uniform2(L("uBuf"),(float)bw,(float)bh);GL.Uniform1(L("uWhiteSoftness"),(float)softness);
+  GL.Uniform1(L("uOverWorld"),playersOverWorld?1:0);GL.Uniform1(L("uSsrColor"),17);GL.Uniform1(L("uSsrDepth"),18);GL.Uniform1(L("uWorldDepth"),19);GL.Uniform1(L("uMapColor"),22);GL.Uniform2(L("uBuf"),(float)bw,(float)bh);GL.Uniform1(L("uWhiteSoftness"),(float)softness);
   GL.Uniform1(L("uMaxLod"),(float)(whiteSsrLevels-1));GL.Uniform1(L("uMaxBufLod"),(float)(whiteBufLevels-1));
   GL.DrawArrays(PrimitiveType.Triangles,0,3);
   GL.ActiveTexture(TextureUnit.Texture20);GL.BindTexture(TextureTarget.Texture2D,whiteBufHit);GL.GenerateMipmap(GenerateMipmapTarget.Texture2D);GL.ActiveTexture(TextureUnit.Texture21);GL.BindTexture(TextureTarget.Texture2D,whiteBufInfo);GL.GenerateMipmap(GenerateMipmapTarget.Texture2D);
   // Composite over the frame.
   GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer,draw);GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,read);GL.Viewport(0,0,width,height);
   GL.UseProgram(whiteSsrCompositeProgram);SetCamera(whiteSsrCompositeProgram,frame.Camera,width,height,out _);int C(string n)=>AtmLoc(whiteSsrCompositeProgram,n);
-  GL.Uniform1(C("uSsrDepth"),18);GL.Uniform1(C("uWorldDepth"),19);GL.Uniform1(C("uHit"),20);GL.Uniform1(C("uInfo"),21);GL.Uniform2(C("uBuf"),(float)bw,(float)bh);
+  GL.Uniform1(C("uOverWorld"),playersOverWorld?1:0);GL.Uniform1(C("uSsrDepth"),18);GL.Uniform1(C("uWorldDepth"),19);GL.Uniform1(C("uHit"),20);GL.Uniform1(C("uInfo"),21);GL.Uniform2(C("uBuf"),(float)bw,(float)bh);
   GL.Uniform1(C("uWhiteReflect"),(float)amount);var bloodOn=!BloodFx.WhiteWorldOff&&bloodUniforms.Count>0;GL.Uniform1(C("uBloodWhiteWorld"),bloodOn?1:0);GL.Uniform1(C("uBloodCount"),bloodOn?bloodUniforms.Count:0);if(bloodOn){GL.Uniform4(C("uBloodA"),BloodFx.MaxDecals,bloodUniforms.A);GL.Uniform4(C("uBloodB"),BloodFx.MaxDecals,bloodUniforms.B);}GL.Uniform1(C("uWhiteSoftness"),(float)softness);GL.Uniform1(C("uMaxBufLod"),(float)(whiteBufLevels-1));
   GL.Enable(EnableCap.Blend);GL.BlendFuncSeparate(BlendingFactorSrc.SrcAlpha,BlendingFactorDest.OneMinusSrcAlpha,BlendingFactorSrc.Zero,BlendingFactorDest.One);
   GL.DrawArrays(PrimitiveType.Triangles,0,3);LastWhiteReflectionPasses++;
