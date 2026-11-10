@@ -17,6 +17,8 @@ Valorant Director is a pre-alpha source preview. Entries describe what changed a
 
 ### Changed
 
+- The Studio now runs the same way started directly as through a launcher script: the GPU first-person view and the other launcher settings are built-in defaults for an ordinary start (a value set in the environment still wins; command-line check modes are untouched). Before, a double-click on the exe ran without the GPU first-person view and renders refused to start.
+- `Start Valorant Director.cmd` is copied next to the app. It starts the Studio and, when Microsoft's .NET 10 Desktop Runtime is missing, offers to download and install it (Microsoft's installer, run only if its signature is valid) or to open the download page.
 - Scene keys hold their first value before the first key and their last value after the last key.
 - A recorded ability effect on a player now draws the emitters this route can place and leaves out the ones it cannot (world-space emitters, ones that orbit or need the owner's velocity or team), instead of dropping the whole effect when one emitter is unsupported. `MVM_RECORDED_VFX_WHOLE_SYSTEMS=1` restores the earlier rule.
 - Recorded movement modes are read per pawn lifetime, so a replacement character does not inherit the earlier one's state.

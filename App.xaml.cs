@@ -6,7 +6,7 @@ public partial class App : Application
 {
  protected override async void OnStartup(StartupEventArgs e)
  {
-  base.OnStartup(e);
+  base.OnStartup(e);LaunchDefaults.Apply(e.Args);
   if(e.Args.Length>0&&e.Args[0].StartsWith("--",StringComparison.Ordinal)&&e.Args[0]!="--verify-shot-range")StudioWindow.ShotRangeFromKeys=false;
   if(e.Args.Length==2&&e.Args[0]=="--verify-shot-range")
   {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await ShotRangeVerification.RunAsync(e.Args[1]);Shutdown(0);}catch(Exception error){File.WriteAllText(Path.TrimEndingDirectorySeparator(Path.GetFullPath(e.Args[1]))+".error.txt",error.ToString());Shutdown(1);}return;}
