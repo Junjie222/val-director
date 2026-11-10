@@ -245,12 +245,13 @@ SourceLighting.Light? sourceLight;
   }
   // Relight: the recorded sun's direct share is removed from the bake where its own shadow map says it reached the surface;
   // what remains (bounce, sky, lamps) is scaled by Map bounce and the user's sun is added with the live shadow map.
-  float nativeSunVisibility(vec3 n){
+  float nativeSunVisibilityAt(vec3 p,vec3 n){
    if(!uShadows)return 1.0;
-   vec3 d=vWorldPosition-uNativeShadowCenter;vec2 uv=vec2(dot(d,uNativeShadowRight),dot(d,uNativeShadowUp))/uShadowHalf*0.5+0.5;float z=dot(d,uNativeShadowForward)/uShadowDepth*0.5+0.5;
+   vec3 d=p-uNativeShadowCenter;vec2 uv=vec2(dot(d,uNativeShadowRight),dot(d,uNativeShadowUp))/uShadowHalf*0.5+0.5;float z=dot(d,uNativeShadowForward)/uShadowDepth*0.5+0.5;
    if(uv.x<0.0||uv.y<0.0||uv.x>1.0||uv.y>1.0||z>1.0)return 1.0;
    float bias=(8.0+40.0*(1.0-max(dot(n,-uNativeShadowForward),0.0)))/(2.0*uShadowDepth);return shadowSoft(uNativeShadowMap,uv,z-bias);
   }
+  float nativeSunVisibility(vec3 n){return nativeSunVisibilityAt(vWorldPosition,n);}
   // Luminance of the bake at another atlas point of this texel's lightmap (same coefficients, normal and filtering).
   float lightmapLumAt(vec2 uv,vec3 un,vec2 gx,vec2 gy,vec4 s0,vec4 s1,vec4 a0,vec4 a1){
    vec4 l0=textureGrad(uLightmapAtlas,uv,gx,gy),l1=textureGrad(uLightmapAtlas,uv+vec2(0.0,vLightmap.z),gx,gy);float L=exp2((l0.w+l1.w*(1.0/255.0)-0.5/255.0)*s0.w+a0.w)-0.01858136;
@@ -266,7 +267,7 @@ SourceLighting.Light? sourceLight;
   // before any early return (never in divergent control flow).
   uniform int uRelightSeam;
   float relightSunVisibility(vec3 n,float lum,vec3 ambientFloor){
-   vec2 gx=dFdx(vLightmap.xy),gy=dFdy(vLightmap.xy);
+   vec2 gx=dFdx(vLightmap.xy),gy=dFdy(vLightmap.xy);vec3 px=dFdx(vWorldPosition),py=dFdy(vWorldPosition);
    float v=nativeSunVisibility(n);if(uRelightSeam==0)return v;
    const vec3 Y=vec3(0.2126,0.7152,0.0722);float S=dot(uNativeSunLm,Y)*max(dot(n,-uNativeShadowForward),0.0);if(S<=1e-5)return v;
    float floorVis=clamp((lum-dot(ambientFloor,Y))/S,0.0,1.0);
@@ -275,6 +276,13 @@ SourceLighting.Light? sourceLight;
    float lmin=lum,lmax=lum;const vec2 dirs[8]=vec2[8](vec2(1,0),vec2(-1,0),vec2(0,1),vec2(0,-1),vec2(0.7071,0.7071),vec2(-0.7071,0.7071),vec2(0.7071,-0.7071),vec2(-0.7071,-0.7071));
    for(int i=0;i<16;i++){float l=lightmapLumAt(vLightmap.xy+dirs[i&7]*(i<8?2.0:5.0)*texel,un,gx,gy,c0,c1,k0,k1);lmin=min(lmin,l);lmax=max(lmax,l);}
    float hi=min(floorVis,lmin<S?clamp((lum-lmin)/S,0.0,1.0):1.0),lo=lmax>=S?clamp((lum-lmax+S)/S,0.0,1.0):0.0;
+   // The lower bound reads "a nearby texel holds a full sun" from brightness alone. Bounce light at least as bright as the recorded sun
+   // at this angle (interiors, walls the sun grazes) passed it and lost its bake where the map says shadow: near-black patches on walls
+   // the sun never reaches. A seam needs a shadow edge, so the bound is now capped by the brightest the live map gets within the same
+   // reach (8 points, 5 taps out, through the lightmap-to-world footprint); with no lit point nearby the map's shadow stands.
+   // uRelightSeam==1 = brightness alone.
+   if(uRelightSeam==2&&lo>v){float det=gx.x*gy.y-gy.x*gx.y;
+    if(abs(det)>1e-12){float reach=v;for(int i=0;i<8;i++){vec2 o=dirs[i]*5.0*texel;vec2 ab=vec2(o.x*gy.y-gy.x*o.y,gx.x*o.y-o.x*gx.y)/det;reach=max(reach,nativeSunVisibilityAt(vWorldPosition+px*ab.x+py*ab.y,n));}lo=min(lo,reach);}}
    return clamp(v,min(lo,hi),max(lo,hi));
   }
   // MVM_LIGHTMAP_DEBUG=3 (relight only, raw output): R = bake luminance / recorded sun (x0.5), G = live-map visibility, B = the visibility subtracted.
@@ -442,8 +450,9 @@ SourceLighting.Light? sourceLight;
  {
   if(mRelightLoc<0){int M(string n)=>GL.GetUniformLocation(program,n);mRelightLoc=M("uRelight");mNativeSunLmLoc=M("uNativeSunLm");mRelightSunLmLoc=M("uRelightSunLm");mBakeKeepLoc=M("uBakeKeep");mRelightSeamLoc=M("uRelightSeam");}
   RelightEnabled=on;GL.UseProgram(program);GL.Uniform1(mRelightLoc,on?1:0);if(!on)return;
-  // Seam guard (relightSunVisibility): 1 = on; MVM_RELIGHT_SEAM_OFF=1 = the live map alone (0).
-  GL.Uniform1(mRelightSeamLoc,Environment.GetEnvironmentVariable("MVM_RELIGHT_SEAM_OFF")=="1"?0:1);
+  // Seam guard (relightSunVisibility): 2 = on, its lower bound capped by the live map's nearby visibility; MVM_RELIGHT_SEAM_REACH_OFF=1 =
+  // the previous guard without that cap (1); MVM_RELIGHT_SEAM_OFF=1 = the live map alone (0).
+  GL.Uniform1(mRelightSeamLoc,Environment.GetEnvironmentVariable("MVM_RELIGHT_SEAM_OFF")=="1"?0:Environment.GetEnvironmentVariable("MVM_RELIGHT_SEAM_REACH_OFF")=="1"?1:2);
   var t=LoadTraceSettings();var tint=EnvironmentSunTint(environment);var k=t.SunIntensity/Math.PI;var strength=environment.CustomLighting?environment.SunIntensity:1;
   GL.Uniform3(mNativeSunLmLoc,(float)(k*t.SunColor.R),(float)(k*t.SunColor.G),(float)(k*t.SunColor.B));GL.Uniform3(mRelightSunLmLoc,(float)(k*t.SunColor.R*tint.R*strength),(float)(k*t.SunColor.G*tint.G*strength),(float)(k*t.SunColor.B*tint.B*strength));GL.Uniform1(mBakeKeepLoc,(float)(environment.CustomLighting?environment.BakedBounce:1));
   if(SourceShadowsEnabled){EnsureNativeShadowMap();DrawShadowMap(frame,sourceLight!.SunDirectionNative,true);}
