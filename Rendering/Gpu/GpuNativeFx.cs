@@ -82,7 +82,7 @@ sealed partial class GpuWorldRenderer
  }
  void SetFx(GpuMaterial material)
  {
-  if(fxModeLoc<0)return;var buff=material.FxMode==2&&NativeVfx.Available?NativeVfx.LoadBundled().ScreenBuff(material.FxMaterial):null;var iso=material.FxMode==3?NativeVfxScene.IsoDissolve(material.FxMaterial):null;var trail=material.FxMode==6&&NativeVfx.Available?NativeVfx.LoadBundled().Trail(material.FxMaterial):null;var mode=material.FxMode==4&&material.Smoke is not null&&!SmokeAsMaterialForChecks?4:material.FxMode==1&&DismissFx() is not null?1:buff is not null?2:iso is not null?3:trail is not null?6:material.FxMode==FxHdrCoverage&&material.NativeParticle?FxHdrCoverage:0;
+  if(fxModeLoc<0)return;var buff=material.FxMode==2&&NativeVfx.DrawAvailable?NativeVfx.LoadBundled().ScreenBuff(material.FxMaterial):null;var iso=material.FxMode==3?NativeVfxScene.IsoDissolve(material.FxMaterial):null;var trail=material.FxMode==6&&NativeVfx.DrawAvailable?NativeVfx.LoadBundled().Trail(material.FxMaterial):null;var mode=material.FxMode==4&&material.Smoke is not null&&!SmokeAsMaterialForChecks?4:material.FxMode==1&&DismissFx() is not null?1:buff is not null?2:iso is not null?3:trail is not null?6:material.FxMode==FxHdrCoverage&&material.NativeParticle?FxHdrCoverage:0;
   if(lastFxMode!=mode){GL.Uniform1(fxModeLoc,mode);lastFxMode=mode;lastFxMaterial=null;}
   if(mode==3&&iso is not null){SetIsoDissolve(iso,material.FxAge);return;}
   if(mode==4){SetSmoke(material.Smoke!);return;}

@@ -1300,6 +1300,90 @@ static class Program
             SelectAbilityReplay(newBuild);
             Check("A newer replay requires an explicit shared ability build declaration",
                 !(bool)nativeVfx.GetValue(null)! && !(bool)povAvailable.GetValue(null)! && abilityLoad.Invoke(null, null) is null);
+
+            // Scoped claims: classes verified against a newer build's install enable only their own shared world actors.
+            const string verifiedClass = "/Game/Characters/Fixture/S0/Ability_E/GameObject_Fixture_Zone";
+            const string otherClass = "/Game/Characters/Other/S0/Ability_E/GameObject_Other_Zone";
+            string ScopedBundle(string folder, Func<string, string, object?> claims, string? evidenceBuild = null, string[]? evidenceClasses = null, bool changeEvidence = false)
+            {
+                var root = AbilityBundle(folder, oldBuild);
+                var manifestPath = Path.Combine(root, "manifest.json");
+                var manifest = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(manifestPath))!.AsObject();
+                var evidence = JsonSerializer.SerializeToUtf8Bytes(new
+                {
+                    schema = "mvm-ability-bundle-patch-evidence-1", replay_build = evidenceBuild ?? newBuild,
+                    bundle = new { native_vfx_sha256 = manifest["native-vfx.json"]!.GetValue<string>() },
+                    verified_classes = evidenceClasses ?? [verifiedClass]
+                });
+                Directory.CreateDirectory(Path.Combine(root, "compatibility"));
+                File.WriteAllBytes(Path.Combine(root, "compatibility", "fixture.json"), evidence);
+                var pin = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(evidence));
+                if (changeEvidence) File.AppendAllText(Path.Combine(root, "compatibility", "fixture.json"), " ");
+                if (claims("compatibility/fixture.json", pin) is { } value) manifest["scoped_replay_builds"] = JsonSerializer.SerializeToNode(value);
+                File.WriteAllText(manifestPath, manifest.ToJsonString());
+                return root;
+            }
+            object Claim(string file, string pin, params string[] classes) =>
+                new[] { new { replay_build = newBuild, classes, evidence = new { file, sha256 = pin } } };
+            var scopedActive = nativeType.GetProperty("ScopedClaimActive", All);
+            var drawAvailable = nativeType.GetProperty("DrawAvailable", All);
+            var classCompatible = nativeType.GetMethod("IsClassPatchCompatible", All);
+            bool Scoped() => (bool)scopedActive!.GetValue(null)!;
+            bool Draws() => (bool)drawAvailable!.GetValue(null)!;
+            bool ClassOk(string path) => (bool)classCompatible!.Invoke(null, [path])!;
+            bool Shared() => (bool)nativeVfx.GetValue(null)!;
+            Check("The shared ability bundle exposes a per-class patch gate", scopedActive is not null && drawAvailable is not null && classCompatible is not null);
+            if (scopedActive is not null && drawAvailable is not null && classCompatible is not null)
+            {
+                Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_DIR", ScopedBundle("scoped-ability-bundle", (file, pin) => Claim(file, pin, verifiedClass)));
+                SelectAbilityReplay(newBuild);
+                Check("A scoped claim admits only its verified classes on the newer replay build",
+                    !Shared() && Scoped() && Draws() && ClassOk(verifiedClass) && ClassOk(verifiedClass + ".GameObject_Fixture_Zone_C") && !ClassOk(otherClass) &&
+                    !(bool)povAvailable.GetValue(null)! && abilityLoad.Invoke(null, null) is null);
+                Environment.SetEnvironmentVariable("MVM_SCOPED_ABILITY_CLAIMS_OFF", "1");
+                var switchedOff = !Scoped() && !Draws() && !ClassOk(verifiedClass);
+                Environment.SetEnvironmentVariable("MVM_SCOPED_ABILITY_CLAIMS_OFF", null);
+                Check("Scoped claims can be switched off", switchedOff && Scoped());
+                SelectAbilityReplay(oldBuild);
+                Check("A scoped claim leaves the bundle's own replay build whole",
+                    Shared() && !Scoped() && Draws() && ClassOk(verifiedClass) && ClassOk(otherClass));
+
+                Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_DIR", ScopedBundle("scoped-changed-evidence", (file, pin) => Claim(file, pin, verifiedClass), changeEvidence: true));
+                SelectAbilityReplay(newBuild);
+                var changedRefused = !Shared() && !Scoped() && !ClassOk(verifiedClass);
+                SelectAbilityReplay(oldBuild);
+                Check("A claim whose evidence file changed is ignored without disturbing the bundle's own build", changedRefused && Shared());
+
+                Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_DIR", ScopedBundle("scoped-other-build-evidence", (file, pin) => Claim(file, pin, verifiedClass), evidenceBuild: oldBuild));
+                SelectAbilityReplay(newBuild);
+                var otherBuildRefused = !Scoped() && !ClassOk(verifiedClass);
+                Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_DIR", ScopedBundle("scoped-unlisted-class", (file, pin) => Claim(file, pin, verifiedClass, otherClass)));
+                Check("A claim must match its evidence's replay build and verified classes", otherBuildRefused && !Scoped() && !ClassOk(verifiedClass) && !ClassOk(otherClass));
+
+                var malformed = new (string Name, Func<string, string, object?> Claims)[]
+                {
+                    ("empty", (_, _) => Array.Empty<object>()),
+                    ("not-array", (file, pin) => new { replay_build = newBuild, classes = new[] { verifiedClass }, evidence = new { file, sha256 = pin } }),
+                    ("short-build", (file, pin) => new[] { new { replay_build = "13.09", classes = new[] { verifiedClass }, evidence = new { file, sha256 = pin } } }),
+                    ("no-classes", (file, pin) => new[] { new { replay_build = newBuild, classes = Array.Empty<string>(), evidence = new { file, sha256 = pin } } }),
+                    ("object-path", (file, pin) => new[] { new { replay_build = newBuild, classes = new[] { verifiedClass + ".Zone_C" }, evidence = new { file, sha256 = pin } } }),
+                    ("outside-game", (file, pin) => new[] { new { replay_build = newBuild, classes = new[] { "/Engine/Fixture" }, evidence = new { file, sha256 = pin } } }),
+                    ("escaping-evidence", (_, pin) => new[] { new { replay_build = newBuild, classes = new[] { verifiedClass }, evidence = new { file = "../fixture.json", sha256 = pin } } }),
+                    ("bad-pin", (file, _) => new[] { new { replay_build = newBuild, classes = new[] { verifiedClass }, evidence = new { file, sha256 = "abc" } } }),
+                    ("extra-field", (file, pin) => new object[] { new { replay_build = newBuild, classes = new[] { verifiedClass }, evidence = new { file, sha256 = pin }, note = "x" } })
+                };
+                var malformedRefused = new List<string>();
+                foreach (var (name, claims) in malformed)
+                {
+                    Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_DIR", ScopedBundle("scoped-malformed-" + name, claims));
+                    SelectAbilityReplay(newBuild);
+                    var refusedNew = !Shared() && !Scoped() && !ClassOk(verifiedClass);
+                    SelectAbilityReplay(oldBuild);
+                    if (refusedNew && !Shared() && !ClassOk(verifiedClass)) malformedRefused.Add(name);
+                }
+                Check("A malformed scoped claim invalidates the bundle manifest for every build",
+                    malformedRefused.Count == malformed.Length, malformed.Select(m => m.Name).Except(malformedRefused).ToArray());
+            }
         }
         finally
         {

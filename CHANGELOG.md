@@ -12,6 +12,7 @@ Valorant Director is a pre-alpha source preview. Entries describe what changed a
 - **Version on the start screen.**
 - Hush and Fade appear under their display names.
 - Recorded ability effect packs are found under the folders listed in `MVM_DATA_ROOTS`.
+- **Per-class patch claims for the shared ability bundle.** The bundle's manifest can list, for a newer replay patch, the ability classes whose bundle entries were rebuilt from that patch's install and found equal (`scoped_replay_builds`, each claim pinned to an evidence file inside the bundle). On that patch only those classes' world actors are drawn; first-person ability viewmodels, ability animations and every other class stay off. `MVM_SCOPED_ABILITY_CLAIMS_OFF=1` ignores the claims.
 
 ### Changed
 

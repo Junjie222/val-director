@@ -36,6 +36,8 @@ internal static partial class NativeVfxScene
   internal static readonly View Pov=new(new Point3D(0,0,0),new(1,0,0),new(0,1,0),new(0,0,1));
  }
  internal static bool Enabled=>AbilityData.Available&&NativeVfx.Available;
+ // A replay build the bundle covers only through scoped claims: its shared world pass draws the claimed classes and nothing else.
+ internal static bool ScopedEnabled=>AbilityData.Available&&NativeVfx.ScopedClaimActive;
  // Verification only (--verify-native-vfx): extra parts (synthetic, no assets) appended to the world parts of every frame.
  internal static Func<ReplayFrame,IEnumerable<Part>>? CheckParts;
  const long TailMs=3000;
@@ -71,10 +73,11 @@ internal static partial class NativeVfxScene
  {internal Func<double,Matrix3D> At=>at;internal double Age=>age;internal double StopAge=>stopAge;internal int Seed=>seed;internal string Source=>source;internal Func<double,Point3D>? Target=>target;internal bool FixedTransform=>fixedTransform;}
  internal static IReadOnlyList<Part> World(ReplayFrame frame,ICollection<string>? notes=null)
  {
-  var parts=new List<Part>();if(!Enabled)return parts;
-  AddSharedWorld(parts,frame,notes,null);return Sorted(parts);
+  var parts=new List<Part>();var scoped=!Enabled&&ScopedEnabled;if(!Enabled&&!scoped)return parts;
+  AddSharedWorld(parts,frame,notes,null,scoped);return Sorted(parts);
  }
- static void AddSharedWorld(List<Part> parts,ReplayFrame frame,ICollection<string>? notes,HashSet<RecordedComponent>? claimed)
+ // scoped: only world actors of classes the active build's scoped claims name; owner, kit and agent-specific passes stay off.
+ static void AddSharedWorld(List<Part> parts,ReplayFrame frame,ICollection<string>? notes,HashSet<RecordedComponent>? claimed,bool scoped=false)
  {
   var first=parts.Count;var vfx=NativeVfx.LoadBundled();var data=AbilityData.LoadBundled();var t=frame.TimeMs;using var auditOff=NativeVfx.CacheAuditOff();using var particleScope=BeginParticleSamples(frame,vfx);
   var view=View.Of(frame.Camera);activeVfxView=view;var eye=view.Eye;
@@ -90,6 +93,7 @@ internal static partial class NativeVfxScene
    // Only world actors: equipment objects are held abilities (their 1P/3P weapon meshes follow the owner, not a world point); the
    // Iso arena/orbs/shields/covers keep their dedicated native presentation.
    if(o.Kind is not("world_object" or "projectile" or "ability_pawn")||t<o.StartMs||t>=o.EndMsExclusive+TailMs)continue;
+   if(scoped&&!NativeVfx.IsClassPatchCompatible(o.ClassPath))continue;
    if(frame.Hidden is not null&&frame.HidesPlayer(PlayerVisibility.OwnerOf(o)))continue;// Player visibility: ability actors leave with their owner
    if(vfx.ActorFor(o.ClassPath) is not { } actor||actor.Components.Length==0&&!HasWorldFx(vfx,o,actor))continue;var active=t<o.EndMsExclusive;
    Func<double,Matrix3D> at;string basis;var age=(t-o.StartMs)/1000d;var stop=(o.EndMsExclusive-o.StartMs)/1000d;
@@ -114,11 +118,14 @@ internal static partial class NativeVfxScene
    relation=null;killOnDeactivate=false;
   }
   // Owner effect containers on recorded ability windows (Reyna's kit: NativeVfxReyna.cs), as seen in the world.
-  AddOwnerEffects(parts,vfx,frame,eye,notes);
-  if(IsoUltEnabled)IsoUltWorld(parts,vfx,data,MatchData.LoadBundled(),frame,eye,notes);
-  if(claimed is null)AddRecordedKitEffects(parts,vfx,frame,eye,notes);
-  else AddUnclaimedRecordedKitEffects(parts,vfx,frame,eye,notes,claimed);
-  AddJettKnifeTrails(parts,vfx,frame,eye,notes);
+  if(!scoped)
+  {
+   AddOwnerEffects(parts,vfx,frame,eye,notes);
+   if(IsoUltEnabled)IsoUltWorld(parts,vfx,data,MatchData.LoadBundled(),frame,eye,notes);
+   if(claimed is null)AddRecordedKitEffects(parts,vfx,frame,eye,notes);
+   else AddUnclaimedRecordedKitEffects(parts,vfx,frame,eye,notes,claimed);
+   AddJettKnifeTrails(parts,vfx,frame,eye,notes);
+  }
   if(CheckParts is { } extra)parts.AddRange(extra(frame));
   if(SourceFilter is { } keep)
   {

@@ -1192,7 +1192,7 @@ sealed partial class StudioWindow : Window
   if(!EffectSwitches.AbilitiesOn||Environment.GetEnvironmentVariable("MVM_ABILITIES_OFF")=="1")lines.Add("Ability presentation is turned off.");
   else
   {
-   if(world is not null&&!NativeVfx.Available)lines.Add("The shared native effect bundle is unavailable for this replay.");
+   if(world is not null&&!NativeVfx.Available)lines.Add(NativeVfx.ScopedClaimActive?"The shared native effect bundle covers only its verified ability classes for this replay's patch.":"The shared native effect bundle is unavailable for this replay.");
    if(!replay.BuiltIn&&facts is {Effects.Count:>0})
    {
     var (status,bindings)=NativeVfxScene.RecordedWorldStatus(replay);
