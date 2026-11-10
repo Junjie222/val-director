@@ -303,9 +303,9 @@ internal static partial class NativeVfxScene
      if(!component.ExplicitActivation||!component.StartActive||component.Camera||component.CosmeticMesh||component.Duration is not null||
         component.Key!="EmitterTemplate3P"||component.Perspective!="3P"||
         component.Socket is not null||string.IsNullOrEmpty(component.AttachPoint)||
-        bundle.System(component.Particle) is not {Emitters.Length:>0} system||
-        system.Emitters.Any(emitter=>!RecordedWorldEmitter(emitter)))continue;
-     windows.Add(new(effect,component,system,end));
+        bundle.System(component.Particle) is not {Emitters.Length:>0} system)continue;
+     var kept=RecordedWorldEmitters(system);if(kept.Length==0)continue;
+     windows.Add(new(effect,component,kept.Length==system.Emitters.Length?system:system with{Emitters=kept},end));
     }
    }
    return new(bundle,pin.ToLowerInvariant(),[..windows]);
@@ -317,13 +317,33 @@ internal static partial class NativeVfxScene
   }
  }
 
+ // MVM_RECORDED_VFX_WHOLE_SYSTEMS=1: the earlier rule (a system draws only when every emitter can be placed by this route, and
+ // modules without an effect here count as unknown).
+ static readonly bool wholeSystemsOnly=Environment.GetEnvironmentVariable("MVM_RECORDED_VFX_WHOLE_SYSTEMS")=="1";
+ // The emitters of a system this route can place on a recorded owner. An emitter it cannot place (world space, an unknown module,
+ // or one that needs the owner's velocity, team or travel) is left out rather than approximated, and so is an emitter that only
+ // spawns from a left-out emitter's events. The system then draws without them; each such system is named once in the trace.
+ internal static NativeVfx.Emitter[] RecordedWorldEmitters(NativeVfx.ParticleSystemData system)
+ {
+  var kept=system.Emitters.Where(RecordedWorldEmitter).ToList();
+  if(wholeSystemsOnly)return kept.Count==system.Emitters.Length?[..kept]:[];
+  for(var changed=true;changed;)
+  {
+   var generated=kept.SelectMany(e=>e.Generates??[]).Select(g=>g.Name).ToHashSet(StringComparer.Ordinal);
+   var next=kept.Where(e=>e.Receives is null||generated.Contains(e.Receives.Name)).ToList();changed=next.Count!=kept.Count;kept=next;
+  }
+  if(kept.Count!=system.Emitters.Length)
+   System.Diagnostics.Trace.TraceInformation("Recorded world VFX {0}: drawing {1} of {2} emitters; left out: {3}",system.Path,kept.Count,system.Emitters.Length,string.Join(", ",system.Emitters.Except(kept).Select(e=>e.Name)));
+  return [..kept];
+ }
  static bool RecordedWorldEmitter(NativeVfx.Emitter emitter)
  {
   if(!emitter.LocalSpace||emitter.Kind is not ("sprite" or "mesh"))return false;
   foreach(var module in emitter.Modules)
   {
    var type=NativeVfx.ModuleType(module);
-   if(!NativeVfx.EvaluatedModules.Contains(type)||
+   var known=NativeVfx.EvaluatedModules.Contains(type)||!wholeSystemsOnly&&(NativeVfx.NoEffectModules.ContainsKey(type)||NativeVfx.MaterialFedModules.ContainsKey(type)||type=="ParticleModuleEventGenerator");
+   if(!known||
       type is "ParticleModuleTeamColor" or "ParticleModuleSpawnPerUnit" or "ParticleModuleVelocityInheritParent" or
        "ParticleModuleSourceMovement" or "ParticleModuleLocationWorldOffset" or "ParticleModuleOrbit")return false;
   }

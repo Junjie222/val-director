@@ -18,6 +18,7 @@ Valorant Director is a pre-alpha source preview. Entries describe what changed a
 ### Changed
 
 - Scene keys hold their first value before the first key and their last value after the last key.
+- A recorded ability effect on a player now draws the emitters this route can place and leaves out the ones it cannot (world-space emitters, ones that orbit or need the owner's velocity or team), instead of dropping the whole effect when one emitter is unsupported. `MVM_RECORDED_VFX_WHOLE_SYSTEMS=1` restores the earlier rule.
 - Recorded movement modes are read per pawn lifetime, so a replacement character does not inherit the earlier one's state.
 - Class names recorded by newer replays (for example `AssaultRifle_AK`, `LugerPistol`) resolve to their weapon.
 
