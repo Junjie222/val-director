@@ -22,11 +22,13 @@ sealed partial class GpuReplayViewport
  {
   renderer.Draw(frame,w,h,composition);
   renderer.DrawShotEffects(frame);renderer.DrawNativeVfx(frame);
-  var settings=composition??RenderSettings.CompositionAt(frame.TimeMs);var sun=renderer.ProbeWorldSun(frame.Camera,settings,w,h);LastExportWorldSun=sun;
-  if(firstPerson&&(frame.FirstPersonWeapon||inspection)&&renderer.DrawViewmodel(viewmodel,viewmodelFov,w,h,frame.Camera))sun=renderer.SunPastViewmodel(sun,w,h);LastExportSun=sun;
+  // The lens and air passes of the ordinary export (depth of field, light shafts, dust): a pass render's main picture used to lack them.
+  var settings=composition??RenderSettings.CompositionAt(frame.TimeMs);renderer.ApplyRasterLens(w,h,frame.Camera,settings,frame.TimeMs,forExport:true);var sun=renderer.ProbeWorldSun(frame.Camera,settings,w,h);LastExportWorldSun=sun;
+  var gunDrawn=firstPerson&&(frame.FirstPersonWeapon||inspection)&&renderer.DrawViewmodel(viewmodel,viewmodelFov,w,h,frame.Camera);if(gunDrawn)sun=renderer.SunPastViewmodel(sun,w,h);LastExportSun=sun;
   if(firstPerson&&frame.FirstPersonWeapon&&!inspection)renderer.DrawPovShotEffects(frame,viewmodelFov,w,h,viewmodel);
   if(firstPerson&&frame.FirstPersonWeapon&&!inspection)renderer.DrawPovHandVfx(frame,viewmodelFov,w,h,viewmodel);
   if(firstPerson&&!inspection)renderer.DrawPovNativeVfx(frame,w,h);
+  if(gunDrawn)renderer.ApplyRasterViewmodelLens(w,h,frame.Camera,settings,forExport:true);
   renderer.ApplyComposition(w,h,settings,new LookFrame(frame.TimeMs,null,sun),null,grid=>ExportExposure(AutoExposureMath.TargetEv(AutoExposureMath.MeteredLog2(grid),settings.AutoExposureCompensation),settings),supersample);LastExportExposureEv=settings.AutoExposure?renderer.LastAutoExposureEv:null;renderer.DrawScreenEffects(frame,w,h);
  }
  internal static bool NeedsColour(RenderPassSettings s,RenderLayer layer)=>s.Has(layer,RenderPass.Beauty)||layer is not (RenderLayer.Everything or RenderLayer.World)&&s.Has(layer,RenderPass.Matte);
@@ -67,7 +69,7 @@ sealed partial class GpuReplayViewport
      switch(layer)
      {
       case RenderLayer.Everything:renderer.ActiveLayerMask=null;DrawExportScene(frame,w,h,job.Composition,job.FirstPerson,job.Viewmodel,job.ViewmodelFov,false,job.Supersample);break;
-      case RenderLayer.World:renderer.ActiveLayerMask=new(W);renderer.Draw(frame,w,h,job.Composition);renderer.ApplyComposition(w,h,job.Composition,new LookFrame(frame.TimeMs,LastExportExposureEv,renderer.ProbeWorldSun(frame.Camera,job.Composition,w,h)),supersample:job.Supersample);break;
+      case RenderLayer.World:renderer.ActiveLayerMask=new(W);renderer.Draw(frame,w,h,job.Composition);renderer.ApplyRasterLens(w,h,frame.Camera,job.Composition,frame.TimeMs,forExport:true);renderer.ApplyComposition(w,h,job.Composition,new LookFrame(frame.TimeMs,LastExportExposureEv,renderer.ProbeWorldSun(frame.Camera,job.Composition,w,h)),supersample:job.Supersample);break;
       case RenderLayer.Players:renderer.ActiveLayerMask=new(P,W,LayerAlpha:true);renderer.Draw(frame,w,h,job.Composition);break;
       case RenderLayer.FirstPerson:renderer.ActiveLayerMask=new(F,LayerAlpha:true);renderer.Draw(frame,w,h,job.Composition);if(fp)renderer.DrawViewmodel(job.Viewmodel,job.ViewmodelFov,w,h,frame.Camera);break;
       default:
