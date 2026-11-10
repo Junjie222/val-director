@@ -58,6 +58,7 @@ static class CampathGraphVerification
   Require(edits.Count==0,"A click without movement edits nothing");
   edits.Clear();graph.DragForChecks(middle,CampathChannel.Yaw,new Vector(0,-5000));
   Require(edits.Count==1&&edits[0].Pose.Yaw is >=-180 and <180,"A yaw drag past the top of the scale stays a valid angle");
+  Require(graph.FitRange() is { } fit&&fit.Start<editor.Active.Keys[0].TimeMs&&fit.Start>=0&&fit.End>editor.Active.Keys[^1].TimeMs&&fit.End<=duration,"A fit frames the campath with a margin inside the match");
   graph.Show(CampathChannel.Roll,true);graph.ActiveChannel=CampathChannel.Fov;
   Require(graph.ActiveChannel==CampathChannel.Fov&&graph.IsShown(CampathChannel.Roll),"Channels can be shown and made active");
   graph.InvalidateVisual();graph.UpdateLayout();var bitmap=new RenderTargetBitmap(1100,300,96,96,PixelFormats.Pbgra32);bitmap.Render(graph);var pixels=new byte[1100*300*4];bitmap.CopyPixels(pixels,4400,0);

@@ -8,7 +8,8 @@ namespace ValorantMvm;
 // vertical scale (they have different units); the active channel's values label the grid. Click a channel in the list to make
 // it active, click its swatch to show or hide it. Drag a key up or down to change that channel's value and sideways to retime it
 // (Shift keeps the drag to one direction); the curve follows while dragging and the edit is committed on release as one undo step.
-// Click empty space to scrub, wheel to zoom around the cursor, double-click a key to go to it, Esc cancels a drag.
+// Click empty space to scrub, wheel to zoom around the cursor, double-click a key to go to it, double-click empty space to fit
+// the campath, Esc cancels a drag.
 sealed class CampathGraph : FrameworkElement
 {
  const double RulerHeight=20,PadTop=8,PadBottom=10,LegendRow=19,HitRadius=8;
@@ -131,6 +132,8 @@ sealed class CampathGraph : FrameworkElement
   }
   return best;
  }
+ // The campath's key range with a margin on each side, for a fit.
+ internal (double Start,double End)? FitRange(){if(shot is not { Keys.Count: >=2 } s)return null;double a=s.Keys[0].TimeMs,b=s.Keys[^1].TimeMs;var margin=Math.Max(250,(b-a)*.06);return (Math.Max(0,a-margin),Math.Min(duration,b+margin));}
  void Begin(string keyId,CampathChannel c,Point at)
  {
   var key=shot!.Keys.First(k=>k.Id==keyId);var range=series!.Range(c);var index=shot.Keys.IndexOf(key);var i=series.KeyIndex[index];
@@ -165,6 +168,7 @@ sealed class CampathGraph : FrameworkElement
    if(e.ClickCount==2){KeyActivated?.Invoke(hit.KeyId);e.Handled=true;return;}
    Begin(hit.KeyId,hit.Channel,p);KeySelected?.Invoke(hit.KeyId);CaptureMouse();InvalidateVisual();e.Handled=true;return;
   }
+  if(p.X>=PlotLeft&&e.ClickCount==2&&FitRange() is { } fit){ViewRequested?.Invoke(fit.Start,fit.End);e.Handled=true;return;}
   if(p.X>=PlotLeft){scrubbing=true;CaptureMouse();Scrub?.Invoke((long)Math.Clamp(Math.Round(Ms(p.X)),0,duration));e.Handled=true;}
  }
  protected override void OnMouseMove(MouseEventArgs e)
