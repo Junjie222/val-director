@@ -110,7 +110,7 @@ static class SceneKeysVerification
    var match=MatchData.LoadBundled();var scene=w.SceneEnvironment;var look=w.Composition;
    // ---- key toggles on every animatable row
    var sceneToggles=Find<KeyToggle>(scene).ToArray();var lookToggles=Find<KeyToggle>(look).ToArray();
-   Require(sceneToggles.Length==50&&lookToggles.Length==28&&sceneToggles.Concat(lookToggles).All(t=>t.Parent is Grid g&&Grid.GetColumn(t)==2&&g.ColumnDefinitions.Count==3),"Every Scene (50) and Look (28) animatable property row has a key toggle in its own right-hand column");
+   Require(sceneToggles.Length==52&&lookToggles.Length==28&&sceneToggles.Concat(lookToggles).All(t=>t.Parent is Grid g&&Grid.GetColumn(t)==2&&g.ColumnDefinitions.Count==3),$"Every Scene (52) and Look (28) animatable property row has a key toggle in its own right-hand column (found {sceneToggles.Length} and {lookToggles.Length}; {sceneToggles.Concat(lookToggles).Count(t=>!(t.Parent is Grid g&&Grid.GetColumn(t)==2&&g.ColumnDefinitions.Count==3))} outside the key column)");
    Require(sceneToggles.Concat(lookToggles).All(t=>t.Mark==KeyMark.None)&&w.Timeline.SceneLaneCountForChecks==0&&!w.Dirty,"A new project has nothing animated and no Scene keys lane");
    Require(Find<FrameworkElement>(scene).Any(e=>e.Name=="SceneKeysSection")&&!Find<TextBlock>(scene).Any(t=>t.Text.Length>140),"The Scene page opens with a compact Scene keys section (status, Key all, Remove all, Time of day) and no help-text block");
    var scroller=Find<ScrollViewer>(w).FirstOrDefault(s=>s.Name=="TimelineScroller");
@@ -209,7 +209,7 @@ static class SceneKeysVerification
     "Esc during a drag on an animated field removes the key it was making: no key, undo step or unsaved change remains");
    var bloom=look.FieldForChecks("CompositionBloom");bloom.DragForChecks([.5,.9],true);
    Require(RenderSettings.Composition==cancelLook&&bloom.Value==cancelLook.Bloom&&!w.SceneKeys.IsAnimated("look.bloom")&&!w.Dirty,"Right-click during a drag on a plain Look field puts its value back");
-   var sunMap=Find<SunPlacementMap>(scene).Single();sunMap.DragForChecks([(20,30),(40,35)],true);var fogPicker=Find<ColorField>(scene).Single();fogPicker.PickForChecks([Color.FromRgb(200,40,40),Color.FromRgb(40,200,40)],true);
+   var sunMap=Find<SunPlacementMap>(scene).Single();sunMap.DragForChecks([(20,30),(40,35)],true);var fogPicker=Find<ColorField>(scene).Single(c=>c.Name=="SceneFogColour");fogPicker.PickForChecks([Color.FromRgb(200,40,40),Color.FromRgb(40,200,40)],true);
    Require(SceneKeyTracks.Signature(w.SceneKeys.Tracks)==cancelKeys&&RenderSettings.Composition==cancelLook&&w.UndoOrderForChecks==cancelOrder&&!w.Dirty,"Cancelling a sun-map drag (keyed elevation, plain direction) or a fog colour pick restores the sun, the fog and their keys");
    w.Timeline.HoldSceneDragForChecks(null,t0,t0+700);var holding=w.Timeline.DraggingForChecks;Esc();
    Require(holding&&!w.Timeline.DraggingForChecks&&!w.Timeline.LeftUpForChecks(t0+700)&&SceneKeyTracks.Signature(w.SceneKeys.Tracks)==cancelKeys&&!w.Dirty,"Esc during a timeline key drag leaves every key where it was");
