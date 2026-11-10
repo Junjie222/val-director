@@ -1265,8 +1265,11 @@ static class Program
             replayType.GetProperty("Build", All)!.SetValue(replay, build);
             activeField.SetValue(null, replay);
         }
+        var previousNearPatch = Environment.GetEnvironmentVariable("MVM_ABILITY_POV_NEAR_PATCH_OFF");
         try
         {
+            // The exact and scoped gates are checked with the same-release first-person allowance switched off; it has its own checks below.
+            Environment.SetEnvironmentVariable("MVM_ABILITY_POV_NEAR_PATCH_OFF", "1");
             Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_DIR", abilityRoot);
             var initialCache = abilityCache.GetValue(null);
             SelectAbilityReplay(newBuild);
@@ -1384,9 +1387,31 @@ static class Program
                 Check("A malformed scoped claim invalidates the bundle manifest for every build",
                     malformedRefused.Count == malformed.Length, malformed.Select(m => m.Name).Except(malformedRefused).ToArray());
             }
+
+            // First-person ability viewmodels from a bundle built for another patch of the same release line.
+            var nearPatch = nativeType.GetMethod("NearPatchBuild", All);
+            var povUsable = abilityPov.GetProperty("Available", All)!;
+            Check("The shared ability bundle exposes a same-release first-person allowance", nearPatch is not null);
+            if (nearPatch is not null)
+            {
+                Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_DIR", abilityRoot);
+                SelectAbilityReplay(newBuild);
+                var offRefused = abilityLoad.Invoke(null, null) is null && !(bool)povUsable.GetValue(null)! && nearPatch.Invoke(null, [abilityRoot]) is null;
+                Environment.SetEnvironmentVariable("MVM_ABILITY_POV_NEAR_PATCH_OFF", null);
+                Check("First-person ability viewmodels load from a bundle built for another patch of the same release",
+                    offRefused && (string?)nearPatch.Invoke(null, [abilityRoot]) == oldBuild && (bool)povUsable.GetValue(null)! &&
+                    abilityLoad.Invoke(null, null) is not null && !(bool)nativeVfx.GetValue(null)!);
+                SelectAbilityReplay("++Ares-Core+release-14.01");
+                Check("Another release line keeps first-person ability viewmodels off",
+                    nearPatch.Invoke(null, [abilityRoot]) is null && !(bool)povUsable.GetValue(null)! && abilityLoad.Invoke(null, null) is null);
+                SelectAbilityReplay(oldBuild);
+                Check("The bundle's own replay build is not reported as another patch",
+                    nearPatch.Invoke(null, [abilityRoot]) is null && abilityLoad.Invoke(null, null) is not null && (bool)nativeVfx.GetValue(null)!);
+            }
         }
         finally
         {
+            Environment.SetEnvironmentVariable("MVM_ABILITY_POV_NEAR_PATCH_OFF", previousNearPatch);
             activeField.SetValue(null, previousActive);
             Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_DIR", previousVfxRoot);
         }

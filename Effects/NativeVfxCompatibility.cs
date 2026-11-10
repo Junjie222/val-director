@@ -24,6 +24,29 @@ internal sealed partial class NativeVfx
   }
  }
 
+ // First-person ability viewmodels only: a bundle built for another patch of the same release line (13.08 under a 13.09 replay) is
+ // used as it is. Nothing was compared for that patch, so the frame's evidence names the bundle's build. World actors keep the
+ // exact and scoped gates below. MVM_ABILITY_POV_NEAR_PATCH_OFF=1 keeps the viewmodels off on every build but the bundle's own.
+ internal static bool AbilityPovPatchUsable=>IsAbilityPovPatchUsable(DataDirectory);
+ internal static bool IsAbilityPovPatchUsable(string directory)=>IsAbilityPatchCompatible(directory)||NearPatchBuild(directory) is not null;
+ internal static string? NearPatchBuild(string directory)
+ {
+  if(Environment.GetEnvironmentVariable("MVM_ABILITY_POV_NEAR_PATCH_OFF")=="1")return null;
+  var build=ReplayPacks.Active.Build;var line=ReleaseLine(build);if(line is null)return null;
+  lock(compatibilityGate)
+  {
+   ReadClaims(directory);
+   var builds=compatibleBuilds??[ReplayPacks.Pearl.Build];
+   return builds.Contains(build,StringComparer.Ordinal)?null:builds.FirstOrDefault(b=>ReleaseLine(b)==line);
+  }
+ }
+ // "13" of "++Ares-Core+release-13.09".
+ static string? ReleaseLine(string? build)
+ {
+  const string marker="release-";if(build is null)return null;var at=build.LastIndexOf(marker,StringComparison.Ordinal);if(at<0)return null;
+  var rest=build[(at+marker.Length)..];var dot=rest.IndexOf('.');return dot>0&&rest[..dot].All(char.IsAsciiDigit)?rest[..dot]:null;
+ }
+
  // Scoped claims (manifest scoped_replay_builds): classes whose bundle entries were rebuilt from another replay build's install and
  // found equal, each pinned to an evidence file inside the bundle. They admit only those classes' shared world actors on that build;
  // first-person ability viewmodels, ability animations and every other class stay off. MVM_SCOPED_ABILITY_CLAIMS_OFF=1 ignores them.

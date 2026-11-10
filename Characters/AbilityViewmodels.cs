@@ -40,14 +40,14 @@ internal static class AbilityViewmodels
  static readonly object gate=new();static AbilityViewmodels.Data? bundled;static string? loadedDirectory;
  static readonly ConditionalWeakTable<System.Windows.Media.Media3D.Material,Surface> surfaces=new();
  internal static string DataDirectory=>Path.Combine(NativeVfx.DataDirectory,"ability-pov");
- internal static bool Enabled=>Environment.GetEnvironmentVariable("MVM_ABILITY_POV_OFF")!="1"&&NativeVfx.AbilityPatchCompatible;
+ internal static bool Enabled=>Environment.GetEnvironmentVariable("MVM_ABILITY_POV_OFF")!="1"&&NativeVfx.AbilityPovPatchUsable;
  internal static bool FxEnabled=>Environment.GetEnvironmentVariable("MVM_ABILITY_POV_FX_OFF")!="1";
  internal static bool Available
  {
   get
   {
    var directory=NativeVfx.DataDirectory;
-   return NativeVfx.IsAbilityPatchCompatible(directory)&&File.Exists(Path.Combine(directory,"ability-pov","ability-pov.json"));
+   return NativeVfx.IsAbilityPovPatchUsable(directory)&&File.Exists(Path.Combine(directory,"ability-pov","ability-pov.json"));
   }
  }
  internal sealed class Data
@@ -60,7 +60,7 @@ internal static class AbilityViewmodels
  internal static Data? Load()
  {
   var directory=NativeVfx.DataDirectory;
-  if(!NativeVfx.IsAbilityPatchCompatible(directory))return null;
+  if(!NativeVfx.IsAbilityPovPatchUsable(directory))return null;
   lock(gate)
   {
    if(string.Equals(loadedDirectory,directory,StringComparison.OrdinalIgnoreCase))return bundled;
@@ -216,6 +216,7 @@ internal static class AbilityViewmodels
   var top=instances.Where(i=>!i.Ended&&i.Weight>0&&i.Target=="arms").OrderBy(i=>i.StartMs).LastOrDefault();var phase=top is null?"idle":top.Montage;
   var evidence="Native 1P montages from recorded owner FXC play/stop edges ("+string.Join(", ",instances.Select(i=>i.Montage+"@"+i.StartMs+(i.StopMs is { } s?"-"+s:"")))+"); native BlendIn/BlendOut and sections; CDO idle/gait slots; "
    +"INFERRED: default attach socket, bow hold state after the draw montage, slot bone filters, arrow hidden from recorded release, particle attach targets; look aim offset, hand IK, anim-graph states and string-to-hand ModifyBone not evaluated";
+  if(NativeVfx.NearPatchBuild(NativeVfx.DataDirectory) is { } builtFor)evidence+="; ability library built for "+builtFor+" and not compared with this replay's patch";
   if(resourceCount is not null)evidence+="; replicated dagger resource count="+resourceCount+"; INFERRED numbered floating knife visibility from native ThrowFXCArray/socket order; native visibility bytecode unavailable";
   if(ability.Montages.Any(m=>m.MotionDirections.Length>0))evidence+="; INFERRED native directional montage selection from recorded root displacement and owner view yaw; no dash-direction wire byte recovered";
   var pose=new Pose(ability.Slots["arms_reference"],S("arms_idle"),held*Rate(S("arms_idle")),S("arms_run"),S("arms_walk"),S("arms_crouch_walk"),gunBase,gunSeconds,gunLoops,S("gun_run"),layers,hidden,phase,evidence){Effects=effects,BaseSeconds=held*Rate(ability.Slots["arms_reference"]),ResourceCount=resourceCount};
