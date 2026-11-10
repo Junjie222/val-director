@@ -220,9 +220,9 @@ SourceLighting.Light? sourceLight;
   uniform bool uLightmapFill;
   void lightmapLitTexels(vec4 s1,vec4 a1,inout vec4 l0,inout vec4 l1){
    vec2 size=vec2(textureSize(uLightmapAtlas,0));vec2 t=vLightmap.xy*size-0.5;vec2 gx=dFdx(t),gy=dFdy(t);if(!uLightmapFill||max(dot(gx,gx),dot(gy,gy))>1.0)return;
-   vec2 f=fract(t);ivec2 b=ivec2(floor(t)),half=ivec2(0,int(vLightmap.z*size.y+0.5));vec3 g=normalize(vNormal);vec3 facing=vec3(-g.y,g.z,g.x);
+   vec2 f=fract(t);ivec2 b=ivec2(floor(t)),coefRow=ivec2(0,int(vLightmap.z*size.y+0.5));vec3 g=normalize(vNormal);vec3 facing=vec3(-g.y,g.z,g.x);
    vec4 c0=vec4(0.0),c1=vec4(0.0);float kept=0.0;
-   for(int i=0;i<4;i++){ivec2 o=ivec2(i&1,i>>1);vec4 q=texelFetch(uLightmapAtlas,b+o+half,0);vec3 d=q.rgb*s1.rgb+a1.rgb;
+   for(int i=0;i<4;i++){ivec2 o=ivec2(i&1,i>>1);vec4 q=texelFetch(uLightmapAtlas,b+o+coefRow,0);vec3 d=q.rgb*s1.rgb+a1.rgb;
     if(dot(d,d)>4e-4&&dot(d,facing)>0.0){float w=(o.x==1?f.x:1.0-f.x)*(o.y==1?f.y:1.0-f.y);c0+=texelFetch(uLightmapAtlas,b+o,0)*w;c1+=q*w;kept+=w;}}
    if(kept>1e-3&&kept<0.999){l0=c0/kept;l1=c1/kept;}
   }

@@ -373,9 +373,9 @@ sealed partial class GpuWorldRenderer
    vec4 l0=textureLod(uLightmapAtlas,l.xy,0.0),l1=textureLod(uLightmapAtlas,l.xy+vec2(0.0,l.z),0.0);
    // Texels lit from behind this surface (under a covering piece) or without a stored light direction are left out of the
    // four-texel blend, as in the raster shader (lightmapLitTexels).
-   if(uLightmapFill){vec2 size=vec2(textureSize(uLightmapAtlas,0));vec2 q=l.xy*size-0.5;vec2 f=fract(q);ivec2 b=ivec2(floor(q)),half=ivec2(0,int(l.z*size.y+0.5));vec3 facing=vec3(-n.y,n.z,n.x);
+   if(uLightmapFill){vec2 size=vec2(textureSize(uLightmapAtlas,0));vec2 q=l.xy*size-0.5;vec2 f=fract(q);ivec2 b=ivec2(floor(q)),coefRow=ivec2(0,int(l.z*size.y+0.5));vec3 facing=vec3(-n.y,n.z,n.x);
     vec4 c0=vec4(0.0),c1=vec4(0.0);float kept=0.0;
-    for(int i=0;i<4;i++){ivec2 o=ivec2(i&1,i>>1);vec4 e=texelFetch(uLightmapAtlas,b+o+half,0);vec3 d=e.rgb*s1.rgb+a1.rgb;
+    for(int i=0;i<4;i++){ivec2 o=ivec2(i&1,i>>1);vec4 e=texelFetch(uLightmapAtlas,b+o+coefRow,0);vec3 d=e.rgb*s1.rgb+a1.rgb;
      if(dot(d,d)>4e-4&&dot(d,facing)>0.0){float w=(o.x==1?f.x:1.0-f.x)*(o.y==1?f.y:1.0-f.y);c0+=texelFetch(uLightmapAtlas,b+o,0)*w;c1+=e*w;kept+=w;}}
     if(kept>1e-3&&kept<0.999){l0=c0/kept;l1=c1/kept;}}
    float logL=(l0.w+l1.w*(1.0/255.0)-0.5/255.0)*s0.w+a0.w;vec3 uvw=l0.rgb*l0.rgb*s0.rgb+a0.rgb;float L=exp2(logL)-0.01858136;
