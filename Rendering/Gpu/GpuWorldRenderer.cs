@@ -283,6 +283,9 @@ SourceLighting.Light? sourceLight;
   // the screen footprint capped at 3 lightmap texels so distant/grazing floors cannot reach into neighbouring charts; derivatives are taken
   // before any early return (never in divergent control flow).
   uniform int uRelightSeam;
+  // Where the recorded sun is taken out, at least this share of the bake stays: sky and bounce light never leave a sunlit surface
+  // black. Without it the new sun's shadows on walls the recorded sun had lit came out pure black (uRelightSeam<3 = no floor).
+  const float RELIGHT_SHADE=0.3;
   float relightSunVisibility(vec3 n,float lum,vec3 ambientFloor){
    vec2 gx=dFdx(vLightmap.xy),gy=dFdy(vLightmap.xy);vec3 px=dFdx(vWorldPosition),py=dFdy(vWorldPosition);
    float v=nativeSunVisibility(n);if(uRelightSeam==0)return v;
@@ -313,12 +316,12 @@ SourceLighting.Light? sourceLight;
    return vec3(clamp(lum/max(S,1e-6)*0.5,0.0,1.0),nativeSunVisibility(n),relightSunVisibility(n,lum,f));}
   vec3 relightLm(vec3 n,vec3 lm,vec3 ambientFloor){
    const vec3 Y=vec3(0.2126,0.7152,0.0722);float lum=dot(lm,Y);vec3 s0=uNativeSunLm*max(dot(n,-uNativeShadowForward),0.0)*relightSunVisibility(n,lum,ambientFloor);
-   float keep=lum>1e-5?clamp((lum-dot(s0,Y))/lum,0.0,1.0):0.0;
+   float keep=lum>1e-5?clamp((lum-dot(s0,Y))/lum,uRelightSeam>=3?RELIGHT_SHADE:0.0,1.0):0.0;
    return max(lm*keep,ambientFloor)*uBakeKeep+uRelightSunLm*max(dot(n,-normalize(uLightDirection)),0.0)*sunVisibility(n);
   }
   vec3 atmRelightLm(vec3 n,vec3 lm,vec3 ambientFloor){
    const vec3 Y=vec3(0.2126,0.7152,0.0722);float lum=dot(lm,Y);vec3 s0=uNativeSunLm*max(dot(n,-uNativeShadowForward),0.0)*relightSunVisibility(n,lum,ambientFloor);
-   float keep=lum>1e-5?clamp((lum-dot(s0,Y))/lum,0.0,1.0):0.0;
+   float keep=lum>1e-5?clamp((lum-dot(s0,Y))/lum,uRelightSeam>=3?RELIGHT_SHADE:0.0,1.0):0.0;
    vec3 rest=max(lm*keep,ambientFloor);vec3 lamp=uAtmNight>0.0?atmLampShare(vWorldPosition,rest):vec3(0.0);
    return (rest-lamp)*uBakeKeep+lamp*mix(uBakeKeep,1.0,uAtmNight)+uRelightSunLm*max(dot(n,-normalize(uLightDirection)),0.0)*atmSunVisibility(n);
   }
