@@ -92,6 +92,8 @@ static class SprayPaint
  // side of a wall); paint fades in up to FacingFull. Overspray droplets reach 1.5 radii.
  internal const float FacingCut=-.6f,FacingFull=-.2f,Reach=1.5f;
  internal static bool Disabled=>Environment.GetEnvironmentVariable("MVM_SPRAY_PAINT_OFF")=="1";
+ // =1 restores the eraser that had a soft edge and droplets of its own (it left the rim of erased paint behind). Read every frame.
+ internal static bool EraserSoft=>Environment.GetEnvironmentVariable("MVM_PAINT_ERASER_SOFT")=="1";
  internal static bool IsPaint(SceneObject o)=>o.Kind is "paint" or "decal";
  internal static double Reveal(PaintSettings s,double timeMs)=>!s.DrawOn?1:s.Reveal*(s.DrawSeconds<=0?(timeMs>=s.DrawStartMs?1:0):Math.Clamp((timeMs-s.DrawStartMs)/(s.DrawSeconds*1000),0,1));
  internal static string NextName(IEnumerable<SceneObject>? objects,string stem){var used=new HashSet<string>(objects?.Select(o=>o.Name)??[]);for(var i=1;;i++)if(!used.Contains($"{stem} {i}"))return $"{stem} {i}";}
@@ -229,6 +231,7 @@ static class SprayPaint
   float ax=(float)s.A.X,ay=(float)s.A.Y,az=(float)s.A.Z,bx=(float)s.B.X-ax,by=(float)s.B.Y-ay,bz=(float)s.B.Z-az;
   var t=Math.Clamp(((px-ax)*bx+(py-ay)*by+(pz-az)*bz)/Math.Max(bx*bx+by*by+bz*bz,1e-6f),0f,reveal<s.F1?(reveal-s.F0)/Math.Max(s.F1-s.F0,1e-6f):1f);
   float dx=px-(ax+bx*t),dy=py-(ay+by*t),dz=pz-(az+bz*t);var d=MathF.Sqrt(dx*dx+dy*dy+dz*dz);var r=s.R;if(d>=r*Reach)return 0;
+  if(s.Erase&&!EraserSoft)return (1-Smooth(r,r*Reach,d))*s.Opacity*Smooth(FacingCut,-.5f,facing);
   var e0=Math.Min(r*(1-s.Soft),r-.25f);var core=1-Smooth(e0,r,d);var detail=1-Smooth(.25f,1f,fp*2);
   var g=Hash(px*2+s.Seed,py*2+s.Seed,pz*2+s.Seed);core=Math.Clamp(core+(g-.5f)*s.Soft*core*(1-core)*2*detail,0f,1f);
   var density=.2f*(.25f+s.Soft)*(1-Smooth(r*.9f,r*Reach,d))*(d>=e0?1:0);var w=s.Seed*1.7f+17;var drop=(density+((Hash(px*2.5f+w,py*2.5f+w,pz*2.5f+w)>=1-density?1:0)-density)*detail)*.85f;

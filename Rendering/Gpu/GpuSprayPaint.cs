@@ -10,7 +10,7 @@ namespace ValorantMvm;
 sealed partial class GpuWorldRenderer
 {
  internal const string PaintGlsl="""
-  uniform int uPaintCount,uDecalCount;uniform float uPaintCell;uniform bool uPaintBleached;uniform vec4 uPaintGroup[64];uniform samplerBuffer uPaintSeg;uniform isamplerBuffer uPaintIndex;
+  uniform int uPaintCount,uDecalCount;uniform float uPaintCell;uniform bool uPaintBleached,uPaintEraserSoft;uniform vec4 uPaintGroup[64];uniform samplerBuffer uPaintSeg;uniform isamplerBuffer uPaintIndex;
   uniform vec4 uDecalA[16],uDecalU[16],uDecalV[16],uDecalN[16];uniform sampler2DArray uPaintImages;
   float paintHash(vec3 c){uvec3 q=uvec3(ivec3(floor(c)));uint h=(q.x*1664525u)^(q.y*22695477u)^(q.z*2654435761u);h^=h>>16;h*=2246822519u;h^=h>>13;h*=3266489917u;h^=h>>16;return float(h>>8)*(1.0/16777216.0);}
   // One brush segment: a soft capsule around the path, mottled inside the soft edge, with sparse droplets out to 1.5 radii; surfaces
@@ -19,6 +19,9 @@ sealed partial class GpuWorldRenderer
    vec4 q=texelFetch(uPaintSeg,s*5+4);if(reveal<=q.x)return 0.0;vec4 m=texelFetch(uPaintSeg,s*5+2);float facing=dot(n,m.xyz);if(facing<=-0.6)return 0.0;
    vec4 a=texelFetch(uPaintSeg,s*5),b=texelFetch(uPaintSeg,s*5+1);vec3 ab=b.xyz-a.xyz;float t=clamp(dot(p-a.xyz,ab)/max(dot(ab,ab),1e-6),0.0,reveal<q.y?(reveal-q.x)/max(q.y-q.x,1e-6):1.0);
    vec3 dv=p-(a.xyz+ab*t);float d=sqrt(dot(dv,dv)),R=a.w;if(d>=R*1.5)return 0.0;
+   // An eraser (reveal 2) wipes clean out to its radius and fades over the overspray beyond it. Its own soft edge and droplets used
+   // to leave the rim of the paint behind as thin lines, plain to see over White world. MVM_PAINT_ERASER_SOFT=1 = the earlier eraser.
+   if(reveal>1.5&&!uPaintEraserSoft)return (1.0-smoothstep(R,R*1.5,d))*m.w*smoothstep(-0.6,-0.5,facing);
    float soft=b.w,e0=min(R*(1.0-soft),R-0.25),core=1.0-smoothstep(e0,R,d),detail=1.0-smoothstep(0.25,1.0,fp*2.0);
    float g=paintHash(p*2.0+q.w);core=clamp(core+(g-0.5)*soft*core*(1.0-core)*2.0*detail,0.0,1.0);
    float density=0.2*(0.25+soft)*(1.0-smoothstep(R*0.9,R*1.5,d))*(d>=e0?1.0:0.0);float w=q.w*1.7+17.0;
@@ -92,7 +95,7 @@ sealed partial class GpuWorldRenderer
   GL.ActiveTexture(TextureUnit.Texture0+PaintSegUnit);GL.BindTexture(TextureTarget.TextureBuffer,paintSegTexture);GL.ActiveTexture(TextureUnit.Texture0+PaintIndexUnit);GL.BindTexture(TextureTarget.TextureBuffer,paintIndexTexture);
   GL.ActiveTexture(TextureUnit.Texture0+PaintImageUnit);GL.BindTexture(TextureTarget.Texture2DArray,paintImageTexture);GL.ActiveTexture(TextureUnit.Texture0);
   if(count>0){GL.Uniform1(loc("uPaintCell"),f.Geometry!.Cell);GL.Uniform4(loc("uPaintGroup"),SprayPaint.MaxGroups,f.Groups);}
-  GL.Uniform1(loc("uPaintBleached"),f.Bleached?1:0);
+  GL.Uniform1(loc("uPaintBleached"),f.Bleached?1:0);GL.Uniform1(loc("uPaintEraserSoft"),SprayPaint.EraserSoft?1:0);
   if(f.DecalCount>0){GL.Uniform4(loc("uDecalA"),SprayPaint.MaxDecals,f.DecalA);GL.Uniform4(loc("uDecalU"),SprayPaint.MaxDecals,f.DecalU);GL.Uniform4(loc("uDecalV"),SprayPaint.MaxDecals,f.DecalV);GL.Uniform4(loc("uDecalN"),SprayPaint.MaxDecals,f.DecalN);}
  }
  // The world program's paint for this frame: drawn in the Lit and Material viewport modes, Fast exports and passes that shade colour.
