@@ -298,9 +298,15 @@ SourceLighting.Light? sourceLight;
    // the sun never reaches. A seam needs a shadow edge, so the bound is now capped by the brightest the live map gets within the same
    // reach (8 points, 5 taps out, through the lightmap-to-world footprint); with no lit point nearby the map's shadow stands.
    // uRelightSeam==1 = brightness alone.
-   if(uRelightSeam==2&&lo>v){float det=gx.x*gy.y-gy.x*gx.y;
+   if(uRelightSeam>=2&&lo>v){float det=gx.x*gy.y-gy.x*gx.y;
     if(abs(det)>1e-12){float reach=v;for(int i=0;i<8;i++){vec2 o=dirs[i]*5.0*texel;vec2 ab=vec2(o.x*gy.y-gy.x*o.y,gx.x*o.y-o.x*gx.y)/det;reach=max(reach,nativeSunVisibilityAt(vWorldPosition+px*ab.x+py*ab.y,n));}lo=min(lo,reach);}}
-   return clamp(v,min(lo,hi),max(lo,hi));
+   float vis=clamp(v,min(lo,hi),max(lo,hi));
+   // The bake darkens contact lines, step edges and chart rims a little below the sunlit texels around them. Taking a whole sun from
+   // such a texel left nothing, so faint contact shading turned into black lines and teeth under a custom sun. What is left after the
+   // subtraction now stays at or above nine tenths of the ambient its brightest sunlit neighbour implies (that neighbour less one
+   // sun), and never above the texel's own bake. uRelightSeam==2 (MVM_RELIGHT_DIP_OFF=1) = without this floor.
+   if(uRelightSeam>=3&&lmax>S){float ambient=min(lum,0.9*(lmax-S));vis=min(vis,max(lum-ambient,0.0)/S);}
+   return vis;
   }
   // MVM_LIGHTMAP_DEBUG=3 (relight only, raw output): R = bake luminance / recorded sun (x0.5), G = live-map visibility, B = the visibility subtracted.
   vec3 relightDebug(vec3 n){vec3 f;vec3 l=lightmapDiffuse(n,f);float lum=dot(l,vec3(0.2126,0.7152,0.0722));float S=dot(uNativeSunLm,vec3(0.2126,0.7152,0.0722))*max(dot(n,-uNativeShadowForward),0.0);
@@ -469,7 +475,7 @@ SourceLighting.Light? sourceLight;
   RelightEnabled=on;GL.UseProgram(program);GL.Uniform1(mRelightLoc,on?1:0);if(!on)return;
   // Seam guard (relightSunVisibility): 2 = on, its lower bound capped by the live map's nearby visibility; MVM_RELIGHT_SEAM_REACH_OFF=1 =
   // the previous guard without that cap (1); MVM_RELIGHT_SEAM_OFF=1 = the live map alone (0).
-  GL.Uniform1(mRelightSeamLoc,Environment.GetEnvironmentVariable("MVM_RELIGHT_SEAM_OFF")=="1"?0:Environment.GetEnvironmentVariable("MVM_RELIGHT_SEAM_REACH_OFF")=="1"?1:2);
+  GL.Uniform1(mRelightSeamLoc,Environment.GetEnvironmentVariable("MVM_RELIGHT_SEAM_OFF")=="1"?0:Environment.GetEnvironmentVariable("MVM_RELIGHT_SEAM_REACH_OFF")=="1"?1:Environment.GetEnvironmentVariable("MVM_RELIGHT_DIP_OFF")=="1"?2:3);
   var t=LoadTraceSettings();var tint=EnvironmentSunTint(environment);var k=t.SunIntensity/Math.PI;var strength=environment.CustomLighting?environment.SunIntensity:1;
   GL.Uniform3(mNativeSunLmLoc,(float)(k*t.SunColor.R),(float)(k*t.SunColor.G),(float)(k*t.SunColor.B));GL.Uniform3(mRelightSunLmLoc,(float)(k*t.SunColor.R*tint.R*strength),(float)(k*t.SunColor.G*tint.G*strength),(float)(k*t.SunColor.B*tint.B*strength));GL.Uniform1(mBakeKeepLoc,(float)(environment.CustomLighting?environment.BakedBounce:1));
   if(SourceShadowsEnabled){EnsureNativeShadowMap();DrawShadowMap(frame,sourceLight!.SunDirectionNative,true);}
