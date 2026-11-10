@@ -8,7 +8,7 @@ namespace ValorantMvm;
 enum KeyAction{AddKey,DeleteKey,PreviousKey,NextKey,SeekBack,SeekForward,PlayPause,PlayPath,ResetToPath,MoveForward,MoveBack,MoveLeft,
  MoveRight,MoveUp,MoveDown,MoveFast,MoveSlow,RollLeft,RollRight,LookLeft,LookRight,LookUp,LookDown,SpeedUp,SpeedDown,ToggleUi,Info,
  Controls,Render,RenderStill,Save,FitTimeline,Undo,Redo,Stop,SetWorkAreaStart,SetWorkAreaEnd,ResetWorkArea,ToggleSmoothView,TogglePovFeel,ToggleLoop,SetLoopIn,SetLoopOut,PreviousKill,NextKill,
- PreviousEvent,NextEvent,SearchProperties,KeyScene,PreviousFrame,NextFrame,PreviousSample,NextSample,ReplaceKey,ApplyKeyView,LevelView,PaintTool}
+ PreviousEvent,NextEvent,SearchProperties,KeyScene,PreviousFrame,NextFrame,PreviousSample,NextSample,ReplaceKey,ApplyKeyView,LevelView,PaintTool,ToggleGraph}
 
 // Input: a canonical WPF Key name (PageUp, OemComma, D1, F12 ...), MiddleMouse / XButton1 / XButton2, or Ctrl / Alt / Shift on its own
 // (either side). Left and right click are never bindable: they belong to the viewport (select / fly-look). "Ctrl" / "Alt" / "Shift" are not
@@ -49,7 +49,7 @@ static class Keybinds
   ("Playback",[PlayPause,SeekBack,SeekForward,PreviousFrame,NextFrame,PreviousSample,NextSample,ToggleLoop,SetLoopIn,SetLoopOut,PreviousKill,NextKill,PreviousEvent,NextEvent]),
   ("Work area",[SetWorkAreaStart,SetWorkAreaEnd,ResetWorkArea]),
   ("Campaths",[AddKey,ReplaceKey,ApplyKeyView,DeleteKey,PreviousKey,NextKey,PlayPath,Stop,ResetToPath,Undo,Redo,KeyScene]),
-  ("View",[ToggleUi,Info,Controls,FitTimeline,ToggleSmoothView,TogglePovFeel,SearchProperties,PaintTool]),
+  ("View",[ToggleUi,Info,Controls,FitTimeline,ToggleSmoothView,TogglePovFeel,SearchProperties,PaintTool,ToggleGraph]),
   ("File",[KeyAction.Save,Render,RenderStill])];
  static readonly Dictionary<KeyAction,string> labels=new(){
   [AddKey]="Add / replace key",[DeleteKey]="Delete key",[PreviousKey]="Previous key",[NextKey]="Next key",[SeekBack]="Seek back 1 s",[SeekForward]="Seek forward 1 s",
@@ -62,7 +62,7 @@ static class Keybinds
   [ToggleLoop]="Loop playback on / off",[SetLoopIn]="Loop in at playhead",[SetLoopOut]="Loop out at playhead",[PreviousKill]="Previous kill (selected player)",[NextKill]="Next kill (selected player)",
   [PreviousEvent]="Previous match event",[NextEvent]="Next match event",[SearchProperties]="Search properties",[KeyScene]="Key animated scene properties",
   [PreviousFrame]="Previous frame (render rate)",[NextFrame]="Next frame (render rate)",[PreviousSample]="Previous recorded sample",[NextSample]="Next recorded sample",
-  [ReplaceKey]="Replace selected key with current view",[ApplyKeyView]="Apply selected key's view here",[LevelView]="Level view (roll 0, default lens)",[PaintTool]="Paint tool on / off"};
+  [ReplaceKey]="Replace selected key with current view",[ApplyKeyView]="Apply selected key's view here",[LevelView]="Level view (roll 0, default lens)",[PaintTool]="Paint tool on / off",[ToggleGraph]="Camera graph on / off"};
  static readonly Dictionary<KeyAction,string> details=new(){
   [AddKey]="Adds a key at the current replay time with the current view, or replaces the key there. Playback keeps running.",
   [PlayPause]="Plays or pauses the timeline in either camera, including when a player chip, tab or button has focus. Text entry keeps its normal typing. In the Player camera tab Space also plays / pauses; in the Shot camera Space keeps its binding.",
@@ -80,6 +80,7 @@ static class Keybinds
   [NextSample]="Steps the playhead forward to the selected player's next recorded movement sample. The camera stays where it is. Pauses playback first.",
   [ReplaceKey]="Writes the current view into the selected key at that key's own time; the playhead and the key's time stay. One undo step. A click on a key in the Keys list or on the timeline selects it without seeking.",
   [LevelView]="Sets the live Shot camera's roll to 0 and its lens to the project default (103°); position and aim stay. Adds no key, changes no project setting and adds no undo step. Works while flying; a campath being followed hands the camera over at its levelled view. The Player camera keeps the recorded view.",
+  [ToggleGraph]="Shows the active campath as curves in place of the timeline lanes (position, rotation, FOV, speed), or returns to the lanes. Drag a key in the graph to change its value or time.",
   [PaintTool]="Turns the Paint tool (Scene > Paint) on or off in the Shot camera. While it is on, left-drag in the viewport sprays, erases or places an image; right-drag still flies.",
   [ApplyKeyView]="Moves the shot camera to the selected key's view at the current time, without seeking or changing any key. Reframe, then Replace selected key writes it back.",
   [SearchProperties]="Puts the cursor in the Properties search box: type part of any setting, Enter jumps to it.",
@@ -125,7 +126,7 @@ static class Keybinds
  // for keys, Ctrl+Page Up / Down every match event. Frame stepping sits on the 1 s seek keys: Shift+Comma / Period one render frame,
  // Alt+Comma / Period one recorded sample (the arrows belong to look). U (update) writes the view into the selected key and T (take) applies its
  // view here: plain keys, so they work mid-flight (R / G stay the scene object tools). X, between the Z / C tilt keys, levels the view
- // (R would be the usual key, but it is the object-rotate tool). P toggles the Paint tool.
+ // (R would be the usual key, but it is the object-rotate tool). P toggles the Paint tool and J the camera graph.
  public static readonly IReadOnlyDictionary<KeyAction,IReadOnlyList<InputBinding>> Defaults=new Dictionary<KeyAction,IReadOnlyList<InputBinding>>{
   [AddKey]=[B("MiddleMouse"),B("K")],[DeleteKey]=[B("Delete")],[PreviousKey]=[B("PageUp")],[NextKey]=[B("PageDown")],[SeekBack]=[B("OemComma")],[SeekForward]=[B("OemPeriod")],
   [PlayPause]=[B("N")],[PlayPath]=[B("XButton2")],[ResetToPath]=[B("Back",false,true)],[Stop]=[B("Back")],[MoveForward]=[B("W")],[MoveBack]=[B("S")],[MoveLeft]=[B("A")],[MoveRight]=[B("D")],
@@ -136,7 +137,7 @@ static class Keybinds
   [SetWorkAreaStart]=[B("OemOpenBrackets")],[SetWorkAreaEnd]=[B("OemCloseBrackets")],[ResetWorkArea]=[],[ToggleSmoothView]=[B("H")],[TogglePovFeel]=[B("G")],
   [ToggleLoop]=[B("L")],[SetLoopIn]=[B("OemOpenBrackets",false,true)],[SetLoopOut]=[B("OemCloseBrackets",false,true)],
   [PreviousKill]=[B("PageUp",false,true)],[NextKill]=[B("PageDown",false,true)],[PreviousEvent]=[B("PageUp",true)],[NextEvent]=[B("PageDown",true)],[SearchProperties]=[B("F",true)],[KeyScene]=[B("K",true)],
-  [PreviousFrame]=[B("OemComma",false,true)],[NextFrame]=[B("OemPeriod",false,true)],[PreviousSample]=[AltB("OemComma")],[NextSample]=[AltB("OemPeriod")],[ReplaceKey]=[B("U")],[ApplyKeyView]=[B("T")],[LevelView]=[B("X")],[PaintTool]=[B("P")]};
+  [PreviousFrame]=[B("OemComma",false,true)],[NextFrame]=[B("OemPeriod",false,true)],[PreviousSample]=[AltB("OemComma")],[NextSample]=[AltB("OemPeriod")],[ReplaceKey]=[B("U")],[ApplyKeyView]=[B("T")],[LevelView]=[B("X")],[PaintTool]=[B("P")],[ToggleGraph]=[B("J")]};
  static Dictionary<KeyAction,IReadOnlyList<InputBinding>> Copy(IReadOnlyDictionary<KeyAction,IReadOnlyList<InputBinding>> source)=>Enum.GetValues<KeyAction>().ToDictionary(a=>a,a=>(IReadOnlyList<InputBinding>)(source.TryGetValue(a,out var l)?l.ToArray():[]));
  static Dictionary<KeyAction,IReadOnlyList<InputBinding>> map=Copy(Defaults);
  static double flySpeed=DefaultFlySpeedCmS,lookSensitivity=DefaultLookSensitivity;static bool loaded;static string? folder,offscreenFolder;
