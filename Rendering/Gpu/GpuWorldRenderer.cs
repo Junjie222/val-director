@@ -211,9 +211,24 @@ SourceLighting.Light? sourceLight;
   vec3 srgbToLinear(vec3 c){return mix(c/12.92,pow((c+0.055)/1.055,vec3(2.4)),vec3(greaterThan(c,vec3(0.04045))));}
   // HQ lightmap decode for lightmaps exported from the game: two stacked coefficient halves (UV*(1,.5) and +(0,.5));
   // log luminance with residual, sqrt-coded chroma, SH directionality against the game-space normal (native (x,-y,z)).
+  // Where one surface runs under another, the lightmap texels along the contact line were lit underneath the covering piece: their
+  // stored light direction arrives from behind the surface they belong to (or is absent, for filler). An opaque surface cannot be
+  // lit from behind, so such a texel holds no lighting for the part of it that is still visible, and plain bilinear filtering spreads
+  // it into a row of dark teeth along a curved or diagonal contact line. A sample's four texels are checked against the surface's own
+  // vertex normal; texels lit from behind (or with no direction) are left out and the rest are blended. Close-up samples only (one
+  // screen pixel within one texel); distant ones keep the mip chain. MVM_LIGHTMAP_EDGE_OFF=1 = plain filtering.
+  uniform bool uLightmapFill;
+  void lightmapLitTexels(vec4 s1,vec4 a1,inout vec4 l0,inout vec4 l1){
+   vec2 size=vec2(textureSize(uLightmapAtlas,0));vec2 t=vLightmap.xy*size-0.5;vec2 gx=dFdx(t),gy=dFdy(t);if(!uLightmapFill||max(dot(gx,gx),dot(gy,gy))>1.0)return;
+   vec2 f=fract(t);ivec2 b=ivec2(floor(t)),half=ivec2(0,int(vLightmap.z*size.y+0.5));vec3 g=normalize(vNormal);vec3 facing=vec3(-g.y,g.z,g.x);
+   vec4 c0=vec4(0.0),c1=vec4(0.0);float kept=0.0;
+   for(int i=0;i<4;i++){ivec2 o=ivec2(i&1,i>>1);vec4 q=texelFetch(uLightmapAtlas,b+o+half,0);vec3 d=q.rgb*s1.rgb+a1.rgb;
+    if(dot(d,d)>4e-4&&dot(d,facing)>0.0){float w=(o.x==1?f.x:1.0-f.x)*(o.y==1?f.y:1.0-f.y);c0+=texelFetch(uLightmapAtlas,b+o,0)*w;c1+=q*w;kept+=w;}}
+   if(kept>1e-3&&kept<0.999){l0=c0/kept;l1=c1/kept;}
+  }
   vec3 lightmapDiffuse(vec3 n,out vec3 ambientFloor){
    int id=int(vLightmap.w+0.5);vec4 s0=texelFetch(uLightmapCoef,ivec2(0,id),0),s1=texelFetch(uLightmapCoef,ivec2(1,id),0),a0=texelFetch(uLightmapCoef,ivec2(2,id),0),a1=texelFetch(uLightmapCoef,ivec2(3,id),0);
-   vec4 l0=texture(uLightmapAtlas,vLightmap.xy),l1=texture(uLightmapAtlas,vLightmap.xy+vec2(0.0,vLightmap.z));
+   vec4 l0=texture(uLightmapAtlas,vLightmap.xy),l1=texture(uLightmapAtlas,vLightmap.xy+vec2(0.0,vLightmap.z));lightmapLitTexels(s1,a1,l0,l1);
    float logL=(l0.w+l1.w*(1.0/255.0)-0.5/255.0)*s0.w+a0.w;vec3 uvw=l0.rgb*l0.rgb*s0.rgb+a0.rgb;float L=exp2(logL)-0.01858136;
    vec4 directional=l1*s1+a1;vec3 un=vec3(n.x,-n.y,n.z);float dir=uLightmapDebug==2?0.6:max(0.0,dot(directional,vec4(un.y,un.z,un.x,1.0)));
    vec3 lm=max(L*dir*uvw,vec3(0.0));
@@ -1325,7 +1340,7 @@ SourceLighting.Light? sourceLight;
   SourceMraEnabled=sunOn&&mraSet is not null&&Environment.GetEnvironmentVariable("MVM_SOURCE_MRA_OFF")!="1";disableMraForFrame=!SourceMraEnabled;LastMraModelsDrawn=0;
   // A custom sun relights the bake (MVM_RELIGHT_OFF=1 restores the old sun-only shading without lightmaps).
   var relight=(environment.CustomLighting||environment.CloudShadowsActive&&Environment.GetEnvironmentVariable("MVM_ATMOSPHERE_OFF")!="1")&&!realmLightingForFrame&&Environment.GetEnvironmentVariable("MVM_RELIGHT_OFF")!="1";
-  SourceLightmapsEnabled=sunOn&&(!environment.CustomLighting||relight)&&lightmaps is not null&&Environment.GetEnvironmentVariable("MVM_SOURCE_LIGHTMAPS_OFF")!="1";SetRelight(SourceLightmapsEnabled&&relight,environment,frame);GL.UseProgram(program);GL.Uniform1(lightmapsLoc,SourceLightmapsEnabled?1:0);GL.Uniform1(GL.GetUniformLocation(program,"uLightmapDebug"),int.TryParse(Environment.GetEnvironmentVariable("MVM_LIGHTMAP_DEBUG"),out var lmDebug)?lmDebug:0);LastLightmappedModelsDrawn=0;
+  SourceLightmapsEnabled=sunOn&&(!environment.CustomLighting||relight)&&lightmaps is not null&&Environment.GetEnvironmentVariable("MVM_SOURCE_LIGHTMAPS_OFF")!="1";SetRelight(SourceLightmapsEnabled&&relight,environment,frame);GL.UseProgram(program);GL.Uniform1(lightmapsLoc,SourceLightmapsEnabled?1:0);GL.Uniform1(GL.GetUniformLocation(program,"uLightmapFill"),Environment.GetEnvironmentVariable("MVM_LIGHTMAP_EDGE_OFF")=="1"?0:1);GL.Uniform1(GL.GetUniformLocation(program,"uLightmapDebug"),int.TryParse(Environment.GetEnvironmentVariable("MVM_LIGHTMAP_DEBUG"),out var lmDebug)?lmDebug:0);LastLightmappedModelsDrawn=0;
   SourceVolumeEnabled=sunOn&&!realmLightingForFrame&&!environment.CustomLighting&&volume is not null&&Environment.GetEnvironmentVariable("MVM_SOURCE_VOLUME_OFF")!="1";LastActorVolumeSh=null;if(volume is not null)GL.Uniform1(volumeLitLoc,0);
   GL.Viewport(0,0,width,height);if(activeDisplayMode is ViewportDisplayMode.Wireframe or ViewportDisplayMode.Solid)GL.ClearColor(.07f,.08f,.1f,1);else if(hdrOutput)GL.ClearColor(WhiteWorldBackground(BackgroundLinear[0],whiteWorldAmount),WhiteWorldBackground(BackgroundLinear[1],whiteWorldAmount),WhiteWorldBackground(BackgroundLinear[2],whiteWorldAmount),1);else GL.ClearColor(WhiteWorldBackground(191f/255,whiteWorldAmount),WhiteWorldBackground(203f/255,whiteWorldAmount),WhiteWorldBackground(208f/255,whiteWorldAmount),1);if(layerMask is { } lm){if(lm.Data)GL.ClearColor(0,0,0,-1);else if(!lm.Shows(LayerWorld))GL.ClearColor(0,0,0,0);}GL.Clear(ClearBufferMask.ColorBufferBit|ClearBufferMask.DepthBufferBit);GL.Enable(EnableCap.DepthTest);GL.DepthFunc(DepthFunction.Lequal);GL.Enable(EnableCap.Blend);Blend(BlendingFactor.SrcAlpha,BlendingFactor.OneMinusSrcAlpha);GL.FrontFace(FrontFaceDirection.Ccw);if(layerMask is {Data:true})GL.Disable(EnableCap.Blend);
   GL.UseProgram(program);GL.Uniform1(DisplayModeLocation,(int)activeDisplayMode);SetDataPass();GL.Uniform1(GL.GetUniformLocation(program,"uTexture"),0);GL.Uniform1(flipVLoc,flipV?1:0);GL.Uniform1(actorEnabledLoc,0);
