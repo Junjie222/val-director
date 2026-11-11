@@ -196,7 +196,9 @@ internal static partial class NativeVfxScene
 {
  // The ability actors this audit presents with their class-default effect containers, CDO particle templates and recorded pawn tracks.
  // Smokes, Reyna and Iso keep their own streams' presentation.
- static readonly string[] AuditScope=["/Characters/AggroBot/","/Characters/Thorne/","/Characters/Iris/S0/Ability_4/","/Characters/Iris/S0/Ability_X/","/Characters/Smonk/S0/Ability_Q/","/Characters/Hunter/S0/Ability_4/","/Characters/Wushu/S0/Ability_4/Projectile_"];
+ // MVM_AUDIT_SCOPE_EXTRA=<path part>,<path part>: further classes presented this way, for trying an agent before it is added here.
+ static readonly string[] AuditScope=["/Characters/AggroBot/","/Characters/Thorne/","/Characters/Iris/S0/Ability_4/","/Characters/Iris/S0/Ability_X/","/Characters/Smonk/S0/Ability_Q/","/Characters/Hunter/S0/Ability_4/","/Characters/Wushu/S0/Ability_4/Projectile_",
+  ..Environment.GetEnvironmentVariable("MVM_AUDIT_SCOPE_EXTRA")?.Split(',',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries)??[]];
  internal static bool InAuditScope(string classPath)=>!NativeVfx.AuditOff&&AuditClass(classPath);
  // A class of the audit scope whether or not the audit is on (reporting and isolation evidence).
  internal static bool AuditClass(string classPath){foreach(var a in AuditScope)if(classPath.Contains(a,StringComparison.Ordinal))return true;return false;}
