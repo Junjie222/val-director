@@ -204,6 +204,22 @@ internal sealed partial class NativeVfx
  internal static bool RequiredGate=>Environment.GetEnvironmentVariable("MVM_VFX_REQUIRED_GATE")=="1";
  internal static bool KillOnDeactivateOn=>Environment.GetEnvironmentVariable("MVM_VFX_KILL_ON_DEACTIVATE_OFF")!="1";
  internal static bool FixedWorldMotionOn=>Environment.GetEnvironmentVariable("MVM_NATIVE_WORLD_MOTION_OFF")!="1";
+ // A sprite emitter whose material feeds the particle colour into a lookup strip (it references a *_LUT texture and the emitter
+ // carries ParticleModuleParameterDynamic) and whose constant ColorOverLife is not a colour: one channel of 50 or more beside one
+ // below 1 (Hush's ultimate projectile trail carries 0.22, 0.54, 100). The lookup is not translated; read as a colour, those
+ // sprites fill the view with one flat tint. In audited classes such an emitter is left out. MVM_LOOKUP_DRIVEN_EMITTERS=1 draws it.
+ static readonly bool LookupDrivenOn=Environment.GetEnvironmentVariable("MVM_LOOKUP_DRIVEN_EMITTERS")=="1";
+ internal bool LookupDriven(Emitter e)
+ {
+  if(LookupDrivenOn||e.Kind!="sprite"||MaterialData(e.Material) is not { } m||Field(m,"textures") is not {ValueKind:JsonValueKind.Object} textures)return false;
+  if(!textures.EnumerateObject().Any(t=>t.Name.EndsWith("_LUT",StringComparison.OrdinalIgnoreCase))||!e.Modules.Any(x=>ModuleKind(x)=="ParticleModuleParameterDynamic"))return false;
+  foreach(var x in e.Modules)
+  {
+   if(ModuleKind(x)!="ParticleModuleColorOverLife"||Field(Field(Field(Props(x),"ColorOverLife"),"Table"),"Values") is not {ValueKind:JsonValueKind.Array} values||values.GetArrayLength()!=3)continue;
+   var v=values.EnumerateArray().Select(n=>n.GetDouble()).ToArray();if(v.Max()>=50&&v.Min()<1)return true;
+  }
+  return false;
+ }
  internal static bool AuthoredProjectedDecal(JsonElement typeData)=>Text(typeData,"type")=="ParticleModuleTypeDataMesh"&&Bool(Props(typeData),"bIsDecal");
  static ParticleSystemData ParseSystem(string path,JsonElement emitters,Func<string,bool> meshKnown,JsonElement namedSlots=default)
  {
@@ -428,7 +444,7 @@ internal sealed partial class NativeVfx
   var output=new List<Particle>();if(age<0)return output;path??=frame is null?null:s=>frame(s).Transform(new Point3D());fixedWorldMotion&=FixedWorldMotionOn;
   foreach(var e in system.Emitters)
   {
-   if(e.Kind=="unsupported")continue;var surface=TeamTint(e,e.Kind is "sprite" or "ribbon" or "beam"?SpriteSurfaceFor(e.Material):SurfaceFor(e.Material),ally);var t=age-e.Delay;if(t<0)continue;var lookback=e.MaxLife>0?e.MaxLife:double.PositiveInfinity;var count=0;var first=output.Count;
+   if(e.Kind=="unsupported"||InAuditContext&&LookupDriven(e))continue;var surface=TeamTint(e,e.Kind is "sprite" or "ribbon" or "beam"?SpriteSurfaceFor(e.Material):SurfaceFor(e.Material),ally);var t=age-e.Delay;if(t<0)continue;var lookback=e.MaxLife>0?e.MaxLife:double.PositiveInfinity;var count=0;var first=output.Count;
    void Add(long id,double birth,double loopStart,(Point3D Position,Vector3D Velocity)? at=null)
    {
     if(count>=maxPerEmitter)return;var p=Spawned(system,e,surface,seed,id,birth,loopStart,t,stopAge,maxPerEmitter,path,ally,frame,at,fixedWorldMotion);

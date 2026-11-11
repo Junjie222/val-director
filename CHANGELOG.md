@@ -31,6 +31,7 @@ Valorant Director is a pre-alpha source preview. Entries describe what changed a
 
 ### Fixed
 
+- Ability particles whose material reads the particle colour as an input to a lookup strip, not as a colour, are left out in the classes presented with the audited rules (Hush's ultimate projectile trail filled the view with a flat blue tint). The lookup itself is not translated yet. `MVM_LOOKUP_DRIVEN_EMITTERS=1` draws them as before. Checked off-screen on the Lotus replay.
 - Clove's hair no longer has see-through holes where the hair clips are. Its texture alpha is a highlight mask, not opacity, and the game's material is opaque. `MVM_NATIVE_BLEND_OVERRIDES_OFF=1` loads it as before.
 
 ### Known gaps
