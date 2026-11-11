@@ -1,0 +1,240 @@
+// MapEnv (mapkit): private, read-only dump of one VALORANT map's environment from the installed, unencrypted IoStore archives:
+// sun, sky lights and their cubemaps, height fog, post-process volumes, reflection captures and every local light with its
+// world transform. Same safety pattern as MapCensus / MapBuiltData / AgentAssetExport (whose
+// provider/guard code this copies):
+//  - refuses to run while any process name contains "VALORANT" (exit 3); checked again at the end
+//  - refuses an existing output path (exit 2), and an output inside the game install or bundle, or through a reparse point (exit 4)
+//  - mounts only the named .utoc containers; refuses any whose TOC flags (byte 80) carry the Encrypted bit, and any key
+//    surface after mounting (exit 6); never registers .pak files; TOC SHA-256 + .ucas size/mtime before and after
+//  - no game launch, process memory, network (OnDemandOptions=null), keys or installs; output stays private and local
+// Usage: MapEnv <bundle> <paks> <usmap> <levels.json> <new-output-dir>
+//  levels.json (schema mapkit-env-levels/1): {"map":"/Game/Maps/Rook/Rook","levels":["ShooterGame/Content/Maps/Rook/Rook.umap",...]}
+// For each level L.umap, every export whose class is environment-related (see EnvClass) is written as CUE4Parse's Newtonsoft
+// JSON of the cooked object, exactly as MapBuiltData writes light components (the Pearl dump of that format is byte-identical
+// to the app's source-lighting files):
+//  components/<L>--<owner>--<export>.json
+// and listed in env.json (schema mapkit-env/1) with the owner actor's class and scalar flags and, for scene components, the
+// absolute UE transform (CUE4Parse GetAbsoluteTransform over the attach chain; UE cm, left-handed Z-up, quaternion X,Y,Z,W).
+// Every TextureCube a SkyLightComponent names is dumped raw (serialized mips, nothing decoded):
+//  cubemaps/<package>-<export>-mip<m>.bin  and  cubemaps/<package>-<export>-mip0.json (the ibl-pass probe's exact JSON form).
+// env.json also counts every export class per level, so classes this tool does not dump are visible. Nothing is interpreted
+// here; mk_env.py selects and converts.
+using System.Diagnostics;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Loader;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using CUE4Parse.FileProvider;
+using CUE4Parse.MappingsProvider.Usmap;
+using CUE4Parse.UE4.Assets.Exports;
+using CUE4Parse.UE4.Assets.Exports.Component;
+using CUE4Parse.UE4.Assets.Objects;
+using CUE4Parse.UE4.Assets.Objects.Properties;
+using CUE4Parse.UE4.Objects.UObject;
+using CUE4Parse.UE4.Versions;
+
+static class Program
+{
+ public static string Bundle="";
+ public static readonly List<string> NativeLoads=new();
+ static int Main(string[] args)
+ {
+  if(args.Length!=5){Console.Error.WriteLine("usage: MapEnv <bundle> <paks> <usmap> <levels.json> <new-output-dir>");return 2;}
+  Bundle=Path.GetFullPath(args[0]);
+  AssemblyLoadContext.Default.Resolving+=(context,name)=>{var path=Path.Combine(Bundle,name.Name+".dll");return File.Exists(path)?context.LoadFromAssemblyPath(path):null;};
+  AssemblyLoadContext.Default.ResolvingUnmanagedDll+=(assembly,name)=>
+  {
+   var path=Path.Combine(Bundle,Path.GetFileName(name.EndsWith(".dll",StringComparison.OrdinalIgnoreCase)?name:name+".dll"));
+   if(!File.Exists(path))return IntPtr.Zero;lock(NativeLoads)NativeLoads.Add(path);return NativeLibrary.Load(path);
+  };
+  return Start(args);
+ }
+ // Kept out of Main so the JIT loads CUE4Parse types only after the bundle resolvers exist.
+ [MethodImpl(MethodImplOptions.NoInlining)]
+ static int Start(string[] args)=>Env.Run(args);
+}
+
+sealed class RefusedException(string message):Exception(message);
+
+static class Env
+{
+ static readonly string[] Containers={"global.utoc","pakchunk0-WindowsClient.utoc","pakchunk1-WindowsClient.utoc","pakchunk10-WindowsClient.utoc"};
+ const BindingFlags Any=BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic;
+ const long ByteBudget=256L<<20;// all written files together (Pearl: about 4 MiB of JSON plus a 192 KiB cubemap)
+ static long written;
+ static string Output="";
+ // Environment-related export classes: every light component (sun, sky, point, spot, rect), fog, atmosphere, clouds, post-process
+ // and reflection captures. Anything else is only counted.
+ static bool EnvClass(string type)=>type.EndsWith("LightComponent",StringComparison.Ordinal)||type is "ExponentialHeightFogComponent" or "AtmosphericFogComponent" or
+  "SkyAtmosphereComponent" or "VolumetricCloudComponent" or "PostProcessVolume" or "PostProcessComponent" or "SphereReflectionCaptureComponent" or
+  "BoxReflectionCaptureComponent" or "PlaneReflectionCaptureComponent" or "LightmassImportanceVolume" or "PrecomputedVisibilityVolume";
+ static string Sha(string path){using var s=File.OpenRead(path);return Convert.ToHexString(SHA256.HashData(s)).ToLowerInvariant();}
+ static string Sha(byte[] data)=>Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
+ static bool ValorantRunning()=>NativeSafety.GameRunning();
+ static bool IsUnder(string path,string root){var r=Path.GetFullPath(root).TrimEnd('\\')+"\\";return(Path.GetFullPath(path).TrimEnd('\\')+"\\").StartsWith(r,StringComparison.OrdinalIgnoreCase);}
+ static object? Member(object? o,string name)=>o is null?null:o.GetType().GetProperty(name,Any)?.GetValue(o)??o.GetType().GetField(name,Any)?.GetValue(o);
+ static string Safe(string s)=>Regex.Replace(s,@"[^A-Za-z0-9_\-.]","_");
+ static object Write(string rel,byte[] data)
+ {
+  var path=Path.Combine(Output,rel.Replace('/',Path.DirectorySeparatorChar));if(File.Exists(path))throw new IOException("Refusing to overwrite "+rel);
+  written+=data.Length;if(written>ByteBudget)throw new IOException("Output byte budget exceeded");
+  Directory.CreateDirectory(Path.GetDirectoryName(path)!);File.WriteAllBytes(path,data);return new{File=rel,Bytes=data.LongLength,Sha256=Sha(data)};
+ }
+ static object WriteText(string rel,string text)=>Write(rel,new UTF8Encoding(false).GetBytes(text));
+ static object? Scalar(FPropertyTagType? tag)
+ {
+  var v=tag?.GenericValue;
+  return v switch{null=>null,bool b=>b,byte n=>n,sbyte n=>n,short n=>n,ushort n=>n,int n=>n,uint n=>n,long n=>n,ulong n=>n,float f=>float.IsFinite(f)?f:f.ToString(),double d=>double.IsFinite(d)?d:d.ToString(),string s=>s.Length<=256?s:s[..256],FName name=>name.Text,_=>null};
+ }
+ // Tagged scalar properties of an object (bool, number, name, enum, short string); cooked tagged properties are the non-default values only.
+ static Dictionary<string,object?> Scalars(UObject? obj)
+ {
+  var result=new Dictionary<string,object?>();if(obj is null)return result;
+  foreach(var p in obj.Properties){var value=Scalar(p.Tag);if(value is not null)result[p.Name.Text]=value;}
+  return result;
+ }
+ // "/Game/Environment/Duality/Textures/X.0" or "/Game/A/X.X" -> "ShooterGame/Content/Environment/Duality/Textures/X.uasset"
+ static string? PackageOf(string? objectPath)
+ {
+  if(string.IsNullOrWhiteSpace(objectPath))return null;var p=objectPath.Trim();var slash=p.LastIndexOf('/');var dot=p.LastIndexOf('.');if(dot>slash)p=p[..dot];
+  if(p.StartsWith("/Game/"))p="ShooterGame/Content/"+p[6..];else if(p.StartsWith("/Engine/"))p="Engine/Content/"+p[8..];else return null;
+  return p+".uasset";
+ }
+ // Raw serialized mips of a texture export; mip 0 also gets the ibl-pass probe's JSON (Path, Export, Type, PixelFormat, SizeX, SizeY, Bytes, Sha256).
+ static object? Cubemap(string package,UObject obj)
+ {
+  var platform=Member(obj,"PlatformData");if(platform is null)return null;
+  var mips=Member(platform,"Mips") as System.Collections.IList;if(mips is null||mips.Count==0)return null;
+  var stem=Path.GetFileNameWithoutExtension(package)+"-"+Safe(obj.Name);var rows=new List<object>();byte[]? first=null;
+  for(var m=0;m<mips.Count;m++)
+  {
+   var data=Member(Member(mips[m],"BulkData"),"Data") as byte[]??throw new InvalidDataException($"Mip {m} has no payload");first??=data;
+   rows.Add(new{Mip=m,SizeX=Member(mips[m],"SizeX"),SizeY=Member(mips[m],"SizeY"),Written=Write($"cubemaps/{stem}-mip{m}.bin",data)});
+  }
+  var probe=JsonSerializer.Serialize(new{Path=package,Export=obj.Name,Type=obj.GetType().Name,PixelFormat=Member(platform,"PixelFormat")?.ToString(),SizeX=Member(mips[0],"SizeX"),SizeY=Member(mips[0],"SizeY"),Bytes=first!.Length,Sha256=Sha(first)});
+  return new{Package=package,Export=obj.Name,Type=obj.GetType().Name,ExportType=obj.ExportType,PixelFormat=Member(platform,"PixelFormat")?.ToString(),SizeX=Member(platform,"SizeX"),SizeY=Member(platform,"SizeY"),MipCount=rows.Count,Mip0Json=WriteText($"cubemaps/{stem}-mip0.json",probe),Mips=rows};
+ }
+
+ public static int Run(string[] args)
+ {
+  var started=DateTime.UtcNow;var watch=Stopwatch.StartNew();
+  var paks=Path.GetFullPath(args[1]);var mappingPath=Path.GetFullPath(args[2]);var levelsPath=Path.GetFullPath(args[3]);Output=Path.GetFullPath(args[4]);
+  if(Directory.Exists(Output)||File.Exists(Output)){Console.Error.WriteLine("Output exists; refusing");return 2;}
+  if(ValorantRunning()){Console.Error.WriteLine("REFUSED: a VALORANT process is running");return 3;}
+  if(!NativeSafety.OutputAllowed(Output,paks,Program.Bundle))
+  {Console.Error.WriteLine("REFUSED: output must be outside the game install and tool bundle, without reparse points");return 4;}
+  string map;string[] levels;
+  try
+  {
+   using var doc=JsonDocument.Parse(File.ReadAllText(levelsPath));var root=doc.RootElement;
+   if(root.GetProperty("schema").GetString()!="mapkit-env-levels/1")throw new InvalidDataException("schema must be mapkit-env-levels/1");
+   map=root.GetProperty("map").GetString()??"";levels=root.GetProperty("levels").EnumerateArray().Select(x=>x.GetString()??"").ToArray();
+   if(!Regex.IsMatch(map,@"^/Game/[A-Za-z0-9_/]+$")||levels.Length==0||levels.Length>256||levels.Any(l=>!Regex.IsMatch(l,@"^ShooterGame/Content/[A-Za-z0-9_/]+\.umap$")))throw new InvalidDataException("bad map or level list");
+  }
+  catch(Exception e){Console.Error.WriteLine("Invalid levels file: "+e.Message);return 2;}
+  if(!Directory.Exists(paks)||!File.Exists(mappingPath)){Console.Error.WriteLine("Missing input");return 2;}
+  Process.GetCurrentProcess().PriorityClass=ProcessPriorityClass.BelowNormal;
+  Directory.CreateDirectory(Output);var empty=Path.Combine(Output,"empty-provider-root");Directory.CreateDirectory(empty);
+  var containers=new List<Dictionary<string,object?>>();string? refused=null,fatal=null;var exit=0;int mounted=-1,indexed=-1;
+  var rows=new List<object>();var errors=new List<object>();var cubemaps=new List<object>();int components=0;
+  var cubemapRefs=new SortedDictionary<string,List<string>>(StringComparer.Ordinal);
+  try
+  {
+   using var provider=new DefaultFileProvider(empty,SearchOption.TopDirectoryOnly,new VersionContainer(EGame.GAME_Valorant),StringComparer.OrdinalIgnoreCase);
+   provider.OnDemandOptions=null;provider.CustomEncryption=null;provider.UseLazyPackageSerialization=false;
+   provider.MappingsContainer=new FileUsmapTypeMappingsProvider(mappingPath);provider.Initialize();
+   foreach(var name in Containers)
+   {
+    var path=Path.Combine(paks,name);int flags,version;var magic=new byte[16];
+    using(var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read))
+    {
+     if(stream.Read(magic,0,16)!=16||Encoding.ASCII.GetString(magic)!="-==--==--==--==-")throw new RefusedException("Not an IoStore TOC: "+name);
+     version=stream.ReadByte();stream.Position=80;flags=stream.ReadByte();
+    }
+    if(flags<0||(flags&2)!=0)throw new RefusedException("Encrypted container refused: "+name);
+    var info=new FileInfo(path);var ucas=new FileInfo(Path.ChangeExtension(path,".ucas"));
+    containers.Add(new Dictionary<string,object?>{["Name"]=name,["Path"]=path,["TocSha256"]=Sha(path),["TocBytes"]=info.Length,["TocLastWriteUtc"]=info.LastWriteTimeUtc,
+     ["TocVersion"]=version,["TocFlags"]=flags,["EncryptedFlag"]=false,["UcasBytes"]=ucas.Exists?ucas.Length:null,["UcasLastWriteUtc"]=ucas.Exists?ucas.LastWriteTimeUtc:null});
+    provider.RegisterVfs(path);
+   }
+   mounted=provider.Mount();
+   if(provider.Keys.Count!=0||provider.RequiredKeys.Count!=0)throw new RefusedException("Unexpected encryption key surface");
+   indexed=provider.Files.Count;
+   for(var li=0;li<levels.Length;li++)
+   {
+    var level=levels[li];var levelStem=Path.GetFileNameWithoutExtension(level);var levelWatch=Stopwatch.StartNew();
+    var found=new List<object>();var classes=new SortedDictionary<string,int>(StringComparer.Ordinal);string? levelError=null;
+    if(provider.TryGetGameFile(level,out var levelFile))
+    {
+     try
+     {
+      var index=0;
+      foreach(var obj in provider.LoadPackage(levelFile).GetExports())
+      {
+       var type=obj.ExportType;classes[type]=classes.GetValueOrDefault(type)+1;var exportIndex=index++;
+       if(!EnvClass(type))continue;
+       string? owner=null;UObject? ownerObj=null;try{owner=obj.Outer?.Name.ToString();ownerObj=obj.Outer?.Load();}catch{}
+       object? transform=null;string? transformError=null;
+       if(obj is USceneComponent sc)
+       {
+        try{var t=sc.GetAbsoluteTransform();transform=new{TranslationUECm=new[]{t.Translation.X,t.Translation.Y,t.Translation.Z},RotationUEQuat=new[]{t.Rotation.X,t.Rotation.Y,t.Rotation.Z,t.Rotation.W},Scale3D=new[]{t.Scale3D.X,t.Scale3D.Y,t.Scale3D.Z}};}
+        catch(Exception e){transformError=e.GetBaseException().Message;}
+       }
+       else transformError="not a scene component: "+obj.GetType().Name;
+       var w=WriteText($"components/{levelStem}--{Safe(owner??"none")}--{Safe(obj.Name)}.json",Newtonsoft.Json.JsonConvert.SerializeObject(obj,Newtonsoft.Json.Formatting.Indented));
+       if(type=="SkyLightComponent"&&PackageOf(obj.GetOrDefault<FPackageIndex?>("Cubemap")?.ResolvedObject?.GetPathName()) is { } cube)
+       {if(!cubemapRefs.TryGetValue(cube,out var list))cubemapRefs[cube]=list=[];list.Add($"{levelStem}:{owner}");}
+       found.Add(new{Class=type,DotNetType=obj.GetType().Name,ExportIndex=exportIndex,Owner=owner,OwnerClass=ownerObj?.ExportType,OwnerFlags=Scalars(ownerObj),Export=obj.Name,Transform=transform,TransformError=transformError,Written=w});
+       components++;
+      }
+     }
+     catch(Exception e){levelError=e.GetBaseException().Message;errors.Add(new{Level=level,Error=levelError});}
+    }
+    else{levelError="level package not in mounted containers";errors.Add(new{Level=level,Error=levelError});}
+    rows.Add(new{Level=level,ExportClasses=classes,Components=found,LevelError=levelError,Seconds=Math.Round(levelWatch.Elapsed.TotalSeconds,2)});
+    Console.WriteLine($"level {li+1}/{levels.Length} {levelStem}: {found.Count} environment exports{(levelError is null?"":" ERROR "+levelError)}");
+   }
+   foreach(var (package,users) in cubemapRefs)
+   {
+    try
+    {
+     if(!provider.TryGetGameFile(package,out var file))throw new InvalidDataException("cubemap package not in mounted containers");
+     var any=false;foreach(var obj in provider.LoadPackage(file).GetExports()){var c=Cubemap(package,obj);if(c is null)continue;cubemaps.Add(new{UsedBy=users,Dump=c});any=true;}
+     if(!any)throw new InvalidDataException("no texture export with platform data");
+     Console.WriteLine($"cubemap {package}: dumped");
+    }
+    catch(Exception e){errors.Add(new{Cubemap=package,Error=e.GetBaseException().Message});Console.WriteLine($"cubemap {package} FAILED: {e.GetBaseException().Message}");}
+   }
+  }
+  catch(RefusedException e){refused=e.Message;exit=6;Console.Error.WriteLine("REFUSED: "+e.Message);}
+  catch(Exception e){fatal=e.GetBaseException().GetType().Name+": "+e.GetBaseException().Message;exit=7;Console.Error.WriteLine("FATAL: "+fatal);}
+  foreach(var c in containers)
+  {
+   var path=(string)c["Path"]!;var info=new FileInfo(path);var ucas=new FileInfo(Path.ChangeExtension(path,".ucas"));
+   var unchanged=Sha(path)==(string)c["TocSha256"]!&&info.Length==(long)c["TocBytes"]!&&info.LastWriteTimeUtc==(DateTime)c["TocLastWriteUtc"]!&&(!ucas.Exists||(ucas.Length==(long?)c["UcasBytes"]&&ucas.LastWriteTimeUtc==(DateTime?)c["UcasLastWriteUtc"]));
+   c["UnchangedAfterRun"]=unchanged;if(!unchanged){exit=1;Console.Error.WriteLine("Source container changed during run: "+path);}
+  }
+  if(exit==0&&errors.Count>0)exit=1;
+  var self=Assembly.GetExecutingAssembly().Location;
+  var document=new
+  {
+   Schema="mapkit-env/1",Map=map,LevelsFile=new{Path=levelsPath,Sha256=Sha(levelsPath)},
+   Tool=new{Name="MapEnv",Dll=self,DllSha256=Sha(self),Runtime=RuntimeInformation.FrameworkDescription},
+   Bundle=new{Path=Program.Bundle,Cue4ParseSha256=Sha(Path.Combine(Program.Bundle,"CUE4Parse.dll")),LoadedNativeLibraries=Program.NativeLoads.Distinct().ToArray()},
+   Mapping=new{Path=mappingPath,Sha256=Sha(mappingPath)},
+   Archives=new{Folder=paks,Containers=containers,MountedContainers=mounted,IndexedPaths=indexed,PakFilesRegistered=0,UnencryptedOnly=refused==null,Refused=refused,Fatal=fatal},
+   Note="Component JSON is CUE4Parse's Newtonsoft serialization of the cooked export (properties equal to the archetype are absent); transforms are CUE4Parse GetAbsoluteTransform; cubemap mips are the raw serialized bulk bytes (no decode)",
+   Counts=new{Levels=levels.Length,Components=components,Cubemaps=cubemaps.Count,Errors=errors.Count,BytesWritten=written},
+   Levels=rows,Cubemaps=cubemaps,Errors=errors,
+   Safety=new{GameProcessAbsentAtStart=true,GameProcessAbsentAtEnd=!ValorantRunning(),NetworkCalls="none in code; IoStore on-demand disabled",KeysUsed=0,OriginalsOpenedReadOnly=true,PrivateLocalUseOnly=true},
+   StartedUtc=started,FinishedUtc=DateTime.UtcNow,Seconds=Math.Round(watch.Elapsed.TotalSeconds,1),ExitCode=exit,
+  };
+  using(var stream=new FileStream(Path.Combine(Output,"env.json"),FileMode.CreateNew,FileAccess.Write))JsonSerializer.Serialize(stream,document,new JsonSerializerOptions{WriteIndented=true});
+  Console.WriteLine($"env: {levels.Length} levels, {components} environment exports, {cubemaps.Count} cubemap exports, {written>>10} KiB, {errors.Count} errors; exit {exit}");
+  return exit;
+ }
+}

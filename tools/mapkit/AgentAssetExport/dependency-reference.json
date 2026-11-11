@@ -1,0 +1,30 @@
+{
+  "status": "local-compile-reference-only-not-a-redistributable-lock",
+  "dependencies": [
+    {
+      "File": "CUE4Parse.dll",
+      "Sha256": "7fb11a7a8e40983936294c536b8136258ce00acd122c109de8b9d94734369322",
+      "AssemblyVersion": "1.2.2.0"
+    },
+    {
+      "File": "CUE4Parse-Conversion.dll",
+      "Sha256": "79cf79e56dcf82d7c3f17225d37bdb0b65ddf4683764691a835abab734a3481b",
+      "AssemblyVersion": "1.2.2.0"
+    },
+    {
+      "File": "OffiUtils.dll",
+      "Sha256": "2b45e1e594855cefbc707f9f4517a09263b6cb17b1062012c56d1666750e3f22",
+      "AssemblyVersion": "3.2.0.0"
+    },
+    {
+      "File": "Newtonsoft.Json.dll",
+      "Sha256": "a28c251dfe36d881e9e2462e171441b8b0ec156fe3f452602c9149b1b9efe05b",
+      "AssemblyVersion": "13.0.0.0"
+    },
+    {
+      "File": "SharpGLTF.Core.dll",
+      "Sha256": "5126ace1397415e7e70ff5e385db46badf14221c9fa2d6afaf9c6d5041bf5870",
+      "AssemblyVersion": "1.0.0.0"
+    }
+  ]
+}

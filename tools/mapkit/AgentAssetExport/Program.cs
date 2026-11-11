@@ -1,0 +1,401 @@
+// Offline adapter for mapkit. Only explicit local jobs; no keys, network, game launch or archive writes.
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Loader;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using CUE4Parse.FileProvider;
+using CUE4Parse.MappingsProvider.Usmap;
+using CUE4Parse.UE4.Assets.Exports;
+using CUE4Parse.UE4.Assets.Exports.Material;
+using CUE4Parse.UE4.Assets.Exports.StaticMesh;
+using CUE4Parse.UE4.Assets.Exports.Texture;
+using CUE4Parse.UE4.Versions;
+using CUE4Parse_Conversion;
+using CUE4Parse_Conversion.Options;
+
+internal static class Program
+{
+    public static string Bundle = "";
+    public static int Main(string[] args)
+    {
+        if (args.Length == 1 && args[0] == "--self-test") return JobSpec.SelfTest();
+        if (args.Length == 2 && args[0] == "--validate-job")
+        {
+            try { Console.WriteLine(JsonSerializer.Serialize(JobSpec.Read(args[1]), JsonTools.Indented)); return 0; }
+            catch (Exception e) { Console.Error.WriteLine(e.GetBaseException().Message); return 2; }
+        }
+        if (args.Length != 6)
+        {
+            Console.Error.WriteLine("Usage: AgentAssetExport <bundle> <paks> <usmap> <job.json> <NEW-output> <output-root>");
+            Console.Error.WriteLine("       AgentAssetExport --validate-job <job.json> | --self-test");
+            return 2;
+        }
+        Bundle = Path.GetFullPath(args[0]);
+        AssemblyLoadContext.Default.Resolving += (context, name) =>
+        {
+            var path = Path.Combine(Bundle, name.Name + ".dll");
+            return File.Exists(path) ? context.LoadFromAssemblyPath(path) : null;
+        };
+        AssemblyLoadContext.Default.ResolvingUnmanagedDll += (_, name) =>
+        {
+            var path = Path.Combine(Bundle, Path.GetFileName(name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ? name : name + ".dll"));
+            return File.Exists(path) ? NativeLibrary.Load(path) : IntPtr.Zero;
+        };
+        return Start(args).GetAwaiter().GetResult();
+    }
+
+    // External dependency types are first JIT-loaded after the bundle resolvers are registered.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static Task<int> Start(string[] args) => Adapter.Run(args);
+}
+
+internal static class JsonTools
+{
+    public static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
+    public static string Sha(string path) { using var stream = File.OpenRead(path); return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant(); }
+    public static bool Under(string path, string root) => Path.GetFullPath(path).StartsWith(Path.GetFullPath(root).TrimEnd('\\', '/') + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+}
+
+internal sealed record JobItem(string Kind, string Path, bool Materials, bool MaterialProperties, bool Textures, bool Metadata, bool RebaseGeometry);
+internal static class JobSpec
+{
+    public static string? EngineTextureObject(string package) => package switch
+    {
+        "Engine/Content/EngineMaterials/BaseFlattenNormalMap.uasset" => "/Engine/EngineMaterials/BaseFlattenNormalMap.BaseFlattenNormalMap",
+        "Engine/Content/EngineMaterials/DefaultDiffuse.uasset" => "/Engine/EngineMaterials/DefaultDiffuse.DefaultDiffuse",
+        _ => null
+    };
+    public static JobItem[] Read(string path) => Parse(File.ReadAllText(path));
+    public static JobItem[] Parse(string text)
+    {
+        using var document = JsonDocument.Parse(text);
+        var root = document.RootElement;
+        if (root.GetProperty("schema").GetString() != "agent-asset-export-job/1") throw new InvalidDataException("Unknown job schema.");
+        var result = root.GetProperty("items").EnumerateArray().Select(item =>
+        {
+            var kind = item.GetProperty("kind").GetString() ?? "";
+            if (kind is not ("metadata" or "export" or "static_mesh" or "material_instance" or "material" or "texture"))
+                throw new InvalidDataException("Unsupported explicit item kind: " + kind);
+            var path = ValidatePackage(item.GetProperty("path").GetString() ?? "", kind == "static_mesh", kind == "texture");
+            bool Flag(string name, bool fallback)
+            {
+                if (!item.TryGetProperty(name, out var value)) return fallback;
+                if (value.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) throw new InvalidDataException(name + " must be a boolean.");
+                return value.GetBoolean();
+            }
+            var spec = new JobItem(kind, path, Flag("materials", true), Flag("materialProperties", true), Flag("textures", true),
+                Flag("metadata", kind == "metadata"), Flag("rebaseGeometry", false));
+            if (spec.RebaseGeometry && (spec.Kind != "static_mesh" || !path.StartsWith("ShooterGame/Content/", StringComparison.Ordinal) ||
+                spec.Materials || spec.MaterialProperties || spec.Metadata))
+                throw new InvalidDataException("Geometry rebasing requires a geometry-only game static mesh.");
+            return spec;
+        }).ToArray();
+        if (result.Length is < 1 or > 256) throw new InvalidDataException("Job must contain 1..256 explicit items.");
+        if (result.Select(i => i.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count() != result.Length) throw new InvalidDataException("Duplicate explicit package paths are refused.");
+        if (result.Any(i => EngineTextureObject(i.Path) is not null) && result.Any(i => EngineTextureObject(i.Path) is null || !i.Metadata))
+            throw new InvalidDataException("An engine texture job must contain only the explicit textures with metadata.");
+        return result;
+    }
+
+    public static string ValidatePackage(string path, bool allowBasicShape = false, bool allowEngineTexture = false)
+    {
+        path = path.Replace('\\', '/');
+        var basicShape = allowBasicShape && System.Text.RegularExpressions.Regex.IsMatch(path, @"^Engine/Content/BasicShapes/(Plane|Cube|Sphere|Cylinder|Cone)\.uasset$");
+        if ((!path.StartsWith("ShooterGame/Content/", StringComparison.Ordinal) && !basicShape && !(allowEngineTexture && EngineTextureObject(path) is not null)) || !path.EndsWith(".uasset", StringComparison.OrdinalIgnoreCase)
+            || path.Split('/').Any(segment => segment is ".." or "." or "") || path.IndexOfAny([':', '*', '?', '"', '<', '>', '|']) >= 0)
+            throw new InvalidDataException("Invalid explicit package path: " + path);
+        return path;
+    }
+
+    public static string? PackageOf(string? reference)
+    {
+        if (string.IsNullOrWhiteSpace(reference)) return null;
+        var path = reference.Split('.')[0];
+        if (path.StartsWith("/Game/", StringComparison.Ordinal)) path = "ShooterGame/Content/" + path[6..];
+        if (!path.StartsWith("ShooterGame/Content/", StringComparison.Ordinal)) return null;
+        return ValidatePackage(path.EndsWith(".uasset", StringComparison.OrdinalIgnoreCase) ? path : path + ".uasset");
+    }
+
+    public static int SelfTest()
+    {
+        const string mesh = "ShooterGame/Content/Maps/Test/SM_Test.uasset";
+        var explicitMesh = Parse("{\"schema\":\"agent-asset-export-job/1\",\"items\":[{\"kind\":\"static_mesh\",\"path\":\"" + mesh + "\",\"materials\":false,\"materialProperties\":false}]}")[0];
+        if (explicitMesh.Materials || explicitMesh.MaterialProperties || !explicitMesh.Textures || explicitMesh.RebaseGeometry) throw new Exception("Geometry-only option parse failed.");
+        var rebasedMesh = Parse("{\"schema\":\"agent-asset-export-job/1\",\"items\":[{\"kind\":\"static_mesh\",\"path\":\"" + mesh + "\",\"materials\":false,\"materialProperties\":false,\"rebaseGeometry\":true}]}")[0];
+        if (!rebasedMesh.RebaseGeometry) throw new Exception("Geometry rebase option parse failed.");
+        foreach (var kind in new[] { "metadata", "export", "static_mesh", "material_instance", "material", "texture" })
+            if (Parse("{\"schema\":\"agent-asset-export-job/1\",\"items\":[{\"kind\":\"" + kind + "\",\"path\":\"" + mesh + "\"}]}")[0].Kind != kind) throw new Exception("Kind parse failed.");
+        foreach (var invalid in new[] { "/Game/Maps/Test", "ShooterGame/Content/../Secret.uasset", "Engine/Content/Foo.uasset", "ShooterGame/Content/A:bad.uasset" })
+        {
+            try { ValidatePackage(invalid); throw new Exception("Accepted invalid package path: " + invalid); }
+            catch (InvalidDataException) { }
+        }
+        if (PackageOf("/Game/Maps/Test/MI_Test.3") != "ShooterGame/Content/Maps/Test/MI_Test.uasset" || PackageOf("/Engine/BasicShapes/Cube.Cube") is not null)
+            throw new Exception("Parent reference conversion failed.");
+        foreach (var shape in new[] { "Plane", "Cube", "Sphere", "Cylinder", "Cone" }) ValidatePackage("Engine/Content/BasicShapes/" + shape + ".uasset", true);
+        try { ValidatePackage("Engine/Content/BasicShapes/Other.uasset", true); throw new Exception("Accepted arbitrary engine asset."); } catch (InvalidDataException) { }
+        ValidatePackage("Engine/Content/EngineMaterials/BaseFlattenNormalMap.uasset", allowEngineTexture: true);
+        ValidatePackage("Engine/Content/EngineMaterials/DefaultDiffuse.uasset", allowEngineTexture: true);
+        try { ValidatePackage("Engine/Content/EngineMaterials/DefaultDiffuse.uasset"); throw new Exception("Accepted unapproved engine diffuse."); } catch (InvalidDataException) { }
+        try { ValidatePackage("Engine/Content/EngineMaterials/OtherNormal.uasset", allowEngineTexture: true); throw new Exception("Accepted arbitrary engine texture."); } catch (InvalidDataException) { }
+        Console.WriteLine("PASS: job kinds, geometry-only flags, explicit game/engine-shape boundary and parent reference conversion (no game assets read).");
+        return 0;
+    }
+}
+
+internal sealed record OutputRow(string Path, string Sha256, long Bytes);
+internal sealed record ContainerStamp(string Name, string Path, string TocSha256, long TocBytes, DateTime TocLastWriteUtc, int TocVersion, int TocFlags, long? UcasBytes, DateTime? UcasLastWriteUtc);
+internal sealed class ItemRow
+{
+    public required string Kind { get; init; }
+    public required string Path { get; init; }
+    public bool Passed { get; set; }
+    public string? Error { get; set; }
+    public double Seconds { get; set; }
+    public int Objects { get; set; }
+    public List<string> MaterialChains { get; } = [];
+    public List<string> Warnings { get; } = [];
+}
+
+internal static class Adapter
+{
+    private static readonly string[] Containers = ["global.utoc", "pakchunk0-WindowsClient.utoc", "pakchunk1-WindowsClient.utoc", "pakchunk2-WindowsClient.utoc", "pakchunk10-WindowsClient.utoc"];
+    private static bool ValorantRunning() => NativeSafety.GameRunning();
+    public static async Task<int> Run(string[] args)
+    {
+        var started = DateTime.UtcNow;
+        var watch = Stopwatch.StartNew();
+        string root, paks, mapping, jobPath, output;
+        JobItem[] items;
+        try
+        {
+            root = Path.GetFullPath(args[5]);
+            paks = Path.GetFullPath(args[1]); mapping = Path.GetFullPath(args[2]); jobPath = Path.GetFullPath(args[3]); output = Path.GetFullPath(args[4]);
+            if (!Directory.Exists(root)) throw new InvalidDataException("Expected an existing explicit output root.");
+            foreach (var local in new[] { output }) if (!JsonTools.Under(local, root)) throw new InvalidDataException("Local path escaped repository: " + local);
+            if (Directory.Exists(output) || File.Exists(output)) { Console.Error.WriteLine("Output exists; refusing"); return 2; }
+            if (ValorantRunning()) { Console.Error.WriteLine("REFUSED: a VALORANT process is running"); return 3; }
+            if (!NativeSafety.OutputAllowed(output, paks, Program.Bundle))
+            { Console.Error.WriteLine("REFUSED: output must be outside the game install and dependency bundle without reparse points"); return 4; }
+            if (!Directory.Exists(paks) || !File.Exists(mapping)) throw new InvalidDataException("Missing archive directory or mapping file.");
+            items = JobSpec.Read(jobPath);
+        }
+        catch (Exception error) { Console.Error.WriteLine("Invalid input: " + error.GetBaseException().Message); return 2; }
+        Process.GetCurrentProcess().PriorityClass = ProcessPriorityClass.BelowNormal;
+        var rows = new List<ItemRow>();
+        var stamps = new List<ContainerStamp>();
+        string? fatal = null;
+        var exitCode = 0;
+        var mounted = -1;
+        var indexed = -1;
+        var unchanged = false;
+        Directory.CreateDirectory(output);
+        try
+        {
+            // All flags/hashes are checked before mounting anything. No .pak files or encryption-key APIs are used.
+            foreach (var name in Containers) stamps.Add(ReadStamp(Path.Combine(paks, name)));
+            var empty = Path.Combine(output, "empty-provider-root");
+            Directory.CreateDirectory(empty);
+            using var provider = new DefaultFileProvider(empty, SearchOption.TopDirectoryOnly, new VersionContainer(EGame.GAME_Valorant), StringComparer.OrdinalIgnoreCase);
+            provider.OnDemandOptions = null;
+            provider.CustomEncryption = null;
+            provider.UseLazyPackageSerialization = false;
+            provider.MappingsContainer = new FileUsmapTypeMappingsProvider(mapping);
+            provider.Initialize();
+            foreach (var stamp in stamps) provider.RegisterVfs(stamp.Path);
+            mounted = provider.Mount();
+            if (provider.Keys.Count != 0 || provider.RequiredKeys.Count != 0 || provider.GlobalData is null) throw new InvalidDataException("REFUSED: unexpected encryption keys or missing global metadata.");
+            indexed = provider.Files.Count;
+            CUE4Parse_Conversion.Textures.TextureDecoder.UseAssetRipperTextureDecoder = true;
+            foreach (var item in items)
+            {
+                if (ValorantRunning()) { fatal = "REFUSED: a VALORANT process started during export"; exitCode = 3; break; }
+                var row = await ProcessItem(provider, item, output);
+                rows.Add(row);
+                Console.WriteLine($"{(row.Passed ? "items" : "FAIL")} {rows.Count}/{items.Length}: {item.Path}{(row.Error is null ? "" : ": " + row.Error)}");
+                if (!row.Passed) exitCode = 1;
+                // Package/conversion locals belong to a no-inline method, so collection here releases every completed item.
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
+                GC.WaitForPendingFinalizers();
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
+            }
+        }
+        catch (Exception error) { fatal = error.GetBaseException().Message; exitCode = fatal.Contains("REFUSED", StringComparison.Ordinal) || fatal.Contains("Encrypted", StringComparison.Ordinal) ? 6 : 1; Console.Error.WriteLine(fatal); }
+        try
+        {
+            unchanged = stamps.Count == Containers.Length && stamps.All(before => before == ReadStamp(before.Path));
+            if (!unchanged) { fatal = (fatal is null ? "" : fatal + "; ") + "Source archive metadata changed or was not fully verified."; exitCode = 6; }
+        }
+        catch (Exception error) { fatal = (fatal is null ? "" : fatal + "; ") + error.GetBaseException().Message; exitCode = 6; }
+        if (ValorantRunning()) { fatal = (fatal is null ? "" : fatal + "; ") + "REFUSED: a VALORANT process is running at completion."; exitCode = 3; }
+        foreach (var item in items.Skip(rows.Count)) rows.Add(new ItemRow { Kind = item.Kind, Path = item.Path, Passed = false, Error = fatal ?? "Not processed after a fatal error." });
+        var outputs = Directory.EnumerateFiles(output, "*", SearchOption.AllDirectories)
+            .Select(path => new OutputRow(Path.GetRelativePath(output, path).Replace('\\', '/'), JsonTools.Sha(path), new FileInfo(path).Length))
+            .OrderBy(row => row.Path, StringComparer.Ordinal).ToArray();
+        var provenance = new
+        {
+            Schema = "agent-asset-export-provenance/1", Adapter = "mapkit-local-offline-20261023", StartedUtc = started, FinishedUtc = DateTime.UtcNow,
+            Seconds = watch.Elapsed.TotalSeconds, ExitCode = exitCode, FatalError = fatal, ItemCount = items.Length, ItemsPassed = rows.Count(row => row.Passed),
+            OutputBytes = outputs.Sum(row => row.Bytes), OutputCount = outputs.Length, Job = jobPath, JobSha256 = JsonTools.Sha(jobPath), MappingSha256 = JsonTools.Sha(mapping),
+            RepositoryRoot = root, Bundle = Program.Bundle, MountedContainers = mounted, ProviderPaths = indexed, Containers = stamps, ContainersUnchanged = unchanged,
+            Items = rows, Outputs = outputs, NetworkEnabled = false, AdditionalDownloads = 0, GameLaunched = false, EncryptionKeysUsed = 0,
+            MaxDegreeOfParallelism = 1, PerObjectTimeoutSeconds = 90, GarbageCollectionBetweenItems = true,
+            TextureDecoder = "AssetRipper (UseAssetRipperTextureDecoder=true)"
+        };
+        File.WriteAllText(Path.Combine(output, "provenance.json"), JsonSerializer.Serialize(provenance, JsonTools.Indented));
+        Console.WriteLine($"items {provenance.ItemsPassed}/{items.Length}; output {provenance.OutputBytes} bytes; exit {exitCode}");
+        return exitCode;
+    }
+
+    private static ContainerStamp ReadStamp(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var magic = new byte[16];
+        if (stream.Read(magic, 0, 16) != 16 || Encoding.ASCII.GetString(magic) != "-==--==--==--==-") throw new InvalidDataException("REFUSED: not an IoStore TOC: " + Path.GetFileName(path));
+        var version = stream.ReadByte(); stream.Position = 80; var flags = stream.ReadByte();
+        if (flags < 0 || (flags & 2) != 0) throw new InvalidDataException("REFUSED: encrypted or invalid archive: " + Path.GetFileName(path));
+        var info = new FileInfo(path);
+        var ucas = new FileInfo(Path.ChangeExtension(path, ".ucas"));
+        if (!ucas.Exists) throw new InvalidDataException("Missing archive data: " + ucas.FullName);
+        return new ContainerStamp(info.Name, path, JsonTools.Sha(path), info.Length, info.LastWriteTimeUtc, version, flags, ucas.Length, ucas.LastWriteTimeUtc);
+    }
+
+    private static string Destination(string output, string relative)
+    {
+        var path = Path.GetFullPath(Path.Combine(output, relative.Replace('/', Path.DirectorySeparatorChar)));
+        if (!JsonTools.Under(path, output)) throw new InvalidDataException("Generated path escaped output.");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        return path;
+    }
+
+    private static string PropertiesJson(UObject obj) => Newtonsoft.Json.JsonConvert.SerializeObject(obj, Newtonsoft.Json.Formatting.Indented);
+    private static string WriteProperties(string output, string packagePath, UObject obj)
+    {
+        var path = Destination(output, "materials/" + packagePath[..^7] + ".properties.json");
+        if (!File.Exists(path))
+        {
+            var json = PropertiesJson(obj);
+            if (json.Length > 16 * 1024 * 1024) throw new InvalidDataException("Per-object property metadata budget exceeded.");
+            File.WriteAllText(path, json);
+        }
+        return path;
+    }
+
+    private static void WriteParentChain(DefaultFileProvider provider, string output, string packagePath, UMaterialInterface material, ItemRow row)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var depth = 0; depth < 12; depth++)
+        {
+            if (!seen.Add(packagePath)) throw new InvalidDataException("Material parent chain contains a cycle: " + packagePath);
+            var path = WriteProperties(output, packagePath, material);
+            row.MaterialChains.Add(packagePath);
+            using var doc = JsonDocument.Parse(File.ReadAllBytes(path));
+            var root = doc.RootElement;
+            if (root.TryGetProperty("Type", out var type) && type.GetString() == "Material") return;
+            if (!root.TryGetProperty("Properties", out var props) || !props.TryGetProperty("Parent", out var parent) || parent.ValueKind == JsonValueKind.Null || !parent.TryGetProperty("ObjectPath", out var reference)) return;
+            var next = JobSpec.PackageOf(reference.GetString());
+            if (next is null) { row.Warnings.Add("Material parent outside approved game content: " + reference.GetString()); return; }
+            material = provider.LoadPackage(next).GetExports().OfType<UMaterialInterface>().FirstOrDefault() ?? throw new InvalidDataException("Material parent failed to resolve: " + next);
+            packagePath = next;
+        }
+        throw new InvalidDataException("Material parent chain exceeds 12 packages.");
+    }
+
+    private static async Task ConvertObject(UObject obj, string output, bool materials, bool rebaseGeometry = false)
+    {
+        var session = new ExportSession { MaxDegreeOfParallelism = 1 };
+        session.Add(obj);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        var results = await session.RunAsync(Path.Combine(output, "export"), new ExportOptions(meshFormat: EMeshFormat.Gltf2, meshQuality: EMeshQuality.Highest,
+            naniteMeshFormat: rebaseGeometry ? ENaniteMeshFormat.NoNanite : DefaultNaniteFormat,
+            textureFormat: ETextureFormat.Png, exportHdrTexturesAsHdr: false, exportMaterials: materials, exportMorphTargets: false), ct: timeout.Token);
+        if (results.Count == 0) throw new InvalidDataException("Converter produced no result for " + obj.Name);
+        var failed = results.Where(result => !result.Success).ToArray();
+        if (failed.Length != 0) throw new InvalidDataException(string.Join("; ", failed.Select(result => result.Error?.GetBaseException().Message ?? "conversion failed: " + result.ObjectPath)));
+        session.Clear();
+    }
+
+    private static readonly ENaniteMeshFormat DefaultNaniteFormat = new ExportOptions().NaniteMeshFormat;
+
+    private static async Task ExportMaterial(DefaultFileProvider provider, UMaterialInterface material, JobItem item, string output, ItemRow row)
+    {
+        if (item.MaterialProperties) WriteParentChain(provider, output, item.Path, material, row);
+        var parameters = new CMaterialParams2();
+        material.GetParams(parameters, EMaterialDepth.TopLayerOnly);
+        var textures = parameters.Textures.ToDictionary(pair => pair.Key, pair => pair.Value.GetPathName());
+        // Same payload shape as the bundle's JsonMaterialFormat, without its automatic texture fan-out.
+        File.WriteAllText(Destination(output, "export/" + item.Path[..^7] + ".json"), Newtonsoft.Json.JsonConvert.SerializeObject(new { Textures = textures, Parameters = parameters }, Newtonsoft.Json.Formatting.Indented));
+        if (!item.Textures) return;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var texture in parameters.Textures.Values.OfType<UTexture>())
+        {
+            if (!seen.Add(texture.GetPathName())) continue;
+            if (JobSpec.PackageOf(texture.GetPathName()) is null) { row.Warnings.Add("Texture outside approved game content: " + texture.GetPathName()); continue; }
+            await ConvertObject(texture, output, false);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static async Task<ItemRow> ProcessItem(DefaultFileProvider provider, JobItem item, string output)
+    {
+        var watch = Stopwatch.StartNew();
+        var row = new ItemRow { Kind = item.Kind, Path = item.Path };
+        try
+        {
+            var exports = provider.LoadPackage(item.Path).GetExports();
+            var selected = 0;
+            foreach (var obj in exports)
+            {
+                if (item.Kind == "static_mesh" && obj is not UStaticMesh || item.Kind is "material_instance" or "material" && obj is not UMaterialInterface || item.Kind == "texture" && obj is not UTexture) continue;
+                selected++;
+                if (item.Metadata)
+                {
+                    var safe = string.Concat(obj.Name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+                    var json = PropertiesJson(obj);
+                    if (json.Length > 16 * 1024 * 1024) throw new InvalidDataException("Per-object metadata budget exceeded.");
+                    File.WriteAllText(Destination(output, $"metadata/{item.Path[..^7]}--{selected:D4}--{safe}.json"), json);
+                }
+                if (item.Kind == "metadata") { if (item.MaterialProperties && obj is UMaterialInterface metadataMaterial) WriteParentChain(provider, output, item.Path, metadataMaterial, row); continue; }
+                switch (obj)
+                {
+                    case UMaterialInterface material: await ExportMaterial(provider, material, item, output, row); break;
+                    case UStaticMesh mesh:
+                        if (item.MaterialProperties)
+                        {
+                            var materialRefs = (mesh.Materials ?? []).Concat((mesh.StaticMaterials ?? []).Select(slot => slot.MaterialInterface));
+                            var seenMaterials = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                            foreach (var materialRef in materialRefs)
+                            {
+                                if (materialRef is null || materialRef.IsNull || !materialRef.TryLoad<UMaterialInterface>(out var meshMaterial)) continue;
+                                var package = JobSpec.PackageOf(meshMaterial.GetPathName());
+                                if (package is not null && seenMaterials.Add(package)) WriteParentChain(provider, output, package, meshMaterial, row);
+                            }
+                        }
+                        if (item.RebaseGeometry)
+                        {
+                            var path = Destination(output, "export/" + item.Path[..^7] + ".glb");
+                            await MeshPrecision.Export(mesh, path, () => ConvertObject(mesh, output, false, rebaseGeometry: true));
+                        }
+                        else await ConvertObject(mesh, output, item.Materials);
+                        break;
+                    case UTexture texture:
+                        var expectedTexture = JobSpec.EngineTextureObject(item.Path);
+                        if (expectedTexture is not null && (texture is not UTexture2D || texture.GetPathName() != expectedTexture))
+                            throw new InvalidDataException("The engine texture package did not resolve to the exact Texture2D object.");
+                        await ConvertObject(texture, output, false);
+                        break;
+                    default: if (item.Kind != "export") throw new InvalidDataException("Unsupported export type: " + obj.GetType().Name); break;
+                }
+            }
+            if (selected == 0) throw new InvalidDataException("No objects matching requested kind " + item.Kind);
+            row.Objects = selected;
+            row.Passed = true;
+        }
+        catch (Exception error) { row.Error = error.GetBaseException().Message; }
+        row.Seconds = watch.Elapsed.TotalSeconds;
+        return row;
+    }
+}
