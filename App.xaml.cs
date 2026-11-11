@@ -259,6 +259,8 @@ public partial class App : Application
   {try{await NativeVfxVerification.GalleryAsync(e.Args[1]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"gallery-error.txt"),error.ToString());Shutdown(1);}return;}
   if(e.Args.Length is 2 or 3&&e.Args[0]=="--capture-native-closeups")
   {try{await NativeVfxCloseups.RunAsync(e.Args[1],e.Args.Length==3?e.Args[2]:null);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"closeups-error.txt"),error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length==3&&e.Args[0]=="--audit-abilities")
+  {try{AbilityCoverageAudit.Write(e.Args[1],e.Args[2]);Shutdown(0);}catch(Exception error){File.WriteAllText(e.Args[2]+".error.txt",error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==2&&e.Args[0]=="--audit-native-vfx")
   {try{NativeVfxAudit.Write(e.Args[1]);Shutdown(0);}catch(Exception error){File.WriteAllText(e.Args[1]+".error.txt",error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==2&&e.Args[0]=="--verify-native-audit")

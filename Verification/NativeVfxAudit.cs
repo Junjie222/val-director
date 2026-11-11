@@ -37,11 +37,12 @@ static class NativeVfxAudit
   }
   return(drawn,missing);
  }
- internal static List<ClassStatus> Classify(NativeVfx vfx,AbilityData data)
+ // all: every recorded world class, not only the audited agents' (AbilityCoverageAudit).
+ internal static List<ClassStatus> Classify(NativeVfx vfx,AbilityData data,bool all=false)
  {
   var match=MatchData.LoadBundled();var list=new List<ClassStatus>();
   using var context=NativeVfx.EnterAudit(true);
-  foreach(var g in data.WorldObjects.Where(o=>o.Kind is "world_object" or "projectile" or "ability_pawn"&&NativeVfxScene.InAuditScope(o.ClassPath)).GroupBy(o=>o.ClassPath).OrderBy(g=>g.Key,StringComparer.Ordinal))
+  foreach(var g in data.WorldObjects.Where(o=>o.Kind is "world_object" or "projectile" or "ability_pawn"&&(all||NativeVfxScene.InAuditScope(o.ClassPath))).GroupBy(o=>o.ClassPath).OrderBy(g=>g.Key,StringComparer.Ordinal))
   {
    var drawn=new List<string>();var missing=new List<string>();var inferred=new List<string>();var first=g.First();var agent=first.ClassPath.Split("/Characters/")[1].Split('/')[0];
    var owners=g.OrderBy(o=>o.StartMs).Select(o=>{var (owner,basis)=NativeVfxScene.AuditOwner(data,o);return (object)new{o.ActorGuid,o.StartMs,Owner=owner,Team=owner>=0?match.Players[owner].Team.ToString():null,Basis=basis};}).ToArray();
