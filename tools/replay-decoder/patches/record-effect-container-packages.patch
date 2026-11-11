@@ -1,0 +1,32 @@
+diff --git a/src/Replay.Valorant/Flashes/Descriptors/EffectManagerRpcDescriptors.cs b/src/Replay.Valorant/Flashes/Descriptors/EffectManagerRpcDescriptors.cs
+index eea882f81a47e961748dc36221164ce98582f3d6..51ec20dbfb6bf1447b7bde8502a1dd4988111fef 100644
+--- a/src/Replay.Valorant/Flashes/Descriptors/EffectManagerRpcDescriptors.cs
++++ b/src/Replay.Valorant/Flashes/Descriptors/EffectManagerRpcDescriptors.cs
+@@ -18,0 +19,2 @@ public abstract class EffectManagerPlayParameters<T> : ExportGroupDescriptor<T>,
++    /// <summary>Canonical recorded package owning the effect container, when its GUID chain resolves.</summary>
++    public string? EffectContainerPackagePath { get; set; }
+@@ -39,2 +41,22 @@ public abstract class EffectManagerPlayParameters<T> : ExportGroupDescriptor<T>,
+-        if (HasDecoded(nameof(EffectContainer)) && EffectContainer is { } guid &&
+-            context.NetGuidCache?.TryGetPath(guid.NetGuid, out var path) == true) EffectContainerPath = path;
++        if (!HasDecoded(nameof(EffectContainer)) || EffectContainer is not { } guid ||
++            context.NetGuidCache is not { } cache)
++            return;
++
++        if (cache.TryGetPath(guid.NetGuid, out var path))
++        {
++            EffectContainerPath = path;
++            MarkDecoded(nameof(EffectContainerPath));
++        }
++
++        if (!cache.TryGetFullPath(guid.NetGuid, out var fullPath) ||
++            !fullPath.StartsWith("/Game/", StringComparison.Ordinal))
++            return;
++
++        var objectStart = fullPath.IndexOfAny(['.', ':']);
++        var package = objectStart < 0 ? fullPath : fullPath[..objectStart];
++        if (package[6..].Split('/').Any(segment => segment.Length == 0 ||
++            segment.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('_' or '-'))))
++            return;
++
++        EffectContainerPackagePath = package;
++        MarkDecoded(nameof(EffectContainerPackagePath));

@@ -1,0 +1,1880 @@
+{
+  "upstream": "https://github.com/michel-giehl/ValorantReplayParser",
+  "revision": "400f7295964a7f6486378eac6decda3cefe42acb",
+  "patch": "patches/record-effect-container-packages.patch",
+  "modifications": [
+    "Recorded effect canonical package paths",
+    "Build metadata and pinned dependency lock files"
+  ],
+  "files": [
+    {
+      "sha256": "d4e40aeac16a7c7a3a574dc4ecc6561900196afbfb4d0a7c6cacb4b8e5dffede",
+      "path": "vendor/ValorantReplayParser/Directory.Build.props"
+    },
+    {
+      "sha256": "c497ed2c068105b5733ee6f3f70770ebad9be700738e3a0386eb1476bab93800",
+      "path": "vendor/ValorantReplayParser/LICENSE"
+    },
+    {
+      "sha256": "995766e622f014049601ed09ebb4ca7c785f2ec3980ed182a1769290c5075b83",
+      "path": "vendor/ValorantReplayParser/README.md"
+    },
+    {
+      "sha256": "3577307474532975a7459ebbe3b6fe774ecd4eb70aecbf47e812d984c86806b3",
+      "path": "vendor/ValorantReplayParser/THIRD-PARTY-NOTICES.md"
+    },
+    {
+      "sha256": "5692d6268849c180b60966e4ed3b94ac5aba57a30602976527040b32e5f30c38",
+      "path": "vendor/ValorantReplayParser/build/LibraryPackage.props"
+    },
+    {
+      "sha256": "5bcad5b1483bab6026d402c2f72608df8e470d9fbd552aadb6c323c89c945f55",
+      "path": "vendor/ValorantReplayParser/build/Test-Packages.ps1"
+    },
+    {
+      "sha256": "7a0f3130f233acd159653a43256b8ad891cd009ea95070a5b629f5ee732bbdde",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/packages.lock.json"
+    },
+    {
+      "sha256": "6840b304a0690ed4d31a81fdadf216b11ce77a50d8604438bb12cda6f47e061f",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/Replay.Encoding.csproj"
+    },
+    {
+      "sha256": "e6f724cdbf76f5ca737a7ac001d084521d0a4265216ecffc5689ccc0625ce795",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/Archives/ArchiveCheckpoint.cs"
+    },
+    {
+      "sha256": "a0d23d580cbd9e8edd261848242560ff679b2ff0dd7ba37607e6ff9f1f437b6f",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/Archives/ArchiveErrorCode.cs"
+    },
+    {
+      "sha256": "ef6cf95a9a63b581538c013b0b344fa819b3bb5dcc1d94aee56353115f009b05",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/Archives/ArchiveReadException.cs"
+    },
+    {
+      "sha256": "5f4f54f607770f5b39df0275b409539995df15cff92a5dd8651e7b305f4d6f04",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/Archives/BitArchiveReader.cs"
+    },
+    {
+      "sha256": "f341417c34d490d533287dc412e579fecbbacb658345e9879cd0af97f9d82f2b",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/Archives/BitBufferBuilder.cs"
+    },
+    {
+      "sha256": "b32817abf6f5b0f12483e4e33c6251f4b202d0bbe2e1e4abcd07c61bbde3550d",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/Archives/ByteArchiveReader.cs"
+    },
+    {
+      "sha256": "6ea17ee9522d1dbcb4577b6dac86e81718c929ec7b2094abdb64b1d42b656fbd",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/Archives/FArchive.cs"
+    },
+    {
+      "sha256": "10b36fbafffc86c6873016fb4657a40e03fe91d681dbb79934c21fa274ca7e33",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/Archives/FBinaryArchive.cs"
+    },
+    {
+      "sha256": "8658f07b3f2bc6c8ac1812656089cd324c4cf7feb35947195aa3d78810445599",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/Archives/FBitArchive.cs"
+    },
+    {
+      "sha256": "28a0f138d9d78e04f9476cff2b98bc17827a0026a231c021a9502709ef9fbde0",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/Compression/IOodleDecompressor.cs"
+    },
+    {
+      "sha256": "532e5a0f1e302a49fa1985be8e8efaddd5c39ed59e09a6f126a900180414b7c9",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/Compression/OodleDecompressionException.cs"
+    },
+    {
+      "sha256": "65d66d9be719add406f50504db5ab3aa93cc9c5130b17db7ee29f7f597aad867",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/Compression/OozSharpOodleDecompressor.cs"
+    },
+    {
+      "sha256": "9d84a802481979fb2e03c977e0a1db60b8e920f03740fc27dfa444fc7029b0cf",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/Net/NetGuidCache.cs"
+    },
+    {
+      "sha256": "1c8f8c85a9827810b7fe3d51957631ef2339ce49a2c1ca1bdc98caa721807817",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/IPayloadTransform.cs"
+    },
+    {
+      "sha256": "2258aef2bab8cafc5a47228e54c8e5ba9cf1dcd6078a1e2caf653e6a43e45212",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/PayloadTransformRegistry.cs"
+    },
+    {
+      "sha256": "03d5d442394c3d3d9b96e19f6e327c1e80a8dc1b96a8b708a2db9ca4cfd6d30f",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/UnsupportedPayloadTransformVersionException.cs"
+    },
+    {
+      "sha256": "6c0ae31907a0cc522beba280a1ce5881583a842167df5267f76945bc473b66ef",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/ValorantSeededTransformHelpers.cs"
+    },
+    {
+      "sha256": "72b9b5199435f158956ea938f9713d6d9b640ab465cc1e2d5db396d1510ca763",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/VersionedTransforms/ValorantSeededTransform11_06.cs"
+    },
+    {
+      "sha256": "5246ebf8d8c6026a8bb6f131be399b0f815d63d2b229cb7080f2dd7f9a4d6d9a",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/VersionedTransforms/ValorantSeededTransform11_07.cs"
+    },
+    {
+      "sha256": "16d07a8913a47dc27d19c541365c9144d35af4a28c82d8ba93a55eb787ac3ce7",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/VersionedTransforms/ValorantSeededTransform11_08.cs"
+    },
+    {
+      "sha256": "1c1c4ec557063007ddc29065d048298088efa424dc7bf3e59b7049ef64204fec",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/VersionedTransforms/ValorantSeededTransform11_09.cs"
+    },
+    {
+      "sha256": "000b957cd11bbaedd7d15bfc644aa8027803ff0d61273a652d9fa5b9a12087eb",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/VersionedTransforms/ValorantSeededTransform11_10.cs"
+    },
+    {
+      "sha256": "509de7175aaeac07a6ef098460502c695a039ff983ea2659a39839b69e0b2af2",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/VersionedTransforms/ValorantSeededTransform11_11.cs"
+    },
+    {
+      "sha256": "368c9cdccd01c3b4a9edd8258fc5308fbeb466a0ec89ddd96b1c547248845053",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/VersionedTransforms/ValorantSeededTransform12_00.cs"
+    },
+    {
+      "sha256": "d1fd99bf6fee881faee3bc4df4876f3b53d2fbbc32308a982f58beae5fd409f7",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/VersionedTransforms/ValorantSeededTransform12_01.cs"
+    },
+    {
+      "sha256": "4b56565c8c370a3f8f9c5b336ccc1486f8fd6f435bf9f79556ff4ed82aa63589",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/VersionedTransforms/ValorantSeededTransform12_02.cs"
+    },
+    {
+      "sha256": "837d13d0b64619cce81beb473aa285b6b466fc847b84001325a0f74ac09f5456",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/VersionedTransforms/ValorantSeededTransform12_03.cs"
+    },
+    {
+      "sha256": "5c31d9141c82430b13b576e54f6a8b9e3e571dc3d099b2b2b4c8d6539d60e1e4",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/VersionedTransforms/ValorantSeededTransform12_04.cs"
+    },
+    {
+      "sha256": "9afc747d30b8fbff5190129357d9358d5314022efe91452bce9ed0bc3d36fc0f",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/VersionedTransforms/ValorantSeededTransform12_05.cs"
+    },
+    {
+      "sha256": "fa342b5d2943aa296f7ceed960552692a70d3efc05c0b2ff281dbd98264d35a2",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/VersionedTransforms/ValorantSeededTransform12_06.cs"
+    },
+    {
+      "sha256": "8d9a1f6a265a8493c1effcb5545ac4e2b5d0a5f0bd967f0531e0c7d0899b687f",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/VersionedTransforms/ValorantSeededTransform12_07.cs"
+    },
+    {
+      "sha256": "db501d5f813338f1313d457739c95bde310cf3137c0376a284e802efa0b00110",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/VersionedTransforms/ValorantSeededTransform12_08.cs"
+    },
+    {
+      "sha256": "d8f8bb25ca2ec4264a22c9383862abdcbe3b5e00dd7fc1da569d836119f0f297",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/VersionedTransforms/ValorantSeededTransform12_09.cs"
+    },
+    {
+      "sha256": "e8d28ff0a5835b764e102bb17c3af38128357240e93362bcb9c95dd82cc45cd0",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/VersionedTransforms/ValorantSeededTransform12_10.cs"
+    },
+    {
+      "sha256": "95df1ab622e688c9b2fe3873348712982b65ddd94114fe4f8131d7d7bfd7304e",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/VersionedTransforms/ValorantSeededTransform12_11.cs"
+    },
+    {
+      "sha256": "e35c6055283053a80c42c6a5c7563c240e4217961c28fae2324cf8ec04cbdac7",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/VersionedTransforms/ValorantSeededTransform13_00.cs"
+    },
+    {
+      "sha256": "88699072266868a52e99c9cdfb19d8da95ad3c1ae7dcd32a0e117259fe3a6ba1",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/VersionedTransforms/ValorantSeededTransform13_01.cs"
+    },
+    {
+      "sha256": "99c1a8815208558cf1ecf9ef2fb6968c58feb4895147e34a020b3ab6c5a76d4c",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/VersionedTransforms/ValorantSeededTransform13_02.cs"
+    },
+    {
+      "sha256": "1622feb530aacfd9ae654c874208c07253631e38be63a5a98faa37212cbf1314",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/VersionedTransforms/ValorantSeededTransform13_04.cs"
+    },
+    {
+      "sha256": "8f9ea88074ad898b2edc03ec83b50db6bb191c6c22bf32eccdc8bee9afa22b42",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/VersionedTransforms/ValorantSeededTransform13_05.cs"
+    },
+    {
+      "sha256": "46eca364dd7d5b7c59f4d415a4f02a1bffa47b80c66a727e4117abd2552b82a0",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/VersionedTransforms/ValorantSeededTransform13_06.cs"
+    },
+    {
+      "sha256": "e63c8408ff98d4a09f5dfd9853fedc30134a8dda43988a6efeaac9ee7812115f",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/VersionedTransforms/ValorantSeededTransform13_08.cs"
+    },
+    {
+      "sha256": "c0ce563af3851964b487c41c49182624803681d1ed56163e93db7dc2454b4e52",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/VersionedTransforms/ValorantSeededTransform13_09.cs"
+    },
+    {
+      "sha256": "ceac8ab78a50b00a54c5b06f1a0ec3adac00dd2672346a4cb403b6857dc65460",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/VersionedTransforms/ValorantSeededTransformChina13_05.cs"
+    },
+    {
+      "sha256": "ea391c379c6b637df8cd5fbfb6db6c77314f530f2c5ec488e61b2a12acd1d6b8",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/VersionedTransforms/ValorantSeededTransformChina13_09.cs"
+    },
+    {
+      "sha256": "cd97f644c24bb2cd8c96d92c519036a65133ab22cafc294d07b527626ad20e84",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/packages.lock.json"
+    },
+    {
+      "sha256": "27003ef37266402ed404fb2e7b5c9a913142012cfac004a76763883114b3f9da",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Replay.Models.csproj"
+    },
+    {
+      "sha256": "2cc95db92bb0cec76372531701c744887768b97f4f7bafd041a1d4033a26e30b",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Descriptors/ActorOwnerReferences.cs"
+    },
+    {
+      "sha256": "4340807028989c249c2256dc8c7650c94d67af60498863bb964ba78270a8617d",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Descriptors/ClassNetCacheDescriptor.cs"
+    },
+    {
+      "sha256": "322f1fe3c0a87a850a76ba3049a317d3c0beefa4b416fc9120aa29bd2f919586",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Descriptors/DecodedFieldValue.cs"
+    },
+    {
+      "sha256": "e9539e3ced6a3c991733002a73124c90a3aed48cefa22de25b4c4a9783fb2731",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Descriptors/DecodedFieldValueKind.cs"
+    },
+    {
+      "sha256": "88fcbb86672a1a2dcde30c7a5f856fdbc48aeea68fa1943708e7a8ee3777f579",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Descriptors/DescriptorCatalog.cs"
+    },
+    {
+      "sha256": "a20d752e63b0b850663574a692e827ba290cb58e3ba7fb755028d41606c5f728",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Descriptors/DescriptorConfiguration.cs"
+    },
+    {
+      "sha256": "ad16eb4aef5b4c97b773f6daf56f9a7ac2041de5687c4583f23d378821914454",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Descriptors/ExportCategory.cs"
+    },
+    {
+      "sha256": "c096aa2444fefb3c1506511179dc2c55a024368fb9dced6b86223fd47b462f1a",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Descriptors/ExportGroupDescriptor.cs"
+    },
+    {
+      "sha256": "2a8ae721804aa6e5d3bf9d905213a415868fd73747da8685d799b5559cc9382d",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Descriptors/ExportGroupKind.cs"
+    },
+    {
+      "sha256": "deaf688aca0b2427a6f87f0eca4f1505815fbad1ffa8b712a850736b74875bfc",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Descriptors/FieldDescriptor.cs"
+    },
+    {
+      "sha256": "2957b51bf64ac9f64d3ecd607a927edf51b3fda4a93ebc78c943e02047d131e4",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Descriptors/FieldDescriptorBuilder.cs"
+    },
+    {
+      "sha256": "349a71d52e699e3b54995d7f7d3055e334b5cb0d5262e9da18b087f0422c6056",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Descriptors/FieldStreamGrammar.cs"
+    },
+    {
+      "sha256": "91e763061bec639ea46412fcefa7ead18a2d6639622bc58d0a1d8170f4175377",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Descriptors/IDecodedPayload.cs"
+    },
+    {
+      "sha256": "f7c2dd358eec558eb0f3b6705788557aa52685ae940055d308777cfe0ccea35a",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Descriptors/IFieldDecoderDescriptor.cs"
+    },
+    {
+      "sha256": "436069372a2871d0429dd7a671901120a7553da5ad788440f782aa2b3f8a8a80",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Descriptors/IReplayPathAliasProvider.cs"
+    },
+    {
+      "sha256": "2d9f66a9696ff61bc8e9b3ed787819d617bc23abcf8dad195c7b8fd1f53ff671",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Descriptors/IRpcDecoderDescriptor.cs"
+    },
+    {
+      "sha256": "f6f73ff6ee4ada8caf5c68cf9ff4f2ba50b76f237b59c511614ac8467a5b5b76",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Descriptors/ParseProfile.cs"
+    },
+    {
+      "sha256": "c2ac44ea531830a1fd7da8d4b9d75b725168487742fcf650eb8488b462be046c",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Descriptors/RpcDescriptor.cs"
+    },
+    {
+      "sha256": "66d39223f8268d055ee5522ad95d5d54eea6cffb5b6b2bbe9832dd4653677071",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Descriptors/RpcDescriptorBuilder.cs"
+    },
+    {
+      "sha256": "e7e7e1b57d4c4caadcf76ed90ded4bd1a0235be532604c660b116b9b4814c4e6",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Diagnostics/ReplayDiagnostic.cs"
+    },
+    {
+      "sha256": "57a14ebb672534e9aaf7fc791a7284d88e1aa3283774af59b40da971bb3249ab",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Diagnostics/ReplayDiagnosticCode.cs"
+    },
+    {
+      "sha256": "ce5fd51696725a5e625e7e7f745cddbd66a53c56479fd656afcea7f4f174c167",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Errors/InvalidReplayDataException.cs"
+    },
+    {
+      "sha256": "82fc46d34bc3b3cb96cf2c8202548476472d352c57861c20071ec82d23608f25",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Errors/InvalidReplayHeaderException.cs"
+    },
+    {
+      "sha256": "d44b5245ff41b18783dc86f98339deb86832a45c72ea1330542e7d3ce080533e",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Errors/InvalidReplayInfoException.cs"
+    },
+    {
+      "sha256": "f777d9718759441dfc3ad8ec5ea8c728208b8a85c4edc89a3753856068a57b8b",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Errors/ReplayParseException.cs"
+    },
+    {
+      "sha256": "dd3d97c67f447813648953605f26e5765e72a5afd940c39c0bf595a9dea12427",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Events/ActorClosed.cs"
+    },
+    {
+      "sha256": "3b965fc8bd8043be37c56dc01bf2616f1957c86e1d0e431226f74c1d2a614764",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Events/ActorSpawned.cs"
+    },
+    {
+      "sha256": "f1e00df7bf71a1494ed82df499aef1e7bd7bb4f0bcb9aae4d43a7c5849dd15b2",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Events/DecodedPayloadResult.cs"
+    },
+    {
+      "sha256": "1ae8412839e4ecf6ee25c279ca1c4563deb047f8a0ee7f432307bc4f1bd70ca1",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Events/DecodedReplayField.cs"
+    },
+    {
+      "sha256": "d280695c2caffeb0061eed855307ec443dd2a15fa128d2ba7e4f46ac92f2f90e",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Events/ExportGroupReceived.cs"
+    },
+    {
+      "sha256": "c9ad05cce6ee7fb20e233ed35c0ff558a88bb38fe61e1924120477eaff2861f5",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Events/IReplayEventSink.cs"
+    },
+    {
+      "sha256": "eec46474a3b22f8e94f52baca0464006262c29451cae150f6707954d12e84181",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Events/NetGuidExported.cs"
+    },
+    {
+      "sha256": "9421547d1b4f76925305110525f03f3f1748053dc291d4ffa3a9f7f4da6ac710",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Events/NullReplayEventSink.cs"
+    },
+    {
+      "sha256": "e1d0342915c401bc17edef12ba34f1750b16777bbf768b05048f21ec3b4815d5",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Events/ReplayEvent.cs"
+    },
+    {
+      "sha256": "422418c0635c8e92ec5e3378fd817971a0a043cf272f39046369016eeb41642f",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Events/RpcReceived.cs"
+    },
+    {
+      "sha256": "db7e35cdca88a9cedd09094868512c0bdf2f0f3ba73ab8337264108457b7be8a",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Net/ChannelCloseReason.cs"
+    },
+    {
+      "sha256": "377491ef9b23fae92349fc8fb9a89736c27660b65d4bda0e8c46bc2729f202d9",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Net/ExportFlags.cs"
+    },
+    {
+      "sha256": "bf3aa52de8d3defa8cbf5fc5365179876d9b311384afd165f7d859a1c57edeee",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Net/NetFieldExport.cs"
+    },
+    {
+      "sha256": "b10ba5030955cc2b62005f6dff0184cf0e52b8d8f1fda22831aa4c8dc4d21a39",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Net/NetFieldExportGroup.cs"
+    },
+    {
+      "sha256": "a520608616af0416089a4667e469bb147e248f83f8a88c28a5cfdfe1d79a139c",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Net/NetObjectReference.cs"
+    },
+    {
+      "sha256": "0bc32b4de64544e4193df58f2bb98e434919c494fa7742e3b4e8fad6e4c3448b",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Net/NetworkGuid.cs"
+    },
+    {
+      "sha256": "2d60e207de3de8797d858f453d3e11848d6e532e3a83a84dd431e83f7659a664",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Net/RawBunchHeader.cs"
+    },
+    {
+      "sha256": "f7337c73f2994ff191859f07630f417a496f07d0cb01e36f57d536304aa4f02f",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Protocol/Constants.cs"
+    },
+    {
+      "sha256": "3ca82f8f86aad198be80d1aacff8adfb79c7a16cc8523e95e15e69b9ddeb1fdc",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Replay/ReplayChunkInfo.cs"
+    },
+    {
+      "sha256": "abc1df080f58407eb58a26d4c67b67952df636d9e9631dfedc84141f762572c9",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Replay/ReplayChunkType.cs"
+    },
+    {
+      "sha256": "d678752ef10da5c4f4a2a534970caacd03b5cd24cc853f24a9efc280a3d67440",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Replay/ReplayDataChunkInfo.cs"
+    },
+    {
+      "sha256": "2dfc18dd405e85540cc33990d5a9d2f349fdcd59340bf94119b2534f9701e946",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Replay/ReplayHeader.cs"
+    },
+    {
+      "sha256": "3724f216bd57ab56ce9dfac60f1c57d7885728270fd189718b0b24dbe2d70565",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Replay/ReplayHeaderFlags.cs"
+    },
+    {
+      "sha256": "d642496b7b0921c00945e3e113b83c0d7de9a92e429603d140c57594a1a897fb",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Replay/ReplayInfo.cs"
+    },
+    {
+      "sha256": "0b407ec27ce5f49f3f3e1c99fd7787072e43b58f21751d874773349159302bb4",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Replay/ReplayInfoSerializationMetadata.cs"
+    },
+    {
+      "sha256": "e91ef56fd0a2d6a1db110e9305ba2c5abf9f27b72b5e901f5e06f53b7df16922",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Replay/ReplayReleaseVersion.cs"
+    },
+    {
+      "sha256": "d8c508ecc11cc72ff72afc47c05a20ad770f0667bcda196ec9237b2d59e3c3ab",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Replay/ReplayVersion.cs"
+    },
+    {
+      "sha256": "5d6a0d04fbeb82fb27185d98d93d9ca2544d90bf094ed408bf9c2dfe921d1988",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Replay/UEVersion.cs"
+    },
+    {
+      "sha256": "34fbbe26375323d6d70e1be0c3a697264812fb1c8d8c6a0e1cfd5639e52fde34",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Replay/VersionedDefinition.cs"
+    },
+    {
+      "sha256": "b17625355a88a74a4f574e79c4ac098a7ab21c5ad9b8d06be4cdf571740b712a",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Results/ReplayBunchStatistics.cs"
+    },
+    {
+      "sha256": "9d26e65f58df3b13a8c24663b570c72d5d8dddfc9fcf477de514d7dfbe067f18",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Results/ReplayExportGroupSummary.cs"
+    },
+    {
+      "sha256": "16f238deac7cd09de7923dd456a02137af2a4016cdfe70e2f4441ab69bf506bd",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Results/ReplayPacketStatistics.cs"
+    },
+    {
+      "sha256": "2fb8c084078b5362001ab4ff54b8f3e29fe9740f2f6a779289d6f46a0a7761ba",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Unreal/BuildTargetType.cs"
+    },
+    {
+      "sha256": "ef3fb06de57d32902f15c5a1157f297630298dd8f3233efff26d143a844c8634",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Unreal/CustomVersionContainer.cs"
+    },
+    {
+      "sha256": "149c564c1c484c35a884487cd8098cc26c03bcaddfc3e9cc04f200087cfa49bc",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Unreal/CustomVersionEntry.cs"
+    },
+    {
+      "sha256": "2f28a5f8cb3a6e8aa64ef95108f726bb2ac639e391c5ffa314534d3fe18b117e",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Unreal/ERotatorQuantization.cs"
+    },
+    {
+      "sha256": "fb721704170f4cbc896844fc50184bebd6f0783503cd1522464babebd7756053",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Unreal/FGameplayTag.cs"
+    },
+    {
+      "sha256": "8e1100b44377db77a59cc58b366c158ba233c04851296915dc5c8f1f396a6a95",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Unreal/FHitResult.cs"
+    },
+    {
+      "sha256": "4fff80bb496c57234ff104da0a2761d3268049c8bb881a9bfa4e36a354831e6d",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Unreal/FQuat.cs"
+    },
+    {
+      "sha256": "df1399d199e6330fbd83a9c624bada65978d27e5026b195d9dd728d70c54a81a",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Unreal/FRepMovement.cs"
+    },
+    {
+      "sha256": "0e39853bbf06e0aaa64164dd976bd81b4a800cea57a84c1f7a6312ff46db25f7",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Unreal/FRotator.cs"
+    },
+    {
+      "sha256": "c64f50cdf1368edfa16131410423a5aef660086fad1882c97f016449fc2a4a74",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Unreal/FTransform.cs"
+    },
+    {
+      "sha256": "e45ea42e72f9a58a64f78ed9ab0e3ed2b8d41e80d3a8eb981de2001bb62ce697",
+      "path": "vendor/ValorantReplayParser/src/Replay.Models/Unreal/FVector.cs"
+    },
+    {
+      "sha256": "a5ebff7de11bdea984b0663d6bc9c952f2415ed39f02f2b03435009b2c899935",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/packages.lock.json"
+    },
+    {
+      "sha256": "8224c9632fae3f193eca084b606ad4adcdc9ac210eeb4ddf129ec1bbd209e0c7",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Replay.Unreal.csproj"
+    },
+    {
+      "sha256": "12a50e715ec271eb6341f4d501d8e40824d191f01ad24cf11a38786ca9c622c3",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Bunches/ActorChannelLifecycleService.cs"
+    },
+    {
+      "sha256": "5c3cbcad1df4ecc5ef19990c8b42e89b6674335180d2e07c8b170ad223a55b97",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Bunches/BunchPayloadStats.cs"
+    },
+    {
+      "sha256": "f79be91c940a801781f462e4ac82e9eded2a3f67bfa2d5ce252b639a100709b5",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Bunches/ContentBlockFramer.cs"
+    },
+    {
+      "sha256": "037896f284ffe360dfa049e05d0ad28cdc0b715a6ed869c08f0b98423d6a27dd",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Bunches/ContentBlockHeader.cs"
+    },
+    {
+      "sha256": "3868f3b2ff1cf0933f757d3db0492c3d716ec1bf88b9c8390b6dae7439aef15a",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Bunches/ContentBlockHeaderReader.cs"
+    },
+    {
+      "sha256": "ba792fd10fb6817533d52cb48efca70df5303b57efe829a942a6e04c4ffc6bdc",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Bunches/ContentBlockPathResolver.cs"
+    },
+    {
+      "sha256": "6767a55565289c7d56816addcf419cc1f3b63e178dab975a2876377603605a12",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Bunches/IActorChannelLifecycleService.cs"
+    },
+    {
+      "sha256": "6364b025748f056c388afcbf42e40c0f357ab9f54d2d4a132b027b1f0c286b4c",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Bunches/INewActorSerializer.cs"
+    },
+    {
+      "sha256": "d64ebd0b50c229a0eeab39cb9bdc5fbfa0852afadf631cddf14229585c45d615",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Bunches/IPartialBunchAccumulator.cs"
+    },
+    {
+      "sha256": "e25016c7e5ce95e06e058803b81f027a446f702c0e932c67d95686caee0ecc3c",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Bunches/NewActorSerializer.cs"
+    },
+    {
+      "sha256": "d74c53143b95f6cc0ce18c1d93329abacc25b20e1d8ca8a5be5d6f58387ce148",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Bunches/PartialBunchAccumulator.cs"
+    },
+    {
+      "sha256": "cf436f9a3a49e82277e5d3bb4d5ce15843843abd7d8ccf824056c0b104db9290",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Bunches/PartialBunchLimits.cs"
+    },
+    {
+      "sha256": "3344e6245a86ab65b77f2bd9340c993d39d5bef8ef5b8307a31c59ec3bcb2893",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Bunches/PartialBunchResult.cs"
+    },
+    {
+      "sha256": "1e06633144bf2529ba159d3dff2dfbfab4eb639f275a7b89952bef7e36f1e3a4",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Bunches/PartialBunchSequenceError.cs"
+    },
+    {
+      "sha256": "80a1a0f088bea43f28b062a890af0dca995b0a0c3921160f2dc5c0b233be7954",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Bunches/PartialBunchSequenceValidator.cs"
+    },
+    {
+      "sha256": "8cb801436cfa3586e2c8cc06f112a4d60c2cfb52e6c621d6df4d9cdd4a65b56c",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Bunches/Payload/BunchPayloadContext.cs"
+    },
+    {
+      "sha256": "6e9d4e1394c90f61be165f2524c125bdac80c089b66a3a650c61d3f6025b3bd8",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Bunches/Payload/BunchPayloadPipeline.cs"
+    },
+    {
+      "sha256": "880375b4f7e3fe411e90b2e7bdf4b11ac4f01e086d7da44450f1e6bb8150ab4f",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Bunches/Payload/BunchPayloadProcessor.cs"
+    },
+    {
+      "sha256": "cbf31e704ada982b602edf4a485d5ba3b57e8ad407f31ec9db142601a2086322",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Bunches/Payload/BunchStageResult.cs"
+    },
+    {
+      "sha256": "2514f3a653e824e3a7c5897f0d75378b40e9172e1851c404ea11dd2fdd892607",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Bunches/Payload/IBunchPayloadProcessor.cs"
+    },
+    {
+      "sha256": "27d79be611cef92afcf3245e7dfc530c9e59c2ae8fdcba763c5e38491616e6b2",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Bunches/Payload/IBunchPayloadStage.cs"
+    },
+    {
+      "sha256": "e95b4415404c7a32e2e8d1c4af45e48a7c081888fa5e0f8c3070111440058297",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Bunches/Payload/IPropertyPayloadDecoder.cs"
+    },
+    {
+      "sha256": "a3ab3790dfe3d5493ec82d8de7c466156f9aa18c64a857ec99954ea6b28dd946",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Bunches/Payload/PayloadTransformSupport.cs"
+    },
+    {
+      "sha256": "12debc54a13d9ac4dfd48e62554de1ee4cf80e88514b9d7306e45f0f33fe935a",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Bunches/Payload/PropertyPayloadDecoder.cs"
+    },
+    {
+      "sha256": "aef463111b8193fef6dda4c2147b8350ac2681676dbc2144d391e20a52b47620",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Bunches/Payload/Stages/ActorChannelCloseBunchStage.cs"
+    },
+    {
+      "sha256": "b940836d5e8455b33f55456d622db1f1e0717ef529627dbe0b45003ce59a6316",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Bunches/Payload/Stages/ActorChannelLookupBunchStage.cs"
+    },
+    {
+      "sha256": "58372f180a193ce338f98179b72b78e16a1834754817416cd37694da26fd6174",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Bunches/Payload/Stages/ActorChannelOpenBunchStage.cs"
+    },
+    {
+      "sha256": "77b0674f8b1630e69c1f16ba70317044c63a5cf486b43a9ca47fb02d8f76bd9b",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Bunches/Payload/Stages/BunchStatsStage.cs"
+    },
+    {
+      "sha256": "8683189412ea19df1f17c7ea5e2ac78e6d733a3c8eacf61697d2efe4fd458917",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Bunches/Payload/Stages/ContentBlocksBunchStage.cs"
+    },
+    {
+      "sha256": "44827d1b3f6c00ce9913d8fffb39df98edab4621b7706ffb4a55d13f82a08451",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Bunches/Payload/Stages/MustBeMappedGuidsBunchStage.cs"
+    },
+    {
+      "sha256": "0f84c7ae49b0bc8ecc595ea1bb5e20994b0d5bacc6009ba5999929bb89ca2424",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Bunches/Payload/Stages/PackageMapExportBunchStage.cs"
+    },
+    {
+      "sha256": "28eb14bff25c4e17be8a26539dcb48d85a38af924ac1a8c7021c0951cf4ab370",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Bunches/Payload/Stages/PartialBunchStage.cs"
+    },
+    {
+      "sha256": "60a91b33e8bf12d8b99ea9fa048bfd6baceef740bac452fe64ba9e1cecb28cc6",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Bunches/Payload/Stages/ReadNetPlayerIndexStage.cs"
+    },
+    {
+      "sha256": "13799d956f6e512684e380c73ec903926709c92b5ac509a14d977cf6cf80e3b8",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Bunches/Payload/Stages/TrailingPayloadBunchStage.cs"
+    },
+    {
+      "sha256": "3d539550d467f655aafd59467eff88cf36fdf77dfb433f7e4fef655ec6b5423f",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Channels/ActorChannelState.cs"
+    },
+    {
+      "sha256": "e39cd3b9eccb61adb800309cb74156660869f3cd46e68472cc233f9c9fa34010",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Chunks/IReplayDataChunkHandler.cs"
+    },
+    {
+      "sha256": "7a648ce55b0b65226b65f2101b6521323db1adb9ba355f7680c1d158bf54eb27",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Chunks/NoOpReplayDataChunkHandler.cs"
+    },
+    {
+      "sha256": "22e24c2b58b829735e457a13974b3a27d2e7ac6d29e24edd2decac374a9732b2",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Chunks/PlaybackPacketReplayDataChunkHandler.cs"
+    },
+    {
+      "sha256": "a5f1eef8ed13aff72ec4585dec996ea0eb137d6e472169d6d24f4b43f91e95dc",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Chunks/ReplayChunkDispatcher.cs"
+    },
+    {
+      "sha256": "57d9622dfb153ee1a44b3ecdaead91d2a6424248dd1cac131889f008816864a5",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Chunks/ReplayDataChunkPayloadReader.cs"
+    },
+    {
+      "sha256": "ff982ef6bdef9e5e54c305864a0e84cc2ae637bfe692d6912dad1ef0af1f02d6",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Chunks/ReplayPreambleReadResult.cs"
+    },
+    {
+      "sha256": "cbdd8869d04c97020df9cd9f10bc4baac443f5f1a420ae678fcf1584888759fb",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Exports/ExportDataReader.cs"
+    },
+    {
+      "sha256": "b8ced3d685a2539d395a44232587c8ebf262efa87fa55580c3259e58cbfb7ae2",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Frames/GameSpecificFrameDataReader.cs"
+    },
+    {
+      "sha256": "a1959aad9fa65bd8b77c4b22f3b99ed03c7718006f19e50d99eb7b424a2dc4c9",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Frames/StreamingLevelFixesReader.cs"
+    },
+    {
+      "sha256": "d91e42eb6548bb6fe29e4d567ed471c86b8980ca7a06c4af37551a20316cb977",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Header/LocalFileReplayCustomVersions.cs"
+    },
+    {
+      "sha256": "b21f65686ee296498156b701560e1c245e752f652f07c45afd801d7f263f097b",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Header/ReplayHeaderReader.cs"
+    },
+    {
+      "sha256": "7b479e419f94b76ea7247ec4c931252da05592fb034aef9e950445dc89d10161",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Header/ReplayHeaderReadResult.cs"
+    },
+    {
+      "sha256": "ddf0b1252d10a4b3396986ff847080fb5871ddbaa0efbf0a9935aef9e3d24a47",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Info/ReplayInfoReader.cs"
+    },
+    {
+      "sha256": "6546d2f5e035d920d2d2c7ccdcf87d6d408a8f553b6dfde4e828f934d0db3080",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Info/ReplayInfoReadResult.cs"
+    },
+    {
+      "sha256": "7ec3dfe1bdeabd5244b357548aeacbcb13f63acf074e4d0bda58e8a7d84f3210",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/PackageMap/NetGuidObjectReader.cs"
+    },
+    {
+      "sha256": "05a4872bac786af6bd537bd6d775bbd41717e8b2d3f44f2de8d325bdc7ecca17",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/PackageMap/PackageMapReader.cs"
+    },
+    {
+      "sha256": "a3060a73aee7702745d8503ac2dfd235f8de174b4466b4992af3afb8e3215b64",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Packets/PartialBunchState.cs"
+    },
+    {
+      "sha256": "54759a61260997525dc01beea8230d14d246e4ae48da7f38f175d435287e13f1",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Packets/PlaybackPacketReader.cs"
+    },
+    {
+      "sha256": "e92ea435df61ec5a6fc3913c47cb86b2c880c5a665a8ff3672a87112ac9be497",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Packets/RawBunchPayloadCallback.cs"
+    },
+    {
+      "sha256": "0d6672f5a36c52d638d9def347ddc9f4aa4234533e8c03597bf6da26360d8fac",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Packets/RawPacketReader.cs"
+    },
+    {
+      "sha256": "d443cee0e7c0d11ebdd22c6aa00813d2421525350d38291ccca2aeded3619587",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Packets/RawPacketReadResult.cs"
+    },
+    {
+      "sha256": "25abff0a54274aa2d2d4654d2ae979689f21905ed363a377f35c097ad0a78940",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Packets/RawPacketStats.cs"
+    },
+    {
+      "sha256": "f6ab185e88e1842bfe681c6e84ddd7c568d7d91b8d2b49992716710360eb1078",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Parsing/ArchiveVectorReaders.cs"
+    },
+    {
+      "sha256": "4ec82efa997aa1a5cf4bfe60d7ad3e9cf75823316d51d4685a5f5c51da22a430",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Parsing/BoundClassNetCache.cs"
+    },
+    {
+      "sha256": "6d1617de94fb09941f089e0a7080a09a97e0fa2386c8520e68ec9f18cd4ed3e8",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Parsing/BoundExportGroup.cs"
+    },
+    {
+      "sha256": "29521ec2df9cfbb2f949be5f1bc7e7b00455f114a037a70549cd1d3322648118",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Parsing/BoundExportStore.cs"
+    },
+    {
+      "sha256": "1932c6dbc3691cd4356840196301f33ab19886a548d7286d5974112c84b1920b",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Parsing/BoundRpcFunction.cs"
+    },
+    {
+      "sha256": "88303cbd912923f4295c181f494034dcd16cfca987464cb45dc6b05e4565e4bb",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Parsing/DecodedRpcInvocation.cs"
+    },
+    {
+      "sha256": "83867f7d1d87471706b4558e5c7bfd774de7897997fd48d32063945ba195f6e5",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Parsing/DecodedValueAssigner.cs"
+    },
+    {
+      "sha256": "ce8f2828a264adc324a04e3e4be02621b9c9d998080a792cfbd06f9ee4bd90db",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Parsing/DescriptorBuilderDecoderExtensions.cs"
+    },
+    {
+      "sha256": "af8fb19c5c181e034d78d87061f0badf68f6632acb0194955502b6847b3e699e",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Parsing/DescriptorCatalogIndex.cs"
+    },
+    {
+      "sha256": "0a512f476319a081fa255c3b76037fa7c5694496499ce073519ac6c8c83b276d",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Parsing/ExportBindingRegistry.cs"
+    },
+    {
+      "sha256": "22bd8cc862af6c78d3868da18c4f0fabc8102aadb500ede45ea43acdbbbd7588",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Parsing/FieldBinding.cs"
+    },
+    {
+      "sha256": "7c35d4b68be639b1e5bf2c293587e7fdddcace2fa10dc7afa5cc3754915e20b8",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Parsing/FieldBindingCompiler.cs"
+    },
+    {
+      "sha256": "aae6002ce08ebf14d59d3ff1e14cc3d2cb17dc50a426ade3657e5b37259ccc35",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Parsing/FieldDecodeContext.cs"
+    },
+    {
+      "sha256": "af4858b7fc5cd81d8fa596ce3f5cbc4f4e5b5ae7d378cacd1673701802ee7adb",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Parsing/FieldPayloadParser.cs"
+    },
+    {
+      "sha256": "723300359fc3dcb66986e85689e9b0ca4179c5a81db26b3cc1fc1a3e68c79211",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Parsing/IDecodedPayloadEventEmitter.cs"
+    },
+    {
+      "sha256": "ac525ad69c113aabd551ee38f19b677bf905d46811f1b76715254b655ff69c8b",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Parsing/IFieldDecoder.cs"
+    },
+    {
+      "sha256": "a0e3ef76d394c656dd5b52083647801d1d28c25df492b860d30ee9f2c3ee2ded",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Parsing/IRepLayoutCustomDeltaPayload.cs"
+    },
+    {
+      "sha256": "6e3fcf90476772edd6ce14a29644ab9a0ef86550239412d179ac6f832c29520b",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Parsing/IReplayReleaseAwareFieldDecoder.cs"
+    },
+    {
+      "sha256": "d2ab7ca65c802332ca5a2d8d45be3f6aec2188df9b25e2539439249172fe8b63",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Parsing/IRpcDecoder.cs"
+    },
+    {
+      "sha256": "d01dde4fdf128b2c6c13dd2adbe73e6e58141aa2f0cb2d1c198b4939826f5d8d",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Parsing/PrimitiveDecoders.cs"
+    },
+    {
+      "sha256": "ab7c2967e6675ae83b68edf8af050cd65840600e7a6be005e3bef7a3bbc2620d",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Parsing/ReplayExportBinder.cs"
+    },
+    {
+      "sha256": "f09237137d9b1af557befc7e8d7cadbba6149f54e1d8aab9597e3f8abaf095c9",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Parsing/RepLayoutArrayDecoders.cs"
+    },
+    {
+      "sha256": "1d92dde814f375a31e14ec829464b73e1ddca9833dc9b1f39222ea3534d98951",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Parsing/ReplayPath.cs"
+    },
+    {
+      "sha256": "9955326cc63ed00e4757aab5dde03b4fd093229158a260b917b143e0f2018916",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Parsing/VectorDecoders.cs"
+    },
+    {
+      "sha256": "1e859d0454ccfc4978852d18e6acbe8b738fa8056f0c586ee78f0a7b250008c3",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Properties/AssemblyInfo.cs"
+    },
+    {
+      "sha256": "a387361dd0a2e89530c0835246192f0e1c7c63c3db7f250db1a991ef56f97d1d",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Readers/ReplayDiagnosticCollector.cs"
+    },
+    {
+      "sha256": "602470eaa02063a9a6dda7870981e3b782a3a82fbc8c48c12ee48428d86492ab",
+      "path": "vendor/ValorantReplayParser/src/Replay.Unreal/Readers/ReplayReaderContext.cs"
+    },
+    {
+      "sha256": "4203fba302387d6ca6592d035fda22d011cd6d632821ce20bcd36fb20fccf821",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/ConsumerEventSink.cs"
+    },
+    {
+      "sha256": "47fd922fe577edeab524b7529c5ebcb66f11da59051c365de244b23b7fc1f9ef",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/packages.lock.json"
+    },
+    {
+      "sha256": "64c7ec3fb50fa80a853253369b13aac4291192fbc661be0059270c18a72dd90f",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Replay.Valorant.csproj"
+    },
+    {
+      "sha256": "8038ceb25ca9f979a8954a621f368323fa5331a06943982211dfdc73339bf3fe",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/ValorantReleaseVersionParser.cs"
+    },
+    {
+      "sha256": "4734995b12665f0b082ef8980091349899c6447acf891e4de7bb2a3b36d077f9",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/ValorantReplayMetadata.cs"
+    },
+    {
+      "sha256": "231e3962e6aa0d1b94df3712062d520fafd34ce18434c8f13b06b4754e92afbb",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/ValorantReplayReader.cs"
+    },
+    {
+      "sha256": "b711c8c7086c545290018d5e2a2afc5cf9da18569ed42bd81fd38947dd056cdb",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/ValorantReplayReadResult.cs"
+    },
+    {
+      "sha256": "68b946d76d3cb82c3340b210982d0aa64f2e6514b7bc9ccd39447d90c56d2bdd",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Combat/DamageableComponentClassNetCacheDescriptor.cs"
+    },
+    {
+      "sha256": "8454b1b08ddb81ff6f21a53e637422d4425be09e97df23838f0d5498848615de",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Combat/DamageAssist.cs"
+    },
+    {
+      "sha256": "2b24420b9c8a26f59b0143f7209026269285315abbe812705c6fa199d718d49e",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Combat/DamageLifeChangeEvent.cs"
+    },
+    {
+      "sha256": "ab61078ef7ff5d1fa75dce99afb7445199ad7c6cf33931405e7edfe30080eb9e",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Combat/DamageParameters.cs"
+    },
+    {
+      "sha256": "37fd774e0fc5a1eef9485b344e5572f0f5165e991e3ed5f3d37f3b11e0aece64",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Combat/EAresAlliance.cs"
+    },
+    {
+      "sha256": "925eda81e8d69284ba92b18d109939e2e903a01108f88e9f4eba905bbbacbd1b",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Combat/EAresRegionalDamage.cs"
+    },
+    {
+      "sha256": "446de000d0f23039e06811217307d7c70ac92c56d0f63910b69b6f864c76881c",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Combat/LifeChangeRpcParameters.cs"
+    },
+    {
+      "sha256": "fa520e78dd44c96940103cf96005b3de71ccf60621a86da588d526491f60a719",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Combat/MulticastNotifyDamageBaseParameters.cs"
+    },
+    {
+      "sha256": "282103048a7a4f9b2d0acda186b94a41a00456cb6acdd8eefaceedeca73480a5",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Combat/MulticastNotifyDamagePointParameters.cs"
+    },
+    {
+      "sha256": "9076926a0ba04e7c79b7dc35c3845a7459e2a8e7c1e60af4669f9055665fb345",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Combat/MulticastNotifyKilledEnemyParameters.cs"
+    },
+    {
+      "sha256": "61d0b8c16057eb316e269db9f157ef97ea6e5c08b223e9f758397108983a60fb",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Combat/PointDamageParameters.cs"
+    },
+    {
+      "sha256": "7189f944babc75c34ac8cd20977da40ef22d570bd630231afa5670763301d874",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Crosshair/CrosshairBlockBinding.cs"
+    },
+    {
+      "sha256": "4a132997319fe9c118ecda3982647888f1e4a5a73710de3514fe125b9bb62136",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Crosshair/CrosshairColor.cs"
+    },
+    {
+      "sha256": "bf48131c42fc7e29e4b125e32f93cf09f72082c6712ace6df391aa17d7e2633c",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Crosshair/CrosshairSettings.cs"
+    },
+    {
+      "sha256": "cc017665e0920534c480fb1321dbe3a70aaa9045e60aa6eae59c27cbde8687a5",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Crosshair/CrosshairSettingsUpdate.cs"
+    },
+    {
+      "sha256": "01a48ec468c5fd2931dd86dbd9f3b8cfd42ddf94749fabb55b54c9d9ef97d7ca",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Crosshair/CrosshairWireLayout.cs"
+    },
+    {
+      "sha256": "02dc32bfe4000c16db5b2811e24ae37e6e3a6fbd641c362b46f5240151e8e5ad",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Crosshair/CrosshairWireVariant.cs"
+    },
+    {
+      "sha256": "5f7a08da63e3d43bd97332dd721cb13dc09680ca1d4cddc9dd4b408dc725d785",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/AresAbilitySystemComponentClassNetCacheDescriptor.cs"
+    },
+    {
+      "sha256": "c905068020b9876938126e8204d215aa9291dd0bdf2fd0fa094e8516de513225",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/AresAbilitySystemComponentDescriptor.cs"
+    },
+    {
+      "sha256": "44f8cefea8d624e80e89b602bafebb740bd06d32cfec8c5ac38333ae6f483261",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/AresAttributeSetDescriptor.cs"
+    },
+    {
+      "sha256": "f7aa363fb9783f814e54ddae051061cc1bc672435c390e9ef09d2a19aae57603",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/BaseReplayControllerClassNetCacheDescriptor.cs"
+    },
+    {
+      "sha256": "f1c600662ecd19fc80741dfa5f77c1e9246c2855b36a76f296b961af3a1ed3b1",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/BaseReplayControllerDescriptor.cs"
+    },
+    {
+      "sha256": "666f3cebecb9dc4cb5afc78fd613ac05b60cad8787ae21e649a937095117a3fa",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/BaseReplayPlayerState.cs"
+    },
+    {
+      "sha256": "0fe6e0ac18be68842b8fa6a376c0490f8e4db5e39a46266736404db934614893",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/ClientGamePhaseBeginParameters.cs"
+    },
+    {
+      "sha256": "cfdb74f9e3d0aff7d1b695e57ad7287bbcd64ea2fc4915f4203258fbf62f73b5",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/ClientGamePhaseEndedParameters.cs"
+    },
+    {
+      "sha256": "db8d146b624618ed3dbd74aa70c26b1567ddf73345d1081579a6271518eae6fa",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/ControllablePawnDescriptor.cs"
+    },
+    {
+      "sha256": "1452682f79aea641416c02bf63a124e9a9097cf05a670d2426fee0025c0238fb",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/ObfuscatedPlayerInformation.cs"
+    },
+    {
+      "sha256": "c566f21a518936bf12aca9ce774433eeee1c65625f5faac16fe413e3a40a693f",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/OwnerExclusivePlayerInfoDescriptor.cs"
+    },
+    {
+      "sha256": "61cb2828efc06ed9067b87c1ddbf208e44af596521dd75844b4038c91bd2220b",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/PhoenixPresenceDescriptor.cs"
+    },
+    {
+      "sha256": "299ad5f42940f722085c7d645fa0b3f2d9ead8e549a406f7ee23478ea6b5a96d",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/RemoteCharacterUpdateDescriptor.cs"
+    },
+    {
+      "sha256": "5dc3f4814c63aff5ec485579b439ebb5335c89b2fb2eaea56e0ba37ed5a003db",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/ReplicatedObjectReference.cs"
+    },
+    {
+      "sha256": "825365bfd1df2b7f9a488609da2d620fba62d8a50cbd0593ef4925460a0d79f8",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/RiotUniqueNetId.cs"
+    },
+    {
+      "sha256": "f413642c30fa7d0e6fbaef4feee08b044970b6ae3831bbf864d320cd04fa9bd9",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/SmokeAbilityDescriptor.cs"
+    },
+    {
+      "sha256": "4cfcf77677c9fbc64651a4de459b1cdd88d34a5dfb682026e6680f84abeee35c",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/ValorantDescriptors.cs"
+    },
+    {
+      "sha256": "c97974f276de7e78a8a607f998d62678c536db84dc79d23c2bc5406008114c91",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/ValorantPathAliasProvider.cs"
+    },
+    {
+      "sha256": "39276a6d3cf74f99ba0bf65cbb79ae449689ab1e9c3a726706b0b588db45a9e6",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/ValorantPayloadDecoders.cs"
+    },
+    {
+      "sha256": "394ecfb1470b94ab3975d0c74213598abf1148cab4b73b5aaadfe95b00532513",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/ValorantRawPayload.cs"
+    },
+    {
+      "sha256": "aa531db4bb7ac35f9e817590ec641a6f86882ed1bc7d6ffb347a88cad4ed5bbe",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/AbilityActorDescriptor.cs"
+    },
+    {
+      "sha256": "b5e4c3f78de1a949dd251739bcdac669d92b9bb89ab8d7872f679531b654689d",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/AbilityDescriptorRegistration.cs"
+    },
+    {
+      "sha256": "64ad57e3e88effb9b9c73a001f1120219da3ef0d8470e7ef8107f90fa7bd40a7",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/AbilityObjectParameters.cs"
+    },
+    {
+      "sha256": "c390fa940727528625a4d7534b4f63191a94ffb2a33fa4138d62552e32e6606e",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/AbilityProjectileDescriptor.cs"
+    },
+    {
+      "sha256": "bc1922e2c16efe5f0a294a08d74e4688a89a4f361383f3b45de73d935df55e3c",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/AgentClassNetCacheDescriptors.cs"
+    },
+    {
+      "sha256": "6f53dd2bc77670e9bf9982f2db1d7e0e400489afe64e10a9a1c1d164d31c94b9",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/GenericAgentDescriptor.cs"
+    },
+    {
+      "sha256": "47e920a0a8073405d6433d6a87825f0658af394609fdd4ff3390f28831088936",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/SparseAbilityProjectileDescriptor.cs"
+    },
+    {
+      "sha256": "b0da1a8d93f8510d0134ddeafd9950d5764d33312302a22bca3eae3524438963",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Aggrobot/AggrobotAgentDescriptor.cs"
+    },
+    {
+      "sha256": "495f17f1a845d05494d66b0f6f1e4a22516cf4512d4b27e21fbc6790799d6edf",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Aggrobot/AggrobotDescriptors.cs"
+    },
+    {
+      "sha256": "89a43b6503a7739f4b81c9e481d45f49fcf0af7b94447340719acff052a58c95",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/BountyHunter/BountyHunterAgentDescriptor.cs"
+    },
+    {
+      "sha256": "6011bdb5d32ebe6cbd6f0e7a24e21c23bb7ad70ddbf618a1e3172578485bba87",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/BountyHunter/BountyHunterDescriptors.cs"
+    },
+    {
+      "sha256": "27808fe2dc8fcfa05ba5f676aa726f90a5d420f2692e7a9a282269a835591538",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/BountyHunter/FadeTrailDescriptors.cs"
+    },
+    {
+      "sha256": "01a880a3bf973f2971da773330c0318a61caf16c10eaaaef4dd04000384f0bc3",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Breach/BreachAgentDescriptor.cs"
+    },
+    {
+      "sha256": "ee0a4d216205f5c15518c538706ea2f6d3e9b6d5d57f44188ba5877f9b2bbb18",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Breach/BreachDescriptors.cs"
+    },
+    {
+      "sha256": "d26beed5e725c154081a10179b2a78e36e43661cd9461b1ffd75ad1052d97d24",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Breach/BreachFaultLineChargeParameters.cs"
+    },
+    {
+      "sha256": "31df9669a37e39405148e3a42c99d408d8f95ed103a4c29d8dd3cea2c8640eb0",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Breach/BreachFaultLineDescriptor.cs"
+    },
+    {
+      "sha256": "eced0f5249a315b952ec38938432502a1a011678043977e79926d5015b432176",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Cable/CableAgentDescriptor.cs"
+    },
+    {
+      "sha256": "459828950ff847589746e911ed6f4b2bd2d1b3175a24a0eb0bc91da8c726354b",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Cable/CableDescriptors.cs"
+    },
+    {
+      "sha256": "e8a3819ec2c4fc55718ea62f06ca4e5d6cd3b4d92b1aaa4991a6bc31456cff3a",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Cable/CableGeometryParameters.cs"
+    },
+    {
+      "sha256": "9029290eeac19c428a878ecf641c04905fc5d93e35487edf771ea514fc6f49df",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Cashew/CashewAgentDescriptor.cs"
+    },
+    {
+      "sha256": "1782b2dfb81682da061d6416129e32fb22eedf91b513456a03557680b68963da",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Cashew/CashewDescriptors.cs"
+    },
+    {
+      "sha256": "e42da10eaca1fbf3dab9ac730dfbe81ee51aaaa14da24c4e68fa2b38513e92b8",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Clay/ClayAbilityDescriptors.cs"
+    },
+    {
+      "sha256": "c8b870cf81411f08a8700604cb677baf0f18e731c6488927d3f3b9402a18bff0",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Clay/ClayAgentDescriptor.cs"
+    },
+    {
+      "sha256": "0d60d8265073a958da92472eda829d74b2a1189e87ed64346dbdbb3defaae06a",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Clay/ClayBoomBotClassNetCacheDescriptor.cs"
+    },
+    {
+      "sha256": "e3dc5faaa15221ab6f328fa12ab79e41ff9a971a9ef161cbf36508e4dee8a419",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Clay/ClayDescriptors.cs"
+    },
+    {
+      "sha256": "51ccea7fd08bc373e893f77498b8dd5832f5bfd409a10f0d28aa50fa38f73ee8",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Clay/RazeForceParameters.cs"
+    },
+    {
+      "sha256": "a8abfc4108bb5a6052a213db3f7dadd2c9daa348472dff7c4d9c28989f18dc42",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Clay/RazeProjectileEffectDescriptor.cs"
+    },
+    {
+      "sha256": "6e72743e673760c20260c40e8a355bb01125a2d30fde8fc7bada61eb4c63b074",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Deadeye/ChamberPresenceDescriptor.cs"
+    },
+    {
+      "sha256": "242fb953bac40eccd0fda85b7616938d1789b9f0128a5511d4bf0db1403c91f3",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Deadeye/DeadeyeAgentDescriptor.cs"
+    },
+    {
+      "sha256": "2b211ce91d25c5c714899f2e39a6e36937331b3d822188c8ff78be250b93ae7b",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Deadeye/DeadeyeDescriptors.cs"
+    },
+    {
+      "sha256": "62472b9a348f9c8b4fbffe10925f50f7ab3d29fcb21caaf2c69a84fab6696330",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Grenadier/GrenadierAgentDescriptor.cs"
+    },
+    {
+      "sha256": "dbb17952c55c7cb7be49bf72ed6de0fd4a66bd528c11230aed0e5d0d52385b5d",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Grenadier/GrenadierDescriptors.cs"
+    },
+    {
+      "sha256": "073b1734394ae703255409da4b14795bf94e8137ec2166ade87deeed54e05ecc",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Guide/GuideAgentDescriptor.cs"
+    },
+    {
+      "sha256": "67e64dc12ba987dcfc02c1edd69c2a525210c0ec7e5b74e1337249c42dbb8c32",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Guide/GuideDescriptors.cs"
+    },
+    {
+      "sha256": "4830fd336d6c04547fa9b38c20cf69a97878b3dfa8925f1a35145d4ae74c38a3",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Gumshoe/CageTrapAbilityDescriptor.cs"
+    },
+    {
+      "sha256": "e7ce125d37a4efa709953727e4e9863f398835acf64f26cc7e613852a31df897",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Gumshoe/CageTrapProjectileDescriptor.cs"
+    },
+    {
+      "sha256": "9d6830bad739ab7f9db1d3ebbef8f7f2e4854bd02a1823ee27e3b95c0ca34e93",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Gumshoe/GumshoeAbilityDescriptors.cs"
+    },
+    {
+      "sha256": "89235ffe9c1e3e7bfb1317a7fc1066cba0e32b683babb8a40dfece40b226a5f2",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Gumshoe/GumshoeAgentDescriptor.cs"
+    },
+    {
+      "sha256": "ec6e9ca8700e6e8aef55f198b47c38106754b74579e8858b2819d4c7122dd37c",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Gumshoe/GumshoeDescriptors.cs"
+    },
+    {
+      "sha256": "881db8bfff57ba108deb36812f07d8ddbcfb33331855a6a1e107a6342339733c",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Gumshoe/SecondTripWireGameObjectDescriptor.cs"
+    },
+    {
+      "sha256": "a53d2ba4d5dc5c0b414b628e533599ffdbd490551a2c7b1a4c76b782f5c11cbb",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Gumshoe/TripWireAbilityDescriptor.cs"
+    },
+    {
+      "sha256": "6e2908982980aa2b030cd271796579c00d21101424102501c80dfdf1018a91e6",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Gumshoe/TripWireGameObjectDescriptor.cs"
+    },
+    {
+      "sha256": "2c4276a1e599071f035975c8707904853342e7b5f075c57cfe4a2bf2d7c863aa",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Hunter/HunterAgentDescriptor.cs"
+    },
+    {
+      "sha256": "bd8a52be781f28f9376e184793bf6082155717fc113bba659fd44d74e3241a67",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Hunter/HunterDescriptors.cs"
+    },
+    {
+      "sha256": "e8d66a8a550d663cc3ac2f7337b2ad48d3b47a28324da50604ccb30a1921bacc",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Iris/IrisAgentDescriptor.cs"
+    },
+    {
+      "sha256": "b5d3d3ec12f7e8998f5de2da7d4ebb936437908e0c17f0ce862c7fa15fb9c8fd",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Iris/IrisDescriptors.cs"
+    },
+    {
+      "sha256": "15926b68cc9205ca611949382b63a3dcdf7a6ce82609ce4bd88ce9cfe1de7eb6",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Iris/IrisSmokeDescriptors.cs"
+    },
+    {
+      "sha256": "5e78c2a35dee71c8e157b834dfde24d4e473449c05b7252a01d5e50e1ab82a18",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Killjoy/KilljoyAgentDescriptor.cs"
+    },
+    {
+      "sha256": "e95903feef0e9ba24da439f8725b9e2f30bc23cd5735a4b44cd7e73798e0b218",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Killjoy/KilljoyDescriptors.cs"
+    },
+    {
+      "sha256": "626fc1e2c79df438ebf756c81e06259868ae0a5e68433462fe949eea45e7b706",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Mage/CoveAbilityDescriptor.cs"
+    },
+    {
+      "sha256": "ff001376ac4b135d65d58304d43fc8fcf9201a1903c0ed8777cff77b4b495d72",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Mage/MageAgentDescriptor.cs"
+    },
+    {
+      "sha256": "222dd301ac5760b6ac45449f1f730821a68c7f319659ca641e800ad174ce4b1e",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Mage/MageDescriptors.cs"
+    },
+    {
+      "sha256": "35e3e85781c0cd500e2ba4d1e63fc5e099d6b189df8cfae4820b4cbaeaa82fa1",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Mage/MageWallDescriptor.cs"
+    },
+    {
+      "sha256": "fea798eb2c856d6d072bc4a68590ed74e1b7895ec5463302e181711422955b9d",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Mage/TidalWave/TidalWaveClassNetCacheDescriptors.cs"
+    },
+    {
+      "sha256": "180114f2a2279dc295f527ef6307dc989f3ccdd4bdceb9b0cf567349c21cc817",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Mage/TidalWave/TidalWaveDescriptors.cs"
+    },
+    {
+      "sha256": "c35d3d7edf8fd64c9dbe44ee4e8f0635933d90a81640a5fda2ecb9b7f26852b4",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Mage/TidalWave/TidalWaveExportDescriptors.cs"
+    },
+    {
+      "sha256": "ddbaef8e4511ed91153b03c3d3a8d0eb17bd0468cce118e7688a22bf39576e4f",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Mage/TidalWave/TidalWaveRpcParameters.cs"
+    },
+    {
+      "sha256": "36ce7ee4bc2b978b64dea332f5b732d3827ece55bf7fef9f84ef0fbc30039d1a",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Nox/NoxAgentDescriptor.cs"
+    },
+    {
+      "sha256": "b315908e4fa27b1a10dc4107bc2ee5c810c889bb08e7043a725ab81d789f8d7e",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Nox/NoxDescriptors.cs"
+    },
+    {
+      "sha256": "889720587e8e6d56635e8e0f2ee977d0a506e8307554b4e8e206d4010b381165",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Pandemic/PandemicAgentDescriptor.cs"
+    },
+    {
+      "sha256": "0383bf5770457966d7317165b2c86edd82bf3acce7f11cb314902e07bf043edd",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Pandemic/PandemicDescriptors.cs"
+    },
+    {
+      "sha256": "10e3b4a66fe8937b116dfbfcad30b8e6e7393c2e0cf2d158494b769c9b47d8a3",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Pandemic/SnakeBiteDescriptors.cs"
+    },
+    {
+      "sha256": "c0e052ab1e3915302a4a53bb7fe3f8311b59a0887dc413ed1ddd9be47baf1c9b",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Pandemic/ViperPitDescriptors.cs"
+    },
+    {
+      "sha256": "37c49dfb75507d94872b5ef9a33a691053b00c48b11aa14e44ad762a2ac712ef",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Pandemic/SmokeScreen/MulticastAddSmokeScreenPointParameters.cs"
+    },
+    {
+      "sha256": "df57a37e610fe464eb008ef3e1b244afc0a942a7159b5f06420dce68490a7ed3",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Pandemic/SmokeScreen/ProjectileSmokeScreenDescriptor.cs"
+    },
+    {
+      "sha256": "463f9d34b679ccfe5e29fa008faa144a507dde23f766c55ede1fc1fbacd01ba8",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Pandemic/SmokeScreen/SmokeScreenManagerClassNetCacheDescriptor.cs"
+    },
+    {
+      "sha256": "cdce478d36c12f25e14807e67bb336568086532ec4caa0001457ca74c0c0bcfc",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Pandemic/SmokeScreen/SmokeScreenManagerDescriptor.cs"
+    },
+    {
+      "sha256": "3756fe8f8065f34ff1eee48e7755c58b1340bf4bd83514890a90d6310da9516c",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Paprika/PaprikaAgentDescriptor.cs"
+    },
+    {
+      "sha256": "44f0c5a992a3e9f819f57a29472c8778aa0452a34fa23fcd47a16f06ce394ed6",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Paprika/PaprikaComponentDescriptors.cs"
+    },
+    {
+      "sha256": "6b3d4826ed5046b09225cbf5ec292636c8940f768d50945730a34f7ff14f5315",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Paprika/PaprikaDescriptors.cs"
+    },
+    {
+      "sha256": "5b8721dea1e74cdf09daeeded8b791fdbbfc42e1758ff657904a7547c05a0657",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Phoenix/FlameWallDescriptor.cs"
+    },
+    {
+      "sha256": "d99de91e5f334db99510502505a2634728c16065671178a057cbf0db2e4f663f",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Phoenix/PhoenixAgentDescriptor.cs"
+    },
+    {
+      "sha256": "defa3dc6c6fcea8f12dbf2cea4afc1fbcefdd91f2e9a3cc38b259a0f9dd7de98",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Phoenix/PhoenixDescriptors.cs"
+    },
+    {
+      "sha256": "42f4b204399e7fd56216e059fdc16aa66e9a44d3af3a55b3119e842bfc98b1d6",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Pine/PineAgentDescriptor.cs"
+    },
+    {
+      "sha256": "f3353af99574266f395cf0669ced9123da1f0aaacee1b7c845074e9ed34a9854",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Pine/PineDescriptors.cs"
+    },
+    {
+      "sha256": "b68a1bbcc1262aae5b9623789fdc11424dbad26204ed053d1ddee2f0e353b4d4",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Rift/RiftAgentDescriptor.cs"
+    },
+    {
+      "sha256": "969b4c39d9e0f27056b87e42708d79208e6b50a40ad1bcb39736cfa6af1662eb",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Rift/RiftDescriptors.cs"
+    },
+    {
+      "sha256": "2cd9a1487609a8b31928b04f5c7e4cb78bd584253a61753452065263701591c4",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Rift/RiftSmokeDescriptors.cs"
+    },
+    {
+      "sha256": "278c7e0d6abf77f495484ae8278b1e90113f28fae0ed42448f24487b98dc50a0",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Sarge/SargeAgentDescriptor.cs"
+    },
+    {
+      "sha256": "743f7ba5b172c27d7f116a8057f47d76ae763fbf00828c7b6ff245b42b4d559c",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Sarge/SargeDescriptors.cs"
+    },
+    {
+      "sha256": "54e13d89813a0e4713c299fd42d82228d9ea753c5cabe60723bfa1bfdfa7c8fa",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Sarge/SargeSmokeDescriptors.cs"
+    },
+    {
+      "sha256": "31d487caa5021a29355a11b8fcec0929c1ab91e0fc313b6b87b63fd2bfd69efe",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Sequoia/SequoiaAgentDescriptor.cs"
+    },
+    {
+      "sha256": "b2f05b13c298fe7e02774cdba347d129db44bf254c7aac322d5cd9e3ab58aaa1",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Sequoia/SequoiaDescriptors.cs"
+    },
+    {
+      "sha256": "d43e0d1bfbcdcdc6cadcc43142b3c6f841b1cae2a1fedab0aaa4bcb2d6b6a38a",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Sequoia/SequoiaTeleportContextDescriptor.cs"
+    },
+    {
+      "sha256": "780c99ee44feeeec3908d608656e76a15a2c1bd4738e4253a3def2482d4c1d8f",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Smonk/SmonkAgentDescriptor.cs"
+    },
+    {
+      "sha256": "35c2183e8df25df7227fc4ef64ddb64ec3e7afb2895781d44d31fbb306a8eb1a",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Smonk/SmonkDescriptors.cs"
+    },
+    {
+      "sha256": "32ddca1edabae65a214555ece701e4eaf549aae94aa38f5b39e496b87c4384da",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Smonk/SmonkSmokeDescriptors.cs"
+    },
+    {
+      "sha256": "d97478993d6c53ab5a55246686ecf9e473fcb568cfee1ba56e787afe481c5be8",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Sprinter/NeonTunnelDescriptor.cs"
+    },
+    {
+      "sha256": "2557306d5e1fee95ac06ccbd5897a7224a3c5b767deb3401ff2a235efeb512be",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Sprinter/SprinterAgentDescriptor.cs"
+    },
+    {
+      "sha256": "e017ee0abcd1f34c306540aef68e1e2960cd24c52c4fa18ec202614ff414c0ac",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Sprinter/SprinterDescriptors.cs"
+    },
+    {
+      "sha256": "ce777ecf799f95cc3f0482382f50837fb6eeed3d26b296e30b5d591dbb5ac598",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Stealth/StealthAgentDescriptor.cs"
+    },
+    {
+      "sha256": "1865bef2b3c0f3271be6f1967c2f4e8b87d9013278f88e182fe871e4b27ff74b",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Stealth/StealthDescriptors.cs"
+    },
+    {
+      "sha256": "732a353bc289e56b5f0dae3cd6bf90a0616f27c21aebbbc4c5edc14f61994697",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Terra/TerraAgentDescriptor.cs"
+    },
+    {
+      "sha256": "0c05f5ddafa32175bae4be00ba2b6b87d35038621702b184e0b19c3177dbac96",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Terra/TerraDescriptors.cs"
+    },
+    {
+      "sha256": "3074887fd635eef525bd25dbb3ffbdbd843774c19337d122e153f0f88904a3e2",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Terra/WaylayRewindPathPointDescriptor.cs"
+    },
+    {
+      "sha256": "eb5f2a20040b0c82b2043d182ca12cd2baf69b2e8728046fa5706205e5676bfa",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Thorne/ThorneAgentDescriptor.cs"
+    },
+    {
+      "sha256": "bebd5361d6b4b049b45d08b59bf0b6ec2770837663aebd4d905ce011adfe18c4",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Thorne/ThorneDescriptors.cs"
+    },
+    {
+      "sha256": "1111c09c6bd948ffcaac634e43ad4e3f521731b23fda2646e8f0754fd26c7954",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Vampire/VampireAgentDescriptor.cs"
+    },
+    {
+      "sha256": "53dbe8e711e33922af9ae603c13165fb7923bd89d192162d507d1c43cef10afd",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Vampire/VampireDescriptors.cs"
+    },
+    {
+      "sha256": "0a773176409520b66a50b1c99ae3f766955d6ba794e3ec2db0f7db1b94a71304",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Wraith/DarkCoverAbilityDescriptor.cs"
+    },
+    {
+      "sha256": "1f6e3634c8f08b4017eb0ad754da2e978c5ac78618951beb78bc3f05e676d857",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Wraith/WraithAgentDescriptor.cs"
+    },
+    {
+      "sha256": "96f65ea511c7d149b36f0f51d909b423a07d703fd30f63d7bfd929ff9312bc21",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Wraith/WraithDescriptors.cs"
+    },
+    {
+      "sha256": "6af29303d5005cd18668ada09d09521119be3081fae158c328f4307c05dc8c8f",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Wushu/WushuAgentDescriptor.cs"
+    },
+    {
+      "sha256": "80e14d94830999da761f6bba7bfe3ba1160a72cad7cd284c8993762b1f20e327",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Wushu/WushuDescriptors.cs"
+    },
+    {
+      "sha256": "08c103d08ae5f977cecb4c56a924a8e28b8d8d0b30c9b7e6d34b96ccc031fdf3",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Agents/Wushu/WushuSmokeDescriptors.cs"
+    },
+    {
+      "sha256": "6df5a5993e8541f1fb2d4140d5e85f55a986af54b7572e13a013358cee0ed5c1",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/DynamicVolume/GroundVolumeClassNetCacheDescriptor.cs"
+    },
+    {
+      "sha256": "25262326ac19941100f4439b0e714b2e6b4526c2fa39ba484839d76db3ec06c6",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/DynamicVolume/GroundVolumeComponentDescriptor.cs"
+    },
+    {
+      "sha256": "c3058a47b3b98f554ec52cef5b3eb73e23f6e39684fda7b008589743014ca121",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Effects/Locational/LocationalEffectDescriptors.cs"
+    },
+    {
+      "sha256": "b89a36009378bfbc5fd76af5253a50cf87c9ab407fc1005dfe0bbf38db36eb78",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Effects/Replay/EffectDataFloat.cs"
+    },
+    {
+      "sha256": "2368b042b7a7e314082f48cba20ed609c142952ee2af62e54b5e8f6ec3cda273",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Effects/Replay/EffectDataObject.cs"
+    },
+    {
+      "sha256": "351d05c249e30790523d9b68ae6388c2b8f04bec005c58a8a6edafd40569998f",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Effects/Replay/EffectDataVector.cs"
+    },
+    {
+      "sha256": "b64f82be8f463148ac9caf238fc5de1c8fbaf3c0b0879fe651e158a20cd69afa",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Effects/Replay/ReplayEffectComponentClassNetCacheDescriptor.cs"
+    },
+    {
+      "sha256": "50a3d6e75de1c5c2757954dec749be25106e656d344d6a34f0cdefc06b84a4bb",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Effects/Replay/ReplayPlayContinuousEffectAtLocationParameters.cs"
+    },
+    {
+      "sha256": "81b52114ed0d3a3250cd933988d6fd89bf705a988f04c1913d629613152004de",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Descriptors/Patches/CellularPatchNodeGridParameters.cs"
+    },
+    {
+      "sha256": "28c78de5dc7c6a02f67011d495c8380ca7ce969fdae707b491017298725f7be5",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Economy/GunRequestDescriptors.cs"
+    },
+    {
+      "sha256": "9cc8db9ddca0071596c26c26b06e1487ebad90f9a7c044f715b70ff9e8e16453",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Economy/MoneyManagementComponentDescriptor.cs"
+    },
+    {
+      "sha256": "d9f0f1a290a44b262ba442493c49ede5c5800850c2e9abd0b72ee1b757e29a22",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Flashes/Descriptors/BlindManagerComponentDescriptor.cs"
+    },
+    {
+      "sha256": "f853eaeb3507bff3d41c7f08e3be674984bdd1b7b0d5296d91d9b55278452c63",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Flashes/Descriptors/BreachFlashHitResultDecoder.cs"
+    },
+    {
+      "sha256": "e0a97f511421e4f5f5d6663728ec50ea95b76be70d2f9ccb4c5986b46a051b55",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Flashes/Descriptors/EffectManagerComponentDescriptors.cs"
+    },
+    {
+      "sha256": "25d5a2666c4afaaf97d8653c55205306fb1225af35f29359a2a4d61fbe0309a6",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Flashes/Descriptors/EffectManagerRpcDescriptors.cs"
+    },
+    {
+      "sha256": "d9d6f6482c13016be4503e37510264d86c18815d7ae8553a3c63f2d88a5856df",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Flashes/Descriptors/EffectManagerValueDescriptors.cs"
+    },
+    {
+      "sha256": "ee01527f225ffc3a948a0f3dafe90d2cc38dd0be19a12c37709715c9e2664159",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Flashes/Descriptors/FlashPaths.cs"
+    },
+    {
+      "sha256": "69393020cbd7143db1c23b19370df2d148bec8e894bee2faff87560491012521",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Flashes/Descriptors/FlashProjectileDescriptors.cs"
+    },
+    {
+      "sha256": "9178a5dc23a38c8f2389ddcb36fa05f0a0f6b0daa026c228b4dfadfb3d502012",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Flashes/Descriptors/PrecalculatedProjectilePathDescriptors.cs"
+    },
+    {
+      "sha256": "f9784943280a43e2ed32910ab91dfdbf431c7ae74aa6a91fb80fd4596203708d",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Flashes/Descriptors/SkyeFlashSourceDescriptors.cs"
+    },
+    {
+      "sha256": "d4358aa9d6db70fba3c334209fb33d2ccf4878ca3f178b551021792fcc93cb7c",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/AbilityCooldownComponentDescriptor.cs"
+    },
+    {
+      "sha256": "ee453eb758e7019e7ef43ac6a2c687410b0ff0e83da93ba645790b70377b3c46",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/AbilityRechargeComponentDescriptor.cs"
+    },
+    {
+      "sha256": "00e633f892f3f9a2044733f6bd67fe28e832df83cedc91e6dd5a172dfccf4910",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/AbilityRechargeCooldownComponentDescriptor.cs"
+    },
+    {
+      "sha256": "efbe729df3117e1c33cc35e800c52b6ba2379ee01c2a775bdb794855afcb3456",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/AbilityResourceComponentDescriptor.cs"
+    },
+    {
+      "sha256": "bb41ae486c769ca0426aee488d7019a6f14f9307b9e722270e329aa7851e8858",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/AmmoComponentDescriptor.cs"
+    },
+    {
+      "sha256": "3089ad4c12e6749a20f654a524756cb5178f667c268b38289826735ee302dd90",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/AresInventoryDescriptor.cs"
+    },
+    {
+      "sha256": "a0183b77029b831a47ce201898e40ad9d9137acdb6c81a8e1e29ed9092ecbed2",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/AresPlayerRoundInfo.cs"
+    },
+    {
+      "sha256": "6ba70f6a20ca52fe848c088db7a52d6b5a3ff939ca1ac3409c3c482109a36798",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/AresRoundResults.cs"
+    },
+    {
+      "sha256": "2ca2e3223c1a72651d0b450a436a3795292ce62a69a15aae01d6a5655931e5c8",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/AresTeamEconomy.cs"
+    },
+    {
+      "sha256": "5524317a8f0c423b0630148c4d33fa22ca308d1eb491cbc0330f69dea888b4d6",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/AresTeamRoundResult.cs"
+    },
+    {
+      "sha256": "659a69c0f1ffd83831d1edfa702f42510a121e669fc33eb25f9217af722b97d4",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/ArmorItemDescriptor.cs"
+    },
+    {
+      "sha256": "3faeb86701d4ae063f36d05f4c685d17df06664d2eaf71e99ecbdd058529629c",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/AttachedDamageSectionComponentDescriptor.cs"
+    },
+    {
+      "sha256": "9db8fca1392ebf43c756173ddcdf76f313b001da91b40a8ae78337e20e0b8ecc",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/BombCombatReportComponentDescriptor.cs"
+    },
+    {
+      "sha256": "f3d8f693b0be8765eb9b54f1cf4110a0bc6d45f287d386e80521303789f2d6d0",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/BombGameStateClassNetCacheDescriptor.cs"
+    },
+    {
+      "sha256": "0d151c100d08891fa6ae58af6e431fd90d10d5fb61d634e1654d0a520fcfeac3",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/BombGameStateDescriptor.cs"
+    },
+    {
+      "sha256": "405330967116c092390f10c75169a844c3f94e55e6a3c0385ea4df5d3b97bea2",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/BombObjectiveDescriptors.cs"
+    },
+    {
+      "sha256": "c4e6d45481a485ce19500f85568bbcc44ecd5e4c62435401c0a8d59750f1c29c",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/BombPlayerStateDescriptor.cs"
+    },
+    {
+      "sha256": "bb778bf2883ccce4b384463cbb526cef4eb4b6cdbf151ae591a3ee78848bf464",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/ChildDamageSectionComponentDescriptor.cs"
+    },
+    {
+      "sha256": "81fbe184b99440a61372b0b7c4e6391fce63b03c33194c2aef825b53d42e7708",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/ChildRegionDamageSectionComponentDescriptor.cs"
+    },
+    {
+      "sha256": "6eaea29a4ca5252c009451e0281846cebf2d3ea98a2daf21b79009c9f38eaafe",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/CombatResourceDescriptors.cs"
+    },
+    {
+      "sha256": "956393ca3721eef5bf04afc4e9ff08ce6b3197b64c68893b5e96e128459ef149",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/CombatRoundReports.cs"
+    },
+    {
+      "sha256": "83c272645930d07de69ef3eef512ae9d29be70a013708dcf05c6492335ca025e",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/DamageClassNetCacheDescriptors.cs"
+    },
+    {
+      "sha256": "1d7bc353536a1f703c68665db9e21ddc3c5c7e5b25e72c9d23c34c41398dd6b8",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/EAresGamePhase.cs"
+    },
+    {
+      "sha256": "225a0078b47c9616fa97714f4a8d437e9573af759cf94f58c0896601056c03a3",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/EquipmentChargeComponentDescriptor.cs"
+    },
+    {
+      "sha256": "c1ace3145a19716312f6cb7b906fba9da312ba562a824e1d6c73412aa4f659d2",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/EquippableStateMachineComponentDescriptor.cs"
+    },
+    {
+      "sha256": "d78d7831f2bbe416ad7a4c61eea4f1cfcbdec1fcf7bd22ab69c42082c1446a88",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/GameplayResourceDescriptors.cs"
+    },
+    {
+      "sha256": "77fd43a0ce9699ee98f5a50ceb36732af34c968171af6fe759963a70ae00f9e6",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/HeavyArmorItemDescriptor.cs"
+    },
+    {
+      "sha256": "17ba3ed8fc55675de9cd11d21c8da72b3886f1ced62f2e9bfdd49fb4da63772f",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/LightArmorItemDescriptor.cs"
+    },
+    {
+      "sha256": "897898191abb75bc4b6d9b97e58029d69eee4e645c747f59f089ec3c5d498ade",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/MulticastEndRoundParameters.cs"
+    },
+    {
+      "sha256": "57b033043b5ba273cd3272c10a2f9787ac5027ef5bba1a552c37fa16cafccd94",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/MulticastEnterPlayspaceParameters.cs"
+    },
+    {
+      "sha256": "340784b9d30d5f0c262f033b68203ee087b4b6deba530f1ad9c910861760a4e4",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/MulticastReceivePlayerResurrectEventParameters.cs"
+    },
+    {
+      "sha256": "07479a12c45a85567c9004f7ef6b6dcfe166d630c00fc86dbcdb3ed4c55be64b",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/MulticastReceivePlayerTemporaryDeathEventBaseParameters.cs"
+    },
+    {
+      "sha256": "0ef52bdf25926c0891f7324f26ddf238cb24f6a9ef634968350e9f990e4e129c",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/MulticastReceivePlayerTemporaryDeathEventPointParameters.cs"
+    },
+    {
+      "sha256": "7b3565a2dad693e6d36b720da2005bce9dc53364a179efddc49a561399f33ff5",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/MulticastResetForRespawnParameters.cs"
+    },
+    {
+      "sha256": "4369e66251a6bbc7d057abe7b50a76f30cdb364f9713e6f80aa5b23b91b044ba",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/MulticastSetPhaseParameters.cs"
+    },
+    {
+      "sha256": "1fd51297f6dcb176c9b2056a1edcbdf9a62ab0a7f71c08d85a9bfbda0fadec48",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/OrbPickedUpRpcParameters.cs"
+    },
+    {
+      "sha256": "f36788a8e930d178a09be1595222001a3a5eb93aa3b6cc400e6c289cd1eb79c9",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/PlasmaArmorItemDescriptor.cs"
+    },
+    {
+      "sha256": "49841004b89be8b88b2c51412df90c6cc3115bb0e893018ec18dfb26954859cc",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/ResourceComponentDescriptor.cs"
+    },
+    {
+      "sha256": "da8391ffd7bb7e58be8a4148bd7f9a60ce4e1c6eb31dcaaa6944d86e96bbd6cc",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/RoundParticipantsInfo.cs"
+    },
+    {
+      "sha256": "ce1abbf14db185c4064d78337eab73785a38fd159fce53c7fa03d8d10a325e75",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/SignatureAbilityResourceComponentDescriptor.cs"
+    },
+    {
+      "sha256": "44003771a5e1285ed77d218be2c3589be98936d9f3c5381aad29a02277af8eb3",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/SpikePickupDescriptors.cs"
+    },
+    {
+      "sha256": "c594fc6d485fbb07476be71acd8243b9b779fd65ddeedf668bbbe36334e16a41",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/TimedBombDescriptor.cs"
+    },
+    {
+      "sha256": "3808157c7432dbf035d065da88bcc7b69b2b9982c79a54435d79dae95831a24c",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/UpdateHalosEventParameters.cs"
+    },
+    {
+      "sha256": "4a7afda6b4e6d47f22df7022a5048871b599e85546c009bbb007d5ec4be4450f",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/WingmanDescriptor.cs"
+    },
+    {
+      "sha256": "45e2707277e3ffaed57e78570167b5d2b60ba6ff497753e056fac515072d79eb",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/ZoomMultiplierComponentDescriptor.cs"
+    },
+    {
+      "sha256": "156e11eb856ddb97412c01cbdd7616a68103596c1fc1351edebe5b64aaf87f71",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Inventory/EAresItemSlot.cs"
+    },
+    {
+      "sha256": "56d430aead85b1b143ba6db1bc36c1060d8492245a306ec3d9a5a5f4d04b3720",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Inventory/EInventoryTransaction.cs"
+    },
+    {
+      "sha256": "f4fbe1559ccd4eb20f3bbe2aa3e8f4d98f802aa4c920b2895bc0d6973702540e",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Inventory/GunActorDescriptor.cs"
+    },
+    {
+      "sha256": "045e983853b9900573dbc9a46083c1cd0deafc0166791b948d54c26ddbb250e0",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Inventory/ItemSlotContentsUpdate.cs"
+    },
+    {
+      "sha256": "026dca15583c8e2b90970cf959e2555879c6d762907d9ea5dc2e544ad6230cbf",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Inventory/ItemSlotDescriptors.cs"
+    },
+    {
+      "sha256": "cf4e3727368ca9415dd3b7f720e64fa210a606165a6319bbd503bf7ed90bceb0",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Inventory/MulticastItemPickedUpParameters.cs"
+    },
+    {
+      "sha256": "433abd5839bcd92b13cf537058e3fb4236a8c3d3e34e750068cc8d52379522b4",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Inventory/PurchasedItemComponentDescriptor.cs"
+    },
+    {
+      "sha256": "de61ee4cb6f69709b7e3fa5c895929a001a34d790552f57f4bbdeeeae0da291c",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/MapDoors/MapDoorDescriptors.cs"
+    },
+    {
+      "sha256": "10104508dc63011b6e29b5cc727b66fe308a1710d1fe82fcfc779192633f41eb",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Movement/ComponentDataStream.cs"
+    },
+    {
+      "sha256": "46858c4361fc370e22fac251435f7dcbd773c373a79cd8a59cad2bb3362abfa9",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Movement/MovementMove.cs"
+    },
+    {
+      "sha256": "79a28a7bcffe05771038897c159f56e44a70a55932ed5bc7c73a32b2ef8ebd51",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Movement/RemoteCharacterUpdate.cs"
+    },
+    {
+      "sha256": "756a7c22b33e1368980d49475877c9c5e1d56618637afa3157c7762f06ec6e46",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Movement/RemoteCharacterUpdateBatch.cs"
+    },
+    {
+      "sha256": "a415f297a6a4875c509090f90a8ca27197777d3ffab1203b946c4e34dac9ae91",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Movement/RemoteCharacterUpdatesRpcDecoder.cs"
+    },
+    {
+      "sha256": "80e1e5700d3924c2dc15a5298f76c114489e585c0ceae7063a3052de63119ebf",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Nearsights/Descriptors/NearsightDescriptors.cs"
+    },
+    {
+      "sha256": "8159383bab92de9f773050d98e53de41038c682de16750faea47f3c235041458",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Reveals/Descriptors/RevealDescriptors.cs"
+    },
+    {
+      "sha256": "5da58f5f76f7830613e59837c780b166e3aacb965b5afb59402d1094e597a42c",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Smokes/Descriptors/SmokeDescriptors.cs"
+    },
+    {
+      "sha256": "5daa986d8a17a8df22df373575d7912202af35be326120d1eadfd6a27418326f",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Walls/Descriptors/WallDescriptors.cs"
+    },
+    {
+      "sha256": "61f72922122ace86be9458c5c712574cfeac2d20e8632804895bedf95bf8fec4",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant.Events/packages.lock.json"
+    },
+    {
+      "sha256": "58428d3f34a8eecfc448803e8dc6a057a431e52de1604c167599f0cbe6902f59",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant.Events/PlayerIdentityTracker.cs"
+    },
+    {
+      "sha256": "2171ed74c87cc134e2b9404abc69475d6d1af99b964e808226b06681f7f7367d",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant.Events/Replay.Valorant.Events.csproj"
+    },
+    {
+      "sha256": "0657c6c3ab22716e60380efb4c64d243bab1ddb84bf43e8f16cb3ed93feb4b10",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant.Events/ValorantEventEnricher.cs"
+    },
+    {
+      "sha256": "aff5524930e97665c1969abb94061a2395cba807bd0d5c6a4c597acfe0921f44",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant.Events/Combat/ValorantEquippable.cs"
+    },
+    {
+      "sha256": "f5cb88148d9b14812fc5bdaac21e789c0958430bf1b1f6ac3f14b4dd1e7bf96b",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant.Events/Combat/ValorantEquippableCategory.cs"
+    },
+    {
+      "sha256": "f3bc4f6aa83069a754ed360edb9ce3f3d175454c02a54e47b919c272d08db5e9",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant.Events/Combat/ValorantEquippableResolver.cs"
+    },
+    {
+      "sha256": "16b76d7cdbec5694f5e7c43d0325d3cfe9f397d6147a2d395e98e71756984a85",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant.Events/Combat/ValorantShot.cs"
+    },
+    {
+      "sha256": "9d6d34fff66eb92409429b7233fc80e5b23d9840a787cf61aeb0ba024e4307f4",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant.Events/Combat/ValorantShotEventEnricher.cs"
+    },
+    {
+      "sha256": "8db2917eb709b4cebb3dd5f208f0f7f5cfb70628e26e96a43a002d9c491de027",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant.Events/Combat/ValorantShotFactory.cs"
+    },
+    {
+      "sha256": "6e4c0a4ae5b864420b353aa205dd7061efdd9d7b89f6260cda9fcebc289a8e82",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant.Events/Combat/ValorantShotReceived.cs"
+    },
+    {
+      "sha256": "3c3470b0e9abfd9bead80fb39b3813647e6f64e7c5019684a28c79903f0e5533",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant.Events/Crosshair/ValorantCrosshairEventEnricher.cs"
+    },
+    {
+      "sha256": "26a6bf8c70552b4c4a78bbc5e2cc32ee073e652ee20fabf514fc27f3b4654a98",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant.Events/Crosshair/ValorantCrosshairEvents.cs"
+    },
+    {
+      "sha256": "6b85bd7d4645ddc1bfe616fac1f662fd5852c6cfc2031f48b9ad8206d3420456",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant.Events/Flashes/ValorantFlashEventEnricher.cs"
+    },
+    {
+      "sha256": "a52f31395e342b8279186a7eb58b8d46c96e3de95ee18deff4a69a69f5375dbd",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant.Events/Flashes/ValorantFlashEvents.cs"
+    },
+    {
+      "sha256": "e55a23064fd981db2cf4815101dbb78330ba7646d536ccd0dfe06169683443c6",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant.Events/Footsteps/ValorantFootstepEventEnricher.cs"
+    },
+    {
+      "sha256": "f41595ec90649196eea059f1910240b2782afde65acfff36b7e5e5df12f4e047",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant.Events/Footsteps/ValorantFootstepEvents.cs"
+    },
+    {
+      "sha256": "8e8d0281da8dbeeb08eae46940eb47096494ccda8223bf93997c68b4b8373399",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant.Events/Movement/RemoteCharacterMovementReceived.cs"
+    },
+    {
+      "sha256": "ec8f2f6885332659e6f897c16bc1b8a7b8803f769d5b76b16bf62e1ccfbd0f72",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant.Events/Movement/ValorantMovementEventEnricher.cs"
+    },
+    {
+      "sha256": "e1a998e62a6f188fa600e157090f9e62d5fcdc62a58fb3c1930a28a7533dfa9f",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant.Events/Nearsights/ValorantNearsightEventEnricher.cs"
+    },
+    {
+      "sha256": "b80e1adb71e16067e37cf946696cabc839d3a339505a55e3ced2e567dedc7b18",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant.Events/Nearsights/ValorantNearsightEvents.cs"
+    },
+    {
+      "sha256": "a99c333dbf5f4da69aa9104be3fe9793a5de48a2f33967001a3b27076432b1fe",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant.Events/Ownership/ValorantActorOwnerObserved.cs"
+    },
+    {
+      "sha256": "6d5bea07ef73c97c3d483a80f25f2f645cb642f8c33a15712e6cd00f10da8f05",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant.Events/Rounds/ValorantRoundPhaseChanged.cs"
+    },
+    {
+      "sha256": "6896ed97ae77381cfe08f2e7beb0e6cda85fbb0ac45d27edc140ec7992e7609b",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant.Events/Walls/ValorantWallEventEnricher.cs"
+    },
+    {
+      "sha256": "48d4cc163372998ebe30f3e62ecbf84757314310d3fe0b62777dfac2a6a1040d",
+      "path": "vendor/ValorantReplayParser/src/Replay.Valorant.Events/Walls/ValorantWallEvents.cs"
+    },
+    {
+      "sha256": "3403f1a5d5dcd1ae9753486567b2c4e92a1268a20f8dcebf5de9020f369a3433",
+      "path": "vendor/ValorantReplayParser/third-party/ValCoach-LICENSE"
+    },
+    {
+      "sha256": "5668f10587891c46f2f5e38e9cf5453faeb89650ecb6f09c9ae1667a76040543",
+      "path": "vendor/ValorantReplayParser/third-party/vrfkit-LICENSE"
+    }
+  ],
+  "schema": "director-decoder-source-1"
+}

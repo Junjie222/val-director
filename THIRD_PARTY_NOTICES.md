@@ -128,6 +128,22 @@ The renderer and editor implement these published techniques. The constants and 
 
 Some shading reads Unreal Engine 4 data conventions so that data exported from the game displays correctly: HQ lightmap decoding, exponential height fog and SH3 light-volume lighting. Cascade particle modules and animation montage sections are likewise interpreted from exported asset properties. These are this project's own implementations. No Unreal Engine source files or code are part of this repository.
 
+## Replay decoder (`tools/replay-decoder`)
+
+The replay preparation decoder is built from source in this repository. It is a separate program from the Studio and keeps its own licence files.
+
+| Component | Version | Licence | Copyright | Project |
+| --- | --- | --- | --- | --- |
+| ValorantReplayParser (vendored source under `tools/replay-decoder/vendor/ValorantReplayParser`, with the patch in `tools/replay-decoder/patches`) | commit `400f7295964a7f6486378eac6decda3cefe42acb` | MIT | Copyright (c) 2026 Michel Giehl | https://github.com/michel-giehl/ValorantReplayParser |
+| vrfkit (payload transforms ported inside ValorantReplayParser) | v0.2.0, commit `b85e7f954bfe6d315f7a2a1b0d44713bc3d2519f` | MIT | Copyright (c) 2026 vrfkit contributors | https://github.com/yakisoba0728/vrfkit |
+| ValCoach (one payload transform ported inside ValorantReplayParser) | commit `62708dc31d5beac89c588a04502303eade77fbe6` | MIT | Copyright (c) 2026 ValCoach contributors | https://github.com/STarRyx727/ValCoach |
+| OozSharp (NuGet) | 3.0.1 | MIT | Copyright (c) 2020-2026 Shiqan | https://www.nuget.org/packages/OozSharp |
+| Microsoft.Extensions.Logging.Abstractions and its dependencies (NuGet) | 10.0.0 | MIT | Copyright (c) .NET Foundation and Contributors | https://github.com/dotnet/runtime |
+
+The licence texts are in `tools/replay-decoder/LICENSE`, `tools/replay-decoder/licenses`, and the vendored project's `LICENSE`, `THIRD-PARTY-NOTICES.md` and `third-party` folder. A published decoder should carry them.
+
+The map preparation tools under `tools/mapkit` compile against CUE4Parse, CUE4Parse-Conversion, OffiUtils and Newtonsoft.Json, which are not in this repository and are not distributed by it; see `tools/mapkit/AgentAssetExport/DEPENDENCIES.md`.
+
 ## Not bundled
 
 - **The .NET runtime** is not included. The app runs on Microsoft's .NET 10 Desktop Runtime for Windows x64, which is installed separately and licensed by Microsoft. `Start Valorant Director.cmd` offers to download and install it from Microsoft when it is missing, or see https://dotnet.microsoft.com/download/dotnet/10.0.

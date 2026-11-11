@@ -1,0 +1,10 @@
+<Project>
+  <PropertyGroup>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <Deterministic>true</Deterministic>
+    <SourceRevisionId>400f7295964a7f6486378eac6decda3cefe42acb</SourceRevisionId>
+    <InformationalVersion>0.1.0-alpha.2+400f7295964a7f6486378eac6decda3cefe42acb.director-fxc1</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+</Project>

@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net10.0": {
+      "OozSharp": {
+        "type": "Direct",
+        "requested": "[3.0.1, )",
+        "resolved": "3.0.1",
+        "contentHash": "YN01bHFU/He2fyfUZOKju7L7VPHzCueiLhMQntuij/sBHqpqnb8ZDTnOlceiX+g21tmfREIs5tsIFLDLj+XKWw=="
+      },
+      "ValorantReplayParser.Models": {
+        "type": "Project"
+      }
+    },
+    "net10.0/win-x64": {}
+  }
+}

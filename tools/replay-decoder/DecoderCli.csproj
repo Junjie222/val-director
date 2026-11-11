@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>BoundedReplayDecoder</AssemblyName>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="vendor/**/*.cs" />
+    <ProjectReference Include="vendor/ValorantReplayParser/src/Replay.Valorant.Events/Replay.Valorant.Events.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="vendor/ValorantReplayParser/LICENSE" Link="licenses/ValorantReplayParser-LICENSE" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="vendor/ValorantReplayParser/THIRD-PARTY-NOTICES.md" Link="licenses/ValorantReplayParser-THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="vendor/ValorantReplayParser/third-party/*" Link="licenses/third-party/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup><Content Include="licenses/*" CopyToOutputDirectory="PreserveNewest" /><Content Include="LICENSE" Link="licenses/Director-LICENSE" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
+</Project>
+
