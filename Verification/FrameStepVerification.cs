@@ -9,7 +9,7 @@ namespace ValorantMvm;
 // --verify-frame-step <new-dir> [cpu]: frame stepping with the camera held.
 // CPU: the render-frame grid against VideoFrameRate.FrameTimes (the exact clock a work-area render samples) for whole, rational, high and
 // slow-motion rates, before and after the work-area start, at the replay's ends; recorded-sample stepping against the pinned player tracks;
-// the four new default bindings and an older keybinds.json.
+// the four new default bindings (no collision with any existing default, the camera controls unchanged) and an older keybinds.json.
 // GPU (without "cpu"): the real studio off-screen with dispatched actions and keys: one frame / one sample per step, the shot camera and
 // free pose held (a campath being followed is held at the pose it showed), playback paused first, Player camera stepping, status text,
 // Timeline menu items and transport buttons, and a screenshot.
@@ -100,7 +100,7 @@ static class FrameStepVerification
   Require(Keybinds.Fired(Key.OemComma,ModifierKeys.Shift).SequenceEqual([PreviousFrame])&&Keybinds.Fired(Key.OemPeriod,ModifierKeys.Shift).SequenceEqual([NextFrame])&&Keybinds.Fired(Key.OemComma,ModifierKeys.Alt).SequenceEqual([PreviousSample])&&Keybinds.Fired(Key.OemPeriod,ModifierKeys.Alt).SequenceEqual([NextSample])
    &&Keybinds.Fired(Key.OemComma,ModifierKeys.None).SequenceEqual([SeekBack])&&Keybinds.Fired(Key.OemPeriod,ModifierKeys.None).SequenceEqual([SeekForward]),"Each new key fires only its action; Comma / Period alone still seek 1 s");
   Require(Keybinds.FiredMouse(MouseButton.Middle,ModifierKeys.None).SequenceEqual([AddKey])&&Keybinds.FiredMouse(MouseButton.XButton2,ModifierKeys.None).SequenceEqual([PlayPath])&&Keybinds.Describe(MoveUp)=="Space"&&Keybinds.Describe(MoveDown)=="Ctrl"
-   &&Keybinds.Describe(RollLeft)=="Z / Q"&&Keybinds.Describe(RollRight)=="C / E"&&Keybinds.Describe(ToggleUi)=="Tab"&&Keybinds.Describe(Stop)=="Backspace","The controls are unchanged: Mouse 3 key, Mouse 5 cinematic, Space up, Ctrl down, Z/Q and C/E tilt, Tab fly mode, Backspace stop");
+   &&Keybinds.Describe(RollLeft)=="Z / Q"&&Keybinds.Describe(RollRight)=="C / E"&&Keybinds.Describe(ToggleUi)=="Tab"&&Keybinds.Describe(Stop)=="Backspace","The camera controls are unchanged: Mouse 3 key, Mouse 5 cinematic, Space up, Ctrl down, Z/Q and C/E tilt, Tab fly mode, Backspace stop");
   Require(Keybinds.Groups.Single(g=>g.Name=="Playback").Actions.Intersect(newActions).Count()==4&&Keybinds.Groups.SelectMany(g=>g.Actions).Order().SequenceEqual(Enum.GetValues<KeyAction>())&&newActions.All(a=>!Keybinds.IsHoldAction(a)&&!string.IsNullOrEmpty(Keybinds.Detail(a)))&&Enum.GetValues<KeyAction>().Select(Keybinds.Label).Distinct().Count()==Enum.GetValues<KeyAction>().Length,
    "The four actions are rebindable commands in the Playback group of Controls & keybinds, each with its own label and a description");
   var old=Keybinds.Parse(Encoding.UTF8.GetBytes("{\"format\":\"mvm-keybinds\",\"version\":1,\"bindings\":{\"SeekBack\":[{\"input\":\"OemComma\"}]}}"));

@@ -3,8 +3,8 @@ using System.Windows.Controls;
 
 namespace ValorantMvm;
 
-// Scene › Sky (Sun & Sky | Clouds) and Scene › Weather (atmosphere pass). The controls mirror Environment Sky, Clouds and
-// Weather cards (lens/ConfigHudEnvironmentTabJs.h, ConfigHudEnvironmentStateJs.h): a light source and time-of-day looks, a cloud layer with
+// Scene › Sky (Sun & Sky | Clouds) and Scene › Weather (atmosphere pass). The controls:
+// a light source and time-of-day looks, a cloud layer with
 // coverage, height, wind and softness, and a weather card with intensity, wind, ground wetness, puddles, ripples, splashes and lightning.
 // Editing any value turns its switch on (as the sun and fog fields do); every number is keyable through the row's key toggle.
 sealed partial class SceneEnvironmentPanel
@@ -20,7 +20,7 @@ sealed partial class SceneEnvironmentPanel
   var sky=Props.Section(this,"Sky",false,"SceneSkySection",()=>AtmosphereModel.SkyReadout(Shown()),()=>ChangeValues(ResetSkyAll,0),()=>{var s=Capture();return ResetSkyAll(s)!=s;});
   skyTabs=new Segmented("SceneSkyTabs"){Margin=new(Props.LabelWidth,2,Props.KeyColumn,6)};skyTabs.Add("Sun & Sky","Light source, time of day, sky light, stars and moon","SceneSkyTabSun");skyTabs.Add("Clouds","Cloud layer, drift and cloud shadows","SceneSkyTabClouds");
   skyTabs.SelectionChanged+=ShowSkyTab;sky.Children.Add(skyTabs);sky.Children.Add(skyPage);sky.Children.Add(cloudPage);
-  // ---- Sun & Sky
+  // ---- Sun & Sky (sun or night light, time of day, stars)
   var light=new Segmented("SceneLightSource");light.Add("Sun","Daylight: the custom sun","SceneLightSun");light.Add("Moon","Night: a dim, cool moon with soft shadows, a night sky and the map lamps kept","SceneLightMoon");
   light.SelectionChanged+=i=>Change(s=>AtmosphereModel.LightSource(s,i==1),0);Props.KeyRow(skyPage,"Light",light,null,"The directional light: the sun, or the moon at night. Choosing one applies its starting values.");refresh.Add(s=>light.Selected=s.NightActive&&s.Night>=.5?1:0);
   var times=new Button[AtmosphereModel.Times.Length];for(var i=0;i<times.Length;i++){var k=i;times[i]=Props.Command(AtmosphereModel.Times[i],"SceneTime"+AtmosphereModel.Times[i].Replace(" ",""),()=>Change(s=>AtmosphereModel.TimeOfDay(s,k),0),k switch{0=>"High sun, neutral light",1=>"Low warm sun, glowing horizon, a few clouds",3=>"A dark, moody map under a daytime sky with the sun still up",_=>"Moon light, night sky and stars"});}
@@ -29,7 +29,7 @@ sealed partial class SceneEnvironmentPanel
   Field(skyPage,"Fill light","SceneSkyBrightness",0,4,.05,2,"",s=>s.SkyIntensity,(s,v)=>s with{CustomLighting=true,SkyIntensity=v},0,"Sky light reaching shaded areas","sky.fill");
   Field(skyPage,"Stars","SceneStars",0,1,.01,2,"",s=>s.Stars,(s,v)=>s with{Stars=v},0,"Star brightness in the night sky","sky.stars");
   Field(skyPage,"Moon size","SceneMoonSize",.5,8,.1,1,"°",s=>s.MoonSize,(s,v)=>s with{MoonSize=v},0,"Angular size of the moon disc (the real moon is 0.5°)","sky.moon-size");
-  // ---- Clouds
+  // ---- Clouds (coverage, cloud base, wind; cloud shadows on the world)
   var clouds=Props.ToggleKey(cloudPage,"Clouds","SceneClouds",b=>SwitchKey("clouds.on",b),on=>Change(s=>s with{Clouds=on},0),"A cloud layer over the map, drifting with the wind; its shadows move over the world");refresh.Add(s=>clouds.IsChecked=s.Clouds);
   Field(cloudPage,"Coverage","SceneCloudCoverage",0,1,.01,2,"",s=>s.CloudCoverage,(s,v)=>s with{Clouds=true,CloudCoverage=v},0,"Share of the sky the clouds cover","clouds.coverage");
   Field(cloudPage,"Height","SceneCloudBase",50,5000,10,0,"m",s=>s.CloudBaseM,(s,v)=>s with{Clouds=true,CloudBaseM=v},0,"World height of the cloud layer; higher clouds look smaller and their shadows move slower","clouds.base");

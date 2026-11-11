@@ -3,7 +3,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Windows;
 namespace ValorantMvm;
-// campaths for the shot camera (Dolly pass): several named campaths over the whole match, keys dropped while the
+// Campaths for the shot camera: several named campaths over the whole match, keys dropped while the
 // replay keeps playing (Capture), undo/redo by deep JSON copies, and a PNG export. Only the independent authored camera is
 // edited; recorded replay state is never changed. The caller's list is edited in place and holds the same shots as Shots.
 // Shots/Active are live objects: read them, edit only through this class (an edit replaces the shot objects; re-read after Changed).

@@ -10,7 +10,7 @@ using static ValorantMvm.KeyAction;
 
 namespace ValorantMvm;
 
-// --verify-keybinds <new-dir>: the keybind model (defaults = camera bindings, matching rules, fly-look-only modifiers,
+// --verify-keybinds <new-dir>: the keybind model (defaults, matching rules, fly-look-only modifiers,
 // Ctrl+S vs movement), the JSON store (round trip, atomic save, refused conflicts, unusable files kept as .invalid) and the
 // Controls & keybinds window driven off-screen through its own chips and buttons, rendered to PNG. WPF only; no scene is loaded.
 static class KeybindsVerification
@@ -65,7 +65,7 @@ static class KeybindsVerification
    [ToggleLoop]="L",[SetLoopIn]="Shift+[",[SetLoopOut]="Shift+]",[PreviousKill]="Shift+Page Up",[NextKill]="Shift+Page Down",[PreviousEvent]="Ctrl+Page Up",[NextEvent]="Ctrl+Page Down",[SearchProperties]="Ctrl+F",[KeyScene]="Ctrl+K",
    [PreviousFrame]="Shift+Comma",[NextFrame]="Shift+Period",[PreviousSample]="Alt+Comma",[NextSample]="Alt+Period",[ReplaceKey]="U",[ApplyKeyView]="T",[LevelView]="X",[PaintTool]="P",[ToggleGraph]="J"};
   var mismatches=Enum.GetValues<KeyAction>().Where(a=>Keybinds.Describe(a)!=design[a]).Select(a=>$"{a}: {Keybinds.Describe(a)}").ToArray();
-  Require(mismatches.Length==0,"Defaults match the documented default table, plus fixed extras as second bindings (Num +/- speed, Ctrl+Shift+Z redo)"+(mismatches.Length>0?": "+string.Join(", ",mismatches):""));
+  Require(mismatches.Length==0,"Defaults match the documented default table , plus the fixed extras as second bindings (Num +/- speed, Ctrl+Shift+Z redo)"+(mismatches.Length>0?": "+string.Join(", ",mismatches):""));
   stats["Defaults"]=Enum.GetValues<KeyAction>().ToDictionary(a=>a.ToString(),a=>Keybinds.Describe(a));
   Require(Enum.GetValues<KeyAction>().Select(Keybinds.Label).Distinct().Count()==Enum.GetValues<KeyAction>().Length&&Keybinds.Label(MoveFast)=="Move faster (×4)"&&Keybinds.Label(RollLeft)=="Tilt left (roll)","Every action has its own readable label");
   // ---- matching
@@ -129,7 +129,7 @@ static class KeybindsVerification
   Require(Keybinds.Describe(AddKey)=="Mouse 3 / K"&&Keybinds.DescribeBinding(B("XButton1",true,false,true))=="Ctrl+Shift+Mouse 4"&&Keybinds.DescribeBinding(B("D7",false,true))=="Alt+7"&&Keybinds.DescribeBinding(B("NumPad4"))=="Num 4","Describe reads naturally (Mouse 3 / K, Ctrl+Shift+Mouse 4, Alt+7, Num 4)");
   Require(Keybinds.FromKey(Key.Next,ModifierKeys.None)==B("PageDown")&&Keybinds.FromKey(Key.Prior,ModifierKeys.None)==B("PageUp")&&Keybinds.FromKey(Key.Return,ModifierKeys.Control)==B("Enter",true)&&Keybinds.FromKey(Key.RightShift,ModifierKeys.Shift)==B("Shift")&&Keybinds.FromKey(Key.Escape,ModifierKeys.None) is null&&Keybinds.FromKey(Key.LWin,ModifierKeys.None) is null,"Key aliases record one canonical name (PageDown, PageUp, Enter); either Shift records Shift; Esc and Windows keys are refused");
   // ---- fly speed / look sensitivity
-  Require(Keybinds.FlySpeedCmS==600&&Keybinds.LookSensitivity==.6,"Fly speed defaults to 600 cm/s and look sensitivity to 0.6");
+  Require(Keybinds.FlySpeedCmS==600&&Keybinds.LookSensitivity==.6,"Fly speed defaults to 600 cm/s and look sensitivity to 0.6 (0.12 degrees per count)");
   var up=Keybinds.StepFlySpeed(1);var down=Keybinds.StepFlySpeed(-2);Keybinds.FlySpeedCmS=5;var low=Keybinds.FlySpeedCmS;Keybinds.FlySpeedCmS=50000;var high=Keybinds.FlySpeedCmS;Keybinds.FlySpeedCmS=double.NaN;var nan=Keybinds.FlySpeedCmS;
   Keybinds.LookSensitivity=10;var lookHigh=Keybinds.LookSensitivity;Keybinds.LookSensitivity=0;var lookLow=Keybinds.LookSensitivity;
   Require(Math.Abs(up-750)<1e-9&&Math.Abs(down-480)<1e-9&&low==10&&high==20000&&nan==600&&lookHigh==4&&lookLow==.1,"SpeedUp / SpeedDown step ×1.25 (600 → 750 → 480), speed clamps to 10–20000 cm/s, sensitivity to 0.1–4");
@@ -153,7 +153,7 @@ static class KeybindsVerification
   Keybinds.Changed-=Count;
   // ---- refusals
   var conflict=Keybinds.Snapshot();conflict[SeekBack]=[B("S",true)];var refusal=Keybinds.Apply(conflict,99);
-  Require(refusal=="Ctrl+S is assigned to both Seek back 1 s and Save project. Choose a different binding or clear one."&&Keybinds.Describe(SeekBack)=="Ctrl+Comma"&&Keybinds.FlySpeedCmS==1234&&File.ReadAllBytes(Keybinds.FilePath).SequenceEqual(saved),"A conflict is refused with message and nothing changes (memory or file)");
+  Require(refusal=="Ctrl+S is assigned to both Seek back 1 s and Save project. Choose a different binding or clear one."&&Keybinds.Describe(SeekBack)=="Ctrl+Comma"&&Keybinds.FlySpeedCmS==1234&&File.ReadAllBytes(Keybinds.FilePath).SequenceEqual(saved),"A conflict is refused with a message and nothing changes (memory or file)");
   stats["ConflictMessage"]=refusal;
   string? With(KeyAction a,params InputBinding[] list){var m=Keybinds.Snapshot();m[a]=list;return Keybinds.Validate(m);}
   var refusals=new Dictionary<string,string?>{["Save = Ctrl alone"]=With(KeyAction.Save,B("Ctrl")),["AddKey = left click"]=With(AddKey,B("LeftMouse")),["AddKey = right click"]=With(AddKey,B("RightMouse")),["Info = Esc"]=With(Info,B("Escape")),

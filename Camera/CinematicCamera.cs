@@ -1,7 +1,7 @@
 using System.Runtime.CompilerServices;
 namespace ValorantMvm;
 
-// Deadlock-style whole-path timing: real key milliseconds are spline knots,
+// Whole-path timing: real key milliseconds are spline knots,
 // with rest at the two path endpoints, not an ease/restart at every key.
 // Position/FOV use a clamped cubic spline; rotations use spherical Bezier
 // segments with time-weighted quaternion tangents. Existing Spline is unchanged.

@@ -108,7 +108,7 @@ sealed record CompositionSettings
  public int MinimumSamples {get;init;}=16;
  // Low-noise sampling: stratified (Owen-scrambled Sobol) samples for the camera-visible dimensions. Off renders exactly as before.
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public bool LowNoiseSampling {get;init;}
- // Auto exposure. Off by default: Pearl and Corrode pin exposure (post-process
+ // Auto exposure (eye adaptation). Off by default: Pearl and Corrode pin exposure (post-process
  // AutoExposureMin = Max brightness 1). While on, the metered exposure plus compensation replaces the manual Exposure value.
  public bool AutoExposure {get;init;}
  public double AutoExposureSpeed {get;init;}=2;
@@ -119,7 +119,7 @@ sealed record CompositionSettings
  public bool GrainColour {get;init;}
  public int GrainSeed {get;init;}
  public double ChromaticAberration {get;init;}
- // Lens flare. Authored: the map records LensFlareIntensity 0 without its override.
+ // Lens flare (ghosts, halo, anamorphic streak, sun). Authored: the map records LensFlareIntensity 0 without its override.
  public bool LensFlare {get;init;}
  // 0 preserves the existing graded-light response; 1 is the exposure-independent Classic response.
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public int FlareModel {get;init;}
@@ -142,7 +142,7 @@ sealed record CompositionSettings
  public double FlareAnchorWorldZ {get;init;}
  // Atmosphere (atmosphere pass): an authored sky with a procedural cloud layer and moving cloud shadows, night (moon light, stars, a
  // night relight that keeps the map lamps) and rain with a wet-surface water shader. Every default is "off" or unused while off: a
- // project that leaves them alone saves and renders exactly as before. Mirrors Environment Sky/Clouds/Weather cards.
+ // project that leaves them alone saves and renders exactly as before.
  public bool Clouds {get;init;}
  public double CloudCoverage {get;init;}=.5;
  public double CloudBaseM {get;init;}=600;

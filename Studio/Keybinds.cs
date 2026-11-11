@@ -101,7 +101,7 @@ static class Keybinds
   if(Alone(a,bindings) is {Length:>0} alone)return $"{string.Join(" / ",alone)} alone: while flying";
   return a switch{AddKey=>"Playback keeps running",PlayPause when !(bindings??Get(a)).Contains(B("Space"))=>"Space too, in the Player camera tab",_=>null};
  }
- // Bindable keys. Esc stays reserved for Cancel / Back.
+ // Bindable keys (including the numpad and the OEM keys). Esc stays reserved for Cancel / Back.
  static readonly Dictionary<Key,string> keyNames=BuildKeyNames();
  static readonly Dictionary<string,Key> namedKeys=keyNames.ToDictionary(p=>p.Value,p=>p.Key,StringComparer.OrdinalIgnoreCase);
  static Dictionary<Key,string> BuildKeyNames()
@@ -119,14 +119,14 @@ static class Keybinds
  public static string DisplayInput(string input)=>display.TryGetValue(input,out var s)?s:input.Length==2&&input[0]=='D'&&char.IsDigit(input[1])?input[1..]:input.StartsWith("NumPad",StringComparison.Ordinal)?"Num "+input[6..]:input;
  public static string DescribeBinding(InputBinding b)=>(b.Ctrl?"Ctrl+":"")+(b.Alt?"Alt+":"")+(b.Shift?"Shift+":"")+DisplayInput(b.Input);
  static InputBinding B(string input,bool ctrl=false,bool shift=false)=>new(input,ctrl,false,shift);static InputBinding AltB(string input)=>new(input,false,true,false);
- // Defaults follow camera bindings (M3 drops a key, N play/pause, Mouse 5 plays the cinematic, Backspace stops, Space up, Ctrl down,
+ // Default camera bindings (M3 drops a key, N play/pause, Mouse 5 plays the cinematic, Backspace stops, Space up, Ctrl down,
  // Z/C roll, look 0.12 degrees per mouse count = 0.6 here); Q/E tilt is offered too, so Q/E are the second roll bindings,
  // plus fixed extras as second bindings: numpad +/- step the fly speed and Ctrl+Shift+Z redoes. The playback loop sits beside the
  // work area's [ / ] as Shift+[ / Shift+] with L to toggle; Shift+Page Up / Down step the selected player's kills next to Page Up / Down
  // for keys, Ctrl+Page Up / Down every match event. Frame stepping sits on the 1 s seek keys: Shift+Comma / Period one render frame,
  // Alt+Comma / Period one recorded sample (the arrows belong to look). U (update) writes the view into the selected key and T (take) applies its
  // view here: plain keys, so they work mid-flight (R / G stay the scene object tools). X, between the Z / C tilt keys, levels the view
- // (R would be the usual key, but it is the object-rotate tool). P toggles the Paint tool and J the camera graph.
+ // (R would be the usual key, but it is the object-rotate tool). P toggles the Paint tool and J the camera graph (both otherwise unused).
  public static readonly IReadOnlyDictionary<KeyAction,IReadOnlyList<InputBinding>> Defaults=new Dictionary<KeyAction,IReadOnlyList<InputBinding>>{
   [AddKey]=[B("MiddleMouse"),B("K")],[DeleteKey]=[B("Delete")],[PreviousKey]=[B("PageUp")],[NextKey]=[B("PageDown")],[SeekBack]=[B("OemComma")],[SeekForward]=[B("OemPeriod")],
   [PlayPause]=[B("N")],[PlayPath]=[B("XButton2")],[ResetToPath]=[B("Back",false,true)],[Stop]=[B("Back")],[MoveForward]=[B("W")],[MoveBack]=[B("S")],[MoveLeft]=[B("A")],[MoveRight]=[B("D")],

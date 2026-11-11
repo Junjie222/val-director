@@ -4,8 +4,7 @@ namespace ValorantMvm;
 
 // Per-frame inputs of the look that are not settings: the grain frame key (replay time), the metered auto-exposure value and the sun on
 // screen. The same values drive the GPU composition (GpuLookFx.cs) and the CPU resolve of traced frames (CompositionProcessor), so both
-// produce the same picture. Everything here is a re-implementation of lens/exposure behaviour on our own data; no code or
-// donor data from it is used.
+// produce the same picture.
 sealed record LookFrame(long FrameKey=0,double? AutoExposureEv=null,LookSun? Sun=null)
 {
  internal static readonly LookFrame None=new();

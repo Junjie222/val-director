@@ -119,8 +119,8 @@ static class MatchMoments
  }
 }
 // The playback loop: In / Out marks [In, Out) for playback only; renders use the work area. A mark may be
-// set on its own: the loop then waits for the other one ("incomplete") and runs only when both exist at least MinMs apart ('s
-// kMinLoopTicks = 8 ticks at 64 Hz). Arming with no usable region seeds DefaultMs.
+// set on its own: the loop then waits for the other one ("incomplete") and runs only when both exist at least MinMs apart.
+// Arming with no usable region seeds DefaultMs.
 static class PlaybackLoop
 {
  public const long MinMs=125,DefaultMs=5000;
@@ -136,8 +136,8 @@ static class PlaybackLoop
   var lo=Math.Clamp(Math.Min(a,b),min,Math.Max(min,max-MinMs));var hi=Math.Clamp(Math.Max(Math.Max(a,b),lo+MinMs),lo+1,max);return new(lo,hi);
  }
  // The region a loop switched on with no usable range gets: the active campath's first..last key (2+ keys,
- // at least MinMs) else the playhead + DefaultMs. Our refinement: a lone In or Out keeps its place and gets DefaultMs on its open side
- //. Near the replay end the region is shortened, never moved off the user's mark or the playhead.
+ // at least MinMs) else the playhead + DefaultMs. A lone In or Out keeps its place and gets DefaultMs on its open side.
+ // Near the replay end the region is shortened, never moved off the user's mark or the playhead.
  public static ReplayWorkArea Seed(long? start,long? end,IReadOnlyList<long> campathKeys,long playhead,long min,long max)
  {
   if(start is { } s)return Range(s,Math.Min(max,s+DefaultMs),min,max);if(end is { } e)return Range(Math.Max(min,e-DefaultMs),e,min,max);
@@ -148,6 +148,6 @@ static class PlaybackLoop
  // back to In: a continuous crossing keeps the overshoot modulo the length so the wrap is
  // seamless; a playhead that was already past Out (sought there while playing) lands on In. Before In is not fought: the lead-in plays.
  public static long Advance(long prev,long t,ReplayWorkArea loop)=>t<loop.EndMs?t:prev<loop.EndMs?loop.StartMs+(t-loop.EndMs)%Math.Max(1,loop.DurationMs):loop.StartMs;
- // loop status: where the playhead is relative to the loop.
+ // Loop status: where the playhead is relative to the loop.
  public static string Where(long t,ReplayWorkArea loop)=>t<loop.StartMs?"before the loop":t<loop.EndMs?"inside the loop":"past the loop";
 }

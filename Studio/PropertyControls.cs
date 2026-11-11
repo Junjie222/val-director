@@ -108,8 +108,7 @@ sealed class SectionHeader : Grid
 // A numeric field shown as a filled bar: drag left/right to change it (Shift = fine, Ctrl = snap to whole steps), click to type.
 // Typed text is a draft until Enter or focus leaves; an out-of-range entry stays highlighted and is never applied.
 // The drag in progress (a value bar, the sun map, the colour picker, a timeline key) and how to cancel it. Right-click or Esc during a
-// drag cancels it (Blender, After Effects); a cancelled drag leaves no value, key, undo step or unsaved change behind (
-// Environment_EnvironmentPersistenceMath: a cancelled drag never enters the save queue, only committed edits do).
+// drag cancels it (Blender, After Effects); a cancelled drag leaves no value, key, undo step or unsaved change behind.
 static class DragCancel
 {
  static object? owner;static Func<bool>? cancel;

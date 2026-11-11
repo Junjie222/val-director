@@ -137,7 +137,7 @@ static class SceneKeysVerification
    var peak=Array.IndexOf(frameLuma,frameLuma.Max());var times=proof["FrameTimesMs"]!.AsArray().Select(n=>n!.GetValue<long>()).ToArray();
    stats["PunchRender"]=new{Frames=frames.Length,Luma=frameLuma,PeakAt=times[peak],Output=output};
    Require(proof["SceneKeys"] is JsonArray {Count:1}&&proof["SceneKeySampling"] is not null&&Math.Abs(times[peak]-u)<=100&&frameLuma[0]<frameLuma[peak]&&frameLuma[^1]<frameLuma[peak],"The rendered frames follow the punch (brightest at the ultimate) and the proof records the keys");w.ProgressOverlay.Hide();
-   // ---- day to dusk
+   // ---- day to dusk (time-of-day looks keyed at two moments)
    w.ShowPropertySection("scene");
    {
     var preGate=RenderSettings.Composition;var gateOff=await View(t0);var warmKey=scene.Keys.ToggleForChecks("sun.warmth");warmKey.ClickForChecks();var gateOpened=RenderSettings.Composition.CustomLighting&&w.SceneKeys.IsAnimated("sun.warmth");var gateOn=await View(t0);

@@ -36,12 +36,12 @@ internal static class MovementKeyCatalog
   for(var i=0;i<PovFeelSettings.Parameters.Length;i++)
   {
    if(!Keyable(i))continue;var index=i;var p=PovFeelSettings.Parameters[index];
-   channels.Add(new(PovId(index),"POV · "+p.Name.Replace('.', ' '),"Player camera",SceneKeyKind.Float,p.Min,p.Max,SceneKeyGate.None,"authored POV movement",
+   channels.Add(new(PovId(index),"POV · "+p.Name.Replace('.', ' '),"Player camera",SceneKeyKind.Float,p.Min,p.Max,SceneKeyGate.None,"",
     s=>[s.MovementKeys?.Feel[index]??PovFeelSettings.Default[index]],
     (s,v)=>s.MovementKeys is not { } m?s:s with{MovementKeys=m with{Feel=m.Feel.With(index,v[0])}}));
   }
   SceneKeyChannel Smooth(string id,string label,double min,double max,Func<SmoothViewSettings,double> read,Func<SmoothViewSettings,double,SmoothViewSettings> write)
-   =>new(id,label,"Smooth View",SceneKeyKind.Float,min,max,SceneKeyGate.None,"authored recorded-view smoothing",s=>[read(s.MovementKeys?.Smooth??SmoothViewSettings.Default)],
+   =>new(id,label,"Smooth View",SceneKeyKind.Float,min,max,SceneKeyGate.None,"",s=>[read(s.MovementKeys?.Smooth??SmoothViewSettings.Default)],
     (s,v)=>s.MovementKeys is not { } m?s:s with{MovementKeys=m with{Smooth=write(m.Smooth,v[0])}});
   channels.Add(Smooth("smooth.tightness","Smooth · Aim tightness",0,1,s=>s.Tightness,(s,v)=>s with{Tightness=v}));
   channels.Add(Smooth("smooth.stabilization","Smooth · Stabilization",0,1,s=>s.Stabilization,(s,v)=>s with{Stabilization=v}));

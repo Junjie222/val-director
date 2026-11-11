@@ -94,7 +94,7 @@ sealed class SequencerTimeline : FrameworkElement
  // loop is "incomplete" and cannot run); Loop is the usable range only. LoopChanged reports every edit made through the timeline or these
  // commands (SetLoopState with notify=false restores a saved state silently). LoopArmed asks the window to bring the playhead to In when it
  // is outside, after the loop is switched on or its whole range is set while on; single In / Out marks
- // never move the playhead. Off keeps the marks.
+ // never move the playhead. Off keeps the marks (drawn hollow).
  long? loopIn,loopOut;bool loopEnabled;
  public ReplayWorkArea? Loop=>PlaybackLoop.Usable(loopIn,loopOut)?new(loopIn!.Value,loopOut!.Value):null;
  public long? LoopIn=>loopIn;public long? LoopOut=>loopOut;public bool LoopEnabled=>loopEnabled;
@@ -122,10 +122,10 @@ sealed class SequencerTimeline : FrameworkElement
   if(Loop is { } usable)SetLoopRange(usable,true);else SetLoopRange(PlaybackLoop.Seed(loopIn,loopOut,[..keys.Select(k=>k.TimeMs).Order()],playhead,Min,Max),true);
  }
  public void ClearLoop()=>SetMarks(null,null,false,true);
- // Blender-style "A to B" (A moves to B): Loop to work area = "loop fromrender" (on / off kept); Work area to loop = "torender".
+ // Blender-style "A to B" (A moves to B): Loop to work area: the loop takes the work area's range (on / off kept); Work area to loop: the work area takes the loop's range.
  public void LoopToWorkArea()=>SetLoopRange(WorkArea,null,false);
  public bool WorkAreaToLoop(){if(Loop is not { } l)return false;SetWorkArea(l,true);return true;}
- // A scrub drag is in progress.
+ // A scrub drag is in progress (the loop never wraps under it).
  public bool IsScrubbing=>gesture==Gesture.Scrub;
  // Moments lane (shown when moments are set and MomentsVisible). MomentClicked: a left click on a label; MomentContext: right click.
  TimelineMoment[] moments=[];bool momentsVisible;int selectedMoment=-1;readonly List<(Rect Bounds,TimelineMoment Moment)> momentHits=[];
@@ -258,7 +258,7 @@ sealed class SequencerTimeline : FrameworkElement
  // Slides the view without zooming; the timeline scrollbar drives this.
  public void ScrollViewTo(double start){var span=ViewEnd-ViewStart;if(span<=0)return;start=Math.Clamp(start,Min,Math.Max(Min,Max-span));if(start==ViewStart)return;ViewStart=start;ViewEnd=start+span;selectedLabelHits.Clear();ViewChanged?.Invoke();InvalidateVisual();}
  public void Fit(double start,double end){(ViewStart,ViewEnd)=FitView(start,end);selectedLabelHits.Clear();ViewChanged?.Invoke();InvalidateVisual();}
- // revealTicks: brings [start, end] on screen by panning, never zooming; it lands 2 % inside the edge it was past. Already on
+ // Brings [start, end] on screen by panning, never zooming; it lands 2 % inside the edge it was past. Already on
  // screen: no move. Wider than the view: its start is shown.
  public void Reveal(long start,long end)
  {
@@ -801,7 +801,7 @@ sealed class SequencerTimeline : FrameworkElement
   if(Math.Abs(X(start)-X(playhead))<=5&&playhead+duration<=Max)start=playhead;else if(Math.Abs(X(start+duration)-X(playhead))<=5&&playhead-duration>=Min)start=playhead-duration;
   SetLoopRange(new ReplayWorkArea(start,start+duration),null,false);
  }
- // A handle drag: with both marks it is atomic range edit (crossing the other mark swaps their roles, at least MinMs apart);
+ // A handle drag: with both marks it is an atomic range edit (crossing the other mark swaps their roles, at least MinMs apart);
  // a lone mark just moves.
  void DragLoopMark(bool isIn,long ms)
  {

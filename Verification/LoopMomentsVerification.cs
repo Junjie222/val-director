@@ -192,7 +192,7 @@ static class LoopMomentsVerification
    w.StopPlayback();w.SeekTo(470000);await Task.Delay(250);Require(w.TimeMs==470000&&!w.IsPlaying,"A paused playhead past the out point is left alone");
    w.TogglePlay();var started=w.TimeMs;await Task.Delay(200);var after=w.TimeMs;w.StopPlayback();Require(started==462000&&after>=462000&&after<463500,"Play from past the loop starts at its in point");
    w.SeekTo(461400);var lead=new List<long>();w.TogglePlay();wrapsBefore=w.LoopWraps;watch.Restart();while(watch.ElapsedMilliseconds<4000&&w.LoopWraps<wrapsBefore+1){lead.Add(w.TimeMs);await Task.Delay(25);}lead.Add(w.TimeMs);w.StopPlayback();
-   Require(lead.Any(t=>t>=461400&&t<462000)&&w.LoopWraps>=wrapsBefore+1&&lead.All(t=>t>=461400&&t<463500),$"Play from before the in point plays the lead-in into the loop, then loops (: before In is not fought; {lead.Count(t=>t<462000)} lead-in samples)");
+   Require(lead.Any(t=>t>=461400&&t<462000)&&w.LoopWraps>=wrapsBefore+1&&lead.All(t=>t>=461400&&t<463500),$"Play from before the in point plays the lead-in into the loop, then loops ({lead.Count(t=>t<462000)} lead-in samples)");
    // a scrub drag past the out point while playing is not fought; on release playback goes back to the in point
    w.Timeline.Fit(455000,475000);w.UpdateLayout();var scrubAt=new Point(w.Timeline.XForChecks(470000),10);w.SeekTo(462500);w.TogglePlay();wrapsBefore=w.LoopWraps;w.Timeline.PointerForChecks=()=>TimelineVerification.cursor;
    long held,released;bool scrubbing;

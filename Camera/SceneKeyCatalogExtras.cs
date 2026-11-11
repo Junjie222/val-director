@@ -4,9 +4,9 @@ namespace ValorantMvm;
 static partial class SceneKeyCatalog
 {
  static SceneKeyChannel[] ExtraChannels()=>[
-  F("look.white-world-shadow-depth","White world shadow depth","World style",0,2,SceneKeyGate.None,"authored white-map shading",s=>1+s.WhiteWorldShadowDepthOffset,(s,v)=>s with{WhiteWorldShadowDepthOffset=v-1}),
-  F("look.white-world-reflections","White world floor reflections","World style",0,1,SceneKeyGate.None,"floor reflection",s=>s.WhiteWorldReflectionAmount,(s,v)=>s with{WhiteWorldReflectionAmount=v}),
-  F("look.white-world-reflection-softness","White world reflection softness","World style",0,1,SceneKeyGate.None,"floor reflection roughness",s=>s.WhiteWorldReflectionSoftness,(s,v)=>s with{WhiteWorldReflectionSoftness=v}),
+  F("look.white-world-shadow-depth","White world shadow depth","World style",0,2,SceneKeyGate.None,"",s=>1+s.WhiteWorldShadowDepthOffset,(s,v)=>s with{WhiteWorldShadowDepthOffset=v-1}),
+  F("look.white-world-reflections","White world floor reflections","World style",0,1,SceneKeyGate.None,"",s=>s.WhiteWorldReflectionAmount,(s,v)=>s with{WhiteWorldReflectionAmount=v}),
+  F("look.white-world-reflection-softness","White world reflection softness","World style",0,1,SceneKeyGate.None,"",s=>s.WhiteWorldReflectionSoftness,(s,v)=>s with{WhiteWorldReflectionSoftness=v}),
   F("look.auto-compensation","Auto exposure compensation","Exposure",-4,4,SceneKeyGate.AutoExposure,"",s=>s.AutoExposureCompensation,(s,v)=>s with{AutoExposureCompensation=v}),
   F("look.auto-speed","Auto exposure adapt speed","Exposure",.1,20,SceneKeyGate.AutoExposure,"",s=>s.AutoExposureSpeed,(s,v)=>s with{AutoExposureSpeed=v}),
   F("look.aberration","Chromatic aberration","Finish",0,1,SceneKeyGate.None,"",s=>s.ChromaticAberration,(s,v)=>s with{ChromaticAberration=v}),
@@ -20,7 +20,7 @@ static partial class SceneKeyCatalog
   F("lens.flare-halo","Flare halo","Lens flare",0,2,SceneKeyGate.Flare,"",s=>s.FlareHalo,(s,v)=>s with{FlareHalo=v}),
   F("lens.flare-streak","Flare streak","Lens flare",0,3,SceneKeyGate.Flare,"",s=>s.FlareStreak,(s,v)=>s with{FlareStreak=v}),
   F("lens.flare-length","Flare streak length","Lens flare",.05,1,SceneKeyGate.Flare,"",s=>s.FlareStreakLength,(s,v)=>s with{FlareStreakLength=v}),
-  F("lens.flare-thickness","Flare streak thickness","Lens flare",.1,8,SceneKeyGate.Flare,"vertical spread",s=>s.FlareStreakThickness,(s,v)=>s with{FlareStreakThickness=v}),
+  F("lens.flare-thickness","Flare streak thickness","Lens flare",.1,8,SceneKeyGate.Flare,"",s=>s.FlareStreakThickness,(s,v)=>s with{FlareStreakThickness=v}),
   F("lens.blur-strength","Blur strength","Depth of field",1,100,SceneKeyGate.Lens,"",s=>s.BlurStrength,(s,v)=>s with{BlurStrength=v}),
   F("sky.moon-size","Moon size","Sky",.5,8,SceneKeyGate.None,"",s=>s.MoonSize,(s,v)=>s with{MoonSize=v}),
   F("rain.lightning-interval","Lightning interval","Weather",2,60,SceneKeyGate.Rain,"",s=>s.LightningInterval,(s,v)=>s with{LightningInterval=v}),

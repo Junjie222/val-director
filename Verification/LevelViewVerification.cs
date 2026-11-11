@@ -9,7 +9,7 @@ namespace ValorantMvm;
 // --verify-level-view <new-dir> [cpu]: the Level view action (roll 0 and the project's default lens on the live camera only).
 // CPU: CameraLevel.Of (position, yaw and pitch kept, roll 0, FOV the project default, idempotent, a valid pose); the new default binding
 // (R is taken by the studio's fixed object-rotate shortcut, so X, between the Z / C tilt keys: no collision with any default or fixed
-// shortcut, fires mid-flight, the controls unchanged, an older keybinds.json).
+// shortcut, fires mid-flight, the camera controls unchanged, an older keybinds.json).
 // Studio (without "cpu"): the real studio off-screen: the action from its binding, its key, the View menu and the Camera > Transform
 // button levels the live Shot camera with no key, no project change (serialized bytes, unsaved flag) and no undo step; a followed
 // campath hands over at its levelled pose; the Player camera is left alone; a rebinding is followed; before / after screenshots.
@@ -62,7 +62,7 @@ static class LevelViewVerification
    "X fires only Level view, also while flying (right mouse held); Ctrl+X fires nothing");
   Require(Keybinds.FiredMouse(MouseButton.Middle,ModifierKeys.None).SequenceEqual([AddKey])&&Keybinds.Describe(AddKey)=="Mouse 3 / K"&&Keybinds.FiredMouse(MouseButton.XButton2,ModifierKeys.None).SequenceEqual([PlayPath])&&Keybinds.Describe(MoveUp)=="Space"&&Keybinds.Describe(MoveDown)=="Ctrl"
    &&Keybinds.Describe(RollLeft)=="Z / Q"&&Keybinds.Describe(RollRight)=="C / E"&&Keybinds.Describe(ToggleUi)=="Tab"&&Keybinds.Describe(Stop)=="Backspace"&&Keybinds.Describe(ReplaceKey)=="U"&&Keybinds.Describe(ApplyKeyView)=="T",
-   "The controls are unchanged: Mouse 3 / K key, Mouse 5 cinematic, Space up, Ctrl down, Z/Q and C/E tilt, Tab fly mode, Backspace stop, U / T key reuse");
+   "The camera controls are unchanged: Mouse 3 / K key, Mouse 5 cinematic, Space up, Ctrl down, Z/Q and C/E tilt, Tab fly mode, Backspace stop, U / T key reuse");
   Require(Keybinds.Groups.Single(g=>g.Name=="Camera").Actions.Contains(LevelView)&&Keybinds.Groups.SelectMany(g=>g.Actions).Order().SequenceEqual(Enum.GetValues<KeyAction>())&&!Keybinds.IsHoldAction(LevelView)&&!Keybinds.IsGlobalCommand(LevelView)
    &&!string.IsNullOrEmpty(Keybinds.Detail(LevelView))&&Keybinds.Label(LevelView)=="Level view (roll 0, default lens)"&&Enum.GetValues<KeyAction>().Select(Keybinds.Label).Distinct().Count()==Enum.GetValues<KeyAction>().Length,
    "Level view is a rebindable command in the Camera group of Controls & keybinds, with its own label and a description");

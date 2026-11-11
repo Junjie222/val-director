@@ -5,8 +5,7 @@ namespace ValorantMvm;
 
 // Atmosphere (atmosphere pass): the per-frame values every renderer shares, computed once from the Scene settings and the replay time.
 // Everything moves with absolute replay time and fixed seeds (no accumulated state): seeking to a frame renders exactly what playback
-// reaches there. Mirrors Environment Sky, Clouds and Weather cards (lens/EnvironmentClimateShaders.h, EnvironmentShaders.h,
-// env/Environment_EnvironmentClimateMath.h, Environment_EnvironmentStormMath.h); re-implemented here, no code or data.
+// reaches there.
 readonly record struct AtmosphereFrame(bool Sky,float Coverage,float CloudBaseCm,float Softness,float CloudShadow,float CloudOffsetX,float CloudOffsetY,float RainDark,
  float Night,float Stars,float MoonCos,Vector3D LightToward,(float R,float G,float B) LightColour,Vector3D FlashToward,float Flash,
  float Wetness,float Puddles,float Ripples,float Rain,float TimeS,float RainFallX,float RainFallY,float RainFallZ,float Splashes,bool Wet,bool RainOn)
@@ -49,7 +48,7 @@ static class AtmosphereModel
    s.NightActive?(float)s.Night:0,(float)s.Stars,(float)moonCos,toward,SkyLightColour(s,toward),flashDir,(float)flash,
    s.WetActive?(float)s.Wetness:0,s.WetActive?(float)s.Puddles:0,(float)s.Ripples,(float)rain,(float)(t%100000),(float)fall.X,(float)fall.Y,(float)-RainFallCmPerS,(float)s.Splashes,s.WetActive,s.Raining);
  }
- // Lightning. Event k starts at
+ // Lightning (absolute-time events, no accumulated random state). Event k starts at
  // k * interval + 0.5 s + up to 35 % of the interval; each flash is a main stroke and two decaying return strokes. The flash comes from a
  // seeded direction 10-40 degrees above the horizon. Returns (intensity, direction toward the flash).
  public static (double Flash,Vector3D Toward) Lightning(CompositionSettings s,double t)

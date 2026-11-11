@@ -6,7 +6,7 @@ using System.Windows.Media.Media3D;
 
 namespace ValorantMvm;
 
-// Player camera Properties: Motion, Weapon and Viewmodel (POV feel, PovFeel.cs). The features follow handheld camera, weapon
+// Player camera Properties: Motion, Weapon and Viewmodel (POV feel, PovFeel.cs). The features are a handheld camera, weapon
 // recoil, weapon bob / look sway and viewmodel pivot controls (PovFeel.cs maps each one); the layout is our Properties style: label
 // column, drag-or-type value fields, segmented tabs, a live readout per section and a reset per group. Every edit goes through one callback
 // that stores only the non-default channels in the project.
@@ -35,7 +35,7 @@ sealed class PovFeelPanel
    if(keys is not null)f.DragCancelled+=token=>{keys.CancelGesture(token);Sync();};return f;
   }
   Button Reset(string label,string name,int first,int last)=>Props.Command(label,name,()=>edit(s=>s.ResetRange(first,last),label+": native defaults"),"Back to the native defaults for this group");
-  // ---- Motion: handheld camera
+  // ---- Motion: handheld camera (drift layer)
   var motion=Props.Section(page,"Motion",true,"PovMotionSection",()=>string.IsNullOrWhiteSpace(motionReadout.Text)?"Native":motionReadout.Text);
   sections.Add((Expander)page.Children[^1]);
   enabled=Props.Toggle(motion,"POV feel on","PovFeelEnabled",v=>{if(!updating)edit(s=>s.With(PovFeelSettings.Enable,v?1:0),v?"POV feel on":"POV feel bypassed: the Player camera shows the native look");},"Bypass every Motion, Weapon and Viewmodel setting at once without losing them ("+toggleKey+")");
@@ -138,7 +138,7 @@ sealed class PovFeelPanel
 }
 
 // Viewport-only marker of the POV feel pivot (the hinge the authored bob, sway and kick rotate about), projected with the viewmodel lens like
-// the weapon itself. As in it is an editing aid that never reaches a render; a pivot at or behind the eye has no screen position.
+// the weapon itself. It is an editing aid that never reaches a render; a pivot at or behind the eye has no screen position.
 // A pivot outside the frame (a grip below the screen edge is common) is pinned to the edge with an arrow pointing toward it.
 sealed class PivotMarker:FrameworkElement
 {

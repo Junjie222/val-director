@@ -11,7 +11,7 @@ sealed class SceneKeyBinding(SceneKeyEditor editor,Func<long> time,Action<long> 
 }
 
 // Key toggles, animated display and keyed edits for one Properties page (Scene or Look). A page shows each property's value at the
-// playhead; while a property is animated an edit keys it at the playhead ("set": it re-keys the key under the playhead, else
+// playhead; while a property is animated an edit keys it at the playhead (it re-keys the key under the playhead, else
 // adds one) and leaves its Scene/Look value alone; other edits change the Scene/Look value as before.
 sealed class SceneKeyRows(Func<CompositionSettings> get,Action<CompositionSettings> set)
 {
@@ -62,7 +62,7 @@ sealed class SceneKeyRows(Func<CompositionSettings> get,Action<CompositionSettin
  public bool ApplyToValues(Func<CompositionSettings,CompositionSettings> edit)
  {gestureToken=null;gestureBaseline=null;var baseline=get();var after=edit(baseline);after.Validate();if(SceneGateChange.SameValues(after,baseline))return false;if(binding is { } b)return b.Editor.Put([],b.Time,"Property values updated.",null,new(baseline,after,get,set){ValuesChanged=true});set(after);return true;}
  // Right-click or Esc during a drag: the Scene/Look values and the scene keys go back to how they were before the drag, with no undo
- // step. False when this drag changed nothing.
+ // step (a cancelled drag never enters history or the save queue). False when this drag changed nothing.
  public bool CancelGesture(object token)
  {
   if(gestureBaseline is not { } before||!Equals(token,gestureToken))return false;gestureToken=null;gestureBaseline=null;

@@ -533,7 +533,7 @@ static class LookToolsVerification
   finally
   {
    File.WriteAllText(Path.Combine(root,"look-tools-verification.json"),JsonSerializer.Serialize(new{Passed=passed,Complete=passed,Failure=failure,BuildSha256=ProjectSession.Hash(typeof(LookToolsVerification).Assembly.Location),Checks=checks,CheckCount=checks.Count,Stats=stats,
-    Scope="Off-screen native studio with the real GPU renderer. Lens flare, grain, aberration and auto exposure are authored image effects re-implemented from behaviour (no code or donor data); VALORANT's maps do not turn a lens flare on (Pitt and Corrode post-process volumes record LensFlareIntensity 0 without its override flag, so the native state rests on engine defaults that were not checked) and pin exposure (AutoExposureMin/MaxBrightness 1)."},new JsonSerializerOptions{WriteIndented=true}));
+    Scope="Off-screen native studio with the real GPU renderer. Lens flare, grain, aberration and auto exposure are authored image effects; VALORANT's maps do not turn a lens flare on (Pitt and Corrode post-process volumes record LensFlareIntensity 0 without its override flag, so the native state rests on engine defaults that were not checked) and pin exposure (AutoExposureMin/MaxBrightness 1)."},new JsonSerializerOptions{WriteIndented=true}));
    if(w is not null){w.StopPlayback();w.AbortOpen();}
   }
  }

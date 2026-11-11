@@ -10,7 +10,7 @@ namespace ValorantMvm;
 // --verify-replace-key <new-dir> [cpu]: key reuse without losing your place.
 // CPU: CinematicShotEditor.ReplaceKey (the selected key takes a view at its own time, keeps its ID and cut, one undo step, refused for an
 // unknown key or an invalid pose, no step when nothing changes); the two new default bindings (no collision with any default or with the
-// studio's fixed shortcuts, the controls unchanged, an older keybinds.json); the timeline's single click (select only) and
+// studio's fixed shortcuts, the camera controls unchanged, an older keybinds.json); the timeline's single click (select only) and
 // double-click on a key (go to it) next to double-click on an empty keys row (fit).
 // Studio (without "cpu"): the real studio off-screen: a click in the Keys list or on the timeline selects without seeking, double-click
 // and Go to key still seek, Replace selected key and Apply key view here from the binding, its key, the Keys list / timeline context
@@ -81,7 +81,7 @@ static class ReplaceKeyVerification
    "U and T each fire only their action, also while flying (right mouse held), so a reframed view can be written straight back");
   Require(Keybinds.FiredMouse(MouseButton.Middle,ModifierKeys.None).SequenceEqual([AddKey])&&Keybinds.Describe(AddKey)=="Mouse 3 / K"&&Keybinds.FiredMouse(MouseButton.XButton2,ModifierKeys.None).SequenceEqual([PlayPath])&&Keybinds.Describe(MoveUp)=="Space"&&Keybinds.Describe(MoveDown)=="Ctrl"
    &&Keybinds.Describe(RollLeft)=="Z / Q"&&Keybinds.Describe(RollRight)=="C / E"&&Keybinds.Describe(ToggleUi)=="Tab"&&Keybinds.Describe(Stop)=="Backspace"&&Keybinds.Describe(PreviousKey)=="Page Up"&&Keybinds.Describe(NextKey)=="Page Down",
-   "The controls are unchanged: Mouse 3 / K key, Mouse 5 cinematic, Space up, Ctrl down, Z/Q and C/E tilt, Tab fly mode, Backspace stop, Page Up / Page Down keys");
+   "The camera controls are unchanged: Mouse 3 / K key, Mouse 5 cinematic, Space up, Ctrl down, Z/Q and C/E tilt, Tab fly mode, Backspace stop, Page Up / Page Down keys");
   Require(Keybinds.Groups.Single(g=>g.Name=="Campaths").Actions.Intersect(newActions).Count()==2&&Keybinds.Groups.SelectMany(g=>g.Actions).Order().SequenceEqual(Enum.GetValues<KeyAction>())&&newActions.All(a=>!Keybinds.IsHoldAction(a)&&!string.IsNullOrEmpty(Keybinds.Detail(a)))&&Enum.GetValues<KeyAction>().Select(Keybinds.Label).Distinct().Count()==Enum.GetValues<KeyAction>().Length,
    "Both actions are rebindable commands in the Campaths group of Controls & keybinds, each with its own label and a description");
   var old=Keybinds.Parse(Encoding.UTF8.GetBytes("{\"format\":\"mvm-keybinds\",\"version\":1,\"bindings\":{\"AddKey\":[{\"input\":\"MiddleMouse\"}]}}"));

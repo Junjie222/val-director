@@ -2,17 +2,17 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 namespace ValorantMvm;
 
-// Scene keys: Scene and Look properties keyed over replay time. Mirrors Scene keys (lens/CameraEditorSceneKeysJs.h,
-// Movie/SceneKeyframeMath.h, SceneKeyframeTrackMath.h), re-implemented over CompositionSettings. Tracks are sparse: only an animated
+// Scene keys: Scene and Look properties keyed over replay time. Built over
+// CompositionSettings. Tracks are sparse: only an animated
 // property has one. Like After Effects, the first and last values hold outside the keyed span; a single key holds at all times.
 // Inside the span floats and angles follow a cubic Bezier (angles wrap the shortest way unless a
 // key turns the other way), colours blend in OKLab with one ease curve and Hold steps. Ease sides follow After Effects: a linear side
-// stays linear and only a flat side eases (sampler makes a missing side flat once the other is active, so its Ease in and
+// stays linear and only a flat side eases (a missing side is flat once the other is active, so the Ease in and
 // Ease out curves coincide). Handles sit at one third of the segment, so time stays linear inside a segment.
 // Switch: an on/off property keyed as 1 or 0. It never blends: each key holds until the next one, whatever its ease.
 enum SceneKeyKind{Float,Angle,Colour,Switch}
-// A channel's switch in the panels: animating it turns that switch on for the project (turns its Environment on when an env.*
-// strip is armed); a switch the user later turns off gates the keys again (Custom sun, Fog, Depth of field, manual focus).
+// A channel's switch in the panels: animating it turns that switch on for the project;
+// a switch the user later turns off gates the keys again (Custom sun, Fog, Depth of field, manual focus).
 enum SceneKeyGate{None,Sun,Fog,Lens,Focus,Clouds,Rain,AutoExposure,Flare,Blood,ColourWave}
 sealed record SceneKeyChannel(string Id,string Label,string Group,SceneKeyKind Kind,double Min,double Max,SceneKeyGate Gate,string Mirrors,Func<CompositionSettings,double[]> Read,Func<CompositionSettings,double[],CompositionSettings> Write)
 {
@@ -27,7 +27,7 @@ static class SceneKeyEase
  public const string Increasing="increasing",Decreasing="decreasing";
 }
 // One key: the value in model units (cm, EV, 0–1 colour), the ease of this key's sides, and for angles which way the segment leaving it
-// turns.
+// turns (null = shortest; Clockwise = increasing, CounterClockwise = decreasing).
 sealed class SceneKey
 {
  [JsonRequired] public long TimeMs {get;set;}
@@ -45,54 +45,54 @@ static partial class SceneKeyCatalog
 {
  static SceneKeyChannel F(string id,string label,string group,double min,double max,SceneKeyGate gate,string mirrors,Func<CompositionSettings,double> read,Func<CompositionSettings,double,CompositionSettings> write,SceneKeyKind kind=SceneKeyKind.Float)
   =>new(id,label,group,kind,min,max,gate,mirrors,s=>[read(s)],(s,v)=>write(s,v[0]));
- // Ids are stable file names. Ranges equal CompositionSettings.Validate. Mirrors = the catalog id the control corresponds to.
+ // Ids are stable file names. Ranges equal CompositionSettings.Validate.
  public static readonly SceneKeyChannel[] All=[
-  F("sun.azimuth","Sun direction","Sun",-180,180,SceneKeyGate.Sun,"env.sunAzimuth",s=>s.SunAzimuth,(s,v)=>s with{SunAzimuth=v},SceneKeyKind.Angle),
-  F("sun.elevation","Sun elevation","Sun",-10,90,SceneKeyGate.Sun,"env.sunElevation",s=>s.SunElevation,(s,v)=>s with{SunElevation=v}),
-  F("sun.intensity","Sun intensity","Sun",0,8,SceneKeyGate.Sun,"env.sunPower",s=>s.SunIntensity,(s,v)=>s with{SunIntensity=v}),
-  F("sun.warmth","Sun warmth","Sun",-1,1,SceneKeyGate.Sun,"lightColor",s=>s.SunWarmth,(s,v)=>s with{SunWarmth=v}),
-  F("sun.softness","Sun softness","Sun",.1,10,SceneKeyGate.Sun,"env.sunAngle",s=>s.SunAngularSize,(s,v)=>s with{SunAngularSize=v}),
-  F("sun.bounce","Map bounce","Sun",0,1,SceneKeyGate.Sun,"env.bakedFill",s=>s.BakedBounce,(s,v)=>s with{BakedBounce=v}),
-  F("sky.fill","Sky fill light","Sky",0,4,SceneKeyGate.Sun,"env.ambient",s=>s.SkyIntensity,(s,v)=>s with{SkyIntensity=v}),
-  F("fog.density","Fog density","Fog",0,5,SceneKeyGate.Fog,"env.fogDensity",s=>s.FogDensity,(s,v)=>s with{FogDensity=v}),
-  new("fog.colour","Fog colour","Fog",SceneKeyKind.Colour,0,1,SceneKeyGate.Fog,"env.fogColor",s=>[s.FogRed,s.FogGreen,s.FogBlue],(s,v)=>s with{FogRed=v[0],FogGreen=v[1],FogBlue=v[2]}),
-  F("fog.start","Fog start","Fog",0,100000,SceneKeyGate.Fog,"env.fogStart",s=>s.FogStartCm,(s,v)=>s with{FogStartCm=v}),
-  F("fog.height","Fog height","Fog",-100000,100000,SceneKeyGate.Fog,"env.fogHeight",s=>s.FogHeightCm,(s,v)=>s with{FogHeightCm=v}),
-  F("fog.falloff","Fog falloff","Fog",0,4,SceneKeyGate.Fog,"env.fogBase",s=>s.FogHeightFalloff,(s,v)=>s with{FogHeightFalloff=v}),
-  F("shafts.amount","Light shafts","Light shafts",0,20,SceneKeyGate.None,"env.lightShafts",s=>s.ShaftAmount,(s,v)=>s with{ShaftAmount=v}),
-  F("shafts.scatter","Shaft scattering","Light shafts",0,.95,SceneKeyGate.None,"env.scatter",s=>s.ShaftScatter,(s,v)=>s with{ShaftScatter=v}),
-  F("shafts.range","Shaft range","Light shafts",5,300,SceneKeyGate.None,"env.fogRange",s=>s.ShaftRangeM,(s,v)=>s with{ShaftRangeM=v}),
-  F("dust.amount","Dust amount","Dust",0,5,SceneKeyGate.None,"env.particleOpacity",s=>s.DustAmount,(s,v)=>s with{DustAmount=v}),
-  F("dust.size","Dust size","Dust",.2,10,SceneKeyGate.None,"env.weather.size",s=>s.DustSizeMm,(s,v)=>s with{DustSizeMm=v}),
-  F("dust.brightness","Dust brightness","Dust",0,40,SceneKeyGate.None,"env.particleLight",s=>s.DustBrightness,(s,v)=>s with{DustBrightness=v}),
-  F("dust.range","Dust range","Dust",1,40,SceneKeyGate.None,"env.surfaceRadius",s=>s.DustRangeM,(s,v)=>s with{DustRangeM=v}),
+  F("sun.azimuth","Sun direction","Sun",-180,180,SceneKeyGate.Sun,"",s=>s.SunAzimuth,(s,v)=>s with{SunAzimuth=v},SceneKeyKind.Angle),
+  F("sun.elevation","Sun elevation","Sun",-10,90,SceneKeyGate.Sun,"",s=>s.SunElevation,(s,v)=>s with{SunElevation=v}),
+  F("sun.intensity","Sun intensity","Sun",0,8,SceneKeyGate.Sun,"",s=>s.SunIntensity,(s,v)=>s with{SunIntensity=v}),
+  F("sun.warmth","Sun warmth","Sun",-1,1,SceneKeyGate.Sun,"",s=>s.SunWarmth,(s,v)=>s with{SunWarmth=v}),
+  F("sun.softness","Sun softness","Sun",.1,10,SceneKeyGate.Sun,"",s=>s.SunAngularSize,(s,v)=>s with{SunAngularSize=v}),
+  F("sun.bounce","Map bounce","Sun",0,1,SceneKeyGate.Sun,"",s=>s.BakedBounce,(s,v)=>s with{BakedBounce=v}),
+  F("sky.fill","Sky fill light","Sky",0,4,SceneKeyGate.Sun,"",s=>s.SkyIntensity,(s,v)=>s with{SkyIntensity=v}),
+  F("fog.density","Fog density","Fog",0,5,SceneKeyGate.Fog,"",s=>s.FogDensity,(s,v)=>s with{FogDensity=v}),
+  new("fog.colour","Fog colour","Fog",SceneKeyKind.Colour,0,1,SceneKeyGate.Fog,"",s=>[s.FogRed,s.FogGreen,s.FogBlue],(s,v)=>s with{FogRed=v[0],FogGreen=v[1],FogBlue=v[2]}),
+  F("fog.start","Fog start","Fog",0,100000,SceneKeyGate.Fog,"",s=>s.FogStartCm,(s,v)=>s with{FogStartCm=v}),
+  F("fog.height","Fog height","Fog",-100000,100000,SceneKeyGate.Fog,"",s=>s.FogHeightCm,(s,v)=>s with{FogHeightCm=v}),
+  F("fog.falloff","Fog falloff","Fog",0,4,SceneKeyGate.Fog,"",s=>s.FogHeightFalloff,(s,v)=>s with{FogHeightFalloff=v}),
+  F("shafts.amount","Light shafts","Light shafts",0,20,SceneKeyGate.None,"",s=>s.ShaftAmount,(s,v)=>s with{ShaftAmount=v}),
+  F("shafts.scatter","Shaft scattering","Light shafts",0,.95,SceneKeyGate.None,"",s=>s.ShaftScatter,(s,v)=>s with{ShaftScatter=v}),
+  F("shafts.range","Shaft range","Light shafts",5,300,SceneKeyGate.None,"",s=>s.ShaftRangeM,(s,v)=>s with{ShaftRangeM=v}),
+  F("dust.amount","Dust amount","Dust",0,5,SceneKeyGate.None,"",s=>s.DustAmount,(s,v)=>s with{DustAmount=v}),
+  F("dust.size","Dust size","Dust",.2,10,SceneKeyGate.None,"",s=>s.DustSizeMm,(s,v)=>s with{DustSizeMm=v}),
+  F("dust.brightness","Dust brightness","Dust",0,40,SceneKeyGate.None,"",s=>s.DustBrightness,(s,v)=>s with{DustBrightness=v}),
+  F("dust.range","Dust range","Dust",1,40,SceneKeyGate.None,"",s=>s.DustRangeM,(s,v)=>s with{DustRangeM=v}),
   // Atmosphere pass: night, stars, the cloud layer and rain.
-  F("sky.night","Night","Sky",0,1,SceneKeyGate.Sun,"env.sunElevation below 0 (night)",s=>s.Night,(s,v)=>s with{Night=v}),
-  F("sky.stars","Stars","Sky",0,1,SceneKeyGate.None,"env.stars",s=>s.Stars,(s,v)=>s with{Stars=v}),
-  F("clouds.coverage","Cloud coverage","Clouds",0,1,SceneKeyGate.Clouds,"env.coverage",s=>s.CloudCoverage,(s,v)=>s with{CloudCoverage=v}),
-  F("clouds.base","Cloud height","Clouds",50,5000,SceneKeyGate.Clouds,"env.cloudBase",s=>s.CloudBaseM,(s,v)=>s with{CloudBaseM=v}),
-  F("clouds.wind","Cloud wind","Clouds",0,60,SceneKeyGate.Clouds,"env.windSpeed",s=>s.CloudWindSpeed,(s,v)=>s with{CloudWindSpeed=v}),
-  F("clouds.direction","Cloud wind direction","Clouds",-180,180,SceneKeyGate.Clouds,"weather wind direction",s=>s.CloudWindDirection,(s,v)=>s with{CloudWindDirection=v},SceneKeyKind.Angle),
-  F("clouds.softness","Cloud softness","Clouds",0,1,SceneKeyGate.Clouds,"env.density",s=>s.CloudSoftness,(s,v)=>s with{CloudSoftness=v}),
-  F("clouds.shadows","Cloud shadows","Clouds",0,1,SceneKeyGate.Clouds,"env.contactShadows",s=>s.CloudShadows,(s,v)=>s with{CloudShadows=v}),
-  F("rain.intensity","Rain intensity","Weather",0,1,SceneKeyGate.Rain,"weather count",s=>s.RainIntensity,(s,v)=>s with{RainIntensity=v}),
-  F("rain.wind","Rain wind","Weather",0,20,SceneKeyGate.Rain,"weather wind",s=>s.RainWind,(s,v)=>s with{RainWind=v}),
-  F("rain.direction","Rain wind direction","Weather",-180,180,SceneKeyGate.Rain,"weather wind direction",s=>s.RainWindDirection,(s,v)=>s with{RainWindDirection=v},SceneKeyKind.Angle),
-  F("rain.wetness","Wetness","Weather",0,1,SceneKeyGate.Rain,"env.wet",s=>s.Wetness,(s,v)=>s with{Wetness=v}),
-  F("rain.puddles","Puddles","Weather",0,1,SceneKeyGate.Rain,"env.puddles",s=>s.Puddles,(s,v)=>s with{Puddles=v}),
-  F("rain.ripples","Ripples","Weather",0,2,SceneKeyGate.Rain,"env.ripple",s=>s.Ripples,(s,v)=>s with{Ripples=v}),
-  F("rain.splashes","Splashes","Weather",0,1,SceneKeyGate.Rain,"weather particleOpacity",s=>s.Splashes,(s,v)=>s with{Splashes=v}),
-  F("rain.lightning","Lightning strength","Weather",0,4,SceneKeyGate.Rain,"env.stormStrength",s=>s.LightningStrength,(s,v)=>s with{LightningStrength=v}),
-  F("look.exposure","Exposure","Colour",-4,4,SceneKeyGate.None,"env.exposure",s=>s.ExposureEv,(s,v)=>s with{ExposureEv=v}),
-  F("look.temperature","Temperature","Colour",-1,1,SceneKeyGate.None,"lightColor (grade)",s=>s.Temperature,(s,v)=>s with{Temperature=v}),
-  F("look.tint","Tint","Colour",-1,1,SceneKeyGate.None,"env.tint",s=>s.Tint,(s,v)=>s with{Tint=v}),
-  F("look.contrast","Contrast","Colour",0,2,SceneKeyGate.None,"env.contrast",s=>s.Contrast,(s,v)=>s with{Contrast=v}),
-  F("look.saturation","Saturation","Colour",0,2,SceneKeyGate.None,"env.saturation",s=>s.Saturation,(s,v)=>s with{Saturation=v}),
-  F("look.white-world","White world","World style",0,1,SceneKeyGate.None,"authored world material fade",s=>s.WhiteWorldAmount,(s,v)=>s with{WhiteWorldAmount=v}),
-  F("look.bloom","Bloom","Finish",0,2,SceneKeyGate.None,"env.bloom",s=>s.Bloom,(s,v)=>s with{Bloom=v}),
-  F("look.vignette","Vignette","Finish",0,1,SceneKeyGate.None,"env.vignette",s=>s.Vignette,(s,v)=>s with{Vignette=v}),
-  F("lens.focus","Focus distance","Depth of field",10,100000,SceneKeyGate.Focus,"camera graph focus",s=>s.FocusDistanceCm,(s,v)=>s with{FocusDistanceCm=v}),
-  F("lens.aperture","Aperture","Depth of field",.4,32,SceneKeyGate.Lens,"camera graph aperture",s=>s.ApertureFStop,(s,v)=>s with{ApertureFStop=v}),..ExtraChannels(),..SwitchChannels(),..MovementKeyCatalog.All];
+  F("sky.night","Night","Sky",0,1,SceneKeyGate.Sun,"",s=>s.Night,(s,v)=>s with{Night=v}),
+  F("sky.stars","Stars","Sky",0,1,SceneKeyGate.None,"",s=>s.Stars,(s,v)=>s with{Stars=v}),
+  F("clouds.coverage","Cloud coverage","Clouds",0,1,SceneKeyGate.Clouds,"",s=>s.CloudCoverage,(s,v)=>s with{CloudCoverage=v}),
+  F("clouds.base","Cloud height","Clouds",50,5000,SceneKeyGate.Clouds,"",s=>s.CloudBaseM,(s,v)=>s with{CloudBaseM=v}),
+  F("clouds.wind","Cloud wind","Clouds",0,60,SceneKeyGate.Clouds,"",s=>s.CloudWindSpeed,(s,v)=>s with{CloudWindSpeed=v}),
+  F("clouds.direction","Cloud wind direction","Clouds",-180,180,SceneKeyGate.Clouds,"",s=>s.CloudWindDirection,(s,v)=>s with{CloudWindDirection=v},SceneKeyKind.Angle),
+  F("clouds.softness","Cloud softness","Clouds",0,1,SceneKeyGate.Clouds,"",s=>s.CloudSoftness,(s,v)=>s with{CloudSoftness=v}),
+  F("clouds.shadows","Cloud shadows","Clouds",0,1,SceneKeyGate.Clouds,"",s=>s.CloudShadows,(s,v)=>s with{CloudShadows=v}),
+  F("rain.intensity","Rain intensity","Weather",0,1,SceneKeyGate.Rain,"",s=>s.RainIntensity,(s,v)=>s with{RainIntensity=v}),
+  F("rain.wind","Rain wind","Weather",0,20,SceneKeyGate.Rain,"",s=>s.RainWind,(s,v)=>s with{RainWind=v}),
+  F("rain.direction","Rain wind direction","Weather",-180,180,SceneKeyGate.Rain,"",s=>s.RainWindDirection,(s,v)=>s with{RainWindDirection=v},SceneKeyKind.Angle),
+  F("rain.wetness","Wetness","Weather",0,1,SceneKeyGate.Rain,"",s=>s.Wetness,(s,v)=>s with{Wetness=v}),
+  F("rain.puddles","Puddles","Weather",0,1,SceneKeyGate.Rain,"",s=>s.Puddles,(s,v)=>s with{Puddles=v}),
+  F("rain.ripples","Ripples","Weather",0,2,SceneKeyGate.Rain,"",s=>s.Ripples,(s,v)=>s with{Ripples=v}),
+  F("rain.splashes","Splashes","Weather",0,1,SceneKeyGate.Rain,"",s=>s.Splashes,(s,v)=>s with{Splashes=v}),
+  F("rain.lightning","Lightning strength","Weather",0,4,SceneKeyGate.Rain,"",s=>s.LightningStrength,(s,v)=>s with{LightningStrength=v}),
+  F("look.exposure","Exposure","Colour",-4,4,SceneKeyGate.None,"",s=>s.ExposureEv,(s,v)=>s with{ExposureEv=v}),
+  F("look.temperature","Temperature","Colour",-1,1,SceneKeyGate.None,"",s=>s.Temperature,(s,v)=>s with{Temperature=v}),
+  F("look.tint","Tint","Colour",-1,1,SceneKeyGate.None,"",s=>s.Tint,(s,v)=>s with{Tint=v}),
+  F("look.contrast","Contrast","Colour",0,2,SceneKeyGate.None,"",s=>s.Contrast,(s,v)=>s with{Contrast=v}),
+  F("look.saturation","Saturation","Colour",0,2,SceneKeyGate.None,"",s=>s.Saturation,(s,v)=>s with{Saturation=v}),
+  F("look.white-world","White world","World style",0,1,SceneKeyGate.None,"",s=>s.WhiteWorldAmount,(s,v)=>s with{WhiteWorldAmount=v}),
+  F("look.bloom","Bloom","Finish",0,2,SceneKeyGate.None,"",s=>s.Bloom,(s,v)=>s with{Bloom=v}),
+  F("look.vignette","Vignette","Finish",0,1,SceneKeyGate.None,"",s=>s.Vignette,(s,v)=>s with{Vignette=v}),
+  F("lens.focus","Focus distance","Depth of field",10,100000,SceneKeyGate.Focus,"",s=>s.FocusDistanceCm,(s,v)=>s with{FocusDistanceCm=v}),
+  F("lens.aperture","Aperture","Depth of field",.4,32,SceneKeyGate.Lens,"",s=>s.ApertureFStop,(s,v)=>s with{ApertureFStop=v}),..ExtraChannels(),..SwitchChannels(),..MovementKeyCatalog.All];
  static readonly Dictionary<string,(SceneKeyChannel Channel,int Order)> byId=All.Select((c,i)=>(c,i)).ToDictionary(p=>p.c.Id,p=>(p.c,p.i),StringComparer.Ordinal);
  public static SceneKeyChannel? Find(string id)=>byId.TryGetValue(id,out var c)?c.Channel:ObjectKeyCatalog.Find(id);
  public static SceneKeyChannel Get(string id)=>Find(id)??throw new InvalidDataException($"Unknown scene key property \"{id}\".");
@@ -135,9 +135,9 @@ static partial class SceneKeyCatalog
    default:return MovementKeyCatalog.OpenGate(s,c);
   }
  }
- // Time-of-day looks. Values are adapted to this renderer: exposure as EV of 's
- // exposure multiplier, sun colour as warmth, fog as a multiple of the map fog. absolute CS2 sun yaws do not transfer to
- // this map, so the sun keeps its direction; Day uses the recorded sun's elevation. Night/Moonlit are omitted: the map's bake carries
+ // Time-of-day looks (Dawn, Day, Golden, Dusk): exposure in EV,
+ // sun colour as warmth, fog as a multiple of the map fog.
+ // The sun keeps its direction; Day uses the recorded sun's elevation. Night/Moonlit are omitted: the map's bake carries
  // the recorded daylight bounce and its lamps are not separable, so a believable night is not available.
  public static readonly string[] Looks=["Dawn","Day","Golden","Dusk"];
  public static (string Id,double[] Value)[] Look(string name,double recordedElevation)
@@ -178,7 +178,7 @@ sealed class SceneKeyAnimation
   })];
  }
  static double Normalize(double deg)=>double.IsFinite(deg)?Math.IEEERemainder(deg,360):0;
- // AngleDelta: shortest signed turn, or forced positive (increasing) / negative (decreasing).
+ // Angle delta: shortest signed turn, or forced positive (increasing) / negative (decreasing).
  internal static double AngleDelta(double from,double to,int dir)
  {
   var a=Normalize(from);var b=Normalize(to);var d=Normalize(b-a);
@@ -240,7 +240,7 @@ sealed class SceneKeyAnimation
  public (long First,long Last)? Span(string id)=>tracks.FirstOrDefault(t=>t.Channel.Id==id) is { } t?(t.Times[0],t.Times[^1]):null;
 }
 
-// OKLab blend of sRGB 0–1 colours (Björn Ottosson), as LerpOklabRgb.
+// OKLab blend of sRGB 0–1 colours (Björn Ottosson).
 static class Oklab
 {
  static double ToLinear(double c)=>c<=.04045?c/12.92:Math.Pow((c+.055)/1.055,2.4);

@@ -152,7 +152,7 @@ public static class CameraMath
   }
   return new(position[0],position[1],position[2],Angle(k=>k.Yaw),Math.Clamp(Monotone(p0.Pitch,a.Pitch,b.Pitch,p3.Pitch),-90,90),Angle(k=>k.Roll),Monotone(p0.Fov,a.Fov,b.Fov,p3.Fov));
  }
- // Monotone cubic (PCHIP, Fritsch-Carlson with Butland's end/slope rule) derivatives, the same slope rule uses, on segment v1..v2, clamped to the segment range.
+ // Monotone cubic (PCHIP, Fritsch-Carlson with Butland's end/slope rule) derivatives on segment v1..v2, clamped to the segment range.
  static double Pchip(double t0,double t1,double t2,double t3,double v0,double v1,double v2,double v3,bool prev,bool next,double t,bool shapedEnds)
  {
   static double Interior(double hl,double hr,double sl,double sr){if(sl==0||sr==0||(sl>0)!=(sr>0))return 0;double w1=2*hr+hl,w2=hr+2*hl;return (w1+w2)/(w1/sl+w2/sr);}
