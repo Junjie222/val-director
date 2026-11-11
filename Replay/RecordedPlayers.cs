@@ -203,9 +203,9 @@ sealed partial class RecordedPlayers
  static NVector3 Native(NVector3 v,float scale)=>new(v.X*scale,-v.Z*scale,v.Y*scale);
  static void Write(float[] output,int i,NVector3 p,NVector3 n,NVector3 uv){var k=i*12;output[k]=p.X;output[k+1]=p.Y;output[k+2]=p.Z;output[k+3]=n.X;output[k+4]=n.Y;output[k+5]=n.Z;output[k+6]=uv.X;output[k+7]=uv.Y;output[k+11]=-1;}
  static Trs Mix(Trs a,Trs b,float w)=>new(NQuaternion.Normalize(NQuaternion.Slerp(a.Rotation,b.Rotation,w)),NVector3.Lerp(a.Translation,b.Translation,w),NVector3.Lerp(a.Scale,b.Scale,w));
- // The staged body library has no Odin or Outlaw third-person clips. Until their own clips are exported, the Odin borrows
- // the Ares (LMG) hold and the Outlaw the Marshal (Leversniper) hold: an inferred stand-in, not native animation.
- static string Family(string weapon)=>weapon switch{"Compact"=>"BasePistol","DMR"=>"Dmr","HMG"=>"LMG","DoubleSniper"=>"Leversniper",_=>weapon};
+ // A weapon plays its own third-person clips when the body library holds them. A library without a weapon's clips falls back
+ // to a similar weapon's hold (the Odin to the Ares, the Outlaw to the Marshal): an inferred stand-in, not native animation.
+ string Family(string weapon){var own=weapon switch{"DMR"=>"Dmr","DoubleSniper"=>"Doublesniper",_=>weapon};return clips.ContainsKey($"TP_Core_{own}_S0_IdlePose_UB")?own:weapon switch{"Compact"=>"BasePistol","HMG"=>"LMG","DoubleSniper"=>"Leversniper",_=>own};}
  Clip? FireClip(string weapon)
  {
   var prefix=$"TP_Core_{Family(weapon)}_S0_";
@@ -566,6 +566,9 @@ sealed partial class RecordedPlayers
  {
   var action=HeldWeaponAction(state);
   if(!RecordedWeaponAttachment.Eligible(state.Weapon,state.IsDead,state.HideEquippable,action)||WeaponFor(state).Status=="native carried cosmetic")return null;
+  // The Odin's own third-person hold carries it at the hip with the wrist turned under the grip, where the first-person grip relation
+  // points the gun at the floor. With those clips the gun follows the skeleton's weapon socket, which the clips animate.
+  if(state.Weapon=="HMG"&&Family("HMG")=="HMG")return null;
   var hand=Array.IndexOf(rig.Names,"R_Hand");if(hand<0||!PovRigAnimation.Available)return null;
   // The generic Core_Skeleton socket is not an owning-agent grip reference. Match
   // the native default gun's neutral relation to its corresponding agent's wrist.

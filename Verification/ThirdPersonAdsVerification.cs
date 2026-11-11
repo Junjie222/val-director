@@ -13,7 +13,7 @@ namespace ValorantMvm;
 static class ThirdPersonAdsVerification
 {
  static int Differ(byte[] a,byte[] b){var n=0;for(var i=0;i+3<a.Length;i+=4)if(a[i]!=b[i]||a[i+1]!=b[i+1]||a[i+2]!=b[i+2])n++;return n;}
- static CameraPose LookAt(Point3D from,Point3D to,double fov)
+ internal static CameraPose LookAt(Point3D from,Point3D to,double fov)
  {
   var d=to-from;d.Normalize();var pitch=Math.Asin(d.Z)*180/Math.PI;CameraPose? best=null;var score=double.NegativeInfinity;
   foreach(var yaw in new[]{Math.Atan2(d.X,d.Y),Math.Atan2(d.X,-d.Y),Math.Atan2(d.Y,d.X),-Math.Atan2(d.Y,d.X)})foreach(var p in new[]{pitch,-pitch})
