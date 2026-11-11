@@ -21,6 +21,8 @@ Valorant Director is a pre-alpha source preview. Entries describe what changed a
 
 ### Changed
 
+- **Smooth scene keys.** A Smooth key now takes a slope that never lets the curve swing past its keys, and two equal neighbouring keys hold level between them. Curves between existing Smooth keys change slightly; the keys themselves are untouched.
+- **Time-of-day looks.** The four looks are now Sunrise, Midday, Sunset and Twilight, in the order of a day, with retuned sun height, exposure, warmth, fog and saturation. Looks already keyed in a project keep the values they wrote.
 - **Lightning.** Each interval now holds one strike, placed between 20 % and 80 % of the way through it; a strike is two to four strokes, each weaker than the last, with a sharp rise and a longer tail. Strikes fall at different moments than before, so a storm in a saved project flashes at new times. The flash tint is a slightly warmer white.
 - **Focus aids.** Focus paints what is sharp in green, the blur map shows near blur in red and far blur in teal, and Zebra draws light and dark diagonal bars over what is sharp. They remain viewport only.
 - **Auto exposure adaptation.** The exposure now closes on its target as a smooth lag that is exact at any frame rate and never runs faster than the set speed, so renders at different frame rates adapt alike. The speed takes 0.05 to 30 EV/s and starts at 2.5 for a new project; saved projects keep their value.

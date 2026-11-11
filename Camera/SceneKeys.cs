@@ -135,15 +135,14 @@ static partial class SceneKeyCatalog
    default:return MovementKeyCatalog.OpenGate(s,c);
   }
  }
- // Time-of-day looks (Dawn, Day, Golden, Dusk): exposure in EV,
- // sun colour as warmth, fog as a multiple of the map fog.
- // The sun keeps its direction; Day uses the recorded sun's elevation. Night/Moonlit are omitted: the map's bake carries
- // the recorded daylight bounce and its lamps are not separable, so a believable night is not available.
- public static readonly string[] Looks=["Dawn","Day","Golden","Dusk"];
+ // Time-of-day looks, in the order of a day: exposure in EV, sun colour as warmth, fog as a multiple of the map fog.
+ // The sun keeps its direction; Midday uses the recorded sun's elevation. No night look: the map's bake carries the recorded
+ // daylight bounce and its lamps are not separable, so a believable night is not available.
+ public static readonly string[] Looks=["Sunrise","Midday","Sunset","Twilight"];
  public static (string Id,double[] Value)[] Look(string name,double recordedElevation)
  {
   var i=Array.IndexOf(Looks,name);if(i<0)throw new ArgumentException("Unknown time-of-day look.",nameof(name));
-  double[] exposure=[Math.Log2(.65),0,Math.Log2(.8),Math.Log2(.45)],elevation=[8,Math.Clamp(recordedElevation,15,80),12,2],warmth=[.45,.05,.85,-.25],intensity=[.9,1,1.1,.6],sky=[.8,1,.85,.55],fog=[1.6,1,1.3,1.8],saturation=[1.05,1.05,1.05,.8];
+  double[] exposure=[-.5,0,-.3,-1],elevation=[6,Math.Clamp(recordedElevation,20,85),9,1.5],warmth=[.55,0,.9,-.3],intensity=[.85,1,1.05,.5],sky=[.75,1,.8,.5],fog=[1.7,1,1.35,1.9],saturation=[1,1,1.1,.85];
   double[][] fogColour=[[226/255d,190/255d,170/255d],[184/255d,200/255d,214/255d],[226/255d,186/255d,130/255d],[150/255d,140/255d,184/255d]];
   return [("sun.elevation",[elevation[i]]),("sun.intensity",[intensity[i]]),("sun.warmth",[warmth[i]]),("sky.fill",[sky[i]]),("fog.density",[fog[i]]),("fog.colour",fogColour[i]),("look.exposure",[Math.Round(exposure[i],3)]),("look.saturation",[saturation[i]])];
  }
@@ -196,9 +195,15 @@ sealed class SceneKeyAnimation
    case Side.Flat:return 0;
    case Side.Auto when t.Channel.Kind!=SceneKeyKind.Colour:
    {
-    // Catmull-Rom slope at one third influence, on unwrapped angles; never past the property's range.
-    var n=t.Times.Length;var a=i>0?i-1:0;var b=i+1<n?i+1:n-1;var dt=t.Times[b]-t.Times[a];var slope=dt>0?(t.Unwrapped[b]-t.Unwrapped[a])/dt:0;
-    var other=right?(i+1<n?t.Times[i+1]-t.Times[i]:0):(i>0?t.Times[i]-t.Times[i-1]:0);var dv=(right?1:-1)*slope*other/3;
+    // The smooth slope at a key is the monotone one: the weighted harmonic mean of the slopes of the two segments it joins, and
+    // zero where those disagree in sign, so a smooth curve never swings past its keys. An end key takes the slope of its only
+    // segment. The handle carries that slope over a third of the segment. Angles use their unwrapped values; a plain number
+    // never leaves the property's range.
+    var n=t.Times.Length;double Secant(int k)=>t.Times[k+1]>t.Times[k]?(t.Unwrapped[k+1]-t.Unwrapped[k])/(double)(t.Times[k+1]-t.Times[k]):0;
+    double slope=0;
+    if(n>=2&&i==0)slope=Secant(0);else if(n>=2&&i==n-1)slope=Secant(n-2);
+    else if(n>=3){double before=t.Times[i]-t.Times[i-1],after=t.Times[i+1]-t.Times[i],rise=Secant(i-1),run=Secant(i);if(rise!=0&&run!=0&&rise>0==run>0)slope=3*(before+after)/((2*after+before)/rise+(after+2*before)/run);}
+    var reach=right?(i+1<n?t.Times[i+1]-t.Times[i]:0):(i>0?t.Times[i]-t.Times[i-1]:0);var dv=(right?1:-1)*slope*reach/3;
     if(t.Channel.Kind==SceneKeyKind.Float){var v=t.Values[i][0];dv=Math.Clamp(v+dv,t.Channel.Min,t.Channel.Max)-v;}
     return dv;
    }

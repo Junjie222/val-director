@@ -49,8 +49,10 @@ static class SceneKeysVerification
    Require(Near(easeIn.Sample(b,250).ExposureEv,.296875)&&Near(easeOut.Sample(b,250).ExposureEv,.109375)&&Near(easeIn.Sample(b,250).ExposureEv,1-easeOut.Sample(b,750).ExposureEv),"Ease in flattens only the arrival and ease out only the departure; they mirror each other (a linear side stays linear)");
    var hold=A("look.exposure",K(0,0,SceneKeyEase.Hold),K(1000,1));Require(hold.Sample(b,999).ExposureEv==0&&hold.Sample(b,1000).ExposureEv==1,"Hold steps at the next key");
    var smooth=A("look.exposure",K(0,0,SceneKeyEase.Smooth),K(1000,1,SceneKeyEase.Smooth),K(3000,1.5,SceneKeyEase.Smooth));
-   double S(double t)=>smooth.Sample(b,t).ExposureEv;var dl=(S(1000)-S(999.9))/.1;var dr=(S(1000.1)-S(1000))/.1;var dcr=(1.5-0)/3000;
-   Require(Math.Abs(dl-dr)<1e-5&&Math.Abs(dl-dcr)<1e-5,"Smooth (auto Bezier) keys have a continuous Catmull-Rom slope through a key");stats["SmoothSlope"]=new{Left=dl,Right=dr,CatmullRom=dcr};
+   double S(double t)=>smooth.Sample(b,t).ExposureEv;var dl=(S(1000)-S(999.9))/.1;var dr=(S(1000.1)-S(1000))/.1;var dm=3*(1000+2000)/((2*2000+1000)/(1/1000d)+(2000+2*1000)/(.5/2000d));
+   Require(Math.Abs(dl-dr)<1e-5&&Math.Abs(dl-dm)<1e-5,"Smooth (auto Bezier) keys have one slope through a key: the weighted harmonic mean of the two segment slopes");stats["SmoothSlope"]=new{Left=dl,Right=dr,Monotone=dm};
+   var plateau=A("look.exposure",K(0,0,SceneKeyEase.Smooth),K(1000,1,SceneKeyEase.Smooth),K(2000,1,SceneKeyEase.Smooth),K(3000,.2,SceneKeyEase.Smooth));
+   Require(Enumerable.Range(0,3001).Select(t=>plateau.Sample(b,t).ExposureEv).All(v=>v>=-1e-9&&v<=1+1e-9)&&Enumerable.Range(1000,1001).All(t=>Math.Abs(plateau.Sample(b,t).ExposureEv-1)<1e-9),"A smooth curve never swings past its keys and holds level between two equal keys");
    var angle=A("sun.azimuth",K(0,170),K(1000,-170));Require(Near(angle.Sample(b,250).SunAzimuth,175)&&Near(Math.Abs(angle.Sample(b,500).SunAzimuth),180)&&Near(angle.Sample(b,750).SunAzimuth,-175),"Sun direction turns the shortest way across ±180°");
    var up=A("sun.azimuth",K(0,10,SceneKeyEase.Linear,SceneKeyEase.Increasing),K(1000,20));var down=A("sun.azimuth",K(0,10,SceneKeyEase.Linear,SceneKeyEase.Decreasing),K(1000,20));
    Require(Near(up.Sample(b,500).SunAzimuth,15)&&Near(down.Sample(b,500).SunAzimuth,-165),"A key can turn the sun the long way (decreasing: 10° → 20° passes −165°)");
@@ -83,7 +85,7 @@ static class SceneKeysVerification
    Require(model==.25&&probe.Value==.25,"A field whose owner does not handle cancels (the Render dialog's sampling fields) gets its value from before the drag back as an ordinary edit");
    Require(!ed.Move("look.exposure",2000,1000)&&ed.LastMessage.Contains("already has a key",StringComparison.Ordinal)&&ed.Move("look.exposure",2000,2500)&&ed.KeyAt("look.exposure",2500) is not null,"Retiming onto another key of the same property is refused; otherwise it moves");
    ed.DeleteKey("look.exposure",1000);ed.DeleteKey("look.exposure",2500);Require(!ed.IsAnimated("look.exposure")&&ed.Export() is null,"Deleting the last key stops animating the property (nothing is exported)");
-   Require(SceneKeyCatalog.Look("Dusk",40).All(v=>{var c=SceneKeyCatalog.Get(v.Id);return v.Value.Length==c.Components&&v.Value.All(x=>x>=c.Min&&x<=c.Max);}),"Time-of-day looks key valid values only");
+   Require(SceneKeyCatalog.Look("Twilight",40).All(v=>{var c=SceneKeyCatalog.Get(v.Id);return v.Value.Length==c.Components&&v.Value.All(x=>x>=c.Min&&x<=c.Max);}),"Time-of-day looks key valid values only");
    // ================= CPU: project format
    var sha=ReplayClip.ExpectedReplaySha256;var plain=CineProject.CreateNew("Plain",sha,@"C:\Replays\owned.vrf",new DateTimeOffset(2026,10,21,0,0,0,TimeSpan.Zero));var plainBytes=CineProjectStore.Serialize(plain);
    Require(!Encoding.UTF8.GetString(plainBytes).Contains("SceneKeys",StringComparison.Ordinal)&&CineProjectStore.Serialize(CineProjectStore.Parse(plainBytes)).AsSpan().SequenceEqual(plainBytes),"A project without scene keys writes no SceneKeys field and round-trips byte-identically");
@@ -146,7 +148,7 @@ static class SceneKeysVerification
     w.UndoAny();var closedAgain=!w.SceneKeys.IsAnimated("sun.warmth")&&RenderSettings.Composition==preGate;w.RedoAny();var openedAgain=RenderSettings.Composition.CustomLighting&&w.SceneKeys.IsAnimated("sun.warmth");w.UndoAny();
     Require(!preGate.CustomLighting&&gateOpened&&closedAgain&&openedAgain&&RenderSettings.Composition==preGate,"Edit › Undo of the first sun key also turns the custom sun it opened back off with the earlier values; Redo opens it again");
    }
-   w.SeekTo(t0);Require(scene.Keys.KeyLook("Day"),"Day look keyed at the playhead");w.SeekTo(t1);Require(scene.Keys.KeyLook("Dusk"),"Dusk look keyed 8 s later");
+   w.SeekTo(t0);Require(scene.Keys.KeyLook("Midday"),"Midday look keyed at the playhead");w.SeekTo(t1);Require(scene.Keys.KeyLook("Twilight"),"Twilight look keyed 8 s later");
    Require(w.SceneKeys.Tracks.Count==8&&w.SceneKeys.Tracks.All(t=>t.Keys.Any(k=>k.TimeMs==t0)&&t.Keys.Any(k=>k.TimeMs==t1))&&w.SceneKeys.Tracks.Where(t=>t.Property!="look.exposure").All(t=>t.Keys.Count==2),"Eight properties (sun, sky, fog, exposure, saturation) each have a day and a dusk key; Exposure keeps its punch keys too");
    Require(RenderSettings.Composition.CustomLighting&&RenderSettings.Composition.CustomFog&&RenderSettings.Composition.ExposureEv==0&&w.Dirty,"Keying turns the custom sun and fog on; the Look value itself is unchanged");
    w.SeekTo(tm);await Settle();var elevationField=scene.FieldForChecks("SceneSunElevation");var dayEl=w.SceneKeys.KeyAt("sun.elevation",t0)!.Value[0];
