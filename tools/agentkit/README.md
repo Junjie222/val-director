@@ -30,6 +30,8 @@ The exporter refuses while the game runs, refuses encrypted archives and reads o
 
 ## Checks
 
-`python -B -m unittest discover -s tools/agentkit -p "test_*.py"` covers the job writer and argument handling. It reads no game files. Loading a staged pack in Studio and how it looks are separate checks.
+`python -B -m unittest discover -s tools/agentkit -p "test_*.py"` covers the job writer and argument handling. It reads no game files.
 
-Status 2026-11-11: one complete `run` (Phoenix, on a 13.10 install) produced a pack whose two meshes are byte-identical to an earlier hand-run export of the same agent. That pack has not yet been loaded in Studio from this kit's output.
+`tests/AgentPack` loads a staged pack through the app's own readers without opening a window: build it, then run `AgentPack.exe <app folder> <pack folder> <new-report.json>`. It passes when the manifest is accepted, both rigs load with geometry, and their skeletons carry the bones the shared animation libraries drive. How the agent looks in a frame is a separate check.
+
+Status 2026-11-11: one complete `run` (Phoenix, on a 13.10 install) produced a pack whose two meshes are byte-identical to an earlier hand-run export of the same agent, and that pack passes `tests/AgentPack` (body 2 parts and 117 joints, arms 1 part and 104 joints; 104 of the 121 body library bones and all 104 arm bones present).
