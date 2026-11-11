@@ -5,8 +5,52 @@ namespace ValorantMvm;
 // outro ParticleSystems directly on the CDO. Keep this route exclusive so its
 // visible loop component is never also emitted by AddActor. Native timers and
 // component transforms are used; blueprint timer order remains reconstructed.
+internal sealed partial class NativeVfx
+{
+ // The constant colour of an emitter's ColorOverLife or initial Color module; null where it has none or the colour varies.
+ internal static Vector3D? ConstantColour(Emitter e)
+ {
+  foreach(var m in e.Modules)
+  {
+   var kind=Text(m,"type");var value=kind=="ParticleModuleColorOverLife"?Field(Props(m),"ColorOverLife"):kind=="ParticleModuleColor"?Field(Props(m),"StartColor"):default;
+   var table=Field(value,"Table");if(table.ValueKind!=global::System.Text.Json.JsonValueKind.Object||Num(table,"EntryCount")!=1||Field(table,"Values") is not {ValueKind:global::System.Text.Json.JsonValueKind.Array} values||values.GetArrayLength()<3)continue;
+   return new(values[0].GetDouble(),values[1].GetDouble(),values[2].GetDouble());
+  }
+  return null;
+ }
+ readonly Dictionary<string,Surface> maskSurfaces=new(StringComparer.Ordinal);
+ // The same surface with its texture reduced to luminance: a packed mask texture read as a mask instead of a colour.
+ internal Surface MaskOnly(Surface s)
+ {
+  lock(maskSurfaces)
+  {
+   if(maskSurfaces.TryGetValue(s.Key,out var known))return known;var grey=new byte[s.Bgra.Length];
+   for(var i=0;i+3<grey.Length;i+=4){var l=(byte)Math.Round(.0722*s.Bgra[i]+.7152*s.Bgra[i+1]+.2126*s.Bgra[i+2]);grey[i]=grey[i+1]=grey[i+2]=l;grey[i+3]=s.Bgra[i+3];}
+   return maskSurfaces[s.Key]=s with{Key=s.Key+"|mask",Bgra=grey};
+  }
+ }
+}
 internal static partial class NativeVfxScene
 {
+ // The dome materials of this smoke (Dome_Inner, Dome_outter, Dome_Overlay) are base materials without parameters: their colour is a
+ // constant in the material graph, which is not exported, and their textures are packed masks (Wraith_Dome_Masks and the like). Drawn
+ // as colours the masks made a pink dome. They are read as masks (luminance only). The dome layers carry white or bright particle colours, so
+ // their colour is taken from the system itself: the constant colour of its radial_anim sprite emitter, the dark purple the ground
+ // decal and the ashes also carry (inferred: which of the system colours the graph uses is not exported).
+ // MVM_OMEN_DOME_TINT_OFF=1 = the raw masks.
+ // radial_anim is the smoke's body sprite at the dome's centre: hidden by the dome from outside, it fills the view from inside. Its
+ // translated emissive scale made that view pale lilac; it takes the same colour without the scale, so the inside is dark like the dome.
+ static bool OmenDomeMaterial(string material)=>material.Contains("/Wraith/S0/VFX/Materials/Dome_",StringComparison.Ordinal)||material.EndsWith("/Wraith/S0/VFX/Materials/radial_anim",StringComparison.Ordinal);
+ static void TintOmenDome(List<Part> parts,int first,NativeVfx vfx,NativeVfx.ParticleSystemData system)
+ {
+  if(Environment.GetEnvironmentVariable("MVM_OMEN_DOME_TINT_OFF")=="1")return;
+  var body=system.Emitters.Where(e=>e.Material?.Contains("/radial_anim",StringComparison.Ordinal)==true).Select(NativeVfx.ConstantColour).FirstOrDefault(c=>c is not null);
+  for(var i=first;i<parts.Count;i++)
+  {
+   var p=parts[i];if(!OmenDomeMaterial(p.Surface.Material))continue;
+   parts[i]=p with{Surface=vfx.MaskOnly(p.Surface),Emission=body is { } c?new((float)c.X,(float)c.Y,(float)c.Z):p.Emission};
+  }
+ }
  internal const string OmenSmokeZone="/Game/Characters/Wraith/S0/Ability_4/Zone_Wraith_4_Smoke";
  internal static bool IsOmenSmokeZone(NativeVfx.Actor actor)=>actor.Path==OmenSmokeZone;
  // The exported SCS attaches this component to native TheScene; that source
@@ -69,8 +113,8 @@ internal static partial class NativeVfxScene
    relation=InAuditScope(actor.Path)?ally:null;killOnDeactivate=false;
    for(var i=0;i<phases.Count;i++)
    {
-    var phase=phases[i];if(!OmenSmokePhaseActive(phase,age)||vfx.System(phase.System) is not { } system)continue;
-    AddSystem(parts,vfx,system,new(_=>local,age-phase.Start,phase.Stop,unchecked(o.ActorGuid*17+i+1),o.ClassPath+" / direct:"+phase.Key),eye,false,ally,true);
+    var phase=phases[i];if(!OmenSmokePhaseActive(phase,age)||vfx.System(phase.System) is not { } system)continue;var before=parts.Count;
+    AddSystem(parts,vfx,system,new(_=>local,age-phase.Start,phase.Stop,unchecked(o.ActorGuid*17+i+1),o.ClassPath+" / direct:"+phase.Key),eye,false,ally,true);TintOmenDome(parts,before,vfx,system);
    }
   }
   finally{relation=previousRelation;killOnDeactivate=previousKill;}

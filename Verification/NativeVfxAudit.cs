@@ -60,6 +60,7 @@ static class NativeVfxAudit
     if(c.Particle is null&&c.Mesh is null)continue;
     if(!c.Visible){missing.Add($"{c.Name}: hidden in the class defaults (not a gap)");continue;}
     if(NativeVfxScene.FirstPersonOnly(actor,c)){missing.Add($"{c.Name}: owner-only first-person mesh (not a gap)");continue;}
+    if(NativeVfxScene.OwnerIndicator(c)){missing.Add($"{c.Name}: range or placement indicator the game starts for the owner only (not a gap)");continue;}
     if(c.Mesh?.StartsWith("/Game/TEMPASSETS/",StringComparison.Ordinal)==true)continue;
     if(c.Type=="ParticleSystemComponent")
     {

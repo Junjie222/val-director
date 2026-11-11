@@ -197,7 +197,11 @@ internal static partial class NativeVfxScene
  // The ability actors this audit presents with their class-default effect containers, CDO particle templates and recorded pawn tracks.
  // Smokes, Reyna and Iso keep their own streams' presentation.
  // MVM_AUDIT_SCOPE_EXTRA=<path part>,<path part>: further classes presented this way, for trying an agent before it is added here.
+ // The second group came with the bundle extension for the Haven and Corrode rosters (Chamber, Omen's projectiles, Sova's drone, Iso's
+ // moving cover, Deadlock, Raze, KAY/O, Skye): none of their classes was in the bundle before it, so no earlier presentation changes.
+ // Omen's smoke zone keeps its own route (HavenOmenSmoke), like the other smokes.
  static readonly string[] AuditScope=["/Characters/AggroBot/","/Characters/Thorne/","/Characters/Iris/S0/Ability_4/","/Characters/Iris/S0/Ability_X/","/Characters/Smonk/S0/Ability_Q/","/Characters/Hunter/S0/Ability_4/","/Characters/Wushu/S0/Ability_4/Projectile_",
+  "/Characters/Deadeye/","/Characters/Wraith/S0/Ability_4/Projectile_","/Characters/Wraith/S0/Ability_Q/","/Characters/Hunter/S0/Ability_E/","/Characters/Sequoia/S0/Ability_4/GameObject_Sequoia_4_MovingCover","/Characters/Cable/","/Characters/Clay/","/Characters/Grenadier/","/Characters/Guide/",
   ..Environment.GetEnvironmentVariable("MVM_AUDIT_SCOPE_EXTRA")?.Split(',',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries)??[]];
  internal static bool InAuditScope(string classPath)=>!NativeVfx.AuditOff&&AuditClass(classPath);
  // A class of the audit scope whether or not the audit is on (reporting and isolation evidence).
@@ -205,6 +209,13 @@ internal static partial class NativeVfxScene
  // Components named *1P (PawnMesh1P, CosmeticCharacterMesh1P, WeaponMesh1P) are the owning player's first-person meshes (bOnlyOwnerSee is
  // set by the native constructors, not serialized): never drawn on a world actor. Inferred from the ShooterGame 1P/3P naming.
  internal static bool FirstPersonOnly(NativeVfx.Actor actor,NativeVfx.Component c)=>InAuditScope(actor.Path)&&c.Name.EndsWith("1P",StringComparison.Ordinal);
+ // A particle component that does not auto-activate is otherwise taken to start at the actor's spawn (AddActor). One named as a range,
+ // placement, targeting or preview indicator is the owner's aid while placing or using the ability (Chamber's teleport anchor carries
+ // AnchorRangePlacement, a disc scaled to the whole teleport range, and AnchorRangeActivation): the game starts it for the owner only
+ // and the replay does not record that, so it is not drawn. Inferred from the component names; no bundled class before this rule
+ // carried such a component.
+ internal static bool OwnerIndicator(NativeVfx.Component c)=>!c.AutoActivate&&c.Type=="ParticleSystemComponent"&&
+  (c.Name.Contains("Range",StringComparison.Ordinal)||c.Name.Contains("Placement",StringComparison.Ordinal)||c.Name.Contains("Targeting",StringComparison.Ordinal)||c.Name.Contains("Preview",StringComparison.Ordinal)||c.Name.Contains("Indicator",StringComparison.Ordinal));
  // Verification only (--capture-native-shots "only"/"explode"): keep only the world parts whose source passes.
  internal static Func<string,bool>? SourceFilter;
  // Viewer relation of the audited actor being placed (null outside the audit scope or when unknown); read by TeamFactor.

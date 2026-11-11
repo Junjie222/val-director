@@ -210,7 +210,7 @@ internal static partial class NativeVfxScene
   var byName=actor.Components.ToDictionary(c=>c.Name,StringComparer.Ordinal);
   Matrix3D Local(NativeVfx.Component c,int depth=0)
   {var m=Trs(c.Location,c.RotationDeg,c.Scale);if(depth<8&&c.Parent is { } p&&byName.TryGetValue(p,out var parent))m.Append(Local(parent,depth+1));return m;}
-  foreach(var c in actor.Components.Where(c=>c.Visible&&(pov||!FirstPersonOnly(actor,c))&&AgentKitStates.LeerComponentVisible(actor.Path,c.Name,ally)))
+  foreach(var c in actor.Components.Where(c=>c.Visible&&(pov||!FirstPersonOnly(actor,c))&&!OwnerIndicator(c)&&AgentKitStates.LeerComponentVisible(actor.Path,c.Name,ally)))
   {
    var local=Local(c);
    // A particle component that does not auto-activate is started by blueprint script. The replay records only the actor's spawn,
