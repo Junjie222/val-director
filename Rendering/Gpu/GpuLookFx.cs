@@ -110,19 +110,19 @@ sealed partial class GpuWorldRenderer
    if(uColour!=0){r+=w*noise(gx,gy,0u);g+=w*noise(gx,gy,1u);b+=w*noise(gx,gy,2u);}else{float n=w*noise(gx,gy,0u);r+=n;g+=n;b+=n;}
    outColor=vec4(clamp(r,0.0,1.0),clamp(g,0.0,1.0),clamp(b,0.0,1.0),src.a);}
   """;
- // Viewport-only focus aids from the tracer's thin-lens CoC (in output pixels): 1 focus (CoC under 1 px painted magenta over a muted
- // picture), 2 blur map (sharp stays grey; in front of focus orange, behind blue, full strength at 2 % of the frame width), 3 zebra.
+ // Viewport-only focus aids from the tracer's thin-lens CoC (in output pixels): 1 focus (what is sharp is painted green over a
+ // dimmed, mostly grey picture), 2 blur map (sharp stays grey; in front of focus red, behind it teal, strongest at 1.5 % of the
+ // frame width), 3 stripes (alternating light and dark diagonal bars over what is sharp).
  const string FxFocusAid="""
   uniform sampler2D uDepth,uAux,uAux2,uViewDepth;uniform int uMode,uTraced,uViewDepthOn;uniform ivec2 uTraceSize;uniform float uNear,uFar,uFocus,uCocScale,uOutputWidth,uTanH,uTanV;
   void main(){ivec2 p=ivec2(gl_FragCoord.xy);vec3 orig=texelFetch(uSrc,p,0).rgb;vec2 uv=(vec2(p)+0.5)/vec2(uSrcSize);float inv=0.0;
    if(uTraced!=0){ivec2 t=clamp(ivec2(int(uv.x*float(uTraceSize.x)),int((1.0-uv.y)*float(uTraceSize.y))),ivec2(0),uTraceSize-1);float hits=texelFetch(uAux2,t,0).a;if(hits>0.0){float radial=texelFetch(uAux,t,0).a/hits;vec2 n=uv*2.0-1.0;float along=radial/sqrt(1.0+n.x*n.x*uTanH*uTanH+n.y*n.y*uTanV*uTanV);inv=1.0/max(along,0.001);}}
    else{float d=texelFetch(uDepth,p,0).r;if(d<1.0){float z=d*2.0-1.0;float a=(uFar+uNear)/(uFar-uNear);float b=2.0*uFar*uNear/(uFar-uNear);inv=(a-z)/b;}
     if(uViewDepthOn!=0){float vd=texelFetch(uViewDepth,p,0).r;if(vd<1.0)inv=(1000.05-(vd*2.0-1.0)*999.95)/100.0;}}
-   float coc=uCocScale*(1.0/uFocus-inv)*uOutputWidth;float m=clamp(abs(coc)/(0.02*uOutputWidth),0.0,1.0);vec3 col=orig;
-   vec3 grey=vec3(luma(orig));
-   if(uMode==1){float f=clamp(1.0-abs(coc),0.0,1.0);col=mix(mix(grey,orig,0.4)*0.8,vec3(1.0,0.1,0.75),f*0.6);}
-   else if(uMode==2){float t=abs(coc)<1.0?0.0:0.2+0.8*m;col=grey*0.35+(coc<0.0?vec3(1.0,0.32,0.08):vec3(0.1,0.55,1.0))*t*0.85;}
-   else if(uMode==3){int band=((p.x+(uSrcSize.y-1-p.y))/6)%4;if(abs(coc)<0.5)col=band==0?vec3(1.0):(band==2?vec3(0.18):orig);}
+   float blur=abs(uCocScale*(1.0/uFocus-inv)*uOutputWidth);bool front=inv>1.0/uFocus;vec3 grey=vec3(luma(orig));vec3 col=orig;
+   if(uMode==1){float sharp=1.0-smoothstep(0.4,1.2,blur);col=mix(mix(grey,orig,0.25)*0.7,vec3(0.35,1.0,0.2),sharp*0.55);}
+   else if(uMode==2){float amount=smoothstep(0.75,1.5,blur)*(0.25+0.75*sqrt(clamp(blur/(0.015*uOutputWidth),0.0,1.0)));col=grey*0.4+(front?vec3(0.95,0.2,0.35):vec3(0.1,0.75,0.7))*amount*0.8;}
+   else if(uMode==3&&blur<0.6){int bar=(p.x-p.y+65536)/5;col=(bar&1)==0?mix(orig,vec3(1.0),0.85):orig*0.25;}
    outColor=vec4(col,1.0);}
   """;
  const string FxProbeVertex="""

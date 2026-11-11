@@ -48,25 +48,38 @@ static class AtmosphereModel
    s.NightActive?(float)s.Night:0,(float)s.Stars,(float)moonCos,toward,SkyLightColour(s,toward),flashDir,(float)flash,
    s.WetActive?(float)s.Wetness:0,s.WetActive?(float)s.Puddles:0,(float)s.Ripples,(float)rain,(float)(t%100000),(float)fall.X,(float)fall.Y,(float)-RainFallCmPerS,(float)s.Splashes,s.WetActive,s.Raining);
  }
- // Lightning (absolute-time events, no accumulated random state). Event k starts at
- // k * interval + 0.5 s + up to 35 % of the interval; each flash is a main stroke and two decaying return strokes. The flash comes from a
- // seeded direction 10-40 degrees above the horizon. Returns (intensity, direction toward the flash).
+ // Lightning. Replay time is cut into slots one interval long and each slot holds one strike, placed by a hash of the slot
+ // between 20 % and 80 % of the way through it, so any moment can be evaluated on its own. A strike is two to four strokes 40 to
+ // 110 ms apart, each weaker than the one before; a stroke rises in 8 ms and falls off as 1/(1+(x/45 ms)^2), cut at 0.35 s.
+ // The flash arrives from a hashed bearing, 15 to 50 degrees up (uniform over that band of sky).
+ // Returns (intensity, direction toward the flash).
+ const double StrokeRise=.008,StrokeFall=.045,StrokeEnd=.35;
  public static (double Flash,Vector3D Toward) Lightning(CompositionSettings s,double t)
  {
-  if(!double.IsFinite(t)||t<0)return (0,new(0,0,1));var interval=Math.Max(1,s.LightningInterval);var seed=(uint)s.LightningSeed;double age;uint key;
+  var none=(0d,new Vector3D(0,0,1));if(!double.IsFinite(t)||t<0)return none;var interval=Math.Max(1,s.LightningInterval);var seed=(uint)s.LightningSeed;double age;uint strike;
   if(s.LightningCue>0)
   {
-   // Storm cues: a strike starts 60 ms after the most recent cued kill (recorded times); the same three-stroke flash, keyed by that kill.
-   var cues=StormCues.Times(s.LightningCue);var i=Array.BinarySearch(cues,(long)Math.Floor(t*1000)-60);if(i<0)i=~i-1;if(i<0)return (0,new(0,0,1));
-   age=t-(cues[i]+60)/1000d;key=(uint)(cues[i]%1_000_003)*37u+seed;if(age>1.5)return (0,new(0,0,1));
+   // Storm cues: a strike starts 60 ms after the most recent cued kill (recorded times), keyed by that kill.
+   var cues=StormCues.Times(s.LightningCue);var i=Array.BinarySearch(cues,(long)Math.Floor(t*1000)-60);if(i<0)i=~i-1;if(i<0)return none;
+   age=t-(cues[i]+60)/1000d;strike=Mix((uint)(cues[i]%1_000_003),seed);
   }
-  else{var k=(uint)Math.Floor(t/interval);if(k>0&&t<Start(k))k--;double Start(uint e)=>e*interval+.5+Random(e+seed)*interval*.35;age=t-Start(k);key=k*37u+seed;}
-  double Pulse(double start,double duration,double gain){var x=age-start;return x>=0&&x<duration?gain*Math.Exp(-x*6/duration):0;}
-  var second=.08+Random(key+81)*.13;var third=second+.13+Random(key+82)*.09;
-  var flash=s.LightningStrength*(Pulse(0,.16,1)+Pulse(second,.12,.4+.4*Random(key+83))+Pulse(third,.24,.15+.25*Random(key+84)));
-  var a=Random(key+1)*2*Math.PI;var e=(10+30*Random(key+2))*Math.PI/180;
-  return (flash,new(Math.Cos(e)*Math.Cos(a),Math.Cos(e)*Math.Sin(a),Math.Sin(e)));
+  else
+  {
+   double Begin(uint k)=>(k+.2+.6*Random(Mix(k,seed)))*interval;var slot=(uint)Math.Floor(t/interval);
+   if(t<Begin(slot)){if(slot==0)return none;slot--;}   // ahead of this slot's strike: the one before may still be fading
+   age=t-Begin(slot);strike=Mix(slot,seed);
+  }
+  if(age<0||age>1.5)return none;
+  var strokes=2+(int)(Random(strike+11)*3);double flash=0,at=0,gain=1;
+  for(var i=0;i<strokes;i++)
+  {
+   var x=age-at;if(x>=0&&x<StrokeEnd){var fall=(x-StrokeRise)/StrokeFall;flash+=gain*(x<StrokeRise?x/StrokeRise:1/(1+fall*fall));}
+   at+=.04+.07*Random(strike+20+(uint)i);gain*=.45+.3*Random(strike+30+(uint)i);
+  }
+  double low=Math.Sin(15*Math.PI/180),high=Math.Sin(50*Math.PI/180);var bearing=Random(strike+1)*2*Math.PI;var up=Math.Asin(low+Random(strike+2)*(high-low));
+  return (s.LightningStrength*flash,new(Math.Cos(up)*Math.Cos(bearing),Math.Cos(up)*Math.Sin(bearing),Math.Sin(up)));
  }
+ static uint Mix(uint a,uint b)=>unchecked(a*2654435761u+b*40503u+0x9E3779B9u);
 // CPU copy of atmCloudDensity / atmCloudShadow (float arithmetic in the GLSL order): the first-person weapon's light and the checks.
  static float Fract(float v)=>v-MathF.Floor(v);
  static float Hash(float x,float y){float qx=Fract(x*.1031f),qy=Fract(y*.1031f),qz=Fract(x*.1031f);var d=qx*(qy+33.33f)+qy*(qz+33.33f)+qz*(qx+33.33f);qx+=d;qy+=d;qz+=d;return Fract((qx+qy)*qz);}

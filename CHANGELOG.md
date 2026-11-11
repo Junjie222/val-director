@@ -21,6 +21,8 @@ Valorant Director is a pre-alpha source preview. Entries describe what changed a
 
 ### Changed
 
+- **Lightning.** Each interval now holds one strike, placed between 20 % and 80 % of the way through it; a strike is two to four strokes, each weaker than the last, with a sharp rise and a longer tail. Strikes fall at different moments than before, so a storm in a saved project flashes at new times. The flash tint is a slightly warmer white.
+- **Focus aids.** Focus paints what is sharp in green, the blur map shows near blur in red and far blur in teal, and Zebra draws light and dark diagonal bars over what is sharp. They remain viewport only.
 - **Auto exposure adaptation.** The exposure now closes on its target as a smooth lag that is exact at any frame rate and never runs faster than the set speed, so renders at different frame rates adapt alike. The speed takes 0.05 to 30 EV/s and starts at 2.5 for a new project; saved projects keep their value.
 - **Playback loop.** A loop runs from 100 ms (was 125 ms), and a loop switched on with nothing to go on gets 6 s (was 5 s). The status line reads "ahead of the loop", "in the loop" or "after the loop". Jumping to an off-screen event leaves 3 % of the view beside it.
 - Recorded players raise their gun to the eye in third person while they are scoped in. The scope state is recorded; the raised hold is the weapon's own aim-down-sights pose, and the 150 ms raise and 120 ms lower are estimates. Weapons without that pose stay at the hip. `MVM_TP_ADS_OFF=1` keeps every recorded player at the hip as before. Checked off-screen (`--verify-tp-ads-gpu`).

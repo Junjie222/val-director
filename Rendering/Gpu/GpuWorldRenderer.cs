@@ -344,7 +344,7 @@ SourceLighting.Light? sourceLight;
     if(wet.x+wet.y>0.0){vec3 L=-normalize(uLightDirection);vec3 V=normalize(uEye-vWorldPosition);vec3 H=normalize(L+V);float ndl=max(dot(n,L),0.0),ndv=max(dot(n,V),1e-4),ndh=max(dot(n,H),0.0),vdh=max(dot(V,H),0.0);
      float a=max(r*r,0.0016);float a2=a*a;float dd=ndh*ndh*(a2-1.0)+1.0;float D=a2/(3.14159265*dd*dd);float k=a*0.5;float G=ndv/(ndv*(1.0-k)+k)*ndl/(ndl*(1.0-k)+k);float F=0.04+0.96*pow(1.0-vdh,5.0);
      color+=3.14159265*uAtmSunLm*min(D*G*F/max(4.0*ndv,1e-4),40.0)*atmSunVisibility(normalize(vNormal))*max(wet.x,wet.y);}
-    if(uAtmFlash.w>0.0)color+=base*(1.0-m)*vec3(0.62,0.70,1.0)*uAtmFlash.w*0.45*atmOpenSky(vWorldPosition,normalize(vNormal))*(0.35+0.65*max(dot(n,uAtmFlash.xyz),0.0));
+    if(uAtmFlash.w>0.0)color+=base*(1.0-m)*vec3(0.74,0.82,1.0)*uAtmFlash.w*0.45*atmOpenSky(vWorldPosition,normalize(vNormal))*(0.35+0.65*max(dot(n,uAtmFlash.xyz),0.0));
    }
    if(uObjectLights>0)color+=objectLighting(base,n,vWorldPosition,normalize(uEye-vWorldPosition),m,r);return color;
   }

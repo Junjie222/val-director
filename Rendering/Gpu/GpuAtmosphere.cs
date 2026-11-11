@@ -56,7 +56,7 @@ vec3 atmMoon(vec3 d){
  if(disc>0.0){vec3 t=normalize(cross(uAtmLight,abs(uAtmLight.z)<0.99?vec3(0.0,0.0,1.0):vec3(1.0,0.0,0.0)));vec3 b=cross(uAtmLight,t);vec2 uv=vec2(dot(d,t),dot(d,b))/max(sin(rad),1e-4);
   float rr=clamp(dot(uv,uv),0.0,1.0);float limb=0.6+0.4*sqrt(1.0-rr);float maria=0.74+0.26*smoothstep(0.35,0.65,atmFbm(uv*2.3+vec2(3.1,8.2)));col=vec3(1.0,0.97,0.90)*1.05*limb*maria*disc;}
  float glow=pow(max(c,0.0),2400.0)*0.22+pow(max(c,0.0),420.0)*0.02;return (col+vec3(0.55,0.62,0.80)*glow)*vis;}
-vec3 atmFlashSky(vec3 d){if(uAtmFlash.w<=0.0)return vec3(0.0);float f=pow(dot(d,uAtmFlash.xyz)*0.5+0.5,6.0);return vec3(0.62,0.70,1.0)*uAtmFlash.w*(0.10+0.55*f);}
+vec3 atmFlashSky(vec3 d){if(uAtmFlash.w<=0.0)return vec3(0.0);float f=exp2(-5.0*(1.0-dot(d,uAtmFlash.xyz)));return vec3(0.74,0.82,1.0)*uAtmFlash.w*(0.12+0.50*f);}
 // The cloud layer seen along a ray (premultiplied colour, coverage). Lit from above by the light through the thickness toward it.
 vec4 atmCloudLayer(vec3 o,vec3 d){
  if(uAtmCloud.x<=0.0||d.z<=0.004)return vec4(0.0);float t=(uAtmCloud.y-o.z)/d.z;if(t<=0.0)return vec4(0.0);
@@ -72,7 +72,7 @@ vec4 atmCloudLayer(vec3 o,vec3 d){
  vec3 ambient=atmSkyBase(vec3(0.0,0.0,1.0))*0.55+atmSkyBase(normalize(vec3(d.xy,0.05)))*0.45;
  // A restrained direct-light budget leaves room for tonal detail before the display sky's highlight shoulder.
  vec3 col=ambient*(0.72+0.12*(1.0-body))+uAtmLightColor*(lit*(0.36+0.06*(1.0-body))+silver);
- col*=mix(1.0,0.40,uAtmMotion.z);col+=vec3(0.62,0.70,1.0)*uAtmFlash.w*(0.25+0.75*c)*0.7;
+ col*=mix(1.0,0.40,uAtmMotion.z);col+=vec3(0.74,0.82,1.0)*uAtmFlash.w*(0.25+0.75*c)*0.7;
  float a=clamp(c*mix(0.82,1.0,uAtmMotion.z),0.0,1.0)*(1.0-smoothstep(uAtmCloud.y*25.0,uAtmCloud.y*170.0,t)*(1.0-0.75*uAtmMotion.z));return vec4(col*a,a);}
 vec3 atmSoftClip(vec3 c){return mix(c,0.82+0.18*tanh((c-0.82)/0.18),step(vec3(0.82),c));}
 vec3 atmSky(vec3 o,vec3 d){vec3 far=atmSkyBase(d)+atmFlashSky(d)+atmStars(d)+atmMoon(d);vec4 cl=atmCloudLayer(o,d);return atmSoftClip(far*(1.0-cl.a)+cl.rgb);}
@@ -101,22 +101,29 @@ float atmPuddleNoise(vec2 xy){return atmFbm(xy*(1.0/150.0)+vec2(41.0,13.0))*0.62
 // returns (wet, puddle). Off when the weather is off; the dry path is untouched. The film is the measured Corrode dry/wet ratio
 // (AtmosphereModel.WetAlbedo, WetRoughness) plus an authored porosity term (rough, non-metal surfaces soak up water and darken more,
 // after Lagarde's wet-surface model).
+// How well a surface holds water, from its slope (rise over run): 1 on level ground, 0 from about 17 degrees.
+float atmLevel(vec3 ng){return 1.0-smoothstep(0.14,0.30,length(ng.xy)/max(ng.z,0.001));}
+// Standing water: where the pooling field passes the fill line (lower as Puddles rises), on level ground under open sky.
+float atmFillLine(){return mix(0.72,0.50,uAtmWet.y);}
+float atmPool(float field,float level,float sky){float line=atmFillLine();return smoothstep(line,line+0.035,field)*level*smoothstep(0.35,0.75,sky);}
+// The colour a water film leaves on a material: dielectrics take a cool tint, and the rougher they are the darker they soak.
+vec3 atmFilmTint(float film,float metal,float rough,float soaked){float dielectric=1.0-metal;float absorb=clamp((rough-0.35)/0.5,0.0,1.0)*dielectric;
+ return mix(vec3(1.0),vec3(0.865,0.910,0.963),film*dielectric)*mix(1.0,soaked,film*absorb);}
+// Rain on a world surface. Returns (film, pool): a film wherever rain reaches, a soaked rim and standing water where it pools.
 vec2 atmWetSurface(vec3 p,vec3 ng,float metal,inout vec3 base,inout float rough,inout vec3 n){
- if(uAtmWet.x<=0.0&&uAtmWet.y<=0.0)return vec2(0.0);float open=atmOpenSky(p,ng);if(open<=0.002)return vec2(0.0);
- float up=clamp(ng.z,0.0,1.0);float flatness=smoothstep(0.955,0.99,ng.z);
- float puddle=0.0,damp=0.0;
- if(uAtmWet.y>0.0&&flatness>0.0){float k=atmPuddleNoise(p.xy);float thr=mix(0.72,0.50,uAtmWet.y);puddle=smoothstep(thr,thr+0.035,k)*flatness*smoothstep(0.35,0.75,open);damp=smoothstep(thr-0.10,thr,k)*flatness*open;}
- float wet=max(uAtmWet.x*open*mix(0.6,1.0,up),damp*0.85);
- float porous=clamp((rough-0.35)/0.5,0.0,1.0)*(1.0-metal);base*=mix(vec3(1.0),vec3(0.865,0.910,0.963),wet*(1.0-metal))*mix(1.0,0.62,wet*porous);rough=mix(rough,rough*0.565,wet);
- base=mix(base,mix(base*0.55,vec3(0.0153,0.0221,0.0290),0.55),puddle);rough=mix(rough,0.04,puddle);
- vec2 s=atmRipples(p.xy)*(puddle+0.2*wet*flatness);vec3 water=normalize(vec3(-s,1.0));n=normalize(mix(n,water,puddle));if(puddle<1.0&&wet>0.0&&flatness>0.0)n=normalize(n+vec3(-s*0.2*wet,0.0));
- return vec2(wet,puddle);}
+ if(uAtmWet.x<=0.0&&uAtmWet.y<=0.0)return vec2(0.0);float sky=atmOpenSky(p,ng);if(sky<=0.002)return vec2(0.0);
+ float level=atmLevel(ng);float pool=0.0,rim=0.0;
+ if(uAtmWet.y>0.0&&level>0.0){float field=atmPuddleNoise(p.xy);float line=atmFillLine();rim=smoothstep(line-0.10,line,field)*level*sky;pool=atmPool(field,level,sky);}
+ float film=max(uAtmWet.x*sky*mix(0.6,1.0,clamp(ng.z,0.0,1.0)),rim*0.85);
+ base*=atmFilmTint(film,metal,rough,0.62);rough=mix(rough,rough*0.565,film);
+ base=mix(base,mix(base*0.55,vec3(0.0153,0.0221,0.0290),0.55),pool);rough=mix(rough,0.04,pool);
+ vec2 ripple=atmRipples(p.xy)*(pool+0.2*film*level);n=normalize(mix(n,normalize(vec3(-ripple,1.0)),pool));if(pool<1.0&&film>0.0&&level>0.0)n=normalize(n+vec3(-ripple*0.2*film,0.0));
+ return vec2(film,pool);}
 // A thin water coat on first-person materials. Shelter is sampled at the world-space camera; the weapon's local positions must
 // never be looked up in the world's cover map. Standing puddles and ground ripples do not belong on the weapon or arms.
 float atmPovWetSurface(float metal,inout vec3 base,inout float rough){
- if(uAtmPovWetOn==0||uAtmWet.x<=0.0)return 0.0;float wet=uAtmWet.x*atmOpenSky(uAtmPovEye,vec3(0.0,0.0,1.0));if(wet<=0.002)return 0.0;
- float porous=clamp((rough-0.35)/0.5,0.0,1.0)*(1.0-metal);base*=mix(vec3(1.0),vec3(0.865,0.910,0.963),wet*(1.0-metal))*mix(1.0,0.72,wet*porous);
- rough=mix(rough,max(0.07,min(rough*0.565,0.18)),wet);return wet;}
+ if(uAtmPovWetOn==0||uAtmWet.x<=0.0)return 0.0;float film=uAtmWet.x*atmOpenSky(uAtmPovEye,vec3(0.0,0.0,1.0));if(film<=0.002)return 0.0;
+ base*=atmFilmTint(film,metal,rough,0.72);rough=mix(rough,max(0.07,min(rough*0.565,0.18)),film);return film;}
 // A seeded water drop has a 1.3--4.9 mm diameter. The footprint may widen to cover a subpixel, but its integrated coverage is
 // conserved: distant drops stay delicate instead of turning into equally bright, equally thick screen-space lines.
 vec2 atmRainProfile(float size){return vec2(0.35+0.80*size,0.50+0.42*size);}
@@ -137,7 +144,7 @@ vec3 atmRainRadiance(vec3 p,vec3 towardEye){
  vec3 sky=atmSkyBase(normalize(vec3(towardEye.xy,0.35+abs(towardEye.z))));
  vec3 colour=sky*0.55+uAtmLightColor*atmRainPhase(towardEye,uAtmLight);
  if(uAtmLampsOn!=0){vec3 uvw=(p-uAtmLampMin)/uAtmLampSize;if(all(greaterThanEqual(uvw,vec3(0.0)))&&all(lessThanEqual(uvw,vec3(1.0))))colour+=min(textureLod(uAtmLamps,uvw,0.0).rgb,vec3(0.6))*0.65;}
- colour+=vec3(0.62,0.70,1.0)*uAtmFlash.w*(0.18+0.82*pow(max(dot(-towardEye,uAtmFlash.xyz),0.0),4.0));
+ colour+=vec3(0.74,0.82,1.0)*uAtmFlash.w*(0.18+0.82*pow(max(dot(-towardEye,uAtmFlash.xyz),0.0),4.0));
  return min(colour,vec3(3.0))*(0.65+0.35*uAtmWet.w);}
 // Night: the share of the bake's remaining light that the map lamps explain (an unshadowed lamp irradiance grid, bounded by the bake).
 vec3 atmLampShare(vec3 p,vec3 rest){

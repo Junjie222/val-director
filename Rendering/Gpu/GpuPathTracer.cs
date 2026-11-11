@@ -570,7 +570,7 @@ sealed partial class GpuWorldRenderer
     float metal=0.0,rough=0.7,ao=1.0;if(m.mra!=uvec2(0)){vec3 mra=textureLod(sampler2D(m.mra),uv,0.0).rgb;metal=mra.r;rough=clamp(mra.g,0.04,1.0);ao=mra.b;}
     vec2 atmWater=vec2(0.0);bool atmWorld=GATE_WET&&int(ti)<uAtmWorldTris;if(atmWorld&&bounce<=2)atmWater=atmWetSurface(p,ng,metal,base,rough,n);
     if(GATE_POV&&int(tr.w)>=uAtmPovMatFirst&&int(tr.w)<=uAtmPovMatLast&&bounce<=2)atmWater=vec2(atmPovWetSurface(metal,base,rough),0.0);
-    if(GATE_WET&&atmWorld&&bounce==0&&uAtmFlash.w>0.0)radiance+=through*base*(1.0-metal)*vec3(0.62,0.70,1.0)*uAtmFlash.w*0.45*atmOpenSky(p,ng)*(0.35+0.65*max(dot(n,uAtmFlash.xyz),0.0));
+    if(GATE_WET&&atmWorld&&bounce==0&&uAtmFlash.w>0.0)radiance+=through*base*(1.0-metal)*vec3(0.74,0.82,1.0)*uAtmFlash.w*0.45*atmOpenSky(p,ng)*(0.35+0.65*max(dot(n,uAtmFlash.xyz),0.0));
     if(uBakedOnly&&bounce==0){if(verts[tr.x*3u+2u].w>-0.5)radiance=base*(1.0-metal)*baked(tr,bc,n)*ao;else radiance=vec3(1.0,0.0,1.0);break;}
     bool lmHit=verts[tr.x*3u+2u].w>-0.5;
     if(!uHybrid&&uGather&&bounce>0&&lmHit){radiance+=through*base*(1.0-metal)*baked(tr,bc,n)*ao;break;}

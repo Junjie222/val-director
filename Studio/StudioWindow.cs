@@ -550,7 +550,7 @@ sealed partial class StudioWindow : Window
  void OnFocusAidChanged(int mode)
  {
   gpu.FocusAid=cleanView?0:mode;gpu.Invalidate();
-  if(mode>0){focusAidNote=mode switch{1=>"Focus aid: magenta is sharp.",2=>"Blur map: orange is in front of focus, blue behind; brighter is blurrier.",_=>"Zebra stripes mark what is sharp."}+" Viewport only.";status.Text=focusAidNote;}
+  if(mode>0){focusAidNote=mode switch{1=>"Focus aid: green is sharp.",2=>"Blur map: red is in front of focus, teal behind; brighter is blurrier.",_=>"Light and dark bars mark what is sharp."}+" Viewport only.";status.Text=focusAidNote;}
   else if(focusAidNote is not null&&status.Text==focusAidNote){status.Text="Focus aid off.";focusAidNote=null;}
  }
  void SearchProperties(){if(looking||flyMode||flying)return;if(uiHidden)ToggleUi();if(!propertiesShown){propertiesShown=true;SyncPanelSizes();}properties.FocusSearch();}
