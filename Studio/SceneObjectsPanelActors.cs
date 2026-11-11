@@ -37,6 +37,12 @@ sealed partial class SceneObjectsPanel
   if(seconds<=0){Message?.Invoke($"The {SceneActors.WeaponName(a.Weapon)} has no {kind} animation in this build.");return;}
   EditActor(v=>v with{Actions=SceneActors.WithAction(v.Actions,t,kind)});Message?.Invoke($"{(kind==ActorSettings.Reload?"Reload":"Equip")} at {TimelineInk.Clock(t)} ({seconds:0.0} s).");
  }
+ internal void ActorJump(){if(Selected?.Actor is null)return;var t=binding.Time;EditActor(v=>v with{Actions=SceneActors.WithAction(v.Actions,t,ActorSettings.Jump)});Message?.Invoke($"Jump at {TimelineInk.Clock(t)}.");}
+ // The death is the end of the performance: the actor falls where it stands and stays down. A new death replaces the earlier one.
+ internal void ActorDie(string clip)
+ {if(Selected?.Actor is null)return;var t=binding.Time;EditActor(v=>v with{Actions=SceneActors.WithAction(v.Actions,t,ActorSettings.Death,clip)});Message?.Invoke($"Death at {TimelineInk.Clock(t)}: {SceneActors.DeathName(clip)}.");}
+ internal void ActorRemove(SceneActors.Event e){EditActor(v=>SceneActors.Without(v,e));Message?.Invoke($"{e.Label} at {TimelineInk.Clock(e.TimeMs)} removed.");}
+ internal static string ActorDeathChoice {get;set;}=RecordedPlayers.ActorDefaultDeath;
  internal void ActorClear(bool fromPlayhead)
  {
   var t=binding.Time;EditActor(v=>v with{Shots=fromPlayhead&&v.Shots?.Where(x=>x<t).ToArray() is {Length:>0} shots?shots:null,Actions=fromPlayhead&&v.Actions?.Where(x=>x.TimeMs<t).ToArray() is {Length:>0} actions?actions:null});
@@ -70,9 +76,20 @@ sealed partial class SceneObjectsPanel
   // A name still at its default ("Gekko actor") follows the agent; a name the user typed stays.
   agent.SelectionChanged+=(s,e)=>{if(updating||agent.SelectedIndex<0)return;var chosen=agents[agent.SelectedIndex];Edit(v=>v.Actor is { } was?v with{Name=v.Name==AgentDisplayNames.Name(was.Agent)+" actor"?AgentDisplayNames.Name(chosen)+" actor":v.Name,Actor=was with{Agent=chosen}}:v);};Props.Row(detail,"Agent",agent,"The agent bodies loaded for this replay.");
   var gun=new ComboBox{Name="ActorWeapon",ItemsSource=guns.Select(SceneActors.WeaponName).ToArray(),SelectedIndex=guns.ToList().IndexOf(a.Weapon),MaxDropDownHeight=300,Focusable=false};
-  gun.SelectionChanged+=(s,e)=>{if(!updating&&gun.SelectedIndex>=0)EditActor(v=>v with{Weapon=guns[gun.SelectedIndex]});};Props.Row(detail,"Weapon",gun,"The held weapon with its default look. It sets the hold, the recoil and the reload.");
-  refresh.Add(()=>{if(Shown?.Actor is { } v){agent.SelectedIndex=agents.ToList().IndexOf(v.Agent);gun.SelectedIndex=guns.ToList().IndexOf(v.Weapon);}});
-  foreach(var id in new[]{"x","y","z","yaw","actor-pitch","actor-crouch"})Field(detail,id);
+  // A new weapon starts with its default look: a skin belongs to one weapon.
+  gun.SelectionChanged+=(s,e)=>{if(!updating&&gun.SelectedIndex>=0)EditActor(v=>v.Weapon==guns[gun.SelectedIndex]?v:v with{Weapon=guns[gun.SelectedIndex],Skin=null});};Props.Row(detail,"Weapon",gun,"The held weapon. It sets the hold, the recoil and the reload.");
+  // Skins with a third-person model, from the skin catalog; the row is hidden while the weapon has none.
+  var skin=new ComboBox{Name="ActorSkin",MaxDropDownHeight=300,Focusable=false};var skinRow=Props.Row(detail,"Skin",skin,"The weapon's look, from the skins this build can draw in third person.");CinematicSkin[] skins=[];string skinsOf="";
+  skin.SelectionChanged+=(s,e)=>{if(!updating&&skin.SelectedIndex>=0){var key=skin.SelectedIndex==0?null:skins[skin.SelectedIndex-1].Key;EditActor(v=>v with{Skin=key});}};
+  refresh.Add(()=>
+  {
+   if(Shown?.Actor is not { } v)return;agent.SelectedIndex=agents.ToList().IndexOf(v.Agent);gun.SelectedIndex=guns.ToList().IndexOf(v.Weapon);
+   if(skinsOf!=v.Weapon){skinsOf=v.Weapon;skins=[..CinematicSkinCatalog.All.Where(c=>c.Weapon==v.Weapon&&c.ThirdPerson).OrderBy(c=>c.Name,StringComparer.OrdinalIgnoreCase).ThenBy(c=>c.Variant,StringComparer.OrdinalIgnoreCase)];skin.ItemsSource=new[]{"Default"}.Concat(skins.Select(c=>c.Name+" · "+c.Variant)).ToArray();skinRow.Visibility=skins.Length>0?Visibility.Visible:Visibility.Collapsed;}
+   skin.SelectedIndex=v.Skin is null?0:Array.FindIndex(skins,c=>c.Key==v.Skin)+1;
+  });
+  foreach(var id in new[]{"x","y","z","yaw","actor-pitch","actor-crouch","actor-ads"})Field(detail,id);
+  // Aim down sights acts only on weapons with a raised hold.
+  if(fields.LastOrDefault() is { } sights)refresh.Add(()=>{var can=Shown?.Actor is { } v&&bodies?.ActorHasAds(v.Weapon)==true;sights.IsEnabled=can;sights.Opacity=can?1:.45;});
   var motion=new TextBlock{Name="ActorMotion",Foreground=Props.Text,FontSize=11.5,VerticalAlignment=VerticalAlignment.Center};Props.Row(detail,"Motion",motion,"Walking and running come from the keyed position: under about 250 cm/s the actor walks, a run is about 540 cm/s.");
   refresh.Add(()=>{if(Shown is { } v){var m=SceneActors.MotionAt(RenderSettings.SceneKeys,v,binding.Time);motion.Text=m.Speed<12?"Standing":$"{(m.Speed<255?"Walking":"Running")} {m.Speed:0} cm/s";}});
   Props.Buttons(detail,Props.Command("Walk to view","ActorWalkToView",()=>ActorMoveToView(ActorWalkSpeed),"Key a walk from where the actor stands now to the floor point the camera looks at, starting at the playhead."),
@@ -80,14 +97,24 @@ sealed partial class SceneObjectsPanel
    Props.Command("Aim at view","ActorAimAtView",ActorAimAtView,"Turn the actor and tilt its aim toward the point the camera looks at."));
   Props.Buttons(detail,Props.Command("Shoot","ActorShoot",()=>ActorShoot(1),"One shot at the playhead."),Props.Command("Burst","ActorBurst",()=>ActorShoot(ActorBurstCount),"Several shots from the playhead at the weapon's fire rate."),
    Props.Command("Reload","ActorReload",()=>ActorAct(ActorSettings.Reload),"Start a reload at the playhead."),Props.Command("Equip","ActorEquip",()=>ActorAct(ActorSettings.Equip),"Pull the weapon out at the playhead."));
+  var deaths=bodies?.ActorDeaths??[];var dying=new ComboBox{Name="ActorDeathKind",ItemsSource=deaths.Select(SceneActors.DeathName).ToArray(),SelectedIndex=Math.Max(0,deaths.ToList().IndexOf(ActorDeathChoice)),MaxDropDownHeight=300,Focusable=false};
+  dying.SelectionChanged+=(s,e)=>{if(dying.SelectedIndex>=0)ActorDeathChoice=deaths[dying.SelectedIndex];};
+  Props.Buttons(detail,Props.Command("Jump","ActorJump",ActorJump,"Jump at the playhead: 0.7 s in the air, then the landing. A keyed run carries through it."),
+   Props.Command("Die","ActorDie",()=>{if(dying.SelectedIndex>=0)ActorDie(deaths[dying.SelectedIndex]);else Message?.Invoke("This build has no death animations.");},"Die at the playhead with the chosen death. The body falls where it stands, the gun drops, and it stays down; a new death replaces the earlier one."));
+  Props.Row(detail,"Death",dying,"Where the fatal hit lands, where it comes from and how hard it throws the body.");
   var burst=new ValueField("ActorBurstCount",2,200,1,0,"shots");burst.SetValue(ActorBurstCount);burst.ValueChanged+=v=>ActorBurstCount=(int)Math.Round(v);Props.Row(detail,"Burst length",burst);
   var events=new TextBlock{Name="ActorEvents",TextWrapping=TextWrapping.Wrap,Foreground=Props.Text,FontSize=11.5,VerticalAlignment=VerticalAlignment.Center};Props.Row(detail,"Performance",events);
   refresh.Add(()=>
   {
-   if(Shown?.Actor is not { } v)return;var t=binding.Time;var shots=v.Shots?.Count??0;var reloads=v.Actions?.Count(x=>x.Kind==ActorSettings.Reload)??0;var equips=(v.Actions?.Count??0)-reloads;
+   if(Shown?.Actor is not { } v)return;var t=binding.Time;var shots=v.Shots?.Count??0;int Count(string kind)=>v.Actions?.Count(x=>x.Kind==kind)??0;var reloads=Count(ActorSettings.Reload);var equips=Count(ActorSettings.Equip);var jumps=Count(ActorSettings.Jump);var death=v.Actions?.FirstOrDefault(x=>x.Kind==ActorSettings.Death);
    var next=(v.Shots??[]).Where(x=>x>t).Select(x=>(Time:x,Name:"shot")).Concat((v.Actions??[]).Where(x=>x.TimeMs>t).Select(x=>(Time:x.TimeMs,Name:x.Kind))).OrderBy(x=>x.Time).FirstOrDefault();
-   events.Text=shots+reloads+equips==0?"Nothing yet":$"{shots} shots · {reloads} reloads · {equips} equips"+(next.Name is null?"":$" · next {next.Name} in {(next.Time-t)/1000d:0.00} s");
+   events.Text=shots+(v.Actions?.Count??0)==0?"Nothing yet":$"{shots} shots · {reloads} reloads · {equips} equips"+(jumps>0?$" · {jumps} jumps":"")+(death is null?"":death.TimeMs<=t?" · dead":" · dies at "+TimelineInk.Clock(death.TimeMs))+(next.Name is null?"":$" · next {next.Name} in {(next.Time-t)/1000d:0.00} s");
   });
+  // Every shot, burst and action in time order: choosing one moves the playhead to it, and Remove takes that one out.
+  var list=new ListBox{Name="ActorEventList",MaxHeight=132,FontSize=11,Margin=new(Props.LabelWidth,0,0,4)};var listed="";detail.Children.Add(list);
+  list.SelectionChanged+=(s,e)=>{if(!updating&&list.SelectedItem is SceneActors.Event chosen)binding.Seek(chosen.TimeMs);};
+  refresh.Add(()=>{if(Shown?.Actor is not { } v)return;var items=SceneActors.Events(v);var sig=string.Join("|",items.Select(i=>i.ToString()));if(sig==listed)return;listed=sig;var keep=(list.SelectedItem as SceneActors.Event)?.TimeMs;list.ItemsSource=items;list.SelectedItem=items.FirstOrDefault(i=>i.TimeMs==keep);list.Visibility=items.Count>0?Visibility.Visible:Visibility.Collapsed;});
+  Props.Buttons(detail,Props.Command("Remove selected","ActorRemoveEvent",()=>{if(list.SelectedItem is SceneActors.Event chosen)ActorRemove(chosen);else Message?.Invoke("Choose a shot or an action in the list first.");},"Remove the shot, burst or action chosen in the list."));
   Props.Buttons(detail,Props.Command("Clear from playhead","ActorClearAfter",()=>ActorClear(true),"Remove the shots, reloads and equips at and after the playhead."),Props.Command("Clear all","ActorClearAll",()=>ActorClear(false),"Remove every shot, reload and equip."));
   var effects=Props.Toggle(detail,"Shot effects","ActorShotEffects",v=>{if(!updating)EditActor(x=>x with{ShotEffects=v});},"A muzzle flash and a tracer for each shot, along the actor's aim to the first surface.");refresh.Add(()=>effects.IsChecked=Shown?.Actor?.ShotEffects==true);
  }

@@ -18,7 +18,8 @@ static class SceneObjectEditing
    "range"=>5,
    "inner" or "outer"=>.25,
    "screen-brightness"=>.05,
-   "paint-reveal" or "paint-opacity"=>.005,
+   "paint-reveal" or "paint-opacity" or "actor-crouch" or "actor-ads"=>.005,
+   "actor-pitch"=>.25,
    "screen-on" or "screen-scanlines" or "screen-curvature" or "screen-flicker" or "screen-glow"=>.005,
    _=>.1
   };

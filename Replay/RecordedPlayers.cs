@@ -328,14 +328,7 @@ sealed partial class RecordedPlayers
   foreach(var after in new long[]{3000,1800,1000,500,150})
   {
    if(AnimationAt(player,deathMs+after) is not {IsDead:true} state||state.DeathTimeMs!=deathMs||!rigs.TryGetValue(match.Players[player].AgentCodename,out var rig))continue;
-   var global=GlobalsAt(rig,state);var radians=-state.Sample.ViewYawDeg*Math.PI/180;var c=Math.Cos(radians);var s=Math.Sin(radians);var bones=new List<CorpseContact.Bone>();
-   for(var i=0;i<rig.Names.Length;i++)
-   {
-    var name=rig.Names[i];var torso=name is "Head" or "Neck" or "Pelvis"||name.StartsWith("Spine",StringComparison.Ordinal);
-    if(!torso&&!(name is "L_Hand" or "R_Hand" or "L_Foot" or "R_Foot" or "L_Elbow" or "R_Elbow" or "L_Knee" or "R_Knee"))continue;
-    var o=Native(NVector3.Transform(NVector3.Zero,global[i]),100);bones.Add(new(new(c*o.X-s*o.Y,s*o.X+c*o.Y,o.Z),torso));
-   }
-   return bones.Count==0?default:CorpseContact.Solve(rays,PresentationRoot(state),bones);
+   return CorpseTarget(rays,rig,state);
   }
   return default;
  }
@@ -363,13 +356,21 @@ sealed partial class RecordedPlayers
   if(air=="Landing")Replace(pose,clips.GetValueOrDefault("TP_Core_JumpLand_LB"),(state.TimeMs-state.Motion.LandStartMs)/1000f,(float)(BodyMotion.Smooth(0,35,state.TimeMs-state.Motion.LandStartMs)*(1-BodyMotion.Smooth(520,667,state.TimeMs-state.Motion.LandStartMs))),false,false);
   Replace(pose,clips.GetValueOrDefault(prefix+"IdlePose_UB")??clips.GetValueOrDefault("TP_Core_IdlePose_UB"),seconds,1,true);
   Replace(pose,clips.GetValueOrDefault(prefix+"Crouch_UB")??clips.GetValueOrDefault(prefix+"CrouchPose_UB")??clips.GetValueOrDefault(prefix+"CrouchIdlePose")??clips.GetValueOrDefault("TP_Core_CrouchPose_UB"),seconds,crouch,true);
+  // An authored actor aiming down sights: the weapon's raised hold and its own aim offsets take over by the actor's Ads weight.
+  var ads=(float)(state.Actor?.Ads??0);if(ads>0){Replace(pose,clips.GetValueOrDefault(prefix+"AltIdlePose_UB"),seconds,ads*(1-crouch),true);Replace(pose,clips.GetValueOrDefault(prefix+"AltCrouchPose_UB"),seconds,ads*crouch,true);}
   Add(pose,clips.GetValueOrDefault("TP_Core_Idle_UB"),seconds,1-move);
   var grounded=air is "Jump" or "Falling"?1-airWeight:1;Directional(pose,"TP_Core_WalkAdd","_UB",state.Motion.DirectionDegrees,cycle,move*(1-run)*(1-crouch)*grounded,true);Directional(pose,"TP_Core_RunAdd","_UB",state.Motion.DirectionDegrees,cycle,move*run*(1-crouch)*grounded,true);Directional(pose,"TP_Core_CrouchWalkAdd","_UB",state.Motion.DirectionDegrees,cycle,move*crouch*grounded,true);
   if(air is "Jump" or "Falling")Add(pose,clips.GetValueOrDefault(state.Weapon=="Melee"?"TP_Core_Melee_S0_Jump_UB":crouch>.5?"TP_Core_Crouch_JumpAdd_UB":"TP_Core_JumpAdd_UB"),airAge/1000f,airWeight,false);
   if(air=="Landing")Add(pose,clips.GetValueOrDefault(crouch>.5?"TP_Core_Crouch_JumpLandAdd":"TP_Core_JumpLandAdd_UB"),(state.TimeMs-state.Motion.LandStartMs)/1000f,(float)(BodyMotion.Smooth(0,35,state.TimeMs-state.Motion.LandStartMs)*(1-BodyMotion.Smooth(520,667,state.TimeMs-state.Motion.LandStartMs))),false);
   var action=ActionAt(state);var actionWeight=action is null?0:ActionWeight(action,state.TimeMs);if(action is not null)Replace(pose,action.Clip,(state.TimeMs-action.Start)/1000f,actionWeight,true,false);
-  var pitch=Math.Clamp(state.Sample.ViewPitchDeg,-89,89);aimClips.TryGetValue((family,false,pitch>=0),out var aim);aim??=aimClips.GetValueOrDefault(("",false,pitch>=0));Add(pose,aim,0,(float)Math.Abs(pitch)/89*(1-crouch));var crouchAim=aimClips.GetValueOrDefault((family,true,pitch>=0))??aim;Add(pose,crouchAim,0,(float)Math.Abs(pitch)/89*crouch);
-  if(fireEnabled&&FireClip(state.Weapon) is { } fire)foreach(var layer in FireLayers(state,fire))Add(pose,fire,layer.Seconds,layer.Weight*(1-actionWeight),false);
+  var pitch=Math.Clamp(state.Sample.ViewPitchDeg,-89,89);aimClips.TryGetValue((family,false,pitch>=0),out var aim);aim??=aimClips.GetValueOrDefault(("",false,pitch>=0));var crouchAim=aimClips.GetValueOrDefault((family,true,pitch>=0))??aim;
+  if(ads>0&&clips.GetValueOrDefault(prefix+(pitch>=0?"AltAimN_UB":"AltAimS_UB")) is { } sighted)
+  {
+   var sightedCrouch=clips.GetValueOrDefault(prefix+(pitch>=0?"AltCrouchAimN_UB":"AltCrouchAimS_UB"))??sighted;var tilt=(float)Math.Abs(pitch)/89;
+   Add(pose,aim,0,tilt*(1-crouch)*(1-ads));Add(pose,sighted,0,tilt*(1-crouch)*ads);Add(pose,crouchAim,0,tilt*crouch*(1-ads));Add(pose,sightedCrouch,0,tilt*crouch*ads);
+  }
+  else{Add(pose,aim,0,(float)Math.Abs(pitch)/89*(1-crouch));Add(pose,crouchAim,0,(float)Math.Abs(pitch)/89*crouch);}
+  if(fireEnabled&&((ads>.5f?clips.GetValueOrDefault(prefix+"FireZoomed_UB"):null)??FireClip(state.Weapon)) is { } fire)foreach(var layer in FireLayers(state,fire))Add(pose,fire,layer.Seconds,layer.Weight*(1-actionWeight),false);
   return pose;
  }
  Trs[] CorePose(AnimationState state,bool fireEnabled=true)
@@ -400,7 +401,7 @@ sealed partial class RecordedPlayers
   var rig=rigs[match.Players[player].AgentCodename];var socket=HeldWeaponSocket(rig,state,GlobalsAt(rig,state));var local=Native(NVector3.Transform(tip,socket),100);var radians=-state.Sample.ViewYawDeg*Math.PI/180;var c=Math.Cos(radians);var s=Math.Sin(radians);var root=state.Sample.NativeRootCm;
   return new(root.X+c*local.X-s*local.Y,root.Y+s*local.X+c*local.Y,PresentationRoot(state).Z+local.Z);
  }
-  string PoseKey(AnimationState state){if(state.Actor is { } actor)return $"actor:{actor.Signature}:{state.TimeMs}";var poseAge=state.IsDead?Math.Min(state.DeathAgeMs,(long)Math.Ceiling(clips[state.DeathClip].Length*1000)):0;return $"{state.Player}:{state.TimeMs}:{state.DeathTimeMs}:{poseAge}:{state.DeathClip}:{state.NativeDeathPhase?.SequenceSeconds:R}:{state.DeathBlendWeight:R}:tp{ThirdPersonAbilityAnimations.Enabled}";}
+  string PoseKey(AnimationState state){if(state.Actor is { } actor)return $"actor:{actor.Signature}:{state.TimeMs}:{(state.IsDead?state.DeathClip+":"+Math.Min(state.DeathAgeMs,(long)Math.Ceiling(clips[state.DeathClip].Length*1000)):"")}";var poseAge=state.IsDead?Math.Min(state.DeathAgeMs,(long)Math.Ceiling(clips[state.DeathClip].Length*1000)):0;return $"{state.Player}:{state.TimeMs}:{state.DeathTimeMs}:{poseAge}:{state.DeathClip}:{state.NativeDeathPhase?.SequenceSeconds:R}:{state.DeathBlendWeight:R}:tp{ThirdPersonAbilityAnimations.Enabled}";}
  // Native death clips split their fall between Skeleton travel and counter-motion in the
  // pelvis. Stripping only Skeleton makes a front fall travel backwards and plants the
  // limbs in mid-air. Keep the recorded death anchor, then add the clip's relative travel.
@@ -620,7 +621,7 @@ sealed partial class RecordedPlayers
  IReadOnlyList<CineSkinOverride>? authoredSkins;
  (Part[]? Parts,string? Key,string Status) WeaponFor(AnimationState state)
  {
-   if(state.Actor is not null)return WeaponParts(state.Weapon,null,"authored actor: default weapon");
+   if(state.Actor is { } actor)return WeaponParts(state.Weapon,actor.Skin,"authored actor: default weapon");
    // An authored skin without a native third-person model keeps the recorded look. Dropped weapons use WeaponPartsFor and stay recorded.
    if(CinematicSkins.Resolve(authoredSkins,state.Player,state.Weapon) is { } authored){var native=WeaponParts(state.Weapon,authored,"");if(native.Status=="native carried cosmetic")return native;}
    var binding=cosmetics?.At(state.Player,state.TimeMs);return WeaponParts(state.Weapon,binding?.AssetTuple?.Key,binding is null?"default fallback: no recorded cosmetic binding":"default fallback: recorded appearance tuple unresolved");

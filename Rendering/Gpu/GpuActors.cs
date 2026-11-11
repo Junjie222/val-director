@@ -20,7 +20,7 @@ sealed partial class GpuWorldRenderer
   if(actorsTime!=frame.TimeMs||!ReferenceEquals(actorsKeys,keys)||!actorsObjects.AsSpan().SequenceEqual(objects))
   {
    var list=new List<RecordedPlayers.ActorPose>();
-   for(var slot=0;slot<all.Count;slot++){var o=all[slot];if(o.Kind!="actor"||o.Hidden)continue;if(recordedPlayers.Actor(slot,o,frame.TimeMs,SceneActors.MotionAt(keys,o,frame.TimeMs)) is { } pose)list.Add(pose);}
+   for(var slot=0;slot<all.Count;slot++){var o=all[slot];if(o.Kind!="actor"||o.Hidden)continue;var (shown,motion,_)=SceneActors.Evaluate(keys,o,frame.TimeMs);if(recordedPlayers.Actor(slot,shown,frame.TimeMs,motion) is { } pose)list.Add(pose);}
    actorsTime=frame.TimeMs;actorsKeys=keys;actorsObjects=objects;sampledActors=list;
   }
   LastActorsSampled=sampledActors.Count;return sampledActors;
@@ -37,7 +37,7 @@ sealed partial class GpuWorldRenderer
   var actors=ActorsAt(frame);if(actors.Count==0)return [];var parts=new List<ShotEffectPart>();var eye=new Point3D(frame.Camera.X,frame.Camera.Y,frame.Camera.Z);
   foreach(var actor in actors)
   {
-   if(actor.Object.Actor is not {ShotEffects:true,Shots:{Count:>0} shots}||actor.Muzzle is not { } muzzle||actor.Instance.Equipment=="Melee")continue;var aim=actor.Aim;
+   if(actor.Object.Actor is not {ShotEffects:true,Shots:{Count:>0} shots}||actor.Muzzle is not { } muzzle||actor.Instance.Equipment=="Melee"||actor.Instance.IsDead)continue;var aim=actor.Aim;
    for(var i=shots.Count-1;i>=0;i--)
    {
     var age=frame.TimeMs-shots[i];if(age<0)continue;if(age>=ShotEvents.TracerDurationMs)break;var id=actor.Instance.Guid*10000-i;

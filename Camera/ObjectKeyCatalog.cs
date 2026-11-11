@@ -19,7 +19,8 @@ static class ObjectKeyCatalog
   // Spray groups and image sprays: the draw-on reveal (0 hidden, 1 complete) and the paint's opacity.
   P("paint-reveal","Reveal",0,1,p=>p.Reveal,(p,v)=>p with{Reveal=v}),P("paint-opacity","Paint opacity",0,1,p=>p.Opacity,(p,v)=>p with{Opacity=v}),
   // Actors: the aim pitch and the crouch weight (0 standing, 1 crouched).
-  A("actor-pitch","Aim pitch",-89,89,a=>a.AimPitch,(a,v)=>a with{AimPitch=v}),A("actor-crouch","Crouch",0,1,a=>a.Crouch,(a,v)=>a with{Crouch=v})];
+  A("actor-pitch","Aim pitch",-89,89,a=>a.AimPitch,(a,v)=>a with{AimPitch=v}),A("actor-crouch","Crouch",0,1,a=>a.Crouch,(a,v)=>a with{Crouch=v}),
+  A("actor-ads","Aim down sights",0,1,a=>a.Ads,(a,v)=>a with{Ads=v})];
  static readonly ActorSettings NoActor=new();
  static ObjectKeyField A(string id,string label,double min,double max,Func<ActorSettings,double> get,Func<ActorSettings,double,ActorSettings> set)=>F(id,label,min,max,o=>get(o.Actor??NoActor),(o,v)=>o.Actor is { } a?o with{Actor=set(a,v)}:o);
  static readonly PaintSettings NoPaint=new();
