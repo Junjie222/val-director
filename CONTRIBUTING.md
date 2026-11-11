@@ -4,7 +4,7 @@ Valorant Director is a source preview. Build steps are in the [README](README.md
 
 ## Data
 
-On its own, the build starts but has no match to open. It reads data prepared from your own install and replays: data folders next to the app, plus per-replay, map and agent packs in a `packs` folder next to the app or under the folders listed in `MVM_DATA_ROOTS` (separated by `;`). Pack files are hash-checked when they load. Replay preparation source is in `tools/replaykit`, and the source-built decoder is in `tools/replay-decoder`. The complete map/agent asset-generation workflow is still in progress; a raw replay alone is not enough.
+On its own, the build starts but has no match to open. It reads data prepared from your own install and replays: data folders next to the app, plus per-replay, map and agent packs in a `packs` folder next to the app or under the folders listed in `MVM_DATA_ROOTS` (separated by `;`). Pack files are hash-checked when they load. Replay preparation source is in `tools/replaykit`, and the source-built decoder is in `tools/replay-decoder`. Map preparation source is in `tools/mapkit`, and `tools/agentkit` builds an agent pack (default body and first-person arms) from an install. The complete asset-generation workflow is still in progress: animation clips, weapons, abilities and audio have no generator here yet, so a raw replay alone is not enough.
 
 Supplemental agent packs can declare a top-level replay_builds array in agents-manifest.json. Use full replay branch names such as ++Ares-Core+release-13.09. Matching packs take priority for the roster entries they supply. Packs without the field keep the legacy fallback.
 
