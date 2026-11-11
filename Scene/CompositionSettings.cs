@@ -111,7 +111,7 @@ sealed record CompositionSettings
  // Auto exposure (eye adaptation). Off by default: Pearl and Corrode pin exposure (post-process
  // AutoExposureMin = Max brightness 1). While on, the metered exposure plus compensation replaces the manual Exposure value.
  public bool AutoExposure {get;init;}
- public double AutoExposureSpeed {get;init;}=2;
+ public double AutoExposureSpeed {get;init;}=2.5;
  public double AutoExposureCompensation {get;init;}
  // Finish: film grain (applied last, on the output pixel grid) and lateral chromatic aberration.
  public double GrainAmount {get;init;}
@@ -213,7 +213,7 @@ sealed record CompositionSettings
   if(FlowerSpecies is <0 or >4||FlowerSeed is <0 or >99999)throw new InvalidDataException("Invalid composition flower bloom.");Range(FlowerReachM,.3,8,nameof(FlowerReachM));Range(FlowerGrowSpeed,.1,5,nameof(FlowerGrowSpeed));Range(FlowerDensity,0,1,nameof(FlowerDensity));Range(FlowerSize,.3,3,nameof(FlowerSize));Range(FlowerHoldS,0,600,nameof(FlowerHoldS));
   Range(DustAmount,0,5,nameof(DustAmount));Range(DustSizeMm,.2,10,nameof(DustSizeMm));Range(DustRangeM,1,40,nameof(DustRangeM));Range(DustBrightness,0,40,nameof(DustBrightness));
   Range(NoiseThreshold,.001,.1,nameof(NoiseThreshold));if(MinimumSamples is <8 or >128)throw new InvalidDataException("Minimum samples must be 8–128.");
-  Range(AutoExposureSpeed,.1,20,nameof(AutoExposureSpeed));Range(AutoExposureCompensation,-4,4,nameof(AutoExposureCompensation));
+  Range(AutoExposureSpeed,.05,30,nameof(AutoExposureSpeed));Range(AutoExposureCompensation,-4,4,nameof(AutoExposureCompensation));
   Range(GrainAmount,0,1,nameof(GrainAmount));Range(GrainSizePx,.5,6,nameof(GrainSizePx));if(GrainSeed is <0 or >99999)throw new InvalidDataException("Invalid composition GrainSeed.");Range(ChromaticAberration,0,1,nameof(ChromaticAberration));
   Range(FlareIntensity,0,2,nameof(FlareIntensity));Range(FlareThreshold,.75,1,nameof(FlareThreshold));if(FlareGhosts is <0 or >LensFlareMath.MaxGhosts)throw new InvalidDataException("Invalid composition FlareGhosts.");
   if(FlareModel is <0 or >1)throw new InvalidDataException("Invalid composition FlareModel.");

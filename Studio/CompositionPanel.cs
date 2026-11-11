@@ -79,7 +79,7 @@ sealed class CompositionPanel : StackPanel
   showMetered=s=>manual.SetValue(s.AutoExposure&&metered is { } m?m:s.ExposureEv);refresh.Add(s=>{manual.IsEnabled=!s.AutoExposure;showMetered(s);});
   var autoExposure=Props.ToggleKey(exposure,"Auto exposure","CompositionAutoExposure",b=>SwitchKey("look.auto-exposure",b),on=>Change(v=>v with{AutoExposure=on}),"Meter each frame and adapt to mid-grey like a camera (centre-weighted, 10th–90th percentile). Off in the game: the map pins its exposure.");refresh.Add(s=>autoExposure.IsChecked=s.AutoExposure);
   var compensation=Field(exposure,"Compensation","CompositionAutoExposureCompensation","look.auto-compensation",-4,4,.1,1,"EV",s=>s.AutoExposureCompensation,(s,v)=>s with{AutoExposureCompensation=v},"Brighter or darker than the metered exposure");
-  var speed=Field(exposure,"Adapt speed","CompositionAutoExposureSpeed","look.auto-speed",.1,20,.1,1,"EV/s",s=>s.AutoExposureSpeed,(s,v)=>s with{AutoExposureSpeed=v},"How fast exposure follows the light during playback and rendered sequences; stills and paused frames are fully adapted");
+  var speed=Field(exposure,"Adapt speed","CompositionAutoExposureSpeed","look.auto-speed",.05,30,.1,1,"EV/s",s=>s.AutoExposureSpeed,(s,v)=>s with{AutoExposureSpeed=v},"How fast exposure follows the light during playback and rendered sequences; stills and paused frames are fully adapted");
   refresh.Add(s=>{compensation.IsEnabled=s.AutoExposure;speed.IsEnabled=s.AutoExposure;});
   // ---- colour
   var colour=Props.Section(this,"Colour",true,"LookColourSection",()=>{var s=Shown();return Join([WhiteBalance(s),s.Contrast!=1?"contrast "+N(s.Contrast,"0.00"):"",s.Saturation!=1?"saturation "+N(s.Saturation,"0.00"):""],"Neutral");},

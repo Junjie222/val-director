@@ -64,13 +64,13 @@ static class LoopMomentsVerification
    Require(PlaybackLoop.WithIn(2000,6000,3000,0,10000)==(3000L,6000L)&&PlaybackLoop.WithOut(2000,6000,7000,0,10000)==(2000L,7000L),"In before out / out after in move only that mark");
    Require(PlaybackLoop.WithIn(2000,6000,7000,0,10000)==(7000L,(long?)null)&&PlaybackLoop.WithIn(2000,6000,6000,0,10000)==(6000L,(long?)null)&&PlaybackLoop.WithOut(2000,6000,1000,0,10000)==((long?)null,1000L)&&PlaybackLoop.WithOut(2000,6000,2000,0,10000)==((long?)null,2000L)
     &&PlaybackLoop.WithIn(null,null,-50,0,10000)==(0L,(long?)null),"In at or past the out drops the out, out at or before the in drops the in, clamped to the replay");
-   Require(!PlaybackLoop.Usable(1000,1124)&&PlaybackLoop.Usable(1000,1125)&&!PlaybackLoop.Usable(1000,null)&&!PlaybackLoop.Usable(null,1000)&&PlaybackLoop.MinMs==125,"The loop runs only with both marks at least 125 ms apart");
-   Require(PlaybackLoop.Range(6000,2000,0,10000)==L(2000,6000)&&PlaybackLoop.Range(5000,5050,0,10000)==L(5000,5125)&&PlaybackLoop.Range(9950,9990,0,10000)==L(9875,10000)&&PlaybackLoop.Range(-50,300,0,10000)==L(0,300),"Setting the range swaps crossed marks and keeps at least 125 ms inside the replay");
-   Require(PlaybackLoop.Seed(null,null,[1000,2500,4000],7000,0,10000)==L(1000,4000)&&PlaybackLoop.Seed(null,null,[1000],7000,0,10000)==L(7000,10000)&&PlaybackLoop.Seed(null,null,[],2000,0,10000)==L(2000,7000)
-    &&PlaybackLoop.Seed(3000,null,[1000,4000],0,0,10000)==L(3000,8000)&&PlaybackLoop.Seed(null,4000,[1000,4000],0,0,10000)==L(0,4000),"Switching on with no usable loop: a lone mark + 5 s, else the active campath's keys (2+), else 5 s from the playhead (shortened at the replay end)");
+   Require(!PlaybackLoop.Usable(1000,1099)&&PlaybackLoop.Usable(1000,1100)&&!PlaybackLoop.Usable(1000,null)&&!PlaybackLoop.Usable(null,1000)&&PlaybackLoop.MinMs==100,"The loop runs only with both marks at least 100 ms apart");
+   Require(PlaybackLoop.Range(6000,2000,0,10000)==L(2000,6000)&&PlaybackLoop.Range(5000,5050,0,10000)==L(5000,5100)&&PlaybackLoop.Range(9950,9990,0,10000)==L(9900,10000)&&PlaybackLoop.Range(-50,300,0,10000)==L(0,300),"Setting the range swaps crossed marks and keeps at least 100 ms inside the replay");
+   Require(PlaybackLoop.Seed(null,null,[1000,2500,4000],7000,0,10000)==L(1000,4000)&&PlaybackLoop.Seed(null,null,[1000],7000,0,10000)==L(7000,10000)&&PlaybackLoop.Seed(null,null,[],2000,0,10000)==L(2000,8000)
+    &&PlaybackLoop.Seed(3000,null,[1000,4000],0,0,10000)==L(3000,9000)&&PlaybackLoop.Seed(null,4000,[1000,4000],0,0,10000)==L(0,4000),"Switching on with no usable loop: a lone mark + 6 s, else the active campath's keys (2+), else 6 s from the playhead (shortened at the replay end)");
    Require(PlaybackLoop.Advance(5900,6100,L(2000,6000))==2100&&PlaybackLoop.Advance(5990,6000,L(2000,6000))==2000&&PlaybackLoop.Advance(5000,13000,L(2000,6000))==5000,"Crossing the out point goes back to the in point, keeping the overshoot modulo the length");
    Require(PlaybackLoop.Advance(7000,7100,L(2000,6000))==2000&&PlaybackLoop.Advance(3000,3500,L(2000,6000))==3500&&PlaybackLoop.Advance(1000,1100,L(2000,6000))==1100,"Already past the out point lands on the in point; inside and the lead-in before the in point play on");
-   Require(PlaybackLoop.Where(1000,L(2000,6000))=="before the loop"&&PlaybackLoop.Where(2000,L(2000,6000))=="inside the loop"&&PlaybackLoop.Where(6000,L(2000,6000))=="past the loop","Loop status names where the playhead is (before / inside / past)");
+   Require(PlaybackLoop.Where(1000,L(2000,6000))=="ahead of the loop"&&PlaybackLoop.Where(2000,L(2000,6000))=="in the loop"&&PlaybackLoop.Where(6000,L(2000,6000))=="after the loop","Loop status names where the playhead is (before / inside / past)");
    // ---- 3. timeline: loop bar and Moments lane (routed pointer events)
    var seq=new SequencerTimeline{PointerForChecks=()=>TimelineVerification.cursor};seq.SetRange(0,match.DurationMs,true);seq.SetMatch(TimelineFeed.Rounds(match),TimelineFeed.Players(match),TimelineFeed.Markers(match),P(1204));seq.SetKeys([],"Campath 1",-1);
    Require(!seq.MomentsVisible,"The Moments timeline lane is hidden by default and can be enabled for highlight editing");seq.MomentsVisible=true;
@@ -111,7 +111,7 @@ static class LoopMomentsVerification
    TimelineVerification.Click(seq,new Point(40,ly));Require(seq.LoopEnabled&&seq.ActiveLoop==L(530000,537000)&&loopEvents[^1] is {StartMs:530000,EndMs:537000,Enabled:true}&&arms==1&&seq.LoopHeaderForChecks=="on · 7 s","Clicking the ruler header's Loop row switches the loop on and asks to bring the playhead into it");
    scrubs.Clear();TimelineVerification.Click(seq,new Point(seq.XForChecks(526000),10));Require(scrubs.SequenceEqual([526000L])&&seq.Loop==L(530000,537000),"Clicking the ruler above the bars still scrubs");
    seq.Playhead=526000;TimelineVerification.Move(seq,new Point(seq.XForChecks(533000),ly));
-   Require((seq.HoverText??"").StartsWith("Playback loop · on",StringComparison.Ordinal)&&(seq.HoverText??"").Contains("playhead before the loop")&&(seq.HoverText??"").Contains("renders use the work area"),"Hovering the loop bar explains it: range, where the playhead is, playback only");
+   Require((seq.HoverText??"").StartsWith("Playback loop · on",StringComparison.Ordinal)&&(seq.HoverText??"").Contains("playhead ahead of the loop")&&(seq.HoverText??"").Contains("renders use the work area"),"Hovering the loop bar explains it: range, where the playhead is, playback only");
    ContextMenu? menu=null;seq.MenuForChecks=m=>menu=m;seq.OpenLoopMenuForChecks(533000);
    Require(menu is not null&&new[]{"Loop playback","Set loop in here (8:53.000)","Loop in at playhead","Loop out at playhead","Loop to work area","Work area to loop","Fit loop","Clear loop"}.All(h=>menu.Items.OfType<MenuItem>().Any(i=>(i.Header as string)==h)),"The loop menu lists toggle, in / out here and at the playhead, loop to work area, work area to loop, fit and clear");
    menu=null;var view0=(seq.ViewStart,seq.ViewEnd);var enabled0=seq.LoopEnabled;TimelineVerification.Click(seq,new Point(40,ly),MouseButton.Right);
@@ -124,14 +124,14 @@ static class LoopMomentsVerification
    Require(seq.Loop==L(500000,510000)&&!seq.LoopEnabled,"Loop to work area: the loop takes the work area's range and keeps on / off");
    menu=null;seq.OpenLoopMenuForChecks(505000);Click(Item(menu!,"Clear loop"));Require(seq.LoopState is null&&!seq.LoopEnabled&&loopEvents[^1] is null&&seq.LoopHeaderForChecks=="none","Clear loop removes both marks and switches it off");
    menu=null;seq.OpenLoopMenuForChecks(505000);Require(!Item(menu!,"Work area to loop").IsEnabled&&!Item(menu!,"Clear loop").IsEnabled,"With no loop, Work area to loop and Clear loop are disabled");
-   seq.Playhead=505000;seq.ToggleLoop();Require(seq.ActiveLoop==L(505000,510000),"Switching on with no loop and no campath keys: 5 s from the playhead");
+   seq.Playhead=505000;seq.ToggleLoop();Require(seq.ActiveLoop==L(505000,511000),"Switching on with no loop and no campath keys: 6 s from the playhead");
    seq.ClearLoop();seq.SetKeys([new CameraKey{Id="a",TimeMs=502000},new CameraKey{Id="b",TimeMs=508500}],"Campath 1",-1);seq.ToggleLoop();Require(seq.ActiveLoop==L(502000,508500),"Switching on with no loop uses the active campath's first..last key");
-   seq.ClearLoop();seq.SetLoopIn(520000);seq.ToggleLoop();Require(seq.ActiveLoop==L(520000,525000),"A lone in mark switched on closes 5 s after it");
+   seq.ClearLoop();seq.SetLoopIn(520000);seq.ToggleLoop();Require(seq.ActiveLoop==L(520000,526000),"A lone in mark switched on closes 6 s after it");
    seq.SetLoopIn(526000);Require(seq.LoopEnabled&&seq.ActiveLoop is null&&seq.LoopIn==526000&&seq.LoopOut is null&&seq.LoopHeaderForChecks=="on · set out","In past the out while on: armed but waiting for a new out (not running)");
    seq.SetKeys([],"Campath 1",-1);
    seq.Fit(100000,130000);var span=seq.ViewEnd-seq.ViewStart;seq.Reveal(200000,200000);var afterRight=(seq.ViewStart,seq.ViewEnd);seq.Reveal(195000,199000);var onScreen=(seq.ViewStart,seq.ViewEnd);seq.Reveal(150000,150000);
-   Require(Math.Abs(afterRight.ViewEnd-(200000+span*.02))<1e-6&&Math.Abs(afterRight.ViewEnd-afterRight.ViewStart-span)<1e-6&&onScreen==afterRight&&Math.Abs(seq.ViewStart-(150000-span*.02))<1e-6&&Math.Abs(seq.ViewEnd-seq.ViewStart-span)<1e-6,
-    "Jumping to an off-screen event pans it 2 % inside the view without zooming; on-screen targets do not move the view");
+   Require(Math.Abs(afterRight.ViewEnd-(200000+span*.03))<1e-6&&Math.Abs(afterRight.ViewEnd-afterRight.ViewStart-span)<1e-6&&onScreen==afterRight&&Math.Abs(seq.ViewStart-(150000-span*.03))<1e-6&&Math.Abs(seq.ViewEnd-seq.ViewStart-span)<1e-6,
+    "Jumping to an off-screen event pans it 3 % inside the view without zooming; on-screen targets do not move the view");
    seq.MenuForChecks=null;seq.SetLoopState(new CineLoop{StartMs=531000,Enabled=false});seq.SetWorkArea(new ReplayWorkArea(522000,541000));seq.Fit(512000,548000);seq.Playhead=533000;
    var png=Path.Combine(root,"timeline-loop-incomplete.png");TimelineVerification.Png(seq,1600,png);images.Add(png);
    seq.SetLoopState(new CineLoop{StartMs=531000,EndMs=536000,Enabled=false});seq.SetWorkArea(new ReplayWorkArea(522000,541000));seq.Fit(512000,548000);seq.Playhead=533000;

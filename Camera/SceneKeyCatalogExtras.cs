@@ -8,7 +8,7 @@ static partial class SceneKeyCatalog
   F("look.white-world-reflections","White world floor reflections","World style",0,1,SceneKeyGate.None,"",s=>s.WhiteWorldReflectionAmount,(s,v)=>s with{WhiteWorldReflectionAmount=v}),
   F("look.white-world-reflection-softness","White world reflection softness","World style",0,1,SceneKeyGate.None,"",s=>s.WhiteWorldReflectionSoftness,(s,v)=>s with{WhiteWorldReflectionSoftness=v}),
   F("look.auto-compensation","Auto exposure compensation","Exposure",-4,4,SceneKeyGate.AutoExposure,"",s=>s.AutoExposureCompensation,(s,v)=>s with{AutoExposureCompensation=v}),
-  F("look.auto-speed","Auto exposure adapt speed","Exposure",.1,20,SceneKeyGate.AutoExposure,"",s=>s.AutoExposureSpeed,(s,v)=>s with{AutoExposureSpeed=v}),
+  F("look.auto-speed","Auto exposure adapt speed","Exposure",.05,30,SceneKeyGate.AutoExposure,"",s=>s.AutoExposureSpeed,(s,v)=>s with{AutoExposureSpeed=v}),
   F("look.aberration","Chromatic aberration","Finish",0,1,SceneKeyGate.None,"",s=>s.ChromaticAberration,(s,v)=>s with{ChromaticAberration=v}),
   F("look.grain","Grain amount","Finish",0,1,SceneKeyGate.None,"",s=>s.GrainAmount,(s,v)=>s with{GrainAmount=v}),
   F("look.grain-size","Grain size","Finish",.5,6,SceneKeyGate.None,"",s=>s.GrainSizePx,(s,v)=>s with{GrainSizePx=v}),

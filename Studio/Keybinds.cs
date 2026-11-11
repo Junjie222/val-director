@@ -69,7 +69,7 @@ static class Keybinds
   [SetWorkAreaStart]="Places the render work area's start marker at the playhead. Drag either handle in the Work area lane to adjust it.",
   [SetWorkAreaEnd]="Places the render work area's end marker at the playhead. The end marker is exclusive; rendering stops just before it.",
   [ResetWorkArea]="Resets the render work area to the whole replay.",
-  [ToggleLoop]="While playing, reaching the loop's out point goes back to its in point; a paused playhead is left alone. Switching on with no loop uses the active campath's keys, else 5 s from the playhead, and brings the playhead into the loop. Renders always use the work area.",
+  [ToggleLoop]="While playing, reaching the loop's out point goes back to its in point; a paused playhead is left alone. Switching on with no loop uses the active campath's keys, else 6 s from the playhead, and brings the playhead into the loop. Renders always use the work area.",
   [SetLoopIn]="Sets the playback loop's in point at the playhead (separate from the render work area). An out point at or before it is dropped; the loop waits for a new one.",
   [SetLoopOut]="Sets the playback loop's out point at the playhead; the out point is exclusive. An in point at or after it is dropped; the loop waits for a new one.",
   [PreviousKill]="Jumps to 2 s before the selected player's previous kill.",[NextKill]="Jumps to 2 s before the selected player's next kill.",

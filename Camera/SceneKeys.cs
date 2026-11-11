@@ -178,12 +178,12 @@ sealed class SceneKeyAnimation
   })];
  }
  static double Normalize(double deg)=>double.IsFinite(deg)?Math.IEEERemainder(deg,360):0;
- // Angle delta: shortest signed turn, or forced positive (increasing) / negative (decreasing).
+ // The signed turn in degrees from one angle to the next: the short way round, or the way the key asks for (1 counts up,
+ // 2 counts down). A key that asks for a direction and lands on the same angle makes one whole turn that way.
  internal static double AngleDelta(double from,double to,int dir)
  {
-  var a=Normalize(from);var b=Normalize(to);var d=Normalize(b-a);
-  if(dir==1){if(d<=0)d+=360;if(d==0&&a!=b)d=360;}else if(dir==2){if(d>=0)d-=360;if(d==0&&a!=b)d=-360;}
-  return d;
+  var shortest=Normalize(Normalize(to)-Normalize(from));
+  return dir switch{1=>shortest>0?shortest:shortest+360,2=>shortest<0?shortest:shortest-360,_=>shortest};
  }
  // Cubic Bernstein with handle times at 1/3 and 2/3 (x(s)=s, so no time solve is needed).
  static double Bezier(double p0,double p1,double p2,double p3,double s){var u=1-s;return u*u*u*p0+3*u*u*s*p1+3*u*s*s*p2+s*s*s*p3;}

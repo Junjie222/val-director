@@ -115,7 +115,7 @@ sealed class SequencerTimeline : FrameworkElement
  }
  public void SetLoopIn(long ms){var (s,e)=PlaybackLoop.WithIn(loopIn,loopOut,ms,Min,Max);SetMarks(s,e,loopEnabled,true);}
  public void SetLoopOut(long ms){var (s,e)=PlaybackLoop.WithOut(loopIn,loopOut,ms,Min,Max);SetMarks(s,e,loopEnabled,true);}
- // On with no usable range seeds one (PlaybackLoop.Seed: a lone mark + 5 s, the active campath's keys, or the playhead + 5 s).
+ // On with no usable range seeds one (PlaybackLoop.Seed: a lone mark + 6 s, the active campath's keys, or the playhead + 6 s).
  public void ToggleLoop()
  {
   if(loopEnabled){SetMarks(loopIn,loopOut,false,true);return;}
@@ -258,11 +258,15 @@ sealed class SequencerTimeline : FrameworkElement
  // Slides the view without zooming; the timeline scrollbar drives this.
  public void ScrollViewTo(double start){var span=ViewEnd-ViewStart;if(span<=0)return;start=Math.Clamp(start,Min,Math.Max(Min,Max-span));if(start==ViewStart)return;ViewStart=start;ViewEnd=start+span;selectedLabelHits.Clear();ViewChanged?.Invoke();InvalidateVisual();}
  public void Fit(double start,double end){(ViewStart,ViewEnd)=FitView(start,end);selectedLabelHits.Clear();ViewChanged?.Invoke();InvalidateVisual();}
- // Brings [start, end] on screen by panning, never zooming; it lands 2 % inside the edge it was past. Already on
- // screen: no move. Wider than the view: its start is shown.
+ // Brings [start, end] on screen by panning, never zooming, leaving RevealMargin of the view between it and the edge it was
+ // past. Already on screen: no move. Wider than the view: its start is shown.
+ const double RevealMargin=.03;
  public void Reveal(long start,long end)
  {
-  var span=ViewEnd-ViewStart;if(span<=0||start>=ViewStart&&end<=ViewEnd)return;var t0=end>ViewEnd&&end-start<=span*0.96?end+span*0.02-span:start-span*0.02;
+  var span=ViewEnd-ViewStart;if(span<=0)return;var margin=span*RevealMargin;double t0;
+  if(start<ViewStart||end>ViewEnd&&end-start>span-2*margin)t0=start-margin;   // off the left edge, or too wide to fit: show its start
+  else if(end>ViewEnd)t0=end+margin-span;                                     // off the right edge: bring its end in
+  else return;
   t0=Math.Clamp(t0,Min,Math.Max(Min,Max-span));ViewStart=t0;ViewEnd=t0+span;selectedLabelHits.Clear();ViewChanged?.Invoke();InvalidateVisual();
  }
  (double Start,double End) FitView(double start,double end)

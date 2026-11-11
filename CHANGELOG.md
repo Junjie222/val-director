@@ -21,6 +21,8 @@ Valorant Director is a pre-alpha source preview. Entries describe what changed a
 
 ### Changed
 
+- **Auto exposure adaptation.** The exposure now closes on its target as a smooth lag that is exact at any frame rate and never runs faster than the set speed, so renders at different frame rates adapt alike. The speed takes 0.05 to 30 EV/s and starts at 2.5 for a new project; saved projects keep their value.
+- **Playback loop.** A loop runs from 100 ms (was 125 ms), and a loop switched on with nothing to go on gets 6 s (was 5 s). The status line reads "ahead of the loop", "in the loop" or "after the loop". Jumping to an off-screen event leaves 3 % of the view beside it.
 - Recorded players raise their gun to the eye in third person while they are scoped in. The scope state is recorded; the raised hold is the weapon's own aim-down-sights pose, and the 150 ms raise and 120 ms lower are estimates. Weapons without that pose stay at the hip. `MVM_TP_ADS_OFF=1` keeps every recorded player at the hip as before. Checked off-screen (`--verify-tp-ads-gpu`).
 - The Studio now runs the same way started directly as through a launcher script: the GPU first-person view and the other launcher settings are built-in defaults for an ordinary start (a value set in the environment still wins; command-line check modes are untouched). Before, a double-click on the exe ran without the GPU first-person view and renders refused to start.
 - `Start Valorant Director.cmd` is copied next to the app. It starts the Studio and, when Microsoft's .NET 10 Desktop Runtime is missing, offers to download and install it (Microsoft's installer, run only if its signature is valid) or to open the download page.

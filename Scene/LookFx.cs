@@ -47,10 +47,10 @@ static class LookLens
 
 // Eye adaptation: the frame's linear luminance is metered on a 64×36
 // grid, centre-weighted, averaged in log2 between the 10th and 90th percentiles; the exposure that brings that average to mid-grey,
-// plus compensation, is approached at a constant number of stops per second and eased in over the last 1.5 stops.
+// plus compensation, is approached as a first-order lag that never runs faster than the set number of stops per second.
 static class AutoExposureMath
 {
- internal const int GridWidth=64,GridHeight=36;internal const double Key=.18,MinEv=-4,MaxEv=4,TransitionStops=1.5,ReferenceFrameSeconds=1/60d,LowPercentile=.1,HighPercentile=.9;
+ internal const int GridWidth=64,GridHeight=36;internal const double Key=.18,MinEv=-4,MaxEv=4,LowPercentile=.1,HighPercentile=.9;
  internal static (int Start,int End) Cell(int index,int cells,int size){var a=(int)((long)index*size/cells);var b=(int)((long)(index+1)*size/cells);if(a>size-1)a=size-1;if(b<=a)b=a+1;return(a,b);}
  static readonly float[] LinearF=Enumerable.Range(0,256).Select(i=>{var c=i/255d;return (float)(c<=.04045?c/12.92:Math.Pow((c+.055)/1.055,2.4));}).ToArray();
  // Mean linear luminance per grid cell of a top-down BGRA frame (the GPU pass computes the same cells from the framebuffer).
@@ -71,12 +71,13 @@ static class AutoExposureMath
   return kept>0?sum/kept:Math.Log2(Key);
  }
  internal static double TargetEv(double meteredLog2,double compensation)=>Math.Clamp(Math.Log2(Key)-meteredLog2+compensation,MinEv,MaxEv);
- // One adaptation step in stops: linear at `speed` stops/s while far, then exponential over the last TransitionStops (rate-matched).
+ // One adaptation step in stops. The gap to the target closes as a first-order lag with rate `speed` per second, exact for any
+ // frame length, and the step is capped at `speed` stops per second: a large change runs at the set speed, and from about one
+ // stop away the exposure eases in. The result never overshoots.
  internal static double Adapt(double current,double target,double seconds,double speed)
  {
-  if(!(seconds>0)||!(speed>0)||!double.IsFinite(current))return target;var difference=target-current;
-  if(Math.Abs(difference)>TransitionStops){var step=seconds*speed;return difference>0?Math.Min(target,current+step):Math.Max(target,current-step);}
-  var start=TransitionStops/speed;var scale=ReferenceFrameSeconds/((1-Math.Pow(2,-ReferenceFrameSeconds*speed))*start);return current+difference*Math.Min(1,(1-Math.Pow(2,-seconds*speed))*scale);
+  if(!(seconds>0)||!(speed>0)||!double.IsFinite(current))return target;var gap=target-current;
+  var move=Math.Min(Math.Abs(gap)*(1-Math.Exp(-seconds*speed)),seconds*speed);return current+Math.CopySign(move,gap);
  }
 }
 // An adapting exposure across consecutive frames. Exports advance it by the frame duration, so a sequence is deterministic.

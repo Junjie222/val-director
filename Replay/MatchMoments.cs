@@ -123,7 +123,9 @@ static class MatchMoments
 // Arming with no usable region seeds DefaultMs.
 static class PlaybackLoop
 {
- public const long MinMs=125,DefaultMs=5000;
+ // The shortest loop that runs is a tenth of a second (three frames of a 30 fps render); a loop armed with nothing to go on
+ // gets six seconds.
+ public const long MinMs=100,DefaultMs=6000;
  public static bool Usable(long? start,long? end)=>start is { } s&&end is { } e&&e-s>=MinMs;
  // In at t: an Out at or before it is dropped, never invented; the loop waits for a new Out.
  public static (long? In,long? Out) WithIn(long? start,long? end,long t,long min,long max){var s=Math.Clamp(t,min,max);return(s,end is { } e&&e>s?e:null);}
@@ -149,5 +151,5 @@ static class PlaybackLoop
  // seamless; a playhead that was already past Out (sought there while playing) lands on In. Before In is not fought: the lead-in plays.
  public static long Advance(long prev,long t,ReplayWorkArea loop)=>t<loop.EndMs?t:prev<loop.EndMs?loop.StartMs+(t-loop.EndMs)%Math.Max(1,loop.DurationMs):loop.StartMs;
  // Loop status: where the playhead is relative to the loop.
- public static string Where(long t,ReplayWorkArea loop)=>t<loop.StartMs?"before the loop":t<loop.EndMs?"inside the loop":"past the loop";
+ public static string Where(long t,ReplayWorkArea loop)=>t>=loop.EndMs?"after the loop":t>=loop.StartMs?"in the loop":"ahead of the loop";
 }
