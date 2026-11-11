@@ -444,6 +444,7 @@ static class CineProjectVerification
    LoaderLaunch.Store=store;var secondChoice=LoaderLaunch.ShowAsync(list,Inspect);
    var superseded=await Outcome(firstChoice);log.Check(superseded=="cancelled","a superseded ShowAsync is cancelled, not null (null only means the user closed the window)",superseded);
    await Task.Delay(1900);await Shot("01-home.png");
+   {var file=Path.Combine(root,"01a-prepare-map.png");await LoaderLaunch.OnLoaderAsync(w=>{w.CaptureMapPreparation(file);return 0;});files.Add(file);}
    await LoaderLaunch.OnLoaderAsync(w=>{w.Hover("recent-0",true);w.Hover("demo-0",true);return 0;});await Task.Delay(800);await Shot("01b-home-hover.png");
    await LoaderLaunch.OnLoaderAsync(w=>{w.Hover("recent-0",false);w.Hover("demo-0",false);return 0;});await Task.Delay(500);
    // 3. page transition filmstrip, then New project

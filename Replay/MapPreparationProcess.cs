@@ -1,0 +1,105 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+
+namespace ValorantMvm;
+
+static class MapPreparationProcess
+{
+ internal static async Task RunAsync(MapPreparationStep step, IReadOnlyDictionary<string, string> environment, string attempt, int index, Action gate, CancellationToken token)
+ {
+  var temp = MapPreparationFiles.Inside(attempt, "tmp");
+  var start = new ProcessStartInfo(step.Executable) { WorkingDirectory = attempt, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+  foreach (var argument in step.Arguments) start.ArgumentList.Add(argument);
+  Sanitize(start);
+  foreach (var pair in environment) start.Environment[pair.Key] = pair.Value;
+  start.Environment["MVM_TASK5"] = attempt; start.Environment["TEMP"] = temp; start.Environment["TMP"] = temp;
+  start.Environment["DOTNET_PROCESSOR_COUNT"] = "2";
+  using var process = new Process { StartInfo = start };
+  using var job = MapPreparationJob.Create();
+  gate(); token.ThrowIfCancellationRequested();
+  if (!process.Start()) throw new IOException("Could not start the pinned map preparation tool.");
+  Task<string>? output = null, errors = null;
+  using var drainStop = new CancellationTokenSource();
+  try
+  {
+   job.Assign(process);
+   process.PriorityClass = ProcessPriorityClass.BelowNormal;
+   output = DrainAsync(process.StandardOutput, drainStop.Token); errors = DrainAsync(process.StandardError, drainStop.Token);
+   var exit = process.WaitForExitAsync(token);
+   while (!exit.IsCompleted)
+   {
+    await Task.WhenAny(exit, Task.Delay(500, token)).ConfigureAwait(false);
+    token.ThrowIfCancellationRequested(); gate();
+   }
+   await exit.ConfigureAwait(false);
+   if (process.ExitCode != 0) throw new InvalidDataException(step.Name + " exited " + process.ExitCode + ". See retained stage stdout/stderr and native run-records; incomplete layers were not installed.");
+  }
+  finally
+  {
+   // Job termination covers children which outlive their parent. Kill tree is also attempted
+   // if attaching to the Windows job failed; never continue without containment.
+   job.Terminate();
+   try { if (!process.HasExited) process.Kill(entireProcessTree: true); await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); }
+   catch (Exception error) when (error is InvalidOperationException or Win32Exception or TimeoutException or NotSupportedException) { }
+   drainStop.CancelAfter(TimeSpan.FromSeconds(2));
+   if (output is not null && errors is not null)
+   {
+    var stdout = await output.ConfigureAwait(false); var stderr = await errors.ConfigureAwait(false);
+    await File.WriteAllTextAsync(MapPreparationFiles.Inside(attempt, $"stage-{index:00}-stdout.log"), stdout, CancellationToken.None).ConfigureAwait(false);
+    await File.WriteAllTextAsync(MapPreparationFiles.Inside(attempt, $"stage-{index:00}-stderr.log"), stderr, CancellationToken.None).ConfigureAwait(false);
+   }
+  }
+ }
+ internal static void Sanitize(ProcessStartInfo start)
+ {
+  foreach (var name in start.Environment.Keys.Where(k => k.StartsWith("MVM_", StringComparison.OrdinalIgnoreCase) || k.StartsWith("PYTHON", StringComparison.OrdinalIgnoreCase) ||
+   k.StartsWith("DOTNET_", StringComparison.OrdinalIgnoreCase) || k.StartsWith("COMPlus_", StringComparison.OrdinalIgnoreCase) || k.StartsWith("CORECLR_", StringComparison.OrdinalIgnoreCase) || k.StartsWith("COR_", StringComparison.OrdinalIgnoreCase)).ToArray()) start.Environment.Remove(name);
+  var system = System.Environment.GetFolderPath(System.Environment.SpecialFolder.System);
+  start.Environment["PATH"] = system + ";" + Path.Combine(system, "WindowsPowerShell", "v1.0");
+ }
+ static async Task<string> DrainAsync(StreamReader reader, CancellationToken token)
+ {
+  var text = new StringBuilder(); var buffer = new char[4096];
+  try { while (true) { var count = await reader.ReadAsync(buffer, token).ConfigureAwait(false); if (count == 0) break; text.Append(buffer, 0, count); if (text.Length > 64 * 1024) text.Remove(0, text.Length - 64 * 1024); } }
+  catch (OperationCanceledException) { } catch (IOException) { }
+  return text.ToString();
+ }
+}
+
+// Kill-on-close, aggregate process-tree memory and active process count are hard limits,
+// not a best-effort Task.Kill timeout on one parent process.
+sealed class MapPreparationJob : IDisposable
+{
+ readonly SafeFileHandle handle;
+ MapPreparationJob(SafeFileHandle handle) => this.handle = handle;
+ internal static MapPreparationJob Create()
+ {
+  if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Map preparation requires Windows process-tree containment.");
+  var handle = CreateJobObjectW(IntPtr.Zero, null);
+  if (handle.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error(), "Cannot create map preparation job.");
+  var job = new MapPreparationJob(handle);
+  try
+  {
+   var limits = new ExtendedLimits { Basic = new BasicLimits { Flags = 0x2000 | 0x200 | 0x8, ActiveProcessLimit = 32 }, JobMemoryLimit = (nuint)(3L * 1024 * 1024 * 1024) };
+   if (!SetInformationJobObject(handle, 9, ref limits, (uint)Marshal.SizeOf<ExtendedLimits>())) throw new Win32Exception(Marshal.GetLastWin32Error(), "Cannot set map preparation memory/termination limits.");
+   return job;
+  }
+  catch { job.Dispose(); throw; }
+ }
+ internal void Assign(Process process)
+ {
+  if (!AssignProcessToJobObject(handle, process.Handle)) throw new Win32Exception(Marshal.GetLastWin32Error(), "Cannot contain map preparation process tree; refusing to run.");
+ }
+ internal void Terminate() { if (!handle.IsInvalid && !handle.IsClosed) TerminateJobObject(handle, 125); }
+ public void Dispose() => handle.Dispose();
+ [StructLayout(LayoutKind.Sequential)] struct BasicLimits { public long PerProcessUserTime, PerJobUserTime; public uint Flags; public nuint MinimumWorkingSet, MaximumWorkingSet; public uint ActiveProcessLimit; public nuint Affinity; public uint PriorityClass, SchedulingClass; }
+ [StructLayout(LayoutKind.Sequential)] struct IoCounters { public ulong ReadOperations, WriteOperations, OtherOperations, ReadBytes, WriteBytes, OtherBytes; }
+ [StructLayout(LayoutKind.Sequential)] struct ExtendedLimits { public BasicLimits Basic; public IoCounters Io; public nuint ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemory, PeakJobMemory; }
+ [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern SafeFileHandle CreateJobObjectW(IntPtr attributes, string? name);
+ [DllImport("kernel32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] static extern bool SetInformationJobObject(SafeFileHandle job, int information, ref ExtendedLimits limits, uint length);
+ [DllImport("kernel32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] static extern bool AssignProcessToJobObject(SafeFileHandle job, IntPtr process);
+ [DllImport("kernel32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] static extern bool TerminateJobObject(SafeFileHandle job, uint exitCode);
+}

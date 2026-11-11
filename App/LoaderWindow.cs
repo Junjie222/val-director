@@ -459,7 +459,8 @@ sealed class LoaderWindow : Window
   var create=Primary("New project","new-project","Ctrl+N");create.Click+=()=>ShowNewProject(null);create.IsEnabled=demos.Any(d=>d.Supported);createButton=create;
   var open=Secondary("Open project","\uE8E5","open-project","Ctrl+O");open.Click+=()=>OpenProject(null);open.Margin=new(0,10,0,0);
   var browse=Secondary("Browse demo","\uE8B7","browse-demo");browse.Click+=BrowseDemo;browse.Margin=new(0,10,0,0);
-  actions.Children.Add(Rise(create,240));actions.Children.Add(Rise(open,290));actions.Children.Add(Rise(browse,340));stack.Children.Add(actions);rail.Children.Add(stack);
+  var maps=Secondary("Prepare map","\uE707","prepare-map");maps.Click+=()=>new MapPreparationWindow(this).ShowDialog();maps.Margin=new(0,10,0,0);
+  actions.Children.Add(Rise(create,240));actions.Children.Add(Rise(open,290));actions.Children.Add(Rise(browse,340));actions.Children.Add(Rise(maps,390));stack.Children.Add(actions);rail.Children.Add(stack);
   var foot=Label("Offline  ·  local files only  ·  "+AppVersion.Text,9,DimB,0.24);foot.Margin=new(48,0,0,30);foot.VerticalAlignment=VerticalAlignment.Bottom;foot.HorizontalAlignment=HorizontalAlignment.Left;rail.Children.Add(foot);
   root.Children.Add(rail);
   var divider=new Rectangle{Fill=LineB};Grid.SetColumn(divider,1);root.Children.Add(divider);
@@ -1052,6 +1053,7 @@ sealed class LoaderWindow : Window
   await tick.Task;await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
  }
  // Headless capture of the window content (off-screen, no screen pixels read), clipped to the Windows 11 corner radius.
+ internal void CaptureMapPreparation(string path)=>new MapPreparationWindow(this).CaptureTo(path);
  internal void Capture(string path)
  {
   frame.UpdateLayout();var dpi=VisualTreeHelper.GetDpi(frame);double w=frame.ActualWidth,h=frame.ActualHeight;
