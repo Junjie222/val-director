@@ -41,12 +41,12 @@ sealed partial class GpuWorldRenderer
   internal float[]? BoundsVertices;internal Point3D BoundsRoot;internal double BoundsYaw;internal GpuBounds WorldBounds;
  }
  sealed record TranslucentDraw(GpuMesh Mesh,GpuBounds Bounds,RecordedPlayers.Instance? Player=null,int Group=LayerWorld);
- long playersTime=long.MinValue;int playersExclude=int.MinValue;bool playersStates;IReadOnlyList<CineSkinOverride>? playersSkins;IReadOnlyList<RecordedPlayers.Instance> sampledPlayers=[];
+ long playersTime=long.MinValue;int playersExclude=int.MinValue;bool playersStates,playersHip;IReadOnlyList<CineSkinOverride>? playersSkins;IReadOnlyList<RecordedPlayers.Instance> sampledPlayers=[];
  internal void InitializePlayers(){if(RecordedPlayers.Available)recordedPlayers=RecordedPlayers.LoadBundled();}
  IReadOnlyList<RecordedPlayers.Instance> PlayersAt(ReplayFrame frame)
  {
   if(!PlayersEnabled)return [];
-  if(playersTime!=frame.TimeMs||playersExclude!=frame.PovBodyGuid||playersStates!=AgentKitStates.Enabled||!ReferenceEquals(playersSkins,frame.WorldSkins)){playersTime=frame.TimeMs;playersExclude=frame.PovBodyGuid;playersStates=AgentKitStates.Enabled;playersSkins=frame.WorldSkins;sampledPlayers=recordedPlayers!.Sample(frame.TimeMs,frame.PovBodyGuid,frame.WorldSkins);}
+  if(playersTime!=frame.TimeMs||playersExclude!=frame.PovBodyGuid||playersStates!=AgentKitStates.Enabled||playersHip!=RecordedPlayers.ThirdPersonAdsOff||!ReferenceEquals(playersSkins,frame.WorldSkins)){playersTime=frame.TimeMs;playersExclude=frame.PovBodyGuid;playersStates=AgentKitStates.Enabled;playersHip=RecordedPlayers.ThirdPersonAdsOff;playersSkins=frame.WorldSkins;sampledPlayers=recordedPlayers!.Sample(frame.TimeMs,frame.PovBodyGuid,frame.WorldSkins);}
   // A shot camera begins at the recording POV. Keep a body from enclosing the eye while
   // the camera is inside its capsule; re-evaluate at the same replay time while flying.
   var selected=frame.PovBodyGuid>0?sampledPlayers:sampledPlayers.Where(p=>!CameraInsidePlayer(p,frame.Camera)).ToArray();

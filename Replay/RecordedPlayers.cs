@@ -356,8 +356,9 @@ sealed partial class RecordedPlayers
   if(air=="Landing")Replace(pose,clips.GetValueOrDefault("TP_Core_JumpLand_LB"),(state.TimeMs-state.Motion.LandStartMs)/1000f,(float)(BodyMotion.Smooth(0,35,state.TimeMs-state.Motion.LandStartMs)*(1-BodyMotion.Smooth(520,667,state.TimeMs-state.Motion.LandStartMs))),false,false);
   Replace(pose,clips.GetValueOrDefault(prefix+"IdlePose_UB")??clips.GetValueOrDefault("TP_Core_IdlePose_UB"),seconds,1,true);
   Replace(pose,clips.GetValueOrDefault(prefix+"Crouch_UB")??clips.GetValueOrDefault(prefix+"CrouchPose_UB")??clips.GetValueOrDefault(prefix+"CrouchIdlePose")??clips.GetValueOrDefault("TP_Core_CrouchPose_UB"),seconds,crouch,true);
-  // An authored actor aiming down sights: the weapon's raised hold and its own aim offsets take over by the actor's Ads weight.
-  var ads=(float)(state.Actor?.Ads??0);if(ads>0){Replace(pose,clips.GetValueOrDefault(prefix+"AltIdlePose_UB"),seconds,ads*(1-crouch),true);Replace(pose,clips.GetValueOrDefault(prefix+"AltCrouchPose_UB"),seconds,ads*crouch,true);}
+  // Aiming down sights: the weapon's raised hold and its own aim offsets take over by the Ads weight, an authored actor's own or a
+  // recorded player's from its recorded zoom state (RecordedAds).
+  var ads=state.Actor is { } staged?(float)staged.Ads:RecordedAds(state);if(ads>0){Replace(pose,clips.GetValueOrDefault(prefix+"AltIdlePose_UB"),seconds,ads*(1-crouch),true);Replace(pose,clips.GetValueOrDefault(prefix+"AltCrouchPose_UB"),seconds,ads*crouch,true);}
   Add(pose,clips.GetValueOrDefault("TP_Core_Idle_UB"),seconds,1-move);
   var grounded=air is "Jump" or "Falling"?1-airWeight:1;Directional(pose,"TP_Core_WalkAdd","_UB",state.Motion.DirectionDegrees,cycle,move*(1-run)*(1-crouch)*grounded,true);Directional(pose,"TP_Core_RunAdd","_UB",state.Motion.DirectionDegrees,cycle,move*run*(1-crouch)*grounded,true);Directional(pose,"TP_Core_CrouchWalkAdd","_UB",state.Motion.DirectionDegrees,cycle,move*crouch*grounded,true);
   if(air is "Jump" or "Falling")Add(pose,clips.GetValueOrDefault(state.Weapon=="Melee"?"TP_Core_Melee_S0_Jump_UB":crouch>.5?"TP_Core_Crouch_JumpAdd_UB":"TP_Core_JumpAdd_UB"),airAge/1000f,airWeight,false);
@@ -401,7 +402,7 @@ sealed partial class RecordedPlayers
   var rig=rigs[match.Players[player].AgentCodename];var socket=HeldWeaponSocket(rig,state,GlobalsAt(rig,state));var local=Native(NVector3.Transform(tip,socket),100);var radians=-state.Sample.ViewYawDeg*Math.PI/180;var c=Math.Cos(radians);var s=Math.Sin(radians);var root=state.Sample.NativeRootCm;
   return new(root.X+c*local.X-s*local.Y,root.Y+s*local.X+c*local.Y,PresentationRoot(state).Z+local.Z);
  }
-  string PoseKey(AnimationState state){if(state.Actor is { } actor)return $"actor:{actor.Signature}:{state.TimeMs}:{(state.IsDead?state.DeathClip+":"+Math.Min(state.DeathAgeMs,(long)Math.Ceiling(clips[state.DeathClip].Length*1000)):"")}";var poseAge=state.IsDead?Math.Min(state.DeathAgeMs,(long)Math.Ceiling(clips[state.DeathClip].Length*1000)):0;return $"{state.Player}:{state.TimeMs}:{state.DeathTimeMs}:{poseAge}:{state.DeathClip}:{state.NativeDeathPhase?.SequenceSeconds:R}:{state.DeathBlendWeight:R}:tp{ThirdPersonAbilityAnimations.Enabled}";}
+  string PoseKey(AnimationState state){if(state.Actor is { } actor)return $"actor:{actor.Signature}:{state.TimeMs}:{(state.IsDead?state.DeathClip+":"+Math.Min(state.DeathAgeMs,(long)Math.Ceiling(clips[state.DeathClip].Length*1000)):"")}";var poseAge=state.IsDead?Math.Min(state.DeathAgeMs,(long)Math.Ceiling(clips[state.DeathClip].Length*1000)):0;return $"{state.Player}:{state.TimeMs}:{state.DeathTimeMs}:{poseAge}:{state.DeathClip}:{state.NativeDeathPhase?.SequenceSeconds:R}:{state.DeathBlendWeight:R}:tp{ThirdPersonAbilityAnimations.Enabled}{(ThirdPersonAdsOff?":hip":"")}";}
  // Native death clips split their fall between Skeleton travel and counter-motion in the
  // pelvis. Stripping only Skeleton makes a front fall travel backwards and plants the
  // limbs in mid-air. Keep the recorded death anchor, then add the clip's relative travel.
