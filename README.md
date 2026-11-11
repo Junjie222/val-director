@@ -101,7 +101,7 @@ VALORANT-BLENDER is the sister project for Blender users. It imports the same pr
 
 ## Licence
 
-Valorant Director is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. See [LICENSE](LICENSE). Copyright (C) 2026 Junjie222. Every source file in this repository is covered by this licence.
+Valorant Director is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. See [LICENSE](LICENSE). Copyright (C) 2026 Junjie222. Project-owned source is covered by this licence. Vendored dependencies retain their own licences and notices.
 
 Third-party packages and published methods are credited in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 

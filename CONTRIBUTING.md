@@ -4,7 +4,7 @@ Valorant Director is a source preview. Build steps are in the [README](README.md
 
 ## Data
 
-On its own, the build starts but has no match to open. It reads data prepared from your own install and replays: data folders next to the app, plus per-replay, map and agent packs in a `packs` folder next to the app or under the folders listed in `MVM_DATA_ROOTS` (separated by `;`). Pack files are hash-checked when they load. The tools that write this data are not published yet.
+On its own, the build starts but has no match to open. It reads data prepared from your own install and replays: data folders next to the app, plus per-replay, map and agent packs in a `packs` folder next to the app or under the folders listed in `MVM_DATA_ROOTS` (separated by `;`). Pack files are hash-checked when they load. Replay preparation source is in `tools/replaykit`, and the source-built decoder is in `tools/replay-decoder`. The complete map/agent asset-generation workflow is still in progress; a raw replay alone is not enough.
 
 Supplemental agent packs can declare a top-level replay_builds array in agents-manifest.json. Use full replay branch names such as ++Ares-Core+release-13.09. Matching packs take priority for the roster entries they supply. Packs without the field keep the legacy fallback.
 
@@ -33,7 +33,7 @@ Render one lit view of an exported map using the desktop renderer. Set the camer
 
 ## Python
 
-The Studio needs no Python: it matches a replay to its prepared pack by SHA-256. Only the older project window reads replay headers, through a small standard-library Python script in `tools`. For that it looks for Python 3.11 to 3.14 in `%LOCALAPPDATA%\Programs\Python` and `Program Files`, then for `python.exe` on `PATH` (the Microsoft Store alias is skipped).
+Opening already-prepared packs needs no Python: Studio matches a replay to its prepared pack by SHA-256. Automatic replay preparation uses the hash-pinned Python runtime in its preparation bundle. Only the older project window reads replay headers, through a small standard-library Python script in `tools`. For that it looks for Python 3.11 to 3.14 in `%LOCALAPPDATA%\Programs\Python` and `Program Files`, then for `python.exe` on `PATH` (the Microsoft Store alias is skipped).
 
 ## Tests
 
@@ -57,3 +57,18 @@ Each runner exits with 0 when every check passes. `test-results/` is ignored by 
 ## Licence
 
 By contributing you agree that your contribution is licensed under GPL-3.0-or-later, the same as the rest of the project.
+
+## Pre-alpha candidate builds
+
+`tools/Build-Prealpha.ps1` builds the full Studio as a Windows x64 candidate (framework-dependent by default: it runs on Microsoft's .NET 10 Desktop Runtime; `-SelfContained` bundles the runtime instead) and copies an explicitly supplied, hash-checked portable preparation bundle. It does not trim features, include game assets, replace an installation, or publish a release. Use a new output directory below this checkout, such as `.local/prealpha/candidate-1`.
+
+Prepare the decoder from `tools/replay-decoder` and the worker/runtime bundle as described in `tools/replaykit`. Then run:
+
+```powershell
+./tools/Build-Prealpha.ps1 -OutputDirectory "$PWD/.local/prealpha/candidate-1" -PreparationBundle "<prepared portable replay-tools folder>" -DecoderBuildReceipt "<decoder-build-receipt.json>"
+```
+
+The resulting `build-info.json` records source revision, dirty state, tool version and file hashes; `source-files.json` records the exact source file hashes. Its validation state remains `not_run` and `release_ready` remains false. Compilation and a portable runtime are not evidence that maps, agent assets or every replay layer can be generated on another PC. Verify the actual candidate from a fresh data directory with named builds, maps and demos before release.
+Candidate builds require a decoder build receipt with source and published-file SHA-256 pins, so an old decoder cannot silently accompany newer source. Use `-ValidateOnly` to check bundle/source/receipt consistency without building. A receipt records provenance; it is not a claim of clean-room or rendering success.
+
+The candidate builder snapshots source before and after publication. If files or the revision change during the build, it fails without producing a successful build receipt; keep that incomplete output for diagnosis and rebuild from stable source. Run `./tests/BuildPrealpha/SourceSnapshot.Tests.ps1` to check rejection of changed revisions, modified files, additions and deletions.
