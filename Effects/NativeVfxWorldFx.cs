@@ -202,6 +202,8 @@ internal static partial class NativeVfxScene
  // Omen's smoke zone keeps its own route (HavenOmenSmoke), like the other smokes.
  static readonly string[] AuditScope=["/Characters/AggroBot/","/Characters/Thorne/","/Characters/Iris/S0/Ability_4/","/Characters/Iris/S0/Ability_X/","/Characters/Smonk/S0/Ability_Q/","/Characters/Hunter/S0/Ability_4/","/Characters/Wushu/S0/Ability_4/Projectile_",
   "/Characters/Deadeye/","/Characters/Wraith/S0/Ability_4/Projectile_","/Characters/Wraith/S0/Ability_Q/","/Characters/Hunter/S0/Ability_E/","/Characters/Sequoia/S0/Ability_4/GameObject_Sequoia_4_MovingCover","/Characters/Cable/","/Characters/Clay/","/Characters/Grenadier/","/Characters/Guide/",
+  // The Lotus roster (Fade, Killjoy, Hush, Phoenix), likewise new to the bundle.
+  "/Characters/BountyHunter/","/Characters/Killjoy/","/Characters/Paprika/","/Characters/Phoenix/",
   ..Environment.GetEnvironmentVariable("MVM_AUDIT_SCOPE_EXTRA")?.Split(',',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries)??[]];
  internal static bool InAuditScope(string classPath)=>!NativeVfx.AuditOff&&AuditClass(classPath);
  // A class of the audit scope whether or not the audit is on (reporting and isolation evidence).
@@ -215,7 +217,14 @@ internal static partial class NativeVfxScene
  // and the replay does not record that, so it is not drawn. Inferred from the component names; no bundled class before this rule
  // carried such a component.
  internal static bool OwnerIndicator(NativeVfx.Component c)=>!c.AutoActivate&&c.Type=="ParticleSystemComponent"&&
-  (c.Name.Contains("Range",StringComparison.Ordinal)||c.Name.Contains("Placement",StringComparison.Ordinal)||c.Name.Contains("Targeting",StringComparison.Ordinal)||c.Name.Contains("Preview",StringComparison.Ordinal)||c.Name.Contains("Indicator",StringComparison.Ordinal));
+  (c.Name.Contains("Range",StringComparison.Ordinal)||c.Name.Contains("Placement",StringComparison.Ordinal)||c.Name.Contains("Targeting",StringComparison.Ordinal)||c.Name.Contains("Preview",StringComparison.Ordinal)||c.Name.Contains("Indicator",StringComparison.Ordinal))
+  // Mesh aids of the same kind: the guide meshes of a redirected throw (Hush's BlockedIntersectionPointGuideMesh and guiding arrows)
+  // and the hologram allies see of a cloaked device (Killjoy's InvisMesh). Shown to the owner or the owner's team only; not drawn.
+  ||c.Type is "StaticMeshComponent" or "SkeletalMeshComponent"&&(c.Name.Contains("GuideMesh",StringComparison.Ordinal)||c.Name.Contains("GuidingArrow",StringComparison.Ordinal)||c.Name.StartsWith("InvisMesh",StringComparison.Ordinal));
+ // A component's override material named as an overlay (Killjoy's nanoswarm: mi_killjoyGrenade_overlay_01 over the grenade's own
+ // AB_Killjoy_S0_4_SwarmGrenade_MI) is a glow layer the blueprint adds, not the surface: where the mesh has its own slot material that
+ // one is drawn. Inferred from the material names; drawn as the surface, the overlay's HDR colour made the grenade solid magenta.
+ internal static bool OverlayOverride(string material)=>material.Split('/')[^1].Contains("overlay",StringComparison.OrdinalIgnoreCase);
  // Verification only (--capture-native-shots "only"/"explode"): keep only the world parts whose source passes.
  internal static Func<string,bool>? SourceFilter;
  // Viewer relation of the audited actor being placed (null outside the audit scope or when unknown); read by TeamFactor.

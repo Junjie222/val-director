@@ -224,7 +224,7 @@ internal static partial class NativeVfxScene
    world.Append(owner.At(owner.Age));
    foreach(var section in mesh.Sections)
    {
-    var material=section.Slot<c.Materials.Length&&c.Materials[section.Slot] is { } over?over:section.Slot<mesh.Slots.Length?mesh.Slots[section.Slot]:null;
+    var own=section.Slot<mesh.Slots.Length?mesh.Slots[section.Slot]:null;var material=section.Slot<c.Materials.Length&&c.Materials[section.Slot] is { } over&&!(own is not null&&OverlayOverride(over))?over:own;
     if(vfx.SurfaceFor(TeamVariant(vfx,material,ally)) is not { } surface)continue;
     AddMesh(parts,section,world,surface,1,1,1,1,owner.Source+" / "+c.Name,view.Eye,pov,"component");
    }
