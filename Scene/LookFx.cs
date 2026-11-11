@@ -141,64 +141,81 @@ static class FilmGrain
  }
 }
 
-// Lens flare: a source is a pixel whose graded luminance passes a soft knee above the threshold
-// AND that is small (rings around it are darker) — so bright walls or sky never throw a frame-sized copy; the sun is added from its
-// projected direction with its measured visibility. Sources become aperture-shaped blobs (hexagonal, rounded) that are mirrored through
-// the frame centre as ghosts, averaged into a halo ring and integrated along the row into an anamorphic streak. Every layer saturates
-// and the result is screen-blended in display space with a budget that falls when much of the frame is near white, so it cannot white
-// out a frame. All work happens on a map of at most 480 texels across, so a supersampled raster export and a traced frame of the same
-// output size give the same flare. The GPU passes (GpuLookFx.cs) run these exact formulas on identical precomputed tables.
+// Lens flare. A source is light above the threshold that is brighter than everything on a ring close around it and than the
+// average of a ring further out, so a lamp, a muzzle flash or a glint counts and a bright wall, its edge or the sky does not; the sun is added from its projected direction with its measured
+// visibility. Sources are imaged through a seven-blade aperture. That image is repeated along the axis through the frame centre
+// as ghosts (each smaller in gain, further out and tinted by its own dispersion), read back toward the centre as a halo, and
+// spread along the row as an anamorphic streak. A limiter lowers the whole flare as the average frame gets bright, and the
+// result is screen-blended in display space. All work happens on a map of at most 480 texels across, so a supersampled raster
+// export and a traced frame of the same output size give the same flare. The GPU passes (GpuLookFx.cs) run these same formulas
+// on identical precomputed tables.
 static class LensFlareMath
 {
- internal const int MaxGhosts=8,MaxWork=480,HaloTaps=64,Blades=6,MaxPrefilterTaps=65;
- internal const float ClassicSourceGain=4f;
+ internal const int MaxGhosts=8,MaxWork=480,HaloTaps=64,Blades=7,MaxPrefilterTaps=65;
+ internal const float ClassicSourceGain=3f;
  internal static readonly string[] Models=["Current","Classic (legacy)"];
- internal const float Ceil=1.05f,IsoRadius=.045f,IsoLo=.04f,IsoHi=.20f,WideRadius=.13f,WideLo=.75f,WideHi=.95f,WideIsoLo=.30f,WideIsoHi=.70f,RelMargin=.06f,RelSoft=.06f,MinLo=.10f,MinHi=.30f,Border=.05f;
- internal const float GhostRadius=.04f,BlobGain=50f,BladeRoundness=.15f,GhostGain=1.2f,GhostFringe=.012f,HaloGain=.25f,HaloFringe=.02f,StreakGain=260f,SunRadius=.012f,BudgetArea=.01f,BudgetPow=.6f,BudgetLo=.75f,BudgetHi=.95f,FadeSpan=.2f;
- internal static readonly float[] GhostScales=[-.50f,.35f,-.80f,.62f,-1.10f,.85f,-1.45f,1.20f];
- internal static readonly (string Name,float R,float G,float B)[] Tints=[("Warm",1f,217/255f,184/255f),("White",1,1,1),("Gold",1,200/255f,87/255f),("Cool",184/255f,212/255f,1),("Teal",127/255f,224/255f,212/255f),("Rose",1,166/255f,196/255f),("Violet",196/255f,166/255f,1),("Ember",1,138/255f,92/255f)];
- internal static readonly (string Name,float R,float G,float B)[] StreakTints=[("Blue",92/255f,148/255f,1),("Cyan",92/255f,240/255f,1),("White",1,1,1),("Amber",1,177/255f,77/255f),("Red",1,92/255f,92/255f),("Magenta",1,92/255f,216/255f)];
- // A black neighbourhood has peak == 0, so its relative thresholds coincide.
- // Treat that interval as a step; 0/0 would poison every subsequent flare map.
+ // Sources: the two ring radii (fractions of the frame height) a light is compared against, how much brighter it has to be than
+ // the brightest point of the near ring and than the mean of the far ring, the brightness a source needs, the frame-edge fade
+ // and the sun's size.
+ internal const float NearRadius=.035f,FarRadius=.11f,NearContrast=.35f,FarContrast=.5f,LitLow=.05f,LitSpan=.2f,EdgeWidth=.06f,SunRadius=.010f;
+ // The aperture image and the ghosts made from it.
+ internal const float GhostRadius=.035f,BladeRoundness=.25f,BlobGain=40f,GhostFirst=.3f,GhostSpread=1.28f,GhostGain=1.1f,GhostFalloff=.82f,GhostFringe=.010f,GhostFringeStep=.004f,GhostTintShare=.35f,GhostVignette=3f;
+ // Halo, streak, limiter and the fade toward a threshold of 1.
+ internal const float HaloRadius=.42f,HaloFringe=.03f,HaloGain=.3f,StreakGain=220f,StreakCore=.16f,StreakReach=.9f,StreakOwn=.2f,StreakTinted=1.12f,BudgetHigh=.6f,BudgetLow=.3f,BudgetFloor=.2f,FadeSpan=.15f;
+ // Ghost k sits on the far side of the centre for even k and the near side for odd k, each GhostSpread times further out.
+ internal static readonly float[] GhostScales=[..Enumerable.Range(0,MaxGhosts).Select(k=>(k%2==0?-1f:1f)*GhostFirst*MathF.Pow(GhostSpread,k))];
+ internal static readonly (string Name,float R,float G,float B)[] Tints=[("Tungsten",1f,.84f,.70f),("Neutral",1,1,1),("Honey",1,.76f,.36f),("Daylight",.74f,.84f,1),("Mint",.52f,.90f,.80f),("Blush",1,.68f,.78f),("Lilac",.78f,.68f,1),("Copper",1,.56f,.38f)];
+ internal static readonly (string Name,float R,float G,float B)[] StreakTints=[("Ice",.38f,.60f,1),("Aqua",.38f,.92f,1),("Neutral",1,1,1),("Honey",1,.70f,.32f),("Scarlet",1,.36f,.36f),("Orchid",1,.40f,.84f)];
+ // A black neighbourhood has a == b; treat that interval as a step (0/0 would poison every later map).
  internal static float Smooth(float a,float b,float x){if(a==b)return x<a?0f:1f;var t=Math.Clamp((x-a)/(b-a),0f,1f);return t*t*(3f-2f*t);}
  internal static float Luma(float r,float g,float b)=>.2126f*r+.7152f*g+.0722f*b;
+ internal static float Ramp(float x)=>Math.Clamp(x,0f,1f);
+ // The share of a pixel's light that lies above the threshold: 0 at the threshold, 1 at display white.
+ internal static float Gate(float lum,float threshold)=>Ramp((lum-threshold)/((1f-threshold)*Math.Max(lum,1e-4f)+1e-4f));
  internal static (int Width,int Height) WorkSize(int width,int height){var w=Math.Clamp((width+3)/4,1,MaxWork);return(w,Math.Max(1,(int)Math.Round((double)w*height/width)));}
  internal static (int Width,int Height) BlobSize((int Width,int Height) work)=>(Math.Max(1,(work.Width+1)/2),Math.Max(1,(work.Height+1)/2));
- internal static float ThresholdFade(double threshold)=>Smooth(0,1,Math.Clamp((1f-(float)threshold)/FadeSpan,0f,1f));
+ internal static float ThresholdFade(double threshold)=>Ramp((1f-(float)threshold)/FadeSpan);
  internal static float CompositeGain(CompositionSettings s)=>(float)s.FlareIntensity*(s.ClassicFlare?1f:ThresholdFade(s.FlareThreshold));
- // Per-ghost constants (scale, chromatic split, tint × gain) and the halo ring directions, identical on both paths.
- internal static (float Scale,float Fringe,float R,float G,float B)[] Ghosts()
+ // Per-ghost constants (scale, chromatic split, tint x gain), identical on both paths. The tint is a cosine band per channel
+ // that walks round the spectrum from ghost to ghost, mixed into white by GhostTintShare.
+ internal static (float Scale,float Fringe,float R,float G,float B)[] Ghosts()=>[..Enumerable.Range(0,MaxGhosts).Select(k=>
  {
-  static float Hue(float h,float o){var t=h+o;t-=MathF.Floor(t);return Math.Clamp(MathF.Abs(t*6f-3f)-1f,0f,1f);}
-  return [..Enumerable.Range(0,MaxGhosts).Select(k=>{var h=.07f+.19f*k;h-=MathF.Floor(h);var gain=GhostGain/(1f+.3f*k);float T(float o)=>(1f+(Hue(h,o)-1f)*.3f)*gain;return(GhostScales[k],GhostFringe*(1f+.5f*k),T(0),T(2f/3f),T(1f/3f));})];
- }
+  var gain=GhostGain*MathF.Pow(GhostFalloff,k);float Band(int channel)=>(1f-GhostTintShare+GhostTintShare*(.5f+.5f*MathF.Cos(2f*MathF.PI*(.1f+.21f*k+channel/3f))))*gain;
+  return(GhostScales[k],GhostFringe+GhostFringeStep*k,Band(0),Band(1),Band(2));
+ })];
  internal static readonly (float X,float Y)[] HaloDirections=[..Enumerable.Range(0,HaloTaps).Select(j=>{var a=(j+.5)*(2*Math.PI/HaloTaps);return((float)Math.Cos(a),(float)Math.Sin(a));})];
- // Rounded hexagonal aperture kernel over the blob map (radius GhostRadius of the frame width), anti-aliased at its edge.
+ // The aperture: a regular polygon of Blades sides with one corner up, its edges bowed toward a circle by BladeRoundness, radius
+ // GhostRadius of the frame width on the blob map, anti-aliased over one texel.
  internal static (int Half,float[] Weights) BlobKernel((int Width,int Height) blob)
  {
-  var radius=GhostRadius*blob.Width;var half=(int)MathF.Ceiling(radius)+1;var size=2*half+1;var weights=new float[size*size];var sector=2*Math.PI/Blades;
+  var radius=GhostRadius*blob.Width;var half=(int)MathF.Ceiling(radius)+1;var size=2*half+1;var weights=new float[size*size];var side=2*Math.PI/Blades;
   for(var y=-half;y<=half;y++)for(var x=-half;x<=half;x++)
-  {var theta=Math.Atan2(y,x);var t=theta-sector*Math.Floor(theta/sector);var p=Math.Cos(Math.PI/Blades)/Math.Cos(t-sector*.5);var boundary=(p+(1-p)*BladeRoundness)*radius;weights[(y+half)*size+x+half]=(float)Math.Clamp(boundary-Math.Sqrt(x*x+y*y)+.5,0,1);}
+  {
+   var turn=Math.Atan2(y,x)+Math.PI/2;var within=turn-side*Math.Floor(turn/side)-side/2;var polygon=Math.Cos(side/2)/Math.Cos(within);
+   var rim=(polygon+(1-polygon)*BladeRoundness)*radius;weights[(y+half)*size+x+half]=(float)Math.Clamp(rim-Math.Sqrt(x*x+y*y)+.5,0,1);
+  }
   return(half,weights);
  }
- // Streak line weights by texel distance along the row: exp(−3u) tapered to zero over the last half of the reach.
+ // Streak line weights by texel distance along the row: a narrow bright core with a long tail (1/(1+(u/core)^2)) that reaches
+ // zero at the end of the streak.
  internal static float[] StreakWeights(int workWidth,double streakLength)
  {
-  var reach=(float)(streakLength*.8);var weights=new float[workWidth];
-  for(var d=0;d<workWidth;d++){var u=d/(float)workWidth/reach;weights[d]=u>=1?0:MathF.Exp(-3f*u)*(1f-Smooth(.5f,1f,u))/workWidth;}
+  var reach=(float)(streakLength*StreakReach);var weights=new float[workWidth];
+  for(var d=0;d<workWidth;d++){var u=d/(float)workWidth/reach;var core=u/StreakCore;var taper=1f-u*u;weights[d]=u>=1?0:taper*taper/(1f+core*core)/workWidth;}
   return weights;
  }
- internal static readonly float[] PrefilterOffsets=[..Enumerable.Range(-4,9).Select(y=>y*.375f)];
- internal static readonly float[] PrefilterWeights=Normalize([..Enumerable.Range(-4,9).Select(y=>MathF.Exp(-y*y/8f))]);
- // Keep the original nine taps at 1x. Wider streaks add densely spaced taps rather than pulling nine samples apart into visible bands.
+ internal static readonly float[] PrefilterOffsets=[..Enumerable.Range(-4,9).Select(y=>y*.5f)];
+ internal static readonly float[] PrefilterWeights=Normalize([..Enumerable.Range(-4,9).Select(y=>MathF.Exp(-y*y/11.52f))]);
+ // The streak's height: a Gaussian across the rows, half a texel between taps. Thicker streaks add taps at the same spacing.
  internal static (float[] Offsets,float[] Weights) StreakPrefilter(double thickness)
  {
   if(thickness==1)return(PrefilterOffsets,PrefilterWeights);
   var half=(int)Math.Ceiling(4*thickness);var sigma=(float)thickness;
-  return([..Enumerable.Range(-half,2*half+1).Select(y=>y*.375f)],Normalize([..Enumerable.Range(-half,2*half+1).Select(y=>MathF.Exp(-y*y/(8f*sigma*sigma)))]));
+  return([..Enumerable.Range(-half,2*half+1).Select(y=>y*.5f)],Normalize([..Enumerable.Range(-half,2*half+1).Select(y=>MathF.Exp(-y*y/(11.52f*sigma*sigma)))]));
  }
  static float[] Normalize(float[] w){var s=w.Sum();return [..w.Select(v=>v/s)];}
- internal static float Border2(float u,float v,float aspect)=>Smooth(0,Border,Math.Min(u,1-u)*aspect)*Smooth(0,Border,Math.Min(v,1-v));
+ // Fades to nothing over EdgeWidth of the frame at every edge, so a source or ghost never ends on a hard line.
+ internal static float Edge(float u,float v,float aspect){var a=Ramp(Math.Min(u,1-u)*aspect/EdgeWidth);var b=Ramp(Math.Min(v,1-v)/EdgeWidth);return a*a*b*b;}
 
  // ---- CPU passes over float RGBA maps (row-major, top-down). They mirror the GLSL in GpuLookFx.cs line for line.
  internal sealed record Maps(int WorkWidth,int WorkHeight,float[] Ghost,float[] Streak,float Budget,float[] Bright,float[] Source);
@@ -219,38 +236,41 @@ static class LensFlareMath
  internal static Maps Compute(int width,int height,Func<int,int,(float R,float G,float B)> grade,CompositionSettings s,LookSun? sun,Func<int,int,(float R,float G,float B)>? raw=null)
  {
   var (qw,qh)=WorkSize(width,height);var aspect=(float)width/height;var threshold=(float)s.FlareThreshold;var white=raw is null?0f:WhiteWorldShare(s);
-  // 1. bright: gated graded colour and plain mean luminance per work texel
+  // 1. bright: per work texel, the light above the threshold and the plain mean luminance
   var bright=new float[qw*qh*4];
   Parallel.For(0,qh,j=>{var (y0,y1)=AutoExposureMath.Cell(j,qh,height);for(var i=0;i<qw;i++){var (x0,x1)=AutoExposureMath.Cell(i,qw,width);float r=0,g=0,b=0,l=0;
-   for(var y=y0;y<y1;y++)for(var x=x0;x<x1;x++){var c=grade(x,y);if(s.ClassicFlare)c=(c.R*ClassicSourceGain,c.G*ClassicSourceGain,c.B*ClassicSourceGain);var lum=Luma(c.R,c.G,c.B);var gate=Smooth(threshold,Ceil,lum);if(white>0)gate*=WhiteWorldGate(white,raw!(x,y));r+=c.R*gate;g+=c.G*gate;b+=c.B*gate;l+=lum;}
+   for(var y=y0;y<y1;y++)for(var x=x0;x<x1;x++){var c=grade(x,y);if(s.ClassicFlare)c=(c.R*ClassicSourceGain,c.G*ClassicSourceGain,c.B*ClassicSourceGain);var lum=Luma(c.R,c.G,c.B);var gate=Gate(lum,threshold);if(white>0)gate*=WhiteWorldGate(white,raw!(x,y));r+=c.R*gate;g+=c.G*gate;b+=c.B*gate;l+=lum;}
    var n=(float)((y1-y0)*(x1-x0));var k=(j*qw+i)*4;bright[k]=r/n;bright[k+1]=g/n;bright[k+2]=b/n;bright[k+3]=l/n;}});
-  // 2. source: small, isolated sources only, faded at the frame edge; plus the sun found from its direction
-  var source=new float[qw*qh*4];var isoR=IsoRadius*qh;var wideR=WideRadius*qh;var sunStrength=(float)s.FlareSun;
+  // 2. source: light brighter than every point of a near ring and than the mean of a far ring, faded at the frame edge; plus the sun
+  var source=new float[qw*qh*4];var nearR=NearRadius*qh;var farR=FarRadius*qh;var sunStrength=(float)s.FlareSun;
   Parallel.For(0,qh,j=>{Span<float> t=stackalloc float[4];for(var i=0;i<qw;i++){
-   float peak=0;for(var y=-1;y<=1;y++)for(var x=-1;x<=1;x++)peak=Math.Max(peak,bright[(Math.Clamp(j+y,0,qh-1)*qw+Math.Clamp(i+x,0,qw-1))*4+3]);
-   var u=(i+.5f)/qw;var v=(j+.5f)/qh;float ring=0,wide=0;
-   for(var k=0;k<16;k++){var a=(k+.5f)*(2f*MathF.PI/16f);var ca=MathF.Cos(a);var sa=MathF.Sin(a);Bilinear(bright,qw,qh,u+ca*isoR/qw,v+sa*isoR/qh,t);ring+=Smooth(peak-RelMargin-RelSoft,peak-RelMargin,t[3]);Bilinear(bright,qw,qh,u+ca*wideR/qw,v+sa*wideR/qh,t);wide+=Smooth(peak*WideLo,peak*WideHi,t[3]);}
-   var iso=(1f-Smooth(IsoLo,IsoHi,ring/16f))*(1f-Smooth(WideIsoLo,WideIsoHi,wide/16f));var o=(j*qw+i)*4;var floor=Smooth(MinLo,MinHi,Luma(bright[o],bright[o+1],bright[o+2]));var keep=iso*floor*Border2(u,v,aspect);
+   var o=(j*qw+i)*4;var own=bright[o+3];var u=(i+.5f)/qw;var v=(j+.5f)/qh;float nearPeak=0,farMean=0;
+   for(var k=0;k<16;k++){var a=(k+.5f)*(2f*MathF.PI/16f);var ca=MathF.Cos(a);var sa=MathF.Sin(a);Bilinear(bright,qw,qh,u+ca*nearR/qw,v+sa*nearR/qh,t);nearPeak=Math.Max(nearPeak,t[3]);Bilinear(bright,qw,qh,u+ca*farR/qw,v+sa*farR/qh,t);farMean+=t[3];}
+   var centre=Math.Max(own,1e-4f);var compact=Ramp((own-nearPeak)/(centre*NearContrast));var alone=Ramp((own-farMean/16f)/(centre*FarContrast));var lit=Ramp((Luma(bright[o],bright[o+1],bright[o+2])-LitLow)/LitSpan);var keep=compact*alone*lit*Edge(u,v,aspect);
    float sr=bright[o]*keep,sg=bright[o+1]*keep,sb=bright[o+2]*keep;
-   if(sun is {Visibility:>0} sv&&sunStrength>0){var dx=(u-sv.U)*aspect;var dy=v-sv.V;var blob=MathF.Exp(-(dx*dx+dy*dy)/(2f*SunRadius*SunRadius))*sv.Visibility*sunStrength;sr+=blob;sg+=.96f*blob;sb+=.9f*blob;}
+   if(sun is {Visibility:>0} sv&&sunStrength>0){var dx=(u-sv.U)*aspect;var dy=v-sv.V;var disc=MathF.Exp(-(dx*dx+dy*dy)/(2f*SunRadius*SunRadius))*sv.Visibility*sunStrength;sr+=disc;sg+=.95f*disc;sb+=.88f*disc;}
    source[o]=sr;source[o+1]=sg;source[o+2]=sb;source[o+3]=1;}});
-  // 3. blob: the aperture-shaped mean of the half-resolution source, saturated
+  // 3. blob: the half-resolution source imaged through the aperture, compressed so a strong source cannot run away
   var (bw,bh)=BlobSize((qw,qh));var half=new float[bw*bh*4];
   for(var j=0;j<bh;j++)for(var i=0;i<bw;i++){float r=0,g=0,b=0;for(var y=0;y<2;y++)for(var x=0;x<2;x++){var k=(Math.Min(2*j+y,qh-1)*qw+Math.Min(2*i+x,qw-1))*4;r+=source[k];g+=source[k+1];b+=source[k+2];}var o=(j*bw+i)*4;half[o]=r*.25f;half[o+1]=g*.25f;half[o+2]=b*.25f;half[o+3]=1;}
   var (kh,kw)=BlobKernel((bw,bh));var ks=2*kh+1;var blob=new float[bw*bh*4];
   Parallel.For(0,bh,j=>{for(var i=0;i<bw;i++){float r=0,g=0,b=0,ws=0;for(var y=-kh;y<=kh;y++)for(var x=-kh;x<=kh;x++){var wt=kw[(y+kh)*ks+x+kh];if(wt<=0)continue;var k=(Math.Clamp(j+y,0,bh-1)*bw+Math.Clamp(i+x,0,bw-1))*4;r+=half[k]*wt;g+=half[k+1]*wt;b+=half[k+2]*wt;ws+=wt;}
-   var o=(j*bw+i)*4;blob[o]=1f-MathF.Exp(-BlobGain*r/ws);blob[o+1]=1f-MathF.Exp(-BlobGain*g/ws);blob[o+2]=1f-MathF.Exp(-BlobGain*b/ws);blob[o+3]=1;}});
+   var o=(j*bw+i)*4;float mr=BlobGain*r/ws,mg=BlobGain*g/ws,mb=BlobGain*b/ws;blob[o]=mr/(1f+mr);blob[o+1]=mg/(1f+mg);blob[o+2]=mb/(1f+mb);blob[o+3]=1;}});
   // 4. ghosts and halo at work resolution
   var ghosts=Ghosts();var count=s.FlareGhosts;var haloGain=(float)s.FlareHalo;var ghost=new float[qw*qh*4];
   Parallel.For(0,qh,j=>{for(var i=0;i<qw;i++){
    var u=(i+.5f)/qw;var v=(j+.5f)/qh;float r=0,g=0,b=0;
-   float Blob(float bu,float bv,int c){Span<float> q=stackalloc float[4];Bilinear(blob,bw,bh,bu,bv,q);return q[c]*Border2(bu,bv,aspect);}
-   for(var k=0;k<count;k++){var gk=ghosts[k];var su=.5f+(u-.5f)/gk.Scale;var sv=.5f+(v-.5f)/gk.Scale;var dx=(su-.5f)*aspect;var dy=sv-.5f;var fade=1f-.7f*Smooth(.4f,1.1f,MathF.Sqrt(dx*dx+dy*dy));
+   float Blob(float bu,float bv,int c){Span<float> q=stackalloc float[4];Bilinear(blob,bw,bh,bu,bv,q);return q[c]*Edge(bu,bv,aspect);}
+   for(var k=0;k<count;k++){var gk=ghosts[k];var su=.5f+(u-.5f)/gk.Scale;var sv=.5f+(v-.5f)/gk.Scale;var dx=(su-.5f)*aspect;var dy=sv-.5f;var fade=1f/(1f+GhostVignette*(dx*dx+dy*dy));
     r+=Blob(.5f+(su-.5f)*(1f+gk.Fringe),.5f+(sv-.5f)*(1f+gk.Fringe),0)*gk.R*fade;g+=Blob(su,sv,1)*gk.G*fade;b+=Blob(.5f+(su-.5f)*(1f-gk.Fringe),.5f+(sv-.5f)*(1f-gk.Fringe),2)*gk.B*fade;}
-   if(haloGain>0){var hx=(u-.5f)*aspect;var hy=v-.5f;var radius=MathF.Sqrt(hx*hx+hy*hy);var blobs=2f*MathF.PI*radius/(2f*GhostRadius*aspect);
-    for(var c=0;c<3;c++){var rr=radius*(1f+(1-c)*HaloFringe);float sum=0;foreach(var d in HaloDirections)sum+=Blob(.5f+d.X*rr/aspect,.5f+d.Y*rr,c);var h=sum/HaloTaps*blobs*HaloGain*haloGain;if(c==0)r+=h;else if(c==1)g+=h;else b+=h;}}
+   if(haloGain>0)
+   {
+    // The halo reads the aperture image a fixed distance toward the frame centre, a little further for red than for blue.
+    var cx=(.5f-u)*aspect;var cy=.5f-v;var length=Math.Max(MathF.Sqrt(cx*cx+cy*cy),1e-5f);var hx=cx/length;var hy=cy/length;
+    for(var c=0;c<3;c++){var reach=HaloRadius*(1f+(1-c)*HaloFringe);var h=Blob(u+hx*reach/aspect,v+hy*reach,c)*HaloGain*haloGain;if(c==0)r+=h;else if(c==1)g+=h;else b+=h;}
+   }
    var o=(j*qw+i)*4;ghost[o]=r;ghost[o+1]=g;ghost[o+2]=b;ghost[o+3]=1;}});
-  // 5. streak: vertical pre-filter, then the line integral along the row
+  // 5. streak: a Gaussian across the rows, then the line integral along the row
   var streak=new float[qw*qh*4];
   if(s.FlareStreak>0)
   {
@@ -258,20 +278,21 @@ static class LensFlareMath
    Parallel.For(0,qh,j=>{Span<float> t=stackalloc float[4];for(var i=0;i<qw;i++){float r=0,g=0,b=0;for(var k=0;k<filter.Offsets.Length;k++){Bilinear(source,qw,qh,(i+.5f)/qw,(j+.5f+filter.Offsets[k])/qh,t);r+=t[0]*filter.Weights[k];g+=t[1]*filter.Weights[k];b+=t[2]*filter.Weights[k];}var o=(j*qw+i)*4;pre[o]=r;pre[o+1]=g;pre[o+2]=b;pre[o+3]=1;}});
    var weights=StreakWeights(qw,s.FlareStreakLength);var tint=StreakTints[s.FlareStreakTint];var gain=(float)s.FlareStreak;
    Parallel.For(0,qh,j=>{for(var i=0;i<qw;i++){float r=0,g=0,b=0;for(var x=0;x<qw;x++){var w=weights[Math.Abs(x-i)];if(w==0)continue;var k=(j*qw+x)*4;r+=pre[k]*w;g+=pre[k+1]*w;b+=pre[k+2]*w;}
-    var l=Luma(r,g,b)*1.7f;r+=(tint.R*l-r)*.85f;g+=(tint.G*l-g)*.85f;b+=(tint.B*l-b)*.85f;var o=(j*qw+i)*4;streak[o]=(1f-MathF.Exp(-StreakGain*r))*gain;streak[o+1]=(1f-MathF.Exp(-StreakGain*g))*gain;streak[o+2]=(1f-MathF.Exp(-StreakGain*b))*gain;streak[o+3]=1;}});
+    var l=Luma(r,g,b);float tr=StreakGain*(r*StreakOwn+tint.R*l*StreakTinted),tg=StreakGain*(g*StreakOwn+tint.G*l*StreakTinted),tb=StreakGain*(b*StreakOwn+tint.B*l*StreakTinted);
+    var o=(j*qw+i)*4;streak[o]=tr/(1f+tr)*gain;streak[o+1]=tg/(1f+tg)*gain;streak[o+2]=tb/(1f+tb)*gain;streak[o+3]=1;}});
   }
-  // 6. budget: full while little of the frame is near white; a visible sun keeps it
-  float area=0;Span<float> q=stackalloc float[4];for(var y=0;y<16;y++)for(var x=0;x<16;x++){Bilinear(bright,qw,qh,(x+.5f)/16f,(y+.5f)/16f,q);area+=Smooth(BudgetLo,BudgetHi,q[3]);}area/=256f;
-  var budget=MathF.Pow(Math.Clamp(BudgetArea/Math.Max(area,1e-9f),0f,1f),BudgetPow);if(sun is {Visibility:>0} visible&&sunStrength>0)budget=Math.Max(budget,visible.Visibility);
+  // 6. limiter: the flare is full in a dark frame and falls to BudgetFloor as the average of the frame gets bright; a visible sun keeps it
+  float mean=0;Span<float> q=stackalloc float[4];for(var y=0;y<8;y++)for(var x=0;x<8;x++){Bilinear(bright,qw,qh,(x+.5f)/8f,(y+.5f)/8f,q);mean+=q[3];}mean/=64f;
+  var budget=Math.Clamp((BudgetHigh-mean)/(BudgetHigh-BudgetLow),BudgetFloor,1f);if(sun is {Visibility:>0} visible&&sunStrength>0)budget=Math.Max(budget,visible.Visibility);
   return new(qw,qh,ghost,streak,s.ClassicFlare?1f:budget,bright,source);
  }
- // Screen blend of the saturated flare onto a display-space colour.
+ // Screen blend of the compressed flare onto a display-space colour.
  internal static (float R,float G,float B) Composite(Maps maps,float u,float v,float r,float g,float b,CompositionSettings s,Span<float> scratch)
  {
   var tint=Tints[s.FlareTint];var gain=CompositeGain(s)*maps.Budget;
   Bilinear(maps.Ghost,maps.WorkWidth,maps.WorkHeight,u,v,scratch);float gr=scratch[0]*tint.R,gg=scratch[1]*tint.G,gb=scratch[2]*tint.B;
   Bilinear(maps.Streak,maps.WorkWidth,maps.WorkHeight,u,v,scratch);
-  var fr=1f-MathF.Exp(-Math.Max((gr+scratch[0])*gain,0f));var fg=1f-MathF.Exp(-Math.Max((gg+scratch[1])*gain,0f));var fb=1f-MathF.Exp(-Math.Max((gb+scratch[2])*gain,0f));
+  float xr=Math.Max((gr+scratch[0])*gain,0f),xg=Math.Max((gg+scratch[1])*gain,0f),xb=Math.Max((gb+scratch[2])*gain,0f);float fr=xr/(1f+xr),fg=xg/(1f+xg),fb=xb/(1f+xb);
   return(1f-(1f-r)*(1f-fr),1f-(1f-g)*(1f-fg),1f-(1f-b)*(1f-fb));
  }
 }

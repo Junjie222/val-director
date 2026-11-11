@@ -31,21 +31,22 @@ sealed partial class GpuWorldRenderer
   """;
  const string FxBright="""
   uniform ivec2 uWork;uniform float uThreshold,uFlareWhite;uniform int uClassic;
-  // Over White world the map is paper, not light: a neutral pixel stops counting as a flare source as White world rises (LensFlareMath.WhiteWorldGate).
+  // The share of a pixel's light above the threshold (LensFlareMath.Gate). Over White world the map is paper, not light: a neutral
+  // pixel stops counting as a flare source as White world rises (LensFlareMath.WhiteWorldGate).
+  float gate(float lum){return clamp((lum-uThreshold)/((1.0-uThreshold)*max(lum,1e-4)+1e-4),0.0,1.0);}
   void main(){ivec2 q=ivec2(gl_FragCoord.xy);ivec2 xs=cell(q.x,uWork.x,uSrcSize.x);ivec2 ys=cell(q.y,uWork.y,uSrcSize.y);float r=0.0,g=0.0,b=0.0,l=0.0;
-   for(int y=ys.x;y<ys.y;y++)for(int x=xs.x;x<xs.y;x++){vec3 raw=srcLin(x,y);vec3 c=uClassic!=0?raw*4.0:gradeF(raw);float lum=luma(c);float gate=sstep(uThreshold,1.05,lum);if(uFlareWhite>0.0){float mx=max(raw.r,max(raw.g,raw.b)),mn=min(raw.r,min(raw.g,raw.b));gate*=1.0-uFlareWhite*(1.0-sstep(0.08,0.25,mx>1e-4?(mx-mn)/mx:0.0));}r+=c.r*gate;g+=c.g*gate;b+=c.b*gate;l+=lum;}
+   for(int y=ys.x;y<ys.y;y++)for(int x=xs.x;x<xs.y;x++){vec3 raw=srcLin(x,y);vec3 c=uClassic!=0?raw*3.0:gradeF(raw);float lum=luma(c);float pass=gate(lum);if(uFlareWhite>0.0){float mx=max(raw.r,max(raw.g,raw.b)),mn=min(raw.r,min(raw.g,raw.b));pass*=1.0-uFlareWhite*(1.0-sstep(0.08,0.25,mx>1e-4?(mx-mn)/mx:0.0));}r+=c.r*pass;g+=c.g*pass;b+=c.b*pass;l+=lum;}
    float n=float((ys.y-ys.x)*(xs.y-xs.x));outColor=vec4(r/n,g/n,b/n,l/n);}
   """;
  const string FxSource="""
   uniform sampler2D uBright;uniform ivec2 uWork;uniform float uAspect,uSunStrength;uniform vec3 uSun;uniform vec2 uRing[16];
-  float border(vec2 uv){return sstep(0.0,0.05,min(uv.x,1.0-uv.x)*uAspect)*sstep(0.0,0.05,min(uv.y,1.0-uv.y));}
-  void main(){ivec2 q=ivec2(gl_FragCoord.xy);float peak=0.0;for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++)peak=max(peak,texelFetch(uBright,clamp(q+ivec2(x,y),ivec2(0),uWork-1),0).a);
-   float u=(float(q.x)+0.5)/float(uWork.x);float v=(float(q.y)+0.5)/float(uWork.y);float isoR=0.045*float(uWork.y);float wideR=0.13*float(uWork.y);float ring=0.0,wide=0.0;
-   for(int k=0;k<16;k++){vec2 d=uRing[k];float l=bil(uBright,uWork,vec2(u+d.x*isoR/float(uWork.x),v+d.y*isoR/float(uWork.y))).a;ring+=sstep(peak-0.06-0.06,peak-0.06,l);
-    l=bil(uBright,uWork,vec2(u+d.x*wideR/float(uWork.x),v+d.y*wideR/float(uWork.y))).a;wide+=sstep(peak*0.75,peak*0.95,l);}
-   float iso=(1.0-sstep(0.04,0.2,ring/16.0))*(1.0-sstep(0.3,0.7,wide/16.0));vec4 b=texelFetch(uBright,q,0);float flo=sstep(0.1,0.3,luma(b.rgb));float keep=iso*flo*border(vec2(u,v));
-   float sr=b.r*keep,sg=b.g*keep,sb=b.b*keep;
-   if(uSun.z>0.0&&uSunStrength>0.0){float dx=(u-uSun.x)*uAspect;float dy=v-uSun.y;float blob=exp(-(dx*dx+dy*dy)/(2.0*0.012*0.012))*uSun.z*uSunStrength;sr+=blob;sg+=0.96*blob;sb+=0.9*blob;}
+  float edge(vec2 uv){float a=clamp(min(uv.x,1.0-uv.x)*uAspect/0.06,0.0,1.0);float b=clamp(min(uv.y,1.0-uv.y)/0.06,0.0,1.0);return a*a*b*b;}
+  void main(){ivec2 q=ivec2(gl_FragCoord.xy);vec4 own=texelFetch(uBright,q,0);float u=(float(q.x)+0.5)/float(uWork.x);float v=(float(q.y)+0.5)/float(uWork.y);
+   float nearR=0.035*float(uWork.y);float farR=0.11*float(uWork.y);float nearPeak=0.0,farMean=0.0;
+   for(int k=0;k<16;k++){vec2 d=uRing[k];nearPeak=max(nearPeak,bil(uBright,uWork,vec2(u+d.x*nearR/float(uWork.x),v+d.y*nearR/float(uWork.y))).a);farMean+=bil(uBright,uWork,vec2(u+d.x*farR/float(uWork.x),v+d.y*farR/float(uWork.y))).a;}
+   float centre=max(own.a,1e-4);float compact=clamp((own.a-nearPeak)/(centre*0.35),0.0,1.0);float alone=clamp((own.a-farMean/16.0)/(centre*0.5),0.0,1.0);float lit=clamp((luma(own.rgb)-0.05)/0.2,0.0,1.0);float keep=compact*alone*lit*edge(vec2(u,v));
+   float sr=own.r*keep,sg=own.g*keep,sb=own.b*keep;
+   if(uSun.z>0.0&&uSunStrength>0.0){float dx=(u-uSun.x)*uAspect;float dy=v-uSun.y;float disc=exp(-(dx*dx+dy*dy)/(2.0*0.010*0.010))*uSun.z*uSunStrength;sr+=disc;sg+=0.95*disc;sb+=0.88*disc;}
    outColor=vec4(sr,sg,sb,1.0);}
   """;
  const string FxHalf="""
@@ -54,19 +55,19 @@ sealed partial class GpuWorldRenderer
   """;
  const string FxBlob="""
   uniform sampler2D uMap,uKernel;uniform ivec2 uBlobSize;uniform int uHalf;
-  void main(){ivec2 q=ivec2(gl_FragCoord.xy);float r=0.0,g=0.0,b=0.0,ws=0.0;int size=2*uHalf+1;
+  void main(){ivec2 q=ivec2(gl_FragCoord.xy);float r=0.0,g=0.0,b=0.0,ws=0.0;
    for(int y=-uHalf;y<=uHalf;y++)for(int x=-uHalf;x<=uHalf;x++){float wt=texelFetch(uKernel,ivec2(x+uHalf,y+uHalf),0).r;if(wt<=0.0)continue;vec4 c=texelFetch(uMap,clamp(q+ivec2(x,y),ivec2(0),uBlobSize-1),0);r+=c.r*wt;g+=c.g*wt;b+=c.b*wt;ws+=wt;}
-   outColor=vec4(1.0-exp(-50.0*r/ws),1.0-exp(-50.0*g/ws),1.0-exp(-50.0*b/ws),1.0);}
+   float mr=40.0*r/ws,mg=40.0*g/ws,mb=40.0*b/ws;outColor=vec4(mr/(1.0+mr),mg/(1.0+mg),mb/(1.0+mb),1.0);}
   """;
  const string FxGhost="""
-  uniform sampler2D uBlob;uniform ivec2 uWork,uBlobSize;uniform float uAspect,uHalo;uniform int uGhostCount;uniform float uGhostScale[8],uGhostFringe[8];uniform vec3 uGhostTint[8];uniform vec2 uHaloDir[64];
-  float border(float bu,float bv){return sstep(0.0,0.05,min(bu,1.0-bu)*uAspect)*sstep(0.0,0.05,min(bv,1.0-bv));}
-  float blob(float bu,float bv,int c){return bil(uBlob,uBlobSize,vec2(bu,bv))[c]*border(bu,bv);}
+  uniform sampler2D uBlob;uniform ivec2 uWork,uBlobSize;uniform float uAspect,uHalo;uniform int uGhostCount;uniform float uGhostScale[8],uGhostFringe[8];uniform vec3 uGhostTint[8];
+  float edge(float bu,float bv){float a=clamp(min(bu,1.0-bu)*uAspect/0.06,0.0,1.0);float b=clamp(min(bv,1.0-bv)/0.06,0.0,1.0);return a*a*b*b;}
+  float blob(float bu,float bv,int c){return bil(uBlob,uBlobSize,vec2(bu,bv))[c]*edge(bu,bv);}
   void main(){ivec2 q=ivec2(gl_FragCoord.xy);float u=(float(q.x)+0.5)/float(uWork.x);float v=(float(q.y)+0.5)/float(uWork.y);float r=0.0,g=0.0,b=0.0;
-   for(int k=0;k<8;k++){if(k>=uGhostCount)break;float scale=uGhostScale[k];float fr=uGhostFringe[k];vec3 t=uGhostTint[k];float su=0.5+(u-0.5)/scale;float sv=0.5+(v-0.5)/scale;float dx=(su-0.5)*uAspect;float dy=sv-0.5;float fade=1.0-0.7*sstep(0.4,1.1,sqrt(dx*dx+dy*dy));
+   for(int k=0;k<8;k++){if(k>=uGhostCount)break;float scale=uGhostScale[k];float fr=uGhostFringe[k];vec3 t=uGhostTint[k];float su=0.5+(u-0.5)/scale;float sv=0.5+(v-0.5)/scale;float dx=(su-0.5)*uAspect;float dy=sv-0.5;float fade=1.0/(1.0+3.0*(dx*dx+dy*dy));
     r+=blob(0.5+(su-0.5)*(1.0+fr),0.5+(sv-0.5)*(1.0+fr),0)*t.r*fade;g+=blob(su,sv,1)*t.g*fade;b+=blob(0.5+(su-0.5)*(1.0-fr),0.5+(sv-0.5)*(1.0-fr),2)*t.b*fade;}
-   if(uHalo>0.0){float hx=(u-0.5)*uAspect;float hy=v-0.5;float radius=sqrt(hx*hx+hy*hy);float blobs=2.0*3.14159274*radius/(2.0*0.04*uAspect);
-    for(int c=0;c<3;c++){float rr=radius*(1.0+float(1-c)*0.02);float sum=0.0;for(int j=0;j<64;j++){vec2 d=uHaloDir[j];sum+=blob(0.5+d.x*rr/uAspect,0.5+d.y*rr,c);}float h=sum/64.0*blobs*0.25*uHalo;if(c==0)r+=h;else if(c==1)g+=h;else b+=h;}}
+   if(uHalo>0.0){float cx=(0.5-u)*uAspect;float cy=0.5-v;float len=max(sqrt(cx*cx+cy*cy),1e-5);float hx=cx/len;float hy=cy/len;
+    for(int c=0;c<3;c++){float reach=0.42*(1.0+float(1-c)*0.03);float h=blob(u+hx*reach/uAspect,v+hy*reach,c)*0.3*uHalo;if(c==0)r+=h;else if(c==1)g+=h;else b+=h;}}
    outColor=vec4(r,g,b,1.0);}
   """;
  const string FxPrefilter="""
@@ -76,12 +77,12 @@ sealed partial class GpuWorldRenderer
  const string FxStreak="""
   uniform sampler2D uMap,uWeightsTex;uniform ivec2 uWork;uniform vec3 uTint;uniform float uStreak;
   void main(){ivec2 q=ivec2(gl_FragCoord.xy);float r=0.0,g=0.0,b=0.0;for(int x=0;x<uWork.x;x++){float w=texelFetch(uWeightsTex,ivec2(abs(x-q.x),0),0).r;if(w==0.0)continue;vec4 c=texelFetch(uMap,ivec2(x,q.y),0);r+=c.r*w;g+=c.g*w;b+=c.b*w;}
-   float l=luma(vec3(r,g,b))*1.7;r+=(uTint.r*l-r)*0.85;g+=(uTint.g*l-g)*0.85;b+=(uTint.b*l-b)*0.85;outColor=vec4((1.0-exp(-260.0*r))*uStreak,(1.0-exp(-260.0*g))*uStreak,(1.0-exp(-260.0*b))*uStreak,1.0);}
+   float l=luma(vec3(r,g,b));float tr=220.0*(r*0.2+uTint.r*l*1.12),tg=220.0*(g*0.2+uTint.g*l*1.12),tb=220.0*(b*0.2+uTint.b*l*1.12);outColor=vec4(tr/(1.0+tr)*uStreak,tg/(1.0+tg)*uStreak,tb/(1.0+tb)*uStreak,1.0);}
   """;
  const string FxBudget="""
   uniform sampler2D uBright;uniform ivec2 uWork;uniform float uSunVisibility;uniform int uClassic;
-  void main(){float area=0.0;for(int y=0;y<16;y++)for(int x=0;x<16;x++)area+=sstep(0.75,0.95,bil(uBright,uWork,vec2((float(x)+0.5)/16.0,(float(y)+0.5)/16.0)).a);area/=256.0;
-   float budget=pow(clamp(0.01/max(area,1e-9),0.0,1.0),0.6);if(uSunVisibility>0.0)budget=max(budget,uSunVisibility);outColor=vec4(uClassic!=0?1.0:budget,0.0,0.0,1.0);}
+  void main(){float mean=0.0;for(int y=0;y<8;y++)for(int x=0;x<8;x++)mean+=bil(uBright,uWork,vec2((float(x)+0.5)/8.0,(float(y)+0.5)/8.0)).a;mean/=64.0;
+   float budget=clamp((0.6-mean)/(0.6-0.3),0.2,1.0);if(uSunVisibility>0.0)budget=max(budget,uSunVisibility);outColor=vec4(uClassic!=0?1.0:budget,0.0,0.0,1.0);}
   """;
  const string FxComposite="""
   uniform float uBloom,uVignette,uBarHalf,uCa;uniform vec2 uCenter;uniform int uFlare;uniform sampler2D uGhost,uStreak,uBudget;uniform ivec2 uWork;uniform vec3 uFlareTint;uniform float uFlareGain;
@@ -96,7 +97,7 @@ sealed partial class GpuWorldRenderer
    float nx=(float(x)+0.5)*2.0/float(uSrcSize.x)-1.0;float nyf=(float(y)+0.5)*2.0/float(uSrcSize.y)-1.0;float shade=clamp(1.0-uVignette*(nx*nx+nyf*nyf)*0.6,0.0,1.0);
    vec3 d=vec3(encode(c.r*shade),encode(c.g*shade),encode(c.b*shade));
    if(uFlare!=0){float gain=uFlareGain*texelFetch(uBudget,ivec2(0),0).r;vec2 uv=vec2((float(x)+0.5)/float(uSrcSize.x),(float(y)+0.5)/float(uSrcSize.y));vec4 gh=bil(uGhost,uWork,uv);vec4 st=bil(uStreak,uWork,uv);
-    float fr=1.0-exp(-max((gh.r*uFlareTint.r+st.r)*gain,0.0));float fg=1.0-exp(-max((gh.g*uFlareTint.g+st.g)*gain,0.0));float fb=1.0-exp(-max((gh.b*uFlareTint.b+st.b)*gain,0.0));d=vec3(1.0-(1.0-d.r)*(1.0-fr),1.0-(1.0-d.g)*(1.0-fg),1.0-(1.0-d.b)*(1.0-fb));}
+    float xr=max((gh.r*uFlareTint.r+st.r)*gain,0.0),xg=max((gh.g*uFlareTint.g+st.g)*gain,0.0),xb=max((gh.b*uFlareTint.b+st.b)*gain,0.0);float fr=xr/(1.0+xr),fg=xg/(1.0+xg),fb=xb/(1.0+xb);d=vec3(1.0-(1.0-d.r)*(1.0-fr),1.0-(1.0-d.g)*(1.0-fg),1.0-(1.0-d.b)*(1.0-fb));}
    outColor=vec4(d,alpha);}
   """;
  const string FxGrain="""

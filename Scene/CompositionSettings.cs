@@ -124,11 +124,11 @@ sealed record CompositionSettings
  // 0 preserves the existing graded-light response; 1 is the exposure-independent Classic response.
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public int FlareModel {get;init;}
  public double FlareIntensity {get;init;}=1;
- public double FlareThreshold {get;init;}=.85;
- public int FlareGhosts {get;init;}=5;
- public double FlareHalo {get;init;}=.5;
- public double FlareStreak {get;init;}=.8;
- public double FlareStreakLength {get;init;}=.6;
+ public double FlareThreshold {get;init;}=.88;
+ public int FlareGhosts {get;init;}=4;
+ public double FlareHalo {get;init;}=.4;
+ public double FlareStreak {get;init;}=.6;
+ public double FlareStreakLength {get;init;}=.5;
  public double FlareStreakThickness {get;init;}=1;
  public double FlareSun {get;init;}=1;
  public int FlareTint {get;init;}
@@ -215,9 +215,9 @@ sealed record CompositionSettings
   Range(NoiseThreshold,.001,.1,nameof(NoiseThreshold));if(MinimumSamples is <8 or >128)throw new InvalidDataException("Minimum samples must be 8–128.");
   Range(AutoExposureSpeed,.05,30,nameof(AutoExposureSpeed));Range(AutoExposureCompensation,-4,4,nameof(AutoExposureCompensation));
   Range(GrainAmount,0,1,nameof(GrainAmount));Range(GrainSizePx,.5,6,nameof(GrainSizePx));if(GrainSeed is <0 or >99999)throw new InvalidDataException("Invalid composition GrainSeed.");Range(ChromaticAberration,0,1,nameof(ChromaticAberration));
-  Range(FlareIntensity,0,2,nameof(FlareIntensity));Range(FlareThreshold,.75,1,nameof(FlareThreshold));if(FlareGhosts is <0 or >LensFlareMath.MaxGhosts)throw new InvalidDataException("Invalid composition FlareGhosts.");
+  Range(FlareIntensity,0,2,nameof(FlareIntensity));Range(FlareThreshold,.5,1,nameof(FlareThreshold));if(FlareGhosts is <0 or >LensFlareMath.MaxGhosts)throw new InvalidDataException("Invalid composition FlareGhosts.");
   if(FlareModel is <0 or >1)throw new InvalidDataException("Invalid composition FlareModel.");
-  Range(FlareHalo,0,2,nameof(FlareHalo));Range(FlareStreak,0,3,nameof(FlareStreak));Range(FlareStreakLength,.05,1,nameof(FlareStreakLength));Range(FlareStreakThickness,.1,8,nameof(FlareStreakThickness));Range(FlareSun,0,2,nameof(FlareSun));
+  Range(FlareHalo,0,2,nameof(FlareHalo));Range(FlareStreak,0,4,nameof(FlareStreak));Range(FlareStreakLength,.05,1.5,nameof(FlareStreakLength));Range(FlareStreakThickness,.1,8,nameof(FlareStreakThickness));Range(FlareSun,0,2,nameof(FlareSun));
   if(FlareTint<0||FlareTint>=LensFlareMath.Tints.Length)throw new InvalidDataException("Invalid composition FlareTint.");if(FlareStreakTint<0||FlareStreakTint>=LensFlareMath.StreakTints.Length)throw new InvalidDataException("Invalid composition FlareStreakTint.");
   Range(CloudCoverage,0,1,nameof(CloudCoverage));Range(CloudBaseM,50,5000,nameof(CloudBaseM));Range(CloudWindSpeed,0,60,nameof(CloudWindSpeed));Range(CloudWindDirection,-180,180,nameof(CloudWindDirection));Range(CloudSoftness,0,1,nameof(CloudSoftness));Range(CloudShadows,0,1,nameof(CloudShadows));
   Range(Night,0,1,nameof(Night));Range(Stars,0,1,nameof(Stars));Range(MoonSize,.5,8,nameof(MoonSize));if(Weather is <0 or >1)throw new InvalidDataException("Invalid composition Weather.");
