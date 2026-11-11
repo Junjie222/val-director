@@ -1,0 +1,501 @@
+"""Pinned producer recipe and checkpoint provenance for native replay preparation."""
+# Embedded Python does not add a script directory to its isolated search path.
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parent))
+
+from contextlib import contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import time
+import uuid
+
+from build_stream_abilities import validate_evidence as validate_typed_abilities
+from build_stream_abilities_layer import (WITNESSES as ABILITY_WITNESSES, validate_layer as validate_abilities,
+                                          validate_presentation as validate_ability_presentation)
+from build_stream_movement_state import validate_layer as validate_movement
+from build_stream_recorded_effects import validate_layer as validate_recorded_effects
+
+MIB = 1 << 20
+OUTPUT_LIMIT = 1 << 30
+SOURCE_LIMIT = 256 * MIB
+DOTNET_EPOCH = 621355968000000000
+PREPARED_SCHEMA = 'mvm-replay-prepared-match-2'
+RECIPE_ABI = 'mvm-replay-prepared-recipe-4'
+PRODUCER_SCRIPTS = ('prepare_match.py', 'demo_inventory.py', 'envelope_events.py',
+                    'build_stream_match.py', 'validate_stream_match.py',
+                    'build_stream_weapon_state.py', 'build_stream_recorded_effects.py', 'build_stream_movement_state.py', 'native_weapon_states.py', 'build_stream_abilities.py',
+                    'build_stream_abilities_layer.py')
+ABILITIES_RECEIPT = 'typed-abilities/manifest.json'
+ABILITIES_EVIDENCE = 'typed-abilities/typed-ability-observations.json'
+MOVEMENT_LAYER = 'movement/movement-state-data.json'
+MOVEMENT_RECEIPT = 'movement/manifest.json'
+FXC_RECEIPT = 'recorded-effects/manifest.json'
+FXC_PREPARED_LAYER = 'recorded-effects/recorded-effects.json'
+ABILITY_LAYER_RECEIPT = 'ability-layer/manifest.json'
+ABILITY_LAYER = 'ability-layer/ability-data.json'
+ABILITY_LAYER_EVIDENCE = ('ability-layer/ability-port-audit.json', 'ability-layer/ability-reduction-evidence.json')
+ABILITY_PRESENTATION = 'ability-layer/ability_presentation/ability-presentation.json'
+ABILITY_PRESENTATION_FILES = (ABILITY_PRESENTATION,
+                              *('ability-layer/ability_presentation/' + name for name in ABILITY_WITNESSES))
+
+
+def need(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def sha(path):
+    digest = hashlib.sha256()
+    with Path(path).open('rb') as stream:
+        for block in iter(lambda: stream.read(MIB), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def load(path):
+    return json.loads(Path(path).read_text(encoding='utf-8-sig'))
+
+
+def prepared_recipe(tools):
+    """Project the full toolchain pins only after all pinned bytes are verified."""
+    files = sorted((pin for pin in tools['files']
+                    if pin['path'] in PRODUCER_SCRIPTS or pin['path'].startswith('decoder/')),
+                   key=lambda pin: pin['path'])
+    need(set(PRODUCER_SCRIPTS).issubset(pin['path'] for pin in files), 'prepared recipe lacks required scripts')
+    return {'abi': RECIPE_ABI, 'python_sha256': tools['python']['sha256'], 'files': files}
+
+
+def recipe_digest(recipe):
+    return hashlib.sha256(json.dumps(recipe, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
+def atomic_json(path, value):
+    path = Path(path)
+    pending = path.with_name(path.name + '.pending')
+    with pending.open('w', encoding='utf-8', newline='\n') as stream:
+        json.dump(value, stream, indent=1, ensure_ascii=True, allow_nan=False)
+        stream.write('\n')
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(pending, path)
+
+
+def bounded(path, root):
+    path, root = Path(path).resolve(), Path(root).resolve()
+    need(path.is_relative_to(root), 'path escape outside workspace: ' + str(path))
+    return path
+
+
+def relative_file(root, relative):
+    need(isinstance(relative, str) and relative and not Path(relative).is_absolute(), 'relative path escape')
+    return bounded(Path(root) / relative, root)
+
+
+def verify_source(request):
+    path = Path(request['source_file'])
+    before = path.stat()
+    need(0 < before.st_size <= SOURCE_LIMIT and before.st_size == request['source_bytes'], 'source changed or exceeds 256 MiB')
+    if request.get('source_modified_utc_ticks') is not None:
+        need(before.st_mtime_ns // 100 + DOTNET_EPOCH == request['source_modified_utc_ticks'], 'source changed (modified time)')
+    need(sha(path) == request['source_sha256'], 'source changed (SHA-256)')
+    after = path.stat()
+    need((before.st_size, before.st_mtime_ns) == (after.st_size, after.st_mtime_ns), 'source changed while hashing')
+
+
+def verify_export(export, request):
+    outcome, manifest = load(export / 'run-result.json'), load(export / 'manifest.json')
+    need(outcome.get('status') == 'completed', 'decoder process did not complete')
+    need(manifest.get('schema_version') in (8, 9) and manifest.get('parse_status') == 'completed', 'parser did not complete a supported schema 8 or 9 traversal')
+    need(manifest.get('total_diagnostic_count') == 0, 'parser diagnostics are not zero')
+    need(manifest.get('source_sha256') == request['source_sha256'] and
+         manifest.get('source_size_bytes') == request['source_bytes'] and
+         outcome.get('source_sha256') == request['source_sha256'], 'decoder source identity mismatch')
+    return manifest
+
+
+def map_identity(metadata):
+    packages = set()
+    for level in metadata.get('levels', []):
+        package = level.get('package', '')
+        match = re.fullmatch(r'/Game/Maps/([A-Za-z0-9_]+)/\1(?:\.\1)?', package)
+        if match:
+            packages.add((package.split('.')[0], match.group(1)))
+    need(len(packages) == 1, 'unsupported map layout: no unique native main map package')
+    return next(iter(packages))
+
+
+def verify_desktop_sizes(match, weapon=None):
+    for name, maximum, strict in [('match-data.json', 8*MIB, False), ('player-tracks.bin', 64*MIB, False),
+                                  ('gunfire.json', 16*MIB, True), ('manifest.json', MIB, False)]:
+        size = (match / name).stat().st_size
+        need(size >= 2 and (size < maximum if strict else size <= maximum), 'desktop byte limit exceeded: ' + name)
+    if weapon is not None:
+        need(2 <= weapon.stat().st_size < 32*MIB, 'desktop byte limit exceeded: weapon-state-data.json')
+
+def prepared_recorded_effects(directory, pins, match, exported):
+    fxc_pins = {name for name in pins if name.startswith('recorded-effects/')}
+    if not fxc_pins:
+        need(not (directory/'recorded-effects').exists(), 'recorded-effects checkpoint is unpinned')
+        return None
+    need(FXC_RECEIPT in fxc_pins and fxc_pins <= {FXC_RECEIPT, FXC_PREPARED_LAYER},
+         'recorded-effects checkpoint pins are incomplete or unknown')
+    receipt_path = relative_file(directory, FXC_RECEIPT)
+    need(2 <= receipt_path.stat().st_size <= MIB, 'recorded-effects receipt byte limit exceeded')
+    receipt = load(receipt_path)
+    need(receipt.get('schema') == 'mvm-source-recorded-effects-manifest-1' and
+         receipt.get('source_replay_sha256') == match['source_replay_sha256'] and
+         receipt.get('duration_ms') == match['duration_ms'] and receipt.get('replay_build') == match['replay_build'] and
+         receipt.get('parser_schema_version') == exported['schema_version'], 'recorded-effects receipt source identity mismatch')
+    inputs = receipt['inputs']
+    need(inputs['match_sha256'] == pins['match/match-data.json']['sha256'] and
+         inputs['export_manifest_sha256'] == pins['export/manifest.json']['sha256'], 'recorded-effects receipt input pins mismatch')
+    counts = receipt.get('counts')
+    need(isinstance(counts, dict) and all(type(n) is int and n >= 0 for n in counts.values()),
+         'recorded-effects receipt counts are invalid')
+    events = inputs['events']
+    need(isinstance(events, dict) and type(events.get('completed')) is bool,
+         'recorded-effects receipt traversal state is invalid')
+    if events['completed']:
+        need(events.get('events') == exported['counts']['events'] and
+             type(events.get('uncompressed_bytes')) is int and events['uncompressed_bytes'] > 0 and
+             all(isinstance(events.get(key), str) and re.fullmatch('[0-9a-f]{64}', events[key])
+                 for key in ('uncompressed_sha256', 'file_sha256')), 'recorded-effects receipt traversal pins are invalid')
+    layer_path = directory/FXC_PREPARED_LAYER
+    if receipt.get('status') == 'withheld':
+        need(FXC_PREPARED_LAYER not in fxc_pins and 'output' not in receipt and not layer_path.exists() and
+             counts.get('effects', 0) == 0 and counts.get('resources', 0) == 0 and
+             isinstance(receipt.get('reason'), str) and 0 < len(receipt['reason']) <= 512,
+             'withheld recorded-effects checkpoint declares an invalid layer')
+        return receipt
+    need(receipt.get('status') == 'reduced' and FXC_PREPARED_LAYER in fxc_pins and events['completed'],
+         'recorded-effects receipt lacks complete source traversal')
+    output, pin = receipt['output'], pins[FXC_PREPARED_LAYER]
+    need(output.get('file') == 'recorded-effects.json' and output.get('sha256') == pin['sha256'] and
+         output.get('bytes') == pin['bytes'], 'recorded-effects receipt output pin mismatch')
+    actual = validate_recorded_effects(layer_path, match, match_sha256=pins['match/match-data.json']['sha256'])
+    need(all(counts.get(key) == n for key, n in actual.items()) and actual['resources'] == 0,
+         'recorded-effects checkpoint counts mismatch')
+    return receipt
+
+
+def verify_prepared(directory, request, recipe):
+    receipt_path = relative_file(directory, 'prepared-match.json')
+    with receipt_path.open('rb') as stream:
+        raw = stream.read(MIB + 1)
+    need(2 <= len(raw) <= MIB, 'prepared match receipt byte limit exceeded')
+    receipt = json.loads(raw.decode('utf-8-sig'))
+    need(isinstance(receipt, dict) and receipt.get('schema') == PREPARED_SCHEMA,
+         'unsupported prepared match schema')
+    for key in ('source_sha256', 'source_bytes'):
+        need(receipt.get(key) == request[key], 'prepared match identity mismatch: ' + key)
+    producer = receipt.get('producer_tool_version')
+    need(isinstance(producer, str) and 0 < len(producer) <= 128 and
+         receipt.get('recipe') == recipe and receipt.get('recipe_sha256') == recipe_digest(recipe),
+         'prepared match producer recipe differs')
+    files = receipt.get('files')
+    need(isinstance(files, list) and 1 <= len(files) <= 32 and
+         all(isinstance(pin, dict) and isinstance(pin.get('path'), str) for pin in files),
+         'invalid prepared match file pins')
+    pins = {pin['path']: pin for pin in files}
+    need(len(pins) == len(files), 'duplicate prepared match file pins')
+    match_outputs = ('match-data.json', 'player-tracks.bin', 'gunfire.json')
+    required = {'match/' + name for name in (*match_outputs, 'manifest.json')} | {
+        'weapon/weapon-state-data.json', 'weapon/weapon-state-summary.json', 'export/manifest.json',
+        'export/run-result.json', 'metadata/metadata.json', 'validation.json', FXC_RECEIPT, MOVEMENT_RECEIPT, 'movement/movement-observations.json', ABILITIES_RECEIPT, ABILITIES_EVIDENCE,
+        ABILITY_LAYER_RECEIPT}
+    optional = {'match/nonprimary-movement.ndjson.gz', FXC_PREPARED_LAYER, MOVEMENT_LAYER, 'movement/supplemental-layers.json',
+                ABILITY_LAYER, *ABILITY_LAYER_EVIDENCE, *ABILITY_PRESENTATION_FILES}
+    need(required <= pins.keys() <= required | optional, 'prepared match file closure differs')
+    total = 0
+    for name, pin in pins.items():
+        path = relative_file(directory, name)
+        size, digest = pin.get('bytes'), pin.get('sha256')
+        need(type(size) is int and 2 <= size <= OUTPUT_LIMIT and isinstance(digest, str) and
+             re.fullmatch('[0-9a-f]{64}', digest), 'invalid prepared match file pin')
+        total += size
+        need(total <= OUTPUT_LIMIT and path == directory/name and path.is_file() and
+             path.stat().st_size == size and sha(path) == digest, 'prepared match pin mismatch: ' + name)
+    exported = verify_export(directory/'export', request)
+    metadata = load(directory/'metadata/metadata.json')
+    need(metadata.get('source_sha256') == request['source_sha256'] and
+         metadata.get('source_size_bytes') == request['source_bytes'] and
+         metadata.get('full_parse_support_status') == 'Supported' and
+         metadata.get('replay_build') == exported.get('replay_build'), 'prepared match header identity mismatch')
+    map_identity(metadata)
+    verify_desktop_sizes(directory/'match', directory/'weapon/weapon-state-data.json')
+    validation = load(directory/'validation.json')
+    need(validation.get('schema') == 'mvm-source-match-validation-1' and
+         validation.get('status') == 'passed' and validation.get('source_sha256') == request['source_sha256'] and
+         validation.get('match_data_sha256') == pins['match/match-data.json']['sha256'] and
+         validation.get('manifest_sha256') == pins['match/manifest.json']['sha256'],
+         'prepared match validation receipt mismatch')
+    match = load(directory/'match/match-data.json')
+    need(match.get('schema') == 'mvm-match-data-1' and
+         match.get('source_replay_sha256') == request['source_sha256'] and
+         match.get('replay_build') == exported['replay_build'] and
+         match.get('duration_ms') == exported.get('duration_ms') and
+         match.get('parser_schema_version') == exported['schema_version'] and
+         match.get('parser_version') == exported['parser_version'] and len(match.get('players', [])) == 10 and
+         match.get('counts', {}).get('track_samples', 0) >= 20, 'prepared match source/roster mismatch')
+    need(receipt['agent_codes'] == sorted({p['agent_codename'] for p in match['players']}),
+         'prepared match roster mismatch')
+    expected = {pin['path']: pin['sha256'] for pin in recipe['files']}
+    match_manifest = load(directory/'match/manifest.json')
+    source = match_manifest['inputs']['replay']
+    export_pin = pins['export/manifest.json']
+    need(match_manifest.get('schema') == 'mvm-source-match-manifest-1' and
+         match_manifest.get('builder_sha256') == expected['build_stream_match.py'] and
+         source.get('sha256') == request['source_sha256'] and source.get('bytes') == request['source_bytes'] and
+         match_manifest['inputs']['manifest'].get('sha256') == export_pin['sha256'] and
+         all(match_manifest['outputs'].get(name) ==
+             {key: pins['match/' + name][key] for key in ('bytes', 'sha256')} for name in match_outputs),
+         'prepared match builder receipt differs from pinned inputs or outputs')
+    weapon = load(directory/'weapon/weapon-state-summary.json')
+    weapon_pin = pins['weapon/weapon-state-data.json']
+    need(weapon.get('schema') == 'mvm-stream-weapon-state-build-1' and
+         weapon.get('source_replay_sha256') == request['source_sha256'] and
+         weapon.get('duration_ms') == match['duration_ms'] and
+         weapon['builder'].get('sha256') == expected['build_stream_weapon_state.py'] and
+         weapon['builder'].get('dependencies') == {'native_weapon_states.py':expected['native_weapon_states.py']} and
+         weapon['inputs']['export_manifest'].get('sha256') == export_pin['sha256'] and
+         weapon['inputs']['match'].get('sha256') == pins['match/match-data.json']['sha256'] and
+         weapon['output'] == {'file': 'weapon-state-data.json', 'sha256': weapon_pin['sha256'],
+                              'bytes': weapon_pin['bytes']}, 'prepared weapon receipt differs from pinned inputs or output')
+    prepared_recorded_effects(directory, pins, match, exported)
+    prepared_movement(directory, pins, match, exported, expected)
+    prepared_typed_abilities(directory, pins, match, exported, expected)
+    prepared_ability_layer(directory, pins, match, exported, expected)
+    return receipt | {'metadata': metadata, 'duration_ms': match['duration_ms'],
+                      'manifest_sha256': hashlib.sha256(raw).hexdigest()}
+
+
+@contextmanager
+def cache_write_lock(path):
+    """Bound a short commit window. The OS releases its lock on worker exit."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open('a+b') as stream:
+        if os.name == 'nt':
+            import msvcrt
+            def lock():
+                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            def lock():
+                fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                lock()
+                break
+            except OSError:
+                need(time.monotonic() < deadline, 'waiting_for_resources: replay cache commit is busy')
+                time.sleep(.1)
+        yield
+
+
+def prepared_movement(directory, pins, match, exported, expected):
+    receipt=load(directory/MOVEMENT_RECEIPT)
+    need(receipt.get('schema') == 'mvm-movement-reduction-1' and
+         receipt.get('source_replay_sha256') == match['source_replay_sha256'] and
+         receipt.get('match_data_sha256') == pins['match/match-data.json']['sha256'] and
+         receipt.get('producer_sha256') == expected['build_stream_movement_state.py'] and
+         receipt.get('source_manifest_sha256') == pins['export/manifest.json']['sha256'], 'movement receipt identity')
+    events=receipt.get('source_events',{})
+    need(events.get('completed') is True and events.get('lines') == exported['counts']['events'] and
+         all(isinstance(events.get(k),str) and re.fullmatch('[0-9a-f]{64}',events[k]) for k in ('sha256','uncompressed_sha256')), 'movement traversal receipt')
+    evidence=pins['movement/movement-observations.json']
+    need(receipt.get('evidence') == {'file':'movement-observations.json','sha256':evidence['sha256']}, 'movement evidence pin')
+    if receipt.get('status') == 'unavailable':
+        need(isinstance(receipt.get('reasons'),list) and receipt['reasons'] and
+             MOVEMENT_LAYER not in pins and 'movement/supplemental-layers.json' not in pins and 'layer' not in receipt, 'unavailable movement declares layer')
+    else:
+        need(receipt.get('status') == 'ready' and receipt.get('reasons') == [] and MOVEMENT_LAYER in pins and
+             receipt.get('layer') == {'file':'movement-state-data.json','sha256':pins[MOVEMENT_LAYER]['sha256']} and
+             pins[MOVEMENT_LAYER]['sha256'] == evidence['sha256'], 'movement output pin')
+        need(validate_movement(directory/MOVEMENT_LAYER,match,pins['match/match-data.json']['sha256']) ==
+             {'rows':receipt.get('observed_rows')}, 'movement output counts')
+
+
+def prepared_typed_abilities(directory, pins, match, exported, expected):
+    """Keep diagnostic native observations pinned without claiming a visual layer."""
+    path = directory/ABILITIES_RECEIPT
+    need(2 <= path.stat().st_size <= MIB, 'typed ability receipt size limit')
+    receipt = load(path)
+    need(receipt.get('schema') == 'mvm-source-typed-abilities-manifest-1' and
+         receipt.get('source_replay_sha256') == match['source_replay_sha256'] and
+         receipt.get('replay_build') == match['replay_build'] and
+         receipt.get('duration_ms') == match['duration_ms'] and
+         receipt.get('parser_schema_version') == exported['schema_version'] and
+         receipt.get('producer_sha256') == expected['build_stream_abilities.py'], 'typed ability receipt identity')
+    inputs = receipt.get('inputs', {})
+    need(inputs.get('match_sha256') == pins['match/match-data.json']['sha256'] and
+         inputs.get('export_manifest_sha256') == pins['export/manifest.json']['sha256'], 'typed ability input pins')
+    events = inputs.get('events', {})
+    need(events.get('completed') is True and events.get('events') == exported['counts']['events'] and
+         type(events.get('uncompressed_bytes')) is int and events['uncompressed_bytes'] > 0 and
+         all(isinstance(events.get(key), str) and re.fullmatch('[0-9a-f]{64}', events[key])
+             for key in ('file_sha256', 'uncompressed_sha256')), 'typed ability complete traversal required')
+    pin = pins[ABILITIES_EVIDENCE]
+    need(receipt.get('output') == {'file':'typed-ability-observations.json',
+         'sha256':pin['sha256'], 'bytes':pin['bytes']}, 'typed ability evidence pin mismatch')
+    actual = validate_typed_abilities(directory/ABILITIES_EVIDENCE, match, pins['match/match-data.json']['sha256'])
+    need(receipt.get('rendering_supported') is False and receipt.get('status') in ('evidence_only', 'unavailable'),
+         'typed ability evidence cannot claim rendering support')
+    canonical = lambda value: json.dumps(value, sort_keys=True, allow_nan=False, separators=(',', ':'))
+    need(all(canonical(receipt.get(key)) == canonical(actual[key]) for key in ('status', 'rendering_supported', 'counts')),
+         'typed ability receipt counts/status mismatch')
+    return receipt
+
+
+def prepared_ability_layer(directory, pins, match, exported, expected):
+    """A reduced layer must pass its desktop contract again; a withheld one must leave no product."""
+    path = directory/ABILITY_LAYER_RECEIPT
+    need(2 <= path.stat().st_size <= MIB, 'ability layer receipt size limit')
+    receipt = load(path)
+    need(receipt.get('schema') == 'mvm-source-ability-layer-manifest-1' and
+         receipt.get('source_replay_sha256') == match['source_replay_sha256'] and
+         receipt.get('replay_build') == match['replay_build'] and
+         receipt.get('duration_ms') == match['duration_ms'] and
+         receipt.get('parser_schema_version') == exported['schema_version'] and
+         receipt.get('producer_sha256') == expected['build_stream_abilities_layer.py'], 'ability layer receipt identity')
+    inputs = receipt.get('inputs', {})
+    match_sha256 = pins['match/match-data.json']['sha256']
+    need(inputs.get('match_sha256') == match_sha256 and
+         inputs.get('export_manifest_sha256') == pins['export/manifest.json']['sha256'], 'ability layer input pins')
+    events = inputs.get('events', {})
+    need(events.get('completed') is True and events.get('events') == exported['counts']['events'] and
+         type(events.get('uncompressed_bytes')) is int and events['uncompressed_bytes'] > 0 and
+         all(isinstance(events.get(key), str) and re.fullmatch('[0-9a-f]{64}', events[key])
+             for key in ('file_sha256', 'uncompressed_sha256')), 'ability layer complete traversal required')
+    present = {name for name in pins if name.startswith('ability-layer/')}
+    reason = lambda value: isinstance(value, str) and 0 < len(value) <= 512
+    if receipt.get('status') == 'withheld':
+        need(present == {ABILITY_LAYER_RECEIPT} and reason(receipt.get('reason')) and
+             not any(key in receipt for key in ('output', 'evidence', 'counts', 'presentation')),
+             'withheld ability layer checkpoint declares a product')
+        return receipt
+    pinned = lambda name: {'file': name.removeprefix('ability-layer/'), 'sha256': pins[name]['sha256'],
+                           'bytes': pins[name]['bytes']}
+    need(receipt.get('status') == 'reduced' and {ABILITY_LAYER, *ABILITY_LAYER_EVIDENCE} <= present and
+         receipt.get('output') == pinned(ABILITY_LAYER) and
+         receipt.get('evidence') == [pinned(name) for name in ABILITY_LAYER_EVIDENCE],
+         'ability layer receipt output pin mismatch')
+    canonical = lambda value: json.dumps(value, sort_keys=True, allow_nan=False, separators=(',', ':'))
+    need(canonical(receipt.get('counts')) == canonical(validate_abilities(directory/ABILITY_LAYER, match, match_sha256)),
+         'ability layer checkpoint counts mismatch')
+    audit, layer = load(directory/ABILITY_LAYER_EVIDENCE[0]), load(directory/ABILITY_LAYER)
+    need(audit.get('generator_sha256') == receipt['producer_sha256'] and
+         audit.get('source_reduction_sha256') == pins[ABILITY_LAYER_EVIDENCE[1]]['sha256'] and
+         layer.get('source_audit_sha256') == pins[ABILITY_LAYER_EVIDENCE[0]]['sha256'] and
+         layer.get('source_events_sha256') == events['uncompressed_sha256'], 'ability layer evidence chain mismatch')
+    presentation = receipt.get('presentation')
+    need(isinstance(presentation, dict), 'ability layer receipt lacks a presentation outcome')
+    supplement = present - {ABILITY_LAYER_RECEIPT, ABILITY_LAYER, *ABILITY_LAYER_EVIDENCE}
+    if presentation.get('status') == 'withheld':
+        need(not supplement and set(presentation) == {'status', 'reason'} and reason(presentation['reason']),
+             'withheld ability presentation checkpoint declares a product')
+        return receipt
+    need(presentation.get('status') == 'reduced' and supplement == set(ABILITY_PRESENTATION_FILES) and
+         presentation == pinned(ABILITY_PRESENTATION) | {'status': 'reduced', 'counts': presentation.get('counts'),
+             'witnesses': [pinned(name) for name in ABILITY_PRESENTATION_FILES[1:]]},
+         'ability presentation receipt output pin mismatch')
+    need(canonical(presentation['counts']) == canonical(validate_ability_presentation(
+        directory/ABILITY_PRESENTATION, directory/ABILITY_LAYER, match, match_sha256)),
+         'ability presentation checkpoint counts mismatch')
+    return receipt
+
+
+def save_prepared(work, destination, codes, request, recipe):
+    verify_source(request)
+    pending = destination.with_name(destination.name + '-pending-' + uuid.uuid4().hex)
+    pending.mkdir(parents=True)
+    try:
+        inputs = [(work/name, pending/name) for name in ('match', 'weapon', 'recorded-effects', 'movement', 'typed-abilities', 'ability-layer')]
+        copies = {'metadata/metadata.json': 'metadata/metadata.json', 'export/manifest.json': 'export/manifest.json',
+                  'export/run-result.json': 'export/run-result.json', 'validation.json': 'validate_match.log'}
+        size = sum(p.stat().st_size for source, _ in inputs for p in source.rglob('*') if p.is_file())
+        size += sum((work/name).stat().st_size for name in copies.values())
+        need(size + sum(p.stat().st_size for p in work.rglob('*') if p.is_file()) <= OUTPUT_LIMIT,
+             'prepared match copy would exceed 1 GiB attempt output')
+        for source, target in inputs:
+            shutil.copytree(source, target)
+        for target, source in copies.items():
+            (pending/target).parent.mkdir(exist_ok=True)
+            shutil.copyfile(work/source, pending/target)
+        receipt = dict(schema=PREPARED_SCHEMA, source_sha256=request['source_sha256'], source_bytes=request['source_bytes'],
+            producer_tool_version=request['tool_version'], recipe=recipe, recipe_sha256=recipe_digest(recipe),
+            agent_codes=codes, files=[dict(path=p.relative_to(pending).as_posix(), sha256=sha(p), bytes=p.stat().st_size)
+                                      for p in sorted(pending.rglob('*')) if p.is_file()])
+        atomic_json(pending/'prepared-match.json', receipt)
+        verified = verify_prepared(pending, request, recipe)
+        verify_source(request)
+        with cache_write_lock(destination.with_suffix('.lock')):
+            rejected = None
+            if destination.exists():
+                try:
+                    return verify_prepared(destination, request, recipe)
+                except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                    rejected = destination.with_name(destination.name + '-rejected-' + uuid.uuid4().hex)
+                    os.replace(destination, rejected)
+            try:
+                os.rename(pending, destination)
+            except BaseException:
+                if rejected is not None:
+                    os.replace(rejected, destination)
+                raise
+            return verified
+    finally:
+        if pending.exists():
+            shutil.rmtree(pending)
+
+
+def build_checkpoint(runner, prepared, root, bundle, decoder, python, request, recipe, result):
+    work = runner.work
+
+    def script(stage, name, arguments, timeout=120):
+        return runner.run(stage, [python, '-B', '-E', '-S', '-X',
+                                  'pycache_prefix=' + str(work/'tmp'), bundle/name, *arguments], timeout=timeout)
+
+    need(shutil.disk_usage(root).free >= OUTPUT_LIMIT + 128*MIB, 'waiting_for_resources: at least 1152 MiB free disk required')
+    runner.run('metadata', [decoder, 'metadata', request['source_file'], work/'metadata', 'default'], memory=800*MIB)
+    metadata=load(work/'metadata/metadata.json')
+    need(metadata['source_sha256']==request['source_sha256'] and metadata['source_size_bytes']==request['source_bytes'],'metadata source identity mismatch')
+    if metadata.get('full_parse_support_status')!='Supported':
+        result.update(status='unsupported_version',unsupported_reason=metadata.get('full_parse_unsupported_reason'))
+        runner.callback('unsupported_version',metadata.get('full_parse_unsupported_reason') or 'Installed decoder does not support this replay version')
+        return None
+    package, code = map_identity(metadata)
+    result.update(map_codename=code, map_package=package, replay_build=metadata['replay_build'])
+    runner.run('decode',[decoder,'export',request['source_file'],work/'export','default'],memory=800*MIB)
+    exported = verify_export(work/'export', request)
+    need(exported['replay_build'] == metadata['replay_build'], 'decoder replay build differs from header')
+    verify_source(request)
+    result.update(parser_completed=True,parser_diagnostics=0)
+    script('envelope','envelope_events.py',[request['source_file'],work/'envelope','--root',root])
+    script('build_match','build_stream_match.py',['--export',work/'export','--vrf',request['source_file'],
+           '--envelope-events',work/'envelope/events.ndjson','--out',work/'match'],timeout=300)
+    verify_desktop_sizes(work/'match')
+    script('validate_match','validate_stream_match.py',[work/'match','--root',root],timeout=180)
+    validation=load(work/'validate_match.log')
+    need(validation.get('status')=='passed' and validation.get('source_sha256')==request['source_sha256'],'match validator did not pass source identity')
+    match=load(work/'match/match-data.json')
+    codes=sorted({p['agent_codename'] for p in match['players']})
+    script('build_weapon_state','build_stream_weapon_state.py',['--export',work/'export','--match',
+        work/'match/match-data.json','--out',work/'weapon','--repo-root',root],timeout=180)
+    script('build_recorded_effects','build_stream_recorded_effects.py',['--export',work/'export','--match',
+        work/'match/match-data.json','--out',work/'recorded-effects'],timeout=180)
+    script('build_movement_state','build_stream_movement_state.py',['--export',work/'export','--match',
+        work/'match/match-data.json','--out',work/'movement','--root',root],timeout=180)
+    script('build_typed_abilities','build_stream_abilities.py',['--export',work/'export','--match',
+        work/'match/match-data.json','--out',work/'typed-abilities'],timeout=180)
+    script('build_ability_layer','build_stream_abilities_layer.py',['--export',work/'export','--match',
+        work/'match/match-data.json','--out',work/'ability-layer'],timeout=180)
+    verify_desktop_sizes(work/'match',work/'weapon/weapon-state-data.json')
+    receipt = save_prepared(work, prepared, codes, request, recipe)
+    runner.additional_output_bytes=sum(pin['bytes'] for pin in receipt['files'])+(prepared/'prepared-match.json').stat().st_size
+    return receipt
