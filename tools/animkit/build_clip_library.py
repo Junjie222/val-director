@@ -2,9 +2,10 @@
 
   build_clip_library.py <export-dir> <new-out-dir>
 
-Writes three new files:
+Writes four new files:
   clips-library.bin      header + float32 [frame][bone][qx,qy,qz,qw,tx,ty,tz,sx,sy,sz] blocks (bone-local, centimetres, Z-up)
   clips-library.json     index: skeleton, per-clip facts, offsets and bone masks, blend spaces, montages
+  library-manifest.json  the two files above with their hashes; the app reads the library through it
   clips-validation.json  what was checked, and every problem found
 
 Standard library only. It reads no game files, decodes no animation graph, chooses no clips and makes up no tracks: the values
@@ -201,6 +202,8 @@ def build(export, out):
     }
     def dump(name, value): (out / name).write_text(json.dumps(value, indent=1, ensure_ascii=True) + '\n', encoding='utf-8', newline='\n')
     dump('clips-library.json', index)
+    dump('library-manifest.json', {'schema': 'mvm-body-library-1', 'clips_json': {'file': 'clips-library.json', 'sha256': sha(out / 'clips-library.json')},
+                                   'clips_bin': {'file': 'clips-library.bin', 'sha256': bin_sha}})
     back = (out / 'clips-library.bin').read_bytes()
     readback = struct.unpack_from('<8sIIIIII', back, 0) == (MAGIC, VERSION, HEADER, nb, len(clips), FLOATS, 0) and all(
         hashlib.sha256(back[c['byteOffset']:c['byteOffset'] + c['byteLength']]).hexdigest() == load(export / c['sourceJson'])['Frames']['Sha256'] for c in clips)

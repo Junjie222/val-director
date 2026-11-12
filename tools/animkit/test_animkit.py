@@ -90,6 +90,8 @@ class LibraryPacker(unittest.TestCase):
             index = json.loads((out / 'clips-library.json').read_text(encoding='utf-8')); data = (out / 'clips-library.bin').read_bytes()
             self.assertEqual(struct.unpack_from('<8sIIIIII', data, 0), (b'MVMCLIPS', 1, 32, 3, 3, 10, 0))
             self.assertEqual(index['binary']['sha256'], sha(data)); self.assertEqual([c['name'] for c in index['clips']], ['Add', 'Ref', 'Run'])
+            self.assertEqual(json.loads((out / 'library-manifest.json').read_text(encoding='utf-8')), {'schema': 'mvm-body-library-1',
+                'clips_json': {'file': 'clips-library.json', 'sha256': sha((out / 'clips-library.json').read_bytes())}, 'clips_bin': {'file': 'clips-library.bin', 'sha256': sha(data)}})
             add, ref, run = index['clips']
             self.assertTrue(all(c['byteOffset'] % 16 == 0 and c['byteLength'] == c['frameCount'] * 3 * 40 for c in index['clips']))
             self.assertEqual(struct.unpack_from('<10f', data, run['byteOffset'] + 2 * 120 + 40), (0, 0, 0, 1, 2, 0, 10, 1, 1, 1))  # frame 2, bone 1

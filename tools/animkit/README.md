@@ -25,7 +25,11 @@ python animkit.py run --out <new folder>
 2. `export.job.json`: the packages chosen from that listing by folder. Nothing is hand-listed, so the job follows the build.
 3. `export`: one guarded offline export. Packages that hold no animation, or animate another skeleton (the guns' own parts),
    are recorded as skipped.
-4. `library`: `clips-library.bin`, `clips-library.json` and `clips-validation.json`.
+4. `library`: `clips-library.bin`, `clips-library.json`, `library-manifest.json` and `clips-validation.json`.
+
+To use the library, close the app and copy `clips-library.bin`, `clips-library.json` and `library-manifest.json` into
+`<app>\source-players\library\`. The app then reads the body library from there; the files it shipped with are left as they
+are, so replays prepared earlier keep opening. Deleting that folder goes back to the shipped library.
 
 The steps can be run one at a time: `animkit.py listing-job <new-file>`, `animkit.py jobs <listing.json> <new-file>`,
 `build_clip_library.py <export-dir> <new-out-dir>`.

@@ -75,10 +75,16 @@ sealed partial class RecordedPlayers
     ?(JsonDocument.Parse(File.ReadAllBytes(manifestPath)),""):AutomaticReplayInventory.ReadManifest(manifestPath);
    using var manifest=manifestDocument;var m=manifest.RootElement;
   if(m.GetProperty("schema").GetString()!="mvm-player-assets-1")throw new InvalidDataException("Player asset schema is unsupported.");
-   using var library=JsonDocument.Parse(File.ReadAllBytes(Pin(root,m.GetProperty("clips_json"))));var lib=library.RootElement;deathMontages=NativeDeathMontage.ReadLibrary(lib);
+   // A body library built on this machine (tools/animkit) sits in source-players/library with its own small manifest and takes the
+   // bundled one's place, so the bundled manifest that prepared replays pin stays byte-identical. MVM_BODY_LIBRARY_BUNDLED=1 = the bundled library.
+   var libraryRoot=Path.Combine(root,"library");var localLibrary=Path.Combine(libraryRoot,"library-manifest.json");
+   using var local=File.Exists(localLibrary)&&Environment.GetEnvironmentVariable("MVM_BODY_LIBRARY_BUNDLED")!="1"?JsonDocument.Parse(File.ReadAllBytes(localLibrary)):null;
+   if(local is not null&&local.RootElement.GetProperty("schema").GetString()!="mvm-body-library-1")throw new InvalidDataException("Body library manifest schema is unsupported.");
+   var clipSource=local?.RootElement??m;if(local is null)libraryRoot=root;
+   using var library=JsonDocument.Parse(File.ReadAllBytes(Pin(libraryRoot,clipSource.GetProperty("clips_json"))));var lib=library.RootElement;deathMontages=NativeDeathMontage.ReadLibrary(lib);
   var bones=lib.GetProperty("skeleton").GetProperty("bones").EnumerateArray().ToArray();coreNames=bones.Select(x=>x.GetProperty("name").GetString()!).ToArray();
   coreBind=bones.Select(UeTrs).ToArray();coreParents=bones.Select(x=>x.GetProperty("parent").GetInt32()).ToArray();upperBones=coreNames.Select((_,i)=>{for(var b=i;b>=0;b=coreParents[b])if(coreNames[b] is "Spine1" or "MasterWeaponAim")return true;return false;}).ToArray();
-  var binary=File.ReadAllBytes(Pin(root,m.GetProperty("clips_bin")));
+  var binary=File.ReadAllBytes(Pin(libraryRoot,clipSource.GetProperty("clips_bin")));
   if(!binary.AsSpan(0,8).SequenceEqual("MVMCLIPS"u8)||BinaryPrimitives.ReadInt32LittleEndian(binary.AsSpan(8))!=1||coreNames.Length!=121)throw new InvalidDataException("Player animation library header is unsupported.");
   clipData=new float[binary.Length/4];Buffer.BlockCopy(binary,0,clipData,0,binary.Length);
   var indexed=new List<Clip>();foreach(var c in lib.GetProperty("clips").EnumerateArray())
