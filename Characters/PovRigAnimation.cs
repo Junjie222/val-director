@@ -48,7 +48,11 @@ internal sealed class PovRigAnimation
  string? cosmeticManifestPath,cosmeticManifestHash;
  static readonly object gate=new();static readonly ReplayCache<PovRigAnimation> bundled=new();
  internal static string DataDirectory=>Path.Combine(AppContext.BaseDirectory,"source-pov");
- internal static bool Available=>File.Exists(Path.Combine(DataDirectory,"pov-manifest.json"));
+ // A first-person library built on this machine (tools/povkit) sits in source-pov/local. Without the bundled library it is the
+ // library; beside it, it adds the weapons and weapon states the bundled one lacks and changes nothing the bundled one holds.
+ // MVM_POV_LIBRARY_BUNDLED=1 = the bundled library alone.
+ static bool LocalEnabled=>Environment.GetEnvironmentVariable("MVM_POV_LIBRARY_BUNDLED")!="1";
+ internal static bool Available=>File.Exists(Path.Combine(DataDirectory,"pov-manifest.json"))||LocalEnabled&&File.Exists(Path.Combine(DataDirectory,"local","pov-manifest.json"));
  internal static PovRigAnimation LoadBundled()=>bundled.Get(_=>new(DataDirectory,MatchData.LoadBundled()));
  internal int InspectionRouteCount=>inspectionRoutes.Count;
  internal int AgentCount=>agents.Count;internal int WeaponCount=>guns.Count;internal int ClipCount=>clips.Count;internal int CachedPoses=>cache.Count;
@@ -118,16 +122,22 @@ internal sealed class PovRigAnimation
  internal PovRigAnimation(string directory,MatchData source)
  {
    var replay=ReplayPacks.Active;
-   root=directory;match=source;motion=new(source);recoil=new(directory,source);continuityCuts=match.Players.Select(p=>match.Cuts(p.Index).Select(c=>c.Next).ToArray()).ToArray();
+   match=source;motion=new(source);recoil=new(directory,source);continuityCuts=match.Players.Select(p=>match.Cuts(p.Index).Select(c=>c.Next).ToArray()).ToArray();
+   var localRoot=Path.Combine(directory,"local");var localPath=Path.Combine(localRoot,"pov-manifest.json");var hasLocal=LocalEnabled&&File.Exists(localPath);
+   var hasBundled=File.Exists(Path.Combine(directory,"pov-manifest.json"))||!hasLocal;root=hasBundled?directory:localRoot;
+   byte[] ReadLocal(){var bytes=File.ReadAllBytes(localPath);if(bytes.Length>16<<20)throw new InvalidDataException("Local first-person library manifest is too large.");return bytes;}
    var manifestPath=Path.Combine(root,"pov-manifest.json");
-   var manifest=ActorFixtureCatalog.ReadVerified(manifestPath,ManifestSha256,16<<20);using var json=JsonDocument.Parse(manifest);var m=json.RootElement;
+   var manifest=hasBundled?ActorFixtureCatalog.ReadVerified(manifestPath,ManifestSha256,16<<20):ReadLocal();var manifestHash=hasBundled?ManifestSha256:Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(manifest));
+   using var json=JsonDocument.Parse(manifest);var m=json.RootElement;using JsonDocument? added=hasBundled&&hasLocal?JsonDocument.Parse(ReadLocal()):null;
+   if(added is not null&&added.RootElement.GetProperty("schema").GetString()!="mvm-pov-rigs-1")throw new InvalidDataException("Local first-person rig schema is unsupported.");
   if(m.GetProperty("schema").GetString()!="mvm-pov-rigs-1")throw new InvalidDataException("First-person rig schema is unsupported.");
   var raw=File.ReadAllBytes(Pin(m.GetProperty("animation_binary")));if(raw.Length<16||!raw.AsSpan(0,8).SequenceEqual("MVMPOV01"u8)||raw.Length%4!=0)throw new InvalidDataException("First-person clip binary is invalid.");
   // Ability viewmodel clips (source-vfx/ability-pov, hash-pinned by the bundle manifest) append after the main library's floats.
   var ability=AbilityViewmodels.Available?AbilityViewmodels.Load():null;if(AbilityViewmodels.LoadFailure is { } loadFailure)AbilityRigFailures["ability-pov"]=loadFailure;using JsonDocument? customDocument=CinematicSkinCatalog.CustomPack is {Clips:{ } descriptor} customPack?JsonDocument.Parse(CinematicSkinCatalog.ReadPinned(customPack.Directory,descriptor)):null;
   var customManifest=customDocument?.RootElement;var customBytes=customManifest is { } customRoot?CinematicSkinCatalog.ReadPinned(CinematicSkinCatalog.CustomDirectory,customRoot.GetProperty("animation_binary"),128<<20):Array.Empty<byte>();
   if(customManifest is { } schema&&schema.GetProperty("schema").GetString()!="mvm-pov-clips-1"||customBytes.Length>0&&(customBytes.Length<16||customBytes.Length%4!=0||!customBytes.AsSpan(0,8).SequenceEqual("MVMPOV01"u8)))throw new InvalidDataException("Custom skin animation library is invalid.");
-  var customStart=raw.Length+(ability?.Animation.Length??0);data=new float[(customStart+customBytes.Length)/4];Buffer.BlockCopy(raw,0,data,0,raw.Length);if(ability is not null)Buffer.BlockCopy(ability.Animation,0,data,raw.Length,ability.Animation.Length);if(customBytes.Length>0)Buffer.BlockCopy(customBytes,0,data,customStart,customBytes.Length);
+  var addedBytes=added is null?Array.Empty<byte>():File.ReadAllBytes(Pin(added.RootElement.GetProperty("animation_binary"),localRoot));if(added is not null&&(addedBytes.Length<16||addedBytes.Length%4!=0||!addedBytes.AsSpan(0,8).SequenceEqual("MVMPOV01"u8)))throw new InvalidDataException("Local first-person clip binary is invalid.");
+  var customStart=raw.Length+(ability?.Animation.Length??0);var addedStart=customStart+customBytes.Length;data=new float[(addedStart+addedBytes.Length)/4];Buffer.BlockCopy(raw,0,data,0,raw.Length);if(ability is not null)Buffer.BlockCopy(ability.Animation,0,data,raw.Length,ability.Animation.Length);if(customBytes.Length>0)Buffer.BlockCopy(customBytes,0,data,customStart,customBytes.Length);if(addedBytes.Length>0)Buffer.BlockCopy(addedBytes,0,data,addedStart,addedBytes.Length);
   void AddClip(JsonElement c,int start,int end)
   {
     var boneNames=c.GetProperty("bones").EnumerateArray().Select(x=>x.GetString()!).ToArray();var clip=new Clip(c.GetProperty("name").GetString()!,c.GetProperty("target").GetString()!,c.GetProperty("weapon").GetString()!,c.GetProperty("state").GetString()!,start+c.GetProperty("byte_offset").GetInt32()/4,c.GetProperty("frames").GetInt32(),c.GetProperty("length").GetDouble(),c.GetProperty("rate").GetDouble(),boneNames,c.GetProperty("keyed").GetString()!,c.GetProperty("reliable").GetString()!,c.TryGetProperty("additive",out var ad)&&ad.GetBoolean(),c.TryGetProperty("reference",out var re)&&re.ValueKind==JsonValueKind.String?re.GetString():null,c.TryGetProperty("reference_frame",out var rf)?rf.GetInt32():0,c.TryGetProperty("slot",out var sl)?sl.GetString():null,c.TryGetProperty("additive_type",out var at)?at.GetString():null);
@@ -135,7 +145,17 @@ internal sealed class PovRigAnimation
   }
   foreach(var c in m.GetProperty("clips").EnumerateArray())AddClip(c,0,raw.Length/4);
   if(ability is not null)foreach(var c in AbilityViewmodels.Clips(ability))AddClip(c,raw.Length/4,customStart/4);
-  if(customManifest is { } extra)foreach(var c in extra.GetProperty("clips").EnumerateArray())AddClip(c,customStart/4,data.Length);
+  if(customManifest is { } extra)foreach(var c in extra.GetProperty("clips").EnumerateArray())AddClip(c,customStart/4,addedStart/4);
+  if(added is not null)
+  {
+   // Only what the bundled library lacks: a weapon state it has no clip for, and reference poses that no clip of that target carries.
+   var held=clips.Select(c=>(c.Weapon,c.Target,c.State,c.Slot)).ToHashSet();var names=clips.Select(c=>(c.Target,c.Name)).ToHashSet();
+   foreach(var c in added.RootElement.GetProperty("clips").EnumerateArray())
+   {
+    var state=c.GetProperty("state").GetString()!;var target=c.GetProperty("target").GetString()!;var slot=c.TryGetProperty("slot",out var named)?named.GetString():null;
+    if(state=="reference"?!names.Contains((target,c.GetProperty("name").GetString()!)):!held.Contains((c.GetProperty("weapon").GetString()!,target,state,slot)))AddClip(c,addedStart/4,data.Length);
+   }
+  }
   foreach(var library in customManifest is { } customLibrary?new[]{m,customLibrary}:new[]{m})
   {
   if(library.TryGetProperty("native_clip_routes",out var routes))foreach(var route in routes.EnumerateArray())
@@ -165,7 +185,7 @@ internal sealed class PovRigAnimation
   IdentifyDefaultScaleFaults();
   if(replay.AgentSelection is { } prepared)
   {
-   foreach(var row in prepared.Resolve(replay,match.Players,PreparedRigRole.Pov,manifestPath,m,ManifestSha256))
+   foreach(var row in prepared.Resolve(replay,match.Players,PreparedRigRole.Pov,manifestPath,m,manifestHash))
    {
     var code=row.Entry.GetProperty("code").GetString()!;agents.Add(code,ReadRig(code,row.Entry,row.Root));
    }
@@ -187,6 +207,7 @@ internal sealed class PovRigAnimation
    AddSupplemental(false);
   }
   foreach(var g in m.GetProperty("weapons").EnumerateArray()){var code=g.GetProperty("code").GetString()!;guns.Add(code,ReadRig(code,g));}
+  if(added is not null)foreach(var g in added.RootElement.GetProperty("weapons").EnumerateArray()){var code=g.GetProperty("code").GetString()!;if(!guns.ContainsKey(code))guns.Add(code,ReadRig(code,g,localRoot));}
   // An ability rig whose geometry or materials cannot be read is left out (its ability keeps arms-only montages) instead of failing the library.
   if(ability is not null)foreach(var g in AbilityViewmodels.Rigs(ability)){var code=g.GetProperty("code").GetString()!;try{abilityRigs.Add(code,ReadRig(code,g,AbilityViewmodels.DataDirectory,true));}catch(Exception error)when(error is InvalidDataException or IOException or FormatException or KeyNotFoundException or NotSupportedException){AbilityRigFailures[code]=error.Message;}}
   if(match.Players.Any(p=>!agents.ContainsKey(p.AgentCodename)))throw new InvalidDataException("A replay player has no matching first-person arms.");

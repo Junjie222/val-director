@@ -1,0 +1,73 @@
+# First-person kit
+
+Builds the shared first-person weapon library from your own installation: every default weapon's first-person mesh with its
+magazines and scope, the arm clips and weapon clips of each weapon, and which clip each weapon plays in each state (idle,
+movement, aim-down-sights, equip, fire, reload). Agents' arms are not part of it; the agent kit makes those.
+
+It does not launch the game, use the network, read keys or write inside the installation. The game must be closed. The library is
+game-derived data for local use only; never publish it.
+
+## Use
+
+```powershell
+# once: build the two exporters against the native reader dependency folder
+..\agentkit\CharacterAssetExport\build.ps1 -Bundle <dependency folder>
+..\animkit\AnimationAssetExport\build.ps1 -Bundle <dependency folder>
+
+$env:MVM_PAKS   = '<game>\live\ShooterGame\Content\Paks'
+$env:MVM_USMAP  = '<mappings for that exact build>.usmap'
+$env:MVM_BUNDLE = '<dependency folder>'
+python povkit.py run --out <new folder>
+```
+
+`run` keeps every intermediate file in the new folder:
+
+1. `listing`: the package paths under the equipment folder (paths only).
+2. `jobs`: the export jobs chosen from that listing by folder. A weapon is any folder under `Equippables/Guns` that holds a
+   default first-person mesh named after it, plus the default melee. Nothing is hand-listed, so the jobs follow the build.
+3. `classes-N`: the packages beside each weapon's class, read as metadata.
+4. `meshes-<Weapon>`: one short export per weapon (mesh, magazines, scope, materials, textures). Mesh and texture conversion
+   is the step that needs the most memory, so each weapon runs on its own.
+5. `arms-clips`, `gun-clips`: every package of each weapon's first-person animation folder, exported once on the arms' skeleton
+   and once on the weapons' skeleton. Each export records what belongs to the other skeleton as skipped.
+6. `library`: `pov-manifest.json`, `pov-animations.bin`, `state-bindings.json`, `pov-validation.json`, `weapons/`, `attachments/`.
+
+To use the library, close the app and copy the contents of `library` into `<app>\source-pov\local\`. Where the app has no
+first-person library of its own, this one is the library. Beside a shipped library it adds only what that one lacks (a weapon
+it does not hold, a weapon state it has no clip for) and changes nothing the shipped one holds. Deleting the folder, or setting
+`MVM_POV_LIBRARY_BUNDLED=1`, goes back to the shipped library alone.
+
+The steps can be run one at a time: `povkit.py listing-job <new-file>`, `povkit.py jobs <listing.json> <new-dir>`,
+`stage_pov.py <run-dir> <new-library-dir>`.
+
+## How a state's clip is chosen
+
+From the weapon's own class, down its chain of parent classes:
+
+- idle pose, idle loop, run, walk and crouch-walk, and the aim-down-sights pose: the class's animation slot tables for the
+  arms, the alternate mode and the weapon;
+- equip, fire, reload: the effect its readying, firing and reload state starts, and the montage that effect plays on the arms
+  and on the weapon (the montage's first segment is the clip);
+- where a class names no effect for a state, the clip beside the idle pose with the state's usual name; `state-bindings.json`
+  records which rule gave each clip;
+- a static magazine: the mesh the class sets on its magazine component, on the socket and at the offset the shared weapon
+  class gives that component. Scopes and skinned magazines are placed by their name.
+
+When in a clip the game starts a state, and how clips blend, is not in this data; the app infers it.
+
+## Checks
+
+`python test_povkit.py` covers the folder rules, the job writer and the stager on made-up data; it reads no game files.
+
+Status 2026-11-13: one complete set of exports on a 13.10 install found all 21 weapons, read 364 class packages, exported 44
+meshes and 2 x 1,130 animation packages with no failures, and staged 21 weapons, 22 attachments and 328 clip rows from 202
+clips (102 MB). Against the library the app used until now (17 weapons, assembled by hand): every one of its 238 default
+clip rows is chosen the same, the 147 clips both hold have equal values and equal bone masks, and all 17 weapon meshes are
+byte-identical; texture files differ in their encoding. New here: the Frenzy, Stinger, Bucky and Judge, and equip, reload
+and movement for the Odin and Outlaw. Not in this library yet: an attachment a weapon is always given through its asset
+record (the Ghost's silencer), recoil profiles, and anything belonging to a skin. In a test copy of the app beside the
+shipped library, first-person stills of the Odin and Outlaw were looked at, and the playback (78), body animation (604),
+ability and ability first-person checks pass. The library on its own was loaded up to its clips and weapon meshes; a whole
+replay on it alone has not been played, because every replay on the test machine takes its agents' arms from the shipped one.
+The app shows a first-person weapon only when it also holds that weapon's third-person mesh, so the four new weapons stay
+undrawn until those meshes are generated too.

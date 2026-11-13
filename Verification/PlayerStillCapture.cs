@@ -5,8 +5,9 @@ using System.Windows.Media.Imaging;
 using System.Windows.Media.Media3D;
 namespace ValorantMvm;
 
-// Stills of one recorded player, seen from the front and a little to the side, for looking at how the body holds and fires a weapon.
-// Offscreen GPU on a real replay, Fast 960x540. It saves frames and what the body layer reports at each time; it judges nothing.
+// Stills of one recorded player, seen from the front and a little to the side, for looking at how the body holds and fires a weapon,
+// and the player's own first-person view at the same time (-pov), for looking at the arms and the weapon.
+// Offscreen GPU on a real replay, Fast 960x540. It saves frames and what the body and first-person layers report at each time; it judges nothing.
 // --capture-player <replay.vrf> <new-dir> <player index> <ms[,ms...]>
 static class PlayerStillCapture
 {
@@ -37,7 +38,15 @@ static class PlayerStillCapture
     var pixels=await gpu.CaptureExportFrameAsync(frame,960,540,CancellationToken.None,false,null,plain).WaitAsync(TimeSpan.FromMinutes(5));
     var bitmap=BitmapSource.Create(960,540,96,96,PixelFormats.Bgra32,null,pixels,960*4);var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));NativeStage.WriteAtomicFile(Path.Combine(root,name+".png"),encoder.Save);
     var fire=bodies.FireLayersForChecks(player,t);var action=bodies.WeaponActionForChecks(player,t);
-    stills.Add(new{Name=name,TimeMs=t,Agent=match.Players[player].AgentName,state.Weapon,FireClip=fire.Clip,FireLayers=fire.Count,ActionClip=action.Clip,ActionWeight=action.Weight});
+    var own=GeneralPovWeapon.ForPresentation(clip.SeekPov(match,player,t,match.PovHorizontalFov));
+    // The viewport builds the arms and weapon for the frame it is showing; give it that frame and a few draws before the capture.
+    gpu.SetReplayFrame(own);var drawn=gpu.RenderCallbacks;for(var tries=0;tries<100&&gpu.RenderCallbacks<drawn+5;tries++)await Task.Delay(50);
+    await gpu.CaptureExportFrameAsync(own,960,540,CancellationToken.None,own.FirstPersonWeapon,null,plain).WaitAsync(TimeSpan.FromMinutes(5));
+    var ownPixels=await gpu.CaptureExportFrameAsync(own,960,540,CancellationToken.None,own.FirstPersonWeapon,null,plain).WaitAsync(TimeSpan.FromMinutes(5));
+    var ownBitmap=BitmapSource.Create(960,540,96,96,PixelFormats.Bgra32,null,ownPixels,960*4);var ownEncoder=new PngBitmapEncoder();ownEncoder.Frames.Add(BitmapFrame.Create(ownBitmap));NativeStage.WriteAtomicFile(Path.Combine(root,name+"-pov.png"),ownEncoder.Save);
+    var pose=GeneralPovWeapon.PoseInfo(own);
+    stills.Add(new{Name=name,TimeMs=t,Agent=match.Players[player].AgentName,state.Weapon,FireClip=fire.Clip,FireLayers=fire.Count,ActionClip=action.Clip,ActionWeight=action.Weight,
+     FirstPerson=pose is null?null:new{pose.Weapon,pose.State,pose.ArmClip,pose.GunClip,pose.ArmParts,pose.GunParts,Drawn=own.FirstPersonWeapon}});
    }
    File.WriteAllText(Path.Combine(root,"stills.json"),JsonSerializer.Serialize(new{Player=player,Stills=stills,Gpu=gpu.GpuName,Scope="Fast 960x540 stills of one recorded player; which clip plays, its phase and blends are the app's inference."},new JsonSerializerOptions{WriteIndented=true}));
   }

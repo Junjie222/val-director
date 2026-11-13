@@ -1,0 +1,161 @@
+"""First-person kit: builds the shared first-person weapon library (default weapon rigs, their attachments, the arm and weapon
+clips, and which clip each weapon plays in each state) from your own installation.
+
+  povkit.py listing-job <new-file>                  write the job that lists the equipment folder
+  povkit.py jobs <listing.json> <new-dir>           choose the export jobs' packages from a finished listing
+  povkit.py run --out <new-dir>                     listing -> jobs -> guarded offline exports -> stage_pov.py
+                                                    -> <new-dir>/library/pov-manifest.json
+
+Weapons are found by folder, never by a hand-kept list: every folder under Equippables/Guns that holds a default first-person
+mesh named after it, and the default melee. For each one the jobs take the packages beside its class (read as metadata, for the
+clip each state plays), its first-person meshes (the weapon, its magazines and scope), and every package in its first-person
+animation folder (exported once on the arms' skeleton and once on the weapons' skeleton; each export drops what is not an
+animation on its skeleton). The choice therefore follows the installed build.
+
+`run` reads these environment variables, as the other kits do: MVM_PAKS (the installed game's Paks folder), MVM_USMAP (mappings
+for that exact build), MVM_BUNDLE (the native reader dependency folder). Optional: MVM_CHARACTER_EXPORT and MVM_ANIMATION_EXPORT
+(the built exporters, default: the agent and animation kits' build outputs), MVM_RUN_LOCKED (the guard script, default:
+../mapkit/run-locked.ps1).
+
+It does not launch the game, use the network or write inside the installation. The game must be closed. The library is
+game-derived data for local use only. Agents' arms are not part of it: the agent kit makes those."""
+import argparse, json, os, re, subprocess, sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+CONTENT = 'ShooterGame/Content/'
+LISTING_PREFIXES = [CONTENT + 'Equippables/']
+ARMS_SKELETON = CONTENT + 'Characters/_Core/1P/Models/FP_Core_Skeleton.uasset'
+GUN_SKELETON = CONTENT + 'Equippables/Guns/_Core/Models/GN_Core_Skeleton.uasset'
+GUN_MESH = re.compile(r'(Equippables/Guns/(?!Attachments/|_)[^/]+/([^/]+))/S0/1P/Models/GN_([^/]+)_S0_Skelmesh\.uasset\Z')
+MELEE = 'Equippables/Melee'
+MELEE_MESH = MELEE + '/S0/1P/Models/EQ_Melee_S0_Skelmesh.uasset'
+SHARED_CLASSES = ['Equippables/Guns/_Core/Gun.uasset', 'Equippables/Guns/_Core/Gun_Zoomable.uasset', 'Equippables/Guns/_Core/Gun_Sniper.uasset',
+                  'Equippables/Melee/Ability_Melee_Base.uasset']
+PART = re.compile(r'_(?:Magazine_S0_(?:Staticmesh|Skelmesh)|SniperScope_S0_Skelmesh)\.uasset\Z', re.I)
+CLASS_CHUNK = 256  # the metadata exporter takes at most this many packages per job
+
+
+def listing_job(): return {'schema': 'animation-listing-job/1', 'prefixes': LISTING_PREFIXES}
+
+
+def weapons(paths):
+    """{folder name: {'folder', 'mesh', 'parts', 'classes', 'clips'}} for every default weapon the listing holds (paths below Content/)."""
+    below = sorted({path[len(CONTENT):] for path in paths if isinstance(path, str) and path.startswith(CONTENT) and path.lower().endswith('.uasset')})
+    found = {}
+    for path in below:
+        match = GUN_MESH.match(path)
+        if match and match.group(2).lower() == match.group(3).lower():
+            found[match.group(2)] = {'folder': match.group(1), 'mesh': path}
+        elif path == MELEE_MESH: found['Melee'] = {'folder': MELEE, 'mesh': path}
+    for row in found.values():
+        folder = row['folder'] + '/'
+        inside = [path for path in below if path.startswith(folder)]
+        row['classes'] = [path for path in inside if '/' not in path[len(folder):]]
+        row['parts'] = [path for path in inside if path.startswith(folder + 'S0/1P/Models/') and PART.search(path)]
+        row['clips'] = [path for path in inside if path.startswith(folder + 'S0/1P/Anims/')]
+    return found
+
+
+def job_documents(paths):
+    """The export jobs for a listing's package paths, by file name. Raises ValueError when the listing cannot carry a library."""
+    held = {path.lower() for path in paths if isinstance(path, str)}
+    found = weapons(paths)
+    if not found: raise ValueError('The listing holds no default first-person weapon; list ' + LISTING_PREFIXES[0] + ' first.')
+    if GUN_SKELETON.lower() not in held: raise ValueError('The listing does not hold the weapons\' shared skeleton.')
+    full = lambda path: CONTENT + path
+    classes = [full(path) for path in SHARED_CLASSES if full(path).lower() in held]
+    classes += [full(path) for name in sorted(found) for path in found[name]['classes'] if full(path) not in classes]
+    clips = [{'path': full(path), 'tag': 'weapon:' + name} for name in sorted(found) for path in found[name]['clips']]
+    if not clips: raise ValueError('The listing holds no first-person weapon animation folder.')
+    if len(clips) > 5000: raise ValueError(f'{len(clips)} animation packages matched; the export takes at most 5000.')
+    documents = {'weapons.json': {'schema': 'mvm-pov-weapons-1', 'weapons': {name: found[name] for name in sorted(found)}}}
+    for index in range(0, len(classes), CLASS_CHUNK):
+        documents[f'classes-{index // CLASS_CHUNK + 1}.job.json'] = {'schema': 'agent-asset-export-job/1', 'name': 'Weapon classes and effect components (metadata)',
+                                                                      'items': [{'path': path, 'kind': 'metadata'} for path in classes[index:index + CLASS_CHUNK]]}
+    for name in sorted(found):  # one short export per weapon: mesh and texture conversion is the step that needs the most memory
+        documents[f'meshes-{name}.job.json'] = {'schema': 'agent-asset-export-job/1', 'name': f'{name}: default first-person mesh, magazines and scope',
+                                                 'items': [{'path': full(path), 'kind': 'export'} for path in [found[name]['mesh'], *found[name]['parts']]]}
+    # The arms' skeleton lives outside the listed folder; its path is fixed by the game's layout.
+    documents['arms-clips.job.json'] = {'schema': 'animation-export-job/1', 'skeleton': ARMS_SKELETON, 'items': clips}
+    documents['gun-clips.job.json'] = {'schema': 'animation-export-job/1', 'skeleton': GUN_SKELETON, 'items': clips}
+    return documents
+
+
+def write_jobs(paths, directory):
+    directory = Path(directory).resolve()
+    if directory.exists(): raise FileExistsError(f'{directory} already exists; choose a new folder')
+    documents = job_documents(paths)
+    directory.mkdir(parents=True)
+    for name, document in documents.items(): (directory / name).write_text(json.dumps(document, indent=1) + '\n', encoding='utf-8')
+    return directory, documents
+
+
+def game_running():
+    rows = subprocess.run(['tasklist', '/FO', 'CSV', '/NH'], capture_output=True, text=True).stdout.upper()
+    return '"VALORANT.EXE"' in rows or '"VALORANT-WIN64-SHIPPING.EXE"' in rows
+
+
+def guarded(exe, arguments, guard, records):
+    """One export under the guard script (machine-wide mutex, memory and time budgets). Returns the process exit code."""
+    quote = lambda value: "'" + str(value).replace("'", "''") + "'"
+    command = "$ErrorActionPreference='Stop'; & " + quote(guard) + ' -Exe ' + quote(exe) + ' -Arguments @(' + ','.join(quote(a) for a in arguments) + '); exit $LASTEXITCODE'
+    environment = dict(os.environ, MVM_TASK5=str(records))
+    return subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', command], env=environment).returncode
+
+
+def run(out):
+    need = {name: os.environ.get(name) for name in ('MVM_PAKS', 'MVM_USMAP', 'MVM_BUNDLE')}
+    missing = [name for name, value in need.items() if not value or not Path(value).exists()]
+    if missing: raise SystemExit('Set these to existing paths: ' + ', '.join(missing))
+    kits = HERE.parent
+    character = Path(os.environ.get('MVM_CHARACTER_EXPORT') or kits / 'agentkit' / 'CharacterAssetExport' / 'bin' / 'Release' / 'net10.0' / 'CharacterAssetExport.exe')
+    animation = Path(os.environ.get('MVM_ANIMATION_EXPORT') or kits / 'animkit' / 'AnimationAssetExport' / 'bin' / 'Release' / 'net10.0' / 'AnimationAssetExport.exe')
+    guard = Path(os.environ.get('MVM_RUN_LOCKED') or kits / 'mapkit' / 'run-locked.ps1')
+    for label, path in (('CharacterAssetExport.exe (build it with agentkit/CharacterAssetExport/build.ps1)', character),
+                        ('AnimationAssetExport.exe (build it with animkit/AnimationAssetExport/build.ps1)', animation), ('run-locked.ps1', guard)):
+        if not path.is_file(): raise SystemExit(f'Missing {label}: {path}')
+    if game_running(): raise SystemExit('VALORANT is running. Close the game first; nothing was read.')
+    out = Path(out).resolve()
+    if out.exists(): raise FileExistsError(f'{out} already exists; choose a new folder')
+    out.mkdir(parents=True)
+
+    def step(exe, name, job):
+        status = guarded(exe, [need['MVM_BUNDLE'], need['MVM_PAKS'], need['MVM_USMAP'], job, out / name, out], guard, out)
+        if status != 0 or not (out / name / 'export-results.json').is_file():
+            raise SystemExit(f'The {name} step did not finish (exit {status}). Its folder and run records are kept in {out}.')
+    listing = out / 'listing.job.json'
+    listing.write_text(json.dumps(listing_job(), indent=1) + '\n', encoding='utf-8')
+    step(animation, 'listing', listing)
+    paths = json.loads((out / 'listing' / 'listing.json').read_text(encoding='utf-8-sig'))['Paths']
+    jobs, documents = write_jobs(paths, out / 'jobs')
+    for name in documents:
+        if name.endswith('.job.json'): step(animation if name.endswith('-clips.job.json') else character, name[:-len('.job.json')], jobs / name)
+    stage = subprocess.run([sys.executable, '-B', str(HERE / 'stage_pov.py'), str(out), str(out / 'library')])
+    if stage.returncode != 0: raise SystemExit(f'The library did not pass its checks; the exports are kept in {out}.')
+    print(json.dumps({'library': str(out / 'library'), 'manifest': str(out / 'library' / 'pov-manifest.json')}))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest='command', required=True)
+    commands.add_parser('listing-job').add_argument('file')
+    jobs = commands.add_parser('jobs'); jobs.add_argument('listing'); jobs.add_argument('directory')
+    commands.add_parser('run').add_argument('--out', required=True)
+    args = parser.parse_args(argv)
+    try:
+        if args.command == 'listing-job':
+            path = Path(args.file).resolve()
+            if path.exists(): raise FileExistsError(f'{path} already exists; choose a new file')
+            path.parent.mkdir(parents=True, exist_ok=True); path.write_text(json.dumps(listing_job(), indent=1) + '\n', encoding='utf-8'); print(path)
+        elif args.command == 'jobs':
+            directory, documents = write_jobs(json.loads(Path(args.listing).read_text(encoding='utf-8-sig'))['Paths'], args.directory)
+            print(json.dumps({'directory': str(directory), 'weapons': sorted(documents['weapons.json']['weapons']),
+                              'items': {name: len(document['items']) for name, document in documents.items() if 'items' in document}}))
+        else: run(args.out)
+    except (ValueError, FileExistsError) as error:
+        raise SystemExit(str(error))
+
+
+if __name__ == '__main__':
+    main()
