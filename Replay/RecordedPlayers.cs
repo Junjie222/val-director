@@ -607,11 +607,11 @@ sealed partial class RecordedPlayers
  Matrix4x4 HeldWeaponSocket(Rig rig,AnimationState state,Matrix4x4[] global)=>HeldGripSocket(rig,state,global)??WeaponSocket(rig,state.Weapon,global);
  // The gun's frame from the right hand's first-person grip, or null where the generic skeleton socket is used instead.
  // A gun's place in the hands, measured in its own third-person hold clip on the shared skeleton: the gun's frame (the skeleton's
- // WeaponPoint socket on R_WeaponMaster, where the game attaches it) against the right hand, and the support hand's target
- // (L_Weapon_HandOffset) against the gun. In those clips the right hand's target is the right hand itself and the support target
- // rests on the gun mesh's own Left_Hand_Target bone, so the two relations are rigid. They are carried on the posed right hand
- // because the weapon bones keep the shared skeleton's proportions while each agent's arms keep its own, and the layers added
- // over the hold (aim, gait, recoil) move those bones apart.
+ // WeaponPoint socket on R_WeaponMaster, where the game attaches it) against the right hand, and the support hand as the clip
+ // poses it (L_Hand) against the gun. They are carried on the posed right hand because the weapon bones keep the shared
+ // skeleton's proportions while each agent's arms keep its own, and the layers added over the hold (aim, gait, recoil) move those
+ // bones apart. The clips also key L_Weapon_HandOffset, but its meaning is not known: as the hand's target it puts the hand on the
+ // Vandal's magazine and inside the Operator's stock (seen in close-up frames), so it is only used with MVM_TP_HOLD_OFFSET_BONE=1.
  sealed record HoldRelation(Matrix4x4 GunInRightHand,Matrix4x4 LeftInGun);
  readonly Dictionary<string,HoldRelation?> holdRelations=new(StringComparer.Ordinal);
  static readonly Matrix4x4 SocketTurn=Matrix4x4.CreateFromQuaternion(new NQuaternion(.5f,.5f,-.5f,-.5f));
@@ -621,7 +621,7 @@ sealed partial class RecordedPlayers
   lock(holdRelations)
   {
    if(holdRelations.TryGetValue(weapon,out var found))return found;HoldRelation? result=null;
-   var hand=Array.IndexOf(coreNames,"R_Hand");var master=Array.IndexOf(coreNames,"R_WeaponMaster");var left=Array.IndexOf(coreNames,"L_Weapon_HandOffset");
+   var hand=Array.IndexOf(coreNames,"R_Hand");var master=Array.IndexOf(coreNames,"R_WeaponMaster");var left=Array.IndexOf(coreNames,HoldOffsetBone?"L_Weapon_HandOffset":"L_Hand");
    if(hand>=0&&master>=0&&left>=0&&clips.GetValueOrDefault($"TP_Core_{Family(weapon)}_S0_IdlePose_UB") is { } clip&&Valid(clip,master)&&Valid(clip,left)&&Valid(clip,hand))
    {
     var pose=ClipPose(clips["TP_Core_IdlePose"],0);Replace(pose,clip,0,1,true);var g=CoreGlobals(pose);var gun=SocketTurn*g[master];
@@ -641,6 +641,7 @@ sealed partial class RecordedPlayers
   if(!Matrix4x4.Decompose(a,out _,out var fromTurn,out var fromPlace)||!Matrix4x4.Decompose(b,out _,out var toTurn,out var toPlace))return weight<.5f?a:b;
   var blended=Matrix4x4.CreateFromQuaternion(NQuaternion.Slerp(fromTurn,toTurn,weight));blended.Translation=NVector3.Lerp(fromPlace,toPlace,weight);return blended;
  }
+ internal static bool HoldOffsetBone=>Environment.GetEnvironmentVariable("MVM_TP_HOLD_OFFSET_BONE")=="1";
  internal static bool NativeHoldOff=>Environment.GetEnvironmentVariable("MVM_TP_NATIVE_HOLD_OFF")=="1";
  static bool NativeHold(AnimationState state)=>!NativeHoldOff&&state.Weapon is not ("" or "Melee")&&!state.IsDead&&!state.HideEquippable;
  Matrix4x4? HeldGripSocket(Rig rig,AnimationState state,Matrix4x4[] global)

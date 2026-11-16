@@ -154,6 +154,14 @@ static class ActorVerification
    // A reload in ten steps, then every weapon as it is held and a third of the way through its reload.
    for(var i=0;i<10;i++)await Fast("reload-"+i,actor with{Actor=actor.Actor with{Actions=[new(ms-(long)(reloadSeconds*100*i)-30,ActorSettings.Reload)]}},none,ms,960,540);
    foreach(var gun in guns){var seconds=bodies.ActorActionSeconds(gun,ActorSettings.Reload);await Fast("hold-"+gun,actor with{Actor=actor.Actor with{Weapon=gun}},none,ms,960,540);if(seconds>0)await Fast("hold-"+gun+"-reload",actor with{Actor=actor.Actor with{Weapon=gun,Actions=[new(ms-(long)(seconds*350),ActorSettings.Reload)]}},none,ms,960,540);}
+   // The hands on every gun from close by, from both sides, and two other agents' hands on the rifles.
+   {
+    var hands=feet+forward*45+new Vector3D(0,0,146);
+    async Task Grip(string name,SceneObject o,double turn){var from=(yaw+turn)*Math.PI/180;shotCamera=LookAt(hands+new Vector3D(Math.Cos(from)*115,Math.Sin(from)*115,10),hands,45);await Fast(name,o,none,ms,1280,720);}
+    foreach(var gun in guns){hands=feet+forward*45+new Vector3D(0,0,gun is "HMG" or "LMG"?108:gun=="Slim"?126:146);var holding=actor with{Actor=actor.Actor with{Weapon=gun}};await Grip($"grip-{gun}-a",holding,75);await Grip($"grip-{gun}-b",holding,-75);}
+    hands=feet+forward*45+new Vector3D(0,0,146);foreach(var other in others.Take(2))foreach(var gun in new[]{"AK","Carbine"}.Where(guns.Contains))await Grip($"grip-{gun}-{other}",actor with{Actor=new(){Agent=other,Weapon=gun}},75);
+    shotCamera=camera;
+   }
    // The guns that work an action after each shot (pump, bolt, lever), a moment and a while after one.
    foreach(var gun in new[]{"PumpShotgun","Boltsniper","Leversniper","DoubleSniper"}.Where(guns.Contains))foreach(var since in new[]{120,320,600})await Fast($"fire-{gun}-{since}",actor with{Actor=actor.Actor with{Weapon=gun,Shots=[ms-since]}},none,ms,960,540);
    // Preset animations partway through: each must move the body, and the ones that put the gun away must leave none drawn.
