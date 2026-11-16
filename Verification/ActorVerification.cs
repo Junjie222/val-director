@@ -151,6 +151,19 @@ static class ActorVerification
    shotCamera=camera;
    var others=agents.Where(a=>a!=agent).Take(3).ToArray();var held=new[]{"Luger","Boltsniper","MP5"}.Where(guns.Contains).ToArray();
    for(var i=0;i<others.Length;i++)await Fast("look-agent-"+others[i],actor with{Actor=new(){Agent=others[i],Weapon=held.Length>0?held[i%held.Length]:"AK"}},none,ms,960,540);
+   // A reload in ten steps, then every weapon as it is held and a third of the way through its reload.
+   for(var i=0;i<10;i++)await Fast("reload-"+i,actor with{Actor=actor.Actor with{Actions=[new(ms-(long)(reloadSeconds*100*i)-30,ActorSettings.Reload)]}},none,ms,960,540);
+   foreach(var gun in guns){var seconds=bodies.ActorActionSeconds(gun,ActorSettings.Reload);await Fast("hold-"+gun,actor with{Actor=actor.Actor with{Weapon=gun}},none,ms,960,540);if(seconds>0)await Fast("hold-"+gun+"-reload",actor with{Actor=actor.Actor with{Weapon=gun,Actions=[new(ms-(long)(seconds*350),ActorSettings.Reload)]}},none,ms,960,540);}
+   // The guns that work an action after each shot (pump, bolt, lever), a moment and a while after one.
+   foreach(var gun in new[]{"PumpShotgun","Boltsniper","Leversniper","DoubleSniper"}.Where(guns.Contains))foreach(var since in new[]{120,320,600})await Fast($"fire-{gun}-{since}",actor with{Actor=actor.Actor with{Weapon=gun,Shots=[ms-since]}},none,ms,960,540);
+   // Preset animations partway through: each must move the body, and the ones that put the gun away must leave none drawn.
+   SceneObject Playing(string weapon,string key,double part=.45)=>actor with{Actor=actor.Actor with{Weapon=weapon,Actions=[new(ms-(long)(bodies.ActorPresetSeconds(weapon,key)*1000*part),ActorSettings.Play,key)]}};
+   var presets=bodies.ActorPresets("AK");stats["Presets"]=presets.Count;
+   Check(presets.Count>=10&&presets.All(p=>bodies.ActorPresetSeconds("AK",p.Key)>0)&&bodies.ActorPresetSeconds("AK","knife-1")==0,"Preset animations are offered for the weapon that can play them");
+   foreach(var preset in presets){var posed=Pose(Playing("AK",preset.Key),none,ms);Check(Moved(idle.Instance,posed.Instance)>.5&&(posed.Instance.GunParts==0)==preset.HideWeapon,"Preset moves the body: "+preset.Label);}
+   SceneObjects.Validate([Playing("AK","flinch-body-front")]);
+   foreach(var key in new[]{"flinch-body-front","flinch-head-back","flinch-leg-left","equip-fast","orb","dart","throw-1","throw-2","defuse"})if(presets.Any(p=>p.Key==key))await Fast("preset-"+key,Playing("AK",key),none,ms,960,540);
+   if(guns.Contains("Melee")&&bodies.ActorPresetSeconds("Melee","knife-1")>0)for(var n=1;n<=4;n++)await Fast("preset-knife-"+n,Playing("Melee","knife-"+n),none,ms,960,540);
    await Traced("look-traced-shot",shooter,640,360,48);
    File.WriteAllText(System.IO.Path.Combine(root,"stats.json"),JsonSerializer.Serialize(stats,new JsonSerializerOptions{WriteIndented=true}));
    File.WriteAllText(System.IO.Path.Combine(root,"verification.json"),JsonSerializer.Serialize(new{Passed=true,TimeMs=ms,Camera=camera,Agent=agent,Checks=checks,Stats=stats,Gpu=gpu.GpuName,Scope="One replay; Fast 640x360 (960x540 stills), path tracer 320x180 at 16 samples, Lit viewport at the window size. Poses are the inferred Core graph the recorded players use; the checks measure that controls act, not that a pose matches the game."},new JsonSerializerOptions{WriteIndented=true}));

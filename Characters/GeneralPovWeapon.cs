@@ -38,12 +38,12 @@ internal static class GeneralPovWeapon
  static readonly Dictionary<string,Model3DGroup> models=new(StringComparer.Ordinal);
  static readonly Lazy<IReadOnlyDictionary<string,Asset>> assets=new(LoadAssets,true);
  internal static string DataDirectory=>Path.Combine(AppContext.BaseDirectory,"source-players","weapons");
- // MVM_RESTORED_GUNS_OFF=1 leaves the Odin and Outlaw undrawn, as before their native assets were added.
+ // MVM_RESTORED_GUNS_OFF=1 leaves the Odin, Outlaw, Frenzy, Stinger, Bucky and Judge undrawn, as before their native assets were added.
  static readonly bool restoredGunsOff=Environment.GetEnvironmentVariable("MVM_RESTORED_GUNS_OFF")=="1";
  internal static string? EquipmentCode(string? equipment)
  {
   if(equipment is null)return null;var end=equipment.IndexOf(" (",StringComparison.Ordinal);if(end>=0)equipment=equipment[..end];
-  var code=EquipmentClass(equipment);return restoredGunsOff&&code is "HMG" or "DoubleSniper"?null:code;
+  var code=EquipmentClass(equipment);return restoredGunsOff&&code is "HMG" or "DoubleSniper" or "AutoPistol" or "Vector" or "PumpShotgun" or "AutoShotgun"?null:code;
  }
  static string? EquipmentClass(string equipment)
  {
@@ -53,6 +53,8 @@ internal static class GeneralPovWeapon
    "Phantom" or "Carbine" or "AssaultRifle_ACR"=>"Carbine","Bulldog" or "Burst" or "AssaultRifle_Burst"=>"Burst","Warden" or "BattleRifle"=>"BattleRifle",
    "Ares" or "LightMachineGun" or "LMG"=>"LMG","Odin" or "HMG" or "HeavyMachineGun"=>"HMG",
    "Outlaw" or "DS_Gun" or "Doublesniper" or "DoubleSniper"=>"DoubleSniper",
+   "Frenzy" or "AutoPistol" or "AutomaticPistol"=>"AutoPistol","Stinger" or "Vector"=>"Vector",
+   "Bucky" or "PumpShotgun"=>"PumpShotgun","Judge" or "AutoShotgun" or "AutomaticShotgun"=>"AutoShotgun",
    "DMR" or "Guardian"=>"DMR","Ghost" or "Luger" or "LugerPistol"=>"Luger","Sheriff" or "Revolver" or "RevolverPistol"=>"Revolver",
    "Shorty" or "Slim" or "SawedOffShotgun"=>"Slim","Operator" or "Boltsniper" or "BoltSniper"=>"Boltsniper","Marshal" or "Leversniper" or "LeverSniperRifle"=>"Leversniper",
    "Spectre" or "MP5" or "SubMachineGun_MP5"=>"MP5","Ability_Melee_Base" or "Melee"=>"Melee",_=>null
@@ -72,7 +74,8 @@ internal static class GeneralPovWeapon
   }
   return result;
  }
- internal static bool Supports(string? equipment)=>EquipmentCode(equipment) is { } code&&assets.Value.ContainsKey(code);
+ // A weapon is drawn when its static mesh is listed or the first-person library holds its rig (the weapons a machine-built library adds).
+ internal static bool Supports(string? equipment)=>EquipmentCode(equipment) is { } code&&(assets.Value.ContainsKey(code)||PovRigAnimation.Available&&PovRigAnimation.LoadBundled().HasDefaultWeapon(code));
  internal static bool UsesOriginalRecorderRig(ReplayFrame frame)
  {
   // Source-pose files contain AggroBot's arms only. A selected player's identity always wins over those files.

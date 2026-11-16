@@ -25,7 +25,7 @@ sealed partial class RecordedPlayers
    internal Vector3D CorpseOffset {get;init;}internal string DeathEvidence {get;init;}="";internal string? DeathMontagePath {get;init;}internal NativeDeathMontage.Phase? NativeDeathPhase {get;init;}
    // An authored actor (RecordedActors.cs): Player is then no roster index and every recorded lookup is skipped.
    internal AuthoredActor? Actor {get;init;}
-   internal bool HideEquippable=>NativeDeathPhase?.HideEquippable==true;
+   internal bool HideWeapon {get;init;}internal bool HideEquippable=>HideWeapon||NativeDeathPhase?.HideEquippable==true;
    internal double DeathSequenceSeconds=>NativeDeathPhase?.SequenceSeconds??DeathAgeMs/1000d;
    internal double DeathBlendWeight=>NativeDeathPhase?.BlendWeight??BodyMotion.Smooth(0,110,DeathAgeMs);
   }
@@ -145,6 +145,32 @@ sealed partial class RecordedPlayers
    weapons.Add(Path.GetFileNameWithoutExtension(file),parts.ToArray());
    var vertices=parts.SelectMany(p=>Enumerable.Range(0,p.Vertices.Length/12).Select(i=>new NVector3(p.Vertices[i*12],p.Vertices[i*12+1],p.Vertices[i*12+2]))).ToArray();var maxX=vertices.Max(v=>v.X);var tip=vertices.Where(v=>v.X>=maxX-.7f).ToArray();var middle=tip.Aggregate(NVector3.Zero,(a,b)=>a+b)/tip.Length;weaponMuzzles.Add(Path.GetFileNameWithoutExtension(file),new NVector3(middle.X,middle.Z,-middle.Y)*.01f);
   }
+  // The first-person library's weapon rigs carry what the static meshes lack: the magazine and the other parts on their sockets,
+  // and the weapons the static set does not hold. MVM_TP_STATIC_GUNS=1 = the static meshes alone.
+  if(!StaticGunsOnly&&PovRigAnimation.Available)
+  {
+   var rigs=PovRigAnimation.LoadBundled();
+   foreach(var code in rigs.DefaultWeaponCodes)
+   {
+    if(code=="Melee"||rigs.ThirdPersonDefault(code) is not { } model||NativeWeaponParts(model) is not {Length:>0} rigged)continue;
+    weapons[code]=rigged;var points=rigged.SelectMany(p=>Enumerable.Range(0,p.Vertices.Length/12).Select(i=>new NVector3(p.Vertices[i*12],p.Vertices[i*12+1],p.Vertices[i*12+2]))).ToArray();var far=points.Max(v=>v.X);var end=points.Where(v=>v.X>=far-.7f).ToArray();var centre=end.Aggregate(NVector3.Zero,(a,b)=>a+b)/end.Length;weaponMuzzles[code]=new NVector3(centre.X,centre.Z,-centre.Y)*.01f;
+   }
+  }
+ }
+ internal static bool StaticGunsOnly=>Environment.GetEnvironmentVariable("MVM_TP_STATIC_GUNS")=="1";
+ // The weapon's own third-person clip while it is reloaded or drawn: the magazine leaves with the hand and the new one comes in.
+ // Null where the weapon is a carried skin, has no such clip, or the action is over.
+ readonly Dictionary<(string Weapon,string State,int Frame),Part[]> actionGuns=new();readonly Queue<(string Weapon,string State,int Frame)> actionGunOrder=new();
+ Part[]? ActionGun(AnimationState state,string status)
+ {
+  if(StaticGunsOnly||status=="native carried cosmetic"||state.IsDead||state.Weapon is "" or "Melee"||!PovRigAnimation.Available||ActionAt(state) is not { } action)return null;
+  var name=action.State=="Reload"?"tp_reload":"tp_equip";var seconds=Math.Max(0,(state.TimeMs-action.Start)/1000d);var key=(state.Weapon,name,(int)Math.Round(seconds*60));
+  lock(actionGuns)
+  {
+   if(actionGuns.TryGetValue(key,out var cached))return cached.Length>0?cached:null;
+   var parts=PovRigAnimation.LoadBundled().ThirdPersonDefault(state.Weapon,name,seconds) is { } model?NativeWeaponParts(model):[];
+   actionGuns[key]=parts;actionGunOrder.Enqueue(key);while(actionGunOrder.Count>240)actionGuns.Remove(actionGunOrder.Dequeue());return parts.Length>0?parts:null;
+  }
  }
  static float[] Floats(JsonElement a)=>a.EnumerateArray().Select(x=>x.GetSingle()).ToArray();
  static NVector3 V(JsonElement a){var f=Floats(a);return new(f[0],f[1],f[2]);}
@@ -211,7 +237,8 @@ sealed partial class RecordedPlayers
  static Trs Mix(Trs a,Trs b,float w)=>new(NQuaternion.Normalize(NQuaternion.Slerp(a.Rotation,b.Rotation,w)),NVector3.Lerp(a.Translation,b.Translation,w),NVector3.Lerp(a.Scale,b.Scale,w));
  // A weapon plays its own third-person clips when the body library holds them. A library without a weapon's clips falls back
  // to a similar weapon's hold (the Odin to the Ares, the Outlaw to the Marshal): an inferred stand-in, not native animation.
- string Family(string weapon){var own=weapon switch{"DMR"=>"Dmr","DoubleSniper"=>"Doublesniper",_=>weapon};return clips.ContainsKey($"TP_Core_{own}_S0_IdlePose_UB")?own:weapon switch{"Compact"=>"BasePistol","HMG"=>"LMG","DoubleSniper"=>"Leversniper",_=>own};}
+ // The Frenzy, Stinger, Bucky and Judge likewise fall back to the Ghost, Spectre and Phantom holds.
+ string Family(string weapon){var own=weapon switch{"DMR"=>"Dmr","DoubleSniper"=>"Doublesniper",_=>weapon};return clips.ContainsKey($"TP_Core_{own}_S0_IdlePose_UB")?own:weapon switch{"Compact"=>"BasePistol","HMG"=>"LMG","DoubleSniper"=>"Leversniper","AutoPistol"=>"Luger","Vector"=>"MP5","PumpShotgun" or "AutoShotgun"=>"Carbine",_=>own};}
  Clip? FireClip(string weapon)
  {
   var prefix=$"TP_Core_{Family(weapon)}_S0_";
@@ -370,6 +397,7 @@ sealed partial class RecordedPlayers
   if(air is "Jump" or "Falling")Add(pose,clips.GetValueOrDefault(state.Weapon=="Melee"?"TP_Core_Melee_S0_Jump_UB":crouch>.5?"TP_Core_Crouch_JumpAdd_UB":"TP_Core_JumpAdd_UB"),airAge/1000f,airWeight,false);
   if(air=="Landing")Add(pose,clips.GetValueOrDefault(crouch>.5?"TP_Core_Crouch_JumpLandAdd":"TP_Core_JumpLandAdd_UB"),(state.TimeMs-state.Motion.LandStartMs)/1000f,(float)(BodyMotion.Smooth(0,35,state.TimeMs-state.Motion.LandStartMs)*(1-BodyMotion.Smooth(520,667,state.TimeMs-state.Motion.LandStartMs))),false);
   var action=ActionAt(state);var actionWeight=action is null?0:ActionWeight(action,state.TimeMs);if(action is not null)Replace(pose,action.Clip,(state.TimeMs-action.Start)/1000f,actionWeight,true,false);
+  if(state.Actor is { } performer&&AuthoredPlay(state,performer) is { } play)ApplyPreset(pose,play,1-move);
   var pitch=Math.Clamp(state.Sample.ViewPitchDeg,-89,89);aimClips.TryGetValue((family,false,pitch>=0),out var aim);aim??=aimClips.GetValueOrDefault(("",false,pitch>=0));var crouchAim=aimClips.GetValueOrDefault((family,true,pitch>=0))??aim;
   if(ads>0&&clips.GetValueOrDefault(prefix+(pitch>=0?"AltAimN_UB":"AltAimS_UB")) is { } sighted)
   {
@@ -476,7 +504,17 @@ sealed partial class RecordedPlayers
   // Native TP_Core_AnimGraph_v2 enables hand-target IK for Luger. Montage Alpha is
   // not recorded, so keep reload/equip and non-held/death poses on their source clips.
   var handAction=HeldWeaponAction(state);
-  if(!ability.Arms&&RecordedHandIk.Eligible(state.Weapon,state.IsDead,state.HideEquippable,handAction))RecordedHandIk.Apply(rig.Names,rig.Parents,global);
+  // The hold as the weapon's own third-person clips author it (HoldRelationFor): the gun keeps its place in the right hand and the
+  // support hand is solved to its target on the gun, as every gun's class asks (LeftHandIKEnabled). During a reload or equip the
+  // support hand instead follows the action clip's own hand, kept in the gun's frame, so it meets the magazine the gun's clip
+  // moves. MVM_TP_NATIVE_HOLD_OFF=1 = the earlier first-person grip relation.
+  if(!ability.Arms&&NativeHold(state)&&HoldRelationFor(state.Weapon) is { } hold&&Array.IndexOf(rig.Names,"R_Hand") is >=0 and var grip)
+  {
+   var gunFrame=hold.GunInRightHand*global[grip];var relation=hold.LeftInGun;
+   if(ActionAt(state) is { } doing&&ActionWeight(doing,state.TimeMs) is >0 and var busy&&ActionLeftInGun(doing,(state.TimeMs-doing.Start)/1000f) is { } moving)relation=BlendFrames(relation,moving,busy);
+   RecordedHandIk.ApplyLeft(rig.Names,rig.Parents,global,relation*gunFrame,4);
+  }
+  else if(!ability.Arms&&RecordedHandIk.Eligible(state.Weapon,state.IsDead,state.HideEquippable,handAction))RecordedHandIk.Apply(rig.Names,rig.Parents,global);
   // The support hand of every other held gun. The gun follows the right hand's first-person grip (HeldWeaponSocket) while the body clip
   // put the left hand wherever its generic pose had it, so on some agents (Hush with a Vandal) the hand cut through the handguard. It is
   // moved along the gun toward its place in the same first-person grip. Equip and reload keep their clips. MVM_TP_LEFT_HAND_OFF=1 = the clip's hand.
@@ -568,8 +606,46 @@ sealed partial class RecordedPlayers
  readonly Dictionary<(string Agent,string Weapon),Matrix4x4?> heldLeftHandRegistrations=new();
  Matrix4x4 HeldWeaponSocket(Rig rig,AnimationState state,Matrix4x4[] global)=>HeldGripSocket(rig,state,global)??WeaponSocket(rig,state.Weapon,global);
  // The gun's frame from the right hand's first-person grip, or null where the generic skeleton socket is used instead.
+ // A gun's place in the hands, measured in its own third-person hold clip on the shared skeleton: the gun's frame (the skeleton's
+ // WeaponPoint socket on R_WeaponMaster, where the game attaches it) against the right hand, and the support hand's target
+ // (L_Weapon_HandOffset) against the gun. In those clips the right hand's target is the right hand itself and the support target
+ // rests on the gun mesh's own Left_Hand_Target bone, so the two relations are rigid. They are carried on the posed right hand
+ // because the weapon bones keep the shared skeleton's proportions while each agent's arms keep its own, and the layers added
+ // over the hold (aim, gait, recoil) move those bones apart.
+ sealed record HoldRelation(Matrix4x4 GunInRightHand,Matrix4x4 LeftInGun);
+ readonly Dictionary<string,HoldRelation?> holdRelations=new(StringComparer.Ordinal);
+ static readonly Matrix4x4 SocketTurn=Matrix4x4.CreateFromQuaternion(new NQuaternion(.5f,.5f,-.5f,-.5f));
+ Matrix4x4[] CoreGlobals(Trs[] pose){var g=new Matrix4x4[pose.Length];for(var i=0;i<g.Length;i++)g[i]=coreParents[i]<0?pose[i].Matrix:pose[i].Matrix*g[coreParents[i]];return g;}
+ HoldRelation? HoldRelationFor(string weapon)
+ {
+  lock(holdRelations)
+  {
+   if(holdRelations.TryGetValue(weapon,out var found))return found;HoldRelation? result=null;
+   var hand=Array.IndexOf(coreNames,"R_Hand");var master=Array.IndexOf(coreNames,"R_WeaponMaster");var left=Array.IndexOf(coreNames,"L_Weapon_HandOffset");
+   if(hand>=0&&master>=0&&left>=0&&clips.GetValueOrDefault($"TP_Core_{Family(weapon)}_S0_IdlePose_UB") is { } clip&&Valid(clip,master)&&Valid(clip,left)&&Valid(clip,hand))
+   {
+    var pose=ClipPose(clips["TP_Core_IdlePose"],0);Replace(pose,clip,0,1,true);var g=CoreGlobals(pose);var gun=SocketTurn*g[master];
+    if(Matrix4x4.Invert(g[hand],out var inverseHand)&&Matrix4x4.Invert(gun,out var inverseGun))result=new(gun*inverseHand,g[left]*inverseGun);
+   }
+   holdRelations[weapon]=result;return result;
+  }
+ }
+ // The support hand against the gun at `seconds` into a reload or equip clip, on the shared skeleton.
+ Matrix4x4? ActionLeftInGun(WeaponAction action,float seconds)
+ {
+  var master=Array.IndexOf(coreNames,"R_WeaponMaster");var left=Array.IndexOf(coreNames,"L_Hand");if(master<0||left<0||!Valid(action.Clip,master)||!Valid(action.Clip,left))return null;
+  var pose=ClipPose(clips["TP_Core_IdlePose"],0);Replace(pose,action.Clip,seconds,1,true,false);var g=CoreGlobals(pose);return Matrix4x4.Invert(SocketTurn*g[master],out var inverseGun)?g[left]*inverseGun:null;
+ }
+ static Matrix4x4 BlendFrames(Matrix4x4 a,Matrix4x4 b,float weight)
+ {
+  if(!Matrix4x4.Decompose(a,out _,out var fromTurn,out var fromPlace)||!Matrix4x4.Decompose(b,out _,out var toTurn,out var toPlace))return weight<.5f?a:b;
+  var blended=Matrix4x4.CreateFromQuaternion(NQuaternion.Slerp(fromTurn,toTurn,weight));blended.Translation=NVector3.Lerp(fromPlace,toPlace,weight);return blended;
+ }
+ internal static bool NativeHoldOff=>Environment.GetEnvironmentVariable("MVM_TP_NATIVE_HOLD_OFF")=="1";
+ static bool NativeHold(AnimationState state)=>!NativeHoldOff&&state.Weapon is not ("" or "Melee")&&!state.IsDead&&!state.HideEquippable;
  Matrix4x4? HeldGripSocket(Rig rig,AnimationState state,Matrix4x4[] global)
  {
+  if(NativeHold(state)&&HoldRelationFor(state.Weapon) is { } hold&&Array.IndexOf(rig.Names,"R_Hand") is >=0 and var grip)return hold.GunInRightHand*global[grip];
   var action=HeldWeaponAction(state);
   if(!RecordedWeaponAttachment.Eligible(state.Weapon,state.IsDead,state.HideEquippable,action)||WeaponFor(state).Status=="native carried cosmetic")return null;
   // The Odin's own third-person hold carries it at the hip with the wrist turned under the grip, where the first-person grip relation
@@ -682,7 +758,7 @@ sealed partial class RecordedPlayers
     abilityContext=new(player.Index,time,player.AgentCodename,player.CharacterGuid,Bone);
    }
    FreecamMeasure.Lap("players/ability-globals");var replacesWeapon=abilityContext is{ } context&&AbilityReplacesWeaponSelector?.Invoke(context)==true;
-    if(!replacesWeapon&&!state.HideEquippable&&!HiddenAfterRecordedDrop(state,time)&&selected.Parts is { } gun)foreach(var p in gun){parts.Add(Held(p,socket));guns++;}
+    if(!replacesWeapon&&!state.HideEquippable&&!HiddenAfterRecordedDrop(state,time)&&selected.Parts is { } gun)foreach(var p in ActionGun(state,selected.Status)??gun){parts.Add(Held(p,socket));guns++;}
    FreecamMeasure.Lap("players/gun");if(guns>0){if(selected.Status=="native carried cosmetic"){LastCosmeticWeaponsDrawn++;if(selected.Key is { } key)keys.Add(key);}else LastDefaultWeaponFallbacks++;}
    if(abilityContext is{ } heldContext&&AbilityPartsSelector is { } heldAbility)
    {

@@ -271,11 +271,12 @@ class Stage:
         if source['_reference'] and not first_frame: self.alias(code, target, 'reference', source['_reference'])
 
     # ---- one weapon --------------------------------------------------------------------------------------------------------
-    def effect_clips(self, effect):
-        """{'arms': sequence, 'gun': sequence} played in first person by one effect class's components."""
+    def effect_clips(self, effect, view='1P_Animation'):
+        """{'arms': sequence, 'gun': sequence} played by one effect class's components in first person, or with view '3P_Animation'
+        in third person (there only the weapon's own clip is on a skeleton this run exports)."""
         found = {}
         for row in self.classes.objects(effect) if effect else []:
-            reference = package((row.get('Properties') or {}).get('1P_Animation'))
+            reference = package((row.get('Properties') or {}).get(view))
             for target, store in self.clips.items():
                 sequence = store.sequence(reference)
                 if sequence and target not in found: found[target] = sequence
@@ -361,6 +362,16 @@ class Stage:
                     named = next((prefix[target] + suffix for suffix in STATE_NAMES[state] if prefix[target] + suffix in store.records), None)
                     if named: played[target] = (named, 'named beside the idle pose; the class names no effect clip')
                 if target in played: bind(target, state, played[target][0], played[target][1])
+            # The weapon's own third-person clip for the state (the magazine leaving and returning in a reload, a bolt, a pump):
+            # the effect's 3P_Animation, else the clip of that name in the weapon's third-person folder.
+            outside = next(((sequence, 'class effect ' + effect.rsplit('/', 1)[-1] + ' (third person)') for effect in effects.get(state, [])
+                            for sequence in [self.effect_clips(effect, '3P_Animation').get('gun')] if sequence), None)
+            if outside is None:
+                beside = (row['folder'] + '/S0/3P/Anims/').lower()
+                named = sorted(key for lower, key in gun.by_lower.items() if lower.startswith(beside)
+                               and re.search(r'/gn(tp)?_core_[^/]*_s0_(' + '|'.join(STATE_NAMES[state]).lower() + r')\Z', lower))
+                if named: outside = (named[0], 'named for the state in the weapon\'s third-person folder; the class names no effect clip')
+            if outside: bind('gun', 'tp_' + state, outside[0], outside[1])
         fire = binding['states'].get('gun', {}).get('fire', {}).get('clip')
         if gun_idle: bind('gun', 'idle', gun_idle, basis)
         elif fire:

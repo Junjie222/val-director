@@ -35,7 +35,9 @@ foreach (var suffix in new[] { "", " (cosmetic unverified)" })
 foreach (var pair in new (string[] Labels, string Code)[]
 {
     (new[] { "Odin", "HMG", "HeavyMachineGun" }, "HMG"),
-    (new[] { "Outlaw", "DS_Gun", "Doublesniper", "DoubleSniper" }, "DoubleSniper")
+    (new[] { "Outlaw", "DS_Gun", "Doublesniper", "DoubleSniper" }, "DoubleSniper"),
+    (new[] { "Frenzy", "AutoPistol", "AutomaticPistol" }, "AutoPistol"), (new[] { "Stinger", "Vector" }, "Vector"),
+    (new[] { "Bucky", "PumpShotgun" }, "PumpShotgun"), (new[] { "Judge", "AutoShotgun", "AutomaticShotgun" }, "AutoShotgun")
 })
 foreach (var label in pair.Labels)
 foreach (var suffix in new[] { "", " (cosmetic unverified)" })

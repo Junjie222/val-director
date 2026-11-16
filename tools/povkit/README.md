@@ -51,7 +51,10 @@ From the weapon's own class, down its chain of parent classes:
 - where a class names no effect for a state, the clip beside the idle pose with the state's usual name; `state-bindings.json`
   records which rule gave each clip;
 - a static magazine: the mesh the class sets on its magazine component, on the socket and at the offset the shared weapon
-  class gives that component. Scopes and skinned magazines are placed by their name.
+  class gives that component. Scopes and skinned magazines are placed by their name;
+- the weapon's own third-person clips (states `tp_equip`, `tp_fire`, `tp_reload`): the clip the same effect plays on the
+  weapon in third person, else the clip of that name in the weapon's third-person folder. These move the magazine out of
+  the weapon, down to the hand and back, in step with the body's reload clip.
 
 When in a clip the game starts a state, and how clips blend, is not in this data; the app infers it.
 
@@ -69,5 +72,9 @@ record (the Ghost's silencer), recoil profiles, and anything belonging to a skin
 shipped library, first-person stills of the Odin and Outlaw were looked at, and the playback (78), body animation (604),
 ability and ability first-person checks pass. The library on its own was loaded up to its clips and weapon meshes; a whole
 replay on it alone has not been played, because every replay on the test machine takes its agents' arms from the shipped one.
-The app shows a first-person weapon only when it also holds that weapon's third-person mesh, so the four new weapons stay
-undrawn until those meshes are generated too.
+
+Status 2026-11-16: the weapon clip job also takes each weapon's own third-person clips (104 more packages, 52 clips; 19 of the
+21 weapons have a reload, the Sheriff and the knife have none). The app draws the third-person weapon from this library's rig
+with its magazine, plays `tp_reload` and `tp_equip` on it, and draws a weapon in both views when the library holds its rig, so
+the four new weapons are drawn. Looked at in a test copy: a reload in ten steps, every weapon held, and recorded players on one
+replay. The third-person fire clips are staged but not played yet.

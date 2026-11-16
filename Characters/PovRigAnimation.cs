@@ -327,6 +327,30 @@ internal sealed class PovRigAnimation
   if(key==CircleHipSightCompatibility.Key){var p=rig.Parts[0];rig.HipSightTriangles=CircleHipSightCompatibility.Validate(source.Entry.GetProperty("rig").GetProperty("sha256").GetString()!,p.P,p.Indices,p.J,p.W,rig.Joints,rig.Names);}
   cosmeticRigCache[key]=rig;return rig;
  }
+ internal IReadOnlyList<string> DefaultWeaponCodes{get{lock(gate)return guns.Keys.ToArray();}}
+ internal bool HasDefaultWeapon(string code){lock(gate)return guns.ContainsKey(code);}
+ // Seconds a default weapon's own third-person clip for a state ("tp_reload", "tp_equip") lasts, or 0 where the library has none.
+ internal double ThirdPersonClipSeconds(string code,string state){lock(gate)return Find(code,"gun",state) is {Additive:false} clip?clip.Length:0;}
+ readonly Dictionary<string,Model3DGroup> thirdPersonDefaults=new(StringComparer.Ordinal);
+ // A default weapon as it is seen from outside: its own mesh with the magazine and the other parts on their sockets, in the mesh's
+ // reference pose or `seconds` into its own third-person clip for a state. The spare magazine is drawn only while a clip brings it in.
+ // Null where the library has no such weapon or clip.
+ internal Model3DGroup? ThirdPersonDefault(string code,string? state=null,double seconds=0)
+ {
+  lock(gate)
+  {
+   if(!guns.TryGetValue(code,out var rig))return null;Clip? clip=null;if(state is not null&&(clip=Find(code,"gun",state)) is not {Additive:false})return null;
+   if(clip is null&&thirdPersonDefaults.TryGetValue(code,out var cached))return cached;
+   var model=new Model3DGroup();var pose=clip is null?World(rig,rig.Bind):Pose(rig,null,clip,Frame(clip,seconds,false));Skin(model,rig,pose,Matrix4x4.Identity);
+   foreach(var child in rig.Attachments)
+   {
+    if(child.ToArms||(clip is null?child.Socket=="Magazine_Extra":SourceParksAttachment(clip,child.Socket)))continue;var socket=Array.IndexOf(rig.Names,child.Socket);if(socket<0)continue;
+    var childPose=World(child.Rig,child.Rig.Bind);var reference=child.RootBone is not null&&Array.IndexOf(child.Rig.Names,child.RootBone)>=0?Bone(child.Rig,childPose,child.RootBone):child.Rig.Joints.Length>0?childPose[child.Rig.Joints[0]]:Matrix4x4.Identity;
+    Skin(model,child.Rig,childPose,Inverse(reference)*child.SocketTransform*pose[socket]);
+   }
+   if(model.Children.Count==0)return null;model.Freeze();if(clip is null)thirdPersonDefaults[code]=model;return model;
+  }
+ }
  internal Model3DGroup? ThirdPersonCosmetic(string? key)
  {
   lock(gate)

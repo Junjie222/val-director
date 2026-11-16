@@ -40,7 +40,8 @@ def listing_job(): return {'schema': 'animation-listing-job/1', 'prefixes': LIST
 
 
 def weapons(paths):
-    """{folder name: {'folder', 'mesh', 'parts', 'classes', 'clips'}} for every default weapon the listing holds (paths below Content/)."""
+    """{folder name: {'folder', 'mesh', 'parts', 'classes', 'clips', 'gun_clips_3p'}} for every default weapon the listing holds
+    (paths below Content/). gun_clips_3p are the weapon's own third-person clips: the packages named GN... in its 3P folder."""
     below = sorted({path[len(CONTENT):] for path in paths if isinstance(path, str) and path.startswith(CONTENT) and path.lower().endswith('.uasset')})
     found = {}
     for path in below:
@@ -54,6 +55,7 @@ def weapons(paths):
         row['classes'] = [path for path in inside if '/' not in path[len(folder):]]
         row['parts'] = [path for path in inside if path.startswith(folder + 'S0/1P/Models/') and PART.search(path)]
         row['clips'] = [path for path in inside if path.startswith(folder + 'S0/1P/Anims/')]
+        row['gun_clips_3p'] = [path for path in inside if path.startswith(folder + 'S0/3P/Anims/GN')]
     return found
 
 
@@ -78,7 +80,8 @@ def job_documents(paths):
                                                  'items': [{'path': full(path), 'kind': 'export'} for path in [found[name]['mesh'], *found[name]['parts']]]}
     # The arms' skeleton lives outside the listed folder; its path is fixed by the game's layout.
     documents['arms-clips.job.json'] = {'schema': 'animation-export-job/1', 'skeleton': ARMS_SKELETON, 'items': clips}
-    documents['gun-clips.job.json'] = {'schema': 'animation-export-job/1', 'skeleton': GUN_SKELETON, 'items': clips}
+    third = [{'path': full(path), 'tag': 'weapon:' + name} for name in sorted(found) for path in found[name]['gun_clips_3p']]
+    documents['gun-clips.job.json'] = {'schema': 'animation-export-job/1', 'skeleton': GUN_SKELETON, 'items': clips + third}
     return documents
 
 

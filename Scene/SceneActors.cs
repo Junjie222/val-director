@@ -5,11 +5,11 @@ namespace ValorantMvm;
 // place and facing are the object's own keyable position and yaw; walking, running and the stride come from that keyed path. Shots,
 // reloads, equips, jumps and a death are times the user sets. Nothing here is recorded: it is a staged performance built from the same
 // native third-person clips the recorded players use, so the same limits apply (inferred graph, phase and blending).
-// Clip is the death animation's clip name; the other kinds carry none.
+// Clip is the death animation's clip name, or a preset animation's key (SceneActors.Presets); the other kinds carry none.
 sealed record ActorAction(long TimeMs,string Kind,[property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Clip=null);
 sealed record ActorSettings
 {
- public const int MaxShots=4000,MaxActions=400;public const string Reload="reload",Equip="equip",Jump="jump",Death="death";
+ public const int MaxShots=4000,MaxActions=400;public const string Reload="reload",Equip="equip",Jump="jump",Death="death",Play="play";
  public string Agent {get;init;}="";public string Weapon {get;init;}="AK";
  // The weapon's look: a cosmetic key from the skin catalog, or null for the default gun.
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public string? Skin {get;init;}
@@ -29,8 +29,8 @@ sealed record ActorSettings
   if(!double.IsFinite(AimPitch)||AimPitch is < -89 or >89)throw new InvalidDataException("Actor aim pitch must be within ±89°.");
   if(!double.IsFinite(Crouch)||Crouch is <0 or >1||!double.IsFinite(Ads)||Ads is <0 or >1)throw new InvalidDataException("Actor crouch and aim down sights must be 0–1.");
   if(Shots is { } s&&(s.Count>MaxShots||s.Any(t=>t<0||t>CineProjectStore.MaxTimeMs)||s.Zip(s.Skip(1)).Any(p=>p.Second<=p.First)))throw new InvalidDataException($"An actor holds up to {MaxShots} shots at increasing times.");
-  if(Actions is { } a&&(a.Count>MaxActions||a.Any(x=>x is null||x.TimeMs<0||x.TimeMs>CineProjectStore.MaxTimeMs||x.Kind is not (Reload or Equip or Jump or Death)||(x.Kind==Death?!Code(x.Clip,96):x.Clip is not null))||a.Zip(a.Skip(1)).Any(p=>p.Second.TimeMs<=p.First.TimeMs)||a.Count(x=>x.Kind==Death)>1))
-   throw new InvalidDataException($"An actor holds up to {MaxActions} reloads, equips and jumps and one death, at increasing times.");
+  if(Actions is { } a&&(a.Count>MaxActions||a.Any(x=>x is null||x.TimeMs<0||x.TimeMs>CineProjectStore.MaxTimeMs||x.Kind is not (Reload or Equip or Jump or Death or Play)||(x.Kind is Death or Play?!Code(x.Clip?.Replace('-','_'),96):x.Clip is not null))||a.Zip(a.Skip(1)).Any(p=>p.Second.TimeMs<=p.First.TimeMs)||a.Count(x=>x.Kind==Death)>1))
+   throw new InvalidDataException($"An actor holds up to {MaxActions} reloads, equips, jumps and animations and one death, at increasing times.");
  }
 }
 static class SceneActors
@@ -44,6 +44,25 @@ static class SceneActors
   ["Boltsniper"]="Operator",["Leversniper"]="Marshal",["DoubleSniper"]="Outlaw",["PumpShotgun"]="Bucky",["AutoShotgun"]="Judge",["Melee"]="Knife"
  };
  internal static string WeaponName(string code)=>weaponNames.GetValueOrDefault(code,code);
+ // A preset animation (the Animation row): the game's own third-person clips played in order on the upper body, with their leg
+ // clips while the actor stands still, over the weapon's hold. {0} in a clip name is the held weapon's clip family. Additive
+ // presets are laid over the hold instead of replacing it; Full ones take the whole body; HideWeapon puts the gun away for their
+ // length; Weapon limits one to that weapon; HoldSeconds keeps a single-frame pose that long. How the game blends them in and
+ // out is not known here: each eases in over 0.12 s and out over 0.18 s.
+ internal sealed record Preset(string Key,string Label,string[] Clips,bool Additive=false,bool Full=false,bool HideWeapon=false,string? Weapon=null,double HoldSeconds=0);
+ internal static readonly Preset[] Presets=
+ [
+  ..new[]{"Body","Head"}.SelectMany(part=>new[]{"Front","Back","Left","Right"}.Select(from=>new Preset($"flinch-{part.ToLowerInvariant()}-{from.ToLowerInvariant()}",$"Flinch · {part.ToLowerInvariant()}, from {(from=="Back"?"behind":from.ToLowerInvariant())}",[$"TP_Core_HitReact_{part}_{from}_UB"],Additive:true))),
+  ..new[]{"Front","Back","Left","Right"}.Select(from=>new Preset($"flinch-leg-{from.ToLowerInvariant()}",$"Flinch · leg, from {(from=="Back"?"behind":from.ToLowerInvariant())}",[$"TP_Core_HitReact_Leg_{from}"],Additive:true)),
+  new("equip-fast","Fast equip",["TP_Core_{0}_S0_EquipFast_UB"]),
+  ..Enumerable.Range(1,4).Select(n=>new Preset($"knife-{n}",$"Knife attack {n}",[$"TP_Core_Melee_S0_Attack0{n}_UB"],Weapon:"Melee")),
+  new("orb","Collect orb",["TP_Core_OrbCollect_Intro_UB","TP_Core_OrbCollect_Loop_UB","TP_Core_OrbCollect_Outro_UB"]),
+  new("dart","Pull out dart",["TP_Core_DartRemoval_intro_UB","TP_Core_DartRemoval_Loop_UB","TP_Core_DartRemoval_Outro_UB"]),
+  new("throw-1","Throw 1",["TP_Core_Grenade_ThrowPrimary_UB"],HideWeapon:true),
+  new("throw-2","Throw 2",["TP_Core_Grenade_ThrowSecondary_UB"],HideWeapon:true),
+  new("defuse","Defuse spike",["Core_Bomb_Spike_Defuse"],Full:true,HideWeapon:true)
+ ];
+ internal static string PresetName(string key)=>Presets.FirstOrDefault(p=>p.Key==key)?.Label??key;
  // "TP_Core_Death_Head_Front_SM" reads "Head, from front, light": the hit place, where the shot came from and how hard it throws the body.
  internal static string DeathName(string clip)
  {
@@ -125,7 +144,7 @@ static class SceneActors
   var list=new List<Event>();var gap=ShotIntervalMs(a.Weapon)*1.6;var run=new List<long>();
   void Flush(){if(run.Count>0){list.Add(new(run[0],run.Count==1?"Shot":$"Burst × {run.Count}",run.ToArray(),null));run.Clear();}}
   foreach(var s in a.Shots??[]){if(run.Count>0&&s-run[^1]>gap)Flush();run.Add(s);}Flush();
-  foreach(var x in a.Actions??[])list.Add(new(x.TimeMs,x.Kind switch{ActorSettings.Reload=>"Reload",ActorSettings.Equip=>"Equip",ActorSettings.Jump=>"Jump",_=>"Death · "+DeathName(x.Clip??"")},[],x));
+  foreach(var x in a.Actions??[])list.Add(new(x.TimeMs,x.Kind switch{ActorSettings.Reload=>"Reload",ActorSettings.Equip=>"Equip",ActorSettings.Jump=>"Jump",ActorSettings.Play=>PresetName(x.Clip??""),_=>"Death · "+DeathName(x.Clip??"")},[],x));
   list.Sort((p,q)=>p.TimeMs.CompareTo(q.TimeMs));return list;
  }
  internal static ActorSettings Without(ActorSettings a,Event e)

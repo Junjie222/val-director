@@ -41,6 +41,21 @@ sealed partial class SceneObjectsPanel
  // The death is the end of the performance: the actor falls where it stands and stays down. A new death replaces the earlier one.
  internal void ActorDie(string clip)
  {if(Selected?.Actor is null)return;var t=binding.Time;EditActor(v=>v with{Actions=SceneActors.WithAction(v.Actions,t,ActorSettings.Death,clip)});Message?.Invoke($"Death at {TimelineInk.Clock(t)}: {SceneActors.DeathName(clip)}.");}
+ internal static string ActorPresetChoice {get;set;}="flinch-body-front";
+ internal void ActorPlay(string key)
+ {
+  if(Selected?.Actor is not { } a)return;var t=binding.Time;var seconds=Bodies?.ActorPresetSeconds(a.Weapon,key)??0;
+  if(seconds<=0){Message?.Invoke($"The {SceneActors.WeaponName(a.Weapon)} cannot play that animation in this build.");return;}
+  EditActor(v=>v with{Actions=SceneActors.WithAction(v.Actions,t,ActorSettings.Play,key)});Message?.Invoke($"{SceneActors.PresetName(key)} at {TimelineInk.Clock(t)} ({seconds:0.0} s).");
+ }
+ // Keys the crouch at the playhead: the value it has now, then down (or up) 0.18 s later.
+ internal void ActorCrouch(double target)
+ {
+  if(Shown is not {Kind:"actor",Actor:{ } a} o)return;var start=binding.Time;var token=new object();var id=ObjectKeyCatalog.Id(o.Id,"actor-crouch");
+  try{binding.Editor.Put([(id,[a.Crouch])],start,null,token,null,SceneKeyEase.Linear);binding.Editor.Put([(id,[target])],start+180,target>0?"Actor crouches.":"Actor stands up.",token,null,SceneKeyEase.Linear);}
+  catch(Exception e)when(e is InvalidDataException or ArgumentException){Message?.Invoke(e.Message);return;}
+  Refresh();Changed?.Invoke();Message?.Invoke(binding.Editor.LastMessage);
+ }
  internal void ActorRemove(SceneActors.Event e){EditActor(v=>SceneActors.Without(v,e));Message?.Invoke($"{e.Label} at {TimelineInk.Clock(e.TimeMs)} removed.");}
  internal static string ActorDeathChoice {get;set;}=RecordedPlayers.ActorDefaultDeath;
  internal void ActorClear(bool fromPlayhead)
@@ -102,6 +117,14 @@ sealed partial class SceneObjectsPanel
   Props.Buttons(detail,Props.Command("Jump","ActorJump",ActorJump,"Jump at the playhead: 0.7 s in the air, then the landing. A keyed run carries through it."),
    Props.Command("Die","ActorDie",()=>{if(dying.SelectedIndex>=0)ActorDie(deaths[dying.SelectedIndex]);else Message?.Invoke("This build has no death animations.");},"Die at the playhead with the chosen death. The body falls where it stands, the gun drops, and it stays down; a new death replaces the earlier one."));
   Props.Row(detail,"Death",dying,"Where the fatal hit lands, where it comes from and how hard it throws the body.");
+  // Preset animations the held weapon can play; the list follows the weapon.
+  IReadOnlyList<SceneActors.Preset> presets=[];var playing=new ComboBox{Name="ActorPresetKind",MaxDropDownHeight=300,Focusable=false};var presetsOf="\0";
+  refresh.Add(()=>{if(Shown?.Actor is not { } v||presetsOf==v.Weapon)return;presetsOf=v.Weapon;presets=bodies?.ActorPresets(v.Weapon)??[];playing.ItemsSource=presets.Select(p=>p.Label).ToArray();playing.SelectedIndex=presets.Count==0?-1:Math.Max(0,presets.ToList().FindIndex(p=>p.Key==ActorPresetChoice));});
+  playing.SelectionChanged+=(s,e)=>{if(!updating&&playing.SelectedIndex>=0&&playing.SelectedIndex<presets.Count)ActorPresetChoice=presets[playing.SelectedIndex].Key;};
+  Props.Buttons(detail,Props.Command("Play","ActorPlay",()=>{if(playing.SelectedIndex>=0&&playing.SelectedIndex<presets.Count)ActorPlay(presets[playing.SelectedIndex].Key);else Message?.Invoke("This weapon has no preset animations in this build.");},"Play the chosen animation at the playhead."),
+   Props.Command("Crouch","ActorCrouchDown",()=>ActorCrouch(1),"Key the actor down into a crouch at the playhead. Add a reload after it for a crouched reload."),
+   Props.Command("Stand","ActorStandUp",()=>ActorCrouch(0),"Key the actor back up at the playhead."));
+  Props.Row(detail,"Animation",playing,"Preset animations from the game's own clips: flinches, being flashed, knife attacks, a fast equip, collecting an orb, throws and the spike defuse.");
   var burst=new ValueField("ActorBurstCount",2,200,1,0,"shots");burst.SetValue(ActorBurstCount);burst.ValueChanged+=v=>ActorBurstCount=(int)Math.Round(v);Props.Row(detail,"Burst length",burst);
   var events=new TextBlock{Name="ActorEvents",TextWrapping=TextWrapping.Wrap,Foreground=Props.Text,FontSize=11.5,VerticalAlignment=VerticalAlignment.Center};Props.Row(detail,"Performance",events);
   refresh.Add(()=>
