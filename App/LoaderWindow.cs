@@ -465,6 +465,7 @@ sealed class LoaderWindow : Window
   root.Children.Add(rail);
   var divider=new Rectangle{Fill=LineB};Grid.SetColumn(divider,1);root.Children.Add(divider);
   var content=new StackPanel{Margin=new(44,40,40,40)};
+  var setup=Link("Setup","\uE713","setup",12);setup.Click+=()=>new SetupWindow(this).ShowDialog();setup.HorizontalAlignment=HorizontalAlignment.Right;setup.Margin=new(0,0,0,10);content.Children.Add(setup);
   noticeHost=new Border();content.Children.Add(noticeHost);NoticesLoading=FillNoticesAsync(noticeHost);
   content.Children.Add(Rise(Section("01","Recent projects",out recentCount),120,8));
   recentHost=new Border{MinHeight=168};content.Children.Add(recentHost);_=LoadRecentsAsync(recentHost,true);

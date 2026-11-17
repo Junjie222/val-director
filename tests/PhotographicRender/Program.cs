@@ -39,7 +39,7 @@ if(type is not null)
  Check("Paths with spaces and shell characters remain literal process arguments",start.ArgumentList.Contains(image)&&start.ArgumentList.Contains(work)&&!start.UseShellExecute&&start.Arguments.Length==0);
  Check("Background renderer does not create a visible console",start.CreateNoWindow&&start.WindowStyle==ProcessWindowStyle.Hidden);
  var programs=Path.Combine(output,"programs");foreach(var version in new[]{"Blender 4.5","Blender 5.1"}){Directory.CreateDirectory(Path.Combine(programs,"Blender Foundation",version));File.WriteAllText(Path.Combine(programs,"Blender Foundation",version,"blender.exe"),"");}
- Check("Newest installed Blender is found without shell commands",((string?)Call("FindBlender",null,programs))?.Contains("Blender 5.1")==true);
+ Check("Newest installed Blender is found without shell commands",((string?)Call("DiscoverBlender",programs))?.Contains("Blender 5.1")==true);
  var configured=Path.Combine(output,"explicit.exe");File.WriteAllText(configured,"");Check("Explicit Blender executable takes precedence",(string?)Call("FindBlender",configured,programs)==configured);
  var fixture=Path.Combine(output,"owned-process");Directory.CreateDirectory(fixture);File.WriteAllText(Path.Combine(fixture,"scene.gltf"),"{}");File.WriteAllText(Path.Combine(fixture,"scene.json"),"{}");File.WriteAllText(Path.Combine(fixture,"manifest.json"),"{}");var script=Path.Combine(fixture,"fixture.py");File.WriteAllText(script,"");var host=Path.Combine(AppContext.BaseDirectory,"PhotographicRender.exe");
  using(var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(5)))

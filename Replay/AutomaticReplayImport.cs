@@ -239,6 +239,7 @@ static class AutomaticReplayImport
  }
  internal static void SetRendering(bool value)=>Interlocked.Exchange(ref rendering,value?1:0);
  internal static IDisposable PauseForRender(){Interlocked.Increment(ref pauses);service?.Refresh();return new Pause();}
+ internal static Task WaitForRenderPreparationIdleAsync(CancellationToken cancellation)=>service?.WaitForIdleAsync(TimeSpan.FromSeconds(30),cancellation)??Task.CompletedTask;
  sealed class Pause:IDisposable{bool disposed;public void Dispose(){if(disposed)return;disposed=true;Interlocked.Decrement(ref pauses);service?.Refresh();}}
  internal static ReplayPreparationResources Resources()
  {

@@ -56,11 +56,11 @@ sealed class ReplayPreparationProcess(ReplayPreparationOptions options) : IRepla
    outputStop.Cancel(); await Task.WhenAll(stdout, stderr).ConfigureAwait(false);
   }
  }
- async Task<(string Python, string Worker)> VerifyToolsAsync(string version, CancellationToken cancellationToken)
+ internal async Task<(string Python, string Worker)> VerifyToolsAsync(string version, CancellationToken cancellationToken)
  {
   var manifestPath = ReplayPreparationPaths.Inside(options.AppRoot, options.BundleManifestPath);
   using var document = ReplayPreparationPaths.ReadJson(manifestPath, 256 * 1024); var manifest = document.RootElement;
-  if (manifest.GetProperty("schema").GetString() != "mvm-replay-preparation-tools-1" || manifest.GetProperty("version").GetString() != version) throw new InvalidDataException("Preparation tool version changed; restart to use the new bundle");
+  if (ToolVersion(manifest) != version) throw new InvalidDataException("Preparation tool version changed; restart to use the new bundle");
   var bundleRoot = Path.GetDirectoryName(manifestPath)!;
   var pythonPin = manifest.GetProperty("python"); var python = PythonPath(options, manifestPath, manifest);
   await VerifyPinAsync(python, pythonPin, cancellationToken).ConfigureAwait(false);
@@ -75,6 +75,13 @@ sealed class ReplayPreparationProcess(ReplayPreparationOptions options) : IRepla
    await VerifyPinAsync(path, pin, cancellationToken).ConfigureAwait(false);
   }
   return (python, worker);
+ }
+ internal static string ToolVersion(JsonElement manifest)
+ {
+  if(manifest.GetProperty("schema").GetString()!="mvm-replay-preparation-tools-1")throw new InvalidDataException("Unsupported preparation tool manifest");
+  var version=manifest.GetProperty("version").GetString()??throw new InvalidDataException("Missing tool version");
+  if(version.Length is <1 or >128||version.Any(c=>!char.IsAsciiLetterOrDigit(c)&&c is not '.' and not '-' and not '_'))throw new InvalidDataException("Invalid tool version");
+  return version;
  }
  // Shared with constructor preflight: qualification of a path grants no output ownership.
  internal static string PythonPath(ReplayPreparationOptions options, string manifestPath, JsonElement manifest)

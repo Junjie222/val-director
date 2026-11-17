@@ -15,6 +15,7 @@ sealed class ReplayPreparationService : IDisposable
  readonly Dictionary<string, Entry> entries = new(StringComparer.OrdinalIgnoreCase);
  readonly HashSet<string> manual = new(StringComparer.OrdinalIgnoreCase);
  Task? loop;
+ Task pendingCompletion=Task.CompletedTask;
  Job? active;
  bool disposed;
  ReplayPreparationSnapshot? notified;
@@ -42,6 +43,7 @@ sealed class ReplayPreparationService : IDisposable
  }
  sealed class Job(Entry entry, string path, Stamp stamp, CancellationTokenSource cancel, ReplayPreparationInventory inventory, string inventoryIdentity, bool republishesSource)
  {
+  internal readonly TaskCompletionSource Completion=new(TaskCreationOptions.RunContinuationsAsynchronously);
   internal readonly Entry Entry = entry; internal readonly string Path = path; internal readonly Stamp Stamp = stamp; internal readonly CancellationTokenSource Cancel = cancel;
   internal readonly ReplayPreparationInventory Inventory = inventory; internal readonly string InventoryIdentity = inventoryIdentity;
   internal readonly bool RepublishesSource = republishesSource;
@@ -59,9 +61,7 @@ sealed class ReplayPreparationService : IDisposable
   rejectedRoot = ReplayPreparationPaths.Inside(cacheRoot, "rejected");
   var manifest = ReplayPreparationPaths.Inside(options.AppRoot, options.BundleManifestPath);
   using var document = ReplayPreparationPaths.ReadJson(manifest, 256 * 1024);
-  if (document.RootElement.GetProperty("schema").GetString() != "mvm-replay-preparation-tools-1") throw new InvalidDataException("Unsupported preparation tool manifest");
-  version = document.RootElement.GetProperty("version").GetString() ?? throw new InvalidDataException("Missing tool version");
-  if (version.Length is < 1 or > 128 || version.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not '.' and not '-' and not '_')) throw new InvalidDataException("Invalid tool version");
+  version = ReplayPreparationProcess.ToolVersion(document.RootElement);
   pythonRoot = Path.GetDirectoryName(ReplayPreparationProcess.PythonPath(options, manifest, document.RootElement))!;
   PreparationStorage.Disjoint(cacheRoot, pythonRoot);
   PreparationStorage.EnsureDirectory(workspaceRoot, cacheRoot);
@@ -142,6 +142,25 @@ sealed class ReplayPreparationService : IDisposable
  IEnumerable<Entry> Matching(string value) => entries.Values.Where(e => string.Equals(e.Sha, value, StringComparison.OrdinalIgnoreCase) || observations.Any(o => string.Equals(o.Key, value, StringComparison.OrdinalIgnoreCase) && o.Value.Key == e.Sha + "-" + version)).ToArray();
  // Force even the initial directory scan and immediately-completing hash reads off the caller's UI thread.
  internal Task RefreshAsync() => Task.Run(RefreshCoreAsync);
+ // Call only while holding the host's render pause. Cancellation requests alone do not mean
+ // that the worker's process tree or an accepted publication's finalization has retired.
+ internal async Task WaitForIdleAsync(TimeSpan timeout,CancellationToken cancellation)
+ {
+  if(timeout<=TimeSpan.Zero||timeout>TimeSpan.FromMinutes(5))throw new ArgumentOutOfRangeException(nameof(timeout));
+  using var deadline=CancellationTokenSource.CreateLinkedTokenSource(cancellation);deadline.CancelAfter(timeout);
+  try
+  {
+   await RefreshAsync().WaitAsync(deadline.Token).ConfigureAwait(false);
+   while(true)
+   {
+    Task completion;lock(sync)completion=pendingCompletion;
+    await completion.WaitAsync(deadline.Token).ConfigureAwait(false);
+    lock(sync)if(ReferenceEquals(completion,pendingCompletion)&&active is null)return;
+   }
+  }
+  catch(OperationCanceledException)when(!cancellation.IsCancellationRequested)
+  {throw new TimeoutException("Replay preparation is still stopping or finalizing. Wait for preparation to finish, then retry the photographic still. No photographic scene was exported.");}
+ }
  async Task RefreshCoreAsync()
  {
   try { await scanGate.WaitAsync(stop.Token).ConfigureAwait(false); } catch (OperationCanceledException) { return; }
@@ -247,7 +266,10 @@ sealed class ReplayPreparationService : IDisposable
   entry.State = ReplayPreparationState.Preparing; entry.Stage = "starting"; entry.Message = "Preparing replay in the background";
   var republishesSource = string.Equals(source.Key, CachedSource(entry.Sha), StringComparison.OrdinalIgnoreCase);
   var cancel = CancellationTokenSource.CreateLinkedTokenSource(stop.Token); active = new(entry, source.Key, source.Value.Stamp, cancel, inventory, inventoryIdentity, republishesSource);
-  var job = active; _ = Task.Run(() => RunAsync(job));
+  var job = active;
+  // Earlier accepted jobs may still be in callbacks after active was cleared.
+  pendingCompletion=pendingCompletion.IsCompleted?job.Completion.Task:Task.WhenAll(pendingCompletion,job.Completion.Task);
+  _ = Task.Run(() => RunAsync(job));
  }
  ReplayPreparationResources GetResources()
  { try { return options.ResourceGate(); } catch (Exception error) { return new(false, "Resource check unavailable: " + Limit(error.Message)); } }
@@ -331,6 +353,8 @@ sealed class ReplayPreparationService : IDisposable
   { lock (sync) { if (!disposed && !job.UserCancelled) { job.Entry.State = ReplayPreparationState.Failed; job.Entry.Stage = "failed"; job.Entry.Message = Limit(error.Message); } } }
   finally
   {
+   try
+   {
    bool refresh;
    lock (sync)
    {
@@ -343,6 +367,8 @@ sealed class ReplayPreparationService : IDisposable
    if (published is { } ready && IsCurrentPublication(ready.Path, ready.Sha256))
    { try { Published?.Invoke(ready.Path, ready.Sha256); } catch { } }
    if (refresh && !stop.IsCancellationRequested) Refresh();
+   }
+   finally{job.Completion.TrySetResult();}
   }
  }
  void RecordAcceptedCleanup(ReplayPreparationRequest request, ReplayPreparationWorkerResult result, string receipt)

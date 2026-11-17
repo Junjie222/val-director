@@ -16,7 +16,13 @@ static class PhotographicRender
  internal static string WorkRoot=>PhotographicStorage.Root;
  internal static string? FindBlender(string? configured=null,string? programsRoot=null)
  {
-  configured??=Environment.GetEnvironmentVariable("MVM_BLENDER_EXE");if(!string.IsNullOrWhiteSpace(configured))return File.Exists(configured)?Path.GetFullPath(configured):null;
+  configured??=Environment.GetEnvironmentVariable("MVM_BLENDER_EXE");
+  if(string.IsNullOrWhiteSpace(configured))configured=new PhotographicSettings().LoadBlender();
+  if(!string.IsNullOrWhiteSpace(configured))return Path.IsPathFullyQualified(configured)&&File.Exists(configured)?Path.GetFullPath(configured):null;
+  return DiscoverBlender(programsRoot);
+ }
+ internal static string? DiscoverBlender(string? programsRoot=null)
+ {
   var root=Path.Combine(programsRoot??Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Blender Foundation");if(!Directory.Exists(root))return null;
   Version VersionOf(string path)=>Version.TryParse(Path.GetFileName(path).Replace("Blender ","",StringComparison.OrdinalIgnoreCase),out var version)?version:new(0,0);
   return Directory.EnumerateDirectories(root).OrderByDescending(VersionOf).Select(p=>Path.Combine(p,"blender.exe")).FirstOrDefault(File.Exists);
@@ -35,7 +41,7 @@ static class PhotographicRender
  internal static ProcessStartInfo CreateStartInfo(string blender,string script,string scene,string output,string materials,int samples)
  {
   var start=new ProcessStartInfo(blender){UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden,RedirectStandardOutput=true,RedirectStandardError=true,WorkingDirectory=scene};
-  foreach(var arg in new[]{"--background","--factory-startup","--disable-autoexec","--python-exit-code","1","--python",script,"--",scene,output,"--samples",samples.ToString(CultureInfo.InvariantCulture),"--materials",materials})start.ArgumentList.Add(arg);
+  foreach(var arg in new[]{"--background","--factory-startup","--disable-autoexec","--python-exit-code","1","--python",script,"--",scene,output,"--samples",samples.ToString(CultureInfo.InvariantCulture),"--materials",materials,"--device","gpu"})start.ArgumentList.Add(arg);
   var cache=Path.Combine(scene,".cache");start.Environment["BLENDER_USER_CONFIG"]=Path.Combine(cache,"blender");start.Environment["CUDA_CACHE_PATH"]=Path.Combine(cache,"cuda");start.Environment["OPTIX_CACHE_PATH"]=Path.Combine(cache,"optix");start.Environment["PYTHONPYCACHEPREFIX"]=Path.Combine(cache,"python");
   return start;
  }
@@ -74,5 +80,23 @@ static class PhotographicRender
   using(var image=File.OpenRead(output)){Span<byte> signature=stackalloc byte[8];image.ReadExactly(signature);if(!signature.SequenceEqual(new byte[]{137,80,78,71,13,10,26,10}))throw new InvalidDataException("The photographic renderer output is not a PNG image.");}
   using(var json=JsonDocument.Parse(await File.ReadAllBytesAsync(receipt,cancellation)))if(!json.RootElement.TryGetProperty("complete",out var complete)||complete.ValueKind!=JsonValueKind.True)throw new InvalidDataException("The photographic renderer receipt is incomplete.");
   progress?.Invoke(new("complete",samples,samples));return new(output,receipt,blender,watch.Elapsed);
+ }
+}
+
+// A selected executable is a per-user preference. Environment overrides always win.
+sealed class PhotographicSettings(string? path=null)
+{
+ readonly string file=path??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"VALORANT Movie Maker","setup.json");
+ internal string? LoadBlender()
+ {
+  try{using var stream=File.OpenRead(file);if(stream.Length>16*1024)return null;using var json=JsonDocument.Parse(stream);return json.RootElement.GetProperty("blender").GetString();}
+  catch(Exception error)when(error is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException){return null;}
+ }
+ internal void SaveBlender(string executable)
+ {
+  if(!Path.IsPathFullyQualified(executable)||!File.Exists(executable))throw new ArgumentException("Choose an existing Blender executable using its full path.");
+  Directory.CreateDirectory(Path.GetDirectoryName(file)!);var temporary=file+"."+Guid.NewGuid().ToString("N")+".tmp";
+  try{File.WriteAllText(temporary,JsonSerializer.Serialize(new{blender=Path.GetFullPath(executable)}));File.Move(temporary,file,true);}
+  finally{if(File.Exists(temporary))File.Delete(temporary);}
  }
 }
