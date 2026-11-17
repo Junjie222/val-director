@@ -295,11 +295,12 @@ sealed partial class StudioWindow : Window
    surface.MouseRightButtonUp+=(s,e)=>{if(looking&&!flyMode){EndLook();e.Handled=true;}};surface.LostMouseCapture+=(s,e)=>{if(looking){EndLook();StopFly();}};surface.MouseMove+=(s,e)=>{if(looking)ProcessLook(e.GetPosition(surface),e.RightButton==MouseButtonState.Pressed);};
   surface.MouseWheel+=(s,e)=>{if(tab!=0||rendering)return;Act(()=>{var p=ShownPose();MoveFree(p with{Fov=Math.Clamp(p.Fov-e.Delta/120d*2,10,150)});});e.Handled=true;};
   InitPaint(surface);
-   Deactivated+=(s,e)=>{EndLook();StopFly();};Closing+=OnClosing;Closed+=(s,e)=>{CrashReporter.ClearProject(this);GpuWorldRenderer.PovViewFilter=null;lookPreview?.Dispose();StopPlayback();StopFly();presentationTimer.Stop();prewarmTimer.Stop();prewarmCancel.Cancel();if(presentationFrameHooked){System.Windows.Media.CompositionTarget.Rendering-=OnPresentationFrame;presentationFrameHooked=false;}audioPreview.Dispose();nativeAudioPreview.Dispose();Keybinds.Changed-=keybindsChanged;editor.Changed-=OnEditorChanged;composition.SettingsChanged-=OnCompositionChanged;sceneEnvironment.SettingsChanged-=OnSceneEnvironmentChanged;effectsPanel.Changed-=OnEffectsChanged;EffectSwitches.Current=EffectSwitches.Default;sceneKeys.Changed-=OnSceneKeysChanged;RenderSettings.SceneKeys=SceneKeyAnimation.Empty;RenderSettings.Composition=RenderSettings.Composition with{Objects=[]};viewportTraceTimer.Stop();meterTimer.Stop();memoryTimer.Stop();infoWindow?.Close();gpu.Stop();};
+   Deactivated+=(s,e)=>{EndLook();StopFly();};Closing+=OnClosing;Closed+=(s,e)=>{checkpoints?.Dispose();CrashReporter.ClearProject(this);GpuWorldRenderer.PovViewFilter=null;lookPreview?.Dispose();StopPlayback();StopFly();presentationTimer.Stop();prewarmTimer.Stop();prewarmCancel.Cancel();if(presentationFrameHooked){System.Windows.Media.CompositionTarget.Rendering-=OnPresentationFrame;presentationFrameHooked=false;}audioPreview.Dispose();nativeAudioPreview.Dispose();Keybinds.Changed-=keybindsChanged;editor.Changed-=OnEditorChanged;composition.SettingsChanged-=OnCompositionChanged;sceneEnvironment.SettingsChanged-=OnSceneEnvironmentChanged;effectsPanel.Changed-=OnEffectsChanged;EffectSwitches.Current=EffectSwitches.Default;sceneKeys.Changed-=OnSceneKeysChanged;RenderSettings.SceneKeys=SceneKeyAnimation.Empty;RenderSettings.Composition=RenderSettings.Composition with{Objects=[]};viewportTraceTimer.Stop();meterTimer.Stop();memoryTimer.Stop();infoWindow?.Close();gpu.Stop();};
   if(Keybinds.LoadWarning is { } warning)status.Text=warning;
   if(LookPresets.LastNewProjectNote is { } presetNote){status.Text=presetNote;LookPresets.LastNewProjectNote=null;}
   SyncSpeed();SyncSmooth();feelPanel.Sync();RebuildCampaths();SetTabCore(tab);FitRound();
    foreach(var page in new DependencyObject[]{cameraPage,sceneEnvironment,composition,overlaysPage})foreach(var section in Props.Logical(page).OfType<Expander>())section.IsExpanded=false;
+  if(ProjectCheckpoints.ForApplication() is { } checkpointStore)checkpoints=new(Dispatcher,checkpointStore,()=>dirty&&!DragCancel.Active,CaptureCheckpoint);
  }
  CinematicShotEditor NewEditor()=>new(project.Shots,replay.ReplaySha256,match.DurationMs,t=>WithWorldSkins(clip.SeekWorld(match,t)) with{MotionEvidence="authored campath camera over the recorded world (no player weapon layer)"});
  // The player a new project follows: the recording player, else the first player (a replay pack may name no recording player).
@@ -1377,11 +1378,17 @@ sealed partial class StudioWindow : Window
   SetAudioTrackForChecks(ReplayAudioTrack.FromWaveFile(picker.FileName,(long)Math.Round(seconds*1000)));
  }
  ReplayWorkArea InitialWorkArea(){var keys=editor.Active.Keys;if(keys.Count>=2)return new ReplayWorkArea(keys[0].TimeMs,keys[^1].TimeMs).ClampTo(0,match.DurationMs);return new ReplayWorkArea(Math.Max(0,time-2000),Math.Min(match.DurationMs,time+5000)).ClampTo(0,match.DurationMs);}
+ StudioCheckpoints? checkpoints;
+ CheckpointCapture CaptureCheckpoint()
+ {
+  var snapshot=project.Copy();Capture(snapshot);snapshot.ModifiedUtc=DateTimeOffset.UtcNow;
+  return new(CineProjectStore.Serialize(snapshot),session?.PathName,session?.SavedHash,ScreenMedia.ProjectFolder??store.ProjectsFolder,store.ProjectsFolder,snapshot.ModifiedUtc);
+ }
  internal bool SaveProject()
  {
   // While rendering every edit is locked and was committed when the render began, so the visible state is saved as it is.
   if(!rendering&&!CommitEnvironmentEdits())return false;if(session is null)return SaveProjectAs();
-  try{Capture(session.Project);session.Save(DateTimeOffset.Now);dirty=false;QueueThumbnail(session);store.TryTouch(session.PathName,session.Project);status.Text="Project saved: "+session.PathName;UpdateTitle();return true;}
+  try{Capture(session.Project);session.Save(DateTimeOffset.Now);checkpoints?.Reset();dirty=false;QueueThumbnail(session);store.TryTouch(session.PathName,session.Project);status.Text="Project saved: "+session.PathName;UpdateTitle();return true;}
   catch(Exception error){status.Text="Project not saved: "+error.Message;status.ToolTip=error.Message;return false;}
  }
  internal bool SaveProjectAs(string? forcedPath=null)
@@ -1414,7 +1421,7 @@ sealed partial class StudioWindow : Window
  }
  // Screen media and own models live next to the open project file (the projects folder until it has one).
  void UseScreenFolder()=>ScreenMedia.ProjectFolder=session is { } open?Path.GetDirectoryName(Path.GetFullPath(open.PathName)):store.ProjectsFolder;
- void Rebind(CineProjectSession? s,CineProject p){editor.Changed-=OnEditorChanged;session=s;project=p;UseScreenFolder();editor=NewEditor();editor.Changed+=OnEditorChanged;selectedKeyId=null;seenCampathEdits=editor.Edits;historyOrder.Clear();movementUndo.Clear();movementRedo.Clear();presetUndo.Clear();presetRedo.Clear();skinUndo.Clear();skinRedo.Clear();ClearVisibilityHistory();SyncHidden();movementPresets.ForgetActive();}
+ void Rebind(CineProjectSession? s,CineProject p){checkpoints?.Reset();editor.Changed-=OnEditorChanged;session=s;project=p;UseScreenFolder();editor=NewEditor();editor.Changed+=OnEditorChanged;selectedKeyId=null;seenCampathEdits=editor.Edits;historyOrder.Clear();movementUndo.Clear();movementRedo.Clear();presetUndo.Clear();presetRedo.Clear();skinUndo.Clear();skinRedo.Clear();ClearVisibilityHistory();SyncHidden();movementPresets.ForgetActive();}
  internal CineProject SnapshotForChecks(){var s=project.Copy();Capture(s);return s;}
  // For a crash (CrashReporter): the open project with the editor's visible state as Save would write it (on this window's thread), and
  // the document as it is when that thread does not answer.
@@ -1467,10 +1474,26 @@ sealed partial class StudioWindow : Window
  void CloseToStart(){if(rendering||!ConfirmDiscard())return;dirty=false;ReturnToStart=true;Close();}
  internal void CloseToStartForChecks()=>CloseToStart();
  internal void AbortOpen(){dirty=false;ReturnToStart=false;Close();}
+ bool checkpointClosePending,checkpointCloseReady;
  void OnClosing(object? sender,System.ComponentModel.CancelEventArgs e)
  {
+  if(checkpointCloseReady)return;
+  if(checkpointClosePending){e.Cancel=true;return;}
   if(rendering){progressOverlay.RequestCancel();e.Cancel=true;status.Text="Cancelling the render. Close again once it stops.";return;}
-  if(ReturnToStart)return;if(!ConfirmDiscard())e.Cancel=true;
+  if(!ReturnToStart&&!ConfirmDiscard()){e.Cancel=true;return;}
+  if(checkpoints is null)return;
+  // The decision has been accepted. Keep this dispatcher alive for the durable retirement fence, then resume without prompting again.
+  e.Cancel=true;checkpointClosePending=true;IsEnabled=false;_=FinishCheckpointCloseAsync();
+ }
+ async Task FinishCheckpointCloseAsync()
+ {
+  await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);// let the cancelled Closing return even when there is nothing to drain
+  try
+  {
+   if(!await checkpoints!.DrainForCloseAsync(TimeSpan.FromSeconds(3)))
+    MessageBox.Show(this,"Recovery cleanup could not finish. An older checkpoint may be offered next time; your saved project is unchanged.\n\n"+checkpoints.LastError,"Valorant Director",MessageBoxButton.OK,MessageBoxImage.Warning);
+  }
+  finally{checkpointCloseReady=true;IsEnabled=true;Close();}
  }
  // ---- rendering (every editing control is locked while a render runs; Save and Save As stay usable, see RenderLock)
  string RenderLabel=>RenderSettings.PathTraced?$"path traced, {RenderSettings.Qualities[RenderSettings.Quality].Label}":"live renderer";

@@ -520,10 +520,22 @@ sealed class LoaderWindow : Window
  async Task FillNoticesAsync(Border target,bool animate=true)
  {
   IReadOnlyList<StartupIssue> issues;try{issues=await StartupChecks.Issues;}catch(Exception){issues=[];}
+  var checkpointStore=ProjectCheckpoints.ForApplication();
+  var recovered=checkpointStore is null?Array.Empty<CheckpointSummary>():await Task.Run(()=>checkpointStore.Discover().ToArray());
   await Dispatcher.Yield(DispatcherPriority.Normal);// after Navigate has made this page current
   if(closed||noticeHost!=target||PageName!="home")return;
-  foreach(var key in named.Keys.Where(k=>k.StartsWith("crash-",StringComparison.Ordinal)||k.StartsWith("startup-",StringComparison.Ordinal)).ToList())named.Remove(key);
+  foreach(var key in named.Keys.Where(k=>k.StartsWith("crash-",StringComparison.Ordinal)||k.StartsWith("startup-",StringComparison.Ordinal)||k.StartsWith("checkpoint-",StringComparison.Ordinal)).ToList())named.Remove(key);
   noticeIds.Clear();noticeTexts.Clear();var stack=new StackPanel{Margin=new(0,0,0,28)};var delay=60.0;
+  foreach(var checkpoint in recovered)
+  {
+   var id="checkpoint-"+Path.GetFileNameWithoutExtension(checkpoint.FilePath);
+   var when=checkpoint.CapturedUtc.ToLocalTime().ToString("d MMM yyyy, HH:mm",CultureInfo.InvariantCulture);
+   var body=$"{checkpoint.Name} · {when}. Open a separate recovered project to keep these unsaved changes. The original is preserved.";
+   var open=Link("Open recovered copy",null,id+"-open");var discard=Link("Discard checkpoint",null,id+"-discard");
+   open.Click+=()=>_=RecoverCheckpointAsync(checkpointStore!,checkpoint,open,discard);
+   discard.Click+=()=>_=DiscardCheckpointAsync(checkpointStore!,checkpoint,open,discard);
+   var card=Notice(id,"Unsaved project checkpoint",body,0xE0A84F,"\uE8A5",[open,discard]);stack.Children.Add(animate?Rise(card,delay,8):card);delay+=50;
+  }
   if(CrashReporter.Previous is { } crash)
   {
    var when=crash.TimeUtc.ToLocalTime().ToString("d MMM yyyy, HH:mm",CultureInfo.InvariantCulture);
@@ -537,6 +549,25 @@ sealed class LoaderWindow : Window
   }
   foreach(var issue in issues){var card=Notice(issue.Id,issue.Title,issue.Text,issue.Blocking?Danger:0xE0A84F,issue.Blocking?"":"",[]);stack.Children.Add(animate?Rise(card,delay,8):card);delay+=50;}
   target.Child=stack.Children.Count==0?null:stack;
+ }
+ async Task RecoverCheckpointAsync(ProjectCheckpoints checkpoints,CheckpointSummary summary,Pressable open,Pressable discard)
+ {
+  open.IsEnabled=discard.IsEnabled=false;
+  try
+  {
+   var path=await Task.Run(()=>checkpoints.Recover(summary));
+   if(closed)return;
+   await OpenProjectAsync(path);
+  }
+  catch(Exception e)when(e is IOException or UnauthorizedAccessException or InvalidOperationException){ShowError("The checkpoint is still available. "+e.Message,Details(e));}
+  finally{open.IsEnabled=discard.IsEnabled=true;}
+ }
+ async Task DiscardCheckpointAsync(ProjectCheckpoints checkpoints,CheckpointSummary summary,Pressable open,Pressable discard)
+ {
+  open.IsEnabled=discard.IsEnabled=false;
+  try{await Task.Run(()=>checkpoints.Discard(summary));if(!closed&&noticeHost is { } host)await (NoticesLoading=FillNoticesAsync(host,false));}
+  catch(Exception e)when(e is IOException or UnauthorizedAccessException or InvalidOperationException){ShowError("The checkpoint could not be discarded. "+e.Message,Details(e));}
+  finally{open.IsEnabled=discard.IsEnabled=true;}
  }
  FrameworkElement Notice(string id,string title,string body,uint tone,string glyph,IReadOnlyList<Pressable> links)
  {
