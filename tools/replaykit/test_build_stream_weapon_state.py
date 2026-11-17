@@ -20,6 +20,29 @@ SHA = 'b' * 64
 
 
 class StreamWeaponStateTests(unittest.TestCase):
+    def test_installed_builder_can_write_to_a_separate_workspace(self):
+        fixture = fixtures.PhaseControllerTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        fixture.build(schema=9)
+        workspace = fixture.base.resolve()
+        self.assertFalse(HELPER.resolve().is_relative_to(workspace))
+        tool_hash = hashlib.sha256(HELPER.read_bytes()).hexdigest()
+        match = workspace / 'match' / 'match-data.json'
+        out = workspace / 'weapon-state'
+        run = subprocess.run([sys.executable, '-B', str(HELPER), '--export', str(fixture.export),
+                              '--match', str(match), '--out', str(out), '--repo-root', str(workspace)],
+                             capture_output=True, text=True, timeout=30)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        summary = json.loads((out / 'weapon-state-summary.json').read_text(encoding='utf-8'))
+        self.assertEqual(summary['builder']['sha256'], tool_hash)
+        self.assertEqual(hashlib.sha256(HELPER.read_bytes()).hexdigest(), tool_hash)
+        self.assertFalse(Path(summary['builder']['path']).is_absolute())
+        self.assertEqual(Path(summary['builder']['path']).name, HELPER.name)
+        self.assertEqual(summary['inputs']['match']['sha256'], hashlib.sha256(match.read_bytes()).hexdigest())
+        self.assertEqual((workspace / summary['inputs']['match']['path']).resolve(), match.resolve())
+        self.assertEqual(summary['output']['sha256'], hashlib.sha256((out / 'weapon-state-data.json').read_bytes()).hexdigest())
+
     def test_replacement_inventory_does_not_cross_an_unavailable_generation(self):
         fixture=fixtures.PhaseControllerTests();fixture.setUp();self.addCleanup(fixture.doCleanups)
         fixture.build(lifecycle_case='replacement',schema=9)
