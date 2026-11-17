@@ -9,6 +9,7 @@ sealed record MapPreparationResult(bool Completed, string Message, string? Manif
 sealed class MapPreparationOptions
 {
  internal required string AppRoot { get; init; }
+ internal string? WorkspaceRoot { get; init; }
  internal required Func<MapPreparationGate> ResourceGate { get; init; }
  internal required Func<bool> GameRunning { get; init; }
  internal required Func<string, string, string, CancellationToken, Task> ValidateInventoryAsync { get; init; }
@@ -30,11 +31,18 @@ sealed class MapPreparationService(MapPreparationOptions options)
   try
   {
    token.ThrowIfCancellationRequested(); CheckResources(); progress(new("checking", stage, "Checking local tools and exact install/mappings qualification."));
+   var workspace = PreparationStorage.ResolveRoot(options.AppRoot, options.WorkspaceRoot);
+   PreparationStorage.Disjoint(workspace, selection.InstallRoot);
+   PreparationStorage.Disjoint(workspace, selection.MappingsFile);
+   // Preflight both destinations before creating an attempt or writing failure receipts.
+   PreparationStorage.ToolOutput(options.AppRoot, workspace, ".map-preparation");
+   PreparationStorage.ToolOutput(options.AppRoot, workspace, "packs/maps");
    using var bundle = await MapPreparationBundle.OpenAsync(options.AppRoot, selection, token).ConfigureAwait(false);
    CheckResources(); token.ThrowIfCancellationRequested();
-   var work = MapPreparationFiles.Inside(options.AppRoot, ".map-preparation"); Directory.CreateDirectory(work);
-   attempt = MapPreparationFiles.Inside(work, Guid.NewGuid().ToString("N")); Directory.CreateDirectory(attempt);
-   Directory.CreateDirectory(Path.Combine(attempt, "tmp"));
+   var work = PreparationStorage.ToolOutput(options.AppRoot, workspace, ".map-preparation"); PreparationStorage.EnsureDirectory(workspace, work);
+   var ownedAttempt = PreparationStorage.Output(workspace, MapPreparationFiles.Inside(work, Guid.NewGuid().ToString("N")));
+   PreparationStorage.EnsureDirectory(workspace, ownedAttempt); attempt = ownedAttempt;
+   PreparationStorage.EnsureDirectory(workspace, Path.Combine(attempt, "tmp"));
    await File.WriteAllTextAsync(Path.Combine(attempt, "request.json"), JsonSerializer.Serialize(new
    {
     schema = "mvm-map-preparation-request-1", selection.InstallRoot, selection.MappingsFile, selection.NativePackage, selection.DisplayName,
@@ -55,11 +63,7 @@ sealed class MapPreparationService(MapPreparationOptions options)
    await MapPreparationPublication.ValidateAsync(manifest, selection.NativePackage, bundle.ReplayBuild, token).ConfigureAwait(false);
    await options.ValidateInventoryAsync(manifest, selection.NativePackage, bundle.ReplayBuild, token).ConfigureAwait(false);
    CheckResources(); token.ThrowIfCancellationRequested();
-   var maps = MapPreparationFiles.Inside(options.AppRoot, "packs/maps"); Directory.CreateDirectory(maps);
-   var destination = MapPreparationFiles.Inside(maps, "generated-" + Path.GetFileName(attempt));
-   // The wrapper detached its hardlinks. Atomic rename installs the whole validated pack, never a partial one.
-   Directory.Move(staged, destination);
-   var published = Path.Combine(destination, "map-manifest.json");
+   var published = MapPreparationPublication.Publish(options.AppRoot, workspace, attempt, staged);
    Receipt("completed", "All generated layers were packaged and registered for " + bundle.ReplayBuild + ". Native visual parity remains unverified.", published);
    try { options.InventoryChanged(); }
    catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
@@ -86,14 +90,28 @@ sealed class MapPreparationService(MapPreparationOptions options)
   {
    if (attempt is null) return;
    // Writing the final receipt must not hide the original failure. All stage logs remain at their fixed paths.
-   try { File.WriteAllText(Path.Combine(attempt, "receipt.json"), JsonSerializer.Serialize(new { schema = "mvm-map-preparation-receipt-1", state, stage, message, manifest, finished_utc = DateTime.UtcNow }, new JsonSerializerOptions { WriteIndented = true })); }
-   catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+   try { File.WriteAllText(PreparationStorage.ToolOutput(options.AppRoot, PreparationStorage.ResolveRoot(options.AppRoot, options.WorkspaceRoot), Path.Combine(attempt, "receipt.json")), JsonSerializer.Serialize(new { schema = "mvm-map-preparation-receipt-1", state, stage, message, manifest, finished_utc = DateTime.UtcNow }, new JsonSerializerOptions { WriteIndented = true })); }
+   catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or NotSupportedException or JsonException or InvalidOperationException) { }
   }
  }
 }
 
 static class MapPreparationPublication
 {
+ internal static string Publish(string appRoot, string workspace, string attempt, string staged)
+ {
+  PreparationStorage.Disjoint(workspace, appRoot);
+  var attempts = PreparationStorage.ToolOutput(appRoot, workspace, ".map-preparation");
+  attempt = MapPreparationFiles.Inside(attempts, attempt);
+  var id = Path.GetFileName(attempt);
+  if (!string.Equals(Path.GetDirectoryName(attempt), attempts, StringComparison.OrdinalIgnoreCase) || id.Length != 32 || !id.All(Uri.IsHexDigit) ||
+      !string.Equals(MapPreparationFiles.LocalPath(staged), MapPreparationPlan.PackDirectory(attempt), StringComparison.OrdinalIgnoreCase))
+   throw new InvalidDataException("Map publication requires this owned attempt's exact staged pack.");
+  var maps = PreparationStorage.ToolOutput(appRoot, workspace, "packs/maps"); PreparationStorage.EnsureDirectory(workspace, maps);
+  var destination = MapPreparationFiles.Inside(maps, "generated-" + id);
+  // The packager detached its hardlinks. Same-volume rename publishes the complete validated pack.
+  Directory.Move(staged, destination); return Path.Combine(destination, "map-manifest.json");
+ }
  internal static async Task ValidateAsync(string manifestPath, string package, string build, CancellationToken token)
  {
   MapPreparationFiles.LocalPath(manifestPath);

@@ -48,7 +48,7 @@ static class ReplayPreparationVerification
  {
   if (result.Schema != "mvm-replay-preparation-result-1" || !string.Equals(request.SourceSha256, result.SourceSha256, StringComparison.OrdinalIgnoreCase) || request.SourceBytes != result.SourceBytes || request.ToolVersion != result.ToolVersion) throw new InvalidDataException("Preparation result source/tool identity does not match its request");
   if (result.LogPaths.Length > 64 || (result.UnavailableLayers.ValueKind == JsonValueKind.Array && result.UnavailableLayers.GetArrayLength() > 64) || (result.UnavailableLayers.ValueKind == JsonValueKind.Object && result.UnavailableLayers.EnumerateObject().Count() > 64)) throw new InvalidDataException("Preparation result list exceeds its limit");
-  foreach (var path in result.LogPaths) ReplayPreparationPaths.Inside(request.AppRoot, path);
+  foreach (var path in result.LogPaths) ReplayPreparationPaths.Inside(request.AttemptRoot, path);
  }
  internal static async Task<byte[]> ValidateAsync(ReplayPreparationRequest request, ReplayPreparationWorkerResult result, CancellationToken cancellationToken)
  {
@@ -107,15 +107,15 @@ static class ReplayPreparationAttemptCleanup
  {
   ReplayPreparationVerification.ValidateIdentity(request, result);
   if (result.Status != "ready" || !result.ParserCompleted || result.ParserDiagnostics != 0 || !ReplayPreparationPaths.IsSha(request.SourceSha256) || !ReplayPreparationPaths.IsSha(result.PublishedManifestSha256)) throw new InvalidDataException("Only a clean accepted Ready attempt can prune native streams");
-  var cache = Path.GetDirectoryName(ReplayPreparationPaths.Inside(request.AppRoot, request.PublishRoot))!;
+  var cache = Path.GetDirectoryName(ReplayPreparationPaths.Inside(request.OutputRoot, request.PublishRoot))!;
   var expectedAttempts = ReplayPreparationPaths.Inside(cache, "attempts");
-  if (!string.Equals(ReplayPreparationPaths.Inside(request.AppRoot, attemptsRoot), expectedAttempts, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Cleanup attempts root differs from its cache");
+  if (!string.Equals(ReplayPreparationPaths.Inside(request.OutputRoot, attemptsRoot), expectedAttempts, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Cleanup attempts root differs from its cache");
   var attempt = ReplayPreparationPaths.Inside(expectedAttempts, request.AttemptRoot);
   if (!string.Equals(Path.GetDirectoryName(attempt), expectedAttempts, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Cleanup requires the current direct child attempt");
   var name = Path.GetFileName(attempt); var prefix = request.SourceSha256[..12] + "-";
   if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) || name.Length != prefix.Length + 32 || !name[prefix.Length..].All(Uri.IsHexDigit)) throw new InvalidDataException("Cleanup attempt name is not an owned job");
   var expectedReceipt = ReplayPreparationPaths.Inside(cache, Path.Combine("records", request.SourceSha256 + "-" + request.ToolVersion + ".json"));
-  if (!string.Equals(ReplayPreparationPaths.Inside(request.AppRoot, receiptPath), expectedReceipt, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Cleanup Ready receipt escaped its cache");
+  if (!string.Equals(ReplayPreparationPaths.Inside(request.OutputRoot, receiptPath), expectedReceipt, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Cleanup Ready receipt escaped its cache");
   using var document = ReplayPreparationPaths.ReadJson(expectedReceipt, 1024 * 1024);
   var accepted = document.RootElement.Deserialize<ReplayPreparationWorkerResult>(ReplayPreparationJson.Options) ?? throw new InvalidDataException("Cleanup requires an atomic Ready receipt");
   ReplayPreparationVerification.ValidateIdentity(request, accepted);

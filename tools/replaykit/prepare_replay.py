@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -57,11 +58,41 @@ def staged_ability_file(prepared_name):
 
 
 def workspace(app_root):
-    """The caller supplies the installed app's owned data boundary explicitly."""
+    """Validate an explicit boundary without following redirected components."""
     value = Path(app_root)
     need(value.is_absolute(), 'app_root must be an absolute installation path')
+    no_redirects(value)
     root = value.resolve(strict=True)
     need(root.is_dir() and root != Path(root.anchor), 'app_root must be an existing non-volume directory')
+    return root
+
+
+def no_redirects(path):
+    path = Path(path)
+    need(path.is_absolute() and not str(path).startswith(('\\\\', '//')) and
+         ':' not in str(path)[2:], 'preparation paths must be absolute local disk paths')
+    for part in (path, *path.parents):
+        try:
+            attributes = part.lstat()
+        except FileNotFoundError:
+            continue
+        need(not part.is_symlink() and not getattr(attributes, 'st_file_attributes', 0) &
+             stat.FILE_ATTRIBUTE_REPARSE_POINT, 'preparation paths cannot use reparse/redirect points')
+    return path
+
+
+def disjoint(a, b, message):
+    a, b = Path(a).resolve(), Path(b).resolve()
+    need(not a.is_relative_to(b) and not b.is_relative_to(a), message)
+
+
+def asset_root(entry, path):
+    # Explicit host authorization accompanies the pinned manifest. This value only
+    # resolves read-only assets; it never changes an output boundary.
+    root = Path(entry.get('asset_root', path.parent))
+    no_redirects(root)
+    root = root.resolve(strict=True)
+    need(root.is_dir() and root != Path(root.anchor), 'asset_root must be a non-volume read-only directory')
     return root
 
 
@@ -70,6 +101,7 @@ def pinned_asset_manifest(entry, root, maximum_bytes):
     # external MVM_DATA_ROOTS. They never extend the owned output boundary.
     path = Path(entry['manifest_path'])
     need(path.is_absolute(), 'asset manifest must be an absolute read-only input')
+    no_redirects(path)
     path = path.resolve(strict=True)
     need(path.is_file(), 'asset manifest pin mismatch')
     with path.open('rb') as stream:
@@ -82,6 +114,7 @@ def verify_asset_pins(value, base):
     # Provenance "source" and tool paths are informational, never opened.
     if isinstance(value, dict):
         if 'file' in value and 'sha256' in value:
+            no_redirects(Path(base) / value['file'])
             path = relative_file(base, value['file'])
             need(path.is_file() and sha(path) == value['sha256'], 'asset file pin mismatch: ' + str(path))
         else:
@@ -237,12 +270,13 @@ def select_map(inventory, package, code, root, replay_build=None, *, required_ma
                 continue
             if require_native_evidence and 'native_compatibility' not in manifest:
                 continue
-            if not validate_native_compatibility(manifest, path.parent, package, code, replay_build):
+            assets = asset_root(entry, path)
+            if not validate_native_compatibility(manifest, assets, package, code, replay_build):
                 continue
             asset_reference(manifest.get('scene'), 'map scene')
             # Match DataPacks.ReadMap: runtime geometry/layers are the asset closure.
             # layer_sources and derived_layers describe how a pack was produced.
-            verify_asset_pins({'scene':manifest['scene'],'layers':manifest.get('layers',{})}, path.parent)
+            verify_asset_pins({'scene':manifest['scene'],'layers':manifest.get('layers',{})}, assets)
         except (OSError, ValueError, KeyError, TypeError) as error:
             if required_manifest_sha256 is None and not require_native_evidence and first_failure is None:
                 first_failure = error
@@ -829,15 +863,44 @@ class Runner:
 def prepare(request, tools_path, status_path, result_path):
     need(request.get('schema') == 'mvm-replay-preparation-request-1', 'unsupported request schema')
     need(re.fullmatch('[0-9a-f]{64}', request['source_sha256']) and request['tool_version'], 'invalid preparation identity')
-    root = workspace(request['app_root'])
-    bounded(tools_path,root)
-    attempt, publish = (bounded(request[n], root) for n in ('attempt_root', 'publish_root'))
-    need(attempt != root and publish != root, 'output roots must be below app_root')
+    installation = workspace(request['app_root'])
+    bounded(no_redirects(tools_path), installation)
+    # Legacy requests keep their explicitly supplied app boundary. New requests
+    # always carry separate workspace_root; never infer an ancestor of the outputs.
+    root = workspace(request.get('workspace_root') or request['app_root'])
+    if request.get('workspace_root') is not None:
+        disjoint(root, installation, 'workspace and installation overlap')
+    attempt, publish = (bounded(no_redirects(request[n]), root) for n in ('attempt_root', 'publish_root'))
+    need(attempt != root and publish != root, 'output roots must be below workspace root')
     bundle_root = Path(tools_path).resolve().parent
     need(all(not output.is_relative_to(bundle_root) and not bundle_root.is_relative_to(output)
              for output in (attempt, publish)), 'output roots overlap preparation tools')
     need(not attempt.is_relative_to(publish) and not publish.is_relative_to(attempt), 'attempt and publication roots overlap')
-    status_path, result_path = (bounded(p, attempt) for p in (status_path, result_path))
+    # Check each owned subtree, including auxiliary cache writes. A legacy root
+    # may also contain sibling read-only tools/assets; it is not itself an output.
+    outputs = (attempt, publish, *(no_redirects(publish.parent/name)
+               for name in ('prepared-matches', 'publication-locks', 'history')))
+    read_only = request.get('read_only_roots', [])
+    need(isinstance(read_only, list) and all(isinstance(p, str) and p for p in read_only), 'invalid read_only_roots')
+    read_only = read_only + [p.strip() for p in os.environ.get('MVM_DATA_ROOTS', '').split(';') if p.strip()]
+    manifest = load(tools_path)
+    python_pin = manifest.get('python')
+    if isinstance(python_pin, dict) and isinstance(python_pin.get('path'), str):
+        python_path = Path(python_pin['path'])
+        if not python_path.is_absolute():
+            python_path = bundle_root/python_path
+        read_only.append(str(no_redirects(python_path).parent))
+    read_only.extend((str(Path(sys.executable).parent), str(bundle_root)))
+    for assets in read_only:
+        no_redirects(assets)
+        for output in outputs:
+            disjoint(output, assets, 'output roots overlap read-only asset or Python tools')
+    for entry in request.get('inventory', {}).get('maps', []) + request.get('inventory', {}).get('agents', []):
+        assets = entry.get('asset_root') or Path(entry['manifest_path']).parent
+        no_redirects(assets)
+        for output in outputs:
+            disjoint(output, assets, 'output roots overlap read-only asset inventory')
+    status_path, result_path = (bounded(no_redirects(p), attempt) for p in (status_path, result_path))
     attempt.mkdir(parents=True, exist_ok=True)
     work = attempt / 'work'
     work.mkdir(exist_ok=False)

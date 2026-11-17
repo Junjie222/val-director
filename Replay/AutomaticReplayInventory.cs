@@ -29,7 +29,7 @@ static class AutomaticReplayInventory
    "Header-only observation 2026-10-25 of a development replay's prepared replay manifest.")
  ];
 
- internal static ReplayPreparationInventory Create(string appRoot)
+ internal static ReplayPreparationInventory Create(string appRoot, Func<string, string, string, bool>? lightmapValidator = null)
  {
   appRoot = Path.GetFullPath(appRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
   ReplayPreparationPaths.NoReparse(appRoot);
@@ -39,6 +39,8 @@ static class AutomaticReplayInventory
    var files = Manifests(appRoot);
    var fileStamps = files.ToDictionary(path => path, Stamp, StringComparer.OrdinalIgnoreCase);
    cache.TryGetValue(appRoot, out var previous);
+   // Explicit validators are scoped to this call and never consume or populate the default cache.
+   if (lightmapValidator is not null) previous = null;
    var generation = Generation(files, previous?.Dependencies ?? [], path => fileStamps.TryGetValue(path, out var stamp) ? stamp : Stamp(path));
    if (previous is { RetryLightmaps: false } && previous.Generation == generation) return previous.Inventory;
    var maps = new List<ReplayPreparationMap>();
@@ -49,6 +51,7 @@ static class AutomaticReplayInventory
    var retryLightmaps = false;
    bool CheckLightmaps(string path, string pin, string scenePin)
    {
+    if (lightmapValidator is not null) return lightmapValidator(path, pin, scenePin);
     try
     {
      using var bindings = SourceLightmaps.ReadBindings(path, pin, scenePin, 16 << 20);
@@ -80,8 +83,7 @@ static class AutomaticReplayInventory
     return sha == pin;
    }
    AddPitt(appRoot, maps, dependencies, CheckLightmaps);
-   var pittReceipt = Path.Combine(appRoot, PittReceiptName);
-   fileStamps[pittReceipt] = Stamp(pittReceipt);
+   foreach (var pittReceipt in PreparationStorage.PittReceiptPaths(appRoot)) fileStamps[pittReceipt] = Stamp(pittReceipt);
    foreach (var path in files)
    {
     try
@@ -136,7 +138,7 @@ static class AutomaticReplayInventory
    var inventory = new ReplayPreparationInventory(maps.ToArray(), agents.ToArray())
    { AgentSelection = "desktop-order-1", AssetRevision = Hash(Encoding.UTF8.GetBytes(generation)) };
    foreach (var path in lightmapDigests.Keys.Where(path => !dependencies.ContainsKey(path)).ToArray()) lightmapDigests.Remove(path);
-   cache[appRoot] = new(generation, dependencyList, inventory, lightmapDigests, retryLightmaps);
+   if (lightmapValidator is null) cache[appRoot] = new(generation, dependencyList, inventory, lightmapDigests, retryLightmaps);
    return inventory;
   }
  }
@@ -146,7 +148,7 @@ static class AutomaticReplayInventory
 
  static string[] Manifests(string appRoot) =>
  [
-   .. PackManifests(appRoot, "map-manifest.json").Append(Path.Combine(appRoot, PittReceiptName)).Order(StringComparer.OrdinalIgnoreCase),
+   .. PackManifests(appRoot, "map-manifest.json").Concat(PreparationStorage.PittReceiptPaths(appRoot)).Order(StringComparer.OrdinalIgnoreCase),
    Path.Combine(appRoot, "source-players", "players-manifest.json"),
    Path.Combine(appRoot, "source-pov", "pov-manifest.json"),
    .. AgentManifests(appRoot)
@@ -157,15 +159,9 @@ static class AutomaticReplayInventory
  static string[] PackManifests(string appRoot, string name)
  {
   var files = new List<string>();
-  // The preparation worker accepts assets under its AGENTS.md workspace.
-  var workspace = new DirectoryInfo(appRoot);
-  while (workspace is not null && !File.Exists(Path.Combine(workspace.FullName, "AGENTS.md"))) workspace = workspace.Parent;
   var options = new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 6, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.System | FileAttributes.ReparsePoint };
   foreach (var packs in ReplayPacks.AssetRoots(appRoot))
   {
-   var boundary = workspace?.FullName ?? appRoot;
-   var relative = Path.GetRelativePath(boundary, packs);
-   if (Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)) continue;
    try
    {
     ReplayPreparationPaths.NoReparse(packs);
@@ -358,10 +354,30 @@ static class AutomaticReplayInventory
   using var manifest = JsonDocument.Parse(bytes);
   try { if (!MapFilesExist(manifest.RootElement, appRoot, dependencies, checkLightmaps)) return; }
   catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or InvalidOperationException or KeyNotFoundException or ArgumentException) { return; }
-  var path = ReplayPreparationPaths.Inside(appRoot, PittReceiptName);
-  WriteChanged(path, bytes);
+  string? path = null;
+  try
+  {
+   if (PreparationStorage.AvailableRoot(appRoot) is { } workspace)
+   {
+    var receipt = PreparationStorage.ToolOutput(appRoot, workspace, PreparationStorage.PittReceiptPath(appRoot));
+    PreparationStorage.EnsureDirectory(workspace, PreparationStorage.ToolOutput(appRoot, workspace, Path.GetDirectoryName(receipt)!));
+    WriteChanged(PreparationStorage.ToolOutput(appRoot, workspace, receipt), bytes);
+    path = receipt;
+   }
+  }
+  catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or NotSupportedException or JsonException or InvalidOperationException)
+  { /* Optional compatibility synthesis must not hide other inventory. */ }
+  if (path is null)
+  {
+   try
+   {
+    path = Path.Combine(appRoot, PittReceiptName);
+    if (!File.Exists(path) || !ReplayPreparationPaths.ReadBytes(path, 4 << 20).AsSpan().SequenceEqual(bytes)) return;
+   }
+   catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or NotSupportedException) { return; }
+  }
   maps.Add(new("Pitt", path, Hash(bytes), false, "/Game/Maps/Pitt/Pitt", [CurrentBuild],
-   "Header-only observation 2026-10-25 of owned replay " + ReplayClip.ExpectedReplaySha256 + "; built-in ReplayClip/DataPacks scene/layer pins and pinned metadata inventory are recorded in the generated receipt. Only " + CurrentBuild + " is advertised; native visual parity is separate."));
+   "Header-only observation 2026-10-25 of owned replay " + ReplayClip.ExpectedReplaySha256 + "; built-in ReplayClip/DataPacks scene/layer pins and pinned metadata inventory are recorded in the generated receipt. Only " + CurrentBuild + " is advertised; native visual parity is separate.") { AssetRoot = appRoot });
  }
 
  static void WriteChanged(string path, byte[] bytes)

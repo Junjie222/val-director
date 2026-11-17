@@ -123,7 +123,7 @@ sealed class MapPreparationWindow : Window
  {
   var replay = AutomaticReplayImport.Resources(); if (!replay.CanRun) return new(false, replay.Reason);
   if (HostMemory.Read() is not { } memory || memory.Available < 2UL * 1024 * 1024 * 1024) return new(false, "Map preparation requires at least 2 GB of available physical memory.");
-  if (new DriveInfo(Path.GetPathRoot(AppContext.BaseDirectory)!).AvailableFreeSpace < 15L * 1024 * 1024 * 1024) return new(false, "Map preparation requires at least 15 GB of free disk space.");
+  if (new DriveInfo(Path.GetPathRoot(PreparationStorage.ResolveRoot(AppContext.BaseDirectory))!).AvailableFreeSpace < 15L * 1024 * 1024 * 1024) return new(false, "Map preparation requires at least 15 GB of free disk space.");
   return new(true);
  }
  static bool GameRunning()

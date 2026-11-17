@@ -37,6 +37,7 @@ $generated="using System.IO;`nusing System.Text.Json;`nusing System.Security.Cry
  "static class AutomaticReplayInventory {`n$build`n}`n$pathClass"
 [IO.File]::WriteAllText((Join-Path $outputRoot 'Production.cs'),$generated)
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Harness.cs') -Destination (Join-Path $outputRoot 'Harness.cs')
+Copy-Item -LiteralPath (Join-Path $sourceRoot 'Projects\PreparationStorage.cs') -Destination (Join-Path $outputRoot 'PreparationStorage.cs')
 [IO.File]::WriteAllText((Join-Path $outputRoot 'Harness.csproj'),@'
 <Project Sdk="Microsoft.NET.Sdk">
  <PropertyGroup>

@@ -7,7 +7,7 @@ sealed class ReplayPreparationService : IDisposable
 {
  readonly ReplayPreparationOptions options;
  readonly IReplayPreparationWorker worker;
- readonly string version, publishRoot, attemptsRoot, recordsRoot, rejectedRoot;
+ readonly string version, workspaceRoot, publishRoot, attemptsRoot, recordsRoot, rejectedRoot, pythonRoot;
  readonly object sync = new();
  readonly SemaphoreSlim scanGate = new(1, 1);
  readonly CancellationTokenSource stop = new();
@@ -52,16 +52,20 @@ sealed class ReplayPreparationService : IDisposable
  {
   this.options = options;
   if (options.PollInterval <= TimeSpan.Zero || options.StableFor < TimeSpan.Zero || options.JobTimeout <= TimeSpan.Zero) throw new ArgumentException("Preparation intervals must be positive");
-  var cacheRoot = ReplayPreparationPaths.Inside(options.AppRoot, options.CacheRoot);
-  ReplayPreparationPaths.EnsureDirectory(options.AppRoot, cacheRoot);
+  workspaceRoot = PreparationStorage.ResolveRoot(options.AppRoot, options.WorkspaceRoot);
+  PreparationStorage.Disjoint(workspaceRoot, options.SourceFolder);
+  var cacheRoot = PreparationStorage.Output(workspaceRoot, options.CacheRoot);
   publishRoot = ReplayPreparationPaths.Inside(cacheRoot, "packs"); attemptsRoot = ReplayPreparationPaths.Inside(cacheRoot, "attempts"); recordsRoot = ReplayPreparationPaths.Inside(cacheRoot, "records");
   rejectedRoot = ReplayPreparationPaths.Inside(cacheRoot, "rejected");
-  foreach (var directory in new[] { publishRoot, attemptsRoot, recordsRoot }) ReplayPreparationPaths.EnsureDirectory(cacheRoot, directory);
   var manifest = ReplayPreparationPaths.Inside(options.AppRoot, options.BundleManifestPath);
   using var document = ReplayPreparationPaths.ReadJson(manifest, 256 * 1024);
   if (document.RootElement.GetProperty("schema").GetString() != "mvm-replay-preparation-tools-1") throw new InvalidDataException("Unsupported preparation tool manifest");
   version = document.RootElement.GetProperty("version").GetString() ?? throw new InvalidDataException("Missing tool version");
   if (version.Length is < 1 or > 128 || version.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not '.' and not '-' and not '_')) throw new InvalidDataException("Invalid tool version");
+  pythonRoot = Path.GetDirectoryName(ReplayPreparationProcess.PythonPath(options, manifest, document.RootElement))!;
+  PreparationStorage.Disjoint(cacheRoot, pythonRoot);
+  PreparationStorage.EnsureDirectory(workspaceRoot, cacheRoot);
+  foreach (var directory in new[] { publishRoot, attemptsRoot, recordsRoot }) PreparationStorage.EnsureDirectory(workspaceRoot, directory);
   this.worker = worker ?? new ReplayPreparationProcess(options);
  }
  internal event Action<ReplayPreparationSnapshot>? Changed;
@@ -247,7 +251,7 @@ sealed class ReplayPreparationService : IDisposable
  }
  ReplayPreparationResources GetResources()
  { try { return options.ResourceGate(); } catch (Exception error) { return new(false, "Resource check unavailable: " + Limit(error.Message)); } }
- ReplayPreparationRequest Request(Job job, string attempt) => new("mvm-replay-preparation-request-1", job.Path, job.Entry.Sha, job.Stamp.Bytes, job.Stamp.Modified, version, attempt, publishRoot, Path.GetFullPath(options.AppRoot), job.Inventory);
+ ReplayPreparationRequest Request(Job job, string attempt) => new("mvm-replay-preparation-request-1", job.Path, job.Entry.Sha, job.Stamp.Bytes, job.Stamp.Modified, version, attempt, publishRoot, Path.GetFullPath(options.AppRoot), job.Inventory) { WorkspaceRoot = workspaceRoot, ReadOnlyRoots = [.. PreparationStorage.ConfiguredReadOnlyRoots(), pythonRoot] };
  async Task RunAsync(Job job)
  {
   (string Path, string Sha256)? published = null;
@@ -256,7 +260,11 @@ sealed class ReplayPreparationService : IDisposable
   ReplayPreparationWorkerResult? result = null;
   try
   {
-   var attempt = ReplayPreparationPaths.Inside(attemptsRoot, job.Entry.Sha[..12] + "-" + Guid.NewGuid().ToString("N")); ReplayPreparationPaths.EnsureDirectory(attemptsRoot, attempt);
+   var attempt = ReplayPreparationPaths.Inside(attemptsRoot, job.Entry.Sha[..12] + "-" + Guid.NewGuid().ToString("N"));
+   PreparationStorage.ValidateOutputs(options.AppRoot, workspaceRoot, attempt, publishRoot, job.Inventory.ReadOnlyRoots);
+   PreparationStorage.Disjoint(Path.GetDirectoryName(publishRoot)!, pythonRoot);
+   foreach (var input in job.Inventory.ReadOnlyRoots) PreparationStorage.Disjoint(Path.GetDirectoryName(publishRoot)!, input);
+   PreparationStorage.EnsureDirectory(workspaceRoot, attempt);
    lock (sync) job.Entry.DetailsDirectory = attempt;
    request = Request(job, attempt);
    using var deadline = CancellationTokenSource.CreateLinkedTokenSource(job.Cancel.Token); deadline.CancelAfter(options.JobTimeout);
@@ -295,7 +303,7 @@ sealed class ReplayPreparationService : IDisposable
     if (job.Entry.State == ReplayPreparationState.WaitingForResources) job.Entry.RetryAfter = options.UtcNow() + TimeSpan.FromSeconds(Math.Max(5, options.PollInterval.TotalSeconds * 5));
     if (job.Entry.State == ReplayPreparationState.Ready)
     {
-     var receipt = ReplayPreparationPaths.Inside(recordsRoot, job.Entry.Sha + "-" + version + ".json");
+     var receipt = PreparationStorage.Output(workspaceRoot, ReplayPreparationPaths.Inside(recordsRoot, job.Entry.Sha + "-" + version + ".json"));
      var temporary = receipt + "." + Guid.NewGuid().ToString("N") + ".tmp";
      File.WriteAllText(temporary, JsonSerializer.Serialize(result, ReplayPreparationJson.Options)); File.Move(temporary, receipt, true);
      job.Entry.PublishedPin = result.PublishedManifestSha256;
@@ -340,11 +348,11 @@ sealed class ReplayPreparationService : IDisposable
  void RecordAcceptedCleanup(ReplayPreparationRequest request, ReplayPreparationWorkerResult result, string receipt)
  {
   ReplayPreparationAttemptCleanup.Report report;
-  try { report = ReplayPreparationAttemptCleanup.DeleteAcceptedStreams(request, result, attemptsRoot, receipt); }
+  try { PreparationStorage.Output(workspaceRoot, request.AttemptRoot); report = ReplayPreparationAttemptCleanup.DeleteAcceptedStreams(request, result, attemptsRoot, receipt); }
   catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or KeyNotFoundException or InvalidOperationException or System.Security.SecurityException)
   { report = new("refused", 0, 0, Limit(error.Message)); }
   // Cleanup is bounded best effort and cannot invalidate a genuinely accepted pack.
-  try { File.WriteAllText(ReplayPreparationPaths.Inside(request.AttemptRoot, "cleanup-result.json"), JsonSerializer.Serialize(report, ReplayPreparationJson.Options)); }
+  try { File.WriteAllText(PreparationStorage.Output(workspaceRoot, ReplayPreparationPaths.Inside(request.AttemptRoot, "cleanup-result.json")), JsonSerializer.Serialize(report, ReplayPreparationJson.Options)); }
   catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or System.Security.SecurityException) { }
  }
  void Quarantine(ReplayPreparationRequest request, ReplayPreparationWorkerResult result)
@@ -355,10 +363,11 @@ sealed class ReplayPreparationService : IDisposable
   {
    var directory = ReplayPreparationPaths.Inside(publishRoot, request.SourceSha256);
    if (result.PublishedManifestPath is null || !string.Equals(Path.GetFullPath(result.PublishedManifestPath), Path.Combine(directory, "replay-manifest.json"), StringComparison.OrdinalIgnoreCase) || !Directory.Exists(directory)) return;
-   ReplayPreparationPaths.EnsureDirectory(options.AppRoot, rejectedRoot);
+   PreparationStorage.Output(workspaceRoot, directory);
+   PreparationStorage.EnsureDirectory(workspaceRoot, rejectedRoot);
    Directory.Move(directory, ReplayPreparationPaths.Inside(rejectedRoot, request.SourceSha256 + "-" + Guid.NewGuid().ToString("N")));
   }
-  catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
+  catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or System.Security.SecurityException) { }
  }
  static void Apply(Entry entry, ReplayPreparationWorkerResult result)
  {
