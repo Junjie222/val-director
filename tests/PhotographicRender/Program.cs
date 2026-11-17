@@ -16,6 +16,14 @@ if(args.FirstOrDefault() is "--render" or "--cancel")
 
 var output=Path.GetFullPath(args.Single());Directory.CreateDirectory(output);var checks=new List<object>();var failed=0;
 void Check(string name,bool pass){checks.Add(new{Name=name,Passed=pass});Console.WriteLine((pass?"PASS ":"FAIL ")+name);if(!pass)failed++;}
+var savedWork=Environment.GetEnvironmentVariable("MVM_PHOTOGRAPHIC_WORK");
+try
+{
+ Environment.SetEnvironmentVariable("MVM_PHOTOGRAPHIC_WORK",null);Check("Renderer work defaults to user data rather than the installed application",PhotographicRender.WorkRoot==Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"VALORANT Movie Maker","photographic-work"));
+ Environment.SetEnvironmentVariable("MVM_PHOTOGRAPHIC_WORK",output);Check("Renderer and storage share the explicit workspace",PhotographicRender.WorkRoot==output);
+ Environment.SetEnvironmentVariable("MVM_PHOTOGRAPHIC_WORK"," ");Check("Blank renderer override falls back to user data",PhotographicRender.WorkRoot==Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"VALORANT Movie Maker","photographic-work"));
+}
+finally{Environment.SetEnvironmentVariable("MVM_PHOTOGRAPHIC_WORK",savedWork);}
 var type=Assembly.GetExecutingAssembly().GetType("ValorantMvm.PhotographicRender");Check("Photographic process backend exists",type is not null);
 if(type is not null)
 {

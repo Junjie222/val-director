@@ -13,12 +13,14 @@ sealed partial class StudioWindow
   if(PhotographicRender.FindBlender() is null){status.Text="Photographic stills need Blender with Cycles installed.";return;}
   if(!File.Exists(PhotographicRender.Script)||!File.Exists(Path.Combine(PhotographicRender.Materials,"manifest.json"))){status.Text="The photographic renderer and material set are not installed in this preview.";return;}
   var selected=selection;if(selected is null){var dialog=new PhotographicStillDialog(this);if(dialog.ShowDialog()!=true||dialog.Selected is not { } accepted)return;selected=accepted;}
+  try{PhotographicStorage.ValidateOutputFolder(selected.Folder);}catch(Exception error)when(error is IOException or ArgumentException){status.Text=error.Message;return;}
   var frame=FrameAt(time);if(tab==0)frame=frame with{FirstPersonWeapon=false,PovCharacterGuid=-1,Pov=PovKind.None};var evaluated=RenderSettings.CompositionAt(time);var stamp=DateTime.Now.ToString("yyyyMMdd-HHmmss-fff",System.Globalization.CultureInfo.InvariantCulture);
-  var file=Path.Combine(selected.Folder,$"MVM Photographic {stamp} {selected.Width}x{selected.Height}.png");var scene=Path.Combine(PhotographicRender.WorkRoot,stamp+"-"+Guid.NewGuid().ToString("N"));
+  var file=Path.Combine(selected.Folder,$"MVM Photographic {stamp} {selected.Width}x{selected.Height}.png");string? scene=null;PhotographicStorage.Job? work=null;
   if(!BeginRender("Photographic still",$"{Clock(time)} · reworked materials · {selected.Width}×{selected.Height} · {selected.Samples} samples","Sample"))return;
   using var preparationPause=AutomaticReplayImport.PauseForRender();var watch=Stopwatch.StartNew();RenderLog? log=null;
   try
   {
+   work=PhotographicStorage.Shared.CreateJob();scene=work.SceneDirectory;
    var snapshot=project.Copy();Capture(snapshot);log=RenderLog.Start(file+".render.json",new{Job=new{Kind="photographic_still",Output=file,Frame=frame,SoftCameraFill=selected.SoftFill},Project=snapshot,Renderer=new{Name="Cycles materials with MVM native scene and effects",Samples=selected.Samples,Width=selected.Width,Height=selected.Height,Materials="authored photographic reinterpretation",Finish="native sky, coatings, VFX, fog, lens, exposure, Look and film"},Sources=new{replay.ReplaySha256,SceneSha256=gpu.SourceScene.SourceSha256},Composition=RenderCompositionLog(evaluated),Effects=EffectSwitches.Current,Limitations="Still only. Native-only props and effects do not contribute to Cycles shadows or reflections."});
    if(lookPreview is { } preview)await preview.CancelAndWaitAsync();progressOverlay.Hint="Preparing the photographic scene";
    var exported=await PhotographicSceneExport.ExportLoadedAsync(gpu.SourceScene,match,frame,evaluated,RenderSettings.SceneKeys,scene,selected.Width,selected.Height,selected.Samples,renderCts!.Token,_=>Dispatcher.BeginInvoke(()=>progressOverlay.Report(0,3,"Stage",watch.Elapsed,null,null,0,0)));
@@ -37,10 +39,12 @@ sealed partial class StudioWindow
    var measurements=RenderFrameMeasurements(frame,evaluated,false,frame.FirstPersonWeapon,FrameDepth.Display8);
    var finalReceipt=new{schema="mvm-photographic-finished-1",complete=true,output=file,sha256=ProjectSession.Hash(file),width=selected.Width,height=selected.Height,samples=selected.Samples,baseRender=receipt.RootElement.Clone(),nativeFinish=new{Scene=true,Paint=true,Blood=true,NativeVfx=true,Atmosphere=true,Lens=true,Look=true,Film=true,Measurements=measurements}};
    File.WriteAllText(file+".photographic.json",JsonSerializer.Serialize(finalReceipt,new JsonSerializerOptions{WriteIndented=true}));
+   work.Complete(file+".photographic.json");
    log.Frame(0,frame.TimeMs,frame,RenderCompositionLog(evaluated),measurements);log.Finish("complete",file,new{FileBytes=new FileInfo(file).Length,RenderSeconds=watch.Elapsed.TotalSeconds,Receipt=finalReceipt,ExportDirectory=exported.Directory});
    LastRenderPath=file;progressOverlay.Report(selected.Samples,selected.Samples,"Sample",watch.Elapsed,TimeSpan.Zero,pixels,selected.Width,selected.Height);EndRender($"Photographic still saved in {Format(watch.Elapsed)}: {file}",true,true);if(RenderSettings.OpenFolderWhenDone)OpenFolder(file);
   }
-  catch(OperationCanceledException){log?.Finish("cancelled");EndRender("Photographic still cancelled.",false,false);}
-  catch(Exception error){try{Directory.CreateDirectory(Path.GetDirectoryName(scene)!);File.WriteAllText(scene+".error.txt",error.ToString());}catch(IOException){}catch(UnauthorizedAccessException){}log?.Finish("failed",error:error);EndRender("Photographic still stopped: "+error.Message,false,false);}
+  catch(OperationCanceledException){try{work?.Cancel();}catch(IOException){}catch(UnauthorizedAccessException){}catch(InvalidOperationException){}log?.Finish("cancelled");EndRender("Photographic still cancelled.",false,false);}
+  catch(Exception error){try{work?.Fail();if(work is not null)File.WriteAllText(Path.Combine(work.Directory,"error.txt"),error.ToString());}catch(IOException){}catch(UnauthorizedAccessException){}catch(InvalidOperationException){}log?.Finish("failed",error:error);EndRender("Photographic still stopped: "+error.Message,false,false);}
+  finally{work?.Dispose();}
  }
 }

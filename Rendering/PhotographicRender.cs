@@ -13,7 +13,7 @@ static class PhotographicRender
  internal sealed record Result(string Output,string Receipt,string Blender,TimeSpan Elapsed);
  internal static string Script=>Path.Combine(AppContext.BaseDirectory,"tools","photographic","render_scene.py");
  internal static string Materials=>Path.Combine(AppContext.BaseDirectory,"assets","photographic-materials");
- internal static string WorkRoot=>Environment.GetEnvironmentVariable("MVM_PHOTOGRAPHIC_WORK")??Path.Combine(AppContext.BaseDirectory,"photographic-work");
+ internal static string WorkRoot=>PhotographicStorage.Root;
  internal static string? FindBlender(string? configured=null,string? programsRoot=null)
  {
   configured??=Environment.GetEnvironmentVariable("MVM_BLENDER_EXE");if(!string.IsNullOrWhiteSpace(configured))return File.Exists(configured)?Path.GetFullPath(configured):null;

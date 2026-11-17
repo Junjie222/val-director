@@ -205,9 +205,9 @@ The final image can show a native-only effect or prop correctly without that con
 
 ## 10. Outputs, receipts and recovery
 
-Each Studio render uses a unique timestamp/GUID work directory. `MVM_PHOTOGRAPHIC_WORK` can relocate that job root. The installed script and material-pack locations are resolved relative to the application directory. Source models and the saved project are not rewritten by the export.
+Each Studio render uses an owned timestamp/GUID job under `%LOCALAPPDATA%\VALORANT Movie Maker\photographic-work`. An absolute `MVM_PHOTOGRAPHIC_WORK` overrides that root. The job parent stores its ownership marker and exclusive lease; the exporter receives its initially absent `scene` child. The installed script and material-pack locations are resolved relative to the application directory. Source models and the saved project are not rewritten by the export.
 
-The work directory contains `scene.gltf`, `scene.bin`, `scene.json`, exported textures, Blender logs and the diagnostic `cycles-base.png` with its receipt, EXR and float sidecar. The selected output folder receives the final PNG, `<final>.photographic.json` and `<final>.render.json`.
+The `scene` child contains `scene.gltf`, `scene.bin`, `scene.json`, exported textures, Blender logs and the diagnostic `cycles-base.png` with its receipt, EXR and float sidecar. The selected output folder receives the final PNG, `<final>.photographic.json` and `<final>.render.json`.
 
 The base receipt has schema `mvm-photographic-render-1`. It records completion, actual Blender/device selection, sample budget, dimensions, elapsed time, material changes, lighting, script hash, material-manifest hash, metadata hash and diagnostic-output hash. Native mode adds `nativeFinishRequired`, the plate contract/hash and `cyclesDepthOfField: false`. Its elapsed time begins inside Python before import; it is not the entire UI export-plus-finish duration.
 
@@ -215,7 +215,7 @@ The final receipt has schema `mvm-photographic-finished-1`. It hashes the final 
 
 The final PNG is written atomically. Its JSON receipt and report are separate writes, so image existence alone is not proof of a completed job. The C# process wrapper checks process exit, PNG signature and receipt completion; the UI then checks native-finish intent, plate validity and plate hash before final output. It does not cryptographically validate every base receipt field. Renderer-side glTF asset checks enforce local paths and existence, not a complete per-file hash manifest for every generated geometry/texture file. Preserve the full job and source provenance when diagnosing a discrepancy.
 
-Cancellation stops only the Blender process owned by the job and awaits its exit; it does not kill unrelated Blender sessions. Export cancellation is checked between work units. Errors retain job logs, annotate the render report and attempt to save a sibling full-exception file. A failed/cancelled job can leave intermediates for diagnosis. There is no automatic resume from a partially exported or partially rendered job.
+Cancellation stops only the Blender process owned by the job and awaits its exit; it does not kill unrelated Blender sessions. Export cancellation is checked between work units. Errors retain job logs, annotate the render report and attempt to save `error.txt` in the owned job parent. A failed/cancelled job can leave intermediates for diagnosis. There is no automatic resume from a partially exported or partially rendered job. The ownership marker is completed only after the final native-finished receipt; failed and cancelled jobs retain their distinct state. Cleanup is explicit through the internal storage API, has no UI, and only removes selected owned completed inactive work. Active sessions, unknown/failed/cancelled jobs, reparse content and final-result paths are preserved. See [storage lifecycle and cleanup](../../docs/photographic-storage.md).
 
 ## 11. Rules worth carrying to another project
 

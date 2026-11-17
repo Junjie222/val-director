@@ -54,7 +54,7 @@ The owner accepted the corrected stills as beautiful and reported faster renderi
 
 In the Studio, open **Render**, then choose **Photographic / realistic still** in **Quality**. Use that window's resolution, samples, output folder and **Render** button. It captures the current camera and sampled actor poses. Begin with 64 or 128 samples. **Soft camera fill** optionally adds a broad light beside the camera. Cancel stops the Blender process owned by this render. The native viewport pauses while Cycles runs, then resumes. The separate **Render > Photographic still...** menu shortcut remains available.
 
-This optional backend requires Blender/Cycles, `tools/photographic/render_scene.py` and a local material pack at `assets/photographic-materials/manifest.json`. It writes a new PNG, render report and photographic receipt. Working scene exports stay in `photographic-work` beside the app (or `MVM_PHOTOGRAPHIC_WORK`). Source models and project files are not replaced. The normal MVM still/movie renderer remains available separately. `MVM_BLENDER_EXE` selects an explicit Blender executable; otherwise the app searches version-named folders under `Program Files/Blender Foundation`. Blender 5.1.2 with an RTX 5060 using OptiX was the verified development combination, not a minimum-version support matrix.
+This optional backend requires Blender/Cycles, `tools/photographic/render_scene.py` and a local material pack at `assets/photographic-materials/manifest.json`. It writes a new PNG, render report and photographic receipt. Working data defaults to `%LOCALAPPDATA%\VALORANT Movie Maker\photographic-work`; `MVM_PHOTOGRAPHIC_WORK` selects an absolute writable root. Each owned timestamp/GUID job has a marker and leases, with exported scenes, logs and caches under its `scene` child. Source models and project files are not replaced. The normal MVM still/movie renderer remains available separately. `MVM_BLENDER_EXE` selects an explicit Blender executable; otherwise the app searches version-named folders under `Program Files/Blender Foundation`. Blender 5.1.2 with an RTX 5060 using OptiX was the verified development combination, not a minimum-version support matrix.
 
 Photographic currently outputs a current-frame **8-bit sRGB PNG**. The native **Preview frame** button is disabled for this quality because it would not preview the Cycles materials. Movie targets, thumbnail bundles, extra passes and camera-data export are not enabled through this quality selection. Returning to native quality restores native controls and the prior still format. Preparation may take longer than an individual sample; progress identifies scene/kernel preparation separately from sampling and native finishing.
 
@@ -63,12 +63,12 @@ Photographic currently outputs a current-frame **8-bit sRGB PNG**. The native **
 | Final `MVM Photographic … .png` | Native-finished user image |
 | Final `.png.photographic.json` | Final receipt with nested Cycles receipt and native measurements |
 | Final `.png.render.json` | MVM job, project/frame snapshot, evaluated settings and outcome |
-| Work `scene.gltf`, `scene.bin`, textures, `scene.json` | Frame interchange and provenance |
-| Work `cycles-base.png` | AgX debug image, not final output |
-| Work `cycles-base.png.scene-linear.rgba32f` | Ungraded HDR surface plate consumed by MVM |
-| Work Blender stdout/stderr logs | Preparation, device, sampling and error diagnostics |
+| Job `scene/scene.gltf`, `scene/scene.bin`, `scene/textures`, `scene/scene.json` | Frame interchange and provenance |
+| Job `scene/cycles-base.png` | AgX debug image, not final output |
+| Job `scene/cycles-base.png.scene-linear.rgba32f` | Ungraded HDR surface plate consumed by MVM |
+| Job `scene/blender.stdout.log`, `scene/blender.stderr.log` | Preparation, device, sampling and error diagnostics |
 
-Work directories are retained and can be large; automatic retention cleanup is not implemented. Archive receipts and required inputs when reproducibility matters. Keep generated scenes, local caches, private game assets and user projects out of source control.
+Work directories are retained and can be large. There is no automatic cleanup or cleanup UI. The internal explicit cleanup API accepts only selected owned, completed, inactive jobs; unknown, failed, cancelled and linked content remains. A job is completed only after native finishing and its final receipt. See [storage lifecycle and cleanup](../../docs/photographic-storage.md). Archive receipts and required inputs when reproducibility matters. Keep generated scenes, local caches, private game assets and user projects out of source control.
 
 Cycles transports map geometry, recorded/authored actors and available weapons as an ungraded material plate. MVM then renders its native sky, surface paint/blood, other scene objects, effects, fog, shafts, depth of field, exposure, Look and film over that plate. Native-only props and effects do not contribute to Cycles shadows or reflections. Original face and hair shapes remain stylized. Cycles does not reproduce native baked illumination. The Studio maps authored sun intensity to Cycles at 3x and sky intensity at 0.5x, preserving the native source sun RGB; this is an artistic lighting calibration rather than identical native irradiance.
 
