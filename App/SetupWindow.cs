@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using Microsoft.Win32;
@@ -11,66 +10,69 @@ namespace ValorantMvm;
 sealed class SetupWindow : Window
 {
  readonly StackPanel rows=new();readonly TextBlock status=Note("Checking available features…");readonly ReadinessSession session;
- readonly PhotographicSettings settings=new();bool closing,allowClose;
+ readonly PhotographicSettings settings=new();readonly Button copyDiagnostics;string diagnostics="";bool closing,allowClose;
  internal SetupWindow(Window owner)
  {
-  Owner=owner;Title="Setup";Width=760;Height=720;MinWidth=620;MinHeight=500;WindowStartupLocation=WindowStartupLocation.CenterOwner;
+  Owner=owner;Title="Setup";Width=620;MinWidth=580;MinHeight=340;MaxHeight=640;SizeToContent=SizeToContent.Height;WindowStartupLocation=WindowStartupLocation.CenterOwner;
   Background=InkB;Foreground=TextB;FontFamily=Body;FontSize=13;InheritanceBehavior=InheritanceBehavior.SkipToThemeNow;UseLayoutRounding=true;StudioWindow.DarkTitle(this);
-  var page=new StackPanel{Margin=new Thickness(28)};
+  var page=new Grid{Margin=new Thickness(24)};
+  page.RowDefinitions.Add(new(){Height=GridLength.Auto});page.RowDefinitions.Add(new(){Height=GridLength.Auto});page.RowDefinitions.Add(new(){Height=new GridLength(1,GridUnitType.Star)});page.RowDefinitions.Add(new(){Height=GridLength.Auto});
   page.Children.Add(new TextBlock{Text="Setup",FontFamily=Display,FontSize=28,Foreground=TextB,Margin=new Thickness(0,0,0,12)});
-  page.Children.Add(Note("Check which features are available on this PC. Prepared projects and native stills do not need Blender or preparation tools. This check does not render, extract assets or download anything."));
-  status.Margin=new Thickness(0,16,0,10);page.Children.Add(status);page.Children.Add(rows);
-  var buttons=new WrapPanel{Margin=new Thickness(0,18,0,0)};buttons.Children.Add(Push("Recheck",async()=>await RecheckAsync()));buttons.Children.Add(Push("Locate Blender",ChooseBlender));buttons.Children.Add(Push("Close",Close));page.Children.Add(buttons);
-  Content=new ScrollViewer{Content=page,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
+  status.Margin=new Thickness(0,0,0,12);Grid.SetRow(status,1);page.Children.Add(status);
+  var features=new ScrollViewer{Content=rows,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};Grid.SetRow(features,2);page.Children.Add(features);
+  var buttons=new DockPanel{LastChildFill=false};var close=Push("Close",Close);close.Margin=new Thickness(0);DockPanel.SetDock(close,Dock.Right);buttons.Children.Add(close);
+  var actions=new StackPanel{Orientation=Orientation.Horizontal};actions.Children.Add(Push("Recheck",async()=>await RecheckAsync()));actions.Children.Add(Push("Locate Blender",ChooseBlender));copyDiagnostics=Push("Copy diagnostics",CopyDiagnostics);copyDiagnostics.IsEnabled=false;actions.Children.Add(copyDiagnostics);buttons.Children.Add(actions);
+  var footer=new Border{BorderBrush=LineHiB,BorderThickness=new Thickness(0,1,0,0),Padding=new Thickness(0,16,0,0),Margin=new Thickness(0,16,0,0),Child=buttons};Grid.SetRow(footer,3);page.Children.Add(footer);Content=page;
   session=new(ReleaseReadiness.Default().SnapshotAsync);Loaded+=async(_,_)=>await RecheckAsync();Closing+=OnClosing;
  }
  async Task RecheckAsync()
  {
-  if(closing)return;status.Text="Checking available features…";
+  if(closing)return;status.Text="Checking available features…";status.Visibility=Visibility.Visible;
   try{await session.RecheckAsync(snapshot=>{if(closing)return;ShowSnapshot(snapshot);});}
-  catch(Exception error)when(error is IOException or UnauthorizedAccessException or TimeoutException or InvalidOperationException or ArgumentException){if(!closing)status.Text="Setup could not finish this check. Recheck or review your configured locations. "+error.Message;}
+  catch(Exception error)when(error is IOException or UnauthorizedAccessException or TimeoutException or InvalidOperationException or ArgumentException){if(!closing){diagnostics="Setup check failed: "+error;copyDiagnostics.IsEnabled=true;status.Text="Check failed. Recheck or copy diagnostics.";}}
  }
  void ShowSnapshot(ReadinessSnapshot snapshot)
  {
-  status.Text=snapshot.NativeStillsAvailable?"Prepared projects and native stills remain available. Optional features are listed below.":"Studio's startup check found a graphics requirement that needs attention.";rows.Children.Clear();
+  status.Visibility=Visibility.Collapsed;rows.Children.Clear();diagnostics=string.Join(Environment.NewLine+Environment.NewLine,snapshot.Items.Select(item=>$"{item.Feature}: {item.State}\n{item.Explanation}\n{item.Diagnostics}".TrimEnd()));copyDiagnostics.IsEnabled=true;
   foreach(var item in snapshot.Items)
   {
-   var section=new StackPanel{Margin=new Thickness(0,12,0,0)};
-   section.Children.Add(new TextBlock{Text=item.Feature+" · "+item.State,FontSize=15,Foreground=item.State==ReadinessState.Ready?TextB:AccentB,FontWeight=FontWeights.SemiBold});
-   var explanation=Note(item.Explanation);explanation.Margin=new Thickness(0,5,0,7);section.Children.Add(explanation);
-   section.Children.Add(Push(item.NextAction switch{ReadinessAction.ChooseBlender=>"Locate Blender",ReadinessAction.PrepareMap=>"Prepare map",ReadinessAction.Recheck=>"Recheck",_=>"Instructions"},()=>Act(item)));
-   if(!string.IsNullOrWhiteSpace(item.Diagnostics))section.Children.Add(new Expander{Header="Diagnostic details",Foreground=MutedB,Content=new TextBox{Text=item.Diagnostics,IsReadOnly=true,TextWrapping=TextWrapping.Wrap,Background=PanelB,Foreground=MutedB,BorderThickness=new Thickness(0),Padding=new Thickness(8),Style=new Style(typeof(TextBox))},Margin=new Thickness(0,6,0,0)});
-   rows.Children.Add(section);
+   var row=new Grid{Margin=new Thickness(0,4,0,4)};row.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});row.ColumnDefinitions.Add(new(){Width=new GridLength(95)});row.ColumnDefinitions.Add(new(){Width=new GridLength(114)});row.RowDefinitions.Add(new(){Height=GridLength.Auto,MinHeight=34});row.RowDefinitions.Add(new(){Height=GridLength.Auto});
+   row.Children.Add(new TextBlock{Text=item.Feature,Foreground=TextB,FontWeight=FontWeights.SemiBold,VerticalAlignment=VerticalAlignment.Center,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,12,0)});
+   var state=new TextBlock{Text=item.State.ToString(),Foreground=item.State==ReadinessState.Ready?MutedB:AccentB,VerticalAlignment=VerticalAlignment.Center};Grid.SetColumn(state,1);row.Children.Add(state);
+   if(item.NextAction==ReadinessAction.PrepareMap){var prepare=Push("Prepare map",()=>{new MapPreparationWindow(this).ShowDialog();});prepare.Margin=new Thickness(0);prepare.HorizontalAlignment=HorizontalAlignment.Right;Grid.SetColumn(prepare,2);row.Children.Add(prepare);}
+   if(item.State!=ReadinessState.Ready){var detail=Note(FailureSummary(item));detail.Margin=new Thickness(0,1,0,6);Grid.SetRow(detail,1);Grid.SetColumnSpan(detail,3);row.Children.Add(detail);}
+   rows.Children.Add(row);
   }
  }
- async void Act(ReadinessItem item)
+ static string FailureSummary(ReadinessItem item)=>item switch
  {
-  if(item.NextAction==ReadinessAction.ChooseBlender){ChooseBlender();return;}
-  if(item.NextAction==ReadinessAction.PrepareMap){new MapPreparationWindow(this).ShowDialog();return;}
-  if(item.NextAction==ReadinessAction.Recheck){await RecheckAsync();return;}
-  var text=item.Feature switch
-  {
-   "Map preparation"=>"This build does not include complete map preparation tools. Use already prepared maps, or obtain a qualified map preparation bundle for this Studio version. Prepare map checks the installed bundle against your exact local executable, mappings and native map before preparation.",
-   "Preparation workspace"=>"Preparation writes to your local application data folder by default. For another local disk, set MVM_WORKSPACE_ROOT to an absolute writable folder separate from the application, game and asset folders, then restart. It must not be a drive root, network folder or redirected folder. Correct an existing environment override before rechecking.",
-   "Photographic GPU stills"=>"Locate an installed 64-bit Blender with Cycles. In Blender, enable a supported NVIDIA OPTIX or CUDA device in Preferences > System > Cycles Render Devices. Recheck here to see the actual backend and device findings. This photographic backend currently requires GPU rendering. Native stills remain available. MVM_BLENDER_EXE overrides your saved selection; MVM_PHOTOGRAPHIC_WORK controls working storage. Restore photographic renderer/material files from the matching application bundle when missing or damaged.",
-   _=>"Restore the matching application bundle when tools or their SHA-256 pins are missing or changed. Existing prepared projects do not require new preparation. Review diagnostic details and the Home startup notices for storage, encoder or graphics requirements."
-  };
-  MessageBox.Show(this,text,"Setup instructions",MessageBoxButton.OK,MessageBoxImage.Information);
+  {Feature:"Preparation workspace"}=>"Working folder is unavailable.",
+  {Feature:"Map preparation",NextAction:ReadinessAction.PrepareMap}=>"Check your game installation and map.",
+  {Feature:"Map preparation",State:ReadinessState.Missing}=>"Map tools are not installed.",
+  {Feature:"Photographic GPU stills",NextAction:ReadinessAction.ChooseBlender}=>"Blender was not found.",
+  {Feature:"Photographic GPU stills",State:ReadinessState.Unsupported}=>"No supported Cycles GPU was found.",
+  _=>item.Explanation.Split(new[]{". "},2,StringSplitOptions.None)[0].TrimEnd('.')+"."
+ };
+ void CopyDiagnostics()
+ {
+  try{Clipboard.SetText(diagnostics);}
+  catch(System.Runtime.InteropServices.ExternalException){status.Text="Could not copy diagnostics. Try again.";status.Visibility=Visibility.Visible;}
  }
  async void ChooseBlender()
  {
   if(closing)return;var dialog=new OpenFileDialog{Title="Locate Blender",Filter="Blender (blender.exe)|blender.exe",CheckFileExists=true,Multiselect=false};if(dialog.ShowDialog(this)!=true)return;
   try{settings.SaveBlender(dialog.FileName);await RecheckAsync();}
-  catch(Exception error)when(error is IOException or UnauthorizedAccessException or ArgumentException){status.Text="The Blender location could not be saved: "+error.Message;}
+  catch(Exception error)when(error is IOException or UnauthorizedAccessException or ArgumentException){status.Text="The Blender location could not be saved: "+error.Message;status.Visibility=Visibility.Visible;}
  }
  async void OnClosing(object? sender,CancelEventArgs args)
  {
-  if(allowClose)return;args.Cancel=true;if(closing)return;closing=true;IsEnabled=false;status.Text="Stopping the dependency check…";
+  if(allowClose)return;args.Cancel=true;if(closing)return;closing=true;IsEnabled=false;status.Text="Stopping the dependency check…";status.Visibility=Visibility.Visible;
+  await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.Background);
   try{await session.DisposeAsync();}catch(Exception error)when(error is IOException or InvalidOperationException or TimeoutException){}finally{allowClose=true;Close();}
  }
  static TextBlock Note(string text)=>new(){Text=text,TextWrapping=TextWrapping.Wrap,Foreground=MutedB,Style=new Style(typeof(TextBlock))};
  static Button Push(string label,Action click)
  {
-  var button=new Button{Content=label,Foreground=TextB,Background=PanelB,BorderBrush=LineHiB,Padding=new Thickness(14,7,14,7),Margin=new Thickness(0,0,8,0),Style=new Style(typeof(Button))};button.Click+=(_,_)=>click();return button;
+  var button=new Button{Content=label,Foreground=TextB,Background=PanelB,BorderBrush=LineHiB,Padding=new Thickness(12,7,12,7),Margin=new Thickness(0,0,8,0),Style=new Style(typeof(Button))};button.Click+=(_,_)=>click();return button;
  }
 }
