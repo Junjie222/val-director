@@ -21,6 +21,8 @@ VALORANT's own replays let you watch a match back. Valorant Director turns a rec
 
 ## Rendered in Valorant Director
 
+For stills, **Render > Quality > Photographic / realistic still** combines reworked Cycles materials with MVM's authored lighting, atmosphere, lens effects and Look. The [Photographic quality handbook](tools/photographic/README.md) covers its style, setup, material recipe, architecture, validation and reuse in other projects. Blender and a separate local material pack are required; the source geometry stays recognizable.
+
 <table>
   <tr>
     <td width="50%"><img src="assets/media/pearl-first-person.webp" width="100%" alt="First-person view on Pearl as an enemy runs into the corridor"></td>
