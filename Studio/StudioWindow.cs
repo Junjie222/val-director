@@ -1554,9 +1554,9 @@ sealed partial class StudioWindow : Window
  static object RenderCompositionLog(CompositionSettings settings)=>new{Values=settings,Objects=settings.Objects};
  bool HasMovementKeys(string prefix)=>sceneKeys.Tracks.Any(t=>t.Property.StartsWith(prefix,StringComparison.Ordinal)&&t.Keys.Count>1);
  object RenderMovementLog(long timeMs){var values=MovementAt(timeMs);return new{TimeMs=timeMs,SmoothView=values.Smooth,PovFeel=values.Feel.ToStored()};}
- object RenderFrameMeasurements(ReplayFrame frame,CompositionSettings settings,bool traced,bool weapon,FrameDepth depth)=>new
+ object RenderFrameMeasurements(ReplayFrame frame,CompositionSettings settings,bool traced,bool weapon,FrameDepth depth,object? capturedMovement=null)=>new
  {
-  Movement=RenderMovementLog(frame.TimeMs),
+  Movement=capturedMovement??RenderMovementLog(frame.TimeMs),
   ViewmodelFov=weapon?(double?)gpu.ViewmodelFov:null,FocusMode=!settings.DepthOfField?"off":settings.AutoFocus?"screen_centre":"manual",
   StoredManualFocusDistanceCm=settings.FocusDistanceCm,ManualFocusDistanceUsed=settings.DepthOfField&&!settings.AutoFocus,
   ActualFocusDistanceCm=!settings.DepthOfField?null:!settings.AutoFocus?(double?)settings.FocusDistanceCm:traced&&gpu.TraceFocusCm>0?gpu.TraceFocusCm:null,

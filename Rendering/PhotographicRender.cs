@@ -9,7 +9,7 @@ namespace ValorantMvm;
 // Optional still backend. The existing renderer remains independent of Blender and this authored photographic material set.
 static class PhotographicRender
 {
- internal sealed record Progress(string Stage,int Sample,int Total);
+ internal sealed record Progress(string Stage,int Sample,int Total,int? ProcessId=null,DateTime? ProcessStartedUtc=null,JsonElement? Device=null);
  internal sealed record Result(string Output,string Receipt,string Blender,TimeSpan Elapsed);
  internal static string Script=>Path.Combine(AppContext.BaseDirectory,"tools","photographic","render_scene.py");
  internal static string Materials=>Path.Combine(AppContext.BaseDirectory,"assets","photographic-materials");
@@ -32,7 +32,7 @@ static class PhotographicRender
   const string marker="MVM_PHOTO_PROGRESS ";var at=line.IndexOf(marker,StringComparison.Ordinal);
   if(at>=0)
   {
-   try{using var json=JsonDocument.Parse(line[(at+marker.Length)..]);var p=json.RootElement;var stage=p.TryGetProperty("stage",out var s)?s.GetString()??"render":"render";var sample=p.TryGetProperty("sample",out var n)&&n.TryGetInt32(out var v)?v:0;var total=p.TryGetProperty("total",out var t)&&t.TryGetInt32(out var count)?count:expected;return new(stage,Math.Max(0,sample),Math.Max(1,total));}
+   try{using var json=JsonDocument.Parse(line[(at+marker.Length)..]);var p=json.RootElement;var stage=p.TryGetProperty("stage",out var s)?s.GetString()??"render":"render";var sample=p.TryGetProperty("sample",out var n)&&n.TryGetInt32(out var v)?v:0;var total=p.TryGetProperty("total",out var t)&&t.TryGetInt32(out var count)?count:expected;return new(stage,Math.Max(0,sample),Math.Max(1,total),Device:p.TryGetProperty("device",out var device)?device.Clone():null);}
    catch(JsonException){return null;}catch(InvalidOperationException){return null;}
   }
   var match=Regex.Match(line,@"(?:Sample|Rendered)\s+(\d+)\s*/\s*(\d+)",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
@@ -64,6 +64,7 @@ static class PhotographicRender
   var exitTask=process.WaitForExitAsync(cancellation);
   try
   {
+   progress?.Invoke(new("process-started",0,samples,process.Id,process.StartTime.ToUniversalTime()));
    // A failed log write or progress callback must not leave Blender blocked on an undrained pipe.
    var pending=new List<Task>{exitTask,outTask,errorTask};
    while(!exitTask.IsCompleted){var finished=await Task.WhenAny(pending);if(ReferenceEquals(finished,exitTask))break;pending.Remove(finished);await finished;}

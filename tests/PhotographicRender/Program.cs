@@ -31,6 +31,9 @@ if(type is not null)
  object? Call(string name,params object?[] values)=>type.GetMethod(name,flags)!.Invoke(null,values);
  var progress=Call("ParseProgress","MVM_PHOTO_PROGRESS {\"stage\":\"render\",\"sample\":12,\"total\":128}",128)!;
  Check("Machine-readable renderer progress is decoded",(int)progress.GetType().GetProperty("Sample")!.GetValue(progress)! ==12);
+ var deviceProgress=Call("ParseProgress","MVM_PHOTO_PROGRESS {\"stage\":\"rendering\",\"sample\":0,\"total\":32,\"device\":{\"backend\":\"OPTIX\",\"devices\":[\"fixture GPU\"],\"hardwareAccelerated\":true}}",32)!;
+ var device=deviceProgress.GetType().GetProperty("Device")?.GetValue(deviceProgress);
+ Check("Rendering progress retains actual backend and device findings",device is JsonElement captured&&captured.GetProperty("backend").GetString()=="OPTIX"&&captured.GetProperty("hardwareAccelerated").GetBoolean());
  Check("Cycles sample progress is decoded",Call("ParseProgress","Fra:1 | Sample 4/64",64) is not null);
  Check("Unrelated or malformed output cannot interrupt a render",Call("ParseProgress","MVM_PHOTO_PROGRESS broken",128) is null&&Call("ParseProgress","Loading assets",128) is null);
  var work=Path.Combine(output,"scene with spaces");Directory.CreateDirectory(work);var image=Path.Combine(output,"photo & portrait.png");
@@ -45,14 +48,16 @@ if(type is not null)
  using(var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(5)))
  {
   var watch=Stopwatch.StartNew();var rejected=false;
-  try{await PhotographicRender.RunAsync(fixture,Path.Combine(output,"fault-must-not-exist.png"),64,_=>throw new IOException("Intentional callback failure"),timeout.Token,script,fixture,host);}
+  try{await PhotographicRender.RunAsync(fixture,Path.Combine(output,"fault-must-not-exist.png"),64,p=>{if(p.Stage!="process-started")throw new IOException("Intentional callback failure");},timeout.Token,script,fixture,host);}
   catch(IOException){rejected=watch.Elapsed<TimeSpan.FromSeconds(4);}
   catch(OperationCanceledException){}
   Check("Failed progress callback stops owned renderer without waiting for its pipes",rejected);
  }
  using(var cancel=new CancellationTokenSource(TimeSpan.FromMilliseconds(150)))
  {
-  var stopped=false;try{await PhotographicRender.RunAsync(fixture,Path.Combine(output,"cancel-must-not-exist.png"),64,null,cancel.Token,script,fixture,host);}catch(OperationCanceledException){stopped=true;}
+  int? child=null;DateTime? childStarted=null;var stopped=false;try{await PhotographicRender.RunAsync(fixture,Path.Combine(output,"cancel-must-not-exist.png"),64,p=>{if(p.ProcessId is not null){child=p.ProcessId;childStarted=p.ProcessStartedUtc;}},cancel.Token,script,fixture,host);}catch(OperationCanceledException){stopped=true;}
+  var retired=false;if(child is { } pid){try{using var process=Process.GetProcessById(pid);retired=process.HasExited||process.StartTime.ToUniversalTime()!=childStarted;}catch(ArgumentException){retired=true;}}
+  Check("Cancellation exposes and retires the owned process identity",child is not null&&retired);
   Check("Cancellation stops the owned renderer and never reports a completed image",stopped&&!File.Exists(Path.Combine(output,"cancel-must-not-exist.png")));
  }
 }

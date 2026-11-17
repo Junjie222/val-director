@@ -7,7 +7,10 @@ namespace ValorantMvm;
 
 sealed class PhotographicStillDialog : Window
 {
- internal sealed record Selection(int Width,int Height,int Samples,string Folder,bool SoftFill);
+ internal sealed record Selection(int Width,int Height,int Samples,string Folder,bool SoftFill,bool IsProof=false,bool? OpenFolder=null)
+ {
+  internal Selection AsProof(){var size=PhotographicRequest.ProofSize(Width,Height);return this with{Width=size.Width,Height=size.Height,Samples=32,IsProof=true};}
+ }
  internal Selection? Selected {get;private set;}
  internal PhotographicStillDialog(Window owner)
  {

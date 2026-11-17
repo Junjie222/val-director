@@ -16,6 +16,7 @@ static class Program
  [STAThread]
  static int Main(string[] args)
  {
+  RenderOptions.ProcessRenderMode=System.Windows.Interop.RenderMode.SoftwareOnly;
   var dll=Path.GetFullPath(args[0]);var theme=Path.GetFullPath(args[1]);var output=Path.GetFullPath(args[2]);Directory.CreateDirectory(output);var checks=new List<string>();
   void Check(string label,bool value){if(!value)throw new InvalidDataException(label);checks.Add(label);Console.WriteLine("PASS "+label);}
   Window? owner=null;
@@ -60,6 +61,21 @@ static class Program
    var selection=type.GetProperty("PhotographicSettings",All)!.GetValue(dialog)!;var selectedType=selection.GetType();Check("Photographic handoff carries the same samples, folder and fill selection",(int)selectedType.GetProperty("Samples")!.GetValue(selection)! ==64&&(string)selectedType.GetProperty("Folder")!.GetValue(selection)! ==output&&!(bool)selectedType.GetProperty("SoftFill")!.GetValue(selection)!);
    Check("Photographic handoff does not validate or commit native render drafts",Settings()==before);
    Check("Closing the native dialog cancels its preview",cancelledPreview==1);
+   var proofDialog=Make(true);proofDialog.Loaded+=(_,_)=>proofDialog.Dispatcher.BeginInvoke(DispatcherPriority.Background,new Action(()=>
+   {
+    try
+    {
+     var q=Find<ComboBox>(proofDialog).Single(c=>c.Name=="RenderQuality");q.SelectedIndex=q.Items.Count-1;proofDialog.UpdateLayout();
+     var proofButton=Find<Button>(proofDialog).Single(c=>c.Name=="RenderProof");Check("Proof action is visible for photographic quality",proofButton.IsVisible&&proofButton.IsEnabled);
+     Find<ComboBox>(proofDialog).Single(c=>c.Name=="RenderSamples").Text="512";Find<TextBox>(proofDialog).Single(c=>c.Name=="RenderOutputFolder").Text=output;
+     proofButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    }
+    catch(Exception error){inputFailure=error;proofDialog.Close();}
+   }));
+   var proofResult=proofDialog.ShowDialog();if(inputFailure is not null)throw inputFailure;Check("Proof accepts the normal photographic dialog",proofResult==true);
+   var proofSelection=type.GetProperty("PhotographicSettings",All)!.GetValue(proofDialog)!;
+   Check("Proof handoff is bounded and uses 32 samples",(int)selectedType.GetProperty("Samples")!.GetValue(proofSelection)! ==32&&(int)selectedType.GetProperty("Width")!.GetValue(proofSelection)!<=960&&(int)selectedType.GetProperty("Height")!.GetValue(proofSelection)!<=540&&(bool)selectedType.GetProperty("IsProof")!.GetValue(proofSelection)!);
+   Check("Proof preserves full quality settings",Settings()==before);
    var legacy=Make(false);legacy.Loaded+=(_,_)=>legacy.Dispatcher.BeginInvoke(DispatcherPriority.Background,new Action(()=>{try{Check("Legacy viewers do not expose an unsupported photographic quality",!Find<ComboBox>(legacy).Single(c=>c.Name=="RenderQuality").Items.Cast<object>().Any(value=>value.ToString()=="Photographic / realistic still"));}catch(Exception error){inputFailure=error;}finally{legacy.Close();}}));legacy.ShowDialog();if(inputFailure is not null)throw inputFailure;
    File.WriteAllText(Path.Combine(output,"results.json"),JsonSerializer.Serialize(new{Passed=true,Checks=checks},new JsonSerializerOptions{WriteIndented=true}));return 0;
   }

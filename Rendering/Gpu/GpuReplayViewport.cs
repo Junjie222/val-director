@@ -43,7 +43,7 @@ sealed partial class GpuReplayViewport : Grid
  readonly Stopwatch drawClock=new();
  TaskCompletionSource<(byte[] Pixels,int Width,int Height)>? requestedReadback;
  TaskCompletionSource<byte[]>? requestedExport;
- PhotographicPlate? exportPhotographicPlate;
+ PhotographicPlate? exportPhotographicPlate;PhotographicDrawState? exportPhotographicState;
  TaskCompletionSource<DeepFrame>? requestedDeep;FrameDepth deepExportDepth;int deepSupersample=1;int deepFramebuffer,deepTexture,deepDepth,deepWidth,deepHeight;FrameDepth deepFormat;
  ReplayFrame? exportFrame;CompositionSettings? exportComposition;Model3D? exportViewmodel;double exportViewmodelFov;bool exportInspection;float? exportLayer;
  bool exportIncludesFirstPersonOverlay;
@@ -314,9 +314,9 @@ sealed partial class GpuReplayViewport : Grid
  // (0 = black, 1 = white). The world is drawn and then cleared, so every per-frame renderer state is the export's; world effects, grading
  // and screen effects are left out. Pixels that differ from the background on black or on white are the layer's coverage.
  internal Task<byte[]> CaptureFirstPersonLayerForChecksAsync(ReplayFrame frame,int width,int height,float background,CancellationToken cancellation)=>CaptureRasterFrameAsync(frame,width,height,cancellation,true,null,background);
- internal Task<byte[]> CapturePhotographicFrameAsync(ReplayFrame frame,PhotographicPlate plate,CancellationToken cancellation,CompositionSettings composition,bool? includeFirstPersonOverlay=null)
-  =>CaptureRasterFrameAsync(frame,plate.Width,plate.Height,cancellation,includeFirstPersonOverlay,composition,photographicPlate:plate);
- async Task<byte[]> CaptureRasterFrameAsync(ReplayFrame frame,int width,int height,CancellationToken cancellation,bool? includeFirstPersonOverlay,CompositionSettings? composition,float? layerBackground=null,PhotographicPlate? photographicPlate=null)
+ internal Task<byte[]> CapturePhotographicFrameAsync(ReplayFrame frame,PhotographicPlate plate,CancellationToken cancellation,CompositionSettings composition,bool? includeFirstPersonOverlay=null,PhotographicDrawState? capturedState=null)
+  =>CaptureRasterFrameAsync(frame,plate.Width,plate.Height,cancellation,includeFirstPersonOverlay,composition,photographicPlate:plate,capturedState:capturedState);
+ async Task<byte[]> CaptureRasterFrameAsync(ReplayFrame frame,int width,int height,CancellationToken cancellation,bool? includeFirstPersonOverlay,CompositionSettings? composition,float? layerBackground=null,PhotographicPlate? photographicPlate=null,PhotographicDrawState? capturedState=null)
  {
   if(stopped||failed||!profileGpuViewmodel)throw new InvalidOperationException("A raster preview requires a live GPU viewport.");
   if(requestedExport is not null||requestedDeep is not null)throw new InvalidOperationException("A GPU export frame is already pending.");
@@ -326,11 +326,11 @@ sealed partial class GpuReplayViewport : Grid
   var request=new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
   var ss=ExportSupersample;requestedExport=request;exportWidth=width*ss;exportHeight=height*ss;exportSupersample=ss;
   exportFrame=frame;exportComposition=(composition??RenderSettings.CompositionAt(frame.TimeMs)) with{};exportComposition.Validate();exportViewmodel=viewmodelVisual.Content;exportViewmodelFov=viewmodelCamera.FieldOfView;
-  exportInspection=false;exportLayer=layerBackground;exportPhotographicPlate=photographicPlate;exportIncludesFirstPersonOverlay=includeFirstPersonOverlay??!authoredCamera;Invalidate();
+  exportInspection=false;exportLayer=layerBackground;exportPhotographicPlate=photographicPlate;exportPhotographicState=capturedState;exportIncludesFirstPersonOverlay=includeFirstPersonOverlay??!authoredCamera;Invalidate();
   var settings=exportComposition;
   try{var pixels=await request.Task.WaitAsync(cancellation);pixels=ss>1?Downsample(pixels,width,height,ss):pixels;return settings is {HasFinishEffects:true}?CompositionProcessor.ApplyFilm(pixels,width,height,settings,frame.TimeMs):pixels;}
   catch{if(ReferenceEquals(requestedExport,request))requestedExport=null;throw;}
-  finally{if(ReferenceEquals(exportPhotographicPlate,photographicPlate))exportPhotographicPlate=null;}
+  finally{if(ReferenceEquals(exportPhotographicPlate,photographicPlate)){exportPhotographicPlate=null;exportPhotographicState=null;}}
  }
  // Diagnostic asset inspection only: an explicitly authored pose over a recorded
  // scene context. It must never change or masquerade as the displayed replay pose.
@@ -514,6 +514,7 @@ sealed partial class GpuReplayViewport : Grid
      EnsureExportFramebuffer(exportWidth,exportHeight);
      GL.BindFramebuffer(FramebufferTarget.Framebuffer,exportFramebuffer);
      var frame=exportFrame??throw new InvalidOperationException("Export frame snapshot is missing.");
+     using var capturedState=exportPhotographicState?.Enter();
      using var photographic=exportPhotographicPlate is { } plate?renderer.UsePhotographicPlate(plate.Rgba,plate.Width,plate.Height):null;
      renderer.Draw(frame,exportWidth,exportHeight,exportComposition);
      if(exportLayer is { } layer){var prior=new float[4];GL.GetFloat(GetPName.ColorClearValue,prior);GL.ClearColor(layer,layer,layer,1);GL.Clear(ClearBufferMask.ColorBufferBit);GL.ClearColor(prior[0],prior[1],prior[2],prior[3]);}

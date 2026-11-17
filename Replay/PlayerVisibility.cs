@@ -53,6 +53,8 @@ static class PlayerVisibility
 // One project state of hidden players for frames. Frames compare it by reference, so a changed choice is a different frame.
 sealed class HiddenPlayers
 {
+ internal HiddenPlayers Snapshot()=>new(this);
+ HiddenPlayers(HiddenPlayers source){guids=new(source.guids);Indexes=source.Indexes.ToHashSet();Guids=source.Guids.ToHashSet();}
  readonly Dictionary<int,int> guids=[];
  internal IReadOnlySet<int> Indexes {get;}internal IReadOnlySet<int> Guids {get;}
  internal HiddenPlayers(IEnumerable<int> indexes,MatchData match)
