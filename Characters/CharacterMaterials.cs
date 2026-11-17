@@ -17,7 +17,7 @@ static class CharacterMaterials
  internal static bool TryGet(Material material,out Surface? surface)=>surfaces.TryGetValue(material,out surface);
  internal static void Register(GltfScene appearance,string file)
  {
-  var available=Read(file);foreach(var (material,name) in appearance.GpuSourceMaterialNames)
+  var available=Read(file);CharacterSurfaceLibrary.Merge(file,available,CharacterSurfaceLibrary.DefaultRoot);foreach(var (material,name) in appearance.GpuSourceMaterialNames)
    if(available.TryGetValue(name,out var surface))surfaces.AddOrUpdate(material,surface);
  }
  static float Number(JsonElement e,string name,float fallback)=>e.ValueKind==JsonValueKind.Object&&e.TryGetProperty(name,out var p)&&p.TryGetSingle(out var value)&&float.IsFinite(value)?value:fallback;
@@ -53,7 +53,9 @@ static class CharacterMaterials
    if(material.TryGetProperty("alphaMode",out var alpha)&&alpha.GetString()=="BLEND"||material.TryGetProperty("extensions",out var extensions)&&extensions.TryGetProperty("KHR_materials_unlit",out _))continue;
    var normal=Texture(material,"normalTexture");if(normal is not null)normal=ScaledNormal(normal,Number(material.GetProperty("normalTexture"),"scale",1));
    var pbr=material.TryGetProperty("pbrMetallicRoughness",out var value)?value:default;var orm=pbr.ValueKind==JsonValueKind.Object?Texture(pbr,"metallicRoughnessTexture"):null;var ao=Texture(material,"occlusionTexture");
-   var mra=orm is not null||ao is not null?PackMra(orm,ao,Number(pbr,"metallicFactor",1),Number(pbr,"roughnessFactor",1),material.TryGetProperty("occlusionTexture",out var occlusion)?Number(occlusion,"strength",1):1):null;
+   // Scalar PBR values remain meaningful without textures. Base-colour-only character carriers explicitly specify
+   // metallic=0/roughness=1; dropping their surface here made matte cloth and skin use the renderer's shinier fallback.
+   var mra=pbr.ValueKind==JsonValueKind.Object||orm is not null||ao is not null?PackMra(orm,ao,Number(pbr,"metallicFactor",1),Number(pbr,"roughnessFactor",1),material.TryGetProperty("occlusionTexture",out var occlusion)?Number(occlusion,"strength",1):1):null;
    if(normal is null&&mra is null)continue;var name=material.GetProperty("name").GetString()!;result.Add(name,new(name,normal,mra));
   }
   return result;
@@ -72,7 +74,7 @@ static class CharacterMaterials
  }
  static BitmapSource PackMra(BitmapSource? orm,BitmapSource? ao,float metallic,float roughness,float strength)
  {
-  var dimensions=orm??ao!;var width=dimensions.PixelWidth;var height=dimensions.PixelHeight;var source=orm is null?null:Pixels(orm);var occlusion=ao is null?null:ReferenceEquals(ao,orm)?source:Pixels(ao);var pixels=new byte[checked(width*height*4)];
+  var dimensions=orm??ao;var width=dimensions?.PixelWidth??1;var height=dimensions?.PixelHeight??1;var source=orm is null?null:Pixels(orm);var occlusion=ao is null?null:ReferenceEquals(ao,orm)?source:Pixels(ao);var pixels=new byte[checked(width*height*4)];
   float SampleAo(int x,int y)
   {
    if(occlusion is null)return 1;if(ao!.PixelWidth==width&&ao.PixelHeight==height)return occlusion[(y*width+x)*4+2]/255f;

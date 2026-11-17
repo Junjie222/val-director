@@ -1,6 +1,6 @@
 # Agent preparation tools
 
-Builds an agent pack from your own installation: the agent's default third-person body and first-person arms, their skeletons and source base-colour textures, with an `agents-manifest.json` (`mvm-agent-pack-1`) that pins every file. Studio loads packs from a `packs` folder next to the app or from a folder listed in `MVM_DATA_ROOTS`.
+Builds an agent pack from your own installation: the agent's default third-person body and first-person arms, their skeletons and source base-colour textures, plus declared third-person normal maps, with an `agents-manifest.json` (`mvm-agent-pack-1`) that pins every file. Studio loads packs from a `packs` folder next to the app or from a folder listed in `MVM_DATA_ROOTS`.
 
 This is a source pipeline, not yet an automatic workflow in the app. It ships no game assets and no native reader dependencies. Packs are game-derived data for local use only: never distribute them.
 
@@ -19,6 +19,7 @@ This is a source pipeline, not yet an automatic workflow in the app. It ships no
 Close the game. Set `MVM_PAKS` to the installed game's Paks folder, `MVM_USMAP` to mappings for that exact build and `MVM_BUNDLE` to the dependency folder, then:
 
 ```powershell
+python -m pip install -r tools/agentkit/requirements.txt
 python -B tools/agentkit/agentkit.py run Phoenix --out <new-folder>
 ```
 
@@ -28,9 +29,13 @@ The run writes two explicit jobs, exports each mesh through the map kit's guard 
 
 The exporter refuses while the game runs, refuses encrypted archives and reads only the packages a job names.
 
+Third-person normals come only from the material's declared `Normal`/`PM_Normals` texture and a verified export. The raw decoded PNG is converted from DirectX to glTF normal orientation by inverting green; the decoder's blue/Z is retained. The source hash and conversion are recorded in the pack manifest. First-person arms still carry base colour only. Native `MRAE`/`PM_SpecularMasks` layouts are reported as unhandled rather than assumed to be glTF ORM; the native character shader's full appearance is not reproduced.
+
+For a reconstructed PBR material, the standalone stager accepts `--packed-mask-layout cue-mra`. This explicit option uses CUE4Parse's convention for named `MRA`/`MRAE` maps: source R is metallic, G roughness and B ambient occlusion, reordered into glTF ORM. Source alpha is unused. It requires a successful export record for the declared texture and records its hash, interpretation and limitations. This is an inferred material transport, not verified reproduction of the proprietary Ares character shader. The default workflow does not enable this interpretation.
+
 ## Checks
 
-`python -B -m unittest discover -s tools/agentkit -p "test_*.py"` covers the job writer and argument handling. It reads no game files.
+`python -B -m unittest discover -s tools/agentkit -p "test_*.py"` covers the job writer, argument handling and material-channel staging. It reads no game files.
 
 `tests/AgentPack` loads a staged pack through the app's own readers without opening a window: build it, then run `AgentPack.exe <app folder> <pack folder> <new-report.json>`. It passes when the manifest is accepted, both rigs load with geometry, and their skeletons carry the bones the shared animation libraries drive. How the agent looks in a frame is a separate check.
 

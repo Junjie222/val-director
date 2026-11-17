@@ -1,0 +1,31 @@
+# Photographic stills
+
+In the Studio, open **Render**, then choose **Photographic / realistic still** in **Quality**. Use that window's resolution, samples, output folder and **Render** button. It captures the current camera and sampled actor poses. Begin with 64 or 128 samples. **Soft camera fill** optionally adds a broad light beside the camera. Cancel stops the Blender process owned by this render. The native viewport pauses while Cycles runs, then resumes. The separate **Render > Photographic still...** menu shortcut remains available.
+
+This optional backend requires Blender/Cycles, `tools/photographic/render_scene.py` and a local material pack at `assets/photographic-materials/manifest.json`. It writes a new PNG, render report and photographic receipt. Working scene exports stay in `photographic-work` beside the app (or `MVM_PHOTOGRAPHIC_WORK`). Source models and project files are not replaced. The normal MVM still/movie renderer remains available separately.
+
+Cycles transports map geometry, recorded/authored actors and available weapons as an ungraded material plate. MVM then renders its native sky, surface paint/blood, other scene objects, effects, fog, shafts, depth of field, exposure, Look and film over that plate. Native-only props and effects do not contribute to Cycles shadows or reflections. Original face and hair shapes remain stylized. Cycles does not reproduce native baked illumination. The Studio maps authored sun intensity to Cycles at 3x and sky intensity at 0.5x, preserving the native source sun RGB; this is an artistic lighting calibration rather than identical native irradiance.
+
+`render_scene.py` consumes an MVM frame export (`scene.gltf`, its pinned local files, and `scene.json`) and renders a PNG through Blender/Cycles. Run it with the installed Blender executable:
+
+```text
+blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python render_scene.py -- <scene-directory> <new.png> --samples 128 --materials <photographic-material-pack>
+```
+
+The result must be new. Successful output includes `<new.png>.photographic.json` with `complete: true`, the actual device, dimensions, material changes, source/output hashes and rendering time. A successful process exit alone is not acceptance. `--device gpu` requires a supported Cycles device; `auto` prefers OptiX, then CUDA, and explicitly reports CPU when neither exists.
+
+Scene geometry is imported as standard glTF in metres. `scene.json` stores the camera in MVM's right-handed Z-up world, including forward/up vectors and horizontal FOV. Camera depth of field is optional. Lighting uses a direct sun and physical sky, with AgX display rendering.
+
+When `render.nativeFinish` is `true`, Cycles supplies an ungraded material/lighting plate for MVM's native finish. Cycles depth of field is disabled so the native finish can apply authored focus and blur once. The PNG is an AgX debug preview and must not be used as the final native-finished image. A scene-local 32-bit OpenEXR intermediate preserves raw radiance independently of the preview's AgX look/exposure; it is reloaded to write `<new.png>.scene-linear.rgba32f`. The linear plate preserves values above one and contains no display transform, grade or native optical effects. Missing or false `nativeFinish` retains the standalone PNG behavior.
+
+The plate begins with 16 bytes: ASCII `MVMPHOTO` (8 bytes), then unsigned little-endian 32-bit width and height. The remaining bytes are top-down, interleaved little-endian float32 RGBA in scene-linear Rec.709, with straight alpha (the current opaque world render has alpha one). Its exact size is `16 + width * height * 16` bytes. The receipt declares `nativeFinishRequired: true`, `cyclesDepthOfField: false`, and `sceneLinearPlate` containing the absolute path, SHA-256, dimensions, header/encoding, color space, row orientation and `graded: false`. A successful Cycles receipt in this mode means the base plate is ready; the native finish must complete before the final user image is accepted.
+
+`lighting.sunRgb`, when present, supplies the effective native source tint multiplied by authored sun warmth, in linear RGB. It takes precedence over the legacy warmth approximation without changing the supplied direction, strength or angular size. No sun disc is forced into the camera frame. Sky and sun strength calibration remain separate from native exposure/atmosphere parity.
+
+`lighting.cameraFillPower` optionally adds a warm-neutral 3 m area light in watts. Zero (the default) leaves it disabled. This is an explicitly authored photographic light, positioned above and beside the camera and aimed into the shot; it is not recovered game lighting. Sun and sky strengths retain the supplied nonnegative values without an additional renderer cap. The output receipt records the fill power, enablement and size. Skin-only pigment variation stays within two percent of the original colour.
+
+This is an authored visual treatment. Warm albedo and nonmetal coverage provide a heuristic skin mask, with millimetre-scale Principled subsurface scattering and fine surface relief. Cloth uses roughness variation, weave and sheen. Hair/eyes retain their source geometry, textures and alpha. Known map surface families use hash-checked photographic textures at authored metre scales; painted plaster retains its original hue and some mortar/design information. Unknown and special surfaces retain their original material. Skin masks and generic material-family classification do not represent recovered native shader logic. Original facial/hair geometry remains stylized.
+
+Material packs use `mvm-photographic-materials-1` and declare diffuse, roughness, normal and optional height paths with SHA-256 pins. World relief currently uses height maps (or conservative procedural grain), rather than misinterpreting box-projected normal RGB as tangent-space normals. Source/license records belong beside each pack. Private game assets and generated scene exports must remain excluded from Git.
+
+Run `python test_render_scene.py` for the CPU contract tests, including the binary header, HDR preservation, row order and metadata validation. Rendered validation must additionally check raw EXR radiance and the native finish; CPU contract tests alone do not establish visual quality.

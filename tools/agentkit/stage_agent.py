@@ -1,12 +1,13 @@
 """Stage one agent pack (default third-person body and first-person arms) from two CharacterAssetExport outputs.
 
 Usage: stage_agent.py <Code> <body export dir> <arms export dir> <new pack dir>
-The pack holds the two meshes, their skeletons, source base-colour textures and an agents-manifest.json (mvm-agent-pack-1) that pins
-every file. It is game-derived data for local use: never distribute it."""
+The pack holds the two meshes, their skeletons, source base-colour textures, declared third-person normal maps and an
+agents-manifest.json (mvm-agent-pack-1) that pins every file. It is game-derived data for local use: never distribute it."""
 
 import argparse
 import copy
 import hashlib
+import io
 import json
 from pathlib import Path
 import shutil
@@ -39,7 +40,44 @@ def export_file(root, game_path, suffix):
     return root / 'export' / ('ShooterGame/Content/' + package[6:] + suffix)
 
 
-def native_view(root, code, view):
+def normal_png(path):
+    """Match CUE4Parse's glTF material conversion, not its raw PNG texture export.
+
+    BC5 decoding has already reconstructed Z. Only invert DirectX tangent Y to
+    glTF/OpenGL and discard alpha; RGB are linear data, with no colour conversion.
+    https://github.com/FabianFG/CUE4Parse/blob/master/CUE4Parse-Conversion/Textures/MaterialTextureConverter.cs
+    """
+    from PIL import Image
+    with Image.open(path) as image:
+        assert image.format == 'PNG' and 0 < image.width <= 4096 and 0 < image.height <= 4096, path
+        rgba = image.convert('RGBA')
+        r, g, b, _ = rgba.split()
+        converted = Image.merge('RGBA', (r, g.point(lambda value: 255 - value), b,
+                                       Image.new('L', image.size, 255)))
+        output = io.BytesIO()
+        converted.save(output, format='PNG', icc_profile=None)
+        return output.getvalue()
+
+
+def cue_mra_png(path):
+    """Reconstruct glTF ORM with CUE4Parse's MRA convention; this is not the native Ares shader.
+
+    MRA: R=metallic, G=roughness, B=AO. glTF: R=AO, G=roughness, B=metallic.
+    The source alpha is deliberately unused: emission/skin semantics have not been established.
+    https://github.com/FabianFG/CUE4Parse/blob/master/CUE4Parse-Conversion/Dto/PbrMaterialDto.cs
+    """
+    from PIL import Image
+    with Image.open(path) as image:
+        assert image.format == 'PNG' and 0 < image.width <= 4096 and 0 < image.height <= 4096, path
+        r, g, b, _ = image.convert('RGBA').split()
+        converted = Image.merge('RGBA', (b, g, r, Image.new('L', image.size, 255)))
+        output = io.BytesIO()
+        converted.save(output, format='PNG', icc_profile=None)
+        return output.getvalue()
+
+
+def native_view(root, code, view, packed_mask_layout=None):
+    assert packed_mask_layout in (None, 'cue-mra'), packed_mask_layout
     prefix = {'3P': 'TP', '1P': 'FP'}[view]
     package = Path(f'ShooterGame/Content/Characters/{code}/S0/{view}/Models/{prefix}_{code}_S0_Skelmesh')
     path = root / 'export' / package.with_suffix('.glb')
@@ -74,6 +112,18 @@ def native_view(root, code, view):
 
     for source in (path, info, skeleton):
         verify(source)
+
+    def verify_channel(texture, source, label):
+        verify(texture)
+        # Older bounded receipts pin containers and list successful conversions rather than per-output hashes.
+        # Require the declared texture's successful object/path pair and record its current input hash.
+        if receipt.name == 'export-results.json':
+            object_path = source.replace('/Game/', 'ShooterGame/Content/', 1)
+            assert any(c.get('Success') and c.get('ObjectPath') == object_path and
+                       any(Path(p).resolve() == texture.resolve() for p in c.get('DiskFilePaths', []))
+                       for result in proof['Results'] for obj in result.get('Objects', [])
+                       for c in obj.get('Conversion') or []), (label, 'No successful source export', source)
+
     doc, blob = glb(path)
     assert len(doc['meshes']) == len(doc['skins']) == 1, path
     skeleton_info = load(skeleton)
@@ -100,9 +150,39 @@ def native_view(root, code, view):
         texture = export_file(root, textures[parameter], '.png')
         verify(texture)
         assert texture.read_bytes().startswith(b'\x89PNG\r\n\x1a\n'), texture
-        materials.append({'index': i, 'name': name, 'texture': texture, 'definition': definition,
-                          'material': material_path, 'parameter': parameter,
-                          'double_sided': bool(material.get('doubleSided') or overrides.get('TwoSided') or overrides.get('bTwoSided'))})
+        row = {'index': i, 'name': name, 'texture': texture, 'definition': definition,
+               'material': material_path, 'parameter': parameter,
+               'double_sided': bool(material.get('doubleSided') or overrides.get('TwoSided') or overrides.get('bTwoSided'))}
+        if view == '3P':
+            normals = [(key, textures[key]) for key in ('Normal', 'PM_Normals') if textures.get(key)]
+            assert len({value for _, value in normals}) <= 1, (name, 'Conflicting source normal bindings', normals)
+            if normals:
+                normal_parameter, normal_source = normals[0]
+                normal = export_file(root, normal_source, '.png')
+                verify_channel(normal, normal_source, name + ' normal')
+                row.update(normal=normal, normal_parameter=normal_parameter, normal_source=normal_source,
+                           normal_sha256=sha(normal))
+            if packed_mask_layout == 'cue-mra':
+                masks = [(key, textures[key]) for key in ('MRAE', 'MRA') if textures.get(key)]
+                assert len({value for _, value in masks}) <= 1, (name, 'Conflicting named packed masks', masks)
+                if masks:
+                    mask_parameter, mask_source = masks[0]
+                    assert not textures.get('PM_SpecularMasks') or textures['PM_SpecularMasks'] == mask_source, (name, 'Packed-mask fallback disagrees')
+                    mask = export_file(root, mask_source, '.png')
+                    verify_channel(mask, mask_source, name + ' packed mask')
+                    row.update(packed_mask=mask, packed_mask_parameter=mask_parameter, packed_mask_source=mask_source,
+                               packed_mask_sha256=sha(mask), packed_mask_layout=packed_mask_layout)
+        # These native masks are not automatically glTF ORM. Preserve the declarations for a future proven translation.
+        unhandled, seen = [], set()
+        for key in ('MRAE', 'PM_SpecularMasks', 'MRA'):
+            source = textures.get(key)
+            if source and source not in seen and source != row.get('packed_mask_source'):
+                seen.add(source)
+                unhandled.append({'parameter': key, 'source_texture': source,
+                                  'reason': 'Native packed-mask channel layout is not verified; not bound as glTF ORM.'})
+        if unhandled:
+            row['unhandled_channels'] = unhandled
+        materials.append(row)
     assert materials, path
     return path, info, skeleton, receipt, doc, blob, materials, omitted
 
@@ -129,16 +209,36 @@ def material_carrier(doc, blob, materials, code):
         primitives.append(primitive)
     assert primitives
     carrier['meshes'][0]['primitives'] = primitives
-    for index, row in enumerate(materials):
+    def embed(png):
         blob.extend(b'\0' * (-len(blob) % 4))
-        png = row['texture'].read_bytes()
         view_index = len(carrier['bufferViews'])
         carrier['bufferViews'].append({'buffer': 0, 'byteOffset': len(blob), 'byteLength': len(png)})
         blob.extend(png)
+        image_index = len(carrier['images'])
         carrier['images'].append({'mimeType': 'image/png', 'bufferView': view_index})
-        carrier['textures'].append({'source': index, 'sampler': 0})
-        carrier['materials'].append({'name': row['name'], 'doubleSided': row['double_sided'],
-                                     'pbrMetallicRoughness': {'baseColorTexture': {'index': index}, 'metallicFactor': 0, 'roughnessFactor': 1}})
+        texture_index = len(carrier['textures'])
+        carrier['textures'].append({'source': image_index, 'sampler': 0})
+        return texture_index
+
+    normal_images, mask_images = {}, {}
+    for row in materials:
+        material = {'name': row['name'], 'doubleSided': row['double_sided'],
+                    'pbrMetallicRoughness': {'baseColorTexture': {'index': embed(row['texture'].read_bytes())},
+                                             'metallicFactor': 0, 'roughnessFactor': 1}}
+        if row.get('normal') is not None:
+            normal = row['normal']
+            if normal not in normal_images:
+                normal_images[normal] = embed(normal_png(normal))
+            material['normalTexture'] = {'index': normal_images[normal]}
+        if row.get('packed_mask') is not None:
+            assert row.get('packed_mask_layout') == 'cue-mra', 'An explicit packed-mask interpretation is required'
+            mask = row['packed_mask']
+            if mask not in mask_images:
+                mask_images[mask] = embed(cue_mra_png(mask))
+            material['pbrMetallicRoughness'].update(metallicFactor=1,
+                metallicRoughnessTexture={'index': mask_images[mask]})
+            material['occlusionTexture'] = {'index': mask_images[mask]}
+        carrier['materials'].append(material)
     carrier['buffers'] = [{'byteLength': len(blob)}]
     carrier['asset']['generator'] = 'Source material carrier for runtime skinning'
     data = json.dumps(carrier, separators=(',', ':'), allow_nan=False).encode()
@@ -155,6 +255,8 @@ def main():
     parser.add_argument('body_export', type=Path)
     parser.add_argument('arms_export', type=Path)
     parser.add_argument('pack', type=Path)
+    parser.add_argument('--packed-mask-layout', choices=('cue-mra',),
+                        help='opt into reconstructed PBR using CUE4Parse MRA packing for named MRA/MRAE maps; native Ares shader remains unverified')
     args = parser.parse_args()
     assert args.code.isascii() and args.code.isalnum(), args.code
     pack = args.pack.resolve()
@@ -171,7 +273,7 @@ def main():
         assert record['sha256'] == sha(src), src
         return record
 
-    tp, tp_info, tp_skeleton, tp_receipt, doc, blob, tp_mats, tp_omitted = native_view(args.body_export, args.code, '3P')
+    tp, tp_info, tp_skeleton, tp_receipt, doc, blob, tp_mats, tp_omitted = native_view(args.body_export, args.code, '3P', args.packed_mask_layout)
     fp, fp_info, fp_skeleton, fp_receipt, _, _, fp_mats, fp_omitted = native_view(args.arms_export, args.code, '1P')
     appearance = material_carrier(doc, blob, tp_mats, args.code)
     pack.mkdir(parents=True)
@@ -194,12 +296,25 @@ def main():
     source_materials = []
     for view, receipt, rows in (('3P', tp_receipt, tp_mats), ('1P', fp_receipt, fp_mats)):
         for row in rows:
-            source_materials.append({'view': view, 'slot': row['name'], 'source_material': row['material'],
-                                     'definition': copy_file(row['definition'], f"source/{view}/slot-{row['index']}.json"),
-                                     'source_texture_sha256': sha(row['texture']), 'source_receipt_sha256': sha(receipt)})
+            record = {'view': view, 'slot': row['name'], 'source_material': row['material'],
+                      'definition': copy_file(row['definition'], f"source/{view}/slot-{row['index']}.json"),
+                      'source_texture_sha256': sha(row['texture']), 'source_receipt_sha256': sha(receipt)}
+            if row.get('normal') is not None:
+                record['normal'] = {'source_texture': row['normal_source'], 'parameter': row['normal_parameter'],
+                                    'source_sha256': row['normal_sha256'],
+                                    'conversion': 'DirectX-to-glTF: green=255-green; opaque alpha; decoded blue/Z retained'}
+            if row.get('unhandled_channels'):
+                record['unhandled_channels'] = row['unhandled_channels']
+            if row.get('packed_mask') is not None:
+                record['packed_mask'] = {'source_texture': row['packed_mask_source'], 'parameter': row['packed_mask_parameter'],
+                    'source_sha256': row['packed_mask_sha256'], 'layout': row['packed_mask_layout'],
+                    'conversion': 'CUE4Parse MRA convention: RGB metallic/roughness/AO to glTF ORM (B,G,R); source alpha unused',
+                    'scope': 'Reconstructed PBR transport; native Ares character shader is not verified'}
+            source_materials.append(record)
     manifest = {'schema': 'mvm-agent-pack-1', 'players': [body], 'pov': [arms], 'source_materials': source_materials,
                 'omitted_materials': tp_omitted + fp_omitted, 'stager_sha256': sha(Path(__file__)),
-                'scope': 'Default S0 body and first-person arms. Source base colour only. The 3P appearance carries source materials for runtime skinning. The shared Core animation library is sampled by bone name.'}
+                'surface_interpretation': args.packed_mask_layout or 'base-colour-and-normals',
+                'scope': 'Default S0 body and first-person arms. Source base colour and declared 3P normal maps; first-person arms remain base colour only. Optional cue-mra is reconstructed PBR, not native Ares shader parity; other packed masks are reported unhandled. The 3P appearance carries source materials for runtime skinning. The shared Core animation library is sampled by bone name.'}
     target = pack / 'agents-manifest.json'
     target.write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
     print(json.dumps({'code': args.code, 'body_materials': len(tp_mats), 'pov_materials': len(fp_mats),

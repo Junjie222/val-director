@@ -7,6 +7,17 @@ public partial class App : Application
  protected override async void OnStartup(StartupEventArgs e)
  {
   base.OnStartup(e);LaunchDefaults.Apply(e.Args);
+  if(e.Args.Length is 5 or 8&&e.Args[0]=="--export-photographic-scene")
+  {
+   ShutdownMode=ShutdownMode.OnExplicitShutdown;try
+   {
+    var inv=System.Globalization.CultureInfo.InvariantCulture;CameraPose? camera=null;
+    if(Environment.GetEnvironmentVariable("MVM_TRACE_CAMERA") is {Length:>0} text)
+    {var c=text.Split(',').Select(x=>double.Parse(x,inv)).ToArray();if(c.Length!=6||c.Any(x=>!double.IsFinite(x)))throw new InvalidDataException("MVM_TRACE_CAMERA requires x,y,z,yaw,pitch,fov.");camera=new(c[0],c[1],c[2],c[3],c[4],0,c[5]);}
+    await PhotographicSceneExport.ExportAsync(e.Args[1],e.Args[2],e.Args[3],long.Parse(e.Args[4],inv),camera,e.Args.Length==8?int.Parse(e.Args[5],inv):960,e.Args.Length==8?int.Parse(e.Args[6],inv):960,e.Args.Length==8?int.Parse(e.Args[7],inv):64);Shutdown(0);
+   }
+   catch(Exception error){var file=Path.TrimEndingDirectorySeparator(Path.GetFullPath(e.Args[3]))+".error.txt";Directory.CreateDirectory(Path.GetDirectoryName(file)!);File.WriteAllText(file,error.ToString());Shutdown(1);}return;
+  }
   if(e.Args.Length>0&&e.Args[0].StartsWith("--",StringComparison.Ordinal)&&e.Args[0]!="--verify-shot-range")StudioWindow.ShotRangeFromKeys=false;
   if(e.Args.Length==2&&e.Args[0]=="--verify-shot-range")
   {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await ShotRangeVerification.RunAsync(e.Args[1]);Shutdown(0);}catch(Exception error){File.WriteAllText(Path.TrimEndingDirectorySeparator(Path.GetFullPath(e.Args[1]))+".error.txt",error.ToString());Shutdown(1);}return;}

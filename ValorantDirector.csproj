@@ -15,5 +15,6 @@
   </ItemGroup>
   <ItemGroup>
     <Content Include="tools\*.py" Exclude="tools\test_*.py" CopyToOutputDirectory="PreserveNewest" /><Content Include="Start Valorant Director.cmd" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="tools\photographic\render_scene.py" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

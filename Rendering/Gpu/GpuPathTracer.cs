@@ -372,7 +372,7 @@ sealed partial class GpuWorldRenderer
    }return T;}
   #endif
   vec3 srgbLin(vec3 c){return mix(c/12.92,pow((c+0.055)/1.055,vec3(2.4)),vec3(greaterThan(c,vec3(0.04045))));}
-  vec3 baked(uvec4 t,vec2 b,vec3 n){
+  vec3 baked(uvec4 t,vec2 b,vec3 n,out vec3 ambientFloor){
    float w0=1.0-b.x-b.y;vec4 l=verts[t.x*3u+2u]*w0+verts[t.y*3u+2u]*b.x+verts[t.z*3u+2u]*b.y;
    int id=int(verts[t.x*3u+2u].w+0.5);vec4 s0=texelFetch(uLightmapCoef,ivec2(0,id),0),s1=texelFetch(uLightmapCoef,ivec2(1,id),0),a0=texelFetch(uLightmapCoef,ivec2(2,id),0),a1=texelFetch(uLightmapCoef,ivec2(3,id),0);
    vec4 l0=textureLod(uLightmapAtlas,l.xy,0.0),l1=textureLod(uLightmapAtlas,l.xy+vec2(0.0,l.z),0.0);
@@ -384,7 +384,49 @@ sealed partial class GpuWorldRenderer
      if(dot(d,d)>4e-4&&dot(d,facing)>0.0){float w=(o.x==1?f.x:1.0-f.x)*(o.y==1?f.y:1.0-f.y);c0+=texelFetch(uLightmapAtlas,b+o,0)*w;c1+=e*w;kept+=w;}}
     if(kept>1e-3&&kept<0.999){l0=c0/kept;l1=c1/kept;}}
    float logL=(l0.w+l1.w*(1.0/255.0)-0.5/255.0)*s0.w+a0.w;vec3 uvw=l0.rgb*l0.rgb*s0.rgb+a0.rgb;float L=exp2(logL)-0.01858136;
-   vec3 un=vec3(n.x,-n.y,n.z);float dir=max(0.0,dot(l1*s1+a1,vec4(un.y,un.z,un.x,1.0)));return max(L*dir*uvw,vec3(0.0));}
+   vec4 directional=l1*s1+a1;vec3 un=vec3(n.x,-n.y,n.z);float dir=max(0.0,dot(directional,vec4(un.y,un.z,un.x,1.0)));vec3 lm=max(L*dir*uvw,vec3(0.0));
+   // The SH minimum is light that reaches every normal, not removable direct sunlight (same decode as lightmapDiffuse).
+   float minimum=max(0.0,directional.w-length(directional.xyz));ambientFloor=GATE_RELIGHT?min(lm,max(L*minimum*uvw,vec3(0.0))):vec3(0.0);return lm;}
+  vec3 baked(uvec4 t,vec2 b,vec3 n){vec3 ambient;return baked(t,b,n,ambient);}
+  uniform int uRelightSeam;
+  // Same bounds as the raster relightSunVisibility. A binary ray cannot describe the bake's soft shadow edge:
+  // removing a full sun there erased the bounce and left a black outline beside the old bright cable/bulb shadow.
+  float traceRelightVisibility(float lum,float ambient,float sun,float live,float lmin,float lmax,float reach){
+   if(!GATE_RELIGHT||uRelightSeam==0||sun<=1e-5)return live;
+   float floorVis=clamp((lum-ambient)/sun,0.0,1.0);
+   float hi=min(floorVis,lmin<sun?clamp((lum-lmin)/sun,0.0,1.0):1.0),lo=lmax>=sun?clamp((lum-lmax+sun)/sun,0.0,1.0):0.0;
+   if(uRelightSeam>=2)lo=min(lo,reach);
+   float vis=clamp(live,min(lo,hi),max(lo,hi));
+   if(uRelightSeam>=3&&lmax>sun){float floorLight=min(lum,0.9*(lmax-sun));vis=min(vis,max(lum-floorLight,0.0)/sun);}
+   return vis;
+  }
+  vec3 traceBakedRemainder(vec3 lm,vec3 ambientFloor,float sunLuminance,float visibility){
+   float lum=dot(lm,vec3(0.2126,0.7152,0.0722));float floorShare=GATE_RELIGHT&&uRelightSeam>=3?0.3:0.0;
+   float keep=lum>1e-5?clamp((lum-sunLuminance*visibility)/lum,floorShare,1.0):0.0;
+   vec3 rest=lm*keep;return GATE_RELIGHT&&uRelightSeam>0?max(rest,ambientFloor):rest;
+  }
+  float traceLightmapLum(vec2 uv,float halfHeight,vec3 n,vec4 s0,vec4 s1,vec4 a0,vec4 a1){
+   vec4 l0=textureLod(uLightmapAtlas,uv,0.0),l1=textureLod(uLightmapAtlas,uv+vec2(0.0,halfHeight),0.0);
+   float L=exp2((l0.w+l1.w*(1.0/255.0)-0.5/255.0)*s0.w+a0.w)-0.01858136;vec3 un=vec3(n.x,-n.y,n.z);
+   float dir=max(0.0,dot(l1*s1+a1,vec4(un.y,un.z,un.x,1.0)));return dot(max(L*dir*(l0.rgb*l0.rgb*s0.rgb+a0.rgb),vec3(0.0)),vec3(0.2126,0.7152,0.0722));
+  }
+  float traceRelightSunVisibility(uvec4 t,vec2 b,vec3 n,vec3 ng,vec3 po,vec3 ray,float lum,float ambient,float sun,float live){
+   if(!GATE_RELIGHT||uRelightSeam==0||sun<=1e-5)return live;
+   vec4 l0=verts[t.x*3u+2u],l1=verts[t.y*3u+2u],l2=verts[t.z*3u+2u];vec3 l=(l0*(1.0-b.x-b.y)+l1*b.x+l2*b.y).xyz;
+   int id=int(l0.w+0.5);vec4 s0=texelFetch(uLightmapCoef,ivec2(0,id),0),s1=texelFetch(uLightmapCoef,ivec2(1,id),0),a0=texelFetch(uLightmapCoef,ivec2(2,id),0),a1=texelFetch(uLightmapCoef,ivec2(3,id),0);
+   // Trace lightmaps are always sampled at LOD zero. Keep the neighbourhood in those same texels, independent of the
+   // camera footprint; this also avoids a screen-space differential approximation on secondary rays.
+   vec2 texel=1.0/vec2(textureSize(uLightmapAtlas,0));
+   const vec2 dirs[8]=vec2[8](vec2(1,0),vec2(-1,0),vec2(0,1),vec2(0,-1),vec2(0.7071,0.7071),vec2(-0.7071,0.7071),vec2(0.7071,-0.7071),vec2(-0.7071,-0.7071));
+   // Cardinal taps catch narrow contacts; diagonal taps cover the wider penumbra without decoding both rings at every sample.
+   float lmin=lum,lmax=lum;for(int i=0;i<8;i++){float v=traceLightmapLum(l.xy+dirs[i]*(i<4?2.0:5.0)*texel,l.z,n,s0,s1,a0,a1);lmin=min(lmin,v);lmax=max(lmax,v);}
+   float lo=lmax>=sun?clamp((lum-lmax+sun)/sun,0.0,1.0):0.0;float reach=live;
+   // Bright bounce in an interior is not proof of a sunlit neighbour. Only lift a shadow bound if a nearby ray confirms sunlight.
+   if(uRelightSeam>=2&&lo>live){vec2 uv1=l1.xy-l0.xy,uv2=l2.xy-l0.xy;float det=uv1.x*uv2.y-uv1.y*uv2.x;vec3 ls=-normalize(uNativeSunDir);
+    if(abs(det)>1e-12&&dot(n,ls)>0.0&&dot(ng,ls)>0.0){vec3 e1=verts[t.y*3u].xyz-verts[t.x*3u].xyz,e2=verts[t.z*3u].xyz-verts[t.x*3u].xyz;vec3 du=(e1*uv2.y-e2*uv1.y)/det,dv=(e2*uv1.x-e1*uv2.x)/det;
+     for(int i=0;i<8;i++){vec2 offset=dirs[i]*5.0*texel;vec3 vis=transmit(po+du*offset.x+dv*offset.y,ls,1e30);reach=max(reach,max(vis.r,max(vis.g,vis.b))>0.0?1.0:0.0);if(reach>=lo)break;}}}
+   return traceRelightVisibility(lum,ambient,sun,live,lmin,lmax,reach);
+  }
   vec3 skyCube(vec3 d){return uRealmLighting?uSkyLinear:textureLod(uSkyCube,vec3(d.x,-d.y,d.z),0.0).rgb*uSkyLinear;}
   vec3 atmSkyReflect(vec3 o,vec3 d,vec3 cube);
   vec3 sky(vec3 d){vec3 c=skyCube(d);return GATE_ATMSKY&&!uRealmLighting?atmSkyReflect(uEye,d,c):c;}
@@ -612,11 +654,11 @@ sealed partial class GpuWorldRenderer
      // Blood stays wet but red: the coat thins to a sheen over it.
      if(whiteBlood>0.0)whiteWorldReflection*=1.0-0.75*whiteBlood;
      // Preserve the baked diffuse/bounce contribution used by the normal hybrid path.
-     if(uHybrid&&lmHit){vec3 lm=baked(tr,bc,n);vec3 ls=-normalize(uRelight?uNativeSunDir:uSunDir);vec3 su=(uRelight?uNativeSunRadiance:uSunRadiance)*max(dot(n,ls),0.0)/3.14159265;
+     if(uHybrid&&lmHit){vec3 ambientFloor;vec3 lm=baked(tr,bc,n,ambientFloor);vec3 ls=-normalize(uRelight?uNativeSunDir:uSunDir);vec3 su=(uRelight?uNativeSunRadiance:uSunRadiance)*max(dot(n,ls),0.0)/3.14159265;
       float visible;if(uRelight){vec3 vn=dot(n,ls)>0.0&&dot(ng,ls)>0.0?transmit(po,ls,1e30):vec3(0.0);visible=max(vn.r,max(vn.g,vn.b))>0.0?1.0:0.0;}else visible=max(sunVis.r,max(sunVis.g,sunVis.b))>0.0?1.0:0.0;
-      float ly=dot(lm,vec3(0.2126,0.7152,0.0722));float keep=ly>1e-5?clamp((ly-dot(su,vec3(0.2126,0.7152,0.0722))*visible)/ly,0.0,1.0):0.0;
-      if(uAtmNight>0.0){vec3 rest=lm*keep;vec3 lamp=atmLampShare(p,rest);float bakedLamps=GATE_NIGHTLAMPS?uBakeKeep*(1.0-uAtmNight):mix(uBakeKeep,1.0,uAtmNight);radiance+=through*base*(1.0-metal)*ao*uBakeTint*((rest-lamp)*uBakeKeep+lamp*bakedLamps);}
-      else radiance+=through*base*(1.0-metal)*ao*lm*keep*uBakeTint*(uRelight?uBakeKeep:1.0);}
+      float ly=dot(lm,vec3(0.2126,0.7152,0.0722)),sy=dot(su,vec3(0.2126,0.7152,0.0722));visible=traceRelightSunVisibility(tr,bc,n,ng,po,d,ly,dot(ambientFloor,vec3(0.2126,0.7152,0.0722)),sy,visible);vec3 rest=traceBakedRemainder(lm,ambientFloor,sy,visible);
+      if(uAtmNight>0.0){vec3 lamp=atmLampShare(p,rest);float bakedLamps=GATE_NIGHTLAMPS?uBakeKeep*(1.0-uAtmNight):mix(uBakeKeep,1.0,uAtmNight);radiance+=through*base*(1.0-metal)*ao*uBakeTint*((rest-lamp)*uBakeKeep+lamp*bakedLamps);}
+      else radiance+=through*base*(1.0-metal)*ao*rest*uBakeTint*(uRelight?uBakeKeep:1.0);}
      whiteWorldBase=radiance;radiance=vec3(0.0);
      float wr=mix(0.04,0.8,uWhiteWorldReflectionSoftness),wa=wr*wr;vec3 wh=ggxHalf(ng,V,wa);vec3 wl=reflect(-V,wh);
      float wnv=max(dot(ng,V),1e-4),wnl=dot(ng,wl),wnh=max(dot(ng,wh),1e-4),wvh=max(dot(V,wh),0.0);
@@ -632,13 +674,13 @@ sealed partial class GpuWorldRenderer
      #ifdef MVM_ADAPTIVE
      transportRequired=true;
      #endif
-     vec3 LMp=baked(tr,bc,n);vec3 Ls0=-normalize(GATE_RELIGHT?uNativeSunDir:uSunDir);vec3 sunU=(GATE_RELIGHT?uNativeSunRadiance:uSunRadiance)*max(dot(n,Ls0),0.0)/3.14159265;// lightmaps store irradiance/pi (diffuse = albedo x LM)
+     vec3 ambientFloor;vec3 LMp=baked(tr,bc,n,ambientFloor);vec3 Ls0=-normalize(GATE_RELIGHT?uNativeSunDir:uSunDir);vec3 sunU=(GATE_RELIGHT?uNativeSunRadiance:uSunRadiance)*max(dot(n,Ls0),0.0)/3.14159265;// lightmaps store irradiance/pi (diffuse = albedo x LM)
      float vOpaque;// the bake did not tint sunlight through glass
      if(GATE_RELIGHT){vec3 vn=dot(n,Ls0)>0.0&&dot(ng,Ls0)>0.0?transmit(po,Ls0,1e30):vec3(0.0);vOpaque=max(vn.r,max(vn.g,vn.b))>0.0?1.0:0.0;}else vOpaque=max(sunVis.r,max(sunVis.g,sunVis.b))>0.0?1.0:0.0;
      // Remove the bake's sun share by luminance (keeps the bake's own colour; per-channel subtraction left tint artifacts).
-     const vec3 Y=vec3(0.2126,0.7152,0.0722);float lumLM=dot(LMp,Y);float keep=lumLM>1e-5?clamp((lumLM-dot(sunU,Y)*vOpaque)/lumLM,0.0,1.0):0.0;
-     if(GATE_NIGHT){vec3 rest=LMp*keep;vec3 lamp=atmLampShare(p,rest);float bakedLamps=GATE_NIGHTLAMPS?uBakeKeep*(1.0-uAtmNight):mix(uBakeKeep,1.0,uAtmNight);radiance+=through*base*(1.0-metal)*ao*uBakeTint*((rest-lamp)*uBakeKeep+lamp*bakedLamps);}
-     else radiance+=through*base*(1.0-metal)*ao*LMp*keep*uBakeTint*(GATE_RELIGHT?uBakeKeep:1.0);
+     const vec3 Y=vec3(0.2126,0.7152,0.0722);float lumLM=dot(LMp,Y),sunLum=dot(sunU,Y);vOpaque=traceRelightSunVisibility(tr,bc,n,ng,po,d,lumLM,dot(ambientFloor,Y),sunLum,vOpaque);vec3 rest=traceBakedRemainder(LMp,ambientFloor,sunLum,vOpaque);
+     if(GATE_NIGHT){vec3 lamp=atmLampShare(p,rest);float bakedLamps=GATE_NIGHTLAMPS?uBakeKeep*(1.0-uAtmNight):mix(uBakeKeep,1.0,uAtmNight);radiance+=through*base*(1.0-metal)*ao*uBakeTint*((rest-lamp)*uBakeKeep+lamp*bakedLamps);}
+     else radiance+=through*base*(1.0-metal)*ao*rest*uBakeTint*(GATE_RELIGHT?uBakeKeep:1.0);
      vec3 F0h=mix(vec3(0.04),base,metal);float psh=clamp(max(F0h.r,max(F0h.g,F0h.b))*(1.0-rough*0.5)+0.1*metal,0.05,0.9);psh=max(psh,max(atmWater.y*0.75,atmWater.x*0.3));
      QMC_AT(5u)if(rnd()>=psh)break;
      QMC_AT(6u)float ah=rough*rough;vec3 Hh=ggxHalf(n,V,ah);vec3 Lh=reflect(-V,Hh);float ndlh=dot(n,Lh);if(ndlh<=0.0||dot(ng,Lh)<=0.0)break;
@@ -1270,6 +1312,7 @@ sealed partial class GpuWorldRenderer
   GL.ActiveTexture(TextureUnit.Texture5);GL.BindTexture(TextureTarget.Texture2D,lightmapAtlas);GL.ActiveTexture(TextureUnit.Texture6);GL.BindTexture(TextureTarget.Texture2D,lightmapCoef);GL.ActiveTexture(TextureUnit.Texture0);
   // Relight: a custom sun keeps the hybrid bake (bounce, sky, lamps) minus the recorded sun's own share. MVM_RELIGHT_OFF=1 = old pure path.
   var gi=Environment.GetEnvironmentVariable("MVM_TRACE_GI");GL.Uniform1(U("uHybrid"),!inRealm&&(!lens.CustomLighting||relight)&&(gi is null or "" or "hybrid")?1:0);GL.Uniform1(U("uRelight"),relight?1:0);GL.Uniform1(U("uBakeKeep"),(float)lens.BakedBounce);
+  GL.Uniform1(U("uRelightSeam"),Environment.GetEnvironmentVariable("MVM_RELIGHT_SEAM_OFF")=="1"?0:Environment.GetEnvironmentVariable("MVM_RELIGHT_SEAM_REACH_OFF")=="1"?1:Environment.GetEnvironmentVariable("MVM_RELIGHT_DIP_OFF")=="1"?2:3);
   GL.Uniform1(U("uGlassShadows"),Environment.GetEnvironmentVariable("MVM_TRACE_GLASS_SHADOWS")=="1"?1:0);
   GL.Uniform1(U("uBakedOnly"),!inRealm&&!lens.CustomLighting&&Environment.GetEnvironmentVariable("MVM_TRACE_GI")=="baked-only"?1:0);
   GL.Uniform3(U("uBakeTint"),(float)skyT.R,(float)skyT.G,(float)skyT.B);GL.Uniform1(U("uDynRoot"),WideActive?dynWideRoot:dynRoot);

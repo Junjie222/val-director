@@ -15,8 +15,13 @@ static class StudioCapture
   if(Directory.Exists(root)||File.Exists(root))throw new IOException("Studio capture output must be new.");if(!NativePlacement.Offscreen)throw new InvalidOperationException("Run with MVM_OFFSCREEN=1.");
   Directory.CreateDirectory(root);var sandbox=Path.Combine(root,"sandbox");var store=new CineProjectStore(Path.Combine(sandbox,"Projects"),Path.Combine(sandbox,"recent-projects.json"));Keybinds.StorageFolder=Path.Combine(sandbox,"keybinds");
   RenderSettings.OutputFolder=Path.Combine(sandbox,"renders");RenderSettings.OpenFolderWhenDone=false;
-  var session=StudioStartup.CreateProject(store,store.ProjectsFolder,"UI capture",ReplayViewerLauncher.BundledReplay);
-  var w=await StudioLauncher.CreateAsync(ReplayViewerLauncher.BundledReplay,store,session);
+  var replay=ReplayViewerLauncher.BundledReplay;CineProjectSession session;
+  if(mode=="photographic-finish")
+  {
+   var project=Environment.GetEnvironmentVariable("MVM_PHOTOGRAPHIC_NATIVE_PROJECT")??throw new InvalidOperationException("Native finish check needs a project snapshot.");replay=Environment.GetEnvironmentVariable("MVM_PHOTOGRAPHIC_NATIVE_REPLAY")??throw new InvalidOperationException("Native finish check needs the replay.");Directory.CreateDirectory(store.ProjectsFolder);var copy=Path.Combine(store.ProjectsFolder,"photographic-check.mvmcine");File.Copy(project,copy);session=store.Open(copy);
+  }
+  else session=StudioStartup.CreateProject(store,store.ProjectsFolder,"UI capture",replay);
+  var w=await StudioLauncher.CreateAsync(replay,store,session);
   w.ShowActivated=false;w.ShowInTaskbar=false;w.WindowStartupLocation=WindowStartupLocation.Manual;w.Left=NativePlacement.Left;w.Top=NativePlacement.Top;w.Width=1920;w.Height=1080;w.Show();
   var report=new List<object>();
   try
@@ -30,6 +35,47 @@ static class StudioCapture
     foreach(var section in w.PropertySectionsForChecks){w.ShowPropertySection(section);await Shot("studio-"+section);}
    }
    if(mode=="timeline")await TimelineKeys(w,root,Settle,report);
+   if(mode=="photographic-finish")
+   {
+    if(w.GpuFailure is { } initialFailure)throw new InvalidOperationException("Native photographic check viewport failed.",initialFailure);
+    var frameFile=Environment.GetEnvironmentVariable("MVM_PHOTOGRAPHIC_NATIVE_FRAME")??throw new InvalidOperationException("Native finish check needs its frame snapshot.");var plateFile=Environment.GetEnvironmentVariable("MVM_PHOTOGRAPHIC_NATIVE_PLATE")??throw new InvalidOperationException("Native finish check needs its linear plate.");
+    var dimensions=(Environment.GetEnvironmentVariable("MVM_PHOTOGRAPHIC_NATIVE_SIZE")??"640,360").Split(',').Select(int.Parse).ToArray();var width=dimensions[0];var height=dimensions[1];var plate=PhotographicPlate.Read(plateFile,width,height);
+    var frame=JsonSerializer.Deserialize<ReplayFrame>(File.ReadAllText(frameFile),new JsonSerializerOptions{IncludeFields=true})??throw new InvalidDataException("Frame snapshot is empty.");var settings=RenderSettings.CompositionAt(frame.TimeMs);using var deadline=new CancellationTokenSource(TimeSpan.FromMinutes(2));
+    var restored=await w.Gpu.CapturePhotographicFrameAsync(frame,plate,deadline.Token,settings,frame.FirstPersonWeapon);Save(restored,width,height,Path.Combine(root,"photographic-mvm-look.png"));var exposure=w.Gpu.LastExportExposureEv;var sun=w.Gpu.LastExportSun;
+    var neutral=settings with{ExposureEv=0,AutoExposure=false,Temperature=0,Tint=0,Contrast=1,Saturation=1,Bloom=0,Vignette=0,DepthOfField=false,GrainAmount=0,LensFlare=false,CustomFog=true,FogEnabled=false,ShaftAmount=0,DustAmount=0,Clouds=false,Blood=false,Objects=settings.Objects?.Where(o=>o.Kind!="paint").ToArray()};
+    var control=await w.Gpu.CapturePhotographicFrameAsync(frame,plate,deadline.Token,neutral,frame.FirstPersonWeapon);Save(control,width,height,Path.Combine(root,"photographic-effects-off.png"));
+    var reference=await w.Gpu.CapturePreviewFrameAsync(frame,RenderPreviewRequest.Create(settings,0,width,height),deadline.Token);Save(reference,width,height,Path.Combine(root,"native-look-reference.png"));
+    var changed=Enumerable.Range(0,width*height).Count(i=>restored[i*4]!=control[i*4]||restored[i*4+1]!=control[i*4+1]||restored[i*4+2]!=control[i*4+2]);if(changed<width*height/100)throw new InvalidDataException("The native Look did not affect the photographic plate.");
+    report.Add(new{Kind="photographic_native_finish",Passed=true,Width=width,Height=height,ChangedPixels=changed,ExposureEv=exposure,Sun=sun,SourceScene=w.Gpu.SourceScene.SourceSha256,Frame=frame,Composition=settings,RendererAfterFinishHealthy=w.GpuFailure is null});
+    await Shot("studio-after-native-finish");
+   }
+   // Bounded integration check: keep the native Studio alive while its external still backend runs. No desktop input.
+   if(mode=="photographic")
+   {
+    report.Add(new{Kind="photographic_native_start",Callbacks=w.Gpu.RenderCallbacks,Failure=w.GpuFailure?.ToString()});
+    if(w.GpuFailure is { } initialFailure)throw new InvalidOperationException("Native viewport failed before photographic rendering.",initialFailure);
+    if(w.Gpu.RenderCallbacks<2)throw new InvalidOperationException("Native viewport did not present before photographic rendering.");
+    var source=Environment.GetEnvironmentVariable("MVM_PHOTOGRAPHIC_TEST_SCENE")??throw new InvalidOperationException("Photographic integration check needs a scene directory.");
+    var output=Path.Combine(root,"photographic-coexist.png");var callbacks=w.Gpu.RenderCallbacks;w.Gpu.PauseForExternalRenderer(true);
+    try
+    {
+     using var deadline=new CancellationTokenSource(TimeSpan.FromMinutes(5));var result=await PhotographicRender.RunAsync(source,output,32,cancellation:deadline.Token);
+     if(w.Gpu.RenderCallbacks!=callbacks)throw new InvalidDataException("The native viewport kept drawing during external rendering.");
+     report.Add(new{Kind="photographic_studio_coexist",Passed=true,NativeViewportPaused=true,result.Output,result.Receipt,result.Elapsed});
+    }
+    finally{w.Gpu.PauseForExternalRenderer(false);}
+    await Settle();report.Add(new{Kind="photographic_native_resume",Callbacks=w.Gpu.RenderCallbacks,Failure=w.GpuFailure?.ToString()});
+    if(w.GpuFailure is { } resumedFailure)throw new InvalidOperationException("Native viewport failed after photographic rendering.",resumedFailure);
+    if(w.Gpu.RenderCallbacks<=callbacks)throw new InvalidOperationException("Native viewport did not resume after photographic rendering.");
+    await Shot("studio-after-photographic");var settings=new PhotographicStillDialog(w);settings.ShowActivated=false;settings.ShowInTaskbar=false;settings.WindowStartupLocation=WindowStartupLocation.Manual;settings.Left=NativePlacement.Left;settings.Top=NativePlacement.Top;settings.Show();await Task.Delay(150);
+    try
+    {
+     var body=(FrameworkElement)settings.Content;body.UpdateLayout();var bitmap=new RenderTargetBitmap((int)Math.Ceiling(body.ActualWidth),(int)Math.Ceiling(body.ActualHeight),96,96,PixelFormats.Pbgra32);var visual=new DrawingVisual();
+     using(var drawing=visual.RenderOpen()){var bounds=new Rect(0,0,body.ActualWidth,body.ActualHeight);drawing.DrawRectangle(settings.Background,null,bounds);drawing.DrawRectangle(new VisualBrush(body),null,bounds);}bitmap.Render(visual);
+     var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));using var file=new FileStream(Path.Combine(root,"photographic-dialog.png"),FileMode.CreateNew);encoder.Save(file);
+    }
+    finally{settings.Close();}
+   }
    if(mode is "lighting" or "all")
    {
     var pose=Environment.GetEnvironmentVariable("MVM_CAPTURE_POSE") is {Length:>0} text?text.Split(',').Select(v=>double.Parse(v,System.Globalization.CultureInfo.InvariantCulture)).ToArray():null;

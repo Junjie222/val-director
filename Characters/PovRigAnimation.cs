@@ -240,7 +240,7 @@ internal sealed class PovRigAnimation
     }
     // Null/invisible and unsupported source shader slots are omitted individually. The factory
     // owns their explicit diagnostic; never invent a flat texture or borrow another skin.
-    if(material is null)continue;if(!material.IsFrozen)material.Freeze();GeneralPovWeapon.MaterialObserver?.Invoke(material,m,directory??root);materials.Add(m.GetProperty("name").GetString()!,(material,m.TryGetProperty("double_sided",out var ds)&&ds.GetBoolean()));
+    if(material is null)continue;if(!material.IsFrozen)material.Freeze();GltfScene.RememberSourceName(material,m.GetProperty("name").GetString()!);GeneralPovWeapon.MaterialObserver?.Invoke(material,m,directory??root);materials.Add(m.GetProperty("name").GetString()!,(material,m.TryGetProperty("double_sided",out var ds)&&ds.GetBoolean()));
   }
   var parts=new List<Primitive>();NVector3[] Vec(float[][] v)=>v.Select(x=>new NVector3(x[0],x[1],x.Length>2?x[2]:0)).ToArray();
   foreach(var mesh in d.GetProperty("meshes").EnumerateArray())foreach(var p in mesh.GetProperty("primitives").EnumerateArray())
