@@ -15,7 +15,7 @@ sealed class CinematicSkinPanel : StackPanel
  readonly StackPanel list=new(){Name="CinematicSkinChoice"};
  readonly ScrollViewer scroll=new(){Name="CinematicSkinList",MaxHeight=264,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Focusable=false};
  readonly ComboBox variant=new(){Name="CinematicSkinVariant",Focusable=false,DisplayMemberPath="Variant"};
- readonly TextBlock note;bool updating;int shownPlayer=-1;string? shownFilter,shownFocus,shownQuery;IReadOnlyList<CineSkinOverride>? shownSelections;string focus="Melee";
+ readonly TextBlock note;bool updating;string? shownLabel;int shownPlayer=-1;string? shownFilter,shownFocus,shownQuery;IReadOnlyList<CineSkinOverride>? shownSelections;string focus="Melee";
  // Where keyboard focus goes after searching (the viewport); otherwise the search box would keep swallowing shortcuts.
  internal Action? LeaveSearch;
  internal sealed record WeaponChoice(string Code,string Label);
@@ -35,11 +35,17 @@ sealed class CinematicSkinPanel : StackPanel
  {
   this.player=player;this.playerLabel=playerLabel;this.get=get;this.set=set;this.reset=reset;Name="CinematicSkinPanel";
   var body=Props.Section(this,"Weapon skins",true,"CinematicSkinsSection",Summary);
+  Props.Buttons(body,Props.Command("Knives","CinematicSkinKnives",()=>{
+   search.Clear();
+   weapon.SelectedItem=weapon.Items.Cast<WeaponChoice>().FirstOrDefault(w=>w.Code=="Melee");
+   scroll.ScrollToTop();
+   Leave();
+  },"Show all available knives."));
   Props.Row(body,"Search",search,"Filter by skin, weapon or variant name. Enter returns to the viewport; Esc clears.");Props.Row(body,"Weapon",weapon,"Show one weapon or knife, or all of them.");
   body.Children.Add(new Border{Child=scroll,BorderBrush=TimelineInk.B(0xFF2E2E2E),BorderThickness=new(1),Background=TimelineInk.B(0xFF161616),Margin=new(6,2,2,4)});scroll.Content=list;
   Props.Row(body,"Variant",variant,"Available recovered upgrade levels and color variants of the selected skin.");
   note=Props.Note("");note.Name="CinematicSkinStatus";body.Children.Add(note);
-  Props.Buttons(body,Props.Command("Use recorded","CinematicSkinRecorded",()=>set(focus,null),"Restore this player's recorded appearance for the weapon shown above."),Props.Command("Reset player","CinematicSkinResetPlayer",reset,"Restore recorded appearances for all this player's weapons."));
+  Props.Buttons(body,Props.Command("Use recorded","CinematicSkinRecorded",()=>{Leave();set(focus,null);},"Restore this player's recorded appearance for the weapon shown above."),Props.Command("Reset player","CinematicSkinResetPlayer",()=>{Leave();reset();},"Restore recorded appearances for all this player's weapons."));
   var hint=Props.Note("Applies in POV and to this player's held weapon in world views. A skin without a third-person model keeps the recorded look in world views. Dropped weapons, sounds and effects stay recorded.");hint.Name="CinematicSkinHint";body.Children.Add(hint);
   var catalog=CinematicSkinCatalog.All;
   weapon.ItemsSource=new[]{new WeaponChoice(AllWeapons,$"All weapons ({catalog.Count})")}.Concat(catalog.GroupBy(s=>s.Weapon).Select(g=>new WeaponChoice(g.Key,$"{CinematicSkins.WeaponName(g.Key)} ({g.Count()})")).OrderBy(w=>w.Label,StringComparer.OrdinalIgnoreCase)).ToArray();
@@ -48,22 +54,23 @@ sealed class CinematicSkinPanel : StackPanel
   search.TextChanged+=(s,e)=>{if(!updating)Sync();};
   search.KeyDown+=(s,e)=>{if(e.Key==Key.Enter){Leave();e.Handled=true;}else if(e.Key==Key.Escape){search.Clear();Leave();e.Handled=true;}};
   variant.SelectionChanged+=(s,e)=>{if(!updating&&variant.SelectedItem is CinematicSkin choice)set(focus,choice.Key);};
+  variant.DropDownClosed+=(s,e)=>Leave();
   // Past either end of the list the wheel keeps scrolling the Properties page.
   scroll.PreviewMouseWheel+=(s,e)=>{if(e.Delta>0?scroll.VerticalOffset>0:scroll.VerticalOffset<scroll.ScrollableHeight)return;e.Handled=true;((UIElement)scroll.Parent).RaiseEvent(new MouseWheelEventArgs(e.MouseDevice,e.Timestamp,e.Delta){RoutedEvent=MouseWheelEvent,Source=scroll});};
   Sync();
  }
  string Filter=>(weapon.SelectedItem as WeaponChoice)?.Code??AllWeapons;
  string Summary(){var own=get()?.Count(s=>s.Player==player())??0;return playerLabel()+(own>0?$" · {own} changed":"");}
- void Leave(){if(!search.IsKeyboardFocusWithin)return;if(LeaveSearch is { } leave)leave();else Keyboard.ClearFocus();}
+ void Leave(){if(LeaveSearch is { } leave)leave();else if(IsKeyboardFocusWithin)Keyboard.ClearFocus();}
  internal void Sync()
  {
   var selections=get();var selectedPlayer=player();var filter=Filter;var query=search.Text.Trim();if(filter!=AllWeapons)focus=filter;
-  if(shownPlayer==selectedPlayer&&shownFilter==filter&&shownFocus==focus&&shownQuery==query&&ReferenceEquals(shownSelections,selections))return;
+  if(shownLabel==playerLabel()&&shownPlayer==selectedPlayer&&shownFilter==filter&&shownFocus==focus&&shownQuery==query&&ReferenceEquals(shownSelections,selections))return;
   updating=true;try
   {
-   shownPlayer=selectedPlayer;shownFilter=filter;shownFocus=focus;shownQuery=query;shownSelections=selections;
+   shownLabel=playerLabel();shownPlayer=selectedPlayer;shownFilter=filter;shownFocus=focus;shownQuery=query;shownSelections=selections;
    Rebuild(selections,selectedPlayer,filter,query);
-   var options=CinematicSkinCatalog.All.Where(c=>c.Weapon==focus).ToArray();var selected=selections?.FirstOrDefault(s=>s.Player==selectedPlayer&&s.Weapon==focus);var current=options.FirstOrDefault(c=>c.Key==selected?.CosmeticKey);
+   var options=CinematicSkinCatalog.All.Where(c=>c.Weapon==focus).ToArray();var selected=selections?.FirstOrDefault(s=>s.Player==selectedPlayer&&s.Weapon==focus);var selectedKey=focus=="Melee"?CinematicSkinCatalog.CanonicalKey(selected?.CosmeticKey):selected?.CosmeticKey;var current=options.FirstOrDefault(c=>c.Key==selectedKey);
    variant.ItemsSource=current is null?Array.Empty<CinematicSkin>():options.Where(c=>c.Name==current.Name).ToArray();variant.SelectedItem=current;variant.IsEnabled=current is not null&&variant.Items.Count>1;
    note.Text=playerLabel()+" · "+CinematicSkins.WeaponName(focus)+" · "+(current is not null?current.Name+" · "+current.Variant+(current.ThirdPerson?"":"\nNo third-person model for this skin: world views show the recorded look."):selected is not null?"Saved skin unavailable; showing the recorded skin.":"Using the recorded skin.");
    if(CinematicSkinCatalog.LoadFailure is { } failure)note.Text+="\n"+failure;
@@ -78,7 +85,7 @@ sealed class CinematicSkinPanel : StackPanel
   foreach(var group in CinematicSkinCatalog.All.GroupBy(c=>c.Weapon))
   {
    if(filter!=AllWeapons&&group.Key!=filter)continue;
-   var label=CinematicSkins.WeaponName(group.Key);var saved=selections?.FirstOrDefault(s=>s.Player==selectedPlayer&&s.Weapon==group.Key);var applied=group.FirstOrDefault(c=>c.Key==saved?.CosmeticKey);var rows=new List<SkinRow>();
+   var label=CinematicSkins.WeaponName(group.Key);var saved=selections?.FirstOrDefault(s=>s.Player==selectedPlayer&&s.Weapon==group.Key);var selectedKey=group.Key=="Melee"?CinematicSkinCatalog.CanonicalKey(saved?.CosmeticKey):saved?.CosmeticKey;var applied=group.FirstOrDefault(c=>c.Key==selectedKey);var rows=new List<SkinRow>();
    if(Match(Recorded+" "+label))rows.Add(new(group.Key,Recorded,null,0,saved is null,true));
    if(saved is not null&&applied is null)rows.Add(new(group.Key,Missing,saved.CosmeticKey,0,true,false));
    foreach(var skin in group.GroupBy(c=>c.Name))if(Match(skin.Key+" "+label+" "+string.Join(" ",skin.Select(c=>c.Variant))))rows.Add(new(group.Key,skin.Key,(applied?.Name==skin.Key?applied:skin.First()).Key,skin.Count(),applied?.Name==skin.Key,skin.Any(c=>c.ThirdPerson)));

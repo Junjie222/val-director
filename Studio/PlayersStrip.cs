@@ -36,7 +36,7 @@ sealed class PlayersStrip : FrameworkElement
  internal ContextMenu? OpenMenuForChecks(int index){ContextMenu? shown=null;var hook=MenuForChecks;MenuForChecks=m=>shown=m;try{OpenMenu(index);}finally{MenuForChecks=hook;}return shown;}
  void OpenMenu(int index)
  {
-  if(index<0||index>=players.Count)return;var menu=new ContextMenu{PlacementTarget=this};
+  if(index<0||index>=players.Count||players[index].IsSceneActor)return;var menu=new ContextMenu{PlacementTarget=this};
   void Add(PlayerVisibility.Command command,bool enabled=true){var item=new MenuItem{Header=PlayerVisibility.MenuText(command),IsEnabled=enabled};item.Click+=(s,e)=>VisibilityRequested?.Invoke(index,command);menu.Items.Add(item);}
   Add(PlayerVisibility.Command.ShowOnly,players.Count>1&&(hidden.Contains(index)||hidden.Count<players.Count-1));Add(hidden.Contains(index)?PlayerVisibility.Command.Show:PlayerVisibility.Command.Hide);
   menu.Items.Add(new Separator());Add(PlayerVisibility.Command.ShowAll,hidden.Count>0);
@@ -92,7 +92,7 @@ sealed class PlayersStrip : FrameworkElement
   if(r.Width>=CompactBelow)
   {
    // one line: [bar] Agent #guid ... [POV] K/D
-   var kd=T($"{p.Kills}/{p.Deaths}",11,sel?White:Text,sel);var right=r.Right-8-kd.Width;dc.DrawText(kd,new Point(right,Math.Round(mid-kd.Height/2)));var room=right-6;
+   var kd=T(p.IsSceneActor&&p.Team=='?'?"POV":$"{p.Kills}/{p.Deaths}",11,sel?White:Text,sel);var right=r.Right-8-kd.Width;dc.DrawText(kd,new Point(right,Math.Round(mid-kd.Height/2)));var room=right-6;
    var name=AgentText(agent,12,sel,room-x);if(p.IsRecording){var bw=BadgeWidth();if(room-bw-4>=x+name.Width){Badge(dc,room-bw,mid);room-=bw+4;}}
    dc.DrawText(name,new Point(x,Math.Round(mid-name.Height/2)));x+=name.Width+5;
    if(tag.Length>0){var t=T(tag,10,Label);if(x+t.Width<=room){dc.DrawText(t,new Point(x,Math.Round(mid-t.Height/2)+1));x+=t.Width+4;}}
@@ -105,7 +105,7 @@ sealed class PlayersStrip : FrameworkElement
    if(p.IsRecording){var bw=BadgeWidth();if(right-bw-3>=x+name.Width){Badge(dc,right-bw,top);}}
    dc.DrawText(name,new Point(x,Math.Round(top-name.Height/2)));
    if(p.CodenameOnly&&!p.IsRecording){var c=T("codename",9,Label);if(x+name.Width+4+c.Width<=right)dc.DrawText(c,new Point(x+name.Width+4,Math.Round(top-c.Height/2)+1));}
-   var kd=T($"{p.Kills}/{p.Deaths}",10,sel?White:Text,sel);dc.DrawText(kd,new Point(right-kd.Width,Math.Round(bottom-kd.Height/2)));
+   var kd=T(p.IsSceneActor&&p.Team=='?'?"POV":$"{p.Kills}/{p.Deaths}",10,sel?White:Text,sel);dc.DrawText(kd,new Point(right-kd.Width,Math.Round(bottom-kd.Height/2)));
    if(tag.Length>0){var t=T(tag,9.5,Label);if(x+t.Width+4<=right-kd.Width)dc.DrawText(t,new Point(x,Math.Round(bottom-t.Height/2)));}
   }
  }
@@ -116,6 +116,8 @@ sealed class PlayersStrip : FrameworkElement
  string? Describe(int hit)=>hit switch
  {
   Prev=>"Previous player",Next=>"Next player",None=>null,
+  _ when players[hit].IsSceneActor&&players[hit].Team is 'A' or 'B'=>$"{players[hit].Label}{(players[hit].IsRecording?" · POV actor":" · sandbox bot")}\nK/D {players[hit].Kills}/{players[hit].Deaths} (this clip)\nAgent: {players[hit].Codename}",
+  _ when players[hit].IsSceneActor=>$"{players[hit].Label} · actor POV\n{players[hit].Codename}",
   _=>$"{players[hit].Label}{(players[hit].IsRecording?" · recording player (POV)":"")}{(hidden.Contains(hit)?" · hidden (right-click to show)":"")}\nK/D {players[hit].Kills}/{players[hit].Deaths} (whole match)\n{TimelineInk.AgentNote(players[hit])}\n{TimelineInk.TeamNote(players[hit])}\nPerson names are not decoded"
  };
  Point Pos(MouseEventArgs e)=>PointerForChecks?.Invoke()??e.GetPosition(this);

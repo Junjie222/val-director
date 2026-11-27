@@ -24,7 +24,7 @@ public sealed class ShotEvents
  static readonly ReplayCache<ShotEvents> bundled=new();
  ShotEvents(Shot[] source)
  {shots=source;All=Array.AsReadOnly(source);ImpactCount=source.Sum(s=>s.Impacts.Count);players=source.GroupBy(s=>s.Shooter).ToDictionary(g=>g.Key,g=>g.ToArray());guids=source.GroupBy(s=>s.ShooterGuid).ToDictionary(g=>g.Key,g=>g.ToArray());}
- public static ShotEvents LoadBundled()=>bundled.Get(p=>Load(p.MatchDirectory,p));
+ public static ShotEvents LoadBundled()=>bundled.Get(p=>p.SourceMap is null?Load(p.MatchDirectory,p):new ShotEvents([]));
  // Player visibility: drops hidden shooters' shots (MatchPlayer indexes); order and every other field unchanged. Hits on hidden bodies stay
  // recorded (a visible shooter's tracer still ends at its recorded damage point); the body-hit renderers skip them (ReplayFrame.HidesPlayer).
  internal ShotEvents Without(IReadOnlySet<int> players)=>players.Count==0?this:new([..shots.Where(s=>!players.Contains(s.Shooter))]);

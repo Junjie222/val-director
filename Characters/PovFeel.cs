@@ -188,14 +188,15 @@ internal sealed class PovFeel
   internal double Window=>18/S;
  }
  internal static Spring LookSpring(double responseHz,double inertia)=>new(2*Math.PI*Math.Clamp(responseHz,.5,20),Math.Clamp(.95-.8*Math.Clamp(inertia,0,1),.1,.95));
- internal static double Lag(SmoothView.Span s,double[] angle,double tMs,Spring k)
+ internal static double Lag(SmoothView.Span s,double[] angle,double tMs,Spring k)=>Lag(s.T,angle,tMs,k);
+ internal static double Lag(long[] times,double[] angle,double tMs,Spring k)
  {
-  if(tMs<=s.Start)return 0;var t=Math.Min(tMs,(double)s.End);var from=t-k.Window*1000;var lo=0;var hi=s.T.Length-1;
-  while(hi-lo>1){var mid=(lo+hi)>>1;if(s.T[mid]<=from)lo=mid;else hi=mid;}
+  if(times.Length<2||tMs<=times[0])return 0;var t=Math.Min(tMs,(double)times[^1]);var from=t-k.Window*1000;var lo=0;var hi=times.Length-1;
+  while(hi-lo>1){var mid=(lo+hi)>>1;if(times[mid]<=from)lo=mid;else hi=mid;}
   double e=0;
-  for(var i=lo;i+1<s.T.Length&&s.T[i]<t;i++)
+  for(var i=lo;i+1<times.Length&&times[i]<t;i++)
   {
-   var a=s.T[i];var b=s.T[i+1];if(b<=a)continue;var v=(angle[i+1]-angle[i])/((b-a)/1000d);if(v==0)continue;
+   var a=times[i];var b=times[i+1];if(b<=a)continue;var v=(angle[i+1]-angle[i])/((b-a)/1000d);if(v==0)continue;
    var tauLo=(t-Math.Min(b,t))/1000d;var tauHi=(t-a)/1000d;if(tauLo>=k.Window)continue;e+=v*k.Integral(tauLo,Math.Min(tauHi,k.Window));
   }
   return e;
@@ -208,7 +209,7 @@ internal sealed class PovFeel
   double BobEnvelope,double BobPhase,double SpeedCmS,double StridePhase,double LagYaw,double LagPitch,VmTransform Intrinsic,VmTransform Extrinsic,double NativeViewmodelFov,double? ViewmodelFov,Point3D Pivot);
  internal Components Evaluate(ReplayFrame f,int player,PovFeelSettings s)
  {
-  var c=ClassOf(f);var ads=Math.Clamp(GeneralPovWeapon.AdsSelector?.Invoke(f)??0,0,1);var seconds=f.TimeMs/1000d;
+  var c=ClassOf(f);var ads=Math.Clamp(f.ActorView?.Ads??GeneralPovWeapon.AdsSelector?.Invoke(f)??0,0,1);var seconds=f.TimeMs/1000d;
   // handheld (camera)
   double hy=0,hp=0,hr=0,hf=0,hri=0,hu=0;
   if(s.HandheldAmount>0)
@@ -217,31 +218,68 @@ internal sealed class PovFeel
    hp=rot*.55*Handheld(seconds,hz,seed+1);hy=rot*.75*Handheld(seconds,hz,seed+2);hr=rot*.40*Handheld(seconds,hz,seed+3);
    hf=pos*.30*Handheld(seconds,hz,seed+4);hri=pos*1.0*Handheld(seconds,hz,seed+5);hu=pos*.80*Handheld(seconds,hz,seed+6);
   }
-  // authored kick from recorded shots
+  // authored kick from recorded or captured-actor shots
   double back=0,kp=0,ky=0,kr=0;var shots=0;
   var strength=s.ExtraKick*KickScale(c);
-  if(strength>0&&GeneralPovWeapon.EquipmentCode(f.Equipment) is { } code&&match.Sample(player,f.TimeMs) is{Alive:true})
+  if(strength>0&&GeneralPovWeapon.EquipmentCode(f.Equipment) is { } code)
   {
-   var list=ShotEvents.LoadBundled().ForPlayer(player);var horizon=(long)Math.Ceiling(9/(2*Math.PI*7*s.Recovery*.42)*1000);
-   var lo=0;var hi=list.Count;while(lo<hi){var mid=(lo+hi)>>1;if(list[mid].TimeMs<f.TimeMs-horizon)lo=mid+1;else hi=mid;}
-   for(var i=lo;i<list.Count&&list[i].TimeMs<=f.TimeMs;i++)
+   var horizon=(long)Math.Ceiling(9/(2*Math.PI*7*s.Recovery*.42)*1000);
+   if(f.ActorView is {RecentShots:{Length:>0} actorShots})
    {
-    var shot=list[i];if(GeneralPovWeapon.EquipmentCode(shot.Weapon)!=code)continue;var h=KickResponse((f.TimeMs-shot.TimeMs)/1000d,s.Recovery);if(h==0)continue;shots++;
-    var roll=Hash(shot.TimeMs,player*7+13)>=0?1:-1;var lean=Gradient(shot.TimeMs/600d,player*31+5)>=0?1:-1;
-    back+=h;kp+=h;ky+=h*lean;kr+=h*roll;
+    var seedBase=actorShots.Length>0?Math.Abs(f.ActorView.Id.GetHashCode())%97:0;
+    for(var i=0;i<actorShots.Length;i++)
+    {
+     var shotMs=actorShots[i];if(shotMs>f.TimeMs||shotMs<f.TimeMs-horizon)continue;
+     var h=KickResponse((f.TimeMs-shotMs)/1000d,s.Recovery);if(h==0)continue;shots++;
+     var roll=Hash(shotMs,seedBase*7+13)>=0?1:-1;var lean=Gradient(shotMs/600d,seedBase*31+5)>=0?1:-1;
+     back+=h;kp+=h;ky+=h*lean;kr+=h*roll;
+    }
+    static double Cap(double x)=>2.5*Math.Tanh(x/2.5);back=strength*1.4*Cap(back);kp=strength*2.0*Cap(kp);ky=strength*.5*Cap(ky);kr=strength*2.4*Cap(kr);
    }
-   static double Cap(double x)=>2.5*Math.Tanh(x/2.5);back=strength*1.4*Cap(back);kp=strength*2.0*Cap(kp);ky=strength*.5*Cap(ky);kr=strength*2.4*Cap(kr);
+   else if(player>=0&&match.Sample(player,f.TimeMs) is{Alive:true})
+   {
+    var list=ShotEvents.LoadBundled().ForPlayer(player);
+    var lo=0;var hi=list.Count;while(lo<hi){var mid=(lo+hi)>>1;if(list[mid].TimeMs<f.TimeMs-horizon)lo=mid+1;else hi=mid;}
+    for(var i=lo;i<list.Count&&list[i].TimeMs<=f.TimeMs;i++)
+    {
+     var shot=list[i];if(GeneralPovWeapon.EquipmentCode(shot.Weapon)!=code)continue;var h=KickResponse((f.TimeMs-shot.TimeMs)/1000d,s.Recovery);if(h==0)continue;shots++;
+     var roll=Hash(shot.TimeMs,player*7+13)>=0?1:-1;var lean=Gradient(shot.TimeMs/600d,player*31+5)>=0?1:-1;
+     back+=h;kp+=h;ky+=h*lean;kr+=h*roll;
+    }
+    static double Cap(double x)=>2.5*Math.Tanh(x/2.5);back=strength*1.4*Cap(back);kp=strength*2.0*Cap(kp);ky=strength*.5*Cap(ky);kr=strength*2.4*Cap(kr);
+   }
   }
-  // walk bob (recorded speed, reconstructed stride phase) and look sway (recorded view-angle velocity)
+  // walk bob (recorded or captured-actor speed/stride phase) and look sway (recorded view-angle velocity)
   double env=0,phase=0,speed=0,stride=0,lagY=0,lagP=0;var keep=1-.85*ads;
   if(s.WalkAmount>0&&f.FirstPersonWeapon)
   {
-   var plan=Motion().Sample(player,f.TimeMs);speed=plan.SpeedCmPerSecond;stride=2*Math.PI*plan.Cycle;var moving=Math.Clamp(1-plan.IdleWeight,0,1);
-   env=s.WalkAmount*moving*(.35+.65*Math.Min(1,speed/RunSpeedCmS))*(1-.3*plan.CrouchWeight)*keep;
-   phase=s.Cadence*(s.StepSync*stride+(1-s.StepSync)*2*Math.PI*FreeStrideHz*seconds);
+   if(f.ActorView is { } actorView)
+   {
+    speed=actorView.Speed;stride=2*Math.PI*actorView.Cycle;var moving=actorView.MoveWeight;
+    env=s.WalkAmount*moving*(.35+.65*Math.Min(1,speed/RunSpeedCmS))*(1-.3*actorView.Crouch)*keep;
+    phase=s.Cadence*(s.StepSync*stride+(1-s.StepSync)*2*Math.PI*FreeStrideHz*seconds);
+   }
+   else if(player>=0)
+   {
+    var plan=Motion().Sample(player,f.TimeMs);speed=plan.SpeedCmPerSecond;stride=2*Math.PI*plan.Cycle;var moving=Math.Clamp(1-plan.IdleWeight,0,1);
+    env=s.WalkAmount*moving*(.35+.65*Math.Min(1,speed/RunSpeedCmS))*(1-.3*plan.CrouchWeight)*keep;
+    phase=s.Cadence*(s.StepSync*stride+(1-s.StepSync)*2*Math.PI*FreeStrideHz*seconds);
+   }
   }
-  if(s.LookAmount>0&&f.FirstPersonWeapon&&spans.Find(player,f.TimeMs) is { } span)
-  {var k=LookSpring(s.LookResponseHz,s.LookInertia);lagY=SoftLag(Lag(span,span.Yaw,f.TimeMs,k));lagP=SoftLag(Lag(span,span.Pitch,f.TimeMs,k));}
+  if(s.LookAmount>0&&f.FirstPersonWeapon)
+  {
+   var k=LookSpring(s.LookResponseHz,s.LookInertia);
+   if(f.ActorView is {Track:{Count:>1} track})
+   {
+    lagY=SoftLag(Lag(track.TimesMs,track.CameraYaw,f.TimeMs,k));
+    lagP=SoftLag(Lag(track.TimesMs,track.CameraPitch,f.TimeMs,k));
+   }
+   else if(player>=0&&spans.Find(player,f.TimeMs) is { } span)
+   {
+    lagY=SoftLag(Lag(span,span.Yaw,f.TimeMs,k));
+    lagP=SoftLag(Lag(span,span.Pitch,f.TimeMs,k));
+   }
+  }
   // intrinsic (weapon-space) transform: walk bob + authored kick about the class hinge, then the class pivot offset
   var hinge=Hinge(c);var off=s.Offset(c);var offsetVm=new Vector3D(off.X,-off.Y,off.Z);
   double sinP=Math.Sin(phase),dip=(1-Math.Cos(2*phase))/2;

@@ -41,12 +41,18 @@ sealed partial class GpuWorldRenderer
   internal float[]? BoundsVertices;internal Point3D BoundsRoot;internal double BoundsYaw;internal GpuBounds WorldBounds;
  }
  sealed record TranslucentDraw(GpuMesh Mesh,GpuBounds Bounds,RecordedPlayers.Instance? Player=null,int Group=LayerWorld);
- long playersTime=long.MinValue;int playersExclude=int.MinValue;bool playersStates,playersHip;IReadOnlyList<CineSkinOverride>? playersSkins;IReadOnlyList<RecordedPlayers.Instance> sampledPlayers=[];
+ long playersTime=long.MinValue;int playersExclude=int.MinValue;bool playersStates,playersHip;IReadOnlyList<CineSkinOverride>? playersSkins;HiddenPlayers? playersHidden;int playersPovGuid=int.MinValue;IReadOnlyList<RecordedPlayers.Instance> sampledPlayers=[];
  internal void InitializePlayers(){if(RecordedPlayers.Available)recordedPlayers=RecordedPlayers.LoadBundled();}
  IReadOnlyList<RecordedPlayers.Instance> PlayersAt(ReplayFrame frame)
  {
   if(!PlayersEnabled)return [];
-  if(playersTime!=frame.TimeMs||playersExclude!=frame.PovBodyGuid||playersStates!=AgentKitStates.Enabled||playersHip!=RecordedPlayers.ThirdPersonAdsOff||!ReferenceEquals(playersSkins,frame.WorldSkins)){playersTime=frame.TimeMs;playersExclude=frame.PovBodyGuid;playersStates=AgentKitStates.Enabled;playersHip=RecordedPlayers.ThirdPersonAdsOff;playersSkins=frame.WorldSkins;sampledPlayers=recordedPlayers!.Sample(frame.TimeMs,frame.PovBodyGuid,frame.WorldSkins);}
+  var povGuid=frame.Pov!=PovKind.None?frame.PovCharacterGuid:-1;
+  if(playersTime!=frame.TimeMs||playersExclude!=frame.PovBodyGuid||playersStates!=AgentKitStates.Enabled||playersHip!=RecordedPlayers.ThirdPersonAdsOff||!ReferenceEquals(playersSkins,frame.WorldSkins)||!ReferenceEquals(playersHidden,frame.Hidden)||playersPovGuid!=povGuid)
+  {
+   playersTime=frame.TimeMs;playersExclude=frame.PovBodyGuid;playersStates=AgentKitStates.Enabled;playersHip=RecordedPlayers.ThirdPersonAdsOff;playersSkins=frame.WorldSkins;playersHidden=frame.Hidden;playersPovGuid=povGuid;
+   IReadOnlySet<int>? skip=frame.Hidden is { } h?(povGuid>0?h.Indexes.Where(i=>h.GuidOf(i)!=povGuid).ToHashSet():h.Indexes):null;
+   sampledPlayers=recordedPlayers!.Sample(frame.TimeMs,frame.PovBodyGuid,frame.WorldSkins,skip);
+  }
   // A shot camera begins at the recording POV. Keep a body from enclosing the eye while
   // the camera is inside its capsule; re-evaluate at the same replay time while flying.
   var selected=frame.PovBodyGuid>0?sampledPlayers:sampledPlayers.Where(p=>!CameraInsidePlayer(p,frame.Camera)).ToArray();

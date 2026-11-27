@@ -7,13 +7,27 @@ sealed partial class StudioWindow
  internal void ChooseSkin(string weapon,string? key)
  {
   if(rendering)return;
-  if(key is not null&&!CinematicSkinCatalog.All.Any(s=>s.Weapon==weapon&&s.Key==key))throw new InvalidDataException("This skin is not available for that weapon.");
+  if(key is not null&&CinematicSkinCatalog.ResolveKey(weapon,key) is null)throw new InvalidDataException("This skin is not available for that weapon.");
+  if(SelectedActor is {Actor:{ } actor} target)
+  {
+   EditActorSkins(target,CinematicSkins.Set(actor.SkinOverrides,0,weapon,key));
+   return;
+  }
   EditSkins(CinematicSkins.Set(project.SkinOverrides,player,weapon,key));
   Note(key is null?"Recorded skin restored.":CinematicSkins.WeaponName(weapon)+" skin set for "+match.Players[player].Label+".");
  }
+ void EditActorSkins(SceneObject target,List<CineSkinOverride>? choices)
+ {
+  var before=RenderSettings.Composition;
+  var updated=target with{Actor=target.Actor! with{SkinOverrides=choices}};
+  var objects=before.Objects!.Select(o=>o.Id==target.Id?updated:o).ToArray();
+  if(sceneKeys.EditObjects(before,before with{Objects=objects},"Changed weapon skins for "+target.Name+".")){dirty=true;skinPanel?.Sync();Refresh();}
+ }
  void ResetPlayerSkins()
  {
-  if(rendering)return;var remaining=project.SkinOverrides?.Where(s=>s.Player!=player).ToList();EditSkins(remaining is {Count:>0}?remaining:null);Note("Recorded skins restored for this player.");
+  if(rendering)return;
+  if(SelectedActor is { } actor){EditActorSkins(actor,null);return;}
+  var remaining=project.SkinOverrides?.Where(s=>s.Player!=player).ToList();EditSkins(remaining is {Count:>0}?remaining:null);Note("Recorded skins restored for this player.");
  }
  static List<CineSkinOverride>? CopySkins(List<CineSkinOverride>? list)=>list is null?null:[..list];
  void EditSkins(List<CineSkinOverride>? next)

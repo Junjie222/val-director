@@ -7,13 +7,13 @@ sealed partial class GpuWorldRenderer
  internal sealed record ShotEffectPart(float[] Vertices,int[] Indices,int Palette,string Kind,int EffectId,bool RecordedEndpoint,NativeMuzzlePresentation.Sprite? NativeSprite=null,Point3D? NativeAnchor=null,string NativePlacement="");
  internal const string ShotEffectEvidence=ShotEvents.Evidence+"; native source muzzle sprite subset when bundled, explicit cosmetic-base/accuracy/random/attachment reconstruction; native non-blood character-hit source sprites/curves when bundled (viewer/damage/random/material execution reconstructed), otherwise compact reconstructed player-hit mist; procedural tracers and object hit glints, no native blood simulation or reconstructed world hit decals";
  readonly Dictionary<int,GpuMesh> shotGpu=[];readonly Dictionary<int,GpuMaterial> shotMaterials=[];
- int shotFlashTexture,shotBodyTexture;internal const int ShotFlashTextureSize=64;
+ int shotFlashTexture,shotBodyTexture,shotTracerTexture;internal const int ShotFlashTextureSize=64;
  internal int LastShotMuzzlesDrawn {get;private set;}
  internal int LastShotTracersDrawn {get;private set;}
  internal int LastShotImpactsDrawn {get;private set;}
  internal int LastPovShotMuzzlesDrawn {get;private set;}
  internal IReadOnlyList<int> LastShotEffectIds {get;private set;}=[];
- static bool ShotEffectsEnabled=>ShotEvents.Available&&Environment.GetEnvironmentVariable("MVM_SHOT_EFFECTS_OFF")!="1";
+ static bool ShotEffectsEnabled=>(ShotEvents.Available||ReplayPacks.Active.SourceMap is not null)&&Environment.GetEnvironmentVariable("MVM_SHOT_EFFECTS_OFF")!="1";
  // A single palette is shared by preview and tracing. Quantized fading keeps the trace
  // material identity set bounded during a long export, instead of adding a material each frame.
  GpuMaterial ShotMaterial(int palette)
@@ -32,7 +32,20 @@ sealed partial class GpuWorldRenderer
    // opaque red object nor a light source; the actual native blood art is not bundled.
    var hit=type==4?new GpuMaterial(shotBodyTexture,.42f,.055f,.035f,fade*.68f,false,true,false,true,false):new GpuMaterial(shotBodyTexture,.72f,.53f,.26f,fade*.52f,false,true,false,true,false);shotMaterials.Add(palette,hit);return hit;
   }
-  var (r,g,b)=type switch{2=>(1f,.72f,.27f),3=>(1f,.39f,.12f),_=>(1f,.15f,.055f)};
+  if(type is 2 or 5 or 6)
+  {
+   if(shotTracerTexture==0){GL.ActiveTexture(TextureUnit.Texture0);shotTracerTexture=UploadBgra(ShotFlashTextureSize,ShotFlashTextureSize,ShotTracerTexturePixels());GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapS,(int)TextureWrapMode.ClampToEdge);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureWrapT,(int)TextureWrapMode.ClampToEdge);ResetDrawState();}
+   if(type==6)
+   {
+    // Subtle scene-lit translucent ballistic vapor / heat wake trailing behind the round.
+    var smoke=new GpuMaterial(shotTracerTexture,.86f,.83f,.79f,fade*.24f,false,true,false,true,false);shotMaterials.Add(palette,smoke);return smoke;
+   }
+   // Additive HDR emissive bullet streak: type 5 = incandescent white-gold core, type 2 = golden-amber outer glow.
+   var emit=type==5?new System.Numerics.Vector3(12.5f*fade,10.2f*fade,6.2f*fade):new System.Numerics.Vector3(5.2f*fade,2.5f*fade,.62f*fade);
+   var streak=new GpuMaterial(shotTracerTexture,1,1,1,fade*(type==5?.96f:.86f),true,true,false,true,false){NativeParticle=true,NativeAdditive=true,NativeEmission=emit};
+   shotMaterials.Add(palette,streak);return streak;
+  }
+  var (r,g,b)=type switch{3=>(1f,.52f,.18f),_=>(1f,.22f,.08f)};
   var material=new GpuMaterial(whiteTexture,r*fade,g*fade,b*fade,1,true,false,false,false,false){OpaqueAlpha=true};shotMaterials.Add(palette,material);return material;
  }
  // Straight-alpha BGRA for the existing upload path. A small irregular radial plume
@@ -59,6 +72,43 @@ sealed partial class GpuWorldRenderer
    pixels[at]=pixels[at+1]=pixels[at+2]=255;pixels[at+3]=(byte)Math.Round(255*alpha);
   }
   for(var n=0;n<ShotFlashTextureSize;n++){pixels[n*4+3]=0;pixels[((ShotFlashTextureSize-1)*ShotFlashTextureSize+n)*4+3]=0;pixels[(n*ShotFlashTextureSize)*4+3]=0;pixels[(n*ShotFlashTextureSize+ShotFlashTextureSize-1)*4+3]=0;}return pixels;
+ }
+ // Tapered ballistic tracer texture: u=0 (soft fading tail) -> u=1 (incandescent leading bullet head),
+ // v=0..1 across width with smooth Gaussian radial glow and zeroed borders (no hard polygon edge).
+ internal static byte[] ShotTracerTexturePixels()
+ {
+  var pixels=new byte[ShotFlashTextureSize*ShotFlashTextureSize*4];
+  for(var y=0;y<ShotFlashTextureSize;y++)for(var x=0;x<ShotFlashTextureSize;x++)
+  {
+   var u=(x+.5)/ShotFlashTextureSize;
+   var v=(y+.5)/ShotFlashTextureSize;
+   var radial=Math.Abs(v*2-1);
+   var edgeFade=Math.Clamp((1-radial)/.30,0,1);
+   var across=Math.Exp(-radial*radial*5.8)*edgeFade*edgeFade*(3-2*edgeFade);
+   double along;
+   if(u<.84)
+   {
+    var t=u/.84;
+    along=Math.Pow(t,2.15);
+   }
+   else
+   {
+    var t=(1-u)/.16;
+    along=t*t*(3-2*t);
+   }
+   var headHeat=Math.Exp(-Math.Pow((u-.84)/.17,2))*Math.Exp(-radial*radial*4.0);
+   var alpha=Math.Clamp(along*across,0,1);
+   var r=1.0;
+   var g=Math.Clamp(.58+.42*headHeat+.18*Math.Pow(u,1.2),0,1);
+   var b=Math.Clamp(.16+.80*headHeat+.10*Math.Pow(u,2.0),0,1);
+   var at=(y*ShotFlashTextureSize+x)*4;
+   pixels[at]=(byte)Math.Round(255*b);
+   pixels[at+1]=(byte)Math.Round(255*g);
+   pixels[at+2]=(byte)Math.Round(255*r);
+   pixels[at+3]=(byte)Math.Round(255*alpha);
+  }
+  for(var n=0;n<ShotFlashTextureSize;n++){pixels[n*4+3]=0;pixels[((ShotFlashTextureSize-1)*ShotFlashTextureSize+n)*4+3]=0;pixels[(n*ShotFlashTextureSize)*4+3]=0;pixels[(n*ShotFlashTextureSize+ShotFlashTextureSize-1)*4+3]=0;}
+  return pixels;
  }
  static int ShotPalette(int type,double fade)=>type*8+Math.Clamp((int)Math.Ceiling(Math.Clamp(fade,0,1)*8)-1,0,7);
  sealed class ShotMeshBuilder
@@ -98,6 +148,24 @@ sealed partial class GpuWorldRenderer
    if(vertical.LengthSquared<1e-10)vertical=Vector3D.CrossProduct(view,Math.Abs(view.Z)>.9?new(0,1,0):new(0,0,1));vertical.Normalize();var right=Vector3D.CrossProduct(view,vertical);right.Normalize();right*=width*.5;vertical*=length*.5;
    Quad(center-right-vertical,center+right-vertical,center+right+vertical,center-right+vertical);
   }
+  // Camera-facing UV-mapped tapered streak ribbon (u=0 at tail, u=1 at leading nose) with a gentle cross-fin at grazing view angles.
+  internal void TracerRibbon(Point3D tail,Point3D head,Point3D eye,double halfWidth)
+  {
+   var dir=head-tail;if(dir.LengthSquared<1e-6)return;dir.Normalize();
+   var mid=new Point3D((tail.X+head.X)*.5,(tail.Y+head.Y)*.5,(tail.Z+head.Z)*.5);
+   var toEye=eye-mid;if(toEye.LengthSquared<1e-8)toEye=new(0,0,1);toEye.Normalize();
+   var side=Vector3D.CrossProduct(dir,toEye);
+   if(side.LengthSquared<1e-6)side=Vector3D.CrossProduct(dir,Math.Abs(dir.Z)>.9?new(0,1,0):new(0,0,1));
+   side.Normalize();
+   var w=side*halfWidth;
+   Quad(tail-w,head-w,head+w,tail+w);
+   // Add an orthogonal fin when viewed closely along the barrel axis so the streak keeps volume instead of thinning out.
+   if(Math.Abs(Vector3D.DotProduct(dir,toEye))>.72)
+   {
+    var fin=Vector3D.CrossProduct(dir,side)*halfWidth;
+    Quad(tail-fin,head-fin,head+fin,tail+fin);
+   }
+  }
   internal ShotEffectPart Part(int palette,string kind,int id,bool recorded=true)=>new(vertices.ToArray(),indices.ToArray(),palette,kind,id,recorded);
  }
  internal static bool ShotHasCoverage(ShotEvents.Shot shot,long timeMs,MatchData match)
@@ -132,12 +200,16 @@ sealed partial class GpuWorldRenderer
    }
    if(ShotEvents.Phase(shot,frame.TimeMs,ShotEvents.TracerDurationMs) is >=0 and var tracer)
    {
+    var eye=new Point3D(frame.Camera.X,frame.Camera.Y,frame.Camera.Z);
     foreach(var path in ShotEvents.GetPaths(shot))
     {
-     var delta=path.EndCm-shot.OriginCm;var distance=delta.Length;if(distance<1)continue;var head=Math.Min(distance,Math.Max(170,distance*(.18+tracer*1.8)));var tail=Math.Max(65,head-Math.Min(650,distance*.65));if(head<=tail)continue;
+     var delta=path.EndCm-shot.OriginCm;var distance=delta.Length;if(distance<1)continue;var head=Math.Min(distance,Math.Max(170,distance*(.18+tracer*1.8)));var tail=Math.Max(65,head-Math.Min(560,distance*.58));if(head<=tail)continue;
      // The start is eased from the visible muzzle to the recorded attack ray. The
      // damage endpoint is exact; this visual bridge is not a claimed projectile origin.
-     var beam=new ShotMeshBuilder();beam.Tube(ShotTracerPoint(path,muzzle,tail),ShotTracerPoint(path,muzzle,head),.9);parts.Add(beam.Part(ShotPalette(2,1-tracer*.8),"tracer",shot.EffectId,path.RecordedEndpoint));
+     var pTail=ShotTracerPoint(path,muzzle,tail);var pHead=ShotTracerPoint(path,muzzle,head);
+     var viewDist=Math.Max(100,(new Point3D((pTail.X+pHead.X)*.5,(pTail.Y+pHead.Y)*.5,(pTail.Z+pHead.Z)*.5)-eye).Length);
+     var halfW=Math.Clamp(1.05+viewDist*.0008,1.05,3.2);
+     var beam=new ShotMeshBuilder();beam.TracerRibbon(pTail,pHead,eye,halfW);parts.Add(beam.Part(ShotPalette(2,Math.Pow(1-tracer,.75)),"tracer",shot.EffectId,path.RecordedEndpoint));
     }
    }
    foreach(var impact in shot.Impacts)
@@ -173,7 +245,16 @@ sealed partial class GpuWorldRenderer
  }
  internal static IReadOnlyList<ShotEffectPart> PovShotGeometry(ReplayFrame frame,Model3D? weaponRoot,ShotEvents events,MatchData match,Point3D? muzzleSocket=null)
  {
-  if(weaponRoot is null||!frame.FirstPersonWeapon||frame.Pov==PovKind.None||frame.PovCharacterGuid<=0)return [];
+  if(weaponRoot is null||!frame.FirstPersonWeapon||frame.Pov==PovKind.None)return [];
+  if(frame.ActorView is { } actor)
+  {
+   if(actor.RecentShots.Length==0||GeneralPovWeapon.EquipmentCode(frame.Equipment) is null or "Melee")return [];
+   var latest=actor.RecentShots[^1];var age=frame.TimeMs-latest;if(age<0||age>=ShotEvents.MuzzleDurationMs)return [];
+   var actorPhase=(double)age/ShotEvents.MuzzleDurationMs;var actorMuzzle=muzzleSocket??GeneralPovWeapon.MuzzleFor(weaponRoot)??InferredPovMuzzle(weaponRoot);var dir=new Vector3D(1,0,0);var seed=(int)(latest&0x7fffffff);
+   var aOuter=new ShotMeshBuilder();aOuter.Flash(actorMuzzle,dir,21,5.3,seed,new(0,0,0));var aCore=new ShotMeshBuilder();aCore.Flash(actorMuzzle,dir,12,2.6,seed,new(0,0,0));
+   return [aOuter.Part(ShotPalette(1,1-actorPhase),"pov-muzzle",-100001,false),aCore.Part(ShotPalette(0,1-actorPhase),"pov-muzzle-core",-100002,false)];
+  }
+  if(frame.PovCharacterGuid<=0)return [];
   if(NativeMuzzlePresentation.Available)return NativePovMuzzleGeometry(frame,weaponRoot,events,match,muzzleSocket);
   var shot=events.LastForGuid(frame.PovCharacterGuid,frame.TimeMs,ShotEvents.MuzzleDurationMs);if(shot is null||!ShotHasCoverage(shot,frame.TimeMs,match)||GeneralPovWeapon.EquipmentCode(frame.Equipment)!=GeneralPovWeapon.EquipmentCode(shot.Weapon))return [];
   var phase=ShotEvents.Phase(shot,frame.TimeMs,ShotEvents.MuzzleDurationMs);var muzzle=muzzleSocket??GeneralPovWeapon.MuzzleFor(weaponRoot)??InferredPovMuzzle(weaponRoot);var direction=new Vector3D(1,0,0);var outer=new ShotMeshBuilder();outer.Flash(muzzle,direction,21,5.3,shot.EffectId,new(0,0,0));var core=new ShotMeshBuilder();core.Flash(muzzle,direction,12,2.6,shot.EffectId,new(0,0,0));
@@ -232,6 +313,82 @@ sealed partial class GpuWorldRenderer
   }
   return result;
  }
+ internal const double ActorTracerSpeedCmPerSec=26000;
+ internal const long ActorTracerVaporDurationMs=185;
+ internal static void AddRealisticActorTracer(List<ShotEffectPart> parts,Point3D muzzle,Point3D start,Point3D end,Point3D eye,long ageMs,int effectId,bool recordedEndpoint,bool hasImpact,Vector3D? impactNormal)
+ {
+  var delta=end-start;var distance=delta.Length;if(distance<8||ageMs<0||ageMs>=ActorTracerVaporDurationMs)return;
+  var dir=delta/distance;
+  var path=new ShotEvents.BulletPath(0,start,end,dir,recordedEndpoint,[]);
+  var ageSec=ageMs/1000d;
+  var flightMs=Math.Max(12,distance/ActorTracerSpeedCmPerSec*1000d);
+  // 1) Fast-moving incandescent hot core + warm golden-amber outer glow ribbon.
+  var streakLen=Math.Clamp(distance*.38,170,460);
+  var headDist=Math.Min(distance,Math.Max(95,ageSec*ActorTracerSpeedCmPerSec+95));
+  var rawTailDist=ageSec*ActorTracerSpeedCmPerSec-streakLen+95;
+  var tailDist=Math.Clamp(rawTailDist,18,distance);
+  if(headDist>tailDist+8&&rawTailDist<distance)
+  {
+   var pTail=ShotTracerPoint(path,muzzle,tailDist);
+   var pHead=ShotTracerPoint(path,muzzle,headDist);
+   var mid=new Point3D((pTail.X+pHead.X)*.5,(pTail.Y+pHead.Y)*.5,(pTail.Z+pHead.Z)*.5);
+   var viewDist=Math.Max(80,(mid-eye).Length);
+   var coreHalfW=Math.Clamp(.38+viewDist*.00048,.38,1.35);
+   var haloHalfW=coreHalfW*3.0;
+   var life=1-Math.Clamp(ageMs/Math.Max(65,flightMs+38),0,1);
+   var intensity=Math.Pow(life,.55);
+   if(intensity>.05)
+   {
+    var halo=new ShotMeshBuilder();halo.TracerRibbon(pTail,pHead,eye,haloHalfW);parts.Add(halo.Part(ShotPalette(2,intensity),"tracer",effectId,recordedEndpoint));
+    var core=new ShotMeshBuilder();core.TracerRibbon(pTail,pHead,eye,coreHalfW);parts.Add(core.Part(ShotPalette(5,Math.Min(1,intensity*1.12)),"tracer",effectId,recordedEndpoint));
+   }
+  }
+  // 2) Subtle lingering ballistic heat/smoke vapor trail along the fired path.
+  var vaporPhase=(double)ageMs/ActorTracerVaporDurationMs;
+  if(vaporPhase<.95&&headDist>45)
+  {
+   var vaporFade=Math.Pow(1-vaporPhase,1.45);
+   var vTail=ShotTracerPoint(path,muzzle,Math.Min(headDist*.25,110));
+   var vHead=ShotTracerPoint(path,muzzle,headDist);
+   var vMid=new Point3D((vTail.X+vHead.X)*.5,(vTail.Y+vHead.Y)*.5,(vTail.Z+vHead.Z)*.5);
+   var vDist=Math.Max(100,(vMid-eye).Length);
+   var smokeW=Math.Clamp(1.3+vaporPhase*1.8+vDist*.0005,1.3,4.2);
+   var smoke=new ShotMeshBuilder();smoke.TracerRibbon(vTail,vHead,eye,smokeW);parts.Add(smoke.Part(ShotPalette(6,vaporFade),"tracer",effectId,recordedEndpoint));
+  }
+  // 3) Timed ricochet sparks + contact flash once the round reaches the hit surface.
+  if(hasImpact)
+  {
+   var impactDelayMs=Math.Min(70,(long)Math.Round(distance/ActorTracerSpeedCmPerSec*1000d));
+   var impactAge=ageMs-impactDelayMs;
+   if(impactAge>=0&&impactAge<110)
+   {
+    var phase=(double)impactAge/110d;
+    var normal=impactNormal??(-dir);if(normal.LengthSquared<1e-8)normal=-dir;normal.Normalize();
+    var tangent=Vector3D.CrossProduct(normal,Math.Abs(normal.Z)>.9?new(0,1,0):new(0,0,1));tangent.Normalize();
+    var bitangent=Vector3D.CrossProduct(tangent,normal);
+    var centre=end+normal*.6;
+    if(phase<.45)
+    {
+     var flash=new ShotMeshBuilder();flash.SoftParticle(centre,eye,normal,3.2*(1-phase*1.6),3.2*(1-phase*1.6));
+     parts.Add(flash.Part(ShotPalette(0,1-phase*2.1),"impact",effectId,recordedEndpoint));
+    }
+    var spark=new ShotMeshBuilder();
+    for(var k=0;k<5;k++)
+    {
+     var angle=k*Math.PI*2/5+(effectId&31)*.37;
+     var spread=.42+(k%2)*.35;
+     var radial=normal*(.55+.35*(k%2))+(tangent*Math.Cos(angle)+bitangent*Math.Sin(angle))*spread;
+     radial.Normalize();
+     var travel=phase*14*(.75+(k%3)*.22);
+     var gravity=new Vector3D(0,0,-phase*phase*5.5);
+     var tailP=centre+radial*(travel*.45)+gravity*.5;
+     var headP=centre+radial*travel+gravity;
+     spark.TracerRibbon(tailP,headP,eye,.45*(1-phase*.6));
+    }
+    parts.Add(spark.Part(ShotPalette(2,Math.Pow(1-phase,1.1)),"impact",effectId,recordedEndpoint));
+   }
+  }
+ }
  internal void DisposeShotEffects()
- {DisposeNativeMuzzles();DisposeNativeVfx();foreach(var mesh in shotGpu.Values){GL.DeleteVertexArray(mesh.VertexArray);GL.DeleteBuffer(mesh.VertexBuffer);GL.DeleteBuffer(mesh.IndexBuffer);}shotGpu.Clear();shotMaterials.Clear();if(shotFlashTexture!=0){GL.DeleteTexture(shotFlashTexture);shotFlashTexture=0;}if(shotBodyTexture!=0){GL.DeleteTexture(shotBodyTexture);shotBodyTexture=0;}}
+ {DisposeNativeMuzzles();DisposeNativeVfx();foreach(var mesh in shotGpu.Values){GL.DeleteVertexArray(mesh.VertexArray);GL.DeleteBuffer(mesh.VertexBuffer);GL.DeleteBuffer(mesh.IndexBuffer);}shotGpu.Clear();shotMaterials.Clear();if(shotFlashTexture!=0){GL.DeleteTexture(shotFlashTexture);shotFlashTexture=0;}if(shotBodyTexture!=0){GL.DeleteTexture(shotBodyTexture);shotBodyTexture=0;}if(shotTracerTexture!=0){GL.DeleteTexture(shotTracerTexture);shotTracerTexture=0;}}
 }

@@ -9,7 +9,8 @@ internal static class CinematicCamera
 {
  sealed class CacheEntry {public Compiled? Path;}
  static readonly ConditionalWeakTable<CameraShot,CacheEntry> cache=new();
- public static CameraPose Sample(CameraShot shot,long timeMs)
+ public static CameraPose Sample(CameraShot shot,long timeMs)=>Sample(shot,(double)timeMs);
+ public static CameraPose Sample(CameraShot shot,double timeMs)
  {
   var entry=cache.GetValue(shot,_=>new());lock(entry)
   {
@@ -58,7 +59,7 @@ internal static class CinematicCamera
    }
    var result=new double[n];result[^1]=rhs[^1]/diagonal[^1];for(var i=n-2;i>=0;i--)result[i]=(rhs[i]-upper[i]*result[i+1])/diagonal[i];return result;
   }
-  public CameraPose Sample(long time)
+  public CameraPose Sample(double time)
   {
    static CameraPose Pose(CameraKey k)=>new(k.X,k.Y,k.Z,k.Yaw,k.Pitch,k.Roll,k.Fov);
    if(time<=keys[0].TimeMs)return Pose(keys[0]);if(time>=keys[^1].TimeMs)return Pose(keys[^1]);

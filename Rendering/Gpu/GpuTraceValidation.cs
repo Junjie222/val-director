@@ -17,19 +17,69 @@ sealed partial class GpuWorldRenderer
  internal static TracePixelSummary MeasureTraceReadback<T>(T[] values,double fullScale,bool opaque) where T:unmanaged,System.Numerics.INumberBase<T>
  {
   if(values.Length==0||values.Length%4!=0||!double.IsFinite(fullScale)||fullScale<=0)throw new InvalidDataException("The GPU image readback has an invalid layout.");
-  double sum=0,maximum=0,minAlpha=double.PositiveInfinity,maxAlpha=double.NegativeInfinity;long nonzero=0;
+  var pixels=values.Length/4;
+  var invScale=1d/fullScale;
+  if(values is byte[] bytes)
+  {
+   long sumInt=0,nonzero=0;byte maxByte=0,minA=255,maxA=0;
+   var gate=new object();
+   var chunks=Math.Clamp(Environment.ProcessorCount,1,16);
+   var chunkPixels=(pixels+chunks-1)/chunks;
+   Parallel.For(0,chunks,c=>
+   {
+    var start=c*chunkPixels*4;var end=Math.Min(bytes.Length,(c+1)*chunkPixels*4);
+    long ls=0,ln=0;byte lmax=0,lmina=255,lmaxa=0;
+    for(var i=start;i<end;i+=4)
+    {
+     byte b0=bytes[i],b1=bytes[i+1],b2=bytes[i+2],a=bytes[i+3];
+     ls+=b0+b1+b2;
+     if(b0>lmax)lmax=b0;if(b1>lmax)lmax=b1;if(b2>lmax)lmax=b2;
+     if(b0!=0)ln++;if(b1!=0)ln++;if(b2!=0)ln++;
+     if(a<lmina)lmina=a;if(a>lmaxa)lmaxa=a;
+    }
+    lock(gate){sumInt+=ls;nonzero+=ln;if(lmax>maxByte)maxByte=lmax;if(lmina<minA)minA=lmina;if(lmaxa>maxA)maxA=lmaxa;}
+   });
+   var minAlpha=minA*invScale;var maxAlpha=maxA*invScale;
+   if(opaque&&(minAlpha!=1||maxAlpha!=1))throw new InvalidDataException("The GPU did not return a complete opaque image. This frame was not completed.");
+   return new(sumInt*invScale/(pixels*3d),maxByte*invScale,nonzero,minAlpha,maxAlpha);
+  }
+  if(values is ushort[] ushorts)
+  {
+   long sumInt=0,nonzero=0;ushort maxU=0,minA=65535,maxA=0;
+   var gate=new object();
+   var chunks=Math.Clamp(Environment.ProcessorCount,1,16);
+   var chunkPixels=(pixels+chunks-1)/chunks;
+   Parallel.For(0,chunks,c=>
+   {
+    var start=c*chunkPixels*4;var end=Math.Min(ushorts.Length,(c+1)*chunkPixels*4);
+    long ls=0,ln=0;ushort lmax=0,lmina=65535,lmaxa=0;
+    for(var i=start;i<end;i+=4)
+    {
+     ushort b0=ushorts[i],b1=ushorts[i+1],b2=ushorts[i+2],a=ushorts[i+3];
+     ls+=b0+b1+b2;
+     if(b0>lmax)lmax=b0;if(b1>lmax)lmax=b1;if(b2>lmax)lmax=b2;
+     if(b0!=0)ln++;if(b1!=0)ln++;if(b2!=0)ln++;
+     if(a<lmina)lmina=a;if(a>lmaxa)lmaxa=a;
+    }
+    lock(gate){sumInt+=ls;nonzero+=ln;if(lmax>maxU)maxU=lmax;if(lmina<minA)minA=lmina;if(lmaxa>maxA)maxA=lmaxa;}
+   });
+   var minAlpha=minA*invScale;var maxAlpha=maxA*invScale;
+   if(opaque&&(minAlpha!=1||maxAlpha!=1))throw new InvalidDataException("The GPU did not return a complete opaque image. This frame was not completed.");
+   return new(sumInt*invScale/(pixels*3d),maxU*invScale,nonzero,minAlpha,maxAlpha);
+  }
+  double sum=0,maximum=0,minAlphaF=double.PositiveInfinity,maxAlphaF=double.NegativeInfinity;long nonzeroF=0;
   for(var i=0;i<values.Length;i+=4)
   {
    for(var c=0;c<4;c++)
    {
-    var value=double.CreateChecked(values[i+c])/fullScale;
+    var value=double.CreateChecked(values[i+c])*invScale;
     if(!double.IsFinite(value))throw new InvalidDataException("The GPU image readback contains a non-finite value. This frame was not completed.");
-    if(c==3){minAlpha=Math.Min(minAlpha,value);maxAlpha=Math.Max(maxAlpha,value);}
-    else{sum+=value;maximum=Math.Max(maximum,value);if(value!=0)nonzero++;}
+    if(c==3){minAlphaF=Math.Min(minAlphaF,value);maxAlphaF=Math.Max(maxAlphaF,value);}
+    else{sum+=value;maximum=Math.Max(maximum,value);if(value!=0)nonzeroF++;}
    }
   }
-  if(opaque&&(minAlpha!=1||maxAlpha!=1))throw new InvalidDataException("The GPU did not return a complete opaque image. This frame was not completed.");
-  return new(sum/(values.Length/4d*3),maximum,nonzero,minAlpha,maxAlpha);
+  if(opaque&&(minAlphaF!=1||maxAlphaF!=1))throw new InvalidDataException("The GPU did not return a complete opaque image. This frame was not completed.");
+  return new(sum/(pixels*3d),maximum,nonzeroF,minAlphaF,maxAlphaF);
  }
  void RecordTraceReadback<T>(T[] values,double fullScale,string depth,bool opaque,string? stage=null) where T:unmanaged,System.Numerics.INumberBase<T>
  {

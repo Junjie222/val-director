@@ -47,7 +47,15 @@ static class PhotographicSceneExport
   var frame=film.SelectedPlayer>=0?GeneralPovWeapon.ForPresentation(clip.SeekPov(match,film.SelectedPlayer,timeMs,film.PlayerCameraFov)):pack.BuiltIn?clip.Seek(timeMs):clip.SeekWorld(match,timeMs);
   frame=frame with{Camera=overrideCamera??frame.Camera,WorldSkins=film.SkinOverrides,Hidden=PlayerVisibility.For(film.HiddenPlayers,match)};
   var composition=(CompositionState.Read(film.Composition)??new CompositionSettings()) with{Objects=SceneObjects.Copy(film.SceneObjects)};var keys=new SceneKeyAnimation(film.SceneKeys??[]);
-  return await ExportLoadedAsync(scene,match,frame,keys.Sample(composition,timeMs),keys,output,width,height,samples,cancellation);
+  var shown=keys.Sample(composition,timeMs);
+  if(film.ActiveTab==CineProject.TabPlayer&&shown.Objects?.FirstOrDefault(o=>o.Id==film.SelectedActorId&&!o.Hidden&&o.Actor is not null) is { } actor)
+  {
+   var world=clip.SeekWorld(match,timeMs) with{WorldSkins=film.SkinOverrides,Hidden=frame.Hidden};
+   frame=SceneActors.View(world,actor,keys,overrideCamera??SceneActors.CameraFor(actor,film.Shots,timeMs,film.PlayerCameraFov));
+   var feelSettings=PovFeelSettings.FromStored(film.PovFeel);
+   if(feelSettings.Active&&frame.Pov!=PovKind.None)frame=new PovFeel(match,new SmoothView(match,clip)).Apply(frame,-1,feelSettings);
+  }
+  return await ExportLoadedAsync(scene,match,frame,shown,keys,output,width,height,samples,cancellation);
  }
 
  internal static Task<Result> ExportLoadedAsync(GltfScene scene,MatchData? match,ReplayFrame frame,CompositionSettings composition,SceneKeyAnimation keys,string output,int width=960,int height=960,int samples=64,CancellationToken cancellation=default,Action<double>? progress=null)
@@ -82,7 +90,7 @@ static class PhotographicSceneExport
   if(match is not null&&RecordedPlayers.Available)
   {
    WorldRays.Bind(scene);var players=RecordedPlayers.LoadBundled();var instances=players.Sample(frame.TimeMs,frame.PovBodyGuid,frame.WorldSkins).Where(p=>!frame.HidesPlayer(p.Player)&&!(p.Effect=="reyna_dismiss_hidden"&&!AgentKitStates.VisibleTo(p,frame))).ToList();
-   if(!SceneActors.Off&&composition.Objects is { } objects)for(var slot=0;slot<objects.Count;slot++){var o=objects[slot];if(o.Kind!="actor"||o.Hidden)continue;var (shown,motion,_)=SceneActors.Evaluate(keys,o,frame.TimeMs);if(players.Actor(slot,shown,frame.TimeMs,motion) is { } actor)instances.Add(actor.Instance);}
+   if(!SceneActors.Off&&composition.Objects is { } objects)for(var slot=0;slot<objects.Count;slot++){var o=objects[slot];if(o.Kind!="actor"||o.Hidden||o.Id==frame.ActorView?.Id)continue;var (shown,motion,_)=SceneActors.Evaluate(keys,o,frame.TimeMs);if(players.Actor(slot,shown,frame.TimeMs,motion) is { } actor)instances.Add(actor.Instance);}
    foreach(var player in instances)
    {
     if(frame.PovBodyGuid<=0&&GpuWorldRenderer.CameraInsidePlayer(player,frame.Camera))continue;
@@ -150,6 +158,8 @@ static class PhotographicSceneExport
    var surface=mesh.Surface;var key=(surface.Material,mesh.Role,mesh.Double,mesh.Blend,mesh.Opaque,mesh.Opacity);if(materialIds.TryGetValue(key,out var id))return id;
    var leaves=Flatten(surface.Material).ToArray();var diffuse=leaves.OfType<DiffuseMaterial>().FirstOrDefault();var emissive=leaves.OfType<EmissiveMaterial>().FirstOrDefault();var brush=diffuse?.Brush??emissive?.Brush;var bitmap=(brush as ImageBrush)?.ImageSource as BitmapSource;var colour=(brush as SolidColorBrush)?.Color??Colors.White;
    var factor=bitmap is null?new[]{Linear(colour.R),Linear(colour.G),Linear(colour.B),colour.A/255d*mesh.Opacity*(brush?.Opacity??1)}:new[]{1d,1d,1d,mesh.Opacity*(brush?.Opacity??1)};
+   SourceMeleeMaterials.TryGet(surface.Material,out var melee);
+   if(melee is not null)factor=[Math.Min(1f,melee.Tint.X),Math.Min(1f,melee.Tint.Y),Math.Min(1f,melee.Tint.Z),melee.Opacity*mesh.Opacity];
    if(bitmap is not null&&surface.Alpha is { } recovered)
    {
     var p=Pixels(bitmap);var a=Pixels(recovered);if(bitmap.PixelWidth!=recovered.PixelWidth||bitmap.PixelHeight!=recovered.PixelHeight)throw new InvalidDataException("Recovered source alpha dimensions differ from the imported base colour.");for(var k=3;k<p.Length;k+=4)p[k]=a[k];bitmap=Bitmap(bitmap.PixelWidth,bitmap.PixelHeight,p);
@@ -161,10 +171,19 @@ static class PhotographicSceneExport
    if(normal is not null)result["normalTexture"]=new{index=Image(normal)};
    if(mra is not null){var index=Image(OrmBitmap(mra));pbr["metallicFactor"]=1d;pbr["roughnessFactor"]=1d;pbr["metallicRoughnessTexture"]=new{index};result["occlusionTexture"]=new{index};}
    var blend=mesh.Blend||mesh.Opacity<1||factor[3]<1;var mask=surface.Mask;var cutoff=surface.Cutoff;
+   if(melee is not null){blend|=melee.Blend;mask|=melee.MaskClip>0;if(melee.MaskClip>0)cutoff=melee.MaskClip;}
    if(!mesh.Opaque&&bitmap is not null&&!blend&&!mask){var p=Pixels(bitmap);if(Enumerable.Range(0,p.Length/4).Any(i=>p[i*4+3]!=255))mask=true;}
    if(surface.Alpha is not null){blend|=surface.AlphaTranslucent;mask|=!surface.AlphaTranslucent;cutoff=surface.AlphaClip;}
    if(blend)result["alphaMode"]="BLEND";else if(mask){result["alphaMode"]="MASK";result["alphaCutoff"]=cutoff>0?cutoff:.5f;}else result["alphaMode"]="OPAQUE";
    if(diffuse is null&&emissive is not null){extensions.Add("KHR_materials_unlit");result["extensions"]=new Dictionary<string,object>{{"KHR_materials_unlit",new{}}};}
+   if(melee is not null&&melee.Emission.LengthSquared()>0)
+   {
+    var e=melee.Emission;
+    var strength=Math.Max(1f,Math.Max(e.X,Math.Max(e.Y,e.Z)));
+    result["emissiveFactor"]=new[]{e.X/strength,e.Y/strength,e.Z/strength};
+    if(melee.EmissionMask is {} coverage)result["emissiveTexture"]=new{index=Image(coverage)};
+    if(strength>1){extensions.Add("KHR_materials_emissive_strength");result["extensions"]=new Dictionary<string,object>{{"KHR_materials_emissive_strength",new{emissiveStrength=strength}}};}
+   }
    id=materials.Count;materials.Add(result);materialIds.Add(key,id);return id;
   }
   long vertices=0,triangles=0;var binary=Path.Combine(output,"scene.bin");

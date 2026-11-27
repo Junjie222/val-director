@@ -16,6 +16,17 @@ static class CinematicSkinsVerification
   void Reject(Action action,string text){try{action();}catch(InvalidDataException){checks.Add(text);return;}throw new InvalidDataException(text);}
   var catalog=CinematicSkinCatalog.All;Check(catalog.Count>=50&&catalog.Count(s=>s.Weapon=="Melee")>=10,"Recovered gun and knife catalogs are available");
   Check(catalog.Select(s=>s.Key).Distinct().Count()==catalog.Count,"Catalog skin identities are unique");
+  var stock=new CinematicSkin("old-stock","Melee","Fan","Level 3","Standard",true){NativeMeleeTuple=("FAN","LV3","STANDARD")};
+  var prepared=stock with{Key="melee:0011223344556677",ThirdPerson=false};
+  var otherLevel=stock with{Key="level-one",NativeMeleeTuple=("FAN","LV1","STANDARD")};
+  var otherColor=stock with{Key="blue",NativeMeleeTuple=("FAN","LV3","BLUE")};
+  var legacy=stock with{Key="legacy-family-only",NativeMeleeTuple=null};
+  var merged=CinematicSkinCatalog.IndexRows([stock,otherLevel,otherColor,legacy,prepared]);
+  Check(merged.Rows.Count==4&&merged.Rows.Any(r=>r.Key==prepared.Key&&r.ThirdPerson)&&
+   merged.Aliases.GetValueOrDefault(stock.Key)==prepared.Key&&merged.Aliases.GetValueOrDefault(prepared.Key[6..])==prepared.Key&&
+   merged.ThirdPersonFallbacks.GetValueOrDefault(prepared.Key)==stock.Key,"Exact recorded tuples select the prepared appearance and retain the bundled third-person model");
+  Check(new[]{otherLevel.Key,otherColor.Key,legacy.Key}.All(k=>merged.Rows.Any(r=>r.Key==k)&&!merged.Aliases.ContainsKey(k)),
+   "Melee upgrades, chromas and incomplete legacy identities stay distinct");
   var knife=catalog.First(s=>s.Weapon=="Melee");var rifle=catalog.First(s=>s.Weapon=="AK");var options=new[]{knife,rifle};
   var frame=new ReplayFrame(460000,new(0,0,0,0,0,0,103),17,59,true,false,"verification",Equipment:"Melee",Player:0);
   Check(ReferenceEquals(CinematicSkins.Apply(frame,0,null,options),frame),"No override preserves the original frame instance");
@@ -38,6 +49,11 @@ static class CinematicSkinsVerification
   project.SkinOverrides=selections;var reopened=CineProjectStore.Parse(CineProjectStore.Serialize(project));Check(reopened.SkinOverrides!.SequenceEqual(selections!),"Player and weapon skin choices survive project save/reopen");
   reopened.SkinOverrides=[new(0,"Melee","unavailable")];var missing=CineProjectStore.Parse(CineProjectStore.Serialize(reopened));Check(missing.SkinOverrides![0].CosmeticKey=="unavailable","Unavailable saved choice is retained instead of silently deleted");
   project.SkinOverrides=null;Check(CineProjectStore.Serialize(project).SequenceEqual(before),"Clearing skin choices restores original project bytes");
+  var captured=new ActorSettings {Weapon="Melee",Skin=knife.Key,EquipmentChanges=[new(100,"AK"),new(200,"Melee",knife.Key)]};
+  var replacement=catalog.First(s=>s.Weapon=="Melee"&&s.Key!=knife.Key).Key;
+  var edited=captured with{SkinOverrides=CinematicSkins.Set(null,0,"Melee",replacement)};
+  Check(edited.EquippedAt(200).Skin==replacement&&edited.EquippedAt(100).Skin is null&&
+   (edited with{SkinOverrides=null}).EquippedAt(200).Skin==knife.Key,"Actor skin follows recorded weapon switches and restores the original");
   var player=0;List<CineSkinOverride>? stored=null;var edits=0;CinematicSkinPanel? panel=null;
   panel=new(()=>player,()=>"Player "+player,()=>stored,(weapon,key)=>{stored=CinematicSkins.Set(stored,player,weapon,key);edits++;panel?.Sync();},()=>{stored=null;edits++;panel?.Sync();});
   panel.Sync();Check(edits==0,"Constructing and refreshing picker does not edit the project");
@@ -54,6 +70,8 @@ static class CinematicSkinsVerification
   var term=catalog.First(s=>s.Name.Length>3).Name[..4].ToUpperInvariant();searchBox.Text=term;Check(Rows().Length>0&&Rows().All(r=>r.Row.Name.Contains(term,StringComparison.OrdinalIgnoreCase)||CinematicSkins.WeaponName(r.Row.Weapon).Contains(term,StringComparison.OrdinalIgnoreCase)||catalog.Any(s=>s.Weapon==r.Row.Weapon&&s.Name==r.Row.Name&&s.Variant.Contains(term,StringComparison.OrdinalIgnoreCase))),"Search filters the browser, ignoring case");
   searchBox.Text=CinematicSkins.WeaponName(rifle.Weapon);Check(Rows().Any(r=>r.Row.Weapon==rifle.Weapon&&r.Row.Key is not null)&&Rows().Where(r=>r.Row.Key is not null).All(r=>r.Row.Weapon==rifle.Weapon||r.Row.Name.Contains(CinematicSkins.WeaponName(rifle.Weapon),StringComparison.OrdinalIgnoreCase)),"Search finds a weapon's skins by weapon name");
   searchBox.Text="zzznomatchzzz";Check(Rows().Length==0&&listPanel.Children.OfType<TextBlock>().Any(t=>t.Text==CinematicSkinPanel.NoMatches),"A search with no matches says so");searchBox.Text="";Check(Rows().Length==skinGroups.Length+weaponCodes.Length,"Clearing the search restores the full list");
+  all.OfType<Button>().Single(e=>e.Name=="CinematicSkinKnives").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+  Check(Rows().All(r=>r.Row.Weapon=="Melee")&&Rows().Length>1,"Knives shortcut filters directly to melee choices");
   void FilterWeapon(string? code)=>weaponBox.SelectedItem=weaponBox.Items.Cast<CinematicSkinPanel.WeaponChoice>().First(w=>code is null?w.Code.Length==0:w.Code==code);
   FilterWeapon("Melee");Check(Rows().All(r=>r.Row.Weapon=="Melee")&&Rows().Length==skinGroups.Count(g=>g.Key.Weapon=="Melee")+1,"Weapon filter shows only that weapon");FilterWeapon(null);Check(Rows().Length==skinGroups.Length+weaponCodes.Length,"All weapons shows every group");
   Check(edits==0,"Searching and filtering do not edit the project");

@@ -47,6 +47,18 @@ sealed partial class GpuReplayViewport : Grid
  TaskCompletionSource<DeepFrame>? requestedDeep;FrameDepth deepExportDepth;int deepSupersample=1;int deepFramebuffer,deepTexture,deepDepth,deepWidth,deepHeight;FrameDepth deepFormat;
  ReplayFrame? exportFrame;CompositionSettings? exportComposition;Model3D? exportViewmodel;double exportViewmodelFov;bool exportInspection;float? exportLayer;
  bool exportIncludesFirstPersonOverlay;
+ int exportTargetWidth,exportTargetHeight;bool exportGpuDownsample;
+ sealed record RasterSubframe(ReplayFrame Frame,CompositionSettings Composition,Model3D? Viewmodel,double ViewmodelFov,bool IncludeFirstPerson);
+ sealed class RasterMotionBlurJob(IReadOnlyList<RasterSubframe> subframes,int width,int height,int supersample,FrameDepth depth)
+ {
+  public IReadOnlyList<RasterSubframe> Subframes=>subframes;
+  public int Width=>width;public int Height=>height;public int Supersample=>supersample;public FrameDepth Depth=>depth;
+  public TaskCompletionSource<byte[]>? BgraResult {get;}=depth==FrameDepth.Display8?new(TaskCreationOptions.RunContinuationsAsynchronously):null;
+  public TaskCompletionSource<DeepFrame>? DeepResult {get;}=depth==FrameDepth.Display8?null:new(TaskCreationOptions.RunContinuationsAsynchronously);
+  public void Cancel(){BgraResult?.TrySetCanceled();DeepResult?.TrySetCanceled();}
+  public void Error(Exception error){BgraResult?.TrySetException(error);DeepResult?.TrySetException(error);}
+ }
+ RasterMotionBlurJob? requestedMotionBlur;
  // Look tools: auto exposure adapts across live frames while playing (snaps when paused) and across exported sequence frames at the
  // sequence frame duration (stills snap), so exports are deterministic. Focus aids are drawn in the live viewport only.
  readonly AutoExposureState liveExposure=new();readonly Stopwatch liveExposureClock=Stopwatch.StartNew();double liveExposureLast;AutoExposureState? exportExposure;double exportFrameSeconds;
@@ -99,9 +111,21 @@ sealed partial class GpuReplayViewport : Grid
  internal static byte[] DownsampleBgra(byte[] big,int width,int height,int ss)=>Downsample(big,width,height,ss);
  static byte[] Downsample(byte[] big,int width,int height,int ss)
  {
-  var result=new byte[width*height*4];var bw=width*ss;var n=ss*ss;
-  for(var y=0;y<height;y++)for(var x=0;x<width;x++)for(var c=0;c<4;c++)
-  {var sum=0;for(var yy=0;yy<ss;yy++)for(var xx=0;xx<ss;xx++)sum+=big[((y*ss+yy)*bw+(x*ss+xx))*4+c];result[(y*width+x)*4+c]=(byte)((sum+n/2)/n);}
+  var result=new byte[width*height*4];var bw=width*ss;var n=ss*ss;var half=n/2;
+  Parallel.For(0,height,y=>
+  {
+   var rowBase=y*width*4;var sy0=y*ss;
+   for(var x=0;x<width;x++)
+   {
+    int b=0,g=0,r=0,a=0;var sx0=x*ss;
+    for(var yy=0;yy<ss;yy++)
+    {
+     var row=((sy0+yy)*bw+sx0)*4;
+     for(var xx=0;xx<ss;xx++,row+=4){b+=big[row];g+=big[row+1];r+=big[row+2];a+=big[row+3];}
+    }
+    var o=rowBase+x*4;result[o]=(byte)((b+half)/n);result[o+1]=(byte)((g+half)/n);result[o+2]=(byte)((r+half)/n);result[o+3]=(byte)((a+half)/n);
+   }
+  });
   return result;
  }
  internal static int MsaaSamples=>int.TryParse(Environment.GetEnvironmentVariable("MVM_GPU_MSAA"),out var n)?Math.Clamp(n,0,8):4;
@@ -115,6 +139,7 @@ sealed partial class GpuReplayViewport : Grid
  internal int SourceNormalWorldModels=>renderer.SourceNormalWorldModels;
  internal SourceLighting.Light? SourceLight=>renderer.SourceLight;
  internal bool SourceSunEnabled=>renderer.SourceSunEnabled;
+ internal int LastRecordedMapProps=>renderer.LastRecordedMapProps;
  internal bool SourceShadowsEnabled=>renderer.SourceShadowsEnabled;
  internal bool SourceMraEnabled=>renderer.SourceMraEnabled;
  internal bool SourceFogEnabled=>renderer.SourceFogEnabled;
@@ -170,7 +195,7 @@ sealed partial class GpuReplayViewport : Grid
  internal int LastShotTracersDrawn=>renderer.LastShotTracersDrawn;
  internal int LastShotImpactsDrawn=>renderer.LastShotImpactsDrawn;
  internal int LastPovShotMuzzlesDrawn=>renderer.LastPovShotMuzzlesDrawn;
- internal void SetCampaths(IReadOnlyList<CameraShot> shots,string activeShotId,int selectedKeyIndex){renderer.SetCampaths(shots,activeShotId,selectedKeyIndex);Invalidate();}
+ internal void SetCampaths(IReadOnlyList<CameraShot> shots,string activeShotId,int selectedKeyIndex){if(renderer.SetCampaths(shots,activeShotId,selectedKeyIndex))Invalidate();}
  internal int LastSecondActorPoseIndex=>renderer.LastSecondActorPoseIndex;
  internal Point3D? LastSecondActorRoot=>renderer.LastSecondActorRoot;
  internal int LastWorldModelsDrawn=>renderer.LastWorldModelsDrawn;
@@ -203,8 +228,11 @@ sealed partial class GpuReplayViewport : Grid
  }
  internal double ViewmodelFov=>viewmodelCamera.FieldOfView;
  internal Model3D? ViewmodelContent=>viewmodelVisual.Content;
- sealed class TraceJob(ReplayFrame frame,int width,int height,int samples,Action<int>? progress,CompositionSettings composition,Model3D? model,double modelFov,FrameDepth depth=FrameDepth.Display8,bool transparentSky=false)
- {public FrameDepth Depth=>depth;public bool TransparentSky=>transparentSky;public TaskCompletionSource<DeepFrame>? DeepResult {get;}=depth==FrameDepth.Display8?null:new(TaskCreationOptions.RunContinuationsAsynchronously);
+ sealed record TraceSubframe(ReplayFrame Frame,CompositionSettings Composition,Model3D? Model,double ModelFov,int Samples);
+ sealed class TraceJob(ReplayFrame frame,int width,int height,int samples,Action<int>? progress,CompositionSettings composition,Model3D? model,double modelFov,FrameDepth depth=FrameDepth.Display8,bool transparentSky=false,bool skipPreflight=false,TraceSubframe[]? subframes=null)
+ {public FrameDepth Depth=>depth;public bool TransparentSky=>transparentSky;public bool SkipPreflight=>skipPreflight;public TraceSubframe[]? Subframes=>subframes;
+  public int SubframeIndex,SubframeSamplesDone;
+  public TaskCompletionSource<DeepFrame>? DeepResult {get;}=depth==FrameDepth.Display8?null:new(TaskCreationOptions.RunContinuationsAsynchronously);
   public void Cancel(){Result.TrySetCanceled();DeepResult?.TrySetCanceled();}public void Error(Exception error){Result.TrySetException(error);DeepResult?.TrySetException(error);}
   public ReplayFrame Frame=>frame;public CompositionSettings Composition=>composition;public Model3D? Model=>model;public double ModelFov=>modelFov;public int Width=>width;public int Height=>height;public int Samples=>samples;public Action<int>? Progress=>progress;public bool Started,ValidatedOutput;public TaskCompletionSource<byte[]> Result {get;}=new(TaskCreationOptions.RunContinuationsAsynchronously);}
  TraceJob? traceJob;
@@ -232,20 +260,62 @@ sealed partial class GpuReplayViewport : Grid
  internal void StopViewportTrace(bool clear=true){var had=viewportTrace is not null;viewportTrace=null;if(clear&&had){renderer.SetTracePreview(null,0,0);Invalidate();}}
  internal static bool PathTraceExports=>RenderSettings.PathTraced;
  internal static int ExportSamples=>RenderSettings.Samples;
- internal Task<byte[]> CapturePathTracedFrameAsync(ReplayFrame frame,int width,int height,int samples,Action<int>? progress=null,bool? viewmodel=null,CompositionSettings? composition=null)
+ internal Task<byte[]> CapturePathTracedFrameAsync(ReplayFrame frame,int width,int height,int samples,Action<int>? progress=null,bool? viewmodel=null,CompositionSettings? composition=null,bool skipPreflight=false)
  {
   if(stopped||failed)throw new InvalidOperationException("Path tracing requires a live GPU preview.");
   if(width is <16 or >3840||height is <16 or >2160||samples is <1 or >65536)throw new ArgumentOutOfRangeException(nameof(width),"Unsupported path trace settings.");
   if(traceJob is not null||tracePasses is not null)throw new InvalidOperationException("A path-traced frame is already pending.");
-  return StartTraceJob(frame,width,height,samples,progress,viewmodel,composition,FrameDepth.Display8,false).Result.Task;
+  return StartTraceJob(frame,width,height,samples,progress,viewmodel,composition,FrameDepth.Display8,false,skipPreflight).Result.Task;
  }
- TraceJob StartTraceJob(ReplayFrame frame,int width,int height,int samples,Action<int>? progress,bool? viewmodel,CompositionSettings? composition,FrameDepth depth,bool transparentSky)
+ TraceJob StartTraceJob(ReplayFrame frame,int width,int height,int samples,Action<int>? progress,bool? viewmodel,CompositionSettings? composition,FrameDepth depth,bool transparentSky,bool skipPreflight=false)
  {
-  StopViewportTrace();SetReplayFrame(frame);if(failed)throw new InvalidOperationException("GPU replay pose sampling failed before tracing.");var settings=(composition??RenderSettings.CompositionAt(frame.TimeMs)) with{};settings.Validate();var model=(viewmodel??!authoredCamera)&&Environment.GetEnvironmentVariable("MVM_RENDER_NO_VIEWMODEL")!="1"?viewmodelVisual.Content:null;var job=new TraceJob(frame,width,height,samples,progress,settings,model,viewmodelCamera.FieldOfView,depth,transparentSky);traceJob=job;Invalidate();return job;
+  StopViewportTrace();var includeVm=viewmodel??!authoredCamera;var (model,vmFov)=SampleViewmodelForExport(frame,includeVm);if(failed)throw new InvalidOperationException("GPU replay pose sampling failed before tracing.");var settings=(composition??RenderSettings.CompositionAt(frame.TimeMs)) with{};settings.Validate();var traceModel=includeVm&&Environment.GetEnvironmentVariable("MVM_RENDER_NO_VIEWMODEL")!="1"?model:null;var job=new TraceJob(frame,width,height,samples,progress,settings,traceModel,vmFov,depth,transparentSky,skipPreflight);traceJob=job;Invalidate();return job;
+ }
+ // True GPU-accumulated path-traced motion blur: traces all subframes into one linear GPU accumulation buffer,
+ // then runs the denoiser, resolve, readback and display grade ONCE per output frame.
+ internal async Task<byte[]> CapturePathTracedMotionBlurAsync(ReplayFrame centerFrame,CompositionSettings centerComposition,IReadOnlyList<(ReplayFrame Frame,CompositionSettings Composition)> subframes,int width,int height,int samplesPerSubframe,CancellationToken cancellation,Action<int>? progress=null,bool skipPreflight=false)
+ {
+  if(stopped||failed)throw new InvalidOperationException("Path tracing requires a live GPU preview.");
+  if(width is <16 or >3840||height is <16 or >2160||samplesPerSubframe is <1 or >65536||subframes.Count==0)throw new ArgumentOutOfRangeException(nameof(width),"Unsupported path trace settings.");
+  if(traceJob is not null||tracePasses is not null)throw new InvalidOperationException("A path-traced frame is already pending.");
+  cancellation.ThrowIfCancellationRequested();
+  var job=StartMotionBlurTraceJob(centerFrame,centerComposition,subframes,width,height,samplesPerSubframe,progress,FrameDepth.Display8,false,skipPreflight);
+  try{return await job.Result.Task.WaitAsync(cancellation);}catch(OperationCanceledException){if(ReferenceEquals(traceJob,job))CancelTrace();throw;}
+ }
+ internal async Task<DeepFrame> CaptureDeepPathTracedMotionBlurAsync(ReplayFrame centerFrame,CompositionSettings centerComposition,IReadOnlyList<(ReplayFrame Frame,CompositionSettings Composition)> subframes,int width,int height,FrameDepth depth,int samplesPerSubframe,CancellationToken cancellation,Action<int>? progress=null,bool transparentSky=false,bool skipPreflight=false)
+ {
+  if(depth==FrameDepth.Display8)throw new ArgumentOutOfRangeException(nameof(depth));
+  if(stopped||failed)throw new InvalidOperationException("Path tracing requires a live GPU preview.");
+  if(width is <16 or >3840||height is <16 or >2160||samplesPerSubframe is <1 or >65536||subframes.Count==0)throw new ArgumentOutOfRangeException(nameof(width),"Unsupported path trace settings.");
+  if(traceJob is not null||tracePasses is not null)throw new InvalidOperationException("A path-traced frame is already pending.");
+  cancellation.ThrowIfCancellationRequested();
+  var job=StartMotionBlurTraceJob(centerFrame,centerComposition,subframes,width,height,samplesPerSubframe,progress,depth,transparentSky,skipPreflight);
+  try{return await job.DeepResult!.Task.WaitAsync(cancellation);}catch(OperationCanceledException){if(ReferenceEquals(traceJob,job))CancelTrace();throw;}
+ }
+ TraceJob StartMotionBlurTraceJob(ReplayFrame centerFrame,CompositionSettings centerComposition,IReadOnlyList<(ReplayFrame Frame,CompositionSettings Composition)> subframes,int width,int height,int samplesPerSubframe,Action<int>? progress,FrameDepth depth,bool transparentSky,bool skipPreflight)
+ {
+  StopViewportTrace();
+  var noVm=Environment.GetEnvironmentVariable("MVM_RENDER_NO_VIEWMODEL")=="1";
+  var prepared=new TraceSubframe[subframes.Count];
+  var totalSamples=0;
+  for(var i=0;i<subframes.Count;i++)
+  {
+   var (sf,sc)=subframes[i];
+   var sCopy=sc with{};sCopy.Validate();
+   var includeVm=sf.FirstPersonWeapon&&!authoredCamera;
+   var (model,vmFov)=SampleViewmodelForExport(sf,includeVm);
+   if(failed)throw new InvalidOperationException("GPU replay pose sampling failed before tracing.");
+   prepared[i]=new(sf,sCopy,includeVm&&!noVm?model:null,vmFov,samplesPerSubframe);
+   totalSamples+=samplesPerSubframe;
+  }
+  current=centerFrame;
+  var cSettings=centerComposition with{};cSettings.Validate();
+  var job=new TraceJob(centerFrame,width,height,totalSamples,progress,cSettings,prepared[0].Model,prepared[0].ModelFov,depth,transparentSky,skipPreflight,prepared);
+  traceJob=job;Invalidate();return job;
  }
  // Deep export frame (16-bit display or scene-linear HDR) through the same raster or path-traced export path as the 8-bit frames.
  // transparentSky applies to path tracing only (sky coverage alpha); raster deep frames are opaque.
- internal async Task<DeepFrame> CaptureDeepFrameAsync(ReplayFrame frame,int width,int height,FrameDepth depth,CancellationToken cancellation,bool? includeFirstPersonOverlay=null,Action<int>? sampleProgress=null,CompositionSettings? composition=null,bool transparentSky=false)
+ internal async Task<DeepFrame> CaptureDeepFrameAsync(ReplayFrame frame,int width,int height,FrameDepth depth,CancellationToken cancellation,bool? includeFirstPersonOverlay=null,Action<int>? sampleProgress=null,CompositionSettings? composition=null,bool transparentSky=false,int? samplesOverride=null,bool skipPreflight=false)
  {
   if(depth==FrameDepth.Display8)throw new ArgumentOutOfRangeException(nameof(depth),"8-bit frames use CaptureExportFrameAsync.");
   if(!profileGpuViewmodel||stopped||failed)throw new InvalidOperationException("GPU export requires a live GPU preview with MVM_PROFILE_GPU_VIEWMODEL=1.");
@@ -253,15 +323,17 @@ sealed partial class GpuReplayViewport : Grid
   cancellation.ThrowIfCancellationRequested();
   if(PathTraceExports)
   {
-   if(width>3840||ExportSamples is <1 or >65536)throw new ArgumentOutOfRangeException(nameof(width),"Unsupported path trace settings.");if(traceJob is not null||tracePasses is not null)throw new InvalidOperationException("A path-traced frame is already pending.");
-   var job=StartTraceJob(frame,width,height,ExportSamples,sampleProgress,includeFirstPersonOverlay??!authoredCamera,composition,depth,transparentSky);
+   var traceSamples=samplesOverride??ExportSamples;
+   if(width>3840||traceSamples is <1 or >65536)throw new ArgumentOutOfRangeException(nameof(width),"Unsupported path trace settings.");if(traceJob is not null||tracePasses is not null)throw new InvalidOperationException("A path-traced frame is already pending.");
+   var job=StartTraceJob(frame,width,height,traceSamples,sampleProgress,includeFirstPersonOverlay??!authoredCamera,composition,depth,transparentSky,skipPreflight);
    try{return await job.DeepResult!.Task.WaitAsync(cancellation);}catch(OperationCanceledException){if(ReferenceEquals(traceJob,job))CancelTrace();throw;}
   }
-  if(requestedExport is not null||requestedDeep is not null)throw new InvalidOperationException("A GPU export frame is already pending.");
-  SetReplayFrame(frame);if(failed)throw new InvalidOperationException("GPU replay pose sampling failed.");
+  if(requestedExport is not null||requestedDeep is not null||requestedMotionBlur is not null)throw new InvalidOperationException("A GPU export frame is already pending.");
+  var includeFp=includeFirstPersonOverlay??!authoredCamera;
+  var (vmModel,vmFov)=SampleViewmodelForExport(frame,includeFp);if(failed)throw new InvalidOperationException("GPU replay pose sampling failed.");
   var request=new TaskCompletionSource<DeepFrame>(TaskCreationOptions.RunContinuationsAsynchronously);var ss=ExportSupersample;
-  exportWidth=width*ss;exportHeight=height*ss;exportFrame=frame;exportComposition=(composition??RenderSettings.CompositionAt(frame.TimeMs)) with{};exportComposition.Validate();exportViewmodel=viewmodelVisual.Content;exportViewmodelFov=viewmodelCamera.FieldOfView;
-  exportInspection=false;exportIncludesFirstPersonOverlay=includeFirstPersonOverlay??!authoredCamera;deepExportDepth=depth;deepSupersample=ss;requestedDeep=request;Invalidate();
+  exportWidth=width*ss;exportHeight=height*ss;exportFrame=frame;exportComposition=(composition??RenderSettings.CompositionAt(frame.TimeMs)) with{};exportComposition.Validate();exportViewmodel=vmModel;exportViewmodelFov=vmFov;
+  exportInspection=false;exportIncludesFirstPersonOverlay=includeFp;deepExportDepth=depth;deepSupersample=ss;requestedDeep=request;Invalidate();
   try
   {
    // The render callback already box-reduced the supersampled frame during readback.
@@ -271,13 +343,69 @@ sealed partial class GpuReplayViewport : Grid
   }
   catch{if(ReferenceEquals(requestedDeep,request))requestedDeep=null;throw;}
  }
- internal async Task<byte[]> CaptureExportFrameAsync(ReplayFrame frame,int width,int height,CancellationToken cancellation,bool? includeFirstPersonOverlay=null,Action<int>? sampleProgress=null,CompositionSettings? composition=null)
+ internal async Task<byte[]> CaptureExportFrameAsync(ReplayFrame frame,int width,int height,CancellationToken cancellation,bool? includeFirstPersonOverlay=null,Action<int>? sampleProgress=null,CompositionSettings? composition=null,int? samplesOverride=null,bool skipPreflight=false)
  {
   if(!profileGpuViewmodel||stopped||failed)throw new InvalidOperationException("GPU viewmodel export requires a live GPU preview with MVM_PROFILE_GPU_VIEWMODEL=1.");
   if(width is <320 or >4096||height is <240 or >2160)throw new ArgumentOutOfRangeException(nameof(width),"Unsupported export dimensions.");
   cancellation.ThrowIfCancellationRequested();
-  if(PathTraceExports){var traced=CapturePathTracedFrameAsync(frame,width,height,ExportSamples,sampleProgress,includeFirstPersonOverlay??!authoredCamera,composition);try{return await traced.WaitAsync(cancellation);}catch(OperationCanceledException){if(ReferenceEquals(traceJob?.Result.Task,traced))CancelTrace();throw;}}
+  if(PathTraceExports){var traced=CapturePathTracedFrameAsync(frame,width,height,samplesOverride??ExportSamples,sampleProgress,includeFirstPersonOverlay??!authoredCamera,composition,skipPreflight);try{return await traced.WaitAsync(cancellation);}catch(OperationCanceledException){if(ReferenceEquals(traceJob?.Result.Task,traced))CancelTrace();throw;}}
   return await CaptureRasterFrameAsync(frame,width,height,cancellation,includeFirstPersonOverlay,composition);
+ }
+ // Single-callback GPU linear-light motion blur for Fast (raster) renders: renders and accumulates all subframes on the GPU,
+ // then performs ONE readback and ONE film pass per output frame.
+ internal async Task<byte[]> CaptureRasterMotionBlurAsync(ReplayFrame centerFrame,CompositionSettings centerComposition,IReadOnlyList<(ReplayFrame Frame,CompositionSettings Composition)> subframes,int width,int height,CancellationToken cancellation)
+ {
+  if(stopped||failed||!profileGpuViewmodel)throw new InvalidOperationException("A raster render requires a live GPU viewport.");
+  if(requestedExport is not null||requestedDeep is not null||requestedMotionBlur is not null)throw new InvalidOperationException("A GPU export frame is already pending.");
+  if(subframes.Count==0)throw new ArgumentOutOfRangeException(nameof(subframes));
+  cancellation.ThrowIfCancellationRequested();
+  var prepared=PrepareRasterSubframes(subframes);
+  current=centerFrame;
+  var ss=subframes.Count>=4&&Environment.GetEnvironmentVariable("MVM_GPU_EXPORT_SSAA") is null?1:ExportSupersample;
+  var job=new RasterMotionBlurJob(prepared,width,height,ss,FrameDepth.Display8);
+  requestedMotionBlur=job;Invalidate();
+  var settings=centerComposition with{};settings.Validate();
+  try
+  {
+   var pixels=await job.BgraResult!.Task.WaitAsync(cancellation);
+   return settings.HasFinishEffects?CompositionProcessor.ApplyFilm(pixels,width,height,settings,centerFrame.TimeMs):pixels;
+  }
+  catch{if(ReferenceEquals(requestedMotionBlur,job))requestedMotionBlur=null;throw;}
+ }
+ internal async Task<DeepFrame> CaptureDeepRasterMotionBlurAsync(ReplayFrame centerFrame,CompositionSettings centerComposition,IReadOnlyList<(ReplayFrame Frame,CompositionSettings Composition)> subframes,int width,int height,FrameDepth depth,CancellationToken cancellation)
+ {
+  if(depth==FrameDepth.Display8)throw new ArgumentOutOfRangeException(nameof(depth));
+  if(stopped||failed||!profileGpuViewmodel)throw new InvalidOperationException("A raster render requires a live GPU viewport.");
+  if(requestedExport is not null||requestedDeep is not null||requestedMotionBlur is not null)throw new InvalidOperationException("A GPU export frame is already pending.");
+  if(subframes.Count==0)throw new ArgumentOutOfRangeException(nameof(subframes));
+  cancellation.ThrowIfCancellationRequested();
+  var prepared=PrepareRasterSubframes(subframes);
+  current=centerFrame;
+  var ss=subframes.Count>=4&&Environment.GetEnvironmentVariable("MVM_GPU_EXPORT_SSAA") is null?1:ExportSupersample;
+  var job=new RasterMotionBlurJob(prepared,width,height,ss,depth);
+  requestedMotionBlur=job;Invalidate();
+  var settings=centerComposition with{};settings.Validate();
+  try
+  {
+   var f=await job.DeepResult!.Task.WaitAsync(cancellation);
+   if(f.Rgba16 is { } d){for(var i=3;i<d.Length;i+=4)d[i]=65535;return DeepFrame.Display(settings.HasFinishEffects?CompositionProcessor.ApplyFilm(d,width,height,settings,centerFrame.TimeMs):d,width,height);}
+   var l=f.Linear!;for(var i=3;i<l.Length;i+=4)l[i]=1;return DeepFrame.SceneLinear(l,width,height);
+  }
+  catch{if(ReferenceEquals(requestedMotionBlur,job))requestedMotionBlur=null;throw;}
+ }
+ RasterSubframe[] PrepareRasterSubframes(IReadOnlyList<(ReplayFrame Frame,CompositionSettings Composition)> subframes)
+ {
+  var list=new RasterSubframe[subframes.Count];
+  for(var i=0;i<subframes.Count;i++)
+  {
+   var (sf,sc)=subframes[i];
+   var copy=sc with{};copy.Validate();
+   var includeFp=sf.FirstPersonWeapon&&!authoredCamera;
+   var (vm,vmFov)=SampleViewmodelForExport(sf,includeFp);
+   if(failed)throw new InvalidOperationException("GPU replay pose sampling failed.");
+   list[i]=new(sf,copy,vm,vmFov,includeFp);
+  }
+  return list;
  }
  internal async Task<byte[]> CapturePreviewFrameAsync(ReplayFrame frame,RenderPreviewRequest request,CancellationToken cancellation,Action<int>? progress=null)
  {
@@ -319,16 +447,19 @@ sealed partial class GpuReplayViewport : Grid
  async Task<byte[]> CaptureRasterFrameAsync(ReplayFrame frame,int width,int height,CancellationToken cancellation,bool? includeFirstPersonOverlay,CompositionSettings? composition,float? layerBackground=null,PhotographicPlate? photographicPlate=null)
  {
   if(stopped||failed||!profileGpuViewmodel)throw new InvalidOperationException("A raster preview requires a live GPU viewport.");
-  if(requestedExport is not null||requestedDeep is not null)throw new InvalidOperationException("A GPU export frame is already pending.");
+  if(requestedExport is not null||requestedDeep is not null||requestedMotionBlur is not null)throw new InvalidOperationException("A GPU export frame is already pending.");
   cancellation.ThrowIfCancellationRequested();
-  SetReplayFrame(frame);
+  var includeFp=includeFirstPersonOverlay??!authoredCamera;
+  var (vmModel,vmFov)=SampleViewmodelForExport(frame,includeFp);
   if(failed)throw new InvalidOperationException("GPU replay pose sampling failed.");
   var request=new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
-  var ss=ExportSupersample;requestedExport=request;exportWidth=width*ss;exportHeight=height*ss;exportSupersample=ss;
-  exportFrame=frame;exportComposition=(composition??RenderSettings.CompositionAt(frame.TimeMs)) with{};exportComposition.Validate();exportViewmodel=viewmodelVisual.Content;exportViewmodelFov=viewmodelCamera.FieldOfView;
-  exportInspection=false;exportLayer=layerBackground;exportPhotographicPlate=photographicPlate;exportIncludesFirstPersonOverlay=includeFirstPersonOverlay??!authoredCamera;Invalidate();
+  var ss=ExportSupersample;requestedExport=request;exportWidth=width*ss;exportHeight=height*ss;exportSupersample=ss;exportTargetWidth=width;exportTargetHeight=height;
+  exportGpuDownsample=ss==2&&layerBackground is null;
+  exportFrame=frame;exportComposition=(composition??RenderSettings.CompositionAt(frame.TimeMs)) with{};exportComposition.Validate();exportViewmodel=vmModel;exportViewmodelFov=vmFov;
+  exportInspection=false;exportLayer=layerBackground;exportPhotographicPlate=photographicPlate;exportIncludesFirstPersonOverlay=includeFp;Invalidate();
   var settings=exportComposition;
-  try{var pixels=await request.Task.WaitAsync(cancellation);pixels=ss>1?Downsample(pixels,width,height,ss):pixels;return settings is {HasFinishEffects:true}?CompositionProcessor.ApplyFilm(pixels,width,height,settings,frame.TimeMs):pixels;}
+  var cpuDownsample=ss>1&&!exportGpuDownsample;
+  try{var pixels=await request.Task.WaitAsync(cancellation);pixels=cpuDownsample?Downsample(pixels,width,height,ss):pixels;return settings is {HasFinishEffects:true}?CompositionProcessor.ApplyFilm(pixels,width,height,settings,frame.TimeMs):pixels;}
   catch{if(ReferenceEquals(requestedExport,request))requestedExport=null;throw;}
   finally{if(ReferenceEquals(exportPhotographicPlate,photographicPlate))exportPhotographicPlate=null;}
  }
@@ -336,11 +467,11 @@ sealed partial class GpuReplayViewport : Grid
  // scene context. It must never change or masquerade as the displayed replay pose.
  internal async Task<byte[]> CaptureAuthoredViewmodelInspectionAsync(ReplayFrame context,Model3D authoredModel,double viewmodelFov,int width,int height,CancellationToken cancellation,CompositionSettings? composition=null)
  {
-  if(stopped||failed||!profileGpuViewmodel||TraceBusy||requestedExport is not null)throw new InvalidOperationException("Authored asset inspection requires an idle GPU viewport.");
+  if(stopped||failed||!profileGpuViewmodel||TraceBusy||requestedExport is not null||requestedMotionBlur is not null)throw new InvalidOperationException("Authored asset inspection requires an idle GPU viewport.");
   if(!authoredModel.IsFrozen||width<=0||height<=0||!double.IsFinite(viewmodelFov)||viewmodelFov<=0||viewmodelFov>=180)throw new ArgumentException("Authored inspection needs a frozen model and valid projection.");
   cancellation.ThrowIfCancellationRequested();var settings=(composition??RenderSettings.CompositionAt(context.TimeMs)) with{};settings.Validate();
   var request=new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);var ss=ExportSupersample;
-  exportWidth=checked(width*ss);exportHeight=checked(height*ss);exportSupersample=ss;exportFrame=context;exportComposition=settings;exportViewmodel=authoredModel;exportViewmodelFov=viewmodelFov;exportIncludesFirstPersonOverlay=true;exportInspection=true;exportLayer=null;requestedExport=request;Invalidate();
+  exportWidth=checked(width*ss);exportHeight=checked(height*ss);exportSupersample=ss;exportTargetWidth=width;exportTargetHeight=height;exportGpuDownsample=false;exportFrame=context;exportComposition=settings;exportViewmodel=authoredModel;exportViewmodelFov=viewmodelFov;exportIncludesFirstPersonOverlay=true;exportInspection=true;exportLayer=null;requestedExport=request;Invalidate();
   try{var pixels=await request.Task.WaitAsync(cancellation);return ss>1?Downsample(pixels,width,height,ss):pixels;}
   finally{if(ReferenceEquals(requestedExport,request))requestedExport=null;exportInspection=false;}
  }
@@ -416,6 +547,32 @@ sealed partial class GpuReplayViewport : Grid
  }
 
  public void EnablePresentationMarker(){marker.Background=new SolidColorBrush(Color.FromRgb(0,80,160));marker.Visibility=Visibility.Visible;}
+ (Model3D? Model,double Fov) SampleViewmodelForExport(ReplayFrame frame,bool includeFirstPerson)
+ {
+  if(stopped||failed)return(null,viewmodelCamera.FieldOfView);
+  try
+  {
+   current=frame;
+   var fov=!profileFreezeViewmodel||viewmodelVisual.Content is null?GeneralPovWeapon.ViewmodelFov(frame):viewmodelCamera.FieldOfView;
+   viewmodelCamera.FieldOfView=fov;
+   if(!includeFirstPerson||authoredCamera||!frame.FirstPersonWeapon){ViewmodelAssetSequence=null;return(null,fov);}
+   if(profileFreezeViewmodel&&viewmodelVisual.Content is { } frozen)return(frozen,fov);
+   Model3D? content;
+   var firing=scene.ReplayAnimation?.IsFiring(frame.TimeMs)??false;
+   if(frame.AnimationRule==GeneralPovWeapon.Rule){content=GeneralPovWeapon.Sample(frame,scene);ViewmodelAssetSequence=GeneralPovWeapon.SequenceName(frame);}
+   else if(!frame.Reconstructed&&frame.Equipment.StartsWith("AK",StringComparison.Ordinal)&&scene.ReplayAk is not null){content=scene.ReplayAk.Sample(frame.TimeMs);ViewmodelAssetSequence=scene.ReplayAk.SequenceName(frame.TimeMs);}
+   else if(!frame.Reconstructed&&frame.Equipment.StartsWith("BasePistol",StringComparison.Ordinal)&&scene.ReplayBasePistol is not null){content=scene.ReplayBasePistol.Sample(frame.TimeMs);ViewmodelAssetSequence=scene.ReplayBasePistol.SequenceName(frame.TimeMs);}
+   else if(frame.Reconstructed&&scene.ReplayReconstruction is not null&&scene.ReplayAnimation is not null){content=scene.ReplayReconstruction.Sample(frame,scene.ReplayAnimation,scene.ReplayAdditive!);ViewmodelAssetSequence=scene.ReplayReconstruction.SequenceName(frame);}
+   else if(scene.ReplayAnimation is null){content=null;ViewmodelAssetSequence=null;}
+   else{content=firing?scene.ReplayAnimation.Sample(frame.TimeMs):scene.ReplayAdditive!.Sample(frame.TimeMs);ViewmodelAssetSequence=firing?scene.ReplayAnimation.SequenceName(frame.TimeMs):scene.ReplayAdditive!.SequenceName(frame.TimeMs);}
+   if(frame.Feel is not null)content=PovFeelModels.For(frame,content);
+   viewmodelVisual.Content=content;
+   return(content,fov);
+  }
+  // Report a bad authored cosmetic to the export that requested it. The GL surface is still usable.
+  catch(InvalidDataException)when(frame.AuthoredCosmeticKey is not null){throw;}
+  catch(Exception error){Fail(error);return(null,viewmodelCamera.FieldOfView);}
+ }
  public void SetReplayFrame(ReplayFrame frame)
  {
   if(stopped||failed)return;
@@ -428,7 +585,15 @@ sealed partial class GpuReplayViewport : Grid
    {
     var firing=scene.ReplayAnimation?.IsFiring(frame.TimeMs)??false;
     if(frame.AnimationRule==GeneralPovWeapon.Rule)
-    {viewmodelVisual.Content=GeneralPovWeapon.Sample(frame,scene);ViewmodelAssetSequence=GeneralPovWeapon.SequenceName(frame);}
+    {
+     try{viewmodelVisual.Content=GeneralPovWeapon.Sample(frame,scene);ViewmodelAssetSequence=GeneralPovWeapon.SequenceName(frame);}
+     catch(InvalidDataException error)when(frame.AuthoredCosmeticKey is not null)
+     {
+      viewmodelVisual.Content=null;
+      ViewmodelAssetSequence=null;
+      System.Diagnostics.Trace.WriteLine($"Unable to pose {frame.AuthoredCosmeticKey} at {frame.TimeMs} ms: {error.Message}");
+     }
+    }
     else if(!frame.Reconstructed&&frame.Equipment.StartsWith("AK",StringComparison.Ordinal)&&scene.ReplayAk is not null)
     {viewmodelVisual.Content=scene.ReplayAk.Sample(frame.TimeMs);ViewmodelAssetSequence=scene.ReplayAk.SequenceName(frame.TimeMs);}
     else if(!frame.Reconstructed&&frame.Equipment.StartsWith("BasePistol",StringComparison.Ordinal)&&scene.ReplayBasePistol is not null)
@@ -475,7 +640,8 @@ sealed partial class GpuReplayViewport : Grid
    // A readback (thumbnail, screenshot) captures what the viewport shows, including the traced image.
    var tracedView=traceJob is null&&tracePasses is null&&DisplayMode==ViewportDisplayMode.Rendered&&viewportTrace is {HasImage:true}&&!presentationProbe;
      var waitingFirstTrace=DisplayMode==ViewportDisplayMode.Rendered&&viewportTrace is {Started:true,HasImage:false}&&retainedRasterWidth==width&&retainedRasterHeight==height;
-    var drawLive=(traceJob is null&&tracePasses is null&&!waitingFirstTrace||requestedReadback is not null||requestedExport is not null||requestedDeep is not null||presentationProbe)&&!tracedView;
+    var offlineExport=traceJob is not null||tracePasses is not null||requestedMotionBlur is not null||requestedExport is not null||requestedDeep is not null;
+    var drawLive=(!offlineExport&&!waitingFirstTrace||requestedReadback is not null||presentationProbe)&&!tracedView;
    if(tracedView){GL.Viewport(0,0,width,height);GL.ClearColor(0,0,0,1);GL.Clear(ClearBufferMask.ColorBufferBit|ClearBufferMask.DepthBufferBit);renderer.DrawTracePreview(width,height);if(FocusAid>0&&viewportTrace is { } shown)renderer.DrawFocusAid(width,height,FocusAid,shown.Frame.Camera,shown.Composition,true,RenderSettings.ExportWidth);}
    if(drawLive)
    {
@@ -528,10 +694,45 @@ sealed partial class GpuReplayViewport : Grid
      if(exportLayer is null&&exportGunDrawn)renderer.ApplyRasterViewmodelLens(exportWidth,exportHeight,frame.Camera,exportSettings,forExport:true);
      if(exportLayer is null){renderer.ApplyComposition(exportWidth,exportHeight,exportSettings,new LookFrame(frame.TimeMs,null,exportSun),null,grid=>ExportExposure(AutoExposureMath.TargetEv(AutoExposureMath.MeteredLog2(grid),exportSettings.AutoExposureCompensation),exportSettings),exportSupersample);LastExportExposureEv=exportSettings.AutoExposure?renderer.LastAutoExposureEv:null;renderer.DrawScreenEffects(frame,exportWidth,exportHeight);}
      GL.ReadBuffer(ReadBufferMode.ColorAttachment0);
-     export.TrySetResult(renderer.ReadbackBgra(exportWidth,exportHeight));
+     export.TrySetResult(exportGpuDownsample?renderer.BlitDownsampleBgra(exportFramebuffer,exportWidth,exportHeight,exportTargetWidth,exportTargetHeight):renderer.ReadbackBgra(exportWidth,exportHeight));
     }
     catch(Exception error){export.TrySetException(error);throw;}
     finally{GL.BindFramebuffer(FramebufferTarget.Framebuffer,priorFramebuffer);GL.Viewport(0,0,width,height);}
+   }
+   if(requestedMotionBlur is { } mbJob)
+   {
+    requestedMotionBlur=null;GL.GetInteger(GetPName.FramebufferBinding,out var priorFramebuffer);
+    var linear=mbJob.Depth==FrameDepth.SceneLinear;var isDeep=mbJob.Depth!=FrameDepth.Display8;
+    var rw=mbJob.Width*mbJob.Supersample;var rh=mbJob.Height*mbJob.Supersample;
+    try
+    {
+     renderer.BeginRasterMotionBlur(mbJob.Width,mbJob.Height,mbJob.Depth);
+     if(isDeep)EnsureDeepFramebuffer(rw,rh,mbJob.Depth);else EnsureExportFramebuffer(rw,rh);
+     var srcFbo=isDeep?deepFramebuffer:exportFramebuffer;
+     for(var s=0;s<mbJob.Subframes.Count;s++)
+     {
+      var sf=mbJob.Subframes[s];
+      GL.BindFramebuffer(FramebufferTarget.Framebuffer,srcFbo);
+      renderer.HdrOutput=linear;renderer.DeepDisplayOutput=mbJob.Depth==FrameDepth.Display16;
+      renderer.Draw(sf.Frame,rw,rh,sf.Composition);
+      renderer.DrawShotEffects(sf.Frame);renderer.DrawNativeVfx(sf.Frame);
+      renderer.ApplyRasterLens(rw,rh,sf.Frame.Camera,sf.Composition,sf.Frame.TimeMs,forExport:true,depth:mbJob.Depth);
+      var sun=linear?null:renderer.ProbeWorldSun(sf.Frame.Camera,sf.Composition,rw,rh);LastExportWorldSun=sun;
+      var gunDrawn=sf.IncludeFirstPerson&&sf.Frame.FirstPersonWeapon&&renderer.DrawViewmodel(sf.Viewmodel,sf.ViewmodelFov,rw,rh,sf.Frame.Camera);
+      if(gunDrawn&&!linear)sun=renderer.SunPastViewmodel(sun,rw,rh);LastExportSun=sun;
+      if(sf.IncludeFirstPerson&&sf.Frame.FirstPersonWeapon){renderer.DrawPovShotEffects(sf.Frame,sf.ViewmodelFov,rw,rh,sf.Viewmodel);renderer.DrawPovHandVfx(sf.Frame,sf.ViewmodelFov,rw,rh,sf.Viewmodel);}
+      if(sf.IncludeFirstPerson)renderer.DrawPovNativeVfx(sf.Frame,rw,rh);
+      if(gunDrawn)renderer.ApplyRasterViewmodelLens(rw,rh,sf.Frame.Camera,sf.Composition,forExport:true,depth:mbJob.Depth);
+      if(!linear){renderer.ApplyComposition(rw,rh,sf.Composition,new LookFrame(sf.Frame.TimeMs,null,sun),null,grid=>ExportExposure(AutoExposureMath.TargetEv(AutoExposureMath.MeteredLog2(grid),sf.Composition.AutoExposureCompensation),sf.Composition),mbJob.Supersample,deep:mbJob.Depth==FrameDepth.Display16);LastExportExposureEv=sf.Composition.AutoExposure?renderer.LastAutoExposureEv:null;}
+      renderer.DrawScreenEffects(sf.Frame,rw,rh);
+      renderer.HdrOutput=false;renderer.DeepDisplayOutput=false;
+      renderer.AccumulateRasterSubframe(srcFbo,rw,rh,mbJob.Width,mbJob.Height,mbJob.Depth);
+     }
+     if(mbJob.BgraResult is { } br)br.TrySetResult(renderer.ResolveRasterMotionBlurBgra(mbJob.Width,mbJob.Height,mbJob.Subframes.Count));
+     else mbJob.DeepResult!.TrySetResult(renderer.ResolveRasterMotionBlurDeep(mbJob.Width,mbJob.Height,mbJob.Subframes.Count,mbJob.Depth));
+    }
+    catch(Exception error){mbJob.Error(error);throw;}
+    finally{renderer.HdrOutput=false;renderer.DeepDisplayOutput=false;GL.BindFramebuffer(FramebufferTarget.Framebuffer,priorFramebuffer);GL.Viewport(0,0,width,height);}
    }
    if(requestedDeep is { } deepRequest)
    {
@@ -561,19 +762,50 @@ sealed partial class GpuReplayViewport : Grid
    {
     try
     {
-     if(!job.Started){renderer.BeginTrace(job.Width,job.Height);renderer.SetTraceDynamics(job.Frame,job.Model,job.ModelFov,job.Composition);job.Started=true;}
-     var budget=Stopwatch.StartNew();
-     while(renderer.TraceSamplesDone<job.Samples&&!renderer.TraceConverged&&budget.ElapsedMilliseconds<30)
+     var multi=job.Subframes is {Length:>1};
+     if(!job.Started)
      {
-      if(!renderer.TraceSample(job.Frame,composition:job.Composition))break;// its program is still compiling: poll again next frame
-      // Exercise the actual format/readback and the full-size 8-bit CPU finish before
-      // spending the remaining sample budget. A valid dark camera is still accepted.
-      if(!job.ValidatedOutput&&renderer.TraceSamplesDone>0){ValidateTraceJobOutput(job);job.ValidatedOutput=true;}
+      renderer.BeginTrace(job.Width,job.Height,forceFixedSampling:multi);
+      if(!multi)renderer.SetTraceDynamics(job.Frame,job.Model,job.ModelFov,job.Composition);
+      job.Started=true;
      }
-     job.Progress?.Invoke(renderer.TraceSamplesDone);
-     if((renderer.TraceSamplesDone>=job.Samples||renderer.TraceConverged)&&job.DeepResult is { } deepResult){traceJob=null;frameTraceMetrics=renderer.TraceMetrics;deepResult.TrySetResult(FinishDeep(job));Dispatcher.BeginInvoke(new Action(Invalidate),System.Windows.Threading.DispatcherPriority.Background);}
-     else if(renderer.TraceSamplesDone>=job.Samples||renderer.TraceConverged){traceJob=null;frameTraceMetrics=renderer.TraceMetrics;var finished=FinishTraced(job.Frame,job.Composition,renderer.ResolveTrace(job.Composition),job.Width,job.Height,false);job.Result.TrySetResult(finished);Dispatcher.BeginInvoke(new Action(Invalidate),System.Windows.Threading.DispatcherPriority.Background);}
-     else Dispatcher.BeginInvoke(new Action(Invalidate),System.Windows.Threading.DispatcherPriority.Background);// a nested InvalidateVisual does not schedule another callback
+     var budget=Stopwatch.StartNew();
+     if(multi)
+     {
+      var subs=job.Subframes!;
+      while(job.SubframeIndex<subs.Length&&!renderer.TraceConverged&&budget.ElapsedMilliseconds<85)
+      {
+       var sf=subs[job.SubframeIndex];
+       if(job.SubframeSamplesDone==0)
+       {
+        renderer.SetTraceDynamics(sf.Frame,sf.Model,sf.ModelFov,sf.Composition);
+        if(job.SubframeIndex>0&&renderer.SkyDomeLoaded)renderer.RefreshTraceSkyDome(sf.Frame.Camera,measureCoverage:false);
+       }
+       if(!renderer.TraceSample(sf.Frame,composition:sf.Composition,measureSkyCoverage:!job.SkipPreflight&&job.SubframeIndex==0))break;
+       job.SubframeSamplesDone++;
+       if(!job.SkipPreflight&&!job.ValidatedOutput&&renderer.TraceSamplesDone>0){ValidateTraceJobOutput(job);job.ValidatedOutput=true;}
+       if(job.SubframeSamplesDone>=sf.Samples){job.SubframeIndex++;job.SubframeSamplesDone=0;}
+      }
+      job.Progress?.Invoke(renderer.TraceSamplesDone);
+      var done=job.SubframeIndex>=subs.Length||renderer.TraceConverged;
+      if(done&&job.DeepResult is { } deepResult){traceJob=null;frameTraceMetrics=renderer.TraceMetrics;deepResult.TrySetResult(FinishDeep(job));Dispatcher.BeginInvoke(new Action(Invalidate),System.Windows.Threading.DispatcherPriority.Input);}
+      else if(done){traceJob=null;frameTraceMetrics=renderer.TraceMetrics;var finished=FinishTraced(job.Frame,job.Composition,renderer.ResolveTrace(job.Composition),job.Width,job.Height,false);job.Result.TrySetResult(finished);Dispatcher.BeginInvoke(new Action(Invalidate),System.Windows.Threading.DispatcherPriority.Input);}
+      else Dispatcher.BeginInvoke(new Action(Invalidate),System.Windows.Threading.DispatcherPriority.Input);
+     }
+     else
+     {
+      while(renderer.TraceSamplesDone<job.Samples&&!renderer.TraceConverged&&budget.ElapsedMilliseconds<85)
+      {
+       if(!renderer.TraceSample(job.Frame,composition:job.Composition,measureSkyCoverage:!job.SkipPreflight))break;// its program is still compiling: poll again next frame
+       // Exercise the actual format/readback and the full-size 8-bit CPU finish before
+       // spending the remaining sample budget. A valid dark camera is still accepted.
+       if(!job.SkipPreflight&&!job.ValidatedOutput&&renderer.TraceSamplesDone>0){ValidateTraceJobOutput(job);job.ValidatedOutput=true;}
+      }
+      job.Progress?.Invoke(renderer.TraceSamplesDone);
+      if((renderer.TraceSamplesDone>=job.Samples||renderer.TraceConverged)&&job.DeepResult is { } deepResult){traceJob=null;frameTraceMetrics=renderer.TraceMetrics;deepResult.TrySetResult(FinishDeep(job));Dispatcher.BeginInvoke(new Action(Invalidate),System.Windows.Threading.DispatcherPriority.Input);}
+      else if(renderer.TraceSamplesDone>=job.Samples||renderer.TraceConverged){traceJob=null;frameTraceMetrics=renderer.TraceMetrics;var finished=FinishTraced(job.Frame,job.Composition,renderer.ResolveTrace(job.Composition),job.Width,job.Height,false);job.Result.TrySetResult(finished);Dispatcher.BeginInvoke(new Action(Invalidate),System.Windows.Threading.DispatcherPriority.Input);}
+      else Dispatcher.BeginInvoke(new Action(Invalidate),System.Windows.Threading.DispatcherPriority.Input);// a nested InvalidateVisual does not schedule another callback
+     }
     }
     catch(Exception error){traceJob=null;job.Error(error);}
    }
@@ -638,11 +870,11 @@ sealed partial class GpuReplayViewport : Grid
  }
  void Fail(Exception error)
  {
-  if(failed)return;failed=true;requestedPasses?.Result.TrySetException(error);requestedPasses=null;AbandonTracePasses(error);traceJob?.Error(error);traceJob=null;requestedExport?.TrySetException(error);requestedExport=null;requestedDeep?.TrySetException(error);requestedDeep=null;requestedReadback?.TrySetException(error);requestedReadback=null;Dispatcher.BeginInvoke(()=>Failed?.Invoke(error));
+  if(failed)return;failed=true;requestedPasses?.Result.TrySetException(error);requestedPasses=null;AbandonTracePasses(error);traceJob?.Error(error);traceJob=null;requestedExport?.TrySetException(error);requestedExport=null;requestedMotionBlur?.Error(error);requestedMotionBlur=null;requestedDeep?.TrySetException(error);requestedDeep=null;requestedReadback?.TrySetException(error);requestedReadback=null;Dispatcher.BeginInvoke(()=>Failed?.Invoke(error));
  }
  internal void FailForDiagnostic()=>Fail(new InvalidOperationException("Diagnostic GPU surface failure"));
  public void Stop()
  {
-  if(stopped)return;stopped=true;requestedPasses?.Result.TrySetCanceled();requestedPasses=null;AbandonTracePasses(null);traceJob?.Cancel();traceJob=null;requestedExport?.TrySetCanceled();requestedExport=null;requestedDeep?.TrySetCanceled();requestedDeep=null;requestedReadback?.TrySetCanceled();requestedReadback=null;gl.Render-=OnRender;ScreenMedia.FrameDecoded-=OnScreenDecoded;if(gl is IDisposable disposable)disposable.Dispose();
+  if(stopped)return;stopped=true;requestedPasses?.Result.TrySetCanceled();requestedPasses=null;AbandonTracePasses(null);traceJob?.Cancel();traceJob=null;requestedExport?.TrySetCanceled();requestedExport=null;requestedMotionBlur?.Cancel();requestedMotionBlur=null;requestedDeep?.TrySetCanceled();requestedDeep=null;requestedReadback?.TrySetCanceled();requestedReadback=null;gl.Render-=OnRender;ScreenMedia.FrameDecoded-=OnScreenDecoded;if(gl is IDisposable disposable)disposable.Dispose();
  }
 }

@@ -9,12 +9,12 @@ sealed partial class GpuWorldRenderer
  readonly List<CampathLine> campathLines=[];int campathProgram,campathVao,campathVbo;bool campathUpload=true;
  int? campathSignature;
  internal int LastCampathLinesDrawn {get;private set;}
- internal void SetCampaths(IReadOnlyList<CameraShot> shots,string activeShotId,int selectedKey)
+ internal bool SetCampaths(IReadOnlyList<CameraShot> shots,string activeShotId,int selectedKey)
  {
   var hash=new HashCode();hash.Add(activeShotId);hash.Add(selectedKey);
   foreach(var shot in shots.Take(64)){hash.Add(shot.Id);hash.Add(shot.Interpolation);hash.Add(shot.BoneAttachment);foreach(var k in shot.Keys){hash.Add(k.TimeMs);hash.Add(k.X);hash.Add(k.Y);hash.Add(k.Z);hash.Add(k.Yaw);hash.Add(k.Pitch);hash.Add(k.Roll);hash.Add(k.Fov);hash.Add(k.Cut);}}
-  var signature=hash.ToHashCode();if(campathSignature==signature)return;campathSignature=signature;
-  campathLines.Clear();campathLines.AddRange(BuildCampathLines(shots,activeShotId,selectedKey));campathUpload=true;
+  var signature=hash.ToHashCode();if(campathSignature==signature)return false;campathSignature=signature;
+  campathLines.Clear();campathLines.AddRange(BuildCampathLines(shots,activeShotId,selectedKey));campathUpload=true;return true;
  }
  internal static IReadOnlyList<CampathLine> BuildCampathLines(IReadOnlyList<CameraShot> shots,string activeShotId,int selectedKey)
  {

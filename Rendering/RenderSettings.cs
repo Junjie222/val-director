@@ -47,6 +47,11 @@ static class RenderSettings
  public static int Rate {get;set;}
  public static string? CustomFrameRate {get;set;}
  public static double Speed {get;set;}=1;
+ static int motionBlurSamples=MotionBlurSettings.DefaultSamples;
+ static double shutterAngle=MotionBlurSettings.DefaultShutterDeg;
+ public static int MotionBlurSamples {get=>motionBlurSamples;set{MotionBlurSettings.Validate(value,shutterAngle);motionBlurSamples=value;}}
+ public static double ShutterAngle {get=>shutterAngle;set{MotionBlurSettings.Validate(motionBlurSamples,value);shutterAngle=value;}}
+ public static bool MotionBlurSplitSamples {get;set;}=true;
  // Speed ramps for work-area renders (TimeCurve.cs); while active they replace Speed. Null or all 1x = off.
  internal static TimeCurvePoint[]? TimeCurve {get;set;}
  // Frozen moments for work-area renders (FrozenMoment.cs).

@@ -288,7 +288,7 @@ sealed partial class GpuWorldRenderer
       if(kind==1.0&&matAlpha(t,b)<mats[t.w].info.y)continue;
       if(kind==4.0||kind>=5.0)continue;// Short-lived particles do not cast opaque shadows.
       if(kind==2.0&&!uGlassShadows)continue;// game bake: translucent glass casts no static shadow
-      if(kind==2.0){Mat m=mats[t.w];vec2 uv=triUv(t,b);if(m.info.w>0.5)uv.y=1.0-uv.y;vec4 tex=textureLod(sampler2D(m.albedo),uv,0.0);float a=tex.a*m.color.a;T*=mix(vec3(1.0),srgbLin0(tex.rgb*m.color.rgb),a);continue;}
+      if(kind==2.0){Mat m=mats[t.w];vec2 uv=triUv(t,b);if(m.info.w>0.5)uv.y=1.0-uv.y;vec4 tex=textureLod(sampler2D(m.albedo),uv,0.0);float a=tex.a*m.color.a;T*=mix(vec3(1.0),((m.emit.w==4.0||m.emit.w==5.0)?srgbLin0(tex.rgb)*m.color.rgb:srgbLin0(tex.rgb*m.color.rgb)),a);continue;}
       return vec3(0.0);}}
     else{stack[sp++]=first;stack[sp++]=first+1;}
    }
@@ -305,7 +305,7 @@ sealed partial class GpuWorldRenderer
       if(kind==1.0&&matAlpha(t,b)<mats[t.w].info.y)continue;
       if(kind==4.0||kind>=5.0)continue;
       if(kind==2.0&&!uGlassShadows)continue;
-      if(kind==2.0){Mat m=mats[t.w];vec2 uv=triUv(t,b);if(m.info.w>0.5)uv.y=1.0-uv.y;vec4 tex=textureLod(sampler2D(m.albedo),uv,0.0);float a=tex.a*m.color.a;T*=mix(vec3(1.0),srgbLin0(tex.rgb*m.color.rgb),a);continue;}
+      if(kind==2.0){Mat m=mats[t.w];vec2 uv=triUv(t,b);if(m.info.w>0.5)uv.y=1.0-uv.y;vec4 tex=textureLod(sampler2D(m.albedo),uv,0.0);float a=tex.a*m.color.a;T*=mix(vec3(1.0),((m.emit.w==4.0||m.emit.w==5.0)?srgbLin0(tex.rgb)*m.color.rgb:srgbLin0(tex.rgb*m.color.rgb)),a);continue;}
       return vec3(0.0);}
     }else{
      #ifdef MVM_WIDE_BVH
@@ -358,7 +358,7 @@ sealed partial class GpuWorldRenderer
       if(kind==1.0&&matAlpha(t,b)<mats[t.w].info.y)continue;
       if(kind==4.0||kind>=5.0)continue;
       if(kind==2.0&&!uGlassShadows)continue;
-      if(kind==2.0){Mat m=mats[t.w];vec2 uv=triUv(t,b);if(m.info.w>0.5)uv.y=1.0-uv.y;vec4 tex=textureLod(sampler2D(m.albedo),uv,0.0);float a=tex.a*m.color.a;T*=mix(vec3(1.0),srgbLin0(tex.rgb*m.color.rgb),a);continue;}
+      if(kind==2.0){Mat m=mats[t.w];vec2 uv=triUv(t,b);if(m.info.w>0.5)uv.y=1.0-uv.y;vec4 tex=textureLod(sampler2D(m.albedo),uv,0.0);float a=tex.a*m.color.a;T*=mix(vec3(1.0),((m.emit.w==4.0||m.emit.w==5.0)?srgbLin0(tex.rgb)*m.color.rgb:srgbLin0(tex.rgb*m.color.rgb)),a);continue;}
       return vec3(0.0);}continue;}
     Node l=nodes[descriptor*2],r=nodes[descriptor*2+1];float tl,tr;bool hl=box(o,inv,l.a.xyz,l.b.xyz,tmax,tl),hr=box(o,inv,r.a.xyz,r.b.xyz,tmax,tr);
     // With glass shadows disabled the result is binary, so the nearer blocker
@@ -574,7 +574,7 @@ sealed partial class GpuWorldRenderer
     // the edge glow past the dissolve front is added; covered hits shade as the opaque body below.
     if(GATE_FX78&&m.info.x==8.0){float v=textureLod(sampler2D(m.emask),uv*m.info.y,0.0).r*m.color.a;float a=clamp(v,0.0,1.0);float edge=v>0.0?clamp(1.0-(v-1.0)*(-m.emit.w),0.0,1.0):0.0;vec3 add=through*m.emit.rgb*edge*a*uEmissiveScale;if(bounce==0)primaryAdditive+=add;else radiance+=add;PASS_FX(add)
      if(rnd()>=a){o=p+d*0.02;bounce--;glassPasses++;if(glassPasses>=64)break;continue;}}
-    vec4 tex=(m.info.x>=5.0&&m.info.x<7.5)?nativeParticleTex(tr,bc):textureLod(sampler2D(m.albedo),uv,0.0);vec3 base=(m.info.x>=5.0&&m.info.x<7.5)?tex.rgb*m.emit.rgb:uDebugGrey&&bounce==0?vec3(0.214):srgbLin(tex.rgb*m.color.rgb);
+    vec4 tex=(m.info.x>=5.0&&m.info.x<7.5)?nativeParticleTex(tr,bc):textureLod(sampler2D(m.albedo),uv,0.0);vec3 base=(m.info.x>=5.0&&m.info.x<7.5)?tex.rgb*m.emit.rgb:uDebugGrey&&bounce==0?vec3(0.214):(m.emit.w==4.0||m.emit.w==5.0)?srgbLin(tex.rgb)*m.color.rgb:srgbLin(tex.rgb*m.color.rgb);
     if(m.info.x==6.0){vec3 add=through*base*clamp(tex.a*m.color.a,0.0,1.0)*uEmissiveScale;if(bounce==0)primaryAdditive+=max(vec3(0.0),fog(add,p)-fog(vec3(0.0),p));else radiance+=add;PASS_FX(max(vec3(0.0),fog(add,p)-fog(vec3(0.0),p)))o=p+d*0.02;bounce--;glassPasses++;if(glassPasses>=64)break;continue;}
     if(!hitSet){firstHit=p;hitSet=true;}
     // Camera-visible world surfaces, and the map seen in the white-world floor coat (MVM_WHITE_REFLECT_TRACE_FIX_OFF=1: camera hits only).
@@ -592,8 +592,9 @@ sealed partial class GpuWorldRenderer
     if(GATE_WAVE&&bounce==0&&!(m.info.x>=5.0&&m.info.x<7.5)){vec2 cw=colourWave(p);whiteWave=cw.x;base=mix(base,vec3(dot(base,vec3(0.2126,0.7152,0.0722))),cw.x);radiance+=through*uWaveGlowColor*cw.y*0.6;}
     if(m.info.x==4.0||m.info.x==5.0){PASS_HIT(ns)radiance+=through*base*uEmissiveScale;break;}
     // Recovered emissive parameters: 1 alpha mask x Emissive Mult, 2 unlit x HDR DiffuseColor, 3 constant colour.
-    vec3 emission=m.emit.w==2.0?srgbLin(tex.rgb)*m.emit.rgb:m.emit.w==1.0?base*textureLod(sampler2D(m.emask),uv,0.0).r*m.emit.rgb:m.emit.w==3.0?m.emit.rgb:vec3(0.0);
+    vec3 emission=m.emit.w==2.0?srgbLin(tex.rgb)*m.emit.rgb:m.emit.w==1.0?base*textureLod(sampler2D(m.emask),uv,0.0).r*m.emit.rgb:(m.emit.w==3.0||m.emit.w==4.0)?m.emit.rgb:m.emit.w==5.0?srgbLin(textureLod(sampler2D(m.emask),uv,0.0).rgb)*m.emit.rgb:vec3(0.0);
     if(whiteHere&&m.emit.w==2.0)emission=mix(emission,vec3(1.0),uWhiteWorldAmount);
+    if(m.info.x==2.0&&(m.emit.w==4.0||m.emit.w==5.0))emission*=clamp(tex.a*m.color.a,0.0,1.0);
     radiance+=through*emission*uEmissiveScale;
     if(m.emit.w==2.0){PASS_HIT(ns)break;}
     if(m.info.x==3.0){PASS_HIT(ns)radiance+=through*base*uEmissiveScale;break;}
@@ -977,6 +978,8 @@ sealed partial class GpuWorldRenderer
   var kind=m.Emissive?(m.Blend?4f:3f):m.Blend||useAlpha&&m.SourceTranslucent?2f:useAlpha||!m.OpaqueAlpha&&m.Textured?1f:0f;var clip=useAlpha?m.Clip:.01f;
   var r=new List<float>(20);void H(long h){r.Add(BitConverter.Int32BitsToSingle((int)(h&0xffffffff)));r.Add(BitConverter.Int32BitsToSingle((int)(h>>32)));}
   var emit=name is { } en&&emissive.TryGetValue(en,out var er)?er:default;
+  // Modes 4/5 retain the linear diffuse tint and add uniform or explicitly masked emission.
+  if(m.SourceMeleeSurface)emit=(m.NativeEmission.X,m.NativeEmission.Y,m.NativeEmission.Z,m.SourceMeleeMask==0?4:5,m.SourceMeleeMask);
   if(m.NativeUniformEmission){emit=(m.NativeEmission.X,m.NativeEmission.Y,m.NativeEmission.Z,3,0);kind=m.NativeTerminalEmission?3:0;}
   // emit.w=-1 on a native particle (kinds 5/6 never read it as an emission mode): aux carries mesh vertex colour and -1-alpha.
   if(m.NativeParticle){emit=(m.NativeEmission.X,m.NativeEmission.Y,m.NativeEmission.Z,m.NativeVertexColor?-1:0,0);kind=m.NativeAdditive?6:5;}
@@ -997,7 +1000,7 @@ sealed partial class GpuWorldRenderer
   if(m.NativeOpaqueTextureEmission){emit=(m.NativeEmission.X,m.NativeEmission.Y,m.NativeEmission.Z,2,0);kind=0;}
   H(Handle(albedo==0?whiteTexture:albedo));H(Handle(m.NormalMapped?m.NormalTexture:0));H(Handle(m.MraTexture));H(Handle(emit.Mask));
   if(fx is not null){r.AddRange([fx.Base.X*fx.ColorMultiply,fx.Base.Y*fx.ColorMultiply,fx.Base.Z*fx.ColorMultiply,fx.AlphaMultiply,kind,clip,1,m.FlipV?1:0,emit.R,emit.G,emit.B,fx.AlphaPower]);return r.ToArray();}
-  r.AddRange([m.NativeUniformEmission?0:m.R,m.NativeUniformEmission?0:m.G,m.NativeUniformEmission?0:m.B,m.A,kind,clip,doubleSided?1:0,m.FlipV?1:0,emit.R,emit.G,emit.B,emit.Mode]);if(emit.Mode>0)TraceEmissiveMaterials++;return r.ToArray();
+  r.AddRange([m.NativeUniformEmission?0:m.R,m.NativeUniformEmission?0:m.G,m.NativeUniformEmission?0:m.B,m.A,kind,clip,doubleSided?1:0,m.FlipV?1:0,emit.R,emit.G,emit.B,emit.Mode]);if(emit.Mode>0&&(!m.SourceMeleeSurface||m.NativeEmission.LengthSquared()>0))TraceEmissiveMaterials++;return r.ToArray();
  }
  static void Sub<T>(int buffer,int offsetBytes,T[] data) where T:struct{GL.BindBuffer(BufferTarget.ShaderStorageBuffer,buffer);GL.BufferSubData(BufferTarget.ShaderStorageBuffer,(IntPtr)offsetBytes,data.Length*System.Runtime.InteropServices.Marshal.SizeOf<T>(),data);}
  // Dynamic geometry for one traced frame: world-space vertices (12 floats, lightmap row -1) + local indices + material.
@@ -1205,9 +1208,11 @@ sealed partial class GpuWorldRenderer
  }
  static double TraceSunAngle()=>double.TryParse(Environment.GetEnvironmentVariable("MVM_TRACE_SUN_ANGLE"),System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var a)?a:0.5357;
  public int TraceSamplesDone {get;private set;}
- public void BeginTrace(int width,int height)
+ bool traceForceFixedSampling;
+ public void BeginTrace(int width,int height,bool forceFixedSampling=false)
  {
   if(width<=0||height<=0)throw new ArgumentOutOfRangeException(nameof(width));
+  traceForceFixedSampling=forceFixedSampling;
    CancelTraceChunks();traceOutputReadbacks.Clear();traceReadbackStage="resolve";
   DrainTraceSampleQuery();var prepareClock=Stopwatch.StartNew();traceDispatches=traceSynchronizations=0;traceDynamicMs=traceSamplingMs=traceGpuSamplingMs=traceSynchronizationMs=traceResolveMs=0;traceAdaptiveSampling=false;tracePassAovs=false;TraceConverged=false;tracePixelSamples=traceConvergedPixels=0;traceMinPixelSamples=traceMaxPixelSamples=0;
   traceInteractive=false;traceShaftMapMs=traceOneTimeMs=0;var oneTimeClock=Stopwatch.StartNew();var cold=traceProgram==0;
@@ -1240,9 +1245,9 @@ sealed partial class GpuWorldRenderer
  }
   // Offline exports keep the full-sample path. The live viewport uses StepTraceSample, which yields between bands.
  // False while the sample's program is still compiling in the background: nothing was traced and the caller retries on a later frame.
- public bool TraceSample(ReplayFrame frame,int maxBounces=5,CompositionSettings? composition=null)
-   =>TraceSampleCore(frame,maxBounces,composition,false);
-  bool TraceSampleCore(ReplayFrame frame,int maxBounces,CompositionSettings? composition,bool interactive)
+ public bool TraceSample(ReplayFrame frame,int maxBounces=5,CompositionSettings? composition=null,bool measureSkyCoverage=true)
+   =>TraceSampleCore(frame,maxBounces,composition,false,measureSkyCoverage);
+  bool TraceSampleCore(ReplayFrame frame,int maxBounces,CompositionSettings? composition,bool interactive,bool measureSkyCoverage=true)
  {
    if(interactive&&traceChunkFence!=IntPtr.Zero)
    {
@@ -1251,7 +1256,7 @@ sealed partial class GpuWorldRenderer
    }
   if(interactive)traceInteractive=true;var sampleClock=Stopwatch.StartNew();static double Env(string name,double fallback)=>double.TryParse(Environment.GetEnvironmentVariable(name),System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var v)?v:fallback;
   var lens=composition??RenderSettings.CompositionAt(frame.TimeMs);traceWhiteWorldAmount=lens.WhiteWorldAmount;
-  if(TraceSamplesDone==0){traceAdaptiveSampling=lens.AdaptiveSampling&&Environment.GetEnvironmentVariable("MVM_TRACE_ADAPTIVE_OFF")!="1";traceNoiseThreshold=double.TryParse(Environment.GetEnvironmentVariable("MVM_TRACE_NOISE"),System.Globalization.CultureInfo.InvariantCulture,out var noiseOverride)?noiseOverride:lens.NoiseThreshold;traceMinimumSamples=Math.Max(16,lens.MinimumSamples);}
+  if(TraceSamplesDone==0){traceAdaptiveSampling=!traceForceFixedSampling&&lens.AdaptiveSampling&&Environment.GetEnvironmentVariable("MVM_TRACE_ADAPTIVE_OFF")!="1";traceNoiseThreshold=double.TryParse(Environment.GetEnvironmentVariable("MVM_TRACE_NOISE"),System.Globalization.CultureInfo.InvariantCulture,out var noiseOverride)?noiseOverride:lens.NoiseThreshold;traceMinimumSamples=Math.Max(16,lens.MinimumSamples);}
    if(TraceConverged)return true;
   // A fixed render has no dependency on the adaptive estimator/reduction programs.
   if(traceAdaptiveSampling&&traceStatisticsProgram==0)traceStatisticsProgram=Program(TraceStatisticsShader);
@@ -1270,7 +1275,7 @@ sealed partial class GpuWorldRenderer
   var compileBefore=traceCompileMs;var variant=TraceVariant(variantKey,interactive);if(variant is null)return false;
   if(interactive){traceChunkVariant=variant;if(traceVariants.TryGetValue(variantKey,out var exact)&&ReferenceEquals(exact,variant))PrepareWideTraceVariant(variantKey);}
   traceVariantDefines=variant.Defines;var activeTraceProgram=variant.Program;
-  if(SkyDomeLoaded&&TraceSamplesDone==0&&traceChunkRow==0)DrawSkyDomeBackground(frame.Camera);
+  if(SkyDomeLoaded&&TraceSamplesDone==0&&traceChunkRow==0)DrawSkyDomeBackground(frame.Camera,measureSkyCoverage);
   GL.UseProgram(activeTraceProgram);int U(string n)=>TraceUniform(activeTraceProgram,n);
   GL.Uniform1(U("uWhiteWorldAmount"),(float)lens.WhiteWorldAmount);GL.Uniform1(U("uPlayersOver"),lens.WhiteWorldAmount>0&&lens.PlayerOverlap&&Environment.GetEnvironmentVariable("MVM_PLAYER_OVERLAP_OFF")!="1"?1:0);
   {var turf=FlowerBloom.TurfUniforms(FlowerBloom.Turf(BloomSettings(lens),frame.TimeMs));GL.Uniform1(U("uTurfCount"),turf.Count);GL.Uniform1(U("uTurfWorldMaterials"),worldMats);
@@ -1370,7 +1375,8 @@ sealed partial class GpuWorldRenderer
  // so the trace reads row uSize.y-1-y. The tracer fogs it with its own fog at that distance, like a surface hit.
  int skyDomeBgTex,skyDomeBgFbo,skyDomeBgDepth,skyDomeBgW,skyDomeBgH;
  internal int LastSkyDomeBackgroundPixels {get;private set;}
- void DrawSkyDomeBackground(CameraPose pose)
+ internal void RefreshTraceSkyDome(CameraPose pose,bool measureCoverage=false){if(SkyDomeLoaded)DrawSkyDomeBackground(pose,measureCoverage);}
+ void DrawSkyDomeBackground(CameraPose pose,bool measureCoverage=true)
  {
   if(skyDomeBgTex==0||skyDomeBgW!=traceW||skyDomeBgH!=traceH)
   {
@@ -1392,7 +1398,7 @@ sealed partial class GpuWorldRenderer
    GL.FramebufferRenderbuffer(FramebufferTarget.Framebuffer,FramebufferAttachment.DepthAttachment,RenderbufferTarget.Renderbuffer,skyDomeBgDepth);
    if(GL.CheckFramebufferStatus(FramebufferTarget.Framebuffer)!=FramebufferErrorCode.FramebufferComplete)throw new InvalidOperationException("Sky dome background target is incomplete.");
    GL.Viewport(0,0,traceW,traceH);GL.ClearColor(0,0,0,0);GL.Clear(ClearBufferMask.ColorBufferBit);if(Environment.GetEnvironmentVariable("MVM_SKY_DOME_OFF")!="1")DrawSkyDome(pose,traceW,traceH,2);
-   var rgba=new float[traceW*traceH*4];GL.ReadPixels(0,0,traceW,traceH,GlPixelFormat.Rgba,PixelType.Float,rgba);RequireTraceCommand("sky background readback");var covered=0;for(var i=3;i<rgba.Length;i+=4)if(rgba[i]>0)covered++;LastSkyDomeBackgroundPixels=covered;
+   if(measureCoverage){var rgba=new float[traceW*traceH*4];GL.ReadPixels(0,0,traceW,traceH,GlPixelFormat.Rgba,PixelType.Float,rgba);RequireTraceCommand("sky background readback");var covered=0;for(var i=3;i<rgba.Length;i+=4)if(rgba[i]>0)covered++;LastSkyDomeBackgroundPixels=covered;}
   }
   finally{GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer,previousDraw);GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer,previousRead);GL.Viewport(viewport[0],viewport[1],viewport[2],viewport[3]);}
  }

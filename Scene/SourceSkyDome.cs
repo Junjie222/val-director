@@ -17,8 +17,8 @@ static class SourceSkyDome
 {
  internal const int MaxTriangles=200_000;
  internal const double MaxCoordinateCm=300_000_000;
- internal sealed record Dome(IReadOnlyList<GeometryModel3D> Models,int Width,int Height,byte[] Bgra,(float R,float G,float B) Emission,int Triangles,string TextureSha256,Rect3D Bounds);
- sealed record Part(MapPack.LayerFile Mesh,MapPack.LayerFile Texture,(float R,float G,float B) Emission,int Triangles);
+ internal sealed record Dome(IReadOnlyList<GeometryModel3D> Models,int Width,int Height,byte[] Bgra,(float R,float G,float B) Emission,int Triangles,string TextureSha256,Rect3D Bounds,float? PanoramaTurns);
+ sealed record Part(MapPack.LayerFile Mesh,MapPack.LayerFile Texture,(float R,float G,float B) Emission,int Triangles,float? PanoramaTurns);
  // Existing callers intentionally keep the original base-dome result and metrics.
  internal static Dome Load(MapPack map)=>LoadPart(ReadPart(map,Specification(map)));
  internal static IReadOnlyList<Dome> LoadAll(MapPack map)
@@ -55,7 +55,14 @@ static class SourceSkyDome
   var mesh=File("mesh");var texture=File("texture");var e=spec.GetProperty("emissive_linear").EnumerateArray().Select(x=>x.GetDouble()).ToArray();
   if(e.Length!=3||!e.All(v=>double.IsFinite(v)&&v>=0&&v<=16))throw new InvalidDataException("Sky dome emissive multiplier is out of range.");
   var triangles=mesh.Int("triangles",-1);if(triangles is <1 or >MaxTriangles)throw new InvalidDataException("Sky dome triangle count is out of range.");
-  return new(mesh,texture,((float)e[0],(float)e[1],(float)e[2]),triangles);
+  float? panorama=null;
+  if(spec.TryGetProperty("panorama_turns",out var turns))
+  {
+   if(turns.ValueKind!=JsonValueKind.Number||!turns.TryGetSingle(out var value)||!float.IsFinite(value)||Math.Abs(value)>1)
+    throw new InvalidDataException("Sky panorama rotation must be within one turn.");
+   panorama=value;
+  }
+  return new(mesh,texture,((float)e[0],(float)e[1],(float)e[2]),triangles,panorama);
  }
  static Dome LoadPart(Part part)
  {
@@ -68,7 +75,7 @@ static class SourceSkyDome
   BitmapSource bitmap=frame.Format==PixelFormats.Bgra32?frame:new FormatConvertedBitmap(frame,PixelFormats.Bgra32,null,0);int w=bitmap.PixelWidth,h=bitmap.PixelHeight;
   if(w is <1 or >8192||h is <1 or >8192||w!=texture.Int("width",w)||h!=texture.Int("height",h))throw new InvalidDataException("Sky dome texture size changed.");
   var px=new byte[w*h*4];bitmap.CopyPixels(px,w*4,0);
-  return new(models,w,h,px,part.Emission,triangles,texture.Sha256,scene.Bounds);
+  return new(models,w,h,px,part.Emission,triangles,texture.Sha256,scene.Bounds,part.PanoramaTurns);
  }
 
  // A corner bounds every view-axis depth even when the camera is outside the dome.

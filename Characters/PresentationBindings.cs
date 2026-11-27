@@ -37,6 +37,7 @@ internal static class PresentationBindings
   {
    if(File.Exists(Path.Combine(CosmeticData.DataDirectory,"cosmetic-manifest.json")))GeneralPovWeapon.ConfigureCosmetics(CosmeticData.DataDirectory,CosmeticManifestSha256);
    if(CinematicSkinCatalog.CustomPack is { } pack)PovRigAnimation.LoadBundled().ConfigureCosmetics(pack.Directory,pack.Manifest.GetProperty("sha256").GetString()!,pack.Manifest.GetProperty("file").GetString()!,append:true);
+   PovRigAnimation.LoadBundled().ConfigureSourceMelees();
   }
   if(RecordedWeaponState.Available)
   {
@@ -70,7 +71,7 @@ internal static class PresentationBindings
  }
  internal static int Player(ReplayFrame frame)
  {
-  var match=MatchData.LoadBundled();return frame.PovCharacterGuid>0?match.IndexOfGuid(frame.PovCharacterGuid):frame.Player>=0?frame.Player:match.RecordingPlayer;
+  if(frame.ActorView is not null)return -1;var match=MatchData.LoadBundled();return frame.PovCharacterGuid>0?match.IndexOfGuid(frame.PovCharacterGuid):frame.Player>=0?frame.Player:match.RecordingPlayer;
  }
  internal static string EquipmentLabel(ReplayFrame frame)
  {

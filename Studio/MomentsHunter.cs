@@ -25,11 +25,12 @@ sealed partial class MomentsPanel
  }
  static ShotEvents? TryShots(){try{return ShotEvents.LoadBundled();}catch(Exception e) when(e is InvalidDataException or IOException or UnauthorizedAccessException){return null;}}
  static double? SortValue(HunterRow r,string key)=>key switch{"Dist"=>r.DistanceM,"Flick"=>r.FlickDegPerS,"Ammo"=>r.AmmoLeft,"Flags"=>(r.Headshot?4:0)+(r.Wallbang?2:0)+(r.LastBullet?1:0)+r.StreakInRound*.1,_=>r.TimeMs};
+ string HunterPlayerName(MatchData mt,int player)=>sandbox is { } sb?sb.Name(player):MatchMoments.Name(mt,player);
  void RebuildHunter()
  {
-  hunter.Children.Clear();if(match is null)return;var mt=match;var all=HunterIndex.For(mt,TryShots());
+  hunter.Children.Clear();if(match is null)return;var mt=match;var all=sandbox is { } sb?sb.HunterRows:HunterIndex.For(mt,TryShots());
   IEnumerable<HunterRow> shown=all;foreach(var c in Chips)if(chips.Contains(c.Key))shown=shown.Where(c.Keep);
-  shown=sortKey is "Kill" or "Weapon"?(sortDescending?shown.OrderByDescending(r=>sortKey=="Kill"?MatchMoments.Name(mt,r.Killer):r.Weapon):shown.OrderBy(r=>sortKey=="Kill"?MatchMoments.Name(mt,r.Killer):r.Weapon)).ThenBy(r=>r.TimeMs)
+  shown=sortKey is "Kill" or "Weapon"?(sortDescending?shown.OrderByDescending(r=>sortKey=="Kill"?HunterPlayerName(mt,r.Killer):r.Weapon):shown.OrderBy(r=>sortKey=="Kill"?HunterPlayerName(mt,r.Killer):r.Weapon)).ThenBy(r=>r.TimeMs)
    // Dashes (missing values) always sort last.
    :(sortDescending?shown.OrderBy(r=>SortValue(r,sortKey) is null).ThenByDescending(r=>SortValue(r,sortKey)):shown.OrderBy(r=>SortValue(r,sortKey) is null).ThenBy(r=>SortValue(r,sortKey))).ThenBy(r=>r.TimeMs);
   HunterShown=[..shown];count.Text=HunterShown.Count==all.Count?$"{all.Count} kills":$"{HunterShown.Count} / {all.Count} kills";
@@ -42,7 +43,7 @@ sealed partial class MomentsPanel
    chip.MouseLeftButtonDown+=(s,e)=>{if(chips.Contains(c.Key))chips.Remove(c.Key);else chips.Add(c.Key);RebuildHunter();e.Handled=true;};chipRow.Children.Add(chip);
   }
   hunter.Children.Add(chipRow);hunter.Children.Add(Line(null,mt));
-  if(HunterShown.Count==0){hunter.Children.Add(new TextBlock{Text="No kills match the filter.",Foreground=Props.Muted,FontSize=11,Margin=new(10,8,10,8)});return;}
+  if(HunterShown.Count==0){hunter.Children.Add(new TextBlock{Text=all.Count==0?"No kills in this clip.":"No kills match the filter.",Foreground=Props.Muted,FontSize=11,Margin=new(10,8,10,8)});return;}
   foreach(var r in HunterShown)hunter.Children.Add(Line(r,mt));
  }
  Grid Cells(){var g=new Grid{Height=22};foreach(var c in Columns)g.ColumnDefinitions.Add(new(){Width=c.Width==0?new GridLength(1,GridUnitType.Star):new GridLength(c.Width)});return g;}
@@ -54,7 +55,7 @@ sealed partial class MomentsPanel
   {
    var c=Columns[i];var text=r is null?c.Label+(sortKey==c.Key?(sortDescending?" ▼":" ▲"):""):c.Key switch
    {
-    "Time"=>TimelineInk.Clock(r.TimeMs,false),"Kill"=>MatchMoments.Name(mt,r.Killer),"Weapon"=>Short(r.Weapon),"Dist"=>Num(r.DistanceM,"0"),"Flick"=>Num(r.FlickDegPerS,"0"),
+    "Time"=>TimelineInk.Clock(r.TimeMs,false),"Kill"=>HunterPlayerName(mt,r.Killer),"Weapon"=>Short(r.Weapon),"Dist"=>Num(r.DistanceM,"0"),"Flick"=>Num(r.FlickDegPerS,"0"),
     "Ammo"=>r.AmmoLeft?.ToString(TimelineInk.Inv)??"–",_=>string.Concat(r.Headshot?"H":"",r.Wallbang?"W":"",r.LastBullet?"L":"",r.StreakInRound>=2?r.StreakInRound.ToString(TimelineInk.Inv):"")
    };
    var t=new TextBlock{Text=text,FontSize=r is null?10:11,FontWeight=r is null?FontWeights.SemiBold:FontWeights.Normal,Foreground=r is null||c.Key is "Time" or "Dist" or "Flick" or "Ammo"?Props.Muted:Props.Text,VerticalAlignment=VerticalAlignment.Center,
@@ -65,7 +66,7 @@ sealed partial class MomentsPanel
   var row=new Border{Child=g,Margin=new(4,0,4,0),CornerRadius=new(2),Background=Brushes.Transparent,Focusable=false,Tag=r};
   if(r is not null)
   {
-   row.Cursor=Cursors.Hand;row.ToolTip=$"{MatchMoments.Name(mt,r.Killer)} killed {MatchMoments.Name(mt,r.Victim)}\nRound {r.Round} · {r.Weapon}{(r.Headshot?" · headshot":"")}{(r.Wallbang?" · wallbang":"")}{(r.SinceLastKillMs is { } gap?$" · {gap/1000d:0.0} s after their previous kill":"")}\nClick: go 2 s before with the killer selected";
+   row.Cursor=Cursors.Hand;row.ToolTip=$"{HunterPlayerName(mt,r.Killer)} killed {HunterPlayerName(mt,r.Victim)}\n{(sandbox is not null?"Clip":$"Round {r.Round}")} · {r.Weapon}{(r.Headshot?" · headshot":"")}{(r.Wallbang?" · wallbang":"")}{(r.SinceLastKillMs is { } gap?$" · {gap/1000d:0.0} s after their previous kill":"")}\nClick: go 2 s before with the killer selected";
    row.MouseEnter+=(s,e)=>row.Background=TimelineInk.B(0x1EFFFFFF);row.MouseLeave+=(s,e)=>row.Background=Brushes.Transparent;
    row.MouseLeftButtonDown+=(s,e)=>{KillActivated?.Invoke(r);e.Handled=true;};
   }

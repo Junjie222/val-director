@@ -1,4 +1,4 @@
-using System.Numerics;
+﻿using System.Numerics;
 using System.Windows.Media.Media3D;
 using NVector3=System.Numerics.Vector3;
 using NQuaternion=System.Numerics.Quaternion;
@@ -129,15 +129,25 @@ sealed partial class RecordedPlayers
  // `o` is the actor object as SceneActors.Evaluate gives it for `time` (its keyed position, yaw, aim and crouch; after a death, as it
  // was when it died); `slot` is its index among the scene objects. The object's point is where the feet stand and its yaw is the
  // facing (local +X forward, as lights and props).
- internal ActorPose? Actor(int slot,SceneObject o,long time,SceneActors.Motion motion)
+ internal IReadOnlyList<string> BoneNamesForAgent(string agent)=>rigs.TryGetValue(agent,out var rig)?Array.AsReadOnly(rig.Names):Array.Empty<string>();
+ internal (Point3D Origin,Vector3D X,Vector3D Y,Vector3D Z)? ActorBoneFrameAt(int slot,SceneObject o,long time,SceneActors.Motion motion,string bone)
  {
-  if(o.Actor is not { } a||!rigs.TryGetValue(a.Agent,out var rig))return null;var weapon=weapons.ContainsKey(a.Weapon)?a.Weapon:"";var yaw=-o.Yaw;var crouch=Math.Clamp(a.Crouch,0,1);var ads=ActorHasAds(weapon)?Math.Clamp(a.Ads,0,1):0;
+  if(!TryBuildActorState(slot,o,time,motion,out var rig,out var state,out _,out _,out _,out _))return null;
+  var index=Array.IndexOf(rig.Names,bone);if(index<0)return null;
+  var global=GlobalsAt(rig,state);var root=PresentationRoot(state);return BoneWorldFrame(global[index],root,root.Z,state.Sample.ViewYawDeg);
+ }
+ bool TryBuildActorState(int slot,SceneObject o,long time,SceneActors.Motion motion,out Rig rig,out AnimationState state,out AnimationState alive,out string weapon,out ActorSettings actor,out SceneActors.Air? air)
+ {
+  rig=null!;state=null!;alive=null!;weapon="";actor=null!;air=null;
+  if(o.Actor?.EquippedAt(time) is not { } a||!rigs.TryGetValue(a.Agent,out var foundRig))return false;
+  rig=foundRig;actor=a;weapon=weapons.ContainsKey(a.Weapon)?a.Weapon:"";var yaw=-o.Yaw;var crouch=Math.Clamp(a.Crouch,0,1);var ads=ActorHasAds(weapon)?Math.Clamp(a.Ads,0,1):0;
   var shots=a.Shots is { } s?s as long[]??[..s]:[];var actions=a.Actions is { } x?x as ActorAction[]??[..x]:[];var death=SceneActors.DeathAt(actions,time);var at=death?.TimeMs??time;
-  var air=death is null?SceneActors.AirAt(actions,time):null;var recent=string.Join(',',shots.Where(t=>t<=at&&at-t<4000));var action=actions.LastOrDefault(v=>v.TimeMs<=at&&v.Kind is ActorSettings.Reload or ActorSettings.Equip);
-  var played=actions.LastOrDefault(v=>v.TimeMs<=at&&v.Kind==ActorSettings.Play);var signature=FormattableString.Invariant($"{played?.TimeMs}:{played?.Clip}:{o.Id}:{weapon}:{a.Skin}:{motion.Speed:R}:{motion.Direction:R}:{motion.Cycles:R}:{crouch:R}:{ads:R}:{a.AimPitch:R}:{recent}:{action?.TimeMs}:{action?.Kind}:{air?.Kind}:{air?.StartMs}");
+  air=death is null?SceneActors.AirAt(a,time):null;var recent=string.Join(',',shots.Where(t=>t<=at&&at-t<4000));var action=actions.LastOrDefault(v=>v.TimeMs<=at&&v.Kind is ActorSettings.Reload or ActorSettings.Equip);
+  if(air is {Kind:"Jump" or "Falling"})motion=motion with{Speed=0};
+  var played=actions.LastOrDefault(v=>v.TimeMs<=at&&v.Kind==ActorSettings.Play);var signature=FormattableString.Invariant($"{played?.TimeMs}:{played?.Clip}:{o.Id}:{weapon}:{a.Skin}:{motion.Speed:R}:{motion.Direction:R}:{motion.Cycles:R}:{crouch:R}:{ads:R}:{a.AimPitch:R}:{recent}:{action?.TimeMs}:{action?.Kind}:{air?.Kind}:{air?.StartMs}:{air?.LandStartMs}:{Math.Round((air?.VerticalCmPerSecond??0)/25)}");
   var feet=new Point3D(o.X,o.Y,o.Z+(air?.HeightCm??0));var sample=new PlayerSample(true,"Authored actor",new Point3D(feet.X,feet.Y,feet.Z+RecordedSecondActor.CapsuleHalfHeightCm),yaw,a.AimPitch,crouch>.5);
   var moving=new BodyMotion.State(motion.Speed,motion.Direction,motion.Cycles,crouch,0,0,0,air?.Kind??"",air?.StartMs??0,air?.LandStartMs??0,air?.VerticalCmPerSecond??0);
-  var authored=new AuthoredActor(shots,actions,signature,ads,a.Skin);var state=new AnimationState(-1-slot,at,sample,weapon,moving,false,0,0,"",1){Actor=authored};if(death is null&&AuthoredPlay(state,authored) is {Preset.HideWeapon:true})state=state with{HideWeapon=true};var alive=state;
+  var authored=new AuthoredActor(shots,actions,signature,ads,a.Skin);state=new AnimationState(-1-slot,at,sample,weapon,moving,false,0,0,"",1){Actor=authored};if(death is null&&AuthoredPlay(state,authored) is {Preset.HideWeapon:true})state=state with{HideWeapon=true};alive=state;
   if(death is not null)
   {
    var clip=death.Clip is { } named&&clips.ContainsKey(named)?named:clips.ContainsKey(ActorDefaultDeath)?ActorDefaultDeath:"TP_Core_Death_BodyN_Small";var age=time-death.TimeMs;
@@ -149,10 +159,19 @@ sealed partial class RecordedPlayers
     state=state with{CorpseOffset=settle*BodyMotion.Smooth(0,Math.Clamp(clips[clip].Length*1000,300,1400),age)};
    }
   }
+  return true;
+ }
+ internal ActorPose? Actor(int slot,SceneObject o,long time,SceneActors.Motion motion)
+ {
+  if(!TryBuildActorState(slot,o,time,motion,out var rig,out var state,out var alive,out var weapon,out var a,out var air))return null;
+  var yaw=-o.Yaw;var crouch=Math.Clamp(a.Crouch,0,1);
+  return FinishActor(slot,o,rig,state,alive,weapon,a,air,yaw,crouch,motion);
+ }
+ ActorPose FinishActor(int slot,SceneObject o,Rig rig,AnimationState state,AnimationState alive,string weapon,ActorSettings a,SceneActors.Air? air,double yaw,double crouch,SceneActors.Motion motion)
+ {
   var (body,socket)=Pose(rig,state);var parts=new List<Part>(body);var guns=0;var selected=WeaponFor(state);
-  // A dead actor's gun falls from where the living hand held it.
   if(state.IsDead&&!ActorGunDropOff)socket=DroppedGun(Pose(rig,alive).Socket,state.DeathAgeMs/1000d);
-  if(selected.Parts is { } gun&&!state.HideWeapon)foreach(var p in ActionGun(state,selected.Status)??gun){parts.Add(Held(p,socket));guns++;}
+  if(selected.Parts is { } gun&&!state.HideWeapon)guns+=AddHeldMeshes(parts,rig,state,socket,ActionGun(state,selected.Status)??gun,!state.IsDead||ActorGunDropOff);
   var current=ActionAt(state);var label=state.IsDead?$"{state.DeathClip} / authored death / {state.DeathAgeMs} ms":$"{(crouch>.5?"crouch ":"")}{(air is { } inAir?inAir.Kind.ToLowerInvariant():motion.Speed<12?"idle":motion.Speed<255?"walk":"walk/run blend")} / {(current is null?"locomotion":current.State+" (authored)")} / authored actor, inferred Core graph, phase and additive blending";
   var root=PresentationRoot(state);var radians=-yaw*Math.PI/180;var c=Math.Cos(radians);var sin=Math.Sin(radians);Point3D? muzzle=null;
   if(guns>0&&!state.IsDead&&weaponMuzzles.TryGetValue(weapon,out var tip)){var local=Native(NVector3.Transform(tip,socket),100);muzzle=new(root.X+c*local.X-sin*local.Y,root.Y+sin*local.X+c*local.Y,root.Z+local.Z);}

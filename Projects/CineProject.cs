@@ -14,6 +14,7 @@ sealed class CineDemoRef
 {
  [JsonRequired] public string Sha256 {get;set;}="";
  [JsonRequired] public string PathHint {get;set;}="";
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public SourceTakeBinding? SourceTake {get;set;}
 }
 // Indexes into RenderSettings.Qualities/Sizes/Rates/Looks/Focuses. OutputFolder null = the default Renders folder.
 sealed class CineRender
@@ -39,6 +40,10 @@ sealed class CineRender
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public bool? CameraData {get;set;}
  // Render passes grid (layer group x pass); omitted while no pass is selected.
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public RenderPassSettings? Passes {get;set;}
+ // Multi-subframe motion blur / temporal resampling (omitted at defaults so older projects round-trip unchanged).
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public int? MotionBlurSamples {get;set;}
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public double? ShutterAngle {get;set;}
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public bool? MotionBlurSplitSamples {get;set;}
 }
 sealed class CineCrosshair{[JsonRequired] public bool Enabled {get;set;}=true;}
 // Player camera Smooth View (SmoothView.cs). Absent from projects that never touched it, so they keep their exact fields.
@@ -81,6 +86,7 @@ sealed class CineProject
  [JsonRequired] public long PlayheadMs {get;set;}
  [JsonRequired] public string ActiveTab {get;set;}=TabShot;
  [JsonRequired] public int SelectedPlayer {get;set;}=-1;   // MatchPlayer.Index; -1 = the recording player
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public string? SelectedActorId {get;set;}
  public double PlayerCameraFov {get;set;}=DefaultFov;            // optional for projects written before independent lens controls
  public double ShotCameraFov {get;set;}=DefaultFov;
  public ReplayWorkArea? WorkArea {get;set;}
@@ -176,6 +182,7 @@ sealed class CineProjectStore(string projectsFolder,string recentFile)
   if(string.IsNullOrWhiteSpace(project.Name)||project.Name.Length>128||project.Name.Any(char.IsControl))throw new InvalidDataException("The project name must be 1-128 characters.");
   static bool Time(DateTimeOffset t)=>t.Offset==TimeSpan.Zero&&t.Year is >=2000 and <=2200;
   if(!Time(project.CreatedUtc)||!Time(project.ModifiedUtc))throw new InvalidDataException("Project times must be UTC, between 2000 and 2200.");
+  project.Demo?.SourceTake?.Validate();
   if(project.Demo is null||!IsSha(project.Demo.Sha256)||project.Demo.PathHint is null||project.Demo.PathHint.Length>1024||project.Demo.PathHint.Any(char.IsControl))
    throw new InvalidDataException("The project's demo reference is invalid (SHA-256 must be 64 lowercase hex characters).");
   if(project.Shots is null||project.Shots.Count>MaxShots)throw new InvalidDataException($"A project holds at most {MaxShots} campaths.");
@@ -202,6 +209,8 @@ sealed class CineProjectStore(string projectsFolder,string recentFile)
   if(r.OutputFolder is { } output&&(output.Length>1024||output.Any(char.IsControl)||!Path.IsPathFullyQualified(output)))throw new InvalidDataException("The render output folder must be a full local path.");
   if(r.FrameRate is not null&&!VideoFrameRate.TryParse(r.FrameRate,out _))throw new InvalidDataException("The project frame rate must be 1–1000 fps.");
   if(r.Speed is { } speed&&!ReplaySpeed.Valid(speed))throw new InvalidDataException("The project render speed must be 0.01x to 4x.");
+  if(r.MotionBlurSamples is { } mb&&mb is <MotionBlurSettings.MinSamples or >MotionBlurSettings.MaxSamples)throw new InvalidDataException($"Motion blur subframes must be {MotionBlurSettings.MinSamples}–{MotionBlurSettings.MaxSamples}.");
+  if(r.ShutterAngle is { } sa&&(!double.IsFinite(sa)||sa is <MotionBlurSettings.MinShutterDeg or >MotionBlurSettings.MaxShutterDeg))throw new InvalidDataException($"Shutter angle must be {MotionBlurSettings.MinShutterDeg}–{MotionBlurSettings.MaxShutterDeg} degrees.");
   if(ExportFormats.Parse(r.Format) is { } clip&&ExportFormats.Of(clip).Movie!=r.Video)throw new InvalidDataException("The project's clip format and movie setting disagree.");
   if(ExportFormats.Parse(r.StillFormat) is { } still&&!ExportFormats.Stills.Contains(still))throw new InvalidDataException("The project's still format must be an image format.");
   _=ExportFormats.ParseRange(r.VideoLevels);
@@ -479,13 +488,35 @@ sealed class CineProjectSession
   }
   return null;
  }
- // <project>.mvmcine.png beside the project: 480x270, centre-cropped, written atomically (replaces the previous thumbnail).
- public string SaveThumbnail(byte[] bgraTopDown,int width,int height)
+ // Opening an existing project fills a missing card without changing its document or a previously chosen image.
+ public async Task EnsureThumbnailAsync(Func<bool> stillVisible,Func<Task<(byte[] Pixels,int Width,int Height)>> capture)
+ {
+  try
+  {
+   if(await Task.Run(()=>File.Exists(ThumbnailPath))||!stillVisible())return;
+   var frame=await capture();
+   if(!stillVisible())return;
+   await Task.Run(()=>SaveThumbnail(frame.Pixels,frame.Width,frame.Height,replaceExisting:false));
+  }
+  catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidOperationException or
+   TimeoutException or OperationCanceledException or NotSupportedException or System.Runtime.InteropServices.ExternalException)
+  {
+   System.Diagnostics.Trace.WriteLine($"Project thumbnail unavailable for {PathName}: {error.Message}");
+  }
+ }
+ public string SaveThumbnail(byte[] bgraTopDown,int width,int height)=>SaveThumbnail(bgraTopDown,width,height,replaceExisting:true);
+ string SaveThumbnail(byte[] bgraTopDown,int width,int height,bool replaceExisting)
  {
   var pixels=CineProjectStore.Thumbnail(bgraTopDown,width,height);
   var bitmap=BitmapSource.Create(CineProjectStore.ThumbWidth,CineProjectStore.ThumbHeight,96,96,PixelFormats.Bgra32,null,pixels,CineProjectStore.ThumbWidth*4);bitmap.Freeze();
   var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));var path=ThumbnailPath;var temporary=path+"."+Guid.NewGuid().ToString("N")+".partial";
-  try{Directory.CreateDirectory(Path.GetDirectoryName(path)!);using(var output=new FileStream(temporary,FileMode.CreateNew,FileAccess.Write,FileShare.None)){encoder.Save(output);output.Flush(true);}File.Move(temporary,path,true);}
+  try
+  {
+   Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+   using(var output=new FileStream(temporary,FileMode.CreateNew,FileAccess.Write,FileShare.None)){encoder.Save(output);output.Flush(true);}
+   try{File.Move(temporary,path,replaceExisting);}
+   catch(IOException)when(!replaceExisting&&File.Exists(path)){} // A save or another window supplied the image first.
+  }
   catch(UnauthorizedAccessException error){throw new IOException("Windows denied write access for the project thumbnail "+path+"; the project itself is unaffected.",error);}
   finally{try{if(File.Exists(temporary))File.Delete(temporary);}catch(Exception error)when(error is IOException or UnauthorizedAccessException){}}
   return path;

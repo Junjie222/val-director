@@ -712,6 +712,7 @@ sealed class LoaderWindow : Window
    catch(InvalidDataException)
    {
     var project=await Task.Run(()=>CineProjectStore.Read(path),cancel.Token);
+    if(project.Demo.SourceTake is not null)throw;
     ShowReplayPreparation(project.Name,"Checking the saved project's replay copy…",()=>cancel.Cancel());
     IProgress<ReplayPreparationItem?> progress=new Progress<ReplayPreparationItem?>(item=>{if(!closed&&ReferenceEquals(projectOpenCancel,cancel)&&!cancel.IsCancellationRequested)ShowReplayPreparation(project.Name,item?.Message??"Waiting for replay validation…",()=>cancel.Cancel());});
     var replay=await AutomaticReplayImport.ResolveSavedReplayAsync(project.Demo.Sha256,project.Demo.PathHint,progress.Report,cancel.Token);
@@ -735,6 +736,11 @@ sealed class LoaderWindow : Window
  static (CineProject Project,DemoInfo Demo) ResolveProject(string path,DemoInfo[] list,Func<string,DemoInfo>? inspector)
  {
   var project=CineProjectStore.Read(path);
+  if(project.Demo.SourceTake is { } capture)
+  {
+   var take=SourceTakeSession.Locate(project,path);
+   return(project,new DemoInfo(take,capture.MapCode,"Valorant-Source recording",[],true,null){DurationMs=capture.DurationMs,Sha256=project.Demo.Sha256});
+  }
   (CineProject,DemoInfo) Bound(DemoInfo demo){if(demo.DurationMs>0)CineProjectStore.Validate(project,demo.DurationMs);return(project,demo);}
   foreach(var demo in list.Where(d=>d.Supported&&File.Exists(d.Path)))if(CineProjectStore.HashFile(demo.Path)==project.Demo.Sha256)return Bound(demo);
   var hint=project.Demo.PathHint;

@@ -71,6 +71,11 @@ static class LoopMomentsVerification
    Require(PlaybackLoop.Advance(5900,6100,L(2000,6000))==2100&&PlaybackLoop.Advance(5990,6000,L(2000,6000))==2000&&PlaybackLoop.Advance(5000,13000,L(2000,6000))==5000,"Crossing the out point goes back to the in point, keeping the overshoot modulo the length");
    Require(PlaybackLoop.Advance(7000,7100,L(2000,6000))==2000&&PlaybackLoop.Advance(3000,3500,L(2000,6000))==3500&&PlaybackLoop.Advance(1000,1100,L(2000,6000))==1100,"Already past the out point lands on the in point; inside and the lead-in before the in point play on");
    Require(PlaybackLoop.Where(1000,L(2000,6000))=="ahead of the loop"&&PlaybackLoop.Where(2000,L(2000,6000))=="in the loop"&&PlaybackLoop.Where(6000,L(2000,6000))=="after the loop","Loop status names where the playhead is (before / inside / past)");
+   var recording=new RecordedPovPlayback(5000,33023);
+   var trim=L(17943,33560);
+   Require(!recording.ContainsFrame(61369)&&recording.ContainsFrame(33023)&&recording.StartPlaying(61369,trim,null)==17943&&recording.StartPlaying(33023,trim,null)==17943,"An imported POV can play again from its trim after the recorded actor stops moving");
+   Require(recording.StartPlaying(21771,trim,null)==21771&&recording.StartPlaying(20,null,null)==5000,"In-range playback resumes at its playhead and an untrimmed recording starts at its first sample");
+   Require(recording.IntersectLoop(trim)==L(17943,33023)&&recording.IntersectLoop(L(40000,45000)) is null&&recording.StartPlaying(61369,trim,L(21000,24000))==21000,"Only the part of an active POV loop covered by the actor recording plays");
    // ---- 3. timeline: loop bar and Moments lane (routed pointer events)
    var seq=new SequencerTimeline{PointerForChecks=()=>TimelineVerification.cursor};seq.SetRange(0,match.DurationMs,true);seq.SetMatch(TimelineFeed.Rounds(match),TimelineFeed.Players(match),TimelineFeed.Markers(match),P(1204));seq.SetKeys([],"Campath 1",-1);
    Require(!seq.MomentsVisible,"The Moments timeline lane is hidden by default and can be enabled for highlight editing");seq.MomentsVisible=true;

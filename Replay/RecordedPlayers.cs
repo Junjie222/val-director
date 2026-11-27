@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows.Media.Media3D;
@@ -604,7 +605,12 @@ sealed partial class RecordedPlayers
   var recorded=weaponStates?.At(state.Player,state.TimeMs);return recorded?.Reload is not null||recorded?.MainState is {Name:"ReadyingState" or "EquipState"};
  }
  readonly Dictionary<(string Agent,string Weapon),Matrix4x4?> heldLeftHandRegistrations=new();
- Matrix4x4 HeldWeaponSocket(Rig rig,AnimationState state,Matrix4x4[] global)=>HeldGripSocket(rig,state,global)??WeaponSocket(rig,state.Weapon,global);
+ Matrix4x4 HeldWeaponSocket(Rig rig,AnimationState state,Matrix4x4[] global)
+ {
+  if(state.Weapon=="Melee"&&WeaponFor(state).Parts is {} held&&mountedWeapons.TryGetValue(held,out var mount)&&
+     mount.PrimaryBone is {} bone&&Array.IndexOf(rig.Names,bone) is >=0 and var index)return mount.PrimaryOffset*global[index];
+  return HeldGripSocket(rig,state,global)??WeaponSocket(rig,state.Weapon,global);
+ }
  // The gun's frame from the right hand's first-person grip, or null where the generic skeleton socket is used instead.
  // A gun's place in the hands, measured in its own third-person hold clip on the shared skeleton: the gun's frame (the skeleton's
  // WeaponPoint socket on R_WeaponMaster, where the game attaches it) against the right hand, and the support hand as the clip
@@ -683,13 +689,17 @@ sealed partial class RecordedPlayers
    {
     while(busy()&&!token.IsCancellationRequested)Thread.Sleep(100);
     if(token.IsCancellationRequested)return;if(prewarmedWeapons.ContainsKey(key))continue;
-    try{if(library.ThirdPersonCosmetic(key) is { } model&&NativeWeaponParts(model) is {Length:>0} parts)prewarmedWeapons.TryAdd(key,parts);}
+    try{if(library.ThirdPersonCosmetic(key) is { } model&&NativeWeaponParts(model) is {} parts&&HasGeometry(parts))prewarmedWeapons.TryAdd(key,parts);}
     catch(Exception error)when(error is InvalidDataException or IOException or InvalidOperationException or NotSupportedException){}// the on-demand path loads and reports it
    }
   },token);
  }
  internal IEnumerable<Part> PrewarmedWeaponParts()=>prewarmedWeapons.Values.SelectMany(p=>p);
  internal int PrewarmedWeaponCount=>prewarmedWeapons.Count;
+ sealed record BodyWeaponPiece(string Bone,Part[] Parts);
+ sealed record MountedWeapon(string? PrimaryBone,Matrix4x4 PrimaryOffset,BodyWeaponPiece[] Pieces);
+ static readonly ConditionalWeakTable<Part[],MountedWeapon> mountedWeapons=new();
+ static bool HasGeometry(Part[] parts)=>parts.Length>0||mountedWeapons.TryGetValue(parts,out var mount)&&mount.Pieces.Length>0;
  static Part[] NativeWeaponParts(Model3D root)
  {
   var parts=new List<Part>();
@@ -701,9 +711,33 @@ sealed partial class RecordedPlayers
     var point=geometry.Positions[i];var normal=geometry.Normals.Count>i?geometry.Normals[i]:new Vector3D(0,0,1);foreach(var transform in transforms){point=transform.Transform(point);normal=transform.Transform(normal);}if(normal.LengthSquared>1e-12)normal.Normalize();var uv=geometry.TextureCoordinates.Count>i?geometry.TextureCoordinates[i]:default;var at=i*12;
     vertices[at]=(float)point.X;vertices[at+1]=(float)point.Y;vertices[at+2]=(float)point.Z;vertices[at+3]=(float)normal.X;vertices[at+4]=(float)normal.Y;vertices[at+5]=(float)normal.Z;vertices[at+6]=(float)uv.X;vertices[at+7]=(float)uv.Y;vertices[at+11]=-1;
    }
-   if(vertices.Any(v=>!float.IsFinite(v)))throw new InvalidDataException("Native third-person cosmetic has nonfinite vertices.");parts.Add(new(vertices,geometry.TriangleIndices.ToArray(),model.Material,model.BackMaterial is not null,false,false));
+   if(vertices.Any(v=>!float.IsFinite(v)))throw new InvalidDataException("Native third-person cosmetic has nonfinite vertices.");
+   SourceMeleeMaterials.TryGet(model.Material,out var melee);
+   parts.Add(new(vertices,geometry.TriangleIndices.ToArray(),model.Material,model.BackMaterial is not null,melee?.Blend==true,melee is {Blend:false,MaskClip:0}));
   }
-  Visit(root,[]);return parts.ToArray();
+  Visit(root,[]);
+  var result=parts.ToArray();
+  if(PovRigAnimation.BodyMountsOf(root) is {} mounts)
+  {
+   if(result.Length==0)result=new Part[parts.Count]; // An arm-only model still needs its own cache identity.
+   var pieces=mounts.Pieces.Select(p=>new BodyWeaponPiece(p.Bone,NativeWeaponParts(p.Model))).ToArray();
+   mountedWeapons.Add(result,new(mounts.PrimaryBone,mounts.PrimaryOffset,pieces));
+  }
+  return result;
+ }
+ int AddHeldMeshes(List<Part> output,Rig rig,AnimationState state,Matrix4x4 socket,Part[] weapon,bool drawBodyMounts)
+ {
+  var start=output.Count;
+  foreach(var part in weapon)output.Add(Held(part,socket));
+  if(drawBodyMounts&&mountedWeapons.TryGetValue(weapon,out var mount)&&mount.Pieces.Length>0)
+   AddBodyPieces(output,mount,rig.Names,GlobalsAt(rig,state));
+  return output.Count-start;
+ }
+ void AddBodyPieces(List<Part> output,MountedWeapon mount,string[] names,Matrix4x4[] bones)
+ {
+  foreach(var piece in mount.Pieces)
+   if(Array.IndexOf(names,piece.Bone) is >=0 and var index)
+    foreach(var part in piece.Parts)output.Add(Held(part,bones[index]));
  }
  IReadOnlyList<CineSkinOverride>? authoredSkins;
  (Part[]? Parts,string? Key,string Status) WeaponFor(AnimationState state)
@@ -728,7 +762,7 @@ sealed partial class RecordedPlayers
    var loadClock=FreecamMeasure.Active?System.Diagnostics.Stopwatch.StartNew():null;
    if(PovRigAnimation.Available&&PovRigAnimation.LoadBundled().ThirdPersonCosmetic(key) is { } model)
    {
-    var modelMs=loadClock?.Elapsed.TotalMilliseconds??0;var parts=NativeWeaponParts(model);if(loadClock is not null){FreecamMeasure.WeaponLoads++;FreecamMeasure.WeaponModelMs+=modelMs;FreecamMeasure.WeaponPartsMs+=loadClock.Elapsed.TotalMilliseconds-modelMs;}if(parts.Length>0){cosmeticWeapons.Add(key,parts);cosmeticOrder.Enqueue(key);while(cosmeticWeapons.Count>CosmeticCacheLimit)cosmeticWeapons.Remove(cosmeticOrder.Dequeue());return(parts,key,"native carried cosmetic");}
+    var modelMs=loadClock?.Elapsed.TotalMilliseconds??0;var parts=NativeWeaponParts(model);if(loadClock is not null){FreecamMeasure.WeaponLoads++;FreecamMeasure.WeaponModelMs+=modelMs;FreecamMeasure.WeaponPartsMs+=loadClock.Elapsed.TotalMilliseconds-modelMs;}if(HasGeometry(parts)){cosmeticWeapons.Add(key,parts);cosmeticOrder.Enqueue(key);while(cosmeticWeapons.Count>CosmeticCacheLimit)cosmeticWeapons.Remove(cosmeticOrder.Dequeue());return(parts,key,"native carried cosmetic");}
    }
    return(fallback,key,"default fallback: exact carried tuple has no native third-person entry");
   }
@@ -743,13 +777,13 @@ sealed partial class RecordedPlayers
   }
  internal (string? Key,string Status,int Parts) CosmeticForChecks(int player,long time)
  {if(AnimationAt(player,time) is not { } state)return(null,"no body",0);var selected=WeaponFor(state);return(selected.Key,selected.Status,selected.Parts?.Length??0);}
- internal IReadOnlyList<Instance> Sample(long time,int excludeGuid=-1,IReadOnlyList<CineSkinOverride>? skins=null)
+ internal IReadOnlyList<Instance> Sample(long time,int excludeGuid=-1,IReadOnlyList<CineSkinOverride>? skins=null,IReadOnlySet<int>? hiddenPlayers=null)
  {
   // Cached poses hold a socket chosen for the selected cosmetic.
   if(!ReferenceEquals(authoredSkins,skins)){authoredSkins=skins;foreach(var r in rigs.Values){r.Cache.Clear();r.Order.Clear();}}
   LastCosmeticWeaponsDrawn=LastDefaultWeaponFallbacks=0;var keys=new HashSet<string>(StringComparer.Ordinal);var list=new List<Instance>();FreecamMeasure.Lap("players-before-sample");foreach(var player in match.Players)
   {
-   if(player.CharacterGuid==excludeGuid||AnimationAt(player.Index,time) is not { } state)continue;var sample=state.Sample;FreecamMeasure.Lap("players/animation-state");
+   if(player.CharacterGuid==excludeGuid||hiddenPlayers?.Contains(player.Index)==true||AnimationAt(player.Index,time) is not { } state)continue;var sample=state.Sample;FreecamMeasure.Lap("players/animation-state");
    var rig=rigs[player.AgentCodename];var weapon=state.Weapon;
    var (body,socket)=Pose(rig,state);FreecamMeasure.Lap("players/pose-skin");var parts=new List<Part>(body);var guns=0;var selected=WeaponFor(state);
    AbilityAttachmentContext? abilityContext=null;
@@ -759,7 +793,7 @@ sealed partial class RecordedPlayers
     abilityContext=new(player.Index,time,player.AgentCodename,player.CharacterGuid,Bone);
    }
    FreecamMeasure.Lap("players/ability-globals");var replacesWeapon=abilityContext is{ } context&&AbilityReplacesWeaponSelector?.Invoke(context)==true;
-    if(!replacesWeapon&&!state.HideEquippable&&!HiddenAfterRecordedDrop(state,time)&&selected.Parts is { } gun)foreach(var p in ActionGun(state,selected.Status)??gun){parts.Add(Held(p,socket));guns++;}
+    if(!replacesWeapon&&!state.HideEquippable&&!HiddenAfterRecordedDrop(state,time)&&selected.Parts is { } gun)guns+=AddHeldMeshes(parts,rig,state,socket,ActionGun(state,selected.Status)??gun,true);
    FreecamMeasure.Lap("players/gun");if(guns>0){if(selected.Status=="native carried cosmetic"){LastCosmeticWeaponsDrawn++;if(selected.Key is { } key)keys.Add(key);}else LastDefaultWeaponFallbacks++;}
    if(abilityContext is{ } heldContext&&AbilityPartsSelector is { } heldAbility)
    {

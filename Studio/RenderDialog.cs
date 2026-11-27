@@ -15,7 +15,7 @@ sealed class RenderDialog : Window
  public bool PhotographicRequested=>PhotographicSettings is not null;
  readonly bool photographicAvailable;readonly CheckBox photographicFill;bool previewBusy;
  bool PhotographicSelected=>photographicAvailable&&quality.SelectedIndex==RenderSettings.QualityDisplayOrder.Length;
- readonly RadioButton still,thumbnail,shotTarget,windowTarget;readonly ComboBox quality,size,format,stillFormat,channels,levels,levelsNone;readonly TextBox folder,rate;readonly CheckBox openFolder,adaptive,lowNoise,cameraData;readonly TextBlock estimate,qualityDetail,previewStatus,formatDetail,stillDetail,expected;
+ readonly RadioButton still,thumbnail,shotTarget,windowTarget;readonly ComboBox quality,size,format,stillFormat,channels,levels,levelsNone,motionBlur;readonly TextBox folder,rate;readonly CheckBox openFolder,adaptive,lowNoise,cameraData;readonly TextBlock estimate,qualityDetail,previewStatus,formatDetail,stillDetail,expected;
  readonly ValueField noise,minimum;readonly ComboBox samples;readonly Button resetSamples;int? sampleBudget=RenderSettings.CustomSampleBudget;bool syncingSamples;readonly Button previewButton,cancelPreview;
  readonly Image previewImage=new(){Name="RenderPreviewImage",Stretch=Stretch.Uniform};
  readonly TextBlock previewPlaceholder=Label("Preview this paused frame at the chosen quality",true);
@@ -69,13 +69,16 @@ sealed class RenderDialog : Window
   CheckBox? cross=null;if(crosshairOption is bool on){cross=new CheckBox{Content="Include the default VALORANT crosshair in player views",ToolTip="The player's own crosshair is not stored in this replay.",IsChecked=on,Margin=new(6,2,0,6)};what.Children.Add(cross);}
   if(initial==Target.Shot&&shotTarget.IsEnabled)shotTarget.IsChecked=true;else if(initial==Target.Window&&windowTarget.IsEnabled)windowTarget.IsChecked=true;
   var shotAvailable=shotTarget.IsEnabled;var povAvailable=windowTarget.IsEnabled;var thumbAvailable=thumbnail.IsEnabled;
+  var lastNonPhotoTarget=shotTarget.IsChecked==true?Target.Shot:windowTarget.IsChecked==true?Target.Window:thumbnail.IsChecked==true?Target.Thumbnail:Target.Still;
+  var restoringTarget=false;
   var output=Props.Section(left,"Format",true,"RenderFormatSection");
   quality=new ComboBox{Name="RenderQuality",ItemsSource=RenderSettings.QualityDisplayOrder.Select(i=>RenderSettings.Qualities[i].Label+(i==0?" · recommended for video":" / path traced")).Concat(photographicAvailable?new[]{"Photographic / realistic still"}:Array.Empty<string>()).ToArray(),SelectedIndex=RenderSettings.QualityDisplayRow(RenderSettings.Quality)};Props.Row(output,"Quality",quality);qualityDetail=Props.Note("");output.Children.Add(qualityDetail);
   photographicFill=new CheckBox{Name="RenderPhotographicSoftFill",Content="Soft camera fill",IsChecked=false,Visibility=Visibility.Collapsed,Margin=new(Props.LabelWidth,3,0,6),ToolTip="Optional extra light beside the camera. Leave off to keep the scene's authored lighting."};output.Children.Add(photographicFill);
   size=new ComboBox{Name="RenderResolution",ItemsSource=RenderSettings.Sizes.Select(s=>s.Label).ToArray(),SelectedIndex=RenderSettings.Size};Props.Row(output,"Resolution",size);
   displayedRate=RenderSettings.FrameRate;
-  rate=new TextBox{Name="RenderFrameRate",Text=RenderFrameRatePresets.Display(displayedRate.Value),Margin=new(0),ToolTip="Frames per second. Higher rates render more frames. Choose a preset or enter a custom number from 1 to 1000."};var rateRow=new DockPanel();var presets=new Button{Name="RenderFrameRatePresets",Content="Presets ▾",Padding=new(7,2,7,2),Margin=new(4,0,0,0)};DockPanel.SetDock(presets,Dock.Right);rateRow.Children.Add(presets);rateRow.Children.Add(rate);var rateGrid=Props.Row(output,"Frame rate",rateRow);presets.Click+=(s,e)=>{var menu=new ContextMenu();foreach(var value in RenderFrameRatePresets.All){var item=new MenuItem{Header=value.Label};item.Click+=(a,b)=>{rate.Text=value.Display;displayedRate=value.Rate;refreshTiming?.Invoke();};menu.Items.Add(item);}menu.PlacementTarget=presets;menu.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;menu.IsOpen=true;};
+  rate=new TextBox{Name="RenderFrameRate",Text=RenderFrameRatePresets.Display(displayedRate.Value),Margin=new(0),ToolTip="Frames per second. Higher rates render more frames (including 240, 480, 600, 1000 fps for resampling). Choose a preset or enter a custom number from 1 to 1000."};var rateRow=new DockPanel();var presets=new Button{Name="RenderFrameRatePresets",Content="Presets ▾",Padding=new(7,2,7,2),Margin=new(4,0,0,0)};DockPanel.SetDock(presets,Dock.Right);rateRow.Children.Add(presets);rateRow.Children.Add(rate);var rateGrid=Props.Row(output,"Frame rate",rateRow);presets.Click+=(s,e)=>{var menu=new ContextMenu();foreach(var value in RenderFrameRatePresets.All){var item=new MenuItem{Header=value.Label};item.Click+=(a,b)=>{rate.Text=value.Display;displayedRate=value.Rate;refreshTiming?.Invoke();};menu.Items.Add(item);}menu.PlacementTarget=presets;menu.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;menu.IsOpen=true;};
   var speedBox=new TextBox{Name="RenderSpeed",Text=ReplaySpeed.Number(RenderSettings.Speed),Margin=new(0),ToolTip="Replay speed of the clip. Below 1x is slow motion: 0.5x renders twice the frames and runs twice as long. 0.01x to 4x."};var speedRow=new DockPanel();var speedPresets=new Button{Name="RenderSpeedPresets",Content="Presets ▾",Padding=new(7,2,7,2),Margin=new(4,0,0,0)};DockPanel.SetDock(speedPresets,Dock.Right);speedRow.Children.Add(speedPresets);speedRow.Children.Add(speedBox);var speedGrid=Props.Row(output,"Speed",speedRow);speedPresets.Click+=(s,e)=>{var menu=new ContextMenu();foreach(var value in new[]{1,.75,.5,.25,.1,.05}){var item=new MenuItem{Header=ReplaySpeed.Display(value)};item.Click+=(a,b)=>speedBox.Text=ReplaySpeed.Number(value);menu.Items.Add(item);}menu.PlacementTarget=speedPresets;menu.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;menu.IsOpen=true;};speedBox.AddHandler(TextBox.TextChangedEvent,new TextChangedEventHandler((s,e)=>refreshTiming?.Invoke()));
+  motionBlur=new ComboBox{Name="RenderMotionBlur",ItemsSource=MotionBlurSettings.SimplePresets.Select(p=>p.Label).ToArray(),SelectedIndex=MotionBlurSettings.MatchPresetIndex(RenderSettings.MotionBlurSamples,RenderSettings.ShutterAngle),ToolTip="GPU-accelerated linear-light motion blur. Natural or Smooth gives a clean high-FPS resampling look directly on Fast and Path Traced clips."};var blurGrid=Props.Row(output,"Motion blur",motionBlur);
   bool TryFrameRate(out VideoFrameRate value){if(displayedRate is { } exact){value=exact;return true;}return VideoFrameRate.TryParse(rate.Text,out value);}
   // File: what gets written (AE output module / Blender output properties): container and codec, depth, channels, levels, data.
   // It sits under the frame preview in the right column, so the default window shows every output setting without scrolling.
@@ -172,21 +175,39 @@ sealed class RenderDialog : Window
    if(samples is null||resetSamples is null||adaptive is null||noise is null||minimum is null||lowNoise is null||expected is null||previewButton is null||previewStatus is null||sampling is null)return;
    var photo=PhotographicSelected;shotTarget.IsEnabled=shotAvailable&&!photo;windowTarget.IsEnabled=povAvailable&&!photo;thumbnail.IsEnabled=thumbAvailable&&!photo;photographicFill.Visibility=photo?Visibility.Visible:Visibility.Collapsed;if(cross is not null)cross.Visibility=photo?Visibility.Collapsed:Visibility.Visible;cameraData.IsEnabled=passHost.IsEnabled=!photo;previewButton.IsEnabled=!photo&&!previewBusy;
    if(photo&&!wasPhotographic){wasPhotographic=true;nativeStillFormat=stillFormat.SelectedIndex;}
-   else if(!photo&&wasPhotographic){wasPhotographic=false;if(stillFormat.SelectedIndex!=nativeStillFormat)stillFormat.SelectedIndex=nativeStillFormat;previewStatus.Text="Look and scene changes show live in the workspace viewport. Preview here checks the final quality.";}
+   else if(!photo&&wasPhotographic)
+   {
+    wasPhotographic=false;if(stillFormat.SelectedIndex!=nativeStillFormat)stillFormat.SelectedIndex=nativeStillFormat;previewStatus.Text="Look and scene changes show live in the workspace viewport. Preview here checks the final quality.";
+    restoringTarget=true;
+    try
+    {
+     if(lastNonPhotoTarget==Target.Shot&&shotAvailable)shotTarget.IsChecked=true;
+     else if(lastNonPhotoTarget==Target.Window&&povAvailable)windowTarget.IsChecked=true;
+     else if(lastNonPhotoTarget==Target.Thumbnail&&thumbAvailable)thumbnail.IsChecked=true;
+     else still.IsChecked=true;
+    }
+    finally{restoringTarget=false;}
+   }
    if(sampling.Parent is Expander samplingExpander)samplingExpander.Visibility=photo?Visibility.Collapsed:Visibility.Visible;
    previewPlaceholder.Text=photo?"Photographic materials are applied when you render":"Preview this paused frame at the chosen quality";
    if(photo)
    {
-    still.IsChecked=true;samples.IsEnabled=resetSamples.IsEnabled=true;adaptive.IsEnabled=noise.IsEnabled=minimum.IsEnabled=lowNoise.IsEnabled=false;
-    rate.IsEnabled=presets.IsEnabled=speedBox.IsEnabled=speedPresets.IsEnabled=format.IsEnabled=stillFormat.IsEnabled=channels.IsEnabled=levels.IsEnabled=false;
+    restoringTarget=true;try{still.IsChecked=true;}finally{restoringTarget=false;}
+    samples.IsEnabled=resetSamples.IsEnabled=true;adaptive.IsEnabled=noise.IsEnabled=minimum.IsEnabled=lowNoise.IsEnabled=false;
+    rate.IsEnabled=presets.IsEnabled=speedBox.IsEnabled=speedPresets.IsEnabled=motionBlur.IsEnabled=format.IsEnabled=stillFormat.IsEnabled=channels.IsEnabled=levels.IsEnabled=false;
     var png=Array.IndexOf(ExportFormats.Stills,ExportFormat.Png8);if(stillFormat.SelectedIndex!=png)stillFormat.SelectedIndex=png;
     settingChannels=true;try{channels.SelectedIndex=0;}finally{settingChannels=false;}levels.Visibility=Visibility.Collapsed;levelsNone.Visibility=Visibility.Visible;formatDetail.Visibility=Visibility.Collapsed;stillDetail.Visibility=Visibility.Visible;
-    qualityDetail.Text="Reworked skin, fabric and map materials with your MVM lighting, Look and effects. Still PNG output.";
+    qualityDetail.Text="Reworked skin, fabric and map materials (still PNG only — 1 frame). For path-traced video clips with custom FPS and motion blur, choose Cinematic Lite, Preview, High or Cinematic / path traced.";
     stillDetail.Text="PNG · 8-bit sRGB · photographic materials";expected.Text="Start with 64–128 samples. First use may compile GPU kernels.";previewStatus.Text="Choose Render to create a photographic still using these settings.";
-    foreach(var row in new FrameworkElement[]{rateGrid,speedGrid,formatGrid,stillGrid,channelsGrid,levelsGrid})row.Opacity=.45;
+    foreach(var row in new FrameworkElement[]{rateGrid,speedGrid,blurGrid,formatGrid,stillGrid,channelsGrid,levelsGrid})row.Opacity=.45;
     estimate.ToolTip=null;estimate.Text=TrySamples(out var count)?$"1 frame · photographic materials · {count} samples":"Samples: enter a whole number from 1 to 65536.";return;
    }
-   var qi=RenderSettings.QualityFromDisplayRow(Math.Max(0,quality.SelectedIndex));if(qi>0&&TrySamples(out _))sampleBudget=SnapshotSampleBudget();var effectiveSamples=RenderSettings.EffectiveSamples(qi,sampleBudget);samples.IsEnabled=resetSamples.IsEnabled=qi>0;adaptive.IsEnabled=noise.IsEnabled=minimum.IsEnabled=lowNoise.IsEnabled=qi>0;var thumb=thumbnail.IsChecked==true;var single=still.IsChecked==true||thumb;var clip=!single;rate.IsEnabled=presets.IsEnabled=speedBox.IsEnabled=speedPresets.IsEnabled=format.IsEnabled=clip;stillFormat.IsEnabled=!clip&&!thumb;passBody.IsEnabled=!thumb;if(passBody.Parent is Expander passExpander)passExpander.IsEnabled=!thumb;qualityDetail.Text=qi>0&&sampleBudget is not null?$"ACTIVE: {effectiveSamples} samples per frame (custom override), denoised. {RenderSettings.Qualities[qi].Label} preset selected.":RenderSettings.Qualities[qi].Detail;minimum.ToolTip=$"Adaptive minimum is bounded by the {effectiveSamples}-sample total budget.";var si=Math.Max(0,size.SelectedIndex);expected.Text=RenderSpeedGuide.Expected(RenderSettings.Sizes[si].Width,RenderSettings.Sizes[si].Height,qi>0?effectiveSamples:0,draft.LowNoiseSampling,traceTime,draft.AdaptiveSampling);
+   var qi=RenderSettings.QualityFromDisplayRow(Math.Max(0,quality.SelectedIndex));if(qi>0&&TrySamples(out _))sampleBudget=SnapshotSampleBudget();var effectiveSamples=RenderSettings.EffectiveSamples(qi,sampleBudget);samples.IsEnabled=resetSamples.IsEnabled=qi>0;adaptive.IsEnabled=noise.IsEnabled=minimum.IsEnabled=lowNoise.IsEnabled=qi>0;var thumb=thumbnail.IsChecked==true;var single=still.IsChecked==true||thumb;var clip=!single;
+   var blurPreset=MotionBlurSettings.SimplePresets[Math.Max(0,motionBlur.SelectedIndex)];var blurActive=clip&&blurPreset.Samples>1;
+   rate.IsEnabled=presets.IsEnabled=speedBox.IsEnabled=speedPresets.IsEnabled=motionBlur.IsEnabled=format.IsEnabled=clip;stillFormat.IsEnabled=!clip&&!thumb;passBody.IsEnabled=!thumb;if(passBody.Parent is Expander passExpander)passExpander.IsEnabled=!thumb;
+   rateGrid.ToolTip=clip?null:"Frame rate applies to clip renders (Player POV or Shot camera). Switch Output above from Current frame to edit FPS.";
+   motionBlur.ToolTip=blurPreset.Detail+" Uses GPU accumulation for fast renders.";
+   qualityDetail.Text=qi>0&&sampleBudget is not null?$"ACTIVE: {effectiveSamples} samples per frame (custom override), denoised. {RenderSettings.Qualities[qi].Label} preset selected.":RenderSettings.Qualities[qi].Detail;minimum.ToolTip=$"Adaptive minimum is bounded by the {effectiveSamples}-sample total budget.";var si=Math.Max(0,size.SelectedIndex);expected.Text=RenderSpeedGuide.Expected(RenderSettings.Sizes[si].Width,RenderSettings.Sizes[si].Height,qi>0?effectiveSamples:0,draft.LowNoiseSampling,traceTime,draft.AdaptiveSampling);
    var clipInfo=ExportFormats.Of((ExportFormat)Math.Max(0,format.SelectedIndex));var stillInfo=ExportFormats.Of(ExportFormats.Stills[Math.Max(0,stillFormat.SelectedIndex)]);var active=clip?clipInfo:thumb?ExportFormats.Of(ExportFormat.Png8):stillInfo;var alpha=active.Alpha&&qi>0;
    formatDetail.Text=ExportFormats.DetailOf(clipInfo.Format,qi>0);stillDetail.Text=thumb?"Thumbnail: 8-bit PNG plate and cut-out, 16-bit PNG players matte.":ExportFormats.DetailOf(stillInfo.Format,qi>0);if(deliveryFormats){formatDetail.Visibility=clip?Visibility.Visible:Visibility.Collapsed;stillDetail.Visibility=clip?Visibility.Collapsed:Visibility.Visible;}
    levels.Visibility=active.Movie?Visibility.Visible:Visibility.Collapsed;levelsNone.Visibility=active.Movie?Visibility.Collapsed:Visibility.Visible;levels.IsEnabled=clip&&(active.Format==ExportFormat.H265||active.Format==ExportFormat.H264&&!VideoEncoding.LegacyH264);
@@ -195,7 +216,7 @@ sealed class RenderDialog : Window
    channels.IsEnabled=alpha;settingChannels=true;try{channels.SelectedIndex=alpha&&wantAlpha?1:0;}finally{settingChannels=false;}
    channels.ToolTip=alpha?"Transparent sky: the path tracer's sky coverage becomes alpha.":"Alpha needs a path-traced quality and ProRes 4444, 16-bit PNG or OpenEXR.";
    // Rows that do not apply to the chosen output are dimmed as well as disabled; only the active format's note is shown.
-   foreach(var (row,on) in new (FrameworkElement,bool)[]{(rateGrid,clip),(speedGrid,clip),(formatGrid,clip),(stillGrid,!clip&&!thumb),(channelsGrid,alpha),(levelsGrid,levels.IsEnabled)})row.Opacity=on?1:.45;
+   foreach(var (row,on) in new (FrameworkElement,bool)[]{(rateGrid,clip),(speedGrid,clip),(blurGrid,clip),(formatGrid,clip),(stillGrid,!clip&&!thumb),(channelsGrid,alpha),(levelsGrid,levels.IsEnabled)})row.Opacity=on?1:.45;
    passSummary.Text=thumb?"Thumbnail: plate, players matte and cut-out":passes.IsEmpty?"Final render only":$"{passes.Count} extra {(passes.Count==1?"file":"files")} per frame · PNG"+(passes.DepthExr&&passes.Selected().Any(x=>x.Pass==RenderPass.Depth)?" + EXR":"");
    if(qi>0&&!TrySamples(out _)){estimate.Text="Samples: enter a whole number from 1 to 65536.";return;}
    if(!TryFrameRate(out var fps)){if(single)fps=RenderSettings.FrameRate;else{estimate.Text="Frame rate: enter 1–1000 fps.";return;}}
@@ -203,17 +224,22 @@ sealed class RenderDialog : Window
    if(CurveSetsSpeed){speedBox.IsEnabled=false;speedBox.ToolTip="A time curve sets the speed. Right-click the work-area bar to change or clear it.";clipSpeed=1;}
    int? curveFrames=!single&&(shotTarget.IsChecked==true?ShotTimeCurveFrames??TimeCurveFrames:TimeCurveFrames) is { } curveCount?curveCount(fps,clipSpeed):null;
    var targetSize=RenderSettings.Sizes[si];var frames=curveFrames??(single?1:(int)Math.Ceiling((shotTarget.IsChecked==true?shotMs:windowMs)*fps.Value/1000d/clipSpeed));var frameLabel=$"{frames} {(frames==1?"frame":"frames")}";if(clipSpeed!=1||curveFrames is not null)frameLabel+=$" · {frames/fps.Value:0.##} s movie"+(curveFrames is null?"":CurveSetsSpeed?" · time curve":" · frozen moments");
-   if(qi==0)estimate.Text=frameLabel+" · Fast video renderer";
-   else if(traceTime is { } timing){var seconds=timing.SecondsFor(targetSize.Width,targetSize.Height,effectiveSamples,draft.LowNoiseSampling,draft.AdaptiveSampling);estimate.Text=$"{(draft.AdaptiveSampling?"Adaptive estimate":"Measured estimate")}: about {RenderSettings.Duration(frames*seconds*PassCost(qi))} · {frameLabel}";estimate.ToolTip="Based on the last previewed or rendered frame. Camera, effects and noise convergence can change the total; this is not a guaranteed finish time.";}
-   else estimate.Text=frameLabel+$" · path traced, up to {effectiveSamples} samples/frame. Preview one frame to measure the cost.";
+   var blurNote=blurActive?$" · {blurPreset.Label} blur":"";
+   var subSpp=qi>0?MotionBlurSettings.SubframePathSamples(effectiveSamples,blurPreset.Samples,true):0;
+   var totalFrameSamples=blurActive?subSpp*blurPreset.Samples:effectiveSamples;
+   if(qi==0)estimate.Text=frameLabel+" · Fast video renderer"+blurNote;
+   else if(traceTime is { } timing){var seconds=timing.SecondsFor(targetSize.Width,targetSize.Height,totalFrameSamples,draft.LowNoiseSampling,draft.AdaptiveSampling&&!blurActive);estimate.Text=$"{(draft.AdaptiveSampling&&!blurActive?"Adaptive estimate":"Measured estimate")}: about {RenderSettings.Duration(frames*seconds*PassCost(qi))} · {frameLabel}{blurNote}";estimate.ToolTip="Based on the last previewed or rendered frame. Camera, effects and noise convergence can change the total; this is not a guaranteed finish time.";}
+   else estimate.Text=frameLabel+$" · path traced, {totalFrameSamples} samples/frame{blurNote}. Preview one frame to measure the cost.";
    if(thumb)estimate.Text+=" · plate, players matte and cut-out";else if(!passes.IsEmpty)estimate.Text+=$" · {passes.Count} extra {(passes.Count==1?"file":"files")}/frame";
-   if(fps.Value/clipSpeed>1000)estimate.Text+=" · Frames will repeat: replay time steps in 1 ms, so frame rate ÷ speed must stay at or under 1000.";
+   if(fps.Value/clipSpeed>1000)estimate.Text+=" · Frames above 1000 fps interpolate captured actor/campath motion smoothly; recorded demo events step at 1 ms.";
   }
   // traced passes add a World trace when a World stream is selected; raster passes add one cheap draw per layer and data set
   double PassCost(int qi){var p=thumbnail.IsChecked==true?ThumbnailStill.Passes:passes;return p.IsEmpty?1:qi>0?(p.HasLayer(RenderLayer.World)?2:1):1+.35*RenderPassNames.Layers.Count(l=>p.HasLayer(l));}
   void Changed(){Update();DraftChanged?.Invoke(this,EventArgs.Empty);}
   void Edit(Func<CompositionSettings,CompositionSettings> edit){var next=edit(draft);next.Validate();if(next==draft)return;draft=next;Changed();}
-  refreshTiming=Update;quality.SelectionChanged+=(s,e)=>{ResetSamples();Changed();};size.SelectionChanged+=(s,e)=>Changed();format.SelectionChanged+=(s,e)=>Update();stillFormat.SelectionChanged+=(s,e)=>Update();rate.AddHandler(TextBox.TextChangedEvent,new TextChangedEventHandler((s,e)=>{displayedRate=null;Update();}));foreach(var target in new[]{still,thumbnail,shotTarget,windowTarget})target.Checked+=(s,e)=>Update();Update();Loaded+=(s,e)=>Update();
+  refreshTiming=Update;quality.SelectionChanged+=(s,e)=>{ResetSamples();Changed();};size.SelectionChanged+=(s,e)=>Changed();format.SelectionChanged+=(s,e)=>Update();stillFormat.SelectionChanged+=(s,e)=>Update();motionBlur.SelectionChanged+=(s,e)=>Update();rate.AddHandler(TextBox.TextChangedEvent,new TextChangedEventHandler((s,e)=>{displayedRate=null;Update();}));
+  foreach(var target in new[]{still,thumbnail,shotTarget,windowTarget})target.Checked+=(s,e)=>{if(!restoringTarget&&!PhotographicSelected)lastNonPhotoTarget=shotTarget.IsChecked==true?Target.Shot:windowTarget.IsChecked==true?Target.Window:thumbnail.IsChecked==true?Target.Thumbnail:Target.Still;Update();};
+  Update();Loaded+=(s,e)=>Update();
   go.Click+=(s,e)=>
   {
    if(PhotographicSelected)
@@ -230,7 +256,8 @@ sealed class RenderDialog : Window
    if(!TryFrameRate(out var selectedRate)){if(singleFrame)selectedRate=RenderSettings.FrameRate;else{estimate.Text="Frame rate: enter 1–1000 fps.";rate.Focus();return;}}
    var selectedSpeed=RenderSettings.Speed;if(!singleFrame&&!ReplaySpeed.TryParse(speedBox.Text,out selectedSpeed)){estimate.Text="Speed: enter 0.01x to 4x.";speedBox.Focus();return;}
    if(!far.CommitPending()){estimate.Text="Check the depth range.";return;}if(passesAvailable)RenderSettings.Passes=passes;
-   RenderSettings.Quality=RenderSettings.QualityFromDisplayRow(Math.Max(0,quality.SelectedIndex));RenderSettings.CustomSampleBudget=RenderSettings.Quality==0?null:sampleBudget;RenderSettings.Size=Math.Max(0,size.SelectedIndex);RenderSettings.CustomFrameRate=selectedRate.ToString();RenderSettings.Speed=selectedSpeed;RenderSettings.Format=(ExportFormat)Math.Max(0,format.SelectedIndex);RenderSettings.StillFormat=ExportFormats.Stills[Math.Max(0,stillFormat.SelectedIndex)];RenderSettings.Range=wantFull?VideoRange.Full:VideoRange.Limited;RenderSettings.TransparentSky=wantAlpha;RenderSettings.CameraData=cameraData.IsChecked==true;RenderSettings.RestoreComposition(draft);RenderSettings.OutputFolder=folder.Text.Trim();RenderSettings.OpenFolderWhenDone=openFolder.IsChecked==true;
+   var chosenBlur=MotionBlurSettings.SimplePresets[Math.Max(0,motionBlur.SelectedIndex)];
+   RenderSettings.Quality=RenderSettings.QualityFromDisplayRow(Math.Max(0,quality.SelectedIndex));RenderSettings.CustomSampleBudget=RenderSettings.Quality==0?null:sampleBudget;RenderSettings.Size=Math.Max(0,size.SelectedIndex);RenderSettings.CustomFrameRate=selectedRate.ToString();RenderSettings.Speed=selectedSpeed;RenderSettings.MotionBlurSamples=chosenBlur.Samples;RenderSettings.ShutterAngle=chosenBlur.ShutterDeg;RenderSettings.MotionBlurSplitSamples=true;RenderSettings.Format=(ExportFormat)Math.Max(0,format.SelectedIndex);RenderSettings.StillFormat=ExportFormats.Stills[Math.Max(0,stillFormat.SelectedIndex)];RenderSettings.Range=wantFull?VideoRange.Full:VideoRange.Limited;RenderSettings.TransparentSky=wantAlpha;RenderSettings.CameraData=cameraData.IsChecked==true;RenderSettings.RestoreComposition(draft);RenderSettings.OutputFolder=folder.Text.Trim();RenderSettings.OpenFolderWhenDone=openFolder.IsChecked==true;
    Choice=still.IsChecked==true?Target.Still:thumbnail.IsChecked==true?Target.Thumbnail:shotTarget.IsChecked==true?Target.Shot:Target.Window;IncludeCrosshair=cross?.IsChecked==true;DialogResult=true;
   };
   Closed+=(s,e)=>PreviewCancelRequested?.Invoke(this,EventArgs.Empty);

@@ -46,6 +46,18 @@ static partial class AtmosphereVerification
   w.SwitchTo(store.Open(session.PathName,CineProjectStore.MaxTimeMs));await settle();
   require(w.SceneKeys.IsAnimated("clouds.coverage")&&w.SceneKeys.IsAnimated("rain.puddles")&&RenderSettings.Composition.Clouds&&RenderSettings.Composition.Weather==1&&Math.Abs(RenderSettings.CompositionAt((t0+t1)/2).CloudCoverage-midCoverage)<1e-9,"Reopening restores the atmosphere and its keys");
   w.SceneKeys.RemoveAll();w.SetCompositionForChecks(d);
+  w.SeekTo(t0);Click("SceneTimeDay");
+  var lightKey=Find<KeyToggle>(scene).Single(k=>k.Name=="Key_SkyLight");lightKey.ClickForChecks();
+  var day=RenderSettings.CompositionAt(t0);
+  w.SeekTo(t1);Find<Segmented>(scene).Single(s=>s.Name=="SceneLightSource").ClickForChecks(1);
+  var moon=RenderSettings.CompositionAt(t1);var twilight=RenderSettings.CompositionAt((t0+t1)/2);
+  require(day.Night==0&&moon.Night==1&&twilight.Night is >0 and <1&&moon.SunIntensity<twilight.SunIntensity&&twilight.SunIntensity<day.SunIntensity&&moon.SkyIntensity<twilight.SkyIntensity&&twilight.SkyIntensity<day.SkyIntensity&&RenderSettings.CompositionAt(t0)==day,
+   "The Light diamond and Moon choice animate the sky, direct light and fill together while preserving the earlier day");
+  w.SeekTo(t1+4000);Click("SceneTimeDay");
+  require(RenderSettings.CompositionAt(t1+4000).Night==0&&RenderSettings.CompositionAt(t1)==moon,"A later Day preset adds an endpoint and preserves the moon key");
+  require(w.SaveProject(),"The daylight transition saves");w.SwitchTo(store.Open(session.PathName,CineProjectStore.MaxTimeMs));
+  require(RenderSettings.CompositionAt((t0+t1)/2).Night==twilight.Night&&RenderSettings.CompositionAt(t1).SunIntensity==moon.SunIntensity,"Reopening restores the lighting transition");
+  w.SceneKeys.RemoveAll();w.SetCompositionForChecks(d);
   // ---- studio screenshots: each panel with its look in the viewport
   async Task Capture(string name,string what){await settle();await Task.Delay(400);var path=Path.Combine(shotsDir,name+".png");await DollyVerification.CaptureAsync(w,path);shots.Add(new JsonObject{["File"]=Path.GetRelativePath(root,path),["What"]=what});}
   foreach(var n in new[]{"SceneKeysSection","SceneSunSection","SceneFogSection"})if(Find<Expander>(scene).FirstOrDefault(e=>e.Name==n) is { } e)e.IsExpanded=false;

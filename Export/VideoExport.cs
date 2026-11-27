@@ -48,6 +48,16 @@ readonly record struct VideoFrameRate
   for(var i=0;i<count;i++)frames[i]=startMs+(long)decimal.Floor(i*1000m*Denominator*step/Numerator);
   return frames;
  }
+ // Exact sub-millisecond frame timestamps matching FrameTimes length, for smooth motion blur and high-FPS resampling.
+ public double[] ExactFrameTimes(long startMs,long endMs,double speed=1)
+ {
+  Validate();if(startMs<0||endMs<=startMs)throw new InvalidDataException("The render work area must have an end after its start.");
+  if(!ReplaySpeed.Valid(speed))throw new InvalidDataException(ReplaySpeed.Range);var step=(decimal)speed;var countDecimal=decimal.Ceiling((endMs-(decimal)startMs)*Numerator/(1000m*Denominator*step));
+  if(countDecimal>int.MaxValue)throw new InvalidDataException("The render work area contains too many frames.");
+  var count=(int)countDecimal;var frames=new double[count];
+  for(var i=0;i<count;i++)frames[i]=startMs+(double)(i*1000m*Denominator*step/Numerator);
+  return frames;
+ }
 }
 
 // Speed of the replay against real time, for playback and slow-motion renders. Typed as 0.1 or 0.1x.
@@ -87,10 +97,11 @@ sealed record VideoEncoding(ExportFormat Format=ExportFormat.H264,VideoRange Ran
   // error on colour bars. Transfer and primaries are declared identical on both sides, so code values pass through unconverted.
   // format= keeps ffmpeg from inserting its own converter; setparams stamps the frames, which current ffmpeg uses for the stream tags.
   yield return "-vf";yield return $"zscale=matrixin=gbr:rangein=full:primariesin=709:transferin=709:matrix=709:primaries=709:transfer=709:range={range},format={PixelFormat},setparams=range={(EffectiveRange==VideoRange.Full?"pc":"tv")}:color_primaries=bt709:color_trc=bt709:colorspace=bt709";
+  var x265Threads=Math.Clamp(Environment.ProcessorCount/2,2,8);
   foreach(var a in Format switch
   {
-   ExportFormat.H264=>new[]{"-c:v","libx264","-preset","veryfast","-crf","18","-threads","2"},
-   ExportFormat.H265=>["-c:v","libx265","-preset","fast","-crf","18","-profile:v","main10","-tag:v","hvc1","-x265-params","log-level=error:frame-threads=2"],
+   ExportFormat.H264=>new[]{"-c:v","libx264","-preset","veryfast","-crf","18","-threads","0"},
+   ExportFormat.H265=>["-c:v","libx265","-preset","fast","-crf","18","-profile:v","main10","-tag:v","hvc1","-x265-params",$"log-level=error:frame-threads={x265Threads}"],
    ExportFormat.ProRes422HQ=>["-c:v","prores_ks","-profile:v","3","-vendor","apl0"],
    _=>["-c:v","prores_ks","-profile:v","4","-alpha_bits","16","-vendor","apl0"]
   })yield return a;

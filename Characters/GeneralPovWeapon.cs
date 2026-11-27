@@ -11,7 +11,11 @@ internal static class GeneralPovWeapon
  internal static Func<ReplayFrame,PovRigAnimation.AbilityRequest?>? AbilitySelector{get;set;}
  internal static Func<ReplayFrame,string?>? CosmeticKeySelector{get;set;}
  internal static Func<ReplayFrame,string?>? CosmeticIdentitySelector{get;set;}
- internal static string? CosmeticKey(ReplayFrame frame)=>frame.AuthoredCosmeticKey??CosmeticKeySelector?.Invoke(frame);
+ internal static string? CosmeticKey(ReplayFrame frame)
+ {
+  var key=frame.AuthoredCosmeticKey??CosmeticKeySelector?.Invoke(frame);
+  return key is not null && EquipmentCode(frame.Equipment)=="Melee"?CinematicSkinCatalog.CanonicalKey(key):key;
+ }
  internal static string? CosmeticIdentity(ReplayFrame frame)=>frame.AuthoredCosmeticKey is { } key?"cinematic:"+key:CosmeticIdentitySelector?.Invoke(frame);
  internal static Func<ReplayFrame,long?>? RecordedReloadStartSelector{get;set;}
  internal static Func<ReplayFrame,PovRigAnimation.WeaponStateRequest?>? RecordedReloadSelector{get;set;}

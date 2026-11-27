@@ -79,4 +79,40 @@ internal sealed class PovRecoil
   var punch=profile.Punch+(profile.AdsPunch-profile.Punch)*Math.Clamp(ads,0,1);var transform=Matrix4x4.CreateRotationZ((float)(-profile.Rotation*strength*Math.PI/180))*Matrix4x4.CreateTranslation((float)(punch*strength*.01),(float)(profile.Height*strength*.01),0);
   return new(transform,pitch,count,Evidence+"; "+profile.PopSource);
  }
+ internal State SampleShots(IReadOnlyList<long> shots,long time,string weapon,double ads=0,double weaponScale=1)
+ {
+  if(shots.Count==0||!profiles.TryGetValue(weapon,out var profile))return new(Matrix4x4.Identity,0,0,Evidence);
+  var sum=0d;var pop=0d;var count=0;var sustain=0d;var burstIndex=0;long prevBurstShot=-1;
+  var sustainWindow=Math.Max(profile.Recovery*1.45,.42);
+  for(var i=0;i<shots.Count;i++)
+  {
+   var t=shots[i];if(t>time)break;
+   var age=(time-t)/1000d;
+   if(prevBurstShot>=0&&(t-prevBurstShot)/1000d<=sustainWindow)burstIndex=Math.Min(12,burstIndex+1);
+   else burstIndex=0;
+   prevBurstShot=t;
+   if(age<sustainWindow)
+   {
+    var holdDecay=1-Smooth((age-.12)/Math.Max(.08,sustainWindow-.12));
+    sustain=Math.Max(sustain,Math.Min(1,burstIndex/6d)*holdDecay);
+   }
+   if(age>=profile.Recovery)continue;
+   sum+=Punch(age,profile.Recovery,weapon);pop+=Pop(profile,age)*profile.MinPop;count++;
+  }
+  if(count==0&&sustain<=1e-4)return new(Matrix4x4.Identity,0,0,Evidence);
+  // Match native Sample() punch/rotation magnitudes so Director viewmodel kick stays grounded alongside
+  // the native fire animation and captured ActorTrack camera recoil; weaponScale lets POV Feel dial it 0-200%.
+  var strength=2.5*Math.Tanh(sum/2.5)+sustain*.25;if(weaponScale!=1)strength*=weaponScale;var pitch=4.5*Math.Tanh(pop/4.5);
+  var punch=profile.Punch+(profile.AdsPunch-profile.Punch)*Math.Clamp(ads,0,1);
+  var swayPhase=burstIndex>=4?Math.Sin((burstIndex-3)*.65)*sustain*weaponScale:0;
+  var upDegrees=-profile.Rotation*strength+sustain*.55*weaponScale;
+  var rotPitch=(float)(upDegrees*Math.PI/180);
+  var rotYaw=(float)(swayPhase*.55*Math.PI/180);
+  var rotRoll=(float)(-swayPhase*.75*Math.PI/180);
+  var kickBack=punch*strength*.01;
+  var liftY=(profile.Height*strength+sustain*.25*weaponScale)*.01;
+  var transform=Matrix4x4.CreateRotationX(rotRoll)*Matrix4x4.CreateRotationY(rotYaw)*Matrix4x4.CreateRotationZ(rotPitch)
+   *Matrix4x4.CreateTranslation((float)kickBack,(float)liftY,(float)(-swayPhase*.003));
+  return new(transform,pitch,count,Evidence+"; "+profile.PopSource);
+ }
 }

@@ -23,6 +23,7 @@ public sealed class CameraKey
 public enum CameraInterpolation { Linear=0,EaseInOut=1,Spline=2,Cinematic=3 }
 public sealed class CameraShot
 {
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public string? PovActorId {get;set;}
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public BoneCameraAttachment? BoneAttachment {get;set;}
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public CameraPose? BoneFallback {get;set;}
  [JsonRequired] public string Id {get;set;}="";
@@ -83,9 +84,10 @@ public static class CameraMath
   if(shot.Keys.Count<2)throw new InvalidDataException("A shot needs two keys.");
   return BoneCameraPath.Sample(shot,timeMs,new(0,0,0,0,0,0,103));
  }
- internal static CameraPose SampleUnattached(CameraShot shot,long timeMs)
+ internal static CameraPose SampleUnattached(CameraShot shot,long timeMs)=>SampleUnattached(shot,(double)timeMs);
+ internal static CameraPose SampleUnattached(CameraShot shot,double timeMs)
  {
-  if(timeMs<0||timeMs>86_400_000)throw new InvalidDataException("Local sample time must be between 0 and 24 hours.");
+  if(!double.IsFinite(timeMs)||timeMs<0||timeMs>86_400_000)throw new InvalidDataException("Local sample time must be between 0 and 24 hours.");
   if(shot.Keys.Count<2)throw new InvalidDataException("A shot needs two keys.");
   if(!Enum.IsDefined(shot.Interpolation))throw new InvalidDataException("Camera interpolation mode is unsupported.");
   if(timeMs<=shot.Keys[0].TimeMs)return Pose(shot.Keys[0]);
@@ -98,7 +100,7 @@ public static class CameraMath
    if(timeMs<b.TimeMs)
    {
     if(b.Cut)return Pose(a);
-    var weight=(double)(timeMs-a.TimeMs)/(b.TimeMs-a.TimeMs);
+    var weight=(timeMs-a.TimeMs)/(b.TimeMs-a.TimeMs);
     if(shot.Interpolation==CameraInterpolation.EaseInOut)weight=weight*weight*(3-2*weight);
     double Linear(double start,double end)=>start+(end-start)*weight;
     double Angle(double start,double end)=>Wrap(start+Wrap(end-start)*weight);
@@ -126,7 +128,7 @@ public static class CameraMath
   }
  }
  // Local and stateless: segment j..j+1 uses keys j-1..j+2 of the same cut-free run (a Cut key starts a new run, like Linear).
- static CameraPose SampleSpline(List<CameraKey> keys,long timeMs)
+ static CameraPose SampleSpline(List<CameraKey> keys,double timeMs)
  {
   var last=keys.Count-1;if(timeMs>=keys[last].TimeMs)return Pose(keys[last]);
   int lo=1,hi=last;while(lo<hi){var mid=lo+(hi-lo)/2;if(keys[mid].TimeMs<timeMs)lo=mid+1;else hi=mid;}

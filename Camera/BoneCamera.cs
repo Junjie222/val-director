@@ -1,7 +1,7 @@
 using System.Numerics;
 namespace ValorantMvm;
 // Pure attachment evaluator. Coordinates and offsets are native centimetres; angles are degrees.
-public sealed record BoneCameraAttachment([property:System.Text.Json.Serialization.JsonRequired]int PlayerIndex,[property:System.Text.Json.Serialization.JsonRequired]string Bone,float X=0,float Y=0,float Z=0,float Yaw=0,float Pitch=0,float Roll=0,bool FollowRotation=true);
+public sealed record BoneCameraAttachment([property:System.Text.Json.Serialization.JsonRequired]int PlayerIndex,[property:System.Text.Json.Serialization.JsonRequired]string Bone,float X=0,float Y=0,float Z=0,float Yaw=0,float Pitch=0,float Roll=0,bool FollowRotation=true,[property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]string? ActorId=null);
 public readonly record struct BoneCameraFrame(Vector3 Origin,Vector3 X,Vector3 Y,Vector3 Z);
 public readonly record struct BoneCameraView(Vector3 Position,Vector3 Forward,Vector3 Up,float Fov);
 public static class BoneCamera
@@ -14,6 +14,7 @@ public static class BoneCamera
  {
   if(a is null)return;
   if(a.PlayerIndex is <0 or >255||string.IsNullOrWhiteSpace(a.Bone)||a.Bone.Length>256||a.Bone.Any(char.IsControl))throw new InvalidDataException("Choose a recorded player and a valid rig bone name.");
+  if(a.ActorId is not null&&(string.IsNullOrWhiteSpace(a.ActorId)||a.ActorId.Length>128||a.ActorId.Any(char.IsControl)))throw new InvalidDataException("Choose a valid actor for the bone camera.");
   if(!float.IsFinite(a.X)||!float.IsFinite(a.Y)||!float.IsFinite(a.Z)||MathF.Abs(a.X)>100000||MathF.Abs(a.Y)>100000||MathF.Abs(a.Z)>100000)throw new InvalidDataException("Bone camera offsets must be finite and within +/-100,000 cm.");
   if(!float.IsFinite(a.Yaw)||!float.IsFinite(a.Pitch)||!float.IsFinite(a.Roll)||MathF.Abs(a.Yaw)>180||MathF.Abs(a.Pitch)>90||MathF.Abs(a.Roll)>180)throw new InvalidDataException("Bone camera yaw/roll must be within +/-180 degrees; pitch within +/-90.");
  }

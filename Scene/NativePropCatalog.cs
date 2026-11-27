@@ -30,7 +30,7 @@ sealed class NativePropCatalog
   var name=e.GetProperty(pathKey).GetString()!;var path=Path.GetFullPath(Path.Combine(root,name));if(Path.IsPathRooted(name)||name.Contains("..")||!path.StartsWith(Path.GetFullPath(root)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Native prop path escaped its data root.");
   if(new FileInfo(path).Length>256*1024*1024||ProjectSession.Hash(path)!=e.GetProperty(hashKey).GetString())throw new InvalidDataException("Native prop asset is missing or changed.");return path;
  }
- static RecordedPlayers.Part Part(MeshGeometry3D g,System.Windows.Media.Media3D.Material mat,bool doubled,bool blend,bool opaque,Vector3D offset=default)
+ internal static RecordedPlayers.Part Part(MeshGeometry3D g,System.Windows.Media.Media3D.Material mat,bool doubled,bool blend,bool opaque,Vector3D offset=default)
  {
   var v=new float[g.Positions.Count*12];for(var i=0;i<g.Positions.Count;i++){var p=g.Positions[i]+offset;var n=g.Normals.Count>i?g.Normals[i]:new Vector3D(0,0,1);var uv=g.TextureCoordinates.Count>i?g.TextureCoordinates[i]:default;var k=i*12;v[k]=(float)p.X;v[k+1]=(float)p.Y;v[k+2]=(float)p.Z;v[k+3]=(float)n.X;v[k+4]=(float)n.Y;v[k+5]=(float)n.Z;v[k+6]=(float)uv.X;v[k+7]=(float)uv.Y;v[k+11]=-1;}return new(v,g.TriangleIndices.ToArray(),mat,doubled,blend,opaque);
  }

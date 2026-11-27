@@ -100,7 +100,7 @@ sealed partial class SceneObjectsPanel
   {
    if(Shown?.Actor is not { } v)return;agent.SelectedIndex=agents.ToList().IndexOf(v.Agent);gun.SelectedIndex=guns.ToList().IndexOf(v.Weapon);
    if(skinsOf!=v.Weapon){skinsOf=v.Weapon;skins=[..CinematicSkinCatalog.All.Where(c=>c.Weapon==v.Weapon&&c.ThirdPerson).OrderBy(c=>c.Name,StringComparer.OrdinalIgnoreCase).ThenBy(c=>c.Variant,StringComparer.OrdinalIgnoreCase)];skin.ItemsSource=new[]{"Default"}.Concat(skins.Select(c=>c.Name+" · "+c.Variant)).ToArray();skinRow.Visibility=skins.Length>0?Visibility.Visible:Visibility.Collapsed;}
-   skin.SelectedIndex=v.Skin is null?0:Array.FindIndex(skins,c=>c.Key==v.Skin)+1;
+   var selectedSkin=v.Weapon=="Melee"?CinematicSkinCatalog.CanonicalKey(v.Skin):v.Skin;skin.SelectedIndex=selectedSkin is null?0:Array.FindIndex(skins,c=>c.Key==selectedSkin)+1;
   });
   foreach(var id in new[]{"x","y","z","yaw","actor-pitch","actor-crouch","actor-ads"})Field(detail,id);
   // Aim down sights acts only on weapons with a raised hold.

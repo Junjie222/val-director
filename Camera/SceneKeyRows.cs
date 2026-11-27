@@ -20,6 +20,11 @@ sealed class SceneKeyRows(Func<CompositionSettings> get,Action<CompositionSettin
   public SceneKeyChannel Channel {get;set;}=channel;public KeyToggle Toggle {get;}=toggle;public FrameworkElement Field {get;}=field;public Action<KeyMark> Tint {get;}=tint;
  }
  readonly List<RowRef> rows=[];SceneKeyBinding? binding;
+ // These are the existing timeline channels affected by the directional light and time-of-day controls.
+ static readonly SceneKeyChannel[] skyLightChannels=Array.ConvertAll(
+  new[]{"sun.on","sun.azimuth","sun.elevation","sun.intensity","sun.warmth","sun.softness","sun.bounce",
+   "sky.night","sky.fill","sky.stars","sky.moon-size","clouds.on","clouds.coverage"},SceneKeyCatalog.Get);
+ KeyToggle? skyLightKey;
  // Raised after a key or Scene/Look change made from this page (the page refreshes and tells the studio).
  public event Action? Edited;
  public SceneKeyBinding? Binding=>binding;
@@ -31,6 +36,59 @@ sealed class SceneKeyRows(Func<CompositionSettings> get,Action<CompositionSettin
  {
   var c=SceneKeyCatalog.Get(id);var toggle=new KeyToggle("Key_"+id.Replace('.','_').Replace('-','_'));var row=new RowRef(c,toggle,field,tint);rows.Add(row);
   toggle.Toggled+=()=>Guard(()=>Toggle(row));toggle.MenuRequested+=()=>Guard(()=>Menu(row));return toggle;
+ }
+ public KeyToggle AddSkyLight(FrameworkElement field)
+ {
+  var toggle=new KeyToggle("Key_SkyLight");
+  System.Windows.Automation.AutomationProperties.SetLabeledBy(toggle,field);
+  skyLightKey=toggle;
+  toggle.Toggled+=()=>Guard(()=>ToggleSkyLight());
+  toggle.MenuRequested+=()=>Guard(()=>
+  {
+   if(binding is not { } b)return;
+   var at=skyLightChannels.Where(c=>c.Kind!=SceneKeyKind.Switch&&b.Editor.KeyAt(c.Id,b.Time) is not null)
+    .Select(c=>(c.Id,b.Time)).ToArray();
+   if(at.Length==0)return;
+   var menu=new ContextMenu{PlacementTarget=toggle};
+   foreach(var ease in SceneKeyEase.All)
+   {
+    var item=new MenuItem{Header=SceneKeyEase.Label(ease),IsCheckable=true,
+     IsChecked=at.All(key=>b.Editor.KeyAt(key.Id,key.Time)?.Ease==ease)};
+    item.Click+=(s,e)=>Guard(()=>{if(b.Editor.SetEaseMany(at,ease))Edited?.Invoke();});
+    menu.Items.Add(item);
+   }
+   menu.IsOpen=true;
+  });
+  return toggle;
+ }
+ public bool ToggleSkyLight()
+ {
+  if(binding is not { } b)return false;
+  var t=b.Time;
+  if(skyLightChannels.All(c=>b.Editor.KeyAt(c.Id,t) is not null))
+  {
+   var deleted=b.Editor.DeleteMany(skyLightChannels.Select(c=>(c.Id,t)).ToArray());
+   if(deleted)Edited?.Invoke();
+   return deleted;
+  }
+  var baseline=get();var shown=b.Editor.Animation.Sample(baseline,t);
+  var sun=SceneKeyCatalog.Get("sun.elevation");
+  // With the map sun active the stored custom sun fields may be from an earlier edit.
+  var light=shown.CustomLighting?shown:SceneKeyCatalog.OpenGate(shown,sun) with{Night=0};
+  var opened=SceneKeyCatalog.OpenGate(baseline,sun);
+  var gate=opened==baseline?null:new SceneGateChange(baseline,opened,get,set){ValuesChanged=true};
+  var ok=PutSkyLight(b,light,gate);
+  if(ok)Edited?.Invoke();
+  return ok;
+ }
+ static bool PutSkyLight(SceneKeyBinding b,CompositionSettings light,SceneGateChange? gate=null)=>
+  b.Editor.Put(skyLightChannels.Select(c=>(c.Id,c.Read(light))).ToArray(),b.Time,$"Sky and light keyed at {Clock(b.Time)}.",null,gate);
+ // Once the light is animated, a preset writes even its unchanged values at this time. This keeps a hold
+ // between identical presets and prevents a later colour or intensity edit from pulling an earlier key.
+ public bool ApplySkyLight(Func<CompositionSettings,CompositionSettings> edit)
+ {
+  if(binding is not { } b||!skyLightChannels.All(c=>b.Editor.IsAnimated(c.Id)))return Apply(edit);
+  var light=edit(Shown());light.Validate();return PutSkyLight(b,light);
  }
  // Per-class weapon offset controls keep their event wiring while the selected weapon class changes.
  public void Rebind(KeyToggle toggle,string id)
@@ -116,6 +174,19 @@ sealed class SceneKeyRows(Func<CompositionSettings> get,Action<CompositionSettin
  public void Refresh()
  {
   var b=binding;var baseline=get();
+  if(skyLightKey is { } skyKey)
+  {
+   var mark=KeyMark.None;
+   if(b is not null)
+   {
+    if(skyLightChannels.All(c=>b.Editor.KeyAt(c.Id,b.Time) is not null))mark=KeyMark.OnKey;
+    else if(skyLightChannels.Any(c=>b.Editor.Animation.Span(c.Id) is { } span&&span.First<=b.Time&&b.Time<=span.Last))mark=KeyMark.Between;
+    else if(skyLightChannels.Any(c=>b.Editor.IsAnimated(c.Id)))mark=KeyMark.Outside;
+   }
+   skyKey.Mark=mark;skyKey.IsEnabled=b is not null;
+   skyKey.ToolTip=mark==KeyMark.OnKey?"Sky and light keyed here. Click to remove these keys, or right-click to change their easing."
+    :"Key the current sky and light here. Move the playhead and choose Sun, Moon or a time of day to animate the transition.";
+  }
   foreach(var r in rows)
   {
    var c=r.Channel;var track=b?.Editor.Track(c.Id);var mark=KeyMark.None;string tip;

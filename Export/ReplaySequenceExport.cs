@@ -104,7 +104,7 @@ static class ReplaySequenceExport
   var shot=CameraMath.CopyShot(source);if(shot.Keys.Count<2)throw new InvalidDataException("Add at least two keys to this campath before rendering.");
   CameraMath.ValidateDraft(shot,86_400_000);if(!CampathRenderInfo.Sha256(shot.DemoId))throw new InvalidDataException("A campath render needs the replay's lowercase SHA-256 identity.");var times=CampathFrameTimes(shot.Keys[0].TimeMs,shot.Keys[^1].TimeMs,fps);
   var digits=Math.Max(4,(times.Length-1).ToString(System.Globalization.CultureInfo.InvariantCulture).Length);var pattern="frame-"+new string('0',digits);
-  var boneFrameAt=info.BoneFrameAt??(shot.BoneAttachment is null?null:BoneCameraPath.CaptureProvider());
+  var boneFrameAt=info.BoneFrameAt??(shot.BoneAttachment is null?null:BoneCameraPath.CaptureProvider(shot.BoneAttachment));
   cancellation.ThrowIfCancellationRequested();Directory.CreateDirectory(directory);var frames=new List<object>();
   for(var index=0;index<times.Length;index++)
   {

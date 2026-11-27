@@ -11,7 +11,7 @@ namespace ValorantMvm;
 sealed partial class MomentsPanel : DockPanel
 {
  readonly StackPanel rows=new(){Name="MomentsList",Margin=new(0,2,0,6)};readonly TextBlock count=new(){FontSize=10.5,VerticalAlignment=VerticalAlignment.Center,Margin=new(0,0,6,0)};
- readonly Button filterButton,hunterButton;readonly ScrollViewer scroller;IReadOnlyList<MatchMoment> all=[];MatchData? match;int selectedPlayer=-1,selected=-1;
+ readonly Button filterButton,hunterButton;readonly ScrollViewer scroller;IReadOnlyList<MatchMoment> all=[];MatchData? match;SandboxMatchFeed? sandbox;int selectedPlayer=-1,selected=-1;
  static readonly HashSet<MomentKind> hidden=[];static bool onlySelectedPlayer;
  public event Action<MatchMoment>? Selected,Activated,ContextRequested;public event Action? FilterChanged;
  public IReadOnlyList<MatchMoment> Shown {get;private set;}=[];public int SelectedId=>selected;
@@ -27,7 +27,7 @@ sealed partial class MomentsPanel : DockPanel
   var head=StudioChrome.Header("Moments",count,hunterButton,filterButton);DockPanel.SetDock(head,Dock.Top);Children.Add(head);
   Children.Add(scroller=new ScrollViewer{Name="MomentsScroller",Content=rows,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Focusable=false});
  }
- public void SetMoments(MatchData m,IReadOnlyList<MatchMoment> list){match=m;all=list;Rebuild();if(hunterMode)RebuildHunter();FilterChanged?.Invoke();}
+ public void SetMoments(MatchData m,IReadOnlyList<MatchMoment> list,SandboxMatchFeed? sandboxFeed=null){match=m;all=list;sandbox=sandboxFeed;Rebuild();if(hunterMode)RebuildHunter();FilterChanged?.Invoke();}
  public void SetSelectedPlayer(int player){if(selectedPlayer==player)return;selectedPlayer=player;Rebuild();if(onlySelectedPlayer)FilterChanged?.Invoke();}
  // Selecting (here, from the timeline or by a jump) scrolls the row into view.
  public void Select(int id)
@@ -42,28 +42,41 @@ sealed partial class MomentsPanel : DockPanel
   Shown=[..all.Where(m=>Visible(m,selectedPlayer))];rows.Children.Clear();count.Text=Shown.Count==all.Count?Shown.Count.ToString(TimelineInk.Inv):$"{Shown.Count} / {all.Count}";
   filterButton.Foreground=hidden.Count>0||onlySelectedPlayer?Props.Ink("Accent",0xFF0E70E0):Props.Text;
   if(match is null)return;
-  if(Shown.Count==0){rows.Children.Add(new TextBlock{Text=all.Count==0?"No moments in this replay.":"No moments match the filter.",Foreground=Props.Muted,FontSize=11,Margin=new(10,8,10,8),TextWrapping=TextWrapping.Wrap});return;}
+  if(Shown.Count==0){rows.Children.Add(new TextBlock{Text=all.Count==0?(sandbox is not null?"No highlights in this clip.":"No moments in this replay."):"No moments match the filter.",Foreground=Props.Muted,FontSize=11,Margin=new(10,8,10,8),TextWrapping=TextWrapping.Wrap});return;}
   foreach(var group in Shown.GroupBy(m=>m.Round))
   {
-   var r=match.Rounds.FirstOrDefault(x=>x.Number==group.Key);
-   var head=new DockPanel{Margin=new(10,8,10,2)};var when=new TextBlock{Text=r is null?"":TimelineInk.Clock(r.StartMs,false),FontSize=10,Foreground=Props.Muted};DockPanel.SetDock(when,Dock.Right);head.Children.Add(when);
-   var title=new TextBlock{FontSize=10,FontWeight=FontWeights.SemiBold,Foreground=Props.Muted,ToolTip=r is null?null:"Round winner inferred from eliminations and the defuse (RoundResults not decoded)"};title.Inlines.Add(new Run(r is null?"OUTSIDE ROUNDS":$"ROUND {r.Number}"));
-   if(r?.WinnerInferred is 'A' or 'B'){title.Inlines.Add(new Run($"  ·  {r.WinnerInferred} won"));title.Inlines.Add(new Run("  inferred"){FontWeight=FontWeights.Normal,FontStyle=FontStyles.Italic});}
-   head.Children.Add(title);
+   var head=new DockPanel{Margin=new(10,8,10,2)};
+   if(sandbox is { } sb)
+   {
+    var sr=sb.Rounds.FirstOrDefault(x=>x.Number==group.Key);
+    var when=new TextBlock{Text=sr is null?"":TimelineInk.Clock(sr.StartMs,false),FontSize=10,Foreground=Props.Muted};DockPanel.SetDock(when,Dock.Right);head.Children.Add(when);
+    var title=new TextBlock{FontSize=10,FontWeight=FontWeights.SemiBold,Foreground=Props.Muted};title.Inlines.Add(new Run("SANDBOX CLIP"));
+    head.Children.Add(title);
+   }
+   else
+   {
+    var r=match.Rounds.FirstOrDefault(x=>x.Number==group.Key);
+    var when=new TextBlock{Text=r is null?"":TimelineInk.Clock(r.StartMs,false),FontSize=10,Foreground=Props.Muted};DockPanel.SetDock(when,Dock.Right);head.Children.Add(when);
+    var title=new TextBlock{FontSize=10,FontWeight=FontWeights.SemiBold,Foreground=Props.Muted,ToolTip=r is null?null:"Round winner inferred from eliminations and the defuse (RoundResults not decoded)"};title.Inlines.Add(new Run(r is null?"OUTSIDE ROUNDS":$"ROUND {r.Number}"));
+    if(r?.WinnerInferred is 'A' or 'B'){title.Inlines.Add(new Run($"  ·  {r.WinnerInferred} won"));title.Inlines.Add(new Run("  inferred"){FontWeight=FontWeights.Normal,FontStyle=FontStyles.Italic});}
+    head.Children.Add(title);
+   }
    rows.Children.Add(head);
    foreach(var m in group)rows.Children.Add(Row(m));
   }
  }
  Border Row(MatchMoment m)
  {
-  var mt=match!;var p=m.Player>=0&&m.Player<mt.Players.Count?mt.Players[m.Player]:null;var mine=selectedPlayer<0||m.Player==selectedPlayer;
+  var mt=match!;var mine=selectedPlayer<0||m.Player==selectedPlayer;
+  var teamColor=sandbox is { } sb?sb.TeamColor(m.Player):(m.Player>=0&&m.Player<mt.Players.Count?TimelineInk.TeamColor(mt.Players[m.Player].Team):TimelineInk.NoTeam);
+  var playerName=sandbox is { } sb2?sb2.Name(m.Player):MatchMoments.Name(mt,m.Player);
   var grid=new Grid{Height=22};foreach(var w in new[]{new GridLength(3),new GridLength(64),new GridLength(1,GridUnitType.Star),GridLength.Auto})grid.ColumnDefinitions.Add(new(){Width=w});
-  grid.Children.Add(new Border{Background=TimelineInk.B(p is null?TimelineInk.NoTeam:TimelineInk.TeamColor(p.Team)),Margin=new(0,3,0,3),Opacity=mine?1:.5});
+  grid.Children.Add(new Border{Background=TimelineInk.B(teamColor),Margin=new(0,3,0,3),Opacity=mine?1:.5});
   // equal-width badges keep the player names in one column
   var pill=new Border{Background=TimelineInk.B(m.Argb),CornerRadius=new(3),Width=48,Height=15,Padding=new(2,0,2,0),Margin=new(7,0,0,0),HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Center,Opacity=mine?1:.55,
    Child=new TextBlock{Text=m.Badge,FontSize=9.5,FontWeight=FontWeights.Bold,Foreground=TimelineInk.B(0xFF0E1114),HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center}};
   Grid.SetColumn(pill,1);grid.Children.Add(pill);
-  var name=new TextBlock{FontSize=11.5,VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis,Foreground=mine?Props.Text:Props.Muted};name.Inlines.Add(new Run(MatchMoments.Name(mt,m.Player)));
+  var name=new TextBlock{FontSize=11.5,VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis,Foreground=mine?Props.Text:Props.Muted};name.Inlines.Add(new Run(playerName));
   if(m.Derived)name.Inlines.Add(new Run("  derived"){FontSize=10,FontStyle=FontStyles.Italic,Foreground=Props.Muted});
   Grid.SetColumn(name,2);grid.Children.Add(name);
   var time=new TextBlock{Text=TimelineInk.Clock(m.StartMs,false),FontSize=10.5,Foreground=Props.Muted,VerticalAlignment=VerticalAlignment.Center,Margin=new(6,0,10,0)};Grid.SetColumn(time,3);grid.Children.Add(time);

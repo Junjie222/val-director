@@ -7,15 +7,21 @@ namespace ValorantMvm;
 sealed partial class GpuWorldRenderer
 {
  readonly Dictionary<(string File,string Role),int> nativeCosmeticTextures=[];
+ int sourceMeleeSurfaceLoc,sourceMeleeMaskLoc;bool? lastSourceMeleeSurface,lastSourceMeleeMask;
  int nativeUniformEmissionLoc,nativeEmissionLoc,nativeParticleLoc,nativeSubUvLoc,nativeVertexColorLoc;bool? lastNativeUniformEmission,lastNativeParticle,lastNativeSubUv,lastNativeAdditive,lastNativeVertexColor;System.Numerics.Vector3 lastNativeEmission=new(float.NaN);
  void SetNativeEmission(GpuMaterial material)
  {
+  var hasMask=material.SourceMeleeMask!=0;
+  if(lastSourceMeleeMask!=hasMask){GL.Uniform1(sourceMeleeMaskLoc,hasMask?1:0);lastSourceMeleeMask=hasMask;}
+  // Supplemental surfaces have no packed metal/roughness texture; their mask can reuse its unit.
+  if(hasMask&&sMraTex!=material.SourceMeleeMask){GL.ActiveTexture(TextureUnit.Texture3);GL.BindTexture(TextureTarget.Texture2D,material.SourceMeleeMask);GL.ActiveTexture(TextureUnit.Texture0);sMraTex=material.SourceMeleeMask;}
+  if(lastSourceMeleeSurface!=material.SourceMeleeSurface){GL.Uniform1(sourceMeleeSurfaceLoc,material.SourceMeleeSurface?1:0);lastSourceMeleeSurface=material.SourceMeleeSurface;}
   if(lastNativeUniformEmission!=material.NativeUniformEmission){GL.Uniform1(nativeUniformEmissionLoc,material.NativeUniformEmission?1:0);lastNativeUniformEmission=material.NativeUniformEmission;}
   if(lastNativeParticle!=material.NativeParticle){GL.Uniform1(nativeParticleLoc,material.NativeParticle?1:0);lastNativeParticle=material.NativeParticle;}
   if(lastNativeSubUv!=material.NativeSubUv){GL.Uniform1(nativeSubUvLoc,material.NativeSubUv?1:0);lastNativeSubUv=material.NativeSubUv;}
   if(lastNativeVertexColor!=material.NativeVertexColor){GL.Uniform1(nativeVertexColorLoc,material.NativeVertexColor?1:0);lastNativeVertexColor=material.NativeVertexColor;}
   if(lastNativeAdditive!=material.NativeAdditive){Blend(BlendingFactor.SrcAlpha,material.NativeAdditive?BlendingFactor.One:BlendingFactor.OneMinusSrcAlpha);lastNativeAdditive=material.NativeAdditive;}
-  if((material.NativeUniformEmission||material.NativeParticle)&&lastNativeEmission!=material.NativeEmission){GL.Uniform3(nativeEmissionLoc,material.NativeEmission.X,material.NativeEmission.Y,material.NativeEmission.Z);lastNativeEmission=material.NativeEmission;}
+  if((material.SourceMeleeSurface||material.NativeUniformEmission||material.NativeParticle)&&lastNativeEmission!=material.NativeEmission){GL.Uniform3(nativeEmissionLoc,material.NativeEmission.X,material.NativeEmission.Y,material.NativeEmission.Z);lastNativeEmission=material.NativeEmission;}
   SetFx(material);
  }
  int NativeCosmeticTexture(string file,string role)

@@ -18,6 +18,9 @@ sealed record ReplayCounts(int Players,int Rounds,int Kills,int SelfKills,int Tr
 sealed record PreparedMapPin(string NativePackage,string ManifestSha256,string? ManifestPath=null);
 sealed class ReplayPack
 {
+ internal MapPack? SourceMap {get;init;}
+ internal MatchData? SourceMatch {get;set;}
+ internal RecordedMapProps? MapProps {get;set;}
  internal required string Id {get;init;}internal required string Title {get;init;}internal required string ReplaySha256 {get;init;}internal required long ReplayBytes {get;init;}
  internal required string Build {get;init;}internal required long DurationMs {get;init;}internal required string MapCodename {get;init;}internal required string MapName {get;init;}
  internal PreparedMapPin? MapPin {get;init;}
@@ -190,6 +193,7 @@ static class ReplayPacks
  }
  internal static MapPack? MapFor(ReplayPack pack)
  {
+  if(pack.SourceMap is not null)return pack.SourceMap;
   if(pack.BuiltIn)return Pitt;
   if(pack.MapPin is not { } pin)
   {

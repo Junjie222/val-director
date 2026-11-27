@@ -5,18 +5,25 @@ namespace ValorantMvm;
 sealed record CineSkinOverride(int Player,string Weapon,string CosmeticKey);
 sealed record CinematicSkin(string Key,string Weapon,string Name,string Level,string Chroma,bool ThirdPerson=false)
 {
+ internal (string Skin,string Level,string Chroma)? NativeMeleeTuple {get;init;}
  public string Variant=>Level+" · "+Chroma;
  public override string ToString()=>Name;
 }
 static class CinematicSkins
 {
+ static bool ValidKey(string weapon,string key)
+ {
+  if(weapon=="Melee"&&key.StartsWith("melee:",StringComparison.Ordinal))
+   return key.Length is >=22 and <=38 && key[6..].All(char.IsAsciiHexDigit);
+  return key.All(c=>char.IsAsciiLetterOrDigit(c)||c is '_' or '-');
+ }
  internal static void Validate(IReadOnlyList<CineSkinOverride>? selections)
  {
   if(selections is null)return;
   if(selections.Count>64*32)throw new InvalidDataException("Too many weapon skin choices in the project.");
   var seen=new HashSet<(int,string)>();
   foreach(var s in selections)
-   if(s is null||s.Player is <0 or >63||s.Weapon is null||GeneralPovWeapon.EquipmentCode(s.Weapon)!=s.Weapon||s.CosmeticKey is null||s.CosmeticKey.Length is <1 or >128||s.CosmeticKey.Any(c=>!char.IsAsciiLetterOrDigit(c)&&c is not '_' and not '-')||!seen.Add((s.Player,s.Weapon)))
+   if(s is null||s.Player is <0 or >63||s.Weapon is null||GeneralPovWeapon.EquipmentCode(s.Weapon)!=s.Weapon||s.CosmeticKey is null||s.CosmeticKey.Length is <1 or >128||!ValidKey(s.Weapon,s.CosmeticKey)||!seen.Add((s.Player,s.Weapon)))
     throw new InvalidDataException("Weapon skin choices must have a valid player, weapon and skin, with one choice per player and weapon.");
  }
  internal static List<CineSkinOverride>? Set(IReadOnlyList<CineSkinOverride>? selections,int player,string weapon,string? key)
@@ -29,7 +36,8 @@ static class CinematicSkins
  internal static string? Resolve(IReadOnlyList<CineSkinOverride>? selections,int player,string weapon,IReadOnlyList<CinematicSkin>? catalog=null)
  {
   if(selections?.FirstOrDefault(s=>s.Player==player&&s.Weapon==weapon) is not { } selected)return null;
-  return(catalog??CinematicSkinCatalog.All).Any(s=>s.Key==selected.CosmeticKey&&s.Weapon==weapon)?selected.CosmeticKey:null;
+  if(catalog is null||CinematicSkinCatalog.IsActive(catalog))return CinematicSkinCatalog.ResolveKey(weapon,selected.CosmeticKey);
+  return catalog.Any(s=>s.Key==selected.CosmeticKey&&s.Weapon==weapon)?selected.CosmeticKey:null;
  }
  internal static ReplayFrame Apply(ReplayFrame frame,int player,IReadOnlyList<CineSkinOverride>? selections,IReadOnlyList<CinematicSkin>? catalog=null)
  {
@@ -52,8 +60,17 @@ static class CinematicSkinCatalog
  internal sealed record Pack(string Directory,JsonElement Manifest,JsonElement? Clips);
  static readonly Lazy<Pack?> custom=new(ReadCustom,true);
  internal static Pack? CustomPack=>custom.Value;
- static readonly Lazy<IReadOnlyList<CinematicSkin>> all=new(Load,true);
- internal static IReadOnlyList<CinematicSkin> All=>all.Value;
+ internal sealed record Index(IReadOnlyList<CinematicSkin> Rows,Dictionary<string,CinematicSkin> ByKey,Dictionary<string,string> Aliases,Dictionary<string,string> ThirdPersonFallbacks);
+ static readonly Lazy<Index> index=new(Load,true);
+ internal static IReadOnlyList<CinematicSkin> All=>index.Value.Rows;
+ internal static bool IsActive(IReadOnlyList<CinematicSkin> catalog)=>index.IsValueCreated&&ReferenceEquals(index.Value.Rows,catalog);
+ internal static string? CanonicalKey(string? key)=>key is null?null:index.Value.Aliases.GetValueOrDefault(key,key);
+ internal static string? ResolveKey(string weapon,string key)
+ {
+  var resolved=weapon=="Melee"?CanonicalKey(key)!:key;
+  return index.Value.ByKey.TryGetValue(resolved,out var item)&&item.Weapon==weapon?resolved:null;
+ }
+ internal static string? ThirdPersonFallback(string key)=>index.Value.ThirdPersonFallbacks.GetValueOrDefault(key);
  internal static string? LoadFailure {get;private set;}
  static Pack? ReadCustom()
  {
@@ -74,12 +91,86 @@ static class CinematicSkinCatalog
   if(Path.IsPathRooted(name)||!path.StartsWith(Path.GetFullPath(directory)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Skin asset is outside its pack.");
   return ActorFixtureCatalog.ReadVerified(path,descriptor.GetProperty("sha256").GetString()!,maxBytes);
  }
- static IReadOnlyList<CinematicSkin> Load()
+ static (string Skin,string Level,string Chroma)? NativeIdentity(JsonElement entry)
+ {
+  if(!entry.TryGetProperty("source_tuple",out var tuple)||tuple.ValueKind!=JsonValueKind.Object)return null;
+  string? Asset(string name)=>tuple.TryGetProperty(name,out var value)&&value.ValueKind==JsonValueKind.String&&value.GetString() is {} s&&
+   s.StartsWith("/Game/Equippables/Melee/",StringComparison.OrdinalIgnoreCase)?s.ToUpperInvariant():null;
+  return Asset("skin") is {} skin&&Asset("level") is {} level&&Asset("chroma") is {} chroma?(skin,level,chroma):null;
+ }
+ static string? Label(JsonElement entry,string key)=>entry.TryGetProperty(key,out var v)&&v.ValueKind==JsonValueKind.String&&
+  v.GetString() is {Length:>0 and <=160} text&&!string.IsNullOrWhiteSpace(text)&&!text.Any(char.IsControl)?text.Trim():null;
+ static (string Level,string Chroma) VariantLabels(JsonElement entry)
+ {
+  if(!entry.TryGetProperty("source_tuple",out var tuple)||tuple.ValueKind!=JsonValueKind.Object)return ("Prepared level",Label(entry,"chroma_name")??"Recorded variant");
+  var level=tuple.TryGetProperty("level",out var l)&&l.ValueKind==JsonValueKind.String?l.GetString()?.Split('/')[^1]:null;
+  var upgrade=System.Text.RegularExpressions.Regex.Match(level??"","_Lv([0-9]+)_PrimaryAsset$",System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+  var path=tuple.TryGetProperty("chroma",out var c)&&c.ValueKind==JsonValueKind.String?c.GetString()?.Split('/'):null;
+  var code=path is {Length:>=2}?path[^2]:null;
+  var chroma=Label(entry,"chroma_name")??(code?.Equals("Standard",StringComparison.OrdinalIgnoreCase)==true?"Default variant":code??"Recorded variant");
+  return (upgrade.Success?"Level "+upgrade.Groups[1].Value:"Prepared level",chroma);
+ }
+ internal static Index IndexRows(List<CinematicSkin> rows)
+ {
+  var aliases=new Dictionary<string,string>(StringComparer.Ordinal);
+  var fallback=new Dictionary<string,string>(StringComparer.Ordinal);
+  var visible=rows.ToDictionary(s=>s.Key,StringComparer.Ordinal);
+  foreach(var family in rows.Where(s=>s.Weapon=="Melee"&&s.NativeMeleeTuple.HasValue).GroupBy(s=>s.NativeMeleeTuple))
+  {
+   var best=family.Where(s=>s.Key.StartsWith("melee:",StringComparison.Ordinal)).OrderByDescending(s=>s.ThirdPerson).FirstOrDefault();
+   if(best is null)continue;
+   if(!best.ThirdPerson&&family.FirstOrDefault(s=>s.ThirdPerson) is {} original)
+   {fallback[best.Key]=original.Key;visible[best.Key]=best with{ThirdPerson=true};}
+   foreach(var copy in family.Where(s=>s.Key!=best.Key)){aliases[copy.Key]=best.Key;visible.Remove(copy.Key);}
+  }
+  foreach(var local in rows.Where(s=>s.Key.StartsWith("melee:",StringComparison.Ordinal)))
+  {
+   var raw=local.Key[6..];
+   // Preserve a prior raw ID that already names a different bundled upgrade or chroma.
+   if(!visible.ContainsKey(raw))aliases.TryAdd(raw,aliases.GetValueOrDefault(local.Key,local.Key));
+  }
+  return new(visible.Values.OrderBy(s=>CinematicSkins.WeaponName(s.Weapon),StringComparer.OrdinalIgnoreCase)
+   .ThenBy(s=>s.Name,StringComparer.OrdinalIgnoreCase).ThenBy(s=>s.Variant,StringComparer.OrdinalIgnoreCase).ToArray(),visible,aliases,fallback);
+ }
+ static Index Load()
  {
   var result=new List<CinematicSkin>();var primary=Path.Combine(CosmeticData.DataDirectory,"cosmetic-manifest.json");
   if(File.Exists(primary))Read(ActorFixtureCatalog.ReadVerified(primary,PresentationBindings.CosmeticManifestSha256,16<<20),result);
   if(CustomPack is { } pack)Read(ReadPinned(pack.Directory,pack.Manifest),result);
-  return result.OrderBy(s=>CinematicSkins.WeaponName(s.Weapon),StringComparer.OrdinalIgnoreCase).ThenBy(s=>s.Name,StringComparer.OrdinalIgnoreCase).ThenBy(s=>s.Variant,StringComparer.OrdinalIgnoreCase).ToArray();
+  var sourceKnives=new (string Key,string Name)[]{
+   ("7ae00386ab8d5b8c01f1","Tactical Knife"),("e5b60d43e432a568ddf0","RGX 11z Pro Firefly"),
+   ("781a4e183cc70cf4f24b","Black.Market Butterfly Knife"),("1d7c8108816d69088d5c","Recon Balisong"),
+   ("7cfbf6bc016c0a026b3b","Champions 2022 Butterfly Knife"),("d216b7ea39fc16683fcc","Reaver Karambit")};
+  var root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"Valorant-Source","melee");
+  var path=Path.Combine(root,"source-cosmetics","cosmetic-manifest.json");
+  try
+  {
+   if(File.Exists(path)&&new FileInfo(path).Length<=16<<20)
+   {
+    using var doc=JsonDocument.Parse(File.ReadAllBytes(path));
+    foreach(var row in doc.RootElement.GetProperty("variants").EnumerateArray())
+    {
+     var id=row.GetProperty("key").GetString();
+     if(id is not { Length: >=16 and <=32 } || !id.All(char.IsAsciiHexDigit) || row.GetProperty("weapon_code").GetString()!="Melee")continue;
+     var legacyName=Array.Find(sourceKnives,k=>k.Key==id).Name;
+     var name=Label(row,"family_name")??Label(row,"display_name")??legacyName;
+     if(string.IsNullOrWhiteSpace(name)||name.Length>160)continue;
+     var mesh=row.GetProperty("rig").GetProperty("file").GetString()??"";
+     if(!System.Text.RegularExpressions.Regex.IsMatch(mesh,@"^library/[a-f0-9]{64}\.glb$")||!File.Exists(Path.Combine(root,"source-cosmetics",mesh)))continue;
+     var pov=Path.Combine(root,"source-pov",id!);
+     if(!File.Exists(Path.Combine(pov,"pov-manifest.json"))||!File.Exists(Path.Combine(pov,"pov-animations.bin")))continue;
+     var labels=VariantLabels(row);
+     var third=row.TryGetProperty("third_person",out var held)&&held.ValueKind==JsonValueKind.Object&&held.TryGetProperty("rig",out var heldRig)&&
+      heldRig.ValueKind==JsonValueKind.Object&&heldRig.TryGetProperty("file",out var heldFile)&&heldFile.GetString() is {} heldMesh&&
+      System.Text.RegularExpressions.Regex.IsMatch(heldMesh,@"\Alibrary/[a-f0-9]{64}\.glb\z")&&File.Exists(Path.Combine(root,"source-cosmetics",heldMesh));
+     if(!result.Any(s=>s.Key=="melee:"+id))
+      result.Add(new("melee:"+id,"Melee",name,labels.Level,labels.Chroma,third){NativeMeleeTuple=NativeIdentity(row)});
+    }
+   }
+  }
+  catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or KeyNotFoundException)
+  {LoadFailure="Additional knives unavailable: "+e.Message;}
+  return IndexRows(result);
  }
  static void Read(byte[] bytes,List<CinematicSkin> result)
  {
@@ -93,7 +184,7 @@ static class CinematicSkinCatalog
    var chroma=tuple.GetProperty("chroma").GetString()!.Split('/')[^2];var name=row.TryGetProperty("display_name",out var label)?label.GetString()!:CinematicSkinNames.Values.GetValueOrDefault(key,skin[^2]);
    // Same test as PovRigAnimation.ThirdPersonCosmetic: a held third-person model exists only for these rows.
    var third=row.TryGetProperty("third_person",out var held)&&held.ValueKind==JsonValueKind.Object&&held.TryGetProperty("rig",out _);
-   result.Add(new(key,weapon,name,levelLabel,chroma=="Standard"?"Default variant":chroma,third));
+   result.Add(new(key,weapon,name,levelLabel,chroma=="Standard"?"Default variant":chroma,third){NativeMeleeTuple=weapon=="Melee"?NativeIdentity(row):null});
   }
  }
 }

@@ -6,7 +6,7 @@ namespace ValorantMvm;
 sealed partial class GpuWorldRenderer
 {
  CompositionSettings? actorsComposition;long actorsCompositionTime=long.MinValue;
- long actorsTime=long.MinValue;SceneKeyAnimation? actorsKeys;SceneObject[] actorsObjects=[];IReadOnlyList<RecordedPlayers.ActorPose> sampledActors=[];
+ double actorsTime=double.NaN;SceneKeyAnimation? actorsKeys;SceneObject[] actorsObjects=[];IReadOnlyList<RecordedPlayers.ActorPose> sampledActors=[];
  readonly Dictionary<(int Guid,long Shot,long X,long Y,long Z,long Ax,long Ay,long Az),(double Distance,Vector3D Normal)?> actorShotHits=[];
  internal int LastActorsSampled {get;private set;}
  // The composition a draw or a trace was given: its actors then follow that look instead of the Studio's current one.
@@ -14,14 +14,15 @@ sealed partial class GpuWorldRenderer
  internal IReadOnlyList<RecordedPlayers.ActorPose> ActorsAt(ReplayFrame frame)
  {
   LastActorsSampled=0;if(recordedPlayers is null||SceneActors.Off)return [];
-  var settings=actorsComposition is { } given&&actorsCompositionTime==frame.TimeMs?given:RenderSettings.CompositionAt(frame.TimeMs);
-  if(settings.Objects is not {Count:>0} all)return [];var objects=all.Where(o=>o.Kind=="actor"&&!o.Hidden).ToArray();if(objects.Length==0)return [];
+  var sampleTime=frame.SampleTimeMs;
+  var settings=actorsComposition is { } given&&actorsCompositionTime==frame.TimeMs?given:RenderSettings.SceneKeys.Sample(RenderSettings.Composition,sampleTime);
+  if(settings.Objects is not {Count:>0} all)return [];var objects=all.Where(o=>o.Kind=="actor"&&!o.Hidden&&o.Id!=frame.ActorView?.Id).ToArray();if(objects.Length==0)return [];
   var keys=RenderSettings.SceneKeys;
-  if(actorsTime!=frame.TimeMs||!ReferenceEquals(actorsKeys,keys)||!actorsObjects.AsSpan().SequenceEqual(objects))
+  if(actorsTime!=sampleTime||!ReferenceEquals(actorsKeys,keys)||!actorsObjects.AsSpan().SequenceEqual(objects))
   {
    var list=new List<RecordedPlayers.ActorPose>();
-   for(var slot=0;slot<all.Count;slot++){var o=all[slot];if(o.Kind!="actor"||o.Hidden)continue;var (shown,motion,_)=SceneActors.Evaluate(keys,o,frame.TimeMs);if(recordedPlayers.Actor(slot,shown,frame.TimeMs,motion) is { } pose)list.Add(pose);}
-   actorsTime=frame.TimeMs;actorsKeys=keys;actorsObjects=objects;sampledActors=list;
+   for(var slot=0;slot<all.Count;slot++){var o=all[slot];if(o.Kind!="actor"||o.Hidden||o.Id==frame.ActorView?.Id)continue;var (shown,motion,_)=SceneActors.Evaluate(keys,o,sampleTime);if(recordedPlayers.Actor(slot,shown,frame.TimeMs,motion) is { } pose)list.Add(pose);}
+   actorsTime=sampleTime;actorsKeys=keys;actorsObjects=objects;sampledActors=list;
   }
   LastActorsSampled=sampledActors.Count;return sampledActors;
  }
@@ -34,27 +35,56 @@ sealed partial class GpuWorldRenderer
  }
  internal IReadOnlyList<ShotEffectPart> ActorShotGeometry(ReplayFrame frame)
  {
-  var actors=ActorsAt(frame);if(actors.Count==0)return [];var parts=new List<ShotEffectPart>();var eye=new Point3D(frame.Camera.X,frame.Camera.Y,frame.Camera.Z);
+  var actors=ActorsAt(frame);var parts=new List<ShotEffectPart>();var eye=new Point3D(frame.Camera.X,frame.Camera.Y,frame.Camera.Z);
+  if(frame.ActorView is { } av&&av.Weapon!="Melee")
+  {
+   if(av.RecentTracers is {Length:>0} recorded)
+   {
+    for(var i=recorded.Length-1;i>=0;i--)
+    {
+     var tr=recorded[i];
+     var age=frame.TimeMs-tr.TimeMs;if(age<0)continue;if(age>=ActorTracerVaporDurationMs)break;
+     var startPt=new Point3D(tr.StartX,tr.StartY,tr.StartZ);
+     var endPt=new Point3D(tr.EndX,tr.EndY,tr.EndZ);
+     var delta=endPt-startPt;var dist=delta.Length;if(dist<8)continue;
+     var dir=delta/dist;
+     Vector3D? normal=null;
+     if(tr.Impact)
+     {
+      var surf=WorldRays.Current?.Hit(startPt,dir,dist+25);
+      normal=surf?.Normal??(-dir);
+     }
+     var id=-900000-(int)(tr.TimeMs&0x7ffff);
+     AddRealisticActorTracer(parts,startPt,startPt,endPt,eye,age,id,true,tr.Impact,normal);
+    }
+   }
+   else if(av.RecentShots.Length>0)
+   {
+    var basis=NativeStage.CameraBasis(frame.Camera);var right=Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();
+    var povOrigin=eye+basis.Forward*42+right*10-basis.Up*9;
+    for(var i=av.RecentShots.Length-1;i>=0;i--)
+    {
+     var age=frame.TimeMs-av.RecentShots[i];if(age<0)continue;if(age>=ActorTracerVaporDurationMs)break;
+     var hit=WorldRays.Current?.Hit(eye,basis.Forward,ShotEvents.InferredRangeCm);var distance=hit?.Distance??ShotEvents.InferredRangeCm;var end=eye+basis.Forward*distance;
+     var id=-900000-i;
+     AddRealisticActorTracer(parts,povOrigin,eye,end,eye,age,id,false,hit is not null,hit?.Normal);
+    }
+   }
+  }
+  if(actors.Count==0)return parts;
   foreach(var actor in actors)
   {
    if(actor.Object.Actor is not {ShotEffects:true,Shots:{Count:>0} shots}||actor.Muzzle is not { } muzzle||actor.Instance.Equipment=="Melee"||actor.Instance.IsDead)continue;var aim=actor.Aim;
    for(var i=shots.Count-1;i>=0;i--)
    {
-    var age=frame.TimeMs-shots[i];if(age<0)continue;if(age>=ShotEvents.TracerDurationMs)break;var id=actor.Instance.Guid*10000-i;
+    var age=frame.TimeMs-shots[i];if(age<0)continue;if(age>=ActorTracerVaporDurationMs)break;var id=actor.Instance.Guid*10000-i;
     if(age<ShotEvents.MuzzleDurationMs)
     {
      var strength=1-(double)age/ShotEvents.MuzzleDurationMs;var outer=new ShotMeshBuilder();outer.Flash(muzzle,aim,26*(.7+.3*strength),7*(.55+.45*strength),i,eye);parts.Add(outer.Part(ShotPalette(1,strength),"muzzle",id,false));
      var core=new ShotMeshBuilder();core.Flash(muzzle,aim,15,3.1,i,eye);parts.Add(core.Part(ShotPalette(0,strength),"muzzle-core",id,false));
     }
-    var hit=ActorShotHit(actor,shots[i]);var distance=hit?.Distance??ShotEvents.InferredRangeCm;var end=actor.Eye+aim*distance;var tracer=(double)age/ShotEvents.TracerDurationMs;
-    var path=new ShotEvents.BulletPath(0,actor.Eye,end,aim,false,[]);var head=Math.Min(distance,Math.Max(170,distance*(.18+tracer*1.8)));var tail=Math.Max(65,head-Math.Min(650,distance*.65));
-    if(head>tail){var beam=new ShotMeshBuilder();beam.Tube(ShotTracerPoint(path,muzzle,tail),ShotTracerPoint(path,muzzle,head),.9);parts.Add(beam.Part(ShotPalette(2,1-tracer*.8),"tracer",id,false));}
-    if(age<ShotEvents.ObjectImpactDurationMs&&hit is { } surface)
-    {
-     var phase=(double)age/ShotEvents.ObjectImpactDurationMs;var normal=surface.Normal;var tangent=Vector3D.CrossProduct(normal,Math.Abs(normal.Z)>.9?new(0,1,0):new(0,0,1));tangent.Normalize();var bitangent=Vector3D.CrossProduct(tangent,normal);var centre=end+normal*.3;var spark=new ShotMeshBuilder();
-     for(var k=0;k<3;k++){var angle=k*Math.PI*2/3+i*.23;var radial=tangent*Math.Cos(angle)+bitangent*Math.Sin(angle);spark.SoftParticle(centre+radial*(phase*1.4),eye,radial,.45,1.7-phase*.6);}
-     parts.Add(spark.Part(ShotPalette(3,1-phase),"impact",id,false));
-    }
+    var hit=ActorShotHit(actor,shots[i]);var distance=hit?.Distance??ShotEvents.InferredRangeCm;var end=actor.Eye+aim*distance;
+    AddRealisticActorTracer(parts,muzzle,actor.Eye,end,eye,age,id,false,hit is not null,hit?.Normal);
    }
   }
   return parts;

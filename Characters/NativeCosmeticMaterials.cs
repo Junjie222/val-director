@@ -8,6 +8,125 @@ using System.Windows.Media.Imaging;
 using System.Windows.Media.Media3D;
 namespace ValorantMvm;
 
+internal static class SourceMeleeMaterials
+{
+ internal sealed record Surface(DiffuseMaterial Diffuse, Vector3 Tint, Vector3 Emission, float Opacity, bool Blend, float MaskClip, BitmapSource? EmissionMask);
+ static readonly ConditionalWeakTable<Material, Surface> surfaces = new();
+ static readonly ConditionalWeakTable<BitmapSource, BitmapSource> opaqueImages = new();
+ internal static bool TryGet(Material material, out Surface? surface) => surfaces.TryGetValue(material, out surface);
+
+ static float[]? Factor(JsonElement material, string field, int count)
+ {
+  if (!material.TryGetProperty(field, out var values) || values.ValueKind != JsonValueKind.Array || values.GetArrayLength() != count) return null;
+  var result = new float[count];
+  for (var i = 0; i < count; i++)
+   if (values[i].ValueKind != JsonValueKind.Number || !values[i].TryGetSingle(out result[i]) ||
+       !float.IsFinite(result[i]) || result[i] < 0 || result[i] > (i == 3 ? 1f : 65504f)) return null;
+  return result;
+ }
+ static float OriginalAlpha(JsonElement gltf)=>gltf.ValueKind==JsonValueKind.Object&&gltf.TryGetProperty("pbrMetallicRoughness",out var pbr)
+  &&pbr.ValueKind==JsonValueKind.Object&&Factor(pbr,"baseColorFactor",4) is {} rgba?rgba[3]:1;
+ static float[]? BaseColor(JsonElement descriptor)
+ {
+  if(Factor(descriptor,"base_color_factor",4) is {} color)return color;
+  if(descriptor.TryGetProperty("native_parameters",out var p)&&p.ValueKind==JsonValueKind.Object&&
+     p.TryGetProperty("IsTranslucent",out var translucent)&&translucent.ValueKind==JsonValueKind.True&&
+     p.TryGetProperty("Scalars",out var scalars)&&scalars.ValueKind==JsonValueKind.Object&&scalars.TryGetProperty("Opacity",out var opacity)&&
+     opacity.ValueKind==JsonValueKind.Number&&opacity.TryGetSingle(out var alpha)&&float.IsFinite(alpha)&&alpha is >=0 and <=1)return [1,1,1,alpha];
+  return null;
+ }
+ internal static bool Hidden(JsonElement descriptor,JsonElement gltf)=>(BaseColor(descriptor)?[3]??1)*OriginalAlpha(gltf)==0;
+
+ static BitmapSource Opaque(BitmapSource source)
+ {
+  var format = source.Format;
+  if (format == PixelFormats.Bgr24 || format == PixelFormats.Rgb24 || format == PixelFormats.Bgr32 || format == PixelFormats.Gray8) return source;
+  return opaqueImages.GetValue(source, image =>
+  {
+   BitmapSource straight = image.Format == PixelFormats.Bgra32 ? image : new FormatConvertedBitmap(image, PixelFormats.Bgra32, null, 0);
+   var stride = checked(straight.PixelWidth * 4);
+   var pixels = new byte[checked(stride * straight.PixelHeight)];
+   straight.CopyPixels(pixels, stride, 0);
+   for (int i = 3; i < pixels.Length; i += 4) pixels[i] = 255;
+   var result = BitmapSource.Create(straight.PixelWidth, straight.PixelHeight, 96, 96, PixelFormats.Bgra32, null, pixels, stride);
+   result.Freeze();
+   return result;
+  });
+ }
+
+ static readonly byte[] linearMaskToSrgb = Enumerable.Range(0,256).Select(i =>
+ {
+  var linear=i/255d;
+  return (byte)Math.Round(255*(linear<=.0031308?linear*12.92:1.055*Math.Pow(linear,1/2.4)-.055));
+ }).ToArray();
+ internal static BitmapSource PrepareMask(BitmapSource source,string channel)
+ {
+  // WPF and glTF expect sRGB emission textures. Pack the explicitly routed linear
+  // coverage into that representation once. Both GPU paths decode it before use.
+  var lane=channel switch{"r"=>2,"g"=>1,"b"=>0,"a"=>3,"rgb"=>-1,_=>throw new InvalidDataException("Unknown local melee emission channel.")};
+  BitmapSource straight=source.Format==PixelFormats.Bgra32?source:new FormatConvertedBitmap(source,PixelFormats.Bgra32,null,0);
+  var stride=checked(straight.PixelWidth*4);
+  var pixels=new byte[checked(stride*straight.PixelHeight)];
+  straight.CopyPixels(pixels,stride,0);
+  for(int i=0;i<pixels.Length;i+=4)
+  {
+   if(lane>=0)pixels[i]=pixels[i+1]=pixels[i+2]=linearMaskToSrgb[pixels[i+lane]];
+   else for(int c=0;c<3;c++)pixels[i+c]=linearMaskToSrgb[pixels[i+c]];
+   pixels[i+3]=255;
+  }
+  var result=BitmapSource.Create(straight.PixelWidth,straight.PixelHeight,96,96,PixelFormats.Bgra32,null,pixels,stride);
+  result.Freeze();
+  return result;
+ }
+
+ internal static Material? Create(JsonElement descriptor, JsonElement gltfMaterial, BitmapSource? texture, BitmapSource? emissionMask=null)
+ {
+  var baseColor = BaseColor(descriptor);
+  var emission = Factor(descriptor, "emissive_factor", 3);
+  if(emissionMask is null && (descriptor.TryGetProperty("emissive_texture",out _) || descriptor.TryGetProperty("emissive_mask",out _) ||
+      (descriptor.TryGetProperty("textures",out var textures)&&textures.ValueKind==JsonValueKind.Object&&textures.EnumerateObject().Any(t=>
+       t.Name.Contains("AEM",StringComparison.OrdinalIgnoreCase)||t.Name.Contains("Emissive",StringComparison.OrdinalIgnoreCase)))))emission=null;
+  if (texture is null && baseColor is null && emission is null) return null;
+  var tint = baseColor is null ? Vector3.One : new Vector3(baseColor[0], baseColor[1], baseColor[2]);
+  var glow = emission is null ? Vector3.Zero : new Vector3(emission[0], emission[1], emission[2]);
+  float opacity = (baseColor?[3] ?? 1)*OriginalAlpha(gltfMaterial);
+  var mode = "OPAQUE";
+  var maskClip = 0f;
+  if (gltfMaterial.ValueKind == JsonValueKind.Object)
+  {
+   if (gltfMaterial.TryGetProperty("alphaMode", out var alphaMode)) mode = alphaMode.GetString()??"OPAQUE";
+   if (mode == "MASK") maskClip = gltfMaterial.TryGetProperty("alphaCutoff", out var cutoff) && cutoff.TryGetSingle(out var n) && float.IsFinite(n) ? Math.Clamp(n, 0, 1) : .5f;
+  }
+  var authoredMask=false;
+  if(descriptor.TryGetProperty("alpha_mode",out var authoredMode)&&authoredMode.ValueKind==JsonValueKind.String)
+  {
+   if(authoredMode.GetString()=="blend"){mode="BLEND";maskClip=0;}
+   else if(authoredMode.GetString()=="mask"&&descriptor.TryGetProperty("alpha_cutoff",out var cutoff)&&
+    cutoff.ValueKind==JsonValueKind.Number&&cutoff.TryGetSingle(out var n)&&float.IsFinite(n)&&n is >=0 and <=1)
+    {mode="MASK";maskClip=n;authoredMask=true;}
+  }
+  var blend = !authoredMask && (mode == "BLEND" || opacity < 1);
+  Brush brush = texture is null ? Brushes.White : new ImageBrush(!blend && maskClip==0 ? Opaque(texture) : texture)
+   { TileMode = TileMode.Tile, Viewport = new Rect(0,0,1,1), ViewportUnits = BrushMappingMode.Absolute };
+  brush.Freeze();
+  var diffuse = new DiffuseMaterial(brush) { Color = Color.FromScRgb(opacity, tint.X, tint.Y, tint.Z) };
+  diffuse.Freeze();
+  Material result = diffuse;
+  if (glow != Vector3.Zero)
+  {
+   var group = new MaterialGroup();
+   group.Children.Add(diffuse);
+   Brush emissionBrush=emissionMask is null?Brushes.White:new ImageBrush(emissionMask)
+    {TileMode=TileMode.Tile,Viewport=new Rect(0,0,1,1),ViewportUnits=BrushMappingMode.Absolute};
+   group.Children.Add(new EmissiveMaterial(emissionBrush){Color=Color.FromScRgb(opacity,glow.X,glow.Y,glow.Z)});
+   group.Freeze();
+   result = group;
+  }
+  surfaces.Add(result, new Surface(diffuse, tint, glow, opacity, blend, maskClip, glow!=Vector3.Zero?emissionMask:null));
+  return result;
+ }
+}
+
 // Local source descriptors retain native texture roles and HDR linear parameters.
 // A ramp, rayplane, HDRI, LUT, mask or animation curve is never treated as albedo.
 // This is a bounded static material interpretation; proprietary graph evaluation is not reproduced.
@@ -153,6 +272,14 @@ internal static class NativeCosmeticMaterials
   Check("Glass source tint and opacity retained",glass is not null&&TryGet(glass,out var g)&&g!.BlendMode==2&&g.Opacity==.6f&&g.ConstantBaseColourLinear==new Vector3(.9f,.5f,.27f));
   var hdr=Make("""{"name":"verification unlit HDR","native_parameters":{"BlendMode":0,"Colors":{"Emissive Color":{"R":3,"G":2,"B":1}},"Scalars":{"Emissive Intensity":10},"Properties":{"BasePropertyOverrides":{"ShadingModel":"EMaterialShadingModel::MSM_Unlit"}}},"textures":{}}""");
   Check("HDR emission preserved as linear source values",hdr is EmissiveMaterial&&TryGet(hdr,out var h)&&h!.EmissionLinear==new Vector3(30,20,10));
+  using(var knife=JsonDocument.Parse("""{"base_color_factor":[0.25,0.5,1,0.5],"emissive_factor":[0,4,0.25]}"""))
+  using(var geometry=JsonDocument.Parse("""{"alphaMode":"BLEND","pbrMetallicRoughness":{"baseColorFactor":[1,1,1,0.5]}}"""))
+  {
+   var surface=SourceMeleeMaterials.Create(knife.RootElement,geometry.RootElement,null);
+   Check("Supplemental untextured chroma retains lit diffuse, alpha and HDR emission",surface is MaterialGroup{Children.Count:2}&&
+    SourceMeleeMaterials.TryGet(surface,out var binding)&&binding is {Blend:true,Opacity:.25f}&&
+    binding.Tint==new Vector3(.25f,.5f,1)&&binding.Emission==new Vector3(0,4,.25f));
+  }
   foreach(var key in unsupported.Keys.Where(k=>k.StartsWith("verification ",StringComparison.Ordinal)))unsupported.TryRemove(key,out _);
   return new{Passed=results.Count,Failed=0,Results=results,Limit="CPU material rules; native proprietary graph evaluation and rendered appearance are unverified."};
  }

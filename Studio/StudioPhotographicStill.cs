@@ -13,7 +13,7 @@ sealed partial class StudioWindow
   if(PhotographicRender.FindBlender() is null){status.Text="Photographic stills need Blender with Cycles installed.";return;}
   if(!File.Exists(PhotographicRender.Script)||!File.Exists(Path.Combine(PhotographicRender.Materials,"manifest.json"))){status.Text="The photographic renderer and material set are not installed in this preview.";return;}
   var selected=selection;if(selected is null){var dialog=new PhotographicStillDialog(this);if(dialog.ShowDialog()!=true||dialog.Selected is not { } accepted)return;selected=accepted;}
-  var frame=FrameAt(time);if(tab==0)frame=frame with{FirstPersonWeapon=false,PovCharacterGuid=-1,Pov=PovKind.None};var evaluated=RenderSettings.CompositionAt(time);var stamp=DateTime.Now.ToString("yyyyMMdd-HHmmss-fff",System.Globalization.CultureInfo.InvariantCulture);
+  var frame=FrameAt(time);if(tab==0&&frame.ActorView is null)frame=frame with{FirstPersonWeapon=false,PovCharacterGuid=-1,Pov=PovKind.None};var evaluated=RenderSettings.CompositionAt(time);var stamp=DateTime.Now.ToString("yyyyMMdd-HHmmss-fff",System.Globalization.CultureInfo.InvariantCulture);
   var file=Path.Combine(selected.Folder,$"MVM Photographic {stamp} {selected.Width}x{selected.Height}.png");var scene=Path.Combine(PhotographicRender.WorkRoot,stamp+"-"+Guid.NewGuid().ToString("N"));
   if(!BeginRender("Photographic still",$"{Clock(time)} · reworked materials · {selected.Width}×{selected.Height} · {selected.Samples} samples","Sample"))return;
   using var preparationPause=AutomaticReplayImport.PauseForRender();var watch=Stopwatch.StartNew();RenderLog? log=null;
@@ -32,7 +32,7 @@ sealed partial class StudioWindow
    if(!receipt.RootElement.TryGetProperty("nativeFinishRequired",out var required)||required.ValueKind!=JsonValueKind.True)throw new InvalidDataException("The photographic renderer did not provide a native finishing plate.");
    var plate=await Task.Run(()=>PhotographicPlate.Read(platePath,selected.Width,selected.Height),renderCts.Token);
    if(receipt.RootElement.GetProperty("sceneLinearPlate").GetProperty("sha256").GetString()!=ProjectSession.Hash(platePath))throw new InvalidDataException("The photographic material plate changed before finishing.");
-   gpu.AuthoredCamera=tab==0;var pixels=await gpu.CapturePhotographicFrameAsync(frame,plate,renderCts.Token,evaluated,frame.FirstPersonWeapon);renderCts.Token.ThrowIfCancellationRequested();
+   gpu.AuthoredCamera=tab==0&&frame.ActorView is null;var pixels=await gpu.CapturePhotographicFrameAsync(frame,plate,renderCts.Token,evaluated,frame.FirstPersonWeapon);renderCts.Token.ThrowIfCancellationRequested();
    NativeStage.WriteAtomicFile(file,stream=>stream.Write(EncodePng(pixels,selected.Width,selected.Height)));
    var measurements=RenderFrameMeasurements(frame,evaluated,false,frame.FirstPersonWeapon,FrameDepth.Display8);
    var finalReceipt=new{schema="mvm-photographic-finished-1",complete=true,output=file,sha256=ProjectSession.Hash(file),width=selected.Width,height=selected.Height,samples=selected.Samples,baseRender=receipt.RootElement.Clone(),nativeFinish=new{Scene=true,Paint=true,Blood=true,NativeVfx=true,Atmosphere=true,Lens=true,Look=true,Film=true,Measurements=measurements}};

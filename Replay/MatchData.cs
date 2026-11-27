@@ -25,7 +25,7 @@ public readonly record struct PlayerSample(bool Alive,string Status,Point3D Nati
 // Alive = round start to kill (plus corroborated resurrections), never row presence: rows continue ~2.75 s after a kill. Nothing is
 // interpolated across a cut (gap > 250 ms, server tick not advancing, round start, teleport > 10 m). Teams, agent display names and round winners are
 // inferred; player names are never decoded. All time ranges are closed [StartMs, EndMs] in replay milliseconds.
-public sealed class MatchData
+public sealed partial class MatchData
 {
  public const string MatchDataSha256="dc84d5771b1520fa39ae87cceaabfe2ca13165b7af01636dc8babe93a87fb81c";
  public const string TracksSha256="3302c8e2d4c5a1762e01cf58ac270d3bab5848f055f0aa561509798586e076f8";
@@ -39,6 +39,7 @@ public sealed class MatchData
  {public readonly int[] T=t;public readonly uint[] Tick=tick;public readonly int[] X=x,Y=y,Z=z;public readonly ushort[] Yaw=yaw,Pitch=pitch;public readonly byte[] Flags=flags;}
  sealed class PlayerData
  {
+  public double[]? SourceEyeZ;
   public required Track Track;public required (long Start,long End)[] Alive;public required PovBand[] Bands;public required long[] CrouchT;public required bool[] CrouchV;
   public required long[] EquipT;public required string[] EquipName;public required long[] Shots;public required (long Start,long End,int Pawn)[] Possession;
   public RecordedPawnSpan[]? Generations;public long? TerminalPawnEnd;
@@ -55,8 +56,8 @@ public sealed class MatchData
  {this.pack=pack;data=d;eyeOffsetCm=eye;PovHorizontalFov=fov;DurationMs=duration;Players=players;Rounds=rounds;Kills=kills;Events=events;TimelineEvents=timeline;WeaponWindows=windows;RecordingPlayer=Array.FindIndex(players,p=>p.IsRecordingPlayer);TrackSamples=d.Sum(p=>p.Track.T.Length);}
  static readonly ReplayCache<MatchData> bundled=new();
  // Cached per active replay after the first successful hash-checked load (about 26 MB for Pearl); a failed load is not cached.
- public static MatchData LoadBundled()=>bundled.Get(p=>Load(p.MatchDirectory,p));
- internal static MatchData LoadForPack(ReplayPack pack)=>bundled.GetFor(pack,p=>Load(p.MatchDirectory,p));
+ public static MatchData LoadBundled()=>bundled.Get(p=>p.SourceMatch??Load(p.MatchDirectory,p));
+ internal static MatchData LoadForPack(ReplayPack pack)=>pack.SourceMatch??bundled.GetFor(pack,p=>Load(p.MatchDirectory,p));
  static byte[] ReadPinned(string path,string sha256,long maximum)
  {
   if(!File.Exists(path))throw new InvalidDataException("Whole-match data is missing: "+Path.GetFileName(path)+". Restore this build's source-match folder.");
@@ -186,7 +187,7 @@ public sealed class MatchData
  public IReadOnlyList<long> ShotTimes(int player)=>P(player).Shots;
  internal IReadOnlyList<int> SampleTimes(int player)=>P(player).Track.T;
  // (previous, next) sample times around every cut after the first sample: no value is produced strictly between them.
- internal IEnumerable<(long Prev,long Next)> Cuts(int player){var k=P(player).Track;for(var i=1;i<k.T.Length;i++)if((k.Flags[i]&2)!=0)yield return(k.T[i-1],k.T[i]);}
+ internal IEnumerable<(long Prev,long Next)> Cuts(int player){var k=P(player).Track;for(var i=1;i<k.T.Length;i++)if((k.Flags[i]&(pack.SourceMap is null?2:6))!=0)yield return(k.T[i-1],k.T[i]);}
  internal IEnumerable<long> IsolatedSampleTimes(int player){var k=P(player).Track;for(var i=0;i<k.T.Length;i++)if((k.Flags[i]&2)!=0&&(i+1==k.T.Length||(k.Flags[i+1]&2)!=0))yield return k.T[i];}
  public int? PossessedPawnAt(int player,long timeMs){foreach(var (s,e,pawn) in P(player).Possession)if(timeMs>=s&&timeMs<=e)return pawn;return null;}
  readonly record struct Hit(int A,int B,double Alpha,bool Observed);
@@ -197,6 +198,7 @@ public sealed class MatchData
   // A lone sample cut on both sides gives no data: all 20 are the round-start millisecond still carrying the previous round's tick and position.
   if(lo<k.T.Length&&k.T[lo]==time)return (k.Flags[lo]&2)!=0&&(lo+1==k.T.Length||(k.Flags[lo+1]&2)!=0)?null:new(lo,lo,0,true);
   if(lo==0||lo==k.T.Length||(k.Flags[lo]&2)!=0)return null;// before/after coverage or a cut: no data, never bridged
+  if(pack.SourceMap is not null&&(k.Flags[lo]&4)!=0)return new(lo-1,lo-1,0,true);// Hold at the entrance until the recorded teleport tick.
   return new(lo-1,lo,(double)(time-k.T[lo-1])/(k.T[lo]-k.T[lo-1]),false);
  }
  static double L(double x,double y,double alpha)=>x+(y-x)*alpha;
@@ -219,7 +221,8 @@ public sealed class MatchData
   if(!double.IsFinite(fov)||fov<=0||fov>=180)throw new ArgumentOutOfRangeException(nameof(fov));
   var k=P(player).Track;if(PovKindAt(player,timeMs)==PovKind.None||!IsAlive(player,timeMs)||Resolve(k,timeMs) is not { } h)return null;
   if(!h.Observed&&Players[player].AgentCodename=="Wraith"&&HavenOmenTimeline.HasTeleportCut(pack,Players[player].CharacterGuid,k.T[h.A],k.T[h.B]))return null;
-  CameraPose Pose(int i)=>new(k.X[i]/100d,-(k.Y[i]/100d),k.Z[i]/100d+eyeOffsetCm,CameraMath.Wrap(90+Deg(k.Yaw[i])),CameraMath.Wrap(Deg(k.Pitch[i])),0,fov);
+  var eyeZ=P(player).SourceEyeZ;
+  CameraPose Pose(int i)=>new(k.X[i]/100d,-(k.Y[i]/100d),eyeZ?[i]??k.Z[i]/100d+eyeOffsetCm,CameraMath.Wrap(90+Deg(k.Yaw[i])),CameraMath.Wrap(Deg(k.Pitch[i])),0,fov);
   var a=Pose(h.A);if(h.Observed)return a;var b=Pose(h.B);var t=h.Alpha;
   return new(L(a.X,b.X,t),L(a.Y,b.Y,t),L(a.Z,b.Z,t),A(a.Yaw,b.Yaw,t),A(a.Pitch,b.Pitch,t),0,fov);
  }

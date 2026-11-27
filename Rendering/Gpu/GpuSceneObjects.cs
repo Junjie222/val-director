@@ -11,6 +11,7 @@ sealed partial class GpuWorldRenderer
  NativePropCatalog? props;readonly Dictionary<(string,int),ObjectGpu> objectGpu=[];readonly List<(SceneObjectPose Pose,RecordedPlayers.Part Part,float[] World,GpuMesh Mesh)> objectParts=[];
  readonly HashSet<Material> objectMaterials=new(ReferenceEqualityComparer.Instance);
  internal int SceneObjectMeshCount=>objectGpu.Count;internal int SceneObjectOwnedMaterialCount=>objectMaterials.Count;internal int LastSceneProps {get;private set;}
+ internal int LastRecordedMapProps {get;private set;}
  internal int SceneObjectVertexUpdates {get;private set;}internal int SceneObjectIndexUploads {get;private set;}
  GpuMaterial ObjectMaterial(RecordedPlayers.Part part){if(!materials.ContainsKey(part.Material))objectMaterials.Add(part.Material);return PlayerMaterial(part);}
  void ReleaseObjectMaterials(HashSet<Material> used)
@@ -31,10 +32,14 @@ sealed partial class GpuWorldRenderer
  void PrepareObjects(CompositionSettings settings,long time)
  {
   objectParts.Clear();screenStates.Clear();var active=new HashSet<(string,int)>();var objects=SceneObjects.At(settings,time).Where(p=>p.Object.Kind is "prop" or "screen").ToArray();LastSceneProps=objects.Count(p=>p.Object.Kind=="prop");
-  foreach(var pose in objects)
+  var recorded=scene.SourceMap==null||mapPreview?null:ReplayPacks.Active.MapProps;
+  var mapObjects=recorded!=null&&recorded.SceneSha256==scene.SourceSha256?recorded.At(time).ToArray():[];
+  LastRecordedMapProps=mapObjects.Length;
+  foreach(var pose in objects.Concat(mapObjects))
   {
    ScreenRuntime.State? screen=null;RecordedPlayers.Part[] parts;
    if(pose.Object.Kind=="screen"){screen=ScreenRuntime.Evaluate(pose.Object,time,liveScreens);screenStates.Add((pose,screen));parts=screen.Model.Parts;}
+   else if(pose.Object.Id.StartsWith("captured-map/",StringComparison.Ordinal))parts=recorded!.Load(pose.Object.Asset!);
    else{props??=new(scene);parts=props.Load(pose.Object.Asset!);}
    for(var i=0;i<parts.Length;i++)
    {

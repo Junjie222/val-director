@@ -16,7 +16,7 @@ namespace ValorantMvm;
 // label is the bare codename (no display name known) is CodenameOnly. Labels that carry TimelineInk.InferredFlag keep it as a flag.
 sealed record TimelineRound(int Number,long StartMs,long EndMs);
 sealed record TimelinePlayer(string Label,uint ColorArgb,char Team,int Kills,int Deaths,IReadOnlyList<(long Start,long End)> Alive,bool IsRecording=false,bool AgentInferred=true,bool TeamInferred=true,string Codename="")
-{public bool CodenameOnly=>!AgentInferred&&Codename.Length>0&&TimelineInk.Agent(Label)==Codename;}
+{public bool IsSceneActor {get;init;} public bool CodenameOnly=>!AgentInferred&&Codename.Length>0&&TimelineInk.Agent(Label)==Codename;}
 sealed record TimelineMarker(long TimeMs,int Player,int OtherPlayer,MatchEventKind Kind,string Label);
 sealed record TimelineBand(long StartMs,long EndMs,PovKind Kind);
 // A highlight label for the Moments lane (MatchMoments via TimelineFeed.Moments). Id is the caller's moment id; Priority decides which label

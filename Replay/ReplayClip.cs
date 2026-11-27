@@ -5,6 +5,10 @@ public sealed record ReplayFrame(long TimeMs,CameraPose Camera,int Magazine,int 
  bool FirstPersonWeapon=true,PovKind Pov=PovKind.CameraAndWeapon,int Player=-1,int PovCharacterGuid=-1)
 {
  public CameraPose? RecordedPovCamera {get;init;}
+ internal ActorView? ActorView {get;init;}
+ // Sub-millisecond timestamp for motion-blur subframes and high-FPS resampling; null keeps exact integer TimeMs.
+ internal double? ExactTimeMs {get;init;}
+ internal double SampleTimeMs=>ExactTimeMs??TimeMs;
  // Cinematic appearance only; recorded inventory, ammunition and cosmetic observations are unchanged.
  public string? AuthoredCosmeticKey {get;init;}
  // The project's skin choices for held third-person weapons. Compared by reference, so a changed choice is a different frame; null = recorded.

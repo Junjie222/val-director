@@ -14,6 +14,14 @@ sealed partial class SceneEnvironmentPanel
  // The custom light, opened at the recorded sun when it was off (night and the moon are the custom light).
  static CompositionSettings Custom(CompositionSettings s)=>s.CustomLighting?s:SceneKeyCatalog.OpenGate(s,SceneKeyCatalog.Get("sun.elevation"));
  static CompositionSettings ResetSkyAll(CompositionSettings s)=>AtmosphereModel.ResetClouds(AtmosphereModel.ResetSkyLight(s));
+ void ChangeSkyLight(Func<CompositionSettings,CompositionSettings> edit)
+ {
+  if(updating)return;
+  selected=0;
+  if(!keys.ApplySkyLight(edit))return;
+  Refresh();
+  SettingsChanged?.Invoke(this,EventArgs.Empty);
+ }
  void ShowSkyTab(int i){lastSkyTab=i;skyTabs.Selected=i;skyPage.Visibility=i==0?Visibility.Visible:Visibility.Collapsed;cloudPage.Visibility=i==1?Visibility.Visible:Visibility.Collapsed;}
  void BuildSky()
  {
@@ -22,8 +30,10 @@ sealed partial class SceneEnvironmentPanel
   skyTabs.SelectionChanged+=ShowSkyTab;sky.Children.Add(skyTabs);sky.Children.Add(skyPage);sky.Children.Add(cloudPage);
   // ---- Sun & Sky (sun or night light, time of day, stars)
   var light=new Segmented("SceneLightSource");light.Add("Sun","Daylight: the custom sun","SceneLightSun");light.Add("Moon","Night: a dim, cool moon with soft shadows, a night sky and the map lamps kept","SceneLightMoon");
-  light.SelectionChanged+=i=>Change(s=>AtmosphereModel.LightSource(s,i==1),0);Props.KeyRow(skyPage,"Light",light,null,"The directional light: the sun, or the moon at night. Choosing one applies its starting values.");refresh.Add(s=>light.Selected=s.NightActive&&s.Night>=.5?1:0);
-  var times=new Button[AtmosphereModel.Times.Length];for(var i=0;i<times.Length;i++){var k=i;times[i]=Props.Command(AtmosphereModel.Times[i],"SceneTime"+AtmosphereModel.Times[i].Replace(" ",""),()=>Change(s=>AtmosphereModel.TimeOfDay(s,k),0),k switch{0=>"High sun, neutral light",1=>"Low warm sun, glowing horizon, a few clouds",3=>"A dark, moody map under a daytime sky with the sun still up",_=>"Moon light, night sky and stars"});}
+  light.SelectionChanged+=i=>ChangeSkyLight(s=>AtmosphereModel.LightSource(s,i==1));
+  Props.KeyRow(skyPage,"Light",light,keys.AddSkyLight(light),"To animate from day to night, key the daytime light here, move the playhead, then choose Moon or Night.");
+  refresh.Add(s=>light.Selected=s.NightActive&&s.Night>=.5?1:0);
+  var times=new Button[AtmosphereModel.Times.Length];for(var i=0;i<times.Length;i++){var k=i;times[i]=Props.Command(AtmosphereModel.Times[i],"SceneTime"+AtmosphereModel.Times[i].Replace(" ",""),()=>ChangeSkyLight(s=>AtmosphereModel.TimeOfDay(s,k)),k switch{0=>"High sun, neutral light",1=>"Low warm sun, glowing horizon, a few clouds",3=>"A dark, moody map under a daytime sky with the sun still up",_=>"Moon light, night sky and stars"});}
   Props.Buttons(skyPage,Props.KeyColumn,times);
   Field(skyPage,"Night","SceneNight",0,1,.01,2,"",s=>s.Night,(s,v)=>Custom(s) with{Night=v},0,"From day (0) to night (1): the sky darkens to a night sky with stars, and the bake keeps its lamps while its sky share follows Map bounce","sky.night");
   Field(skyPage,"Fill light","SceneSkyBrightness",0,4,.05,2,"",s=>s.SkyIntensity,(s,v)=>s with{CustomLighting=true,SkyIntensity=v},0,"Sky light reaching shaded areas","sky.fill");

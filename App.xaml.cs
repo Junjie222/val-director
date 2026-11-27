@@ -140,7 +140,7 @@ public partial class App : Application
   {try{var inv=System.Globalization.CultureInfo.InvariantCulture;await FrameRender.RunTracedAsync(e.Args[1],long.Parse(e.Args[2],inv),int.Parse(e.Args[3],inv),int.Parse(e.Args[4],inv),int.Parse(e.Args[5],inv));Shutdown(0);}catch(Exception error){File.WriteAllText(e.Args[1]+".error.txt",error.ToString());Shutdown(1);}return;}
   var legacy=Environment.GetEnvironmentVariable("MVM_LEGACY_VIEWER")=="1";
   var studioLaunch=!legacy&&(e.Args.Length==0||e.Args.Length==1&&(e.Args[0].EndsWith(".vrf",StringComparison.OrdinalIgnoreCase)||e.Args[0].EndsWith(CineProjectStore.Extension,StringComparison.OrdinalIgnoreCase)||e.Args[0].EndsWith(".mvmshot.json",StringComparison.OrdinalIgnoreCase)));
-  if(!studioLaunch)PresentationBindings.Configure();
+  if(!studioLaunch&&e.Args.FirstOrDefault() is not ("--verify-source-take" or "--verify-source-take-data"))PresentationBindings.Configure();
   if(e.Args.Length==2&&e.Args[0]=="--verify-lens-flare-finite")
   {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{LensFlareFiniteVerification.Run(e.Args[1]);Shutdown(0);}catch(Exception error){var file=Path.GetFullPath(e.Args[1])+".error.txt";Directory.CreateDirectory(Path.GetDirectoryName(file)!);File.WriteAllText(file,error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==3&&e.Args[0]=="--validate-prepared-replay")
@@ -178,6 +178,10 @@ public partial class App : Application
    }
    return;
   }
+  if(e.Args.Length==3&&e.Args[0]=="--verify-captured-actor-pov")
+  {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{CapturedActorPovVerification.Run(e.Args[1],e.Args[2]);Shutdown(0);}catch(Exception error){File.WriteAllText(e.Args[2]+".error.txt",error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length==3&&e.Args[0] is "--verify-source-take" or "--verify-source-take-data")
+  {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await SourceTakeVerification.Run(e.Args[1],e.Args[2],e.Args[0]=="--verify-source-take-data");Shutdown(0);}catch(Exception error){File.WriteAllText(e.Args[2]+".error.txt",error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==3&&e.Args[0]=="--verify-pov-dof")
   {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await PovDofVerification.RunAsync(e.Args[1],e.Args[2]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"pov-dof-error.txt"),error.ToString());Shutdown(1);}return;}
   if(e.Args.Length is 2 or 3&&e.Args[0]=="--verify-dof")

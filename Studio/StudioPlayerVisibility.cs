@@ -9,15 +9,15 @@ sealed partial class StudioWindow
  internal IReadOnlyList<int> HiddenPlayersForChecks=>project.HiddenPlayers??[];
  internal void SetPlayerVisibility(int index,PlayerVisibility.Command command)
  {
-  if(rendering||index<0||index>=match.Players.Count)return;
+  if(replay.SourceMap is not null||rendering||index<0||index>=match.Players.Count)return;
   var next=PlayerVisibility.Apply(project.HiddenPlayers,command,index,match.Players.Count);if(PlayerVisibility.Same(project.HiddenPlayers,next))return;
   visibilityUndo.Add(project.HiddenPlayers is null?null:[..project.HiddenPlayers]);if(visibilityUndo.Count>UndoOrderLimit)visibilityUndo.RemoveAt(0);visibilityRedo.Clear();NoteUndoable(5);
   ApplyHidden(next);
   var label=match.Players[index].Label;Note(command switch{PlayerVisibility.Command.ShowOnly=>"Showing only "+label+".",PlayerVisibility.Command.Hide=>label+" hidden.",PlayerVisibility.Command.Show=>label+" shown.",_=>"All players shown."});
  }
- void ApplyHidden(List<int>? next){project.HiddenPlayers=next;SyncHidden();dirty=true;Refresh();}
+ void ApplyHidden(List<int>? next){project.HiddenPlayers=next;SyncHidden();SyncMatchFeed();dirty=true;Refresh();}
  // Rebuilds the frame object and the strip's dimming from the project (load, edit, undo).
- void SyncHidden(){hiddenPlayers=PlayerVisibility.For(project.HiddenPlayers,match);strip.SetHidden(project.HiddenPlayers);}
+ void SyncHidden(){hiddenPlayers=PlayerVisibility.For(project.HiddenPlayers,match);if(sandboxFeed is null)strip.SetHidden(project.HiddenPlayers);}
  void UndoVisibility()
  {if(visibilityUndo.Count==0)return;visibilityRedo.Add(project.HiddenPlayers is null?null:[..project.HiddenPlayers]);var back=visibilityUndo[^1];visibilityUndo.RemoveAt(visibilityUndo.Count-1);ApplyHidden(back);Note("Player visibility undone.");}
  void RedoVisibility()

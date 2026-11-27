@@ -1,34 +1,173 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text.Json.Serialization;
 namespace ValorantMvm;
 
 // Actors (Scene objects > Actor): a scene object of kind "actor" stands one of the loaded agent bodies on the map with a held gun. Its
-// place and facing are the object's own keyable position and yaw; walking, running and the stride come from that keyed path. Shots,
-// reloads, equips, jumps and a death are times the user sets. Nothing here is recorded: it is a staged performance built from the same
-// native third-person clips the recorded players use, so the same limits apply (inferred graph, phase and blending).
+// place and facing are the object's own keyable position and yaw (or a compact captured ActorTrack); walking, running and the stride
+// come from that path. Shots, reloads, equips, jumps and a death are times the user sets or captures.
 // Clip is the death animation's clip name, or a preset animation's key (SceneActors.Presets); the other kinds carry none.
 sealed record ActorAction(long TimeMs,string Kind,[property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Clip=null);
+sealed record ActorEquipment(long TimeMs,string Weapon,string? Skin=null);
+sealed record ActorAirborne(long StartMs,long ApexMs,long EndMs);
+sealed record ActorPovEvent(long TimeMs,string Kind,[property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] long? EndMs=null);
+sealed record ActorShotTracer(long TimeMs,double StartX,double StartY,double StartZ,double EndX,double EndY,double EndZ,bool Impact);
+sealed record ActorMotionTrack(long StartMs,int Count,int Stride,string Data)
+{
+ public const int MaxSamples=48_000;
+ internal sealed class Decoded
+ {
+  internal readonly long StartMs;internal readonly int Count,Stride;internal readonly float[] Values;internal readonly double[] Cycles;internal readonly long EndMs;
+  internal readonly long[] TimesMs;internal readonly double[] CameraYaw;internal readonly double[] CameraPitch;
+  internal Decoded(long startMs,int count,int stride,float[] values)
+  {
+   StartMs=startMs;Count=count;Stride=stride;Values=values;
+   EndMs=startMs+(long)Math.Round(values[(count-1)*stride]);
+   Cycles=new double[count];TimesMs=new long[count];CameraYaw=new double[count];CameraPitch=new double[count];
+   var hasEye=stride==8;
+   for(var i=0;i<count;i++)
+   {
+    var c=i*stride;
+    TimesMs[i]=startMs+(long)Math.Round(values[c]);
+    var camYaw=CameraMath.Wrap(90-values[c+4]);
+    CameraYaw[i]=i==0?camYaw:CameraYaw[i-1]+CameraMath.Wrap(camYaw-CameraYaw[i-1]);
+    CameraPitch[i]=Math.Clamp(values[c+5],-89,89);
+    if(i==0)continue;
+    var p=(i-1)*stride;
+    var dtSec=Math.Max(1e-4,(values[c]-values[p])/1000d);
+    var dx=values[c+1]-values[p+1];var dy=values[c+2]-values[p+2];
+    var dist=Math.Sqrt(dx*dx+dy*dy);
+    var crouch=hasEye?Math.Clamp(values[c+7],0,1):0;
+    Cycles[i]=Cycles[i-1]+(dist>1e-5?dist/BodyMotion.Stride(dist/dtSec,crouch):0);
+   }
+  }
+  internal readonly record struct SampleResult(double X,double Y,double Z,double Yaw,double Pitch,double EyeZ,double Crouch,bool HasEye,SceneActors.Motion Motion);
+  internal SampleResult Sample(double timeMs)
+  {
+   var dt=timeMs-StartMs;var hasEye=Stride==8;
+   int i0,i1;double alpha;
+   var lastDt=Values[(Count-1)*Stride];
+   if(dt<=0){i0=i1=0;alpha=0;}
+   else if(dt>=lastDt){i0=i1=Count-1;alpha=0;}
+   else
+   {
+    int lo=0,hi=Count-1;
+    while(hi-lo>1){var mid=lo+(hi-lo)/2;if(Values[mid*Stride]<=dt)lo=mid;else hi=mid;}
+    i0=lo;i1=hi;
+    var span=Values[i1*Stride]-Values[i0*Stride];
+    alpha=span>1e-6?Math.Clamp((dt-Values[i0*Stride])/span,0,1):0;
+   }
+   var b0=i0*Stride;var b1=i1*Stride;
+   var x=Values[b0+1]+(Values[b1+1]-Values[b0+1])*alpha;
+   var y=Values[b0+2]+(Values[b1+2]-Values[b0+2])*alpha;
+   var z=Values[b0+3]+(Values[b1+3]-Values[b0+3])*alpha;
+   var yaw0=Values[b0+4];var yaw=CameraMath.Wrap(yaw0+CameraMath.Wrap(Values[b1+4]-yaw0)*alpha);
+   var pitch=Math.Clamp(Values[b0+5]+(Values[b1+5]-Values[b0+5])*alpha,-89,89);
+   var eyeZ=hasEye?Values[b0+6]+(Values[b1+6]-Values[b0+6])*alpha:z+162;
+   var crouch=hasEye?Math.Clamp(Values[b0+7]+(Values[b1+7]-Values[b0+7])*alpha,0,1):0;
+   var cycles=Cycles[i0]+(Cycles[i1]-Cycles[i0])*alpha;
+   double speed=0,dir=0;
+   if(dt>0&&dt<lastDt)
+   {
+    // Sample a smooth +/-50 ms velocity window directly from the packed track in O(log N).
+    var (fx,fy)=PositionAt(dt-50);var (tx,ty)=PositionAt(dt+50);
+    var t0=Math.Max(0,dt-50);var t1=Math.Min(lastDt,dt+50);var spanSec=(t1-t0)/1000d;
+    if(spanSec>1e-4){var vx=tx-fx;var vy=ty-fy;speed=Math.Sqrt(vx*vx+vy*vy)/spanSec;if(speed>=1)dir=BodyMotion.Direction(vx,vy,-yaw);}
+   }
+   return new(x,y,z,yaw,pitch,eyeZ,crouch,hasEye,new(speed,dir,cycles));
+  }
+  (double X,double Y) PositionAt(double dt)
+  {
+   var lastDt=Values[(Count-1)*Stride];
+   if(dt<=0)return(Values[1],Values[2]);
+   if(dt>=lastDt){var b=(Count-1)*Stride;return(Values[b+1],Values[b+2]);}
+   int lo=0,hi=Count-1;
+   while(hi-lo>1){var mid=lo+(hi-lo)/2;if(Values[mid*Stride]<=dt)lo=mid;else hi=mid;}
+   var b0=lo*Stride;var b1=hi*Stride;var span=Values[b1]-Values[b0];
+   var a=span>1e-6?Math.Clamp((dt-Values[b0])/span,0,1):0;
+   return(Values[b0+1]+(Values[b1+1]-Values[b0+1])*a,Values[b0+2]+(Values[b1+2]-Values[b0+2])*a);
+  }
+ }
+ static readonly ConditionalWeakTable<ActorMotionTrack,Decoded> decodedCache=new();
+ internal Decoded Decode()=>decodedCache.GetValue(this,static t=>t.DecodeCore());
+ Decoded DecodeCore()
+ {
+  if(StartMs<0||StartMs>CineProjectStore.MaxTimeMs)throw new InvalidDataException("Captured actor track start time is out of range.");
+  if(Count is <2 or >MaxSamples||Stride is not (6 or 8)||string.IsNullOrWhiteSpace(Data))throw new InvalidDataException("Captured actor track header is invalid.");
+  byte[] raw;try{raw=Convert.FromBase64String(Data);}catch(FormatException error){throw new InvalidDataException("Captured actor track encoding is invalid.",error);}
+  if(raw.Length!=Count*Stride*4)throw new InvalidDataException("Captured actor track size does not match its sample count.");
+  var values=new float[Count*Stride];
+  MemoryMarshal.Cast<byte,float>(raw).CopyTo(values);
+  var prevDt=-1f;
+  for(var i=0;i<Count;i++)
+  {
+   var b=i*Stride;
+   for(var k=0;k<Stride;k++)if(!float.IsFinite(values[b+k]))throw new InvalidDataException("Captured actor track contains non-finite numbers.");
+   var dt=values[b];
+   if(i==0?Math.Abs(dt)>0.5f:dt<=prevDt)throw new InvalidDataException("Captured actor track sample times must start at 0 and increase.");
+   if(StartMs+dt>CineProjectStore.MaxTimeMs+1)throw new InvalidDataException("Captured actor track extends past the timeline limit.");
+   if(Math.Abs(values[b+1])>1_000_000||Math.Abs(values[b+2])>1_000_000||Math.Abs(values[b+3])>1_000_000)throw new InvalidDataException("Captured actor track position exceeds scene bounds.");
+   if(values[b+5] is < -89.5f or >89.5f)throw new InvalidDataException("Captured actor track pitch is out of range.");
+   if(Stride==8&&(Math.Abs(values[b+6])>1_000_000||values[b+7] is < -0.01f or >1.01f))throw new InvalidDataException("Captured actor track eye height or crouch is out of range.");
+   prevDt=dt;
+  }
+  return new(StartMs,Count,Stride,values);
+ }
+ internal void Validate()=>_=Decode();
+}
+sealed record ActorView(string Id,string Agent,string Weapon,double Speed,double Cycle,double Crouch,double Ads,long EquipMs,long ReloadStartMs,long ReloadEndMs,long InspectMs,long[] RecentShots,long MeleeAttackMs,string? MeleeAction,ActorShotTracer[]? RecentTracers=null,ActorMotionTrack.Decoded? Track=null)
+{
+ internal double GroundContact {get;init;}=1;
+ internal double MoveWeight=>GroundContact*Math.Clamp((Speed-8)/72,0,1);
+}
 sealed record ActorSettings
 {
- public const int MaxShots=4000,MaxActions=400;public const string Reload="reload",Equip="equip",Jump="jump",Death="death",Play="play";
+ public const int MaxShots=4000,MaxActions=400,MaxPovEvents=8000;
+ public const string Reload="reload",Equip="equip",Jump="jump",Death="death",Play="play",Inspect="inspect",Attack="attack",AttackAlt="attack_alt";
  public string Agent {get;init;}="";public string Weapon {get;init;}="AK";
  // The weapon's look: a cosmetic key from the skin catalog, or null for the default gun.
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public string? Skin {get;init;}
  // Keyable: the view pitch the upper body aims along (up is positive), the crouch weight (0 standing, 1 crouched) and how far the gun
  // is raised to the eye (0 hip, 1 aiming down sights; only weapons with that pose respond).
  public double AimPitch {get;init;}public double Crouch {get;init;}public double Ads {get;init;}
+ // Marks exported sandbox bots so they appear in the world and Scene Objects without cluttering the Player POV strip.
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public bool? IsBot {get;init;}
  // A muzzle flash and a tracer for each shot.
  public bool ShotEffects {get;init;}=true;
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public IReadOnlyList<long>? Shots {get;init;}
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public IReadOnlyList<ActorShotTracer>? ShotTracers {get;init;}
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public IReadOnlyList<ActorAction>? Actions {get;init;}
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public IReadOnlyList<ActorAirborne>? Airborne {get;init;}
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public IReadOnlyList<ActorPovEvent>? PovEvents {get;init;}
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public ActorMotionTrack? Track {get;init;}
  static bool Code(string? s,int max=64)=>s is {Length:>0}&&s.Length<=max&&s.All(c=>char.IsAsciiLetterOrDigit(c)||c=='_');
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public IReadOnlyList<ActorEquipment>? EquipmentChanges {get;init;}
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public List<CineSkinOverride>? SkinOverrides {get;init;}
+ internal ActorSettings EquippedAt(long time)
+ {
+  var equipped=EquipmentChanges?.LastOrDefault(e=>e.TimeMs<=time) is { } e?this with{Weapon=e.Weapon,Skin=e.Skin}:this;
+  var key=CinematicSkins.Resolve(SkinOverrides,0,equipped.Weapon);
+  return key is null?equipped:equipped with{Skin=key};
+ }
  public void Validate()
  {
+  CinematicSkins.Validate(SkinOverrides);
+  if(EquipmentChanges is { } gear&&(gear.Count>48000||gear.Any(e=>e is null||e.TimeMs<0||e.TimeMs>CineProjectStore.MaxTimeMs||!Code(e.Weapon)||e.Skin is { } k&&(k.Length is 0 or >300||k.Any(char.IsControl)))||gear.Zip(gear.Skip(1)).Any(p=>p.Second.TimeMs<=p.First.TimeMs)))
+   throw new InvalidDataException("Captured equipment changes must have valid weapons and increasing times.");
   if(!Code(Agent))throw new InvalidDataException("Choose an agent for the actor.");
+  if(Airborne is { } spans&&(spans.Count>24000||spans.Any(s=>s is null||s.StartMs<0||s.StartMs>s.ApexMs||s.ApexMs>=s.EndMs||s.EndMs>CineProjectStore.MaxTimeMs+1)||spans.Zip(spans.Skip(1)).Any(p=>p.Second.StartMs<p.First.EndMs)))
+   throw new InvalidDataException("Captured airborne intervals must be ordered and disjoint.");
+  if(PovEvents is { } events&&(events.Count>MaxPovEvents||events.Any(e=>e is null||e.TimeMs<0||e.TimeMs>CineProjectStore.MaxTimeMs||e.Kind is not (Equip or Reload or Inspect or Attack or AttackAlt)||e.EndMs is { } end&&(end<e.TimeMs||end>CineProjectStore.MaxTimeMs))||events.Zip(events.Skip(1)).Any(p=>p.Second.TimeMs<p.First.TimeMs)))
+   throw new InvalidDataException("Captured POV weapon events must have valid kinds and non-decreasing times.");
+  Track?.Validate();
   if(!Code(Weapon))throw new InvalidDataException("Choose a weapon for the actor.");
   if(Skin is not null&&(Skin.Length is 0 or >300||Skin.Any(char.IsControl)))throw new InvalidDataException("The actor's weapon skin is not a catalog key.");
   if(!double.IsFinite(AimPitch)||AimPitch is < -89 or >89)throw new InvalidDataException("Actor aim pitch must be within ±89°.");
   if(!double.IsFinite(Crouch)||Crouch is <0 or >1||!double.IsFinite(Ads)||Ads is <0 or >1)throw new InvalidDataException("Actor crouch and aim down sights must be 0–1.");
   if(Shots is { } s&&(s.Count>MaxShots||s.Any(t=>t<0||t>CineProjectStore.MaxTimeMs)||s.Zip(s.Skip(1)).Any(p=>p.Second<=p.First)))throw new InvalidDataException($"An actor holds up to {MaxShots} shots at increasing times.");
+  static bool PointOk(double v)=>double.IsFinite(v)&&Math.Abs(v)<=1_000_000;
+  if(ShotTracers is { } tr&&(tr.Count>MaxShots||tr.Any(x=>x is null||x.TimeMs<0||x.TimeMs>CineProjectStore.MaxTimeMs||!PointOk(x.StartX)||!PointOk(x.StartY)||!PointOk(x.StartZ)||!PointOk(x.EndX)||!PointOk(x.EndY)||!PointOk(x.EndZ))||tr.Zip(tr.Skip(1)).Any(p=>p.Second.TimeMs<p.First.TimeMs)))
+   throw new InvalidDataException("Captured shot tracers must have finite coordinates and non-decreasing times.");
   if(Actions is { } a&&(a.Count>MaxActions||a.Any(x=>x is null||x.TimeMs<0||x.TimeMs>CineProjectStore.MaxTimeMs||x.Kind is not (Reload or Equip or Jump or Death or Play)||(x.Kind is Death or Play?!Code(x.Clip?.Replace('-','_'),96):x.Clip is not null))||a.Zip(a.Skip(1)).Any(p=>p.Second.TimeMs<=p.First.TimeMs)||a.Count(x=>x.Kind==Death)>1))
    throw new InvalidDataException($"An actor holds up to {MaxActions} reloads, equips, jumps and animations and one death, at increasing times.");
  }
@@ -76,7 +215,7 @@ static class SceneActors
   "Boltsniper"=>1667,"Leversniper"=>667,"DoubleSniper"=>364,"PumpShotgun"=>909,"AutoShotgun"=>286,"Melee"=>600,_=>150
  };
  // The actor's travel at one moment: horizontal speed (cm/s), the travel direction against its facing (BodyMotion.Direction) and the
- // strides taken so far along the keyed path.
+ // strides taken so far along the path.
  internal readonly record struct Motion(double Speed,double Direction,double Cycles);
  sealed record Gait(SceneKeyAnimation Keys,double Crouch,long Start,double StepMs,double[] Cycles);
  static readonly Dictionary<string,Gait> gaits=new(StringComparer.Ordinal);
@@ -89,10 +228,12 @@ static class SceneActors
   var x=keys.Span(ObjectKeyCatalog.Id(o.Id,"x"));var y=keys.Span(ObjectKeyCatalog.Id(o.Id,"y"));if(x is null&&y is null)return null;
   var start=Math.Min(x?.First??long.MaxValue,y?.First??long.MaxValue);var end=Math.Max(x?.Last??long.MinValue,y?.Last??long.MinValue);return end>start?(start,end):null;
  }
- // `o` is the actor as evaluated at `time`. A still actor (no position keys, or outside them) has no motion.
- internal static Motion MotionAt(SceneKeyAnimation keys,SceneObject o,long time)
+ // `o` is the actor as evaluated at `time`. A still actor (no position keys or track, or outside them) has no motion.
+ internal static Motion MotionAt(SceneKeyAnimation keys,SceneObject o,double time)
  {
-  if(o.Actor is not { } a||Span(keys,o) is not { } span)return default;
+  if(o.Actor is not { } a)return default;
+  if(a.Track is { } track&&Span(keys,o) is null)return track.Decode().Sample(time).Motion;
+  if(Span(keys,o) is not { } span)return default;
   var from=Place(keys,o,time-WindowMs);var to=Place(keys,o,time+WindowMs);var dx=to.X-from.X;var dy=to.Y-from.Y;var speed=Math.Sqrt(dx*dx+dy*dy)/(2*WindowMs/1000);
   var crouchId=ObjectKeyCatalog.Id(o.Id,"actor-crouch");var crouch=keys.Has(crouchId)?-1:a.Crouch;Gait? gait;
   lock(gaits)
@@ -113,18 +254,189 @@ static class SceneActors
  }
  // The death that has happened by `time`, if any. Everything after it is ignored: the actor stays down.
  internal static ActorAction? DeathAt(IReadOnlyList<ActorAction>? actions,long time)=>actions?.FirstOrDefault(a=>a.Kind==ActorSettings.Death&&a.TimeMs<=time);
- // The actor as it is posed at `time`: `o` evaluated at `time`, or, after its death, as it stood at the moment it died (place, facing,
- // aim, crouch and travel), so a path keyed past the death does not drag the body along. At is the time those values belong to.
- internal static (SceneObject Shown,Motion Motion,long At) Evaluate(SceneKeyAnimation keys,SceneObject o,long time)
+ // The actor as it is posed at `time`: `o` evaluated at `time` (sampling any compact ActorTrack first, with SceneKeys overriding if present),
+ // or, after its death, as it stood at the moment it died so a path past the death does not drag the body along.
+ internal static (SceneObject Shown,Motion Motion,long At) Evaluate(SceneKeyAnimation keys,SceneObject o,long time)=>Evaluate(keys,o,(double)time);
+ internal static (SceneObject Shown,Motion Motion,long At) Evaluate(SceneKeyAnimation keys,SceneObject o,double time)
  {
-  if(o.Actor is not { } a||DeathAt(a.Actions,time) is not { } death)return(o,MotionAt(keys,o,time),time);
-  double V(string field,double fallback)=>Value(keys,o,field,fallback,death.TimeMs);
+  var timeMs=(long)Math.Floor(time);
+  if(o.Actor is not { } a)return(o,default,(long)Math.Round(time));
+  var death=DeathAt(a.Actions,timeMs);var at=death is not null?(double)death.TimeMs:time;var atLong=death?.TimeMs??(long)Math.Round(time);
+  if(a.Track is { } track)
+  {
+   var s=track.Decode().Sample(at);
+   double K(string field,double tracked)=>keys.IsEmpty?tracked:Value(keys,o,field,tracked,at);
+   var shown=o with
+   {
+    X=K("x",s.X),Y=K("y",s.Y),Z=K("z",s.Z),Yaw=K("yaw",s.Yaw),
+    Actor=a with{AimPitch=K("actor-pitch",s.Pitch),Crouch=K("actor-crouch",s.HasEye?s.Crouch:a.Crouch),Ads=K("actor-ads",a.Ads)}
+   };
+   return(shown,Span(keys,o) is null?s.Motion:MotionAt(keys,shown,at),atLong);
+  }
+  if(death is null)return(o,MotionAt(keys,o,time),atLong);
+  double V(string field,double fallback)=>Value(keys,o,field,fallback,at);
   var frozen=o with{X=V("x",o.X),Y=V("y",o.Y),Z=V("z",o.Z),Yaw=V("yaw",o.Yaw),Actor=a with{AimPitch=V("actor-pitch",a.AimPitch),Crouch=V("actor-crouch",a.Crouch),Ads=V("actor-ads",a.Ads)}};
-  return(frozen,MotionAt(keys,frozen,death.TimeMs),death.TimeMs);
+  return(frozen,MotionAt(keys,frozen,at),atLong);
  }
  // A jump: 0.72 s in the air to a 64 cm apex, then the landing settles for 0.67 s (the landing clip's length). Presentation values.
  internal const double JumpMs=720,JumpApexCm=64,LandMs=667;
+ // Fade the first-person gait across the time spent on the ground. A brief bunnyhop contact
+ // never reaches a full running pose. This is sampled from replay time for scrubs and render subframes.
+ internal static double PovGroundContact(ActorSettings actor,double time)
+ {
+  const double settleMs=150,liftMs=80;
+  double since=settleMs,until=liftMs;
+  if(actor.Airborne is {Count:>0} spans)
+  {
+   int lo=0,hi=spans.Count;
+   while(lo<hi){var mid=lo+(hi-lo)/2;if(spans[mid].EndMs<=time)lo=mid+1;else hi=mid;}
+   if(lo<spans.Count)
+   {
+    if(spans[lo].StartMs<=time)return 0;
+    until=spans[lo].StartMs-time;
+   }
+   if(lo>0)since=time-spans[lo-1].EndMs;
+  }
+  if(actor.Actions is {Count:>0} actions)
+  {
+   int lo=0,hi=actions.Count;
+   while(lo<hi){var mid=lo+(hi-lo)/2;if(actions[mid].TimeMs<time-JumpMs-settleMs)lo=mid+1;else hi=mid;}
+   for(int i=lo;i<actions.Count&&actions[i].TimeMs<time+liftMs;i++)
+   {
+    var action=actions[i];
+    if(action.Kind!=ActorSettings.Jump)continue;
+    var age=time-action.TimeMs;
+    if(age<0)until=Math.Min(until,-age);
+    else if(age<JumpMs)return 0;
+    else since=Math.Min(since,age-JumpMs);
+   }
+  }
+  static double Ease(double x){x=Math.Clamp(x,0,1);return x*x*(3-2*x);}
+  return Ease(since/settleMs)*Ease(until/liftMs);
+ }
  internal readonly record struct Air(string Kind,long StartMs,long LandStartMs,double HeightCm,double VerticalCmPerSecond);
+ internal static Air? AirAt(ActorSettings actor,long time)
+ {
+  if(actor.Airborne is {Count:>0} spans)
+  {
+   var lo=0;var hi=spans.Count;
+   while(lo<hi){var mid=lo+(hi-lo)/2;if(spans[mid].StartMs<=time)lo=mid+1;else hi=mid;}
+   if(lo>0)
+   {
+    var s=spans[lo-1];
+    // The recorded position already contains the jump height; supply signed vertical speed so Jump/Falling clips blend naturally.
+    if(time<s.EndMs)
+    {
+     var rising=time<s.ApexMs;
+     var vertical=rising
+      ?320d*(1-(double)(time-s.StartMs)/Math.Max(1,s.ApexMs-s.StartMs))
+      :-320d*((double)(time-s.ApexMs)/Math.Max(1,s.EndMs-s.ApexMs));
+     return new(rising?"Jump":"Falling",s.StartMs,0,0,vertical);
+    }
+    if(time<s.EndMs+LandMs)return new("Landing",s.StartMs,s.EndMs,0,0);
+   }
+  }
+  return AirAt(actor.Actions,time);
+ }
+ internal static (long StartMs,long EndMs)? TrackSpan(SceneObject actor)=>actor.Actor?.Track is { } t?(t.StartMs,t.Decode().EndMs):null;
+ internal static CameraPose CameraFor(SceneObject actor,IEnumerable<CameraShot> shots,double time,double fov)
+ {
+  if(actor.Actor?.Track is { } track)
+  {
+   var s=track.Decode().Sample(time);
+   var eyeZ=s.HasEye?s.EyeZ:s.Z+162-60*s.Crouch;
+   return new(s.X,s.Y,eyeZ,CameraMath.Wrap(90-s.Yaw),s.Pitch,0,fov);
+  }
+  var shot=shots.FirstOrDefault(s=>s.PovActorId==actor.Id&&s.Keys.Count>=2&&s.Keys[0].TimeMs<=time&&s.Keys[^1].TimeMs>=time);
+  if(shot is not null)return CameraMath.SampleUnattached(shot,time) with{Fov=fov};
+  return new(actor.X,actor.Y,actor.Z+162-60*actor.Actor!.Crouch,CameraMath.Wrap(90-actor.Yaw),actor.Actor.AimPitch,0,fov);
+ }
+ static long[] RecentShotsAt(IReadOnlyList<long>? shots,long time,long minTime,long windowMs)
+ {
+  if(shots is not {Count:>0})return [];
+  var lo=0;var hi=shots.Count;
+  while(lo<hi){var mid=lo+(hi-lo)/2;if(shots[mid]<=time)lo=mid+1;else hi=mid;}
+  if(lo==0)return [];
+  var cutoff=Math.Max(minTime,time-windowMs);
+  var first=lo;
+  while(first>0&&shots[first-1]>=cutoff)first--;
+  if(first==lo)return [];
+  var result=new long[lo-first];
+  for(var i=0;i<result.Length;i++)result[i]=shots[first+i];
+  return result;
+ }
+ static ActorShotTracer[] RecentTracersAt(IReadOnlyList<ActorShotTracer>? tracers,long time,long windowMs)
+ {
+  if(tracers is not {Count:>0})return [];
+  var lo=0;var hi=tracers.Count;
+  while(lo<hi){var mid=lo+(hi-lo)/2;if(tracers[mid].TimeMs<=time)lo=mid+1;else hi=mid;}
+  if(lo==0)return [];
+  var cutoff=time-windowMs;
+  var first=lo;
+  while(first>0&&tracers[first-1].TimeMs>=cutoff)first--;
+  if(first==lo)return [];
+  var result=new ActorShotTracer[lo-first];
+  for(var i=0;i<result.Length;i++)result[i]=tracers[first+i];
+  return result;
+ }
+ internal static ReplayFrame View(ReplayFrame world,SceneObject o,SceneKeyAnimation keys,CameraPose camera)
+ {
+  var time=world.TimeMs;
+  var (shown,motion,_)=Evaluate(keys,o,world.SampleTimeMs);
+  var a=shown.Actor!.EquippedAt(time);
+  var contact=PovGroundContact(a,world.SampleTimeMs);
+  var speed=contact>0?motion.Speed:0;
+
+  // Latest equip/weapon-switch start (an initial weapon at index 0 does not force a draw unless an explicit equip event occurred).
+  long equipMs=-60000;
+  if(a.EquipmentChanges is {Count:>1} gear)
+  {
+   for(var i=gear.Count-1;i>=1;i--)if(gear[i].TimeMs<=time){equipMs=gear[i].TimeMs;break;}
+  }
+  long reloadStart=-1,reloadEnd=-1,inspectMs=-1,meleeAttackMs=-1;string? meleeAction=null;
+  if(a.PovEvents is {Count:>0} events)
+  {
+   // Binary search upper bound of events with TimeMs <= time.
+   var lo=0;var hi=events.Count;
+   while(lo<hi){var mid=lo+(hi-lo)/2;if(events[mid].TimeMs<=time)lo=mid+1;else hi=mid;}
+   for(var i=lo-1;i>=0;i--)
+   {
+    var e=events[i];
+    if(e.Kind==ActorSettings.Equip&&e.TimeMs>equipMs){equipMs=e.TimeMs;break;}
+   }
+   for(var i=lo-1;i>=0;i--)
+   {
+    var e=events[i];if(e.TimeMs<equipMs)break;
+    if(reloadStart<0&&e.Kind==ActorSettings.Reload){reloadStart=e.TimeMs;reloadEnd=e.EndMs??e.TimeMs+3000;}
+    if(a.Weapon=="Melee"&&meleeAttackMs<0&&e.Kind is ActorSettings.Attack or ActorSettings.AttackAlt&&time-e.TimeMs<2500)
+    {
+     meleeAttackMs=e.TimeMs;
+     if(e.Kind==ActorSettings.AttackAlt)meleeAction="attack_alt";
+     else
+     {
+      var combo=1;var anchor=e.TimeMs;
+      for(var k=i-1;k>=0&&combo<3;k--)
+      {
+       var prev=events[k];if(prev.TimeMs<equipMs||anchor-prev.TimeMs>1400)break;
+       if(prev.Kind==ActorSettings.Attack){combo++;anchor=prev.TimeMs;}
+       else if(prev.Kind is ActorSettings.Equip or ActorSettings.AttackAlt)break;
+      }
+      meleeAction="attack"+combo;
+     }
+    }
+    if(inspectMs<0&&e.Kind==ActorSettings.Inspect)inspectMs=e.TimeMs;
+   }
+  }
+  var recentShots=a.Weapon=="Melee"?[]:RecentShotsAt(a.Shots,time,equipMs,2000);
+  var recentTracers=RecentTracersAt(a.ShotTracers,time,260);
+  var lastShot=recentShots.Length>0?recentShots[^1]:-1;
+  if(reloadStart>=0&&(lastShot>reloadStart||meleeAttackMs>reloadStart)){reloadStart=-1;reloadEnd=-1;}
+  if(inspectMs>=0&&(equipMs>inspectMs||reloadStart>inspectMs||lastShot>inspectMs||meleeAttackMs>inspectMs))inspectMs=-1;
+
+  return world with{Camera=camera,RecordedPovCamera=camera,Pov=PovKind.CameraAndWeapon,FirstPersonWeapon=true,
+   Equipment=a.Weapon,AnimationRule=GeneralPovWeapon.Rule,MotionEvidence="Captured actor POV",AuthoredCosmeticKey=a.Skin,
+   ActorView=new(o.Id,a.Agent,a.Weapon,speed,motion.Cycles,a.Crouch,a.Ads,equipMs,reloadStart,reloadEnd,inspectMs,recentShots,meleeAttackMs,meleeAction,recentTracers,a.Track?.Decode()){GroundContact=contact}};
+ }
  internal static Air? AirAt(IReadOnlyList<ActorAction>? actions,long time)
  {
   if(actions is null)return null;ActorAction? jump=null;foreach(var a in actions){if(a.TimeMs>time)break;if(a.Kind==ActorSettings.Jump)jump=a;}
