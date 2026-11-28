@@ -54,6 +54,7 @@ sealed partial class GpuReplayViewport
  }
  void RenderRasterPasses(RasterPassJob job,int viewWidth,int viewHeight)
  {
+  using var effects=EffectSwitches.ForFrame(job.Frame.TimeMs);
   GL.GetInteger(GetPName.FramebufferBinding,out var prior);
   try
   {
@@ -168,6 +169,7 @@ sealed partial class GpuReplayViewport
  void ReleaseAbandonedTracePasses(){if(!releaseTracePassAovs)return;releaseTracePassAovs=false;if(tracePasses is not {Started:true})renderer.EndTracePasses();}
  void StepTracedPasses(TracedPassJob job)
  {
+  using var effects=EffectSwitches.ForFrame(job.Frame.TimeMs);
   try
   {
    var everything=job.Phase==0;

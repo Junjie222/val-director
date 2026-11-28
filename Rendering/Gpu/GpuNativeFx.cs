@@ -26,7 +26,7 @@ sealed partial class GpuWorldRenderer
  // Agent states strength scales the Dismiss body's opacity and brightness; 100 % returns the bundled parameters unchanged.
  internal static DismissFxParameters? DismissFxForRender()
  {
-  var p=DismissFx();var s=(float)EffectSwitches.Current.AgentStates.Strength;if(p is null||s==1f)return p;
+  var p=DismissFx();var s=(float)EffectSwitches.Drawn.AgentStates.Strength;if(p is null||s==1f)return p;
   return p with{AlphaMultiply=p.AlphaMultiply*s,Brightness=new(p.Brightness.X,p.Brightness.Y,p.Brightness.Z*s,p.Brightness.W*s)};
  }
  int fxModeLoc=-1,fxBaseLoc,fxRimLoc,fxEdgeLoc,fxShapeLoc,fxDetailLoc,fxBrightLoc,fxTimeLoc,fxDetailTextureLoc,fxColorMulLoc,fxFlowLoc,fxGradientLoc,fxAlphaLoc,fxTexLoc=-1;int? lastFxMode;string? lastFxMaterial;int fxDetailTexture;float fxTime;readonly Dictionary<string,int> fxTextures=new(StringComparer.OrdinalIgnoreCase);

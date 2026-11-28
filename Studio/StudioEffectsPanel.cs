@@ -25,48 +25,57 @@ sealed class EffectSwitchesPanel : StackPanel
  internal static string[] ActiveOverrides(int index)=>[..Overrides[index].All.Where(Set),..Overrides[index].Part.Where(Set)];
  readonly CheckBox[] boxes=new CheckBox[EffectSwitches.Names.Length];readonly ValueField[] fields=new ValueField[EffectSwitches.Names.Length];readonly TextBlock[] badges=new TextBlock[EffectSwitches.Names.Length];bool updating;
  public event Action? Changed;
- internal event Action? GestureStarted;internal event Action<object>? GestureCancelled;
- object? lastGesture;internal object? Gesture=>fields.FirstOrDefault(f=>f?.DragGesture is not null)?.DragGesture;
+ internal SceneKeyRows Keys {get;}=new(()=>new CompositionSettings{EffectKeys=EffectSwitches.Current},s=>EffectSwitches.Current=s.EffectKeys??EffectSwitches.Default);
  public EffectSwitchesPanel()
  {
+  Keys.Edited+=Notify;
   Name="EffectSwitchesPanel";Margin=new(0,2,0,2);
-  var header=new Grid{Margin=new(0,0,0,2)};header.ColumnDefinitions.Add(new(){Width=new GridLength(Props.LabelWidth+38)});header.ColumnDefinitions.Add(new());
-  var strength=Props.Label("Strength",true,10.5);strength.HorizontalAlignment=HorizontalAlignment.Center;Grid.SetColumn(strength,1);header.Children.Add(strength);Children.Add(header);
+  var header=new Grid{Margin=new(0,0,0,2)};header.ColumnDefinitions.Add(new(){Width=new GridLength(Props.LabelWidth+38)});header.ColumnDefinitions.Add(new(){Width=new GridLength(Props.KeyColumn)});header.ColumnDefinitions.Add(new());header.ColumnDefinitions.Add(new(){Width=new GridLength(Props.KeyColumn)});
+  var strength=Props.Label("Strength",true,10.5);strength.HorizontalAlignment=HorizontalAlignment.Center;Grid.SetColumn(strength,2);header.Children.Add(strength);Children.Add(header);
   for(var i=0;i<boxes.Length;i++)
   {
-   var index=i;var row=new Grid{Margin=new(0,1,0,1),MinHeight=24};row.ColumnDefinitions.Add(new(){Width=new GridLength(Props.LabelWidth+38)});row.ColumnDefinitions.Add(new());
+   var index=i;var row=new Grid{Margin=new(0,1,0,1),MinHeight=24};row.ColumnDefinitions.Add(new(){Width=new GridLength(Props.LabelWidth+38)});row.ColumnDefinitions.Add(new(){Width=new GridLength(Props.KeyColumn)});row.ColumnDefinitions.Add(new());row.ColumnDefinitions.Add(new(){Width=new GridLength(Props.KeyColumn)});
    var box=new CheckBox{Name="Effect"+EffectSwitches.Names[i],Content=EffectSwitches.Labels[i],Focusable=false,VerticalAlignment=VerticalAlignment.Center,Margin=new(10,0,6,0),ToolTip=Tips[i]};row.Children.Add(box);
    var badge=new TextBlock{Name="Effect"+EffectSwitches.Names[i]+"Override",Text="env",FontSize=9.5,Foreground=(Brush)Application.Current.FindResource("Accent"),HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Center,Margin=new(0,0,8,0),Visibility=Visibility.Collapsed};row.Children.Add(badge);badges[i]=badge;
-   var field=new ValueField("Effect"+EffectSwitches.Names[i]+"Strength",0,EffectSwitch.MaxStrength*100,1,0,"%"){ToolTip=Tips[i]};Grid.SetColumn(field,1);row.Children.Add(field);
+   var field=new ValueField("Effect"+EffectSwitches.Names[i]+"Strength",0,EffectSwitch.MaxStrength*100,1,0,"%"){ToolTip=Tips[i]};Grid.SetColumn(field,2);row.Children.Add(field);
+   var onKey=Keys.Add(EffectKeyCatalog.Id(i,false),box,m=>box.FontWeight=m==KeyMark.OnKey?FontWeights.SemiBold:FontWeights.Normal);
+   var strengthKey=Keys.Add(EffectKeyCatalog.Id(i,true),field,m=>field.KeyState=m);
+   Grid.SetColumn(onKey,1);Grid.SetColumn(strengthKey,3);row.Children.Add(onKey);row.Children.Add(strengthKey);
    System.Windows.Automation.AutomationProperties.SetName(field,EffectSwitches.Labels[i]+" strength");
    box.Checked+=(s,e)=>Edit(index,true,null);box.Unchecked+=(s,e)=>Edit(index,false,null);field.ValueChanged+=v=>Edit(index,null,v/100);
-   field.DragCancelled+=token=>GestureCancelled?.Invoke(token);
+   field.DragCancelled+=token=>{Keys.CancelGesture(token);Refresh();};
    row.MouseRightButtonUp+=(s,e)=>{var menu=new ContextMenu();var reset=new MenuItem{Header="Reset to 100 %"};reset.Click+=(a,b)=>Edit(index,true,1);menu.Items.Add(reset);menu.PlacementTarget=row;menu.Placement=PlacementMode.MousePoint;menu.IsOpen=true;e.Handled=true;};
    boxes[i]=box;fields[i]=field;Children.Add(row);
   }
-  var resetAll=Props.Command("Reset all","EffectsResetAll",()=>{if(EffectSwitches.Current.IsDefault)return;EffectSwitches.Current=EffectSwitches.Default;Refresh();Changed?.Invoke();},"Every effect on at 100 %");resetAll.HorizontalAlignment=HorizontalAlignment.Right;resetAll.Margin=new(0,4,0,2);Children.Add(resetAll);
+  var resetAll=Props.Command("Reset all","EffectsResetAll",()=>{if(Keys.ApplyToValues(s=>s with{EffectKeys=EffectSwitches.Default}))Notify();},"Every effect on at 100 %");resetAll.HorizontalAlignment=HorizontalAlignment.Right;resetAll.Margin=new(0,4,0,2);Children.Add(resetAll);
   Refresh();
  }
  void Edit(int index,bool? enabled,double? strength)
  {
-  if(updating)return;var current=EffectSwitches.Current[index];var next=current with{Enabled=enabled??current.Enabled,Strength=Math.Round(strength??current.Strength,4)};if(next==current)return;var gesture=Gesture;if(gesture is not null&&!Equals(gesture,lastGesture))GestureStarted?.Invoke();lastGesture=gesture;
-  EffectSwitches.Current=EffectSwitches.Current.With(index,next);Refresh();Changed?.Invoke();
+  if(updating)return;
+  if(Keys.Apply(s=>{
+   var values=s.EffectKeys??EffectSwitches.Default;var current=values[index];
+   return s with{EffectKeys=values.With(index,current with{Enabled=enabled??current.Enabled,Strength=Math.Round(strength??current.Strength,4)})};
+  },fields[index].DragGesture))Notify();
  }
+ void Notify(){Refresh();Changed?.Invoke();}
  public void Refresh()
  {
   updating=true;
   try
   {
+   var values=Keys.Shown().EffectKeys??EffectSwitches.Default;
    for(var i=0;i<boxes.Length;i++)
    {
-    var s=EffectSwitches.Current[i];var forced=Forced(i);var active=ActiveOverrides(i);var note=string.Join(", ",active.Select(n=>n+"=1"));
+    var s=values[i];var forced=Forced(i);var active=ActiveOverrides(i);var note=string.Join(", ",active.Select(n=>n+"=1"));
     boxes[i].IsChecked=s.Enabled;fields[i].SetValue(s.Strength*100);fields[i].IsEnabled=s.Enabled&&!forced;boxes[i].IsEnabled=!forced;fields[i].Opacity=s.Enabled&&!forced?1:.45;
     boxes[i].ToolTip=forced?$"Switched off for this session by {note}.":active.Length>0?Tips[i]+$" Partly off for this session: {note}.":Tips[i];
     badges[i].Visibility=active.Length>0?Visibility.Visible:Visibility.Collapsed;badges[i].ToolTip=forced?$"Off for this session: {note}":$"Partly off for this session: {note}";
    }
+   Keys.Refresh();
   }
   finally{updating=false;}
  }
- internal void SetForChecks(int index,bool enabled,double strength){EffectSwitches.Current=EffectSwitches.Current.With(index,new(enabled,strength));Refresh();Changed?.Invoke();}
+ internal void SetForChecks(int index,bool enabled,double strength)=>Edit(index,enabled,strength);
  internal CheckBox Box(int index)=>boxes[index];internal ValueField Field(int index)=>fields[index];internal TextBlock Badge(int index)=>badges[index];
 }

@@ -30,7 +30,7 @@ sealed partial class GpuWorldRenderer
    .OrderBy(p=>(string)p.Key,StringComparer.Ordinal).Select(p=>$"{p.Key}={p.Value}"));
   var pose=frame.Camera with{Yaw=0,Pitch=0,Roll=0,Fov=0};
   return new(frame with{Camera=pose,TimeMs=native?0:frame.TimeMs},sun,settings.Objects is null?settings:settings with{Objects=null},
-   EffectSwitches.Current,ReplayPacks.Active,actorUploaded,shadowTexture,nativeShadowTexture,overrides,objects);
+   EffectSwitches.Drawn,ReplayPacks.Active,actorUploaded,shadowTexture,nativeShadowTexture,overrides,objects);
  }
  bool ReuseShadowMap(bool native,ShadowReuseState? state)
  {

@@ -147,7 +147,7 @@ sealed partial class SceneObjectsPanel
   var info=new TextBlock{Name="PaintGroupInfo",Foreground=Props.Text,FontSize=11.5,VerticalAlignment=VerticalAlignment.Center};Props.Row(detail,"Strokes",info);
   refresh.Add(()=>{var s=Shown?.Paint?.Strokes??[];info.Text=$"{s.Count(x=>!x.Erase)} strokes{(s.Any(x=>x.Erase)?$", {s.Count(x=>x.Erase)} erased":"")} · {s.Sum(x=>x.Count)} points";});
   Props.Buttons(detail,Props.Command("Spray here","PaintGroupSpray",()=>SetPaintTool(PaintTool.Spray),"Turn the Spray tool on; strokes go into this group."),Props.Command("Erase here","PaintGroupErase",()=>SetPaintTool(PaintTool.Eraser),"Turn the Eraser on; it removes this group's paint."));
-  var keep=Props.Toggle(detail,"Show in white world","PaintGroupWhiteWorld",v=>{if(!updating)EditPaint(p=>p with{Strokes=p.Strokes?.Select(s=>s with{WhiteWorld=v}).ToArray()});},"Every stroke in this group: on keeps its colour over Look > White world, off bleaches it with the map.");
+  var keep=Props.ToggleKey(detail,"Show in white world","PaintGroupWhiteWorld",b=>ObjectSwitch("paint-white-world",b),v=>{if(!updating)EditPaint(p=>p with{Strokes=p.Strokes?.Select(s=>s with{WhiteWorld=v}).ToArray()});},"Every stroke in this group: on keeps its colour over Look > White world, off bleaches it with the map.");
   refresh.Add(()=>keep.IsChecked=Shown?.Paint?.Strokes is { } s&&s.All(x=>x.WhiteWorld));
   Field(detail,"paint-opacity");DrawOnRows(o,"Strokes appear in the order they were painted.");
  }
@@ -193,8 +193,8 @@ sealed partial class SceneObjectsPanel
   Props.Buttons(detail,Props.Command("Replace image…","PaintDecalReplace",()=>{var d=new Microsoft.Win32.OpenFileDialog{Title="Image spray",Filter="PNG image (*.png)|*.png"};if(d.ShowDialog(Window.GetWindow(this))==true)ReplaceDecalImage(d.FileName);},"Swap the picture; position, size and settings stay."),
    Props.Command("Fit aspect","PaintDecalAspect",()=>{if(Shown is {Paint:{ } p} v)Edit(x=>x with{HeightCm=Math.Clamp(Math.Round(x.WidthCm/SprayPaint.Image(p.Image,p.ImageSha256).Aspect,1),1,10000)});},"Set the height from the width and the image's aspect."));
   Field(detail,"paint-opacity");
-  PaintPlain("PaintDecalDepth","Depth",1,500,.5,1,"cm",p=>p.DepthCm,(p,v)=>p with{DepthCm=v},"How far in front of and behind its plane the image reaches: it wraps onto surfaces within it.");
-  var keep=Props.Toggle(detail,"Show in white world","PaintDecalWhiteWorld",v=>{if(!updating)EditPaint(p=>p with{WhiteWorld=v});},"On keeps the image's colours over Look > White world; off bleaches it with the map.");refresh.Add(()=>keep.IsChecked=Shown?.Paint?.WhiteWorld==true);
+  Field(detail,"paint-depth","How far in front of and behind its plane the image reaches: it wraps onto surfaces within it.");
+  var keep=Props.ToggleKey(detail,"Show in white world","PaintDecalWhiteWorld",b=>ObjectSwitch("paint-white-world",b),v=>{if(!updating)EditPaint(p=>p with{WhiteWorld=v});},"On keeps the image's colours over Look > White world; off bleaches it with the map.");refresh.Add(()=>keep.IsChecked=Shown?.Paint?.WhiteWorld==true);
   DrawOnRows(o,"The image wipes in from left to right.");
  }
  internal bool ReplaceDecalImage(string file)

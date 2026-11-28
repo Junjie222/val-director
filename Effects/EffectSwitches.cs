@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 namespace ValorantMvm;
 
 // Project effect switches (Properties > Overlays > Effects): on/off plus a strength for each recorded effect family. The renderers
-// read Current at draw time; the MVM_*_OFF environment switches still force an effect off whatever the project says. Strength
+// read the sampled switches at draw time; the MVM_*_OFF environment switches still force an effect off whatever the project says. Strength
 // scales opacity/emission of what is drawn (it never invents an effect): native particles and native muzzle sprites scale
 // continuously, the procedural muzzle/tracer/impact palettes in eighths (capped at their recorded full strength), the Dismiss body
 // and first-person states scale their opacity and brightness. Recorded ability meshes (Iso orbs, shields, covers, arena) and the
@@ -32,16 +32,25 @@ sealed record EffectSwitches
   for(var i=0;i<Names.Length;i++){if(this[i] is null)throw new InvalidDataException("Effect switch "+Names[i]+" is missing.");this[i].Validate(Names[i]);}
  }
  static EffectSwitches current=Default;
- // Set by the studio from the open project; renderers read it at draw time.
+ // Project baseline. Per-frame rendering uses a scoped value so export cannot overwrite the editor state.
  internal static EffectSwitches Current{get=>Volatile.Read(ref current);set{ArgumentNullException.ThrowIfNull(value);value.Validate();Volatile.Write(ref current,value);}}
+ [ThreadStatic] static EffectSwitches? frameEffects;
+ internal static EffectSwitches Drawn=>frameEffects??Current;
+ internal static FrameScope ForFrame(long timeMs)=>new(RenderSettings.SceneKeys.SampleEffects(Current,timeMs));
+ internal readonly struct FrameScope:IDisposable
+ {
+  readonly EffectSwitches? prior;
+  internal FrameScope(EffectSwitches? sampled){prior=frameEffects;frameEffects=sampled;}
+  public void Dispose()=>frameEffects=prior;
+ }
  internal static EffectSwitches? ForProject(EffectSwitches value)=>value.IsDefault?null:value;
  static bool Env(string name)=>Environment.GetEnvironmentVariable(name)=="1";
  // Gates the renderers consult (the environment switches keep forcing an effect off).
- internal static bool AbilitiesOn=>Current.Abilities.Visible;
- internal static bool MuzzleOn=>Current.Muzzle.Visible;
- internal static bool TracersOn=>Current.Tracers.Visible;
- internal static bool ImpactsOn=>Current.Impacts.Visible;
- internal static bool AgentStatesOn=>Current.AgentStates.Visible&&!Env("MVM_AGENT_STATES_OFF");
+ internal static bool AbilitiesOn=>Drawn.Abilities.Visible;
+ internal static bool MuzzleOn=>Drawn.Muzzle.Visible;
+ internal static bool TracersOn=>Drawn.Tracers.Visible;
+ internal static bool ImpactsOn=>Drawn.Impacts.Visible;
+ internal static bool AgentStatesOn=>Drawn.AgentStates.Visible&&!Env("MVM_AGENT_STATES_OFF");
  internal static string? ShotFamily(string kind)=>kind switch{"muzzle" or "muzzle-core" or "pov-muzzle" or "pov-muzzle-core"=>"Muzzle","tracer"=>"Tracers","impact" or "kill-impact"=>"Impacts",_=>null};
- internal static EffectSwitch ForShot(string kind)=>ShotFamily(kind) switch{"Muzzle"=>Current.Muzzle,"Tracers"=>Current.Tracers,"Impacts"=>Current.Impacts,_=>new()};
+ internal static EffectSwitch ForShot(string kind)=>ShotFamily(kind) switch{"Muzzle"=>Drawn.Muzzle,"Tracers"=>Drawn.Tracers,"Impacts"=>Drawn.Impacts,_=>new()};
 }

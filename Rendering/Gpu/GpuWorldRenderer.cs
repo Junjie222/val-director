@@ -1355,6 +1355,7 @@ SourceLighting.Light? sourceLight;
  }
  public void Draw(ReplayFrame frame,int width,int height,CompositionSettings? composition=null)
  {
+  using var effects=EffectSwitches.ForFrame(frame.TimeMs);
   if(program==0)throw new InvalidOperationException("GPU renderer has not loaded its source scene.");
   FreecamMeasure.Lap("before-world-draw");
   EnsureActor(frame.TimeMs);FreecamMeasure.Lap("ensure-actor");

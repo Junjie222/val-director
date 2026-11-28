@@ -14,11 +14,12 @@ sealed partial class SceneEnvironmentPanel
  // The custom light, opened at the recorded sun when it was off (night and the moon are the custom light).
  static CompositionSettings Custom(CompositionSettings s)=>s.CustomLighting?s:SceneKeyCatalog.OpenGate(s,SceneKeyCatalog.Get("sun.elevation"));
  static CompositionSettings ResetSkyAll(CompositionSettings s)=>AtmosphereModel.ResetClouds(AtmosphereModel.ResetSkyLight(s));
- void ChangeSkyLight(Func<CompositionSettings,CompositionSettings> edit)
+ void ChangeSkyLight(Func<CompositionSettings,CompositionSettings> edit)=>ChangeAtmosphereGroup("SkyLight",edit);
+ void ChangeAtmosphereGroup(string name,Func<CompositionSettings,CompositionSettings> edit)
  {
   if(updating)return;
   selected=0;
-  if(!keys.ApplySkyLight(edit))return;
+  if(!keys.ApplyGroup(name,edit))return;
   Refresh();
   SettingsChanged?.Invoke(this,EventArgs.Empty);
  }
@@ -52,12 +53,14 @@ sealed partial class SceneEnvironmentPanel
  void BuildWeather()
  {
   var on=new CheckBox{Name="SceneWeatherEnabled",Focusable=false,ToolTip="Weather on or off (the wet ground goes with it)",VerticalAlignment=VerticalAlignment.Center};
-  var body=Props.Section(this,"Weather",false,"SceneWeatherSection",()=>AtmosphereModel.WeatherReadout(Shown()),()=>ChangeValues(AtmosphereModel.ResetWeather,0),()=>{var s=Capture();return AtmosphereModel.ResetWeather(s)!=s;},on,keys.Add("weather.on",on,_=>{}));
+  var body=Props.Section(this,"Weather",false,"SceneWeatherSection",()=>AtmosphereModel.WeatherReadout(Shown()),()=>ChangeValues(AtmosphereModel.ResetWeather,0),()=>{var s=Capture();return AtmosphereModel.ResetWeather(s)!=s;},on);
   on.Checked+=(s,e)=>Change(v=>v with{Weather=1},0);on.Unchecked+=(s,e)=>Change(v=>v with{Weather=0},0);refresh.Add(s=>on.IsChecked=s.Weather==1);
   var type=new Segmented("SceneWeatherType");type.Add("Off","No precipitation, dry ground","SceneWeatherOff");type.Add("Rain","Rain streaks, splashes and a wet map with puddles","SceneWeatherRain");
-  type.SelectionChanged+=i=>Change(v=>v with{Weather=i},0);Props.KeyRow(body,"Weather",type,null,"The precipitation and the ground it leaves");refresh.Add(s=>type.Selected=s.Weather);
-  var looks=new Button[AtmosphereModel.WeatherLooks.Length];for(var i=0;i<looks.Length;i++){var k=i;looks[i]=Props.Command(AtmosphereModel.WeatherLooks[i],"SceneWeather"+AtmosphereModel.WeatherLooks[i],()=>Change(s=>AtmosphereModel.WeatherLook(s,k),0),k switch{0=>"Light rain, damp ground, a few puddles",1=>"Steady rain, wet ground and puddles",_=>"Heavy wind-driven rain, standing water and lightning"});}
-  Props.Buttons(body,Props.KeyColumn,looks);
+  type.SelectionChanged+=i=>Change(v=>v with{Weather=i},0);Props.KeyRow(body,"Weather",type,keys.Add("weather.on",type,_=>{}),"The precipitation and the ground it leaves");refresh.Add(s=>type.Selected=s.Weather);
+  var looks=new Button[AtmosphereModel.WeatherLooks.Length];for(var i=0;i<looks.Length;i++){var k=i;looks[i]=Props.Command(AtmosphereModel.WeatherLooks[i],"SceneWeather"+AtmosphereModel.WeatherLooks[i],()=>ChangeAtmosphereGroup("WeatherLook",s=>AtmosphereModel.WeatherLook(s,k)),k switch{0=>"Light rain, damp ground, a few puddles",1=>"Steady rain, wet ground and puddles",_=>"Heavy wind-driven rain, standing water and lightning"});}
+  var presets=new StackPanel();Props.Buttons(presets,0,looks);
+  Props.KeyRow(body,"Preset",presets,keys.AddGroup("WeatherLook","Weather look",presets,
+   ["weather.on","rain.intensity","rain.wind","rain.wetness","rain.puddles","rain.ripples","rain.splashes","weather.lightning-on","rain.lightning-interval","rain.lightning","clouds.on","clouds.coverage"]));
   CompositionSettings Rain(CompositionSettings s)=>s with{Weather=1};
   Field(body,"Intensity","SceneRainIntensity",0,1,.01,2,"",s=>s.RainIntensity,(s,v)=>Rain(s) with{RainIntensity=v},0,"How hard it rains: drop count, streaks, ripples and splashes","rain.intensity");
   Field(body,"Wind","SceneRainWind",0,20,.1,1,"m/s",s=>s.RainWind,(s,v)=>Rain(s) with{RainWind=v},0,"Wind slanting the rain","rain.wind");
@@ -72,9 +75,7 @@ sealed partial class SceneEnvironmentPanel
   var bolt=Props.ToggleKey(body,"Lightning","SceneLightning",b=>SwitchKey("weather.lightning-on",b),v=>Change(s=>s with{Lightning=v,Weather=v?1:s.Weather},0),"Seeded lightning flashes that light the sky, the clouds and open ground");refresh.Add(s=>bolt.IsChecked=s.Lightning);
   Field(body,"Strength","SceneLightningStrength",0,4,.05,2,"",s=>s.LightningStrength,(s,v)=>Rain(s) with{Lightning=true,LightningStrength=v},0,"Brightness of each flash","rain.lightning");
   Field(body,"Interval","SceneLightningInterval",2,60,.5,1,"s",s=>s.LightningInterval,(s,v)=>Rain(s) with{Lightning=true,LightningInterval=v},0,"Average time between strikes","rain.lightning-interval");
-  var cue=Props.Choice("SceneLightningCue",StormCues.Names,i=>Change(s=>Rain(s) with{Lightning=true,LightningCue=i},0));Props.KeyRow(body,"Cued by",cue,null,"Timer strikes on the interval; the others strike on the replay's recorded kills");refresh.Add(s=>cue.SelectedIndex=s.LightningCue);
-  FieldNoKey(body,"Seed","SceneLightningSeed",0,99999,1,0,"",s=>s.LightningSeed,(s,v)=>Rain(s) with{Lightning=true,LightningSeed=(int)Math.Round(v)},"Changes when and where the strikes happen; the same seed always gives the same storm");
+  var cue=Props.Choice("SceneLightningCue",StormCues.Names,i=>Change(s=>Rain(s) with{Lightning=true,LightningCue=i},0));Props.KeyRow(body,"Cued by",cue,keys.Add("rain.lightning-cue",cue,_=>{}),"Timer strikes on the interval; the others strike on the replay's recorded kills");refresh.Add(s=>cue.SelectedIndex=s.LightningCue);
+  Field(body,"Seed","SceneLightningSeed",0,99999,1,0,"",s=>s.LightningSeed,(s,v)=>Rain(s) with{Lightning=true,LightningSeed=(int)Math.Round(v)},0,"Changes when and where the strikes happen; the same seed always gives the same storm","rain.lightning-seed");
  }
- void FieldNoKey(Panel parent,string label,string name,double min,double max,double step,int decimals,string unit,Func<CompositionSettings,double> read,Func<CompositionSettings,double,CompositionSettings> edit,string tip)
- {var f=new ValueField(name,min,max,step,decimals,unit);Props.KeyRow(parent,label,f,null,tip);fields.Add(f);f.ValueChanged+=v=>Change(s=>edit(s,v),0,f.DragGesture);f.DragCancelled+=CancelGesture;refresh.Add(s=>f.SetValue(read(s)));}
 }

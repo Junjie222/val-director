@@ -69,7 +69,7 @@ sealed partial class SceneObjectsPanel : StackPanel
  {
   updating=true;try{outliner.ItemsSource=RenderSettings.Composition.Objects;outliner.SelectedItem=Selected;detail.Children.Clear();refresh.Clear();fields.Clear();rows=NewRows();if(Selected is not { } o){detail.Children.Add(Props.Note("Select an object to edit it."));return;}
    var name=new TextBox{Name="ObjectName",Text=o.Name};Props.Row(detail,"Name",name);refresh.Add(()=>{if(!name.IsKeyboardFocusWithin&&Shown is { } shown)name.Text=shown.Name;});void Rename(){if(!updating)Edit(v=>v with{Name=name.Text.Trim()});}name.LostKeyboardFocus+=(s,e)=>Rename();name.KeyDown+=(s,e)=>{if(e.Key==Key.Enter){Rename();if(name.IsKeyboardFocusWithin&&!outliner.Focus())Focus();e.Handled=true;}};
-   Props.Buttons(detail,Props.Command("Duplicate","ObjectDuplicate",Duplicate),Props.Command("Delete","ObjectDelete",Delete));if(o.Kind!="paint")Props.Buttons(detail,Props.Command("Move (G)","ObjectMoveMode",()=>SetTransformMode(false)),Props.Command("Rotate (R)","ObjectRotateMode",()=>SetTransformMode(true)));if(!SprayPaint.IsPaint(o))detail.Children.Add(Props.Note("Drag white values to update live. Shift = fine; Esc or right-click cancels a drag."));var visible=Props.Toggle(detail,"Visible","ObjectVisible",v=>{if(!updating)Edit(x=>x with{Hidden=!v});});refresh.Add(()=>visible.IsChecked=Shown?.Hidden==false);
+   Props.Buttons(detail,Props.Command("Duplicate","ObjectDuplicate",Duplicate),Props.Command("Delete","ObjectDelete",Delete));if(o.Kind!="paint")Props.Buttons(detail,Props.Command("Move (G)","ObjectMoveMode",()=>SetTransformMode(false)),Props.Command("Rotate (R)","ObjectRotateMode",()=>SetTransformMode(true)));if(!SprayPaint.IsPaint(o))detail.Children.Add(Props.Note("Drag white values to update live. Shift = fine; Esc or right-click cancels a drag."));var visible=Props.ToggleKey(detail,"Visible","ObjectVisible",b=>ObjectSwitch("visible",b),v=>{if(!updating)Edit(x=>x with{Hidden=!v});});refresh.Add(()=>visible.IsChecked=Shown?.Hidden==false);
    // Spray groups have no transform (their strokes are in map space); image sprays are placed, turned and sized but never attached.
    if(o.Kind=="paint"){PaintRows(o);return;}if(o.Kind=="actor"){ActorRows(o);return;}if(o.Kind=="decal"){foreach(var id in new[]{"x","y","z","yaw","pitch","roll","width","height"})Field(detail,id);DecalRows(o);return;}
    if(o.Kind=="spot")Props.Buttons(detail,Props.Command("Point down","ObjectSpotPointDown",PointDown,"Aim this spotlight vertically down, keeping its position and attachment."));
@@ -86,12 +86,13 @@ sealed partial class SceneObjectsPanel : StackPanel
      detail.Children.Add(Props.Note("Inner cone is full brightness; outer cone is the soft edge. The viewport cone is a placement guide. The light illuminates surfaces; it does not add a visible beam in fog."));
     }
    }
-   var shadows=Props.Toggle(detail,"Shadows","ObjectShadows",v=>{if(!updating)Edit(x=>x with{Shadows=v});},o.Kind is "prop" or "screen"?"Casts directional sun shadows in raster; traced geometry also occludes light.":"Shadow rays in Rendered view and traced exports. Raster point, spot and area lights are unshadowed.");refresh.Add(()=>shadows.IsChecked=Shown?.Shadows==true);
+   var shadows=Props.ToggleKey(detail,"Shadows","ObjectShadows",b=>ObjectSwitch("shadows",b),v=>{if(!updating)Edit(x=>x with{Shadows=v});},o.Kind is "prop" or "screen"?"Casts directional sun shadows in raster; traced geometry also occludes light.":"Shadow rays in Rendered view and traced exports. Raster point, spot and area lights are unshadowed.");refresh.Add(()=>shadows.IsChecked=Shown?.Shadows==true);
   }finally{updating=false;Refresh();}
  }
- void Field(Panel p,string id)
+ KeyToggle ObjectSwitch(string id,CheckBox field)=>rows.Add(ObjectKeyCatalog.Id(selected!,id),field,m=>field.FontWeight=m==KeyMark.OnKey?FontWeights.SemiBold:FontWeights.Normal);
+ void Field(Panel p,string id,string? tip=null)
  {
-  var field=ObjectKeyCatalog.Fields.First(f=>f.Id==id);var f=SceneObjectEditing.Field(id,field.Min,field.Max);fields.Add(f);Props.KeyRow(p,field.Label,f,rows.Add(ObjectKeyCatalog.Id(selected!,id),f,m=>f.KeyState=m),id=="temperature"?"0 = colour; 1000–40000 K = black-body temperature":id=="intensity"?"Direct light power at one metre":id is "x" or "y" or "z"?"Drag to move live: 1 cm per pixel, Shift for 0.1 cm. Click to type a native-space position.":"");
+  var field=ObjectKeyCatalog.Fields.First(f=>f.Id==id);var f=SceneObjectEditing.Field(id,field.Min,field.Max);fields.Add(f);Props.KeyRow(p,field.Label,f,rows.Add(ObjectKeyCatalog.Id(selected!,id),f,m=>f.KeyState=m),tip??(id=="temperature"?"0 = colour; 1000–40000 K = black-body temperature":id=="intensity"?"Direct light power at one metre":id is "x" or "y" or "z"?"Drag to move live: 1 cm per pixel, Shift for 0.1 cm. Click to type a native-space position.":""));
   f.ValueChanged+=v=>{if(!updating)Edit(o=>field.Write(o,[id=="temperature"&&v>0?Math.Max(1000,v):v]),f.DragGesture);};f.DragCancelled+=Cancel;refresh.Add(()=>{if(Shown is { } o)f.SetValue(field.Read(o)[0]);});
  }
  internal bool Commit()=>fields.All(f=>f.CommitPending());

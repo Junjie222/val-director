@@ -7,27 +7,27 @@ namespace ValorantMvm;
 // the surfaces are render-geometry rays (INFERRED). Pure function of replay time and settings. MVM_MOMENT_EFFECTS_OFF=1 removes it.
 static class BloodFx
 {
- internal const int MaxDecals=16;internal const double GrowS=1.6,FadeS=1.5,PoolCm=60,SplatterCm=42;
+ internal const int MaxDecals=16;internal const double GrowS=1.6,FadeS=1.5,PoolCm=60,SplatterCm=42,MaxReachM=20;
  internal static bool TestOnly=>Environment.GetEnvironmentVariable("MVM_BLOOD")=="1";
  // Over Look > White world, blood keeps its red (raster and tracer stain the white map); =1 restores the bleached look. Read every frame.
  internal static bool WhiteWorldOff=>Environment.GetEnvironmentVariable("MVM_BLOOD_WHITE_WORLD_OFF")=="1";
  internal readonly record struct Decal(Point3D Centre,Vector3D Normal,double RadiusCm,int Kind,double Strength);
- sealed record Placed(Point3D? Pool,Vector3D PoolNormal,Point3D? Splat,Vector3D SplatNormal);
- static readonly object gate=new();static readonly Dictionary<(int,long),Placed> placed=[];static object? boundRays,boundPack;static double boundReach;
+ sealed record Placed(Point3D? Pool,Vector3D PoolNormal,Point3D? Splat,Vector3D SplatNormal,double SplatDistance);
+ static readonly object gate=new();static readonly Dictionary<(int,long),Placed> placed=[];static object? boundRays,boundPack;
  static double Smooth(double a,double b,double x){var t=Math.Clamp((x-a)/(b-a),0,1);return t*t*(3-2*t);}
  internal static double LifeS(CompositionSettings c)=>GrowS+c.BloodHoldS+FadeS;
- static Placed Place(WorldRays rays,MatchData match,RecordedPlayers players,MatchKill k,double reachCm)
+ static Placed Place(WorldRays rays,MatchData match,RecordedPlayers players,MatchKill k)
  {
   Point3D? pool=null;Vector3D poolN=new(0,0,1);
   var pelvis=players.BoneFrameAt(k.Victim,k.TimeMs+900,"Pelvis")?.Origin??match.Sample(k.Victim,k.TimeMs)?.NativeRootCm;
   if(pelvis is { } p&&rays.Hit(p+new Vector3D(0,0,40),new(0,0,-1),260) is { } floor&&floor.Normal.Z>.6){pool=p+new Vector3D(0,0,40-floor.Distance);poolN=floor.Normal;}
-  Point3D? splat=null;Vector3D splatN=default;
+  Point3D? splat=null;Vector3D splatN=default;var distance=double.PositiveInfinity;
   if(match.Sample(k.Killer,k.TimeMs) is { } killer&&match.Sample(k.Victim,k.TimeMs-30) is { } victim)
   {
    var eye=killer.NativeRootCm+new Vector3D(0,0,60);var chest=victim.NativeRootCm+new Vector3D(0,0,35);var dir=chest-eye;
-   if(dir.Length>1){dir.Normalize();if(rays.Hit(chest,dir,reachCm) is { } wall){splat=chest+dir*wall.Distance;splatN=wall.Normal;}}
+   if(dir.Length>1){dir.Normalize();if(rays.Hit(chest,dir,MaxReachM*100) is { } wall){distance=wall.Distance;splat=chest+dir*distance;splatN=wall.Normal;}}
   }
-  return new(pool,poolN,splat,splatN);
+  return new(pool,poolN,splat,splatN,distance);
  }
  internal static IReadOnlyList<Decal> Active(CompositionSettings c,long timeMs)
  {
@@ -37,13 +37,14 @@ static class BloodFx
   lock(gate)
   {
    var reach=cfg.BloodSplatterReachM*100;
-   if(!ReferenceEquals(boundRays,rays)||!ReferenceEquals(boundPack,ReplayPacks.Active)||boundReach!=reach){placed.Clear();boundRays=rays;boundPack=ReplayPacks.Active;boundReach=reach;}
+   if(!ReferenceEquals(boundRays,rays)||!ReferenceEquals(boundPack,ReplayPacks.Active)){placed.Clear();boundRays=rays;boundPack=ReplayPacks.Active;}
    foreach(var k in match.Kills.Where(k=>k.TimeMs<=timeMs&&timeMs<k.TimeMs+life).OrderByDescending(k=>k.TimeMs).ThenBy(k=>k.Victim))
    {
-    if(!placed.TryGetValue((k.Victim,k.TimeMs),out var at))placed[(k.Victim,k.TimeMs)]=at=Place(rays,match,players,k,reach);
+    if(!placed.TryGetValue((k.Victim,k.TimeMs),out var at))placed[(k.Victim,k.TimeMs)]=at=Place(rays,match,players,k);
     var s=(timeMs-k.TimeMs)/1000d;var fade=1-Smooth(LifeS(cfg)-FadeS,LifeS(cfg),s);var amount=cfg.BloodAmount;
     // Pools spread as the body settles (slow, easing out); splatter lands with the shot.
-    if(at.Splat is { } w)result.Add(new(w,at.SplatNormal,Math.Round(SplatterCm*cfg.BloodSplatterSize*Math.Sqrt(amount)*Smooth(0,.12,s)),1,fade));
+    // A reach key gates the cached nearest hit instead of casting rays again at each frame.
+    if(at.SplatDistance<=reach&&at.Splat is { } w)result.Add(new(w,at.SplatNormal,Math.Round(SplatterCm*cfg.BloodSplatterSize*Math.Sqrt(amount)*Smooth(0,.12,s)),1,fade));
     if(at.Pool is { } p)result.Add(new(p,at.PoolNormal,Math.Round(PoolCm*cfg.BloodPoolSize*Math.Sqrt(amount)*(1-Math.Exp(-Math.Max(0,s-.5)/.7))),0,fade));
     if(result.Count>=MaxDecals)break;
    }

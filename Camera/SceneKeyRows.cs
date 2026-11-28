@@ -24,7 +24,8 @@ sealed class SceneKeyRows(Func<CompositionSettings> get,Action<CompositionSettin
  static readonly SceneKeyChannel[] skyLightChannels=Array.ConvertAll(
   new[]{"sun.on","sun.azimuth","sun.elevation","sun.intensity","sun.warmth","sun.softness","sun.bounce",
    "sky.night","sky.fill","sky.stars","sky.moon-size","clouds.on","clouds.coverage"},SceneKeyCatalog.Get);
- KeyToggle? skyLightKey;
+ sealed record GroupRef(string Label,KeyToggle Toggle,SceneKeyChannel[] Channels,Func<CompositionSettings,CompositionSettings>? Prepare);
+ readonly Dictionary<string,GroupRef> groups=new(StringComparer.Ordinal);
  // Raised after a key or Scene/Look change made from this page (the page refreshes and tells the studio).
  public event Action? Edited;
  public SceneKeyBinding? Binding=>binding;
@@ -37,17 +38,19 @@ sealed class SceneKeyRows(Func<CompositionSettings> get,Action<CompositionSettin
   var c=SceneKeyCatalog.Get(id);var toggle=new KeyToggle("Key_"+id.Replace('.','_').Replace('-','_'));var row=new RowRef(c,toggle,field,tint);rows.Add(row);
   toggle.Toggled+=()=>Guard(()=>Toggle(row));toggle.MenuRequested+=()=>Guard(()=>Menu(row));return toggle;
  }
- public KeyToggle AddSkyLight(FrameworkElement field)
+ public KeyToggle AddSkyLight(FrameworkElement field)=>AddGroup("SkyLight","Sky and light",field,skyLightChannels,
+  s=>s.CustomLighting?s:SceneKeyCatalog.OpenGate(s,SceneKeyCatalog.Get("sun.elevation")) with{Night=0});
+ public KeyToggle AddGroup(string name,string label,FrameworkElement field,string[] ids)=>AddGroup(name,label,field,Array.ConvertAll(ids,SceneKeyCatalog.Get));
+ KeyToggle AddGroup(string name,string label,FrameworkElement field,SceneKeyChannel[] channels,Func<CompositionSettings,CompositionSettings>? prepare=null)
  {
-  var toggle=new KeyToggle("Key_SkyLight");
+  var toggle=new KeyToggle("Key_"+name);
   System.Windows.Automation.AutomationProperties.SetLabeledBy(toggle,field);
-  skyLightKey=toggle;
-  toggle.Toggled+=()=>Guard(()=>ToggleSkyLight());
+  var group=new GroupRef(label,toggle,channels,prepare);groups.Add(name,group);
+  toggle.Toggled+=()=>Guard(()=>ToggleGroup(group));
   toggle.MenuRequested+=()=>Guard(()=>
   {
    if(binding is not { } b)return;
-   var at=skyLightChannels.Where(c=>c.Kind!=SceneKeyKind.Switch&&b.Editor.KeyAt(c.Id,b.Time) is not null)
-    .Select(c=>(c.Id,b.Time)).ToArray();
+   var at=group.Channels.Where(c=>!c.Stepped&&b.Editor.KeyAt(c.Id,b.Time) is not null).Select(c=>(c.Id,b.Time)).ToArray();
    if(at.Length==0)return;
    var menu=new ContextMenu{PlacementTarget=toggle};
    foreach(var ease in SceneKeyEase.All)
@@ -61,35 +64,34 @@ sealed class SceneKeyRows(Func<CompositionSettings> get,Action<CompositionSettin
   });
   return toggle;
  }
- public bool ToggleSkyLight()
+ public bool ToggleSkyLight()=>groups.TryGetValue("SkyLight",out var group)&&ToggleGroup(group);
+ bool ToggleGroup(GroupRef group)
  {
   if(binding is not { } b)return false;
   var t=b.Time;
-  if(skyLightChannels.All(c=>b.Editor.KeyAt(c.Id,t) is not null))
+  if(group.Channels.All(c=>b.Editor.KeyAt(c.Id,t) is not null))
   {
-   var deleted=b.Editor.DeleteMany(skyLightChannels.Select(c=>(c.Id,t)).ToArray());
+   var deleted=b.Editor.DeleteMany(group.Channels.Select(c=>(c.Id,t)).ToArray());
    if(deleted)Edited?.Invoke();
    return deleted;
   }
   var baseline=get();var shown=b.Editor.Animation.Sample(baseline,t);
-  var sun=SceneKeyCatalog.Get("sun.elevation");
-  // With the map sun active the stored custom sun fields may be from an earlier edit.
-  var light=shown.CustomLighting?shown:SceneKeyCatalog.OpenGate(shown,sun) with{Night=0};
-  var opened=SceneKeyCatalog.OpenGate(baseline,sun);
+  var opened=group.Prepare?.Invoke(baseline)??baseline;
   var gate=opened==baseline?null:new SceneGateChange(baseline,opened,get,set){ValuesChanged=true};
-  var ok=PutSkyLight(b,light,gate);
+  var ok=PutGroup(b,group,group.Prepare?.Invoke(shown)??shown,gate);
   if(ok)Edited?.Invoke();
   return ok;
  }
- static bool PutSkyLight(SceneKeyBinding b,CompositionSettings light,SceneGateChange? gate=null)=>
-  b.Editor.Put(skyLightChannels.Select(c=>(c.Id,c.Read(light))).ToArray(),b.Time,$"Sky and light keyed at {Clock(b.Time)}.",null,gate);
- // Once the light is animated, a preset writes even its unchanged values at this time. This keeps a hold
- // between identical presets and prevents a later colour or intensity edit from pulling an earlier key.
- public bool ApplySkyLight(Func<CompositionSettings,CompositionSettings> edit)
+ static bool PutGroup(SceneKeyBinding b,GroupRef group,CompositionSettings value,SceneGateChange? gate=null)=>
+  b.Editor.Put(group.Channels.Select(c=>(c.Id,c.Read(value))).ToArray(),b.Time,$"{group.Label} keyed at {Clock(b.Time)}.",null,gate);
+ // Write unchanged endpoints too, so the next preset interpolates from this moment.
+ public bool ApplyGroup(string name,Func<CompositionSettings,CompositionSettings> edit)
  {
-  if(binding is not { } b||!skyLightChannels.All(c=>b.Editor.IsAnimated(c.Id)))return Apply(edit);
-  var light=edit(Shown());light.Validate();return PutSkyLight(b,light);
+  var group=groups[name];
+  if(binding is not { } b||!group.Channels.All(c=>b.Editor.IsAnimated(c.Id)))return Apply(edit);
+  var value=edit(Shown());value.Validate();return PutGroup(b,group,value);
  }
+ public bool ApplySkyLight(Func<CompositionSettings,CompositionSettings> edit)=>ApplyGroup("SkyLight",edit);
  // Per-class weapon offset controls keep their event wiring while the selected weapon class changes.
  public void Rebind(KeyToggle toggle,string id)
  {
@@ -159,7 +161,7 @@ sealed class SceneKeyRows(Func<CompositionSettings> get,Action<CompositionSettin
   menu.Items.Add(new Separator());
   var ease=new MenuItem{Header=at is not null?"Ease of this key":"Ease of every key",IsEnabled=track is not null};
   foreach(var name in SceneKeyEase.All){var n=name;var current=at?.Ease??(keys.Count>0&&keys.All(k=>k.Ease==keys[0].Ease)?keys[0].Ease:null);var m=new MenuItem{Header=SceneKeyEase.Label(n),IsCheckable=true,IsChecked=current==n};m.Click+=(s,a)=>Guard(()=>{e.SetEase(c.Id,at?.TimeMs,n);Edited?.Invoke();});ease.Items.Add(m);}
-  menu.Items.Add(ease);
+  if(!c.Stepped)menu.Items.Add(ease);
   if(c.Kind==SceneKeyKind.Angle)
   {
    var turn=new MenuItem{Header="Turn toward the next key",IsEnabled=at is not null&&next is not null};
@@ -173,34 +175,34 @@ sealed class SceneKeyRows(Func<CompositionSettings> get,Action<CompositionSettin
  }
  public void Refresh()
  {
-  var b=binding;var baseline=get();
-  if(skyLightKey is { } skyKey)
+  var b=binding;var shown=Shown();
+  foreach(var group in groups.Values)
   {
    var mark=KeyMark.None;
    if(b is not null)
    {
-    if(skyLightChannels.All(c=>b.Editor.KeyAt(c.Id,b.Time) is not null))mark=KeyMark.OnKey;
-    else if(skyLightChannels.Any(c=>b.Editor.Animation.Span(c.Id) is { } span&&span.First<=b.Time&&b.Time<=span.Last))mark=KeyMark.Between;
-    else if(skyLightChannels.Any(c=>b.Editor.IsAnimated(c.Id)))mark=KeyMark.Outside;
+    if(group.Channels.All(c=>b.Editor.KeyAt(c.Id,b.Time) is not null))mark=KeyMark.OnKey;
+    else if(group.Channels.Any(c=>b.Editor.Animation.Span(c.Id) is { } span&&span.First<=b.Time&&b.Time<=span.Last))mark=KeyMark.Between;
+    else if(group.Channels.Any(c=>b.Editor.IsAnimated(c.Id)))mark=KeyMark.Outside;
    }
-   skyKey.Mark=mark;skyKey.IsEnabled=b is not null;
-   skyKey.ToolTip=mark==KeyMark.OnKey?"Sky and light keyed here. Click to remove these keys, or right-click to change their easing."
-    :"Key the current sky and light here. Move the playhead and choose Sun, Moon or a time of day to animate the transition.";
+   group.Toggle.Mark=mark;group.Toggle.IsEnabled=b is not null;
+   group.Toggle.ToolTip=mark==KeyMark.OnKey?$"{group.Label} keyed here. Click to remove these keys, or right-click to change their easing."
+    :$"Key {group.Label.ToLowerInvariant()} here, move the playhead, then adjust the controls to add the next key.";
   }
   foreach(var r in rows)
   {
    var c=r.Channel;var track=b?.Editor.Track(c.Id);var mark=KeyMark.None;string tip;
-   if(track is null||b is null)tip=$"Animate {c.Label}: click here, move the playhead, then adjust the value to create the next key. Changes ease smoothly by default; right-click a key for its easing.";
+   if(track is null||b is null)tip=$"Animate {c.Label}: click here, move the playhead, then adjust the value to create the next key. {(c.Stepped?"The value holds until the next key.":"Changes ease smoothly by default; right-click a key for its easing.")}";
    else
    {
     var t=b.Time;var keys=track.Keys;var n=keys.Count;var at=keys.FindIndex(k=>k.TimeMs==t);
-    if(at>=0){mark=KeyMark.OnKey;tip=$"{c.Label}: key {at+1} of {n} at {Clock(t)} ({SceneKeyEase.Label(keys[at].Ease)}). Click deletes it; right-click for ease and more.";}
+    if(at>=0){mark=KeyMark.OnKey;tip=$"{c.Label}: key {at+1} of {n} at {Clock(t)} ({(c.Stepped?"Hold":SceneKeyEase.Label(keys[at].Ease))}). Click deletes it; right-click for more.";}
     else if(n==1){mark=KeyMark.Outside;tip=$"{c.Label}: 1 key at {Clock(keys[0].TimeMs)}. Its value holds before and after this key. Click keys it here.";}
     else if(t>keys[0].TimeMs&&t<keys[^1].TimeMs){mark=KeyMark.Between;tip=$"{c.Label}: animated, {n} keys. Click keys the value shown here.";}
     else{mark=KeyMark.Outside;tip=$"{c.Label}: {n} keys ({Clock(keys[0].TimeMs)} – {Clock(keys[^1].TimeMs)}). The first value holds before the keys and the last value holds after them. Click keys it here.";}
-    if(!SceneKeyCatalog.GateOpen(baseline,c))tip+=" "+SceneKeyCatalog.GateNote(baseline,c)+": the keys have no effect.";
+    if(!SceneKeyCatalog.GateOpen(shown,c))tip+=" "+SceneKeyCatalog.GateNote(shown,c)+": the keys have no effect.";
    }
-   r.Toggle.Mark=mark;r.Toggle.Gated=track is not null&&!SceneKeyCatalog.GateOpen(baseline,c);if(!Equals(r.Toggle.ToolTip,tip))r.Toggle.ToolTip=tip;r.Toggle.IsEnabled=r.Field.IsEnabled||track is not null||c.Gate is SceneKeyGate.AutoExposure or SceneKeyGate.Flare or SceneKeyGate.Lens or SceneKeyGate.Focus;
+   r.Toggle.Mark=mark;r.Toggle.Gated=track is not null&&!SceneKeyCatalog.GateOpen(shown,c);if(!Equals(r.Toggle.ToolTip,tip))r.Toggle.ToolTip=tip;r.Toggle.IsEnabled=r.Field.IsEnabled||track is not null||c.Gate is SceneKeyGate.AutoExposure or SceneKeyGate.Flare or SceneKeyGate.Lens or SceneKeyGate.Focus;
    r.Tint(mark==KeyMark.Outside?KeyMark.Between:mark);
   }
  }

@@ -9,14 +9,15 @@ namespace ValorantMvm;
 // key turns the other way), colours blend in OKLab with one ease curve and Hold steps. Ease sides follow After Effects: a linear side
 // stays linear and only a flat side eases (a missing side is flat once the other is active, so the Ease in and
 // Ease out curves coincide). Handles sit at one third of the segment, so time stays linear inside a segment.
-// Switch: an on/off property keyed as 1 or 0. It never blends: each key holds until the next one, whatever its ease.
-enum SceneKeyKind{Float,Angle,Colour,Switch}
+// Switches, choices and values that rebuild placement hold until the next key.
+enum SceneKeyKind{Float,Angle,Colour,Switch,Choice,Step}
 // A channel's switch in the panels: animating it turns that switch on for the project;
 // a switch the user later turns off gates the keys again (Custom sun, Fog, Depth of field, manual focus).
 enum SceneKeyGate{None,Sun,Fog,Lens,Focus,Clouds,Rain,AutoExposure,Flare,Blood,ColourWave}
 sealed record SceneKeyChannel(string Id,string Label,string Group,SceneKeyKind Kind,double Min,double Max,SceneKeyGate Gate,string Mirrors,Func<CompositionSettings,double[]> Read,Func<CompositionSettings,double[],CompositionSettings> Write)
 {
  public int Components=>Kind==SceneKeyKind.Colour?3:1;
+ public bool Stepped=>Kind is SceneKeyKind.Switch or SceneKeyKind.Choice or SceneKeyKind.Step;
  public bool Same(double[] a,double[] b)=>a.Length==b.Length&&a.Zip(b).All(p=>Math.Abs(p.First-p.Second)<=1e-9*Math.Max(1,Math.Abs(p.First)));
 }
 static class SceneKeyEase
@@ -92,7 +93,7 @@ static partial class SceneKeyCatalog
   F("look.bloom","Bloom","Finish",0,2,SceneKeyGate.None,"",s=>s.Bloom,(s,v)=>s with{Bloom=v}),
   F("look.vignette","Vignette","Finish",0,1,SceneKeyGate.None,"",s=>s.Vignette,(s,v)=>s with{Vignette=v}),
   F("lens.focus","Focus distance","Depth of field",10,100000,SceneKeyGate.Focus,"",s=>s.FocusDistanceCm,(s,v)=>s with{FocusDistanceCm=v}),
-  F("lens.aperture","Aperture","Depth of field",.4,32,SceneKeyGate.Lens,"",s=>s.ApertureFStop,(s,v)=>s with{ApertureFStop=v}),..ExtraChannels(),..SwitchChannels(),..MovementKeyCatalog.All];
+  F("lens.aperture","Aperture","Depth of field",.4,32,SceneKeyGate.Lens,"",s=>s.ApertureFStop,(s,v)=>s with{ApertureFStop=v}),..ExtraChannels(),..SwitchChannels(),..MovementKeyCatalog.All,..EffectKeyCatalog.All];
  static readonly Dictionary<string,(SceneKeyChannel Channel,int Order)> byId=All.Select((c,i)=>(c,i)).ToDictionary(p=>p.c.Id,p=>(p.c,p.i),StringComparer.Ordinal);
  public static SceneKeyChannel? Find(string id)=>byId.TryGetValue(id,out var c)?c.Channel:ObjectKeyCatalog.Find(id);
  public static SceneKeyChannel Get(string id)=>Find(id)??throw new InvalidDataException($"Unknown scene key property \"{id}\".");
@@ -171,7 +172,7 @@ sealed class SceneKeyAnimation
   {
    var c=SceneKeyCatalog.Get(t.Property);var keys=t.Keys.OrderBy(k=>k.TimeMs).ToArray();
    static (Side,Side) Sides(string ease)=>ease switch{SceneKeyEase.Linear=>(Side.Linear,Side.Linear),SceneKeyEase.EaseIn=>(Side.Flat,Side.Linear),SceneKeyEase.EaseOut=>(Side.Linear,Side.Flat),SceneKeyEase.Smooth=>(Side.Auto,Side.Auto),SceneKeyEase.Hold=>(Side.Linear,Side.Step),_=>(Side.Flat,Side.Flat)};
-   var sides=keys.Select(k=>c.Kind==SceneKeyKind.Switch?(Side.Linear,Side.Step):Sides(k.Ease)).ToArray();var turn=keys.Select(k=>k.Turn==SceneKeyEase.Increasing?1:k.Turn==SceneKeyEase.Decreasing?2:0).ToArray();
+   var sides=keys.Select(k=>c.Stepped?(Side.Linear,Side.Step):Sides(k.Ease)).ToArray();var turn=keys.Select(k=>k.Turn==SceneKeyEase.Increasing?1:k.Turn==SceneKeyEase.Decreasing?2:0).ToArray();
    var unwrapped=new double[keys.Length];for(var i=0;i<keys.Length;i++)unwrapped[i]=c.Kind==SceneKeyKind.Colour?0:i>0&&c.Kind==SceneKeyKind.Angle?unwrapped[i-1]+AngleDelta(keys[i-1].Value[0],keys[i].Value[0],turn[i-1]):keys[i].Value[0];
    return new Track(c,[..keys.Select(k=>k.TimeMs)],[..keys.Select(k=>(double[])k.Value.Clone())],[..sides.Select(s=>s.Item1)],[..sides.Select(s=>s.Item2)],turn,unwrapped);
   })];
@@ -239,6 +240,14 @@ sealed class SceneKeyAnimation
  {
   var s=baseline;foreach(var t in tracks)if(Sample(t,timeMs) is { } v)s=t.Channel.Write(s,v);return s;
  }
+ public EffectSwitches? SampleEffects(EffectSwitches baseline,long timeMs)
+ {
+  CompositionSettings? settings=null;
+  foreach(var track in tracks)
+   if(EffectKeyCatalog.IsEffect(track.Channel.Id)&&Sample(track,timeMs) is { } value)
+    settings=track.Channel.Write(settings??new CompositionSettings{EffectKeys=baseline},value);
+  return settings?.EffectKeys;
+ }
  public double[]? SampleProperty(string id,double timeMs)=>tracks.FirstOrDefault(t=>t.Channel.Id==id) is { } t?Sample(t,timeMs):null;
  public bool Has(string id)=>tracks.Any(t=>t.Channel.Id==id);
  // The first and last key times of one property, or null while it is not animated.
@@ -284,6 +293,7 @@ static class SceneKeyTracks
     if(k.TimeMs<=previous)throw new InvalidDataException($"{c.Label}: keys must be in time order, one per moment.");previous=k.TimeMs;
     if(k.Value is null||k.Value.Length!=c.Components)throw new InvalidDataException($"{c.Label}: a key value needs {c.Components} number{(c.Components==1?"":"s")}.");
     if(k.Value.Any(v=>!double.IsFinite(v)||v<c.Min||v>c.Max))throw new InvalidDataException($"{c.Label}: a key value is out of range ({c.Min}–{c.Max}).");
+    if(c.Kind==SceneKeyKind.Choice&&k.Value[0]!=Math.Truncate(k.Value[0]))throw new InvalidDataException($"{c.Label}: a choice key needs a whole number.");
     if(!SceneKeyEase.All.Contains(k.Ease))throw new InvalidDataException($"{c.Label}: unknown ease \"{k.Ease}\".");
     if(k.Turn is not null&&(c.Kind!=SceneKeyKind.Angle||k.Turn is not (SceneKeyEase.Increasing or SceneKeyEase.Decreasing)))throw new InvalidDataException($"{c.Label}: Turn is only \"increasing\" or \"decreasing\" on the sun direction.");
    }
@@ -386,7 +396,7 @@ sealed class SceneKeyEditor
    if(timeMs<0||timeMs>MaxTimeMs)return "Keys must be inside the match.";
    foreach(var (id,value) in values)
    {
-    var c=SceneKeyCatalog.Get(id);var v=c.Kind==SceneKeyKind.Angle?[CameraMath.Wrap(value[0])]:c.Kind==SceneKeyKind.Switch?[value[0]>=.5?1d:0d]:value.Select(x=>Math.Clamp(x,c.Min,c.Max)).ToArray();var t=Ensure(list,id);var k=t.Keys.FirstOrDefault(x=>x.TimeMs==timeMs);
+    var c=SceneKeyCatalog.Get(id);var v=c.Kind==SceneKeyKind.Angle?[CameraMath.Wrap(value[0])]:c.Kind==SceneKeyKind.Switch?[value[0]>=.5?1d:0d]:c.Kind==SceneKeyKind.Choice?[Math.Clamp(Math.Round(value[0]),c.Min,c.Max)]:value.Select(x=>Math.Clamp(x,c.Min,c.Max)).ToArray();var t=Ensure(list,id);var k=t.Keys.FirstOrDefault(x=>x.TimeMs==timeMs);
     if(k is not null){k.Value=v;if(ease is not null)k.Ease=ease;}else{if(t.Keys.Count>=SceneKeyTracks.MaxKeys)return $"{c.Label} already has {SceneKeyTracks.MaxKeys} keys.";t.Keys.Add(new(){TimeMs=timeMs,Value=v,Ease=ease??SceneKeyEase.Default});}
    }
    return null;

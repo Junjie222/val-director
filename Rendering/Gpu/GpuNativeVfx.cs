@@ -139,7 +139,7 @@ sealed partial class GpuWorldRenderer
  // opaque lit native meshes are unchanged until the switch turns the family off.
  static IReadOnlyList<NativeVfxScene.Part> SwitchedVfx(IReadOnlyList<NativeVfxScene.Part> parts)
  {
-  var s=(float)EffectSwitches.Current.Abilities.Strength;if(s==1f)return parts;
+  var s=(float)EffectSwitches.Drawn.Abilities.Strength;if(s==1f)return parts;
   return parts.Select(p=>p.Lit?p:p.Additive?p with{Emission=p.Emission*s}:p with{Alpha=Math.Clamp(p.Alpha*Math.Min(s,1f),0f,1f),Emission=p.Emission*Math.Max(s,1f)}).ToArray();
  }
  void DisposeNativeVfx()

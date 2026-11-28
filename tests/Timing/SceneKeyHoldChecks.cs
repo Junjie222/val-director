@@ -51,6 +51,31 @@ static class SceneKeyHoldChecks
             Same(Property(hold, "look.exposure", 1999.9), 0) && Same(Property(hold, "look.exposure", 2000), 2) &&
             Same(Property(hold, "look.exposure", 2999.9), 2) && Same(Property(hold, "look.exposure", 3000), 1) &&
             Same(Property(hold, "look.exposure", 3000.1), 1), null);
+        var dust = Animation("dust.motion", Key(1000, [0]), Key(3000, [4]));
+        check("Dust motion holds the chosen mode until the exact next key",
+            Same(Property(dust, "dust.motion", 2999.9), 0) && Same(Property(dust, "dust.motion", 3000), 4), null);
+        var flowers = Animation("flowers.reach", Key(1000, [1.6]), Key(3000, [4]));
+        check("Flower placement holds between keys to avoid regenerating the layout on every frame",
+            Same(Property(flowers, "flowers.reach", 2000), 1.6) && Same(Property(flowers, "flowers.reach", 3000), 4), null);
+        var letterbox = Animation("look.letterbox", Key(1000, [0]), Key(3000, [2.35]));
+        check("Letterbox cuts to its new aspect and never produces an invalid intermediate ratio",
+            Same(Property(letterbox, "look.letterbox", 2999.9), 0) && Same(Property(letterbox, "look.letterbox", 3000), 2.35), null);
+        var reach = Animation("blood.reach", Key(1000, [2]), Key(3000, [8]));
+        check("Blood reach remains continuously animatable",
+            Same(Property(reach, "blood.reach", 2000), 5), null);
+        var visibilityId = "object.bbc33aa0-75ad-4e7c-8a98-ef15bb22b613.visible";
+        var visibility = Animation(visibilityId, Key(1000, [1]), Key(3000, [0]));
+        check("Object visibility holds through the preceding frame",
+            Same(Property(visibility, visibilityId, 2999.9), 1) && Same(Property(visibility, visibilityId, 3000), 0), null);
+        var effect = Animation("effects.muzzle.strength", Key(1000, [.2]), Key(3000, [1.2]));
+        var effectType = type("EffectSwitches");
+        var effectDefault = effectType.GetProperty("Default", All)!.GetValue(null);
+        var sampledEffects = animationType.GetMethod("SampleEffects", All)!.Invoke(effect, [effectDefault, 2000L])!;
+        var muzzle = effectType.GetProperty("Muzzle", All)!;
+        var strength = muzzle.PropertyType.GetProperty("Strength", All)!;
+        check("The frame sampler interpolates muzzle strength without changing the project baseline",
+            Math.Abs((double)strength.GetValue(muzzle.GetValue(sampledEffects))! - .7) < 1e-9 &&
+            (double)strength.GetValue(muzzle.GetValue(effectDefault))! == 1, null);
         var angle = Animation("sun.azimuth", Key(1000, [170]), Key(3000, [-170]));
         var colour = Animation("fog.colour", Key(1000, [.1, .2, .3]), Key(3000, [.7, .8, .9]));
         check("Angle endpoints hold the exact authored wrapped angles without further extrapolation",

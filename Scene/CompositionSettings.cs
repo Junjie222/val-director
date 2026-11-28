@@ -48,6 +48,7 @@ sealed record CompositionSettings
  // Storm cues: 0 = lightning on its timer; 1-3 = strikes on recorded kills (every kill, headshots, multi-kills). See StormCues.
  public int LightningCue {get;init;}
  [JsonIgnore] internal MovementKeyState? MovementKeys {get;init;}
+ [JsonIgnore] internal EffectSwitches? EffectKeys {get;init;}
  public double ExposureEv {get;init;}
  public double Temperature {get;init;}
  public double Tint {get;init;}
@@ -206,7 +207,7 @@ sealed record CompositionSettings
   Range(BakedBounce,0,1,nameof(BakedBounce));Range(ShaftAmount,0,20,nameof(ShaftAmount));Range(ShaftScatter,0,.95,nameof(ShaftScatter));Range(ShaftRangeM,5,300,nameof(ShaftRangeM));
   if(DustMotion is <0 or >=4+1)throw new InvalidDataException("Invalid composition DustMotion.");Range(DustSpeed,0,500,nameof(DustSpeed));Range(DustDirection,-180,180,nameof(DustDirection));
   if(FlareAnchor is <0 or >2)throw new InvalidDataException("Invalid composition FlareAnchor.");Range(FlareAnchorX,0,1,nameof(FlareAnchorX));Range(FlareAnchorY,0,1,nameof(FlareAnchorY));Range(FlareAnchorWorldX,-1e6,1e6,nameof(FlareAnchorWorldX));Range(FlareAnchorWorldY,-1e6,1e6,nameof(FlareAnchorWorldY));Range(FlareAnchorWorldZ,-1e6,1e6,nameof(FlareAnchorWorldZ));
-  Range(BloodAmount,0,3,nameof(BloodAmount));Range(BloodHoldS,0,600,nameof(BloodHoldS));Range(BloodPoolSize,0,3,nameof(BloodPoolSize));Range(BloodSplatterSize,0,3,nameof(BloodSplatterSize));Range(BloodSplatterDensity,0,1,nameof(BloodSplatterDensity));Range(BloodDropletSize,.25,4,nameof(BloodDropletSize));Range(BloodSplatterReachM,.5,20,nameof(BloodSplatterReachM));
+  Range(BloodAmount,0,3,nameof(BloodAmount));Range(BloodHoldS,0,600,nameof(BloodHoldS));Range(BloodPoolSize,0,3,nameof(BloodPoolSize));Range(BloodSplatterSize,0,3,nameof(BloodSplatterSize));Range(BloodSplatterDensity,0,1,nameof(BloodSplatterDensity));Range(BloodDropletSize,.25,4,nameof(BloodDropletSize));Range(BloodSplatterReachM,.5,BloodFx.MaxReachM,nameof(BloodSplatterReachM));
   if(BloodSeed is <0 or >99999)throw new InvalidDataException("Invalid composition BloodSeed.");Range(BloodRed,0,1,nameof(BloodRed));Range(BloodGreen,0,1,nameof(BloodGreen));Range(BloodBlue,0,1,nameof(BloodBlue));
   if(LightningCue is <0 or >3)throw new InvalidDataException("Invalid composition lightning cue.");
   if(ColourWaveMode is <0 or >1)throw new InvalidDataException("Invalid composition colour wave mode.");Range(ColourWaveRest,0,1,nameof(ColourWaveRest));Range(ColourWaveSpeed,.5,60,nameof(ColourWaveSpeed));Range(ColourWaveReachM,1,200,nameof(ColourWaveReachM));Range(ColourWaveSoftnessM,.1,20,nameof(ColourWaveSoftnessM));Range(ColourWaveHoldS,0,600,nameof(ColourWaveHoldS));Range(ColourWaveGlow,0,4,nameof(ColourWaveGlow));

@@ -46,11 +46,11 @@ static class Props
   var grid=Row(parent,label,control,tip);grid.ColumnDefinitions.Add(new(){Width=new GridLength(KeyColumn)});if(key is not null){Grid.SetColumn(key,2);grid.Children.Add(key);AutomationProperties.SetName(key,"Animate "+label);}return grid;
  }
  // A switch row with a key column, for a switch that can be keyed (the key toggle is made from the box, as SceneKeyRows.Add needs it).
- internal static CheckBox ToggleKey(Panel parent,string label,string name,Func<CheckBox,KeyToggle> key,Action<bool> changed,string? tip=null)
+ internal static CheckBox ToggleKey(Panel parent,string label,string name,Func<CheckBox,KeyToggle?> key,Action<bool> changed,string? tip=null)
  {
   var box=new CheckBox{Name=name,Content=label,Margin=new(0,3,0,3),ToolTip=tip,Focusable=false,VerticalAlignment=VerticalAlignment.Center};box.SetValue(SearchLabelProperty,label);box.Checked+=(s,e)=>changed(true);box.Unchecked+=(s,e)=>changed(false);
   var grid=new Grid{MinHeight=24};grid.ColumnDefinitions.Add(new(){Width=new GridLength(LabelWidth)});grid.ColumnDefinitions.Add(new());grid.ColumnDefinitions.Add(new(){Width=new GridLength(KeyColumn)});
-  Grid.SetColumn(box,1);grid.Children.Add(box);var toggle=key(box);Grid.SetColumn(toggle,2);grid.Children.Add(toggle);AutomationProperties.SetName(toggle,"Animate "+label);parent.Children.Add(grid);return box;
+  Grid.SetColumn(box,1);grid.Children.Add(box);if(key(box) is { } toggle){Grid.SetColumn(toggle,2);grid.Children.Add(toggle);AutomationProperties.SetName(toggle,"Animate "+label);}parent.Children.Add(grid);return box;
  }
  internal static CheckBox Toggle(Panel parent,string label,string name,Action<bool> changed,string? tip=null)
  {

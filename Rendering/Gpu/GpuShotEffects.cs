@@ -300,7 +300,7 @@ sealed partial class GpuWorldRenderer
  // Project effect switches (EffectSwitches.cs): drop switched-off families, scale the rest. Default switches return the input.
  internal static IReadOnlyList<ShotEffectPart> SwitchedShotParts(IReadOnlyList<ShotEffectPart> parts)
  {
-  var s=EffectSwitches.Current;if(s.Muzzle.IsDefault&&s.Tracers.IsDefault&&s.Impacts.IsDefault)return parts;var result=new List<ShotEffectPart>(parts.Count);
+  var s=EffectSwitches.Drawn;if(s.Muzzle.IsDefault&&s.Tracers.IsDefault&&s.Impacts.IsDefault)return parts;var result=new List<ShotEffectPart>(parts.Count);
   foreach(var p in parts)
   {
    var sw=EffectSwitches.ForShot(p.Kind);if(!sw.Visible)continue;if(sw.Strength==1){result.Add(p);continue;}

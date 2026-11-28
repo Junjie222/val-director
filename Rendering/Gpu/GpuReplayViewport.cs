@@ -89,6 +89,7 @@ sealed partial class GpuReplayViewport : Grid
  internal LookSun? LastTracedSun {get;private set;}internal LookSun? LastExportSun {get;private set;}internal LookSun? LastExportWorldSun {get;private set;}internal double? LastExportExposureEv {get;private set;}
  byte[] FinishTraced(ReplayFrame frame,CompositionSettings s,byte[] resolved,int width,int height,bool live)
  {
+  using var effects=EffectSwitches.ForFrame(frame.TimeMs);
   var pixels=FinishTracedImage(frame,s,resolved,width,height,TracedLook(frame,s,resolved,width,height,live),AgentKitStates.Screen(frame));
   renderer.RecordTraceComposition(pixels);return pixels;
  }
@@ -575,6 +576,7 @@ sealed partial class GpuReplayViewport : Grid
  }
  public void SetReplayFrame(ReplayFrame frame)
  {
+  using var effects=EffectSwitches.ForFrame(frame.TimeMs);
   if(stopped||failed)return;
   try
   {
@@ -645,6 +647,7 @@ sealed partial class GpuReplayViewport : Grid
    if(tracedView){GL.Viewport(0,0,width,height);GL.ClearColor(0,0,0,1);GL.Clear(ClearBufferMask.ColorBufferBit|ClearBufferMask.DepthBufferBit);renderer.DrawTracePreview(width,height);if(FocusAid>0&&viewportTrace is { } shown)renderer.DrawFocusAid(width,height,FocusAid,shown.Frame.Camera,shown.Composition,true,RenderSettings.ExportWidth);}
    if(drawLive)
    {
+    using var effects=EffectSwitches.ForFrame(current.TimeMs);
      using var liveQuality=renderer.UseAtmosphereInteraction(InteractionActive);using var liveScreens=renderer.UseLiveScreens();
     using var display=renderer.UseViewportDisplayMode(DisplayMode==ViewportDisplayMode.Rendered?ViewportDisplayMode.Lit:DisplayMode);
     if(profileSkipWorld){GL.Viewport(0,0,width,height);GL.ClearColor(191f/255,203f/255,208f/255,1);GL.Clear(ClearBufferMask.ColorBufferBit|ClearBufferMask.DepthBufferBit);}
@@ -679,7 +682,7 @@ sealed partial class GpuReplayViewport : Grid
     {
      EnsureExportFramebuffer(exportWidth,exportHeight);
      GL.BindFramebuffer(FramebufferTarget.Framebuffer,exportFramebuffer);
-     var frame=exportFrame??throw new InvalidOperationException("Export frame snapshot is missing.");
+     var frame=exportFrame??throw new InvalidOperationException("Export frame snapshot is missing.");using var effects=EffectSwitches.ForFrame(frame.TimeMs);
      using var photographic=exportPhotographicPlate is { } plate?renderer.UsePhotographicPlate(plate.Rgba,plate.Width,plate.Height):null;
      renderer.Draw(frame,exportWidth,exportHeight,exportComposition);
      if(exportLayer is { } layer){var prior=new float[4];GL.GetFloat(GetPName.ColorClearValue,prior);GL.ClearColor(layer,layer,layer,1);GL.Clear(ClearBufferMask.ColorBufferBit);GL.ClearColor(prior[0],prior[1],prior[2],prior[3]);}
@@ -711,7 +714,7 @@ sealed partial class GpuReplayViewport : Grid
      var srcFbo=isDeep?deepFramebuffer:exportFramebuffer;
      for(var s=0;s<mbJob.Subframes.Count;s++)
      {
-      var sf=mbJob.Subframes[s];
+      var sf=mbJob.Subframes[s];using var effects=EffectSwitches.ForFrame(sf.Frame.TimeMs);
       GL.BindFramebuffer(FramebufferTarget.Framebuffer,srcFbo);
       renderer.HdrOutput=linear;renderer.DeepDisplayOutput=mbJob.Depth==FrameDepth.Display16;
       renderer.Draw(sf.Frame,rw,rh,sf.Composition);
@@ -740,7 +743,7 @@ sealed partial class GpuReplayViewport : Grid
     try
     {
      EnsureDeepFramebuffer(exportWidth,exportHeight,deepExportDepth);GL.BindFramebuffer(FramebufferTarget.Framebuffer,deepFramebuffer);
-     var frame=exportFrame??throw new InvalidOperationException("Export frame snapshot is missing.");renderer.HdrOutput=linear;renderer.DeepDisplayOutput=!linear;
+     var frame=exportFrame??throw new InvalidOperationException("Export frame snapshot is missing.");using var effects=EffectSwitches.ForFrame(frame.TimeMs);renderer.HdrOutput=linear;renderer.DeepDisplayOutput=!linear;
      renderer.Draw(frame,exportWidth,exportHeight,exportComposition);
      renderer.DrawShotEffects(frame);renderer.DrawNativeVfx(frame);
      var deepSettings=exportComposition!;renderer.ApplyRasterLens(exportWidth,exportHeight,frame.Camera,deepSettings,frame.TimeMs,forExport:true,depth:deepExportDepth);

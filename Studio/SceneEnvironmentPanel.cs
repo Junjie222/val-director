@@ -127,9 +127,9 @@ sealed partial class SceneEnvironmentPanel : StackPanel
   Field(dust,"Amount","SceneDustAmount",0,5,.05,2,"",s=>s.DustAmount,(s,v)=>s with{DustAmount=v},2,"Floating dust specks lit by the sun. 0 = off. Fast approximation in Lit; sampled particles in Rendered and traced renders.","dust.amount");
   Field(dust,"Size","SceneDustSize",.2,10,.1,1,"mm",s=>s.DustSizeMm,(s,v)=>s with{DustSizeMm=v},2,"Speck diameter","dust.size");
   Field(dust,"Brightness","SceneDustBrightness",0,40,.5,1,"",s=>s.DustBrightness,(s,v)=>s with{DustBrightness=v},2,"How strongly sunlit specks glint","dust.brightness");
-  var dustMotion=Props.Choice("SceneDustMotion",CompositionSettings.DustMotions,i=>Change(v=>v with{DustMotion=i},2));Props.KeyRow(dust,"Motion",dustMotion,null,"How the specks move: a gentle float, wind, rising, falling or a faster swirl");refresh.Add(s=>dustMotion.SelectedIndex=s.DustMotion);
-  Field(dust,"Speed","SceneDustSpeed",0,500,1,0,"cm/s",s=>s.DustSpeed,(s,v)=>s with{DustSpeed=v},2,"How fast the specks move in Wind, Rise, Fall and Swirl",null);
-  Field(dust,"Direction","SceneDustDirection",-180,180,1,0,"°",s=>s.DustDirection,(s,v)=>s with{DustDirection=v},2,"Which way the wind carries the specks",null);
+  var dustMotion=Props.Choice("SceneDustMotion",CompositionSettings.DustMotions,i=>Change(v=>v with{DustMotion=i},2));Props.KeyRow(dust,"Motion",dustMotion,keys.Add("dust.motion",dustMotion,_=>{}),"How the specks move: a gentle float, wind, rising, falling or a faster swirl");refresh.Add(s=>dustMotion.SelectedIndex=s.DustMotion);
+  Field(dust,"Speed","SceneDustSpeed",0,500,1,0,"cm/s",s=>s.DustSpeed,(s,v)=>s with{DustSpeed=v},2,"How fast the specks move in Wind, Rise, Fall and Swirl","dust.speed");
+  Field(dust,"Direction","SceneDustDirection",-180,180,1,0,"°",s=>s.DustDirection,(s,v)=>s with{DustDirection=v},2,"Which way the wind carries the specks","dust.direction");
   Field(dust,"Range","SceneDustRange",1,40,.5,1,"m",s=>s.DustRangeM,(s,v)=>s with{DustRangeM=v},2,"Specks are placed up to this far from the camera","dust.range");
   Props.Buttons(dust,Props.Command("Sunbeams","SceneVolumePreset",()=>Change(v=>v with{ShaftAmount=3,ShaftScatter=.8,ShaftRangeM=60,DustAmount=1.5,DustSizeMm=1.2,DustBrightness=8,DustRangeM=8},2),"Strong light shafts with visible dust"),Props.Command("Clear air","SceneVolumeClear",()=>Change(v=>v with{ShaftAmount=1,ShaftScatter=.6,ShaftRangeM=80,DustAmount=0},2),"Default shafts, no dust"));
   // ---- Moment effects: authored art grown from recorded moments (FlowerBloom.cs, ColourWaves.cs, BloodFx.cs). Placement on bodies and
@@ -138,22 +138,21 @@ sealed partial class SceneEnvironmentPanel : StackPanel
   useFlowers.Checked+=(s,e)=>Change(v=>v with{Flowers=true},2);useFlowers.Unchecked+=(s,e)=>Change(v=>v with{Flowers=false},2);
   var flowers=Props.Section(this,"Flower bloom",false,"SceneMomentSection",()=>{var s=Shown();return !s.Flowers?"Off":FlowerBloom.SpeciesNames[s.FlowerSpecies]+" · "+N(s.FlowerReachM,"0.0")+" m";},()=>ChangeValues(ResetFlowers,2),()=>{var s=Capture();return ResetFlowers(s)!=s;},useFlowers,keys.Add("flowers.on",useFlowers,_=>{}));
   refresh.Add(s=>useFlowers.IsChecked=s.Flowers);
-  var species=Props.Choice("SceneFlowerSpecies",FlowerBloom.SpeciesNames,i=>Change(v=>v with{FlowerSpecies=i},2));Props.KeyRow(flowers,"Flowers",species,null,"Mixed blends daisies, poppies, lilies and cosmos");refresh.Add(s=>species.SelectedIndex=s.FlowerSpecies);
-  Field(flowers,"Reach","SceneFlowerReach",.3,8,.1,1,"m",s=>s.FlowerReachM,(s,v)=>s with{FlowerReachM=v},2,"How far the flowers spread from the body",null);
-  Field(flowers,"Grow speed","SceneFlowerGrowSpeed",.1,5,.05,2,"m/s",s=>s.FlowerGrowSpeed,(s,v)=>s with{FlowerGrowSpeed=v},2,"How fast the growing edge moves across the floor and up walls",null);
-  Field(flowers,"Density","SceneFlowerDensity",0,1,.05,2,"",s=>s.FlowerDensity,(s,v)=>s with{FlowerDensity=v},2,"Share of flowers kept",null);
-  Field(flowers,"Size","SceneFlowerSize",.3,3,.05,2,"×",s=>s.FlowerSize,(s,v)=>s with{FlowerSize=v},2,"Flower size",null);
-  Field(flowers,"Hold","SceneFlowerHold",0,600,1,0,"s",s=>s.FlowerHoldS,(s,v)=>s with{FlowerHoldS=v},2,"How long the flowers stay before they wither",null);
-  var climb=Props.Toggle(flowers,"Climb walls","SceneFlowerClimb",on=>Change(v=>v with{FlowerClimbWalls=on},2),"Let the flowers grow up nearby walls");refresh.Add(s=>climb.IsChecked=s.FlowerClimbWalls);
-  Field(flowers,"Seed","SceneFlowerSeed",0,99999,1,0,"",s=>s.FlowerSeed,(s,v)=>s with{FlowerSeed=(int)Math.Round(v)},2,"Changes the pattern",null);
-  flowers.Children.Add(Props.Note("Flowers are placed once for these values, so they are not animated; their growth follows replay time."));
+  var species=Props.Choice("SceneFlowerSpecies",FlowerBloom.SpeciesNames,i=>Change(v=>v with{FlowerSpecies=i},2));Props.KeyRow(flowers,"Flowers",species,keys.Add("flowers.species",species,_=>{}),"Mixed blends daisies, poppies, lilies and cosmos");refresh.Add(s=>species.SelectedIndex=s.FlowerSpecies);
+  Field(flowers,"Reach","SceneFlowerReach",.3,8,.1,1,"m",s=>s.FlowerReachM,(s,v)=>s with{FlowerReachM=v},2,"The spread of the flowers holds until the next key, when their placement is regenerated","flowers.reach");
+  Field(flowers,"Grow speed","SceneFlowerGrowSpeed",.1,5,.05,2,"m/s",s=>s.FlowerGrowSpeed,(s,v)=>s with{FlowerGrowSpeed=v},2,"How fast the growing edge moves across the floor and up walls","flowers.speed");
+  Field(flowers,"Density","SceneFlowerDensity",0,1,.05,2,"",s=>s.FlowerDensity,(s,v)=>s with{FlowerDensity=v},2,"Share of flowers kept","flowers.density");
+  Field(flowers,"Size","SceneFlowerSize",.3,3,.05,2,"×",s=>s.FlowerSize,(s,v)=>s with{FlowerSize=v},2,"Flower size","flowers.size");
+  Field(flowers,"Hold","SceneFlowerHold",0,600,1,0,"s",s=>s.FlowerHoldS,(s,v)=>s with{FlowerHoldS=v},2,"How long the flowers stay before they wither","flowers.hold");
+  var climb=Props.ToggleKey(flowers,"Climb walls","SceneFlowerClimb",b=>SwitchKey("flowers.climb",b),on=>Change(v=>v with{FlowerClimbWalls=on},2),"Let the flowers grow up nearby walls");refresh.Add(s=>climb.IsChecked=s.FlowerClimbWalls);
+  Field(flowers,"Seed","SceneFlowerSeed",0,99999,1,0,"",s=>s.FlowerSeed,(s,v)=>s with{FlowerSeed=(int)Math.Round(v)},2,"Changes the pattern","flowers.seed");
   // ---- Colour wave
   var useWave=new CheckBox{Name="SceneColourWave",Focusable=false,ToolTip="On each kill the picture drains to grey and colour spreads back from the body"};
   useWave.Checked+=(s,e)=>Change(v=>v with{ColourWave=true},2);useWave.Unchecked+=(s,e)=>Change(v=>v with{ColourWave=false},2);
   var wave=Props.Section(this,"Colour wave",false,"SceneColourWaveSection",()=>{var s=Shown();return !s.ColourWave?"Off":ColourWaves.Modes[s.ColourWaveMode]+" · "+N(s.ColourWaveSpeed,"0.#")+" m/s";},()=>ChangeValues(ResetColourWave,2),()=>{var s=Capture();return ResetColourWave(s)!=s;},useWave,keys.Add("wave.on",useWave,_=>{}));
   refresh.Add(s=>useWave.IsChecked=s.ColourWave);
   CompositionSettings Wave(CompositionSettings s)=>s with{ColourWave=true};
-  var waveMode=Props.Choice("SceneColourWaveMode",ColourWaves.Modes,i=>Change(v=>Wave(v) with{ColourWaveMode=i},2));Props.KeyRow(wave,"Wave",waveMode,null,"Colour returns from the body, or grey spreads out from it and recedes");refresh.Add(s=>waveMode.SelectedIndex=s.ColourWaveMode);
+  var waveMode=Props.Choice("SceneColourWaveMode",ColourWaves.Modes,i=>Change(v=>Wave(v) with{ColourWaveMode=i},2));Props.KeyRow(wave,"Wave",waveMode,keys.Add("wave.mode",waveMode,_=>{}),"Colour returns from the body, or grey spreads out from it and recedes");refresh.Add(s=>waveMode.SelectedIndex=s.ColourWaveMode);
   Field(wave,"Rest saturation","SceneColourWaveRest",0,1,.05,2,"",s=>s.ColourWaveRest,(s,v)=>Wave(s) with{ColourWaveRest=v},2,"How much colour the grey part keeps","wave.rest");
   Field(wave,"Wave speed","SceneColourWaveSpeed",.5,60,.5,1,"m/s",s=>s.ColourWaveSpeed,(s,v)=>Wave(s) with{ColourWaveSpeed=v},2,"How fast the wave front travels","wave.speed");
   Field(wave,"Wave reach","SceneColourWaveReach",1,200,1,0,"m",s=>s.ColourWaveReachM,(s,v)=>Wave(s) with{ColourWaveReachM=v},2,"How far the wave travels (straight-line, so it passes through walls)","wave.reach");
@@ -171,12 +170,12 @@ sealed partial class SceneEnvironmentPanel : StackPanel
   Field(blood,"Splatter size","SceneBloodSplatter",0,3,.05,2,"×",s=>s.BloodSplatterSize,(s,v)=>Bleed(s) with{BloodSplatterSize=v},2,"The splatter on the surface behind the victim. 0 = no splatter.","blood.splatter");
   Field(blood,"Splatter density","SceneBloodDensity",0,1,.01,2,"",s=>s.BloodSplatterDensity,(s,v)=>Bleed(s) with{BloodSplatterDensity=v},2,"How much of the splatter's area is covered: a few drops (0) to a heavy, joined-up stain (1)","blood.density");
   Field(blood,"Droplet size","SceneBloodDroplets",.25,4,.05,2,"×",s=>s.BloodDropletSize,(s,v)=>Bleed(s) with{BloodDropletSize=v},2,"Size of the splatter's blotches: a fine spray (low) to large blots (high)","blood.droplets");
-  Field(blood,"Splatter reach","SceneBloodReach",.5,20,.1,1,"m",s=>s.BloodSplatterReachM,(s,v)=>Bleed(s) with{BloodSplatterReachM=v},2,"How far behind the victim a wall or floor may be and still catch the splatter",null);
+  Field(blood,"Splatter reach","SceneBloodReach",.5,BloodFx.MaxReachM,.1,1,"m",s=>s.BloodSplatterReachM,(s,v)=>Bleed(s) with{BloodSplatterReachM=v},2,"How far behind the victim a wall or floor may be and still catch the splatter","blood.reach");
   (string,Color)[] bloodPalette=[("Blood",Color.FromRgb(107,9,10)),("Dark",Color.FromRgb(56,4,6)),("Bright",Color.FromRgb(190,12,18)),("Black",Color.FromRgb(12,12,12)),("Blue",Color.FromRgb(24,60,190)),("Green",Color.FromRgb(40,150,48))];
   var bloodColour=new ColorField("SceneBloodColour",bloodPalette);Props.KeyRow(blood,"Colour",bloodColour,keys.Add("blood.colour",bloodColour,m=>bloodColour.KeyState=m),"The stain the blood leaves. It darkens the surface under it, so it shows best on light surfaces and over White world.");bloodColour.ColorChanged+=c=>Change(s=>Bleed(s) with{BloodRed=c.R/255d,BloodGreen=c.G/255d,BloodBlue=c.B/255d},2,bloodColour.Gesture);bloodColour.DragCancelled+=CancelGesture;
   refresh.Add(s=>bloodColour.SetValue(Color.FromRgb((byte)Math.Round(s.BloodRed*255),(byte)Math.Round(s.BloodGreen*255),(byte)Math.Round(s.BloodBlue*255))));
   Field(blood,"Hold","SceneBloodHold",0,600,1,0,"s",s=>s.BloodHoldS,(s,v)=>Bleed(s) with{BloodHoldS=v},2,"How long the blood stays before it fades","blood.hold");
-  FieldNoKey(blood,"Seed","SceneBloodSeed",0,99999,1,0,"",s=>s.BloodSeed,(s,v)=>Bleed(s) with{BloodSeed=(int)Math.Round(v)},"Changes the shape of every pool and splatter; the same seed always gives the same blood");
+  Field(blood,"Seed","SceneBloodSeed",0,99999,1,0,"",s=>s.BloodSeed,(s,v)=>Bleed(s) with{BloodSeed=(int)Math.Round(v)},2,"Changes the shape of every pool and splatter; the same seed always gives the same blood","blood.seed");
   Refresh();
  }
  ValueField Field(Panel parent,string label,string name,double min,double max,double step,int decimals,string unit,Func<CompositionSettings,double> read,Func<CompositionSettings,double,CompositionSettings> edit,int element,string tip,string? key)

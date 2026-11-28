@@ -143,7 +143,7 @@ static class AgentKitStates
  // First-person screen tint for the POV owner: Dismiss is a strong violet wash with a dark rim; Empress a violet rim.
  internal static (Color Tint,float Center,float Edge)? Screen(ReplayFrame frame)
  {
-  if(ScreenCore(frame) is not { } e)return null;var s=(float)EffectSwitches.Current.AgentStates.Strength;return s==1f?e:(e.Tint,Math.Min(1f,e.Center*s),Math.Min(1f,e.Edge*s));
+  if(ScreenCore(frame) is not { } e)return null;var s=(float)EffectSwitches.Drawn.AgentStates.Strength;return s==1f?e:(e.Tint,Math.Min(1f,e.Center*s),Math.Min(1f,e.Edge*s));
  }
  static (Color Tint,float Center,float Edge)? ScreenCore(ReplayFrame frame)
  {

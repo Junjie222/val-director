@@ -96,13 +96,13 @@ sealed partial class SceneObjectsPanel
   Props.Buttons(detail,Props.Command("Start at playhead","ScreenStartHere",()=>{var t=binding.Time;EditScreen(v=>v with{StartMs=t});},"Play the media from its first frame at the playhead."));
   var loop=Props.Toggle(detail,"Loop","ScreenLoop",v=>{if(!updating)EditScreen(x=>x with{Loop=v});},"Repeat the media; otherwise its last frame holds.");refresh.Add(()=>loop.IsChecked=Shown?.Screen?.Loop==true);
   Plain("ScreenSpeed","Speed",.1,4,.05,2,"×",v=>v.Speed,(v,x)=>v with{Speed=x});
-  string[] fits=[ScreenSettings.FillMode,ScreenSettings.FitMode,ScreenSettings.StretchMode];var fit=new ComboBox{Name="ScreenFit",ItemsSource=new[]{"Fill (crop)","Fit (bars)","Stretch"},SelectedIndex=Array.IndexOf(fits,s.Fit)};
-  Props.Row(detail,"Fit",fit);fit.SelectionChanged+=(x,e)=>{if(!updating&&fit.SelectedIndex>=0)EditScreen(v=>v with{Fit=fits[fit.SelectedIndex]});};refresh.Add(()=>{if(Shown?.Screen is { } v)fit.SelectedIndex=Array.IndexOf(fits,v.Fit);});
+  var fits=ScreenSettings.Fits;var fit=new ComboBox{Name="ScreenFit",ItemsSource=new[]{"Fill (crop)","Fit (bars)","Stretch"},SelectedIndex=Array.IndexOf(fits,s.Fit)};
+  Props.KeyRow(detail,"Fit",fit,rows.Add(ObjectKeyCatalog.Id(o.Id,"screen-fit"),fit,_=>{}));fit.SelectionChanged+=(x,e)=>{if(!updating&&fit.SelectedIndex>=0)EditScreen(v=>v with{Fit=fits[fit.SelectedIndex]});};refresh.Add(()=>{if(Shown?.Screen is { } v)fit.SelectedIndex=Array.IndexOf(fits,v.Fit);});
   var on=new CheckBox{Name="ScreenOn",Content="On",Focusable=false,VerticalAlignment=VerticalAlignment.Center};
   Props.KeyRow(detail,"Power",on,rows.Add(ObjectKeyCatalog.Id(o.Id,"screen-on"),on,m=>on.FontWeight=m==KeyMark.OnKey?FontWeights.Bold:FontWeights.Normal),"Keyable: the screen switches where the keyed value crosses one half.");
   on.Checked+=(x,e)=>{if(!updating)EditScreen(v=>v with{On=true});};on.Unchecked+=(x,e)=>{if(!updating)EditScreen(v=>v with{On=false});};refresh.Add(()=>on.IsChecked=Shown?.Screen?.On==true);
   foreach(var id in new[]{"screen-brightness","screen-scanlines","screen-curvature","screen-flicker","screen-glow"})Field(detail,id);
-  Plain("ScreenLight","Light",0,4,.05,2,"",v=>v.Light,(v,x)=>v with{Light=x},"How strongly the screen lights its surroundings: a soft light over the glass in the picture's average colour (shadowed in path-traced renders).");
+  Field(detail,"screen-light","How strongly the screen lights its surroundings: a soft light over the glass in the picture's average colour (shadowed in path-traced renders).");
   var audio=Props.Toggle(detail,"Include sound in movie renders","ScreenAudio",v=>{if(!updating)EditScreen(x=>x with{Audio=v});},"The media's sound is muted by default; on, it is mixed into MP4/MOV renders at the media's timing.");refresh.Add(()=>audio.IsChecked=Shown?.Screen?.Audio==true);
   Plain("ScreenVolume","Volume",0,1,.01,2,"",v=>v.Volume,(v,x)=>v with{Volume=x});
  }
