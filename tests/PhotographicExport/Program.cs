@@ -51,7 +51,10 @@ static class Program
    var frame=ctor.Invoke(arguments);var settings=Activator.CreateInstance(T("CompositionSettings"),true)!;
    foreach(var (property,value) in new (string,object)[]{("CustomLighting",true),("SunIntensity",0d),("SkyIntensity",0d),("SunWarmth",.42d),("Temperature",.33d),("BlurStrength",3d),("DepthOfField",true),("GrainAmount",.5d),("LensFlare",true),("ShaftAmount",1d)})T("CompositionSettings").GetProperty(property)!.SetValue(settings,value);
    var keys=T("SceneKeyAnimation").GetField("Empty",All)!.GetValue(null)!;
-   var target=Path.Combine(output,"scene");var task=(Task)Invoke("ExportLoadedAsync",scene,null,frame,settings,keys,target,64,64,8,CancellationToken.None,null)!;task.GetAwaiter().GetResult();
+   using var ownedStore=(IDisposable)Activator.CreateInstance(T("PhotographicStorage"),All,null,new object?[]{Path.Combine(output,"owned-work"),"export-fixture","export-session"},null)!;
+   using var ownedJob=(IDisposable)T("PhotographicStorage").GetMethod("CreateJob",All)!.Invoke(ownedStore,null)!;
+   var target=(string)ownedJob.GetType().GetProperty("SceneDirectory",All)!.GetValue(ownedJob)!;var task=(Task)Invoke("ExportLoadedAsync",scene,null,frame,settings,keys,target,64,64,8,CancellationToken.None,null)!;task.GetAwaiter().GetResult();
+   Check("Owned photographic job exports a real CPU scene",File.Exists(Path.Combine(target,"scene.gltf")));
    using var document=JsonDocument.Parse(File.ReadAllText(Path.Combine(target,"scene.gltf")));var root=document.RootElement;
    Check("Streamed external binary exists with recorded exact byte length",new FileInfo(Path.Combine(target,"scene.bin")).Length==root.GetProperty("buffers")[0].GetProperty("byteLength").GetInt64());
    var primitive=root.GetProperty("meshes")[0].GetProperty("primitives")[0];var accessors=root.GetProperty("accessors");var p=accessors[primitive.GetProperty("attributes").GetProperty("POSITION").GetInt32()];
@@ -134,6 +137,10 @@ static class Program
    Check("Frozen decoded normal PNG preserves its pixels across worker encoding",DecodedTexture(decodedOutputMaterial.GetProperty("normalTexture").GetProperty("index").GetInt32()).AsSpan().SequenceEqual(new byte[]{211,119,239,255}));
    Check("Frozen decoded MRA PNG preserves its linear ORM channels",DecodedTexture(decodedPbr.GetProperty("metallicRoughnessTexture").GetProperty("index").GetInt32()).AsSpan().SequenceEqual(new byte[]{17,71,179,255}));
    Check("Decoded native surface binding keeps its source name",decodedOutputMaterial.GetProperty("name").GetString()=="Decoded_native_surface_fixture"&&decodedNormal.IsFrozen&&decodedMra.IsFrozen);
+   var finishedImage=Path.Combine(output,"final-user-render.png");File.WriteAllText(finishedImage,"user output");var finishedReceipt=finishedImage+".photographic.json";File.WriteAllText(finishedReceipt,JsonSerializer.Serialize(new{complete=true,output=finishedImage}));
+   ownedJob.GetType().GetMethod("Complete",All)!.Invoke(ownedJob,new object[]{finishedReceipt});var ownedDirectory=(string)ownedJob.GetType().GetProperty("Directory",All)!.GetValue(ownedJob)!;ownedJob.Dispose();
+   var cleaned=T("PhotographicStorage").GetMethod("CleanupCompleted",All)!.Invoke(ownedStore,new object[]{new[]{ownedDirectory}})!;
+   Check("Completed owned scene cleanup preserves the external final render and its receipt",(int)cleaned.GetType().GetProperty("Deleted")!.GetValue(cleaned)! ==1&&!Directory.Exists(ownedDirectory)&&File.ReadAllText(finishedImage)=="user output"&&File.Exists(finishedReceipt));
    File.WriteAllText(Path.Combine(output,"verification.json"),JsonSerializer.Serialize(new{Passed=true,Checks=checks},new JsonSerializerOptions{WriteIndented=true}));return 0;
   }
   catch(Exception e){var error=e is TargetInvocationException{InnerException:not null} x?x.InnerException!:e;Console.Error.WriteLine(error);File.WriteAllText(Path.Combine(output,"verification.json"),JsonSerializer.Serialize(new{Passed=false,Checks=checks,Error=error.ToString()},new JsonSerializerOptions{WriteIndented=true}));return 1;}

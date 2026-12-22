@@ -39,6 +39,21 @@ Manifest(tool:"../outside.py");await Refuses("Tool escape fails closed",async()=
 Manifest();File.WriteAllText(Path.Combine(tools,"extra.dll"),"unreviewed");await Refuses("Unpinned dependency fails closed",async()=>{using var b=await MapPreparationBundle.OpenAsync(app,selection,CancellationToken.None);},"unpinned");File.Delete(Path.Combine(tools,"extra.dll"));
 File.AppendAllText(Path.Combine(tools,roles["mapkit"]),"changed");await Refuses("Changed worker fails closed",async()=>{using var b=await MapPreparationBundle.OpenAsync(app,selection,CancellationToken.None);},"pin");
 await Refuses("Network install path refused",async()=>{using var b=await MapPreparationBundle.OpenAsync(app,selection with{InstallRoot=@"\\server\share"},CancellationToken.None);},"local");
+File.WriteAllText(Path.Combine(tools,roles["mapkit"]),"synthetic mapkit");Manifest();
+var previousAssets=Environment.GetEnvironmentVariable("MVM_DATA_ROOTS");
+try
+{
+ foreach(var output in new[]{".map-preparation","packs/maps"})foreach(var shape in new[]{"equal","parent","child"})
+ {
+  var work=Path.Combine(root,"protected-"+output.Replace('/','-')+"-"+shape);var destination=Path.Combine(work,output);Environment.SetEnvironmentVariable("MVM_DATA_ROOTS",shape=="equal"?destination:shape=="parent"?work:Path.Combine(destination,"empty-assets"));
+  var guarded=new MapPreparationService(new(){AppRoot=app,WorkspaceRoot=work,GameRunning=()=>false,ResourceGate=()=>new(true),ValidateInventoryAsync=(_,_,_,_)=>Task.CompletedTask});
+  var result=await guarded.RunAsync(selection,p=>{if(p.State=="preparing")throw new InvalidOperationException("Fixture stops before any tool launch");},CancellationToken.None);
+  Check("Map refuses protected "+output+" "+shape+" before attempts",!result.Completed&&result.DetailsDirectory is null&&result.Message.Contains("overlap",StringComparison.OrdinalIgnoreCase)&&!Directory.Exists(Path.Combine(work,".map-preparation"))&&!Directory.Exists(Path.Combine(work,"packs")));
+ }
+}
+finally{Environment.SetEnvironmentVariable("MVM_DATA_ROOTS",previousAssets);}
+var runtimeWork=Directory.CreateDirectory(Path.Combine(root,"protected-python","Python312")).FullName;var runtimeFile=Path.Combine(runtimeWork,"python.exe");File.WriteAllText(runtimeFile,"controlled runtime input");var replayTools=Directory.CreateDirectory(Path.Combine(app,"replay-tools")).FullName;File.WriteAllText(Path.Combine(replayTools,"preparation-tools.json"),JsonSerializer.Serialize(new{schema="mvm-replay-preparation-tools-1",python=new{path=runtimeFile,sha256=Hash(runtimeFile)}}));
+var runtimeGuard=new MapPreparationService(new(){AppRoot=app,WorkspaceRoot=runtimeWork,GameRunning=()=>false,ResourceGate=()=>new(true),ValidateInventoryAsync=(_,_,_,_)=>Task.CompletedTask});var runtimeRefusal=await runtimeGuard.RunAsync(selection,p=>{if(p.State=="preparing")throw new InvalidOperationException("Fixture stops before any tool launch");},CancellationToken.None);Check("Map preflight excludes declared external Python before attempts",!runtimeRefusal.Completed&&runtimeRefusal.DetailsDirectory is null&&runtimeRefusal.Message.Contains("overlap",StringComparison.OrdinalIgnoreCase)&&!Directory.Exists(Path.Combine(runtimeWork,".map-preparation"))&&!Directory.Exists(Path.Combine(runtimeWork,"packs")));
 var start=new System.Diagnostics.ProcessStartInfo();start.Environment["MVM_AGENT_EXPORT"]="untrusted.exe";start.Environment["PYTHONPATH"]="untrusted";start.Environment["DOTNET_STARTUP_HOOKS"]="untrusted.dll";
 MapPreparationProcess.Sanitize(start);
 Check("Child environment strips executable and runtime injection",!start.Environment.ContainsKey("MVM_AGENT_EXPORT")&&!start.Environment.ContainsKey("PYTHONPATH")&&!start.Environment.ContainsKey("DOTNET_STARTUP_HOOKS"));
@@ -50,6 +65,23 @@ using(var cancelled=new CancellationTokenSource()){
  Check("Early cancellation does not escape or start a process",!result.Completed&&result.DetailsDirectory is null&&result.Message.Contains("cancelled"));
 }
 Check("Native metadata job only requests the exact PrimaryAsset",MapPreparationPlan.MetadataJob(selection).Contains("ShooterGame/Content/Maps/Rook/Rook_PrimaryAsset.uasset"));
+var publish=typeof(MapPreparationPublication).GetMethod("Publish",System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic);
+Check("Map publication has an installation-independent owned output boundary",publish is not null);
+if(publish is not null)
+{
+ var workspace=Path.Combine(root,"workspace");var attempt=Path.Combine(workspace,".map-preparation",new string('a',32));var staged=MapPreparationPlan.PackDirectory(attempt);Directory.CreateDirectory(staged);File.WriteAllText(Path.Combine(staged,"map-manifest.json"),"synthetic validated map");
+ var outside=Path.Combine(root,"external-map");Directory.CreateDirectory(outside);File.WriteAllText(Path.Combine(outside,"owner.txt"),"preserve");
+ var refusedMove=false;try{publish.Invoke(null,new object[]{app,workspace,attempt,outside});}catch(System.Reflection.TargetInvocationException e)when(e.InnerException is InvalidDataException){refusedMove=true;}
+ Check("Map publication refuses an external staged folder before writes",refusedMove&&File.Exists(Path.Combine(outside,"owner.txt"))&&!Directory.Exists(Path.Combine(workspace,"packs")));
+ var externalBefore=Environment.GetEnvironmentVariable("MVM_DATA_ROOTS");Environment.SetEnvironmentVariable("MVM_DATA_ROOTS",Path.Combine(workspace,"packs","maps","empty-assets"));
+ try{var protectedMove=false;try{publish.Invoke(null,new object[]{app,workspace,attempt,staged});}catch(System.Reflection.TargetInvocationException e)when(e.InnerException is InvalidDataException){protectedMove=true;}Check("Publication independently refuses protected map destination before rename",protectedMove&&Directory.Exists(staged)&&!Directory.Exists(Path.Combine(workspace,"packs")));}
+ finally{Environment.SetEnvironmentVariable("MVM_DATA_ROOTS",externalBefore);}
+ if(Directory.Exists(staged))
+ {
+  var destination=(string)publish.Invoke(null,new object[]{app,workspace,attempt,staged})!;
+  Check("Generated map is atomically published under writable workspace",destination==Path.Combine(workspace,"packs","maps","generated-"+new string('a',32),"map-manifest.json")&&File.ReadAllText(destination)=="synthetic validated map"&&!Directory.Exists(staged)&&!Directory.Exists(Path.Combine(app,"packs")));
+ }
+}
 File.WriteAllText(Path.Combine(root,"checks.json"),JsonSerializer.Serialize(checks,new JsonSerializerOptions{WriteIndented=true}));
 return failures==0?0:1;
 

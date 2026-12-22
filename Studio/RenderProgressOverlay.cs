@@ -32,7 +32,7 @@ public sealed class RenderProgressOverlay : Grid
  readonly Grid track,fillHost,sheenHost;readonly Border fill;readonly Rectangle sheen;readonly TranslateTransform sheenX=new();readonly RectangleGeometry clip=new(){RadiusX=7,RadiusY=7},sheenClip=new(){RadiusX=7,RadiusY=7};
  // 0..1 sweeps the sheen across the filled part (the whole track before the first frame), 1..1.4 rests; animated forever while running
  static readonly DependencyProperty SheenPhaseProperty=DependencyProperty.Register("SheenPhase",typeof(double),typeof(RenderProgressOverlay),new PropertyMetadata(0d,(d,e)=>((RenderProgressOverlay)d).PlaceSheen()));
- readonly Button cancel,openFolder,close;readonly DispatcherTimer clock;readonly System.Diagnostics.Stopwatch sinceReport=new(),sinceBegin=new();
+ readonly Button cancel,openFolder,close,retry,diagnostics;Action? retryAction,diagnosticsAction;readonly DispatcherTimer clock;readonly System.Diagnostics.Stopwatch sinceReport=new(),sinceBegin=new();
  readonly RenderEta eta=new();
  TimeSpan lastElapsed;double fraction;bool hiding,cancelRequested,reported;int generation,job;WriteableBitmap? thumbBitmap;string unitLower="frame";string? hintOverride;
  // FrameHint matches ReplaySequenceExport.RunCampathAsync / RunCoreAsync (each PNG written atomically, cancellation checked between frames,
@@ -118,9 +118,11 @@ public sealed class RenderProgressOverlay : Grid
   // buttons
   var primary=Application.Current?.TryFindResource("Primary") as Style;
   cancel=MakeButton("\uE711","Cancel render",null,textBrush,150);openFolder=MakeButton("\uED25","Open folder",primary,Brushes.White,150);close=MakeButton("\uE8BB","Close",null,textBrush,110);
-  openFolder.Visibility=close.Visibility=Visibility.Collapsed;
+  retry=MakeButton("\uE72C","Retry",primary,Brushes.White,90);retry.Name="RenderRetry";diagnostics=MakeButton("\uE9D9","Diagnostics",null,textBrush,110);diagnostics.Name="RenderDiagnostics";
+  retry.Click+=(_,_)=>RequestRetry();diagnostics.Click+=(_,_)=>RequestDiagnostics();
+  retry.Visibility=diagnostics.Visibility=openFolder.Visibility=close.Visibility=Visibility.Collapsed;
   cancel.Click+=(s,e)=>RequestCancel();openFolder.Click+=(s,e)=>OpenFolderRequested?.Invoke();close.Click+=(s,e)=>{Hide();Dismissed?.Invoke();};
-  stack.Children.Add(new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new(24,20,24,22),Children={openFolder,close,cancel}});
+  stack.Children.Add(new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new(24,20,24,22),Children={diagnostics,retry,openFolder,close,cancel}});
   card=new Border{Width=720,Background=Res("Panel",Color.FromRgb(28,28,28)),BorderBrush=Solid(Color.FromRgb(58,58,58)),BorderThickness=new(1),CornerRadius=new(8),Child=stack,
    Effect=new DropShadowEffect{BlurRadius=44,ShadowDepth=12,Direction=270,Opacity=.6,Color=Colors.Black},RenderTransformOrigin=new(.5,.5),RenderTransform=new TransformGroup{Children={cardScale,cardSlide}}};
   // shrinks (never grows) to fit a small viewport
@@ -137,7 +139,7 @@ public sealed class RenderProgressOverlay : Grid
  public void Begin(string title,string subtitle,string unit)
  {
   if(!Dispatcher.CheckAccess()){Dispatcher.Invoke(()=>Begin(title,subtitle,unit));return;}
-  Interlocked.Increment(ref job);this.title.Text=title;this.subtitle.Text=subtitle;this.subtitle.Visibility=string.IsNullOrWhiteSpace(subtitle)?Visibility.Collapsed:Visibility.Visible;
+  Interlocked.Increment(ref job);retryAction=diagnosticsAction=null;retry.Visibility=diagnostics.Visibility=Visibility.Collapsed;this.title.Text=title;this.subtitle.Text=subtitle;this.subtitle.Visibility=string.IsNullOrWhiteSpace(subtitle)?Visibility.Collapsed:Visibility.Visible;
   IsRunning=true;cancelRequested=false;reported=false;lastElapsed=TimeSpan.Zero;eta.Reset();unitLower=Unit(unit).ToLowerInvariant();sinceBegin.Restart();sinceReport.Reset();
   var samples=unitLower=="sample";percentRun.Text="0";percentSign.Text="%";count.Text=Preparing();ShowTimes(TimeSpan.Zero,null);
   speedText.Text=FirstSpeedText();placeholderText.Text=samples?"The still preview appears when sampling finishes":$"The first {unitLower} will appear here";
@@ -167,6 +169,21 @@ public sealed class RenderProgressOverlay : Grid
   cancel.Visibility=Visibility.Collapsed;openFolder.Visibility=showOpenFolder?Visibility.Visible:Visibility.Collapsed;close.Visibility=Visibility.Visible;
   if(!IsShown)Show();
  }
+ internal int JobGeneration=>Volatile.Read(ref job);
+ internal bool RetryAvailable=>retry.Visibility==Visibility.Visible&&retry.IsEnabled;
+ internal bool DiagnosticsAvailable=>diagnostics.Visibility==Visibility.Visible&&diagnostics.IsEnabled;
+ internal void SetFailureActions(int expectedJob,Action? retry,Action? diagnostics)
+ {
+  if(!Dispatcher.CheckAccess()){Dispatcher.BeginInvoke(()=>SetFailureActions(expectedJob,retry,diagnostics));return;}
+  if(expectedJob!=job||IsRunning)return;
+  Action Guard(Action action,bool consume)=>()=>{if(expectedJob!=job||IsRunning)return;if(consume){if(retryAction is null)return;retryAction=null;this.retry.IsEnabled=false;}action();};
+  retryAction=retry is null?null:Guard(retry,true);diagnosticsAction=diagnostics is null?null:Guard(diagnostics,false);
+  this.retry.Visibility=retry is null?Visibility.Collapsed:Visibility.Visible;this.retry.IsEnabled=retry is not null;
+  this.diagnostics.Visibility=diagnostics is null?Visibility.Collapsed:Visibility.Visible;this.diagnostics.IsEnabled=diagnostics is not null;
+ }
+ internal Action FailureActionForChecks(bool retry)=>(retry?retryAction:diagnosticsAction)??(()=>{});
+ public void RequestRetry(){if(!Dispatcher.CheckAccess()){var j=JobGeneration;Dispatcher.BeginInvoke(()=>{if(j==job)RequestRetry();});return;}if(!IsRunning)retryAction?.Invoke();}
+ public void RequestDiagnostics(){if(!Dispatcher.CheckAccess()){var j=JobGeneration;Dispatcher.BeginInvoke(()=>{if(j==job)RequestDiagnostics();});return;}if(!IsRunning)diagnosticsAction?.Invoke();}
  public void Hide()
  {
   if(!Dispatcher.CheckAccess()){Dispatcher.BeginInvoke(Hide);return;}

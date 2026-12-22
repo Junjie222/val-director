@@ -121,7 +121,7 @@ static class ReplayPacks
  readonly record struct InstalledStamp(string Path,long Length,long Modified,long Created);
  sealed record InstalledSnapshot(string AppRoot,InstalledStamp[] Manifests,InstalledStamp[] Inputs,bool Retry);
  static InstalledSnapshot? installedSnapshot;
- static bool pittReceiptChecked;static string? pittReceiptPin;
+ static readonly Dictionary<string,string?> pittReceiptPins=new(StringComparer.OrdinalIgnoreCase);
  // The first owned replay with its existing app folders and pins.
  internal static ReplayPack Pearl {get;}=new()
  {
@@ -207,24 +207,30 @@ static class ReplayPacks
    (location is null||string.Equals(m.ManifestPath,location,StringComparison.OrdinalIgnoreCase))&&
    (m.NativeCompatibility.ValueKind==JsonValueKind.Undefined||SupportsMap(m.NativeCompatibility,pin.NativePackage,pack.Build)));
   if(map is not null||pack.MapCodename!=Pitt.Codename||pack.Build!=Pearl.Build)return map;
-  if(location is not null&&!string.Equals(location,PittReceiptPath,StringComparison.OrdinalIgnoreCase))return null;
-  return PittReceiptPin()==pin.ManifestSha256?Pitt:null;
+  if(location is not null&&!PittReceiptPaths.Contains(location,StringComparer.OrdinalIgnoreCase))return null;
+  return PittReceiptMatches(pin.ManifestSha256,location)?Pitt:null;
  }
- static string PittReceiptPath=>Path.Combine(AppContext.BaseDirectory,AutomaticReplayInventory.PittReceiptName);
- static string? PittReceiptPin()
+ static IEnumerable<string> PittReceiptPaths=>PreparationStorage.PittReceiptPaths(AppContext.BaseDirectory);
+ static bool PittReceiptMatches(string pin,string? location)
  {
   // Automatic inventory represents the built-in map with a generated receipt outside the discoverable packs tree.
   lock(gate)
   {
-   if(pittReceiptChecked)return pittReceiptPin;
-   try
+   foreach(var path in location is null?PittReceiptPaths:new[]{location})
    {
-    var path=PittReceiptPath;ReplayPreparationPaths.NoReparse(path);
-    var receipt=ReadMap(path);
-    if(!receipt.Placeholder&&receipt.Codename==Pitt.Codename&&receipt.SceneSha256==Pitt.SceneSha256)pittReceiptPin=receipt.ManifestSha256;
+    if(!pittReceiptPins.TryGetValue(path,out var current))
+    {
+     try
+     {
+      ReplayPreparationPaths.NoReparse(path);var receipt=ReadMap(path);
+      if(!receipt.Placeholder&&receipt.Codename==Pitt.Codename&&receipt.SceneSha256==Pitt.SceneSha256)current=receipt.ManifestSha256;
+     }
+     catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or KeyNotFoundException or InvalidOperationException){/* Each location is an independent read-only binding. */}
+     pittReceiptPins[path]=current;
+    }
+    if(string.Equals(current,pin,StringComparison.OrdinalIgnoreCase))return true;
    }
-   catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or KeyNotFoundException or InvalidOperationException){/* Missing or invalid receipts cannot bind a prepared replay. */}
-   pittReceiptChecked=true;return pittReceiptPin;
+   return false;
   }
  }
  internal static MapPack? ActiveMap=>MapFor(Active);
@@ -232,19 +238,19 @@ static class ReplayPacks
  internal static void RediscoverInventory()=>RediscoverPacks(retryOnly:true);
  static void RediscoverPacks(bool retryOnly)
  {
-  lock(gate){discovered=null;maps=null;agents=null;pittReceiptPin=null;pittReceiptChecked=false;errors.Clear();}
+  lock(gate){discovered=null;maps=null;agents=null;pittReceiptPins.Clear();errors.Clear();}
   NativeVfxScene.RediscoverRecordedWorld(retryOnly);
  }
  internal static IEnumerable<string> AssetRoots(string appRoot)
  {
   var roots=new List<string>{Path.Combine(appRoot,"packs")};
+  if(PreparationStorage.AvailableRoot(appRoot) is { } workspace)roots.Add(Path.Combine(workspace,"packs"));
   if(Environment.GetEnvironmentVariable("MVM_DATA_ROOTS") is { Length: >0 } extra)roots.AddRange(extra.Split(';',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries));
   return roots.Where(Directory.Exists).Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase);
  }
  internal static IEnumerable<string> Roots()
  {
-  var prepared=Path.Combine(AppContext.BaseDirectory,"prepared-replays","packs");
-  return AssetRoots(AppContext.BaseDirectory).Concat(Directory.Exists(prepared)?new[]{prepared}:Array.Empty<string>()).Distinct(StringComparer.OrdinalIgnoreCase);
+  return AssetRoots(AppContext.BaseDirectory).Concat(PreparationStorage.RecoveryRoots(AppContext.BaseDirectory).Select(root=>Path.Combine(root,"packs")).Where(Directory.Exists)).Distinct(StringComparer.OrdinalIgnoreCase);
  }
  // Home polls installed pack metadata independently of the replay preparation worker.
  internal static bool RefreshInstalledPacks(Func<bool>? canRefresh)

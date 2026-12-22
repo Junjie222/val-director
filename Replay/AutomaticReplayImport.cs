@@ -22,7 +22,7 @@ static class AutomaticReplayImport
   if(ReplayPacks.RefreshInstalledPacks(canRefresh))return Interlocked.Increment(ref revision);
   return Revision;
  }
- internal static string CacheRoot=>Path.Combine(AppContext.BaseDirectory,"prepared-replays");
+ internal static string CacheRoot=>PreparationStorage.CacheRoot(AppContext.BaseDirectory);
  internal static void Start(Application application)
  {
   if(service is not null)return;
@@ -32,7 +32,7 @@ static class AutomaticReplayImport
   {
    var worker=new ReplayPreparationService(new ReplayPreparationOptions
    {
-    AppRoot=AppContext.BaseDirectory,SourceFolder=DemoDiscovery.DefaultFolder,CacheRoot=CacheRoot,BundleManifestPath=bundle,
+    AppRoot=AppContext.BaseDirectory,WorkspaceRoot=PreparationStorage.ResolveRoot(AppContext.BaseDirectory),SourceFolder=DemoDiscovery.DefaultFolder,CacheRoot=CacheRoot,BundleManifestPath=bundle,
     InventoryProvider=()=>AutomaticReplayInventory.Create(AppContext.BaseDirectory),
     ValidatePublishedPackAsync=ValidatePackBytesAsync,
     IsInstalledReplaySha=sha=>ReplayPacks.ForSha(sha) is { } pack&&(pack.BuiltIn||pack.Root is { } root&&!IsCached(root)),
@@ -62,13 +62,13 @@ static class AutomaticReplayImport
    service=worker;recoveryStop=new();application.Exit+=(_,_)=>Stop();worker.Start();
    cacheRecovery=RecoverPublishedSourcesAsync(worker,recoveryStop.Token);
   }
-  catch(Exception error)when(error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidDataException or InvalidOperationException or System.ComponentModel.Win32Exception)
+  catch(Exception error)when(error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidDataException or InvalidOperationException or ArgumentException or NotSupportedException or System.ComponentModel.Win32Exception)
   {unavailable="Automatic preparation could not start: "+error.Message;}
  }
- internal static bool IsCached(string path)=>Path.GetFullPath(path).StartsWith(Path.GetFullPath(CacheRoot)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase);
- internal static bool IsCurrentRunAcceptedSha(string sha)=>TryGetAcceptedPin(Path.Combine(CacheRoot,"packs",sha,"replay-manifest.json"),out _);
+ internal static bool IsCached(string path)=>PreparationStorage.RecoveryRoots(AppContext.BaseDirectory).Any(root=>PreparationStorage.Contains(root,path));
+ internal static bool IsCurrentRunAcceptedSha(string sha)=>PreparationStorage.AvailableRoot(AppContext.BaseDirectory) is { } workspace&&TryGetAcceptedPin(Path.Combine(workspace,"prepared-replays","packs",sha,"replay-manifest.json"),out _);
  internal static bool IsCurrentRunAcceptedSha(string sha,string manifestPin)=>
-  TryGetAcceptedPin(Path.Combine(CacheRoot,"packs",sha,"replay-manifest.json"),out var current)&&string.Equals(current,manifestPin,StringComparison.OrdinalIgnoreCase);
+  PreparationStorage.AvailableRoot(AppContext.BaseDirectory) is { } workspace&&TryGetAcceptedPin(Path.Combine(workspace,"prepared-replays","packs",sha,"replay-manifest.json"),out var current)&&string.Equals(current,manifestPin,StringComparison.OrdinalIgnoreCase);
  static bool TryGetAcceptedPin(string manifest,out string pin)
  {
   if(accepted.TryGetValue(manifest,out var current)&&(service?.IsCurrentPublication(manifest,current)??true))
@@ -80,9 +80,12 @@ static class AutomaticReplayImport
  {
   try
   {
-   var recovery=await ReplayPreparationRecovery.FindCachedSourcesAsync(AppContext.BaseDirectory,CacheRoot,cancellationToken).ConfigureAwait(false);
+   foreach(var cache in PreparationStorage.RecoveryRoots(AppContext.BaseDirectory))
+   {
+   var recovery=await ReplayPreparationRecovery.FindCachedSourcesAsync(cache,cache,cancellationToken).ConfigureAwait(false);
    if(cancellationToken.IsCancellationRequested||!ReferenceEquals(service,worker))return;
-   foreach(var source in recovery.Sources){cachedSources[source.Sha256]=source;worker.Enqueue(source.SourcePath);}
+   foreach(var source in recovery.Sources)if(cachedSources.TryAdd(source.Sha256,source))worker.Enqueue(source.SourcePath);
+   }
    Interlocked.Increment(ref revision);
   }
   catch(OperationCanceledException)when(cancellationToken.IsCancellationRequested){}
@@ -123,8 +126,11 @@ static class AutomaticReplayImport
   if(joinPreparation)source=cached;
   else
   {
-   try{source=await ReplayPreparationRecovery.FindCachedSourceAsync(AppContext.BaseDirectory,CacheRoot,sha,cancellationToken).ConfigureAwait(false);}
-   catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException or System.Security.SecurityException){cacheFailure=error;}
+   foreach(var cache in PreparationStorage.RecoveryRoots(AppContext.BaseDirectory))
+   {
+    try{source=await ReplayPreparationRecovery.FindCachedSourceAsync(cache,cache,sha,cancellationToken).ConfigureAwait(false);if(source is not null)break;}
+    catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException or System.Security.SecurityException){cacheFailure=error;}
+   }
   }
   string? input=source?.SourcePath;
   if(input is null&&!string.IsNullOrWhiteSpace(pathHint)&&string.Equals(Path.GetExtension(pathHint),".vrf",StringComparison.OrdinalIgnoreCase)&&File.Exists(pathHint))
@@ -233,18 +239,20 @@ static class AutomaticReplayImport
  }
  internal static void SetRendering(bool value)=>Interlocked.Exchange(ref rendering,value?1:0);
  internal static IDisposable PauseForRender(){Interlocked.Increment(ref pauses);service?.Refresh();return new Pause();}
+ internal static Task WaitForRenderPreparationIdleAsync(CancellationToken cancellation)=>service?.WaitForIdleAsync(TimeSpan.FromSeconds(30),cancellation)??Task.CompletedTask;
  sealed class Pause:IDisposable{bool disposed;public void Dispose(){if(disposed)return;disposed=true;Interlocked.Decrement(ref pauses);service?.Refresh();}}
  internal static ReplayPreparationResources Resources()
  {
   if(Volatile.Read(ref rendering)!=0||Volatile.Read(ref pauses)>0)return new(false,"Paused while rendering. Preparation resumes automatically.");
   try
   {
+   var workspace=PreparationStorage.ResolveRoot(AppContext.BaseDirectory);
    if(HostMemory.Read() is not { } memory)return new(false,"Waiting for an available-memory reading.");
    if(memory.Available<1200UL*1024*1024)return new(false,"Waiting for more free memory. Preparation resumes automatically.");
-   var disk=new DriveInfo(Path.GetPathRoot(AppContext.BaseDirectory)!);
+   var disk=new DriveInfo(Path.GetPathRoot(workspace)!);
    if(disk.AvailableFreeSpace<3L*1024*1024*1024)return new(false,"Preparation needs at least 3 GB of free disk space.");
    return new(true);
   }
-  catch(Exception error)when(error is IOException or UnauthorizedAccessException){return new(false,"Waiting for the preparation drive to become available.");}
+  catch(Exception error)when(error is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException){return new(false,"Preparation workspace is unavailable: "+error.Message);}
  }
 }

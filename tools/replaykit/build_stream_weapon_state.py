@@ -249,7 +249,7 @@ def build(export, match_path, out, root, memory_limit=LIMIT):
                    'equipment_intervals': sum(len(p['equipment_intervals']) for p in emitted_players),
                    'ammo_updates': sum(len(w['ammo_updates']) for w in weapons), 'shot_observations': sum(len(w['shot_observations']) for w in weapons)})
     summary = {'schema': 'mvm-stream-weapon-state-build-1', 'source_replay_sha256': replay_sha, 'duration_ms': duration,
-        'builder': {'path': str(Path(__file__).resolve().relative_to(root)), 'sha256': sha_file(Path(__file__)),
+        'builder': {'path': 'tools/replaykit/build_stream_weapon_state.py', 'sha256': sha_file(Path(__file__)),
                     'dependencies': {'native_weapon_states.py': sha_file(Path(native_weapon_states.__file__))}},
         'inputs': {'export_manifest': {'path': str(manifest_path.relative_to(root)), 'sha256': sha_file(manifest_path)},
                    'match': {'path': str(match_path.relative_to(root)), 'sha256': sha_file(match_path)},

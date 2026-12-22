@@ -13,12 +13,15 @@ static class StudioCapture
  public static async Task RunAsync(string root,long timeMs,string mode="ui")
  {
   if(Directory.Exists(root)||File.Exists(root))throw new IOException("Studio capture output must be new.");if(!NativePlacement.Offscreen)throw new InvalidOperationException("Run with MVM_OFFSCREEN=1.");
+  if(mode=="photographic-production")PhotographicAcceptance.Validate(root);
   Directory.CreateDirectory(root);var sandbox=Path.Combine(root,"sandbox");var store=new CineProjectStore(Path.Combine(sandbox,"Projects"),Path.Combine(sandbox,"recent-projects.json"));Keybinds.StorageFolder=Path.Combine(sandbox,"keybinds");
   RenderSettings.OutputFolder=Path.Combine(sandbox,"renders");RenderSettings.OpenFolderWhenDone=false;
+  if(mode=="photographic-production")ScreenMedia.CacheFolder=Path.Combine(sandbox,"screen-cache");
   var replay=ReplayViewerLauncher.BundledReplay;CineProjectSession session;
-  if(mode=="photographic-finish")
+  if(mode is "photographic-finish" or "photographic-production")
   {
    var project=Environment.GetEnvironmentVariable("MVM_PHOTOGRAPHIC_NATIVE_PROJECT")??throw new InvalidOperationException("Native finish check needs a project snapshot.");replay=Environment.GetEnvironmentVariable("MVM_PHOTOGRAPHIC_NATIVE_REPLAY")??throw new InvalidOperationException("Native finish check needs the replay.");Directory.CreateDirectory(store.ProjectsFolder);var copy=Path.Combine(store.ProjectsFolder,"photographic-check.mvmcine");File.Copy(project,copy);session=store.Open(copy);
+   if(mode=="photographic-production"&&(ProjectSession.Hash(project)!=ProjectSession.Hash(copy)||session.Project.Demo.Sha256!=ProjectSession.Hash(replay)))throw new InvalidDataException("Acceptance project or replay hash does not match.");
   }
   else session=StudioStartup.CreateProject(store,store.ProjectsFolder,"UI capture",replay);
   var w=await StudioLauncher.CreateAsync(replay,store,session);
@@ -26,7 +29,7 @@ static class StudioCapture
   var report=new List<object>();
   try
   {
-   for(var i=0;i<400&&w.Gpu.RenderCallbacks<2;i++)await Task.Delay(50);w.SeekTo(timeMs);
+   for(var i=0;i<(mode=="photographic-production"?1200:400)&&w.Gpu.RenderCallbacks<2;i++)await Task.Delay(50);w.SeekTo(timeMs);
    async Task Settle(){var start=w.Gpu.RenderCallbacks;w.Gpu.Invalidate();for(var i=0;i<100&&w.Gpu.RenderCallbacks<start+2;i++)await Task.Delay(30);await Task.Delay(250);}
    async Task Shot(string name){await Settle();await DollyVerification.CaptureAsync(w,Path.Combine(root,name+".png"));}
    if(mode is "ui" or "all")
@@ -34,6 +37,7 @@ static class StudioCapture
     await Shot("studio-default");
     foreach(var section in w.PropertySectionsForChecks){w.ShowPropertySection(section);await Shot("studio-"+section);}
    }
+   if(mode=="photographic-production")await PhotographicAcceptance.RunAsync(w,session.Project,root,timeMs,report);
    if(mode=="timeline")await TimelineKeys(w,root,Settle,report);
    if(mode=="photographic-finish")
    {

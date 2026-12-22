@@ -897,6 +897,31 @@ class PipelineTests(unittest.TestCase):
         self.assertNotIn('movement_state',pack['layers'])
         self.assertIn('No decoded',result['unavailable_layers']['movement_state'])
 
+    def test_actual_builders_publish_with_disjoint_installation_and_workspace(self):
+        installation = self.root / 'installed-app'
+        workspace = self.root / 'writable-workspace'
+        installation.mkdir()
+        workspace.mkdir()
+        bundle = installation / 'replay-tools'
+        shutil.copytree(self.bundle, bundle)
+        self.bundle = bundle
+        self.tools = bundle / 'preparation-tools.json'
+        before = {p.relative_to(installation).as_posix(): self.worker.sha(p)
+                  for p in installation.rglob('*') if p.is_file()}
+        self.root = workspace
+        self.request.update(app_root=str(installation), workspace_root=str(workspace),
+                            publish_root=str(workspace / 'cache' / 'packs'))
+        result = self.prepare()
+        self.assertEqual(result['status'], 'ready', result)
+        self.assertTrue(Path(result['published_manifest_path']).is_relative_to(workspace))
+        self.assertIn('build_weapon_state', [stage['stage'] for stage in result['stages']])
+        repeated = self.prepare('-restart')
+        self.assertEqual(repeated['status'], 'ready', repeated)
+        self.assertTrue(repeated['cache_reused'])
+        self.assertEqual(repeated['stages'], [])
+        self.assertEqual(before, {p.relative_to(installation).as_posix(): self.worker.sha(p)
+                                 for p in installation.rglob('*') if p.is_file()})
+
     def test_actual_generic_builders_publish_once_and_restart_reuses_cache(self):
         self.mode = 'recorded_effects'
         result = self.prepare()

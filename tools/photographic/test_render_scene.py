@@ -45,7 +45,7 @@ class PhotographicContractTests(unittest.TestCase):
 
     @unittest.skipUnless(renderer, 'implementation missing')
     def test_asset_paths_cannot_escape_scene(self):
-        with tempfile.TemporaryDirectory(dir=Path(__file__).parents[2] / '.local') as temp:
+        with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             with self.assertRaises(ValueError):
                 renderer.local_file(root, '../escape.png')
@@ -54,7 +54,7 @@ class PhotographicContractTests(unittest.TestCase):
 
     @unittest.skipUnless(renderer, 'implementation missing')
     def test_material_pack_hashes_are_checked(self):
-        with tempfile.TemporaryDirectory(dir=Path(__file__).parents[2] / '.local') as temp:
+        with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             (root / 'texture.png').write_bytes(b'not a matching texture')
             (root / 'manifest.json').write_text(json.dumps({'schema': 'mvm-photographic-materials-1',
@@ -65,7 +65,7 @@ class PhotographicContractTests(unittest.TestCase):
 
     @unittest.skipUnless(renderer, 'implementation missing')
     def test_existing_output_is_preserved_before_loading_blender(self):
-        with tempfile.TemporaryDirectory(dir=Path(__file__).parents[2] / '.local') as temp:
+        with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             output = root / 'existing.png'
             output.write_bytes(b'owner output')

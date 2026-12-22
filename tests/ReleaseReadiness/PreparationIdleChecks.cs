@@ -1,0 +1,96 @@
+using System.IO;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text.Json;
+using ValorantMvm;
+
+static class PreparationIdleChecks
+{
+ internal static async Task RunAsync(string root,string app,Action<string,bool> check)
+ {
+  const BindingFlags flags=BindingFlags.Static|BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public;
+  var host=typeof(AutomaticReplayImport);var serviceField=host.GetField("service",flags)!;var pausesField=host.GetField("pauses",flags)!;var previous=serviceField.GetValue(null);
+  bool Paused()=>(int)pausesField.GetValue(null)!>0;
+  Task Idle(ReplayPreparationService service,TimeSpan timeout,CancellationToken token=default)=>(Task?)typeof(ReplayPreparationService).GetMethod("WaitForIdleAsync",flags)?.Invoke(service,[timeout,token])??Task.CompletedTask;
+  ReplayPreparationOptions Options(string name)=>new(){AppRoot=app,WorkspaceRoot=Path.Combine(root,name,"work"),SourceFolder=Path.Combine(root,name,"demos"),CacheRoot="prepared-replays",BundleManifestPath="replay-tools/preparation-tools.json",StableFor=TimeSpan.Zero,ResourceGate=()=>new(!Paused()),InventoryProvider=()=>new([],[])};
+  async Task Start(ReplayPreparationService service,ReplayPreparationOptions options)
+  {
+   Directory.CreateDirectory(options.SourceFolder);File.WriteAllText(Path.Combine(options.SourceFolder,"first.vrf"),"controlled replay source "+options.SourceFolder);await service.RefreshAsync();await service.RefreshAsync();
+  }
+  try
+  {
+   var options=Options("idle-delayed");var worker=new DelayedWorker();using(var service=new ReplayPreparationService(options,worker))
+   {
+    serviceField.SetValue(null,service);await Start(service,options);await worker.Entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+    using(var pause=AutomaticReplayImport.PauseForRender())
+    {
+     var idle=Idle(service,TimeSpan.FromSeconds(3));await worker.Cancelled.Task.WaitAsync(TimeSpan.FromSeconds(3));
+     check("Preparation idle waits for delayed worker process cleanup",!idle.IsCompleted&&!worker.Finalized);
+     File.WriteAllText(Path.Combine(options.SourceFolder,"second.vrf"),"another controlled replay source");await service.RefreshAsync();worker.Release.SetResult();await idle;
+     await service.RefreshAsync();check("No new preparation starts while render pause is held",worker.Calls==1&&worker.Finalized);
+    }
+    check("Render reservation is released after a successful idle wait",!Paused());
+   }
+   foreach(var cancel in new[]{false,true})
+   {
+    options=Options(cancel?"idle-cancel":"idle-timeout");worker=new DelayedWorker();using var service=new ReplayPreparationService(options,worker);serviceField.SetValue(null,service);await Start(service,options);await worker.Entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+    var refused=false;
+    using(var pause=AutomaticReplayImport.PauseForRender())
+    {
+     using var stop=new CancellationTokenSource();if(cancel)stop.CancelAfter(80);
+     try{await Idle(service,cancel?TimeSpan.FromSeconds(3):TimeSpan.FromMilliseconds(80),stop.Token);}catch(TimeoutException){refused=!cancel;}catch(OperationCanceledException){refused=cancel;}
+     check(cancel?"Cancelled idle wait never authorizes preflight":"Timed out idle wait never authorizes preflight",refused&&!worker.Finalized);
+     worker.Release.SetResult();await Idle(service,TimeSpan.FromSeconds(3));
+    }
+    check(cancel?"Cancellation releases the render reservation":"Timeout releases the render reservation",!Paused());
+   }
+   // A real accepted publication, followed by a deliberately delayed final callback.
+   options=Options("idle-accepted");var assetRoot=Directory.CreateDirectory(Path.Combine(root,"idle-assets")).FullName;var map=Path.Combine(assetRoot,"idle-map.json");File.WriteAllText(map,"{}");var inventory=new ReplayPreparationInventory([new("Pitt",map,Hash(map),false,"/Game/Maps/Pitt/Pitt",["++Ares-Core+release-13.08"])],[]);
+   options=new(){AppRoot=options.AppRoot,WorkspaceRoot=options.WorkspaceRoot,SourceFolder=options.SourceFolder,CacheRoot=options.CacheRoot,BundleManifestPath=options.BundleManifestPath,StableFor=TimeSpan.Zero,ResourceGate=()=>new(!Paused()),InventoryProvider=()=>inventory};
+   using(var service=new ReplayPreparationService(options,new ReadyWorker()))
+   using(var release=new ManualResetEventSlim())
+   {
+    var accepted=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);service.Published+=(_,_)=>{accepted.TrySetResult();release.Wait(TimeSpan.FromSeconds(5));};serviceField.SetValue(null,service);await Start(service,options);await accepted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+    using var pause=AutomaticReplayImport.PauseForRender();var idle=Idle(service,TimeSpan.FromSeconds(3));await Task.Delay(40);check("Accepted publication finalization must retire before preflight",!idle.IsCompleted);release.Set();await idle;
+   }
+   options=Options("idle-overlapping-finalizations");
+   options=new(){AppRoot=options.AppRoot,WorkspaceRoot=options.WorkspaceRoot,SourceFolder=options.SourceFolder,CacheRoot=options.CacheRoot,BundleManifestPath=options.BundleManifestPath,StableFor=TimeSpan.Zero,ResourceGate=()=>new(!Paused()),InventoryProvider=()=>inventory};
+   using(var service=new ReplayPreparationService(options,new ReadyWorker()))
+   using(var releaseFirst=new ManualResetEventSlim())
+   {
+    var firstPublished=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);var secondPublished=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);var firstExited=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);var calls=0;
+    service.Published+=(_,_)=>{if(Interlocked.Increment(ref calls)==1){firstPublished.TrySetResult();releaseFirst.Wait(TimeSpan.FromSeconds(10));firstExited.TrySetResult();}else secondPublished.TrySetResult();};
+    serviceField.SetValue(null,service);
+    try
+    {
+     await Start(service,options);await firstPublished.Task.WaitAsync(TimeSpan.FromSeconds(3));
+     File.WriteAllText(Path.Combine(options.SourceFolder,"second.vrf"),"second independently accepted replay");await service.RefreshAsync();await service.RefreshAsync();await secondPublished.Task.WaitAsync(TimeSpan.FromSeconds(3));
+     using var pause=AutomaticReplayImport.PauseForRender();var timedOut=false;
+     try{await Idle(service,TimeSpan.FromMilliseconds(150));}catch(TimeoutException){timedOut=true;}
+     check("Later publication cannot hide an earlier unfinished accepted callback",timedOut&&!firstExited.Task.IsCompleted);
+     releaseFirst.Set();await Idle(service,TimeSpan.FromSeconds(3));check("Idle completes only after all accepted callbacks retire",firstExited.Task.IsCompleted&&calls==2);
+    }
+    finally{releaseFirst.Set();await firstExited.Task.WaitAsync(TimeSpan.FromSeconds(3));}
+   }
+  }
+  finally{serviceField.SetValue(null,previous);}
+ }
+ static string Hash(string path)=>Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(path)));
+ sealed class DelayedWorker : IReplayPreparationWorker
+ {
+  internal readonly TaskCompletionSource Entered=new(TaskCreationOptions.RunContinuationsAsynchronously),Cancelled=new(TaskCreationOptions.RunContinuationsAsynchronously),Release=new(TaskCreationOptions.RunContinuationsAsynchronously);internal int Calls;internal bool Finalized;
+  public async Task<ReplayPreparationWorkerResult> RunAsync(ReplayPreparationRequest request,Action<string,string> status,CancellationToken token)
+  {
+   Interlocked.Increment(ref Calls);Entered.TrySetResult();try{await Task.Delay(60000,token);}catch(OperationCanceledException){Cancelled.TrySetResult();await Release.Task;throw;}finally{Finalized=true;}throw new InvalidOperationException();
+  }
+ }
+ sealed class ReadyWorker : IReplayPreparationWorker
+ {
+  public Task<ReplayPreparationWorkerResult> RunAsync(ReplayPreparationRequest request,Action<string,string> status,CancellationToken token)
+  {
+   var dest=Path.Combine(request.PublishRoot,request.SourceSha256);Directory.CreateDirectory(dest);var replay=Path.Combine(dest,"replay.vrf");File.Copy(request.SourceFile,replay);var manifest=Path.Combine(dest,"replay-manifest.json");
+   File.WriteAllText(manifest,JsonSerializer.Serialize(new{schema="mvm-replay-pack-1",source_sha256=request.SourceSha256,replay_sha256=request.SourceSha256,source_bytes=request.SourceBytes,replay_bytes=request.SourceBytes,tool_version=request.ToolVersion,parser_completed=true,parser_diagnostics=0,build="++Ares-Core+release-13.08",map=new{codename="Pitt",package="/Game/Maps/Pitt/Pitt"},replay=new{file="replay.vrf",sha256=request.SourceSha256,bytes=request.SourceBytes},preparation=new{schema="mvm-replay-preparation-receipt-1",map_inventory=JsonSerializer.SerializeToElement(request.Inventory.Maps[0],ReplayPreparationJson.Options)},counts=new{players=10,rounds=1,track_samples=20},files=new[]{new{path="replay.vrf",sha256=request.SourceSha256,bytes=request.SourceBytes}}}));
+   return Task.FromResult(new ReplayPreparationWorkerResult{Status="ready",SourceSha256=request.SourceSha256,SourceBytes=request.SourceBytes,ToolVersion=request.ToolVersion,ParserCompleted=true,ParserDiagnostics=0,PublishedManifestPath=manifest,PublishedManifestSha256=Hash(manifest)});
+  }
+ }
+}

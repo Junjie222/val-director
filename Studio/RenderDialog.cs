@@ -56,7 +56,7 @@ sealed class RenderDialog : Window
   Owner=owner;Title="Render";Width=900;Height=740;MinWidth=780;MinHeight=520;MaxHeight=Math.Max(520,SystemParameters.WorkArea.Height-40);ResizeMode=ResizeMode.CanResize;WindowStartupLocation=WindowStartupLocation.CenterOwner;Background=Res("Panel");ShowInTaskbar=false;shotMs=shotDurationMs;windowMs=windowDurationMs;
   StudioWindow.DarkTitle(this);
   var root=new DockPanel();Content=root;
-  var footer=new DockPanel{Margin=new(16,10,16,14)};DockPanel.SetDock(footer,Dock.Bottom);root.Children.Add(footer);var actions=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};DockPanel.SetDock(actions,Dock.Right);footer.Children.Add(actions);var cancel=new Button{Content="Cancel",MinWidth=90,IsCancel=true};var go=new Button{Name="RenderConfirm",Content="Render",MinWidth=110,IsDefault=true,Style=(Style)Application.Current.FindResource("Primary")};actions.Children.Add(cancel);actions.Children.Add(go);estimate=Label("",true,11.5);estimate.Margin=new(0,0,14,0);estimate.VerticalAlignment=VerticalAlignment.Center;footer.Children.Add(estimate);
+  var footer=new DockPanel{Margin=new(16,10,16,14)};DockPanel.SetDock(footer,Dock.Bottom);root.Children.Add(footer);var actions=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};DockPanel.SetDock(actions,Dock.Right);footer.Children.Add(actions);var cancel=new Button{Content="Cancel",MinWidth=90,IsCancel=true};var go=new Button{Name="RenderConfirm",Content="Render",MinWidth=110,IsDefault=true,Style=(Style)Application.Current.FindResource("Primary")};var proof=new Button{Name="RenderProof",Content="Proof",MinWidth=90,Visibility=Visibility.Collapsed,ToolTip="32 samples, up to 960 x 540, complete scene finish"};actions.Children.Add(cancel);actions.Children.Add(proof);actions.Children.Add(go);estimate=Label("",true,11.5);estimate.Margin=new(0,0,14,0);estimate.VerticalAlignment=VerticalAlignment.Center;footer.Children.Add(estimate);
   var columns=new Grid{Margin=new(10,8,10,0)};columns.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});columns.ColumnDefinitions.Add(new(){Width=new GridLength(12)});columns.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});root.Children.Add(columns);
   var left=new StackPanel();columns.Children.Add(new ScrollViewer{Name="RenderSettingsScroll",Content=left,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled});
   var what=Props.Section(left,"Output",true,"RenderOutputSection");
@@ -173,7 +173,7 @@ sealed class RenderDialog : Window
   void Update()
   {
    if(samples is null||resetSamples is null||adaptive is null||noise is null||minimum is null||lowNoise is null||expected is null||previewButton is null||previewStatus is null||sampling is null)return;
-   var photo=PhotographicSelected;shotTarget.IsEnabled=shotAvailable&&!photo;windowTarget.IsEnabled=povAvailable&&!photo;thumbnail.IsEnabled=thumbAvailable&&!photo;photographicFill.Visibility=photo?Visibility.Visible:Visibility.Collapsed;if(cross is not null)cross.Visibility=photo?Visibility.Collapsed:Visibility.Visible;cameraData.IsEnabled=passHost.IsEnabled=!photo;previewButton.IsEnabled=!photo&&!previewBusy;
+   var photo=PhotographicSelected;proof.Visibility=photo?Visibility.Visible:Visibility.Collapsed;shotTarget.IsEnabled=shotAvailable&&!photo;windowTarget.IsEnabled=povAvailable&&!photo;thumbnail.IsEnabled=thumbAvailable&&!photo;photographicFill.Visibility=photo?Visibility.Visible:Visibility.Collapsed;if(cross is not null)cross.Visibility=photo?Visibility.Collapsed:Visibility.Visible;cameraData.IsEnabled=passHost.IsEnabled=!photo;previewButton.IsEnabled=!photo&&!previewBusy;
    if(photo&&!wasPhotographic){wasPhotographic=true;nativeStillFormat=stillFormat.SelectedIndex;}
    else if(!photo&&wasPhotographic)
    {
@@ -198,7 +198,7 @@ sealed class RenderDialog : Window
     var png=Array.IndexOf(ExportFormats.Stills,ExportFormat.Png8);if(stillFormat.SelectedIndex!=png)stillFormat.SelectedIndex=png;
     settingChannels=true;try{channels.SelectedIndex=0;}finally{settingChannels=false;}levels.Visibility=Visibility.Collapsed;levelsNone.Visibility=Visibility.Visible;formatDetail.Visibility=Visibility.Collapsed;stillDetail.Visibility=Visibility.Visible;
     qualityDetail.Text="Reworked skin, fabric and map materials (still PNG only — 1 frame). For path-traced video clips with custom FPS and motion blur, choose Cinematic Lite, Preview, High or Cinematic / path traced.";
-    stillDetail.Text="PNG · 8-bit sRGB · photographic materials";expected.Text="Start with 64–128 samples. First use may compile GPU kernels.";previewStatus.Text="Choose Render to create a photographic still using these settings.";
+    stillDetail.Text="PNG · 8-bit sRGB · photographic materials";expected.Text="Start with 64–128 samples. First use may compile GPU kernels.";previewStatus.Text="Proof: 32 samples. Render: full settings.";
     foreach(var row in new FrameworkElement[]{rateGrid,speedGrid,blurGrid,formatGrid,stillGrid,channelsGrid,levelsGrid})row.Opacity=.45;
     estimate.ToolTip=null;estimate.Text=TrySamples(out var count)?$"1 frame · photographic materials · {count} samples":"Samples: enter a whole number from 1 to 65536.";return;
    }
@@ -240,6 +240,12 @@ sealed class RenderDialog : Window
   refreshTiming=Update;quality.SelectionChanged+=(s,e)=>{ResetSamples();Changed();};size.SelectionChanged+=(s,e)=>Changed();format.SelectionChanged+=(s,e)=>Update();stillFormat.SelectionChanged+=(s,e)=>Update();motionBlur.SelectionChanged+=(s,e)=>Update();rate.AddHandler(TextBox.TextChangedEvent,new TextChangedEventHandler((s,e)=>{displayedRate=null;Update();}));
   foreach(var target in new[]{still,thumbnail,shotTarget,windowTarget})target.Checked+=(s,e)=>{if(!restoringTarget&&!PhotographicSelected)lastNonPhotoTarget=shotTarget.IsChecked==true?Target.Shot:windowTarget.IsChecked==true?Target.Window:thumbnail.IsChecked==true?Target.Thumbnail:Target.Still;Update();};
   Update();Loaded+=(s,e)=>Update();
+  proof.Click+=(_,_)=>
+  {
+   if(!PhotographicSelected)return;
+   if(CineProjectStore.FolderProblem(folder.Text.Trim()) is { } problem){estimate.Text=problem;folder.Focus();return;}
+   var dimensions=RenderSettings.Sizes[Math.Max(0,size.SelectedIndex)];PhotographicSettings=new PhotographicStillDialog.Selection(dimensions.Width,dimensions.Height,32,folder.Text.Trim(),photographicFill.IsChecked==true).AsProof() with{OpenFolder=openFolder.IsChecked==true};DialogResult=true;
+  };
   go.Click+=(s,e)=>
   {
    if(PhotographicSelected)

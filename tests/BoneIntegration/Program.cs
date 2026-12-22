@@ -130,10 +130,13 @@ static class Program
  static void PanelChecks(object editor,CameraPose fallback,string folder)
  {
   var targetType=T("BoneCameraPanel").GetNestedType("Target",BindingFlags.NonPublic)!;var targets=Array.CreateInstance(targetType,2);
-  for(var i=0;i<2;i++)targets.SetValue(Activator.CreateInstance(targetType,All,null,[i,"Character "+i],null),i);
+  for(var i=0;i<2;i++)targets.SetValue(Activator.CreateInstance(targetType,All,null,[i,"Character "+i,null],null),i);
   var applied=new List<BoneCameraAttachment?>();var requests=new List<int>();
-  var panel=(StackPanel)Activator.CreateInstance(T("BoneCameraPanel"),All,null,[targets,(Func<int,IReadOnlyList<string>>)(i=>{requests.Add(i);return i==0?new[]{"Head","R_Hand"}:new[]{"Pelvis","Chest"};}),(Action<BoneCameraAttachment?>)(a=>{applied.Add(a);Run("CinematicShotEditor","SetBoneAttachment",editor,a,fallback);})],null)!;
-  Check("Panel does not load rigs during construction",requests.Count==0);Run("BoneCameraPanel","Initialize",panel,0);
+  Func<object,IReadOnlyList<string>> read=target=>{var i=(int)targetType.GetProperty("Index",All)!.GetValue(target)!;requests.Add(i);return i==0?new[]{"Head","R_Hand"}:new[]{"Pelvis","Chest"};};
+  var asked=System.Linq.Expressions.Expression.Parameter(targetType);var names=System.Linq.Expressions.Expression.Lambda(typeof(Func<,>).MakeGenericType(targetType,typeof(IReadOnlyList<string>)),
+   System.Linq.Expressions.Expression.Invoke(System.Linq.Expressions.Expression.Constant(read),System.Linq.Expressions.Expression.Convert(asked,typeof(object))),asked).Compile();
+  var panel=(StackPanel)Activator.CreateInstance(T("BoneCameraPanel"),All,null,[targets,names,(Action<BoneCameraAttachment?>)(a=>{applied.Add(a);Run("CinematicShotEditor","SetBoneAttachment",editor,a,fallback);})],null)!;
+  Check("Panel does not load rigs during construction",requests.Count==0);Run("BoneCameraPanel","Initialize",panel,0,null);
   var actor=(ComboBox)T("BoneCameraPanel").GetField("actors",All)!.GetValue(panel)!;var bones=(ComboBox)T("BoneCameraPanel").GetField("bones",All)!.GetValue(panel)!;var fields=(TextBox[])T("BoneCameraPanel").GetField("offsets",All)!.GetValue(panel)!;
   Check("Panel lists actual supplied bones",bones.Items.Cast<string>().SequenceEqual(new[]{"Head","R_Hand"}));fields[0].Text="12.5";Run("BoneCameraPanel","Commit",panel);Check("Apply sends selected actor/bone and edited offset",applied.Count==1&&applied[0] is {PlayerIndex:0,Bone:"Head",X:12.5f});
   Check("Panel tracks the active campath owning a draft",T("BoneCameraPanel").GetMethod("SetOwner",All) is not null);

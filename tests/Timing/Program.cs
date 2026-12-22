@@ -203,7 +203,7 @@ static class Program
             var manifests = (string[])T("AutomaticReplayInventory").GetMethod("Manifests", All)!.Invoke(null, [app])!;
             Check("Automatic preparation sees default and configured map and agent packs once",
                 manifests.Contains(defaultMap) && manifests.Count(p => p == additionalMap) == 1 && manifests.Count(p => p == additionalAgent) == 1);
-            Check("Automatic preparation omits roots outside the worker workspace", !manifests.Contains(outsideMap));
+            Check("Automatic preparation reads configured asset roots outside the workspace", manifests.Contains(outsideMap));
 
             string RolePack(string label, bool body, bool pov, bool malformed = false, string? parent = null, bool missing = false)
             {
@@ -226,7 +226,7 @@ static class Program
             var armsManifest = RolePack("pov-only", body: false, pov: true);
             var completeManifest = RolePack("complete", body: true, pov: true);
             var malformedManifest = RolePack("malformed", body: true, pov: true, malformed: true);
-            var inventory = T("AutomaticReplayInventory").GetMethod("Create", All)!.Invoke(null, [app])!;
+            var inventory = T("AutomaticReplayInventory").GetMethod("Create", All)!.Invoke(null, [app, null])!;
             var candidates = (System.Collections.IEnumerable)inventory.GetType().GetProperty("Agents", All)!.GetValue(inventory)!;
             var byManifest = candidates.Cast<object>().ToDictionary(p => (string)p.GetType().GetProperty("ManifestPath", All)!.GetValue(p)!);
             bool HasCodes(string manifest, string property, params string[] codes) =>
@@ -248,11 +248,11 @@ static class Program
             var aAgent = RolePack("a-first", true, true, parent: aRoot);
             var outsideAgent = RolePack("outside-agent", true, true, parent: outside);
             var preparedAgent = RolePack("cache-agent", true, true, parent: Path.Combine(app, "prepared-replays", "packs"));
-            var expectedOrder = new[] { defaultAgent, zMissing, zLater, aAgent };
+            var expectedOrder = new[] { defaultAgent, zMissing, zLater, aAgent, outsideAgent };
             object OrderedInventory(string roots)
             {
                 Environment.SetEnvironmentVariable("MVM_DATA_ROOTS", roots);
-                return T("AutomaticReplayInventory").GetMethod("Create", All)!.Invoke(null, [app])!;
+                return T("AutomaticReplayInventory").GetMethod("Create", All)!.Invoke(null, [app, null])!;
             }
             object[] AgentEntries(object value) =>
                 ((System.Collections.IEnumerable)value.GetType().GetProperty("Agents", All)!.GetValue(value)!).Cast<object>().ToArray();
@@ -266,7 +266,7 @@ static class Program
                 missingBodies.Count == 0);
             var reordered = OrderedInventory($"{aRoot};{zRoot};{outside}");
             Check("Reordering configured roots invalidates the agent inventory cache",
-                AgentEntries(reordered).Select(AgentPath).SequenceEqual(new[] { defaultAgent, aAgent, zMissing, zLater }));
+                AgentEntries(reordered).Select(AgentPath).SequenceEqual(new[] { defaultAgent, aAgent, zMissing, zLater, outsideAgent }));
 
             var repairedAsset = Path.Combine(Path.GetDirectoryName(zLater)!, "asset.bin");
             var corruptTime = DateTime.UtcNow.AddMinutes(-1);
@@ -306,7 +306,7 @@ static class Program
                 mapPin.SetValue(testReplay, null);
                 var manualPaths = RuntimeAgentPaths();
                 Check("Prepared replay discovery uses the worker scope and manual discovery keeps its roots",
-                    preparedPaths.SequenceEqual(expectedOrder) && manualPaths.SequenceEqual(expectedOrder.Concat(new[] { outsideAgent, preparedAgent })));
+                    preparedPaths.SequenceEqual(expectedOrder) && manualPaths.SequenceEqual(expectedOrder.Append(preparedAgent)));
 
                 var shadow = RolePack("a-shadow", true, true, parent: Path.Combine(app, "packs"));
                 var verified = RolePack("z-verified", true, true, parent: Path.Combine(app, "packs"));
@@ -374,7 +374,11 @@ static class Program
                 byte[] acceptedBytes = [7];
                 var replaySha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(acceptedBytes));
                 const string fixtureTool = "fixture-1";
-                var cache = Path.Combine(app, "prepared-replays");
+                // Accepted publications live in the per-user workspace, never below the installation.
+                var replayWorkspace = Path.Combine(output, "replay-workspace");
+                var cache = Path.Combine(replayWorkspace, "prepared-replays");
+                var previousWorkspace = Environment.GetEnvironmentVariable("MVM_WORKSPACE_ROOT");
+                Environment.SetEnvironmentVariable("MVM_WORKSPACE_ROOT", replayWorkspace);
                 var published = Path.Combine(cache, "packs", replaySha, "replay-manifest.json");
                 var ready = Path.Combine(cache, "records", $"{replaySha}-{fixtureTool}.json");
                 var bundle = Path.Combine(app, "replay-tools", "preparation-tools.json");
@@ -408,7 +412,7 @@ static class Program
                 Publish("Accepted fixture");
                 WriteReady();
                 Check("An unaccepted cached replay stays hidden through configured root aliases",
-                    DiscoverTitle(null) is null && DiscoverTitle(app) is null && DiscoverTitle(Path.GetDirectoryName(published)) is null);
+                    DiscoverTitle(null) is null && DiscoverTitle(replayWorkspace) is null && DiscoverTitle(Path.GetDirectoryName(published)) is null);
                 var accepted = (IDictionary<string, string>)T("AutomaticReplayImport").GetField("accepted", All)!.GetValue(null)!;
                 accepted.Add(published, Digest(published));
                 try
@@ -453,9 +457,9 @@ static class Program
                         forSha.Invoke(null, [replaySha]) is null && DiscoverTitle(null) == "Replacement fixture");
                     accepted[published] = originalPin;
                     Check("Cached replay discovery is bound to the current-run accepted manifest digest",
-                        validTitle == "Accepted fixture" && DiscoverTitle(null) is null && DiscoverTitle(app) is null);
+                        validTitle == "Accepted fixture" && DiscoverTitle(null) is null && DiscoverTitle(replayWorkspace) is null);
                 }
-                finally { accepted.Remove(published); }
+                finally { accepted.Remove(published); Environment.SetEnvironmentVariable("MVM_WORKSPACE_ROOT", previousWorkspace); }
             }
             finally
             {
@@ -2184,7 +2188,7 @@ static class Program
         }
         (object Result, string? MapPin) Inspect(string root)
         {
-            var result = inventory.GetMethod("Create", All)!.Invoke(null, [root])!;
+            var result = inventory.GetMethod("Create", All)!.Invoke(null, [root, null])!;
             var maps = (System.Collections.IEnumerable)result.GetType().GetProperty("Maps", All)!.GetValue(result)!;
             var map = maps.Cast<object>().SingleOrDefault(map => Equals(map.GetType().GetProperty("Codename", All)!.GetValue(map), code));
             return (result, (string?)map?.GetType().GetProperty("ManifestSha256", All)!.GetValue(map));
