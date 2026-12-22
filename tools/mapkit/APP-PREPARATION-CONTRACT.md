@@ -36,7 +36,14 @@ The Studio hashes the installed program and the mappings, and looks them up in `
 
 The mark is shown while the map is built and when it is finished, and it is written to `request.json` and `receipt.json`. It changes no check. Every map, tested or not, is accepted or refused on what its own run shows: the census and export must finish, the geometry, lighting, environment and material checks must pass, the map's own record must name the same map, the game files must match their signed list, the pack must carry every layer with matching hashes, and the Studio's inventory must accept it for exactly the game version named in the installed program.
 
-A row in `supported_inputs` has `executable_sha256`, `mappings_sha256`, `replay_build`, `native_packages` and `qualification_receipt`. The receipt (schema `mvm-map-tools-qualification-1`) repeats those values and the tool `version`, and names one evidence file for each of `native_dependencies`, `mapkit_all_stages`, `primary_asset_identity`, `signed_archive_sample`, `layer_preserving_package` and `studio_inventory`. Give `Build-MapTools.ps1 -Tested` a folder with those rows in `tested-inputs.json` and the files they name. Add a row only after a complete run, with no check skipped, and keep game data and local paths out of the evidence.
+A row in `supported_inputs` has `executable_sha256`, `mappings_sha256`, `replay_build`, `native_packages` and `qualification_receipt`. The receipt (schema `mvm-map-tools-qualification-1`) repeats those values and the tool `version`, and names one evidence file for each of `native_dependencies`, `mapkit_all_stages`, `primary_asset_identity`, `signed_archive_sample`, `layer_preserving_package` and `studio_inventory`. A row is added only after a complete run with the graphics check:
+
+```powershell
+./tools/Record-TestedMap.ps1 -Run "<workspace>/.map-preparation/<id>" -Tested <folder T>
+./tools/Build-MapTools.ps1 -OutputDirectory <new folder> -Exporters <folder A> -Python <package> -Tested <folder T>
+```
+
+The first script refuses a run that did not finish, that left out a check or that was made with other map tools than the maps already in the folder. It writes hashes, counts and step names, no game data and no local paths. The second one makes the same tools (same `version`) with the tested maps listed.
 
 ## Steps of a run
 
