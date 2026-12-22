@@ -505,7 +505,7 @@ def make_sample(out, map_path, reference, count=32):
         if not path.exists():
             write_json(path, dict(schema='agent-asset-export-job/1', name=name, labels=dict(map=code, tool='mapkit', kind='sample-' + kind),
                                   purpose=f'mapkit pipeline validation on {map_path}: re-export a small sample of meshes/materials already in the app scene '
-                                          'and compare geometry. Private, offline, read-only; user-requested 2026-10-19.', items=rows))
+                                          'and compare geometry. Private, offline, read-only.', items=rows))
         jobs.append(name)
     write_json(out / 'compare' / 'sample-selection.json', dict(reference=str(reference), selection=chosen, jobs=jobs), overwrite=True)
     log(f'sample: {len(sel)} placements, {len(mesh_items)} meshes, {len(mat_items)} materials; jobs {jobs}')

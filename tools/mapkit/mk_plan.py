@@ -98,7 +98,7 @@ def variant_id(mesh_path, materials):
     return hashlib.sha256(json.dumps([mesh_path, materials], separators=(',', ':')).encode()).hexdigest()[:16]
 
 
-def plan(out, map_path, mesh_batch=80, material_batch=120):
+def plan(out, map_path, mesh_batch=32, material_batch=12):  # each job takes seconds, so a stopped run loses little
     code, map_package = map_identity(map_path)
     out = Path(out)
     census = read_json(out / 'census' / 'census.json')
@@ -165,7 +165,7 @@ def plan(out, map_path, mesh_batch=80, material_batch=120):
             name = f'map-{code.lower()}-{kind}-{start // size:03d}-{digest}'
             job = dict(schema='agent-asset-export-job/1', name=name,
                        purpose=f'mapkit map geometry export for {map_path} ({kind} batch {start // size}): static meshes are geometry only; '
-                               'materials export their parameter JSON and textures. Private, offline, read-only; user-requested 2026-10-19.',
+                               'materials export their parameter JSON and textures. Private, offline, read-only.',
                        labels=dict(map=code, tool='mapkit', kind=kind), items=rows)
             write_json(plan_dir / 'jobs' / f'{name}.json', job)
             jobs.append(dict(name=name, kind=kind, items=len(rows)))

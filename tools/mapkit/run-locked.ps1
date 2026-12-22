@@ -22,7 +22,7 @@ $limit=if($env:MVM_MEMORY_LIMIT_BYTES){[long]$env:MVM_MEMORY_LIMIT_BYTES}else{13
 $floor=if($env:MVM_AVAILABLE_RAM_FLOOR){[long]$env:MVM_AVAILABLE_RAM_FLOOR}else{419430400}
 $diskFloor=if($env:MVM_FREE_DISK_FLOOR){[long]$env:MVM_FREE_DISK_FLOOR}else{16106127360}
 $mutex=New-Object System.Threading.Mutex($false,'Global\MVM-Dolly-Pass-GPU')
-$held=$false; $proc=$null; $reason=$null; $low=$null; $peak=0; $minAvailable=[long]::MaxValue; $code=98; $started=Get-Date
+$held=$false; $proc=$null; $reason=$null; $low=$null; $scarce=$null; $peak=0; $minAvailable=[long]::MaxValue; $code=98; $started=Get-Date
 try {
   # Other programs often need memory for a moment only. Wait for it instead of losing the work done before this job.
   $wait=if($env:MVM_WAIT_SECONDS){[int]$env:MVM_WAIT_SECONDS}else{900};$waited=Get-Date
@@ -43,9 +43,9 @@ try {
     Start-Sleep -Milliseconds 250; $proc.Refresh()
     if($proc.HasExited){break}
     $peak=[math]::Max($peak,$proc.WorkingSet64); $available=[long][MemStatus]::Available(); $minAvailable=[math]::Min($minAvailable,$available)
-    # A short dip is normal while other programs work; a lasting one, or very little left, ends the job.
-    if($available -ge $floor){$low=$null}elseif(!$low){$low=Get-Date}
-    if(GameRunning){$reason='VALORANT game started'}elseif(((Get-Date)-$started).TotalSeconds -gt $timeout){$reason='hard deadline'}elseif($proc.WorkingSet64 -gt $limit){$reason='own process RSS limit'}elseif($low -and ($available -lt $floor/2 -or ((Get-Date)-$low).TotalSeconds -gt 20)){$reason='available physical RAM floor'}elseif($drive.AvailableFreeSpace -lt $diskFloor){$reason="free disk space below $([math]::Round($diskFloor/1GB,1)) GiB"}
+    # A dip is normal while other programs work and this job is small. One that lasts ends the job, sooner when very little is left.
+    if($available -ge $floor){$low=$null}elseif(!$low){$low=Get-Date};if($available -ge $floor/2){$scarce=$null}elseif(!$scarce){$scarce=Get-Date}
+    if(GameRunning){$reason='VALORANT game started'}elseif(((Get-Date)-$started).TotalSeconds -gt $timeout){$reason='hard deadline'}elseif($proc.WorkingSet64 -gt $limit){$reason='own process RSS limit'}elseif(($low -and ((Get-Date)-$low).TotalSeconds -gt 60) -or ($scarce -and ((Get-Date)-$scarce).TotalSeconds -gt 20)){$reason='available physical RAM floor'}elseif($drive.AvailableFreeSpace -lt $diskFloor){$reason="free disk space below $([math]::Round($diskFloor/1GB,1)) GiB"}
     if($reason){& taskkill /PID $proc.Id /T /F | Out-Null; $proc.WaitForExit(); break}
   }
   $proc.WaitForExit(); $code=if($reason){97}else{$proc.ExitCode}
