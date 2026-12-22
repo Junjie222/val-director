@@ -69,7 +69,7 @@ Everything happens in one window. Campaths and scene objects sit on the left, th
 - **Moment effects.** Optional authored effects tied to recorded kills and deaths, such as colour waves and flower blooms.
 - **Time.** Speed ramps from 0.01× to 4× for slow motion, and frozen moments that hold the replay still while the camera orbits.
 - **Rendering.** A fast OpenGL raster preview, and a GPU path tracer with adaptive sampling and denoising for final frames, also live in the viewport.
-- **Export.** PNG (8/16-bit) and half-float OpenEXR sequences; MP4 (H.264, H.265 10-bit) and QuickTime ProRes through FFmpeg with replay or attached audio; render passes (beauty, depth, normal, matte per layer); camera data as CSV plus Blender and After Effects scripts. Up to 3840 × 2160 and 1–1000 fps.
+- **Export.** PNG (8/16-bit) and half-float OpenEXR sequences; MP4 (H.264 out of the box; H.265 10-bit with FFmpeg) and QuickTime ProRes (with FFmpeg), with replay audio, attached audio or a song; render passes (beauty, depth, normal, matte per layer); camera data as CSV plus Blender and After Effects scripts. Up to 3840 × 2160 and 1–1000 fps.
 
 ## Status
 
@@ -93,13 +93,9 @@ You need Windows x64, the [.NET 10 SDK](https://dotnet.microsoft.com/download/do
 dotnet build ValorantDirector.csproj -c Release
 ```
 
-The app is `bin/Release/net10.0-windows/Valorant-Director.exe`. Movie export needs `ffmpeg.exe` on `PATH` or in a `media` folder next to the app; PNG and EXR sequences need nothing extra. Without prepared data the build starts but has no match to open (see [Status](#status)).
+The app is `bin/Release/net10.0-windows/Valorant-Director.exe`. H.264 movies, PNG and EXR sequences need nothing extra. H.265, ProRes and videos on in-world screens need an `ffmpeg.exe` with those encoders: choose it under Setup on the start screen, or have it on `PATH`. Without prepared data the build starts but has no match to open (see [Status](#status)).
 
 Data layout, Python details and the test runners are in [CONTRIBUTING.md](CONTRIBUTING.md).
-
-## Related
-
-VALORANT-BLENDER is the sister project for Blender users. It imports the same prepared replays into Blender, so you can light, frame and render there.
 
 ## Licence
 

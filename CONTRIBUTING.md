@@ -37,7 +37,14 @@ Opening already-prepared packs needs no Python: Studio matches a replay to its p
 
 ## Tests
 
-The three test runners use small synthetic fixtures and need no game data or GPU. The media checks also need `ffmpeg.exe` and `ffprobe.exe` (with libx264, libx265 and prores_ks) in the same folder on `PATH`. Build the app first, then each runner, and give each run an output path that does not exist yet:
+One script builds the app and every test runner, runs them one after another and prints a line for each. The runners use small synthetic fixtures and need no game data or GPU. The media checks also need `ffmpeg.exe` and `ffprobe.exe` (with libx264, libx265, prores_ks and zscale) in the same folder on `PATH`.
+
+```powershell
+./tests/Run-Tests.ps1                      # everything
+./tests/Run-Tests.ps1 -Only Checks,Timing  # some of it
+```
+
+Logs go to a new folder under `test-results/`. GitHub runs the same script on every push and pull request. A single runner can also be started by hand. Build the app first, then the runner, and give each run an output path that does not exist yet:
 
 ```powershell
 dotnet build tests/BoneIntegration/BoneIntegration.csproj -c Release

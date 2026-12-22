@@ -8,6 +8,8 @@ if not exist "%APP%" (
   pause
   exit /b 1
 )
+rem A download that brings its own .NET needs nothing else.
+if exist "%~dp0coreclr.dll" goto launch
 call :runtime
 if not errorlevel 1 goto launch
 echo.
