@@ -88,7 +88,7 @@ def main(argv=None):
     ap.add_argument('--reference', help='compare: reference scene GLB (e.g. the Pearl app scene)')
     ap.add_argument('--engine-shapes', help='assemble: engine-shape library JSON (default MVM_ENGINE_SHAPES or <out>/engine-shapes/engine-shapes.json)')
     ap.add_argument('--display-name', help='assemble: public map name for the scope note (e.g. Corrode)')
-    ap.add_argument('--sky-dome-owner', help='assemble: exact native owner of the primary dome; retain every other sky placement as a separate sky-part product')
+    ap.add_argument('--sky-dome-owner', help='assemble: native owner of the sky dome (default: the largest sky placement); every other sky placement becomes a separate sky-part product')
     ap.add_argument('--far-vistas', help='verify: hash-pinned authorization for exact far-vista world GLB nodes')
     ap.add_argument('--atlas-max', type=int, default=16384, help='lightmaps: largest atlas edge (the app loader accepts up to 16384)')
     ap.add_argument('--reference-lightmaps', help="lighting-compare: the app's existing source-lightmaps folder for the reference scene")

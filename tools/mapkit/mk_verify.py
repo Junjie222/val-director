@@ -252,10 +252,12 @@ def verify(out, map_path, probe_census=None, binding_census_path=None, *, far_vi
         check(results, 'SceneCheck (app importer rules, SharpGLTF Strict): no refusal', not sc.get('Refusals'), sc.get('Refusals'))
         check(results, 'SceneCheck world leaves equal the assembler leaf count (the app leaf pin for this scene)',
               sc.get('WorldLeaves') == evidence['summary']['leaves'], dict(scenecheck=sc.get('WorldLeaves'), assembler=evidence['summary']['leaves']))
-    sky_path = scene / f'{code.lower()}-sky.glb'
-    sky_check = run_scenecheck(sky_path, scene) if sky_path.exists() else None
-    if sky_check is not None:
-        check(results, 'sky GLB: SceneCheck (app importer rules) no refusal', not sky_check['report'].get('Refusals'), sky_check['report'].get('Refusals'))
+    sky_check = None
+    for sky_path in sorted(scene.glob(f'{code.lower()}-sky*.glb'), key=lambda path: path.stem):  # the dome, then sky-part-001 ...
+        found = run_scenecheck(sky_path, scene)
+        sky_check = sky_check or found
+        if found is not None:
+            check(results, f'{sky_path.stem[len(code) + 1:]} GLB: SceneCheck (app importer rules) no refusal', not found['report'].get('Refusals'), found['report'].get('Refusals'))
     summary = dict(schema='mapkit-verification/1', map=map_path, glb=str(glb_path), sha256=sha256(glb_path), bytes=len(data),
                    app_triangle_cap_needed=cap if triangles > DEFAULT_SCENE_TRIANGLE_CAP else None,
                    triangle_budget=triangle_budget, scenecheck=scenecheck, sky_scenecheck=sky_check,

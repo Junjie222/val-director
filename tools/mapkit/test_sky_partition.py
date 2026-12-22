@@ -1,5 +1,5 @@
 import unittest
-from mk_assemble import sky_products, material_names
+from mk_assemble import material_names, sky_products, sky_size
 
 
 class SkyProductsTests(unittest.TestCase):
@@ -17,9 +17,17 @@ class SkyProductsTests(unittest.TestCase):
         names = material_names({'/A': {'name': 'Metal'}, '/B': {'name': 'metal'}})
         self.assertEqual(len({name.casefold() for name in names.values()}), 2)
 
-    def test_legacy_keeps_complete_sky(self):
-        rows = [{'owner': 'Dome'}, {'owner': 'Sun'}]
-        self.assertEqual(sky_products(rows, None), [('sky', rows)])
+    def test_one_or_no_sky_placement_needs_no_choice(self):
+        self.assertEqual(sky_products([], None), [])
+        self.assertEqual(sky_products([{'owner': 'Dome'}], None), [('sky', [{'owner': 'Dome'}])])
+
+    def test_the_largest_placement_in_the_map_is_the_dome(self):
+        def placed(owner, mesh, scale):
+            return {'owner': owner, 'mesh': mesh, 'basis': [[5, 5, 5], [5 + 100 * scale, 5, 5], [5, 5 + 100 * scale, 5], [5, 5, 5 + 100 * scale]]}
+        meshes = {'sun': {'BoundsExtentUECm': [8, 8, 8]}, 'dome': {'BoundsExtentUECm': [4000, 4000, 3000]}, 'plain': {}}
+        sun, dome, unknown = placed('Sun', 'sun', 150), placed('Dome', 'dome', 2), placed('Unknown', 'plain', 9)
+        self.assertAlmostEqual(sky_size(sun, meshes), 150 * 8 * 3 ** 0.5)
+        self.assertEqual(sky_products([sun, unknown, dome], None, meshes), [('sky', [dome]), ('sky-part-001', [sun]), ('sky-part-002', [unknown])])
 
     def test_explicit_dome_retains_every_other_placement_in_order(self):
         sun, dome, extra = ({'owner': 'Sun'}, {'owner': 'Dome'}, {'owner': 'Moon'})
