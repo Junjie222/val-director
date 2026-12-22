@@ -4,6 +4,8 @@ param([string[]]$Only,[switch]$SkipBuild,[switch]$SkipApp,[switch]$SkipPython,[s
 $ErrorActionPreference='Stop'
 $repo=Split-Path $PSScriptRoot -Parent
 if(!$Results){$Results=Join-Path $repo ('test-results/run-'+(Get-Date -Format 'yyyyMMdd-HHmmss'))}
+# The tests compare full paths, so a relative folder is resolved here.
+$Results=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Results)
 if(Test-Path $Results){throw 'The results folder must be new.'}
 New-Item -ItemType Directory $Results|Out-Null
 Get-ChildItem Env:MVM_* -ErrorAction SilentlyContinue|ForEach-Object{Remove-Item ('Env:'+$_.Name)}
