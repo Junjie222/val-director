@@ -102,7 +102,7 @@ sealed partial class StudioWindow : Window
   // Save and Save As skip Act: they stay usable while a render runs (RenderLock).
   MenuItem SaveCommand(string header,string gesture,Func<bool> action){var m=new MenuItem{Header=header,InputGestureText=gesture};m.Click+=(s,e)=>{try{action();}catch(Exception error){status.Text="Project not saved: "+error.Message;status.ToolTip=error.ToString();}};return m;}
   var saveItem=SaveCommand("Save project","Ctrl+S",()=>SaveProject());var saveAsItem=SaveCommand("Save project as…","",()=>SaveProjectAs());
-  Top("File",Item("New project…","",NewProject),Item("Open…","",OpenProject),recent,new Separator(),saveItem,saveAsItem,new Separator(),
+  Top("File",Item("New project…","",NewProject),Item("Open…","",OpenProject),recent,new Separator(),saveItem,saveAsItem,new Separator(),Item("Play yourself from here","",PlayFromHere),new Separator(),
    Item("Import shot camera (.mvmshot.json)…","",ImportShot),Item("Attach audio recording (.wav)…","",AttachAudio),Item("Remove audio recording","",()=>SetAudioTrackForChecks(null)),NativeAudioMenuItem(),new Separator(),Item("Close project (start screen)","",CloseToStart),Item("Exit","Alt+F4",Close));
   Top("Edit",Item("Undo","Ctrl+Z",UndoAny),Item("Redo","Ctrl+Y",RedoAny),new Separator(),Item("Add / update key at playhead",G(KeyAction.AddKey),AddKey),Item("Delete key",G(KeyAction.DeleteKey),DeleteKey),Item("Replace selected key with current view",G(KeyAction.ReplaceKey),ReplaceSelectedKey),Item("Apply selected key's view here",G(KeyAction.ApplyKeyView),ApplySelectedKeyView),
    Item("Previous key",G(KeyAction.PreviousKey),()=>JumpKey(-1)),Item("Next key",G(KeyAction.NextKey),()=>JumpKey(1)),new Separator(),Item("New campath","",()=>editor.NewShot()),Item("Duplicate campath","",()=>editor.Duplicate()),Item("Rename campath…","",RenameCampath),Item("Delete campath","",()=>editor.DeleteActive()),
@@ -1563,6 +1563,13 @@ sealed partial class StudioWindow : Window
  {
   var picker=new Microsoft.Win32.OpenFileDialog{Title="Open project",Filter=OpenableFiles.ProjectFilter,InitialDirectory=store.ProjectsFolder};if(picker.ShowDialog(this)==true)_=OpenFileAsync(picker.FileName);
  }
+ // Closes this editor (the game sandbox needs the graphics memory) and opens Play yourself at the spot the camera shows.
+ void PlayFromHere()
+ {
+  if(!ConfirmDiscard())return;var map=replay.SourceMap??ReplayPacks.MapFor(replay);
+  var agent=project.Demo.SourceTake is null?null:project.SceneObjects?.FirstOrDefault(o=>o.Kind=="actor"&&o.Actor is {IsBot:not true})?.Actor?.Agent;
+  LoaderLaunch.RequestPlay(new(map?.Codename,PlayStart.FromCamera(ShownPose()),agent));dirty=false;ReturnToStart=true;Close();
+ }
  bool openingFile;
  // A project on the open recording switches in place. Anything else closes this editor and opens through the loading screen.
  internal async Task OpenFileAsync(string path)
@@ -2037,12 +2044,13 @@ static class StudioLauncher
  {
   var path=actualPath??pack.ReplayPath;var exists=File.Exists(path);var size=exists?new FileInfo(path).Length:0;var c=pack.Counts;var map=ReplayPacks.MapFor(pack);
   var title=map?.Describe??$"{pack.MapName} ({pack.MapCodename}) · map not built yet";var minutes=pack.DurationMs/60000;var seconds=pack.DurationMs/1000%60;
-  var spans=pack.BuiltIn?"175 s (16)":"none (no owned clip)";
+  // Movement and shots are part of every accepted pack; the rest depends on what the replay recorded and what was prepared.
+  IReadOnlyList<(string,bool)> layers=[("Movement",true),("Shots",true),("Abilities",pack.Abilities is not null),("Death animations",pack.Deaths is not null),("Game sounds",pack.NativeAudio is not null)];
   var automatic=pack.Root is { } root&&AutomaticReplayImport.IsCached(root);
   string? reason=!exists?(actualPath is not null?"This replay file is missing.":pack.BuiltIn?"The bundled replay is missing.":"The replay copy in its data pack is missing."):
    map is null||map.Placeholder?$"The {pack.MapName} map ({pack.MapCodename}) needs its real map assets.":
    !File.Exists(map.ScenePath)?$"The {pack.MapName} map scene is missing from its map pack.":null;
-  return new DemoInfo(path,title,pack.BuiltIn?"Owned replay · build 13.08":$"{(automatic?"Automatically prepared":pack.Title)} · build {BuildLabel(pack.Build)}",[("Length",$"{minutes}:{seconds:00}"),("Rounds",c.Rounds.ToString(System.Globalization.CultureInfo.InvariantCulture)),("Players",c.Players.ToString(System.Globalization.CultureInfo.InvariantCulture)),("Kills",c.Kills.ToString(System.Globalization.CultureInfo.InvariantCulture)),("First-person spans",spans),("File",$"{size/1048576d:0.0} MB")],reason is null,reason){DurationMs=pack.BuiltIn?0:pack.DurationMs,Sha256=pack.ReplaySha256,PreparationState=automatic?ReplayPreparationState.Ready:null};
+  return new DemoInfo(path,title,pack.BuiltIn?"Owned replay · build 13.08":$"{(automatic?"Automatically prepared":pack.Title)} · build {BuildLabel(pack.Build)}",[("Length",$"{minutes}:{seconds:00}"),("Rounds",c.Rounds.ToString(System.Globalization.CultureInfo.InvariantCulture)),("Players",c.Players.ToString(System.Globalization.CultureInfo.InvariantCulture)),("Kills",c.Kills.ToString(System.Globalization.CultureInfo.InvariantCulture)),("File",$"{size/1048576d:0.0} MB")],reason is null,reason){DurationMs=pack.BuiltIn?0:pack.DurationMs,Sha256=pack.ReplaySha256,PreparationState=automatic?ReplayPreparationState.Ready:null,Layers=reason is null?layers:[]};
  }
  static string BuildLabel(string build){var i=build.LastIndexOf("release-",StringComparison.Ordinal);return i>=0?build[(i+8)..]:build;}
  // A missing pack is unresolved, never a request to substitute another replay.
@@ -2061,8 +2069,8 @@ static class StudioLauncher
   if(!string.Equals(pin,project.Demo.Sha256,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("The saved project's replay copy does not match its exact SHA-256. The project was not opened.");
   return(project,replay);
  }
- // Every replay this build can open: the bundled one first, then each discovered replay pack.
- internal static List<DemoInfo> Cards()=>DemoDiscovery.Merge([],AutomaticReplayImport.RecoveringCards(),ReplayPacks.All.Select(Card));
+ // Every replay this build can open: the first replay where this copy has it, then each discovered replay pack.
+ internal static List<DemoInfo> Cards()=>DemoDiscovery.Merge([],AutomaticReplayImport.RecoveringCards(),ReplayPacks.All.Where(p=>!p.BuiltIn||File.Exists(p.ReplayPath)).Select(Card));
  internal static DemoDiscovery WatchInstalledDemos(string folder,TimeSpan interval,Func<bool>? canRefresh=null)=>
   new(folder,Inspect,interval,()=>AutomaticReplayImport.PollInstalledPacks(canRefresh),InspectPath);
  internal static DemoInfo Inspect(string path)=>InspectPath(path,null);
@@ -2092,6 +2100,13 @@ static class StudioStartup
   var pack=StudioLauncher.ResolvePack(demoPath);var s=store.Create(folder,name,pack.ReplaySha256,demoPath,pack.DurationMs);var (look,applied,problems)=LookPresets.NewProjectDefaults();
   if(applied.Count>0)s.Project.Composition=CompositionState.Merge(s.Project.Composition,look);s.Save(DateTimeOffset.Now);
   LookPresets.LastNewProjectNote=problems.Count>0?"Default preset not applied: "+string.Join("; ",problems):applied.Count>0?"New project uses the default "+string.Join(" and ",applied.Select(a=>a.Replace(":"," preset “",StringComparison.Ordinal)+"”"))+".":null;return s;
+ }
+ static StudioWindow? openEditor;
+ // A second start of the app: its file opens here, in whichever window is showing. Null = only bring that window forward.
+ internal static void OpenFromOutside(string? path)
+ {
+  if(LoaderLaunch.IsOpen){try{_=LoaderLaunch.OnLoaderAsync(w=>{w.BringForward(path);return 0;});}catch(InvalidOperationException){}return;}
+  if(openEditor is not { } w)return;if(w.WindowState==WindowState.Minimized)w.WindowState=WindowState.Normal;w.Activate();if(path is not null)_=w.OpenFileAsync(path);
  }
  internal static Task RunAsync(Application app,string? argument)=>RunAsync(app,argument,code=>app.Shutdown(code),null);
  // exit and opened are for checks: they replace Shutdown and run once the editor shows its first frame.
@@ -2181,7 +2196,7 @@ static class StudioStartup
     else window=await StudioLauncher.CreateAsync(choice.DemoPath,store,session,shotArg);
     shotArg=null;
     if(NativePlacement.Offscreen){window.ShowActivated=false;window.WindowStartupLocation=WindowStartupLocation.Manual;window.Left=NativePlacement.Left;window.Top=NativePlacement.Top;}else window.WindowStartupLocation=WindowStartupLocation.CenterScreen;
-    var closed=new TaskCompletionSource();window.Closed+=(s,e)=>closed.TrySetResult();
+    var closed=new TaskCompletionSource();window.Closed+=(s,e)=>{openEditor=null;closed.TrySetResult();};openEditor=window;
     if(LoaderLaunch.IsOpen)LoaderLaunch.KeepAbove(window);window.Show();studioOpen=true;
     for(var i=0;i<1200&&window.Gpu.RenderCallbacks<2&&window.GpuFailure is null;i++)await Task.Delay(50);
     if(window.GpuFailure is { } gpuError)throw new InvalidOperationException(StartupChecks.RendererFailure(gpuError),gpuError);

@@ -17,6 +17,7 @@ static class AgentDisplayNames
   ["Stealth"]="Yoru",["Rift"]="Astra",["Sprinter"]="Neon",["Mage"]="Harbor",["Nox"]="Vyse",["Cashew"]="Tejo",["Terra"]="Waylay"
  };
  static readonly Regex reference=new(@"(?<![\p{L}\p{N}_])("+string.Join("|",names.Keys.Select(Regex.Escape))+@")(?= #[0-9]+\b)",RegexOptions.CultureInvariant);
+ internal static IReadOnlyList<(string Codename,string Name)> All {get;}=[..names.Select(n=>(n.Key,n.Value)).OrderBy(n=>n.Value,StringComparer.Ordinal)];
  internal static string Name(string codename)=>names.GetValueOrDefault(codename,codename);
  internal static MatchPlayer Normalize(MatchPlayer player)
  {

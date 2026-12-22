@@ -145,7 +145,7 @@ sealed class AspectBox(double ratio) : Decorator
 // The start screen: Home (recent projects, demos), New project, Loading (real step progress) and Error. Runs on its own STA
 // thread (LoaderLaunch). Implicit styles come only from this window's own dictionary: InheritanceBehavior stops resource lookup
 // at the window, and every TextBlock/TextBox carries a local style so nothing is looked up in the application's resources.
-sealed class LoaderWindow : Window
+sealed partial class LoaderWindow : Window
 {
  public event Action<LoaderChoice>? Chosen;
  internal bool ClosingByFinish {get;private set;}
@@ -216,7 +216,7 @@ sealed class LoaderWindow : Window
   grid.Children.Add(TitleBar());Grid.SetRow(host,1);grid.Children.Add(host);
   frame=new Border{Background=InkB,Child=grid,RenderTransform=frameShift};Content=frame;
   SourceInitialized+=(_,_)=>RoundCorners();StateChanged+=(_,_)=>OnState();DpiChanged+=(_,_)=>OnState();PreviewKeyDown+=OnKeys;
-  OpenableFiles.AcceptDrops(this,()=>!busy&&!closed&&PageName is "home" or "new" or "error",OpenFile);
+  OpenableFiles.AcceptDrops(this,()=>!busy&&!closed&&PageName is "home" or "new" or "error" or "play",OpenFile);
   Closed+=(_,_)=>{closed=true;projectOpenCancel?.Cancel();preparationCancel?.Invoke();discovery?.Dispose();};
  }
  const string Xaml="""
@@ -374,7 +374,9 @@ sealed class LoaderWindow : Window
   if(busy)return;
   if(PageName=="home"&&ctrl&&e.Key==Key.N&&demos.Any(d=>d.Supported)){ShowNewProject(null);e.Handled=true;}
   else if(PageName=="home"&&ctrl&&e.Key==Key.O){OpenProject(null);e.Handled=true;}
-  else if(e.Key==Key.Escape&&PageName is "new" or "error"){GoHome();e.Handled=true;}
+  else if(PageName=="home"&&ctrl&&e.Key==Key.P){ShowPlay();e.Handled=true;}
+  else if(e.Key==Key.Escape&&PageName is "new" or "error" or "play"){GoHome();e.Handled=true;}
+  else if(e.Key==Key.Enter&&PageName=="play"&&Keyboard.FocusedElement is null or LoaderWindow){StartPlay();e.Handled=true;}
   else if(e.Key==Key.Enter&&PageName=="new"&&Keyboard.FocusedElement is TextBox or null or LoaderWindow){Create();e.Handled=true;}
  }
  static bool Same(string a,string b){try{return string.Equals(Path.GetFullPath(a),Path.GetFullPath(b),StringComparison.OrdinalIgnoreCase);}catch(Exception error)when(error is ArgumentException or NotSupportedException or PathTooLongException){return false;}}
@@ -395,7 +397,7 @@ sealed class LoaderWindow : Window
    worker.Start();
   }
   if(discovery is { } current)RequestRegistryCards(current);
-  if(navigate&&PageName!="error")GoHome();
+  if(navigate&&PageName!="error"){GoHome();if(LoaderLaunch.TakePlayRequest() is { } play)ShowPlay(play);}
  }
  void RequestRegistryCards(DemoDiscovery worker)
  {
@@ -458,10 +460,11 @@ sealed class LoaderWindow : Window
   var about=Txt("Frame cinematic camera paths over your own replays. Everything stays on this PC.",14,MutedB,null,262,true);about.Margin=new(0,26,0,0);stack.Children.Add(Rise(about,180,10));
   var actions=new StackPanel{Margin=new(0,40,0,0),Width=264,HorizontalAlignment=HorizontalAlignment.Left};
   var create=Primary("New project","new-project","Ctrl+N");create.Click+=()=>ShowNewProject(null);create.IsEnabled=demos.Any(d=>d.Supported);createButton=create;
+  var play=Secondary("Play yourself","\uE7FC","play-yourself","Ctrl+P");play.Click+=()=>ShowPlay();play.Margin=new(0,10,0,0);
   var open=Secondary("Open project","\uE8E5","open-project","Ctrl+O");open.Click+=()=>OpenProject(null);open.Margin=new(0,10,0,0);
   var browse=Secondary("Browse demo","\uE8B7","browse-demo");browse.Click+=BrowseDemo;browse.Margin=new(0,10,0,0);
   var maps=Secondary("Prepare map","\uE707","prepare-map");maps.Click+=()=>new MapPreparationWindow(this).ShowDialog();maps.Margin=new(0,10,0,0);
-  actions.Children.Add(Rise(create,240));actions.Children.Add(Rise(open,290));actions.Children.Add(Rise(browse,340));actions.Children.Add(Rise(maps,390));stack.Children.Add(actions);rail.Children.Add(stack);
+  actions.Children.Add(Rise(create,240));actions.Children.Add(Rise(play,280));actions.Children.Add(Rise(open,320));actions.Children.Add(Rise(browse,360));actions.Children.Add(Rise(maps,400));stack.Children.Add(actions);rail.Children.Add(stack);
   var foot=Label("Offline  ·  local files only  ·  "+AppVersion.Text,9,DimB,0.24);foot.Margin=new(48,0,0,30);foot.VerticalAlignment=VerticalAlignment.Bottom;foot.HorizontalAlignment=HorizontalAlignment.Left;rail.Children.Add(foot);
   root.Children.Add(rail);
   var divider=new Rectangle{Fill=LineB};Grid.SetColumn(divider,1);root.Children.Add(divider);
@@ -473,6 +476,7 @@ sealed class LoaderWindow : Window
   var demoHeader=Section("02","Demos",out demoCount);demoHeader.Margin=new(0,20,0,18);content.Children.Add(Rise(demoHeader,200,8));
   demoFolderStatus=Txt(discoveryStatus,12,DimB,null,double.PositiveInfinity,true);demoFolderStatus.Margin=new(0,-8,0,14);content.Children.Add(demoFolderStatus);
   demoList=new StackPanel();content.Children.Add(demoList);FillDemos(null);
+  homeTakesHost=new Border{Margin=new(0,20,0,0)};content.Children.Add(homeTakesHost);LoadTakes(homeTakesHost,true);
   var scroll=new ScrollViewer{Content=content,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Background=ContentB,Focusable=false};
   Grid.SetColumn(scroll,2);root.Children.Add(scroll);
   return root;
@@ -689,7 +693,12 @@ sealed class LoaderWindow : Window
    var why=new DockPanel{Margin=new(0,12,0,0)};var g=Glyph("\uE7BA",12,MutedB);g.Margin=new(0,2,9,0);g.VerticalAlignment=VerticalAlignment.Top;why.Children.Add(g);
    why.Children.Add(Txt(demo.UnsupportedReason??"This demo cannot be loaded by this build.",12.5,MutedB,null,double.PositiveInfinity,true));middle.Children.Add(why);
   }
-  if(ok&&demo.PreparationState==ReplayPreparationState.Ready){var note=Txt("Movement and shots are ready. Native abilities, death animations and game audio need further preparation.",12.5,MutedB,null,double.PositiveInfinity,true);note.Margin=new(0,10,0,0);middle.Children.Add(note);}
+  if(ok&&demo.Layers.Count>0)
+  {
+   var layers=new WrapPanel{Margin=new(0,12,0,0)};
+   foreach(var (label,present) in demo.Layers){var mark=new StackPanel{Orientation=Orientation.Horizontal,Margin=new(0,0,18,4),ToolTip=present?null:"Not recorded or not prepared for this replay"};var g=Glyph(present?"\uE73E":"\uE738",10,present?AccentB:DimB);g.Margin=new(0,1,7,0);mark.Children.Add(g);mark.Children.Add(Txt(label,12,present?MutedB:DimB));layers.Children.Add(mark);}
+   middle.Children.Add(layers);
+  }
   grid.Children.Add(middle);
   var right=new StackPanel{HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Top};Grid.SetColumn(right,2);grid.Children.Add(right);
   var badgeText=Label(badgeOverride??(demo.InspectionPending?"Checking":ok?"Ready":demo.PreparationState is { } state?AutomaticReplayImport.Badge(state):"Not supported yet"),8.5,ok?AccentB:MutedB,0.24);

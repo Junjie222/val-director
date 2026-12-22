@@ -52,19 +52,21 @@ static class SourceTakeSession
   throw new InvalidDataException("The original .take.json is missing or changed. Keep the recorded take beside the Director project.");
  }
 
- static MapPack? ReadPack(string manifest)
+ // The map library Strafe Studio and this app share.
+ internal static string SharedMapFolder {get;set;}=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"Valorant-Source","maps");
+ internal static MapPack? ReadPack(string manifest)
  {
   try{return File.Exists(manifest)?ReplayPacks.ReadMap(manifest):null;}
   catch(Exception e)when(e is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or KeyNotFoundException or FormatException or InvalidOperationException){return null;}
  }
- // The installed map a fresh take was recorded on. Takes name the exact scene; the oldest ones only name the map.
  internal static string MapLabel(string mapId)=>string.Join(' ',mapId["local-".Length..].Split('-',StringSplitOptions.RemoveEmptyEntries).Select(w=>char.ToUpperInvariant(w[0])+w[1..]));
+ // The installed map a fresh take was recorded on. Takes name the exact scene; the oldest ones only name the map.
  internal static MapPack FindMap(SourceTakeFile take)
  {
   var code=LegacyCode(take.MapId);
   bool Matches(MapPack map)=>!map.Placeholder&&(code is null||map.Codename==code)&&(take.SceneSha256 is null?code is not null:map.SceneSha256==take.SceneSha256)&&File.Exists(map.ScenePath);
   if(ReplayPacks.Maps.FirstOrDefault(Matches) is { } own)return own;
-  if(code is not null&&ReadPack(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"Valorant-Source","maps",code,"map-manifest.json")) is { } installed&&Matches(installed))return installed;
+  if(code is not null&&ReadPack(Path.Combine(SharedMapFolder,code,"map-manifest.json")) is { } installed&&Matches(installed))return installed;
   var known=code is null?null:ReplayPacks.Maps.FirstOrDefault(m=>m.Codename==code&&!m.Placeholder);
   throw new InvalidDataException(code is null?"This take was recorded on a map Valorant Director doesn't have.":known is not null?$"This take was recorded on another version of {known.Name}. Prepare that map again, or record a new take."
    :$"This take was recorded on {MapLabel(take.MapId)}. Prepare that map first.");
@@ -75,14 +77,14 @@ static class SourceTakeSession
   MapPack? ReadCandidate(string manifest)=>ReadPack(manifest) is { } candidate&&Matches(candidate)?candidate:null;
   // Check the installed Source library on ordinary Director launches as well as launches from Source.
   var documents=Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
-  var local=Path.Combine(documents,"Valorant-Source","maps",binding.MapCode,"map-manifest.json");
+  var local=Path.Combine(SharedMapFolder,binding.MapCode,"map-manifest.json");
   if(ReadCandidate(local) is { } installed)return installed;
   // Source also reads Director packs from local checkouts in Documents. This hint allows a
   // direct launch after Source exits. The map loader still verifies the complete GLB hash.
   if(binding.ManifestHint is {Length:>0 and <=1024} hint&&Path.IsPathFullyQualified(hint)&&
     Path.GetFullPath(hint).StartsWith(Path.TrimEndingDirectorySeparator(Path.GetFullPath(documents))+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)&&
     Path.GetFileName(hint).Equals("map-manifest.json",StringComparison.OrdinalIgnoreCase)&&ReadCandidate(hint) is { } hinted)return hinted;
-  var archive=Path.Combine(documents,"Valorant-Source","maps",".previous");
+  var archive=Path.Combine(SharedMapFolder,".previous");
   if(Directory.Exists(archive))
    foreach(var previous in new DirectoryInfo(archive).EnumerateDirectories(binding.MapCode+"-*"))
     if((previous.Attributes&FileAttributes.ReparsePoint)==0&&previous.Name[(binding.MapCode.Length+1)..].All(char.IsAsciiDigit)&&

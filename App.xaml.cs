@@ -188,6 +188,8 @@ public partial class App : Application
   {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await DofVerification.RunAsync(e.Args[1],e.Args.Length==3?e.Args[2]:null);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"dof-error.txt"),error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==2&&e.Args[0]=="--verify-preview-feedback")
   {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await PreviewFeedbackVerification.RunAsync(e.Args[1]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"preview-feedback-error.txt"),error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length==2&&e.Args[0]=="--capture-play")
+  {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await PlayYourselfVerification.CaptureAsync(e.Args[1]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"play-error.txt"),error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==2&&e.Args[0]=="--verify-demo-discovery")
   {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await DemoDiscoveryVerification.RunAsync(e.Args[1]);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"demo-discovery-error.txt"),error.ToString());Shutdown(1);}return;}
   if(e.Args.Length>=5&&e.Args[0]=="--capture-lit-artifacts")
@@ -490,8 +492,14 @@ public partial class App : Application
   if(studioLaunch)
   {
    // Crash safety and startup checks (CrashReporter, StartupChecks): off-screen runs skip both; MVM_CRASH_REPORTS_OFF=1 skips the reporter.
+   var file=e.Args.Length==1?Path.GetFullPath(e.Args[0]):null;
+   if(!NativePlacement.Offscreen)
+   {
+    if(SingleInstance.Claim(file) is not { } only){Shutdown(0);return;}
+    Exit+=(_,_)=>only.Dispose();only.Listen(path=>Dispatcher.BeginInvoke(()=>StudioStartup.OpenFromOutside(path)));PlayYourself.RegisterThisApp();
+   }
    CrashReporter.CrashDialog=ErrorDialog.ShowCrash;CrashReporter.Install(this);StartupChecks.Start(RenderSettings.OutputFolder);
-   await StudioStartup.RunAsync(this,e.Args.Length==1?e.Args[0]:null);return;
+   await StudioStartup.RunAsync(this,file);return;
   }
   if(e.Args.Length==0||(e.Args.Length==1&&string.Equals(Path.GetExtension(e.Args[0]),".vrf",StringComparison.OrdinalIgnoreCase))){await ReplayViewerLauncher.ShowAsync(e.Args.Length==1?e.Args[0]:ReplayViewerLauncher.BundledReplay);return;}
   if(e.Args.Length==1&&e.Args[0].EndsWith(".mvmshot.json",StringComparison.OrdinalIgnoreCase))

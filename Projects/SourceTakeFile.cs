@@ -38,6 +38,25 @@ sealed class SourceTakeFile
   if(stream.Length is <=0 or >MaxBytes)throw new InvalidDataException("This recording is empty or larger than 160 MB.");
   var bytes=new byte[stream.Length];stream.ReadExactly(bytes);return Parse(bytes);
  }
+ // Map and length only, for lists: walks the file without keeping any frame.
+ internal static (string MapId,double Seconds) Glance(string path)
+ {
+  byte[] bytes;using(var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)){if(stream.Length is <=0 or >MaxBytes)throw new InvalidDataException("This recording is empty or larger than 160 MB.");bytes=new byte[stream.Length];stream.ReadExactly(bytes);}
+  try
+  {
+   var text=bytes.AsSpan();if(text.StartsWith((ReadOnlySpan<byte>)[0xEF,0xBB,0xBF]))text=text[3..];
+   var reader=new Utf8JsonReader(text,new JsonReaderOptions{MaxDepth=32});var frames=0;var rate=0;string? map=null,format=null;reader.Read();
+   while(reader.Read()&&reader.TokenType==JsonTokenType.PropertyName)
+   {
+    var name=reader.GetString();reader.Read();
+    if(name=="frames"&&reader.TokenType==JsonTokenType.StartArray){while(reader.Read()&&reader.TokenType!=JsonTokenType.EndArray){reader.Skip();frames++;}}
+    else if(name=="tickRate"&&reader.TokenType==JsonTokenType.Number)rate=reader.GetInt32();else if(name=="mapId"&&reader.TokenType==JsonTokenType.String)map=reader.GetString();else if(name=="format"&&reader.TokenType==JsonTokenType.String)format=reader.GetString();
+    else reader.Skip();
+   }
+   return format==FormatId&&map is not null&&map.StartsWith("local-",StringComparison.Ordinal)&&map.Length>6&&rate is >=1 and <=MaxRate&&frames>1?(map,(frames-1d)/rate):throw Invalid("This file is not a recorded take.");
+  }
+  catch(Exception error)when(error is JsonException or FormatException or InvalidOperationException){throw new InvalidDataException("This recording is damaged or incomplete.",error);}
+ }
  internal static SourceTakeFile Parse(byte[] bytes)
  {
   try{return ParseCore(bytes);}
