@@ -22,7 +22,7 @@ $limit=if($env:MVM_MEMORY_LIMIT_BYTES){[long]$env:MVM_MEMORY_LIMIT_BYTES}else{13
 $floor=if($env:MVM_AVAILABLE_RAM_FLOOR){[long]$env:MVM_AVAILABLE_RAM_FLOOR}else{419430400}
 $diskFloor=if($env:MVM_FREE_DISK_FLOOR){[long]$env:MVM_FREE_DISK_FLOOR}else{16106127360}
 $mutex=New-Object System.Threading.Mutex($false,'Global\MVM-Dolly-Pass-GPU')
-$held=$false; $proc=$null; $reason=$null; $low=$null; $scarce=$null; $peak=0; $minAvailable=[long]::MaxValue; $code=98; $started=Get-Date
+$held=$false; $proc=$null; $reason=$null; $low=$null; $scarce=$null; $peak=[long]0; $minAvailable=[long]::MaxValue; $code=98; $started=Get-Date
 try {
   # Other programs often need memory for a moment only. Wait for it instead of losing the work done before this job.
   $wait=if($env:MVM_WAIT_SECONDS){[int]$env:MVM_WAIT_SECONDS}else{900};$waited=Get-Date

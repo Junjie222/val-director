@@ -9,7 +9,7 @@
 //        optional --binding-owner-probe <explicit selector JSON> reads selected component reference contexts only.
 // Writes census.json (schema mapkit-census/1):
 //  Levels     the persistent level and every LevelStreaming reference (class, WorldAsset, transform, scalar flags) with
-//             export-class counts per level;
+//             export-class counts per level and whether the level is a lighting scenario (its light data then serves every level);
 //  Components every UStaticMeshComponent / ISM / HISM: owner actor + class + scalar flags, component scalar flags, mesh
 //             package (+ MeshBinding: package-store import or resolved-path fallback), override material packages, absolute UE transform (+4 basis points), per-instance local matrices
 //             (row-major UE FMatrix, as MatchedSceneDependencyProbe), LOD MapBuildDataIds (lightmap join key);
@@ -65,7 +65,7 @@ sealed class RefusedException(string message):Exception(message);
 
 static partial class Census
 {
- static readonly string[] Containers={"global.utoc","pakchunk0-WindowsClient.utoc","pakchunk1-WindowsClient.utoc","pakchunk10-WindowsClient.utoc"};
+ static readonly string[] Containers={"global.utoc","pakchunk0-WindowsClient.utoc","pakchunk1-WindowsClient.utoc","pakchunk2-WindowsClient.utoc","pakchunk10-WindowsClient.utoc"};
  const BindingFlags Any=BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic;
  static DefaultFileProvider Provider=null!;
  static readonly Dictionary<FIoContainerHeader,Dictionary<FPackageId,FPackageId[]>> StoreTables=new();
@@ -102,6 +102,17 @@ static partial class Census
    if(obj.IsPackageImport){var r=obj.AsPackageImportRef;if(r.ImportedPackageIndex<imports.Length&&Provider.FilesById.TryGetValue(imports[r.ImportedPackageIndex],out var file)){LastBindingKind="package-store";return file.Path;}}
   }
   LastBindingKind="resolved-path";try{return PackageOf(index.ResolvedObject?.GetPathName(),".uasset");}catch{return "unresolved:"+index.Name;}
+ }
+ // Navigation and AI data of a level takes gigabytes once read. An export that is neither a static mesh component nor a streamed
+ // level (nor the level itself) by the class of the game's code it derives from is counted by name only; one that cannot be told is read.
+ static readonly Dictionary<string,bool> CountedOnly=new(StringComparer.Ordinal);
+ static bool CountOnly(IPackage pkg,int index,out string type)
+ {
+  type=PackageExports.ClassName(pkg,index)??"";if(type.Length==0)return false;
+  var native=PackageExports.Native(pkg,index);var key=native?type:PackageExports.ClassPath(pkg,index);if(CountedOnly.TryGetValue(key,out var known))return known;
+  var name=native?type:PackageExports.NativeBase(pkg,index);var types=Provider.MappingsForGame?.Types;var count=name is not null&&types?.ContainsKey(name)==true;
+  for(var depth=0;count&&name is not null&&depth<64&&types!.TryGetValue(name,out var row);depth++,name=row.SuperType)count=name is not("StaticMeshComponent" or "LevelStreaming" or "Level");
+  return CountedOnly[key]=count;
  }
  static object? Scalar(FPropertyTagType? tag)
  {
@@ -206,10 +217,11 @@ static partial class Census
     if(!provider.TryGetGameFile(level,out var levelFile)||levelFile is not FIoStoreEntry io){levels.Add(new{Package=level,StreamingClass=streamingClass,StreamingOwner=streamingOwner,Parent=parent,Streaming=streamingInfo,Error="level package not in mounted containers"});continue;}
     try
     {
-     var imports=Imports(io);var pkg=provider.LoadPackage(levelFile);var types=new SortedDictionary<string,int>(StringComparer.Ordinal);int meshComponents=0,instances=0;
-     foreach(var obj in pkg.GetExports())
+     PackageExports.Trim();var imports=Imports(io);var pkg=provider.LoadPackage(levelFile);var types=new SortedDictionary<string,int>(StringComparer.Ordinal);int meshComponents=0,instances=0;var scenario=false;
+     for(var index=0;index<pkg.ExportMapLength;index++)
      {
-      var type=obj.ExportType;types[type]=types.GetValueOrDefault(type)+1;
+      if(CountOnly(pkg,index,out var native)){types[native]=types.GetValueOrDefault(native)+1;continue;}
+      var obj=PackageExports.Read(pkg,index);var type=obj.ExportType;types[type]=types.GetValueOrDefault(type)+1;if(type=="Level")scenario|=obj.GetOrDefault("bIsLightingScenario",false);
       if(obj is ULevelStreaming streaming)
       {
        var t=streaming.GetOrDefault("LevelTransform",FTransform.Identity);var world=streaming.WorldAsset?.ToString();var sub=PackageOf(world,".umap");
@@ -239,8 +251,8 @@ static partial class Census
       }
       catch(Exception e){components.Add(new{Level=level,Owner=c.Outer?.Name.Text,Component=c.Name,ComponentType=c.GetType().Name,Error=e.GetBaseException().Message});errors.Add(new{Level=level,Component=c.Name,Error=e.GetBaseException().Message});}
      }
-     levels.Add(new{Package=level,StreamingClass=streamingClass,StreamingOwner=streamingOwner,Parent=parent,Streaming=streamingInfo,Exports=types.Values.Sum(),ExportClasses=types,MeshComponents=meshComponents,Placements=instances,Seconds=Math.Round(levelWatch.Elapsed.TotalSeconds,2)});
-     Console.WriteLine($"level {li+1}/{queue.Count} {level}: {meshComponents} mesh components, {instances} placements");
+     levels.Add(new{Package=level,StreamingClass=streamingClass,StreamingOwner=streamingOwner,Parent=parent,Streaming=streamingInfo,Exports=types.Values.Sum(),ExportClasses=types,MeshComponents=meshComponents,Placements=instances,LightingScenario=scenario,Bytes=levelFile.Size,Seconds=Math.Round(levelWatch.Elapsed.TotalSeconds,2)});
+     Console.WriteLine($"level {li+1}/{queue.Count} {level}: {meshComponents} mesh components, {instances} placements ({levelFile.Size>>20} MB, {Environment.WorkingSet>>20} MB in use)");
     }
     catch(Exception e){levels.Add(new{Package=level,StreamingClass=streamingClass,StreamingOwner=streamingOwner,Parent=parent,Streaming=streamingInfo,Error=e.GetBaseException().Message});errors.Add(new{Level=level,Error=e.GetBaseException().Message});Console.WriteLine($"level {level} FAILED: {e.GetBaseException().Message}");}
    }
@@ -250,7 +262,7 @@ static partial class Census
     var n=0;
     foreach(var path in meshPaths)
     {
-     n++;
+     if(++n%16==0)PackageExports.Trim();
      try
      {
       if(!provider.TryGetGameFile(path,out var file)||file is not FIoStoreEntry io)throw new InvalidDataException("mesh package not in mounted containers");

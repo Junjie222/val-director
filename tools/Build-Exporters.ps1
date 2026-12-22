@@ -15,6 +15,8 @@ param(
 )
 $ErrorActionPreference='Stop'
 $pin='7afcbb323c9fd9445d5452856b18b1d732d2dccd';$aclPin='414689d5cff4286a7898487a46dc5e48005d38da';$rtmPin='d7982f2b2524feeb322f424b29cf43df30b5d5b7'
+$all='mapkit/AgentAssetExport','mapkit/MapCensus','mapkit/MapBuiltData','mapkit/MapEnv','mapkit/SceneCheck','mapkit/TexTool','mapkit/AtlasCheck','agentkit/CharacterAssetExport','animkit/AnimationAssetExport','mappings/Mappings'
+$Only=@($Only|ForEach-Object{$_ -split ','}|Where-Object{$_});$unknown=@($Only|Where-Object{$_ -notin @($all|Split-Path -Leaf)});if($unknown.Count){throw "Unknown tool: $($unknown -join ', ')"}
 $tools=$PSScriptRoot;$repo=Split-Path $tools -Parent;$recipe=Join-Path $tools 'dependencies'
 $out=[IO.Path]::GetFullPath($OutputDirectory);if(Test-Path -LiteralPath $out){throw 'The output folder must be new.'}
 $work=Join-Path $out 'work';$bundle=Join-Path $out 'dependencies'
@@ -34,7 +36,7 @@ function Checkout([string]$What,[string]$From,[string]$To,[string]$Commit)
  Run "Check out $What" 'git' @('-C',$To,'checkout','--detach',$Commit)
  if((& git -C $To rev-parse HEAD) -ne $Commit){throw "$What is not at the pinned commit."}
 }
-function Sources([string]$Root){@(@(Get-ChildItem -LiteralPath $Root -Recurse -File|Where-Object{$_.FullName -notmatch '[\\/](bin|obj)[\\/]' -and $_.Extension -in '.cs','.csproj','.config'}|Sort-Object FullName)+@(Get-Item -LiteralPath (Join-Path $tools 'mapkit/NativeSafety.cs'))|ForEach-Object{[ordered]@{path=$_.FullName.Substring($repo.Length+1).Replace('\','/');sha256=Sha $_.FullName}})}
+function Sources([string]$Root){@(@(Get-ChildItem -LiteralPath $Root -Recurse -File|Where-Object{$_.FullName -notmatch '[\\/](bin|obj)[\\/]' -and $_.Extension -in '.cs','.csproj','.config'}|Sort-Object FullName)+@(Get-ChildItem -LiteralPath (Join-Path $tools 'mapkit') -File -Filter *.cs)|ForEach-Object{[ordered]@{path=$_.FullName.Substring($repo.Length+1).Replace('\','/');sha256=Sha $_.FullName}})}
 $receipt=[ordered]@{schema='director-exporters-build-1';sdk=(& dotnet --version);dependencies=$null;exporters=@()}
 
 if($Dependencies)
@@ -103,9 +105,9 @@ $receipt.dependencies=[ordered]@{path='dependencies';sha256=Sha (Join-Path $bund
 # Only publish writes that into the program, and it reads the list of places from the environment: on the command line the ';' would end the value.
 $env:AppHostDotNetSearch='AppRelative;Global';$env:AppHostRelativeDotNet='../../dotnet'
 $common=@('-c','Release','--disable-build-servers','-m:1','--nologo','-v:minimal','-p:UseSharedCompilation=false','-p:DebugType=None','-p:DebugSymbols=false',"-p:MvmBundle=$bundle")+$sources
-foreach($project in 'mapkit/AgentAssetExport','mapkit/MapCensus','mapkit/MapBuiltData','mapkit/MapEnv','mapkit/SceneCheck','mapkit/TexTool','mapkit/AtlasCheck','agentkit/CharacterAssetExport','animkit/AnimationAssetExport','mappings/Mappings')
+foreach($project in $all)
 {
- $name=Split-Path $project -Leaf;if($Only -and $Only -notcontains $name){continue}
+ $name=Split-Path $project -Leaf;if($Only.Count -and $Only -notcontains $name){continue}
  $folder=Join-Path $tools $(if($name -eq 'Mappings'){'mappings'}else{$project});$target=Join-Path $out "exporters/$name"
  Run "Build $name" 'dotnet' (@('publish',(Join-Path $folder "$name.csproj"),'-o',$target)+$common)
  # Only the Windows x64 native files are used.

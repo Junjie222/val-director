@@ -109,6 +109,7 @@ class Sources:
         self.legacy_guid_fallback = legacy_guid_fallback
         self.mesh = {}          # id -> MeshBuildData entry (legacy comparison only)
         self.level_mesh = {}    # level package -> {id -> MeshBuildData}: UE resolves a component through its own level's registry
+        self.scenario = None    # the included lighting-scenario level: while one is loaded UE takes the light data of every level from its registry
         self.duplicates = []    # ids whose entries differ between registries (resolved per level; never through the union)
         self.textures = {}      # 'Pkg_BuiltData:Export' -> texture row (+ 'Level')
         self.registries = {}    # level package -> registry JSON path
@@ -127,8 +128,17 @@ class Sources:
                         self.duplicates.append(k)
                     self.mesh[k] = v
 
+        plan = Path(out) / 'plan' / 'levels.json'
+        scenarios = [l['package'] for l in (read_json(plan) if plan.exists() else []) if l.get('include') and l.get('lighting_scenario') and l['package'] in self.registries]
+        if len(scenarios) > 1:
+            raise SystemExit('more than one lighting scenario would be loaded: ' + ', '.join(scenarios))
+        self.scenario = scenarios[0] if scenarios else None
+
     def lookup(self, level, mesh_build_data_id):
-        """(entry, how): bind by owning level and GUID. Legacy comparison may use the old GUID-only union."""
+        """(entry, how): bind by owning level and GUID, or by the loaded lighting scenario. Legacy comparison may use the old GUID-only union."""
+        if self.scenario:
+            entry = self.level_mesh[self.scenario].get(mesh_build_data_id)
+            return entry, 'lighting scenario registry' if entry else 'not in the lighting scenario registry'
         own = self.level_mesh.get(level)
         if own is not None and mesh_build_data_id in own:
             return own[mesh_build_data_id], 'own level registry'
