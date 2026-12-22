@@ -39,7 +39,7 @@ $files=@(Get-ChildItem -LiteralPath $published -Recurse -File|Where-Object {$_.E
  [ordered]@{path=[IO.Path]::GetRelativePath($published,$_.FullName).Replace('\','/');sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
 })
 $receipt=[ordered]@{
- schema='director-decoder-build-receipt-1';upstream_commit='400f7295964a7f6486378eac6decda3cefe42acb'
+ schema='director-decoder-build-receipt-1';upstream_commit='df428f6ca4ce050589f77ff0cbb545787440f341'
  self_contained=[bool]$SelfContained;runtime_identifier='win-x64';build_errors=0;source_files=$after;published_files=$files
  validation='source-built; replay and rendering acceptance not run by this build command'
 }

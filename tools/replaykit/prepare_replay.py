@@ -28,8 +28,8 @@ from build_stream_movement_state import validate_layer as validate_movement
 from build_stream_abilities_layer import validate_layer as validate_abilities, validate_presentation as validate_ability_presentation
 from prepare_match import (ABILITY_LAYER, ABILITY_LAYER_RECEIPT, ABILITY_PRESENTATION, ABILITY_PRESENTATION_FILES,
                            MOVEMENT_LAYER, MOVEMENT_RECEIPT, FXC_PREPARED_LAYER, FXC_RECEIPT, MIB, OUTPUT_LIMIT, PRODUCER_SCRIPTS,
-                           atomic_json, bounded, build_checkpoint, cache_write_lock, load, map_identity,
-                           need, prepared_recipe, recipe_digest, relative_file, sha, verify_desktop_sizes,
+                           atomic_json, bounded, build_checkpoint, cache_write_lock, decode_seconds, load, map_identity,
+                           need, output_limit, prepared_recipe, recipe_digest, relative_file, sha, stage_scale, verify_desktop_sizes,
                            verify_export, verify_prepared, verify_source)
 
 
@@ -803,13 +803,35 @@ def child_failure(stage,log):
     return ValueError(stage+': child failed; see '+str(log))
 
 
+# What Home shows while each stage runs.
+STAGE_LABELS = dict(metadata='Reading the replay header', decode='Reading the match', envelope='Reading rounds and kills',
+    build_match='Building player movement', validate_match='Checking player movement', build_weapon_state='Building weapons and shots',
+    build_recorded_effects='Building recorded effects', build_movement_state='Building jumps and crouches',
+    build_typed_abilities='Reading abilities', build_ability_layer='Building abilities', stage_pack='Finishing the match')
+
+
 class Runner:
     def __init__(self, work, callback):
         self.work, self.callback = work, callback
         self.stages = []
         self.process = None
         self.additional_output_bytes = 0
+        self.output_limit, self.scale, self.total_seconds = OUTPUT_LIMIT, 1.0, 600
         self.started = time.monotonic()
+
+    def follow(self, source_bytes):
+        """Size every limit for one replay instead of refusing long matches at a fixed deadline."""
+        self.output_limit, self.scale = output_limit(source_bytes), stage_scale(source_bytes)
+        self.total_seconds = 2*decode_seconds(source_bytes) + 1800*self.scale
+
+    def within_total(self):
+        need(time.monotonic()-self.started <= self.total_seconds, 'preparation exceeded its total time limit')
+
+    def decoded_percent(self, log):
+        with log.open('rb') as stream:
+            stream.seek(max(0, log.stat().st_size - 256))
+            found = re.findall(rb'(?m)^progress (\d{1,3})\r?$', stream.read())
+        return min(100, int(found[-1])) if found else None
 
     def stop(self):
         if self.process is not None and self.process.poll() is None:
@@ -820,9 +842,12 @@ class Runner:
             self.process.wait(timeout=5)
 
     def run(self, stage, command, timeout=120, memory=350*MIB):
-        self.callback(stage, 'Preparing replay: ' + stage.replace('_', ' '))
-        need(time.monotonic()-self.started<=600,'preparation exceeded600second total deadline')
-        need(available_memory()>=memory+128*MIB,'waiting_for_resources: '+stage+' needs process budget plus128MiB available RAM')
+        self.callback(stage, STAGE_LABELS.get(stage, 'Preparing replay: ' + stage.replace('_', ' ')))
+        self.within_total()
+        # The memory budget is a safety stop, not the expected use, so starting asks for less than the whole budget.
+        need(available_memory() >= min(memory, 512*MIB), 'waiting_for_resources: ' + stage + ' needs ' + str(min(memory, 512*MIB)//MIB) + ' MiB of free memory')
+        timeout *= self.scale if timeout < decode_seconds(0) else 1
+        low_since, shown = None, None
         log = self.work / (stage + '.log')
         env = dict(os.environ, TEMP=str(self.work / 'tmp'), TMP=str(self.work / 'tmp'), PYTHONDONTWRITEBYTECODE='1',
                    MVM_PREPARATION_APP_ROOT=str(getattr(self, 'app_root', self.work)))
@@ -835,11 +860,16 @@ class Runner:
                 while self.process.poll() is None:
                     peak = max(peak, working_set(self.process.pid))
                     need(peak <= memory, stage + ': working-set budget exceeded')
-                    need(available_memory()>=400*MIB,'waiting_for_resources: host available RAM below400MiB')
+                    # Other programs come and go; stop only when the PC stays short of memory.
+                    low_since = None if available_memory() >= 160*MIB else low_since or time.monotonic()
+                    need(low_since is None or time.monotonic()-low_since < 20, 'waiting_for_resources: this PC is almost out of memory')
                     need(time.monotonic()-started <= timeout, stage + ': elapsed-time budget exceeded')
-                    need(time.monotonic()-self.started<=600,'preparation exceeded600second total deadline')
-                    need(self.additional_output_bytes+sum(p.stat().st_size for p in self.work.rglob('*') if p.is_file()) <= OUTPUT_LIMIT,
-                         'attempt output exceeds 1 GiB')
+                    self.within_total()
+                    need(self.additional_output_bytes+sum(p.stat().st_size for p in self.work.rglob('*') if p.is_file()) <= self.output_limit,
+                         'attempt output exceeds its size limit')
+                    if stage == 'decode' and (percent := self.decoded_percent(log)) is not None and percent != shown:
+                        shown = percent
+                        self.callback(stage, 'Reading the match: ' + str(percent) + '%')
                     time.sleep(.2)
                 code = self.process.returncode
                 # Recheck after exit: a short final burst can finish between polls.
@@ -847,8 +877,8 @@ class Runner:
                     peak=max(peak,working_set(self.process.pid,int(self.process._handle)))
                 need(peak<=memory,stage+': working-set budget exceeded')
                 need(time.monotonic()-started<=timeout,stage+': elapsed-time budget exceeded')
-                need(self.additional_output_bytes+sum(p.stat().st_size for p in self.work.rglob('*') if p.is_file())<=OUTPUT_LIMIT,
-                     'attempt output exceeds 1 GiB')
+                need(self.additional_output_bytes+sum(p.stat().st_size for p in self.work.rglob('*') if p.is_file())<=self.output_limit,
+                     'attempt output exceeds its size limit')
             except BaseException:
                 self.stop()
                 raise
@@ -915,6 +945,8 @@ def prepare(request, tools_path, status_path, result_path):
         atomic_json(status_path, dict(schema='mvm-replay-preparation-status-1', stage=stage, message=message))
     runner = Runner(work, status)
     runner.app_root = root
+    if type(request['source_bytes']) is int and request['source_bytes'] > 0:
+        runner.follow(request['source_bytes'])
     previous = {}
     def cancelled(signum, frame):
         raise KeyboardInterrupt('preparation cancelled')

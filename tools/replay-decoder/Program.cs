@@ -13,7 +13,8 @@ using Replay.Valorant.Events.Movement;
 if (args.Length == 0 || args[0] is "--help" or "-h")
 {
     Console.WriteLine("BoundedReplayDecoder metadata|export <replay.vrf> <new-output-directory> [default]");
-    Console.WriteLine("Limits: 800 MiB working set, 120 s elapsed, 1 GiB output (8 MiB reserved for manifests/audit), 256 MiB input.");
+    Console.WriteLine("Limits scale with the replay: 800 MiB + 2x input working set, 10 min + 30 s per MiB elapsed, 1 GiB or 24x input output (8 MiB reserved for manifests/audit), 1 GiB input.");
+    Console.WriteLine("Export prints \"progress <0-100>\" lines while it reads the replay timeline.");
     Console.WriteLine("Export streams schema-9 events.ndjson.gz + movement.ndjson.gz (gzip Fastest); manifest.json is committed only after a completed parse.");
     return 0;
 }
@@ -69,7 +70,7 @@ void Outcome(string status, string? reason, object? detail = null)
             partial = mode == "export" && status != "completed", traversal_completed = status == "completed",
             source_file = Path.GetFileName(source), source_sha256 = sourceHash, source_size_bytes = sourceBytes,
             started_utc = started, elapsed_ms = watch.ElapsedMilliseconds,
-            limits = new { working_set_bytes = BudgetGuard.MemoryLimit, elapsed_ms = BudgetGuard.TimeLimitMs, output_bytes = BudgetGuard.DiskLimit, source_bytes = BudgetGuard.InputLimit },
+            limits = new { working_set_bytes = budget?.MemoryLimit, elapsed_ms = budget?.TimeLimitMs, output_bytes = budget?.DiskLimit, source_bytes = BudgetGuard.InputLimit },
             peak_observed_working_set_bytes = budget?.PeakWorkingSet ?? Environment.WorkingSet,
             compressed_output_bytes = budget?.OutputBytes ?? 0,
             counts = sink is null ? null : new { events = sink.Statistics.EventCount, movement = sink.Statistics.MovementCount },
@@ -83,18 +84,19 @@ void Outcome(string status, string? reason, object? detail = null)
     }
 }
 
-using var limits = new BudgetGuard(watch, () => { Outcome("aborted", budget?.FailureReason ?? "budget_watchdog"); Environment.Exit(124); });
+using var limits = new BudgetGuard(sourceBytes, watch, () => { Outcome("aborted", budget?.FailureReason ?? "budget_watchdog"); Environment.Exit(124); });
 budget = limits;
 BudgetGuard.Active = limits;
 try
 {
     if (sourceBytes > BudgetGuard.InputLimit) throw new BudgetExceededException("input_size_budget");
     limits.Check();
-    using var input = File.OpenRead(source);
-    sourceHash = Convert.ToHexString(SHA256.HashData(input)).ToLowerInvariant();
-    input.Position = 0;
+    // One shared copy of the replay: the header pass and the full traversal read the same buffer.
+    var bytes = File.ReadAllBytes(source);
+    if (bytes.LongLength != sourceBytes) throw new InvalidDataException("Replay source changed while it was read.");
+    sourceHash = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
     limits.Check();
-    using var archive = new FBinaryArchive(input);
+    using var archive = new FBinaryArchive((ReadOnlyMemory<byte>)bytes);
     limits.Check();
     if (mode == "metadata")
     {
@@ -132,7 +134,10 @@ try
         try
         {
             var selected = ExportOptions.Create(source, output, profile);
-            var events = new ValorantEventEnricher(new BoundedSink(sink, limits));
+            uint durationMs;
+            using (var header = new FBinaryArchive((ReadOnlyMemory<byte>)bytes))
+                durationMs = (uint)Math.Max(0, new ValorantReplayReader(loggerFactory: NullLoggerFactory.Instance).ReadMetadata(header).ReplayInfo.LengthInMs);
+            var events = new ValorantEventEnricher(new BoundedSink(sink, limits, durationMs));
             var reader = new ValorantReplayReader(NullLoggerFactory.Instance, events, selected.ParseProfile, SwiftplayCharacterStateDescriptor.CreateCatalog());
             result = reader.Read(archive);
             events.Complete();
@@ -162,20 +167,31 @@ catch (Exception exception)
 }
 finally { BudgetGuard.Active = null; }
 
-internal sealed class BoundedSink(ReplayExportSink inner, BudgetGuard budget) : IReplayEventSink, IRemoteCharacterMovementSink
+internal sealed class BoundedSink(ReplayExportSink inner, BudgetGuard budget, uint durationMs) : IReplayEventSink, IRemoteCharacterMovementSink
 {
-    public void Emit(ReplayEvent value) { budget.CheckFast(); inner.Emit(value); }
-    public void EmitRemoteCharacterMovement(RemoteCharacterMovementReceived value) { budget.CheckFast(); inner.EmitRemoteCharacterMovement(value); }
+    private int _percent = -1;
+    public void Emit(ReplayEvent value) { budget.CheckFast(); Report(value.TimeSeconds); inner.Emit(value); }
+    public void EmitRemoteCharacterMovement(RemoteCharacterMovementReceived value) { budget.CheckFast(); Report(value.TimeSeconds); inner.EmitRemoteCharacterMovement(value); }
+    private void Report(float timeSeconds)
+    {
+        if (durationMs == 0 || !float.IsFinite(timeSeconds)) return;
+        var percent = (int)Math.Clamp(timeSeconds * 100_000d / durationMs, 0, 100);
+        if (percent <= _percent) return;
+        _percent = percent;
+        Console.WriteLine($"progress {percent}");
+    }
 }
 
 internal sealed class BudgetExceededException(string reason) : Exception(reason);
 
 internal sealed class BudgetGuard : IDisposable
 {
-    internal const long MemoryLimit = 800L * 1024 * 1024;
-    internal const long DiskLimit = 1024L * 1024 * 1024;
-    internal const long InputLimit = 256L * 1024 * 1024;
-    internal const long TimeLimitMs = 120_000;
+    // A fixed deadline refused ordinary long matches on slower PCs, so every limit follows the replay size.
+    // tools/replaykit/prepare_match.py keeps the same formulas for the worker's own checks.
+    internal const long InputLimit = 1024L * 1024 * 1024;
+    internal long MemoryLimit { get; }
+    internal long DiskLimit { get; }
+    internal long TimeLimitMs { get; }
     private const long AuditReserve = 8L * 1024 * 1024;
     internal static BudgetGuard? Active;
     private readonly Stopwatch _watch;
@@ -189,8 +205,11 @@ internal sealed class BudgetGuard : IDisposable
     internal string? FailureReason => Volatile.Read(ref _failure);
     internal long OutputBytes => Interlocked.Read(ref _outputBytes);
     internal long PeakWorkingSet => Interlocked.Read(ref _peakWorkingSet);
-    internal BudgetGuard(Stopwatch watch, Action hardStop)
+    internal BudgetGuard(long sourceBytes, Stopwatch watch, Action hardStop)
     {
+        MemoryLimit = (800L << 20) + 2 * sourceBytes;
+        DiskLimit = Math.Max(1L << 30, 24 * sourceBytes);
+        TimeLimitMs = 600_000 + 30_000 * ((sourceBytes + (1 << 20) - 1) >> 20);
         _watch = watch; _hardStop = hardStop;
         _timer = new Timer(_ => Watchdog(), null, 250, 250);
     }

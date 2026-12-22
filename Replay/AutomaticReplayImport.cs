@@ -248,7 +248,7 @@ static class AutomaticReplayImport
   {
    var workspace=PreparationStorage.ResolveRoot(AppContext.BaseDirectory);
    if(HostMemory.Read() is not { } memory)return new(false,"Waiting for an available-memory reading.");
-   if(memory.Available<1200UL*1024*1024)return new(false,"Waiting for more free memory. Preparation resumes automatically.");
+   if(memory.Available<800UL*1024*1024)return new(false,"Waiting for more free memory. Preparation resumes automatically.");
    var disk=new DriveInfo(Path.GetPathRoot(workspace)!);
    if(disk.AvailableFreeSpace<3L*1024*1024*1024)return new(false,"Preparation needs at least 3 GB of free disk space.");
    return new(true);

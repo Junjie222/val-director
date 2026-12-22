@@ -23,15 +23,15 @@
       "ValorantReplayParser": {
         "type": "Project",
         "dependencies": {
-          "ValorantReplayParser.Models": "[0.1.0-alpha.2, )",
-          "ValorantReplayParser.Unreal": "[0.1.0-alpha.2, )"
+          "ValorantReplayParser.Models": "[0.1.0-alpha.3, )",
+          "ValorantReplayParser.Unreal": "[0.1.0-alpha.3, )"
         }
       },
       "ValorantReplayParser.Encoding": {
         "type": "Project",
         "dependencies": {
           "OozSharp": "[3.0.1, )",
-          "ValorantReplayParser.Models": "[0.1.0-alpha.2, )"
+          "ValorantReplayParser.Models": "[0.1.0-alpha.3, )"
         }
       },
       "ValorantReplayParser.Models": {
@@ -41,8 +41,8 @@
         "type": "Project",
         "dependencies": {
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.0, )",
-          "ValorantReplayParser.Encoding": "[0.1.0-alpha.2, )",
-          "ValorantReplayParser.Models": "[0.1.0-alpha.2, )"
+          "ValorantReplayParser.Encoding": "[0.1.0-alpha.3, )",
+          "ValorantReplayParser.Models": "[0.1.0-alpha.3, )"
         }
       }
     },

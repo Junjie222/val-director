@@ -134,7 +134,7 @@ The replay preparation decoder is built from source in this repository. It is a 
 
 | Component | Version | Licence | Copyright | Project |
 | --- | --- | --- | --- | --- |
-| ValorantReplayParser (vendored source under `tools/replay-decoder/vendor/ValorantReplayParser`, with the patch in `tools/replay-decoder/patches`) | commit `400f7295964a7f6486378eac6decda3cefe42acb` | MIT | Copyright (c) 2026 Michel Giehl | https://github.com/michel-giehl/ValorantReplayParser |
+| ValorantReplayParser (vendored source under `tools/replay-decoder/vendor/ValorantReplayParser`, with the patch in `tools/replay-decoder/patches`) | commit `df428f6ca4ce050589f77ff0cbb545787440f341` | MIT | Copyright (c) 2026 Michel Giehl | https://github.com/michel-giehl/ValorantReplayParser |
 | vrfkit (payload transforms ported inside ValorantReplayParser) | v0.2.0, commit `b85e7f954bfe6d315f7a2a1b0d44713bc3d2519f` | MIT | Copyright (c) 2026 vrfkit contributors | https://github.com/yakisoba0728/vrfkit |
 | ValCoach (one payload transform ported inside ValorantReplayParser) | commit `62708dc31d5beac89c588a04502303eade77fbe6` | MIT | Copyright (c) 2026 ValCoach contributors | https://github.com/STarRyx727/ValCoach |
 | OozSharp (NuGet) | 3.0.1 | MIT | Copyright (c) 2020-2026 Shiqan | https://www.nuget.org/packages/OozSharp |

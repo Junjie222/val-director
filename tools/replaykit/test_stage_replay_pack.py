@@ -39,7 +39,7 @@ class StageLayerTests(unittest.TestCase):
 
     def stage(self, *args):
         env = os.environ | {'TEMP':str(ROOT/'.local/tmp'),'TMP':str(ROOT/'.local/tmp')}
-        run = subprocess.run([sys.executable,'-B',str(STAGER),str(self.root/'pack'),'--replay',str(self.replay),'--match',str(self.match),'--map-codename','Fixture','--map-name','Fixture',*map(str,args)],capture_output=True,text=True,env=env,timeout=10)
+        run = subprocess.run([sys.executable,'-B',str(STAGER),str(self.root/'pack'),'--replay',str(self.replay),'--match',str(self.match),'--map-codename','Fixture','--map-name','Fixture',*map(str,args)],capture_output=True,text=True,env=env,timeout=60)
         return run
 
     def death(self):

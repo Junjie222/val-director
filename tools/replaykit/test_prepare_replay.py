@@ -27,6 +27,10 @@ class PreparationTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix='prepare-test-', dir=TEMP)
         self.root = Path(self.temp.name)
         self.addCleanup(self.temp.cleanup)
+        # The host's free memory is not under test; a busy PC must not change these results.
+        memory = patch.object(self.worker, 'available_memory', return_value=1 << 34)
+        memory.start()
+        self.addCleanup(memory.stop)
         self.source = self.root / 'source.vrf'
         self.source.write_bytes(b'owned replay fixture')
         self.request = dict(source_file=str(self.source), source_sha256=self.worker.sha(self.source),
@@ -430,6 +434,10 @@ class PipelineTests(unittest.TestCase):
     def setUp(self):
         import prepare_replay
         self.worker = prepare_replay
+        # The host's free memory is not under test; a busy PC must not change these results.
+        memory = patch.object(self.worker, 'available_memory', return_value=1 << 34)
+        memory.start()
+        self.addCleanup(memory.stop)
         self.fixture = match_fixture.PhaseControllerTests()
         self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)

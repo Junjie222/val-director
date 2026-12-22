@@ -1,6 +1,6 @@
 {
   "upstream": "https://github.com/michel-giehl/ValorantReplayParser",
-  "revision": "400f7295964a7f6486378eac6decda3cefe42acb",
+  "revision": "df428f6ca4ce050589f77ff0cbb545787440f341",
   "patch": "patches/record-effect-container-packages.patch",
   "modifications": [
     "Recorded effect canonical package paths",
@@ -8,7 +8,7 @@
   ],
   "files": [
     {
-      "sha256": "d4e40aeac16a7c7a3a574dc4ecc6561900196afbfb4d0a7c6cacb4b8e5dffede",
+      "sha256": "c0d8afdaf608cdea35bd6a361fdcac67939fc7c1823b46d59ddeb168a079f9d8",
       "path": "vendor/ValorantReplayParser/Directory.Build.props"
     },
     {
@@ -16,7 +16,7 @@
       "path": "vendor/ValorantReplayParser/LICENSE"
     },
     {
-      "sha256": "995766e622f014049601ed09ebb4ca7c785f2ec3980ed182a1769290c5075b83",
+      "sha256": "da30b7be0cfde487e7133f9394d6e1fe13c7dfb599be8e030a0823f78d3ada3d",
       "path": "vendor/ValorantReplayParser/README.md"
     },
     {
@@ -24,7 +24,7 @@
       "path": "vendor/ValorantReplayParser/THIRD-PARTY-NOTICES.md"
     },
     {
-      "sha256": "5692d6268849c180b60966e4ed3b94ac5aba57a30602976527040b32e5f30c38",
+      "sha256": "febc42bb3d7d3bb6c12c8c006baa74335ea04c23cc309157749759996fdd58ab",
       "path": "vendor/ValorantReplayParser/build/LibraryPackage.props"
     },
     {
@@ -84,7 +84,7 @@
       "path": "vendor/ValorantReplayParser/src/Replay.Encoding/Compression/OodleDecompressionException.cs"
     },
     {
-      "sha256": "65d66d9be719add406f50504db5ab3aa93cc9c5130b17db7ee29f7f597aad867",
+      "sha256": "b2707a166b53c39923ea4c8515ee8919f62491ff523c234b0bdb892e839b2828",
       "path": "vendor/ValorantReplayParser/src/Replay.Encoding/Compression/OozSharpOodleDecompressor.cs"
     },
     {
@@ -96,7 +96,7 @@
       "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/IPayloadTransform.cs"
     },
     {
-      "sha256": "2258aef2bab8cafc5a47228e54c8e5ba9cf1dcd6078a1e2caf653e6a43e45212",
+      "sha256": "b68b4753deb26f25f8a1cb3c24aed1e56fad93bcc14804984b822da2045ce6ba",
       "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/PayloadTransformRegistry.cs"
     },
     {
@@ -218,6 +218,18 @@
     {
       "sha256": "ea391c379c6b637df8cd5fbfb6db6c77314f530f2c5ec488e61b2a12acd1d6b8",
       "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/VersionedTransforms/ValorantSeededTransformChina13_09.cs"
+    },
+    {
+      "sha256": "0a85996654be501d99d9d70054ff5b0946192416e7e7d4bea1e3be9b6adde0f9",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/VersionedTransforms/ValorantSeededTransform13_10.cs"
+    },
+    {
+      "sha256": "eee007e92523ea75d950de3d98e3cbf87e07b99028f1321a1e494bc416376c1f",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/VersionedTransforms/ValorantSeededTransform13_11.cs"
+    },
+    {
+      "sha256": "23595bda1014e1071437477fa34f76cf0862c75254a61dace66f83087b26ca7e",
+      "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/VersionedTransforms/ValorantSeededTransformChina13_11.cs"
     },
     {
       "sha256": "cd97f644c24bb2cd8c96d92c519036a65133ab22cafc294d07b527626ad20e84",
@@ -500,7 +512,7 @@
       "path": "vendor/ValorantReplayParser/src/Replay.Models/Unreal/FVector.cs"
     },
     {
-      "sha256": "a5ebff7de11bdea984b0663d6bc9c952f2415ed39f02f2b03435009b2c899935",
+      "sha256": "77d0d4a4185e5151b197014f644ec5e4b3e7c8b5acec5c6e73ecf72658fd687c",
       "path": "vendor/ValorantReplayParser/src/Replay.Unreal/packages.lock.json"
     },
     {
@@ -848,7 +860,7 @@
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/ConsumerEventSink.cs"
     },
     {
-      "sha256": "47fd922fe577edeab524b7529c5ebcb66f11da59051c365de244b23b7fc1f9ef",
+      "sha256": "410fb0c48db09aabc2acb46d73f6bc60b5566c010f52c9952aed7ac4a6769e04",
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/packages.lock.json"
     },
     {
@@ -872,7 +884,7 @@
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/ValorantReplayReadResult.cs"
     },
     {
-      "sha256": "68b946d76d3cb82c3340b210982d0aa64f2e6514b7bc9ccd39447d90c56d2bdd",
+      "sha256": "916b8223358ed11d17b2fd891a705d14a8b810e473f5cf82cee5ed54314ab68e",
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Combat/DamageableComponentClassNetCacheDescriptor.cs"
     },
     {
@@ -884,7 +896,7 @@
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Combat/DamageLifeChangeEvent.cs"
     },
     {
-      "sha256": "ab61078ef7ff5d1fa75dce99afb7445199ad7c6cf33931405e7edfe30080eb9e",
+      "sha256": "bbe27c6c9fd923ce81790f1003ba97ea48c40796d8536e97e03938e6e8b16152",
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Combat/DamageParameters.cs"
     },
     {
@@ -900,11 +912,11 @@
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Combat/LifeChangeRpcParameters.cs"
     },
     {
-      "sha256": "fa520e78dd44c96940103cf96005b3de71ccf60621a86da588d526491f60a719",
+      "sha256": "ef577bb47f7777fd5d00c943eccb809b0e63711b17fa50a66a66badb5c1f462e",
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Combat/MulticastNotifyDamageBaseParameters.cs"
     },
     {
-      "sha256": "282103048a7a4f9b2d0acda186b94a41a00456cb6acdd8eefaceedeca73480a5",
+      "sha256": "1a6bba4c5aaf7c63db0acc53e460f6202684d0da919457c0dbe7c8563ec6b574",
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Combat/MulticastNotifyDamagePointParameters.cs"
     },
     {
@@ -912,7 +924,7 @@
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Combat/MulticastNotifyKilledEnemyParameters.cs"
     },
     {
-      "sha256": "61d0b8c16057eb316e269db9f157ef97ea6e5c08b223e9f758397108983a60fb",
+      "sha256": "94758e8a5261151bec3b3e4699b86167fbcb261c6058d21c0f4e75f989f44d17",
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Combat/PointDamageParameters.cs"
     },
     {
@@ -1568,11 +1580,11 @@
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/AttachedDamageSectionComponentDescriptor.cs"
     },
     {
-      "sha256": "9db8fca1392ebf43c756173ddcdf76f313b001da91b40a8ae78337e20e0b8ecc",
+      "sha256": "f94e1c738913fc00f64724957e133c0ce5cc6969ad9adbff66a0820910df8d75",
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/BombCombatReportComponentDescriptor.cs"
     },
     {
-      "sha256": "f3d8f693b0be8765eb9b54f1cf4110a0bc6d45f287d386e80521303789f2d6d0",
+      "sha256": "84da5e37aebbe56189fe7b3089f4707fccc94710aadb2ef8058c5e8c10bb6a99",
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/BombGameStateClassNetCacheDescriptor.cs"
     },
     {
@@ -1600,7 +1612,7 @@
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/CombatResourceDescriptors.cs"
     },
     {
-      "sha256": "956393ca3721eef5bf04afc4e9ff08ce6b3197b64c68893b5e96e128459ef149",
+      "sha256": "2dfa24e5e8aefae6945d125a41b84e7de5af9b9d3a4a0484d50f9e162a60869f",
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/CombatRoundReports.cs"
     },
     {
@@ -1644,11 +1656,11 @@
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/MulticastReceivePlayerResurrectEventParameters.cs"
     },
     {
-      "sha256": "07479a12c45a85567c9004f7ef6b6dcfe166d630c00fc86dbcdb3ed4c55be64b",
+      "sha256": "4ab85cfb9e92f77028720a0f3b8f5f3f90c62a3f4522d062f6f78cce5f43d1c8",
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/MulticastReceivePlayerTemporaryDeathEventBaseParameters.cs"
     },
     {
-      "sha256": "0ef52bdf25926c0891f7324f26ddf238cb24f6a9ef634968350e9f990e4e129c",
+      "sha256": "7cc9fc70a510061cf134e81150e48e95fc1648d5c790271487025d28fca35343",
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/GameState/MulticastReceivePlayerTemporaryDeathEventPointParameters.cs"
     },
     {
@@ -1728,7 +1740,7 @@
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Inventory/PurchasedItemComponentDescriptor.cs"
     },
     {
-      "sha256": "de61ee4cb6f69709b7e3fa5c895929a001a34d790552f57f4bbdeeeae0da291c",
+      "sha256": "9fa7c9a6a2e4d03d720950b17538927fda7d93fadb1f7341271bb971b2e70a45",
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/MapDoors/MapDoorDescriptors.cs"
     },
     {
@@ -1768,7 +1780,7 @@
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant/Walls/Descriptors/WallDescriptors.cs"
     },
     {
-      "sha256": "61f72922122ace86be9458c5c712574cfeac2d20e8632804895bedf95bf8fec4",
+      "sha256": "2fb128e059f893f2a9617b8d7670d1bf5ae90c35d5ae256aad868047504ee802",
       "path": "vendor/ValorantReplayParser/src/Replay.Valorant.Events/packages.lock.json"
     },
     {

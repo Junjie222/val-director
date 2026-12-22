@@ -22,7 +22,7 @@ from build_stream_recorded_effects import validate_layer as validate_recorded_ef
 
 MIB = 1 << 20
 OUTPUT_LIMIT = 1 << 30
-SOURCE_LIMIT = 256 * MIB
+SOURCE_LIMIT = 1 << 30
 DOTNET_EPOCH = 621355968000000000
 PREPARED_SCHEMA = 'mvm-replay-prepared-match-2'
 RECIPE_ABI = 'mvm-replay-prepared-recipe-4'
@@ -47,6 +47,25 @@ ABILITY_PRESENTATION_FILES = (ABILITY_PRESENTATION,
 def need(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+# A long match on a slow PC is still a valid match, so time, memory and disk follow the replay size.
+# tools/replay-decoder/Program.cs holds the same decoder formulas.
+def decode_seconds(source_bytes):
+    return 600 + 30*((source_bytes + MIB - 1)//MIB)
+
+
+def decode_memory(source_bytes):
+    return 800*MIB + 2*source_bytes
+
+
+def output_limit(source_bytes):
+    return max(OUTPUT_LIMIT, 24*source_bytes)
+
+
+def stage_scale(source_bytes):
+    """Multiplier for the reducers' own time limits; 1 up to a 16 MiB replay."""
+    return max(1.0, source_bytes/(16*MIB))*3
 
 
 def sha(path):
@@ -99,7 +118,7 @@ def relative_file(root, relative):
 def verify_source(request):
     path = Path(request['source_file'])
     before = path.stat()
-    need(0 < before.st_size <= SOURCE_LIMIT and before.st_size == request['source_bytes'], 'source changed or exceeds 256 MiB')
+    need(0 < before.st_size <= SOURCE_LIMIT and before.st_size == request['source_bytes'], 'source changed or exceeds 1 GiB')
     if request.get('source_modified_utc_ticks') is not None:
         need(before.st_mtime_ns // 100 + DOTNET_EPOCH == request['source_modified_utc_ticks'], 'source changed (modified time)')
     need(sha(path) == request['source_sha256'], 'source changed (SHA-256)')
@@ -420,8 +439,8 @@ def save_prepared(work, destination, codes, request, recipe):
                   'export/run-result.json': 'export/run-result.json', 'validation.json': 'validate_match.log'}
         size = sum(p.stat().st_size for source, _ in inputs for p in source.rglob('*') if p.is_file())
         size += sum((work/name).stat().st_size for name in copies.values())
-        need(size + sum(p.stat().st_size for p in work.rglob('*') if p.is_file()) <= OUTPUT_LIMIT,
-             'prepared match copy would exceed 1 GiB attempt output')
+        need(size + sum(p.stat().st_size for p in work.rglob('*') if p.is_file()) <= output_limit(request['source_bytes']),
+             'prepared match copy would exceed the attempt output limit')
         for source, target in inputs:
             shutil.copytree(source, target)
         for target, source in copies.items():
@@ -461,8 +480,10 @@ def build_checkpoint(runner, prepared, root, bundle, decoder, python, request, r
         return runner.run(stage, [python, '-B', '-E', '-S', '-X',
                                   'pycache_prefix=' + str(work/'tmp'), bundle/name, *arguments], timeout=timeout)
 
-    need(shutil.disk_usage(root).free >= OUTPUT_LIMIT + 128*MIB, 'waiting_for_resources: at least 1152 MiB free disk required')
-    runner.run('metadata', [decoder, 'metadata', request['source_file'], work/'metadata', 'default'], memory=800*MIB)
+    size = request['source_bytes']
+    disk = output_limit(size) + 128*MIB
+    need(shutil.disk_usage(root).free >= disk, 'waiting_for_resources: this replay needs ' + str(disk//MIB) + ' MiB of free disk space')
+    runner.run('metadata', [decoder, 'metadata', request['source_file'], work/'metadata', 'default'], memory=decode_memory(size))
     metadata=load(work/'metadata/metadata.json')
     need(metadata['source_sha256']==request['source_sha256'] and metadata['source_size_bytes']==request['source_bytes'],'metadata source identity mismatch')
     if metadata.get('full_parse_support_status')!='Supported':
@@ -471,7 +492,8 @@ def build_checkpoint(runner, prepared, root, bundle, decoder, python, request, r
         return None
     package, code = map_identity(metadata)
     result.update(map_codename=code, map_package=package, replay_build=metadata['replay_build'])
-    runner.run('decode',[decoder,'export',request['source_file'],work/'export','default'],memory=800*MIB)
+    runner.run('decode',[decoder,'export',request['source_file'],work/'export','default'],
+               timeout=decode_seconds(size),memory=decode_memory(size))
     exported = verify_export(work/'export', request)
     need(exported['replay_build'] == metadata['replay_build'], 'decoder replay build differs from header')
     verify_source(request)

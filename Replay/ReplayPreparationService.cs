@@ -53,7 +53,7 @@ sealed class ReplayPreparationService : IDisposable
  internal ReplayPreparationService(ReplayPreparationOptions options, IReplayPreparationWorker? worker = null)
  {
   this.options = options;
-  if (options.PollInterval <= TimeSpan.Zero || options.StableFor < TimeSpan.Zero || options.JobTimeout <= TimeSpan.Zero) throw new ArgumentException("Preparation intervals must be positive");
+  if (options.PollInterval <= TimeSpan.Zero || options.StableFor < TimeSpan.Zero || options.JobTimeout(1) <= TimeSpan.Zero) throw new ArgumentException("Preparation intervals must be positive");
   workspaceRoot = PreparationStorage.ResolveRoot(options.AppRoot, options.WorkspaceRoot);
   PreparationStorage.Disjoint(workspaceRoot, options.SourceFolder);
   var cacheRoot = PreparationStorage.Output(workspaceRoot, options.CacheRoot);
@@ -289,7 +289,7 @@ sealed class ReplayPreparationService : IDisposable
    PreparationStorage.EnsureDirectory(workspaceRoot, attempt);
    lock (sync) job.Entry.DetailsDirectory = attempt;
    request = Request(job, attempt);
-   using var deadline = CancellationTokenSource.CreateLinkedTokenSource(job.Cancel.Token); deadline.CancelAfter(options.JobTimeout);
+   using var deadline = CancellationTokenSource.CreateLinkedTokenSource(job.Cancel.Token); deadline.CancelAfter(options.JobTimeout(job.Stamp.Bytes));
    try { result = await worker.RunAsync(request, (stage, message) => { lock (sync) { if (!ReferenceEquals(active, job) || job.Cancel.IsCancellationRequested) return; job.Entry.Stage = Limit(stage); job.Entry.Message = Limit(message); } Notify(); }, deadline.Token).ConfigureAwait(false); }
    catch (OperationCanceledException) when (!job.Cancel.IsCancellationRequested) { throw new InvalidDataException("Preparation exceeded its time budget; Retry starts a new attempt"); }
    job.Cancel.Token.ThrowIfCancellationRequested();

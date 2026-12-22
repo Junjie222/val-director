@@ -3,7 +3,7 @@
 This is the source-built bounded offline decoder used by the preparation worker.
 It vendors the required parser library projects from
 `michel-giehl/ValorantReplayParser` at commit
-`400f7295964a7f6486378eac6decda3cefe42acb`, plus the recorded-effect package patch
+`df428f6ca4ce050589f77ff0cbb545787440f341`, plus the recorded-effect package patch
 in `patches/record-effect-container-packages.patch`. No prebuilt parser DLL
 folder is needed. The bounded wrapper and JSON stream exporters match the
 maintained preparation decoder; the wrapper's write boundary is now explicit.
@@ -36,8 +36,11 @@ BoundedReplayDecoder.exe metadata '<replay.vrf>' '<owned-output-root>/new-metada
 BoundedReplayDecoder.exe export '<replay.vrf>' '<owned-output-root>/new-export'
 ```
 
-Limits remain 256 MiB input, 800 MiB working set, 120 seconds elapsed and
-1 GiB output including an 8 MiB audit reserve. Completed traversal is not proof
+Limits follow the size of the replay: 800 MiB plus twice the input for the
+working set, 10 minutes plus 30 seconds per MiB elapsed, and 1 GiB or 24 times
+the input for output, including an 8 MiB audit reserve. Input is limited to
+1 GiB. While it exports, the decoder prints `progress <0-100>` lines from the
+replay timeline. Completed traversal is not proof
 of full gameplay semantics or rendering parity. Consumers must verify identity,
 completion, diagnostics, file pins and all layer-specific validation.
 

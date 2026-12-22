@@ -38,7 +38,9 @@ sealed class ReplayPreparationOptions
  internal string? InstalledPythonPath { get; init; }
  internal TimeSpan PollInterval { get; init; } = TimeSpan.FromSeconds(1);
  internal TimeSpan StableFor { get; init; } = TimeSpan.FromSeconds(2);
- internal TimeSpan JobTimeout { get; init; } = TimeSpan.FromMinutes(10);
+ // A long match on a slow PC is still valid. This outer limit stays above the worker's own total (Runner.follow in tools/replaykit/prepare_replay.py).
+ internal Func<long, TimeSpan> JobTimeout { get; init; } = bytes =>
+  TimeSpan.FromSeconds(2 * (600 + 30 * Math.Ceiling(bytes / 1048576d)) + 5400 * Math.Max(1, bytes / 16777216d) + 600);
  internal Func<ReplayPreparationInventory> InventoryProvider { get; init; } = () => new([], []);
  internal Func<ReplayPreparationResources> ResourceGate { get; init; } = () => new(true);
  // Host may recognize an already validated installed exact-SHA pack and avoid replacing richer manual layers.
