@@ -32,8 +32,13 @@ static class MapPreparationCommand
    else
    {
     Say($"{game.Folder} ({game.FoundBy}), {package}"); var options = MapPreparationWindow.Options(graphics, keep);
-    for (var end = DateTime.UtcNow + wait; !options.ResourceGate().Allowed && DateTime.UtcNow < end;) await Task.Delay(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
-    result = await new MapPreparationService(options).RunAsync(new(game.Folder, mappings, package, known.Name ?? package.Split('/')[^1]), p => Say(p.Message), CancellationToken.None).ConfigureAwait(false);
+    var end = DateTime.UtcNow + wait;
+    do
+    {
+     while (!options.ResourceGate().Allowed && DateTime.UtcNow < end) await Task.Delay(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+     result = await new MapPreparationService(options).RunAsync(new(game.Folder, mappings, package, known.Name ?? package.Split('/')[^1]), p => Say(p.Message), CancellationToken.None).ConfigureAwait(false);
+    }
+    while (result.Message == MapPreparationWindow.LowMemory && DateTime.UtcNow < end); // the memory was taken again before the run started
    }
   }
   catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or ArgumentException or FormatException or NotSupportedException) { result = new(false, error.Message, null, null); }

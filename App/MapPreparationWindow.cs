@@ -140,10 +140,11 @@ sealed class MapPreparationWindow : Window
    throw new InvalidDataException("The completed map did not pass Studio's exact native-build inventory checks. No map was installed.");
   return Task.CompletedTask;
  }
+ internal const string LowMemory = "Building a map needs at least 2 GB of free memory. Close other programs and try again.";
  static MapPreparationGate HostResources()
  {
   var replay = AutomaticReplayImport.Resources(); if (!replay.CanRun) return new(false, replay.Reason);
-  if (HostMemory.Read() is not { } memory || memory.Available < 2UL * 1024 * 1024 * 1024) return new(false, "Building a map needs at least 2 GB of free memory. Close other programs and try again.");
+  if (HostMemory.Read() is not { } memory || memory.Available < 2UL * 1024 * 1024 * 1024) return new(false, LowMemory);
   if (new DriveInfo(Path.GetPathRoot(PreparationStorage.ResolveRoot(AppContext.BaseDirectory))!).AvailableFreeSpace < 15L * 1024 * 1024 * 1024) return new(false, "Building a map needs at least 15 GB of free disk space.");
   return new(true);
  }
