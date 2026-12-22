@@ -17,14 +17,13 @@ sealed record SourceTakeBinding(string MapId,string MapCode,string SceneSha256,l
      ||MapCode is not {Length:>0 and <=64}||!MapCode.All(c=>char.IsAsciiLetterOrDigit(c)||c=='_')
      ||SceneSha256 is not {Length:64}||!SceneSha256.All(c=>c is >= '0' and <= '9' or >= 'a' and <= 'f')
      ||StartMs<0||StartMs>CineProjectStore.MaxTimeMs||!double.IsFinite(InSeconds)||!double.IsFinite(OutSeconds)
-     ||InSeconds<0||OutSeconds>180||EndMs<=StartMs||EndMs>CineProjectStore.MaxTimeMs)
+     ||InSeconds<0||OutSeconds>SourceTakeFile.MaxSeconds||OutSeconds-InSeconds>TakeImport.MaxClipSeconds+1||EndMs<=StartMs||EndMs>CineProjectStore.MaxTimeMs)
    throw new InvalidDataException("Invalid map or clip range in the Source recording reference.");
  }
 }
 
 static class SourceTakeSession
 {
- const long MaxBytes=32L*1024*1024;
  // Older recordings stored only the public Source id. Preserve the legacy Summit id.
  static string? LegacyCode(string id)=>id switch{
   "local-haven"=>"Triad","local-bind"=>"Duality","local-corrode"=>"Rook","local-lotus"=>"Jam","local-abyss"=>"Plummet",
@@ -49,19 +48,31 @@ static class SourceTakeSession
  internal static string Locate(CineProject project,string path)
  {
   foreach(var file in Candidates(project,path))
-   if(File.Exists(file)&&new FileInfo(file).Length is >0 and <=MaxBytes&&CineProjectStore.HashFile(file)==project.Demo.Sha256)return file;
+   if(File.Exists(file)&&new FileInfo(file).Length is >0 and <=SourceTakeFile.MaxBytes&&CineProjectStore.HashFile(file)==project.Demo.Sha256)return file;
   throw new InvalidDataException("The original .take.json is missing or changed. Keep the recorded take beside the Director project.");
  }
 
+ static MapPack? ReadPack(string manifest)
+ {
+  try{return File.Exists(manifest)?ReplayPacks.ReadMap(manifest):null;}
+  catch(Exception e)when(e is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or KeyNotFoundException or FormatException or InvalidOperationException){return null;}
+ }
+ // The installed map a fresh take was recorded on. Takes name the exact scene; the oldest ones only name the map.
+ internal static string MapLabel(string mapId)=>string.Join(' ',mapId["local-".Length..].Split('-',StringSplitOptions.RemoveEmptyEntries).Select(w=>char.ToUpperInvariant(w[0])+w[1..]));
+ internal static MapPack FindMap(SourceTakeFile take)
+ {
+  var code=LegacyCode(take.MapId);
+  bool Matches(MapPack map)=>!map.Placeholder&&(code is null||map.Codename==code)&&(take.SceneSha256 is null?code is not null:map.SceneSha256==take.SceneSha256)&&File.Exists(map.ScenePath);
+  if(ReplayPacks.Maps.FirstOrDefault(Matches) is { } own)return own;
+  if(code is not null&&ReadPack(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"Valorant-Source","maps",code,"map-manifest.json")) is { } installed&&Matches(installed))return installed;
+  var known=code is null?null:ReplayPacks.Maps.FirstOrDefault(m=>m.Codename==code&&!m.Placeholder);
+  throw new InvalidDataException(code is null?"This take was recorded on a map Valorant Director doesn't have.":known is not null?$"This take was recorded on another version of {known.Name}. Prepare that map again, or record a new take."
+   :$"This take was recorded on {MapLabel(take.MapId)}. Prepare that map first.");
+ }
  static MapPack FindMap(SourceTakeBinding binding)
  {
   bool Matches(MapPack map)=>!map.Placeholder&&map.Codename==binding.MapCode&&map.SceneSha256==binding.SceneSha256&&File.Exists(map.ScenePath);
-  MapPack? ReadCandidate(string manifest)
-  {
-   try{if(File.Exists(manifest)){var candidate=ReplayPacks.ReadMap(manifest);if(Matches(candidate))return candidate;}}
-   catch(Exception e)when(e is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or KeyNotFoundException or FormatException or InvalidOperationException){}
-   return null;
-  }
+  MapPack? ReadCandidate(string manifest)=>ReadPack(manifest) is { } candidate&&Matches(candidate)?candidate:null;
   // Check the installed Source library on ordinary Director launches as well as launches from Source.
   var documents=Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
   var local=Path.Combine(documents,"Valorant-Source","maps",binding.MapCode,"map-manifest.json");
@@ -86,23 +97,20 @@ static class SourceTakeSession
   binding.Validate();
   foreach(var file in Candidates(project,projectPath).Where(File.Exists))
   {
-   using var stream=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read);
-   if(stream.Length is <=0 or >MaxBytes||Convert.ToHexStringLower(SHA256.HashData(stream))!=project.Demo.Sha256)continue;
-   stream.Position=0;
-   using var document=JsonDocument.Parse(stream,new JsonDocumentOptions{MaxDepth=32});
-   var take=document.RootElement;
-   if(take.GetProperty("format").GetString()!="valorant-source-replay"||take.GetProperty("version").GetInt32()!=1
-      ||take.GetProperty("mapId").GetString()!=binding.MapId
-      ||(take.TryGetProperty("sceneSha256",out var pin)?pin.GetString()!=binding.SceneSha256:LegacyCode(binding.MapId)!=binding.MapCode))
+   if(new FileInfo(file).Length is <=0 or >SourceTakeFile.MaxBytes||CineProjectStore.HashFile(file)!=project.Demo.Sha256)continue;
+   var take=SourceTakeFile.Read(file);if(take.Sha256!=project.Demo.Sha256)continue;
+   if(take.MapId!=binding.MapId||(take.SceneSha256 is { } pin?pin!=binding.SceneSha256:LegacyCode(binding.MapId)!=binding.MapCode))
     throw new InvalidDataException("The Source recording belongs to a different map or version.");
    var map=FindMap(binding);
-   var pack=new ReplayPack{Id=project.Demo.Sha256,Title="Valorant-Source recording",ReplaySha256=project.Demo.Sha256,ReplayBytes=stream.Length,
+   var pack=new ReplayPack{Id=project.Demo.Sha256,Title="Valorant-Source recording",ReplaySha256=project.Demo.Sha256,ReplayBytes=take.Bytes,
     Build="Valorant-Source",DurationMs=binding.DurationMs,MapCodename=map.Codename,MapName=map.Name,ReplayPath=file,BuiltIn=false,SourceMap=map,
     MatchDirectory=Path.Combine(AppContext.BaseDirectory,"source-take",project.Demo.Sha256),MatchDataSha256="",GunfireSha256="",TracksSha256="",ManifestSha256="",
     Counts=new(1,1,0,0,0,0,0,0,new Dictionary<string,int>())};
    var runner=project.SceneObjects?.FirstOrDefault(o=>o.Kind=="actor"&&o.Actor is {IsBot:not true})?.Actor?.Agent;
    pack.SourceMatch=MatchData.FromSourceTake(pack,binding,take,runner);
-   pack.MapProps=RecordedMapProps.Read(binding,take,map);
+   // Doors and other moving props are extra: without their meshes the take still opens, and Replay info says so.
+   try{pack.MapProps=RecordedMapProps.Read(binding,take,map);}
+   catch(Exception e)when(e is InvalidDataException or IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException){pack.MapPropsNote="Moving map objects are missing: "+e.Message;}
    return pack;
   }
   throw new InvalidDataException("The .take.json is missing or its contents no longer match this recording's SHA-256.");
@@ -113,30 +121,17 @@ public sealed partial class MatchData
 {
  // A single hidden camera source supplies the editor's world lookup. Bodies, equipment,
  // fire, deaths and POV action timing are drawn once, by the normal captured-actor system.
- internal static MatchData FromSourceTake(ReplayPack pack,SourceTakeBinding binding,JsonElement take,string? exportedAgent)
+ internal static MatchData FromSourceTake(ReplayPack pack,SourceTakeBinding binding,SourceTakeFile take,string? exportedAgent)
  {
-  int rate=take.GetProperty("tickRate").GetInt32();
-  var frames=take.GetProperty("frames");
-  if(rate is <1 or >256||frames.ValueKind!=JsonValueKind.Array||frames.GetArrayLength() is <2 or >46081||
-     binding.OutSeconds>(frames.GetArrayLength()-1d)/rate+1e-9)throw new InvalidDataException("The Source clip is outside its recording.");
+  int rate=take.Rate;var frames=take.Frames;
+  if(binding.OutSeconds>take.Seconds+1e-9)throw new InvalidDataException("The Source clip is outside its recording.");
   var first=Math.Max(0,(int)Math.Floor(binding.InSeconds*rate));
-  var last=Math.Min(frames.GetArrayLength()-1,(int)Math.Ceiling(binding.OutSeconds*rate));
+  var last=Math.Min(frames.Count-1,(int)Math.Ceiling(binding.OutSeconds*rate));
   var rows=new List<(int Time,CameraPose Camera,bool Crouched,bool Teleport)>(last-first+2);
-  static double Value(JsonElement frame,string key)
+  var relevant=Enumerable.Range(first,last-first+1).Select(i=>
   {
-   var v=frame.GetProperty(key).GetDouble();
-   if(!double.IsFinite(v)||Math.Abs(v)>10000)throw new InvalidDataException("Invalid camera coordinates in the Source take.");
-   return v;
-  }
-  // Enumerate once. Indexing JsonElement arrays repeatedly is quadratic on long recordings.
-  var relevant=frames.EnumerateArray().Skip(first).Take(last-first+1).Select(f=>
-  {
-   bool crouch=f.TryGetProperty("crouched",out var c)&&c.ValueKind==JsonValueKind.True;
-   var y=Value(f,"y");
-   var eye=f.TryGetProperty("eyeY",out _)?Value(f,"eyeY"):y+(crouch?1.02:1.62);
-   return (Camera:new CameraPose(Value(f,"x")*100,-Value(f,"z")*100,eye*100,
-    CameraMath.Wrap(-Value(f,"yaw")*180/Math.PI),Math.Clamp(Value(f,"pitch")*180/Math.PI,-89,89),0,103),Root:y*100,Crouched:crouch,
-    Teleport:f.TryGetProperty("teleport",out var teleport)&&teleport.ValueKind==JsonValueKind.True);
+   var f=frames[i];var (x,y,z)=SourceTakeFile.Scene(f.X,f.EyeY,f.Z);
+   return(Camera:new CameraPose(x,y,z,SourceTakeFile.CameraYaw(f.Yaw),SourceTakeFile.ViewPitch(f.Pitch),0,103),Root:f.Y*100,f.Crouched,f.Teleport);
   }).ToArray();
   var roots=new List<double>(relevant.Length+2);
   void Add(double tick,int time)
@@ -167,7 +162,7 @@ public sealed partial class MatchData
   if(binding.EndMs<pack.DurationMs)bands.Add(new(binding.EndMs+1,pack.DurationMs,PovKind.None));
   var data=new PlayerData{Track=track,Alive=[(binding.StartMs,binding.EndMs)],Bands=[..bands],CrouchT=flags.Select(r=>(long)r.Time).ToArray(),
    CrouchV=flags.Select(r=>r.Crouched).ToArray(),EquipT=[],EquipName=[],Shots=[],Possession=[],SourceEyeZ=rows.Select(r=>r.Camera.Z).ToArray()};
-  var agent=take.TryGetProperty("agentCode",out var code)?code.GetString():exportedAgent;
+  var agent=take.Agent??exportedAgent;
   var cameraPlayer=new MatchPlayer(0,1,1,agent??"",agent??"",false,'?',false,true,0,"Source camera");
   return new MatchData(pack,[data],0,103,pack.DurationMs,[cameraPlayer],[new MatchRound(1,0,pack.DurationMs)],[],[],[],[]);
  }

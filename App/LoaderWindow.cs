@@ -216,6 +216,7 @@ sealed class LoaderWindow : Window
   grid.Children.Add(TitleBar());Grid.SetRow(host,1);grid.Children.Add(host);
   frame=new Border{Background=InkB,Child=grid,RenderTransform=frameShift};Content=frame;
   SourceInitialized+=(_,_)=>RoundCorners();StateChanged+=(_,_)=>OnState();DpiChanged+=(_,_)=>OnState();PreviewKeyDown+=OnKeys;
+  OpenableFiles.AcceptDrops(this,()=>!busy&&!closed&&PageName is "home" or "new" or "error",OpenFile);
   Closed+=(_,_)=>{closed=true;projectOpenCancel?.Cancel();preparationCancel?.Invoke();discovery?.Dispose();};
  }
  const string Xaml="""
@@ -721,10 +722,30 @@ sealed class LoaderWindow : Window
   if(path is null)
   {
    var folder=LoaderLaunch.Store.ProjectsFolder;var exists=await ExistsAsync(()=>Directory.Exists(folder));if(busy)return;
-   var dialog=new Microsoft.Win32.OpenFileDialog{Title="Open project",Filter="Valorant Director project (*.mvmcine)|*.mvmcine",InitialDirectory=exists is true?folder:""};
+   var dialog=new Microsoft.Win32.OpenFileDialog{Title="Open project",Filter=OpenableFiles.ProjectFilter,InitialDirectory=exists is true?folder:""};
    if(dialog.ShowDialog(this)!=true)return;path=dialog.FileName;
   }
-  await OpenProjectAsync(path);
+  if(OpenableFiles.Kind(path)==OpenableKind.Take)await OpenTakeAsync(path);else await OpenProjectAsync(path);
+ }
+ // A project, recording or replay dropped on the window.
+ async void OpenFile(string path)
+ {
+  switch(OpenableFiles.Kind(path))
+  {
+   case OpenableKind.Project:await OpenProjectAsync(path);break;
+   case OpenableKind.Take:await OpenTakeAsync(path);break;
+   case OpenableKind.Replay:if(PageName!="home")GoHome();await AddDemoAsync(path);break;
+  }
+ }
+ // A recorded take becomes a project (or reopens the one already made from it), then opens like any other project.
+ internal async Task OpenTakeAsync(string path)
+ {
+  if(busy)return;var stop=false;string project;
+  ShowReplayPreparation(TakeImport.ProjectName(path),"Reading the recording…",()=>stop=true);
+  try{project=await Task.Run(()=>TakeImport.Import(LoaderLaunch.Store,path).ProjectPath);}
+  catch(Exception error)when(error is not OutOfMemoryException){FinishReplayPreparationWait();if(!closed)ShowError("This recording can't be opened. "+error.Message,Details(error));return;}
+  if(stop){EndReplayPreparation();return;}
+  FinishReplayPreparationWait();if(!closed)await OpenProjectAsync(project);
  }
  // File-system checks the loader thread would otherwise make (a redirected, synced or offline Documents folder can block for
  // seconds) run on the thread pool with a time limit; null = no answer in time.
@@ -787,7 +808,7 @@ sealed class LoaderWindow : Window
  async void BrowseDemo()
  {
   if(busy||inspect is null)return;
-  var dialog=new Microsoft.Win32.OpenFileDialog{Title="Browse demo",Filter="VALORANT replay (*.vrf)|*.vrf"};if(dialog.ShowDialog(this)!=true)return;
+  var dialog=new Microsoft.Win32.OpenFileDialog{Title="Browse demo",Filter=OpenableFiles.ReplayFilter};if(dialog.ShowDialog(this)!=true)return;
   await AddDemoAsync(dialog.FileName);
  }
  // Inspects a browsed demo off the UI thread and lists it: supported ones become selectable, others show the reason.

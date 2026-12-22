@@ -74,11 +74,11 @@ sealed class RecordedMapProps
         return values;
     }
 
-    internal static RecordedMapProps? Read(SourceTakeBinding clip,JsonElement take,MapPack map)
+    internal static RecordedMapProps? Read(SourceTakeBinding clip,SourceTakeFile take,MapPack map)
     {
-        if (!take.TryGetProperty("mapProps",out var rows) || rows.GetArrayLength()==0) return null;
+        if (take.MapProps is not { } rows) return null;
         if (rows.GetArrayLength()>40) throw new InvalidDataException("Too many recorded map objects.");
-        int frames=take.GetProperty("frames").GetArrayLength(), rate=take.GetProperty("tickRate").GetInt32();
+        int frames=take.Frames.Count, rate=take.Rate;
         var identities=new Dictionary<string,string>();
         var tracks=new List<Track>();
         foreach (var row in rows.EnumerateArray())

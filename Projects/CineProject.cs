@@ -130,7 +130,7 @@ sealed record RecentProject(string Path,string Name,string DemoPath,int Campaths
 sealed class CineProjectStore(string projectsFolder,string recentFile)
 {
  public const string Extension=".mvmcine",RecentFormat="mvm-recent-projects-1";
- public const int MaxBytes=4*1024*1024,MaxRecent=12,MaxShots=1000,MaxKeys=1000,MaxNotes=16_384,ThumbWidth=480,ThumbHeight=270;
+ public const int MaxBytes=16*1024*1024,MaxRecent=12,MaxShots=1000,MaxKeys=1000,MaxNotes=16_384,ThumbWidth=480,ThumbHeight=270;
  public const long MaxTimeMs=86_400_000;
  public string ProjectsFolder {get;}=Path.GetFullPath(projectsFolder);
  public string RecentFile {get;}=Path.GetFullPath(recentFile);
@@ -226,7 +226,7 @@ sealed class CineProjectStore(string projectsFolder,string recentFile)
  }
  public static CineProject Parse(byte[] bytes,long maxTimeMs=MaxTimeMs)
  {
-  if(bytes.Length>MaxBytes)throw new InvalidDataException("The project file is larger than 4 MiB.");
+  if(bytes.Length>MaxBytes)throw new InvalidDataException("The project file is larger than 16 MB.");
   string text;try{text=new UTF8Encoding(false,true).GetString(bytes).TrimStart('\uFEFF');}catch(DecoderFallbackException error){throw new InvalidDataException("The project file is not UTF-8 text.",error);}
   CineProject? project;
   try
@@ -263,7 +263,7 @@ sealed class CineProjectStore(string projectsFolder,string recentFile)
  static byte[] ReadCapped(string path,int cap,FileShare share=FileShare.Read)
  {
   using var input=new FileStream(path,FileMode.Open,FileAccess.Read,share);
-  if(input.Length>cap)throw new InvalidDataException(cap==MaxBytes?"The project file is larger than 4 MiB.":"File is too large.");
+  if(input.Length>cap)throw new InvalidDataException(cap==MaxBytes?"The project file is larger than 16 MB.":"File is too large.");
   var bytes=new byte[(int)input.Length];input.ReadExactly(bytes);return bytes;
  }
  internal static string ProjectFile(string path)
@@ -415,7 +415,7 @@ sealed class CineProjectSession
   try
   {
    Project.ModifiedUtc=(now??DateTimeOffset.UtcNow).ToUniversalTime();CineProjectStore.Validate(Project,MaxTimeMs);bytes=CineProjectStore.Serialize(Project);
-   if(bytes.Length>CineProjectStore.MaxBytes)throw new InvalidDataException("The project would exceed the 4 MiB limit, so the saved file was kept. Remove unused campaths or keys and save again.");
+   if(bytes.Length>CineProjectStore.MaxBytes)throw new InvalidDataException("The project would exceed the 16 MB limit, so the saved file was kept. Remove unused campaths or keys and save again.");
   }
   catch{Project.ModifiedUtc=previous;throw;}
   // Access denied (read-only file, folder or drive; Controlled folder access on Documents) is a save failure like any other:

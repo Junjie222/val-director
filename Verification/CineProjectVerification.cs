@@ -202,10 +202,10 @@ static class CineProjectVerification
    Bad("1,001 keys",Mutate(splineBytes,r=>{var keys=Keys0(r);var template=keys[0]!.ToJsonString();keys.Clear();for(var i=0;i<1001;i++){var k=JsonNode.Parse(template)!.AsObject();k["Id"]=Guid.NewGuid().ToString("D");k["TimeMs"]=i*10;keys.Add(k);}}));
    // size cap
    var padded=Path.Combine(store.ProjectsFolder,"Padded.mvmcine");var pad=new byte[CineProjectStore.MaxBytes+1];Array.Fill(pad,(byte)' ');good.CopyTo(pad,0);File.WriteAllBytes(padded,pad);
-   log.Refused<InvalidDataException>(()=>store.Open(padded),"open refuses a file over 4 MiB","4 MiB");
+   log.Refused<InvalidDataException>(()=>store.Open(padded),"open refuses a file over 16 MB","16 MB");
    var big=store.Open(path);var hashBefore=ProjectSession.Hash(path);var stamp=big.Project.ModifiedUtc;
-   for(var s=0;s<22;s++)big.Project.Shots.Add(new CameraShot{Id=Guid.NewGuid().ToString("D"),Name="Bulk "+s,DemoId=sha,Keys=Enumerable.Range(0,1000).Select(i=>Key(i*20L,i)).ToList()});
-   log.Refused<InvalidDataException>(()=>big.Save(),"save refuses a project over 4 MiB","4 MiB");
+   for(var s=0;s<90;s++)big.Project.Shots.Add(new CameraShot{Id=Guid.NewGuid().ToString("D"),Name="Bulk "+s,DemoId=sha,Keys=Enumerable.Range(0,1000).Select(i=>Key(i*20L,i)).ToList()});
+   log.Refused<InvalidDataException>(()=>big.Save(),"save refuses a project over 16 MB","16 MB");
    log.Check(ProjectSession.Hash(path)==hashBefore&&big.Project.ModifiedUtc==stamp,"oversized save leaves the file and ModifiedUtc unchanged");
    // recent list
    var recentStore=new CineProjectStore(Path.Combine(sandbox,"Recent","Projects"),Path.Combine(sandbox,"Recent","recent-projects.json"));var made=new List<string>();var t0=DateTimeOffset.UtcNow.AddHours(-1);

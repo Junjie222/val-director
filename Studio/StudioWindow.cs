@@ -102,7 +102,7 @@ sealed partial class StudioWindow : Window
   // Save and Save As skip Act: they stay usable while a render runs (RenderLock).
   MenuItem SaveCommand(string header,string gesture,Func<bool> action){var m=new MenuItem{Header=header,InputGestureText=gesture};m.Click+=(s,e)=>{try{action();}catch(Exception error){status.Text="Project not saved: "+error.Message;status.ToolTip=error.ToString();}};return m;}
   var saveItem=SaveCommand("Save project","Ctrl+S",()=>SaveProject());var saveAsItem=SaveCommand("Save project as…","",()=>SaveProjectAs());
-  Top("File",Item("New project…","",NewProject),Item("Open project…","",OpenProject),recent,new Separator(),saveItem,saveAsItem,new Separator(),
+  Top("File",Item("New project…","",NewProject),Item("Open…","",OpenProject),recent,new Separator(),saveItem,saveAsItem,new Separator(),
    Item("Import shot camera (.mvmshot.json)…","",ImportShot),Item("Attach audio recording (.wav)…","",AttachAudio),Item("Remove audio recording","",()=>SetAudioTrackForChecks(null)),NativeAudioMenuItem(),new Separator(),Item("Close project (start screen)","",CloseToStart),Item("Exit","Alt+F4",Close));
   Top("Edit",Item("Undo","Ctrl+Z",UndoAny),Item("Redo","Ctrl+Y",RedoAny),new Separator(),Item("Add / update key at playhead",G(KeyAction.AddKey),AddKey),Item("Delete key",G(KeyAction.DeleteKey),DeleteKey),Item("Replace selected key with current view",G(KeyAction.ReplaceKey),ReplaceSelectedKey),Item("Apply selected key's view here",G(KeyAction.ApplyKeyView),ApplySelectedKeyView),
    Item("Previous key",G(KeyAction.PreviousKey),()=>JumpKey(-1)),Item("Next key",G(KeyAction.NextKey),()=>JumpKey(1)),new Separator(),Item("New campath","",()=>editor.NewShot()),Item("Duplicate campath","",()=>editor.Duplicate()),Item("Rename campath…","",RenameCampath),Item("Delete campath","",()=>editor.DeleteActive()),
@@ -288,6 +288,7 @@ sealed partial class StudioWindow : Window
   // ---- input
    presentationTimer.Tick+=(s,e)=>PulsePresentation();
    prewarmTimer.Tick+=(s,e)=>PrewarmTick();prewarmTimer.Start();
+  OpenableFiles.AcceptDrops(this,()=>!rendering&&!openingFile&&!checkpointClosePending,path=>_=OpenFileAsync(path));
   PreviewKeyDown+=OnKeyDown;PreviewKeyUp+=(s,e)=>{if(held.Remove(Keybinds.RealKey(e)))e.Handled=true;};PreviewMouseDown+=OnMouseButton;
   var surface=gpu.RenderSurface;
   surface.PreviewMouseDown+=(s,e)=>LeaveFields();
@@ -1298,7 +1299,7 @@ sealed partial class StudioWindow : Window
    if(replay.SourceMap is { } sourceMap&&project.Demo.SourceTake is { } take)
    {
     var actors=project.SceneObjects?.Count(o=>o.Kind=="actor")??0;
-    return $"Recorded in Valorant-Source on {sourceMap.Name}.\n{Path.GetFileName(replay.ReplayPath)} · {Clock(take.EndMs-take.StartMs)} · {actors} scene actor{(actors==1?"":"s")}";
+    return $"Your take on {sourceMap.Name}.\n{Path.GetFileName(replay.ReplayPath)} · {Clock(take.EndMs-take.StartMs)} · {actors} scene actor{(actors==1?"":"s")}"+(replay.MapPropsNote is { } missing?"\n"+missing:"");
    }
    var miks=match.Players.Any(p=>p.AgentCodename=="Iris");var self=match.Kills.Count(k=>k.Killer==k.Victim);
    string Count(int n,string one)=>n.ToString(System.Globalization.CultureInfo.InvariantCulture)+" "+one+(n==1?"":"s");
@@ -1560,15 +1561,34 @@ sealed partial class StudioWindow : Window
  }
  void OpenProject()
  {
-  if(!ConfirmDiscard())return;var picker=new Microsoft.Win32.OpenFileDialog{Title="Open project",Filter="Valorant Director project (*.mvmcine)|*.mvmcine",InitialDirectory=store.ProjectsFolder};if(picker.ShowDialog(this)!=true)return;
-  SwitchTo(OpenChecked(picker.FileName));
+  var picker=new Microsoft.Win32.OpenFileDialog{Title="Open project",Filter=OpenableFiles.ProjectFilter,InitialDirectory=store.ProjectsFolder};if(picker.ShowDialog(this)==true)_=OpenFileAsync(picker.FileName);
  }
- CineProjectSession OpenChecked(string path){if(CineProjectStore.Read(path,match.DurationMs).Demo.Sha256!=replay.ReplaySha256)throw new InvalidDataException("That project belongs to a different demo.");return store.Open(path,match.DurationMs);}
+ bool openingFile;
+ // A project on the open recording switches in place. Anything else closes this editor and opens through the loading screen.
+ internal async Task OpenFileAsync(string path)
+ {
+  if(openingFile)return;if(rendering){status.Text="Finish or cancel the render before opening another file.";return;}
+  openingFile=true;
+  try
+  {
+   var kind=OpenableFiles.Kind(path);
+   if(kind==OpenableKind.Take){status.Text="Reading "+Path.GetFileName(path)+"…";path=await Task.Run(()=>TakeImport.Import(store,path).ProjectPath);}
+   if(kind is OpenableKind.Take or OpenableKind.Project)
+   {
+    var next=await Task.Run(()=>CineProjectStore.Read(path));if(rendering)throw new InvalidOperationException("Finish or cancel the render before opening another file.");
+    if(next.Demo.Sha256==replay.ReplaySha256&&next.Demo.SourceTake==project.Demo.SourceTake){if(ConfirmDiscard())SwitchTo(store.Open(path,match.DurationMs));return;}
+   }
+   if(kind==OpenableKind.None||!ConfirmDiscard())return;
+   dirty=false;OpenNext=path;ReturnToStart=true;Close();
+  }
+  catch(Exception error)when(error is not OutOfMemoryException){status.Text="Could not open "+Path.GetFileName(path)+": "+error.Message;status.ToolTip=error.ToString();}
+  finally{openingFile=false;}
+ }
  async Task FillRecentAsync(MenuItem recent)
  {
   recent.Items.Clear();recent.Items.Add(new MenuItem{Header="(loading…)",IsEnabled=false});IReadOnlyList<RecentProject> list;try{list=await Task.Run(store.Recent);}catch(Exception error){list=[];status.Text=error.Message;}
   recent.Items.Clear();if(list.Count==0){recent.Items.Add(new MenuItem{Header="(no recent projects)",IsEnabled=false});return;}
-  foreach(var r in list){var path=r.Path;var m=new MenuItem{Header=Path.GetFileNameWithoutExtension(path),ToolTip=path};m.Click+=(s,e)=>Act(()=>{if(ConfirmDiscard())SwitchTo(OpenChecked(path));});recent.Items.Add(m);}
+  foreach(var r in list){var path=r.Path;var m=new MenuItem{Header=Path.GetFileNameWithoutExtension(path),ToolTip=path};m.Click+=(s,e)=>_=OpenFileAsync(path);recent.Items.Add(m);}
  }
  void CloseToStart(){if(rendering||!ConfirmDiscard())return;dirty=false;ReturnToStart=true;Close();}
  internal void CloseToStartForChecks()=>CloseToStart();
@@ -2079,33 +2099,34 @@ static class StudioStartup
  {
   app.ShutdownMode=ShutdownMode.OnExplicitShutdown;var store=LoaderLaunch.Store;var bundled=StudioLauncher.Bundled();const StringComparison ic=StringComparison.OrdinalIgnoreCase;
   if(opened is null&&!NativePlacement.Offscreen)AutomaticReplayImport.Start(app);
-  string? projectArg=argument?.EndsWith(CineProjectStore.Extension,ic)==true?argument:null,shotArg=argument?.EndsWith(".mvmshot.json",ic)==true?argument:null,demoArg=argument?.EndsWith(".vrf",ic)==true?argument:null;
+  string? projectArg=argument?.EndsWith(CineProjectStore.Extension,ic)==true?argument:null,shotArg=argument?.EndsWith(".mvmshot.json",ic)==true?argument:null,demoArg=argument?.EndsWith(".vrf",ic)==true?argument:null,takeArg=OpenableFiles.Kind(argument)==OpenableKind.Take?argument:null;
   var studioOpen=false;Action onClosed=()=>app.Dispatcher.BeginInvoke(()=>{if(!studioOpen)exit(0);});LoaderLaunch.Closed+=onClosed;
   try{await Loop();}finally{LoaderLaunch.Closed-=onClosed;AutomaticReplayImport.Stop();}
   async Task Loop()
   {
-  var direct=projectArg is not null||shotArg is not null;string? pendingError=null;var fallback=false;
+  var direct=projectArg is not null||shotArg is not null||takeArg is not null;string? pendingError=null;var fallback=false;
   while(true)
   {
    LoaderChoice? choice;
    if(direct)
    {
     direct=false;
-    if(projectArg is null)choice=new LoaderChoice(bundled.Path,null,null,null);
+    if(projectArg is null&&takeArg is null)choice=new LoaderChoice(bundled.Path,null,null,null);
     else
     {
      using var opening=new CancellationTokenSource();Action closeOpening=()=>opening.Cancel();LoaderLaunch.Closed+=closeOpening;
      try
      {
       var showing=LoaderLaunch.ShowAsync(StudioLauncher.Cards(),StudioLauncher.Inspect);
-      await LoaderLaunch.OnLoaderAsync(w=>{w.ShowReplayPreparation("Opening saved project","Checking the project’s recording…",()=>opening.Cancel());return 0;});
+      await LoaderLaunch.OnLoaderAsync(w=>{w.ShowReplayPreparation(takeArg is null?"Opening saved project":"Opening recording",takeArg is null?"Checking the project’s recording…":"Reading the movement…",()=>opening.Cancel());return 0;});
       if(showing.IsFaulted)await showing;
+      if(takeArg is { } take){takeArg=null;projectArg=(await Task.Run(()=>TakeImport.Import(store,take),opening.Token)).ProjectPath;}
       IProgress<ReplayPreparationItem?> progress=new Progress<ReplayPreparationItem?>(item=>
       {
        if(opening.IsCancellationRequested)return;
        try{_=LoaderLaunch.OnLoaderAsync(w=>{if(!opening.IsCancellationRequested)w.ShowReplayPreparation("Opening saved project",item?.Message??"Waiting for replay validation…",()=>opening.Cancel());return 0;});}catch(InvalidOperationException){}
       });
-      var resolved=await StudioLauncher.ResolveSavedProjectAsync(projectArg,progress.Report,opening.Token);
+      var resolved=await StudioLauncher.ResolveSavedProjectAsync(projectArg!,progress.Report,opening.Token);
       opening.Token.ThrowIfCancellationRequested();choice=new LoaderChoice(resolved.DemoPath,projectArg,null,null);
      }
      catch(OperationCanceledException)
@@ -2169,6 +2190,10 @@ static class StudioStartup
     await LoaderLaunch.FinishAsync();if(opened is not null)await opened(window);
     await closed.Task;studioOpen=false;
     if(!window.ReturnToStart){exit(0);return;}
+    if(window.OpenNext is { } next)
+    {
+     var kind=OpenableFiles.Kind(next);projectArg=kind==OpenableKind.Project?next:null;demoArg=kind==OpenableKind.Replay?next:null;direct=projectArg is not null;
+    }
    }
    catch(Exception error)
    {

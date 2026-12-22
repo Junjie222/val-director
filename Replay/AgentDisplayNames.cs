@@ -13,7 +13,8 @@ static class AgentDisplayNames
   ["AggroBot"]="Gekko",["Hunter"]="Sova",["Iris"]="Miks",["Sequoia"]="Iso",["Thorne"]="Sage",
   ["Vampire"]="Reyna",["Wushu"]="Jett",["Smonk"]="Clove",["Wraith"]="Omen",["Clay"]="Raze",
   ["Grenadier"]="KAY/O",["Guide"]="Skye",["Cable"]="Deadlock",["Deadeye"]="Chamber",
-  ["Paprika"]="Hush",["BountyHunter"]="Fade"
+  ["Paprika"]="Hush",["BountyHunter"]="Fade",["Pandemic"]="Viper",["Gumshoe"]="Cypher",["Sarge"]="Brimstone",
+  ["Stealth"]="Yoru",["Rift"]="Astra",["Sprinter"]="Neon",["Mage"]="Harbor",["Nox"]="Vyse",["Cashew"]="Tejo",["Terra"]="Waylay"
  };
  static readonly Regex reference=new(@"(?<![\p{L}\p{N}_])("+string.Join("|",names.Keys.Select(Regex.Escape))+@")(?= #[0-9]+\b)",RegexOptions.CultureInvariant);
  internal static string Name(string codename)=>names.GetValueOrDefault(codename,codename);

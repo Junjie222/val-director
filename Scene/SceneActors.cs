@@ -123,7 +123,7 @@ sealed record ActorView(string Id,string Agent,string Weapon,double Speed,double
 sealed record ActorSettings
 {
  public const int MaxShots=4000,MaxActions=400,MaxPovEvents=8000;
- public const string Reload="reload",Equip="equip",Jump="jump",Death="death",Play="play",Inspect="inspect",Attack="attack",AttackAlt="attack_alt";
+ public const string Reload="reload",Equip="equip",Jump="jump",Death="death",Respawn="respawn",Play="play",Inspect="inspect",Attack="attack",AttackAlt="attack_alt";
  public string Agent {get;init;}="";public string Weapon {get;init;}="AK";
  // The weapon's look: a cosmetic key from the skin catalog, or null for the default gun.
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public string? Skin {get;init;}
@@ -149,6 +149,7 @@ sealed record ActorSettings
   var key=CinematicSkins.Resolve(SkinOverrides,0,equipped.Weapon);
   return key is null?equipped:equipped with{Skin=key};
  }
+ static bool OneDeathPerLife(IReadOnlyList<ActorAction> actions){var dead=false;foreach(var a in actions){if(a.Kind==Death){if(dead)return false;dead=true;}else if(a.Kind==Respawn)dead=false;}return true;}
  public void Validate()
  {
   CinematicSkins.Validate(SkinOverrides);
@@ -168,8 +169,8 @@ sealed record ActorSettings
   static bool PointOk(double v)=>double.IsFinite(v)&&Math.Abs(v)<=1_000_000;
   if(ShotTracers is { } tr&&(tr.Count>MaxShots||tr.Any(x=>x is null||x.TimeMs<0||x.TimeMs>CineProjectStore.MaxTimeMs||!PointOk(x.StartX)||!PointOk(x.StartY)||!PointOk(x.StartZ)||!PointOk(x.EndX)||!PointOk(x.EndY)||!PointOk(x.EndZ))||tr.Zip(tr.Skip(1)).Any(p=>p.Second.TimeMs<p.First.TimeMs)))
    throw new InvalidDataException("Captured shot tracers must have finite coordinates and non-decreasing times.");
-  if(Actions is { } a&&(a.Count>MaxActions||a.Any(x=>x is null||x.TimeMs<0||x.TimeMs>CineProjectStore.MaxTimeMs||x.Kind is not (Reload or Equip or Jump or Death or Play)||(x.Kind is Death or Play?!Code(x.Clip?.Replace('-','_'),96):x.Clip is not null))||a.Zip(a.Skip(1)).Any(p=>p.Second.TimeMs<=p.First.TimeMs)||a.Count(x=>x.Kind==Death)>1))
-   throw new InvalidDataException($"An actor holds up to {MaxActions} reloads, equips, jumps and animations and one death, at increasing times.");
+  if(Actions is { } a&&(a.Count>MaxActions||a.Any(x=>x is null||x.TimeMs<0||x.TimeMs>CineProjectStore.MaxTimeMs||x.Kind is not (Reload or Equip or Jump or Death or Respawn or Play)||(x.Kind is Death or Play?!Code(x.Clip?.Replace('-','_'),96):x.Clip is not null))||a.Zip(a.Skip(1)).Any(p=>p.Second.TimeMs<=p.First.TimeMs)||!OneDeathPerLife(a)))
+   throw new InvalidDataException($"An actor holds up to {MaxActions} reloads, equips, jumps and animations and one death per life, at increasing times.");
  }
 }
 static class SceneActors
@@ -252,8 +253,13 @@ static class SceneActors
   var u=(time-gait.Start)/gait.StepMs;var at=u<=0?0:u>=gait.Cycles.Length-1?gait.Cycles[^1]:gait.Cycles[(int)u]+(gait.Cycles[(int)u+1]-gait.Cycles[(int)u])*(u-(int)u);
   return new(speed,speed<1?0:BodyMotion.Direction(dx,dy,-o.Yaw),at);
  }
- // The death that has happened by `time`, if any. Everything after it is ignored: the actor stays down.
- internal static ActorAction? DeathAt(IReadOnlyList<ActorAction>? actions,long time)=>actions?.FirstOrDefault(a=>a.Kind==ActorSettings.Death&&a.TimeMs<=time);
+ // The death the actor is lying in at `time`, if any. Everything after it is ignored until a captured respawn puts the actor back up.
+ internal static ActorAction? DeathAt(IReadOnlyList<ActorAction>? actions,long time)
+ {
+  if(actions is null)return null;ActorAction? down=null;
+  foreach(var a in actions){if(a.TimeMs>time)break;if(a.Kind==ActorSettings.Death)down??=a;else if(a.Kind==ActorSettings.Respawn)down=null;}
+  return down;
+ }
  // The actor as it is posed at `time`: `o` evaluated at `time` (sampling any compact ActorTrack first, with SceneKeys overriding if present),
  // or, after its death, as it stood at the moment it died so a path past the death does not drag the body along.
  internal static (SceneObject Shown,Motion Motion,long At) Evaluate(SceneKeyAnimation keys,SceneObject o,long time)=>Evaluate(keys,o,(double)time);
@@ -447,8 +453,12 @@ static class SceneActors
  // The shots of a burst starting at `start`, merged into the existing list in time order (an existing shot at the same time is kept once).
  internal static long[] WithShots(IReadOnlyList<long>? shots,long start,int count,long intervalMs)
  {var set=new SortedSet<long>(shots??[]);for(var i=0;i<count;i++)set.Add(start+i*intervalMs);return [..set.Take(ActorSettings.MaxShots)];}
- // Adds an action; one at the same moment is replaced, and a new death replaces the old one.
- internal static ActorAction[] WithAction(IReadOnlyList<ActorAction>? actions,long time,string kind,string? clip=null)=>[..(actions??[]).Where(a=>a.TimeMs!=time&&!(kind==ActorSettings.Death&&a.Kind==ActorSettings.Death)).Append(new(time,kind,clip)).OrderBy(a=>a.TimeMs).Take(ActorSettings.MaxActions)];
+ // Adds an action; one at the same moment is replaced, and a new death replaces the old one of the same life.
+ internal static ActorAction[] WithAction(IReadOnlyList<ActorAction>? actions,long time,string kind,string? clip=null)
+ {
+  var from=actions?.LastOrDefault(a=>a.Kind==ActorSettings.Respawn&&a.TimeMs<=time)?.TimeMs??long.MinValue;var to=actions?.FirstOrDefault(a=>a.Kind==ActorSettings.Respawn&&a.TimeMs>time)?.TimeMs??long.MaxValue;
+  return[..(actions??[]).Where(a=>a.TimeMs!=time&&!(kind==ActorSettings.Death&&a.Kind==ActorSettings.Death&&a.TimeMs>=from&&a.TimeMs<to)).Append(new(time,kind,clip)).OrderBy(a=>a.TimeMs).Take(ActorSettings.MaxActions)];
+ }
  // The performance as a list: shots fired close together are one burst.
  internal sealed record Event(long TimeMs,string Label,IReadOnlyList<long> Shots,ActorAction? Action){public override string ToString()=>TimelineInk.Clock(TimeMs)+"   "+Label;}
  internal static List<Event> Events(ActorSettings a)
@@ -456,7 +466,7 @@ static class SceneActors
   var list=new List<Event>();var gap=ShotIntervalMs(a.Weapon)*1.6;var run=new List<long>();
   void Flush(){if(run.Count>0){list.Add(new(run[0],run.Count==1?"Shot":$"Burst × {run.Count}",run.ToArray(),null));run.Clear();}}
   foreach(var s in a.Shots??[]){if(run.Count>0&&s-run[^1]>gap)Flush();run.Add(s);}Flush();
-  foreach(var x in a.Actions??[])list.Add(new(x.TimeMs,x.Kind switch{ActorSettings.Reload=>"Reload",ActorSettings.Equip=>"Equip",ActorSettings.Jump=>"Jump",ActorSettings.Play=>PresetName(x.Clip??""),_=>"Death · "+DeathName(x.Clip??"")},[],x));
+  foreach(var x in a.Actions??[])list.Add(new(x.TimeMs,x.Kind switch{ActorSettings.Reload=>"Reload",ActorSettings.Equip=>"Equip",ActorSettings.Jump=>"Jump",ActorSettings.Play=>PresetName(x.Clip??""),ActorSettings.Respawn=>"Respawn",_=>"Death · "+DeathName(x.Clip??"")},[],x));
   list.Sort((p,q)=>p.TimeMs.CompareTo(q.TimeMs));return list;
  }
  internal static ActorSettings Without(ActorSettings a,Event e)

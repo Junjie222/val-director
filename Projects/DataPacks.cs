@@ -20,7 +20,7 @@ sealed class ReplayPack
 {
  internal MapPack? SourceMap {get;init;}
  internal MatchData? SourceMatch {get;set;}
- internal RecordedMapProps? MapProps {get;set;}
+ internal RecordedMapProps? MapProps {get;set;}internal string? MapPropsNote {get;set;}
  internal required string Id {get;init;}internal required string Title {get;init;}internal required string ReplaySha256 {get;init;}internal required long ReplayBytes {get;init;}
  internal required string Build {get;init;}internal required long DurationMs {get;init;}internal required string MapCodename {get;init;}internal required string MapName {get;init;}
  internal PreparedMapPin? MapPin {get;init;}

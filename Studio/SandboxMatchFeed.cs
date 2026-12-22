@@ -11,16 +11,7 @@ sealed class SandboxMatchFeed
 {
  internal sealed record SandboxKill(long TimeMs,int Killer,int Victim,string Weapon,bool Headshot,double? DistanceM,double? SpeedMps,double? FlickDegPerS);
 
- static readonly Dictionary<string,string> AgentDisplayNames=new(StringComparer.OrdinalIgnoreCase)
- {
-  ["Clay"]="Raze",["Pandemic"]="Viper",["Vampire"]="Reyna",["Wushu"]="Jett",["Thorne"]="Sage",
-  ["Smonk"]="Omen",["Hunter"]="Sova",["Gumshoe"]="Cypher",["Phoenix"]="Phoenix",["Sarge"]="Brimstone",
-  ["Breach"]="Breach",["Killjoy"]="Killjoy",["Guide"]="Skye",["Stealth"]="Yoru",["Rift"]="Astra",
-  ["Grenadier"]="KAY/O",["Deadeye"]="Chamber",["Sprinter"]="Neon",["BountyHunter"]="Fade",["Mage"]="Harbor",
-  ["AggroBot"]="Gekko",["Cable"]="Deadlock",["Sequoia"]="Iso",["Sloane"]="Clove",["Iris"]="Clove",
-  ["Nox"]="Vyse",["Cashew"]="Tejo",["Terra"]="Waylay"
- };
- public static string AgentDisplayName(string code)=>AgentDisplayNames.TryGetValue(code,out var mapped)?mapped:code;
+ public static string AgentDisplayName(string code)=>AgentDisplayNames.Name(code);
 
  static readonly Regex ParenName=new(@"\(([^()]{1,48})\)\s*$",RegexOptions.CultureInvariant);
  static readonly Regex BotNum=new(@"\bBot\s+(\d+)\b",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
@@ -74,26 +65,26 @@ sealed class SandboxMatchFeed
   var clipStart=span?.StartMs??workArea?.StartMs??0;
   var clipEnd=Math.Max(clipStart+1,span?.EndMs??workArea?.EndMs??match.DurationMs);
 
-  // Exclude bots already killed before the clip began (e.g. pre-dead placeholders at clipStart - 1200 ms).
-  static ActorAction? DeathOf(SceneObject o)=>o.Actor?.Actions?.FirstOrDefault(a=>a.Kind==ActorSettings.Death);
+  // Deaths inside the clip. Bots already down before it began, and never back up, stay out of the roster.
+  ActorAction[] DeathsOf(SceneObject o)=>[..(o.Actor?.Actions??[]).Where(a=>a.Kind==ActorSettings.Death&&a.TimeMs>=clipStart)];
+  bool Present(SceneObject o)=>SceneActors.DeathAt(o.Actor!.Actions,clipStart-1) is null||o.Actor!.Actions!.Any(a=>a.Kind==ActorSettings.Respawn&&a.TimeMs>=clipStart);
   static bool IsAllyBot(SceneObject o)=>o.Name.StartsWith("Ally",StringComparison.OrdinalIgnoreCase);
 
   var roster=new List<SceneObject>();
   roster.AddRange(povActors);
-  roster.AddRange(visibleActors.Where(o=>o.Actor!.IsBot==true&&IsAllyBot(o)&&(DeathOf(o) is not { } d||d.TimeMs>=clipStart)));
-  roster.AddRange(visibleActors.Where(o=>o.Actor!.IsBot==true&&!IsAllyBot(o)&&(DeathOf(o) is not { } d||d.TimeMs>=clipStart)));
+  roster.AddRange(visibleActors.Where(o=>o.Actor!.IsBot==true&&IsAllyBot(o)&&Present(o)));
+  roster.AddRange(visibleActors.Where(o=>o.Actor!.IsBot==true&&!IsAllyBot(o)&&Present(o)));
   roster=roster.Distinct().ToList();
 
   var teams=new char[roster.Count];
-  var deaths=new ActorAction?[roster.Count];
+  var deaths=new ActorAction[roster.Count][];
   var baseLabels=new string[roster.Count];
   for(var i=0;i<roster.Count;i++)
   {
    var o=roster[i];
    var isPov=o.Actor!.IsBot!=true;
    teams[i]=isPov||IsAllyBot(o)?'B':'A';
-   var death=DeathOf(o);
-   deaths[i]=death is not null&&death.TimeMs>=clipStart?death:null;
+   deaths[i]=DeathsOf(o);
    baseLabels[i]=DisplayName(o,isPov);
   }
 
@@ -112,13 +103,11 @@ sealed class SandboxMatchFeed
 
   // Synthesize kills from in-clip deaths.
   var kills=new List<SandboxKill>();
-  var deathOrder=Enumerable.Range(0,roster.Count).Where(i=>deaths[i] is not null).OrderBy(i=>deaths[i]!.TimeMs).ThenBy(i=>i).ToArray();
-  foreach(var victimIdx in deathOrder)
+  foreach(var (victimIdx,death) in deaths.SelectMany((list,i)=>list.Select(d=>(i,d))).OrderBy(x=>x.d.TimeMs).ThenBy(x=>x.i))
   {
-   var death=deaths[victimIdx]!;
    var deathMs=death.TimeMs;
    var headshot=death.Clip?.Contains("Head",StringComparison.OrdinalIgnoreCase)==true;
-   var killerIdx=ResolveKiller(roster,teams,deaths,victimIdx,deathMs);
+   var killerIdx=ResolveKiller(roster,teams,victimIdx,deathMs);
    var weapon=killerIdx>=0?SceneActors.WeaponName(roster[killerIdx].Actor!.EquippedAt(deathMs).Weapon):"Unknown";
    var (distM,speedMps,flick)=killerIdx>=0?MeasureKill(roster[killerIdx],roster[victimIdx],deathMs):(null,null,null);
    kills.Add(new(deathMs,killerIdx,victimIdx,weapon,headshot,distM,speedMps,flick));
@@ -131,8 +120,14 @@ sealed class SandboxMatchFeed
    var isPov=o.Actor!.IsBot!=true;
    var killCount=kills.Count(k=>k.Killer==i);
    var deathCount=kills.Count(k=>k.Victim==i);
-   var aliveEnd=deaths[i]?.TimeMs??clipEnd;
-   IReadOnlyList<(long Start,long End)> alive=aliveEnd>clipStart?[(clipStart,aliveEnd)]:[];
+   var alive=new List<(long Start,long End)>();long? up=SceneActors.DeathAt(o.Actor.Actions,clipStart-1) is null?clipStart:null;
+   foreach(var a in o.Actor.Actions??[])
+   {
+    if(a.TimeMs<clipStart)continue;
+    if(a.Kind==ActorSettings.Death&&up is { } from){if(a.TimeMs>from)alive.Add((from,a.TimeMs));up=null;}
+    else if(a.Kind==ActorSettings.Respawn)up??=a.TimeMs;
+   }
+   if(up is { } last&&clipEnd>last)alive.Add((last,clipEnd));
    players[i]=new TimelinePlayer(labels[i],TimelineInk.TeamColor(teams[i]),teams[i],killCount,deathCount,alive,IsRecording:isPov,AgentInferred:false,TeamInferred:false,Codename:o.Actor.Agent){IsSceneActor=true};
   }
 
@@ -149,17 +144,17 @@ sealed class SandboxMatchFeed
   if(isPov)return o.Name;
   var m=ParenName.Match(o.Name);
   if(m.Success&&!string.IsNullOrWhiteSpace(m.Groups[1].Value))return m.Groups[1].Value.Trim();
-  return AgentDisplayNames.TryGetValue(o.Actor!.Agent,out var mapped)?mapped:o.Name;
+  return AgentDisplayNames.Name(o.Actor!.Agent) is var known&&known!=o.Actor.Agent?known:o.Name;
  }
 
- static int ResolveKiller(List<SceneObject> roster,char[] teams,ActorAction?[] deaths,int victimIdx,long deathMs)
+ static int ResolveKiller(List<SceneObject> roster,char[] teams,int victimIdx,long deathMs)
  {
   var victimTeam=teams[victimIdx];
   var candidates=new List<int>();
   for(var i=0;i<roster.Count;i++)
   {
    if(i==victimIdx||teams[i]==victimTeam)continue;
-   if(deaths[i] is { } d&&d.TimeMs<=deathMs-100)continue;
+   if(SceneActors.DeathAt(roster[i].Actor!.Actions,deathMs-100) is not null)continue;
    candidates.Add(i);
   }
   if(candidates.Count==0)return -1;
