@@ -60,6 +60,11 @@ sealed class MapPreparationAttempt : IDisposable
    if (File.Exists(output)) File.Move(output, $"{output}.earlier-{n}"); else Directory.Move(output, $"{output}.earlier-{n}");
   }
  }
+ // Links inside are removed, not followed. A file that is still in use stays behind; that harms nothing.
+ internal static void Discard(params string[] folders)
+ {
+  foreach (var folder in folders) try { if (Directory.Exists(folder)) Directory.Delete(folder, true); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+ }
  void Save()
  {
   var file = Path.Combine(Folder, Name); var partial = file + ".partial";

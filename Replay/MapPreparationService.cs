@@ -19,6 +19,8 @@ sealed class MapPreparationOptions
  internal TimeSpan Timeout { get; init; } = TimeSpan.FromHours(4);
  // The last lighting check loads the finished atlas in a hidden graphics window. Off: that check is recorded as skipped.
  internal bool GraphicsCheck { get; init; } = true;
+ // The exported game files a map was made from take several times its size. They go once the map is added; receipts and logs stay.
+ internal bool KeepWorkFiles { get; init; }
 }
 
 // One explicit preparation at a time. A stopped one goes on where it was at the next start. No automatic retries, downloads, game launch,
@@ -76,6 +78,7 @@ sealed class MapPreparationService(MapPreparationOptions options)
    var published = MapPreparationPublication.Publish(options.AppRoot, workspace, attempt, staged);
    var done = "Map added for game version " + bundle.ReplayBuild[(bundle.ReplayBuild.LastIndexOf('-') + 1)..] + ". " + support + (bundle.Tested ? "" : " It passed its own checks; look it over before you use it.");
    Receipt("completed", done + " All generated layers were packaged for " + bundle.ReplayBuild + ". Native visual parity remains unverified.", published);
+   if (!options.KeepWorkFiles) MapPreparationAttempt.Discard(MapPreparationPlan.WorkFolder(attempt), Path.Combine(attempt, "tmp"));
    try { options.InventoryChanged(); }
    catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
    { return new(true, done + " Restart Director to see it in the list (" + error.Message + ").", published, attempt); }

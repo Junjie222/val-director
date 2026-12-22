@@ -121,9 +121,9 @@ sealed class MapPreparationWindow : Window
    if (closeAfterCancel) Close();
   }
  }
- internal static MapPreparationOptions Options(bool graphicsCheck = true) => new()
+ internal static MapPreparationOptions Options(bool graphicsCheck = true, bool keepWorkFiles = false) => new()
  {
-  AppRoot = AppContext.BaseDirectory, ResourceGate = HostResources, RunningGate = RunningResources(), GameRunning = GameRunning, GraphicsCheck = graphicsCheck,
+  AppRoot = AppContext.BaseDirectory, ResourceGate = HostResources, RunningGate = RunningResources(), GameRunning = GameRunning, GraphicsCheck = graphicsCheck, KeepWorkFiles = keepWorkFiles,
   ValidateInventoryAsync = ValidateInventoryAsync, InventoryChanged = () => { ReplayPacks.RediscoverInventory(); AutomaticReplayImport.PollInstalledPacks(() => true); }
  };
  void ClosingWindow(object? sender, CancelEventArgs args)

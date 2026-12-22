@@ -23,7 +23,7 @@ static class MapPreparationProcess
   using var job = MapPreparationJob.Create();
   gate(); token.ThrowIfCancellationRequested();
   if (!process.Start()) throw new IOException("Could not start the pinned map preparation tool.");
-  Task<string>? output = null, errors = null; var code = 0; var last = "";
+  Task<string>? output = null, errors = null; var code = 0; var last = ""; var busy = "";
   using var drainStop = new CancellationTokenSource();
   try
   {
@@ -52,11 +52,17 @@ static class MapPreparationProcess
     var stdout = await output.ConfigureAwait(false); var stderr = await errors.ConfigureAwait(false);
     await File.WriteAllTextAsync(MapPreparationFiles.Inside(attempt, $"{label}-stdout.log"), stdout, CancellationToken.None).ConfigureAwait(false);
     await File.WriteAllTextAsync(MapPreparationFiles.Inside(attempt, $"{label}-stderr.log"), stderr, CancellationToken.None).ConfigureAwait(false);
-    last = LastLine(stderr) is { Length: > 0 } line ? line : LastLine(stdout);
+    last = LastLine(stderr) is { Length: > 0 } line ? line : LastLine(stdout); busy = stdout.Split('\n').FirstOrDefault(l => l.StartsWith("GUARD: ", StringComparison.Ordinal)) ?? "";
    }
   }
+  // The scripts say so when only something outside them was in the way; the run can go on later. The guard says it in its own words.
+  if (code == 75) throw new MapPreparationStopped(last);
+  if (code is 97 or 98 && Guard.FirstOrDefault(g => busy.Contains(g.Word, StringComparison.Ordinal)).Reason is { } reason) throw new MapPreparationStopped(reason);
   if (code != 0) throw new InvalidDataException((last.Length > 0 ? last : "The tool stopped without a message.") + $" (exit {code}). No map was added; the logs are kept.");
  }
+ static readonly (string Word, string Reason)[] Guard =
+ [("VALORANT game", "VALORANT is running. Close the game first."), ("physical RAM", "The PC has too little free memory."),
+  ("offline/GPU mutex", "Another map tool or a render is still working on this PC."), ("free disk space", "The drive has too little free space.")];
  internal static string LastLine(string text)
  {
   var line = text.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "";

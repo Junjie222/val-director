@@ -17,11 +17,12 @@ static class MapPreparationPlan
  internal static MapPreparationStep Mappings(MapPreparationBundle bundle, string attempt) =>
   new("Read the game's data layout", bundle.Tools["mappings"], [bundle.Executable, MappingsFile(attempt), Path.Combine(attempt, "mappings-receipt.json")], attempt, MappingsFile(attempt), Path.Combine(attempt, "mappings-receipt.json"));
  internal static string MappingsFile(string attempt) => Path.Combine(attempt, "game.usmap");
+ internal static string WorkFolder(string attempt) => Path.Combine(attempt, "pass");
  internal static string BuildScanFile(string attempt) => Path.Combine(attempt, "build-scan.json");
  internal static IReadOnlyList<MapPreparationStep> Create(MapPreparationBundle bundle, MapPreparationSelection selection, string attempt)
  {
   attempt = MapPreparationFiles.LocalPath(attempt);
-  var pass = Path.Combine(attempt, "pass"); var evidence = Path.Combine(attempt, "native-compatibility.json");
+  var pass = WorkFolder(attempt); var evidence = Path.Combine(attempt, "native-compatibility.json");
   var census = Path.Combine(pass, "census", "census.json"); var provenance = Path.Combine(attempt, "primary-asset", "provenance.json");
   var scan = BuildScanFile(attempt); var archive = Path.Combine(attempt, "archive-receipt.json");
   MapPreparationStep Python(string stage, string role, string? output, params string[] arguments) => new(stage, bundle.Python, ["-B", "-E", "-s", bundle.Tools[role], .. arguments], attempt, output is null ? [] : [output]);
