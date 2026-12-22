@@ -98,7 +98,7 @@ def run_locked(exe, arguments, timeout_minutes=60):
     quote = lambda s: "'" + str(s).replace("'", "''") + "'"
     command = f"& {quote(RUN_LOCKED)} -Exe {quote(exe)} -Arguments @({','.join(quote(a) for a in arguments)}) -TimeoutMinutes {int(timeout_minutes)}"
     result = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command],
-                            capture_output=True, text=True, timeout=timeout_minutes * 60 + 600)
+                            capture_output=True, text=True, timeout=timeout_minutes * 60 + 1800)  # the guard may wait for memory first
     lines = (result.stdout or '').splitlines() + (result.stderr or '').splitlines()
     code = None
     for line in lines:

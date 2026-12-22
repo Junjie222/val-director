@@ -6,9 +6,11 @@ import os
 from pathlib import Path
 import re
 import stat
+import sys
 import time
 
-from map_compatibility_evidence import publish
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # the bundled Python does not add a script's own folder
+from map_compatibility_evidence import publish  # noqa: E402
 
 
 CHUNK_BYTES = 65536

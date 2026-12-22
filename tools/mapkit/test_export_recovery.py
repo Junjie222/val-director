@@ -63,6 +63,24 @@ class ExportRecoveryTests(unittest.TestCase):
         self.assertEqual((target / f'{self.first}.incomplete-1' / 'provenance.json').read_bytes(), original)
         self.assertIn(self.package, index_exports(self.root)['passed'])
 
+    def test_memory_shortage_keeps_the_partial_output_and_tries_again(self):
+        self.plan(self.first, self.package)
+        calls = []
+
+        def run(_, args, timeout):
+            calls.append(args[1])
+            if len(calls) == 1:
+                args[1].mkdir()
+                (args[1] / 'partial.bin').write_bytes(b'x')
+                return 97, ['GUARD: available physical RAM floor', 'exit=97']
+            self.receipt(args[1], True)
+            return 0, []
+
+        with patch('mk_export.run_native', side_effect=run):
+            self.assertTrue(export(self.root))
+        self.assertEqual(len(calls), 2)
+        self.assertTrue((self.root / 'export' / f'{self.first}.incomplete-1' / 'partial.bin').exists())
+
     def test_failure_stops_before_another_planned_job(self):
         self.plan(self.first, self.package)
         self.plan(self.second, self.package.replace('mesh', 'other'))

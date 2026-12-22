@@ -237,13 +237,14 @@ static class AutomaticReplayImport
   if(item.UnavailableLayers is { } layers)lines.AddRange(layers.Select(layer=>"Unavailable: "+layer));
   return string.Join(Environment.NewLine,lines);
  }
+ internal static bool Rendering=>Volatile.Read(ref rendering)!=0||Volatile.Read(ref pauses)>0;
  internal static void SetRendering(bool value)=>Interlocked.Exchange(ref rendering,value?1:0);
  internal static IDisposable PauseForRender(){Interlocked.Increment(ref pauses);service?.Refresh();return new Pause();}
  internal static Task WaitForRenderPreparationIdleAsync(CancellationToken cancellation)=>service?.WaitForIdleAsync(TimeSpan.FromSeconds(30),cancellation)??Task.CompletedTask;
  sealed class Pause:IDisposable{bool disposed;public void Dispose(){if(disposed)return;disposed=true;Interlocked.Decrement(ref pauses);service?.Refresh();}}
  internal static ReplayPreparationResources Resources()
  {
-  if(Volatile.Read(ref rendering)!=0||Volatile.Read(ref pauses)>0)return new(false,"Paused while rendering. Preparation resumes automatically.");
+  if(Rendering)return new(false,"Paused while rendering. Preparation resumes automatically.");
   try
   {
    var workspace=PreparationStorage.ResolveRoot(AppContext.BaseDirectory);

@@ -20,11 +20,15 @@ $drive=New-Object System.IO.DriveInfo([System.IO.Path]::GetPathRoot($recordRoot)
 $timeout=if($env:MVM_TIMEOUT_SECONDS){[int]$env:MVM_TIMEOUT_SECONDS}else{$TimeoutMinutes*60}
 $limit=if($env:MVM_MEMORY_LIMIT_BYTES){[long]$env:MVM_MEMORY_LIMIT_BYTES}else{1342177280}
 $floor=if($env:MVM_AVAILABLE_RAM_FLOOR){[long]$env:MVM_AVAILABLE_RAM_FLOOR}else{419430400}
+$diskFloor=if($env:MVM_FREE_DISK_FLOOR){[long]$env:MVM_FREE_DISK_FLOOR}else{16106127360}
 $mutex=New-Object System.Threading.Mutex($false,'Global\MVM-Dolly-Pass-GPU')
 $held=$false; $proc=$null; $reason=$null; $peak=0; $minAvailable=[long]::MaxValue; $code=98; $started=Get-Date
 try {
+  # Other programs often need memory for a moment only. Wait for it instead of losing the work done before this job.
+  $wait=if($env:MVM_RAM_WAIT_SECONDS){[int]$env:MVM_RAM_WAIT_SECONDS}else{900};$waited=Get-Date
+  while([MemStatus]::Available() -lt 1073741824 -and ((Get-Date)-$waited).TotalSeconds -lt $wait -and -not (GameRunning)){Start-Sleep -Seconds 5}
   if([MemStatus]::Available() -lt 1073741824){throw 'available physical RAM below 1.0GiB start threshold'}
-  if($drive.AvailableFreeSpace -lt 16106127360){throw 'REFUSED: disk free space below 15GiB'}
+  if($drive.AvailableFreeSpace -lt $diskFloor){throw "REFUSED: free disk space below $([math]::Round($diskFloor/1GB,1)) GiB"}
   if(GameRunning) { throw 'REFUSED: VALORANT game running' }
   try {$held=$mutex.WaitOne([TimeSpan]::FromMinutes(2))} catch [System.Threading.AbandonedMutexException] {$held=$true}
   if(-not $held) { throw 'TIMEOUT waiting for offline/GPU mutex' }
@@ -37,7 +41,7 @@ try {
     Start-Sleep -Milliseconds 250; $proc.Refresh()
     if($proc.HasExited){break}
     $peak=[math]::Max($peak,$proc.WorkingSet64); $available=[long][MemStatus]::Available(); $minAvailable=[math]::Min($minAvailable,$available)
-    if(GameRunning){$reason='VALORANT game started'}elseif(((Get-Date)-$started).TotalSeconds -gt $timeout){$reason='hard deadline'}elseif($proc.WorkingSet64 -gt $limit){$reason='own process RSS limit'}elseif($available -lt $floor){$reason='available physical RAM floor'}elseif($drive.AvailableFreeSpace -lt 16106127360){$reason='disk free space below 15GiB'}
+    if(GameRunning){$reason='VALORANT game started'}elseif(((Get-Date)-$started).TotalSeconds -gt $timeout){$reason='hard deadline'}elseif($proc.WorkingSet64 -gt $limit){$reason='own process RSS limit'}elseif($available -lt $floor){$reason='available physical RAM floor'}elseif($drive.AvailableFreeSpace -lt $diskFloor){$reason="free disk space below $([math]::Round($diskFloor/1GB,1)) GiB"}
     if($reason){& taskkill /PID $proc.Id /T /F | Out-Null; $proc.WaitForExit(); break}
   }
   $proc.WaitForExit(); $code=if($reason){97}else{$proc.ExitCode}

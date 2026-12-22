@@ -47,7 +47,7 @@ sealed class SetupWindow : Window
  static string FailureSummary(ReadinessItem item)=>item switch
  {
   {Feature:"Preparation workspace"}=>"Working folder is unavailable.",
-  {Feature:"Map preparation",NextAction:ReadinessAction.PrepareMap}=>"Check your game installation and map.",
+  {Feature:"Map preparation",NextAction:ReadinessAction.PrepareMap}=>"VALORANT was not found. Choose its folder in Prepare map.",
   {Feature:"Map preparation",State:ReadinessState.Missing}=>"Map tools are not installed.",
   {Feature:"Photographic GPU stills",NextAction:ReadinessAction.ChooseBlender}=>"Blender was not found.",
   {Feature:"Photographic GPU stills",State:ReadinessState.Unsupported}=>"No supported Cycles GPU was found.",

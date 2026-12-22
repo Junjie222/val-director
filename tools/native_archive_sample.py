@@ -8,10 +8,12 @@ from pathlib import Path
 import stat
 import struct
 import subprocess
+import sys
 import time
 
-from installed_native_build_scan import scan, source_identity, unchanged
-from map_compatibility_evidence import (
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # the bundled Python does not add a script's own folder
+from installed_native_build_scan import scan, source_identity, unchanged  # noqa: E402
+from map_compatibility_evidence import (  # noqa: E402
     ARCHIVE_SAMPLE_SCHEMA, MAX_SAMPLE_BYTES, MIB,
     archive_rows, archive_time_ns, matching_archive_rows, positive_integer, product_path,
     publish, read_document, require, require_sampleable_archives, signed_sample_indices, valid_sha,

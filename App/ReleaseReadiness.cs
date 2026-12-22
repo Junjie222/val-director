@@ -25,6 +25,7 @@ sealed class ReadinessOptions
  internal TimeSpan Timeout {get;init;}=TimeSpan.FromSeconds(30);
  internal Func<string,string,string,CancellationToken,Task<BlenderFinding>> ProbeBlender {get;init;}=BlenderDependencyProbe.RunAsync;
  internal MapPreparationSelection? MapSelection {get;init;}
+ internal Func<GameInstall?> FindGame {get;init;}=()=>GameInstallFinder.Find();
 }
 
 // No game, OpenGL context, render, extraction or download is started here. Runtime probes are injectable.
@@ -50,9 +51,14 @@ sealed class ReleaseReadiness(ReadinessOptions options)
    return new("Replay preparation",ReadinessState.Ready,"Pinned replay preparation tools are available. Each replay still needs matching prepared assets.",ReadinessAction.Recheck);
   },cancellation));
   var maps=Path.Combine(options.AppRoot,"map-tools","preparation-tools.json");
-  if(!File.Exists(maps))items.Add(new("Map preparation",ReadinessState.Missing,"A qualified map preparation bundle is not included. Existing prepared maps remain usable.",ReadinessAction.Instructions,maps));
-  else if(options.MapSelection is null)items.Add(new("Map preparation",ReadinessState.Unsupported,"Map tools are present but have not been qualified for your exact installation and mappings. Use Prepare map to check those inputs.",ReadinessAction.PrepareMap,maps));
-  else items.Add(await CheckAsync("Map preparation",async token=>{using var bundle=await MapPreparationBundle.OpenAsync(options.AppRoot,options.MapSelection,token);return new("Map preparation",ReadinessState.Ready,"The selected installation, mappings and map have a qualified tool bundle.",ReadinessAction.PrepareMap,bundle.ReplayBuild);},cancellation));
+  if(!File.Exists(maps))items.Add(new("Map preparation",ReadinessState.Missing,"This copy of Director has no map tools. Maps you already have keep working.",ReadinessAction.Instructions,maps));
+  else if(options.MapSelection is null)items.Add(await CheckAsync("Map preparation",async token=>
+  {
+   using var tools=await MapPreparationBundle.OpenToolsAsync(options.AppRoot,token);
+   return options.FindGame() is { } game?new("Map preparation",ReadinessState.Ready,"Map tools are available and VALORANT was found. Each map is checked while it is built.",ReadinessAction.PrepareMap,tools.Version+"\n"+game.Folder+" ("+game.FoundBy+")")
+    :new("Map preparation",ReadinessState.Missing,"VALORANT was not found on this PC. Choose its folder in Prepare map.",ReadinessAction.PrepareMap,tools.Version);
+  },cancellation));
+  else items.Add(await CheckAsync("Map preparation",async token=>{using var bundle=await MapPreparationBundle.OpenAsync(options.AppRoot,options.MapSelection,token);return new("Map preparation",ReadinessState.Ready,"The map tools can read the selected installation. "+bundle.Support,ReadinessAction.PrepareMap,bundle.Version);},cancellation));
   var photo=await PhotographicAsync(cancellation);items.Add(photo.Status);
   return new(items,blocked is null);
  }

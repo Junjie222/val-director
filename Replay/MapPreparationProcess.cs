@@ -17,11 +17,13 @@ static class MapPreparationProcess
   foreach (var pair in environment) start.Environment[pair.Key] = pair.Value;
   start.Environment["MVM_TASK5"] = attempt; start.Environment["TEMP"] = temp; start.Environment["TMP"] = temp;
   start.Environment["DOTNET_PROCESSOR_COUNT"] = "2";
+  // The run starts with room to spare (ResourceGate). The guard's own limit then only has to keep the disk from filling up.
+  start.Environment["MVM_FREE_DISK_FLOOR"] = (3L * 1024 * 1024 * 1024).ToString(System.Globalization.CultureInfo.InvariantCulture);
   using var process = new Process { StartInfo = start };
   using var job = MapPreparationJob.Create();
   gate(); token.ThrowIfCancellationRequested();
   if (!process.Start()) throw new IOException("Could not start the pinned map preparation tool.");
-  Task<string>? output = null, errors = null;
+  Task<string>? output = null, errors = null; var code = 0; var said = "";
   using var drainStop = new CancellationTokenSource();
   try
   {
@@ -35,7 +37,7 @@ static class MapPreparationProcess
     token.ThrowIfCancellationRequested(); gate();
    }
    await exit.ConfigureAwait(false);
-   if (process.ExitCode != 0) throw new InvalidDataException(step.Name + " exited " + process.ExitCode + ". See retained stage stdout/stderr and native run-records; incomplete layers were not installed.");
+   code = process.ExitCode;
   }
   finally
   {
@@ -50,8 +52,15 @@ static class MapPreparationProcess
     var stdout = await output.ConfigureAwait(false); var stderr = await errors.ConfigureAwait(false);
     await File.WriteAllTextAsync(MapPreparationFiles.Inside(attempt, $"stage-{index:00}-stdout.log"), stdout, CancellationToken.None).ConfigureAwait(false);
     await File.WriteAllTextAsync(MapPreparationFiles.Inside(attempt, $"stage-{index:00}-stderr.log"), stderr, CancellationToken.None).ConfigureAwait(false);
+    said = LastLine(stderr) is { Length: > 0 } line ? line : LastLine(stdout);
    }
   }
+  if (code != 0) throw new InvalidDataException((said.Length > 0 ? said : "The tool stopped without a message.") + $" (exit {code}). No map was added; the logs are kept.");
+ }
+ internal static string LastLine(string text)
+ {
+  var line = text.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? "";
+  return line.Length > 400 ? line[..400] : line;
  }
  internal static void Sanitize(ProcessStartInfo start)
  {

@@ -65,6 +65,15 @@ def export(out, only=None, max_jobs=None, timeout_minutes=90, refusal_retries=6)
             code, lines = run_native(AGENT_EXPORT, [job, folder, folder.parent.resolve()], timeout_minutes)
             tail = [l for l in lines if l.startswith('items ') or l.startswith('FAIL') or 'REFUSED' in l or 'TIMEOUT' in l][-12:]
             log(f'{job.stem}: exit {code} in {time.time() - started:.0f} s', *tail[-3:])
+            starved = code == 97 and any('available physical RAM floor' in l for l in lines)
+            if starved and attempt < min(refusal_retries, 3):
+                if folder.exists():
+                    n = 1
+                    while (target / f'{job.stem}.incomplete-{n}').exists():
+                        n += 1
+                    folder.rename(target / f'{job.stem}.incomplete-{n}')
+                log(f'retrying {job.stem}: the PC ran short of memory')  # the guard waits for free memory before it starts again
+                continue
             refused = any('REFUSED' in l for l in lines)
             if not refused or valorant_running() or attempt == refusal_retries:
                 break
