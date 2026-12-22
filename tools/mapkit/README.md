@@ -15,6 +15,7 @@ Run `python mapkit.py run --map /Game/Maps/Rook/Rook --out <new-directory> --dis
 ## Limits
 
 - Engine BasicShapes come from explicit installed-asset export jobs during `run`, with census count, bounds and output-hash checks. `engine-shapes --reference` remains an optional import.
+- A map is made of the levels the game always loads and that are art or lighting by their name. When the name says nothing, what the level holds decides: mostly static art with baked light, or the sun. Where no lighting level is always loaded, the only standard one is used (inferred), and if it is a lighting scenario its light data serves every level. A map of which more than 15% of the static triangles would be left out is refused.
 - Native tools read unencrypted IoStore containers only.
 
 Native readers refuse exact game processes, encrypted archives and outputs inside the game install or dependency bundle. Reparse-point paths are refused. The game must be closed. Do not launch GPU checks while the user's Studio preview is open.

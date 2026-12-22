@@ -4,8 +4,8 @@ Input  <out>/census/census.json (MapCensus, schema mapkit-census/1).
 Output <out>/plan/: levels.json (class + include per level), placements.json (every census placement with its class,
        include flag and reason, effective per-slot materials, variant id, lightmap keys), variants.json, summary.json and
        jobs/map-<code>-{mesh,mat}-NNN.json (AgentAssetExport job schema agent-asset-export-job/1).
-Classification is rule-based and labelled: level classes come from the streaming class and the level name; component
-exclusions come from recorded flags (actor bHidden, bHiddenInGame, bVisible) first and name heuristics second. Nothing here
+Classification is rule-based and labelled: level classes come from the streaming class and the level name, and from what the
+level holds when no name rule fits (maps do not all name their levels alike); component exclusions come from recorded flags (actor bHidden, bHiddenInGame, bVisible) first and name heuristics second. Nothing here
 claims that an included placement is visible at any particular replay time."""
 import hashlib
 import json
@@ -31,6 +31,8 @@ BLOCKER_NAME = re.compile(r'(?i)(light|shadow)_?blocker|blocker')
 SKY_NAME = re.compile(r'(?i)sky_?(dome|box|sphere)')
 VFX_MESH = re.compile(r'(?i)/(SM_Glow_[^/]*|[^/]*LightShaft[^/]*|[^/]*GodRay[^/]*)\.uasset$')
 BASIC_SHAPES = ENGINE_SHAPES = 'Engine/Content/BasicShapes/'
+ART_SHARE = .6          # a level no name rule knows is art when at least this share of its placements is static art and some of it has baked light
+LEFT_OUT_SHARE = .15    # effects, gameplay and unknown levels that are always loaded hold 5% of the static triangles at most on the known maps
 EXPORTABLE = 'ShooterGame/Content/'  # AgentAssetExport accepts game content paths only (engine packages are refused)
 
 
@@ -94,6 +96,65 @@ def classify_component(c, level_cls, meshes):
     return 'art', True, 'static art placement'
 
 
+def level_content(components, meshes, level_cls):
+    """(placements, static art placements, static art triangles, components of these with baked light) of one level."""
+    total = art = triangles = baked = 0
+    for c in components:
+        n = c['InstanceCount'] if c.get('InstanceCount') is not None else 1
+        total += n
+        if classify_component(c, level_cls, meshes)[1]:
+            art += n
+            triangles += n * meshes[c['Mesh']].get('Triangles', 0)
+            baked += any(set(i) - set('0-') for i in c.get('MapBuildDataIds') or [])
+    return total, art, triangles, baked
+
+
+def has_sun(row):
+    return (row.get('ExportClasses') or {}).get('DirectionalLightComponent', 0) > 0
+
+
+def classify_levels(census, code):
+    """[(name, class, include, reason)] in census order: the name rules, then what an always-loaded level without a rule holds, then
+    the lighting level. Refuses a map of which the rules would leave out a noticeable part."""
+    rows, meshes, by_level = census['Levels'], census['Meshes'], defaultdict(list)
+    for c in census['Components']:
+        by_level[c['Level']].append(c)
+    always = [r.get('StreamingClass') in (None, 'LevelStreamingAlwaysLoaded') for r in rows]
+    result = [classify_level(r, code) for r in rows]
+    for i, row in enumerate(rows):
+        name, cls, _, _ = result[i]
+        if row.get('Error') or cls != 'unclassified' or not always[i]:
+            continue
+        if has_sun(row):
+            result[i] = (name, 'lighting', True, 'included class lighting (no name rule; always loaded and holds the sun)')
+            continue
+        total, art, _, baked = level_content(by_level[row['Package']], meshes, 'art')
+        if baked and art >= ART_SHARE * total:
+            result[i] = (name, 'art', True, f'included class art (no name rule; always loaded, {art} of {total} placements are static art, {baked} with baked light)')
+    # Maps with more than one light setup load the right one while the match starts, so none of them is marked as always loaded.
+    if not any(include and cls == 'lighting' for _, cls, include, _ in result):
+        waiting = [i for i, (_, cls, _, _) in enumerate(result) if cls == 'lighting' and not rows[i].get('Error') and has_sun(rows[i])]
+        if len(waiting) == 1:
+            result[waiting[0]] = (result[waiting[0]][0], 'lighting', True, 'included class lighting (no lighting level is always loaded and this is the only standard one; inferred)')
+    kept = left = 0
+    missing = []
+    for i, row in enumerate(rows):
+        name, cls, include, _ = result[i]
+        if row.get('Error') or not (include or always[i]):
+            continue
+        triangles = level_content(by_level[row['Package']], meshes, cls)[2]
+        if include:
+            kept += triangles
+        else:
+            left += triangles
+            if triangles:
+                missing.append((triangles, name))
+    if not kept or left > LEFT_OUT_SHARE * (kept + left):
+        names = ', '.join(n for _, n in sorted(missing, reverse=True)[:8]) or 'none'
+        raise SystemExit(f'This map is built in a way the map tools do not know: {left} of {kept + left} static triangles are in levels they would leave out ({names})')
+    return result
+
+
 def variant_id(mesh_path, materials):
     return hashlib.sha256(json.dumps([mesh_path, materials], separators=(',', ':')).encode()).hexdigest()[:16]
 
@@ -110,13 +171,12 @@ def plan(out, map_path, mesh_batch=32, material_batch=12):  # each job takes sec
         log('plan exists:', plan_dir)
         return read_json(plan_dir / 'summary.json')
     levels, level_cls = [], {}
-    for order, row in enumerate(census['Levels']):
-        name, cls, include, reason = classify_level(row, code)
+    for order, (row, (name, cls, include, reason)) in enumerate(zip(census['Levels'], classify_levels(census, code))):
         if row.get('Error'):
             include, reason = False, 'census error: ' + row['Error']
         level_cls[row['Package']] = (cls, include, order)
         levels.append(dict(order=order, package=row['Package'], name=name, streaming_class=row.get('StreamingClass'),
-                           parent=row.get('Parent'), cls=cls, include=include, reason=reason,
+                           parent=row.get('Parent'), cls=cls, include=include, reason=reason, lighting_scenario=bool(row.get('LightingScenario')),
                            mesh_components=row.get('MeshComponents', 0), placements=row.get('Placements', 0)))
     placements, variants = [], {}
     for c in census['Components']:
@@ -186,6 +246,7 @@ def plan(out, map_path, mesh_batch=32, material_batch=12):  # each job takes sec
                    included_triangles=tri, app_triangle_budget=3_200_000,
                    ignored_override_slots=sum(len(p['ignored_overrides']) for p in inc), jobs=jobs,
                    rules=dict(levels=[dict(pattern=p, cls=c, include=i) for p, c, i in LEVEL_RULES],
+                              level_art_share=ART_SHARE, level_left_out_share=LEFT_OUT_SHARE,
                               non_art_owner=NON_ART_OWNER.pattern, blocker=BLOCKER_NAME.pattern, sky=SKY_NAME.pattern, vfx_mesh=VFX_MESH.pattern))
     write_json(plan_dir / 'levels.json', levels)
     write_json(plan_dir / 'placements.json', placements, indent=None)
