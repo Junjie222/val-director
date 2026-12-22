@@ -43,6 +43,7 @@ $runners=@(
  @{Name='RecordedEmitters';Runs=@(,@($dll,(Out-Path 'recorded-emitters.json')))},
  @{Name='TimelineSelection';Runs=@(,@($dll,(Out-Path 'timeline-selection.json')))},
  @{Name='CharacterMaterials';Runs=@(,@(,(Out-Path 'character-materials')))},
+ @{Name='GameInstallFinder';Runs=@(,@(,(Out-Path 'game-install-finder')))},
  @{Name='MapPreparation';Runs=@(,@(,(Out-Path 'map-preparation')))},
  @{Name='MappingsTool';Runs=@(,@(,(Out-Path 'mappings-tool')))},
  @{Name='PhotographicEntry';Runs=@(,@($dll,(Join-Path $repo 'App.xaml'),(Out-Path 'photographic-entry')))},

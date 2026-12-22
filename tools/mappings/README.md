@@ -6,14 +6,14 @@ VALORANT stores its asset properties without names. A mappings file (`.usmap`) l
 Mappings.exe <VALORANT-Win64-Shipping.exe> <new file.usmap> [new receipt.json]
 ```
 
-It opens the program file read-only and reads the type tables and start-up code inside it. It does not start the game, does not open a running process and uses no network. It stops when the game or Riot Client is running, and it does not write into the game folder or over an existing file.
+It opens the program file read-only and reads the type tables and start-up code inside it. It does not start the game, does not open a running process and uses no network. It stops when the game is running, and it does not write into the game folder or over an existing file.
 
 | Exit code | Meaning |
 | --- | --- |
 | 0 | The mappings file was written |
 | 1 | The file could not be read or written |
 | 2 | Wrong use, or an output file already exists |
-| 3 | The game or Riot Client is running |
+| 3 | The game is running |
 | 4 | This game version stores its type tables in a way the tool does not know |
 
 The receipt holds the SHA-256 of the program and of the mappings file, the detected engine layout and the number of names, enums and types.
