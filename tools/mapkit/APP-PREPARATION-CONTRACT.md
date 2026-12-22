@@ -1,56 +1,63 @@
-# Studio map preparation contract (source boundary, not a shipped runtime)
+# Prepare map: what the Studio runs and what it needs
 
-Studio's Home screen has an explicit **Prepare map** entry point. It selects a local VALORANT `live` directory, a local `.usmap`, a native package and a display name. It never searches for credentials, downloads dependencies, launches the game or accepts a user-selected executable. No qualified runtime is currently provided. Missing tools or qualification stop before extraction; this source integration is not evidence of a working clean-install workflow.
+**Prepare map** on the start screen builds one map from the installed game. It finds the game folder itself, makes the mappings file itself, starts only programs from its own `map-tools` folder, and never starts the game, reads a running process, or uses the network. A copy of Director without `map-tools` says so and starts nothing.
 
-## Portable directory and manifest
+## The map-tools folder
 
-The only accepted bundle is `<app>/map-tools/preparation-tools.json`. It uses schema `mvm-map-preparation-tools-1` and these fields:
+`tools/Build-Exporters.ps1` builds the exporters and their libraries from pinned source. `tools/Build-MapTools.ps1` puts them together with the scripts and a small Python into one folder. That folder goes next to `Valorant-Director.exe` as `map-tools`.
 
-- `version`: nonempty release-tool version.
-- `python`: relative path to the bundled `python.exe`.
-- `tools`: relative file paths keyed by `mapkit`, `package_map`, `build_scan`, `archive_sample`, `compatibility`, `export`, `guard`, `census`, `builtdata`, `environment`, `scene_check`, `texture`, `atlas_check`.
-- `dependency_root` and `renderer_root`: relative directories containing the exact native parser dependencies and AtlasCheck's matching renderer dependencies.
-- `files`: complete array of `{path, sha256, bytes}` pins for every file under map-tools, except preparation-tools.json itself. Include the Python runtime/stdlib, all importable scripts, managed/native dependencies, runtime configuration, license notices and qualification evidence. Duplicate, outside-root and unpinned files are refused. Keep `tools/mapkit` and `tools/replaykit` sibling layouts expected by package_generated_map.py; the identity scripts and their Python imports must also remain siblings.
-- `supported_inputs`: rows with `executable_sha256`, `mappings_sha256`, `replay_build`, `native_packages` and a relative pinned `qualification_receipt`. Exactly one row must match the selected executable bytes, mapping bytes and requested package. Filenames and display names are never compatibility evidence.
+```powershell
+./tools/Build-Exporters.ps1 -OutputDirectory <new folder A>
+./tools/Build-MapTools.ps1 -OutputDirectory <app>/map-tools -Exporters <folder A> -Python <unpacked CPython 3.12 embeddable package>
+```
 
-The source does **not** ship a guessed manifest, synthetic qualification row or native executable. An app release must package a genuinely reviewed bundle after the qualification below. Arbitrary mapkit environment overrides from the launching shell are removed. The app sets every native tool location explicitly from verified pins, plus MVM_PAKS/MVM_USMAP, a per-run MVM_TASK5 for run-records, and per-run TEMP/TMP. No developer paths are required.
+The user needs no .NET SDK and no Python. The tools run on the .NET 10 Desktop Runtime the Studio needs anyway; `-SelfContained` adds a private copy for a self-contained release.
 
-## Qualifying a new installation/build
+`map-tools/preparation-tools.json` (schema `mvm-map-preparation-tools-1`) describes the folder:
 
-This is a reproducible evidence boundary, not a permanent hardcoded map/build whitelist. For each new exact installation, mapping pair and native map:
+- `version`: SHA-256 over the program files. Test receipts name it.
+- `python`: the bundled `python.exe`. `tools`: one relative path for each of `mappings`, `mapkit`, `package_map`, `build_scan`, `archive_sample`, `compatibility`, `export`, `guard`, `census`, `builtdata`, `environment`, `scene_check`, `texture`, `atlas_check`.
+- `dependency_root` and `renderer_root`: the exporters' libraries, and the folder AtlasCheck loads its OpenGL binding from.
+- `files`: `{path, sha256, bytes}` for every file in the folder except this one. A missing, changed or added file stops the run before anything is read.
+- `supported_inputs`: the tested game versions. It may be empty.
 
-1. Rebuild/review the native dependencies from their recorded official source pins; retain the successful build/self-test and codec qualification receipts. Resolve distribution licensing before including binary dependencies.
-2. With the game closed, run the complete mapkit pipeline on explicitly selected local data. Keep successful geometry, lighting, environment, materials, sky and native export receipts. Do not mark skipped checks as passed or remove troublesome layers.
-3. Export the map's native PrimaryAsset metadata with the reviewed exporter. Run installed_native_build_scan.py, native_archive_sample.py and map_compatibility_evidence.py against that same installation and pass. Keep source hashes and exact replay build evidence.
-4. Run package_generated_map.py with all original layer/sky handoffs and generated compatibility evidence. Verify the resulting map in Studio's exact-build inventory. Rendering parity is a separate review and must not be inferred from these checks.
-5. Create a `mvm-map-tools-qualification-1` receipt with `tool_version`, `executable_sha256`, `mappings_sha256`, `replay_build`, `native_packages`, and `checks`. Required check keys are `native_dependencies`, `mapkit_all_stages`, `primary_asset_identity`, `signed_archive_sample`, `layer_preserving_package`, `studio_inventory`. Each contains `{passed: true, receipt: <relative pinned evidence file>}` only after its real check succeeds. Include useful reproducibility commands/source pins in those evidence reports. Do not include private game asset payloads in the distributable tools bundle.
-6. Add the exact supported_inputs row referring to that qualification receipt, regenerate all bundle file pins, then run clean-directory app preparation on another computer. Record this last acceptance separately; it is not implied by a local source fixture.
+Paths the exporters rely on: `scripts/mapkit` and `scripts/replaykit` stay side by side, the three version scripts stay together in `scripts`, and each exporter stays two folders below the top (`tools/<name>/<name>.exe`), because it looks for a private runtime in `../../dotnet`.
 
-The qualification receipt must match the row, version and selected bytes. Its six evidence references must exist in the pinned bundle. These are reviewed release artifacts, not self-asserted user approvals. Do not fabricate them to make an unknown build run. The final per-run native compatibility generator still derives compatibility from source properties and signed archive evidence; qualification does not replace it.
+## Tested and not tested
 
-## Runtime stages and retained outputs
+The Studio hashes the installed program and the mappings, and looks them up in `supported_inputs`.
 
-The app runs these actual tools in order, without a substitute worker success format:
+| Installed program | Mappings | Map | Result |
+| --- | --- | --- | --- |
+| listed | the listed ones | listed | "Tested with this game version." The receipt must match the tools, the hashes and the map. |
+| listed | the listed ones | not listed | Runs. "This map was not tested with this game version." |
+| listed | other ones | any | Refused: the mappings belong to another version. |
+| not listed | any | any | Runs. "Not tested with this game version." |
 
-1. `mapkit.py run --map <native-package> --out <attempt>/pass --display-name <name>`.
-2. `AgentAssetExport` through the pinned run-locked.ps1, with the six existing arguments: dependency root, Paks, mappings, generated explicit PrimaryAsset job, new metadata directory, attempt output root.
-3. `installed_native_build_scan.py` on the selected shipping executable.
-4. `native_archive_sample.py` on the census, metadata provenance and build scan.
-5. `map_compatibility_evidence.py` on those receipts and the real scene manifest.
-6. `package_generated_map.py --pass-dir ... --name ... --output-root <attempt> --out <attempt>/packs/maps/candidate --compatibility-evidence ...`.
+The mark is shown while the map is built and when it is finished, and it is written to `request.json` and `receipt.json`. It changes no check. Every map, tested or not, is accepted or refused on what its own run shows: the census and export must finish, the geometry, lighting, environment and material checks must pass, the map's own record must name the same map, the game files must match their signed list, the pack must carry every layer with matching hashes, and the Studio's inventory must accept it for exactly the game version named in the installed program.
 
-The app validates packaged scene/layer pins, the packaging receipt's exact layer set, native package/build, and existing Studio inventory acceptance. Only then is the complete detached pack atomically moved to `<workspace>/packs/maps/generated-<id>`. Existing packs and the active project are not replaced. Replay preparation sees the updated inventory through its normal polling path.
+A row in `supported_inputs` has `executable_sha256`, `mappings_sha256`, `replay_build`, `native_packages` and `qualification_receipt`. The receipt (schema `mvm-map-tools-qualification-1`) repeats those values and the tool `version`, and names one evidence file for each of `native_dependencies`, `mapkit_all_stages`, `primary_asset_identity`, `signed_archive_sample`, `layer_preserving_package` and `studio_inventory`. Give `Build-MapTools.ps1 -Tested` a folder with those rows in `tested-inputs.json` and the files they name. Add a row only after a complete run, with no check skipped, and keep game data and local paths out of the evidence.
 
-`<workspace>` defaults to `%LOCALAPPDATA%/VALORANT Movie Maker/workspace`. `MVM_WORKSPACE_ROOT` may select an absolute local non-volume directory. It must be separate from the installation, selected game directory and mappings file; redirected/reparse paths are rejected before writes. Installation and qualified tool paths remain read-only. This workspace is independent of photographic storage.
+## Steps of a run
 
-Requests, native receipts, stage log tails and final result receipt stay under `<workspace>/.map-preparation/<id>`. Failed/cancelled attempts remain for diagnosis; there is no background retry or automatic deletion. A new attempt uses a new directory. Success explicitly says native visual parity is unverified. Discovery reads `<workspace>/packs`, installed `<app>/packs`, and explicitly configured `MVM_DATA_ROOTS`; no developer workspace marker is required.
+1. `Mappings.exe <program> <run>/game.usmap <run>/mappings-receipt.json`, unless the user chose a mappings file.
+2. `installed_native_build_scan.py`: the game version named in the program.
+3. `mapkit.py run --map <package> --out <run>/pass --display-name <name>`: census, plan, export, geometry, lighting, environment, sky and materials, each with its own check.
+4. `AgentAssetExport` through `run-locked.ps1`: the map's own record (PrimaryAsset).
+5. `native_archive_sample.py`: a sample of the game files against their signed list.
+6. `map_compatibility_evidence.py`: which game version the map belongs to.
+7. `package_generated_map.py`: the finished pack.
 
-The UI is nonblocking; repeated starts cannot launch another job, and closing while active first cancels and waits for cleanup. Every launched stage uses a Windows kill-on-close job (3 GiB aggregate tree memory, 32-process limit), below-normal priority, process-tree termination on timeout/cancel, and continuous game/resource checks. The native run-locked.ps1 guard additionally owns its existing machine-wide native/GPU mutex and per-process budgets. Preparation needs 2 GiB available RAM and 15 GiB free disk. A render starting or game appearing aborts the current attempt; partial maps are not installed.
+The pack is then checked and moved into `<workspace>/packs/maps/generated-<id>` in one step. Existing packs and open projects are not touched. `<workspace>` is `%LOCALAPPDATA%/VALORANT Movie Maker/workspace`, or the folder in `MVM_WORKSPACE_ROOT`. Everything a run writes stays in `<workspace>/.map-preparation/<id>`: `request.json`, `receipt.json`, one output and one error log per step, the exporters' `run-records`, and the pass itself. A failed or stopped run adds no map.
 
-## Remaining acceptance work
+A run that was stopped (cancelled, the game was started, the PC was switched off or ran out of memory) goes on in the same folder when the same map is prepared again with the same game version, tools and choices. `attempt.json` lists the finished steps and how each start ended. Finished steps are kept; what the step under way had left is moved to `<name>.earlier-<n>` and the step runs again; `mapkit` goes on by itself. After the same failure twice in a row the next start uses a new folder.
 
-- Supply and validate the complete portable native/Python/renderer runtime.
-- Produce real qualification receipts for the desired installed build/mappings/maps.
-- Compile the prepared C# fixture harness and combined WPF app after the user's preview session ends.
-- Exercise repeated start, cancellation, timeout/resource refusal, Close/reopen, read-only app directory and staged pack inventory routing.
-- Run the complete native extraction/packaging path on real local input in an authorized serial slot, followed by clean-PC acceptance. No such game reads or app runs occurred while implementing this boundary.
+Limits: the game must be closed the whole time; 2 GB of free memory and 15 GB of free disk space to start. During the run the exporters work one at a time below normal priority, wait up to 15 minutes for 1 GB of free memory, stop below 400 MB and then try that export again (three times at most), and stop below 3 GB of free disk space. All processes of a run live in one Windows job (3 GiB, 32 processes) that ends with the Studio. A render started in the Studio stops the run.
+
+## Running it without the window
+
+```powershell
+./Valorant-Director.exe --prepare-map <new result.json> Bind
+```
+
+This uses the same service, limits and checks as the window. `--install <folder>` and `--mappings <file>` replace the automatic choices, `--wait-minutes <n>` waits for free memory first, and `--no-graphics-check` leaves out the one check that opens a hidden OpenGL window (the run then records it as skipped). Progress goes to `<result.json>.log`. It is a window program: wait for the process to end before reading the result.

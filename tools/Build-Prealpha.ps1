@@ -2,10 +2,12 @@
 # By default the candidate is framework-dependent: it runs on Microsoft's .NET 10 Desktop Runtime (x64), which the bundled
 # 'Start Valorant Director.cmd' offers to install when it is missing, and it carries no Microsoft runtime binaries.
 # -SelfContained bundles the runtime instead; the decoder receipt must then be a self-contained build too.
+# -MapTools adds the folder made by tools/Build-MapTools.ps1 as map-tools. Without it Prepare map says it has no tools.
 param(
  [Parameter(Mandatory=$true)][string]$OutputDirectory,
  [Parameter(Mandatory=$true)][string]$PreparationBundle,
  [Parameter(Mandatory=$true)][string]$DecoderBuildReceipt,
+ [string]$MapTools,
  [switch]$ValidateOnly,
  [switch]$SelfContained
 )
@@ -60,6 +62,17 @@ function Assert-ReceiptFiles($root,$pins,$label){
 }
 Assert-ReceiptFiles $decoderSource @($receipt.source_files) 'Decoder source'
 Assert-ReceiptFiles $decoderRuntime @($receipt.published_files) 'Decoder runtime'
+$mapManifest=$null
+if($MapTools){
+ $mapRoot=(Resolve-Path -LiteralPath $MapTools).Path;$mapManifestPath=Join-Path $mapRoot 'preparation-tools.json';$mapManifest=Get-Content -LiteralPath $mapManifestPath -Raw|ConvertFrom-Json
+ if($mapManifest.schema -ne 'mvm-map-preparation-tools-1'){throw 'Invalid map tools manifest.'}
+ if([bool]$mapManifest.self_contained -ne [bool]$SelfContained){throw 'The map tools and this build must both carry the runtime, or neither.'}
+ Assert-ReceiptFiles $mapRoot @($mapManifest.files) 'Map tools'
+ $mapFiles=@(Get-ChildItem -LiteralPath $mapRoot -Recurse -Force);if($mapFiles|Where-Object{$_.Attributes -band [IO.FileAttributes]::ReparsePoint}){throw 'Map tools cannot contain links.'}
+ if(@($mapFiles|Where-Object{-not $_.PSIsContainer}).Count -ne @($mapManifest.files).Count+1){throw 'Map tools contain a file that is not in their list.'}
+ if($mapFiles|Where-Object{-not $_.PSIsContainer -and ($_.Extension.ToLowerInvariant() -in $prohibited -or $_.Extension -eq '.usmap')}){throw 'Map tools contain data that cannot be shipped as tool code.'}
+ foreach($pin in @($mapManifest.files|Where-Object{$_.path -like 'scripts/*'})){$script=Join-Path $PSScriptRoot $pin.path.Substring(8);if(-not (Test-Path -LiteralPath $script -PathType Leaf) -or (Get-FileHash -LiteralPath $script -Algorithm SHA256).Hash -ne $pin.sha256){throw ('Map tools do not match current source: '+$pin.path)}}
+}
 if($ValidateOnly){Write-Output 'Build inputs validated; no output created.';return}
 function Get-SourceSnapshot([string]$root){
  $revision=(& git -C $root rev-parse HEAD).Trim()
@@ -86,6 +99,7 @@ $app=Join-Path $output 'app'
 & dotnet publish (Join-Path $source 'ValorantDirector.csproj') -c Release -r win-x64 --self-contained $(if($SelfContained){'true'}else{'false'}) --disable-build-servers -m:1 -p:PublishTrimmed=false -p:PublishSingleFile=false -p:DebugType=None -p:DebugSymbols=false -p:UseSharedCompilation=false --source https://api.nuget.org/v3/index.json -o $app
 if($LASTEXITCODE){throw 'Studio publish failed; incomplete candidate retained for diagnosis.'}
 Copy-Item -LiteralPath $bundle -Destination (Join-Path $app 'replay-tools') -Recurse
+if($MapTools){Copy-Item -LiteralPath $mapRoot -Destination (Join-Path $app 'map-tools') -Recurse}
 foreach($name in @('LICENSE','THIRD_PARTY_NOTICES.md','README.md','CONTRIBUTING.md')){Copy-Item -LiteralPath (Join-Path $source $name) -Destination $app}
 $files=@(Get-ChildItem -LiteralPath $app -File -Recurse | Sort-Object FullName | ForEach-Object { [ordered]@{path=$_.FullName.Substring($app.Length+1).Replace('\','/');sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()} })
 $sourceAfter=Get-SourceSnapshot $source
@@ -94,6 +108,6 @@ $revision=$sourceAfter.revision
 $dirty=[bool](& git -C $source status --porcelain)
 $sourceFiles=$sourceAfter.files
 $sourceFiles | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $output 'source-files.json') -Encoding utf8
-[ordered]@{schema='valorant-director-prealpha-build-1';source_revision=$revision;source_dirty=$dirty;runtime=$(if($SelfContained){'win-x64-self-contained'}else{'win-x64-framework-dependent'});requires=$(if($SelfContained){$null}else{'Microsoft .NET 10 Desktop Runtime (x64)'});preparation_version=$manifest.version;features_trimmed=$false;validation='not_run';release_ready=$false;files=$files} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $output 'build-info.json') -Encoding utf8
+[ordered]@{schema='valorant-director-prealpha-build-1';source_revision=$revision;source_dirty=$dirty;runtime=$(if($SelfContained){'win-x64-self-contained'}else{'win-x64-framework-dependent'});requires=$(if($SelfContained){$null}else{'Microsoft .NET 10 Desktop Runtime (x64)'});preparation_version=$manifest.version;map_tools_version=$(if($mapManifest){$mapManifest.version}else{$null});features_trimmed=$false;validation='not_run';release_ready=$false;files=$files} | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $output 'build-info.json') -Encoding utf8
 Copy-Item -LiteralPath $DecoderBuildReceipt -Destination (Join-Path $output 'decoder-build-receipt.json')
 Write-Output 'Candidate built. No feature trimming, asset bundling, installation or publication performed. Clean-room and map/replay parity checks are still required.'
