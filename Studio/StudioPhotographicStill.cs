@@ -33,7 +33,7 @@ sealed partial class StudioWindow
   if(!ReferenceEquals(project,origin)||replay.ReplaySha256!=request.ReplaySha||gpu.SourceScene.SourceSha256!=request.SceneSha)return Reject("The source project changed. Render again from the current project.");
   var selected=request.Selection;var frame=request.Frame;var evaluated=request.Composition;var snapshot=request.Project;var keys=new SceneKeyAnimation(snapshot.SceneKeys??[]);
   var stamp=DateTime.Now.ToString("yyyyMMdd-HHmmss-fff",System.Globalization.CultureInfo.InvariantCulture);
-  var file=Path.Combine(selected.Folder,$"MVM Photographic {stamp} {attempt[..8]} {selected.Width}x{selected.Height}.png");PhotographicStorage.Job? work=null;
+  var file=Path.Combine(selected.Folder,$"Photographic {stamp} {attempt[..8]} {selected.Width}x{selected.Height}.png");PhotographicStorage.Job? work=null;
   if(!BeginRender(selected.IsProof?"Photographic proof":"Photographic still",$"{Clock(frame.TimeMs)} | {selected.Width}x{selected.Height} | {selected.Samples} samples","Sample"))return Reject("The render could not start.");
   var generation=progressOverlay.JobGeneration;var cancellation=renderCts!.Token;var sourceScene=gpu.SourceScene;var sourceMatch=match;
   bool Current()=>rendering&&progressOverlay.JobGeneration==generation;

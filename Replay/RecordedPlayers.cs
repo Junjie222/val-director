@@ -158,6 +158,8 @@ sealed partial class RecordedPlayers
    }
   }
  }
+ // The gun's side view as a white picture (kill feed); null for a weapon this app has no model of.
+ internal System.Windows.Media.Imaging.BitmapSource? GunOutline(string code)=>weapons.TryGetValue(code,out var parts)?GunSilhouette.Build([..parts.Where(p=>!p.Blend||p.OpaqueAlpha).Select(p=>(p.Vertices,p.Indices))]):null;
  internal static bool StaticGunsOnly=>Environment.GetEnvironmentVariable("MVM_TP_STATIC_GUNS")=="1";
  // The weapon's own third-person clip while it is reloaded or drawn: the magazine leaves with the hand and the new one comes in.
  // Null where the weapon is a carried skin, has no such clip, or the action is over.

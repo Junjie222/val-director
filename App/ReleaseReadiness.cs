@@ -7,7 +7,7 @@ using System.Text.Json;
 namespace ValorantMvm;
 
 enum ReadinessState { Ready, Missing, Unsupported, Error }
-enum ReadinessAction { Recheck, ChooseBlender, Instructions, PrepareMap }
+enum ReadinessAction { Recheck, ChooseBlender, Instructions, PrepareMap, ChooseFfmpeg }
 sealed record ReadinessItem(string Feature,ReadinessState State,string Explanation,ReadinessAction NextAction,string Diagnostics="");
 sealed record ReadinessSnapshot(IReadOnlyList<ReadinessItem> Items,bool NativeStillsAvailable);
 sealed record BlenderFinding(string Version,int Bits,string Backend,IReadOnlyList<string> Devices,bool HardwareAccelerated,string? Error=null);
@@ -53,6 +53,8 @@ sealed class ReleaseReadiness(ReadinessOptions options)
   if(!File.Exists(maps))items.Add(new("Map preparation",ReadinessState.Missing,"A qualified map preparation bundle is not included. Existing prepared maps remain usable.",ReadinessAction.Instructions,maps));
   else if(options.MapSelection is null)items.Add(new("Map preparation",ReadinessState.Unsupported,"Map tools are present but have not been qualified for your exact installation and mappings. Use Prepare map to check those inputs.",ReadinessAction.PrepareMap,maps));
   else items.Add(await CheckAsync("Map preparation",async token=>{using var bundle=await MapPreparationBundle.OpenAsync(options.AppRoot,options.MapSelection,token);return new("Map preparation",ReadinessState.Ready,"The selected installation, mappings and map have a qualified tool bundle.",ReadinessAction.PrepareMap,bundle.ReplayBuild);},cancellation));
+  var ffmpeg=VideoExport.TryFindEncoder(options.AppRoot,options.Environment("PATH"),options.Settings.LoadFfmpeg());
+  items.Add(new("H.265 and ProRes movies",ffmpeg is null?ReadinessState.Missing:ReadinessState.Ready,ffmpeg is null?"MP4 (H.264) works without it. H.265, ProRes and videos on in-world screens need ffmpeg.":"ffmpeg is available.",ReadinessAction.ChooseFfmpeg,ffmpeg??"ffmpeg was not found."));
   var photo=await PhotographicAsync(cancellation);items.Add(photo.Status);
   return new(items,blocked is null);
  }

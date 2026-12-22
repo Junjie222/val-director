@@ -4,7 +4,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 namespace ValorantMvm;
-// --capture-studio <new-dir> [replay-ms] [ui|lighting|all|timeline|speed|focus|shapes, or several with commas]: opens the studio editor off-screen in a sandboxed project and saves
+// --capture-studio <new-dir> [replay-ms] [ui|lighting|all|timeline|speed|focus|shapes|views|clips|shader[=name]|editing|titles|music, or several with commas]: opens the studio editor off-screen in a sandboxed project and saves
 // full-window screenshots (GPU viewport included) of each properties page, and/or same-camera lighting comparisons (live raster and
 // path-traced) for the map sun, the old sun-only custom lighting, the relit custom sun and the sunbeam/dust preset. Never touches the
 // user's projects, keybinds or layout.
@@ -44,6 +44,14 @@ static class StudioCapture
    if(parts.Contains("shapes"))await Shapes(w,root,Shot,timeMs,report);
    if(parts.Contains("speed"))await SpeedPlayback(w,Shot,timeMs,report);
    if(parts.Contains("focus"))await FocusFollows(w,Shot,timeMs,report);
+   if(parts.Contains("views"))await PlayerViews(w,root,Shot,timeMs,report);
+   if(parts.FirstOrDefault(p=>p=="shader"||p.StartsWith("shader="))is { } looks)await Shaders(w,root,Shot,Settle,timeMs,looks.Split('=').ElementAtOrDefault(1),report);
+   if(parts.Contains("titles"))await Titles(w,root,Shot,report);
+   if(parts.Contains("music"))await Song(w,root,Shot,timeMs,report);
+   if(parts.Contains("lookat"))await LooksAt(w,Shot,timeMs,report);
+   if(parts.Contains("animations"))await Animations(w,root,Shot,timeMs,report);
+   if(parts.Contains("editing"))await KeyEditing(w,Shot,timeMs,report);
+   if(parts.Contains("clips"))await RenderedClips(w,root,timeMs,report);
    if(mode=="photographic-finish")
    {
     if(w.GpuFailure is { } initialFailure)throw new InvalidOperationException("Native photographic check viewport failed.",initialFailure);
@@ -135,6 +143,123 @@ static class StudioCapture
   w.SelectTab(0);var fov=w.FreePose.Fov;if(Math.Abs(w.ShownFovForChecks-fov)>1e-6)throw new InvalidDataException("The lens panel does not show the stored field of view.");w.SetFrameShape(1);
   var dialog=new RenderDialog(w,"Shot 1",4000,"Player",6000,thumbnailAvailable:true,photographicAvailable:true){PresetPrompt=_=>null,ShowActivated=false,ShowInTaskbar=false,WindowStartupLocation=WindowStartupLocation.Manual,Left=NativePlacement.Left,Top=NativePlacement.Top};
   dialog.Show();try{await Task.Delay(300);SaveWindow(dialog,Path.Combine(root,"shape-render-dialog.png"));}finally{dialog.Close();}w.SetFrameShape(0);
+ }
+ // The Player camera outside the body: Follow, Follow from the front and Wide of the player whose kill is nearest to the asked time.
+ static async Task PlayerViews(StudioWindow w,string root,Func<string,Task> shot,long at,List<object> report)
+ {
+  var kill=w.ClipSource().Kills.OrderBy(k=>Math.Abs(k.StartMs-at)).First();w.SelectTab(1);w.SelectPlayer(kill.Player);w.SeekTo(kill.StartMs-120);w.ShowPropertySection("camera");
+  foreach(var (name,view,angle) in new[]{("follow",PlayerView.Follow,0d),("follow-front",PlayerView.Follow,180d),("wide",PlayerView.Wide,-35d)})
+  {
+   w.SetPlayerView(view);w.EditPlayerView(PlayerViewOffsets.DefaultOf(view) with{AngleDeg=angle},null);var frame=w.Current!;var eye=MatchData.LoadBundled().PovCameraOrLastValid(kill.Player,w.TimeMs,90).Pose;
+   report.Add(new{Kind="player_view",View=name,kill.Player,w.TimeMs,frame.FollowedGuid,EyeToCameraCm=Math.Round(Math.Sqrt(Math.Pow(frame.Camera.X-eye.X,2)+Math.Pow(frame.Camera.Y-eye.Y,2)+Math.Pow(frame.Camera.Z-eye.Z,2)),1)});await shot("view-"+name);
+   var picture=await w.Gpu.CaptureExportFrameAsync(frame,1280,720,CancellationToken.None,includeFirstPersonOverlay:false);Save(picture,1280,720,Path.Combine(root,$"view-{name}-export.png"));
+  }
+  // Every frame of the seconds around the kill: how far the camera moves between two of them at 60 fps.
+  foreach(var view in new[]{PlayerView.Follow,PlayerView.Wide})
+  {
+   w.SetPlayerView(view);double worst=0,turn=0;CameraPose? last=null;var watch=Stopwatch.StartNew();var frames=0;
+   for(var t=kill.StartMs-2000d;t<kill.StartMs+1000;t+=1000/60d){var c=w.OutsideFrame(kill.Player,t)!.Camera;frames++;if(last is { } l){worst=Math.Max(worst,Math.Sqrt(Math.Pow(c.X-l.X,2)+Math.Pow(c.Y-l.Y,2)+Math.Pow(c.Z-l.Z,2)));turn=Math.Max(turn,Math.Abs(Math.IEEERemainder(c.Yaw-l.Yaw,360)));}last=c;}
+   report.Add(new{Kind="player_view_motion",View=view.ToString(),Frames=frames,WorstStepCm=Math.Round(worst,1),WorstTurnDeg=Math.Round(turn,2),MsPerFrame=Math.Round(watch.Elapsed.TotalMilliseconds/frames,2)});
+  }
+  w.SetPlayerView(PlayerView.FirstPerson);await shot("view-first-person");
+ }
+ // Every included look shader on the player camera (with its gun) in the viewport, an export and one traced frame; then a saved edit, an edit
+ // with a mistake in it, and undo back to the picture from before.
+ static async Task Shaders(StudioWindow w,string root,Func<string,Task> shot,Func<Task> settle,long at,string? only,List<object> report)
+ {
+  static double Difference(byte[] a,byte[] b){double sum=0;for(var i=0;i<a.Length;i+=4)sum+=Math.Abs(a[i]-b[i])+Math.Abs(a[i+1]-b[i+1])+Math.Abs(a[i+2]-b[i+2]);return sum/(a.Length/4*3d);}
+  async Task Wait(Func<bool> done){for(var i=0;i<100&&!done();i++){w.Gpu.Invalidate();await Task.Delay(50);}}
+  RenderSettings.Quality=0;w.SelectTab(1);w.SeekTo(at);w.ShowPropertySection("look");async Task<byte[]> Export()=>await w.Gpu.CaptureExportFrameAsync(w.Current!,1280,720,CancellationToken.None,includeFirstPersonOverlay:true);
+  await settle();var plain=await Export();Save(plain,1280,720,Path.Combine(root,"shader-none-export.png"));var plainTrace=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,640,360,16);Save(plainTrace,640,360,Path.Combine(root,"shader-none-traced.png"));
+  foreach(var name in LookShaders.List().Where(n=>only is null||n==only))
+  {
+   w.SetLookShader(new(name));await settle();if(LookShaders.Error is { } bad)throw new InvalidDataException(name+" does not compile: "+bad);var live=w.Gpu.LastLookStages;await shot("shader-"+name);
+   var picture=await Export();Save(picture,1280,720,Path.Combine(root,$"shader-{name}-export.png"));var exported=w.Gpu.LastLookStages;var traced=await w.Gpu.CapturePathTracedFrameAsync(w.Current!,640,360,16);Save(traced,640,360,Path.Combine(root,$"shader-{name}-traced.png"));
+   report.Add(new{Kind="shader",Name=name,Viewport=live,Export=exported,Traced=w.Gpu.LastLookStages,ExportDifference=Math.Round(Difference(plain,picture),2),TracedDifference=Math.Round(Difference(plainTrace,traced),2),Fields=LookShaders.Current!.Params.Count});
+   if(live is null||exported!=live)throw new InvalidDataException(name+" was not drawn the same way everywhere.");
+  }
+  if(only is not null){w.SetLookShader(null);return;}w.SetLookShader(new("noir"));await settle();var noir=await Export();var file=LookShaders.PathOf("noir");var source=File.ReadAllText(file);var compiled=LookShaders.SourceVersion;
+  File.WriteAllText(file,source.Replace("return col;","return vec3(0.0,1.0,0.0);"));await Wait(()=>LookShaders.SourceVersion!=compiled);await settle();var green=await Export();
+  compiled=LookShaders.SourceVersion;File.WriteAllText(file,source.Replace("return col;","return colour_that_is_not_there;"));await Wait(()=>LookShaders.Error is not null);await settle();var kept=await Export();var message=LookShaders.Error;await shot("shader-mistake");
+  File.WriteAllText(file,source);await Wait(()=>LookShaders.Error is null);await settle();var back=await Export();
+  report.Add(new{Kind="shader_edit",SavedEditDifference=Math.Round(Difference(noir,green),2),MistakeKeepsLastPicture=green.AsSpan().SequenceEqual(kept),Message=message,RestoredSame=noir.AsSpan().SequenceEqual(back)});
+  if(message is null||!green.AsSpan().SequenceEqual(kept)||!noir.AsSpan().SequenceEqual(back))throw new InvalidDataException("Editing the shader file did not behave as expected.");
+  w.SetLookShader(null);await settle();var none=await Export();report.Add(new{Kind="shader_off",Same=plain.AsSpan().SequenceEqual(none)});if(!plain.AsSpan().SequenceEqual(none))throw new InvalidDataException("Without a shader the picture is not the one from before.");
+ }
+ // The kill feed and a caption in the viewport, in a wide and a vertical render frame, and a short faded clip.
+ static async Task Titles(StudioWindow w,string root,Func<string,Task> shot,List<object> report)
+ {
+  var kills=w.MatchForChecks.Kills;var busiest=kills.OrderByDescending(k=>kills.Count(o=>o.TimeMs<=k.TimeMs&&o.TimeMs>k.TimeMs-FrameTitles.FeedMs+700)).First();var at=busiest.TimeMs+250;RenderSettings.Quality=0;w.SelectTab(1);w.SelectPlayer(busiest.Killer);w.SeekTo(at);w.ShowPropertySection("overlays");
+  w.SetTitles(new(){KillFeed=true,Caption="Round 4  Match point"},"Titles set by a check.");await shot("titles-viewport");var rows=w.TitlesOverlayForChecks!.RowsShown;
+  async Task Still(string name,int width,int height){w.SetOutputSize((width,height));await w.RenderStillAsync(false);File.Move(w.LastRenderPath!,Path.Combine(root,name+".png"));}
+  await Still("titles-wide",1920,1080);await Still("titles-vertical",1080,1920);w.SetOutputSize((1920,1080));
+  report.Add(new{Kind="titles",At=at,Rows=rows.Select(r=>new{r.Kill.KillerName,r.Kill.VictimName,r.Kill.Weapon,r.Kill.Gun,r.Kill.Headshot,r.Kill.Wallbang,Alpha=Math.Round(r.Alpha,3),Top=Math.Round(r.Top,3)})});if(rows.Length==0)throw new InvalidDataException("No kill feed rows were shown.");
+  w.SetTitles(CineTitles.None,"Titles removed by a check.");w.ProgressOverlay.Hide();
+ }
+ // A song on the timeline, heard in playback, and a short vertical movie with it: ramped, faded, its beats where the timeline shows them.
+ static async Task Song(StudioWindow w,string root,Func<string,Task> shot,long at,List<object> report)
+ {
+  var file=Path.Combine(root,"clicks.wav");MusicVerification.Clicks(file,44_100,40,.5,.25);RenderSettings.Quality=0;w.SelectTab(1);w.SeekTo(at);w.Timeline.SetWorkArea(new(at-1500,at+1500));w.Timeline.Fit(at-4000,at+8000);w.ShowPropertySection("overlays");
+  await w.UseSong(file);if(w.Music is not { } song||song.StartMs!=at-1500)throw new InvalidDataException("The song did not start with the work area.");w.SetMusic(song with{Volume=1,GameVolume=.2},"Volumes set by a check.");await shot("music-lane");
+  w.EditSpeedForChecks(TimeCurve.Ramp(null,at,0),null);await shot("music-ramp");w.SeekTo(at-1500);var watch=Stopwatch.StartNew();var off=new List<double>();var last=-1L;var clock=new MovieTime(RenderSettings.TimeCurve,null);
+  // Compared right after the playhead moved: on a slow PC the playhead stands still between two frames and the song does not.
+  void Compare(object? s,EventArgs e){if(w.TimeMs==last||!w.MusicPreviewForChecks.IsPlaying||watch.ElapsedMilliseconds<1200)return;last=w.TimeMs;off.Add(Math.Abs(w.MusicPreviewForChecks.PositionMsForChecks-1000*clock.Song(w.Music!,w.TimeMs)));}
+  w.TogglePlay();System.Windows.Media.CompositionTarget.Rendering+=Compare;try{while(watch.ElapsedMilliseconds<4500&&w.IsPlaying)await Task.Delay(50);}finally{System.Windows.Media.CompositionTarget.Rendering-=Compare;}
+  w.StopPlayback();off.Sort();report.Add(new{Kind="music_playback",Samples=off.Count,MedianMs=off.Count==0?-1:Math.Round(off[off.Count/2]),WorstMs=off.Count==0?-1:Math.Round(off[^1]),Problem=w.MusicPreviewForChecks.Problem});
+  w.SetTitles(new(){FadeIn=.4,FadeOut=.4},"Fades set by a check.");w.SetOutputSize((720,1280));RenderSettings.Format=ExportFormat.H264;var movie=await w.RenderSequenceAsync(false,false)??throw new InvalidDataException("The movie was not rendered: "+w.StatusTextForChecks);
+  var wave=Path.Combine(root,"movie-sound.wav");var seconds=await Task.Run(()=>MediaDecode.ToWave(movie,wave,default));File.Move(movie,Path.Combine(root,"music-vertical.mp4"));using var read=ReplayAudioWave.Open(wave);var zero=clock.Seconds(at-1500);var length=clock.Seconds(at+1500)-zero;
+  double Loud(double from,double to){double p=0;for(var i=(long)(from*read.SampleRate);i<to*read.SampleRate;i++)p=Math.Max(p,Math.Abs(read.Sample(i).Left));return p;}
+  var beats=Enumerable.Range(0,20).Select(i=>.25+i*.5).Where(b=>b>.5&&b<length-.6).Select(b=>new{At=b,On=Math.Round(Loud(b,b+.05),3),Before=Math.Round(Loud(b-.12,b-.04),3)}).ToArray();
+  report.Add(new{Kind="music_movie",Seconds=Math.Round(seconds,3),Expected=Math.Round(length,3),Beats=beats,Start=Math.Round(Loud(0,.02),3),End=Math.Round(Loud(seconds-.03,seconds-.005),3)});
+  if(Math.Abs(seconds-length)>.1||beats.Length<3||beats.Any(b=>b.On<.4||b.Before>b.On*.7))throw new InvalidDataException("The song's beats are not where they should be in the movie.");
+  w.SetTitles(CineTitles.None,"Fades removed by a check.");w.EditSpeedForChecks(null,null);w.SetMusic(null,"Song removed by a check.");w.SetOutputSize((1920,1080));w.ProgressOverlay.Hide();
+ }
+ // "Find a command", then four campath keys: two of them dragged together, copied and pasted, and undone.
+ static async Task KeyEditing(StudioWindow w,Func<string,Task> shot,long at,List<object> report)
+ {
+  w.SelectTab(0);foreach(var ms in new[]{-3000L,-1500,1000,2500}){w.SeekTo(at+ms);w.AddKey();}w.Timeline.Fit(at-5000,at+9000);w.SeekTo(at);
+  w.FindCommand();var search=w.CommandSearchForChecks??throw new InvalidOperationException("Find a command did not open.");search.Type("depth");await shot("find-command");var found=search.Results.Select(r=>r.Path+" › "+r.Label).ToArray();search.Type("round 5");search.RunFirst();var went=w.TimeMs;var round=w.MatchForChecks.Rounds.First(r=>r.Number==5).StartMs;w.SeekTo(at);
+  var keys=w.Editor.Active.Keys.ToArray();long[] Times()=>[..w.Editor.Active.Keys.Select(k=>k.TimeMs)];var before=Times();w.Timeline.SelectCameraKeys([keys[0].Id,keys[1].Id]);w.CopyCameraKeys();w.SeekTo(at+4000);w.PasteCameraKeys();var pasted=Times();await shot("keys-pasted");w.UndoAny();var undone=Times();
+  w.Timeline.SelectCameraKeys([keys[2].Id,keys[3].Id]);w.Editor.MoveKeys([keys[2].Id,keys[3].Id],1500);await shot("keys-moved");var moved=Times();w.UndoAny();
+  report.Add(new{Kind="editing",Found=found,WentTo=went,Round=round,Before=before,Pasted=pasted,Moved=moved,Commands=w.CommandsForChecks});
+  if(found.Length==0||went!=round||!undone.SequenceEqual(before)||!Times().SequenceEqual(before)||pasted.Length!=6||pasted[4]!=at+4000||moved[3]!=at+4000)throw new InvalidDataException("Editing several campath keys did not behave as expected.");
+ }
+ // A campath that keeps a running player in view, in the middle and then to the left.
+ static async Task LooksAt(StudioWindow w,Func<string,Task> shot,long at,List<object> report)
+ {
+  var match=w.MatchForChecks;System.Windows.Media.Media3D.Point3D Place(int p,long ms)=>match.Sample(p,at+ms)!.Value.NativeRootCm;var who=Enumerable.Range(0,match.Players.Count).Where(p=>p!=match.RecordingPlayer&&match.Sample(p,at) is {Alive:true}&&match.Sample(p,at+3000) is {Alive:true}).OrderByDescending(p=>(Place(p,3000)-Place(p,0)).Length).First();
+  w.SelectTab(0);var start=Place(who,0);var end=Place(who,3000);foreach(var (ms,p,side) in new[]{(0L,start,-420d),(3000L,end,420d)}){w.SeekTo(at+ms);w.SetFreePoseForChecks(new(p.X+side,p.Y+300,p.Z+160,0,0,0,70));w.AddKey();}
+  w.SetLookAt(new(){Target=FocusTracking.PlayerTarget(who)});w.ShowPropertySection("camera");var places=new List<object>();foreach(var ms in new[]{0L,1500,3000}){w.SeekTo(at+ms);await shot("lookat-"+ms);places.Add(new{Ms=ms,Camera=w.Current!.Camera});}
+  w.SetLookAt(w.Editor.Active.LookAt! with{X=-.25});w.SeekTo(at+1500);await shot("lookat-left");report.Add(new{Kind="lookat",Player=who,Moved=(end-start).Length,Places=places,Status=w.StatusText});w.UndoAny();w.UndoAny();if(w.Editor.Active.LookAt is not null)throw new InvalidDataException("Look at was not undone.");
+ }
+ // The animation library on an actor in front of the camera: searching, previewing, adding, holding longer and replacing. A still rendered
+ // while a preview runs must be the still without it.
+ static async Task Animations(StudioWindow w,string root,Func<string,Task> shot,long at,List<object> report)
+ {
+  RenderSettings.Quality=0;w.SelectTab(0);w.SeekTo(at);var actor=w.ObjectPanel.AddActor()??throw new InvalidDataException("No actor could be added.");w.SetOutputSize((960,540));
+  async Task<byte[]> Still(){await w.RenderStillAsync(false);w.ProgressOverlay.Hide();return File.ReadAllBytes(w.LastRenderPath!);}
+  var plain=await Still();w.OpenAnimations();var library=w.AnimationsForChecks??throw new InvalidDataException("The animation library did not open.");library.ShowFitting=true;var fits=library.Shown.Count;await shot("animations-open");
+  library.ShowFitting=false;var all=library.Shown.Count;var pictures=new List<string>();
+  foreach(var (find,clip,seconds) in new[]{("orb","orb",1.5),("ability","TP_Core_Grenade_Idle_UB",1.0),("defuse","defuse",3.0),("resurrect","TP_Phoenix_S0_X_Resurrect",.5),("heavy","TP_Core_Death_Body_Front_LG",1.2),("knife heavy","TP_Core_Melee_S0_Alt_Attack_UB",.7)})
+  {library.Search(find);if(library.Shown.FirstOrDefault(e=>e.Clip==clip) is not { } entry){pictures.Add("missing "+clip);continue;}library.Pick(entry);library.ShowAt(seconds);await shot("animations-"+pictures.Count);pictures.Add(entry.Label+(entry.For is { } f?" for "+f:""));}
+  library.Search("orb");library.Pick(library.Shown.First(e=>e.Clip=="orb"));library.ShowAt(1);var during=await Still();
+  library.SetLength(6);library.Put(false);ActorAction[] Actions()=>[..w.ObjectPanel.Selected!.Actor!.Actions??[]];var added=Actions();library.Search("flinch");library.Pick(library.Shown[0]);library.Put(true);var replaced=Actions();w.UndoAny();var undone=Actions();w.SeekTo(at+3000);library.Close();await shot("animations-held");
+  report.Add(new{Kind="animations",Fits=fits,All=all,Previews=pictures,SameStill=plain.AsSpan().SequenceEqual(during),Added=added,Replaced=replaced,Undone=undone});
+  if(!plain.AsSpan().SequenceEqual(during))throw new InvalidDataException("The preview changed a rendered still.");if(added is not [{Clip:"orb"} one]||one.EndMs!=one.TimeMs+6000||replaced.Length!=1||replaced[0].TimeMs!=one.TimeMs||replaced[0].Clip=="orb"||!undone.SequenceEqual(added)||fits<20||all<=fits||SceneActors.Preview is not null)throw new InvalidDataException("The animation library did not behave as expected.");
+ }
+ // The Render clips window, then two short clips through it: slowed down, seen from behind and joined.
+ static async Task RenderedClips(StudioWindow w,string root,long at,List<object> report)
+ {
+  var source=w.ClipSource();foreach(var pick in new[]{null,source.Moments.FirstOrDefault()})
+  {
+   var dialog=new ClipsDialog(w,source,pick){ShowActivated=false,ShowInTaskbar=false,WindowStartupLocation=WindowStartupLocation.Manual,Left=NativePlacement.Left,Top=NativePlacement.Top};
+   dialog.Show();try{await Task.Delay(300);SaveWindow(dialog,Path.Combine(root,pick is null?"clips-window.png":"clips-window-moment.png"));}finally{dialog.Close();}
+  }
+  var kills=source.Kills.OrderBy(k=>Math.Abs(k.StartMs-at)).DistinctBy(k=>k.Player).Take(2).ToArray();var plan=ClipPlanner.Build(kills,.3,.2,source.FirstMs,source.LastMs);
+  string State(){var p=w.SnapshotForChecks();return JsonSerializer.Serialize(new{p.PlayerView,p.SelectedActorId,p.SelectedPlayer,Curve=RenderSettings.TimeCurve,RenderSettings.ExportWidth,RenderSettings.ExportHeight,Fps=RenderSettings.FrameRate.ToString(),Format=RenderSettings.Format.ToString(),w.TimeMs});}
+  var before=State();var watch=Stopwatch.StartNew();var files=await w.RenderClipsAsync(new ClipsDialog.Request(plan,PlayerView.Follow,false,1,true,new("Small",640,360,"30","h264")));var after=State();
+  report.Add(new{Kind="clips",Files=files.Select(Path.GetFileName),Seconds=Math.Round(watch.Elapsed.TotalSeconds,1),Folder=files.Count==0?null:Directory.GetFiles(Path.GetDirectoryName(files[0])!).Select(f=>new{Name=Path.GetFileName(f),new FileInfo(f).Length}),Restored=before==after,Before=before,After=after,Status=w.StatusText});
+  if(files.Count!=plan.Length)throw new InvalidDataException("Not every clip was rendered: "+w.StatusText);if(before!=after)throw new InvalidDataException("Rendering clips changed the project or the render settings.");
  }
  // timeline mode: the default Studio layout with a 2-key campath and 3, then 5 animated Look properties (2 keys each); each state is a
  // full-window capture plus a crop of the timeline panel, with the lane rows and the scroller's content vs viewport height.

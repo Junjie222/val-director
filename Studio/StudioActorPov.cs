@@ -97,7 +97,7 @@ sealed partial class StudioWindow
   return rp.BoneNames(target.Index);
  }
 
- void SyncBoneCameraTargets(){var targets=BoneCameraTargets();boneCamera?.SetTargets(targets);SyncFocusTargets(targets);}
+ void SyncBoneCameraTargets(){var targets=BoneCameraTargets();boneCamera?.SetTargets(targets);SyncFocusTargets(targets);lookAt?.SetTargets(focusTargets);}
 
  void SyncPlayerStrip()
  {
@@ -179,7 +179,7 @@ sealed partial class StudioWindow
 
  CameraPose ShotPoseExact(CinematicShotEditor shotEditor,CameraShot shot,double exactMs,CameraPose fallback)
  {
-  if(shot.BoneAttachment is null&&shot.Keys.Count>=2)return CameraMath.SampleUnattached(shot,exactMs);
+  if(shot.BoneAttachment is null&&shot.Keys.Count>=2)return LookAtCamera.Apply(shot.LookAt,CameraMath.SampleUnattached(shot,exactMs),exactMs);
   var f0=(long)Math.Clamp(Math.Floor(exactMs),0,match.DurationMs);
   var f1=(long)Math.Clamp(Math.Ceiling(exactMs),0,match.DurationMs);
   var a=shotEditor.PathPose(f0,fallback)??fallback;
@@ -200,6 +200,7 @@ sealed partial class StudioWindow
 
  ReplayFrame PovFrameExact(int who,double exactMs)
  {
+  if(OutsideFrame(who,exactMs) is { } outside)return OutputFraming.ToOutput(outside with{ExactTimeMs=exactMs});
   if(ActorPovAtExact(exactMs) is { } actor)return OutputFraming.ToOutput(PresentActor(actor,out _));
   var t=(long)Math.Clamp(Math.Round(exactMs),0,match.DurationMs);
   var frame=PovFrame(who,t);

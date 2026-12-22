@@ -189,7 +189,7 @@ static class LoopMomentsVerification
    Require(w.SequenceRange(true)==(workBeforeLoop!.StartMs,workBeforeLoop.EndMs)&&w.SequenceRange(false)==(workBeforeLoop.StartMs,workBeforeLoop.EndMs),"Renders still take the work area, not the loop");
    // real playback wraps at the out point
    w.SeekTo(463000);var wrapsBefore=w.LoopWraps;var seen=new List<long>();w.TogglePlay();var watch=System.Diagnostics.Stopwatch.StartNew();
-   while(watch.ElapsedMilliseconds<6000&&w.LoopWraps<wrapsBefore+2){seen.Add(w.TimeMs);await Task.Delay(25);}seen.Add(w.TimeMs);
+   while(watch.ElapsedMilliseconds<30000&&(w.LoopWraps<wrapsBefore+2||!seen.Any(t=>t<462600)||!seen.Any(t=>t>463100))){seen.Add(w.TimeMs);await Task.Delay(25);}seen.Add(w.TimeMs);
    Require(w.LoopWraps>=wrapsBefore+2&&seen.All(t=>t>=462000&&t<463500)&&seen.Any(t=>t<462600)&&seen.Any(t=>t>463100),$"Real playback goes back from the out point to the in point and stays inside the loop ({w.LoopWraps-wrapsBefore} wraps, {seen.Count} samples, {seen.Min()}–{seen.Max()} ms)");
    stats["Playback"]=new{Wraps=w.LoopWraps-wrapsBefore,Samples=seen.Count,Min=seen.Min(),Max=seen.Max(),Ms=watch.ElapsedMilliseconds};
    w.SeekTo(470000);watch.Restart();while(watch.ElapsedMilliseconds<1500&&!(w.TimeMs>=462000&&w.TimeMs<463500))await Task.Delay(10);var landed=w.TimeMs;

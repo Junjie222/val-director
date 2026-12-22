@@ -333,7 +333,7 @@ static class ShotEditorVerification
   var restores=0;var renderedAtRestore=-1;var exportingAtRestore=true;void Restore(){restores++;renderedAtRestore=rendered.Count;exportingAtRestore=exporter.IsExporting;}
   var folder=await exporter.ExportAsync(owner,parent,12,(done,total)=>progress.Add((done,total)),CancellationToken.None,frame=>{rendered.Add(frame);return Task.FromResult(FakeFrame(frame,w,h));},info,Restore);
   var folderName=Path.GetFileName(folder!);var files=Directory.GetFiles(folder!,"frame-*.png").OrderBy(f=>f,StringComparer.Ordinal).ToArray();
-  Check(Path.GetDirectoryName(folder)==Path.GetFullPath(parent)&&Regex.IsMatch(folderName,@"^MVM Campath Campath 1 \d{8}-\d{6}-[0-9a-f]{6}$")&&exporter.LastExportFolder==folder&&exporter.LastMessage==$"Rendered Campath 1 to {folder}.",$"Export writes a new folder \"{folderName}\"");
+  Check(Path.GetDirectoryName(folder)==Path.GetFullPath(parent)&&Regex.IsMatch(folderName,@"^Campath 1 \d{8}-\d{6}-[0-9a-f]{6}$")&&exporter.LastExportFolder==folder&&exporter.LastMessage==$"Rendered Campath 1 to {folder}.",$"Export writes a new folder \"{folderName}\"");
   Check(restores==1&&renderedAtRestore==25&&!exportingAtRestore,"restorePreview runs once, after the last of the 25 frames and after the render ends");
   static async Task<Exception?> Thrown(Task task){try{await task;return null;}catch(Exception error){return error;}}
   Check(files.Length==25&&files.Select(f=>Path.GetFileName(f)).SequenceEqual(Enumerable.Range(0,25).Select(i=>$"frame-{i:0000}.png"))&&Directory.GetFiles(folder!,"*.partial").Length==0,"Export writes 25 PNG frames and leaves no partial files");

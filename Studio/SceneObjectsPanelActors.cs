@@ -42,6 +42,16 @@ sealed partial class SceneObjectsPanel
  internal void ActorDie(string clip)
  {if(Selected?.Actor is null)return;var t=binding.Time;EditActor(v=>v with{Actions=SceneActors.WithAction(v.Actions,t,ActorSettings.Death,clip)});Message?.Invoke($"Death at {TimelineInk.Clock(t)}: {SceneActors.DeathName(clip)}.");}
  internal static string ActorPresetChoice {get;set;}="flinch-body-front";
+ // The animation library (AnimationLibrary.cs) opens beside the selected actor; it reads the action chosen in the list to replace it.
+ internal event Action? AnimationsRequested,ActionChosen;internal long Now=>binding.Time;internal ActorAction? ActorChosenAction {get;private set;}
+ // Adds an animation at the playhead, or in place of `replace` at that one's time. `seconds` is how long it is held or repeated.
+ internal bool ActorPerform(AnimationCatalog.Entry entry,double seconds,ActorAction? replace=null)
+ {
+  if(Selected?.Actor is not { } a)return false;var t=replace?.TimeMs??binding.Time;if(replace is not null&&a.Actions?.Contains(replace)!=true){Message?.Invoke("That animation is no longer in the list.");return false;}
+  long? end=entry.Stretches&&Math.Abs(seconds-entry.Seconds)>.01?t+Math.Max(1,(long)Math.Round(seconds*1000)):null;
+  EditActor(v=>v with{Actions=SceneActors.WithAction(replace is null?v.Actions:v.Actions?.Where(x=>x!=replace).ToArray(),t,entry.Action,entry.Clip,end)});
+  if(Selected?.Actor?.Actions?.FirstOrDefault(x=>x.TimeMs==t&&x.Kind==entry.Action&&x.Clip==entry.Clip) is not { } added)return false;ActorChosenAction=added;Refresh();Message?.Invoke($"{entry.Label} at {TimelineInk.Clock(t)} ({(end is null?entry.Seconds:seconds):0.0} s).");return true;
+ }
  internal void ActorPlay(string key)
  {
   if(Selected?.Actor is not { } a)return;var t=binding.Time;var seconds=Bodies?.ActorPresetSeconds(a.Weapon,key)??0;
@@ -124,6 +134,7 @@ sealed partial class SceneObjectsPanel
   Props.Buttons(detail,Props.Command("Play","ActorPlay",()=>{if(playing.SelectedIndex>=0&&playing.SelectedIndex<presets.Count)ActorPlay(presets[playing.SelectedIndex].Key);else Message?.Invoke("This weapon has no preset animations in this build.");},"Play the chosen animation at the playhead."),
    Props.Command("Crouch","ActorCrouchDown",()=>ActorCrouch(1),"Key the actor down into a crouch at the playhead. Add a reload after it for a crouched reload."),
    Props.Command("Stand","ActorStandUp",()=>ActorCrouch(0),"Key the actor back up at the playhead."));
+  Props.Buttons(detail,Props.Command("Animation library…","ActorAnimations",()=>AnimationsRequested?.Invoke(),"Search every animation this actor can play, see it on the actor, and set how long it lasts."));
   Props.Row(detail,"Animation",playing,"Preset animations from the game's own clips: flinches, being flashed, knife attacks, a fast equip, collecting an orb, throws and the spike defuse.");
   var burst=new ValueField("ActorBurstCount",2,200,1,0,"shots");burst.SetValue(ActorBurstCount);burst.ValueChanged+=v=>ActorBurstCount=(int)Math.Round(v);Props.Row(detail,"Burst length",burst);
   var events=new TextBlock{Name="ActorEvents",TextWrapping=TextWrapping.Wrap,Foreground=Props.Text,FontSize=11.5,VerticalAlignment=VerticalAlignment.Center};Props.Row(detail,"Performance",events);
@@ -135,8 +146,8 @@ sealed partial class SceneObjectsPanel
   });
   // Every shot, burst and action in time order: choosing one moves the playhead to it, and Remove takes that one out.
   var list=new ListBox{Name="ActorEventList",MaxHeight=132,FontSize=11,Margin=new(Props.LabelWidth,0,0,4)};var listed="";detail.Children.Add(list);
-  list.SelectionChanged+=(s,e)=>{if(!updating&&list.SelectedItem is SceneActors.Event chosen)binding.Seek(chosen.TimeMs);};
-  refresh.Add(()=>{if(Shown?.Actor is not { } v)return;var items=SceneActors.Events(v);var sig=string.Join("|",items.Select(i=>i.ToString()));if(sig==listed)return;listed=sig;var keep=(list.SelectedItem as SceneActors.Event)?.TimeMs;list.ItemsSource=items;list.SelectedItem=items.FirstOrDefault(i=>i.TimeMs==keep);list.Visibility=items.Count>0?Visibility.Visible:Visibility.Collapsed;});
+  ActorChosenAction=null;list.SelectionChanged+=(s,e)=>{if(updating||list.SelectedItem is not SceneActors.Event chosen)return;ActorChosenAction=chosen.Action;binding.Seek(chosen.TimeMs);ActionChosen?.Invoke();};
+  refresh.Add(()=>{if(Shown?.Actor is not { } v)return;var items=SceneActors.Events(v);var sig=string.Join("|",items.Select(i=>i.ToString()));if(sig==listed)return;listed=sig;var keep=ActorChosenAction?.TimeMs??(list.SelectedItem as SceneActors.Event)?.TimeMs;list.ItemsSource=items;list.SelectedItem=items.FirstOrDefault(i=>i.TimeMs==keep);list.Visibility=items.Count>0?Visibility.Visible:Visibility.Collapsed;});
   Props.Buttons(detail,Props.Command("Remove selected","ActorRemoveEvent",()=>{if(list.SelectedItem is SceneActors.Event chosen)ActorRemove(chosen);else Message?.Invoke("Choose a shot or an action in the list first.");},"Remove the shot, burst or action chosen in the list."));
   Props.Buttons(detail,Props.Command("Clear from playhead","ActorClearAfter",()=>ActorClear(true),"Remove the shots, reloads and equips at and after the playhead."),Props.Command("Clear all","ActorClearAll",()=>ActorClear(false),"Remove every shot, reload and equip."));
   var effects=Props.Toggle(detail,"Shot effects","ActorShotEffects",v=>{if(!updating)EditActor(x=>x with{ShotEffects=v});},"A muzzle flash and a tracer for each shot, along the actor's aim to the first surface.");refresh.Add(()=>effects.IsChecked=Shown?.Actor?.ShotEffects==true);

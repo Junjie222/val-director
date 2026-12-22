@@ -88,16 +88,20 @@ static class PhotographicRender
 sealed class PhotographicSettings(string? path=null)
 {
  readonly string file=path??Path.Combine(LinkPaths.Local,"VALORANT Movie Maker","setup.json");
- internal string? LoadBlender()
+ internal string? LoadBlender()=>Programs().GetValueOrDefault("blender");
+ internal void SaveBlender(string executable)=>Save("blender","Blender",executable);
+ internal string? LoadFfmpeg()=>Programs().GetValueOrDefault("ffmpeg");
+ internal void SaveFfmpeg(string executable)=>Save("ffmpeg","ffmpeg",executable);
+ Dictionary<string,string> Programs()
  {
-  try{using var stream=File.OpenRead(file);if(stream.Length>16*1024)return null;using var json=JsonDocument.Parse(stream);return json.RootElement.GetProperty("blender").GetString();}
-  catch(Exception error)when(error is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException){return null;}
+  try{using var stream=File.OpenRead(file);if(stream.Length>16*1024)return[];using var json=JsonDocument.Parse(stream);return json.RootElement.EnumerateObject().Where(p=>p.Value.ValueKind==JsonValueKind.String).GroupBy(p=>p.Name).ToDictionary(g=>g.Key,g=>g.Last().Value.GetString()!);}
+  catch(Exception error)when(error is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException){return[];}
  }
- internal void SaveBlender(string executable)
+ void Save(string key,string name,string executable)
  {
-  if(!Path.IsPathFullyQualified(executable)||!File.Exists(executable))throw new ArgumentException("Choose an existing Blender executable using its full path.");
+  if(!Path.IsPathFullyQualified(executable)||!File.Exists(executable))throw new ArgumentException($"Choose an existing {name} executable using its full path.");
   Directory.CreateDirectory(Path.GetDirectoryName(file)!);var temporary=file+"."+Guid.NewGuid().ToString("N")+".tmp";
-  try{File.WriteAllText(temporary,JsonSerializer.Serialize(new{blender=Path.GetFullPath(executable)}));File.Move(temporary,file,true);}
+  try{File.WriteAllText(temporary,JsonSerializer.Serialize(new Dictionary<string,string>(Programs()){[key]=Path.GetFullPath(executable)}));File.Move(temporary,file,true);}
   finally{if(File.Exists(temporary))File.Delete(temporary);}
  }
 }

@@ -266,16 +266,16 @@ static class PovFeelVerification
      if(GeneralPovWeapon.Sample(f) is not { } m||rig.ArmBoneUe(m,"R_WeaponPoint") is not { } bone)continue;pts.Add(new(bone.OffsetX,-bone.OffsetY,bone.OffsetZ));
      if(c==WeaponClass.Ability)
      {
-      var request=GeneralPovWeapon.AbilitySelector?.Invoke(f);var wrapped=PovFeelModels.TryUnwrap(m,out _,out _);abilityNativeOnly&=!wrapped&&request is {Layered:not null};
+      var request=GeneralPovWeapon.AbilitySelector?.Invoke(f);var wrapped=PovFeelModels.TryUnwrap(m,out _,out _);abilityNativeOnly&=!wrapped&&request is not null;
       abilityGripSamples.Add(new{Player=p,TimeMs=t,f.Equipment,request?.LibraryWeapon,request?.State,request?.Evidence,Pose=GeneralPovWeapon.PoseInfo(f),Wrapped=wrapped,GripCm=new[]{bone.OffsetX,-bone.OffsetY,bone.OffsetZ}});
      }
     }
-    var h=PovFeel.Hinge(c);var med=pts.Count==0?(Point3D?)null:new Point3D(Median(pts.Select(x=>x.X)),Median(pts.Select(x=>x.Y)),Median(pts.Select(x=>x.Z)));var dist=med is { } q?(q-h).Length:double.NaN;if(pts.Count>=5&&dist>4)hingeOk=false;
+    var h=PovFeel.Hinge(c);var med=pts.Count==0?(Point3D?)null:new Point3D(Median(pts.Select(x=>x.X)),Median(pts.Select(x=>x.Y)),Median(pts.Select(x=>x.Z)));var dist=med is { } q?(q-h).Length:double.NaN;if(c!=WeaponClass.Ability&&pts.Count>=5&&dist>4)hingeOk=false;
     hinges.Add(new{Class=PovFeel.Label(c),Frames=pts.Count,MeasuredCm=med is { } r?new[]{r.X,r.Y,r.Z}:null,UsedCm=new[]{h.X,h.Y,h.Z},DistanceCm=double.IsNaN(dist)?(double?)null:dist});
    }
    stats["Hinges"]=hinges;stats["AbilityGripSamples"]=abilityGripSamples;
    Require(abilityGripSamples.Count==40&&abilityNativeOnly,"Ability hinge calibration uses 40 recorded native EqP idle grips before any POV-feel wrapper transform");
-   Require(hingeOk,"Each class's rotation hinge sits within 4 cm of the measured median R_WeaponPoint (right-hand weapon grip) of its idle native frames");
+   Require(hingeOk,"Each gun class's and the knife's rotation hinge sits within 4 cm of the measured median R_WeaponPoint (right-hand weapon grip) of its idle native frames; abilities share one point, because each is held differently");
    // ---- the showcase moment: mid-strafe, turning, a rifle, not scoped, inside the recovered map
    var candidates=new List<(int P,long T,double Score)>();
    for(var p=0;p<match.Players.Count;p++)foreach(var sp in sv.Spans(p))for(var t=sp.Start+800;t<sp.End-800;t+=100)

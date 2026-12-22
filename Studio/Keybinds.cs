@@ -8,7 +8,7 @@ namespace ValorantMvm;
 enum KeyAction{AddKey,DeleteKey,PreviousKey,NextKey,SeekBack,SeekForward,PlayPause,PlayPath,ResetToPath,MoveForward,MoveBack,MoveLeft,
  MoveRight,MoveUp,MoveDown,MoveFast,MoveSlow,RollLeft,RollRight,LookLeft,LookRight,LookUp,LookDown,SpeedUp,SpeedDown,ToggleUi,Info,
  Controls,Render,RenderStill,Save,FitTimeline,Undo,Redo,Stop,SetWorkAreaStart,SetWorkAreaEnd,ResetWorkArea,ToggleSmoothView,TogglePovFeel,ToggleLoop,SetLoopIn,SetLoopOut,PreviousKill,NextKill,
- PreviousEvent,NextEvent,SearchProperties,KeyScene,PreviousFrame,NextFrame,PreviousSample,NextSample,ReplaceKey,ApplyKeyView,LevelView,PaintTool,ToggleGraph}
+ PreviousEvent,NextEvent,SearchProperties,KeyScene,PreviousFrame,NextFrame,PreviousSample,NextSample,ReplaceKey,ApplyKeyView,LevelView,PaintTool,ToggleGraph,FindCommand}
 
 // Input: a canonical WPF Key name (PageUp, OemComma, D1, F12 ...), MiddleMouse / XButton1 / XButton2, or Ctrl / Alt / Shift on its own
 // (either side). Left and right click are never bindable: they belong to the viewport (select / fly-look). "Ctrl" / "Alt" / "Shift" are not
@@ -49,7 +49,7 @@ static class Keybinds
   ("Playback",[PlayPause,SeekBack,SeekForward,PreviousFrame,NextFrame,PreviousSample,NextSample,ToggleLoop,SetLoopIn,SetLoopOut,PreviousKill,NextKill,PreviousEvent,NextEvent]),
   ("Work area",[SetWorkAreaStart,SetWorkAreaEnd,ResetWorkArea]),
   ("Campaths",[AddKey,ReplaceKey,ApplyKeyView,DeleteKey,PreviousKey,NextKey,PlayPath,Stop,ResetToPath,Undo,Redo,KeyScene]),
-  ("View",[ToggleUi,Info,Controls,FitTimeline,ToggleSmoothView,TogglePovFeel,SearchProperties,PaintTool,ToggleGraph]),
+  ("View",[ToggleUi,Info,Controls,FitTimeline,ToggleSmoothView,TogglePovFeel,SearchProperties,FindCommand,PaintTool,ToggleGraph]),
   ("File",[KeyAction.Save,Render,RenderStill])];
  static readonly Dictionary<KeyAction,string> labels=new(){
   [AddKey]="Add / replace key",[DeleteKey]="Delete key",[PreviousKey]="Previous key",[NextKey]="Next key",[SeekBack]="Seek back 1 s",[SeekForward]="Seek forward 1 s",
@@ -60,7 +60,7 @@ static class Keybinds
   [Render]="Render…",[RenderStill]="Render still",[KeyAction.Save]="Save project",[FitTimeline]="Fit timeline",[Undo]="Undo",[Redo]="Redo",
   [SetWorkAreaStart]="Work area start at playhead",[SetWorkAreaEnd]="Work area end at playhead",[ResetWorkArea]="Work area: whole replay",[ToggleSmoothView]="Smooth View on / off (Player camera)",[TogglePovFeel]="POV feel on / bypass (Player camera)",
   [ToggleLoop]="Loop playback on / off",[SetLoopIn]="Loop in at playhead",[SetLoopOut]="Loop out at playhead",[PreviousKill]="Previous kill (selected player)",[NextKill]="Next kill (selected player)",
-  [PreviousEvent]="Previous match event",[NextEvent]="Next match event",[SearchProperties]="Search properties",[KeyScene]="Key animated scene properties",
+  [PreviousEvent]="Previous match event",[NextEvent]="Next match event",[SearchProperties]="Search properties",[FindCommand]="Find a command",[KeyScene]="Key animated scene properties",
   [PreviousFrame]="Previous frame (render rate)",[NextFrame]="Next frame (render rate)",[PreviousSample]="Previous recorded sample",[NextSample]="Next recorded sample",
   [ReplaceKey]="Replace selected key with current view",[ApplyKeyView]="Apply selected key's view here",[LevelView]="Level view (roll 0, default lens)",[PaintTool]="Paint tool on / off",[ToggleGraph]="Camera graph on / off"};
  static readonly Dictionary<KeyAction,string> details=new(){
@@ -84,6 +84,7 @@ static class Keybinds
   [PaintTool]="Turns the Paint tool (Scene > Paint) on or off in the Shot camera. While it is on, left-drag in the viewport sprays, erases or places an image; right-drag still flies.",
   [ApplyKeyView]="Moves the shot camera to the selected key's view at the current time, without seeking or changing any key. Reframe, then Replace selected key writes it back.",
   [SearchProperties]="Puts the cursor in the Properties search box: type part of any setting, Enter jumps to it.",
+  [FindCommand]="Opens one box that finds every command, setting, player, round and campath by name.",
   [PlayPath]="Plays the replay with the camera following the active campath.",[Stop]="Stops playback and the cinematic and gives the free camera back where it was.",[ResetToPath]="Puts the free camera back on the campath at the current time.",
   [MoveUp]="Straight up in the world, whatever the pitch.",[MoveDown]="Straight down in the world.",[MoveFast]="Hold for ×4 speed.",[MoveSlow]="Hold for ×0.2 speed.",
   [SpeedUp]="Multiplies the fly speed by 1.25.",[SpeedDown]="Divides the fly speed by 1.25."};
@@ -137,7 +138,7 @@ static class Keybinds
   [SetWorkAreaStart]=[B("OemOpenBrackets")],[SetWorkAreaEnd]=[B("OemCloseBrackets")],[ResetWorkArea]=[],[ToggleSmoothView]=[B("H")],[TogglePovFeel]=[B("G")],
   [ToggleLoop]=[B("L")],[SetLoopIn]=[B("OemOpenBrackets",false,true)],[SetLoopOut]=[B("OemCloseBrackets",false,true)],
   [PreviousKill]=[B("PageUp",false,true)],[NextKill]=[B("PageDown",false,true)],[PreviousEvent]=[B("PageUp",true)],[NextEvent]=[B("PageDown",true)],[SearchProperties]=[B("F",true)],[KeyScene]=[B("K",true)],
-  [PreviousFrame]=[B("OemComma",false,true)],[NextFrame]=[B("OemPeriod",false,true)],[PreviousSample]=[AltB("OemComma")],[NextSample]=[AltB("OemPeriod")],[ReplaceKey]=[B("U")],[ApplyKeyView]=[B("T")],[LevelView]=[B("X")],[PaintTool]=[B("P")],[ToggleGraph]=[B("J")]};
+  [PreviousFrame]=[B("OemComma",false,true)],[NextFrame]=[B("OemPeriod",false,true)],[PreviousSample]=[AltB("OemComma")],[NextSample]=[AltB("OemPeriod")],[ReplaceKey]=[B("U")],[ApplyKeyView]=[B("T")],[LevelView]=[B("X")],[PaintTool]=[B("P")],[ToggleGraph]=[B("J")],[FindCommand]=[B("P",true,true)]};
  static Dictionary<KeyAction,IReadOnlyList<InputBinding>> Copy(IReadOnlyDictionary<KeyAction,IReadOnlyList<InputBinding>> source)=>Enum.GetValues<KeyAction>().ToDictionary(a=>a,a=>(IReadOnlyList<InputBinding>)(source.TryGetValue(a,out var l)?l.ToArray():[]));
  static Dictionary<KeyAction,IReadOnlyList<InputBinding>> map=Copy(Defaults);
  static double flySpeed=DefaultFlySpeedCmS,lookSensitivity=DefaultLookSensitivity;static bool loaded;static string? folder,offscreenFolder;

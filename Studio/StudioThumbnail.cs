@@ -16,7 +16,7 @@ sealed partial class StudioWindow
    var weapon=stillTab==1&&frame.FirstPersonWeapon;gpu.AuthoredCamera=!weapon&&stillTab==0;
    var evaluated=RenderSettings.CompositionAt(stillTime);Directory.CreateDirectory(RenderSettings.OutputFolder);
    var who=subject is int one?" "+string.Concat(TimelineInk.Agent(match.Players[one].Label).Where(c=>!Path.GetInvalidFileNameChars().Contains(c))):"";
-   var folder=Path.Combine(RenderSettings.OutputFolder,string.Create(System.Globalization.CultureInfo.InvariantCulture,$"MVM Thumbnail {stillTime/1000d:0.000}s {(stillTab==0?"Shot":"POV")}{who} {RenderSettings.Qualities[RenderSettings.Quality].Label} {w}x{h} {DateTime.Now:yyyyMMdd-HHmmss-fff}"));
+   var folder=Path.Combine(RenderSettings.OutputFolder,string.Create(System.Globalization.CultureInfo.InvariantCulture,$"Thumbnail {stillTime/1000d:0.000}s {(stillTab==0?"Shot":"POV")}{who} {RenderSettings.Qualities[RenderSettings.Quality].Label} {w}x{h} {DateTime.Now:yyyyMMdd-HHmmss-fff}"));
    ThumbnailStill.CreateFolder(folder);
    var job=new{Kind="thumbnail",Output=folder,TimeMs=stillTime,Camera=stillTab==0?"shot":"player",Player=player,PlayerLabel=match.Players[player].Label,Subject=subject,SubjectLabel=subjectLabel,HiddenPlayers=project.HiddenPlayers,Frame=frame,Composition=RenderCompositionLog(evaluated),IncludeFirstPersonOverlay=weapon,Crosshair=false};
    renderLog=BeginRenderLog(Path.Combine(folder,ThumbnailStill.LogFile),job);

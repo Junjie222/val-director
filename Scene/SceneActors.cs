@@ -6,8 +6,9 @@ namespace ValorantMvm;
 // Actors (Scene objects > Actor): a scene object of kind "actor" stands one of the loaded agent bodies on the map with a held gun. Its
 // place and facing are the object's own keyable position and yaw (or a compact captured ActorTrack); walking, running and the stride
 // come from that path. Shots, reloads, equips, jumps and a death are times the user sets or captures.
-// Clip is the death animation's clip name, or a preset animation's key (SceneActors.Presets); the other kinds carry none.
-sealed record ActorAction(long TimeMs,string Kind,[property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Clip=null);
+// Clip is the death animation's clip name, or a played animation's key: a preset (SceneActors.Presets) or a library clip by its name; the
+// other kinds carry none. EndMs is set where a played animation is held or repeated for another length than its own.
+sealed record ActorAction(long TimeMs,string Kind,[property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Clip=null,[property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] long? EndMs=null);
 sealed record ActorEquipment(long TimeMs,string Weapon,string? Skin=null);
 sealed record ActorAirborne(long StartMs,long ApexMs,long EndMs);
 sealed record ActorPovEvent(long TimeMs,string Kind,[property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] long? EndMs=null);
@@ -169,7 +170,7 @@ sealed record ActorSettings
   static bool PointOk(double v)=>double.IsFinite(v)&&Math.Abs(v)<=1_000_000;
   if(ShotTracers is { } tr&&(tr.Count>MaxShots||tr.Any(x=>x is null||x.TimeMs<0||x.TimeMs>CineProjectStore.MaxTimeMs||!PointOk(x.StartX)||!PointOk(x.StartY)||!PointOk(x.StartZ)||!PointOk(x.EndX)||!PointOk(x.EndY)||!PointOk(x.EndZ))||tr.Zip(tr.Skip(1)).Any(p=>p.Second.TimeMs<p.First.TimeMs)))
    throw new InvalidDataException("Captured shot tracers must have finite coordinates and non-decreasing times.");
-  if(Actions is { } a&&(a.Count>MaxActions||a.Any(x=>x is null||x.TimeMs<0||x.TimeMs>CineProjectStore.MaxTimeMs||x.Kind is not (Reload or Equip or Jump or Death or Respawn or Play)||(x.Kind is Death or Play?!Code(x.Clip?.Replace('-','_'),96):x.Clip is not null))||a.Zip(a.Skip(1)).Any(p=>p.Second.TimeMs<=p.First.TimeMs)||!OneDeathPerLife(a)))
+  if(Actions is { } a&&(a.Count>MaxActions||a.Any(x=>x is null||x.TimeMs<0||x.TimeMs>CineProjectStore.MaxTimeMs||x.Kind is not (Reload or Equip or Jump or Death or Respawn or Play)||(x.Kind is Death or Play?!Code(x.Clip?.Replace('-','_'),96):x.Clip is not null)||x.EndMs is { } end&&(x.Kind!=Play||end<=x.TimeMs||end>CineProjectStore.MaxTimeMs))||a.Zip(a.Skip(1)).Any(p=>p.Second.TimeMs<=p.First.TimeMs)||!OneDeathPerLife(a)))
    throw new InvalidDataException($"An actor holds up to {MaxActions} reloads, equips, jumps and animations and one death per life, at increasing times.");
  }
 }
@@ -189,7 +190,7 @@ static class SceneActors
  // presets are laid over the hold instead of replacing it; Full ones take the whole body; HideWeapon puts the gun away for their
  // length; Weapon limits one to that weapon; HoldSeconds keeps a single-frame pose that long. How the game blends them in and
  // out is not known here: each eases in over 0.12 s and out over 0.18 s.
- internal sealed record Preset(string Key,string Label,string[] Clips,bool Additive=false,bool Full=false,bool HideWeapon=false,string? Weapon=null,double HoldSeconds=0);
+ internal sealed record Preset(string Key,string Label,string[] Clips,bool Additive=false,bool Full=false,bool HideWeapon=false,string? Weapon=null,double HoldSeconds=0,bool Loop=false);
  internal static readonly Preset[] Presets=
  [
   ..new[]{"Body","Head"}.SelectMany(part=>new[]{"Front","Back","Left","Right"}.Select(from=>new Preset($"flinch-{part.ToLowerInvariant()}-{from.ToLowerInvariant()}",$"Flinch · {part.ToLowerInvariant()}, from {(from=="Back"?"behind":from.ToLowerInvariant())}",[$"TP_Core_HitReact_{part}_{from}_UB"],Additive:true))),
@@ -202,7 +203,20 @@ static class SceneActors
   new("throw-2","Throw 2",["TP_Core_Grenade_ThrowSecondary_UB"],HideWeapon:true),
   new("defuse","Defuse spike",["Core_Bomb_Spike_Defuse"],Full:true,HideWeapon:true)
  ];
- internal static string PresetName(string key)=>Presets.FirstOrDefault(p=>p.Key==key)?.Label??key;
+ internal static Preset? FindPreset(string? key)=>key is null?null:Presets.FirstOrDefault(p=>p.Key==key)??(AnimationCatalog.IsClip(key)?AnimationCatalog.Preset(key):null);
+ internal static string PresetName(string key)=>FindPreset(key)?.Label??key;
+ // Which clip of a played animation shows `at` seconds into it, and where in that clip, when the whole lasts `total` seconds: a set of
+ // three repeats its middle and always ends with its last clip, a loop starts over, and anything else holds its last frame.
+ internal static (int Index,double Seconds) ClipAt(IReadOnlyList<double> lengths,double at,double total,bool loop)
+ {
+  at=Math.Clamp(at,0,Math.Max(0,total));if(lengths.Count==3&&total>=lengths[0]+lengths[2]&&lengths[1]>0){var outro=total-lengths[2];return at<lengths[0]?(0,at):at>=outro?(2,Math.Min(at-outro,lengths[2])):(1,(at-lengths[0])%lengths[1]);}
+  var whole=lengths.Sum();if(loop&&whole>0&&at>=whole)at%=whole;for(var i=0;i<lengths.Count;i++){if(at<lengths[i]||i==lengths.Count-1)return(i,Math.Min(at,lengths[i]));at-=lengths[i];}return(0,0);
+ }
+ // The animation library's preview: this actor shows the animation `Seconds` into it, whatever it does at the playhead. Never set while rendering.
+ internal sealed record Previewed(string Id,string Action,string? Clip,double Seconds,double Length);
+ internal static Previewed? Preview {get;set;}
+ internal static ActorAction[] WithPreview(ActorAction[] actions,string id,long time)
+ {if(Preview is not { } p||p.Id!=id)return actions;var start=time-(long)Math.Round(p.Seconds*1000);return[new(start,p.Action,p.Clip,p.Action==ActorSettings.Play?start+Math.Max(1,(long)Math.Round(p.Length*1000)):null)];}
  // "TP_Core_Death_Head_Front_SM" reads "Head, from front, light": the hit place, where the shot came from and how hard it throws the body.
  internal static string DeathName(string clip)
  {
@@ -285,7 +299,7 @@ static class SceneActors
   return(frozen,MotionAt(keys,frozen,at),atLong);
  }
  // A jump: 0.72 s in the air to a 64 cm apex, then the landing settles for 0.67 s (the landing clip's length). Presentation values.
- internal const double JumpMs=720,JumpApexCm=64,LandMs=667;
+ internal const double JumpMs=720,JumpApexCm=64,LandMs=667;internal const double JumpSeconds=(JumpMs+LandMs)/1000;
  // Fade the first-person gait across the time spent on the ground. A brief bunnyhop contact
  // never reaches a full running pose. This is sampled from replay time for scrubs and render subframes.
  internal static double PovGroundContact(ActorSettings actor,double time)
@@ -454,10 +468,10 @@ static class SceneActors
  internal static long[] WithShots(IReadOnlyList<long>? shots,long start,int count,long intervalMs)
  {var set=new SortedSet<long>(shots??[]);for(var i=0;i<count;i++)set.Add(start+i*intervalMs);return [..set.Take(ActorSettings.MaxShots)];}
  // Adds an action; one at the same moment is replaced, and a new death replaces the old one of the same life.
- internal static ActorAction[] WithAction(IReadOnlyList<ActorAction>? actions,long time,string kind,string? clip=null)
+ internal static ActorAction[] WithAction(IReadOnlyList<ActorAction>? actions,long time,string kind,string? clip=null,long? end=null)
  {
   var from=actions?.LastOrDefault(a=>a.Kind==ActorSettings.Respawn&&a.TimeMs<=time)?.TimeMs??long.MinValue;var to=actions?.FirstOrDefault(a=>a.Kind==ActorSettings.Respawn&&a.TimeMs>time)?.TimeMs??long.MaxValue;
-  return[..(actions??[]).Where(a=>a.TimeMs!=time&&!(kind==ActorSettings.Death&&a.Kind==ActorSettings.Death&&a.TimeMs>=from&&a.TimeMs<to)).Append(new(time,kind,clip)).OrderBy(a=>a.TimeMs).Take(ActorSettings.MaxActions)];
+  return[..(actions??[]).Where(a=>a.TimeMs!=time&&!(kind==ActorSettings.Death&&a.Kind==ActorSettings.Death&&a.TimeMs>=from&&a.TimeMs<to)).Append(new(time,kind,clip,end)).OrderBy(a=>a.TimeMs).Take(ActorSettings.MaxActions)];
  }
  // The performance as a list: shots fired close together are one burst.
  internal sealed record Event(long TimeMs,string Label,IReadOnlyList<long> Shots,ActorAction? Action){public override string ToString()=>TimelineInk.Clock(TimeMs)+"   "+Label;}
@@ -466,7 +480,7 @@ static class SceneActors
   var list=new List<Event>();var gap=ShotIntervalMs(a.Weapon)*1.6;var run=new List<long>();
   void Flush(){if(run.Count>0){list.Add(new(run[0],run.Count==1?"Shot":$"Burst × {run.Count}",run.ToArray(),null));run.Clear();}}
   foreach(var s in a.Shots??[]){if(run.Count>0&&s-run[^1]>gap)Flush();run.Add(s);}Flush();
-  foreach(var x in a.Actions??[])list.Add(new(x.TimeMs,x.Kind switch{ActorSettings.Reload=>"Reload",ActorSettings.Equip=>"Equip",ActorSettings.Jump=>"Jump",ActorSettings.Play=>PresetName(x.Clip??""),ActorSettings.Respawn=>"Respawn",_=>"Death · "+DeathName(x.Clip??"")},[],x));
+  foreach(var x in a.Actions??[])list.Add(new(x.TimeMs,x.Kind switch{ActorSettings.Reload=>"Reload",ActorSettings.Equip=>"Equip",ActorSettings.Jump=>"Jump",ActorSettings.Play=>PresetName(x.Clip??"")+(x.EndMs is { } end?$" · {(end-x.TimeMs)/1000d:0.0} s":""),ActorSettings.Respawn=>"Respawn",_=>"Death · "+DeathName(x.Clip??"")},[],x));
   list.Sort((p,q)=>p.TimeMs.CompareTo(q.TimeMs));return list;
  }
  internal static ActorSettings Without(ActorSettings a,Event e)

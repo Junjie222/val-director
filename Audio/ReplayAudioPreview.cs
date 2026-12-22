@@ -6,9 +6,10 @@ namespace ValorantMvm;
 // Update on transport changes and normal playhead ticks. Seek/pause/transport discontinuities do not retrigger old sounds.
 sealed class ReplayAudioPreview:IDisposable
 {
- MediaPlayer? player;ReplayAudioTrack? track;bool playing,playRequested,opened,disposed;long generation,lastMs=-1;double lastRate=1,durationMs;string? problem;
+ MediaPlayer? player;ReplayAudioTrack? track;bool playing,playRequested,opened,disposed;long generation,lastMs=-1;double lastRate=1,durationMs;string? problem;long seekedAt=long.MinValue;
  internal string? Problem=>problem;
- internal bool IsPlaying=>playing;
+ internal bool IsPlaying=>playing;internal string? FilePath=>track?.FilePath;internal double PositionMsForChecks=>player?.Position.TotalMilliseconds??-1;
+ internal void SetGain(double gain){if(track is null)return;track.Gain=Math.Clamp(gain,0,1);if(player is not null)player.Volume=track.Gain;}
  internal void SetTrack(ReplayAudioTrack? value)
  {
   ObjectDisposedException.ThrowIf(disposed,this);ReplayAudioTrack.Validate(value);generation++;ReleasePlayer();playing=false;playRequested=false;opened=false;lastMs=-1;durationMs=0;problem=null;track=value?.Copy();
@@ -44,8 +45,9 @@ sealed class ReplayAudioPreview:IDisposable
   playRequested=true;
   // A pending Open remembers transport intent but cannot start until this session's Opened callback.
   if(!opened||player is null){lastMs=replayTimeMs;lastRate=playbackRate;return;}
-  var discontinuity=forceSeek||!playing||lastMs>replayTimeMs||Math.Abs(player.Position.TotalMilliseconds-positionMs)>140;
-  if(opened&&discontinuity)player.Position=TimeSpan.FromMilliseconds(positionMs);
+  // A seek reports its new position only a moment later, so drift is judged again after that; otherwise a slow PC would seek on every frame.
+  var now=Environment.TickCount64;var discontinuity=forceSeek||!playing||lastMs>replayTimeMs||now-seekedAt>400&&Math.Abs(player.Position.TotalMilliseconds-positionMs)>140;
+  if(opened&&discontinuity){player.Position=TimeSpan.FromMilliseconds(positionMs);seekedAt=now;}
   // A speed ramp changes the rate on every frame: small steps are left out, the position check above keeps the sound in place.
   if(discontinuity||Math.Abs(player.SpeedRatio/playbackRate-1)>.06)player.SpeedRatio=playbackRate;player.Volume=Math.Min(1,t.Gain);if(!playing){player.Play();playing=true;}
   lastMs=replayTimeMs;lastRate=playbackRate;

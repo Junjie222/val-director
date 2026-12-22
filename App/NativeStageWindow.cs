@@ -484,7 +484,7 @@ public sealed class NativeStageWindow : Window
    if(dialog.Choice==RenderDialog.Target.Shot&&bridge?.ExportTo is { } exportTo)directory=await exportTo(DialogOwner,RenderSettings.OutputFolder,RenderSettings.Fps,(done,total)=>status.Text=Progress(watch,"Rendering shot camera",done,total),exportCancellation.Token);
    else if(GpuViewport is {ProfileGpuViewmodel:true} gpu&&window is not null)
    {
-    directory=Path.Combine(RenderSettings.OutputFolder,"MVM Player POV "+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")[..6]);
+    directory=Path.Combine(RenderSettings.OutputFolder,"Player POV "+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")[..6]);
     await ReplaySequenceExport.RunGpuAsync(replay,gpu,directory,RenderSettings.Fps,(done,total)=>status.Text=Progress(watch,"Rendering player POV",done,total),exportCancellation.Token,window);
    }
    status.Text=directory is null?"Render canceled.":"Image sequence saved: "+directory;status.ToolTip=status.Text;if(directory is not null)OpenFolder(directory);
@@ -504,7 +504,7 @@ public sealed class NativeStageWindow : Window
     ?await gpu.CapturePathTracedFrameAsync(frame,w,h,spp,n=>{progress.Maximum=spp;progress.Value=n;status.Text=$"Rendering still ({RenderLabel}): {n}/{spp} samples, {watch.Elapsed.TotalSeconds:0} s";},overlay).WaitAsync(exportCancellation.Token)
     :await gpu.CaptureExportFrameAsync(frame,w,h,exportCancellation.Token,includeFirstPersonOverlay:overlay);
    Directory.CreateDirectory(RenderSettings.OutputFolder);
-   var file=Path.Combine(RenderSettings.OutputFolder,FormattableString.Invariant($"MVM Still {frame.TimeMs/1000d:0.000}s {RenderSettings.Qualities[RenderSettings.Quality].Label} {w}x{h} {DateTime.Now:yyyyMMdd-HHmmss}.png"));
+   var file=Path.Combine(RenderSettings.OutputFolder,FormattableString.Invariant($"Still {frame.TimeMs/1000d:0.000}s {RenderSettings.Qualities[RenderSettings.Quality].Label} {w}x{h} {DateTime.Now:yyyyMMdd-HHmmss}.png"));
    var bitmap=System.Windows.Media.Imaging.BitmapSource.Create(w,h,96,96,PixelFormats.Bgra32,null,pixels,w*4);var encoder=new System.Windows.Media.Imaging.PngBitmapEncoder();encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));NativeStage.WriteAtomicFile(file,encoder.Save);
    status.Text=$"Still saved ({watch.Elapsed.TotalSeconds:0} s): {file}";status.ToolTip=status.Text;LastStillPath=file;OpenFolder(file);
   }

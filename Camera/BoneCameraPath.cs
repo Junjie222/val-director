@@ -7,6 +7,9 @@ public static class BoneCameraPath
  public static CameraPose Sample(CameraShot shot,long timeMs,CameraPose emptyFallback,Func<int,long,string,BoneCameraFrame?>? frameAt=null)
   =>Sample(shot,timeMs,emptyFallback,frameAt,out _);
  public static CameraPose Sample(CameraShot shot,long timeMs,CameraPose emptyFallback,Func<int,long,string,BoneCameraFrame?>? frameAt,out bool attached)
+  =>LookAtCamera.Apply(shot.LookAt,Moved(shot,timeMs,emptyFallback,frameAt,out attached),timeMs);
+ // The camera as its keys and its attachment move it, before Look at turns it.
+ internal static CameraPose Moved(CameraShot shot,long timeMs,CameraPose emptyFallback,Func<int,long,string,BoneCameraFrame?>? frameAt,out bool attached)
  {
   if(timeMs<0||timeMs>86400000)throw new InvalidDataException("Camera time must be between 0 and 24 hours.");
   var pose=BasePose(shot,timeMs,emptyFallback);

@@ -4,7 +4,11 @@ namespace ValorantMvm;
 // One problem the start screen reports. Blocking: the Studio cannot draw (OpenGL); otherwise a warning (the rest still works).
 sealed record StartupIssue(string Id,bool Blocking,string Title,string Text);
 // What a hidden OpenGL context on this PC reports. Supported: a context of the version the Studio asks for could be created.
-sealed record GlProbeResult(bool Supported,int Major,int Minor,string? Vendor,string? Renderer,string? Version,string? Error);
+sealed record GlProbeResult(bool Supported,int Major,int Minor,string? Vendor,string? Renderer,string? Version,string? Error)
+{
+ // Whether the driver has the bindless textures the path tracer needs; null when it could not be asked.
+ public bool? Tracing {get;init;}
+}
 // Startup checks for the normal Studio launch, run once off the UI thread while Home opens (CrashSafetyVerification):
 // OpenGL 4.6 (4.1 with MVM_GL_41=1) on a hidden window's own context (WGL, created and destroyed on a private thread, never shown),
 // the movie encoder (media\ffmpeg.exe or PATH; a warning only: PNG sequences need no encoder) and the default render folder (a probe
@@ -31,13 +35,15 @@ static class StartupChecks
  {
   get{if(IssuesForChecks is { } supplied)return Task.FromResult(supplied);lock(gate)return running??Task.FromResult<IReadOnlyList<StartupIssue>>([]);}
  }
+ // Takes a solved issue off the list without running everything again.
+ internal static void Settle(string id){lock(gate)if(running is {IsCompletedSuccessfully:true} done)running=Task.FromResult<IReadOnlyList<StartupIssue>>([..done.Result.Where(i=>i.Id!=id)]);}
  internal static IReadOnlyList<StartupIssue> Run(string outputFolder)
  {
   var issues=new List<StartupIssue>();
   var gl=RunProbe(4,Gl41?1:6);lock(gate)probe=gl;
   if(gl.Vendor is not null)CrashReporter.NoteGpu(gl.Vendor,gl.Renderer,gl.Version,"startup");
-  if(GlIssue(gl,Gl41) is { } g)issues.Add(g);
-  if(EncoderIssue(AppContext.BaseDirectory,Environment.GetEnvironmentVariable("PATH")) is { } e)issues.Add(e);
+  if(GlIssue(gl,Gl41) is { } g)issues.Add(g);else if(TracingIssue(gl) is { } t)issues.Add(t);
+  if(EncoderIssue(AppContext.BaseDirectory,Environment.GetEnvironmentVariable("PATH"),new PhotographicSettings().LoadFfmpeg()) is { } e)issues.Add(e);
   if(OutputIssue(outputFolder) is { } o)issues.Add(o);
   return issues;
  }
@@ -48,6 +54,7 @@ static class StartupChecks
   var found=r.Version is null?(r.Error is null?"no OpenGL driver answered":r.Error):$"this PC offers OpenGL {Short(r.Version)}"+(r.Renderer is null?"":$" on {r.Renderer}");
   return new("opengl",true,$"OpenGL {need} is not available",$"The Studio draws replays with OpenGL {need}, but {found}. Update the graphics driver from the GPU maker (NVIDIA, AMD or Intel); a remote desktop session or a basic display driver cannot run the Studio.");
  }
+ internal static StartupIssue? TracingIssue(GlProbeResult r)=>!r.Supported||r.Tracing!=false?null:new("tracing",false,"Path tracing is not available",$"{r.Renderer??"This graphics card"} or its driver has no bindless textures, which path-traced renders and the Rendered view need. Playback, editing and Fast renders work. A newer graphics driver can add them.");
  // "4.6.0 NVIDIA 581.57" -> "4.6"; anything unparseable is returned as it is.
  internal static string Short(string version){var head=version.Split(' ')[0].Split('.');return head.Length>=2&&int.TryParse(head[0],NumberStyles.None,CultureInfo.InvariantCulture,out var a)&&int.TryParse(head[1],NumberStyles.None,CultureInfo.InvariantCulture,out var b)?$"{a}.{b}":version;}
  internal static (int Major,int Minor)? ParseVersion(string? version){if(version is null)return null;var s=Short(version).Split('.');return s.Length==2&&int.TryParse(s[0],NumberStyles.None,CultureInfo.InvariantCulture,out var a)&&int.TryParse(s[1],NumberStyles.None,CultureInfo.InvariantCulture,out var b)?(a,b):null;}
@@ -77,6 +84,8 @@ static class StartupChecks
  [DllImport("opengl32.dll")] static extern bool wglDeleteContext(nint context);
  [DllImport("opengl32.dll",CharSet=CharSet.Ansi)] static extern nint wglGetProcAddress(string name);
  [DllImport("opengl32.dll")] static extern nint glGetString(uint name);
+ [DllImport("opengl32.dll")] static extern void glGetIntegerv(uint name,out int value);
+ delegate nint GetStringAt(uint name,uint index);
  static readonly WndProc proc=DefWindowProcW;
  static GlProbeResult Probe(int major,int minor)
  {
@@ -99,7 +108,9 @@ static class StartupChecks
    // WGL_CONTEXT_MAJOR/MINOR_VERSION with the compatibility profile, then the core profile: either one is enough.
    modern=make(dc,0,[0x2091,major,0x2092,minor,0x9126,0x2,0]);if(modern==0)modern=make(dc,0,[0x2091,major,0x2092,minor,0x9126,0x1,0]);
    if(modern!=0&&wglMakeCurrent(dc,modern)){var v=S(0x1F02);if(v is not null)version=v;vendor=S(0x1F00)??vendor;renderer=S(0x1F01)??renderer;}
-   return new(modern!=0,major,minor,vendor,renderer,version,null);
+   bool? tracing=null;var at=modern==0?0:wglGetProcAddress("glGetStringi");
+   if((long)at is not (0 or 1 or 2 or 3 or -1)){var get=Marshal.GetDelegateForFunctionPointer<GetStringAt>(at);glGetIntegerv(0x821D,out var count);if(count>0)tracing=Enumerable.Range(0,count).Any(i=>Marshal.PtrToStringAnsi(get(0x1F03,(uint)i))=="GL_ARB_bindless_texture");}
+   return new(modern!=0,major,minor,vendor,renderer,version,null){Tracing=tracing};
   }
   finally
   {
@@ -108,8 +119,9 @@ static class StartupChecks
   }
  }
  // ---------- movie encoder ----------
- internal static StartupIssue? EncoderIssue(string baseDirectory,string? path)=>VideoExport.TryFindEncoder(baseDirectory,path) is not null?null:
-  new StartupIssue("ffmpeg",false,"Movie export is unavailable","The movie encoder (media\\ffmpeg.exe) is missing, so MP4 and MOV renders cannot be written. PNG and EXR image sequences and stills still work; reinstall the app to restore movie export.");
+ // H.264 movies also work through Windows itself, so this only speaks up when neither is there.
+ internal static StartupIssue? EncoderIssue(string baseDirectory,string? path,string? chosen=null,bool? system=null)=>VideoExport.TryFindEncoder(baseDirectory,path,chosen) is not null||(system??SystemMovie.Available)?null:
+  new StartupIssue("ffmpeg",false,"Movie export is unavailable","This Windows has no movie encoder and no ffmpeg was found, so MP4 and MOV renders cannot be written. PNG and EXR image sequences and stills still work. Open Setup and choose Locate ffmpeg to add one.");
  // ---------- render folder ----------
  // Null when a file can be created in the folder (or, while it does not exist yet, in its nearest existing parent). Nothing is left behind.
  internal static string? FolderProblem(string folder)

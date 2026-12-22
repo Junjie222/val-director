@@ -29,6 +29,12 @@ sealed record DeliveryPreset(string Name,int Width,int Height,string FrameRate,s
   if(Samples is <1 or >RenderSettings.MaximumSampleBudget)throw new InvalidDataException("Samples must be 1–65536.");
   try{MotionBlurSettings.Validate(MotionBlurSamples??MotionBlurSettings.DefaultSamples,ShutterAngle??MotionBlurSettings.DefaultShutterDeg);}catch(ArgumentException error){throw new InvalidDataException(error.Message);}
  }
+ // The render settings this preset stands for; quality and motion blur only where a saved one keeps them.
+ internal void Use()
+ {
+  Validate();RenderSettings.SetSize(Width,Height);RenderSettings.CustomFrameRate=FrameRate;RenderSettings.Format=ExportFormats.Parse(Format)!.Value;RenderSettings.Range=ExportFormats.ParseRange(Levels)??VideoRange.Limited;
+  if(Quality is { } quality){RenderSettings.Quality=quality;RenderSettings.CustomSampleBudget=quality==0?null:Samples;}if(MotionBlurSamples is { } blur){RenderSettings.MotionBlurSamples=blur;RenderSettings.ShutterAngle=ShutterAngle??MotionBlurSettings.DefaultShutterDeg;}
+ }
  internal static IReadOnlyList<DeliveryPreset> Saved()
  {
   var info=new FileInfo(PathName);if(!info.Exists)return [];if(LinkPaths.IsLink(PathName)||info.Length>MaxBytes)throw new InvalidDataException("The saved render presets can't be read.");

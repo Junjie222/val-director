@@ -266,7 +266,7 @@ var count=10+(int)(H01(h,80)*7);
  internal static int LastTriangles {get;private set;}internal static int LastFirings {get;private set;}
  internal static IReadOnlyList<(string Key,RecordedPlayers.Part Part)> Parts(Settings? settings,long timeMs)
  {
-  if(settings is not {Enabled:true}||Disabled||WorldRays.Current is not { } rays){LastTriangles=LastFirings=0;return [];}
+  if(settings is not {Enabled:true}||Disabled||!RecordedPlayers.Available||WorldRays.Current is not { } rays){LastTriangles=LastFirings=0;return [];}
   var match=MatchData.LoadBundled();var players=RecordedPlayers.LoadBundled();var life=(long)Math.Ceiling(settings.LifeS*1000);
   var firings=match.Kills.Where(k=>k.TimeMs<=timeMs&&timeMs<k.TimeMs+life).OrderByDescending(k=>k.TimeMs).Take(ActiveFirings).ToArray();
   var result=new List<(string,RecordedPlayers.Part)>();var triangles=0;
@@ -307,7 +307,7 @@ var count=10+(int)(H01(h,80)*7);
  // spreads as the growth front passes it and shrinks as the flowers wither; radii are whole centimetres so a settled frame is stable.
  internal static IReadOnlyList<(Point3D Centre,double Radius)> Turf(Settings? settings,long timeMs)
  {
-  if(settings is not {Enabled:true}||Disabled||WorldRays.Current is not { } rays)return [];
+  if(settings is not {Enabled:true}||Disabled||!RecordedPlayers.Available||WorldRays.Current is not { } rays)return [];
   var match=MatchData.LoadBundled();var players=RecordedPlayers.LoadBundled();var life=(long)Math.Ceiling(settings.LifeS*1000);var result=new List<(Point3D,double)>();
   lock(gate)
   {
@@ -327,5 +327,5 @@ var count=10+(int)(H01(h,80)*7);
   var data=new float[MaxTurf*4];var count=Math.Min(MaxTurf,turf.Count);for(var i=0;i<count;i++){data[i*4]=(float)turf[i].Centre.X;data[i*4+1]=(float)turf[i].Centre.Y;data[i*4+2]=(float)turf[i].Centre.Z;data[i*4+3]=(float)turf[i].Radius;}
   return (count,data);
  }
- internal static Baked? BakeFor(int victim,long timeMs,Settings settings)=>WorldRays.Current is { } rays?Bake(rays,RecordedPlayers.LoadBundled(),victim,timeMs,settings):null;
+ internal static Baked? BakeFor(int victim,long timeMs,Settings settings)=>RecordedPlayers.Available&&WorldRays.Current is { } rays?Bake(rays,RecordedPlayers.LoadBundled(),victim,timeMs,settings):null;
 }

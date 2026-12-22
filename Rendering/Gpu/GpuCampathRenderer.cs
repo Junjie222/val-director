@@ -26,8 +26,8 @@ sealed partial class GpuWorldRenderer
    void Line(Point3D x,Point3D y,float? alpha=null)=>result.Add(new(x,y,r,g,b,alpha??a));
    if(shot.Keys.Count>=2)
    {
-    var first=shot.Keys[0].TimeMs;var last=shot.Keys[^1].TimeMs;var count=Math.Clamp(shot.Keys.Count*24,24,shot.BoneAttachment is null?2048:128);var prior=Position(CameraMath.Sample(shot,first));
-    for(var i=1;i<=count;i++){var next=Position(CameraMath.Sample(shot,first+(long)((last-first)*(double)i/count)));Line(prior,next);prior=next;}
+    var first=shot.Keys[0].TimeMs;var last=shot.Keys[^1].TimeMs;var count=Math.Clamp(shot.Keys.Count*24,24,shot.BoneAttachment is null?2048:128);Point3D At(long t)=>Position(BoneCameraPath.Moved(shot,t,new(0,0,0,0,0,0,103),null,out _));var prior=At(first);
+    for(var i=1;i<=count;i++){var next=At(first+(long)((last-first)*(double)i/count));Line(prior,next);prior=next;}
    }
    for(var i=0;i<Math.Min(shot.Keys.Count,1000);i++)
    {

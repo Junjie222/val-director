@@ -97,7 +97,7 @@ public partial class ShotEditor : UserControl
   cancellation.ThrowIfCancellationRequested();if(CanMutate?.Invoke()==false)throw new InvalidDataException("Wait for the current project operation.");if(!TryCommitDraft())throw new InvalidDataException("Correct or revert draft fields first.");
   var project=session??throw new InvalidDataException("Open a project first.");var target=targetId??CurrentShot?.Id??throw new InvalidDataException("Select a camera path.");
   if(!Directory.Exists(parent))throw new DirectoryNotFoundException("Choose an existing parent folder.");
-  var directory=Path.Combine(parent,"MVM PNGs "+DateTime.UtcNow.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")[..8]);
+  var directory=Path.Combine(parent,"PNG frames "+DateTime.UtcNow.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")[..8]);
   if(runningExport is not null)throw new InvalidDataException("Wait for the current export.");runningExport=CancellationTokenSource.CreateLinkedTokenSource(cancellation);IsEnabled=false;ExportBusyChanged?.Invoke(true);
   try{project.SelectShot(target);shotId=target;project.Save();Changed?.Invoke();await NativeStage.ExportSequenceAsync(project.ManifestPath,directory,fps,target,(done,total)=>{Feedback.Text=$"Exporting clean PNGs: {done}/{total}";progress?.Invoke(done,total);},runningExport.Token);Feedback.Text="PNG sequence saved: "+directory;return directory;}
   finally{runningExport.Dispose();runningExport=null;IsEnabled=true;ExportBusyChanged?.Invoke(false);Refresh();Changed?.Invoke();}

@@ -21,7 +21,7 @@ static class ColourWaves
  }
  internal static IReadOnlyList<Wave> Active(CompositionSettings c,long timeMs)
  {
-  if(!(c.ColourWave||TestOnly)||FlowerBloom.Disabled)return [];var cfg=c.ColourWave?c:c with{ColourWave=true};
+  if(!(c.ColourWave||TestOnly)||FlowerBloom.Disabled||!RecordedPlayers.Available)return [];var cfg=c.ColourWave?c:c with{ColourWave=true};
   MatchData match;RecordedPlayers players;try{match=MatchData.LoadBundled();players=RecordedPlayers.LoadBundled();}catch(InvalidDataException){return [];}
   var life=(long)Math.Ceiling(LifeS(cfg)*1000);var result=new List<Wave>();
   foreach(var k in match.Kills.Where(k=>k.TimeMs<=timeMs&&timeMs<k.TimeMs+life).OrderByDescending(k=>k.TimeMs).ThenBy(k=>k.Victim))

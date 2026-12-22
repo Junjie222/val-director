@@ -42,7 +42,7 @@ static class ReplayWorkAreaVerification
   {
    Keybinds.StorageFolder=Path.Combine(root,"keybind-store");Keybinds.Load();
    Check("pause_binding_not_fly_mode_dependent",Keybinds.Fired(Key.N,ModifierKeys.None,false).Contains(KeyAction.PlayPause)&&Keybinds.Fired(Key.N,ModifierKeys.None,true).Contains(KeyAction.PlayPause)&&Keybinds.IsGlobalCommand(KeyAction.PlayPause)&&!Keybinds.IsGlobalCommand(KeyAction.MoveForward));
-   Check("custom_pause_binding_global",Keybinds.Apply(new Dictionary<KeyAction,IReadOnlyList<InputBinding>>{[KeyAction.PlayPause]=[new("J",false,false,false)]}) is null&&Keybinds.Fired(Key.J,ModifierKeys.None,false).Contains(KeyAction.PlayPause)&&!Keybinds.Fired(Key.N,ModifierKeys.None,false).Contains(KeyAction.PlayPause));
+   Check("custom_pause_binding_global",Keybinds.Apply(new Dictionary<KeyAction,IReadOnlyList<InputBinding>>{[KeyAction.PlayPause]=[new("Y",false,false,false)]}) is null&&Keybinds.Fired(Key.Y,ModifierKeys.None,false).Contains(KeyAction.PlayPause)&&!Keybinds.Fired(Key.N,ModifierKeys.None,false).Contains(KeyAction.PlayPause));
    Check("work_area_bindings_configurable",Keybinds.Fired(Key.OemOpenBrackets,ModifierKeys.None).Contains(KeyAction.SetWorkAreaStart)&&Keybinds.Fired(Key.OemCloseBrackets,ModifierKeys.None).Contains(KeyAction.SetWorkAreaEnd)&&Keybinds.Validate(Keybinds.Defaults) is null);
   }
   finally{Keybinds.StorageFolder=storeBefore;var error=Keybinds.Apply(mapBefore);if(error is not null)throw new InvalidOperationException(error);}

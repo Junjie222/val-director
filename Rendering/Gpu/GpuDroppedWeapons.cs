@@ -41,7 +41,7 @@ sealed partial class GpuWorldRenderer
    if(droppedGpu.Count>0||droppedParts.Count>0)DisposeDroppedWeapons();LastDroppedWeaponsDrawn=LastDroppedWeaponPartsDrawn=LastDroppedWeaponNativeCosmeticsDrawn=LastDroppedWeaponFallbacks=0;return;
   }
   if(!ReferenceEquals(droppedPack,ReplayPacks.Active)){DisposeDroppedWeapons();InitializeDroppedWeapons();}
-  var enabled=DroppedWeaponsEnabled;var hidden=frame?.Hidden;var keep=frame is {Pov:not PovKind.None} f?f.PovCharacterGuid:-1;if(droppedTime==time&&droppedWereEnabled==enabled&&ReferenceEquals(droppedHidden,hidden)&&droppedKeep==keep)return;droppedTime=time;droppedWereEnabled=enabled;droppedHidden=hidden;droppedKeep=keep;
+  var enabled=DroppedWeaponsEnabled;var hidden=frame?.Hidden;var keep=frame?.KeptGuid??-1;if(droppedTime==time&&droppedWereEnabled==enabled&&ReferenceEquals(droppedHidden,hidden)&&droppedKeep==keep)return;droppedTime=time;droppedWereEnabled=enabled;droppedHidden=hidden;droppedKeep=keep;
   droppedSample=enabled?recordedDroppedWeapons!.MeshesAt(time):[];droppedParts.Clear();
   // Weapons a hidden player dropped leave with them (PlayerVisibility.cs).
   if(frame is {Hidden:not null}&&droppedSample.Count>0)droppedSample=droppedSample.Where(p=>recordedDroppedWeapons!.DroppedByAt(p,time) is not int owner||!frame.HidesGuid(owner)).ToArray();

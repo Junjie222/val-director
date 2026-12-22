@@ -40,6 +40,7 @@ sealed class SetupWindow : Window
    row.Children.Add(new TextBlock{Text=item.Feature,Foreground=TextB,FontWeight=FontWeights.SemiBold,VerticalAlignment=VerticalAlignment.Center,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,12,0)});
    var state=new TextBlock{Text=item.State.ToString(),Foreground=item.State==ReadinessState.Ready?MutedB:AccentB,VerticalAlignment=VerticalAlignment.Center};Grid.SetColumn(state,1);row.Children.Add(state);
    if(item.NextAction==ReadinessAction.PrepareMap){var prepare=Push("Prepare map",()=>{new MapPreparationWindow(this).ShowDialog();});prepare.Margin=new Thickness(0);prepare.HorizontalAlignment=HorizontalAlignment.Right;Grid.SetColumn(prepare,2);row.Children.Add(prepare);}
+   if(item is {NextAction:ReadinessAction.ChooseFfmpeg,State:not ReadinessState.Ready}){var locate=Push("Locate ffmpeg",ChooseFfmpeg);locate.Margin=new Thickness(0);locate.HorizontalAlignment=HorizontalAlignment.Right;Grid.SetColumn(locate,2);row.Children.Add(locate);}
    if(item.State!=ReadinessState.Ready){var detail=Note(FailureSummary(item));detail.Margin=new Thickness(0,1,0,6);Grid.SetRow(detail,1);Grid.SetColumnSpan(detail,3);row.Children.Add(detail);}
    rows.Children.Add(row);
   }
@@ -49,6 +50,7 @@ sealed class SetupWindow : Window
   {Feature:"Preparation workspace"}=>"Working folder is unavailable.",
   {Feature:"Map preparation",NextAction:ReadinessAction.PrepareMap}=>"Check your game installation and map.",
   {Feature:"Map preparation",State:ReadinessState.Missing}=>"Map tools are not installed.",
+  {NextAction:ReadinessAction.ChooseFfmpeg}=>"Needs ffmpeg. MP4 (H.264) works without it.",
   {Feature:"Photographic GPU stills",NextAction:ReadinessAction.ChooseBlender}=>"Blender was not found.",
   {Feature:"Photographic GPU stills",State:ReadinessState.Unsupported}=>"No supported Cycles GPU was found.",
   _=>item.Explanation.Split(new[]{". "},2,StringSplitOptions.None)[0].TrimEnd('.')+"."
@@ -63,6 +65,10 @@ sealed class SetupWindow : Window
   if(closing)return;var dialog=new OpenFileDialog{Title="Locate Blender",Filter="Blender (blender.exe)|blender.exe",CheckFileExists=true,Multiselect=false};if(dialog.ShowDialog(this)!=true)return;
   try{settings.SaveBlender(dialog.FileName);await RecheckAsync();}
   catch(Exception error)when(error is IOException or UnauthorizedAccessException or ArgumentException){status.Text="The Blender location could not be saved: "+error.Message;status.Visibility=Visibility.Visible;}
+ }
+ async void ChooseFfmpeg()
+ {
+  if(closing||await FfmpegLocator.AskAsync(this) is not { } answer||closing)return;if(answer.Found)await RecheckAsync();else{status.Text=answer.Text;status.Visibility=Visibility.Visible;}
  }
  async void OnClosing(object? sender,CancelEventArgs args)
  {

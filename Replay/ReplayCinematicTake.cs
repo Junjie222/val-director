@@ -120,14 +120,14 @@ sealed class ReplayCinematicTake
   {
    var picker=new Microsoft.Win32.OpenFolderDialog{Title="Export authored replay camera PNGs to a parent folder"};
    if(picker.ShowDialog(owner)!=true)return null;
-   var output=Path.Combine(picker.FolderName,"MVM Camera Take "+DateTime.UtcNow.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")[..8]);
+   var output=Path.Combine(picker.FolderName,"Camera take "+DateTime.UtcNow.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")[..8]);
    return await ExportToAsync((NativeStageWindow)owner,output,24,progress,cancellation);
   },
   Delete=Delete,
   EditableRange=()=>(Math.Max(window.StartMs,shot.Keys[^1].TimeMs-10_000),Math.Min(window.EndMs,shot.Keys[0].TimeMs+10_000)),
   ExportTo=async(owner,folder,fps,progress,cancellation)=>
   {
-   var output=Path.Combine(folder,"MVM Camera Take "+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")[..6]);
+   var output=Path.Combine(folder,"Camera take "+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N")[..6]);
    return await ExportToAsync((NativeStageWindow)owner,output,fps,progress,cancellation);
   }
  };

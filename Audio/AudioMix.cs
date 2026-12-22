@@ -19,6 +19,8 @@ sealed record AudioMix
  internal const double SlowMotionBelow=.999;
  internal static bool MutesWeapons(double speed)=>speed<SlowMotionBelow&&Environment.GetEnvironmentVariable("MVM_SLOWMO_WEAPON_SOUNDS")!="1";
  internal AudioMix ForSpeed(double speed)=>MutesWeapons(speed)&&Weapons.Enabled?this with{Weapons=Weapons with{Enabled=false}}:this;
+ // The replay's sounds under a song (CineMusic.GameVolume).
+ internal AudioMix Under(double volume){if(volume==1)return this;EffectSwitch S(EffectSwitch s)=>s with{Strength=s.Strength*volume};return this with{Weapons=S(Weapons),Agents=S(Agents),Abilities=S(Abilities)};}
  public void Validate(){Weapons.Validate("Weapon sounds");Agents.Validate("Agent voices");Abilities.Validate("Ability voices");}
  // Voice lines name what they belong to: Play_VO_Deadeye_AbilityCPlace is an ability line, Play_VO_Sequoia_MatchStart an agent line.
  internal static AudioFamily Classify(string? nativePath,bool sourceComponent)

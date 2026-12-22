@@ -69,7 +69,8 @@ sealed partial class CinematicShotEditor
  // Every edit runs on a deep copy; it commits only when the result validates and differs from the current state.
  // The closure reports through selectAfter/pendingKey/pendingMessage, which apply only when the edit validates; a valid edit that
  // changes nothing shows unchangedMessage ("No change." unless the closure says why) instead of pendingMessage.
- T Edit<T>(Func<List<CameraShot>,CameraShot,T> change)
+ // `gesture` marks the steps of one drag: together they are one undo step, and CancelGesture takes them back.
+ T Edit<T>(Func<List<CameraShot>,CameraShot,T> change,object? gesture=null)
  {
   selectAfter=pendingKey=unchangedMessage=null;pendingMessage="";
   var before=Snapshot();var work=JsonSerializer.Deserialize<State>(before)!;var active=work.Shots.First(s=>s.Id==work.ActiveId);
@@ -78,9 +79,13 @@ sealed partial class CinematicShotEditor
   var cleared=work.Shots.Count(s=>s.Keys.Count>0&&s.Keys[0].Cut);foreach(var shot in work.Shots)if(shot.Keys.Count>0)shot.Keys[0].Cut=false;
   Check(work.Shots);var next=new State(work.Shots,nextActive);if(pendingKey is not null)LastKeyId=pendingKey;
   if(JsonSerializer.Serialize(next)==before){LastMessage=unchangedMessage??"No change.";return result;}
-  undo.Add(before);if(undo.Count>UndoLimit)undo.RemoveAt(0);redo.Clear();Apply(next);Edits++;
+  var going=gesture is not null&&ReferenceEquals(gesture,drag)&&undo.Count>0;drag=gesture;redo.Clear();Apply(next);if(!going){undo.Add(before);if(undo.Count>UndoLimit)undo.RemoveAt(0);Edits++;}
   LastMessage=cleared>0?pendingMessage+" The hard cut on the new first key was removed (a first key cannot cut); Undo restores it.":pendingMessage;Changed?.Invoke();return result;
  }
+ object? drag;
+ internal void CancelGesture(object gesture){if(!ReferenceEquals(gesture,drag)||undo.Count==0)return;drag=null;Apply(JsonSerializer.Deserialize<State>(undo[^1])!);undo.RemoveAt(undo.Count-1);Edits--;LastMessage="Drag cancelled: nothing changed.";Changed?.Invoke();}
+ internal void SetLookAt(CameraLookAt? look,string name,object? gesture=null)
+ {look?.Validate();Edit((list,active)=>{active.LookAt=look;pendingMessage=look is null?$"{active.Name} looks along its keys again.":$"{active.Name} looks at {name}.";return 0;},gesture);}
  string? selectAfter,pendingKey,unchangedMessage;string pendingMessage="";
  public void Select(string id)
  {
@@ -101,7 +106,7 @@ sealed partial class CinematicShotEditor
  // Deleting the only campath leaves a fresh empty "Campath 1"; when it already is one, nothing changes (no undo step).
  public void DeleteActive()
  {
-  var lone=Active;if(shots.Count==1&&lone.Keys.Count==0&&lone.BoneAttachment is null&&lone.Interpolation==CameraInterpolation.Cinematic&&lone.Name==NextName([]))
+  var lone=Active;if(shots.Count==1&&lone.Keys.Count==0&&lone.BoneAttachment is null&&lone.LookAt is null&&lone.Interpolation==CameraInterpolation.Cinematic&&lone.Name==NextName([]))
   {LastMessage=$"No change: {lone.Name} is the only campath and already empty.";return;}
   Edit((list,active)=>
   {
@@ -206,6 +211,34 @@ sealed partial class CinematicShotEditor
    pendingMessage=time==target?$"Key moved to {time/1000d:0.000} s.":$"Key moved to {time/1000d:0.000} s ({Math.Abs(time-target)} ms from another key's time).";return 0;
   });
  }
+ // Moves a selection in time as a block: the spacing between its keys stays. The block stops at the ends of the match, and steps aside by
+ // whole milliseconds when one of its keys would land on a key that is not moving. One undo step.
+ public bool MoveKeys(IEnumerable<string> keyIds,long deltaMs)
+ {
+  var ids=keyIds.ToHashSet(StringComparer.Ordinal);var moving=Active.Keys.Where(k=>ids.Contains(k.Id)).Select(k=>k.TimeMs).ToArray();if(moving.Length==0){LastMessage="No selected campath keys.";return false;}
+  var others=Active.Keys.Where(k=>!ids.Contains(k.Id)).Select(k=>k.TimeMs).ToHashSet();var delta=FreeOffset(moving,Math.Clamp(deltaMs,-moving[0],duration-moving[^1]),others);var edits=Edits;if(delta==0){LastMessage="No change.";return false;}
+  Edit((list,active)=>{foreach(var k in active.Keys)if(ids.Contains(k.Id))k.TimeMs+=delta;active.Keys.Sort((a,b)=>a.TimeMs.CompareTo(b.TimeMs));pendingMessage=$"{moving.Length} campath key{(moving.Length==1?"":"s")} moved {(delta<0?"−":"+")}{Math.Abs(delta)/1000d:0.000} s.";return 0;});return Edits!=edits;
+ }
+ // The offset nearest to the one asked for that puts none of these times on a taken one or outside the match.
+ long FreeOffset(long[] times,long wanted,HashSet<long> taken)
+ {
+  bool Fits(long d)=>times[0]+d>=0&&times[^1]+d<=duration&&times.All(t=>!taken.Contains(t+d));
+  for(long step=0;step<=MaxKeys*2;step++){if(Fits(wanted+step))return wanted+step;if(Fits(wanted-step))return wanted-step;}throw new InvalidDataException("There is no room for these keys here.");
+ }
+ // Copies of the selected keys, in time order. They can go into any campath of any project.
+ public CameraKey[] CopyKeys(IEnumerable<string> keyIds){var ids=keyIds.ToHashSet(StringComparer.Ordinal);return JsonSerializer.Deserialize<CameraKey[]>(JsonSerializer.Serialize(Active.Keys.Where(k=>ids.Contains(k.Id))))!;}
+ // Pastes copied keys with the first one at timeMs and returns the new IDs. One undo step.
+ public string[] PasteKeys(IReadOnlyList<CameraKey> copied,long timeMs)
+ {
+  if(copied.Count==0)return [];if(Active.Keys.Count+copied.Count>MaxKeys)throw new InvalidDataException("A campath holds at most 1,000 keys.");
+  var times=copied.Select(k=>k.TimeMs).ToArray();if(times[^1]-times[0]>duration){LastMessage="The copied keys are longer than this replay.";return [];}
+  var offset=FreeOffset(times,Math.Clamp(timeMs-times[0],-times[0],duration-times[^1]),Active.Keys.Select(k=>k.TimeMs).ToHashSet());
+  return Edit((list,active)=>
+  {
+   var added=JsonSerializer.Deserialize<CameraKey[]>(JsonSerializer.Serialize(copied))!;foreach(var k in added){k.Id=Guid.NewGuid().ToString("D");k.TimeMs+=offset;}
+   active.Keys.AddRange(added);active.Keys.Sort((a,b)=>a.TimeMs.CompareTo(b.TimeMs));pendingKey=added[0].Id;pendingMessage=$"{added.Length} campath key{(added.Length==1?"":"s")} pasted at {added[0].TimeMs/1000d:0.000} s.";return added.Select(k=>k.Id).ToArray();
+  });
+ }
  // Graph edit: one key's time and view together, as a single undo step. The time follows MoveKey's rule (clamped to the match,
  // nudged a millisecond off a time another key holds); the key keeps its ID and cut. False when nothing changed.
  public bool EditKey(string keyId,long newTimeMs,CameraPose pose)
@@ -271,14 +304,14 @@ sealed partial class CinematicShotEditor
   var shot=Active;AttachmentResolved=false;if(shot.Keys.Count==0&&shot.BoneAttachment is null)return null;
   var pose=BoneCameraPath.Sample(shot,Math.Clamp(timeMs,0,86400000),emptyFallback??new(0,0,0,0,0,0,103),boneFrameAt,out var attached);AttachmentResolved=attached;return pose;
  }
- public void Undo(){if(undo.Count==0){LastMessage="Nothing to undo.";return;}redo.Add(Snapshot());Apply(JsonSerializer.Deserialize<State>(undo[^1])!);undo.RemoveAt(undo.Count-1);LastMessage="Undone.";Changed?.Invoke();}
- public void Redo(){if(redo.Count==0){LastMessage="Nothing to redo.";return;}undo.Add(Snapshot());Apply(JsonSerializer.Deserialize<State>(redo[^1])!);redo.RemoveAt(redo.Count-1);LastMessage="Redone.";Changed?.Invoke();}
+ public void Undo(){drag=null;if(undo.Count==0){LastMessage="Nothing to undo.";return;}redo.Add(Snapshot());Apply(JsonSerializer.Deserialize<State>(undo[^1])!);undo.RemoveAt(undo.Count-1);LastMessage="Undone.";Changed?.Invoke();}
+ public void Redo(){drag=null;if(redo.Count==0){LastMessage="Nothing to redo.";return;}undo.Add(Snapshot());Apply(JsonSerializer.Deserialize<State>(redo[^1])!);redo.RemoveAt(redo.Count-1);LastMessage="Redone.";Changed?.Invoke();}
  static string FolderName(string name)
  {
   var invalid=Path.GetInvalidFileNameChars();var safe=new string(name.Select(c=>invalid.Contains(c)||char.IsControl(c)?'_':c).ToArray()).Trim().TrimEnd('.');
   return safe.Length==0?"Campath":safe.Length>48?safe[..48].TrimEnd():safe;
  }
- // Renders the active campath from its first to its last key into a NEW folder "MVM Campath <name> <yyyyMMdd-HHmmss>-<6 hex>".
+ // Renders the active campath from its first to its last key into a NEW folder "<name> <yyyyMMdd-HHmmss>-<6 hex>".
  // Each frame is worldAt(t) with Camera = PathPose(t); renderFrame returns top-down BGRA at RenderSettings.ExportWidth x ExportHeight
  // and must draw the authored camera without the player POV weapon layer. info declares the renderer, any overlay it adds and the
  // world source for proof.json (default: renderer and world undeclared, no scene).
@@ -300,7 +333,7 @@ sealed partial class CinematicShotEditor
   {
    var shot=CameraMath.CopyShot(Active);if(shot.Keys.Count<2)throw new InvalidDataException("Add at least two keys to this campath before rendering.");
    if(fps<1||fps>60)throw new InvalidDataException("Campath frame rate must be 1-60 FPS.");if(string.IsNullOrWhiteSpace(parentFolder))throw new InvalidDataException("Choose a render folder.");
-   var output=Path.Combine(Path.GetFullPath(parentFolder),$"MVM Campath {FolderName(shot.Name)} {DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}");
+   var output=Path.Combine(Path.GetFullPath(parentFolder),$"{FolderName(shot.Name)} {DateTime.Now:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}");
    if(Directory.Exists(output)||File.Exists(output))throw new IOException("The campath render folder already exists.");created=output;
    var renderInfo=info??CampathRenderInfo.Default;if(boneFrameAt is not null)renderInfo=renderInfo with{BoneFrameAt=boneFrameAt};
    await ReplaySequenceExport.RunCampathAsync(shot,world,renderFrame,output,fps,RenderSettings.ExportWidth,RenderSettings.ExportHeight,renderInfo,progress,ct);

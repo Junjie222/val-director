@@ -21,7 +21,7 @@ sealed partial class GpuReplayViewport
  void DrawExportScene(ReplayFrame frame,int w,int h,CompositionSettings? composition,bool firstPerson,Model3D? viewmodel,double viewmodelFov,bool inspection,int supersample)
  {
   renderer.Draw(frame,w,h,composition);
-  renderer.DrawShotEffects(frame);renderer.DrawNativeVfx(frame);
+  renderer.DrawShotEffects(frame);renderer.DrawNativeVfx(frame);renderer.ApplyLookWorld(w,h,frame,supersample);
   // The lens and air passes of the ordinary export (depth of field, light shafts, dust): a pass render's main picture used to lack them.
   var settings=composition??RenderSettings.CompositionAt(frame.TimeMs);renderer.ApplyRasterLens(w,h,frame.Camera,settings,frame.TimeMs,forExport:true);var sun=renderer.ProbeWorldSun(frame.Camera,settings,w,h);LastExportWorldSun=sun;
   var gunDrawn=firstPerson&&(frame.FirstPersonWeapon||inspection)&&renderer.DrawViewmodel(viewmodel,viewmodelFov,w,h,frame.Camera);if(gunDrawn)sun=renderer.SunPastViewmodel(sun,w,h);LastExportSun=sun;
@@ -29,7 +29,7 @@ sealed partial class GpuReplayViewport
   if(firstPerson&&frame.FirstPersonWeapon&&!inspection)renderer.DrawPovHandVfx(frame,viewmodelFov,w,h,viewmodel);
   if(firstPerson&&!inspection)renderer.DrawPovNativeVfx(frame,w,h);
   if(gunDrawn)renderer.ApplyRasterViewmodelLens(w,h,frame.Camera,settings,forExport:true);
-  renderer.ApplyComposition(w,h,settings,new LookFrame(frame.TimeMs,null,sun),null,grid=>ExportExposure(AutoExposureMath.TargetEv(AutoExposureMath.MeteredLog2(grid),settings.AutoExposureCompensation),settings),supersample);LastExportExposureEv=settings.AutoExposure?renderer.LastAutoExposureEv:null;renderer.DrawScreenEffects(frame,w,h);
+  renderer.ApplyComposition(w,h,settings,new LookFrame(frame.TimeMs,null,sun),null,grid=>ExportExposure(AutoExposureMath.TargetEv(AutoExposureMath.MeteredLog2(grid),settings.AutoExposureCompensation),settings),supersample);LastExportExposureEv=settings.AutoExposure?renderer.LastAutoExposureEv:null;renderer.DrawScreenEffects(frame,w,h);renderer.ApplyLookFinal(w,h,frame,gunDrawn,supersample);
  }
  internal static bool NeedsColour(RenderPassSettings s,RenderLayer layer)=>s.Has(layer,RenderPass.Beauty)||layer is not (RenderLayer.Everything or RenderLayer.World)&&s.Has(layer,RenderPass.Matte);
  internal static bool NeedsData(RenderPassSettings s,RenderLayer layer)=>s.Has(layer,RenderPass.Depth)||s.Has(layer,RenderPass.Normal)||layer is RenderLayer.Everything or RenderLayer.World&&s.Has(layer,RenderPass.Matte);

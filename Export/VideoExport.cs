@@ -113,30 +113,36 @@ sealed record VideoEncoding(ExportFormat Format=ExportFormat.H264,VideoRange Ran
 // only after the muxer exits.
 sealed class VideoExport : IAsyncDisposable
 {
- readonly Process process;readonly string temporaryPath,outputPath;readonly int width,height,frameBytes;readonly VideoFrameRate fps;readonly string? audioPath;readonly CancellationToken jobToken;readonly VideoEncoding encoding;
+ readonly Process process=null!;readonly SystemMovie? system;readonly string temporaryPath,outputPath;readonly int width,height,frameBytes;readonly VideoFrameRate fps;readonly string? audioPath;readonly CancellationToken jobToken;readonly VideoEncoding encoding;
  volatile Process? muxProcess;string? muxTemporaryPath;
- readonly StringBuilder errors=new();readonly Task readErrors;readonly CancellationTokenRegistration cancellation;long frames;int writing;bool completed,disposed;byte[]? deepWriteBuffer;
+ readonly StringBuilder errors=new();readonly Task readErrors=Task.CompletedTask;readonly CancellationTokenRegistration cancellation;long frames;int writing;bool completed,disposed;byte[]? deepWriteBuffer;
  VideoExport(Process process,string temporaryPath,string outputPath,int width,int height,VideoFrameRate fps,string? audioPath,VideoEncoding encoding,CancellationToken ct)
  {
   this.process=process;this.temporaryPath=temporaryPath;this.outputPath=outputPath;this.width=width;this.height=height;this.encoding=encoding;frameBytes=checked(width*height*(encoding.Deep?8:4));this.fps=fps;this.audioPath=audioPath;jobToken=ct;
   readErrors=ReadErrorsAsync(process,errors);cancellation=ct.Register(AbortProcess);
  }
+ // Without ffmpeg: Windows' own H.264 encoder writes picture and sound in one pass.
+ VideoExport(SystemMovie system,string temporaryPath,string outputPath,int width,int height,VideoFrameRate fps,string? audioPath,VideoEncoding encoding,CancellationToken ct)
+ {this.system=system;this.temporaryPath=temporaryPath;this.outputPath=outputPath;this.width=width;this.height=height;this.encoding=encoding;frameBytes=checked(width*height*4);this.fps=fps;this.audioPath=audioPath;jobToken=ct;}
+ // Which encoder a movie of this format would use now: ffmpeg when there is one, else Windows for H.264. Null when nothing can write it.
+ internal static string? EncoderFor(ExportFormat format)=>TryFindEncoder() is not null?"ffmpeg":format==ExportFormat.H264&&SystemMovie.Available?"Windows":null;
  // A slow-motion movie gets its real-time audio slowed with it (pitch falls, like tape), so sound stays on its frames.
  internal double AudioSpeed {get;set;}=1;
  public long FramesWritten=>frames;
  public string OutputPath=>outputPath;
  public VideoEncoding Encoding=>encoding;
- // media\ffmpeg.exe beside the app, else the first ffmpeg.exe on PATH; null when there is none (StartupChecks warns on Home).
- internal static string? TryFindEncoder(string baseDirectory,string? path)
+ // media\ffmpeg.exe beside the app, else the one chosen in Setup, else the first ffmpeg.exe on PATH; null when there is none.
+ internal static string? TryFindEncoder()=>Environment.GetEnvironmentVariable("MVM_FFMPEG_OFF")=="1"?null:TryFindEncoder(AppContext.BaseDirectory,Environment.GetEnvironmentVariable("PATH"),new PhotographicSettings().LoadFfmpeg());
+ internal static string? TryFindEncoder(string baseDirectory,string? path,string? chosen=null)
  {
-  var bundled=Path.Combine(baseDirectory,"media","ffmpeg.exe");if(File.Exists(bundled))return bundled;
+  var bundled=Path.Combine(baseDirectory,"media","ffmpeg.exe");if(File.Exists(bundled))return bundled;if(chosen is not null&&Path.IsPathFullyQualified(chosen)&&File.Exists(chosen))return chosen;
   foreach(var folder in (path??"").Split(Path.PathSeparator,StringSplitOptions.RemoveEmptyEntries))
   {
    try{var file=Path.Combine(folder.Trim().Trim('"'),"ffmpeg.exe");if(File.Exists(file))return Path.GetFullPath(file);}catch(ArgumentException){}catch(NotSupportedException){}
   }
   return null;
  }
- public static string FindEncoder()=>TryFindEncoder(AppContext.BaseDirectory,Environment.GetEnvironmentVariable("PATH"))??throw new FileNotFoundException("FFmpeg was not found: put ffmpeg.exe on PATH or in a media folder next to the app (see README).");
+ public static string FindEncoder()=>TryFindEncoder()??throw new FileNotFoundException("This needs ffmpeg. Open Setup on the start screen and choose Locate ffmpeg.");
  public static Task<VideoExport> StartAsync(string path,int width,int height,VideoFrameRate fps,string? audioPath=null,CancellationToken ct=default)=>StartAsync(path,width,height,fps,new VideoEncoding(),audioPath,ct);
  public static Task<VideoExport> StartAsync(string path,int width,int height,VideoFrameRate fps,VideoEncoding encoding,string? audioPath=null,CancellationToken ct=default)
  {
@@ -146,8 +152,9 @@ sealed class VideoExport : IAsyncDisposable
   if(!string.Equals(Path.GetExtension(output),extension,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException($"The movie output must have an {extension} extension.");
   if(File.Exists(output))throw new IOException("A movie already exists at the selected output path.");
   if(audioPath is not null){audioPath=Path.GetFullPath(audioPath);if(!File.Exists(audioPath))throw new FileNotFoundException("The mixed game audio WAV was not found.",audioPath);}
-  var executable=FindEncoder();Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+  var executable=encoding.Format==ExportFormat.H264&&!encoding.Legacy&&TryFindEncoder() is null&&SystemMovie.Available?null:FindEncoder();Directory.CreateDirectory(Path.GetDirectoryName(output)!);
   var temporary=Path.Combine(Path.GetDirectoryName(output)!,"."+Path.GetFileNameWithoutExtension(output)+"-"+Guid.NewGuid().ToString("N")+".encoding"+extension);
+  if(executable is null)return Task.Run(()=>new VideoExport(new SystemMovie(temporary,width,height,fps,encoding.EffectiveRange==VideoRange.Full,audioPath),temporary,output,width,height,fps,audioPath,encoding,ct),ct);
   var info=new ProcessStartInfo(executable){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardError=true,RedirectStandardOutput=false};
   void Add(params string[] args){foreach(var arg in args)info.ArgumentList.Add(arg);}
   Add("-hide_banner","-loglevel","error","-nostats","-n","-f","rawvideo","-pixel_format",encoding.Deep?"rgba64le":"bgra","-video_size",$"{width}x{height}","-framerate",fps.FfmpegValue,"-i","pipe:0");
@@ -168,7 +175,7 @@ sealed class VideoExport : IAsyncDisposable
  string EncoderError(){lock(errors)return errors.ToString().Trim();}
  IOException Failed(string prefix,Exception? inner=null){var detail=EncoderError();return new IOException(prefix+(detail.Length==0?"":Environment.NewLine+detail),inner);}
  static void Kill(Process target){try{if(!target.HasExited)target.Kill(entireProcessTree:true);}catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}}
- void AbortProcess(){Kill(process);if(muxProcess is { } mux)Kill(mux);}
+ void AbortProcess(){if(system is not null)return;Kill(process);if(muxProcess is { } mux)Kill(mux);}
  void CheckCancellation(CancellationToken ct){jobToken.ThrowIfCancellationRequested();ct.ThrowIfCancellationRequested();}
  // 16-bit RGBA (deep codecs): little-endian samples, the rawvideo rgba64le layout.
  public Task WriteFrameAsync(ushort[] rgba16,CancellationToken ct=default)
@@ -187,7 +194,8 @@ sealed class VideoExport : IAsyncDisposable
   if(Interlocked.CompareExchange(ref writing,1,0)!=0)throw new InvalidOperationException("Wait for the previous movie frame to finish before writing another.");
   try
   {
-   CheckCancellation(ct);if(process.HasExited){await readErrors.ConfigureAwait(false);CheckCancellation(ct);throw Failed("The movie encoder stopped before all frames were written.");}
+   CheckCancellation(ct);if(system is not null){await Task.Run(()=>{system.AudioSpeed=AudioSpeed;system.Write(bgra!);},CancellationToken.None).ConfigureAwait(false);frames++;return;}
+   if(process.HasExited){await readErrors.ConfigureAwait(false);CheckCancellation(ct);throw Failed("The movie encoder stopped before all frames were written.");}
    if(bgra is not null)await process.StandardInput.BaseStream.WriteAsync(bgra,ct).ConfigureAwait(false);
    else
    {
@@ -203,7 +211,7 @@ sealed class VideoExport : IAsyncDisposable
    frames++;
   }
   catch(OperationCanceledException){AbortProcess();throw;}
-  catch(IOException error){AbortProcess();await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);await readErrors.ConfigureAwait(false);CheckCancellation(ct);throw Failed("Could not send the rendered frame to the movie encoder.",error);}
+  catch(IOException error)when(system is null){AbortProcess();await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);await readErrors.ConfigureAwait(false);CheckCancellation(ct);throw Failed("Could not send the rendered frame to the movie encoder.",error);}
   finally{Interlocked.Exchange(ref writing,0);}
  }
  public async Task<VideoExportResult> CompleteAsync(CancellationToken ct=default)
@@ -212,7 +220,8 @@ sealed class VideoExport : IAsyncDisposable
   if(frames==0)throw new InvalidDataException("The movie contains no rendered frames.");
   try
   {
-   CheckCancellation(ct);process.StandardInput.Close();await process.WaitForExitAsync(ct).ConfigureAwait(false);await readErrors.ConfigureAwait(false);CheckCancellation(ct);
+   CheckCancellation(ct);if(system is not null){await Task.Run(system.Finish,CancellationToken.None).ConfigureAwait(false);CheckCancellation(ct);system.Dispose();File.Move(temporaryPath,outputPath,overwrite:false);completed=true;return new(outputPath,frames,fps,width,height,audioPath is not null,encoding.Format,encoding.EffectiveRange);}
+   process.StandardInput.Close();await process.WaitForExitAsync(ct).ConfigureAwait(false);await readErrors.ConfigureAwait(false);CheckCancellation(ct);
    if(process.ExitCode!=0)throw Failed($"The movie encoder exited with code {process.ExitCode}.");
    if(!File.Exists(temporaryPath)||new FileInfo(temporaryPath).Length==0)throw Failed("The movie encoder did not produce a playable movie.");
    var ready=audioPath is null?temporaryPath:await MuxAudioAsync(ct).ConfigureAwait(false);CheckCancellation(ct);
@@ -242,7 +251,8 @@ sealed class VideoExport : IAsyncDisposable
  }
  public async ValueTask DisposeAsync()
  {
-  if(disposed)return;disposed=true;cancellation.Dispose();
+  if(disposed)return;disposed=true;if(system is not null){await Task.Run(system.Dispose).ConfigureAwait(false);if(!completed&&File.Exists(temporaryPath))File.Delete(temporaryPath);return;}
+  cancellation.Dispose();
   if(!completed)AbortProcess();
   try{process.StandardInput.Close();}catch(InvalidOperationException){}catch(IOException){}
   try{await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);await readErrors.ConfigureAwait(false);}finally{process.Dispose();if(!completed&&File.Exists(temporaryPath))File.Delete(temporaryPath);if(muxTemporaryPath is not null&&File.Exists(muxTemporaryPath))File.Delete(muxTemporaryPath);}

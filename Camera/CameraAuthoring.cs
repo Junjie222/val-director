@@ -26,6 +26,7 @@ public sealed class CameraShot
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public string? PovActorId {get;set;}
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public BoneCameraAttachment? BoneAttachment {get;set;}
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public CameraPose? BoneFallback {get;set;}
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public CameraLookAt? LookAt {get;set;}
  [JsonRequired] public string Id {get;set;}="";
  [JsonRequired] public string Name {get;set;}="";
  [JsonRequired] public string DemoId {get;set;}="";
@@ -54,7 +55,7 @@ public static class CameraMath
   var ids=new HashSet<string>();var keyIds=new HashSet<string>();
   foreach(var shot in state.Shots)
   {
-   BoneCamera.Validate(shot?.BoneAttachment);
+   BoneCamera.Validate(shot?.BoneAttachment);shot?.LookAt?.Validate();
    if(shot?.BoneFallback is {} fallback)ValidatePose(fallback);
    if(shot is null||!Guid.TryParse(shot.Id,out _)||!ids.Add(shot.Id)||string.IsNullOrWhiteSpace(shot.Name)||shot.Name.Length>128||shot.Keys is null||shot.Keys.Count<2||shot.Keys.Count>10000||!Enum.IsDefined(shot.Interpolation))throw new InvalidDataException("Each shot needs a unique ID, name, supported interpolation and at least two keys.");
    var demo=demos.FirstOrDefault(d=>d.Id==shot.DemoId)??throw new InvalidDataException("Shot replay is absent from this project.");
@@ -113,7 +114,7 @@ public static class CameraMath
  // keys loaded from older Linear/EaseInOut takes; Spline campaths and first keys never cut.
  public static void ValidateDraft(CameraShot shot,long maxMs)
  {
-  BoneCamera.Validate(shot?.BoneAttachment);
+  BoneCamera.Validate(shot?.BoneAttachment);shot?.LookAt?.Validate();
   if(shot?.BoneFallback is {} fallback)ValidatePose(fallback);
   if(maxMs<0||maxMs>86_400_000)throw new InvalidDataException("Campath range must be within 0-24 hours.");
   if(shot is null||!Guid.TryParse(shot.Id,out _)||string.IsNullOrWhiteSpace(shot.Name)||shot.Name.Length>128||shot.Keys is null||shot.Keys.Count>1000||!Enum.IsDefined(shot.Interpolation))

@@ -22,7 +22,7 @@ static class TimelineSelectionVerification
   var row=seq.LaneForChecks("Keys")!.Value;var y=row.Top+row.Height/2;
   var sceneRow=seq.LaneForChecks("Scene")!.Value;var sy=sceneRow.Top+sceneRow.Height/2;
   var seeks=new List<long>();var moves=new List<(int,long)>();var clicks=new List<int>();var notifications=0;
-  seq.Scrub+=seeks.Add;seq.KeyMoved+=(i,t)=>moves.Add((i,t));seq.KeyClicked+=clicks.Add;seq.KeySelectionChanged+=()=>notifications++;
+  seq.Scrub+=seeks.Add;seq.KeyMoved+=(i,t)=>moves.Add((i,t));var together=new List<(HashSet<string> Ids,long Delta)>();seq.KeysMoved+=(ids,delta)=>together.Add(([..ids],delta));seq.KeyClicked+=clicks.Add;seq.KeySelectionChanged+=()=>notifications++;
   Point At(long ms,double? height=null)=>new(seq.XForChecks(ms),height??y);
   void Down(long ms,double? height=null,ModifierKeys mods=ModifierKeys.None){seq.ModifiersForChecks=mods;pointer=At(ms,height);seq.PressForChecks(pointer);}
   void Move(long ms,double? height=null){pointer=At(ms,height);seq.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice,Environment.TickCount){RoutedEvent=Mouse.MouseMoveEvent});}
@@ -57,7 +57,8 @@ static class TimelineSelectionVerification
    Click(5500);Require(Chosen()&&seeks.SequenceEqual(new[]{5500L}),"An empty click clears selected keys and retains click-to-scrub");
    seeks.Clear();Down(500,8);Move(2500,8);Up(2500,8);Require(seeks.Count>=2&&seeks[^1]==2500&&!seq.IsScrubbing,"Dragging the ruler retains ordinary scrubbing");
    seeks.Clear();Box(500,2500);Down(1000);Move(1500);Up(1500);
-   Require(moves.Count==1&&moves[0]==(0,1500L)&&seeks.Count==0&&Chosen(0),"Dragging a diamond retains single-key retiming and clears unrelated selection");
+   Require(moves.Count==0&&together.Count==1&&together[0].Delta==500&&together[0].Ids.SetEquals([keys[0].Id,keys[1].Id])&&seeks.Count==0&&Chosen(0,1),"Dragging a selected diamond retimes the whole selection by the same time and keeps it");
+   Down(3000);Move(3500);Up(3500);Require(moves.Count==1&&moves[0]==(2,3500L)&&together.Count==1&&seeks.Count==0&&Chosen(2),"Dragging a diamond outside the selection retains single-key retiming and clears unrelated selection");
    moves.Clear();Box(500,2500);seq.SetScopedKeys(keys,"Renamed campath",0,"shot-a");Require(Chosen(0,1),"Renaming or refreshing a campath preserves its selected key IDs");
    var removed=keys[0];keys.RemoveAt(0);seq.SetScopedKeys(keys,"Renamed campath",-1,"shot-a");Require(Chosen(0),"Removing a key prunes only its stale ID, never selecting the replacement index");
    keys.Insert(0,removed);seq.SetScopedKeys(keys,"Renamed campath",-1,"shot-a");Require(Chosen(1),"Restoring a removed key does not silently add it to the current selection");

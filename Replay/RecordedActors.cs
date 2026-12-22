@@ -59,37 +59,38 @@ sealed partial class RecordedPlayers
  Clip[]? PresetClips(SceneActors.Preset preset,string weapon)
  {
   if(preset.Weapon is { } only&&only!=weapon)return null;var family=weapon=="Compact"?"Compact":Family(weapon);var list=new Clip[preset.Clips.Length];
-  for(var i=0;i<list.Length;i++){if(!clips.TryGetValue(string.Format(preset.Clips[i],family),out var clip)||preset.Additive&&!clip.Additive)return null;list[i]=clip;}
+  for(var i=0;i<list.Length;i++){if(!clips.TryGetValue(string.Format(preset.Clips[i],family),out var clip)||preset.Additive&&!clip.Additive||clip.Additive&&preset.Key==clip.Name)return null;list[i]=clip;}
   return list;
  }
  static double PresetLength(SceneActors.Preset preset,Clip[] list)=>Math.Max(preset.HoldSeconds,list.Sum(c=>(double)c.Length));
  // The presets this build can play with the weapon, and how long one lasts (0 where it cannot).
  internal IReadOnlyList<SceneActors.Preset> ActorPresets(string weapon)=>[..SceneActors.Presets.Where(p=>PresetClips(p,weapon) is not null)];
- internal double ActorPresetSeconds(string weapon,string key)=>SceneActors.Presets.FirstOrDefault(p=>p.Key==key) is { } preset&&PresetClips(preset,weapon) is { } list?PresetLength(preset,list):0;
+ internal double ActorPresetSeconds(string weapon,string key)=>SceneActors.FindPreset(key) is { } preset&&PresetClips(preset,weapon) is { } list?PresetLength(preset,list):0;
+ // Everything this actor can play with the weapon, for the animation library.
+ internal AnimationCatalog.Entry[] ActorLibrary(string agent,string weapon)
+ {
+  var presets=ActorPresets(weapon);return AnimationCatalog.Build(agent,weapon,clips.Values.Where(c=>!c.Additive).Select(c=>(c.Name,(double)c.Length)),presets,k=>ActorPresetSeconds(weapon,k),presets.SelectMany(p=>PresetClips(p,weapon)??[]).Select(c=>c.Name),
+   ActorDeaths.Select(d=>(d,(double)clips[d].Length)),kind=>ActorActionSeconds(weapon,kind));
+ }
  Playing? AuthoredPlay(AnimationState state,AuthoredActor actor)
  {
   if(state.IsDead)return null;
   for(var i=actor.Actions.Length-1;i>=0;i--)
   {
    var action=actor.Actions[i];if(action.TimeMs>state.TimeMs||action.Kind!=ActorSettings.Play)continue;
-   if(SceneActors.Presets.FirstOrDefault(p=>p.Key==action.Clip) is not { } preset||PresetClips(preset,state.Weapon) is not { } list)return null;
-   var length=PresetLength(preset,list);var seconds=(state.TimeMs-action.TimeMs)/1000d;return seconds<length?new(preset,list,seconds,length):null;
+   if(SceneActors.FindPreset(action.Clip) is not { } preset||PresetClips(preset,state.Weapon) is not { } list)return null;
+   var length=action.EndMs is { } until?(until-action.TimeMs)/1000d:PresetLength(preset,list);var seconds=(state.TimeMs-action.TimeMs)/1000d;return seconds<length?new(preset,list,seconds,length):null;
   }
   return null;
  }
  void ApplyPreset(Trs[] pose,Playing play,float still)
  {
-  var weight=(float)(BodyMotion.Smooth(0,.12,play.Seconds)*(1-BodyMotion.Smooth(Math.Max(0,play.Length-.18),play.Length,play.Seconds)));var at=play.Seconds;
-  for(var i=0;i<play.Clips.Length;i++)
-  {
-   var clip=play.Clips[i];if(at>=clip.Length&&i<play.Clips.Length-1){at-=clip.Length;continue;}
-   var seconds=(float)Math.Min(at,clip.Length);
-   if(play.Preset.Additive){Add(pose,clip,seconds,weight,false);return;}
-   Replace(pose,clip,seconds,weight,true,false);
-   if(play.Preset.Full)Replace(pose,clip,seconds,weight,false,false);
-   else if(clip.Name.EndsWith("_UB",StringComparison.Ordinal)&&clips.GetValueOrDefault(clip.Name[..^3]+"_LB") is { } legs)Replace(pose,legs,seconds,weight*still,false,false);
-   return;
-  }
+  var weight=(float)(BodyMotion.Smooth(0,.12,play.Seconds)*(1-BodyMotion.Smooth(Math.Max(0,play.Length-.18),play.Length,play.Seconds)));
+  var (index,at)=SceneActors.ClipAt([..play.Clips.Select(c=>(double)c.Length)],play.Seconds,play.Length,play.Preset.Loop);var clip=play.Clips[index];var seconds=(float)at;
+  if(play.Preset.Additive){Add(pose,clip,seconds,weight,false);return;}
+  Replace(pose,clip,seconds,weight,true,false);
+  if(play.Preset.Full)Replace(pose,clip,seconds,weight,false,false);
+  else if(clip.Name.EndsWith("_UB",StringComparison.Ordinal)&&clips.GetValueOrDefault(clip.Name[..^3]+"_LB") is { } legs)Replace(pose,legs,seconds,weight*still,false,false);
  }
  // Seconds a reload or equip of this weapon lasts, or 0 where the weapon has no such clip.
  internal double ActorActionSeconds(string weapon,string kind)
@@ -141,10 +142,10 @@ sealed partial class RecordedPlayers
   rig=null!;state=null!;alive=null!;weapon="";actor=null!;air=null;
   if(o.Actor?.EquippedAt(time) is not { } a||!rigs.TryGetValue(a.Agent,out var foundRig))return false;
   rig=foundRig;actor=a;weapon=weapons.ContainsKey(a.Weapon)?a.Weapon:"";var yaw=-o.Yaw;var crouch=Math.Clamp(a.Crouch,0,1);var ads=ActorHasAds(weapon)?Math.Clamp(a.Ads,0,1):0;
-  var shots=a.Shots is { } s?s as long[]??[..s]:[];var actions=a.Actions is { } x?x as ActorAction[]??[..x]:[];var death=SceneActors.DeathAt(actions,time);var at=death?.TimeMs??time;
-  air=death is null?SceneActors.AirAt(a,time):null;var recent=string.Join(',',shots.Where(t=>t<=at&&at-t<4000));var action=actions.LastOrDefault(v=>v.TimeMs<=at&&v.Kind is ActorSettings.Reload or ActorSettings.Equip);
+  var shots=a.Shots is { } s?s as long[]??[..s]:[];var actions=SceneActors.WithPreview(a.Actions is { } x?x as ActorAction[]??[..x]:[],o.Id,time);var death=SceneActors.DeathAt(actions,time);var at=death?.TimeMs??time;
+  air=death is not null?null:SceneActors.Preview?.Id==o.Id?SceneActors.AirAt(actions,time):SceneActors.AirAt(a,time);var recent=string.Join(',',shots.Where(t=>t<=at&&at-t<4000));var action=actions.LastOrDefault(v=>v.TimeMs<=at&&v.Kind is ActorSettings.Reload or ActorSettings.Equip);
   if(air is {Kind:"Jump" or "Falling"})motion=motion with{Speed=0};
-  var played=actions.LastOrDefault(v=>v.TimeMs<=at&&v.Kind==ActorSettings.Play);var signature=FormattableString.Invariant($"{played?.TimeMs}:{played?.Clip}:{o.Id}:{weapon}:{a.Skin}:{motion.Speed:R}:{motion.Direction:R}:{motion.Cycles:R}:{crouch:R}:{ads:R}:{a.AimPitch:R}:{recent}:{action?.TimeMs}:{action?.Kind}:{air?.Kind}:{air?.StartMs}:{air?.LandStartMs}:{Math.Round((air?.VerticalCmPerSecond??0)/25)}");
+  var played=actions.LastOrDefault(v=>v.TimeMs<=at&&v.Kind==ActorSettings.Play);var signature=FormattableString.Invariant($"{played?.TimeMs}:{played?.Clip}:{played?.EndMs}:{o.Id}:{weapon}:{a.Skin}:{motion.Speed:R}:{motion.Direction:R}:{motion.Cycles:R}:{crouch:R}:{ads:R}:{a.AimPitch:R}:{recent}:{action?.TimeMs}:{action?.Kind}:{air?.Kind}:{air?.StartMs}:{air?.LandStartMs}:{Math.Round((air?.VerticalCmPerSecond??0)/25)}");
   var feet=new Point3D(o.X,o.Y,o.Z+(air?.HeightCm??0));var sample=new PlayerSample(true,"Authored actor",new Point3D(feet.X,feet.Y,feet.Z+RecordedSecondActor.CapsuleHalfHeightCm),yaw,a.AimPitch,crouch>.5);
   var moving=new BodyMotion.State(motion.Speed,motion.Direction,motion.Cycles,crouch,0,0,0,air?.Kind??"",air?.StartMs??0,air?.LandStartMs??0,air?.VerticalCmPerSecond??0);
   var authored=new AuthoredActor(shots,actions,signature,ads,a.Skin);state=new AnimationState(-1-slot,at,sample,weapon,moving,false,0,0,"",1){Actor=authored};if(death is null&&AuthoredPlay(state,authored) is {Preset.HideWeapon:true})state=state with{HideWeapon=true};alive=state;

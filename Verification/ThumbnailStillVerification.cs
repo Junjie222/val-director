@@ -71,7 +71,7 @@ static class ThumbnailStillVerification
    // folder writer
    {
     var frame=new PassFrame(W,H);frame.Layer(RenderLayer.Everything).Beauty=plate;var pl=frame.Layer(RenderLayer.Players);pl.Matte=matte;pl.Matte16=fine;
-    var folder=Path.Combine(scratch,"MVM Thumbnail test");ThumbnailStill.CreateFolder(folder);Check(Throws<IOException>(()=>ThumbnailStill.CreateFolder(folder)),"an existing thumbnail folder is refused");
+    var folder=Path.Combine(scratch,"Thumbnail test");ThumbnailStill.CreateFolder(folder);Check(Throws<IOException>(()=>ThumbnailStill.CreateFolder(folder)),"an existing thumbnail folder is refused");
     var result=ThumbnailStill.Write(folder,frame,EncodePng,3,"Jett · Test",new{Kind="check"});
     var files=Directory.GetFiles(folder).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray();stats["Files"]=files;
     Check(files.SequenceEqual(new[]{ThumbnailStill.CutoutFile,ThumbnailStill.PlateFile,ThumbnailStill.MatteFile,ThumbnailStill.ManifestFile}.Order(StringComparer.Ordinal)),"one folder holds the plate, the 16-bit matte, the cut-out and thumbnail.json, nothing else");
@@ -82,9 +82,9 @@ static class ThumbnailStillVerification
     Check(manifest.GetProperty("Format").GetString()=="mvm-thumbnail-1"&&manifest.GetProperty("Width").GetInt32()==W&&manifest.GetProperty("Subject").GetProperty("Player").GetInt32()==3&&manifest.GetProperty("Subject").GetProperty("Label").GetString()=="Jett · Test"&&manifest.GetProperty("Job").GetProperty("Kind").GetString()=="check","thumbnail.json records the size, the isolated player and the job");
     var hashes=manifest.GetProperty("Files").EnumerateArray().ToArray();Check(hashes.Length==3&&hashes.All(f=>ProjectSession.Hash(Path.Combine(folder,f.GetProperty("File").GetString()!))==f.GetProperty("Sha256").GetString()),"thumbnail.json lists the three images with matching hashes");
     Check(result.CoveredPixels==matte.Count(v=>v>0)&&result.SolidPixels==matte.Count(v=>v==255)&&manifest.GetProperty("CoveredPixels").GetInt32()==result.CoveredPixels,"the result and manifest count the matte's covered and solid pixels");
-    var none=Path.Combine(scratch,"MVM Thumbnail everyone");ThumbnailStill.CreateFolder(none);ThumbnailStill.Write(none,frame,EncodePng,null,null,new{Kind="check"});
+    var none=Path.Combine(scratch,"Thumbnail everyone");ThumbnailStill.CreateFolder(none);ThumbnailStill.Write(none,frame,EncodePng,null,null,new{Kind="check"});
     Check(JsonDocument.Parse(File.ReadAllText(Path.Combine(none,ThumbnailStill.ManifestFile))).RootElement.GetProperty("Subject").ValueKind==JsonValueKind.Null,"with several players visible thumbnail.json has no subject");
-    var empty=new PassFrame(W,H);empty.Layer(RenderLayer.Everything).Beauty=plate;var bare=Path.Combine(scratch,"MVM Thumbnail no matte");ThumbnailStill.CreateFolder(bare);
+    var empty=new PassFrame(W,H);empty.Layer(RenderLayer.Everything).Beauty=plate;var bare=Path.Combine(scratch,"Thumbnail no matte");ThumbnailStill.CreateFolder(bare);
     Check(Throws<InvalidDataException>(()=>ThumbnailStill.Write(bare,empty,EncodePng,null,null,new{}))&&Directory.GetFiles(bare).Length==0,"a frame without the Players matte writes nothing");
    }
    // nothing new is saved: a project and the saved pass choice keep their exact bytes
@@ -201,7 +201,7 @@ static class ThumbnailStillVerification
    }
    _=w.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background,new Action(Drive));
    await w.RenderAsync();if(uiFailure is not null)throw uiFailure;Check(dialogSeen,"the real Render dialog opened");
-   var traced=Read(w.LastRenderPath);Check(Path.GetFileName(traced.Folder).StartsWith("MVM Thumbnail",StringComparison.Ordinal)&&traced.Manifest.GetProperty("Job").GetProperty("Renderer").GetString()=="path_traced"&&traced.Manifest.GetProperty("Subject").GetProperty("Player").GetInt32()==subject,"confirming Render with Thumbnail renders a traced thumbnail of the subject");
+   var traced=Read(w.LastRenderPath);Check(Path.GetFileName(traced.Folder).StartsWith("Thumbnail",StringComparison.Ordinal)&&traced.Manifest.GetProperty("Job").GetProperty("Renderer").GetString()=="path_traced"&&traced.Manifest.GetProperty("Subject").GetProperty("Player").GetInt32()==subject,"confirming Render with Thumbnail renders a traced thumbnail of the subject");
    var finer=traced.Matte16.Count(v=>v%257!=0);var tracedSolid=traced.Cut.Where((v,i)=>i%4==3).Count(v=>v>=250);stats["TracedMatteFinerThan8Bit"]=finer;stats["TracedSolidPixels"]=tracedSolid;
    var overlap=Enumerable.Range(0,W*H).Count(i=>traced.Cut[i*4+3]>=128&&one.Cut[i*4+3]>=128);var union=Enumerable.Range(0,W*H).Count(i=>traced.Cut[i*4+3]>=128||one.Cut[i*4+3]>=128);stats["TracedRasterMatteIoU"]=overlap/(double)Math.Max(1,union);
    Check(finer>50&&overlap>.7*union,"traced: the 16-bit matte carries finer than 8-bit coverage and covers the same player as raster",$"{finer} finer px, IoU {overlap/(double)Math.Max(1,union):0.00}");

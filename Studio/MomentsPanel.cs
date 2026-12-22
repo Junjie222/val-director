@@ -13,7 +13,7 @@ sealed partial class MomentsPanel : DockPanel
  readonly StackPanel rows=new(){Name="MomentsList",Margin=new(0,2,0,6)};readonly TextBlock count=new(){FontSize=10.5,VerticalAlignment=VerticalAlignment.Center,Margin=new(0,0,6,0)};
  readonly Button filterButton,hunterButton;readonly ScrollViewer scroller;IReadOnlyList<MatchMoment> all=[];MatchData? match;SandboxMatchFeed? sandbox;int selectedPlayer=-1,selected=-1;
  static readonly HashSet<MomentKind> hidden=[];static bool onlySelectedPlayer;
- public event Action<MatchMoment>? Selected,Activated,ContextRequested;public event Action? FilterChanged;
+ public event Action<MatchMoment>? Selected,Activated,ContextRequested;public event Action? FilterChanged,ClipsRequested;
  public IReadOnlyList<MatchMoment> Shown {get;private set;}=[];public int SelectedId=>selected;
  internal int RowCount=>rows.Children.OfType<Border>().Count(b=>b.Tag is MatchMoment);
  internal Border? RowForChecks(int id)=>rows.Children.OfType<Border>().FirstOrDefault(b=>b.Tag is MatchMoment m&&m.Id==id);
@@ -24,7 +24,7 @@ sealed partial class MomentsPanel : DockPanel
   Name="MomentsPanel";Background=Brushes.Transparent;count.Foreground=Props.Muted;
   filterButton=StudioChrome.Icon("","Filter moments",OpenFilter,"MomentsFilter");
   hunterButton=StudioChrome.Icon("","Clip hunter: every kill in a sortable table",ToggleHunter,"MomentsHunter");
-  var head=StudioChrome.Header("Moments",count,hunterButton,filterButton);DockPanel.SetDock(head,Dock.Top);Children.Add(head);
+  var head=StudioChrome.Header("Moments",count,StudioChrome.Icon("","Render clips: every kill or moment you pick as its own file",()=>ClipsRequested?.Invoke(),"MomentsClips"),hunterButton,filterButton);DockPanel.SetDock(head,Dock.Top);Children.Add(head);
   Children.Add(scroller=new ScrollViewer{Name="MomentsScroller",Content=rows,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Focusable=false});
  }
  public void SetMoments(MatchData m,IReadOnlyList<MatchMoment> list,SandboxMatchFeed? sandboxFeed=null){match=m;all=list;sandbox=sandboxFeed;Rebuild();if(hunterMode)RebuildHunter();FilterChanged?.Invoke();}

@@ -469,7 +469,7 @@ sealed partial class LoaderWindow : Window
   root.Children.Add(rail);
   var divider=new Rectangle{Fill=LineB};Grid.SetColumn(divider,1);root.Children.Add(divider);
   var content=new StackPanel{Margin=new(44,40,40,40)};
-  var setup=Link("Setup","\uE713","setup",12);setup.Click+=()=>new SetupWindow(this).ShowDialog();setup.HorizontalAlignment=HorizontalAlignment.Right;setup.Margin=new(0,0,0,10);content.Children.Add(setup);
+  var setup=Link("Setup","\uE713","setup",12);setup.Click+=()=>new SetupWindow(this).ShowDialog();var updates=Link("Updates","\uE896","updates",12);updates.Click+=()=>CrashReporter.OpenReport(AppVersion.ReleasesPage);updates.Margin=new(0,0,24,0);updates.ToolTip="Open the download page in your browser";var corner=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new(0,0,0,10)};corner.Children.Add(updates);corner.Children.Add(setup);content.Children.Add(corner);
   noticeHost=new Border();content.Children.Add(noticeHost);NoticesLoading=FillNoticesAsync(noticeHost);
   content.Children.Add(Rise(Section("01","Recent projects",out recentCount),120,8));
   recentHost=new Border{MinHeight=168};content.Children.Add(recentHost);_=LoadRecentsAsync(recentHost,true);
@@ -552,7 +552,12 @@ sealed partial class LoaderWindow : Window
    var card=Notice("crash","Last session closed unexpectedly",body,Danger,"",links);stack.Children.Add(animate?Rise(card,delay,8):card);delay+=50;
    CrashReporter.MarkSeen(crash);
   }
-  foreach(var issue in issues){var card=Notice(issue.Id,issue.Title,issue.Text,issue.Blocking?Danger:0xE0A84F,issue.Blocking?"":"",[]);stack.Children.Add(animate?Rise(card,delay,8):card);delay+=50;}
+  foreach(var issue in issues)
+  {
+   var links=new List<Pressable>();
+   if(issue.Id=="ffmpeg"){var locate=Link("Locate ffmpeg",null,"startup-ffmpeg-locate");locate.Click+=async()=>{if(await FfmpegLocator.AskAsync(this) is not { } answer||closed)return;if(answer.Found){StartupChecks.Settle("ffmpeg");if(noticeHost is { } host)NoticesLoading=FillNoticesAsync(host,false);}else ShowError(answer.Text);};links.Add(locate);}
+   var card=Notice(issue.Id,issue.Title,issue.Text,issue.Blocking?Danger:0xE0A84F,issue.Blocking?"":"",links);stack.Children.Add(animate?Rise(card,delay,8):card);delay+=50;
+  }
   target.Child=stack.Children.Count==0?null:stack;
  }
  async Task RecoverCheckpointAsync(ProjectCheckpoints checkpoints,CheckpointSummary summary,Pressable open,Pressable discard)

@@ -87,13 +87,17 @@ public static class CrosshairRaster
  public static void Draw(byte[] bgraTopDown,int width,int height,CrosshairStyle style,int offsetX,int offsetY)
  {
   ArgumentNullException.ThrowIfNull(bgraTopDown);if(width<1||height<1||bgraTopDown.Length<(long)width*height*4)throw new ArgumentException("Frame buffer is smaller than width*height*4.",nameof(bgraTopDown));
-  var s=Sprite(width,height,style);var p=s.Pbgra;
-  for(var y=0;y<s.Height;y++)
+  var s=Sprite(width,height,style);Blend(bgraTopDown,width,height,s.Pbgra,s.X+offsetX,s.Y+offsetY,s.Width,s.Height);
+ }
+ // Lays a premultiplied picture over the frame at (left, top), clipped to it.
+ internal static void Blend(byte[] bgraTopDown,int width,int height,byte[] p,int left,int top,int spriteWidth,int spriteHeight)
+ {
+  for(var y=0;y<spriteHeight;y++)
   {
-   var fy=s.Y+y+offsetY;if(fy<0||fy>=height)continue;
-   for(var x=0;x<s.Width;x++)
+   var fy=top+y;if(fy<0||fy>=height)continue;
+   for(var x=0;x<spriteWidth;x++)
    {
-    var fx=s.X+x+offsetX;if(fx<0||fx>=width)continue;var src=(y*s.Width+x)*4;var dst=(fy*width+fx)*4;
+    var fx=left+x;if(fx<0||fx>=width)continue;var src=(y*spriteWidth+x)*4;var dst=(fy*width+fx)*4;
     int a=p[src+3];if(a==0)continue;
     bgraTopDown[dst]=Over(p[src],bgraTopDown[dst],a);bgraTopDown[dst+1]=Over(p[src+1],bgraTopDown[dst+1],a);bgraTopDown[dst+2]=Over(p[src+2],bgraTopDown[dst+2],a);bgraTopDown[dst+3]=Over(a,bgraTopDown[dst+3],a);
    }

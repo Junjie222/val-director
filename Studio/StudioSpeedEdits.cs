@@ -20,6 +20,18 @@ sealed partial class StudioWindow
   seq.FreezeRequested+=(at,recipe)=>Act(()=>EditSpeed(RenderSettings.TimeCurve,FrozenMoment.Add(RenderSettings.Freezes,at,recipe),"Frozen moment added at "+Clock(at)+"."));
   seq.TimeCurveCleared+=()=>Act(()=>EditSpeed(null,RenderSettings.Freezes,"Speed ramps cleared."));seq.FreezesCleared+=()=>Act(()=>EditSpeed(RenderSettings.TimeCurve,null,"Frozen moments cleared."));
  }
+ // Slow motion around every kill of the selected player inside the work area, as one undo step.
+ MenuItem SlowKillsMenu()
+ {
+  var menu=new MenuItem{Header="Slow motion on kills",ToolTip="Every kill of the selected player inside the work area"};
+  for(var i=0;i<TimeCurve.Recipes.Length;i++){var recipe=i;var item=new MenuItem{Header=TimeCurve.Recipes[i]};item.Click+=(s,e)=>Act(()=>SlowDownKills(recipe));menu.Items.Add(item);}return menu;
+ }
+ internal void SlowDownKills(int recipe)
+ {
+  if(rendering)return;var area=seq.WorkArea;var who=sandboxFeed is not null?SelectedSandboxIndex:player;var kills=ClipSource().Kills.Where(k=>k.Player==who&&k.StartMs>=area.StartMs&&k.StartMs<area.EndMs).Select(k=>k.StartMs).ToArray();
+  if(kills.Length==0){status.Text=$"{ClipPlayerName(who)} has no kills in the work area.";return;}
+  EditSpeed(ClipPlanner.SlowKills(kills,recipe,RenderSettings.TimeCurve),RenderSettings.Freezes,$"{TimeCurve.Recipes[recipe]} slow motion on {Plural(kills.Length,"kill")} of {ClipPlayerName(who)}.");
+ }
  // Sits beside the playback speeds while the project has a ramp or a frozen moment.
  Button RampButton()
  {
@@ -34,7 +46,7 @@ sealed partial class StudioWindow
  }
  void ApplySpeed(TimeCurvePoint[]? curve,FreezePoint[]? freezes)
  {
-  RenderSettings.TimeCurve=curve;RenderSettings.Freezes=freezes;seq.TimeCurve=curve;seq.Freezes=freezes;dirty=true;if(playing)RestartPlayClock(time);SyncRampButton();UpdateReadouts();
+  RenderSettings.TimeCurve=curve;RenderSettings.Freezes=freezes;seq.TimeCurve=curve;seq.Freezes=freezes;dirty=true;if(playing)RestartPlayClock(time);SyncRampButton();SyncMusic();UpdateReadouts();
  }
  void UndoSpeed(){if(speedUndo.Count==0)return;speedRedo.Add((RenderSettings.TimeCurve,RenderSettings.Freezes));var back=speedUndo[^1];speedUndo.RemoveAt(speedUndo.Count-1);ApplySpeed(back.Curve,back.Freezes);Note("Speed edit undone.");}
  void RedoSpeed(){if(speedRedo.Count==0)return;speedUndo.Add((RenderSettings.TimeCurve,RenderSettings.Freezes));var next=speedRedo[^1];speedRedo.RemoveAt(speedRedo.Count-1);ApplySpeed(next.Curve,next.Freezes);Note("Speed edit restored.");}

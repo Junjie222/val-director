@@ -31,7 +31,7 @@ static class BloodFx
  }
  internal static IReadOnlyList<Decal> Active(CompositionSettings c,long timeMs)
  {
-  if(!(c.Blood||TestOnly)||FlowerBloom.Disabled||WorldRays.Current is not { } rays)return [];var cfg=c.Blood?c:c with{Blood=true};
+  if(!(c.Blood||TestOnly)||FlowerBloom.Disabled||!RecordedPlayers.Available||WorldRays.Current is not { } rays)return [];var cfg=c.Blood?c:c with{Blood=true};
   MatchData match;RecordedPlayers players;try{match=MatchData.LoadBundled();players=RecordedPlayers.LoadBundled();}catch(InvalidDataException){return [];}
   var life=(long)Math.Ceiling(LifeS(cfg)*1000);var result=new List<Decal>();
   lock(gate)

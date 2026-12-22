@@ -60,7 +60,7 @@ Photographic currently outputs a current-frame **8-bit sRGB PNG**. The native **
 
 | Artifact | Meaning |
 | --- | --- |
-| Final `MVM Photographic … .png` | Native-finished user image |
+| Final `Photographic … .png` | Native-finished user image |
 | Final `.png.photographic.json` | Final receipt with nested Cycles receipt and native measurements |
 | Final `.png.render.json` | MVM job, project/frame snapshot, evaluated settings and outcome |
 | Job `scene/scene.gltf`, `scene/scene.bin`, `scene/textures`, `scene/scene.json` | Frame interchange and provenance |

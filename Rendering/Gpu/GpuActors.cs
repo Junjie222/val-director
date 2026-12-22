@@ -6,7 +6,7 @@ namespace ValorantMvm;
 sealed partial class GpuWorldRenderer
 {
  CompositionSettings? actorsComposition;long actorsCompositionTime=long.MinValue;
- double actorsTime=double.NaN;SceneKeyAnimation? actorsKeys;SceneObject[] actorsObjects=[];IReadOnlyList<RecordedPlayers.ActorPose> sampledActors=[];
+ double actorsTime=double.NaN;SceneKeyAnimation? actorsKeys;SceneObject[] actorsObjects=[];IReadOnlyList<RecordedPlayers.ActorPose> sampledActors=[];SceneActors.Previewed? actorsPreview;
  readonly Dictionary<(int Guid,long Shot,long X,long Y,long Z,long Ax,long Ay,long Az),(double Distance,Vector3D Normal)?> actorShotHits=[];
  internal int LastActorsSampled {get;private set;}
  // The composition a draw or a trace was given: its actors then follow that look instead of the Studio's current one.
@@ -18,11 +18,11 @@ sealed partial class GpuWorldRenderer
   var settings=actorsComposition is { } given&&actorsCompositionTime==frame.TimeMs?given:RenderSettings.SceneKeys.Sample(RenderSettings.Composition,sampleTime);
   if(settings.Objects is not {Count:>0} all)return [];var objects=all.Where(o=>o.Kind=="actor"&&!o.Hidden&&o.Id!=frame.ActorView?.Id).ToArray();if(objects.Length==0)return [];
   var keys=RenderSettings.SceneKeys;
-  if(actorsTime!=sampleTime||!ReferenceEquals(actorsKeys,keys)||!actorsObjects.AsSpan().SequenceEqual(objects))
+  if(actorsTime!=sampleTime||!ReferenceEquals(actorsKeys,keys)||!ReferenceEquals(actorsPreview,SceneActors.Preview)||!actorsObjects.AsSpan().SequenceEqual(objects))
   {
    var list=new List<RecordedPlayers.ActorPose>();
    for(var slot=0;slot<all.Count;slot++){var o=all[slot];if(o.Kind!="actor"||o.Hidden||o.Id==frame.ActorView?.Id)continue;var (shown,motion,_)=SceneActors.Evaluate(keys,o,sampleTime);if(recordedPlayers.Actor(slot,shown,frame.TimeMs,motion) is { } pose)list.Add(pose);}
-   actorsTime=sampleTime;actorsKeys=keys;actorsObjects=objects;sampledActors=list;
+   actorsTime=sampleTime;actorsKeys=keys;actorsPreview=SceneActors.Preview;actorsObjects=objects;sampledActors=list;
   }
   LastActorsSampled=sampledActors.Count;return sampledActors;
  }

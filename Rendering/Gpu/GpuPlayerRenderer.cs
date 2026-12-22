@@ -46,7 +46,7 @@ sealed partial class GpuWorldRenderer
  IReadOnlyList<RecordedPlayers.Instance> PlayersAt(ReplayFrame frame)
  {
   if(!PlayersEnabled)return [];
-  var povGuid=frame.Pov!=PovKind.None?frame.PovCharacterGuid:-1;
+  var povGuid=frame.KeptGuid;
   if(playersTime!=frame.TimeMs||playersExclude!=frame.PovBodyGuid||playersStates!=AgentKitStates.Enabled||playersHip!=RecordedPlayers.ThirdPersonAdsOff||!ReferenceEquals(playersSkins,frame.WorldSkins)||!ReferenceEquals(playersHidden,frame.Hidden)||playersPovGuid!=povGuid)
   {
    playersTime=frame.TimeMs;playersExclude=frame.PovBodyGuid;playersStates=AgentKitStates.Enabled;playersHip=RecordedPlayers.ThirdPersonAdsOff;playersSkins=frame.WorldSkins;playersHidden=frame.Hidden;playersPovGuid=povGuid;

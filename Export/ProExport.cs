@@ -204,10 +204,14 @@ static class DeepOverlays
  // The cached premultiplied 8-bit crosshair sprite, composited over a deep frame (display: code values; linear: linearized colour).
  public static void Crosshair(DeepFrame frame,CrosshairStyle style,int offsetX=0,int offsetY=0)
  {
-  var s=CrosshairRaster.Sprite(frame.Width,frame.Height,style);var p=s.Pbgra;
-  for(var y=0;y<s.Height;y++)for(var x=0;x<s.Width;x++)
+  var s=CrosshairRaster.Sprite(frame.Width,frame.Height,style);Blend(frame,s.Pbgra,s.X+offsetX,s.Y+offsetY,s.Width,s.Height);
+ }
+ // Any premultiplied 8-bit picture over a deep frame.
+ internal static void Blend(DeepFrame frame,byte[] p,int left,int top,int width,int height)
+ {
+  for(var y=0;y<height;y++)for(var x=0;x<width;x++)
   {
-   var fx=s.X+x+offsetX;var fy=s.Y+y+offsetY;if(fx<0||fx>=frame.Width||fy<0||fy>=frame.Height)continue;var src=(y*s.Width+x)*4;int a=p[src+3];if(a==0)continue;var dst=(fy*frame.Width+fx)*4;var k=1-a/255d;
+   var fx=left+x;var fy=top+y;if(fx<0||fx>=frame.Width||fy<0||fy>=frame.Height)continue;var src=(y*width+x)*4;int a=p[src+3];if(a==0)continue;var dst=(fy*frame.Width+fx)*4;var k=1-a/255d;
    if(frame.Rgba16 is { } d&&frame.Transparent)
    {// Straight alpha: composite premultiplied, then divide by the new coverage, so a crosshair over transparent sky keeps its own colour.
     var below=d[dst+3]/65535d*k;var cover=a/255d+below;for(var c=0;c<3;c++)d[dst+c]=(ushort)Math.Round(cover>0?Math.Clamp((p[src+2-c]/255d+d[dst+c]/65535d*below)/cover,0,1)*65535:0);d[dst+3]=(ushort)Math.Round(cover*65535);

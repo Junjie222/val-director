@@ -3,6 +3,7 @@
     <OutputType>WinExe</OutputType><TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Valorant-Director</AssemblyName><RootNamespace>ValorantMvm</RootNamespace>
+    <ApplicationIcon>assets\app\valorant-director.ico</ApplicationIcon><Product>Valorant Director</Product><AssemblyTitle>Valorant Director</AssemblyTitle><Company>Junjie222</Company><Copyright>Copyright (C) 2026 Junjie222</Copyright>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors><UseSharedCompilation>false</UseSharedCompilation>
     <Version>0.1.0</Version><InformationalVersion>0.1.0 pre-alpha</InformationalVersion><IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
@@ -16,5 +17,6 @@
   <ItemGroup>
     <Content Include="tools\*.py" Exclude="tools\test_*.py" CopyToOutputDirectory="PreserveNewest" /><Content Include="Start Valorant Director.cmd" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="tools\photographic\render_scene.py" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="assets\looks\*.glsl" Link="looks\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

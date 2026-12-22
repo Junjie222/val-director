@@ -63,7 +63,7 @@ static class KeybindsVerification
    [LookLeft]="←",[LookRight]="→",[LookUp]="↑",[LookDown]="↓",[SpeedUp]="Equals / Num +",[SpeedDown]="Minus / Num -",[ToggleUi]="Tab",[Info]="I",[Controls]="F1",[Render]="F12",[RenderStill]="Ctrl+F12",[KeyAction.Save]="Ctrl+S",
    [FitTimeline]="F",[Undo]="Ctrl+Z",[Redo]="Ctrl+Y / Ctrl+Shift+Z",[SetWorkAreaStart]="[",[SetWorkAreaEnd]="]",[ResetWorkArea]="Unbound",[ToggleSmoothView]="H",[TogglePovFeel]="G",
    [ToggleLoop]="L",[SetLoopIn]="Shift+[",[SetLoopOut]="Shift+]",[PreviousKill]="Shift+Page Up",[NextKill]="Shift+Page Down",[PreviousEvent]="Ctrl+Page Up",[NextEvent]="Ctrl+Page Down",[SearchProperties]="Ctrl+F",[KeyScene]="Ctrl+K",
-   [PreviousFrame]="Shift+Comma",[NextFrame]="Shift+Period",[PreviousSample]="Alt+Comma",[NextSample]="Alt+Period",[ReplaceKey]="U",[ApplyKeyView]="T",[LevelView]="X",[PaintTool]="P",[ToggleGraph]="J"};
+   [PreviousFrame]="Shift+Comma",[NextFrame]="Shift+Period",[PreviousSample]="Alt+Comma",[NextSample]="Alt+Period",[ReplaceKey]="U",[ApplyKeyView]="T",[LevelView]="X",[PaintTool]="P",[ToggleGraph]="J",[FindCommand]="Ctrl+Shift+P"};
   var mismatches=Enum.GetValues<KeyAction>().Where(a=>Keybinds.Describe(a)!=design[a]).Select(a=>$"{a}: {Keybinds.Describe(a)}").ToArray();
   Require(mismatches.Length==0,"Defaults match the documented default table , plus the fixed extras as second bindings (Num +/- speed, Ctrl+Shift+Z redo)"+(mismatches.Length>0?": "+string.Join(", ",mismatches):""));
   stats["Defaults"]=Enum.GetValues<KeyAction>().ToDictionary(a=>a.ToString(),a=>Keybinds.Describe(a));
@@ -255,13 +255,13 @@ static class KeybindsVerification
    Click(dialog,"Reset_Info");Click(dialog,"Chip_Info_0");RoutedMouse(dialog,MouseButton.Left);Require(!dialog.IsRecording&&dialog.Draft[Info].SequenceEqual(Keybinds.Defaults[Info]),"A routed left click elsewhere cancels recording without binding it");
    Click(dialog,"Chip_Info_0");dialog.Press(Key.RightShift,ModifierKeys.Shift);dialog.Release(Key.RightShift);
    Require(dialog.NoteFor(Info)?.Contains("only drives camera movement",StringComparison.Ordinal)==true&&!dialog.CanSave,"Shift alone on a command is flagged inline (modifiers alone only steer the camera)");
-   Click(dialog,"Reset_Info");Click(dialog,"Chip_RenderStill_1");dialog.Press(Key.P,ModifierKeys.Control|ModifierKeys.Shift);Require(dialog.Draft[RenderStill].SequenceEqual([B("F12",true),B("P",true,false,true)]),"A second binding with two modifiers (Ctrl+Shift+P) records into the secondary chip");
+   Click(dialog,"Reset_Info");Click(dialog,"Chip_RenderStill_1");dialog.Press(Key.O,ModifierKeys.Control|ModifierKeys.Shift);Require(dialog.Draft[RenderStill].SequenceEqual([B("F12",true),B("O",true,false,true)]),"A second binding with two modifiers (Ctrl+Shift+O) records into the secondary chip");
    ((Slider)dialog.FindName("FlySpeed")).Value=Math.Log10(1500);((Slider)dialog.FindName("LookSensitivity")).Value=Math.Log10(.5);
    Require(dialog.DraftFlySpeed==1500&&dialog.DraftLook==.5&&dialog.StatusText.StartsWith("Unsaved changes",StringComparison.Ordinal),"Fly speed and look sensitivity sliders set the draft (unsaved changes shown)");
    png=Path.Combine(root,"keybinds-dialog-edited.png");await Capture(dialog,png);images.Add(png);
    Require(!File.Exists(Keybinds.FilePath)&&Keybinds.Describe(SeekBack)=="Comma","Nothing is applied or written before Save");
    Click(dialog,"SaveKeybinds");
-   Require(dialog.Saved&&!dialog.IsVisible&&Keybinds.Describe(SeekBack)=="Mouse 4"&&Keybinds.Describe(RenderStill)=="Ctrl+F12 / Ctrl+Shift+P"&&Keybinds.FlySpeedCmS==1500&&Keybinds.LookSensitivity==.5&&File.Exists(Keybinds.FilePath),"Save applies the draft, writes keybinds.json and closes");
+   Require(dialog.Saved&&!dialog.IsVisible&&Keybinds.Describe(SeekBack)=="Mouse 4"&&Keybinds.Describe(RenderStill)=="Ctrl+F12 / Ctrl+Shift+O"&&Keybinds.FlySpeedCmS==1500&&Keybinds.LookSensitivity==.5&&File.Exists(Keybinds.FilePath),"Save applies the draft, writes keybinds.json and closes");
    Keybinds.ResetDefaults();Keybinds.Load();Require(Keybinds.Describe(SeekBack)=="Mouse 4"&&Keybinds.FlySpeedCmS==1500,"The dialog's save reloads from disk");
    var second=new KeybindsDialog(owner);second.Show();
    Click(second,"RestoreDefaults");png=Path.Combine(root,"keybinds-dialog-restore-confirm.png");await Capture(second,png);images.Add(png);

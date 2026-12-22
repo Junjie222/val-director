@@ -185,6 +185,7 @@ static class CrashSafetyVerification
   Require(!impossible.Supported&&impossible.Version is not null&&impossibleIssue is {Blocking:true,Id:"opengl"}&&impossibleIssue.Text.Contains("this PC offers OpenGL "+StartupChecks.Short(impossible.Version),StringComparison.Ordinal),"A version the driver cannot create fails with what the PC offers: "+impossibleIssue?.Text);
   var old=StartupChecks.GlIssue(new(false,4,6,"Intel","Intel(R) HD Graphics 4000","4.0.0 - Build 10.18.10.4252",null),false);
   Require(old is {Blocking:true,Title:"OpenGL 4.6 is not available"}&&old.Text.StartsWith("The Studio draws replays with OpenGL 4.6, but this PC offers OpenGL 4.0 on Intel(R) HD Graphics 4000. Update the graphics driver",StringComparison.Ordinal),"An old driver: "+old?.Text);
+  Require(gl.Tracing is not null&&StartupChecks.TracingIssue(gl) is null==gl.Tracing&&StartupChecks.TracingIssue(new(true,4,6,"Intel","Intel(R) UHD Graphics","4.6.0",null){Tracing=false}) is {Blocking:false,Id:"tracing"},"A graphics card without bindless textures is told that path tracing is not available, and nothing else is blocked");
   var none=StartupChecks.GlIssue(new(false,4,6,null,null,null,"no OpenGL driver answered (a basic display driver or remote session)"),false);
   Require(none is not null&&none.Text.Contains("but no OpenGL driver answered (a basic display driver or remote session)",StringComparison.Ordinal),"No driver: "+none?.Text);
   Require(StartupChecks.GlIssue(new(false,4,1,"x","y","3.3.0",null),true)?.Title=="OpenGL 4.1 is not available","With MVM_GL_41=1 the requirement is OpenGL 4.1");
@@ -195,8 +196,8 @@ static class CrashSafetyVerification
   // ---- 11. startup checks: the movie encoder
   var enc=Path.Combine(sandbox,"encoder");var withMedia=Path.Combine(enc,"app");Directory.CreateDirectory(Path.Combine(withMedia,"media"));File.WriteAllBytes(Path.Combine(withMedia,"media","ffmpeg.exe"),[]);
   var onPath=Path.Combine(enc,"tools");Directory.CreateDirectory(onPath);File.WriteAllBytes(Path.Combine(onPath,"ffmpeg.exe"),[]);var bare=Path.Combine(enc,"bare");Directory.CreateDirectory(bare);
-  Require(StartupChecks.EncoderIssue(withMedia,"")==null&&StartupChecks.EncoderIssue(bare,Path.Combine(enc,"missing")+";\""+onPath+"\"")==null,"The bundled encoder, or one on PATH, is found");
-  var noEncoder=StartupChecks.EncoderIssue(bare,Path.Combine(enc,"missing"));stats["EncoderIssue"]=noEncoder;
+  Require(StartupChecks.EncoderIssue(withMedia,"",system:false)==null&&StartupChecks.EncoderIssue(bare,Path.Combine(enc,"missing")+";\""+onPath+"\"",system:false)==null&&StartupChecks.EncoderIssue(bare,"",Path.Combine(onPath,"ffmpeg.exe"),false)==null&&StartupChecks.EncoderIssue(bare,"",system:true)==null,"The bundled encoder, one chosen in Setup, one on PATH, or Windows' own is found");
+  var noEncoder=StartupChecks.EncoderIssue(bare,Path.Combine(enc,"missing"),system:false);stats["EncoderIssue"]=noEncoder;
   Require(noEncoder is {Id:"ffmpeg",Blocking:false,Title:"Movie export is unavailable"}&&noEncoder.Text.Contains("PNG and EXR image sequences and stills still work",StringComparison.Ordinal),"No encoder: a warning only, saying image sequences still work");
   stats["ThisAppEncoder"]=VideoExport.TryFindEncoder(AppContext.BaseDirectory,Environment.GetEnvironmentVariable("PATH"));
   // ---- 12. startup checks: the render folder
@@ -223,7 +224,7 @@ static class CrashSafetyVerification
   var ui=Path.Combine(sandbox,"ui");var run=Child("ui",ui,90);var report=Reports(ui).SingleOrDefault();Require(run.Exit!=0&&report is not null,"A crash report to offer on Home");
   var notice=CrashReporter.ReadPrevious(Path.Combine(ui,"logs"),Environment.ProcessId)!;Require(notice.RecoveryPath is not null,"It has a recovery copy");
   var opened=new List<string>();var copied=new List<string>();CrashReporter.OpenForChecks=opened.Add;CrashReporter.CopyForChecks=copied.Add;
-  var gl=StartupChecks.GlIssue(new(false,4,6,"Intel","Intel(R) HD Graphics 4000","4.0.0 - Build 10.18.10.4252",null),false)!;var enc=StartupChecks.EncoderIssue(sandbox,"")!;var output=StartupChecks.OutputIssue(Path.Combine(report!,"Renders"))!;
+  var gl=StartupChecks.GlIssue(new(false,4,6,"Intel","Intel(R) HD Graphics 4000","4.0.0 - Build 10.18.10.4252",null),false)!;var enc=StartupChecks.EncoderIssue(sandbox,"",system:false)!;var output=StartupChecks.OutputIssue(Path.Combine(report!,"Renders"))!;
   var store=new CineProjectStore(Path.Combine(sandbox,"Projects"),Path.Combine(sandbox,"recent-projects.json"));var previousStore=LoaderLaunch.Store;LoaderLaunch.Store=store;
   async Task Shot(string name){var file=Path.Combine(root,name);await LoaderLaunch.OnLoaderAsync(w=>w.AfterRenderTickAsync());await LoaderLaunch.OnLoaderAsync(w=>{w.Capture(file);return 0;});images.Add(file);}
   async Task Home(){for(var i=0;i<100;i++){var page=await LoaderLaunch.OnLoaderAsync(w=>w.PageName);if(page=="home")break;await Task.Delay(50);}await LoaderLaunch.OnLoaderAsync(w=>w.NoticesLoading??Task.CompletedTask);await Task.Delay(1200);}
