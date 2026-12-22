@@ -142,6 +142,12 @@ The replay preparation decoder is built from source in this repository. It is a 
 
 The licence texts are in `tools/replay-decoder/LICENSE`, `tools/replay-decoder/licenses`, and the vendored project's `LICENSE`, `THIRD-PARTY-NOTICES.md` and `third-party` folder. A published decoder should carry them.
 
+## Mappings tool (`tools/mappings`)
+
+The reader for the type tables in the game program contains code under the MIT License, Copyright (c) 2026 Marcel K. The licence text is in `tools/mappings/LICENSE.txt` and must stay with the source and the built tool.
+
+## Map preparation tools (`tools/mapkit`)
+
 The map preparation tools under `tools/mapkit` compile against CUE4Parse, CUE4Parse-Conversion, OffiUtils and Newtonsoft.Json, which are not in this repository and are not distributed by it; see `tools/mapkit/AgentAssetExport/DEPENDENCIES.md`.
 
 ## Not bundled

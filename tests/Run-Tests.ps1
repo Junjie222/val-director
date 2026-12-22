@@ -44,6 +44,7 @@ $runners=@(
  @{Name='TimelineSelection';Runs=@(,@($dll,(Out-Path 'timeline-selection.json')))},
  @{Name='CharacterMaterials';Runs=@(,@(,(Out-Path 'character-materials')))},
  @{Name='MapPreparation';Runs=@(,@(,(Out-Path 'map-preparation')))},
+ @{Name='MappingsTool';Runs=@(,@(,(Out-Path 'mappings-tool')))},
  @{Name='PhotographicEntry';Runs=@(,@($dll,(Join-Path $repo 'App.xaml'),(Out-Path 'photographic-entry')))},
  @{Name='PhotographicExport';Runs=@(,@($dll,(Out-Path 'photographic-export')))},
  @{Name='PhotographicPlate';Runs=@(,@(,(Out-Path 'photographic-plate')))},

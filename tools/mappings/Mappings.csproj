@@ -1,0 +1,4 @@
+<Project Sdk="Microsoft.NET.Sdk">
+ <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><AssemblyName>Mappings</AssemblyName><RootNamespace>ValorantMappings</RootNamespace><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><TreatWarningsAsErrors>true</TreatWarningsAsErrors><AllowUnsafeBlocks>true</AllowUnsafeBlocks><SatelliteResourceLanguages>en</SatelliteResourceLanguages><InvariantGlobalization>true</InvariantGlobalization></PropertyGroup>
+ <ItemGroup><Compile Include="../mapkit/NativeSafety.cs" Link="NativeSafety.cs" /></ItemGroup>
+</Project>
