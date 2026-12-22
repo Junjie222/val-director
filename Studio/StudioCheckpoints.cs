@@ -1,6 +1,18 @@
 using System.Windows.Threading;
 namespace ValorantMvm;
 
+// When a recovery copy is due: once an edit has settled (no change between two looks a second apart), and at least every ten seconds
+// while edits keep coming.
+internal sealed class CheckpointPace(Func<long> changes,Func<TimeSpan> clock)
+{
+ internal static readonly TimeSpan Look=TimeSpan.FromSeconds(1),Longest=TimeSpan.FromSeconds(10);
+ long written=changes(),seen=changes();TimeSpan? since;
+ internal bool Due()
+ {
+  var now=changes();if(now==written)return false;var at=clock();since??=at;var settled=now==seen;seen=now;return settled||at-since>=Longest;
+ }
+ internal void Written(){written=seen;since=null;}
+}
 // The adapter is dispatcher-only; storage runs on a worker and never dispatches back during shutdown.
 internal sealed class StudioCheckpoints:IDisposable
 {
@@ -18,14 +30,17 @@ internal sealed class StudioCheckpoints:IDisposable
  internal string? LastError=>Volatile.Read(ref state).Error;
  internal Action? BeforeStatusPublish {get;set;}
  internal Task Pending=>Task.WhenAll(writer,retirement);
- internal StudioCheckpoints(Dispatcher dispatcher,ProjectCheckpoints store,Func<bool> eligible,Func<CheckpointCapture> capture,bool offscreen=false,bool force=false)
+ readonly CheckpointPace? pace;
+ // changes: a number that grows with every edit. Without it a copy is written every minute.
+ internal StudioCheckpoints(Dispatcher dispatcher,ProjectCheckpoints store,Func<bool> eligible,Func<CheckpointCapture> capture,bool offscreen=false,bool force=false,Func<long>? changes=null)
  {
   this.dispatcher=dispatcher;this.store=store;this.eligible=eligible;this.capture=capture;state=new(store.NewGeneration());
   if(force&&!store.InjectedRoot)throw new ArgumentException("Forced checkpoint tests require an explicit sandbox root.");
   enabled=!offscreen||force;if(!enabled)return;
-  timer=new DispatcherTimer(DispatcherPriority.Background,dispatcher){Interval=Interval};timer.Tick+=OnTick;timer.Start();
+  if(changes is not null){var clock=System.Diagnostics.Stopwatch.StartNew();pace=new(changes,()=>clock.Elapsed);}
+  timer=new DispatcherTimer(DispatcherPriority.Background,dispatcher){Interval=pace is null?Interval:CheckpointPace.Look};timer.Tick+=OnTick;timer.Start();
  }
- void OnTick(object? sender,EventArgs args)=>_=TickAsync();
+ void OnTick(object? sender,EventArgs args){if(pace is null){_=TickAsync();return;}if(!writer.IsCompleted||!eligible()||!pace.Due())return;pace.Written();_=TickAsync();}
  internal Task TickAsync()
  {
   dispatcher.VerifyAccess();if(state.Disposed||closing||!enabled||!writer.IsCompleted||!eligible())return writer;

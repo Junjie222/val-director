@@ -43,7 +43,7 @@ sealed partial class StudioWindow : Window
  readonly CheckBox showCampaths=new(){Content="Show campaths",IsChecked=true};readonly CheckBox cleanPlaybackBox=new(){Name="CleanPlaybackToggle",Content="Hide overlays while a cinematic plays"};MenuItem? cleanPlaybackItem;bool autoHideOverlays=StudioPreferences.AutoHideOverlaysInCinematic,cleanView;readonly CheckBox showTags=new(){Content="Player tags (recorded positions)",IsChecked=true},showCrosshair=new(){Content="Crosshair (VALORANT default)"};
  readonly ColumnDefinition leftColumn,rightColumn;readonly RowDefinition timelineRow;readonly UIElement[] sidePanels;readonly FrameworkElement[] lockable;readonly Button[] speedButtons;readonly TextBox customSpeed=new(){Name="PlaybackSpeedCustom"};readonly Menu menu;
  int tab;int player;long time;bool playing;double speed=1;readonly Stopwatch clock=new();long playFrom;bool pathPlayback;CameraPose? cinematicReturn;
- CameraPose freePose=new(0,0,0,0,0,0,PovFov);bool followPath;string? selectedKeyId;bool dirty;bool rendering;CancellationTokenSource? renderCts;bool uiHidden;bool updating;Window? infoWindow;
+ CameraPose freePose=new(0,0,0,0,0,0,PovFov);bool followPath;string? selectedKeyId;bool unsaved;long changes;bool dirty{get=>unsaved;set{unsaved=value;if(value)changes++;}}bool rendering;CancellationTokenSource? renderCts;bool uiHidden;bool updating;Window? infoWindow;
  bool looking,flyMode;Point lastMouse;Point? lockScreen;FrameworkElement? captured;readonly HashSet<Key> held=[];bool flying;readonly Stopwatch flyClock=new();Vector3D flyVelocity;double rollVelocity;
  readonly Action keybindsChanged;string lastTitle="";StackPanel cameraPageRoot=null!;BoneCameraPanel? boneCamera;
  readonly IReadOnlyList<MatchMoment> moments;readonly MomentsPanel momentsPanel=new();Button loopButton=null!;
@@ -101,10 +101,11 @@ sealed partial class StudioWindow : Window
   MenuItem Top(string header,params object[] items){var m=new MenuItem{Header=header};foreach(var i in items)m.Items.Add(i);menu.Items.Add(m);return m;}
   string G(KeyAction a)=>Keybinds.Describe(a);
   var recent=new MenuItem{Header="Open recent"};recent.Items.Add(new MenuItem{Header="(loading…)",IsEnabled=false});recent.SubmenuOpened+=async(s,e)=>{if(e.OriginalSource!=recent)return;await FillRecentAsync(recent);};
+  var earlier=new MenuItem{Header="Earlier versions"};earlier.Items.Add(new MenuItem{Header="(loading…)",IsEnabled=false});earlier.SubmenuOpened+=(s,e)=>{if(e.OriginalSource==earlier)FillVersions(earlier);};
   // Save and Save As skip Act: they stay usable while a render runs (RenderLock).
   MenuItem SaveCommand(string header,string gesture,Func<bool> action){var m=new MenuItem{Header=header,InputGestureText=gesture};m.Click+=(s,e)=>{try{action();}catch(Exception error){status.Text="Project not saved: "+error.Message;status.ToolTip=error.ToString();}};return m;}
   var saveItem=SaveCommand("Save project","Ctrl+S",()=>SaveProject());var saveAsItem=SaveCommand("Save project as…","",()=>SaveProjectAs());
-  Top("File",Item("New project…","",NewProject),Item("Open…","",OpenProject),recent,new Separator(),saveItem,saveAsItem,new Separator(),Item("Play yourself from here","",PlayFromHere),new Separator(),
+  Top("File",Item("New project…","",NewProject),Item("Open…","",OpenProject),recent,new Separator(),saveItem,saveAsItem,earlier,new Separator(),Item("Play yourself from here","",PlayFromHere),new Separator(),
    Item("Import shot camera (.mvmshot.json)…","",ImportShot),Item("Attach audio recording (.wav)…","",AttachAudio),Item("Remove audio recording","",()=>SetAudioTrackForChecks(null)),NativeAudioMenuItem(),new Separator(),Item("Close project (start screen)","",CloseToStart),Item("Exit","Alt+F4",Close));
   Top("Edit",Item("Undo","Ctrl+Z",UndoAny),Item("Redo","Ctrl+Y",RedoAny),new Separator(),Item("Add / update key at playhead",G(KeyAction.AddKey),AddKey),Item("Delete key",G(KeyAction.DeleteKey),DeleteKey),Item("Replace selected key with current view",G(KeyAction.ReplaceKey),ReplaceSelectedKey),Item("Apply selected key's view here",G(KeyAction.ApplyKeyView),ApplySelectedKeyView),
    Item("Previous key",G(KeyAction.PreviousKey),()=>JumpKey(-1)),Item("Next key",G(KeyAction.NextKey),()=>JumpKey(1)),new Separator(),Item("New campath","",()=>editor.NewShot()),Item("Duplicate campath","",()=>editor.Duplicate()),Item("Rename campath…","",RenameCampath),Item("Delete campath","",()=>editor.DeleteActive()),
@@ -303,7 +304,7 @@ sealed partial class StudioWindow : Window
   if(LookPresets.LastNewProjectNote is { } presetNote){status.Text=presetNote;LookPresets.LastNewProjectNote=null;}
   SyncSpeed();SyncSmooth();feelPanel.Sync();RebuildCampaths();SetTabCore(tab);FitRound();
    foreach(var page in new DependencyObject[]{cameraPage,sceneEnvironment,composition,overlaysPage})foreach(var section in Props.Logical(page).OfType<Expander>())section.IsExpanded=false;
-  if(ProjectCheckpoints.ForApplication() is { } checkpointStore)checkpoints=new(Dispatcher,checkpointStore,()=>dirty&&!DragCancel.Active,CaptureCheckpoint);
+  if(ProjectCheckpoints.ForApplication() is { } checkpointStore)checkpoints=new(Dispatcher,checkpointStore,()=>dirty&&!DragCancel.Active,CaptureCheckpoint,changes:()=>changes);
  }
  CinematicShotEditor NewEditor()=>new(project.Shots,replay.ReplaySha256,match.DurationMs,t=>WithWorldSkins(clip.SeekWorld(match,t)) with{MotionEvidence="authored campath camera over the recorded world (no player weapon layer)"});
  // The player a new project follows: the recording player, else the first player (a replay pack may name no recording player).
@@ -1600,6 +1601,12 @@ sealed partial class StudioWindow : Window
   recent.Items.Clear();recent.Items.Add(new MenuItem{Header="(loading…)",IsEnabled=false});IReadOnlyList<RecentProject> list;try{list=await Task.Run(store.Recent);}catch(Exception error){list=[];status.Text=error.Message;}
   recent.Items.Clear();if(list.Count==0){recent.Items.Add(new MenuItem{Header="(no recent projects)",IsEnabled=false});return;}
   foreach(var r in list){var path=r.Path;var m=new MenuItem{Header=Path.GetFileNameWithoutExtension(path),ToolTip=path};m.Click+=(s,e)=>_=OpenFileAsync(path);recent.Items.Add(m);}
+ }
+ void FillVersions(MenuItem menu)
+ {
+  menu.Items.Clear();IReadOnlyList<ProjectVersions.Version> list=[];if(session is { } open)try{list=store.Versions?.List(open.PathName)??[];}catch(Exception error)when(error is IOException or UnauthorizedAccessException){status.Text=error.Message;}
+  if(list.Count==0){menu.Items.Add(new MenuItem{Header=session is null?"(save the project first)":"(no earlier versions yet)",IsEnabled=false});return;}
+  foreach(var v in list){var version=v;var m=new MenuItem{Header=v.SavedUtc.ToLocalTime().ToString("g"),ToolTip="Open this version as its own project"};m.Click+=(s,e)=>Act(()=>_=OpenFileAsync(ProjectVersions.Restore(version,session!.PathName)));menu.Items.Add(m);}
  }
  void CloseToStart(){if(rendering||!ConfirmDiscard())return;dirty=false;ReturnToStart=true;Close();}
  internal void CloseToStartForChecks()=>CloseToStart();

@@ -136,7 +136,8 @@ sealed class CineProjectStore(string projectsFolder,string recentFile)
  public string RecentFile {get;}=Path.GetFullPath(recentFile);
  public static string DefaultProjectsFolder=>Path.Combine(LinkPaths.Documents,"VALORANT Movie Maker","Projects");
  public static string DefaultRecentFile=>Path.Combine(LinkPaths.Local,"VALORANT Movie Maker","recent-projects.json");
- public static CineProjectStore Default=>new(DefaultProjectsFolder,DefaultRecentFile);
+ public static CineProjectStore Default=>new(DefaultProjectsFolder,DefaultRecentFile){Versions=ProjectVersions.ForApplication()};
+ internal ProjectVersions? Versions {get;init;}
  internal static readonly JsonSerializerOptions Options=new(){WriteIndented=true,UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow,AllowDuplicateProperties=false};
  public static string ThumbnailPath(string projectPath)=>projectPath+".png";
  static readonly System.Text.RegularExpressions.Regex recoveryName=new(@"\.unsaved-recovery\.[0-9a-f]{32}\.mvmcine$",System.Text.RegularExpressions.RegexOptions.IgnoreCase|System.Text.RegularExpressions.RegexOptions.CultureInvariant);
@@ -450,7 +451,7 @@ sealed class CineProjectSession
   try
   {
    using(var output=new FileStream(temporary,FileMode.CreateNew,FileAccess.Write,FileShare.None)){output.Write(bytes);output.Flush(true);}
-   VerifyExpected();File.Move(temporary,PathName,expectedHash is not null);expectedHash=CineProjectStore.Hash(bytes);
+   VerifyExpected();if(expectedHash is not null)store.Versions?.Keep(PathName);File.Move(temporary,PathName,expectedHash is not null);expectedHash=CineProjectStore.Hash(bytes);
   }
   finally{try{if(File.Exists(temporary))File.Delete(temporary);}catch(Exception error)when(error is IOException or UnauthorizedAccessException){}}
  }
