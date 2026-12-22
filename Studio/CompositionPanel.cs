@@ -23,7 +23,9 @@ sealed class CompositionPanel : StackPanel
  internal int FocusAid{get=>focusAid;set{var v=Math.Clamp(value,0,3);if(v==focusAid&&aid.Selected==v)return;focusAid=v;aid.Selected=v;FocusAidChanged?.Invoke(v);}}
  public CompositionSettings Capture()=>get() with{};
  // A focus pick goes through the same undo/keyframe transaction as editing the distance field.
- internal void SetFocusDistanceCm(double distance){if(!double.IsFinite(distance)||distance<10||distance>100000)return;Change(s=>s with{AutoFocus=false,FocusDistanceCm=distance});}
+ internal void SetFocusDistanceCm(double distance){if(!double.IsFinite(distance)||distance<10||distance>100000)return;Change(s=>s with{AutoFocus=false,FocusTarget=0,FocusDistanceCm=distance});}
+ (int Id,string Name)[] focusTargets=[],focusItems=[];Action showFocusTargets=()=>{};
+ internal void SetFocusTargets((int Id,string Name)[] targets){if(targets.SequenceEqual(focusTargets))return;focusTargets=targets;var was=updating;updating=true;try{showFocusTargets();}finally{updating=was;}}
  // Auto exposure: the studio feeds the viewport's metered exposure a few times a second; the greyed Exposure field and the section readout show it.
  double? metered;Action<CompositionSettings> showMetered=_=>{};
  internal double? MeteredExposure=>metered;
@@ -60,7 +62,7 @@ sealed class CompositionPanel : StackPanel
  internal static CompositionSettings ResetFinish(CompositionSettings s)=>s with{Bloom=0,Vignette=0,LetterboxAspect=0,ChromaticAberration=0,GrainAmount=0,GrainSizePx=Defaults.GrainSizePx,GrainColour=false,GrainSeed=0};
  internal Func<(double X,double Y,double Z)?>? FlarePinPoint {get;set;}
  internal static CompositionSettings ResetFlare(CompositionSettings s)=>s with{FlareModel=Defaults.FlareModel,FlareAnchor=Defaults.FlareAnchor,FlareAnchorX=Defaults.FlareAnchorX,FlareAnchorY=Defaults.FlareAnchorY,FlareIntensity=Defaults.FlareIntensity,FlareThreshold=Defaults.FlareThreshold,FlareGhosts=Defaults.FlareGhosts,FlareHalo=Defaults.FlareHalo,FlareStreak=Defaults.FlareStreak,FlareStreakLength=Defaults.FlareStreakLength,FlareStreakThickness=Defaults.FlareStreakThickness,FlareSun=Defaults.FlareSun,FlareTint=0,FlareStreakTint=0};
- internal static CompositionSettings ResetDepth(CompositionSettings s)=>s with{AutoFocus=true,FocusDistanceCm=Defaults.FocusDistanceCm,ApertureFStop=Defaults.ApertureFStop,BlurStrength=Defaults.BlurStrength};
+ internal static CompositionSettings ResetDepth(CompositionSettings s)=>s with{AutoFocus=true,FocusTarget=0,FocusPull=null,FocusDistanceCm=Defaults.FocusDistanceCm,ApertureFStop=Defaults.ApertureFStop,BlurStrength=Defaults.BlurStrength};
  static string WhiteBalance(CompositionSettings s)=>s.Tint!=0?"Custom balance":Math.Abs(s.Temperature)<.0001?"":Math.Abs(s.Temperature-.55)<.0001?"Warm":Math.Abs(s.Temperature+.55)<.0001?"Cold":s.Temperature>0?"Warmer":"Cooler";
  static string Join(IEnumerable<string> parts,string none){var list=parts.Where(p=>p.Length>0).ToArray();return list.Length==0?none:string.Join(" · ",list);}
  public CompositionPanel(Func<CompositionSettings>? get=null,Action<CompositionSettings>? set=null)
@@ -149,11 +151,20 @@ sealed class CompositionPanel : StackPanel
   // ---- depth of field (path traced) and its viewport-only focus aids
   var dof=new CheckBox{Name="CompositionDepthOfField",Focusable=false,ToolTip="Depth of field: lens blur. Fast depth-based preview in Lit; physical lens sampling in Rendered and traced renders"};
   dof.Checked+=(s,e)=>Change(v=>v with{DepthOfField=true});dof.Unchecked+=(s,e)=>Change(v=>v with{DepthOfField=false});
-  var dofBody=Props.Section(this,"Depth of field",false,"LookLensSection",()=>{var s=Shown();return !s.DepthOfField?"Off":"f/"+N(s.ApertureFStop,"0.0")+" · "+(s.AutoFocus?"centre auto":"manual "+N(s.FocusDistanceCm/100,s.FocusDistanceCm<100?"0.000":"0.0")+" m")+(s.BlurStrength!=1?" · "+N(s.BlurStrength,"0.#")+"×":"")+(focusAid>0?" · aid":"");},
+  var dofBody=Props.Section(this,"Depth of field",false,"LookLensSection",()=>{var s=Shown();return !s.DepthOfField?"Off":"f/"+N(s.ApertureFStop,"0.0")+" · "+(s.FocusTarget!=0?"follows "+FocusTracking.Name(s.FocusTarget):s.AutoFocus?"centre auto":"manual "+N(s.FocusDistanceCm/100,s.FocusDistanceCm<100?"0.000":"0.0")+" m")+(s.BlurStrength!=1?" · "+N(s.BlurStrength,"0.#")+"×":"")+(focusAid>0?" · aid":"");},
    ()=>ChangeValues(ResetDepth),()=>{var s=Capture();return ResetDepth(s)!=s;},dof,keys.Add("lens.dof-on",dof,_=>{}));
   refresh.Add(s=>dof.IsChecked=s.DepthOfField);
-  var auto=Props.ToggleKey(dofBody,"Continuous centre focus","CompositionAutoFocus",b=>SwitchKey("lens.auto-focus",b),on=>Change(v=>v with{AutoFocus=on}),"Continuously follows world depth at the centre of the screen. The manual distance is ignored while this is on. Focus gun switches to manual focus.");refresh.Add(s=>{auto.IsChecked=s.AutoFocus;auto.IsEnabled=s.DepthOfField;});
-  var distance=Field(dofBody,"Focus distance","CompositionFocusDistance","lens.focus",.1,1000,.001,3,"m",s=>s.FocusDistanceCm/100,(s,v)=>s with{FocusDistanceCm=v*100},"Manual forward distance from the camera. A first-person weapon is usually about 0.3–0.8 m away. Drag for centimetres, hold Shift for millimetres, or type a distance.");distance.DragUnitsPerPixel=.01;refresh.Add(s=>distance.IsEnabled=s.DepthOfField&&!s.AutoFocus);
+  // The list is rebuilt when players or actors change (SetFocusTargets); a target that is gone stays visible as missing.
+  var follow=new System.Windows.Controls.ComboBox{Name="CompositionFocusTarget",Focusable=false,MaxDropDownHeight=320};showFocusTargets=()=>
+  {
+   var now=Shown().FocusTarget;(int Id,string Name)[] items=[(0,"Off"),..focusTargets];if(items.All(t=>t.Id!=now))items=[..items,(now,FocusTracking.Name(now))];
+   if(!items.SequenceEqual(focusItems)){focusItems=items;follow.ItemsSource=items.Select(t=>t.Name).ToArray();}follow.SelectedIndex=Array.FindIndex(focusItems,t=>t.Id==now);
+  };
+  follow.SelectionChanged+=(s,e)=>{if(follow.SelectedIndex>=0){var id=focusItems[follow.SelectedIndex].Id;Change(v=>v with{FocusTarget=id,DepthOfField=v.DepthOfField||id!=0});}};
+  Props.KeyRow(dofBody,"Follow",follow,keys.Add(FocusTracking.Channel,follow,_=>{}),"Keep the eyes of a player or an actor in focus. Key it on two players for a rack focus");refresh.Add(s=>{showFocusTargets();follow.IsEnabled=s.DepthOfField;});
+  var pull=Field(dofBody,"Focus pull","CompositionFocusPull",0,5,.05,2,"s",s=>s.FocusPullSeconds,(s,v)=>s with{FocusPull=v==CompositionSettings.DefaultFocusPull?null:v},"How long the focus takes from one followed target to the next");refresh.Add(s=>pull.IsEnabled=s.DepthOfField&&(s.FocusTarget!=0||keys.IsAnimated(FocusTracking.Channel)));
+  var auto=Props.ToggleKey(dofBody,"Continuous centre focus","CompositionAutoFocus",b=>SwitchKey("lens.auto-focus",b),on=>Change(v=>v with{AutoFocus=on}),"Continuously follows world depth at the centre of the screen. The manual distance is ignored while this is on. Focus gun switches to manual focus.");refresh.Add(s=>{auto.IsChecked=s.AutoFocus;auto.IsEnabled=s.DepthOfField&&s.FocusTarget==0;});
+  var distance=Field(dofBody,"Focus distance","CompositionFocusDistance","lens.focus",.1,1000,.001,3,"m",s=>s.FocusDistanceCm/100,(s,v)=>s with{FocusDistanceCm=v*100},"Manual forward distance from the camera. A first-person weapon is usually about 0.3–0.8 m away. Drag for centimetres, hold Shift for millimetres, or type a distance.");distance.DragUnitsPerPixel=.01;refresh.Add(s=>distance.IsEnabled=s.DepthOfField&&!s.AutoFocus&&s.FocusTarget==0);
   var gunFocus=gunFocusButton=Props.Command("Focus gun","CompositionFocusGun",()=>FocusGunRequested?.Invoke(),"Switch to manual focus at the actual visible first-person weapon and hands. This keeps their main surfaces in focus and lets the distant world blur.");Props.Row(dofBody,"POV focus",gunFocus);refresh.Add(s=>gunFocus.IsEnabled=s.DepthOfField&&CanFocusGun());
   var selectedFocus=Props.Command("Focus selected player","CompositionFocusSelectedPlayer",()=>FocusSelectedPlayerRequested?.Invoke(),"Set manual focus to the selected player's recorded position at this frame. Choose the player in the player strip first.");Props.Row(dofBody,"Set focus",selectedFocus);refresh.Add(s=>selectedFocus.IsEnabled=s.DepthOfField);
   var aperture=Field(dofBody,"Aperture","CompositionAperture","lens.aperture",.4,32,.1,1,"f/",s=>s.ApertureFStop,(s,v)=>s with{ApertureFStop=v});refresh.Add(s=>aperture.IsEnabled=s.DepthOfField);

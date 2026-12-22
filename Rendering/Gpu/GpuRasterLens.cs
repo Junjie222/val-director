@@ -68,7 +68,7 @@ sealed partial class GpuWorldRenderer
  const string RasterFocusFragment="""
   void main(){float inv=inverseDepth(uRasterSize/2);outColor=vec4(inv>0.0?max(10.0,1.0/inv):1000.0,0.0,0.0,1.0);}
   """;
- bool rasterWorldDepthReady,rasterFocusReady,rasterViewmodelDepthReady;
+ bool rasterWorldDepthReady,rasterFocusReady,rasterViewmodelDepthReady;double? rasterFocusCm;// the frame's focus unless it is read from the depth buffer
  // The main sun shadow map as last bound (BindShadowMap), for the raster sun-ray march.
  (Point3D Center,Vector3D Right,Vector3D Up,Vector3D Forward)? lensShadow;
  // Visible sun rays: in-scattered light is lifted over the medium's extinction as Light shafts rises above 1, in raster and tracer alike.
@@ -174,7 +174,7 @@ sealed partial class GpuWorldRenderer
  // GPU depth is sampled directly; a one-pixel GPU pass caches world autofocus before the gun clears the world depth.
  public void ApplyRasterLens(int width,int height,CameraPose camera,CompositionSettings s,long timeMs,bool forExport=false,FrameDepth depth=FrameDepth.Display8)
  {
-  rasterWorldDepthReady=rasterFocusReady=rasterViewmodelDepthReady=false;if(width<=0||height<=0)return;s.Validate();var dof=(forExport||s.PreviewEnabled)&&s.DepthOfField;var fog=s.CustomFog?(s.FogEnabled?s.FogDensity:0):1;
+  rasterWorldDepthReady=rasterFocusReady=rasterViewmodelDepthReady=false;if(width<=0||height<=0)return;s.Validate();s=FocusTracking.Apply(s,camera,timeMs);rasterFocusCm=s.AutoFocus?null:s.FocusDistanceCm;var dof=(forExport||s.PreviewEnabled)&&s.DepthOfField;var fog=s.CustomFog?(s.FogEnabled?s.FogDensity:0):1;
   var hasLight=!realmLightingForFrame&&(s.CustomLighting||sourceLight is not null);var sunStrength=s.CustomLighting?s.SunIntensity:1;
   var projected=hasLight?LookLens.Project(camera,-EnvironmentSunDirection(s,sourceLight?.SunDirectionNative??new Vector3D(0,0,-1)),width,height):null;
   var volumetric=hasLight&&lensShadow is not null&&Environment.GetEnvironmentVariable("MVM_RASTER_SHAFTS_SCREEN")!="1";
@@ -232,7 +232,7 @@ sealed partial class GpuWorldRenderer
  // Its CoC therefore uses the same WORLD camera aperture/tanH as the tracer, with only its depth projection decoded differently.
  public void ApplyRasterViewmodelLens(int width,int height,CameraPose camera,CompositionSettings s,bool forExport=false,FrameDepth depth=FrameDepth.Display8)
  {
-  if(width<=0||height<=0||(!forExport&&!s.PreviewEnabled)||!s.DepthOfField||!rasterWorldDepthReady)return;
+  if(width<=0||height<=0||(!forExport&&!s.PreviewEnabled)||!s.DepthOfField||!rasterWorldDepthReady)return;if(rasterFocusCm is { } worldFocus)s=s with{AutoFocus=false,FocusDistanceCm=worldFocus};
   Guarded(width,height,draw=>
   {
    var depthTexture=CopyRasterViewmodelDepth(draw,width,height);if(depthTexture==0)return;rasterViewmodelDepthReady=true;var source=RasterColourCopy(draw,width,height,depth);var sun=new LookSun(0,0,-1);

@@ -1257,7 +1257,7 @@ sealed partial class GpuWorldRenderer
     if(traceChunkFence!=IntPtr.Zero)return false;
    }
   if(interactive)traceInteractive=true;var sampleClock=Stopwatch.StartNew();static double Env(string name,double fallback)=>double.TryParse(Environment.GetEnvironmentVariable(name),System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var v)?v:fallback;
-  var lens=composition??RenderSettings.CompositionAt(frame.TimeMs);traceWhiteWorldAmount=lens.WhiteWorldAmount;
+  var lens=FocusTracking.Apply(composition??RenderSettings.CompositionAt(frame.TimeMs),frame.Camera,frame.SampleTimeMs);traceWhiteWorldAmount=lens.WhiteWorldAmount;
   if(TraceSamplesDone==0){traceAdaptiveSampling=!traceForceFixedSampling&&lens.AdaptiveSampling&&Environment.GetEnvironmentVariable("MVM_TRACE_ADAPTIVE_OFF")!="1";traceNoiseThreshold=double.TryParse(Environment.GetEnvironmentVariable("MVM_TRACE_NOISE"),System.Globalization.CultureInfo.InvariantCulture,out var noiseOverride)?noiseOverride:lens.NoiseThreshold;traceMinimumSamples=Math.Max(16,lens.MinimumSamples);}
    if(TraceConverged)return true;
   // A fixed render has no dependency on the adaptive estimator/reduction programs.

@@ -208,6 +208,7 @@ sealed class SceneKeyRows(Func<CompositionSettings> get,Action<CompositionSettin
  }
  // "3 animated · 8 keys"
  public string Summary()=>binding is not { } b||b.Editor.Tracks.Count==0?"Nothing animated":$"{b.Editor.Tracks.Count} animated · {b.Editor.KeyCount} key{(b.Editor.KeyCount==1?"":"s")}";
+ internal bool IsAnimated(string id)=>binding is { } b&&b.Editor.Animation.Has(id);
  internal static string Format(SceneKeyChannel c,double[] v)
  {
   var inv=CultureInfo.InvariantCulture;if(c.Kind==SceneKeyKind.Switch)return v[0]>=.5?"On":"Off";
@@ -219,6 +220,7 @@ sealed class SceneKeyRows(Func<CompositionSettings> get,Action<CompositionSettin
    "wave.speed"=>v[0].ToString("0.#",inv)+" m/s",
    "wave.reach" or "wave.softness"=>v[0].ToString("0.#",inv)+" m",
    "sun.azimuth" or "sun.elevation" or "sun.softness" or "sky.moon-size"=>v[0].ToString("0.#",inv)+"°",
+   FocusTracking.Channel=>FocusTracking.Name((int)v[0]),
    "fog.start" or "fog.height" or "lens.focus"=>(v[0]/100).ToString("0.##",inv)+" m",
    "shafts.range" or "dust.range"=>v[0].ToString("0.#",inv)+" m",
    "clouds.base"=>v[0].ToString("0",inv)+" m",

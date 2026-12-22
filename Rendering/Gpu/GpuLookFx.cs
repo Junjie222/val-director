@@ -408,7 +408,7 @@ sealed partial class GpuWorldRenderer
   Guarded(width,height,draw=>
   {
    var tanH=Math.Tan(camera.Fov*Math.PI/360);var tanV=tanH*height/width;double focus;
-   if(!s.AutoFocus)focus=s.FocusDistanceCm;else if(traced&&TraceFocusCm>0)focus=TraceFocusCm;else focus=traced?LookLens.SkyFocusCm:CentreDepthCm(width,height);LastFocusAidFocusCm=focus;
+   if(traced&&TraceFocusCm>0)focus=TraceFocusCm;else if(!traced&&rasterFocusCm is { } drawn)focus=drawn;else if(!s.AutoFocus)focus=s.FocusDistanceCm;else focus=traced?LookLens.SkyFocusCm:CentreDepthCm(width,height);LastFocusAidFocusCm=focus;
    var fp=FxProgram("focus",FxFocusAid);SetSource(fp,width,height);int U(string n)=>GL.GetUniformLocation(fp,n);
    GL.Uniform1(U("uMode"),mode);GL.Uniform1(U("uTraced"),traced?1:0);GL.Uniform1(U("uNear"),1f);GL.Uniform1(U("uFar"),50000f);GL.Uniform1(U("uFocus"),(float)Math.Max(focus,10));GL.Uniform1(U("uCocScale"),(float)(LookLens.ApertureRadiusCm(camera.Fov,s.ApertureFStop,s.BlurStrength)/(2*tanH)));GL.Uniform1(U("uOutputWidth"),(float)outputWidth);
    GL.Uniform1(U("uTanH"),(float)tanH);GL.Uniform1(U("uTanV"),(float)tanV);GL.Uniform2(U("uTraceSize"),Math.Max(1,traceW),Math.Max(1,traceH));

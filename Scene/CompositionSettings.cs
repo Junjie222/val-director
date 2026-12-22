@@ -67,6 +67,11 @@ sealed record CompositionSettings
  public bool DepthOfField {get;init;}
  public bool AutoFocus {get;init;}=true;
  public double FocusDistanceCm {get;init;}=1000;
+ // Focus that follows a player or a scene actor (FocusTracking.cs); 0 = the two settings above. The pull is the time a change of target takes.
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public int FocusTarget {get;init;}
+ public const double DefaultFocusPull=.5;
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public double? FocusPull {get;init;}
+ [JsonIgnore] internal double FocusPullSeconds=>FocusPull??DefaultFocusPull;
  public double ApertureFStop {get;init;}=2.8;
  // Explicit artistic multiplier, kept separate from physical aperture and focus. Old projects deserialize to the physical 1x lens.
  public double BlurStrength {get;init;}=1;
@@ -201,7 +206,7 @@ sealed record CompositionSettings
   Range(WhiteWorldAmount,0,1,nameof(WhiteWorldAmount));
   Range(WhiteWorldShadowDepthOffset,-1,1,nameof(WhiteWorldShadowDepthOffset));
   Range(WhiteWorldReflectionAmount,0,1,nameof(WhiteWorldReflectionAmount));Range(WhiteWorldReflectionSoftness,0,1,nameof(WhiteWorldReflectionSoftness));
-  if(LetterboxAspect!=0)Range(LetterboxAspect,1,3,nameof(LetterboxAspect));Range(FocusDistanceCm,10,100000,nameof(FocusDistanceCm));Range(ApertureFStop,.4,32,nameof(ApertureFStop));Range(BlurStrength,1,100,nameof(BlurStrength));if(PreviewSamples is <4 or >64)throw new InvalidDataException("Invalid composition preview samples.");
+  if(LetterboxAspect!=0)Range(LetterboxAspect,1,3,nameof(LetterboxAspect));Range(FocusDistanceCm,10,100000,nameof(FocusDistanceCm));if(FocusTarget<0)throw new InvalidDataException("Invalid composition "+nameof(FocusTarget)+".");Range(FocusPullSeconds,0,5,nameof(FocusPull));Range(ApertureFStop,.4,32,nameof(ApertureFStop));Range(BlurStrength,1,100,nameof(BlurStrength));if(PreviewSamples is <4 or >64)throw new InvalidDataException("Invalid composition preview samples.");
   Range(SunAzimuth,-180,180,nameof(SunAzimuth));Range(SunElevation,-10,90,nameof(SunElevation));Range(SunIntensity,0,8,nameof(SunIntensity));Range(SkyIntensity,0,4,nameof(SkyIntensity));Range(SunWarmth,-1,1,nameof(SunWarmth));Range(SunAngularSize,.1,10,nameof(SunAngularSize));
   Range(FogDensity,0,5,nameof(FogDensity));Range(FogHeightCm,-100000,100000,nameof(FogHeightCm));Range(FogHeightFalloff,0,4,nameof(FogHeightFalloff));Range(FogStartCm,0,100000,nameof(FogStartCm));Range(FogRed,0,1,nameof(FogRed));Range(FogGreen,0,1,nameof(FogGreen));Range(FogBlue,0,1,nameof(FogBlue));
   Range(BakedBounce,0,1,nameof(BakedBounce));Range(ShaftAmount,0,20,nameof(ShaftAmount));Range(ShaftScatter,0,.95,nameof(ShaftScatter));Range(ShaftRangeM,5,300,nameof(ShaftRangeM));

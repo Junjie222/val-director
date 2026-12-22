@@ -4,7 +4,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 namespace ValorantMvm;
-// --capture-studio <new-dir> [replay-ms] [ui|lighting|all|timeline|speed]: opens the studio editor off-screen in a sandboxed project and saves
+// --capture-studio <new-dir> [replay-ms] [ui|lighting|all|timeline|speed|focus]: opens the studio editor off-screen in a sandboxed project and saves
 // full-window screenshots (GPU viewport included) of each properties page, and/or same-camera lighting comparisons (live raster and
 // path-traced) for the map sun, the old sun-only custom lighting, the relit custom sun and the sunbeam/dust preset. Never touches the
 // user's projects, keybinds or layout.
@@ -41,6 +41,7 @@ static class StudioCapture
    if(mode=="photographic-production")await PhotographicAcceptance.RunAsync(w,session.Project,root,timeMs,report);
    if(mode=="timeline")await TimelineKeys(w,root,Settle,report);
    if(mode=="speed")await SpeedPlayback(w,Shot,timeMs,report);
+   if(mode=="focus")await FocusFollows(w,Shot,timeMs,report);
    if(mode=="photographic-finish")
    {
     if(w.GpuFailure is { } initialFailure)throw new InvalidOperationException("Native photographic check viewport failed.",initialFailure);
@@ -107,6 +108,24 @@ static class StudioCapture
  }
  // timeline mode: the default Studio layout with a 2-key campath and 3, then 5 animated Look properties (2 keys each); each state is a
  // full-window capture plus a crop of the timeline panel, with the lane rows and the scroller's content vs viewport height.
+ // Depth of field that follows one player, then another, then a pull between them seen half way.
+ static async Task FocusFollows(StudioWindow w,Func<string,Task> shot,long at,List<object> report)
+ {
+  static IEnumerable<T> Find<T>(DependencyObject d) where T:DependencyObject{for(var i=0;i<VisualTreeHelper.GetChildrenCount(d);i++){var c=VisualTreeHelper.GetChild(d,i);if(c is T t)yield return t;foreach(var x in Find<T>(c))yield return x;}}
+  w.SelectTab(0);w.SeekTo(at);var match=MatchData.LoadBundled();var eyes=match.Players.Select(p=>(p.Index,Eye:match.PovCamera(p.Index,at,90))).Where(p=>p.Eye is not null).Select(p=>(p.Index,At:new System.Windows.Media.Media3D.Point3D(p.Eye!.X,p.Eye.Y,p.Eye.Z))).ToArray();
+  // The two living players that stand furthest apart in depth, seen from behind the nearer one.
+  var pair=(from a in eyes from b in eyes where a.Index!=b.Index orderby Math.Abs((a.At-b.At).Length-900) select (a,b)).First();var line=pair.b.At-pair.a.At;line.Normalize();var side=new System.Windows.Media.Media3D.Vector3D(-line.Y,line.X,0);var eye=pair.a.At-line*260+side*70;
+  w.SetFreePoseForChecks(new(eye.X,eye.Y,eye.Z+10,Math.Atan2(line.X,line.Y)*180/Math.PI,0,0,40));
+  int A=FocusTracking.PlayerTarget(pair.a.Index),B=FocusTracking.PlayerTarget(pair.b.Index);
+  w.ShowPropertySection("look");w.UpdateLayout();foreach(var e in Find<System.Windows.Controls.Expander>(w))e.IsExpanded=e.Header?.ToString()=="Depth of field"||e.IsExpanded&&e.Name=="MomentsSection";
+  foreach(var (name,target) in new[]{("focus-near",A),("focus-far",B)})
+  {
+   w.SetCompositionForChecks(RenderSettings.Composition with{DepthOfField=true,FocusTarget=target,ApertureFStop=1.4,BlurStrength=6});
+   var frame=w.FrameAtForChecks(at);report.Add(new{Kind="focus_follow",Target=FocusTracking.Name(target),DistanceCm=FocusTracking.DistanceCm(RenderSettings.CompositionAt(at),RenderSettings.SceneKeys,frame.Camera,at)});await shot(name);
+  }
+  w.SceneKeys.Put([(FocusTracking.Channel,new double[]{A})],at-1500);w.SceneKeys.Put([(FocusTracking.Channel,new double[]{B})],at-200);var half=w.FrameAtForChecks(at);
+  report.Add(new{Kind="focus_pull",DistanceCm=FocusTracking.DistanceCm(RenderSettings.CompositionAt(at),RenderSettings.SceneKeys,half.Camera,at)});w.Timeline.Fit(at-3000,at+3000);await shot("focus-pull");
+ }
  // The Speed lane, then real playback through a slam and a hold: the replay may only be where the ramp puts it at that moment.
  static async Task SpeedPlayback(StudioWindow w,Func<string,Task> shot,long at,List<object> report)
  {

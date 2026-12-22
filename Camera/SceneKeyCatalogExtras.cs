@@ -48,6 +48,7 @@ static partial class SceneKeyCatalog
   F("lens.flare-streak","Flare streak","Lens flare",0,4,SceneKeyGate.Flare,"",s=>s.FlareStreak,(s,v)=>s with{FlareStreak=v}),
   F("lens.flare-length","Flare streak length","Lens flare",.05,1.5,SceneKeyGate.Flare,"",s=>s.FlareStreakLength,(s,v)=>s with{FlareStreakLength=v}),
   F("lens.flare-thickness","Flare streak thickness","Lens flare",.1,8,SceneKeyGate.Flare,"",s=>s.FlareStreakThickness,(s,v)=>s with{FlareStreakThickness=v}),
+  Choice(FocusTracking.Channel,"Focus follows","Depth of field",int.MaxValue,SceneKeyGate.Lens,s=>s.FocusTarget,(s,v)=>s with{FocusTarget=v}),
   F("lens.blur-strength","Blur strength","Depth of field",1,100,SceneKeyGate.Lens,"",s=>s.BlurStrength,(s,v)=>s with{BlurStrength=v}),
   F("sky.moon-size","Moon size","Sky",.5,8,SceneKeyGate.None,"",s=>s.MoonSize,(s,v)=>s with{MoonSize=v}),
   F("rain.lightning-interval","Lightning interval","Weather",2,60,SceneKeyGate.Rain,"",s=>s.LightningInterval,(s,v)=>s with{LightningInterval=v}),

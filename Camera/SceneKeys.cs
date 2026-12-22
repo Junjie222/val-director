@@ -100,8 +100,8 @@ static partial class SceneKeyCatalog
  public static int Order(string id)=>byId.TryGetValue(id,out var c)?c.Order:int.MaxValue;
  // Is the switch that lets this channel act on? (A channel whose switch is off keeps its keys; the panels say why nothing changes.)
  // Fog keys act only on the custom fog: without it (Scene › Reset fog) the renderers draw the map's own fog (GpuSceneEnvironment).
- public static bool GateOpen(CompositionSettings s,SceneKeyChannel c)=>c.Gate switch{SceneKeyGate.Sun=>s.CustomLighting,SceneKeyGate.Fog=>s.CustomFog&&s.FogEnabled,SceneKeyGate.Lens=>s.DepthOfField,SceneKeyGate.Focus=>s.DepthOfField&&!s.AutoFocus,SceneKeyGate.Clouds=>s.Clouds,SceneKeyGate.Rain=>s.Weather==1&&(!LightningChannel(c)||s.Lightning)&&(!LensChannel(c)||s.RainLens),SceneKeyGate.AutoExposure=>s.AutoExposure,SceneKeyGate.Flare=>s.LensFlare,SceneKeyGate.Blood=>s.Blood,SceneKeyGate.ColourWave=>s.ColourWave,_=>MovementKeyCatalog.GateOpen(s,c)};
- public static string? GateNote(CompositionSettings s,SceneKeyChannel c)=>c.Gate switch{SceneKeyGate.Sun=>"Custom sun is off: the recorded map sun is used",SceneKeyGate.Fog=>s.CustomFog?"Fog is off":"Custom fog is off: the map's own fog is used",SceneKeyGate.Lens=>"Depth of field is off",SceneKeyGate.Focus=>"Continuous centre focus is on (or depth of field is off)",SceneKeyGate.Clouds=>"Clouds are off",SceneKeyGate.Rain=>s.Weather!=1?"Weather is off":LensChannel(c)?"Rain on lens is off":"Lightning is off",SceneKeyGate.AutoExposure=>"Auto exposure is off",SceneKeyGate.Flare=>"Lens flare is off",SceneKeyGate.Blood=>"Blood is off",SceneKeyGate.ColourWave=>"Colour wave is off",_=>MovementKeyCatalog.GateNote(s,c)};
+ public static bool GateOpen(CompositionSettings s,SceneKeyChannel c)=>c.Gate switch{SceneKeyGate.Sun=>s.CustomLighting,SceneKeyGate.Fog=>s.CustomFog&&s.FogEnabled,SceneKeyGate.Lens=>s.DepthOfField,SceneKeyGate.Focus=>s.DepthOfField&&!s.AutoFocus&&s.FocusTarget==0,SceneKeyGate.Clouds=>s.Clouds,SceneKeyGate.Rain=>s.Weather==1&&(!LightningChannel(c)||s.Lightning)&&(!LensChannel(c)||s.RainLens),SceneKeyGate.AutoExposure=>s.AutoExposure,SceneKeyGate.Flare=>s.LensFlare,SceneKeyGate.Blood=>s.Blood,SceneKeyGate.ColourWave=>s.ColourWave,_=>MovementKeyCatalog.GateOpen(s,c)};
+ public static string? GateNote(CompositionSettings s,SceneKeyChannel c)=>c.Gate switch{SceneKeyGate.Sun=>"Custom sun is off: the recorded map sun is used",SceneKeyGate.Fog=>s.CustomFog?"Fog is off":"Custom fog is off: the map's own fog is used",SceneKeyGate.Lens=>"Depth of field is off",SceneKeyGate.Focus=>s.FocusTarget!=0?"Focus follows "+FocusTracking.Name(s.FocusTarget):"Continuous centre focus is on (or depth of field is off)",SceneKeyGate.Clouds=>"Clouds are off",SceneKeyGate.Rain=>s.Weather!=1?"Weather is off":LensChannel(c)?"Rain on lens is off":"Lightning is off",SceneKeyGate.AutoExposure=>"Auto exposure is off",SceneKeyGate.Flare=>"Lens flare is off",SceneKeyGate.Blood=>"Blood is off",SceneKeyGate.ColourWave=>"Colour wave is off",_=>MovementKeyCatalog.GateNote(s,c)};
  // Animating a sun or fog channel turns its switch on, as editing the same field does, but starts from what was on screen: the recorded
  // sun's direction at its own strength, the map fog's height, start and colour (its directional inscattering is not carried over).
  // A first key on a lens channel switches depth of field on (and manual focus, for the focus distance).
@@ -111,7 +111,7 @@ static partial class SceneKeyCatalog
  {
   CustomLighting=from.CustomLighting,SunAzimuth=from.SunAzimuth,SunElevation=from.SunElevation,SunIntensity=from.SunIntensity,SkyIntensity=from.SkyIntensity,SunWarmth=from.SunWarmth,BakedBounce=from.BakedBounce,
   CustomFog=from.CustomFog,FogEnabled=from.FogEnabled,FogDensity=from.FogDensity,FogHeightFalloff=from.FogHeightFalloff,FogHeightCm=from.FogHeightCm,FogStartCm=from.FogStartCm,FogRed=from.FogRed,FogGreen=from.FogGreen,FogBlue=from.FogBlue,
-  Clouds=from.Clouds,Weather=from.Weather,Lightning=from.Lightning,RainLens=from.RainLens,AutoExposure=from.AutoExposure,LensFlare=from.LensFlare,Blood=from.Blood,ColourWave=from.ColourWave,DepthOfField=from.DepthOfField,AutoFocus=from.AutoFocus
+  Clouds=from.Clouds,Weather=from.Weather,Lightning=from.Lightning,RainLens=from.RainLens,AutoExposure=from.AutoExposure,LensFlare=from.LensFlare,Blood=from.Blood,ColourWave=from.ColourWave,DepthOfField=from.DepthOfField,AutoFocus=from.AutoFocus,FocusTarget=from.FocusTarget
  },from);
  public static CompositionSettings OpenGate(CompositionSettings s,SceneKeyChannel c)
  {
@@ -130,7 +130,7 @@ static partial class SceneKeyCatalog
    case SceneKeyGate.Flare:return s with{LensFlare=true};
    // A first key on a depth of field value switches the lens on; one on the focus distance also takes over from continuous focus.
    case SceneKeyGate.Lens:return s with{DepthOfField=true};
-   case SceneKeyGate.Focus:return s with{DepthOfField=true,AutoFocus=false};
+   case SceneKeyGate.Focus:return s with{DepthOfField=true,AutoFocus=false,FocusTarget=0};
    case SceneKeyGate.Blood:return s with{Blood=true};
    case SceneKeyGate.ColourWave:return s with{ColourWave=true};
    default:return MovementKeyCatalog.OpenGate(s,c);
@@ -250,6 +250,8 @@ sealed class SceneKeyAnimation
  }
  public double[]? SampleProperty(string id,double timeMs)=>tracks.FirstOrDefault(t=>t.Channel.Id==id) is { } t?Sample(t,timeMs):null;
  public bool Has(string id)=>tracks.Any(t=>t.Channel.Id==id);
+ // The key times and values of a property that holds each value until its next key.
+ internal (long[] Times,double[] Values)? Steps(string id)=>tracks.FirstOrDefault(t=>t.Channel.Id==id&&t.Channel.Stepped) is { } t?(t.Times,t.Unwrapped):null;
  // The first and last key times of one property, or null while it is not animated.
  public (long First,long Last)? Span(string id)=>tracks.FirstOrDefault(t=>t.Channel.Id==id) is { } t?(t.Times[0],t.Times[^1]):null;
 }

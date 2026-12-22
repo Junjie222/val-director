@@ -270,7 +270,7 @@ sealed partial class StudioWindow : Window
   momentsPanel.FilterChanged+=()=>seq.SetMoments(TimelineFeed.Moments(momentsPanel.Shown));SyncMatchFeed(force:true);
   momentsPanel.Selected+=m=>seq.SelectedMoment=m.Id;momentsPanel.Activated+=m=>Act(()=>GoToMoment(m));momentsPanel.ContextRequested+=m=>Act(()=>MomentMenu(m));momentsPanel.KillActivated+=r=>Act(()=>{if(sandboxFeed is not null)SelectSandboxActor(r.Killer);else SelectPlayer(r.Killer);SeekTo(Math.Max(0,r.TimeMs-2000));});
   seq.MomentClicked+=m=>Act(()=>{if(m.Id>=0&&m.Id<ActiveMoments.Count)GoToMoment(ActiveMoments[m.Id]);});seq.MomentContext+=m=>Act(()=>{if(m.Id<0||m.Id>=ActiveMoments.Count)return;momentsPanel.Select(m.Id);seq.SelectedMoment=m.Id;MomentMenu(ActiveMoments[m.Id]);});
-  WireSpeedEdits();
+  WireSpeedEdits();WireFocusTracking();
   seq.ViewChanged+=()=>graph.SetView(seq.ViewStart,seq.ViewEnd);graph.SetView(seq.ViewStart,seq.ViewEnd);graph.Scrub+=ms=>Act(()=>SeekTo(ms));graph.ViewRequested+=(start,end)=>seq.Fit(start,end);
   graph.KeySelected+=id=>Act(()=>{var i=editor.Active.Keys.FindIndex(k=>k.Id==id);if(i>=0)seq.SelectCameraKey(i);});graph.KeyActivated+=id=>Act(()=>GoToKey(editor.Active.Keys.FindIndex(k=>k.Id==id)));
   graph.KeyEdited+=(id,ms,pose)=>Act(()=>{if(editor.EditKey(id,ms,pose)){selectedKeyId=editor.LastKeyId??selectedKeyId;dirty=true;}RebuildKeys();Note(editor.LastMessage);});
@@ -1685,11 +1685,13 @@ sealed partial class StudioWindow : Window
  static object RenderCompositionLog(CompositionSettings settings)=>new{Values=settings,Objects=settings.Objects};
  bool HasMovementKeys(string prefix)=>sceneKeys.Tracks.Any(t=>t.Property.StartsWith(prefix,StringComparison.Ordinal)&&t.Keys.Count>1);
  object RenderMovementLog(long timeMs){var values=MovementAt(timeMs);return new{TimeMs=timeMs,SmoothView=values.Smooth,PovFeel=values.Feel.ToStored()};}
- object RenderFrameMeasurements(ReplayFrame frame,CompositionSettings settings,bool traced,bool weapon,FrameDepth depth,object? capturedMovement=null)=>new
+ object RenderFrameMeasurements(ReplayFrame frame,CompositionSettings look,bool traced,bool weapon,FrameDepth depth,object? capturedMovement=null)
+ {
+  var settings=FocusTracking.Apply(look,frame.Camera,frame.SampleTimeMs);var tracked=!ReferenceEquals(settings,look);return new
  {
   Movement=capturedMovement??RenderMovementLog(frame.TimeMs),
-  ViewmodelFov=weapon?(double?)gpu.ViewmodelFov:null,FocusMode=!settings.DepthOfField?"off":settings.AutoFocus?"screen_centre":"manual",
-  StoredManualFocusDistanceCm=settings.FocusDistanceCm,ManualFocusDistanceUsed=settings.DepthOfField&&!settings.AutoFocus,
+  ViewmodelFov=weapon?(double?)gpu.ViewmodelFov:null,FocusMode=!settings.DepthOfField?"off":tracked?"follow":settings.AutoFocus?"screen_centre":"manual",
+  StoredManualFocusDistanceCm=look.FocusDistanceCm,ManualFocusDistanceUsed=settings.DepthOfField&&!settings.AutoFocus&&!tracked,
   ActualFocusDistanceCm=!settings.DepthOfField?null:!settings.AutoFocus?(double?)settings.FocusDistanceCm:traced&&gpu.TraceFocusCm>0?gpu.TraceFocusCm:null,
   FocusMeasurementNote=settings.DepthOfField&&settings.AutoFocus&&!traced?"Raster autofocus is computed on the GPU; no CPU measurement was taken.":null,
   TraceLensRadiusCm=traced&&settings.DepthOfField?(double?)gpu.TraceLensRadiusCm:null,
@@ -1697,6 +1699,7 @@ sealed partial class StudioWindow : Window
   ExposureMeasurementNote=depth==FrameDepth.SceneLinear?"Scene-linear export does not apply display exposure.":settings.AutoExposure&&traced?"The traced exposure result was not retained by this render path.":null,
   Sun=traced?gpu.LastTracedSun:gpu.LastExportSun,TraceMetrics=traced?gpu.TraceMetrics:null,TraceTextures=traced?gpu.TraceTextureAllocations:null,TraceReadbacks=traced?gpu.TraceOutputReadbacks:null
  };
+ }
  static string RenderLogWarning(RenderLog? log)=>log?.Problem is { } problem?" · "+problem:"";
  internal async Task RenderStillAsync(bool? withCrosshair=null)
  {

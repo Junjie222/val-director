@@ -97,7 +97,7 @@ sealed partial class StudioWindow
   return rp.BoneNames(target.Index);
  }
 
- void SyncBoneCameraTargets()=>boneCamera?.SetTargets(BoneCameraTargets());
+ void SyncBoneCameraTargets(){var targets=BoneCameraTargets();boneCamera?.SetTargets(targets);SyncFocusTargets(targets);}
 
  void SyncPlayerStrip()
  {
