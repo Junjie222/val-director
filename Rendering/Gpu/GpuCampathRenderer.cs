@@ -33,8 +33,8 @@ sealed partial class GpuWorldRenderer
    {
     var key=shot.Keys[i];var pose=BoneCameraPath.Sample(shot,key.TimeMs,new(key.X,key.Y,key.Z,key.Yaw,key.Pitch,key.Roll,key.Fov));var origin=Position(pose);var basis=NativeStage.CameraBasis(pose);
     var right=Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();var distance=active&&i==selectedKey?48d:30d;
-    var half=distance*Math.Tan(pose.Fov*Math.PI/360);var center=origin+basis.Forward*distance;
-    var corners=new[]{center+right*half+basis.Up*(half*9/16),center-right*half+basis.Up*(half*9/16),center-right*half-basis.Up*(half*9/16),center+right*half-basis.Up*(half*9/16)};
+    var half=distance*Math.Tan(pose.Fov*Math.PI/360);var wide=half*OutputFraming.Scale;var center=origin+basis.Forward*distance;
+    var corners=new[]{center+right*wide+basis.Up*(half*9/16),center-right*wide+basis.Up*(half*9/16),center-right*wide-basis.Up*(half*9/16),center+right*wide-basis.Up*(half*9/16)};
     for(var k=0;k<4;k++){Line(origin,corners[k]);Line(corners[k],corners[(k+1)%4]);}
     Line(origin-new Vector3D(5,0,0),origin+new Vector3D(5,0,0));Line(origin-new Vector3D(0,5,0),origin+new Vector3D(0,5,0));Line(origin-new Vector3D(0,0,5),origin+new Vector3D(0,0,5));
    }

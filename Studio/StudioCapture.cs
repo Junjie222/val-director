@@ -4,7 +4,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 namespace ValorantMvm;
-// --capture-studio <new-dir> [replay-ms] [ui|lighting|all|timeline|speed|focus]: opens the studio editor off-screen in a sandboxed project and saves
+// --capture-studio <new-dir> [replay-ms] [ui|lighting|all|timeline|speed|focus|shapes, or several with commas]: opens the studio editor off-screen in a sandboxed project and saves
 // full-window screenshots (GPU viewport included) of each properties page, and/or same-camera lighting comparisons (live raster and
 // path-traced) for the map sun, the old sun-only custom lighting, the relit custom sun and the sunbeam/dust preset. Never touches the
 // user's projects, keybinds or layout.
@@ -40,8 +40,10 @@ static class StudioCapture
    }
    if(mode=="photographic-production")await PhotographicAcceptance.RunAsync(w,session.Project,root,timeMs,report);
    if(mode=="timeline")await TimelineKeys(w,root,Settle,report);
-   if(mode=="speed")await SpeedPlayback(w,Shot,timeMs,report);
-   if(mode=="focus")await FocusFollows(w,Shot,timeMs,report);
+   var parts=mode.Split(',');
+   if(parts.Contains("shapes"))await Shapes(w,root,Shot,timeMs,report);
+   if(parts.Contains("speed"))await SpeedPlayback(w,Shot,timeMs,report);
+   if(parts.Contains("focus"))await FocusFollows(w,Shot,timeMs,report);
    if(mode=="photographic-finish")
    {
     if(w.GpuFailure is { } initialFailure)throw new InvalidOperationException("Native photographic check viewport failed.",initialFailure);
@@ -105,6 +107,34 @@ static class StudioCapture
    }
   }
   finally{File.WriteAllText(Path.Combine(root,"capture.json"),JsonSerializer.Serialize(report,new JsonSerializerOptions{WriteIndented=true}));w.AbortOpen();}
+ }
+ // A window that is not shown on a desktop, drawn as it would look.
+ internal static void SaveWindow(Window window,string file)
+ {
+  var body=(FrameworkElement)window.Content;body.UpdateLayout();var bitmap=new RenderTargetBitmap((int)Math.Ceiling(body.ActualWidth),(int)Math.Ceiling(body.ActualHeight),96,96,PixelFormats.Pbgra32);var visual=new DrawingVisual();
+  using(var drawing=visual.RenderOpen()){var bounds=new Rect(0,0,body.ActualWidth,body.ActualHeight);drawing.DrawRectangle(window.Background,null,bounds);drawing.DrawRectangle(new VisualBrush(body),null,bounds);}bitmap.Render(visual);
+  var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));using var stream=new FileStream(file,FileMode.CreateNew);encoder.Save(stream);
+ }
+ // Every frame shape in the viewport, a vertical picture against the middle of the wide one, and the Render window's size and preset rows.
+ static async Task Shapes(StudioWindow w,string root,Func<string,Task> shot,long at,List<object> report)
+ {
+  static double Difference(byte[] a,int aw,byte[] b,int bw,int height,int width)
+  {double sum=0;var left=(aw-width)/2;var other=(bw-width)/2;for(var y=0;y<height;y++)for(var x=0;x<width;x++)for(var c=0;c<3;c++)sum+=Math.Abs(a[(y*aw+left+x)*4+c]-b[(y*bw+other+x)*4+c]);return sum/(width*height*3d);}
+  var plain=RenderSettings.Composition;w.SetCompositionForChecks(plain with{Vignette=0,GrainAmount=0,Bloom=0});
+  foreach(var tab in new[]{0,1})
+  {
+   w.SelectTab(tab);w.SeekTo(at);w.SetFrameShape(0);var wide=await w.Gpu.CaptureExportFrameAsync(w.Current!,1280,720,CancellationToken.None,includeFirstPersonOverlay:tab==1);
+   foreach(var (width,name) in new[]{(404,"vertical"),(720,"square"),(1720,"ultrawide")})
+   {
+    var picture=await w.Gpu.CaptureExportFrameAsync(OutputFraming.Reframe(w.Current!,width,720),width,720,CancellationToken.None,includeFirstPersonOverlay:tab==1);Save(picture,width,720,Path.Combine(root,$"shape-{name}-{(tab==0?"shot":"player")}.png"));
+    var difference=Difference(picture,width,wide,1280,720,Math.Min(width,1280));report.Add(new{Kind="shape",Shape=name,Camera=tab==0?"shot":"player",MeanDifference=Math.Round(difference,3)});
+    if(difference>3)throw new InvalidDataException($"The {name} picture is not the middle of the wide one ({difference:0.0} of 255 per channel).");
+   }
+  }
+  w.SetCompositionForChecks(plain);foreach(var i in new[]{1,2,4}){w.SetFrameShape(i);w.ShowPropertySection("camera");await shot("shape-studio-"+i);}
+  w.SelectTab(0);var fov=w.FreePose.Fov;if(Math.Abs(w.ShownFovForChecks-fov)>1e-6)throw new InvalidDataException("The lens panel does not show the stored field of view.");w.SetFrameShape(1);
+  var dialog=new RenderDialog(w,"Shot 1",4000,"Player",6000,thumbnailAvailable:true,photographicAvailable:true){PresetPrompt=_=>null,ShowActivated=false,ShowInTaskbar=false,WindowStartupLocation=WindowStartupLocation.Manual,Left=NativePlacement.Left,Top=NativePlacement.Top};
+  dialog.Show();try{await Task.Delay(300);SaveWindow(dialog,Path.Combine(root,"shape-render-dialog.png"));}finally{dialog.Close();}w.SetFrameShape(0);
  }
  // timeline mode: the default Studio layout with a 2-key campath and 3, then 5 animated Look properties (2 keys each); each state is a
  // full-window capture plus a crop of the timeline panel, with the lane rows and the scroller's content vs viewport height.

@@ -119,7 +119,7 @@ static class FrameRender
  {
   if(File.Exists(output)||Directory.Exists(output))throw new IOException("Frame render output must be new.");
   if(!NativePlacement.Available)throw new InvalidOperationException("Set MVM_OFFSCREEN=1 or attach a secondary display.");
-  if(width is <16 or >3840||height is <16 or >2160)throw new ArgumentOutOfRangeException(nameof(width),"Frame size must be within 3840x2160.");
+  if(!OutputFraming.Fits(width,height))throw new ArgumentOutOfRangeException(nameof(width),"Frame size must be within 4096x2160 pixels.");
   var clip=await ReplayClip.OpenReplayAsync(ReplayViewerLauncher.BundledReplay);
   var viewer=await ReplayViewerLauncher.CreateAsync(ReplayViewerLauncher.BundledReplay,true);
   try

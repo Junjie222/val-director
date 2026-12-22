@@ -22,6 +22,9 @@ sealed class CineRender
  [JsonRequired] public int Quality {get;set;}
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public int? SampleBudget {get;set;}
  [JsonRequired] public int Size {get;set;}=1;
+ // A typed size instead of a listed one (both or neither).
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public int? CustomWidth {get;set;}
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public int? CustomHeight {get;set;}
  [JsonRequired] public int Rate {get;set;}
  [JsonRequired] public int Look {get;set;}
  [JsonRequired] public int Focus {get;set;}
@@ -206,6 +209,7 @@ sealed class CineProjectStore(string projectsFolder,string recentFile)
   var r=project.Render;
   if(r is null||!In(r.Quality,RenderSettings.Qualities.Length)||!In(r.Size,RenderSettings.Sizes.Length)||!In(r.Rate,RenderSettings.Rates.Length)||!In(r.Look,RenderSettings.Looks.Length)||!In(r.Focus,RenderSettings.Focuses.Length))
    throw new InvalidDataException("Render settings are out of range.");
+  if(r.CustomWidth is null!=r.CustomHeight is null||r is {CustomWidth:{ } customWidth,CustomHeight:{ } customHeight}&&OutputFraming.Problem(customWidth,customHeight) is not null)throw new InvalidDataException("The custom render size is out of range.");
   if(r.SampleBudget is <1 or >RenderSettings.MaximumSampleBudget)throw new InvalidDataException("Render samples must be 1–65536.");
   if(r.OutputFolder is { } output&&(output.Length>1024||output.Any(char.IsControl)||!Path.IsPathFullyQualified(output)))throw new InvalidDataException("The render output folder must be a full local path.");
   if(r.FrameRate is not null&&!VideoFrameRate.TryParse(r.FrameRate,out _))throw new InvalidDataException("The project frame rate must be 1–1000 fps.");

@@ -14,6 +14,6 @@ sealed class RenderPreviewRequest : EventArgs
  public static RenderPreviewRequest Create(CompositionSettings composition,int quality,int width,int height,int? sampleBudget=null)
  {
   RenderSettings.ValidateSampleBudget(sampleBudget);ArgumentNullException.ThrowIfNull(composition);composition.Validate();if(quality<0||quality>=RenderSettings.Qualities.Length)throw new ArgumentOutOfRangeException(nameof(quality));if(width is <16 or >16384||height is <16 or >16384)throw new ArgumentOutOfRangeException(nameof(width));
-  var scale=Math.Min(1,Math.Min(1280d/width,720d/height));var w=(int)Math.Round(width*scale);var h=(int)Math.Round(height*scale);if(w<16||h<16)throw new ArgumentException("The preview aspect ratio is too wide or tall.");return new(composition,quality,w,h,quality==0?0:sampleBudget??Math.Min(256,quality==2?128:RenderSettings.Qualities[quality].Samples));
+  var scale=Math.Min(1,Math.Sqrt(1280d*720/((double)width*height)));var w=(int)Math.Round(width*scale);var h=(int)Math.Round(height*scale);if(w<16||h<16)throw new ArgumentException("The preview aspect ratio is too wide or tall.");return new(composition,quality,w,h,quality==0?0:sampleBudget??Math.Min(256,quality==2?128:RenderSettings.Qualities[quality].Samples));
  }
 }

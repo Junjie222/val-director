@@ -3,7 +3,7 @@ namespace ValorantMvm;
 // Render settings chosen in the Render window; environment variables give the starting values.
 static class RenderSettings
 {
- // Stable project IDs: append new qualities; never reorder this array. Use QualityDisplayOrder for UI rows.
+ // Stable project IDs: append new qualities and sizes; never reorder these arrays. Use QualityDisplayOrder for UI rows.
  // Time estimates use RenderSpeedGuide's measured RTX 5060 path-trace rate.
  public static readonly (string Label,string Detail,int Samples)[] Qualities=[
    ("Fast","For clips: the live scene with lighting, weather, depth of field, sunbeams and dust.",0),
@@ -15,7 +15,8 @@ static class RenderSettings
  public static readonly int[] QualityDisplayOrder=[0,CinematicLiteQuality,1,2,3];
  public static int QualityFromDisplayRow(int row)=>row>=0&&row<QualityDisplayOrder.Length?QualityDisplayOrder[row]:throw new ArgumentOutOfRangeException(nameof(row));
  public static int QualityDisplayRow(int quality){var row=Array.IndexOf(QualityDisplayOrder,quality);return row>=0?row:throw new ArgumentOutOfRangeException(nameof(quality));}
- public static readonly (string Label,int Width,int Height)[] Sizes=[("1280 × 720",1280,720),("1920 × 1080",1920,1080),("2560 × 1440",2560,1440),("3840 × 2160 (4K)",3840,2160)];
+ public static readonly (string Label,int Width,int Height)[] Sizes=[("1280 × 720",1280,720),("1920 × 1080",1920,1080),("2560 × 1440",2560,1440),("3840 × 2160 (4K)",3840,2160),
+  ("1080 × 1920 · vertical",1080,1920),("1440 × 2560 · vertical",1440,2560),("2160 × 3840 · vertical 4K",2160,3840),("1080 × 1080 · square",1080,1080),("2160 × 2160 · square",2160,2160),("1080 × 1350 · 4:5",1080,1350),("2560 × 1080 · 21:9",2560,1080),("3440 × 1440 · 21:9",3440,1440)];
  public static readonly string[] Looks=["Game","Warm","Cold"];
  public static readonly (string Label,double FStop)[] Focuses=[("Off",0),("f/4 (subtle)",4),("f/1.4 (strong)",1.4)];
  public static readonly int[] Rates=[24,30,60];
@@ -31,7 +32,12 @@ static class RenderSettings
   if(quality==0)return 0;if(sampleBudget is int budget)return budget;
   return int.TryParse(Environment.GetEnvironmentVariable("MVM_EXPORT_SPP"),out var n)&&Environment.GetEnvironmentVariable("MVM_EXPORT_PATHTRACE")=="1"&&quality==Initial()?Math.Clamp(n,1,MaximumSampleBudget):Qualities[quality].Samples;
  }
- public static int Size {get;set;}=NativePlacement.Offscreen?0:1;// checks expect 1280x720 exports
+ static int size=NativePlacement.Offscreen?0:1;static (int Width,int Height)? customSize;// checks expect 1280x720 exports
+ public static int Size {get=>size;set{size=value;customSize=null;}}
+ // A typed size; it stands in for the row above until a row is picked again.
+ public static (int Width,int Height)? CustomSize {get=>customSize;set{if(value is { } v&&OutputFraming.Problem(v.Width,v.Height) is { } problem)throw new ArgumentOutOfRangeException(nameof(value),problem);customSize=value;}}
+ public static void SetSize(int width,int height){var row=Array.FindIndex(Sizes,s=>s.Width==width&&s.Height==height);if(row>=0)Size=row;else CustomSize=(width,height);}
+ public static string SizeLabel=>customSize is { } c?$"{c.Width} × {c.Height}":Sizes[size].Label;
  static CompositionSettings composition=new(){Temperature=Environment.GetEnvironmentVariable("MVM_TRACE_LOOK") switch{"warm"=>.55,"cold"=>-.55,_=>0}};
  // Keep the old preset indexes usable by existing projects and the legacy viewer. The composition object is authoritative.
  public static int Look {get=>composition.Temperature>.1?1:composition.Temperature<-.1?2:0;set{if(value is <0 or >2)throw new ArgumentOutOfRangeException(nameof(value));Composition=composition with{Temperature=value switch{1=>.55,2=>-.55,_=>0}};}}
@@ -78,7 +84,7 @@ static class RenderSettings
  }
  public static bool PathTraced=>Quality>0;
  public static int Samples=>EffectiveSamples(Quality,CustomSampleBudget);
- public static int ExportWidth=>Sizes[Size].Width;public static int ExportHeight=>Sizes[Size].Height;
+ public static int ExportWidth=>customSize?.Width??Sizes[size].Width;public static int ExportHeight=>customSize?.Height??Sizes[size].Height;
  public static int Fps=>Rates[Rate];
  public static double FStop=>composition.DepthOfField?composition.ApertureFStop:0;
  public static string? LookName=>Look switch{1=>"warm",2=>"cold",_=>null};

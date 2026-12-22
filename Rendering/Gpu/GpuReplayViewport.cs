@@ -254,7 +254,7 @@ sealed partial class GpuReplayViewport : Grid
  internal void StartViewportTrace(ReplayFrame frame,CompositionSettings composition,int width,int height,int samples)
  {
   if(stopped||failed)throw new InvalidOperationException("The GPU viewport is not running.");if(traceJob is not null||tracePasses is not null)return;
-  if(width is <16 or >3840||height is <16 or >2160||samples is <1 or >65536)throw new ArgumentOutOfRangeException(nameof(width));composition.Validate();
+  if(!OutputFraming.Fits(width,height)||samples is <1 or >65536)throw new ArgumentOutOfRangeException(nameof(width));composition.Validate();
   var model=!authoredCamera&&frame.FirstPersonWeapon&&Environment.GetEnvironmentVariable("MVM_RENDER_NO_VIEWMODEL")!="1"?viewmodelVisual.Content:null;
   viewportTrace=new(frame,composition with{},width,height,samples,model,viewmodelCamera.FieldOfView);Invalidate();
  }
@@ -264,7 +264,7 @@ sealed partial class GpuReplayViewport : Grid
  internal Task<byte[]> CapturePathTracedFrameAsync(ReplayFrame frame,int width,int height,int samples,Action<int>? progress=null,bool? viewmodel=null,CompositionSettings? composition=null,bool skipPreflight=false)
  {
   if(stopped||failed)throw new InvalidOperationException("Path tracing requires a live GPU preview.");
-  if(width is <16 or >3840||height is <16 or >2160||samples is <1 or >65536)throw new ArgumentOutOfRangeException(nameof(width),"Unsupported path trace settings.");
+  if(!OutputFraming.Fits(width,height)||samples is <1 or >65536)throw new ArgumentOutOfRangeException(nameof(width),"Unsupported path trace settings.");
   if(traceJob is not null||tracePasses is not null)throw new InvalidOperationException("A path-traced frame is already pending.");
   return StartTraceJob(frame,width,height,samples,progress,viewmodel,composition,FrameDepth.Display8,false,skipPreflight).Result.Task;
  }
@@ -277,7 +277,7 @@ sealed partial class GpuReplayViewport : Grid
  internal async Task<byte[]> CapturePathTracedMotionBlurAsync(ReplayFrame centerFrame,CompositionSettings centerComposition,IReadOnlyList<(ReplayFrame Frame,CompositionSettings Composition)> subframes,int width,int height,int samplesPerSubframe,CancellationToken cancellation,Action<int>? progress=null,bool skipPreflight=false)
  {
   if(stopped||failed)throw new InvalidOperationException("Path tracing requires a live GPU preview.");
-  if(width is <16 or >3840||height is <16 or >2160||samplesPerSubframe is <1 or >65536||subframes.Count==0)throw new ArgumentOutOfRangeException(nameof(width),"Unsupported path trace settings.");
+  if(!OutputFraming.Fits(width,height)||samplesPerSubframe is <1 or >65536||subframes.Count==0)throw new ArgumentOutOfRangeException(nameof(width),"Unsupported path trace settings.");
   if(traceJob is not null||tracePasses is not null)throw new InvalidOperationException("A path-traced frame is already pending.");
   cancellation.ThrowIfCancellationRequested();
   var job=StartMotionBlurTraceJob(centerFrame,centerComposition,subframes,width,height,samplesPerSubframe,progress,FrameDepth.Display8,false,skipPreflight);
@@ -287,7 +287,7 @@ sealed partial class GpuReplayViewport : Grid
  {
   if(depth==FrameDepth.Display8)throw new ArgumentOutOfRangeException(nameof(depth));
   if(stopped||failed)throw new InvalidOperationException("Path tracing requires a live GPU preview.");
-  if(width is <16 or >3840||height is <16 or >2160||samplesPerSubframe is <1 or >65536||subframes.Count==0)throw new ArgumentOutOfRangeException(nameof(width),"Unsupported path trace settings.");
+  if(!OutputFraming.Fits(width,height)||samplesPerSubframe is <1 or >65536||subframes.Count==0)throw new ArgumentOutOfRangeException(nameof(width),"Unsupported path trace settings.");
   if(traceJob is not null||tracePasses is not null)throw new InvalidOperationException("A path-traced frame is already pending.");
   cancellation.ThrowIfCancellationRequested();
   var job=StartMotionBlurTraceJob(centerFrame,centerComposition,subframes,width,height,samplesPerSubframe,progress,depth,transparentSky,skipPreflight);
@@ -320,12 +320,12 @@ sealed partial class GpuReplayViewport : Grid
  {
   if(depth==FrameDepth.Display8)throw new ArgumentOutOfRangeException(nameof(depth),"8-bit frames use CaptureExportFrameAsync.");
   if(!profileGpuViewmodel||stopped||failed)throw new InvalidOperationException("GPU export requires a live GPU preview with MVM_PROFILE_GPU_VIEWMODEL=1.");
-  if(width is <16 or >4096||height is <16 or >2160)throw new ArgumentOutOfRangeException(nameof(width),"Unsupported export dimensions.");
+  if(!OutputFraming.Fits(width,height))throw new ArgumentOutOfRangeException(nameof(width),"Unsupported export dimensions.");
   cancellation.ThrowIfCancellationRequested();
   if(PathTraceExports)
   {
    var traceSamples=samplesOverride??ExportSamples;
-   if(width>3840||traceSamples is <1 or >65536)throw new ArgumentOutOfRangeException(nameof(width),"Unsupported path trace settings.");if(traceJob is not null||tracePasses is not null)throw new InvalidOperationException("A path-traced frame is already pending.");
+   if(traceSamples is <1 or >65536)throw new ArgumentOutOfRangeException(nameof(width),"Unsupported path trace settings.");if(traceJob is not null||tracePasses is not null)throw new InvalidOperationException("A path-traced frame is already pending.");
    var job=StartTraceJob(frame,width,height,traceSamples,sampleProgress,includeFirstPersonOverlay??!authoredCamera,composition,depth,transparentSky,skipPreflight);
    try{return await job.DeepResult!.Task.WaitAsync(cancellation);}catch(OperationCanceledException){if(ReferenceEquals(traceJob,job))CancelTrace();throw;}
   }
@@ -347,7 +347,7 @@ sealed partial class GpuReplayViewport : Grid
  internal async Task<byte[]> CaptureExportFrameAsync(ReplayFrame frame,int width,int height,CancellationToken cancellation,bool? includeFirstPersonOverlay=null,Action<int>? sampleProgress=null,CompositionSettings? composition=null,int? samplesOverride=null,bool skipPreflight=false)
  {
   if(!profileGpuViewmodel||stopped||failed)throw new InvalidOperationException("GPU viewmodel export requires a live GPU preview with MVM_PROFILE_GPU_VIEWMODEL=1.");
-  if(width is <320 or >4096||height is <240 or >2160)throw new ArgumentOutOfRangeException(nameof(width),"Unsupported export dimensions.");
+  if(width<OutputFraming.MinWidth||height<OutputFraming.MinHeight||!OutputFraming.Fits(width,height))throw new ArgumentOutOfRangeException(nameof(width),"Unsupported export dimensions.");
   cancellation.ThrowIfCancellationRequested();
   if(PathTraceExports){var traced=CapturePathTracedFrameAsync(frame,width,height,samplesOverride??ExportSamples,sampleProgress,includeFirstPersonOverlay??!authoredCamera,composition,skipPreflight);try{return await traced.WaitAsync(cancellation);}catch(OperationCanceledException){if(ReferenceEquals(traceJob?.Result.Task,traced))CancelTrace();throw;}}
   return await CaptureRasterFrameAsync(frame,width,height,cancellation,includeFirstPersonOverlay,composition);

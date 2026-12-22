@@ -18,7 +18,7 @@ sealed partial class StudioWindow
   var selected=selection;if(selected is null){var dialog=new PhotographicStillDialog(this);if(dialog.ShowDialog()!=true||dialog.Selected is not { } accepted)return Reject("No render selected.");selected=accepted;}
   try
   {
-   var frame=FrameAt(time);if(tab==0&&frame.ActorView is null)frame=frame with{FirstPersonWeapon=false,PovCharacterGuid=-1,Pov=PovKind.None};
+   var frame=FrameAt(time);if(tab==0&&frame.ActorView is null)frame=frame with{FirstPersonWeapon=false,PovCharacterGuid=-1,Pov=PovKind.None};frame=OutputFraming.Reframe(frame,selected.Width,selected.Height);
    var snapshot=project.Copy();Capture(snapshot);
    var request=new PhotographicRequest(selected,snapshot,frame,RenderSettings.CompositionAt(time),tab==0&&frame.ActorView is null,selected.OpenFolder??RenderSettings.OpenFolderWhenDone,replay.ReplaySha256,gpu.SourceScene.SourceSha256,RenderMovementLog(time),ScreenMedia.ProjectFolder);
    return await (PhotographicAttemptTask=RunPhotographicRequestAsync(request,project));

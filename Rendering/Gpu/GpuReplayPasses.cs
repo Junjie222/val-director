@@ -43,7 +43,7 @@ sealed partial class GpuReplayViewport
  async Task<PassFrame> CapturePassesCoreAsync(ReplayFrame frame,int width,int height,RenderPassSettings settings,CancellationToken cancellation,bool? includeFirstPersonOverlay,Action<int>? sampleProgress,CompositionSettings? composition)
  {
   if(!profileGpuViewmodel||stopped||failed)throw new InvalidOperationException("Render passes need a live GPU preview with MVM_PROFILE_GPU_VIEWMODEL=1.");
-  if(width is <320 or >4096||height is <240 or >2160)throw new ArgumentOutOfRangeException(nameof(width),"Unsupported export dimensions.");
+  if(width<OutputFraming.MinWidth||height<OutputFraming.MinHeight||!OutputFraming.Fits(width,height))throw new ArgumentOutOfRangeException(nameof(width),"Unsupported export dimensions.");
   settings.Validate();cancellation.ThrowIfCancellationRequested();var look=(composition??RenderSettings.CompositionAt(frame.TimeMs)) with{};look.Validate();var firstPerson=includeFirstPersonOverlay??!authoredCamera;
   if(PathTraceExports)return await CaptureTracedPassesAsync(frame,width,height,ExportSamples,settings,look,firstPerson,sampleProgress,cancellation);
   if(requestedExport is not null||requestedPasses is not null)throw new InvalidOperationException("A GPU export frame is already pending.");
@@ -149,7 +149,7 @@ sealed partial class GpuReplayViewport
  internal bool TracePassesBusy=>tracePasses is not null;internal bool TracePassAovsActive=>renderer.TracePassAovs;internal long TracePassAovBytes=>renderer.TracePassAovBytes;internal int TraceSharedWorldMaterialParts=>renderer.TraceSharedWorldMaterialParts;
  async Task<PassFrame> CaptureTracedPassesAsync(ReplayFrame frame,int width,int height,int samples,RenderPassSettings settings,CompositionSettings composition,bool firstPerson,Action<int>? progress,CancellationToken cancellation)
  {
-  if(width is <16 or >3840||height is <16 or >2160||samples is <1 or >65536)throw new ArgumentOutOfRangeException(nameof(width),"Unsupported path trace settings.");
+  if(!OutputFraming.Fits(width,height)||samples is <1 or >65536)throw new ArgumentOutOfRangeException(nameof(width),"Unsupported path trace settings.");
   if(traceJob is not null||tracePasses is not null)throw new InvalidOperationException("A path-traced frame is already pending.");
   StopViewportTrace();SetReplayFrame(frame);if(failed)throw new InvalidOperationException("GPU replay pose sampling failed before tracing.");
   var model=firstPerson&&Environment.GetEnvironmentVariable("MVM_RENDER_NO_VIEWMODEL")!="1"?viewmodelVisual.Content:null;

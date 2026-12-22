@@ -139,7 +139,9 @@ sealed partial class StudioWindow
 
  SceneObject? SelectedActor=>RenderSettings.Composition.Objects?.FirstOrDefault(o=>o.Id==project.SelectedActorId&&!o.Hidden&&o.Kind=="actor");
  ReplayFrame ShotFrame(long t,CameraPose camera,CameraShot? shot)=>ShotFrame(t,camera,shot,out _);
- ReplayFrame ShotFrame(long t,CameraPose camera,CameraShot? shot,out PovFeel.Components? feelResult)
+ // Frames leave these functions in the output's shape (OutputFraming); cameras come in with their 16:9 field of view.
+ ReplayFrame ShotFrame(long t,CameraPose camera,CameraShot? shot,out PovFeel.Components? feelResult)=>OutputFraming.ToOutput(ShotFrameWide(t,camera,shot,out feelResult));
+ ReplayFrame ShotFrameWide(long t,CameraPose camera,CameraShot? shot,out PovFeel.Components? feelResult)
  {
   feelResult=null;
   var world=WithWorldSkins(clip.SeekWorld(match,t)) with{Camera=camera};
@@ -191,14 +193,14 @@ sealed partial class StudioWindow
   var t=(long)Math.Clamp(Math.Round(exactMs),0,match.DurationMs);
   var camera=ShotPoseExact(shotEditor,shot,exactMs,fallback);
   var world=WithWorldSkins(clip.SeekWorld(match,t)) with{Camera=camera,ExactTimeMs=exactMs};
-  if(shot.PovActorId is not { } id)return world;
+  if(shot.PovActorId is not { } id)return OutputFraming.ToOutput(world);
   var actor=sceneKeys.Animation.Sample(RenderSettings.Composition,exactMs).Objects?.FirstOrDefault(o=>o.Id==id&&!o.Hidden&&o.Actor is not null);
-  return actor is null?world:PresentActor(SceneActors.View(world,actor,sceneKeys.Animation,camera),out _);
+  return OutputFraming.ToOutput(actor is null?world:PresentActor(SceneActors.View(world,actor,sceneKeys.Animation,camera),out _));
  }
 
  ReplayFrame PovFrameExact(int who,double exactMs)
  {
-  if(ActorPovAtExact(exactMs) is { } actor)return PresentActor(actor,out _);
+  if(ActorPovAtExact(exactMs) is { } actor)return OutputFraming.ToOutput(PresentActor(actor,out _));
   var t=(long)Math.Clamp(Math.Round(exactMs),0,match.DurationMs);
   var frame=PovFrame(who,t);
   var f0=(long)Math.Clamp(Math.Floor(exactMs),0,match.DurationMs);

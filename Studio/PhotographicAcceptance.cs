@@ -32,7 +32,7 @@ static class PhotographicAcceptance
   // starts in free-camera mode; copying a project alone does not select its saved authored view.
   var key=shot.Keys.Single(k=>k.TimeMs==timeMs);var camera=new CameraPose(key.X,key.Y,key.Z,key.Yaw,key.Pitch,key.Roll,key.Fov);
   window.SelectTab(0);window.SeekTo(timeMs);window.SetFreePoseForChecks(camera);
-  if(window.Current?.Camera!=camera)throw new InvalidDataException("Acceptance camera differs from the captured project key.");
+  if(window.Current?.Camera!=OutputFraming.ToOutput(camera))throw new InvalidDataException("Acceptance camera differs from the captured project key.");
   var stages=new List<PhotographicStage>();var cancelAtRender=false;var cancellationObserved=false;
   window.PhotographicStageObserved=stage=>{stages.Add(stage);if(cancelAtRender&&stage.Stage=="rendering"){cancelAtRender=false;cancellationObserved=true;window.ProgressOverlay.RequestCancel();}};
   async Task<PhotographicOutcome> Await(Task<PhotographicOutcome> task)

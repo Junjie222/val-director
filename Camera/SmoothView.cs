@@ -139,7 +139,7 @@ internal sealed class SmoothView
   return sum/(b-a);
  }
  // Per-axis soft limits: 60% of the horizontal and vertical half fields of view at 16:9 (about 31 and 21 degrees at the native 103-degree lens).
- internal static (double Yaw,double Pitch) DeviationLimitsDeg(double fov){var h=Math.Clamp(fov,1,175)*Math.PI/360;return(.6*h*180/Math.PI,.6*Math.Atan(Math.Tan(h)*9/16)*180/Math.PI);}
+ internal static (double Yaw,double Pitch) DeviationLimitsDeg(double fov){var h=Math.Clamp(fov,1,175)*Math.PI/360;return(.6*Math.Min(h,OutputFraming.Fov(fov,OutputFraming.Scale)*Math.PI/360)*180/Math.PI,.6*Math.Atan(Math.Tan(h)*9/16)*180/Math.PI);}
  static double Soft(double x,double limit)=>limit*Math.Tanh(x/limit);
  // Roll (degrees, + = lean right) from native velocity: the speed along the view's horizontal right (cos yaw, -sin yaw), full tilt at run speed.
  internal static double TiltRoll(double tiltDeg,double vx,double vy,double yawDeg){var yaw=yawDeg*Math.PI/180;var side=vx*Math.Cos(yaw)-vy*Math.Sin(yaw);return Math.Clamp(tiltDeg,-MaxTiltDeg,MaxTiltDeg)*Math.Clamp(side/RunSpeedCmS,-1,1);}
