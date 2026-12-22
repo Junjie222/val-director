@@ -100,12 +100,14 @@ else
 $receipt.dependencies=[ordered]@{path='dependencies';sha256=Sha (Join-Path $bundle 'dependencies.json')}
 
 # The programs look for a runtime in ../../dotnet first (Build-MapTools.ps1 -SelfContained puts one there), then for the installed one.
-$common=@('-c','Release','--disable-build-servers','-m:1','--nologo','-v:minimal','-p:UseSharedCompilation=false','-p:DebugType=None','-p:DebugSymbols=false',"-p:MvmBundle=$bundle",'-p:AppHostDotNetSearch=AppRelative%3BGlobal','-p:AppHostRelativeDotNet=../../dotnet')+$sources
+# Only publish writes that into the program, and it reads the list of places from the environment: on the command line the ';' would end the value.
+$env:AppHostDotNetSearch='AppRelative;Global';$env:AppHostRelativeDotNet='../../dotnet'
+$common=@('-c','Release','--disable-build-servers','-m:1','--nologo','-v:minimal','-p:UseSharedCompilation=false','-p:DebugType=None','-p:DebugSymbols=false',"-p:MvmBundle=$bundle")+$sources
 foreach($project in 'mapkit/AgentAssetExport','mapkit/MapCensus','mapkit/MapBuiltData','mapkit/MapEnv','mapkit/SceneCheck','mapkit/TexTool','mapkit/AtlasCheck','agentkit/CharacterAssetExport','animkit/AnimationAssetExport','mappings/Mappings')
 {
  $name=Split-Path $project -Leaf;if($Only -and $Only -notcontains $name){continue}
  $folder=Join-Path $tools $(if($name -eq 'Mappings'){'mappings'}else{$project});$target=Join-Path $out "exporters/$name"
- Run "Build $name" 'dotnet' (@('build',(Join-Path $folder "$name.csproj"),'-o',$target)+$common)
+ Run "Build $name" 'dotnet' (@('publish',(Join-Path $folder "$name.csproj"),'-o',$target)+$common)
  # Only the Windows x64 native files are used.
  $runtimes=Join-Path $target 'runtimes';if(Test-Path $runtimes){Get-ChildItem -LiteralPath $runtimes -Directory|Where-Object{$_.Name -ne 'win-x64'}|Remove-Item -Recurse -Force}
  $receipt.exporters+=[ordered]@{name=$name;sources=@(Sources $folder);files=@(Get-ChildItem -LiteralPath $target -Recurse -File|Sort-Object FullName|ForEach-Object{[ordered]@{path=$_.FullName.Substring($target.Length+1).Replace('\','/');bytes=$_.Length;sha256=Sha $_.FullName}})}

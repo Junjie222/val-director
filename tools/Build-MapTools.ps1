@@ -79,6 +79,21 @@ $manifest=[ordered]@{schema='mvm-map-preparation-tools-1';version=$toolVersion;p
   export='tools/AgentAssetExport/AgentAssetExport.exe';guard='scripts/mapkit/run-locked.ps1';census='tools/MapCensus/MapCensus.exe';builtdata='tools/MapBuiltData/MapBuiltData.exe';environment='tools/MapEnv/MapEnv.exe';scene_check='tools/SceneCheck/SceneCheck.exe';texture='tools/TexTool/TexTool.exe';atlas_check='tools/AtlasCheck/AtlasCheck.exe'}
  dependency_root='dependencies';renderer_root='tools/AtlasCheck';self_contained=[bool]$SelfContained;supported_inputs=$rows;files=$files}
 [IO.File]::WriteAllText((Join-Path $staging 'preparation-tools.json'),($manifest|ConvertTo-Json -Depth 8),(New-Object Text.UTF8Encoding $false))
+if($SelfContained)
+{
+ # Every tool must start on the runtime in this folder, not on one that happens to be installed here.
+ $trace="$staging.trace";$env:COREHOST_TRACE='1';$env:COREHOST_TRACEFILE=$trace
+ try
+ {
+  foreach($name in 'AgentAssetExport','MapCensus','MapBuiltData','MapEnv','SceneCheck','TexTool','AtlasCheck','Mappings')
+  {
+   if(Test-Path -LiteralPath $trace){Remove-Item -LiteralPath $trace}
+   $null=Start-Process -FilePath (Join-Path $staging "tools/$name/$name.exe") -WindowStyle Hidden -Wait -PassThru
+   if(![IO.File]::ReadAllText($trace).Contains('Resolved fxr ['+(Join-Path $staging 'dotnet').Replace('/','\'))){throw "$name does not use the runtime in this folder."}
+  }
+ }
+ finally{Remove-Item Env:COREHOST_TRACE,Env:COREHOST_TRACEFILE;if(Test-Path -LiteralPath $trace){Remove-Item -LiteralPath $trace}}
+}
 Move-Item -LiteralPath $staging -Destination $out
 $size=($files|ForEach-Object{$_.bytes}|Measure-Object -Sum).Sum
 Write-Host "Map tools version $toolVersion`: $($files.Count) files, $([math]::Round($size/1MB,1)) MB in $out"
