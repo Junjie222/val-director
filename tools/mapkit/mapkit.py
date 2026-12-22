@@ -36,7 +36,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mk_common import MAP_CENSUS, log, long_path, map_identity, progress, read_json, run_native, write_json  # noqa: E402
+from mk_common import MAP_CENSUS, Stopped, log, long_path, map_identity, progress, read_json, run_native, write_json  # noqa: E402
 
 
 def census(out, map_path):
@@ -226,4 +226,8 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except Stopped as stop:
+        print(stop, file=sys.stderr, flush=True)
+        sys.exit(75)  # not a failure: the same command goes on later

@@ -2,8 +2,10 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
+from mk_common import Stopped, run_locked
 from mk_export import export, index_exports
 
 
@@ -72,7 +74,7 @@ class ExportRecoveryTests(unittest.TestCase):
             if len(calls) == 1:
                 args[1].mkdir()
                 (args[1] / 'partial.bin').write_bytes(b'x')
-                return 97, ['GUARD: available physical RAM floor', 'exit=97']
+                raise Stopped('The PC has too little free memory.')
             self.receipt(args[1], True)
             return 0, []
 
@@ -80,6 +82,25 @@ class ExportRecoveryTests(unittest.TestCase):
             self.assertTrue(export(self.root))
         self.assertEqual(len(calls), 2)
         self.assertTrue((self.root / 'export' / f'{self.first}.incomplete-1' / 'partial.bin').exists())
+
+    def test_a_lasting_shortage_or_a_busy_pc_stops_the_run_without_a_failure(self):
+        self.plan(self.first, self.package)
+        for reason, tries in (('The PC has too little free memory.', 4), ('Another map tool or a render is still working on this PC.', 1)):
+            with self.subTest(reason=reason), patch('mk_export.run_native', side_effect=Stopped(reason)) as native:
+                with self.assertRaisesRegex(Stopped, reason):
+                    export(self.root)
+                self.assertEqual(native.call_count, tries)
+
+    def test_what_the_guard_says_decides_between_stopped_and_failed(self):
+        def said(code, reason):
+            with patch('mk_common.valorant_running', return_value=False), patch('mk_common.subprocess.run', return_value=SimpleNamespace(stdout=f'GUARD: {reason}\nexit={code}\n', stderr='')):
+                return run_locked(__file__, [])
+        for code, reason, told in ((97, 'available physical RAM floor', 'free memory'), (98, 'available physical RAM below 1.0GiB start threshold', 'free memory'),
+                                   (98, 'TIMEOUT waiting for offline/GPU mutex', 'still working'), (97, 'VALORANT game started', 'Close the game'),
+                                   (98, 'REFUSED: free disk space below 3 GiB', 'free space')):
+            with self.subTest(reason=reason), self.assertRaisesRegex(Stopped, told):
+                said(code, reason)
+        self.assertEqual(said(97, 'own process RSS limit')[0], 97)
 
     def test_failure_stops_before_another_planned_job(self):
         self.plan(self.first, self.package)

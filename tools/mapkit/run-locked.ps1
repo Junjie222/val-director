@@ -25,14 +25,16 @@ $mutex=New-Object System.Threading.Mutex($false,'Global\MVM-Dolly-Pass-GPU')
 $held=$false; $proc=$null; $reason=$null; $low=$null; $peak=0; $minAvailable=[long]::MaxValue; $code=98; $started=Get-Date
 try {
   # Other programs often need memory for a moment only. Wait for it instead of losing the work done before this job.
-  $wait=if($env:MVM_RAM_WAIT_SECONDS){[int]$env:MVM_RAM_WAIT_SECONDS}else{900};$waited=Get-Date
+  $wait=if($env:MVM_WAIT_SECONDS){[int]$env:MVM_WAIT_SECONDS}else{900};$waited=Get-Date
   while([MemStatus]::Available() -lt 1073741824 -and ((Get-Date)-$waited).TotalSeconds -lt $wait -and -not (GameRunning)){Start-Sleep -Seconds 5}
   if([MemStatus]::Available() -lt 1073741824){throw 'available physical RAM below 1.0GiB start threshold'}
   if($drive.AvailableFreeSpace -lt $diskFloor){throw "REFUSED: free disk space below $([math]::Round($diskFloor/1GB,1)) GiB"}
   if(GameRunning) { throw 'REFUSED: VALORANT game running' }
-  try {$held=$mutex.WaitOne([TimeSpan]::FromMinutes(2))} catch [System.Threading.AbandonedMutexException] {$held=$true}
-  if(-not $held) { throw 'TIMEOUT waiting for offline/GPU mutex' }
+  # A render or another map tool may hold it for minutes.
+  $waited=Get-Date
+  do {try {$held=$mutex.WaitOne([TimeSpan]::FromSeconds(5))} catch [System.Threading.AbandonedMutexException] {$held=$true}} while(-not $held -and ((Get-Date)-$waited).TotalSeconds -lt $wait -and -not (GameRunning))
   if(GameRunning) { throw 'REFUSED: VALORANT game started while waiting' }
+  if(-not $held) { throw 'TIMEOUT waiting for offline/GPU mutex' }
   $quoted=($Arguments | ForEach-Object { QuoteArgument $_ }) -join ' '
   $started=Get-Date
   $proc=Start-Process -FilePath $Exe -ArgumentList $quoted -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr
