@@ -106,11 +106,7 @@ sealed class MapPreparationWindow : Window
   using var stop = new CancellationTokenSource(); cancellation = stop; inputs.IsEnabled = false; prepare.IsEnabled = false; cancelLabel.Text = "Cancel"; copy.IsEnabled = false;
   try
   {
-   var service = new MapPreparationService(new()
-   {
-    AppRoot = AppContext.BaseDirectory, ResourceGate = HostResources, RunningGate = RunningResources, GameRunning = GameRunning,
-    ValidateInventoryAsync = ValidateInventoryAsync, InventoryChanged = () => { ReplayPacks.RediscoverInventory(); AutomaticReplayImport.PollInstalledPacks(() => true); }
-   });
+   var service = new MapPreparationService(Options());
    var updates = new Progress<MapPreparationProgress>(update => { status.Text = update.Message; detail.Text = update.DetailsDirectory is { } directory ? "Files: " + directory : ""; });
    // All file hashing and process waiting are off the loader's UI thread.
    var result = await Task.Run(() => service.RunAsync(selection, ((IProgress<MapPreparationProgress>)updates).Report, stop.Token));
@@ -125,6 +121,11 @@ sealed class MapPreparationWindow : Window
    if (closeAfterCancel) Close();
   }
  }
+ internal static MapPreparationOptions Options(bool graphicsCheck = true) => new()
+ {
+  AppRoot = AppContext.BaseDirectory, ResourceGate = HostResources, RunningGate = RunningResources(), GameRunning = GameRunning, GraphicsCheck = graphicsCheck,
+  ValidateInventoryAsync = ValidateInventoryAsync, InventoryChanged = () => { ReplayPacks.RediscoverInventory(); AutomaticReplayImport.PollInstalledPacks(() => true); }
+ };
  void ClosingWindow(object? sender, CancelEventArgs args)
  {
   if (cancellation is null) return;
@@ -146,9 +147,17 @@ sealed class MapPreparationWindow : Window
   if (new DriveInfo(Path.GetPathRoot(PreparationStorage.ResolveRoot(AppContext.BaseDirectory))!).AvailableFreeSpace < 15L * 1024 * 1024 * 1024) return new(false, "Building a map needs at least 15 GB of free disk space.");
   return new(true);
  }
- // Free memory moves up and down during hours of work. The tools wait for memory themselves; only a render or a nearly full PC ends the run.
- static MapPreparationGate RunningResources() => AutomaticReplayImport.Rendering ? new(false, "A render was started. Prepare the map again when it is finished.") :
-  HostMemory.Read() is not { } memory || memory.Available < 256UL * 1024 * 1024 ? new(false, "The PC ran out of free memory. Close other programs and try again.") : new(true);
+ // Free memory moves up and down during hours of work, and the exporters wait for memory themselves. Only a render, or a PC that stays nearly full, ends the run.
+ static Func<MapPreparationGate> RunningResources()
+ {
+  DateTime? low = null;
+  return () =>
+  {
+   if (AutomaticReplayImport.Rendering) return new(false, "A render was started. Prepare the map again when it is finished.");
+   if (HostMemory.Read() is not { } memory || memory.Available >= 256UL * 1024 * 1024) { low = null; return new(true); }
+   low ??= DateTime.UtcNow; return DateTime.UtcNow - low < TimeSpan.FromMinutes(3) ? new(true) : new(false, "The PC ran out of free memory. Close other programs and try again.");
+  };
+ }
  static bool GameRunning()
  {
   foreach (var name in new[] { "VALORANT", "VALORANT-Win64-Shipping" })

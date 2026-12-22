@@ -8,7 +8,7 @@ namespace ValorantMvm;
 
 static class MapPreparationProcess
 {
- internal static async Task RunAsync(MapPreparationStep step, IReadOnlyDictionary<string, string> environment, string attempt, int index, Action gate, CancellationToken token)
+ internal static async Task RunAsync(MapPreparationStep step, IReadOnlyDictionary<string, string> environment, string attempt, string label, Action gate, CancellationToken token)
  {
   var temp = MapPreparationFiles.Inside(attempt, "tmp");
   var start = new ProcessStartInfo(step.Executable) { WorkingDirectory = attempt, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
@@ -50,8 +50,8 @@ static class MapPreparationProcess
    if (output is not null && errors is not null)
    {
     var stdout = await output.ConfigureAwait(false); var stderr = await errors.ConfigureAwait(false);
-    await File.WriteAllTextAsync(MapPreparationFiles.Inside(attempt, $"stage-{index:00}-stdout.log"), stdout, CancellationToken.None).ConfigureAwait(false);
-    await File.WriteAllTextAsync(MapPreparationFiles.Inside(attempt, $"stage-{index:00}-stderr.log"), stderr, CancellationToken.None).ConfigureAwait(false);
+    await File.WriteAllTextAsync(MapPreparationFiles.Inside(attempt, $"{label}-stdout.log"), stdout, CancellationToken.None).ConfigureAwait(false);
+    await File.WriteAllTextAsync(MapPreparationFiles.Inside(attempt, $"{label}-stderr.log"), stderr, CancellationToken.None).ConfigureAwait(false);
     said = LastLine(stderr) is { Length: > 0 } line ? line : LastLine(stdout);
    }
   }

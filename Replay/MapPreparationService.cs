@@ -21,7 +21,7 @@ sealed class MapPreparationOptions
  internal bool GraphicsCheck { get; init; } = true;
 }
 
-// One explicit preparation at a time. No automatic retries, discovery, downloads, game launch,
+// One explicit preparation at a time. A stopped one goes on where it was at the next start. No automatic retries, downloads, game launch,
 // partial layer publication, or modifications to an open project's active map.
 sealed class MapPreparationService(MapPreparationOptions options)
 {
@@ -29,7 +29,7 @@ sealed class MapPreparationService(MapPreparationOptions options)
  internal async Task<MapPreparationResult> RunAsync(MapPreparationSelection selection, Action<MapPreparationProgress> progress, CancellationToken cancellationToken)
  {
   if (!serial.Wait(0)) return new(false, "Another map preparation is already running. Cancel it or wait for it to finish.", null, null);
-  string? attempt = null; var stage = "Check prerequisites"; var support = "";
+  MapPreparationAttempt? owned = null; string? attempt = null; var stage = "Check prerequisites"; var support = ""; var tested = false;
   using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken); timeout.CancelAfter(options.Timeout);
   var token = timeout.Token;
   try
@@ -43,18 +43,19 @@ sealed class MapPreparationService(MapPreparationOptions options)
    PreparationStorage.ToolOutput(options.AppRoot, workspace, "packs/maps");
    using var bundle = await MapPreparationBundle.OpenAsync(options.AppRoot, selection, token).ConfigureAwait(false);
    if (!options.GraphicsCheck) bundle.Environment.Remove("MVM_ATLAS_CHECK");
-   CheckResources(); token.ThrowIfCancellationRequested();
+   CheckRunning(); token.ThrowIfCancellationRequested();
    var work = PreparationStorage.ToolOutput(options.AppRoot, workspace, ".map-preparation"); PreparationStorage.EnsureDirectory(workspace, work);
-   var ownedAttempt = PreparationStorage.Output(workspace, MapPreparationFiles.Inside(work, Guid.NewGuid().ToString("N")));
-   PreparationStorage.EnsureDirectory(workspace, ownedAttempt); attempt = ownedAttempt;
+   owned = MapPreparationAttempt.Open(workspace, work, new(MapPreparationFiles.LocalPath(selection.InstallRoot), selection.NativePackage, selection.DisplayName, bundle.Version, bundle.ExecutableSha256, bundle.NeedsMappings ? null : bundle.MappingsSha256, options.GraphicsCheck));
+   attempt = owned.Folder; var run = owned.Run; owned.Begin();
    PreparationStorage.EnsureDirectory(workspace, Path.Combine(attempt, "tmp"));
+   if (run > 1) progress(new("checking", stage, "Going on with the run that was stopped.", attempt));
    var index = 0; var count = bundle.NeedsMappings ? 7 : 6;
    if (bundle.NeedsMappings)
    {
     await Step(MapPreparationPlan.Mappings(bundle, attempt)).ConfigureAwait(false);
     await bundle.UseMappingsAsync(MapPreparationPlan.MappingsFile(attempt), token).ConfigureAwait(false);
    }
-   support = bundle.Support;
+   support = bundle.Support; tested = bundle.Tested;
    await File.WriteAllTextAsync(Path.Combine(attempt, "request.json"), JsonSerializer.Serialize(new
    {
     schema = "mvm-map-preparation-request-1", selection.InstallRoot, selection.MappingsFile, selection.NativePackage, selection.DisplayName,
@@ -82,34 +83,37 @@ sealed class MapPreparationService(MapPreparationOptions options)
 
    async Task Step(MapPreparationStep step)
    {
-    CheckRunning(); token.ThrowIfCancellationRequested(); stage = step.Name; index++;
+    stage = step.Name; index++; if (owned!.Finished(step.Name)) return;
+    CheckRunning(); token.ThrowIfCancellationRequested(); MapPreparationAttempt.MoveAside(step.Outputs);
     progress(new("preparing", stage, $"Step {index} of {count}: {stage}." + (support.Length == 0 ? "" : " " + support), attempt));
-    await MapPreparationProcess.RunAsync(step, bundle.Environment, attempt, index, CheckRunning, token).ConfigureAwait(false);
+    await MapPreparationProcess.RunAsync(step, bundle.Environment, attempt, $"stage-{index:00}" + (run > 1 ? "-run-" + run : ""), CheckRunning, token).ConfigureAwait(false);
+    owned.Finish(step.Name);
    }
   }
   catch (OperationCanceledException)
   {
-   var reason = cancellationToken.IsCancellationRequested ? "Map preparation cancelled. Partial outputs and receipts were kept; no partial map was installed." : "Map preparation reached its time limit. Partial outputs and receipts were kept; no partial map was installed.";
+   var reason = cancellationToken.IsCancellationRequested ? "Stopped. No map was added. Prepare the same map again to go on from here." : "This took longer than the time limit. No map was added. Prepare the same map again to go on from here.";
    Receipt("cancelled", reason); return new(false, reason, null, attempt);
   }
+  catch (MapPreparationStopped error) { Receipt("stopped", error.Message); return new(false, error.Message + (attempt is null ? "" : " Prepare the same map again to go on from here."), null, attempt); }
   catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or InvalidOperationException or ArgumentException or KeyNotFoundException or System.ComponentModel.Win32Exception or NotSupportedException or FormatException)
   {
    Receipt("failed", error.Message); return new(false, stage + ": " + error.Message, null, attempt);
   }
-  finally { serial.Release(); }
+  finally { owned?.Dispose(); serial.Release(); }
 
   void CheckRunning() => Check(options.RunningGate ?? options.ResourceGate);
   void CheckResources() => Check(options.ResourceGate);
   void Check(Func<MapPreparationGate> resources)
   {
-   if (options.GameRunning()) throw new InvalidOperationException("VALORANT is running. Close the game before preparing map assets. The game was not stopped or launched.");
-   var gate = resources(); if (!gate.Allowed) throw new InvalidOperationException(gate.Reason);
+   if (options.GameRunning()) throw new MapPreparationStopped("VALORANT is running. Close the game first.");
+   var gate = resources(); if (!gate.Allowed) throw new MapPreparationStopped(gate.Reason);
   }
   void Receipt(string state, string message, string? manifest = null)
   {
    if (attempt is null) return;
    // Writing the final receipt must not hide the original failure. All stage logs remain at their fixed paths.
-   try { File.WriteAllText(PreparationStorage.ToolOutput(options.AppRoot, PreparationStorage.ResolveRoot(options.AppRoot, options.WorkspaceRoot), Path.Combine(attempt, "receipt.json")), JsonSerializer.Serialize(new { schema = "mvm-map-preparation-receipt-1", state, stage, message, support, manifest, finished_utc = DateTime.UtcNow }, new JsonSerializerOptions { WriteIndented = true })); }
+   try { owned?.End(state, stage, message); File.WriteAllText(PreparationStorage.ToolOutput(options.AppRoot, PreparationStorage.ResolveRoot(options.AppRoot, options.WorkspaceRoot), Path.Combine(attempt, "receipt.json")), JsonSerializer.Serialize(new { schema = "mvm-map-preparation-receipt-1", state, stage, message, tested, support, manifest, finished_utc = DateTime.UtcNow }, new JsonSerializerOptions { WriteIndented = true })); }
    catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or NotSupportedException or JsonException or InvalidOperationException) { }
   }
  }

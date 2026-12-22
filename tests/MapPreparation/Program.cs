@@ -82,7 +82,7 @@ var refused=await service.RunAsync(selection,_=>{},CancellationToken.None);
 Check("Running game refuses before any attempt or process",!refused.Completed&&refused.DetailsDirectory is null&&refused.Message.Contains("VALORANT is running"));
 using(var cancelled=new CancellationTokenSource()){
  cancelled.Cancel();var result=await service.RunAsync(selection,_=>{},cancelled.Token);
- Check("Early cancellation does not escape or start a process",!result.Completed&&result.DetailsDirectory is null&&result.Message.Contains("cancelled"));
+ Check("Early cancellation does not escape or start a process",!result.Completed&&result.DetailsDirectory is null&&result.Message.StartsWith("Stopped."));
 }
 Check("Native metadata job only requests the exact PrimaryAsset",MapPreparationPlan.MetadataJob(selection).Contains("ShooterGame/Content/Maps/Rook/Rook_PrimaryAsset.uasset"));
 var publish=typeof(MapPreparationPublication).GetMethod("Publish",System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic);

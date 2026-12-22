@@ -23,6 +23,7 @@ static class FakeTools
    case "mapkit":
     if(Environment.GetEnvironmentVariable("MVM_USMAP") is not { } usmap||!File.ReadAllText(usmap).StartsWith("made from ")||Environment.GetEnvironmentVariable("MVM_PAKS") is null){Console.Error.WriteLine("The run did not pass its mappings on.");return 1;}
     Directory.CreateDirectory(Path.Combine(Value("--out"),"census"));File.WriteAllText(Path.Combine(Value("--out"),"census","census.json"),"{}");File.WriteAllText(Path.Combine(Value("--out"),"atlas-check.txt"),Environment.GetEnvironmentVariable("MVM_ATLAS_CHECK")??"skipped");return 0;
+   case "archive_sample" when File.Exists("fail-here"):Console.Error.WriteLine("A file differs from the signed list.");return 1;
    case "archive_sample" or "compatibility":File.WriteAllText(Value("--output"),"{}");return 0;
    case "package_map":Pack(Value("--out"));return 0;
    default:return 9;
@@ -63,7 +64,21 @@ static class FakeTools
   using(var request=JsonDocument.Parse(File.ReadAllText(Path.Combine(result.DetailsDirectory!,"request.json"))))check("The request keeps the untested mark and the inputs",!request.RootElement.GetProperty("tested").GetBoolean()&&request.RootElement.GetProperty("support").GetString()=="Not tested with this game version."&&request.RootElement.GetProperty("mappings_sha256").GetString()==Hash(Path.Combine(result.DetailsDirectory!,"game.usmap")));
   check("The atlas check gets its tool",File.ReadAllText(Path.Combine(result.DetailsDirectory!,"pass","atlas-check.txt")).EndsWith("atlas_check.exe"));
   var skipped=await Service(graphics:false).RunAsync(selection,_=>{},CancellationToken.None);check("Without the graphics check the atlas tool is not offered",skipped.Completed&&File.ReadAllText(Path.Combine(skipped.DetailsDirectory!,"pass","atlas-check.txt"))=="skipped");
-  var low=0;var stopped=await Service(running:()=>++low<6?new(true):new(false,"Out of memory.")).RunAsync(selection,_=>{},CancellationToken.None);check("The lower limit ends a run under way without adding a map",!stopped.Completed&&stopped.Message.Contains("Out of memory.")&&stopped.ManifestPath is null&&changed==2);
+  // Stopped, then started again: the same folder, only the steps that were not finished.
+  string? stopAt="Step 4 of 7";var full=false;var again=new List<MapPreparationProgress>();
+  MapPreparationProgress Note(MapPreparationProgress p){again.Add(p);if(stopAt is not null&&p.Message.StartsWith(stopAt))full=true;return p;}
+  Task<MapPreparationResult> Start(CancellationToken token=default)=>Service(running:()=>full?new(false,"The PC is full."):new(true)).RunAsync(selection,p=>Note(p),token);
+  var stopped=await Start();check("The lower limit ends a run under way without adding a map",!stopped.Completed&&stopped.Message.StartsWith("The PC is full. Prepare the same map again")&&stopped.ManifestPath is null&&changed==2);
+  using(new FileStream(Path.Combine(stopped.DetailsDirectory!,"in-use"),FileMode.Create,FileAccess.ReadWrite,FileShare.None)){full=false;stopAt="Step 1 of 7";var other=await Start();check("A folder another Director works in is left alone",!other.Completed&&other.DetailsDirectory!=stopped.DetailsDirectory);Directory.Delete(other.DetailsDirectory!,true);}
+  File.Delete(Path.Combine(stopped.DetailsDirectory!,"in-use"));Directory.CreateDirectory(Path.Combine(stopped.DetailsDirectory!,"primary-asset"));full=false;stopAt=null;again.Clear();
+  var other2=await Service().RunAsync(selection with{DisplayName="Another name"},_=>{},CancellationToken.None);check("Another request does not take over the stopped run",other2.Completed&&other2.DetailsDirectory!=stopped.DetailsDirectory);
+  using(var cancel=new CancellationTokenSource()){var service=Service();var cancelled=await service.RunAsync(selection,p=>{if(p.Message.StartsWith("Step 5 of 7"))cancel.Cancel();again.Add(p);},cancel.Token);check("Going on starts at the step that was under way",!cancelled.Completed&&cancelled.DetailsDirectory==stopped.DetailsDirectory&&again.First(p=>p.State=="preparing").Message.StartsWith("Step 4 of 7")&&again.Any(p=>p.Message.StartsWith("Going on"))&&Directory.Exists(Path.Combine(stopped.DetailsDirectory!,"primary-asset.earlier-1")));}
+  File.WriteAllText(Path.Combine(stopped.DetailsDirectory!,"running"),"");again.Clear();var finished=await Start();
+  check("A run that was cut off goes on to the end",finished.Completed&&finished.DetailsDirectory==stopped.DetailsDirectory&&again.First(p=>p.State=="preparing").Message.StartsWith("Step 5 of 7")&&File.Exists(Path.Combine(finished.DetailsDirectory!,"stage-05-run-4-stdout.log"))&&!File.Exists(Path.Combine(finished.DetailsDirectory!,"running")));
+  again.Clear();var next=await Start();check("A finished run is not continued",next.Completed&&next.DetailsDirectory!=finished.DetailsDirectory&&again.First(p=>p.State=="preparing").Message.StartsWith("Step 1 of 7"));
+  stopAt="Step 5 of 7";full=false;stopped=await Start();full=false;stopAt=null;File.WriteAllText(Path.Combine(stopped.DetailsDirectory!,"fail-here"),"");
+  var firstFailure=await Start();var secondFailure=await Start();var fresh=await Start();
+  check("The same failure twice leads to a new folder",firstFailure.Message.Contains("signed list. (exit 1)")&&secondFailure.DetailsDirectory==stopped.DetailsDirectory&&firstFailure.DetailsDirectory==stopped.DetailsDirectory&&fresh.Completed&&fresh.DetailsDirectory!=stopped.DetailsDirectory);
   File.WriteAllText(exe,"unreadable program");var unknown=await Service().RunAsync(selection,_=>{},CancellationToken.None);check("A tool's own message reaches the user",!unknown.Completed&&unknown.Message.StartsWith("Read the game's data layout: The data layout of this game version is unknown. (exit 4)"));
  }
  sealed record GamePaths(string Folder){internal string Executable=>Path.Combine(Folder,"ShooterGame","Binaries","Win64","VALORANT-Win64-Shipping.exe");internal string Paks=>Path.Combine(Folder,"ShooterGame","Content","Paks");}

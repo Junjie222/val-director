@@ -2,7 +2,8 @@ using System.Text.Json;
 
 namespace ValorantMvm;
 
-sealed record MapPreparationStep(string Name, string Executable, IReadOnlyList<string> Arguments, string WorkingDirectory);
+// Outputs: what the step leaves behind when it finishes. mapkit has none here because it goes on by itself where it stopped.
+sealed record MapPreparationStep(string Name, string Executable, IReadOnlyList<string> Arguments, string WorkingDirectory, params string[] Outputs);
 
 static class MapPreparationPlan
 {
@@ -14,7 +15,7 @@ static class MapPreparationPlan
   ("Lotus", "/Game/Maps/Jam/Jam"), ("Pearl", "/Game/Maps/Pitt/Pitt"), ("Split", "/Game/Maps/Bonsai/Bonsai"), ("Sunset", "/Game/Maps/Juliett/Juliett")
  ];
  internal static MapPreparationStep Mappings(MapPreparationBundle bundle, string attempt) =>
-  new("Read the game's data layout", bundle.Tools["mappings"], [bundle.Executable, MappingsFile(attempt), Path.Combine(attempt, "mappings-receipt.json")], attempt);
+  new("Read the game's data layout", bundle.Tools["mappings"], [bundle.Executable, MappingsFile(attempt), Path.Combine(attempt, "mappings-receipt.json")], attempt, MappingsFile(attempt), Path.Combine(attempt, "mappings-receipt.json"));
  internal static string MappingsFile(string attempt) => Path.Combine(attempt, "game.usmap");
  internal static string BuildScanFile(string attempt) => Path.Combine(attempt, "build-scan.json");
  internal static IReadOnlyList<MapPreparationStep> Create(MapPreparationBundle bundle, MapPreparationSelection selection, string attempt)
@@ -23,7 +24,7 @@ static class MapPreparationPlan
   var pass = Path.Combine(attempt, "pass"); var evidence = Path.Combine(attempt, "native-compatibility.json");
   var census = Path.Combine(pass, "census", "census.json"); var provenance = Path.Combine(attempt, "primary-asset", "provenance.json");
   var scan = BuildScanFile(attempt); var archive = Path.Combine(attempt, "archive-receipt.json");
-  MapPreparationStep Python(string stage, string role, params string[] arguments) => new(stage, bundle.Python, ["-B", "-E", "-s", bundle.Tools[role], .. arguments], attempt);
+  MapPreparationStep Python(string stage, string role, string? output, params string[] arguments) => new(stage, bundle.Python, ["-B", "-E", "-s", bundle.Tools[role], .. arguments], attempt, output is null ? [] : [output]);
   // PowerShell's -File cannot receive a native string[] correctly. Single-quote every value
   // and escape embedded quotes; no user text is evaluated as PowerShell syntax.
   static string Quote(string value) => "'" + value.Replace("'", "''", StringComparison.Ordinal) + "'";
@@ -32,12 +33,12 @@ static class MapPreparationPlan
   return
   [
    // First, because every later file is recorded against the installed game version it names.
-   Python("Read the installed game version", "build_scan", "--executable", bundle.Executable, "--output", scan),
-   Python("Build geometry, lighting, environment, sky and materials", "mapkit", "run", "--map", selection.NativePackage, "--out", pass, "--display-name", selection.DisplayName),
-   new("Read the map's own record", Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe"), ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", command], attempt),
-   Python("Check the game files against their signed list", "archive_sample", "--install-root", selection.InstallRoot, "--census", census, "--provenance", provenance, "--build-scan", scan, "--output", archive),
-   Python("Record which game version the map belongs to", "compatibility", "--provenance", provenance, "--census", census, "--scene-manifest", Path.Combine(pass, "scene", "scene-manifest.json"), "--build-scan", scan, "--archive-receipt", archive, "--output", evidence),
-   Python("Pack the map", "package_map", "--pass-dir", pass, "--name", selection.DisplayName, "--output-root", attempt, "--out", PackDirectory(attempt), "--compatibility-evidence", evidence)
+   Python("Read the installed game version", "build_scan", scan, "--executable", bundle.Executable, "--output", scan),
+   Python("Build geometry, lighting, environment, sky and materials", "mapkit", null, "run", "--map", selection.NativePackage, "--out", pass, "--display-name", selection.DisplayName),
+   new("Read the map's own record", Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe"), ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", command], attempt, Path.Combine(attempt, "primary-asset")),
+   Python("Check the game files against their signed list", "archive_sample", archive, "--install-root", selection.InstallRoot, "--census", census, "--provenance", provenance, "--build-scan", scan, "--output", archive),
+   Python("Record which game version the map belongs to", "compatibility", evidence, "--provenance", provenance, "--census", census, "--scene-manifest", Path.Combine(pass, "scene", "scene-manifest.json"), "--build-scan", scan, "--archive-receipt", archive, "--output", evidence),
+   Python("Pack the map", "package_map", PackDirectory(attempt), "--pass-dir", pass, "--name", selection.DisplayName, "--output-root", attempt, "--out", PackDirectory(attempt), "--compatibility-evidence", evidence)
   ];
  }
  internal static string PackDirectory(string attempt) => Path.Combine(attempt, "packs", "maps", "candidate");

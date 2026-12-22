@@ -7,6 +7,7 @@ public partial class App : Application
  protected override async void OnStartup(StartupEventArgs e)
  {
   base.OnStartup(e);LaunchDefaults.Apply(e.Args);
+  if(e.Args.FirstOrDefault()=="--prepare-map"){ShutdownMode=ShutdownMode.OnExplicitShutdown;Shutdown(await Task.Run(()=>MapPreparationCommand.RunAsync(e.Args)));return;}
   if(e.Args.Length is 5 or 8&&e.Args[0]=="--export-photographic-scene")
   {
    ShutdownMode=ShutdownMode.OnExplicitShutdown;try
