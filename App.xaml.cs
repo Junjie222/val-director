@@ -4,6 +4,7 @@ using System.Windows.Media.Imaging;
 namespace ValorantMvm;
 public partial class App : Application
 {
+ static App()=>LinkPaths.ResolveAppFolder();
  protected override async void OnStartup(StartupEventArgs e)
  {
   base.OnStartup(e);LaunchDefaults.Apply(e.Args);

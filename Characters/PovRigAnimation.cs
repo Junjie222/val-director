@@ -415,7 +415,7 @@ internal sealed class PovRigAnimation
    }
    var bank=new List<Clip>();
    sourceMeleeBanks.Add(rawKey,bank);recentSourceMelees.AddLast(rawKey);
-   var meleeRoot=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"Valorant-Source","melee");
+   var meleeRoot=Path.Combine(LinkPaths.Documents,"Valorant-Source","melee");
    var povDir=Path.Combine(meleeRoot,"source-pov",rawKey);
    var povManifestPath=Path.Combine(povDir,"pov-manifest.json");
    var povBinPath=Path.Combine(povDir,"pov-animations.bin");
@@ -508,7 +508,7 @@ internal sealed class PovRigAnimation
    sourceMeleesLoaded=true;
    try
    {
-    var docs=Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+    var docs=LinkPaths.Documents;
     if(string.IsNullOrWhiteSpace(docs))return;
     var meleeRoot=Path.GetFullPath(Path.Combine(docs,"Valorant-Source","melee"));
     var cosDir=Path.Combine(meleeRoot,"source-cosmetics");

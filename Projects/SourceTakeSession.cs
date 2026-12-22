@@ -53,7 +53,7 @@ static class SourceTakeSession
  }
 
  // The map library Strafe Studio and this app share.
- internal static string SharedMapFolder {get;set;}=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"Valorant-Source","maps");
+ internal static string SharedMapFolder {get;set;}=Path.Combine(LinkPaths.Documents,"Valorant-Source","maps");
  internal static MapPack? ReadPack(string manifest)
  {
   try{return File.Exists(manifest)?ReplayPacks.ReadMap(manifest):null;}
@@ -76,7 +76,7 @@ static class SourceTakeSession
   bool Matches(MapPack map)=>!map.Placeholder&&map.Codename==binding.MapCode&&map.SceneSha256==binding.SceneSha256&&File.Exists(map.ScenePath);
   MapPack? ReadCandidate(string manifest)=>ReadPack(manifest) is { } candidate&&Matches(candidate)?candidate:null;
   // Check the installed Source library on ordinary Director launches as well as launches from Source.
-  var documents=Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+  var documents=LinkPaths.Documents;
   var local=Path.Combine(SharedMapFolder,binding.MapCode,"map-manifest.json");
   if(ReadCandidate(local) is { } installed)return installed;
   // Source also reads Director packs from local checkouts in Documents. This hint allows a
@@ -87,7 +87,7 @@ static class SourceTakeSession
   var archive=Path.Combine(SharedMapFolder,".previous");
   if(Directory.Exists(archive))
    foreach(var previous in new DirectoryInfo(archive).EnumerateDirectories(binding.MapCode+"-*"))
-    if((previous.Attributes&FileAttributes.ReparsePoint)==0&&previous.Name[(binding.MapCode.Length+1)..].All(char.IsAsciiDigit)&&
+    if(!LinkPaths.IsLink(previous.FullName)&&previous.Name[(binding.MapCode.Length+1)..].All(char.IsAsciiDigit)&&
        ReadCandidate(Path.Combine(previous.FullName,"map-manifest.json")) is { } older)return older;
   return ReplayPacks.Maps.FirstOrDefault(Matches)
     ??throw new InvalidDataException($"The recorded {binding.MapCode} scene ({binding.SceneSha256[..12]}) is missing. Restore its matching map pack.");

@@ -23,8 +23,8 @@ public sealed partial class ProjectSession
   EnsurePlainProject();var relative=Document.Scene?.RelativePath??throw new InvalidDataException("No imported scene.");
   if(string.IsNullOrWhiteSpace(relative)||Path.IsPathRooted(relative))throw new InvalidDataException("Scene path must be relative.");var full=Path.GetFullPath(Path.Combine(Root,relative));
   if(!full.StartsWith(Root+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)||!full.EndsWith(".glb",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Scene path escapes the project or has unsupported format.");
-  if(File.Exists(full)&&(File.GetAttributes(full)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Linked scene files are refused.");
-  for(var directory=Path.GetDirectoryName(full);directory is not null&&directory.StartsWith(Root,StringComparison.OrdinalIgnoreCase);directory=Path.GetDirectoryName(directory))if(Directory.Exists(directory)&&(File.GetAttributes(directory)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Linked scene directories are refused.");return full;
+  if(LinkPaths.IsLink(full))throw new InvalidDataException("Linked scene files are refused.");
+  for(var directory=Path.GetDirectoryName(full);directory is not null&&directory.StartsWith(Root,StringComparison.OrdinalIgnoreCase);directory=Path.GetDirectoryName(directory))if(LinkPaths.IsLink(directory))throw new InvalidDataException("Linked scene directories are refused.");return full;
  }
  public async Task ImportSceneAsync(string source,double scale)
  {

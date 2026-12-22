@@ -100,9 +100,9 @@ public sealed partial class ProjectSession
   var full=Path.GetFullPath(Path.Combine(Root,relative));
   if(!full.StartsWith(Root+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Media path escapes the project.");
   if(!full.EndsWith(".vrf",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Expected replay media.");
-  if(File.Exists(full)&&(File.GetAttributes(full)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Linked media files are not supported.");
+  if(LinkPaths.IsLink(full))throw new InvalidDataException("Linked media files are not supported.");
   for(var directory=Path.GetDirectoryName(full);directory is not null&&directory.StartsWith(Root,StringComparison.OrdinalIgnoreCase);directory=Path.GetDirectoryName(directory))
-   if(Directory.Exists(directory)&&(File.GetAttributes(directory)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Linked media directories are not supported.");
+   if(LinkPaths.IsLink(directory))throw new InvalidDataException("Linked media directories are not supported.");
   return full;
  }
  static void ValidateMetadata(DemoMetadata metadata)
@@ -148,8 +148,8 @@ public sealed partial class ProjectSession
  public void SelectShot(string? id){if(id is not null&&!Document.Camera.Shots.Any(s=>s.Id==id))throw new InvalidDataException("Unknown shot.");if(Document.Camera.SelectedShotId!=id){Document.Camera.SelectedShotId=id;Dirty=true;}}
  void EnsurePlainProject()
  {
-  for(string? directory=Root;directory is not null;directory=Path.GetDirectoryName(directory))if(Directory.Exists(directory)&&(File.GetAttributes(directory)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Linked project directories are not supported.");
-  foreach(var file in new[]{ManifestPath,ManifestPath+".lock"})if(File.Exists(file)&&(File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Linked project files are not supported.");
+  for(string? directory=Root;directory is not null;directory=Path.GetDirectoryName(directory))if(LinkPaths.IsLink(directory))throw new InvalidDataException("Linked project directories are not supported.");
+  foreach(var file in new[]{ManifestPath,ManifestPath+".lock"})if(LinkPaths.IsLink(file))throw new InvalidDataException("Linked project files are not supported.");
  }
  FileStream AcquireWriterLock(){EnsurePlainProject();if(expectedHash is not null&&!Directory.Exists(Root))throw new DirectoryNotFoundException("Project folder was moved or removed. Open the project from its current folder; the old location cannot be recreated silently.");Directory.CreateDirectory(Root);return new FileStream(ManifestPath+".lock",FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);}
  void VerifyExpected()

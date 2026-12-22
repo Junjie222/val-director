@@ -232,7 +232,7 @@ sealed class NativeAudioPreviewCoordinator:IDisposable
  }
  static void RefuseLinks(string path)
  {
-  for(var current=Path.GetFullPath(path);!string.IsNullOrEmpty(current);current=Path.GetDirectoryName(current)!)if((File.Exists(current)||Directory.Exists(current))&&(File.GetAttributes(current)&FileAttributes.ReparsePoint)!=0)throw new IOException("Native audio cache paths may not follow links.");
+  for(var current=Path.GetFullPath(path);!string.IsNullOrEmpty(current);current=Path.GetDirectoryName(current)!)if(LinkPaths.IsLink(current))throw new IOException("Native audio cache paths may not follow links.");
  }
  void TryRemoveDirectory(){try{RefuseLinks(CacheDirectory);Directory.Delete(CacheDirectory,false);}catch(IOException){}catch(UnauthorizedAccessException){}}
  void Verify(){dispatcher.VerifyAccess();ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed)!=0,this);}

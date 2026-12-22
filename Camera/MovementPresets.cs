@@ -50,8 +50,8 @@ internal static class MovementPresets
  static string PathFor(string name){if(LookPresets.NameProblem(name) is { } problem)throw new InvalidDataException(problem);return Path.Combine(Folder,name+".json");}
  static void RefuseLinks(string path)
  {
-  for(var d=new DirectoryInfo(Path.GetDirectoryName(path)!);d is not null;d=d.Parent)if(d.Exists&&d.Attributes.HasFlag(FileAttributes.ReparsePoint))throw new InvalidDataException("Presets are not read or written through a linked folder: "+d.FullName);
-  if(File.Exists(path)&&File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))throw new InvalidDataException("A preset file is a link: "+path);
+  for(var d=new DirectoryInfo(Path.GetDirectoryName(path)!);d is not null;d=d.Parent)if(LinkPaths.IsLink(d.FullName))throw new InvalidDataException("Presets are not read or written through a linked folder: "+d.FullName);
+  if(LinkPaths.IsLink(path))throw new InvalidDataException("A preset file is a link: "+path);
  }
  static void WriteAtomic(string path,byte[] bytes,bool overwrite)
  {

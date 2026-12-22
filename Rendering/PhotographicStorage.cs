@@ -19,7 +19,7 @@ sealed class PhotographicStorage : IDisposable
  internal static string ResolveRoot(Func<string,string?>? environment=null,string? localApplicationData=null)
  {
   var configured=(environment??Environment.GetEnvironmentVariable)("MVM_PHOTOGRAPHIC_WORK");
-  var path=string.IsNullOrWhiteSpace(configured)?Path.Combine(localApplicationData??Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"VALORANT Movie Maker","photographic-work"):configured;
+  var path=string.IsNullOrWhiteSpace(configured)?Path.Combine(localApplicationData??LinkPaths.Local,"VALORANT Movie Maker","photographic-work"):configured;
   if(!Path.IsPathFullyQualified(path))throw new ArgumentException("The photographic work folder must be an absolute path.");
   return Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
  }
@@ -37,7 +37,7 @@ sealed class PhotographicStorage : IDisposable
  internal sealed record CleanupResult(int Deleted,int Skipped,IReadOnlyList<string> Errors);
  internal sealed record Marker(string Schema,string Id,string Owner,string Session,string State,DateTimeOffset CreatedUtc,string? Receipt);
  string SessionPath(string value)=>Path.Combine(root,".mvm-photographic-session-"+Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)))+".lock");
- static bool IsLink(string path)=>(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0;
+ static bool IsLink(string path)=>LinkPaths.IsLink(path);
  static void EnsureNoLinks(string path)
  {
   for(string? at=Path.GetFullPath(path);at is not null;at=Path.GetDirectoryName(at))

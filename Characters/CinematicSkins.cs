@@ -141,7 +141,7 @@ static class CinematicSkinCatalog
    ("7ae00386ab8d5b8c01f1","Tactical Knife"),("e5b60d43e432a568ddf0","RGX 11z Pro Firefly"),
    ("781a4e183cc70cf4f24b","Black.Market Butterfly Knife"),("1d7c8108816d69088d5c","Recon Balisong"),
    ("7cfbf6bc016c0a026b3b","Champions 2022 Butterfly Knife"),("d216b7ea39fc16683fcc","Reaver Karambit")};
-  var root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"Valorant-Source","melee");
+  var root=Path.Combine(LinkPaths.Documents,"Valorant-Source","melee");
   var path=Path.Combine(root,"source-cosmetics","cosmetic-manifest.json");
   try
   {

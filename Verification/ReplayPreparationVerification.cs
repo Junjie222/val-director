@@ -17,7 +17,7 @@ static class ReplayPreparationPaths
   string? current = Path.GetFullPath(path);
   while (!string.IsNullOrEmpty(current))
   {
-   if ((File.Exists(current) || Directory.Exists(current)) && (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0) throw new IOException("Preparation paths cannot use reparse points");
+   if (LinkPaths.IsLink(current)) throw new IOException("Preparation paths cannot use reparse points");
    current = Path.GetDirectoryName(current);
   }
  }

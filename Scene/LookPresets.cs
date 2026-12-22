@@ -24,7 +24,7 @@ static class LookPresets
  {
   if(Environment.GetEnvironmentVariable("MVM_PRESETS_DIR") is {Length:>0} custom)return Path.GetFullPath(custom);
   if(NativePlacement.Offscreen)return Path.Combine(Path.GetTempPath(),"VALORANT-MVM-checks","presets-"+Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
-  return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"VALORANT Movie Maker","presets");
+  return Path.Combine(LinkPaths.Local,"VALORANT Movie Maker","presets");
  }
  internal static readonly string[] SceneFields=[nameof(CompositionSettings.Blood),nameof(CompositionSettings.BloodAmount),nameof(CompositionSettings.BloodHoldS),..CompositionSettings.BloodLookFields,nameof(CompositionSettings.LightningCue),nameof(CompositionSettings.ColourWave),nameof(CompositionSettings.ColourWaveMode),nameof(CompositionSettings.ColourWaveRest),nameof(CompositionSettings.ColourWaveSpeed),nameof(CompositionSettings.ColourWaveReachM),nameof(CompositionSettings.ColourWaveSoftnessM),nameof(CompositionSettings.ColourWaveHoldS),nameof(CompositionSettings.ColourWaveGlow),nameof(CompositionSettings.Flowers),nameof(CompositionSettings.FlowerSpecies),nameof(CompositionSettings.FlowerReachM),nameof(CompositionSettings.FlowerGrowSpeed),nameof(CompositionSettings.FlowerDensity),nameof(CompositionSettings.FlowerSize),nameof(CompositionSettings.FlowerHoldS),nameof(CompositionSettings.FlowerClimbWalls),nameof(CompositionSettings.FlowerSeed),nameof(CompositionSettings.CustomLighting),nameof(CompositionSettings.SunAzimuth),nameof(CompositionSettings.SunElevation),nameof(CompositionSettings.SunIntensity),nameof(CompositionSettings.SkyIntensity),nameof(CompositionSettings.SunWarmth),nameof(CompositionSettings.SunAngularSize),
   nameof(CompositionSettings.CustomFog),nameof(CompositionSettings.FogEnabled),nameof(CompositionSettings.FogDensity),nameof(CompositionSettings.FogHeightCm),nameof(CompositionSettings.FogHeightFalloff),nameof(CompositionSettings.FogStartCm),nameof(CompositionSettings.FogRed),nameof(CompositionSettings.FogGreen),nameof(CompositionSettings.FogBlue),
@@ -48,8 +48,8 @@ static class LookPresets
  static string PathFor(PresetKind kind,string name){var problem=NameProblem(name);if(problem is not null)throw new InvalidDataException(problem);return Path.Combine(KindFolder(kind),name+".json");}
  static void RefuseLinks(string path)
  {
-  for(var d=new DirectoryInfo(Path.GetDirectoryName(path)!);d is not null;d=d.Parent)if(d.Exists&&d.Attributes.HasFlag(FileAttributes.ReparsePoint))throw new InvalidDataException("Presets are not read or written through a linked folder: "+d.FullName);
-  if(File.Exists(path)&&File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))throw new InvalidDataException("A preset file is a link: "+path);
+  for(var d=new DirectoryInfo(Path.GetDirectoryName(path)!);d is not null;d=d.Parent)if(LinkPaths.IsLink(d.FullName))throw new InvalidDataException("Presets are not read or written through a linked folder: "+d.FullName);
+  if(LinkPaths.IsLink(path))throw new InvalidDataException("A preset file is a link: "+path);
  }
  static void WriteAtomic(string path,byte[] bytes,bool overwrite)
  {

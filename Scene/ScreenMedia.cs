@@ -21,11 +21,11 @@ static class ScreenMedia
  internal static string? ProjectFolder{get=>Volatile.Read(ref projectFolder);set=>Volatile.Write(ref projectFolder,value is null?null:Path.GetFullPath(value));}
  // Extracted media audio for renders; per user, outside the project.
  static string? cacheFolder;
- internal static string CacheFolder{get=>cacheFolder??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"VALORANT Movie Maker","screen-cache");set=>cacheFolder=Path.GetFullPath(value);}
+ internal static string CacheFolder{get=>cacheFolder??Path.Combine(LinkPaths.Local,"VALORANT Movie Maker","screen-cache");set=>cacheFolder=Path.GetFullPath(value);}
  // Raised (on a worker thread) when a background preview decode finished, so the viewport can redraw.
  internal static event Action? FrameDecoded;
  internal static string Kind(string path)=>ScreenSettings.ImageExtensions.Contains(Path.GetExtension(path).ToLowerInvariant())?"image":ScreenSettings.VideoExtensions.Contains(Path.GetExtension(path).ToLowerInvariant())?"video":throw new InvalidDataException("Choose an MP4, MOV, WebM, MKV video or a PNG/JPG image.");
- static bool Linked(string path){for(var d=new DirectoryInfo(path);d is not null;d=d.Parent)if(d.Exists&&(d.Attributes&FileAttributes.ReparsePoint)!=0)return true;return false;}
+ static bool Linked(string path)=>LinkPaths.HasLink(path);
  // Copies a file into <folder>/<sub>/<sha256><ext>; returns the relative path and hash. Never overwrites, never mutates the original.
  internal static (string Relative,string Sha256) Import(string source,string folder,string sub,string[] extensions)
  {
@@ -47,7 +47,7 @@ static class ScreenMedia
   folder??=ProjectFolder;if(folder is null||relative is null||sha is null)return null;
   if(Path.IsPathRooted(relative)||relative.Contains("..",StringComparison.Ordinal)||relative.Contains('\\'))return null;
   var path=Path.GetFullPath(Path.Combine(folder,relative.Replace('/',Path.DirectorySeparatorChar)));if(!path.StartsWith(Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))return null;
-  try{if(!File.Exists(path)||Linked(Path.GetDirectoryName(path)!)||(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)return null;return CineProjectStore.HashFile(path)==sha?path:null;}catch(IOException){return null;}catch(UnauthorizedAccessException){return null;}
+  try{if(!File.Exists(path)||Linked(Path.GetDirectoryName(path)!)||LinkPaths.IsLink(path))return null;return CineProjectStore.HashFile(path)==sha?path:null;}catch(IOException){return null;}catch(UnauthorizedAccessException){return null;}
  }
  // Copies the media and models a project uses into another folder (Save project as…); files already there are reused.
  internal static int CarryTo(IEnumerable<SceneObject>? objects,string from,string to)

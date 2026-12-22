@@ -152,7 +152,7 @@ static class Keybinds
   AppDomain.CurrentDomain.ProcessExit+=(s,e)=>{try{if(Directory.Exists(created))Directory.Delete(created,true);}catch(Exception error) when (error is IOException or UnauthorizedAccessException){}};
   return created;
  }
- public static string UserFolder=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"VALORANT Movie Maker");
+ public static string UserFolder=>Path.Combine(LinkPaths.Local,"VALORANT Movie Maker");
  public static string FilePath=>Path.Combine(StorageFolder,"keybinds.json");
  static void Ensure(){if(!loaded)Load();}
  public static double FlySpeedCmS{get{Ensure();return flySpeed;}set{Ensure();flySpeed=ClampSpeed(value);Changed?.Invoke();}}

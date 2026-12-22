@@ -69,7 +69,7 @@ static class RenderSettings
  public static RenderPassSettings Passes {get;set;}=new();
  public static VideoFrameRate FrameRate=>VideoFrameRate.Parse(CustomFrameRate??Fps.ToString(System.Globalization.CultureInfo.InvariantCulture));
  public static bool OpenFolderWhenDone {get;set;}=!NativePlacement.Offscreen;
- public static readonly string DefaultOutputFolder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"VALORANT Movie Maker","Renders");
+ public static readonly string DefaultOutputFolder=Path.Combine(LinkPaths.Documents,"VALORANT Movie Maker","Renders");
  public static string OutputFolder {get;set;}=DefaultOutputFolder;
  static int Initial()
  {

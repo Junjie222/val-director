@@ -32,7 +32,7 @@ static class CharacterSurfaceLibrary
   // Keep carrier resolution within ordinary local directories, as the native asset readers do. File hardlinks are allowed.
   for(string? at=file;at is not null;at=Path.GetDirectoryName(at))
   {
-   if((File.GetAttributes(at)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Character surface carrier cannot use redirected paths.");if(at.Equals(root,StringComparison.OrdinalIgnoreCase))break;
+   if(LinkPaths.IsLink(at))throw new InvalidDataException("Character surface carrier cannot use redirected paths.");if(at.Equals(root,StringComparison.OrdinalIgnoreCase))break;
   }
   if(Sha(file)!=Hash(pin,"sha256"))throw new InvalidDataException("Character surface carrier is missing or changed.");
   var supplemental=CharacterMaterials.Read(file);if(supplemental.Count==0)throw new InvalidDataException("Character surface carrier has no supported surfaces.");

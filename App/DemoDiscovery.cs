@@ -5,7 +5,7 @@ namespace ValorantMvm;
 sealed class DemoDiscovery(string folder,Func<string,DemoInfo> inspect,TimeSpan interval,Func<long>? revision=null,
  Func<string,string,DemoInfo>? inspectKnownSha=null) : IDisposable
 {
- internal static string DefaultFolder=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"VALORANT","Saved","Demos");
+ internal static string DefaultFolder=>Path.Combine(LinkPaths.Local,"VALORANT","Saved","Demos");
  internal sealed record Snapshot(IReadOnlyList<DemoInfo> Demos,string Status);
  readonly record struct Stamp(long Length,long Modified,long Created);
  sealed record Entry(Stamp Stamp,DemoInfo Info,DateTime RetryAfter);

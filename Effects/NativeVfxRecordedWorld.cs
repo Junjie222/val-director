@@ -111,9 +111,9 @@ internal static partial class NativeVfxScene
   {
    var root=ReplayPreparationPaths.Inside(RecordedWorldLocalPath(assetRoot),"recorded-vfx");
    if(!Directory.Exists(root))return [];
-   var options=new EnumerationOptions{AttributesToSkip=FileAttributes.System|FileAttributes.ReparsePoint};
+   var options=new EnumerationOptions{AttributesToSkip=FileAttributes.System};
    return Directory.EnumerateDirectories(root,"*",options)
-    .Where(path=>AutomaticReplayInventory.IsFullReplayBuild(Path.GetFileName(path)))
+    .Where(path=>AutomaticReplayInventory.IsFullReplayBuild(Path.GetFileName(path))&&!LinkPaths.IsLink(path))
     .Select(path=>ReplayPreparationPaths.Inside(path,"selection.json")).Order(StringComparer.OrdinalIgnoreCase).ToArray();
   }
   catch(Exception error)when(RecordedAssetFailure(error)){return [];}

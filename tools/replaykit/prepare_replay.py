@@ -76,8 +76,10 @@ def no_redirects(path):
             attributes = part.lstat()
         except FileNotFoundError:
             continue
-        need(not part.is_symlink() and not getattr(attributes, 'st_file_attributes', 0) &
-             stat.FILE_ATTRIBUTE_REPARSE_POINT, 'preparation paths cannot use reparse/redirect points')
+        # OneDrive folders carry the reparse attribute too, but stay where they are.
+        need(not part.is_symlink() and getattr(attributes, 'st_reparse_tag', 0) not in
+             (stat.IO_REPARSE_TAG_SYMLINK, stat.IO_REPARSE_TAG_MOUNT_POINT),
+             'preparation paths cannot use reparse/redirect points')
     return path
 
 
@@ -175,10 +177,10 @@ def validate_native_compatibility(manifest, base, package, code, replay_build=No
     for part in relative.parts:
         evidence_path /= part
         try:
-            attributes = getattr(evidence_path.lstat(), 'st_file_attributes', 0)
+            evidence_path.lstat()
         except OSError as error:
             raise ValueError('native compatibility evidence path is missing') from error
-        need(not evidence_path.is_symlink() and not evidence_path.is_junction() and not attributes & 0x400,
+        need(not evidence_path.is_symlink() and not evidence_path.is_junction(),
              'native compatibility evidence path contains a reparse point')
     need(evidence_path.resolve().is_relative_to(base) and evidence_path.is_file(),
          'native compatibility evidence file is missing or outside its map pack')

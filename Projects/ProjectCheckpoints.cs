@@ -39,7 +39,7 @@ internal sealed class ProjectCheckpoints
  sealed record Envelope(string Format,string Id,string Generation,CheckpointIdentity Identity,CheckpointCapture Capture,string Sha256);
  internal ProjectCheckpoints(string? root=null,CheckpointIdentity? identity=null,Func<CheckpointIdentity,bool?>? alive=null)
  {
-  InjectedRoot=root is not null;Root=Path.TrimEndingDirectorySeparator(Path.GetFullPath(root??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"VALORANT Movie Maker","Checkpoints")));
+  InjectedRoot=root is not null;Root=Path.TrimEndingDirectorySeparator(Path.GetFullPath(root??Path.Combine(LinkPaths.Local,"VALORANT Movie Maker","Checkpoints")));
   this.identity=identity??CheckpointIdentity.Current;this.alive=alive??IsAlive;
  }
  // Preview override is explicit; offscreen application paths never discover, clean or write anything.
@@ -53,7 +53,7 @@ internal sealed class ProjectCheckpoints
  internal static void SafePath(string path)
  {
   for(var item=new DirectoryInfo(Path.GetFullPath(path));item is not null;item=item.Parent)
-   if((Directory.Exists(item.FullName)||File.Exists(item.FullName))&&(File.GetAttributes(item.FullName)&FileAttributes.ReparsePoint)!=0)
+   if(LinkPaths.IsLink(item.FullName))
     throw new IOException("Linked checkpoint or recovery paths are not supported: "+item.FullName);
  }
  static void ValidateCapture(CheckpointCapture capture)

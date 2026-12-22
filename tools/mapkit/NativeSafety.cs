@@ -11,7 +11,7 @@ internal static class NativeSafety
  static bool NoLinks(string path)
  {
   for(var p=Path.GetFullPath(path);p is not null;p=Path.GetDirectoryName(p))
-   if((Directory.Exists(p)||File.Exists(p))&&(File.GetAttributes(p)&FileAttributes.ReparsePoint)!=0) return false;
+   if((Directory.Exists(p)||File.Exists(p))&&(File.GetAttributes(p)&FileAttributes.ReparsePoint)!=0&&(Directory.Exists(p)?(FileSystemInfo)new DirectoryInfo(p):new FileInfo(p)).LinkTarget is not null) return false;
   return true;
  }
  internal static bool OutputAllowed(string output,string paks,string bundle)

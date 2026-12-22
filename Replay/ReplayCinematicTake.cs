@@ -25,7 +25,7 @@ sealed class ReplayCinematicTake
  public CameraShot Shot=>CameraMath.CopyShot(shot);
  public string PathName=>path;
  public bool IsWholeMatch=>wholeMatch;
- public static string DefaultPath()=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+ public static string DefaultPath()=>Path.Combine(LinkPaths.Documents,
   "VALORANT Movie Maker","Cinematic Takes","Take-"+Guid.NewGuid().ToString("N")+".mvmshot.json");
  static CameraKey Key(long time,CameraPose pose)=>new(){Id=Guid.NewGuid().ToString("D"),TimeMs=time,
   X=pose.X,Y=pose.Y,Z=pose.Z,Yaw=pose.Yaw,Pitch=pose.Pitch,Roll=pose.Roll,Fov=pose.Fov};

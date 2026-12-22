@@ -5,5 +5,6 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors><UseSharedCompilation>false</UseSharedCompilation>
   </PropertyGroup>
   <ItemGroup><Compile Include="../../Characters/CharacterMaterials.cs" Link="CharacterMaterials.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../../App/LinkPaths.cs" Link="LinkPaths.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../../Characters/CharacterSurfaceLibrary.cs" Link="CharacterSurfaceLibrary.cs" Condition="Exists('../../Characters/CharacterSurfaceLibrary.cs')" /></ItemGroup>
 </Project>

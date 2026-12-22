@@ -30,7 +30,7 @@ sealed class RecordedMapProps
 
     static Dictionary<string,string> Resolve(MapPack map, Dictionary<string,string> identities)
     {
-        var external = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+        var external = Path.Combine(LinkPaths.Documents,
             "Valorant-Source","map-props",map.Codename,map.SceneSha256,"props.json");
         var layer = map.Layer("source_props");
         string manifest = layer?.Path ?? external;

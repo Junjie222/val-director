@@ -87,7 +87,7 @@ static class PhotographicRender
 // A selected executable is a per-user preference. Environment overrides always win.
 sealed class PhotographicSettings(string? path=null)
 {
- readonly string file=path??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"VALORANT Movie Maker","setup.json");
+ readonly string file=path??Path.Combine(LinkPaths.Local,"VALORANT Movie Maker","setup.json");
  internal string? LoadBlender()
  {
   try{using var stream=File.OpenRead(file);if(stream.Length>16*1024)return null;using var json=JsonDocument.Parse(stream);return json.RootElement.GetProperty("blender").GetString();}

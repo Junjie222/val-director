@@ -19,8 +19,8 @@ sealed record TakeInfo(string Path,string Name,string MapId,double Seconds,DateT
 static class PlayYourself
 {
  internal const string RequestSchema="director-play-request-1",StatusSchema="director-play-status-1",InstallSchema="director-install-1",PlayerExe="Strafe Studio.exe";
- static string Local=>Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
- internal static string TakesFolder {get;set;}=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"VALORANT Movie Maker","Takes");
+ static string Local=>LinkPaths.Local;
+ internal static string TakesFolder {get;set;}=Path.Combine(LinkPaths.Documents,"VALORANT Movie Maker","Takes");
  internal static string DataFolder {get;set;}=Path.Combine(Local,"Valorant Director");
  internal static string PlayerRegistration {get;set;}=Path.Combine(Local,"Strafe Studio","install.json");
  static string SettingsFile=>Path.Combine(DataFolder,"play.json");

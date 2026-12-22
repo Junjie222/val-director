@@ -8,7 +8,7 @@ static class PreparationStorage
  {
   configured ??= Environment.GetEnvironmentVariable("MVM_WORKSPACE_ROOT");
   var root = LocalPath(string.IsNullOrWhiteSpace(configured)
-   ? Path.Combine(localApplicationData ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VALORANT Movie Maker", "workspace") : configured);
+   ? Path.Combine(localApplicationData ?? LinkPaths.Local, "VALORANT Movie Maker", "workspace") : configured);
   Disjoint(root, appRoot); return root;
  }
  internal static string LocalPath(string path)
@@ -18,7 +18,7 @@ static class PreparationStorage
   var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
   if (string.Equals(full, Path.GetPathRoot(full), StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("A volume root cannot be preparation storage.");
   for (string? current = full; current is not null; current = Path.GetDirectoryName(current))
-   if ((File.Exists(current) || Directory.Exists(current)) && (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0) throw new IOException("Preparation paths cannot use reparse points.");
+   if (LinkPaths.IsLink(current)) throw new IOException("Preparation paths cannot use reparse points.");
   return full;
  }
  internal static bool Contains(string root, string path)

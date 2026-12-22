@@ -13,7 +13,7 @@ static class PhotographicAcceptance
  {
   root=Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));path=Path.GetFullPath(path);
   if(!path.StartsWith(root+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new IOException("Acceptance path must be inside its explicit root: "+path);
-  for(string? at=path;at is not null;at=Path.GetDirectoryName(at))if((Directory.Exists(at)||File.Exists(at))&&(File.GetAttributes(at)&FileAttributes.ReparsePoint)!=0)throw new IOException("Acceptance paths cannot be redirected: "+at);
+  for(string? at=path;at is not null;at=Path.GetDirectoryName(at))if(LinkPaths.IsLink(at))throw new IOException("Acceptance paths cannot be redirected: "+at);
  }
  internal static void Validate(string output)
  {

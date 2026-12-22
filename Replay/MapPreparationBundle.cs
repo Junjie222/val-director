@@ -121,7 +121,7 @@ static class MapPreparationFiles
    throw new InvalidDataException("Map preparation requires explicit local disk paths, without network, device or alternate-stream paths.");
   var full = Path.GetFullPath(path);
   for (string? current = full; current is not null; current = Path.GetDirectoryName(current))
-   if ((File.Exists(current) || Directory.Exists(current)) && (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0) throw new IOException("Map preparation refuses reparse-point paths.");
+   if (LinkPaths.IsLink(current)) throw new IOException("Map preparation refuses reparse-point paths.");
   return full;
  }
  internal static string Inside(string root, string path)

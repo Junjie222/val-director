@@ -301,7 +301,7 @@ sealed partial class NativeReplayAudioSession
  {
   if(string.IsNullOrWhiteSpace(relative)||Path.IsPathRooted(relative)||relative.Any(char.IsControl))throw Bad("Native audio path must be relative to its bank.");var full=Path.GetFullPath(Path.Combine(root,relative));var prefix=Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar;
   if(!full.StartsWith(prefix,StringComparison.OrdinalIgnoreCase))throw Bad("Native audio path escapes its bank.");
-  for(var at=full;at.Length>=prefix.Length;at=Path.GetDirectoryName(at)!){if(File.Exists(at)||Directory.Exists(at))if((File.GetAttributes(at)&FileAttributes.ReparsePoint)!=0)throw Bad("Native audio paths may not follow links outside the immutable bank.");}
+  for(var at=full;at.Length>=prefix.Length;at=Path.GetDirectoryName(at)!){if(LinkPaths.IsLink(at))throw Bad("Native audio paths may not follow links outside the immutable bank.");}
   return full;
  }
  static byte[] ReadPinned(string root,string relative,string pin,int max,CancellationToken token){var bytes=ReadBytes(Inside(root,relative),max,token);if(Hash(bytes)!=Pin(pin))throw Bad("Native audio file pin changed: "+relative);return bytes;}

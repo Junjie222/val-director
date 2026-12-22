@@ -24,7 +24,7 @@ sealed record CrashNotice(string ReportPath,DateTimeOffset TimeUtc,string Summar
 // MVM_CRASH_REPORTS_OFF=1 installs nothing.
 static class CrashReporter
 {
- public static string DefaultLogsFolder=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"VALORANT Movie Maker","logs");
+ public static string DefaultLogsFolder=>Path.Combine(LinkPaths.Local,"VALORANT Movie Maker","logs");
  public const int KeepReports=20,MaxUnobservedReports=3;
  internal static string LogsFolder {get{lock(gate)return logs??DefaultLogsFolder;}set{lock(gate)logs=value;}}
  internal static bool? EnvironmentOffForChecks;

@@ -37,11 +37,11 @@ if (!workspace.Exists || workspace.Parent is null ||
 {
     Console.Error.WriteLine("Output must stay inside the explicit preparation root."); return 2;
 }
-// Reject reparse points in the entire output ancestry, including the root.
+// Reject links (not OneDrive folders, which carry the same attribute) in the entire output ancestry, including the root.
 // GetFullPath alone is lexical and cannot establish an owned write boundary.
 for (var ancestor = new DirectoryInfo(output); ancestor is not null; ancestor = ancestor.Parent)
 {
-    if (ancestor.Exists && (ancestor.Attributes & FileAttributes.ReparsePoint) != 0)
+    if (ancestor.Exists && (ancestor.Attributes & FileAttributes.ReparsePoint) != 0 && ancestor.LinkTarget is not null)
     {
         Console.Error.WriteLine("Output ancestors must not be junctions or symbolic links."); return 2;
     }

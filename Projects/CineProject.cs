@@ -134,8 +134,8 @@ sealed class CineProjectStore(string projectsFolder,string recentFile)
  public const long MaxTimeMs=86_400_000;
  public string ProjectsFolder {get;}=Path.GetFullPath(projectsFolder);
  public string RecentFile {get;}=Path.GetFullPath(recentFile);
- public static string DefaultProjectsFolder=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"VALORANT Movie Maker","Projects");
- public static string DefaultRecentFile=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"VALORANT Movie Maker","recent-projects.json");
+ public static string DefaultProjectsFolder=>Path.Combine(LinkPaths.Documents,"VALORANT Movie Maker","Projects");
+ public static string DefaultRecentFile=>Path.Combine(LinkPaths.Local,"VALORANT Movie Maker","recent-projects.json");
  public static CineProjectStore Default=>new(DefaultProjectsFolder,DefaultRecentFile);
  internal static readonly JsonSerializerOptions Options=new(){WriteIndented=true,UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow,AllowDuplicateProperties=false};
  public static string ThumbnailPath(string projectPath)=>projectPath+".png";
@@ -271,7 +271,7 @@ sealed class CineProjectStore(string projectsFolder,string recentFile)
   if(string.IsNullOrWhiteSpace(path)||path.Any(char.IsControl))throw new InvalidDataException("Choose a .mvmcine project file.");
   path=Path.GetFullPath(path);
   if(!path.EndsWith(Extension,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Choose a .mvmcine project file.");
-  if(File.Exists(path)&&(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Linked project files are not supported.");
+  if(LinkPaths.IsLink(path))throw new InvalidDataException("Linked project files are not supported.");
   return path;
  }
  // Reads and validates without touching the recent list (the loader's preview).
@@ -443,7 +443,7 @@ sealed class CineProjectSession
   var folder=Path.GetDirectoryName(PathName)!;
   if(expectedHash is not null&&!Directory.Exists(folder))throw new DirectoryNotFoundException("The project folder was moved or removed; it is not recreated silently.");
   Directory.CreateDirectory(folder);
-  foreach(var file in new[]{PathName,PathName+".lock"})if(File.Exists(file)&&(File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("Linked project files are not supported.");
+  foreach(var file in new[]{PathName,PathName+".lock"})if(LinkPaths.IsLink(file))throw new InvalidDataException("Linked project files are not supported.");
   using var writerLock=new FileStream(PathName+".lock",FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None,1,FileOptions.DeleteOnClose);
   VerifyExpected();
   var temporary=Path.Combine(folder,"."+Path.GetFileName(PathName)+"."+Guid.NewGuid().ToString("N")+".tmp");

@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><TreatWarningsAsErrors>true</TreatWarningsAsErrors></PropertyGroup>
  <ItemGroup><Compile Include="../../Rendering/PhotographicRender.cs" Link="PhotographicRender.cs" Condition="Exists('../../Rendering/PhotographicRender.cs')" /></ItemGroup>
- <ItemGroup><Compile Include="../../Rendering/PhotographicStorage.cs" Link="PhotographicStorage.cs" /></ItemGroup>
+ <ItemGroup><Compile Include="../../Rendering/PhotographicStorage.cs" Link="PhotographicStorage.cs" /><Compile Include="../../App/LinkPaths.cs" Link="LinkPaths.cs" /></ItemGroup>
 </Project>

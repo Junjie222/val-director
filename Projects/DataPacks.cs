@@ -273,7 +273,7 @@ static class ReplayPacks
  static InstalledStamp[] InstalledManifests(string appRoot)
  {
   var options=new EnumerationOptions{RecurseSubdirectories=true,MaxRecursionDepth=6,IgnoreInaccessible=true,
-   AttributesToSkip=FileAttributes.System|FileAttributes.ReparsePoint,MatchCasing=MatchCasing.CaseInsensitive};
+   AttributesToSkip=FileAttributes.System,MatchCasing=MatchCasing.CaseInsensitive};
   var paths=new HashSet<string>(StringComparer.OrdinalIgnoreCase);var stamps=new List<InstalledStamp>();
   foreach(var root in AssetRoots(appRoot))
   {
@@ -282,7 +282,7 @@ static class ReplayPacks
    try
    {
     foreach(var path in Directory.EnumerateFiles(root,"*-manifest.json",options).Order(StringComparer.OrdinalIgnoreCase))
-     if(Path.GetFileName(path).ToLowerInvariant() is "map-manifest.json" or "replay-manifest.json" or "agents-manifest.json" &&
+     if(Path.GetFileName(path).ToLowerInvariant() is "map-manifest.json" or "replay-manifest.json" or "agents-manifest.json" &&!LinkPaths.HasLink(path,root)&&
         !AutomaticReplayImport.IsCached(path)&&paths.Add(path))stamps.Add(StampInstalledFile(path));
    }
    catch(Exception error)when(error is IOException or UnauthorizedAccessException){/* A pack root may disappear between scans. */}

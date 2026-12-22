@@ -159,13 +159,13 @@ static class AutomaticReplayInventory
  static string[] PackManifests(string appRoot, string name)
  {
   var files = new List<string>();
-  var options = new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 6, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.System | FileAttributes.ReparsePoint };
+  var options = new EnumerationOptions { RecurseSubdirectories = true, MaxRecursionDepth = 6, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.System };
   foreach (var packs in ReplayPacks.AssetRoots(appRoot))
   {
    try
    {
     ReplayPreparationPaths.NoReparse(packs);
-    files.AddRange(Directory.EnumerateFiles(packs, name, options).Order(StringComparer.OrdinalIgnoreCase));
+    files.AddRange(Directory.EnumerateFiles(packs, name, options).Where(path => !LinkPaths.HasLink(path, packs)).Order(StringComparer.OrdinalIgnoreCase));
    }
    catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
    {
