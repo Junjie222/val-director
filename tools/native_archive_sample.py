@@ -22,7 +22,7 @@ from map_compatibility_evidence import (  # noqa: E402
 
 MAX_TOC_BYTES = 128 * MIB
 MAX_TOTAL_TOC_BYTES = 256 * MIB
-DEADLINE_SECONDS = 30
+DEADLINE_SECONDS = 1200  # reads the program three times and every sampled index once
 TOC_MAGIC = b"-==--==--==--==-"
 TOC_HEADER_BYTES = 144
 BLOCK_ENTRY_BYTES = 12

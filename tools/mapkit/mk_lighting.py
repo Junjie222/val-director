@@ -748,7 +748,7 @@ def verify(out, map_path):
     write_json(path, result, overwrite=True)  # the current verdict (like the geometry verify); rerun after any change
     if result['passed'] == result['of']:
         handoff(out, map_path, src, b, vm)
-    log(f'lighting-verify: {result["passed"]}/{result["of"]} passed -> {path}')
+    log(f'lighting-verify: {result["passed"]}/{result["of"]} passed, {len(skipped)} skipped -> {path}')
     for c in checks:
         if not c['passed']:
             log('  FAILED', c['check'], json.dumps(c['detail'])[:300])
