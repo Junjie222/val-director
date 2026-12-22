@@ -44,7 +44,7 @@ import struct
 import subprocess
 from pathlib import Path
 
-from mk_common import HERE, TASK5, game_ref_to_logical, log, map_identity, object_name, read_json, sha256, write_json
+from mk_common import HERE, TASK5, game_ref_to_logical, log, map_identity, object_name, plain_path, read_json, sha256, write_json
 from mk_export import index_exports
 
 TEXTOOL = Path(os.environ.get('MVM_TEXTOOL', str(HERE / 'TexTool' / 'bin' / 'Release' / 'net10.0-windows' / 'TexTool.exe')))
@@ -83,7 +83,7 @@ def textool(command, items, work, tag):
             if p.exists():
                 p.rename(p.with_name(p.name + f'.stale-{int(os.path.getmtime(p))}'))
         job.write_text(text, encoding='utf-8')
-        r = subprocess.run([str(TEXTOOL), command, str(job), str(report)], capture_output=True, text=True)
+        r = subprocess.run([str(TEXTOOL), command, plain_path(job), plain_path(report)], capture_output=True, text=True)
         if not report.exists():
             raise SystemExit(f'TexTool {command} failed: {r.stdout[-1000:]} {r.stderr[-1000:]}')
         doc = read_json(report)

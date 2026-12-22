@@ -24,7 +24,7 @@ from collections import Counter, OrderedDict
 from pathlib import Path
 from types import SimpleNamespace
 
-from mk_common import ENGINE_SHAPE_LIBRARY, HERE, game_ref_to_logical, log, logical, map_identity, object_name, read_json, sha256, write_json
+from mk_common import ENGINE_SHAPE_LIBRARY, HERE, game_ref_to_logical, log, logical, map_identity, object_name, plain_path, read_json, sha256, write_json
 from mk_engine import library_entries
 from mk_export import index_exports
 from mk_glb import Glb, GlbWriter, apply, det3, matmul, png_info, quat_matrix, transpose, ue_to_gltf_node
@@ -175,7 +175,7 @@ def resize_images(jobs, cache_dir):
         lst, rep = cache_dir / f'resize-list-{n}.json', cache_dir / f'resize-report-{n}.json'
         lst.write_text(json.dumps(todo), encoding='utf-8')
         result = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(HERE / 'resize_png.ps1'),
-                                 '-List', str(lst), '-Report', str(rep)], capture_output=True, text=True, timeout=3600)
+                                 '-List', plain_path(lst), '-Report', plain_path(rep)], capture_output=True, text=True, timeout=3600)
         if not rep.exists():
             raise SystemExit('image resize failed: ' + (result.stdout + result.stderr)[-2000:])
         rows = json.loads(rep.read_text(encoding='utf-8-sig'))

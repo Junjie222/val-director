@@ -8,7 +8,7 @@ namespace ValorantMvm;
 
 static class MapPreparationProcess
 {
- internal static async Task RunAsync(MapPreparationStep step, IReadOnlyDictionary<string, string> environment, string attempt, string label, Action gate, CancellationToken token)
+ internal static async Task RunAsync(MapPreparationStep step, IReadOnlyDictionary<string, string> environment, string attempt, string label, Action gate, CancellationToken token, Action<string>? said = null)
  {
   var temp = MapPreparationFiles.Inside(attempt, "tmp");
   var start = new ProcessStartInfo(step.Executable) { WorkingDirectory = attempt, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
@@ -23,13 +23,13 @@ static class MapPreparationProcess
   using var job = MapPreparationJob.Create();
   gate(); token.ThrowIfCancellationRequested();
   if (!process.Start()) throw new IOException("Could not start the pinned map preparation tool.");
-  Task<string>? output = null, errors = null; var code = 0; var said = "";
+  Task<string>? output = null, errors = null; var code = 0; var last = "";
   using var drainStop = new CancellationTokenSource();
   try
   {
    job.Assign(process);
    process.PriorityClass = ProcessPriorityClass.BelowNormal;
-   output = DrainAsync(process.StandardOutput, drainStop.Token); errors = DrainAsync(process.StandardError, drainStop.Token);
+   output = DrainAsync(process.StandardOutput, drainStop.Token, said); errors = DrainAsync(process.StandardError, drainStop.Token);
    var exit = process.WaitForExitAsync(token);
    while (!exit.IsCompleted)
    {
@@ -52,10 +52,10 @@ static class MapPreparationProcess
     var stdout = await output.ConfigureAwait(false); var stderr = await errors.ConfigureAwait(false);
     await File.WriteAllTextAsync(MapPreparationFiles.Inside(attempt, $"{label}-stdout.log"), stdout, CancellationToken.None).ConfigureAwait(false);
     await File.WriteAllTextAsync(MapPreparationFiles.Inside(attempt, $"{label}-stderr.log"), stderr, CancellationToken.None).ConfigureAwait(false);
-    said = LastLine(stderr) is { Length: > 0 } line ? line : LastLine(stdout);
+    last = LastLine(stderr) is { Length: > 0 } line ? line : LastLine(stdout);
    }
   }
-  if (code != 0) throw new InvalidDataException((said.Length > 0 ? said : "The tool stopped without a message.") + $" (exit {code}). No map was added; the logs are kept.");
+  if (code != 0) throw new InvalidDataException((last.Length > 0 ? last : "The tool stopped without a message.") + $" (exit {code}). No map was added; the logs are kept.");
  }
  internal static string LastLine(string text)
  {
@@ -69,10 +69,17 @@ static class MapPreparationProcess
   var system = System.Environment.GetFolderPath(System.Environment.SpecialFolder.System);
   start.Environment["PATH"] = system + ";" + Path.Combine(system, "WindowsPowerShell", "v1.0");
  }
- static async Task<string> DrainAsync(StreamReader reader, CancellationToken token)
+ // A line that starts with this word is for the person waiting.
+ const string Progress = "PROGRESS ";
+ static async Task<string> DrainAsync(StreamReader reader, CancellationToken token, Action<string>? said = null)
  {
-  var text = new StringBuilder(); var buffer = new char[4096];
-  try { while (true) { var count = await reader.ReadAsync(buffer, token).ConfigureAwait(false); if (count == 0) break; text.Append(buffer, 0, count); if (text.Length > 64 * 1024) text.Remove(0, text.Length - 64 * 1024); } }
+  var text = new StringBuilder(); var buffer = new char[4096]; var open = "";
+  void Lines(string part)
+  {
+   var lines = (open + part).Split('\n'); open = lines[^1].Length > 1024 ? "" : lines[^1];
+   if (lines.SkipLast(1).LastOrDefault(l => l.StartsWith(Progress, StringComparison.Ordinal)) is { } line) said!(line[Progress.Length..].Trim() is var told && told.Length > 200 ? told[..200] : told);
+  }
+  try { while (true) { var count = await reader.ReadAsync(buffer, token).ConfigureAwait(false); if (count == 0) break; text.Append(buffer, 0, count); if (said is not null) Lines(new(buffer, 0, count)); if (text.Length > 64 * 1024) text.Remove(0, text.Length - 64 * 1024); } }
   catch (OperationCanceledException) { } catch (IOException) { }
   return text.ToString();
  }

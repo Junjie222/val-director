@@ -17,7 +17,7 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from mk_common import SCENECHECK, log, map_identity, object_name, read_json, sha256, short_level, write_json
+from mk_common import SCENECHECK, log, map_identity, object_name, plain_path, read_json, sha256, short_level, write_json
 from mk_glb import Glb, apply, det3, gltf_node_to_ue, png_info, ue_to_gltf_node
 from mk_assemble import (APP_GLB_BYTES, APP_JSON_BYTES, APP_PIXELS, app_pixels, baked_affine_values, mesh_origin,
                          mesh_placement_matrix, placement_matrix, shear_linear, translation_only)
@@ -281,7 +281,7 @@ def run_scenecheck(glb_path, folder):
     while (folder / f'scenecheck-{glb_path.stem}-r{n}.json').exists():
         n += 1
     report = folder / f'scenecheck-{glb_path.stem}-r{n}.json'
-    result = subprocess.run([str(exe), str(glb_path), str(report)], capture_output=True, text=True, timeout=3600)
+    result = subprocess.run([str(exe), plain_path(glb_path), plain_path(report)], capture_output=True, text=True, timeout=3600)
     if not report.exists():
         raise SystemExit('SceneCheck wrote no report: ' + (result.stdout + result.stderr)[-1500:])
     info = exe.parent / 'BUILD-INFO.json'

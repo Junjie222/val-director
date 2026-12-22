@@ -36,7 +36,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mk_common import MAP_CENSUS, log, map_identity, read_json, run_native, write_json  # noqa: E402
+from mk_common import MAP_CENSUS, log, long_path, map_identity, progress, read_json, run_native, write_json  # noqa: E402
 
 
 def census(out, map_path):
@@ -102,7 +102,7 @@ def main(argv=None):
     ap.add_argument('--against', help='same-products: the published folder under --out to compare the --tag folder with (e.g. env, materials)')
     ap.add_argument('--pack', help='mra-pairing: a map-pack folder whose derived_layers.mra must equal the mixed bindings found here')
     args = ap.parse_args(argv)
-    out = Path(args.out)
+    out = long_path(args.out)
     if args.stage in ('verify', 'compare', 'sample', 'clean-cache', 'assemble', 'export', 'engine-shapes', 'lighting', 'builtdata', 'lightmaps',
                       'volume', 'lighting-verify', 'lighting-compare', 'env', 'envdump', 'environment', 'env-verify', 'env-compare', 'backdrop', 'look', 'materials',
                       'materials-verify', 'materials-compare', 'mra-pairing', 'same-products') and not args.map:
@@ -122,6 +122,7 @@ def main(argv=None):
     from mk_plan import plan
     from mk_export import export
     if args.stage in ('census', 'run'):
+        progress('Listing what the map is made of')
         census(out, args.map)
     if args.stage in ('plan', 'run'):
         plan(out, args.map)
@@ -132,14 +133,17 @@ def main(argv=None):
         if not export(out, args.only, args.max_jobs) and args.stage == 'run':
             raise SystemExit('export incomplete; rerun the same command to resume')
     if args.stage in ('assemble', 'run'):
+        progress('Putting the map together')
         from mk_assemble import assemble
         assemble(out, args.map, args.texture_cap, args.display_name, args.engine_shapes, args.sky_dome_owner)
     if args.stage in ('verify', 'run'):
+        progress('Checking the geometry')
         from mk_verify import verify
         require_verified(verify(out, args.map, read_json(args.probe_census) if args.probe_census else None, args.binding_census,
                                 far_vistas=args.far_vistas), 'geometry')
     if args.stage in ('builtdata', 'lightmaps', 'volume', 'lighting-verify', 'lighting', 'run'):
         import mk_lighting
+        progress('Building the baked light')
         if args.stage in ('builtdata', 'lighting', 'run'):
             mk_lighting.builtdata(out, args.map)
         if args.stage in ('lightmaps', 'lighting', 'run'):
@@ -147,10 +151,12 @@ def main(argv=None):
         if args.stage in ('volume', 'lighting', 'run'):
             mk_lighting.volume(out, args.map)
         if args.stage in ('lighting-verify', 'lighting', 'run'):
+            progress('Checking the baked light')
             require_verified(mk_lighting.verify(out, args.map), 'lighting')
     env_tag = args.tag if args.tag and args.stage in ('env', 'environment', 'env-verify', 'env-compare') else 'env'
     if args.stage in ('env', 'envdump', 'environment', 'env-verify', 'run'):
         import mk_env
+        progress('Building sun, sky and fog')
         if args.stage in ('env', 'envdump', 'run'):
             mk_env.envdump(out, args.map)
         if args.stage in ('env', 'environment', 'run'):
@@ -172,6 +178,7 @@ def main(argv=None):
     if args.stage in ('look', 'materials', 'materials-verify', 'run'):
         import mk_materials
         tag = args.tag or 'materials'
+        progress('Building the materials')
         if args.stage in ('look', 'materials', 'run'):
             mk_materials.materials(out, args.map, args.scene, tag=tag)
         if args.stage in ('look', 'materials-verify', 'run'):

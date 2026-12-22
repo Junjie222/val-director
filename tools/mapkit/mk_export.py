@@ -6,7 +6,7 @@ import json
 import time
 from pathlib import Path
 
-from mk_common import AGENT_EXPORT, log, read_json, run_native, valorant_named_processes, valorant_running, write_json
+from mk_common import AGENT_EXPORT, log, progress, read_json, run_native, valorant_named_processes, valorant_running, write_json
 
 
 def read_provenance(folder):
@@ -38,7 +38,7 @@ def export(out, only=None, max_jobs=None, timeout_minutes=90, refusal_retries=6)
     status_path = out / 'export' / 'export-status.json'
     status = read_json(status_path) if status_path.exists() else {}
     prefix = '-'.join(jobs[0].stem.split('-')[:2]) + '-' if jobs else ''
-    for job in jobs:
+    for number, job in enumerate(jobs, 1):
         folder = target / job.stem
         items = read_json(job)['items']
         prov = read_provenance(folder)
@@ -60,6 +60,7 @@ def export(out, only=None, max_jobs=None, timeout_minutes=90, refusal_retries=6)
                 n += 1
             folder.rename(target / f'{job.stem}.incomplete-{n}')
             log('preserved failed or interrupted output in', f'{job.stem}.incomplete-{n}')
+        progress(f'Exporting part {number} of {len(jobs)}')
         for attempt in range(refusal_retries + 1):
             started = time.time()
             code, lines = run_native(AGENT_EXPORT, [job, folder, folder.parent.resolve()], timeout_minutes)

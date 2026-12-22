@@ -85,8 +85,9 @@ sealed class MapPreparationService(MapPreparationOptions options)
    {
     stage = step.Name; index++; if (owned!.Finished(step.Name)) return;
     CheckRunning(); token.ThrowIfCancellationRequested(); MapPreparationAttempt.MoveAside(step.Outputs);
-    progress(new("preparing", stage, $"Step {index} of {count}: {stage}." + (support.Length == 0 ? "" : " " + support), attempt));
-    await MapPreparationProcess.RunAsync(step, bundle.Environment, attempt, $"stage-{index:00}" + (run > 1 ? "-run-" + run : ""), CheckRunning, token).ConfigureAwait(false);
+    void Show(string text) => progress(new("preparing", step.Name, $"Step {index} of {count}: {text}." + (support.Length == 0 ? "" : " " + support), attempt));
+    Show(stage);
+    await MapPreparationProcess.RunAsync(step, bundle.Environment, attempt, $"stage-{index:00}" + (run > 1 ? "-run-" + run : ""), CheckRunning, token, Show).ConfigureAwait(false);
     owned.Finish(step.Name);
    }
   }

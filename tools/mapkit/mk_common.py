@@ -17,9 +17,20 @@ def configured_path(setting):
     return Path(value) if value and value.strip() else None
 
 
+def long_path(path):
+    """Exported assets keep their game folders and names, which can pass Windows' 259-character limit. This form has no limit."""
+    text = os.path.abspath(path)
+    return Path(text if os.name != 'nt' or text.startswith('\\\\') else '\\\\?\\' + text)
+
+
+def plain_path(value):
+    """The usual form of long_path, for programs that handle long names themselves."""
+    return str(value).removeprefix('\\\\?\\')
+
+
 HERE = Path(__file__).resolve().parent
 WORKSPACE = HERE.parent.parent  # source checkout or extracted package root; no private marker required
-TASK5 = Path(os.environ.get('MVM_TASK5') or WORKSPACE / '.local' / 'mapkit')
+TASK5 = long_path(os.environ.get('MVM_TASK5') or WORKSPACE / '.local' / 'mapkit')
 PAKS = configured_path('MVM_PAKS')
 USMAP = configured_path('MVM_USMAP')
 BUNDLE = Path(os.environ.get('MVM_BUNDLE') or HERE / 'dependencies')
@@ -32,6 +43,11 @@ SCENECHECK = Path(os.environ.get('MVM_SCENECHECK', str(HERE / 'SceneCheck' / 'bi
 
 def log(*parts):
     print(*parts, flush=True)
+
+
+def progress(text):
+    """One line for the person waiting; the Studio shows what follows the word."""
+    log('PROGRESS', text)
 
 
 def sha256(path):
@@ -95,7 +111,7 @@ def run_locked(exe, arguments, timeout_minutes=60):
         raise SystemExit(f'MapKit executable does not exist: {exe}')
     if valorant_running():
         raise SystemExit('VALORANT is running: refusing (run-locked.ps1 would wait/refuse too)')
-    quote = lambda s: "'" + str(s).replace("'", "''") + "'"
+    quote = lambda s: "'" + plain_path(s).replace("'", "''") + "'"
     command = f"& {quote(RUN_LOCKED)} -Exe {quote(exe)} -Arguments @({','.join(quote(a) for a in arguments)}) -TimeoutMinutes {int(timeout_minutes)}"
     result = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command],
                             capture_output=True, text=True, timeout=timeout_minutes * 60 + 1800)  # the guard may wait for memory first

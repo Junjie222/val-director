@@ -22,6 +22,7 @@ static class FakeTools
    case "build_scan":WriteBuildScan(Value("--output"),Hash(Value("--executable")),Build);return 0;
    case "mapkit":
     if(Environment.GetEnvironmentVariable("MVM_USMAP") is not { } usmap||!File.ReadAllText(usmap).StartsWith("made from ")||Environment.GetEnvironmentVariable("MVM_PAKS") is null){Console.Error.WriteLine("The run did not pass its mappings on.");return 1;}
+    Console.WriteLine("other line");Console.WriteLine("PROGRESS Exporting part 2 of 3");
     Directory.CreateDirectory(Path.Combine(Value("--out"),"census"));File.WriteAllText(Path.Combine(Value("--out"),"census","census.json"),"{}");File.WriteAllText(Path.Combine(Value("--out"),"atlas-check.txt"),Environment.GetEnvironmentVariable("MVM_ATLAS_CHECK")??"skipped");return 0;
    case "archive_sample" when File.Exists("fail-here"):Console.Error.WriteLine("A file differs from the signed list.");return 1;
    case "archive_sample" or "compatibility":File.WriteAllText(Value("--output"),"{}");return 0;
@@ -60,6 +61,7 @@ static class FakeTools
   check("A whole run on an unlisted game version adds the map",result.Completed&&File.Exists(result.ManifestPath)&&result.ManifestPath!.StartsWith(Path.Combine(work,"packs","maps","generated-"))&&changed==1&&inventory.SequenceEqual([Map+" "+Build]));
   check("The result says it was not tested",result.Message.Contains("13.10")&&result.Message.Contains("Not tested with this game version."));
   if(!result.Completed)return;
+  check("The long step tells how far it is",seen.Count(p=>p.Message=="Step 3 of 7: Exporting part 2 of 3. Not tested with this game version."&&p.Stage.StartsWith("Build geometry"))==1&&seen.RemoveAll(p=>p.Message.Contains("Exporting part"))==1);
   check("Seven steps ran in order, starting with the mappings",seen.Count(p=>p.State=="preparing")==7&&seen.First(p=>p.State=="preparing").Message.StartsWith("Step 1 of 7: Read the game's data layout")&&seen.Last(p=>p.State=="preparing").Message.Contains("Step 7 of 7: Pack the map")&&Enumerable.Range(1,7).All(i=>File.Exists(Path.Combine(result.DetailsDirectory!,$"stage-{i:00}-stdout.log"))));
   using(var request=JsonDocument.Parse(File.ReadAllText(Path.Combine(result.DetailsDirectory!,"request.json"))))check("The request keeps the untested mark and the inputs",!request.RootElement.GetProperty("tested").GetBoolean()&&request.RootElement.GetProperty("support").GetString()=="Not tested with this game version."&&request.RootElement.GetProperty("mappings_sha256").GetString()==Hash(Path.Combine(result.DetailsDirectory!,"game.usmap")));
   check("The atlas check gets its tool",File.ReadAllText(Path.Combine(result.DetailsDirectory!,"pass","atlas-check.txt")).EndsWith("atlas_check.exe"));
