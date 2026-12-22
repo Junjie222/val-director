@@ -77,7 +77,8 @@ def read_document(path, limit):
 def product_path(root, path, *, allow_absolute=False):
     require(isinstance(path, str) and 0 < len(path) <= 32768 and "\0" not in path,
             "invalid product path")
-    path = Path(path)
+    # mapkit writes absolute paths in Windows' long form (\\?\). Compare both in the usual form.
+    root, path = (Path(str(value).removeprefix("\\\\?\\")) for value in (root, path))
     require(allow_absolute or not path.is_absolute(), "metadata output path must be relative")
     resolved = (root / path).resolve(strict=True)
     require(resolved != root and resolved.is_relative_to(root),

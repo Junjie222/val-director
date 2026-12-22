@@ -228,6 +228,16 @@ class MapCompatibilityEvidenceTests(unittest.TestCase):
         self.scene["products"]["world"]["glb"] = "../outside.glb"
         self.assert_rejected()
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows path form")
+    def test_accepts_the_long_path_form_inside_the_directory_only(self):
+        self.scene["products"]["world"]["glb"] = "\\\\?\\" + str(self.glb_path.resolve())
+        self.assertEqual(self.run_tool().returncode, 0)
+        self.output.unlink()
+        outside = self.root / "outside.glb"
+        self.glb_path.rename(outside)
+        self.scene["products"]["world"]["glb"] = "\\\\?\\" + str(outside.resolve())
+        self.assert_rejected()
+
     def test_keeps_existing_output(self):
         previous = b"Existing evidence"
         self.output.write_bytes(previous)
