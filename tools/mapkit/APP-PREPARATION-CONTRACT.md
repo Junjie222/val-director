@@ -52,7 +52,7 @@ The pack is then checked and moved into `<workspace>/packs/maps/generated-<id>` 
 
 A run that was stopped (cancelled, the game was started, the PC was switched off or ran out of memory) goes on in the same folder when the same map is prepared again with the same game version, tools and choices. `attempt.json` lists the finished steps and how each start ended. Finished steps are kept; what the step under way had left is moved to `<name>.earlier-<n>` and the step runs again; `mapkit` goes on by itself. After the same failure twice in a row the next start uses a new folder.
 
-Limits: the game must be closed the whole time; 2 GB of free memory and 15 GB of free disk space to start. During the run the exporters work one at a time below normal priority, wait up to 15 minutes for 1 GB of free memory, stop below 400 MB and then try that export again (three times at most), and stop below 3 GB of free disk space. All processes of a run live in one Windows job (3 GiB, 32 processes) that ends with the Studio. A render started in the Studio stops the run.
+Limits: the game must be closed the whole time; 2 GB of free memory and 15 GB of free disk space to start. During the run the exporters work one at a time below normal priority, wait up to 15 minutes for 1 GB of free memory, stop when less than 400 MB stays free for 20 seconds and then try that export again (three times at most), and stop below 3 GB of free disk space. All processes of a run live in one Windows job (3 GiB, 32 processes) that ends with the Studio. A render started in the Studio stops the run.
 
 ## Running it without the window
 
