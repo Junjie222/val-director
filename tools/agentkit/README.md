@@ -12,7 +12,7 @@ This is a source pipeline, not yet an automatic workflow in the app. It ships no
 
 ## Build
 
-`CharacterAssetExport/build.ps1 -Bundle <directory>` builds the exporter against an explicitly supplied dependency folder holding CUE4Parse, CUE4Parse-Conversion, OffiUtils and Newtonsoft.Json (the same folder the map kit's exporters use; see `../mapkit/AgentAssetExport/DEPENDENCIES.md`). The build records hashes in `BUILD-INFO.json`.
+`CharacterAssetExport/build.ps1 -Bundle <directory>` builds the exporter against an explicitly supplied dependency folder holding CUE4Parse, CUE4Parse-Conversion, OffiUtils and Newtonsoft.Json (the same folder the map kit's exporters use; `../Build-Exporters.ps1` builds it, see `../dependencies/README.md`). The build records hashes in `BUILD-INFO.json`.
 
 ## Run
 

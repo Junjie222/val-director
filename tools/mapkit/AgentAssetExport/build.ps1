@@ -1,4 +1,4 @@
-# Local build against explicitly supplied CUE4Parse dependencies (not approved for redistribution) (no NuGet packages: the local NuGet.Config clears
+# Quick rebuild against a dependency folder made by tools/Build-Exporters.ps1 (no NuGet packages: the local NuGet.Config clears
 # every package source; references are Private=false and resolve from the bundle at run time). Optional -Bundle overrides
 # the bundle folder. Writes BUILD-INFO.json next to the built exe.
 param([Parameter(Mandatory=$true)][string]$Bundle)

@@ -1,0 +1,279 @@
+diff --git a/CUE4Parse-Conversion/CUE4Parse-Conversion.csproj b/CUE4Parse-Conversion/CUE4Parse-Conversion.csproj
+index ba8fb53..f4b3d18 100644
+--- a/CUE4Parse-Conversion/CUE4Parse-Conversion.csproj
++++ b/CUE4Parse-Conversion/CUE4Parse-Conversion.csproj
+@@ -10,7 +10,6 @@
+     <PackageReference Include="AssetRipper.TextureDecoder" />
+     <PackageReference Include="SharpGLTF.Core" />
+     <PackageReference Include="SharpGLTF.Toolkit" />
+-    <PackageReference Include="SixLabors.ImageSharp" />
+     <PackageReference Include="SkiaSharp" />
+   </ItemGroup>
+ 
+@@ -19,16 +18,7 @@
+   </ItemGroup>
+ 
+   <ItemGroup>
+-    <Folder Include="Resources" />
+-  </ItemGroup>
+-
+-  <ItemGroup>
+-    <None Remove="Resources\Detex.dll" />
+-    <EmbeddedResource Include="Resources\Detex.dll" />
+-    <None Remove="Resources\tegra_swizzle_x64.dll" />
+-    <EmbeddedResource Include="Resources\tegra_swizzle_x64.dll" />
+-    <None Remove="Resources\crunch.dll" />
+-    <EmbeddedResource Include="Resources\crunch.dll" />
++    <None Remove="Resources\**" />
+   </ItemGroup>
+ 
+ </Project>
+diff --git a/CUE4Parse-Conversion/Dto/MeshDto.cs b/CUE4Parse-Conversion/Dto/MeshDto.cs
+index 7a410be..09c5b73 100644
+--- a/CUE4Parse-Conversion/Dto/MeshDto.cs
++++ b/CUE4Parse-Conversion/Dto/MeshDto.cs
+@@ -15,8 +15,6 @@
+ using CUE4Parse.UE4.Objects.Core.Math;
+ using CUE4Parse.UE4.Objects.UObject;
+ using CUE4Parse.UE4.Versions;
+-using SixLabors.ImageSharp;
+-using SixLabors.ImageSharp.PixelFormats;
+ using SkiaSharp;
+ 
+ namespace CUE4Parse_Conversion.Dto;
+@@ -343,7 +341,6 @@ public override void Dispose()
+ public sealed class LandscapeMeshDto : StaticMeshDto
+ {
+     public readonly ConcurrentDictionary<string, SKBitmap>? BitmapTextures;
+-    public readonly Image<L16>? HeightmapTexture;
+ 
+     public LandscapeMeshDto(ALandscapeProxy landscape, ELandscapeFlags flags = ELandscapeFlags.Mesh, ULandscapeComponent[]? components = null) : base(landscape)
+     {
+@@ -371,13 +368,13 @@ public LandscapeMeshDto(ALandscapeProxy landscape, ELandscapeFlags flags = ELand
+             Bounds = Bounds.ExpandBy(component.CachedLocalBox.GetSize());
+         }
+ 
+-        LODs.Add(MeshLodDto<MeshVertex>.FromLandscapeMesh(this, components, sizeQuads, flags, out BitmapTextures, out HeightmapTexture));
++        LODs.Add(MeshLodDto<MeshVertex>.FromLandscapeMesh(this, components, sizeQuads, flags, out BitmapTextures));
+     }
+ 
+     public LandscapeMeshDto(ULandscapeComponent component) : base(component)
+     {
+         Bounds = component.CachedLocalBox;
+-        LODs.Add(MeshLodDto<MeshVertex>.FromLandscapeMesh(this, [component], component.ComponentSizeQuads, ELandscapeFlags.Mesh, out BitmapTextures, out HeightmapTexture));
++        LODs.Add(MeshLodDto<MeshVertex>.FromLandscapeMesh(this, [component], component.ComponentSizeQuads, ELandscapeFlags.Mesh, out BitmapTextures));
+     }
+ 
+     public override void Dispose()
+diff --git a/CUE4Parse-Conversion/Dto/MeshLodDto.LandscapeMesh.cs b/CUE4Parse-Conversion/Dto/MeshLodDto.LandscapeMesh.cs
+index 25e83f6..8150478 100644
+--- a/CUE4Parse-Conversion/Dto/MeshLodDto.LandscapeMesh.cs
++++ b/CUE4Parse-Conversion/Dto/MeshLodDto.LandscapeMesh.cs
+@@ -7,15 +7,13 @@
+ using CUE4Parse.UE4.Assets.Exports.Component.Landscape;
+ using CUE4Parse.UE4.Objects.Core.Math;
+ using CUE4Parse.UE4.Objects.Meshes;
+-using SixLabors.ImageSharp;
+-using SixLabors.ImageSharp.PixelFormats;
+ using SkiaSharp;
+ 
+ namespace CUE4Parse_Conversion.Dto;
+ 
+ public partial class MeshLodDto<TVertex>
+ {
+-    internal static MeshLodDto<MeshVertex> FromLandscapeMesh(StaticMeshDto owner, ULandscapeComponent[] components, int sizeQuads, ELandscapeFlags flags, out ConcurrentDictionary<string, SKBitmap>? bitmaps, out Image<L16>? heightmap)
++    internal static MeshLodDto<MeshVertex> FromLandscapeMesh(StaticMeshDto owner, ULandscapeComponent[] components, int sizeQuads, ELandscapeFlags flags, out ConcurrentDictionary<string, SKBitmap>? bitmaps)
+     {
+         var componentSizeQuads = ((sizeQuads + 1) >> 0 /*Landscape->ExportLOD*/) - 1;
+         var scale = (float)componentSizeQuads / sizeQuads;
+@@ -68,7 +66,6 @@ internal static MeshLodDto<MeshVertex> FromLandscapeMesh(StaticMeshDto owner, UL
+             extraUvs[i] = new FMeshUVFloat[vertices.Length];
+         }
+ 
+-        var heightmapTexture = flags.HasFlag(ELandscapeFlags.Heightmap) ? new Image<L16>(width, height) : null;
+         var bitmapTextures = flags.HasFlag(ELandscapeFlags.Weightmap) ? new ConcurrentDictionary<string, SKBitmap>() : null;
+ 
+         for (var i = 0; i < components.Length; i++)
+@@ -89,12 +86,6 @@ internal static MeshLodDto<MeshVertex> FromLandscapeMesh(StaticMeshDto owner, UL
+                 var textureUv = new FMeshUVFloat(vertX * scale + cdi.Component.SectionBaseX, vertY * scale + cdi.Component.SectionBaseY);
+                 var textureUv2 = new TIntVector2<int>((int)textureUv.U - minX, (int)textureUv.V - minY);
+ 
+-                heightmapTexture?.ProcessPixelRows(accessor =>
+-                {
+-                    var pixelRow = accessor.GetRowSpan(textureUv2.Y);
+-                    pixelRow[textureUv2.X] = new L16((ushort)(cdi.GetVertex(vertX, vertY) + relLoc).Z);
+-                });
+-
+                 foreach (var allocationInfo in weightMapAllocs)
+                 {
+                     var weight = cdi.GetLayerWeight(vertX, vertY, allocationInfo);
+@@ -156,7 +147,6 @@ internal static MeshLodDto<MeshVertex> FromLandscapeMesh(StaticMeshDto owner, UL
+         }
+ 
+         bitmaps = bitmapTextures;
+-        heightmap = heightmapTexture;
+         return new MeshLodDto<MeshVertex>(
+             owner,
+             0,
+diff --git a/CUE4Parse-Conversion/Exporters/LandscapeMeshExporter.cs b/CUE4Parse-Conversion/Exporters/LandscapeMeshExporter.cs
+index b6fbd6c..d87b1ce 100644
+--- a/CUE4Parse-Conversion/Exporters/LandscapeMeshExporter.cs
++++ b/CUE4Parse-Conversion/Exporters/LandscapeMeshExporter.cs
+@@ -8,7 +8,6 @@
+ using CUE4Parse_Conversion.Writers;
+ using CUE4Parse.UE4.Assets.Exports.Actor;
+ using CUE4Parse.UE4.Assets.Exports.Component.Landscape;
+-using SixLabors.ImageSharp.Formats.Png;
+ using SkiaSharp;
+ 
+ namespace CUE4Parse_Conversion.Exporters;
+@@ -26,13 +25,6 @@ protected override IReadOnlyList<ExportFile> BuildFiles(ALandscapeProxy actor, I
+         }
+ 
+         var additional = new List<ExportFile>();
+-        if (dto.HeightmapTexture is { } heightmap)
+-        {
+-            using var stream = new MemoryStream();
+-            heightmap.Save(stream, new PngEncoder());
+-            additional.Add(new ExportFile("png", stream.GetBuffer(), "/heightmap"));
+-        }
+-
+         if (dto.BitmapTextures is { } bitmaps)
+         {
+             foreach (var kv in bitmaps)
+diff --git a/CUE4Parse-Conversion/Legacy/MeshConverter.cs b/CUE4Parse-Conversion/Legacy/MeshConverter.cs
+index 934f88d..358242e 100644
+--- a/CUE4Parse-Conversion/Legacy/MeshConverter.cs
++++ b/CUE4Parse-Conversion/Legacy/MeshConverter.cs
+@@ -10,7 +10,6 @@
+ using CUE4Parse.UE4.Assets.Exports.Actor;
+ using CUE4Parse.UE4.Assets.Exports.Component.Landscape;
+ using CUE4Parse.UE4.Assets.Exports.Component.SplineMesh;
+-using SixLabors.ImageSharp;
+ using SkiaSharp;
+ using Log = Serilog.Log;
+ 
+@@ -83,20 +82,14 @@ public static bool TryConvert(this USkeletalMesh originalMesh, [MaybeNullWhen(fa
+     }
+ 
+     [Obsolete("This method is deprecated. Please use LandscapeMeshDto constructor directly and handle exceptions as needed.")]
+-    public static bool TryConvert(this ALandscapeProxy landscape, ULandscapeComponent[]? landscapeComponents, ELandscapeFlags flags, [MaybeNullWhen(false)] out LandscapeMeshDto convertedMesh, out Dictionary<string,Image> heightMaps, out Dictionary<string, SKBitmap> weightMaps)
++    public static bool TryConvert(this ALandscapeProxy landscape, ULandscapeComponent[]? landscapeComponents, ELandscapeFlags flags, [MaybeNullWhen(false)] out LandscapeMeshDto convertedMesh, out Dictionary<string, SKBitmap> weightMaps)
+     {
+-        heightMaps = [];
+         weightMaps = [];
+ 
+         try
+         {
+             convertedMesh = new LandscapeMeshDto(landscape, flags, landscapeComponents);
+ 
+-            if (convertedMesh.HeightmapTexture is { } heightmap)
+-            {
+-                heightMaps.Add("Heightmap", heightmap);
+-            }
+-
+             if (convertedMesh.BitmapTextures is { } weightmaps)
+             {
+                 foreach (var kv in weightmaps)
+diff --git a/CUE4Parse-Conversion/Textures/TextureDecoder.cs b/CUE4Parse-Conversion/Textures/TextureDecoder.cs
+index cd03b1c..a72e616 100644
+--- a/CUE4Parse-Conversion/Textures/TextureDecoder.cs
++++ b/CUE4Parse-Conversion/Textures/TextureDecoder.cs
+@@ -19,7 +19,7 @@ namespace CUE4Parse_Conversion.Textures;
+ public static class TextureDecoder
+ {
+ 
+-    public static bool UseAssetRipperTextureDecoder { get; set; } = false;
++    public static bool UseAssetRipperTextureDecoder { get; set; } = true;
+ 
+     public static CTexture? Decode(this UTexture texture, int maxMipSize, ETexturePlatform platform = ETexturePlatform.DesktopMobile) => texture.DecodeMip(texture.GetMipIndexByMaxSize(maxMipSize), platform);
+     public static CTexture? Decode(this UTexture texture, ETexturePlatform platform = ETexturePlatform.DesktopMobile) => texture.DecodeMip(texture.GetFirstMipIndex(), platform);
+diff --git a/CUE4Parse-Conversion/Textures/TextureNativeLibrary.cs b/CUE4Parse-Conversion/Textures/TextureNativeLibrary.cs
+index 51091e8..a86c5f2 100644
+--- a/CUE4Parse-Conversion/Textures/TextureNativeLibrary.cs
++++ b/CUE4Parse-Conversion/Textures/TextureNativeLibrary.cs
+@@ -10,7 +10,7 @@ public static void Prepare(string dllName)
+     {
+         using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream($"CUE4Parse_Conversion.Resources.{dllName}");
+         if (stream == null)
+-            throw new MissingManifestResourceException($"Couldn't find {dllName} in Embedded Resources");
++            throw new MissingManifestResourceException($"{dllName} is not part of this build: console and crunched textures cannot be read");
+ 
+         var embeddedData = new byte[(int) stream.Length];
+         stream.ReadExactly(embeddedData);
+diff --git a/CUE4Parse/CUE4Parse.csproj b/CUE4Parse/CUE4Parse.csproj
+index 111226a..8d10e62 100644
+--- a/CUE4Parse/CUE4Parse.csproj
++++ b/CUE4Parse/CUE4Parse.csproj
+@@ -29,15 +29,8 @@
+   </ItemGroup>
+ 
+   <ItemGroup>
+-    <None Remove="Resources\ACE7Key.bin" />
+-    <EmbeddedResource Include="Resources\ACE7Key.bin" />
+-    <None Remove="Resources\PUBGNameHashMap.json" />
+-    <EmbeddedResource Include="Resources\PUBGNameHashMap.json" />
+-    <None Remove="Resources\BL4SoundTagsMap.json" />
+-    <EmbeddedResource Include="Resources\BL4SoundTagsMap.json" />
+-    <None Remove="Resources\ProSpiDecryptor.dll" />
+-    <EmbeddedResource Include="Resources\ProSpiDecryptor.dll.gz" />
+-    <None Remove="Resources\ShaderHashedNames.json" />
++    <Compile Remove="Utils\CRC32.cs" />
++    <None Remove="Resources\**" />
+     <EmbeddedResource Include="Resources\ShaderHashedNames.json" />
+   </ItemGroup>
+ 
+diff --git a/CUE4Parse/GameTypes/FN/Assets/Exports/ULevelSaveRecord.cs b/CUE4Parse/GameTypes/FN/Assets/Exports/ULevelSaveRecord.cs
+index 0ff99d4..4fc59dc 100644
+--- a/CUE4Parse/GameTypes/FN/Assets/Exports/ULevelSaveRecord.cs
++++ b/CUE4Parse/GameTypes/FN/Assets/Exports/ULevelSaveRecord.cs
+@@ -126,9 +126,7 @@ public FActorTemplateRecord(FLevelSaveRecordArchive Ar)
+ 
+         ActorData = Ar.ReadArray<byte>();
+ 
+-        var crc = new CRC32();
+-        crc.SlurpBlock(ActorData, 0, ActorData.Length);
+-        var hash = (uint) crc.Crc32Result;
++        var hash = System.IO.Hashing.Crc32.HashToUInt32(ActorData);
+ 
+         if (Ar.Version < ELevelSaveRecordVersion.AddingDataHash)
+         {
+@@ -208,9 +206,7 @@ public FActorComponentRecord(FLevelSaveRecordArchive Ar)
+ 
+         ComponentData = Ar.ReadArray<byte>();
+ 
+-        var crc = new CRC32();
+-        crc.SlurpBlock(ComponentData, 0, ComponentData.Length);
+-        var hash = (uint) crc.Crc32Result;
++        var hash = System.IO.Hashing.Crc32.HashToUInt32(ComponentData);
+ 
+         if (Ar.Version < ELevelSaveRecordVersion.AddingDataHash)
+         {
+diff --git a/Directory.Packages.props b/Directory.Packages.props
+index cba40bb..78892bc 100644
+--- a/Directory.Packages.props
++++ b/Directory.Packages.props
+@@ -1,6 +1,7 @@
+ <Project>
+   <PropertyGroup>
+     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
++    <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
+   </PropertyGroup>
+   <ItemGroup>
+     <PackageVersion Include="AssetRipper.TextureDecoder" Version="2.6.2" />
+@@ -12,6 +13,7 @@
+     <PackageVersion Include="Infrablack.UE4Config" Version="0.7.2.97" />
+     <PackageVersion Include="K4os.Compression.LZ4.Streams" Version="1.3.8" />
+     <PackageVersion Include="LZMA-SDK" Version="22.1.1" />
++    <PackageVersion Include="Microsoft.Bcl.Memory" Version="[9.0.14]" />
+     <PackageVersion Include="Newtonsoft.Json" Version="13.0.4" />
+     <PackageVersion Include="OffiUtils" Version="3.2.0" />
+     <PackageVersion Include="OodleSharp" Version="0.0.1" />
+@@ -20,7 +22,6 @@
+     <PackageVersion Include="Serilog.Sinks.Console" Version="6.1.1" />
+     <PackageVersion Include="SharpGLTF.Core" Version="1.0.6" />
+     <PackageVersion Include="SharpGLTF.Toolkit" Version="1.0.6" />
+-    <PackageVersion Include="SixLabors.ImageSharp" Version="[3.1.12]" />
+     <PackageVersion Include="SkiaSharp" Version="[2.88.9]" />
+     <PackageVersion Include="SubstreamSharp" Version="1.0.3" />
+     <PackageVersion Include="System.IO.Hashing" Version="10.0.8" />
