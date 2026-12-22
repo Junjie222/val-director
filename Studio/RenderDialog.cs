@@ -221,9 +221,9 @@ sealed class RenderDialog : Window
    if(qi>0&&!TrySamples(out _)){estimate.Text="Samples: enter a whole number from 1 to 65536.";return;}
    if(!TryFrameRate(out var fps)){if(single)fps=RenderSettings.FrameRate;else{estimate.Text="Frame rate: enter 1–1000 fps.";return;}}
    if(!ReplaySpeed.TryParse(speedBox.Text,out var clipSpeed)){if(single)clipSpeed=1;else{estimate.Text="Speed: enter 0.01x to 4x.";return;}}if(single)clipSpeed=1;
-   if(CurveSetsSpeed){speedBox.IsEnabled=false;speedBox.ToolTip="A time curve sets the speed. Right-click the work-area bar to change or clear it.";clipSpeed=1;}
+   if(CurveSetsSpeed){speedBox.IsEnabled=false;speedBox.ToolTip="A speed ramp sets the speed. Right-click the work-area bar to change or clear it.";clipSpeed=1;}
    int? curveFrames=!single&&(shotTarget.IsChecked==true?ShotTimeCurveFrames??TimeCurveFrames:TimeCurveFrames) is { } curveCount?curveCount(fps,clipSpeed):null;
-   var targetSize=RenderSettings.Sizes[si];var frames=curveFrames??(single?1:(int)Math.Ceiling((shotTarget.IsChecked==true?shotMs:windowMs)*fps.Value/1000d/clipSpeed));var frameLabel=$"{frames} {(frames==1?"frame":"frames")}";if(clipSpeed!=1||curveFrames is not null)frameLabel+=$" · {frames/fps.Value:0.##} s movie"+(curveFrames is null?"":CurveSetsSpeed?" · time curve":" · frozen moments");
+   var targetSize=RenderSettings.Sizes[si];var frames=curveFrames??(single?1:(int)Math.Ceiling((shotTarget.IsChecked==true?shotMs:windowMs)*fps.Value/1000d/clipSpeed));var frameLabel=$"{frames} {(frames==1?"frame":"frames")}";if(clipSpeed!=1||curveFrames is not null)frameLabel+=$" · {frames/fps.Value:0.##} s movie"+(curveFrames is null?"":CurveSetsSpeed?" · speed ramp":" · frozen moments");
    var blurNote=blurActive?$" · {blurPreset.Label} blur":"";
    var subSpp=qi>0?MotionBlurSettings.SubframePathSamples(effectiveSamples,blurPreset.Samples,true):0;
    var totalFrameSamples=blurActive?subSpp*blurPreset.Samples:effectiveSamples;

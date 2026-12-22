@@ -28,7 +28,7 @@ sealed partial class LoaderWindow
  FrameworkElement BuildPlay()
  {
   named.Clear();var root=new Grid{Margin=new(64,26,64,0)};root.ColumnDefinitions.Add(new());root.ColumnDefinitions.Add(new(){Width=new(56)});root.ColumnDefinitions.Add(new(){Width=new(340)});
-  var left=new StackPanel{Margin=new(0,0,0,36)};var back=Link("Back","\uE72B","back");back.Click+=GoHome;left.Children.Add(Rise(back,0,0));
+  var left=new StackPanel{Margin=new(0,0,16,36)};var back=Link("Back","\uE72B","back");back.Click+=GoHome;left.Children.Add(Rise(back,0,0));
   var over=Label("Play yourself",11,AccentB,0.3);over.Margin=new(0,28,0,0);left.Children.Add(Rise(over,60,10));
   var head=Heading("Choose a map",58);head.Margin=new(0,16,0,0);left.Children.Add(Rise(head,100,16));
   var about=Txt("Run the map, record a take, then film it here.",14,MutedB);about.Margin=new(0,18,0,28);left.Children.Add(Rise(about,150,10));

@@ -44,9 +44,10 @@ sealed class ReplayAudioPreview:IDisposable
   playRequested=true;
   // A pending Open remembers transport intent but cannot start until this session's Opened callback.
   if(!opened||player is null){lastMs=replayTimeMs;lastRate=playbackRate;return;}
-  var discontinuity=forceSeek||!playing||lastMs>replayTimeMs||Math.Abs(lastRate-playbackRate)>.0001||Math.Abs(player.Position.TotalMilliseconds-positionMs)>140;
+  var discontinuity=forceSeek||!playing||lastMs>replayTimeMs||Math.Abs(player.Position.TotalMilliseconds-positionMs)>140;
   if(opened&&discontinuity)player.Position=TimeSpan.FromMilliseconds(positionMs);
-  player.SpeedRatio=playbackRate;player.Volume=Math.Min(1,t.Gain);if(!playing){player.Play();playing=true;}
+  // A speed ramp changes the rate on every frame: small steps are left out, the position check above keeps the sound in place.
+  if(discontinuity||Math.Abs(player.SpeedRatio/playbackRate-1)>.06)player.SpeedRatio=playbackRate;player.Volume=Math.Min(1,t.Gain);if(!playing){player.Play();playing=true;}
   lastMs=replayTimeMs;lastRate=playbackRate;
  }
  internal void Pause(){playRequested=false;player?.Pause();playing=false;}

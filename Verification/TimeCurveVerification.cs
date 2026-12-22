@@ -86,7 +86,7 @@ static class TimeCurveVerification
   w.ShowActivated=false;w.ShowInTaskbar=false;w.WindowStartupLocation=WindowStartupLocation.Manual;w.Left=NativePlacement.Left;w.Top=NativePlacement.Top;w.Width=1600;w.Height=930;w.Show();
   try
   {
-   for(var i=0;i<400&&w.Gpu.RenderCallbacks<2;i++)await Task.Delay(50);Require(w.Gpu.RenderCallbacks>=2,"Studio presents GPU frames off-screen");
+   for(var i=0;i<1200&&w.Gpu.RenderCallbacks<2&&w.GpuFailure is null;i++)await Task.Delay(50);w.RequireGpu();Require(w.Gpu.RenderCallbacks>=2,"Studio presents GPU frames off-screen");
    Require(w.SaveProject()&&!File.ReadAllText(CineProjectStore.ProjectFile(session.PathName)).Contains("TimeCurve",StringComparison.Ordinal),"An untouched project saves without a time curve");
    var match=MatchData.LoadBundled();var kill=match.Kills.OrderBy(k=>k.TimeMs).Skip(match.Kills.Count/3).First();var K=kill.TimeMs;stats["Kill"]=new{K,kill.Killer,kill.Victim};
    w.Timeline.SetWorkArea(new ReplayWorkArea(K-900,K+1100),true);

@@ -1,9 +1,10 @@
+using System.Diagnostics;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 namespace ValorantMvm;
-// --capture-studio <new-dir> [replay-ms] [ui|lighting|all|timeline]: opens the studio editor off-screen in a sandboxed project and saves
+// --capture-studio <new-dir> [replay-ms] [ui|lighting|all|timeline|speed]: opens the studio editor off-screen in a sandboxed project and saves
 // full-window screenshots (GPU viewport included) of each properties page, and/or same-camera lighting comparisons (live raster and
 // path-traced) for the map sun, the old sun-only custom lighting, the relit custom sun and the sunbeam/dust preset. Never touches the
 // user's projects, keybinds or layout.
@@ -29,7 +30,7 @@ static class StudioCapture
   var report=new List<object>();
   try
   {
-   for(var i=0;i<(mode=="photographic-production"?1200:400)&&w.Gpu.RenderCallbacks<2;i++)await Task.Delay(50);w.SeekTo(timeMs);
+   for(var i=0;i<(mode=="photographic-production"?1200:400)&&w.Gpu.RenderCallbacks<2&&w.GpuFailure is null;i++)await Task.Delay(50);if(mode!="photographic-production")w.RequireGpu();w.SeekTo(timeMs);
    async Task Settle(){var start=w.Gpu.RenderCallbacks;w.Gpu.Invalidate();for(var i=0;i<100&&w.Gpu.RenderCallbacks<start+2;i++)await Task.Delay(30);await Task.Delay(250);}
    async Task Shot(string name){await Settle();await DollyVerification.CaptureAsync(w,Path.Combine(root,name+".png"));}
    if(mode is "ui" or "all")
@@ -39,6 +40,7 @@ static class StudioCapture
    }
    if(mode=="photographic-production")await PhotographicAcceptance.RunAsync(w,session.Project,root,timeMs,report);
    if(mode=="timeline")await TimelineKeys(w,root,Settle,report);
+   if(mode=="speed")await SpeedPlayback(w,Shot,timeMs,report);
    if(mode=="photographic-finish")
    {
     if(w.GpuFailure is { } initialFailure)throw new InvalidOperationException("Native photographic check viewport failed.",initialFailure);
@@ -105,6 +107,23 @@ static class StudioCapture
  }
  // timeline mode: the default Studio layout with a 2-key campath and 3, then 5 animated Look properties (2 keys each); each state is a
  // full-window capture plus a crop of the timeline panel, with the lane rows and the scroller's content vs viewport height.
+ // The Speed lane, then real playback through a slam and a hold: the replay may only be where the ramp puts it at that moment.
+ static async Task SpeedPlayback(StudioWindow w,Func<string,Task> shot,long at,List<object> report)
+ {
+  w.SelectTab(0);w.SeekTo(at-3000);w.AddKey();w.SeekTo(at+3000);w.AddKey();w.Timeline.SetWorkArea(new(at-3000,at+3000),true);
+  w.EditSpeedForChecks(TimeCurve.Ramp(null,at,0),FrozenMoment.Add(null,at+1500,0));w.SeekTo(at);w.Timeline.Fit(at-4000,at+4000);await shot("studio-speed-lane");
+  w.SeekTo(at-1500);var clock=new MovieClock(RenderSettings.TimeCurve,RenderSettings.Freezes,at-1500);var watch=Stopwatch.StartNew();w.TogglePlay();if(!w.IsPlaying||!w.FollowsRampsForChecks)throw new InvalidOperationException("Playback does not follow the ramp.");
+  var last=0L;double worst=0;var samples=0;var held=0;var frames=w.PlaybackFramesForChecks;
+  while(w.TimeMs<at+2200&&watch.ElapsedMilliseconds<30000)
+  {
+   await Task.Delay(15);var now=watch.ElapsedMilliseconds;var want=clock.Advance(now-last).TimeMs;last=now;samples++;if(w.HeldMomentForChecks is not null)held++;
+   worst=Math.Max(worst,Math.Abs(want-w.TimeMs));
+  }
+  var seconds=watch.Elapsed.TotalSeconds;w.TogglePlay();var drawn=w.PlaybackFramesForChecks-frames;
+  report.Add(new{Kind="speed_playback",Samples=samples,HeldSamples=held,Seconds=Math.Round(seconds,2),FramesPerSecond=Math.Round(drawn/seconds,1),WorstMs=worst,Passed=held>0&&watch.ElapsedMilliseconds<30000});
+  if(held==0||w.TimeMs<at+2200)throw new InvalidOperationException("Playback did not hold the frozen moment or did not get past it.");
+  await shot("studio-speed-after");
+ }
  static async Task TimelineKeys(StudioWindow w,string root,Func<Task> settle,List<object> report)
  {
   static IEnumerable<T> Find<T>(DependencyObject d) where T:DependencyObject{for(var i=0;i<VisualTreeHelper.GetChildrenCount(d);i++){var c=VisualTreeHelper.GetChild(d,i);if(c is T t)yield return t;foreach(var x in Find<T>(c))yield return x;}}

@@ -2,8 +2,8 @@ namespace ValorantMvm;
 // Frame stepping with the camera held: the playhead moves one render frame or one recorded track row; the camera is the caller's business.
 // Render frame n sits at anchor + floor(n·1000·den·speed/num) ms, the exact expression VideoFrameRate.FrameTimes uses from the work-area
 // start, continued below n = 0 so stepping before the work area keeps the same cadence. Below 1 ms per frame (high rates in slow motion)
-// several frames share a millisecond: a step goes to the next distinct time and reports the first frame there. Speed ramps and frozen
-// moments are not followed (callers pass 1x while a ramp is active).
+// several frames share a millisecond: a step goes to the next distinct time and reports the first frame there. Inside the work area
+// a speed ramp has its own frame plan (StudioWindow.StepPlan); callers pass 1x outside it.
 static class FrameStep
 {
  internal readonly record struct Stop(long TimeMs,long Index);

@@ -29,7 +29,7 @@ static class TimeCurve
   var u=(t-a.TimeMs)/(b.TimeMs-a.TimeMs);u=u*u*(3-2*u);return Math.Exp(Math.Log(a.Speed)+(Math.Log(b.Speed)-Math.Log(a.Speed))*u);
  }
  // The constant-speed span that contains t: its speed and where it ends (exclusive), or null inside a ramp.
- static (double Speed,double End)? Constant(IReadOnlyList<TimeCurvePoint> p,double t)
+ internal static (double Speed,double End)? Constant(IReadOnlyList<TimeCurvePoint> p,double t)
  {
   if(t<p[0].TimeMs)return (p[0].Speed,p[0].TimeMs);if(t>=p[^1].TimeMs)return (p[^1].Speed,double.PositiveInfinity);
   var i=0;while(p[i+1].TimeMs<=t)i++;return p[i].Speed==p[i+1].Speed?(p[i].Speed,p[i+1].TimeMs):null;
