@@ -4,6 +4,7 @@ from array import array
 from pathlib import Path
 from unittest import mock
 
+import png_pixels
 import prepare_effects as kit
 from ability_creatures import states_of
 from effect_bundle import Bundle
@@ -54,7 +55,11 @@ SOCKET = {'Name': 'WeaponPoint', 'Bone': 'Arm', 'RelativeLocationUECm': [1, 2, 3
 FRAME = [0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 1, 0, 0, 100, 1, 1, 1]
 
 
-def clip(name, skeleton, frames=3): return {**simple('animation', 'AnimSequence', name), 'Facts': {'Name': name, 'NumFrames': frames, 'IsAdditive': False, 'AdditiveAnimType': 'AAT_None', 'RefPoseSeq': None, 'RefFrameIndex': 0, 'RateScale': 1.0, 'SequenceLength': .5, 'SkeletonPath': skeleton + '.0', 'SkeletonBones': 2, 'Keyed': '11'}, '_frames': array('f', FRAME * frames).tobytes()}
+def clip(name, skeleton, frames=3, bones=2, **facts): return {**simple('animation', 'AnimSequence', name), 'Facts': {'Name': name, 'NumFrames': frames, 'IsAdditive': False, 'AdditiveAnimType': 'AAT_None', 'RefPoseSeq': None, 'RefFrameIndex': 0, 'RateScale': 1.0, 'SequenceLength': .5, 'SkeletonPath': skeleton + '.0', 'SkeletonBones': bones, 'Keyed': '1' * bones, **facts}, '_frames': array('f', (FRAME + FRAME[10:] * (bones - 2)) * frames).tobytes()}
+
+
+def montage(name, clips, blend=.1):  # clips: {slot: sequence package}
+    return {**simple('animation', 'AnimMontage', name, {'BlendIn': {'BlendTime': blend}}), 'Facts': {'Name': name, 'LengthSeconds': .5, 'RateScale': 1.0, 'Slots': [{'Slot': slot, 'Segments': [{'Animation': c + '.0', 'StartPos': 0.0, 'AnimStartTime': 0.0, 'AnimEndTime': .5, 'AnimPlayRate': 1.0, 'LoopingCount': 1}]} for slot, c in clips.items()], 'CompositeSections': [{'Name': 'Default', 'Next': 'None', 'TimeSeconds': 0.0}]}}
 
 
 def game():
@@ -80,6 +85,32 @@ def game():
         CORE + '1P/Anims/FP_Core_Ability_IdlePose': clip('FP_Core_Ability_IdlePose', arms), A + 'Ability_Q/1P/Anims/FP_Alpha_Q_Idle': clip('FP_Alpha_Q_Idle', arms), A + 'Ability_Q/1P/Anims/FP_Alpha_Q_Cast': clip('FP_Alpha_Q_Cast', arms),
         A + 'Ability_Q/1P/Anims/FP_Alpha_Q_Cast_Montage': {**simple('animation', 'AnimMontage', 'FP_Alpha_Q_Cast_Montage', {'BlendIn': {'BlendTime': .1}}), 'Facts': {'Name': 'FP_Alpha_Q_Cast_Montage', 'LengthSeconds': .5, 'RateScale': 1.0, 'Slots': [{'Slot': 'Arms', 'Segments': [{'Animation': A + 'Ability_Q/1P/Anims/FP_Alpha_Q_Cast.0', 'StartPos': 0.0, 'AnimStartTime': 0.0, 'AnimEndTime': .5, 'AnimPlayRate': 1.0, 'LoopingCount': 1}]}], 'CompositeSections': [{'Name': 'Default', 'Next': 'None', 'TimeSeconds': 0.0}]}},
         A + 'Ability_Q/3P/Anims/ABTP_Alpha_S0_Q_Pet_Run': clip('ABTP_Alpha_S0_Q_Pet_Run', A + 'Ability_Q/3P/Models/Pet_Skeleton'), A + 'Ability_Q/3P/Anims/ABTP_Alpha_S0_Q_Pet_Idle': clip('ABTP_Alpha_S0_Q_Pet_Idle', A + 'Ability_Q/3P/Models/Pet_Skeleton'), A + 'Ability_Q/3P/Anims/ABTP_Alpha_S0_Q_Other_Attack': clip('ABTP_Alpha_S0_Q_Other_Attack', arms),
+    }
+
+
+BODY = [{**BONES[0], 'Index': i, 'Name': n, 'ParentIndex': i - 1} for i, n in enumerate(('Root', 'Spine1', 'R_Hand', 'L_Hand'))]
+
+
+def bodies():
+    """What other players see of the made-up ability: held poses, a cast by view angle, a dash by direction and a model with a part on it."""
+    skeleton, q, anims = CORE + '3P/Models/Core_Skeleton', A + 'Ability_Q/', A + 'Ability_Q/3P/Anims/'; model, part = q + '3P/Models/ABTP_Alpha_S0_Q_Skelmesh', q + '3P/Models/SM_Part'; made = game()
+    body = {**made[skeleton], 'Facts': {'Bones': BODY, 'Sockets': [{**SOCKET, 'Name': 'L_Point', 'Bone': 'L_Hand'}]}}; ability = made[q + 'Ability_Alpha_Q']
+    ability['Objects'][1]['Data']['Properties'] |= {'EquippableAttachPoint3P': 'L_Point', 'CharacterAnimsUpperBody3P': [{'Key': f"Class'/Script/ShooterGame.{key}'", 'Value': ref(kind, anims + name)} for key, kind, name in (('IdleBaseUpperBody3P', 'AnimSequence', 'TP_Alpha_Q_Idle_UB'), ('RunUpperBody3P', 'BlendSpace', 'TP_Alpha_Q_Nav_UB'), ('CrouchUpperBody3P', 'AnimSequence', 'TP_Alpha_Q_Lean_Add'))],
+                                                    'CharacterAnimsLowerBody3P': [{'Key': "Class'/Script/ShooterGame.IdleLowerBody3P'", 'Value': ref('AnimSequence', anims + 'TP_Core_Stand')}]}
+    ability['Objects'] += [{'Ordinal': 3 + i, 'Name': n, 'Type': t, 'Data': {'Type': t, 'Name': n, 'Properties': p}} for i, (n, t, p) in enumerate((('WeaponMesh3P', 'SkeletalMeshComponent', {'SkeletalMesh': ref('SkeletalMesh', model), 'OverrideMaterials': [ref('MaterialInstanceConstant', '/Game/VFX/Materials/2_Clear_MI')]}),
+                                   ('SCS_Node_4', 'SCS_Node', {'InternalVariableName': 'Part_3P', 'ParentComponentOrVariableName': 'WeaponMesh3P', 'AttachToName': 'Arm'}), ('Part_3P_GEN_VARIABLE', 'StaticMeshComponent', {'StaticMesh': ref('StaticMesh', part), 'RelativeLocation': {'X': 4.0}})))]
+    cast = {'3P_Animation': ref('AnimMontage', anims + 'TP_Alpha_Q_Cast_Montage'), 'UseAngleMatching3P_Animation': True, 'AngleTo3P_Animation': [{'Key': key, 'Value': ref('AnimMontage', anims + name)} for key, name in (('0', 'TP_Alpha_Q_Cast_Montage'), ('45', 'TP_Alpha_Q_Cast_N45_Montage'))], '3P_PlayRate': 1.5}
+    ways = lambda side, names: [{'Key': f'Enum_MovementDirection::NewEnumerator{n}', 'Value': ref('AnimMontage', f'{q}{side}/Anims/{name}')} for n, name in names.items()]
+    return {
+        skeleton: body, q + 'Ability_Alpha_Q': ability, model: {**made[q + '3P/Models/AB_Alpha_S0_Q_Pet_Skelmesh'], 'Facts': {**made[q + '3P/Models/AB_Alpha_S0_Q_Pet_Skelmesh']['Facts'], 'Name': 'ABTP_Alpha_S0_Q_Skelmesh'}}, part: made[A + 'VFX/SM_Orb'],
+        q + 'FXC_Alpha_Q_CastBase': blueprint('FXC_Alpha_Q_CastBase', objects=[('Body_GEN_VARIABLE', 'Comp_FXC_PlayAnimation_ShooterCharacter_C', {'StopAnimWhenEffectIsDestroyed': True}), ('Held_GEN_VARIABLE', 'Comp_FXC_PlayAnimation_Equippable_C', {'3P_Animation': ref('AnimMontage', anims + 'ABTP_Alpha_Q_Open_Montage')})]),
+        q + 'FXC_Alpha_Q_Throw': blueprint('FXC_Alpha_Q_Throw', q + 'FXC_Alpha_Q_CastBase', objects=[('Default__Aaa_C', 'SceneComponent', {'AnimPlayRate3P': 9}), ('Body_GEN_VARIABLE', 'Comp_FXC_PlayAnimation_ShooterCharacter_C', cast, {'Template': ref('Comp_FXC_PlayAnimation_ShooterCharacter_C', q + 'FXC_Alpha_Q_CastBase.2', 'FXC_Alpha_Q_CastBase_C:Body_GEN_VARIABLE')})]),
+        q + 'FXC_Alpha_Q_Dash': blueprint('FXC_Alpha_Q_Dash', defaults={'AnimPlayRate1P': .5, 'AnimPlayRate3P': .75, 'AnimationMontages3P': ways('3P', {8: 'TP_Alpha_Dash_North_Montage', 7: 'TP_Alpha_Dash_NorthWest_Montage'}), 'AnimationMontages1P': ways('1P', {8: 'FP_Alpha_DashN_Montage', 7: 'FP_Alpha_DashN_Montage'})}),
+        **{anims + name: montage(name, {'UpperBody': anims + 'TP_Alpha_Q_Cast_UB', 'LowerBody': anims + 'TP_Core_Stand'}) for name in ('TP_Alpha_Q_Cast_Montage', 'TP_Alpha_Q_Cast_N45_Montage')}, **{anims + name: montage(name, {'FullBody': anims + 'TP_Alpha_Q_Cast_UB'}) for name in ('TP_Alpha_Dash_North_Montage', 'TP_Alpha_Dash_NorthWest_Montage')},
+        anims + 'ABTP_Alpha_Q_Open_Montage': montage('ABTP_Alpha_Q_Open_Montage', {'DefaultSlot': anims + 'ABTP_Alpha_Q_Open'}), q + '1P/Anims/FP_Alpha_DashN_Montage': montage('FP_Alpha_DashN_Montage', {'Arms': q + '1P/Anims/FP_Alpha_Q_Cast'}),
+        **{anims + name: clip(name, skeleton, bones=4) for name in ('TP_Alpha_Q_Idle_UB', 'TP_Alpha_Q_Walk_UB', 'TP_Alpha_Q_Run_UB', 'TP_Alpha_Q_Cast_UB', 'TP_Core_Stand')}, anims + 'TP_Alpha_Q_Lean_Add': clip('TP_Alpha_Q_Lean_Add', skeleton, bones=4, IsAdditive=True, RefPoseSeq=anims + 'TP_Alpha_Q_Idle_UB.0'),
+        **{anims + name: clip(name, q + '3P/Models/Pet_Skeleton') for name in ('ABTP_Alpha_Q_Open', 'ABTP_Alpha_S0_Q_Idle')},
+        anims + 'TP_Alpha_Q_Nav_UB': {**simple('animation', 'BlendSpace', 'TP_Alpha_Q_Nav_UB'), 'Facts': {'Name': 'TP_Alpha_Q_Nav_UB', 'Samples': [{'Animation': f'{anims}TP_Alpha_Q_{name}_UB.0', 'SampleValue': [x, y, 0], 'RateScale': rate} for name, x, y, rate in (('Idle', 0, 0, 1), ('Run', 0, 500, 1.25), ('Walk', 0, 200, 1), ('Cast', 90, 500, 1))]}},
     }
 
 
@@ -111,7 +142,7 @@ def file_name(path): return S + path[6:] + '.uasset'
 
 class PrepareEffectsTests(unittest.TestCase):
     def setUp(self):
-        folder = tempfile.TemporaryDirectory(); self.addCleanup(folder.cleanup); self.root = Path(folder.name); self.calls = []; self.failing = {}; self.stop_at = None; self.enums = {'EAresSurfaceType': {'0': 'EAresSurfaceType::Default', '6': 'EAresSurfaceType::Toy_Wood', '7': 'EAresSurfaceType::EAresSurfaceType_MAX'}}; self.game = game() | guns(); self.agents = ('Alpha', 'Beta')
+        folder = tempfile.TemporaryDirectory(); self.addCleanup(folder.cleanup); self.root = Path(folder.name); self.calls = []; self.failing = {}; self.stop_at = None; self.enums = {'EAresSurfaceType': {'0': 'EAresSurfaceType::Default', '6': 'EAresSurfaceType::Toy_Wood', '7': 'EAresSurfaceType::EAresSurfaceType_MAX'}}; self.game = game() | bodies() | guns(); self.agents = ('Alpha', 'Beta')
         for name in ('progress', 'log'): patch = mock.patch.object(kit, name, lambda text: None); patch.start(); self.addCleanup(patch.stop)
 
     def native(self, tool, arguments, minutes):
@@ -142,13 +173,18 @@ class PrepareEffectsTests(unittest.TestCase):
     def bundle(self, name='native-vfx.json'): return json.loads((self.root / 'pack' / 'Alpha' / name).read_text(encoding='utf-8'))
 
     def test_a_whole_run_writes_one_bundle_per_agent_with_its_hashes(self):
-        manifest = self.run_kit(); row, = manifest['agents']; folder = self.root / 'pack' / 'Alpha'
-        self.assertEqual((manifest['schema'], manifest['replay_builds'], row['code'], row['manifest'], row['classes_in_game'], row['classes_exported']), ('mvm-effects-set-1', [VERSION], 'Alpha', 'Alpha/native-vfx.json', 7, 6))
+        manifest = self.run_kit(); row = manifest['agents'][0]; folder = self.root / 'pack' / 'Alpha'
+        self.assertEqual((manifest['schema'], manifest['replay_builds'], row['code'], row['manifest'], row['classes_in_game'], row['classes_exported']), ('mvm-effects-set-1', [VERSION], 'Alpha', 'Alpha/native-vfx.json', 10, 9))
         self.assertEqual((row['sha256'], row['bytes']), (hashlib.sha256((folder / 'native-vfx.json').read_bytes()).hexdigest(), (folder / 'native-vfx.json').stat().st_size))
         pinned = self.bundle('manifest.json'); self.assertEqual((pinned['native-vfx.json'], pinned['replay_builds']), (row['sha256'], [VERSION]))
         self.assertEqual(sorted(f['file'] for f in pinned['files']), sorted(p.relative_to(folder).as_posix() for p in folder.rglob('*') if p.is_file() and p.name not in ('manifest.json', 'native-vfx.json')))
         for file in pinned['files']: self.assertEqual(file['sha256'], hashlib.sha256((folder / file['file']).read_bytes()).hexdigest())
-        self.assertIn({'agent': 'Alpha', 'class': 'Buff_Alpha_Broken', 'reason': 'ParserException: made up'}, manifest['left_out'])
+        self.assertIn({'agent': 'Alpha', 'class': 'Buff_Alpha_Broken', 'reason': 'ParserException: made up', 'part': 'Alpha Buff_Alpha_Broken'}, manifest['left_out'])
+
+    def test_the_manifest_names_every_file_of_the_set(self):
+        manifest = self.run_kit(); root = self.root / 'pack'; self.assertEqual((manifest['game_version'], manifest['made']), (VERSION, ['Alpha', '_Common']))
+        self.assertEqual({f['path'] for f in manifest['files']} | {'effects-manifest.json'}, {p.relative_to(root).as_posix() for p in root.rglob('*') if p.is_file()})
+        for f in manifest['files']: data = (root / f['path']).read_bytes(); self.assertEqual((f['bytes'], f['sha256']), (len(data), hashlib.sha256(data).hexdigest()))
 
     def test_no_recorded_data_is_in_a_generated_set(self):
         self.run_kit(); self.assertFalse([key for key in self.bundle() if key.startswith('recorded')]); self.assertEqual(self.bundle('ability-pov/ability-pov.json')['recorded_effects'], [])
@@ -175,9 +211,43 @@ class PrepareEffectsTests(unittest.TestCase):
 
     def test_first_person_abilities_come_from_the_class_not_from_a_replay(self):
         self.run_kit(); pov = self.bundle('ability-pov/ability-pov.json'); ability, = pov['abilities']; raw = (self.root / 'pack/Alpha/ability-pov/ability-pov.bin').read_bytes()
-        self.assertEqual((ability['equipment_class'], ability['slots'], [m['montage'] for m in ability['montages']], ability['montages'][0]['blend_in']), ('Ability_Alpha_Q', {'arms_reference': 'ab1p:FP_Alpha_Q_Idle'}, ['FP_Alpha_Q_Cast_Montage'], .1))
+        self.assertEqual((ability['equipment_class'], ability['slots'], [m['montage'] for m in ability['montages']], ability['montages'][0]['blend_in']), ('Ability_Alpha_Q', {'arms_reference': 'ab1p:FP_Alpha_Q_Idle'}, ['FP_Alpha_Q_Cast_Montage', 'FP_Alpha_DashN_Montage'], .1))
         self.assertEqual((ability['particles'][0]['target'], ability['particles'][0]['socket']['bone'], ability['attach_inferred'], pov['rigs'][0]['attach_socket']['translation_ue_cm']), ('arms', 'Arm', True, [1, 2, 3]))
         self.assertEqual(raw[:8], b'MVMPOV01'); self.assertEqual(sum(c['frames'] * len(c['bones']) * 40 for c in pov['clips']) + 16, len(raw))
+
+    def test_a_dash_plays_the_hands_of_its_direction(self):
+        self.run_kit(); dash = self.bundle('ability-pov/ability-pov.json')['abilities'][0]['montages'][-1]
+        self.assertEqual((dash['motion_directions_degrees'], dash['play_rate'], dash['target']), ([0, -45], .5, 'arms'))
+
+    def supplement(self): return self.bundle('ability-3p/supplement.json')
+
+    def test_a_cast_is_written_for_every_slot_and_view_angle(self):
+        manifest = self.run_kit(); document = self.supplement(); routes = [r for r in document['third_person'] if r['fxc'].endswith('_Throw')]
+        self.assertEqual([(r['native_slot'], r['pitch_variant_degrees'], r['segments'][0]['clip']) for r in routes], [(slot, angle, clip_) for angle in (0.0, 45.0) for slot, clip_ in (('UpperBody', 'ab3p:TP_Alpha_Q_Cast_UB'), ('LowerBody', 'ab3p:Alpha.TP_Core_Stand'))])
+        self.assertEqual({(r['play_rate'], r['stop_with_effect'], r['equipment_class'], r['agent'], r['blend_in']) for r in routes}, {(1.5, True, 'Ability_Alpha_Q', 'Alpha', .1)})
+        self.assertEqual([(r['native_slot'], r['motion_direction_degrees'], r['play_rate']) for r in document['third_person'] if r['fxc'].endswith('_Dash')], [('FullBody', 0, .75), ('FullBody', -45, .75)])
+        self.assertEqual([(r['fxc'].rsplit('_', 1)[1], r['equipment_class'], r['segments'][0]['clip']) for r in document['third_person_equippable']], [(name, 'Ability_Alpha_Q', 'ab3p:ABTP_Alpha_Q_Open') for name in ('CastBase', 'Throw')])
+        listed, = manifest['ability_supplements']; raw = (self.root / 'pack' / listed['file']).read_bytes(); self.assertEqual((listed['agent'], listed['sha256']), ('Alpha', hashlib.sha256(raw).hexdigest()))
+        self.assertEqual(self.bundle('manifest.json')['ability_supplements'], [{'agent': 'Alpha', 'file': 'ability-3p/supplement.json', 'sha256': listed['sha256']}])
+
+    def test_every_third_person_clip_lies_on_its_skeleton_inside_the_file(self):
+        self.run_kit(); document = self.supplement(); folder = self.root / 'pack/Alpha/ability-3p'; raw = (folder / document['animation_binary']['file']).read_bytes()
+        self.assertEqual((raw[:8], hashlib.sha256(raw).hexdigest()), (b'MVMPOV01', document['animation_binary']['sha256'])); self.assertEqual(sum(c['frames'] * len(c['bones']) * 40 for c in document['clips']) + 16, len(raw))
+        self.assertEqual(len({c['name'] for c in document['clips']}), len(document['clips']))
+        for c in document['clips']:
+            skeleton = (folder / c['source_skeleton']['file']).read_bytes(); self.assertEqual(hashlib.sha256(skeleton).hexdigest(), c['source_skeleton']['sha256'])
+            self.assertEqual(c['bones'], [b['Name'] for b in json.loads(skeleton)['Bones']]); self.assertIn('/3P/', c['source_path'])
+
+    def test_a_held_ability_has_its_poses_and_its_model_on_the_hand(self):
+        self.run_kit(); document = self.supplement(); held, = document['third_person_bases']; rig, = document['third_person_rigs']
+        self.assertEqual({k: (v['clip'], v['rate_scale']) for k, v in held['upper_slots'].items()}, {'idle': ('ab3p:TP_Alpha_Q_Idle_UB', 1.0), 'walk': ('ab3p:TP_Alpha_Q_Walk_UB', 1.0), 'run': ('ab3p:TP_Alpha_Q_Run_UB', 1.25)})  # an additive clip is no pose
+        self.assertEqual((list(held['lower_slots']), rig['source_3p'], rig['attach_socket']['bone'], rig['third_person_slots']['gun_idle']), (['idle'], A + 'Ability_Q/Ability_Alpha_Q:WeaponMesh3P', 'L_Hand', 'ab3p:ABTP_Alpha_S0_Q_Idle'))
+        part, = rig['attachments']; self.assertEqual((part['component'], part['socket_bone'], part['component_relative']['translation_ue_cm'], part['materials'][0]['source_material']), ('Part_3P', 'Arm', [4.0, 0, 0], A + 'VFX/MI_Glow'))
+        self.assertEqual(rig['materials'], [{'name': 'MI_Glow', 'source_material': '/Game/VFX/Materials/2_Clear_MI', 'missing': 'the class makes this part see-through'}])
+
+    def test_first_person_clips_never_reach_a_body(self):
+        self.game[A + 'Ability_Q/FXC_Alpha_Q_Dash']['Objects'][1]['Data']['Properties']['AnimationMontages3P'][1]['Value'] = ref('AnimMontage', A + 'Ability_Q/1P/Anims/FP_Alpha_DashNW_Montage'); self.game[A + 'Ability_Q/1P/Anims/FP_Alpha_DashNW_Montage'] = montage('FP_Alpha_DashNW_Montage', {'Arms': A + 'Ability_Q/1P/Anims/FP_Alpha_Q_Cast'})
+        manifest = self.run_kit(); self.assertFalse([c for c in self.supplement()['clips'] if '/1P/' in c['source_path']]); self.assertIn('clip: not a third-person animation', [row['reason'] for row in manifest['left_out'] if row['class'] == 'FP_Alpha_Q_Cast'])
 
     def test_a_creature_is_named_by_its_class_and_moves_on_its_own_skeleton(self):
         self.run_kit(); rig, = self.bundle('creatures/creatures.json')['rigs']
@@ -191,19 +261,19 @@ class PrepareEffectsTests(unittest.TestCase):
 
     def test_an_agent_that_cannot_be_exported_is_left_out_with_its_reason(self):
         self.failing = {'Beta/classes': 'No such folder'}; manifest = self.run_kit('Beta,Alpha,Gamma')
-        self.assertEqual([row['code'] for row in manifest['agents']], ['Alpha']); reasons = {row['agent']: row['reason'] for row in manifest['left_out'] if row['class'] is None}
+        self.assertEqual(manifest['made'], ['Alpha', '_Common']); reasons = {row['agent']: row['reason'] for row in manifest['left_out'] if row['class'] is None}
         self.assertEqual(reasons, {'Beta': 'No such folder', 'Gamma': 'The installed game has no agent of this name'})
 
     def test_without_animations_the_effects_are_still_made(self):
         self.failing = {'Alpha/clips': 'out of memory'}; self.run_kit(); self.assertFalse((self.root / 'pack/Alpha/ability-pov').exists()); self.assertTrue(self.bundle()['particles'])
 
-    def common(self, name): return json.loads((self.root / 'pack/Common' / name).read_text(encoding='utf-8'))
+    def common(self, name): return json.loads((self.root / 'pack/_Common' / name).read_text(encoding='utf-8'))
 
     def test_guns_spike_and_orbs_are_one_shared_bundle(self):
-        row, = self.run_kit()['shared']; folder = self.root / 'pack'
-        self.assertEqual((row['code'], row['manifest'], row['guns'], row['muzzle'], row['hits'], row['impacts']), ('Common', 'Common/native-vfx.json', 1, 'Common/muzzle/native-muzzle-profiles.json', 'Common/hits/native-vfx.json', 'Common/impacts/world-impacts.json'))
+        row = self.run_kit()['agents'][-1]; folder = self.root / 'pack'
+        self.assertEqual((row['code'], row['manifest'], row['guns'], row['muzzle'], row['hits'], row['impacts']), ('_Common', '_Common/native-vfx.json', 1, '_Common/muzzle/native-muzzle-profiles.json', '_Common/hits/native-vfx.json', '_Common/impacts/world-impacts.json'))
         self.assertIn('/Game/Equippables/Bomb/FXC_Toy_Plant', self.common('native-vfx.json')['actors']); pinned = self.common('manifest.json')
-        self.assertEqual(sorted(f['file'] for f in pinned['files']), sorted(p.relative_to(folder / 'Common').as_posix() for p in (folder / 'Common').rglob('*') if p.is_file() and p.relative_to(folder / 'Common').as_posix() not in ('manifest.json', 'native-vfx.json')))
+        self.assertEqual(sorted(f['file'] for f in pinned['files']), sorted(p.relative_to(folder / '_Common').as_posix() for p in (folder / '_Common').rglob('*') if p.is_file() and p.relative_to(folder / '_Common').as_posix() not in ('manifest.json', 'native-vfx.json')))
         self.assertEqual(kit.common_job([file_name(p) for p in self.game])['roots'], sorted({*kit.SKELETONS, *(file_name(p) for p in self.game if p.startswith(('/Game/Equippables/Guns/Rifles/Toy/')) and '/S0/' not in p or p.startswith(('/Game/Environment/', '/Game/Equippables/Bomb/')) or p.rsplit('/', 1)[-1] == 'FXC_CharacterImpact_Base')}))
 
     def test_a_gun_fires_its_own_effect_with_the_parents_other_values(self):
@@ -214,17 +284,33 @@ class PrepareEffectsTests(unittest.TestCase):
 
     def test_hits_and_impacts_keep_the_games_tables(self):
         self.run_kit(); toy = '/Game/Equippables/Guns/Rifles/Toy/'; tables = self.common('hits/confirmed-character-selector.json')
+        self.assertEqual({f['file']: f['sha256'] for f in self.common('hits/manifest.json')['files']}['confirmed-character-selector.json'], hashlib.sha256((self.root / 'pack/_Common/hits/confirmed-character-selector.json').read_bytes()).hexdigest())
         self.assertEqual((sorted(self.common('hits/native-vfx.json')['particles']), tables['selection_tables']['Non Blood Particles']['HeadKill']['orientation'], list(tables['curves'])), ([A + 'VFX/PS_Glow', toy + 'S0/VFX/MFlash_Toy'], 'Out', ['/Game/VFX/Curves/Size_CURVE']))
         impacts = self.common('impacts/world-impacts.json'); wall = '/Game/Blueprints/Weapons/FXC_Impact_Toy'
         self.assertEqual((impacts['surface_names'], impacts['physical_materials']), ({'0': 'Default', '6': 'Toy_Wood'}, {'/Game/Environment/PhysicalMaterials/M_ToyWood': 6}))
         self.assertEqual((impacts['bullets'], impacts['guns']), ({toy + 'Projectile_Toy': {'entry': wall, 'stop': wall + '_NoPen'}}, {'Toy': {'FiringState_GEN_VARIABLE': toy + 'Projectile_Toy'}}))
         self.assertEqual((impacts['classes'][wall + '_NoPen']['particles']['Toy_Wood']['particle'], impacts['classes'][wall]['marks']['Toy_Wood']), (toy + 'S0/VFX/MFlash_Toy', {'materials': [toy + 'S0/VFX/MI_Flash'], 'distance_curve': None, 'DecalSize': 4.0}))
 
+    def test_a_flash_picture_without_its_own_opacity_takes_the_red_channel(self):
+        material = self.game['/Game/Equippables/Guns/Rifles/Toy/S0/VFX/M_Flash']['Objects'][0]['Data']; material['CachedExpressionData']['StaticSwitchValues'] = [False]; self.run_kit(); picture, = self.common('muzzle/materials-manifest.json')['materials']
+        self.assertTrue(picture['alpha_basis'].startswith('best guess')); self.assertEqual(png_pixels.read((self.root / 'pack/_Common/muzzle' / picture['file']).read_bytes()), (2, 2, bytes([90, 90, 90, 90] * 4)))
+
+    def test_pictures_are_read_whatever_their_rows_are_packed_with(self):
+        width, height, rows = 3, 5, [bytes((7 * x * x + 40 * y + 13 * x) & 255 for x in range(12)) for y in range(5)]; packed = b''; before = bytes(12)
+        for y, row in enumerate(rows):  # one row per rule: as it is, left, above, mean, nearest
+            left = lambda i, r: r[i - 4] if i >= 4 else 0; guess = [lambda i: 0, lambda i: left(i, row), lambda i: before[i], lambda i: (left(i, row) + before[i]) // 2, lambda i: png_pixels.paeth(left(i, row), before[i], left(i, before))][y]
+            packed += bytes([y]) + bytes((row[i] - guess(i)) & 255 for i in range(12)); before = row
+        picture = lambda colour, data: png_pixels.SIGNATURE + png_pixels.chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, colour, 0, 0, 0)) + png_pixels.chunk(b'IDAT', zlib.compress(data)) + png_pixels.chunk(b'IEND', b'')
+        self.assertEqual(png_pixels.read(picture(6, packed)), (3, 5, b''.join(rows))); self.assertEqual(png_pixels.read(png_pixels.write(3, 5, b''.join(rows))), (3, 5, b''.join(rows)))
+        self.assertEqual(png_pixels.read(picture(2, (b'\0' + bytes(range(9))) * 5))[2][:8], bytes([0, 1, 2, 255, 3, 4, 5, 255]))
+        for bad in (b'GIF', picture(3, packed), picture(6, packed[:-1])):
+            with self.assertRaises(ValueError): png_pixels.read(bad)
+
     def test_surfaces_without_the_games_list_are_named_by_their_materials(self):
         self.enums = {}; self.run_kit(); self.assertEqual(self.common('impacts/world-impacts.json')['surface_names'], {'6': 'Toy_Wood'})
 
     def test_without_the_guns_the_agents_are_still_made(self):
-        self.failing = {'Common/classes': 'Broken'}; manifest = self.run_kit(); self.assertEqual((len(manifest['agents']), manifest['shared']), (1, [])); self.assertIn({'agent': 'Common', 'class': None, 'reason': 'Broken'}, manifest['left_out'])
+        self.failing = {'_Common/classes': 'Broken'}; manifest = self.run_kit(); self.assertEqual(manifest['made'], ['Alpha']); self.assertIn({'agent': '_Common', 'class': None, 'reason': 'Broken', 'part': '_Common'}, manifest['left_out'])
 
     def test_the_engines_own_pictures_are_not_part_of_a_material(self):
         self.run_kit(); material = self.common('native-vfx.json')['materials']['/Game/Equippables/Guns/Rifles/Toy/S0/VFX/MI_Flash']
@@ -241,7 +327,7 @@ class PrepareEffectsTests(unittest.TestCase):
     def test_a_stopped_run_goes_on_without_repeating_finished_parts(self):
         self.stop_at = 'Alpha/clips'
         with self.assertRaises(kit.Stopped): self.run_kit()
-        self.stop_at = None; before = len(self.calls); self.run_kit(); self.assertEqual([name for _, name in self.calls[before:]], ['Alpha/clips', 'Common/classes'])
+        self.stop_at = None; before = len(self.calls); self.run_kit(); self.assertEqual([name for _, name in self.calls[before:]], ['Alpha/clips', '_Common/classes'])
         before = len(self.calls); self.run_kit(); self.assertEqual(self.calls[before:], []); self.assertTrue((self.root / 'pack.incomplete-1').is_dir())
 
     def test_classes_are_listed_from_the_game_and_other_platforms_are_left_out(self):

@@ -28,13 +28,14 @@ def subject(name):  # 'ABTP_AggroBot_S0_Q_Spikebot_Run' or its mesh -> 'aggrobot
     return re.sub(r'^(ABTP|ABCS|AB|TP|FP)_', '', name, flags=re.I).lower()
 
 
-def states_of(names):
-    """{state: clip name} for the clips of one creature, by their endings; a state nothing is named after is left out."""
-    found = {}
+def states_of(names, body=''):
+    """{state: clip name} for the clips of one creature, by their endings; a state nothing is named after is left out. Another body of
+    the same skeleton can lie in the same folder, so clips named after this one (body, its mesh) come first."""
+    found = {}; own = subject(re.sub(r'_Skelmesh$', '', body, flags=re.I))
     for state, endings in STATES.items():
         for ending in endings:
             fits = [n for n in names if n.lower().endswith('_' + ending.lower()) and not (state == 'intro' and re.search(r'(attack|activate|jump)_intro$', n, re.I)) and not (ending == 'Attack_Loop' and state == 'run')]
-            if fits: found[state] = min(fits, key=lambda n: (len(n), n)); break
+            if fits: found[state] = min(fits, key=lambda n: (not subject(n).startswith(own), len(n), n)); break
     return found
 
 
@@ -118,7 +119,7 @@ def stage(source, clips, creatures, files):
         begin = len(data); states = {}
         try:
             own = [p for p in c['candidates'] if clips.clip(p) and package_of(clips.clip(p)[0]['SkeletonPath']) == c['skeleton'] and clips.clip(p)[0]['NumFrames'] >= 2]
-            named = {leaf(p): p for p in own}; chosen = states_of(named)
+            named = {leaf(p): p for p in own}; chosen = states_of(named, leaf(c['mesh']))
             if 'run' not in chosen and 'idle' in chosen: chosen['run'] = chosen['idle']  # it stands or hovers: the same clip while it moves
             if 'run' not in chosen: raise ValueError('no clip for standing or moving was found for this body')
             path = source.file(c['mesh'], '.glb'); mesh = Mesh(path.read_bytes()); stored = files.add(path, 'meshes'); offsets = {}

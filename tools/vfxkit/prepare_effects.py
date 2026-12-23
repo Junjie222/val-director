@@ -3,19 +3,19 @@
   prepare_effects.py --out <work folder> --pack <new pack folder> --build-scan <build-scan.json> [--agents Smonk,Hunter]
 
 One listing of the installed packages; then for each agent two exports through the map kit's guard (its classes with everything they
-draw, then the animations of its first-person abilities and creatures) and its bundle <Code>/ (mvm-native-vfx-1); last Common/, the
+draw, then the animations of its abilities and creatures) and its bundle <Code>/ (mvm-native-vfx-1); last _Common/, the
 flashes, hits and wall impacts of the default guns and the effects of the spike and the orbs. Classes come from the installed game's own
 package list, never from a replay, so no bundle holds recorded data. effects-manifest.json (mvm-effects-set-1) names the game version,
-every agent with its file and hash, and what was left out and why.
+every bundle with its hash, every file, and what was left out and why.
 
 The run goes on where it was stopped: a finished agent stays, an unfinished part is renamed to <name>.incomplete-<n> and made again.
 Exit 75: something outside the run was in the way (the game was started, too little memory), the same command goes on later. An agent
 that cannot be read is left out and named; without any agent there is no pack. Without --agents every agent of the game is made.
 
 Reads the map kit's environment variables (MVM_PAKS, MVM_USMAP, MVM_BUNDLE, MVM_RUN_LOCKED, MVM_TASK5) and MVM_ANIMATION_EXPORT (for the
-listing) and MVM_EFFECT_EXPORT. It does not launch the game, use the network or write inside the installation. The pack is game-derived
+listing) and MVM_EFFECT_EXPORT (without it: the exporter beside these scripts in a copy of the map tools). It does not launch the game, use the network or write inside the installation. The pack is game-derived
 data for this PC only."""
-import argparse, json, re, shutil, sys, time
+import argparse, json, os, re, shutil, sys, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -30,6 +30,8 @@ EXCLUDE = [r'/Console/', r'_Console\.uasset$', r'/CharSelect/', r'/(PS_)?AgentSe
 # The packages outside the agents' folders that gun_effects.py looks for.
 LISTED = [CHARACTERS, gun_effects.GUNS, *(f'ShooterGame/Content/{folder}/' for folder in ('Environment/PhysicalMaterials', 'Equippables/Bomb', 'GameModes/Bomb', 'GameObjects/CollectibleOrbs', 'Blueprints/Environment', 'Gear'))]
 SKELETONS = [CHARACTERS + '_Core/1P/Models/FP_Core_Skeleton.uasset', CHARACTERS + '_Core/3P/Models/Core_Skeleton.uasset']
+SUPPLEMENT = 'ability-3p/supplement.json'  # held poses, casts and held models as others see them; the app reads the list ability_supplements
+COMMON = '_Common'  # what belongs to no agent; the app loads a bundle whose name starts with _ for every match
 PARTS = {'muzzle': 'muzzle/native-muzzle-profiles.json', 'muzzle_materials': 'muzzle/materials-manifest.json', 'hits': 'hits/native-vfx.json', 'impacts': 'impacts/world-impacts.json'}
 
 
@@ -54,7 +56,7 @@ def common_job(paths): return {'schema': JOB, 'folders': gun_effects.FOLDERS, 'e
 
 def common(run, version, effect):
     """Exports and builds what belongs to no agent; returns None, or why it could not be made."""
-    folder = run.out / 'shared' / 'Common'
+    folder = run.out / 'shared' / COMMON
     if (folder / 'finished').is_file(): return None
     if problem := run.export(effect, run.job(folder / 'classes.job.json', common_job(read_json(run.out / 'listing' / 'listing.json')['Paths'])), folder / 'classes', 90): return problem
     move_aside(folder / 'bundle')
@@ -96,19 +98,25 @@ def prepare(run, pack, version, animation, effect, wanted=None):
         else: done.append(code); log(f'agent {code}: {time.monotonic() - started:.0f} s')
     if not done: raise SystemExit('No agent could be made: ' + left[0]['reason'])
     progress('Preparing muzzle flashes, hits and impacts'); problem = common(run, version, effect)
-    if problem: left.append({'agent': 'Common', 'class': None, 'reason': problem}); log(f'the guns are left out: {problem}')
+    if problem: left.append({'agent': COMMON, 'class': None, 'reason': problem}); log(f'the guns are left out: {problem}')
 
     progress('Putting the ability effects together')
-    move_aside(pack); pack.mkdir(parents=True); rows = []; shared = []
-    for code, folder in [*((code, out / 'agents' / code) for code in done), *([] if problem else [('Common', out / 'shared' / 'Common')])]:
+    move_aside(pack); pack.mkdir(parents=True); rows = []
+    for code, folder in [*((code, out / 'agents' / code) for code in done), *([] if problem else [(COMMON, out / 'shared' / COMMON)])]:
         shutil.copytree(folder / 'bundle', pack / code, copy_function=link); report = read_json(folder / 'bundle.report.json')
         row = {'code': code, 'manifest': f'{code}/native-vfx.json', **report['native-vfx.json'], 'files_manifest_sha256': sha256(pack / code / 'manifest.json'), 'classes_in_game': report['classes_in_game'], 'classes_exported': report['classes_exported'], 'total_bytes': report['bytes']}
-        if code == 'Common': shared.append({**row, 'guns': report['counts']['guns'], **{name: f'{code}/{path}' for name, path in PARTS.items() if (pack / code / path).is_file()}})
-        else: rows.append({**row, 'first_person': len(report['first_person']), 'creatures': len(report['creatures'])})
+        rows.append({**row, 'guns': report['counts']['guns'], **{name: f'{code}/{path}' for name, path in PARTS.items() if (pack / code / path).is_file()}} if code == COMMON else {**row, 'first_person': len(report['first_person']), 'third_person': report['third_person'], 'creatures': len(report['creatures'])})
         left += [{'agent': code, 'class': row['class'], 'reason': row['reason'] + (f" ({row['particle'].rsplit('/', 1)[-1]})" if row.get('particle') else '')} for row in report['left_out']]
-    write_json(pack / 'effects-manifest.json', {'schema': SCHEMA, 'replay_builds': [version], 'agents': rows, 'shared': shared, 'left_out': left,
-               'scope': 'Ability classes and effect containers of the default agents: particle systems, material parameters, pictures, meshes, first-person ability animations and creatures; flashes, hits and wall impacts of the default guns and the effects of the spike and the orbs. No skins, sounds or recorded data. Script choices (which variant plays when) are not in these files.'})
-    log(json.dumps({'agents': len(done), 'left_out': len(left), 'bytes': sum(row['total_bytes'] for row in rows + shared)}))
+    files = [{'path': path.relative_to(pack).as_posix(), 'bytes': path.stat().st_size, 'sha256': path.stem if len(path.stem) == 64 else sha256(path)} for path in sorted(pack.rglob('*')) if path.is_file()]
+    write_json(pack / 'effects-manifest.json', {'schema': SCHEMA, 'game_version': version, 'replay_builds': [version], 'made': [row['code'] for row in rows], 'agents': rows, 'ability_supplements': [{'agent': row['code'], 'file': f"{row['code']}/{SUPPLEMENT}", 'sha256': sha256(pack / row['code'] / SUPPLEMENT)} for row in rows if (pack / row['code'] / SUPPLEMENT).is_file()], 'left_out': [{**row, 'part': f"{row['agent']} {row['class'] or ''}".strip()} for row in left], 'files': files,
+               'scope': 'Ability classes and effect containers of the default agents: particle systems, material parameters, pictures, meshes, ability animations and held models in first and third person, creatures; flashes, hits and wall impacts of the default guns and the effects of the spike and the orbs. No skins, sounds or recorded data. Script choices (which variant plays when) are not in these files.'})
+    log(json.dumps({'agents': len(done), 'left_out': len(left), 'bytes': sum(row['total_bytes'] for row in rows)}))
+
+
+def effect_export():
+    """The exporter an environment names, or the one of the map tools this script was packed with (scripts/vfxkit beside tools/)."""
+    packed = HERE.parent.parent / 'tools' / 'EffectAssetExport' / 'EffectAssetExport.exe'
+    return packed if not os.environ.get('MVM_EFFECT_EXPORT') and packed.is_file() else tool('MVM_EFFECT_EXPORT')
 
 
 def main(argv=None):
@@ -116,7 +124,7 @@ def main(argv=None):
     parser.add_argument('--out', required=True); parser.add_argument('--pack', required=True); parser.add_argument('--build-scan', required=True); parser.add_argument('--agents')
     args = parser.parse_args(argv)
     if args.agents and not re.fullmatch(r'[A-Za-z0-9_, ]{1,1000}', args.agents): raise SystemExit('--agents takes agent folder names with commas between them.')
-    try: prepare(Run(args.out), long_path(args.pack), game_version(args.build_scan), tool('MVM_ANIMATION_EXPORT'), tool('MVM_EFFECT_EXPORT'), args.agents)
+    try: prepare(Run(args.out), long_path(args.pack), game_version(args.build_scan), tool('MVM_ANIMATION_EXPORT'), effect_export(), args.agents)
     except Stopped as stop: print(stop, file=sys.stderr, flush=True); return 75
     except (ValueError, OSError) as error: raise SystemExit(plain_path(error))
     return 0

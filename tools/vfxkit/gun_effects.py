@@ -13,10 +13,11 @@ every system, material and mesh of these effects):
 
 The tables, curves and numbers are the game's own. A sprite picture is a best guess where the material does not say where its opacity
 comes from (`alpha_basis` names the rule used)."""
-import hashlib, io, re
+import hashlib, re
+import png_pixels
 from effect_bundle import Bundle, Files, finish, number
 from effect_source import leaf, package_of, reference
-from mk_common import long_path, write_json
+from mk_common import long_path, sha256, write_json
 
 GUNS = 'ShooterGame/Content/Equippables/Guns/'
 FOLDERS = ['ShooterGame/Content/Blueprints/Weapons/', 'ShooterGame/Content/Characters/Global/']
@@ -148,7 +149,7 @@ def switches(material): return {**material.get('switch_defaults', {}), **materia
 
 def sprite(material, open_picture):
     """(picture path, how it was chosen, alpha rule) for a flash material, or None: its colour picture and where the opacity comes from."""
-    named = {k: v for k, v in material['texture_params'].items()}; every = {k: v for k, v in material['textures'].items()}; blank = lambda path: (lambda lo_hi: all(lo == hi for lo, hi in lo_hi))(open_picture(path).convert('RGB').getextrema())
+    named = {k: v for k, v in material['texture_params'].items()}; every = {k: v for k, v in material['textures'].items()}; blank = lambda path: all(len(set(open_picture(path)[2][c::4])) == 1 for c in range(3))
     pick = named.get('Emissive Color') and (named['Emissive Color'], 'the parameter Emissive Color')
     if not pick and named.get('Emissive_Base'):
         pick = (named['Emissive_Base'], 'the parameter Emissive_Base')
@@ -162,23 +163,21 @@ def sprite(material, open_picture):
 
 def pictures(bundle, source, wanted, out):
     """The ready sprite pictures of the flash materials: the game's picture with its colours unchanged and one opacity channel."""
-    from PIL import Image
     cache = {}; rows = []; left = []; files = {}
 
     def open_picture(path):
-        if path not in cache:
-            with Image.open(long_path(source.file(path, '.png'))) as image: cache[path] = image.convert('RGBA')
+        if path not in cache: cache[path] = png_pixels.read(long_path(source.file(path, '.png')).read_bytes())
         return cache[path]
     for path in sorted(wanted):
         material = bundle.materials.get(path); choice = sprite(material, open_picture) if material else None
         if not choice: left.append({'class': path, 'reason': 'flash material without one clear sprite picture'}); continue
-        picture, how, alpha = choice; image = open_picture(picture); key = (picture, alpha)
-        if max(image.size) > 4096: left.append({'class': path, 'reason': 'its picture is larger than 4096 pixels'}); continue
+        picture, how, alpha = choice; width, height, pixels = open_picture(picture); key = (picture, alpha)
+        if max(width, height) > 4096: left.append({'class': path, 'reason': 'its picture is larger than 4096 pixels'}); continue
         if key not in files:
-            result = image.copy()
-            if alpha == 'red': result.putalpha(image.getchannel('R'))
-            data = io.BytesIO(); result.save(data, 'PNG'); files[key] = out.write('textures/' + hashlib.sha256(data.getvalue()).hexdigest() + '.png', data.getvalue())
-        rows.append({'material_path': path, 'file': files[key], 'sha256': out.rows[files[key]], 'width': image.width, 'height': image.height, 'native_texture_path': picture, 'native_texture_selection': how,
+            if alpha == 'alpha': files[key] = out.add(source.file(picture, '.png'), 'textures')
+            else:
+                result = bytearray(pixels); result[3::4] = pixels[0::4]; data = png_pixels.write(width, height, bytes(result)); files[key] = out.write('textures/' + hashlib.sha256(data).hexdigest() + '.png', data)
+        rows.append({'material_path': path, 'file': files[key], 'sha256': out.rows[files[key]], 'width': width, 'height': height, 'native_texture_path': picture, 'native_texture_selection': how,
                      'alpha_basis': 'the picture\'s own alpha channel (the material says so)' if alpha == 'alpha' else 'best guess: the picture\'s red channel (the material does not use its alpha channel)', 'scalars': material['scalars'], 'vectors': material['vectors'], 'switches': switches(material),
                      'textures': material['texture_params'], 'blend': material['blend']})
     return rows, left
@@ -256,7 +255,7 @@ def stage(source, classes, out, version, held=None):
         tables = selector(source, CHARACTER_HIT); nine = sorted({source.name(package_of(tables['selection_tables'][t][k]['particle'])) for t in HIT_TABLES for k in HIT_KEYS if (tables['selection_tables'].get(t) or {}).get(k, {}).get('particle')})
         small = Bundle(source); small.build([], nine); hit_files = Files(out / 'hits', held if held is not None else files.shared); (out / 'hits').mkdir(); hits = finish(small, hit_files, 'generated hits'); document = hit_files.rows.pop('native-vfx.json')
         if source.has(NEGATED_HIT): tables['negated_tables'] = selector(source, NEGATED_HIT)['selection_tables']
-        write_json(out / 'hits' / 'confirmed-character-selector.json', tables)
+        write_json(out / 'hits' / 'confirmed-character-selector.json', tables); hit_files.rows['confirmed-character-selector.json'] = sha256(out / 'hits' / 'confirmed-character-selector.json')
         write_json(out / 'hits' / 'manifest.json', {'schema': 'mvm-native-vfx-manifest-1', 'replay_builds': [version], 'native-vfx.json': document, 'files': [{'file': n, 'sha256': d} for n, d in sorted(hit_files.rows.items())]})
     else: left.append({'class': leaf(CHARACTER_HIT), 'reason': source.error(CHARACTER_HIT)})
     # impacts

@@ -143,7 +143,8 @@ sealed record Job(string[] Folders, Regex[] Exclude, string[] Roots, bool Follow
         var found = References(token, "ShooterGame/Content/A/Own.uasset", false).Select(x => x.Class + ":" + Leaf(x.Package)).Order(StringComparer.Ordinal).ToArray();
         Check(found.SequenceEqual(["Class:FXC_A", "Class:Parent", "ParticleSystem:P", "Soft:M"]), "references " + string.Join(",", found));
         Check(References(token, "", true).Any(x => x.Class == "Texture"), "texture references");
-        Console.WriteLine("PASS: job, package names and references (no game files read)"); return 0;
+        Check(Exporter.Bc7Colours(), "BC7 colours");
+        Console.WriteLine("PASS: job, package names, references and picture colours (no game files read)"); return 0;
     }
 }
 
@@ -225,6 +226,23 @@ static class Exporter
         return results.SelectMany(r => r.DiskFilePaths ?? []).Select(p => Rel(Path.GetFullPath(p))).ToArray();
     }
 
+    /// <summary>A BC7 picture as it is stored. The reader's own conversion with the managed decoder writes red and blue the wrong way round.</summary>
+    static byte[]? Bc7(byte[]? data, int width, int height)
+    {
+        if (data is null || width is < 1 or > 16384 || height is < 1 or > 16384 || data.Length < (width + 3) / 4 * ((height + 3) / 4) * 16) return null;
+        AssetRipper.TextureDecoder.Bc.Bc7.Decompress<AssetRipper.TextureDecoder.Rgb.Formats.ColorBGRA<byte>, byte>(data, width, height, out byte[] bgra); return bgra;
+    }
+    static void WritePng(string path, byte[] bgra, int width, int height)
+    {
+        using var image = SkiaSharp.SKImage.FromPixelCopy(new SkiaSharp.SKImageInfo(width, height, SkiaSharp.SKColorType.Bgra8888, SkiaSharp.SKAlphaType.Unpremul), bgra); using var png = image.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+        File.WriteAllBytes(path, png.ToArray());
+    }
+    public static bool Bc7Colours()
+    {
+        var block = new byte[16]; BitConverter.GetBytes(0x40UL | 0x3FFFUL << 7 | 0x3FFFUL << 49).CopyTo(block, 0); // one opaque red block (mode 6)
+        return Bc7(block, 4, 4) is { } pixels && pixels[0] == 0 && pixels[1] == 0 && pixels[2] == 254 && pixels[3] == 254 && Bc7(block, 8, 4) is null;
+    }
+
     /// <summary>One sequence as facts plus sampled poses on its own skeleton; additive clips are accumulated onto their base pose.</summary>
     static object Clip(UAnimSequence sequence, string package)
     {
@@ -293,6 +311,8 @@ static class Exporter
                     }
                     case UTexture2D texture when kind == "texture":
                         heavy = true; files.AddRange(await Convert_(texture));
+                        if (texture.Format == EPixelFormat.PF_BC7 && files.SingleOrDefault(file => file.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) is { } picture && texture.GetFirstMip() is { } mip)
+                            WritePng(Path.Combine(Output, picture), Bc7(mip.BulkData?.Data, mip.SizeX, mip.SizeY) ?? throw new InvalidDataException("the BC7 picture has an unexpected size"), mip.SizeX, mip.SizeY);
                         facts = new { texture.Name, texture.SRGB, Compression = texture.CompressionSettings.ToString(), AddressX = texture.GetTextureAddressX().ToString(), AddressY = texture.GetTextureAddressY().ToString(), Format = texture.Format.ToString() };
                         continue;
                     case USkeleton skeleton: facts = SkeletonInfo(skeleton); continue;
@@ -374,6 +394,10 @@ static class Exporter
             Console.WriteLine($"classes {classes.Count} of {listed} packages");
         }
         foreach (var package in Work.Roots) if (Queued.Add(package)) Queue.Enqueue((package, ""));
+        // The names behind the surface numbers of physical materials; impact tables use the names.
+        var enums = new Dictionary<string, Dictionary<string, string>>();
+        foreach (var name in new[] { "EAresSurfaceType" })
+            if (provider.MappingsContainer.MappingsForGame?.Enums.TryGetValue(name, out var values) == true) enums[name] = values.ToDictionary(v => v.Key.ToString()!, v => v.Value.ToString());
         long peak = 0; var light = 0;
         while (Queue.TryDequeue(out var next))
         {
@@ -389,7 +413,7 @@ static class Exporter
         {
             Schema = "mvm-effect-export-1", JobSha256 = Sha(jobPath), MappingSha256 = Sha(mapping), ToolSha256 = Sha(typeof(Program).Assembly.Location), ReaderSha256 = Sha(Path.Combine(Program.Bundle, "CUE4Parse.dll")),
             MountedContainers = mounted, Containers = sources.Select(s => new { Name = Path.GetFileName(s.Key), TocSha256 = s.Value }).ToArray(), ContainersUnchanged = unchanged, EncryptedContainersLeftClosed = encrypted,
-            IndexedPaths = provider.Files.Count, PackagesListed = listed, Classes = classes, Unreadable = unreadable, Packages = Rows, Failed = fatal is not null, Fatal = fatal,
+            IndexedPaths = provider.Files.Count, PackagesListed = listed, Enums = enums, Classes = classes, Unreadable = unreadable, Packages = Rows, Failed = fatal is not null, Fatal = fatal,
             NetworkEnabled = false, GameLaunched = false, KeysUsed = 0, MountSeconds = Math.Round(mountSeconds, 1), Seconds = Math.Round(watch.Elapsed.TotalSeconds, 1), PeakWorkingSetMB = peak >> 20,
         }, Indented), new UTF8Encoding(false));
         Console.WriteLine($"{Rows.Count} packages, {classes.Count} classes, {watch.Elapsed.TotalSeconds:0} s, peak {peak >> 20} MB, {(fatal is null ? "ok" : "FAILED: " + fatal)}");
