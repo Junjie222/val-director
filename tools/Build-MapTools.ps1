@@ -34,7 +34,7 @@ Add-File (Join-Path $tools 'mappings/LICENSE.txt') 'tools/Mappings/LICENSE.txt'
 
 # Scripts. The kits and replaykit stay side by side, and the three version scripts stay together: they import each other by place.
 Get-ChildItem -LiteralPath (Join-Path $tools 'mapkit') -File|Where-Object{($_.Extension -eq '.py' -and $_.Name -notlike 'test_*') -or $_.Name -in 'run-locked.ps1','resize_png.ps1'}|ForEach-Object{Add-File $_.FullName "scripts/mapkit/$($_.Name)"}
-foreach($kit in 'agentkit','animkit','povkit'){Get-ChildItem -LiteralPath (Join-Path $tools $kit) -File -Filter *.py|Where-Object{$_.Name -notlike 'test_*'}|ForEach-Object{Add-File $_.FullName "scripts/$kit/$($_.Name)"}}
+foreach($kit in 'agentkit','animkit','povkit','spikekit'){Get-ChildItem -LiteralPath (Join-Path $tools $kit) -File -Filter *.py|Where-Object{$_.Name -notlike 'test_*'}|ForEach-Object{Add-File $_.FullName "scripts/$kit/$($_.Name)"}}
 Add-File (Join-Path $tools 'replaykit/make_map_pack.py') 'scripts/replaykit/make_map_pack.py'
 foreach($name in 'installed_native_build_scan.py','native_archive_sample.py','map_compatibility_evidence.py'){Add-File (Join-Path $tools $name) "scripts/$name"}
 

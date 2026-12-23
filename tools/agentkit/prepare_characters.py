@@ -8,7 +8,8 @@ characters-manifest.json (mvm-characters-1), which names every file with its siz
 
 The run goes on where it was stopped: a finished part stays, an unfinished one is renamed to <name>.incomplete-<n> and made again. Exit 75:
 something outside the run was in the way (the game was started, too little memory), the same command goes on later. An agent whose files
-cannot be exported is left out and named in the manifest, and so is the weapon sight (guns/sights/); without the body library, the weapons or any agent there is no pack.
+cannot be exported is left out and named in the manifest, and so are the weapon sight (guns/sights/) and the spike with the defuser and what
+empty hands hold (spike/); without the body library, the weapons or any agent there is no pack.
 
 Reads the map kit's environment variables (MVM_PAKS, MVM_USMAP, MVM_BUNDLE, MVM_RUN_LOCKED, MVM_TASK5) and MVM_CHARACTER_EXPORT,
 MVM_ANIMATION_EXPORT, MVM_TEXTOOL. It does not launch the game, use the network or write inside the installation. The pack is game-derived
@@ -17,8 +18,8 @@ import argparse, json, os, re, shutil, subprocess, sys, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-for kit in ('agentkit', 'animkit', 'povkit', 'mapkit'): sys.path.insert(0, str(HERE.parent / kit))
-import agentkit, animkit, povkit
+for kit in ('agentkit', 'animkit', 'povkit', 'spikekit', 'mapkit'): sys.path.insert(0, str(HERE.parent / kit))
+import agentkit, animkit, povkit, spikekit
 from mk_common import Stopped, log, long_path, plain_path, progress, read_json, run_native, sha256, write_json
 
 SCHEMA = 'mvm-characters-1'
@@ -104,7 +105,7 @@ def game_version(scan):
 def prepare(run, pack, version, character, animation):
     out = run.out
     progress('Listing the agents and guns of the installed game')
-    run.need(animation, run.job(out / 'listing.job.json', animkit.listing_job()), out / 'listing', 'The game files could not be listed')
+    run.need(animation, run.job(out / 'listing.job.json', spikekit.listing_job(animkit.LISTING_PREFIXES)), out / 'listing', 'The game files could not be listed')
     paths = read_json(out / 'listing' / 'listing.json')['Paths']
     codes = agents(paths)
     if not any(codes.values()): raise SystemExit('The installed game holds no agent this tool knows how to read.')
@@ -128,6 +129,9 @@ def prepare(run, pack, version, character, animation):
     left = read_json(guns / 'library' / 'pov-validation.json')['sight']['left_out']; sight = left and (sight or left)
     if sight: log(f'weapon sight left out: {sight}')
 
+    parts_left = [{'part': 'weapon sight', 'reason': sight}] if sight else []
+    if problem := spike(run, paths, body / 'library', character, animation): parts_left.append({'part': 'spike', 'reason': problem}); log(f'spike left out: {problem}')
+
     left_out = []
     for n, (code, meshes) in enumerate(codes.items(), 1):
         progress(f'Exporting agent {n} of {len(codes)}')
@@ -137,12 +141,28 @@ def prepare(run, pack, version, character, animation):
 
     progress('Putting the agents and guns together')
     move_aside(pack); pack.mkdir(parents=True)
-    for source, name in ((body / 'library', 'body'), (guns / 'library', 'guns'), *((out / 'agents' / code / 'pack', 'agents/' + code) for code in done)):
+    for source, name in ((body / 'library', 'body'), (guns / 'library', 'guns'), *([] if any(row['part'] == 'spike' for row in parts_left) else [(out / 'spike' / 'library', 'spike')]), *((out / 'agents' / code / 'pack', 'agents/' + code) for code in done)):
         shutil.copytree(source, pack / name, copy_function=link)
     files = [{'path': path.relative_to(pack).as_posix(), 'bytes': path.stat().st_size, 'sha256': sha256(path)} for path in sorted(pack.rglob('*')) if path.is_file()]
-    write_json(pack / 'characters-manifest.json', {'schema': SCHEMA, 'game_version': version, 'agents': done, 'left_out': left_out, 'guns_left_out': [{'part': 'weapon sight', 'reason': sight}] if sight else [], 'files': files,
-               'scope': "Default bodies, first-person arms and guns with their animations. No skins, abilities or audio. Which clip plays when is inferred by the app."})
+    write_json(pack / 'characters-manifest.json', {'schema': SCHEMA, 'game_version': version, 'agents': done, 'left_out': left_out, 'guns_left_out': parts_left, 'files': files,
+               'scope': "Default bodies, first-person arms, guns and the spike with their animations. No skins, abilities or audio. Which clip plays when is inferred by the app."})
     log(json.dumps({'agents': len(done), 'left_out': [row['code'] for row in left_out], 'files': len(files), 'bytes': sum(row['bytes'] for row in files)}))
+
+
+def spike(run, paths, body, character, animation):
+    """The spike, the defuser and what empty hands hold: None when they were made, else why not. The agents and guns do without them."""
+    folder = run.out / 'spike'
+    if (folder / 'library.finished').is_file(): return None
+    progress('Exporting the spike')
+    def export(kind, document, name): return run.export(animation if kind == 'clip' else character, run.job(folder / 'jobs' / name, document), folder / name[:-len('.job.json')])
+    try: problem = spikekit.prepare(folder, paths, export)
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError) as error: return f'Its classes could not be read: {error}'[:300]
+    if problem: return problem
+    move_aside(folder / 'library')
+    status, said = run.script(HERE.parent / 'spikekit' / 'stage_spike.py', [folder, body, folder / 'library'])
+    if status != 0: return said
+    (folder / 'library.finished').write_text('', encoding='ascii')
+    return None
 
 
 def link(source, target):
