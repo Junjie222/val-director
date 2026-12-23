@@ -1400,7 +1400,7 @@ sealed partial class StudioWindow : Window
    return string.Equals(loaded.ManifestSha256,layer.Sha256,StringComparison.OrdinalIgnoreCase)?loaded:throw new InvalidDataException("The replay audio manifest changed since it was prepared.");
   };
   var sounds=GunSoundBank.Load(voices,replay.ReplaySha256,replay.Build,match.DurationMs,Path.Combine(MatchData.DataDirectory,"gunfire.json"),()=>GunSoundBank.Find(ReplayPacks.AssetRoots(AppContext.BaseDirectory),AppContext.BaseDirectory),
-   (s,bank)=>RecordedWeaponState.Available?s.AddGunActions(bank,NativeReplayAudioSession.GunActions(match,RecordedWeaponState.LoadBundled())):[],(s,bank)=>replay.MovementSounds is { } steps&&File.Exists(steps.Path)?[s.AddSteps(bank,steps,[..match.Players.Select(p=>p.CharacterGuid)])]:[]);
+   (s,bank)=>RecordedWeaponState.Available?s.AddGunActions(bank,NativeReplayAudioSession.GunActions(match,RecordedWeaponState.LoadBundled())):[],(s,bank)=>replay.MovementSounds is { } steps&&File.Exists(steps.Path)?[s.AddSteps(bank,steps,[..match.Players.Select(p=>(p.CharacterGuid,p.AgentCodename))])]:[]);
   nativeAudioSession=sounds.Session;nativeAudioProblem=sounds.VoiceProblem;gunSoundText=sounds.GunText;audioMixPanel.Status=gunSoundText;
  }
  MenuItem NativeAudioMenuItem()

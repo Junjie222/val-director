@@ -49,8 +49,9 @@ sealed partial class NativeReplayAudioSession
   }
   Replace(AudioFamily.Handling,added,sounds);return(IReadOnlyList<ActionCoverage>)[new("Reloads",total[0],sounded[0]),new("Drawn guns",total[1],sounded[1])];
  });
- // The layer of recorded footsteps (tools/replaykit/build_stream_movement_sounds.py). guids: the character of each player, in the order of the match.
- internal ActionCoverage AddSteps(string bankFolder,PackLayer layer,IReadOnlyList<int> guids)=>Guard(()=>
+ // The layer of recorded footsteps (tools/replaykit/build_stream_movement_sounds.py). players: the character and agent of each player, in the order
+ // of the match. An agent without clips of their own, or in an older set, gets the usual ones.
+ internal ActionCoverage AddSteps(string bankFolder,PackLayer layer,IReadOnlyList<(int Guid,string Agent)> players)=>Guard(()=>
  {
   var sounds=OpenBank(bankFolder);var bytes=ReadBytes(layer.Path,MaxJsonBytes,default);var hash=Hash(bytes);if(!string.Equals(hash,layer.Sha256,StringComparison.OrdinalIgnoreCase))throw Bad("The recorded footsteps changed since they were prepared.");
   var root=Json(bytes);if(Text(root,"schema")!=StepsSchema||Text(root,"source_replay_sha256")!=ReplaySha256||!root.GetProperty("kinds").EnumerateArray().Select(k=>k.GetString()).SequenceEqual(StepKinds))throw Bad("The recorded footsteps belong to another replay.");
@@ -58,9 +59,9 @@ sealed partial class NativeReplayAudioSession
   foreach(var row in root.GetProperty("rows").EnumerateArray())
   {
    if(++total>MaxStepRows)throw Bad("There are too many recorded footsteps.");var ms=row[0].GetInt64();var who=row[1].GetInt32();var kind=row[2].GetInt32();var surface=row[3].GetInt32();
-   if(kind<0||kind>=StepKinds.Length||who<0||who>=guids.Count||ms<0)throw Bad("A recorded footstep is invalid.");
-   if((sounds.Find("movement",StepKinds[kind],"surfaces",surface.ToString(CultureInfo.InvariantCulture))??sounds.Find("movement",StepKinds[kind])) is not { } clips)continue;
-   var start=checked(ms*TimelineSampleRate/1000);if(start>DurationFrames)continue;sounded++;Add(added,"step-"+total.ToString("D6",CultureInfo.InvariantCulture),clips,total,start,null,guids[who],AudioFamily.Steps,StepsFarCm);
+   if(kind<0||kind>=StepKinds.Length||who<0||who>=players.Count||ms<0)throw Bad("A recorded footstep is invalid.");
+   if((sounds.Find("movement",StepKinds[kind],"surfaces",surface.ToString(CultureInfo.InvariantCulture))??sounds.Find("movement",StepKinds[kind],"agents",players[who].Agent)??sounds.Find("movement",StepKinds[kind])) is not { } clips)continue;
+   var start=checked(ms*TimelineSampleRate/1000);if(start>DurationFrames)continue;sounded++;Add(added,"step-"+total.ToString("D6",CultureInfo.InvariantCulture),clips,total,start,null,players[who].Guid,AudioFamily.Steps,StepsFarCm);
   }
   StepsSha256=hash;Replace(AudioFamily.Steps,added,sounds);return new ActionCoverage("Footsteps",total,sounded);
  });
