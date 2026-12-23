@@ -53,6 +53,12 @@ class PrepareCharactersTests(unittest.TestCase):
         self.assertEqual((manifest['agents'], manifest['left_out']), (['Alpha'], [{'code': 'Beta', 'reason': 'Still no skeleton'}]))
         self.assertFalse((self.root / 'pack' / 'agents' / 'Beta').exists())
 
+    def test_a_reason_names_the_cause_and_not_the_run_folder(self):
+        folder = Path('C:/runs') / ('long' * 80); inside = str(folder / 'agents' / 'Beta' / 'body.glb')
+        for written in (inside, '\\\\?\\' + inside, repr(inside)[1:-1], repr('\\\\?\\' + inside)[1:-1]):
+            said = kit.last_words([f'{written}: no texture for slot 3', 'exit=1'], kit.long_path(folder))
+            self.assertNotIn('long', said); self.assertTrue(said.startswith('agents') and said.endswith('no texture for slot 3'), said)
+
     def test_the_sibling_skeleton_is_tried_second(self):
         self.fail = {'Beta/export-body': 'No skeleton'}
         self.assertEqual(self.run_kit()['agents'], ['Alpha', 'Beta'])

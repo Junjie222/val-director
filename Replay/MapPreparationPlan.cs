@@ -12,7 +12,7 @@ static class MapPreparationPlan
  [
   ("Abyss", "/Game/Maps/Infinity/Infinity"), ("Ascent", "/Game/Maps/Ascent/Ascent"), ("Bind", "/Game/Maps/Duality/Duality"), ("Breeze", "/Game/Maps/Foxtrot/Foxtrot"),
   ("Corrode", "/Game/Maps/Rook/Rook"), ("Fracture", "/Game/Maps/Canyon/Canyon"), ("Haven", "/Game/Maps/Triad/Triad"), ("Icebox", "/Game/Maps/Port/Port"),
-  ("Lotus", "/Game/Maps/Jam/Jam"), ("Pearl", "/Game/Maps/Pitt/Pitt"), ("Split", "/Game/Maps/Bonsai/Bonsai"), ("Sunset", "/Game/Maps/Juliett/Juliett")
+  ("Lotus", "/Game/Maps/Jam/Jam"), ("Pearl", "/Game/Maps/Pitt/Pitt"), ("Split", "/Game/Maps/Bonsai/Bonsai"), ("Summit", "/Game/Maps/Plummet/Plummet"), ("Sunset", "/Game/Maps/Juliett/Juliett")
  ];
  // Not a map: the default body, arms and guns of every agent, prepared the same way and kept under packs/characters.
  internal const string Characters = "/Game/Characters", CharactersName = "Agents and guns";

@@ -42,8 +42,12 @@ def move_aside(folder):
     folder.rename(folder.with_name(f'{folder.name}.incomplete-{n}'))
 
 
-def last_words(lines):
-    return next((line.strip()[:300] for line in reversed(lines) if line.strip() and not line.startswith(('exit=', 'GUARD: '))), 'no message')
+def last_words(lines, folder=None):
+    """What a tool said last, for the person who reads the result: without the run's own folder, which would push the cause out of the line."""
+    said = next((line.strip() for line in reversed(lines) if line.strip() and not line.startswith(('exit=', 'GUARD: '))), 'no message')
+    for name in (str(folder), plain_path(folder)) if folder else ():
+        for written in (name.replace('\\', '\\\\') + '\\\\', name + '\\'): said = said.replace(written, '')
+    return said[:300]
 
 
 class Run:
@@ -61,7 +65,7 @@ class Run:
                 time.sleep(20); continue
             if code == 0 and (folder / 'export-results.json').is_file():
                 (folder / 'finished').write_text('', encoding='ascii'); return None
-            return last_words(lines)
+            return last_words(lines, self.out)
 
     def need(self, tool, job, folder, what, minutes=60):
         if problem := self.export(tool, job, folder, minutes): raise SystemExit(f'{what}: {problem}')
@@ -69,7 +73,7 @@ class Run:
     def script(self, path, arguments):
         """A stager of one of the kits, in its own process so that its memory is given back. Returns (exit code, its last line)."""
         result = subprocess.run([sys.executable, '-B', *(['-E', '-s'] if sys.flags.ignore_environment else []), str(path), *map(str, arguments)], capture_output=True, text=True)
-        return result.returncode, last_words((result.stdout + '\n' + result.stderr).splitlines())
+        return result.returncode, last_words((result.stdout + '\n' + result.stderr).splitlines(), self.out)
 
     def build(self, script, arguments, folder, what):
         if (folder.parent / (folder.name + '.finished')).is_file(): return
