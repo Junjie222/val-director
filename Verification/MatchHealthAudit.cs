@@ -139,10 +139,14 @@ static class MatchHealthAudit
   }
   void Sounds()
   {
-   if(pack.NativeAudio is not { } layer){log.Checked("sound");log.Once(new("sound","missing","exact",0,match.DurationMs,-1,"","all sounds",null,null,1,0,"the replay was prepared without sounds; it plays silently, shots included"));return;}
-   var session=NativeReplayAudioSession.Load(layer.Path,pack.ReplaySha256,pack.Build);var bank=Path.Combine(AppContext.BaseDirectory,"source-weapon-audio");var gunfire=Path.Combine(MatchData.DataDirectory,"gunfire.json");var sounding=File.Exists(Path.Combine(bank,"catalog.json"))?session.AddWeaponShots(bank,gunfire):0;
-   log.Checked("sound",shots.All.Count+1);inventory["sounds"]=new{ShotsWithSound=sounding,Shots=shots.All.Count,Playable=session.PlayableEventCount};
-   if(sounding<shots.All.Count)log.Once(new("sound",sounding==0?"missing":"fallback","exact",0,match.DurationMs,-1,"","gun shots",sounding,shots.All.Count,shots.All.Count-sounding,0,$"{shots.All.Count-sounding} of {shots.All.Count} shots have no sound"));
+   Func<NativeReplayAudioSession>? voices=pack.NativeAudio is { } layer?()=>NativeReplayAudioSession.Load(layer.Path,pack.ReplaySha256,pack.Build):null;
+   var made=GunSoundBank.Load(voices,pack.ReplaySha256,pack.Build,match.DurationMs,Path.Combine(MatchData.DataDirectory,"gunfire.json"),()=>GunSoundBank.Find(ReplayPacks.AssetRoots(AppContext.BaseDirectory),AppContext.BaseDirectory));var session=made.Session;
+   log.Checked("sound",shots.All.Count+1);inventory["sounds"]=new{ShotsWithSound=made.Guns?.Sounded??0,Shots=shots.All.Count,Playable=session?.PlayableEventCount??0,made.GunText};
+   if(made.VoiceProblem is { } problem)log.Once(new("sound","missing","exact",0,match.DurationMs,-1,"","voices",null,null,1,0,problem));else if(voices is null)log.Once(new("sound","missing","exact",0,match.DurationMs,-1,"","voices",null,null,1,0,"the replay was prepared without voices and ability sounds"));
+   if(shots.All.Count>0&&made.Guns is null)log.Once(new("sound","missing","exact",0,match.DurationMs,-1,"","gun shots",0,shots.All.Count,shots.All.Count,0,made.GunText??GunSoundBank.NotPrepared));
+   foreach(var (gun,count) in made.Guns?.Missing??[])log.Once(new("sound","missing","exact",0,match.DurationMs,-1,"",$"{gun} shots",null,null,count,0,$"{count} shots have no sound"));
+   if(made.Guns is {Unplaced:>0} lost)log.Once(new("sound","missing","exact",0,match.DurationMs,-1,"","gun shots without a known shooter",null,null,lost.Unplaced,0,$"{lost.Unplaced} shots have no known shooter"));
+   if(session is null)return;
    foreach(var g in session.Diagnostics.GroupBy(d=>d.Code).OrderByDescending(g=>g.Count()).Take(20))log.Once(new("sound","missing","exact",0,match.DurationMs,-1,"",g.Key.Replace('_',' '),null,null,g.Count(),0,$"{g.Count()} recorded sounds are left out"));
   }
 
