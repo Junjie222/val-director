@@ -45,15 +45,16 @@ CLASSES = {
                                    part('Bomb_Spike_GEN_VARIABLE', 'SkeletalMeshComponent', SkeletalMesh=game(BOMB + 'Spike'), AnimationData={'AnimToPlay': game(THREE + 'EQTP_Plant_Idle')}, RelativeScale3D={'X': 1.25, 'Y': 1.25, 'Z': 1.25})],
     spikekit.PLANTED: [default(spikekit.PLANTED, {'FirstBombTickSpeedUpTimeRemaining': 20.0, 'SecondBombTickSpeedUpTimeRemaining': 10.0, 'ThirdBombTickSpeedUpTimeRemaining': 5.0, 'DetonationBombTickSpeedUpTimeRemaining': 1.0}, 'GameModes/Bomb/PlantedBomb')],
 }
-MESHES = {BOMB + 'Spike': (SPIKE, ['Shell_MI', 'Lamp_MI', 'Core_MI']), BOMB + 'Defuser': (SPIKE, ['Shell_MI', 'Odd_MI']), TOY + 'Toy': (TOYS, ['Shell_MI'])}
+WING = spikekit.CREATURE + '_Skeleton'
+MESHES = {spikekit.CREATURE: (WING, ['Shell_MI']), BOMB + 'Spike': (SPIKE, ['Shell_MI', 'Lamp_MI', 'Core_MI']), BOMB + 'Defuser': (SPIKE, ['Shell_MI', 'Odd_MI']), TOY + 'Toy': (TOYS, ['Shell_MI'])}
 TRITIUM = {'Tritium Color': {'R': .75, 'G': 9, 'B': 15, 'A': 0}}
 MATERIALS = {'Shell_MI': {'Textures': {'Albedo': f'/Game/{BOMB}Shell_DF.Shell_DF', 'Weird': f'/Game/{BOMB}Weird.Weird'}, 'Parameters': {'Properties': {'BasePropertyOverrides': {'TwoSided': True}}}},
              'Lamp_MI': {'Textures': {}, 'Parameters': {'Colors': TRITIUM, 'Scalars': {'EmissivePower': 0.0}}}, 'Core_MI': {'Textures': {}, 'Parameters': {'Colors': TRITIUM, 'Scalars': {'EmissivePower': 1.0}}}, 'Odd_MI': {'Textures': {}, 'Parameters': {}}}
 # package: (skeleton, additive reference or None)
 CLIPS = {spikekit.RESTING: (ARMS, None), ONE + 'Hold': (ARMS, None), ONE + 'HoldAdd': (ARMS, ONE + 'Hold'), ONE + 'Draw': (ARMS, None), ONE + 'Plant': (ARMS, None), ONE + 'Defuse': (ARMS, None), 'Equippables/Totems/Idle': (ARMS, None), TOY + 'Wave': (ARMS, None),
-         ONE + 'EQ_Plant': (SPIKE, None), THREE + 'EQTP_Plant': (SPIKE, None), THREE + 'EQTP_Idle': (SPIKE, None), THREE + 'EQTP_Plant_Idle': (SPIKE, None), THREE + 'EQTP_Defuse01_Idle': (SPIKE, None), THREE + 'EQTP_Defuse02_Idle': (SPIKE, None), TOY + 'Toy_Wave': (TOYS, None)}
+         ONE + 'EQ_Plant': (SPIKE, None), THREE + 'EQTP_Plant': (SPIKE, None), THREE + 'EQTP_Idle': (SPIKE, None), THREE + 'EQTP_Plant_Idle': (SPIKE, None), THREE + 'EQTP_Defuse01_Idle': (SPIKE, None), THREE + 'EQTP_Defuse02_Idle': (SPIKE, None), spikekit.CREATURE_RUN: (WING, None), TOY + 'Toy_Wave': (TOYS, None)}
 MONTAGES = {name + '_Montage': name for name in (ONE + 'Draw', ONE + 'Plant', ONE + 'Defuse', TOY + 'Wave', ONE + 'EQ_Plant', THREE + 'EQTP_Plant', TOY + 'Toy_Wave')}
-LISTING = [f'{C}{path}.uasset' for path in (*CLASSES, *CLIPS, *MONTAGES, 'Characters/Other/S0/Ability_1/FXC_Other_Cast', TOY + 'FXC_Toy_ModeViewer')]
+LISTING = [f'{C}{path}.uasset' for path in (*CLASSES, *CLIPS, *MONTAGES, spikekit.CREATURE, 'Characters/Other/S0/Ability_1/FXC_Other_Cast', TOY + 'FXC_Toy_ModeViewer')]
 SOCKETS = [{'Name': name, 'Bone': bone, 'RelativeLocationUECm': [0, 0, 0], 'RelativeRotationUEDeg': {'Pitch': 90, 'Yaw': 0, 'Roll': -90}, 'RelativeScale': [1, 1, 1]} for name, bone in (('R_WeaponPointSocket', 'R_WeaponPoint'), ('L_WeaponMasterSocket', 'L_WeaponMaster'), ('Bomb', 'Spine3'))]
 
 
@@ -62,7 +63,7 @@ def write(path, data):
 
 
 def glb(materials):
-    document = json.dumps({'asset': {'version': '2.0'}, 'materials': [{'name': name} for name in materials]}).encode(); document += b' ' * (-len(document) % 4)
+    document = json.dumps({'asset': {'version': '2.0'}, 'nodes': [{'name': 'L_WeaponMaster'}], 'materials': [{'name': name} for name in materials]}).encode(); document += b' ' * (-len(document) % 4)
     return b'glTF' + struct.pack('<II', 2, 20 + len(document)) + struct.pack('<II', len(document), 0x4e4f534a) + document
 
 
@@ -124,7 +125,7 @@ class SpikeKitTests(unittest.TestCase):
 
     def test_the_jobs_follow_what_the_classes_name(self):
         self.assertIsNone(self.prepare())
-        self.assertEqual(sorted(self.jobs), ['arms-clips.job.json', 'arms-totems-clips.job.json', 'classes-1.job.json', 'models-spike.job.json', 'models-totems.job.json', 'object-Spike_Skeleton-clips.job.json', 'object-Toy_Skeleton-clips.job.json'])
+        self.assertEqual(sorted(self.jobs), ['arms-clips.job.json', 'arms-totems-clips.job.json', 'classes-1.job.json', 'creature-clips.job.json', 'models-creature.job.json', 'models-spike.job.json', 'models-totems.job.json', 'object-Spike_Skeleton-clips.job.json', 'object-Toy_Skeleton-clips.job.json'])
         self.assertNotIn('Characters/Other/S0/Ability_1/FXC_Other_Cast', self.packages('classes-1.job.json')); self.assertIn(ORBS + 'FXC_UseOrb', self.packages('classes-1.job.json'))
         self.assertEqual((self.packages('models-spike.job.json'), self.packages('models-totems.job.json')), ([BOMB + 'Spike', BOMB + 'Defuser'], [TOY + 'Toy']))
         self.assertCountEqual(self.packages('arms-clips.job.json'), [spikekit.RESTING, ONE + 'Hold', ONE + 'HoldAdd', ONE + 'Defuse_Montage', ONE + 'Draw_Montage', ONE + 'Plant_Montage'])
@@ -174,6 +175,14 @@ class SpikeKitTests(unittest.TestCase):
     def test_no_spike_without_its_own_files(self):
         for name in ('classes-1.job.json', 'models-spike.job.json', 'arms-clips.job.json'):
             with self.subTest(name=name): self.broken = {name: 'Broken'}; self.assertEqual(self.prepare(), 'Broken')
+
+    def test_a_creature_carries_the_spike(self):
+        self.prepare(); found = self.stage()['third_person']['creatures']; self.assertEqual((self.packages('models-creature.job.json'), self.packages('creature-clips.job.json')), ([spikekit.CREATURE], [spikekit.CREATURE_RUN]))
+        self.assertEqual([(row['mesh'], row['bone'], row['object'], row['run']) for row in found], [('/Game/' + spikekit.CREATURE, 'L_WeaponMaster', 'BombEquippable', spikekit.leaf(spikekit.CREATURE_RUN))])
+
+    def test_the_spike_is_made_without_its_creature(self):
+        self.broken = {'models-creature.job.json': 'No such package'}; self.assertIsNone(self.prepare()); manifest = self.stage()
+        self.assertEqual((manifest['third_person']['creatures'], [row['part'] for row in manifest['left_out'] if 'creature' in row['part']]), ([], ['models-creature'])); self.assertNotIn('creature-clips.job.json', self.jobs)
 
     def test_a_changed_clip_is_refused(self):
         self.prepare(); path = next(self.work.rglob('Plant.f32')); path.write_bytes(path.read_bytes()[:-4] + b'\0\0\0\0')

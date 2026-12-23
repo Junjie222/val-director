@@ -7,8 +7,8 @@ The export jobs are chosen in three steps, each from what the step before it fou
   models    the meshes those classes name, with their materials
   clips     per skeleton, the poses and montages those classes and effects name
 
-The totems have jobs of their own: when one of those fails, the spike is made without them. agentkit/prepare_characters.py runs the steps
-for the app; stage_spike.py makes the library. `run` reads the other kits' environment variables (MVM_PAKS, MVM_USMAP, MVM_BUNDLE,
+The totems and the creature that carries the spike (Gekko's Wingman) have jobs of their own: when one of those fails, the spike is made
+without them. agentkit/prepare_characters.py runs the steps for the app; stage_spike.py makes the library. `run` reads the other kits' environment variables (MVM_PAKS, MVM_USMAP, MVM_BUNDLE,
 MVM_RUN_LOCKED, MVM_CHARACTER_EXPORT, MVM_ANIMATION_EXPORT). It does not launch the game, use the network or write inside the installation.
 The library is game-derived data for local use only."""
 import argparse, json, os, re, subprocess, sys
@@ -25,6 +25,8 @@ LISTING_PREFIXES = [CONTENT + 'GameModes/Bomb/', CONTENT + 'GameObjects/Collecti
 CARRIED, DEFUSER, UNARMED = 'Equippables/Bomb/BombEquippable', 'Equippables/Bomb/Bomb_Defuser', 'Characters/_Core/Equippable_Unarmed'
 TOTEM_BASE = 'Equippables/Totems/Equippable_Totem_base'
 PLANTED = 'GameModes/Bomb/TimedBomb'
+WINGMAN = 'Characters/AggroBot/S0/Ability_Q/'
+CREATURE, CREATURE_RUN = WINGMAN + '1P/Models/AB_AggroBot_S0_Q_Spikebot_Skelmesh', WINGMAN + '3P/Anims/ABTP_AggroBot_S0_Q_Spikebot_Run_Bomb'  # its run while it holds the spike up
 RESTING = 'Characters/_Core/1P/Anims/FP_Core_NullBase'  # the arms' own rest pose; empty hands name no pose of their own
 CLASSES = re.compile('|'.join((
     r'Equippables/Bomb/[^/]+', r'Characters/_Core/Equippable_Unarmed', r'Equippables/Totems/(?:.*/)?(?:Equippable|FXC)_[^/]+',
@@ -103,6 +105,7 @@ class Plan:
         self.planted = Equipment.mesh(self, 'Bomb_Spike_GEN_VARIABLE', PLANTED)
         folder = (self.planted or {}).get('pose'); folder = folder.rsplit('/', 1)[0] + '/' if folder else None
         # The game's own names for the spike opened by a first and a second half of a defuse; its classes play them from an animation graph.
+        self.creature = CREATURE in known and CREATURE_RUN in known
         self.defusing = [next((path for path in held if folder and path.startswith(folder) and re.search(f'_Defuse0?{half}_Idle\\Z', path)), None) for half in (1, 2)]
 
     def totem(self, package): return package.startswith('Equippables/Totems/')
@@ -111,6 +114,7 @@ class Plan:
         found = {}
         for row in self.equipment:
             for mesh in filter(None, row.meshes.values()): found.setdefault('totems' if self.totem(row.package) else 'spike', {}).update(dict.fromkeys(filter(None, [mesh['mesh'], *mesh['materials']])))
+        if self.creature: found['creature'] = {CREATURE: None}
         return {f'models-{name}.job.json': {'schema': 'agent-asset-export-job/1', 'name': 'Meshes and materials: ' + name, 'items': [{'path': f'{CONTENT}{path}.uasset', 'kind': 'export'} for path in rows]} for name, rows in found.items()}
 
     def montages(self, view, target): return {(package, found[target][view]) for package, found in self.effects.items() if view in found[target]}
@@ -132,6 +136,7 @@ class Plan:
                 if skeleton is None: continue
                 name = 'object-' + leaf(skeleton); own = [montage for view in ('1P', '3P') for package, montage in sorted(self.montages(view, 'object')) if self.of(package, row)]
                 add(name, skeleton, mesh['pose'], *own, *((self.planted or {}).get('pose'), *self.defusing) if mesh['mesh'] == spike else ())
+        if self.creature and CREATURE in skeletons: add('creature', skeletons[CREATURE], CREATURE_RUN)
         return {name: job for name, job in jobs.items() if job['items']}
 
     def of(self, effect, row):
@@ -149,7 +154,7 @@ def skeletons_of(roots):
     return found
 
 
-def needed(name): return 'totems' not in name and (name.startswith(('classes-', 'models-', 'arms-')) or 'Bomb' in name)
+def needed(name): return 'totems' not in name and 'creature' not in name and (name.startswith(('classes-', 'models-', 'arms-')) or 'Bomb' in name)
 
 
 def prepare(folder, paths, export):
@@ -169,7 +174,7 @@ def prepare(folder, paths, export):
     if problem := step(plan.model_jobs(), 'model'): return problem
     models = [folder / name[:-len('.job.json')] for name in plan.model_jobs() if name[:-len('.job.json')] not in failed]
     if problem := step(plan.clip_jobs(skeletons_of(models)), 'clip'): return problem
-    (folder / 'plan.json').write_text(json.dumps({'schema': 'mvm-spike-plan-1', 'paths': [f'{CONTENT}{path}.uasset' for path in below(paths) if CLASSES.match(path) or '/Bomb/S0/3P/Anims/' in path], 'left_out': failed}, indent=1) + '\n', encoding='utf-8')
+    (folder / 'plan.json').write_text(json.dumps({'schema': 'mvm-spike-plan-1', 'paths': [f'{CONTENT}{path}.uasset' for path in below(paths) if CLASSES.match(path) or '/Bomb/S0/3P/Anims/' in path or path in (CREATURE, CREATURE_RUN)], 'left_out': failed}, indent=1) + '\n', encoding='utf-8')
     return None
 
 

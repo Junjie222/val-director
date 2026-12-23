@@ -9,8 +9,8 @@ Usage: stage_spike.py <run-dir> <body-library-dir> <new-library-dir>
   library/              meshes, textures and material definitions, each named by its SHA-256
 
 Clips, meshes, sockets, scales, the light's colour and curve and the steps of its beeps are read from the game's own classes. Inferred, and
-named in the manifest's notes: which pose a half-defused spike holds, the hands at rest while they are empty, and the first-person mesh of
-a totem in third person where its class names no other. A body's clips lie in the body library and are only named here.
+named in the manifest's notes: which pose a half-defused spike holds, the hands at rest while they are empty, the first-person mesh of a
+totem in third person where its class names no other, and that a creature holds the spike by the socket the spike's class names for players. A body's clips lie in the body library and are only named here.
 
 The library is game-derived data for local use only."""
 import hashlib, json, math, struct, sys
@@ -156,6 +156,15 @@ class Stage(kit.Stage):
 
     def body_clip(self, package): return (self.body_clips.get(f'{kit.CONTENT}{package}.uasset') or {}).get('name') if package else None
 
+    def creature(self, spike, socket):
+        """How the creature that carries the spike holds it: its skeleton with its bind pose, its run with the spike and the socket on it."""
+        path = self.exported(spikekit.CREATURE, '.glb'); store = self.clips.get('creature-clips')
+        if path is None or store is None or spikekit.CREATURE_RUN not in store.records: raise ValueError('its mesh or its run with the spike was not exported')
+        record = self.pack('creature-clips', spikekit.CREATURE_RUN); held = self.socket(store.skeleton['Sockets'], socket)
+        if record is None or held['bone'] not in {node.get('name') for node in kit.glb_document(path)['nodes']}: raise ValueError('its mesh has no bone for the spike')
+        self.rows['object', record['name']] = {**{key: value for key, value in record.items() if not key.startswith('_')}, 'target': 'object', 'weapon': 'Spike', 'state': 'spike'}
+        return {'mesh': '/Game/' + spikekit.CREATURE, 'rig': self.put(path.read_bytes(), 'glb'), 'run': record['name'], 'object': spike['object'], 'socket': held, 'bone': held['bone'], 'component_relative': spike['component_relative'], 'clip': spike['clip']}
+
     # ---- the library -------------------------------------------------------------------------------------------------------
     def light(self):
         """How the planted spike's lamps run: the power while planting, and the beeps by the seconds left."""
@@ -197,6 +206,10 @@ class Stage(kit.Stage):
             if body['slots'] or body['montages']: bodies.append(body)
         spike = next((row for row in held if row['equipment_class'] == spikekit.leaf(spikekit.CARRIED)), None)
         if spike is None: raise ValueError('the spike\'s mesh could not be made')
+        creatures = []
+        if self.plan.creature and not any('creature' in row['part'] for row in self.left):
+            try: creatures.append(self.creature(spike, self.plan.equipment[0].properties.get('EquippableAttachPoint3P') or HAND)); notes.append('a creature that carries the spike holds it by the socket the spike\'s class names for a player')
+            except (ValueError, KeyError) as error: self.left.append({'part': 'creature', 'reason': str(error)})
         effects = {'first_person': [], 'body': [], 'object': []}
         for package, found in sorted(self.plan.effects.items()):
             if package in spikekit.OWN: continue
@@ -214,7 +227,7 @@ class Stage(kit.Stage):
         if 'defuse_first' in poses: notes.append('the poses of a spike that is being defused are chosen by their names in the game files')
         blob = bytes(self.blob); self.files['spike-animations.bin'] = blob
         manifest = {'schema': SCHEMA, 'animation_binary': {'file': 'spike-animations.bin', 'sha256': hashlib.sha256(blob).hexdigest()}, 'clips': list(self.rows.values()), 'rigs': rigs, 'objects': objects, 'first_person': first,
-                    'third_person': {'held': held, 'back': {'object': spike['object'], 'socket': (back := self.socket(sockets['body'], BACK)), 'bone': back['bone'], 'component_relative': spike['component_relative'], 'clip': spike['clip']}, 'bodies': bodies},
+                    'third_person': {'held': held, 'back': {'object': spike['object'], 'socket': (back := self.socket(sockets['body'], BACK)), 'bone': back['bone'], 'component_relative': spike['component_relative'], 'clip': spike['clip']}, 'bodies': bodies, 'creatures': creatures},
                     'effects': effects, 'world': {'poses': poses, 'lamps': [{'name': name, 'colour': colour} for name, colour in self.lamps.items()], 'light': self.light()}, 'left_out': self.left, 'notes': notes, 'sources': self.sources,
                     'body_library_sha256': self.body['binary']['sha256'], 'stager_sha256': kit.sha(Path(__file__)),
                     'scope': 'The default spike, defuser and totems of one installation. When a clip starts follows the replay\'s recorded equipment, plants, defuses and effects. The defuser\'s projected screen, sparks and hand glows are not made.'}
