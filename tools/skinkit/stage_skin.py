@@ -87,6 +87,29 @@ class Store:
             if rows: return [kit.load(path) for path in rows]
         return []
 
+    def base(self, name):
+        """The material a material takes what it does not set itself from: a package when that is another instance, '' when it is a master, None when its record is not here."""
+        path = self.file(name, '.properties.json', 'materials')
+        if path is None: return None
+        parent = (kit.load(path).get('Properties') or {}).get('Parent') or {}
+        return kit.package(parent) or '' if str(parent.get('ObjectName')).startswith('MaterialInstance') else ''
+
+    def bases(self, name):
+        """Those materials from the nearest to the farthest."""
+        rows, seen = [], {name.lower()}
+        while (name := self.base(name)) and name.lower() not in seen: seen.add(name.lower()); rows.append(name)
+        return rows
+
+    def slots(self, mesh):
+        """(default material of each slot, slot of each drawn section with its triangle count) from the mesh's own record."""
+        row = next((row for row in self.objects(mesh) if row.get('Type') in ('SkeletalMesh', 'StaticMesh')), None)
+        if row is None: raise ValueError(f'{leaf(mesh)} has no mesh record')
+        static = row['Type'] == 'StaticMesh'
+        materials = [entry.get('MaterialInterface') for entry in (row.get('Properties') or {}).get('StaticMaterials') or []] if static else [entry.get('Material') for entry in row.get('SkeletalMaterials') or []]
+        lods = (row.get('RenderData') or {}).get('LODs') if static else row.get('LODModels')
+        sections = [(section['MaterialIndex'], section['NumTriangles']) for section in (lods or [{}])[0].get('Sections') or [] if section.get('NumTriangles') and not section.get('bDisabled')]
+        return [kit.package(entry) for entry in materials], sections
+
     def packer(self, skeleton):
         prefix = clip_prefix(skeleton)
         if prefix not in self.packers: self.packers[prefix] = Packer([root for root in self.clip_roots if root.name.startswith(prefix)])
@@ -149,29 +172,28 @@ class Skin:
         if row not in self.left_out: self.left_out.append(row)
 
     # ---- meshes and materials ------------------------------------------------------------------------------------------------
-    def slots(self, mesh):
-        """(default material of each slot, slot of each drawn section with its triangle count) from the mesh's own record."""
-        row = next((row for row in self.store.objects(mesh) if row.get('Type') in ('SkeletalMesh', 'StaticMesh')), None)
-        if row is None: raise ValueError(f'{leaf(mesh)} has no mesh record')
-        static = row['Type'] == 'StaticMesh'
-        materials = [entry.get('MaterialInterface') for entry in (row.get('Properties') or {}).get('StaticMaterials') or []] if static else [entry.get('Material') for entry in row.get('SkeletalMaterials') or []]
-        lods = (row.get('RenderData') or {}).get('LODs') if static else row.get('LODModels')
-        sections = [(section['MaterialIndex'], section['NumTriangles']) for section in (lods or [{}])[0].get('Sections') or [] if section.get('NumTriangles') and not section.get('bDisabled')]
-        return [kit.package(entry) for entry in materials], sections
+    def definition(self, source, path):
+        """A material's own settings on top of those of the instances it is made from, as the game reads them. The export only writes the material's own."""
+        rows = [kit.load(path)]
+        for name in self.store.bases(source):
+            base = self.store.file(name, '.json')
+            if base is None: self.left(f'the base {leaf(name)} of material {leaf(source)}', self.store.why(name)); continue
+            rows.append(kit.load(base))
+        return merged(rows)
 
     def material(self, source, name, slot, double):
         """The app's record of one material: the game's parameters and every texture it names. None (and a line in left_out) when it was not exported."""
         path = self.store.file(source, '.json')
         if path is None: self.left(f'material {leaf(source)}', self.store.why(source)); return None
         if source.lower() not in self.definitions:
-            definition = kit.load(path); textures = {}
+            definition, own = self.definition(source, path); textures = {}
             for role, reference in (definition.get('Textures') or {}).items():
                 picture = self.store.file(kit.package(reference), '.png') if kit.package(reference) else None
                 if picture is None: continue
                 textures[role] = self.folder.put(picture, 'png')
                 if role.startswith('MRS') and 'MRS' not in textures: textures['MRS'] = textures[role]
             if not textures and definition.get('Textures'): self.left(f'textures of {leaf(source)}', 'the export did not write them')
-            record = {'source_material': '/Game/' + source, 'material_definition': self.folder.put(path, 'json'), 'native_parameters': definition.get('Parameters') or {}, 'textures': textures}
+            record = {'source_material': '/Game/' + source, 'material_definition': self.folder.put(path if own else (json.dumps(definition, indent=1, ensure_ascii=False) + '\n').encode('utf-8'), 'json'), 'native_parameters': definition.get('Parameters') or {}, 'textures': textures}
             for field, roles in (('base_color', BASES), ('normal', ('Normal', 'PM_Normals')), ('specular_masks', ('MRS', 'PM_SpecularMasks')), ('emissive_mask', ('AEM', 'PM_Emissive'))):
                 if role := next((role for role in roles if role in textures), None): record[field] = textures[role]
             self.definitions[source.lower()] = record
@@ -182,7 +204,7 @@ class Skin:
         """One exported mesh as a manifest rig: a glTF with one material name per slot, and the material that is shown in each."""
         source = self.store.file(mesh, '.glb')
         if source is None: raise ValueError(f'{what} ({leaf(mesh)}): {self.store.why(mesh)}')
-        document, rest = glb_parts(source); defaults, sections = self.slots(mesh); own = document.get('materials') or []
+        document, rest = glb_parts(source); defaults, sections = self.store.slots(mesh); own = document.get('materials') or []
         primitives = [primitive for entry in document.get('meshes') or [] for primitive in entry['primitives']]; accessors = document.get('accessors') or []
         slots = drawn(sections, [accessors[primitive['indices']]['count'] for primitive in primitives])
         if slots is None: raise ValueError(f'{what} ({leaf(mesh)}): its parts do not match its material slots')
@@ -249,13 +271,13 @@ class Skin:
         """One lit part of the lens: its mesh with the material's two textures and the emitter's colour in one picture."""
         definition = self.store.file(frame['material'], '.json')
         if definition is None: raise ValueError(f'{leaf(frame["material"])}: {self.store.why(frame["material"])}')
-        definition = kit.load(definition); parameters = definition.get('Parameters') or {}; textures, scalars, colours = definition.get('Textures') or {}, parameters.get('Scalars') or {}, parameters.get('Colors') or {}; path = self.store.file(frame['mesh'], '.glb')
+        definition, _ = self.definition(frame['material'], definition); parameters = definition.get('Parameters') or {}; textures, scalars, colours = definition.get('Textures') or {}, parameters.get('Scalars') or {}, parameters.get('Colors') or {}; path = self.store.file(frame['mesh'], '.glb')
         def read(role):
             picture = self.store.file(kit.package(textures[role]), '.png') if role in textures else None
             if picture is None: raise ValueError('its lens was not exported')
             return stage_sight.read_png(picture.read_bytes())
         def colour(role): return [colours[role][key] for key in 'RGB']
-        gradient = mask = 1, 1, b'\xff' * 4; power, tint, alpha = 1, frame['colour'], frame['alpha']; only = {str(value).lower(): role for role, value in textures.items()}
+        gradient = mask = 1, 1, b'\xff' * 4; power, tint, alpha, whole = 1, frame['colour'], frame['alpha'], False; only = {str(value).lower(): role for role, value in textures.items()}
         if path is None: raise ValueError('its lens was not exported')
         if 'Emissive_Base' in textures and 'Alpha_Base' in textures: gradient, mask, power = read('Emissive_Base'), read('Alpha_Base'), scalars.get('Alpha_Base_Power', 1)
         elif 'Alpha' in textures and 'BaseColor' in colours:  # a shape in one colour, or between two by a drifting noise: its mean
@@ -263,14 +285,26 @@ class Skin:
             noise = read('Noise')[2][::4] if 'Noise' in textures else b'\xff'; share = sum((value / 255) ** scalars.get('Noise - Power', 1) for value in noise) / len(noise); tint = [tone * (low + (high - low) * share) for tone, low, high in zip(tint, dark, lit)]
         elif len(only) == 1 and not colours: mask = read(next(iter(only.values())))  # a shape in the emitter's colour
         elif not textures and 'Emissive_Color' in colours: tint = [tone * value for tone, value in zip(tint, colour('Emissive_Color'))]
+        elif (role := next((role for role in ('Mask', 'MainTex', 'Tex') if role in textures), None)) and (made := self.drawing(read, role, textures, scalars, colours)): mask, own, whole = made; tint = [tone * value for tone, value in zip(tint, own)]
         else: raise ValueError(f'the lens material {leaf(frame["material"])} is of an unknown kind')
-        picture = self.folder.put(stage_sight.lens_texture(gradient, mask, power, tint, alpha), 'png'); document, rest = glb_parts(path)
+        picture = self.folder.put(tinted(mask, tint, alpha) if whole else stage_sight.lens_texture(gradient, mask, power, tint, alpha), 'png'); document, rest = glb_parts(path)
         for entry in document.get('materials') or []:
             for key in ('normalTexture', 'occlusionTexture', 'emissiveTexture', 'extensions'): entry.pop(key, None)
             for key in ('baseColorTexture', 'metallicRoughnessTexture'): (entry.get('pbrMetallicRoughness') or {}).pop(key, None)
         for key in ('textures', 'images', 'samplers'): document.pop(key, None)
         return {'bone': stage_sight.LENS, 'rig': self.folder.put(glb_bytes(document, rest), 'glb'), **{key: frame[key] for key in ('offset_q', 'offset_t', 'local_q', 'local_t', 'local_s')},
                 'materials': [stage_sight.unlit(row.get('name', ''), frame['material'], 2, base=picture) for row in document.get('materials') or []]}
+
+    def drawing(self, read, role, textures, scalars, colours):
+        """(picture, colour, True when the picture has colours of its own) of a lit part that is one drawing: bright lines on black, or lines cut out by transparency. None when it is neither."""
+        picture = read(role); data = picture[2]; lit = next((name for name in ('Bright Color', 'HeightColor', 'Variant Color') if name in colours), None); own = [colours[lit][key] for key in 'RGB'] if lit else [1, 1, 1]
+        if min(data[3::4]) < 250: return (picture, own, True) if not lit else None
+        if data[0] > 8 or any(abs(red - green) > 8 for red, green in zip(data[::400], data[1::400])): return None
+        if lit: return picture, own, False
+        def row(name, first, last, strength): width, _, table = read(name); line = [table[x * 4:x * 4 + 3] for x in range(int(first * (width - 1)), int(last * (width - 1)) + 1)]; return picture, [sum(stage_sight.to_linear(value[k] / 255) for value in line) / len(line) * strength for k in range(3)], False
+        if 'LUTs' in textures and 'LUT_Min' in scalars: return row('LUTs', scalars['LUT_Min'], scalars['LUT_Min'], scalars.get('LUT Intensity', 1))  # the colour at one place of the first look's row
+        if 'Color_Mask' in textures: return row('Color_Mask', 0, 1, 1)  # colours that run along the lines: their mean
+        return (picture, own, False) if len(set(textures.values())) == 1 else None
 
     def sight(self, entry):
         """Writes sight-manifest.json and its clips; ValueError when a part it cannot do without is missing."""
@@ -331,12 +365,14 @@ class Skin:
             if row := self.part(part, part['kind'], **fixed(part)): attachments.append(row)
         for part in plan.get('effect_meshes') or []:
             if row := self.part(part, f'effect mesh {leaf(part["mesh"])}', **placed(part)): attachments.append(row)
-        if offhand := self.part(plan.get('offhand'), 'second-hand model', socket='L_WeaponPoint', attach_to='arms', root_bone='Root', component='Offhand'): attachments.append(offhand)
+        other = plan.get('offhand') or {}; hand = {'socket': other.get('socket'), 'attach_to': 'arms', 'root_bone': 'Root', 'component': 'Offhand'}
+        if offhand := self.part(other, 'second-hand model', **hand): attachments.append(offhand)
         entry['attachments'] = attachments
         if third := self.part(plan['third'], 'third-person model'):
             entry['third_person'] = dict(third, attachments=[row for part in plan['third_magazines'] for row in [self.part(part, 'third-person magazine', **placed(part))] if row])
             for part in plan['attachments']:
                 if row := self.part(part['outside'], 'third-person ' + part['kind'], **fixed(part)): entry['third_person']['attachments'].append(row)
+            if offhand := self.part(other.get('outside'), 'third-person second-hand model', **hand): entry['third_person']['attachments'].append(offhand)
         if mount := self.part(plan.get('buddy_mount'), 'buddy mount'): entry['buddy_mount'] = mount
         self.folder.write('cosmetic-manifest.json', {'schema': 'mvm-cosmetic-rigs-1', 'variants': [entry], 'units': 'glTF metres Y-up; sockets UE centimetres, left-handed Z-up, quaternion X,Y,Z,W'})
         if plan['zoom_sight']:
@@ -361,6 +397,28 @@ class Skin:
         if not parts: raise ValueError(next((row['reason'] for row in self.left_out if row['part'] == 'buddy'), 'it has no model'))
         self.folder.write('cosmetic-manifest.json', {'schema': 'mvm-buddy-1', 'key': self.plan['key'], 'parts': parts})
         return self.finish(version, {'kind': 'buddy', 'source': self.plan['source'], 'name': self.plan.get('name') or readable(self.plan['source']['charm'])})
+
+
+def tinted(picture, tint, alpha):
+    """A picture in its own colours times a light's; one brighter than 1 is scaled down to its hue."""
+    width, height, data = picture; pixels = bytearray(data); peak = max(*tint, 1)
+    for k in range(3): pixels[k::4] = data[k::4].translate(bytes(stage_sight.to_byte(stage_sight.to_srgb(stage_sight.to_linear(value / 255) * max(tint[k], 0) / peak)) for value in range(256)))
+    pixels[3::4] = data[3::4].translate(bytes(stage_sight.to_byte(value / 255 * alpha) for value in range(256)))
+    return stage_sight.write_png(width, height, bytes(pixels))
+
+
+def merged(rows):
+    """(settings, True when they are only the material's own) of a material and the instances it is made from, nearest first."""
+    own = rows[0]
+    if len(rows) == 1: return own, True
+    textures, parameters = {}, dict(own.get('Parameters') or {})
+    for row in reversed(rows):
+        theirs = row.get('Textures') or {}; names = {leaf(kit.package(value)) for value in theirs.values()}
+        # A picture is listed by what the material uses it for and once more by its own name, which would stay behind when another picture takes its place.
+        textures.update((role, value) for role, value in theirs.items() if role not in names)
+    for field in ('Colors', 'Scalars', 'Switches'):
+        parameters[field] = {name: value for row in reversed(rows) for name, value in ((row.get('Parameters') or {}).get(field) or {}).items()}
+    return dict(own, Textures=textures, Parameters=parameters), False
 
 
 def placed(part): return {**{key: part[key] for key in ('socket', 'component', 'translation_ue_cm', 'rotation_ue_quat', 'scale')}, 'mount': 'component'}

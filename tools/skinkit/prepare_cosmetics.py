@@ -30,7 +30,7 @@ from mk_common import Stopped, log, long_path, plain_path, progress, read_json, 
 
 SCHEMA = 'mvm-cosmetics-report-1'
 CLASSES_PER_JOB, ASSETS_PER_JOB, CLIPS_PER_JOB = 256, 40, 1500  # the metadata exporter takes 256; the others keep one export short
-ROUNDS = 24
+ROUNDS, BASES = 24, 8  # the steps of looking up classes, and of materials made from other materials
 CONTENT = skinkit.kit.CONTENT
 # Read in the first round of every run: the classes all skins derive from, so that fewer rounds are needed.
 SHARED = ('Personalization/PersonalizationComponents/Weapon_Skin_Base', 'Personalization/PersonalizationComponents/Melee_Skin_Base', 'Equippables/Guns/_Core/Gun', 'Equippables/Guns/_Core/Gun_Zoomable',
@@ -107,14 +107,41 @@ def resolve(run, skins, buddies, character):
 def export_assets(run, plans, character):
     """Meshes and materials of the plans, each once. Returns {package: reason} for those the game did not give."""
     folder = run.out / 'assets'; folder.mkdir(exist_ok=True); lost = folder / 'not-read.json'; failed = read_json(lost) if lost.is_file() else {}
-    done = {package_name(row['Path']).lower() for root in finished(folder, 'batch-') for row in read_json(root / 'export-results.json')['Results'] if not row.get('Error')} | {name.lower() for name in failed}
+    done = {package_name(row['Path']).lower() for root in finished(folder, 'batch-') for row in read_json(root / 'export-results.json')['Results'] if not row.get('Error') and row.get('Kind') != 'metadata'} | {name.lower() for name in failed}
     names = {}
     for plan in plans:
         meshes, materials = skinkit.assets(plan)
         for name in [*meshes, *materials]: names.setdefault(name.lower(), name)
     batch(run, folder, 'batch-', [name for key, name in names.items() if key not in done], ASSETS_PER_JOB, failed, lost, character, 'meshes and materials',
           lambda part: {'schema': 'agent-asset-export-job/1', 'name': 'Skin meshes and materials', 'items': [{'path': package_file(name), 'kind': 'export'} for name in part]}, 'Results')
+    asked = set()
+    for _ in range(BASES):  # a material's export holds only its own settings; the rest is in the instances it is made from, one step further each time
+        store, records, wanted = stage_skin.Store(finished(folder, 'batch-'), [], folder, {}), {}, {}
+        for name in shown(store, plans):
+            for known in (name, *store.bases(name)):
+                base = store.base(known)
+                if base is None: records.setdefault(known.lower(), known)
+                elif base and store.file(base, '.json') is None: wanted.setdefault(base.lower(), base)
+        records, wanted = ([name for key, name in rows.items() if key not in asked and name not in failed] for rows in (records, wanted))
+        if not records and not wanted: break
+        asked.update(name.lower() for name in (*records, *wanted))
+        for rows, size, kind in ((records, CLASSES_PER_JOB, 'metadata'), (wanted, ASSETS_PER_JOB, 'export')):
+            batch(run, folder, 'batch-', rows, size, failed, lost, character, 'shared materials',
+                  lambda part: {'schema': 'agent-asset-export-job/1', 'name': 'Skin materials others are made from', 'items': [{'path': package_file(name), 'kind': kind} for name in part]}, 'Results')
     return failed
+
+
+def shown(store, plans):
+    """Every material the plans show: those they name, and those their meshes come with."""
+    names = {}
+    for plan in plans:
+        meshes, materials = skinkit.assets(plan)
+        for mesh in meshes:
+            try: materials = [*materials, *(name for name in store.slots(mesh)[0] if name)]
+            except (ValueError, KeyError, IndexError, TypeError): pass  # a mesh that cannot be read is named when the skin is put together
+        for name in materials:
+            if store.file(name, '.json'): names.setdefault(name.lower(), name)
+    return list(names.values())
 
 
 def export_clips(run, plans, animation):

@@ -37,7 +37,7 @@ def glb(names, counts):
 class Game:
     """A made-up installation: packages with their objects, meshes, materials and animations; `native` stands in for both exporters."""
     def __init__(self):
-        self.objects, self.meshes, self.materials, self.clips, self.jobs, self.dies_on = {}, {}, {}, {}, [], set()
+        self.objects, self.meshes, self.materials, self.bases, self.clips, self.jobs, self.dies_on, self.pictures = {}, {}, {}, {}, {}, [], set(), {}
 
     def mesh(self, name, slots, sections=((0, 1),), static=False, skeleton=None):
         rows = bodies(*sections)
@@ -64,8 +64,9 @@ class Game:
         results = []
         for item in document['items']:
             name = item['path'][len(C):-len('.uasset')]; error = None if name in self.objects else 'No game file is named so.'
-            results.append({'Path': item['path'], 'Error': error})
+            results.append({'Kind': item['kind'], 'Path': item['path'], 'Error': error})
             if error: continue
+            if name in self.materials: base = self.bases.get(name); write(folder / f'materials/{C}{name}.properties.json', {'Properties': {'Parent': {'ObjectName': "MaterialInstanceConstant'x'", 'ObjectPath': f'/Game/{base}.0'} if base else {'ObjectName': "Material'x'", 'ObjectPath': '/Game/Master.0'}}})
             for index, row in enumerate(self.objects[name]): write(folder / f'metadata/{C}{name}--{index:04}--{row["Name"]}.json', row)
             if item['kind'] != 'export': continue
             shown = [name]
@@ -75,7 +76,7 @@ class Game:
                 if skeleton: write(folder / f'info/{C}{name}.mesh-info.json', {'SkeletonPath': record(skeleton), 'Bones': [{'Name': 'Root'}]})
             for material in filter(self.materials.get, shown):
                 write(folder / f'export/{C}{material}.json', self.materials[material])
-                for texture in self.materials[material]['Textures'].values(): write(folder / f'export/{C}{skinkit.kit.package(texture)}.png', png())
+                for texture in self.materials[material]['Textures'].values(): write(folder / f'export/{C}{skinkit.kit.package(texture)}.png', self.pictures.get(skinkit.leaf(skinkit.kit.package(texture)), png()))
         write(folder / 'export-results.json', {'Results': results}); return int(any(row['Error'] for row in results))
 
     def animations(self, document, folder):
@@ -193,6 +194,20 @@ class PlanTests(unittest.TestCase):
         knife = 'Equippables/Melee/_Core/Plain'; names = {'skin': record(knife + '_PrimaryAsset'), 'level': record(knife + '_Lv1_PrimaryAsset'), 'chroma': record(knife + '_Standard')}
         self.assertEqual(self.resolver.plan(dict(names, key=skinkit.tuple_key(**names)))['status'], 'default')
 
+    def test_what_a_knife_has_in_the_other_hand(self):
+        name = lambda text: f'Equippables/Melee/Twin/{text}'; objects = self.game.objects; hand = {'Slot_10_X': 'Left', '1PMaterials_7_X': [ref(name('Blue'))], '3PMaterials_9_X': [None, ref(name('BlueFar'))]}
+        objects[name('Twin_PrimaryAsset')] = [default('Twin_PrimaryAsset', Levels=[soft(name('Twin_Lv1_PrimaryAsset'))])]; objects[name('Twin_Lv1_PrimaryAsset')] = [default('Twin_Lv1_PrimaryAsset', SkinAttachment=soft(name('Look')))]
+        objects[name('Twin_Blue')] = [default('Twin_Blue', EquippableSkinChroma=soft(name('Colours')))]; objects[name('Colours')] = [default('Colours', **{'Attachment Component Material Overrides': [hand], 'Offhand Overrides': [ref(name('Blue'))]})]
+        objects[name('Left')] = [default('Left', **{'1P Mesh': ref(name('LeftMesh')), 'Attach Point': 'L_WeaponPointSocket', '1P Material Overrides': [ref(name('Red')), ref(name('Edge'))], '3P Material Overrides': [ref(name('RedFar'))]})]
+        names = {'skin': record(name('Twin_PrimaryAsset')), 'level': record(name('Twin_Lv1_PrimaryAsset')), 'chroma': record(name('Twin_Blue'))}; mesh = {'NewMesh': ref(name('RightMesh'))}
+        def plan(**look):
+            objects[name('Look')] = [default('Look', **mesh, **look)]; root = Path(self.folder.name) / f'twin{len(list(Path(self.folder.name).iterdir()))}'; self.game.assets({'items': [{'path': f'{C}{package}.uasset', 'kind': 'metadata'} for package in objects]}, root)
+            return skinkit.Resolver(skinkit.Packages([root], {name('Gone').lower(): 'gone'})).plan(dict(names, key=skinkit.tuple_key(**names)))
+        made = plan(**{'Ares Equippable Mesh Attachment Component Map': [{'Key': 'Left', 'Value': ref(name('Left'))}]}); self.assertEqual(made['offhand'], {'mesh': name('LeftMesh'), 'socket': 'L_WeaponPoint', 'overrides': [name('Blue'), name('Edge')], 'outside': {'mesh': name('LeftMesh'), 'overrides': [name('RedFar'), name('BlueFar')]}})
+        self.assertIn(name('BlueFar'), skinkit.assets(made)[1]); own = {'mesh': name('LeftMesh'), 'overrides': [name('Blue')]}; pair = {'Offhand Weapon': ref(name('LeftMesh'))}
+        self.assertEqual(plan(**pair)['offhand'], dict(own, socket='L_WeaponPoint', outside=own)); self.assertIsNone(plan(**pair, **{'3p Mesh': ref(name('Both'))})['offhand']['outside'])
+        self.assertNotIn('offhand', plan())
+
     def test_a_level_without_a_look_uses_the_one_below(self):
         plan = self.plan(3); self.assertEqual(plan['used_level'], SKINS + '/Levels/Gold_Lv2_PrimaryAsset'); self.assertIn('level_note', plan)
         self.assertEqual(self.plan(1)['status'], 'default')  # nothing at or below it has a look: the game shows the plain gun
@@ -201,6 +216,9 @@ class PlanTests(unittest.TestCase):
         silencer, = self.plan()['attachments']; self.assertEqual((silencer['kind'], silencer['socket'], silencer['scale'], silencer['mesh'], silencer['outside']['mesh']), ('silencer', 'Barrel', [1.5] * 3, SKINS + '/Models/GN_Silencer', SKINS + '/Models/GN_Silencer_Static'))
         self.assertEqual(silencer['overrides'], [SKINS + '/Materials/MuzzleBlue']); self.assertEqual(self.plan(chroma='Gold_Standard')['attachments'][0]['overrides'], [])  # the colours' own replacement comes before the skin's
         rows = self.resolver.sights('MP5', GUN + '/AKPrimaryAsset'); self.assertEqual([(row['kind'], row['replaced'], row['scale'][0]) for row in rows], [('sight', False, 1), ('silencer', False, 9)])
+        own = [{'Key': record(SIGHT + '/Silencer_Base') + '_C', 'Value': soft(SKINS + '/Silencer_Gold')}]; variant = [{'Key': record(SKINS + '/Silencer_Gold') + '_C', 'Value': soft(SKINS + '/Silencer_Blue')}, {'Key': record(SKINS + '/Silencer_Blue') + '_C', 'Value': soft(SKINS + '/Silencer_Gold')}]
+        self.assertEqual(self.resolver.sights('AK', GUN + '/AKPrimaryAsset', variant[:1], own)[1]['overrides'], [SKINS + '/Materials/MuzzleBlue'])  # colours that name the skin's own silencer instead of the gun's
+        self.assertEqual(self.resolver.sights('AK', GUN + '/AKPrimaryAsset', variant, own)[1]['kind'], 'silencer')  # tables that name each other end
 
     def test_zoom_sight(self):
         sight = self.plan()['zoom_sight']; self.assertEqual((sight['mesh'], sight['socket'], sight['open']['name'], sight['idle']), (SKINS + '/Models/GN_Sight', 'Reflex', 'Sight_Open', None))
@@ -253,6 +271,17 @@ class RunTests(unittest.TestCase):
         self.assertEqual([(row['component'], row['socket']) for row in entry['attachments']], [('Magazine_1P_GEN_VARIABLE', 'Magazine_Main'), ('Silencer', 'Barrel'), ('Effect', 'None')]); self.assertEqual([entry['attachments'][1][key] for key in ('mount', 'translation_ue_cm', 'rotation_ue_quat', 'scale')], ['component', [0, 0, 0], [0, 0, 0, 1], [1.5] * 3])  # the app reads a size only beside a rotation
         self.assertEqual([row['component'] for row in entry['third_person']['attachments']], ['Magazine_1P_GEN_VARIABLE', 'Silencer']); self.assertEqual(entry['third_person']['materials'][0]['name'], 'GoldBlue')
 
+    def test_a_material_takes_the_rest_from_what_it_is_made_from(self):
+        name = lambda text: f'{SKINS}/Materials/{text}'; red, blue = {'R': 1, 'G': 0, 'B': 0, 'A': 1}, {'R': 0, 'G': 0, 'B': 1, 'A': 1}; game = self.game; document = layer(2)
+        game.material(name('Root'), ('Albedo', 'Normal', 'AEM'), {'Emissive Color': red, 'Tint': red}); game.material(name('Middle'), ('Albedo',), {'Tint': blue}); game.material(name('Trim'), ('MRS',), {'Shade': blue}); game.bases = {name('Trim'): name('Middle'), name('Middle'): name('Root')}
+        for path in (name('Middle'), name('Root'), name('Trim')): game.materials[path]['Textures'].update({skinkit.leaf(path) + '_' + role: value for role, value in game.materials[path]['Textures'].items()})  # the exporter lists each picture by its own name too
+        self.prepare(document); skin = self.folder_of(document['asset_tuples'][0]); entry, = json.loads((skin / 'cosmetic-manifest.json').read_text(encoding='utf-8'))['variants']; trim = next(row for row in entry['materials'] if row['name'] == 'Trim')
+        made = json.loads((skin / trim['material_definition']['file']).read_text(encoding='utf-8')); self.assertEqual({role: skinkit.leaf(path).split('.')[0] for role, path in made['Textures'].items()}, {'Albedo': 'Middle_Albedo', 'Normal': 'Root_Normal', 'AEM': 'Root_AEM', 'MRS': 'Trim_MRS'})
+        self.assertEqual(trim['native_parameters']['Colors'], {'Emissive Color': red, 'Tint': blue, 'Shade': blue}); self.assertEqual(set(trim['textures']), {'Albedo', 'Normal', 'AEM', 'MRS'}); self.assertIn('emissive_mask', trim)
+        self.assertEqual(json.loads((skin / next(row for row in entry['materials'] if row['name'] == 'Body')['material_definition']['file']).read_text(encoding='utf-8')), game.materials[name('Body')])
+        jobs = len(game.jobs); self.prepare(document, version='release-2'); self.assertEqual(len(game.jobs), jobs)  # all of it is there already
+        del game.objects[name('Root')]; self.root /= 'again'; self.root.mkdir(); report = self.prepare(document); self.assertEqual({part['part'] for row in report['made'] for part in row['left_out']}, {'the base Root of material Trim'})
+
     def test_clips_and_cuts(self):
         document = layer(2); self.prepare(document); skin = self.folder_of(document['asset_tuples'][0]); clips = json.loads((skin / 'skin-clips.json').read_text(encoding='utf-8')); rows = {(row['target'], row['name']): row for row in clips['clips']}
         cut = rows['arms', 'FP_Reload_Montage']; self.assertEqual((cut['frames'], cut['byte_offset'], cut['reference']), (9, 40, None)); self.assertAlmostEqual(cut['length'], .8); self.assertAlmostEqual(cut['rate'], 10.0)  # frames 1..9 of 11, at twice the speed
@@ -285,6 +314,16 @@ class RunTests(unittest.TestCase):
                 sight, = json.loads((skin / 'sight-manifest.json').read_text(encoding='utf-8'))['sights']; left = [row['part'] for row in json.loads((skin / 'skin.json').read_text(encoding='utf-8'))['left_out']]
                 if pixel is None: self.assertEqual((sight['layers'], left), ([], ['lit frame of the zoom sight']))
                 else: self.assertEqual(left, []); self.assertEqual(shown(stage_sight.read_png((skin / sight['layers'][0]['materials'][0]['base_color']['file']).read_bytes())[2][:4]), pixel)
+
+    def test_a_lens_drawn_in_one_picture(self):
+        lens = SKINS + '/Materials/Lens'; green = {'R': 0, 'G': 2, 'B': 0, 'A': 1}; lines = stage_sight.write_png(2, 1, bytes((0, 0, 0, 255, 255, 255, 255, 255))); cut = stage_sight.write_png(2, 1, bytes((9, 9, 200, 0, 255, 0, 0, 255))); table = stage_sight.write_png(2, 2, bytes((0, 0, 0, 255, 0, 0, 255, 255)) * 2)
+        # Bright lines take the colour the material names, or the one at a place of its table; a cut-out picture keeps its own; a picture without an empty ground is no drawing.
+        for name, textures, colours, scalars, pictures, pixel in (('named', ('Mask',), {'Bright Color': green}, {}, {'Lens_Mask': lines}, (0, 255, 0)), ('table', ('MainTex', 'LUTs'), {}, {'LUT_Min': 1, 'LUT Intensity': 1}, {'Lens_MainTex': lines, 'Lens_LUTs': table}, (0, 0, 255)),
+                                                                  ('own', ('Tex', 'DIss'), {}, {}, {'Lens_Tex': cut}, (255, 0, 0)), ('unknown', ('Tex', 'DIss'), {'Param': green}, {}, {}, None)):
+            with self.subTest(name):
+                self.game = made_up_game(); self.game.material(lens, textures, colours); self.game.materials[lens]['Parameters']['Scalars'] = scalars; self.game.pictures = pictures; self.root = Path(self.folder.name) / name; document = layer(2); self.prepare(document); skin = self.folder_of(document['asset_tuples'][0])
+                sight, = json.loads((skin / 'sight-manifest.json').read_text(encoding='utf-8'))['sights']; self.assertEqual(len(sight['layers']), int(pixel is not None))
+                if pixel: shown = stage_sight.read_png((skin / sight['layers'][0]['materials'][0]['base_color']['file']).read_bytes())[2]; self.assertEqual((shown[3], tuple(shown[4:7])), (0, pixel)); self.assertGreater(shown[7], 100)
 
     def test_a_second_run_only_adds_what_is_new(self):
         first = layer(2); self.prepare(first); jobs = len(self.game.jobs); skin = self.folder_of(first['asset_tuples'][0]); before = (skin / 'skin.json').stat().st_mtime_ns
