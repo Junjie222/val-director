@@ -47,8 +47,7 @@ static partial class NativeVfxScene
  static Matrix3D IsoAt(Point3D native,double yawDeg)=>Trs((Vector3D)Ue(native),new(0,yawDeg,0),new(1,1,1));
  static bool? AllyOf(MatchData match,int owner,ReplayFrame frame)
  {
-  var viewer=frame.PovCharacterGuid>0?match.IndexOfGuid(frame.PovCharacterGuid):match.Players.FirstOrDefault(p=>p.IsRecordingPlayer)?.Index??-1;
-  return match.SameTeam(owner,viewer);
+  return ViewerSide.Ally(match,frame,owner);
  }
  static NativeVfx.Actor? Particles(NativeVfx.Actor? actor)=>actor is null?null:actor with{Components=actor.Components.Where(c=>c.Type=="ParticleSystemComponent"&&c.Visible).ToArray()};
  // Cover layers drawn natively: the radianite fleck bursts (instance texture Emissive_Base on the generic parent). Not drawn: Wall2/Wall3

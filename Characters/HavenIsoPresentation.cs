@@ -1,12 +1,11 @@
 namespace ValorantMvm;
 
-// Native 1P X motion follows this replay's owner FXC identities and clocks.
-// The original Haven ability layer has no realm intervals (arena rotations were
-// unavailable), so older packs fall back to their recorded player teleport cuts.
+// Native 1P X motion follows the open replay's owner FXC identities and clocks.
+// Without them the recorded player teleport cuts are used, unless the replay has
+// recorded realm intervals: PresentationBindings reads those directly.
 // Neither path manufactures arena actors, realm lifetimes or a Blueprint playhead.
 internal static class HavenIsoPresentation
 {
- internal const string ReplaySha256="bd16ef1952fa90771513dca590873197b05d03986731677dff6a3b31ca480946";
  internal const string CaptureClass="Ability_X_Sequoia_ArenaLineCapture",TeleportClass="Equippable_Sequoia_X_ArenaTeleport";
  const string X="/Game/Characters/Sequoia/S0/Ability_X/";
  internal const string CastFxc=X+"FXC_Sequoia_X_Cast",CasterPre=X+"FXC_Sequoia_X_TeleportTo_Sequoia_PreTeleportAnims",CasterPost=X+"FXC_Sequoia_X_TeleportTo_Sequoia_PostTeleportAnims",VictimPre=X+"FXC_Sequoia_X_TeleportTo_NonSequoia_PreTeleportAnims",VictimPost=X+"FXC_Sequoia_X_TeleportTo_NonSequoia_PostTeleportAnims";
@@ -40,15 +39,15 @@ internal static class HavenIsoPresentation
  }
  internal static PovRigAnimation.AbilityRequest? Select(ReplayFrame frame,int player,AbilityData.Equipment equipment,AbilityData data,MatchData match)
  {
-  if(ReplayPacks.Active.ReplaySha256!=ReplaySha256||frame.Pov==PovKind.None||!equipment.Active(frame.TimeMs)||equipment.Player!=player||player<0||player>=match.Players.Count)return null;
+  if(frame.Pov==PovKind.None||equipment.ClassName is not(CaptureClass or TeleportClass)||!equipment.Active(frame.TimeMs)||equipment.Player!=player||player<0||player>=match.Players.Count)return null;
   if(match.HasPawnBoundaries(player)&&match.RecordedPawnAt(player,equipment.StartMs)?.Contains(frame.TimeMs)!=true)return null;
   if(RecordedAbilityEffects.Available)return SelectRecordedAt(frame.TimeMs,player,equipment,RecordedAbilityEffects.LoadBundled().Effects);
-  return SelectAt(frame.TimeMs,player,equipment,data,match,Entries());
+  return data.RealmIntervals.Count>0?null:SelectAt(frame.TimeMs,player,equipment,data,match,Entries());
  }
  internal static PovRigAnimation.AbilityRequest? SelectRecordedAt(long timeMs,int player,AbilityData.Equipment equipment,IReadOnlyList<RecordedAbilityEffects.Effect> effects)
  {
   if(!equipment.Active(timeMs)||equipment.Player!=player)return null;
-  const string evidence="native_source_clip; recorded_Haven_owner_FXC_identity_start_stop; native_role_named_clip_binding; animation_sampling_reconstructed";
+  const string evidence="native_source_clip; recorded_owner_FXC_identity_start_stop; native_role_named_clip_binding; animation_sampling_reconstructed";
   bool InInterval(RecordedAbilityEffects.Effect e)=>e.Player==player&&e.Kind=="play"&&e.OwnerActiveAt(equipment.StartMs)&&e.OwnerActiveAt(timeMs)&&e.TimeMs>=equipment.StartMs-EquipOrderingToleranceMs&&e.TimeMs<equipment.EndMsExclusive&&e.TimeMs<=timeMs;
   if(equipment.ClassName==CaptureClass)
   {
@@ -70,7 +69,7 @@ internal static class HavenIsoPresentation
    // Two Iso players can equip simultaneously. The recorded Ultimate event
    // carries the player; a nearby world spawn by itself does not carry ownership.
    var cast=match.Events.FirstOrDefault(e=>e.Player==player&&e.Kind==MatchEventKind.Ultimate&&e.TimeMs>=equipment.StartMs&&e.TimeMs<equipment.EndMsExclusive);
-   const string evidence="native_source_clip; recorded_Haven_equipment_and_owner_Ultimate_event; selection_and_phase_reconstructed";
+   const string evidence="native_source_clip; recorded_equipment_and_owner_Ultimate_event; selection_and_phase_reconstructed";
    if(cast is not null&&timeMs>=cast.TimeMs)return new("Iso_X","cast",cast.TimeMs,false,evidence);
    // PovRigAnimation already transitions this native equip to its idle slot.
    return new("Iso_X","equip",equipment.StartMs,false,evidence);
@@ -82,7 +81,7 @@ internal static class HavenIsoPresentation
   // motion. The native named role clips are bound here by the owner's recorded
   // X cast immediately preceding teleport (the numeric FXC name mapping is not
   // decoded by this pack, so the clip-to-role binding remains explicit inference).
-  var entryEvidence="native_source_clip; recorded_Haven_teleport_equipment_and_player_root_cut_into_recorded_arena_cover_space; entry_overlay_selection_and_phase_reconstructed; caster_victim_native_clip_binding_inferred_from_recorded_own_X_cast_and_role_specific_wire_FXC; realm_geometry_and_ability_FXC_not_inferred"+(entry.ArrivalMs<equipment.StartMs?"; equipment_to_cut_association_inferred_within_32ms_wire_order_tolerance":"");
+  var entryEvidence="native_source_clip; recorded_teleport_equipment_and_player_root_cut_into_recorded_arena_cover_space; entry_overlay_selection_and_phase_reconstructed; caster_victim_native_clip_binding_inferred_from_recorded_own_X_cast_and_role_specific_wire_FXC; realm_geometry_and_ability_FXC_not_inferred"+(entry.ArrivalMs<equipment.StartMs?"; equipment_to_cut_association_inferred_within_32ms_wire_order_tolerance":"");
   return timeMs<entry.ArrivalMs?new(entry.Caster?"Iso_X":"Realm_Victim",entry.Caster?"confirm_hit":"hit_react",equipment.StartMs,false,entryEvidence):new(entry.Caster?"Iso_X":"Realm_Victim","ready",entry.ArrivalMs,false,entryEvidence);
  }
 }

@@ -108,12 +108,12 @@ internal static partial class NativeVfxScene
  static void AddOwnerEffects(List<Part> parts,NativeVfx vfx,ReplayFrame frame,Point3D eye,ICollection<string>? notes)
  {
   if(!KitEnabled)return;
-  var t=frame.TimeMs;var match=MatchData.LoadBundled();var viewer=CheckViewer??(frame.PovCharacterGuid>0?match.IndexOfGuid(frame.PovCharacterGuid):match.RecordingPlayer);var physicalPov=frame.Pov!=PovKind.None&&frame.PovBodyGuid>0;
+  var t=frame.TimeMs;var match=MatchData.LoadBundled();var viewer=CheckViewer??ViewerSide.Viewer(match,frame);var physicalPov=frame.Pov!=PovKind.None&&frame.PovBodyGuid>0;
   foreach(var (fx,actor,age,stop) in OwnerEffectsAt(vfx,t))
   {
    if(frame.HidesPlayer(fx.Player))continue;
    if(actor.HudParticles.Length==0&&actor.Templates.Count==0){notes?.Add($"{fx.Container}: no particle components ({fx.Basis})");continue;}
-   var own=fx.Player>=0&&physicalPov&&viewer==fx.Player;var foe=match.SameTeam(viewer,fx.Player) is false;
+   var own=fx.Player>=0&&physicalPov&&viewer==fx.Player;var foe=!ViewerSide.Ally(match,viewer,fx.Player);
    Matrix3D? orbFrame=fx.Orb is { } orb?Trs((Vector3D)Ue(orb.LocationCm),new(orb.PitchDeg,orb.YawDeg,orb.RollDeg),new(1,1,1)):null;
    void Spawn(string path,Func<double,Matrix3D> at,string label,int salt,Func<double,Point3D>? target=null)
    {

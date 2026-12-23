@@ -112,13 +112,13 @@ internal static partial class NativeVfxScene
  {
   if(Environment.GetEnvironmentVariable("MVM_RECORDED_KIT_VFX_OFF")=="1")return;var pack=ReplayPacks.Active;var catalog=KitCatalogFor(pack);var t=frame.TimeMs;var match=MatchData.LoadForPack(pack);
   Func<string?,NativeVfx.MeshData?>? resolveMesh=pack.BuiltIn?null:vfx.RecordedKitMesh;
-  var viewer=frame.PovCharacterGuid>0?match.IndexOfGuid(frame.PovCharacterGuid):match.RecordingPlayer;var physicalPov=frame.Pov!=PovKind.None&&frame.PovBodyGuid>0;
+  var viewer=ViewerSide.Viewer(match,frame);var physicalPov=frame.Pov!=PovKind.None&&frame.PovBodyGuid>0;
   if(notes is not null)foreach(var skip in catalog.Omitted.Where(o=>t>=o.StartMs&&t<o.StartMs+2000))notes.Add($"{skip.Container} / player {skip.Player}: omitted ({skip.Reason})");
   foreach(var window in catalog.Windows)
   {
    if(!window.Active(t))continue;var fx=window.Effect;var actor=window.Actor;var path=fx.Path!;
    if(physicalPov&&viewer==fx.Player||frame.HidesPlayer(fx.Player))continue;
-   var age=(t-fx.TimeMs)/1000d;var stopped=age>=window.StopAge;var ally=ViewerAllyOverride??match.SameTeam(viewer,fx.Player);var emitted=new HashSet<string>(StringComparer.Ordinal);
+   var age=(t-fx.TimeMs)/1000d;var stopped=age>=window.StopAge;var ally=ViewerSide.Ally(match,viewer,fx.Player);var emitted=new HashSet<string>(StringComparer.Ordinal);
    using var audit=NativeVfx.EnterAudit(AuditClass(path));
    string Side(string particle)=>ally==false&&actor.Alliance.Length>0&&vfx.System(particle+"_FOE") is not null?particle+"_FOE":particle;
    void Spawn(string particle,Func<double,Matrix3D> at,string component,string basis)
@@ -128,7 +128,7 @@ internal static partial class NativeVfxScene
     var source=$"{path} / {component} / player {fx.Player}";
     if(notes is not null&&!UntranslatedParticlesOn)foreach(var e in system.Emitters)if(UntranslatedParticle(e) is { } why)notes.Add($"{source} / {e.Name}: omitted ({why})");
     AddSystem(parts,vfx,system,new(at,age,window.StopAge,unchecked((fx.EffectId??0)*7919+fx.Player*31+Stable(component)),source),eye,false,ally,resolveMesh:resolveMesh);
-    notes?.Add($"{source}: {window.Basis}; {basis}; {(ally is null?"viewer relation unknown (native base template)":ally.Value?"ally":"enemy")}");
+    notes?.Add($"{source}: {window.Basis}; {basis}; {(ally?"ally":"enemy")}");
    }
    foreach(var h in actor.HudParticles.Where(KitHud))
    {

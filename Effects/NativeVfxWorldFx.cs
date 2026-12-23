@@ -28,21 +28,24 @@ internal sealed partial class NativeVfx
  {
   lock(worldFxGate)
   {
-   if(fxcData is not null)return;var root=document.RootElement;var fx=new Dictionary<string,FxcData>(StringComparer.Ordinal);var af=new Dictionary<string,(string,string)[]>(StringComparer.Ordinal);var foe=new Dictionary<string,Dictionary<string,string>>(StringComparer.Ordinal);var pt=new Dictionary<int,PawnSample[]>();var mv=new Dictionary<string,(double,double)>(StringComparer.Ordinal);
+   if(fxcData is not null)return;var fx=new Dictionary<string,FxcData>(StringComparer.Ordinal);var af=new Dictionary<string,(string,string)[]>(StringComparer.Ordinal);var foe=new Dictionary<string,Dictionary<string,string>>(StringComparer.Ordinal);var pt=new Dictionary<int,PawnSample[]>();var mv=new Dictionary<string,(double,double)>(StringComparer.Ordinal);var seen=new HashSet<string>(StringComparer.Ordinal);
+   foreach(var root in documents.Select(d=>d.RootElement))
+   {
    if(Field(root,"fxc_spawns").ValueKind==JsonValueKind.Object)foreach(var f in root.GetProperty("fxc_spawns").EnumerateObject())
    {
-    var spawners=Field(f.Value,"spawners").ValueKind==JsonValueKind.Array?f.Value.GetProperty("spawners").EnumerateArray().Select(s=>new FxcSpawner(Text(s,"component")??"",Text(s,"type")??"",Text(s,"ally"),Text(s,"enemy"),Text(s,"mesh"),Vec(Field(s,"location")),Rot(Field(s,"rotation")),Vec(Field(s,"scale"),1,1,1))).ToArray():[];
+    if(fx.ContainsKey(f.Name))continue;var spawners=Field(f.Value,"spawners").ValueKind==JsonValueKind.Array?f.Value.GetProperty("spawners").EnumerateArray().Select(s=>new FxcSpawner(Text(s,"component")??"",Text(s,"type")??"",Text(s,"ally"),Text(s,"enemy"),Text(s,"mesh"),Vec(Field(s,"location")),Rot(Field(s,"rotation")),Vec(Field(s,"scale"),1,1,1))).ToArray():[];
     var scalars=new Dictionary<string,double>(StringComparer.Ordinal);if(Field(f.Value,"scalars").ValueKind==JsonValueKind.Object)foreach(var s in f.Value.GetProperty("scalars").EnumerateObject())if(s.Value.ValueKind==JsonValueKind.Number)scalars[s.Name]=s.Value.GetDouble();
     fx[f.Name]=new(f.Name,spawners,scalars);
    }
    foreach(var a in root.GetProperty("actors").EnumerateObject())
    {
-    if(Field(a.Value,"fxc").ValueKind==JsonValueKind.Object)af[a.Name]=a.Value.GetProperty("fxc").EnumerateObject().Where(x=>x.Value.ValueKind==JsonValueKind.String).Select(x=>(x.Name,x.Value.GetString()!)).ToArray();
+    if(!seen.Add(a.Name))continue;if(Field(a.Value,"fxc").ValueKind==JsonValueKind.Object)af[a.Name]=a.Value.GetProperty("fxc").EnumerateObject().Where(x=>x.Value.ValueKind==JsonValueKind.String).Select(x=>(x.Name,x.Value.GetString()!)).ToArray();
     if(Field(a.Value,"other_components").ValueKind==JsonValueKind.Array)foreach(var o in a.Value.GetProperty("other_components").EnumerateArray())if(Field(o,"movement") is {ValueKind:JsonValueKind.Object} m&&Num(m,"ProjectileSpeed",0)>0)mv[a.Name]=(Num(m,"ProjectileSpeed"),Num(m,"ProjectileGravityScale",double.NaN));
     if(Field(a.Value,"foe_variants").ValueKind==JsonValueKind.Object)foe[a.Name]=a.Value.GetProperty("foe_variants").EnumerateObject().Where(x=>x.Value.ValueKind==JsonValueKind.String).ToDictionary(x=>x.Name,x=>x.Value.GetString()!,StringComparer.Ordinal);
    }
    var tracks=Field(Field(root,"recorded_pawn_tracks"),"tracks");
    if(tracks.ValueKind==JsonValueKind.Object)foreach(var t in tracks.EnumerateObject())if(int.TryParse(t.Name,out var guid))pt[guid]=t.Value.EnumerateArray().Select(s=>new PawnSample((long)s[0].GetDouble(),new(s[1].GetDouble(),s[2].GetDouble(),s[3].GetDouble()),s[4].GetDouble())).OrderBy(s=>s.TimeMs).ToArray();
+   }
    pawnTracks=pt;movement=mv;actorFxc=af;actorFoe=foe;fxcData=fx;
   }
  }
@@ -204,20 +207,21 @@ internal sealed partial class NativeVfx
 
 internal static partial class NativeVfxScene
 {
- // The ability actors this audit presents with their class-default effect containers, CDO particle templates and recorded pawn tracks.
- // Smokes, Reyna and Iso keep their own streams' presentation.
- // MVM_AUDIT_SCOPE_EXTRA=<path part>,<path part>: further classes presented this way, for trying an agent before it is added here.
- // The second group came with the bundle extension for the Haven and Corrode rosters (Chamber, Omen's projectiles, Sova's drone, Iso's
- // moving cover, Deadlock, Raze, KAY/O, Skye): none of their classes was in the bundle before it, so no earlier presentation changes.
- // Omen's smoke zone keeps its own route (HavenOmenSmoke), like the other smokes.
- static readonly string[] AuditScope=["/Characters/AggroBot/","/Characters/Thorne/","/Characters/Iris/S0/Ability_4/","/Characters/Iris/S0/Ability_X/","/Characters/Smonk/S0/Ability_Q/","/Characters/Hunter/S0/Ability_4/","/Characters/Wushu/S0/Ability_4/Projectile_",
-  "/Characters/Deadeye/","/Characters/Wraith/S0/Ability_4/Projectile_","/Characters/Wraith/S0/Ability_Q/","/Characters/Hunter/S0/Ability_E/","/Characters/Sequoia/S0/Ability_4/GameObject_Sequoia_4_MovingCover","/Characters/Cable/","/Characters/Clay/","/Characters/Grenadier/","/Characters/Guide/",
-  // The Lotus roster (Fade, Killjoy, Hush, Phoenix), likewise new to the bundle.
-  "/Characters/BountyHunter/","/Characters/Killjoy/","/Characters/Paprika/","/Characters/Phoenix/",
+ // The ability actors presented from their class data: class-default effect containers, CDO particle templates, native flight values and the
+ // viewer's team templates. Every agent is, also one nobody has looked at yet, except the classes below, which keep the presentation that was
+ // made and reviewed for them (Reyna's kit, Iso's arena and duel, Sova's recon bolt and Fury, Clove's and Jett's own pieces, Miks's and Omen's
+ // smokes and dash). A class of those agents that has no presentation of its own is named in OwnPresentationExcept.
+ // MVM_AUDIT_SCOPE_EXTRA=<path part>,<path part>: further exceptions, for trying a class of those agents this way.
+ static readonly string[] OwnPresentation=["/Characters/Vampire/","/Characters/Sequoia/","/Characters/Hunter/S0/Ability_Q/","/Characters/Hunter/S0/Ability_X/","/Characters/Smonk/","/Characters/Wushu/","/Characters/Iris/S0/Ability_E/","/Characters/Iris/S0/Ability_Q/","/Characters/Wraith/S0/Ability_4/","/Characters/Wraith/S0/Ability_E/","/Characters/Wraith/S0/Ability_X/","/Characters/_Core/","/Characters/Global/"];
+ static readonly string[] OwnPresentationExcept=["/Characters/Smonk/S0/Ability_Q/","/Characters/Wushu/S0/Ability_4/Projectile_","/Characters/Wraith/S0/Ability_4/Projectile_","/Characters/Sequoia/S0/Ability_4/GameObject_Sequoia_4_MovingCover",
   ..Environment.GetEnvironmentVariable("MVM_AUDIT_SCOPE_EXTRA")?.Split(',',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries)??[]];
  internal static bool InAuditScope(string classPath)=>!NativeVfx.AuditOff&&AuditClass(classPath);
  // A class of the audit scope whether or not the audit is on (reporting and isolation evidence).
- internal static bool AuditClass(string classPath){foreach(var a in AuditScope)if(classPath.Contains(a,StringComparison.Ordinal))return true;return false;}
+ internal static bool AuditClass(string classPath)
+ {
+  if(!classPath.Contains("/Characters/",StringComparison.Ordinal))return false;foreach(var a in OwnPresentation)if(classPath.Contains(a,StringComparison.Ordinal)){foreach(var b in OwnPresentationExcept)if(classPath.Contains(b,StringComparison.Ordinal))return true;return false;}
+  return true;
+ }
  // Components named *1P (PawnMesh1P, CosmeticCharacterMesh1P, WeaponMesh1P) are the owning player's first-person meshes (bOnlyOwnerSee is
  // set by the native constructors, not serialized): never drawn on a world actor. Inferred from the ShooterGame 1P/3P naming.
  internal static bool FirstPersonOnly(NativeVfx.Actor actor,NativeVfx.Component c)=>InAuditScope(actor.Path)&&c.Name.EndsWith("1P",StringComparison.Ordinal);
@@ -302,9 +306,16 @@ internal static partial class NativeVfxScene
  {
   var recordedOwner=data.PresentationWorldObjects.Where(o=>o.Kind=="world_object"&&o.OwnerActorGuid==projectile.ActorGuid&&o.StartMs>=projectile.StartMs&&o.StartMs<=projectile.EndMsExclusive+500).Take(2).ToArray();
   if(recordedOwner.Length==1)return recordedOwner[0];
+  if(HavenSovaMotion.Path(projectile) is { } flown)return data.PresentationWorldObjects.Where(o=>o.Kind=="world_object"&&Agent(o.ClassPath)==Agent(projectile.ClassPath)&&EndsAt(flown,projectile,o)).OrderBy(o=>o.StartMs).FirstOrDefault();
   if(!NativeVfx.AuditOff&&HavenSovaImpactBindings.Supports(projectile))return HavenSovaImpactBindings.ImpactFor(data.PresentationWorldObjects,projectile);
   if(!InAuditScope(projectile.ClassPath))return data.PresentationWorldObjects.Where(o=>o.Kind=="world_object"&&Agent(o.ClassPath)==Agent(projectile.ClassPath)&&o.StartMs>=projectile.StartMs&&o.StartMs<=projectile.EndMsExclusive+500&&(projectile.ContextCharacterGuid==0||o.ContextCharacterGuid==0||o.ContextCharacterGuid==projectile.ContextCharacterGuid)).OrderBy(o=>o.StartMs).FirstOrDefault();
   lock(impactGate){if(!ReferenceEquals(impactData,data)||impacts is null){impacts=AssignImpacts(data);impactData=data;}return impacts.TryGetValue(projectile.ActorGuid,out var o)?o:null;}
+ }
+ // With a recorded path nothing has to be guessed: the object that appears where the projectile is at that moment.
+ internal static bool EndsAt(Func<double,Matrix3D> path,AbilityData.Object projectile,AbilityData.Object placed)
+ {
+  if(placed.ActorGuid==projectile.ActorGuid||placed.StartMs<=projectile.StartMs||placed.StartMs>projectile.EndMsExclusive+500)return false;
+  var m=path((placed.StartMs-projectile.StartMs)/1000d);return (Ue(placed.LocationCm)-new Point3D(m.OffsetX,m.OffsetY,m.OffsetZ)).Length<=300;
  }
  static Dictionary<int,AbilityData.Object> AssignImpacts(AbilityData data)
  {
@@ -373,10 +384,11 @@ internal static partial class NativeVfxScene
  }
  // ---- recorded pawn root. An ability pawn (Gekko's Wingman, Thrash) follows its recorded movement samples (corrected parser export,
  // remote_character_movement: capsule centre and yaw), linearly interpolated, yaw by the shortest arc; null without a track.
- internal static Func<double,Matrix3D>? PawnPath(NativeVfx vfx,AbilityData.Object o)
+ // The replay's own motion layer comes first (any class); the bundle's tracks belong to the match the bundle was made with.
+ internal static Func<double,Matrix3D>? RecordedPath(NativeVfx vfx,AbilityData.Object o)
  {
   if(HavenSovaMotion.Path(o) is { } recorded)return recorded;
-  if(!InAuditScope(o.ClassPath)||o.Kind!="ability_pawn"||vfx.PawnTrack(o.ActorGuid) is not {Length:>0} track)return null;var times=track.Select(x=>(double)x.TimeMs).ToArray();
+  if(!ReplayPacks.Active.BuiltIn||!InAuditScope(o.ClassPath)||o.Kind!="ability_pawn"||vfx.PawnTrack(o.ActorGuid) is not {Length:>0} track)return null;var times=track.Select(x=>(double)x.TimeMs).ToArray();
   return s=>
   {
    var t=o.StartMs+s*1000;var i=Array.BinarySearch(times,t);if(i<0)i=~i-1;i=Math.Clamp(i,0,track.Length-1);var j=Math.Min(track.Length-1,i+1);var a=track[i];var b=track[j];
@@ -424,7 +436,7 @@ internal static partial class NativeVfxScene
  static readonly string[] AttachedTemplates=["Projectile Emitter"];
  internal static bool AttachedTemplate(string key)=>AttachedTemplates.Contains(key,StringComparer.Ordinal);
  // An audited actor with no drawable component of its own is still placed when its class plays effect containers (Sage's slow field).
- internal static bool HasWorldFx(NativeVfx vfx,AbilityData.Object o,NativeVfx.Actor actor)=>InAuditScope(o.ClassPath)&&vfx.ActorFxc(actor.Path).Count>0;
+ internal static bool HasWorldFx(NativeVfx vfx,AbilityData.Object o,NativeVfx.Actor actor)=>IsSmokeZone(actor)||InAuditScope(o.ClassPath)&&vfx.ActorFxc(actor.Path).Count>0;
  static void AddWorldFx(List<Part> parts,NativeVfx vfx,NativeVfx.Actor actor,AbilityData.Object o,Func<double,Matrix3D> at,double age,double stop,bool? ally,Point3D eye,ICollection<string>? notes)
  {
   var tail=TailMs/1000d;

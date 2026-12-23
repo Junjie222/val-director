@@ -13,14 +13,26 @@ internal sealed partial class NativeVfx
 
  // Path consumers must open the asset through the same bundle instance that supplied it.
  internal Stream OpenTexture(string path)=>pinnedAssets is { } pins?pins.OpenTexture(path):File.OpenRead(path);
- string TextureFile(string relative)=>pinnedAssets is { } pins?pins.TexturePath(relative):Path.Combine(directory,relative);
+ string TextureFile(string relative)=>pinnedAssets is { } pins?pins.TexturePath(relative):Path.Combine(FolderOf(relative),relative);
  string LegacyAssetPath(string relative,string kind)
  {
-  var path=Path.GetFullPath(Path.Combine(directory,relative));
-  if(!path.StartsWith(Path.GetFullPath(directory)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))
+  var folder=FolderOf(relative);var path=Path.GetFullPath(Path.Combine(folder,relative));
+  if(!path.StartsWith(Path.GetFullPath(folder)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)&&!InSetFolder(path))
    throw new InvalidDataException("Native VFX "+kind+" escaped its directory.");
   return path;
  }
+ // The source folder that has this file. An agent's file may point at a folder the whole set shares ("../textures/<sha>.png").
+ readonly Dictionary<string,string> assetFolders=new(StringComparer.Ordinal);
+ string FolderOf(string relative)
+ {
+  if(folders.Length<2)return folders.Length==1?folders[0]:directory;
+  lock(assetFolders)
+  {
+   if(assetFolders.TryGetValue(relative,out var known))return known;
+   return assetFolders[relative]=folders.FirstOrDefault(f=>File.Exists(Path.Combine(f,relative)))??folders[0];
+  }
+ }
+ bool InSetFolder(string path)=>folders.Length>0&&path.StartsWith(Path.GetFullPath(directory)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase);
 
  internal static object ValidateRecordedAssets(string directory,string manifestSha256,string replayBuild)
  {

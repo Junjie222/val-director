@@ -48,7 +48,7 @@ static class ReplayAbilityPresentation
     case "mvm-haven-omen-smoke-owner-bindings-1":foreach(var binding in data.GetProperty("bindings").EnumerateArray())rawOwners.Add(binding.GetProperty("actor_guid").GetInt32(),binding.GetProperty("owner_actor_guid").GetInt32());break;
    }
   }
-  Need(omitted.Count>0&&instigators.Count>0&&primary.Count>0&&auditReductionPin==reductionPin,"required recorded witnesses unavailable or inconsistent");
+  Need(instigators.Count>0&&primary.Count>0&&auditReductionPin==reductionPin,"required recorded witnesses unavailable or inconsistent");
   var byGuid=original.ToDictionary(x=>x.ActorGuid);var owners=root.GetProperty("owners").EnumerateArray().ToArray();
   Need(owners.Length==layer.Count("owners")&&owners.Length<=4096,"owner count changed");var seenOwners=new HashSet<int>();
   var ownerRows=new Dictionary<int,(int Instigator,int Owner,int Context,string Basis)>();
@@ -91,8 +91,11 @@ static class ReplayAbilityPresentation
   "/Game/Characters/Hunter/S0/Ability_Q/GameObject_Hunter_Q_SonarPing" or
   "/Game/Characters/Hunter/S0/Ability_Q/GameObject_Hunter_Q_SonarBolt" or
   "/Game/Characters/Hunter/S0/Ability_4/GameObject_Hunter_4_ExplosiveBolt_Explosion";
+ // The network leaves a rotation out when it is zero. That holds for every class; the older strings below stay readable.
+ internal static bool OmittedZero(string policy)=>policy is "rotation omitted by the network: zero" or "rotation omitted: zero";
  internal static bool AllowedPolicy(string path,string policy,bool anchorOnly)
  {
+  if(!anchorOnly&&OmittedZero(policy))return true;
   if(!Allowed(path))return false;
   if(path=="/Game/Characters/Hunter/S0/Ability_Q/GameObject_Hunter_Q_SonarBolt")return anchorOnly&&policy=="unavailable; recorded endpoint anchor only";
   if(anchorOnly)return false;

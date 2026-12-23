@@ -1402,12 +1402,12 @@ static class Program
                 SelectAbilityReplay(newBuild);
                 var offRefused = abilityLoad.Invoke(null, null) is null && !(bool)povUsable.GetValue(null)! && nearPatch.Invoke(null, [abilityRoot]) is null;
                 Environment.SetEnvironmentVariable("MVM_ABILITY_POV_NEAR_PATCH_OFF", null);
-                Check("First-person ability viewmodels load from a bundle built for another patch of the same release",
+                Check("World effects and first-person ability viewmodels load from a bundle built for another patch of the same release",
                     offRefused && (string?)nearPatch.Invoke(null, [abilityRoot]) == oldBuild && (bool)povUsable.GetValue(null)! &&
-                    abilityLoad.Invoke(null, null) is not null && !(bool)nativeVfx.GetValue(null)!);
+                    abilityLoad.Invoke(null, null) is not null && (bool)nativeVfx.GetValue(null)! && nativeLoad.Invoke(null, null) is not null);
                 SelectAbilityReplay("++Ares-Core+release-14.01");
-                Check("Another release line keeps first-person ability viewmodels off",
-                    nearPatch.Invoke(null, [abilityRoot]) is null && !(bool)povUsable.GetValue(null)! && abilityLoad.Invoke(null, null) is null);
+                Check("Another release line keeps world effects and first-person ability viewmodels off",
+                    nearPatch.Invoke(null, [abilityRoot]) is null && !(bool)povUsable.GetValue(null)! && abilityLoad.Invoke(null, null) is null && !(bool)nativeVfx.GetValue(null)!);
                 SelectAbilityReplay(oldBuild);
                 Check("The bundle's own replay build is not reported as another patch",
                     nearPatch.Invoke(null, [abilityRoot]) is null && abilityLoad.Invoke(null, null) is not null && (bool)nativeVfx.GetValue(null)!);

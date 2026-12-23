@@ -6,7 +6,6 @@ namespace ValorantMvm;
 // These are native notify/placement values, not a new gameplay activation event.
 static class HavenCloveNotifyClock
 {
- internal const string ReplaySha256="bd16ef1952fa90771513dca590873197b05d03986731677dff6a3b31ca480946";
  internal const double DelaySeconds=.10762381,CastSeconds=.78333336;
  internal static double AgeSeconds(long recordedPlayMs,long timeMs)=>(timeMs-recordedPlayMs)/1000d-DelaySeconds;
  internal static Vector3D OffsetUe=>new(63,-16,-2);
@@ -49,7 +48,7 @@ internal static partial class NativeVfxScene
  // Missing native systems/materials stay absent; this never substitutes a texture or glow.
  internal static IReadOnlyList<Part> HavenCloveNotifyHands(ReplayFrame frame)
  {
-  var parts=new List<Part>();if(!Enabled||!AbilityViewmodels.FxEnabled||frame.Pov==PovKind.None||frame.PovCharacterGuid<=0||ReplayPacks.Active.ReplaySha256!=HavenCloveNotifyClock.ReplaySha256)return parts;
+  var parts=new List<Part>();if(!Enabled||!AbilityViewmodels.FxEnabled||frame.Pov==PovKind.None||frame.PovCharacterGuid<=0)return parts;
   var vfx=NativeVfx.LoadBundled();if(vfx.System(CloveBoop) is not { } system)return parts;
   // A future native viewmodel descriptor may own this exact notify. Do not emit a
   // second copy alongside it. A preload field alone never passes this guard.
