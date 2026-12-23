@@ -90,9 +90,9 @@ def build(export, match_path, out, root, memory_limit=LIMIT):
     need(manifest['schema_version'] in (8, 9) and manifest['parse_status'].lower() == 'completed', 'complete schema 8 or 9 export required')
     need(match['schema'] == 'mvm-match-data-1' and match['source_replay_sha256'] == replay_sha and match['duration_ms'] == duration, 'match/export identity mismatch')
     players = match['players']
-    need(len(players) == 10 and [p['index'] for p in players] == list(range(10)), '10 indexed match players required')
+    need(1 <= len(players) <= 10 and [p['index'] for p in players] == list(range(len(players))), '1 to 10 indexed match players required')
     roster = [p['character_guid'] for p in players]
-    need(len(set(roster)) == 10 and all(type(g) is int and 0 < g < 2**31 for g in roster), 'unique int32 match GUIDs required')
+    need(len(set(roster)) == len(players) and all(type(g) is int and 0 < g < 2**31 for g in roster), 'unique int32 match GUIDs required')
     generations = {p['character_guid']: p.get('actor_generations') or [
         {'character_guid': p['character_guid'], 'start_ms': 0, 'end_ms': duration}] for p in players}
     native_guids = set()

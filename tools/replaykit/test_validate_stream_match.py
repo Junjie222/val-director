@@ -76,6 +76,19 @@ class SourceLifecycleValidationTests(unittest.TestCase):
     def test_complete_existing_fixture_still_validates(self):
         self.assertEqual(self.run_validator()['status'],'passed')
 
+    def test_smaller_rosters_validate_and_a_wrong_player_count_does_not(self):
+        for options in (dict(players=1),dict(players=3),dict(players=9,death_case='rpc'),dict(idle=(3,),death_case='rpc')):
+            with self.subTest(**options):
+                self.fixture=fixtures.PhaseControllerTests();self.fixture.setUp();self.addCleanup(self.fixture.doCleanups)
+                self.fixture.build(**options);self.root=self.fixture.base/'match'
+                self.assertEqual(self.run_validator()['status'],'passed')
+        data=self.read('match-data.json');data['counts']['players']=10
+        self.write('match-data.json',data);self.repin()
+        with self.assertRaisesRegex(ValueError,'indexed roster'):self.run_validator()
+        data['counts']['players']=8;data['players'].pop()
+        self.write('match-data.json',data);self.repin()
+        with self.assertRaisesRegex(ValueError,'binary header'):self.run_validator()
+
     def test_actual_builder_terminal_partial_product_independently_validates(self):
         fixture=fixtures.PhaseControllerTests();fixture.setUp();self.addCleanup(fixture.doCleanups)
         fixture.build(phase_case='final_buy',lifecycle_case='terminal')

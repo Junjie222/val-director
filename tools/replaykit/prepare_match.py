@@ -126,6 +126,47 @@ def verify_source(request):
     need((before.st_size, before.st_mtime_ns) == (after.st_size, after.st_mtime_ns), 'source changed while hashing')
 
 
+# Versions whose real replays went through this whole preparation. Any other version may run too and is marked as not tested.
+TESTED_VERSIONS = frozenset('++Ares-Core+release-' + version for version in ('12.08', '12.10', '12.11', '13.00', '13.01', '13.08', '13.09'))
+NOT_TESTED = 'Not tested with this game version.'
+
+
+class VersionRefused(ValueError):
+    """No known way to read this replay version. The text is for the user."""
+
+
+def about_version(error):
+    """A trial read that stops for one of these reasons says nothing about the replay version."""
+    return not (getattr(error, 'for_user', False) or
+                re.match('waiting_for_resources|source changed', str(error)) or re.search('budget exceeded|limit', str(error)))
+
+
+def version_numbers(build):
+    match = re.fullmatch(r'\+\+Ares-Core\+release-(\d{1,3})\.(\d{1,3})', build or '')
+    return (int(match.group(1)), int(match.group(2))) if match else None
+
+
+def version_refusal(metadata):
+    build = metadata.get('replay_build') or ''
+    name = build.rsplit('release-', 1)[-1] if 'release-' in build and len(build) <= 64 else ''
+    version, newest = version_numbers(build), version_numbers(metadata.get('newest_version'))
+    if version and newest and version > newest:
+        return VersionRefused('This replay is from VALORANT ' + name + ', which is newer than this Valorant Director can read. Get a newer Valorant Director, then choose Retry.')
+    if name:
+        return VersionRefused('This Valorant Director cannot read replays from VALORANT ' + name + '. Choose a replay from another game version.')
+    return VersionRefused('This file does not name a VALORANT version that Valorant Director can read. Choose another replay.')
+
+
+def stand_in_version(metadata, outcome):
+    """The registered version whose transform read this replay, or None when the replay's own version is known."""
+    used = (outcome.get('detail') or {}).get('stand_in_version')
+    if metadata.get('full_parse_support_status') == 'Supported':
+        need(used is None, 'a known replay version used a stand-in')
+    else:
+        need(isinstance(used, str) and used in metadata.get('untested_candidates', []), 'replay version is not supported')
+    return used
+
+
 def verify_export(export, request):
     outcome, manifest = load(export / 'run-result.json'), load(export / 'manifest.json')
     need(outcome.get('status') == 'completed', 'decoder process did not complete')
@@ -243,8 +284,8 @@ def verify_prepared(directory, request, recipe):
     metadata = load(directory/'metadata/metadata.json')
     need(metadata.get('source_sha256') == request['source_sha256'] and
          metadata.get('source_size_bytes') == request['source_bytes'] and
-         metadata.get('full_parse_support_status') == 'Supported' and
          metadata.get('replay_build') == exported.get('replay_build'), 'prepared match header identity mismatch')
+    stand_in_version(metadata, load(directory/'export/run-result.json'))
     map_identity(metadata)
     verify_desktop_sizes(directory/'match', directory/'weapon/weapon-state-data.json')
     validation = load(directory/'validation.json')
@@ -259,8 +300,8 @@ def verify_prepared(directory, request, recipe):
          match.get('replay_build') == exported['replay_build'] and
          match.get('duration_ms') == exported.get('duration_ms') and
          match.get('parser_schema_version') == exported['schema_version'] and
-         match.get('parser_version') == exported['parser_version'] and len(match.get('players', [])) == 10 and
-         match.get('counts', {}).get('track_samples', 0) >= 20, 'prepared match source/roster mismatch')
+         match.get('parser_version') == exported['parser_version'] and 1 <= len(match.get('players', [])) <= 10 and
+         match.get('counts', {}).get('track_samples', 0) >= 2*len(match['players']), 'prepared match source/roster mismatch')
     need(receipt['agent_codes'] == sorted({p['agent_codename'] for p in match['players']}),
          'prepared match roster mismatch')
     expected = {pin['path']: pin['sha256'] for pin in recipe['files']}
@@ -486,15 +527,40 @@ def build_checkpoint(runner, prepared, root, bundle, decoder, python, request, r
     runner.run('metadata', [decoder, 'metadata', request['source_file'], work/'metadata', 'default'], memory=decode_memory(size))
     metadata=load(work/'metadata/metadata.json')
     need(metadata['source_sha256']==request['source_sha256'] and metadata['source_size_bytes']==request['source_bytes'],'metadata source identity mismatch')
+    candidates = [None]
     if metadata.get('full_parse_support_status')!='Supported':
-        result.update(status='unsupported_version',unsupported_reason=metadata.get('full_parse_unsupported_reason'))
-        runner.callback('unsupported_version',metadata.get('full_parse_unsupported_reason') or 'Installed decoder does not support this replay version')
-        return None
+        candidates = metadata.get('untested_candidates') or []
+        result.update(unsupported_reason=metadata.get('full_parse_unsupported_reason'))
+        if not candidates:
+            raise version_refusal(metadata)
     package, code = map_identity(metadata)
     result.update(map_codename=code, map_package=package, replay_build=metadata['replay_build'])
-    runner.run('decode',[decoder,'export',request['source_file'],work/'export','default'],
-               timeout=decode_seconds(size),memory=decode_memory(size))
-    exported = verify_export(work/'export', request)
+    for candidate in candidates:
+        try:
+            runner.run('decode',[decoder,'export',request['source_file'],work/'export','default',*(['as='+candidate] if candidate else [])],
+                       timeout=decode_seconds(size),memory=decode_memory(size))
+            exported = verify_export(work/'export', request)
+            break
+        except ValueError as error:
+            # A wrong payload transform stops on the first field it cannot read. Resource and time stops are not an answer about the version.
+            if candidate is None or not about_version(error):
+                raise
+            if (work/'export').exists():
+                shutil.rmtree(work/'export')
+    else:
+        raise version_refusal(metadata)
+    stand_in_version(metadata, load(work/'export/run-result.json'))
+    try:
+        return build_products(runner, script, prepared, root, metadata, exported, request, recipe, result)
+    except ValueError as error:
+        # The other layers check the match itself. If one refuses a trial read, the version is the reason.
+        if candidates == [None] or not about_version(error):
+            raise
+        raise version_refusal(metadata) from error
+
+
+def build_products(runner, script, prepared, root, metadata, exported, request, recipe, result):
+    work = runner.work
     need(exported['replay_build'] == metadata['replay_build'], 'decoder replay build differs from header')
     verify_source(request)
     result.update(parser_completed=True,parser_diagnostics=0)

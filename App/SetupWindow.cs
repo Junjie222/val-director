@@ -10,7 +10,7 @@ namespace ValorantMvm;
 sealed class SetupWindow : Window
 {
  readonly StackPanel rows=new();readonly TextBlock status=Note("Checking available features…");readonly ReadinessSession session;
- readonly PhotographicSettings settings=new();readonly Button copyDiagnostics;string diagnostics="";bool closing,allowClose;
+ readonly PhotographicSettings settings=new();readonly Button copyDiagnostics,locateBlender;string diagnostics="";bool closing,allowClose;
  internal SetupWindow(Window owner)
  {
   Owner=owner;Title="Setup";Width=620;MinWidth=580;MinHeight=340;MaxHeight=640;SizeToContent=SizeToContent.Height;WindowStartupLocation=WindowStartupLocation.CenterOwner;
@@ -21,10 +21,12 @@ sealed class SetupWindow : Window
   status.Margin=new Thickness(0,0,0,12);Grid.SetRow(status,1);page.Children.Add(status);
   var features=new ScrollViewer{Content=rows,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};Grid.SetRow(features,2);page.Children.Add(features);
   var buttons=new DockPanel{LastChildFill=false};var close=Push("Close",Close);close.Margin=new Thickness(0);DockPanel.SetDock(close,Dock.Right);buttons.Children.Add(close);
-  var actions=new StackPanel{Orientation=Orientation.Horizontal};actions.Children.Add(Push("Recheck",async()=>await RecheckAsync()));actions.Children.Add(Push("Locate Blender",ChooseBlender));copyDiagnostics=Push("Copy diagnostics",CopyDiagnostics);copyDiagnostics.IsEnabled=false;actions.Children.Add(copyDiagnostics);buttons.Children.Add(actions);
+  var actions=new StackPanel{Orientation=Orientation.Horizontal};actions.Children.Add(Push("Recheck",async()=>await RecheckAsync()));locateBlender=Push("Locate Blender",ChooseBlender);actions.Children.Add(locateBlender);copyDiagnostics=Push("Copy diagnostics",CopyDiagnostics);copyDiagnostics.IsEnabled=false;actions.Children.Add(copyDiagnostics);buttons.Children.Add(actions);
   var footer=new Border{BorderBrush=LineHiB,BorderThickness=new Thickness(0,1,0,0),Padding=new Thickness(0,16,0,0),Margin=new Thickness(0,16,0,0),Child=buttons};Grid.SetRow(footer,3);page.Children.Add(footer);Content=page;
-  session=new(ReleaseReadiness.Default().SnapshotAsync);Loaded+=async(_,_)=>await RecheckAsync();Closing+=OnClosing;
+  session=new(ReleaseReadiness.Default().SnapshotAsync);Loaded+=(_,_)=>Checking=RecheckAsync();Closing+=OnClosing;
  }
+ // For --check-start: the first check and what it showed.
+ internal Task? Checking {get;private set;}internal ReadinessSnapshot? Shown {get;private set;}
  async Task RecheckAsync()
  {
   if(closing)return;status.Text="Checking available features…";status.Visibility=Visibility.Visible;
@@ -33,7 +35,9 @@ sealed class SetupWindow : Window
  }
  void ShowSnapshot(ReadinessSnapshot snapshot)
  {
-  status.Visibility=Visibility.Collapsed;rows.Children.Clear();diagnostics=string.Join(Environment.NewLine+Environment.NewLine,snapshot.Items.Select(item=>$"{item.Feature}: {item.State}\n{item.Explanation}\n{item.Diagnostics}".TrimEnd()));copyDiagnostics.IsEnabled=true;
+  Shown=snapshot;status.Visibility=Visibility.Collapsed;rows.Children.Clear();diagnostics=string.Join(Environment.NewLine+Environment.NewLine,snapshot.Items.Select(item=>$"{item.Feature}: {item.State}\n{item.Explanation}\n{item.Diagnostics}".TrimEnd()));copyDiagnostics.IsEnabled=true;
+  // Without the material pack Blender has no use here.
+  locateBlender.Visibility=snapshot.Items.Any(i=>i is {Feature:"Photographic GPU stills",State:ReadinessState.Missing,NextAction:ReadinessAction.Instructions})?Visibility.Collapsed:Visibility.Visible;
   foreach(var item in snapshot.Items)
   {
    var row=new Grid{Margin=new Thickness(0,4,0,4)};row.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});row.ColumnDefinitions.Add(new(){Width=new GridLength(95)});row.ColumnDefinitions.Add(new(){Width=new GridLength(114)});row.RowDefinitions.Add(new(){Height=GridLength.Auto,MinHeight=34});row.RowDefinitions.Add(new(){Height=GridLength.Auto});
@@ -50,6 +54,7 @@ sealed class SetupWindow : Window
   {Feature:"Preparation workspace"}=>"Working folder is unavailable.",
   {Feature:"Map preparation",NextAction:ReadinessAction.PrepareMap}=>"VALORANT was not found. Choose its folder in Prepare map.",
   {Feature:"Map preparation",State:ReadinessState.Missing}=>"Map tools are not installed.",
+  {Feature:"Map preparation",State:ReadinessState.Error,NextAction:ReadinessAction.Instructions}=>"The map tools are not complete. Unzip the download again.",
   {NextAction:ReadinessAction.ChooseFfmpeg}=>"Needs ffmpeg. MP4 (H.264) works without it.",
   {Feature:"Photographic GPU stills",NextAction:ReadinessAction.ChooseBlender}=>"Blender was not found.",
   {Feature:"Photographic GPU stills",State:ReadinessState.Unsupported}=>"No supported Cycles GPU was found.",

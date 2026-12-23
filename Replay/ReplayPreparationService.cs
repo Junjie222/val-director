@@ -37,6 +37,7 @@ sealed class ReplayPreparationService : IDisposable
   internal string[] Logs = [];
   internal string? DetailsDirectory;
   internal bool MatchPrepared;
+  internal string? ErrorDetail;
   internal bool RestartAfterSourceChange;
   internal bool Installed;
   internal DateTime RetryAfter;
@@ -83,7 +84,7 @@ sealed class ReplayPreparationService : IDisposable
  internal ReplayPreparationSnapshot Snapshot { get { lock (sync) return CreateSnapshot(); } }
  ReplayPreparationSnapshot CreateSnapshot() => new(observations.OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase).Select(x =>
   x.Value.Key is { } key && entries.TryGetValue(key, out var entry)
-   ? new ReplayPreparationItem(x.Key, entry.Sha, entry.State, entry.Stage, entry.Message, entry.Manifest, entry.Unavailable, entry.Logs, entry.DetailsDirectory, entry.MatchPrepared)
+   ? new ReplayPreparationItem(x.Key, entry.Sha, entry.State, entry.Stage, entry.Message, entry.Manifest, entry.Unavailable, entry.Logs, entry.DetailsDirectory, entry.MatchPrepared, entry.ErrorDetail)
    : new ReplayPreparationItem(x.Key, null, ReplayPreparationState.WaitingForFile, "stability", x.Value.Message)).ToArray(), status);
  internal void Start()
  {
@@ -408,6 +409,7 @@ sealed class ReplayPreparationService : IDisposable
   };
   entry.Logs = result.LogPaths.Take(64).ToArray();
   entry.MatchPrepared = result.MatchPrepared || result.Status == "ready";
+  entry.ErrorDetail = string.IsNullOrWhiteSpace(result.ErrorDetail) ? null : Limit(result.ErrorDetail);
  }
  static Stamp ReadStamp(string path) { var info = new FileInfo(path); return new(info.Length, info.LastWriteTimeUtc.Ticks, info.CreationTimeUtc.Ticks); }
  static Stamp? TryReadStamp(string path)

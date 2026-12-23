@@ -1,0 +1,112 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Windows;
+
+namespace ValorantMvm;
+
+// CPU only, synthetic matches in a temporary folder: 1 to 10 players, uneven or unknown teams, a flat map, named stand-in agents and an
+// unknown gun. No replay, game data, window or installed preview is read.
+static class ReplayRosterVerification
+{
+ const long Duration=20000;
+ static string Sha(byte[] bytes)=>Convert.ToHexStringLower(SHA256.HashData(bytes));
+ static JsonArray Pair(long a,long b)=>new(a,b);
+ sealed class Sample:IDisposable
+ {
+  internal readonly string Root=Path.Combine(Path.GetTempPath(),"mvm-roster-"+Guid.NewGuid().ToString("N"));
+  internal readonly JsonObject Match;internal byte[] Tracks;internal JsonObject Manifest=new();
+  internal Sample(string teams,(int Killer,int Victim)[] kills)
+  {
+   Directory.CreateDirectory(Path.Combine(Root,"source-match"));var players=new JsonArray();var count=teams.Length;
+   using var bin=new MemoryStream();using var w=new BinaryWriter(bin);w.Write("MVMTRK1\0"u8);w.Write(1u);w.Write((uint)count);const int samples=2;var block=25*samples+6;
+   for(var i=0;i<count;i++){w.Write(100+i);w.Write(samples);w.Write((long)(16+16*count+i*block));}
+   for(var i=0;i<count;i++)
+   {
+    w.Write(0);w.Write((int)Duration);w.Write(1u);w.Write(2u);foreach(var axis in new[]{i*10000,500,20000}){w.Write(axis);w.Write(axis);}for(var k=0;k<4;k++)w.Write((ushort)0);w.Write((byte)3);w.Write((byte)1);w.Write(new byte[6]);
+    var death=Array.FindIndex(kills,k=>k.Victim==i);var alive=death<0?new JsonArray(Pair(0,Duration)):new JsonArray(Pair(0,KillTime(death)-1));
+    players.Add(new JsonObject{["index"]=i,["character_guid"]=100+i,["player_state_guid"]=200+i,["agent_codename"]=i==0?"Hunter":"Wushu",["agent_name"]=i==0?"Hunter":"Wushu",["agent_name_inferred"]=false,["team"]=teams[i].ToString(),["team_inferred"]=false,
+     ["is_recording_player"]=false,["color_argb"]=4293368917,["label"]="Player #"+i,["track_samples"]=samples,["track_first_ms"]=0,["track_last_ms"]=Duration,["alive"]=alive,["pov_bands"]=new JsonArray(new JsonArray(0,Duration,0)),
+     ["crouch_held_toggles"]=new JsonArray(),["equipment"]=new JsonArray(new JsonArray(0,300+i,"NewRifle","/Game/Equippables/Guns/Rifles/NewRifle/NewRifle","recorded class short name","NewCurrentEquippable")),["shot_times_ms"]=new JsonArray(),["possessing_other_pawn"]=new JsonArray()});
+   }
+   Tracks=bin.ToArray();var events=new JsonArray(Event(0,"RoundStart",-1,-1));
+   for(var i=0;i<kills.Length;i++){events.Add(Event(KillTime(i),"Kill",kills[i].Killer,kills[i].Victim));events.Add(Event(KillTime(i),"Death",kills[i].Victim,kills[i].Killer));}
+   Match=new(){["schema"]="mvm-match-data-1",["source_replay_sha256"]=new string('a',64),["duration_ms"]=Duration,["recording_player_guid"]=null,["eye_offset_cm"]=null,["pov_horizontal_fov"]=null,["supported_segments"]=new JsonArray(),["players"]=players,
+    ["rounds"]=new JsonArray(new JsonObject{["number"]=1,["start_ms"]=0,["end_ms"]=Duration}),["events"]=events,["counts"]=new JsonObject{["track_samples"]=samples*count},
+    ["kills"]=new JsonArray([..kills.Select((k,i)=>(JsonNode)new JsonObject{["time_ms"]=KillTime(i),["killer"]=k.Killer,["victim"]=k.Victim,["weapon"]="Vandal",["headshot"]=false})])};
+   if(teams.All(t=>t=='?'))Match["team_evidence"]=new JsonObject{["status"]="unavailable"};
+  }
+  static long KillTime(int i)=>5000+i*1000;
+  static JsonObject Event(long time,string kind,int player,int other)=>new(){["time_ms"]=time,["kind"]=kind,["player"]=player,["other_player"]=other,["label"]=kind};
+  // The pack as the preparation writes it, with every pin taken from the files on disk.
+  internal ReplayPack Read(Action<JsonObject>? change=null)
+  {
+   var folder=Path.Combine(Root,"source-match");JsonObject File_(string name,byte[] bytes){File.WriteAllBytes(Path.Combine(folder,name),bytes);return new(){["file"]="source-match/"+name,["sha256"]=Sha(bytes)};}
+   var layer=new JsonObject{["match-data.json"]=File_("match-data.json",JsonSerializer.SerializeToUtf8Bytes(Match)),["player-tracks.bin"]=File_("player-tracks.bin",Tracks),
+    ["gunfire.json"]=File_("gunfire.json",JsonSerializer.SerializeToUtf8Bytes(new{schema="mvm-gunfire-1",source_replay_sha256=new string('a',64),count=0,events=Array.Empty<int>()}))};
+   layer["manifest.json"]=File_("manifest.json",JsonSerializer.SerializeToUtf8Bytes(new{outputs=new[]{"match-data.json","player-tracks.bin","gunfire.json"}.ToDictionary(n=>n,n=>new{sha256=(string)layer[n]!["sha256"]!})}));
+   var n=Match["players"]!.AsArray().Count;var kills=Match["kills"]!.AsArray();
+   Manifest=new(){["schema"]="mvm-replay-pack-1",["id"]="synthetic",["build"]="++Ares-Core+release-99.01",["replay_sha256"]=new string('a',64),["replay_bytes"]=1,["duration_ms"]=Duration,["map"]=new JsonObject{["codename"]="Jam",["name"]="Jam",["package"]="/Game/Maps/Jam/Jam"},
+    ["replay"]=new JsonObject{["file"]="replay.vrf",["sha256"]=new string('a',64)},["layers"]=new JsonObject{["match"]=layer},["recording_player"]=new JsonObject{["character_guid"]=null},["conventions"]=new JsonObject{["eye_offset_cm"]=64,["pov_horizontal_fov"]=103},
+    ["counts"]=new JsonObject{["players"]=n,["rounds"]=1,["kills"]=kills.Count,["self_kills"]=0,["track_samples"]=2*n,["weapon_windows"]=0,["shots"]=0,["impacts"]=0,["events"]=new JsonObject{["Kill"]=kills.Count,["Death"]=kills.Count,["RoundStart"]=1}}};
+   change?.Invoke(Manifest);return ReplayPacks.ReadReplayBytes(Path.Combine(Root,"replay-manifest.json"),JsonSerializer.SerializeToUtf8Bytes(Manifest));
+  }
+  internal MatchData Load(){var pack=Read();return MatchData.Load(pack.MatchDirectory,pack);}
+  internal JsonObject FlatMap(string codename="Jam",bool placeholder=true)
+  {
+   var folder=Path.Combine(Root,"flat-map");Directory.CreateDirectory(folder);var scene=Encoding.ASCII.GetBytes("synthetic scene");File.WriteAllBytes(Path.Combine(folder,"flat-map.glb"),scene);
+   var bytes=JsonSerializer.SerializeToUtf8Bytes(new{schema="mvm-map-pack-1",codename,name=codename,placeholder,note="synthetic",scene=new{file="flat-map.glb",sha256=Sha(scene),leaves=1},layers=new{}});
+   File.WriteAllBytes(Path.Combine(folder,"flat-map.json"),bytes);return new(){["file"]="flat-map/flat-map.json",["sha256"]=Sha(bytes)};
+  }
+  public void Dispose()=>Directory.Delete(Root,true);
+ }
+ public static IReadOnlyList<string> Run()
+ {
+  var checks=new List<string>();
+  void Require(bool ok,string name){if(!ok)throw new InvalidOperationException(name);checks.Add(name);}
+  void Refused(Action action,string name){try{action();}catch(Exception e)when(e is InvalidDataException or InvalidOperationException or KeyNotFoundException){checks.Add(name);return;}throw new InvalidOperationException("Accepted: "+name);}
+  using(var three=new Sample("AAB",[(0,2),(2,1)]))
+  {
+   var match=three.Load();var strip=new PlayersStrip();var seq=new SequencerTimeline();
+   Require(match.Players.Count==3&&match.TrackSamples==6&&match.SameTeam(0,1)==true&&match.SameTeam(0,2)==false&&match.RecordingPlayer==-1,"A 2 v 1 match loads with its recorded teams");
+   Require(match.Sample(2,0)is{Alive:true}&&!match.IsAlive(2,5000)&&match.IsAlive(0,Duration),"Every player of a small match has their own track and life");
+   TimelineFeed.Show(match,seq,strip,1,true);strip.Measure(new Size(900,60));strip.Arrange(new Rect(0,0,900,60));seq.Measure(new Size(900,240));seq.Arrange(new Rect(0,0,900,240));
+   var chips=Enumerable.Range(0,4).Select(i=>strip.ChipRectForChecks(i)).ToArray();
+   Require(chips.Take(3).All(c=>c is{Width:>0})&&chips[3]is null&&strip.Selected==1,"The player strip draws one chip per player");
+   var seen=new HashSet<int>();for(var i=0;i<3;i++){strip.Cycle(1);seen.Add(strip.Selected);}Require(seen.SetEquals([0,1,2]),"Next player visits every player of uneven teams once");
+   Require(TimelineFeed.Markers(match).Length>=2&&TimelineFeed.Players(match).Select(p=>(p.Kills,p.Deaths)).SequenceEqual([(1,0),(0,1),(1,1)]),"The timeline carries both kills and each player's count");
+   Require(match.EquipmentAt(0,10)=="NewRifle"&&GeneralPovWeapon.EquipmentCode("NewRifle")=="AK"&&GeneralPovWeapon.EquipmentCode("SomethingElse")is null,"An unknown rifle keeps its recorded name and is drawn as the default rifle");
+   GeneralPovWeapon.RegisterGun("AbilityGun","/Game/Characters/Deadeye/S0/AbilityGun");GeneralPovWeapon.RegisterGun("Vandal","/Game/Equippables/Guns/Sidearms/X/X");
+   Require(GeneralPovWeapon.EquipmentCode("AbilityGun")is null&&GeneralPovWeapon.EquipmentCode("Vandal")=="AK","Ability weapons and known guns are never replaced");
+  }
+  using(var one=new Sample("?",[])){var match=one.Load();var strip=new PlayersStrip();TimelineFeed.Show(match,new SequencerTimeline(),strip,0);strip.Cycle(1);Require(match.Players.Count==1&&strip.Selected==0&&!MatchTeams.Known(match.Players[0].Team),"A custom game with one player and no teams loads");}
+  using(var nine=new Sample("AAAABBBBB",[(0,4)]))Require(nine.Load().Players.Count==9,"A match one player left loads as 4 v 5");
+  using(var ten=new Sample("AAAAABBBBB",[(0,5)]))Require(ten.Load().Players.Count==10,"A full match loads");
+  using(var eleven=new Sample("AAAAABBBBBB",[]))Refused(()=>eleven.Load(),"Eleven players are refused");
+  using(var none=new Sample("",[]))Refused(()=>none.Load(),"A match without players is refused");
+  using(var friendly=new Sample("AAB",[(0,1)]))Refused(()=>friendly.Load(),"A kill inside a known team is refused");
+  using(var mixed=new Sample("A?B",[]))Refused(()=>mixed.Load(),"Half-known teams are refused");
+  using(var wrong=new Sample("AB",[(0,1)]))
+  {
+   wrong.Match["kills"]![0]!["killer"]=2;wrong.Match["events"]![1]!["player"]=2;Refused(()=>wrong.Load(),"A kill by a player outside the roster is refused");
+  }
+  using(var header=new Sample("AB",[])){header.Tracks[12]=3;Refused(()=>header.Load(),"A track file for another number of players is refused");}
+  using(var flat=new Sample("AB",[]))
+  {
+   JsonObject Receipt(JsonObject? map,params string[] agents)=>new(){["schema"]="mvm-replay-preparation-receipt-1",["map_inventory"]=null,["version_tested"]=false,["stand_ins"]=new JsonObject{["map"]=map,["agents"]=new JsonArray([..agents.Select(a=>(JsonNode)a)])}};
+   var pack=flat.Read(m=>m["preparation"]=Receipt(flat.FlatMap(),"Phoenix","NewAgent"));
+   Require(pack is{MapName:"Lotus",MapPin:null,VersionTested:false,StandIns:{FlatMap:{Flat:true,Placeholder:true,Name:"Lotus"},Agents.Count:2}},"A match prepared without its map reads its own flat map and the missing agents");
+   var note=StudioLauncher.StandInNote(pack,pack.StandIns!.FlatMap!)!;
+   Require(note.Contains("Not tested with this game version.",StringComparison.Ordinal)&&note.Contains("Lotus is not prepared on this PC",StringComparison.Ordinal)&&note.Contains("Prepare map",StringComparison.Ordinal)&&note.Contains("NewAgent",StringComparison.Ordinal),"The card says what stands in and what to do");
+   Refused(()=>flat.Read(m=>m["preparation"]=Receipt(null,"Phoenix")),"A receipt without a map and without a flat map is refused");
+   Refused(()=>flat.Read(m=>m["preparation"]=Receipt(flat.FlatMap("Triad"))),"A flat map of another map is refused");
+   Refused(()=>flat.Read(m=>m["preparation"]=Receipt(flat.FlatMap(placeholder:false))),"A flat map that claims to be the real map is refused");
+   Refused(()=>flat.Read(m=>{var map=flat.FlatMap();map["sha256"]=new string('0',64);m["preparation"]=Receipt(map);}),"A changed flat map is refused");
+   Refused(()=>flat.Read(m=>{var map=flat.FlatMap();map["file"]="../flat-map.json";m["preparation"]=Receipt(map);}),"A flat map outside its pack is refused");
+   Refused(()=>flat.Read(m=>m["preparation"]=Receipt(flat.FlatMap(),"../x")),"A malformed agent name is refused");
+   Require(StudioLauncher.StandInNote(ReplayPacks.Pearl,ReplayPacks.Pitt)is null,"A fully prepared match has no note");
+  }
+  return checks;
+ }
+}

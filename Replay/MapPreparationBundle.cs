@@ -33,7 +33,8 @@ sealed class MapPreparationBundle : IDisposable
  internal Dictionary<string, string> Environment { get; } = new(StringComparer.Ordinal);
 
  // Checks the tools beside the app against their own file list. Reads nothing from the game.
- internal static async Task<MapPreparationBundle> OpenToolsAsync(string appRoot, CancellationToken token)
+ // Reading every byte takes over half a minute from a hard disk. Setup passes contents: false and compares sizes only; a run always reads everything.
+ internal static async Task<MapPreparationBundle> OpenToolsAsync(string appRoot, CancellationToken token, bool contents = true)
  {
   MapPreparationFiles.LocalPath(appRoot);
   var bundle = new MapPreparationBundle { Root = MapPreparationFiles.Inside(appRoot, "map-tools") };
@@ -52,6 +53,12 @@ sealed class MapPreparationBundle : IDisposable
    {
     var path = MapPreparationFiles.Relative(bundle.Root, pin.GetProperty("path").GetString() ?? "");
     if (!bundle.pinned.Add(path) || path.Equals(manifestPath, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Map-tools file pin is duplicated or self-referential.");
+    if (!contents)
+    {
+     var file = new FileInfo(path);
+     if (!file.Exists || file.Length != pin.GetProperty("bytes").GetInt64()) throw new InvalidDataException("Map-tools file is missing or has another size: " + Path.GetFileName(path));
+     continue;
+    }
     var lease = bundle.Lock(path);
     var digest = await SHA256.HashDataAsync(lease, token).ConfigureAwait(false);
     if (lease.Length != pin.GetProperty("bytes").GetInt64() || !MapPreparationFiles.SameSha(Convert.ToHexStringLower(digest), pin.GetProperty("sha256").GetString()))

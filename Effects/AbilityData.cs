@@ -51,7 +51,7 @@ internal sealed class AbilityData
   Need((builtIn?objects.Length==518:objects.Length==layer.Count("objects"))&&objects.Select(x=>x.ActorGuid).Distinct().Count()==objects.Length,"actor identities");
   Need(objects.All(x=>x.StartMs>=0&&x.StartMs<x.EndMsExclusive&&x.EndMsExclusive<=duration+1&&double.IsFinite(x.LocationCm.X)&&double.IsFinite(x.LocationCm.Y)&&double.IsFinite(x.LocationCm.Z)),"actor bounds");
   Need(builtIn?objects.Count(x=>x.Kind=="iso_orb")==5&&objects.Count(x=>x.Kind=="iso_shield")==8&&objects.Count(x=>x.Kind=="iso_arena")==2:objects.GroupBy(x=>x.Kind).All(g=>layer.Counts.TryGetProperty("kinds",out var k)&&k.TryGetProperty(g.Key,out var n)&&n.GetInt32()==g.Count()),"source object kind counts");
-  Need((builtIn?equipment.Length==219:equipment.Length==layer.Count("equipment"))&&equipment.All(x=>x.Player is >=0 and <10&&x.StartMs>=0&&x.StartMs<x.EndMsExclusive&&x.EndMsExclusive<=duration+1),"equipment bounds");
+  Need((builtIn?equipment.Length==219:equipment.Length==layer.Count("equipment"))&&equipment.All(x=>x.Player>=0&&x.Player<(builtIn?10:pack.Counts.Players)&&x.StartMs>=0&&x.StartMs<x.EndMsExclusive&&x.EndMsExclusive<=duration+1),"equipment bounds");
   Need((builtIn?realms.Length==2:realms.Length==layer.Count("realms"))&&realms.All(x=>x.StartMs<=x.EndMsInclusive&&x.RecordedSamples>0&&objects.Any(o=>o.ActorGuid==x.ArenaGuid&&o.Kind=="iso_arena")),"realm identity");
   return new(objects,equipment,realms,duration,pack);
  }

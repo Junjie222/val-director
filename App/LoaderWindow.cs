@@ -459,7 +459,7 @@ sealed partial class LoaderWindow : Window
   var movie=Heading("Director",76);movie.Margin=new(0,18,0,0);stack.Children.Add(Rise(movie,80,18));
   var about=Txt("Frame cinematic camera paths over your own replays. Everything stays on this PC.",14,MutedB,null,262,true);about.Margin=new(0,26,0,0);stack.Children.Add(Rise(about,180,10));
   var actions=new StackPanel{Margin=new(0,40,0,0),Width=264,HorizontalAlignment=HorizontalAlignment.Left};
-  var create=Primary("New project","new-project","Ctrl+N");create.Click+=()=>ShowNewProject(null);create.IsEnabled=demos.Any(d=>d.Supported);createButton=create;
+  var create=Primary("New project","new-project","Ctrl+N");create.Click+=()=>ShowNewProject(null);create.IsEnabled=demos.Any(d=>d.Supported);createButton=create;create.ToolTip="Needs a demo that is ready";ToolTipService.SetShowOnDisabled(create,true);
   var play=Secondary("Play yourself","\uE7FC","play-yourself","Ctrl+P");play.Click+=()=>ShowPlay();play.Margin=new(0,10,0,0);
   var open=Secondary("Open project","\uE8E5","open-project","Ctrl+O");open.Click+=()=>OpenProject(null);open.Margin=new(0,10,0,0);
   var browse=Secondary("Browse demo","\uE8B7","browse-demo");browse.Click+=BrowseDemo;browse.Margin=new(0,10,0,0);
@@ -556,6 +556,11 @@ sealed partial class LoaderWindow : Window
   {
    var links=new List<Pressable>();
    if(issue.Id=="ffmpeg"){var locate=Link("Locate ffmpeg",null,"startup-ffmpeg-locate");locate.Click+=async()=>{if(await FfmpegLocator.AskAsync(this) is not { } answer||closed)return;if(answer.Found){StartupChecks.Settle("ffmpeg");if(noticeHost is { } host)NoticesLoading=FillNoticesAsync(host,false);}else ShowError(answer.Text);};links.Add(locate);}
+   if(issue.Id=="card"&&Environment.ProcessPath is { } exe)
+   {
+    var prefer=Link("Use the faster card",null,"startup-card-prefer");
+    prefer.Click+=()=>{try{PcChecks.PreferFastCard(exe);StartupChecks.Settle("card");if(noticeHost is { } host)NoticesLoading=FillNoticesAsync(host,false);}catch(Exception error)when(error is IOException or UnauthorizedAccessException or System.Security.SecurityException){ShowError("Windows did not save the choice. "+error.Message);}};links.Add(prefer);
+   }
    var card=Notice(issue.Id,issue.Title,issue.Text,issue.Blocking?Danger:0xE0A84F,issue.Blocking?"":"",links);stack.Children.Add(animate?Rise(card,delay,8):card);delay+=50;
   }
   target.Child=stack.Children.Count==0?null:stack;
@@ -616,7 +621,7 @@ sealed partial class LoaderWindow : Window
   for(var i=0;i<recents.Count;i++){var card=RecentCard(recents[i],i);grid.Children.Add(animate?Rise(card,170+i*55):card);}
   recentHost.Child=grid;
  }
- FrameworkElement EmptyRecents()=>Empty("\uE8B2","No projects yet","Create a project from a demo below. Projects are saved as .mvmcine files in Documents\\VALORANT Movie Maker\\Projects.");
+ FrameworkElement EmptyRecents()=>Empty("\uE8B2","No projects yet","A project starts from a demo below. The map it was played on has to be prepared first. Projects are saved in Documents\\VALORANT Movie Maker\\Projects.");
  string DemoTitle(string path)=>demos.FirstOrDefault(d=>Same(d.Path,path))?.Title??(string.IsNullOrEmpty(path)?"Unknown demo":Path.GetFileName(path));
  static string Ago(DateTimeOffset time)
  {
@@ -677,6 +682,20 @@ sealed partial class LoaderWindow : Window
   var store=LoaderLaunch.Store;var forget=Task.Run(()=>{try{store.Forget(recent.Path);}catch(Exception error)when(error is IOException or UnauthorizedAccessException){}});
   card.IsHitTestVisible=false;Motion.Run(card,OpacityProperty,0,220,Motion.In,0,null,async()=>{await forget;if(recentHost is { } host)await LoadRecentsAsync(host,false);});
  }
+ // What a replay still needs, in the words a player knows: the preparation names maps by their folder in the game files.
+ internal static (string? Text,(string Name,string Package)? Map) Needs(DemoInfo demo)
+ {
+  if(demo.PreparationState is not (ReplayPreparationState.NeedsMapAssets or ReplayPreparationState.NeedsAgentAssets))return(null,null);
+  if(demo.PreparationState==ReplayPreparationState.NeedsAgentAssets)
+  {
+   var codes=(demo.UnsupportedReason??"").Split(':')[^1].Split(',',StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries);
+   var names=codes.Select(AgentDisplayNames.Name);
+   return("The match is read. The models of these agents are not on this PC yet: "+string.Join(", ",names)+". Prepare map makes all agents and guns in one run.",(MapPreparationPlan.CharactersName,MapPreparationPlan.Characters));
+  }
+  var words=(demo.UnsupportedReason??"").Split([' ','.',',',';',':'],StringSplitOptions.RemoveEmptyEntries);
+  foreach(var map in MapPreparationPlan.Maps)if(words.Contains(map.Package[(map.Package.LastIndexOf('/')+1)..],StringComparer.OrdinalIgnoreCase))return($"The match is read. It was played on {map.Name}, which has to be prepared once from your game.",map);
+  return("The match is read. Its map has to be prepared once from your game.",null);
+ }
  Pressable DemoCard(DemoInfo demo,int index,string? badgeOverride=null)
  {
   var ok=demo.Supported&&badgeOverride is null;var isSelected=ok&&selected==demo;var bg=Live(Surface);var border=Live(isSelected?Accent:Line,isSelected?(byte)0x70:(byte)0xFF);
@@ -696,7 +715,12 @@ sealed partial class LoaderWindow : Window
   if(!demo.Supported&&badgeOverride is null)
   {
    var why=new DockPanel{Margin=new(0,12,0,0)};var g=Glyph("\uE7BA",12,MutedB);g.Margin=new(0,2,9,0);g.VerticalAlignment=VerticalAlignment.Top;why.Children.Add(g);
-   why.Children.Add(Txt(demo.UnsupportedReason??"This demo cannot be loaded by this build.",12.5,MutedB,null,double.PositiveInfinity,true));middle.Children.Add(why);
+   why.Children.Add(Txt(Needs(demo).Text??demo.UnsupportedReason??"This demo cannot be loaded by this build.",12.5,MutedB,null,double.PositiveInfinity,true));middle.Children.Add(why);
+  }
+  if(ok&&demo.Note is { } note)
+  {
+   var line=new DockPanel{Margin=new(0,12,0,0)};var g=Glyph("\uE946",12,MutedB);g.Margin=new(0,2,9,0);g.VerticalAlignment=VerticalAlignment.Top;line.Children.Add(g);
+   line.Children.Add(Txt(note,12.5,MutedB,null,double.PositiveInfinity,true));middle.Children.Add(line);
   }
   if(ok&&demo.Layers.Count>0)
   {
@@ -710,6 +734,10 @@ sealed partial class LoaderWindow : Window
   right.Children.Add(new Border{BorderBrush=ok?Solid(Accent,0x66):LineHiB,BorderThickness=new(1),CornerRadius=new(2),Padding=new(10,6,10,6),HorizontalAlignment=HorizontalAlignment.Right,Child=badgeText});
   if(demo.PreparationState is { } preparation)
   {
+   if(!ok&&preparation is ReplayPreparationState.NeedsMapAssets or ReplayPreparationState.NeedsAgentAssets)
+   {
+    var prepare=Link("Prepare map","\uE707","prepare-map-"+index);prepare.Margin=new(0,10,0,0);prepare.Click+=()=>{var window=new MapPreparationWindow(this);if(Needs(demo).Map is { } map)window.Select(map);window.ShowDialog();};right.Children.Add(prepare);
+   }
    if(!ok)
    {
    var terminal=preparation is ReplayPreparationState.Failed or ReplayPreparationState.Cancelled or ReplayPreparationState.UnsupportedVersion or ReplayPreparationState.NeedsMapAssets or ReplayPreparationState.NeedsAgentAssets;
@@ -717,6 +745,7 @@ sealed partial class LoaderWindow : Window
    action.Click+=()=>{if(terminal)AutomaticReplayImport.Retry(demo.Path);else AutomaticReplayImport.Cancel(demo.Path);};right.Children.Add(action);
    }
    var details=Link("Copy details",null,"prepare-details-"+index);details.Click+=()=>{try{Clipboard.SetText(AutomaticReplayImport.Details(demo.Path));}catch(System.Runtime.InteropServices.ExternalException){}};right.Children.Add(details);
+   if(ok&&demo.CanPrepareMore){var more=Link("Prepare map","\uE707","prepare-more-"+index);more.Click+=()=>new MapPreparationWindow(this).ShowDialog();right.Children.Add(more);}
   }
   if(ok){var go=Label("New project",10,TextB,0.22);var arrowShift=new TranslateTransform();var arrow=Glyph("\uE72A",10,TextB);arrow.Margin=new(8,0,0,0);arrow.RenderTransform=arrowShift;
    var row=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new(0,34,0,0),Opacity=0.7,Children={go,arrow}};right.Children.Add(row);
@@ -843,7 +872,7 @@ sealed partial class LoaderWindow : Window
  {
   if(demoList is null)return;demoList.Children.Clear();foreach(var key in named.Keys.Where(k=>k.StartsWith("demo-",StringComparison.Ordinal)).ToList())named.Remove(key);
   for(var i=0;i<demos.Count;i++){var card=DemoCard(demos[i],i);demoList.Children.Add(!animate?card:fresh is null?Rise(card,300+i*60):demos[i]==fresh?Rise(card,0):card);}
-  if(demos.Count==0)demoList.Children.Add(Empty("\uE714","No demos yet","Watching VALORANT's Demos folder. You can also use Browse demo to pick a .vrf file."));
+  if(demos.Count==0)demoList.Children.Add(Empty("\uE714","No demos yet","Download a match replay in VALORANT and it appears here by itself. Browse demo opens a .vrf file from another folder."));
   if(demoFolderStatus is not null)demoFolderStatus.Text=discoveryStatus;
   if(demoCount is not null)demoCount.Text=DemoCount();if(createButton is not null)createButton.IsEnabled=demos.Any(d=>d.Supported);
  }

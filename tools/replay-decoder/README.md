@@ -3,8 +3,9 @@
 This is the source-built bounded offline decoder used by the preparation worker.
 It vendors the required parser library projects from
 `michel-giehl/ValorantReplayParser` at commit
-`df428f6ca4ce050589f77ff0cbb545787440f341`, plus the recorded-effect package patch
-in `patches/record-effect-container-packages.patch`. No prebuilt parser DLL
+`df428f6ca4ce050589f77ff0cbb545787440f341`, plus two patches in `patches`:
+`record-effect-container-packages.patch` (recorded effect packages) and
+`stand-in-payload-transform.patch` (the `as=` option below). No prebuilt parser DLL
 folder is needed. The bounded wrapper and JSON stream exporters match the
 maintained preparation decoder; the wrapper's write boundary is now explicit.
 
@@ -35,6 +36,15 @@ $env:MVM_PREPARATION_APP_ROOT = '<owned-output-root>'
 BoundedReplayDecoder.exe metadata '<replay.vrf>' '<owned-output-root>/new-metadata'
 BoundedReplayDecoder.exe export '<replay.vrf>' '<owned-output-root>/new-export'
 ```
+
+A replay version without its own payload transform is refused. `metadata` then
+lists `untested_candidates`: registered versions worth trying, only when the
+replay, network and engine format match. `export <replay> <out> default
+as=<version>` tries one. A wrong transform fails on the first field it cannot
+read, and only a complete read without diagnostics writes a manifest. The run
+result names the version used in `stand_in_version`; callers must mark such a
+match as not tested. `test_versions.py` checks this with edited copies of a
+small 13.01 replay.
 
 Limits follow the size of the replay: 800 MiB plus twice the input for the
 working set, 10 minutes plus 30 seconds per MiB elapsed, and 1 GiB or 24 times

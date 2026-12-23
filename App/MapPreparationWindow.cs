@@ -25,7 +25,7 @@ sealed class MapPreparationWindow : Window
 
  internal MapPreparationWindow(Window owner)
  {
-  Owner = owner; Title = "Prepare map"; Width = 720; Height = 650; MinWidth = 600; MinHeight = 560;
+  Owner = owner; Title = "Prepare map"; Width = 720; Height = Math.Min(760, SystemParameters.WorkArea.Height); MinWidth = 600; MinHeight = 560;
   WindowStartupLocation = WindowStartupLocation.CenterOwner; Background = InkB; Foreground = TextB; FontFamily = Body; FontSize = 13;
   InheritanceBehavior = InheritanceBehavior.SkipToThemeNow; UseLayoutRounding = true; StudioWindow.DarkTitle(this);
   cancel = Push("Close", false, out cancelLabel);
@@ -43,17 +43,25 @@ sealed class MapPreparationWindow : Window
   inputs.Children.Add(presets);
   Row("Map package", package, null, "The map's own path in the game files. The buttons above fill it in."); package.Text = "/Game/Maps/Rook/Rook";
   Row("Name in Director", displayName, null); displayName.Text = "Corrode";
-  status.Margin = new Thickness(0, 18, 0, 8); page.Children.Add(status); page.Children.Add(detail);
+  // What happens and the buttons stay in sight on a small screen; only the choices scroll.
+  var footer = new StackPanel { Margin = new Thickness(28, 0, 28, 28) }; page.Margin = new Thickness(28, 28, 28, 0);
+  status.Margin = new Thickness(0, 18, 0, 8); footer.Children.Add(status); footer.Children.Add(detail);
   if (!toolsInstalled)
+  {
    status.Text = "This copy of Director has no map tools, so it cannot build maps. Maps you already have keep working.";
+   inputs.Visibility = detail.Visibility = prepare.Visibility = copy.Visibility = Visibility.Collapsed; MinHeight = 0; Height = 280;
+  }
   var buttons = new WrapPanel { Margin = new Thickness(0, 18, 0, 0) };
-  buttons.Children.Add(prepare); buttons.Children.Add(cancel); buttons.Children.Add(copy); page.Children.Add(buttons);
+  buttons.Children.Add(prepare); buttons.Children.Add(cancel); buttons.Children.Add(copy); footer.Children.Add(buttons);
   copy.IsEnabled = false; prepare.IsEnabled = toolsInstalled; prepare.Click += async () => await StartAsync();
   cancel.Click += () => { if (cancellation is null) Close(); else { cancellation.Cancel(); status.Text = "Stopping…"; cancel.IsEnabled = false; } };
   copy.Click += () => { try { Clipboard.SetText(details); } catch (System.Runtime.InteropServices.ExternalException) { } };
   Closing += ClosingWindow; Loaded += async (_, _) => await FindGameAsync();
-  Content = new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+  DockPanel.SetDock(footer, Dock.Bottom);
+  Content = new DockPanel { Children = { footer, new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled } } };
  }
+ // The map a replay on Home was played on.
+ internal void Select((string Name, string Package) map) { package.Text = map.Package; displayName.Text = map.Name; }
  // Capture checks only: shows the window off-screen, writes its client area to a new PNG and closes it.
  internal void CaptureTo(string path)
  {

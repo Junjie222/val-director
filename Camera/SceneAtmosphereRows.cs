@@ -36,7 +36,7 @@ sealed partial class SceneEnvironmentPanel
   Props.KeyRow(skyPage,"Light",light,keys.AddSkyLight(light),"To animate from day to night, key the daytime light here, move the playhead, then choose Moon or Night.");
   refresh.Add(s=>light.Selected=s.NightActive&&s.Night>=.5?1:0);
   var times=new Button[AtmosphereModel.Times.Length];for(var i=0;i<times.Length;i++){var k=i;times[i]=Props.Command(AtmosphereModel.Times[i],"SceneTime"+AtmosphereModel.Times[i].Replace(" ",""),()=>ChangeSkyLight(s=>AtmosphereModel.TimeOfDay(s,k)),k switch{0=>"High sun, neutral light",1=>"Low warm sun, glowing horizon, a few clouds",3=>"A dark, moody map under a daytime sky with the sun still up",_=>"Moon light, night sky and stars"});}
-  Props.Buttons(skyPage,"Time of day",times);
+  Props.Buttons(skyPage,"Preset",times);
   Field(skyPage,"Night","SceneNight",0,1,.01,2,"",s=>s.Night,(s,v)=>Custom(s) with{Night=v},0,"From day (0) to night (1): the sky darkens to a night sky with stars, and the bake keeps its lamps while its sky share follows Map bounce","sky.night");
   Field(skyPage,"Fill light","SceneSkyBrightness",0,4,.05,2,"",s=>s.SkyIntensity,(s,v)=>s with{CustomLighting=true,SkyIntensity=v},0,"Sky light reaching shaded areas","sky.fill");
   Field(skyPage,"Stars","SceneStars",0,1,.01,2,"",s=>s.Stars,(s,v)=>s with{Stars=v},0,"Star brightness in the night sky","sky.stars");

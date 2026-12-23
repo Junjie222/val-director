@@ -31,7 +31,7 @@ public sealed class RecordedInspections
    e.GetProperty("nativeGroupActor").GetInt32(),e.GetProperty("nativeGroupObject").GetInt32(),e.GetProperty("sourceId").GetString()!,e.GetProperty("startPacket").GetInt32(),e.GetProperty("stopPacket").GetInt32(),e.GetProperty("playEventLine").GetInt32(),e.GetProperty("stopEventLine").GetInt32())).OrderBy(e=>e.StartMs).ThenBy(e=>e.Player).ThenBy(e=>e.EffectId).ToArray();
   var groups=events.Select(e=>(e.Player,e.WeaponActor,e.StartMs)).Distinct().Count();var classes=events.Select(e=>e.Package).Distinct(StringComparer.Ordinal).Count();
   Need((builtIn?events.Length==398&&groups==300&&classes==25:events.Length==layer.Count("effects")&&groups==layer.Count("start_groups")&&classes==layer.Count("classes"))&&root.GetProperty("effect_count").GetInt32()==events.Length&&root.GetProperty("distinct_start_group_count").GetInt32()==groups&&root.GetProperty("native_class_count").GetInt32()==classes,"counts");
-  Need(events.All(e=>e.Player is >=0 and <10&&e.CharacterGuid>0&&e.WeaponActor>0&&e.StartMs>=0&&e.EndMsExclusive>e.StartMs&&e.EndMsExclusive<=duration&&e.Package.StartsWith("/Game/",StringComparison.Ordinal)&&e.PlayEventLine>0&&e.StopEventLine>e.PlayEventLine),"intervals and provenance");
+  Need(events.All(e=>e.Player>=0&&e.Player<(builtIn?10:pack.Counts.Players)&&e.CharacterGuid>0&&e.WeaponActor>0&&e.StartMs>=0&&e.EndMsExclusive>e.StartMs&&e.EndMsExclusive<=duration&&e.Package.StartsWith("/Game/",StringComparison.Ordinal)&&e.PlayEventLine>0&&e.StopEventLine>e.PlayEventLine),"intervals and provenance");
   Need(events.Select(e=>(e.EffectId,e.NativeGroupActor,e.NativeGroupObject,e.SourceId,e.StartMs)).Distinct().Count()==events.Length,"unique native effects");
   return new(events,groups,classes,duration);
  }

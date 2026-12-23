@@ -126,14 +126,26 @@ sealed partial class RecordedPlayers
     foreach(var pack in supplemental.Where(pack=>(pack.ReplayBuilds is not null)==patchSpecific))foreach(var a in pack.Players)
     {
      var code=a.GetProperty("code").GetString()!;if(rigs.ContainsKey(code)||!match.Players.Any(p=>p.AgentCodename==code))continue;
-     AddBody(pack.Root,a);
+     if(replay.StandIns is null)AddBody(pack.Root,a);else TryBody(pack.Root,a);
     }
    }
+   bool TryBody(string directory,JsonElement entry)
+   {try{AddBody(directory,entry);return true;}catch(Exception error)when(ReplayStandInRig.Unusable(error)){return false;}}
    // An explicit matching patch may override a bundled rig. Unversioned packs only fill missing roster entries.
    AddSupplemental(true);
    foreach(var a in bundledBodies)
    {var code=a.GetProperty("code").GetString()!;if(!rigs.ContainsKey(code))AddBody(root,a);}
    AddSupplemental(false);
+   // Agents the preparation named as missing: their look from another game version, or a plain grey body.
+   if(replay.StandIns is not null)foreach(var code in match.Players.Select(p=>p.AgentCodename).Distinct(StringComparer.Ordinal).Where(c=>!rigs.ContainsKey(c)).ToArray())
+    if(!ReplayPacks.AgentsForOtherBuilds(replay.Build).Any(pack=>pack.Players.Any(a=>a.GetProperty("code").GetString()==code&&TryBody(pack.Root,a))))
+    {
+     if(rigs.ContainsKey(code))continue;
+     var like=rigs.GetValueOrDefault(ReplayStandInRig.Code)??ReplayStandInRig.Shapes(replay.Build,pack=>pack.Players).Where(s=>rigs.ContainsKey(s.Code)||TryBody(s.Root,s.Entry)).Select(s=>rigs[s.Code]).FirstOrDefault()??throw new InvalidDataException(ReplayStandInRig.None);
+     if(rigs.ContainsKey(code))continue;
+     rigs.Add(code,new(){Code=code,Names=like.Names,Parents=like.Parents,Joints=like.Joints,Core=like.Core,Bind=like.Bind,BindMatrices=like.BindMatrices,InverseBind=like.InverseBind,Modes=like.Modes,Face=like.Face,
+      Primitives=like.Primitives.Where(p=>!p.Appearance.Blend||p.Appearance.OpaqueAlpha).Select(p=>p with{Appearance=new(ReplayStandInRig.Grey,p.Appearance.DoubleSided,false,false)}).ToArray()});
+    }
   }
   if(match.Players.Any(p=>!rigs.ContainsKey(p.AgentCodename)))throw new InvalidDataException("The recorded player roster has no matching body asset: "+string.Join(", ",match.Players.Select(p=>p.AgentCodename).Where(c=>!rigs.ContainsKey(c)).Distinct())+".");
   var weaponRoot=Path.Combine(root,"weapons");

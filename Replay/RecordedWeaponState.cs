@@ -40,8 +40,8 @@ public sealed class RecordedWeaponState
   var bytes=File.ReadAllBytes(layer.Path);Need(bytes.Length>2&&bytes.Length<(32<<20)&&Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()==layer.Sha256,"hash");
   using var doc=JsonDocument.Parse(bytes);var root=doc.RootElement;var builtIn=pack.BuiltIn;var duration=builtIn?1016006:pack.DurationMs;
   Need(root.GetProperty("schema").GetString()=="mvm-recorded-weapon-state-1"&&root.GetProperty("source_replay_sha256").GetString()==(builtIn?CosmeticData.ReplaySha256:pack.ReplaySha256)&&root.GetProperty("duration_ms").GetInt64()==duration,"source identity");
-  var ps=root.GetProperty("players").EnumerateArray().ToArray();Need(ps.Length==10,"players");var eq=new Equip[10][];
-  for(var i=0;i<10;i++)
+  var ps=root.GetProperty("players").EnumerateArray().ToArray();var count=builtIn?10:pack.Counts.Players;Need(MatchTeams.CountValid(count)&&ps.Length==count,"players");var eq=new Equip[count][];
+  for(var i=0;i<count;i++)
   {
    Need(ps[i].GetProperty("index").GetInt32()==i,"player index");eq[i]=ps[i].GetProperty("equipment_intervals").EnumerateArray().Select(e=>new Equip(e.GetProperty("start_ms").GetInt64(),e.GetProperty("end_ms").GetInt64(),e.GetProperty("actor_guid").GetInt32())).ToArray();
    Need(eq[i].All(e=>e.Start<=e.End)&&eq[i].Zip(eq[i].Skip(1)).All(p=>p.First.End<p.Second.Start),"equipment order");
@@ -75,7 +75,7 @@ public sealed class RecordedWeaponState
  static int Last<T>(T[] a,long t,Func<T,long> get){var lo=0;var hi=a.Length;while(lo<hi){var m=(lo+hi)>>1;if(get(a[m])<=t)lo=m+1;else hi=m;}return lo-1;}
  public Sample? At(int player,long timeMs)
  {
-  if(player<0||player>=10)throw new ArgumentOutOfRangeException(nameof(player));if(timeMs<0||timeMs>durationMs)return null;
+  if(player<0||player>=equipment.Length)throw new ArgumentOutOfRangeException(nameof(player));if(timeMs<0||timeMs>durationMs)return null;
   var es=equipment[player];var ei=Last(es,timeMs,e=>e.Start);if(ei<0||timeMs>es[ei].End||es[ei].Actor==0)return null;var actor=es[ei].Actor;
   var sampled=AtWeapon(actor,timeMs);if(sampled is null)return null;
   return sampled with{EquipmentStartMs=es[ei].Start,EquipmentEndMsExclusive=es[ei].End+1,Inspections=sampled.Inspections.Where(e=>e.Player==player).ToArray()};

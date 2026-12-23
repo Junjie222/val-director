@@ -2402,6 +2402,7 @@ static class Program
         replayType.GetProperty("ReplaySha256", All)!.SetValue(requestedReplay, replaySha);
         replayType.GetProperty("DurationMs", All)!.SetValue(requestedReplay, duration);
         replayType.GetProperty("Abilities", All)!.SetValue(requestedReplay, layer);
+        replayType.GetProperty("Counts", All)!.SetValue(requestedReplay, Activator.CreateInstance(type("ReplayCounts"), 1, 0, 0, 0, 0, 0, 0, 0, new Dictionary<string, int>()));
 
         var native = JsonSerializer.SerializeToUtf8Bytes(new
         {

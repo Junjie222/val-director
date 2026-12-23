@@ -36,7 +36,9 @@ static class LinkPaths
   }
   return Path.GetFullPath(path);
  }
- internal static string Documents {get;}=Real(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
+ // Windows gives no path for a Documents folder that is not there (a new or damaged profile). The usual place is used then, never a relative one.
+ internal static string Documents {get;}=Real(Known(Environment.SpecialFolder.MyDocuments) is {Length:>0} documents?documents:Path.Combine(Known(Environment.SpecialFolder.UserProfile),"Documents"));
+ static string Known(Environment.SpecialFolder folder)=>Environment.GetFolderPath(folder,Environment.SpecialFolderOption.DoNotVerify);
  internal static string Local {get;}=Real(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
  // Everything the app reads is found from its own folder, so this runs before anything else.
  internal static void ResolveAppFolder()

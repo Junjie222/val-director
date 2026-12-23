@@ -53,4 +53,11 @@ bad=(JsonObject)root.DeepClone();bad["raw_fields"]!.AsArray().Add(Row(100,10,3,6
 var legacy=new JsonObject{["schema"]="mvm-recorded-movement-modes-1",["source_replay_sha256"]="fixture",["mode_packing_validated"]=false,["raw_fields"]=new JsonArray(Enumerable.Range(0,10).Select(i=>(JsonNode)Row(100+i,0,1,i+1)).ToArray())};
 Need(Load(legacy).At(0,500)?.RawMode==1,"legacy v1 loading");
 Need(Load(legacy).At(0,500)!.IsStandardWalkingCandidate&&!Load(legacy).At(0,500)!.NativePackingValidated,"v1 candidate semantics preserved");
+var small=(JsonObject)root.DeepClone();while(small["players"]!.AsArray().Count>3)small["players"]!.AsArray().RemoveAt(3);
+var smallBytes=JsonSerializer.SerializeToUtf8Bytes(new JsonObject{["players"]=small["players"]!.DeepClone()});var smallFolder=Path.Combine(folder,"three");Directory.CreateDirectory(smallFolder);File.WriteAllBytes(Path.Combine(smallFolder,"match-data.json"),smallBytes);small["match_data_sha256"]=Sha(smallBytes);
+var smallPack=new ReplayPack{DurationMs=1000,ReplaySha256="fixture",MatchDataSha256=Sha(smallBytes),MatchDirectory=smallFolder};
+RecordedMovementState LoadSmall(JsonObject value,int count){var bytes=JsonSerializer.SerializeToUtf8Bytes(value);var path=Path.Combine(smallFolder,"layer.json");File.WriteAllBytes(path,bytes);using var counts=JsonDocument.Parse("{\"rows\":"+value["raw_fields"]!.AsArray().Count+"}");return RecordedMovementState.Load(new PackLayer(path,Sha(bytes),counts.RootElement.Clone()),smallPack,Enumerable.Range(100,count).ToArray());}
+Need(LoadSmall(small,3).At(0,250)?.RawMode==1,"three-player match loads");Reject(()=>LoadSmall(small,4));
+var few=(JsonObject)legacy.DeepClone();while(few["raw_fields"]!.AsArray().Count>2)few["raw_fields"]!.AsArray().RemoveAt(2);
+Need(LoadSmall(few,3).At(1,500)?.RawMode==1&&LoadSmall(few,3).At(2,500)==null,"a player without a recorded mode stays unknown");Reject(()=>LoadSmall(few,1));
 Console.WriteLine("Movement v1/v2 source-loader checks passed.");

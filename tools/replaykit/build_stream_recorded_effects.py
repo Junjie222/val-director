@@ -144,10 +144,10 @@ def roster_owners(match):
     players = match["players"]
     duration = match["duration_ms"]
     need(type(duration) is int and 0 < duration < 2**31, "invalid replay duration")
-    need(len(players) == 10 and all(type(player.get("index")) is int for player in players) and
-         sorted(player["index"] for player in players) == list(range(10)), "10 indexed match players required")
+    need(1 <= len(players) <= 10 and all(type(player.get("index")) is int for player in players) and
+         sorted(player["index"] for player in players) == list(range(len(players))), "1 to 10 indexed match players required")
     owners = {uint(player["character_guid"], 31, 1): player["index"] for player in players}
-    need(len(owners) == 10 and None not in owners, "unique positive int32 match GUIDs required")
+    need(len(owners) == len(players) and None not in owners, "unique positive int32 match GUIDs required")
     version = EFFECTS_V2 if any("actor_generations" in player for player in players) else EFFECTS_V1
     native = {}
     for player in players:
@@ -514,7 +514,7 @@ def validate_layer(path, match, *, match_sha256=None):
         need(valid_pin(match_sha256) and value.get("source_match_sha256") == match_sha256,
              "recorded-effects v2 layer match pin mismatch")
     participants = {p["character_guid"]: p["player"] for p in value["participants"]}
-    need(len(value["participants"]) == len(participants) == len(owners) == 10 and
+    need(len(value["participants"]) == len(participants) == len(owners) == len(match["players"]) and
          participants == owners and
          all(type(p["player"]) is int and uint(p["character_guid"], 31, 1) is not None for p in value["participants"]),
          "recorded-effects layer roster mismatch")

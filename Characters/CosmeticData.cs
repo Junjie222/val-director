@@ -59,14 +59,14 @@ public sealed class CosmeticData
   var tuples=root.GetProperty("asset_tuples").EnumerateArray().Select(t=>new CosmeticAssetTuple(t.GetProperty("key").GetString()!,t.GetProperty("skin").GetString()!,
    t.GetProperty("level").GetString()!,t.GetProperty("chroma").GetString()!)).ToDictionary(t=>t.Key,StringComparer.Ordinal);
   Require((builtIn?tuples.Count==62:tuples.Count==layer.Count("asset_tuples"))&&tuples.Values.All(t=>t.Skin.StartsWith("/Game/",StringComparison.Ordinal)&&t.Level.StartsWith("/Game/",StringComparison.Ordinal)&&t.Chroma.StartsWith("/Game/",StringComparison.Ordinal)),"resolved source tuples");
-  var ps=root.GetProperty("players").EnumerateArray().ToArray();Require(ps.Length==10,"10 players");var eq=new Equip[10][];var chars=new int[10];
-  for(var i=0;i<10;i++)
+  var ps=root.GetProperty("players").EnumerateArray().ToArray();var count=builtIn?10:pack.Counts.Players;Require(MatchTeams.CountValid(count)&&ps.Length==count,"player count");var eq=new Equip[count][];var chars=new int[count];
+  for(var i=0;i<count;i++)
   {
    Require(ps[i].GetProperty("index").GetInt32()==i,"player index order");chars[i]=ps[i].GetProperty("character_guid").GetInt32();
    eq[i]=ps[i].GetProperty("equipment_intervals").EnumerateArray().Select(e=>new Equip(e.GetProperty("start_ms").GetInt64(),e.GetProperty("end_ms").GetInt64(),e.GetProperty("actor_guid").GetInt32())).ToArray();
    Require(eq[i].All(e=>e.Start<=e.End&&e.Start>=0&&e.End<=duration)&&eq[i].Zip(eq[i].Skip(1)).All(p=>p.First.End+1==p.Second.Start),"closed, ordered equipment intervals");
   }
-  Require(chars.Distinct().Count()==10&&(builtIn?chars[8]==1510:layer.Counts.TryGetProperty("roster",out var roster)&&roster.EnumerateArray().Select(x=>x.GetInt32()).SequenceEqual(chars)),"character identities");
+  Require(chars.Distinct().Count()==count&&(builtIn?chars[8]==1510:layer.Counts.TryGetProperty("roster",out var roster)&&roster.EnumerateArray().Select(x=>x.GetInt32()).SequenceEqual(chars)),"character identities");
   var weapons=new Dictionary<int,Weapon>();
   foreach(var w in root.GetProperty("weapons").EnumerateArray())
   {
@@ -96,7 +96,7 @@ public sealed class CosmeticData
  static int Last<T>(T[] a,long t,Func<T,long> time){var lo=0;var hi=a.Length;while(lo<hi){var m=(lo+hi)>>1;if(time(a[m])<=t)lo=m+1;else hi=m;}return lo-1;}
  public CosmeticBinding? At(int player,long timeMs)
  {
-  if(player<0||player>=10)throw new ArgumentOutOfRangeException(nameof(player));if(timeMs<0||timeMs>DurationMs)return null;
+  if(player<0||player>=equipment.Length)throw new ArgumentOutOfRangeException(nameof(player));if(timeMs<0||timeMs>DurationMs)return null;
   var es=equipment[player];var ei=Last(es,timeMs,e=>e.Start);if(ei<0||timeMs>es[ei].End)return null;var e=es[ei];if(e.Actor==0)return null;
   CosmeticBinding Missing(string status)=>new(e.Actor,null,null,null,null,null,null,Array.Empty<CosmeticAttachment>(),null,e.Start,e.End,-1,"unresolved:"+e.Actor,status);
   if(!weapons.TryGetValue(e.Actor,out var w))return Missing("Recorded equipped ability or unsupported object; no substitute cosmetic");

@@ -423,6 +423,12 @@ class PreparationTests(unittest.TestCase):
         error=self.worker.child_failure('build_match',log)
         self.assertIsInstance(error,self.worker.UnsupportedReplayLayout)
         self.assertEqual(str(error),'Unsupported replay layout: ambiguous phase controller')
+        self.assertNotIn('phase controller',self.worker.user_message(error,'build_match'))
+        sentence='This replay has 12 players, and Valorant Director opens matches with up to 10.'
+        log.write_text('Traceback: internal stack\nReplayRefused: '+sentence+'\n')
+        error=self.worker.child_failure('build_match',log)
+        self.assertIsInstance(error,self.worker.UnsupportedReplayLayout)
+        self.assertEqual(self.worker.user_message(error,'build_match'),sentence)
         log.write_text('ValueError: damaged required file\n')
         self.assertNotIsInstance(self.worker.child_failure('build_match',log),self.worker.UnsupportedReplayLayout)
 
@@ -457,6 +463,7 @@ class PipelineTests(unittest.TestCase):
             tool_version='fixture', app_root=str(self.root), attempt_root=str(self.root/'attempt'),
             publish_root=str(self.root/'cache/packs'), inventory=self.inventory())
         self.mode = ''
+        self.candidates, self.readable_as, self.tried = [], None, []
         owner = self
         real_runner = self.worker.Runner
         class NativeBoundaryFixture(real_runner):
@@ -478,11 +485,18 @@ class PipelineTests(unittest.TestCase):
                     target.mkdir()
                     (target/'metadata.json').write_text(json.dumps(dict(source_sha256=owner.request['source_sha256'],
                         source_size_bytes=owner.request['source_bytes'], replay_build=owner.build,
-                        full_parse_support_status='UnsupportedVersion' if owner.mode == 'unsupported' else 'Supported',
+                        full_parse_support_status='UnsupportedVersion' if owner.mode == 'unsupported' or owner.candidates else 'Supported',
                         full_parse_unsupported_reason='Fixture unsupported version',
+                        untested_candidates=owner.candidates, newest_version='++Ares-Core+release-13.11',
                         levels=[dict(package='/Game/Maps/FixtureMap/FixtureMap')])) )
                 elif stage == 'decode':
                     target = self.work/'export'
+                    stand_in = next((str(v)[3:] for v in command if str(v).startswith('as=')), None)
+                    owner.tried.append(stand_in)
+                    if stand_in is not None and stand_in != owner.readable_as:
+                        target.mkdir()
+                        (target/'events.ndjson.gz').write_bytes(b'partial')
+                        raise owner.worker.child_failure(stage, log)
                     shutil.copytree(owner.fixture.export, target)
                     manifest = json.loads((target/'manifest.json').read_text())
                     manifest['source_size_bytes'] = owner.request['source_bytes']
@@ -513,7 +527,8 @@ class PipelineTests(unittest.TestCase):
                     if owner.mode == 'partial_parser':
                         manifest['parse_status'] = 'partial'
                     (target/'manifest.json').write_text(json.dumps(manifest))
-                    (target/'run-result.json').write_text(json.dumps(dict(status='completed', source_sha256=owner.request['source_sha256'])))
+                    (target/'run-result.json').write_text(json.dumps(dict(status='completed', source_sha256=owner.request['source_sha256'],
+                        detail=dict(stand_in_version=stand_in))))
                     if owner.mode == 'source_mutation':
                         owner.fixture.vrf.write_bytes(b'source changed during decoder')
                 else:
@@ -1193,7 +1208,7 @@ class PipelineTests(unittest.TestCase):
         with patch.object(self.worker.os, 'replace', side_effect=replace):
             failed = self.prepare('-blocked-rebind')
         self.assertEqual(failed['status'], 'failed', failed)
-        self.assertIn('blocked atomic rebind', failed['message'])
+        self.assertIn('blocked atomic rebind', failed['error_detail'])
         self.assertEqual(self.worker.sha(target), first['published_manifest_sha256'])
         self.assertEqual({p.name for p in target.parent.iterdir()}, {'replay-manifest.json','replay.vrf','source-match','source-weapon-state'})
         retry = self.prepare('-retried-rebind')
@@ -1276,12 +1291,59 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual([s['stage'] for s in result['stages']], ['metadata'])
         self.assertNotIn('published_manifest_path', result)
 
+    def set_build(self, version):
+        self.build = '++Ares-Core+release-' + version
+        path = self.fixture.export / 'manifest.json'
+        path.write_text(json.dumps(self.worker.load(path) | {'replay_build': self.build}))
+        self.request['inventory']['maps'][0]['replay_builds'] = [self.build]
+
+    def test_newer_version_without_a_working_transform_is_refused_in_one_sentence(self):
+        self.set_build('13.12')
+        self.candidates = ['++Ares-Core+release-13.11']
+        result = self.prepare()
+        self.assertEqual((result['status'], result['error_code']), ('unsupported_version', 'unsupported_replay_version'))
+        self.assertEqual(result['message'], 'This replay is from VALORANT 13.12, which is newer than this Valorant Director can read. '
+                         'Get a newer Valorant Director, then choose Retry.')
+        self.assertEqual([s['stage'] for s in result['stages']], ['metadata', 'decode'])
+        self.assertFalse(Path(self.request['publish_root']).exists())
+
+    def test_unknown_version_that_reads_cleanly_is_ready_and_marked_not_tested(self):
+        self.set_build('13.07')
+        self.candidates = ['++Ares-Core+release-13.06', '++Ares-Core+release-13.08']
+        self.readable_as = '++Ares-Core+release-13.08'
+        result = self.prepare()
+        self.assertEqual(result['status'], 'ready', result)
+        self.assertEqual(self.tried, self.candidates)
+        self.assertIs(result['version_tested'], False)
+        self.assertTrue(result['message'].endswith('Not tested with this game version.'))
+        pack = self.worker.load(result['published_manifest_path'])
+        self.assertEqual((pack['build'], pack['preparation']['version_tested']), (self.build, False))
+        reused = self.prepare('-again')
+        self.assertEqual((reused['status'], reused['version_tested'], reused['stages']), ('ready', False, []))
+        self.assertIn('Not tested with this game version.', reused['message'])
+
+    def test_unknown_version_whose_match_fails_validation_names_the_version(self):
+        self.set_build('13.12')
+        self.candidates = [self.build.replace('13.12', '13.11')]
+        self.readable_as, self.mode = self.candidates[0], 'validator_failure'
+        result = self.prepare()
+        self.assertEqual(result['error_code'], 'unsupported_replay_version')
+        self.assertIn('VALORANT 13.12', result['message'])
+        self.assertFalse(Path(self.request['publish_root']).exists())
+
+    def test_known_but_never_tested_version_is_marked_and_a_tested_one_is_not(self):
+        self.assertIs(self.prepare()['version_tested'], True)
+        self.set_build('13.11')
+        self.request['publish_root'] = str(self.root/'cache-13-11/packs')
+        result = self.prepare('-13-11')
+        self.assertEqual((result['status'], result['version_tested']), ('ready', False), result)
+
     def test_partial_parser_never_runs_builders_or_publishes(self):
         self.mode = 'partial_parser'
         result = self.prepare()
         self.assertEqual(result['status'], 'failed')
         self.assertFalse(result['parser_completed'])
-        self.assertIn('parser did not complete', result['message'])
+        self.assertIn('parser did not complete', result['error_detail'])
         self.assertFalse(Path(self.request['publish_root']).exists())
 
     def test_explicit_layout_failure_is_permanent_unsupported_with_human_reason(self):
@@ -1290,21 +1352,22 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(result['status'],'unsupported_version',result)
         self.assertEqual(result['error_code'],'unsupported_replay_layout')
         self.assertTrue(result['parser_completed'])
-        self.assertEqual(result['message'],'Unsupported replay layout: fixture unimplemented lifecycle')
+        self.assertEqual(result['error_detail'],'Unsupported replay layout: fixture unimplemented lifecycle')
+        self.assertEqual(result['message'],'Valorant Director cannot read how this match was recorded. Use Copy details to report it.')
         self.assertNotIn('published_manifest_path',result)
 
     def test_source_mutation_after_decode_never_publishes(self):
         self.mode = 'source_mutation'
         result = self.prepare()
         self.assertEqual(result['status'], 'failed')
-        self.assertIn('source changed', result['message'])
+        self.assertIn('source changed', result['error_detail'])
         self.assertFalse(Path(self.request['publish_root']).exists())
 
     def test_failed_real_match_validator_never_stages_pack(self):
         self.mode = 'validator_failure'
         result = self.prepare()
         self.assertEqual(result['status'], 'failed')
-        self.assertIn('validator refused', result['message'])
+        self.assertIn('validator refused', result['error_detail'])
         self.assertFalse(Path(self.request['publish_root']).exists())
 
     def test_missing_real_map_retains_validated_match_and_retries_without_decode(self):
@@ -1320,6 +1383,128 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(retry['status'], 'ready', retry)
         self.assertTrue(retry['prepared_match_reused'])
         self.assertNotIn('decode', [s['stage'] for s in retry['stages']])
+
+    def stand_in_inventory(self, **changes):
+        return self.request['inventory'] | dict(agent_selection='desktop-order-1', stand_ins=True) | changes
+
+    def test_stand_ins_open_a_match_without_its_map_and_the_map_takes_over_when_prepared(self):
+        inventory = self.stand_in_inventory()
+        self.request['inventory'] = inventory | {'maps': []}
+        result = self.prepare()
+        self.assertEqual(result['status'], 'ready', result)
+        pack = self.worker.load(result['published_manifest_path'])
+        folder = Path(result['published_manifest_path']).parent
+        flat = pack['preparation']['stand_ins']['map']
+        self.assertEqual(pack['preparation']['stand_ins'], dict(map=flat, agents=[]))
+        self.assertEqual(result['stand_ins'], pack['preparation']['stand_ins'])
+        self.assertIsNone(pack['preparation']['map_inventory'])
+        self.assertIn('agent_inventory', pack['preparation'])
+        scene = self.worker.load(folder/flat['file'])
+        self.assertTrue(scene['placeholder'])
+        self.assertEqual(scene['scene']['sha256'], self.worker.sha(folder/'flat-map'/scene['scene']['file']))
+        self.assertEqual((folder/'flat-map/flat-map.glb').read_bytes()[:4], b'glTF')
+        again = self.prepare('-same')
+        self.assertTrue(again['cache_reused'], again)
+        self.assertEqual((again['stages'], again['published_manifest_sha256'], again['stand_ins']),
+                         ([], result['published_manifest_sha256'], result['stand_ins']))
+        self.request['inventory'] = inventory
+        real = self.prepare('-map')
+        self.assertEqual(real['status'], 'ready', real)
+        self.assertEqual([stage['stage'] for stage in real['stages']], ['stage_pack'])
+        self.assertNotIn('stand_ins', real)
+        pack = self.worker.load(real['published_manifest_path'])
+        self.assertNotIn('stand_ins', pack['preparation'])
+        self.assertEqual(pack['preparation']['map_inventory']['codename'], 'FixtureMap')
+        self.assertFalse((folder/'flat-map').exists())
+        self.assertTrue(self.prepare('-map-same')['cache_reused'])
+        self.request['inventory'] = inventory | {'maps': []}
+        gone = self.prepare('-map-removed')
+        self.assertEqual((gone['status'], [stage['stage'] for stage in gone['stages']]), ('ready', ['stage_pack', 'flat_map']), gone)
+        self.assertIsNotNone(gone['stand_ins']['map'])
+
+    def test_stand_ins_name_missing_agents_and_keep_the_others(self):
+        inventory = self.stand_in_inventory()
+        arms = Path(inventory['agents'][1]['manifest_path'])
+        original = arms.read_text()
+        value = json.loads(original)
+        value['agents'] = [row for row in value['agents'] if row['code'] not in ('Agent3', 'Agent7')]
+        arms.write_text(json.dumps(value))
+        inventory['agents'][1] = inventory['agents'][1] | dict(manifest_sha256=self.worker.sha(arms))
+        self.request['inventory'] = inventory
+        result = self.prepare()
+        self.assertEqual((result['status'], result['stand_ins']), ('ready', dict(map=None, agents=['Agent3', 'Agent7'])), result)
+        pack = self.worker.load(result['published_manifest_path'])
+        self.assertNotIn('agent_inventory', pack['preparation'])
+        self.assertEqual(pack['preparation']['map_inventory']['codename'], 'FixtureMap')
+        self.assertTrue(self.prepare('-same')['cache_reused'])
+        arms.write_text(original)
+        inventory['agents'][1] = inventory['agents'][1] | dict(manifest_sha256=self.worker.sha(arms))
+        whole = self.prepare('-whole')
+        self.assertEqual(whole['status'], 'ready', whole)
+        self.assertNotIn('stand_ins', whole)
+        self.assertIn('agent_inventory', self.worker.load(whole['published_manifest_path'])['preparation'])
+
+    def test_without_any_prepared_agent_the_match_names_them_instead_of_opening_empty(self):
+        inventory = self.stand_in_inventory(maps=[])
+        codes = inventory['agents'][0]['codes']
+        # As the app sends them: the bodies and the arms are separate entries.
+        inventory['agents'] = [inventory['agents'][0] | dict(body_codes=codes, pov_codes=[]), inventory['agents'][1] | dict(body_codes=[], pov_codes=codes)]
+        for left in ([], inventory['agents'][:1], inventory['agents'][1:2]):
+            with self.subTest(agents=len(left)):
+                self.request['inventory'] = inventory | {'agents': left}
+                result = self.prepare('-none-' + str(len(left)) + str(inventory['agents'].index(left[0]) if left else ''))
+                self.assertEqual((result['status'], len(result['missing_agents'])), ('needs_agent_assets', 10), result)
+                self.assertTrue(result['match_prepared'])
+        self.request['inventory'] = inventory
+        ready = self.prepare('-prepared')
+        self.assertEqual((ready['status'], ready['stand_ins']['agents']), ('ready', []), ready)
+        self.assertNotIn('decode', [stage['stage'] for stage in ready['stages']])
+        self.assertFalse(self.worker.characters_available({'agents': [{'body_codes': 'Iso'}, {}, None]}))
+
+    def test_stand_ins_replace_a_damaged_map_or_added_agent_but_not_a_damaged_app(self):
+        inventory = self.stand_in_inventory()
+        broken = self.root/'broken'
+        broken.mkdir()
+        (broken/'asset.bin').write_bytes(b'damaged')
+        pin = dict(file='asset.bin', sha256='0'*64)
+        (broken/'map.json').write_text(json.dumps(dict(schema='mvm-map-pack-1', codename='FixtureMap', name='Fixture', scene=pin)))
+        added = dict(schema='mvm-agent-pack-1', replay_builds=[self.build], players=[dict(code='Agent2', rig=pin, appearance=pin, skeleton=pin)], pov=[])
+        (broken/'agents.json').write_text(json.dumps(added))
+        (broken/'unreadable.json').write_text('[]')
+        def entry(name):
+            return dict(manifest_path=str(broken/name), manifest_sha256=self.worker.sha(broken/name))
+        bundled = inventory['agents']
+        self.request['inventory'] = inventory | dict(maps=[inventory['maps'][0] | entry('map.json')],
+                                                     agents=[entry('unreadable.json'), entry('agents.json'), *bundled])
+        result = self.prepare()
+        self.assertEqual((result['status'], result['stand_ins']['agents']), ('ready', []), result)
+        self.assertIsNotNone(result['stand_ins']['map'])
+        (self.root/'assets/asset.bin').write_bytes(b'the app itself is damaged')
+        blocked = self.prepare('-damaged-app')
+        self.assertEqual(blocked['status'], 'needs_agent_assets', blocked)
+
+    def test_stand_in_receipt_cannot_hide_what_is_missing(self):
+        self.request['inventory'] = self.stand_in_inventory(maps=[])
+        result = self.prepare()
+        path = Path(result['published_manifest_path'])
+        original = json.loads(path.read_text())
+        def refused(reason, change):
+            pack = json.loads(json.dumps(original))
+            change(pack['preparation'])
+            path.write_text(json.dumps(pack))
+            with self.assertRaisesRegex(ValueError, reason):
+                self.worker.verify_pack(path, self.request)
+        refused('differs from the map inventory', lambda p: p['stand_ins'].update(map=None))
+        refused('flat map pin', lambda p: p['stand_ins']['map'].update(sha256='0'*64))
+        refused('differ from the roster', lambda p: p['stand_ins'].update(agents=['Nobody']))
+        refused('differ from the roster', lambda p: p['stand_ins'].update(agents=['Agent1']))
+        refused('malformed', lambda p: p['stand_ins'].pop('agents'))
+        path.write_text(json.dumps(original))
+        self.worker.verify_pack(path, self.request)
+
+    def test_unknown_stand_in_mode_is_refused(self):
+        self.request['inventory'] = self.stand_in_inventory(stand_ins='yes')
+        self.assertEqual(self.prepare()['status'], 'failed')
 
     def test_missing_real_agent_arms_cannot_be_ready(self):
         arms = self.request['inventory']['agents'].pop()
@@ -1544,7 +1729,7 @@ class PipelineTests(unittest.TestCase):
         invalid = self.worker.sha(path)
         refused = self.prepare('-duplicate-agent-receipt')
         self.assertEqual(refused['status'], 'failed', refused)
-        self.assertIn('agent selection receipt', refused['message'])
+        self.assertIn('agent selection receipt', refused['error_detail'])
         self.assertEqual(refused['stages'], [])
         self.assertEqual(self.worker.sha(path), invalid)
 
@@ -1593,7 +1778,7 @@ class PipelineTests(unittest.TestCase):
         self.request['inventory']['agent_selection'] = 'unsupported-contract'
         result = self.prepare()
         self.assertEqual(result['status'], 'failed', result)
-        self.assertIn('unsupported agent selection mode', result['message'])
+        self.assertIn('unsupported agent selection mode', result['error_detail'])
         self.assertFalse(Path(self.request['publish_root']).exists())
 
     def test_agent_manifest_build_gate_applies_to_fresh_and_cached_products(self):
