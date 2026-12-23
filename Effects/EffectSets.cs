@@ -25,8 +25,16 @@ static class EffectSets
   internal required string Key{get;init;}
   // The agents of the match by codename; null = not known.
   internal IReadOnlySet<string>? Roster{get;init;}
-  // The agents of the match no set here holds. A whole bundle does not say which agents it is for.
-  internal IReadOnlyCollection<string> Without=>Roster is null||Sources.Any(s=>s.Agent is null)?[]:[..Roster.Where(r=>!Sources.Any(s=>r.Equals(s.Agent,StringComparison.OrdinalIgnoreCase))).Order(StringComparer.Ordinal)];
+  // The agents of the match no set here holds. A whole bundle does not name its agents, so the ones it has classes of are counted.
+  internal IReadOnlyCollection<string> Without
+  {
+   get
+   {
+    if(Roster is null)return [];var held=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    foreach(var s in Sources)if(s.Agent is { } code)held.Add(code);else if(AgentsIn(s.Folder) is {Count:>0} codes)held.UnionWith(codes);else return [];
+    return [..Roster.Where(r=>!held.Contains(r)).Order(StringComparer.Ordinal)];
+   }
+  }
   internal IReadOnlyList<LeftOut> Left=>[..Sets.SelectMany(s=>s.Set.Left)];
   // The other game version some of these effects were made from; null = all of them are from the match's own version.
   internal string? NearBuild=>Sources.Select(s=>s.Build).FirstOrDefault(b=>Sets.Any(s=>s.Build==b&&!s.Exact));
@@ -117,6 +125,20 @@ static class EffectSets
   }
   return new(){Sets=usable,Sources=sources,Refused=refused,Roster=roster,Key=string.Join('|',sources.Select(s=>Path.Combine(s.Folder,s.File)+":"+s.Sha256))};
  }
+ // The agents of a match that have effects neither from its own game version nor from the installed one (null = not known: then from the
+ // nearest version there is).
+ internal static IReadOnlyCollection<string> Lacking(ReplayPack pack,IReadOnlySet<string> roster,string? installed)
+ {
+  if(Override is not null)return [];IReadOnlyList<Set> sets;lock(gate)sets=prepared??=Discover(ReplayPacks.AssetRoots(AppContext.BaseDirectory));
+  return Lacking(pack.Build,roster,ReadBundle(AppFolder) is { } own?[..sets,own]:sets,installed);
+ }
+ internal static IReadOnlyCollection<string> Lacking(string build,IReadOnlySet<string> roster,IReadOnlyList<Set> all,string? installed)
+ {
+  var without=Choose(build,roster,all,installed is not null).Without;
+  return without.Count==0||installed is null||installed==build||!Fits(build,installed)?without:Choose(installed,without.ToHashSet(StringComparer.OrdinalIgnoreCase),all,true).Without;
+ }
+ // Whether effects made from this game version are used for a match.
+ internal static bool Fits(string build,string made)=>ChooseBuild(build,[made]) is not null;
  static string? Check(string root,Agent agent)
  {
   try
