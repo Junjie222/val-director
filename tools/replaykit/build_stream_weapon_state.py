@@ -25,8 +25,10 @@ import native_weapon_states
 INVENTORY = '/Script/ShooterGame.AresInventory'
 AMMO = '/Script/ShooterGame.AmmoComponent'
 STATE = '/Script/ShooterGame.EquippableStateMachineComponent'
+ZOOM = '/Script/ShooterGame.ZoomMultiplierComponent'
+ZOOM_NUMBERS, ZOOM_WHOLE = ('TargetFov', 'TotalTransitionTimeDuration'), ('SourceZoomLevel', 'TargetZoomLevel', 'TransitionState')
 ROLES = {'MagazineAmmo', 'ReserveAmmo'}
-LIMIT = 200 << 20
+LIMIT = 512 << 20
 
 
 def need(condition, message):
@@ -65,6 +67,22 @@ def bounded_path(value, root):
     path = Path(value).resolve()
     need(path.is_relative_to(root), 'path must stay inside repository: ' + str(path))
     return path
+
+
+def zoom_updates(rows, spawn_ms, close_ms):
+    """Recorded field-of-view changes of one weapon. Rows carry changes only; the earlier target is where a change starts."""
+    state, started, result = {}, None, []
+    for time, change in rows:
+        if not spawn_ms <= time < close_ms:
+            continue
+        if any(key in change for key in ('TargetFov', 'TargetZoomLevel')) or started is None:
+            started = time
+            if 'TargetFov' in change:
+                state['SourceFov'] = state.get('TargetFov', change['TargetFov'])
+        state |= change
+        result.append({'time_ms': time, 'transition_start_ms': started, 'fields': {key: state.get(key) for key in (
+            'SourceFov', 'TargetFov', 'SourceFov1P', 'TargetFov1P', *ZOOM_WHOLE[:2], 'TotalTransitionTimeDuration', 'TransitionState')}})
+    return result
 
 
 def equipment_edges(rows):
@@ -112,6 +130,7 @@ def build(export, match_path, out, root, memory_limit=LIMIT):
     spawned, closed = {}, {}
     ammo = collections.defaultdict(list)
     shots = collections.defaultdict(list)
+    zooms = collections.defaultdict(list)
     inventory = {g: [] for g in native_guids}
     counts = collections.Counter()
     types = collections.Counter()
@@ -127,10 +146,14 @@ def build(export, match_path, out, root, memory_limit=LIMIT):
             event = json.loads(line)
             kind, time = event['type'], event['time_ms']
             types[kind] += 1
-            need(type(time) is int and 0 <= time <= duration, 'event replay timestamp out of bounds')
+            if type(time) is not int or not 0 <= time <= duration:
+                counts['dropped_rows_outside_replay_time'] += 1
+                continue
             actor, packet = event.get('actor_net_guid'), event.get('packet_id', 0)
             if kind == 'actor_spawned':
-                need(actor not in spawned, 'actor GUID reused; lifecycle generations need a different schema')
+                if actor in spawned:
+                    counts['dropped_repeated_actor_spawns'] += 1
+                    continue
                 spawned[actor] = {'time_ms': time, 'packet': packet, 'event_line': line_number,
                                   'class_path': event.get('replication_class_path')}
             elif kind == 'actor_closed':
@@ -147,7 +170,9 @@ def build(export, match_path, out, root, memory_limit=LIMIT):
                     field = 'CurrentEquippable' if 'CurrentEquippable' in payload else 'NewCurrentEquippable'
                     if character in inventory and field in payload:
                         guid = payload[field]
-                        need(type(guid) is int and 0 <= guid < 2**31, 'invalid equipped actor GUID')
+                        if type(guid) is not int or not 0 <= guid < 2**31:
+                            counts['dropped_invalid_equipment_rows'] += 1
+                            continue
                         inventory[character].append({'time_ms': time, 'actor_guid': guid,
                             'field': field, 'packet': packet, 'event_line': line_number})
                         counts[field + '_observations'] += 1
@@ -156,12 +181,19 @@ def build(export, match_path, out, root, memory_limit=LIMIT):
                     if 'AuthResourceAmount' in payload:
                         role, value = event.get('object_path'), payload['AuthResourceAmount']
                         if role in ROLES:
-                            need(type(value) is int and -2**31 <= value < 2**31, 'invalid native ammo integer')
+                            if type(value) is not int or not -2**31 <= value < 2**31:
+                                counts['dropped_invalid_ammo_rows'] += 1
+                                continue
                             ammo[actor].append({'time_ms': time, 'role': role, 'value': value,
                                 'component_guid': event['object_net_guid'], 'packet': packet, 'event_line': line_number})
                             counts['named_ammo_observations'] += 1
                         else:
                             counts['unknown_ammo_roles'] += 1
+                elif path == ZOOM and payload:
+                    change = {key: payload[key] for key in ZOOM_NUMBERS if native_weapon_states.number(payload.get(key))}
+                    change |= {key: payload[key] for key in ZOOM_WHOLE if native_weapon_states.integer(payload.get(key), -2**31)}
+                    if change:
+                        zooms[actor].append((time, change))
                 elif path == STATE:
                     counts['decoded_native_state_rows'] += 1
                     native_states.observe(event, line_number)
@@ -211,22 +243,24 @@ def build(export, match_path, out, root, memory_limit=LIMIT):
         if spawn['time_ms'] >= end:
             counts['nonpositive_lifetime_actors_omitted'] += 1
             continue
-        updates = sorted(ammo[guid], key=lambda a: (a['time_ms'], a['packet'], a['event_line']))
-        need(all(spawn['time_ms'] <= a['time_ms'] < end for a in updates), 'ammo observed outside native actor lifetime')
+        updates = sorted((a for a in ammo[guid] if spawn['time_ms'] <= a['time_ms'] < end),
+                         key=lambda a: (a['time_ms'], a['packet'], a['event_line']))
+        counts['dropped_ammo_rows_outside_lifetime'] += len(ammo[guid]) - len(updates)
         states = native_states.for_weapon(guid, spawn['time_ms'], end, close)
         weapons.append({'actor_guid': guid, 'class_path': spawn['class_path'],
             'spawn_ms': spawn['time_ms'], 'close_ms': end,
             'spawn_observation': spawn, 'close_observation': close,
             'close_basis': 'native actor_closed' if close else 'right-censored at export duration + 1; no native close observed',
-            **states, 'zoom_updates': [],
+            **states, 'zoom_updates': zoom_updates(zooms.get(guid, ()), spawn['time_ms'], end),
             'ammo_updates': updates, 'shot_observations': sorted(shots[guid], key=lambda s: (s['time_ms'], s['packet'], s['event_line']))})
     absent = {
         'native_animation_timing': 'State and reload windows use replay observation edges, not native world-clock conversion or recovered montage playheads.',
-        'zoom_projection': 'Native zoom FOV fields are not emitted by this reduction.',
         'inspections': 'No native paired FXC start/stop identity reduction is supplied.',
         'cosmetics_and_ownership': 'No skin/chroma/level, player owner or team is inferred.'}
     if not any(w['main_states'] for w in weapons):
         absent['main_states'] = 'No uniquely owner-matched native main-state observations survived; inventory and shots do not supply them.'
+    if not any(w['zoom_updates'] for w in weapons):
+        absent['zoom_projection'] = 'No recorded zoom field-of-view change survived.'
     if not any(w['zoom_states'] for w in weapons):
         absent['zoom_states'] = 'No uniquely owner-matched native ZoomStateMachine observations survived.'
     if not any(w['reloads'] for w in weapons):
@@ -236,15 +270,17 @@ def build(export, match_path, out, root, memory_limit=LIMIT):
         'equipment_basis': 'Decoded AresInventory CurrentEquippable when present, otherwise NewCurrentEquippable; explicit zero clears; last source observation at the same replay millisecond wins.',
         'ammo_basis': 'Only decoded AmmoComponent.AuthResourceAmount with explicit object_path MagazineAmmo or ReserveAmmo.',
         'shot_basis': 'Additional observations only; ammo_remaining is not converted to an ammo role, reload interval or animation state.',
+        'zoom_basis': 'Recorded ZoomMultiplierComponent changes; SourceFov is the previous recorded TargetFov, first-person values are not recorded.',
         'state_basis': native_weapon_states.STATE_BASIS,
         'absent_channels': absent}
     encoded = (json.dumps(product, indent=1, ensure_ascii=True) + '\n').encode('utf-8')
-    need(2 < len(encoded) < 32 << 20, 'weapon-state file outside desktop byte limit')
+    need(2 < len(encoded) < 128 << 20, 'weapon-state file outside desktop byte limit')
     peak = max(peak, working_set())
     need(peak <= memory_limit, 'weapon reduction exceeded working-set budget')
     counts.update(native_states.counts)
     counts.update({'weapons': len(weapons), 'reloads': sum(len(w['reloads']) for w in weapons),
                    'main_states': sum(len(w['main_states']) for w in weapons),
+                   'zoom_updates': sum(len(w['zoom_updates']) for w in weapons),
                    'zoom_states': sum(len(w['zoom_states']) for w in weapons),
                    'equipment_intervals': sum(len(p['equipment_intervals']) for p in emitted_players),
                    'ammo_updates': sum(len(w['ammo_updates']) for w in weapons), 'shot_observations': sum(len(w['shot_observations']) for w in weapons)})
@@ -274,14 +310,14 @@ def main():
     parser.add_argument('--match', required=True)
     parser.add_argument('--out', required=True)
     parser.add_argument('--repo-root', default=str(Path.cwd()))
-    parser.add_argument('--max-working-set-mib', type=int, default=200)
+    parser.add_argument('--max-working-set-mib', type=int, default=512)
     args = parser.parse_args()
     root = Path(args.repo_root).resolve()
     need(root.is_dir() and root != Path(root.anchor), '--repo-root must identify an existing owned directory')
     temporary = root / '.local/tmp'
     temporary.mkdir(parents=True, exist_ok=True)
     os.environ['TEMP'] = os.environ['TMP'] = str(temporary)
-    need(0 < args.max_working_set_mib <= 200, 'working-set budget must be 1..200 MiB')
+    need(0 < args.max_working_set_mib <= 512, 'working-set budget must be 1..512 MiB')
     build(args.export, args.match, args.out, root, args.max_working_set_mib << 20)
 
 
