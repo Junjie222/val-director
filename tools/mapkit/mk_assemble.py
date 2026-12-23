@@ -175,7 +175,7 @@ def resize_images(jobs, cache_dir):
         lst, rep = cache_dir / f'resize-list-{n}.json', cache_dir / f'resize-report-{n}.json'
         lst.write_text(json.dumps(todo), encoding='utf-8')
         result = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(HERE / 'resize_png.ps1'),
-                                 '-List', plain_path(lst), '-Report', plain_path(rep)], capture_output=True, text=True, timeout=3600)
+                                 '-List', plain_path(lst), '-Report', plain_path(rep)], capture_output=True, text=True, errors='replace', timeout=3600)
         if not rep.exists():
             raise SystemExit('image resize failed: ' + (result.stdout + result.stderr)[-2000:])
         rows = json.loads(rep.read_text(encoding='utf-8-sig'))

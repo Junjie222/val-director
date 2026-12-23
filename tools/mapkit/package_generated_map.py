@@ -304,7 +304,7 @@ def package(args):
         for option, value in (('--compatibility-evidence', args.compatibility_evidence), ('--far-vistas', args.far_vistas)):
             if value:
                 command += [option, str(safe_path(value))]
-        result = subprocess.run(command, capture_output=True, text=True)
+        result = subprocess.run(command, capture_output=True, text=True, errors='replace')
         need(result.returncode == 0, 'map wrapper refused the pass: ' + (result.stderr or result.stdout).strip())
         packed = json.loads((staged / 'map-manifest.json').read_text(encoding='utf-8'))
         need(set(packed['layers']) == set(layers) | ({'sky_dome'} if 'sky' in scenes else set()), 'wrapper omitted a generated layer')

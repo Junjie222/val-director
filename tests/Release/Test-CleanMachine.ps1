@@ -57,7 +57,7 @@ try
 {
  # ---------- 2: programs ----------
  $python=Join-Path $app 'replay-tools\python\python.exe'
- $run=Invoke-Clean $python '-c "import sys,json,hashlib,zlib,ctypes;print(sys.prefix);print(sys.path)"';Check ($run.Code -eq 0 -and $run.Text -notmatch 'site-packages') 'The bundled Python starts and sees no other Python'
+ $run=Invoke-Clean $python '-c "import sys,json,hashlib,zlib,ctypes;print(ascii(sys.prefix),ascii(sys.path))"';Check ($run.Code -eq 0 -and $run.Text -notmatch 'site-packages') 'The bundled Python starts and sees no other Python'
  $run=Invoke-Clean $python "-B `"$app\replay-tools\prepare_replay.py`" --help";Check ($run.Code -eq 0) 'The replay preparation script loads'
  $run=Invoke-Clean "$app\replay-tools\decoder\BoundedReplayDecoder.exe" '' @{COREHOST_TRACE='1';COREHOST_TRACEFILE="$user\decoder.trace"};Check (Uses-OwnRuntime "$user\decoder.trace") 'The replay decoder starts on the runtime in the zip'
  $run=Invoke-Clean $python "-B `"$PSScriptRoot\..\..\tools\release\check_release.py`" check `"$app`"";Check ($run.Code -eq 0) 'The content check accepts the unpacked files'
