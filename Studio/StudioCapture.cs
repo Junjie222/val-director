@@ -4,7 +4,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 namespace ValorantMvm;
-// --capture-studio <new-dir> [replay-ms] [ui|lighting|all|timeline|speed|focus|shapes|views|clips|shader[=name]|editing|titles|tour|play|aim[=gun+gun]|movie[=seconds], or several with commas]: opens the studio editor off-screen in a sandboxed project and saves
+// --capture-studio <new-dir> [replay-ms] [parts] [replay.vrf of a prepared match]; parts: [ui|lighting|all|timeline|speed|focus|shapes|views|clips|shader[=name]|editing|titles|tour|play|aim[=gun+gun]|movie[=seconds], or several with commas]: opens the studio editor off-screen in a sandboxed project and saves
 // full-window screenshots (GPU viewport included) of each properties page, and/or same-camera lighting comparisons (live raster and
 // path-traced) for the map sun, the old sun-only custom lighting, the relit custom sun and the sunbeam/dust preset. Never touches the
 // user's projects, keybinds or layout.

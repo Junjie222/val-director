@@ -3,6 +3,7 @@ namespace ValorantMvm;
 // with a scope one before the aim and one while it zooms in; the scoped ones also path traced. A gun with a zoom that nobody aims in this
 // match is shown at a moment it is held, with the aim set by this check ("made" in the name). Each picture is measured: what covers its middle, and how far the
 // sight is from it.
+// A gun with a scope and Chamber's own guns are also shown from in front of the player; Chamber's in hand, fired and just after they are gone.
 static partial class StudioCapture
 {
  static async Task Aimed(StudioWindow w,string root,string? only,List<object> report)
@@ -21,12 +22,25 @@ static partial class StudioCapture
    if(!trace)return;
    var traced=await w.Gpu.CapturePathTracedFrameAsync(frame,1280,720,64);w.CrosshairForTour(traced,1280,720,frame);Save(traced,1280,720,Path.Combine(root,name+"-traced.png"));
   }
+  async Task Outside(string name,int player,long time)
+  {
+   w.SelectPlayer(player);w.SetPlayerView(PlayerView.Follow);w.EditPlayerView(new(170,0,0,155),null);w.SeekTo(time);
+   if(w.Current is { } frame){Save(await w.Gpu.CaptureExportFrameAsync(frame,1920,1080,CancellationToken.None,includeFirstPersonOverlay:false),1920,1080,Path.Combine(root,name+".png"));report.Add(new{Kind="aim_outside",Name=name,Player=player,TimeMs=time});}else faults.Add(name+": no picture at this time");
+   w.EditPlayerView(PlayerViewOffsets.DefaultOf(PlayerView.Follow),null);w.SetPlayerView(PlayerView.FirstPerson);
+  }
   try
   {
+   foreach(var own in moments.Where(m=>m.Level==1&&HavenChamber.GunClass(m.ClassPath) is not null))
+   {
+    var name="aim-"+CinematicSkins.WeaponName(own.Gun);var held=states.EquippedIntervals(own.Player).Where(h=>h.ClassPath==own.ClassPath).ToArray();var longest=held.MaxBy(h=>h.EndMsExclusive-h.StartMs)!;var still=longest.StartMs+Math.Min(1200,(longest.EndMsExclusive-longest.StartMs)/2);
+    await Picture($"{name}-{still}-held",own.Player,still,own.Gun,false,false);await Outside($"{name}-{still}-held-outside",own.Player,still);
+    if(ShotEvents.Available&&ShotEvents.LoadBundled().ForPlayer(own.Player).FirstOrDefault(s=>held.Any(h=>s.TimeMs>=h.StartMs&&s.TimeMs<h.EndMsExclusive)) is { } shot){await Picture($"{name}-{shot.TimeMs}-fired",own.Player,shot.TimeMs+40,own.Gun,false,false);await Outside($"{name}-{shot.TimeMs}-fired-outside",own.Player,shot.TimeMs+40);}
+    await Picture($"{name}-{longest.EndMsExclusive}-gone",own.Player,longest.EndMsExclusive+250,own.Gun,false,false);await Outside($"{name}-{longest.EndMsExclusive}-gone-outside",own.Player,longest.EndMsExclusive+250);
+   }
    foreach(var m in moments)
    {
     var name=$"aim-{CinematicSkins.WeaponName(m.Gun)}{(m.Level>1?"-step"+m.Level:"")}-{m.TimeMs}";var scoped=AimView.IsScoped(m.Gun);await Picture(name,m.Player,m.TimeMs,m.Gun,true,scoped||guns is not null);
-    if(!scoped||m.Level>1)continue;
+    if(m.Level==1&&(scoped||guns is not null))await Outside(name+"-outside",m.Player,m.TimeMs);if(!scoped||m.Level>1)continue;
     await Picture(name+"-raised",m.Player,Math.Max(0,m.AimedMs-120),m.Gun,false,false);await Picture(name+"-zooming",m.Player,m.AimedMs+(m.Gun=="Boltsniper"?100:50),m.Gun,false,false);
    }
    // Guns with a zoom that nobody aims here.
