@@ -14,6 +14,7 @@ sealed class ReplayPreparationService : IDisposable
  readonly Dictionary<string, Observation> observations = new(StringComparer.OrdinalIgnoreCase);
  readonly Dictionary<string, Entry> entries = new(StringComparer.OrdinalIgnoreCase);
  readonly HashSet<string> manual = new(StringComparer.OrdinalIgnoreCase);
+ readonly HashSet<string> again = new(StringComparer.OrdinalIgnoreCase);
  Task? loop;
  Task pendingCompletion=Task.CompletedTask;
  Job? active;
@@ -113,6 +114,20 @@ sealed class ReplayPreparationService : IDisposable
   }
   if (retry) Notify();
   Refresh();
+ }
+ internal string ToolVersion => version;
+ // An installed pack from an older version stays in use until its replay is prepared again by this one.
+ internal void PrepareAgain(string path, string sha)
+ {
+  path = Path.GetFullPath(path);
+  if (!string.Equals(Path.GetExtension(path), ".vrf", StringComparison.OrdinalIgnoreCase)) return;
+  lock (sync)
+  {
+   if (disposed) return;
+   manual.Add(path); again.Add(sha);
+   if (entries.TryGetValue(sha + "-" + version, out var entry) && !ReferenceEquals(active?.Entry, entry) && (entry.Installed || entry.State != ReplayPreparationState.Ready)) { entry.Installed = false; QueueRetry(entry); }
+  }
+  Notify(); Refresh();
  }
  internal void Retry(string pathOrSha)
  {
@@ -251,7 +266,7 @@ sealed class ReplayPreparationService : IDisposable
     if (added) entries[key] = entry = new(sha, stamp.Bytes);
     else if (entry.RestartAfterSourceChange && !ReferenceEquals(active?.Entry, entry)) { entry.State = ReplayPreparationState.Queued; entry.RestartAfterSourceChange = false; }
    }
-   if (added && options.IsInstalledReplaySha(sha)) lock (sync) { entry.Installed = true; entry.State = ReplayPreparationState.Ready; entry.Stage = "installed"; entry.Message = "Installed replay pack is available"; }
+   if (added && options.IsInstalledReplaySha(sha)) lock (sync) if (!again.Contains(sha)) { entry.Installed = true; entry.State = ReplayPreparationState.Ready; entry.Stage = "installed"; entry.Message = "Installed replay pack is available"; }
    // On restart, let the pinned worker's cheap existing-pack branch re-resolve current map/agent assets.
    // Its returned publication is independently verified below; a C# receipt alone never makes Ready.
   }

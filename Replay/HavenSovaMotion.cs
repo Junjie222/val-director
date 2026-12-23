@@ -15,22 +15,26 @@ internal static class HavenSovaMotion
  internal const string PovCameraBasis="Recorded possessed-drone root, yaw and view pitch; zero eye-offset reconstruction (native camera-manager offset is not exported); hidden native PawnMesh1P, no held weapon";
  internal const string PovCameraRule="possessed_drone_camera_reconstructed";
  internal sealed record Sample(long TimeMs,Point3D Position,double YawDeg,double? ViewPitchDeg);
- internal sealed record Data(IReadOnlyDictionary<int,Sample[]> Tracks);
- static readonly ReplayCache<Data> bundled=new();static readonly Data empty=new(new Dictionary<int,Sample[]>());
+ // Flights holds the actors placed by ReplicatedMovement (projectiles), whose pitch is the body's own; every other track is a creature.
+ internal sealed record Data(IReadOnlyDictionary<int,Sample[]> Tracks,IReadOnlyDictionary<int,string> Classes,IReadOnlySet<int> Flights);
+ internal const string CompactSchema="mvm-ability-motion-2";
+ const int MaximumBytes=32<<20,MaximumTracks=4096,MaximumSamples=1_000_000;
+ static readonly ReplayCache<Data> bundled=new();static readonly Data empty=new(new Dictionary<int,Sample[]>(),new Dictionary<int,string>(),new HashSet<int>());
  internal static string? LoadFailure {get;private set;}
  static Data Load()=>bundled.Get(pack=>
  {
   LoadFailure=null;if(pack.AbilityMotion is not { } layer)return empty;
-  try{Need(new FileInfo(layer.Path).Length is >0 and <(8<<20),"file bounds");return Read(File.ReadAllBytes(layer.Path),layer.Sha256,pack.ReplaySha256,pack.DurationMs,layer.Count("tracks"),layer.Count("samples"));}
+  try{Need(new FileInfo(layer.Path).Length is >0 and <MaximumBytes,"file bounds");return Read(File.ReadAllBytes(layer.Path),layer.Sha256,pack.ReplaySha256,pack.DurationMs,layer.Count("tracks"),layer.Count("samples"));}
   catch(Exception error)when(error is IOException or InvalidDataException or JsonException or InvalidOperationException or KeyNotFoundException or FormatException or OverflowException){LoadFailure=error.Message;return empty;}
  });
  static void Need(bool condition,string reason){if(!condition)throw new InvalidDataException("Recorded drone motion is inconsistent: "+reason);}
  internal static Data Read(byte[] bytes,string hash,string replay,long duration,int tracks,int samples)
  {
-  Need(bytes.Length is >0 and <(8<<20)&&Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()==hash,"file hash or bounds");
+  Need(bytes.Length is >0 and <MaximumBytes&&Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()==hash,"file hash or bounds");
   using var doc=JsonDocument.Parse(bytes);var root=doc.RootElement;
-  Need(root.GetProperty("schema").GetString()=="mvm-ability-motion-1"&&root.GetProperty("source_replay_sha256").GetString()==replay&&root.GetProperty("duration_ms").GetInt64()==duration,"source replay identity");
-  Need(tracks is >0 and <=64&&samples is >0 and <=200000,"manifest counts");
+  var compact=root.GetProperty("schema").GetString()==CompactSchema;Need((compact||root.GetProperty("schema").GetString()=="mvm-ability-motion-1")&&root.GetProperty("source_replay_sha256").GetString()==replay&&root.GetProperty("duration_ms").GetInt64()==duration,"source replay identity");
+  if(compact)return ReadCompact(root,duration,tracks,samples);
+  Need(bytes.Length<(8<<20)&&tracks is >0 and <=64&&samples is >0 and <=200000,"manifest counts");
   var result=new Dictionary<int,Sample[]>();var observed=0;
   foreach(var item in root.GetProperty("tracks").EnumerateArray())
   {
@@ -46,7 +50,28 @@ internal static class HavenSovaMotion
    }
    observed+=values.Count;Need(observed<=200000&&result.TryAdd(guid,values.ToArray()),"duplicate actor or sample limit");
   }
-  Need(result.Count==tracks&&observed==samples,"rederived manifest counts");return new(result);
+  Need(result.Count==tracks&&observed==samples,"rederived manifest counts");return new(result,result.Keys.ToDictionary(x=>x,_=>DroneClass),new HashSet<int>());
+ }
+ // Every recorded creature and projectile of a replay: rows are [time_ms, x, y, z, yaw, pitch] in centimetres and degrees. A resting actor
+ // keeps only the first and last row of its rest, so a gap over 250 ms holds the earlier row, as At does.
+ static Data ReadCompact(JsonElement root,long duration,int tracks,int samples)
+ {
+  Need(tracks is >0 and <=MaximumTracks&&samples is >0 and <=MaximumSamples,"manifest counts");
+  var result=new Dictionary<int,Sample[]>();var classes=new Dictionary<int,string>();var flights=new HashSet<int>();var observed=0;
+  foreach(var item in root.GetProperty("tracks").EnumerateArray())
+  {
+   var guid=item.GetProperty("actor_guid").GetInt32();var path=item.GetProperty("class_path").GetString();var source=item.GetProperty("source").GetString();
+   Need(guid>0&&path is {Length:>6 and <2048}&&path.StartsWith("/Game/",StringComparison.Ordinal)&&source is "movement" or "replicated_movement","actor identity");
+   var rows=item.GetProperty("rows");Need(rows.GetArrayLength() is >0 and <=MaximumSamples,"track bounds");var values=new Sample[rows.GetArrayLength()];long previous=-1;var i=0;
+   foreach(var row in rows.EnumerateArray())
+   {
+    Need(row.GetArrayLength()==6,"row dimensions");var t=row[0].GetInt64();var p=new Point3D(row[1].GetDouble(),row[2].GetDouble(),row[3].GetDouble());var yaw=row[4].GetDouble();var pitch=row[5].GetDouble();
+    Need(t>previous&&t<=duration&&Math.Max(Math.Abs(p.X),Math.Max(Math.Abs(p.Y),Math.Abs(p.Z)))<1e7&&double.IsFinite(yaw)&&double.IsFinite(pitch),"sample clock or finite source transform");
+    previous=t;values[i++]=new(t,p,yaw,pitch);
+   }
+   observed+=values.Length;Need(observed<=MaximumSamples&&result.TryAdd(guid,values),"duplicate actor or sample limit");classes[guid]=path!;if(source=="replicated_movement")flights.Add(guid);
+  }
+  Need(result.Count==tracks&&observed==samples,"rederived manifest counts");return new(result,classes,flights);
  }
  internal static Sample At(Sample[] track,double timeMs)
  {
@@ -71,7 +96,8 @@ internal static class HavenSovaMotion
  }
  internal static CameraPose? CameraAt(int pawnGuid,long timeMs,double fov)
  {
-  if(ReplayPacks.Active.BuiltIn||!Load().Tracks.TryGetValue(pawnGuid,out var track)||timeMs<track[0].TimeMs-250||timeMs>track[^1].TimeMs+250)return null;
+  // Only the drone's own camera rule is known; another possessed creature keeps the player's view.
+  if(ReplayPacks.Active.BuiltIn||Load() is var data&&data.Classes.GetValueOrDefault(pawnGuid)!=DroneClass||!data.Tracks.TryGetValue(pawnGuid,out var track)||timeMs<track[0].TimeMs-250||timeMs>track[^1].TimeMs+250)return null;
   var sample=At(track,timeMs);return sample.ViewPitchDeg is null?null:Camera(sample,fov);
  }
  // Called only for the selected Player view after the caller resolves the exact
@@ -97,10 +123,20 @@ internal static class HavenSovaMotion
  // views and all other drones retain their existing world presentation.
  internal static bool HideOwnDrone(ReplayFrame frame,AbilityData.Object actor,int? currentPossessedPawnGuid)
   =>IsDronePov(frame)&&actor.ActorGuid>0&&currentPossessedPawnGuid==actor.ActorGuid&&actor.Kind=="ability_pawn"&&actor.ClassPath==DroneClass;
- internal static Func<double,Matrix3D>? Path(AbilityData.Object actor)
+ // A creature's recorded path (seconds from its spawn). Its view pitch is not a tilt of the body, so only the yaw turns it.
+ internal static Func<double,Matrix3D>? Path(AbilityData.Object actor)=>ReplayPacks.Active.BuiltIn||actor.Kind!="ability_pawn"?null:Path(actor,Load());
+ internal static Func<double,Matrix3D>? Path(AbilityData.Object actor,Data data)
  {
-  if(ReplayPacks.Active.BuiltIn||actor.Kind!="ability_pawn"||actor.ClassPath!=DroneClass||!Load().Tracks.TryGetValue(actor.ActorGuid,out var track))return null;
-  if(track[0].TimeMs<actor.StartMs-250||track[^1].TimeMs>actor.EndMsExclusive+250)return null;
+  if(data.Flights.Contains(actor.ActorGuid)||data.Classes.GetValueOrDefault(actor.ActorGuid)!=actor.ClassPath||!data.Tracks.TryGetValue(actor.ActorGuid,out var track)||!Within(actor,track))return null;
   return seconds=>Transform(At(track,actor.StartMs+seconds*1000));
+ }
+ static bool Within(AbilityData.Object actor,Sample[] track)=>track[0].TimeMs>=actor.StartMs-250&&track[^1].TimeMs<=actor.EndMsExclusive+250;
+ // A projectile's (or thrown object's) recorded positions after its spawn, with the spawn itself in front; null when the replay has none.
+ // Rows come when the game sent them: over a gap of more than 250 ms the caller may bend its own arc through these points.
+ internal static IReadOnlyList<Sample>? Flight(AbilityData.Object actor)=>ReplayPacks.Active.BuiltIn?null:Flight(actor,Load());
+ internal static IReadOnlyList<Sample>? Flight(AbilityData.Object actor,Data data)
+ {
+  if(!data.Flights.Contains(actor.ActorGuid)||data.Classes.GetValueOrDefault(actor.ActorGuid)!=actor.ClassPath||!data.Tracks.TryGetValue(actor.ActorGuid,out var track)||!Within(actor,track))return null;
+  return track[0].TimeMs<=actor.StartMs?track:[new(actor.StartMs,new(actor.LocationCm.X,-actor.LocationCm.Y,actor.LocationCm.Z),actor.YawDeg,actor.PitchDeg),..track];
  }
 }
