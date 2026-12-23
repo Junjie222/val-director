@@ -554,9 +554,9 @@ sealed partial class StudioWindow : Window
  internal void ShowSceneProperty(string id)
  {
   if(ObjectKeyCatalog.Target(id) is { } target){properties.Select("objects");objectPanel?.Select(target);objectPanel?.BringIntoView();return;}
+  if(id.StartsWith(EffectKeyCatalog.BlindsPrefix,StringComparison.Ordinal)){properties.Select("camera");SetTab(1);effectsPanel.Keys.ToggleForChecks(EffectKeyCatalog.Id(EffectSwitches.BlindsIndex,false)).BringIntoView();return;}
   if(EffectKeyCatalog.IsEffect(id)){properties.Select("overlays");effectsPanel.Keys.ToggleForChecks(id).BringIntoView();return;}
   if(MovementKeyCatalog.IsMovement(id))
-  if(id.StartsWith(EffectKeyCatalog.BlindsPrefix,StringComparison.Ordinal)){properties.Select("camera");SetTab(1);effectsPanel.Keys.ToggleForChecks(EffectKeyCatalog.Id(EffectSwitches.BlindsIndex,false)).BringIntoView();return;}
   {
    properties.Select("camera");SetTab(1);FrameworkElement? field=id.StartsWith("pov.",StringComparison.Ordinal)?feelPanel.RevealKey(id):movementKeys.ToggleForChecks(id);
    for(DependencyObject? d=field;d is not null;d=LogicalTreeHelper.GetParent(d))if(d is Expander e)e.IsExpanded=true;UpdateLayout();field?.BringIntoView();return;
