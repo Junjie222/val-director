@@ -268,6 +268,10 @@ class Bundle:
             if stem.endswith('_foe') or name not in entries: continue
             foe = next((n for n in entries if n != name and entries[n].get('type') == 'ParticleSystemComponent' and n.replace('_GEN_VARIABLE', '').lower() == stem + '_foe'), None)
             if foe and entries[foe].get('ally'): entries[name]['enemy'] = entries[foe]['ally']; entries[name]['foe_component'] = foe; del entries[foe]
+        # One system for both sides with an enemy-coloured twin that no other component shows: an enemy sees the twin.
+        for e in entries.values():
+            twin = self.foe_sibling(e['ally']) if e.get('type') == 'ParticleSystemComponent' and e.get('ally') and e['ally'] == e.get('enemy') else None
+            if twin and not any(twin in (x.get('ally'), x.get('enemy')) for x in entries.values()): e['enemy'] = twin; e['enemy_by_name'] = True
         scalars = {**(base or {}).get('scalars', {}), **{k: v for k, v in self.s.defaults(path).items() if number(v)}}
         self.fxc_spawns[path] = {'spawners': [e for e in entries.values() if e.get('ally') or e.get('enemy') or e.get('mesh')], 'scalars': scalars, 'super': parent}
         return self.fxc_spawns[path]
@@ -298,6 +302,7 @@ class Bundle:
             foe = {c['name']: f for c in actor.get('components') or [] if c.get('particle') in self.particles for f in [self.foe_sibling(c['particle'])] if f and f in self.particles}
             if foe: actor['foe_variants'] = foe
             for c in actor.get('components') or []: c.pop('_keys', None)
+        for path in list(self.particles): self.foe_sibling(path)  # the program looks for the twin of any effect by its name
 
     def component_classes(self):
         return {path: self.s.defaults(path) for path in sorted(self.s.rows) if path.startswith(COMPONENTS) and leaf(path).startswith('Comp_FXC_') and self.s.has(path)}

@@ -1,5 +1,5 @@
 """CPU checks for the ability-effects run with a stand-in for the exporters and made-up packages. They read no game files."""
-import hashlib, json, struct, tempfile, unittest, zlib
+import hashlib, json, shutil, struct, tempfile, unittest, zlib
 from array import array
 from pathlib import Path
 from unittest import mock
@@ -199,6 +199,13 @@ class PrepareEffectsTests(unittest.TestCase):
         self.run_kit(); spawner, = self.bundle()['fxc_spawns'][A + 'Ability_Q/FXC_Alpha_Q_Land']['spawners']
         self.assertEqual((spawner['ally'], spawner['enemy'], spawner['foe_component']), (A + 'VFX/PS_Glow', A + 'VFX/PS_Glow_FOE', 'Fx_Foe_GEN_VARIABLE'))
 
+    def test_the_enemy_coloured_twin_of_an_effect_is_read_though_nothing_names_it(self):
+        folder = f'{S}Characters/Alpha/'; paths = [folder + name + '.uasset' for name in ('VFX/PS_Glow', 'VFX/PS_Glow_FOE', 'VFX/PS_Ray_VFX', 'VFX/PS_Ray_FOE_VFX', 'VFX/PS_Lonely_Foe', 'UI/T_Icon', 'UI/T_Icon_FOE')] + [f'{S}Characters/Beta/VFX/PS_Glow{end}.uasset' for end in ('', '_FOE')]
+        self.assertEqual(kit.classes_job('Alpha', paths)['roots'], sorted({*kit.SKELETONS, folder + 'VFX/PS_Glow_FOE.uasset', folder + 'VFX/PS_Ray_FOE_VFX.uasset'}))
+        glow, foe, q = A + 'VFX/PS_Glow', A + 'VFX/PS_Glow_FOE', A + 'Ability_Q/'; part = lambda name, system: (name, 'ParticleSystemComponent', {'Template': ref('ParticleSystem', system)})
+        self.game[q + 'FXC_Alpha_Q_Land'] = blueprint('FXC_Alpha_Q_Land', objects=[part('Only', glow)]); self.run_kit(); spawner, = self.bundle()['fxc_spawns'][q + 'FXC_Alpha_Q_Land']['spawners']; self.assertEqual((spawner['ally'], spawner['enemy'], spawner['enemy_by_name']), (glow, foe, True))
+        self.game[q + 'FXC_Alpha_Q_Land'] = blueprint('FXC_Alpha_Q_Land', objects=[part('Friends', glow), part('Others', foe)]); shutil.rmtree(self.root / 'work'); self.run_kit(); self.assertEqual([(s['ally'], s['enemy']) for s in self.bundle()['fxc_spawns'][q + 'FXC_Alpha_Q_Land']['spawners']], [(glow, glow), (foe, foe)])
+
     def test_materials_keep_the_instances_values_over_the_parents(self):
         self.run_kit(); material = self.bundle()['materials'][A + 'VFX/MI_Glow']
         self.assertEqual((material['scalars'], material['blend'], material['shading'], material['two_sided'], material['dynamic_names']), ({'Power': 3.0, 'Speed': 4.0}, 'EBlendMode::BLEND_Additive', 'EMaterialShadingModel::MSM_Unlit', True, ['Fade', 'None']))
@@ -296,7 +303,7 @@ class PrepareEffectsTests(unittest.TestCase):
     def test_hits_and_impacts_keep_the_games_tables(self):
         self.run_kit(); toy = '/Game/Equippables/Guns/Rifles/Toy/'; tables = self.common('hits/confirmed-character-selector.json')
         self.assertEqual({f['file']: f['sha256'] for f in self.common('hits/manifest.json')['files']}['confirmed-character-selector.json'], hashlib.sha256((self.root / 'pack/_Common/hits/confirmed-character-selector.json').read_bytes()).hexdigest())
-        self.assertEqual((sorted(self.common('hits/native-vfx.json')['particles']), tables['selection_tables']['Non Blood Particles']['HeadKill']['orientation'], list(tables['curves'])), ([A + 'VFX/PS_Glow', toy + 'S0/VFX/MFlash_Toy'], 'Out', ['/Game/VFX/Curves/Size_CURVE']))
+        self.assertEqual((sorted(self.common('hits/native-vfx.json')['particles']), tables['selection_tables']['Non Blood Particles']['HeadKill']['orientation'], list(tables['curves'])), ([A + 'VFX/PS_Glow', A + 'VFX/PS_Glow_FOE', toy + 'S0/VFX/MFlash_Toy'], 'Out', ['/Game/VFX/Curves/Size_CURVE']))
         impacts = self.common('impacts/world-impacts.json'); wall = '/Game/Blueprints/Weapons/FXC_Impact_Toy'
         self.assertEqual((impacts['surface_names'], impacts['physical_materials']), ({'0': 'Default', '6': 'Toy_Wood'}, {'/Game/Environment/PhysicalMaterials/M_ToyWood': 6}))
         self.assertEqual((impacts['bullets'], impacts['guns']), ({toy + 'Projectile_Toy': {'entry': wall, 'stop': wall + '_NoPen'}}, {'Toy': {'FiringState_GEN_VARIABLE': toy + 'Projectile_Toy'}}))
