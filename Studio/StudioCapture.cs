@@ -157,16 +157,18 @@ static class StudioCapture
   dialog.Show();try{await Task.Delay(300);SaveWindow(dialog,Path.Combine(root,"shape-render-dialog.png"));}finally{dialog.Close();}w.SetFrameShape(0);
  }
  // The Player camera outside the body: Follow, Follow from the front and Wide of the player whose kill is nearest to the asked time.
+ // Managed = live objects and garbage not collected yet; Private also holds the graphics driver's and native memory.
+ static object MemoryMb(){using var p=System.Diagnostics.Process.GetCurrentProcess();return new{Managed=GC.GetTotalMemory(false)>>20,Heap=GC.GetGCMemoryInfo().TotalCommittedBytes>>20,Private=p.PrivateMemorySize64>>20,WorkingSet=p.WorkingSet64>>20,Peak=p.PeakWorkingSet64>>20};}
  // Every player of the open match through their own camera, then the shot camera beside one of them: roster, strip, bodies, arms and map.
  static async Task Roster(StudioWindow w,Func<string,Task> shot,long at,List<object> report)
  {
   var match=w.MatchForChecks;var map=ReplayPacks.MapFor(w.Replay)!;
-  report.Add(new{Kind="match",Players=match.Players.Count,Rounds=match.Rounds.Count,Kills=match.Kills.Count,w.Replay.MapName,FlatMap=map.Flat,MissingAgents=w.Replay.StandIns?.Agents,w.Replay.VersionTested,Note=StudioLauncher.StandInNote(w.Replay,map)});
+  report.Add(new{Kind="match",Players=match.Players.Count,Rounds=match.Rounds.Count,Kills=match.Kills.Count,w.Replay.MapName,FlatMap=map.Flat,MissingAgents=w.Replay.StandIns?.Agents,w.Replay.VersionTested,Note=StudioLauncher.StandInNote(w.Replay,map),Memory=MemoryMb()});
   foreach(var player in match.Players)
   {
    var alive=match.AliveIntervals(player.Index).Where(a=>a.End-a.Start>2000).OrderBy(a=>Math.Abs((a.Start+a.End)/2-at)).FirstOrDefault();if(alive.End==0){report.Add(new{Kind="roster",player.Index,player.AgentCodename,Seen=false});continue;}
    w.SelectTab(1);w.SelectPlayer(player.Index);w.SeekTo((alive.Start+alive.End)/2);await shot($"player-{player.Index}");
-   report.Add(new{Kind="roster",player.Index,player.AgentCodename,player.Team,Seen=true,w.TimeMs,Equipment=match.EquipmentAt(player.Index,w.TimeMs),Strip=w.Strip.ChipRectForChecks(player.Index) is not null,Frame=w.Current is not null});
+   report.Add(new{Kind="roster",player.Index,player.AgentCodename,player.Team,Seen=true,w.TimeMs,Equipment=match.EquipmentAt(player.Index,w.TimeMs),Strip=w.Strip.ChipRectForChecks(player.Index) is not null,Frame=w.Current is not null,Memory=MemoryMb()});
   }
   var kill=match.Kills.OrderBy(k=>Math.Abs(k.TimeMs-at)).FirstOrDefault();if(kill is null)return;
   w.SelectTab(1);w.SelectPlayer(kill.Victim);w.SeekTo(kill.TimeMs-1500);w.SetPlayerView(PlayerView.Follow);await shot("follow-victim");w.SelectPlayer(kill.Killer);w.SeekTo(kill.TimeMs-300);await shot("follow-killer");
