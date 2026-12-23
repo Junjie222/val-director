@@ -6,7 +6,7 @@ namespace ValorantMvm;
 // Stands in for every bundled tool: writes the files each step must leave behind, with invented content and no game data.
 static class FakeTools
 {
- const string Build="++Ares-Core+release-13.10",Map="/Game/Maps/Rook/Rook";
+ const string Build="++Ares-Core+release-13.10",Map="/Game/Maps/Rook/Rook";const int Kit=7;
  internal static int? Run(string[] args)
  {
   if(Path.GetFileNameWithoutExtension(Environment.ProcessPath)=="mappings")
@@ -39,14 +39,14 @@ static class FakeTools
    default:return 9;
   }
  }
- // A finished set with its list. Skins: one folder per key; a chroma called "gone" cannot be made.
+ // A finished set with its list. Skins: one folder per key, made with the weapon the list names; a chroma called "gone" cannot be made, one called "strange" gets another form.
  static void Assets(MapPreparationAssets assets,string folder,string? list)
  {
   Directory.CreateDirectory(folder);var files=new List<object>();var made=new List<string>();var left=new List<object>();
-  void Put(string name){var path=Path.Combine(folder,name);Directory.CreateDirectory(Path.GetDirectoryName(path)!);File.WriteAllText(path,"made "+name);files.Add(new{path=name,bytes=new FileInfo(path).Length,sha256=Hash(path)});}
+  void Put(string name,string? text=null){var path=Path.Combine(folder,name);Directory.CreateDirectory(Path.GetDirectoryName(path)!);File.WriteAllText(path,text??"made "+name);files.Add(new{path=name,bytes=new FileInfo(path).Length,sha256=Hash(path)});}
   if(list is null){Put("one.bin");Put("folder/two.bin");made.Add("first");left.Add(new{part="second",reason="It is not in this game version."});}
-  else foreach(var t in JsonDocument.Parse(File.ReadAllText(list)).RootElement.GetProperty("tuples").EnumerateArray()){var key=t.GetProperty("key").GetString()!;if(t.GetProperty("chroma").GetString()=="gone")left.Add(new{part=key,reason="It is not in this game version."});else{Put(key+"/cosmetic-manifest.json");made.Add(key);}}
-  File.WriteAllText(Path.Combine(folder,assets.Manifest),JsonSerializer.Serialize(new{schema=assets.Schema,game_version=Build,made,left_out=left,files}));
+  else foreach(var t in JsonDocument.Parse(File.ReadAllText(list)).RootElement.GetProperty("tuples").EnumerateArray()){var key=t.GetProperty("key").GetString()!;var chroma=t.GetProperty("chroma").GetString();if(chroma=="gone")left.Add(new{part=key,reason="It is not in this game version."});else{Put(key+"/cosmetic-manifest.json",chroma=="strange"?"old":"made with "+t.GetProperty("class_path").GetString()+" "+t.GetProperty("primary").GetString());made.Add(key);}}
+  File.WriteAllText(Path.Combine(folder,assets.Manifest),JsonSerializer.Serialize(new{schema=assets.Schema,game_version=Build,kit=Kit,made,left_out=left,files}));
  }
  internal static void WriteBuildScan(string file,string executableSha,string build)=>File.WriteAllText(file,JsonSerializer.Serialize(new{schema="mvm-installed-native-build-scan-1",source_sha256=executableSha,complete_scan=true,matches=new[]{new{value=build},new{value=build}}}));
  static string Hash(string file)=>Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(file)));
@@ -128,13 +128,13 @@ static class FakeTools
  {
   Action<string>? spoil=null;var full=false;
   MapPreparationService Service()=>new(new(){AppRoot=app,WorkspaceRoot=work,GameRunning=()=>false,ResourceGate=()=>new(true),RunningGate=()=>full?new(false,"The PC is full."):new(true),ValidateInventoryAsync=(_,_,_,_)=>throw new InvalidDataException("This is not a map."),
-   ValidateAssetsAsync=(assets,folder,build,token)=>{spoil?.Invoke(folder);return MapPreparationAssetFiles.ValidateAsync(assets,folder,build,token);}});
+   ValidateAssetsAsync=(assets,folder,build,token)=>{spoil?.Invoke(folder);return MapPreparationAssetFiles.ValidateAsync(assets,folder,build,token);},AcceptsSkin=folder=>!File.ReadAllText(Path.Combine(folder,"cosmetic-manifest.json")).StartsWith("old")});
   MapPreparationSelection Wanted(MapPreparationAssets assets,string? list=null)=>new(install,null,assets.Package,assets.Name,list);
   foreach(var assets in new[]{MapPreparationAssets.Effects,MapPreparationAssets.Sounds})
   {
    var result=await Service().RunAsync(Wanted(assets),_=>{},CancellationToken.None);if(!result.Completed)Console.WriteLine(result.Message);
    check(assets.Name+" are added in their own folder",result.Completed&&Path.GetFileName(result.ManifestPath)==assets.Manifest&&File.Exists(result.ManifestPath)&&result.ManifestPath!.StartsWith(Path.Combine(work,"packs",assets.Folder,"generated-"))&&result.Message.StartsWith(assets.Name+" (1 part left out) added for game version 13.10."));
-   check(assets.Name+" are found again by game version",MapPreparationAssetFiles.Versions(assets,[Path.Combine(work,"packs")]).SequenceEqual([Build])&&!MapPreparationAssetFiles.Versions(assets,[Path.Combine(work,"nothing")]).Any());
+   check(assets.Name+" are found again by game version",MapPreparationAssetFiles.Sets(assets,[Path.Combine(work,"packs")]).Select(s=>s.Version).SequenceEqual([Build])&&!MapPreparationAssetFiles.Sets(assets,[Path.Combine(work,"nothing")]).Any());
   }
   foreach(var (name,change,message) in new (string,Action<string>,string)[]{("changed",f=>File.AppendAllText(Path.Combine(f,"one.bin"),"x"),"differs from its list"),("added",f=>File.WriteAllText(Path.Combine(f,"extra.bin"),"x"),"missing from its list"),("lost",f=>File.Delete(Path.Combine(f,"one.bin")),"one.bin")})
   {
@@ -142,14 +142,20 @@ static class FakeTools
    check("A set with a file "+name+" is not added",!refused.Completed&&!refused.Stopped&&refused.Message.Contains(message)&&Directory.GetDirectories(Path.Combine(work,"packs","effects")).Length==before);
    Directory.Delete(refused.DetailsDirectory!,true); // the next case starts with whole files
   }
-  static string List(params (string Key,string Chroma)[] skins)=>PreparationSkin.List(skins.Select(s=>new PreparationSkin(s.Key,"Gun_"+s.Key+"_PrimaryAsset","Level1",s.Chroma)));
+  static string List(params (string Key,string Chroma)[] skins)=>PreparationSkin.List(skins.Select(s=>new PreparationSkin(s.Key,"Gun_"+s.Key+"_PrimaryAsset","Level1",s.Chroma,"/Game/Gun","Gun_PrimaryAsset")));
   var cosmetics=Path.Combine(work,"packs","cosmetics");string Skin(string key)=>Path.Combine(cosmetics,key,"cosmetic-manifest.json");
   var nothing=await Service().RunAsync(Wanted(MapPreparationAssets.Skins),_=>{},CancellationToken.None);check("Skins need a match",!nothing.Completed&&nothing.Message.Contains("Choose the match"));
   var skins=await Service().RunAsync(Wanted(MapPreparationAssets.Skins,List(("aa1","x"),("bb2","y"),("cc3","gone"))),_=>{},CancellationToken.None);if(!skins.Completed)Console.WriteLine(skins.Message);
   check("Each skin gets its own folder",skins.Completed&&skins.Message.StartsWith("2 skins (1 part left out) added")&&File.Exists(Skin("aa1"))&&File.Exists(Skin("bb2"))&&MapPreparationAssetFiles.Keys(cosmetics).Order().SequenceEqual(["aa1","bb2"])&&Directory.GetFiles(cosmetics,"list-*.json").Length==1);
-  check("A skin this game version does not have is remembered for it",MapPreparationAssetFiles.LeftOut(cosmetics,Build).SetEquals(["cc3"])&&MapPreparationAssetFiles.LeftOut(cosmetics,"another version").Count==0);
+  check("A skin this game version does not have is remembered for it",MapPreparationAssetFiles.LeftOut(cosmetics,Build,Kit) is{Count:1} left&&left["cc3"]=="It is not in this game version."&&MapPreparationAssetFiles.LeftOut(cosmetics,"another version",Kit).Count==0&&MapPreparationAssetFiles.LeftOut(cosmetics,Build,Kit+1).Count==0);
+  check("A skin is made with the weapon it was on",File.ReadAllText(Skin("aa1"))=="made with /Game/Gun Gun_PrimaryAsset");
   File.WriteAllText(Skin("bb2"),"from the first match");var second=await Service().RunAsync(Wanted(MapPreparationAssets.Skins,List(("bb2","y"),("dd4","x"))),_=>{},CancellationToken.None);
   check("The next match adds only what is new",second.Completed&&File.ReadAllText(Skin("bb2"))=="from the first match"&&File.Exists(Skin("dd4")));
+  File.WriteAllText(Skin("bb2"),"old");var renewed=await Service().RunAsync(Wanted(MapPreparationAssets.Skins,List(("bb2","y"),("aa1","x"),("hh8","strange"))),_=>{},CancellationToken.None);
+  check("A skin the app cannot read is made again and takes the old one's place",renewed.Completed&&File.ReadAllText(Skin("bb2")).StartsWith("made with")&&MapPreparationAssetFiles.Keys(cosmetics).Order().SequenceEqual(["aa1","bb2","dd4"])&&Directory.GetDirectories(cosmetics).Length==3);
+  check("A new skin the app cannot show is not added and says why",!Directory.Exists(Path.Combine(cosmetics,"hh8"))&&MapPreparationAssetFiles.LeftOut(cosmetics,Build,Kit)["hh8"].Contains("cannot show it"));
+  var lost=Wanted(MapPreparationAssets.Skins,List(("gg7","gone")));var none=await Service().RunAsync(lost,_=>{},CancellationToken.None);var tried=await Service().RunAsync(lost,_=>{},CancellationToken.None);
+  check("When none can be made the reasons are kept, and another try starts anew",!none.Completed&&!none.Stopped&&none.Message.StartsWith("None of them could be made")&&MapPreparationAssetFiles.LeftOut(cosmetics,Build,Kit).ContainsKey("gg7")&&!Directory.Exists(Path.Combine(cosmetics,"gg7"))&&!tried.Completed&&tried.DetailsDirectory!=none.DetailsDirectory);
   var one=Wanted(MapPreparationAssets.Skins,List(("ee5","x")));var stopped=await Service().RunAsync(one,p=>{if(p.Message.StartsWith("Step 2 of 3"))full=true;},CancellationToken.None);full=false;
   var other=await Service().RunAsync(Wanted(MapPreparationAssets.Skins,List(("ff6","x"))),_=>{},CancellationToken.None);var resumed=await Service().RunAsync(one,_=>{},CancellationToken.None);
   check("A stopped run goes on only for the same skins",stopped.Stopped&&!stopped.Completed&&other.Completed&&other.DetailsDirectory!=stopped.DetailsDirectory&&resumed.Completed&&resumed.DetailsDirectory==stopped.DetailsDirectory&&File.Exists(Skin("ee5")));
@@ -157,13 +163,36 @@ static class FakeTools
  // "Prepare this match": which parts, in which order, and what pausing and failing do.
  static async Task MatchAsync(string app,string work,string install,Action<string,bool> check)
  {
-  using var cosmetics=JsonDocument.Parse("{\"asset_tuples\":[{\"key\":\"aa1\",\"skin\":\"Gun_One_PrimaryAsset\",\"level\":\"L\",\"chroma\":\"C\"},{\"key\":\"bb2\",\"skin\":\"Gun_Standard_PrimaryAsset\",\"level\":\"L\",\"chroma\":\"C\"},{\"key\":\"../up\",\"skin\":\"Gun_Two_PrimaryAsset\",\"level\":\"L\",\"chroma\":\"C\"}]}");
-  var read=PreparationSkin.Read(cosmetics.RootElement);check("Skins are read from a replay's own list",read.Select(s=>s.Key).SequenceEqual(["aa1","bb2"])&&!read[0].IsDefault&&read[1].IsDefault);
-  var skins=read.Where(s=>!s.IsDefault).ToArray();var tools=MapPreparationAssetFiles.Tools(app);var facts=new MatchFacts(install,("Corrode",Map),false,false,skins,false,false,tools);string Keys(IEnumerable<MatchStep> steps)=>string.Join(' ',steps.Select(s=>s.Key));
+  using var cosmetics=JsonDocument.Parse("""
+   {"asset_tuples":[{"key":"aa1","skin":"Gun_One_PrimaryAsset","level":"L","chroma":"C","class_path":"/Game/Gun","primary":"Gun_PrimaryAsset"},{"key":"bb2","skin":"Gun_Standard_PrimaryAsset","level":"L","chroma":"C"},
+    {"key":"../up","skin":"Gun_Two_PrimaryAsset","level":"L","chroma":"C"},{"key":"cc3","skin":"Gun_Three_PrimaryAsset","level":"L","chroma":null},{"key":"dd4","skin":"/Game/Melee/Knife_Standard_PrimaryAsset","level":"L","chroma":"C","class_path":null}],
+    "weapons":[{"appearance_states":[{"fields":{"charm":{"path":"Star"},"charm_level":{"path":"Star_Lv1"}}},{"fields":{"charm":{"path":"Star"},"charm_level":{"path":"Star_Lv1"}}},{"fields":{"charm":{"path":null},"charm_level":{"path":"Star_Lv1"}}},{"fields":{"charm":{"path":"Star"}}},{"fields":{}}]}]}
+   """);
+  var read=PreparationSkin.Read(cosmetics.RootElement);check("Skins are read from a replay's own list",read.Take(3).Select(s=>s.Key).SequenceEqual(["aa1","bb2","dd4"])&&!read[0].IsDefault&&read[1].IsPlainGun&&read[2] is{IsDefault:true,IsPlainGun:false});
+  check("A skin is asked for with the weapon it was on",read[0] is{ClassPath:"/Game/Gun",Primary:"Gun_PrimaryAsset"}&&read[1] is{ClassPath:null,Primary:null}&&JsonDocument.Parse(PreparationSkin.List([read[0]])).RootElement.GetProperty("tuples")[0] is var asked&&asked.GetProperty("class_path").GetString()=="/Game/Gun"&&asked.GetProperty("primary").GetString()=="Gun_PrimaryAsset");
+  check("Every gun buddy is asked for once, as a row without colours",read.Length==4&&read[3] is{IsBuddy:true,Skin:"Star",Level:"Star_Lv1",Chroma:""}&&read[3].Key==PreparationSkin.BuddyKey("Star","Star_Lv1")&&read[3].Key.Length==20&&!read[0].IsBuddy);
+  var skins=read.Where(s=>!s.IsDefault&&!s.IsBuddy).ToArray();var tools=MapPreparationAssetFiles.Tools(app);var facts=new MatchFacts(install,("Corrode",Map),false,false,skins,false,false,tools);string Keys(IEnumerable<MatchStep> steps)=>string.Join(' ',steps.Select(s=>s.Key));
   var all=MapPreparationMatch.Steps(facts);check("A match needs its map, agents, skins, abilities and sounds, in this order",Keys(all)=="map agents skins effects sounds"&&all.All(s=>s.State==MatchStepState.Needed&&s.Selection is not null)&&all[0].Text=="About 350 MB"&&all[2].Name=="1 skin"&&all[2].Selection!.List!.Contains("aa1")&&all[4].Text=="Size not known yet"&&MapPreparationMatch.Summary(all)=="5 parts to prepare, about 1.7 GB or more.");
   var lacking=MapPreparationMatch.Steps(facts with{MapReady=true,Tools=new HashSet<string>(tools.Except(MapPreparationBundle.OptionalTools))});check("A part without its tool is off with a plain reason",lacking[0].State==MatchStepState.Ready&&lacking[1].State==MatchStepState.Needed&&lacking.Skip(2).All(s=>s.State==MatchStepState.Unavailable&&s.Selection is null&&s.Text.StartsWith("This copy of Director has no tool for")));
   check("Without the game or a read replay the parts say so",MapPreparationMatch.Steps(facts with{GameFound=false}).All(s=>s.State==MatchStepState.Unavailable&&s.Text=="VALORANT was not found on this PC.")&&MapPreparationMatch.Steps(facts with{Skins=null,Map=null}) is var unread&&unread[0].State==MatchStepState.Unavailable&&unread[2].Text=="The skins of this replay were not read.");
+  check("Buddies and plain guns are named beside the skins",MapPreparationMatch.Steps(facts with{Skins=read})[2] is{Name:"1 skin",Text:"About 36 MB, with 1 gun buddy and 2 plain guns"}&&MapPreparationMatch.Steps(facts with{Skins=[read[3]]})[2] is{Name:"1 gun buddy",Text:"About 9 MB"});
   check("A match with everything has nothing to prepare",MapPreparationMatch.Summary(MapPreparationMatch.Steps(facts with{MapReady=true,AgentsReady=true,Skins=[],EffectsReady=true,SoundsReady=true}))=="Everything for this match is ready.");
+  // What the installed game could not give: the reason instead of "to prepare" for ever, and another try when it is asked for.
+  static MapPreparationAssetFiles.PreparedSet Set(string[] made,params (string Part,string Reason)[] unmade)=>new(Build,default,made.ToHashSet(),unmade.ToDictionary(u=>u.Part,u=>u.Reason));
+  string? Why(string[] lacking,params MapPreparationAssetFiles.PreparedSet[] sets)=>MapPreparationMatch.WhyNot(lacking,sets,code=>code+"!")?.Text;
+  check("A part is still to be made while no finished set tried what it lacks",Why(["Alpha"]) is null&&Why([],Set([],("Alpha","no picture"))) is null&&Why(["Alpha"],Set(["Alpha"]),Set([],("Alpha","no picture"))) is null);
+  check("A part that could not be made says what it lacks and why",Why(["Alpha"],Set(["Beta"],("Alpha","no picture\r\n in it."))) =="Without Alpha!. No picture in it."&&Why(["Alpha","Beta"],Set([]))=="Without Alpha! and Beta!. Not found in the installed game."&&Why(["Alpha","Beta","Gamma","Delta","Epsilon"],Set([],("Alpha",new string('x',400)))) is { } many&&many.StartsWith("Without Alpha!, Beta!, Gamma! and 2 more. Xxx")&&many.EndsWith("xxx and so on, among other reasons.")&&many.Length<260);
+  check("The spike is judged by the newest set: one that does not know it is made again, one that left it out says why",Why(["spike"],Set(["Alpha"]),Set([],("spike","no mesh"))) is null&&Why(["spike"],Set(["Alpha"],("spike","no mesh")),Set(["Alpha"]))=="Without the spike. No mesh."&&Why(["Beta","spike"],Set(["Alpha"],("spike","no mesh"),("Beta","no mesh")))=="Without Beta! and the spike. No mesh."&&Why(["Beta","spike"],Set(["Alpha"],("Beta","no mesh"))) is null);
+  var partly=facts with{MapReady=true,Skins=[],SoundsReady=true,Unmade=[(skins[0],"It is not in this game version.")],Obstacles=new Dictionary<string,MatchObstacle>{["agents"]=new("Without Alpha!. No picture."),["effects"]=new("They do not fit.",false)}};
+  var unfinished=MapPreparationMatch.Steps(partly);check("The reason stands where the size would be",unfinished[1] is{State:MatchStepState.Failed,Text:"Without Alpha!. No picture.",Selection:not null}&&unfinished[2] is{State:MatchStepState.Failed,Text:"Without 1 skin. It is not in this game version."}&&unfinished[2].Selection!.List!.Contains("aa1")&&unfinished[3] is{State:MatchStepState.Unavailable,Text:"They do not fit.",Selection:null}&&MapPreparationMatch.Summary(unfinished)=="2 parts are not complete."&&MapPreparationMatch.CanTryAgain(unfinished));
+  check("A part that is ready has no obstacle",MapPreparationMatch.Steps(partly with{AgentsReady=true,EffectsReady=true,Unmade=[]}).All(s=>s.State==MatchStepState.Ready));
+  var both=partly with{MapReady=false};check("What can still be made comes first",MapPreparationMatch.Summary(MapPreparationMatch.Steps(both))=="1 part to prepare, about 350 MB. 2 parts are not complete."&&!MapPreparationMatch.CanTryAgain(MapPreparationMatch.Steps(both)));
+  async Task<(string Ran,IReadOnlyList<MatchStep> Steps,MapPreparationResult Result)> Tried(MatchFacts now,bool more,bool works=true){var tried=new List<string>();var (after,outcome)=await MapPreparationMatch.RunAsync(()=>MapPreparationMatch.Steps(now),(s,_,_)=>{tried.Add(s.NativePackage);return Task.FromResult(new MapPreparationResult(works,"said",null,null));},_=>{},CancellationToken.None,more);return (string.Join(' ',tried),after,outcome);}
+  check("Only what is needed runs, also when trying again was asked for",(await Tried(both,true)).Ran==Map&&(await Tried(partly,false)) is{Ran:"",Result.Completed:true});
+  var second=await Tried(partly,true);check("Trying again runs each incomplete part once and still says what it lacks",second.Ran=="/Game/Characters /Game/Cosmetics"&&second.Result is{Completed:true,Message:"2 parts are not complete."}&&second.Steps[1].Text=="Without Alpha!. No picture.");
+  check("A try that fails names its own reason",(await Tried(partly,true,false)) is{Result:{Completed:false,Message:"Not made: Agents and guns: said; Skins of this match: said"}});
+  var kept=Path.Combine(work,"packs","effects","generated-made-up");Directory.CreateDirectory(kept);File.WriteAllText(Path.Combine(kept,"effects-manifest.json"),"{\"schema\":\"mvm-effects-set-1\",\"game_version\":\""+Build+"\",\"agents\":[{\"code\":\"Alpha\"}],\"left_out\":[{\"agent\":\"Alpha\",\"class\":\"Small\",\"reason\":\"a part\"},{\"agent\":\"Beta\",\"class\":null,\"reason\":\"too little memory\"}]}");
+  var known=MapPreparationAssetFiles.Sets(MapPreparationAssets.Effects,[Path.Combine(work,"packs")]);check("A finished set says which agents it lacks, not every missing class",known is[{Version:Build} only]&&only.Made.SetEquals(["Alpha"])&&only.Unmade is{Count:1}&&Why(["Beta"],only)=="Without Beta!. Too little memory.");Directory.Delete(Path.Combine(work,"packs"),true);
   check("Progress counts steps and parts",MapPreparationMatch.Fraction("Step 1 of 4: Read")==0&&MapPreparationMatch.Fraction("Step 3 of 4: Exporting part 2 of 2.")==0.625&&MapPreparationMatch.Fraction("Checking 3 of 4")==0);
   var ran=new List<string>();var (steps,result)=await MapPreparationMatch.RunAsync(()=>MapPreparationMatch.Steps(facts),(s,_,_)=>{ran.Add(s.NativePackage);return Task.FromResult(new MapPreparationResult(s.NativePackage!=MapPreparationAssets.Characters.Package,"said",null,null));},_=>{},CancellationToken.None);
   check("A part that cannot be made does not hold up the others",ran.SequenceEqual([Map,"/Game/Characters","/Game/Cosmetics","/Game/Effects","/Game/Audio"])&&!result.Completed&&!result.Stopped&&result.Message=="Not made: Agents and guns: said"&&steps.Count(s=>s.State==MatchStepState.Done)==4);

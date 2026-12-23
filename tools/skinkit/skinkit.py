@@ -45,7 +45,7 @@ def wanted(documents):
     for document in documents:
         if document.get('schema') == 'mvm-cosmetic-tuples-1':  # only the names, as the app hands them over; a buddy is a row without colours
             for row in document['tuples']:
-                if row.get('chroma'): skins.setdefault(row['key'], {'key': row['key'], 'skin': row['skin'], 'level': row['level'], 'chroma': row['chroma'], 'class_path': None, 'primary': None})
+                if row.get('chroma'): skins.setdefault(row['key'], {'key': row['key'], 'skin': row['skin'], 'level': row['level'], 'chroma': row['chroma'], 'class_path': row.get('class_path'), 'primary': row.get('primary')})
                 else: buddies.setdefault(row['key'], {'key': row['key'], 'charm': row['skin'], 'level': row['level']})
         for row in document.get('asset_tuples') or []:
             if not (row.get('skin') and row.get('level') and row.get('chroma')): continue

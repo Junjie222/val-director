@@ -724,7 +724,8 @@ internal sealed partial class PovRigAnimation
  Clip? FindNative(string? key,string weapon,string target,string state)
  {
   EnsureSourceMeleeBank(key);
-  if(key is null||!nativeClipRoutes.TryGetValue(key,out var route)||route.Weapon!=weapon)return Find(weapon,target,state);
+  // A prepared knife without clips is not held the default knife's way: SampleRig then shows the default knife with its own clips.
+  if(key is null||!nativeClipRoutes.TryGetValue(key,out var route)||route.Weapon!=weapon)return weapon=="Melee"&&key is not null&&preparedSkins.ContainsKey(key)?null:Find(weapon,target,state);
   var rawKey=key.StartsWith("melee:",StringComparison.Ordinal)?key[6..]:key;
   if(preparedBanks.TryGetValue(key,out var prepared)&&!sourceMeleeKeys.Contains(key))return route.States.TryGetProperty(state,out var own)&&own.TryGetProperty(target,out var ownName)?prepared.Clips.First(c=>c.Target==target&&c.Name==ownName.GetString()):weapon=="Melee"?null:Find(weapon,target,state);
   if(sourceMeleeKeys.Contains(key)&&sourceMeleeBanks.TryGetValue(rawKey,out var bank)&&route.States.TryGetProperty(state,out var action)&&action.TryGetProperty(target,out var clipName)&&clipName.ValueKind==JsonValueKind.String)

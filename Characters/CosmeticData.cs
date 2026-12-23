@@ -31,6 +31,8 @@ public sealed class CosmeticData
  readonly Equip[][] equipment;readonly Dictionary<int,Weapon> weapons;readonly int[] characterGuids;
  // Every resolved carried-appearance tuple in the replay, earliest first (the playback prewarm list).
  public IReadOnlyList<CosmeticAssetTuple> TuplesByFirstUse()=>weapons.Values.SelectMany(w=>w.Appearances.Where(a=>a.Tuple is not null).Select(a=>(a.Time,Tuple:a.Tuple!))).GroupBy(x=>x.Tuple.Key,StringComparer.Ordinal).OrderBy(g=>g.Min(x=>x.Time)).Select(g=>g.First().Tuple).ToArray();
+ // Every buddy that hung on a gun, each once, earliest first.
+ public IReadOnlyList<(string Charm,string Level)> BuddiesByFirstUse()=>weapons.Values.SelectMany(w=>w.Appearances).Where(a=>a is{Charm.Path:{Length:>0},CharmLevel.Path:{Length:>0}}).OrderBy(a=>a.Time).Select(a=>(a.Charm!.Path!,a.CharmLevel!.Path!)).Distinct().ToArray();
  public IReadOnlyList<string> TupleKeysByFirstUse()=>TuplesByFirstUse().Select(t=>t.Key).ToArray();
  public CosmeticAssetTuple? Tuple(string? key)=>key is null?null:(tuples??=TuplesByFirstUse().ToDictionary(t=>t.Key,StringComparer.Ordinal)).GetValueOrDefault(key);Dictionary<string,CosmeticAssetTuple>? tuples;
  public long DurationMs{get;}public int WeaponCount=>weapons.Count;public int AssetTupleCount{get;}public IReadOnlyList<int> CharacterGuids=>characterGuids;

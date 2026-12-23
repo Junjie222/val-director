@@ -98,14 +98,14 @@ if(publish is not null)
 {
  var workspace=Path.Combine(root,"workspace");var attempt=Path.Combine(workspace,".map-preparation",new string('a',32));var staged=MapPreparationPlan.PackDirectory(attempt);Directory.CreateDirectory(staged);File.WriteAllText(Path.Combine(staged,"map-manifest.json"),"synthetic validated map");
  var outside=Path.Combine(root,"external-map");Directory.CreateDirectory(outside);File.WriteAllText(Path.Combine(outside,"owner.txt"),"preserve");
- var refusedMove=false;try{publish.Invoke(null,new object[]{app,workspace,attempt,outside,null!});}catch(System.Reflection.TargetInvocationException e)when(e.InnerException is InvalidDataException){refusedMove=true;}
+ var refusedMove=false;try{publish.Invoke(null,new object[]{app,workspace,attempt,outside,null!,null!});}catch(System.Reflection.TargetInvocationException e)when(e.InnerException is InvalidDataException){refusedMove=true;}
  Check("Map publication refuses an external staged folder before writes",refusedMove&&File.Exists(Path.Combine(outside,"owner.txt"))&&!Directory.Exists(Path.Combine(workspace,"packs")));
  var externalBefore=Environment.GetEnvironmentVariable("MVM_DATA_ROOTS");Environment.SetEnvironmentVariable("MVM_DATA_ROOTS",Path.Combine(workspace,"packs","maps","empty-assets"));
- try{var protectedMove=false;try{publish.Invoke(null,new object[]{app,workspace,attempt,staged,null!});}catch(System.Reflection.TargetInvocationException e)when(e.InnerException is InvalidDataException){protectedMove=true;}Check("Publication independently refuses protected map destination before rename",protectedMove&&Directory.Exists(staged)&&!Directory.Exists(Path.Combine(workspace,"packs")));}
+ try{var protectedMove=false;try{publish.Invoke(null,new object[]{app,workspace,attempt,staged,null!,null!});}catch(System.Reflection.TargetInvocationException e)when(e.InnerException is InvalidDataException){protectedMove=true;}Check("Publication independently refuses protected map destination before rename",protectedMove&&Directory.Exists(staged)&&!Directory.Exists(Path.Combine(workspace,"packs")));}
  finally{Environment.SetEnvironmentVariable("MVM_DATA_ROOTS",externalBefore);}
  if(Directory.Exists(staged))
  {
-  var destination=(string)publish.Invoke(null,new object[]{app,workspace,attempt,staged,null!})!;
+  var destination=(string)publish.Invoke(null,new object[]{app,workspace,attempt,staged,null!,null!})!;
   Check("Generated map is atomically published under writable workspace",destination==Path.Combine(workspace,"packs","maps","generated-"+new string('a',32),"map-manifest.json")&&File.ReadAllText(destination)=="synthetic validated map"&&!Directory.Exists(staged)&&!Directory.Exists(Path.Combine(app,"packs")));
  }
 }

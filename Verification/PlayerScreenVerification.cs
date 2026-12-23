@@ -113,6 +113,10 @@ static class PlayerScreenVerification
   MatchGap[] Guns(GunSoundCoverage? g,string? text)=>[..MatchGaps.ForGuns(g,text)];
   check(Guns(null,null).Length==0&&Guns(null,GunSoundBank.NotPrepared)is[{Mark:GapMark.Missing,Text:"gun sounds"}]&&Guns(new(9,0,0,[]),"none")is[{Mark:GapMark.Missing}]&&Guns(new(9,7,0,[("Odin",2)]),"7 of 9")is[{Mark:GapMark.BestGuess},{Mark:GapMark.Missing,Text:"sounds of 1 gun",Note:"Odin"}],"Gun sounds are missing, there, or there without some guns");
   check(MatchGaps.ForSpike(null).Mark==GapMark.BestGuess&&MatchGaps.ForSpike("not prepared")is{Mark:GapMark.Missing,Note:"not prepared"},"The spike is drawn or named as missing");
+  MatchGap[] Worn(int buddies,int hung,params SkinMatch[] how)=>[..MatchGaps.ForSkins([..how.Select(m=>new ShownSkin("made up",m))],buddies,hung)];
+  check(Worn(0,0,SkinMatch.PlainGun,SkinMatch.Exact,SkinMatch.PlainGun)is[{Mark:GapMark.BestGuess,Text:"1 skin"}]&&Worn(0,0,SkinMatch.PlainGun)is[{Mark:GapMark.Exact}],"Plain guns are no missing skins");
+  check(Worn(0,0,SkinMatch.StandardColours,SkinMatch.OtherLevel,SkinMatch.OtherColours)is[{Mark:GapMark.BestGuess,Text:"3 skins in another version"}]&&MatchGaps.Line(Worn(0,0,SkinMatch.Exact,SkinMatch.OtherLevel))is null,"A near version of a skin is a best guess, not missing");
+  check(MatchGaps.Line(Worn(3,1,SkinMatch.Missing,SkinMatch.Exact,SkinMatch.PlainGun,SkinMatch.DefaultKnife))=="Missing for this match: 1 skin, 1 knife in first person, 2 gun buddies"&&Worn(2,2)is[{Mark:GapMark.BestGuess,Text:"2 gun buddies"}],"Only the skins, knives and buddies that are really missing are counted");
   check(MatchGaps.ForAbilities(true,true,["Wushu"]).ToArray()is[{Mark:GapMark.BestGuess},{Mark:GapMark.Missing,Text:"abilities of 1 agent"} named]&&named.Note.StartsWith("Jett",StringComparison.Ordinal)&&MatchGaps.ForAbilities(true,false,[]).Single().Text=="ability effects"&&MatchGaps.ForAbilities(true,true,[]).Count()==1,"An agent without prepared abilities is named");
   // Rows any part may add: one per kind and mark, the latest wins.
   const string kind="Check";var changes=0;void Count()=>changes++;MatchGaps.Changed+=Count;

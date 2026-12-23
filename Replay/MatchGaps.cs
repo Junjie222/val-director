@@ -103,6 +103,33 @@ static class MatchGaps
   yield return new(Abilities,"abilities",GapMark.BestGuess,"Recorded times and places with the game's own effects, redrawn by this app.");
   if(without.Count>0)yield return new(Abilities,"abilities of "+Count(without.Count,"agent"),GapMark.Missing,string.Join(", ",without.Select(AgentDisplayNames.Name))+": their effects are not prepared.");
  }
+ // The recorded gun skins as they are shown here, plain guns left out. buddies: how many different ones hung on the guns; hung: how many of them are prepared.
+ internal static IEnumerable<MatchGap> ForSkins(IReadOnlyCollection<ShownSkin> worn,int buddies,int hung)
+ {
+  int Of(params SkinMatch[] kinds)=>worn.Count(s=>kinds.Contains(s.Match));int exact=Of(SkinMatch.Exact),near=Of(SkinMatch.StandardColours,SkinMatch.OtherColours,SkinMatch.OtherLevel),knives=Of(SkinMatch.DefaultKnife),gone=Of(SkinMatch.Missing);
+  if(exact+near+knives+gone+buddies==0){yield return new(Skins,"none in this match",GapMark.Exact);yield break;}
+  if(exact>0)yield return new(Skins,Count(exact,"skin"),GapMark.BestGuess,"Meshes and textures of the skin; some moving glows and glass are left out.");
+  if(near>0)yield return new(Skins,Count(near,"skin")+" in another version",GapMark.BestGuess,"Shown in other colours or at another level of the same skin.");
+  if(hung>0)yield return new(Skins,Count(hung,"gun buddy","gun buddies"),GapMark.BestGuess,"The recorded buddies; they hang still.");
+  if(gone>0)yield return new(Skins,Count(gone,"skin"),GapMark.Missing,"Shown with the gun's default look.");
+  if(knives>0)yield return new(Skins,Count(knives,"knife","knives")+" in first person",GapMark.Missing,"The animations are not prepared, so the hands hold the default knife.");
+  if(buddies>hung)yield return new(Skins,Count(buddies-hung,"gun buddy","gun buddies"),GapMark.Missing,"Not prepared, so the guns are shown without them.");
+ }
+ static MatchGap[] ForWorn(ReplayPack pack)
+ {
+  if(pack.Cosmetics is null)return [];
+  try
+  {
+   var recorded=CosmeticData.LoadBundled();var buddies=recorded.BuddiesByFirstUse();var rigs=PovRigAnimation.Available?PovRigAnimation.LoadBundled():null;
+   ShownSkin Now(CosmeticAssetTuple skin)
+   {
+    if(rigs is null)return new(null,PreparedCosmetics.IsPlainGun(skin)?SkinMatch.PlainGun:SkinMatch.Missing);
+    var here=rigs.HasCosmetic(skin.Key);var now=rigs.Shown(skin);return here&&now.Match==SkinMatch.Missing?SkinChoice.Itself(skin):now;
+   }
+   return [..ForSkins([..recorded.TuplesByFirstUse().Select(Now)],buddies.Count,buddies.Count(b=>PreparedCosmetics.Buddy(b.Charm,b.Level) is not null))];
+  }
+  catch(Exception e)when(LayerRows.Unreadable(e)){return [new(Skins,"gun skins",GapMark.Missing,"What was recorded about them cannot be read.")];}
+ }
  // Gun shots, reloads and footsteps come from the sounds prepared on this PC. text null = the replay holds no shots to play.
  internal static IEnumerable<MatchGap> ForGuns(GunSoundCoverage? guns,string? text)
  {
@@ -183,11 +210,8 @@ static class MatchGaps
  // Fills the rows of the open match. Rows other parts added for kinds not listed here stay.
  internal static void Collect(MatchData match)
  {
-  var (pack,opened)=ReplayPacks.ActiveSelection;var map=ReplayPacks.MapFor(pack);var skins=0;var plain=0;
-  if(CosmeticData.Available)
-   try{var keys=CosmeticData.LoadBundled().TupleKeysByFirstUse();skins=keys.Count;plain=PovRigAnimation.Available&&PovRigAnimation.LoadBundled() is { } rigs?keys.Count(k=>!rigs.HasCosmetic(k)):skins;}
-   catch(Exception e)when(LayerRows.Unreadable(e)){}
-  var found=For(pack,map,match,skins,plain,NativeVfx.Available,PlayerBlinds.LoadBundled(),MatchMapObjects.LoadBundled(),MapObjectAssets.LoadFor(map),NativeVfxScene.DrawsMapObject,NativeVfx.Available?EffectSets.Current.Without:null).ToArray();
+  var (pack,opened)=ReplayPacks.ActiveSelection;var map=ReplayPacks.MapFor(pack);
+  MatchGap[] found=[..For(pack,map,match,0,0,NativeVfx.Available,PlayerBlinds.LoadBundled(),MatchMapObjects.LoadBundled(),MapObjectAssets.LoadFor(map),NativeVfxScene.DrawsMapObject,NativeVfx.Available?EffectSets.Current.Without:null),..ForWorn(pack)];
   if(!SpikeLibrary.Off&&(SpikeData.LoadBundled().Any||SpikeData.Problem is not null))found=[..found,ForSpike(SpikePresentation.Note())];
   found=WithHeld(found,match,pack);
   lock(gate){Own();if(version!=opened)return;foreach(var kind in found.Select(r=>r.Kind).Distinct())rows.RemoveAll(r=>r.Kind==kind);rows.AddRange(found);}

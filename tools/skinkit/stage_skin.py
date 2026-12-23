@@ -21,7 +21,7 @@ import skinkit
 from skinkit import kit, leaf
 import stage_sight
 
-SCHEMA, KIT = 'mvm-prepared-skin-1', 1
+SCHEMA, KIT = 'mvm-prepared-skin-1', 2  # the same number as PreparedCosmetics.Kit in the app; raise both when older skins have to be made again
 CONTENT = kit.CONTENT
 BASES = ('Albedo', 'Diffuse', 'BaseColor', 'Base Color', 'PM_Diffuse')
 
@@ -290,6 +290,8 @@ class Skin:
                 content = (row['sha256'], row['byte_offset'], row['frames'], round(row['rate'], 6), row['reference']); name = name_for(target, animation['name'], content)
                 if not any(entry['name'] == name and entry['target'] == target for entry in rows): rows.append(dict(row, name=name))
                 states.setdefault(state, {})[target] = name
+        # Without this one the app cannot hold the knife and shows the default one; the skin's record has to say so.
+        if self.plan['weapon_code'] == 'Melee' and 'arms' not in states.get('idle', {}) and all(row['part'] != 'animation: idle (arms)' for row in self.left_out): self.left('animation: idle (arms)', 'its class names no animation for holding it')
         return rows, states
 
     # ---- the whole -------------------------------------------------------------------------------------------------------------

@@ -48,6 +48,12 @@ public static class EffectSetsVerification
    Require(choice.Refused.Count==0&&choice.NearBuild==near&&EffectSets.Choose(made,roster,sets,exactOnly:true).NearBuild is null,"Only the agent taken from another version is noted");
    var refused=EffectSets.Choose(made,roster,[..sets.Where(s=>s.Root==newest)]);Require(refused.Refused.ContainsKey("Second")&&From(refused).SequenceEqual(["generated-3:Testagent","generated-3:_Core"]),"A changed file leaves its agent out and the others load");
    Require(EffectSets.Choose(Version("15.00"),roster,sets).Sources.Count==0,"A match of another release line has no effects instead of wrong ones");
+   // What "Prepare this match" still has to make: only this match's agents count, from its own version or the installed one. A whole bundle names no agents, its classes do.
+   var bundle=Path.Combine(folder,"bundle");Directory.CreateDirectory(bundle);File.WriteAllBytes(Path.Combine(bundle,"native-vfx.json"),Effects((third,Puffs()),("/Game/Maps/Jam/Door",Puffs())));EffectSets.Set whole=new(bundle,[made],DateTime.MinValue,null,[],new Dictionary<string,string>());
+   string Lacks(string build,string? installed,params EffectSets.Set[] here)=>string.Join(' ',EffectSets.Lacking(build,roster,here,installed));EffectSets.Set[] made13=[..sets.Where(s=>s.Builds![0]==made)];
+   Require(Lacks(made,made,made13)=="Third"&&Lacks(made,near,[..sets])==""&&Lacks(near,made,made13)=="Third"&&Lacks(near,null,made13)=="Third"&&Lacks(made,made)=="Second Testagent Third","An agent of the match without effects is named although a set of this version is there");
+   Require(EffectSets.Choose(made,roster,[whole]).Without.SequenceEqual(["Second","Testagent"])&&Lacks(made,made,[..made13,whole])==""&&Lacks(near,made,whole)=="Second Testagent"&&EffectSets.Choose(made,null,[whole]).Without.Count==0,"A whole bundle stands only for the agents it has effects of");
+   Require(Lacks(made,other,[..sets])=="Third"&&!EffectSets.Fits(made,other)&&EffectSets.Fits(near,made),"Effects of another release line do not count for a match");
    var vfx=new NativeVfx(choice.Sources);Require(vfx.ActorFor(zone)!.Components[0].Name=="Puff"&&vfx.ActorFor(second)!.Components[0].Name=="Kept"&&vfx.ActorFor(third) is not null&&vfx.ActorFor(Class("Fourth","GameObject_Fourth")) is null&&vfx.System(Puff) is not null,"The effects of several files are one, and the better file wins");
 
    // What is drawn and what is not.
