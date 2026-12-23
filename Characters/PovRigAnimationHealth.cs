@@ -11,7 +11,7 @@ internal sealed partial class PovRigAnimation
  internal string ArmSource(string agent)
  {
   if(!agents.TryGetValue(agent,out var rig))return "missing";
-  return rig.Parts.Length>0&&rig.Parts.All(p=>ReferenceEquals(p.Material,ReplayStandInRig.Grey))?"grey stand-in":RecordedPlayers.SourceOf(rigRoots.GetValueOrDefault(agent));
+  return rig.Parts.Length>0&&rig.Parts.All(p=>ReferenceEquals(p.Material,ReplayStandInRig.Grey))?"grey stand-in":rigRoots.TryGetValue(agent,out var root)?RecordedPlayers.SourceOf(root):"bundled";
  }
  // The guns whose own sight shows while aiming; a gun outside this list has only the sights that are part of its model.
  internal bool HasZoomSight(string weapon)=>zoomSightByWeapon.ContainsKey(weapon);
