@@ -140,6 +140,15 @@ class PhaseControllerTests(unittest.TestCase):
             if death_case=='rpc':
                 events.append(dict(type='rpc_received',time_ms=101,packet_id=56,actor_net_guid=1000,function_name='MulticastNotifyKilledEnemy',
                     payload=dict(KillerCharacter=1000,KilledCharacter=1001,MultikillLevel=1)))
+            if death_case.startswith('two_deaths'):
+                # Another player brings pawn 1001 back: no possession change, only the pawn's own life change.
+                with self.envelope.open('a') as stream:
+                    stream.write(json.dumps(dict(time_ms=700,group='characterDeath',observed_uint32_words=[1000,1001],source_chunk_offset=1000))+'\n')
+                events.append(dict(events[-1],payload=dict(events[-1]['payload']),time_ms=700,packet_id=58))
+                if death_case!='two_deaths_unexplained':
+                    events.append(dict(type='rpc_received',time_ms=400,packet_id=57,actor_net_guid=1002 if death_case=='two_deaths_other_pawn' else 1001,
+                        function_name='MulticastSectionLifeChange',payload=dict(AliveOnServer=death_case!='two_deaths_still_dead',
+                            LifeChanges=[dict(AliveAfterChange=True,ChangedComponent={'net_guid':950,'path':'HealthDamageSection'},DeltaLife=-100,LifeResult=100)])))
         if schema==9:
             for event in events:
                 for key in ('PlayerState','SpawnedCharacter','PossessedCharacter','CurrentEquippable','KillCreditPlayerState','DamagerPlayerState'):
@@ -370,6 +379,22 @@ class PhaseControllerTests(unittest.TestCase):
         self.assertIsNone(kill['multikill_level'])
         self.assertIsNone(kill['evidence']['rpc'])
         self.assertEqual(kill['evidence']['fatal_damage']['packet_id'],55)
+
+    def test_player_revived_by_another_player_is_alive_again_from_the_recorded_life_change(self):
+        for schema in (8,9):
+            with self.subTest(schema=schema):
+                if schema==9:self.setUp()
+                match=self.build(death_case='two_deaths_revived',schema=schema)
+                self.assertEqual([k['time_ms'] for k in match['kills']],[100,700])
+                victim=match['players'][1]
+                self.assertEqual(victim['resurrections_ms'],[400])
+                self.assertEqual(victim['alive'],[[1,99],[400,699]])
+
+    def test_second_death_needs_a_recorded_revive_of_that_very_pawn(self):
+        for case in ('two_deaths_unexplained','two_deaths_still_dead','two_deaths_other_pawn'):
+            with self.subTest(case=case):
+                self.setUp()
+                with self.assertRaisesRegex(ValueError,'second death lacks corroborated resurrection'):self.build(death_case=case)
 
 
 if __name__ == '__main__':

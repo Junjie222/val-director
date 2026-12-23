@@ -272,6 +272,12 @@ def correlate_death_evidence(env_deaths,kill_rpc,damage,idx,ps):
     return sorted(relations,key=lambda r:(r['time_ms'],r['evidence']['envelope']['index']))
 
 
+def life_restored(payload):
+    """True when a recorded life change says the pawn is alive on the server with life above zero."""
+    return payload.get('AliveOnServer') is True and any(
+        change.get('AliveAfterChange') is True and (change.get('LifeResult') or 0)>0 for change in payload.get('LifeChanges') or [] if isinstance(change,dict))
+
+
 def payload_guids(value):
     """Reduce schema 9 object references to the GUIDs used by match reducers."""
     if isinstance(value, dict):
@@ -292,7 +298,8 @@ def main():
         env.append({'time_ms':r['time_ms'],'group':r['group'],'words':r.get('observed_uint32_words',[]),'source_chunk_offset':r.get('source_chunk_offset')})
     spawned={};opens=collections.defaultdict(list);closed=collections.defaultdict(list);pc={};crouch=collections.defaultdict(list);poss=collections.defaultdict(list);state_spawns=collections.defaultdict(set);state_spawn_rows=collections.defaultdict(list);state_poss_rows=collections.defaultdict(list);inv=collections.defaultdict(list)
     instig={};phases_by_actor=collections.defaultdict(list);kill_rpc=[];damage=[];bomb=[];shots=[];shot_context={};team_fields=[]
-    rpcs={'ClientGamePhaseBegin','MulticastNotifyKilledEnemy','MulticastNotifyDamage_Point','MulticastNotifyDamage_Base','BombPlantedRPC','BombDefusedRPC','ReplayPlayContinuousEffectAtLocation'}
+    rpcs={'ClientGamePhaseBegin','MulticastNotifyKilledEnemy','MulticastNotifyDamage_Point','MulticastNotifyDamage_Base','BombPlantedRPC','BombDefusedRPC','ReplayPlayContinuousEffectAtLocation','MulticastSectionLifeChange'}
+    alive_again=collections.defaultdict(list)
     for r in stream(source_stream(export,'events.ndjson'),inputs.setdefault('events',{}),budget):
         kind=r['type'];t=r['time_ms'];g=r.get('actor_net_guid');p=r.get('payload') or {}
         if man['schema_version']==9: p=payload_guids(p)
@@ -325,6 +332,8 @@ def main():
             elif fn=='MulticastNotifyKilledEnemy':kill_rpc.append((t,g,p))
             elif fn in ('MulticastNotifyDamage_Point','MulticastNotifyDamage_Base'):damage.append((t,g,p,'point' if fn.endswith('_Point') else 'base'))
             elif fn in ('BombPlantedRPC','BombDefusedRPC'):bomb.append((t,fn,p))
+            elif fn=='MulticastSectionLifeChange':
+                if life_restored(p):alive_again[g].append(t)
             elif fn=='ReplayPlayContinuousEffectAtLocation':
                 ctx=[o.get('Object') for o in p.get('ObjectValues') or [] if (o.get('Name') or {}).get('TagName')=='FXC.EffectContext']
                 if ctx:shot_context[(r['packet_id'],p.get('EffectId'))]=ctx[0]
@@ -427,6 +436,10 @@ def main():
             for t,val in seq:
                 if kt<t<(r['end_phase_ms'] if r['end_phase_ms'] is not None else r['end_ms']) and val==g and previous!=g and any(ug==g and abs(ut-t)<=1000 for ut,ug in ults):res[g].append(t);break
                 previous=val
+            else:
+                # Another player's revive leaves the possession alone; the pawn's own recorded life change says when it is alive again.
+                again=[t for t in alive_again[g] if kt<t<(r['end_phase_ms'] if r['end_phase_ms'] is not None else r['end_ms'])]
+                if again:res[g].append(again[0])
         for r in rounds:
             current=r['start_ms']
             for kt in sorted(x['time_ms'] for x in kills if x['victim_guid']==g and r['start_ms']<=x['time_ms']<=r['end_ms']):
@@ -534,7 +547,7 @@ def main():
         player['player_state_join_basis']=pc[root]['join_basis'];player['actor_lifecycle']=lifecycle.get(root) if root not in generations else None
         if root in generations:player['actor_generations']=[generations[g] for g in by_slot[root]]
     counts={'players':len(players),'rounds':len(rounds),'kills':len(kills),'events':len(events),'gunfire':len(gun),'non_gun_effects':nongun,'impacts':sum(len(s['impacts']) for s in gun),'ultimate_events_raw':len(ults),'ultimate_timeline_markers':len(groups),'track_samples':sum(len(d['t']) for d in tracks.values())}
-    doc={'schema':'mvm-match-data-1','source_replay_sha256':replay_sha,'replay_build':man['replay_build'],'parser_version':man['parser_version'],'parser_schema_version':man['schema_version'],'duration_ms':duration,'recording_player_guid':None,'recording_player_basis':'No decoded replay-owner field; user selection hints do not establish packet ownership.','eye_offset_cm':None,'pov_horizontal_fov':None,'coordinates':'UE left-handed Z-up cm, capsule centre root. App native=(x,-y,z); yaw=wrap(90+yaw).','alive_rule':'Derived closed ms intervals: phase3 start through fatal kill RPC minus1; revival only primary-pawn re-possession corroborated within1000ms by a recorded characterUltimateUsed. Movement presence never establishes alive.','pov_band_rule':'0 absent;1 camera root/view angles only in alive, cut-free movement coverage. No first-person weapon windows exist.','team_evidence':{'status':'unavailable','basis':'No decoded player-to-team relationship','decoded_team_fields':team_fields},'notes':['Player names/account ids/opaque player information are neither retained nor emitted.','Agent names are source asset codenames; teams and round winners remain unknown.','Camera eye height/FOV are explicit external presentation conventions, not measured on this replay.','Recorded damage bones are labels only; no animation/bone pose reconstruction is claimed.','Raw ultimate events can include multiple entries for one action; nearby entries share one timeline marker.'],'supported_segments':[],'rounds':rounds,'players':players,'kills':kills,'events':events,'spike_plants':plants,'spike_defuses':defuses,'side_switch_phase_ms':[t for t,p in phases if p==6],'vrf_switch_teams_ms':[e['time_ms'] for e in env if e['group']=='switchTeams'],'player_tracks':{'file':'player-tracks.bin','endianness':'little','header':'MVMTRK1\\0,uint32 version1,uint32 players; int32 guid,int32 count,int64 offset per player','block':'int32 time,uint32 tick,int32 x/y/z in1/100cm,uint16 yaw/pitch,uint8 flags per player (struct of arrays),8-byte padding','flags':{'bit0':'latest recorded CrouchHeld input','bit1':'cut before sample: first,gap>250ms,tick not advancing,round start,teleport>10m,terminal actor close'}},'counts':counts}
+    doc={'schema':'mvm-match-data-1','source_replay_sha256':replay_sha,'replay_build':man['replay_build'],'parser_version':man['parser_version'],'parser_schema_version':man['schema_version'],'duration_ms':duration,'recording_player_guid':None,'recording_player_basis':'No decoded replay-owner field; user selection hints do not establish packet ownership.','eye_offset_cm':None,'pov_horizontal_fov':None,'coordinates':'UE left-handed Z-up cm, capsule centre root. App native=(x,-y,z); yaw=wrap(90+yaw).','alive_rule':'Derived closed ms intervals: phase3 start through fatal kill RPC minus1; revival only primary-pawn re-possession corroborated within1000ms by a recorded characterUltimateUsed, or a recorded life change that reports the same pawn alive again after its fatal event and before the round end phase. Movement presence never establishes alive.','pov_band_rule':'0 absent;1 camera root/view angles only in alive, cut-free movement coverage. No first-person weapon windows exist.','team_evidence':{'status':'unavailable','basis':'No decoded player-to-team relationship','decoded_team_fields':team_fields},'notes':['Player names/account ids/opaque player information are neither retained nor emitted.','Agent names are source asset codenames; teams and round winners remain unknown.','Camera eye height/FOV are explicit external presentation conventions, not measured on this replay.','Recorded damage bones are labels only; no animation/bone pose reconstruction is claimed.','Raw ultimate events can include multiple entries for one action; nearby entries share one timeline marker.'],'supported_segments':[],'rounds':rounds,'players':players,'kills':kills,'events':events,'spike_plants':plants,'spike_defuses':defuses,'side_switch_phase_ms':[t for t,p in phases if p==6],'vrf_switch_teams_ms':[e['time_ms'] for e in env if e['group']=='switchTeams'],'player_tracks':{'file':'player-tracks.bin','endianness':'little','header':'MVMTRK1\\0,uint32 version1,uint32 players; int32 guid,int32 count,int64 offset per player','block':'int32 time,uint32 tick,int32 x/y/z in1/100cm,uint16 yaw/pitch,uint8 flags per player (struct of arrays),8-byte padding','flags':{'bit0':'latest recorded CrouchHeld input','bit1':'cut before sample: first,gap>250ms,tick not advancing,round start,teleport>10m,terminal actor close'}},'counts':counts}
     gdoc={'schema':'mvm-gunfire-1','source_replay_sha256':replay_sha,'parser_version':man['parser_version'],'coordinates':'UE left-handed Z-up cm; firing origin and bullet directions recorded; muzzle position unavailable.','fields':{'bullet_dirs':'recorded attack vectors including spread/recoil','impacts':'point damage linked by same-ms damager player state,ray distance<=1cm,origin distance<=0.02cm; world misses have no invented endpoints'},'count':len(gun),'non_gun_effects':nongun,'events':gun}
     if generations:
         doc['alive_rule']+=' Replaced actors contribute only within their source-bounded generation.'
