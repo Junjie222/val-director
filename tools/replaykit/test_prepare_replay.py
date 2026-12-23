@@ -690,11 +690,11 @@ class PipelineTests(unittest.TestCase):
         layer, supplement = pack['layers']['abilities'], pack['layers']['ability_presentation']
         self.assertEqual(json.dumps(layer), json.dumps({'file': 'source-abilities/ability-data.json',
             'sha256': self.worker.sha(published.parent/'source-abilities/ability-data.json'),
-            'counts': {'objects': 1, 'equipment': 0, 'realms': 0, 'kinds': {'projectile': 1}}}))
+            'counts': {'objects': 2, 'equipment': 0, 'realms': 0, 'kinds': {'projectile': 1, 'world_object': 1}}}))
         self.assertEqual(json.dumps(supplement), json.dumps({
             'file': 'source-abilities/ability_presentation/ability-presentation.json',
             'sha256': self.worker.sha(published.parent/'source-abilities/ability_presentation/ability-presentation.json'),
-            'counts': {'actors': 1, 'owners': 1}}))
+            'counts': {'actors': 0, 'owners': 1}}))
         self.assertEqual({name for name in pins if name.startswith('source-abilities/')},
             {'source-abilities/'+name for name in {'ability-data.json'} | self.ABILITY_SUPPLEMENT})
         self.assertEqual((pins[layer['file']]['sha256'], pins[supplement['file']]['sha256']), (layer['sha256'], supplement['sha256']))
@@ -704,7 +704,7 @@ class PipelineTests(unittest.TestCase):
             self.assertIn(name, pack['preparation']['coverage'])
         data = self.worker.load(published.parent/layer['file'])
         self.assertEqual([(row['actor_guid'], row['kind'], row['start_ms'], row['end_ms_exclusive']) for row in data['objects']],
-            [(5000, 'projectile', 120, 180)])
+            [(5000, 'projectile', 120, 180), (5001, 'world_object', 130, data['duration_ms'] + 1)])
         self.assertEqual(data['source_match_data_sha256'], pins['source-match/match-data.json']['sha256'])
         checkpoint = {pin['path']: pin for pin in self.worker.load(result['prepared_manifest_path'])['files']}
         self.assertEqual({name for name in checkpoint if name.startswith('ability-layer/')},
@@ -789,7 +789,7 @@ class PipelineTests(unittest.TestCase):
         receipt_path, layer_path = prepared/'ability-layer/manifest.json', prepared/'ability-layer/ability-data.json'
         original_receipt, original_layer = receipt_path.read_bytes(), layer_path.read_bytes()
         receipt = json.loads(original_receipt)
-        receipt['counts']['objects'] = 2
+        receipt['counts']['objects'] = 3
         receipt_path.write_text(json.dumps(receipt))
         repin('ability-layer/manifest.json')
         with self.assertRaisesRegex(ValueError, 'ability layer checkpoint counts mismatch'):
@@ -836,13 +836,17 @@ class PipelineTests(unittest.TestCase):
         saved, data_path = edited('abilities', lambda data: data['objects'][0].update(kind='world_object'))
         with self.assertRaisesRegex(ValueError, 'invalid actor identity, class or kind'):
             self.worker.verify_pack(path, self.request)
+        # The same pack is still good evidence of the earlier map and agent choice for newer tools.
+        newer = self.request | {'tool_version': 'fixture-newer-rules'}
+        self.assertEqual(self.worker.prior_version_pack(path, newer)[0]['preparation'], json.loads(original)['preparation'])
         data_path.write_bytes(saved)
+        self.assertEqual(self.worker.prior_version_pack(path, newer), (None, None))
         saved, data_path = edited('ability_presentation', lambda data: data['owners'][0].update(context_character_guid=1001))
         with self.assertRaisesRegex(ValueError, 'lacks recorded character or possession proof'):
             self.worker.verify_pack(path, self.request)
         data_path.write_bytes(saved)
         pack = json.loads(original)
-        pack['layers']['abilities']['counts']['objects'] = 2
+        pack['layers']['abilities']['counts']['objects'] = 3
         path.write_text(json.dumps(pack))
         with self.assertRaisesRegex(ValueError, 'cached ability layer counts mismatch'):
             self.worker.verify_pack(path, self.request)
@@ -900,7 +904,7 @@ class PipelineTests(unittest.TestCase):
         self.assertTrue({'decode', 'build_ability_layer', 'stage_pack'} <= set(stages), stages)
         published = self.worker.load(path)
         self.assertEqual(published['tool_version'], 'fixture-with-ability-layer')
-        self.assertEqual(published['layers']['abilities']['counts']['objects'], 1)
+        self.assertEqual(published['layers']['abilities']['counts']['objects'], 2)
         self.assertNotIn('abilities', published['absent_layers'])
         self.assertEqual(len(list((Path(self.request['publish_root']).parent/'history').rglob('replay-manifest.json'))), 1)
 

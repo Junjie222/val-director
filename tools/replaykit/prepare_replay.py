@@ -527,7 +527,8 @@ def pack_manifest_bytes(path):
     return raw
 
 
-def verify_pack(path, request, *, with_manifest_sha256=False):
+def verify_pack(path, request, *, with_manifest_sha256=False, contents=True):
+    """contents=False checks identity and file pins only: an older builder's layers need not follow today's rules."""
     path = Path(path)
     raw = pack_manifest_bytes(path)
     manifest = json.loads(raw.decode('utf-8-sig'))
@@ -574,7 +575,7 @@ def verify_pack(path, request, *, with_manifest_sha256=False):
         if preparation.get('agent_codes') != codes:
             raise InvalidAgentReceipt('Invalid agent selection receipt: roster differs from pinned match')
         validate_agent_inventory(preparation['agent_inventory'], codes)
-    layers = manifest['layers']
+    layers = manifest['layers'] if contents else {}
     if 'recorded_effects' in layers:
         descriptor = layers['recorded_effects']
         asset_reference(descriptor, 'cached recorded-effects layer')
@@ -630,7 +631,7 @@ def prior_version_pack(path, request):
             raise InvalidAgentReceipt('Previous agent selection receipt cannot be verified against its replay pack')
         return None, None
     try:
-        return verify_pack(path, request | {'tool_version': version}, with_manifest_sha256=True)
+        return verify_pack(path, request | {'tool_version': version}, with_manifest_sha256=True, contents=False)
     except InvalidAgentReceipt:
         raise
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
@@ -1306,9 +1307,9 @@ def prepare(request, tools_path, status_path, result_path):
         if staged_fxc is not None:
             coverage['recorded_effects']='Exact replay-owned FXC play edges with unambiguous recorded stops where available.'
         if staged_abilities['abilities'] is not None:
-            coverage['abilities']='Recorded ability actor spawn transforms, channel lifetimes and equipment intervals; no motion, realm membership, ownership proof or native visuals.'
+            coverage['abilities']='Recorded ability actor spawn transforms, channel lifetimes and equipment intervals; a rotation the network left out is zero; no motion, realm membership, ownership proof or native visuals.'
         if staged_abilities['ability_presentation'] is not None:
-            coverage['ability_presentation']='App-reviewed rotation-less effect classes at their recorded position and lifetime with a labelled neutral orientation, plus recorded Instigator links.'
+            coverage['ability_presentation']='Recorded Instigator links of the ability actors.'
         pack.update(source_sha256=request['source_sha256'], source_bytes=request['source_bytes'], tool_version=request['tool_version'],
             parser_completed=True, parser_diagnostics=0,
             preparation=dict(schema=PREPARATION_RECEIPT_SCHEMA, agent_codes=codes, coverage=coverage,

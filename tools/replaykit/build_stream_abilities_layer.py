@@ -4,11 +4,11 @@ Reads only a completed decoded event stream and its validated match data. Positi
 rotations are recorded spawn transforms; no motion, ownership, realm membership or visual
 is inferred. A channel close is a lifecycle boundary, not a destruction cause.
 
-Rotation-less actors whose class the app has reviewed (smoke zones and similar radial
-effects) are offered again in an mvm-ability-presentation-1 supplement, with their recorded
-position and lifetime, a labelled neutral orientation and owner links taken from the
-recorded Instigator. The supplement is withheld on its own when the app reader would
-refuse it; the whole layer is withheld, with a reason, when a replay-content limit is hit.
+The network leaves a spawn rotation out when it is zero, so an actor without one is placed
+with zero rotation and says so in rotation_basis; the audit still lists its spawn as the
+witness. Owner links from the recorded Instigator go into an mvm-ability-presentation-1
+supplement. The supplement is withheld on its own when the app reader would refuse it; the
+whole layer is withheld, with a reason, when a replay-content limit is hit.
 
 This is NOT build_stream_abilities.py, which keeps typed flash/wall observations as
 evidence only. Nothing here decodes a replay, reads game files, or produces meshes,
@@ -46,33 +46,23 @@ LAYER_LIMIT = 8 << 20
 PRESENTATION_LIMIT = 4 << 20
 WITNESS_LIMIT = 16 << 20
 STREAM_LIMIT = 8 << 30
-MAX_OWNERS, MAX_ACTORS = 4096, 1024
+MAX_OWNERS = 4096
 CLOSED, BOUND = 'recorded_actor_channel_closed', 'replay_end_bound_not_a_destruction'
 KINDS = ('equipment', 'iso_orb', 'iso_shield', 'iso_arena', 'iso_cover', 'projectile', 'ability_pawn', 'world_object')
 EFFECT_RPCS = ('MulticastPlayContinuousEffect', 'MulticastPlayOneShotEffect')
 NEEDLES = (b'"actor_spawned"', b'"actor_closed"', b'"valorant_shot_received"', b'"Instigator"', b'CurrentEquippable',
            b'"MulticastPlayContinuousEffect"', b'"MulticastPlayOneShotEffect"')
 SPAWN_FIELDS = ('time_ms', 'actor_net_guid', 'archetype_path', 'replication_class_path', 'location', 'rotation', 'scale')
-# Mirrors ReplayAbilityPresentation.AllowedPolicy in the app: classes reviewed for a missing spawn rotation.
-RADIAL = {
-    '/Game/Characters/Smonk/S0/Ability_E/MapTargetSmoke/GameObject_Smonk_NewSmoke',
-    '/Game/Characters/Smonk/S0/Ability_E/MapTargetSmoke/GameObject_Smonk_NewSmoke_PDS',
-    '/Game/Characters/Smonk/S0/Ability_Q/DebuffKnife/DecayLauncher/GameObject_Smonk_Q_DecayExplosion',
-    '/Game/Characters/Wraith/S0/Ability_4/Zone_Wraith_4_Smoke',
-    '/Game/Characters/Wushu/S0/Ability_4/GameObject_Wushu_4_SmokeZone',
-    '/Game/Characters/Hunter/S0/Ability_Q/GameObject_Hunter_Q_SonarPing',
-    '/Game/Characters/Hunter/S0/Ability_4/GameObject_Hunter_4_ExplosiveBolt_Explosion',
-}
-BILLBOARD = {
-    '/Game/Characters/Vampire/S0/Ability_Q/GameObject_Vampire_Q_Heal_HealPool_High',
-    '/Game/Characters/Vampire/S0/Ability_Q/GameObject_Vampire_Q_Heal_HealPool_AutoActivate',
-    '/Game/Characters/Vampire/S0/Ability_4/GameObject_Vampire_4_NearsightAOE_Source',
-}
+ZERO = {'pitch': 0, 'yaw': 0, 'roll': 0}
+RECORDED_ROTATION, OMITTED_ROTATION = 'recorded_spawn_rotation', 'omitted_by_the_network_means_zero'
+OMITTED = 'decoded spawn rotation absent; kept in the layer with zero rotation'
+# Held or attached helpers are not world-drawn; every other actor an agent spawned is.
+WORN = ('Ability_', 'Equippable', 'Equip_', 'Gun_', 'Comp_')
 LIMITATIONS = [
     'Spawn transforms and channel lifetimes only; no ability motion, particle simulation or native visual is produced.',
     'EffectContext and Instigator links are recorded relationships, not independent proof of object ownership.',
     'Realm membership and Iso effect events are absent, never inferred from positions.',
-    'Actors without a decoded spawn rotation are omitted from the layer; only app-reviewed classes return in the presentation supplement.',
+    'A spawn rotation the network left out is zero; such actors are placed with zero rotation and labelled.',
 ]
 
 
@@ -152,22 +142,16 @@ def considered(path, archetype):
 
 
 def kind_of(path, archetype):
-    """Kinds follow class-name prefixes; anything else stays equipment and is not world-drawn."""
+    """Kinds follow class-name prefixes; the builder and both validators share this one rule."""
     leaf = path.rsplit('/', 1)[-1]
     if leaf == 'GameObject_Sequoia_E_Orb': return 'iso_orb'
     if leaf == 'GameObject_Sequoia_E_Shield': return 'iso_shield'
     if leaf == 'Actor_Sequoia_X_StandardArena': return 'iso_arena'
     if 'Sequoia_X_ArenaCover' in archetype: return 'iso_cover'
     if leaf.startswith('Projectile_'): return 'projectile'
-    if leaf.startswith('Pawn_'): return 'ability_pawn'
-    if leaf.startswith(('GameObject_', 'Patch_')): return 'world_object'
-    return 'equipment'
-
-
-def policy(path):
-    if path in BILLBOARD:
-        return 'inferred neutral billboard local frame'
-    return 'inferred neutral radial local frame' if path in RADIAL else None
+    if leaf.startswith(('Pawn_', 'AIPawn_')): return 'ability_pawn'
+    # GameObject_, Patch_, Zone_, Actor_, Intention_, Path_ and whatever a later agent brings.
+    return 'equipment' if leaf.startswith(WORN) else 'world_object'
 
 
 def observe(path, expected_events, pawns, statistics):
@@ -244,31 +228,41 @@ def reduce_abilities(found, match, match_bytes, *, events_sha256, manifest_sha25
                 'instigators': {str(k): v for k, v in sorted(instigators.items())}}
     files[EVIDENCE] = encode(evidence)
 
+    # A player's own character is never an ability object; a pawn possessed for a while (a drone) is.
+    characters = set(primary.values()) | {generation['character_guid'] for player in match['players']
+                                          for generation in player.get('actor_generations') or []}
     objects, skipped = [], []
     for spawn in found['spawns'].values():
         path, archetype = spawn.get('replication_class_path') or '', spawn.get('archetype_path') or ''
         actor, start, location = spawn['actor_net_guid'], spawn['time_ms'], spawn.get('location')
-        if not vector(location, 'xyz'):
-            skipped.append({'actor_guid': actor, 'reason': 'no finite recorded spawn location'})
-            continue
-        later = [time for time in closes.get(actor, []) if time >= start] if '/Characters/' in path else []
-        end = min(later, default=duration + 1)
-        if end <= start:
-            skipped.append({'actor_guid': actor, 'reason': 'empty recorded lifecycle interval'})
+        if actor in characters:
             continue
         kind, rotation = kind_of(path, archetype), spawn.get('rotation')
+        later = [time for time in closes.get(actor, []) if time >= start] if '/Characters/' in path else []
+        end = min(later, default=duration + 1)
         lifetime = {'start_ms': start, 'end_ms_exclusive': end, 'end_recorded': bool(later),
                     'end_basis': CLOSED if later else BOUND}
-        if not vector(rotation, ('pitch', 'yaw', 'roll')):
-            skipped.append({'actor_guid': actor, 'kind': kind,
-                            'reason': 'decoded spawn rotation absent; omitted from loader objects',
-                            'source_spawn': spawn} | lifetime)
+        # The app reads the recorded spawn of every listed row, so each one carries it.
+        witness = lambda reason: skipped.append({'actor_guid': actor, 'kind': kind, 'reason': reason, 'source_spawn': spawn} | lifetime)
+        if not vector(location, 'xyz'):
+            spawn = spawn | {'location': None}
+            witness('no finite recorded spawn location')
+            continue
+        if end <= start:
+            witness('empty recorded lifecycle interval')
+            continue
+        omitted = rotation is None
+        if omitted:
+            witness(OMITTED)
+            rotation = dict(ZERO)
+        elif not vector(rotation, ('pitch', 'yaw', 'roll')):
+            witness('decoded spawn rotation is not finite')
             continue
         # A possessed pawn (an agent's after-death form) counts as its player's primary pawn for the association.
         owners = sorted({primary[pawns[pawn]] for pawn in contexts.get(actor, ())})
         objects.append({'actor_guid': actor, 'class_path': path, 'archetype_path': archetype, 'kind': kind} | lifetime | {
                         'location_source_cm': [location[axis] for axis in 'xyz'], 'rotation_source_deg': rotation,
-                        'rotation_basis': 'recorded_spawn_rotation', 'scale_source': spawn.get('scale'),
+                        'rotation_basis': OMITTED_ROTATION if omitted else RECORDED_ROTATION, 'scale_source': spawn.get('scale'),
                         'position_basis': 'recorded_spawn_transform_only_no_undecoded_motion_invented',
                         'effect_context_character_guid': owners[0] if len(owners) == 1 else 0,
                         'association_basis': 'recorded_effect_context_on_character' if len(owners) == 1 else 'unresolved'})
@@ -298,8 +292,8 @@ def reduce_abilities(found, match, match_bytes, *, events_sha256, manifest_sha25
               'World positions and rotations are recorded spawn transforms only; no continuous ability motion or native particle simulation is reconstructed.',
               'EffectContext association is a recorded character RPC relationship, not independent proof of object ownership.',
               'Realm membership is absent: no player-to-arena membership is staged and none is inferred from positions.',
-              f'{sum("rotation absent" in row["reason"] for row in skipped)} spawn rotations are absent in the decoded export; those actors are omitted.',
-              'Kinds follow class-name prefixes (Projectile_, Pawn_, GameObject_, Patch_, Iso specials). Other prefixes fall back to equipment and are not world-drawn.',
+              f'{sum(row["reason"] == OMITTED for row in skipped)} spawn rotations were left out by the network, which it does for zero; those actors are placed with zero rotation.',
+              'Kinds follow class-name prefixes. Ability_, Equippable_, Gun_ and Comp_ actors are equipment and are not world-drawn.',
               'Cooked meshes, textures, materials, ability rigs, clips and native VFX bindings are not produced by this layer.']
     kinds = dict(collections.Counter(row['kind'] for row in objects))
     audit = {'schema': AUDIT_SCHEMA, 'source_replay_sha256': source,
@@ -323,20 +317,9 @@ def reduce_abilities(found, match, match_bytes, *, events_sha256, manifest_sha25
     files[LAYER] = encode(data)
     refuse(len(files[LAYER]) < LAYER_LIMIT, 'The reduced ability layer exceeds the desktop byte limit.')
 
-    # Presentation supplement: reviewed rotation-less classes, plus owner links from the recorded Instigator.
-    recovered = []
-    for item in skipped:
-        spawn = item.get('source_spawn')
-        if not spawn or policy(spawn['replication_class_path']) is None:
-            continue
-        location = spawn['location']
-        recovered.append({'actor_guid': item['actor_guid'], 'class_path': spawn['replication_class_path'],
-                          'archetype_path': spawn['archetype_path'], 'start_ms': item['start_ms'],
-                          'end_ms_exclusive': item['end_ms_exclusive'], 'end_recorded': item['end_recorded'],
-                          'location_source_cm': [location[axis] for axis in 'xyz'],
-                          'orientation_evidence': policy(spawn['replication_class_path']), 'anchor_only': False})
+    # Presentation supplement: owner links from the recorded Instigator. Every actor is already in the layer.
     primaries = set(primary.values())
-    known = {row['actor_guid']: row['start_ms'] for row in objects} | {row['actor_guid']: row['start_ms'] for row in recovered}
+    known = {row['actor_guid']: row['start_ms'] for row in objects}
     owners = []
     for actor, start in sorted(known.items()):
         pawn = instigators.get(actor, 0)
@@ -356,7 +339,7 @@ def reduce_abilities(found, match, match_bytes, *, events_sha256, manifest_sha25
     presentation = {'schema': PRESENTATION_SCHEMA, 'source_replay_sha256': source,
                     'source_ability_data_sha256': digest(files[LAYER]), 'duration_ms': duration,
                     'sources': [{'file': relative, 'sha256': digest(data)} for relative, data in witnesses.items()],
-                    'owners': owners, 'actors': recovered}
+                    'owners': owners, 'actors': []}
     files[PRESENTATION] = encode(presentation)
     for relative, data in witnesses.items():
         files['ability_presentation/' + relative] = data
@@ -396,7 +379,10 @@ def validate_layer(path, match, match_sha256):
              (recorded or end == duration + 1), 'ability layer invalid actor order or lifetime')
         location = row.get('location_source_cm')
         need(isinstance(location, list) and len(location) == 3 and all(numeric(v) for v in location) and
-             vector(row.get('rotation_source_deg'), ('pitch', 'yaw', 'roll')), 'ability layer invalid spawn transform')
+             vector(row.get('rotation_source_deg'), ('pitch', 'yaw', 'roll')) and
+             (row.get('rotation_basis') == RECORDED_ROTATION or
+              row.get('rotation_basis') == OMITTED_ROTATION and row['rotation_source_deg'] == ZERO),
+             'ability layer invalid spawn transform')
         context = row.get('effect_context_character_guid')
         need(type(context) is int and (context == 0 and row.get('association_basis') == 'unresolved' or
              context in primaries and row.get('association_basis') == 'recorded_effect_context_on_character'),
@@ -483,21 +469,13 @@ def validate_presentation(path, layer_path, match, match_sha256):
          'no rotation-less recorded actor or recorded Instigator is available; the app reader requires both')
     known = {row['actor_guid']: row['start_ms'] for row in layer['objects']}
     actors, owners = value.get('actors'), value.get('owners')
-    need(isinstance(actors, list) and len(actors) <= MAX_ACTORS and isinstance(owners, list) and len(owners) <= MAX_OWNERS,
-         'ability presentation row count exceeds the app bound')
-    for row in actors:
-        need(isinstance(row, dict), 'recovered ability actor must be an object')
-        actor, start, end, position = (row.get(key) for key in ('actor_guid', 'start_ms', 'end_ms_exclusive', 'location_source_cm'))
-        class_path, archetype = row.get('class_path'), row.get('archetype_path')
-        need(identity(actor) and actor not in known and type(start) is int and type(end) is int and
-             0 <= start < end <= duration + 1 and isinstance(position, list) and len(position) == 3 and
-             all(numeric(v) for v in position), 'recovered ability actor has invalid identity or bounds')
-        need(isinstance(class_path, str) and policy(class_path) is not None and row.get('orientation_evidence') == policy(class_path) and
-             row.get('anchor_only') is False, 'recovered ability actor uses an unreviewed missing-rotation policy')
-        need(isinstance(archetype, str) and archetype.strip() and type(row.get('end_recorded')) is bool and
-             omitted.get(actor) == (class_path, archetype, start, end, row['end_recorded'], position),
-             'recovered ability actor differs from its recorded omission witness')
-        known[actor] = start
+    need(actors == [] and isinstance(owners, list) and len(owners) <= MAX_OWNERS,
+         'ability presentation repeats layer actors or exceeds the app bound')
+    for row in layer['objects']:
+        if row['rotation_basis'] == OMITTED_ROTATION:
+            need(omitted.get(row['actor_guid']) == (row['class_path'], row['archetype_path'], row['start_ms'], row['end_ms_exclusive'],
+                                                    row['end_recorded'], row['location_source_cm']),
+                 'zero-rotation ability actor differs from its recorded omission witness')
     seen = set()
     for row in owners:
         need(isinstance(row, dict), 'ability owner link must be an object')
@@ -511,7 +489,7 @@ def validate_presentation(path, layer_path, match, match_sha256):
             for holder, possessed, begin, finish in possessions)),
             'ability owner link lacks recorded character or possession proof')
         seen.add(actor)
-    return {'actors': len(actors), 'owners': len(owners)}
+    return {'actors': 0, 'owners': len(owners)}
 
 
 def build(export, match_path, out):
