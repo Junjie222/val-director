@@ -76,7 +76,7 @@ sealed class PlayerBlinds
  }
  // Whether this frame is a player's own first-person picture.
  internal static bool Applies(ReplayFrame frame)=>frame.Pov!=PovKind.None&&frame.ActorView is null&&(frame.PovCharacterGuid>0||frame.Player>=0);
- // Verification only (--verify-render-passes): made-up blinds in place of the replay's.
+ // Verification only (--verify-player-screen): made-up blinds in place of the replay's.
  internal static PlayerBlinds? CheckRows;
  internal static BlindView View(ReplayFrame frame)
  {
