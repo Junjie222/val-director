@@ -67,7 +67,8 @@ internal static class PresentationBindings
     // This replay names the zoom steps but not the lens: the sights open with the recorded steps, and the view zooms by the prepared gun's
     // own steps, else by the ones the gun has in replays that hold them.
     double? Aim(ReplayFrame frame)=>RecordedAim.Fraction(states,Player(frame),frame.TimeMs);
-    (RecordedAim.Lens Lens,double Aim)? Lens(ReplayFrame frame)=>PovRigAnimation.Available&&GeneralPovWeapon.EquipmentCode(frame.Equipment) is { } code&&(PovRigAnimation.LoadBundled().ZoomLevels(code) is {Length:>0} own?own:RecordedAim.Usual(code)) is {Length:>0} levels&&
+    string? Code(ReplayFrame frame)=>GeneralPovWeapon.EquipmentCode(frame.Equipment)??HavenChamber.GunClass(At(frame)?.ClassPath);
+    (RecordedAim.Lens Lens,double Aim)? Lens(ReplayFrame frame)=>PovRigAnimation.Available&&Code(frame) is { } code&&(PovRigAnimation.LoadBundled().ZoomLevels(code) is {Length:>0} own?own:RecordedAim.Usual(code)) is {Length:>0} levels&&
      Aim(frame) is >0 and var aim&&RecordedAim.Level(t=>states.At(Player(frame),t),frame.TimeMs) is >0 and var level?(levels[Math.Min(level,levels.Length)-1],aim):null;
     GeneralPovWeapon.AdsSelector=Aim;
     GeneralPovWeapon.ViewmodelFovSelector=frame=>Lens(frame) is {Lens.FirstPersonFov:{ } hands} l?RecordedAim.Toward(70,hands,l.Aim):null;

@@ -232,6 +232,21 @@ class PrepareEffectsTests(unittest.TestCase):
             shutil.rmtree(self.root / 'work'); manifest = self.run_kit(); made, = pov()['abilities']
             self.assertEqual((row(manifest), made['mesh_missing'], 'rig' in made, pov()['rigs']), ([reason], True, False, []))
 
+    def test_a_gun_an_ability_holds_says_how_it_is_aimed(self):
+        q = A + 'Ability_Q/'; guns_core = '/Game/Equippables/Guns/_Core/'; pet = q + '3P/Models/AB_Alpha_S0_Q_Pet_Skelmesh'; bone = lambda i, name, cm: {'Index': i, 'Name': name, 'ParentIndex': i - 1, 'RotationUEQuat': [0, 0, 0, 1], 'TranslationUECm': cm, 'Scale3D': [1, 1, 1]}
+        self.game[pet]['Facts']['Bones'] = [bone(0, 'Root', [0, 0, 0]), bone(1, 'Reflex', [0, 0, 9])]
+        self.game[q + '1P/Models/AB_Alpha_S0_Q_Sight_Skelmesh'] = simple('mesh', 'SkeletalMesh', 'AB_Alpha_S0_Q_Sight_Skelmesh', facts={'Name': 'x', 'MaterialSlots': [], 'Bones': [bone(0, 'ScopeRoot', [0, 0, 1]), bone(1, 'ScopeTarget', [.5, 0, 4])]}, file=('.glb', glb('MI_Glow', True)))
+        self.game[q + '1P/Anims/FP_Alpha_Q_Aim'] = clip('FP_Alpha_Q_Aim', CORE + '1P/Models/FP_Core_Skeleton')
+        aim = {'CharacterAnimsAltmode1P': [{'Key': "Class'/Script/ShooterGame.IdleBaseAnimSlot1P'", 'Value': {'AssetPathName': q + '1P/Anims/FP_Alpha_Q_Aim.FP_Alpha_Q_Aim'}}]}
+        parts = [{'Name': n, 'Type': t, 'Data': {'Type': t, 'Name': n, 'Properties': v}} for n, t, v in (('Sight_GEN_VARIABLE', 'Attachment_Toy_C', {'1pReflexMesh': {'AssetPathName': q + '1P/Models/AB_Alpha_S0_Q_Sight_Skelmesh.x'}}), ('ZoomMultiplier_GEN_VARIABLE', 'ZoomMultiplierComponent', {'ZoomLevelInfo': [{'Multiplier': 2.0, 'bUseDefaultFov1P': False, 'Fov1P': 25.0}, {'Multiplier': 4.0, 'bUseDefaultFov1P': True, 'Fov1P': 9.0}]}))]
+        ability = self.game[q + 'Ability_Alpha_Q']; ability['Objects'][1]['Data']['Properties'] |= aim
+        self.run_kit(); made, = self.bundle('ability-pov/ability-pov.json')['abilities']; self.assertNotIn('arms_aim', made['slots']); self.assertNotIn('zoom_levels', made)  # a second set of slots alone is not an aim
+        ability['Objects'] += parts; again = lambda: (shutil.rmtree(self.root / 'work'), self.run_kit(), self.bundle('ability-pov/ability-pov.json'))[-1]
+        pov = again(); made, = pov['abilities']; self.assertEqual((made['slots']['arms_aim'], made['zoom_levels'], 'scope_from' in made), ('ab1p:FP_Alpha_Q_Aim', [{'world_fov': 51.5, 'first_person_fov': 25.0}, {'world_fov': 25.75}], False))
+        self.assertEqual((pov['rigs'][0]['sight']['bone'], pov['rigs'][0]['sight']['translation_ue_cm']), ('Reflex', [.5, 0, 5]))
+        self.game[guns_core + 'Gun_Sniper'] = blueprint('Gun_Sniper', objects=[('ZoomMultiplier_GEN_VARIABLE', 'ZoomMultiplierComponent', {'ZoomTransitionSettings': {'CosmeticZoomInTriggerPercent': .85}})]); self.game[q + 'Ability_Alpha_Q'] = blueprint('Ability_Alpha_Q', guns_core + 'Gun_Sniper', ability['Objects'][1]['Data']['Properties'], [(o['Name'], o['Type'], o['Data']['Properties']) for o in ability['Objects'][2:]])
+        self.assertEqual(again()['abilities'][0]['scope_from'], .85)
+
     def test_a_dash_plays_the_hands_of_its_direction(self):
         self.run_kit(); dash = self.bundle('ability-pov/ability-pov.json')['abilities'][0]['montages'][-1]
         self.assertEqual((dash['motion_directions_degrees'], dash['play_rate'], dash['target']), ([0, -45], .5, 'arms'))

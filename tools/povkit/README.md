@@ -59,6 +59,14 @@ From the weapon's own class, down its chain of parent classes:
   weapon in third person, else the clip of that name in the weapon's third-person folder. These move the magazine out of
   the weapon, down to the hand and back, in step with the body's reload clip.
 
+How far a weapon zooms comes from its class too: `zoom_levels` holds the field of view of the world and of the arms and weapon for
+each zoom step, and `scope_from` says how far the zoom has come when the picture of a scope takes the weapon's place (only for
+weapons with a real scope). A weapon that cannot aim has neither.
+
+`scope_picture` is what is seen then: the game draws a flat card with the scope's housing and leaves the weapon out. `picture` is the
+card's colour, `mask` says in its blue channel where the card is solid (from `clip` on); the lens and everything around the housing are
+open. Its size in the view is not in this data. Skins with a scope picture of their own are not covered.
+
 When in a clip the game starts a state, and how clips blend, is not in this data; the app infers it.
 
 ## The zoom sight

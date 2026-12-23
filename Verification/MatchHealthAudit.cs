@@ -333,7 +333,7 @@ static class MatchHealthAudit
   }
   void Aiming()
   {
-   if(pov is null||weapons is null){foreach(var rule in new[]{"sight","pov-aim","tp-aim"})log.Skip(rule,pov is null?"no first-person rigs are installed":"no recorded weapon state in this match");return;}var watch=new SightWatch(log);var tried=new Dictionary<string,int>(StringComparer.Ordinal);
+   if(pov is null||weapons is null){foreach(var rule in new[]{"sight","sight-line","sight-cover","pov-aim","tp-aim"})log.Skip(rule,pov is null?"no first-person rigs are installed":"no recorded weapon state in this match");return;}var watch=new SightWatch(log);var tried=new Dictionary<string,int>(StringComparer.Ordinal);
    foreach(var ((p,gun),times) in aims.OrderBy(a=>a.Value[0]))
    {
     var code=GeneralPovWeapon.EquipmentCode(gun);if(code is null)continue;
@@ -346,10 +346,11 @@ static class MatchHealthAudit
       // Half a second into the recorded aim every gun is up; before that the movement itself is still running.
       var shown=GeneralPovWeapon.AdsSelector?.Invoke(frame)??0;if(Aimed(p,at-250)&&Aimed(p,at-500)){log.Look("pov-aim",shown);if(shown<HealthLimits.AdsFull)log.Once(new("pov-aim","wrong","exact",at,at,p,Agent(p),gun,shown,HealthLimits.AdsFull,1,at,weapons.At(p,at)?.Projection is null?"the replay says aimed; the prepared match has no lens data, so first person stays at the hip":"the replay says aimed, first person does not reach the aimed view"));}
       watch.Add(at,p,Agent(p),look,shown,view.Info.SightAccessoryParts,view.Info.InspectionEffectId is not null,pov.HasZoomSight(code));
+      if(shown>=HealthLimits.AdsFull&&view.Info is{State:"idle",ActiveFireImpulses:0,InspectionEffectId:null,Aim:{ } line}){var fov=GeneralPovWeapon.ViewmodelFov(frame);SightRules.Look(log,at,p,Agent(p),look,line.GunHidden?null:line.Off(fov),AimView.Middle(view.Model,fov));}
      });
     }
    }
-   inventory["aiming"]=new{Looks=tried.Count,Moments=aims.Sum(a=>a.Value.Count)};if(tried.Count==0)foreach(var rule in new[]{"sight","pov-aim","tp-aim"})log.Skip(rule,"nobody aims down sights in the recorded data");else log.Skip("sight","not fully aimed in the shown picture");
+   inventory["aiming"]=new{Looks=tried.Count,Moments=aims.Sum(a=>a.Value.Count)};if(tried.Count==0)foreach(var rule in new[]{"sight","sight-line","sight-cover","pov-aim","tp-aim"})log.Skip(rule,"nobody aims down sights in the recorded data");else log.Skip("sight","not fully aimed in the shown picture");
   }
 
   // ---- abilities, through the coverage audit that already exists
@@ -475,7 +476,7 @@ static class MatchHealthAudit
    }
    foreach(var f in log.Rows().Where(r=>r.Player>=0&&r.Severity is "wrong" or "missing"&&r.Rule is not("body-asset" or "arms-asset" or "gun-asset" or "clip" or "skin" or "ability-held" or "effect-class")).Take(20))
    {
-    var own=f.Rule.StartsWith("pov-",StringComparison.Ordinal)||f.Rule is "sight" or "arms-bind";if(own)shotsToTake.Add(new($"{shotsToTake.Count+1:000}-fault","first person",f.WorstMs,f.Player,f.Agent,$"{HealthRules.Clock(f.WorstMs)} #{f.Player} {f.Agent}: {f.Subject}",["fault"],null,false,f));
+    var own=f.Rule.StartsWith("pov-",StringComparison.Ordinal)||f.Rule is "sight" or "sight-line" or "sight-cover" or "arms-bind";if(own)shotsToTake.Add(new($"{shotsToTake.Count+1:000}-fault","first person",f.WorstMs,f.Player,f.Agent,$"{HealthRules.Clock(f.WorstMs)} #{f.Player} {f.Agent}: {f.Subject}",["fault"],null,false,f));
     else if(Front(f.Player,f.WorstMs) is { } front)shotsToTake.Add(new($"{shotsToTake.Count+1:000}-fault","free",f.WorstMs,f.Player,f.Agent,$"{HealthRules.Clock(f.WorstMs)} #{f.Player} {f.Agent}: {HealthRules.Titles[f.Rule]}",["fault"],front.Pose,false,f));
    }
    inventory["sweep"]=new{Targets=plan.Covered.Count+plan.Missing.Count,NotPictured=plan.Missing.Order(StringComparer.Ordinal).ToArray(),Pictures=shotsToTake.Count};Say($"{shotsToTake.Count} pictures planned");

@@ -18,7 +18,10 @@ ARMS = '/Game/Characters/_Core/1P/Models/FP_Core_Skeleton'
 CORE_POSE = '/Game/Characters/_Core/1P/Anims/FP_Core_Ability_IdlePose'
 DEFAULT_ATTACH = 'WeaponPoint'  # best guess: the class default is not in the files, and this is the hand socket no class ever names
 ARMS_SLOTS = {'arms_reference': 'IdleBaseAnimSlot1P', 'arms_idle': 'IdleAdditiveAnimSlot1P', 'arms_run': 'RunAnimSlot1P', 'arms_walk': 'WalkAnimSlot1P', 'arms_crouch_walk': 'CrouchWalkAnimSlot1P'}
+AIM_SLOTS = {'arms_aim': 'IdleBaseAnimSlot1P', 'arms_aim_run': 'RunAnimSlot1P', 'arms_aim_walk': 'WalkAnimSlot1P', 'arms_aim_crouch_walk': 'CrouchWalkAnimSlot1P'}  # the second set of slots, of a gun that zooms
 GUN_SLOTS = {'gun_idle': 'IdleAnimSlotGun1P', 'gun_run': 'RunAnimSlotGun1P'}
+HIP_FOV, SCOPED = 103., '/Game/Equippables/Guns/_Core/Gun_Sniper'  # the game's lens from the hip, which a zoom divides; guns that show the picture of a scope towards the end of the aim
+SIGHT_SOCKET, SIGHT_POINT = 'Reflex', 'ScopeTarget'  # where a sight sits on a gun, and the bone of a sight that the eye looks through
 # Sova's bow is posed by an animation graph, which is code: its hold clip and slot filters are named here (best guess).
 BOW = {'hold': HUNTER + 'Ability_Q/1P/Anims/AB_Hunter_S0_Q_Bow_DrawHoldV2', 'graph': HUNTER + '1P/Models/AB_Hunter_S0_Bow_AnimGraph', 'filters': {'OverrideWingSlot': 'AnimGraphNode_LayeredBoneBlend', 'FlapSlot': 'AnimGraphNode_LayeredBoneBlend_1'}}
 SPECIAL = {'Ability_Hunter_Q_RevealBolt_Signature': {**BOW, 'hide': {'ArrowMeshComponent': HUNTER + 'Ability_Q/FXC_Hunter_Q_SonarBoltFire'}},
@@ -122,6 +125,30 @@ def equipment(source, chain, component):
     return mesh, own, attachments
 
 
+def zoom(source, chain):
+    """{'zoom_levels': [{'world_fov', 'first_person_fov'}], 'scope_from'} of a gun an ability holds, nearest class first; {} for one that cannot
+    aim. scope_from (0 to 1) is how far the zoom has come when the picture of a scope takes the gun's place."""
+    layers = [(source.named(c, 'ZoomMultiplier_GEN_VARIABLE') or {}).get('Properties') or {} for c in chain]; number = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+    steps = next((layer['ZoomLevelInfo'] for layer in layers if layer.get('ZoomLevelInfo')), None) or []
+    if not steps or not all(isinstance(s, dict) and number(s.get('Multiplier')) and 1 <= s['Multiplier'] <= 50 for s in steps): return {}
+    found = {'zoom_levels': [{'world_fov': HIP_FOV / s['Multiplier'], **({'first_person_fov': float(s['Fov1P'])} if number(s.get('Fov1P')) and s['Fov1P'] > 1 and not s.get('bUseDefaultFov1P') else {})} for s in steps]}
+    share = next((s['CosmeticZoomInTriggerPercent'] for s in (layer.get('ZoomTransitionSettings') or {} for layer in layers) if number(s.get('CosmeticZoomInTriggerPercent'))), None) if any(c.lower() == SCOPED.lower() for c in chain) else None
+    return {**found, 'scope_from': float(share)} if share is not None and 0 < share <= 1 else found
+
+
+def sight(source, chain):
+    """The mesh of the sight a gun carries, from the nearest class that has one."""
+    return next((m for c in chain for o in source.objects(c) if o['Name'].endswith('_GEN_VARIABLE') and (m := reference(((o.get('Data') or {}).get('Properties') or {}).get('1pReflexMesh')))), None)
+
+
+def sight_point(sight_facts, gun_facts):
+    """Where the eye looks through the sight, from the bone of the gun it sits on; None without such a bone on either."""
+    bones = (sight_facts or {}).get('Bones') or []; i = next((n for n, b in enumerate(bones) if b['Name'] == SIGHT_POINT), -1); seat = next((b['Name'] for b in (gun_facts or {}).get('Bones') or [] if b['Name'] == SIGHT_SOCKET), None); t = [0., 0., 0.]
+    if i < 0 or not seat: return None
+    while i >= 0: b = bones[i]; t = [o + r for o, r in zip(b['TranslationUECm'], turned(b['RotationUEQuat'], [k * v for k, v in zip(b['Scale3D'], t)]))]; i = b['ParentIndex']
+    return {'bone': seat, 'translation_ue_cm': t, 'evidence': "The aiming bone of the gun's own sight"}
+
+
 def replaced(component): return [reference(m) for m in component.get('OverrideMaterials') or []]  # by material slot; None keeps the mesh's own
 
 
@@ -153,8 +180,9 @@ def find(source, classes):
                     if system and p.get('bShowIn1P') is not False: particles.append({**at, 'particle': system, 'kind': 'effect', 'attach': a.get('Bone'), 'runtime': ((a.get('Component') or {}).get('Mode') or '').endswith('Property'), 'transform': a.get('RelativeTransform') or {}})
         special = SPECIAL.get(name, {}); wanted = {v for role, k in ARMS_SLOTS.items() if (v := arms.get(k))} | {v for k in GUN_SLOTS.values() if (v := gun.get(k))} | {m['montage'] for m in montages}
         if not wanted: continue
+        lens = zoom(source, chain); aim = slot_map(source, chain, 'CharacterAnimsAltmode1P') if lens else {}; wanted |= {v for k in AIM_SLOTS.values() if (v := aim.get(k))}
         attach = next((v for c in chain if (v := source.defaults(c).get('EquippableAttachPoint1P'))), None)
-        found.append({'class': name, 'package': source.name(path), 'agent': owner(path), 'chain': chain, 'arms': arms, 'gun': gun, 'attach': attach or DEFAULT_ATTACH, 'attach_inferred': attach is None, 'mesh': mesh, 'overrides': replaced(own), 'attachments': attachments, 'fxc': effects,
+        found.append({'class': name, 'package': source.name(path), 'agent': owner(path), 'chain': chain, 'arms': arms, 'gun': gun, 'attach': attach or DEFAULT_ATTACH, 'attach_inferred': attach is None, 'mesh': mesh, 'overrides': replaced(own), 'attachments': attachments, 'fxc': effects, 'zoom': lens, 'aim': aim, 'sight': sight(source, chain) if lens else None,
                       'montages': montages, 'particles': particles, 'clips': sorted(wanted | {CORE_POSE} | ({special['hold'], special['graph']} if special else set()))})
     return found
 
@@ -338,6 +366,7 @@ def stage(source, exported, abilities, files):
             return clip
         base = slot('arms_reference', a['arms'].get(ARMS_SLOTS['arms_reference']))
         for role, key in list(ARMS_SLOTS.items())[1:]: slot(role, a['arms'].get(key))
+        for role, key in AIM_SLOTS.items(): slot(role, a['aim'].get(key))
         if base and base['additive']:
             slots.setdefault('arms_idle', base['name']); slots['arms_reference'] = base['reference']; notes.append('The base slot holds an additive clip: its base pose is used and the clip plays as the idle motion (best guess)')
         montages = []
@@ -348,7 +377,7 @@ def stage(source, exported, abilities, files):
             slot('arms_reference', CORE_POSE); notes.append('No base pose of its own: the shared ability pose is used (best guess)')
         missing = sorted({p for p in a['clips'] if exported.name(p) in clips.missing or not exported.has(p)})
         if 'arms_reference' not in slots or not montages and 'arms_idle' not in slots: left.append({'class': name, 'reason': 'no readable first-person pose or movement'}); continue
-        record = {'equipment_class': name, 'agent': a['agent'], 'library': name, 'slots': slots, 'montages': montages, 'cdo_chain': a['chain'], 'fxc': a['fxc'], 'attach_point': a['attach'], 'attach_inferred': a['attach_inferred'], 'missing_animations': missing,
+        record = {'equipment_class': name, 'agent': a['agent'], 'library': name, 'slots': slots, 'montages': montages, 'cdo_chain': a['chain'], 'fxc': a['fxc'], 'attach_point': a['attach'], 'attach_inferred': a['attach_inferred'], 'missing_animations': missing, **a['zoom'],
                   'evidence': 'Class animation slots and the montages of its effect containers; the replay supplies when they play', 'notes': notes}
         rig_facts = {}
         if a['mesh'] and source.file(a['mesh'], '.glb') and source.facts(a['mesh']):
@@ -371,6 +400,7 @@ def stage(source, exported, abilities, files):
                              **{k: on[k] for k in ('rotation_ue_quat', 'translation_ue_cm', 'scale')}, 'component_relative': {'rotation_ue_quat': rotator(part['rotation']), 'translation_ue_cm': vector(part['location'], (0, 0, 0)), 'scale': vector(part['scale'], (1, 1, 1))}}
                     if part['variable'] in special.get('hide', {}): entry['hide_from_fxc'] = special['hide'][part['variable']]; entry['hide_note'] = 'Best guess: hidden from the recorded shot until the ability is put away'
                     rig['attachments'].append(entry)
+                if a['sight'] and (eye := sight_point(source.facts(a['sight']), rig_facts)): rig['sight'] = eye
                 rigs.append(rig); record['rig'] = name
             else: itemless(record, 'The equipment mesh has no known place on the hands: ' + a['attach'])
         elif a['mesh']: itemless(record, 'Equipment mesh not exported: ' + leaf(a['mesh']))

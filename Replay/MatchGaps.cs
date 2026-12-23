@@ -199,12 +199,32 @@ static class MatchGaps
   var all=found.ToList();void Try(Func<IEnumerable<MatchGap>> rows){try{all.AddRange(rows().ToArray());}catch(Exception e)when(LayerRows.Unreadable(e)){}}
   Try(()=>ForNewGuns(match.EquipmentNames,GeneralPovWeapon.StandInGuns));
   if(NativeVfx.Available&&AbilityData.Available){Try(()=>Hands(match));Try(Creatures);Try(()=>ForEffectTimes(pack.WorldEffects));}
-  Try(SpikeHands);
+  Try(SpikeHands);Try(()=>Chamber(match));
   string? aim=null;try{aim=PresentationBindings.AimNote();}catch(Exception e)when(LayerRows.Unreadable(e)){}
-  return aim is null?[..all]:[..WithAim(all,aim)];
+  return [..WithAim(all,aim)];
  }
- // Without the recorded lens the zoom is a best guess.
- internal static IEnumerable<MatchGap> WithAim(IEnumerable<MatchGap> all,string note)=>all.Select(r=>r is{Kind:Sights,Mark:GapMark.Exact}?r with{Mark=GapMark.BestGuess,Note=note}:r);
+ // What aiming shows. note: why the zoom itself is a best guess; null where the replay holds the lens.
+ internal static IEnumerable<MatchGap> WithAim(IEnumerable<MatchGap> all,string? note)
+ {
+  const string look="A gun's sight sits on the crosshair. Through a scope the view is a plain dark ring with a dot, not the game's own picture.";
+  foreach(var r in all)
+  {
+   if(r is not{Kind:Sights,Mark:GapMark.Exact}){yield return r;continue;}
+   if(note is not null){yield return r with{Mark=GapMark.BestGuess,Note=note+" "+look};continue;}
+   yield return r;yield return new(Sights,"sights and scopes",GapMark.BestGuess,look);
+  }
+ }
+ // Chamber's own guns count as guns in the replay, but their models come with his abilities. shown: the gun can be drawn here.
+ internal static IEnumerable<MatchGap> ForChamber(IEnumerable<string> held,Func<string,bool> shown)
+ {
+  var gone=held.Distinct(StringComparer.Ordinal).Where(gun=>!shown(gun)).Select(CinematicSkins.WeaponName).Order(StringComparer.Ordinal).ToArray();
+  if(gone.Length>0)yield return new(Abilities,"Chamber's "+string.Join(" and ",gone),GapMark.Missing,"Not prepared, so he is shown without a gun while he holds "+(gone.Length==1?"it.":"them."));
+ }
+ static IEnumerable<MatchGap> Chamber(MatchData match)
+ {
+  if(!RecordedWeaponState.Available)return [];var library=AbilityViewmodels.Enabled&&AbilityData.Available?AbilityViewmodels.Load():null;var empty=PovRigAnimation.Available?PovRigAnimation.LoadBundled().Itemless:null;
+  return ForChamber(HavenChamber.Held(match,RecordedWeaponState.LoadBundled()),gun=>library is not null&&empty is not null&&library.Abilities.TryGetValue(gun,out var ability)&&!empty.Contains(ability.Library));
+ }
  // What Iso leaves in the world, by the kinds of his objects recorded in this match and the ones among them that cannot be drawn.
  internal static IEnumerable<MatchGap> ForIso(IReadOnlyCollection<string> recorded,IReadOnlyCollection<string> without)
  {

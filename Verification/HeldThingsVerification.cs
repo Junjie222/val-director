@@ -59,9 +59,12 @@ public static class HeldThingsVerification
  static void Aiming(Action<bool,string> require)
  {
   const string usual="Aiming zooms in by each gun's usual zoom: this replay was prepared without the recorded one.";static RecordedAim.Lens[] None(string code)=>[];
-  require(RecordedAim.Note(["AK","AK"],None)==usual&&RecordedAim.Note(["AK","LMG","LMG"],None)==usual+" The Ares does not zoom, because its zoom is not known."&&RecordedAim.Note(["Revolver","LMG"],None)==usual+" The Ares and Sheriff do not zoom, because their zoom is not known.","A gun whose zoom is not known is named beside the usual zoom");
-  require(RecordedAim.Note(["LMG"],_=>[new(90,60)])==usual,"A gun with its own zoom steps zooms");
-  MatchGap sights=new(MatchGaps.Sights,"reloads and zoom",GapMark.Exact);require(MatchGaps.WithAim([sights,new(MatchGaps.Teams,"teams",GapMark.Exact)],"made up").ToArray()is[{Mark:GapMark.BestGuess,Note:"made up"},{Mark:GapMark.Exact}],"Zoom without the recorded lens is a best guess");
+  require(RecordedAim.Note(["AK","AK"],None)==usual&&RecordedAim.Note(["LMG","Luger","Luger"],None)==usual+" The Ghost does not zoom, because its zoom is not known."&&RecordedAim.Note(["Revolver","Luger"],None)==usual+" The Ghost and Sheriff do not zoom, because their zoom is not known.","A gun whose zoom is not known is named beside the usual zoom");
+  require(RecordedAim.Note(["Luger"],_=>[new(90,60)])==usual,"A gun with its own zoom steps zooms");
+  MatchGap sights=new(MatchGaps.Sights,"reloads and zoom",GapMark.Exact);require(MatchGaps.WithAim([sights,new(MatchGaps.Teams,"teams",GapMark.Exact)],"made up").ToArray()is[{Mark:GapMark.BestGuess,Text:"reloads and zoom"} zoom,{Mark:GapMark.Exact}]&&zoom.Note.StartsWith("made up ",StringComparison.Ordinal),"Zoom without the recorded lens is a best guess");
+  require(MatchGaps.WithAim([sights],null).ToArray()is[{Mark:GapMark.Exact,Text:"reloads and zoom"},{Mark:GapMark.BestGuess,Text:"sights and scopes"}]&&!MatchGaps.WithAim([sights with{Mark=GapMark.Missing}],null).Skip(1).Any(),"With the recorded lens the look of sights and scopes stays a best guess");
+  MatchGap[] Chamber(params string[] shown)=>[..MatchGaps.ForChamber([HavenChamber.TourDeForce,HavenChamber.Headhunter,HavenChamber.Headhunter],shown.Contains)];
+  require(Chamber()is[{Mark:GapMark.Missing,Text:"Chamber's Headhunter and Tour de Force"}]&&Chamber(HavenChamber.Headhunter)is[{Text:"Chamber's Tour de Force"}]&&Chamber(HavenChamber.Headhunter,HavenChamber.TourDeForce).Length==0,"Chamber's own guns are named where they are not prepared");
  }
  // Four abilities: a thing that could not be made, a thing with its model, a thing whose files cannot be read, and a cast with bare hands.
  static void Hands(string folder,Action<bool,string> require)

@@ -22,7 +22,9 @@ internal static class AbilityViewmodels
 {
  internal sealed record Layer(string Target,string Clip,double Seconds,double Weight,string[] BoneFilter);
  internal sealed record Pose(string ArmsReference,string? ArmsIdle,double IdleSeconds,string? ArmsRun,string? ArmsWalk,string? ArmsCrouchWalk,string? GunBase,double GunBaseSeconds,bool GunBaseLoops,string? GunRun,IReadOnlyList<Layer> Layers,string[] HiddenComponents,string Phase,string Evidence)
- {internal IReadOnlyList<HandEffect> Effects{get;init;}=[];internal double BaseSeconds{get;init;}internal int? ResourceCount{get;init;}}
+ {internal IReadOnlyList<HandEffect> Effects{get;init;}=[];internal double BaseSeconds{get;init;}internal int? ResourceCount{get;init;}
+  // The hands of a gun looked through its sight, and how they walk and run then; null for everything that is not aimed.
+  internal string? ArmsAim{get;init;}internal string? ArmsAimRun{get;init;}internal string? ArmsAimWalk{get;init;}internal string? ArmsAimCrouchWalk{get;init;}}
  internal sealed record Segment(string Clip,double StartPos,double AnimStart,double AnimEnd,double Rate);
  internal sealed record Section(string Name,string Next,double Time);
  internal sealed record Montage(string Fxc,string Target,string Name,double Length,double RateScale,double PlayRate,double BlendIn,double BlendOut,bool AutoBlendOut,bool StopWithEffect,Segment[] Segments,Section[] Sections,string[] BoneFilter){internal double StartTime{get;init;}internal double[] MotionDirections{get;init;}=[];}
@@ -185,6 +187,7 @@ internal static class AbilityViewmodels
   }
   return result;
  }
+ internal static Pose WithAim(Pose pose,IReadOnlyDictionary<string,string> slots){string? S(string key)=>slots.GetValueOrDefault(key);return pose with{ArmsAim=S("arms_aim"),ArmsAimRun=S("arms_aim_run"),ArmsAimWalk=S("arms_aim_walk"),ArmsAimCrouchWalk=S("arms_aim_crouch_walk")};}
  internal static PovRigAnimation.AbilityRequest? Select(ReplayFrame frame,int player,AbilityData.Equipment equipment,IReadOnlyList<Effect>? recordedEffects=null)
  {
   if(!Enabled||Load() is not { } data||!data.Abilities.TryGetValue(equipment.ClassName,out var ability))return null;
@@ -218,7 +221,7 @@ internal static class AbilityViewmodels
   if(resourceCount is not null)evidence+="; replicated dagger resource count="+resourceCount+"; INFERRED numbered floating knife visibility from native ThrowFXCArray/socket order; native visibility bytecode unavailable";
   if(ability.Montages.Any(m=>m.MotionDirections.Length>0))evidence+="; INFERRED native directional montage selection from recorded root displacement and owner view yaw; no dash-direction wire byte recovered";
   var pose=new Pose(ability.Slots["arms_reference"],S("arms_idle"),held*Rate(S("arms_idle")),S("arms_run"),S("arms_walk"),S("arms_crouch_walk"),gunBase,gunSeconds,gunLoops,S("gun_run"),layers,hidden,phase,evidence){Effects=effects,BaseSeconds=held*Rate(ability.Slots["arms_reference"]),ResourceCount=resourceCount};
-  return new(ability.Library,phase,equipment.StartMs,false,evidence){Layered=pose};
+  return new(ability.Library,phase,equipment.StartMs,false,evidence){Layered=WithAim(pose,ability.Slots)};
  }
  // Reviewed in the viewmodel (ability-pov review sheets): native 1P particle systems and emitter materials whose material graph is not
  // translated well enough to show a hand's width from the lens. They are left out rather than approximated; each reason is the finding.
