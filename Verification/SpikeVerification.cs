@@ -55,7 +55,7 @@ internal static class SpikeVerification
  static void Light(Action<bool,string> check)
  {
   bool Near(double value,double wanted)=>Math.Abs(value-wanted)<1e-6;int Beeps(double from,double to){var n=0;for(var t=(int)(from*1000);t<(int)(to*1000);t++)if(Lamp.Planted((t+1)/1000d)>Lamp.Planted(t/1000d))n++;return n;}
-  check(Near(Lamp.Planted(0),4)&&Near(Lamp.Planted(.5),2.5)&&Near(Lamp.Planted(7),4)&&Lamp.Planted(.999)<1.01&&Lamp.Planted(-1)==0&&Lamp.Planted(45)==1,"each beep flashes and fades until the next");
+  check(Near(Lamp.Planted(0),3)&&Near(Lamp.Planted(.25),1.5)&&Near(Lamp.Planted(7),3)&&Lamp.Planted(.6)==0&&Lamp.Planted(.999)==0&&Lamp.Planted(-1)==0&&Lamp.Planted(45)==1,"each beep flashes and fades, and the lamps are dark until the next");
   check(Beeps(5,10)==5&&Beeps(26,31)==10&&Beeps(35.5,39.5)==16&&Beeps(44.05,44.95)==9,"the beeps come faster with 20, 10, 5 and 1 seconds left");
   check(Lamp.Planting(1)==0&&Near(Lamp.Planting(2.13),5)&&Near(Lamp.Planting(2.305),3)&&Lamp.Planting(4)==1&&Lamp.LitFrom==2.13,"a plant switches the lamps on with a flash");
   using var damaged=JsonDocument.Parse("""{"fuse_seconds":45,"beeps":[[45,1],[20,0]],"plant_power":[]}""");var refused=false;try{SpikeLight.Read(damaged.RootElement);}catch(InvalidDataException){refused=true;}check(refused,"a beep without a length is refused");

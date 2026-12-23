@@ -154,11 +154,12 @@ sealed class SpikeLibrary
  }
 }
 // How the spike's lamps run, from the game's own classes: their power while it is planted, and the beeps, faster as the fuse runs out.
-// Best guess: every beep starts a flash that fades until the next one (the game's blink effect fades from three times its light to none over
-// its life), and the first beep falls on the end of the plant; the replay does not record the beeps.
+// Best guess: every beep starts a flash as the game's blink effect runs, from three times its light to none within the first half of its one
+// second, and between the flashes the lamps are dark, as their own material is; the first beep falls on the end of the plant. The replay does
+// not record the beeps.
 sealed record SpikeLight(double FuseSeconds,IReadOnlyList<(double SecondsLeft,double Every)> Beeps,IReadOnlyList<(double Seconds,double Power)> PlantPower)
 {
- internal const double Flash=3;
+ internal const double Flash=3,FlashSeconds=.5;
  internal static SpikeLight Read(JsonElement light)
  {
   static (double,double)[] Pairs(JsonElement rows)=>rows.EnumerateArray().Select(r=>(r[0].GetDouble(),r[1].GetDouble())).ToArray();
@@ -177,6 +178,6 @@ sealed record SpikeLight(double FuseSeconds,IReadOnlyList<(double SecondsLeft,do
  internal double Planted(double seconds)
  {
   if(seconds<0)return 0;var left=FuseSeconds-seconds;if(left<=0||Beeps.Count==0)return 1;var step=Beeps[0];foreach(var b in Beeps)if(left<=b.SecondsLeft)step=b;
-  var since=step.SecondsLeft-left;return 1+Flash*(1-(since/step.Every-Math.Floor(since/step.Every+1e-9)));
+  var since=step.SecondsLeft-left;return Flash*Math.Max(0,1-(since-step.Every*Math.Floor(since/step.Every+1e-9))/FlashSeconds);
  }
 }
