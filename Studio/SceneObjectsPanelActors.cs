@@ -3,14 +3,14 @@ using System.Windows.Controls;
 using System.Windows.Media.Media3D;
 namespace ValorantMvm;
 
-// Actors in Properties > Scene > Scene objects: the Add button and the selected actor's rows (agent, weapon, place and facing, aim,
+// Actors in Properties > Objects: the Add button and the selected actor's rows (agent, weapon, place and facing, aim,
 // crouch, movement helpers, and the shots, reloads and equips set at the playhead). SceneActors.cs holds the model.
 sealed partial class SceneObjectsPanel
 {
  internal const double ActorWalkSpeed=240,ActorRunSpeed=540;
  internal static int ActorBurstCount {get;set;}=5;
  static RecordedPlayers? Bodies=>RecordedPlayers.Available?RecordedPlayers.LoadBundled():null;
- void AddActorButtons(Panel body)=>Props.Buttons(body,Props.Command("Actor","ObjectAddActor",()=>AddActor(),"Stand an agent holding a gun on the floor in front of the camera, facing you. Key its position to make it walk or run; add shots and reloads at the playhead."));
+ void AddActorButtons(Panel body)=>Props.Buttons(body,"Actor",Props.Command("Add actor","ObjectAddActor",()=>AddActor(),"Stand an agent holding a gun on the floor in front of the camera, facing you. Key its position to make it walk or run; add shots and reloads at the playhead."));
  // The floor under a point (render geometry), or the point itself where there is none within reach.
  static Point3D OnFloor(Point3D p)=>WorldRays.Current?.Hit(p+new Vector3D(0,0,60),new(0,0,-1),2000) is { } floor?new(p.X,p.Y,p.Z+60-floor.Distance):p;
  // Where the camera looks: the first surface along its view, stepped off a wall and dropped to the floor.

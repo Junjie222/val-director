@@ -119,7 +119,7 @@ sealed partial class SceneEnvironmentPanel : StackPanel
   Field(shafts,"Amount","SceneShaftAmount",0,20,.1,1,"×",s=>s.ShaftAmount,(s,v)=>s with{ShaftAmount=v},2,"Sunbeams through the air. Fast approximation in Lit; sampled lighting in Rendered and traced renders.","shafts.amount");
   Field(shafts,"Scattering","SceneShaftScatter",0,.95,.01,2,"",s=>s.ShaftScatter,(s,v)=>s with{ShaftScatter=v},2,"Higher = beams glow brighter when looking toward the sun","shafts.scatter");
   Field(shafts,"Range","SceneShaftRange",5,300,1,0,"m",s=>s.ShaftRangeM,(s,v)=>s with{ShaftRangeM=v},2,"Distance from the camera that scatters light","shafts.range");
-  shafts.Children.Add(Props.Note("Light shafts scatter in the fog: with Fog switched off there are none, and a custom fog's Density scales them."));
+  Props.Tip(shafts,"Light shafts scatter in the fog: with Fog switched off there are none, and a custom fog's Density scales them.");
   var useDust=new CheckBox{Name="SceneDustEnabled",Focusable=false,ToolTip="Dust on or off (off sets Amount to 0; on brings the last amount back)"};
   useDust.Checked+=(s,e)=>Change(v=>v.DustAmount>0?v:v with{DustAmount=lastDust},2);useDust.Unchecked+=(s,e)=>Change(v=>{if(v.DustAmount>0)lastDust=v.DustAmount;return v with{DustAmount=0};},2);
   var dust=Props.Section(this,"Dust",false,"SceneDustSection",()=>{var s=Shown();return s.DustAmount==0?"Off":N(s.DustAmount,"0.00")+" · "+N(s.DustSizeMm,"0.0")+" mm";},()=>ChangeValues(ResetDust,2),()=>{var s=Capture();return ResetDust(s)!=s;},useDust);

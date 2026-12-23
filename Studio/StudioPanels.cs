@@ -7,33 +7,32 @@ using System.Windows.Input;
 
 namespace ValorantMvm;
 
-// The right-hand Properties editor: one vertical icon strip (Camera, Scene, Look, Overlays), one page at a time, a fixed header.
+// The right-hand Properties editor: a row of named tabs (Camera, Look, World, Objects, Skins, Overlays), one page at a time, a fixed header.
 // Pages keep their own state when hidden; nothing is re-created on selection.
 sealed class PropertiesHost : DockPanel
 {
  static readonly ControlTemplate TabTemplate=(ControlTemplate)XamlReader.Parse("""
  <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="ToggleButton">
   <Grid Background="Transparent">
-   <Border x:Name="B" Background="Transparent" CornerRadius="3" Margin="3,2,3,2"/>
-   <Border x:Name="Bar" Width="2" HorizontalAlignment="Left" Background="#0E70E0" Visibility="Collapsed" Margin="0,6,0,6"/>
-   <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+   <Border x:Name="B" Background="Transparent" CornerRadius="3" Margin="1,4,1,4"/>
+   <Border x:Name="Bar" Height="2" VerticalAlignment="Bottom" Background="#0E70E0" Visibility="Collapsed" Margin="6,0,6,0"/>
+   <ContentPresenter x:Name="C" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="7,0,7,0" Opacity=".7"/>
   </Grid>
   <ControlTemplate.Triggers>
-   <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="#2A2A2A"/></Trigger>
-   <Trigger Property="IsChecked" Value="True"><Setter TargetName="B" Property="Background" Value="#303030"/><Setter TargetName="Bar" Property="Visibility" Value="Visible"/></Trigger>
+   <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="#2A2A2A"/><Setter TargetName="C" Property="Opacity" Value="1"/></Trigger>
+   <Trigger Property="IsChecked" Value="True"><Setter TargetName="B" Property="Background" Value="#303030"/><Setter TargetName="Bar" Property="Visibility" Value="Visible"/><Setter TargetName="C" Property="Opacity" Value="1"/></Trigger>
   </ControlTemplate.Triggers>
  </ControlTemplate>
  """);
- readonly StackPanel strip=new(){Width=38};readonly ScrollViewer scroller=new(){VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Name="PropertiesScroller"};
- readonly TextBlock title=new(){FontWeight=FontWeights.SemiBold,FontSize=12,Margin=new(10,0,0,0),VerticalAlignment=VerticalAlignment.Center};
+ readonly DockPanel strip=new(){Height=32,LastChildFill=false};readonly ScrollViewer scroller=new(){VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Name="PropertiesScroller"};
  readonly List<(string Id,ToggleButton Tab,UIElement Page,string Title)> pages=[];string selected="";
  public event Action<string>? SelectionChanged;
  public string Selected=>selected;public string[] Ids=>[..pages.Select(p=>p.Id)];
  public PropertiesHost()
  {
   Name="PropertiesPanel";Focusable=true;KeyboardNavigation.SetIsTabStop(this,false);Background=Props.Ink("Panel",0xFF1C1C1C);
-  var stripBorder=new Border{Child=strip,Background=TimelineInk.B(0xFF181818),BorderBrush=Props.Ink("Divider",0xFF0A0A0A),BorderThickness=new(0,0,1,0)};DockPanel.SetDock(stripBorder,Dock.Left);Children.Add(stripBorder);
-  var bar=new DockPanel{LastChildFill=true};var searchBox=BuildSearch();DockPanel.SetDock(searchBox,Dock.Right);bar.Children.Add(searchBox);bar.Children.Add(title);
+  var stripBorder=new Border{Child=strip,Background=TimelineInk.B(0xFF181818),Padding=new(4,0,4,0),BorderBrush=Props.Ink("Divider",0xFF0A0A0A),BorderThickness=new(0,0,0,1)};DockPanel.SetDock(stripBorder,Dock.Top);Children.Add(stripBorder);
+  var bar=BuildSearch();
   var header=new Border{Height=30,Background=Props.Ink("PanelHeader",0xFF262626),BorderBrush=Props.Ink("Divider",0xFF0A0A0A),BorderThickness=new(0,0,0,1),Child=bar};DockPanel.SetDock(header,Dock.Top);Children.Add(header);
   Children.Add(scroller);
  }
@@ -51,7 +50,7 @@ sealed class PropertiesHost : DockPanel
   var clear=new Button{Content=new TextBlock{Text="",FontFamily=new("Segoe MDL2 Assets"),FontSize=9},Focusable=false,Padding=new(4,0,4,0),MinHeight=0,Visibility=Visibility.Collapsed,ToolTip="Clear search",Background=Brushes.Transparent,BorderThickness=new(0)};clear.Click+=(s,e)=>{search.Text="";EndSearch();};
   var grid=new Grid();grid.ColumnDefinitions.Add(new(){Width=GridLength.Auto});grid.ColumnDefinitions.Add(new());grid.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
   grid.Children.Add(glass);Grid.SetColumn(placeholder,1);grid.Children.Add(placeholder);Grid.SetColumn(search,1);grid.Children.Add(search);Grid.SetColumn(clear,2);grid.Children.Add(clear);
-  var box=new Border{Child=grid,Width=168,Height=22,Margin=new(0,0,6,0),Padding=new(7,0,3,0),CornerRadius=new(3),Background=TimelineInk.B(0xFF151515),BorderBrush=TimelineInk.B(0xFF333333),BorderThickness=new(1),VerticalAlignment=VerticalAlignment.Center};
+  var box=new Border{Child=grid,Height=22,Margin=new(8,0,8,0),Padding=new(7,0,3,0),CornerRadius=new(3),Background=TimelineInk.B(0xFF151515),BorderBrush=TimelineInk.B(0xFF333333),BorderThickness=new(1),VerticalAlignment=VerticalAlignment.Center};
   search.GotKeyboardFocus+=(s,e)=>{box.BorderBrush=TimelineInk.B(0xFF0E70E0);placeholder.Visibility=Visibility.Collapsed;if(search.Text.Length>0)Search(search.Text);};
   search.LostKeyboardFocus+=(s,e)=>{box.BorderBrush=TimelineInk.B(0xFF333333);placeholder.Visibility=search.Text.Length==0?Visibility.Visible:Visibility.Collapsed;};
   search.TextChanged+=(s,e)=>{clear.Visibility=search.Text.Length>0?Visibility.Visible:Visibility.Collapsed;placeholder.Visibility=search.Text.Length==0&&!search.IsKeyboardFocusWithin?Visibility.Visible:Visibility.Collapsed;Search(search.Text);};
@@ -107,16 +106,16 @@ sealed class PropertiesHost : DockPanel
  internal void RefreshHeaders(){foreach(var p in pages)Props.RefreshHeaders(p.Page);}
  internal TextBox SearchBox=>search;
  internal void FocusSearch(){search.Focus();Keyboard.Focus(search);search.SelectAll();if(search.Text.Length>0)Search(search.Text);}
- public void Add(string id,string glyph,string pageTitle,FrameworkElement page)
+ public void Add(string id,string pageTitle,FrameworkElement page,string tip)
  {
-  var icon=new TextBlock{Text=glyph,FontFamily=new("Segoe MDL2 Assets"),FontSize=16,Foreground=Props.Text};
-  var tab=new ToggleButton{Name="PropertiesTab"+id,Content=icon,Template=TabTemplate,Height=38,ToolTip=pageTitle,Focusable=false};tab.Click+=(s,e)=>Select(id);
-  System.Windows.Automation.AutomationProperties.SetName(tab,pageTitle);strip.Children.Add(tab);pages.Add((id,tab,page,pageTitle));if(selected.Length==0)Select(id);
+  var name=new TextBlock{Text=pageTitle,FontSize=12,Foreground=Props.Text};
+  var tab=new ToggleButton{Name="PropertiesTab"+id,Content=name,Template=TabTemplate,ToolTip=tip,Focusable=false};tab.Click+=(s,e)=>Select(id);
+  System.Windows.Automation.AutomationProperties.SetName(tab,pageTitle);DockPanel.SetDock(tab,Dock.Left);strip.Children.Add(tab);pages.Add((id,tab,page,pageTitle));if(selected.Length==0)Select(id);
  }
  public void Select(string id)
  {
   var page=pages.FirstOrDefault(p=>p.Id==id);if(page.Page is null)return;foreach(var p in pages)p.Tab.IsChecked=p.Id==id;if(selected==id)return;
-  selected=id;title.Text=page.Title;scroller.Content=page.Page;scroller.ScrollToTop();SelectionChanged?.Invoke(id);
+  selected=id;scroller.Content=page.Page;scroller.ScrollToTop();SelectionChanged?.Invoke(id);
  }
  internal UIElement Page(string id)=>pages.First(p=>p.Id==id).Page;
 }

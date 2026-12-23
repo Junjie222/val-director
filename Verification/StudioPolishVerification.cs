@@ -33,7 +33,7 @@ static class StudioPolishVerification
    var named=Find<FrameworkElement>(w).ToArray();
    Require(named.Any(e=>e.Name=="Outliner")&&named.Any(e=>e.Name=="CampathList")&&named.Any(e=>e.Name=="PropertiesPanel")&&named.Any(e=>e.Name=="TimelinePanel"),"Outliner, Properties and Timeline are fixed panels");
    Require(!named.OfType<TabItem>().Any(t=>t.Name.StartsWith("DockTab",StringComparison.Ordinal))&&!named.OfType<TextBlock>().Any(t=>t.Text.Contains("RMB + WASD flies",StringComparison.Ordinal)),"No movable dock tabs and no camera-controls explanation panel");
-   Require(w.Properties.Ids.SequenceEqual(new[]{"camera","scene","look","overlays"}),"Properties pages are Camera, Scene, Look and Overlays");
+   Require(w.Properties.Ids.SequenceEqual(new[]{"camera","look","scene","objects","skins","overlays"}),"Properties pages are Camera, Look, World, Objects, Skins and Overlays");
    var shading=named.OfType<Segmented>().Single(s=>s.Name=="ViewportDisplayMode");Require(shading.Children.Count==ViewportDisplayModes.Choices.Length,"Viewport shading is one segmented control with every mode, including Rendered");
    await DollyVerification.CaptureAsync(w,Path.Combine(root,"studio-layout.png"));
    // ---- timeline fill and work area slide

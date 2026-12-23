@@ -70,6 +70,10 @@ static class Props
  {var b=new Button{Name=name,Content=label,Padding=new(8,3,8,3),Margin=new(0,0,4,0),ToolTip=tip,Focusable=false};b.SetValue(SearchLabelProperty,label);b.Click+=(s,e)=>action();return b;}
  // A row of equal buttons aligned with the value column.
  internal static UniformGrid Buttons(Panel parent,params Button[] buttons)=>Buttons(parent,0,buttons);
+ internal static Grid Buttons(Panel parent,string label,params Button[] buttons)
+ {var g=new UniformGrid{Rows=1};foreach(var b in buttons){b.Margin=new(0,0,3,0);b.Padding=new(2,3,2,3);b.FontSize=11.5;g.Children.Add(b);}var row=Row(parent,label,g);row.ClearValue(SearchLabelProperty);return row;}
+ // Longer explanations sit on the section's title, out of the way of its values.
+ internal static void Tip(StackPanel body,string text){if(body.Parent is Expander{Header:FrameworkElement header})header.ToolTip=text;}
  internal static UniformGrid Buttons(Panel parent,double right,params Button[] buttons){var g=new UniformGrid{Rows=1,Margin=new(LabelWidth,2,right,4)};foreach(var b in buttons){b.Margin=new(0,0,3,0);b.Padding=new(2,3,2,3);b.FontSize=11.5;g.Children.Add(b);}parent.Children.Add(g);return g;}
  internal static ComboBox Choice(string name,string[] items,Action<int> changed){var c=new ComboBox{Name=name,ItemsSource=items,Focusable=false};c.SelectionChanged+=(s,e)=>{if(c.SelectedIndex>=0)changed(c.SelectedIndex);};return c;}
  internal static string Number(double v,int decimals)=>v.ToString("F"+decimals,CultureInfo.InvariantCulture);

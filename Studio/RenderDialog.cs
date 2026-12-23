@@ -115,7 +115,7 @@ sealed class RenderDialog : Window
   var passHost=new StackPanel{Margin=new(0,6,0,0)};var passBody=Props.Section(passHost,"Extra files for editing",false,"RenderPassesSection");
   var passRecipe=new ComboBox{Name="RenderExtraFiles",ItemsSource=RenderPassPresets.All.Select(p=>p.Label).ToArray()};Props.Row(passBody,"Extra files",passRecipe);
   var passRecipeDetail=Props.Note("");passRecipeDetail.Name="RenderExtraFilesDetail";passBody.Children.Add(passRecipeDetail);
-  passBody.Children.Add(Props.Note("For an animated white map, use Look → World style → White world and its keyframe button. Extra files are for editing in another app."));
+  Props.Tip(passBody,"For an animated white map, use Look → World style → White world and its keyframe button. Extra files are for editing in another app.");
   var advancedPassBody=new StackPanel();var advancedPasses=new Expander{Name="RenderPassesAdvanced",Header="Advanced · individual passes",IsExpanded=false,Content=advancedPassBody,Margin=new(0,5,0,0)};passBody.Children.Add(advancedPasses);
   var passGrid=new Grid{Name="RenderPassesGrid",Margin=new(0,2,0,2)};Action SyncPasses=()=>{};
   passGrid.ColumnDefinitions.Add(new(){Width=new GridLength(Props.LabelWidth)});foreach(var _ in RenderPassNames.Passes)passGrid.ColumnDefinitions.Add(new());passGrid.RowDefinitions.Add(new(){Height=new GridLength(22)});
