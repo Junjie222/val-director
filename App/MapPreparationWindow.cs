@@ -44,7 +44,10 @@ sealed class MapPreparationWindow : Window
   Row("Name in Director", displayName, null); displayName.Text = "Corrode";
   status.Margin = new Thickness(0, 18, 0, 8); page.Children.Add(status); page.Children.Add(detail);
   if (!toolsInstalled)
+  {
    status.Text = "This copy of Director has no map tools, so it cannot build maps. Maps you already have keep working.";
+   inputs.Visibility = detail.Visibility = prepare.Visibility = copy.Visibility = Visibility.Collapsed; MinHeight = 0; Height = 280;
+  }
   var buttons = new WrapPanel { Margin = new Thickness(0, 18, 0, 0) };
   buttons.Children.Add(prepare); buttons.Children.Add(cancel); buttons.Children.Add(copy); page.Children.Add(buttons);
   copy.IsEnabled = false; prepare.IsEnabled = toolsInstalled; prepare.Click += async () => await StartAsync();

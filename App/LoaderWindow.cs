@@ -459,7 +459,7 @@ sealed partial class LoaderWindow : Window
   var movie=Heading("Director",76);movie.Margin=new(0,18,0,0);stack.Children.Add(Rise(movie,80,18));
   var about=Txt("Frame cinematic camera paths over your own replays. Everything stays on this PC.",14,MutedB,null,262,true);about.Margin=new(0,26,0,0);stack.Children.Add(Rise(about,180,10));
   var actions=new StackPanel{Margin=new(0,40,0,0),Width=264,HorizontalAlignment=HorizontalAlignment.Left};
-  var create=Primary("New project","new-project","Ctrl+N");create.Click+=()=>ShowNewProject(null);create.IsEnabled=demos.Any(d=>d.Supported);createButton=create;
+  var create=Primary("New project","new-project","Ctrl+N");create.Click+=()=>ShowNewProject(null);create.IsEnabled=demos.Any(d=>d.Supported);createButton=create;create.ToolTip="Needs a demo that is ready";ToolTipService.SetShowOnDisabled(create,true);
   var play=Secondary("Play yourself","\uE7FC","play-yourself","Ctrl+P");play.Click+=()=>ShowPlay();play.Margin=new(0,10,0,0);
   var open=Secondary("Open project","\uE8E5","open-project","Ctrl+O");open.Click+=()=>OpenProject(null);open.Margin=new(0,10,0,0);
   var browse=Secondary("Browse demo","\uE8B7","browse-demo");browse.Click+=BrowseDemo;browse.Margin=new(0,10,0,0);
@@ -556,6 +556,11 @@ sealed partial class LoaderWindow : Window
   {
    var links=new List<Pressable>();
    if(issue.Id=="ffmpeg"){var locate=Link("Locate ffmpeg",null,"startup-ffmpeg-locate");locate.Click+=async()=>{if(await FfmpegLocator.AskAsync(this) is not { } answer||closed)return;if(answer.Found){StartupChecks.Settle("ffmpeg");if(noticeHost is { } host)NoticesLoading=FillNoticesAsync(host,false);}else ShowError(answer.Text);};links.Add(locate);}
+   if(issue.Id=="card"&&Environment.ProcessPath is { } exe)
+   {
+    var prefer=Link("Use the faster card",null,"startup-card-prefer");
+    prefer.Click+=()=>{try{PcChecks.PreferFastCard(exe);StartupChecks.Settle("card");if(noticeHost is { } host)NoticesLoading=FillNoticesAsync(host,false);}catch(Exception error)when(error is IOException or UnauthorizedAccessException or System.Security.SecurityException){ShowError("Windows did not save the choice. "+error.Message);}};links.Add(prefer);
+   }
    var card=Notice(issue.Id,issue.Title,issue.Text,issue.Blocking?Danger:0xE0A84F,issue.Blocking?"":"",links);stack.Children.Add(animate?Rise(card,delay,8):card);delay+=50;
   }
   target.Child=stack.Children.Count==0?null:stack;
@@ -616,7 +621,7 @@ sealed partial class LoaderWindow : Window
   for(var i=0;i<recents.Count;i++){var card=RecentCard(recents[i],i);grid.Children.Add(animate?Rise(card,170+i*55):card);}
   recentHost.Child=grid;
  }
- FrameworkElement EmptyRecents()=>Empty("\uE8B2","No projects yet","Create a project from a demo below. Projects are saved as .mvmcine files in Documents\\VALORANT Movie Maker\\Projects.");
+ FrameworkElement EmptyRecents()=>Empty("\uE8B2","No projects yet","A project starts from a demo below. The map it was played on has to be prepared first. Projects are saved in Documents\\VALORANT Movie Maker\\Projects.");
  string DemoTitle(string path)=>demos.FirstOrDefault(d=>Same(d.Path,path))?.Title??(string.IsNullOrEmpty(path)?"Unknown demo":Path.GetFileName(path));
  static string Ago(DateTimeOffset time)
  {
@@ -843,7 +848,7 @@ sealed partial class LoaderWindow : Window
  {
   if(demoList is null)return;demoList.Children.Clear();foreach(var key in named.Keys.Where(k=>k.StartsWith("demo-",StringComparison.Ordinal)).ToList())named.Remove(key);
   for(var i=0;i<demos.Count;i++){var card=DemoCard(demos[i],i);demoList.Children.Add(!animate?card:fresh is null?Rise(card,300+i*60):demos[i]==fresh?Rise(card,0):card);}
-  if(demos.Count==0)demoList.Children.Add(Empty("\uE714","No demos yet","Watching VALORANT's Demos folder. You can also use Browse demo to pick a .vrf file."));
+  if(demos.Count==0)demoList.Children.Add(Empty("\uE714","No demos yet","Download a match replay in VALORANT and it appears here by itself. Browse demo opens a .vrf file from another folder."));
   if(demoFolderStatus is not null)demoFolderStatus.Text=discoveryStatus;
   if(demoCount is not null)demoCount.Text=DemoCount();if(createButton is not null)createButton.IsEnabled=demos.Any(d=>d.Supported);
  }

@@ -49,9 +49,12 @@ sealed partial class LoaderWindow
   if(request?.MapCodename is not null&&playMap is null&&playError is null)playError="This recording's map can't be played yet. Prepare it again, or choose another map.";
   FillPlayMaps();FillPlayPanel();
  }
+ // Playing on a map is a separate program. A download without it says so before anything is prepared for it.
+ internal const string NoPlayer="Strafe Studio, the program that runs the map, is not included in this version. If you have it, choose it here.";
  void FillPlayMaps()
  {
   playMarks.Clear();if(playMapHost is null)return;
+  if(playMaps.Count==0&&playExe is null){playMapHost.Child=Rise(Empty("\uE7FC","Not in this version","Playing a map yourself needs Strafe Studio, which is not part of this download. Everything else in Director works without it."),60);return;}
   if(playMaps.Count==0)
   {
    var none=new StackPanel();none.Children.Add(Empty("\uE707","No maps yet","Prepare a map from your game first. It takes a few minutes and stays on this PC."));
@@ -93,14 +96,14 @@ sealed partial class LoaderWindow
   var running=session is {State:PlayState.Starting or PlayState.Playing};
   var play=Primary("Play","play-start","Enter");play.Margin=new(0,24,0,0);play.IsEnabled=!running&&playMap is not null&&playExe is not null;play.Click+=StartPlay;panel.Children.Add(play);
   var (text,bad)=playError is { } error?(error,true):running?(session!.State==PlayState.Playing?$"Playing on {session.Map.Name}. Your takes appear here when you come back.":$"Starting Strafe Studio on {session.Map.Name}…",false):
-   session is {State:PlayState.Failed} failed?(failed.Message.Length>0?failed.Message:"Strafe Studio could not start.",true):playExe is null&&playMaps.Count>0?("Strafe Studio was not found on this PC.",true):("",false);
+   session is {State:PlayState.Failed} failed?(failed.Message.Length>0?failed.Message:"Strafe Studio could not start.",true):playExe is null?(NoPlayer,false):("",false);
   PlayStatusText=text;if(text.Length>0){var line=Txt(text,12.5,bad?Solid(Danger,0xE0):MutedB,null,double.PositiveInfinity,true);line.Margin=new(0,14,0,0);panel.Children.Add(line);}
   if(playExe is null&&!running){var locate=Link("Locate Strafe Studio",null,"play-locate",10);locate.Margin=new(0,4,0,0);locate.Click+=LocatePlayer;panel.Children.Add(locate);}
  }
  void LocatePlayer()
  {
   var dialog=new Microsoft.Win32.OpenFileDialog{Title="Locate Strafe Studio",Filter="Strafe Studio|"+PlayYourself.PlayerExe+"|Programs (*.exe)|*.exe"};if(dialog.ShowDialog(this)!=true)return;
-  try{PlayYourself.ChoosePlayer(dialog.FileName);playExe=dialog.FileName;playError=null;}catch(Exception error)when(error is IOException or InvalidDataException or UnauthorizedAccessException){playError=error.Message;}
+  try{PlayYourself.ChoosePlayer(dialog.FileName);playExe=dialog.FileName;playError=null;FillPlayMaps();}catch(Exception error)when(error is IOException or InvalidDataException or UnauthorizedAccessException){playError=error.Message;}
   FillPlayPanel();
  }
  async void StartPlay()

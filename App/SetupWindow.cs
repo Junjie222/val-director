@@ -23,8 +23,10 @@ sealed class SetupWindow : Window
   var buttons=new DockPanel{LastChildFill=false};var close=Push("Close",Close);close.Margin=new Thickness(0);DockPanel.SetDock(close,Dock.Right);buttons.Children.Add(close);
   var actions=new StackPanel{Orientation=Orientation.Horizontal};actions.Children.Add(Push("Recheck",async()=>await RecheckAsync()));actions.Children.Add(Push("Locate Blender",ChooseBlender));copyDiagnostics=Push("Copy diagnostics",CopyDiagnostics);copyDiagnostics.IsEnabled=false;actions.Children.Add(copyDiagnostics);buttons.Children.Add(actions);
   var footer=new Border{BorderBrush=LineHiB,BorderThickness=new Thickness(0,1,0,0),Padding=new Thickness(0,16,0,0),Margin=new Thickness(0,16,0,0),Child=buttons};Grid.SetRow(footer,3);page.Children.Add(footer);Content=page;
-  session=new(ReleaseReadiness.Default().SnapshotAsync);Loaded+=async(_,_)=>await RecheckAsync();Closing+=OnClosing;
+  session=new(ReleaseReadiness.Default().SnapshotAsync);Loaded+=(_,_)=>Checking=RecheckAsync();Closing+=OnClosing;
  }
+ // For --check-start: the first check and what it showed.
+ internal Task? Checking {get;private set;}internal ReadinessSnapshot? Shown {get;private set;}
  async Task RecheckAsync()
  {
   if(closing)return;status.Text="Checking available features…";status.Visibility=Visibility.Visible;
@@ -33,7 +35,7 @@ sealed class SetupWindow : Window
  }
  void ShowSnapshot(ReadinessSnapshot snapshot)
  {
-  status.Visibility=Visibility.Collapsed;rows.Children.Clear();diagnostics=string.Join(Environment.NewLine+Environment.NewLine,snapshot.Items.Select(item=>$"{item.Feature}: {item.State}\n{item.Explanation}\n{item.Diagnostics}".TrimEnd()));copyDiagnostics.IsEnabled=true;
+  Shown=snapshot;status.Visibility=Visibility.Collapsed;rows.Children.Clear();diagnostics=string.Join(Environment.NewLine+Environment.NewLine,snapshot.Items.Select(item=>$"{item.Feature}: {item.State}\n{item.Explanation}\n{item.Diagnostics}".TrimEnd()));copyDiagnostics.IsEnabled=true;
   foreach(var item in snapshot.Items)
   {
    var row=new Grid{Margin=new Thickness(0,4,0,4)};row.ColumnDefinitions.Add(new(){Width=new GridLength(1,GridUnitType.Star)});row.ColumnDefinitions.Add(new(){Width=new GridLength(95)});row.ColumnDefinitions.Add(new(){Width=new GridLength(114)});row.RowDefinitions.Add(new(){Height=GridLength.Auto,MinHeight=34});row.RowDefinitions.Add(new(){Height=GridLength.Auto});

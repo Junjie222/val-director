@@ -16,6 +16,11 @@ public partial class App : Application
    try{var window=new Window{Width=80,Height=60,Left=-4000,WindowStartupLocation=WindowStartupLocation.Manual,ShowInTaskbar=false,ShowActivated=false};window.Show();window.Close();await Task.Delay(500);throw new InvalidOperationException("expected");}
    catch(InvalidOperationException){Shutdown(1);}return;
   }
+  if(e.Args.Length is 2 or 3&&e.Args[0]==StartCheck.Argument)
+  {
+   ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await StartCheck.RunAsync(this,e.Args[1],e.Args.Length==3?int.Parse(e.Args[2],System.Globalization.CultureInfo.InvariantCulture):4);Shutdown(0);}
+   catch(Exception error){var file=Path.TrimEndingDirectorySeparator(Path.GetFullPath(e.Args[1]))+".error.txt";Directory.CreateDirectory(Path.GetDirectoryName(file)!);File.WriteAllText(file,error.ToString());Shutdown(1);}return;
+  }
   if(e.Args.FirstOrDefault()=="--prepare-map"){ShutdownMode=ShutdownMode.OnExplicitShutdown;Shutdown(await Task.Run(()=>MapPreparationCommand.RunAsync(e.Args)));return;}
   if(e.Args.Length is 5 or 8&&e.Args[0]=="--export-photographic-scene")
   {
