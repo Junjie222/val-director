@@ -176,7 +176,7 @@ sealed class CineProjectStore(string projectsFolder,string recentFile)
  {
   if(string.IsNullOrWhiteSpace(folder))return "Choose a folder.";
   if(folder.Length>200||folder.IndexOfAny(Path.GetInvalidPathChars())>=0||folder.Any(char.IsControl)||folder.IndexOfAny(['*','?','"','<','>','|'])>=0)return "Choose a valid local folder.";
-  try{if(!Path.IsPathFullyQualified(folder))return "Use a full folder path, for example C:\\Users\\you\\Documents.";Path.GetFullPath(folder);}catch(Exception error)when(error is ArgumentException or NotSupportedException or PathTooLongException){return "Choose a valid local folder.";}
+  try{if(!Path.IsPathFullyQualified(folder))return "Use a full folder path, for example D:\\Videos.";Path.GetFullPath(folder);}catch(Exception error)when(error is ArgumentException or NotSupportedException or PathTooLongException){return "Choose a valid local folder.";}
   return null;
  }
  public string SuggestName(string? folder=null)

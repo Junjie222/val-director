@@ -682,6 +682,20 @@ sealed partial class LoaderWindow : Window
   var store=LoaderLaunch.Store;var forget=Task.Run(()=>{try{store.Forget(recent.Path);}catch(Exception error)when(error is IOException or UnauthorizedAccessException){}});
   card.IsHitTestVisible=false;Motion.Run(card,OpacityProperty,0,220,Motion.In,0,null,async()=>{await forget;if(recentHost is { } host)await LoadRecentsAsync(host,false);});
  }
+ // What a replay still needs, in the words a player knows: the preparation names maps by their folder in the game files.
+ internal static (string? Text,(string Name,string Package)? Map) Needs(DemoInfo demo)
+ {
+  if(demo.PreparationState is not (ReplayPreparationState.NeedsMapAssets or ReplayPreparationState.NeedsAgentAssets))return(null,null);
+  if(demo.PreparationState==ReplayPreparationState.NeedsAgentAssets)
+  {
+   var codes=(demo.UnsupportedReason??"").Split(':')[^1].Split(',',StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries);
+   var names=codes.Select(AgentDisplayNames.Name);
+   return("The match is read. The models of these agents are not on this PC yet: "+string.Join(", ",names)+".",null);
+  }
+  var words=(demo.UnsupportedReason??"").Split([' ','.',',',';',':'],StringSplitOptions.RemoveEmptyEntries);
+  foreach(var map in MapPreparationPlan.Maps)if(words.Contains(map.Package[(map.Package.LastIndexOf('/')+1)..],StringComparer.OrdinalIgnoreCase))return($"The match is read. It was played on {map.Name}, which has to be prepared once from your game.",map);
+  return("The match is read. Its map has to be prepared once from your game.",null);
+ }
  Pressable DemoCard(DemoInfo demo,int index,string? badgeOverride=null)
  {
   var ok=demo.Supported&&badgeOverride is null;var isSelected=ok&&selected==demo;var bg=Live(Surface);var border=Live(isSelected?Accent:Line,isSelected?(byte)0x70:(byte)0xFF);
@@ -701,7 +715,7 @@ sealed partial class LoaderWindow : Window
   if(!demo.Supported&&badgeOverride is null)
   {
    var why=new DockPanel{Margin=new(0,12,0,0)};var g=Glyph("\uE7BA",12,MutedB);g.Margin=new(0,2,9,0);g.VerticalAlignment=VerticalAlignment.Top;why.Children.Add(g);
-   why.Children.Add(Txt(demo.UnsupportedReason??"This demo cannot be loaded by this build.",12.5,MutedB,null,double.PositiveInfinity,true));middle.Children.Add(why);
+   why.Children.Add(Txt(Needs(demo).Text??demo.UnsupportedReason??"This demo cannot be loaded by this build.",12.5,MutedB,null,double.PositiveInfinity,true));middle.Children.Add(why);
   }
   if(ok&&demo.Layers.Count>0)
   {
@@ -715,6 +729,10 @@ sealed partial class LoaderWindow : Window
   right.Children.Add(new Border{BorderBrush=ok?Solid(Accent,0x66):LineHiB,BorderThickness=new(1),CornerRadius=new(2),Padding=new(10,6,10,6),HorizontalAlignment=HorizontalAlignment.Right,Child=badgeText});
   if(demo.PreparationState is { } preparation)
   {
+   if(!ok&&preparation is ReplayPreparationState.NeedsMapAssets or ReplayPreparationState.NeedsAgentAssets)
+   {
+    var prepare=Link("Prepare map","\uE707","prepare-map-"+index);prepare.Margin=new(0,10,0,0);prepare.Click+=()=>{var window=new MapPreparationWindow(this);if(Needs(demo).Map is { } map)window.Select(map);window.ShowDialog();};right.Children.Add(prepare);
+   }
    if(!ok)
    {
    var terminal=preparation is ReplayPreparationState.Failed or ReplayPreparationState.Cancelled or ReplayPreparationState.UnsupportedVersion or ReplayPreparationState.NeedsMapAssets or ReplayPreparationState.NeedsAgentAssets;

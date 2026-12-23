@@ -56,6 +56,8 @@ sealed class MapPreparationWindow : Window
   Closing += ClosingWindow; Loaded += async (_, _) => await FindGameAsync();
   Content = new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
  }
+ // The map a replay on Home was played on.
+ internal void Select((string Name, string Package) map) { package.Text = map.Package; displayName.Text = map.Name; }
  // Capture checks only: shows the window off-screen, writes its client area to a new PNG and closes it.
  internal void CaptureTo(string path)
  {
