@@ -23,6 +23,8 @@ internal static class PresentationBindings
   if(configured)return;
   GeneralPovWeapon.MaterialFactory=NativeCosmeticMaterials.Create;
   GeneralPovWeapon.MaterialObserver=NativeCosmeticMaterials.Observe;
+  // A copy without the bundled match has nothing to bind until a replay is opened, also when agents and guns were prepared on this PC.
+  if(ReplayPacks.Active is {BuiltIn:true,SourceMatch:null} bundled&&!File.Exists(Path.Combine(bundled.MatchDirectory,"match-data.json")))return;
   if(AbilityData.Available)GeneralPovWeapon.AbilitySelector=SelectAbility;
   if(AbilityData.Available)RecordedPlayers.AbilityPartsSelector=ThirdPersonAbilityAttachments.Select;
   if(AbilityData.Available)RecordedPlayers.AbilityReplacesWeaponSelector=ThirdPersonAbilityAttachments.ReplacesWeapon;
