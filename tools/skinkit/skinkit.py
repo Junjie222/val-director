@@ -218,8 +218,11 @@ class Resolver:
         for reference in self.properties(primary).get('ForcedAttachments') or []:
             record = kit.package(reference); base = kit.package(self.properties(record).get('Attachment'))
             if base is None: continue
-            chosen = next((replaced[name.lower()] for name in (record, base) if name.lower() in replaced), None)
-            if chosen and (inner := kit.package(self.properties(chosen).get('Attachment'))): chosen = inner
+            # A variant names the attachment of its own skin, which in turn replaced the gun's: follow the tables to the end.
+            chosen, names, seen = None, (record, base), set()
+            while (found := next((replaced[name.lower()] for name in names if name.lower() in replaced and name.lower() not in seen), None)):
+                seen.update(name.lower() for name in names); chosen = found; inner = kit.package(self.properties(found).get('Attachment')); names = (found, inner) if inner else (found,)
+                chosen = inner or found
             values = self.properties(chosen or base); row = {'attachment': chosen or base, 'base': base, 'replaced': bool(chosen), 'socket': values.get('SocketName')}
             if '1p Mesh' in values or '3p Mesh' in values:
                 size = values.get(SILENCER_SCALES.get(code)) or values.get('Scale') or {}; first, outside = kit.package(values.get('1p Mesh')), kit.package(values.get('3p Mesh'))
@@ -304,7 +307,7 @@ class Resolver:
             plan['third_magazines'] = [entry for entry in self.magazines(class_name, {'Magazine_1P': outside}, self.overrides(colour.get('3pMagazineMaterial Overrides'), values.get('3pMagazineMaterial Overrides'))) if not entry['component'].startswith('Secondary')]
             forced = self.sights(code, kit.package(row.get('primary')), variant.get('AttachmentOverrides'), record.get('AttachmentOverrides'))
             plan['attachments'] = [entry for entry in forced if entry['kind'] != 'sight']; plan['zoom_sight'] = self.zoom_sight(forced, left)
-        if melee and (offhand := kit.package(values.get('Offhand Weapon'))): plan['offhand'] = {'mesh': offhand, 'overrides': self.overrides(colour.get('Offhand MaterialOverrides'), values.get('Offhand MaterialOverrides'))}
+        if melee and (offhand := kit.package(values.get('Offhand Weapon'))): plan['offhand'] = {'mesh': offhand, 'overrides': self.overrides(colour.get('Offhand Overrides'), colour.get('Offhand MaterialOverrides'), values.get('Offhand MaterialOverrides'))}
         mount = {'mesh': kit.package(values.get('BuddyMount')), 'overrides': self.overrides([colour.get('BuddyMountMaterial') or values.get('BuddyMountMaterial')])}
         plan['buddy_mount'] = mount if mount['mesh'] else None
         plan['effect_meshes'] = self.effect_meshes(values.get('VFX Meshes'), colour.get('VFX Spawned Mesh Material Override'))

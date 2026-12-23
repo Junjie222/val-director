@@ -200,6 +200,9 @@ class PlanTests(unittest.TestCase):
         silencer, = self.plan()['attachments']; self.assertEqual((silencer['kind'], silencer['socket'], silencer['scale'], silencer['mesh'], silencer['outside']['mesh']), ('silencer', 'Barrel', [1.5] * 3, SKINS + '/Models/GN_Silencer', SKINS + '/Models/GN_Silencer_Static'))
         self.assertEqual(silencer['overrides'], [SKINS + '/Materials/MuzzleBlue']); self.assertEqual(self.plan(chroma='Gold_Standard')['attachments'][0]['overrides'], [])  # the colours' own replacement comes before the skin's
         rows = self.resolver.sights('MP5', GUN + '/AKPrimaryAsset'); self.assertEqual([(row['kind'], row['replaced'], row['scale'][0]) for row in rows], [('sight', False, 1), ('silencer', False, 9)])
+        own = [{'Key': record(SIGHT + '/Silencer_Base') + '_C', 'Value': soft(SKINS + '/Silencer_Gold')}]; variant = [{'Key': record(SKINS + '/Silencer_Gold') + '_C', 'Value': soft(SKINS + '/Silencer_Blue')}, {'Key': record(SKINS + '/Silencer_Blue') + '_C', 'Value': soft(SKINS + '/Silencer_Gold')}]
+        self.assertEqual(self.resolver.sights('AK', GUN + '/AKPrimaryAsset', variant[:1], own)[1]['overrides'], [SKINS + '/Materials/MuzzleBlue'])  # colours that name the skin's own silencer instead of the gun's
+        self.assertEqual(self.resolver.sights('AK', GUN + '/AKPrimaryAsset', variant, own)[1]['kind'], 'silencer')  # tables that name each other end
 
     def test_zoom_sight(self):
         sight = self.plan()['zoom_sight']; self.assertEqual((sight['mesh'], sight['socket'], sight['open']['name'], sight['idle']), (SKINS + '/Models/GN_Sight', 'Reflex', 'Sight_Open', None))
