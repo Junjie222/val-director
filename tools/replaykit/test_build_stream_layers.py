@@ -1,0 +1,144 @@
+"""Made-up exports for the recorded extras; no real match data."""
+import gzip
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+import build_stream_layers as layers
+
+REPLAY = 'a' * 64
+SKILL = '/Game/Characters/Fixture/S0/Ability_Q/'
+ZERO = {'x': 0, 'y': 0, 'z': 0}
+
+
+def v(x, y, z): return {'x': x, 'y': y, 'z': z}
+def ref(key, path=None): return {'net_guid': key, 'path': path}
+
+
+class Export:
+    """Events in the order they are added; every call returns the row so a test can spoil it."""
+    def __init__(self, players=2, duration=60_000):
+        self.events, self.movement = [], []
+        self.match = {'source_replay_sha256': REPLAY, 'duration_ms': duration, 'kills': [],
+                      'rounds': [{'number': 1, 'start_ms': 0, 'end_ms': 29_999}, {'number': 2, 'start_ms': 30_000, 'end_ms': duration}],
+                      'players': [{'index': i, 'character_guid': 100 + i, 'possessing_other_pawn': []} for i in range(players)]}
+
+    def row(self, kind, time, actor, **fields):
+        row = {'type': kind, 'time_ms': time, 'packet_id': time, 'actor_net_guid': actor, 'object_net_guid': actor + 5000, 'channel': 7} | fields
+        self.events.append(row)
+        return row
+
+    def spawn(self, time, actor, path, location=ZERO, rotation=None, velocity=ZERO, **fields):
+        return self.row('actor_spawned', time, actor, replication_class_path=path, actor_path=None, archetype_path=None,
+                        location=location, rotation=rotation, velocity=velocity, scale=None, **fields)
+
+    def close(self, time, actor): return self.row('actor_closed', time, actor, reason='destroyed')
+
+    def export(self, time, actor, group, payload, is_actor=True):
+        return self.row('export_group_received', time, actor, export_group_path=group, class_path=group, is_actor=is_actor, payload=payload)
+
+    def rpc(self, time, actor, name, payload, cls='/Script/Fixture'):
+        return self.row('rpc_received', time, actor, class_path=cls, function_name=name, payload=payload)
+
+    def flies(self, time, actor, location, velocity=ZERO, rotation=None):
+        return self.export(time, actor, 'X', {'ReplicatedMovement': {'location': location, 'rotation': rotation, 'linear_velocity': velocity}})
+
+    def moves(self, time, actor, location, yaw=0, pitch=0):
+        self.movement.append({'type': 'remote_character_movement', 'time_ms': time, 'actor_net_guid': 2,
+                              'shooter_character_net_guid': actor, 'position': location, 'yaw': yaw, 'pitch': pitch})
+
+    def write(self, root):
+        for name, rows in (('events', self.events), ('movement', self.movement)):
+            with gzip.open(root / (name + '.ndjson.gz'), 'wt', encoding='utf-8') as stream:
+                stream.writelines(json.dumps(row, separators=(',', ':')) + '\n' for row in rows)
+        (root / 'manifest.json').write_text(json.dumps({'schema_version': 9, 'source_sha256': REPLAY,
+            'counts': {'events': len(self.events), 'movement': len(self.movement)}}), encoding='utf-8')
+        (root / 'match-data.json').write_text(json.dumps(self.match), encoding='utf-8')
+
+
+class LayerCase(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.x = Export()
+
+    def build(self):
+        root = Path(self.folder.name)
+        self.x.write(root)
+        self.receipt = layers.build(root, root / 'match-data.json', root / 'out')
+        self.data = {name: json.loads((root / 'out' / entry['file']).read_text(encoding='ascii'))
+                     for name, entry in self.receipt['layers'].items() if 'file' in entry}
+        return self.data
+
+
+class MotionTests(LayerCase):
+    def tracks(self): return {row['actor_guid']: row for row in self.build()['ability_motion']['tracks']}
+
+    def test_projectile_in_hundredths_starts_at_its_spawn_and_ends_in_centimetres(self):
+        self.x.spawn(1000, 500, SKILL + 'Projectile_A', v(1000, -2000, 300), {'pitch': 350, 'yaw': 190, 'roll': 0}, v(1500, 0, 0))
+        self.x.flies(1100, 500, v(11.5, -20, 3), v(1500, 0, 0))
+        self.x.flies(1200, 500, v(13, -20, 2.5), v(1500, 0, 0), {'pitch': 0, 'yaw': 10, 'roll': 0})
+        row = self.tracks()[500]
+        self.assertEqual(row['source'], 'replicated_movement')
+        self.assertEqual(row['rows'], [[1000, 1000, -2000, 300, -170, -10], [1100, 1150, -2000, 300, 0, 0], [1200, 1300, -2000, 250, 10, 0]])
+        self.assertEqual(self.receipt['layers']['ability_motion']['counts'], {'tracks': 1, 'samples': 3})
+
+    def test_a_class_that_sends_centimetres_is_recognised_by_its_spawn(self):
+        for i in range(3):
+            self.x.spawn(1000, 500 + i, SKILL + 'Zone_B', v(4000 + i, 100, 0))
+            self.x.flies(1100, 500 + i, v(4010, 100, 0))
+        self.assertEqual({row['rows'][-1][1] for row in self.tracks().values()}, {4010})
+        self.assertEqual(self.data['ability_motion']['units'], {'1': 3})
+
+    def test_a_position_that_fits_neither_unit_is_left_out_with_its_reason(self):
+        self.x.spawn(1000, 500, SKILL + 'Projectile_A', v(1000, 0, 0))
+        self.x.flies(1100, 500, v(700, 700, 0))
+        self.x.spawn(1000, 501, SKILL + 'Projectile_A', v(1000, 0, 0))
+        self.x.flies(1100, 501, v(10, 0, 0))
+        self.assertEqual(list(self.tracks()), [501])
+        self.assertEqual(self.data['ability_motion']['left_out'], {'position_does_not_fit_the_spawn_in_either_unit': 1})
+
+    def test_creatures_come_from_movement_and_players_and_dropped_guns_stay_out(self):
+        self.x.spawn(1, 100, '/Game/Characters/Fixture/Fixture_PC')
+        self.x.spawn(1000, 500, SKILL + 'Pawn_Drone', v(10, 20, 30))
+        self.x.spawn(1000, 600, '/Game/Weapons/WeaponPickups/EquippablePickupProjectile', ZERO)
+        self.x.flies(1100, 500, v(0, 0, 0))
+        self.x.flies(1100, 600, v(0, 0, 0))
+        self.x.moves(900, 100, v(1, 1, 1))
+        for i in range(6): self.x.moves(1100 + i * 10, 500, v(10 + max(i - 3, 0), 20, 30), yaw=350, pitch=5)
+        self.x.moves(1150, 500, v(99, 20, 30), yaw=350, pitch=5)
+        tracks = self.tracks()
+        self.assertEqual(list(tracks), [500])
+        # Resting rows in the middle go; of two updates in one millisecond the last stands.
+        self.assertEqual(tracks[500]['rows'], [[1100, 10, 20, 30, -10, 5], [1130, 10, 20, 30, -10, 5], [1140, 11, 20, 30, -10, 5], [1150, 99, 20, 30, -10, 5]])
+
+    def test_an_odd_row_costs_only_itself_and_too_many_rows_only_this_layer(self):
+        self.x.spawn(1000, 500, SKILL + 'Projectile_A', v(100, 0, 0))
+        self.x.flies(1100, 500, v(1, 0, 0))
+        self.x.flies(1150, 500, v(None, 0, 0))
+        self.x.flies(1200, 500, v(2, 0, 0))
+        self.x.flies(99_000, 500, v(2, 0, 0))
+        self.assertEqual(len(self.tracks()[500]['rows']), 3)
+        self.assertEqual(self.data['ability_motion']['left_out'], {'row_not_readable': 1})
+        self.assertEqual(self.receipt['odd_rows'], {'outside_replay_time': 1})
+
+    def test_more_rows_than_the_layer_holds_withholds_it_and_nothing_else(self):
+        limit, layers.AbilityMotion.MAX_ROWS = layers.AbilityMotion.MAX_ROWS, 2
+        self.addCleanup(setattr, layers.AbilityMotion, 'MAX_ROWS', limit)
+        self.x.spawn(1000, 500, SKILL + 'Projectile_A', v(100, 0, 0))
+        for i in range(4): self.x.flies(1100 + i, 500, v(1, 0, 0))
+        self.build()
+        self.assertEqual(self.receipt['layers']['ability_motion'], {'status': 'withheld', 'reason': 'more recorded positions than one layer holds'})
+
+    def test_a_replay_without_abilities_has_an_empty_layer_and_no_file(self):
+        self.build()
+        self.assertEqual(self.data, {})
+        self.assertEqual({entry['status'] for entry in self.receipt['layers'].values()}, {'empty'})
+
+    def test_an_export_of_another_replay_or_a_cut_one_is_refused(self):
+        self.x.match['source_replay_sha256'] = 'b' * 64
+        with self.assertRaisesRegex(ValueError, 'different replays'): self.build()
+
+
+if __name__ == "__main__": unittest.main()

@@ -1,0 +1,349 @@
+"""Reduce the recorded extras of a completed replay export to small optional layers.
+
+One pass over events and one over movement feed every layer in this file. Each layer is
+reduced on its own: an odd row is dropped with a count, and a layer that cannot be reduced
+is withheld with its reason while the others are still written. Nothing is guessed: a value
+the replay does not hold is null or its row is absent, and each file says what it rests on.
+No player names, account ids or other identities are written.
+"""
+# Embedded Python does not add a script directory to its isolated search path.
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parent))
+
+import argparse
+import bisect
+import collections
+import gzip
+import hashlib
+import json
+import math
+from pathlib import Path
+
+from build_stream_match import Budget, MAX_LINE, load, need, sha, source_stream
+from build_stream_recorded_effects import recorded_package, roster_owners
+
+MANIFEST_SCHEMA = 'mvm-replay-layers-manifest-1'
+STREAM_LIMIT = 8 << 30
+LAYER_LIMIT = 32 << 20
+REDUCED, EMPTY, WITHHELD = 'reduced', 'empty', 'withheld'
+ODD = (KeyError, TypeError, ValueError, AttributeError, IndexError, OverflowError)
+EFFECT_RPCS = ('MulticastPlayContinuousEffect', 'MulticastPlayOneShotEffect', 'MulticastStopContinuousEffect')
+
+
+def guid(value):
+    value = value.get('net_guid') if isinstance(value, dict) else value
+    return value if type(value) is int and 0 < value < 2**31 else 0
+
+
+def number(value):
+    if type(value) not in (int, float) or not math.isfinite(value) or abs(value) > 1e9:
+        raise ValueError('not a finite number')
+    return value
+
+
+def xyz(value, scale=1):
+    return tuple(number(value[axis]) * scale for axis in 'xyz')
+
+
+def angle(value):
+    return round((number(value) + 180) % 360 - 180, 3)
+
+
+def turn(value):
+    """Rotation as (yaw, pitch). The network leaves a rotation out when it is zero."""
+    return (0.0, 0.0) if value is None else (angle(value['yaw']), angle(value['pitch']))
+
+
+def cm(point):
+    return [round(value, 2) for value in point]
+
+
+def at(point):
+    return dict(zip('xyz', cm(point))) if point else dict.fromkeys('xyz')
+
+
+def leaf(path):
+    return path.rsplit('/', 1)[-1].split('.')[0]
+
+
+class Actor:
+    """One recorded lifetime of one actor."""
+    __slots__ = ('guid', 'time', 'packet', 'line', 'channel', 'path', 'static', 'location', 'rotation', 'scale', 'velocity', 'close')
+
+    def __init__(self, row, line):
+        self.guid, self.time, self.packet, self.line, self.channel = row['actor_net_guid'], row['time_ms'], row['packet_id'], line, row.get('channel')
+        self.static = not row.get('replication_class_path')
+        self.path = row.get('replication_class_path') or row.get('actor_path') or (row.get('archetype_path') or '').replace('Default__', '')
+        self.location = xyz(row['location']) if row.get('location') else None
+        self.rotation, self.scale, self.velocity = row.get('rotation'), row.get('scale'), row.get('velocity')
+        self.close = None
+
+    def end(self, duration):
+        return self.close[0] if self.close else duration
+
+
+class World:
+    """Who is who: actor lifetimes, the roster, and which player stands behind a creature."""
+    NEEDLES = (b'"actor_spawned"', b'"actor_closed"', b'"Instigator"', b'CurrentEquippable')
+
+    def __init__(self, match):
+        self.match, self.duration, self.replay = match, match['duration_ms'], match['source_replay_sha256']
+        _, _, self.native = roster_owners(match)
+        self.primary = {player['index']: player['character_guid'] for player in match['players']}
+        self.possessed = [(begin, end, pawn, player['index']) for player in match['players']
+                          for begin, end, pawn, *_ in player.get('possessing_other_pawn') or []]
+        self.rounds = sorted(row['start_ms'] for row in match.get('rounds') or [])
+        self.actors, self.instigators, self.held = {}, {}, collections.defaultdict(list)
+        self.tracks = {}
+
+    def observe(self, row, line):
+        kind, actor = row['type'], guid(row.get('actor_net_guid'))
+        if kind == 'actor_spawned':
+            if actor: self.actors.setdefault(actor, []).append(Actor(row, line))
+        elif kind == 'actor_closed':
+            lives = self.actors.get(actor)
+            if lives and lives[-1].close is None:
+                lives[-1].close = (row['time_ms'], row['packet_id'], line)
+        elif kind == 'export_group_received':
+            payload = row.get('payload') or {}
+            if row.get('is_actor') and guid(payload.get('Instigator')):
+                self.instigators.setdefault(actor, guid(payload['Instigator']))
+            if 'AresInventory' in (row.get('export_group_path') or ''):
+                for field in ('CurrentEquippable', 'NewCurrentEquippable'):
+                    if field in payload:
+                        self.held[guid(payload.get('Character')) or actor].append((row['time_ms'], guid(payload[field])))
+                        break
+
+    def actor(self, key, time=None):
+        lives = self.actors.get(key) or [None]
+        return next((life for life in reversed(lives) if life and (time is None or life.time <= time)), lives[0])
+
+    def path(self, key, time=None):
+        found = self.actor(key, time)
+        return found.path if found else ''
+
+    def player_of(self, key, time):
+        """(player index, creature guid): the creature is set when the player acted through another pawn."""
+        origin = key
+        for _ in range(5):
+            if key in self.native:
+                return self.native[key].player, origin if origin != key else None
+            holders = {player for begin, end, pawn, player in self.possessed if pawn == key and begin <= time <= end}
+            if len(holders) == 1:
+                return holders.pop(), origin
+            key = self.instigators.get(key, 0)
+        return None, origin
+
+    def holding(self, pawn, time):
+        rows = self.held.get(pawn) or []
+        index = bisect.bisect_right(rows, time, key=lambda row: row[0])
+        return rows[index - 1][1] if index else 0
+
+    def position(self, key, time):
+        """Where an actor was, and what that rests on."""
+        track = self.tracks.get(key)
+        if track and track[0][0] <= time:
+            row = track[bisect.bisect_right(track, time, key=lambda item: item[0]) - 1]
+            return row[1:4], 'recorded_motion'
+        found = self.actor(key, time)
+        return (found.location, 'recorded_spawn') if found and found.location else (None, 'not_recorded')
+
+    def new_round(self, time, reach=1500):
+        return any(abs(time - start) <= reach for start in self.rounds)
+
+
+class Layer:
+    """A layer sees the rows its needles name. `lost` counts what it had to leave out, by reason."""
+    name = file = schema = basis = ''
+    MATCH_KEY = 'source_match_sha256'
+    NEEDLES = ()
+
+    def __init__(self, world):
+        self.world, self.lost = world, collections.Counter()
+
+    def observe(self, row, line): pass
+    def reduce(self): raise NotImplementedError
+
+    def finish(self):
+        """(data without the identity keys, counts); counts of zero mean the replay holds nothing for it."""
+        body, counts = self.reduce()
+        return {'schema': self.schema, 'source_replay_sha256': self.world.replay, 'duration_ms': self.world.duration,
+                'basis': self.basis} | body | {'left_out': dict(sorted(self.lost.items()))}, counts
+
+
+class AbilityMotion(Layer):
+    """Positions of every recorded creature and projectile, one row per change."""
+    name, file, schema = 'ability_motion', 'ability-motion.json', 'mvm-ability-motion-2'
+    basis = ('Rows are [time_ms, x, y, z, yaw, pitch] in the replay\'s centimetres and degrees. Creatures come from their movement '
+             'updates, projectiles from ReplicatedMovement after their spawn; the unit of the latter is checked against the spawn.')
+    NEEDLES = (b'"ReplicatedMovement"',)
+    MAX_ROWS, SLACK_CM = 1_000_000, 300
+
+    def __init__(self, world):
+        super().__init__(world)
+        self.moved, self.replicated, self.rows = {}, {}, 0
+
+    def keep(self, store, actor, row):
+        self.rows += 1
+        need(self.rows <= self.MAX_ROWS, 'more recorded positions than one layer holds')
+        track = store.setdefault(actor, [])
+        if track and row[0] <= track[-1][0]:
+            if row[0] == track[-1][0]: track[-1] = row
+            else: self.lost['position_out_of_order'] += 1
+        else:
+            track.append(row)
+
+    def observe(self, row, line):
+        movement, actor = (row.get('payload') or {}).get('ReplicatedMovement'), guid(row.get('actor_net_guid'))
+        if not movement or not row.get('is_actor') or 'EquippablePickup' in self.world.path(actor):
+            return
+        speed = math.dist(xyz(movement['linear_velocity']), (0, 0, 0)) if movement.get('linear_velocity') else 0
+        self.keep(self.replicated, actor, (row['time_ms'], *xyz(movement['location']), *turn(movement.get('rotation')), speed))
+
+    def move(self, row):
+        actor = guid(row.get('shooter_character_net_guid'))
+        if actor and actor not in self.world.native:
+            self.keep(self.moved, actor, (row['time_ms'], *xyz(row['position']), angle(row['yaw']), angle(row['pitch'])))
+
+    def misses(self, actor, scale):
+        """Centimetres by which the first position misses what the spawn allows."""
+        first, spawn = self.replicated[actor][0], self.world.actor(actor)
+        speed = max(first[6], math.dist(xyz(spawn.velocity), (0, 0, 0)) if spawn.velocity else 0)
+        reach = self.SLACK_CM + 1.5 * speed * max(first[0] - spawn.time, 0) / 1000
+        return max(math.dist([value * scale for value in first[1:4]], spawn.location) - reach, 0)
+
+    def scales(self):
+        votes = collections.defaultdict(collections.Counter)
+        for actor in self.replicated:
+            spawn = self.world.actor(actor)
+            if spawn and spawn.location:
+                fits = [scale for scale in (1, 100) if not self.misses(actor, scale)]
+                votes[spawn.path][fits[0] if len(fits) == 1 else None] += 1
+        # 100 is the unit of nearly every class; it also stands where both units fit (an actor at the origin).
+        return {path: 1 if count[1] > count[100] else 100 for path, count in votes.items()}
+
+    @staticmethod
+    def thin(rows):
+        """A resting actor keeps the first and last row of its rest."""
+        return [row for index, row in enumerate(rows) if not 0 < index < len(rows) - 1 or
+                row[1:] != rows[index - 1][1:] or row[1:] != rows[index + 1][1:]]
+
+    def reduce(self):
+        scales, tracks, units = self.scales(), [], collections.Counter()
+        for actor in sorted(self.moved.keys() | self.replicated.keys()):
+            spawn = self.world.actor(actor)
+            if not spawn or not spawn.path.startswith('/Game/') or len(self.world.actors[actor]) > 1:
+                self.lost['actor_without_one_recorded_spawn'] += 1
+                continue
+            if actor in self.moved:
+                source, rows = 'movement', [(row[0], *cm(row[1:4]), *row[4:6]) for row in self.moved[actor]]
+            else:
+                if not spawn.location or self.misses(actor, scales[spawn.path]):
+                    self.lost['position_does_not_fit_the_spawn_in_either_unit'] += 1
+                    continue
+                source, scale = 'replicated_movement', scales[spawn.path]
+                units[scale] += 1
+                rows = [(row[0], *cm([value * scale for value in row[1:4]]), *row[4:6]) for row in self.replicated[actor]]
+                if spawn.time < rows[0][0]:
+                    rows.insert(0, (spawn.time, *cm(spawn.location), *turn(spawn.rotation)))
+            self.world.tracks[actor] = rows = self.thin(rows)
+            tracks.append({'actor_guid': actor, 'class_path': spawn.path, 'source': source, 'rows': rows})
+        return ({'coordinates': 'ue_source_cm', 'units': {str(scale): count for scale, count in sorted(units.items())}, 'tracks': tracks},
+                {'tracks': len(tracks), 'samples': sum(len(track['rows']) for track in tracks)})
+
+
+LAYERS = (AbilityMotion,)
+
+
+def lines(path, expected, statistics, budget):
+    hasher, total, count = hashlib.sha256(), 0, 0
+    with (gzip.open if path.suffix == '.gz' else open)(path, 'rb') as stream:
+        for count, line in enumerate(iter(lambda: stream.readline(MAX_LINE + 1), b''), 1):
+            total += len(line)
+            need(len(line) <= MAX_LINE and total <= STREAM_LIMIT, path.name + ' exceeds the scan limit')
+            hasher.update(line)
+            if count % 4096 == 0: budget.check()
+            yield count, line
+    need(expected is None or count == expected, path.name + ' row count differs from its manifest')
+    statistics.update(rows=count, uncompressed_sha256=hasher.hexdigest())
+
+
+def reduce_export(export, match, statistics):
+    """{layer name: (status, data or reason, counts)} for every layer in LAYERS."""
+    manifest = load(export / 'manifest.json')
+    need(manifest.get('schema_version') in (8, 9), 'unsupported export schema')
+    need(manifest.get('source_sha256') == match['source_replay_sha256'], 'export and match are of different replays')
+    world, budget, results = World(match), Budget(), {}
+    layers = [layer(world) for layer in LAYERS]
+    motion = next(layer for layer in layers if isinstance(layer, AbilityMotion))
+    readers = [(world, World.NEEDLES)] + [(layer, layer.NEEDLES) for layer in layers if layer.NEEDLES]
+    needles = tuple({needle for _, names in readers for needle in names})
+
+    def feed(reader, call, *args):
+        if reader is not world and reader.name in results: return
+        try: call(*args)
+        except ODD as error:
+            # Its own limit stops one layer; anything else costs one row.
+            if 'more recorded' in str(error): results[reader.name] = (WITHHELD, str(error), {})
+            else: (statistics['odd_rows'] if reader is world else reader.lost)['row_not_readable'] += 1
+
+    statistics['odd_rows'] = collections.Counter()
+    events = statistics.setdefault('events', {})
+    for count, line in lines(source_stream(export, 'events.ndjson'), (manifest.get('counts') or {}).get('events'), events, budget):
+        if not any(needle in line for needle in needles): continue
+        row = json.loads(line)
+        if type(row.get('time_ms')) is not int or not 0 <= row['time_ms'] <= world.duration:
+            statistics['odd_rows']['outside_replay_time'] += 1
+            continue
+        for reader, names in readers:
+            if any(needle in line for needle in names): feed(reader, reader.observe, row, count)
+    for count, line in lines(source_stream(export, 'movement.ndjson'), (manifest.get('counts') or {}).get('movement'), statistics.setdefault('movement', {}), budget):
+        start = line.find(b'"shooter_character_net_guid":') + 29
+        text = line[start:line.find(b',', start)]
+        if start > 28 and text.isdigit() and int(text) in world.native: continue
+        row = json.loads(line)
+        if type(row.get('time_ms')) is int and 0 <= row['time_ms'] <= world.duration: feed(motion, motion.move, row)
+    for layer in layers:
+        if layer.name in results: continue
+        try: data, counts = layer.finish()
+        except ODD as error: results[layer.name] = (WITHHELD, str(error) or type(error).__name__, {})
+        else: results[layer.name] = (REDUCED if any(counts.values()) else EMPTY, data, counts)
+    budget.check()
+    statistics['peak_working_set_bytes'] = budget.peak
+    return results
+
+
+def build(export, match_path, out):
+    export, match_path, out = Path(export), Path(match_path), Path(out)
+    need(not out.exists(), 'output folder must be new')
+    match, statistics = load(match_path), {}
+    results, match_sha = reduce_export(export, match, statistics), sha(match_path)
+    out.mkdir(parents=True)
+    layers = {}
+    for layer in LAYERS:
+        status, data, counts = results[layer.name]
+        entry = {'status': status}
+        if status == WITHHELD: entry['reason'] = data
+        else: entry |= {'counts': counts, 'left_out': data['left_out']}
+        if status == REDUCED:
+            raw = (json.dumps(data | {layer.MATCH_KEY: match_sha}, separators=(',', ':'), allow_nan=False) + '\n').encode('ascii')
+            if len(raw) > LAYER_LIMIT: entry = {'status': WITHHELD, 'reason': 'more recorded data than one layer holds'}
+            else:
+                (out / layer.file).write_bytes(raw)
+                entry |= {'file': layer.file, 'bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest()}
+        layers[layer.name] = entry
+    receipt = {'schema': MANIFEST_SCHEMA, 'source_replay_sha256': match['source_replay_sha256'], 'source_match_sha256': match_sha,
+               'generator_sha256': sha(__file__), 'odd_rows': dict(statistics.pop('odd_rows'))} | statistics | {'layers': layers}
+    (out / 'manifest.json').write_text(json.dumps(receipt, indent=1) + '\n', encoding='ascii', newline='\n')
+    return receipt
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ('export', 'match', 'out'): parser.add_argument('--' + name, type=Path, required=True)
+    options = parser.parse_args()
+    print(json.dumps(build(options.export, options.match, options.out)))
+
+
+if __name__ == '__main__': main()
