@@ -28,6 +28,10 @@ static class FakeTools
    case "archive_sample" when File.Exists("fail-here"):Console.Error.WriteLine("A file differs from the signed list.");return 1;
    case "archive_sample" or "compatibility":File.WriteAllText(Value("--output"),"{}");return 0;
    case "package_map":Pack(Value("--out"));return 0;
+   case "characters":
+    if(Path.GetFileName(Environment.GetEnvironmentVariable("MVM_CHARACTER_EXPORT"))!="character_export.exe"||Path.GetFileName(Environment.GetEnvironmentVariable("MVM_ANIMATION_EXPORT"))!="animation_export.exe"||!File.ReadAllText(Value("--build-scan")).Contains("release-13.10")){Console.Error.WriteLine("The run did not pass its tools or game version on.");return 1;}
+    if(File.Exists("busy-here")){File.Delete("busy-here");Console.Error.WriteLine("The PC has too little free memory.");return 75;}
+    Console.WriteLine("PROGRESS Exporting agent 2 of 3");Directory.CreateDirectory(Value("--out"));Directory.CreateDirectory(Value("--pack"));File.WriteAllText(Path.Combine(Value("--pack"),"characters-manifest.json"),"made");return 0;
    default:return 9;
   }
  }
@@ -51,7 +55,7 @@ static class FakeTools
    foreach(var file in Directory.GetFiles(AppContext.BaseDirectory).Where(f=>Path.GetExtension(f) is ".dll" or ".json"))Add(folder+"/"+Path.GetFileName(file),path=>File.Copy(file,path));
   }
   Self("python","python.exe");Self("mappings","mappings.exe");
-  var roles=MapPreparationBundle.RequiredTools.ToDictionary(r=>r,r=>r switch{"mappings"=>"mappings/mappings.exe","guard"=>"tools/guard.ps1","mapkit" or "package_map" or "build_scan" or "archive_sample" or "compatibility"=>"tools/"+r+".py",_=>"tools/"+r+".exe"});
+  var roles=MapPreparationBundle.RequiredTools.ToDictionary(r=>r,r=>r switch{"mappings"=>"mappings/mappings.exe","guard"=>"tools/guard.ps1","mapkit" or "package_map" or "build_scan" or "archive_sample" or "compatibility" or "characters"=>"tools/"+r+".py",_=>"tools/"+r+".exe"});
   foreach(var role in roles.Where(r=>r.Key!="mappings"))Add(role.Value,path=>File.WriteAllText(path,role.Key=="guard"?"param([string]$Exe,[string[]]$Arguments,[int]$TimeoutMinutes)\nif($Arguments.Count -ne 6){exit 5}\nif(Test-Path 'guard-busy'){Remove-Item 'guard-busy';'GUARD: TIMEOUT waiting for offline/GPU mutex';'exit=98';exit 98}\nexit 0\n":"stand-in"));
   Add("dependencies/a.dll",path=>File.WriteAllText(path,"stand-in"));Add("renderer/a.dll",path=>File.WriteAllText(path,"stand-in"));
   File.WriteAllText(Path.Combine(tools,"preparation-tools.json"),JsonSerializer.Serialize(new{schema="mvm-map-preparation-tools-1",version="stand-in",python="python/python.exe",tools=roles,dependency_root="dependencies",renderer_root="renderer",files=pins,supported_inputs=Array.Empty<object>()}));
@@ -86,7 +90,24 @@ static class FakeTools
   stopAt="Step 2 of 7";full=false;stopped=await Start();full=false;stopAt=null;foreach(var name in new[]{"busy-here","guard-busy"})File.WriteAllText(Path.Combine(stopped.DetailsDirectory!,name),"");
   var starved=await Start();var waited=await Start();var after=await Start();
   check("A busy PC stops the run without counting as a failure",starved.Message=="The PC has too little free memory. Prepare the same map again to go on from here."&&waited.Message.StartsWith("Another map tool or a render is still working on this PC. Prepare")&&after.Completed&&new[]{starved,waited,after}.All(r=>r.DetailsDirectory==stopped.DetailsDirectory));
+  await CharactersAsync(app,work,selection with{NativePackage=MapPreparationPlan.Characters,DisplayName=MapPreparationPlan.CharactersName},check);
   File.WriteAllText(exe,"unreadable program");var unknown=await Service().RunAsync(selection,_=>{},CancellationToken.None);check("A tool's own message reaches the user",!unknown.Completed&&unknown.Message.StartsWith("Read the game's data layout: The data layout of this game version is unknown. (exit 4)"));
+ }
+ // Agents and guns: the same service with its own steps, folder and check.
+ static async Task CharactersAsync(string app,string work,MapPreparationSelection selection,Action<string,bool> check)
+ {
+  var seen=new List<MapPreparationProgress>();var refuse=false;var changed=0;var checkedFolder="";
+  MapPreparationService Service(bool offered=true)=>new(new(){AppRoot=app,WorkspaceRoot=work,GameRunning=()=>false,ResourceGate=()=>new(true),ValidateInventoryAsync=(_,_,_,_)=>throw new InvalidDataException("This is not a map."),InventoryChanged=()=>changed++,
+   ValidateCharactersAsync=!offered?null:(folder,build,_)=>{checkedFolder=folder+" "+build;return refuse?throw new InvalidDataException("A prepared file differs."):Task.FromResult("3 agents and the guns (without Beta)");}});
+  var none=await Service(false).RunAsync(selection,_=>{},CancellationToken.None);check("A caller for maps only does not prepare agents",!none.Completed&&none.DetailsDirectory is null);
+  var result=await Service().RunAsync(selection,seen.Add,CancellationToken.None);if(!result.Completed)Console.WriteLine(result.Message);
+  check("Agents and guns are added beside the maps",result.Completed&&changed==1&&Path.GetFileName(result.ManifestPath)=="characters-manifest.json"&&File.Exists(result.ManifestPath)&&result.ManifestPath!.StartsWith(Path.Combine(work,"packs","characters","generated-")));
+  if(!result.Completed)return;
+  check("The result names what was left out and the game version",result.Message.StartsWith("3 agents and the guns (without Beta) added for game version 13.10. Not tested with this game version.")&&checkedFolder==Path.Combine(result.DetailsDirectory!,"packs","characters","candidate")+" "+Build);
+  check("Agents and guns take three steps",seen.Where(p=>p.State=="preparing").Select(p=>p.Message.Split(':')[0]).Distinct().SequenceEqual(["Step 1 of 3","Step 2 of 3","Step 3 of 3"])&&seen.Any(p=>p.Message.StartsWith("Step 3 of 3: Exporting agent 2 of 3."))&&!File.Exists(Path.Combine(result.DetailsDirectory!,"primary-asset-job.json")));
+  var before=Directory.GetDirectories(Path.Combine(work,"packs","characters")).Length;refuse=true;var refused=await Service().RunAsync(selection,_=>{},CancellationToken.None);
+  check("Agents that fail the check are not added",!refused.Completed&&refused.Message.Contains("A prepared file differs.")&&Directory.GetDirectories(Path.Combine(work,"packs","characters")).Length==before);
+  refuse=false;File.WriteAllText(Path.Combine(refused.DetailsDirectory!,"unused"),"");var again=await Service().RunAsync(selection,_=>{},CancellationToken.None);check("They are added from the same run once they pass",again.Completed&&again.DetailsDirectory==refused.DetailsDirectory);
  }
  sealed record GamePaths(string Folder){internal string Executable=>Path.Combine(Folder,"ShooterGame","Binaries","Win64","VALORANT-Win64-Shipping.exe");internal string Paks=>Path.Combine(Folder,"ShooterGame","Content","Paks");}
 }

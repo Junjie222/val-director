@@ -254,7 +254,7 @@ static class Exporter
         if (rootPrefix.StartsWith(install, StringComparison.OrdinalIgnoreCase) || install.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("The output root and the game installation must be separate folders.");
         if (Directory.Exists(Output) || File.Exists(Output)) throw new IOException("The output already exists; an export is never overwritten.");
-        if (Process.GetProcesses().Any(p => p.ProcessName.Contains("VALORANT", StringComparison.OrdinalIgnoreCase))) throw new InvalidOperationException("The game is running; close it before an offline export.");
+        if (Process.GetProcesses().Any(p => p.ProcessName.Equals("VALORANT", StringComparison.OrdinalIgnoreCase) || p.ProcessName.Equals("VALORANT-Win64-Shipping", StringComparison.OrdinalIgnoreCase))) throw new InvalidOperationException("The game is running; close it before an offline export.");
         using var job = JsonDocument.Parse(File.ReadAllBytes(jobPath)); var schema = job.RootElement.GetProperty("schema").GetString();
         string[] prefixes = Array.Empty<string>(); string skeletonPath = ""; var items = new List<(string Path, string? Tag)>();
         if (schema == "animation-listing-job/1")

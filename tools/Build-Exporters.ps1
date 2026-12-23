@@ -85,12 +85,13 @@ else
   $aclSource=if($local){Join-Path (Resolve-Path -LiteralPath $Source).Path 'CUE4Parse-Natives/ACL/external/acl'}else{'https://github.com/nfrechette/acl.git'};$rtmSource=if($local){Join-Path $aclSource 'external/rtm'}else{'https://github.com/nfrechette/rtm.git'}
   if(Test-Path $acl){Remove-Item -LiteralPath $acl -Recurse -Force};Checkout 'ACL' $aclSource $acl $aclPin
   $rtm=Join-Path $acl 'external/rtm';if(Test-Path $rtm){Remove-Item -LiteralPath $rtm -Recurse -Force};Checkout 'RTM' $rtmSource $rtm $rtmPin
-  $cmake=Get-Command cmake -ErrorAction SilentlyContinue|ForEach-Object{$_.Source}
-  if(!$cmake){$studio=& (Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe') -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath;$cmake=Join-Path $studio 'Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe'}
-  if(!(Test-Path $cmake)){throw 'The animation decoder needs CMake and the Visual Studio C++ tools.'}
-  Run 'Configure the animation decoder' $cmake @('-S',$native,'-B',(Join-Path $native 'builddir'),'-A','x64')
-  Run 'Build the animation decoder' $cmake @('--build',(Join-Path $native 'builddir'),'--config','Release','--target','install','--parallel','1')
-  Copy-Item -LiteralPath (Join-Path $native 'bin/Release/CUE4Parse-Natives.dll') -Destination $bundle
+  $studio=& (Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe') -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+  if(!$studio){throw 'The animation decoder needs the Visual Studio C++ tools.'}
+  # Two source files, so no CMake. /MT keeps the C++ runtime inside the DLL: nobody has to install one to use it.
+  $script=Join-Path $native 'build-decoder.cmd'
+  [IO.File]::WriteAllLines($script,@('@echo off','cd /d "%~dp0" || exit /b 1','set TEMP=.','set TMP=.',"call `"$studio\VC\Auxiliary\Build\vcvars64.bat`" || exit /b 1",'cl /nologo /LD /O2 /MT /EHsc /std:c++14 /DNDEBUG /DWITH_ACL /DWIN_EXPORT /I ACL\external\acl\includes /I ACL\external\acl\external\rtm\includes /I common ACL\ACL.cpp Features.cpp /Fe:CUE4Parse-Natives.dll /link /Brepro || exit /b 1'),(New-Object Text.UTF8Encoding $false))
+  Push-Location -LiteralPath $native;try{Run 'Build the animation decoder' $env:ComSpec @('/d','/c','.\build-decoder.cmd')}finally{Pop-Location} # by name, and TEMP=. inside: cmd misreads paths with brackets
+  Copy-Item -LiteralPath (Join-Path $native 'CUE4Parse-Natives.dll') -Destination $bundle
   foreach($pair in @(@('ACL',$acl,$aclPin,'https://github.com/nfrechette/acl'),@('RTM',$rtm,$rtmPin,'https://github.com/nfrechette/rtm'))){New-Item -ItemType Directory (Join-Path $licenses $pair[0])|Out-Null;Copy-Item -LiteralPath (Join-Path $pair[1] 'LICENSE') -Destination (Join-Path $licenses $pair[0]);$components.Add([ordered]@{name=$pair[0];version=$pair[2];licence='MIT';copyright='Copyright (c) Nicholas Frechette and contributors';project=$pair[3];files=@('CUE4Parse-Natives.dll')})}
  }
  $lines=@('Asset reader libraries used by the exporters. The licence texts are in the folders beside this file;','CUE4Parse/NOTICE holds the MIT, Apache 2.0 and BSD 2-Clause texts for the packages listed without a folder of their own.','')+@($components|ForEach-Object{"$($_.name) $($_.version)`r`n  $($_.licence). $($_.copyright)`r`n  $($_.project)"})

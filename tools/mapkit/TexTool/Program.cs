@@ -10,6 +10,8 @@
 //  mask   items [{key, png, dst, max}]: the alpha channel, resized as Pillow's Image.resize(BILINEAR) does for an "L" image
 //         (two-pass separable triangle filter with its fixed-point rounding) to (max,max) when square, else
 //         (min(max,w),min(max,h)), when its larger edge exceeds max; written as a Gray8 PNG (WPF encoder).
+//  normal items [{key, png, dst}]: a DirectX normal map as glTF wants it: green inverted, opaque, everything else as it is; Bgra32 PNG,
+//         at most 4096 pixels a side.
 // Nothing here changes a source file.
 using System.IO;
 using System.Security.Cryptography;
@@ -140,6 +142,15 @@ static class Program
   Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(dst))!);using(var fs=new FileStream(dst,FileMode.CreateNew,FileAccess.Write))enc.Save(fs);
   return new{Key=item.GetProperty("key").GetString(),Source=new[]{img.W,img.H},Size=new[]{ow,oh},Max=a.Max(),Mean=Math.Round(a.Average(x=>(double)x),2),PixelSha256=Sha(a),Dst=dst,Sha256=Sha(File.ReadAllBytes(dst))};
  }
+ static object Normal(JsonElement item)
+ {
+  var source=item.GetProperty("png").GetString()!;var dst=item.GetProperty("dst").GetString()!;if(File.Exists(dst))throw new IOException("normal output exists: "+dst);
+  var img=Decode(File.ReadAllBytes(source));if(img.W>4096||img.H>4096)throw new InvalidDataException("normal map is larger than 4096 pixels");
+  for(var i=0;i<img.Bgra.Length;i+=4){img.Bgra[i+1]=(byte)(255-img.Bgra[i+1]);img.Bgra[i+3]=255;}
+  var enc=new PngBitmapEncoder();enc.Frames.Add(BitmapFrame.Create(BitmapSource.Create(img.W,img.H,96,96,PixelFormats.Bgra32,null,img.Bgra,img.W*4)));
+  using(var fs=new FileStream(dst,FileMode.CreateNew,FileAccess.Write))enc.Save(fs);
+  return new{Key=item.GetProperty("key").GetString(),Size=new[]{img.W,img.H},PixelSha256=Sha(img.Bgra),Dst=dst};
+ }
  // ---- compare a written mask (or any gray PNG) with a reference PNG on decoded Gray8 pixels
  static object Gray(JsonElement item)
  {
@@ -152,12 +163,12 @@ static class Program
  [STAThread]
  static int Main(string[] args)
  {
-  if(args.Length!=3||args[0] is not("match" or "alpha" or "mask" or "gray")){Console.Error.WriteLine("usage: TexTool match|alpha|mask|gray <job.json> <new-report.json>");return 2;}
+  if(args.Length!=3||args[0] is not("match" or "alpha" or "mask" or "gray" or "normal")){Console.Error.WriteLine("usage: TexTool match|alpha|mask|gray|normal <job.json> <new-report.json>");return 2;}
   if(File.Exists(args[2])){Console.Error.WriteLine("report exists; refusing");return 2;}
   using var job=JsonDocument.Parse(File.ReadAllBytes(args[1]));var items=job.RootElement.GetProperty("items").EnumerateArray().ToArray();var results=new object[items.Length];var errors=0;
   Parallel.For(0,items.Length,new ParallelOptions{MaxDegreeOfParallelism=Math.Max(1,Environment.ProcessorCount/2)},i=>
   {
-   try{results[i]=args[0] switch{"match"=>Match(items[i]),"alpha"=>Alpha(items[i]),"mask"=>Mask(items[i]),_=>Gray(items[i])};}
+   try{results[i]=args[0] switch{"match"=>Match(items[i]),"alpha"=>Alpha(items[i]),"mask"=>Mask(items[i]),"normal"=>Normal(items[i]),_=>Gray(items[i])};}
    catch(Exception e){Interlocked.Increment(ref errors);results[i]=new{Key=items[i].TryGetProperty("key",out var k)?k.GetString():null,Status="error",Error=e.GetBaseException().Message};}
   });
   var tmp=args[2]+".partial";File.WriteAllText(tmp,JsonSerializer.Serialize(new{Schema="mapkit-textool/1",Command=args[0],Items=results.Length,Errors=errors,Results=results},new JsonSerializerOptions{WriteIndented=true}));File.Move(tmp,args[2]);

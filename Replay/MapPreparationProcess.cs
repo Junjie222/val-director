@@ -58,7 +58,7 @@ static class MapPreparationProcess
   // The scripts say so when only something outside them was in the way; the run can go on later. The guard says it in its own words.
   if (code == 75) throw new MapPreparationStopped(last);
   if (code is 97 or 98 && Guard.FirstOrDefault(g => busy.Contains(g.Word, StringComparison.Ordinal)).Reason is { } reason) throw new MapPreparationStopped(reason);
-  if (code != 0) throw new InvalidDataException((last.Length > 0 ? last : "The tool stopped without a message.") + $" (exit {code}). No map was added; the logs are kept.");
+  if (code != 0) throw new InvalidDataException((last.Length > 0 ? last : "The tool stopped without a message.") + $" (exit {code}). Nothing was added; the logs are kept.");
  }
  static readonly (string Word, string Reason)[] Guard =
  [("VALORANT game", "VALORANT is running. Close the game first."), ("physical RAM", "The PC has too little free memory."),

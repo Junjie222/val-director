@@ -1,27 +1,29 @@
 # Prepare map: what the Studio runs and what it needs
 
-**Prepare map** on the start screen builds one map from the installed game. It finds the game folder itself, makes the mappings file itself, starts only programs from its own `map-tools` folder, and never starts the game, reads a running process, or uses the network. A copy of Director without `map-tools` says so and starts nothing.
+**Prepare map** on the start screen builds one map, or the agents and guns, from the installed game. It finds the game folder itself, makes the mappings file itself, starts only programs from its own `map-tools` folder, and never starts the game, reads a running process, or uses the network. A copy of Director without `map-tools` says so and starts nothing.
 
 ## The map-tools folder
 
 `tools/Build-Exporters.ps1` builds the exporters and their libraries from pinned source. `tools/Build-MapTools.ps1` puts them together with the scripts and a small Python into one folder. That folder goes next to `Valorant-Director.exe` as `map-tools`.
 
 ```powershell
-./tools/Build-Exporters.ps1 -OutputDirectory <new folder A>
+./tools/Build-Exporters.ps1 -OutputDirectory <new folder A> -Animation
 ./tools/Build-MapTools.ps1 -OutputDirectory <app>/map-tools -Exporters <folder A> -Python <unpacked CPython 3.12 embeddable package>
 ```
+
+`-Animation` compiles the decoder for the game's animation clips and needs the Visual Studio C++ tools on the PC that builds the release.
 
 The user needs no .NET SDK and no Python. The tools run on the .NET 10 Desktop Runtime the Studio needs anyway; `-SelfContained` adds a private copy for a self-contained release.
 
 `map-tools/preparation-tools.json` (schema `mvm-map-preparation-tools-1`) describes the folder:
 
 - `version`: SHA-256 over the program files. Test receipts name it.
-- `python`: the bundled `python.exe`. `tools`: one relative path for each of `mappings`, `mapkit`, `package_map`, `build_scan`, `archive_sample`, `compatibility`, `export`, `guard`, `census`, `builtdata`, `environment`, `scene_check`, `texture`, `atlas_check`.
+- `python`: the bundled `python.exe`. `tools`: one relative path for each of `mappings`, `mapkit`, `package_map`, `build_scan`, `archive_sample`, `compatibility`, `export`, `guard`, `census`, `builtdata`, `environment`, `scene_check`, `texture`, `atlas_check`, `characters`, `character_export`, `animation_export`.
 - `dependency_root` and `renderer_root`: the exporters' libraries, and the folder AtlasCheck loads its OpenGL binding from.
 - `files`: `{path, sha256, bytes}` for every file in the folder except this one. A missing, changed or added file stops the run before anything is read.
 - `supported_inputs`: the tested game versions. It may be empty.
 
-Paths the exporters rely on: `scripts/mapkit` and `scripts/replaykit` stay side by side, the three version scripts stay together in `scripts`, and each exporter stays two folders below the top (`tools/<name>/<name>.exe`), because it looks for a private runtime in `../../dotnet`.
+Paths the exporters rely on: the kits in `scripts` (`mapkit`, `agentkit`, `animkit`, `povkit`) and `scripts/replaykit` stay side by side, the three version scripts stay together in `scripts`, and each exporter stays two folders below the top (`tools/<name>/<name>.exe`), because it looks for a private runtime in `../../dotnet`.
 
 ## Tested and not tested
 
@@ -61,10 +63,23 @@ A run that was stopped (cancelled, the game was started, the PC was switched off
 
 Limits: the game must be closed the whole time; 2 GB of free memory and 15 GB of free disk space to start. During the run the exporters work one at a time below normal priority, wait up to 15 minutes for 1 GB of free memory and as long for another map tool or render to finish, stop when less than 400 MB stays free for a minute (or less than 200 MB for 20 seconds) and then try that export again (three times at most), and stop below 3 GB of free disk space. All processes of a run live in one Windows job (3 GiB, 32 processes) that ends with the Studio. A render started in the Studio stops the run.
 
+## Agents and guns
+
+The **Agents and guns** button prepares the default third-person body, first-person arms and guns of every agent, with their animations, in one run. It uses the same service, limits, receipts and resume rules as a map. Its steps:
+
+1. `Mappings.exe`, as above.
+2. `installed_native_build_scan.py`, as above.
+3. `agentkit/prepare_characters.py --out <run>/pass --pack <run>/packs/characters/candidate --build-scan <run>/build-scan.json`: one listing of the game's packages, the body animations (`animkit`), the guns (`povkit`), then every agent (`agentkit`).
+
+The set goes to `<workspace>/packs/characters/generated-<id>`: `body/`, `guns/`, `agents/<Code>/` and `characters-manifest.json` (schema `mvm-characters-1`), which lists every file with its size and SHA-256. It is added only when that list matches the folder exactly and Director's own readers accept each agent. An agent whose files cannot be exported is left out and named in the result; without the body animations, the guns or any agent nothing is added.
+
+Director uses the newest set: the agents as agent packs, the body animations and guns where its own `source-players` and `source-pov` folders hold none. `MVM_PREPARED_CHARACTERS_OFF=1` ignores prepared sets. Skins, abilities and sounds are not part of it.
+
 ## Running it without the window
 
 ```powershell
 ./Valorant-Director.exe --prepare-map <new result.json> Bind
+./Valorant-Director.exe --prepare-map <new result.json> agents
 ```
 
 This uses the same service, limits and checks as the window. `--install <folder>` and `--mappings <file>` replace the automatic choices, `--wait-minutes <n>` waits for free memory first, and `--no-graphics-check` leaves out the one check that opens a hidden OpenGL window (the run then records it as skipped), and `--keep-work-files` keeps the pass of a finished run. Progress goes to `<result.json>.log`. It is a window program: wait for the process to end before reading the result.

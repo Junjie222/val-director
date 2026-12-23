@@ -30,8 +30,7 @@ sealed partial class GpuWorldRenderer
   recordedDroppedWeapons=RecordedDroppedWeapons.ForContext(scene.MatchWorld,scene.ReplayAnimation is not null,()=>
   {
    droppedPack=ReplayPacks.Active;if(!DroppedWeaponData.Available)return null;var data=DroppedWeaponData.LoadBundled();
-   var playerManifest=Path.Combine(AppContext.BaseDirectory,"source-players","players-manifest.json");
-   var provider=File.Exists(playerManifest)?RecordedPlayers.LoadBundled():null;return new(data,provider is null?null:provider.WeaponPartsFor);
+   var provider=File.Exists(Path.Combine(AppContext.BaseDirectory,"source-players","players-manifest.json"))||PreparedCharacters.Body is not null?RecordedPlayers.LoadBundled():null;return new(data,provider is null?null:provider.WeaponPartsFor);
   });
  }
  internal void PrepareDroppedWeapons(long time,ReplayFrame? frame=null)

@@ -1,6 +1,6 @@
 # Puts the map tools a release needs into one folder: <app>/map-tools. Copies files that are already built; it builds, downloads and installs nothing.
 #   -OutputDirectory  new folder. Copy it next to Valorant-Director.exe as "map-tools".
-#   -Exporters        output folder of tools/Build-Exporters.ps1.
+#   -Exporters        output folder of tools/Build-Exporters.ps1 -Animation (the guns and body animations need the animation decoder).
 #   -Python           unpacked "Windows embeddable package (64-bit)" of CPython 3.12 from python.org, with its LICENSE.txt.
 #   -Tested           folder with tested-inputs.json and the receipts it names (optional). Without it every game version is marked "not tested".
 #   -SelfContained    adds a private .NET 10 runtime from -DotNet. Without it the tools use the .NET 10 Desktop Runtime the Studio needs anyway.
@@ -20,8 +20,10 @@ function Add-File([string]$source,[string]$target,[string]$sha){$copies.Add([psc
 $libraries=Join-Path $exports 'dependencies';$record=Join-Path $libraries 'dependencies.json'
 if((Sha $record) -ne $built.dependencies.sha256){throw 'The library folder is not the one the exporters were built with.'}
 Add-File $record 'dependencies/dependencies.json' $built.dependencies.sha256
+if(!(Json $record).animation_decoder){throw 'The exporters were built without the animation decoder. Run Build-Exporters.ps1 again with -Animation.'}
+$programs='AgentAssetExport','CharacterAssetExport','AnimationAssetExport','MapCensus','MapBuiltData','MapEnv','SceneCheck','TexTool','AtlasCheck','Mappings'
 foreach($file in (Json $record).files){Add-File (Join-Path $libraries $file.path) "dependencies/$($file.path)" $file.sha256}
-foreach($name in 'AgentAssetExport','MapCensus','MapBuiltData','MapEnv','SceneCheck','TexTool','AtlasCheck','Mappings')
+foreach($name in $programs)
 {
  $program=$built.exporters|Where-Object{$_.name -eq $name};if(!$program){throw "The exporter build has no $name."}
  # A tool built from other source than this checkout would not match its scripts and licences.
@@ -30,8 +32,9 @@ foreach($name in 'AgentAssetExport','MapCensus','MapBuiltData','MapEnv','SceneCh
 }
 Add-File (Join-Path $tools 'mappings/LICENSE.txt') 'tools/Mappings/LICENSE.txt'
 
-# Scripts. mapkit and replaykit stay side by side, and the three version scripts stay together: they import each other by place.
+# Scripts. The kits and replaykit stay side by side, and the three version scripts stay together: they import each other by place.
 Get-ChildItem -LiteralPath (Join-Path $tools 'mapkit') -File|Where-Object{($_.Extension -eq '.py' -and $_.Name -notlike 'test_*') -or $_.Name -in 'run-locked.ps1','resize_png.ps1'}|ForEach-Object{Add-File $_.FullName "scripts/mapkit/$($_.Name)"}
+foreach($kit in 'agentkit','animkit','povkit'){Get-ChildItem -LiteralPath (Join-Path $tools $kit) -File -Filter *.py|Where-Object{$_.Name -notlike 'test_*'}|ForEach-Object{Add-File $_.FullName "scripts/$kit/$($_.Name)"}}
 Add-File (Join-Path $tools 'replaykit/make_map_pack.py') 'scripts/replaykit/make_map_pack.py'
 foreach($name in 'installed_native_build_scan.py','native_archive_sample.py','map_compatibility_evidence.py'){Add-File (Join-Path $tools $name) "scripts/$name"}
 
@@ -76,7 +79,8 @@ if($Tested)
 }
 $manifest=[ordered]@{schema='mvm-map-preparation-tools-1';version=$toolVersion;python='python/python.exe'
  tools=[ordered]@{mappings='tools/Mappings/Mappings.exe';mapkit='scripts/mapkit/mapkit.py';package_map='scripts/mapkit/package_generated_map.py';build_scan='scripts/installed_native_build_scan.py';archive_sample='scripts/native_archive_sample.py';compatibility='scripts/map_compatibility_evidence.py'
-  export='tools/AgentAssetExport/AgentAssetExport.exe';guard='scripts/mapkit/run-locked.ps1';census='tools/MapCensus/MapCensus.exe';builtdata='tools/MapBuiltData/MapBuiltData.exe';environment='tools/MapEnv/MapEnv.exe';scene_check='tools/SceneCheck/SceneCheck.exe';texture='tools/TexTool/TexTool.exe';atlas_check='tools/AtlasCheck/AtlasCheck.exe'}
+  export='tools/AgentAssetExport/AgentAssetExport.exe';guard='scripts/mapkit/run-locked.ps1';census='tools/MapCensus/MapCensus.exe';builtdata='tools/MapBuiltData/MapBuiltData.exe';environment='tools/MapEnv/MapEnv.exe';scene_check='tools/SceneCheck/SceneCheck.exe';texture='tools/TexTool/TexTool.exe';atlas_check='tools/AtlasCheck/AtlasCheck.exe'
+  characters='scripts/agentkit/prepare_characters.py';character_export='tools/CharacterAssetExport/CharacterAssetExport.exe';animation_export='tools/AnimationAssetExport/AnimationAssetExport.exe'}
  dependency_root='dependencies';renderer_root='tools/AtlasCheck';self_contained=[bool]$SelfContained;supported_inputs=$rows;files=$files}
 [IO.File]::WriteAllText((Join-Path $staging 'preparation-tools.json'),($manifest|ConvertTo-Json -Depth 8),(New-Object Text.UTF8Encoding $false))
 if($SelfContained)
@@ -85,7 +89,7 @@ if($SelfContained)
  $trace="$staging.trace";$env:COREHOST_TRACE='1';$env:COREHOST_TRACEFILE=$trace
  try
  {
-  foreach($name in 'AgentAssetExport','MapCensus','MapBuiltData','MapEnv','SceneCheck','TexTool','AtlasCheck','Mappings')
+  foreach($name in $programs)
   {
    if(Test-Path -LiteralPath $trace){Remove-Item -LiteralPath $trace}
    $null=Start-Process -FilePath (Join-Path $staging "tools/$name/$name.exe") -WindowStyle Hidden -Wait -PassThru
