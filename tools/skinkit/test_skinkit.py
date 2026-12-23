@@ -313,6 +313,10 @@ class RunTests(unittest.TestCase):
     def test_the_app_reads_the_skins_of_this_kit(self):
         text = (Path(__file__).resolve().parents[2] / 'Characters/PreparedCosmetics.cs').read_text(encoding='utf-8-sig'); self.assertEqual(int(re.search(r'const int Kit = (\d+);', text)[1]), stage_skin.KIT)
 
+    def test_a_knife_that_cannot_be_held_says_so(self):
+        knife = stage_skin.Skin.__new__(stage_skin.Skin); knife.plan, knife.left_out = {'weapon_code': 'Melee', 'states': {}}, []; self.assertEqual(knife.clips(), ([], {})); self.assertEqual([row['part'] for row in knife.left_out], ['animation: idle (arms)'])
+        knife.left_out = [{'part': 'animation: idle (arms)', 'reason': 'x'}]; knife.clips(); self.assertEqual(len(knife.left_out), 1); knife.plan['weapon_code'], knife.left_out = 'AK', []; knife.clips(); self.assertEqual(knife.left_out, [])
+
     def test_a_folder_is_only_ready_when_its_files_are(self):
         document = layer(2); self.prepare(document); skin = self.folder_of(document['asset_tuples'][0]); self.assertTrue(stage_skin.ready(skin, 'release-1')); self.assertFalse(stage_skin.ready(skin, 'release-2'))
         next((skin / 'library').iterdir()).unlink(); self.assertFalse(stage_skin.ready(skin, 'release-1'))

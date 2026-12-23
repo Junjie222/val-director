@@ -47,9 +47,11 @@ internal sealed partial class PovRigAnimation
    if(!preparedSkins.TryGetValue(key!,out var skin))return;
    while(recentPrepared.Count>=PreparedBankLimit){var old=recentPrepared.First!.Value;recentPrepared.RemoveFirst();preparedBanks.TryRemove(old,out _);nativeClipRoutes.TryRemove(old,out _);cosmeticRigCache.Remove(old);preparedSights.Remove(old);}
    PreparedBank bank;try{bank=ReadPreparedBank(skin);}catch(Exception error)when(Unreadable(error)){PreparedFailures[key+" animations"]=error.Message;bank=new([],null,new Dictionary<string,double>());}
+   if(skin.Weapon=="Melee"&&!SaysHowItIsHeld(bank.Routes))PreparedFailures.TryAdd(key+" animations","No animation says how this knife is held.");
    preparedBanks[key!]=bank;recentPrepared.AddLast(key!);if(bank.Routes is { } routes)nativeClipRoutes[key!]=(skin.Weapon,routes,"Clips prepared with this skin from its own classes");
   }
  }
+ internal static bool SaysHowItIsHeld(JsonElement? states)=>states is { } s&&s.TryGetProperty("idle",out var idle)&&idle.TryGetProperty("arms",out _);
  float[] PreparedBuffer(string directory,JsonElement row)
  {
   var sha=row.GetProperty("sha256").GetString()!;if(preparedBuffers.TryGetValue(sha,out var weak)&&weak.TryGetTarget(out var held))return held;
@@ -134,7 +136,8 @@ internal sealed partial class PovRigAnimation
  readonly System.Collections.Concurrent.ConcurrentDictionary<string,ShownSkin> shown=new(StringComparer.Ordinal);int shownRevision=-1;
  internal ShownSkin Shown(CosmeticAssetTuple tuple)
  {
-  var said=ShownAs(tuple);return said.Key is { } key&&(preparedSkins.ContainsKey(key)||!cosmeticGuns.ContainsKey(key))&&PreparedCosmetics.Find(key) is { } made?SkinChoice.Honest(said,made):said;
+  // A skin's animations are only read when it is first held, so what they lack is asked each time.
+  var said=ShownAs(tuple);return said.Key is { } key&&(preparedSkins.ContainsKey(key)||!cosmeticGuns.ContainsKey(key))&&PreparedCosmetics.Find(key) is { } made?SkinChoice.Honest(said,made,PreparedFailures.ContainsKey(key+" animations")):said;
  }
  ShownSkin ShownAs(CosmeticAssetTuple tuple)
  {
