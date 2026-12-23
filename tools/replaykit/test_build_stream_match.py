@@ -28,7 +28,7 @@ class PhaseControllerTests(unittest.TestCase):
         self.envelope = self.base / 'envelope.ndjson'
         self.envelope.write_text(json.dumps({'time_ms': 0, 'group': 'roundStarted', 'observed_uint32_words': [0]}) + '\n')
 
-    def build(self, controllers=(99,), omit_phase=None, identity_case=None, phase_case=None, lifecycle_case=None, death_case=None, schema=8, players=10, idle=(), idle_acts=False, bomb=None):
+    def build(self, controllers=(99,), omit_phase=None, identity_case=None, phase_case=None, lifecycle_case=None, death_case=None, schema=8, players=10, idle=(), idle_acts=False, bomb=None, odd_death=False):
         events, movement = [], []
         for i in range(players):
             guid, state = 1000 + i, 2000 + i
@@ -149,6 +149,7 @@ class PhaseControllerTests(unittest.TestCase):
                     events.append(dict(type='rpc_received',time_ms=400,packet_id=57,actor_net_guid=1002 if death_case=='two_deaths_other_pawn' else 1001,
                         function_name='MulticastSectionLifeChange',payload=dict(AliveOnServer=death_case!='two_deaths_still_dead',
                             LifeChanges=[dict(AliveAfterChange=True,ChangedComponent={'net_guid':950,'path':'HealthDamageSection'},DeltaLife=-100,LifeResult=100)])))
+        if odd_death:events[-1 if death_case=='one' else max(i for i,e in enumerate(events) if e.get('function_name')=='MulticastNotifyDamage_Point')]['payload']['KillCreditPlayerState']=2005
         if bomb:
             # A creature the player sent out (pawn 1700) plants or defuses in place of the player.
             events.append(dict(type='actor_spawned',time_ms=60,actor_net_guid=1700,replication_class_path='/Game/Characters/Agent2/S0/Ability_Q/Pawn_Creature.Pawn_Creature_C',location=dict(x=0,y=0,z=0)))
@@ -205,7 +206,7 @@ class PhaseControllerTests(unittest.TestCase):
 
     def test_a_replay_without_rounds_or_players_is_refused_in_one_sentence(self):
         self.envelope.write_text('')
-        with self.assertRaisesRegex(build_stream_match.ReplayRefused, 'has no rounds'):
+        with self.assertRaisesRegex(build_stream_match.ReplayRefused, 'Deathmatch replays are not supported yet'):
             self.build(players=12)
         self.setUp()
         with self.assertRaisesRegex(build_stream_match.ReplayRefused, 'no player with recorded movement'):
@@ -400,11 +401,26 @@ class PhaseControllerTests(unittest.TestCase):
                 self.assertEqual(victim['resurrections_ms'],[400])
                 self.assertEqual(victim['alive'],[[1,99],[400,699]])
 
-    def test_second_death_needs_a_recorded_revive_of_that_very_pawn(self):
+    def left_out(self):
+        return json.loads((self.base/'match'/'manifest.json').read_text())['left_out']
+
+    def test_second_death_without_a_recorded_revive_of_that_very_pawn_is_alive_only_at_that_moment(self):
         for case in ('two_deaths_unexplained','two_deaths_still_dead','two_deaths_other_pawn'):
             with self.subTest(case=case):
-                self.setUp()
-                with self.assertRaisesRegex(ValueError,'second death lacks corroborated resurrection'):self.build(death_case=case)
+                self.setUp();victim=self.build(death_case=case)['players'][1]
+                self.assertEqual((victim['resurrections_ms'],victim['alive']),([],[[1,99],[699,699]]))
+                self.assertEqual(self.left_out()['second_death_without_recorded_revival'],1)
+
+    def test_a_death_without_its_fatal_hit_ends_the_life_and_claims_no_killer(self):
+        match=self.build(death_case='two_deaths_revived',odd_death=True)
+        self.assertEqual([k['time_ms'] for k in match['kills']],[100])
+        self.assertEqual(match['players'][1]['alive'],[[1,99],[400,699]])
+        death,=match['deaths_without_kill']
+        self.assertEqual((death['time_ms'],death['victim'],death['envelope_index']),(700,1,1))
+        self.assertEqual(self.left_out()['deaths_without_a_matching_fatal_hit'],1)
+
+    def test_a_match_whose_deaths_mostly_do_not_join_is_refused(self):
+        with self.assertRaisesRegex(ValueError,'most deaths have no matching fatal hit'):self.build(death_case='one',odd_death=True)
 
     def test_defuse_by_a_creature_counts_for_the_player_who_sent_it(self):
         match=self.build(bomb='creature')
@@ -412,8 +428,10 @@ class PhaseControllerTests(unittest.TestCase):
         self.assertEqual([(e['time_ms'],e['player']) for e in defuse],[(300,2)])
         self.assertEqual(match['spike_defuses'][0]['defuser_guid'],1700)
 
-    def test_defuse_by_an_unowned_pawn_is_refused_instead_of_guessed(self):
-        with self.assertRaisesRegex(ValueError,'defuser missing direct instigator identity'):self.build(bomb='no_instigator')
+    def test_defuse_by_an_unowned_pawn_is_left_out_instead_of_guessed(self):
+        match=self.build(bomb='no_instigator')
+        self.assertEqual([e['kind'] for e in match['events'] if e['kind'].startswith('Spike')],['SpikePlant'])
+        self.assertEqual((self.left_out()['defuse_without_known_player'],self.left_out()['defuses_differ_from_event_list']),(1,1))
 
 
 if __name__ == '__main__':

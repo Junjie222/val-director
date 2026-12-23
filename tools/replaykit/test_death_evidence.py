@@ -197,5 +197,14 @@ class DeathEvidenceTests(unittest.TestCase):
             self.correlate([self.envelope()], [], [self.fatal(kind='base')])
 
 
+    def test_with_a_list_for_odd_deaths_the_others_are_kept_and_each_odd_one_has_a_reason(self):
+        good=self.envelope();odd=[]
+        rows=build_stream_match.correlate_death_evidence([good,self.envelope(time_ms=2000,victim=7003,offset=1235),dict(time_ms=3000,words=[9999,7004],source_chunk_offset=1236)],
+            [self.rpc()],[self.fatal()],self.idx,self.ps,odd)
+        self.assertEqual([(r['victim_guid'],r['time_ms']) for r in rows],[(self.victim,1005)])
+        self.assertEqual([(x['envelope_index'],x['time_ms'],x['words'][1]) for x in odd],[(1,2000,7003),(2,3000,7004)])
+        self.assertIn('native fatal observation',odd[0]['reason']);self.assertIn('unknown primary pawn',odd[1]['reason'])
+
+
 if __name__ == '__main__':
     unittest.main()

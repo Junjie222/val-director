@@ -195,6 +195,14 @@ class SourceLifecycleValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'camera.*generation|camera.*availability'):
             self.run_validator()
 
+    def test_a_death_without_its_fatal_hit_is_checked_against_the_recorded_death(self):
+        self.fixture.setUp();self.fixture.build(death_case='two_deaths_revived',odd_death=True);self.root=self.fixture.base/'match'
+        self.run_validator()
+        data=self.read('match-data.json');data['deaths_without_kill'][0]['time_ms']+=1;self.write('match-data.json',data);self.repin()
+        with self.assertRaisesRegex(ValueError,'unmatched death differs'):self.run_validator()
+        data['deaths_without_kill']=[];self.write('match-data.json',data);self.repin()
+        with self.assertRaisesRegex(ValueError,'envelope death count'):self.run_validator()
+
     def test_replacement_validation_rejects_wrong_native_shooter(self):
         self.replacement();data=self.read('gunfire.json')
         data['events'][0]['native_shooter_guid']=1000
@@ -208,7 +216,7 @@ class SourceLifecycleValidationTests(unittest.TestCase):
         context=next(event for event in events if event.get('function_name')=='ReplayPlayContinuousEffectAtLocation')
         context['payload']['ObjectValues'][0]['Object']=1000
         self.save_source(events);self.repin()
-        with self.assertRaisesRegex(ValueError,'shot.*source.*context'):
+        with self.assertRaisesRegex(ValueError,'shot.*source.*(context|evidence)'):
             self.run_validator()
 
     def test_replacement_validation_rejects_substituted_equipment_guid(self):

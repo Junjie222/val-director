@@ -124,7 +124,7 @@ def select_phase_controller(phases_by_actor,env,duration):
     the last round can be a recorded prefix ending at the source replay EOF.
     """
     vr=[e for e in env if e['group']=='roundStarted']
-    if not vr:raise ReplayRefused('This replay has no rounds, and Valorant Director cannot open modes without rounds, such as deathmatch.')
+    if not vr:raise ReplayRefused('Deathmatch replays are not supported yet.')
     need([e['words'] for e in vr]==[[i] for i in range(len(vr))],
          'unsupported replay layout: envelope rounds must be consecutive from zero')
     candidates=[]
@@ -229,15 +229,16 @@ def terminal_lifecycle(g,spawned,opens,closed,spawn_rows,poss_rows,kill_rpc,boun
     return {'destroyed_ms':t,'available_until_ms':t-1,'close':close,'spawned_clear':clears[0],'possessed_clear':clears[1],
         'basis':'One source Destroyed close, no reopen, direct PlayerState SpawnedCharacter and PossessedCharacter clear zero. Object availability ends; no death, kill, disconnect cause or winner inferred.'}
 
-def correlate_death_evidence(env_deaths,kill_rpc,damage,idx,ps):
+def correlate_death_evidence(env_deaths,kill_rpc,damage,idx,ps,odd=None):
     """Require source identities and unique native observations, never nearest time.
 
     A missing killer-PC RPC can be bridged only by the plaintext death pair and
     one explicit victim Point fatal row whose native damager AND kill-credit
     PlayerState are the directly joined killer. Every input death/RPC is retained.
+    With a list for odd, a death that does not join is put there with its reason and the others are kept.
     """
     relations=[];used_rpc=set();used_damage=set()
-    for index,envelope in enumerate(env_deaths):
+    def join(index,envelope):
         words=envelope.get('words',[])
         need(len(words)==2,'unsupported replay layout: death envelope pawn pair missing')
         k,v=words;et=envelope['time_ms']
@@ -269,7 +270,12 @@ def correlate_death_evidence(env_deaths,kill_rpc,damage,idx,ps):
                 'kill_credit_player_state':d.get('KillCreditPlayerState'),'damager_player_state':d.get('DamagerPlayerState'),
                 'regional_damage':d.get('RegionalDamage'),'bone':d.get('DamagedBone')}}
         relations.append({'time_ms':t,'killer_guid':k,'victim_guid':v,'rpc_payload':rpc,'fatal_damage':row,'envelope':envelope,'evidence':evidence})
-    need(len(used_rpc)==len(kill_rpc),'unsupported replay layout: native kill RPC lacks an identity-matching death envelope')
+    for index,envelope in enumerate(env_deaths):
+        try:join(index,envelope)
+        except ValueError as error:
+            if odd is None:raise
+            odd.append(dict(envelope_index=index,time_ms=envelope['time_ms'],words=list(envelope.get('words') or []),reason=str(error).split(': ',1)[-1]))
+    need(odd is not None or len(used_rpc)==len(kill_rpc),'unsupported replay layout: native kill RPC lacks an identity-matching death envelope')
     return sorted(relations,key=lambda r:(r['time_ms'],r['evidence']['envelope']['index']))
 
 
@@ -570,7 +576,7 @@ def main():
     for r in stream(pathlib.Path(a.envelope_events),inputs.setdefault('envelope_events',{}),budget):
         env.append({'time_ms':r['time_ms'],'group':r['group'],'words':r.get('observed_uint32_words',[]),'source_chunk_offset':r.get('source_chunk_offset')})
     spawned={};opens=collections.defaultdict(list);closed=collections.defaultdict(list);pc={};crouch=collections.defaultdict(list);poss=collections.defaultdict(list);state_spawns=collections.defaultdict(set);state_spawn_rows=collections.defaultdict(list);state_poss_rows=collections.defaultdict(list);inv=collections.defaultdict(list)
-    instig={};phases_by_actor=collections.defaultdict(list);kill_rpc=[];damage=[];bomb=[];shots=[];shot_context={};recorded=RecordedTeams()
+    instig={};phases_by_actor=collections.defaultdict(list);kill_rpc=[];damage=[];bomb=[];shots=[];shot_context={};shot_class={};odd=collections.Counter();recorded=RecordedTeams()
     rpcs={'ClientGamePhaseBegin','MulticastNotifyKilledEnemy','MulticastNotifyDamage_Point','MulticastNotifyDamage_Base','BombPlantedRPC','BombDefusedRPC',*SPIKE_RPCS,'ReplayPlayContinuousEffectAtLocation','MulticastSectionLifeChange'}
     alive_again=collections.defaultdict(list);unread=unread_fields(man)
     for r in stream(source_stream(export,'events.ndjson'),inputs.setdefault('events',{}),budget):
@@ -609,6 +615,9 @@ def main():
             elif fn=='ReplayPlayContinuousEffectAtLocation':
                 ctx=[o.get('Object') for o in p.get('ObjectValues') or [] if (o.get('Name') or {}).get('TagName')=='FXC.EffectContext']
                 if ctx:shot_context[(r['packet_id'],p.get('EffectId'))]=ctx[0]
+                # The references in p are reduced to numbers above; the class of the firing effect is only in the raw row.
+                effect=(r.get('payload') or {}).get('EffectContainer');effect=effect.get('path') if isinstance(effect,dict) else None
+                if effect:shot_class[(r['packet_id'],p.get('EffectId'))]=effect
         elif kind=='valorant_shot_received':
             shot=r['shot']
             shots.append((t,r['packet_id'],payload_guids(shot) if man['schema_version']==9 else shot))
@@ -687,7 +696,11 @@ def main():
         if g==0:return '', 'none', 'recorded zero GUID (unequipped)'
         sp=spawned.get(g) or {};c=sp.get('cls') or (sp.get('arch') or '').replace('Default__','');c=c.split('.')[0]
         return c,class_names.get(c) or c.rsplit('/',1)[-1] or ('#%s'%g),'parser equippable name' if c in class_names else 'recorded class short name' if c else 'numeric GUID only'
-    vdeath=[e for e in env if e['group']=='characterDeath'];relations=correlate_death_evidence(vdeath,kill_rpc,damage,idx,ps);kills=[]
+    vdeath=[e for e in env if e['group']=='characterDeath'];odd_deaths=[];relations=correlate_death_evidence(vdeath,kill_rpc,damage,idx,ps,odd_deaths);kills=[]
+    need(len(odd_deaths)*2<=len(vdeath),'unsupported replay layout: most deaths have no matching fatal hit')
+    # The victim is dead all the same; who did it and with what is not claimed.
+    unmatched_deaths=[dict(time_ms=x['time_ms'],victim=idx[x['words'][-1]],victim_guid=x['words'][-1],envelope_index=x['envelope_index'],reason=x['reason']) for x in odd_deaths if len(x['words'])==2 and x['words'][-1] in idx]
+    odd['deaths_without_a_matching_fatal_hit']+=len(odd_deaths)
     for relation in relations:
         t,k,v=relation['time_ms'],relation['killer_guid'],relation['victim_guid'];p=relation['rpc_payload'] or {}
         need(all(available(g,t) and (g not in lifecycle or t<lifecycle[g]['destroyed_ms']) for g in (k,v)),
@@ -695,7 +708,7 @@ def main():
         dt,_,d,dk=relation['fatal_damage']
         e=d.get('EquippableUsed');wg=e.get('NetGuid') if isinstance(e,dict) else e;wc,wn,ws=equip(wg);reg=(d.get('RegionalDamage') or '').replace('regional_damage__','')
         kills.append({'time_ms':t,'killer':idx[k],'victim':idx[v],'killer_guid':k,'victim_guid':v,'weapon':wn,'weapon_class':wc,'weapon_guid':wg,'weapon_name_source':ws,'headshot':reg=='headshot','regional':reg,'bone':d.get('DamagedBone'),'wallbang':bool(d.get('IsWallPenetration')),'multikill_level':p.get('MultikillLevel'),'round':round_of(t)['number'],'fatal_damage_rpc':dk,'fatal_damage_dt_ms':dt-t,'vrf_character_death_ms':relation['envelope']['time_ms'],'evidence':relation['evidence']})
-    ults=[(e['time_ms'],e['words'][0]) for e in env if e['group']=='characterUltimateUsed'];need(all(g in idx for t,g in ults),'ultimate references unknown pawn')
+    ults=[(e['time_ms'],e['words'][0]) for e in env if e['group']=='characterUltimateUsed'];odd['ultimate_without_known_player']+=sum(g not in idx for t,g in ults);ults=[row for row in ults if row[1] in idx]
     res=collections.defaultdict(list);alive={g:[] for g in slot};possession={g:[] for g in slot}
     for g in slot:
         seq=sorted((t,val) for t,val in poss[ps[g]] if available(g,t));cur=None
@@ -703,7 +716,8 @@ def main():
             if val!=g and cur is None:cur=(t,val)
             elif val==g and cur is not None:possession[g].append([cur[0],t-1,cur[1],(spawned.get(cur[1]) or {}).get('cls')]);cur=None
         if cur:possession[g].append([cur[0],generations[g]['end_ms'] if g in generations else duration,cur[1],(spawned.get(cur[1]) or {}).get('cls')])
-        for kt in [x['time_ms'] for x in kills if x['victim_guid']==g]:
+        fatal_times=sorted(x['time_ms'] for x in [*kills,*unmatched_deaths] if x['victim_guid']==g)
+        for kt in fatal_times:
             r=round_of(kt);previous=None
             for t,val in seq:
                 if kt<t<(r['end_phase_ms'] if r['end_phase_ms'] is not None else r['end_ms']) and val==g and previous!=g and any(ug==g and abs(ut-t)<=1000 for ut,ug in ults):res[g].append(t);break
@@ -714,8 +728,9 @@ def main():
                 if again:res[g].append(again[0])
         for r in rounds:
             current=r['start_ms']
-            for kt in sorted(x['time_ms'] for x in kills if x['victim_guid']==g and r['start_ms']<=x['time_ms']<=r['end_ms']):
-                need(current is not None and current<=kt,'second death lacks corroborated resurrection');alive[g].append([current,kt-1]);rev=[t for t in res[g] if kt<t<=r['end_ms']];current=rev[0] if rev else None
+            for kt in (t for t in fatal_times if r['start_ms']<=t<=r['end_ms']):
+                if current is None or current>kt:odd['second_death_without_recorded_revival']+=1;current=kt-1  # known alive only at that moment
+                alive[g].append([current,kt-1]);rev=[t for t in res[g] if kt<t<=r['end_ms']];current=rev[0] if rev else None
             if current is not None:alive[g].append([current,r['end_ms']])
         if g in generations:
             alive[g]=intervals_intersect(alive[g],[[generations[g]['start_ms'],generations[g]['end_ms']]])
@@ -755,9 +770,10 @@ def main():
         fps=s.get('firing_player_state')
         if fps is None:nongun+=1;continue
         candidates=[g for g in groups.get(fps,()) if available(g,t)]
-        need(len(candidates)==1,'shot firing state has no unique active primary pawn');g=candidates[0];ctx=shot_context.get((pk,s['effect_id']))
+        if len(candidates)!=1:odd['shot_without_one_active_shooter']+=1;continue
+        g=candidates[0];ctx=shot_context.get((pk,s['effect_id']))
         if ctx is None:unlinked_shot_context+=1
-        else:need(ctx==g,'shot effect context disagrees with firing pawn')
+        elif ctx!=g:odd['shot_effect_of_another_player']+=1;continue
         e=s.get('equippable') or {};loc=[s['location'][k] for k in 'xyz'];dirs=[[v[k] for k in 'xyz'] for v in s['attack_vectors']];imp=[]
         for di,v,p in damage_by.get((t,fps),[]):
             if di in used:continue
@@ -770,9 +786,10 @@ def main():
                 delta=[point[k]-loc[k] for k in range(3)];along=sum(delta[k]*direction[k] for k in range(3));perp=math.dist(point,[loc[k]+direction[k]*along for k in range(3)])
                 if best is None or perp<best[0]:best=(perp,along)
             if best is None or best[0]>1:continue
-            need(math.dist(origin,loc)<=0.02,'linked damage origin differs from shot');used.add(di)
+            if math.dist(origin,loc)>0.02:odd['hit_with_another_origin']+=1;continue
+            used.add(di)
             imp.append({'point_cm':point,'normal':[round(v,6) for v in normal],'victim_guid':v,'victim_player':idx.get(v,-1),'victim_class':(spawned.get(v) or {}).get('cls'),'bone':p.get('DamagedBone'),'regional':(p.get('RegionalDamage') or '').replace('regional_damage__',''),'damage':p.get('DamageDealt'),'killed':bool(p.get('DamageKilledTarget')),'wall_penetration':bool(p.get('IsWallPenetration')),'along_ray_cm':round(best[1],3),'perp_to_ray_cm':round(best[0],4)})
-        gun.append({'t_ms':t,'effect_id':s['effect_id'],'shooter':idx[g],'shooter_guid':slot[g],'shooter_player_state':fps,'weapon_guid':e.get('net_guid'),'weapon':e.get('name'),'weapon_class':e.get('class_path'),'fire_mode':s.get('fire_mode'),'ammo_after':s.get('ammo_remaining'),'num_projectiles':s.get('num_projectiles'),'burst_index':s.get('burst_shot_number'),'tracer_option':s.get('tracer_option'),'origin_cm':loc,'aim_rot_deg':{'pitch':s['rotation']['pitch'],'yaw':s['rotation']['yaw']},'bullet_dirs':dirs,'impacts':imp})
+        gun.append({'t_ms':t,'effect_id':s['effect_id'],'effect_class':shot_class.get((pk,s['effect_id'])),'shooter':idx[g],'shooter_guid':slot[g],'shooter_player_state':fps,'weapon_guid':e.get('net_guid'),'weapon':e.get('name'),'weapon_class':e.get('class_path'),'fire_mode':s.get('fire_mode'),'ammo_after':s.get('ammo_remaining'),'num_projectiles':s.get('num_projectiles'),'burst_index':s.get('burst_shot_number'),'tracer_option':s.get('tracer_option'),'origin_cm':loc,'aim_rot_deg':{'pitch':s['rotation']['pitch'],'yaw':s['rotation']['yaw']},'bullet_dirs':dirs,'impacts':imp})
         if g in generations:gun[-1]['native_shooter_guid']=g
     for i,(t,v,p,kind) in enumerate(damage):
         if kind=='point' and i not in used:unmatched_point.append({'time_ms':t,'victim_guid':v,'damager_player_state':p.get('DamagerPlayerState'),'killed':bool(p.get('DamageKilledTarget'))})
@@ -790,10 +807,14 @@ def main():
             if owner in idx:events.append({'time_ms':t,'kind':kind,'player':idx[owner],'other_player':-1,'label':text+short(owner)})
             else:unowned+=1
         elif fn=='BombPlantedRPC':
-            who=p['BombPlanter'];owner=who if who in idx else instig.get(who);need(owner in idx,'planter missing direct instigator identity');events.append({'time_ms':t,'kind':'SpikePlant','player':idx[owner],'other_player':-1,'label':'Spike planted by '+short(owner)});plants.append({'time_ms':t,'planter_guid':who,'player':idx[owner],'location_cm':[p['PlantLocation'][k] for k in 'xyz'],'plant_site':p.get('PlantSite') or 0,'plant_site_source':'recorded' if p.get('PlantSite') is not None else 'default omitted'})
+            who=p['BombPlanter'];owner=who if who in idx else instig.get(who);
+            if owner not in idx:odd['plant_without_known_player']+=1;continue
+            events.append({'time_ms':t,'kind':'SpikePlant','player':idx[owner],'other_player':-1,'label':'Spike planted by '+short(owner)});plants.append({'time_ms':t,'planter_guid':who,'player':idx[owner],'location_cm':[p['PlantLocation'][k] for k in 'xyz'],'plant_site':p.get('PlantSite') or 0,'plant_site_source':'recorded' if p.get('PlantSite') is not None else 'default omitted'})
         else:
-            who=p['DefusingCharacter'];owner=who if who in idx else instig.get(who);need(owner in idx,'defuser missing direct instigator identity');events.append({'time_ms':t,'kind':'SpikeDefuse','player':idx[owner],'other_player':-1,'label':'Spike defused by '+short(owner)});defuses.append({'time_ms':t,'defuser_guid':who,'player':idx[owner]})
-    need(len(plants)==sum(e['group']=='spikePlanted' for e in env) and len(defuses)==sum(e['group']=='spikeDefused' for e in env),'bomb RPC/envelope count mismatch')
+            who=p['DefusingCharacter'];owner=who if who in idx else instig.get(who);
+            if owner not in idx:odd['defuse_without_known_player']+=1;continue
+            events.append({'time_ms':t,'kind':'SpikeDefuse','player':idx[owner],'other_player':-1,'label':'Spike defused by '+short(owner)});defuses.append({'time_ms':t,'defuser_guid':who,'player':idx[owner]})
+    odd['plants_differ_from_event_list']+=abs(len(plants)-sum(e['group']=='spikePlanted' for e in env));odd['defuses_differ_from_event_list']+=abs(len(defuses)-sum(e['group']=='spikeDefused' for e in env))
     for t in [e['time_ms'] for e in env if e['group']=='spikeExploded']:
         laid=[x for x in plants if x['time_ms']<=t and round_of(x['time_ms']) is round_of(t)]
         events.append({'time_ms':t,'kind':'SpikeExplode','player':laid[-1]['player'] if laid else -1,'other_player':-1,'label':'Spike exploded'+(', planted by '+short(chars[laid[-1]['player']]) if laid else ''),'source':'vrf spikeExploded'})
@@ -836,10 +857,13 @@ def main():
         gdoc['fields']['native_shooter_guid']='Recorded primary actor within the firing PlayerState generation. The shooter GUID still names the stable track slot.'
     doc.update(phase_controller_actor_guid=phase_controller_actor_guid,phase_controller_basis='Unique decoded actor with complete prior phase3/4/5 rounds and optional final source-EOF prefix; phase3 agrees with every consecutive envelope roundStarted within 0..50 ms.')
     if left_out:doc['players_left_out']=left_out
+    if unmatched_deaths:doc['deaths_without_kill']=unmatched_deaths
+    calls_left_out=len(kill_rpc)-sum(x['rpc_payload'] is not None for x in relations)
+    if calls_left_out:doc['kill_calls_left_out']=calls_left_out
     if unowned:doc['spike_events_without_player']=unowned
     write(out/'match-data.json',doc);write(out/'gunfire.json',gdoc);outputs={n:{'sha256':sha(out/n),'bytes':(out/n).stat().st_size} for n in ('match-data.json','player-tracks.bin','gunfire.json')}
     inputs.update(manifest={'path':str(export/'manifest.json'),'sha256':sha(export/'manifest.json'),'bytes':(export/'manifest.json').stat().st_size},replay={'path':str(pathlib.Path(a.vrf).resolve()),'sha256':replay_sha,'bytes':pathlib.Path(a.vrf).stat().st_size})
-    report={'schema':'mvm-source-match-manifest-1','builder':'tools/replaykit/build_stream_match.py','builder_sha256':sha(__file__),'parser_version':man['parser_version'],'parser_schema_version':man['schema_version'],'inputs':inputs,'outputs':outputs,'counts':counts,'unread_optional_fields':sorted('%s %s'%x for x in unread),'checks':['Source replay SHA256 equals export manifest','%d source-joined PlayerStates with corroborated primary pawn possession'%len(players),'Phase3 sequence agrees with envelope roundStarted','Every kill has matching fatal damage credit and envelope pawn pair/time','Movement samples retain exact position hundredths and raw16bit angles without downsampling','Cut flags preserve gaps, tick regressions, round starts, teleports and primary pawn replacement','No recording owner,cosmetics,bone pose or first-person weapon inferred','Teams %s; %d of %d rounds have a winner'%(teams['evidence']['status'],sum(r['winner'] is not None for r in rounds),len(rounds))],'movement_cuts':dict(cuts),'teleports':teleports,'unmatched_point_damage':unmatched_point,'shots_without_effect_context':unlinked_shot_context,'elapsed_seconds':round(time.monotonic()-start,3),'peak_working_set_bytes':budget.peak,'limitations':['No native rendering/runtime parity test performed',*(['No decoded recording owner'] if teams['evidence']['status']!='unavailable' else ['Teams unknown: '+teams['evidence']['reason'],'No decoded recording owner']),'No measured eye height/FOV or first-person weapon clip','Unmatched point damage is retained as evidence only; no fabricated shot linkage','Alive/camera coverage are explicit derived intervals, not a decoded alive-state channel']}
+    report={'schema':'mvm-source-match-manifest-1','builder':'tools/replaykit/build_stream_match.py','builder_sha256':sha(__file__),'parser_version':man['parser_version'],'parser_schema_version':man['schema_version'],'inputs':inputs,'outputs':outputs,'counts':counts,'left_out':dict(sorted((+odd).items())),'unread_optional_fields':sorted('%s %s'%x for x in unread),'checks':['Source replay SHA256 equals export manifest','%d source-joined PlayerStates with corroborated primary pawn possession'%len(players),'Phase3 sequence agrees with envelope roundStarted','Every kill has matching fatal damage credit and envelope pawn pair/time','Movement samples retain exact position hundredths and raw16bit angles without downsampling','Cut flags preserve gaps, tick regressions, round starts, teleports and primary pawn replacement','No recording owner,cosmetics,bone pose or first-person weapon inferred','Teams %s; %d of %d rounds have a winner'%(teams['evidence']['status'],sum(r['winner'] is not None for r in rounds),len(rounds))],'movement_cuts':dict(cuts),'teleports':teleports,'unmatched_point_damage':unmatched_point,'shots_without_effect_context':unlinked_shot_context,'elapsed_seconds':round(time.monotonic()-start,3),'peak_working_set_bytes':budget.peak,'limitations':['No native rendering/runtime parity test performed',*(['No decoded recording owner'] if teams['evidence']['status']!='unavailable' else ['Teams unknown: '+teams['evidence']['reason'],'No decoded recording owner']),'No measured eye height/FOV or first-person weapon clip','Unmatched point damage is retained as evidence only; no fabricated shot linkage','Alive/camera coverage are explicit derived intervals, not a decoded alive-state channel']}
     write(out/'manifest.json',report);print(json.dumps({'out':str(out),'counts':counts,'outputs':outputs,'movement_cuts':dict(cuts),'unmatched_point_damage':len(unmatched_point),'seconds':report['elapsed_seconds'],'peak_working_set_bytes':budget.peak},indent=1))
 
 if __name__=='__main__':main()

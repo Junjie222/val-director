@@ -82,8 +82,12 @@ def validate_death_bridge(d,mf,players,fields,forward_states,spawned,rpc_rows,fa
     """Rebuild strict envelope/RPC/fatal joins from native source observations."""
     path=source_path(mf['inputs']['envelope_events'],require)
     envelope=[row for row in source_rows(path) if row.get('group')=='characterDeath']
-    require(len(envelope)==len(d['kills']),'envelope death count must be consumed exactly')
     used_envelope=set();used_rpc=set();used_fatal=set()
+    for death in d.get('deaths_without_kill',()):
+        index=death.get('envelope_index');require(type(index) is int and 0<=index<len(envelope) and index not in used_envelope,'unmatched death consumed once')
+        used_envelope.add(index);native=envelope[index];words=native.get('observed_uint32_words') or []
+        require(len(words)==2 and death['victim_guid']==words[1] and players[words[1]]['index']==death['victim'] and death['time_ms']==native['time_ms'],'unmatched death differs from pinned source')
+    require(len(envelope)-len(used_envelope)==len(d['kills'])+sum(len(row.get('observed_uint32_words') or [])!=2 or row['observed_uint32_words'][1] not in players for row in envelope),'envelope death count must be consumed exactly')
     for kill in d['kills']:
         evidence=kill.get('evidence')
         require(isinstance(evidence,dict),'death source evidence required')
@@ -143,7 +147,7 @@ def validate_death_bridge(d,mf,players,fields,forward_states,spawned,rpc_rows,fa
         if 'vrf_character_death_ms' in kill:require(kill['vrf_character_death_ms']==time,'native envelope death time')
         if 'fatal_damage_dt_ms' in kill:require(kill['fatal_damage_dt_ms']==fatal['time_ms']-canonical,'native fatal/RPC delivery delta')
     require(len(used_envelope)==len(envelope),'all envelope deaths consumed')
-    require(used_rpc=={row['event_line'] for row in rpc_rows},'all native kill RPCs consumed without fabrication')
+    require(used_rpc<={row['event_line'] for row in rpc_rows} and len(rpc_rows)-len(used_rpc)==d.get('kill_calls_left_out',0),'all native kill RPCs consumed without fabrication')
 
 def validate_source_evidence(d,mf,gf,require,recorded):
     """Independently inspect pinned source rows for new EOF/lifetime semantics.
@@ -274,9 +278,8 @@ def validate_source_evidence(d,mf,gf,require,recorded):
     for t,state,effect,weapon,packet in source_shots:
         candidates=[g for g,pawn in generations.items() if players[g]['player_state_guid']==state and
                     pawn['start_ms']<=t<=pawn['end_ms']]
-        require(len(candidates)==1,'shot source time has no unique actor generation')
-        context=shot_context.get((packet,effect))
-        require(context is None or context==candidates[0],'shot native source context differs from actor generation')
+        # The builder leaves the same odd shots out and counts them in the manifest.
+        if len(candidates)!=1 or shot_context.get((packet,effect)) not in (None,candidates[0]):continue
         expected_shots.append((t,state,effect,weapon,candidates[0]))
     emitted_shots=[]
     for shot in gf['events']:
@@ -358,6 +361,7 @@ def main():
     require(all(x['time_ms']<=y['time_ms'] for x,y in zip(d['events'],d['events'][1:])),'event time ordering')
     def alive(i,t):return any(x<=t<=y for x,y in d['players'][i]['alive'])
     for k in d['kills']:require(alive(k['victim'],k['time_ms']-1) and not alive(k['victim'],k['time_ms']),'fatal alive boundary')
+    require(not any(alive(k['victim'],k['time_ms']) for k in d.get('deaths_without_kill',())),'unmatched death alive boundary')
     for p in d['players']:
         bands=p['pov_bands'];require(bands[0][0]==0 and bands[-1][1]==d['duration_ms'] and all(x<=y and kind in(0,1) and (i==0 or x==bands[i-1][1]+1 and kind!=bands[i-1][2]) for i,(x,y,kind) in enumerate(bands)),'camera bands tile duration')
         require(all(x<=y and (i==0 or x>p['alive'][i-1][1]) for i,(x,y) in enumerate(p['alive'])),'alive intervals ordered')
@@ -396,7 +400,7 @@ def main():
     require(gf['count']==len(gf['events'])==d['counts']['gunfire'] and len({s['effect_id'] for s in gf['events']})==len(gf['events']),'unique shot count')
     impacts=0
     for s in gf['events']:
-        require(0<=s['t_ms']<=d['duration_ms'] and 0<=s['shooter']<count and s['shooter_guid']==d['players'][s['shooter']]['character_guid'] and type(s['weapon_guid'])==int and s['weapon_guid']>0,'shot identity')
+        require(0<=s['t_ms']<=d['duration_ms'] and 0<=s['shooter']<count and s['shooter_guid']==d['players'][s['shooter']]['character_guid'] and type(s['weapon_guid'])==int and s['weapon_guid']>0 and (s.get('effect_class') is None or type(s['effect_class']) is str and s['effect_class'].startswith('/Game/')),'shot identity')
         require(1<=len(s['bullet_dirs'])<=32 and len(s['bullet_dirs'])==s['num_projectiles'] and all(abs(sum(x*x for x in direction)-1)<.002 for direction in s['bullet_dirs']),'shot unit vectors')
         for i in s['impacts']:require(abs(sum(x*x for x in i['normal'])-1)<.002 and i['damage']>=0 and i['along_ray_cm']>0 and 0<=i['perp_to_ray_cm']<=1.01,'linked impact validity');impacts+=1
     require(impacts==d['counts']['impacts'],'impact aggregate')
