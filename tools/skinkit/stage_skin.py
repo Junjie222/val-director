@@ -87,6 +87,29 @@ class Store:
             if rows: return [kit.load(path) for path in rows]
         return []
 
+    def base(self, name):
+        """The material a material takes what it does not set itself from: a package when that is another instance, '' when it is a master, None when its record is not here."""
+        path = self.file(name, '.properties.json', 'materials')
+        if path is None: return None
+        parent = (kit.load(path).get('Properties') or {}).get('Parent') or {}
+        return kit.package(parent) or '' if str(parent.get('ObjectName')).startswith('MaterialInstance') else ''
+
+    def bases(self, name):
+        """Those materials from the nearest to the farthest."""
+        rows, seen = [], {name.lower()}
+        while (name := self.base(name)) and name.lower() not in seen: seen.add(name.lower()); rows.append(name)
+        return rows
+
+    def slots(self, mesh):
+        """(default material of each slot, slot of each drawn section with its triangle count) from the mesh's own record."""
+        row = next((row for row in self.objects(mesh) if row.get('Type') in ('SkeletalMesh', 'StaticMesh')), None)
+        if row is None: raise ValueError(f'{leaf(mesh)} has no mesh record')
+        static = row['Type'] == 'StaticMesh'
+        materials = [entry.get('MaterialInterface') for entry in (row.get('Properties') or {}).get('StaticMaterials') or []] if static else [entry.get('Material') for entry in row.get('SkeletalMaterials') or []]
+        lods = (row.get('RenderData') or {}).get('LODs') if static else row.get('LODModels')
+        sections = [(section['MaterialIndex'], section['NumTriangles']) for section in (lods or [{}])[0].get('Sections') or [] if section.get('NumTriangles') and not section.get('bDisabled')]
+        return [kit.package(entry) for entry in materials], sections
+
     def packer(self, skeleton):
         prefix = clip_prefix(skeleton)
         if prefix not in self.packers: self.packers[prefix] = Packer([root for root in self.clip_roots if root.name.startswith(prefix)])
@@ -149,29 +172,28 @@ class Skin:
         if row not in self.left_out: self.left_out.append(row)
 
     # ---- meshes and materials ------------------------------------------------------------------------------------------------
-    def slots(self, mesh):
-        """(default material of each slot, slot of each drawn section with its triangle count) from the mesh's own record."""
-        row = next((row for row in self.store.objects(mesh) if row.get('Type') in ('SkeletalMesh', 'StaticMesh')), None)
-        if row is None: raise ValueError(f'{leaf(mesh)} has no mesh record')
-        static = row['Type'] == 'StaticMesh'
-        materials = [entry.get('MaterialInterface') for entry in (row.get('Properties') or {}).get('StaticMaterials') or []] if static else [entry.get('Material') for entry in row.get('SkeletalMaterials') or []]
-        lods = (row.get('RenderData') or {}).get('LODs') if static else row.get('LODModels')
-        sections = [(section['MaterialIndex'], section['NumTriangles']) for section in (lods or [{}])[0].get('Sections') or [] if section.get('NumTriangles') and not section.get('bDisabled')]
-        return [kit.package(entry) for entry in materials], sections
+    def definition(self, source, path):
+        """A material's own settings on top of those of the instances it is made from, as the game reads them. The export only writes the material's own."""
+        rows = [kit.load(path)]
+        for name in self.store.bases(source):
+            base = self.store.file(name, '.json')
+            if base is None: self.left(f'the base {leaf(name)} of material {leaf(source)}', self.store.why(name)); continue
+            rows.append(kit.load(base))
+        return merged(rows)
 
     def material(self, source, name, slot, double):
         """The app's record of one material: the game's parameters and every texture it names. None (and a line in left_out) when it was not exported."""
         path = self.store.file(source, '.json')
         if path is None: self.left(f'material {leaf(source)}', self.store.why(source)); return None
         if source.lower() not in self.definitions:
-            definition = kit.load(path); textures = {}
+            definition, own = self.definition(source, path); textures = {}
             for role, reference in (definition.get('Textures') or {}).items():
                 picture = self.store.file(kit.package(reference), '.png') if kit.package(reference) else None
                 if picture is None: continue
                 textures[role] = self.folder.put(picture, 'png')
                 if role.startswith('MRS') and 'MRS' not in textures: textures['MRS'] = textures[role]
             if not textures and definition.get('Textures'): self.left(f'textures of {leaf(source)}', 'the export did not write them')
-            record = {'source_material': '/Game/' + source, 'material_definition': self.folder.put(path, 'json'), 'native_parameters': definition.get('Parameters') or {}, 'textures': textures}
+            record = {'source_material': '/Game/' + source, 'material_definition': self.folder.put(path if own else (json.dumps(definition, indent=1, ensure_ascii=False) + '\n').encode('utf-8'), 'json'), 'native_parameters': definition.get('Parameters') or {}, 'textures': textures}
             for field, roles in (('base_color', BASES), ('normal', ('Normal', 'PM_Normals')), ('specular_masks', ('MRS', 'PM_SpecularMasks')), ('emissive_mask', ('AEM', 'PM_Emissive'))):
                 if role := next((role for role in roles if role in textures), None): record[field] = textures[role]
             self.definitions[source.lower()] = record
@@ -182,7 +204,7 @@ class Skin:
         """One exported mesh as a manifest rig: a glTF with one material name per slot, and the material that is shown in each."""
         source = self.store.file(mesh, '.glb')
         if source is None: raise ValueError(f'{what} ({leaf(mesh)}): {self.store.why(mesh)}')
-        document, rest = glb_parts(source); defaults, sections = self.slots(mesh); own = document.get('materials') or []
+        document, rest = glb_parts(source); defaults, sections = self.store.slots(mesh); own = document.get('materials') or []
         primitives = [primitive for entry in document.get('meshes') or [] for primitive in entry['primitives']]; accessors = document.get('accessors') or []
         slots = drawn(sections, [accessors[primitive['indices']]['count'] for primitive in primitives])
         if slots is None: raise ValueError(f'{what} ({leaf(mesh)}): its parts do not match its material slots')
@@ -249,7 +271,7 @@ class Skin:
         """One lit part of the lens: its mesh with the material's two textures and the emitter's colour in one picture."""
         definition = self.store.file(frame['material'], '.json')
         if definition is None: raise ValueError(f'{leaf(frame["material"])}: {self.store.why(frame["material"])}')
-        definition = kit.load(definition); parameters = definition.get('Parameters') or {}; textures, scalars, colours = definition.get('Textures') or {}, parameters.get('Scalars') or {}, parameters.get('Colors') or {}; path = self.store.file(frame['mesh'], '.glb')
+        definition, _ = self.definition(frame['material'], definition); parameters = definition.get('Parameters') or {}; textures, scalars, colours = definition.get('Textures') or {}, parameters.get('Scalars') or {}, parameters.get('Colors') or {}; path = self.store.file(frame['mesh'], '.glb')
         def read(role):
             picture = self.store.file(kit.package(textures[role]), '.png') if role in textures else None
             if picture is None: raise ValueError('its lens was not exported')
@@ -359,6 +381,20 @@ class Skin:
         if not parts: raise ValueError(next((row['reason'] for row in self.left_out if row['part'] == 'buddy'), 'it has no model'))
         self.folder.write('cosmetic-manifest.json', {'schema': 'mvm-buddy-1', 'key': self.plan['key'], 'parts': parts})
         return self.finish(version, {'kind': 'buddy', 'source': self.plan['source'], 'name': self.plan.get('name') or readable(self.plan['source']['charm'])})
+
+
+def merged(rows):
+    """(settings, True when they are only the material's own) of a material and the instances it is made from, nearest first."""
+    own = rows[0]
+    if len(rows) == 1: return own, True
+    textures, parameters = {}, dict(own.get('Parameters') or {})
+    for row in reversed(rows):
+        theirs = row.get('Textures') or {}; names = {leaf(kit.package(value)) for value in theirs.values()}
+        # A picture is listed by what the material uses it for and once more by its own name, which would stay behind when another picture takes its place.
+        textures.update((role, value) for role, value in theirs.items() if role not in names)
+    for field in ('Colors', 'Scalars', 'Switches'):
+        parameters[field] = {name: value for row in reversed(rows) for name, value in ((row.get('Parameters') or {}).get(field) or {}).items()}
+    return dict(own, Textures=textures, Parameters=parameters), False
 
 
 def placed(part): return {**{key: part[key] for key in ('socket', 'component', 'translation_ue_cm', 'rotation_ue_quat', 'scale')}, 'mount': 'component'}

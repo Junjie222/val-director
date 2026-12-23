@@ -36,7 +36,7 @@ def glb(names, counts):
 class Game:
     """A made-up installation: packages with their objects, meshes, materials and animations; `native` stands in for both exporters."""
     def __init__(self):
-        self.objects, self.meshes, self.materials, self.clips, self.jobs, self.dies_on = {}, {}, {}, {}, [], set()
+        self.objects, self.meshes, self.materials, self.bases, self.clips, self.jobs, self.dies_on = {}, {}, {}, {}, {}, [], set()
 
     def mesh(self, name, slots, sections=((0, 1),), static=False, skeleton=None):
         rows = bodies(*sections)
@@ -63,8 +63,9 @@ class Game:
         results = []
         for item in document['items']:
             name = item['path'][len(C):-len('.uasset')]; error = None if name in self.objects else 'No game file is named so.'
-            results.append({'Path': item['path'], 'Error': error})
+            results.append({'Kind': item['kind'], 'Path': item['path'], 'Error': error})
             if error: continue
+            if name in self.materials: base = self.bases.get(name); write(folder / f'materials/{C}{name}.properties.json', {'Properties': {'Parent': {'ObjectName': "MaterialInstanceConstant'x'", 'ObjectPath': f'/Game/{base}.0'} if base else {'ObjectName': "Material'x'", 'ObjectPath': '/Game/Master.0'}}})
             for index, row in enumerate(self.objects[name]): write(folder / f'metadata/{C}{name}--{index:04}--{row["Name"]}.json', row)
             if item['kind'] != 'export': continue
             shown = [name]
@@ -254,6 +255,17 @@ class RunTests(unittest.TestCase):
         self.assertIn('MRS', entry['materials'][0]['textures']); self.assertIn('base_color', entry['materials'][0])
         self.assertEqual([(row['component'], row['socket']) for row in entry['attachments']], [('Magazine_1P_GEN_VARIABLE', 'Magazine_Main'), ('Silencer', 'Barrel'), ('Effect', 'None')]); self.assertEqual([entry['attachments'][1][key] for key in ('mount', 'translation_ue_cm', 'rotation_ue_quat', 'scale')], ['component', [0, 0, 0], [0, 0, 0, 1], [1.5] * 3])  # the app reads a size only beside a rotation
         self.assertEqual([row['component'] for row in entry['third_person']['attachments']], ['Magazine_1P_GEN_VARIABLE', 'Silencer']); self.assertEqual(entry['third_person']['materials'][0]['name'], 'GoldBlue')
+
+    def test_a_material_takes_the_rest_from_what_it_is_made_from(self):
+        name = lambda text: f'{SKINS}/Materials/{text}'; red, blue = {'R': 1, 'G': 0, 'B': 0, 'A': 1}, {'R': 0, 'G': 0, 'B': 1, 'A': 1}; game = self.game; document = layer(2)
+        game.material(name('Root'), ('Albedo', 'Normal', 'AEM'), {'Emissive Color': red, 'Tint': red}); game.material(name('Middle'), ('Albedo',), {'Tint': blue}); game.material(name('Trim'), ('MRS',), {'Shade': blue}); game.bases = {name('Trim'): name('Middle'), name('Middle'): name('Root')}
+        for path in (name('Middle'), name('Root'), name('Trim')): game.materials[path]['Textures'].update({skinkit.leaf(path) + '_' + role: value for role, value in game.materials[path]['Textures'].items()})  # the exporter lists each picture by its own name too
+        self.prepare(document); skin = self.folder_of(document['asset_tuples'][0]); entry, = json.loads((skin / 'cosmetic-manifest.json').read_text(encoding='utf-8'))['variants']; trim = next(row for row in entry['materials'] if row['name'] == 'Trim')
+        made = json.loads((skin / trim['material_definition']['file']).read_text(encoding='utf-8')); self.assertEqual({role: skinkit.leaf(path).split('.')[0] for role, path in made['Textures'].items()}, {'Albedo': 'Middle_Albedo', 'Normal': 'Root_Normal', 'AEM': 'Root_AEM', 'MRS': 'Trim_MRS'})
+        self.assertEqual(trim['native_parameters']['Colors'], {'Emissive Color': red, 'Tint': blue, 'Shade': blue}); self.assertEqual(set(trim['textures']), {'Albedo', 'Normal', 'AEM', 'MRS'}); self.assertIn('emissive_mask', trim)
+        self.assertEqual(json.loads((skin / next(row for row in entry['materials'] if row['name'] == 'Body')['material_definition']['file']).read_text(encoding='utf-8')), game.materials[name('Body')])
+        jobs = len(game.jobs); self.prepare(document, version='release-2'); self.assertEqual(len(game.jobs), jobs)  # all of it is there already
+        del game.objects[name('Root')]; self.root /= 'again'; self.root.mkdir(); report = self.prepare(document); self.assertEqual({part['part'] for row in report['made'] for part in row['left_out']}, {'the base Root of material Trim'})
 
     def test_clips_and_cuts(self):
         document = layer(2); self.prepare(document); skin = self.folder_of(document['asset_tuples'][0]); clips = json.loads((skin / 'skin-clips.json').read_text(encoding='utf-8')); rows = {(row['target'], row['name']): row for row in clips['clips']}
