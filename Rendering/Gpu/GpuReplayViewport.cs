@@ -106,6 +106,7 @@ sealed partial class GpuReplayViewport : Grid
  public int WorldModels=>renderer.WorldModels;
  internal int NormalMappedWorldModels=>renderer.NormalMappedWorldModels;
  internal int LastNormalMappedModelsDrawn=>renderer.LastNormalMappedModelsDrawn;
+ internal int SurfaceMaskUnit=>renderer.SurfaceMaskUnit;
  internal string GpuName=>renderer.Vendor+" / "+renderer.Renderer;
  internal IReadOnlyList<(SceneObjectPose Pose,ScreenRuntime.State State)> ScreenStatesForChecks=>renderer.ScreenStatesForChecks;internal IReadOnlyList<(SceneObjectPose Pose,ScreenRuntime.State State)> LiveScreenStatesForChecks=>renderer.LiveScreenStatesForChecks;internal int ScreenUploadsForChecks=>renderer.ScreenUploads;
  // Multisample anti-aliasing for preview and export (MVM_GPU_MSAA=0|1 disables, default 4).
