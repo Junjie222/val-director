@@ -1,6 +1,7 @@
 using Replay.Models.Descriptors;
 using Replay.Models.Net;
 using Replay.Unreal.Parsing;
+using Replay.Valorant.Descriptors;
 
 namespace Replay.Valorant.Inventory;
 
@@ -39,12 +40,14 @@ public sealed class GunActorDescriptor(string path) : ExportGroupDescriptor<GunA
     public override string Path => path;
     public override ExportCategory Categories => ExportCategory.Inventory;
     public override ExportGroupKind Kind => ExportGroupKind.Actor;
+    public override bool Optional => true;
     public override object CreatePayloadInstance() => new GunActorDescriptor(path);
 
     public NetObjectReference? Owner { get; set; }
     public NetObjectReference? OwningPrimaryDataAsset { get; set; }
     public NetObjectReference? SkinDataAsset { get; set; }
     public NetObjectReference? SkinLevelDataAsset { get; set; }
+    public ReplicatedObjectReference?[]? AttachmentDataAssets { get; set; }
     public NetObjectReference? ChromaDataAsset { get; set; }
     public NetObjectReference? CharmDataAsset { get; set; }
     public NetObjectReference? CharmLevelDataAsset { get; set; }
@@ -56,6 +59,7 @@ public sealed class GunActorDescriptor(string path) : ExportGroupDescriptor<GunA
         AddProperty(x => x.OwningPrimaryDataAsset).ObjectNetGuid();
         AddProperty(x => x.SkinDataAsset).ObjectNetGuid();
         AddProperty(x => x.SkinLevelDataAsset).ObjectNetGuid();
+        AddProperty(x => x.AttachmentDataAssets).Decode(new ObjectReferenceArrayDecoder());
         AddProperty(x => x.ChromaDataAsset).ObjectNetGuid();
         AddProperty(x => x.CharmDataAsset).ObjectNetGuid();
         AddProperty(x => x.CharmLevelDataAsset).ObjectNetGuid();

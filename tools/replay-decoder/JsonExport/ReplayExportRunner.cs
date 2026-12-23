@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using Microsoft.Extensions.Logging;
 using Replay.Encoding.Archives;
 using Replay.Valorant;
+using Replay.Valorant.Descriptors;
 using Replay.Valorant.Events;
 
 namespace CliReader.JsonExport;
@@ -39,7 +40,7 @@ internal sealed class ReplayExportRunner
             result = new ValorantReplayReader(
                 _loggerFactory,
                 events,
-                options.ParseProfile, SwiftplayCharacterStateDescriptor.CreateCatalog()).Read(archive);
+                options.ParseProfile, ValorantDescriptors.CreateCatalog()).Read(archive);
             events.Complete();
         }
         finally

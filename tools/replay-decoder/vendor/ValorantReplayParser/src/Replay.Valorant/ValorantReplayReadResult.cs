@@ -27,4 +27,8 @@ public sealed record ValorantReplayReadResult(
     IReadOnlyList<ReplayDiagnostic> Diagnostics,
     long TotalDiagnosticCount,
     long SuppressedDiagnosticCount,
-    IReadOnlyList<ReplayExportGroupSummary> ExportGroups);
+    IReadOnlyList<ReplayExportGroupSummary> ExportGroups)
+{
+    /// <summary>Optional fields and functions left out because a value could not be read; consumers must not trust their earlier rows.</summary>
+    public IReadOnlyList<DroppedReplayField> DroppedFields { get; init; } = [];
+}

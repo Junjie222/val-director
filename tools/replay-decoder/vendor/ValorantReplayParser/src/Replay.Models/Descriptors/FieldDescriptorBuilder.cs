@@ -42,6 +42,15 @@ public sealed class FieldDescriptorBuilder
 
     private string? DecodedMarker { get; set; }
 
+    private bool? Optional { get; set; }
+
+    /// <summary>Keeps this field mandatory in an optional group; see <see cref="FieldDescriptor.Optional"/>.</summary>
+    public FieldDescriptorBuilder Required()
+    {
+        Optional = false;
+        return this;
+    }
+
     /// <summary>Binds the field by a resolver over the replay export table; see <see cref="FieldDescriptor.HandleResolver"/>.</summary>
     public FieldDescriptorBuilder ResolveHandle(Func<NetFieldExportGroup, uint?> resolver)
     {
@@ -99,5 +108,6 @@ public sealed class FieldDescriptorBuilder
         Assigner = Assigner,
         BindingStateResolver = BindingStateResolver,
         DecodedMarker = DecodedMarker,
+        Optional = Optional,
     };
 }

@@ -11,6 +11,7 @@ public sealed class BombGameStateDescriptor : ExportGroupDescriptor<BombGameStat
     public override string Path => "/Game/GameModes/Bomb/BombGameState.BombGameState_C";
     public override ExportCategory Categories => ExportCategory.GameState | ExportCategory.Economy;
     public override ExportGroupKind Kind => ExportGroupKind.Actor;
+    public override bool Optional => true;
 
     public double ReplicatedWorldTimeSecondsDouble { get; set; }
     public string? MatchState { get; set; }

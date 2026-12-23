@@ -11,4 +11,5 @@ public sealed class BoundRpcFunction
     public bool CaptureDiagnosticFields { get; init; }
     public BoundExportGroup? FunctionGroup { get; set; }
     public IRpcDecoder? Decoder { get; init; }
+    public bool Optional { get; init; }
 }

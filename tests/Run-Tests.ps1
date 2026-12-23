@@ -22,9 +22,9 @@ function Add-Result([string]$Name,[int]$Code)
 {
  $line=if($Code -eq 0){"pass  $Name"}else{$script:failed++;"FAIL  $Name (exit $Code, see $Name.log)"};$lines.Add($line);Write-Host $line
 }
-function Build([string]$Project,[string]$Label)
+function Build([string]$Project,[string]$Label,[string[]]$Properties=@('-p:BuildProjectReferences=false'))
 {
- $code=Invoke-Tool "build-$Label" 'dotnet' @('build',(Join-Path $repo $Project),'-c','Release','--disable-build-servers','-m:1','-p:UseSharedCompilation=false','-p:BuildProjectReferences=false','--nologo')
+ $code=Invoke-Tool "build-$Label" 'dotnet' (@('build',(Join-Path $repo $Project),'-c','Release','--disable-build-servers','-m:1','-p:UseSharedCompilation=false','--nologo')+$Properties)
  if($code -ne 0){Add-Result "build-$Label" $code;return $false};return $true
 }
 if(!$SkipBuild -and !$SkipApp){if(!(Build 'ValorantDirector.csproj' 'app')){exit 1}}
@@ -56,13 +56,16 @@ $runners=@(
  @{Name='PhotographicWorkflow';Runs=@(,@(,(Out-Path 'photographic-workflow')))},
  @{Name='PreparationStorage';Runs=@(,@($dll,(Out-Path 'preparation-storage'),"$python"))},
  @{Name='ProjectCheckpoints';Runs=@(,@(,(Out-Path 'project-checkpoints')))},
+ # The parser is built from source for this platform, as Build-ReplayDecoder.ps1 does, so its lock files stay as they are.
+ @{Name='ReplayDecoder';Assembly='Replay.Valorant.Tests';Properties=@('-p:RuntimeIdentifier=win-x64','-p:SelfContained=false');Runs=@(,@(,(Out-Path 'replay-decoder')))},
  @{Name='ReleaseReadiness';Runs=@(,@(,(Out-Path 'release-readiness')))})
 New-Item -ItemType Directory (Out-Path 'bone')|Out-Null
 foreach($runner in $runners)
 {
  $name=$runner.Name;if($Only -and $Only -notcontains $name){continue}
- if(!$SkipBuild -and !(Build "tests/$name/$name.csproj" $name)){continue}
- $exe=Get-ChildItem (Join-Path $repo "tests/$name/bin/Release") -Recurse -Filter "$name.dll"|Where-Object{$_.FullName -notmatch '[\\/]ref[\\/]'}|Select-Object -First 1
+ $properties=@{};if($runner.Properties){$properties.Properties=$runner.Properties};$assembly=if($runner.Assembly){$runner.Assembly}else{$name}
+ if(!$SkipBuild -and !(Build "tests/$name/$name.csproj" $name @properties)){continue}
+ $exe=Get-ChildItem (Join-Path $repo "tests/$name/bin/Release") -Recurse -Filter "$assembly.dll"|Where-Object{$_.FullName -notmatch '[\\/]ref[\\/]'}|Select-Object -First 1
  # Runners that start copies of themselves need their own executable, not the shared dotnet host.
  $own=[IO.Path]::ChangeExtension($exe.FullName,'.exe');$file=if(Test-Path $own){$own}else{'dotnet'};$first=if(Test-Path $own){@()}else{@($exe.FullName)}
  $index=0;foreach($run in $runner.Runs){$label=if($name -eq 'Checks'){$run[1]}else{$name};$index++;Add-Result $label (Invoke-Tool $label $file ($first+$run))}
