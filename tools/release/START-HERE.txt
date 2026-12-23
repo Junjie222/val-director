@@ -1,0 +1,60 @@
+VALORANT DIRECTOR {version} (pre-alpha)
+
+Turns your own VALORANT replays into cinematic clips. It works on files on
+your PC. It does not start the game or connect to it, and it holds no game files.
+
+
+START
+
+1. Unzip the whole folder first, for example to C:\Valorant Director.
+   Do not start it from inside the zip, and keep it out of OneDrive.
+2. Open Valorant-Director.exe.
+3. The app is not signed. Windows may say "Windows protected your PC".
+   Choose "More info", then "Run anyway". If there is no such button, right-click
+   the zip, choose Properties, tick Unblock, and unzip it again.
+
+Nothing has to be installed. The zip carries its own .NET runtime and Python.
+
+
+WHAT YOU NEED
+
+- Windows 10 or 11, 64-bit.
+- A graphics card with OpenGL 4.6 and a current driver from NVIDIA, AMD or
+  Intel. Home tells you if yours cannot draw replays.
+- VALORANT installed on this PC, to build maps from. Close the game first.
+- 16 GB of memory and 15 GB of free disk space for building a map.
+
+
+FROM A REPLAY TO A CLIP
+
+1. In VALORANT, download a match replay. Director's Home lists it under Demos.
+2. Home > Prepare map: choose the map of that replay. This happens once per map
+   and can take hours. You can stop it; it goes on where it was.
+3. Director prepares the replay by itself. Its card on Home says when it is
+   ready, or what is still missing.
+4. Home > New project: choose the replay.
+5. Move the camera, and press the middle mouse button to add a camera key. Two
+   or more keys make a camera path. F1 lists all keys.
+6. Render: choose a format and a folder.
+
+
+NOT IN THIS VERSION
+
+- "Play yourself" needs Strafe Studio, a separate program that is not included.
+- H.265 and ProRes movies need your own ffmpeg (Setup > Locate ffmpeg).
+  MP4 works without it.
+
+
+IF SOMETHING GOES WRONG
+
+- Home shows what it found. Setup > Copy diagnostics copies the details.
+- Projects are in Documents\VALORANT Movie Maker. Maps and prepared replays are
+  in %LOCALAPPDATA%\VALORANT Movie Maker. Deleting the app folder keeps both.
+
+
+SOURCE AND LICENCE
+
+GNU GPL version 3 or later, see LICENSE. Other parts: THIRD_PARTY_NOTICES.md.
+Source: https://github.com/Junjie222/val-director
+This copy was built from commit {revision}.
+VALORANT belongs to Riot Games, Inc. This project is not affiliated with Riot.
