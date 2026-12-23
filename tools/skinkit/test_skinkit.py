@@ -204,8 +204,11 @@ class PlanTests(unittest.TestCase):
     def test_zoom_sight(self):
         sight = self.plan()['zoom_sight']; self.assertEqual((sight['mesh'], sight['socket'], sight['open']['name'], sight['idle']), (SKINS + '/Models/GN_Sight', 'Reflex', 'Sight_Open', None))
         self.assertEqual([(frame['mesh'], frame['material'], frame['offset_t']) for frame in sight['lens']], [(SKINS + '/Models/LensPlane', SKINS + '/Materials/Lens', [0, 0, 2])])
-        self.game.objects[SKINS + '/FXC_Open'] = [default('FXC_Open')]; root = Path(self.folder.name) / 'again'; self.game.assets({'items': [{'path': f'{C}{name}.uasset', 'kind': 'metadata'} for name in self.game.objects]}, root)
-        self.resolver = skinkit.Resolver(skinkit.Packages([root])); plan = self.plan(); self.assertIsNone(plan['zoom_sight']); self.assertEqual([row['part'] for row in plan['left_out']], ['zoom sight'])
+        def again(name):
+            self.game.objects[SKINS + '/' + name] = [default(name)]; root = Path(self.folder.name) / name; self.game.assets({'items': [{'path': f'{C}{package}.uasset', 'kind': 'metadata'} for package in self.game.objects]}, root)
+            self.resolver = skinkit.Resolver(skinkit.Packages([root])); plan = self.plan(); return plan['zoom_sight'], [row['part'] for row in plan['left_out']]
+        sight, left = again('FXC_Lens'); self.assertEqual((sight['lens'], left), ([], ['lit frame of the zoom sight']))  # a sight without a frame of light is still the skin's own
+        sight, left = again('FXC_Open'); self.assertIsNone(sight); self.assertEqual(left, ['zoom sight'])
 
     def test_states(self):
         states = self.plan()['states']; played = {state: {target: row['name'] for target, row in targets.items()} for state, targets in states.items()}
@@ -256,6 +259,10 @@ class RunTests(unittest.TestCase):
         two = rows['gun_core', 'GN_Reload_Montage']; self.assertAlmostEqual(two['length'], .75)  # half a second, then the same again at double speed
         values = struct.unpack(f'<{two["frames"] * 10}f', (skin / two['file']).read_bytes()); self.assertEqual((values[4], values[-6]), (0.0, 2.0)); self.assertEqual(clips['states']['idle_loop'], {'gun': 'GN_Gold_IdleAdd'})
 
+    def test_parts_keep_their_slots_without_the_empty_triangles(self):
+        self.assertEqual(stage_skin.drawn([(1, 100), (2, 20), (0, 500)], [300, 57, 1497]), [1, 2, 0]); self.assertEqual(stage_skin.drawn([(1, 2), (0, 500)], [1500]), [0])
+        for counts in ([300, 60], [300, 30, 1500], [303, 60, 1500], [1500, 60, 300], [300, 60, 1500, 3]): self.assertIsNone(stage_skin.drawn([(1, 100), (2, 20), (0, 500)], counts))
+
     def test_a_clip_measured_from_its_own_frame(self):
         self.game.clip(SKINS + '/Anims/GN_Gold_IdleAdd', OWN, additive=SKINS + '/Anims/GN_Gold_IdleAdd'); document = layer(2); report = self.prepare(document); self.assertEqual([row['left_out'] for row in report['made']], [[], []])
         clips = json.loads((self.folder_of(document['asset_tuples'][0]) / 'skin-clips.json').read_text(encoding='utf-8')); rows = {(row['target'], row['name']): row for row in clips['clips']}
@@ -267,6 +274,16 @@ class RunTests(unittest.TestCase):
         opening, resting = manifest['clips']; self.assertEqual((opening['byte_offset'], opening['frames'], resting['byte_offset'], resting['frames']), (16, 3, 16 + 3 * 40, 1)); self.assertEqual(struct.unpack_from('<f', data, resting['byte_offset'] + 16)[0], 2.0)  # it stays as its opening leaves it
         self.assertEqual({row['name'] for row in sight['materials']}, {'SightGold', 'Marks'}); marks = next(row for row in sight['materials'] if row['name'] == 'Marks'); self.assertEqual(marks['native_parameters']['Colors']['Emissive Color']['G'], .5)
         self.assertEqual(sight['layers'][0]['offset_t'], [0, 0, 2]); self.assertTrue((skin / sight['layers'][0]['materials'][0]['base_color']['file']).is_file())
+
+    def test_lens_materials_of_other_kinds(self):
+        lens = SKINS + '/Materials/Lens'; green = {'R': 0, 'G': 1, 'B': 0, 'A': 1}; dark = {'R': 0, 'G': 0, 'B': 0, 'A': 1}; shown = lambda pixel: tuple(round(value / 255, 2) for value in pixel)
+        # A shape between two colours by a noise, a shape alone, a plain colour, and a kind the kit does not know: that one only loses its lit frame.
+        for textures, colours, pixel in ((('Alpha', 'Noise'), {'BaseColor': green, 'SecondaryColor': dark}, (0, .9, 0, .78)), (('Frame_TEX',), {}, (1, 1, 1, .78)), ((), {'Emissive_Color': green}, (0, 1, 0, 1)), (('A_TEX', 'B_TEX'), {}, None)):
+            with self.subTest(textures=textures):
+                self.game = made_up_game(); self.game.material(lens, textures, colours); self.root = Path(self.folder.name) / f'lens{len(textures)}{len(colours)}'; document = layer(2); self.prepare(document); skin = self.folder_of(document['asset_tuples'][0])
+                sight, = json.loads((skin / 'sight-manifest.json').read_text(encoding='utf-8'))['sights']; left = [row['part'] for row in json.loads((skin / 'skin.json').read_text(encoding='utf-8'))['left_out']]
+                if pixel is None: self.assertEqual((sight['layers'], left), ([], ['lit frame of the zoom sight']))
+                else: self.assertEqual(left, []); self.assertEqual(shown(stage_sight.read_png((skin / sight['layers'][0]['materials'][0]['base_color']['file']).read_bytes())[2][:4]), pixel)
 
     def test_a_second_run_only_adds_what_is_new(self):
         first = layer(2); self.prepare(first); jobs = len(self.game.jobs); skin = self.folder_of(first['asset_tuples'][0]); before = (skin / 'skin.json').stat().st_mtime_ns

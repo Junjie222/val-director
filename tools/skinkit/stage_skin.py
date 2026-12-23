@@ -29,6 +29,16 @@ BASES = ('Albedo', 'Diffuse', 'BaseColor', 'Base Color', 'PM_Diffuse')
 def clip_prefix(skeleton): return 'clips-' + re.sub(r'[^A-Za-z0-9]', '', leaf(skeleton))[:32] + '-' + hashlib.sha256(skeleton.lower().encode('utf-8')).hexdigest()[:6] + '-'
 
 
+def drawn(sections, counts):
+    """The material slot of each exported part, or None. Parts keep the order of the mesh's sections; the export leaves out triangles without an area, so a part can be a little smaller, and a section of nothing else is not there."""
+    slots, rest = [], iter(sections)
+    for count in counts:
+        slot = next((slot for slot, triangles in rest if 0 < count <= 3 * triangles and count >= 2.7 * triangles), None)
+        if slot is None: return None
+        slots.append(slot)
+    return slots if all(triangles <= 4 or slot in slots for slot, triangles in sections) else None
+
+
 def ready(folder, version):
     """True when a finished skin of this game version and this kit is in the folder, with every file at its size."""
     try: record = json.loads((Path(folder) / 'skin.json').read_text(encoding='utf-8'))
@@ -174,9 +184,10 @@ class Skin:
         if source is None: raise ValueError(f'{what} ({leaf(mesh)}): {self.store.why(mesh)}')
         document, rest = glb_parts(source); defaults, sections = self.slots(mesh); own = document.get('materials') or []
         primitives = [primitive for entry in document.get('meshes') or [] for primitive in entry['primitives']]; accessors = document.get('accessors') or []
-        if [3 * count for _, count in sections] != [accessors[primitive['indices']]['count'] for primitive in primitives]: raise ValueError(f'{what} ({leaf(mesh)}): its parts do not match its material slots')
+        slots = drawn(sections, [accessors[primitive['indices']]['count'] for primitive in primitives])
+        if slots is None: raise ValueError(f'{what} ({leaf(mesh)}): its parts do not match its material slots')
         used, materials, names, records = [], {}, set(), []
-        for (slot, _), primitive in zip(sections, primitives):
+        for slot, primitive in zip(slots, primitives):
             if slot not in materials:
                 shown = overrides[slot] if slot < len(overrides) and overrides[slot] else defaults[slot] if slot < len(defaults) else None
                 name = leaf(shown) if shown else f'empty slot {slot}'
@@ -238,11 +249,22 @@ class Skin:
         """One lit part of the lens: its mesh with the material's two textures and the emitter's colour in one picture."""
         definition = self.store.file(frame['material'], '.json')
         if definition is None: raise ValueError(f'{leaf(frame["material"])}: {self.store.why(frame["material"])}')
-        definition = kit.load(definition); textures, scalars = definition.get('Textures') or {}, (definition.get('Parameters') or {}).get('Scalars') or {}
-        if 'Emissive_Base' not in textures or 'Alpha_Base' not in textures: raise ValueError(f'the lens material {leaf(frame["material"])} is of an unknown kind')
-        gradient, mask = (stage_sight.read_png(picture.read_bytes()) if (picture := self.store.file(kit.package(textures[key]), '.png')) else None for key in ('Emissive_Base', 'Alpha_Base')); path = self.store.file(frame['mesh'], '.glb')
-        if gradient is None or mask is None or path is None: raise ValueError('its lens was not exported')
-        picture = self.folder.put(stage_sight.lens_texture(gradient, mask, scalars.get('Alpha_Base_Power', 1), frame['colour'], frame['alpha']), 'png'); document, rest = glb_parts(path)
+        definition = kit.load(definition); parameters = definition.get('Parameters') or {}; textures, scalars, colours = definition.get('Textures') or {}, parameters.get('Scalars') or {}, parameters.get('Colors') or {}; path = self.store.file(frame['mesh'], '.glb')
+        def read(role):
+            picture = self.store.file(kit.package(textures[role]), '.png') if role in textures else None
+            if picture is None: raise ValueError('its lens was not exported')
+            return stage_sight.read_png(picture.read_bytes())
+        def colour(role): return [colours[role][key] for key in 'RGB']
+        gradient = mask = 1, 1, b'\xff' * 4; power, tint, alpha = 1, frame['colour'], frame['alpha']; only = {str(value).lower(): role for role, value in textures.items()}
+        if path is None: raise ValueError('its lens was not exported')
+        if 'Emissive_Base' in textures and 'Alpha_Base' in textures: gradient, mask, power = read('Emissive_Base'), read('Alpha_Base'), scalars.get('Alpha_Base_Power', 1)
+        elif 'Alpha' in textures and 'BaseColor' in colours:  # a shape in one colour, or between two by a drifting noise: its mean
+            mask, lit, dark = read('Alpha'), colour('BaseColor'), colour('SecondaryColor') if 'SecondaryColor' in colours and 'Noise' in textures else colour('BaseColor'); alpha *= scalars.get('Alpha - Mult', 1)
+            noise = read('Noise')[2][::4] if 'Noise' in textures else b'\xff'; share = sum((value / 255) ** scalars.get('Noise - Power', 1) for value in noise) / len(noise); tint = [tone * (low + (high - low) * share) for tone, low, high in zip(tint, dark, lit)]
+        elif len(only) == 1 and not colours: mask = read(next(iter(only.values())))  # a shape in the emitter's colour
+        elif not textures and 'Emissive_Color' in colours: tint = [tone * value for tone, value in zip(tint, colour('Emissive_Color'))]
+        else: raise ValueError(f'the lens material {leaf(frame["material"])} is of an unknown kind')
+        picture = self.folder.put(stage_sight.lens_texture(gradient, mask, power, tint, alpha), 'png'); document, rest = glb_parts(path)
         for entry in document.get('materials') or []:
             for key in ('normalTexture', 'occlusionTexture', 'emissiveTexture', 'extensions'): entry.pop(key, None)
             for key in ('baseColorTexture', 'metallicRoughnessTexture'): (entry.get('pbrMetallicRoughness') or {}).pop(key, None)
@@ -263,7 +285,11 @@ class Skin:
         for index, record in enumerate(rig['materials']):  # the lit marks have a colour and no texture
             glow = (record['native_parameters'].get('Colors') or {}).get('ColorA')
             if glow and not record['textures']: rig['materials'][index] = stage_sight.unlit(record['name'], record['source_material'].removeprefix('/Game/'), 0, colour=[glow[key] for key in 'RGB'])
-        lens = [self.lens(frame) for frame in entry['lens']]; data = bytes(blob); digest = hashlib.sha256(data).hexdigest(); (self.folder.path / 'sight-animations.bin').write_bytes(data)
+        lens = []
+        for frame in entry['lens']:
+            try: lens.append(self.lens(frame))
+            except (ValueError, KeyError, IndexError, TypeError, struct.error) as error: self.left('lit frame of the zoom sight', str(error) if isinstance(error, ValueError) else f'its files have an unknown form ({type(error).__name__})')
+        data = bytes(blob); digest = hashlib.sha256(data).hexdigest(); (self.folder.path / 'sight-animations.bin').write_bytes(data)
         self.folder.files['sight-animations.bin'] = {'path': 'sight-animations.bin', 'bytes': len(data), 'sha256': digest}; name = leaf(entry['attachment'])
         self.folder.write('sight-manifest.json', {'schema': stage_sight.SCHEMA, 'animation_binary': {'file': 'sight-animations.bin', 'sha256': digest}, 'clips': rows,
                                                   'sights': [{'id': name, 'attachment': '/Game/' + entry['attachment'], 'socket': entry['socket'], 'root_bone': 'Root', 'visibility_threshold': .25, 'open_clip': rows[0]['name'], 'open_idle_clip': rows[1]['name'], **rig, 'layers': lens}],
