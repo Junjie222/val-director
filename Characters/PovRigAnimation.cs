@@ -50,6 +50,7 @@ internal sealed partial class PovRigAnimation
  readonly LinkedList<string> recentSourceMelees=new();
  Dictionary<string,Dictionary<string,double>>? sourceActionLengths;
  readonly HashSet<string> nativeNullSpeedLoaders=new(StringComparer.Ordinal);internal readonly Dictionary<string,string> AbilityRigFailures=new(StringComparer.Ordinal);
+ internal readonly IReadOnlySet<string> Itemless;// hands whose held thing cannot be drawn: none are shown, they would grip nothing
  readonly System.Collections.Concurrent.ConcurrentDictionary<string,(string Weapon,JsonElement States,string Evidence)> nativeClipRoutes=new(StringComparer.Ordinal);
  readonly Dictionary<string,Dictionary<string,PovInspectionMotion.Target>> inspectionRoutes=new(StringComparer.Ordinal);readonly Dictionary<string,JsonElement> cosmeticLayers=new(StringComparer.Ordinal);
  readonly HashSet<string> nativeStandaloneGunClips=new(StringComparer.Ordinal);
@@ -265,7 +266,7 @@ internal sealed partial class PovRigAnimation
   void ClassOf(JsonElement g){if(g.TryGetProperty("class_path",out var path)&&path.ValueKind==JsonValueKind.String&&path.GetString() is {Length:>0} named)weaponClassPaths.TryAdd(named,g.GetProperty("code").GetString()!);}
   foreach(var g in m.GetProperty("weapons").EnumerateArray()){var code=g.GetProperty("code").GetString()!;guns.Add(code,ReadRig(code,g));ClassOf(g);zoomLevels[code]=RecordedAim.ReadLevels(g);}
   if(added is not null)foreach(var g in added.RootElement.GetProperty("weapons").EnumerateArray()){var code=g.GetProperty("code").GetString()!;ClassOf(g);if(!guns.ContainsKey(code))guns.Add(code,ReadRig(code,g,localRoot));if(zoomLevels.GetValueOrDefault(code) is not {Length:>0})zoomLevels[code]=RecordedAim.ReadLevels(g);}
-  // An ability rig whose geometry or materials cannot be read is left out (its ability keeps arms-only montages) instead of failing the library.
+  // An ability rig whose geometry or materials cannot be read is left out, and its hands with it (Itemless), instead of failing the library.
   if(ability is not null)foreach(var g in AbilityViewmodels.Rigs(ability)){var code=g.GetProperty("code").GetString()!;try{abilityRigs.Add(code,ReadRig(code,g,ability.Folders[code],true));}catch(Exception error)when(error is InvalidDataException or IOException or FormatException or KeyNotFoundException or NotSupportedException){AbilityRigFailures[code]=error.Message;}}
   // The spike, the defuser and empty hands (SpikePresentation): their clips keep their own values, their rigs stand beside the abilities'.
   if(SpikeLibrary.Load() is { } spike)
@@ -273,6 +274,7 @@ internal sealed partial class PovRigAnimation
    foreach(var c in spike.HandClips)AddClip(c,0,spike.Values.Length,spike.Values);IdentifyDefaultScaleFaults();
    foreach(var g in spike.HandRigs){var code=g.GetProperty("code").GetString()!;try{abilityRigs.TryAdd(code,ReadRig(code,g,spike.Folder,true));}catch(Exception error)when(SpikeLibrary.Recoverable(error)){AbilityRigFailures[code]=error.Message;}}
   }
+  Itemless=AbilityViewmodels.Itemless(ability?.Abilities.Values??[],code=>guns.ContainsKey(code)||abilityRigs.ContainsKey(code),AbilityRigFailures.Keys);
   if(match.Players.Any(p=>!agents.ContainsKey(p.AgentCodename)))throw new InvalidDataException("A replay player has no matching first-person arms.");
  }
  static float[] F(JsonElement e)=>e.EnumerateArray().Select(x=>x.GetSingle()).ToArray();
@@ -890,7 +892,7 @@ internal sealed partial class PovRigAnimation
   var player=ResolvePlayer(frame);var ability=forceState is null?GeneralPovWeapon.AbilitySelector?.Invoke(frame):null;var code=ability?.LibraryWeapon??GeneralPovWeapon.EquipmentCode(frame.Equipment);var actor=frame.ActorView;var agent=ResolveAgent(frame);if(agent is null||code is null||frame.Pov==PovKind.None)return null;if(!agents.ContainsKey(agent)||ability is null&&!Supports(agent,code))return null;
   lock(gate)
   {
-   var arm=agents[agent];if(!guns.TryGetValue(code,out var gun))abilityRigs.TryGetValue(code,out gun);var layered=ability?.Layered;var cosmetic=layered is null&&(forceState is null||useRecordedCosmetic)?GeneralPovWeapon.CosmeticKey(frame):null;if(!sourceMeleesLoaded&&cosmetic is not null&&cosmetic.StartsWith("melee:",StringComparison.Ordinal))ConfigureSourceMelees();EnsureSourceMeleeBank(cosmetic);var cosmeticEvidence=cosmetic is null?"Default source appearance (no resolved recorded tuple)":"Recorded tuple lacks a compatible staged native rig";
+   var arm=agents[agent];if(!guns.TryGetValue(code,out var gun))abilityRigs.TryGetValue(code,out gun);var layered=ability?.Layered;if(layered is not null&&gun is null&&Itemless.Contains(code))return null;var cosmetic=layered is null&&(forceState is null||useRecordedCosmetic)?GeneralPovWeapon.CosmeticKey(frame):null;if(!sourceMeleesLoaded&&cosmetic is not null&&cosmetic.StartsWith("melee:",StringComparison.Ordinal))ConfigureSourceMelees();EnsureSourceMeleeBank(cosmetic);var cosmeticEvidence=cosmetic is null?"Default source appearance (no resolved recorded tuple)":"Recorded tuple lacks a compatible staged native rig";
    if(ability is null&&cosmetic is not null&&cosmeticGuns.TryGetValue(cosmetic,out var variant)&&variant.Weapon==code)
    {
     // Validate the native rig first. A malformed rig still fails its original guards.

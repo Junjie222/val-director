@@ -236,6 +236,8 @@ public sealed partial class MatchData
     return times[index]>=generation.StartMs?index:-1;
   return -1;
  }
+ // The recorded names of everything any player held.
+ internal IReadOnlySet<string> EquipmentNames=>data.SelectMany(p=>p.EquipName).OfType<string>().ToHashSet(StringComparer.Ordinal);
  public string? EquipmentAt(int player,long timeMs){var p=P(player);var i=LastPawnObservation(p,p.EquipT,timeMs);return i>=0?p.EquipName[i]:null;}
  public long EquipmentStartAt(int player,long timeMs){var p=P(player);var i=LastPawnObservation(p,p.EquipT,timeMs);return i>=0?p.EquipT[i]:timeMs;}
  public bool ShotWithin(int player,long timeMs,long windowMs=350){var p=P(player);var i=LastPawnObservation(p,p.Shots,timeMs);return i>=0&&timeMs<p.Shots[i]+windowMs;}

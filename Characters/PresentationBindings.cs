@@ -83,7 +83,7 @@ internal static class PresentationBindings
  // One sentence about the skins of the opened match, for its details.
  internal static string? SkinsTold()=>CosmeticData.Available&&PovRigAnimation.Available&&PovRigAnimation.LoadBundled() is var library?SkinChoice.Told([..CosmeticData.LoadBundled().TuplesByFirstUse().Select(library.Shown)]):null;
  // For the replay information: what aiming cannot show here. Null = nothing is missing.
- internal static string? AimNote()=>RecordedWeaponState.Available&&!RecordedWeaponState.LoadBundled().HasProjection?"Aiming zooms in by each gun's usual zoom: this replay was prepared without the recorded one.":null;
+ internal static string? AimNote()=>RecordedWeaponState.Available&&RecordedWeaponState.LoadBundled() is {HasProjection:false} states?RecordedAim.Note(RecordedAim.AimedGuns(states,MatchData.LoadBundled()),code=>PovRigAnimation.Available?PovRigAnimation.LoadBundled().ZoomLevels(code):[]):null;
  internal static double MapLens(double authoredFov,double nativeFov)
  {
   if(!double.IsFinite(authoredFov)||!double.IsFinite(nativeFov)||authoredFov<=0||authoredFov>=180||nativeFov<=0||nativeFov>=180)throw new InvalidDataException("Native zoom lens is outside its projection bounds.");

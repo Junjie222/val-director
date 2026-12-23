@@ -59,7 +59,7 @@ static class MatchGaps
   yield return pack.WeaponState is null?new(Sights,"reloads and zoom",missing):new(Sights,"reloads and zoom",exact);
   yield return pack.Inspections is not null?new(Inspections,"gun inspections",exact):NothingHappened(pack,"inspections")?new(Inspections,"none in this match",exact):new(Inspections,"gun inspections",missing);
   foreach(var row in ForAbilities(pack.Abilities is not null,effects,withoutEffects??[]))yield return row;
-  yield return pack.Deaths is not null?new(Deaths,"death animations",exact):NothingHappened(pack,"deaths")?new(Deaths,"none in this match",exact):new(Deaths,"death animations",guess,"Not recorded, so a common fall is used.");
+  yield return pack.Deaths is not null?new(Deaths,"death animations",exact):match.Kills.Count==0&&NothingHappened(pack,"deaths")?new(Deaths,"none in this match",exact):new(Deaths,"death animations",guess,"Not recorded, so a common fall is used.");
   yield return pack.DroppedWeapons is not null?new(Dropped,"dropped guns",exact):NothingHappened(pack,"dropped_weapons")?new(Dropped,"none in this match",exact):new(Dropped,"dropped guns",missing);
   if(pack.Blinds is null&&NothingHappened(pack,"blinds"))yield return new(Blinds,"none in this match",exact);
   else if(pack.Blinds is null||blinds.Problem is not null)yield return new(Blinds,"flashes",missing,blinds.Problem??"");
@@ -113,6 +113,71 @@ static class MatchGaps
  }
  // problem null = it is drawn.
  internal static MatchGap ForSpike(string? problem)=>problem is null?new(Spike,"spike",GapMark.BestGuess,"Who carries it, where it lies and its times are recorded; the look is the game's own model."):new(Spike,"spike",GapMark.Missing,problem);
+ // Guns newer than this app are drawn as the usual gun of their kind. standIns: name to weapon code, of every match opened so far.
+ internal static IEnumerable<MatchGap> ForNewGuns(IEnumerable<string> held,IReadOnlyDictionary<string,string> standIns)
+ {
+  var guns=held.Where(standIns.ContainsKey).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Select(name=>$"{name}: shown as the {CinematicSkins.WeaponName(standIns[name])}").ToArray();
+  if(guns.Length>0)yield return new(Skins,Count(guns.Length,"new gun"),GapMark.Missing,string.Join(", ",guns)+".");
+ }
+ // First-person hands of the recorded abilities, by agent and class. shown: true = drawn, false = the set could not make them or the thing in
+ // them, null = nothing to say (the game has none for this class, or the whole agent is not prepared, which has its own row).
+ internal static IEnumerable<MatchGap> ForHands(IEnumerable<(string Agent,string Class)> held,Func<string,bool?> shown,string? problem)
+ {
+  var all=held.Distinct().Select(h=>(h.Agent,h.Class,Shown:shown(h.Class))).ToArray();var gone=all.Where(h=>h.Shown==false).ToArray();
+  if(all.Any(h=>h.Shown==true))yield return new(Abilities,"ability hands",GapMark.BestGuess,"In first person: the game's own hands and animations, chosen by what the player does.");
+  if(gone.Length>0)yield return new(Abilities,"hands of "+Count(gone.Select(h=>h.Class).Distinct(StringComparer.Ordinal).Count(),"ability","abilities"),GapMark.Missing,string.Join(", ",gone.Select(h=>AgentDisplayNames.Name(h.Agent)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))+": not shown in first person while the ability is held.");
+  if(problem is not null)yield return new(Abilities,(all.Any(h=>h.Shown==true)?"some ":"")+"ability hands",GapMark.Missing,"Their files cannot be read. "+problem);
+ }
+ // Agents whose ability animations could not be exported: without = their hands, casts and creatures at once, so these are not counted one by one.
+ internal static IEnumerable<MatchGap> ForMovements(IReadOnlyCollection<string> without)
+ {
+  if(without.Count>0)yield return new(Abilities,"ability movements of "+Count(without.Count,"agent"),GapMark.Missing,string.Join(", ",without.Select(AgentDisplayNames.Name).Order(StringComparer.Ordinal))+": could not be prepared, so ability hands, casts and creatures are missing.");
+ }
+ // The agents of the match a set names under "animations" and that no other set has the hands of.
+ internal static string[] WithoutMovements(IEnumerable<string> agents,IEnumerable<EffectSets.LeftOut> left,IEnumerable<string> prepared)
+ {
+  var failed=left.Where(l=>l.Class=="animations").Select(l=>l.Agent).ToHashSet(StringComparer.OrdinalIgnoreCase);failed.ExceptWith(prepared);return [..agents.Distinct(StringComparer.OrdinalIgnoreCase).Where(failed.Contains)];
+ }
+ static IEnumerable<MatchGap> Hands(MatchData match)
+ {
+  var held=AbilityData.LoadBundled().EquipmentIntervals.Where(e=>e.Player>=0&&e.Player<match.Players.Count).Select(e=>(match.Players[e.Player].AgentCodename,e.ClassName));
+  var library=AbilityViewmodels.Enabled?AbilityViewmodels.Load():null;var empty=PovRigAnimation.Available?PovRigAnimation.LoadBundled().Itemless:null;var sets=EffectSets.Current.Left;var left=sets.Select(l=>l.Class).ToHashSet(StringComparer.Ordinal);
+  var still=WithoutMovements(match.Players.Select(p=>p.AgentCodename),sets,library?.Abilities.Values.Select(a=>a.Agent)??[]);
+  return ForMovements(still).Concat(ForHands(held.Where(h=>!still.Contains(h.AgentCodename)),name=>library is not null&&library.Abilities.TryGetValue(name,out var ability)?empty?.Contains(ability.Library)!=true:left.Contains(name)?(bool?)false:null,AbilityViewmodels.Enabled&&AbilityViewmodels.Available?AbilityViewmodels.LoadFailure:null));
+ }
+ // Recorded creatures whose bodies are left out because their movements could not be prepared, by class.
+ internal static IEnumerable<MatchGap> ForCreatures(IEnumerable<string> classes)
+ {
+  var names=classes.Distinct(StringComparer.Ordinal).Select(c=>$"{AgentDisplayNames.Name(EffectSets.CodeOf(c)??"")} ({EffectCoverage.ShortName(c)})").Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+  if(names.Length>0)yield return new(Abilities,Count(names.Length,"creature"),GapMark.Missing,string.Join(", ",names)+": not shown, because the movements could not be prepared.");
+ }
+ static IEnumerable<MatchGap> Creatures()
+ {
+  var vfx=NativeVfx.LoadBundled();var sets=EffectSets.Current;return ForCreatures(AbilityData.LoadBundled().PresentationWorldObjects.Where(o=>NativeVfxScene.LeavesBodyOut(vfx,o,sets)).Select(o=>o.ClassPath));
+ }
+ // The replay also records when each effect on a thrown or placed thing began and ended; so far those follow the thing itself.
+ internal static IEnumerable<MatchGap> ForEffectTimes(PackLayer? recorded)
+ {
+  if(recorded is not null&&new[]{"one_shots","continuous","projectile_stops"}.Sum(name=>recorded.Count(name,0))>0)
+   yield return new(Abilities,"effect times",GapMark.BestGuess,"Effects on thrown and placed things follow when the thing appears and ends. Their own recorded times are not used yet.");
+ }
+ static IEnumerable<MatchGap> SpikeHands()
+ {
+  if(PovRigAnimation.Available&&SpikeData.LoadBundled().Any&&SpikeLibrary.Load() is { } spike&&spike.FirstPerson.Values.Any(h=>h.Rig is { } rig&&PovRigAnimation.LoadBundled().Itemless.Contains(rig)))
+   yield return new(Spike,"spike in the hands",GapMark.Missing,"Its model cannot be read, so no hands are shown in first person while it is held.");
+ }
+ // The rows about what players hold and send out. A part that cannot be read does not take the others' rows away.
+ static MatchGap[] WithHeld(MatchGap[] found,MatchData match,ReplayPack pack)
+ {
+  var all=found.ToList();void Try(Func<IEnumerable<MatchGap>> rows){try{all.AddRange(rows().ToArray());}catch(Exception e)when(LayerRows.Unreadable(e)){}}
+  Try(()=>ForNewGuns(match.EquipmentNames,GeneralPovWeapon.StandInGuns));
+  if(NativeVfx.Available&&AbilityData.Available){Try(()=>Hands(match));Try(Creatures);Try(()=>ForEffectTimes(pack.WorldEffects));}
+  Try(SpikeHands);
+  string? aim=null;try{aim=PresentationBindings.AimNote();}catch(Exception e)when(LayerRows.Unreadable(e)){}
+  return aim is null?[..all]:[..WithAim(all,aim)];
+ }
+ // Without the recorded lens the zoom is a best guess.
+ internal static IEnumerable<MatchGap> WithAim(IEnumerable<MatchGap> all,string note)=>all.Select(r=>r is{Kind:Sights,Mark:GapMark.Exact}?r with{Mark=GapMark.BestGuess,Note=note}:r);
  // Rows for one kind the open match alone can tell, in place of what was said before.
  internal static void Set(string kind,IEnumerable<MatchGap> now){Clear(kind);foreach(var r in now)Add(r.Kind,r.Text,r.Mark,r.Note);}
  // Fills the rows of the open match. Rows other parts added for kinds not listed here stay.
@@ -124,6 +189,7 @@ static class MatchGaps
    catch(Exception e)when(LayerRows.Unreadable(e)){}
   var found=For(pack,map,match,skins,plain,NativeVfx.Available,PlayerBlinds.LoadBundled(),MatchMapObjects.LoadBundled(),MapObjectAssets.LoadFor(map),NativeVfxScene.DrawsMapObject,NativeVfx.Available?EffectSets.Current.Without:null).ToArray();
   if(!SpikeLibrary.Off&&(SpikeData.LoadBundled().Any||SpikeData.Problem is not null))found=[..found,ForSpike(SpikePresentation.Note())];
+  found=WithHeld(found,match,pack);
   lock(gate){Own();if(version!=opened)return;foreach(var kind in found.Select(r=>r.Kind).Distinct())rows.RemoveAll(r=>r.Kind==kind);rows.AddRange(found);}
   Changed?.Invoke();
  }
