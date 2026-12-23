@@ -27,7 +27,7 @@ sealed partial class StudioWindow : Window
  readonly ReplayClip clip;readonly MatchData match;readonly GpuReplayViewport gpu;readonly ReplayPack replay=ReplayPacks.Active;readonly CineProjectStore store;CineProjectSession? session;CineProject project;CinematicShotEditor editor;
  readonly CompositionPanel composition;readonly SceneEnvironmentPanel sceneEnvironment;readonly SceneKeyRows movementKeys;readonly MovementKeyCache movementKeyCache=new();readonly SequencerTimeline seq=new();readonly PlayersStrip strip=new();readonly CameraTabs tabs=new();readonly CrosshairOverlay crosshair=new();readonly PlayerTagsOverlay tags=new();readonly RenderProgressOverlay progressOverlay=new();
  LookPreviewController? lookPreview;
- readonly ReplayAudioPreview audioPreview=new();readonly NativeAudioPreviewCoordinator nativeAudioPreview;NativeReplayAudioSession? nativeAudioSession;string? nativeAudioProblem,lastNativeAudioProblem;MenuItem? nativeAudioMenu;readonly TextBlock shadingLabel=new(),speedLabel=new(){Text="1x ▾"};Button? cinematicButton;StackPanel objectsOutliner=null!;DockPanel interpRow=null!;readonly PropertiesHost properties=new();readonly TextBlock traceChip=new();Border traceBadge=null!;UIElement[] outlinerParts=[],propertyParts=[];bool outlinerShown=true,propertiesShown=true;
+ readonly ReplayAudioPreview audioPreview=new();readonly NativeAudioPreviewCoordinator nativeAudioPreview;NativeReplayAudioSession? nativeAudioSession;string? nativeAudioProblem,lastNativeAudioProblem,gunSoundText;MenuItem? nativeAudioMenu;readonly TextBlock shadingLabel=new(),speedLabel=new(){Text="1x ▾"};Button? cinematicButton;StackPanel objectsOutliner=null!;DockPanel interpRow=null!;readonly PropertiesHost properties=new();readonly TextBlock traceChip=new();Border traceBadge=null!;UIElement[] outlinerParts=[],propertyParts=[];bool outlinerShown=true,propertiesShown=true;
  // A render callback must not invalidate layout and schedule itself ahead of queued keyboard input.
  // One bounded Input-priority tick drives both clocks alongside queued key events; Background can starve during rendering.
  readonly System.Windows.Threading.DispatcherTimer presentationTimer=new(System.Windows.Threading.DispatcherPriority.Input){Interval=TimeSpan.FromMilliseconds(16)};
@@ -88,7 +88,7 @@ sealed partial class StudioWindow : Window
  internal static void DarkTitle(Window w)=>w.SourceInitialized+=(s,e)=>{try{var on=1;_=DwmSetWindowAttribute(new WindowInteropHelper(w).Handle,20,ref on,sizeof(int));}catch(Exception){}};
  internal StudioWindow(ReplayClip clip,MatchData match,GltfScene scene,CineProjectStore store,CineProjectSession? session,CineProject project)
  {
-  this.clip=clip;this.match=match;this.store=store;this.session=session;this.project=project;UseScreenFolder();smooth=new SmoothView(match,clip);feel=new PovFeel(match,smooth);nativeAudioPreview=new(Dispatcher,Path.Combine(AppContext.BaseDirectory,"native-audio-preview-cache"));LoadNativeAudio();GpuWorldRenderer.PovViewFilter=f=>Present(f,f.Player,out _,out _);DarkTitle(this);
+  this.clip=clip;this.match=match;this.store=store;this.session=session;this.project=project;UseScreenFolder();smooth=new SmoothView(match,clip);feel=new PovFeel(match,smooth);nativeAudioPreview=new(Dispatcher,NativeAudioPreviewCoordinator.CacheRoot(AppContext.BaseDirectory));LoadNativeAudio();GpuWorldRenderer.PovViewFilter=f=>Present(f,f.Player,out _,out _);DarkTitle(this);
   Title="Valorant Director";Width=1600;Height=930;MinWidth=1100;MinHeight=700;Background=Res("Base",21,21,21);
   movementKeys=new(KeyValues,SetKeyValues);composition=new(KeyValues,SetKeyValues);BuildLookShader();sceneEnvironment=new SceneEnvironmentPanel(ShownPose,KeyValues,SetKeyValues);editor=NewEditor();moments=MatchMoments.For(match);ApplyProject(project,false);
   var muted=Res("Muted",140,140,140);
@@ -1401,20 +1401,17 @@ sealed partial class StudioWindow : Window
  bool UseNativeAudio=>project.NativeAudioEnabled!=false&&project.Audio is not {Enabled:true}&&nativeAudioSession is {PlayableEventCount:>0};
  void LoadNativeAudio()
  {
-  if(replay.NativeAudio is not { } layer)return;
-  try
+  Func<NativeReplayAudioSession>? voices=replay.NativeAudio is not { } layer?null:()=>
   {
    var loaded=NativeReplayAudioSession.Load(layer.Path,replay.ReplaySha256,replay.Build);
-   if(!string.Equals(loaded.ManifestSha256,layer.Sha256,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("The replay audio manifest changed since it was prepared.");
-   var weaponBank=Path.Combine(AppContext.BaseDirectory,"source-weapon-audio");var gunfire=Path.Combine(MatchData.DataDirectory,"gunfire.json");
-   if(File.Exists(Path.Combine(weaponBank,"catalog.json"))&&File.Exists(gunfire))loaded.AddWeaponShots(weaponBank,gunfire);
-   nativeAudioSession=loaded;
-  }
-  catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or ArgumentException or OverflowException){nativeAudioProblem=error.Message;}
+   return string.Equals(loaded.ManifestSha256,layer.Sha256,StringComparison.OrdinalIgnoreCase)?loaded:throw new InvalidDataException("The replay audio manifest changed since it was prepared.");
+  };
+  var sounds=GunSoundBank.Load(voices,replay.ReplaySha256,replay.Build,match.DurationMs,Path.Combine(MatchData.DataDirectory,"gunfire.json"),()=>GunSoundBank.Find(ReplayPacks.AssetRoots(AppContext.BaseDirectory),AppContext.BaseDirectory));
+  nativeAudioSession=sounds.Session;nativeAudioProblem=sounds.VoiceProblem;gunSoundText=sounds.GunText;audioMixPanel.Status=gunSoundText;
  }
  MenuItem NativeAudioMenuItem()
  {
-  nativeAudioMenu=new MenuItem{IsCheckable=true};SyncNativeAudioMenu();
+  nativeAudioMenu=new MenuItem{IsCheckable=true};ToolTipService.SetShowOnDisabled(nativeAudioMenu,true);SyncNativeAudioMenu();
   nativeAudioMenu.Click+=(_,_)=>{project.NativeAudioEnabled=nativeAudioMenu.IsChecked?null:false;dirty=true;SyncNativeAudio();UpdateAudioPreview(playing&&!rendering,time,speed,forceSeek:true);status.Text=nativeAudioMenu.IsChecked?"Replay sounds enabled.":"Replay sounds muted.";};
   return nativeAudioMenu;
  }
@@ -1423,7 +1420,11 @@ sealed partial class StudioWindow : Window
   // A complete selected VO capture does not establish complete game-audio coverage.
   if(nativeAudioMenu is null)return;var partial=nativeAudioSession is not null;
   nativeAudioMenu.Header=partial?"Replay sounds (partial)":"Replay sounds";nativeAudioMenu.IsChecked=project.NativeAudioEnabled!=false;nativeAudioMenu.IsEnabled=!rendering&&nativeAudioSession is {PlayableEventCount:>0};
-  nativeAudioMenu.ToolTip=(nativeAudioProblem??nativeAudioPreview.Problem) is { } error?"Replay sounds unavailable: "+error:nativeAudioSession is null?"Original sounds have not been prepared for this replay.":project.Audio is {Enabled:true}?"The attached recording takes precedence over replay sounds.":nativeAudioPreview.CoverageDescription+". Game-audio coverage is partial; timing, variants, audience and spatial mixing are reconstructed.";
+  var lines=new List<string>();if(project.Audio is {Enabled:true}&&nativeAudioSession is not null)lines.Add("The attached recording takes precedence over replay sounds.");
+  if(nativeAudioPreview.Problem is { } problem)lines.Add("Replay sounds unavailable: "+problem);if(gunSoundText is not null)lines.Add(gunSoundText);
+  if(nativeAudioProblem is { } voices)lines.Add("Voice lines could not be used: "+voices);else if(nativeAudioSession is {CapturedEventCount:>0} spoken)lines.Add(FormattableString.Invariant($"Voice lines: {spoken.VoiceEventCount:N0} of {spoken.CapturedEventCount:N0}")+(spoken.CaptureComplete&&spoken.ReachedEof?"":", from part of the match"));
+  if(partial)lines.Add("Times are recorded. Loudness, sides and the choice between similar clips are a best guess.");
+  nativeAudioMenu.ToolTip=lines.Count==0?"No sounds have been prepared for this replay.":string.Join("\n",lines);
  }
  NativeAudioListenerContext? audioPreviewListener;string? audioPreviewListenerKey;
  void RestoreAudioMix(AudioMix mix){project.AudioMix=mix.IsDefault?null:mix;audioMixPanel.Set(mix);dirty=true;nativeAudioPreview.SetMix(mix);UpdateAudioPreview(playing&&!rendering,time,speed,forceSeek:true,resetListenerEpoch:false);}
@@ -1437,7 +1438,7 @@ sealed partial class StudioWindow : Window
   NativeAudioListenerFrame? Listener(double milliseconds)
   {
    var t=(long)Math.Clamp(milliseconds,0,source.DurationMs);var pose=cameraAt(t)??(authored?null:source.PovCameraOrLastValid(who,t,fov).Pose);
-   return pose is null?null:new(owner?.CharacterGuid,owner?.Team??'?',pose.X,pose.Y,pose.Z);
+   return pose is null?null:new(owner?.CharacterGuid,owner?.Team??'?',pose.X,pose.Y,pose.Z,pose.Yaw);
   }
   NativeAudioEmitterFrame? Emitter(int actor,double milliseconds)
   {
@@ -1477,7 +1478,7 @@ sealed partial class StudioWindow : Window
    var path=NativeAudioCameraPath.Capture(editor.Active,pose);
    audioPreviewListenerKey=key;return audioPreviewListener=NativeListenerForCamera(true,player,path,key);
   }
-  var freeKey=FormattableString.Invariant($"free:{pose.X:R},{pose.Y:R},{pose.Z:R}");
+  var freeKey=FormattableString.Invariant($"free:{pose.X:R},{pose.Y:R},{pose.Z:R},{Math.Round(pose.Yaw/15):0}");
   if(audioPreviewListenerKey==freeKey&&audioPreviewListener is not null)return audioPreviewListener;
   audioPreviewListenerKey=freeKey;return audioPreviewListener=NativeListenerForCamera(true,player,_=>pose,freeKey,true);
  }
@@ -1833,7 +1834,7 @@ sealed partial class StudioWindow : Window
      // Gunfire fades out where a ramp goes below real time, so those parts need a second mix without it.
      if(curve is not null&&audioPlan.Mix.ForSpeed(curve.Min(p=>p.Speed)) is var slowed&&slowed!=audioPlan.Mix){slowAudioPath=Path.Combine(folder,"."+stem+".slow.wav");_=await NativeAudioWaveRenderer.RenderAsync(native,audioPlan with{Mix=slowed},slowAudioPath,renderCts!.Token);}
      mix=new(nativeMix.WavePath,nativeMix.Frames,nativeMix.SampleRate,nativeMix.Channels,start,1,nativeMix.SessionSha256,nativeMix.AudibleFrames,32,"pcm_f32le",nativeMix.PeakAmplitude);
-     audioSource=new{Kind="source_native_reconstructed",Master=clipJob is null?Path.GetFileName(audioPath):null,nativeMix.WaveSha256,nativeMix.SessionSha256,nativeMix.BankSha256,nativeMix.CapturedEventsSha256,nativeMix.ResolutionPolicyId,nativeMix.ListenerPolicyId,nativeMix.AudibleFrames,nativeMix.PeakAmplitude,native.CaptureComplete,native.ReachedEof,native.CaptureCutoffDeliveryMs,native.CapturedEventCount,native.PlayableEventCount,Diagnostics=nativeMix.Diagnostics};
+     audioSource=new{Kind="source_native_reconstructed",Master=clipJob is null?Path.GetFileName(audioPath):null,nativeMix.WaveSha256,nativeMix.SessionSha256,nativeMix.BankSha256,nativeMix.CapturedEventsSha256,nativeMix.ResolutionPolicyId,nativeMix.ListenerPolicyId,nativeMix.AudibleFrames,nativeMix.PeakAmplitude,native.CaptureComplete,native.ReachedEof,native.CaptureCutoffDeliveryMs,native.CapturedEventCount,native.PlayableEventCount,native.WeaponBankSha256,native.GunfireSha256,GunSounds=gunSoundText,Diagnostics=nativeMix.Diagnostics};
     }
    }
    // Screen props whose sound is on are mixed over the render's audio (ScreenAudio.cs); muted screens leave it untouched.
