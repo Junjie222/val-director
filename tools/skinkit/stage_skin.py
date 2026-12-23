@@ -277,7 +277,7 @@ class Skin:
             if picture is None: raise ValueError('its lens was not exported')
             return stage_sight.read_png(picture.read_bytes())
         def colour(role): return [colours[role][key] for key in 'RGB']
-        gradient = mask = 1, 1, b'\xff' * 4; power, tint, alpha = 1, frame['colour'], frame['alpha']; only = {str(value).lower(): role for role, value in textures.items()}
+        gradient = mask = 1, 1, b'\xff' * 4; power, tint, alpha, whole = 1, frame['colour'], frame['alpha'], False; only = {str(value).lower(): role for role, value in textures.items()}
         if path is None: raise ValueError('its lens was not exported')
         if 'Emissive_Base' in textures and 'Alpha_Base' in textures: gradient, mask, power = read('Emissive_Base'), read('Alpha_Base'), scalars.get('Alpha_Base_Power', 1)
         elif 'Alpha' in textures and 'BaseColor' in colours:  # a shape in one colour, or between two by a drifting noise: its mean
@@ -285,14 +285,26 @@ class Skin:
             noise = read('Noise')[2][::4] if 'Noise' in textures else b'\xff'; share = sum((value / 255) ** scalars.get('Noise - Power', 1) for value in noise) / len(noise); tint = [tone * (low + (high - low) * share) for tone, low, high in zip(tint, dark, lit)]
         elif len(only) == 1 and not colours: mask = read(next(iter(only.values())))  # a shape in the emitter's colour
         elif not textures and 'Emissive_Color' in colours: tint = [tone * value for tone, value in zip(tint, colour('Emissive_Color'))]
+        elif (role := next((role for role in ('Mask', 'MainTex', 'Tex') if role in textures), None)) and (made := self.drawing(read, role, textures, scalars, colours)): mask, own, whole = made; tint = [tone * value for tone, value in zip(tint, own)]
         else: raise ValueError(f'the lens material {leaf(frame["material"])} is of an unknown kind')
-        picture = self.folder.put(stage_sight.lens_texture(gradient, mask, power, tint, alpha), 'png'); document, rest = glb_parts(path)
+        picture = self.folder.put(tinted(mask, tint, alpha) if whole else stage_sight.lens_texture(gradient, mask, power, tint, alpha), 'png'); document, rest = glb_parts(path)
         for entry in document.get('materials') or []:
             for key in ('normalTexture', 'occlusionTexture', 'emissiveTexture', 'extensions'): entry.pop(key, None)
             for key in ('baseColorTexture', 'metallicRoughnessTexture'): (entry.get('pbrMetallicRoughness') or {}).pop(key, None)
         for key in ('textures', 'images', 'samplers'): document.pop(key, None)
         return {'bone': stage_sight.LENS, 'rig': self.folder.put(glb_bytes(document, rest), 'glb'), **{key: frame[key] for key in ('offset_q', 'offset_t', 'local_q', 'local_t', 'local_s')},
                 'materials': [stage_sight.unlit(row.get('name', ''), frame['material'], 2, base=picture) for row in document.get('materials') or []]}
+
+    def drawing(self, read, role, textures, scalars, colours):
+        """(picture, colour, True when the picture has colours of its own) of a lit part that is one drawing: bright lines on black, or lines cut out by transparency. None when it is neither."""
+        picture = read(role); data = picture[2]; lit = next((name for name in ('Bright Color', 'HeightColor', 'Variant Color') if name in colours), None); own = [colours[lit][key] for key in 'RGB'] if lit else [1, 1, 1]
+        if min(data[3::4]) < 250: return (picture, own, True) if not lit else None
+        if data[0] > 8 or any(abs(red - green) > 8 for red, green in zip(data[::400], data[1::400])): return None
+        if lit: return picture, own, False
+        def row(name, first, last, strength): width, _, table = read(name); line = [table[x * 4:x * 4 + 3] for x in range(int(first * (width - 1)), int(last * (width - 1)) + 1)]; return picture, [sum(stage_sight.to_linear(value[k] / 255) for value in line) / len(line) * strength for k in range(3)], False
+        if 'LUTs' in textures and 'LUT_Min' in scalars: return row('LUTs', scalars['LUT_Min'], scalars['LUT_Min'], scalars.get('LUT Intensity', 1))  # the colour at one place of the first look's row
+        if 'Color_Mask' in textures: return row('Color_Mask', 0, 1, 1)  # colours that run along the lines: their mean
+        return (picture, own, False) if len(set(textures.values())) == 1 else None
 
     def sight(self, entry):
         """Writes sight-manifest.json and its clips; ValueError when a part it cannot do without is missing."""
@@ -381,6 +393,14 @@ class Skin:
         if not parts: raise ValueError(next((row['reason'] for row in self.left_out if row['part'] == 'buddy'), 'it has no model'))
         self.folder.write('cosmetic-manifest.json', {'schema': 'mvm-buddy-1', 'key': self.plan['key'], 'parts': parts})
         return self.finish(version, {'kind': 'buddy', 'source': self.plan['source'], 'name': self.plan.get('name') or readable(self.plan['source']['charm'])})
+
+
+def tinted(picture, tint, alpha):
+    """A picture in its own colours times a light's; one brighter than 1 is scaled down to its hue."""
+    width, height, data = picture; pixels = bytearray(data); peak = max(*tint, 1)
+    for k in range(3): pixels[k::4] = data[k::4].translate(bytes(stage_sight.to_byte(stage_sight.to_srgb(stage_sight.to_linear(value / 255) * max(tint[k], 0) / peak)) for value in range(256)))
+    pixels[3::4] = data[3::4].translate(bytes(stage_sight.to_byte(value / 255 * alpha) for value in range(256)))
+    return stage_sight.write_png(width, height, bytes(pixels))
 
 
 def merged(rows):

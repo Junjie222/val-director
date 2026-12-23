@@ -36,7 +36,7 @@ def glb(names, counts):
 class Game:
     """A made-up installation: packages with their objects, meshes, materials and animations; `native` stands in for both exporters."""
     def __init__(self):
-        self.objects, self.meshes, self.materials, self.bases, self.clips, self.jobs, self.dies_on = {}, {}, {}, {}, {}, [], set()
+        self.objects, self.meshes, self.materials, self.bases, self.clips, self.jobs, self.dies_on, self.pictures = {}, {}, {}, {}, {}, [], set(), {}
 
     def mesh(self, name, slots, sections=((0, 1),), static=False, skeleton=None):
         rows = bodies(*sections)
@@ -75,7 +75,7 @@ class Game:
                 if skeleton: write(folder / f'info/{C}{name}.mesh-info.json', {'SkeletonPath': record(skeleton), 'Bones': [{'Name': 'Root'}]})
             for material in filter(self.materials.get, shown):
                 write(folder / f'export/{C}{material}.json', self.materials[material])
-                for texture in self.materials[material]['Textures'].values(): write(folder / f'export/{C}{skinkit.kit.package(texture)}.png', png())
+                for texture in self.materials[material]['Textures'].values(): write(folder / f'export/{C}{skinkit.kit.package(texture)}.png', self.pictures.get(skinkit.leaf(skinkit.kit.package(texture)), png()))
         write(folder / 'export-results.json', {'Results': results}); return int(any(row['Error'] for row in results))
 
     def animations(self, document, folder):
@@ -299,6 +299,16 @@ class RunTests(unittest.TestCase):
                 sight, = json.loads((skin / 'sight-manifest.json').read_text(encoding='utf-8'))['sights']; left = [row['part'] for row in json.loads((skin / 'skin.json').read_text(encoding='utf-8'))['left_out']]
                 if pixel is None: self.assertEqual((sight['layers'], left), ([], ['lit frame of the zoom sight']))
                 else: self.assertEqual(left, []); self.assertEqual(shown(stage_sight.read_png((skin / sight['layers'][0]['materials'][0]['base_color']['file']).read_bytes())[2][:4]), pixel)
+
+    def test_a_lens_drawn_in_one_picture(self):
+        lens = SKINS + '/Materials/Lens'; green = {'R': 0, 'G': 2, 'B': 0, 'A': 1}; lines = stage_sight.write_png(2, 1, bytes((0, 0, 0, 255, 255, 255, 255, 255))); cut = stage_sight.write_png(2, 1, bytes((9, 9, 200, 0, 255, 0, 0, 255))); table = stage_sight.write_png(2, 2, bytes((0, 0, 0, 255, 0, 0, 255, 255)) * 2)
+        # Bright lines take the colour the material names, or the one at a place of its table; a cut-out picture keeps its own; a picture without an empty ground is no drawing.
+        for name, textures, colours, scalars, pictures, pixel in (('named', ('Mask',), {'Bright Color': green}, {}, {'Lens_Mask': lines}, (0, 255, 0)), ('table', ('MainTex', 'LUTs'), {}, {'LUT_Min': 1, 'LUT Intensity': 1}, {'Lens_MainTex': lines, 'Lens_LUTs': table}, (0, 0, 255)),
+                                                                  ('own', ('Tex', 'DIss'), {}, {}, {'Lens_Tex': cut}, (255, 0, 0)), ('unknown', ('Tex', 'DIss'), {'Param': green}, {}, {}, None)):
+            with self.subTest(name):
+                self.game = made_up_game(); self.game.material(lens, textures, colours); self.game.materials[lens]['Parameters']['Scalars'] = scalars; self.game.pictures = pictures; self.root = Path(self.folder.name) / name; document = layer(2); self.prepare(document); skin = self.folder_of(document['asset_tuples'][0])
+                sight, = json.loads((skin / 'sight-manifest.json').read_text(encoding='utf-8'))['sights']; self.assertEqual(len(sight['layers']), int(pixel is not None))
+                if pixel: shown = stage_sight.read_png((skin / sight['layers'][0]['materials'][0]['base_color']['file']).read_bytes())[2]; self.assertEqual((shown[3], tuple(shown[4:7])), (0, pixel)); self.assertGreater(shown[7], 100)
 
     def test_a_second_run_only_adds_what_is_new(self):
         first = layer(2); self.prepare(first); jobs = len(self.game.jobs); skin = self.folder_of(first['asset_tuples'][0]); before = (skin / 'skin.json').stat().st_mtime_ns
