@@ -259,8 +259,8 @@ def verify_prepared(directory, request, recipe):
          match.get('replay_build') == exported['replay_build'] and
          match.get('duration_ms') == exported.get('duration_ms') and
          match.get('parser_schema_version') == exported['schema_version'] and
-         match.get('parser_version') == exported['parser_version'] and len(match.get('players', [])) == 10 and
-         match.get('counts', {}).get('track_samples', 0) >= 20, 'prepared match source/roster mismatch')
+         match.get('parser_version') == exported['parser_version'] and 1 <= len(match.get('players', [])) <= 10 and
+         match.get('counts', {}).get('track_samples', 0) >= 2*len(match['players']), 'prepared match source/roster mismatch')
     need(receipt['agent_codes'] == sorted({p['agent_codename'] for p in match['players']}),
          'prepared match roster mismatch')
     expected = {pin['path']: pin['sha256'] for pin in recipe['files']}

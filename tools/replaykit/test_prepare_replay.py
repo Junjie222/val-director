@@ -423,6 +423,12 @@ class PreparationTests(unittest.TestCase):
         error=self.worker.child_failure('build_match',log)
         self.assertIsInstance(error,self.worker.UnsupportedReplayLayout)
         self.assertEqual(str(error),'Unsupported replay layout: ambiguous phase controller')
+        self.assertNotIn('phase controller',self.worker.user_message(error,'build_match'))
+        sentence='This replay has 12 players, and Valorant Director opens matches with up to 10.'
+        log.write_text('Traceback: internal stack\nReplayRefused: '+sentence+'\n')
+        error=self.worker.child_failure('build_match',log)
+        self.assertIsInstance(error,self.worker.UnsupportedReplayLayout)
+        self.assertEqual(self.worker.user_message(error,'build_match'),sentence)
         log.write_text('ValueError: damaged required file\n')
         self.assertNotIsInstance(self.worker.child_failure('build_match',log),self.worker.UnsupportedReplayLayout)
 
@@ -1193,7 +1199,7 @@ class PipelineTests(unittest.TestCase):
         with patch.object(self.worker.os, 'replace', side_effect=replace):
             failed = self.prepare('-blocked-rebind')
         self.assertEqual(failed['status'], 'failed', failed)
-        self.assertIn('blocked atomic rebind', failed['message'])
+        self.assertIn('blocked atomic rebind', failed['error_detail'])
         self.assertEqual(self.worker.sha(target), first['published_manifest_sha256'])
         self.assertEqual({p.name for p in target.parent.iterdir()}, {'replay-manifest.json','replay.vrf','source-match','source-weapon-state'})
         retry = self.prepare('-retried-rebind')
@@ -1281,7 +1287,7 @@ class PipelineTests(unittest.TestCase):
         result = self.prepare()
         self.assertEqual(result['status'], 'failed')
         self.assertFalse(result['parser_completed'])
-        self.assertIn('parser did not complete', result['message'])
+        self.assertIn('parser did not complete', result['error_detail'])
         self.assertFalse(Path(self.request['publish_root']).exists())
 
     def test_explicit_layout_failure_is_permanent_unsupported_with_human_reason(self):
@@ -1290,21 +1296,22 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(result['status'],'unsupported_version',result)
         self.assertEqual(result['error_code'],'unsupported_replay_layout')
         self.assertTrue(result['parser_completed'])
-        self.assertEqual(result['message'],'Unsupported replay layout: fixture unimplemented lifecycle')
+        self.assertEqual(result['error_detail'],'Unsupported replay layout: fixture unimplemented lifecycle')
+        self.assertEqual(result['message'],'Valorant Director cannot read how this match was recorded. Use Copy details to report it.')
         self.assertNotIn('published_manifest_path',result)
 
     def test_source_mutation_after_decode_never_publishes(self):
         self.mode = 'source_mutation'
         result = self.prepare()
         self.assertEqual(result['status'], 'failed')
-        self.assertIn('source changed', result['message'])
+        self.assertIn('source changed', result['error_detail'])
         self.assertFalse(Path(self.request['publish_root']).exists())
 
     def test_failed_real_match_validator_never_stages_pack(self):
         self.mode = 'validator_failure'
         result = self.prepare()
         self.assertEqual(result['status'], 'failed')
-        self.assertIn('validator refused', result['message'])
+        self.assertIn('validator refused', result['error_detail'])
         self.assertFalse(Path(self.request['publish_root']).exists())
 
     def test_missing_real_map_retains_validated_match_and_retries_without_decode(self):
@@ -1544,7 +1551,7 @@ class PipelineTests(unittest.TestCase):
         invalid = self.worker.sha(path)
         refused = self.prepare('-duplicate-agent-receipt')
         self.assertEqual(refused['status'], 'failed', refused)
-        self.assertIn('agent selection receipt', refused['message'])
+        self.assertIn('agent selection receipt', refused['error_detail'])
         self.assertEqual(refused['stages'], [])
         self.assertEqual(self.worker.sha(path), invalid)
 
@@ -1593,7 +1600,7 @@ class PipelineTests(unittest.TestCase):
         self.request['inventory']['agent_selection'] = 'unsupported-contract'
         result = self.prepare()
         self.assertEqual(result['status'], 'failed', result)
-        self.assertIn('unsupported agent selection mode', result['message'])
+        self.assertIn('unsupported agent selection mode', result['error_detail'])
         self.assertFalse(Path(self.request['publish_root']).exists())
 
     def test_agent_manifest_build_gate_applies_to_fresh_and_cached_products(self):

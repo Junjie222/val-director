@@ -407,7 +407,7 @@ def validate_layer(path, match, match_sha256):
     for row in equipment:
         need(isinstance(row, dict), 'ability layer equipment must be an object')
         player, start, end, name = (row.get(key) for key in ('player_index', 'start_ms', 'end_ms_exclusive', 'class_name'))
-        need(type(player) is int and 0 <= player < 10 and primary.get(player) == row.get('character_guid') and
+        need(type(player) is int and player in primary and primary[player] == row.get('character_guid') and
              identity(row.get('actor_guid')) and isinstance(name, str) and
              name.startswith(('Ability_', 'Equippable_')) and name != 'Ability_Melee_Base',
              'ability layer invalid equipment identity')

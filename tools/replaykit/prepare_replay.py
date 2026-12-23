@@ -481,7 +481,8 @@ def verify_pack(path, request, *, with_manifest_sha256=False):
         need(manifest.get(key) == request[key], 'cache identity mismatch: ' + key)
     need(manifest.get('parser_completed') is True and manifest.get('parser_diagnostics') == 0, 'cached parser outcome is not complete')
     counts = manifest.get('counts', {})
-    need(counts.get('players') == 10 and counts.get('rounds', 0) > 0 and counts.get('track_samples', 0) >= 20, 'empty cached match')
+    players = counts.get('players')
+    need(type(players) is int and 1 <= players <= 10 and counts.get('rounds', 0) > 0 and counts.get('track_samples', 0) >= 2*players, 'empty cached match')
     files = manifest.get('files', [])
     need(files and len({p['path'] for p in files}) == len(files), 'missing or duplicate cache file pins')
     pins = {p['path']:p for p in files}
@@ -508,7 +509,7 @@ def verify_pack(path, request, *, with_manifest_sha256=False):
     verify_desktop_sizes(path.parent/'source-match')
     match=load(path.parent/'source-match/match-data.json')
     need(match.get('schema')=='mvm-match-data-1' and match.get('source_replay_sha256')==request['source_sha256'] and
-         match.get('duration_ms')==manifest.get('duration_ms') and len(match.get('players',[]))==10 and
+         match.get('duration_ms')==manifest.get('duration_ms') and len(match.get('players',[]))==players and
          len(match.get('rounds',[]))==counts['rounds'] and match.get('counts',{}).get('track_samples')==counts['track_samples'], 'cached match structure/identity mismatch')
     preparation = manifest.get('preparation')
     if isinstance(preparation, dict) and 'agent_inventory' in preparation:
@@ -794,12 +795,41 @@ class UnsupportedReplayLayout(ValueError):
     pass
 
 
+class ReplayRefused(UnsupportedReplayLayout):
+    """A builder's own sentence for the user (build_stream_match.ReplayRefused); shown as it is."""
+
+
+REPORT = 'Choose Retry, and if it stops again use Copy details to report it.'
+
+
+def user_message(error, stage):
+    """One clear sentence on why this replay cannot open, then what to do. The technical text stays in error_detail and the logs."""
+    text = str(error)
+    if isinstance(error, ReplayRefused):
+        return text
+    if isinstance(error, UnsupportedReplayLayout):
+        return 'Valorant Director cannot read how this match was recorded. Use Copy details to report it.'
+    if text.startswith('waiting_for_resources:'):
+        return 'Waiting for free memory or disk space. ' + text.partition(':')[2].strip().rstrip('.') + '.'
+    if text.startswith('source changed'):
+        return 'The replay file changed while it was read. Preparation starts again when the file stays the same.'
+    if 'desktop byte limit' in text:
+        return 'This match is too long for Valorant Director to open.'
+    if 'budget exceeded' in text or 'total time limit' in text or 'size limit' in text:
+        return 'Preparing this replay went over its memory, time or disk limit. Close other programs, then choose Retry.'
+    label = STAGE_LABELS.get(stage)
+    return ('Preparing this replay stopped at "' + label + '". ' if label else 'Preparing this replay stopped. ') + REPORT
+
+
 def child_failure(stage,log):
     with Path(log).open('rb') as stream:
         stream.seek(max(0,Path(log).stat().st_size-8192))
         tail=stream.read().decode('utf-8',errors='replace')
     marker='ValueError: unsupported replay layout: '
+    refused='ReplayRefused: '
     for line in reversed(tail.splitlines()):
+        if line.startswith(refused):
+            return ReplayRefused(line[len(refused):].strip())
         if line.startswith(marker):
             return UnsupportedReplayLayout('Unsupported replay layout: '+line[len(marker):].strip())
     return ValueError(stage+': child failed; see '+str(log))
@@ -1225,7 +1255,8 @@ def prepare(request, tools_path, status_path, result_path):
         if 'desktop byte limit' in str(error):
             result['error_code']='desktop_product_limit'
             result['retry_needed']=False
-        status(result['status'], str(error))
+        result['error_detail'] = str(error)[:2000]
+        status(result['status'], user_message(error, result.get('stage')))
     finally:
         result.update(stages=runner.stages, log_paths=[s['log_path'] for s in runner.stages])
         atomic_json(result_path, result)
