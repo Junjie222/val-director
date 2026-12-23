@@ -77,6 +77,7 @@ internal static partial class NativeVfxScene
  {
   var parts=new List<Part>();
   if(Enabled)AddVersionedWorld(parts,frame,ReplayPacks.Active,notes,null);else AddUnsharedWorld(parts,frame,ReplayPacks.Active,notes);
+  AddSpikeEffects(parts,frame,notes);
   return Sorted(parts);
  }
  // World actors when the shared bundle does not cover the replay's build as a whole: first the classes the pinned per-build pack
