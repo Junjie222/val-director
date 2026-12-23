@@ -76,11 +76,11 @@ static class MatchGaps
   }
   else
   {
-   var without=objects.Unprepared(assets,drawn);
+   var without=objects.Unprepared(assets,drawn);var unread=assets.NotRead.Count(n=>objects.Rows.All(o=>o.Name!=n));
    foreach(var (kind,name,one,many) in new[]{(MapObjectKind.Orb,Orbs,"ultimate orb","ultimate orbs"),(MapObjectKind.Wall,Walls,"breakable wall","breakable walls"),(MapObjectKind.Door,Doors,"moving door","moving doors")})
    {
-    var all=objects.Rows.Count(o=>o.Kind==kind&&!o.OfTheMap);var gone=without.GetValueOrDefault(kind);
-    if(gone>0)yield return new(name,Count(gone,one,many),missing,"The times are recorded, but the look is not prepared.");
+    var hidden=kind==MapObjectKind.Door?unread:0;var all=objects.Rows.Count(o=>o.Kind==kind&&!o.OfTheMap)+hidden;var gone=without.GetValueOrDefault(kind)+hidden;
+    if(gone>0)yield return new(name,Count(gone,one,many),missing,hidden>0?"Open or closed is not read from the replay yet, so they are left out.":"The times are recorded, but the look is not prepared.");
     if(all>gone)yield return new(name,Count(all-gone,one,many),kind==MapObjectKind.Orb?guess:exact,kind==MapObjectKind.Orb?"Recorded places and times; the glow is redrawn by this app.":"");
    }
   }

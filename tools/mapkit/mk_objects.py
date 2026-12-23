@@ -3,8 +3,8 @@
     objects    census -> AgentAssetExport jobs -> <out>/objects/pack/{objects.json,*.glb}, map-pack-layers.json, verification.json
 
 The world scene leaves these out: their actors sit in gameplay levels, and a replay says when they are there. One GLB is built per actor
-whose state a replay records, and per frame around such a door (CHANGING), placed where the level puts it. Actors whose state is not read from replays (UNREAD) are listed
-in the evidence and stay out: drawing them could be wrong. Small breakable props (SMALL) are part of the world scene, except in levels it
+whose state a replay records, and per frame around such a door (CHANGING), placed where the level puts it. Actors whose state is not read
+from replays (UNREAD) are only named (`not_read`), so the app can say so: drawing them could be wrong. Small breakable props (SMALL) are part of the world scene, except in levels it
 leaves out: those are built here. Objects that differ only in place, turn and size share one GLB.
 Geometry and materials go through the same scene builder as the world (mk_assemble), with its approximations."""
 import hashlib
@@ -30,7 +30,7 @@ MOVES = ((re.compile(r'^DescentBox'), dict(move=[0, 0, -300], move_curve=[[0, 0]
 
 # ---- actors of the level
 def level_actors(census, code):
-    """({(level, actor): [its visible parts]}, {class of an actor whose state is not read: count})."""
+    """({(level, actor): [its visible parts]}, {class whose state is not read: [its actors]})."""
     actors, unread = {}, {}
     world = {level['Package'] for level, row in zip(census['Levels'], classify_levels(census, code)) if row[2]}
     # A map also carries its old block-out levels, with the same walls at the same places; the game does not load those.
@@ -43,7 +43,7 @@ def level_actors(census, code):
             unread.setdefault(cls, set()).add(c['Owner'])
         if (CHANGING.search(cls) or SMALL.search(cls) and c['Level'] not in world) and classify_component(c, 'non-art', census['Meshes'])[1] and c['Mesh'].startswith(EXPORTABLE):
             actors.setdefault((c['Level'], c['Owner']), []).append(c)
-    return actors, {k: len(v) for k, v in sorted(unread.items())}
+    return actors, {k: sorted(v) for k, v in sorted(unread.items())}
 
 
 def level_rows(components, meshes):
@@ -123,7 +123,7 @@ def objects(out, map_path):
                 problems.append(f'{name}: {error}')
         if built[product]:
             listed.append(dict(entry, file=file, sha256=built[product]))
-    write_json(pack / 'objects.json', dict(schema=ASSETS, codename=code, objects=listed))
+    write_json(pack / 'objects.json', dict(schema=ASSETS, codename=code, objects=listed, not_read=sorted(n for names in unread.values() for n in names)))
     # ---- read the products back
     checks = [dict(name='every object is built', passed=len(listed) == len(plan) or bool(problems)), dict(name='the list names this map', passed=read_json(pack / 'objects.json')['codename'] == code)]
     for file, digest in sorted({(o['file'], o['sha256']) for o in listed}):
@@ -134,7 +134,7 @@ def objects(out, map_path):
                layers=dict(objects=dict(file='map-objects/objects.json', sha256=files['map-objects/objects.json']['sha256'], objects=len(listed))),
                copy_into_pack={'map-objects': str(pack)}, files=files), overwrite=True)
     report = dict(schema='mapkit-objects-verification/1', map=map_path, passed=sum(c['passed'] for c in checks), total=len(checks), checks=checks,
-                  level_objects=len(actors), built=len(listed), meshes=len({o['file'] for o in listed}), left_out=problems, state_not_read=unread)
+                  level_objects=len(actors), built=len(listed), meshes=len({o['file'] for o in listed}), left_out=problems, state_not_read={k: len(v) for k, v in unread.items()})
     write_json(target / 'verification.json', report)
     log('objects:', json.dumps({k: report[k] for k in ('level_objects', 'built', 'meshes', 'left_out', 'state_not_read')}))
     return report

@@ -93,7 +93,7 @@ class MapObjectTests(unittest.TestCase):
         out, report, exporter = self.run_stage()
         self.assertEqual((report['passed'], report['built'], report['left_out'], report['state_not_read']), (report['total'], 5, [], {'WindowShield_C': 1}))
         listed = json.loads((out / 'objects' / 'pack' / 'objects.json').read_text())
-        self.assertEqual((listed['schema'], listed['codename']), ('mvm-map-object-assets-1', 'Canyon'))
+        self.assertEqual((listed['schema'], listed['codename'], listed['not_read']), ('mvm-map-object-assets-1', 'Canyon', ['WindowShieldA']))
         salt, turned, door, glass, frame = listed['objects']
         self.assertEqual((glass['actor_name'], glass['location'], 'move' in glass), ('RespawningGlass_2', [1050, 200, 50], False))  # the hidden part does not count
         self.assertEqual((door['actor_name'], door['location'], door['move'], door['move_curve'][-1]), ('DescentBox_v9', [0, 0, 400], [0, 0, -300], [1, 1]))
