@@ -984,6 +984,11 @@ sealed partial class GpuWorldRenderer
   var emit=name is { } en&&emissive.TryGetValue(en,out var er)?er:default;
   // Modes 4/5 retain the linear diffuse tint and add uniform or explicitly masked emission.
   if(m.SourceMeleeSurface)emit=(m.NativeEmission.X,m.NativeEmission.Y,m.NativeEmission.Z,m.SourceMeleeMask==0?4:5,m.SourceMeleeMask);
+  if(m.NativeGlowFile is { } glow)
+  {
+   emit=(m.NativeEmission.X,m.NativeEmission.Y,m.NativeEmission.Z,m.NativeGlowTimesBase?1:5,NativeCosmeticTexture(glow,m.NativeGlowTimesBase?"glow":"glow-srgb"));
+   if(!m.NativeGlowTimesBase)m=m with{R=NativeLinear(m.R),G=NativeLinear(m.G),B=NativeLinear(m.B)};// mode 5 reads the tint as linear
+  }
   if(m.NativeUniformEmission){emit=(m.NativeEmission.X,m.NativeEmission.Y,m.NativeEmission.Z,3,0);kind=m.NativeTerminalEmission?3:0;}
   // emit.w=-1 on a native particle (kinds 5/6 never read it as an emission mode): aux carries mesh vertex colour and -1-alpha.
   if(m.NativeParticle){emit=(m.NativeEmission.X,m.NativeEmission.Y,m.NativeEmission.Z,m.NativeVertexColor?-1:0,0);kind=m.NativeAdditive?6:5;}

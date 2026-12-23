@@ -66,7 +66,7 @@ SourceLighting.Light? sourceLight;
  public string? Vendor {get;private set;}
  public string? Renderer {get;private set;}
  sealed record GpuMaterial(int Texture,float R,float G,float B,float A,bool Emissive,bool Textured,bool FlipV,bool Blend,bool NormalMapped,int NormalTexture=0,string? SourceNormal=null,int MraTexture=0,int AlphaTexture=0,bool SourceTranslucent=false,float Clip=0)
- {public bool OpaqueAlpha {get;init;}public float MaskClip {get;init;}public int HiTexture {get;init;}public int HiAlphaTexture {get;init;}public bool SourceMeleeSurface {get;init;}public int SourceMeleeMask {get;init;}public bool NativeUniformEmission {get;init;}public bool NativeTerminalEmission {get;init;}public bool NativeOpaqueTextureEmission {get;init;}public System.Numerics.Vector3 NativeEmission {get;init;}public bool NativeParticle {get;init;}public bool NativeSubUv {get;init;}public bool NativeVertexColor {get;init;}public bool NativeAdditive {get;init;}public int FxMode {get;init;}public string? FxMaterial {get;init;}public NativeVfx.SmokeInstance? Smoke {get;init;}public float FxAge {get;init;}}
+ {public bool OpaqueAlpha {get;init;}public float MaskClip {get;init;}public int HiTexture {get;init;}public int HiAlphaTexture {get;init;}public bool SourceMeleeSurface {get;init;}public int SourceMeleeMask {get;init;}public string? NativeGlowFile {get;init;}public bool NativeGlowTimesBase {get;init;}public bool NativeUniformEmission {get;init;}public bool NativeTerminalEmission {get;init;}public bool NativeOpaqueTextureEmission {get;init;}public System.Numerics.Vector3 NativeEmission {get;init;}public bool NativeParticle {get;init;}public bool NativeSubUv {get;init;}public bool NativeVertexColor {get;init;}public bool NativeAdditive {get;init;}public int FxMode {get;init;}public string? FxMaterial {get;init;}public NativeVfx.SmokeInstance? Smoke {get;init;}public float FxAge {get;init;}}
  readonly record struct GpuBounds(double X,double Y,double Z,double ExtentX,double ExtentY,double ExtentZ,bool Empty);
  readonly record struct ClipPlane(double X,double Y,double Z,double Offset,double AbsX,double AbsY,double AbsZ)
  {
@@ -90,7 +90,7 @@ SourceLighting.Light? sourceLight;
   uniform bool uDataPass;uniform float uLayerGroup;uniform vec3 uForward,uRight,uUp;
   uniform bool uPhotographicPlateEnabled;uniform sampler2D uPhotographicPlate;uniform vec2 uPhotographicPlateViewport;
   uniform bool uLightmaps;uniform sampler2D uLightmapAtlas,uLightmapCoef;uniform vec3 uSkyLinear,uFogColorLinear,uFogDirLinear;uniform bool uVolumeLit;uniform vec3 uVolSh[9];uniform mat3 uNormalToWorld;uniform float uExposure;uniform int uLightmapDebug;uniform bool uRelight;uniform sampler2D uNativeShadowMap;uniform vec3 uNativeShadowCenter,uNativeShadowRight,uNativeShadowUp,uNativeShadowForward,uNativeSunLm,uRelightSunLm;uniform float uBakeKeep;
-  uniform bool uSourceMeleeSurface,uSourceMeleeMask,uNativeUniformEmission,uNativeParticle,uNativeSubUv,uNativeVertexColor;uniform vec3 uNativeEmission;
+  uniform bool uSourceMeleeSurface,uSourceMeleeMask,uNativeUniformEmission,uNativeParticle,uNativeSubUv,uNativeVertexColor;uniform int uNativeGlow;uniform vec3 uNativeEmission;
   uniform int uFxMode;uniform vec3 uFxBase,uFxRim,uFxEdge;uniform vec4 uFxShape,uFxDetail,uFxBright;uniform float uFxTime,uFxColorMultiply;uniform sampler2D uFxDetailTexture,uFxFlowTexture,uFxGradientTexture,uFxAlphaTexture;uniform vec4 uFxTex[7];
   uniform sampler2D uTexture,uNormalTexture;uniform vec4 uColor;uniform bool uCutout;uniform float uClip;uniform bool uProfileFlat;uniform vec3 uLightDirection,uSunTint,uSkyTint;uniform sampler2D uShadowMap;uniform bool uShadows;uniform vec3 uShadowCenter,uShadowRight,uShadowUp,uShadowForward;uniform float uShadowHalf,uShadowDepth,uShadowTexel;uniform sampler2D uMraTexture;uniform bool uMra;uniform vec3 uEye;uniform bool uIbl;uniform vec3 uSh[9];uniform float uIblMeanLum;uniform samplerCube uSkyCube;uniform bool uFog;uniform float uFogCollapsed,uFogDensity,uFogFalloff,uFogStart,uFogHeight,uFogMinOpacity;uniform vec3 uFogColor,uFogDirColor;uniform float uEmissive;uniform bool uFlipV,uNormalMapped;
   uniform int uViewportDisplayMode;
@@ -423,11 +423,12 @@ SourceLighting.Light? sourceLight;
    return uSourceMeleeSurface?vec4(sourceMeleeSrgb(srgbToLinear(tex.rgb)*uColor.rgb),tex.a*uColor.a):tex*uColor;
   }
   vec3 sourceSurfaceEmission(vec2 uv){
+   if(uNativeGlow!=0)return texture(uMraTexture,uv).a*uNativeEmission*(uNativeGlow==2?srgbToLinear(texture(uTexture,uv).rgb):vec3(1.0));
    if(!uSourceMeleeSurface)return vec3(0.0);
    return uSourceMeleeMask?srgbToLinear(texture(uMraTexture,uv).rgb)*uNativeEmission:uNativeEmission;
   }
   vec3 sourceSurfaceDisplay(vec3 lit,vec2 uv){
-   if(!uSourceMeleeSurface||all(equal(uNativeEmission,vec3(0.0))))return displayOut(applyFog(lit));
+   if(!uSourceMeleeSurface&&uNativeGlow==0||all(equal(uNativeEmission,vec3(0.0))))return displayOut(applyFog(lit));
    vec3 linear=srgbToLinear(max(lit,vec3(0.0)))+sourceSurfaceEmission(uv)*uExposure;
    return uHdrOutput?applyFogWith(linear,uFogColorLinear,uFogDirLinear):applyFog(sourceMeleeSrgb(linear));
   }
@@ -762,7 +763,7 @@ SourceLighting.Light? sourceLight;
   }
   int F(string n)=>GL.GetUniformLocation(program,n);
   fogLoc=F("uFog");fogCollapsedLoc=F("uFogCollapsed");fogDensityLoc=F("uFogDensity");fogFalloffLoc=F("uFogFalloff");fogStartLoc=F("uFogStart");fogHeightLoc=F("uFogHeight");fogMinOpacityLoc=F("uFogMinOpacity");fogColorLoc=F("uFogColor");fogDirColorLoc=F("uFogDirColor");
-  sourceMeleeSurfaceLoc=F("uSourceMeleeSurface");sourceMeleeMaskLoc=F("uSourceMeleeMask");nativeUniformEmissionLoc=F("uNativeUniformEmission");nativeEmissionLoc=F("uNativeEmission");nativeParticleLoc=F("uNativeParticle");nativeSubUvLoc=F("uNativeSubUv");nativeVertexColorLoc=F("uNativeVertexColor");InitNativeFx();
+  sourceMeleeSurfaceLoc=F("uSourceMeleeSurface");sourceMeleeMaskLoc=F("uSourceMeleeMask");nativeGlowLoc=F("uNativeGlow");nativeUniformEmissionLoc=F("uNativeUniformEmission");nativeEmissionLoc=F("uNativeEmission");nativeParticleLoc=F("uNativeParticle");nativeSubUvLoc=F("uNativeSubUv");nativeVertexColorLoc=F("uNativeVertexColor");InitNativeFx();
   GL.UseProgram(program);GL.Uniform1(fogLoc,0);
   Mark("lighting/mra/fog/ibl/lightmaps/volume");InitProfile.Mark("renderer lighting uploaded");BuildWorld();MarkFarScenery();Mark("world built (materials+batches)");InitProfile.Mark("renderer world uploaded");
   foreach(var model in scene.ReplayBoltModel.Children.OfType<GeometryModel3D>())bolt.Add(Upload(model));
@@ -1653,7 +1654,7 @@ SourceLighting.Light? sourceLight;
  }
  // Last-set GL state for DrawMesh; ResetDrawState() whenever another pass or program may have changed it.
  int sFlip=-1,sMra=-1,sMraTex=-1,sMapped=-1,sCull=-1,sNormalTex=-1,sCutout=-1,sTex=-1,sEmissive=-1;float sClip=float.NaN;(float,float,float,float) sColor=(float.NaN,0,0,0);
- void ResetDrawState(){lastSourceMeleeMask=lastSourceMeleeSurface=lastNativeUniformEmission=lastNativeParticle=lastNativeSubUv=lastNativeAdditive=lastNativeVertexColor=null;lastFxMode=null;sDepth=-1;sFlip=sMra=sMraTex=sMapped=sCull=sNormalTex=sCutout=sTex=sEmissive=-1;sClip=float.NaN;sColor=(float.NaN,0,0,0);}
+ void ResetDrawState(){lastSourceMeleeMask=lastSourceMeleeSurface=lastNativeUniformEmission=lastNativeParticle=lastNativeSubUv=lastNativeAdditive=lastNativeVertexColor=null;lastNativeGlow=-1;lastFxMode=null;sDepth=-1;sFlip=sMra=sMraTex=sMapped=sCull=sNormalTex=sCutout=sTex=sEmissive=-1;sClip=float.NaN;sColor=(float.NaN,0,0,0);}
  bool prepassDepthOnly,translucentPass,playersOverWorld;int sDepth=-1;
  public long LastTrianglesDrawn {get;private set;}
  void DrawMesh(GpuMesh mesh,int weight=1)
