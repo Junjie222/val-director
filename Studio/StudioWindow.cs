@@ -596,12 +596,17 @@ sealed partial class StudioWindow : Window
   updating=true;
   try
   {
-   if(!timeField.IsKeyboardFocusWithin)timeField.Text=Clock(time);var round=match.RoundAt(time);var roundText=sandboxFeed is { } sbRound?$"Clip · {Plural(sbRound.Kills.Count,"kill")}":round is null?"before round 1":$"Round {round.Number} of {match.Rounds.Count}";if(roundLabel.Text!=roundText)roundLabel.Text=roundText;
+   if(!timeField.IsKeyboardFocusWithin)timeField.Text=Clock(time);var round=match.RoundAt(time);var roundText=sandboxFeed is { } sbRound?$"Clip · {Plural(sbRound.Kills.Count,"kill")}":TimelineFeed.RoundText(match,time);if(roundLabel.Text!=roundText)
+   {
+    roundLabel.Text=roundText;roundLabel.TextTrimming=TextTrimming.CharacterEllipsis;roundLabel.ToolTip=sandboxFeed is null&&!match.TeamsKnown&&match.TeamsUnknownReason.Length>0?match.TeamsUnknownReason:roundText;
+    (string,string)? Team(char team)=>sandboxFeed is null&&match.TeamsKnown?(match.TeamName(team),round is null||!MatchTeams.Known(round.Attackers)?"":round.Attackers==team?"attacks":"defends"):null;
+    strip.SetTeams(Team('A'),Team('B'));
+   }
    var pose=ShownCamera;double[] v=[pose.X,pose.Y,pose.Z,pose.Pitch,pose.Yaw,pose.Roll];for(var i=0;i<6;i++){if(!poseFields[i].IsKeyboardFocusWithin)poseFields[i].Text=v[i].ToString(i<3?"0.0":"0.00",System.Globalization.CultureInfo.InvariantCulture);poseFields[i].IsReadOnly=tab!=0;}
    lens.SetValue(pose.Fov);lens.IsEnabled=!rendering;var focal=18/Math.Tan(Math.Max(1,pose.Fov)*Math.PI/360);lensLabel.Text=$"Field of view {pose.Fov:0.#}°  ·  {focal:0} mm lens";SyncFrameShape();
    var p=match.Players[player];var kills=match.Kills.Count(k=>k.Killer==player);var deaths=match.Kills.Count(k=>k.Victim==player);var band=match.PovKindAt(player,time);
    var agent=p.AgentNameInferred?$"{p.AgentName} (display name inferred from the codename)":p.AgentName==p.AgentCodename?$"{p.AgentName} (agent codename; display name not resolved in this build)":p.AgentName;
-   var teamText=MatchTeams.Known(p.Team)?$"Team {p.Team}{(p.TeamInferred?" (inferred)":"")}":"Team not decoded";
+   var teamText=MatchTeams.Known(p.Team)?$"{match.TeamName(p.Team)}{(p.TeamInferred?" (inferred)":"")}":"Team unknown";
    playerInfo.Text=$"{p.Label}{(p.IsRecordingPlayer?"  ·  recording player":"")}\nAgent: {agent}  ·  {teamText}\nKills {kills}  ·  Deaths {deaths}\nPlayer camera now: {(band switch{PovKind.CameraAndWeapon=>"POV + weapon (validated span)",PovKind.CameraOnly=>GeneralPovWeapon.Supports(match.EquipmentAt(player,time))?"recorded camera + animated weapon":"recorded camera (ability / no supported weapon)",_=>"no recorded POV"})}";
    var f=Current;var camera=tab==1?$"Camera: {f?.MotionEvidence}":followPath?$"Camera: campath {editor.Active.Name} (authored)":"Camera: your free camera (authored)";
    replayInfo.Text=f is null?"":$"{Clock(time)}  ·  {(round is null?"before round 1":$"round {round.Number}")}\n{(tab==1?$"Weapon: {PresentationBindings.EquipmentLabel(f)}{(f.Magazine>=0?$" ({f.Magazine}/{f.Reserve})":"")}":"Shot camera (no player weapon layer)")}\n{camera}\n{MapInfoLine} Body animations and reconstructed POV weapon poses are inferred.";
@@ -1347,7 +1352,9 @@ sealed partial class StudioWindow : Window
      " No owned first-person clip exists for this replay; first-person arms are reconstructed for every player."+(rec is null?" No recording player is named for this replay.":$" Recording player: {rec.Label} ({replay.RecordingBasis.TrimEnd('.')}).")+
      " Weapon skins not exported yet use the class default look."+string.Concat(new[]{"inspections","movement_state","muzzle"}.Where(replay.Absent.ContainsKey).Select(k=>$" Off for this replay: {k.Replace('_',' ')} ({replay.AbsentReason(k)})."));
    }
-   var teams=!match.Players.All(p=>MatchTeams.Known(p.Team))?" Teams were not decoded for this replay; no ally/enemy assignment is inferred.":match.Players.Any(p=>p.TeamInferred)?" Teams are inferred from spawn side and agree with every kill"+(self>0?" other than a recorded self-kill":"")+".":" Teams are recorded in this replay's decoded data.";
+   var teamless=match.Players.Count(p=>!MatchTeams.Known(p.Team));var friendly=match.SameTeamKills;
+   string[] apart=[..new[]{self>0?"a recorded self-kill":"",friendly>0?Count(friendly,"team kill"):""}.Where(x=>x.Length>0)];
+   var teams=teamless==match.Players.Count?" Teams are unknown for this replay"+(match.TeamsUnknownReason.Length>0?": "+match.TeamsUnknownReason:"."):(match.Players.Any(p=>p.TeamInferred)?" Teams are inferred from spawn side and agree with every kill"+(apart.Length>0?" other than "+string.Join(" and ",apart):"")+".":" Teams are recorded in this replay's decoded data.")+(teamless>0?$" {Count(teamless,"player")} without a known team.":"");
    return $"Recorded data, whole match (0:00–{Clock(match.DurationMs)}): {Count(match.Rounds.Count,"round")}, {Count(match.Players.Count,"player")}, {Count(match.Kills.Count,"kill")}{(self>0?$" ({Count(self,"self-kill")})":"")}.\n\n"+
     "Player camera follows recorded aim, equipment and firing. Reload, zoom and weapon cosmetic states are used where this replay's decoded layers provide them. Native rigs use the selected agent's own arms; unavailable weapon skins use the class default look. Animation blending, camera punch and some skin shaders remain reconstructed. "+abilities+" Dead players and gaps have no POV.\n\n"+
     "Shot camera: your own camera over recorded player positions, equipment and life events. Bodies use native locomotion, firing and death clips. Animation graph, phase, attachments and corpse lifetime are reconstructed.\n\n"+
