@@ -370,4 +370,33 @@ class WorldEffectTests(LayerCase):
         self.assertEqual(data['left_out'], {'actor_not_recorded': 1})
 
 
+class MapObjectTests(LayerCase):
+    ORB, WALL = '/Game/GameObjects/CollectibleOrbs/UltPointOrb', '/Game/Environment/Fixture/Breakables/BP_Breakable_Fixture'
+
+    def test_orbs_say_when_they_were_taken_or_cleared(self):
+        self.x.match['rounds'][0]['end_phase_ms'] = 25_000
+        self.x.match['spike_plants'] = [{'time_ms': 20_000}]
+        for actor, end in ((500, 9000), (501, 12_000), (502, 20_000), (503, 24_990), (504, None)):
+            self.x.spawn(5000, actor, self.ORB, v(actor, 0, 0))
+            if end: self.x.close(end, actor)
+        self.x.rpc(9000, 36, 'OrbPickedUpRPC', {'CollectableOrb': ref(500), 'OrbGatherer': ref(101)})
+        orbs = self.build()['map_objects']['orbs']
+        self.assertEqual([(row['picked_up_ms'], row['pickup_basis'], row['player']) for row in orbs],
+                         [(9000, 'recorded_call', 1), (12_000, 'orb_gone_during_round', None)] + [(None, None, None)] * 3)
+        self.assertEqual(self.receipt['layers']['map_objects']['counts']['orbs_picked_up'], 2)
+
+    def test_a_wall_is_broken_only_when_it_goes_during_a_round(self):
+        for actor, end in ((600, 10_000), (601, 30_000), (602, None)):
+            self.x.spawn(100, actor, self.WALL, v(1, 2, 3), {'pitch': 0, 'yaw': 90, 'roll': 0})
+            if end: self.x.close(end, actor)
+        walls = self.build()['map_objects']['walls']
+        self.assertEqual([(row['broken_ms'], row['end_ms'], row['yaw']) for row in walls], [(10_000, 10_000, 90), (None, 30_000, 90), (None, 60_000, 90)])
+
+    def test_a_door_is_listed_only_with_recorded_changes(self):
+        for actor in (700, 701): self.x.spawn(100, actor, None)['actor_path'] = f'TimedDoor_{actor}'
+        self.x.export(200, 700, '/Script/Fixture.EffectManagerComponent', {})
+        self.x.export(5000, 701, '/Game/Fixture/Door.Door_C', {'IsOpen': True, 'Mover': ref(3)})
+        self.assertEqual([(row['actor_guid'], row['changes']) for row in self.build()['map_objects']['doors']], [(701, [{'time_ms': 5000, 'part': 'Door', 'values': {'IsOpen': True}}])])
+
+
 if __name__ == "__main__": unittest.main()
