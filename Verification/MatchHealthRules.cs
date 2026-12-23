@@ -5,7 +5,8 @@ namespace ValorantMvm;
 // drawn and of what the replay recorded, and turn them into faults. A rule that got nothing to look at says "not checked", never "passed".
 // Severities: "blocks" (the match cannot be shown), "wrong" (something false is shown), "missing" (something recorded is not shown),
 // "fallback" (a stand-in is shown), "needs eyes" (only a person can decide; the time is given).
-sealed record HealthFault(string Rule,string Severity,string Certainty,long StartMs,long EndMs,int Player,string Agent,string Subject,double? Value,double? Limit,int Samples,long WorstMs,string Evidence,string? Picture=null);
+// Place = where to look when it is not simply the player.
+sealed record HealthFault(string Rule,string Severity,string Certainty,long StartMs,long EndMs,int Player,string Agent,string Subject,double? Value,double? Limit,int Samples,long WorstMs,string Evidence,string? Picture=null,Point3D? Place=null);
 sealed record HealthRuleResult(string Name,string Title,string Status,long Checked,long Skipped,IReadOnlyDictionary<string,long> SkippedWhy,int Faults);
 // One line of the comparison between what the app shows and what the replay recorded.
 sealed record HealthParity(string What,long Checked,long Equal,double? LargestDifference,string Unit,string Basis,string Note="",long LargestMs=-1);
@@ -19,7 +20,7 @@ static class HealthLimits
  static double L(string name,double value,string unit,string why){all.Add(new(name,value,unit,why));return value;}
  internal static readonly double MergeGapMs=L("merge_gap",1500,"ms","samples of one problem less than this apart are one row"),
   RowsPerRule=L("rows_per_rule",200,"rows","the list stays readable; the total is always given"),
-  FloorGapCm=L("floor_gap",15,"cm","feet further than this from the floor under them for 3 samples in a row"),
+  FloorGapCm=L("floor_gap",18,"cm","feet further than this from the floor under them for 3 samples in a row; stairs give up to 16 cm, a missed crouch 20 cm"),
   FloorRunSamples=L("floor_run",3,"samples","one sample at the top of a step or jump is not a floating body"),
   FloorVerticalCmPerS=L("floor_vertical_speed",30,"cm/s","a body moving up or down faster than this is not standing"),
   FloorRangeCm=L("floor_range",900,"cm","no floor within this distance under the body"),
@@ -28,8 +29,8 @@ static class HealthLimits
   MapFitShare=L("map_fit_share",.95,"share","standing samples within the floor gap"),
   MapHoleCellCm=L("map_hole_cell",100,"cm","grid in which walked places without any floor are counted"),
   MisplacedCm=L("misplaced",90,"cm","hips this far sideways from the recorded place; a dash leans up to 75 cm"),
-  CorpseFloorCm=L("corpse_floor",45,"cm","a body lying 3 s after its death has its hips within this height of the floor"),
-  CorpsePushCm=L("corpse_push",165,"cm","the placement solver may move a body 170 cm; at its end it found no room"),
+  CorpseFloorCm=L("corpse_floor",45,"cm","a body lying 3 s after its death comes this close to a floor with some part, and with its hips"),
+  CorpseHidden=L("corpse_hidden",3,"joints","hands, feet or head behind a map surface as seen from the hips; one hand may reach into a wall"),
   BindTurnDeg=L("bind_turn",5,"degrees","every arm and leg joint within this of the model's built-in pose"),
   FrozenTurnDeg=L("frozen_turn",.5,"degrees","largest joint turn within 280 ms while running"),
   FrozenSpeed=L("frozen_speed",100,"cm/s","slower than this a body may hold still"),
@@ -48,6 +49,7 @@ static class HealthLimits
   PictureHoleShare=L("picture_hole",.005,"share of picture","one connected patch without map below the horizon"),PictureHorizonDeg=L("picture_horizon",-3,"degrees","pixels above this may be sky"),
   PictureBlackShare=L("picture_black",.02,"share of picture","one connected black patch on a surface with a valid direction"),PictureSquares=L("picture_squares",4,"squares","separate dark squares; particles without their picture look like this"),PictureSquarePixels=L("picture_square_size",60,"pixels","smaller dark squares are not counted"),PictureSquareLevel=L("picture_square_level",50,"of 255","all three colours at or below this"),PictureBlackLevel=L("picture_black_level",4,"of 255","all three colours at or below this"),
   PictureNormalShare=L("picture_normals",.01,"share of picture","surface pixels without a valid direction"),PictureBodyShare=L("picture_body",.005,"share of picture","players when one stands in clear view"),
+  ActorStandingCm=L("actor_standing",10,"cm","an ability object this close to the floor stands on it; one far above it is only marked when most of its kind stand"),PlayedBetweenM=L("played_between",16,"m","the ground between two walked places closer than this belongs to the played area"),
   PictureHandsShare=L("picture_hands",.01,"share of picture","own hands or gun in first person"),PictureLensShare=L("picture_lens",.6,"share of picture","own hands or gun filling the view");
 }
 
@@ -124,11 +126,42 @@ static class HealthRules
  };
  // How far a muzzle lies along the recorded line of fire (which starts at the eye) and beside it.
  internal static (double Along,double Beside) FromLine(Point3D p,Point3D start,Vector3D along){along.Normalize();var d=p-start;var a=Vector3D.DotProduct(d,along);return(a,(d-along*a).Length);}
- // A flight that goes through a surface well before it ends: the distance left at the first crossing. The first stretch leaves the hand and is not judged.
- internal static double? FlightThroughWall(Func<double,Point3D> at,Func<Point3D,Vector3D,double,double?> first,double clear=100,int steps=24)
+ // Whether a drawn part belongs to a class: its name stands there whole, not as the start of a longer name.
+ internal static bool Names(string source,string name)
+ {
+  static bool Letter(string s,int i)=>i>=0&&i<s.Length&&(char.IsLetterOrDigit(s[i])||s[i]=='_');
+  for(var at=source.IndexOf(name,StringComparison.Ordinal);at>=0;at=source.IndexOf(name,at+1,StringComparison.Ordinal))if(!Letter(source,at-1)&&!Letter(source,at+name.Length))return true;return false;
+ }
+ // How far the nearest part of a box is from the middle of the view (x is forward); 180 when all of it is behind the eye.
+ internal static double FromMiddle(Rect3D box)
+ {
+  var best=180d;for(var i=0;i<=8;i++)for(var j=0;j<=8;j++)for(var k=0;k<=8;k++){double x=box.X+box.SizeX*i/8,y=box.Y+box.SizeY*j/8,z=box.Z+box.SizeZ*k/8;if(x>1)best=Math.Min(best,Math.Atan2(Math.Sqrt(y*y+z*z),x)*180/Math.PI);}return best;
+ }
+ // Thrown things that pass walls in the game too.
+ internal static bool PassesWalls(string ability)=>ability.Contains("Nearsight",StringComparison.Ordinal);
+ // Which of these placed objects of one kind hang in the air although most of the kind stand on the floor. A kind that hangs by nature, or of
+ // which too few were placed, says nothing. Heights above the floor; null = nothing below.
+ internal static int[] Hanging(IReadOnlyList<double?> heights)
+ {
+  if(heights.Count<3||heights.Count(h=>h is { } v&&Math.Abs(v)<=HealthLimits.ActorStandingCm)*2<=heights.Count)return[];
+  return[..Enumerable.Range(0,heights.Count).Where(i=>heights[i] is not { } v||v>HealthLimits.ActorFloatingCm)];
+ }
+ // How a dead body lies: the hips above the floor, the closest any joint comes to a floor (null = nothing below any of them), and how many
+ // joints are behind a map surface as seen from the hips, which come first.
+ internal static (double? Hips,double? Closest,int Hidden) Lying(IReadOnlyList<Point3D> joints,Func<Point3D,double?> above,Func<Point3D,Vector3D,double,double?> first)
+ {
+  if(joints.Count==0)return(null,null,0);var heights=joints.Select(above).ToArray();var hidden=0;var hips=joints[0]+new Vector3D(0,0,10);
+  foreach(var joint in joints.Skip(1)){var d=joint-hips;var length=d.Length;if(length<=30)continue;d/=length;if(first(hips,d,length-15) is not null)hidden++;}
+  return(heights[0],heights.Min(),hidden);
+ }
+ // A player who is suddenly somewhere else (a teleport) is hit where the shooter still saw him, also when he stands still afterwards.
+ internal static bool Jumped(Point3D now,Point3D before)=>(now-before).Length>300;
+ // A flight that goes through a surface well before it ends: the distance left at the first crossing, and which share of the time it is there.
+ // The first stretch leaves the hand and is not judged.
+ internal static (double Left,double Share)? FlightThroughWall(Func<double,Point3D> at,Func<Point3D,Vector3D,double,double?> first,double clear=100,int steps=24)
  {
   var p=Enumerable.Range(0,steps+1).Select(i=>at(i/(double)steps)).ToArray();var left=new double[steps+1];for(var i=steps-1;i>=0;i--)left[i]=left[i+1]+(p[i+1]-p[i]).Length;
-  for(var i=0;i<steps;i++){var d=p[i+1]-p[i];var length=d.Length;if(length<1e-6||left[0]-left[i+1]<=clear)continue;d.Normalize();if(first(p[i],d,length) is { } hit&&left[0]-left[i]+hit>clear)return left[i]-hit;}
+  for(var i=0;i<steps;i++){var d=p[i+1]-p[i];var length=d.Length;if(length<1e-6||left[0]-left[i+1]<=clear)continue;d.Normalize();if(first(p[i],d,length) is { } hit&&left[0]-left[i]+hit>clear)return(left[i]-hit,(i+hit/length)/steps);}
   return null;
  }
  internal static double Angle(Vector3D a,Vector3D b)=>a.LengthSquared<1e-12||b.LengthSquared<1e-12?double.NaN:Vector3D.AngleBetween(a,b);
@@ -142,7 +175,8 @@ static class HealthRules
 // by the same amount are a map that sits in the wrong place, and only what is left is a body problem.
 sealed class FloorWatch(HealthLog log)
 {
- internal sealed record Sample(long TimeMs,int Player,string Agent,long LifeStartMs,Point3D Feet,bool Standing,double? GapCm);
+ // Doing = what the player is busy with when the recorded body is lower then ("planting the spike"); it belongs to the player, not to the map.
+ internal sealed record Sample(long TimeMs,int Player,string Agent,long LifeStartMs,Point3D Feet,bool Standing,double? GapCm,string Doing="");
  sealed record Flag(Sample At,string Rule);
  readonly Dictionary<int,(List<Sample> Run,string Rule)> runs=[];readonly List<Flag> flags=[];readonly List<double> gaps=[];readonly HashSet<(int,int)> walked=[],empty=[];
  long looked;internal IReadOnlyList<double> Gaps=>gaps;internal int WalkedCells=>walked.Count;internal int EmptyCells=>empty.Count;
@@ -151,7 +185,7 @@ sealed class FloorWatch(HealthLog log)
  {
   if(!s.Standing){runs.Remove(s.Player);return;}
   looked++;
-  walked.Add(Cell(s.Feet,HealthLimits.MapHoleCellCm));if(s.GapCm is { } gap)gaps.Add(gap);else empty.Add(Cell(s.Feet,HealthLimits.MapHoleCellCm));
+  walked.Add(Cell(s.Feet,HealthLimits.MapHoleCellCm));if(s.GapCm is { } gap){if(s.Doing.Length==0||Math.Abs(gap)<=HealthLimits.FloorGapCm)gaps.Add(gap);}else empty.Add(Cell(s.Feet,HealthLimits.MapHoleCellCm));
   var bad=s.GapCm is not { } g?"no-floor":g>HealthLimits.FloorGapCm?"floating":g<-HealthLimits.FloorGapCm?"underground":"";
   if(bad.Length==0){runs.Remove(s.Player);return;}
   if(!runs.TryGetValue(s.Player,out var run)||run.Rule!=bad||s.TimeMs-run.Run[^1].TimeMs>HealthLimits.MergeGapMs||run.Run[^1].LifeStartMs!=s.LifeStartMs)runs[s.Player]=run=([],bad);
@@ -163,7 +197,7 @@ sealed class FloorWatch(HealthLog log)
  // Flags of one kind in touching cells are one place, so a hole on a cell border is not two holes.
  IEnumerable<Flag[]> Places()
  {
-  foreach(var kind in flags.GroupBy(f=>f.Rule))
+  foreach(var kind in flags.Where(f=>f.At.Doing.Length==0||f.Rule!="underground").GroupBy(f=>f.Rule))
   {
    var cells=kind.GroupBy(f=>Cell(f.At.Feet,HealthLimits.FloorCellCm)).ToDictionary(g=>g.Key,g=>g.ToArray());var open=new HashSet<(int X,int Y)>(cells.Keys);
    foreach(var start in cells.Keys)
@@ -193,11 +227,13 @@ sealed class FloorWatch(HealthLog log)
   var used=new HashSet<Flag>(ReferenceEqualityComparer.Instance);
   {
    log.Checked("map-floor",walked.Count);
+   foreach(var f in flags.Where(f=>f.At.Doing.Length>0&&f.Rule=="underground"))
+   {used.Add(f);var row=Row(f,"wrong","the recorded body is lower here, the drawn one stays upright; measured down from the recorded place");log.Once(row with{Subject="feet below the floor while "+f.At.Doing});}
    foreach(var g in Places())
    {
     if(g.Select(f=>(f.At.Player,f.At.LifeStartMs)).Distinct().Count()<2)continue;
     foreach(var f in g)used.Add(f);var worst=g.OrderByDescending(f=>Math.Abs(f.At.GapCm??HealthLimits.FloorRangeCm)).First();
-    log.Add(new("map-floor","wrong",follows.Length>0?"follows from map-fit":"exact",g.Min(f=>f.At.TimeMs),g.Max(f=>f.At.TimeMs),-1,"",$"{(g[0].Rule=="no-floor"?"no floor":g[0].Rule=="floating"?"floor too low":"floor too high")} near {Place(worst.At.Feet)}",worst.At.GapCm,HealthLimits.FloorGapCm,g.Count(),worst.At.TimeMs,$"{g.Select(f=>(f.At.Player,f.At.LifeStartMs)).Distinct().Count()} separate lives have the same problem here{follows}"));
+    log.Add(new("map-floor","wrong",follows.Length>0?"follows from map-fit":"exact",g.Min(f=>f.At.TimeMs),g.Max(f=>f.At.TimeMs),-1,"",$"{(g[0].Rule=="no-floor"?"no floor":g[0].Rule=="floating"?"floor too low":"floor too high")} near {Place(worst.At.Feet)}",worst.At.GapCm,HealthLimits.FloorGapCm,g.Count(),worst.At.TimeMs,$"{g.Select(f=>(f.At.Player,f.At.LifeStartMs)).Distinct().Count()} separate lives have the same problem here{follows}",null,worst.At.Feet));
    }
   }
   foreach(var f in flags)if(!used.Contains(f))log.Add(Row(f,follows.Length>0?"needs eyes":"wrong","measured down from the recorded place"+follows));
@@ -383,7 +419,7 @@ static class PictureRules
   if(e.FlatMap)foreach(var rule in new[]{"picture-hole","picture-normals"})log.Skip(rule,"the flat stand-in map is shown");
   else
   {
-   log.Checked("picture-hole");if(Hole(p,e.Ground) is { } hole)Bad("picture-hole","wrong","hole in the map",hole.Pixels/all,HealthLimits.PictureHoleShare,"no map below the horizon inside the played area, "+Where(hole));
+   log.Checked("picture-hole");if(Hole(p,e.Ground) is { } hole)Bad("picture-hole","needs eyes","hole in the map or a real drop",hole.Pixels/all,HealthLimits.PictureHoleShare,"nothing is drawn below the horizon inside the played area, "+Where(hole));
    log.Checked("picture-normals");var broken=BadNormals(p);if(broken>HealthLimits.PictureNormalShare)Bad("picture-normals","wrong","broken shading",broken,HealthLimits.PictureNormalShare,"map surfaces without a valid direction");
   }
   log.Checked("picture-black");if(Black(p) is { } black)Bad("picture-black","needs eyes","black patch",black.Pixels/all,HealthLimits.PictureBlackShare,"completely black surface "+Where(black));
@@ -394,6 +430,18 @@ static class PictureRules
    log.Checked("picture-hands");var share=Share(p,3);if(share<HealthLimits.PictureHandsShare)Bad("picture-hands","missing","no hands or gun",share,HealthLimits.PictureHandsShare,"first person while a gun is held");
    if(e.Scope){log.Skip("picture-lens","the picture of a scope");return;}log.Checked("picture-lens");if(share>HealthLimits.PictureLensShare)Bad("picture-lens","wrong","gun fills the view",share,HealthLimits.PictureLensShare,"own hands or gun cover the picture");
   }
+ }
+}
+
+// Where the match was played, in cells of one metre: where somebody walked, and the ground between two walked places near each other.
+sealed class PlayedArea(IReadOnlySet<(int X,int Y)> walked)
+{
+ readonly Dictionary<(int,int),bool> known=[];
+ internal bool Has(double x,double y)
+ {
+  var c=(X:(int)Math.Floor(x/100),Y:(int)Math.Floor(y/100));if(known.TryGetValue(c,out var v))return v;var most=(int)HealthLimits.PlayedBetweenM;
+  int Reach(int dx,int dy){for(var i=1;i<most;i++)if(walked.Contains((c.X+dx*i,c.Y+dy*i)))return i;return most;}
+  return known[c]=walked.Contains(c)||new[]{(1,0),(0,1),(1,1),(1,-1)}.Any(d=>Reach(d.Item1,d.Item2)+Reach(-d.Item1,-d.Item2)<=most);
  }
 }
 
@@ -434,7 +482,7 @@ static class HealthWalk
 // The floor under a point, from the shown map's own triangles (vertical lines only). Cells are filled when something first stands there.
 sealed class FloorMap(IEnumerable<System.Windows.Media.Media3D.MeshGeometry3D> meshes)
 {
- const double Cell=100;internal const double CapsuleCm=25,StepCm=60,HeadCm=170;const int Block=8;
+ const double Cell=100;internal const double CapsuleCm=25,BodyCm=42,StepCm=60,HeadCm=170;const int Block=8;
  readonly (Rect3D Bounds,MeshGeometry3D Mesh)[] leaves=[..meshes.Where(m=>m.TriangleIndices.Count>=3).Select(m=>(m.Bounds,m))];
  readonly record struct Tri(float Ax,float Ay,float Az,float Bx,float By,float Bz,float Cx,float Cy,float Cz);
  readonly Dictionary<(int,int),Tri[]?> cells=[];readonly HashSet<(int,int)> blocks=[];readonly Dictionary<MeshGeometry3D,(Point3D[] P,int[] I)> open=new(ReferenceEqualityComparer.Instance);
@@ -470,12 +518,15 @@ sealed class FloorMap(IEnumerable<System.Windows.Media.Media3D.MeshGeometry3D> m
   }
   return best;
  }
+ static readonly (double X,double Y)[] rim=[..Enumerable.Range(0,16).Select(i=>(BodyCm*Math.Cos(i*Math.PI/8),BodyCm*Math.Sin(i*Math.PI/8)))];
  // How far the feet are above the floor (negative: below it), taking the best of five lines through the body's width; null = no floor at all.
+ // Somebody at an edge stands on whatever the rim of the body still touches, so the rim is tried before the feet are called wrong.
  internal double? Gap(Point3D feet)
  {
   double? best=null;var around=new[]{(0d,0d),(CapsuleCm,0),(-CapsuleCm,0),(0,CapsuleCm),(0,-CapsuleCm)};
   foreach(var (x,y) in around)if(Highest(feet.X+x,feet.Y+y,feet.Z+StepCm,feet.Z-HealthLimits.FloorRangeCm) is { } z&&(best is null||Math.Abs(feet.Z-z)<Math.Abs(best.Value)))best=feet.Z-z;
   if(best is { } good&&Math.Abs(good)<=HealthLimits.FloorGapCm)return best;
+  foreach(var (x,y) in rim)if(Highest(feet.X+x,feet.Y+y,feet.Z+StepCm,feet.Z-HealthLimits.FloorGapCm) is { } z&&Math.Abs(feet.Z-z)<=HealthLimits.FloorGapCm)return feet.Z-z;
   // Deeper in the ground than a step: a surface between the knees and the head, on all lines, is the floor the body is under.
   double? above=null;var found=0;foreach(var (x,y) in around)if(Highest(feet.X+x,feet.Y+y,feet.Z+HeadCm,feet.Z+StepCm) is { } z){found++;if(above is null||z<above)above=z;}
   return found==around.Length&&(best is null||best>HealthLimits.FloorGapCm)?feet.Z-above:best;

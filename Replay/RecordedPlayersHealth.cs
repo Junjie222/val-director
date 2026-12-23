@@ -67,6 +67,12 @@ internal sealed partial class RecordedPlayers
   }
   return new(angles.Count==0?double.NaN:angles.Max(),[..angles],angles.Count==0?1:least,angles.Count==0?1:most,basis,right,support,barrel,At("Pelvis"),root);
  }
+ // The main joints of the drawn body in the world, hips first. Empty when no body is shown.
+ internal Point3D[] HealthJoints(int player,long time)
+ {
+  if(player<0||player>=match.Players.Count||AnimationAt(player,time) is not { } state||!rigs.TryGetValue(match.Players[player].AgentCodename,out var rig))return[];
+  var global=GlobalsAt(rig,state);var root=PresentationRoot(state);return[..new[]{"Pelvis","Spine1","Neck","Head","L_Hand","R_Hand","L_Knee","R_Knee","L_Foot","R_Foot"}.Select(n=>Array.IndexOf(rig.Names,n)).Where(i=>i>=0).Select(i=>BoneWorldFrame(global[i],root,root.Z,state.Sample.ViewYawDeg).Origin)];
+ }
  // The distance from a world point to a named bone of the drawn body (the line from the bone to its next joints), and where the point lies
  // from there in the body's own directions (x front, y left, z up). Null when that bone or body is not there.
  internal (double DistanceCm,Vector3D BodyOffset)? HealthBoneDistance(int player,long time,string bone,Point3D point)
