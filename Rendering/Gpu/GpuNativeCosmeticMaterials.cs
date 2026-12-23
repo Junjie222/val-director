@@ -31,7 +31,7 @@ sealed partial class GpuWorldRenderer
  int NativeCosmeticTexture(string file,string role,bool prepared=false)
  {
   // A prepared picture is named by its content, so skins that share one also share it here.
-  var key=(prepared?Path.GetFileName(file):file,role);if(nativeCosmeticTextures.TryGetValue(key,out var texture))return texture;
+  var key=(prepared?NativeCosmeticMaterials.PictureKey(file):file,role);if(nativeCosmeticTextures.TryGetValue(key,out var texture))return texture;
   var (bytes,width,height)=NativeCosmeticMaterials.Pixels(file);
   // The path tracer reads the glow from a picture of its own: in red as it is, or coded as sRGB in all three.
   if(role is "glow" or "glow-srgb")for(var i=0;i<bytes.Length;i+=4){var v=role=="glow"?bytes[i+1]:(byte)MathF.Round(255*NativeSrgb(bytes[i+1]/255f));bytes[i]=bytes[i+1]=bytes[i+2]=v;bytes[i+3]=255;}
@@ -41,7 +41,7 @@ sealed partial class GpuWorldRenderer
  int PreparedBaseTexture(Material material)
  {
   if(!NativeCosmeticMaterials.TryGet(material,out var optional)||optional is not {Prepared:true,BaseColourFile:{ } file} binding)return 0;
-  var role=binding.BlendMode switch{0=>"base",1=>$"cut {binding.Clip:R}",_=>"blend"};var key=(Path.GetFileName(file),role);if(nativeCosmeticTextures.TryGetValue(key,out var texture))return texture;
+  var role=binding.BlendMode switch{0=>"base",1=>$"cut {binding.Clip:R}",_=>"blend"};var key=(NativeCosmeticMaterials.PictureKey(file),role);if(nativeCosmeticTextures.TryGetValue(key,out var texture))return texture;
   var (bytes,width,height)=NativeCosmeticMaterials.Pixels(file);NativeCosmeticMaterials.Cut(bytes,binding.BlendMode,binding.Clip);
   texture=UploadCompressed(width,height,bytes,role);nativeCosmeticTextures.Add(key,texture);return texture;
  }
@@ -60,7 +60,7 @@ sealed partial class GpuWorldRenderer
  // MRS has specular in blue where the shared shader expects ambient occlusion: that comes from the red of AEM, whose green says how much the surface glows.
  int NativeCosmeticMasks(string? mrs,string? aem,bool prepared=false)
  {
-  var key=(prepared?Path.GetFileName(mrs)+"|"+Path.GetFileName(aem):mrs+"|"+aem,"masks");if(nativeCosmeticTextures.TryGetValue(key,out var texture))return texture;
+  var key=(prepared?NativeCosmeticMaterials.PictureKey(mrs)+"|"+NativeCosmeticMaterials.PictureKey(aem):mrs+"|"+aem,"masks");if(nativeCosmeticTextures.TryGetValue(key,out var texture))return texture;
   var (bytes,width,height)=NativeCosmeticMaterials.SurfaceMasks(mrs,aem);texture=prepared?UploadCompressed(width,height,bytes,"masks"):UploadBgra(width,height,bytes);nativeCosmeticTextures.Add(key,texture);return texture;
  }
  static float NativeLinear(float srgb)=>srgb<=.04045f?srgb/12.92f:MathF.Pow((srgb+.055f)/1.055f,2.4f);
@@ -79,6 +79,6 @@ sealed partial class GpuWorldRenderer
    A=result.A*(textured?binding.Opacity:1),Blend=binding.BlendMode>=2,OpaqueAlpha=binding.BlendMode==0,
    SourceTranslucent=binding.BlendMode>=2,AlphaTexture=binding.BlendMode==1?result.Texture:0,Clip=binding.BlendMode==1?binding.Clip:0,
    NormalMapped=normal!=0,NormalTexture=normal,MraTexture=masks,
-   Emissive=result.Emissive||binding.Unlit,NativeUniformEmission=uniformEmission,NativeEmission=glows?binding.GlowLinear:binding.EmissionLinear,NativeGlowFile=glows?binding.AemFile:null,NativePrepared=binding.Prepared,NativeGlowTimesBase=binding.GlowTimesBase};
+   Emissive=result.Emissive||binding.Unlit,NativeUniformEmission=uniformEmission,NativeEmission=glows?binding.GlowLinear:uniformEmission?NativeCosmeticMaterials.HeldGlow(binding.EmissionLinear):binding.EmissionLinear,NativeGlowFile=glows?binding.AemFile:null,NativePrepared=binding.Prepared,NativeGlowTimesBase=binding.GlowTimesBase};
  }
 }

@@ -130,7 +130,7 @@ internal static class SourceMeleeMaterials
 // Local source descriptors retain native texture roles and HDR linear parameters.
 // A ramp, rayplane, HDRI, LUT, mask or animation curve is never treated as albedo.
 // This is a bounded static material interpretation; proprietary graph evaluation is not reproduced.
-internal static class NativeCosmeticMaterials
+internal static partial class NativeCosmeticMaterials
 {
  internal sealed record Binding(string Name,string? BaseColourFile,string? NormalFile,string? SpecularMasksFile,string? EmissiveMaskFile,
   int BlendMode,float Clip,bool Unlit,Vector3 TintLinear,Vector3 EmissionLinear,float Opacity,string SpecularPacking,string Evidence,JsonElement Descriptor)
@@ -165,7 +165,8 @@ internal static class NativeCosmeticMaterials
   (a.GetProperty("sha256").GetString()==b.GetProperty("sha256").GetString()||a.GetProperty("file").GetString()==b.GetProperty("file").GetString());
  static bool ProceduralRole(string role)=>role.Equals("Water_Custom_Tex",StringComparison.OrdinalIgnoreCase)||
   role.Contains("ramp",StringComparison.OrdinalIgnoreCase)||role.Contains("gradient",StringComparison.OrdinalIgnoreCase)||
-  role.Contains("lut",StringComparison.OrdinalIgnoreCase)||role.Contains("rayplane",StringComparison.OrdinalIgnoreCase);
+  role.Contains("lut",StringComparison.OrdinalIgnoreCase)||role.Contains("rayplane",StringComparison.OrdinalIgnoreCase)||
+  new[]{"HDRI","Smokyness","Flipbook","UVdist","LightGlow"}.Any(x=>role.Contains(x,StringComparison.OrdinalIgnoreCase));
  // PM_Diffuse is an exporter convenience alias, not a native graph output. In particular,
  // Ninja's liquid MI aliases its 128x4 Wave_Ramp_Color LUT to PM_Diffuse/base_color.
  // Explicit native colour roles win; otherwise never promote a procedural role to albedo.
@@ -265,6 +266,7 @@ internal static class NativeCosmeticMaterials
  {var brush=new SolidColorBrush(Color.FromArgb(Byte(alpha),Byte(Srgb(Math.Max(0,linear.X))),Byte(Srgb(Math.Max(0,linear.Y))),Byte(Srgb(Math.Max(0,linear.Z)))));brush.Freeze();return brush;}
  internal static (byte[] Bgra,int Width,int Height) Pixels(string path)
  {
+  if(path.StartsWith('@'))return Compose(path);
   using var stream=File.OpenRead(path);var frame=BitmapDecoder.Create(stream,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad).Frames[0];
   BitmapSource converted=frame.Format==PixelFormats.Bgra32?frame:new FormatConvertedBitmap(frame,PixelFormats.Bgra32,null,0);
   var pixels=new byte[checked(converted.PixelWidth*converted.PixelHeight*4)];converted.CopyPixels(pixels,converted.PixelWidth*4,0);return(pixels,converted.PixelWidth,converted.PixelHeight);
@@ -312,8 +314,11 @@ internal static class NativeCosmeticMaterials
  {
   if(!Has(descriptor,"native_parameters",out _))return null;
   var identity=Path.GetFullPath(directory)+"\n"+descriptor.GetRawText();lock(materialCache)if(materialCache.TryGetValue(identity,out var kept)&&kept.TryGetTarget(out var existing))return existing;
-  var binding=Describe(descriptor,directory)with{Prepared=File.Exists(Path.Combine(directory,PreparedCosmetics.Record))};var p=Child(descriptor,"native_parameters");var colours=Child(p,"Colors");Brush? brush=null;var emissive=false;
-  if(binding.BaseColourFile is{} path)brush=Texture(path,binding.BlendMode,binding.Clip,binding.Prepared);
+  var binding=Made(Describe(descriptor,directory),descriptor,directory)with{Prepared=File.Exists(Path.Combine(directory,PreparedCosmetics.Record))};var p=Child(descriptor,"native_parameters");var colours=Child(p,"Colors");Brush? brush=null;var emissive=false;
+  // Light strips carry a picture of the part they sit in, but show only their light.
+  if(Colour(colours,"LED Emissive Color")is{} led&&Number(Child(p,"Scalars"),"LED Emissive Base Intensity",0)is>0 and var power)
+  {led=HeldGlow(led*power);brush=Solid(led/Math.Max(1,Math.Max(led.X,Math.Max(led.Y,led.Z))),1);emissive=true;binding=binding with{EmissionLinear=led,UniformGlow=true,BlendMode=0,BaseColourFile=null,Evidence=binding.Evidence+" Light strip in its own colour; best guess."};}
+  else if(binding.BaseColourFile is{} path)brush=Texture(path,binding.BlendMode,binding.Clip,binding.Prepared);
   else if(binding.BlendMode!=1&&Colour(colours,"DiffuseColor","Base Color","BaseColor")is{} constant)
   {brush=Solid(constant,binding.BlendMode==0?1:binding.Opacity);binding=binding with{ConstantBaseColourLinear=constant,TintLinear=Vector3.One};}
   // Glowing parts and gems have no surface picture; what they are is told by the parameters they carry.
