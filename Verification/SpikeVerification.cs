@@ -15,11 +15,12 @@ internal static class SpikeVerification
   "carried":[{"player":1,"start_ms":1000,"end_ms":20000},{"player":2,"start_ms":110000,"end_ms":120000}],
   "dropped":[{"start_ms":20000,"end_ms":25000,"x":100,"y":200,"z":30,"yaw":45},{"start_ms":5,"end_ms":9,"x":null,"y":1,"z":2,"yaw":0}],
   "plants":[{"player":1,"creature_guid":null,"start_ms":26000,"end_ms":26500,"completed":false,"x":null,"y":null,"z":null,"site":"A"},
-            {"player":1,"creature_guid":null,"start_ms":30000,"end_ms":34000,"completed":true,"x":500,"y":-600,"z":70,"site":"A"},
+            {"player":1,"creature_guid":null,"start_ms":30000,"end_ms":34000,"completed":true,"x":500,"y":-600,"z":70,"yaw":12,"site":"A"},
             {"player":2,"creature_guid":77,"start_ms":116000,"end_ms":120000,"completed":true,"x":1,"y":2,"z":3,"site":null}],
-  "defuses":[{"player":3,"creature_guid":null,"start_ms":50000,"end_ms":52000,"completed":false},{"player":3,"creature_guid":null,"start_ms":60000,"end_ms":67000,"completed":true}],
+  "defuses":[{"player":3,"creature_guid":null,"start_ms":50000,"end_ms":52000,"completed":false},{"player":3,"creature_guid":null,"start_ms":60000,"half_ms":63500,"end_ms":67000,"completed":true}],
   "exploded":[{"time_ms":165000,"x":1,"y":2,"z":3}]}
  """;
+ static readonly SpikeLight Lamp=new(45,[(45,1),(20,.5),(10,.25),(5,.15),(1,.1)],[(0,0),(2.1,0),(2.13,5),(2.48,1)]);
  public static IReadOnlyList<string> Run()
  {
   var checks=new List<string>();void Check(bool value,string name){if(!value)throw new InvalidDataException("Spike check failed: "+name);checks.Add(name);}
@@ -30,24 +31,32 @@ internal static class SpikeVerification
  {
   var data=Data(Match);
   check(data.Carried.Count==2&&data.Dropped.Count==1&&data.Plants.Count==3&&data.Defuses.Count==2&&data.Exploded.Count==1&&data.LeftOut==1,"a dropped row without a place is left out and counted, the rest is read");
-  check(data.CarrierAt(999) is null&&data.CarrierAt(1000)?.Player==1&&data.CarrierAt(19_999)?.Player==1&&data.CarrierAt(20_000) is null&&data.Carries(2,115_000)&&!data.Carries(1,115_000),"a carrier has the spike from its first to before its last millisecond");
+  check(data.CarrierAt(999) is null&&data.CarrierAt(1000)?.Player==1&&data.CarrierAt(19_999)?.Player==1&&data.CarrierAt(20_000) is null&&data.CarrierAt(115_000) is {Player:2,CreatureGuid:77}&&!data.Carries(1,115_000),"a carrier has the spike from its first to before its last millisecond");
   check(data.World.Count==2&&data.PlantedAt(33_999) is null&&data.PlantedAt(34_000) is {DefusedMs:67_000}&&data.PlantedAt(99_999) is not null&&data.PlantedAt(100_000) is null,"a planted spike stands until its round ends, and an unfinished plant puts none down");
   check(data.PlantedAt(121_000) is {Explosion.TimeMs:165_000}&&data.PlantedAt(164_999) is not null&&data.PlantedAt(165_000) is null,"a planted spike is gone when it explodes");
   check(data.PlantingBy(2,117_000) is null&&data.PlantingAt(117_000)?.CreatureGuid==77,"a creature's plant is not its player's own");
   check(Data(Match.Replace("\"end_ms\":120000}],","\"end_ms\":120000},{\"player\":0,\"start_ms\":80000,\"end_ms\":81000}],")).PlantedAt(80_000) is null,"the next carried spike ends the planted one, also where a round start is late");
-  var standing=SpikePresentation.StandingAt(data,21_000);check(standing is {State:"dropped",Yaw:45}&&standing.Root==new Point3D(100,-200,30),"a dropped spike lies at its recorded place in the app's axes");
-  standing=SpikePresentation.StandingAt(data,40_000,(player,time)=>player==1&&time==34_000?12:null);check(standing is {State:"planted",Yaw:12,DefuseProgress:0}&&standing.Root==new Point3D(500,600,70),"a planted spike stands at its recorded place, facing as its planter looked");
-  check(SpikePresentation.StandingAt(data,51_000) is {State:"defusing",DefuseProgress:>.14 and <.15}&&SpikePresentation.StandingAt(data,53_000) is {State:"planted"}&&SpikePresentation.StandingAt(data,70_000) is {State:"defused",Light:0},"a defuse shows while it runs, a broken-off one ends, a finished one puts the light out");
-  check(SpikePresentation.StandingAt(data,10_000) is null&&SpikePresentation.StandingAt(data,28_000) is null,"nothing stands in the world while a player has the spike or nothing is recorded");
-  check(!SpikeData.Empty.Any&&SpikePresentation.StandingAt(SpikeData.Empty,1000) is null,"a match without the record shows no spike");
+  SpikePresentation.Standing? StandingAt(SpikeData from,long time)=>SpikePresentation.StandingAt(from,time,Lamp);
+  var standing=StandingAt(data,21_000);check(standing is {State:"dropped",Yaw:45}&&standing.Root==new Point3D(100,-200,30),"a dropped spike lies at its recorded place in the app's axes");
+  standing=StandingAt(data,40_000);check(standing is {State:"planted",Yaw:12,HalfDone:false,Power:4}&&standing.Root==new Point3D(500,600,70),"a planted spike stands at its recorded place and heading, its lamps on");
+  check(StandingAt(data,51_000) is {State:"defusing",HalfDone:false}&&StandingAt(data,53_000) is {State:"planted"}&&StandingAt(data,64_000) is {State:"defusing",HalfDone:true}&&StandingAt(data,70_000) is {State:"defused",Power:0,HalfDone:true},"a defuse shows while it runs with its recorded half, a broken-off one ends, a finished one puts the lamps out");
+  check(StandingAt(data,10_000) is null&&StandingAt(data,28_000) is null,"nothing stands in the world while a player has the spike or nothing is recorded");
+  check(!SpikeData.Empty.Any&&StandingAt(SpikeData.Empty,1000) is null,"a match without the record shows no spike");
+  var thrown=Data("""{"schema":"mvm-spike-1","dropped":[{"thrown_ms":1000,"start_ms":1400,"end_ms":5000,"x":300,"y":0,"z":10,"yaw":-170,"flight":[[1000,100,0,110,170,0],[1200,200,0,210,170,40]]},{"thrown_ms":6000,"start_ms":6300,"end_ms":6300,"landed":false,"x":9,"y":9,"z":9,"yaw":0,"flight":[[6000,1,1,1,0,0],[6300,9,9,9,0,0]]},{"start_ms":7000,"end_ms":8000,"x":1,"y":1,"z":1,"yaw":5,"flight":[[7000,1,1],"x"]}]}""");
+  standing=StandingAt(thrown,1300);check(StandingAt(thrown,999) is null&&standing is {State:"dropped",Pitch:20}&&standing.Root==new Point3D(250,0,110)&&Math.Abs(Math.IEEERemainder(standing.Yaw-180,360))<1e-9,"a thrown spike flies along its recorded way, turning the short way round");
+  check(StandingAt(thrown,2000) is {Yaw:-170,Pitch:0}&&StandingAt(thrown,6100) is not null&&StandingAt(thrown,6300) is null&&StandingAt(thrown,7500) is {Yaw:5},"it then lies where it landed; one caught in the air never lies; a damaged way is left out");
+  check(!data.Carries(2,117_000)&&data.CarriedBy(77,112_000)&&!data.CarriedBy(77,109_000)&&data.Carries(1,2000),"a creature that plants had the spike since it took it, not its player");
+  var unseen=Data("""{"schema":"mvm-spike-1","plants":[{"player":1,"start_ms":null,"end_ms":9000,"completed":true,"x":1,"y":2,"z":3},{"player":1,"start_ms":null,"end_ms":9500,"completed":false}]}""");check(unseen is {LeftOut:1,World.Count:1}&&StandingAt(unseen,9000) is {State:"planted",Yaw:0},"a plant whose start is not recorded still stands from its end");
   check(refused(()=>Data("""{"schema":"mvm-spike-2"}"""))&&refused(()=>Data("{"))&&refused(()=>Data("""{"schema":"mvm-spike-1","source_replay_sha256":"cc"}""")),"another format, a cut file and another replay's record are refused");
   check(Data("""{"schema":"mvm-spike-1","carried":[{"player":9,"start_ms":1,"end_ms":2},{"player":0,"start_ms":5,"end_ms":5},{"player":0,"start_ms":"x","end_ms":5},7],"dropped":null}""") is {Any:false,LeftOut:4},"a player outside the match, an empty span and rows of another kind are left out");
  }
  static void Light(Action<bool,string> check)
  {
-  check(SpikeLight.FlashesUntil(25)==25&&SpikeLight.FlashesUntil(35)==45&&SpikeLight.FlashesUntil(40)==65&&SpikeLight.FlashesUntil(45)==105,"the light flashes faster in four steps");
-  check(SpikeLight.At(0)==1&&SpikeLight.At(1)==1&&SpikeLight.At(.9)==0&&SpikeLight.At(-1)==0&&SpikeLight.At(45)==1,"each flash starts bright and is dark before the next");
-  check(SpikeLight.At(25.5)>.999&&SpikeLight.At(25.45)==0&&SpikeLight.At(40.125)>.999&&SpikeLight.At(40.12)==0,"the faster steps still go dark between two flashes");
+  bool Near(double value,double wanted)=>Math.Abs(value-wanted)<1e-6;int Beeps(double from,double to){var n=0;for(var t=(int)(from*1000);t<(int)(to*1000);t++)if(Lamp.Planted((t+1)/1000d)>Lamp.Planted(t/1000d))n++;return n;}
+  check(Near(Lamp.Planted(0),4)&&Near(Lamp.Planted(.5),2.5)&&Near(Lamp.Planted(7),4)&&Lamp.Planted(.999)<1.01&&Lamp.Planted(-1)==0&&Lamp.Planted(45)==1,"each beep flashes and fades until the next");
+  check(Beeps(5,10)==5&&Beeps(26,31)==10&&Beeps(35.5,39.5)==16&&Beeps(44.05,44.95)==9,"the beeps come faster with 20, 10, 5 and 1 seconds left");
+  check(Lamp.Planting(1)==0&&Near(Lamp.Planting(2.13),5)&&Near(Lamp.Planting(2.305),3)&&Lamp.Planting(4)==1&&Lamp.LitFrom==2.13,"a plant switches the lamps on with a flash");
+  using var damaged=JsonDocument.Parse("""{"fuse_seconds":45,"beeps":[[45,1],[20,0]],"plant_power":[]}""");var refused=false;try{SpikeLight.Read(damaged.RootElement);}catch(InvalidDataException){refused=true;}check(refused,"a beep without a length is refused");
  }
  static AbilityViewmodels.Montage Montage(string action,string target,string clip,double length,bool loops=false)=>new(action,target,clip+"_Montage",length,1,1,.1,.2,true,false,[new(clip,0,0,length,1)],[new("Default",loops?"Default":"",0)],[]);
  static void Hands(Action<bool,string> check)
@@ -62,6 +71,11 @@ internal static class SpikeVerification
   check(At(3,59_990,66_500).Layered!.Layers.Single(l=>l.Clip=="Defuse").Seconds is >.49 and <.51,"a defuse goes on in its loop for as long as it is recorded");
   check(At(2,115_000,117_000).Layered!.Phase=="idle","a creature's plant does not move its player's hands");
   check(SpikePresentation.HandsAt(hands with{Rig=null},0,data,0,5000).LibraryWeapon=="Hands:E","empty hands ask for no object");
+  var lit=hands with{RigLit="RigLit",LitFrom=2.13};check(SpikePresentation.HandsAt(lit,29_500,data,1,32_100).LibraryWeapon=="Rig"&&SpikePresentation.HandsAt(lit,29_500,data,1,32_200).LibraryWeapon=="RigLit"&&SpikePresentation.HandsAt(lit,25_900,data,1,26_600).LibraryWeapon=="Rig","the spike in the hands lights up during the plant");
+  var effects=new AbilityViewmodels.Ability("effects","","",new Dictionary<string,string>(),[Montage("FXC_UseOrb","arms","Orb",2),Montage("FXC_UseOrb","gun","OrbGun",2)],null,[],[]);SpikePresentation.Move[] recorded=[new("FXC_UseOrb",1000,1500),new("FXC_UseOrb",9900,12_000),new("FXC_Other",10_100,null)];
+  var moves=SpikePresentation.Moves(recorded,10_000,11_000);check(moves.Count==2&&moves[0].StartMs==9900&&SpikePresentation.Moves(recorded,20_000,21_000).Count==0,"an effect belongs to what the hands hold when it starts, also a moment before");
+  var orb=SpikePresentation.HandsAt(hands with{Rig=null},10_000,data,0,11_000,effects,moves).Layered!;check(orb.Phase=="FXC_UseOrb"&&orb.Layers.Single() is {Clip:"Orb",Seconds:1.1,Weight:1}&&SpikePresentation.HandsAt(hands with{Rig=null},10_000,data,0,12_300,effects,moves).Layered!.Layers.Count==0,"empty hands move with the recorded effect and rest when it stops");
+  check(SpikePresentation.Leaf("/Game/A/FXC_UseOrb")=="FXC_UseOrb"&&SpikePresentation.Leaf("/Game/A/B.B_C")=="B","an effect is found by its name");
   var body=new SpikeLibrary.Hands("E",null,new Dictionary<string,string>{["upper_idle"]="HoldUpper"},new("E","","",new Dictionary<string,string>(),[Montage("plant","upper","PlantUpper",4),Montage("plant","lower","PlantLower",4)],null,[],[]));
   var pose=SpikePresentation.BodyPoseAt(body,29_500,data,1,32_000);check(pose.Count==3&&pose[0] is {Clip:"HoldUpper",Upper:true,Loop:true,Weight:1}&&pose.Any(l=>l is {Clip:"PlantLower",Upper:false,Loop:false})&&pose.Any(l=>l is {Clip:"PlantUpper",Upper:true}),"a planting body moves its upper and lower half over its hold");
  }
@@ -87,24 +101,28 @@ internal static class SpikeVerification
    var values=new List<byte>();values.AddRange("MVMPOV01"u8.ToArray());values.AddRange(BitConverter.GetBytes(1));values.AddRange(BitConverter.GetBytes(0));foreach(var height in new[]{0f,20f})foreach(var x in new[]{0,0,0,1,0,0,height,1,1,1f})values.AddRange(BitConverter.GetBytes(x));
    object Clip(string name,string target)=>new{name,target,weapon="E",state="idle",byte_offset=16,frames=2,length=1.0,rate=1.0,bones=new[]{"Root"},keyed="1",reliable="1"};
    object Play(string action,string target,string clip)=>new{action,target,montage=clip,length=1.0,blend_in=0.0,blend_out=.2,segments=new[]{new{clip,start_pos=0.0,anim_start=0.0,anim_end=1.0,rate=1.0}},sections=new[]{new{name="Default",next="",time=0.0}}};
-   var glow=new{name="Lamp",native_parameters=new{BlendMode=0,Colors=new Dictionary<string,object>{["Emissive Color"]=new{R=4.0,G=0.0,B=0.0,A=1.0}},Scalars=new{},Properties=new{BasePropertyOverrides=new{ShadingModel="EMaterialShadingModel::MSM_Unlit"}}},textures=new{}};
+   var glow=new{name="Lamp",native_parameters=new{BlendMode=0,Colors=new Dictionary<string,object>{["Base Color"]=new{R=.01,G=.01,B=.01,A=1.0}},Scalars=new{},Properties=new{}},textures=new{}};
    var rig=Put("spike.glb",Glb());var animation=Put("a.bin",[..values]);
    object Manifest(object? changed=null)=>new
    {
     schema=SpikeLibrary.Schema,animation_binary=changed??animation,clips=new[]{Clip("Idle","arms"),Clip("Draw","arms"),Clip("Open","object")},rigs=new[]{new{code="Spike",rig,materials=new[]{glow}}},objects=new[]{new{id="spike",rig,materials=new[]{glow}}},
     first_person=new[]{new{equipment_class="E",rig="Spike",slots=new{arms_reference="Idle"},montages=new[]{Play("equip","arms","Draw")}}},
     third_person=new{held=new[]{new{equipment_class="E",@object="spike",bone="Hand",socket=new{translation_ue_cm=new[]{0,0,100}},montages=new[]{Play("plant","object","Open")}}},back=new{@object="spike",bone="Spine",socket=new{translation_ue_cm=new[]{0,50,0}}},bodies=new[]{new{equipment_class="E",slots=new{upper_idle="Hold"},montages=new[]{Play("plant","upper","P")}}}},
-    world=new{lamps=new[]{"Lamp"},poses=new{dropped=new{@object="spike"},planted=new{@object="spike",clip="Open",at="end"}}}
+    effects=new{first_person=new[]{Play("FXC_UseOrb","arms","Draw")},body=new[]{Play("FXC_UseOrb","upper","Body")},@object=new[]{Play("FXC_UseOrb","object","Open")}},
+    world=new{lamps=new[]{new{name="Lamp",colour=new[]{4,0,0}}},light=new{fuse_seconds=45,beeps=new[]{new[]{45,1}},plant_power=new[]{new[]{0,0},new[]{1,0},new[]{2,1}}},poses=new{dropped=new{@object="spike"},planted=new{@object="spike",clip="Open",at="end"}}}
    };
    void Write(object manifest)=>File.WriteAllText(Path.Combine(folder,SpikeLibrary.ManifestFile),JsonSerializer.Serialize(manifest));
    Write(Manifest());var library=SpikeLibrary.Read(folder);
-   check(library.FirstPerson["E"].Rig=="Spike"&&library.Held["E"].Montages is not null&&library.Back is {Bone:"Spine"}&&library.Bodies["E"].Slots["upper_idle"]=="Hold"&&library.HandClips.Count()==2&&library.HandRigs.Count()==1&&library.Clips.Count==1,"a prepared spike is read with its hands, its places on the body and its clips");
-   var dropped=SpikePresentation.WorldParts(library,new(new(),0,"dropped",0,0,0));var planted=SpikePresentation.WorldParts(library,new(new(),0,"planted",0,1,0));
+   check(library.FirstPerson["E"].Rig=="Spike"&&library.Held["E"].Montages is not null&&library.Back is {Bone:"Spine"}&&library.Bodies["E"].Slots["upper_idle"]=="Hold"&&library.HandClips.Count()==2&&library.HandRigs.Count()==1&&library.Clips.Count==1&&library.HandEffects.Montages.Length==1&&library.BodyEffects.Montages.Length==1&&library.ObjectEffects.Montages.Length==1&&library.Light.LitFrom==2,"a prepared spike is read with its hands, its places on the body and its clips");
+   var dropped=SpikePresentation.WorldParts(library,new(new(),0,"dropped",0,false));var planted=SpikePresentation.WorldParts(library,new(new(),0,"planted",1,false));
    check(dropped.Length==1&&dropped[0].Vertices[2]==0&&Math.Abs(planted[0].Vertices[2]-20)<1e-4,"the planted spike is held at the end of its clip, the dropped one at rest");
-   var dark=SpikePresentation.WorldParts(library,new(new(),0,"planted",0,0,0));Vector3 Shine(RecordedPlayers.Part part)=>NativeCosmeticMaterials.TryGet(part.Material,out var b)?b!.EmissionLinear:default;
-   check(ReferenceEquals(dark[0].Vertices,planted[0].Vertices)&&Shine(planted[0]).X==4&&Math.Abs(Shine(dark[0]).X-.08f)<1e-5,"only the lamp's glow changes with its flashes, not the mesh");
-   check(ReferenceEquals(SpikePresentation.WorldParts(library,new(new(),0,"planted",0,0,0))[0].Material,dark[0].Material),"each brightness is one material, made once");
-   check(SpikePresentation.WorldParts(library,new(new(),0,"defusing",0,0,.6)).Length==1,"without a defuse clip the planted pose stays");
+   var dark=SpikePresentation.WorldParts(library,new(new(),0,"planted",0,false));Vector3 Shine(RecordedPlayers.Part part)=>NativeCosmeticMaterials.TryGet(part.Material,out var b)?b!.EmissionLinear:default;
+   check(ReferenceEquals(dark[0].Vertices,planted[0].Vertices)&&Shine(planted[0]).X==4&&Shine(dark[0]).X==0&&Shine(SpikePresentation.WorldParts(library,new(new(),0,"planted",2.5,false))[0]).X==10,"only the lamp's glow changes with its flashes, not the mesh");
+   check(ReferenceEquals(SpikePresentation.WorldParts(library,new(new(),0,"planted",1.02,false))[0].Material,planted[0].Material),"each brightness is one material, made once");
+   check(SpikePresentation.WorldParts(library,new(new(),0,"defusing",0,true)).Length==1,"without a defuse clip the planted pose stays");
+   var tilted=SpikePresentation.WorldParts(library,new(new(),0,"dropped",0,false,90));check(Math.Abs(tilted[0].Vertices[12]-dropped[0].Vertices[12]*0)<1e-3&&Math.Abs(tilted[0].Vertices[14]-dropped[0].Vertices[12])<1e-3,"a thrown spike tilts nose up with a positive pitch");
+   IReadOnlyList<RecordedPlayers.Part> Held(long time)=>SpikePresentation.Mounted(library,library.Held["E"],bone=>bone=="Hand"?Matrix4x4.Identity:null,time,[("plant",1000,null)],[]);
+   check(Shine(Held(1700)[0]).X==0&&Shine(Held(3500)[0]).X==4&&Math.Abs(Held(1700)[0].Vertices[2]-(100+20*.7f))<.1,"a planted spike in a body's hands plays its clip and lights up");
    Write(Manifest(new{file="a.bin",sha256=new string('0',64)}));check(refused(()=>SpikeLibrary.Read(folder)),"a changed file is refused");
    Write(new{schema="other"});check(refused(()=>SpikeLibrary.Read(folder)),"another format is refused");
   }
