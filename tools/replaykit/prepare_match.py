@@ -17,6 +17,7 @@ import uuid
 from build_stream_abilities import validate_evidence as validate_typed_abilities
 from build_stream_abilities_layer import (WITNESSES as ABILITY_WITNESSES, validate_layer as validate_abilities,
                                           validate_presentation as validate_ability_presentation)
+from build_stream_layers import LAYERS as EXTRA_LAYERS, validate_layer as validate_extra
 from build_stream_movement_state import validate_layer as validate_movement
 from build_stream_recorded_effects import validate_layer as validate_recorded_effects
 
@@ -25,12 +26,18 @@ OUTPUT_LIMIT = 1 << 30
 SOURCE_LIMIT = 1 << 30
 DOTNET_EPOCH = 621355968000000000
 PREPARED_SCHEMA = 'mvm-replay-prepared-match-2'
-RECIPE_ABI = 'mvm-replay-prepared-recipe-4'
+RECIPE_ABI = 'mvm-replay-prepared-recipe-5'
 ABSENT_LAYER = 'mvm-absent-layer-1'
 PRODUCER_SCRIPTS = ('prepare_match.py', 'demo_inventory.py', 'envelope_events.py',
                     'build_stream_match.py', 'validate_stream_match.py',
                     'build_stream_weapon_state.py', 'build_stream_recorded_effects.py', 'build_stream_movement_state.py', 'native_weapon_states.py', 'build_stream_abilities.py',
-                    'build_stream_abilities_layer.py')
+                    'build_stream_abilities_layer.py', 'build_stream_layers.py')
+# Used when the tools hold them; a bundle without them prepares the match without their layer.
+OPTIONAL_SCRIPTS = ('build_stream_cosmetics.py',)
+LAYERS_RECEIPT = 'layers/manifest.json'
+EXTRA_FILES = {layer.name: ('layers/' + layer.file, layer.pack) for layer in EXTRA_LAYERS}
+COSMETICS_RECEIPT = 'cosmetics/manifest.json'
+COSMETICS_LAYER = 'cosmetics/cosmetic-data.json'
 ABILITIES_RECEIPT = 'typed-abilities/manifest.json'
 ABILITIES_EVIDENCE = 'typed-abilities/typed-ability-observations.json'
 MOVEMENT_LAYER = 'movement/movement-state-data.json'
@@ -89,7 +96,7 @@ def load(path):
 def prepared_recipe(tools):
     """Project the full toolchain pins only after all pinned bytes are verified."""
     files = sorted((pin for pin in tools['files']
-                    if pin['path'] in PRODUCER_SCRIPTS or pin['path'].startswith('decoder/')),
+                    if pin['path'] in PRODUCER_SCRIPTS + OPTIONAL_SCRIPTS or pin['path'].startswith('decoder/')),
                    key=lambda pin: pin['path'])
     need(set(PRODUCER_SCRIPTS).issubset(pin['path'] for pin in files), 'prepared recipe lacks required scripts')
     return {'abi': RECIPE_ABI, 'python_sha256': tools['python']['sha256'], 'files': files}
@@ -290,7 +297,7 @@ def verify_prepared(directory, request, recipe):
          receipt.get('recipe') == recipe and receipt.get('recipe_sha256') == recipe_digest(recipe),
          'prepared match producer recipe differs')
     files = receipt.get('files')
-    need(isinstance(files, list) and 1 <= len(files) <= 32 and
+    need(isinstance(files, list) and 1 <= len(files) <= 64 and
          all(isinstance(pin, dict) and isinstance(pin.get('path'), str) for pin in files),
          'invalid prepared match file pins')
     pins = {pin['path']: pin for pin in files}
@@ -298,10 +305,13 @@ def verify_prepared(directory, request, recipe):
     match_outputs = ('match-data.json', 'player-tracks.bin', 'gunfire.json')
     required = {'match/' + name for name in (*match_outputs, 'manifest.json')} | {
         'weapon/weapon-state-data.json', 'weapon/weapon-state-summary.json', 'export/manifest.json',
-        'export/run-result.json', 'metadata/metadata.json', 'validation.json', FXC_RECEIPT, MOVEMENT_RECEIPT, ABILITIES_RECEIPT, ABILITY_LAYER_RECEIPT}
+        'export/run-result.json', 'metadata/metadata.json', 'validation.json', FXC_RECEIPT, MOVEMENT_RECEIPT, ABILITIES_RECEIPT, ABILITY_LAYER_RECEIPT, LAYERS_RECEIPT}
+    if any(pin['path'] == 'build_stream_cosmetics.py' for pin in recipe['files']):
+        required.add(COSMETICS_RECEIPT)
     optional = {'match/nonprimary-movement.ndjson.gz', FXC_PREPARED_LAYER, MOVEMENT_LAYER, 'movement/supplemental-layers.json',
                 'movement/movement-observations.json', ABILITIES_EVIDENCE,
-                ABILITY_LAYER, *ABILITY_LAYER_EVIDENCE, *ABILITY_PRESENTATION_FILES}
+                ABILITY_LAYER, *ABILITY_LAYER_EVIDENCE, *ABILITY_PRESENTATION_FILES,
+                *(name for name, _ in EXTRA_FILES.values())} | ({COSMETICS_LAYER} if COSMETICS_RECEIPT in required else set())
     need(required <= pins.keys() <= required | optional, 'prepared match file closure differs')
     total = 0
     for name, pin in pins.items():
@@ -362,6 +372,8 @@ def verify_prepared(directory, request, recipe):
     prepared_movement(directory, pins, match, exported, expected)
     prepared_typed_abilities(directory, pins, match, exported, expected)
     prepared_ability_layer(directory, pins, match, exported, expected)
+    prepared_extra_layers(directory, pins, match, exported, expected)
+    prepared_cosmetics(directory, pins, match, expected)
     return receipt | {'metadata': metadata, 'duration_ms': match['duration_ms'],
                       'manifest_sha256': hashlib.sha256(raw).hexdigest()}
 
@@ -508,12 +520,58 @@ def prepared_ability_layer(directory, pins, match, exported, expected):
     return receipt
 
 
+def prepared_extra_layers(directory, pins, match, exported, expected):
+    """Every recorded extra is written, empty or withheld on its own; a written one must count the same again."""
+    if (absent := absent_layer(directory, pins, LAYERS_RECEIPT, match)) is not None:
+        return absent
+    receipt, match_sha256 = load(directory/LAYERS_RECEIPT), pins['match/match-data.json']['sha256']
+    need(receipt.get('schema') == 'mvm-replay-layers-manifest-1' and receipt.get('source_replay_sha256') == match['source_replay_sha256'] and
+         receipt.get('source_match_sha256') == match_sha256 and receipt.get('generator_sha256') == expected['build_stream_layers.py'] and
+         receipt.get('events', {}).get('rows') == exported['counts']['events'] and
+         isinstance(receipt.get('layers'), dict) and receipt['layers'].keys() == EXTRA_FILES.keys(), 'recorded extras receipt identity')
+    for name, entry in receipt['layers'].items():
+        pin = pins.get(EXTRA_FILES[name][0])
+        if entry.get('status') != 'reduced':
+            need(entry.get('status') in ('empty', 'withheld') and pin is None, 'recorded extra without data declares a file: ' + name)
+            continue
+        need(pin is not None and (entry.get('sha256'), entry.get('bytes')) == (pin['sha256'], pin['bytes']) and
+             entry.get('counts') == validate_extra(name, directory/pin['path'], match, match_sha256), 'recorded extra differs from its receipt: ' + name)
+    return receipt
+
+
+def validate_cosmetics(path, match):
+    """Pack counts of the weapon appearance layer; its players must be the match's own, in order."""
+    need(2 <= Path(path).stat().st_size < 32*MIB, 'cosmetics layer byte limit')
+    data = load(path)
+    roster = [player.get('character_guid') for player in data.get('players', [])]
+    need(data.get('schema') == 'mvm-source-cosmetics-1' and data.get('source_replay_sha256') == match['source_replay_sha256'] and
+         data.get('duration_ms') == match['duration_ms'] and roster == [player['character_guid'] for player in match['players']],
+         'cosmetics layer belongs to another match')
+    return {'asset_tuples': len(data['asset_tuples']), 'weapons': len(data['weapons']), 'roster': roster}
+
+
+def prepared_cosmetics(directory, pins, match, expected):
+    if COSMETICS_RECEIPT not in pins:
+        return None
+    if (absent := absent_layer(directory, pins, COSMETICS_RECEIPT, match)) is not None:
+        return absent
+    receipt, pin = load(directory/COSMETICS_RECEIPT), pins.get(COSMETICS_LAYER)
+    need(pin is not None and receipt.get('source_replay_sha256') == match['source_replay_sha256'] and
+         receipt.get('builder', {}).get('sha256') == expected['build_stream_cosmetics.py'] and
+         receipt.get('inputs') == {'export_manifest': pins['export/manifest.json']['sha256'], 'match': pins['match/match-data.json']['sha256'],
+                                   'weapon_state': pins['weapon/weapon-state-data.json']['sha256']} and
+         receipt.get('output') == {'file': 'cosmetic-data.json', 'sha256': pin['sha256'], 'bytes': pin['bytes']}, 'cosmetics receipt differs from its inputs or output')
+    validate_cosmetics(directory/COSMETICS_LAYER, match)
+    return receipt
+
+
 def save_prepared(work, destination, codes, request, recipe):
     verify_source(request)
     pending = destination.with_name(destination.name + '-pending-' + uuid.uuid4().hex)
     pending.mkdir(parents=True)
     try:
-        inputs = [(work/name, pending/name) for name in ('match', 'weapon', 'recorded-effects', 'movement', 'typed-abilities', 'ability-layer')]
+        inputs = [(work/name, pending/name) for name in ('match', 'weapon', 'recorded-effects', 'movement', 'typed-abilities', 'ability-layer', 'layers', 'cosmetics')
+                  if name != 'cosmetics' or (work/name).exists()]
         copies = {'metadata/metadata.json': 'metadata/metadata.json', 'export/manifest.json': 'export/manifest.json',
                   'export/run-result.json': 'export/run-result.json', 'validation.json': 'validate_match.log'}
         size = sum(p.stat().st_size for source, _ in inputs for p in source.rglob('*') if p.is_file())
@@ -627,6 +685,9 @@ def build_products(runner, script, prepared, root, metadata, exported, request, 
     optional('build_movement_state', 'build_stream_movement_state.py', 'movement', '--root', root)
     optional('build_typed_abilities', 'build_stream_abilities.py', 'typed-abilities')
     optional('build_ability_layer', 'build_stream_abilities_layer.py', 'ability-layer')
+    optional('build_layers', 'build_stream_layers.py', 'layers')
+    if any(pin['path'] == 'build_stream_cosmetics.py' for pin in recipe['files']):
+        optional('build_cosmetics', 'build_stream_cosmetics.py', 'cosmetics', '--weapon-state', work/'weapon/weapon-state-data.json')
     verify_desktop_sizes(work/'match',work/'weapon/weapon-state-data.json')
     receipt = save_prepared(work, prepared, codes, request, recipe)
     runner.additional_output_bytes=sum(pin['bytes'] for pin in receipt['files'])+(prepared/'prepared-match.json').stat().st_size
