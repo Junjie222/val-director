@@ -193,6 +193,20 @@ class PlanTests(unittest.TestCase):
         knife = 'Equippables/Melee/_Core/Plain'; names = {'skin': record(knife + '_PrimaryAsset'), 'level': record(knife + '_Lv1_PrimaryAsset'), 'chroma': record(knife + '_Standard')}
         self.assertEqual(self.resolver.plan(dict(names, key=skinkit.tuple_key(**names)))['status'], 'default')
 
+    def test_what_a_knife_has_in_the_other_hand(self):
+        name = lambda text: f'Equippables/Melee/Twin/{text}'; objects = self.game.objects; hand = {'Slot_10_X': 'Left', '1PMaterials_7_X': [ref(name('Blue'))], '3PMaterials_9_X': [None, ref(name('BlueFar'))]}
+        objects[name('Twin_PrimaryAsset')] = [default('Twin_PrimaryAsset', Levels=[soft(name('Twin_Lv1_PrimaryAsset'))])]; objects[name('Twin_Lv1_PrimaryAsset')] = [default('Twin_Lv1_PrimaryAsset', SkinAttachment=soft(name('Look')))]
+        objects[name('Twin_Blue')] = [default('Twin_Blue', EquippableSkinChroma=soft(name('Colours')))]; objects[name('Colours')] = [default('Colours', **{'Attachment Component Material Overrides': [hand], 'Offhand Overrides': [ref(name('Blue'))]})]
+        objects[name('Left')] = [default('Left', **{'1P Mesh': ref(name('LeftMesh')), 'Attach Point': 'L_WeaponPointSocket', '1P Material Overrides': [ref(name('Red')), ref(name('Edge'))], '3P Material Overrides': [ref(name('RedFar'))]})]
+        names = {'skin': record(name('Twin_PrimaryAsset')), 'level': record(name('Twin_Lv1_PrimaryAsset')), 'chroma': record(name('Twin_Blue'))}; mesh = {'NewMesh': ref(name('RightMesh'))}
+        def plan(**look):
+            objects[name('Look')] = [default('Look', **mesh, **look)]; root = Path(self.folder.name) / f'twin{len(list(Path(self.folder.name).iterdir()))}'; self.game.assets({'items': [{'path': f'{C}{package}.uasset', 'kind': 'metadata'} for package in objects]}, root)
+            return skinkit.Resolver(skinkit.Packages([root], {name('Gone').lower(): 'gone'})).plan(dict(names, key=skinkit.tuple_key(**names)))
+        made = plan(**{'Ares Equippable Mesh Attachment Component Map': [{'Key': 'Left', 'Value': ref(name('Left'))}]}); self.assertEqual(made['offhand'], {'mesh': name('LeftMesh'), 'socket': 'L_WeaponPoint', 'overrides': [name('Blue'), name('Edge')], 'outside': {'mesh': name('LeftMesh'), 'overrides': [name('RedFar'), name('BlueFar')]}})
+        self.assertIn(name('BlueFar'), skinkit.assets(made)[1]); own = {'mesh': name('LeftMesh'), 'overrides': [name('Blue')]}; pair = {'Offhand Weapon': ref(name('LeftMesh'))}
+        self.assertEqual(plan(**pair)['offhand'], dict(own, socket='L_WeaponPoint', outside=own)); self.assertIsNone(plan(**pair, **{'3p Mesh': ref(name('Both'))})['offhand']['outside'])
+        self.assertNotIn('offhand', plan())
+
     def test_a_level_without_a_look_uses_the_one_below(self):
         plan = self.plan(3); self.assertEqual(plan['used_level'], SKINS + '/Levels/Gold_Lv2_PrimaryAsset'); self.assertIn('level_note', plan)
         self.assertEqual(self.plan(1)['status'], 'default')  # nothing at or below it has a look: the game shows the plain gun

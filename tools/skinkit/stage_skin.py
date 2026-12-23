@@ -363,12 +363,14 @@ class Skin:
             if row := self.part(part, part['kind'], **fixed(part)): attachments.append(row)
         for part in plan.get('effect_meshes') or []:
             if row := self.part(part, f'effect mesh {leaf(part["mesh"])}', **placed(part)): attachments.append(row)
-        if offhand := self.part(plan.get('offhand'), 'second-hand model', socket='L_WeaponPoint', attach_to='arms', root_bone='Root', component='Offhand'): attachments.append(offhand)
+        other = plan.get('offhand') or {}; hand = {'socket': other.get('socket'), 'attach_to': 'arms', 'root_bone': 'Root', 'component': 'Offhand'}
+        if offhand := self.part(other, 'second-hand model', **hand): attachments.append(offhand)
         entry['attachments'] = attachments
         if third := self.part(plan['third'], 'third-person model'):
             entry['third_person'] = dict(third, attachments=[row for part in plan['third_magazines'] for row in [self.part(part, 'third-person magazine', **placed(part))] if row])
             for part in plan['attachments']:
                 if row := self.part(part['outside'], 'third-person ' + part['kind'], **fixed(part)): entry['third_person']['attachments'].append(row)
+            if offhand := self.part(other.get('outside'), 'third-person second-hand model', **hand): entry['third_person']['attachments'].append(offhand)
         if mount := self.part(plan.get('buddy_mount'), 'buddy mount'): entry['buddy_mount'] = mount
         self.folder.write('cosmetic-manifest.json', {'schema': 'mvm-cosmetic-rigs-1', 'variants': [entry], 'units': 'glTF metres Y-up; sockets UE centimetres, left-handed Z-up, quaternion X,Y,Z,W'})
         if plan['zoom_sight']:
