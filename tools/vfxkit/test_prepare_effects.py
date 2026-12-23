@@ -4,6 +4,7 @@ from array import array
 from pathlib import Path
 from unittest import mock
 
+import png_pixels
 import prepare_effects as kit
 from ability_creatures import states_of
 from effect_bundle import Bundle
@@ -142,13 +143,18 @@ class PrepareEffectsTests(unittest.TestCase):
     def bundle(self, name='native-vfx.json'): return json.loads((self.root / 'pack' / 'Alpha' / name).read_text(encoding='utf-8'))
 
     def test_a_whole_run_writes_one_bundle_per_agent_with_its_hashes(self):
-        manifest = self.run_kit(); row, = manifest['agents']; folder = self.root / 'pack' / 'Alpha'
+        manifest = self.run_kit(); row = manifest['agents'][0]; folder = self.root / 'pack' / 'Alpha'
         self.assertEqual((manifest['schema'], manifest['replay_builds'], row['code'], row['manifest'], row['classes_in_game'], row['classes_exported']), ('mvm-effects-set-1', [VERSION], 'Alpha', 'Alpha/native-vfx.json', 7, 6))
         self.assertEqual((row['sha256'], row['bytes']), (hashlib.sha256((folder / 'native-vfx.json').read_bytes()).hexdigest(), (folder / 'native-vfx.json').stat().st_size))
         pinned = self.bundle('manifest.json'); self.assertEqual((pinned['native-vfx.json'], pinned['replay_builds']), (row['sha256'], [VERSION]))
         self.assertEqual(sorted(f['file'] for f in pinned['files']), sorted(p.relative_to(folder).as_posix() for p in folder.rglob('*') if p.is_file() and p.name not in ('manifest.json', 'native-vfx.json')))
         for file in pinned['files']: self.assertEqual(file['sha256'], hashlib.sha256((folder / file['file']).read_bytes()).hexdigest())
-        self.assertIn({'agent': 'Alpha', 'class': 'Buff_Alpha_Broken', 'reason': 'ParserException: made up'}, manifest['left_out'])
+        self.assertIn({'agent': 'Alpha', 'class': 'Buff_Alpha_Broken', 'reason': 'ParserException: made up', 'part': 'Alpha Buff_Alpha_Broken'}, manifest['left_out'])
+
+    def test_the_manifest_names_every_file_of_the_set(self):
+        manifest = self.run_kit(); root = self.root / 'pack'; self.assertEqual((manifest['game_version'], manifest['made']), (VERSION, ['Alpha', '_Common']))
+        self.assertEqual({f['path'] for f in manifest['files']} | {'effects-manifest.json'}, {p.relative_to(root).as_posix() for p in root.rglob('*') if p.is_file()})
+        for f in manifest['files']: data = (root / f['path']).read_bytes(); self.assertEqual((f['bytes'], f['sha256']), (len(data), hashlib.sha256(data).hexdigest()))
 
     def test_no_recorded_data_is_in_a_generated_set(self):
         self.run_kit(); self.assertFalse([key for key in self.bundle() if key.startswith('recorded')]); self.assertEqual(self.bundle('ability-pov/ability-pov.json')['recorded_effects'], [])
@@ -191,19 +197,19 @@ class PrepareEffectsTests(unittest.TestCase):
 
     def test_an_agent_that_cannot_be_exported_is_left_out_with_its_reason(self):
         self.failing = {'Beta/classes': 'No such folder'}; manifest = self.run_kit('Beta,Alpha,Gamma')
-        self.assertEqual([row['code'] for row in manifest['agents']], ['Alpha']); reasons = {row['agent']: row['reason'] for row in manifest['left_out'] if row['class'] is None}
+        self.assertEqual(manifest['made'], ['Alpha', '_Common']); reasons = {row['agent']: row['reason'] for row in manifest['left_out'] if row['class'] is None}
         self.assertEqual(reasons, {'Beta': 'No such folder', 'Gamma': 'The installed game has no agent of this name'})
 
     def test_without_animations_the_effects_are_still_made(self):
         self.failing = {'Alpha/clips': 'out of memory'}; self.run_kit(); self.assertFalse((self.root / 'pack/Alpha/ability-pov').exists()); self.assertTrue(self.bundle()['particles'])
 
-    def common(self, name): return json.loads((self.root / 'pack/Common' / name).read_text(encoding='utf-8'))
+    def common(self, name): return json.loads((self.root / 'pack/_Common' / name).read_text(encoding='utf-8'))
 
     def test_guns_spike_and_orbs_are_one_shared_bundle(self):
-        row, = self.run_kit()['shared']; folder = self.root / 'pack'
-        self.assertEqual((row['code'], row['manifest'], row['guns'], row['muzzle'], row['hits'], row['impacts']), ('Common', 'Common/native-vfx.json', 1, 'Common/muzzle/native-muzzle-profiles.json', 'Common/hits/native-vfx.json', 'Common/impacts/world-impacts.json'))
+        row = self.run_kit()['agents'][-1]; folder = self.root / 'pack'
+        self.assertEqual((row['code'], row['manifest'], row['guns'], row['muzzle'], row['hits'], row['impacts']), ('_Common', '_Common/native-vfx.json', 1, '_Common/muzzle/native-muzzle-profiles.json', '_Common/hits/native-vfx.json', '_Common/impacts/world-impacts.json'))
         self.assertIn('/Game/Equippables/Bomb/FXC_Toy_Plant', self.common('native-vfx.json')['actors']); pinned = self.common('manifest.json')
-        self.assertEqual(sorted(f['file'] for f in pinned['files']), sorted(p.relative_to(folder / 'Common').as_posix() for p in (folder / 'Common').rglob('*') if p.is_file() and p.relative_to(folder / 'Common').as_posix() not in ('manifest.json', 'native-vfx.json')))
+        self.assertEqual(sorted(f['file'] for f in pinned['files']), sorted(p.relative_to(folder / '_Common').as_posix() for p in (folder / '_Common').rglob('*') if p.is_file() and p.relative_to(folder / '_Common').as_posix() not in ('manifest.json', 'native-vfx.json')))
         self.assertEqual(kit.common_job([file_name(p) for p in self.game])['roots'], sorted({*kit.SKELETONS, *(file_name(p) for p in self.game if p.startswith(('/Game/Equippables/Guns/Rifles/Toy/')) and '/S0/' not in p or p.startswith(('/Game/Environment/', '/Game/Equippables/Bomb/')) or p.rsplit('/', 1)[-1] == 'FXC_CharacterImpact_Base')}))
 
     def test_a_gun_fires_its_own_effect_with_the_parents_other_values(self):
@@ -214,17 +220,33 @@ class PrepareEffectsTests(unittest.TestCase):
 
     def test_hits_and_impacts_keep_the_games_tables(self):
         self.run_kit(); toy = '/Game/Equippables/Guns/Rifles/Toy/'; tables = self.common('hits/confirmed-character-selector.json')
+        self.assertEqual({f['file']: f['sha256'] for f in self.common('hits/manifest.json')['files']}['confirmed-character-selector.json'], hashlib.sha256((self.root / 'pack/_Common/hits/confirmed-character-selector.json').read_bytes()).hexdigest())
         self.assertEqual((sorted(self.common('hits/native-vfx.json')['particles']), tables['selection_tables']['Non Blood Particles']['HeadKill']['orientation'], list(tables['curves'])), ([A + 'VFX/PS_Glow', toy + 'S0/VFX/MFlash_Toy'], 'Out', ['/Game/VFX/Curves/Size_CURVE']))
         impacts = self.common('impacts/world-impacts.json'); wall = '/Game/Blueprints/Weapons/FXC_Impact_Toy'
         self.assertEqual((impacts['surface_names'], impacts['physical_materials']), ({'0': 'Default', '6': 'Toy_Wood'}, {'/Game/Environment/PhysicalMaterials/M_ToyWood': 6}))
         self.assertEqual((impacts['bullets'], impacts['guns']), ({toy + 'Projectile_Toy': {'entry': wall, 'stop': wall + '_NoPen'}}, {'Toy': {'FiringState_GEN_VARIABLE': toy + 'Projectile_Toy'}}))
         self.assertEqual((impacts['classes'][wall + '_NoPen']['particles']['Toy_Wood']['particle'], impacts['classes'][wall]['marks']['Toy_Wood']), (toy + 'S0/VFX/MFlash_Toy', {'materials': [toy + 'S0/VFX/MI_Flash'], 'distance_curve': None, 'DecalSize': 4.0}))
 
+    def test_a_flash_picture_without_its_own_opacity_takes_the_red_channel(self):
+        material = self.game['/Game/Equippables/Guns/Rifles/Toy/S0/VFX/M_Flash']['Objects'][0]['Data']; material['CachedExpressionData']['StaticSwitchValues'] = [False]; self.run_kit(); picture, = self.common('muzzle/materials-manifest.json')['materials']
+        self.assertTrue(picture['alpha_basis'].startswith('best guess')); self.assertEqual(png_pixels.read((self.root / 'pack/_Common/muzzle' / picture['file']).read_bytes()), (2, 2, bytes([90, 90, 90, 90] * 4)))
+
+    def test_pictures_are_read_whatever_their_rows_are_packed_with(self):
+        width, height, rows = 3, 5, [bytes((7 * x * x + 40 * y + 13 * x) & 255 for x in range(12)) for y in range(5)]; packed = b''; before = bytes(12)
+        for y, row in enumerate(rows):  # one row per rule: as it is, left, above, mean, nearest
+            left = lambda i, r: r[i - 4] if i >= 4 else 0; guess = [lambda i: 0, lambda i: left(i, row), lambda i: before[i], lambda i: (left(i, row) + before[i]) // 2, lambda i: png_pixels.paeth(left(i, row), before[i], left(i, before))][y]
+            packed += bytes([y]) + bytes((row[i] - guess(i)) & 255 for i in range(12)); before = row
+        picture = lambda colour, data: png_pixels.SIGNATURE + png_pixels.chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, colour, 0, 0, 0)) + png_pixels.chunk(b'IDAT', zlib.compress(data)) + png_pixels.chunk(b'IEND', b'')
+        self.assertEqual(png_pixels.read(picture(6, packed)), (3, 5, b''.join(rows))); self.assertEqual(png_pixels.read(png_pixels.write(3, 5, b''.join(rows))), (3, 5, b''.join(rows)))
+        self.assertEqual(png_pixels.read(picture(2, (b'\0' + bytes(range(9))) * 5))[2][:8], bytes([0, 1, 2, 255, 3, 4, 5, 255]))
+        for bad in (b'GIF', picture(3, packed), picture(6, packed[:-1])):
+            with self.assertRaises(ValueError): png_pixels.read(bad)
+
     def test_surfaces_without_the_games_list_are_named_by_their_materials(self):
         self.enums = {}; self.run_kit(); self.assertEqual(self.common('impacts/world-impacts.json')['surface_names'], {'6': 'Toy_Wood'})
 
     def test_without_the_guns_the_agents_are_still_made(self):
-        self.failing = {'Common/classes': 'Broken'}; manifest = self.run_kit(); self.assertEqual((len(manifest['agents']), manifest['shared']), (1, [])); self.assertIn({'agent': 'Common', 'class': None, 'reason': 'Broken'}, manifest['left_out'])
+        self.failing = {'_Common/classes': 'Broken'}; manifest = self.run_kit(); self.assertEqual(manifest['made'], ['Alpha']); self.assertIn({'agent': '_Common', 'class': None, 'reason': 'Broken', 'part': '_Common'}, manifest['left_out'])
 
     def test_the_engines_own_pictures_are_not_part_of_a_material(self):
         self.run_kit(); material = self.common('native-vfx.json')['materials']['/Game/Equippables/Guns/Rifles/Toy/S0/VFX/MI_Flash']
@@ -241,7 +263,7 @@ class PrepareEffectsTests(unittest.TestCase):
     def test_a_stopped_run_goes_on_without_repeating_finished_parts(self):
         self.stop_at = 'Alpha/clips'
         with self.assertRaises(kit.Stopped): self.run_kit()
-        self.stop_at = None; before = len(self.calls); self.run_kit(); self.assertEqual([name for _, name in self.calls[before:]], ['Alpha/clips', 'Common/classes'])
+        self.stop_at = None; before = len(self.calls); self.run_kit(); self.assertEqual([name for _, name in self.calls[before:]], ['Alpha/clips', '_Common/classes'])
         before = len(self.calls); self.run_kit(); self.assertEqual(self.calls[before:], []); self.assertTrue((self.root / 'pack.incomplete-1').is_dir())
 
     def test_classes_are_listed_from_the_game_and_other_platforms_are_left_out(self):

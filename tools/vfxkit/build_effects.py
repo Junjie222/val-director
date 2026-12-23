@@ -58,7 +58,7 @@ def common(export, out, version, work=None):
     started = time.monotonic(); source = Source([export]); classes = [p for p in source.rows if source.kind(p) == 'class']; out = long_path(out); out.mkdir(parents=True)
     bundle, files, counts, left = gun_effects.stage(source, [c for c in classes if source.has(c)], out, version, held(work)); counts = finish(bundle, files, 'generated common') | counts
     for path in sorted(p for sub in ('muzzle', 'hits', 'impacts') for p in (out / sub).rglob('*') if p.is_file()): files.rows[path.relative_to(out).as_posix()] = sha256(path)
-    finished(source, bundle, files, 'Common', version, classes, counts, left, started)
+    finished(source, bundle, files, '_Common', version, classes, counts, left, started)
 
 
 def stage(code, classes_export, clips_export, listing, out, version, work=None):

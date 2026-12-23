@@ -9,9 +9,9 @@ Builds the effects of every agent's abilities from your own installation: partic
 | Field | Meaning |
 | --- | --- |
 | `replay_builds` | the game version the set was made from, for example `++Ares-Core+release-13.11` |
-| `agents[]` | `code`, `manifest` (`<Code>/native-vfx.json`), its `sha256` and `bytes`, `files_manifest_sha256`, `classes_in_game`, `classes_exported`, `total_bytes`, `first_person`, `creatures` |
-| `shared[]` | the bundle `Common`: the same fields, with `guns` and the paths `muzzle`, `muzzle_materials`, `hits`, `impacts` |
-| `left_out[]` | `agent`, `class` (or the package), `reason`: what could not be read or made |
+| `game_version`, `made[]`, `files[]` | the version again, the bundles that were made, and `path`, `bytes`, `sha256` of every other file in the set |
+| `agents[]` | `code`, `manifest` (`<Code>/native-vfx.json`), its `sha256` and `bytes`, `files_manifest_sha256`, `classes_in_game`, `classes_exported`, `total_bytes`, `first_person`, `creatures`. The last one, `_Common`, belongs to no agent and is meant for every match; it has `guns` and the paths `muzzle`, `muzzle_materials`, `hits`, `impacts` instead of the last two |
+| `left_out[]` | `agent`, `class` (or the package), `part` (both together), `reason`: what could not be read or made |
 
 `<Code>/` is one agent's bundle and complete in itself (a program can be pointed at one agent's folder). Identical files of two agents are one file on disk (hard links).
 
@@ -23,7 +23,7 @@ Builds the effects of every agent's abilities from your own installation: partic
 | `ability-pov/` | `ability-pov.json` (`mvm-ability-pov-2`) and its clips: the first-person hands and things of each ability |
 | `creatures/` | `creatures.json` (`mvm-ability-creatures-1`) and its clips: every creature or machine an ability sends out, with a class-to-rig table |
 
-`Common/` is the same kind of bundle for the default guns, the spike, the orbs, the ropes and the armour, with three folders beside it:
+`_Common/` is the same kind of bundle for the default guns, the spike, the orbs, the ropes and the armour, with three folders beside it:
 
 | Path | Content |
 | --- | --- |
@@ -44,17 +44,17 @@ There are no `recorded_*` keys. A replay's own effect times, paths and owners be
 
 ## Build
 
-`EffectAssetExport/build.ps1 -Bundle <directory>` builds the exporter against an explicitly supplied dependency folder (`../Build-Exporters.ps1` builds both, see `../dependencies/README.md`). `EffectAssetExport <bundle> --self-test` checks the job reader without game files. The animations need the native decoder (`-Animation`), the flash pictures need Pillow (`../agentkit/requirements.txt`).
+`EffectAssetExport/build.ps1 -Bundle <directory>` builds the exporter against an explicitly supplied dependency folder (`../Build-Exporters.ps1` builds both, see `../dependencies/README.md`). `EffectAssetExport <bundle> --self-test` checks the job reader without game files. The animations need the native decoder (`-Animation`). The scripts need Python 3.12 and nothing else.
 
 ## Run
 
-Close the game. Set the map kit's variables (`MVM_PAKS`, `MVM_USMAP`, `MVM_BUNDLE`, `MVM_RUN_LOCKED`, `MVM_TASK5`) and `MVM_ANIMATION_EXPORT` and `MVM_EFFECT_EXPORT`, then:
+Close the game. Set the map kit's variables (`MVM_PAKS`, `MVM_USMAP`, `MVM_BUNDLE`, `MVM_RUN_LOCKED`, `MVM_TASK5`) and `MVM_ANIMATION_EXPORT` and `MVM_EFFECT_EXPORT` (a packed copy of the map tools finds the last one itself), then:
 
 ```powershell
 python -B tools/vfxkit/prepare_effects.py --out <work folder> --pack <new pack folder> --build-scan <build-scan.json> --agents Smonk,Hunter
 ```
 
-`--agents` takes the game's folder names (the ones in a replay's class paths); without it every agent of the installed game is made. The run lists the packages once, then makes one agent at a time: its classes and all they draw, the animations it needs, its bundle; `Common` comes last. Each export goes through the map kit's guard: one heavy job at a time, memory and time limits, never while the game runs.
+`--agents` takes the game's folder names (the ones in a replay's class paths); without it every agent of the installed game is made. The run lists the packages once, then makes one agent at a time: its classes and all they draw, the animations it needs, its bundle; `_Common` comes last. Each export goes through the map kit's guard: one heavy job at a time, memory and time limits, never while the game runs.
 
 A stopped run goes on with the same command: finished agents stay, an unfinished part is kept as `<name>.incomplete-<n>` and made again. Exit code 75 means something outside was in the way (the game was started, too little memory). An agent that cannot be read is left out and named in `left_out`; the others are still made. The pack is written only at the end.
 
