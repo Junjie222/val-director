@@ -25,7 +25,7 @@ Check("Missing optional Blender and tools keep native stills available",snapshot
 settings.SaveBlender(blender);Check("Selected Blender location persists atomically",settings.LoadBlender()==blender&&Directory.GetFiles(Path.Combine(root,"preferences")).Length==1);
 var photo=await new ReleaseReadiness(Options()).PhotographicAsync();Check("Missing photographic script fails before a device probe",!photo.Ready&&photo.Status.State==ReadinessState.Missing&&probeCalls==0);
 var script=Path.Combine(app,"tools","photographic","render_scene.py");Directory.CreateDirectory(Path.GetDirectoryName(script)!);File.WriteAllText(script,"# fixture, not executed");
-photo=await new ReleaseReadiness(Options()).PhotographicAsync();Check("Missing material set fails before a device probe",photo.Status.State==ReadinessState.Missing&&probeCalls==0);
+photo=await new ReleaseReadiness(Options()).PhotographicAsync();Check("Missing material set fails before a device probe",photo.Status.State==ReadinessState.Missing&&probeCalls==0&&photo.Status.Explanation.StartsWith("Needs a separate material pack"));
 var materials=Path.Combine(app,"assets","photographic-materials");Directory.CreateDirectory(materials);var tile=Path.Combine(materials,"tile.bin");File.WriteAllText(tile,"pinned fixture pixels");
 void Material(string pin)=>File.WriteAllText(Path.Combine(materials,"manifest.json"),JsonSerializer.Serialize(new{schema="mvm-photographic-materials-1",materials=new{paint=new{diffuse="tile.bin",tileMeters=1,sha256=new Dictionary<string,string>{{"tile.bin",pin}}}}}));
 Material(new string('0',64));photo=await new ReleaseReadiness(Options()).PhotographicAsync();Check("Bad material pins fail before a device probe",photo.Status.State==ReadinessState.Error&&probeCalls==0);

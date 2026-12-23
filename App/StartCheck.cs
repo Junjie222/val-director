@@ -51,11 +51,11 @@ static class StartCheck
  static void Save(Window window,string path)
  {
   window.UpdateLayout();var root=(FrameworkElement)window.Content;var dpi=VisualTreeHelper.GetDpi(root);var bounds=new Rect(0,0,root.ActualWidth+root.Margin.Left+root.Margin.Right,root.ActualHeight+root.Margin.Top+root.Margin.Bottom);
-  var inner=new Rect(root.Margin.Left,root.Margin.Top,root.ActualWidth,root.ActualHeight);var part=new Rect(0,0,root.ActualWidth,root.ActualHeight);var visual=new DrawingVisual();
+  var inner=new Rect(root.Margin.Left,root.Margin.Top,root.ActualWidth,root.ActualHeight);var visual=new DrawingVisual();
   using(var dc=visual.RenderOpen())
   {
    dc.DrawRectangle(window.Background,null,bounds);
-   dc.DrawRectangle(new VisualBrush(root){Stretch=Stretch.None,ViewboxUnits=BrushMappingMode.Absolute,Viewbox=part,ViewportUnits=BrushMappingMode.Absolute,Viewport=inner,AlignmentX=AlignmentX.Left,AlignmentY=AlignmentY.Top},null,inner);
+   dc.DrawRectangle(new VisualBrush(root){Stretch=Stretch.None,ViewboxUnits=BrushMappingMode.Absolute,Viewbox=inner,ViewportUnits=BrushMappingMode.Absolute,Viewport=inner,AlignmentX=AlignmentX.Left,AlignmentY=AlignmentY.Top},null,inner);
   }
   var bitmap=new RenderTargetBitmap((int)Math.Ceiling(bounds.Width*dpi.DpiScaleX),(int)Math.Ceiling(bounds.Height*dpi.DpiScaleY),96*dpi.DpiScaleX,96*dpi.DpiScaleY,PixelFormats.Pbgra32);bitmap.Render(visual);
   var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));using var file=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None);encoder.Save(file);
