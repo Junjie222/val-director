@@ -304,13 +304,16 @@ internal static partial class NativeVfxScene
  static readonly object impactGate=new();static AbilityData? impactData;static Dictionary<int,AbilityData.Object>? impacts;
  static AbilityData.Object? AssignedImpact(AbilityData data,AbilityData.Object projectile)
  {
-  var recordedOwner=data.PresentationWorldObjects.Where(o=>o.Kind=="world_object"&&o.OwnerActorGuid==projectile.ActorGuid&&o.StartMs>=projectile.StartMs&&o.StartMs<=projectile.EndMsExclusive+500).Take(2).ToArray();
+  var recordedOwner=data.PresentationWorldObjects.Where(o=>o.Kind=="world_object"&&o.OwnerActorGuid==projectile.ActorGuid&&Follows(projectile,o)).Take(2).ToArray();
   if(recordedOwner.Length==1)return recordedOwner[0];
   if(HavenSovaMotion.Path(projectile) is { } flown)return data.PresentationWorldObjects.Where(o=>o.Kind=="world_object"&&Agent(o.ClassPath)==Agent(projectile.ClassPath)&&EndsAt(flown,projectile,o)).OrderBy(o=>o.StartMs).FirstOrDefault();
   if(!NativeVfx.AuditOff&&HavenSovaImpactBindings.Supports(projectile))return HavenSovaImpactBindings.ImpactFor(data.PresentationWorldObjects,projectile);
-  if(!InAuditScope(projectile.ClassPath))return data.PresentationWorldObjects.Where(o=>o.Kind=="world_object"&&Agent(o.ClassPath)==Agent(projectile.ClassPath)&&o.StartMs>=projectile.StartMs&&o.StartMs<=projectile.EndMsExclusive+500&&(projectile.ContextCharacterGuid==0||o.ContextCharacterGuid==0||o.ContextCharacterGuid==projectile.ContextCharacterGuid)).OrderBy(o=>o.StartMs).FirstOrDefault();
+  if(!InAuditScope(projectile.ClassPath))return data.PresentationWorldObjects.Where(o=>o.Kind=="world_object"&&Agent(o.ClassPath)==Agent(projectile.ClassPath)&&Follows(projectile,o)&&(projectile.ContextCharacterGuid==0||o.ContextCharacterGuid==0||o.ContextCharacterGuid==projectile.ContextCharacterGuid)).OrderBy(o=>o.StartMs).FirstOrDefault();
   lock(impactGate){if(!ReferenceEquals(impactData,data)||impacts is null){impacts=AssignImpacts(data);impactData=data;}return impacts.TryGetValue(projectile.ActorGuid,out var o)?o:null;}
  }
+ // What a projectile turned into appears after it. An object of the same moment is its companion (the warning line of Omen's and Iso's
+ // missiles, the manager of Phoenix's wall): taken for the landing, it ended the missile where it was launched.
+ internal static bool Follows(AbilityData.Object projectile,AbilityData.Object placed)=>placed.StartMs>projectile.StartMs&&placed.StartMs<=projectile.EndMsExclusive+500;
  // With a recorded path nothing has to be guessed: the object that appears where the projectile is at that moment.
  internal static bool EndsAt(Func<double,Matrix3D> path,AbilityData.Object projectile,AbilityData.Object placed)
  {
@@ -324,7 +327,7 @@ internal static partial class NativeVfxScene
   {
    var agent=Agent(p.ClassPath);
    var candidates=data.PresentationWorldObjects.Where(o=>o.ActorGuid!=p.ActorGuid&&!claimed.Contains(o.ActorGuid)&&Agent(o.ClassPath)==agent&&(p.ContextCharacterGuid==0||o.ContextCharacterGuid==0||o.ContextCharacterGuid==p.ContextCharacterGuid)
-    &&(o.Kind=="world_object"&&o.StartMs>=p.StartMs&&o.StartMs<=p.EndMsExclusive+500||o.Kind=="projectile"&&o.StartMs>p.StartMs&&Math.Abs(o.StartMs-p.EndMsExclusive)<=20)).ToList();
+    &&(o.Kind=="world_object"&&Follows(p,o)||o.Kind=="projectile"&&o.StartMs>p.StartMs&&Math.Abs(o.StartMs-p.EndMsExclusive)<=20)).ToList();
    if(candidates.Count==0)continue;var a=Ue(p.LocationCm);
    double Heading(AbilityData.Object o){var d=Ue(o.LocationCm)-a;if(d.X*d.X+d.Y*d.Y<50*50)return 0;return Math.Abs(((Math.Atan2(d.Y,d.X)*180/Math.PI-p.YawDeg)%360+540)%360-180);}
    bool AtEnd(AbilityData.Object o)=>Math.Abs(o.StartMs-p.EndMsExclusive)<=60;
@@ -378,7 +381,13 @@ internal static partial class NativeVfxScene
  // (the channel close is taken as the hit; inferred - no hit point is recorded), then held there for the destruction effects.
  internal static Func<double,Matrix3D>? StraightFlight(NativeVfx vfx,AbilityData.Object o)
  {
-  if(!InAuditScope(o.ClassPath)||o.Kind!="projectile"||vfx.ActorFor(o.ClassPath) is not { } actor||vfx.ProjectileMovement(actor.Path) is not var (speed,gravity)||speed<=0||gravity!=0)return null;
+  if(NativeVfx.AuditOff||o.Kind!="projectile"||vfx.ActorFor(o.ClassPath) is not { } actor||vfx.ProjectileMovement(actor.Path) is not var (speed,gravity)||speed<=0||!FliesStraight(o.ClassPath,gravity))return null;return LaunchLine(o,speed);
+ }
+ // A gravity of 0 in the class, or one of the two line missiles whose class leaves the gravity out: 13 recorded flights of them (13.11) keep
+ // to the launch line (nine within 2 cm, four within 63 cm) at the class's own speed (2000 and 2250 cm/s).
+ internal static bool FliesStraight(string classPath,double gravity)=>gravity==0||double.IsNaN(gravity)&&(classPath.EndsWith("/Projectile_Wraith_Q_NearsightMissile",StringComparison.Ordinal)||classPath.EndsWith("/Projectile_Sequoia_Q_FragileMissile",StringComparison.Ordinal));
+ internal static Func<double,Matrix3D> LaunchLine(AbilityData.Object o,double speed)
+ {
   var start=(Vector3D)Ue(o.LocationCm);var rotation=new Vector3D(o.PitchDeg,o.YawDeg,o.RollDeg);var p=o.PitchDeg*Math.PI/180;var y=o.YawDeg*Math.PI/180;var dir=new Vector3D(Math.Cos(p)*Math.Cos(y),Math.Cos(p)*Math.Sin(y),Math.Sin(p));var life=Math.Max(0,(o.EndMsExclusive-o.StartMs)/1000d);
   return s=>Trs(start+dir*speed*Math.Clamp(s,0,life),rotation,new(1,1,1));
  }
