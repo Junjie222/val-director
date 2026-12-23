@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import mk_assemble  # noqa: E402
 import mk_backdrop  # noqa: E402
 import mk_objects  # noqa: E402
 from mk_common import sha256  # noqa: E402
@@ -125,6 +126,16 @@ class MapObjectTests(unittest.TestCase):
                 made = mk_backdrop.run_job(out, 'Canyon', [dict(kind='static_mesh', path=GLASS + '.uasset')], 'objects', 'Test')
                 self.assertEqual(mk_backdrop.run_job(out, 'Canyon', [dict(kind='static_mesh', path=GLASS + '.uasset')], 'objects', 'Test'), made)  # a finished one is reused
             self.assertEqual([(a[0].parent.name, a[1], a[2]) for a in calls], [('jobs', made, made.parent.resolve())])
+
+    def test_glass_without_a_picture_can_be_seen_through(self):
+        with tempfile.TemporaryDirectory() as folder:
+            def material(name, blend, **scalars):
+                path = Path(folder) / (name + '.json')
+                path.write_text(json.dumps(dict(Textures={}, Parameters=dict(BlendMode=blend, Colors=dict(DiffuseColor=dict(R=0, G=0, B=1)), Scalars=scalars))))
+                return (GAME + name).lower(), dict(path=str(path))
+            json_files = dict([material('Pane', 2, Opacity_Near=.1, Opacity_Near_Max=.5, Opacity_Far=.8), material('Thin', 2, Opacity_Near=.25), material('Own', 2, Opacity=.7, Opacity_Near=.1), material('Solid', 0, Opacity_Near=.1)])
+            read = mk_assemble.Materials(dict(json=json_files, props={}, png={}))
+            self.assertEqual([read.resolve(GAME + n + '.uasset')['opacity'] for n in ('Pane', 'Thin', 'Own', 'Solid')], [.5, .25, .7, 1.0])
 
     def test_missing_mesh_leaves_only_that_object_out(self):
         _, report, _ = self.run_stage(missing=(DOOR,))
