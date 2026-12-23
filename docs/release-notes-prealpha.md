@@ -34,7 +34,7 @@ No game files, maps, agents, sounds or replays are in the download. The app make
 - [TO CONFIRM, replay: remove this line if it is solved] Agent bodies, arms, weapons and animations cannot be prepared in the app, so a replay on a new PC does not open.
 - After a game update, replays from the new patch do not open until the decoder is updated.
 - Only matches with ten players can be prepared.
-- There is no game sound. You can add your own audio file or a song.
+- There is no game sound. You can add your own audio file.
 - Many agent abilities are missing or simplified. [TO CONFIRM, coordinator: the ones people will notice first]
 - How players move between recorded positions is partly guessed: run cycles, some reloads and some weapon states.
 - Materials and light come close to the game but do not match it.
