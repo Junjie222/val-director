@@ -43,7 +43,7 @@ static class HealthLimits
   BarrelDeg=L("barrel",25,"degrees","third-person barrel from the recorded aim while standing still or firing"),
   MuzzleCm=L("muzzle",95,"cm","third-person muzzle beside the recorded line of fire, however long the gun is; machine guns are held at the hip, 81 cm below the eye"),
   PovAxisDeg=L("pov_axis",70,"degrees","first-person gun this far off the view centre is not on screen"),PovHandCm=L("pov_hand",12,"cm","first-person holding wrist to the gun's box"),
-  AdsFull=L("ads_full",.95,"share","fully aimed"),AdsRunMs=L("ads_run",250,"ms","aiming this long without a sight is seen"),AdsBody=L("ads_body",.9,"share","third-person raised hold while the replay says fully aimed"),
+  AdsFull=L("ads_full",.95,"share","fully aimed"),AdsRunMs=L("ads_run",250,"ms","aiming this long without a sight is seen"),SightOff=L("sight_off",.01,"of the picture's width","the point the eye looks through beside the crosshair, aiming and standing still"),AdsBody=L("ads_body",.9,"share","third-person raised hold while the replay says fully aimed"),
   ActorFarCm=L("actor_far",100,"cm","a drawn ability object this far from its recorded place"),ActorFloatingCm=L("actor_floating",40,"cm","a placed ability object above the floor"),ActorBuriedCm=L("actor_buried",10,"cm","surfaces on all six sides within this"),PathThroughCm=L("path_through",50,"cm","a projectile path that crosses a wall this long before its end"),
   PictureHoleShare=L("picture_hole",.005,"share of picture","one connected patch without map below the horizon"),PictureHorizonDeg=L("picture_horizon",-3,"degrees","pixels above this may be sky"),
   PictureBlackShare=L("picture_black",.02,"share of picture","one connected black patch on a surface with a valid direction"),PictureSquares=L("picture_squares",4,"squares","separate dark squares; particles without their picture look like this"),PictureSquarePixels=L("picture_square_size",60,"pixels","smaller dark squares are not counted"),PictureSquareLevel=L("picture_square_level",50,"of 255","all three colours at or below this"),PictureBlackLevel=L("picture_black_level",4,"of 255","all three colours at or below this"),
@@ -103,7 +103,7 @@ static class HealthRules
   ["bind-pose"]="Bodies in their built-in default pose",["arms-bind"]="First-person arms in their built-in default pose",["frozen"]="Bodies that slide without moving their legs",["joint-scale"]="Torn bodies",["hit-bone"]="Recorded hits that miss the drawn body",["hit-offset"]="Bodies whose recorded hits all lie to one side",
   ["map-fit"]="Map and match do not fit together",["map-floor"]="Places where the map has no right floor",["floating"]="Floating bodies",["underground"]="Bodies in the ground",["no-floor"]="Bodies with nothing below them",["misplaced"]="Bodies away from their recorded place",["corpse"]="Dead bodies in the air or stuck",["corpse-gone"]="Dead bodies that are not shown",
   ["gun-place"]="Guns not placed in the hand",["right-hand"]="Holding hand off the gun",["support-hand"]="Support hand off the gun",["barrel"]="Gun not pointing where the player aims",["muzzle"]="Muzzle away from the recorded firing point",["tp-aim"]="Aiming players who keep the gun low",
-  ["pov-aim"]="Aiming that first person does not show",["pov-gun"]="First-person gun not on screen",["pov-hand"]="First-person hand off the gun",["pov-missing"]="First person without hands or gun",["sight"]="Aiming without a sight or scope",
+  ["pov-aim"]="Aiming that first person does not show",["pov-gun"]="First-person gun not on screen",["pov-hand"]="First-person hand off the gun",["pov-missing"]="First person without hands or gun",["sight"]="Aiming without a sight or scope",["sight-line"]="Sights beside the crosshair",["sight-cover"]="Aiming with the view covered",
   ["shot"]="Shots without a firing movement",["kill"]="Kills whose victim does not fall",["equip"]="Gun changes that are not shown",["reload"]="Reloads that are not shown",["kill-gun"]="Kills with another gun than the one held",
   ["actor-far"]="Ability objects away from their recorded place",["actor-floating"]="Placed ability objects in the air",["actor-buried"]="Ability objects inside walls",["ability-path"]="Projectiles that fly through walls",
   ["picture-hole"]="Holes in the map",["picture-black"]="Black patches",["picture-normals"]="Surfaces with broken shading",["picture-body"]="Players missing from the picture",["picture-hands"]="Hands or gun missing from the picture",["picture-lens"]="View blocked by the own gun",
@@ -279,6 +279,18 @@ sealed class SightWatch(HealthLog log)
  }
 }
 
+// Fully aimed and standing still: the sight sits on the crosshair and nothing solid is in the middle of the picture.
+static class SightRules
+{
+ // off: how far the aiming point is from the middle, as a part of the picture's width; null = this gun has none. cover: what a look through the middle meets.
+ internal static void Look(HealthLog log,long time,int player,string agent,string gun,double? off,AimView.Cover cover)
+ {
+  if(off is { } far){log.Look("sight-line",far);if(far>HealthLimits.SightOff)log.Once(new("sight-line","wrong","exact",time,time,player,agent,gun,far,HealthLimits.SightOff,1,time,"the point the eye looks through is beside the crosshair"));}
+  else log.Skip("sight-line","this gun has no aiming point of its own");
+  log.Checked("sight-cover");if(cover.Covered>0)log.Once(new("sight-cover","wrong","exact",time,time,player,agent,gun,cover.Covered,0,cover.Rays,time,$"{cover.Covered} of {cover.Rays} looks through the middle meet the gun, {cover.NearestCm:0.0} cm in front of the eye"));
+ }
+}
+
 // Shots, kills, gun changes and reloads: every recorded one needs its visible answer. The lookups are the app's own.
 static class EventRules
 {
@@ -363,7 +375,7 @@ static class PictureRules
  }
  internal static double BadNormals(HealthPicture p){var surface=0;var bad=0;for(var i=0;i<p.Group.Length;i++)if(p.Group[i]==1&&p.Depth[i]>0){surface++;if(!Valid(p,i))bad++;}return surface==0?0:bad/(double)p.Group.Length;}
  internal static double Share(HealthPicture p,int group)=>p.Group.Count(g=>g==group)/(double)p.Group.Length;
- internal sealed record Expect(string Name,long TimeMs,int Player,string Agent,bool ClearPlayer,bool OwnHands,Func<int,int,bool> Ground,bool FlatMap,string? File);
+ internal sealed record Expect(string Name,long TimeMs,int Player,string Agent,bool ClearPlayer,bool OwnHands,Func<int,int,bool> Ground,bool FlatMap,string? File,bool Scope=false);
  internal static void Check(HealthLog log,HealthPicture p,Expect e)
  {
   void Bad(string rule,string severity,string subject,double value,double limit,string evidence)=>log.Add(new(rule,severity,"exact",e.TimeMs,e.TimeMs,e.Player,e.Agent,subject+" ("+e.Name+")",value,limit,1,e.TimeMs,evidence,e.File));
@@ -380,7 +392,7 @@ static class PictureRules
   if(e.OwnHands)
   {
    log.Checked("picture-hands");var share=Share(p,3);if(share<HealthLimits.PictureHandsShare)Bad("picture-hands","missing","no hands or gun",share,HealthLimits.PictureHandsShare,"first person while a gun is held");
-   log.Checked("picture-lens");if(share>HealthLimits.PictureLensShare)Bad("picture-lens","wrong","gun fills the view",share,HealthLimits.PictureLensShare,"own hands or gun cover the picture");
+   if(e.Scope){log.Skip("picture-lens","the picture of a scope");return;}log.Checked("picture-lens");if(share>HealthLimits.PictureLensShare)Bad("picture-lens","wrong","gun fills the view",share,HealthLimits.PictureLensShare,"own hands or gun cover the picture");
   }
  }
 }
