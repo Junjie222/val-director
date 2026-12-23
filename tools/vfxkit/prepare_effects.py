@@ -11,6 +11,8 @@ every bundle with its hash, every file, and what was left out and why.
 The run goes on where it was stopped: a finished agent stays, an unfinished part is renamed to <name>.incomplete-<n> and made again.
 What another version of this tool made is not reused: after new scripts the bundles are put together again from the exports that still
 fit, after a new exporter the exports are made again too.
+An agent whose animations could not be exported is made without them, says so in left_out and is tried once more at the end of the run;
+it does not count as finished, so a later run tries it again too.
 Exit 75: something outside the run was in the way (the game was started, too little memory), the same command goes on later. An agent
 that cannot be read is left out and named; without any agent there is no pack. Without --agents every agent of the game is made.
 
@@ -85,22 +87,24 @@ def common(run, version, effect):
 
 
 def agent(run, code, version, effect):
-    """Exports and builds one agent; returns None, or why it could not be made."""
+    """Exports and builds one agent; returns (None, or why it could not be made; None, or why it was made without its animations)."""
     folder = run.out / 'agents' / code; listing = run.out / 'listing' / 'listing.json'; stamp = scripts()
-    if problem := export(run, effect, classes_job(code), folder / 'classes', 90): return problem
-    if current(folder / 'finished', stamp): return None
+    if problem := export(run, effect, classes_job(code), folder / 'classes', 90): return problem, None
+    if current(folder / 'finished', stamp): return None, None
     plan = folder / 'clips.plan.json'; plan.unlink(missing_ok=True)
     code_, said = run.script(HERE / 'build_effects.py', ['plan', code, folder / 'classes', listing, plan])
-    if code_ != 0: return said
-    clips = '-'
+    if code_ != 0: return said, None
+    clips, still = '-', None
     if read_json(plan)['roots']:
-        problem = export(run, effect, read_json(plan), folder / 'clips', 60)
-        if problem: log(f'agent {code}: its animations are left out: {problem}')
+        still = export(run, effect, read_json(plan), folder / 'clips', 60)
+        if still: log(f'agent {code}: its animations are left out: {still}')
         else: clips = folder / 'clips'
     move_aside(folder / 'bundle')
-    code_, said = run.script(HERE / 'build_effects.py', ['stage', code, folder / 'classes', clips, listing, folder / 'bundle', version, run.out])
-    if code_ != 0: return said
-    log(said); (folder / 'finished').write_text(stamp, encoding='ascii'); return None
+    code_, said = run.script(HERE / 'build_effects.py', ['stage', code, folder / 'classes', clips, listing, folder / 'bundle', version, run.out, *([still[:300]] if still else [])])
+    if code_ != 0: return said, None
+    log(said)
+    if not still: (folder / 'finished').write_text(stamp, encoding='ascii')
+    return None, still
 
 
 def prepare(run, pack, version, animation, effect, wanted=None):
@@ -109,11 +113,17 @@ def prepare(run, pack, version, animation, effect, wanted=None):
     run.need(animation, run.job(out / 'listing.job.json', listing_job()), out / 'listing', 'The game files could not be listed')
     codes, unknown = chosen(agent_codes(read_json(out / 'listing' / 'listing.json')['Paths']), wanted); left = [{'agent': name, 'class': None, 'reason': 'The installed game has no agent of this name'} for name in unknown]
     if not codes: raise SystemExit('The installed game holds no agent this tool knows how to read.')
-    done = []
-    for n, code in enumerate(codes, 1):
-        progress(f'Preparing the abilities, agent {n} of {len(codes)}'); started = time.monotonic()
-        if problem := agent(run, code, version, effect): left.append({'agent': code, 'class': None, 'reason': problem}); log(f'agent {code} left out: {problem}')
+    done, again = [], []
+
+    def make(code, what):
+        progress(what); started = time.monotonic(); problem, still = agent(run, code, version, effect)
+        if problem: left.append({'agent': code, 'class': None, 'reason': problem}); log(f'agent {code} left out: {problem}')
         else: done.append(code); log(f'agent {code}: {time.monotonic() - started:.0f} s')
+        return still
+    for n, code in enumerate(codes, 1):
+        if make(code, f'Preparing the abilities, agent {n} of {len(codes)}'): again.append(code)
+    for n, code in enumerate(again, 1): done.remove(code); make(code, f'Trying the ability animations again, agent {n} of {len(again)}')
+    done.sort(key=codes.index)
     if not done: raise SystemExit('No agent could be made: ' + left[0]['reason'])
     progress('Preparing muzzle flashes, hits and impacts'); problem = common(run, version, effect)
     if problem: left.append({'agent': COMMON, 'class': None, 'reason': problem}); log(f'the guns are left out: {problem}')

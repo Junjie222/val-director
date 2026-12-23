@@ -149,7 +149,8 @@ class PrepareEffectsTests(unittest.TestCase):
         job, folder = json.loads(Path(arguments[0]).read_text(encoding='utf-8')), Path(arguments[1]); name = '/'.join(folder.parts[-2:]); self.calls.append((str(tool), name))
         if self.stop_at == name: raise kit.Stopped('VALORANT was started.')
         folder.mkdir(parents=True)
-        if self.failing.get(name): return 1, [self.failing[name], 'exit=1']
+        said = self.failing.get(name); said = (said.pop(0) if said else None) if isinstance(said, list) else said  # a list: one answer for each try
+        if said: return 1, [said, 'exit=1']
         if job['schema'] == 'animation-listing-job/1':
             (folder / 'listing.json').write_text(json.dumps({'Paths': [file_name(p) for p in self.game] + [f'{S}Characters/{a}/{a}_UIData.uasset' for a in self.agents]}), encoding='utf-8'); (folder / 'export-results.json').write_text('{}', encoding='utf-8'); return 0, ['exit=0']
         rows = []; classes = [p for p, d in self.game.items() if d['Kind'] == 'class' and any(file_name(p).startswith(f) for f in job.get('folders', []))]
@@ -285,7 +286,21 @@ class PrepareEffectsTests(unittest.TestCase):
         self.assertEqual(reasons, {'Beta': 'No such folder', 'Gamma': 'The installed game has no agent of this name'})
 
     def test_without_animations_the_effects_are_still_made(self):
-        self.failing = {'Alpha/clips': 'out of memory'}; self.run_kit(); self.assertFalse((self.root / 'pack/Alpha/ability-pov').exists()); self.assertTrue(self.bundle()['particles'])
+        self.failing = {'Alpha/clips': 'out of memory'}; manifest = self.run_kit(); self.assertFalse((self.root / 'pack/Alpha/ability-pov').exists()); self.assertTrue(self.bundle()['particles'])
+        row, = [r for r in manifest['agents'] if r['code'] == 'Alpha']; self.assertEqual((manifest['made'], row['first_person'], row['creatures']), (['Alpha', '_Common'], 0, 0))
+        reasons = {r['class']: r['reason'] for r in manifest['left_out'] if r['agent'] == 'Alpha' and 'animations' in r['reason']}
+        self.assertEqual(reasons, {'animations': 'its animations could not be exported: out of memory', 'Ability_Alpha_Q': 'its animations could not be exported', 'AB_Alpha_S0_Q_Pet_Skelmesh': 'its animations could not be exported'})
+
+    def test_animations_that_failed_are_tried_again(self):
+        self.failing = {'Alpha/clips': ['out of memory']}; manifest = self.run_kit('Alpha,Beta'); names = [name for _, name in self.calls]  # once more in the same run, after the others
+        self.assertEqual((names.count('Alpha/clips'), names.index('Beta/classes') < len(names) - 1 - names[::-1].index('Alpha/clips'), manifest['made']), (2, True, ['Alpha', 'Beta', '_Common'])); self.assertFalse([r for r in manifest['left_out'] if 'animations' in r['reason']]); self.assertTrue(self.bundle('ability-pov/ability-pov.json')['abilities'])
+
+    def test_an_agent_without_its_animations_is_not_finished(self):
+        self.failing = {'Alpha/clips': 'out of memory'}; self.run_kit(); self.assertFalse((self.root / 'work/agents/Alpha/finished').exists()); before = len(self.calls); self.failing = {}
+        manifest = self.run_kit(); self.assertEqual([name for _, name in self.calls[before:]], ['Alpha/clips']); self.assertFalse([r for r in manifest['left_out'] if 'animations' in r['reason']]); self.assertTrue((self.root / 'work/agents/Alpha/finished').is_file())
+
+    def test_arms_that_cannot_be_read_name_every_ability(self):
+        del self.game[CORE + '1P/Models/FP_Core_Skeleton']; manifest = self.run_kit(); self.assertLessEqual({'first-person abilities', 'Ability_Alpha_Q'}, {r['class'] for r in manifest['left_out']})
 
     def common(self, name): return json.loads((self.root / 'pack/_Common' / name).read_text(encoding='utf-8'))
 

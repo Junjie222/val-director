@@ -3,9 +3,10 @@
   build_effects.py plan <code> <classes export> <listing.json> <new clips.job.json>
       the second export this agent needs: the animations of its abilities in first and third person and of the things they send out.
       Writes a job with no packages when there are none.
-  build_effects.py stage <code> <classes export> <clips export or -> <listing.json> <new bundle folder> <game version> [<work folder>]
+  build_effects.py stage <code> <classes export> <clips export or -> <listing.json> <new bundle folder> <game version> [<work folder> [<why>]]
       <bundle>/native-vfx.json (mvm-native-vfx-1), manifest.json, textures/, meshes/, and when the agent has them ability-pov/, ability-3p/
-      and creatures/; <bundle>.report.json says how many classes the game holds, how many are in the bundle and what was left out.
+      and creatures/; <bundle>.report.json says how many classes the game holds, how many are in the bundle and what was left out. <why>: the reason
+      the animations could not be exported; every ability and creature that needs one is then named as left out.
   build_effects.py common <export> <new bundle folder> <game version> [<work folder>]
       the same bundle for what belongs to no agent, with muzzle/, hits/ and impacts/ beside it (gun_effects.py).
 
@@ -20,7 +21,7 @@ from effect_bundle import Bundle, Files, finish  # noqa: E402
 from effect_source import Source, leaf  # noqa: E402
 from mk_common import log, long_path, read_json, sha256, write_json  # noqa: E402
 
-JOB, SUPPLEMENT = 'effect-export-job/1', 'ability-3p/supplement.json'
+JOB, SUPPLEMENT, NO_CLIPS = 'effect-export-job/1', 'ability-3p/supplement.json', 'its animations could not be exported'
 
 
 def load(classes_export, listing):
@@ -61,17 +62,18 @@ def common(export, out, version, work=None):
     finished(source, bundle, files, '_Common', version, classes, counts, left, started)
 
 
-def stage(code, classes_export, clips_export, listing, out, version, work=None):
+def stage(code, classes_export, clips_export, listing, out, version, work=None, why=None):
     started = time.monotonic(); source, classes, paths = load(classes_export, listing); clips = Source([clips_export]) if clips_export != '-' else None; out = long_path(out); out.mkdir(parents=True)
     abilities = ability_arms.find(source, classes) if clips else []; bundle = Bundle(source); bundle.build(classes, sorted({p['particle'] for a in abilities for p in a['particles']}))
     files = Files(out, held(work)); left = []; arms = []; creatures = []; bodies = {'routes': 0, 'held': 0, 'models': 0}
     if clips and abilities:
         try: arms, missing = ability_arms.stage(source, clips, abilities, files); left += missing
-        except ValueError as error: left.append({'class': 'first-person abilities', 'reason': str(error)})
+        except ValueError as error: left += [{'class': name, 'reason': str(error)} for name in ('first-person abilities', *(a['class'] for a in abilities))]
     if clips:
         try: bodies, missing = ability_bodies.stage(source, clips, ability_bodies.find(source, classes, paths), files); left += missing
         except ValueError as error: left.append({'class': 'third-person abilities', 'reason': str(error)})
     if clips: creatures, missing = ability_creatures.stage(source, clips, ability_creatures.find(source, bundle, classes, paths), files); left += missing
+    if why: left += [{'class': 'animations', 'reason': f'{NO_CLIPS}: {why}'}, *({'class': name, 'reason': NO_CLIPS} for name in [*(a['class'] for a in ability_arms.find(source, classes)), *(leaf(c['mesh']) for c in ability_creatures.find(source, bundle, classes, paths))])]
     counts = finish(bundle, files, f'generated {code}')
     finished(source, bundle, files, code, version, source.classes, counts, left, started, first_person=arms, third_person=bodies, creatures=creatures)
 
@@ -79,7 +81,7 @@ def stage(code, classes_export, clips_export, listing, out, version, work=None):
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if len(argv) == 5 and argv[0] == 'plan': plan(*argv[1:])
-    elif len(argv) in (7, 8) and argv[0] == 'stage': stage(*argv[1:])
+    elif len(argv) in (7, 8, 9) and argv[0] == 'stage': stage(*argv[1:])
     elif len(argv) in (4, 5) and argv[0] == 'common': common(*argv[1:])
     else: raise SystemExit(__doc__)
 

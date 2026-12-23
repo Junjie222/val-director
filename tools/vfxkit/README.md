@@ -58,7 +58,7 @@ python -B tools/vfxkit/prepare_effects.py --out <work folder> --pack <new pack f
 
 `--agents` takes the game's folder names (the ones in a replay's class paths); without it every agent of the installed game is made. The run lists the packages once, then makes one agent at a time: its classes and all they draw, the animations it needs, its bundle; `_Common` comes last. Each export goes through the map kit's guard: one heavy job at a time, memory and time limits, never while the game runs.
 
-A stopped run goes on with the same command: finished agents stay, an unfinished part is kept as `<name>.incomplete-<n>` and made again. Exit code 75 means something outside was in the way (the game was started, too little memory). An agent that cannot be read is left out and named in `left_out`; the others are still made. The pack is written only at the end.
+A stopped run goes on with the same command: finished agents stay, an unfinished part is kept as `<name>.incomplete-<n>` and made again. Exit code 75 means something outside was in the way (the game was started, too little memory). An agent that cannot be read is left out and named in `left_out`; the others are still made. An agent whose animations could not be exported is tried once more at the end; without them it is made with its other effects, `left_out` names `animations` and every ability and creature that needs one, and the next run tries it again. The pack is written only at the end.
 
 Single steps for a developer: `build_effects.py` (plan and stage one agent), `effect_source.py <export> <package>` (print one exported package).
 
