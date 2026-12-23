@@ -21,7 +21,7 @@ import skinkit
 from skinkit import kit, leaf
 import stage_sight
 
-SCHEMA, KIT = 'mvm-prepared-skin-1', 2  # the same number as PreparedCosmetics.Kit in the app; raise both when older skins have to be made again
+SCHEMA, KIT = 'mvm-prepared-skin-1', 3  # the same number as PreparedCosmetics.Kit in the app; raise both when older skins have to be made again
 CONTENT = kit.CONTENT
 BASES = ('Albedo', 'Diffuse', 'BaseColor', 'Base Color', 'PM_Diffuse')
 

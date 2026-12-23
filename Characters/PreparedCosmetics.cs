@@ -13,7 +13,7 @@ static partial class PreparedCosmetics
  internal const string Record = "skin.json", Schema = "mvm-prepared-skin-1", Folder = "cosmetics";
  internal const string Rigs = "cosmetic-manifest.json", Clips = "skin-clips.json", Sights = "sight-manifest.json";
  // The same number as KIT in tools/skinkit/stage_skin.py. A folder of another kit is not read, and Prepare this match makes it again.
- internal const int Kit = 2;
+ internal const int Kit = 3;
  // Kind: "skin", "default" (the game itself shows the plain gun for this record) or "buddy". Hashes: the pinned lists inside the folder.
  internal sealed record Skin(string Key, string Directory, string Kind, string Weapon, CosmeticAssetTuple? Tuple, string Name, string? Level, string? Variant, bool DefaultVariant,
   bool ThirdPerson, string GameVersion, IReadOnlyList<string> LeftOut, IReadOnlyDictionary<string, string> Hashes);
