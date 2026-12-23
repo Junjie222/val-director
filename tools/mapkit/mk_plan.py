@@ -196,7 +196,7 @@ def plan(out, map_path, mesh_batch=32, material_batch=12):  # each job takes sec
         base = dict(level=c['Level'], level_order=order, level_cls=cls_level, owner=c.get('Owner'), owner_class=c.get('OwnerClass'),
                     component=c.get('Component'), component_type=c.get('ComponentType'), mesh=c.get('Mesh'),
                     overrides=c.get('Overrides'), materials=eff, ignored_overrides=ignored, variant_id=vid, cls=cls,
-                    include=include, reason=reason, map_build_data_ids=c.get('MapBuildDataIds'),
+                    include=include, reason=reason, map_build_data_ids=c.get('MapBuildDataIds'), painted=c.get('PaintedColours'),
                     lightmap_coordinate_index=mesh.get('LightMapCoordinateIndex'), detail_mode=(c.get('Flags') or {}).get('DetailMode'),
                     translation=c.get('TranslationUECm'), rotation=c.get('RotationUEQuat'), scale=c.get('Scale3D'),
                     basis=c.get('WorldBasisPointsUECm'), instanced=matrices is not None,
