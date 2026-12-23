@@ -139,6 +139,17 @@ class PackageGeneratedMapTests(unittest.TestCase):
         (self.source / 'scene/test-world.glb').write_bytes(b'changed after packaging')
         self.assertEqual(digest(self.pack / 'scene.glb'), manifest['scene']['sha256'])
 
+    def test_objects_that_change_during_a_match_are_an_extra(self):
+        self.layer('objects', 'mapkit-object-layers/1', {'objects': b'objects'})
+        manifest = self.accepted()
+        self.assertEqual(manifest['layers']['objects']['file'], 'objects/objects.bin')
+        self.assertTrue((self.pack / 'objects/objects.bin').is_file())
+
+    def test_a_failed_objects_report_refuses(self):
+        self.layer('objects', 'mapkit-object-layers/1', {'objects': b'objects'})
+        write(self.source / 'objects' / 'verification.json', dict(schema='mapkit-objects-verification/1', map=MAP, passed=0, total=1, checks=[dict(passed=False)]))
+        self.refused()
+
     def test_discovers_all_generated_sky_parts(self):
         self.scene('sky')
         self.scene('sky-part-001')

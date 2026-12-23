@@ -54,7 +54,7 @@ sealed partial class StudioWindow
   {
    playerViewChoice.Selected=(int)view;playerViewHost.Visibility=tab==1?Visibility.Visible:Visibility.Collapsed;playerViewRows.Visibility=outside?Visibility.Visible:Visibility.Collapsed;
    if(outside){var o=PlayerViewSettings.Offsets(view);viewDistance.SetValue(o.DistanceCm/100);viewHeight.SetValue(o.HeightCm/100);viewSide.SetValue(o.SideCm/100);viewAngle.SetValue(o.AngleDeg);}
-   var eyes=tab==1&&!outside;movementPresetHost.Visibility=eyes?Visibility.Visible:Visibility.Collapsed;
+   var eyes=tab==1&&!outside;movementPresetHost.Visibility=effectsPanel.BlindsRow.Visibility=eyes?Visibility.Visible:Visibility.Collapsed;
    foreach(var section in Props.Logical(cameraPageRoot).OfType<Expander>())if(section.Name=="SmoothViewSection")section.Visibility=eyes?Visibility.Visible:Visibility.Collapsed;else if(section.Name is "PovMotionSection" or "PovWeaponSection" or "PovViewmodelSection")section.Visibility=eyes||tab==0&&SelectedActor is not null?Visibility.Visible:Visibility.Collapsed;
   }
   finally{updating=before;}

@@ -187,7 +187,7 @@ sealed partial class StudioWindow : Window
   var cameraPage=new StackPanel{Name="CameraPage"};cameraPageRoot=cameraPage;BuildPlayerView(cameraPage);
   movementPresetHost=new StackPanel{Name="MovementPresetHost",Margin=new(12,4,6,4)};
   movementPresets=new MovementPresetBar("MovementPreset",()=>new MovementPresetValues(SmoothSettings,FeelSettings),v=>Act(()=>ApplyMovementPreset(v)),PresetName,PresetSure);
-  movementPresets.Message+=Note;Props.Wide(Props.Row(movementPresetHost,"Movement",movementPresets,"Player camera smoothing, handheld motion, recoil, bob and sway. Weapon FOV, handedness and offsets stay as you set them."));cameraPage.Children.Add(movementPresetHost);
+  movementPresets.Message+=Note;Props.Wide(Props.Row(movementPresetHost,"Movement",movementPresets,"Player camera smoothing, handheld motion, recoil, bob and sway. Weapon FOV, handedness and offsets stay as you set them."));cameraPage.Children.Add(movementPresetHost);effectsPanel.BlindsRow.Margin=new(12,0,6,4);cameraPage.Children.Add(effectsPanel.BlindsRow);
   string Cm(double v)=>(v/100).ToString("0.0",System.Globalization.CultureInfo.InvariantCulture);
   var transform=Props.Section(cameraPage,"Transform",false,"CameraTransformSection",()=>{var p=ShownCamera;return $"{Cm(p.X)}, {Cm(p.Y)}, {Cm(p.Z)} m · yaw {p.Yaw:0}°";});
   string[] axis=["X","Y","Z","Pitch","Yaw","Roll (tilt)"];
@@ -220,7 +220,7 @@ sealed partial class StudioWindow : Window
   // POV feel (Player camera): Motion, Weapon and Viewmodel sections.
   feelPanel=new PovFeelPanel(cameraPage,()=>FeelAt(time),(change,message)=>Act(()=>EditFeel(change,message)),G(KeyAction.TogglePovFeel),movementKeys,(change,message,gesture)=>Act(()=>EditFeel(change,message,gesture)));feelPanel.PivotMarkerChanged+=()=>Refresh();
   skinPanel=new(()=>SelectedActor is null?player:0,()=>SelectedActor?.Name??match.Players[player].Label,()=>SelectedActor is {Actor:{ } actor}?actor.SkinOverrides:this.project.SkinOverrides,(weapon,key)=>Act(()=>ChooseSkin(weapon,key)),()=>Act(ResetPlayerSkins));skinPanel.LeaveSearch=FocusViewport;
-  Props.PageReset(cameraPage,"Reset camera to default","CameraResetDefaults",()=>Act(ResetCameraDefaults),"Lens, Smooth View, Motion, Weapon and Viewmodel back to their defaults, including any movement keys");
+  Props.PageReset(cameraPage,"Reset camera to default","CameraResetDefaults",()=>Act(ResetCameraDefaults),"Lens, Smooth View, Motion, Weapon, Viewmodel and the flash switch back to their defaults, including their keys");
   properties.Add("camera","Camera",cameraPage,"Lens, movement, smoothing and POV feel");properties.Add("look","Look",composition,"Colour, depth of field, lens and finish");properties.Add("scene","World",sceneEnvironment,"Sun, sky, night, fog and weather");properties.Add("objects","Objects",objectsPage,"Lights, actors, screens, props and paint");properties.Add("skins","Skins",skinPanel,"Weapon and knife skins for the selected player or actor");
   var overlaysPage=new StackPanel{Name="OverlaysPage"};var overlayBody=Props.Section(overlaysPage,"Viewport overlays",true,"OverlaysSection",()=>string.Join(" · ",new[]{(showCampaths,"campaths"),(showTags,"tags"),(showCrosshair,"crosshair")}.Where(o=>o.Item1.IsChecked==true).Select(o=>o.Item2).DefaultIfEmpty("none")));
   foreach(var box in new[]{showCampaths,showTags,showCrosshair}){Props.AsSwitch(box);overlayBody.Children.Add(box);if(box==showTags)box.ToolTip="Bodies follow recorded positions and equipment; body animation and attachments are inferred.";if(box==showCrosshair)box.ToolTip="VALORANT's default crosshair; the player's own settings are not in the replay.";}
@@ -556,6 +556,7 @@ sealed partial class StudioWindow : Window
   if(ObjectKeyCatalog.Target(id) is { } target){properties.Select("objects");objectPanel?.Select(target);objectPanel?.BringIntoView();return;}
   if(EffectKeyCatalog.IsEffect(id)){properties.Select("overlays");effectsPanel.Keys.ToggleForChecks(id).BringIntoView();return;}
   if(MovementKeyCatalog.IsMovement(id))
+  if(id.StartsWith(EffectKeyCatalog.BlindsPrefix,StringComparison.Ordinal)){properties.Select("camera");SetTab(1);effectsPanel.Keys.ToggleForChecks(EffectKeyCatalog.Id(EffectSwitches.BlindsIndex,false)).BringIntoView();return;}
   {
    properties.Select("camera");SetTab(1);FrameworkElement? field=id.StartsWith("pov.",StringComparison.Ordinal)?feelPanel.RevealKey(id):movementKeys.ToggleForChecks(id);
    for(DependencyObject? d=field;d is not null;d=LogicalTreeHelper.GetParent(d))if(d is Expander e)e.IsExpanded=true;UpdateLayout();field?.BringIntoView();return;
@@ -712,7 +713,7 @@ sealed partial class StudioWindow : Window
  }
  internal void ResetCameraDefaults()
  {
-  if(rendering)return;foreach(var track in sceneKeys.Tracks.Where(t=>t.Property.StartsWith("smooth.",StringComparison.Ordinal)||t.Property.StartsWith("pov.",StringComparison.Ordinal)).ToArray())sceneKeys.RemoveTrack(track.Property);
+  if(rendering)return;foreach(var track in sceneKeys.Tracks.Where(t=>t.Property.StartsWith("smooth.",StringComparison.Ordinal)||t.Property.StartsWith("pov.",StringComparison.Ordinal)||t.Property.StartsWith(EffectKeyCatalog.BlindsPrefix,StringComparison.Ordinal)).ToArray())sceneKeys.RemoveTrack(track.Property);effectsPanel.ResetBlinds();
   EditFeel(f=>f.ResetRange(0,PovFeelSettings.Enable),"Camera back to default.");var d=SmoothViewSettings.Default;EditSmooth(x=>{x.Enabled=d.Enabled;x.Tightness=d.Tightness;x.Stabilization=d.Stabilization;x.StrafeTilt=d.StrafeTiltDeg;x.TrueAimCrosshair=d.TrueAimCrosshair;});
   sceneKeys.ChangeValue(project.PlayerCameraFov,DefaultCameraFov,v=>{project.PlayerCameraFov=v;dirty=true;Refresh();},"Player camera lens reset.");if(tab==0)sceneKeys.ChangeValue(ShownPose(),ShownPose() with{Fov=DefaultCameraFov,Roll=0},RestoreShotPose,"Shot camera lens and roll reset.");OnMovementEdited();status.Text="Camera back to default.";
  }
