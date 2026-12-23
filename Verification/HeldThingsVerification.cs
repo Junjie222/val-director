@@ -15,7 +15,7 @@ public static class HeldThingsVerification
   var folder=Path.Combine(Path.GetTempPath(),"mvm-held-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
   try{Hands(folder,Require);}
   finally{Directory.Delete(folder,true);}
-  Falls(Require);NewGuns(Require);Creatures(Require);EffectTimes(Require);
+  Falls(Require);NewGuns(Require);Creatures(Require);EffectTimes(Require);Aiming(Require);
   return lines;
  }
  // A match with kills but no recorded fall is not a match without deaths.
@@ -54,6 +54,14 @@ public static class HeldThingsVerification
  {
   static MatchGap[] Rows(string counts){using var d=JsonDocument.Parse(counts);return[..MatchGaps.ForEffectTimes(new("world-effects.json","",d.RootElement.Clone()))];}
   require(Rows("""{"one_shots":0,"continuous":2,"projectile_stops":0}""")is[{Kind:MatchGaps.Abilities,Mark:GapMark.BestGuess,Text:"effect times"}]&&Rows("""{"one_shots":0,"continuous":0,"projectile_stops":0}""").Length==0&&!MatchGaps.ForEffectTimes(null).Any(),"Recorded effect times that are not used yet are told, an empty list is not");
+ }
+ // A replay prepared without the recorded lens: the usual zoom of a gun, and the guns nobody knows it for.
+ static void Aiming(Action<bool,string> require)
+ {
+  const string usual="Aiming zooms in by each gun's usual zoom: this replay was prepared without the recorded one.";static RecordedAim.Lens[] None(string code)=>[];
+  require(RecordedAim.Note(["AK","AK"],None)==usual&&RecordedAim.Note(["AK","LMG","LMG"],None)==usual+" The Ares does not zoom, because its zoom is not known."&&RecordedAim.Note(["Revolver","LMG"],None)==usual+" The Ares and Sheriff do not zoom, because their zoom is not known.","A gun whose zoom is not known is named beside the usual zoom");
+  require(RecordedAim.Note(["LMG"],_=>[new(90,60)])==usual,"A gun with its own zoom steps zooms");
+  MatchGap sights=new(MatchGaps.Sights,"reloads and zoom",GapMark.Exact);require(MatchGaps.WithAim([sights,new(MatchGaps.Teams,"teams",GapMark.Exact)],"made up").ToArray()is[{Mark:GapMark.BestGuess,Note:"made up"},{Mark:GapMark.Exact}],"Zoom without the recorded lens is a best guess");
  }
  // Four abilities: a thing that could not be made, a thing with its model, a thing whose files cannot be read, and a cast with bare hands.
  static void Hands(string folder,Action<bool,string> require)

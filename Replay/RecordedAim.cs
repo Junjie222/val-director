@@ -46,5 +46,17 @@ internal static class RecordedAim
  internal static double? HandsFov(double? worldFov)
   =>worldFov is not >0?null:(103/worldFov.Value) switch{>.99 and <1.01=>70,>1.14 and <1.16=>60,>1.24 and <1.26=>55.2,>1.49 and <1.51=>25,>1.99 and <2.01=>15,>2.49 and <10=>5,_=>null};
  internal static Lens[] Usual(string code)=>zooms.TryGetValue(code,out var steps)?[..steps.Select(z=>new Lens(103/z,HandsFov(103/z)))]:[];
+ // Where the replay holds no lens: every gun a player looked down the sights of, by weapon code.
+ internal static IEnumerable<string> AimedGuns(RecordedWeaponState states,MatchData match)
+ {
+  for(var player=0;player<match.Players.Count;player++)foreach(var held in states.EquippedIntervals(player))
+   if(states.ZoomStates(held.WeaponGuid).FirstOrDefault(z=>AtLevel(z)&&z.StartMs<held.EndMsExclusive&&z.EndMsExclusive>held.StartMs) is { } aimed&&GeneralPovWeapon.EquipmentCode(match.EquipmentAt(player,Math.Max(aimed.StartMs,held.StartMs))) is { } code)yield return code;
+ }
+ // own: a gun's zoom steps from the prepared library. A gun without any keeps its view while its sights come up.
+ internal static string Note(IEnumerable<string> aimed,Func<string,Lens[]> own)
+ {
+  var still=aimed.Distinct(StringComparer.Ordinal).Where(code=>own(code).Length==0&&Usual(code).Length==0).Select(CinematicSkins.WeaponName).Order(StringComparer.Ordinal).ToArray();
+  return "Aiming zooms in by each gun's usual zoom: this replay was prepared without the recorded one."+(still.Length==0?"":still.Length==1?$" The {still[0]} does not zoom, because its zoom is not known.":$" The {string.Join(", ",still[..^1])} and {still[^1]} do not zoom, because their zoom is not known.");
+ }
  internal static double Toward(double from,double to,double fraction)=>from+(to-from)*Math.Clamp(fraction,0,1);
 }

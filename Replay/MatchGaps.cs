@@ -152,8 +152,11 @@ static class MatchGaps
   Try(()=>ForNewGuns(match.EquipmentNames,GeneralPovWeapon.StandInGuns));
   if(NativeVfx.Available&&AbilityData.Available){Try(()=>Hands(match));Try(Creatures);Try(()=>ForEffectTimes(pack.WorldEffects));}
   Try(SpikeHands);
-  return [..all];
+  string? aim=null;try{aim=PresentationBindings.AimNote();}catch(Exception e)when(LayerRows.Unreadable(e)){}
+  return aim is null?[..all]:[..WithAim(all,aim)];
  }
+ // Without the recorded lens the zoom is a best guess.
+ internal static IEnumerable<MatchGap> WithAim(IEnumerable<MatchGap> all,string note)=>all.Select(r=>r is{Kind:Sights,Mark:GapMark.Exact}?r with{Mark=GapMark.BestGuess,Note=note}:r);
  // Rows for one kind the open match alone can tell, in place of what was said before.
  internal static void Set(string kind,IEnumerable<MatchGap> now){Clear(kind);foreach(var r in now)Add(r.Kind,r.Text,r.Mark,r.Note);}
  // Fills the rows of the open match. Rows other parts added for kinds not listed here stay.

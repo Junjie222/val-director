@@ -97,6 +97,7 @@ public sealed class RecordedWeaponState
   if(player<0||player>=equipment.Length)throw new ArgumentOutOfRangeException(nameof(player));
   return equipment[player].Where(e=>e.Actor!=0&&weapons.ContainsKey(e.Actor)).Select(e=>new EquipmentInterval(e.Actor,weapons[e.Actor].ClassPath,e.Start,e.End+1)).ToArray();
  }
+ internal IReadOnlyList<State> ZoomStates(int weaponGuid)=>weapons.TryGetValue(weaponGuid,out var w)?w.ZoomStates:[];
  // Every reload of one weapon, whoever held it.
  internal IReadOnlyList<Reload> Reloads(int weaponGuid)=>weapons.TryGetValue(weaponGuid,out var w)?w.Reloads:[];
  public long? InspectionInterruptionAt(int player,long startMs,long timeMs)
