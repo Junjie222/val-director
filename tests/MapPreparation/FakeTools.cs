@@ -33,6 +33,7 @@ static class FakeTools
     if(File.Exists("busy-here")){File.Delete("busy-here");Console.Error.WriteLine("The PC has too little free memory.");return 75;}
     Console.WriteLine("PROGRESS Exporting agent 2 of 3");Directory.CreateDirectory(Value("--out"));Directory.CreateDirectory(Value("--pack"));File.WriteAllText(Path.Combine(Value("--pack"),"characters-manifest.json"),"made");return 0;
    case "effects" or "sounds" or "cosmetics":
+    if(Path.GetFileNameWithoutExtension(args[3])=="effects"&&Path.GetFileName(Environment.GetEnvironmentVariable("MVM_EFFECT_EXPORT"))!="effect_export.exe"){Console.Error.WriteLine("The run did not name the effect exporter.");return 1;}
     if(File.Exists("busy-here")){File.Delete("busy-here");Console.Error.WriteLine("The PC has too little free memory.");return 75;}
     Console.WriteLine("PROGRESS Exporting part 1 of 2");Assets(MapPreparationAssets.All.First(a=>a.Role==Path.GetFileNameWithoutExtension(args[3])),Value("--pack"),args.Contains("--tuples")?Value("--tuples"):null);return 0;
    default:return 9;

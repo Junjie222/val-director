@@ -83,7 +83,7 @@ These use the same service, limits, receipts and resume rules. After the mapping
 
 | Word | Command | Goes to | List |
 | --- | --- | --- | --- |
-| `effects` | `prepare_effects.py --out <run>/pass --pack <run>/packs/effects/candidate --build-scan <run>/build-scan.json` | `packs/effects/generated-<id>` | `effects-manifest.json`, schema `mvm-effects-1` |
+| `effects` | `prepare_effects.py --out <run>/pass --pack <run>/packs/effects/candidate --build-scan <run>/build-scan.json` | `packs/effects/generated-<id>` | `effects-manifest.json`, schema `mvm-effects-set-1` |
 | `sounds` | `prepare_sounds.py` with the same arguments, `packs/audio/candidate` | `packs/audio/generated-<id>` | `sounds-manifest.json`, schema `mvm-sounds-1` |
 | `skins` | `prepare_cosmetics.py` with the same arguments, `packs/cosmetics/candidate`, and `--tuples <run>/wanted.json` | one folder per skin: `packs/cosmetics/<key>` | `cosmetics-manifest.json`, schema `mvm-cosmetics-1` |
 

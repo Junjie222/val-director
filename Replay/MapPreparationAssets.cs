@@ -9,7 +9,7 @@ sealed record MapPreparationAssets(string Word, string Package, string Name, str
 {
  internal static readonly MapPreparationAssets
   Characters = new("agents", "/Game/Characters", "Agents and guns", "characters", "characters", "characters-manifest.json", "mvm-characters-1", "Export and pack the agents and guns", "This copy of Director has no tool for agents and guns."),
-  Effects = new("effects", "/Game/Effects", "Abilities", "effects", "effects", "effects-manifest.json", "mvm-effects-1", "Export and pack the abilities", "This copy of Director has no tool for abilities yet."),
+  Effects = new("effects", "/Game/Effects", "Abilities", "effects", "effects", "effects-manifest.json", "mvm-effects-set-1", "Export and pack the abilities", "This copy of Director has no tool for abilities yet."),
   Skins = new("skins", "/Game/Cosmetics", "Skins of this match", "cosmetics", "cosmetics", "cosmetics-manifest.json", "mvm-cosmetics-1", "Export and pack the skins", "This copy of Director has no tool for skins yet."),
   Sounds = new("sounds", "/Game/Audio", "Sounds", "sounds", "audio", "sounds-manifest.json", "mvm-sounds-1", "Export and pack the sounds", "This copy of Director has no tool for sounds yet.");
  internal static readonly MapPreparationAssets[] All = [Characters, Effects, Skins, Sounds];
