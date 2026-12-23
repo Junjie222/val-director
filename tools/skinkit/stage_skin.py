@@ -283,7 +283,7 @@ class Skin:
                 if reference:
                     held, raw = reference; content = (held['name'], hashlib.sha256(raw).hexdigest()); name = name_for(target, held['name'], content)
                     if not any(entry['name'] == name and entry['target'] == target for entry in rows):
-                        rows.append({**{key: held[key] for key in ('bones', 'keyed', 'reliable', 'additive', 'additive_type', 'reference_frame', 'skeleton')}, **self.frames(raw), 'name': name, 'target': target, 'weapon': self.plan['weapon_code'], 'state': 'reference',
+                        rows.append({**{key: held[key] for key in ('bones', 'keyed', 'reliable', 'reference_frame', 'skeleton')}, 'additive': False, 'additive_type': None, **self.frames(raw), 'name': name, 'target': target, 'weapon': self.plan['weapon_code'], 'state': 'reference',
                                      'source_path': held['source_path'], 'byte_offset': 0, 'frames': held['frames'], 'length': held['length'], 'rate': held['rate'], 'reference': None})
                     row['reference'] = name
                 else: row['reference'] = None

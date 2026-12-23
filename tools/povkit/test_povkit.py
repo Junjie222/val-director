@@ -272,6 +272,13 @@ class SightTests(unittest.TestCase):
 
 
 class StageTests(unittest.TestCase):
+    def test_an_additive_clip_measured_from_its_own_frame(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / 'arms'; clip_export(root, 'Arms/Skeleton', ['Root', 'Hand'], {'FP_Own': (3, 'FP_Own'), 'FP_A': (2, 'FP_B'), 'FP_B': (2, 'FP_A')}, {})
+            stage = stage_pov.Stage.__new__(stage_pov.Stage); stage.totals, stage.problems, stage.packed, stage.blob, stage.clips = {}, [], {}, bytearray(), {'arms': stage_pov.Clips(root)}
+            own = stage.pack('arms', ANIMS + 'FP_Own'); self.assertEqual((own['additive'], own['reference'], own['_reference'], own['reliable'], stage.problems), (True, 'FP_Own', ANIMS + 'FP_Own', '11', []))
+            stage.pack('arms', ANIMS + 'FP_A'); self.assertTrue(stage.problems); self.assertIsNone(stage.packed['arms', ANIMS + 'FP_B']['reference'])  # two that name each other have no base
+
     def test_library_from_a_made_up_run(self):
         with tempfile.TemporaryDirectory() as folder:
             run, out = Path(folder) / 'run', Path(folder) / 'library'; made_up_run(run)

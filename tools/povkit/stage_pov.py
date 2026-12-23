@@ -237,11 +237,12 @@ class Stage:
             if norm < .5 or max(abs(values[at + 7]), abs(values[at + 8]), abs(values[at + 9])) < 1e-6: reliable[(at // FLOATS) % count] = False
             elif abs(norm - 1) >= .01: unit = False
         self.check('clip_values_finite_and_unit', unit and all(math.isfinite(value) for value in values), key)
-        additive = bool(document.get('IsAdditive')); reference = None
+        additive = bool(document.get('IsAdditive')); reference, own = None, False
         if additive:
-            reference_key = package(document.get('RefPoseSeq'))
-            reference = self.pack(target, reference_key) if reference_key in store.records else None
-            if self.check('additive_reference_in_export', reference is not None, key):
+            reference_key = package(document.get('RefPoseSeq')); own = reference_key.lower() == key.lower() if reference_key else False
+            self.packed[target, key] = None  # two clips that name each other end here
+            reference = {'name': document['Name'], 'keyed': bits(keyed), 'reliable': bits(reliable)} if own else self.pack(target, reference_key) if reference_key in store.records else None
+            if self.check('additive_reference_in_export', reference is not None, key) and not own:  # a clip measured from its own frame has the same base in both
                 modes = store.skeleton.get('BoneTranslationRetargeting') or ['Animation'] * count
                 # Inside an additive clip a base bone without keys in the reference pose is given an identity rotation (and a zero
                 # translation where the bone takes its translation from the animation); that only matters where the bind pose differs.
@@ -257,7 +258,7 @@ class Stage:
         record = {'name': document['Name'], 'byte_offset': offset, 'frames': frames, 'length': length, 'rate': (frames - 1) / length if frames > 1 else 0.0,
                   'bones': names, 'keyed': bits(keyed), 'reliable': bits(reliable), 'additive': additive, 'reference': reference['name'] if reference else None,
                   'reference_frame': int(document.get('RefFrameIndex') or 0), 'source_path': document['SourcePath'], 'source_sha256': store.hashes.get(node['File']),
-                  'skeleton': document['SkeletonPath'], 'additive_type': document.get('AdditiveAnimType'), '_reference': package(document.get('RefPoseSeq')) if reference else None}
+                  'skeleton': document['SkeletonPath'], 'additive_type': document.get('AdditiveAnimType'), '_reference': (key if own else reference_key) if reference else None}
         self.packed[target, key] = record
         return record
 

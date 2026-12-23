@@ -256,6 +256,11 @@ class RunTests(unittest.TestCase):
         two = rows['gun_core', 'GN_Reload_Montage']; self.assertAlmostEqual(two['length'], .75)  # half a second, then the same again at double speed
         values = struct.unpack(f'<{two["frames"] * 10}f', (skin / two['file']).read_bytes()); self.assertEqual((values[4], values[-6]), (0.0, 2.0)); self.assertEqual(clips['states']['idle_loop'], {'gun': 'GN_Gold_IdleAdd'})
 
+    def test_a_clip_measured_from_its_own_frame(self):
+        self.game.clip(SKINS + '/Anims/GN_Gold_IdleAdd', OWN, additive=SKINS + '/Anims/GN_Gold_IdleAdd'); document = layer(2); report = self.prepare(document); self.assertEqual([row['left_out'] for row in report['made']], [[], []])
+        clips = json.loads((self.folder_of(document['asset_tuples'][0]) / 'skin-clips.json').read_text(encoding='utf-8')); rows = {(row['target'], row['name']): row for row in clips['clips']}
+        idle = rows['gun', clips['states']['idle_loop']['gun']]; base = rows['gun', idle['reference']]; self.assertTrue(idle['additive']); self.assertEqual((base['state'], base['additive'], base['file']), ('reference', False, idle['file']))
+
     def test_the_sight_has_its_own_manifest(self):
         document = layer(2); self.prepare(document); skin = self.folder_of(document['asset_tuples'][0]); manifest = json.loads((skin / 'sight-manifest.json').read_text(encoding='utf-8')); sight, = manifest['sights']; data = (skin / 'sight-animations.bin').read_bytes()
         self.assertEqual((manifest['schema'], sight['socket'], sight['open_clip']), ('mvm-pov-sights-1', 'Reflex', 'Sight_Open')); self.assertEqual(hashlib.sha256(data).hexdigest(), manifest['animation_binary']['sha256']); self.assertEqual(data[:8], b'MVMPOV01')
