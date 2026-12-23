@@ -62,7 +62,8 @@ SPAWN_FIELDS = ('time_ms', 'actor_net_guid', 'archetype_path', 'replication_clas
 ZERO = {'pitch': 0, 'yaw': 0, 'roll': 0}
 RECORDED_ROTATION, OMITTED_ROTATION = 'recorded_spawn_rotation', 'omitted_by_the_network_means_zero'
 OMITTED = 'decoded spawn rotation absent; kept in the layer with zero rotation'
-# Held or attached helpers are not world-drawn; every other actor an agent spawned is.
+# Listed on purpose: a held or attached helper of a later agent must never stand in the world as an object.
+WORLD = ('GameObject_', 'Patch_', 'Zone_', 'Actor_', 'Intention_', 'Path_')
 WORN = ('Ability_', 'Equippable', 'Equip_', 'Gun_', 'Comp_')
 LIMITATIONS = [
     'Spawn transforms and channel lifetimes only; no ability motion, particle simulation or native visual is produced.',
@@ -203,8 +204,8 @@ def kind_of(path, archetype):
     if 'Sequoia_X_ArenaCover' in archetype: return 'iso_cover'
     if leaf.startswith('Projectile_'): return 'projectile'
     if leaf.startswith(('Pawn_', 'AIPawn_')): return 'ability_pawn'
-    # GameObject_, Patch_, Zone_, Actor_, Intention_, Path_ and whatever a later agent brings.
-    return 'equipment' if leaf.startswith(WORN) else 'world_object'
+    # Ability_, Equippable_ and any name not listed above are held, so they are kept but not world-drawn.
+    return 'world_object' if leaf.startswith(WORLD) else 'equipment'
 
 
 def observe(path, expected_events, pawns, statistics):
@@ -362,6 +363,8 @@ def reduce_abilities(found, match, match_bytes, tracks, *, events_sha256, manife
              'source_events_uncompressed_sha256': events_sha256, 'source_manifest_sha256': manifest_sha256,
              'generator_sha256': generator_sha256, 'pawn_to_player': {str(k): v for k, v in sorted(pawns.items())},
              'counts': {'objects': len(objects), 'equipment': len(equipment), 'realms': len(realms), 'kinds': kinds},
+             'unlisted_kind_classes': sorted({row['class_path'] for row in objects if row['kind'] == 'equipment' and
+                                              not row['class_path'].rsplit('/', 1)[-1].startswith(WORN)}),
              'skipped_objects': skipped, 'unplaced_realm_effects': unplaced, 'repeated_spawns': repeated, 'limits': limits}
     files[AUDIT] = encode(audit)
     data = {'schema': SCHEMA, 'source_replay_sha256': source, 'duration_ms': duration,

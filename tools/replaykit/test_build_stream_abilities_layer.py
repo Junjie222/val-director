@@ -265,13 +265,14 @@ class AbilityLayerTests(unittest.TestCase):
                     'GameObject_Sequoia_E_Orb': 'iso_orb', 'GameObject_Sequoia_E_Shield': 'iso_shield',
                     'Actor_Sequoia_X_StandardArena': 'iso_arena', 'Ability_A': 'equipment', 'Zone_A': 'world_object',
                     'AIPawn_A': 'ability_pawn', 'Actor_A': 'world_object', 'Intention_A': 'world_object', 'Path_A': 'world_object',
-                    'Equippable_A': 'equipment', 'Gun_A': 'equipment', 'Comp_A': 'equipment', 'NewPrefix_A': 'world_object'}
+                    'Equippable_A': 'equipment', 'Gun_A': 'equipment', 'Comp_A': 'equipment', 'NewPrefix_A': 'equipment'}
         self.events += [spawn(100 + i, 900 + i, '/Game/Characters/Fixture/S0/' + leaf, TURN) for i, leaf in enumerate(expected)]
         report = self.run_case()
         rows = self.load('ability-data.json')['objects']
         self.assertEqual({row['class_path'].rsplit('/', 1)[-1]: row['kind'] for row in rows if row['actor_guid'] >= 900}, expected)
         self.assertEqual(report['counts']['kinds'], dict(collections.Counter(row['kind'] for row in rows)))
         self.assertEqual(self.load('ability-data.json')['coverage']['iso_arena_actors_without_membership'], 1)
+        self.assertEqual(self.load('ability-port-audit.json')['unlisted_kind_classes'], ['/Game/Characters/Fixture/S0/NewPrefix_A'])
 
     def test_equipment_uses_recorded_shot_names_generations_and_drops_melee_and_guns(self):
         self.match['players'][2]['actor_generations'] = [dict(character_guid=102, start_ms=0, end_ms=400),
