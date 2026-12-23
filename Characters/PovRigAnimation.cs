@@ -28,7 +28,7 @@ internal sealed partial class PovRigAnimation
   internal required string Name;internal required string[] Names;internal required int[] Parents,Joints;internal required Trs[] Bind;
   internal required Matrix4x4[] InverseBind;internal required Primitive[] Parts;internal Attachment[] Attachments=[];internal Rig? CoreRig;internal HashSet<string>? CopyPoseBones;internal IReadOnlySet<int>? HipSightTriangles;internal string[] OmittedMaterialSlots=[];internal string[] SourceDisabledAttachments=[];
   // Native equippable attach point (ability viewmodels): component space = arms socket, no gun-root registration.
-  internal string? AttachBone;internal string? PrimaryComponent;internal Matrix4x4 AttachSocket=Matrix4x4.Identity;
+  internal string? AttachBone;internal string? PrimaryComponent;internal Matrix4x4 AttachSocket=Matrix4x4.Identity;internal (string Bone,NVector3 Point)? Sight;
  }
  sealed record Attachment(string Socket,string? RootBone,Rig Rig,bool ToArms,Matrix4x4 SocketTransform,string? Component,bool ByOrigin=false);
  internal sealed record BodyPiece(string Bone,Model3DGroup Model);
@@ -270,6 +270,7 @@ internal sealed partial class PovRigAnimation
   if(added is not null)foreach(var g in added.RootElement.GetProperty("weapons").EnumerateArray()){var code=g.GetProperty("code").GetString()!;ClassOf(g);if(!guns.ContainsKey(code))guns.Add(code,ReadRig(code,g,localRoot));if(zoomLevels.GetValueOrDefault(code) is not {Length:>0})zoomLevels[code]=RecordedAim.ReadLevels(g);ScopeOf(code,g);}
   // An ability rig whose geometry or materials cannot be read is left out, and its hands with it (Itemless), instead of failing the library.
   if(ability is not null)foreach(var g in AbilityViewmodels.Rigs(ability)){var code=g.GetProperty("code").GetString()!;try{abilityRigs.Add(code,ReadRig(code,g,ability.Folders[code],true));}catch(Exception error)when(error is InvalidDataException or IOException or FormatException or KeyNotFoundException or NotSupportedException){AbilityRigFailures[code]=error.Message;}}
+  if(ability is not null)foreach(var a in ability.Root.GetProperty("abilities").EnumerateArray()){var code=a.GetProperty("equipment_class").GetString()!;if(RecordedAim.ReadLevels(a) is {Length:>0} steps)zoomLevels.TryAdd(code,steps);ScopeOf(code,a);}
   // The spike, the defuser and empty hands (SpikePresentation): their clips keep their own values, their rigs stand beside the abilities'.
   if(SpikeLibrary.Load() is { } spike)
   {
@@ -389,6 +390,7 @@ internal sealed partial class PovRigAnimation
    {
     if(entry.TryGetProperty("attach_socket",out var socketEntry)&&socketEntry.ValueKind==JsonValueKind.Object){result.AttachBone=socketEntry.GetProperty("bone").GetString();result.AttachSocket=SocketTransform(socketEntry);}
     if(entry.TryGetProperty("component_relative",out var componentRelative)&&componentRelative.ValueKind==JsonValueKind.Object)result.AttachSocket=SocketTransform(componentRelative)*result.AttachSocket;
+    result.Sight=OwnSight(entry);
    }
    Attachment ReadAttachment(JsonElement a,int i)
    {
@@ -971,8 +973,14 @@ internal sealed partial class PovRigAnimation
    {
     // Ability viewmodel: CDO idle base + additive idle + gait, then each recorded montage instance blended by its native weight.
     Clip? C(string target,string? name)=>name is null?null:clips.FirstOrDefault(c=>c.Target==target&&c.Name==name);
-    state=layered.Phase;loop=true;var idleClip=C("arms",layered.ArmsIdle);armLocal=Absolute(arm,basis,basis.Frames>2?Frame(basis,layered.BaseSeconds,true):0);if(idleClip is not null)Delta(arm,armLocal,basis,idleClip,Frame(idleClip,layered.IdleSeconds,true),1);selected=idleClip??basis;seconds=layered.IdleSeconds;
-    foreach(var (name,weight) in new[]{(layered.ArmsWalk,plan.WalkWeight),(layered.ArmsRun,plan.RunWeight),(layered.ArmsCrouchWalk,plan.CrouchWeight)})if(weight>1e-8&&C("arms",name) is{} gait)Delta(arm,armLocal,basis,gait,Frame(gait,plan.Cycle*gait.Length,true),weight);
+    state=layered.Phase;loop=true;var idleClip=C("arms",layered.ArmsIdle);armLocal=Absolute(arm,basis,basis.Frames>2?Frame(basis,layered.BaseSeconds,true):0);var raised=C("arms",layered.ArmsAim);var lift=raised is null?0:ads;if(idleClip is not null)Delta(arm,armLocal,basis,idleClip,Frame(idleClip,layered.IdleSeconds,true),1-lift);selected=lift>=.5?raised!:idleClip??basis;seconds=layered.IdleSeconds;
+    foreach(var (name,weight) in new[]{(layered.ArmsWalk,plan.WalkWeight),(layered.ArmsRun,plan.RunWeight),(layered.ArmsCrouchWalk,plan.CrouchWeight)})if(weight>1e-8&&C("arms",name) is{} gait)Delta(arm,armLocal,basis,gait,Frame(gait,plan.Cycle*gait.Length,true),weight*(1-lift));
+    if(raised is not null&&lift>0)
+    {
+     var up=Raised(raised,Frame(raised,layered.IdleSeconds,true));
+     foreach(var (name,weight) in new[]{(layered.ArmsAimWalk,plan.WalkWeight),(layered.ArmsAimRun,plan.RunWeight),(layered.ArmsAimCrouchWalk,plan.CrouchWeight)})if(weight>1e-8&&C("arms",name) is {Additive:true} gait)Delta(arm,up,raised,gait,Frame(gait,plan.Cycle*gait.Length,true),weight);
+     for(var i=0;i<armLocal.Length;i++)armLocal[i]=Mix(armLocal[i],up[i],lift);
+    }
     if(gun is not null){var baseClip=C("gun",layered.GunBase);gunBasis=gunIdle=baseClip;sampledGunFrame=baseClip is null?0:Frame(baseClip,layered.GunBaseSeconds,layered.GunBaseLoops);gunLocal=Absolute(gun,baseClip,sampledGunFrame);gunSelected=baseClip;if(plan.RunWeight>1e-8&&C("gun",layered.GunRun) is{} gunRun)BlendPose(gun,gunLocal,null,gunRun,Frame(gunRun,plan.Cycle*gunRun.Length,true),plan.RunWeight);}
     foreach(var layer in layered.Layers)
     {
@@ -1126,7 +1134,8 @@ internal sealed partial class PovRigAnimation
    var sightLine=ads>0&&gun is not null&&gunLocal is not null?AimedSight(arm,layered is null&&Select("arms","ads_idle") is { } aimPose?Absolute(arm,aimPose):PlainPose(),gun,layered is null?AimedGun():Absolute(gun,gunBasis),gunBasis,coreBasis,ability is null?ZoomSight(code,cosmetic):null):null;
    var view=sightLine is { } line?invCamera*AimView.Onto(line,ads)*procedural.Weapon:invCamera*procedural.Weapon;AimView.Line? shownAim=null;
    int Draw(Rig rig,Matrix4x4[] pose,Matrix4x4 outer,string[]? hidden=null,IReadOnlySet<int>? triangles=null)=>scoped?0:Skin(model,rig,pose,outer,hidden,triangles);
-   Trs[] PlainPose(){var local=Absolute(arm,basis);if(layered is not null&&clips.FirstOrDefault(c=>c.Target=="arms"&&c.Name==layered.ArmsIdle) is { } rest)Delta(arm,local,basis,rest,0,1);return local;}
+   Trs[] Raised(Clip aim,double at){if(!aim.Additive)return Absolute(arm,aim,at);var local=Absolute(arm,basis);Delta(arm,local,basis,aim,at,1);return local;}
+   Trs[] PlainPose(){if(layered is not null&&clips.FirstOrDefault(c=>c.Target=="arms"&&c.Name==layered.ArmsAim) is { } aimed)return Raised(aimed,0);var local=Absolute(arm,basis);if(layered is not null&&clips.FirstOrDefault(c=>c.Target=="arms"&&c.Name==layered.ArmsIdle) is { } rest)Delta(arm,local,basis,rest,0,1);return local;}
    Trs[] AimedGun(){var local=Absolute(gun!,gunBasis);if(MainClip("ads_idle") is { } aimed)BlendPose(gun!,local,gunBasis,aimed,0,1,cosmetic is not null&&nativeClipRoutes.ContainsKey(cosmetic));return local;}
    Draw(arm,armPose,view);var sightOmitted=0;var sightRigidOmitted=0;var sightAccessoryParts=0;var attachmentParts=0;var parkedAttachments=new List<string>();var handheldParts=new List<int>();var handheldVertices=0;Point3D muzzle=new();var gunParts=0;
    if(gun is not null&&gunLocal is not null)

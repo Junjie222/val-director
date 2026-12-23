@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Matrix4x4=System.Numerics.Matrix4x4;
 using NVector3=System.Numerics.Vector3;
 namespace ValorantMvm;
@@ -13,9 +14,13 @@ internal sealed partial class PovRigAnimation
   var core=gun.CoreRig is null?null:Pose(gun.CoreRig,coreBasis,coreBasis,0);var corePlace=gun.CoreRig is null?Matrix4x4.Identity:Held(gun.CoreRig,coreBasis);
   return SightPoint(gun,name=>Array.IndexOf(gun.Names,name) is>=0 and var i?gunPose[i]*place:core is not null&&Array.IndexOf(gun.CoreRig!.Names,name) is>=0 and var k?core[k]*corePlace:null,sight);
  }
+ // The aiming point a prepared gun of an ability names itself: a bone of it and the place on that bone, in centimetres of the game.
+ internal static (string Bone,NVector3 Point)? OwnSight(JsonElement rig)=>rig.TryGetProperty("sight",out var s)&&s.ValueKind==JsonValueKind.Object&&s.TryGetProperty("bone",out var bone)&&bone.ValueKind==JsonValueKind.String&&s.TryGetProperty("translation_ue_cm",out var at)&&at.ValueKind==JsonValueKind.Array&&at.GetArrayLength()==3
+  ?(bone.GetString()!,new NVector3(at[0].GetSingle(),at[2].GetSingle(),at[1].GetSingle())*.01f):null;
  // socket: where a bone of the gun is, or null where it has no such bone.
  NVector3? SightPoint(Rig gun,Func<string,Matrix4x4?> socket,SightModel? sight)
  {
+  if(gun.Sight is { } own&&socket(own.Bone) is { } seated)return NVector3.Transform(own.Point,seated);
   if(sight is not null&&Array.IndexOf(sight.Rig.Names,AimView.SightBone) is>=0 and var eye&&socket(sight.Socket) is { } mount)return NVector3.Transform(NVector3.Zero,World(sight.Rig,Absolute(sight.Rig,sight.Idle))[eye]*mount);
   foreach(var child in gun.Attachments)
   {

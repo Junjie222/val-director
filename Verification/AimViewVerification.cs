@@ -33,6 +33,14 @@ public static class AimViewVerification
   var log=new HealthLog();SightRules.Look(log,1000,0,"Agent","Warden",.002,new(9,0,null));Require(log.Rows().Length==0,"A sight on the crosshair with a clear view is right");
   SightRules.Look(log,2000,0,"Agent","Warden",.03,new(9,4,8.5));SightRules.Look(log,3000,0,"Agent","Warden",.03,new(9,4,8.5));SightRules.Look(log,4000,0,"Agent","Ghost",null,new(9,0,null));
   Require(log.Rows().Select(r=>(r.Rule,r.Subject)).Order().SequenceEqual([("sight-cover","Warden"),("sight-line","Warden")]),"A sight beside the crosshair and a covered view are one fault each for a gun");
+  // ---- a gun an ability gives: its own aiming point, zoom and aimed hands
+  using(var given=System.Text.Json.JsonDocument.Parse("""{"rig":{"code":"MadeGun","sight":{"bone":"Rail","translation_ue_cm":[-5,1,4]}},"bare":{"code":"Bow"},"broken":{"sight":{"bone":"Rail","translation_ue_cm":[1,2]}},"zoom_levels":[{"world_fov":41.2,"first_person_fov":5}]}""")))
+  {
+   var root=given.RootElement;Require(PovRigAnimation.OwnSight(root.GetProperty("rig")) is{Bone:"Rail",Point:{X:-.05f,Y:.04f,Z:.01f}}&&PovRigAnimation.OwnSight(root.GetProperty("bare")) is null&&PovRigAnimation.OwnSight(root.GetProperty("broken")) is null,"The gun of an ability names its aiming point; a bow and an incomplete entry have none");
+   Require(RecordedAim.ReadLevels(root) is[var step]&&step==new RecordedAim.Lens(41.2,5)&&RecordedAim.ReadLevels(root.GetProperty("bare")).Length==0,"and how far it zooms");
+  }
+  AbilityViewmodels.Pose held=new("ref","idle",0,null,null,null,null,0,true,null,[],[],"idle","made up");var aimed=AbilityViewmodels.WithAim(held,new Dictionary<string,string>{["arms_reference"]="ref",["arms_aim"]="up",["arms_aim_walk"]="up_walk"});
+  Require(aimed is{ArmsAim:"up",ArmsAimWalk:"up_walk",ArmsAimRun:null,ArmsIdle:"idle"}&&AbilityViewmodels.WithAim(held,new Dictionary<string,string>{["arms_reference"]="ref"}).ArmsAim is null,"Its hands come up to the eye only where the game has that pose");
   // ---- the dot
   var dot=CrosshairRaster.Sprite(1920,1080,CrosshairStyle.ScopeDot);Require(dot is{Width:4,Height:4,X:958,Y:538,LinePx:16,OutlinePx:0}&&dot.Pixels.Span[2]>150&&dot.Pixels.Span[0]==0,"The dot of a scope is small, red and in the middle");
   Moments(Require);return lines;
