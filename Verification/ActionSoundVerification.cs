@@ -17,7 +17,7 @@ public static class ActionSoundVerification
    var folder=Path.Combine(root,"bank");Directory.CreateDirectory(folder);foreach(var name in new[]{"fire.wav","r1.wav","r3.wav","e1.wav","s1.wav","s3.wav","m3.wav","j3.wav"})GunSoundVerification.Wave(Path.Combine(folder,name),[..Enumerable.Range(0,48_000).Select(i=>(float)(.5*Math.Cos(i*.03)))]);
    File.WriteAllText(Path.Combine(folder,"catalog.json"),"""
    {"schema":"mvm-weapon-audio/1","weapons":{"Alpha":{"weapon_class":"/Game/Equippables/Guns/Made/Alpha.Alpha_C","first":["fire.wav"],"reload":{"first":["r1.wav"],"third":["r3.wav"]},"equip":{"first":["e1.wav"]}}},
-    "movement":{"footstep":{"first":["s1.wav"],"third":["s3.wav"],"surfaces":{"6":{"third":["m3.wav"],"gain":0.5}}},"jump_land":{"third":["j3.wav"]}}}
+    "movement":{"footstep":{"first":["s1.wav"],"third":["s3.wav"],"surfaces":{"6":{"third":["m3.wav"],"gain":0.5}},"agents":{"Other":{"third":["s3.wav"],"gain":0.25}}},"jump_land":{"third":["j3.wav"]}}}
    """);
    NativeReplayAudioSession New()=>NativeReplayAudioSession.ForShots(Sha,"made-up",20_000);
    (string[] Ids,double Peak,int Last) Mix(NativeReplayAudioSession s,long ms,int who,double x,AudioMix? mix=null)
@@ -36,17 +36,19 @@ public static class ActionSoundVerification
    // Footsteps.
    string Layer(string name,string sha,params int[][] rows){var path=Path.Combine(root,name);File.WriteAllText(path,JsonSerializer.Serialize(new{schema=NativeReplayAudioSession.StepsSchema,source_replay_sha256=sha,kinds=new[]{"footstep","jump_launch","jump_land"},rows}));return path;}
    PackLayer Pin(string path)=>new(path,Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(path))),default);
-   var layer=Pin(Layer("steps.json",Sha,[1000,0,0,1,0,0,0],[4000,1,0,6,0,0,0],[7000,1,1,6,0,0,0],[9000,1,2,-1,0,0,0]));var steps=session.AddSteps(folder,layer,[7,8]);
+   var layer=Pin(Layer("steps.json",Sha,[1000,0,0,1,0,0,0],[4000,1,0,6,0,0,0],[7000,1,1,6,0,0,0],[9000,1,2,-1,0,0,0]));var steps=session.AddSteps(folder,layer,[(7,"Made"),(8,"Other")]);
    Check(steps is {Total:4,Sounded:3}&&steps.ToString()=="Footsteps: 3 of 4"&&session.StepsSha256==layer.Sha256,"Footsteps are counted, and a kind without a clip is not called played");
    Check(session.FamilyCount(AudioFamily.Handling)==5&&Mix(session,1000,7,0).Ids.Length==2,"Footsteps are added beside the reloads");
    var plain=Mix(session,1000,9,100).Peak;Check(Mix(session,4000,9,100).Ids is ["step-000002-third"]&&Mix(session,9000,9,100).Ids is ["step-000004-third"]&&plain>0,"The surface picks its own clip, and an unknown one the usual clip");
    Check(Mix(session,4000,9,4000).Peak>0&&Mix(session,4000,9,5100).Ids.Length==0,"Footsteps carry further than a reload, but not across the map");
+   var agents=New();agents.AddSteps(folder,Pin(Layer("agents.json",Sha,[1000,0,0,1,0,0,0],[4000,1,0,1,0,0,0])),[(7,"Made"),(8,"Other")]);
+   Check(Mix(agents,1000,9,100).Peak is var usual&&Math.Abs(Mix(agents,4000,9,100).Peak-usual/4)<1e-6,"An agent with steps of their own is heard with them, another one with the usual steps");
    bool Refused(Action work){try{work();return false;}catch(InvalidDataException){return true;}}
-   Check(Refused(()=>New().AddSteps(folder,Pin(Layer("other.json",new string('2',64),[1,0,0,1,0,0,0])),[7])),"Footsteps of another replay are refused");
-   Check(Refused(()=>New().AddSteps(folder,new(layer.Path,new string('0',64),default),[7]))&&Refused(()=>New().AddSteps(folder,Pin(Layer("who.json",Sha,[1,5,0,1,0,0,0])),[7]))&&Refused(()=>New().AddSteps(folder,Pin(Layer("short.json",Sha,[1,0])),[7])),"A changed or damaged list of footsteps is refused in plain words");
+   Check(Refused(()=>New().AddSteps(folder,Pin(Layer("other.json",new string('2',64),[1,0,0,1,0,0,0])),[(7,"Made")])),"Footsteps of another replay are refused");
+   Check(Refused(()=>New().AddSteps(folder,new(layer.Path,new string('0',64),default),[(7,"Made")]))&&Refused(()=>New().AddSteps(folder,Pin(Layer("who.json",Sha,[1,5,0,1,0,0,0])),[(7,"Made")]))&&Refused(()=>New().AddSteps(folder,Pin(Layer("short.json",Sha,[1,0])),[(7,"Made")])),"A changed or damaged list of footsteps is refused in plain words");
    // Each kind stands alone.
    var fire=Path.Combine(root,"fire.json");File.WriteAllText(fire,"""{"events":[{"t_ms":1000,"shooter_guid":7,"weapon":"Alpha","fire_mode":"primary"}]}""");
-   var all=GunSoundBank.Load(null,Sha,"made-up",20_000,fire,()=>folder,(s,b)=>s.AddGunActions(b,[new(1000,2000,7,Gun,true)]),(_,_)=>throw new InvalidDataException("The recorded footsteps changed since they were prepared."),(s,b)=>[s.AddSteps(b,layer,[7,8])]);
+   var all=GunSoundBank.Load(null,Sha,"made-up",20_000,fire,()=>folder,(s,b)=>s.AddGunActions(b,[new(1000,2000,7,Gun,true)]),(_,_)=>throw new InvalidDataException("The recorded footsteps changed since they were prepared."),(s,b)=>[s.AddSteps(b,layer,[(7,"Made"),(8,"Other")])]);
    Check(all.GunText=="Gun sounds: 1 of 1 shots\nReloads: 1 of 1\nThe recorded footsteps changed since they were prepared.\nFootsteps: 3 of 4"&&all.Session!.PlayableEventCount==1+2+4,"One kind that fails leaves the others and says so");
    // Levels.
    var d=AudioMix.Default;AudioMix Read(string json)=>JsonSerializer.Deserialize<AudioMix>(json)!;
