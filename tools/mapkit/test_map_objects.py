@@ -16,7 +16,7 @@ from mk_glb import Glb, GlbWriter  # noqa: E402
 
 MAP, GAME = '/Game/Maps/Canyon/Canyon', 'ShooterGame/Content/'
 GLASS, DOOR, STONE = GAME + 'Props/Glass', GAME + 'Props/Door', GAME + 'Props/Stone_MI'
-PLAY, ART, EXTRA = ('%sMaps/Canyon/Canyon_%s.umap' % (GAME, n) for n in ('Gameplay', 'Art_ASite', 'Art_VFX'))
+PLAY, ART, EXTRA, OLD = ('%sMaps/Canyon/Canyon_%s.umap' % (GAME, n) for n in ('Gameplay', 'Art_ASite', 'Art_VFX', 'Design_Blockout'))
 QUARTER = [0, 0, math.sqrt(.5), math.sqrt(.5)]
 
 
@@ -26,12 +26,13 @@ def part(owner, cls, component, at, mesh=GLASS, level=PLAY, turn=(0, 0, 0, 1), *
 
 
 def census():
-    return dict(Schema='mapkit-census/1', Map=MAP, Levels=[dict(Package=p, StreamingClass='LevelStreamingAlwaysLoaded') for p in (PLAY, ART, EXTRA)],
+    return dict(Schema='mapkit-census/1', Map=MAP, Levels=[dict(Package=p, StreamingClass='LevelStreamingDynamic' if p == OLD else 'LevelStreamingAlwaysLoaded') for p in (PLAY, ART, EXTRA, OLD)],
                 Meshes={m + '.uasset': dict(Slots=[dict(Index=0, Material=STONE + '.uasset')], Sections=[dict(MaterialIndex=0, NumTriangles=1)], Triangles=n) for m, n in ((GLASS, 1), (DOOR, 1), (GAME + 'Props/Ground', 1000))},
                 Components=[part('RespawningGlass_2', 'RespawningGlass_C', 'Left', [1000, 200, 50]), part('RespawningGlass_2', 'RespawningGlass_C', 'Right', [1100, 200, 50]),
                             part('RespawningGlass_2', 'RespawningGlass_C', 'Broken', [1000, 200, 50], bHiddenInGame=True), part('DescentBox_v9', 'DescentBox_v9_C', 'Door', [0, 0, 400], DOOR),
                             part('StaticMeshActor_7', 'DroppableDoorCover_C', 'Frame', [0, 0, 400]),
-                            part('WindowShieldA', 'WindowShield_C', 'Shield', [5, 5, 5]), part('Ground', 'StaticMeshActor', 'Mesh', [0, 0, 0], GAME + 'Props/Ground', ART), part('Pot', 'BP_Breakable_Pot_C', 'Original_Mesh', [0, 0, 0], level=ART),
+                            part('WindowShieldA', 'WindowShield_C', 'Shield', [5, 5, 5]), part('RespawningGlass_0', 'RespawningGlass_C', 'Left', [1000, 200, 50], level=OLD),
+                            part('Ground', 'StaticMeshActor', 'Mesh', [0, 0, 0], GAME + 'Props/Ground', ART), part('Pot', 'BP_Breakable_Pot_C', 'Original_Mesh', [0, 0, 0], level=ART),
                             *[part(name, 'BP_Breakable_Salt_C', piece, [at[0], at[1], at[2] + up], mesh, EXTRA, turn) for name, at, turn in (('Salt1', [10, 0, 0], [0, 0, 0, 1]), ('Salt2', [50, 60, 70], QUARTER))
                               for piece, up, mesh in (('Original_Mesh', 0, DOOR), ('Hat', 30, GLASS))]])
 
