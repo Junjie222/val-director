@@ -34,6 +34,7 @@ sealed class ReplayPack
  internal required ReplayCounts Counts {get;init;}
  internal PackLayer? Abilities {get;init;}internal PackLayer? Cosmetics {get;init;}internal PackLayer? WeaponState {get;init;}internal PackLayer? Inspections {get;init;}internal PackLayer? MovementState {get;init;}internal PackLayer? Muzzle {get;init;}internal PackLayer? Deaths {get;init;}internal PackLayer? DroppedWeapons {get;init;}internal PackLayer? NativeAudio {get;init;}
  internal PackLayer? RecordedEffects {get;init;}internal PackLayer? AbilityPresentation {get;init;}internal PackLayer? AbilityMotion {get;init;}
+ internal PackLayer? Spike {get;init;}internal PackLayer? Blinds {get;init;}internal PackLayer? WorldEffects {get;init;}internal PackLayer? MapObjects {get;init;}
  internal IReadOnlyDictionary<string,string> Absent {get;init;}=new Dictionary<string,string>();
  // Only the built-in replay has the owned first-person clip (16 validated weapon windows, POV viewmodel layers).
  internal bool HasFirstPersonClip=>BuiltIn;
@@ -429,15 +430,16 @@ static class ReplayPacks
    DurationMs=duration,MapCodename=map.GetProperty("codename").GetString()!,MapName=PublicMapName(map.GetProperty("codename").GetString()!,map.GetProperty("name").GetString()!),MapPin=ReadMapPin(m,map,build),
    StandIns=ReadStandIns(root,m,map.GetProperty("codename").GetString()!),VersionTested=!(m.TryGetProperty("preparation",out var prepared)&&prepared.TryGetProperty("version_tested",out var tested)&&tested.ValueKind==JsonValueKind.False),
    AgentSelection=PreparedAgentSelection.Read(m),ReplayPath=Inside(root,replay.GetProperty("file").GetString()!),BuiltIn=false,Root=root,
-   CachedManifestSha256=AutomaticReplayImport.IsCached(file)?Convert.ToHexStringLower(SHA256.HashData(bytes)):null,
    ToolVersion=m.TryGetProperty("tool_version",out var tool)&&tool.ValueKind==JsonValueKind.String?tool.GetString():null,
+   CachedManifestSha256=AutomaticReplayImport.IsCached(file)?Convert.ToHexStringLower(SHA256.HashData(bytes)):null,
    RecordingGuid=rec.GetProperty("character_guid").ValueKind==JsonValueKind.Number?rec.GetProperty("character_guid").GetInt32():null,RecordingBasis=rec.TryGetProperty("basis",out var b)?b.GetString()??"":"",
    EyeOffsetCm=conv.ValueKind==JsonValueKind.Object&&conv.GetProperty("eye_offset_cm").ValueKind==JsonValueKind.Number?conv.GetProperty("eye_offset_cm").GetDouble():null,
    PovFov=conv.ValueKind==JsonValueKind.Object&&conv.GetProperty("pov_horizontal_fov").ValueKind==JsonValueKind.Number?conv.GetProperty("pov_horizontal_fov").GetDouble():null,
    ConventionBasis=conv.ValueKind==JsonValueKind.Object&&conv.TryGetProperty("basis",out var cb)?cb.GetString()??"":"",
    MatchDirectory=Path.GetDirectoryName(data)!,MatchDataSha256=dataSha,TracksSha256=tracksSha,GunfireSha256=gunSha,ManifestSha256=manSha,
    Counts=new(c.GetProperty("players").GetInt32(),c.GetProperty("rounds").GetInt32(),c.GetProperty("kills").GetInt32(),c.GetProperty("self_kills").GetInt32(),c.GetProperty("track_samples").GetInt32(),c.GetProperty("weapon_windows").GetInt32(),c.GetProperty("shots").GetInt32(),c.GetProperty("impacts").GetInt32(),ev),
-   Abilities=Layer("abilities"),Cosmetics=Layer("cosmetics"),WeaponState=Layer("weapon_state"),Inspections=Layer("inspections"),MovementState=Layer("movement_state"),Muzzle=Layer("muzzle"),Deaths=Layer("deaths"),DroppedWeapons=Layer("dropped_weapons"),NativeAudio=Layer("native_audio"),RecordedEffects=Layer("recorded_effects"),AbilityPresentation=Layer("ability_presentation"),AbilityMotion=Layer("ability_motion"),Absent=absent
+   Abilities=Layer("abilities"),Cosmetics=Layer("cosmetics"),WeaponState=Layer("weapon_state"),Inspections=Layer("inspections"),MovementState=Layer("movement_state"),Muzzle=Layer("muzzle"),Deaths=Layer("deaths"),DroppedWeapons=Layer("dropped_weapons"),NativeAudio=Layer("native_audio"),RecordedEffects=Layer("recorded_effects"),AbilityPresentation=Layer("ability_presentation"),AbilityMotion=Layer("ability_motion"),
+   Spike=Layer("spike"),Blinds=Layer("blinds"),WorldEffects=Layer("world_effects"),MapObjects=Layer("map_objects"),Absent=absent
   };
  }
  internal static MapPack ReadMap(string file)=>ReadMapFile(file,false);
