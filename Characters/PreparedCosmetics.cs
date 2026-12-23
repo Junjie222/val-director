@@ -121,12 +121,14 @@ static class SkinChoice
   var parts = new List<string>(); if (exact > 0) parts.Add(exact + " shown as recorded"); if (near > 0) parts.Add(near + " in another version of the same skin"); if (missing > 0) parts.Add(missing + " as the plain gun, because " + (missing == 1 ? "it is" : "they are") + " not prepared on this PC");
   return $"{Skins(exact + near + missing)} in this match: {string.Join(", ", parts)}.";
  }
+ // The recorded look itself is there. The plain gun can be prepared like a skin (its silencer or scope comes with it) and stays a plain gun.
+ internal static ShownSkin Itself(CosmeticAssetTuple wanted) => new(wanted.Key, PreparedCosmetics.IsPlainGun(wanted) ? SkinMatch.PlainGun : SkinMatch.Exact);
  internal sealed record Candidate(string Key, CosmeticAssetTuple Tuple, bool StandardColours);
  // The recorded combination, else the same skin and level in its standard colours, else the highest level of the same skin that is there
  // (standard colours first), else the plain gun. Never another skin, and never another colour while the standard one is there.
  internal static ShownSkin Choose(CosmeticAssetTuple wanted, bool plain, IReadOnlyCollection<Candidate> sameSkin)
  {
-  if (sameSkin.Any(c => c.Key == wanted.Key)) return new(wanted.Key, SkinMatch.Exact);
+  if (sameSkin.Any(c => c.Key == wanted.Key)) return Itself(wanted);
   if (plain || PreparedCosmetics.IsPlainGun(wanted)) return new(null, SkinMatch.PlainGun);
   var family = sameSkin.Where(c => PreparedCosmetics.SamePackage(c.Tuple.Skin, wanted.Skin)).ToArray();
   if (family.Where(c => c.StandardColours && PreparedCosmetics.SamePackage(c.Tuple.Level, wanted.Level)).OrderBy(c => c.Key, StringComparer.Ordinal).FirstOrDefault() is { } standard) return new(standard.Key, SkinMatch.StandardColours);

@@ -66,7 +66,7 @@ SourceLighting.Light? sourceLight;
  public string? Vendor {get;private set;}
  public string? Renderer {get;private set;}
  sealed record GpuMaterial(int Texture,float R,float G,float B,float A,bool Emissive,bool Textured,bool FlipV,bool Blend,bool NormalMapped,int NormalTexture=0,string? SourceNormal=null,int MraTexture=0,int AlphaTexture=0,bool SourceTranslucent=false,float Clip=0)
- {public bool OpaqueAlpha {get;init;}public float MaskClip {get;init;}public int HiTexture {get;init;}public int HiAlphaTexture {get;init;}public bool SourceMeleeSurface {get;init;}public int SourceMeleeMask {get;init;}public string? NativeGlowFile {get;init;}public bool NativeGlowTimesBase {get;init;}public bool NativeUniformEmission {get;init;}public bool NativeTerminalEmission {get;init;}public bool NativeOpaqueTextureEmission {get;init;}public System.Numerics.Vector3 NativeEmission {get;init;}public bool NativeParticle {get;init;}public bool NativeSubUv {get;init;}public bool NativeVertexColor {get;init;}public bool NativeAdditive {get;init;}public int FxMode {get;init;}public string? FxMaterial {get;init;}public NativeVfx.SmokeInstance? Smoke {get;init;}public float FxAge {get;init;}}
+ {public bool OpaqueAlpha {get;init;}public float MaskClip {get;init;}public int HiTexture {get;init;}public int HiAlphaTexture {get;init;}public bool SourceMeleeSurface {get;init;}public int SourceMeleeMask {get;init;}public string? NativeGlowFile {get;init;}public bool NativePrepared {get;init;}public bool NativeGlowTimesBase {get;init;}public bool NativeUniformEmission {get;init;}public bool NativeTerminalEmission {get;init;}public bool NativeOpaqueTextureEmission {get;init;}public System.Numerics.Vector3 NativeEmission {get;init;}public bool NativeParticle {get;init;}public bool NativeSubUv {get;init;}public bool NativeVertexColor {get;init;}public bool NativeAdditive {get;init;}public int FxMode {get;init;}public string? FxMaterial {get;init;}public NativeVfx.SmokeInstance? Smoke {get;init;}public float FxAge {get;init;}}
  readonly record struct GpuBounds(double X,double Y,double Z,double ExtentX,double ExtentY,double ExtentZ,bool Empty);
  readonly record struct ClipPlane(double X,double Y,double Z,double Offset,double AbsX,double AbsY,double AbsZ)
  {
@@ -135,7 +135,7 @@ SourceLighting.Light? sourceLight;
    vec3 b=(dpdy*duvdx.x-dpdx*duvdy.x)/det;
    t-=n*dot(n,t);if(length(t)<1e-6)return n;t=normalize(t);
    b-=n*dot(n,b)+t*dot(t,b);if(length(b)<1e-6)return n;b=normalize(b);
-   vec3 mapped=texture(uNormalTexture,uv).rgb*2.0-1.0;
+   vec3 mapped=texture(uNormalTexture,uv).rgb*2.0-1.0;if(mapped.z<-0.99)mapped.z=sqrt(max(0.0,1.0-dot(mapped.xy,mapped.xy)));
    return normalize(t*mapped.x+b*mapped.y+n*mapped.z);
   }
   // Bilinear-filtered depth compares (2x2 grid of 4-tap bilinear PCF): smooth shadow edges instead of texel staircases.
@@ -956,7 +956,7 @@ SourceLighting.Light? sourceLight;
   GpuMaterial result;
   if(brush is ImageBrush image&&image.ImageSource is BitmapSource source)
   {
-   var texture=BitmapTexture(source);
+   var texture=PreparedBaseTexture(material) is >0 and var whole?whole:BitmapTexture(source);
    var wallPanel=scene.GpuWallPanelNormalMaterials.Contains(material);
    var sourceNormal=!wallPanel&&scene.GpuSourceNormalMaterials.TryGetValue(material,out var sourceName)&&!scene.GpuBlendMaterials.Contains(material)?sourceName:null;
    var normalTexture=wallPanel?wallPanelNormalTexture:sourceNormal is null?0:sourceNormalTextures[sourceNormal];

@@ -612,7 +612,7 @@ sealed partial class GpuWorldRenderer
     if(m.normal!=uvec2(0)){
      vec2 u0=vec2(verts[tr.x*3u].w,verts[tr.x*3u+1u].w),u1=vec2(verts[tr.y*3u].w,verts[tr.y*3u+1u].w),u2=vec2(verts[tr.z*3u].w,verts[tr.z*3u+1u].w);
      vec3 e1=p1-p0,e2=p2-p0;vec2 d1=u1-u0,d2=u2-u0;if(m.info.w>0.5){d1.y=-d1.y;d2.y=-d2.y;}float det=d1.x*d2.y-d1.y*d2.x;
-     if(abs(det)>1e-10){vec3 tg=(e1*d2.y-e2*d1.y)/det,bt=(e2*d1.x-e1*d2.x)/det;tg-=n*dot(n,tg);bt-=n*dot(n,bt);if(length(tg)>1e-6&&length(bt)>1e-6){tg=normalize(tg);bt=normalize(bt-tg*dot(tg,bt));vec3 mp=textureLod(sampler2D(m.normal),uv,0.0).rgb*2.0-1.0;vec3 nn=normalize(tg*mp.x+bt*mp.y+n*mp.z);if(dot(nn,ng)>0.0)n=nn;}}
+     if(abs(det)>1e-10){vec3 tg=(e1*d2.y-e2*d1.y)/det,bt=(e2*d1.x-e1*d2.x)/det;tg-=n*dot(n,tg);bt-=n*dot(n,bt);if(length(tg)>1e-6&&length(bt)>1e-6){tg=normalize(tg);bt=normalize(bt-tg*dot(tg,bt));vec3 mp=textureLod(sampler2D(m.normal),uv,0.0).rgb*2.0-1.0;if(mp.z<-0.99)mp.z=sqrt(max(0.0,1.0-dot(mp.xy,mp.xy)));vec3 nn=normalize(tg*mp.x+bt*mp.y+n*mp.z);if(dot(nn,ng)>0.0)n=nn;}}
     }
     float metal=0.0,rough=0.7,ao=1.0;if(m.mra!=uvec2(0)){vec3 mra=textureLod(sampler2D(m.mra),uv,0.0).rgb;metal=mra.r;rough=clamp(mra.g,0.04,1.0);ao=mra.b;}
     vec2 atmWater=vec2(0.0);bool atmWorld=GATE_WET&&int(ti)<uAtmWorldTris;if(atmWorld&&bounce<=2)atmWater=atmWetSurface(p,ng,metal,base,rough,n);
@@ -986,7 +986,7 @@ sealed partial class GpuWorldRenderer
   if(m.SourceMeleeSurface)emit=(m.NativeEmission.X,m.NativeEmission.Y,m.NativeEmission.Z,m.SourceMeleeMask==0?4:5,m.SourceMeleeMask);
   if(m.NativeGlowFile is { } glow)
   {
-   emit=(m.NativeEmission.X,m.NativeEmission.Y,m.NativeEmission.Z,m.NativeGlowTimesBase?1:5,NativeCosmeticTexture(glow,m.NativeGlowTimesBase?"glow":"glow-srgb"));
+   emit=(m.NativeEmission.X,m.NativeEmission.Y,m.NativeEmission.Z,m.NativeGlowTimesBase?1:5,NativeCosmeticTexture(glow,m.NativeGlowTimesBase?"glow":"glow-srgb",m.NativePrepared));
    if(!m.NativeGlowTimesBase)m=m with{R=NativeLinear(m.R),G=NativeLinear(m.G),B=NativeLinear(m.B)};// mode 5 reads the tint as linear
   }
   if(m.NativeUniformEmission){emit=(m.NativeEmission.X,m.NativeEmission.Y,m.NativeEmission.Z,3,0);kind=m.NativeTerminalEmission?3:0;}
