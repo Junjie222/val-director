@@ -57,8 +57,9 @@ sealed partial class MomentsPanel : DockPanel
    {
     var r=match.Rounds.FirstOrDefault(x=>x.Number==group.Key);
     var when=new TextBlock{Text=r is null?"":TimelineInk.Clock(r.StartMs,false),FontSize=10,Foreground=Props.Muted};DockPanel.SetDock(when,Dock.Right);head.Children.Add(when);
-    var title=new TextBlock{FontSize=10,FontWeight=FontWeights.SemiBold,Foreground=Props.Muted,ToolTip=r is null?null:"Round winner inferred from eliminations and the defuse (RoundResults not decoded)"};title.Inlines.Add(new Run(r is null?"OUTSIDE ROUNDS":$"ROUND {r.Number}"));
-    if(r?.WinnerInferred is 'A' or 'B'){title.Inlines.Add(new Run($"  ·  {r.WinnerInferred} won"));title.Inlines.Add(new Run("  inferred"){FontWeight=FontWeights.Normal,FontStyle=FontStyles.Italic});}
+    var title=new TextBlock{FontSize=10,FontWeight=FontWeights.SemiBold,Foreground=Props.Muted,ToolTip=r is null||!match.TeamsKnown?null:MatchTeams.Known(r.Winner)?r.WinnerInferred?"Round winner worked out from the eliminations and the spike":"Round winner recorded in the replay":"The replay does not show who won this round"};title.Inlines.Add(new Run(r is null?"OUTSIDE ROUNDS":$"ROUND {r.Number}"));
+    if(r?.Winner is 'A' or 'B'){title.Inlines.Add(new Run($"  ·  {match.TeamName(r.Winner)} won"));if(r.WinnerInferred)title.Inlines.Add(new Run("  inferred"){FontWeight=FontWeights.Normal,FontStyle=FontStyles.Italic});}
+    else if(r is not null&&match.TeamsKnown)title.Inlines.Add(new Run("  ·  –"));
     head.Children.Add(title);
    }
    rows.Children.Add(head);

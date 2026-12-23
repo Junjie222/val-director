@@ -10,8 +10,25 @@ namespace ValorantMvm;
 static class TimelineFeed
 {
  public static TimelinePlayer[] Players(MatchData m)=>[..m.Players.Select(p=>new TimelinePlayer(p.Label,TimelineInk.TeamColor(p.Team),p.Team,m.Kills.Count(k=>k.Killer==p.Index),m.Kills.Count(k=>k.Victim==p.Index),m.AliveIntervals(p.Index),p.IsRecordingPlayer,
-  p.AgentNameInferred,p.TeamInferred,p.AgentCodename))];
- public static TimelineRound[] Rounds(MatchData m)=>[..m.Rounds.Select(r=>new TimelineRound(r.Number,r.StartMs,r.EndMs))];
+  p.AgentNameInferred,p.TeamInferred,p.AgentCodename){TeamName=m.TeamNameRecorded(p.Team)})];
+ public static TimelineRound[] Rounds(MatchData m)=>[..m.Rounds.Select(r=>new TimelineRound(r.Number,r.StartMs,r.EndMs){WinnerArgb=MatchTeams.Known(r.Winner)?TimelineInk.TeamColor(r.Winner):0,Score=r.Score is { } s?$"{s.A}–{s.B}":"",Facts=RoundFacts(m,r)})];
+ // Hover lines of a round: who attacks, who won and why, the score after it.
+ static string[] RoundFacts(MatchData m,MatchRound r)
+ {
+  if(!m.TeamsKnown)return m.TeamsUnknownReason.Length>0?["Teams unknown",m.TeamsUnknownReason]:[];
+  string Note(bool inferred)=>inferred?" (inferred)":"";var facts=new List<string>();
+  if(MatchTeams.Known(r.Attackers))facts.Add($"{m.TeamName(r.Attackers)} attacks{Note(r.AttackersInferred)}");
+  facts.Add(MatchTeams.Known(r.Winner)?$"{m.TeamName(r.Winner)} won{(r.WinReason is ""or"unknown"?"":" · "+r.WinReason)}{Note(r.WinnerInferred)}":"Winner unknown");
+  if(r.Score is { } s)facts.Add($"Score {m.TeamName('A')} {s.A}–{s.B} {m.TeamName('B')}");return [..facts];
+ }
+ // The line next to the time: round, score so far, attacking side. "inferred" is added when any of it is not recorded.
+ public static string RoundText(MatchData m,long timeMs)
+ {
+  if(m.RoundAt(timeMs) is not { } r)return "before round 1";var text=$"Round {r.Number} of {m.Rounds.Count}";if(!m.TeamsKnown)return m.TeamsUnknownReason.Length>0?text+" · Teams unknown":text;
+  var inferred=MatchTeams.Known(r.Attackers)&&r.AttackersInferred;
+  if(m.ScoreAt(timeMs) is { } s){text+=$" · {m.TeamName('A')} {s.A}–{s.B} {m.TeamName('B')}";inferred|=s!=(0,0)&&m.Rounds.Any(x=>x.WinnerInferred&&x.EndPhaseMs<=timeMs&&x.Number<=r.Number&&x.Winner!='?');}
+  if(MatchTeams.Known(r.Attackers))text+=$" · {m.TeamName(r.Attackers)} attacks";return inferred?text+" · inferred":text;
+ }
  public static TimelineMarker[] Markers(MatchData m)=>[..m.Kills.Select(k=>new TimelineMarker(k.TimeMs,k.Killer,k.Victim,MatchEventKind.Kill,KillDetail(m,k))),
   ..m.TimelineEvents.Where(e=>e.Kind is MatchEventKind.SpikePlant or MatchEventKind.SpikeDefuse or MatchEventKind.Ultimate).Select(e=>new TimelineMarker(e.TimeMs,e.Player,e.OtherPlayer,e.Kind,Detail(m,e)))];
  // a shown ultimate stands for the player's raw ultimate events from its time up to their next shown one

@@ -6,7 +6,7 @@ using System.Windows;
 
 namespace ValorantMvm;
 
-// CPU only, synthetic matches in a temporary folder: 1 to 10 players, uneven or unknown teams, a flat map, named stand-in agents and an
+// CPU only, synthetic matches in a temporary folder: 1 to 10 players, uneven, partly or fully unknown teams, sides, winners and score, a flat map, named stand-in agents and an
 // unknown gun. No replay, game data, window or installed preview is read.
 static class ReplayRosterVerification
 {
@@ -37,6 +37,22 @@ static class ReplayRosterVerification
     ["kills"]=new JsonArray([..kills.Select((k,i)=>(JsonNode)new JsonObject{["time_ms"]=KillTime(i),["killer"]=k.Killer,["victim"]=k.Victim,["weapon"]="Vandal",["headshot"]=false})])};
    if(teams.All(t=>t=='?'))Match["team_evidence"]=new JsonObject{["status"]="unavailable"};
   }
+  // Equal rounds over the match; each ends 1 s after its middle and carries the given fields.
+  internal void SetRounds(params JsonObject[] rows)
+  {
+   var length=Duration/rows.Length;var events=Match["events"]!.AsArray();foreach(var e in events.Where(e=>(string)e!["kind"]! =="RoundStart").ToArray())events.Remove(e);
+   for(var i=0;i<rows.Length;i++)
+   {
+    var start=i*length;rows[i]["number"]=i+1;rows[i]["start_ms"]=start;rows[i]["end_ms"]=i==rows.Length-1?Duration:start+length-1;rows[i]["end_phase_ms"]=start+length/2+1000;
+    events.Insert(Enumerable.Range(0,events.Count+1).First(k=>k==events.Count||(long)events[k]!["time_ms"]!>=start),Event(start,"RoundStart",-1,-1));
+   }
+   Match["rounds"]=new JsonArray([..rows]);
+  }
+  internal void Add(long time,string kind,int player){var events=Match["events"]!.AsArray();events.Insert(Enumerable.Range(0,events.Count+1).First(k=>k==events.Count||(long)events[k]!["time_ms"]!>time),Event(time,kind,player,-1));}
+  internal Sample Evidence(string status,int[]? unresolved=null,string? reason=null,bool named=false)
+  {
+   Match["team_evidence"]=new JsonObject{["status"]=status,["reason"]=reason,["unresolved_players"]=new JsonArray([..(unresolved??[]).Select(i=>(JsonNode)i)]),["names"]=named?new JsonObject{["A"]="Red",["B"]="Blue"}:new JsonObject()};return this;
+  }
   static long KillTime(int i)=>5000+i*1000;
   static JsonObject Event(long time,string kind,int player,int other)=>new(){["time_ms"]=time,["kind"]=kind,["player"]=player,["other_player"]=other,["label"]=kind};
   // The pack as the preparation writes it, with every pin taken from the files on disk.
@@ -49,7 +65,7 @@ static class ReplayRosterVerification
    var n=Match["players"]!.AsArray().Count;var kills=Match["kills"]!.AsArray();
    Manifest=new(){["schema"]="mvm-replay-pack-1",["id"]="synthetic",["build"]="++Ares-Core+release-99.01",["replay_sha256"]=new string('a',64),["replay_bytes"]=1,["duration_ms"]=Duration,["map"]=new JsonObject{["codename"]="Jam",["name"]="Jam",["package"]="/Game/Maps/Jam/Jam"},
     ["replay"]=new JsonObject{["file"]="replay.vrf",["sha256"]=new string('a',64)},["layers"]=new JsonObject{["match"]=layer},["recording_player"]=new JsonObject{["character_guid"]=null},["conventions"]=new JsonObject{["eye_offset_cm"]=64,["pov_horizontal_fov"]=103},
-    ["counts"]=new JsonObject{["players"]=n,["rounds"]=1,["kills"]=kills.Count,["self_kills"]=0,["track_samples"]=2*n,["weapon_windows"]=0,["shots"]=0,["impacts"]=0,["events"]=new JsonObject{["Kill"]=kills.Count,["Death"]=kills.Count,["RoundStart"]=1}}};
+    ["counts"]=new JsonObject{["players"]=n,["rounds"]=Match["rounds"]!.AsArray().Count,["kills"]=kills.Count,["self_kills"]=0,["track_samples"]=2*n,["weapon_windows"]=0,["shots"]=0,["impacts"]=0,["events"]=new JsonObject([..Match["events"]!.AsArray().GroupBy(e=>(string)e!["kind"]!).Select(g=>KeyValuePair.Create(g.Key,(JsonNode?)g.Count()))])}};
    change?.Invoke(Manifest);return ReplayPacks.ReadReplayBytes(Path.Combine(Root,"replay-manifest.json"),JsonSerializer.SerializeToUtf8Bytes(Manifest));
   }
   internal MatchData Load(){var pack=Read();return MatchData.Load(pack.MatchDirectory,pack);}
@@ -85,8 +101,55 @@ static class ReplayRosterVerification
   using(var ten=new Sample("AAAAABBBBB",[(0,5)]))Require(ten.Load().Players.Count==10,"A full match loads");
   using(var eleven=new Sample("AAAAABBBBBB",[]))Refused(()=>eleven.Load(),"Eleven players are refused");
   using(var none=new Sample("",[]))Refused(()=>none.Load(),"A match without players is refused");
-  using(var friendly=new Sample("AAB",[(0,1)]))Refused(()=>friendly.Load(),"A kill inside a known team is refused");
-  using(var mixed=new Sample("A?B",[]))Refused(()=>mixed.Load(),"Half-known teams are refused");
+  using(var friendly=new Sample("AAB",[(0,1),(0,2)])){var match=friendly.Load();Require(match.SameTeamKills==1&&match.Kills.Count==2,"An imported match with a team kill loads and counts it");}
+  using(var mixed=new Sample("A?B",[]))
+  {
+   Refused(()=>mixed.Load(),"Half-known teams without evidence are refused");mixed.Evidence("unavailable",[1]);Refused(()=>mixed.Load(),"Known teams next to an unavailable team source are refused");
+   mixed.Evidence("inferred",[]);Refused(()=>mixed.Load(),"A player without a team who is not listed is refused");mixed.Evidence("inferred",[0]);Refused(()=>mixed.Load(),"A listed player who is not the unknown one is refused");
+   mixed.Evidence("inferred",[1]);var match=mixed.Load();var strip=new PlayersStrip();TimelineFeed.Show(match,new SequencerTimeline(),strip,0);strip.Measure(new Size(900,60));strip.Arrange(new Rect(0,0,900,60));
+   double Left(int i)=>strip.ChipRectForChecks(i)!.Value.X;
+   Require(match.SameTeam(0,1)is null&&match.SameTeam(0,2)==false&&Left(0)<Left(2)&&Left(2)<Left(1)&&strip.DividersForChecks==2,"One player without a team stands apart, after both teams");
+   Require(TimelineInk.TeamNote(TimelineFeed.Players(match)[1])=="Team unknown"&&TimelineFeed.Players(match)[1].ColorArgb==TimelineInk.NoTeam,"A player without a team is grey and never shown as A or B");
+  }
+  Require(MatchTeams.LooksAllied(null)&&MatchTeams.LooksAllied(true)&&!MatchTeams.LooksAllied(false),"An unknown relation is drawn like the viewer's own team, known relations keep their look");
+  JsonObject Round(string? attackers,string? winner,string source,string reason,(int A,int B)? score)=>new(){["attackers"]=attackers,["attackers_source"]=attackers is null?"unknown":source,["winner"]=winner,["win_reason"]=reason,["winner_source"]=winner is null?"unknown":source,["score"]=score is { } v?new JsonObject{["A"]=v.A,["B"]=v.B}:null};
+  JsonObject[] Played(string source)=>[Round("A","B",source,"defuse",(0,1)),Round("A","A",source,"detonate",(1,1)),Round("B",null,source,"unknown",null),Round("B","A",source,"elimination",null)];
+  using(var named=new Sample("AAB",[]).Evidence("recorded",named:true))
+  {
+   named.SetRounds(Played("recorded"));var match=named.Load();
+   Require(match.Rounds.Select(r=>(r.Winner,r.Attackers,r.WinnerInferred,r.Score)).SequenceEqual([('B','A',false,(0,1)),('A','A',false,(1,1)),('?','B',true,null),('A','B',false,((int,int)?)null)]),"Recorded sides, winners and the score load, and the score stops at the unknown winner");
+   Require(TimelineFeed.RoundText(match,100)=="Round 1 of 4 · Red 0–0 Blue · Red attacks"&&TimelineFeed.RoundText(match,4999)=="Round 1 of 4 · Red 0–1 Blue · Red attacks"&&TimelineFeed.RoundText(match,10100)=="Round 3 of 4 · Red 1–1 Blue · Blue attacks","The round line gives the score so far and the attacking side by the recorded names");
+   Require(TimelineFeed.RoundText(match,14999)=="Round 3 of 4 · Blue attacks"&&TimelineFeed.RoundText(match,19999)=="Round 4 of 4 · Blue attacks","No score is shown after a round whose winner is unknown");
+   var rounds=TimelineFeed.Rounds(match);
+   Require(rounds.Select(r=>r.WinnerArgb).SequenceEqual([TimelineInk.TeamB,TimelineInk.TeamA,0u,TimelineInk.TeamA])&&rounds.Select(r=>r.Score).SequenceEqual(["0–1","1–1","",""])&&rounds[0].Facts.SequenceEqual(["Red attacks","Blue won · defuse","Score Red 0–1 Blue"])&&rounds[2].Facts.SequenceEqual(["Blue attacks","Winner unknown"]),"The round bars carry the winner's colour, the score and the reason");
+   var strip=new PlayersStrip();TimelineFeed.Show(match,new SequencerTimeline(),strip,0);strip.SetTeams(("Red","attacks"),("Blue","defends"));strip.Measure(new Size(900,60));strip.Arrange(new Rect(0,0,900,60));var shown=strip.CaptionsForChecks();
+   Require(shown.Count==2&&shown[0] is{Team:'A',Name:"Red",Side:"attacks"}&&shown[0].Rect.Right<=strip.ChipRectForChecks(0)!.Value.X&&shown[1] is{Team:'B',Side:"defends"}&&shown[1].Rect.X>=strip.ChipRectForChecks(2)!.Value.Right,"Each team's chips stand next to its name and side");
+   strip.Measure(new Size(300,60));strip.Arrange(new Rect(0,0,300,60));Require(strip.CaptionsForChecks().Count==0,"The names give way when the strip is narrow");
+   Require(TimelineInk.TeamNote(TimelineFeed.Players(match)[0])=="Team Red: recorded","The hover note names a recorded team");
+   named.Match["rounds"]![1]!["score"]!["A"]=2;Refused(()=>named.Load(),"A score that does not follow from the winners is refused");
+  }
+  using(var worked=new Sample("AAB",[]).Evidence("inferred"))
+  {
+   worked.SetRounds(Played("inferred"));var match=worked.Load();
+   Require(match.Rounds[0] is{WinnerInferred:true,AttackersInferred:true}&&TimelineFeed.RoundText(match,4999)=="Round 1 of 4 · Team A 0–1 Team B · Team A attacks · inferred"&&TimelineFeed.Rounds(match)[0].Facts[1]=="Team B won · defuse (inferred)","Sides and winners that were worked out say so");
+  }
+  using(var unknown=new Sample("???",[]).Evidence("unavailable",reason:"No round start shows two separate groups of players."))
+  {
+   var match=unknown.Load();var strip=new PlayersStrip();TimelineFeed.Show(match,new SequencerTimeline(),strip,0);strip.Measure(new Size(900,60));strip.Arrange(new Rect(0,0,900,60));
+   Require(TimelineFeed.RoundText(match,100)=="Round 1 of 1 · Teams unknown"&&match.ScoreAt(19000)is null&&strip.DividersForChecks==0&&TimelineFeed.Rounds(match)[0] is{WinnerArgb:0,Score:""}&&TimelineFeed.Rounds(match)[0].Facts.Contains(match.TeamsUnknownReason),"Unknown teams show no side, score or split, and give the reason");
+   unknown.SetRounds(Round(null,"A","inferred","elimination",(1,0)));Refused(()=>unknown.Load(),"A winner without teams is refused");
+  }
+  foreach(var (teams,listed,expected) in new[]{("AAB",Array.Empty<int>(),1),("AAB?",new[]{3},0)})using(var last=new Sample(teams,[(2,0)]).Evidence("recorded",listed))
+  {
+   last.SetRounds(Round("A","A","recorded","elimination",(1,0)));var match=last.Load();var clutches=MatchMoments.Find(match).Where(m=>m.Kind==MomentKind.Clutch).ToArray();
+   Require(clutches.Length==expected&&(expected==0||clutches[0].Player==1&&clutches[0].Count==1&&!clutches[0].Detail.Contains("inferred",StringComparison.Ordinal)),expected==1?"The last living player of the winning side has a clutch":"A living player without a team rules a clutch out");
+  }
+  using(var spike=new Sample("AB",[]))
+  {
+   spike.Add(100,"SpikePickup",0);spike.Add(3000,"SpikePlantStart",0);spike.Add(4000,"SpikePlant",0);spike.Add(5000,"SpikeDefuseStart",1);spike.Add(9000,"SpikeExplode",-1);var match=spike.Load();
+   Require(match.Events.Count==6&&match.TimelineEvents.Select(e=>e.Kind).SequenceEqual([MatchEventKind.RoundStart,MatchEventKind.SpikePlant,MatchEventKind.SpikeExplode])&&TimelineFeed.Markers(match).Length==1,"Spike pickup, plant start, defuse start and explosion load without new timeline marks");
+   spike.Add(9500,"SpikePickup",-1);Refused(()=>spike.Load(),"A spike pickup by nobody is refused");
+  }
   using(var wrong=new Sample("AB",[(0,1)]))
   {
    wrong.Match["kills"]![0]!["killer"]=2;wrong.Match["events"]![1]!["player"]=2;Refused(()=>wrong.Load(),"A kill by a player outside the roster is refused");

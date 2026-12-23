@@ -1,7 +1,7 @@
 namespace ValorantMvm;
 enum MomentKind{MultiKill,FirstBlood,Clutch,UltimateKill,HeadshotStreak,Wallbang,SpikePlant,SpikeDefuse}
 // One highlight found in the whole-match data. [StartMs, EndMs] spans its events (first to last); Id is its index in MatchMoments.Find's
-// list (time order). Derived = built from a rule over recorded facts (clutch alive counts + inferred round winner, the ult + kill window);
+// list (time order). Derived = built from a rule over recorded facts (clutch alive counts + round winner, the ult + kill window);
 // Basis says what is recorded and what is inferred. Jump / clip ranges add a fixed 2 s lead-in and 2 s tail, chosen for editing.
 sealed record MatchMoment(int Id,MomentKind Kind,long StartMs,long EndMs,int Player,int Round,int Count,string Badge,string Title,string Detail,string Basis,bool Derived,int Priority)
 {
@@ -15,7 +15,7 @@ sealed record MatchMoment(int Id,MomentKind Kind,long StartMs,long EndMs,int Pla
 //   meanings inferred). The recorded per-kill MultikillLevel agrees (--verify-loop-moments checks it).
 // - First blood: the first kill of each round.
 // - Clutch (derived): the kill that leaves a team with one player alive while at least one enemy is alive (recorded alive intervals,
-//   resurrections included), and that team won the round (winner inferred). Only the first time a team is down to one counts, and only
+//   resurrections included), and that team won the round (recorded or inferred). Rounds with a living player of unknown team have none. Only the first time a team is down to one counts, and only
 //   if that player stays last alive for at least ClutchMinMs (chosen) before the round ends: an immediate trade is not a clutch.
 // - Ult + kill (derived): kills by the same player within 15 s of their recorded ultimate event (one per shown ultimate marker), same round.
 //   The window is chosen; ultimate durations are not recorded.
@@ -59,15 +59,16 @@ static class MatchMoments
    }
    foreach(var team in new[]{'A','B'})
    {
-    if(r.WinnerInferred!=team)continue;
+    if(r.Winner!=team)continue;
     foreach(var k in deaths)
     {
+     if(m.Players.Any(p=>!MatchTeams.Known(p.Team)&&m.IsAlive(p.Index,k.TimeMs)))break;
      var mates=m.Players.Where(p=>p.Team==team&&m.IsAlive(p.Index,k.TimeMs)).Select(p=>p.Index).ToArray();var foes=m.Players.Count(p=>p.Team!=team&&m.IsAlive(p.Index,k.TimeMs));
      if(mates.Length>1)continue;if(mates.Length==0||foes==0)break;
      var lone=mates[0];var end=Math.Max(k.TimeMs,r.EndPhaseMs>0?Math.Min(r.EndPhaseMs,r.EndMs):deaths[^1].TimeMs);if(end-k.TimeMs<ClutchMinMs)break;
      var after=kills.Count(x=>x.TimeMs>k.TimeMs&&x.Killer==lone);var survived=m.IsAlive(lone,end-1);
-     Add(MomentKind.Clutch,k.TimeMs,end,lone,r.Number,foes,$"1v{foes}",$"{N(lone)} · 1v{foes} clutch",$"Last alive vs {foes} from {TimelineInk.Clock(k.TimeMs)} · {after} kill{(after==1?"":"s")} after · {(survived?"survived":"died")} · round won ({r.WinReasonInferred} inferred)",
-      $"Derived: alive counts from recorded kills and alive intervals; round winner inferred; last alive for {ClutchMinMs/1000} s or more (chosen)",true,7);
+     Add(MomentKind.Clutch,k.TimeMs,end,lone,r.Number,foes,$"1v{foes}",$"{N(lone)} · 1v{foes} clutch",$"Last alive vs {foes} from {TimelineInk.Clock(k.TimeMs)} · {after} kill{(after==1?"":"s")} after · {(survived?"survived":"died")} · round won ({r.WinReason}{(r.WinnerInferred?" inferred":"")})",
+      $"Derived: alive counts from recorded kills and alive intervals; round winner {(r.WinnerInferred?"inferred":"recorded")}; last alive for {ClutchMinMs/1000} s or more (chosen)",true,7);
      break;
     }
    }
