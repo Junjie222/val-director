@@ -300,6 +300,7 @@ class PrepareEffectsTests(unittest.TestCase):
         names = [f'ABTP_X_S0_4_Pet_{s}' for s in ('Attack_Intro', 'Attack_Loop', 'Idle_Loop', 'Activate_Intro', 'Intro', 'Run_N', 'Run_NE')]
         self.assertEqual(states_of(names), {'run': names[5], 'idle': names[2], 'intro': names[4], 'attack_intro': names[0], 'attack': names[1]})
         names = [f'ABTP_X_S0_E_Orb_{s}' for s in ('Non_Active', 'Active', 'Fire')]; self.assertEqual(states_of(names), {'idle': names[1], 'attack': names[2]})
+        names = [f'ABTP_X_S0_Q_Wolf_{s}' for s in ('Jump_Loop', 'Jump_Land_to_Idle', 'Run_N', 'Idle')]; self.assertEqual(states_of(names, graph=names[:2]), {'fall': names[0], 'run': names[2], 'idle': names[3]})
 
     def test_an_agent_that_cannot_be_exported_is_left_out_with_its_reason(self):
         self.failing = {'Beta/classes': 'No such folder'}; manifest = self.run_kit('Beta,Alpha,Gamma')

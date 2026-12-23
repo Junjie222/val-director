@@ -15,11 +15,12 @@ from effect_source import game_path, leaf, package_file, package_of, reference  
 
 SCHEMA, ROW, MAX_BINARY = 'mvm-ability-creatures-1', 12, 64 << 20
 # State -> clip name endings, best first. A clip name is <kind>_<agent>_S0_<slot>_<creature>_<state>.
-STATES = {'run': ('Run', 'Run_N', 'Run_Loop', 'Run_Loop_A', 'Walk_N', 'Walk', 'Fly', 'Fly_Loop', 'Attack_Loop', 'N', 'Loop'), 'idle': ('Idle', 'Idle_Loop', 'Alert_Idle', 'Activate_Idle', 'Active'), 'intro': ('Intro', 'Spawn', 'Deploy', 'Reactivate'),
+STATES = {'run': ('Run', 'Run_N', 'Run_Loop', 'Run_Loop_A', 'Walk_N', 'Walk', 'Fly', 'Fly_Loop', 'N', 'Loop'), 'idle': ('Idle', 'Idle_Loop', 'Alert_Idle', 'Activate_Idle', 'Active'), 'intro': ('Intro', 'Spawn', 'Deploy', 'Reactivate'),
           'attack_intro': ('Attack_Aggro_Intro', 'Attack_Intro', 'Explode_Jump_Intro'), 'attack': ('Attack_Aggro_Loop', 'Attack_Loop', 'Attack', 'Explode_Jump', 'Detonate', 'Fire'), 'plant': ('Bomb_Activate',),
           'defuse_intro': ('Bomb_DeActivate_Intro',), 'defuse': ('Bomb_DeActivate_Loop',), 'jump': ('Jump',), 'fall': ('Fall', 'Jump_Loop'), 'land': ('Land', 'Jump_Land'), 'death': ('Death', 'Deactivate', 'Explode_Jump_Death'),
           'walk': ('Walk_N', 'Walk'), 'turn_left': ('Turn_L', 'L_Turn', 'TurnW_90', 'Turn_W_90'), 'turn_right': ('Turn_R', 'R_Turn', 'TurnE_90', 'Turn_E_90')}
 SKIP = re.compile(r'(Montage(_TEMP)?|Blend_?Space\w*|Aim_?Offset\w*|_Pose|_Add|_AdditivePose|_NavSet|Aims?_\w+)$', re.I)
+MOMENT = re.compile(r'_(Jump|Land|Fall|Attack|Explode|Bounce|Death)_', re.I)  # not what a body does all the time
 BLEND = re.compile(r'(Blend_?Space\w*|_NavSet)$', re.I)
 # A recorded path runs this far above the floor for these bodies while the mesh hangs lower (measured on Gekko's Wingman); others are not moved.
 LOWER = {'AB_AggroBot_S0_Q_Spikebot_Skelmesh': 7.4}
@@ -38,7 +39,7 @@ def states_of(names, body='', graph=()):
         moves = {'run', 'idle'} & set(found)  # a graph that has one of the two has no other
         for state, endings in STATES.items():
             for ending in endings if state not in found and not (moves and state in ('run', 'idle')) else ():
-                fits = [n for n in pool if n.lower().endswith('_' + ending.lower()) and not (state == 'intro' and re.search(r'(attack|activate|jump)_intro$', n, re.I)) and not (ending == 'Attack_Loop' and state == 'run') and not n.lower().endswith('_non_' + ending.lower())]
+                fits = [n for n in pool if n.lower().endswith('_' + ending.lower()) and not (state == 'intro' and re.search(r'(attack|activate|jump)_intro$', n, re.I)) and not (state in ('run', 'idle') and MOMENT.search(n)) and not n.lower().endswith('_non_' + ending.lower())]
                 if fits: found[state] = min(fits, key=lambda n: (not subject(n).startswith(own), len(n), n)); break
     return found
 
@@ -79,7 +80,7 @@ def find(source, bundle, classes, listing):
             if alone and alone not in row['alone']: row['alone'].append(alone)
     creatures = []
     for mesh, row in sorted(found.items()):
-        folder = mesh.split('/1P/')[0].split('/3P/')[0].rsplit('/Models/', 1)[0] + '/'; near = [p for p in map(game_path, (p for p in listing if '/Anims/' in p and game_path(p).lower().startswith(folder.lower()))) if re.match(r'(ABTP|ABCS|AB)_', leaf(p), re.I)]; clips = {p for p in near if not SKIP.search(leaf(p))} | set(row['alone'])
+        folder = mesh.split('/1P/')[0].split('/3P/')[0].rsplit('/Models/', 1)[0] + '/'; near = [p for p in map(game_path, (p for p in listing if '/Anims/' in p and game_path(p).lower().startswith(folder.lower()))) if re.match(r'(ABTP|ABCS|AB)_|TP_\w+_(Idle|Loop)$', leaf(p), re.I)]; clips = {p for p in near if not SKIP.search(leaf(p))} | set(row['alone'])
         if clips: creatures.append({**row, 'id': leaf(mesh).lower().removesuffix('_skelmesh'), 'candidates': sorted(clips), 'blends': [p for p in near if BLEND.search(leaf(p))]})
     return creatures
 
