@@ -26,8 +26,18 @@ static class EffectCoverage
   }
   return new(actors,drawn,[..left.Values.OrderBy(m=>m.ClassPath,StringComparer.Ordinal)],plain);
  }
- // "TripWire SecondWire" of ".../GameObject_Gumshoe_4_TripWire_SecondWire".
+ // The ability's own name by a part of the class name, for the agents where it is known.
+ static readonly (string Agent,string Part,string Name)[] abilities=[("Phoenix","FlareCurve","Curveball"),("Phoenix","Molotov","Hot Hands"),("Phoenix","FlameWall","Blaze"),("Thorne","SlowField","Slow Orb"),("Thorne","Wall","Barrier Orb"),("Sarge","Molotov","Incendiary"),
+  ("BountyHunter","Trail","terror trail"),("BountyHunter","LoSReveal","Haunt"),("BountyHunter","Divebomb","Haunt"),("BountyHunter","WaveForm","Nightfall"),("BountyHunter","Tether","Seize"),("BountyHunter","WolfHound","Prowler"),("Deadeye","_Slow","Trademark"),("Deadeye","_Trap","Trademark"),
+  ("Cable","NetToss","GravNet"),("Cable","RemovableNet","GravNet"),("Cable","SoundSensor","Sonic Sensor"),("Cable","StealthingTrap","Sonic Sensor"),("Cable","FishingHook","Annihilation"),("Vampire","_Heal","Devour"),("Guide","Scout","Trailblazer"),("Guide","HawkFlash","Guiding Light"),
+  ("Wraith","GlobalTeleport","From the Shadows"),("Wraith","Teleport","Shrouded Step"),("Wraith","NearsightMissile","Paranoia"),("Sequoia","LineCapture","Kill Contract"),("Sequoia","FragileMissile","Undercut"),("AggroBot","ExplodeyPatch","Mosh Pit"),("Gumshoe","TripWire","Trapwire"),("Gumshoe","Cage","Cyber Cage"),("Gumshoe","Camera","Spycam")];
+ // "Curveball" of ".../Projectile_Phoenix_E_FlareCurve_Synced", else the words of the class name: "Force Proxy" of ".../GameObject_X_X_ForceProxyManager".
  internal static string ShortName(string classPath)
+ {
+  var leaf=classPath.Split('/')[^1];var own=EffectSets.CodeOf(classPath)??"";foreach(var a in abilities)if(a.Agent.Equals(own,StringComparison.OrdinalIgnoreCase)&&leaf.Contains(a.Part,StringComparison.OrdinalIgnoreCase))return a.Name;
+  return System.Text.RegularExpressions.Regex.Replace(Words(classPath),"(?<=[a-z])(?=[A-Z])"," ");
+ }
+ static string Words(string classPath)
  {
   var words=classPath.Split('/')[^1].Split('_').ToList();var agent=EffectSets.CodeOf(classPath)??"";
   words.RemoveAll(w=>w.Length<2||w is "GameObject" or "Projectile" or "Pawn" or "Patch" or "Zone" or "Production" or "ProductionNEW" or "PDS" or "V2"||w.Equals(agent,StringComparison.OrdinalIgnoreCase));return words.Count==0?classPath.Split('/')[^1]:string.Join(' ',words.Select(w=>w.Length>7&&w.EndsWith("Manager",StringComparison.Ordinal)?w[..^7]:w));
@@ -53,12 +63,16 @@ internal static partial class NativeVfxScene
  {
   if(NativeVfx.SmokesOn&&NeedsBall(vfx,o))return null;if(vfx.ActorFor(o.ClassPath) is not { } actor)return EffectCoverage.NotInData;if(actor.Components.Length==0&&!HasWorldFx(vfx,o,actor))return Shows(vfx,actor)?EffectCoverage.NotTranslated:EffectCoverage.NothingToDraw;
   if(o.Kind=="projectile"&&RecordedPath(vfx,o) is null&&ImpactFor(data,o) is null&&StraightFlight(vfx,o) is null)return EffectCoverage.NoFlightPath;
-  return Drawable(vfx,actor,o)?null:Shows(vfx,actor)?EffectCoverage.NotTranslated:EffectCoverage.NothingToDraw;
+  // Of a ground patch only its burst can be drawn; the patch itself (its cells are worked out at run time) is what counts.
+  return Drawable(vfx,actor,o)&&!Patch(actor)?null:Shows(vfx,actor)?EffectCoverage.NotTranslated:EffectCoverage.NothingToDraw;
  }
  // The class has something to see in the game (a visible part, a ground patch, an effect it plays), whether or not it is drawn here.
- // A ground patch, a wall or a trail is put together at run time from cells or segments, so its class names no part.
- internal static bool Shows(NativeVfx vfx,NativeVfx.Actor actor)=>actor.Other.Any(o=>o.Type is "GroundVolumeComponent" or "WallMesh")||actor.Path[(actor.Path.LastIndexOf('/')+1)..].StartsWith("Path_",StringComparison.Ordinal)||
+ // A ground patch, a wall or a trail is put together at run time from cells or segments, so its class names no part. A thrown thing that
+ // plays an effect of its own all the way is seen by it, also when the set could not say what the effect looks like.
+ static bool Patch(NativeVfx.Actor actor)=>!IsSmokeZone(actor)&&!IsOmenSmokeZone(actor)&&actor.Other.Any(o=>o.Type is "GroundVolumeComponent" or "WallMesh");
+ internal static bool Shows(NativeVfx vfx,NativeVfx.Actor actor)=>Patch(actor)||actor.Path[(actor.Path.LastIndexOf('/')+1)..].StartsWith("Path_",StringComparison.Ordinal)||
   actor.Components.Any(c=>c.Visible&&!FirstPersonOnly(actor,c)&&!OwnerIndicator(c)&&c.Mesh?.StartsWith("/Game/TEMPASSETS/",StringComparison.Ordinal)!=true&&(c.Particle is not null||vfx.HasMesh(c.Mesh)))||actor.Templates.Count>0||
+  actor.Path[(actor.Path.LastIndexOf('/')+1)..].StartsWith("Projectile_",StringComparison.Ordinal)&&actor.Fxc?.Any(f=>f.Key.StartsWith("EffectClass:",StringComparison.Ordinal))==true||
   vfx.ActorFxc(actor.Path).Any(f=>!f.Property.Contains('.',StringComparison.Ordinal)&&!f.Property.Contains(':',StringComparison.Ordinal)&&vfx.Fxc(f.Fxc)?.Spawners.Any(s=>s.Ally is not null||s.Enemy is not null)==true);
  static bool Drawable(NativeVfx vfx,NativeVfx.Actor actor,AbilityData.Object o)
  {
