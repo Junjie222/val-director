@@ -1,6 +1,6 @@
 import unittest
 
-from mk_plan import classify_level, classify_levels
+from mk_plan import classify_component, classify_level, classify_levels
 
 MESH = 'ShooterGame/Content/Meshes/Crate.uasset'
 
@@ -47,6 +47,16 @@ class LevelPlanTests(unittest.TestCase):
         self.assertEqual(self.included(levels, placed), {'Art_Mid': 'art', 'Lighting': 'lighting'})
         levels[1]['StreamingClass'] = 'LevelStreamingAlwaysLoaded'
         self.assertEqual(self.included(levels, placed), {'Art_Mid': 'art', 'Lighting': 'lighting'})
+
+    def test_scenery_named_barrier_is_kept_and_gameplay_barriers_are_not(self):
+        def kept(owner, owner_class, **more):
+            return classify_component(dict(Owner=owner, OwnerClass=owner_class, Mesh=MESH, Flags={}, OwnerFlags={}, **more), 'art',
+                                      {MESH: dict(Triangles=100, Sections=[dict(MaterialIndex=0)])})[1]
+        self.assertTrue(kept('Wall_2_SpawnBarrierB', 'StaticMeshActor'))
+        self.assertTrue(kept('Barrier_1_Concrete', 'Actor', InstanceCount=3))
+        for owner, owner_class in (('Wall', 'SpawnBarrier_C'), ('Wall', 'RGM_LaneBarrier_C'), ('Wall', 'SoundBarrier_C'),
+                                   ('CanyonNavmeshTarget_0', 'StaticMeshActor'), ('BP_BlockingVolume5', 'StaticMeshActor')):
+            self.assertFalse(kept(owner, owner_class), (owner, owner_class))
 
     def test_map_of_which_much_would_be_left_out_is_refused(self):
         levels = [level('Art_Mid'), level('Gameplay')]

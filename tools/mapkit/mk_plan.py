@@ -26,7 +26,8 @@ LEVEL_RULES = [
     (r'(?i)^lighting_', 'lighting-aux', False),
     (r'(?i)(gameplay|^mode_|^bv|kill_?volume|callout|navmesh|^lanes|activation|livestory|live_?update|truck|sequence|audio|design|blockout|greybox|grayblock|cameras?$|^aux|auxiliaryzones|spawn_?points?|esports)', 'non-art', False),
 ]
-NON_ART_OWNER = re.compile(r'(?i)(volume|blocking|killzone|barrier|spawnbarrier|callout|orbspawner|bombdestination|bomb_site|minimap|trigger|navmesh|referencecharacter)')
+BARRIER_CLASS = re.compile(r'(?i)barrier')  # class only: concrete barriers and spawn walls are scenery whose actor name says barrier
+NON_ART_OWNER = re.compile(r'(?i)(volume|blocking|killzone|callout|orbspawner|bombdestination|bomb_site|minimap|trigger|navmesh|referencecharacter)')
 BLOCKER_NAME = re.compile(r'(?i)(light|shadow)_?blocker|blocker')
 SKY_NAME = re.compile(r'(?i)sky_?(dome|box|sphere)')
 VFX_MESH = re.compile(r'(?i)/(SM_Glow_[^/]*|[^/]*LightShaft[^/]*|[^/]*GodRay[^/]*)\.uasset$')
@@ -85,7 +86,7 @@ def classify_component(c, level_cls, meshes):
         return 'light-blocker', False, 'blocker by name (inferred)'
     if level_cls == 'lighting' and (flags.get('bCastHiddenShadow') is True or mesh_path.startswith(BASIC_SHAPES)):
         return 'light-blocker', False, 'lighting-level basic shape or bCastHiddenShadow (inferred blocker)'
-    if NON_ART_OWNER.search(owner_class) or NON_ART_OWNER.search(owner):
+    if BARRIER_CLASS.search(owner_class) or NON_ART_OWNER.search(owner_class) or NON_ART_OWNER.search(owner):
         return 'gameplay-actor', False, 'gameplay/volume actor class or name'
     if c.get('InstanceCount') == 0:
         return 'no-instances', False, 'instanced component with zero instances'
@@ -247,7 +248,7 @@ def plan(out, map_path, mesh_batch=32, material_batch=12):  # each job takes sec
                    ignored_override_slots=sum(len(p['ignored_overrides']) for p in inc), jobs=jobs,
                    rules=dict(levels=[dict(pattern=p, cls=c, include=i) for p, c, i in LEVEL_RULES],
                               level_art_share=ART_SHARE, level_left_out_share=LEFT_OUT_SHARE,
-                              non_art_owner=NON_ART_OWNER.pattern, blocker=BLOCKER_NAME.pattern, sky=SKY_NAME.pattern, vfx_mesh=VFX_MESH.pattern))
+                              non_art_owner=NON_ART_OWNER.pattern, barrier_class=BARRIER_CLASS.pattern, blocker=BLOCKER_NAME.pattern, sky=SKY_NAME.pattern, vfx_mesh=VFX_MESH.pattern))
     write_json(plan_dir / 'levels.json', levels)
     write_json(plan_dir / 'placements.json', placements, indent=None)
     write_json(plan_dir / 'variants.json', sorted(variants.values(), key=lambda v: v['variant_id']))
