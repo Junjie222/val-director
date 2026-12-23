@@ -66,7 +66,7 @@ public static class EffectSetsVerification
    void Put(string path){Directory.CreateDirectory(Path.GetDirectoryName(path)!);File.WriteAllText(path,"{}");}
    Put(Path.Combine(previous,"creatures","creatures.json"));Put(Path.Combine(newest,"Testagent","creatures","creatures.json"));Put(Path.Combine(nearSet,"Fourth","creatures","creatures.json"));
    Require(EffectSets.FoldersOf(choice,"creatures/creatures.json").Select(f=>Path.GetRelativePath(packs,f).Replace('\\','/')).SequenceEqual(["effects/generated-3/Testagent","effects/generated-2"])&&EffectSets.Owner(choice,Path.Combine(nearSet,"Third")) is{Exact:false,Build:var build}&&build==near,"Creatures and arms are found beside the list and in the folders of this match's agents");
-   Arms(folder,newest,previous,Require);Smoke(folder,Require);
+   Arms(folder,newest,previous,Require);Smoke(folder,data,Require);
    Require(ReplayAbilityPresentation.AllowedPolicy(zone,"rotation omitted: zero",false)&&ReplayAbilityPresentation.AllowedPolicy(zone,"rotation omitted by the network: zero",false)&&!ReplayAbilityPresentation.AllowedPolicy(zone,"rotation omitted: zero",true)&&!ReplayAbilityPresentation.AllowedPolicy(zone,"inferred neutral radial local frame",false)&&ReplayAbilityPresentation.AllowedPolicy("/Game/Characters/Wushu/S0/Ability_4/GameObject_Wushu_4_SmokeZone","inferred neutral radial local frame",false),"A rotation left out by the network is accepted for every class, the older wording for its classes only");
    Func<double,System.Windows.Media.Media3D.Matrix3D> flight=s=>new(1,0,0,0,0,1,0,0,0,0,1,0,1000*s,0,0,1);AbilityData.Object At(int id,long start,double x)=>new(id,zone,"Default__X",id==1?"projectile":"world_object",start,start+2000,true,new(x,0,0),0,0);
    Require(NativeVfxScene.EndsAt(flight,At(1,0,0),At(2,1500,1400))&&!NativeVfxScene.EndsAt(flight,At(1,0,0),At(3,1500,300))&&!NativeVfxScene.EndsAt(flight,At(1,0,0),At(4,2600,2600))&&!NativeVfxScene.EndsAt(flight,At(1,0,0),At(1,0,0)),"With a recorded path a throw ends in the object that appears where it is");
@@ -96,7 +96,7 @@ public static class EffectSetsVerification
   require(broken&&Changed(),"Changed arm files are refused, listed or not");
  }
  // A smoke zone of an agent whose smoke materials have no translation.
- static void Smoke(string folder,Action<bool,string> require)
+ static void Smoke(string folder,AbilityData data,Action<bool,string> require)
  {
   string zone=Class("Newagent","GameObject_Newagent_Q_Smoke"),bare=Class("Newagent","GameObject_Newagent_Q_BareSmoke"),loop=Class("Newagent","FXC_Newagent_Loop"),end=Class("Newagent","FXC_Newagent_End");
   var times=new{SmokeDelayTime=1.0,SmokeDuration=10.0,SmokeContractDuration=1.0,SmokeExpandDuration=.5,SmokeEndTelegraphDuration=2.0};var spawners=new[]{new{component="Puff",ally=Puff,enemy=Puff}};
@@ -105,5 +105,8 @@ public static class EffectSetsVerification
   AbilityData.Object Zone(string path)=>new(1,path,"Default__X","world_object",0,12100,true,default,0,0);NativeVfxScene.PlainSmoke? Ball(string path)=>NativeVfxScene.PlainSmokeFor(vfx,vfx.ActorFor(path)!,NativeVfxScene.SmokePhases(vfx,vfx.ActorFor(path)!,Zone(path),true,out _));
   require(Ball(zone) is{RadiusCm:450}&&Ball(bare) is{RadiusCm:NativeVfxScene.PlainSmokeRadiusCm},"An unknown smoke is a plain ball of its own size, else of the usual one");
   var actor=vfx.ActorFor(zone)!;double Size(double age)=>NativeVfxScene.PlainSmokeSize(actor,age,11);require(Size(.9)==0&&Size(1.25) is >.5 and <1&&Size(5)==1&&Size(11.5) is >0 and <1&&Size(12)==0,"It waits, opens, holds and closes with the smoke's own times");
+  var called="/Game/Characters/Other/S0/Ability_MapTargetSmoke/GameObject_Other_4_Smoke_ProductionNEW";AbilityData.Object Named(string leaf,string kind="world_object")=>Zone(Class("Other",leaf)) with{Kind=kind};
+  require(NativeVfxScene.IsSmokeByName(Zone(called))&&NativeVfxScene.IsSmokeByName(Named("Zone_Other_4_Smoke"))&&NativeVfxScene.IsSmokeByName(Named("GameObject_Other_NewSmoke_PDS"))&&!NativeVfxScene.IsSmokeByName(Named("GameObject_Other_4_SmokeManager_Production"))&&!NativeVfxScene.IsSmokeByName(Named("Projectile_Other_4_Smoke","projectile"))&&!NativeVfxScene.IsSmokeByName(Named("Ability_Other_4_Smoke","equipment")),"A smoke is told by its class name, its manager, throw and held ability are not smokes");
+  double Later(string path,double age)=>NativeVfxScene.SmokeSizeByName(Zone(path),age);require(NativeVfxScene.WhyNotDrawn(vfx,data,Zone(called)) is null&&NativeVfxScene.ShownPlain(vfx,Zone(called))&&Later(called,.9)==0&&Later(called,6)==1&&Later(called,11.8) is >0 and <1&&Later(called,12.1)<1e-9&&Later(Class("Other","Zone_Other_4_Smoke"),.6)==1,"A smoke outside the prepared effects is still a ball for its recorded life");
  }
 }

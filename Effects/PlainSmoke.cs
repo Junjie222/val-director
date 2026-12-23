@@ -37,9 +37,31 @@ internal static partial class NativeVfxScene
  // Grows after the zone's delay, holds, and closes when the zone ends.
  internal static double PlainSmokeSize(NativeVfx.Actor actor,double age,double loopEnd)
  {
-  double Time(string name,double fallback)=>actor.Scalars.TryGetValue(name,out var v)&&v>0?v:fallback;var delay=actor.Scalars.GetValueOrDefault("SmokeDelayTime");
-  var open=Math.Clamp((age-delay)/Time("SmokeExpandDuration",.5),0,1);var shut=Math.Clamp((age-loopEnd)/Time("SmokeContractDuration",.5),0,1);return (1-(1-open)*(1-open)*(1-open))*(1-shut*shut);
+  double Time(string name,double fallback)=>actor.Scalars.TryGetValue(name,out var v)&&v>0?v:fallback;return PlainSmokeSize(actor.Scalars.GetValueOrDefault("SmokeDelayTime"),Time("SmokeExpandDuration",.5),Time("SmokeContractDuration",.5),age,loopEnd);
  }
+ static double PlainSmokeSize(double delay,double expand,double contract,double age,double loopEnd)
+ {var open=Math.Clamp((age-delay)/expand,0,1);var shut=Math.Clamp((age-loopEnd)/contract,0,1);return (1-(1-open)*(1-open)*(1-open))*(1-shut*shut);}
+ // A smoke no effect set of this match carries, told by its class name (GameObject_Sarge_4_Smoke_ProductionNEW; not its manager, warnings or
+ // projectile). It is drawn from the recorded place and life alone, because without it the picture shows a view the players did not have.
+ // Best guess: the size, and that it opens and closes within half a second, a smoke called on the map one second after it was called.
+ internal static bool IsSmokeByName(AbilityData.Object o)
+ {
+  if(o.Kind!="world_object"||EffectSets.CodeOf(o.ClassPath) is null)return false;var leaf=o.ClassPath[(o.ClassPath.LastIndexOf('/')+1)..];var dot=leaf.IndexOf('.');return (dot<0?leaf:leaf[..dot]).Split('_').Any(w=>w is "Smoke" or "NewSmoke" or "SmokeZone");
+ }
+ internal static double SmokeSizeByName(AbilityData.Object o,double age)=>PlainSmokeSize(o.ClassPath.Contains("MapTarget",StringComparison.Ordinal)?1:0,.5,.5,age,(o.EndMsExclusive-o.StartMs)/1000d-.5);
+ internal static bool SmokesByNameOn=>AbilityData.Available&&NativeVfx.SmokesOn&&Environment.GetEnvironmentVariable("MVM_NATIVE_VFX_OFF")!="1";
+ static void AddSmokesByName(List<Part> parts,ReplayFrame frame,ICollection<string>? notes,NativeVfx? shared,NativeVfx? pinned)
+ {
+  if(!SmokesByNameOn)return;var t=frame.TimeMs;var eye=View.Of(frame.Camera).Eye;
+  foreach(var o in AbilityData.LoadBundled().PresentationWorldObjects)
+  {
+   if(t<o.StartMs||t>=o.EndMsExclusive||o.PresentationAnchorOnly||!IsSmokeByName(o)||shared?.ActorFor(o.ClassPath) is not null||pinned?.ActorFor(o.ClassPath) is not null||frame.Hidden is not null&&frame.HidesPlayer(PlayerVisibility.OwnerOf(o)))continue;
+   notes?.Add($"{o.ClassPath} #{o.ActorGuid}: smoke not in the prepared effects; plain ball of {PlainSmokeRadiusCm:0} cm for its recorded life");
+   AddPlainSmoke(parts,new(PlainSmokeRadiusCm,"usual smoke radius, none in the data",default),Ue(o.LocationCm),PlainSmokeRadiusCm*SmokeSizeByName(o,(t-o.StartMs)/1000d),eye,o.ClassPath+" / "+PlainSmokeMaterial);
+  }
+ }
+ // True when this smoke is shown as the plain ball.
+ internal static bool ShownPlain(NativeVfx vfx,AbilityData.Object o)=>NativeVfx.SmokesOn&&(vfx.ActorFor(o.ClassPath) is { } actor?!IsOmenSmokeZone(actor)&&IsSmokeZone(actor)&&PlainSmokeFor(vfx,actor,SmokePhases(vfx,actor,o,null,out _)) is not null:IsSmokeByName(o));
  static readonly NativeVfx.SmokeLook plainLook=PlainLook();
  static NativeVfx.SmokeLook PlainLook()
  {

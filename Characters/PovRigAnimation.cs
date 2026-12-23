@@ -58,7 +58,7 @@ internal sealed partial class PovRigAnimation
  sealed record SightLayer(Rig Rig,string Bone,Matrix4x4 Offset);
  sealed record SightModel(Rig Rig,Clip Open,Clip Idle,string Socket,double Threshold,SightLayer[] Layers);
  readonly Dictionary<string,JsonElement> zoomSights=new(StringComparer.Ordinal);readonly Dictionary<string,string> zoomSightByVariant=new(StringComparer.Ordinal),zoomSightByWeapon=new(StringComparer.Ordinal);readonly Dictionary<string,SightModel?> zoomSightModels=new(StringComparer.Ordinal);readonly string zoomSightRoot;
- readonly Dictionary<string,RecordedAim.Lens[]> zoomLevels=new(StringComparer.Ordinal);internal RecordedAim.Lens[] ZoomLevels(string code)=>zoomLevels.GetValueOrDefault(code)??[];internal bool HasZoomLevels=>zoomLevels.Values.Any(l=>l.Length>0);
+ readonly Dictionary<string,RecordedAim.Lens[]> zoomLevels=new(StringComparer.Ordinal);internal RecordedAim.Lens[] ZoomLevels(string code)=>zoomLevels.GetValueOrDefault(code)??[];
  internal static bool ZoomSightsEnabled=>Environment.GetEnvironmentVariable("MVM_POV_SIGHTS_OFF")!="1";
  // A skin outside the library (a custom pack, a newer patch) keeps the gun's own default sight.
  SightModel? ZoomSight(string code,string? cosmetic)

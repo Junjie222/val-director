@@ -85,6 +85,7 @@ internal static partial class NativeVfxScene
  {
   var pinned=AddPinnedWorldActors(parts,frame,pack,notes);
   if(ScopedEnabled)AddSharedWorld(parts,frame,notes,null,true,null,pinned is null?null:path=>pinned.ActorFor(path) is not null);
+  AddSmokesByName(parts,frame,notes,null,pinned);
  }
  // The match's effect sets as a whole. When any of them was made from another game version, the classes the pinned pack of the match's own
  // version carries are drawn from that pack and only the others from the sets.
@@ -92,6 +93,7 @@ internal static partial class NativeVfxScene
  {
   var pinned=EffectSets.Current.NearBuild is null?null:AddPinnedWorldActors(parts,frame,pack,notes);
   AddSharedWorld(parts,frame,notes,claimed,false,null,pinned is null?null:path=>pinned.ActorFor(path) is not null);
+  AddSmokesByName(parts,frame,notes,NativeVfx.LoadBundled(),pinned);
  }
  // The bundle the world pass is drawing from on this thread (the shared one unless a pinned pack is being drawn).
  [ThreadStatic] static NativeVfx? activeBundle;
@@ -115,7 +117,7 @@ internal static partial class NativeVfxScene
    if(o.Kind is not("world_object" or "projectile" or "ability_pawn")||t<o.StartMs||t>=o.EndMsExclusive+TailMs)continue;
    if(skipClass?.Invoke(o.ClassPath)==true)continue;if(scoped&&bundle is null&&!NativeVfx.IsClassPatchCompatible(o.ClassPath)){DropSink?.Invoke(o.ActorGuid,o.ClassPath,"not_cleared_for_version",null);continue;}
    if(frame.Hidden is not null&&frame.HidesPlayer(PlayerVisibility.OwnerOf(o)))continue;// Player visibility: ability actors leave with their owner
-   if(vfx.ActorFor(o.ClassPath) is not { } actor){DropSink?.Invoke(o.ActorGuid,o.ClassPath,"not_bundled",null);continue;}if(actor.Components.Length==0&&!HasWorldFx(vfx,o,actor)){DropSink?.Invoke(o.ActorGuid,o.ClassPath,"no_components",null);continue;}var active=t<o.EndMsExclusive;
+   if(vfx.ActorFor(o.ClassPath) is not { } actor){if(!SmokesByNameOn||!IsSmokeByName(o))DropSink?.Invoke(o.ActorGuid,o.ClassPath,"not_bundled",null);continue;}if(actor.Components.Length==0&&!HasWorldFx(vfx,o,actor)){DropSink?.Invoke(o.ActorGuid,o.ClassPath,"no_components",null);continue;}var active=t<o.EndMsExclusive;
    Func<double,Matrix3D> at;string basis;var age=(t-o.StartMs)/1000d;var stop=(o.EndMsExclusive-o.StartMs)/1000d;
    if(RecordedPath(vfx,o) is { } path)
    {
