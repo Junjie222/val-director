@@ -173,7 +173,8 @@ static class ReplayPacks
   }
   return packs;
  }
- internal static ReplayPack? ForSha(string sha256)=>All.FirstOrDefault(p=>string.Equals(p.ReplaySha256,sha256,StringComparison.OrdinalIgnoreCase));
+ // A copy without the built-in match prepares that replay like any other.
+ internal static ReplayPack? ForSha(string sha256)=>All.FirstOrDefault(p=>string.Equals(p.ReplaySha256,sha256,StringComparison.OrdinalIgnoreCase)&&(!p.BuiltIn||File.Exists(p.ReplayPath)));
  // A real map pack wins over a placeholder of the same codename; among equals the built-in map, then the first found (path order).
  internal static MapPack? MapFor(string codename)=>Maps.Where(m=>string.Equals(m.Codename,codename,StringComparison.OrdinalIgnoreCase)).OrderBy(m=>m.Placeholder).FirstOrDefault();
  // Standalone scene loads retain layers for a unique scene, or for a single matching pack path.

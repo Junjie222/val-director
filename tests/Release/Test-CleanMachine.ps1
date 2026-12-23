@@ -1,5 +1,5 @@
 # Starts a release zip the way a stranger's PC would, and refuses it when anything of this PC is needed.
-#   ./tests/Release/Test-CleanMachine.ps1 -Zip <release.zip> -Results <new folder> [-Replay <file.vrf>]
+#   ./tests/Release/Test-CleanMachine.ps1 -Zip <release.zip> -Results <new folder> [-Replay <file.vrf> [-ReplaySeconds 600]]
 # It unpacks into a folder with spaces and non-English letters, marks every file as downloaded from the internet, gives the app an empty
 # user profile and a PATH with Windows only, and removes every MVM_, DOTNET_ and PYTHON variable. Then it checks:
 #   1. the zip against its .sha256 and its file list, and that the content check accepts the unpacked files;
@@ -9,7 +9,7 @@
 #   5. no file the app loaded, and nothing it wrote, points outside Windows, the unpacked folder and the empty profile.
 # The app stays off-screen. Without -NeedsGraphics a PC with no OpenGL 4.6 (a build server) passes when Home says so.
 # What this cannot copy: another Windows version, another graphics card, SmartScreen's own window, a PC without VALORANT.
-param([Parameter(Mandatory=$true)][string]$Zip,[Parameter(Mandatory=$true)][string]$Results,[string]$Replay,[switch]$NeedsGraphics,[string]$WorkRoot=[IO.Path]::GetTempPath(),[switch]$Keep)
+param([Parameter(Mandatory=$true)][string]$Zip,[Parameter(Mandatory=$true)][string]$Results,[string]$Replay,[int]$ReplaySeconds=20,[switch]$NeedsGraphics,[string]$WorkRoot=[IO.Path]::GetTempPath(),[switch]$Keep)
 $ErrorActionPreference='Stop'
 function Full([string]$path){$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($path)}
 $Zip=(Resolve-Path -LiteralPath $Zip).Path;$Results=Full $Results;if(Test-Path -LiteralPath $Results){throw 'The results folder must be new.'};New-Item -ItemType Directory $Results|Out-Null
@@ -71,8 +71,8 @@ try
 
  # ---------- 4: pictures ----------
  $watch=[Diagnostics.Stopwatch]::StartNew();$checkFolder=Join-Path $user 'start check'
- $check=Start-Clean "$app\Valorant-Director.exe" ("--check-start `"$checkFolder`" "+$(if($Replay){'20'}else{'4'}))
- if(!$check.WaitForExit(120000)){$check.Kill();throw 'FAILED: --check-start did not end in 2 minutes'}
+ $check=Start-Clean "$app\Valorant-Director.exe" ("--check-start `"$checkFolder`" "+$(if($Replay){$ReplaySeconds}else{4}))
+ if(!$check.WaitForExit(120000+1000*$ReplaySeconds)){$check.Kill();throw 'FAILED: --check-start did not end in time'}
  if($check.ExitCode){$why=if(Test-Path -LiteralPath "$checkFolder.error.txt"){[IO.File]::ReadAllText("$checkFolder.error.txt")}else{'no message'};throw "FAILED: --check-start ended with $($check.ExitCode): $why"}
  Copy-Item -LiteralPath $checkFolder -Destination (Join-Path $Results 'start') -Recurse;$report=[IO.File]::ReadAllText("$checkFolder\start-check.json")|ConvertFrom-Json
  Check ($report.Pages.home.PageName -eq 'home' -and !$report.Pages.home.ErrorText) "Home opens with no error ($([math]::Round($watch.Elapsed.TotalSeconds)) s for the whole check)"

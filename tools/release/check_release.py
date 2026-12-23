@@ -35,13 +35,15 @@ MAGIC = ((b'glTF', 'a GLB scene'), (b'-==--==--==--==-', 'a game archive index')
          (b'DDS ', 'a picture'), (b'RIFF', 'a sound'), (b'OggS', 'a sound'), (b'BKHD', 'a sound bank'), (b'\xc4\x30', 'game type mappings'),
          (b'\xc1\x83\x2a\x9e', 'a game asset'), (b'\xdd\xef\xf4\x43', 'a replay'), (b'\x7f\xe2\xa2\x1c', 'a replay'), (b'\x1f\x8b\x08', 'packed data'))
 PAK_FOOTER = b'\xe1\x12\x6f\x5a'
-# Program files of other projects, copied as they came. They are only searched for the names given on the command line.
-VENDOR = re.compile(r'^(map-tools/dotnet/|map-tools/dependencies/|map-tools/python/|replay-tools/python/|runtimes/)|(^|/)licenses/|^THIRD_PARTY_NOTICES\.md$|(^|/)(LICENSE(\.txt)?|OozSharp\.dll|(Microsoft|System|OpenTK|SharpGLTF|GLWpfControl|glfw)[^/]*)$|^(map-tools/)?THIRD_PARTY_NOTICES\.md$')
+# Program files of other projects, copied as they came. They are only searched for archive keys and for the names given on the command line.
+VENDOR = re.compile(r'^(map-tools/dotnet/|map-tools/dependencies/|map-tools/python/|replay-tools/python/|runtimes/)|(^|/)licenses/|^THIRD_PARTY_NOTICES\.md$|(^|/)(LICENSE(\.txt)?|OozSharp\.dll|NAudio\.Core\.dll|OggVorbisEncoder\.dll|(Microsoft|System|OpenTK|SharpGLTF|GLWpfControl|glfw)[^/]*)$|^(map-tools/)?THIRD_PARTY_NOTICES\.md$')
 USER_PATH = re.compile(r'(?:[A-Za-z]:|/mnt/[a-z]|/[a-z])[\\/]{1,2}Users[\\/]{1,2}(?!Public\b|<|%|\.\.\.|\{)[^\\/\s"\'<>|:*?]+', re.I)
 EMAIL = re.compile(r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b')
-SECRETS = ((re.compile(r'0x[0-9A-Fa-f]{64}\b'), 'an archive key'), (re.compile(r'-----BEGIN [A-Z ]*PRIVATE KEY-----'), 'a private key'),
+SECRETS = ((re.compile(r'-----BEGIN [A-Z ]*PRIVATE KEY-----'), 'a private key'),
            (re.compile(r'\b(?:ghp|gho|ghs|github_pat)_[A-Za-z0-9_]{20,}'), 'an access token'), (re.compile(r'\bRGAPI-[0-9a-f-]{30,}', re.I), 'an access token'),
            (re.compile(r'\bAKIA[0-9A-Z]{16}\b'), 'an access token'))
+# The same key in a program file, as plain and as two-byte text.
+ARCHIVE_KEY = re.compile(rb'0x[0-9A-Fa-f]{64}(?![0-9A-Fa-f])|0\x00x\x00(?:[0-9A-Fa-f]\x00){64}(?![0-9A-Fa-f]\x00)')
 RIOT_ID = re.compile(r'(?<![\w/#&.])[^\W\d_][\w .]{2,15}#[A-Za-z0-9]{3,5}(?![\w-])')
 TEXT = {'.json', '.py', '.ps1', '.txt', '.md', '.glsl', ''}
 
@@ -107,7 +109,7 @@ def check(root, private=()):
             continue
         if kind == '.zip' and rel.rsplit('/', 1)[-1] == 'python312.zip':
             continue
-        if kind not in KINDS:
+        if kind not in KINDS and not re.fullmatch(r'map-tools/dependencies/licenses/[^/]+/CHANGES\.patch', rel):
             problems.append(f'{rel}: files of this kind are not expected')
             continue
         if kind == '.json' and not JSON_NAMES.search(rel) and not VENDOR.search(rel):
@@ -122,6 +124,8 @@ def check(root, private=()):
         for word, forms in private:
             if any(form in folded for form in forms):
                 problems.append(f'{rel}: contains a private word ({word[:2]}…)')
+        if ARCHIVE_KEY.search(data):
+            problems.append(f'{rel}: contains an archive key')
         if VENDOR.search(rel):
             continue
         text = data.decode('utf-8', 'replace') if kind in TEXT else strings_of(data)

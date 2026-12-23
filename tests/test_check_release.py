@@ -68,6 +68,18 @@ class CheckReleaseTests(unittest.TestCase):
         self.refused('Mine.dll', b'MZ\0' + 'C:\\Users\\somebody\\src'.encode('utf-16-le'), word='local path')
         self.refused('Mine.dll', b'MZ\0\0' + 'C:\\Users\\somebody\\src'.encode('utf-16-le'), word='local path')
 
+    def test_archive_keys_are_searched_everywhere(self):
+        key = '0x' + 'a1' * 32
+        for name in ('map-tools/dependencies/Library.dll', 'map-tools/tools/Reader/Library.dll', 'map-tools/dependencies/licenses/Library/CHANGES.patch'):
+            with self.subTest(name):
+                self.refused(name, b'\0' + key.encode('utf-16-le') + b'\0', word='archive key')
+                self.refused(name, key, word='archive key')
+
+    def test_only_a_licence_folder_may_hold_a_patch(self):
+        self.put('map-tools/dependencies/licenses/Library/CHANGES.patch', 'text')
+        self.assertEqual(release.check(self.root), [])
+        self.refused('tools/CHANGES.patch', 'text', word='kind')
+
     def test_private_words_are_searched_everywhere(self):
         self.refused('map-tools/dotnet/a.dll', b'\0' + 'NeedLe'.encode('utf-16-le'), private=['needle'], word='private word')
         self.refused('LICENSE.txt', 'c:/Work/Place/x', private=['C:\\work\\place'], word='private word')
