@@ -150,6 +150,7 @@ internal static partial class NativeVfxScene
   {
    AddOwnerEffects(parts,vfx,frame,eye,notes);
    if(IsoUltEnabled)IsoUltWorld(parts,vfx,data,MatchData.LoadBundled(),frame,eye,notes);
+   AddIsoWorld(parts,vfx,data,MatchData.LoadBundled(),frame,eye,notes);
    if(claimed is null)AddRecordedKitEffects(parts,vfx,frame,eye,notes);
    else AddUnclaimedRecordedKitEffects(parts,vfx,frame,eye,notes,claimed);
    AddJettKnifeTrails(parts,vfx,frame,eye,notes);

@@ -16,7 +16,13 @@ internal sealed class AbilityPresentation
  readonly IsoCoverPresentation? covers;
  static readonly ReplayCache<AbilityPresentation> bundled=new();
  internal static bool Available=>AbilityData.Available;
- internal static bool IsoAssets=>AbilityData.Available&&File.Exists(Path.Combine(AbilityData.DirectoryPath,"assets-manifest.json"));
+ internal static bool IsoAssets=>AbilityData.Available&&File.Exists(Path.Combine(AbilityData.DirectoryPath,"assets-manifest.json"))&&Environment.GetEnvironmentVariable("MVM_ISO_PREPARED")!="1";
+ // The effects prepared on this PC stand in for the meshes this copy does not have (NativeVfxIsoWorld.cs).
+ static NativeVfx? Prepared=>!IsoAssets&&NativeVfx.Available?NativeVfx.LoadBundled():null;
+ RecordedPlayers.Part[] RealmOf(AbilityData.Object arena)=>realm.Length>0?realm:Prepared is { } vfx?NativeVfxScene.IsoArenaParts(vfx,arena.ClassPath):[];
+ // The arena the camera is in, when it is drawn: only then does its own light replace the map's.
+ internal AbilityData.Object? ArenaShown(ReplayFrame frame)=>Environment.GetEnvironmentVariable("MVM_ABILITY_REALM_OFF")!="1"&&data.ArenaForCamera(frame.Camera) is { } arena&&arena.Active(frame.TimeMs)&&
+  !(frame.Hidden is not null&&frame.HidesPlayer(PlayerVisibility.OwnerOf(arena)))&&RealmOf(arena).Length>0?arena:null;
  internal AbilityData Data=>data;
  internal int RealmParts=>realm.Length;
  internal int RealmTriangles=>realm.Sum(x=>x.Indices.Length/3);
@@ -55,8 +61,11 @@ internal sealed class AbilityPresentation
  internal IReadOnlyList<RecordedPlayers.Instance> Sample(ReplayFrame frame)
  {
   if(frame.TimeMs<0||frame.TimeMs>data.DurationMs)return [];var result=new List<RecordedPlayers.Instance>();
-  if(realm.Length>0&&Environment.GetEnvironmentVariable("MVM_ABILITY_REALM_OFF")!="1"&&data.ArenaForCamera(frame.Camera) is { } arena&&arena.Active(frame.TimeMs))
-  {result.Add(new(arena.ActorGuid,-1,arena.LocationCm,arena.YawDeg,realm,realm.Length,0,arena.ClassPath,"iso_arena_native_static_subset"));if(covers is not null)result.AddRange(covers.Sample(data,arena,frame.TimeMs));}
+  if(ArenaShown(frame) is { } arena)
+  {
+   var parts=RealmOf(arena);result.Add(new(arena.ActorGuid,-1,arena.LocationCm,arena.YawDeg,parts,parts.Length,0,arena.ClassPath,realm.Length>0?"iso_arena_native_static_subset":"iso_arena_prepared_meshes"));
+   if(covers is not null)result.AddRange(covers.Sample(data,arena,frame.TimeMs));else if(Prepared is { } walls)result.AddRange(IsoCoverPresentation.Place(data,arena,frame.TimeMs,NativeVfxScene.IsoCoverParts(walls),"iso_cover_prepared_mesh"));
+  }
   if(orb is not null&&Environment.GetEnvironmentVariable("MVM_ABILITY_ORBS_OFF")!="1")
   {
    var basis=NativeStage.CameraBasis(frame.Camera);var forward=basis.Forward;var up=basis.Up;var right=Vector3D.CrossProduct(forward,up);right.Normalize();up.Normalize();forward.Normalize();
@@ -81,6 +90,7 @@ internal sealed class AbilityPresentation
     result.Add(new(source.ActorGuid,-1,sample.NativeRootCm,sample.ViewYawDeg,shield,shield.Length,0,source.ClassPath,"iso_shield_native_frame_static_subset"));
    }
   }
+  else if(Environment.GetEnvironmentVariable("MVM_ABILITY_SHIELDS_OFF")!="1"&&Prepared is { } effects)result.AddRange(NativeVfxScene.IsoShields(effects,data,frame));
   // Player visibility: an ability object leaves with its owner (unattributed objects stay).
   if(frame.Hidden is not null)result.RemoveAll(x=>frame.HidesPlayer(OwnerOf(x)));
   return result;

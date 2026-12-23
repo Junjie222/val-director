@@ -19,6 +19,8 @@ internal static class IsoNativeMaterials
  sealed record Assets(Material Wall,Material Floor,Material Water,string FloorSourceName,string WaterSourceName);
  static readonly object gate=new();static string? loadedDirectory;static Assets? assets;
  internal static bool TryGet(Material material,out Binding? binding)=>bindings.TryGetValue(material,out binding);
+ // The same light for a material read from the effects prepared on this PC (NativeVfxIsoWorld.cs).
+ internal static Material Bind(Material material,Binding binding){bindings.AddOrUpdate(material,binding);return material;}
  static void Need(bool ok,string message){if(!ok)throw new InvalidDataException("Iso native materials: "+message);}
  static string Pin(string directory,JsonElement descriptor)
  {

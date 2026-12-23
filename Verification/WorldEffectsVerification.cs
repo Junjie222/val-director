@@ -1,6 +1,8 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Media.Media3D;
 namespace ValorantMvm;
 
@@ -17,9 +19,9 @@ static class WorldEffectsVerification
  sealed class Opened:IDisposable
  {
   readonly ReplayPack before=ReplayPacks.Active;readonly ReplayRosterVerification.Sample sample;readonly string? folder=Environment.GetEnvironmentVariable(Folder);
-  internal Opened(string teams,string[] agents,JsonObject[] things,JsonObject[]? stays=null,JsonObject[]? effects=null,string? prepared=null)
+  internal Opened(string teams,string[] agents,JsonObject[] things,JsonObject[]? stays=null,JsonObject[]? effects=null,string? prepared=null,(int Killer,int Victim)[]? kills=null)
   {
-   sample=new(teams,[]);for(var i=0;i<agents.Length;i++){var p=sample.Match["players"]![i]!;p["agent_codename"]=agents[i];p["agent_name"]=agents[i];}
+   sample=new(teams,kills??[]);for(var i=0;i<agents.Length;i++){var p=sample.Match["players"]![i]!;p["agent_codename"]=agents[i];p["agent_name"]=agents[i];}
    JsonObject Layer(string name,object data,object counts){var bytes=JsonSerializer.SerializeToUtf8Bytes(data);File.WriteAllBytes(Path.Combine(sample.Root,name),bytes);return Node(new{file=name,sha256=Sha(bytes),counts});}
    var pack=sample.Read(m=>
    {
@@ -34,7 +36,7 @@ static class WorldEffectsVerification
  public static IReadOnlyList<string> Run()
  {
   var lines=new List<string>();void Require(bool ok,string name){if(!ok)throw new InvalidDataException(name);lines.Add(name);}
-  WithoutIsoFiles(Require);EveryUltimate(Require);
+  WithoutIsoFiles(Require);EveryUltimate(Require);IsoFromPrepared(Require);
   return lines;
  }
  // Reyna's orb has nothing to do with Iso's private files, which no downloaded copy holds.
@@ -67,4 +69,62 @@ static class WorldEffectsVerification
    require(NativeVfxScene.IsoUltsForEffects(together,AbilityData.LoadBundled(),MatchData.LoadBundled()) is [{Caster:1,Victim:0}],"When both players are Iso, the one who held the ultimate last cast it");
   }
  }
+ // An effect set as the preparation writes it, for one agent, with a box, two pictures and made-up materials.
+ const string Box="/Game/T/Box",IsoOrb="/Game/Characters/Sequoia/S0/Ability_E/GameObject_Sequoia_E_Orb";
+ static byte[] Picture(int side,Func<int,int,byte> grey)
+ {
+  var px=new byte[side*side*4];for(var i=0;i<px.Length;i+=4){px[i]=px[i+1]=px[i+2]=grey(i/4%side,i/4/side);px[i+3]=255;}
+  var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(BitmapSource.Create(side,side,96,96,PixelFormats.Bgra32,null,px,side*4)));using var file=new MemoryStream();png.Save(file);return file.ToArray();
+ }
+ // One particle that is there all the time.
+ static JsonObject Emitter(string name,string material,string? mesh=null,bool over=false)
+ {
+  var e=JsonNode.Parse("""{"required":{"type":"ParticleModuleRequired","properties":{"bUseLocalSpace":true,"EmitterDuration":4.0,"EmitterLoops":0}},"spawn":{"type":"ParticleModuleSpawn","properties":{"Rate":{"Table":{"Values":[0],"Op":1,"EntryCount":1,"EntryStride":1}},"BurstList":[{"Count":1,"CountLow":-1,"Time":0.0}]}},"typedata":null,"modules":[{"type":"ParticleModuleLifetime","properties":{"Lifetime":{"Table":{"Values":[4],"Op":1,"EntryCount":1,"EntryStride":1}}}}]}""")!.AsObject();
+  e["emitter"]=name;e["required"]!["properties"]!["Material"]=Node(new{ObjectPath=material+".0"});if(mesh is not null)e["typedata"]=Node(new{type="ParticleModuleTypeDataMesh",properties=new{Mesh=new{ObjectPath=mesh+".0"},bOverrideMaterial=over}});return e;
+ }
+ static JsonObject Paint(string blend,string vector,double r,double g,double b,string? parameter=null,string? file=null)=>Node(new{blend="EBlendMode::BLEND_"+blend,shading="EMaterialShadingModel::MSM_Unlit",vectors=new Dictionary<string,object>{[vector]=new{R=r,G=g,B=b,A=1}},textures=parameter is null?new Dictionary<string,object>():new(){[parameter]=new{path="/Game/T/"+file,file}}});
+ static void Prepare(string root)
+ {
+  var agent=Path.Combine(root,"Sequoia");Directory.CreateDirectory(agent);File.WriteAllBytes(Path.Combine(agent,"box.glb"),ScreenPropsVerification.TestGlb());
+  File.WriteAllBytes(Path.Combine(agent,"mask.png"),Picture(2,(x,y)=>(byte)(x==0?0:255)));File.WriteAllBytes(Path.Combine(agent,"dot.png"),Picture(8,(x,y)=>(byte)(x is>2 and<5&&y is>2 and<5?255:0)));
+  static JsonObject Fx(string name)=>Node(new{name,type="ParticleSystemComponent",particle="/Game/T/PS_"+name});static JsonObject System_(params JsonObject[] emitters)=>new(){["emitters"]=new JsonArray([..emitters])};
+  var bytes=JsonSerializer.SerializeToUtf8Bytes(new{schema="mvm-native-vfx-1",
+   materials=new Dictionary<string,object>{["/Game/T/Plain"]=Paint("Opaque","Color",.2,.4,.6),["/Game/T/Ring"]=Paint("Additive","Color",1,1,1),["/Game/T/Frame"]=Paint("Translucent","InnerFrameColor",3,2,1,"OpacityBig","mask.png"),["/Game/T/Dot"]=Paint("Translucent","Color",1,1,1,"Texture","dot.png"),["/Game/T/Card"]=Paint("Translucent","Color",1,1,1,"__referenced__Shape","dot.png")},
+   meshes=new Dictionary<string,object>{[Box]=new{glb=true,file="box.glb",slots=new string?[]{"/Game/T/Plain",null}}},
+   particles=new Dictionary<string,object>{["/Game/T/PS_Wall"]=System_(Emitter("Wall Background","/Game/T/Ring",Box),Emitter("Something else","/Game/T/Plain",Box,true)),["/Game/T/PS_Shield"]=System_(Emitter("FrameAll","/Game/T/Frame",Box,true),Emitter("Sparks","/Game/T/Dot")),["/Game/T/PS_Orb"]=System_(Emitter("Core","/Game/T/Dot"),Emitter("Glow","/Game/T/Card"))},
+   actors=new Dictionary<string,object>
+   {
+    [ArenaClass]=new{components=new object[]{new{name="Ground",type="StaticMeshComponent",mesh=Box,location=new{X=0,Y=0,Z=10},scale=new{X=2,Y=2,Z=0}},new{name="Hidden",type="StaticMeshComponent",mesh=Box,hidden=true},new{name="Ring",type="StaticMeshComponent",mesh=Box,materials=new[]{"/Game/T/Ring"}}}},
+    [NativeVfxScene.IsoWallVfx]=new{components=new[]{Fx("Wall")}},[IsoOrb]=new{components=new[]{Fx("Orb")}},[NativeVfxScene.IsoShieldEffect]=new{components=Array.Empty<object>(),hud=new[]{new{component="Shield",particle="/Game/T/PS_Shield",perspective="3P",key="EmitterTemplate3P",emitter_offset=new{X=0,Y=0,Z=101.5}}}}
+   }});
+  File.WriteAllBytes(Path.Combine(agent,"native-vfx.json"),bytes);
+  File.WriteAllText(Path.Combine(root,EffectSets.Manifest),JsonSerializer.Serialize(new{schema=EffectSets.Schema,replay_builds=new[]{Build},agents=new[]{new{code="Sequoia",manifest="Sequoia/native-vfx.json",sha256=Sha(bytes),bytes=bytes.Length,classes_in_game=4,classes_exported=4}},left_out=Array.Empty<object>(),files=Array.Empty<object>()}));
+ }
+ // Iso's arena, its walls, his shield and his orb without the app's private files: drawn from the prepared effects, or named as missing.
+ static void IsoFromPrepared(Action<bool,string> require)
+ {
+  JsonObject[] things=[..Arenas(),Thing(30,IsoShield,"iso_shield",0,0,0,1000,9000,100),Thing(31,IsoOrb,"iso_orb",300,400,100,1000,9000),Thing(32,IsoOrb+"_Other","iso_orb",300,400,100,1000,9000)];JsonObject[] stays=[Stay(0,10,3014,9000),Stay(1,10,3030,9000)];
+  ReplayFrame Inside(long time)=>At(time,-50000,100,-49900);ReplayFrame Outside(long time)=>At(time,0,0,500);var folder=Path.Combine(Path.GetTempPath(),"mvm-world-effects-"+Guid.NewGuid().ToString("N"));
+  using(var bare=new Opened("AB",["Sequoia","Wushu"],things,stays))
+   require(AbilityPresentation.LoadBundled() is var none&&none.ArenaShown(Inside(4500)) is null&&none.Sample(Inside(4500)).Count==0,"Without prepared effects no arena is drawn and the map keeps its own light");
+  Directory.CreateDirectory(folder);
+  try
+  {
+   Prepare(folder);using var match=new Opened("AB",["Sequoia","Wushu"],things,stays,prepared:folder,kills:[(1,0)]);var world=AbilityPresentation.LoadBundled();var vfx=NativeVfx.LoadBundled();
+   var ground=NativeVfxScene.IsoArenaParts(vfx,ArenaClass);require(ground is [{Blend:false,OpaqueAlpha:true} floor]&&floor.Vertices[..3].Zip(new[]{-170f,-100f,10f},(a,b)=>Math.Abs(a-b)).All(d=>d<.01)&&floor.Vertices[5]>.99&&IsoNativeMaterials.TryGet(floor.Material,out var light)&&light is {Textured:false}&&(light.Emission-new System.Numerics.Vector3(.2f,.4f,.6f)).Length()<1e-4,"The arena is its visible meshes where the class puts them, in their own colour");
+   var frame=NativeVfxScene.IsoShieldParts(vfx);var alpha=new byte[16];if(frame is [{Material:EmissiveMaterial{Brush:ImageBrush{ImageSource:BitmapSource mask}}},..])mask.CopyPixels(alpha,8,0);
+   require(frame is [{Blend:true,OpaqueAlpha:false},_]&&alpha[3]==0&&alpha[7]==255&&Math.Abs(frame[0].Vertices[2]-101.5)<.01,"The shield is its frame mesh, clear between the lines");
+   require(world.ArenaShown(Inside(4500)) is {ActorGuid:10}&&world.ArenaShown(Outside(4500)) is null,"The arena's light is used only inside it");
+   require(world.Sample(Inside(4500)).Select(i=>i.Pose).SequenceEqual(["iso_arena_prepared_meshes","iso_cover_prepared_mesh","iso_shield_prepared_frame"])&&world.Sample(Inside(3500)).All(i=>i.Pose!="iso_cover_prepared_mesh"),"Arena, walls and shield are drawn from the prepared effects at their times");
+   var wearer=MatchData.LoadBundled().Sample(0,4500).NativeRootCm;require(world.Sample(Outside(4500)) is [{Pose:"iso_shield_prepared_frame"} worn]&&Math.Abs(worn.Root.X-wearer.X)<.01&&Math.Abs(worn.Root.Z-(wearer.Z-RecordedSecondActor.CapsuleHalfHeightCm))<.01,"The shield is around the player who wears it");
+   require(world.Sample(Outside(4500)with{PovCharacterGuid=100}).Count==0&&world.Sample(Outside(5500)).Count==0&&world.Sample(Outside(999)).Count==0,"It is not in the wearer's own view, not on a dead player and not there before its recorded start");
+   NativeVfxScene.Part[] Of(ReplayFrame at,string source)=>[..NativeVfxScene.World(at).Where(p=>p.Source.StartsWith(source,StringComparison.Ordinal))];
+   var orb=Of(Outside(4500),IsoOrb);require(orb.Length==1&&Math.Abs(orb[0].Vertices.Where((_,i)=>i%12==0).Average()-300)<1&&Math.Abs(orb[0].Vertices.Where((_,i)=>i%12==1).Average()+400)<1&&Of(Outside(9000),IsoOrb).Length==0,"The orb is drawn at its recorded place; a sprite without its own picture is left out");
+   require(Of(Outside(4500),NativeVfxScene.IsoShieldEffect).Length==1&&Of(Outside(4500)with{PovCharacterGuid=100},NativeVfxScene.IsoShieldEffect).Length==0,"The shield's sparks follow its frame");
+   require(EffectCoverage.Current() is {Actors:7,Drawn:6,Left:[{Kind:"iso_orb",Count:1,Reason:EffectCoverage.NotInData}]},"What of Iso cannot be drawn is counted");
+  }
+  finally{Directory.Delete(folder,true);}
+  require(MatchGaps.ForIso(["iso_arena","iso_shield","iso_orb"],["iso_orb"]).ToArray() is [{Kind:MatchGaps.Iso,Mark:GapMark.BestGuess,Text:"Iso's arena, shield"},{Mark:GapMark.Missing,Text:"Iso's orb"}]&&!MatchGaps.ForIso([],[]).Any(),"The match's list says what of Iso is shown and what is missing");
+ }
+ const string IsoShield="/Game/Characters/Sequoia/S0/Ability_E/GameObject_Sequoia_E_Shield";
 }
