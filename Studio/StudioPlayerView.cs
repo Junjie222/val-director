@@ -6,7 +6,7 @@ namespace ValorantMvm;
 // and renders all use.
 sealed partial class StudioWindow
 {
- readonly PlayerViewCamera outsideCamera=new();readonly Segmented playerViewChoice=new("PlayerCameraView");readonly StackPanel playerViewHost=new(){Name="PlayerViewHost",Margin=new(0,6,8,0)},playerViewRows=new();
+ readonly PlayerViewCamera outsideCamera=new();readonly Segmented playerViewChoice=new("PlayerCameraView");readonly StackPanel playerViewHost=new(){Name="PlayerViewHost",Margin=new(12,6,6,0)},playerViewRows=new();
  readonly ValueField viewDistance=new("PlayerViewDistance",.6,15,.05,2," m"),viewHeight=new("PlayerViewHeight",-1,6,.05,2," m"),viewSide=new("PlayerViewSide",-3,3,.05,2," m"),viewAngle=new("PlayerViewAngle",-180,180,1,0,"°");
  CinePlayerView PlayerViewSettings=>project.PlayerView??new();
  PlayerView PlayerCameraView=>PlayerViewSettings.View;
@@ -55,7 +55,7 @@ sealed partial class StudioWindow
    playerViewChoice.Selected=(int)view;playerViewHost.Visibility=tab==1?Visibility.Visible:Visibility.Collapsed;playerViewRows.Visibility=outside?Visibility.Visible:Visibility.Collapsed;
    if(outside){var o=PlayerViewSettings.Offsets(view);viewDistance.SetValue(o.DistanceCm/100);viewHeight.SetValue(o.HeightCm/100);viewSide.SetValue(o.SideCm/100);viewAngle.SetValue(o.AngleDeg);}
    var eyes=tab==1&&!outside;movementPresetHost.Visibility=eyes?Visibility.Visible:Visibility.Collapsed;
-   foreach(var section in Props.Logical(cameraPageRoot).OfType<Expander>())if(section.Name=="SmoothViewSection")section.Visibility=eyes?Visibility.Visible:Visibility.Collapsed;else if(section.Name is "PovMotionSection" or "PovWeaponSection" or "PovViewmodelSection")section.Visibility=tab==1&&outside?Visibility.Collapsed:Visibility.Visible;
+   foreach(var section in Props.Logical(cameraPageRoot).OfType<Expander>())if(section.Name=="SmoothViewSection")section.Visibility=eyes?Visibility.Visible:Visibility.Collapsed;else if(section.Name is "PovMotionSection" or "PovWeaponSection" or "PovViewmodelSection")section.Visibility=eyes||tab==0&&SelectedActor is not null?Visibility.Visible:Visibility.Collapsed;
   }
   finally{updating=before;}
  }

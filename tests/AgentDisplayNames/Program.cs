@@ -38,7 +38,7 @@ var expected = new Dictionary<string, string>(StringComparer.Ordinal)
     ["AggroBot"] = "Gekko", ["Hunter"] = "Sova", ["Iris"] = "Miks", ["Sequoia"] = "Iso",
     ["Thorne"] = "Sage", ["Vampire"] = "Reyna", ["Wushu"] = "Jett", ["Smonk"] = "Clove",
     ["Wraith"] = "Omen", ["Clay"] = "Raze", ["Grenadier"] = "KAY/O", ["Guide"] = "Skye",
-    ["Cable"] = "Deadlock", ["Deadeye"] = "Chamber", ["Paprika"] = "Hush", ["BountyHunter"] = "Fade"
+    ["Cable"] = "Deadlock", ["Deadeye"] = "Chamber", ["Paprika"] = "Hush", ["BountyHunter"] = "Fade", ["Pine"] = "Veto"
 };
 foreach (var (code, name) in expected)
 {

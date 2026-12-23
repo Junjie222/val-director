@@ -31,6 +31,7 @@ sealed class SceneKeyRows(Func<CompositionSettings> get,Action<CompositionSettin
  public SceneKeyBinding? Binding=>binding;
  public void Bind(SceneKeyBinding b)=>binding=b;
  internal IEnumerable<KeyToggle> Toggles=>rows.Select(r=>r.Toggle);
+ internal IEnumerable<(string Id,KeyToggle Toggle)> TogglesForChecks=>rows.Select(r=>(r.Channel.Id,r.Toggle));
  internal KeyToggle ToggleForChecks(string id)=>rows.First(r=>r.Channel.Id==id).Toggle;
  public CompositionSettings Shown()=>binding is { } b?b.Editor.Animation.Sample(get(),b.Time):get();
  public KeyToggle Add(string id,FrameworkElement field,Action<KeyMark> tint)

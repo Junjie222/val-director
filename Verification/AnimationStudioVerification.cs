@@ -24,8 +24,8 @@ static class AnimationStudioVerification
    Check(match.Players.Single(p=>p.AgentCodename=="Iris").AgentName=="Miks","Iris assets use Miks as the displayed player name.");
    Check(!w.Timeline.CoverageVisible&&!w.Timeline.AllKillsVisible&&!w.Timeline.PlayersExpanded,"Default timeline hides detailed coverage/all-player tracks and global kill clutter.");
    var starting=w.FreePose;await DollyVerification.CaptureAsync(w,Path.Combine(root,"studio-default.png"));
-   Check(w.Properties.Ids.SequenceEqual(new[]{"camera","scene","look","overlays"}),"Properties offers Camera, Scene, Look and Overlays pages.");
-   foreach(var id in w.Properties.Ids){w.Properties.Select(id);Check(w.Properties.Selected==id,"The "+id+" properties page opens from its icon.");}w.Properties.Select("camera");
+   Check(w.Properties.Ids.SequenceEqual(new[]{"camera","look","scene","objects","skins","overlays","sound"}),"Properties offers Camera, Look, World, Objects, Skins, Overlays and Sound pages.");
+   foreach(var id in w.Properties.Ids){w.Properties.Select(id);Check(w.Properties.Selected==id,"The "+id+" properties page opens from its tab.");}w.Properties.Select("camera");
    var agents=new List<object>();w.SelectTab(1);
    foreach(var p in match.Players.DistinctBy(p=>p.AgentCodename))
    {

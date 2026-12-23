@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 namespace ValorantMvm;
 
 // Draft fields commit together as one undoable campath edit. Playback refreshes never overwrite a draft.
@@ -8,23 +9,25 @@ sealed class BoneCameraPanel : StackPanel
 {
  internal sealed record Target(int Index,string Label,string? ActorId=null);
  readonly ComboBox actors=new(){Name="BoneCameraActor",DisplayMemberPath="Label",IsTextSearchEnabled=true},bones=new(){Name="BoneCameraBone",IsTextSearchEnabled=true,MaxDropDownHeight=300};
- readonly CheckBox rotation=new(){Name="BoneCameraFollowRotation",Content="Follow bone rotation",IsChecked=true,Margin=new(8,4,0,4)};
- readonly TextBox[] offsets=new TextBox[6];readonly TextBlock status=new(){Name="BoneCameraStatus",TextWrapping=TextWrapping.Wrap,Margin=new(8,4,8,6),FontSize=11};
+ readonly CheckBox rotation=new(){Name="BoneCameraFollowRotation",Content="Turn with the body part",IsChecked=true};
+ readonly TextBox[] offsets=new TextBox[6];readonly TextBlock status=new(){Name="BoneCameraStatus",TextWrapping=TextWrapping.Wrap,Margin=new(0,4,Props.KeyColumn,2),FontSize=11,Foreground=Props.Muted};
  IReadOnlyList<Target> targets;readonly Func<Target,IReadOnlyList<string>> names;readonly Action<BoneCameraAttachment?> apply;
  string[] available=[];BoneCameraAttachment? shown;bool synced,syncing,savedTargetMissing;string? owner;
  internal void SetOwner(string shotId){if(owner==shotId)return;owner=shotId;synced=false;}
  public BoneCameraPanel(IReadOnlyList<Target> targets,Func<Target,IReadOnlyList<string>> names,Action<BoneCameraAttachment?> apply)
  {
   Name="BoneCameraPanel";this.targets=targets;this.names=names;this.apply=apply;actors.ItemsSource=targets;
-  Props.Row(this,"Character",actors,"Character whose evaluated body rig supplies the attachment");Props.Row(this,"Bone / body part",bones,"Actual bones in this character's rig; type to search the list");
+  Props.Row(this,"Character",actors,"Character whose evaluated body rig supplies the attachment");Props.Row(this,"Body part",bones,"Actual bones in this character's rig; type to search the list");
   actors.SelectionChanged+=(s,e)=>{if(!syncing)LoadBones(null);};
-  string[] labels=["X (cm)","Y (cm)","Z (cm)","Yaw (deg)","Pitch (deg)","Roll (deg)"];
-  for(var i=0;i<6;i++){var box=new TextBox{Name="BoneCameraOffset"+i,Text="0",MinWidth=60,ToolTip="Finite local offset; Apply commits all six fields"};offsets[i]=box;Props.Row(this,labels[i],box);}
-  Children.Add(rotation);
-  var buttons=new StackPanel{Orientation=Orientation.Horizontal,Margin=new(8,4,8,2)};
-  var attach=new Button{Name="ApplyBoneCamera",Content="Apply / follow",Padding=new(8,3,8,3)};attach.Click+=(s,e)=>Commit();buttons.Children.Add(attach);
-  var detach=new Button{Name="DetachBoneCamera",Content="Detach",Padding=new(8,3,8,3),Margin=new(6,0,0,0)};detach.Click+=(s,e)=>apply(null);buttons.Children.Add(detach);Children.Add(buttons);Children.Add(status);
-  Children.Add(new TextBlock{Text="Offsets use the selected bone's local axes. Move the lens outside the body with a position offset. With rotation off, camera keys supply the orientation. Follow campath previews the attachment; flying takes over.",TextWrapping=TextWrapping.Wrap,FontSize=10.5,Margin=new(8,2,8,6)});
+  string[] labels=["X (cm)","Y (cm)","Z (cm)","Yaw (degrees)","Pitch (degrees)","Roll (degrees)"];
+  for(var r=0;r<2;r++)
+  {
+   for(var i=r*3;i<r*3+3;i++)offsets[i]=new TextBox{Name="BoneCameraOffset"+i,Text="0",ToolTip=labels[i]+". Attach uses all six fields."};
+   Props.Triple(this,r==0?"Offset":"Rotation",offsets[(r*3)..(r*3+3)],r==0?"X, Y and Z in centimetres along the body part's own axes. Move the lens outside the body with it.":"Yaw, pitch and roll in degrees. With Turn with the body part off, the camera keys turn the camera.");
+  }
+  Children.Add(Props.AsSwitch(rotation));
+  var attach=Props.Command("Attach","ApplyBoneCamera",Commit,"Put the camera on this body part");if(Application.Current?.TryFindResource("Primary") is Style primary)attach.Style=primary;Props.Buttons(this,attach,Props.Command("Detach","DetachBoneCamera",()=>apply(null),"Give the camera its own path back"));
+  Children.Add(status);void ShowStatus()=>status.Visibility=status.Text.Length>0?Visibility.Visible:Visibility.Collapsed;System.ComponentModel.DependencyPropertyDescriptor.FromProperty(TextBlock.TextProperty,typeof(TextBlock)).AddValueChanged(status,(s,e)=>ShowStatus());ShowStatus();
  }
  Target? FindTarget(BoneCameraAttachment a)=>a.ActorId is not null?targets.FirstOrDefault(t=>t.ActorId==a.ActorId):targets.FirstOrDefault(t=>t.ActorId is null&&t.Index==a.PlayerIndex);
  internal void SetTargets(IReadOnlyList<Target> next)
@@ -52,7 +55,7 @@ sealed class BoneCameraPanel : StackPanel
  {
   available=[];bones.ItemsSource=null;
   if(actors.SelectedItem is not Target target)return;
-  try{available=names(target).ToArray();bones.ItemsSource=available;if(wanted is not null&&available.Contains(wanted,StringComparer.Ordinal))bones.SelectedItem=wanted;else bones.SelectedItem=available.FirstOrDefault(n=>n.Equals("Head",StringComparison.OrdinalIgnoreCase))??available.FirstOrDefault();status.Text=available.Length==0?"No rig bones are available for this character.":wanted is not null&&!available.Contains(wanted,StringComparer.Ordinal)?$"Saved bone '{wanted}' is unavailable. Select a replacement and Apply.":"Choose offsets, then Apply / follow.";}
+  try{available=names(target).ToArray();bones.ItemsSource=available;if(wanted is not null&&available.Contains(wanted,StringComparer.Ordinal))bones.SelectedItem=wanted;else bones.SelectedItem=available.FirstOrDefault(n=>n.Equals("Head",StringComparison.OrdinalIgnoreCase))??available.FirstOrDefault();status.Text=available.Length==0?"No rig bones are available for this character.":wanted is not null&&!available.Contains(wanted,StringComparer.Ordinal)?$"Saved bone '{wanted}' is unavailable. Choose another and press Attach.":"";}
   catch(Exception error){status.Text="Bone list unavailable: "+error.Message;}
  }
  internal void Sync(BoneCameraAttachment? attachment,bool following,bool resolved,bool locked)

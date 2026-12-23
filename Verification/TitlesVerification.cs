@@ -47,6 +47,16 @@ static class TitlesVerification
   Require(CineTitles.CleanCaption("  a\tb\r\n ")=="ab"&&CineTitles.CleanCaption(new string('x',500)).Length==CineTitles.MaxCaption,"Captions are one line of bounded length");
   foreach(var bad in new CineTitles[]{new(){KillFeedSize=9},new(){CaptionPlace=7},new(){FadeIn=-1},new(){Caption="a\nb"},new(){CaptionSize=double.NaN}}){var refused=false;try{bad.Validate();}catch(InvalidDataException){refused=true;}Require(refused,"Out-of-range titles are refused");}
 
+  var folder=Path.Combine(Path.GetTempPath(),"vd-fade-check-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
+  try
+  {
+   var tone=Path.Combine(folder,"tone.wav");using(var file=File.Create(tone))using(var w=new BinaryWriter(file)){const int Frames=96_000;w.Write("RIFF"u8);w.Write(36+Frames*4);w.Write("WAVEfmt "u8);w.Write(16);w.Write((short)1);w.Write((short)2);w.Write(48_000);w.Write(48_000*4);w.Write((short)4);w.Write((short)16);w.Write("data"u8);w.Write(Frames*4);for(var i=0;i<Frames*2;i++)w.Write((short)16_000);}
+   var faded=Path.Combine(folder,"faded.wav");MovieSound.Render(tone,1,.5,faded,96_000);using var heard=ReplayAudioWave.Open(faded);double At(long f)=>heard.Sample(f).Left;var full=16_000/32768d;
+   Require(At(0)==0&&Math.Abs(At(24_000)-full/2)<.01&&Math.Abs(At(60_000)-full)<.001&&Math.Abs(At(95_999))<.001,"The sound fades in and out with the picture");
+  }
+  finally{Directory.Delete(folder,true);}
+  var old=System.Text.Json.Nodes.JsonNode.Parse(CineProjectStore.Serialize(CineProject.CreateNew("Old",new string('a',64),@"C:\demo.vrf")))!;old["Music"]=new System.Text.Json.Nodes.JsonObject{["FilePath"]=@"C:\song.mp3",["Volume"]=.8};var opened=System.Text.Json.JsonSerializer.Deserialize<CineProject>(old.ToJsonString(),CineProjectStore.Options)!;
+  Require(opened.Name=="Old"&&!System.Text.Encoding.UTF8.GetString(CineProjectStore.Serialize(opened)).Contains("song.mp3",StringComparison.Ordinal),"A project saved with a song still opens, without the song");
   var project=CineProject.CreateNew("Titles",new string('a',64),@"C:\demo.vrf");Require(!System.Text.Encoding.UTF8.GetString(CineProjectStore.Serialize(project)).Contains("\"Titles\":{",StringComparison.Ordinal),"A project without titles stores nothing about them");project.Titles=new(){KillFeed=true,Caption="Ace",FadeOut=1.5};Require(project.Copy().Titles==project.Titles,"Titles survive saving and opening");
 
   CineTitles held=CineTitles.None;var notes=new List<string>();var panel=new TitlesPanel(()=>held,(v,note,_)=>{held=v;notes.Add(note);},_=>{});TimelineVerification.Lay(panel,300);var feed=Props.Logical(panel).OfType<System.Windows.Controls.CheckBox>().First(c=>c.Name=="KillFeedToggle");feed.IsChecked=true;panel.Sync();panel.TypeForChecks("  Match point ");panel.Sync();

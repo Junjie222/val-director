@@ -42,7 +42,7 @@ static class PlayerVisibilityVerification
    await Settle(w);await DollyVerification.CaptureAsync(w,Path.Combine(root,"studio-details.png"));
    var sections=Descendants(w).OfType<Expander>().Select(e=>e.Header?.ToString()).ToArray();
    Require(!sections.Intersect(new[]{"Replay","Player","Render"}).Any(),"Details must omit Replay, Player and Render.");
-   Require(w.Properties.Ids.SequenceEqual(new[]{"camera","scene","look","overlays"})&&sections.Contains("Transform")&&sections.Contains("Lens"),"Properties shows the camera transform and lens on its Camera page, with Scene, Look and Overlays pages beside it.");
+   Require(w.Properties.Ids.SequenceEqual(new[]{"camera","look","scene","objects","skins","overlays","sound"})&&sections.Contains("Transform")&&sections.Contains("Lens"),"Properties shows the camera transform and lens on its Camera page, with Scene, Look and Overlays pages beside it.");
    Require(Descendants(w).OfType<FrameworkElement>().Any(e=>e.Name=="Outliner")&&Descendants(w).OfType<FrameworkElement>().Any(e=>e.Name=="CampathList"),"The Outliner lists campaths and keys on the left.");
    var match=MatchData.LoadBundled();var source=w.Gpu.PlayerSource;var startingPose=w.FreePose;
    Require(w.Gpu.PlayersEnabled&&source is {AgentCount:>=8,WeaponCount:>=15},"The recorded agents and every weapon class are loaded.");
@@ -51,7 +51,8 @@ static class PlayerVisibilityVerification
     var expected=match.Players.Where(p=>match.Sample(p.Index,t) is {Alive:true}).Select(p=>p.CharacterGuid).Order().ToArray();
     var actual=source!.Sample(t);Require(actual.Where(p=>!p.IsDead).Select(p=>p.Guid).Order().SequenceEqual(expected),$"Living bodies at {t} ms match alive recorded players, including sample gaps.");
     Require(actual.All(p=>p.BodyParts>0&&p.Parts.All(part=>part.Vertices.Length>0&&part.Indices.Length>0&&part.Vertices.All(float.IsFinite))),$"Every body at {t} ms has finite renderable geometry.");
-    Require(actual.All(p=>p.GunParts>0==GeneralPovWeapon.Supports(match.EquipmentAt(p.Player,p.IsDead?t-p.DeathAgeMs-1:t))),$"Every body at {t} ms has its supported recorded weapon, using pre-death equipment for corpses.");
+    bool Holds(RecordedPlayers.Instance p)=>GeneralPovWeapon.Supports(match.EquipmentAt(p.Player,p.IsDead?t-p.DeathAgeMs-1:t))&&!source.GunRecordedDropped(p.Player,t);
+    Require(actual.All(p=>p.GunParts>0==Holds(p)),$"Every body at {t} ms has its supported recorded weapon, using pre-death equipment for corpses unless the gun was recorded falling. Differs: {string.Join(", ",actual.Where(p=>p.GunParts>0!=Holds(p)).Select(p=>$"{p.Player} dead={p.IsDead} parts={p.GunParts} drawn={p.Equipment} recorded={match.EquipmentAt(p.Player,p.IsDead?t-p.DeathAgeMs-1:t)}"))}");
     Require(actual.Where(p=>p.IsDead).All(p=>p.DeathAgeMs is >=0 and <RecordedPlayers.DeathLifetimeMs&&p.Equipment==(GeneralPovWeapon.EquipmentCode(match.EquipmentAt(p.Player,t-p.DeathAgeMs-1))??"")&&match.Kills.Any(k=>k.Victim==p.Player&&k.TimeMs==t-p.DeathAgeMs&&match.RoundAt(k.TimeMs)?.Number==match.RoundAt(t)?.Number)),$"Corpse instances at {t} ms are tied to a recorded death in this round and retain its equipment.");
    }
    foreach(var kill in match.Kills.Where(k=>match.Sample(k.Victim,k.TimeMs-1) is {Alive:true}).Take(10))

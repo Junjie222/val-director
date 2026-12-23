@@ -3,14 +3,14 @@ using System.Windows.Controls;
 using System.Windows.Media.Media3D;
 namespace ValorantMvm;
 
-// Screen props in Properties > Scene > Scene objects: the Add buttons and the selected screen's rows (model or screen part, media,
+// Screen props in Properties > Objects: the Add buttons and the selected screen's rows (model or screen part, media,
 // timing, power and brightness, CRT look, raster light, sound). Media and models are copied next to the project when chosen.
 sealed partial class SceneObjectsPanel
 {
  internal bool PickingScreenPart {get;private set;}
  void AddScreenButtons(Panel body)
  {
-  Props.Buttons(body,Props.Command("CRT TV","ObjectAddCrt",()=>AddScreen(ScreenSettings.Crt),"Add a tube TV standing on the floor in front of the camera, facing you. Choose what it plays under Media."),
+  Props.Buttons(body,"Screen",Props.Command("CRT TV","ObjectAddCrt",()=>AddScreen(ScreenSettings.Crt),"Add a tube TV standing on the floor in front of the camera, facing you. Choose what it plays under Media."),
    Props.Command("Flat","ObjectAddFlatScreen",()=>AddScreen(ScreenSettings.Flat),"Add a 16:9 flat screen on a stand, facing the camera."),
    Props.Command("Panel","ObjectAddScreenPanel",()=>AddScreen(ScreenSettings.Panel),"Add a floating 16:9 panel facing the camera."));
   Props.Buttons(body,Props.Command("Screen from your model…","ObjectAddCustomScreen",ChooseCustomScreen,"Import your own .glb (copied next to the project) and choose which part of it is the screen."));

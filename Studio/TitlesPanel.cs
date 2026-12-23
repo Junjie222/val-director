@@ -13,7 +13,7 @@ sealed class TitlesPanel:StackPanel
  internal TitlesPanel(Func<CineTitles> get,Action<CineTitles,string,object?> change,Action<object> cancel)
  {
   this.get=get;this.change=change;Name="TitlesPanel";
-  var kills=Props.Section(this,"Kill feed",true,"KillFeedSection",()=>!get().KillFeed?"Off":get().SelectedPlayerOnly?"Selected player":"Everyone",()=>Set(t=>t with{KillFeed=false,SelectedPlayerOnly=false,KillFeedSize=1},"Kill feed reset."),()=>get() is var t&&(t.KillFeed||t.SelectedPlayerOnly||t.KillFeedSize!=1));
+  var kills=Props.Section(this,"Kill feed",false,"KillFeedSection",()=>!get().KillFeed?"Off":get().SelectedPlayerOnly?"Selected player":"Everyone",()=>Set(t=>t with{KillFeed=false,SelectedPlayerOnly=false,KillFeedSize=1},"Kill feed reset."),()=>get() is var t&&(t.KillFeed||t.SelectedPlayerOnly||t.KillFeedSize!=1));
   feed=Props.Toggle(kills,"Show in the picture","KillFeedToggle",on=>Set(t=>t with{KillFeed=on},on?"Kill feed on.":"Kill feed off."),"The recorded kills in the top right corner, in the viewport and in every render");
   whose.Add("Everyone","Every kill");whose.Add("Selected","Only the selected player's kills");whose.SelectionChanged+=i=>Set(t=>t with{SelectedPlayerOnly=i==1},i==1?"Kill feed: only the selected player's kills.":"Kill feed: every kill.");Props.Row(kills,"Kills",whose);Slider(kills,"Size",feedSize,(t,v)=>t with{KillFeedSize=v/100},"Kill feed size changed.");
   var words=Props.Section(this,"Caption",false,"CaptionSection",()=>get().Caption is {Length:>0} c?c:"None",()=>Set(t=>t with{Caption="",CaptionPlace=0,CaptionSize=1},"Caption removed."),()=>get() is var t&&(t.Caption.Length>0||t.CaptionPlace!=0||t.CaptionSize!=1));

@@ -18,11 +18,11 @@ sealed class PhotographicStillDialog : Window
   var body=new StackPanel{Margin=new(20)};Content=body;
   body.Children.Add(new TextBlock{Text="Photographic materials",FontSize=21,Foreground=(Brush)Application.Current.FindResource("Text"),Margin=new(0,0,0,8)});
   body.Children.Add(Props.Note("A reworked still using skin scattering, fabric shading and scanned map surfaces. Character designs, poses and map geometry stay recognizable."));
-  var size=new SizePicker("Photographic",RenderSettings.ExportWidth,RenderSettings.ExportHeight);Props.Row(body,"Resolution",size);
-  var samples=new ComboBox{Name="PhotographicSamples",IsEditable=true,ItemsSource=new[]{"32","64","128","256","512","1024"},Text="128"};Props.Row(body,"Samples",samples);
+  var size=new SizePicker("Photographic",RenderSettings.ExportWidth,RenderSettings.ExportHeight);Props.DialogRow(body,"Resolution",size);
+  var samples=new ComboBox{Name="PhotographicSamples",IsEditable=true,ItemsSource=new[]{"32","64","128","256","512","1024"},Text="128"};Props.DialogRow(body,"Samples",samples);
   body.Children.Add(Props.Note("Start with 64–128 samples to judge the new materials. This still uses Blender/Cycles; its timing differs from the original renderer."));
   var fill=new CheckBox{Name="PhotographicSoftFill",Content="Soft camera fill",IsChecked=false,Margin=new(6,8,0,8),ToolTip="Optional extra light beside the camera. Leave off to keep the scene's authored lighting."};body.Children.Add(fill);
-  var folder=new TextBox{Name="PhotographicFolder",Text=RenderSettings.OutputFolder};Props.Row(body,"Folder",folder);
+  var folder=new TextBox{Name="PhotographicFolder",Text=RenderSettings.OutputFolder};Props.DialogRow(body,"Folder",folder);
   body.Children.Add(Props.Note("Still PNG output. Your MVM scene effects, depth of field and Look are applied after the photographic materials."));
   var message=Props.Note("");body.Children.Add(message);
   var actions=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new(0,14,0,0)};body.Children.Add(actions);

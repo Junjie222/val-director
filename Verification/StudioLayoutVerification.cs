@@ -12,8 +12,8 @@ static class StudioLayoutVerification
  {
   if(Directory.Exists(root)||File.Exists(root))throw new IOException("Studio layout verification output must be new.");Directory.CreateDirectory(root);
   var checks=new List<string>();void Require(bool ok,string label){if(!ok)throw new InvalidOperationException("Failed: "+label);checks.Add(label);}
-  // Properties: one page at a time behind an icon strip; pages keep their controls and state while hidden.
-  var host=new PropertiesHost();var camera=new TextBox{Text="unsaved camera edit"};var scene=new StackPanel();var look=new StackPanel();host.Add("camera","","Camera",camera);host.Add("scene","","Scene",scene);host.Add("look","","Look",look);
+  // Properties: one page at a time behind named tabs; pages keep their controls and state while hidden.
+  var host=new PropertiesHost();var camera=new TextBox{Text="unsaved camera edit"};var scene=new StackPanel();var look=new StackPanel();host.Add("camera","Camera",camera,"");host.Add("scene","World",scene,"");host.Add("look","Look",look,"");
   var changes=new List<string>();host.SelectionChanged+=changes.Add;
   Require(host.Selected=="camera"&&host.Ids.SequenceEqual(new[]{"camera","scene","look"}),"Properties opens on its first page and lists every page in order");
   host.Select("scene");host.Select("scene");Require(host.Selected=="scene"&&changes.SequenceEqual(new[]{"scene"}),"Selecting a page shows it once; reselecting it is a no-op");
@@ -21,7 +21,7 @@ static class StudioLayoutVerification
   host.Select("missing");Require(host.Selected=="camera","Unknown page ids are ignored");
   host.Measure(new Size(340,600));host.Arrange(new Rect(0,0,340,600));host.UpdateLayout();
   var tabs=FindAll<System.Windows.Controls.Primitives.ToggleButton>(host).Where(t=>t.Name.StartsWith("PropertiesTab",StringComparison.Ordinal)).ToArray();
-  Require(tabs.Length==3&&tabs.All(t=>!t.Focusable)&&tabs.Count(t=>t.IsChecked==true)==1,"Page icons never take keyboard focus (Space stays with playback) and exactly one is lit");
+  Require(tabs.Length==3&&tabs.All(t=>!t.Focusable)&&tabs.Count(t=>t.IsChecked==true)==1,"Page tabs never take keyboard focus (Space stays with playback) and exactly one is lit");
   // Value fields: drag and type, never snapping typed values, refusing out-of-range text.
   var field=new ValueField("Check",0,10,.5,1,"m");var raised=new List<double>();field.ValueChanged+=raised.Add;field.SetValue(3);
   Require(raised.Count==0&&field.Value==3,"Model updates do not echo as user edits");

@@ -46,8 +46,8 @@ internal static class MovementKeyCatalog
   channels.Add(Smooth("smooth.tightness","Smooth · Aim tightness",0,1,s=>s.Tightness,(s,v)=>s with{Tightness=v}));
   channels.Add(Smooth("smooth.stabilization","Smooth · Stabilization",0,1,s=>s.Stabilization,(s,v)=>s with{Stabilization=v}));
   channels.Add(Smooth("smooth.strafeTilt","Smooth · Strafe tilt",-SmoothView.MaxTiltDeg,SmoothView.MaxTiltDeg,s=>s.StrafeTiltDeg,(s,v)=>s with{StrafeTiltDeg=v}));
-  channels.Add(Smooth("smooth.enabled","Smooth ? On",0,1,s=>s.Enabled?1:0,(s,v)=>s with{Enabled=v>=.5},SceneKeyKind.Switch));
-  channels.Add(Smooth("smooth.trueAim","Smooth ? Crosshair on true aim",0,1,s=>s.TrueAimCrosshair?1:0,(s,v)=>s with{TrueAimCrosshair=v>=.5},SceneKeyKind.Switch));
+  channels.Add(Smooth("smooth.enabled","Smooth · On",0,1,s=>s.Enabled?1:0,(s,v)=>s with{Enabled=v>=.5},SceneKeyKind.Switch));
+  channels.Add(Smooth("smooth.trueAim","Smooth · Crosshair on true aim",0,1,s=>s.TrueAimCrosshair?1:0,(s,v)=>s with{TrueAimCrosshair=v>=.5},SceneKeyKind.Switch));
   return channels.ToArray();
  }
  internal static bool GateOpen(CompositionSettings s,SceneKeyChannel c)=>!IsMovement(c.Id)||c.Id is "smooth.enabled" or "pov.Enabled"||(c.Id.StartsWith("pov.",StringComparison.Ordinal)?s.MovementKeys?.Feel.Enabled==true:s.MovementKeys?.Smooth.Enabled==true);

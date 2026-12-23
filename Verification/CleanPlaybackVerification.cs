@@ -127,11 +127,11 @@ static class CleanPlaybackVerification
    doc=Doc();var dirty=w.Dirty;depth=ed.UndoDepth;steps=w.UndoStepsForChecks;
    toggle.IsChecked=false;Require(!w.AutoHideOverlays&&w.CleanPlaybackMenuItem!.IsChecked==false&&!StudioPreferences.AutoHideOverlaysInCinematic&&File.Exists(StudioPreferences.FilePath),"Unticking it turns auto-hide off, ticks the menu off and saves the per-user setting");
    Require(Doc().AsSpan().SequenceEqual(doc)&&w.Dirty==dirty&&ed.UndoDepth==depth&&w.UndoStepsForChecks==steps,"The setting is not project content: project bytes, unsaved flag and history unchanged");
-   w.PlayCinematic();await Task.Delay(400);var kept=Overlays(w,campaths,tags);stats["PlayingSettingOff"]=kept;
+   w.SetSpeedForChecks(.25);w.PlayCinematic();await Task.Delay(400);var kept=Overlays(w,campaths,tags);stats["PlayingSettingOff"]=kept;
    Require(w.IsPlaying&&!w.CleanPlaybackActive&&w.CampathsDrawn&&w.TagsShown>0&&w.GizmoShown&&w.ModeChipShown,"With the setting off every overlay stays while the cinematic plays (the previous behaviour): "+kept);
    await Shot("4-cinematic-setting-off.png","Screenshot: the cinematic playing with auto-hide off",false);
    // ---- (g) changing the setting mid-cinematic applies at once
-   toggle.IsChecked=true;Require(w.CleanPlaybackActive&&!w.CampathsDrawn&&w.TagsShown==0&&!w.GizmoShown&&!w.ModeChipShown&&StudioPreferences.AutoHideOverlaysInCinematic,"Ticking it mid-cinematic hides the overlays at once");
+   Require(w.IsPlaying,"The cinematic is still playing when the setting changes");toggle.IsChecked=true;Require(w.CleanPlaybackActive&&!w.CampathsDrawn&&w.TagsShown==0&&!w.GizmoShown&&!w.ModeChipShown&&StudioPreferences.AutoHideOverlaysInCinematic,"Ticking it mid-cinematic hides the overlays at once");w.SetSpeedForChecks(1);
    w.CleanPlaybackMenuItem!.IsChecked=false;w.CleanPlaybackMenuItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));Require(!w.AutoHideOverlays&&toggle.IsChecked==false&&w.CampathsDrawn&&w.TagsShown>0,"The View menu item turns it off and the overlays come back at once");
    w.CleanPlaybackMenuItem.IsChecked=true;w.CleanPlaybackMenuItem.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));Require(w.AutoHideOverlays&&toggle.IsChecked==true&&w.CleanPlaybackActive,"and back on");
    w.StopAndRestore();w.SetFreePoseForChecks(view);w.SeekTo(462000);

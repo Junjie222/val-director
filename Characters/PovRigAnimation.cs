@@ -39,6 +39,7 @@ internal sealed class PovRigAnimation
  {
   internal bool FromSourceMelee {get;init;}
   internal Clip? SourceReference {get;set;}
+  internal bool[]? ScaleFaults {get;set;}
  }
  readonly string root;readonly MatchData match;readonly long[][] continuityCuts;readonly PovMotion motion;readonly PovRecoil recoil;readonly Dictionary<string,Rig> agents=new(StringComparer.Ordinal),guns=new(StringComparer.Ordinal),abilityRigs=new(StringComparer.Ordinal);
  readonly List<Clip> clips=new();readonly float[] data;readonly Dictionary<string,bool[]> defaultScaleFaults=new(StringComparer.Ordinal);readonly Dictionary<string,(Model3DGroup Model,PoseInfo Info)> cache=new();readonly Queue<string> order=new();
@@ -52,6 +53,20 @@ internal sealed class PovRigAnimation
  readonly Dictionary<string,Dictionary<string,PovInspectionMotion.Target>> inspectionRoutes=new(StringComparer.Ordinal);readonly Dictionary<string,JsonElement> cosmeticLayers=new(StringComparer.Ordinal);
  readonly HashSet<string> nativeStandaloneGunClips=new(StringComparer.Ordinal);
  readonly Dictionary<string,JsonElement> sightEntries=new(StringComparer.Ordinal);readonly Dictionary<string,Rig> sightRigs=new(StringComparer.Ordinal);
+ // The zoom sight of every gun and skin (source-pov/sights): a separate attachment on the gun's Reflex bone that the game shows while aiming.
+ sealed record SightLayer(Rig Rig,string Bone,Matrix4x4 Offset);
+ sealed record SightModel(Rig Rig,Clip Open,Clip Idle,string Socket,double Threshold,SightLayer[] Layers);
+ readonly Dictionary<string,JsonElement> zoomSights=new(StringComparer.Ordinal);readonly Dictionary<string,string> zoomSightByVariant=new(StringComparer.Ordinal),zoomSightByWeapon=new(StringComparer.Ordinal);readonly Dictionary<string,SightModel?> zoomSightModels=new(StringComparer.Ordinal);readonly string zoomSightRoot;
+ internal static bool ZoomSightsEnabled=>Environment.GetEnvironmentVariable("MVM_POV_SIGHTS_OFF")!="1";
+ // A skin outside the library (a custom pack, a newer patch) keeps the gun's own default sight.
+ SightModel? ZoomSight(string code,string? cosmetic)
+ {
+  if(!ZoomSightsEnabled||!zoomSightByWeapon.TryGetValue(code,out var id))return null;if(cosmetic is not null&&zoomSightByVariant.TryGetValue(cosmetic,out var own))id=own;
+  if(zoomSightModels.TryGetValue(id,out var cached))return cached;var e=zoomSights[id];double[] D(JsonElement x,string name)=>x.GetProperty(name).EnumerateArray().Select(v=>v.GetDouble()).ToArray();
+  Clip Named(string key)=>clips.First(c=>c.Target=="sight"&&c.Name==e.GetProperty(key).GetString());
+  var layers=e.GetProperty("layers").EnumerateArray().Select((l,i)=>new SightLayer(ReadRig(id+" lens "+i,l,zoomSightRoot,true),l.GetProperty("bone").GetString()!,UeTransform(D(l,"local_q"),D(l,"local_t"),D(l,"local_s"))*UeTransform(D(l,"offset_q"),D(l,"offset_t"),[1,1,1]))).ToArray();
+  return zoomSightModels[id]=new(ReadRig(id,e,zoomSightRoot,true),Named("open_clip"),Named("open_idle_clip"),e.GetProperty("socket").GetString()!,e.GetProperty("visibility_threshold").GetDouble(),layers);
+ }
  readonly Dictionary<string,WeakReference<BitmapImage>> imageCache=new(StringComparer.Ordinal);
  readonly Dictionary<(string File,string Channel),WeakReference<BitmapSource>> emissionMasks=new();
  internal sealed record MuzzleFrame(Point3D Position,Vector3D Forward,Vector3D Right,Vector3D Up);
@@ -151,7 +166,10 @@ internal sealed class PovRigAnimation
   var customManifest=customDocument?.RootElement;var customBytes=customManifest is { } customRoot?CinematicSkinCatalog.ReadPinned(CinematicSkinCatalog.CustomDirectory,customRoot.GetProperty("animation_binary"),128<<20):Array.Empty<byte>();
   if(customManifest is { } schema&&schema.GetProperty("schema").GetString()!="mvm-pov-clips-1"||customBytes.Length>0&&(customBytes.Length<16||customBytes.Length%4!=0||!customBytes.AsSpan(0,8).SequenceEqual("MVMPOV01"u8)))throw new InvalidDataException("Custom skin animation library is invalid.");
   var addedBytes=added is null?Array.Empty<byte>():File.ReadAllBytes(Pin(added.RootElement.GetProperty("animation_binary"),localRoot));if(added is not null&&(addedBytes.Length<16||addedBytes.Length%4!=0||!addedBytes.AsSpan(0,8).SequenceEqual("MVMPOV01"u8)))throw new InvalidDataException("Local first-person clip binary is invalid.");
-  var customStart=raw.Length+(ability?.Animation.Length??0);var addedStart=customStart+customBytes.Length;data=new float[(addedStart+addedBytes.Length)/4];Buffer.BlockCopy(raw,0,data,0,raw.Length);if(ability is not null)Buffer.BlockCopy(ability.Animation,0,data,raw.Length,ability.Animation.Length);if(customBytes.Length>0)Buffer.BlockCopy(customBytes,0,data,customStart,customBytes.Length);if(addedBytes.Length>0)Buffer.BlockCopy(addedBytes,0,data,addedStart,addedBytes.Length);
+  var customStart=raw.Length+(ability?.Animation.Length??0);var addedStart=customStart+customBytes.Length;zoomSightRoot=Path.Combine(directory,"sights");if(hasLocal&&!File.Exists(Path.Combine(zoomSightRoot,"sight-manifest.json")))zoomSightRoot=Path.Combine(localRoot,"sights");var sightPath=Path.Combine(zoomSightRoot,"sight-manifest.json");using JsonDocument? sightDocument=File.Exists(sightPath)&&new FileInfo(sightPath).Length<=16<<20?JsonDocument.Parse(File.ReadAllBytes(sightPath)):null;
+  if(sightDocument is not null&&sightDocument.RootElement.GetProperty("schema").GetString()!="mvm-pov-sights-1")throw new InvalidDataException("Weapon sight library schema is unsupported.");
+  var sightBytes=sightDocument is null?Array.Empty<byte>():File.ReadAllBytes(Pin(sightDocument.RootElement.GetProperty("animation_binary"),zoomSightRoot));if(sightDocument is not null&&(sightBytes.Length<16||sightBytes.Length%4!=0||!sightBytes.AsSpan(0,8).SequenceEqual("MVMPOV01"u8)))throw new InvalidDataException("Weapon sight clip binary is invalid.");
+  var sightStart=addedStart+addedBytes.Length;data=new float[(sightStart+sightBytes.Length)/4];if(sightBytes.Length>0)Buffer.BlockCopy(sightBytes,0,data,sightStart,sightBytes.Length);Buffer.BlockCopy(raw,0,data,0,raw.Length);if(ability is not null)Buffer.BlockCopy(ability.Animation,0,data,raw.Length,ability.Animation.Length);if(customBytes.Length>0)Buffer.BlockCopy(customBytes,0,data,customStart,customBytes.Length);if(addedBytes.Length>0)Buffer.BlockCopy(addedBytes,0,data,addedStart,addedBytes.Length);
   void AddClip(JsonElement c,int start,int end)
   {
     var boneNames=c.GetProperty("bones").EnumerateArray().Select(x=>x.GetString()!).ToArray();var clip=new Clip(c.GetProperty("name").GetString()!,c.GetProperty("target").GetString()!,c.GetProperty("weapon").GetString()!,c.GetProperty("state").GetString()!,start+c.GetProperty("byte_offset").GetInt32()/4,c.GetProperty("frames").GetInt32(),c.GetProperty("length").GetDouble(),c.GetProperty("rate").GetDouble(),boneNames,c.GetProperty("keyed").GetString()!,c.GetProperty("reliable").GetString()!,c.TryGetProperty("additive",out var ad)&&ad.GetBoolean(),c.TryGetProperty("reference",out var re)&&re.ValueKind==JsonValueKind.String?re.GetString():null,c.TryGetProperty("reference_frame",out var rf)?rf.GetInt32():0,c.TryGetProperty("slot",out var sl)?sl.GetString():null,c.TryGetProperty("additive_type",out var at)?at.GetString():null);
@@ -167,8 +185,14 @@ internal sealed class PovRigAnimation
    foreach(var c in added.RootElement.GetProperty("clips").EnumerateArray())
    {
     var state=c.GetProperty("state").GetString()!;var target=c.GetProperty("target").GetString()!;var slot=c.TryGetProperty("slot",out var named)?named.GetString():null;
-    if(state=="reference"?!names.Contains((target,c.GetProperty("name").GetString()!)):!held.Contains((c.GetProperty("weapon").GetString()!,target,state,slot)))AddClip(c,addedStart/4,data.Length);
+    if(state=="reference"?!names.Contains((target,c.GetProperty("name").GetString()!)):!held.Contains((c.GetProperty("weapon").GetString()!,target,state,slot)))AddClip(c,addedStart/4,sightStart/4);
    }
+  }
+  if(sightDocument is not null)
+  {
+   var sightLibrary=sightDocument.RootElement;foreach(var c in sightLibrary.GetProperty("clips").EnumerateArray())AddClip(c,sightStart/4,data.Length);
+   foreach(var s in sightLibrary.GetProperty("sights").EnumerateArray())zoomSights.Add(s.GetProperty("id").GetString()!,s.Clone());
+   foreach(var (map,name) in new[]{(zoomSightByVariant,"by_variant"),(zoomSightByWeapon,"by_weapon")})foreach(var p in sightLibrary.GetProperty(name).EnumerateObject()){var id=p.Value.GetString()!;if(!zoomSights.ContainsKey(id))throw new InvalidDataException("Weapon sight is missing from its library: "+id);map.Add(p.Name,id);}
   }
   foreach(var library in customManifest is { } customLibrary?new[]{m,customLibrary}:new[]{m})
   {
@@ -494,6 +518,9 @@ internal sealed class PovRigAnimation
       }
      }
      bank.RemoveAll(c=>c.Additive&&c.SourceReference is null);
+     // The same doubled default scale as in the app's own clips, see IdentifyDefaultScaleFaults.
+     foreach(var clip in bank.Where(c=>c.Additive))clip.ScaleFaults=DoubledScale(clip,clip.SourceReference!);
+     foreach(var clip in bank.Where(c=>c.Name.EndsWith("_Frame0",StringComparison.Ordinal)))clip.ScaleFaults??=bank.FirstOrDefault(c=>c.Target==clip.Target&&c.Name==clip.Name[..^7])?.ScaleFaults;
      var byName=bank.ToLookup(c=>(c.Target,c.Name));
      var lengths=new Dictionary<string,double>(StringComparer.Ordinal);
      foreach(var action in stClone.EnumerateObject())
@@ -706,17 +733,22 @@ internal sealed class PovRigAnimation
   // Recognise only the exact constant 2x-reference signature; authored varying scale is untouched.
   foreach(var c in clips.Where(x=>x.Additive))
   {
-   if(defaultScaleFaults.ContainsKey(c.Name))continue;var r=clips.FirstOrDefault(x=>x.Target==c.Target&&x.Name==c.Reference);if(r is null)continue;var faults=new bool[c.Bones.Length];
-   for(var b=0;b<c.Bones.Length;b++)
-   {
-    var ri=Array.IndexOf(r.Bones,c.Bones[b]);if(ri<0)continue;var at=r.Offset+(Math.Clamp(c.ReferenceFrame,0,r.Frames-1)*r.Bones.Length+ri)*10;var exact=true;
-    for(var f=0;f<c.Frames&&exact;f++){var k=c.Offset+(f*c.Bones.Length+b)*10;for(var axis=7;axis<10;axis++)if(Math.Abs(data[at+axis])<1e-6||Math.Abs(data[k+axis]-2*data[at+axis])>2e-5){exact=false;break;}}faults[b]=exact;
-   }
-   if(faults.Any(x=>x))defaultScaleFaults.Add(c.Name,faults);
+   if(defaultScaleFaults.ContainsKey(c.Name))continue;var r=clips.FirstOrDefault(x=>x.Target==c.Target&&x.Name==c.Reference);if(r is null)continue;
+   if(DoubledScale(c,r) is { } faults)defaultScaleFaults.Add(c.Name,faults);
   }
   foreach(var c in clips.Where(x=>x.Name.EndsWith("_Frame0",StringComparison.Ordinal)))if(defaultScaleFaults.TryGetValue(c.Name[..^7],out var faults))defaultScaleFaults.TryAdd(c.Name,faults);
  }
- Trs Value(Clip c,int bone,int frame){var buf=c.Buffer??data;var i=c.Offset+(frame*c.Bones.Length+bone)*10;var q=new NQuaternion(buf[i],buf[i+2],buf[i+1],-buf[i+3]);var t=new NVector3(buf[i+4],buf[i+6],buf[i+5])*.01f;var s=new NVector3(buf[i+7],buf[i+9],buf[i+8]);if(defaultScaleFaults.TryGetValue(c.Name,out var faults)&&faults[bone])s*=.5f;return new(q.LengthSquared()>1e-12f?NQuaternion.Normalize(q):NQuaternion.Identity,t,s);}
+ bool[]? DoubledScale(Clip c,Clip r)
+ {
+  float[] from=c.Buffer??data,rest=r.Buffer??data;var faults=new bool[c.Bones.Length];
+  for(var b=0;b<c.Bones.Length;b++)
+  {
+   var ri=Array.IndexOf(r.Bones,c.Bones[b]);if(ri<0)continue;var at=r.Offset+(Math.Clamp(c.ReferenceFrame,0,r.Frames-1)*r.Bones.Length+ri)*10;var exact=true;
+   for(var f=0;f<c.Frames&&exact;f++){var k=c.Offset+(f*c.Bones.Length+b)*10;for(var axis=7;axis<10;axis++)if(Math.Abs(rest[at+axis])<1e-6||Math.Abs(from[k+axis]-2*rest[at+axis])>2e-5){exact=false;break;}}faults[b]=exact;
+  }
+  return faults.Any(x=>x)?faults:null;
+ }
+ Trs Value(Clip c,int bone,int frame){var buf=c.Buffer??data;var i=c.Offset+(frame*c.Bones.Length+bone)*10;var q=new NQuaternion(buf[i],buf[i+2],buf[i+1],-buf[i+3]);var t=new NVector3(buf[i+4],buf[i+6],buf[i+5])*.01f;var s=new NVector3(buf[i+7],buf[i+9],buf[i+8]);if((c.FromSourceMelee?c.ScaleFaults:defaultScaleFaults.GetValueOrDefault(c.Name)) is { } faults&&faults[bone])s*=.5f;return new(q.LengthSquared()>1e-12f?NQuaternion.Normalize(q):NQuaternion.Identity,t,s);}
   static double Smooth(double value){value=Math.Clamp(value,0,1);return value*value*(3-2*value);}
   static Trs Mix(Trs a,Trs b,double weight){var w=(float)Math.Clamp(weight,0,1);return new(NQuaternion.Normalize(NQuaternion.Slerp(a.Q,b.Q,w)),NVector3.Lerp(a.T,b.T,w),NVector3.Lerp(a.S,b.S,w));}
   Trs Value(Clip c,int bone,double frame){var first=Math.Clamp((int)Math.Floor(frame),0,c.Frames-1);var next=Math.Min(c.Frames-1,first+1);return Mix(Value(c,bone,first),Value(c,bone,next),frame-first);}
@@ -1077,10 +1109,19 @@ internal sealed class PovRigAnimation
     var childRoot=child.RootBone is not null&&Array.IndexOf(child.Rig.Names,child.RootBone)>=0?Bone(child.Rig,reference,child.RootBone):child.Rig.Joints.Length>0?reference[child.Rig.Joints[0]]:Matrix4x4.Identity;
     if(code=="Melee"&&child.ToArms){handheldParts.AddRange(Enumerable.Range(model.Children.Count,child.Rig.Parts.Length));handheldVertices+=child.Rig.Parts.Sum(p=>p.P.Length);}Skin(model,child.Rig,childPose,Inverse(childRoot)*child.SocketTransform*parentPose[socket]*parentAttach);attachmentParts+=child.Rig.Parts.Length;
    }
-   if(recordedReflex&&cosmetic is not null&&sightEntries.TryGetValue(cosmetic,out var sightEntry)&&ads>sightEntry.GetProperty("visibility_threshold").GetDouble())
+   var zoomSight=ability is null&&ads>.25?ZoomSight(code,cosmetic):null;
+   if(zoomSight is null&&recordedReflex&&cosmetic is not null&&sightEntries.TryGetValue(cosmetic,out var sightEntry)&&ads>sightEntry.GetProperty("visibility_threshold").GetDouble())
    {
     if(!sightRigs.TryGetValue(cosmetic,out var sight)){sight=ReadRig(cosmetic+" native Reflex",sightEntry,root,true);sightRigs.Add(cosmetic,sight);}var socket=Array.IndexOf(gun.Names,sightEntry.GetProperty("socket").GetString());var name=sightEntry.GetProperty("open_idle_clip").GetString();var sightClip=clips.FirstOrDefault(c=>c.Target=="sight"&&c.Name==name);
     if(socket>=0&&sightClip is not null){var sightLocal=Absolute(sight,sightClip,Frame(sightClip,0,false));var sightPose=World(sight,sightLocal);Skin(model,sight,sightPose,Inverse(Bone(sight,sightPose,sightEntry.GetProperty("root_bone").GetString()!))*gunPose[socket]*attach);sightAccessoryParts=sight.Parts.Length;attachmentParts+=sightAccessoryParts;}
+   }
+   if(zoomSight is{} zoom&&ads>zoom.Threshold&&Array.IndexOf(gun.Names,zoom.Socket) is>=0 and var mount)
+   {
+    // The sight folds open over the zoom; the lens frame lights up once it is open. A component sits on its socket by its own origin, not
+    // by its first bone: the sight's root bone is turned a quarter against the component and would lay it on its side.
+    var open=Math.Clamp((ads-zoom.Threshold)/.6,0,1);var clip=open<1?zoom.Open:zoom.Idle;var local=Absolute(zoom.Rig,clip,open<1?Frame(clip,open*clip.Length,false):0);var pose=World(zoom.Rig,local);var place=gunPose[mount]*attach;
+    Skin(model,zoom.Rig,pose,place);sightAccessoryParts=zoom.Rig.Parts.Length;attachmentParts+=sightAccessoryParts;
+    if(open>=1)foreach(var layer in zoom.Layers){Skin(model,layer.Rig,World(layer.Rig,layer.Rig.Bind),layer.Offset*Bone(zoom.Rig,pose,layer.Bone)*place);attachmentParts+=layer.Rig.Parts.Length;}
    }
    var muzzleIndex=Array.FindIndex(gun.Names,x=>x.Contains("Muzzle",StringComparison.OrdinalIgnoreCase));muzzle=muzzleIndex>=0?Native(NVector3.Transform(NVector3.Zero,gunPose[muzzleIndex]*attach)):new Point3D(model.Bounds.X+model.Bounds.SizeX,-8,-8);
    }
