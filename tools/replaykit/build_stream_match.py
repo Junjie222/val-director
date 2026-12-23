@@ -19,6 +19,7 @@ MEMORY_LIMIT = 350 << 20
 GAP_MS = 250
 TELEPORT_CM = 1000
 ULT_BURST_MS = 3000
+ENOUGH_DEATHS = 10
 
 def need(condition, message):
     if not condition: raise ValueError(message)
@@ -697,7 +698,8 @@ def main():
         sp=spawned.get(g) or {};c=sp.get('cls') or (sp.get('arch') or '').replace('Default__','');c=c.split('.')[0]
         return c,class_names.get(c) or c.rsplit('/',1)[-1] or ('#%s'%g),'parser equippable name' if c in class_names else 'recorded class short name' if c else 'numeric GUID only'
     vdeath=[e for e in env if e['group']=='characterDeath'];odd_deaths=[];relations=correlate_death_evidence(vdeath,kill_rpc,damage,idx,ps,odd_deaths);kills=[]
-    need(len(odd_deaths)*2<=len(vdeath),'unsupported replay layout: most deaths have no matching fatal hit')
+    # A changed replay format breaks nearly every death; a few falls or spike deaths in a short match do not mean that.
+    need(len(vdeath)<ENOUGH_DEATHS or len(odd_deaths)*2<=len(vdeath),'unsupported replay layout: most deaths have no matching fatal hit')
     # The victim is dead all the same; who did it and with what is not claimed.
     unmatched_deaths=[dict(time_ms=x['time_ms'],victim=idx[x['words'][-1]],victim_guid=x['words'][-1],envelope_index=x['envelope_index'],reason=x['reason']) for x in odd_deaths if len(x['words'])==2 and x['words'][-1] in idx]
     odd['deaths_without_a_matching_fatal_hit']+=len(odd_deaths)
