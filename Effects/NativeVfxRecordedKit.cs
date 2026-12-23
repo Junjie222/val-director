@@ -43,7 +43,7 @@ internal static partial class NativeVfxScene
   // Pearl's dedicated layer is established. On a new replay it owns X particles only when its recorded realm association exists;
   // without that association IsoUltWorld returns early, so ordinary source-clocked 3P components must remain eligible here.
   var effects=vfx.RecordedEffectsFor(pack);
-  var dedicatedIso=pack.BuiltIn||IsoUltForEffects(effects,AbilityData.LoadForPack(pack),match) is not null;
+  var dedicatedIso=pack.BuiltIn||IsoUltsForEffects(effects,AbilityData.LoadForPack(pack),match).Count>0;
   bool Reserved(string path)=>handled.Contains(path)||dedicatedIso&&path.StartsWith(IsoX,StringComparison.Ordinal);
   foreach(var fx in effects)
   {

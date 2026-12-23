@@ -324,6 +324,11 @@ class PrepareEffectsTests(unittest.TestCase):
         binding, = document['components'][0]['bindings']; self.assertEqual((binding['perspective'], binding['particle'], binding['attach_point'], binding['error_type']), ('FXs1P', toy + 'S0/VFX/MFlash_Toy', 'MuzzlePoint', 'E0'))
         picture, = self.common('muzzle/materials-manifest.json')['materials']; self.assertEqual((picture['native_texture_path'], picture['switches'], picture['alpha_basis'].startswith('best guess')), (toy + 'S0/VFX/T_Flash', {'Use Alpha Channel': True}, False))
 
+    def test_a_gun_is_written_under_the_apps_code(self):
+        def moved(value): return value.replace('/Rifles/Toy/', '/SniperRifles/Doublesniper/') if isinstance(value, str) else {moved(k): moved(v) for k, v in value.items()} if isinstance(value, dict) else type(value)(moved(v) for v in value) if isinstance(value, (list, tuple)) else value
+        self.game = moved(self.game); self.run_kit()
+        self.assertEqual(([v['weapon_code'] for v in self.common('muzzle/native-muzzle-profiles.json')['variants']], list(self.common('impacts/world-impacts.json')['guns'])), (['DoubleSniper'], ['DoubleSniper']))
+
     def test_hits_and_impacts_keep_the_games_tables(self):
         self.run_kit(); toy = '/Game/Equippables/Guns/Rifles/Toy/'; tables = self.common('hits/confirmed-character-selector.json')
         self.assertEqual({f['file']: f['sha256'] for f in self.common('hits/manifest.json')['files']}['confirmed-character-selector.json'], hashlib.sha256((self.root / 'pack/_Common/hits/confirmed-character-selector.json').read_bytes()).hexdigest())

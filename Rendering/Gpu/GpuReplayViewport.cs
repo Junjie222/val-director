@@ -81,7 +81,7 @@ sealed partial class GpuReplayViewport : Grid
  // Traced frames: the sun from the tracer's own sky hits and the exposure metered on the resolved frame.
  LookFrame TracedLook(ReplayFrame frame,CompositionSettings s,byte[] resolved,int width,int height,bool live,bool commitState=true)
  {
-  var sun=s.FlareActive?renderer.TracedSun(frame.Camera,frame.TimeMs,s):null;if(commitState)LastTracedSun=sun;double? ev=null;
+  var sun=s.FlareActive?renderer.TracedSun(frame.Camera,s):null;if(commitState)LastTracedSun=sun;double? ev=null;
   if(s.AutoExposure){var target=AutoExposureMath.TargetEv(AutoExposureMath.MeteredLog2(AutoExposureMath.MeterGrid(resolved,width,height)),s.AutoExposureCompensation);ev=live?(commitState?liveExposure.Next(target,0,s.AutoExposureSpeed,snap:true):target):ExportExposure(target,s,commitState);}
   return new LookFrame(frame.TimeMs,ev,sun);
  }

@@ -9,8 +9,8 @@ sealed record MatchGap(string Kind,string Text,GapMark Mark,string Note="");
 static class MatchGaps
 {
  internal const string Map="Map",Light="Light",Version="Game version",Movement="Players",Teams="Teams",Animation="Animation",Agents="Agents",Skins="Gun skins",Sights="Reload and zoom",Inspections="Inspections",
-  Abilities="Abilities",Blinds="Flash and nearsight",Deaths="Deaths",Dropped="Dropped guns",Orbs="Ultimate orbs",Walls="Breakable walls",Doors="Moving doors",Spike="Spike",GunSounds="Gun sounds",Sounds="Other sounds";
- static readonly string[] order=[Map,Light,Version,Agents,Skins,GunSounds,Sounds,Spike,Abilities,Blinds,Walls,Doors,Orbs,Dropped,Deaths,Sights,Inspections,Animation,Movement,Teams];
+  Abilities="Abilities",Blinds="Flash and nearsight",Deaths="Deaths",Dropped="Dropped guns",Orbs="Ultimate orbs",Iso="Iso's arena and shield",WallHits="Shots on walls",Walls="Breakable walls",Doors="Moving doors",Spike="Spike",GunSounds="Gun sounds",Sounds="Other sounds";
+ static readonly string[] order=[Map,Light,Version,Agents,Skins,GunSounds,Sounds,Spike,Abilities,Iso,Blinds,WallHits,Walls,Doors,Orbs,Dropped,Deaths,Sights,Inspections,Animation,Movement,Teams];
  static readonly object gate=new();static readonly List<MatchGap> rows=[];static long version=-1;
  internal static event Action? Changed;
  // Rows of another replay are gone as soon as this one is asked for.
@@ -205,6 +205,35 @@ static class MatchGaps
  }
  // Without the recorded lens the zoom is a best guess.
  internal static IEnumerable<MatchGap> WithAim(IEnumerable<MatchGap> all,string note)=>all.Select(r=>r is{Kind:Sights,Mark:GapMark.Exact}?r with{Mark=GapMark.BestGuess,Note=note}:r);
+ // What Iso leaves in the world, by the kinds of his objects recorded in this match and the ones among them that cannot be drawn.
+ internal static IEnumerable<MatchGap> ForIso(IReadOnlyCollection<string> recorded,IReadOnlyCollection<string> without)
+ {
+  string Names(bool absent)=>string.Join(", ",new[]{("iso_arena","arena"),("iso_cover","arena walls"),("iso_shield","shield"),("iso_orb","orb")}.Where(k=>recorded.Contains(k.Item1)&&without.Contains(k.Item1)==absent).Select(k=>k.Item2));
+  if(Names(false) is {Length:>0} shown)yield return new(Iso,"Iso's "+shown,GapMark.BestGuess,"Recorded places and times; the materials are simplified and stand still.");
+  if(Names(true) is {Length:>0} gone)yield return new(Iso,"Iso's "+gone,GapMark.Missing,"Not among the prepared effects.");
+ }
+ // What recorded shots do to the walls. prepared: the game's own hit effects are there; map: the real map is.
+ internal static IEnumerable<MatchGap> ForWallHits(bool prepared,bool map)
+ {
+  if(!prepared||!map){yield return new(WallHits,"hits and bullet holes on walls",GapMark.Missing,prepared?"The real map is needed for them.":"Not among the prepared effects.");yield break;}
+  yield return new(WallHits,"hits on walls",GapMark.BestGuess,"The game's own dust and sparks where a recorded shot meets the map. The kind of wall is guessed.");
+  yield return new(WallHits,"bullet holes",GapMark.Missing,"This app cannot draw them.");
+ }
+ // The rows about things abilities and shots leave in the world. The prepared effects are read for them, so they come a moment later.
+ static void AddWorldEffects(long opened)
+ {
+  var found=new List<MatchGap>();
+  try
+  {
+   if(AbilityData.Available&&AbilityData.LoadBundled().WorldObjects.Where(NativeVfxScene.IsoKind).Select(o=>o.Kind).ToHashSet() is {Count:>0} iso)
+    found.AddRange(ForIso(iso,EffectCoverage.Current() is { } report?report.Left.Select(m=>m.Kind).Where(iso.Contains).ToHashSet():AbilityPresentation.IsoAssets?new HashSet<string>():iso));
+  }
+  catch(Exception e)when(LayerRows.Unreadable(e)){}
+  try{if(ShotEvents.Available&&ShotEvents.LoadBundled().All.Count>0)found.AddRange(ForWallHits(WallImpacts.Current is not null,ReplayPacks.MapFor(ReplayPacks.Active) is {Placeholder:false}));}
+  catch(Exception e)when(LayerRows.Unreadable(e)){}
+  lock(gate){Own();if(version!=opened)return;rows.RemoveAll(r=>r.Kind is Iso or WallHits);rows.AddRange(found);}
+  Changed?.Invoke();
+ }
  // Rows for one kind the open match alone can tell, in place of what was said before.
  internal static void Set(string kind,IEnumerable<MatchGap> now){Clear(kind);foreach(var r in now)Add(r.Kind,r.Text,r.Mark,r.Note);}
  // Fills the rows of the open match. Rows other parts added for kinds not listed here stay.
@@ -215,6 +244,6 @@ static class MatchGaps
   if(!SpikeLibrary.Off&&(SpikeData.LoadBundled().Any||SpikeData.Problem is not null))found=[..found,ForSpike(SpikePresentation.Note())];
   found=WithHeld(found,match,pack);
   lock(gate){Own();if(version!=opened)return;foreach(var kind in found.Select(r=>r.Kind).Distinct())rows.RemoveAll(r=>r.Kind==kind);rows.AddRange(found);}
-  Changed?.Invoke();
+  Changed?.Invoke();_=Task.Run(()=>AddWorldEffects(opened));
  }
 }

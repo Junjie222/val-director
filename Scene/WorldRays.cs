@@ -5,16 +5,22 @@ namespace ValorantMvm;
 // Queries are bounded and every caller caches its answer per event, so no per-frame cost remains after the first look at an event.
 internal sealed class WorldRays
 {
- sealed class Leaf(Rect3D bounds,MeshGeometry3D mesh)
+ // Solid: a bullet stops at it (WallImpacts); Material: the map's own name of its material.
+ sealed class Leaf(Rect3D bounds,MeshGeometry3D mesh,string? material=null,bool solid=true)
  {
-  internal readonly Rect3D Bounds=bounds;readonly MeshGeometry3D source=mesh;Point3D[]? positions;int[]? indices;
+  internal readonly Rect3D Bounds=bounds;internal readonly string? Material=material;internal readonly bool Solid=solid;readonly MeshGeometry3D source=mesh;Point3D[]? positions;int[]? indices;
   internal Point3D[] Positions=>positions??=source.Positions.ToArray();internal int[] Indices=>indices??=source.TriangleIndices.ToArray();
  }
  readonly Leaf[] leaves;readonly object gate=new();
  internal string Identity {get;}
  static WorldRays? current;
  internal static WorldRays? Current=>Volatile.Read(ref current);
- internal static void Bind(GltfScene scene)=>Volatile.Write(ref current,new(scene.SourceSha256,scene.Model.Children.OfType<GeometryModel3D>().Select(m=>m.Geometry as MeshGeometry3D).OfType<MeshGeometry3D>()));
+ internal static void Bind(GltfScene scene)
+ {
+  bool Solid(GeometryModel3D m,string? name)=>!scene.FarVistaModels.Contains(m)&&(m.Material is not { } material||!scene.GpuBlendMaterials.Contains(material)&&!(scene.GpuSourceAlpha.TryGetValue(material,out var alpha)&&alpha.Translucent)&&WallImpacts.Stops(name,scene.GpuMaskCutoff.ContainsKey(material)||scene.GpuSourceAlpha.ContainsKey(material)));
+  Volatile.Write(ref current,Of(scene.SourceSha256,scene.Model.Children.OfType<GeometryModel3D>().Where(m=>m.Geometry is MeshGeometry3D).Select(m=>{var name=m.Material is { } material&&scene.GpuSourceMaterialNames.TryGetValue(material,out var known)?known:null;return((MeshGeometry3D)m.Geometry,name,Solid(m,name));})));
+ }
+ internal static WorldRays Of(string identity,IEnumerable<(MeshGeometry3D Mesh,string? Material,bool Solid)> walls)=>new(identity,walls.Where(w=>w.Mesh.Positions.Count>0&&w.Mesh.TriangleIndices.Count>=3).Select(w=>new Leaf(w.Mesh.Bounds,w.Mesh,w.Material,w.Solid)).ToArray());
  internal static void BindForChecks(WorldRays? rays)=>Volatile.Write(ref current,rays);
  internal WorldRays(string identity,IEnumerable<MeshGeometry3D> meshes){Identity=identity;leaves=meshes.Where(m=>m.Positions.Count>0&&m.TriangleIndices.Count>=3).Select(m=>new Leaf(m.Bounds,m)).ToArray();}
  WorldRays(string identity,Leaf[] subset){Identity=identity;leaves=subset;}
@@ -27,14 +33,18 @@ internal sealed class WorldRays
  }
  // First surface along a unit direction with its normal turned to face the ray, or null.
  internal (double Distance,Vector3D Normal)? Hit(Point3D origin,Vector3D direction,double range)
+ {if(Nearest(origin,direction,range,false) is { } found)return (found.Distance,found.Normal);return null;}
+ // The same for a bullet: what does not stop one is passed. With the name of the material.
+ internal (double Distance,Vector3D Normal,string? Material)? Wall(Point3D origin,Vector3D direction,double range)=>Nearest(origin,direction,range,true);
+ (double Distance,Vector3D Normal,string? Material)? Nearest(Point3D origin,Vector3D direction,double range,bool solid)
  {
-  var best=range;Vector3D normal=default;var hit=false;
+  var best=range;Vector3D normal=default;Leaf? hit=null;
   lock(gate)foreach(var leaf in leaves)
   {
-   if(!Box(leaf.Bounds,origin,direction,best))continue;var p=leaf.Positions;var i=leaf.Indices;
-   for(var k=0;k+2<i.Length;k+=3)if(Triangle(origin,direction,p[i[k]],p[i[k+1]],p[i[k+2]],best,out var t)){best=t;hit=true;normal=Vector3D.CrossProduct(p[i[k+1]]-p[i[k]],p[i[k+2]]-p[i[k]]);}
+   if(solid&&!leaf.Solid||!Box(leaf.Bounds,origin,direction,best))continue;var p=leaf.Positions;var i=leaf.Indices;
+   for(var k=0;k+2<i.Length;k+=3)if(Triangle(origin,direction,p[i[k]],p[i[k+1]],p[i[k+2]],best,out var t)){best=t;hit=leaf;normal=Vector3D.CrossProduct(p[i[k+1]]-p[i[k]],p[i[k+2]]-p[i[k]]);}
   }
-  if(!hit||normal.LengthSquared<1e-12)return null;normal.Normalize();if(Vector3D.DotProduct(normal,direction)>0)normal=-normal;return (best,normal);
+  if(hit is null||normal.LengthSquared<1e-12)return null;normal.Normalize();if(Vector3D.DotProduct(normal,direction)>0)normal=-normal;return (best,normal,hit.Material);
  }
  // Distance to the first surface along a unit direction, or null when nothing is hit within range.
  internal double? First(Point3D origin,Vector3D direction,double range)

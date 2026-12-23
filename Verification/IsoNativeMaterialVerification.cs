@@ -18,7 +18,7 @@ internal static class IsoNativeMaterialVerification
   var data=AbilityData.LoadBundled();var source=AbilityPresentation.LoadBundled();var match=MatchData.LoadBundled();var clip=ReplayClip.Load(ReplayClip.DataDirectory);
   var frame=clip.SeekPov(match,2,525378,103);Check(frame.TimeMs==525378&&frame.PovCharacterGuid==1204&&data.CameraInRealm(frame.Camera,frame.TimeMs),"Exact reported Iso POV is in its recorded arena at 525378 ms");
   var instances=source.Sample(frame);var covers=instances.Where(x=>x.Pose.StartsWith("iso_cover_",StringComparison.Ordinal)).ToArray();
-  Check(covers.Length==3&&covers.Select(x=>x.Guid).Order().SequenceEqual(new[]{1178,1182,1186}),"Exact reported frame retains the same three native wall actor identities");
+  Check(AbilityPresentation.IsoAssets&&covers.Length==3&&covers.Select(x=>x.Guid).Order().SequenceEqual(new[]{1178,1182,1186}),"Exact reported frame retains the same three native wall actor identities");
   foreach(var wall in covers)
   {
    var recorded=data.WorldObjects.Single(x=>x.ActorGuid==wall.Guid);Check(wall.Root==recorded.LocationCm&&wall.Yaw==recorded.YawDeg,"Wall "+wall.Guid+" preserves recorded placement and yaw");

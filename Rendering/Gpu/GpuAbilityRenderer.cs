@@ -11,6 +11,8 @@ sealed partial class GpuWorldRenderer
  internal int LastAbilityCoversDrawn {get;private set;}
  internal bool LastAbilityRealmDrawn {get;private set;}
  internal void InitializeAbilities(){if(AbilityPresentation.Available)abilityPresentation=AbilityPresentation.LoadBundled();}
+ // The light of Iso's arena replaces the map's only where the arena itself is drawn.
+ bool RealmLit(ReplayFrame frame)=>AbilitiesEnabled&&EffectSwitches.AbilitiesOn&&abilityPresentation!.ArenaShown(frame) is not null;
  IReadOnlyList<RecordedPlayers.Instance> AbilitiesAt(ReplayFrame frame)
  {
   if(!AbilitiesEnabled)return [];bool abilities=EffectSwitches.AbilitiesOn,states=EffectSwitches.AgentStatesOn;if(!abilities&&!states)return [];var all=abilityPresentation!.Sample(frame);if(abilities&&states)return all;

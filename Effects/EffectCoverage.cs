@@ -17,9 +17,9 @@ static class EffectCoverage
  {
   var actors=0;var drawn=0;var plain=new Dictionary<string,int>(StringComparer.OrdinalIgnoreCase);var left=new Dictionary<(string Class,string Reason),Missing>();var agents=vfx.ActorPaths.Select(EffectSets.CodeOf).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
   var listed=new Dictionary<string,string>(StringComparer.Ordinal);foreach(var l in sets.Left)listed.TryAdd(NativeVfx.Package(l.Class)??l.Class,l.Reason);
-  foreach(var o in data.PresentationWorldObjects.Where(Counts))
+  foreach(var o in data.PresentationWorldObjects.Where(o=>Counts(o)||NativeVfxScene.IsoKind(o)))
   {
-   actors++;if((NativeVfxScene.LeavesBodyOut(vfx,o,sets)?NativeVfxScene.NotAnimated:NativeVfxScene.WhyNotDrawn(vfx,data,o)) is not { } reason){drawn++;if(NativeVfxScene.ShownPlain(vfx,o)&&EffectSets.CodeOf(o.ClassPath) is { } smoker)plain[smoker]=plain.GetValueOrDefault(smoker)+1;continue;}
+   actors++;if((NativeVfxScene.LeavesBodyOut(vfx,o,sets)?NativeVfxScene.NotAnimated:NativeVfxScene.IsoKind(o)?NativeVfxScene.WhyIsoNotDrawn(vfx,o):NativeVfxScene.WhyNotDrawn(vfx,data,o)) is not { } reason){drawn++;if(NativeVfxScene.ShownPlain(vfx,o)&&EffectSets.CodeOf(o.ClassPath) is { } smoker)plain[smoker]=plain.GetValueOrDefault(smoker)+1;continue;}
    var path=NativeVfx.Package(o.ClassPath)??o.ClassPath;var agent=EffectSets.CodeOf(path)??"";string? detail=null;
    if(reason==NotInData){if(listed.TryGetValue(path,out var why)){reason=LeftOut;detail=why;}else if(agent.Length>0&&!agents.Contains(agent)){reason=AgentNotPrepared;detail=sets.Refused.GetValueOrDefault(agent);}}
    left[(path,reason)]=left.TryGetValue((path,reason),out var m)?m with{Count=m.Count+1}:new(path,agent,o.Kind,1,reason,detail);

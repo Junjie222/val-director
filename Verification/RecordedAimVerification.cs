@@ -39,12 +39,14 @@ public static class RecordedAimVerification
  static void Flashes(string folder,Action<bool,string> require)
  {
   const string Gun="Vandal",Skin="/Game/Test/FXC_Skin",Base="/Game/Test/FXC_Base",Smoke="/Game/Test/PS_Flash";var code=GeneralPovWeapon.EquipmentCode(Gun)!;
-  object Variant(string key,string fire)=>new{asset_tuple_key=key,weapon_code=code,source_forced_silencer=false,states=new[]{new{state="FiringState_GEN_VARIABLE",fire_fxc=fire,base_fire_fxc=Base,cosmetic_override=fire!=Base}}};
-  string Write(string name,string schema){var path=Path.Combine(folder,name);File.WriteAllBytes(path,JsonSerializer.SerializeToUtf8Bytes(new{schema,variants=new[]{Variant("a-skin",Skin),Variant("b-plain",Base)},
+  object State(string name,string fire)=>new{state=name,fire_fxc=fire,base_fire_fxc=Base,cosmetic_override=fire!=Base};object Variant(string key,string fire)=>new{asset_tuple_key=key,weapon_code=code,source_forced_silencer=false,states=new[]{State("FiringState_GEN_VARIABLE",fire)}};
+  object outlaw=new{asset_tuple_key="base:Doublesniper",weapon_code="Doublesniper",source_forced_silencer=false,states=new[]{State("FiringState_GEN_VARIABLE",Base),State("ZoomedFiringState_FXC_Selector_GEN_VARIABLE",Skin)}};
+  string Write(string name,string schema){var path=Path.Combine(folder,name);File.WriteAllBytes(path,JsonSerializer.SerializeToUtf8Bytes(new{schema,variants=new[]{Variant("a-skin",Skin),Variant("b-plain",Base),outlaw},
    components=new[]{new{fxc=Base,bindings=new[]{new{perspective="FXs3P",particle=Smoke,attach_point="Muzzle",error_type="",stability=(object?)null}}}},particles=new[]{new{path=Smoke,emitters=Array.Empty<object>()}}}));return path;}
-  ShotEvents.Shot Shot(int id,string weapon)=>new(1000*id,id,0,100,weapon,700+id,"primary",10,null,null,default,0,0,new(1,0,0),[new(1,0,0)],[]);ShotEvents.Shot[] shots=[Shot(1,Gun),Shot(2,"Melee"),Shot(3,"SomethingElse")];
+  ShotEvents.Shot Shot(int id,string weapon)=>new(1000*id,id,0,100,weapon,700+id,"primary",10,null,null,default,0,0,new(1,0,0),[new(1,0,0)],[]);ShotEvents.Shot[] shots=[Shot(1,Gun),Shot(2,"Melee"),Shot(3,"SomethingElse"),Shot(4,"DS_Gun"),Shot(5,"Outlaw")];
   var guns=NativeMuzzleProfiles.LoadGuns(Write("guns.json","mvm-native-muzzle-profiles-1"),shots,null,null);var flash=guns.ForShot(1,701,1000,NativeMuzzleProfiles.Perspective.ThirdPerson);
   require(guns.Covers(1)&&flash is{CosmeticOverride:false,Effects:[{ParticlePath:Smoke}]}&&flash.FireFxc==Base,"A shot of any match has the flash of its gun; an unknown skin has the gun's own");
+  require(guns.Covers(4)&&guns.Covers(5)&&guns.BaseClassFallback("DoubleSniper","primary",NativeMuzzleProfiles.Perspective.ThirdPerson,true)?.StateName=="ZoomedFiringState_FXC_Selector_GEN_VARIABLE"&&GeneralPovWeapon.SetCode("Doublesniper")=="DoubleSniper"&&GeneralPovWeapon.SetCode("Somethingnew")=="Somethingnew","The Outlaw has its flash whichever way a set spells its code");
   require(!guns.Covers(2)&&!guns.Covers(3)&&guns.ForShot(3,703,3000,NativeMuzzleProfiles.Perspective.ThirdPerson) is null,"A weapon that is not in the data keeps the plain flash");
   bool Refused(){try{NativeMuzzleProfiles.LoadGuns(Write("other.json","other"),shots,null,null);return false;}catch(InvalidDataException){return true;}}require(Refused(),"Flash data of another format is refused");
  }

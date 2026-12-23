@@ -59,6 +59,15 @@ internal sealed class AbilityData
  internal Equipment? EquippedAt(int player,long timeMs)=>EquipmentIntervals.LastOrDefault(x=>x.Player==player&&x.Active(timeMs));
  internal bool InRealm(int player,long timeMs)=>RealmIntervals.Any(x=>x.Player==player&&x.Active(timeMs));
  internal Realm? RealmAt(int player,long timeMs)=>RealmIntervals.FirstOrDefault(x=>x.Player==player&&x.Active(timeMs));
+ // The arenas stand for the whole match and every ultimate uses one of them again: the latest use of this arena that has begun by this time.
+ // Stays less than five seconds apart belong to one use.
+ internal (long StartMs,long EndMsInclusive)? RealmUseAt(int arenaGuid,long timeMs)
+ {
+  (long StartMs,long EndMsInclusive)? use=null;
+  foreach(var r in RealmIntervals.Where(x=>x.ArenaGuid==arenaGuid).OrderBy(x=>x.StartMs))
+  {if(use is { } u&&r.StartMs<=u.EndMsInclusive+5000)use=(u.StartMs,Math.Max(u.EndMsInclusive,r.EndMsInclusive));else if(r.StartMs>timeMs)break;else use=(r.StartMs,r.EndMsInclusive);}
+  return use;
+ }
  internal Point3D? RealmAnchorAt(int player,long timeMs)=>RealmAt(player,timeMs) is { } r?WorldObjects.First(x=>x.ActorGuid==r.ArenaGuid).LocationCm:null;
  // The arena source sky hemisphere has 42 m radius (source mesh 150 cm * native CDO scale 28).
  // This detects a camera inside a recorded arena's own space, including authored shot cameras.
