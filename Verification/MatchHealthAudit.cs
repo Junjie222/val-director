@@ -170,7 +170,7 @@ static class MatchHealthAudit
    if(bodies is null)return;if(bodies.AnimationAt(p,t) is not {IsDead:false} state){log.Skip("bind-pose","no body at this moment");return;}
    var pose=bodies.HealthPoseAt(p,t)!;var m=state.Motion;var realm=abilities?.InRealm(p,t)==true;var off=match.IsOutsidePlayArea(at.NativeRootCm);var pawn=match.PossessedPawnAt(p,t)is not null;
    PoseWatch.Sample Posed(long time,RecordedPlayers.HealthPose x,BodyMotion.State motion)=>new(time,p,agent,x.LimbTurnDeg,x.LimbAngles,motion.SpeedCmPerSecond,motion.AirKind.Length>0,x.LeastScale,x.MostScale,state.Weapon.Length>0?state.Weapon:"no gun");
-   var now=Posed(t,pose,m);poses.Add(now);if(t%1000==0&&m.SpeedCmPerSecond>HealthLimits.FrozenSpeed&&bodies.AnimationAt(p,t+PoseWatch.StrideMs) is {IsDead:false} soon&&bodies.HealthPoseAt(p,t+PoseWatch.StrideMs) is { } step)poses.Stride(now,Posed(t+PoseWatch.StrideMs,step,soon.Motion));
+   var now=Posed(t,pose,m);poses.Add(now);if(t%1000==0&&m.SpeedCmPerSecond>HealthLimits.FrozenSpeed&&bodies.AnimationAt(p,t+PoseWatch.StrideMs) is {IsDead:false} soon&&bodies.HealthPoseAt(p,t+PoseWatch.StrideMs) is { } step)poses.Stride(now,Posed(t+PoseWatch.StrideMs,step,soon.Motion),()=>bodies.AnimationAt(p,t+2*PoseWatch.StrideMs) is {IsDead:false} last&&bodies.HealthPoseAt(p,t+2*PoseWatch.StrideMs) is { } end?Posed(t+2*PoseWatch.StrideMs,end,last.Motion):null);
    var feet=pose.Drawn;var still=m.SpeedCmPerSecond<20&&m.AirKind.Length==0;
    if(floor is null)NoFloorRule("the map model was not loaded");
    else if(realm||off||pawn)NoFloorRule(realm?"inside an ultimate's own arena":off?"outside the map":"controlling a creature");
@@ -345,7 +345,7 @@ static class MatchHealthAudit
   {
    if(abilities is null){foreach(var rule in new[]{"ability-class","ability-part","ability-held","effect-class"})log.Skip(rule,"no recorded abilities in this match");return;}
    var file=Path.Combine(o.Output,"abilities.tmp.json");var why=new Dictionary<string,HashSet<string>>(StringComparer.Ordinal);
-   NativeVfxScene.DropSink=(_,path,reason,asset)=>{if(!why.TryGetValue(path,out var set))why[path]=set=new(StringComparer.Ordinal);if(set.Count<6)set.Add(reason.Replace('_',' ')+(asset is null?"":" ("+asset.Split('/')[^1].Split('.')[0]+")"));};
+   NativeVfxScene.DropSink=(_,path,reason,asset)=>{if(!why.TryGetValue(path,out var set))why[path]=set=new(StringComparer.Ordinal);if(set.Count<6)set.Add(HealthRules.WhyNot(reason)+(asset is null?"":" ("+asset.Split('/')[^1].Split('.')[0]+")"));};
    try{AbilityCoverageAudit.Write(o.Replay,file);}finally{NativeVfxScene.DropSink=null;}
    using var doc=JsonDocument.Parse(File.ReadAllBytes(file));File.Delete(file);File.Delete(Path.ChangeExtension(file,".txt"));if(!doc.RootElement.TryGetProperty("Agents",out var agents)){log.Skip("ability-class","no recorded ability data");return;}
    var gates=doc.RootElement.GetProperty("Gates");var drop=!gates.GetProperty("SharedBundle").GetBoolean()?"no ability pack is installed":!gates.GetProperty("WholeBundleAdmitted").GetBoolean()&&!gates.GetProperty("ScopedClaim").GetBoolean()?"the installed ability pack was not made from this game version":"";var unseen=new SortedDictionary<(string Agent,string Reason),List<(string Name,int Plays)>>();
@@ -371,7 +371,7 @@ static class MatchHealthAudit
     {
      var path=e.GetProperty("Effect").GetString()!;var n=e.GetProperty("Plays").GetInt32();if(e.GetProperty("Samples").GetInt32()==0){log.Skip("effect-class","too short to look at",n);continue;}log.Checked("effect-class",n);
      if(e.GetProperty("DrawnSamples").GetInt32()>0||e.GetProperty("ThirdPersonMontage").GetBoolean()||e.GetProperty("FirstPersonMontage").GetBoolean())continue;
-     var reason=e.GetProperty("Omitted").GetString()??"";var group=(agent is "Global" or "_Core"?"all agents":agent,reason);if(!unseen.TryGetValue(group,out var names))unseen[group]=names=[];names.Add((Leaf(path),n));
+     var reason=e.GetProperty("Omitted").GetString()??"";var group=(agent is "Global" or "_Core"?"all agents":agent,HealthRules.WhyNot(reason));if(!unseen.TryGetValue(group,out var names))unseen[group]=names=[];names.Add((Leaf(path),n));
     }
    }
    // One row per agent and reason; the full list of names is in the inventory. An effect can be sound or camera only, so without a known
@@ -445,10 +445,15 @@ static class MatchHealthAudit
    }
    foreach(var m in plan.Moments)
    {
-    var agent=Agent(m.Player);var what=m.Targets[^1].Split('/')[0].Trim();var name=$"{shotsToTake.Count+1:000}";var caption=$"{HealthRules.Clock(m.TimeMs)} #{m.Player} {agent}, {what}";
+    var agent=Agent(m.Player);var what=m.Targets[^1].Split('/')[0].Trim().Replace("gun Ability_Melee_Base","knife",StringComparison.Ordinal);var name=$"{shotsToTake.Count+1:000}";var caption=$"{HealthRules.Clock(m.TimeMs)} #{m.Player} {agent}, {what}";
     if(Front(m.Player,m.TimeMs) is { } front)shotsToTake.Add(new(name+"-free","free",m.TimeMs,m.Player,agent,caption+", free camera",m.Targets,front.Pose,front.Clear));shotsToTake.Add(new(name+"-own","first person",m.TimeMs,m.Player,agent,caption+", first person",m.Targets,null,false));
    }
-   foreach(var (path,(t,at)) in abilityMoments.OrderBy(a=>a.Key,StringComparer.Ordinal).Take(60)){var name=path.Split('/')[^1].Split('.')[0];var eye=rays.Region(at,900).ClearView(at+new Vector3D(0,0,40),450);shotsToTake.Add(new($"{shotsToTake.Count+1:000}-ability","free",t,-1,"",$"{HealthRules.Clock(t)} {name}",["ability "+name],ThirdPersonAdsVerification.LookAt(eye,at+new Vector3D(0,0,40),75),false));}
+   foreach(var (path,(t,at)) in abilityMoments.OrderBy(a=>a.Key,StringComparer.Ordinal).Take(60)){
+    // Far enough to see the whole thing: the drawn parts say how large it is and, for something in flight, where it is.
+    var name=path.Split('/')[^1].Split('.')[0];var size=Rect3D.Empty;HealthWalk.Try(log,"size of an ability",t,()=>{foreach(var part in NativeVfxScene.RasterWorld(clip.SeekWorld(t)))if(part.Source.Contains(name,StringComparison.Ordinal))for(var i=0;i+11<part.Vertices.Length;i+=12)size.Union(new Point3D(part.Vertices[i],part.Vertices[i+1],part.Vertices[i+2]));});
+    var middle=size.IsEmpty||(size.Location-at).Length>20000?at+new Vector3D(0,0,40):new Point3D(size.X+size.SizeX/2,size.Y+size.SizeY/2,size.Z+size.SizeZ/2);var wide=size.IsEmpty?name.Contains("Smoke",StringComparison.Ordinal)?410:100:Math.Max(size.SizeX,Math.Max(size.SizeY,size.SizeZ))/2;var away=Math.Clamp(200+wide*2,250,2600);
+    var eye=rays.Region(middle,away*1.4+200).ClearView(middle,away);shotsToTake.Add(new($"{shotsToTake.Count+1:000}-ability","free",t,-1,"",$"{HealthRules.Clock(t)} {name}",["ability "+name],ThirdPersonAdsVerification.LookAt(eye,middle,75),false));
+   }
    foreach(var (name,(t,p)) in heldMoments.OrderBy(a=>a.Key,StringComparer.Ordinal).Take(40))shotsToTake.Add(new($"{shotsToTake.Count+1:000}-held","first person",t,p,Agent(p),$"{HealthRules.Clock(t)} #{p} {Agent(p)}, {name}, first person",["held "+name],null,false));
    var places=match.Events.Where(e=>e.Kind==MatchEventKind.SpikePlant&&e.Player>=0).Select(e=>match.Sample(e.Player,e.TimeMs)?.NativeRootCm).OfType<Point3D>().Concat(match.Players.Select(p=>match.Sample(p.Index,Math.Min(match.DurationMs,match.Rounds[0].StartMs+1000))?.NativeRootCm).OfType<Point3D>()).Concat(moments.Where((_,i)=>i%37==0).Select(m=>match.Sample(m.Player,m.TimeMs)?.NativeRootCm).OfType<Point3D>()).Where(p=>!match.IsOutsidePlayArea(p)).ToArray();
    foreach(var spot in SweepPlan.Spots(places,12,2000))
