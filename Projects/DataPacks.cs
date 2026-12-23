@@ -33,6 +33,7 @@ sealed class ReplayPack
  internal required ReplayCounts Counts {get;init;}
  internal PackLayer? Abilities {get;init;}internal PackLayer? Cosmetics {get;init;}internal PackLayer? WeaponState {get;init;}internal PackLayer? Inspections {get;init;}internal PackLayer? MovementState {get;init;}internal PackLayer? Muzzle {get;init;}internal PackLayer? Deaths {get;init;}internal PackLayer? DroppedWeapons {get;init;}internal PackLayer? NativeAudio {get;init;}
  internal PackLayer? RecordedEffects {get;init;}internal PackLayer? AbilityPresentation {get;init;}internal PackLayer? AbilityMotion {get;init;}
+ internal PackLayer? Spike {get;init;}
  internal IReadOnlyDictionary<string,string> Absent {get;init;}=new Dictionary<string,string>();
  // Only the built-in replay has the owned first-person clip (16 validated weapon windows, POV viewmodel layers).
  internal bool HasFirstPersonClip=>BuiltIn;
@@ -435,7 +436,8 @@ static class ReplayPacks
    ConventionBasis=conv.ValueKind==JsonValueKind.Object&&conv.TryGetProperty("basis",out var cb)?cb.GetString()??"":"",
    MatchDirectory=Path.GetDirectoryName(data)!,MatchDataSha256=dataSha,TracksSha256=tracksSha,GunfireSha256=gunSha,ManifestSha256=manSha,
    Counts=new(c.GetProperty("players").GetInt32(),c.GetProperty("rounds").GetInt32(),c.GetProperty("kills").GetInt32(),c.GetProperty("self_kills").GetInt32(),c.GetProperty("track_samples").GetInt32(),c.GetProperty("weapon_windows").GetInt32(),c.GetProperty("shots").GetInt32(),c.GetProperty("impacts").GetInt32(),ev),
-   Abilities=Layer("abilities"),Cosmetics=Layer("cosmetics"),WeaponState=Layer("weapon_state"),Inspections=Layer("inspections"),MovementState=Layer("movement_state"),Muzzle=Layer("muzzle"),Deaths=Layer("deaths"),DroppedWeapons=Layer("dropped_weapons"),NativeAudio=Layer("native_audio"),RecordedEffects=Layer("recorded_effects"),AbilityPresentation=Layer("ability_presentation"),AbilityMotion=Layer("ability_motion"),Absent=absent
+   Abilities=Layer("abilities"),Cosmetics=Layer("cosmetics"),WeaponState=Layer("weapon_state"),Inspections=Layer("inspections"),MovementState=Layer("movement_state"),Muzzle=Layer("muzzle"),Deaths=Layer("deaths"),DroppedWeapons=Layer("dropped_weapons"),NativeAudio=Layer("native_audio"),RecordedEffects=Layer("recorded_effects"),AbilityPresentation=Layer("ability_presentation"),AbilityMotion=Layer("ability_motion"),Absent=absent,
+   Spike=Layer("spike")
   };
  }
  internal static MapPack ReadMap(string file)=>ReadMapFile(file,false);
