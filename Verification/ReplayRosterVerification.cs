@@ -13,7 +13,7 @@ static class ReplayRosterVerification
  const long Duration=20000;
  static string Sha(byte[] bytes)=>Convert.ToHexStringLower(SHA256.HashData(bytes));
  static JsonArray Pair(long a,long b)=>new(a,b);
- sealed class Sample:IDisposable
+ internal sealed class Sample:IDisposable
  {
   internal readonly string Root=Path.Combine(Path.GetTempPath(),"mvm-roster-"+Guid.NewGuid().ToString("N"));
   internal readonly JsonObject Match;internal byte[] Tracks;internal JsonObject Manifest=new();

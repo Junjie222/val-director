@@ -29,17 +29,26 @@ sealed partial class GpuWorldRenderer
   var normal=transform;normal.OffsetX=normal.OffsetY=normal.OffsetZ=0;normal.Invert();normal=new(normal.M11,normal.M21,normal.M31,0,normal.M12,normal.M22,normal.M32,0,normal.M13,normal.M23,normal.M33,0,0,0,0,1);
   var v=(float[])part.Vertices.Clone();for(var k=0;k<v.Length;k+=12){var p=transform.Transform(new Point3D(v[k],v[k+1],v[k+2]));var n=normal.Transform(new Vector3D(v[k+3],v[k+4],v[k+5]));if(n.LengthSquared>0)n.Normalize();v[k]=(float)p.X;v[k+1]=(float)p.Y;v[k+2]=(float)p.Z;v[k+3]=(float)n.X;v[k+4]=(float)n.Y;v[k+5]=(float)n.Z;}return v;
  }
+ // Orbs, breakable parts, level walls and doors of the match (MatchMapObjects.cs), as they stood at this time.
+ MapObjectAssets? mapObjectAssets;internal int LastMatchMapObjects {get;private set;}
+ (SceneObjectPose Pose,MapObjectAsset Asset)[] MatchObjectsAt(long time)
+ {
+  if(mapPreview||scene.SourceMap is null){LastMatchMapObjects=0;return [];}
+  mapObjectAssets??=MapObjectAssets.LoadFor(scene.SourceMap);(SceneObjectPose Pose,MapObjectAsset Asset)[] shown=mapObjectAssets.Count==0?[]:[..MatchMapObjects.LoadBundled().At(time,mapObjectAssets).Where(o=>mapObjectAssets.Load(o.Asset) is not null)];
+  LastMatchMapObjects=shown.Length;return shown;
+ }
  void PrepareObjects(CompositionSettings settings,long time)
  {
   objectParts.Clear();screenStates.Clear();var active=new HashSet<(string,int)>();var objects=SceneObjects.At(settings,time).Where(p=>p.Object.Kind is "prop" or "screen").ToArray();LastSceneProps=objects.Count(p=>p.Object.Kind=="prop");
   var recorded=scene.SourceMap==null||mapPreview?null:ReplayPacks.Active.MapProps;
   var mapObjects=recorded!=null&&recorded.SceneSha256==scene.SourceSha256?recorded.At(time).ToArray():[];
-  LastRecordedMapProps=mapObjects.Length;
-  foreach(var pose in objects.Concat(mapObjects))
+  LastRecordedMapProps=mapObjects.Length;var changing=MatchObjectsAt(time);
+  foreach(var pose in objects.Concat(mapObjects).Concat(changing.Select(o=>o.Pose)))
   {
    ScreenRuntime.State? screen=null;RecordedPlayers.Part[] parts;
    if(pose.Object.Kind=="screen"){screen=ScreenRuntime.Evaluate(pose.Object,time,liveScreens);screenStates.Add((pose,screen));parts=screen.Model.Parts;}
    else if(pose.Object.Id.StartsWith("captured-map/",StringComparison.Ordinal))parts=recorded!.Load(pose.Object.Asset!);
+   else if(pose.Object.Id.StartsWith(MatchMapObjects.IdPrefix,StringComparison.Ordinal))parts=mapObjectAssets!.Load(changing.First(o=>ReferenceEquals(o.Pose,pose)).Asset)!;
    else{props??=new(scene);parts=props.Load(pose.Object.Asset!);}
    for(var i=0;i<parts.Length;i++)
    {

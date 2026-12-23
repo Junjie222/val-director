@@ -55,7 +55,7 @@ static class StudioCapture
    if(parts.Contains("shapes"))await Shapes(w,root,Shot,timeMs,report);
    if(parts.Contains("speed"))await SpeedPlayback(w,Shot,timeMs,report);
    if(parts.Contains("focus"))await FocusFollows(w,Shot,timeMs,report);
-   if(parts.Contains("roster"))await Roster(w,Shot,timeMs,report);
+   if(parts.Contains("roster")){await Gaps(w,root,report);await Roster(w,Shot,timeMs,report);}
    if(parts.Contains("views"))await PlayerViews(w,root,Shot,timeMs,report);
    if(parts.FirstOrDefault(p=>p=="shader"||p.StartsWith("shader="))is { } looks)await Shaders(w,root,Shot,Settle,timeMs,looks.Split('=').ElementAtOrDefault(1),report);
    if(parts.Contains("titles"))await Titles(w,root,Shot,report);
@@ -155,6 +155,16 @@ static class StudioCapture
   w.SelectTab(0);var fov=w.FreePose.Fov;if(Math.Abs(w.ShownFovForChecks-fov)>1e-6)throw new InvalidDataException("The lens panel does not show the stored field of view.");w.SetFrameShape(1);
   var dialog=new RenderDialog(w,"Shot 1",4000,"Player",6000,thumbnailAvailable:true,photographicAvailable:true){PresetPrompt=_=>null,ShowActivated=false,ShowInTaskbar=false,WindowStartupLocation=WindowStartupLocation.Manual,Left=NativePlacement.Left,Top=NativePlacement.Top};
   dialog.Show();try{await Task.Delay(300);SaveWindow(dialog,Path.Combine(root,"shape-render-dialog.png"));}finally{dialog.Close();}w.SetFrameShape(0);
+ }
+ // What the match shows and what it lacks: the rows, the panel that lists them and the line in the Render window.
+ static async Task Gaps(StudioWindow w,string root,List<object> report)
+ {
+  report.Add(new{Kind="gaps",Line=MatchGaps.Line(MatchGaps.Rows),Rows=MatchGaps.Rows.Select(g=>new{g.Kind,g.Text,Mark=MatchGaps.Label(g.Mark),g.Note})});
+  foreach(var (name,window) in new (string,Window)[]{("gaps-panel",new MatchGapsWindow(w)),("gaps-render-dialog",new RenderDialog(w,"Shot 1",4000,"Player",6000){PresetPrompt=_=>null})})
+  {
+   window.ShowActivated=false;window.ShowInTaskbar=false;window.WindowStartupLocation=WindowStartupLocation.Manual;window.Left=NativePlacement.Left;window.Top=NativePlacement.Top;window.Show();
+   try{await Task.Delay(300);SaveWindow(window,Path.Combine(root,name+".png"));}finally{window.Close();}
+  }
  }
  // The Player camera outside the body: Follow, Follow from the front and Wide of the player whose kill is nearest to the asked time.
  // Managed = live objects and garbage not collected yet; Private also holds the graphics driver's and native memory.
