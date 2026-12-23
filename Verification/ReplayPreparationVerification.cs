@@ -50,6 +50,19 @@ static class ReplayPreparationVerification
   if (result.LogPaths.Length > 64 || (result.UnavailableLayers.ValueKind == JsonValueKind.Array && result.UnavailableLayers.GetArrayLength() > 64) || (result.UnavailableLayers.ValueKind == JsonValueKind.Object && result.UnavailableLayers.EnumerateObject().Count() > 64)) throw new InvalidDataException("Preparation result list exceeds its limit");
   foreach (var path in result.LogPaths) ReplayPreparationPaths.Inside(request.AttemptRoot, path);
  }
+ static void ValidateMapPin(ReplayPreparationRequest request, PreparedMapPin mapPin, string? codename, string build)
+ {
+  var locations = request.Inventory.Maps
+   .Where(candidate => !candidate.Placeholder && candidate.Codename == codename && candidate.NativePackage == mapPin.NativePackage &&
+    candidate.ReplayBuilds?.Contains(build, StringComparer.Ordinal) == true &&
+    string.Equals(candidate.ManifestSha256, mapPin.ManifestSha256, StringComparison.OrdinalIgnoreCase) &&
+    Path.IsPathFullyQualified(candidate.ManifestPath))
+   .Select(candidate => Path.GetFullPath(candidate.ManifestPath));
+  if (mapPin.ManifestPath is { } location
+   ? !locations.Contains(location, StringComparer.OrdinalIgnoreCase)
+   : locations.Distinct(StringComparer.OrdinalIgnoreCase).Take(2).Count() != 1)
+   throw new InvalidDataException("Prepared replay map differs from the request asset inventory.");
+ }
  internal static async Task<byte[]> ValidateAsync(ReplayPreparationRequest request, ReplayPreparationWorkerResult result, CancellationToken cancellationToken)
  {
   ValidateIdentity(request, result);
@@ -64,18 +77,12 @@ static class ReplayPreparationVerification
   if (root.GetProperty("parser_completed").ValueKind != JsonValueKind.True || root.GetProperty("parser_diagnostics").GetInt32() != 0) throw new InvalidDataException("Published replay parser was incomplete or reported diagnostics");
   var map = root.GetProperty("map");
   var build = root.GetProperty("build").GetString() ?? "";
-  var mapPin = ReplayPacks.ReadMapPin(root, map, build) ?? throw new InvalidDataException("Prepared replay is missing its map inventory receipt.");
   var codename = map.GetProperty("codename").GetString();
-  var locations = request.Inventory.Maps
-   .Where(candidate => !candidate.Placeholder && candidate.Codename == codename && candidate.NativePackage == mapPin.NativePackage &&
-    candidate.ReplayBuilds?.Contains(build, StringComparer.Ordinal) == true &&
-    string.Equals(candidate.ManifestSha256, mapPin.ManifestSha256, StringComparison.OrdinalIgnoreCase) &&
-    Path.IsPathFullyQualified(candidate.ManifestPath))
-   .Select(candidate => Path.GetFullPath(candidate.ManifestPath));
-  if (mapPin.ManifestPath is { } location
-   ? !locations.Contains(location, StringComparer.OrdinalIgnoreCase)
-   : locations.Distinct(StringComparer.OrdinalIgnoreCase).Take(2).Count() != 1)
-   throw new InvalidDataException("Prepared replay map differs from the request asset inventory.");
+  var standIns = ReplayPacks.ReadStandIns(Path.GetDirectoryName(manifest)!, root, codename ?? "");
+  if (standIns is not null && request.Inventory.StandIns != true) throw new InvalidDataException("Published replay uses stand-ins that were not asked for.");
+  var mapPin = ReplayPacks.ReadMapPin(root, map, build);
+  if (mapPin is null && standIns?.FlatMap is null) throw new InvalidDataException("Prepared replay is missing its map inventory receipt.");
+  if (mapPin is not null) ValidateMapPin(request, mapPin, codename, build);
   if (PreparedAgentSelection.Read(root) is { } selection)
   {
    var inventory = request.Inventory.Agents.ToLookup(agent => Path.GetFullPath(agent.ManifestPath), StringComparer.OrdinalIgnoreCase);
@@ -83,7 +90,8 @@ static class ReplayPreparationVerification
     throw new InvalidDataException("Prepared agent selection differs from the request asset inventory.");
   }
   var counts = root.GetProperty("counts");
-  if (counts.GetProperty("players").GetInt32() != 10 || counts.GetProperty("rounds").GetInt32() <= 0 || counts.GetProperty("track_samples").GetInt32() < 20) throw new InvalidDataException("Published replay has empty or invalid match counts");
+  var players = counts.GetProperty("players").GetInt32();
+  if (!MatchTeams.CountValid(players) || counts.GetProperty("rounds").GetInt32() <= 0 || counts.GetProperty("track_samples").GetInt32() < 2 * players) throw new InvalidDataException("Published replay has empty or invalid match counts");
   var files = root.GetProperty("files"); if (files.ValueKind != JsonValueKind.Array || files.GetArrayLength() is < 1 or > 4096) throw new InvalidDataException("Published replay has no bounded file pins");
   var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase); var directory = Path.GetDirectoryName(manifest)!; long total = 0;
   foreach (var file in files.EnumerateArray())
@@ -94,6 +102,7 @@ static class ReplayPreparationVerification
    if (bytes <= 0 || bytes > 1024L * 1024 * 1024 || (total += bytes) > 1024L * 1024 * 1024) throw new InvalidDataException("Published replay exceeds its byte budget");
    if (!seen.Add(path) || !ReplayPreparationPaths.IsSha(pin) || bytes <= 0 || new FileInfo(path).Length != bytes || !string.Equals(await ReplayPreparationPaths.HashAsync(path, cancellationToken).ConfigureAwait(false), pin, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Published replay file pin or byte count does not match");
   }
+  if (standIns?.FlatMap is { } flat && !(seen.Contains(flat.ManifestPath!) && seen.Contains(flat.ScenePath))) throw new InvalidDataException("Published flat map is not pinned with the replay");
   return manifestBytes;
  }
 }

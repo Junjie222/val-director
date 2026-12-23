@@ -67,8 +67,8 @@ sealed partial class StudioWindow : Window
  internal CinematicShotEditor Editor=>editor;internal GpuReplayViewport Gpu=>gpu;internal CineProject Project=>project;internal CineProjectSession? Session=>session;internal bool Dirty=>dirty;internal string StatusText=>status.Text;
  internal ReplayClip ClipForChecks=>clip;internal ReplayPack Replay=>replay;internal MatchData MatchForChecks=>match;
  // Read the map name from the open replay/loaded scene, including the bundled Pearl replay.
- string MapInfoLine=>gpu.SourceScene.SourceMap is { } map?(map.Placeholder?$"Map: {map.Name}; placeholder footprint.":map.HasSourceLighting?$"Map: {map.Name} · loaded scene with recovered lighting and materials.":$"Map: {map.Name} · loaded scene (base colour, flat shading)."):$"Map: {replay.MapName} · loaded scene.";
- string SceneLabel=>gpu.SourceScene.SourceMap is { } map?map.Name+(map.Placeholder?" placeholder footprint":" scene"):replay.MapName+" scene";
+ string MapInfoLine=>gpu.SourceScene.SourceMap is { } map?(map.Flat?$"Map: {map.Name}; flat map made from the players' paths.":map.Placeholder?$"Map: {map.Name}; placeholder footprint.":map.HasSourceLighting?$"Map: {map.Name} · loaded scene with recovered lighting and materials.":$"Map: {map.Name} · loaded scene (base colour, flat shading)."):$"Map: {replay.MapName} · loaded scene.";
+ string SceneLabel=>gpu.SourceScene.SourceMap is { } map?map.Name+(map.Flat?" flat map":map.Placeholder?" placeholder footprint":" scene"):replay.MapName+" scene";
  internal void SetFreePoseForChecks(CameraPose pose)=>MoveFree(pose);
  internal string StatusTextForChecks=>status.Text;
  // The exact frame a Shot work-area render draws at t (shot camera, no player weapon layer).
@@ -1343,7 +1343,7 @@ sealed partial class StudioWindow : Window
    if(!replay.BuiltIn)
    {
     var map=ReplayPacks.MapFor(replay);var rec=match.RecordingPlayer>=0?match.Players[match.RecordingPlayer]:null;
-    tail=(map is { Placeholder: false } m?(m.HasSourceLighting?$"The map is {m.Name} ({m.Codename}) with the recovered lighting layers its map pack holds; paired native footage is still needed to assess visual parity."+(m.Note.IndexOf("Not reproduced:",StringComparison.Ordinal) is var nr and >=0?" "+m.Note[nr..].TrimEnd():""):$"The map is {m.Name} ({m.Codename}) without recovered lighting (base colour, flat shading)."):$"{replay.MapName} ({replay.MapCodename}) is not built yet: the ground is a placeholder footprint from recorded player positions, not map geometry.")+
+    tail=(map is { Placeholder: false } m?(m.HasSourceLighting?$"The map is {m.Name} ({m.Codename}) with the recovered lighting layers its map pack holds; paired native footage is still needed to assess visual parity."+(m.Note.IndexOf("Not reproduced:",StringComparison.Ordinal) is var nr and >=0?" "+m.Note[nr..].TrimEnd():""):$"The map is {m.Name} ({m.Codename}) without recovered lighting (base colour, flat shading)."):map is {Flat:true}?$"{replay.MapName} is not prepared on this PC: the ground is a flat map made from the players' recorded paths, not the real map.":$"{replay.MapName} ({replay.MapCodename}) is not built yet: the ground is a placeholder footprint from recorded player positions, not map geometry.")+
      " No owned first-person clip exists for this replay; first-person arms are reconstructed for every player."+(rec is null?" No recording player is named for this replay.":$" Recording player: {rec.Label} ({replay.RecordingBasis.TrimEnd('.')}).")+
      " Weapon skins not exported yet use the class default look."+string.Concat(new[]{"inspections","movement_state","muzzle"}.Where(replay.Absent.ContainsKey).Select(k=>$" Off for this replay: {k.Replace('_',' ')} ({replay.AbsentReason(k)})."));
    }
@@ -2114,9 +2114,19 @@ static class StudioLauncher
   IReadOnlyList<(string,bool)> layers=[("Movement",true),("Shots",true),("Abilities",pack.Abilities is not null),("Death animations",pack.Deaths is not null),("Game sounds",pack.NativeAudio is not null)];
   var automatic=pack.Root is { } root&&AutomaticReplayImport.IsCached(root);
   string? reason=!exists?(actualPath is not null?"This replay file is missing.":pack.BuiltIn?"The bundled replay is missing.":"The replay copy in its data pack is missing."):
-   map is null||map.Placeholder?$"The {pack.MapName} map ({pack.MapCodename}) needs its real map assets.":
+   map is null||map.Placeholder&&!map.Flat?$"The {pack.MapName} map ({pack.MapCodename}) needs its real map assets.":
    !File.Exists(map.ScenePath)?$"The {pack.MapName} map scene is missing from its map pack.":null;
-  return new DemoInfo(path,title,pack.BuiltIn?"Owned replay · build 13.08":$"{(automatic?"Automatically prepared":pack.Title)} · build {BuildLabel(pack.Build)}",[("Length",$"{minutes}:{seconds:00}"),("Rounds",c.Rounds.ToString(System.Globalization.CultureInfo.InvariantCulture)),("Players",c.Players.ToString(System.Globalization.CultureInfo.InvariantCulture)),("Kills",c.Kills.ToString(System.Globalization.CultureInfo.InvariantCulture)),("File",$"{size/1048576d:0.0} MB")],reason is null,reason){DurationMs=pack.BuiltIn?0:pack.DurationMs,Sha256=pack.ReplaySha256,PreparationState=automatic?ReplayPreparationState.Ready:null,Layers=reason is null?layers:[]};
+  return new DemoInfo(path,title,pack.BuiltIn?"Owned replay · build 13.08":$"{(automatic?"Automatically prepared":pack.Title)} · build {BuildLabel(pack.Build)}",[("Length",$"{minutes}:{seconds:00}"),("Rounds",c.Rounds.ToString(System.Globalization.CultureInfo.InvariantCulture)),("Players",c.Players.ToString(System.Globalization.CultureInfo.InvariantCulture)),("Kills",c.Kills.ToString(System.Globalization.CultureInfo.InvariantCulture)),("File",$"{size/1048576d:0.0} MB")],reason is null,reason){DurationMs=pack.BuiltIn?0:pack.DurationMs,Sha256=pack.ReplaySha256,PreparationState=automatic?ReplayPreparationState.Ready:null,Layers=reason is null?layers:[],Note=reason is null?StandInNote(pack,map!):null,CanPrepareMore=reason is null&&pack.StandIns is not null};
+ }
+ // One short line per thing that is not the real one in this match, with what to do about it.
+ internal static string? StandInNote(ReplayPack pack,MapPack map)
+ {
+  var notes=new List<string>();
+  if(!pack.VersionTested)notes.Add("Not tested with this game version.");
+  if(map.Flat)notes.Add($"{pack.MapName} is not prepared on this PC, so the match opens on a flat map. Choose Prepare map to make the real one.");
+  else if(pack.StandIns?.FlatMap is not null&&!ReplayPacks.MapSupports(map,pack.Build))notes.Add($"{map.Name} is shown from another game version. Choose Prepare map to make the one for this replay.");
+  if(pack.StandIns?.Agents is {Count:>0} agents)notes.Add($"Not prepared for this game version: {string.Join(", ",agents.Select(AgentDisplayNames.Name))}. Shown with an older look or a plain grey one.");
+  return notes.Count==0?null:string.Join(" ",notes);
  }
  static string BuildLabel(string build){var i=build.LastIndexOf("release-",StringComparison.Ordinal);return i>=0?build[(i+8)..]:build;}
  // A missing pack is unresolved, never a request to substitute another replay.

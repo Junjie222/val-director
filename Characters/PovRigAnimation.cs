@@ -237,14 +237,25 @@ internal sealed class PovRigAnimation
    {
     foreach(var pack in supplemental.Where(pack=>(pack.ReplayBuilds is not null)==patchSpecific))foreach(var a in pack.Pov)
     {
-     var code=a.GetProperty("code").GetString()!;if(!agents.ContainsKey(code)&&match.Players.Any(p=>p.AgentCodename==code))agents.Add(code,ReadRig(code,a,pack.Root));
+     var code=a.GetProperty("code").GetString()!;if(agents.ContainsKey(code)||!match.Players.Any(p=>p.AgentCodename==code))continue;
+     if(replay.StandIns is null)agents.Add(code,ReadRig(code,a,pack.Root));else TryArms(code,pack.Root,a);
     }
    }
+   bool TryArms(string code,string directory,JsonElement entry)
+   {try{agents.Add(code,ReadRig(code,entry,directory));return true;}catch(Exception error)when(ReplayStandInRig.Unusable(error)){return false;}}
    // Patch-specific arms take priority. All supplemental arms still use the bundled Core clips.
    AddSupplemental(true);
    foreach(var a in m.GetProperty("agents").EnumerateArray())
    {var code=a.GetProperty("code").GetString()!;if(!agents.ContainsKey(code))agents.Add(code,ReadRig(code,a));}
    AddSupplemental(false);
+   if(replay.StandIns is not null)foreach(var code in match.Players.Select(p=>p.AgentCodename).Distinct(StringComparer.Ordinal).Where(c=>!agents.ContainsKey(c)).ToArray())
+    if(!ReplayPacks.AgentsForOtherBuilds(replay.Build).Any(pack=>pack.Pov.Any(a=>a.GetProperty("code").GetString()==code&&TryArms(code,pack.Root,a))))
+    {
+     if(agents.ContainsKey(code))continue;
+     var like=agents.GetValueOrDefault(ReplayStandInRig.Code)??ReplayStandInRig.Shapes(replay.Build,pack=>pack.Pov).Where(s=>agents.ContainsKey(s.Code)||TryArms(s.Code,s.Root,s.Entry)).Select(s=>agents[s.Code]).FirstOrDefault()??throw new InvalidDataException(ReplayStandInRig.None);
+     if(agents.ContainsKey(code))continue;
+     agents.Add(code,new(){Name=code,Names=like.Names,Parents=like.Parents,Joints=like.Joints,Bind=like.Bind,InverseBind=like.InverseBind,OmittedMaterialSlots=like.OmittedMaterialSlots,Parts=like.Parts.Select(p=>p with{Material=ReplayStandInRig.Grey}).ToArray()});
+    }
   }
   foreach(var g in m.GetProperty("weapons").EnumerateArray()){var code=g.GetProperty("code").GetString()!;guns.Add(code,ReadRig(code,g));}
   if(added is not null)foreach(var g in added.RootElement.GetProperty("weapons").EnumerateArray()){var code=g.GetProperty("code").GetString()!;if(!guns.ContainsKey(code))guns.Add(code,ReadRig(code,g,localRoot));}

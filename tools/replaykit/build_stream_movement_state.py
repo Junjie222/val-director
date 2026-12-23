@@ -29,9 +29,9 @@ def build(export, match_path, out, root):
     need(match.get('schema') == 'mvm-match-data-1' and match['source_replay_sha256'] == manifest['source_sha256'] and
          duration == manifest['duration_ms'], 'match/export identity mismatch')
     players = match['players']
-    need(len(players) == 10 and [p['index'] for p in players] == list(range(10)), '10 indexed match players required')
+    need(1 <= len(players) <= 10 and [p['index'] for p in players] == list(range(len(players))), '1 to 10 indexed match players required')
     roster = [p['character_guid'] for p in players]
-    need(all(type(g) is int and 0 < g < 2**31 for g in roster) and len(set(roster)) == 10, 'unique primary roster required')
+    need(all(type(g) is int and 0 < g < 2**31 for g in roster) and len(set(roster)) == len(players), 'unique primary roster required')
     mapping = canonical_players(match)
     generations = {g['character_guid']:(p['character_guid'],g['start_ms'],g['end_ms']) for p in mapping for g in p['actor_generations']}
     rows, stats, budget = [], {}, Budget()
@@ -113,7 +113,7 @@ def validate_layer(path, match, match_sha):
          data.get('match_data_sha256') == match_sha and data.get('duration_ms') == match['duration_ms'] and
          data.get('mode_packing_validated') is False, 'movement layer identity')
     rows=data.get('raw_fields'); roster={p['character_guid'] for p in match['players']}
-    need(isinstance(rows,list) and 0 < len(rows) <= MAX_ROWS and len(roster)==10, 'movement layer rows')
+    need(isinstance(rows,list) and 0 < len(rows) <= MAX_ROWS and 1<=len(roster)==len(match['players'])<=10, 'movement layer rows')
     if version.endswith('-2'):
         mapping=canonical_players(match)
         need(data.get('players')==mapping,'movement canonical generation mapping')

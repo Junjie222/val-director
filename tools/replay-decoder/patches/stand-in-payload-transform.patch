@@ -1,0 +1,25 @@
+diff --git a/src/Replay.Encoding/PayloadEncryption/PayloadTransformRegistry.cs b/src/Replay.Encoding/PayloadEncryption/PayloadTransformRegistry.cs
+index 881501a..a090e7e 100644
+--- a/src/Replay.Encoding/PayloadEncryption/PayloadTransformRegistry.cs
++++ b/src/Replay.Encoding/PayloadEncryption/PayloadTransformRegistry.cs
+@@ -56,9 +56,19 @@ public sealed class PayloadTransformRegistry
+         new ValorantSeededTransformChina13_11(),
+     ]);
+ 
++    /// <summary>Every replay version with its own registered transform.</summary>
++    public IReadOnlyCollection<string> Versions => _transforms.Keys;
++
++    /// <summary>
++    /// Registered version whose transform is tried for a replay version without one. Null, the default, refuses such versions.
++    /// A stand-in is a trial: the caller must accept only a complete read without diagnostics.
++    /// </summary>
++    public static string? StandInVersion { get; set; }
++
+     public IPayloadTransform GetRequired(string replayVersion)
+     {
+-        if (_transforms.TryGetValue(replayVersion, out var transform))
++        if (_transforms.TryGetValue(replayVersion, out var transform) ||
++            StandInVersion is { } standIn && _transforms.TryGetValue(standIn, out transform))
+         {
+             return transform;
+         }

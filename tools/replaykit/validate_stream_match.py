@@ -5,7 +5,7 @@ from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parent))
 
 import argparse, array, bisect, collections, gzip, hashlib, json, math, pathlib, struct
-from build_stream_match import payload_guids, pc_class
+from build_stream_match import MAX_PLAYERS, payload_guids, pc_class
 
 WORKSPACE = None
 
@@ -310,8 +310,8 @@ def main():
         checks+=1
     for n,pin in mf['outputs'].items():require(sha(root/n)==pin['sha256'] and (root/n).stat().st_size==pin['bytes'],'pin '+n)
     require(d['schema']=='mvm-match-data-1' and gf['schema']=='mvm-gunfire-1' and d['source_replay_sha256']==gf['source_replay_sha256'],'schema/source identity')
-    require(len(d['players'])==10 and [p['index'] for p in d['players']]==list(range(10)),'indexed roster')
-    require(len(set(p['character_guid'] for p in d['players']))==10 and len(set(p['player_state_guid'] for p in d['players']))==10,'unique identities')
+    count=len(d['players']);require(1<=count<=MAX_PLAYERS and [p['index'] for p in d['players']]==list(range(count)) and d['counts']['players']==count,'indexed roster')
+    require(len(set(p['character_guid'] for p in d['players']))==count and len(set(p['player_state_guid'] for p in d['players']))==count,'unique identities')
     require(d['recording_player_guid'] is None and not any(p['is_recording_player'] for p in d['players']) and not d['supported_segments'],'no inferred owner or first-person windows')
     require(all(p['team']=='?' and not p['team_inferred'] and p['team_source'].startswith('not decoded') for p in d['players']),'unknown teams explicit')
     require(all(r.get('winner_inferred') is None for r in d['rounds']),'unknown winners explicit')
@@ -326,9 +326,9 @@ def main():
         require(all(x<=y and (i==0 or x>p['alive'][i-1][1]) for i,(x,y) in enumerate(p['alive'])),'alive intervals ordered')
     starts=[r['start_ms'] for r in d['rounds']];counts=collections.Counter();total=0
     with (root/'player-tracks.bin').open('rb') as f:
-        require(f.read(8)==b'MVMTRK1\0' and struct.unpack('<II',f.read(8))==(1,10),'binary header');directory=[struct.unpack('<iiq',f.read(16)) for _ in range(10)]
+        require(f.read(8)==b'MVMTRK1\0' and struct.unpack('<II',f.read(8))==(1,count),'binary header');directory=[struct.unpack('<iiq',f.read(16)) for _ in range(count)]
         for p,(guid,n,offset) in zip(d['players'],directory):
-            require(guid==p['character_guid'] and n==p['track_samples'] and n>1 and offset>=176,'track directory');f.seek(offset);v={}
+            require(guid==p['character_guid'] and n==p['track_samples'] and n>1 and offset>=16+16*count,'track directory');f.seek(offset);v={}
             for key,tp in [('t','i'),('tick','I'),('x','i'),('y','i'),('z','i'),('yaw','H'),('pitch','H'),('flags','B')]:v[key]=array.array(tp);v[key].fromfile(f,n)
             require(v['t'][0]==p['track_first_ms'] and v['t'][-1]==p['track_last_ms'] and v['flags'][0]&2,'track endpoints')
             require(all(x<y for x,y in zip(v['t'],v['t'][1:])),'strict movement time')
@@ -358,7 +358,7 @@ def main():
     require(gf['count']==len(gf['events'])==d['counts']['gunfire'] and len({s['effect_id'] for s in gf['events']})==len(gf['events']),'unique shot count')
     impacts=0
     for s in gf['events']:
-        require(0<=s['t_ms']<=d['duration_ms'] and 0<=s['shooter']<10 and s['shooter_guid']==d['players'][s['shooter']]['character_guid'] and type(s['weapon_guid'])==int and s['weapon_guid']>0,'shot identity')
+        require(0<=s['t_ms']<=d['duration_ms'] and 0<=s['shooter']<count and s['shooter_guid']==d['players'][s['shooter']]['character_guid'] and type(s['weapon_guid'])==int and s['weapon_guid']>0,'shot identity')
         require(1<=len(s['bullet_dirs'])<=32 and len(s['bullet_dirs'])==s['num_projectiles'] and all(abs(sum(x*x for x in direction)-1)<.002 for direction in s['bullet_dirs']),'shot unit vectors')
         for i in s['impacts']:require(abs(sum(x*x for x in i['normal'])-1)<.002 and i['damage']>=0 and i['along_ray_cm']>0 and 0<=i['perp_to_ray_cm']<=1.01,'linked impact validity');impacts+=1
     require(impacts==d['counts']['impacts'],'impact aggregate')

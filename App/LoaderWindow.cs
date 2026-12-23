@@ -717,6 +717,11 @@ sealed partial class LoaderWindow : Window
    var why=new DockPanel{Margin=new(0,12,0,0)};var g=Glyph("\uE7BA",12,MutedB);g.Margin=new(0,2,9,0);g.VerticalAlignment=VerticalAlignment.Top;why.Children.Add(g);
    why.Children.Add(Txt(Needs(demo).Text??demo.UnsupportedReason??"This demo cannot be loaded by this build.",12.5,MutedB,null,double.PositiveInfinity,true));middle.Children.Add(why);
   }
+  if(ok&&demo.Note is { } note)
+  {
+   var line=new DockPanel{Margin=new(0,12,0,0)};var g=Glyph("\uE946",12,MutedB);g.Margin=new(0,2,9,0);g.VerticalAlignment=VerticalAlignment.Top;line.Children.Add(g);
+   line.Children.Add(Txt(note,12.5,MutedB,null,double.PositiveInfinity,true));middle.Children.Add(line);
+  }
   if(ok&&demo.Layers.Count>0)
   {
    var layers=new WrapPanel{Margin=new(0,12,0,0)};
@@ -740,6 +745,7 @@ sealed partial class LoaderWindow : Window
    action.Click+=()=>{if(terminal)AutomaticReplayImport.Retry(demo.Path);else AutomaticReplayImport.Cancel(demo.Path);};right.Children.Add(action);
    }
    var details=Link("Copy details",null,"prepare-details-"+index);details.Click+=()=>{try{Clipboard.SetText(AutomaticReplayImport.Details(demo.Path));}catch(System.Runtime.InteropServices.ExternalException){}};right.Children.Add(details);
+   if(ok&&demo.CanPrepareMore){var more=Link("Prepare map","\uE707","prepare-more-"+index);more.Click+=()=>new MapPreparationWindow(this).ShowDialog();right.Children.Add(more);}
   }
   if(ok){var go=Label("New project",10,TextB,0.22);var arrowShift=new TranslateTransform();var arrow=Glyph("\uE72A",10,TextB);arrow.Margin=new(8,0,0,0);arrow.RenderTransform=arrowShift;
    var row=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new(0,34,0,0),Opacity=0.7,Children={go,arrow}};right.Children.Add(row);

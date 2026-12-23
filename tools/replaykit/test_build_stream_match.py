@@ -28,9 +28,9 @@ class PhaseControllerTests(unittest.TestCase):
         self.envelope = self.base / 'envelope.ndjson'
         self.envelope.write_text(json.dumps({'time_ms': 0, 'group': 'roundStarted', 'observed_uint32_words': [0]}) + '\n')
 
-    def build(self, controllers=(99,), omit_phase=None, identity_case=None, phase_case=None, lifecycle_case=None, death_case=None, schema=8):
+    def build(self, controllers=(99,), omit_phase=None, identity_case=None, phase_case=None, lifecycle_case=None, death_case=None, schema=8, players=10, idle=(), idle_acts=False):
         events, movement = [], []
-        for i in range(10):
+        for i in range(players):
             guid, state = 1000 + i, 2000 + i
             path = '/Game/Characters/Agent{0}/Agent{0}_PC.Agent{0}_PC_C'.format(i)
             pawn_payload = {'PlayerState': state, 'Controller': 3000 + i}
@@ -61,10 +61,21 @@ class PhaseControllerTests(unittest.TestCase):
                 events.append({'type':'export_group_received','time_ms':0,'actor_net_guid':state,
                     'object_net_guid':state+500,'export_group_path':'/Script/ShooterGame.ProxyComponent',
                     'payload':{'PossessedCharacter':guid}})
-            for tick, time_ms in ((1, 100), (2, 200)):
+            for tick, time_ms in ((1, 100), (2, 200)) if i not in idle else ():
                 movement.append({'shooter_character_net_guid': guid, 'time_ms': time_ms,
                                  'position': {'x': i, 'y': tick, 'z': 100}, 'timestamp': tick,
                                  'yaw': 0, 'pitch': 0, 'raw_yaw': 0, 'raw_pitch': 0})
+        if idle_acts:
+            with self.envelope.open('a') as stream:
+                stream.write(json.dumps(dict(time_ms=95,group='characterUltimateUsed',observed_uint32_words=[1000+idle[0]]))+'\n')
+        if identity_case == 'agent_change':
+            path = '/Game/Characters/Other/Other_PC.Other_PC_C'
+            events.extend([
+                dict(type='actor_closed',time_ms=300,actor_net_guid=1000,channel=77,reason='destroyed'),
+                dict(type='actor_spawned',time_ms=300,actor_net_guid=1500,replication_class_path=path,location=dict(x=0,y=0,z=100)),
+                dict(type='export_group_received',time_ms=300,actor_net_guid=1500,object_net_guid=1500,export_group_path=path,payload=dict(PlayerState=2000)),
+                dict(type='export_group_received',time_ms=300,actor_net_guid=2000,object_net_guid=2000,
+                    export_group_path='/Script/ShooterGame.AresPlayerState',payload=dict(SpawnedCharacter=1500,PossessedCharacter=1500))])
         if lifecycle_case:
             events.append({'type':'actor_closed','time_ms':200,'actor_net_guid':1000,'channel':77,
                 'reason':'dormancy' if lifecycle_case=='dormancy' else 'destroyed'})
@@ -149,6 +160,54 @@ class PhaseControllerTests(unittest.TestCase):
         with patch.object(sys, 'argv', args), contextlib.redirect_stdout(io.StringIO()):
             build_stream_match.main()
         return json.loads((out / 'match-data.json').read_text())
+
+    def tracks_header(self):
+        raw = (self.base / 'match' / 'player-tracks.bin').read_bytes()
+        magic, version, players = struct.unpack_from('<8sII', raw)
+        return magic, version, players, [struct.unpack_from('<iiq', raw, 16 + 16*i) for i in range(players)]
+
+    def test_one_to_ten_players_and_odd_counts_build_a_match(self):
+        for players in (1, 2, 3, 7, 9, 10):
+            with self.subTest(players=players):
+                self.setUp()
+                match = self.build(players=players)
+                self.assertEqual([p['index'] for p in match['players']], list(range(players)))
+                self.assertEqual(match['counts']['players'], players)
+                self.assertNotIn('players_left_out', match)
+                magic, version, count, directory = self.tracks_header()
+                self.assertEqual((magic, version, count), (b'MVMTRK1\0', 1, players))
+                self.assertEqual([row[0] for row in directory], [p['character_guid'] for p in match['players']])
+                self.assertEqual(directory[0][2], 16 + 16*players)
+
+    def test_more_than_ten_players_get_one_clear_sentence(self):
+        with self.assertRaisesRegex(build_stream_match.ReplayRefused, '^This replay has 12 players, and Valorant Director opens matches with up to 10.$'):
+            self.build(players=12)
+        self.assertFalse((self.base / 'match' / 'manifest.json').exists())
+
+    def test_a_replay_without_rounds_or_players_is_refused_in_one_sentence(self):
+        self.envelope.write_text('')
+        with self.assertRaisesRegex(build_stream_match.ReplayRefused, 'has no rounds'):
+            self.build(players=12)
+        self.setUp()
+        with self.assertRaisesRegex(build_stream_match.ReplayRefused, 'no player with recorded movement'):
+            self.build(players=0)
+
+    def test_agent_change_during_the_match_is_refused_in_one_sentence(self):
+        with self.assertRaisesRegex(build_stream_match.ReplayRefused, 'changes agent during this match'):
+            self.build(identity_case='agent_change')
+
+    def test_player_who_never_moved_is_left_out_and_named(self):
+        match = self.build(idle=(3,), death_case='rpc')
+        self.assertEqual([p['character_guid'] for p in match['players']], [1000, 1001, 1002, *range(1004, 1010)])
+        self.assertEqual([p['index'] for p in match['players']], list(range(9)))
+        self.assertEqual(match['players_left_out'], [dict(character_guid=1003, player_state_guid=2003, agent_codename='Agent3', reason='no recorded movement')])
+        self.assertEqual((match['kills'][0]['killer'], match['kills'][0]['victim']), (0, 1))
+        self.assertEqual(self.tracks_header()[2], 9)
+
+    def test_player_without_movement_but_with_recorded_actions_is_never_dropped(self):
+        with self.assertRaisesRegex(ValueError, 'recorded actions but no movement'):
+            self.build(idle=(3,), idle_acts=True)
+        self.assertFalse((self.base / 'match' / 'manifest.json').exists())
 
     def test_schema9_object_references_are_reduced_to_guids(self):
         self.assertEqual(build_stream_match.payload_guids({

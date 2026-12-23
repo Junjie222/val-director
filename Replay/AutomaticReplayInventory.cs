@@ -11,7 +11,7 @@ static class AutomaticReplayInventory
 {
  const string CurrentBuild = "++Ares-Core+release-13.08";
  const string BodyManifestSha256 = "3fdb85cd1acd7cd94a27e527bb29c84c96b18cbe9a0450b8942a426fbef5c731";
- const string PovManifestSha256 = "dde17da3356e298ed4c117fc815a497b9a33ae5e9b0dc8daf4f8c43c3e9012bc";
+ const string PovManifestSha256 = PovRigAnimation.ManifestSha256;
  internal const string PittReceiptName = ".automatic-replay-pitt-map.json";
  static readonly object gate = new();
  sealed record LightmapDigest(string Stamp, string? Sha256);
@@ -136,7 +136,7 @@ static class AutomaticReplayInventory
    // Record the observed stamps. A repair during discovery is picked up on the next scan.
    generation = Generation(files, dependencyList, path => fileStamps.TryGetValue(path, out var stamp) ? stamp : dependencies[path]);
    var inventory = new ReplayPreparationInventory(maps.ToArray(), agents.ToArray())
-   { AgentSelection = "desktop-order-1", AssetRevision = Hash(Encoding.UTF8.GetBytes(generation)) };
+   { AgentSelection = "desktop-order-1", StandIns = true, AssetRevision = Hash(Encoding.UTF8.GetBytes(generation)) };
    foreach (var path in lightmapDigests.Keys.Where(path => !dependencies.ContainsKey(path)).ToArray()) lightmapDigests.Remove(path);
    if (lightmapValidator is null) cache[appRoot] = new(generation, dependencyList, inventory, lightmapDigests, retryLightmaps);
    return inventory;

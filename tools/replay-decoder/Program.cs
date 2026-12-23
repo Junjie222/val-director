@@ -5,6 +5,7 @@ using System.Text.Json;
 using CliReader.JsonExport;
 using Microsoft.Extensions.Logging.Abstractions;
 using Replay.Encoding.Archives;
+using Replay.Encoding.PayloadEncryption;
 using Replay.Models.Events;
 using Replay.Valorant;
 using Replay.Valorant.Events;
@@ -12,19 +13,23 @@ using Replay.Valorant.Events.Movement;
 
 if (args.Length == 0 || args[0] is "--help" or "-h")
 {
-    Console.WriteLine("BoundedReplayDecoder metadata|export <replay.vrf> <new-output-directory> [default]");
+    Console.WriteLine("BoundedReplayDecoder metadata|export <replay.vrf> <new-output-directory> [default] [as=<registered version>]");
+    Console.WriteLine("as= tries a registered version's payload transform on a replay whose own version has none; metadata lists the versions worth trying.");
     Console.WriteLine("Limits scale with the replay: 800 MiB + 2x input working set, 10 min + 30 s per MiB elapsed, 1 GiB or 24x input output (8 MiB reserved for manifests/audit), 1 GiB input.");
     Console.WriteLine("Export prints \"progress <0-100>\" lines while it reads the replay timeline.");
     Console.WriteLine("Export streams schema-9 events.ndjson.gz + movement.ndjson.gz (gzip Fastest); manifest.json is committed only after a completed parse.");
     return 0;
 }
-if (args.Length is < 3 or > 4 || args[0] is not ("metadata" or "export")) return 2;
+if (args.Length is < 3 or > 5 || args[0] is not ("metadata" or "export")) return 2;
 
 var mode = args[0];
 var source = Path.GetFullPath(args[1]);
 var output = Path.GetFullPath(args[2]);
-var profile = args.Length == 4 ? args[3] : "default";
+var profile = args.Length > 3 ? args[3] : "default";
+var standIn = args.Length == 5 ? args[4] : null;
 if (profile != "default") { Console.Error.WriteLine("Only the default profile is allowed in this bounded harness."); return 2; }
+if (standIn is not null && (mode != "export" || !standIn.StartsWith("as=", StringComparison.Ordinal) || !UntestedVersions.Known.Contains(standIn = standIn[3..])))
+{ Console.Error.WriteLine("Only an export can use as=, with a registered version."); return 2; }
 if (!File.Exists(source)) { Console.Error.WriteLine("Replay input does not exist."); return 2; }
 var rootValue = Environment.GetEnvironmentVariable("MVM_PREPARATION_APP_ROOT");
 if (string.IsNullOrWhiteSpace(rootValue))
@@ -115,7 +120,9 @@ try
             game_protocol = metadata.ReplayHeader.GameNetworkProtocolVersion,
             ue4_version = metadata.UEVersion.UE4Version, ue5_version = metadata.UEVersion.UE5Version,
             full_parse_support_status = metadata.FullParseSupportStatus.ToString(),
-            full_parse_unsupported_reason = metadata.FullParseUnsupportedReason
+            full_parse_unsupported_reason = metadata.FullParseUnsupportedReason,
+            untested_candidates = metadata.FullParseSupportStatus == ValorantReplaySupportStatus.Supported ? [] : UntestedVersions.Candidates(metadata.ReplayVersion.Branch, bytes),
+            newest_version = UntestedVersions.Newest
         };
         File.WriteAllText(Path.Combine(output, "metadata.json"), JsonSerializer.Serialize(value, new JsonSerializerOptions { WriteIndented = true }));
         Outcome("completed", null, value);
@@ -131,12 +138,18 @@ try
         Stream Compressed(string name) => new GZipStream(limits.Wrap(new FileStream(Path.Combine(output, name), FileMode.CreateNew, FileAccess.Write, FileShare.Read)), CompressionLevel.Fastest);
         sink = new ReplayExportSink(new NdjsonWriter(Compressed("events.ndjson.gz")), new NdjsonWriter(Compressed("movement.ndjson.gz")), new ReplayEventJsonWriter(new ReplayJsonNormalizer()));
         ValorantReplayReadResult result;
+        PayloadTransformRegistry.StandInVersion = standIn;
+        var usesStandIn = false;
         try
         {
             var selected = ExportOptions.Create(source, output, profile);
             uint durationMs;
             using (var header = new FBinaryArchive((ReadOnlyMemory<byte>)bytes))
-                durationMs = (uint)Math.Max(0, new ValorantReplayReader(loggerFactory: NullLoggerFactory.Instance).ReadMetadata(header).ReplayInfo.LengthInMs);
+            {
+                var info = new ValorantReplayReader(loggerFactory: NullLoggerFactory.Instance).ReadMetadata(header);
+                durationMs = (uint)Math.Max(0, info.ReplayInfo.LengthInMs);
+                usesStandIn = standIn is not null && !UntestedVersions.Known.Contains(info.ReplayVersion.Branch);
+            }
             var events = new ValorantEventEnricher(new BoundedSink(sink, limits, durationMs));
             var reader = new ValorantReplayReader(NullLoggerFactory.Instance, events, selected.ParseProfile, SwiftplayCharacterStateDescriptor.CreateCatalog());
             result = reader.Read(archive);
@@ -153,7 +166,7 @@ try
         }
         new ReplayExportManifestWriter().Write(output, source, sourceHash, sourceBytes, profile, result, sink.Statistics);
         limits.Check();
-        Outcome("completed", null, new { parse_status = result.Status.ToString(), diagnostics = result.TotalDiagnosticCount, packets = result.PacketStats.PacketCount });
+        Outcome("completed", null, new { parse_status = result.Status.ToString(), diagnostics = result.TotalDiagnosticCount, packets = result.PacketStats.PacketCount, stand_in_version = usesStandIn ? standIn : null });
     }
     return 0;
 }
@@ -166,6 +179,38 @@ catch (Exception exception)
     return exception is BudgetExceededException ? 124 : 1;
 }
 finally { BudgetGuard.Active = null; }
+
+// A new patch usually changes the payload transform, and sometimes it does not. Only a replay with the known file format is worth
+// a try: the newest version before it, then the first one after it. The caller accepts nothing but a complete clean read.
+internal static class UntestedVersions
+{
+    internal static readonly IReadOnlySet<string> Known = PayloadTransformRegistry.CreateDefault().Versions.ToHashSet(StringComparer.Ordinal);
+    private static readonly (int Major, int Minor, string Branch)[] Ordered =
+        [.. Known.Select(Parse).OfType<(int, int, string)>().OrderBy(v => v.Item1).ThenBy(v => v.Item2)];
+    internal static string Newest => Ordered[^1].Branch;
+    private static (int, int, string)? Parse(string branch)
+    {
+        var match = System.Text.RegularExpressions.Regex.Match(branch, @"\A\+\+Ares-Core\+release-(\d{1,3})\.(\d{1,3})\z");
+        return match.Success ? (int.Parse(match.Groups[1].Value), int.Parse(match.Groups[2].Value), branch) : null;
+    }
+    internal static string[] Candidates(string branch, byte[] replay)
+    {
+        if (Known.Contains(branch) || Parse(branch) is not var (major, minor, _)) return [];
+        var before = Ordered.LastOrDefault(v => (v.Major, v.Minor).CompareTo((major, minor)) < 0).Branch;
+        if (before is null) return [];
+        var after = Ordered.FirstOrDefault(v => (v.Major, v.Minor).CompareTo((major, minor)) > 0).Branch;
+        var previous = PayloadTransformRegistry.StandInVersion;
+        try
+        {
+            // With a transform in place the reader still refuses an unknown replay, network or engine format.
+            PayloadTransformRegistry.StandInVersion = before;
+            using var header = new FBinaryArchive((ReadOnlyMemory<byte>)replay);
+            var support = new ValorantReplayReader(loggerFactory: NullLoggerFactory.Instance).ReadMetadata(header).FullParseSupportStatus;
+            return support == ValorantReplaySupportStatus.Supported ? [.. new[] { before, after }.OfType<string>()] : [];
+        }
+        finally { PayloadTransformRegistry.StandInVersion = previous; }
+    }
+}
 
 internal sealed class BoundedSink(ReplayExportSink inner, BudgetGuard budget, uint durationMs) : IReplayEventSink, IRemoteCharacterMovementSink
 {

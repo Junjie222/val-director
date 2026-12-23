@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 namespace ValorantMvm;
 
 enum ReplayPreparationState { WaitingForFile, Queued, Preparing, WaitingForResources, Ready, NeedsMapAssets, NeedsAgentAssets, UnsupportedVersion, Failed, Cancelled }
-sealed record ReplayPreparationItem(string SourcePath, string? Sha256, ReplayPreparationState State, string Stage, string Message, string? ManifestPath = null, IReadOnlyList<string>? UnavailableLayers = null, IReadOnlyList<string>? LogPaths = null, string? DetailsDirectory = null, bool MatchPrepared = false);
+sealed record ReplayPreparationItem(string SourcePath, string? Sha256, ReplayPreparationState State, string Stage, string Message, string? ManifestPath = null, IReadOnlyList<string>? UnavailableLayers = null, IReadOnlyList<string>? LogPaths = null, string? DetailsDirectory = null, bool MatchPrepared = false, string? ErrorDetail = null);
 sealed record ReplayPreparationSnapshot(IReadOnlyList<ReplayPreparationItem> Items, string Status);
 sealed record ReplayPreparationResources(bool CanRun, string Reason = "");
 sealed record ReplayPreparationMap(string Codename, string ManifestPath, string ManifestSha256, bool Placeholder = false, string? NativePackage = null, IReadOnlyList<string>? ReplayBuilds = null, string? CompatibilityBasis = null)
@@ -23,6 +23,9 @@ sealed record ReplayPreparationInventory(IReadOnlyList<ReplayPreparationMap> Map
 {
  [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
  public string? AgentSelection { get; init; }
+ // Lets the worker finish a match whose map or agents are not on this PC (flat map, named stand-in agents). Absent = the strict behaviour.
+ [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+ public bool? StandIns { get; init; }
  // The scheduler watches local dependency stamps; the worker still receives only pinned manifests.
  [JsonIgnore]
  internal string AssetRevision { get; init; } = "";
@@ -73,6 +76,7 @@ sealed record ReplayPreparationWorkerResult
  public string? PreparedManifestSha256 { get; init; }
  public string Stage { get; init; } = "";
  public string Message { get; init; } = "";
+ public string? ErrorDetail { get; init; }
  public JsonElement UnavailableLayers { get; init; } = JsonSerializer.SerializeToElement(new Dictionary<string, string>());
  public string[] LogPaths { get; init; } = [];
 }
