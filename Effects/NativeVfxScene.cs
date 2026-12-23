@@ -40,6 +40,8 @@ internal static partial class NativeVfxScene
  internal static bool ScopedEnabled=>AbilityData.Available&&NativeVfx.ScopedClaimActive;
  // Verification only (--verify-native-vfx): extra parts (synthetic, no assets) appended to the world parts of every frame.
  internal static Func<ReplayFrame,IEnumerable<Part>>? CheckParts;
+ // Health check only: told which recorded world actor, or which part of it, is left out and why (actor, class, reason, asset). Null in the app.
+ [ThreadStatic] internal static Action<int,string,string,string?>? DropSink;
  const long TailMs=3000;
  internal static bool DrawsOwnerCameraEffects(string container)=>OwnerEffectContainers.Contains(container)||container is IsoSuppressed||container.StartsWith(IsoX+"FXC_Sequoia_X_Teleport",StringComparison.Ordinal);
  static Point3D Ue(Point3D native)=>new(native.X,-native.Y,native.Z);
@@ -104,13 +106,13 @@ internal static partial class NativeVfxScene
    // Only world actors: equipment objects are held abilities (their 1P/3P weapon meshes follow the owner, not a world point); the
    // Iso arena/orbs/shields/covers keep their dedicated native presentation.
    if(o.Kind is not("world_object" or "projectile" or "ability_pawn")||t<o.StartMs||t>=o.EndMsExclusive+TailMs)continue;
-   if(skipClass?.Invoke(o.ClassPath)==true||scoped&&bundle is null&&!NativeVfx.IsClassPatchCompatible(o.ClassPath))continue;
+   if(skipClass?.Invoke(o.ClassPath)==true)continue;if(scoped&&bundle is null&&!NativeVfx.IsClassPatchCompatible(o.ClassPath)){DropSink?.Invoke(o.ActorGuid,o.ClassPath,"not_cleared_for_version",null);continue;}
    if(frame.Hidden is not null&&frame.HidesPlayer(PlayerVisibility.OwnerOf(o)))continue;// Player visibility: ability actors leave with their owner
-   if(vfx.ActorFor(o.ClassPath) is not { } actor||actor.Components.Length==0&&!HasWorldFx(vfx,o,actor))continue;var active=t<o.EndMsExclusive;
+   if(vfx.ActorFor(o.ClassPath) is not { } actor){DropSink?.Invoke(o.ActorGuid,o.ClassPath,"not_bundled",null);continue;}if(actor.Components.Length==0&&!HasWorldFx(vfx,o,actor)){DropSink?.Invoke(o.ActorGuid,o.ClassPath,"no_components",null);continue;}var active=t<o.EndMsExclusive;
    Func<double,Matrix3D> at;string basis;var age=(t-o.StartMs)/1000d;var stop=(o.EndMsExclusive-o.StartMs)/1000d;
    if(o.Kind=="projectile")
    {
-    if(ImpactFor(data,o) is not { } impact){if(StraightFlight(vfx,o) is not { } straight)continue;at=straight;basis="inferred straight flight (native ProjectileSpeed, gravity 0) from the recorded launch for the recorded life";}
+    if(ImpactFor(data,o) is not { } impact){if(StraightFlight(vfx,o) is not { } straight){DropSink?.Invoke(o.ActorGuid,o.ClassPath,"no_flight_path",null);continue;}at=straight;basis="inferred straight flight (native ProjectileSpeed, gravity 0) from the recorded launch for the recorded life";}
     else
     {
      if(t>=impact.StartMs+TailMs)continue;if(t>=impact.StartMs)active=false;stop=Math.Min(stop,(impact.StartMs-o.StartMs)/1000d);
@@ -218,14 +220,14 @@ internal static partial class NativeVfxScene
    if(c.Mesh?.StartsWith("/Game/TEMPASSETS/",StringComparison.Ordinal)==true)continue;
    if(c.Type=="ParticleSystemComponent"&&vfx.System(TeamTemplate(vfx,actor,c,ally)??c.Particle) is { } system)
    {AddSystem(parts,vfx,system,new(s=>{var m=local;m.Append(owner.At(s));return m;},owner.Age,owner.StopAge,owner.Seed*7919+c.Name.Length,owner.Source+" / "+c.Name),view,pov,ally);continue;}
-   if(!active||c.Mesh is null||vfx.Mesh(c.Mesh) is not { } mesh)continue;if(c.Type=="SkeletalMeshComponent")mesh=AbilityCreatures.Pose(mesh,owner.At,owner.Age,owner.StopAge,owner.Seed,owner.Source);
+   if(!active||c.Mesh is null)continue;if(vfx.Mesh(c.Mesh) is not { } mesh){DropSink?.Invoke(owner.Seed,owner.Source,"mesh_missing",c.Mesh);continue;}if(DropSink is not null&&c.Type=="SkeletalMeshComponent"&&!AbilityCreatures.Has(c.Mesh))DropSink(owner.Seed,owner.Source,"bind_pose_mesh",c.Mesh);if(c.Type=="SkeletalMeshComponent")mesh=AbilityCreatures.Pose(mesh,owner.At,owner.Age,owner.StopAge,owner.Seed,owner.Source);
    var world=local;
    if(SonarScale(actor,c,mesh,owner.Age) is { } radiusScale){var s=new Matrix3D();s.Scale(radiusScale);s.Append(world);world=s;}
    world.Append(owner.At(owner.Age));
    foreach(var section in mesh.Sections)
    {
     var own=section.Slot<mesh.Slots.Length?mesh.Slots[section.Slot]:null;var material=section.Slot<c.Materials.Length&&c.Materials[section.Slot] is { } over&&!(own is not null&&OverlayOverride(over))?over:own;
-    if(vfx.SurfaceFor(TeamVariant(vfx,material,ally)) is not { } surface)continue;
+    if(vfx.SurfaceFor(TeamVariant(vfx,material,ally)) is not { } surface){DropSink?.Invoke(owner.Seed,owner.Source,"surface_missing",material);continue;}
     AddMesh(parts,section,world,surface,1,1,1,1,owner.Source+" / "+c.Name,view.Eye,pov,"component");
    }
   }
