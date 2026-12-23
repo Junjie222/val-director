@@ -3,7 +3,7 @@
   prepare_effects.py --out <work folder> --pack <new pack folder> --build-scan <build-scan.json> [--agents Smonk,Hunter]
 
 One listing of the installed packages; then for each agent two exports through the map kit's guard (its classes with everything they
-draw, then the animations of its first-person abilities and creatures) and its bundle <Code>/ (mvm-native-vfx-1); last _Common/, the
+draw, then the animations of its abilities and creatures) and its bundle <Code>/ (mvm-native-vfx-1); last _Common/, the
 flashes, hits and wall impacts of the default guns and the effects of the spike and the orbs. Classes come from the installed game's own
 package list, never from a replay, so no bundle holds recorded data. effects-manifest.json (mvm-effects-set-1) names the game version,
 every bundle with its hash, every file, and what was left out and why.
@@ -30,6 +30,7 @@ EXCLUDE = [r'/Console/', r'_Console\.uasset$', r'/CharSelect/', r'/(PS_)?AgentSe
 # The packages outside the agents' folders that gun_effects.py looks for.
 LISTED = [CHARACTERS, gun_effects.GUNS, *(f'ShooterGame/Content/{folder}/' for folder in ('Environment/PhysicalMaterials', 'Equippables/Bomb', 'GameModes/Bomb', 'GameObjects/CollectibleOrbs', 'Blueprints/Environment', 'Gear'))]
 SKELETONS = [CHARACTERS + '_Core/1P/Models/FP_Core_Skeleton.uasset', CHARACTERS + '_Core/3P/Models/Core_Skeleton.uasset']
+SUPPLEMENT = 'ability-3p/supplement.json'  # held poses, casts and held models as others see them; the app reads the list ability_supplements
 COMMON = '_Common'  # what belongs to no agent; the app loads a bundle whose name starts with _ for every match
 PARTS = {'muzzle': 'muzzle/native-muzzle-profiles.json', 'muzzle_materials': 'muzzle/materials-manifest.json', 'hits': 'hits/native-vfx.json', 'impacts': 'impacts/world-impacts.json'}
 
@@ -104,11 +105,11 @@ def prepare(run, pack, version, animation, effect, wanted=None):
     for code, folder in [*((code, out / 'agents' / code) for code in done), *([] if problem else [(COMMON, out / 'shared' / COMMON)])]:
         shutil.copytree(folder / 'bundle', pack / code, copy_function=link); report = read_json(folder / 'bundle.report.json')
         row = {'code': code, 'manifest': f'{code}/native-vfx.json', **report['native-vfx.json'], 'files_manifest_sha256': sha256(pack / code / 'manifest.json'), 'classes_in_game': report['classes_in_game'], 'classes_exported': report['classes_exported'], 'total_bytes': report['bytes']}
-        rows.append({**row, 'guns': report['counts']['guns'], **{name: f'{code}/{path}' for name, path in PARTS.items() if (pack / code / path).is_file()}} if code == COMMON else {**row, 'first_person': len(report['first_person']), 'creatures': len(report['creatures'])})
+        rows.append({**row, 'guns': report['counts']['guns'], **{name: f'{code}/{path}' for name, path in PARTS.items() if (pack / code / path).is_file()}} if code == COMMON else {**row, 'first_person': len(report['first_person']), 'third_person': report['third_person'], 'creatures': len(report['creatures'])})
         left += [{'agent': code, 'class': row['class'], 'reason': row['reason'] + (f" ({row['particle'].rsplit('/', 1)[-1]})" if row.get('particle') else '')} for row in report['left_out']]
     files = [{'path': path.relative_to(pack).as_posix(), 'bytes': path.stat().st_size, 'sha256': path.stem if len(path.stem) == 64 else sha256(path)} for path in sorted(pack.rglob('*')) if path.is_file()]
-    write_json(pack / 'effects-manifest.json', {'schema': SCHEMA, 'game_version': version, 'replay_builds': [version], 'made': [row['code'] for row in rows], 'agents': rows, 'left_out': [{**row, 'part': f"{row['agent']} {row['class'] or ''}".strip()} for row in left], 'files': files,
-               'scope': 'Ability classes and effect containers of the default agents: particle systems, material parameters, pictures, meshes, first-person ability animations and creatures; flashes, hits and wall impacts of the default guns and the effects of the spike and the orbs. No skins, sounds or recorded data. Script choices (which variant plays when) are not in these files.'})
+    write_json(pack / 'effects-manifest.json', {'schema': SCHEMA, 'game_version': version, 'replay_builds': [version], 'made': [row['code'] for row in rows], 'agents': rows, 'ability_supplements': [{'agent': row['code'], 'file': f"{row['code']}/{SUPPLEMENT}", 'sha256': sha256(pack / row['code'] / SUPPLEMENT)} for row in rows if (pack / row['code'] / SUPPLEMENT).is_file()], 'left_out': [{**row, 'part': f"{row['agent']} {row['class'] or ''}".strip()} for row in left], 'files': files,
+               'scope': 'Ability classes and effect containers of the default agents: particle systems, material parameters, pictures, meshes, ability animations and held models in first and third person, creatures; flashes, hits and wall impacts of the default guns and the effects of the spike and the orbs. No skins, sounds or recorded data. Script choices (which variant plays when) are not in these files.'})
     log(json.dumps({'agents': len(done), 'left_out': len(left), 'bytes': sum(row['total_bytes'] for row in rows)}))
 
 

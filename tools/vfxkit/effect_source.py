@@ -102,8 +102,10 @@ class Source:
         return next((item.get('Data', {}) for key, item in names.items() if key.lower() == stem.lower()), None)
 
     def defaults(self, path):
-        """The class defaults as the package states them (only what differs from the parent)."""
-        return next((item.get('Data', {}).get('Properties') or {} for item in self.objects(path) if item['Name'].startswith('Default__')), {})
+        """The class defaults as the package states them (only what differs from the parent). A component that kept its own class's
+        default name can stand before them in the package."""
+        found = [item for item in self.objects(path) if item['Name'].startswith('Default__')]; own = f'default__{leaf(path)}_c'.lower()
+        return (next((item for item in found if item['Name'].lower() == own), found[0]).get('Data', {}).get('Properties') or {}) if found else {}
 
     def class_object(self, path):
         doc = self.document(path)

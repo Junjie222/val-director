@@ -26,6 +26,7 @@ SPECIAL = {'Ability_Hunter_Q_RevealBolt_Signature': {**BOW, 'hide': {'ArrowMeshC
 BLEND = .25  # the engine's montage blend time; the reader omits values that equal it
 CAMERA = ('None', 'Camera', 'CameraSocket', 'VFX_Camera', 'VFX_CameraSocket')
 MAX_BINARY = 192 << 20
+CLEAR = re.compile(r'(^|_)Clear(_|$)')  # the game's own see-through material, put on meshes that only carry others
 
 
 def owner(path):
@@ -60,6 +61,37 @@ def containers(source, chain, listed):
     return sorted(c for c in found if source.has(c))
 
 
+def components(source, effect):
+    """The component templates of an effect container and of the containers it is made from; the nearest one counts."""
+    seen = set()
+    for c in source.chain(effect) or [effect]:
+        for item in source.objects(c):
+            if item['Name'] not in seen: seen.add(item['Name']); yield item
+
+
+COMPASS = {'N': 0, 'NE': 45, 'E': 90, 'SE': 135, 'S': 180, 'SW': -135, 'W': -90, 'NW': -45}
+
+
+def heading(name):  # 'TP_X_Dash_NorthWest_Montage' -> -45, 'FP_X_DashN_Montage' -> 0
+    m = re.search(r'(?:_|Dash)(N(?:orth)?|S(?:outh)?)?(E(?:ast)?|W(?:est)?)?(?:_Montage)?$', name); return COMPASS.get(''.join(p[0] for p in m.groups() if p)) if m else None
+
+
+def by_direction(source, effect, side):
+    """[(property, play rate, montage, [degrees])]: what an effect container plays by the direction its owner moves in. The keys are
+    unnamed numbers; what they stand for is read from the names of the map that spells most directions out."""
+    maps = {}; rates = {}
+    for c in source.chain(effect):
+        for key, value in source.defaults(c).items():
+            rows = [(str(r.get('Key')), reference(r.get('Value'), 'AnimMontage', 'AnimSequence')) for r in value if isinstance(r, dict)] if isinstance(value, list) else []
+            if rows and all(k.startswith('Enum_MovementDirection::') for k, _ in rows) and any(p for _, p in rows): maps.setdefault(key, {k: p for k, p in rows if p})
+            elif isinstance(value, (int, float)) and re.fullmatch(r'AnimPlayRate[13]P', key): rates.setdefault(key[-2:], float(value))
+    named = max(({k: heading(leaf(p)) for k, p in m.items()} for m in maps.values()), key=lambda m: len({v for v in m.values() if v is not None}), default={}); found = {}
+    for key, rows in maps.items():
+        for k, p in rows.items():
+            if key.endswith(side) and named.get(k) is not None: found.setdefault((key, p), []).append(named[k])
+    return [(key, rates.get(side, 1.0), p, sorted(degrees, key=lambda d: (abs(d), d))) for (key, p), degrees in found.items()]
+
+
 def slot_name(key):  # a slot is written as an object reference or as that object's path
     if isinstance(key, dict): key = key.get('ObjectName') or key.get('AssetPathName') or key.get('ObjectPath') or ''
     return re.split(r"[.:']", str(key).rstrip("'"))[-1]
@@ -73,28 +105,37 @@ def slot_map(source, chain, key):
     return {k: v for k, v in slots.items() if v}
 
 
+def equipment(source, chain, component):
+    """(mesh, the component's own values, the static meshes hung on it) of the model an ability holds."""
+    own = {}
+    for c in reversed(chain):
+        for name in (component, component + '_GEN_VARIABLE'): own.update((source.named(c, name) or {}).get('Properties') or {})
+    mesh = reference(own.get('SkeletalMesh')); attachments = []; seen = set()
+    for c in reversed(chain) if mesh else ():
+        for item in source.objects(c):
+            node = (item.get('Data') or {}).get('Properties') or {}; variable = node.get('InternalVariableName')
+            if not item['Name'].startswith('SCS_Node') or node.get('ParentComponentOrVariableName') != component or not variable or variable in seen: continue
+            part = next((p for p in ((source.named(k, variable + '_GEN_VARIABLE') or {}) for k in chain) if p.get('Type') == 'StaticMeshComponent' and reference((p.get('Properties') or {}).get('StaticMesh'))), None)
+            if part:
+                seen.add(variable); p = part['Properties']
+                attachments.append({'variable': variable, 'socket': node.get('AttachToName'), 'mesh': reference(p['StaticMesh']), 'overrides': replaced(p), 'location': p.get('RelativeLocation'), 'rotation': p.get('RelativeRotation'), 'scale': p.get('RelativeScale3D')})
+    return mesh, own, attachments
+
+
+def replaced(component): return [reference(m) for m in component.get('OverrideMaterials') or []]  # by material slot; None keeps the mesh's own
+
+
 def find(source, classes):
     found = []
     for path in classes:
         name = leaf(path)
         if not re.match(r'(Ability|Equippable|Gun)_', name): continue
-        chain = source.chain(path); arms = slot_map(source, chain, 'CharacterAnims1P'); gun = slot_map(source, chain, 'GunAnims1P'); mesh = None
-        for c in chain:
-            for component in ('WeaponMesh1P', 'WeaponMesh1P_GEN_VARIABLE'):
-                mesh = mesh or reference(((source.named(c, component) or {}).get('Properties') or {}).get('SkeletalMesh'))
-            if mesh: break
-        attachments = []; seen = set()
-        for c in reversed(chain) if mesh else ():
-            for item in source.objects(c):
-                node = (item.get('Data') or {}).get('Properties') or {}; variable = node.get('InternalVariableName')
-                if not item['Name'].startswith('SCS_Node') or node.get('ParentComponentOrVariableName') != 'WeaponMesh1P' or not variable or variable in seen: continue
-                part = next((p for p in ((source.named(k, variable + '_GEN_VARIABLE') or {}) for k in chain) if p.get('Type') == 'StaticMeshComponent' and reference((p.get('Properties') or {}).get('StaticMesh'))), None)
-                if part:
-                    seen.add(variable); p = part['Properties']
-                    attachments.append({'variable': variable, 'socket': node.get('AttachToName'), 'mesh': reference(p['StaticMesh']), 'location': p.get('RelativeLocation'), 'rotation': p.get('RelativeRotation'), 'scale': p.get('RelativeScale3D')})
+        chain = source.chain(path); arms = slot_map(source, chain, 'CharacterAnims1P'); gun = slot_map(source, chain, 'GunAnims1P'); mesh, own, attachments = equipment(source, chain, 'WeaponMesh1P')
         montages = []; particles = []; effects = containers(source, chain, classes)
         for effect in effects:
-            for item in source.objects(effect):
+            for name_, rate, clip, degrees in by_direction(source, effect, '1P'):
+                montages.append({'fxc': effect, 'component': name_, 'component_type': 'class defaults', 'target': 'arms', 'montage': clip, 'stop_with_effect': False, 'play_rate': rate, 'motion_direction_degrees': degrees[0], 'motion_directions_degrees': degrees})
+            for item in components(source, effect):
                 kind = item['Type'] or ''; data = item.get('Data') or {}; at = {'fxc': effect, 'component': item['Name'], 'component_type': kind}
                 if kind.startswith('Comp_FXC_PlayAnimation') and 'Attachment' not in kind:
                     p = with_defaults(source, data); clip = reference(p.get('1P_Animation'))
@@ -113,7 +154,7 @@ def find(source, classes):
         special = SPECIAL.get(name, {}); wanted = {v for role, k in ARMS_SLOTS.items() if (v := arms.get(k))} | {v for k in GUN_SLOTS.values() if (v := gun.get(k))} | {m['montage'] for m in montages}
         if not wanted: continue
         attach = next((v for c in chain if (v := source.defaults(c).get('EquippableAttachPoint1P'))), None)
-        found.append({'class': name, 'package': source.name(path), 'agent': owner(path), 'chain': chain, 'arms': arms, 'gun': gun, 'attach': attach or DEFAULT_ATTACH, 'attach_inferred': attach is None, 'mesh': mesh, 'attachments': attachments, 'fxc': effects,
+        found.append({'class': name, 'package': source.name(path), 'agent': owner(path), 'chain': chain, 'arms': arms, 'gun': gun, 'attach': attach or DEFAULT_ATTACH, 'attach_inferred': attach is None, 'mesh': mesh, 'overrides': replaced(own), 'attachments': attachments, 'fxc': effects,
                       'montages': montages, 'particles': particles, 'clips': sorted(wanted | {CORE_POSE} | ({special['hold'], special['graph']} if special else set()))})
     return found
 
@@ -130,8 +171,9 @@ def vector(v, default): return [float(v.get(k, d)) for k, d in zip('XYZ', defaul
 
 
 class Clips:
-    """The poses of every used clip, one after another; a clip is stored once per target."""
-    def __init__(self, clips): self.s = clips; self.data = bytearray(b'MVMPOV01' + struct.pack('<II', 1, 0)); self.rows = {}; self.missing = {}
+    """The poses of every used clip, one after another; a clip is stored once per target. named(path) is the name it gets, refused(path,
+    target) why it may not be used."""
+    def __init__(self, clips, named=lambda path: PREFIX + leaf(path), refused=lambda path, target: None): self.s = clips; self.named = named; self.refused = refused; self.data = bytearray(b'MVMPOV01' + struct.pack('<II', 1, 0)); self.rows = {}; self.missing = {}
 
     def skeleton(self, path):
         facts = self.s.facts(path)
@@ -143,7 +185,9 @@ class Clips:
         path = self.s.name(path); key = path, target
         if key in self.rows: return self.rows[key]
         if path in self.missing: return None
-        try: record = self.read(path, target, library)
+        try:
+            if why := self.refused(path, target): raise ValueError(why)
+            record = self.read(path, target, library)
         except (OSError, ValueError, KeyError, TypeError) as error: self.missing[path] = str(error)[:200] or 'unreadable'; return None
         self.rows[key] = record; return record
 
@@ -163,7 +207,7 @@ class Clips:
         reference = None; additive = bool(facts.get('IsAdditive')); own = additive and package_of(facts.get('RefPoseSeq')) == path
         if additive:
             bits = ''.join('1' if r else '0' for r in reliable)
-            reference = {'name': PREFIX + leaf(path), 'keyed': keyed, 'reliable': bits, 'bones': names} if own else self.add(facts['RefPoseSeq'], target, library) if facts.get('RefPoseSeq') else None
+            reference = {'name': self.named(path), 'keyed': keyed, 'reliable': bits, 'bones': names} if own else self.add(facts['RefPoseSeq'], target, library) if facts.get('RefPoseSeq') else None
             if reference is None or reference['bones'] != names: raise ValueError('the base pose of this additive clip was not exported')
             # A bone the base pose does not key and whose bind pose is not neutral cannot be told apart from a lost track.
             modes = skeleton.get('BoneTranslationRetargeting') or ['Animation'] * len(bones); rotation = []; place = []
@@ -177,18 +221,18 @@ class Clips:
                     while parent >= 0: bad = bad or rotation[parent]; parent = bones[parent]['ParentIndex']
                 reliable[i] = reliable[i] and not bad
         offset = len(self.data); self.data += raw
-        return {'name': PREFIX + leaf(path), 'target': target, 'weapon': library, 'state': 'sequence', 'byte_offset': offset, 'frames': count, 'length': float(facts['SequenceLength']), 'rate': (count - 1) / facts['SequenceLength'] if count > 1 else 0., 'rate_scale': float(facts.get('RateScale') or 1.),
+        return {'name': self.named(path), 'target': target, 'weapon': library, 'state': 'sequence', 'byte_offset': offset, 'frames': count, 'length': float(facts['SequenceLength']), 'rate': (count - 1) / facts['SequenceLength'] if count > 1 else 0., 'rate_scale': float(facts.get('RateScale') or 1.),
                 'bones': names, 'keyed': keyed, 'reliable': ''.join('1' if r else '0' for r in reliable), 'additive': additive, 'reference': reference['name'] if reference else None, 'reference_frame': int(facts.get('RefFrameIndex') or 0), 'additive_type': facts.get('AdditiveAnimType'),
                 'source_path': package_file(path), 'skeleton': facts['SkeletonPath']}
 
 
-def montage(clips, path, target, library):
-    """A montage as sections and segments, or None when it or one of its clips was not exported."""
+def montages(clips, path, target, library):
+    """A montage as sections and segments, one record for each slot it plays in; none when it or its clips were not exported."""
     facts = clips.s.facts(path); data = clips.s.main(path)
     if not facts or 'Slots' not in facts or data is None:
         single = clips.add(path, target, library)  # some containers name a sequence directly
-        return None if single is None else {'montage': leaf(path), 'length': single['length'], 'rate_scale': 1., 'blend_in': BLEND, 'blend_out': BLEND, 'auto_blend_out': True, 'slots': ['DefaultSlot'], 'sections': [{'name': 'Default', 'next': 'None', 'time': 0.}],
-                                            'segments': [{'clip': single['name'], 'start_pos': 0., 'anim_start': 0., 'anim_end': single['length'], 'rate': 1., 'loops': 1}]}
+        return [] if single is None else [{'montage': leaf(path), 'length': single['length'], 'rate_scale': 1., 'blend_in': BLEND, 'blend_out': BLEND, 'auto_blend_out': True, 'slots': ['DefaultSlot'], 'sections': [{'name': 'Default', 'next': 'None', 'time': 0.}],
+                                           'segments': [{'clip': single['name'], 'start_pos': 0., 'anim_start': 0., 'anim_end': single['length'], 'rate': 1., 'loops': 1}]}]
     props = data.get('Properties') or {}; slots = []
 
     def blend(key): v = props.get(key); return float(v['BlendTime']) if isinstance(v, dict) and 'BlendTime' in v else BLEND
@@ -199,21 +243,27 @@ def montage(clips, path, target, library):
             if clip: segments.append({'clip': clip['name'], 'start_pos': s['StartPos'], 'anim_start': s['AnimStartTime'], 'anim_end': s['AnimEndTime'], 'rate': s['AnimPlayRate'], 'loops': s['LoopingCount']})
         if segments: slots.append((slot['Slot'], segments))
     sections = [{'name': c['Name'], 'next': c['Next'], 'time': c['TimeSeconds']} for c in facts['CompositeSections']]
-    if not slots or not sections or not facts['LengthSeconds'] > 0: return None
-    longest = max(slots, key=lambda s: len(s[1]))[1]
-    return {'montage': facts['Name'], 'length': facts['LengthSeconds'], 'rate_scale': facts['RateScale'], 'blend_in': blend('BlendIn'), 'blend_out': blend('BlendOut'), 'auto_blend_out': props.get('bEnableAutoBlendOut', True), 'slots': [s[0] for s in slots], 'segments': longest, 'sections': sections}
+    if not sections or not facts['LengthSeconds'] > 0: return []
+    return [{'montage': facts['Name'], 'length': facts['LengthSeconds'], 'rate_scale': facts['RateScale'], 'blend_in': blend('BlendIn'), 'blend_out': blend('BlendOut'), 'auto_blend_out': props.get('bEnableAutoBlendOut', True), 'slots': [slot], 'segments': segments, 'sections': sections} for slot, segments in slots]
 
 
-def materials(source, files, mesh):
-    """How the program paints a first-person mesh: by the native parameters and pictures of its material slots."""
-    path = source.file(mesh, '.glb'); raw = path.read_bytes(); document = json.loads(raw[20:20 + struct.unpack_from('<I', raw, 12)[0]]); slots = [package_of(s.get('Material')) for s in (source.facts(mesh) or {}).get('MaterialSlots') or [] if s.get('Material')]; rows = []
+def montage(clips, path, target, library):
+    """The same as one record, for hands and equipment, which play one slot: the one with most segments, with every slot's name."""
+    rows = montages(clips, path, target, library); return {**max(rows, key=lambda r: len(r['segments'])), 'slots': [r['slots'][0] for r in rows]} if rows else None
+
+
+def materials(source, files, mesh, overrides=(), sub='ability-pov'):
+    """How the program paints a held mesh: by the native parameters and pictures of its material slots, or of what a class puts there."""
+    path = source.file(mesh, '.glb'); raw = path.read_bytes(); document = json.loads(raw[20:20 + struct.unpack_from('<I', raw, 12)[0]]); slots = [(package_of(s['Material']), overrides[i] if i < len(overrides) else None) for i, s in enumerate((source.facts(mesh) or {}).get('MaterialSlots') or []) if s.get('Material')]; rows = []
 
     def picture(name):
         file = source.file(name, '.png') if isinstance(name, str) else None
         if not file: return None
-        stored = files.add(file, 'ability-pov'); return {'file': stored.split('/', 1)[1], 'sha256': files.rows[stored]}
+        stored = files.add(file, sub); return {'file': stored.split('/', 1)[1], 'sha256': files.rows[stored]}
     for material in document.get('materials') or []:
-        name = material.get('name') or ''; found = next((s for s in slots if leaf(s).lower() == name.lower()), None); about = source.description(found) if found else {}
+        name = material.get('name') or ''; found, instead = next((s for s in slots if leaf(s[0]).lower() == name.lower()), (None, None)); found = instead or found
+        if instead and CLEAR.search(leaf(instead)): rows.append({'name': name, 'source_material': instead, 'missing': 'the class makes this part see-through'}); continue
+        about = source.description(found) if found else {}
         if not about: rows.append({'name': name, 'missing': 'material description not exported'}); continue
         params = about.get('Parameters') or {}; pictures = about.get('Textures') or {}; over = (params.get('Properties') or {}).get('BasePropertyOverrides') or {}; switches = params.get('Switches') or {}; two = bool(over.get('TwoSided', False)); base = {'name': name, 'source_material': found, 'double_sided': two}
         if str(over.get('ShadingModel', '')).endswith('MSM_Unlit') and switches.get('Emissive_aToggle') and picture(pictures.get('Emissive_Base')):
@@ -254,7 +304,7 @@ def stage(source, exported, abilities, files):
         montages = []
         for m in a['montages']:
             row = montage(clips, m['montage'], m['target'], name) if m['target'] != 'gun' or a['mesh'] else None
-            if row: montages.append({**row, **{k: m[k] for k in ('fxc', 'component', 'component_type', 'target', 'stop_with_effect', 'play_rate')}})
+            if row: montages.append({**row, **{k: m[k] for k in ('fxc', 'component', 'component_type', 'target', 'stop_with_effect', 'play_rate', 'motion_direction_degrees', 'motion_directions_degrees') if k in m}})
         if 'arms_reference' not in slots:
             slot('arms_reference', CORE_POSE); notes.append('No base pose of its own: the shared ability pose is used (best guess)')
         missing = sorted({p for p in a['clips'] if exported.name(p) in clips.missing or not exported.has(p)})
@@ -272,13 +322,13 @@ def stage(source, exported, abilities, files):
                 for m in montages: m['bone_filter'] = sorted({b for s in m['slots'] for b in filters[s]}) if m['target'] == 'gun' and all(s in filters for s in m['slots']) else []
             at = attach_point(arms_facts, a['attach'], 'Class attach point' + (' (best guess)' if a['attach_inferred'] else ''))
             if at:
-                stored = files.add(source.file(a['mesh'], '.glb'), 'ability-pov'); rig = {'code': name, 'rig': {'file': stored.split('/', 1)[1], 'sha256': files.rows[stored]}, 'materials': materials(source, files, a['mesh']), 'source_package': package_file(a['mesh'])[:-7], 'skeleton': rig_facts.get('SkeletonPath'),
+                stored = files.add(source.file(a['mesh'], '.glb'), 'ability-pov'); rig = {'code': name, 'rig': {'file': stored.split('/', 1)[1], 'sha256': files.rows[stored]}, 'materials': materials(source, files, a['mesh'], a['overrides']), 'source_package': package_file(a['mesh'])[:-7], 'skeleton': rig_facts.get('SkeletonPath'),
                        'attach_socket': {'socket': a['attach'], **{k: at[k] for k in ('bone', 'rotation_ue_quat', 'translation_ue_cm', 'scale', 'evidence')}}, 'attachments': []}
                 for part in a['attachments']:
                     on = attach_point(rig_facts, part['socket'], 'Attach socket on the equipment mesh'); mesh = source.file(part['mesh'], '.glb')
                     if not on or not mesh: notes.append(f"attachment left out: {part['variable']} ({'socket' if mesh else 'mesh'} not found)"); continue
                     stored = files.add(mesh, 'ability-pov')
-                    entry = {'socket': on['name'], 'socket_bone': on['bone'], 'component': part['variable'], 'parent_component': 'WeaponMesh1P', 'rig': {'file': stored.split('/', 1)[1], 'sha256': files.rows[stored]}, 'materials': materials(source, files, part['mesh']), 'source_package': package_file(part['mesh'])[:-7],
+                    entry = {'socket': on['name'], 'socket_bone': on['bone'], 'component': part['variable'], 'parent_component': 'WeaponMesh1P', 'rig': {'file': stored.split('/', 1)[1], 'sha256': files.rows[stored]}, 'materials': materials(source, files, part['mesh'], part['overrides']), 'source_package': package_file(part['mesh'])[:-7],
                              **{k: on[k] for k in ('rotation_ue_quat', 'translation_ue_cm', 'scale')}, 'component_relative': {'rotation_ue_quat': rotator(part['rotation']), 'translation_ue_cm': vector(part['location'], (0, 0, 0)), 'scale': vector(part['scale'], (1, 1, 1))}}
                     if part['variable'] in special.get('hide', {}): entry['hide_from_fxc'] = special['hide'][part['variable']]; entry['hide_note'] = 'Best guess: hidden from the recorded shot until the ability is put away'
                     rig['attachments'].append(entry)
