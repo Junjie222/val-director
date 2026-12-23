@@ -68,6 +68,13 @@ static class ReplayRosterVerification
     ["counts"]=new JsonObject{["players"]=n,["rounds"]=Match["rounds"]!.AsArray().Count,["kills"]=kills.Count,["self_kills"]=0,["track_samples"]=2*n,["weapon_windows"]=0,["shots"]=0,["impacts"]=0,["events"]=new JsonObject([..Match["events"]!.AsArray().GroupBy(e=>(string)e!["kind"]!).Select(g=>KeyValuePair.Create(g.Key,(JsonNode?)g.Count()))])}};
    change?.Invoke(Manifest);return ReplayPacks.ReadReplayBytes(Path.Combine(Root,"replay-manifest.json"),JsonSerializer.SerializeToUtf8Bytes(Manifest));
   }
+  // The first form of the recorded ability effects: one play per player, no pin to the match file.
+  internal PackLayer Effects(int players)
+  {
+   var bytes=JsonSerializer.SerializeToUtf8Bytes(new{schema="mvm-recorded-ability-effects-1",source_replay_sha256=new string('a',64),duration_ms=Duration,participants=Enumerable.Range(0,players).Select(i=>new{character_guid=100+i,player=i}),
+    effects=Enumerable.Range(0,players).Select(i=>new{time_ms=1000+i,character_guid=100+i,player=i,kind="play",effect_id=i+1,path="/Game/Characters/Hunter/S0/Ability_E/FXC_Test",path_basis="recorded",stop_ms=(long?)null}),resources=Array.Empty<int>()});
+   var path=Path.Combine(Root,"recorded-effects-"+players+".json");File.WriteAllBytes(path,bytes);return new(path,Sha(bytes),JsonSerializer.SerializeToElement(new{effects=players,resources=0}));
+  }
   internal MatchData Load(){var pack=Read();return MatchData.Load(pack.MatchDirectory,pack);}
   internal JsonObject FlatMap(string codename="Jam",bool placeholder=true)
   {
@@ -99,6 +106,12 @@ static class ReplayRosterVerification
   }
   using(var one=new Sample("?",[])){var match=one.Load();var strip=new PlayersStrip();TimelineFeed.Show(match,new SequencerTimeline(),strip,0);strip.Cycle(1);Require(match.Players.Count==1&&strip.Selected==0&&!MatchTeams.Known(match.Players[0].Team),"A custom game with one player and no teams loads");}
   using(var nine=new Sample("AAAABBBBB",[(0,4)]))Require(nine.Load().Players.Count==9,"A match one player left loads as 4 v 5");
+  foreach(var teams in new[]{"?","AB","AAB","AAAABBBBB","AAAAABBBBB"})using(var sample=new Sample(teams,[]))
+  {
+   var pack=sample.Read();var n=teams.Length;var data=RecordedAbilityEffects.Load(sample.Effects(n),pack);
+   Require(data.Effects.Count==n&&data.Effects.Select(e=>e.Player).SequenceEqual(Enumerable.Range(0,n)),$"The recorded ability effects of a match with {n} player{(n==1?"":"s")} load");
+   if(n>1)Refused(()=>RecordedAbilityEffects.Load(sample.Effects(n-1),pack),$"Recorded ability effects of {n-1} player{(n==2?"":"s")} are refused in a match with {n}");
+  }
   using(var ten=new Sample("AAAAABBBBB",[(0,5)]))Require(ten.Load().Players.Count==10,"A full match loads");
   using(var eleven=new Sample("AAAAABBBBBB",[]))Refused(()=>eleven.Load(),"Eleven players are refused");
   using(var none=new Sample("",[]))Refused(()=>none.Load(),"A match without players is refused");
