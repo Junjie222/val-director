@@ -80,7 +80,13 @@ static class SpikeStillCapture
      var (reach,d)=new[]{0d,35,-35,70,-70,120,-120,180}.Take(shot.Blast is null?5:8).Select(turn=>{var a=(-yaw+shot.Side+turn)*Math.PI/180;var dir=new Vector3D(Math.Cos(a),Math.Sin(a),0);return(Math.Min(distance,(WorldRays.Current!.Hit(aim+new Vector3D(0,0,lift),dir,distance+30)?.Distance??distance+30)-15),dir);}).OrderByDescending(x=>x.Item1).First();
      return ThirdPersonAdsVerification.LookAt(aim+d*Math.Max(40,reach)+new Vector3D(0,0,lift),aim,fov);
     }
-    if(shot.Blast is not null){await Draw(shot.Name+"-wide",world with{Camera=View(1400,350,75),FirstPersonWeapon=false},false,shot.Traced);stills.Add(new{shot.Name,TimeMs=t});Report(gpu.GpuName);continue;}
+    if(shot.Blast is not null)
+    {
+     // From the ground and from above the whole blast, which is some 35 metres to each side. A set that has the effect must also draw it.
+     var near=world with{Camera=View(1400,350,75),FirstPersonWeapon=false};await Draw(shot.Name+"-wide",near,false,shot.Traced);await Draw(shot.Name+"-far",world with{Camera=ThirdPersonAdsVerification.LookAt(aim+new Vector3D(-5200,-3000,5200),aim,60),FirstPersonWeapon=false},false,shot.Traced);
+     var parts=NativeVfxScene.RasterWorld(near).Where(p=>p.Source.StartsWith(NativeVfxScene.SpikeDetonation,StringComparison.Ordinal)).GroupBy(p=>p.Source.Split(" / ")[^1]).ToDictionary(g=>g.Key,g=>g.Count());
+     stills.Add(new{shot.Name,TimeMs=t,Effect=parts});Report(gpu.GpuName);if(parts.Count==0&&NativeVfxScene.Enabled&&NativeVfx.LoadBundled().ActorFor(NativeVfxScene.SpikeDetonation) is not null)throw new InvalidDataException("The explosion is in the effect set and is not drawn.");continue;
+    }
     await Draw(shot.Name+"-wide",world with{Camera=View(shot.Player<0?260:300,shot.Player<0?110:60,55),FirstPersonWeapon=false},false,false);
     await Draw(shot.Name+"-close",world with{Camera=View(shot.Creature is not null?170:shot.Player<0?90:150,shot.Player<0?45:25,shot.Player<0?50:62),FirstPersonWeapon=false},false,shot.Traced);
     PovRigAnimation.PoseInfo? pose=null;var own=false;

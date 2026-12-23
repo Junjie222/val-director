@@ -207,6 +207,7 @@ internal static partial class NativeVfxScene
   // Append to the same buffer so the two routes share the primitive group order.
   if(shared)AddVersionedWorld(parts,frame,pack,null,claimed);
   else AddUnsharedWorld(parts,frame,pack);
+  AddSpikeEffects(parts,frame,null);
   return ReplayPacks.ActiveSelection.Version==version?Sorted(parts):[];
  }
 

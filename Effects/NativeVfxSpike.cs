@@ -24,10 +24,13 @@ static partial class NativeVfxScene
   var spawned=Trs((Vector3D)Ue(o.LocationCm),new(o.PitchDeg,o.YawDeg,o.RollDeg),new(1,1,1));
   return new(body.Mesh!,RecordedPath(vfx,o)??(_=>spawned),place,(timeMs-o.StartMs)/1000d,(o.EndMsExclusive-o.StartMs)/1000d,guid,o.ClassPath);
  }
+ // Checks only: a made-up record and effect set in place of the open match's.
+ internal static (SpikeData Spike,NativeVfx Effects)? SpikeForChecks;
+ // Both the raster view (RasterWorld) and the traced one (World) add these.
  static void AddSpikeEffects(List<Part> parts,ReplayFrame frame,ICollection<string>? notes)
  {
-  if(!Enabled||SpikeLibrary.Off||!SpikeData.Available)return;var running=SpikeEffects(SpikeData.LoadBundled(),frame.TimeMs,13_000).ToArray();if(running.Length==0)return;
-  var vfx=NativeVfx.LoadBundled();activeBundle=vfx;var view=View.Of(frame.Camera);activeVfxView=view;using var auditOff=NativeVfx.CacheAuditOff();using var particleScope=BeginParticleSamples(frame,vfx);
+  var made=SpikeForChecks;if(made is null&&(!Enabled||SpikeLibrary.Off||!SpikeData.Available))return;var running=SpikeEffects(made?.Spike??SpikeData.LoadBundled(),frame.TimeMs,13_000).ToArray();if(running.Length==0)return;
+  var vfx=made?.Effects??NativeVfx.LoadBundled();activeBundle=vfx;var view=View.Of(frame.Camera);activeVfxView=view;using var auditOff=NativeVfx.CacheAuditOff();using var particleScope=BeginParticleSamples(frame,vfx);
   foreach(var (name,at,start) in running)
   {
    if(vfx.ActorFor(name) is not { } actor)continue;var age=(frame.TimeMs-start)/1000d;var life=actor.Scalars.GetValueOrDefault("InitialLifeSpan",10);if(age>=life+TailMs/1000d)continue;
