@@ -9,9 +9,12 @@ import copy
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import struct
+import subprocess
+import tempfile
 
 
 def sha(path):
@@ -21,6 +24,11 @@ def sha(path):
 
 def load(path):
     return json.loads(path.read_text(encoding='utf-8-sig'))
+
+
+def same_file(a, b):
+    """Equal paths, whether or not one is written in Windows' long form."""
+    return len({os.path.normcase(str(Path(p).resolve()).removeprefix('\\\\?\\')) for p in (a, b)}) == 1
 
 
 def glb(path):
@@ -47,6 +55,13 @@ def normal_png(path):
     glTF/OpenGL and discard alpha; RGB are linear data, with no colour conversion.
     https://github.com/FabianFG/CUE4Parse/blob/master/CUE4Parse-Conversion/Textures/MaterialTextureConverter.cs
     """
+    if os.environ.get('MVM_TEXTOOL'):  # the map tools' own program; the Python shipped with them has no Pillow
+        with tempfile.TemporaryDirectory() as folder:
+            job, report, target = (Path(folder) / name for name in ('job.json', 'report.json', 'normal.png'))
+            job.write_text(json.dumps({'items': [{'key': path.name, 'png': str(path), 'dst': str(target)}]}), encoding='utf-8')
+            done = subprocess.run([os.environ['MVM_TEXTOOL'], 'normal', str(job), str(report)], capture_output=True, text=True)
+            assert done.returncode == 0, (path, report.read_text(encoding='utf-8') if report.is_file() else done.stderr)
+            return target.read_bytes()
     from PIL import Image
     with Image.open(path) as image:
         assert image.format == 'PNG' and 0 < image.width <= 4096 and 0 < image.height <= 4096, path
@@ -120,7 +135,7 @@ def native_view(root, code, view, packed_mask_layout=None):
         if receipt.name == 'export-results.json':
             object_path = source.replace('/Game/', 'ShooterGame/Content/', 1)
             assert any(c.get('Success') and c.get('ObjectPath') == object_path and
-                       any(Path(p).resolve() == texture.resolve() for p in c.get('DiskFilePaths', []))
+                       any(same_file(p, texture) for p in c.get('DiskFilePaths', []))
                        for result in proof['Results'] for obj in result.get('Objects', [])
                        for c in obj.get('Conversion') or []), (label, 'No successful source export', source)
 

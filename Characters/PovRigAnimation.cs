@@ -66,7 +66,9 @@ internal sealed class PovRigAnimation
  // library; beside it, it adds the weapons and weapon states the bundled one lacks and changes nothing the bundled one holds.
  // MVM_POV_LIBRARY_BUNDLED=1 = the bundled library alone.
  static bool LocalEnabled=>Environment.GetEnvironmentVariable("MVM_POV_LIBRARY_BUNDLED")!="1";
- internal static bool Available=>File.Exists(Path.Combine(DataDirectory,"pov-manifest.json"))||LocalEnabled&&File.Exists(Path.Combine(DataDirectory,"local","pov-manifest.json"));
+ internal static bool Available=>File.Exists(Path.Combine(DataDirectory,"pov-manifest.json"))||LocalEnabled&&File.Exists(Path.Combine(LocalDirectory(DataDirectory),"pov-manifest.json"));
+ // source-pov/local, or the library prepared on this PC with the agents and guns (packs/characters).
+ static string LocalDirectory(string directory)=>File.Exists(Path.Combine(directory,"local","pov-manifest.json"))?Path.Combine(directory,"local"):PreparedCharacters.Guns??Path.Combine(directory,"local");
  internal static PovRigAnimation LoadBundled()=>bundled.Get(_=>new(DataDirectory,MatchData.LoadBundled()));
  internal int InspectionRouteCount=>inspectionRoutes.Count;
  internal int AgentCount=>agents.Count;internal int WeaponCount=>guns.Count;internal int ClipCount=>clips.Count;internal int CachedPoses=>cache.Count;
@@ -137,7 +139,7 @@ internal sealed class PovRigAnimation
  {
    var replay=ReplayPacks.Active;
    match=source;motion=new(source);recoil=new(directory,source);continuityCuts=match.Players.Select(p=>match.Cuts(p.Index).Select(c=>c.Next).ToArray()).ToArray();
-   var localRoot=Path.Combine(directory,"local");var localPath=Path.Combine(localRoot,"pov-manifest.json");var hasLocal=LocalEnabled&&File.Exists(localPath);
+   var localRoot=LocalDirectory(directory);var localPath=Path.Combine(localRoot,"pov-manifest.json");var hasLocal=LocalEnabled&&File.Exists(localPath);
    var hasBundled=File.Exists(Path.Combine(directory,"pov-manifest.json"))||!hasLocal;root=hasBundled?directory:localRoot;
    byte[] ReadLocal(){var bytes=File.ReadAllBytes(localPath);if(bytes.Length>16<<20)throw new InvalidDataException("Local first-person library manifest is too large.");return bytes;}
    var manifestPath=Path.Combine(root,"pov-manifest.json");
@@ -199,7 +201,7 @@ internal sealed class PovRigAnimation
   IdentifyDefaultScaleFaults();
   if(replay.AgentSelection is { } prepared)
   {
-   foreach(var row in prepared.Resolve(replay,match.Players,PreparedRigRole.Pov,manifestPath,m,manifestHash))
+   foreach(var row in prepared.Resolve(replay,match.Players,PreparedRigRole.Pov,Path.Combine(directory,"pov-manifest.json"),m,manifestHash))
    {
     var code=row.Entry.GetProperty("code").GetString()!;agents.Add(code,ReadRig(code,row.Entry,row.Root));
    }

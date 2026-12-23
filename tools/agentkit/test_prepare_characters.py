@@ -1,0 +1,89 @@
+"""CPU checks for the agents-and-guns run with stand-ins for the exporters and stagers. They read no game files."""
+import json, tempfile, unittest
+from pathlib import Path
+from unittest import mock
+
+import prepare_characters as kit
+
+VERSION = '++Ares-Core+release-13.10'
+LISTED = [f'ShooterGame/Content/Characters/{code}/S0/{view}/Models/{short}_{code}_S0_Skelmesh.uasset' for code in ('Alpha', 'Beta') for view, short in (('3P', 'TP'), ('1P', 'FP'))]
+JOBS = {'rigs.job.json': {'items': 1}, 'idle-clips.job.json': {'items': 2}, 'classes.json': {'x': 1}}
+
+
+class PrepareCharactersTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(); self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name); self.calls = []; self.fail = {}; self.stop_at = None
+        for target, name, value in ((kit.animkit, 'export_job', lambda paths: {'items': len(paths)}), (kit.povkit, 'job_documents', lambda paths: JOBS), (kit, 'progress', lambda text: None), (kit, 'log', lambda text: None)):
+            patch = mock.patch.object(target, name, value); patch.start(); self.addCleanup(patch.stop)
+
+    def native(self, tool, arguments, minutes):
+        folder = Path(arguments[1]); name = '/'.join(folder.parts[-2:]); self.calls.append((str(tool), name))
+        if self.stop_at == name: raise kit.Stopped('VALORANT was started.')
+        folder.mkdir(parents=True)
+        if self.fail.get(name): return 1, ['Reading', self.fail[name], 'exit=1']
+        (folder / 'export-results.json').write_text('{}', encoding='utf-8')
+        if folder.name == 'listing': (folder / 'listing.json').write_text(json.dumps({'Paths': LISTED}), encoding='utf-8')
+        return 0, ['exit=0']
+
+    def script(self, path, arguments):
+        folder = Path(arguments[-1]); name = '/'.join(folder.parts[-2:]); self.calls.append((Path(path).name, name))
+        if self.fail.get(name): return 1, self.fail[name]
+        folder.mkdir(parents=True); (folder / 'made.json').write_text(json.dumps(name), encoding='utf-8')
+        return 0, 'done'
+
+    def run_kit(self):
+        run = kit.Run(self.root / 'work', self.native); run.script = self.script
+        kit.prepare(run, self.root / 'pack', VERSION, 'character', 'animation')
+        return json.loads((self.root / 'pack' / 'characters-manifest.json').read_text(encoding='utf-8'))
+
+    def test_a_whole_run_lists_every_file(self):
+        manifest = self.run_kit(); pack = self.root / 'pack'
+        self.assertEqual((manifest['schema'], manifest['game_version'], manifest['agents'], manifest['left_out']), ('mvm-characters-1', VERSION, ['Alpha', 'Beta'], []))
+        self.assertEqual([row['path'] for row in manifest['files']], ['agents/Alpha/made.json', 'agents/Beta/made.json', 'body/made.json', 'guns/made.json'])
+        for row in manifest['files']: self.assertEqual((row['bytes'], row['sha256']), ((pack / row['path']).stat().st_size, kit.sha256(pack / row['path'])))
+
+    def test_clip_jobs_use_the_animation_exporter_and_agents_the_character_exporter(self):
+        self.run_kit(); used = dict((name, tool) for tool, name in self.calls)
+        self.assertEqual((used['guns/rigs'], used['guns/idle-clips'], used['Alpha/export-body'], used['body/export']), ('character', 'animation', 'character', 'animation'))
+
+    def test_an_agent_that_cannot_be_exported_is_left_out_with_its_reason(self):
+        self.fail = {'Beta/export-arms': 'No skeleton', 'Beta/export-arms-sibling': 'Still no skeleton'}
+        manifest = self.run_kit()
+        self.assertEqual((manifest['agents'], manifest['left_out']), (['Alpha'], [{'code': 'Beta', 'reason': 'Still no skeleton'}]))
+        self.assertFalse((self.root / 'pack' / 'agents' / 'Beta').exists())
+
+    def test_the_sibling_skeleton_is_tried_second(self):
+        self.fail = {'Beta/export-body': 'No skeleton'}
+        self.assertEqual(self.run_kit()['agents'], ['Alpha', 'Beta'])
+        self.assertIn(('character', 'Beta/export-body-sibling'), self.calls)
+
+    def test_without_guns_or_any_agent_there_is_no_pack(self):
+        for fail in ({'guns/rigs': 'Broken'}, {'guns/library': 'Broken'}, {f'{code}/pack': 'Broken' for code in ('Alpha', 'Beta')}):
+            with self.subTest(fail=fail), tempfile.TemporaryDirectory() as folder:
+                self.root, self.fail = Path(folder), fail
+                with self.assertRaises(SystemExit) as stop: self.run_kit()
+                self.assertIn('Broken', str(stop.exception)); self.assertFalse((self.root / 'pack').exists())
+
+    def test_a_stopped_run_goes_on_and_makes_nothing_twice(self):
+        self.stop_at = 'Beta/export-body'
+        with self.assertRaises(kit.Stopped): self.run_kit()
+        self.assertFalse((self.root / 'pack').exists()); before = self.calls; self.calls = []; self.stop_at = None
+        self.assertEqual(self.run_kit()['agents'], ['Alpha', 'Beta'])
+        self.assertEqual({name for _, name in before} & {name for _, name in self.calls}, {'Beta/export-body'})
+
+    def test_a_cut_off_export_is_kept_aside_and_made_again(self):
+        half = self.root / 'work' / 'guns' / 'rigs'; half.mkdir(parents=True); (half / 'half.bin').write_bytes(b'1')
+        self.run_kit()
+        self.assertTrue((half.parent / 'rigs.incomplete-1' / 'half.bin').is_file()); self.assertFalse((half / 'half.bin').exists())
+
+    def test_the_version_comes_from_one_clear_scan(self):
+        scan = self.root / 'scan.json'
+        scan.write_text(json.dumps({'matches': [{'value': VERSION}, {'value': VERSION}]}), encoding='utf-8'); self.assertEqual(kit.game_version(scan), VERSION)
+        for matches in ([], [{'value': VERSION}, {'value': '++Ares-Core+release-13.09'}]):
+            scan.write_text(json.dumps({'matches': matches}), encoding='utf-8')
+            with self.assertRaises(SystemExit): kit.game_version(scan)
+
+
+if __name__ == '__main__':
+    unittest.main()

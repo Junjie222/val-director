@@ -1,0 +1,173 @@
+"""Agents and guns in one run: the shared body animations, the first-person weapons and every agent of the installed game.
+
+  prepare_characters.py --out <work folder> --pack <new pack folder> --build-scan <build-scan.json>
+
+One listing of the installed packages, then the animation kit (body/), the first-person kit (guns/) and the agent kit (agents/<Code>/),
+each through the map kit's guard: one export at a time, with its limits on memory and time. The finished pack holds the three parts and
+characters-manifest.json (mvm-characters-1), which names every file with its size and SHA-256.
+
+The run goes on where it was stopped: a finished part stays, an unfinished one is renamed to <name>.incomplete-<n> and made again. Exit 75:
+something outside the run was in the way (the game was started, too little memory), the same command goes on later. An agent whose files
+cannot be exported is left out and named in the manifest; without the body library, the weapons or any agent there is no pack.
+
+Reads the map kit's environment variables (MVM_PAKS, MVM_USMAP, MVM_BUNDLE, MVM_RUN_LOCKED, MVM_TASK5) and MVM_CHARACTER_EXPORT,
+MVM_ANIMATION_EXPORT, MVM_TEXTOOL. It does not launch the game, use the network or write inside the installation. The pack is game-derived
+data for this PC only."""
+import argparse, json, os, re, shutil, subprocess, sys, time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+for kit in ('agentkit', 'animkit', 'povkit', 'mapkit'): sys.path.insert(0, str(HERE.parent / kit))
+import agentkit, animkit, povkit
+from mk_common import Stopped, log, long_path, plain_path, progress, read_json, run_native, sha256, write_json
+
+SCHEMA = 'mvm-characters-1'
+BODY = re.compile(r'ShooterGame/Content/Characters/([A-Za-z0-9]{1,32})/S0/3P/Models/TP_\1_S0_Skelmesh\.uasset\Z')
+MEMORY_TRIES = 3
+
+
+def agent_codes(paths):
+    """The agents whose default body and first-person arms are both in the listing, by folder name."""
+    held = set(paths)
+    codes = {match.group(1) for match in map(BODY.match, paths) if match}
+    return sorted(code for code in codes if f'ShooterGame/Content/Characters/{code}/S0/1P/Models/FP_{code}_S0_Skelmesh.uasset' in held)
+
+
+def move_aside(folder):
+    if not folder.exists(): return
+    n = 1
+    while folder.with_name(f'{folder.name}.incomplete-{n}').exists(): n += 1
+    folder.rename(folder.with_name(f'{folder.name}.incomplete-{n}'))
+
+
+def last_words(lines):
+    return next((line.strip()[:300] for line in reversed(lines) if line.strip() and not line.startswith(('exit=', 'GUARD: '))), 'no message')
+
+
+class Run:
+    def __init__(self, out, native=run_native):
+        self.out = long_path(out); self.native = native; self.out.mkdir(parents=True, exist_ok=True)
+
+    def export(self, tool, job, folder, minutes=60):
+        """One guarded export into a new folder; None when it finished, else what the tool said. A finished one is not made again."""
+        if (folder / 'finished').is_file(): return None
+        for attempt in range(MEMORY_TRIES):
+            move_aside(folder)
+            try: code, lines = self.native(tool, [job, folder, self.out], minutes)
+            except Stopped as stop:
+                if 'memory' not in str(stop) or attempt == MEMORY_TRIES - 1: raise
+                time.sleep(20); continue
+            if code == 0 and (folder / 'export-results.json').is_file():
+                (folder / 'finished').write_text('', encoding='ascii'); return None
+            return last_words(lines)
+
+    def need(self, tool, job, folder, what, minutes=60):
+        if problem := self.export(tool, job, folder, minutes): raise SystemExit(f'{what}: {problem}')
+
+    def script(self, path, arguments):
+        """A stager of one of the kits, in its own process so that its memory is given back. Returns (exit code, its last line)."""
+        result = subprocess.run([sys.executable, '-B', *(['-E', '-s'] if sys.flags.ignore_environment else []), str(path), *map(str, arguments)], capture_output=True, text=True)
+        return result.returncode, last_words((result.stdout + '\n' + result.stderr).splitlines())
+
+    def build(self, script, arguments, folder, what):
+        if (folder.parent / (folder.name + '.finished')).is_file(): return
+        move_aside(folder)
+        code, said = self.script(script, arguments)
+        if code != 0: raise SystemExit(f'{what}: {said}')
+        (folder.parent / (folder.name + '.finished')).write_text('', encoding='ascii')
+
+    def job(self, path, document):
+        if not path.exists(): write_json(path, document)
+        elif read_json(path) != document: raise SystemExit(f'The job {path.name} differs from the one this run was started with.')
+        return path
+
+
+def tool(name):
+    path = Path(os.environ.get(name) or '')
+    if not path.is_file(): raise SystemExit(f'{name} must point to a built exporter.')
+    return path
+
+
+def game_version(scan):
+    """The one version the scan of the installed program found (installed_native_build_scan.py)."""
+    found = sorted({match['value'] for match in read_json(Path(scan))['matches']})
+    if len(found) != 1: raise SystemExit('The installed game version is not known.')
+    return found[0]
+
+
+def prepare(run, pack, version, character, animation):
+    out = run.out
+    progress('Listing the agents and guns of the installed game')
+    run.need(animation, run.job(out / 'listing.job.json', animkit.listing_job()), out / 'listing', 'The game files could not be listed')
+    paths = read_json(out / 'listing' / 'listing.json')['Paths']
+    codes = agent_codes(paths)
+    if not codes: raise SystemExit('The installed game holds no agent this tool knows how to read.')
+
+    progress('Exporting the body animations')
+    body = out / 'body'
+    run.need(animation, run.job(body / 'export.job.json', animkit.export_job(paths)), body / 'export', 'The body animations could not be exported')
+    run.build(HERE.parent / 'animkit' / 'build_clip_library.py', [body / 'export', body / 'library'], body / 'library', 'The body animations did not pass their checks')
+
+    guns, documents = out / 'guns', povkit.job_documents([path for path in paths if path.startswith(tuple(povkit.LISTING_PREFIXES))])
+    jobs = [name for name in documents if name.endswith('.job.json')]
+    for name, document in documents.items(): run.job(guns / 'jobs' / name, document)
+    for n, name in enumerate(jobs, 1):
+        progress(f'Exporting the guns, part {n} of {len(jobs)}')
+        run.need(animation if name.endswith('-clips.job.json') else character, guns / 'jobs' / name, guns / name[:-len('.job.json')], f'The guns could not be exported ({name[:-len(".job.json")]})')
+    run.build(HERE.parent / 'povkit' / 'stage_pov.py', [guns, guns / 'library'], guns / 'library', 'The guns did not pass their checks')
+
+    left_out = []
+    for n, code in enumerate(codes, 1):
+        progress(f'Exporting agent {n} of {len(codes)}')
+        if problem := agent(run, code, character): left_out.append({'code': code, 'reason': problem}); log(f'agent {code} left out: {problem}')
+    done = [code for code in codes if code not in {row['code'] for row in left_out}]
+    if not done: raise SystemExit('No agent could be exported: ' + left_out[0]['reason'])
+
+    progress('Putting the agents and guns together')
+    move_aside(pack); pack.mkdir(parents=True)
+    for source, name in ((body / 'library', 'body'), (guns / 'library', 'guns'), *((out / 'agents' / code / 'pack', 'agents/' + code) for code in done)):
+        shutil.copytree(source, pack / name, copy_function=link)
+    files = [{'path': path.relative_to(pack).as_posix(), 'bytes': path.stat().st_size, 'sha256': sha256(path)} for path in sorted(pack.rglob('*')) if path.is_file()]
+    write_json(pack / 'characters-manifest.json', {'schema': SCHEMA, 'game_version': version, 'agents': done, 'left_out': left_out, 'files': files,
+               'scope': "Default bodies, first-person arms and guns with their animations. No skins, abilities or audio. Which clip plays when is inferred by the app."})
+    log(json.dumps({'agents': len(done), 'left_out': [row['code'] for row in left_out], 'files': len(files), 'bytes': sum(row['bytes'] for row in files)}))
+
+
+def link(source, target):
+    """The work folder and the pack are on one drive: no second copy of the bytes. The work folder is deleted afterwards."""
+    try: os.link(source, target)
+    except OSError: shutil.copyfile(source, target)
+
+
+def agent(run, code, character):
+    """Exports and stages one agent; returns None, or why it could not be made."""
+    folder = run.out / 'agents' / code
+    if (folder / 'finished').is_file(): return None
+    for sibling in (False, True):  # some meshes do not name their skeleton; it is then the package beside them
+        jobs, problem = agentkit.job_documents(code, sibling), None
+        for view in ('body', 'arms'):
+            name = view + ('-sibling' if sibling else '')
+            problem = run.export(character, run.job(folder / f'{name}.job.json', jobs[f'{view}.job.json']), folder / f'export-{name}', 30)
+            if problem: break
+        if not problem: break
+    if problem: return problem
+    end = '-sibling' if sibling else ''
+    move_aside(folder / 'pack')
+    status, said = run.script(HERE / 'stage_agent.py', [code, folder / f'export-body{end}', folder / f'export-arms{end}', folder / 'pack'])
+    if status != 0: return said
+    (folder / 'finished').write_text('', encoding='ascii')
+    return None
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--out', required=True); parser.add_argument('--pack', required=True); parser.add_argument('--build-scan', required=True)
+    args = parser.parse_args(argv)
+    try: prepare(Run(args.out), long_path(args.pack), game_version(args.build_scan), tool('MVM_CHARACTER_EXPORT'), tool('MVM_ANIMATION_EXPORT'))
+    except Stopped as stop: print(stop, file=sys.stderr, flush=True); return 75
+    except (ValueError, OSError) as error: raise SystemExit(plain_path(error))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

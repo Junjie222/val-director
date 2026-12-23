@@ -52,7 +52,7 @@ sealed partial class RecordedPlayers
  internal const int CosmeticCacheLimit=12;
  internal const double CrouchCapsuleReductionCm=20;
  internal const long DeathLifetimeMs=8000,DeathFadeMs=2000;
- internal static bool Available=>Environment.GetEnvironmentVariable("MVM_PLAYERS_OFF")!="1"&&File.Exists(Path.Combine(AppContext.BaseDirectory,"source-players","players-manifest.json"));
+ internal static bool Available=>Environment.GetEnvironmentVariable("MVM_PLAYERS_OFF")!="1"&&(File.Exists(Path.Combine(AppContext.BaseDirectory,"source-players","players-manifest.json"))||PreparedCharacters.Body is not null);
  internal static RecordedPlayers LoadBundled()=>bundled.Get(_=>new(Path.Combine(AppContext.BaseDirectory,"source-players"),MatchData.LoadBundled()));
  internal int AgentCount=>rigs.Count;internal int WeaponCount=>weapons.Count;internal int CachedPoses=>rigs.Values.Sum(x=>x.Cache.Count);
  internal int CorrectedDefaultScaleBones=>defaultScaleFaults.Values.Sum(x=>x.Count(v=>v));
@@ -72,14 +72,16 @@ sealed partial class RecordedPlayers
    var replay=ReplayPacks.Active;
    match=source;motion=new(source);deaths=source.Players.Select(p=>source.Kills.Where(k=>k.Victim==p.Index).ToArray()).ToArray();shots=ShotEvents.LoadBundled();nativeDeaths=NativeDeathData.Load(replay,source);droppedWeapons=DroppedWeaponData.Available?DroppedWeaponData.LoadBundled():null;weaponStates=RecordedWeaponState.Available?RecordedWeaponState.LoadBundled():null;cosmetics=CosmeticData.Available?CosmeticData.LoadBundled():null;
    var manifestPath=Path.Combine(root,"players-manifest.json");
-   var (manifestDocument,manifestSha)=replay.AgentSelection is null
+   // A copy without bodies of its own takes everything from what was prepared on this PC: the agents as packs, the clips from PreparedCharacters.
+   var hasBundled=File.Exists(manifestPath);
+   var (manifestDocument,manifestSha)=!hasBundled?(JsonDocument.Parse("""{"schema":"mvm-player-assets-1","agents":[]}"""),""):replay.AgentSelection is null
     ?(JsonDocument.Parse(File.ReadAllBytes(manifestPath)),""):AutomaticReplayInventory.ReadManifest(manifestPath);
    using var manifest=manifestDocument;var m=manifest.RootElement;
   if(m.GetProperty("schema").GetString()!="mvm-player-assets-1")throw new InvalidDataException("Player asset schema is unsupported.");
    // A body library built on this machine (tools/animkit) sits in source-players/library with its own small manifest and takes the
    // bundled one's place, so the bundled manifest that prepared replays pin stays byte-identical. MVM_BODY_LIBRARY_BUNDLED=1 = the bundled library.
-   var libraryRoot=Path.Combine(root,"library");var localLibrary=Path.Combine(libraryRoot,"library-manifest.json");
-   using var local=File.Exists(localLibrary)&&Environment.GetEnvironmentVariable("MVM_BODY_LIBRARY_BUNDLED")!="1"?JsonDocument.Parse(File.ReadAllBytes(localLibrary)):null;
+   var libraryRoot=hasBundled?Path.Combine(root,"library"):PreparedCharacters.Body??throw new FileNotFoundException("This copy of Director has no agent bodies. Prepare agents and guns first.");var localLibrary=Path.Combine(libraryRoot,"library-manifest.json");
+   using var local=File.Exists(localLibrary)&&(!hasBundled||Environment.GetEnvironmentVariable("MVM_BODY_LIBRARY_BUNDLED")!="1")?JsonDocument.Parse(File.ReadAllBytes(localLibrary)):null;
    if(local is not null&&local.RootElement.GetProperty("schema").GetString()!="mvm-body-library-1")throw new InvalidDataException("Body library manifest schema is unsupported.");
    var clipSource=local?.RootElement??m;if(local is null)libraryRoot=root;
    using var library=JsonDocument.Parse(File.ReadAllBytes(Pin(libraryRoot,clipSource.GetProperty("clips_json"))));var lib=library.RootElement;deathMontages=NativeDeathMontage.ReadLibrary(lib);
@@ -105,7 +107,7 @@ sealed partial class RecordedPlayers
   }
   var textureShare=new GltfScene.TextureShare();
   var bundledBodies=m.GetProperty("agents").EnumerateArray().ToArray();
-  if(bundledBodies.Length!=8||bundledBodies.Select(a=>a.GetProperty("code").GetString()).Distinct(StringComparer.Ordinal).Count()!=8)
+  if(hasBundled&&(bundledBodies.Length!=8||bundledBodies.Select(a=>a.GetProperty("code").GetString()).Distinct(StringComparer.Ordinal).Count()!=8))
    throw new InvalidDataException("The bundled body pack changed.");
   void AddBody(string directory,JsonElement entry)
   {
@@ -136,8 +138,9 @@ sealed partial class RecordedPlayers
   if(match.Players.Any(p=>!rigs.ContainsKey(p.AgentCodename)))throw new InvalidDataException("The recorded player roster has no matching body asset: "+string.Join(", ",match.Players.Select(p=>p.AgentCodename).Where(c=>!rigs.ContainsKey(c)).Distinct())+".");
   var weaponRoot=Path.Combine(root,"weapons");
   var weaponManifest=Path.Combine(weaponRoot,"weapons-manifest.json");
-  using var weaponIndex=JsonDocument.Parse(ActorFixtureCatalog.ReadVerified(weaponManifest,GeneralPovWeapon.ManifestSha256,1<<20));
-  foreach(var weaponEntry in weaponIndex.RootElement.GetProperty("weapons").EnumerateArray())
+  // Without static weapon meshes every weapon comes from the first-person library's rigs below.
+  using var weaponIndex=hasBundled||File.Exists(weaponManifest)?JsonDocument.Parse(ActorFixtureCatalog.ReadVerified(weaponManifest,GeneralPovWeapon.ManifestSha256,1<<20)):null;
+  if(weaponIndex is not null)foreach(var weaponEntry in weaponIndex.RootElement.GetProperty("weapons").EnumerateArray())
   {
     if(weaponEntry.TryGetProperty("class_path",out var weaponClass)&&weaponClass.GetString() is {Length:>0} classPath&&!weaponClasses.TryAdd(WeaponClassPackage(classPath),Path.GetFileNameWithoutExtension(weaponEntry.GetProperty("file").GetString()!)))throw new InvalidDataException("Native third-person weapon class is ambiguous.");
    var file=Pin(weaponRoot,weaponEntry);var weapon=GltfScene.Load(file,100,Path.GetFileNameWithoutExtension(file),textureShare);var parts=new List<Part>();
