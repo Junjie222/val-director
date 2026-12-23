@@ -22,6 +22,8 @@ static class MapPreparationMatch
 {
  // Seen on finished sets: maps 0.3 to 0.4 GB, all agents and guns 0.8 GB, about 9 MB per skin, abilities 0.5 GB.
  const int MapSize = 350, AgentsSize = 800, SkinSize = 9, EffectsSize = 500;
+ // The spike, as the finished set of agents and guns names it when it is left out.
+ internal const string Spike = "spike";
  internal static IReadOnlyList<MatchStep> Steps(MatchFacts facts)
  {
   return
@@ -44,16 +46,17 @@ static class MapPreparationMatch
    new(key, name, obstacle is null ? MatchStepState.Needed : MatchStepState.Failed, obstacle?.Text ?? (size is { } mb ? "About " + SizeText(mb) : "Size not known yet"), size, new(facts.InstallRoot, null, package, name, list));
  }
  // What a part of this match lacks, asked of the finished sets of the installed game version, the newest first. null = it can still be made: there
- // is no set yet, or the one that has it cannot be used.
+ // is no set yet, or the one that has it cannot be used. Of the spike only the newest set counts, because only that one is used: one of an older kit
+ // does not name it at all.
  internal static MatchObstacle? WhyNot(IReadOnlyCollection<string> lacking, IReadOnlyList<MapPreparationAssetFiles.PreparedSet> sets, Func<string, string> name)
  {
   if (lacking.Count == 0 || sets.Count == 0) return null; var reasons = new List<string>();
   foreach (var part in lacking)
   {
-   var set = sets.FirstOrDefault(s => s.Made.Contains(part) || s.Unmade.ContainsKey(part));
+   var set = part == Spike ? sets[0] : sets.FirstOrDefault(s => s.Made.Contains(part) || s.Unmade.ContainsKey(part));
    if (set is null) reasons.Add("Not found in the installed game"); else if (!set.Made.Contains(part) && set.Unmade.TryGetValue(part, out var reason)) reasons.Add(reason); else return null;
   }
-  return Without([.. lacking.Select(name)], reasons);
+  return Without([.. lacking.Select(part => part == Spike ? "the spike" : name(part))], reasons);
  }
  // "Without Skye and Sova. Not found in the installed game."
  static MatchObstacle Without(IReadOnlyList<string> names, IReadOnlyList<string> reasons)

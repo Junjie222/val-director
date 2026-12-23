@@ -36,12 +36,20 @@ static class MatchNeeds
    return without.Count == 0;
   }
  }
- // The agents this match shows in another version's look or in grey although it needs them.
+ // The agents this match shows in another version's look or in grey although it needs them, and the spike when the match has one that cannot be drawn.
  // Files of the match's own game version count and those of the installed one, which are the newest this PC can make.
  static List<string> Bodies(ReplayPack pack, string? build)
  {
   var here = ReplayPacks.Agents.Where(p => build is null || p.ReplayBuilds is null || p.ReplayBuilds.Contains(pack.Build, StringComparer.Ordinal) || p.ReplayBuilds.Contains(build, StringComparer.Ordinal)).ToArray();
-  return (pack.StandIns?.Agents ?? []).Where(code => !here.Any(p => p.PlayerCodes.Contains(code, StringComparer.Ordinal)) || !here.Any(p => p.PovCodes.Contains(code, StringComparer.Ordinal))).ToList();
+  var without = (pack.StandIns?.Agents ?? []).Where(code => !here.Any(p => p.PlayerCodes.Contains(code, StringComparer.Ordinal)) || !here.Any(p => p.PovCodes.Contains(code, StringComparer.Ordinal))).ToList();
+  if (!SpikeLibrary.Off && HasSpike(pack) && SpikeLibrary.Load() is null) without.Add(MapPreparationMatch.Spike); return without;
+ }
+ // A record that cannot be read shows no spike, whatever is prepared.
+ static bool HasSpike(ReplayPack pack)
+ {
+  if (pack.Spike is not { } layer) return false;
+  try { return SpikeData.Load(layer, pack.ReplaySha256, pack.MatchDataSha256, pack.DurationMs, pack.Counts.Players, []).Any; }
+  catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException) { return false; }
  }
  // The agents of a match by codename, from its own list of players; null = it cannot be read.
  static HashSet<string>? Roster(ReplayPack pack)

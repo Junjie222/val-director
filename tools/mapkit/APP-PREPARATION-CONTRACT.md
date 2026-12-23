@@ -105,7 +105,7 @@ Skins that an earlier match brought stay as they are, unless this version of Dir
 
 The button on a replay's card looks up what is missing for that match and makes it in this order: map, agents and guns, skins, abilities, sounds. Each part is an ordinary run as described above. **Pause** stops the part under way; everything finished stays, and **Resume** goes on. A part that fails does not hold up the others, and is named at the end.
 
-Agents and guns are ready when every agent of the match is there; abilities when every agent of the match has them, from the match's own game version or the installed one. What the installed game could not give (`left_out` in the finished set and in the lists of skins) is not asked for again and again: the part says what is missing and why, and **Try again** makes it once more. On the command line that is `--try-again`.
+Agents and guns are ready when every agent of the match is there, and the spike if the match has one; abilities when every agent of the match has them, from the match's own game version or the installed one. What the installed game could not give (`left_out` and `guns_left_out` in the finished set, `left_out` in the lists of skins) is not asked for again and again: the part says what is missing and why, and **Try again** makes it once more. On the command line that is `--try-again`.
 
 ## Running it without the window
 
