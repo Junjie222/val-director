@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import json
 import os
+import struct
 from pathlib import Path
 import subprocess
 import sys
@@ -198,6 +199,44 @@ class AbilityLayerTests(unittest.TestCase):
         rows = {row['actor_guid']: row for row in self.load('ability-data.json')['objects']}
         self.assertEqual((rows[500]['start_ms'], rows[500]['end_ms_exclusive'], rows[500]['end_recorded']), (10, 40, True))
         self.assertEqual((rows[800]['kind'], rows[800]['end_ms_exclusive'], rows[800]['end_recorded']), ('iso_cover', 1001, False))
+
+    def arena(self, tracks):
+        header, body = bytearray(b'MVMTRK1\0' + struct.pack('<II', 1, 10)), bytearray()
+        for index in range(10):
+            rows = tracks.get(index, [(0, 0, 0, 0)])
+            header += struct.pack('<iiq', 100 + index, len(rows), 176 + len(body))
+            times, xs, ys, zs = zip(*rows)
+            for column in (times, times, [v * 100 for v in xs], [v * 100 for v in ys], [v * 100 for v in zs]):
+                body += struct.pack(f'<{len(rows)}i', *column)
+            body += bytes(5 * len(rows))
+        (self.root / 'player-tracks.bin').write_bytes(header + body)
+        path = '/Game/Characters/Sequoia/S0/Ability_X/Actor_Sequoia_X_StandardArena'
+        play = lambda time, pawn: dict(type='rpc_received', time_ms=time, packet_id=time, actor_net_guid=pawn,
+            function_name='MulticastPlayContinuousEffect', payload=dict(EffectContainerPackagePath='/Game/Characters/Sequoia/S0/Ability_X/FXC_Sequoia_X_WhileInArena'))
+        self.events += [spawn(200, 801, path, location=(-50000, 0, -50000)), spawn(200, 802, path, location=(50000, 0, -50000)),
+                        play(300, 103), play(300, 104), play(300, 105), close(700, 801), close(700, 802)]
+
+    def test_realm_membership_needs_the_arena_effect_and_positions_in_the_nearest_live_arena(self):
+        far = lambda time: (time, 0, 0, 0)
+        self.arena({3: [far(100), far(299), (340, -50500, 0, -49900), (400, -50400, 10, -49900), (600, -50000, 0, -49900), far(640)],
+                    4: [far(100), (301, 50010, 0, -49900), (690, 50010, 0, -49900), (710, 50010, 0, -49900)],
+                    5: [far(100), far(1000)], 6: [(400, -50000, 0, -49900)]})
+        report = self.run_case()
+        data = self.load('ability-data.json')
+        self.assertEqual([tuple(row.values()) for row in data['realm_intervals']],
+                         [(4, 104, 802, 301, 690, 2), (3, 103, 801, 340, 600, 3)])
+        self.assertEqual((report['counts']['realms'], data['coverage']['realm_membership'], data['coverage']['iso_arena_actors_without_membership']),
+                         (2, producer.REALMS, 0))
+        self.assertEqual([(row['player_index'], row['time_ms']) for row in self.load('ability-port-audit.json')['unplaced_realm_effects']], [(5, 300)])
+        self.assertEqual(report['presentation']['status'], 'reduced')
+        path, pristine = self.out / 'ability-data.json', data
+        for change in (dict(arena_guid=501), dict(character_guid=104), dict(start_ms=100), dict(end_ms_inclusive=700), dict(sample_count=0)):
+            with self.subTest(change=change):
+                broken = json.loads(json.dumps(pristine))
+                broken['realm_intervals'][1].update(change)
+                path.write_text(json.dumps(broken), encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, 'realm membership'):
+                    producer.validate_layer(path, self.match, self.match_sha)
 
     def test_a_players_own_character_is_not_an_ability_object(self):
         self.match['players'][2]['actor_generations'] = [dict(character_guid=102, start_ms=0, end_ms=400), dict(character_guid=152, start_ms=500, end_ms=1000)]

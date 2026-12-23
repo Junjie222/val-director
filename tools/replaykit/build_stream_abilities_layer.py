@@ -1,8 +1,8 @@
 """Reduce recorded ability actor lifecycles and equipment to an mvm-ability-data-1 desktop layer.
 
 Reads only a completed decoded event stream and its validated match data. Positions and
-rotations are recorded spawn transforms; no motion, ownership, realm membership or visual
-is inferred. A channel close is a lifecycle boundary, not a destruction cause.
+rotations are recorded spawn transforms; no motion, ownership or visual is inferred.
+Realm intervals need both a recorded Iso arena effect and recorded positions in that arena. A channel close is a lifecycle boundary, not a destruction cause.
 
 The network leaves a spawn rotation out when it is zero, so an actor without one is placed
 with zero rotation and says so in rotation_basis; the audit still lists its spawn as the
@@ -20,6 +20,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import argparse
+import array
+import bisect
 import collections
 import gzip
 import hashlib
@@ -27,6 +29,7 @@ import json
 import math
 import re
 import shutil
+import struct
 
 from build_stream_match import Budget, MAX_LINE, need, sha, source_stream
 
@@ -48,6 +51,9 @@ WITNESS_LIMIT = 16 << 20
 STREAM_LIMIT = 8 << 30
 MAX_OWNERS = 4096
 CLOSED, BOUND = 'recorded_actor_channel_closed', 'replay_end_bound_not_a_destruction'
+WHILE_IN_ARENA = '/FXC_Sequoia_X_WhileInArena'
+ARENA_REACH_CM = 6000  # the arena's own sky is 42 m wide; both arenas are kilometres away from any map
+NO_REALMS, REALMS = 'absent_not_inferred', 'recorded_arena_effect_and_recorded_positions'
 KINDS = ('equipment', 'iso_orb', 'iso_shield', 'iso_arena', 'iso_cover', 'projectile', 'ability_pawn', 'world_object')
 EFFECT_RPCS = ('MulticastPlayContinuousEffect', 'MulticastPlayOneShotEffect')
 NEEDLES = (b'"actor_spawned"', b'"actor_closed"', b'"valorant_shot_received"', b'"Instigator"', b'CurrentEquippable',
@@ -61,7 +67,7 @@ WORN = ('Ability_', 'Equippable', 'Equip_', 'Gun_', 'Comp_')
 LIMITATIONS = [
     'Spawn transforms and channel lifetimes only; no ability motion, particle simulation or native visual is produced.',
     'EffectContext and Instigator links are recorded relationships, not independent proof of object ownership.',
-    'Realm membership and Iso effect events are absent, never inferred from positions.',
+    'Realm membership needs a recorded arena effect on the player and recorded positions inside a live arena; Iso effect events are absent.',
     'A spawn rotation the network left out is zero; such actors are placed with zero rotation and labelled.',
 ]
 
@@ -136,6 +142,48 @@ def roster(match):
     return pawns, primary, possessions
 
 
+def read_tracks(path, players):
+    """player-tracks.bin as {player index: (times, x, y, z)} with positions in 1/100 cm."""
+    raw = Path(path).read_bytes()
+    need(raw[:8] == b'MVMTRK1\0' and struct.unpack_from('<II', raw, 8) == (1, players), 'player track header')
+    tracks = {}
+    for index in range(players):
+        _, count, offset = struct.unpack_from('<iiq', raw, 16 + index * 16)
+        need(count >= 0 and 16 + players * 16 <= offset and offset + count * 20 <= len(raw), 'player track bounds')
+        columns = [array.array('i') for _ in range(5)]
+        for column, values in enumerate(columns):
+            values.frombytes(raw[offset + column * count * 4:offset + (column + 1) * count * 4])
+            if sys.byteorder == 'big':
+                values.byteswap()
+        tracks[index] = (columns[0], *columns[2:])
+    return tracks
+
+
+def realm_intervals(arenas, plays, tracks, primary):
+    """The run of recorded positions inside the nearest live arena around each recorded arena effect."""
+    rows, notes = {}, []
+    for time, player in sorted(plays):
+        times, xs, ys, zs = tracks[player]
+        def nearest(index):
+            here = [(math.dist((xs[index] / 100, ys[index] / 100, zs[index] / 100), arena['location_source_cm']), arena['actor_guid'])
+                    for arena in arenas if arena['start_ms'] <= times[index] < arena['end_ms_exclusive']]
+            distance, actor = min(here, default=(math.inf, 0))
+            return actor if distance <= ARENA_REACH_CM else 0
+        first = bisect.bisect_left(times, time - 100)
+        while first < len(times) and times[first] <= time + 1000 and not nearest(first):
+            first += 1
+        if first == len(times) or times[first] > time + 1000:
+            notes.append({'player_index': player, 'time_ms': time, 'reason': 'arena effect recorded, but no recorded position inside a live arena'})
+            continue
+        arena, last = nearest(first), first
+        while last + 1 < len(times) and nearest(last + 1) == arena:
+            last += 1
+        rows.setdefault((times[first], player), {
+            'player_index': player, 'character_guid': primary[player], 'arena_guid': arena, 'start_ms': times[first],
+            'end_ms_inclusive': times[last], 'sample_count': last - first + 1})
+    return [rows[key] for key in sorted(rows)], notes
+
+
 def considered(path, archetype):
     return (('/Characters/' in path or 'Sequoia_X_ArenaCover' in archetype) and
             not path.endswith('_PC') and not path.endswith('BaseReplayController'))
@@ -160,6 +208,7 @@ def observe(path, expected_events, pawns, statistics):
     budget, hasher = Budget(), hashlib.sha256()
     spawns, classes, closes, inventory = {}, {}, collections.defaultdict(list), collections.defaultdict(list)
     contexts, names, instigators, reused = collections.defaultdict(set), {}, {}, False
+    arena_plays = []
     total, count = 0, 0
     with opener(path, 'rb') as stream:
         for count, line in enumerate(iter(lambda: stream.readline(MAX_LINE + 1), b''), 1):
@@ -197,7 +246,10 @@ def observe(path, expected_events, pawns, statistics):
                         inventory[character].append((row['time_ms'], guid(payload[field])))
             elif kind == 'rpc_received':
                 if row.get('function_name') in EFFECT_RPCS and row['actor_net_guid'] in pawns:
-                    context = guid(named((row.get('payload') or {}).get('FunctionObjectValues'), 'FXC.EffectContext'))
+                    payload = row.get('payload') or {}
+                    if str(payload.get('EffectContainerPackagePath')).endswith(WHILE_IN_ARENA):
+                        arena_plays.append((row['time_ms'], pawns[row['actor_net_guid']]))
+                    context = guid(named(payload.get('FunctionObjectValues'), 'FXC.EffectContext'))
                     if context > 0:
                         contexts[context].add(row['actor_net_guid'])
             elif kind == 'valorant_shot_received':
@@ -209,10 +261,10 @@ def observe(path, expected_events, pawns, statistics):
     statistics.update(events=count, uncompressed_bytes=total, uncompressed_sha256=hasher.hexdigest(),
                       file_sha256=sha(path), completed=True)
     return dict(spawns=spawns, classes=classes, closes=closes, inventory=inventory, contexts=contexts,
-                names=names, instigators=instigators, reused=reused, lines=count)
+                names=names, instigators=instigators, arena_plays=arena_plays, reused=reused, lines=count)
 
 
-def reduce_abilities(found, match, match_bytes, *, events_sha256, manifest_sha256, generator_sha256):
+def reduce_abilities(found, match, match_bytes, tracks, *, events_sha256, manifest_sha256, generator_sha256):
     """Turn one traversal's observations into the layer files, as bytes keyed by relative name.
 
     Each file pins the ones before it, so the order here is the order of the hash chain.
@@ -287,11 +339,13 @@ def reduce_abilities(found, match, match_bytes, *, events_sha256, manifest_sha25
     equipment.sort(key=lambda row: (row['start_ms'], row['player_index']))
     refuse(objects or equipment, 'No recorded ability actor lifecycle or ability equipment interval was decoded.')
 
-    arenas = sum(row['kind'] == 'iso_arena' for row in objects)
+    arenas = [row for row in objects if row['kind'] == 'iso_arena']
+    realms, unplaced = realm_intervals(arenas, found['arena_plays'], tracks(), primary) if arenas and found['arena_plays'] else ([], [])
+    empty_arenas = len({row['actor_guid'] for row in arenas} - {row['arena_guid'] for row in realms})
     limits = ['Actor close is a recorded lifecycle boundary, not a destruction cause.',
               'World positions and rotations are recorded spawn transforms only; no continuous ability motion or native particle simulation is reconstructed.',
               'EffectContext association is a recorded character RPC relationship, not independent proof of object ownership.',
-              'Realm membership is absent: no player-to-arena membership is staged and none is inferred from positions.',
+              'Realm membership is staged only where a recorded arena effect and recorded positions inside a live arena agree.',
               f'{sum(row["reason"] == OMITTED for row in skipped)} spawn rotations were left out by the network, which it does for zero; those actors are placed with zero rotation.',
               'Kinds follow class-name prefixes. Ability_, Equippable_, Gun_ and Comp_ actors are equipment and are not world-drawn.',
               'Cooked meshes, textures, materials, ability rigs, clips and native VFX bindings are not produced by this layer.']
@@ -300,17 +354,17 @@ def reduce_abilities(found, match, match_bytes, *, events_sha256, manifest_sha25
              'source_reduction_sha256': digest(files[EVIDENCE]),
              'source_events_uncompressed_sha256': events_sha256, 'source_manifest_sha256': manifest_sha256,
              'generator_sha256': generator_sha256, 'pawn_to_player': {str(k): v for k, v in sorted(pawns.items())},
-             'counts': {'objects': len(objects), 'equipment': len(equipment), 'realms': 0, 'kinds': kinds},
-             'skipped_objects': skipped, 'limits': limits}
+             'counts': {'objects': len(objects), 'equipment': len(equipment), 'realms': len(realms), 'kinds': kinds},
+             'skipped_objects': skipped, 'unplaced_realm_effects': unplaced, 'limits': limits}
     files[AUDIT] = encode(audit)
     data = {'schema': SCHEMA, 'source_replay_sha256': source, 'duration_ms': duration,
             'source_events_sha256': events_sha256, 'source_match_data_sha256': digest(match_bytes),
             'source_audit_sha256': digest(files[AUDIT]),
             'coordinates': 'location_source_cm and rotation_source_deg are raw UE X,Y,Z; viewer uses X,-Y,Z',
-            'objects': objects, 'equipment': equipment, 'realm_intervals': [], 'iso_effect_events': [],
+            'objects': objects, 'equipment': equipment, 'realm_intervals': realms, 'iso_effect_events': [],
             'coverage': {'equipped_classes': sorted({row['class_name'] for row in equipment}),
                          'world_classes': dict(collections.Counter(row['class_path'] for row in objects if row['kind'] != 'equipment')),
-                         'realm_membership': 'absent_not_inferred', 'iso_arena_actors_without_membership': arenas}, 'limits': limits}
+                         'realm_membership': REALMS if realms else NO_REALMS, 'iso_arena_actors_without_membership': empty_arenas}, 'limits': limits}
     refuse(len({row['actor_guid'] for row in objects}) == len(objects), 'Recorded ability actor identities are not unique.')
     refuse(all(type(row['start_ms']) is int and 0 <= row['start_ms'] < row['end_ms_exclusive'] <= duration + 1
                for row in objects + equipment), 'A recorded ability interval lies outside the replay.')
@@ -364,8 +418,9 @@ def validate_layer(path, match, match_sha256):
     objects, equipment = data.get('objects'), data.get('equipment')
     need(isinstance(objects, list) and isinstance(equipment, list) and (objects or equipment),
          'ability layer has no recorded actors or equipment')
-    need(data.get('realm_intervals') == [] and data.get('iso_effect_events') == [],
-         'ability layer claims realm membership or Iso events this reduction never produces')
+    realms = data.get('realm_intervals')
+    need(isinstance(realms, list) and data.get('iso_effect_events') == [],
+         'ability layer claims Iso events this reduction never produces')
     seen, previous = set(), (-1, -1)
     for row in objects:
         need(isinstance(row, dict), 'ability layer actor must be an object')
@@ -400,15 +455,26 @@ def validate_layer(path, match, match_sha256):
         need(type(start) is int and type(end) is int and 0 <= start < end <= duration + 1 and (start, player) >= previous,
              'ability layer invalid equipment order or interval')
         previous = (start, player)
+    arenas = {row['actor_guid']: row for row in objects if row['kind'] == 'iso_arena'}
+    previous = (-1, -1)
+    for row in realms:
+        need(isinstance(row, dict) and all(type(row.get(key)) is int for key in (
+            'player_index', 'character_guid', 'arena_guid', 'start_ms', 'end_ms_inclusive', 'sample_count')),
+            'ability layer realm must hold whole numbers')
+        arena = arenas.get(row['arena_guid'])
+        need(primary.get(row['player_index']) == row['character_guid'] and arena is not None and row['sample_count'] > 0 and
+             arena['start_ms'] <= row['start_ms'] <= row['end_ms_inclusive'] < arena['end_ms_exclusive'] and
+             (row['start_ms'], row['player_index']) > previous, 'ability layer invalid realm membership')
+        previous = (row['start_ms'], row['player_index'])
     kinds = dict(collections.Counter(row['kind'] for row in objects))
     coverage = data.get('coverage')
-    need(isinstance(coverage, dict) and coverage.get('realm_membership') == 'absent_not_inferred' and
+    need(isinstance(coverage, dict) and coverage.get('realm_membership') == (REALMS if realms else NO_REALMS) and
          coverage.get('equipped_classes') == sorted({row['class_name'] for row in equipment}) and
          coverage.get('world_classes') == dict(collections.Counter(
              row['class_path'] for row in objects if row['kind'] != 'equipment')) and
-         coverage.get('iso_arena_actors_without_membership') == kinds.get('iso_arena', 0),
+         coverage.get('iso_arena_actors_without_membership') == len(set(arenas) - {row['arena_guid'] for row in realms}),
          'ability layer coverage summary differs from its rows')
-    return {'objects': len(objects), 'equipment': len(equipment), 'realms': 0, 'kinds': kinds}
+    return {'objects': len(objects), 'equipment': len(equipment), 'realms': len(realms), 'kinds': kinds}
 
 
 def validate_presentation(path, layer_path, match, match_sha256):
@@ -531,7 +597,8 @@ def build(export, match_path, out):
     # Only replay-content limits and a failed self-check withhold; a malformed stream still fails loudly.
     refused = (ValueError, KeyError, TypeError, AttributeError)
     try:
-        files = reduce_abilities(found, match, match_bytes, events_sha256=statistics['uncompressed_sha256'],
+        files = reduce_abilities(found, match, match_bytes,
+                                 lambda: read_tracks(match_path.with_name('player-tracks.bin'), len(match['players'])), events_sha256=statistics['uncompressed_sha256'],
                                  manifest_sha256=digest(manifest_bytes), generator_sha256=report['producer_sha256'])
     except Withheld as error:
         report.update(status='withheld', reason=reason('', error))
