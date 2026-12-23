@@ -73,12 +73,12 @@ sealed partial class SceneEnvironmentPanel : StackPanel
  {
   if((get is null)!=(set is null))throw new ArgumentException("Scene editing needs both a reader and writer.");this.get=get??(()=>RenderSettings.CaptureComposition());this.set=set??(s=>RenderSettings.Composition=s);this.camera=camera;
   Name="SceneEnvironment";Margin=new(0,0,0,8);keys=new(this.get,this.set);keys.Edited+=()=>{Refresh();SettingsChanged?.Invoke(this,EventArgs.Empty);};
-  var top=new StackPanel{Margin=new(0,6,8,4)};presets=new PresetBar(PresetKind.Scene,"ScenePreset",Capture,ApplyPresetValues,(t,v)=>PresetPrompt(t,v),m=>PresetConfirm(m));presets.Message+=m=>Message?.Invoke(m);Props.Row(top,"Preset",presets,"Load an environment or save your own: sun, sky, fog, air and weather. Existing animation keys stay in place.");Children.Add(top);
+  var top=new StackPanel{Margin=new(12,6,6,4)};presets=new PresetBar(PresetKind.Scene,"ScenePreset",Capture,ApplyPresetValues,(t,v)=>PresetPrompt(t,v),m=>PresetConfirm(m));presets.Message+=m=>Message?.Invoke(m);Props.Wide(Props.Row(top,"Preset",presets,"Load an environment or save your own: sun, sky, fog, air and weather. Existing animation keys stay in place."));Children.Add(top);
   // ---- Scene keys. Every row's ◇ animates that property; the timeline shows the keys.
-  var animation=Props.Section(this,"Scene keys",true,"SceneKeysSection",()=>keys.Summary());
+  var animation=Props.Section(this,"Scene keys",false,"SceneKeysSection",()=>keys.Summary());
   keyStatus=Props.Label("",true,11);keyStatus.Name="SceneKeysStatus";Props.Row(animation,"Animated",keyStatus);
   Props.Buttons(animation,Props.Command("Key all","SceneKeysKeyAll",()=>{if(!keys.KeyAll())NoteNothingAnimated();},"Key every animated Scene and Look property at the playhead"),Props.Command("Remove all","SceneKeysRemoveAll",RemoveAllKeys,"Stop animating every property (undo restores them)"));
-  var looks=new System.Windows.Controls.Primitives.UniformGrid{Rows=1};foreach(var look in SceneKeyCatalog.Looks){var name=look;var b=Props.Command(name,"SceneKeysLook"+name,()=>keys.KeyLook(name),$"Key a {name.ToLowerInvariant()} look at the playhead: sun, sky, fog, exposure and saturation");b.Margin=new(0,0,3,0);b.Padding=new(0,3,0,3);b.FontSize=11;looks.Children.Add(b);}
+  var looks=new ButtonStrip(SceneKeyCatalog.Looks.Select(name=>Props.Command(name,"SceneKeysLook"+name,()=>keys.KeyLook(name),$"Key a {name.ToLowerInvariant()} look at the playhead: sun, sky, fog, exposure and saturation")));
   Props.Row(animation,"Time of day",looks,"Key a time-of-day look at the playhead. The keys are ordinary keys: retime or edit them afterwards.");
   // ---- Sun
   var useSun=new CheckBox{Name="SceneSunEnabled",Focusable=false,ToolTip="Custom sun: move the sun. The map's baked bounce light, sky and lamps are kept (see Map bounce). Off uses the recorded map sun."};
@@ -87,22 +87,21 @@ sealed partial class SceneEnvironmentPanel : StackPanel
   refresh.Add(s=>useSun.IsChecked=s.CustomLighting);
   sky=new SunPlacementMap{Name="SceneSunSky",Height=104,ToolTip="Drag to place the sun around your current view; up is higher. Arrow keys move 5°, Shift 1°."};Props.KeyRow(sun,"Direction",sky,keys.Add("sun.azimuth",sky,m=>sky.KeyState=m));sky.Placed+=(azimuth,elevation)=>Change(v=>SunOn(v) with{SunAzimuth=azimuth,SunElevation=elevation},0,sky.Gesture);sky.DragCancelled+=CancelGesture;
   position=Props.Note("");sun.Children.Add(position);
-  Props.Buttons(sun,Props.Command("Left","SceneSunFromLeft",()=>Change(v=>SceneEnvironmentEdits.PlaceSun(v,camera(),-70,Math.Max(15,v.SunElevation)),0),"Sun from your left"),Props.Command("Front","SceneSunFromFront",()=>Change(v=>SceneEnvironmentEdits.PlaceSun(v,camera(),0,Math.Max(15,v.SunElevation)),0),"Sun ahead of the camera (backlight)"),Props.Command("Right","SceneSunFromRight",()=>Change(v=>SceneEnvironmentEdits.PlaceSun(v,camera(),70,Math.Max(15,v.SunElevation)),0),"Sun from your right"),Props.Command("Aim","SceneSunFromCamera",()=>Change(v=>SceneEnvironmentEdits.PlaceSun(v,camera()),0),"Put the sun exactly where the camera looks"));
-  Props.Buttons(sun,Props.Command("Morning","SceneSunPreset0",()=>Change(v=>SceneEnvironmentEdits.SunPreset(v,camera(),0),0)),Props.Command("Daylight","SceneSunPreset1",()=>Change(v=>SceneEnvironmentEdits.SunPreset(v,camera(),1),0)),Props.Command("Sunset","SceneSunPreset2",()=>Change(v=>SceneEnvironmentEdits.SunPreset(v,camera(),2),0)));
+  Props.Buttons(sun,"Sun from",Props.Command("Left","SceneSunFromLeft",()=>Change(v=>SceneEnvironmentEdits.PlaceSun(v,camera(),-70,Math.Max(15,v.SunElevation)),0),"Sun from your left"),Props.Command("Front","SceneSunFromFront",()=>Change(v=>SceneEnvironmentEdits.PlaceSun(v,camera(),0,Math.Max(15,v.SunElevation)),0),"Sun ahead of the camera (backlight)"),Props.Command("Right","SceneSunFromRight",()=>Change(v=>SceneEnvironmentEdits.PlaceSun(v,camera(),70,Math.Max(15,v.SunElevation)),0),"Sun from your right"),Props.Command("Aim","SceneSunFromCamera",()=>Change(v=>SceneEnvironmentEdits.PlaceSun(v,camera()),0),"Put the sun exactly where the camera looks"));
+  Props.Buttons(sun,"Time of day",Props.Command("Morning","SceneSunPreset0",()=>Change(v=>SceneEnvironmentEdits.SunPreset(v,camera(),0),0)),Props.Command("Daylight","SceneSunPreset1",()=>Change(v=>SceneEnvironmentEdits.SunPreset(v,camera(),1),0)),Props.Command("Sunset","SceneSunPreset2",()=>Change(v=>SceneEnvironmentEdits.SunPreset(v,camera(),2),0)));
   Field(sun,"Elevation","SceneSunElevation",-10,90,1,0,"°",s=>s.SunElevation,(s,v)=>SunOn(s) with{SunElevation=v},0,"Degrees above the horizon","sun.elevation");
   Field(sun,"Intensity","SceneSunBrightness",0,8,.05,2,"",s=>s.SunIntensity,(s,v)=>SunOn(s) with{SunIntensity=v},0,"Direct sunlight; 1 = the map's own sun","sun.intensity");
   Field(sun,"Warmth","SceneSunWarmth",-1,1,.05,2,"",s=>s.SunWarmth,(s,v)=>SunOn(s) with{SunWarmth=v},0,"Cool blue ↔ warm gold","sun.warmth");
   Field(sun,"Softness","SceneSunSoftness",.1,10,.1,1,"°",s=>s.SunAngularSize,(s,v)=>SunOn(s) with{SunAngularSize=v},0,"Sun size: larger gives softer shadows (path traced)","sun.softness");
   Field(sun,"Map bounce","SceneSunBakedBounce",0,1,.05,2,"",s=>s.BakedBounce,(s,v)=>SunOn(s) with{BakedBounce=v},0,"How much of the map's baked indirect light, sky and lamps stays with your sun. 1 keeps the original shading.","sun.bounce");
-  Props.Buttons(sun,Props.Command("Reset sun","SceneSunReset",()=>ChangeValues(SceneEnvironmentEdits.ResetSun,0),"Back to the recorded map sun"));
   // ---- Sky
   BuildSky();BuildWeather();
   // ---- Fog
   var useFog=new CheckBox{Name="SceneFogEnabled",Focusable=false,ToolTip="Enable fog. Off removes the map fog too."};
   useFog.Checked+=(s,e)=>Change(v=>FogOn(v),1);useFog.Unchecked+=(s,e)=>Change(v=>v with{CustomFog=true,FogEnabled=false},1);
-  var fog=Props.Section(this,"Fog",true,"SceneFogSection",()=>{var s=Shown();return !s.CustomFog?"Map fog":!s.FogEnabled?"Off":"density "+N(s.FogDensity,"0.00")+$" · #{(int)Math.Round(s.FogRed*255):X2}{(int)Math.Round(s.FogGreen*255):X2}{(int)Math.Round(s.FogBlue*255):X2}";},()=>ChangeValues(SceneEnvironmentEdits.ResetFog,1),()=>{var s=Capture();return SceneEnvironmentEdits.ResetFog(s)!=s;},useFog,keys.Add("fog.on",useFog,_=>{}));fogSection=(Expander)Children[^1];
+  var fog=Props.Section(this,"Fog",false,"SceneFogSection",()=>{var s=Shown();return !s.CustomFog?"Map fog":!s.FogEnabled?"Off":"density "+N(s.FogDensity,"0.00")+$" · #{(int)Math.Round(s.FogRed*255):X2}{(int)Math.Round(s.FogGreen*255):X2}{(int)Math.Round(s.FogBlue*255):X2}";},()=>ChangeValues(SceneEnvironmentEdits.ResetFog,1),()=>{var s=Capture();return SceneEnvironmentEdits.ResetFog(s)!=s;},useFog,keys.Add("fog.on",useFog,_=>{}));fogSection=(Expander)Children[^1];
   refresh.Add(s=>useFog.IsChecked=!s.CustomFog||s.FogEnabled);
-  Props.Buttons(fog,Props.Command("Haze","SceneFogPreset0",()=>Change(v=>SceneEnvironmentEdits.FogPreset(v,0),1)),Props.Command("Mist","SceneFogPreset1",()=>Change(v=>SceneEnvironmentEdits.FogPreset(v,1),1)),Props.Command("Heavy","SceneFogPreset2",()=>Change(v=>SceneEnvironmentEdits.FogPreset(v,2),1)),Props.Command("Clear","SceneFogPreset3",()=>Change(v=>SceneEnvironmentEdits.FogPreset(v,3),1)));
+  Props.Buttons(fog,"Look",Props.Command("Haze","SceneFogPreset0",()=>Change(v=>SceneEnvironmentEdits.FogPreset(v,0),1)),Props.Command("Mist","SceneFogPreset1",()=>Change(v=>SceneEnvironmentEdits.FogPreset(v,1),1)),Props.Command("Heavy","SceneFogPreset2",()=>Change(v=>SceneEnvironmentEdits.FogPreset(v,2),1)),Props.Command("Clear","SceneFogPreset3",()=>Change(v=>SceneEnvironmentEdits.FogPreset(v,3),1)));
   (string,Color)[] palette=[("Pearl",Color.FromRgb(184,193,195)),("Blue",Color.FromRgb(138,176,207)),("Warm",Color.FromRgb(218,191,150)),("White",Color.FromRgb(226,230,229)),("Teal",Color.FromRgb(124,180,181)),("Violet",Color.FromRgb(164,156,192))];
   var colour=new ColorField("SceneFogColour",palette);Props.KeyRow(fog,"Colour",colour,keys.Add("fog.colour",colour,m=>colour.KeyState=m),"Fog colour: pick any colour or type a hex value");colour.ColorChanged+=c=>Change(s=>FogOn(s) with{FogRed=c.R/255d,FogGreen=c.G/255d,FogBlue=c.B/255d},1,colour.Gesture);colour.DragCancelled+=CancelGesture;
   refresh.Add(s=>colour.SetValue(Color.FromRgb((byte)Math.Round(s.FogRed*255),(byte)Math.Round(s.FogGreen*255),(byte)Math.Round(s.FogBlue*255))));
@@ -110,7 +109,7 @@ sealed partial class SceneEnvironmentPanel : StackPanel
   Field(fog,"Start","SceneFogStart",0,1000,.1,1,"m",s=>s.FogStartCm/100,(s,v)=>FogOn(s) with{FogStartCm=v*100},1,"Clear distance in front of the camera. Drag in 0.1 m steps; click to type up to 1000 m.","fog.start").DragUnitsPerPixel=.1;
   Field(fog,"Height","SceneFogHeight",-1000,1000,.5,1,"m",s=>s.FogHeightCm/100,(s,v)=>FogOn(s) with{FogHeightCm=v*100},1,"World height of the fog layer","fog.height");
   Field(fog,"Falloff","SceneFogFalloff",0,4,.05,2,"",s=>s.FogHeightFalloff,(s,v)=>FogOn(s) with{FogHeightFalloff=v},1,"Higher keeps fog close to its layer","fog.falloff");
-  Props.Buttons(fog,Props.Command("Layer at camera","SceneFogAtCamera",()=>Change(v=>SceneEnvironmentEdits.FogAtCamera(v,camera()),1),"Move the fog layer to the camera's height"),Props.Command("Reset fog","SceneFogReset",()=>ChangeValues(SceneEnvironmentEdits.ResetFog,1),"Back to the map's own fog"));
+  Props.Buttons(fog,Props.Command("Move to camera height","SceneFogAtCamera",()=>Change(v=>SceneEnvironmentEdits.FogAtCamera(v,camera()),1),"Move the fog layer to the camera's height"));
   // ---- Air: quick depth-based Lit preview and sampled final tracing.
   var useShafts=new CheckBox{Name="SceneShaftsEnabled",Focusable=false,ToolTip="Light shafts on or off (off sets Amount to 0; on brings the last amount back)"};
   useShafts.Checked+=(s,e)=>Change(v=>v.ShaftAmount>0?v:v with{ShaftAmount=lastShafts},2);useShafts.Unchecked+=(s,e)=>Change(v=>{if(v.ShaftAmount>0)lastShafts=v.ShaftAmount;return v with{ShaftAmount=0};},2);
@@ -119,7 +118,7 @@ sealed partial class SceneEnvironmentPanel : StackPanel
   Field(shafts,"Amount","SceneShaftAmount",0,20,.1,1,"×",s=>s.ShaftAmount,(s,v)=>s with{ShaftAmount=v},2,"Sunbeams through the air. Fast approximation in Lit; sampled lighting in Rendered and traced renders.","shafts.amount");
   Field(shafts,"Scattering","SceneShaftScatter",0,.95,.01,2,"",s=>s.ShaftScatter,(s,v)=>s with{ShaftScatter=v},2,"Higher = beams glow brighter when looking toward the sun","shafts.scatter");
   Field(shafts,"Range","SceneShaftRange",5,300,1,0,"m",s=>s.ShaftRangeM,(s,v)=>s with{ShaftRangeM=v},2,"Distance from the camera that scatters light","shafts.range");
-  shafts.Children.Add(Props.Note("Light shafts scatter in the fog: with Fog switched off there are none, and a custom fog's Density scales them."));
+  Props.Tip(shafts,"Light shafts scatter in the fog: with Fog switched off there are none, and a custom fog's Density scales them.");
   var useDust=new CheckBox{Name="SceneDustEnabled",Focusable=false,ToolTip="Dust on or off (off sets Amount to 0; on brings the last amount back)"};
   useDust.Checked+=(s,e)=>Change(v=>v.DustAmount>0?v:v with{DustAmount=lastDust},2);useDust.Unchecked+=(s,e)=>Change(v=>{if(v.DustAmount>0)lastDust=v.DustAmount;return v with{DustAmount=0};},2);
   var dust=Props.Section(this,"Dust",false,"SceneDustSection",()=>{var s=Shown();return s.DustAmount==0?"Off":N(s.DustAmount,"0.00")+" · "+N(s.DustSizeMm,"0.0")+" mm";},()=>ChangeValues(ResetDust,2),()=>{var s=Capture();return ResetDust(s)!=s;},useDust);
@@ -131,7 +130,7 @@ sealed partial class SceneEnvironmentPanel : StackPanel
   Field(dust,"Speed","SceneDustSpeed",0,500,1,0,"cm/s",s=>s.DustSpeed,(s,v)=>s with{DustSpeed=v},2,"How fast the specks move in Wind, Rise, Fall and Swirl","dust.speed");
   Field(dust,"Direction","SceneDustDirection",-180,180,1,0,"°",s=>s.DustDirection,(s,v)=>s with{DustDirection=v},2,"Which way the wind carries the specks","dust.direction");
   Field(dust,"Range","SceneDustRange",1,40,.5,1,"m",s=>s.DustRangeM,(s,v)=>s with{DustRangeM=v},2,"Specks are placed up to this far from the camera","dust.range");
-  Props.Buttons(dust,Props.Command("Sunbeams","SceneVolumePreset",()=>Change(v=>v with{ShaftAmount=3,ShaftScatter=.8,ShaftRangeM=60,DustAmount=1.5,DustSizeMm=1.2,DustBrightness=8,DustRangeM=8},2),"Strong light shafts with visible dust"),Props.Command("Clear air","SceneVolumeClear",()=>Change(v=>v with{ShaftAmount=1,ShaftScatter=.6,ShaftRangeM=80,DustAmount=0},2),"Default shafts, no dust"));
+  Props.Buttons(dust,"Look",Props.Command("Sunbeams","SceneVolumePreset",()=>Change(v=>v with{ShaftAmount=3,ShaftScatter=.8,ShaftRangeM=60,DustAmount=1.5,DustSizeMm=1.2,DustBrightness=8,DustRangeM=8},2),"Strong light shafts with visible dust"),Props.Command("Clear air","SceneVolumeClear",()=>Change(v=>v with{ShaftAmount=1,ShaftScatter=.6,ShaftRangeM=80,DustAmount=0},2),"Default shafts, no dust"));
   // ---- Moment effects: authored art grown from recorded moments (FlowerBloom.cs, ColourWaves.cs, BloodFx.cs). Placement on bodies and
   // surfaces is inferred. Each effect is its own section with its switch in the header, like Weather and Fog.
   var useFlowers=new CheckBox{Name="SceneFlowersEnabled",Focusable=false,ToolTip="Grow flowers from every death"};
@@ -176,6 +175,7 @@ sealed partial class SceneEnvironmentPanel : StackPanel
   refresh.Add(s=>bloodColour.SetValue(Color.FromRgb((byte)Math.Round(s.BloodRed*255),(byte)Math.Round(s.BloodGreen*255),(byte)Math.Round(s.BloodBlue*255))));
   Field(blood,"Hold","SceneBloodHold",0,600,1,0,"s",s=>s.BloodHoldS,(s,v)=>Bleed(s) with{BloodHoldS=v},2,"How long the blood stays before it fades","blood.hold");
   Field(blood,"Seed","SceneBloodSeed",0,99999,1,0,"",s=>s.BloodSeed,(s,v)=>Bleed(s) with{BloodSeed=(int)Math.Round(v)},2,"Changes the shape of every pool and splatter; the same seed always gives the same blood","blood.seed");
+  Props.PageReset(this,"Reset world","SceneResetAll",()=>ChangeValues(ResetWorld,0),"Sun, sky, weather, fog, dust and every kill effect back to the recorded map");
   Refresh();
  }
  ValueField Field(Panel parent,string label,string name,double min,double max,double step,int decimals,string unit,Func<CompositionSettings,double> read,Func<CompositionSettings,double,CompositionSettings> edit,int element,string tip,string? key)

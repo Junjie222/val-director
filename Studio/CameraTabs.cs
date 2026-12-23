@@ -19,9 +19,9 @@ public sealed class CameraTabs : Control
  static readonly string[] Names=["Shot camera","Player camera"],Glyphs=["",""];
  static readonly string[] Tips=["Shot camera: fly your own camera and keyframe a campath while the replay keeps playing.","Player camera: the selected player's recorded view (first person)."];
  static SolidColorBrush Solid(uint argb){var b=new SolidColorBrush(Color.FromArgb((byte)(argb>>24),(byte)(argb>>16),(byte)(argb>>8),(byte)argb));b.Freeze();return b;}
- static readonly Brush FrameBack=Solid(0xFF141414),FrameEdge=Solid(0xFF2C2C2C),FocusEdge=Solid(0xFF0E70E0),PillBack=Solid(0xFF2B2B2B),PillEdge=Solid(0xFF3A3A3A),HoverBack=Solid(0xFF262626),PressBack=Solid(0xFF1A1A1A),
-  SelText=Solid(0xFFFFFFFF),SelectedIcon=Solid(0xFF5AA9FF),Idle=Solid(0xFF8C8C8C),Hovered=Solid(0xFFD4D4D4),Line=Solid(0xFF2A86F0),PillHover=Solid(0xFF313131),
-  Glow=Freeze(new LinearGradientBrush(Color.FromArgb(0,14,112,224),Color.FromArgb(70,14,112,224),90));
+ static readonly Brush FrameBack=Solid(0xFF141414),FrameEdge=Solid(0xFF333333),FocusEdge=Solid(0xFF0E70E0),PillBack=Solid(0xFF28568A),PillEdge=Solid(0xFF28568A),HoverBack=Solid(0xFF262626),PressBack=Solid(0xFF1A1A1A),
+  SelText=Solid(0xFFFFFFFF),SelectedIcon=Solid(0xFFFFFFFF),Idle=Solid(0xFFB4B4B4),Hovered=Solid(0xFFD4D4D4),Line=Solid(0x00000000),PillHover=Solid(0xFF2F659F),
+  Glow=Freeze(new LinearGradientBrush(Color.FromArgb(0,14,112,224),Color.FromArgb(0,14,112,224),90));
  static Brush Freeze(Brush b){b.Freeze();return b;}
  readonly Border frame,pill;readonly Grid layers;readonly Border[] tabs=new Border[2];readonly TextBlock[] icons=new TextBlock[2],labels=new TextBlock[2];readonly StackPanel[] contents=new StackPanel[2];
  readonly Rectangle underline,glow;readonly TranslateTransform pillX=new(),lineX=new(),glowX=new();readonly ScaleTransform lineScale=new(1,1),glowScale=new(1,1);
@@ -37,7 +37,7 @@ public sealed class CameraTabs : Control
    var index=i;icons[i]=new TextBlock{Text=Glyphs[i],FontFamily=new("Segoe MDL2 Assets"),FontSize=14,VerticalAlignment=VerticalAlignment.Center};
    labels[i]=new TextBlock{Text=Names[i],FontFamily=new("Segoe UI"),FontSize=12.5,FontWeight=FontWeights.SemiBold,Margin=new(8,0,0,0),VerticalAlignment=VerticalAlignment.Center};
    contents[i]=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center,Children={icons[i],labels[i]}};
-   tabs[i]=new Border{Background=Brushes.Transparent,CornerRadius=new(3),Padding=new(16,7,16,9),Cursor=Cursors.Hand,Child=contents[i],ToolTip=Tips[i]};
+   tabs[i]=new Border{Background=Brushes.Transparent,CornerRadius=new(3),Padding=new(16,5,16,6),Cursor=Cursors.Hand,Child=contents[i],ToolTip=Tips[i]};
    tabs[i].MouseEnter+=(s,e)=>{hover=index;Refresh();};tabs[i].MouseLeave+=(s,e)=>{if(hover==index)hover=-1;if(pressed==index)pressed=-1;Refresh();};
    tabs[i].MouseLeftButtonDown+=(s,e)=>{pressed=index;Refresh();e.Handled=true;};
    tabs[i].MouseLeftButtonUp+=(s,e)=>{var click=pressed==index;pressed=-1;keyboardCue=false;if(click)Selected=index;Refresh();e.Handled=true;};

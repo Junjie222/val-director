@@ -4,7 +4,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 namespace ValorantMvm;
-// --capture-studio <new-dir> [replay-ms] [ui|lighting|all|timeline|speed|focus|shapes|views|clips|shader[=name]|editing|titles|music, or several with commas]: opens the studio editor off-screen in a sandboxed project and saves
+// --capture-studio <new-dir> [replay-ms] [ui|lighting|all|timeline|speed|focus|shapes|views|clips|shader[=name]|editing|titles|tour, or several with commas]: opens the studio editor off-screen in a sandboxed project and saves
 // full-window screenshots (GPU viewport included) of each properties page, and/or same-camera lighting comparisons (live raster and
 // path-traced) for the map sun, the old sun-only custom lighting, the relit custom sun and the sunbeam/dust preset. Never touches the
 // user's projects, keybinds or layout.
@@ -37,7 +37,18 @@ static class StudioCapture
    {
     await Shot("studio-default");
     foreach(var section in w.PropertySectionsForChecks){w.ShowPropertySection(section);await Shot("studio-"+section);}
+    w.ShowPropertySection("camera");w.SelectTab(1);await Shot("player-camera");w.Properties.Collapsed=true;await Shot("player-folded");w.SelectTab(0);await Shot("shot-folded");w.Properties.Collapsed=false;
    }
+   IEnumerable<T> Find<T>(DependencyObject d) where T:DependencyObject{for(var i=0;i<VisualTreeHelper.GetChildrenCount(d);i++){var c=VisualTreeHelper.GetChild(d,i);if(c is T t)yield return t;foreach(var deeper in Find<T>(c))yield return deeper;}}
+   if(mode=="open")
+    foreach(var (cameraTab,section) in new[]{(1,"camera"),(0,"camera"),(1,"look"),(1,"scene"),(1,"objects"),(1,"skins"),(1,"overlays"),(1,"sound")})
+    {
+     w.SelectTab(cameraTab);w.ShowPropertySection(section);w.UpdateLayout();foreach(var e in Find<System.Windows.Controls.Expander>(w.Properties))e.IsExpanded=true;w.UpdateLayout();await Settle();
+     var page=(FrameworkElement)Find<System.Windows.Controls.ScrollViewer>(w.Properties).First(s=>s.Name=="PropertiesScroller").Content;var width=(int)Math.Ceiling(page.ActualWidth);var height=(int)Math.Ceiling(page.ActualHeight);
+     var ground=new DrawingVisual();using(var dc=ground.RenderOpen()){dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(28,28,28)),null,new(0,0,width,height));dc.DrawRectangle(new VisualBrush(page){Stretch=Stretch.None,AlignmentX=AlignmentX.Left,AlignmentY=AlignmentY.Top},null,new(0,0,width,height));}
+     var image=new RenderTargetBitmap(width*2,height*2,192,192,PixelFormats.Pbgra32);image.Render(ground);var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(image));using(var file=new FileStream(Path.Combine(root,$"open-{(cameraTab==0?"shot-":"")}{section}.png"),FileMode.CreateNew))png.Save(file);
+     if(cameraTab==1&&section is "camera" or "look")await Shot("window-open-"+section);
+    }
    if(mode=="photographic-production")await PhotographicAcceptance.RunAsync(w,session.Project,root,timeMs,report);
    if(mode=="timeline")await TimelineKeys(w,root,Settle,report);
    var parts=mode.Split(',');
@@ -47,11 +58,11 @@ static class StudioCapture
    if(parts.Contains("views"))await PlayerViews(w,root,Shot,timeMs,report);
    if(parts.FirstOrDefault(p=>p=="shader"||p.StartsWith("shader="))is { } looks)await Shaders(w,root,Shot,Settle,timeMs,looks.Split('=').ElementAtOrDefault(1),report);
    if(parts.Contains("titles"))await Titles(w,root,Shot,report);
-   if(parts.Contains("music"))await Song(w,root,Shot,timeMs,report);
    if(parts.Contains("lookat"))await LooksAt(w,Shot,timeMs,report);
    if(parts.Contains("animations"))await Animations(w,root,Shot,timeMs,report);
    if(parts.Contains("editing"))await KeyEditing(w,Shot,timeMs,report);
    if(parts.Contains("clips"))await RenderedClips(w,root,timeMs,report);
+   if(parts.FirstOrDefault(p=>p=="tour"||p.StartsWith("tour="))is { } tour)await StudioTour.RunAsync(w,root,timeMs,tour.Split('=').ElementAtOrDefault(1),report);
    if(mode=="photographic-finish")
    {
     if(w.GpuFailure is { } initialFailure)throw new InvalidOperationException("Native photographic check viewport failed.",initialFailure);
@@ -195,24 +206,6 @@ static class StudioCapture
   await Still("titles-wide",1920,1080);await Still("titles-vertical",1080,1920);w.SetOutputSize((1920,1080));
   report.Add(new{Kind="titles",At=at,Rows=rows.Select(r=>new{r.Kill.KillerName,r.Kill.VictimName,r.Kill.Weapon,r.Kill.Gun,r.Kill.Headshot,r.Kill.Wallbang,Alpha=Math.Round(r.Alpha,3),Top=Math.Round(r.Top,3)})});if(rows.Length==0)throw new InvalidDataException("No kill feed rows were shown.");
   w.SetTitles(CineTitles.None,"Titles removed by a check.");w.ProgressOverlay.Hide();
- }
- // A song on the timeline, heard in playback, and a short vertical movie with it: ramped, faded, its beats where the timeline shows them.
- static async Task Song(StudioWindow w,string root,Func<string,Task> shot,long at,List<object> report)
- {
-  var file=Path.Combine(root,"clicks.wav");MusicVerification.Clicks(file,44_100,40,.5,.25);RenderSettings.Quality=0;w.SelectTab(1);w.SeekTo(at);w.Timeline.SetWorkArea(new(at-1500,at+1500));w.Timeline.Fit(at-4000,at+8000);w.ShowPropertySection("overlays");
-  await w.UseSong(file);if(w.Music is not { } song||song.StartMs!=at-1500)throw new InvalidDataException("The song did not start with the work area.");w.SetMusic(song with{Volume=1,GameVolume=.2},"Volumes set by a check.");await shot("music-lane");
-  w.EditSpeedForChecks(TimeCurve.Ramp(null,at,0),null);await shot("music-ramp");w.SeekTo(at-1500);var watch=Stopwatch.StartNew();var off=new List<double>();var last=-1L;var clock=new MovieTime(RenderSettings.TimeCurve,null);
-  // Compared right after the playhead moved: on a slow PC the playhead stands still between two frames and the song does not.
-  void Compare(object? s,EventArgs e){if(w.TimeMs==last||!w.MusicPreviewForChecks.IsPlaying||watch.ElapsedMilliseconds<1200)return;last=w.TimeMs;off.Add(Math.Abs(w.MusicPreviewForChecks.PositionMsForChecks-1000*clock.Song(w.Music!,w.TimeMs)));}
-  w.TogglePlay();System.Windows.Media.CompositionTarget.Rendering+=Compare;try{while(watch.ElapsedMilliseconds<4500&&w.IsPlaying)await Task.Delay(50);}finally{System.Windows.Media.CompositionTarget.Rendering-=Compare;}
-  w.StopPlayback();off.Sort();report.Add(new{Kind="music_playback",Samples=off.Count,MedianMs=off.Count==0?-1:Math.Round(off[off.Count/2]),WorstMs=off.Count==0?-1:Math.Round(off[^1]),Problem=w.MusicPreviewForChecks.Problem});
-  w.SetTitles(new(){FadeIn=.4,FadeOut=.4},"Fades set by a check.");w.SetOutputSize((720,1280));RenderSettings.Format=ExportFormat.H264;var movie=await w.RenderSequenceAsync(false,false)??throw new InvalidDataException("The movie was not rendered: "+w.StatusTextForChecks);
-  var wave=Path.Combine(root,"movie-sound.wav");var seconds=await Task.Run(()=>MediaDecode.ToWave(movie,wave,default));File.Move(movie,Path.Combine(root,"music-vertical.mp4"));using var read=ReplayAudioWave.Open(wave);var zero=clock.Seconds(at-1500);var length=clock.Seconds(at+1500)-zero;
-  double Loud(double from,double to){double p=0;for(var i=(long)(from*read.SampleRate);i<to*read.SampleRate;i++)p=Math.Max(p,Math.Abs(read.Sample(i).Left));return p;}
-  var beats=Enumerable.Range(0,20).Select(i=>.25+i*.5).Where(b=>b>.5&&b<length-.6).Select(b=>new{At=b,On=Math.Round(Loud(b,b+.05),3),Before=Math.Round(Loud(b-.12,b-.04),3)}).ToArray();
-  report.Add(new{Kind="music_movie",Seconds=Math.Round(seconds,3),Expected=Math.Round(length,3),Beats=beats,Start=Math.Round(Loud(0,.02),3),End=Math.Round(Loud(seconds-.03,seconds-.005),3)});
-  if(Math.Abs(seconds-length)>.1||beats.Length<3||beats.Any(b=>b.On<.4||b.Before>b.On*.7))throw new InvalidDataException("The song's beats are not where they should be in the movie.");
-  w.SetTitles(CineTitles.None,"Fades removed by a check.");w.EditSpeedForChecks(null,null);w.SetMusic(null,"Song removed by a check.");w.SetOutputSize((1920,1080));w.ProgressOverlay.Hide();
  }
  // "Find a command", then four campath keys: two of them dragged together, copied and pasted, and undone.
  static async Task KeyEditing(StudioWindow w,Func<string,Task> shot,long at,List<object> report)

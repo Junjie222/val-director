@@ -104,8 +104,8 @@ sealed class CineProject
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public CineLookShader? LookShader {get;set;}
  // Kill feed, caption and fades (CineTitles.cs); absent while nothing is set.
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public CineTitles? Titles {get;set;}
- // The song under the edit (CineMusic.cs).
- [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public CineMusic? Music {get;set;}
+ // Projects from the days of the song feature still open; what they stored about the song is dropped at the next save.
+ [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public JsonElement? Music {get=>null;set{}}
  // Player camera POV feel (PovFeel.cs): only the settings that differ from the native defaults, by channel name ("Bob.Walk.Amount": 0.8, ...),
  // so each is one animatable scalar. Absent from projects that never changed one, which keep their exact fields.
  [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public SortedDictionary<string,double>? PovFeel {get;set;}
@@ -212,7 +212,7 @@ sealed class CineProjectStore(string projectsFolder,string recentFile)
   if(project.ActiveTab is not (CineProject.TabShot or CineProject.TabPlayer))throw new InvalidDataException("The active tab must be \"shot\" or \"player\".");
   if(project.SelectedPlayer is < -1 or > 63)throw new InvalidDataException("The selected player is out of range.");
   if(!double.IsFinite(project.PlayerCameraFov)||project.PlayerCameraFov is <10 or >150||!double.IsFinite(project.ShotCameraFov)||project.ShotCameraFov is <10 or >150)throw new InvalidDataException("Camera fields of view must be between 10 and 150 degrees.");
-  project.PlayerView?.Validate();project.LookShader?.Validate();project.Titles?.Validate();project.Music?.Validate();
+  project.PlayerView?.Validate();project.LookShader?.Validate();project.Titles?.Validate();
   var r=project.Render;
   if(r is null||!In(r.Quality,RenderSettings.Qualities.Length)||!In(r.Size,RenderSettings.Sizes.Length)||!In(r.Rate,RenderSettings.Rates.Length)||!In(r.Look,RenderSettings.Looks.Length)||!In(r.Focus,RenderSettings.Focuses.Length))
    throw new InvalidDataException("Render settings are out of range.");

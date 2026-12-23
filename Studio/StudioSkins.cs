@@ -23,6 +23,19 @@ sealed partial class StudioWindow
   var objects=before.Objects!.Select(o=>o.Id==target.Id?updated:o).ToArray();
   if(sceneKeys.EditObjects(before,before with{Objects=objects},"Changed weapon skins for "+target.Name+".")){dirty=true;skinPanel?.Sync();Refresh();}
  }
+ // The take shows the picture and the properties; the campath list is not part of it.
+ internal void HideOutlinerForTour(){outlinerShown=outlinerInPlayer=false;SyncPanelSizes();UpdateLayout();}
+ // The picture's place in the window as x, y, width and height, each as a part of the window's width.
+ internal double[] ViewportForTour(){var root=(System.Windows.FrameworkElement)Content;var s=gpu.RenderSurface;var r=s.TransformToAncestor(root).TransformBounds(new System.Windows.Rect(0,0,s.ActualWidth,s.ActualHeight));return [r.X/root.ActualWidth,r.Y/root.ActualWidth,r.Width/root.ActualWidth,r.Height/root.ActualWidth];}
+ // The replay's own sounds as this player hears them, for the take's sound track.
+ internal async Task<object?> SoundForTour(string file,int who,long start,long end)
+ {
+  if(nativeAudioSession is not { } native)return new{Problem=nativeAudioProblem??"No replay sounds for this replay."};
+  long Frame(long ms)=>ms*native.TimelineSampleRate/1000;
+  var plan=new NativeAudioRenderPlan(Frame(start),Math.Min(native.DurationFrames,Frame(end)),48_000,(end-start)*48){Listener=NativeListenerForCamera(false,who,_=>null,"tour"),Mix=AudioMix.Default};
+  var made=await NativeAudioWaveRenderer.RenderAsync(native,plan,file);return new{made.DurationSeconds,made.PeakAmplitude,made.AudibleFrames,Events=made.ContributingEventIds.Count};
+ }
+ internal void ResetTourSkins()=>ResetPlayerSkins();internal void HideTourTags()=>ChangeTags(false);internal bool CrosshairForTour(byte[] px,int w,int h,ReplayFrame f)=>DrawCrosshair(px,w,h,f);internal ReplayFrame ExactForTour(int who,double ms)=>PovFrameExact(who,ms);
  void ResetPlayerSkins()
  {
   if(rendering)return;

@@ -218,7 +218,7 @@ internal static partial class NativeVfxScene
    if(c.Mesh?.StartsWith("/Game/TEMPASSETS/",StringComparison.Ordinal)==true)continue;
    if(c.Type=="ParticleSystemComponent"&&vfx.System(TeamTemplate(vfx,actor,c,ally)??c.Particle) is { } system)
    {AddSystem(parts,vfx,system,new(s=>{var m=local;m.Append(owner.At(s));return m;},owner.Age,owner.StopAge,owner.Seed*7919+c.Name.Length,owner.Source+" / "+c.Name),view,pov,ally);continue;}
-   if(!active||c.Mesh is null||vfx.Mesh(c.Mesh) is not { } mesh)continue;
+   if(!active||c.Mesh is null||vfx.Mesh(c.Mesh) is not { } mesh)continue;if(c.Type=="SkeletalMeshComponent")mesh=AbilityCreatures.Pose(mesh,owner.At,owner.Age,owner.StopAge,owner.Seed,owner.Source);
    var world=local;
    if(SonarScale(actor,c,mesh,owner.Age) is { } radiusScale){var s=new Matrix3D();s.Scale(radiusScale);s.Append(world);world=s;}
    world.Append(owner.At(owner.Age));
@@ -306,7 +306,7 @@ internal static partial class NativeVfxScene
    if(omitMaterial is not null&&(particleSurface is not {PinnedTexture:true}||particleSurface.Material!=RecordedSpriteMaterial(e)))
    {omitMaterial($"{system.Path} / {e.Name}");continue;}
    if(particleSurface is null)continue;
-   var tf=TeamFactor(e,particleSurface);
+   var tf=TeamFactor(e,particleSurface);if(vfx.GooColour(e) is {LengthSquared:>0} goo)p=p with{R=Math.Max(p.R,goo.X),G=Math.Max(p.G,goo.Y),B=Math.Max(p.B,goo.Z)};
    var emission=new System.Numerics.Vector3((float)(p.R*particleSurface.Emissive*particleSurface.Tint.X*tf.X),(float)(p.G*particleSurface.Emissive*particleSurface.Tint.Y*tf.Y),(float)(p.B*particleSurface.Emissive*particleSurface.Tint.Z*tf.Z));var alpha=(float)Math.Clamp(p.A*particleSurface.Opacity,0,1);
    var quad=Sprite(p,m,center,view,scale);if(quad is null)continue;if(particleSurface.NearFade>0){alpha*=(float)NearFactor(particleSurface,center,eye,p.CameraOffset);if(alpha<=.001)continue;}var spriteSurface=particleSurface.Blend.EndsWith("BLEND_Masked",StringComparison.Ordinal)&&p.Param("Erode") is { } erode?vfx.ErodedSurface(particleSurface,erode):particleSurface;
    parts.Add(new(Native(quad.Value.Vertices),[0,1,2,0,2,3],spriteSurface,emission,alpha,spriteSurface.Additive,false,"sprite",owner.Source+" / "+system.Path+" / "+e.Name,(center-eye).Length){Order=e.Index});

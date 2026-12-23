@@ -14,6 +14,7 @@ sealed partial class SceneEnvironmentPanel
  // The custom light, opened at the recorded sun when it was off (night and the moon are the custom light).
  static CompositionSettings Custom(CompositionSettings s)=>s.CustomLighting?s:SceneKeyCatalog.OpenGate(s,SceneKeyCatalog.Get("sun.elevation"));
  static CompositionSettings ResetSkyAll(CompositionSettings s)=>AtmosphereModel.ResetClouds(AtmosphereModel.ResetSkyLight(s));
+ static CompositionSettings ResetWorld(CompositionSettings s)=>ResetBlood(ResetColourWave(ResetFlowers(ResetDust(ResetShafts(SceneEnvironmentEdits.ResetFog(AtmosphereModel.ResetWeather(ResetSkyAll(SceneEnvironmentEdits.ResetSun(s)))))))));
  void ChangeSkyLight(Func<CompositionSettings,CompositionSettings> edit)=>ChangeAtmosphereGroup("SkyLight",edit);
  void ChangeAtmosphereGroup(string name,Func<CompositionSettings,CompositionSettings> edit)
  {
@@ -27,15 +28,15 @@ sealed partial class SceneEnvironmentPanel
  void BuildSky()
  {
   var sky=Props.Section(this,"Sky",false,"SceneSkySection",()=>AtmosphereModel.SkyReadout(Shown()),()=>ChangeValues(ResetSkyAll,0),()=>{var s=Capture();return ResetSkyAll(s)!=s;});
-  skyTabs=new Segmented("SceneSkyTabs"){Margin=new(Props.LabelWidth,2,Props.KeyColumn,6)};skyTabs.Add("Sun & Sky","Light source, time of day, sky light, stars and moon","SceneSkyTabSun");skyTabs.Add("Clouds","Cloud layer, drift and cloud shadows","SceneSkyTabClouds");
-  skyTabs.SelectionChanged+=ShowSkyTab;sky.Children.Add(skyTabs);sky.Children.Add(skyPage);sky.Children.Add(cloudPage);
+  skyTabs=new Segmented("SceneSkyTabs");skyTabs.Add("Sun & Sky","Light source, time of day, sky light, stars and moon","SceneSkyTabSun");skyTabs.Add("Clouds","Cloud layer, drift and cloud shadows","SceneSkyTabClouds");
+  skyTabs.SelectionChanged+=ShowSkyTab;Props.Row(sky,"Show",skyTabs);sky.Children.Add(skyPage);sky.Children.Add(cloudPage);
   // ---- Sun & Sky (sun or night light, time of day, stars)
   var light=new Segmented("SceneLightSource");light.Add("Sun","Daylight: the custom sun","SceneLightSun");light.Add("Moon","Night: a dim, cool moon with soft shadows, a night sky and the map lamps kept","SceneLightMoon");
   light.SelectionChanged+=i=>ChangeSkyLight(s=>AtmosphereModel.LightSource(s,i==1));
   Props.KeyRow(skyPage,"Light",light,keys.AddSkyLight(light),"To animate from day to night, key the daytime light here, move the playhead, then choose Moon or Night.");
   refresh.Add(s=>light.Selected=s.NightActive&&s.Night>=.5?1:0);
   var times=new Button[AtmosphereModel.Times.Length];for(var i=0;i<times.Length;i++){var k=i;times[i]=Props.Command(AtmosphereModel.Times[i],"SceneTime"+AtmosphereModel.Times[i].Replace(" ",""),()=>ChangeSkyLight(s=>AtmosphereModel.TimeOfDay(s,k)),k switch{0=>"High sun, neutral light",1=>"Low warm sun, glowing horizon, a few clouds",3=>"A dark, moody map under a daytime sky with the sun still up",_=>"Moon light, night sky and stars"});}
-  Props.Buttons(skyPage,Props.KeyColumn,times);
+  Props.Buttons(skyPage,"Time of day",times);
   Field(skyPage,"Night","SceneNight",0,1,.01,2,"",s=>s.Night,(s,v)=>Custom(s) with{Night=v},0,"From day (0) to night (1): the sky darkens to a night sky with stars, and the bake keeps its lamps while its sky share follows Map bounce","sky.night");
   Field(skyPage,"Fill light","SceneSkyBrightness",0,4,.05,2,"",s=>s.SkyIntensity,(s,v)=>s with{CustomLighting=true,SkyIntensity=v},0,"Sky light reaching shaded areas","sky.fill");
   Field(skyPage,"Stars","SceneStars",0,1,.01,2,"",s=>s.Stars,(s,v)=>s with{Stars=v},0,"Star brightness in the night sky","sky.stars");
@@ -58,7 +59,7 @@ sealed partial class SceneEnvironmentPanel
   var type=new Segmented("SceneWeatherType");type.Add("Off","No precipitation, dry ground","SceneWeatherOff");type.Add("Rain","Rain streaks, splashes and a wet map with puddles","SceneWeatherRain");
   type.SelectionChanged+=i=>Change(v=>v with{Weather=i},0);Props.KeyRow(body,"Weather",type,keys.Add("weather.on",type,_=>{}),"The precipitation and the ground it leaves");refresh.Add(s=>type.Selected=s.Weather);
   var looks=new Button[AtmosphereModel.WeatherLooks.Length];for(var i=0;i<looks.Length;i++){var k=i;looks[i]=Props.Command(AtmosphereModel.WeatherLooks[i],"SceneWeather"+AtmosphereModel.WeatherLooks[i],()=>ChangeAtmosphereGroup("WeatherLook",s=>AtmosphereModel.WeatherLook(s,k)),k switch{0=>"Light rain, damp ground, a few puddles",1=>"Steady rain, wet ground and puddles",_=>"Heavy wind-driven rain, standing water and lightning"});}
-  var presets=new StackPanel();Props.Buttons(presets,0,looks);
+  var presets=new ButtonStrip(looks);
   Props.KeyRow(body,"Preset",presets,keys.AddGroup("WeatherLook","Weather look",presets,
    ["weather.on","rain.intensity","rain.wind","rain.wetness","rain.puddles","rain.ripples","rain.splashes","weather.lightning-on","rain.lightning-interval","rain.lightning","clouds.on","clouds.coverage"]));
   CompositionSettings Rain(CompositionSettings s)=>s with{Weather=1};
