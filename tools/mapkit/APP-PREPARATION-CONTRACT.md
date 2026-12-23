@@ -71,7 +71,7 @@ The **Agents and guns** button prepares the default third-person body, first-per
 2. `installed_native_build_scan.py`, as above.
 3. `agentkit/prepare_characters.py --out <run>/pass --pack <run>/packs/characters/candidate --build-scan <run>/build-scan.json`: one listing of the game's packages, the body animations (`animkit`), the guns (`povkit`), then every agent (`agentkit`).
 
-The set goes to `<workspace>/packs/characters/generated-<id>`: `body/`, `guns/`, `agents/<Code>/` and `characters-manifest.json` (schema `mvm-characters-1`), which lists every file with its size and SHA-256. It is added only when that list matches the folder exactly and Director's own readers accept each agent. An agent whose files cannot be exported is left out and named in the result; without the body animations, the guns or any agent nothing is added.
+The set goes to `<workspace>/packs/characters/generated-<id>`: `body/`, `guns/`, `agents/<Code>/` and `characters-manifest.json` (schema `mvm-characters-1`), which lists every file with its size and SHA-256. It is added only when that list matches the folder exactly and Director's own readers accept each agent. An agent whose files cannot be exported is left out and named in the result; without the body animations, the guns or any agent nothing is added. The weapon sight in `guns/sights/` (`mvm-pov-sights-1`) is optional: a set without it gives the reason under `guns_left_out`, and the result names it.
 
 Director uses the newest set: the agents as agent packs, the body animations and guns where its own `source-players` and `source-pov` folders hold none. `MVM_PREPARED_CHARACTERS_OFF=1` ignores prepared sets. Skins, abilities and sounds are not part of it.
 

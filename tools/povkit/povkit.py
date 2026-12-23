@@ -12,6 +12,9 @@ clip each state plays), its first-person meshes (the weapon, its magazines and s
 animation folder (exported once on the arms' skeleton and once on the weapons' skeleton; each export drops what is not an
 animation on its skeleton). The choice therefore follows the installed build.
 
+The zoom sight the game shows while aiming is one shared attachment with its own two jobs. A build that lacks any of its packages
+gets no sight; the weapons are made all the same.
+
 `run` reads these environment variables, as the other kits do: MVM_PAKS (the installed game's Paks folder), MVM_USMAP (mappings
 for that exact build), MVM_BUNDLE (the native reader dependency folder). Optional: MVM_CHARACTER_EXPORT and MVM_ANIMATION_EXPORT
 (the built exporters, default: the agent and animation kits' build outputs), MVM_RUN_LOCKED (the guard script, default:
@@ -34,6 +37,18 @@ SHARED_CLASSES = ['Equippables/Guns/_Core/Gun.uasset', 'Equippables/Guns/_Core/G
                   'Equippables/Melee/Ability_Melee_Base.uasset']
 PART = re.compile(r'_(?:Magazine_S0_(?:Staticmesh|Skelmesh)|SniperScope_S0_Skelmesh)\.uasset\Z', re.I)
 CLASS_CHUNK = 256  # the metadata exporter takes at most this many packages per job
+# The default zoom sight, below Content/: its class, the class that one derives from, its lens effect and that effect's particles (read as
+# metadata), then its mesh and the lens frame's mesh and material (exported), and its opening clips on its own skeleton.
+SIGHT = 'Equippables/Guns/Attachments/RedDot/Attachment_Base_Reflex_RedDot.uasset'
+SIGHT_CLASSES = [SIGHT, 'Equippables/Guns/Attachments/_Core/Reflex/Attachment_Base_Reflex.uasset', 'Equippables/Guns/Attachments/RedDot/FXC_RedDot_VFX.uasset',
+                 'Equippables/Guns/Attachments/RedDot/S0/VFX/ADS_Base_ProjectionPannel_VFX.uasset']
+SIGHT_MESHES = ['Equippables/Guns/Attachments/RedDot/S0/Rigs/Export/GN_RedDot_S0_Skelmesh.uasset', 'Equippables/Guns/Attachments/RedDot/S0/VFX/ADS_Base_Lines_SM.uasset',
+                'Equippables/Guns/Attachments/RedDot/S0/VFX/ADS_Base_Lines_MI.uasset']
+SIGHT_CLIPS = ['Equippables/Guns/Attachments/RedDot/S0/Anims/Export/GN_RedDot_S0_Open.uasset', 'Equippables/Guns/Attachments/RedDot/S0/Anims/Export/GN_RedDot_S0_Open_Idle.uasset']
+SIGHT_SKELETON = 'Equippables/Guns/Attachments/RedDot/GN_Core_RedDot_Skeleton.uasset'
+SIGHT_RECORD = re.compile(r'(?:Primary|Data)Asset\.uasset\Z')  # a weapon's own record of an attachment, in its Attachments folder
+SIGHT_JOBS = ('sight.job.json', 'sight-clips.job.json')
+SIGHT_WEAPONS = ('AK', 'Burst', 'Carbine', 'DMR', 'HMG', 'LMG', 'MP5', 'Vector')  # only used when no weapon's record names the sight
 
 
 def listing_job(): return {'schema': 'animation-listing-job/1', 'prefixes': LISTING_PREFIXES}
@@ -59,6 +74,21 @@ def weapons(paths):
     return found
 
 
+def sight_documents(paths, found):
+    """sight.json (what the stager needs to know, and which packages this build lacks) and, when it lacks none, the sight's two jobs."""
+    held = {path.lower(): path for path in paths if isinstance(path, str)}
+    listed = lambda names: [held[(CONTENT + name).lower()] for name in names if (CONTENT + name).lower() in held]
+    missing = [CONTENT + name for name in [*SIGHT_CLASSES, *SIGHT_MESHES, *SIGHT_CLIPS, SIGHT_SKELETON] if (CONTENT + name).lower() not in held]
+    folders = tuple((CONTENT + row['folder'] + '/Attachments/').lower() for row in found.values())
+    records = sorted(path for lower, path in held.items() if lower.startswith(folders) and SIGHT_RECORD.search(path))[:CLASS_CHUNK - len(SIGHT_CLASSES) - len(SIGHT_MESHES)]
+    documents = {'sight.json': {'schema': 'mvm-pov-sight-1', 'attachment': CONTENT + SIGHT, 'clips': listed(SIGHT_CLIPS), 'records': records, 'missing': missing}}
+    if not missing:
+        documents['sight.job.json'] = {'schema': 'agent-asset-export-job/1', 'name': 'Default zoom sight and which weapons have it',
+                                       'items': [{'path': path, 'kind': 'metadata'} for path in listed(SIGHT_CLASSES) + records] + [{'path': path, 'kind': 'export'} for path in listed(SIGHT_MESHES)]}
+        documents['sight-clips.job.json'] = {'schema': 'animation-export-job/1', 'skeleton': listed([SIGHT_SKELETON])[0], 'items': [{'path': path, 'tag': 'sight'} for path in listed(SIGHT_CLIPS)]}
+    return documents
+
+
 def job_documents(paths):
     """The export jobs for a listing's package paths, by file name. Raises ValueError when the listing cannot carry a library."""
     held = {path.lower() for path in paths if isinstance(path, str)}
@@ -82,6 +112,7 @@ def job_documents(paths):
     documents['arms-clips.job.json'] = {'schema': 'animation-export-job/1', 'skeleton': ARMS_SKELETON, 'items': clips}
     third = [{'path': full(path), 'tag': 'weapon:' + name} for name in sorted(found) for path in found[name]['gun_clips_3p']]
     documents['gun-clips.job.json'] = {'schema': 'animation-export-job/1', 'skeleton': GUN_SKELETON, 'items': clips + third}
+    documents.update(sight_documents(paths, found))
     return documents
 
 
@@ -123,8 +154,9 @@ def run(out):
     if out.exists(): raise FileExistsError(f'{out} already exists; choose a new folder')
     out.mkdir(parents=True)
 
-    def step(exe, name, job):
+    def step(exe, name, job, optional=False):
         status = guarded(exe, [need['MVM_BUNDLE'], need['MVM_PAKS'], need['MVM_USMAP'], job, out / name, out], guard, out)
+        if optional and status == 1: return  # the exporter itself refused a package; the stager says what is left out
         if status != 0 or not (out / name / 'export-results.json').is_file():
             raise SystemExit(f'The {name} step did not finish (exit {status}). Its folder and run records are kept in {out}.')
     listing = out / 'listing.job.json'
@@ -133,9 +165,11 @@ def run(out):
     paths = json.loads((out / 'listing' / 'listing.json').read_text(encoding='utf-8-sig'))['Paths']
     jobs, documents = write_jobs(paths, out / 'jobs')
     for name in documents:
-        if name.endswith('.job.json'): step(animation if name.endswith('-clips.job.json') else character, name[:-len('.job.json')], jobs / name)
+        if name.endswith('.job.json'): step(animation if name.endswith('-clips.job.json') else character, name[:-len('.job.json')], jobs / name, name in SIGHT_JOBS)
     stage = subprocess.run([sys.executable, '-B', str(HERE / 'stage_pov.py'), str(out), str(out / 'library')])
     if stage.returncode != 0: raise SystemExit(f'The library did not pass its checks; the exports are kept in {out}.')
+    left_out = json.loads((out / 'library' / 'pov-validation.json').read_text(encoding='utf-8'))['sight']['left_out']
+    if left_out: print('The weapon sight was left out: ' + left_out)
     print(json.dumps({'library': str(out / 'library'), 'manifest': str(out / 'library' / 'pov-manifest.json')}))
 
 

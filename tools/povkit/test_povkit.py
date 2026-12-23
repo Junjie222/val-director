@@ -1,11 +1,11 @@
 """Tests for the first-person kit: the job writer and the stager, on made-up data only (no game files).
 
 Run: python -B -m unittest tools/povkit/test_povkit.py"""
-import hashlib, json, struct, sys, tempfile, unittest
+import hashlib, json, struct, sys, tempfile, unittest, zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import povkit, stage_pov
+import povkit, stage_pov, stage_sight
 
 C = 'ShooterGame/Content/'
 GUN = 'Equippables/Guns/Rifles/Test'
@@ -17,6 +17,10 @@ LISTING = [C + path + '.uasset' for path in [
     ANIMS + 'FP_Core_Test_S0_IdlePose', ANIMS + 'GN_Core_Test_S0_Fire', GUN + '/Skins/Gold/1P/Models/GN_Test_Gold_Skelmesh',
     'Equippables/Guns/Attachments/RedDot/S0/1P/Models/GN_RedDot_S0_Skelmesh', 'Equippables/Guns/Rifles/Other/S0/1P/Models/GN_Else_S0_Skelmesh',
     'Equippables/Melee/Ability_Melee_Base', 'Equippables/Melee/S0/1P/Models/EQ_Melee_S0_Skelmesh', 'Equippables/Melee/S0/1P/Anims/FP_Core_Melee_S0_Tactical_IdlePose']]
+
+RECORD = GUN + '/Attachments/Reflex/Attachment_Test_ReflexPrimaryAsset'
+SIGHT_LISTING = LISTING + [C + path for path in (*povkit.SIGHT_CLASSES, *povkit.SIGHT_MESHES, *povkit.SIGHT_CLIPS, povkit.SIGHT_SKELETON)] + [
+    C + RECORD + '.uasset', C + GUN + '/Attachments/Reflex/Attachment_Test_ReflexUIData.uasset']
 
 
 def sha(data): return hashlib.sha256(data).hexdigest()
@@ -33,7 +37,7 @@ class JobTests(unittest.TestCase):
 
     def test_jobs(self):
         documents = povkit.job_documents(LISTING)
-        self.assertEqual(sorted(documents), ['arms-clips.job.json', 'classes-1.job.json', 'gun-clips.job.json', 'meshes-Melee.job.json', 'meshes-Test.job.json', 'weapons.json'])
+        self.assertEqual(sorted(documents), ['arms-clips.job.json', 'classes-1.job.json', 'gun-clips.job.json', 'meshes-Melee.job.json', 'meshes-Test.job.json', 'sight.json', 'weapons.json'])
         classes = [item['path'] for item in documents['classes-1.job.json']['items']]
         self.assertEqual(classes[:2], [C + 'Equippables/Guns/_Core/Gun.uasset', C + 'Equippables/Melee/Ability_Melee_Base.uasset'])  # shared classes present in the listing come first
         self.assertEqual(len(classes), len(set(classes))); self.assertIn(C + GUN + '/TestGun.uasset', classes)
@@ -49,6 +53,19 @@ class JobTests(unittest.TestCase):
         documents = povkit.job_documents(listing)
         sizes = [len(documents[name]['items']) for name in sorted(documents) if name.startswith('classes-')]
         self.assertEqual(sizes, [256, 48])
+
+    def test_sight_jobs(self):
+        documents = povkit.job_documents(SIGHT_LISTING); without = povkit.job_documents(LISTING)
+        self.assertEqual(set(documents) - set(without), set(povkit.SIGHT_JOBS)); self.assertEqual({name: documents[name] for name in without if name not in ('sight.json', 'classes-1.job.json')}, {name: without[name] for name in without if name not in ('sight.json', 'classes-1.job.json')})
+        kinds = {item['path'][len(C):]: item['kind'] for item in documents['sight.job.json']['items']}
+        self.assertEqual(kinds, {**dict.fromkeys([*povkit.SIGHT_CLASSES, RECORD + '.uasset'], 'metadata'), **dict.fromkeys(povkit.SIGHT_MESHES, 'export')})
+        self.assertEqual((documents['sight-clips.job.json']['skeleton'], [item['path'][len(C):] for item in documents['sight-clips.job.json']['items']]), (C + povkit.SIGHT_SKELETON, povkit.SIGHT_CLIPS))
+        self.assertEqual((documents['sight.json']['records'], documents['sight.json']['missing']), ([C + RECORD + '.uasset'], []))
+
+    def test_a_build_without_part_of_the_sight_has_no_sight_jobs(self):
+        lacking = C + povkit.SIGHT_MESHES[1]
+        documents = povkit.job_documents([path for path in SIGHT_LISTING if path != lacking])
+        self.assertEqual(documents['sight.json']['missing'], [lacking]); self.assertFalse(set(povkit.SIGHT_JOBS) & set(documents)); self.assertIn('meshes-Test.job.json', documents)
 
     def test_listing_without_weapons_is_refused(self):
         with self.assertRaises(ValueError): povkit.job_documents([C + 'Equippables/Guns/_Core/Gun.uasset'])
@@ -125,6 +142,133 @@ def made_up_run(run):
     clip_export(run / 'arms-clips', stage_pov.ARMS_SKELETON, ['Root', 'Hand'], {'FP_Core_Test_S0_IdlePose': (2, None), 'FP_Core_Test_S0_RunAdd': (3, 'FP_Core_Test_S0_IdlePose'),
                 'FP_Core_Test_S0_Fire': (4, None), 'FP_Core_Test_S0_Reload': (5, None)}, {'FP_Core_Test_S0_Fire_Montage': 'FP_Core_Test_S0_Fire'})
     clip_export(run / 'gun-clips', stage_pov.GUN_SKELETON, ['Root', 'Bolt', 'Trigger'], {'GN_Core_Test_S0_Fire': (4, None)}, {'GN_Core_Test_S0_Fire_Montage': 'GN_Core_Test_S0_Fire'})
+
+
+def png(width, height, kind, samples, filters):
+    """A PNG whose rows use the given filters; samples are the plain bytes."""
+    step = stage_sight.CHANNELS[kind]; stride = width * step; rows = b''; before = bytes(stride)
+    for y in range(height):
+        line = samples[y * stride:(y + 1) * stride]; rows += bytes([filters[y % len(filters)]])
+        for x in range(stride):
+            left, up, corner = line[x - step] if x >= step else 0, before[x], before[x - step] if x >= step else 0; about = left + up - corner
+            paeth = left if abs(about - left) <= abs(about - up) and abs(about - left) <= abs(about - corner) else up if abs(about - up) <= abs(about - corner) else corner
+            rows += bytes([(line[x] - (0, left, up, (left + up) // 2, paeth)[filters[y % len(filters)]]) & 255])
+        before = line
+    chunk = lambda name, body: struct.pack('>I', len(body)) + name + body + struct.pack('>I', zlib.crc32(name + body))
+    return stage_sight.PNG + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, kind, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b'')
+
+
+def made_up_sight(run, forced=True):
+    """Adds a made-up zoom sight to a made-up run: every record in the exporter's form, with invented values."""
+    game = lambda path, tail='0': {'ObjectPath': f'/Game/{path[:-len(".uasset")] if path.endswith(".uasset") else path}.{tail}'}
+    soft = lambda path: {'AssetPathName': f'/Game/{path}.{path.rsplit("/", 1)[-1]}_C', 'SubPathString': ''}
+    write(run / 'jobs/sight.json', povkit.job_documents(SIGHT_LISTING)['sight.json'])
+    sight, clips = run / 'sight', run / 'sight-clips'; mesh, frame, glow = (path[:-len('.uasset')] for path in povkit.SIGHT_MESHES); attachment = povkit.SIGHT[:-len('.uasset')]
+    write(sight / 'export-results.json', {'Schema': 'mvm-bounded-job-export-1', 'ContainersUnchanged': True, 'Failed': False, 'NetworkEnabled': False, 'GameLaunched': False, 'MappingSha256': 'm'})
+    def record(path, *objects):
+        path = path[:-len('.uasset')] if path.endswith('.uasset') else path
+        for index, row in enumerate(objects): write(sight / f'metadata/{C}{path}--{index:04}--{row["Name"]}.json', row)
+    default = lambda name, properties, template=None: {'Type': name + '_C', 'Name': f'Default__{name}_C', 'Flags': 'RF_ClassDefaultObject', 'Template': template, 'Properties': properties}
+    record(povkit.SIGHT_CLASSES[1], default('Attachment_Base_Reflex', {'SocketName': 'Reflex', '1pReflexMesh': soft(mesh)}))
+    record(povkit.SIGHT, default('Attachment_Base_Reflex_RedDot', {'Red Dot VFX': game(povkit.SIGHT_CLASSES[2])}, game(povkit.SIGHT_CLASSES[1])))
+    where = lambda bone, particle: {'Particle_1_AB': soft(particle), 'VFXAttachPoint_2_AB': bone, 'ParticleSpawnLocationOffset_3_AB': {'X': 1, 'Y': 2, 'Z': 3}, 'ParticleSpawnRotationOffset_4_AB': {'Roll': 90}}
+    record(povkit.SIGHT_CLASSES[2], {'Type': 'Reflex_C', 'Name': 'Reflex_GEN_VARIABLE', 'Properties': {'Weapon Particle Info': [where('L_Wing', 'Not/Exported'), where('Lens', povkit.SIGHT_CLASSES[3][:-len('.uasset')])]}})
+    effect = povkit.SIGHT_CLASSES[3]; table = lambda *numbers: {'Table': {'Values': list(numbers)}}; objects = [{'Type': 'ParticleSystem', 'Name': 'Panel', 'Properties': {
+        'Emitters': [game(effect, index) for index in (1, 7, 13)], 'NamedMaterialSlots': [{'Name': 'Panel', 'Material': game(glow)}]}}]
+    for lifetime, enabled in ((.15, True), (0, True), (0, False)):  # an opening flash, the lit frame, and one that is switched off
+        at = len(objects)
+        objects += [{'Type': 'ParticleSpriteEmitter', 'Name': f'E{at}', 'Properties': {'LODLevels': [game(effect, at + 1)]}},
+                    {'Type': 'ParticleLODLevel', 'Name': f'L{at}', 'Properties': {'bEnabled': enabled, 'RequiredModule': game(effect, at + 2), 'Modules': [game(effect, at + 3), game(effect, at + 4)], 'TypeDataModule': game(effect, at + 5)}},
+                    {'Type': 'ParticleModuleRequired', 'Name': f'R{at}', 'Properties': {'NamedMaterialOverrides': ['Panel']}},
+                    {'Type': 'ParticleModuleLifetime', 'Name': f'T{at}', 'Properties': {'Lifetime': table(lifetime)}},
+                    {'Type': 'ParticleModuleColor', 'Name': f'C{at}', 'Properties': {'StartColor': table(10, 10, 10), 'StartAlpha': table(.5)}},
+                    {'Type': 'ParticleModuleTypeDataMesh', 'Name': f'M{at}', 'Properties': {'Mesh': game(frame, 2)}}]
+    record(effect, *objects)
+    record(RECORD, default('Attachment_Test_ReflexPrimaryAsset', {'Attachment': soft(attachment)}))
+    if forced: write(run / f'classes-1/metadata/{C}{GUN}/TestGun--0003--Default__Purchase_C.json', {'Type': 'X', 'Name': 'Other', 'Properties': {}}); write(
+        run / f'classes-1/metadata/{C}{GUN}/FXC_Test_Fire--0009--Default__Record_C.json', default('Record', {'ForcedAttachments': [{'AssetPathName': '', 'SubPathString': ''}, soft(RECORD.replace('Reflex/', 'REFLEX/'))]}))
+    def glb(materials):
+        document = json.dumps({'asset': {'version': '2.0'}, 'materials': [{'name': name} for name in materials]}).encode(); document += b' ' * (-len(document) % 4)
+        return b'glTF' + struct.pack('<II', 2, 20 + len(document)) + struct.pack('<II', len(document), 0x4e4f534a) + document
+    write(sight / f'export/{C}{mesh}.glb', glb(['Body_MI', 'Mark_MI'])); write(sight / f'export/{C}{frame}.glb', glb(['Grid']))
+    write(sight / f'info/{C}{mesh}.mesh-info.json', {'MaterialSlots': [{'Slot': 'Body', 'Material': '/Game/M/Body_MI.Body_MI'}, {'Slot': 'Mark', 'Material': '/Game/M/Mark_MI.Mark_MI'}]})
+    write(sight / f'export/{C}M/Body_MI.json', {'Textures': {'Albedo': '/Game/M/Body_DF.Body_DF', 'MRS_2': '/Game/M/Body_MRS.Body_MRS', 'Unused': '/Game/M/Gone.Gone'}, 'Parameters': {'BlendMode': 0}})
+    write(sight / f'export/{C}M/Body_DF.png', b'body'); write(sight / f'export/{C}M/Body_MRS.png', b'masks')
+    write(sight / f'export/{C}M/Mark_MI.json', {'Textures': {}, 'Parameters': {'Colors': {'ColorA': {'R': 1, 'G': .5, 'B': 0, 'A': 0}}}})
+    write(sight / f'export/{C}{glow}.json', {'Textures': {'Emissive_Base': '/Game/M/Ramp.Ramp', 'Alpha_Base': '/Game/M/Mask.Mask'}, 'Parameters': {'Scalars': {'Emissive_Rotate': .25, 'Alpha_Base_Power': 2}}})
+    write(sight / f'export/{C}M/Ramp.png', png(2, 2, 2, bytes([9] * 6 + [255, 0, 0, 0, 0, 255]), [0])); write(sight / f'export/{C}M/Mask.png', png(1, 3, 0, bytes([0, 128, 255]), [0]))
+    bones = ['Root', 'Lens']; outputs, items = [], []
+    write(clips / 'info/skeleton.json', {'Bones': [{'Name': name} for name in bones]})
+    for path, frames in zip(povkit.SIGHT_CLIPS, (3, 2)):
+        key = path[:-len('.uasset')]; raw = struct.pack('<10f', 0, 0, 0, 1, 0, 0, 0, 1, 1, 1) * frames * 2; name = f'anims/{key}'
+        write(clips / (name + '.f32'), raw); write(clips / (name + '.json'), {'Name': key.rsplit('/', 1)[-1], 'SourcePath': C + path, 'NumFrames': frames, 'SequenceLength': .5, 'IsAdditive': False,
+              'Bones': [{'Name': 'Root', 'SourceTrackPresent': True}, {'Name': 'Lens', 'SourceTrackPresent': False}], 'Frames': {'File': name + '.f32', 'Sha256': sha(raw)}})
+        outputs += [{'Path': name + ending, 'Sha256': sha((clips / (name + ending)).read_bytes())} for ending in ('.f32', '.json')]
+        items.append({'Path': C + path, 'AssetType': 'AnimSequence', 'Export': {'Sequence': C + key, 'File': name + '.json'}})
+    write(clips / 'export-results.json', {'Schema': 'mvm-animation-export-1', 'JobSchema': 'animation-export-job/1', 'Failed': False, 'MappingSha256': 'm', 'Skeleton': {'Skeleton': C + 'S', 'File': 'info/skeleton.json'}, 'Outputs': outputs, 'Items': items})
+
+
+class PictureTests(unittest.TestCase):
+    def test_every_filter_and_kind_of_png_is_read(self):
+        for kind, step in stage_sight.CHANNELS.items():
+            samples = bytes((x * 37 + x * x) & 255 for x in range(5 * 6 * step)); width, height, pixels = stage_sight.read_png(png(5, 6, kind, samples, [0, 1, 2, 3, 4]))
+            whole = [samples[at:at + step] for at in range(0, len(samples), step)]
+            self.assertEqual((width, height, pixels), (5, 6, b''.join((p[:1] * 3 if step < 3 else p[:3]) + (p[-1:] if step in (2, 4) else b'\xff') for p in whole)))
+        self.assertEqual(stage_sight.read_png(stage_sight.write_png(1, 2, b'abcdefgh')), (1, 2, b'abcdefgh'))
+
+    def test_unknown_pngs_are_refused(self):
+        good = png(2, 2, 6, bytes(16), [0])
+        for bad in (b'made up', good[:24] + b'\x10' + good[25:], good[:25] + b'\x03' + good[26:], good[:-20]):
+            with self.assertRaises(ValueError): stage_sight.read_png(bad)
+
+
+class SightTests(unittest.TestCase):
+    def stage(self, change=None, forced=True):
+        folder = tempfile.TemporaryDirectory(); self.addCleanup(folder.cleanup); run, out = Path(folder.name) / 'run', Path(folder.name) / 'library'
+        made_up_run(run); made_up_sight(run, forced)
+        if change: change(run)
+        failed, _ = stage_pov.Stage(run, out).build(); self.assertEqual(failed, []); self.assertTrue((out / 'pov-manifest.json').is_file())  # the weapons never depend on the sight
+        return out, json.loads((out / 'pov-validation.json').read_text(encoding='utf-8'))['sight']
+
+    def test_the_sight_of_a_made_up_run(self):
+        out, said = self.stage(); self.assertEqual(said, {'weapons': ['Test'], 'left_out': None})
+        manifest = json.loads((out / 'sights/sight-manifest.json').read_text(encoding='utf-8')); sight = manifest['sights'][0]; binary = (out / 'sights/sight-animations.bin').read_bytes()
+        self.assertEqual((manifest['schema'], manifest['by_weapon'], manifest['by_variant'], manifest['by_weapon_basis']), ('mvm-pov-sights-1', {'Test': sight['id']}, {}, 'the asset record of each weapon'))
+        self.assertEqual((sight['id'], sight['socket'], sight['open_clip'], sight['open_idle_clip']), ('Attachment_Base_Reflex_RedDot', 'Reflex', 'GN_RedDot_S0_Open', 'GN_RedDot_S0_Open_Idle'))
+        self.assertEqual([(clip['state'], clip['target'], clip['byte_offset'], clip['frames'], clip['rate'], clip['keyed']) for clip in manifest['clips']], [('open', 'sight', 16, 3, 4.0, '10'), ('open_idle', 'sight', 256, 2, 2.0, '10')])
+        self.assertEqual((binary[:8], len(binary)), (b'MVMPOV01', 416))
+        body, mark = sight['materials']; self.assertEqual((body['name'], sorted(body['textures']), mark['name'], mark['native_parameters']['Colors']['Emissive Color']), ('Body_MI', ['Albedo', 'MRS'], 'Mark_MI', {'R': 1, 'G': .5, 'B': 0, 'A': 1}))
+        layer, = sight['layers']; self.assertEqual((layer['bone'], layer['offset_t'], layer['local_s'], [material['name'] for material in layer['materials']]), ('Lens', [1, 2, 3], [1, 1, 1], ['Grid']))
+        self.assertAlmostEqual(layer['offset_q'][0], -2 ** -.5)
+        picture = stage_sight.read_png((out / 'sights' / layer['materials'][0]['base_color']['file']).read_bytes())
+        self.assertEqual((picture[:2], [tuple(picture[2][at:at + 4]) for at in (0, 4, 8)]), ((1, 3), [(255, 0, 0, 0), (255, 0, 255, 32), (0, 0, 255, 128)]))  # down the gradient's second row; coverage = mask squared, halved
+        def pins(node):
+            if isinstance(node, dict):
+                if set(node) == {'file', 'sha256'}: yield node
+                for value in node.values(): yield from pins(value)
+            elif isinstance(node, list):
+                for value in node: yield from pins(value)
+        named = {pin['file'] for pin in pins(manifest)}
+        for pin in pins(manifest): self.assertEqual(sha((out / 'sights' / pin['file']).read_bytes()), pin['sha256'])
+        self.assertEqual({path.relative_to(out / 'sights').as_posix() for path in (out / 'sights').rglob('*') if path.is_file()}, named | {'sight-manifest.json'})
+
+    def test_weapons_come_from_the_list_when_no_record_names_the_sight(self):
+        def rename(run): (run / 'jobs/weapons.json').write_text((run / 'jobs/weapons.json').read_text(encoding='utf-8').replace('"Test"', '"AK"', 1), encoding='utf-8'); (run / 'meshes-Test').rename(run / 'meshes-AK')
+        out, said = self.stage(rename, forced=False); self.assertEqual(said, {'weapons': ['AK'], 'left_out': None})
+        self.assertIn('fixed list', json.loads((out / 'sights/sight-manifest.json').read_text(encoding='utf-8'))['by_weapon_basis'])
+
+    def test_a_sight_that_cannot_be_made_is_left_out_with_its_reason(self):
+        def failed(run): (run / 'sight/export-results.json').write_text(json.dumps({'Failed': True}), encoding='utf-8')
+        def frames(run): path = next((run / 'sight-clips').rglob('*_Open.f32')); path.write_bytes(path.read_bytes()[:-1] + b'\1')
+        def missing(run): path = run / 'jobs/sight.json'; path.write_text(json.dumps({**json.loads(path.read_text(encoding='utf-8')), 'missing': [C + povkit.SIGHT_MESHES[0]]}), encoding='utf-8')
+        for change, reason in ((failed, 'not exported cleanly'), (frames, 'differs from its export record'), (missing, 'has no GN_RedDot_S0_Skelmesh.uasset'), (lambda run: (run / 'sight/export-results.json').unlink(), 'could not be exported'),
+                               (lambda run: (run / f'sight/export/{C}M/Ramp.png').write_bytes(b'x'), 'not a PNG'), (lambda run: write(run / f'sight/export/{C}M/Body_MI.json', {'Textures': {}}), 'unknown form'),
+                               (lambda run: (run / f'sight/export/{C}M/Body_DF.png').unlink(), 'Body_DF was not exported')):
+            with self.subTest(reason=reason):
+                out, said = self.stage(change); self.assertEqual(said['weapons'], []); self.assertIn(reason, said['left_out']); self.assertFalse((out / 'sights').exists())
+
+    def test_an_export_that_was_set_aside_is_not_read(self):
+        out, said = self.stage(lambda run: write(run / 'sight.incomplete-1/export-results.json', {'Failed': True})); self.assertIsNone(said['left_out'])
 
 
 class StageTests(unittest.TestCase):

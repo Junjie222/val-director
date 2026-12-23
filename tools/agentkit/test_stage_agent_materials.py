@@ -230,5 +230,26 @@ class StageAgentMaterialsTests(unittest.TestCase):
         self.assertEqual(row['unhandled_channels'][0]['parameter'], 'PM_SpecularMasks')
 
 
+
+class SlotMaterialTests(unittest.TestCase):
+    def slot(self, name, material=None):
+        return {'Slot': name, 'Material': material and f'/Game/M/{material}.{material}'}
+
+    def test_a_material_goes_by_its_own_name_before_a_slot_name(self):
+        slots = [self.slot('Body_MI', 'Glass_MI'), self.slot('Body_MI', 'Body_MI'), self.slot('Eye_Slot', 'Eye_MI')]
+        self.assertEqual([stage_agent.slot_material(Path('unused'), slots, name) for name in ('Glass_MI', 'Body_MI', 'Eye_Slot')],
+                         ['/Game/M/Glass_MI.Glass_MI', '/Game/M/Body_MI.Body_MI', '/Game/M/Eye_MI.Eye_MI'])
+        with self.assertRaises(AssertionError): stage_agent.slot_material(Path('unused'), slots, 'Other_MI')
+
+    def test_a_slot_read_without_a_material_uses_the_exported_definition(self):
+        slots = [self.slot('Arms_MAT')]
+        with tempfile.TemporaryDirectory() as folder:
+            content = Path(folder) / 'export' / 'ShooterGame' / 'Content' / 'Arms'; content.mkdir(parents=True)
+            with self.assertRaises(AssertionError): stage_agent.slot_material(Path(folder), slots, 'Overlay_MI')
+            (content / 'Overlay_MI.json').write_text('{}', encoding='utf-8')
+            self.assertEqual(stage_agent.slot_material(Path(folder), slots, 'Overlay_MI'), '/Game/Arms/Overlay_MI.Overlay_MI')
+        self.assertIsNone(stage_agent.slot_material(Path('unused'), slots, 'None'))
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -1,8 +1,8 @@
 # First-person kit
 
 Builds the shared first-person weapon library from your own installation: every default weapon's first-person mesh with its
-magazines and scope, the arm clips and weapon clips of each weapon, and which clip each weapon plays in each state (idle,
-movement, aim-down-sights, equip, fire, reload). Agents' arms are not part of it; the agent kit makes those.
+magazines and scope, the arm clips and weapon clips of each weapon, which clip each weapon plays in each state (idle,
+movement, aim-down-sights, equip, fire, reload), and the zoom sight that opens on a weapon while aiming. Agents' arms are not part of it; the agent kit makes those.
 
 It does not launch the game, use the network, read keys or write inside the installation. The game must be closed. The library is
 game-derived data for local use only; never publish it.
@@ -30,7 +30,10 @@ python povkit.py run --out <new folder>
    is the step that needs the most memory, so each weapon runs on its own.
 5. `arms-clips`, `gun-clips`: every package of each weapon's first-person animation folder, exported once on the arms' skeleton
    and once on the weapons' skeleton. Each export records what belongs to the other skeleton as skipped.
-6. `library`: `pov-manifest.json`, `pov-animations.bin`, `state-bindings.json`, `pov-validation.json`, `weapons/`, `attachments/`.
+6. `sight`, `sight-clips`: the shared zoom sight (its class, mesh, materials, lens frame and opening clips) and each weapon's own
+   records of its attachments. Only made when the listing holds all of it.
+7. `library`: `pov-manifest.json`, `pov-animations.bin`, `state-bindings.json`, `pov-validation.json`, `weapons/`, `attachments/`,
+   `sights/`.
 
 To use the library, close the app and copy the contents of `library` into `<app>\source-pov\local\`. Where the app has no
 first-person library of its own, this one is the library. Beside a shipped library it adds only what that one lacks (a weapon
@@ -58,9 +61,23 @@ From the weapon's own class, down its chain of parent classes:
 
 When in a clip the game starts a state, and how clips blend, is not in this data; the app infers it.
 
+## The zoom sight
+
+`library/sights/` holds `sight-manifest.json` (`mvm-pov-sights-1`), `sight-animations.bin` and `library/`; every file is pinned by
+its SHA-256. It is the default sight only: `by_variant` is empty and skins are not covered.
+
+- The mesh, the socket and the lens effect are read from the sight's own class and the one it derives from.
+- A weapon has the sight when its asset record names an attachment whose own record names this sight. Only when no weapon's
+  record does, a fixed list is used; `by_weapon_basis` says which it was.
+- The lens frame is the part of the lens effect that stays lit, with its colour and mask baked into one texture. The opening
+  flash and the light beams on the wings are not made.
+- When a package is missing, an export fails or a record has an unknown form, the weapons are made without the sight, and
+  `pov-validation.json` gives the reason under `sight`. A run over agents and guns repeats it in `characters-manifest.json`
+  under `guns_left_out`.
+
 ## Checks
 
-`python test_povkit.py` covers the folder rules, the job writer and the stager on made-up data; it reads no game files.
+`python test_povkit.py` covers the folder rules, the job writer, the stager and the zoom sight on made-up data; it reads no game files.
 
 Status 2026-11-13: one complete set of exports on a 13.10 install found all 21 weapons, read 364 class packages, exported 44
 meshes and 2 x 1,130 animation packages with no failures, and staged 21 weapons, 22 attachments and 328 clip rows from 202
@@ -78,3 +95,7 @@ Status 2026-11-16: the weapon clip job also takes each weapon's own third-person
 with its magazine, plays `tp_reload` and `tp_equip` on it, and draws a weapon in both views when the library holds its rig, so
 the four new weapons are drawn. Looked at in a test copy: a reload in ten steps, every weapon held, and recorded players on one
 replay. The third-person fire clips are staged but not played yet.
+
+Status 2026-12-23: the zoom sight was staged from separate exports of a 13.11 install, put together by hand into the form of a
+run. Eight weapons name it in their records. Its mesh, materials, clips and lens picture equal the sight made by hand earlier.
+The two new export jobs have not run yet, and the app has not drawn a sight made by this kit yet.

@@ -19,11 +19,25 @@ HERE = Path(__file__).resolve().parent
 CODE = re.compile(r'\A[A-Za-z0-9]{1,32}\Z')
 
 
-def job_documents(code, sibling_skeleton=False):
-    """The two explicit jobs for an agent's default meshes. Paths follow the game's own layout; nothing is searched for."""
+def mesh_names(code, paths):
+    """The default body and arms of an agent in a listing of the game's packages: {'3P': name, '1P': name}, or None. Some agents were
+    remodelled and carry a mark in the name (TP_Hunter_New_S0_Skelmesh1); such a mesh is taken when it is the only one."""
+    names = {}
+    for view, prefix in (('3P', 'TP'), ('1P', 'FP')):
+        folder = f'ShooterGame/Content/Characters/{code}/S0/{view}/Models/'
+        held = {path[len(folder):-len('.uasset')] for path in paths if path.startswith(folder) and path.endswith('.uasset')}
+        plain = f'{prefix}_{code}_S0_Skelmesh'
+        others = [name for name in held if re.fullmatch(rf'{prefix}_{code}(_New)?_S0_Skelmesh\d?', name)]
+        if plain not in held and len(others) != 1: return None
+        names[view] = plain if plain in held else others[0]
+    return names
+
+
+def job_documents(code, sibling_skeleton=False, meshes=None):
+    """The two explicit jobs for an agent's default meshes. Paths follow the game's own layout, or the names mesh_names found."""
     if not CODE.match(code): raise ValueError('The agent code must be 1 to 32 letters or digits.')
     def mesh(view, prefix):
-        item = {'path': f'ShooterGame/Content/Characters/{code}/S0/{view}/Models/{prefix}_{code}_S0_Skelmesh.uasset', 'kind': 'export'}
+        item = {'path': f'ShooterGame/Content/Characters/{code}/S0/{view}/Models/{(meshes or {}).get(view) or f"{prefix}_{code}_S0_Skelmesh"}.uasset', 'kind': 'export'}
         if sibling_skeleton: item['use_sibling_skeleton'] = True
         return item
     body = {'schema': 'agent-asset-export-job/1', 'name': f'{code} S0 third-person mesh and display metadata',

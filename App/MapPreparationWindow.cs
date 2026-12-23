@@ -152,7 +152,7 @@ sealed class MapPreparationWindow : Window
  static async Task<string> ValidateCharactersAsync(string folder, string build, CancellationToken token)
  {
   var (agents, missing) = await PreparedCharacters.ValidateAsync(folder, build, token).ConfigureAwait(false);
-  return agents + (agents == 1 ? " agent" : " agents") + " and the guns" + (missing.Length == 0 ? "" : " (without " + string.Join(", ", missing) + ")");
+  return agents + (agents == 1 ? " agent" : " agents") + " and the guns" + (missing.Length == 0 ? "" : " (without " + string.Join(", ", missing.Select(AgentDisplayNames.Name)) + ")");
  }
  internal const string LowMemory = "Building a map needs at least 2 GB of free memory. Close other programs and try again.";
  static MapPreparationGate HostResources()
