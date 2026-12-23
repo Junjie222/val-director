@@ -1,6 +1,6 @@
 # Photographic quality: style and implementation handbook
 
-Photographic is the still-image quality mode that combines reworked Cycles materials with the camera, scene effects and finishing already authored in MVM. It keeps the recognizable characters, poses, weapons and map while giving surfaces more convincing light response. This handbook records the implementation accepted on 17 November 2026, based on code commit `6570a77ce782f5afb20fc44e6f3e3754965291c6`.
+Photographic is the still-image quality mode that combines reworked Cycles materials with the camera, scene effects and finishing already authored in MVM. It keeps the recognizable characters, poses, weapons and map while giving surfaces more convincing light response. This handbook records the implementation as of 17 November 2026.
 
 The intent is **recognizable game art photographed with more plausible materials and light**. It is not a geometry replacement, recovered native shader implementation, UE5 integration, or a promise that every source asset becomes photoreal. Original face proportions, sculpted hair, clothing silhouettes and map topology remain.
 
@@ -48,7 +48,7 @@ Change one group at a time and compare the same frame, camera and resolution.
 
 A small proof render helps with material family, colour and lighting decisions, but cannot establish final-resolution pore detail, thin cutout stability or denoising quality. Film grain is a native artistic effect and should not be confused with Monte Carlo noise. Save the project before a comparison and keep the original render alongside the new result.
 
-The owner accepted the corrected stills as beautiful and reported faster rendering than the previous Cinematic mode. That is owner feedback, not a controlled speedup measurement. See [validation](VALIDATION.md) for exactly what was tested.
+The corrected stills appeared to render faster than the previous Cinematic mode, but no controlled speed comparison was made. See [validation](VALIDATION.md) for exactly what was tested.
 
 ## Operation and rendering contracts
 

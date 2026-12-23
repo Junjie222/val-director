@@ -1,6 +1,6 @@
 # Validation, evidence and troubleshooting
 
-This guide distinguishes code contracts, rendered checks and owner acceptance for [Photographic quality](README.md). Baseline: `6570a77ce782f5afb20fc44e6f3e3754965291c6`. Evidence was recorded on 16–17 November 2026; it does not assert that all future revisions or configurations pass.
+This guide distinguishes code contracts, rendered checks and visual review for [Photographic quality](README.md). Evidence was recorded on 16–17 November 2026; it does not assert that all future revisions or configurations pass.
 
 ## Recorded evidence
 
@@ -16,9 +16,9 @@ This guide distinguishes code contracts, rendered checks and owner acceptance fo
 | Python photographic contracts | 13 tests passed | Rendered Blender image quality by themselves |
 | Python character material staging fixtures | 16 tests passed | Proprietary native shader equivalence |
 | Tiny actual Blender 5.1.2 CPU render | HDR 4.0, row order, effective sun RGB and native/standalone DOF checked | Full-scene performance |
-| Actual owner-shot material proof | 640 × 360, 8 samples, RTX 5060 OptiX; Python receipt reported 57.86 seconds | End-to-end speedup versus Cinematic |
+| Material proof on a real shot | 640 × 360, 8 samples, RTX 5060 OptiX; Python receipt reported 57.86 seconds | End-to-end speedup versus Cinematic |
 | Native finish on that proof | Authored effects, neutral control and native reference captured; viewport healthy afterward | Pixel identity between different material renderers |
-| Owner feedback on corrected build | Stills described as beautiful and faster than previous Cinematic renders | Controlled benchmarking or animation qualification |
+| Visual review of the corrected build | Stills accepted; they appeared faster than previous Cinematic renders | Controlled benchmarking or animation qualification |
 
 The five focused .NET fixtures total 88 checks; relight arithmetic is separate. Earlier character runs included two additional installed-asset supplement checks, giving 21 when optional inputs were supplied. Do not combine counts as if every invocation exercises identical inputs.
 
@@ -73,7 +73,7 @@ dotnet (Join-Path $exportTest 'PhotographicExport.dll') (Join-Path $appBuild 'Va
 if ($LASTEXITCODE -ne 0) { throw 'Exporter checks failed' }
 ```
 
-`tests/TraceRelight/Run.ps1 -Output <new-workspace-directory>` extracts production GLSL arithmetic into its CPU harness. Its boundary guard expects the workspace's `AGENTS.md` above the source. Do not weaken that guard just to write outputs elsewhere. The entry harness creates offscreen WPF windows without the live GPU viewport. The process harness launches/cancels its own tiny test process, not a real scene render.
+`tests/TraceRelight/Run.ps1 -Output <new-workspace-directory>` extracts production GLSL arithmetic into its CPU harness. The output folder must be new and inside this checkout. The entry harness creates offscreen WPF windows without the live GPU viewport. The process harness launches/cancels its own tiny test process, not a real scene render.
 
 Inspect the [exporter tests](../../tests/PhotographicExport/Program.cs), [plate tests](../../tests/PhotographicPlate/Program.cs), [entry tests](../../tests/PhotographicEntry/Program.cs), [process tests](../../tests/PhotographicRender/Program.cs), [material tests](../../tests/CharacterMaterials/Program.cs), [Python contracts](test_render_scene.py) and [relight harness](../../tests/TraceRelight/Run.ps1) before extending coverage.
 
@@ -83,7 +83,7 @@ Inspect the [exporter tests](../../tests/PhotographicExport/Program.cs), [plate 
 2. **Small fixed scene.** Freeze a real frame, camera and evaluated composition. Use a modest image/sample budget on the actual device. Check receipt dimensions, device, hashes and warnings.
 3. **Host finish controls.** Finish that plate with authored effects and a neutral control; capture the native reference. Inspect relevant effects, edge alignment, cutouts, pose and DOF.
 4. **Lifecycle.** Confirm normal viewport rendering afterward. Test cancellation and a controlled failure without leaving a process running or freezing the UI.
-5. **Final-resolution confirmation.** In a requested render, inspect skin/cloth detail, hair/foliage edges, bright highlights and native-only content. Record owner acceptance separately from automation.
+5. **Final-resolution confirmation.** In a requested render, inspect skin/cloth detail, hair/foliage edges, bright highlights and native-only content. Record the visual review separately from automation.
 
 Substantial GPU work must not compete with the user's active preview/render. This workspace's GPU runner requires a closed preview and takes a machine-wide mutex. A documentation edit does not justify rerunning a long GPU suite.
 

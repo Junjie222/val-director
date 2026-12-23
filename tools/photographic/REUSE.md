@@ -1,6 +1,6 @@
 # Reusing Photographic quality in future projects
 
-This guide separates reusable design from Valorant Director integration. Its baseline is code commit `6570a77ce782f5afb20fc44e6f3e3754965291c6`, documented in the [handbook](README.md). It does not describe a published, standalone rendering SDK.
+This guide separates reusable design from Valorant Director integration. The implementation is documented in the [handbook](README.md). It does not describe a published, standalone rendering SDK.
 
 ## Choose the integration boundary
 
@@ -100,7 +100,7 @@ Some C# boundaries permit dimensions larger than the Python renderer accepts. Us
 
 ## Measure the whole job
 
-The owner reported faster stills than the prior Cinematic mode. Do not turn that into a fixed speed claim. Different integrators, adaptive stopping, denoising and sample budgets make equal-sample comparisons misleading.
+Stills appeared faster than in the prior Cinematic mode. Do not turn that into a fixed speed claim. Different integrators, adaptive stopping, denoising and sample budgets make equal-sample comparisons misleading.
 
 Measure `snapshot/export + import/material setup + device preparation + sampling/denoise + plate I/O + native finish + encoding`. Keep total elapsed time and stage timings. The Python receipt's `seconds` measures its job after the timer starts, including import/setup and output work; MVM records end-to-end time separately.
 

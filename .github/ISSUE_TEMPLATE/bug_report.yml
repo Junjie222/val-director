@@ -1,0 +1,70 @@
+name: Bug report
+description: Something in Valorant Director does not work
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please do not attach replays (`.vrf`). A replay holds data about everyone in the match. Do not attach game files or prepared packs.
+        Remove player names, your Windows user name and folder paths from logs and screenshots before you post them. Everything here is public.
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: At the bottom of the start screen. If you built it yourself, add the commit.
+      placeholder: 0.1.0 pre-alpha
+    validations:
+      required: true
+  - type: input
+    id: gpu
+    attributes:
+      label: Graphics card and driver version
+      placeholder: GeForce RTX 3060, driver 581.57
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Windows version and memory
+      placeholder: Windows 11, 16 GB
+    validations:
+      required: true
+  - type: input
+    id: patch
+    attributes:
+      label: VALORANT patch
+      description: The patch the replay was recorded on, and the installed patch if it is different.
+      placeholder: Replay 13.11, installed 13.11
+    validations:
+      required: true
+  - type: input
+    id: map
+    attributes:
+      label: Map
+      placeholder: Haven
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: What you did, step by step, what you expected and what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: |
+        Paste the text from one of these places.
+        Setup > Copy diagnostics on the start screen.
+        Copy details on the replay, in Prepare map or on an error message.
+        After a crash, the newest crash-*.txt in %LOCALAPPDATA%\VALORANT Movie Maker\logs.
+      render: text
+    validations:
+      required: true
+  - type: checkboxes
+    id: private
+    attributes:
+      label: Before you send it
+      options:
+        - label: I have not attached a replay, game files or prepared packs, and I removed player names and folder paths.
+          required: true
