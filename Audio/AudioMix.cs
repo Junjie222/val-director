@@ -47,11 +47,14 @@ sealed class AudioMixPanel : System.Windows.Controls.StackPanel
    box.Checked+=(s,e)=>Edit(index,true,null);box.Unchecked+=(s,e)=>Edit(index,false,null);field.ValueChanged+=v=>Edit(index,null,v/100);boxes[i]=box;fields[i]=field;
    field.DragCancelled+=token=>GestureCancelled?.Invoke(token);
   }
-  Set(mix);
+  status.Name="SoundStatus";Status=null;Children.Add(status);Set(mix);
  }
  // Weapons 100 %, agents 50 %, abilities 70 %.
  internal void Reset(){if(!mix.IsDefault){Set(AudioMix.Default);Changed?.Invoke(mix);}}
  internal bool Modified=>!mix.IsDefault;
+ // One line under the levels: how many shots have a sound, or that none were prepared.
+ readonly System.Windows.Controls.TextBlock status=Props.Note("");
+ internal string? Status{get=>status.Text;set{status.Text=value??"";status.Visibility=string.IsNullOrEmpty(value)?System.Windows.Visibility.Collapsed:System.Windows.Visibility.Visible;}}
  static EffectSwitch At(AudioMix m,int i)=>i switch{0=>m.Weapons,1=>m.Agents,_=>m.Abilities};
  void Edit(int i,bool? enabled,double? volume)
  {

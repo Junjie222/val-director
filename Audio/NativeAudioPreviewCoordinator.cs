@@ -13,7 +13,7 @@ sealed class NativeAudioPreviewCoordinator:IDisposable
  readonly HashSet<string> ownedFiles=new(StringComparer.OrdinalIgnoreCase);
  readonly List<(long Time,NativeAudioListenerFrame? Frame)> listenerHistory=[];bool historyTruncated;long listenerEpoch;
  NativeReplayAudioSession? session;NativeAudioListenerContext? listener;Chunk? active,standby;Pending? pending;long generation,useClock,lastListenerChange;long? desired;
- bool transportPlaying;long replayTimeMs;double playbackRate=1;int disposed;string? problem;string identity="",sessionIdentity="";
+ bool transportPlaying,folderMade;long replayTimeMs;double playbackRate=1;int disposed;string? problem;string identity="",sessionIdentity="";
  internal event Action? Changed;
  internal string CacheDirectory {get;}
  internal string? Problem=>problem??active?.Transport?.Problem;
@@ -25,7 +25,8 @@ sealed class NativeAudioPreviewCoordinator:IDisposable
  internal NativeReplayAudioSession? Session=>session;
  internal NativeAudioWaveRenderResult? CurrentRender=>active?.Result;
  internal IReadOnlyList<NativeAudioDiagnostic> Diagnostics=>session?.Diagnostics??Array.Empty<NativeAudioDiagnostic>();
- internal string CoverageDescription=>session is null?"No native replay audio":$"Reconstructed source audio · {session.PlayableEventCount}/{session.CapturedEventCount} events"+(session.CaptureComplete&&session.ReachedEof?"":" · partial capture");
+ // The folder for prepared sound: in the workspace, or in the user's own folder when there is none. It is made when the first sound is prepared.
+ internal static string CacheRoot(string appRoot)=>Path.Combine(PreparationStorage.AvailableRoot(appRoot)??Path.Combine(LinkPaths.Local,"VALORANT Movie Maker"),"native-audio-preview-cache");
 
  sealed class Chunk(NativeAudioWaveRenderResult result,long start,long end)
  {
@@ -53,8 +54,7 @@ sealed class NativeAudioPreviewCoordinator:IDisposable
  {
   ArgumentNullException.ThrowIfNull(dispatcher);dispatcher.VerifyAccess();this.dispatcher=dispatcher;
   if(!Path.IsPathFullyQualified(cacheRoot))throw new ArgumentException("Use a full native audio cache path.",nameof(cacheRoot));
-  cacheRoot=Path.GetFullPath(cacheRoot);RefuseLinks(cacheRoot);Directory.CreateDirectory(cacheRoot);
-  var folder=Path.Combine(cacheRoot,"native-preview-"+Guid.NewGuid().ToString("N"));if(Directory.Exists(folder)||File.Exists(folder))throw new IOException("Native audio cache run directory already exists.");Directory.CreateDirectory(folder);CacheDirectory=folder;
+  CacheDirectory=Path.Combine(Path.GetFullPath(cacheRoot),"native-preview-"+Guid.NewGuid().ToString("N"));
  }
  AudioMix mix=AudioMix.Default;
  // New levels make every prepared window stale; they are prepared again at the playhead.
@@ -63,7 +63,7 @@ sealed class NativeAudioPreviewCoordinator:IDisposable
  internal void SetSession(NativeReplayAudioSession? value)
  {
   Verify();if(ReferenceEquals(session,value))return;generation++;pending?.Cancel();desired=null;ClearChunks();session=value;transportPlaying=false;problem=null;replayTimeMs=0;playbackRate=1;
-  listener=null;listenerHistory.Clear();historyTruncated=false;listenerEpoch++;sessionIdentity=value is null?"":Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("|",value.ReplaySha256,value.ReplayBuild,value.ManifestSha256,value.BankSha256,value.CapturedEventsSha256,value.ResolutionPolicyId,value.ListenerPolicyId,value.TimelineSampleRate,OutputRate)))).ToLowerInvariant();identity=sessionIdentity;Changed?.Invoke();
+  listener=null;listenerHistory.Clear();historyTruncated=false;listenerEpoch++;sessionIdentity=value is null?"":Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("|",value.ReplaySha256,value.ReplayBuild,value.ManifestSha256,value.BankSha256,value.CapturedEventsSha256,value.WeaponBankSha256,value.GunfireSha256,value.ResolutionPolicyId,value.ListenerPolicyId,value.TimelineSampleRate,OutputRate)))).ToLowerInvariant();identity=sessionIdentity;Changed?.Invoke();
  }
  internal void Update(bool playing,long timeMs,double rate,bool forceSeek=false)=>UpdateListenerAware(playing,timeMs,rate,forceSeek,null);
  internal void UpdateListenerAware(bool playing,long timeMs,double rate,bool forceSeek,NativeAudioListenerContext? listenerContext,bool resetListenerEpoch=true)
@@ -130,7 +130,7 @@ sealed class NativeAudioPreviewCoordinator:IDisposable
   var low=0;var high=samples.Length-1;while(high-low>1){var mid=(low+high)/2;if(samples[mid].Time<=time)low=mid;else high=mid;}
   if(samples[low].Frame is not {} a||samples[high].Frame is not {} b||a.CharacterGuid!=b.CharacterGuid||a.Team!=b.Team)return null;
   var weight=(time-samples[low].Time)/(samples[high].Time-samples[low].Time);
-  return a with{X=a.X+(b.X-a.X)*weight,Y=a.Y+(b.Y-a.Y)*weight,Z=a.Z+(b.Z-a.Z)*weight};
+  return a with{X=a.X+(b.X-a.X)*weight,Y=a.Y+(b.Y-a.Y)*weight,Z=a.Z+(b.Z-a.Z)*weight,YawDeg=a.YawDeg+Math.IEEERemainder(b.YawDeg-a.YawDeg,360)*weight};
  }
  internal void Pause(){Verify();transportPlaying=false;PauseCore();if(listener?.DynamicPreview==true){desired=null;pending?.Cancel();}}
  internal Task CancelAndWaitAsync()
@@ -162,10 +162,16 @@ sealed class NativeAudioPreviewCoordinator:IDisposable
  void StartDesired()
  {
   if(Volatile.Read(ref disposed)!=0||pending is not null||session is null||desired is not { } start||chunks.ContainsKey(start))return;
-  if(!ReserveFile())return;
+  if(!MakeFolder()||!ReserveFile())return;
   var end=Math.Min(session.DurationFrames,checked(start+session.TimelineSampleRate*(long)WindowSeconds));var name=identity+"-"+mix.Key+"-"+start+".wav";var file=Path.Combine(CacheDirectory,name);
   if(ownedFiles.Contains(file)||File.Exists(file)){problem="A native audio cache file could not be released.";Changed?.Invoke();return;}
   ownedFiles.Add(file);var request=new Pending(generation,session,start,end,file,listener){Mix=mix};pending=request;request.Work=PrepareAndPostAsync(request);Changed?.Invoke();
+ }
+ bool MakeFolder()
+ {
+  if(folderMade)return true;
+  try{RefuseLinks(CacheDirectory);Directory.CreateDirectory(CacheDirectory);folderMade=true;return true;}
+  catch(Exception error)when(error is IOException or UnauthorizedAccessException or NotSupportedException){var text="The folder for prepared sound could not be made: "+error.Message;if(problem!=text){problem=text;Changed?.Invoke();}return false;}
  }
  async Task PrepareAndPostAsync(Pending request)
  {
@@ -234,7 +240,7 @@ sealed class NativeAudioPreviewCoordinator:IDisposable
  {
   for(var current=Path.GetFullPath(path);!string.IsNullOrEmpty(current);current=Path.GetDirectoryName(current)!)if(LinkPaths.IsLink(current))throw new IOException("Native audio cache paths may not follow links.");
  }
- void TryRemoveDirectory(){try{RefuseLinks(CacheDirectory);Directory.Delete(CacheDirectory,false);}catch(IOException){}catch(UnauthorizedAccessException){}}
+ void TryRemoveDirectory(){if(!folderMade)return;try{RefuseLinks(CacheDirectory);Directory.Delete(CacheDirectory,false);}catch(IOException){}catch(UnauthorizedAccessException){}}
  void Verify(){dispatcher.VerifyAccess();ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed)!=0,this);}
  public void Dispose()
  {

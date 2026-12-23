@@ -7,7 +7,7 @@ static class WeaponAudioVerification
 {
  internal static void Run(string report,string session,string sha,string build,string gunfirePath,string bank)
  {
-  var loaded=NativeReplayAudioSession.Load(session,sha,build);var before=loaded.FamilyCount(AudioFamily.Weapons);var shots=loaded.AddWeaponShots(bank,gunfirePath);
+  var loaded=NativeReplayAudioSession.Load(session,sha,build);var before=loaded.FamilyCount(AudioFamily.Weapons);var shots=loaded.AddWeaponShots(bank,gunfirePath).Sounded;
   using var fire=JsonDocument.Parse(File.ReadAllBytes(gunfirePath));var first=fire.RootElement.GetProperty("events")[0];var ms=first.GetProperty("t_ms").GetInt64();var guid=first.GetProperty("shooter_guid").GetInt32();
   (double Peak,int First,int Third) Mix(int? listenerGuid,double distance,AudioMix mix)
   {
