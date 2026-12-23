@@ -109,11 +109,33 @@ static class MatchGaps
   var guns=held.Where(standIns.ContainsKey).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Select(name=>$"{name}: shown as the {CinematicSkins.WeaponName(standIns[name])}").ToArray();
   if(guns.Length>0)yield return new(Skins,Count(guns.Length,"new gun"),GapMark.Missing,string.Join(", ",guns)+".");
  }
+ // First-person hands of the recorded abilities, by agent and class. shown: true = drawn, false = the set could not make them or the thing in
+ // them, null = nothing to say (the game has none for this class, or the whole agent is not prepared, which has its own row).
+ internal static IEnumerable<MatchGap> ForHands(IEnumerable<(string Agent,string Class)> held,Func<string,bool?> shown,string? problem)
+ {
+  var all=held.Distinct().Select(h=>(h.Agent,h.Class,Shown:shown(h.Class))).ToArray();var gone=all.Where(h=>h.Shown==false).ToArray();
+  if(all.Any(h=>h.Shown==true))yield return new(Abilities,"ability hands",GapMark.BestGuess,"In first person: the game's own hands and animations, chosen by what the player does.");
+  if(gone.Length>0)yield return new(Abilities,"hands of "+Count(gone.Select(h=>h.Class).Distinct(StringComparer.Ordinal).Count(),"ability","abilities"),GapMark.Missing,string.Join(", ",gone.Select(h=>AgentDisplayNames.Name(h.Agent)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))+": not shown in first person while the ability is held.");
+  if(problem is not null)yield return new(Abilities,(all.Any(h=>h.Shown==true)?"some ":"")+"ability hands",GapMark.Missing,"Their files cannot be read. "+problem);
+ }
+ static IEnumerable<MatchGap> Hands(MatchData match)
+ {
+  var held=AbilityData.LoadBundled().EquipmentIntervals.Where(e=>e.Player>=0&&e.Player<match.Players.Count).Select(e=>(match.Players[e.Player].AgentCodename,e.ClassName));
+  var library=AbilityViewmodels.Enabled?AbilityViewmodels.Load():null;var empty=PovRigAnimation.Available?PovRigAnimation.LoadBundled().Itemless:null;var left=EffectSets.Current.Left.Select(l=>l.Class).ToHashSet(StringComparer.Ordinal);
+  return ForHands(held,name=>library is not null&&library.Abilities.TryGetValue(name,out var ability)?empty?.Contains(ability.Library)!=true:left.Contains(name)?(bool?)false:null,AbilityViewmodels.Enabled&&AbilityViewmodels.Available?AbilityViewmodels.LoadFailure:null);
+ }
+ static IEnumerable<MatchGap> SpikeHands()
+ {
+  if(PovRigAnimation.Available&&SpikeData.LoadBundled().Any&&SpikeLibrary.Load() is { } spike&&spike.FirstPerson.Values.Any(h=>h.Rig is { } rig&&PovRigAnimation.LoadBundled().Itemless.Contains(rig)))
+   yield return new(Spike,"spike in the hands",GapMark.Missing,"Its model cannot be read, so no hands are shown in first person while it is held.");
+ }
  // The rows about what players hold and send out. A part that cannot be read does not take the others' rows away.
  static MatchGap[] WithHeld(MatchGap[] found,MatchData match)
  {
   var all=found.ToList();void Try(Func<IEnumerable<MatchGap>> rows){try{all.AddRange(rows().ToArray());}catch(Exception e)when(LayerRows.Unreadable(e)){}}
   Try(()=>ForNewGuns(match.EquipmentNames,GeneralPovWeapon.StandInGuns));
+  if(NativeVfx.Available&&AbilityData.Available)Try(()=>Hands(match));
+  Try(SpikeHands);
   return [..all];
  }
  // Rows for one kind the open match alone can tell, in place of what was said before.

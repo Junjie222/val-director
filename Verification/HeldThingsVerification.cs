@@ -44,5 +44,10 @@ public static class HeldThingsVerification
   var library=new PovLibrary(new HashSet<string>(["Testagent"],StringComparer.OrdinalIgnoreCase));library.Add(folder);var data=AbilityViewmodels.Read(library);using var document=data.Document;
   require(data.Abilities["Lost"].ThingMissing&&!data.Abilities["Whole"].ThingMissing&&!data.Abilities["Bare"].ThingMissing,"An ability whose thing could not be made is read as that");
   require(AbilityViewmodels.Itemless(data.Abilities.Values,code=>code=="Whole",["Broken","Spike"]).SetEquals(["Lost","Broken","Spike"]),"Hands around a thing that is not there are not shown; bare hands of a cast stay");
+  // What the panel says: Hunter holds one that is drawn and one that is not, Wushu the same missing one and a class without hands in the game.
+  (string,string)[] held=[("Hunter","Whole"),("Hunter","Lost"),("Hunter","Lost"),("Wushu","Lost"),("Wushu","NoHandsInTheGame")];bool? Shown(string name)=>name switch{"Whole"=>true,"Lost" or "Broken"=>false,_=>null};
+  MatchGap[] Rows((string,string)[] all,string? problem=null)=>[..MatchGaps.ForHands(all,Shown,problem)];
+  require(Rows(held)is[{Mark:GapMark.BestGuess},{Mark:GapMark.Missing,Text:"hands of 1 ability",Note:"Jett, Sova: not shown in first person while the ability is held."}]&&Rows([..held,("Hunter","Broken")])[1].Text=="hands of 2 abilities","Abilities without their hands are counted once and their agents named");
+  require(Rows([("Wushu","NoHandsInTheGame")]).Length==0&&Rows([],"made up")is[{Mark:GapMark.Missing,Note:"Their files cannot be read. made up"}],"A class without hands in the game is not missing, a file that cannot be read is told");
  }
 }
