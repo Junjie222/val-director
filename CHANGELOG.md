@@ -68,4 +68,4 @@ Valorant Director is a pre-alpha source preview. Entries describe what changed a
 
 - Frenzy, Stinger, Bucky and Judge are drawn only when the weapon library built from your install (`tools/povkit`) holds them; in third person they borrow the Ghost, Spectre and Phantom holds.
 - Most agent abilities are not reconstructed. Game audio is not recovered.
-- Map and agent data must be prepared from your own install; the preparation workflow is not complete.
+- Map and agent data must be prepared from your own install. Maps can be prepared in the app; agent bodies, arms, weapons and animations only with command-line tools, and that part is not complete.
