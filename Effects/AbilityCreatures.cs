@@ -11,13 +11,14 @@ namespace ValorantMvm;
 // A copy without that folder uses the animations prepared on this PC (PreparedCharacters), each only for the very mesh file it was made for.
 static class AbilityCreatures
 {
- internal sealed record Clip(int Frames,double Length,int Start);
+ // Own: the clip's own matrices, where it does not lie in the rig's.
+ internal sealed record Clip(int Frames,double Length,int Start,float[]? Own=null);
  internal sealed record Rig(string Id,int Joints,IReadOnlyDictionary<string,Clip> Clips,float[] Data,double Lower=0);
  internal readonly record struct Span(string State,double From,double To);
  internal sealed record Plan(Span[] Spans,double[] Steps);
  const double Step=.05,Blend=.12,Moving=40,Lunge=1500;
  static readonly object gate=new();static string? loadedFrom;static Dictionary<string,Rig> rigs=[];
- static readonly Dictionary<(string Mesh,int Seed,double Stop,string Source),Plan> plans=[];static readonly List<((string Mesh,int Seed,double Age,string Source) Key,NativeVfx.MeshData Mesh)> posed=[];
+ static readonly Dictionary<(string Mesh,int Seed,double Stop,string Source),(Rig Rig,Plan Plan)> plans=[];static (SpikeData?,SpikeLibrary?) spike;static readonly List<((string Mesh,int Seed,double Age,string Source) Key,NativeVfx.MeshData Mesh)> posed=[];
  static Dictionary<string,Rig> Rigs
  {
   get
@@ -75,9 +76,9 @@ static class AbilityCreatures
  }
  static void Sample(Rig rig,Plan plan,Span span,double t,Span<float> output)
  {
-  var clip=rig.Clips[span.State];double s;if(span.State=="run"){var x=Math.Clamp(t/Step,0,plan.Steps.Length-1.0001);var i=(int)Math.Max(0,x);var k=x-i;s=plan.Steps.Length<2?0:plan.Steps[i]*(1-k)+plan.Steps[i+1]*k;}else s=Math.Max(0,t-span.From);
-  var loops=span.State is "run" or "idle" or "defuse"||span.State=="attack"&&rig.Clips.ContainsKey("attack_intro");s=loops?s%clip.Length:Math.Min(s,clip.Length);
-  var f=s/clip.Length*(clip.Frames-1);var a=Math.Clamp((int)f,0,clip.Frames-1);var b=Math.Min(clip.Frames-1,a+1);var w=(float)(f-a);var size=rig.Joints*12;var p=rig.Data.AsSpan(clip.Start+a*size,size);var q=rig.Data.AsSpan(clip.Start+b*size,size);for(var i=0;i<size;i++)output[i]=p[i]+(q[i]-p[i])*w;
+  var clip=rig.Clips[span.State];double s;if(span.State is "run" or SpikeCreature.Run){var x=Math.Clamp(t/Step,0,plan.Steps.Length-1.0001);var i=(int)Math.Max(0,x);var k=x-i;s=plan.Steps.Length<2?0:plan.Steps[i]*(1-k)+plan.Steps[i+1]*k;}else s=Math.Max(0,t-span.From);
+  var loops=span.State is "run" or SpikeCreature.Run or "idle" or "defuse"||span.State=="attack"&&rig.Clips.ContainsKey("attack_intro");s=loops?s%clip.Length:Math.Min(s,clip.Length);
+  var f=s/clip.Length*(clip.Frames-1);var a=Math.Clamp((int)f,0,clip.Frames-1);var b=Math.Min(clip.Frames-1,a+1);var w=(float)(f-a);var size=rig.Joints*12;var data=clip.Own??rig.Data;var p=data.AsSpan(clip.Start+a*size,size);var q=data.AsSpan(clip.Start+b*size,size);for(var i=0;i<size;i++)output[i]=p[i]+(q[i]-p[i])*w;
  }
  internal static float[] Matrices(Rig rig,Plan plan,double t)
  {
@@ -86,14 +87,24 @@ static class AbilityCreatures
   if(rig.Lower>0)for(var k=11;k<output.Length;k+=12)output[k]-=(float)rig.Lower;
   return output;
  }
+ // One creature's animations and plan, kept for the match; the recorded spike moves it where it carries, plants or defuses.
+ static (Rig Rig,Plan Plan) Acts(string mesh,Rig rig,Func<double,Matrix3D> at,double life,int seed,string source)
+ {
+  var id=(mesh,seed,life,source);if(plans.TryGetValue(id,out var known))return known;if(plans.Count>64)plans.Clear();
+  return plans[id]=SpikeCreature.With(mesh,rig,PlanFor(rig,s=>{var m=at(s);return new(m.OffsetX,m.OffsetY,m.OffsetZ);},life),seed,source,life);
+ }
+ static void Refresh(){var now=(SpikeData.LoadBundled(),SpikeLibrary.Load());if(ReferenceEquals(now.Item1,spike.Item1)&&ReferenceEquals(now.Item2,spike.Item2))return;spike=now;plans.Clear();posed.Clear();}
+ // The finished matrices of a creature at an age; null without its animations.
+ internal static float[]? JointsAt(string mesh,Func<double,Matrix3D> at,double age,double life,int seed,string source)
+ {if(!Rigs.TryGetValue(mesh,out var rig))return null;lock(gate){Refresh();var (own,plan)=Acts(mesh,rig,at,life,seed,source);return Matrices(own,plan,Math.Clamp(age,0,life));}}
  internal static NativeVfx.MeshData Pose(NativeVfx.MeshData mesh,Func<double,Matrix3D> at,double age,double life,int seed,string source)
  {
   if(!Rigs.TryGetValue(mesh.Path,out var rig)||mesh.Sections.Any(s=>s.Joints is null||s.Weights is null))return mesh;
   lock(gate)
   {
-   var key=(mesh.Path,seed,age,source);foreach(var p in posed)if(p.Key==key)return p.Mesh;
-   var id=(mesh.Path,seed,life,source);if(!plans.TryGetValue(id,out var plan)){if(plans.Count>64)plans.Clear();plans[id]=plan=PlanFor(rig,s=>{var m=at(s);return new(m.OffsetX,m.OffsetY,m.OffsetZ);},life);}
-   var result=mesh with{Sections=[..mesh.Sections.Select(s=>Skin(s,Matrices(rig,plan,Math.Clamp(age,0,life))))]};if(posed.Count>=8)posed.RemoveAt(0);posed.Add((key,result));return result;
+   Refresh();var key=(mesh.Path,seed,age,source);foreach(var p in posed)if(p.Key==key)return p.Mesh;
+   var (own,plan)=Acts(mesh.Path,rig,at,life,seed,source);
+   var result=mesh with{Sections=[..mesh.Sections.Select(s=>Skin(s,Matrices(own,plan,Math.Clamp(age,0,life))))]};if(posed.Count>=8)posed.RemoveAt(0);posed.Add((key,result));return result;
   }
  }
  internal static NativeVfx.MeshSection Skin(NativeVfx.MeshSection s,float[] m)

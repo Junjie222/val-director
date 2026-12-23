@@ -9,7 +9,7 @@ Usage: stage_spike.py <run-dir> <body-library-dir> <new-library-dir>
   library/              meshes, textures and material definitions, each named by its SHA-256
 
 Clips, meshes, sockets, scales, the light's colour and curve and the steps of its beeps are read from the game's own classes. Inferred, and
-named in the manifest's notes: which pose a half-defused spike holds, the hands at rest while they are empty, the first-person mesh of a
+named in the manifest's notes: which pose a half-defused spike holds, that an object stays as its drawing left it, the hands at rest while they are empty, the first-person mesh of a
 totem in third person where its class names no other, and that a creature holds the spike by the socket the spike's class names for players. A body's clips lie in the body library and are only named here.
 
 The library is game-derived data for local use only."""
@@ -113,6 +113,13 @@ class Stage(kit.Stage):
             if record['_reference']: self.clip(target, record['_reference'])
         return record['name']
 
+    def rest(self, segment):
+        """The pose in which a segment leaves an object, as a clip of one frame of the same values."""
+        row = self.rows['gun', segment['clip']]; name = row['name'] + '_End'; at = min(row['frames'] - 1, max(0, round(segment['anim_end'] * row['rate'])))
+        if row['additive']: return None
+        self.rows['gun', name] = {**row, 'name': name, 'byte_offset': row['byte_offset'] + at * len(row['bones']) * kit.FLOATS * 4, 'frames': 1}
+        return name
+
     @staticmethod
     def timing(action, name, length, rate, properties, sections):
         return {'action': action, 'montage': name, 'length': length, 'rate_scale': rate or 1, 'play_rate': 1, 'blend_in': (properties.get('BlendIn') or {}).get('BlendTime', BLEND),
@@ -193,6 +200,8 @@ class Stage(kit.Stage):
             elif row.package != spikekit.UNARMED: self.left.append({'part': row.code, 'reason': 'its mesh could not be made' if mesh else 'its class names no mesh; the hands are shown without it'})
             for action, found in own.items():
                 for target, view in (('arms', 'character'), ('gun', 'object')): entry['montages'] += self.montage(action, target, found[view].get('1P')) if target == 'arms' or rig else []
+            drawn = next((montage for montage in entry['montages'] if (montage['action'], montage['target']) == ('equip', 'gun')), None)
+            if drawn and (rest := self.rest(drawn['segments'][-1])): slots['gun_idle'] = rest; notes.append(f'{row.code} stays in the hands as its drawing leaves it, as its own animation graph begins')
             first.append(entry)
             if rig:
                 shown = self.rig(row.meshes['3P']) if row.meshes['3P'] else None

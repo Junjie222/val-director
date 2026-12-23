@@ -39,6 +39,7 @@ sealed partial class GpuWorldRenderer
  public int LastSourceCutoutDrawn {get;private set;}
  int sunTintLoc,skyTintLoc,mraLoc=-1;SourceMraBindings.Set? mraSet;readonly Dictionary<string,int> mraTextures=new(StringComparer.Ordinal);bool disableMraForFrame;
  public bool SourceMraEnabled {get;private set;}
+ internal int SurfaceMaskUnit {get;private set;}
  public int SourceMraWorldModels=>world.Count(x=>x.Material.MraTexture!=0);
  public int LastMraModelsDrawn {get;private set;}
 SourceLighting.Light? sourceLight;
@@ -705,6 +706,8 @@ SourceLighting.Light? sourceLight;
   var vert=Compile(ShaderType.VertexShader,VertexShader);var frag=Compile(ShaderType.FragmentShader,domeLayer?SkyDomeShader(fragment):fragment);
   program=GL.CreateProgram();GL.AttachShader(program,vert);GL.AttachShader(program,frag);GL.LinkProgram(program);GL.GetProgram(program,GetProgramParameterName.LinkStatus,out var linked);if(linked==0)throw new InvalidOperationException("OpenGL program rejected: "+GL.GetProgramInfoLog(program));GL.DeleteShader(vert);GL.DeleteShader(frag);
   GL.UseProgram(program);GL.Uniform1(GL.GetUniformLocation(program,"uNormalTexture"),1);GL.Uniform1(GL.GetUniformLocation(program,"uPaintSeg"),PaintSegUnit);GL.Uniform1(GL.GetUniformLocation(program,"uPaintIndex"),PaintIndexUnit);GL.Uniform1(GL.GetUniformLocation(program,"uPaintImages"),PaintImageUnit);GL.Uniform1(GL.GetUniformLocation(program,"uAtmCover"),15);GL.Uniform1(GL.GetUniformLocation(program,"uAtmLamps"),16);
+  // Guns, agents and the spike have metal/roughness/glow pictures of their own, also on a map without that layer.
+  mraLoc=GL.GetUniformLocation(program,"uMra");var maskLoc=GL.GetUniformLocation(program,"uMraTexture");GL.Uniform1(maskLoc,3);GL.Uniform1(mraLoc,0);GL.GetUniform(program,maskLoc,out int maskUnit);SurfaceMaskUnit=maskUnit;
   eyeLoc=GL.GetUniformLocation(program,"uEye");forwardLoc=GL.GetUniformLocation(program,"uForward");rightLoc=GL.GetUniformLocation(program,"uRight");upLoc=GL.GetUniformLocation(program,"uUp");tanHLoc=GL.GetUniformLocation(program,"uTanH");tanVLoc=GL.GetUniformLocation(program,"uTanV");nearLoc=GL.GetUniformLocation(program,"uNear");farLoc=GL.GetUniformLocation(program,"uFar");lightLoc=GL.GetUniformLocation(program,"uLightDirection");cutoutLoc=GL.GetUniformLocation(program,"uCutout");clipLoc=GL.GetUniformLocation(program,"uClip");sunTintLoc=GL.GetUniformLocation(program,"uSunTint");skyTintLoc=GL.GetUniformLocation(program,"uSkyTint");colorLoc=GL.GetUniformLocation(program,"uColor");emissiveLoc=GL.GetUniformLocation(program,"uEmissive");flipVLoc=GL.GetUniformLocation(program,"uFlipV");normalMappedLoc=GL.GetUniformLocation(program,"uNormalMapped");actorEnabledLoc=GL.GetUniformLocation(program,"uActorEnabled");actorOriginLoc=GL.GetUniformLocation(program,"uActorOrigin");actorCosLoc=GL.GetUniformLocation(program,"uActorCos");actorSinLoc=GL.GetUniformLocation(program,"uActorSin");
   whiteTexture=GL.GenTexture();GL.BindTexture(TextureTarget.Texture2D,whiteTexture);GL.TexImage2D(TextureTarget.Texture2D,0,PixelInternalFormat.Rgba8,1,1,0,GlPixelFormat.Rgba,PixelType.UnsignedByte,new byte[]{255,255,255,255});GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMinFilter,(int)TextureMinFilter.Linear);GL.TexParameter(TextureTarget.Texture2D,TextureParameterName.TextureMagFilter,(int)TextureMagFilter.Linear);ApplyAniso();
   var initClock=Stopwatch.StartNew();var initLog=new List<string>();void Mark(string n){initLog.Add($"{n} {initClock.Elapsed.TotalMilliseconds:F0}");}Mark("start");InitProfile.Mark("renderer started");
@@ -859,7 +862,7 @@ SourceLighting.Light? sourceLight;
  {
   var set=ReadOptionalMapLayer("MRA",()=>inputs is not null?Ready(inputs.Mra):SourceMraBindings.Load(mapPack!));
   if(set is null)return;
-  mraLoc=GL.GetUniformLocation(program,"uMra");GL.UseProgram(program);GL.Uniform1(GL.GetUniformLocation(program,"uMraTexture"),3);GL.Uniform1(mraLoc,0);
+  GL.UseProgram(program);
   var byFile=new Dictionary<string,int>(StringComparer.Ordinal);GL.PixelStore(PixelStoreParameter.UnpackAlignment,1);
   foreach(var (file,t) in set.Textures.OrderBy(x=>x.Key,StringComparer.Ordinal))
   {

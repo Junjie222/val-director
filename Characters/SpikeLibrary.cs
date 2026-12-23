@@ -25,6 +25,8 @@ sealed class SpikeLibrary
  internal Mount? Back {get;init;}
  // The body's own clips per equipment class; they lie in the prepared body library, named here ("upper" and "lower" parts).
  internal IReadOnlyDictionary<string,Hands> Bodies {get;init;}=new Dictionary<string,Hands>();
+ // A creature that carries the spike, by its mesh, and how it holds it.
+ internal IReadOnlyDictionary<string,Mount> Creatures {get;init;}=new Dictionary<string,Mount>();
  internal IReadOnlyDictionary<string,WorldPose> WorldPoses {get;init;}=new Dictionary<string,WorldPose>();
  // The spike's lamps, by material: dark until a plant switches them on, with the game's own colour at full power.
  internal IReadOnlyDictionary<string,Vector3> Lamps {get;init;}=new Dictionary<string,Vector3>();
@@ -105,13 +107,14 @@ sealed class SpikeLibrary
    var code=Text(e,"equipment_class")!;var montages=Rows(e,"montages").Select(ReadMontage).ToArray();Need(montages.All(m=>m.Target is "upper" or "lower"),"body montage");
    bodies.Add(code,new(code,null,e.GetProperty("slots").EnumerateObject().Where(s=>s.Value.ValueKind==JsonValueKind.String).ToDictionary(s=>s.Name,s=>s.Value.GetString()!,StringComparer.Ordinal),new(code,"","",empty,montages,null,[],[])));
   }
+  var creatures=new Dictionary<string,Mount>(StringComparer.Ordinal);foreach(var e in Rows(third,"creatures"))if(ReadMount(e) is { } mount){Need(Text(e,"run") is { } laden&&clips.ContainsKey(laden),"creature clip");creatures.Add(Text(e,"mesh")!,mount);}
   var effects=root.TryGetProperty("effects",out var played)?played:default;
   AbilityViewmodels.Ability Effects(string kind,Func<string,string,bool> known)
   {var rows=Rows(effects,kind).Select(ReadMontage).ToArray();Need(rows.All(m=>m.Segments.All(s=>known(m.Target,s.Clip))),"effect clip: "+kind);return new(kind,"","",empty,rows,null,[],[]);}
   var poses=new Dictionary<string,WorldPose>(StringComparer.Ordinal);
   if(world.ValueKind==JsonValueKind.Object&&world.TryGetProperty("poses",out var named))foreach(var p in named.EnumerateObject())
   {var clip=Text(p.Value,"clip");Need(clip is null||clips.ContainsKey(clip),"world clip");poses.Add(p.Name,new(Text(p.Value,"object")??throw new InvalidDataException("The prepared spike names no world object."),clip,Text(p.Value,"at")=="end",Placed(p.Value)));}
-  return new(){Folder=folder,Document=doc,Values=values,FirstPerson=hands,Held=held,Back=third.ValueKind==JsonValueKind.Object&&third.TryGetProperty("back",out var back)?ReadMount(back):null,Clips=clips,Bodies=bodies,WorldPoses=poses,
+  return new(){Folder=folder,Document=doc,Values=values,FirstPerson=hands,Held=held,Back=third.ValueKind==JsonValueKind.Object&&third.TryGetProperty("back",out var back)?ReadMount(back):null,Clips=clips,Bodies=bodies,WorldPoses=poses,Creatures=creatures,
    HandEffects=Effects("first_person",(target,clip)=>names.Contains((target,clip))),BodyEffects=Effects("body",(target,_)=>target is "upper" or "lower"),ObjectEffects=Effects("object",(target,clip)=>target=="object"&&clips.ContainsKey(clip)),
    Lamps=Rows(world,"lamps").ToDictionary(l=>Text(l,"name")??throw new InvalidDataException("The prepared spike names no lamp."),l=>{var c=l.GetProperty("colour").EnumerateArray().Select(v=>v.GetSingle()).ToArray();Need(c.Length==3&&c.All(v=>float.IsFinite(v)&&v>=0),"lamp colour");return new Vector3(c[0],c[1],c[2]);},StringComparer.Ordinal),Light=light};
  }
@@ -125,6 +128,19 @@ sealed class SpikeLibrary
  // First-person rows for the arms library (PovRigAnimation); the clip offsets are inside Values.
  internal IEnumerable<JsonElement> HandClips=>Rows(Document.RootElement,"clips").Where(c=>Text(c,"target")!="object");
  internal IEnumerable<JsonElement> HandRigs=>Rows(Document.RootElement,"rigs");
+ readonly Dictionary<string,SpikeCreature.Carrier?> carriers=new(StringComparer.Ordinal);
+ // The skeleton of a creature that carries the spike and its run with it, read once.
+ internal SpikeCreature.Carrier? Carrier(string mesh)
+ {
+  if(!Creatures.TryGetValue(mesh,out var mount))return null;
+  lock(rigs)
+  {
+   if(carriers.TryGetValue(mesh,out var carrier))return carrier;
+   try{var row=Rows(Document.RootElement.GetProperty("third_person"),"creatures").First(e=>Text(e,"mesh")==mesh);carrier=SpikeCreature.Read(ThirdPersonAbilityAttachments.ReadRig(Folder,row),mount.Bone,Clips[Text(row,"run")!]);}
+   catch(Exception error)when(Recoverable(error)){Problem="Part of the prepared spike cannot be read; prepare the agents and guns again.";carrier=null;}
+   return carriers[mesh]=carrier;
+  }
+ }
  // A world object's rig, read once. An object whose mesh cannot be read is left out.
  internal ThirdPersonAbilityAttachments.Rig? Rig(string id)
  {
@@ -138,11 +154,12 @@ sealed class SpikeLibrary
  }
 }
 // How the spike's lamps run, from the game's own classes: their power while it is planted, and the beeps, faster as the fuse runs out.
-// Best guess: every beep starts a flash that fades until the next one (the game's blink effect fades from three times its light to none over
-// its life), and the first beep falls on the end of the plant; the replay does not record the beeps.
+// Best guess: every beep starts a flash as the game's blink effect runs, from three times its light to none within the first half of its one
+// second, and between the flashes the lamps are dark, as their own material is; the first beep falls on the end of the plant. The replay does
+// not record the beeps.
 sealed record SpikeLight(double FuseSeconds,IReadOnlyList<(double SecondsLeft,double Every)> Beeps,IReadOnlyList<(double Seconds,double Power)> PlantPower)
 {
- internal const double Flash=3;
+ internal const double Flash=3,FlashSeconds=.5;
  internal static SpikeLight Read(JsonElement light)
  {
   static (double,double)[] Pairs(JsonElement rows)=>rows.EnumerateArray().Select(r=>(r[0].GetDouble(),r[1].GetDouble())).ToArray();
@@ -161,6 +178,6 @@ sealed record SpikeLight(double FuseSeconds,IReadOnlyList<(double SecondsLeft,do
  internal double Planted(double seconds)
  {
   if(seconds<0)return 0;var left=FuseSeconds-seconds;if(left<=0||Beeps.Count==0)return 1;var step=Beeps[0];foreach(var b in Beeps)if(left<=b.SecondsLeft)step=b;
-  var since=step.SecondsLeft-left;return 1+Flash*(1-(since/step.Every-Math.Floor(since/step.Every+1e-9)));
+  var since=step.SecondsLeft-left;return Flash*Math.Max(0,1-(since-step.Every*Math.Floor(since/step.Every+1e-9))/FlashSeconds);
  }
 }

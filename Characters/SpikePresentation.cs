@@ -115,10 +115,21 @@ static class SpikePresentation
   if(!SpikeData.Available||SpikeLibrary.Load() is not { } library)return null;
   try
   {
-   if(StandingAt(SpikeData.LoadBundled(),frame.TimeMs,library.Light) is not { } standing)return null;
+   if(StandingAt(SpikeData.LoadBundled(),frame.TimeMs,library.Light) is not { } standing)return WithCreature(library,SpikeData.LoadBundled(),frame);
    var parts=WorldParts(library,standing);return parts.Length==0?null:new(WorldGuid,-1,standing.Root,standing.Yaw,parts,0,parts.Length,Carried,"spike "+standing.State+" / recorded place");
   }
   catch(Exception error)when(SpikeLibrary.Recoverable(error)){return null;}
+ }
+ // The spike in the hands of a creature that carries or plants it (SpikeCreature).
+ static RecordedPlayers.Instance? WithCreature(SpikeLibrary library,SpikeData spike,ReplayFrame frame)
+ {
+  if(spike.CarrierAt(frame.TimeMs) is not{CreatureGuid:{ } guid} carry||frame.HidesPlayer(carry.Player)||NativeVfxScene.CreatureAt(guid,frame.TimeMs) is not { } creature||!library.Creatures.TryGetValue(creature.Mesh,out var mount)||library.Carrier(creature.Mesh) is not { } carrier)return null;
+  if(AbilityCreatures.JointsAt(creature.Mesh,creature.At,creature.Age,creature.Life,creature.Guid,creature.Class) is not { } joints||joints.Length!=carrier.Joints*12)return null;
+  var placed=creature.Component;placed.Append(creature.At(creature.Age));var root=new Point3D(placed.OffsetX,-placed.OffsetY,placed.OffsetZ);
+  var hand=carrier.Hold*SpikeCreature.Gltf(joints.AsSpan(carrier.Joint*12,12))*SpikeCreature.Gltf([(float)placed.M11,(float)placed.M12,(float)placed.M13,(float)placed.M21,(float)placed.M22,(float)placed.M23,(float)placed.M31,(float)placed.M32,(float)placed.M33,0,0,0]);
+  var planting=spike.Plants.Where(p=>p.CreatureGuid==guid&&p.StartMs<=frame.TimeMs&&p.EndMs>frame.TimeMs).Select(p=>("plant",p.StartMs,(long?)null)).ToArray();
+  var held=library.Held.GetValueOrDefault(Carried);var parts=Mounted(library,mount with{Montages=held?.Montages},_=>hand,frame.TimeMs,planting,[]);
+  return parts.Count==0?null:new(WorldGuid,-1,root,0,[..parts],0,parts.Count,Carried,"spike held by a creature / recorded carrier and way");
  }
  internal static RecordedPlayers.Part[] WorldParts(SpikeLibrary library,Standing standing)
  {
