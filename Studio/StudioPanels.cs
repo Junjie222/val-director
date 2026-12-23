@@ -55,7 +55,7 @@ sealed class PropertiesHost : DockPanel
   var clear=new Button{Content=new TextBlock{Text="",FontFamily=new("Segoe MDL2 Assets"),FontSize=9},Focusable=false,Padding=new(4,0,4,0),MinHeight=0,Visibility=Visibility.Collapsed,ToolTip="Clear search",Background=Brushes.Transparent,BorderThickness=new(0)};clear.Click+=(s,e)=>{search.Text="";EndSearch();};
   var grid=new Grid();grid.ColumnDefinitions.Add(new(){Width=GridLength.Auto});grid.ColumnDefinitions.Add(new());grid.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
   grid.Children.Add(glass);Grid.SetColumn(placeholder,1);grid.Children.Add(placeholder);Grid.SetColumn(search,1);grid.Children.Add(search);Grid.SetColumn(clear,2);grid.Children.Add(clear);
-  var box=new Border{Child=grid,Height=22,Margin=new(8,0,8,0),Padding=new(7,0,3,0),CornerRadius=new(3),Background=TimelineInk.B(0xFF151515),BorderBrush=TimelineInk.B(0xFF333333),BorderThickness=new(1),VerticalAlignment=VerticalAlignment.Center};
+  var box=new Border{Child=grid,Height=24,Margin=new(8,0,8,0),Padding=new(7,0,3,0),CornerRadius=new(4),Background=TimelineInk.B(0xFF151515),BorderBrush=TimelineInk.B(0xFF333333),BorderThickness=new(1),VerticalAlignment=VerticalAlignment.Center};
   search.GotKeyboardFocus+=(s,e)=>{box.BorderBrush=TimelineInk.B(0xFF0E70E0);placeholder.Visibility=Visibility.Collapsed;if(search.Text.Length>0)Search(search.Text);};
   search.LostKeyboardFocus+=(s,e)=>{box.BorderBrush=TimelineInk.B(0xFF333333);placeholder.Visibility=search.Text.Length==0?Visibility.Visible:Visibility.Collapsed;};
   search.TextChanged+=(s,e)=>{clear.Visibility=search.Text.Length>0?Visibility.Visible:Visibility.Collapsed;placeholder.Visibility=search.Text.Length==0&&!search.IsKeyboardFocusWithin?Visibility.Visible:Visibility.Collapsed;Search(search.Text);};
@@ -132,8 +132,8 @@ static class StudioChrome
  internal static Border Header(string title,params UIElement[] tools)
  {
   var dock=new DockPanel{LastChildFill=true};var right=new StackPanel{Orientation=Orientation.Horizontal};DockPanel.SetDock(right,Dock.Right);foreach(var t in tools)right.Children.Add(t);dock.Children.Add(right);
-  dock.Children.Add(new TextBlock{Text=title.ToUpperInvariant(),FontSize=10.5,FontWeight=FontWeights.SemiBold,Foreground=Props.Muted,VerticalAlignment=VerticalAlignment.Center,Margin=new(10,0,0,0)});
-  return new Border{Height=28,Background=Props.Ink("PanelHeader",0xFF262626),BorderBrush=Props.Ink("Divider",0xFF0A0A0A),BorderThickness=new(0,1,0,1),Child=dock};
+  dock.Children.Add(new TextBlock{Text=title,FontSize=12,FontWeight=FontWeights.SemiBold,Foreground=TimelineInk.B(0xFFE6E6E6),VerticalAlignment=VerticalAlignment.Center,Margin=new(12,0,0,0)});
+  return new Border{Height=30,Background=TimelineInk.B(0xFF242424),BorderBrush=Props.Ink("Divider",0xFF0A0A0A),BorderThickness=new(0,1,0,1),Child=dock};
  }
  internal static Button Icon(string glyph,string tip,Action action,string? name=null)
  {

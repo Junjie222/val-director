@@ -35,14 +35,14 @@ sealed class CinematicSkinPanel : StackPanel
  {
   this.player=player;this.playerLabel=playerLabel;this.get=get;this.set=set;this.reset=reset;Name="CinematicSkinPanel";
   var body=Props.Section(this,"Weapon skins",true,"CinematicSkinsSection",Summary);
-  Props.Buttons(body,Props.Command("Knives","CinematicSkinKnives",()=>{
+  Props.Buttons(body,"Show",Props.Command("Knives","CinematicSkinKnives",()=>{
    search.Clear();
    weapon.SelectedItem=weapon.Items.Cast<WeaponChoice>().FirstOrDefault(w=>w.Code=="Melee");
    scroll.ScrollToTop();
    Leave();
   },"Show all available knives."));
   Props.Row(body,"Search",search,"Filter by skin, weapon or variant name. Enter returns to the viewport; Esc clears.");Props.Row(body,"Weapon",weapon,"Show one weapon or knife, or all of them.");
-  body.Children.Add(new Border{Child=scroll,BorderBrush=TimelineInk.B(0xFF2E2E2E),BorderThickness=new(1),Background=TimelineInk.B(0xFF161616),Margin=new(6,2,2,4)});scroll.Content=list;
+  body.Children.Add(new Border{Child=scroll,BorderBrush=TimelineInk.B(0xFF2E2E2E),BorderThickness=new(1),Background=TimelineInk.B(0xFF161616),CornerRadius=new(4),Margin=new(0,4,6,6)});scroll.Content=list;
   Props.Row(body,"Variant",variant,"Available recovered upgrade levels and color variants of the selected skin.");
   note=Props.Note("");note.Name="CinematicSkinStatus";body.Children.Add(note);
   Props.Buttons(body,Props.Command("Use recorded","CinematicSkinRecorded",()=>{Leave();set(focus,null);},"Restore this player's recorded appearance for the weapon shown above."),Props.Command("Reset player","CinematicSkinResetPlayer",()=>{Leave();reset();},"Restore recorded appearances for all this player's weapons."));

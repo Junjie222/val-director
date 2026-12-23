@@ -13,11 +13,13 @@ namespace ValorantMvm;
 // unless a text box is being edited.
 static class Props
 {
- internal const double LabelWidth=96;
+ // Every row on every page: the label from the left edge, the control, and a narrow column for the key diamond. The key column stays empty
+ // on rows that cannot be animated, so all controls share one width and every diamond stands in one line.
+ internal const double LabelWidth=108,KeyColumn=22,RowHeight=24;
  internal static Brush Ink(string key,uint fallback)=>Application.Current?.TryFindResource(key) as Brush??TimelineInk.B(fallback);
- internal static Brush Text=>Ink("Text",0xFFD4D4D4);internal static Brush Muted=>Ink("Muted",0xFF8C8C8C);
+ internal static Brush Text=>Ink("Text",0xFFD4D4D4);internal static Brush Muted=>Ink("Muted",0xFF8C8C8C);internal static Brush RowLabel=>Ink("RowLabel",0xFFB4B4B4);
  internal static TextBlock Label(string text,bool muted=false,double size=11.5)=>new(){Text=text,Foreground=muted?Muted:Text,FontSize=size,VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis};
- internal static TextBlock Note(string text){var t=Label(text,true,10.5);t.TextWrapping=TextWrapping.Wrap;t.TextTrimming=TextTrimming.None;t.Margin=new(LabelWidth,0,0,6);return t;}
+ internal static TextBlock Note(string text){var t=Label(text,true,10.5);t.TextWrapping=TextWrapping.Wrap;t.TextTrimming=TextTrimming.None;t.Margin=new(LabelWidth,0,KeyColumn,4);return t;}
  // A collapsible category. The body is a plain StackPanel of rows. `summary` is the one-line readout shown while the section is
  // collapsed; `reset` puts the section's values back and its button appears only while `modified` says something differs. `toggle` is an
  // optional on/off switch in the header (the section's effect), clickable without opening or closing the section.
@@ -32,29 +34,63 @@ static class Props
  // The label a row, toggle or command is found by in the Properties search.
  internal static readonly DependencyProperty SearchLabelProperty=DependencyProperty.RegisterAttached("SearchLabel",typeof(string),typeof(Props),new PropertyMetadata(null));
  internal static string? SearchLabel(DependencyObject d)=>(string?)d.GetValue(SearchLabelProperty);
- internal static Grid Row(Panel parent,string label,UIElement control,string? tip=null)
+ static Grid Columns(double keys){var grid=new Grid{Margin=new(0,2,0,2),MinHeight=RowHeight};grid.ColumnDefinitions.Add(new(){Width=new GridLength(LabelWidth)});grid.ColumnDefinitions.Add(new());grid.ColumnDefinitions.Add(new(){Width=new GridLength(keys)});return grid;}
+ // The same row in a dialog, where nothing is animated.
+ internal static Grid DialogRow(Panel parent,string label,UIElement control,string? tip=null)=>Row(parent,label,control,tip,0);
+ internal static Grid Row(Panel parent,string label,UIElement control,string? tip=null,double keys=KeyColumn)
  {
-  var grid=new Grid{Margin=new(0,2,0,2),MinHeight=24};grid.ColumnDefinitions.Add(new(){Width=new GridLength(LabelWidth)});grid.ColumnDefinitions.Add(new());grid.SetValue(SearchLabelProperty,label);
-  var text=Label(label,true);text.Margin=new(0,0,8,0);text.TextAlignment=TextAlignment.Right;text.HorizontalAlignment=HorizontalAlignment.Stretch;if(tip is not null){text.ToolTip=tip;if(control is FrameworkElement fe&&fe.ToolTip is null)fe.ToolTip=tip;}
+  var grid=Columns(keys);grid.SetValue(SearchLabelProperty,label);if(control is TextBox or Button or Segmented&&control is FrameworkElement{} fill){fill.Margin=new(0);fill.HorizontalAlignment=HorizontalAlignment.Stretch;}
+  var text=Label(label);text.Foreground=RowLabel;text.Margin=new(0,0,6,0);if(tip is not null){text.ToolTip=tip;if(control is FrameworkElement fe&&fe.ToolTip is null)fe.ToolTip=tip;}
   grid.Children.Add(text);Grid.SetColumn(control,1);grid.Children.Add(control);parent.Children.Add(grid);if(control is FrameworkElement f)AutomationProperties.SetName(f,label);
   void Dim()=>text.Opacity=control.IsEnabled?1:.45;control.IsEnabledChanged+=(s,e)=>Dim();Dim();return grid;
  }
- internal const double KeyColumn=22;
- // A row with a key column on the right (animatable pages). key is null for a property that cannot be keyed; the column stays so values line up.
+ // Lets a row's control use the key column too, for the preset lists at the top of a page.
+ internal static Grid Wide(Grid row){Grid.SetColumnSpan(row.Children[1],2);return row;}
+ // A row whose value can be animated. key is null for a property that cannot be keyed.
  internal static Grid KeyRow(Panel parent,string label,UIElement control,KeyToggle? key,string? tip=null)
  {
-  var grid=Row(parent,label,control,tip);grid.ColumnDefinitions.Add(new(){Width=new GridLength(KeyColumn)});if(key is not null){Grid.SetColumn(key,2);grid.Children.Add(key);AutomationProperties.SetName(key,"Animate "+label);}return grid;
+  var grid=Row(parent,label,control,tip);AddKey(grid,key,label);return grid;
+ }
+ static void AddKey(Grid row,KeyToggle? key,string label){if(key is null)return;Grid.SetColumn(key,2);row.Children.Add(key);AutomationProperties.SetName(key,"Animate "+label);}
+ // On/off is always the same switch: its name on the left, the switch at the right end of the control column.
+ internal static CheckBox AsSwitch(CheckBox box)
+ {
+  if(Application.Current?.TryFindResource("Switch") is Style style)box.Style=style;box.Focusable=false;box.Margin=new(0,2,KeyColumn,2);box.HorizontalAlignment=HorizontalAlignment.Stretch;return box;
+ }
+ // A switch without its name, for a section header or beside a value.
+ internal static CheckBox AsBareSwitch(CheckBox box){AsSwitch(box);box.Content=null;box.Padding=new(0);box.Margin=new(0);box.HorizontalAlignment=HorizontalAlignment.Left;box.VerticalAlignment=VerticalAlignment.Center;return box;}
+ // On/off and strength in one row (effects, sounds).
+ internal static Grid SwitchField(Panel parent,string label,CheckBox box,KeyToggle? boxKey,ValueField field,KeyToggle? fieldKey,string? tip=null)
+ {
+  var inner=new Grid();inner.ColumnDefinitions.Add(new(){Width=GridLength.Auto});inner.ColumnDefinitions.Add(new(){Width=new GridLength(boxKey is null?8:KeyColumn)});inner.ColumnDefinitions.Add(new());inner.Children.Add(AsBareSwitch(box));
+  if(boxKey is not null){Grid.SetColumn(boxKey,1);inner.Children.Add(boxKey);AutomationProperties.SetName(boxKey,"Animate "+label+" on");}Grid.SetColumn(field,2);inner.Children.Add(field);
+  var row=KeyRow(parent,label,inner,fieldKey,tip);AutomationProperties.SetName(box,label+" on");AutomationProperties.SetName(field,label+" strength");return row;
+ }
+ // A heading inside a section, with its own reset at the right when it has one.
+ internal static Grid Group(Panel parent,string title,Button? reset=null)
+ {
+  var grid=Columns(KeyColumn);grid.Margin=new(0,8,0,0);var text=Label(title);text.FontWeight=FontWeights.SemiBold;Grid.SetColumnSpan(text,2);grid.Children.Add(text);if(reset is not null){Grid.SetColumn(reset,2);grid.Children.Add(reset);}parent.Children.Add(grid);return grid;
+ }
+ // The small "put it back" arrow that every section and group uses.
+ internal static Button ResetIcon(string name,string what,Action action)
+ {
+  var b=new Button{Name=name,Content=new TextBlock{Text="\uE7A7",FontFamily=new("Segoe MDL2 Assets"),FontSize=11,Foreground=Muted},ToolTip="Reset "+what,Width=KeyColumn,Height=20,MinHeight=0};b.Style=Application.Current?.TryFindResource("Tool") as Style;
+  b.Focusable=false;b.Padding=new(0);b.Margin=new(0);b.MinHeight=0;b.Cursor=Cursors.Hand;b.Click+=(s,e)=>{action();e.Handled=true;};AutomationProperties.SetName(b,"Reset "+what);return b;
+ }
+ // The last line of a page: everything on it back to how it started.
+ internal static Button PageReset(Panel page,string label,string name,Action action,string tip)
+ {
+  var b=Command(label,name,action,tip);b.Style=Application.Current?.TryFindResource("Tool") as Style;b.Foreground=RowLabel;b.Padding=new(10,3,10,3);b.Margin=new(12,10,12,14);b.HorizontalAlignment=HorizontalAlignment.Center;page.Children.Add(b);return b;
  }
  // A switch row with a key column, for a switch that can be keyed (the key toggle is made from the box, as SceneKeyRows.Add needs it).
  internal static CheckBox ToggleKey(Panel parent,string label,string name,Func<CheckBox,KeyToggle?> key,Action<bool> changed,string? tip=null)
  {
-  var box=new CheckBox{Name=name,Content=label,Margin=new(0,3,0,3),ToolTip=tip,Focusable=false,VerticalAlignment=VerticalAlignment.Center};box.SetValue(SearchLabelProperty,label);box.Checked+=(s,e)=>changed(true);box.Unchecked+=(s,e)=>changed(false);
-  var grid=new Grid{MinHeight=24};grid.ColumnDefinitions.Add(new(){Width=new GridLength(LabelWidth)});grid.ColumnDefinitions.Add(new());grid.ColumnDefinitions.Add(new(){Width=new GridLength(KeyColumn)});
-  Grid.SetColumn(box,1);grid.Children.Add(box);if(key(box) is { } toggle){Grid.SetColumn(toggle,2);grid.Children.Add(toggle);AutomationProperties.SetName(toggle,"Animate "+label);}parent.Children.Add(grid);return box;
+  var box=AsSwitch(new CheckBox{Name=name,Content=label,ToolTip=tip});box.Margin=new(0);box.SetValue(SearchLabelProperty,label);box.Checked+=(s,e)=>changed(true);box.Unchecked+=(s,e)=>changed(false);
+  var grid=Columns(KeyColumn);Grid.SetColumnSpan(box,2);grid.Children.Add(box);AddKey(grid,key(box),label);parent.Children.Add(grid);return box;
  }
  internal static CheckBox Toggle(Panel parent,string label,string name,Action<bool> changed,string? tip=null)
  {
-  var box=new CheckBox{Name=name,Content=label,Margin=new(LabelWidth,3,0,3),ToolTip=tip,Focusable=false};box.SetValue(SearchLabelProperty,label);box.Checked+=(s,e)=>changed(true);box.Unchecked+=(s,e)=>changed(false);parent.Children.Add(box);return box;
+  var box=AsSwitch(new CheckBox{Name=name,Content=label,ToolTip=tip});box.SetValue(SearchLabelProperty,label);box.Checked+=(s,e)=>changed(true);box.Unchecked+=(s,e)=>changed(false);parent.Children.Add(box);return box;
  }
  // Briefly outlines an element the search jumped to.
  internal static void Flash(FrameworkElement target)
@@ -68,18 +104,38 @@ static class Props
  }
  internal static Button Command(string label,string name,Action action,string? tip=null)
  {var b=new Button{Name=name,Content=label,Padding=new(8,3,8,3),Margin=new(0,0,4,0),ToolTip=tip,Focusable=false};b.SetValue(SearchLabelProperty,label);b.Click+=(s,e)=>action();return b;}
- // A row of equal buttons aligned with the value column.
- internal static UniformGrid Buttons(Panel parent,params Button[] buttons)=>Buttons(parent,0,buttons);
- internal static Grid Buttons(Panel parent,string label,params Button[] buttons)
- {var g=new UniformGrid{Rows=1};foreach(var b in buttons){b.Margin=new(0,0,3,0);b.Padding=new(2,3,2,3);b.FontSize=11.5;g.Children.Add(b);}var row=Row(parent,label,g);row.ClearValue(SearchLabelProperty);return row;}
+ // A row of equal buttons in the control column; they wrap when their names need more room.
+ internal static Grid Buttons(Panel parent,params Button[] buttons)=>Buttons(parent,"",buttons);
+ internal static Grid Buttons(Panel parent,string label,params Button[] buttons){var row=Row(parent,label,new ButtonStrip(buttons));row.ClearValue(SearchLabelProperty);return row;}
+ // Three number boxes side by side (position, rotation).
+ internal static Grid Triple(Panel parent,string label,TextBox[] boxes,string? tip=null)
+ {var g=new UniformGrid{Rows=1,Margin=new(0,0,-4,0)};foreach(var b in boxes){b.MinWidth=0;b.Margin=new(0,0,4,0);b.Padding=new(3,1,3,1);b.FontSize=11.5;b.TextAlignment=TextAlignment.Center;g.Children.Add(b);}return Row(parent,label,g,tip);}
  // Longer explanations sit on the section's title, out of the way of its values.
  internal static void Tip(StackPanel body,string text){if(body.Parent is Expander{Header:FrameworkElement header})header.ToolTip=text;}
- internal static UniformGrid Buttons(Panel parent,double right,params Button[] buttons){var g=new UniformGrid{Rows=1,Margin=new(LabelWidth,2,right,4)};foreach(var b in buttons){b.Margin=new(0,0,3,0);b.Padding=buttons.Length>3?new(0,3,0,3):new(2,3,2,3);b.FontSize=buttons.Length>3?11:11.5;g.Children.Add(b);}parent.Children.Add(g);return g;}
  internal static ComboBox Choice(string name,string[] items,Action<int> changed){var c=new ComboBox{Name=name,ItemsSource=items,Focusable=false};c.SelectionChanged+=(s,e)=>{if(c.SelectedIndex>=0)changed(c.SelectedIndex);};return c;}
  internal static string Number(double v,int decimals)=>v.ToString("F"+decimals,CultureInfo.InvariantCulture);
 }
 
-// Section header: title, a muted one-line readout while collapsed, and a reset button while the section differs from its defaults.
+// Equal buttons side by side. When a name would not fit, they stand in fewer columns; the last line always fills the width.
+sealed class ButtonStrip:Panel
+{
+ const double Gap=4;
+ public ButtonStrip(IEnumerable<Button> buttons){foreach(var b in buttons){b.Margin=new(0);b.Padding=new(5,2,5,2);b.FontSize=11.5;b.MinHeight=Props.RowHeight;Children.Add(b);}}
+ int Fit(double width){var n=Children.Count;if(n==0)return 1;var widest=Children.Cast<UIElement>().Max(c=>c.DesiredSize.Width);var columns=double.IsFinite(width)?Math.Clamp((int)Math.Floor((width+Gap+.5)/(widest+Gap)),1,n):n;return n==4&&columns==3?2:columns;}
+ protected override Size MeasureOverride(Size available)
+ {
+  foreach(UIElement c in Children)c.Measure(new(double.PositiveInfinity,double.PositiveInfinity));if(Children.Count==0)return new();var columns=Fit(available.Width);var rows=(Children.Count+columns-1)/columns;var height=Children.Cast<UIElement>().Max(c=>c.DesiredSize.Height);
+  return new(double.IsFinite(available.Width)?available.Width:Children.Cast<UIElement>().Max(c=>c.DesiredSize.Width)*columns+Gap*(columns-1),rows*height+(rows-1)*Gap);
+ }
+ protected override Size ArrangeOverride(Size size)
+ {
+  if(Children.Count==0)return size;var columns=Fit(size.Width);var height=Children.Cast<UIElement>().Max(c=>c.DesiredSize.Height);
+  for(var i=0;i<Children.Count;i++){var row=i/columns;var inRow=Math.Min(columns,Children.Count-row*columns);var w=(size.Width-Gap*(inRow-1))/inRow;Children[i].Arrange(new Rect(i%columns*(w+Gap),row*(height+Gap),Math.Max(0,w),height));}return size;
+ }
+}
+
+// Section header: title, a muted one-line readout while collapsed, a reset while the section differs from its defaults, its on/off switch
+// and, in the same line as every row's diamond, the switch's key.
 // ToString() is the title, so code that reads Expander.Header as text keeps working.
 sealed class SectionHeader : Grid
 {
@@ -89,15 +145,15 @@ sealed class SectionHeader : Grid
  internal Button? ResetButton=>reset;internal CheckBox? Toggle {get;}
  public SectionHeader(string title,string? name,Func<string>? summary,Action? reset,Func<bool>? modified,CheckBox? toggle=null,KeyToggle? key=null)
  {
-  Title=title;this.summary=summary;this.modified=modified;Background=Brushes.Transparent;ColumnDefinitions.Add(new(){Width=GridLength.Auto});ColumnDefinitions.Add(new());ColumnDefinitions.Add(new(){Width=GridLength.Auto});
+  Title=title;this.summary=summary;this.modified=modified;Background=Brushes.Transparent;MinHeight=20;ColumnDefinitions.Add(new(){Width=GridLength.Auto});ColumnDefinitions.Add(new());ColumnDefinitions.Add(new(){Width=GridLength.Auto});
   var heading=new TextBlock{Text=title,VerticalAlignment=VerticalAlignment.Center};
-  if(toggle is null)Children.Add(heading);else{toggle.Margin=new(0,0,6,0);toggle.Padding=new(0);AutomationProperties.SetName(toggle,title+" on");Toggle=toggle;var front=new StackPanel{Orientation=Orientation.Horizontal,Children={toggle,heading}};if(key is not null){key.Margin=new(4,-3,0,-3);AutomationProperties.SetName(key,"Animate "+title+" on");front.Children.Add(key);}Children.Add(front);}
+  Children.Add(heading);var tools=new StackPanel{Orientation=Orientation.Horizontal};SetColumn(tools,2);Children.Add(tools);
   readout=new TextBlock{FontWeight=FontWeights.Normal,FontSize=11,Foreground=Props.Muted,Margin=new(10,0,6,0),TextTrimming=TextTrimming.CharacterEllipsis,VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Right,Visibility=Visibility.Collapsed};
   if(name is not null)readout.Name=name+"Readout";SetColumn(readout,1);Children.Add(readout);
-  if(reset is not null)
+  if(reset is not null){this.reset=Props.ResetIcon(name is null?"":name+"Reset",title,()=>{reset();Update();});this.reset.Visibility=Visibility.Collapsed;tools.Children.Add(this.reset);}
+  if(toggle is not null)
   {
-   var b=new Button{Content=new TextBlock{Text="\uE7A7",FontFamily=new("Segoe MDL2 Assets"),FontSize=11},ToolTip="Reset "+title,Focusable=false,Padding=new(5,1,5,1),Margin=new(0,-3,-2,-3),MinHeight=0,Visibility=Visibility.Collapsed,Cursor=System.Windows.Input.Cursors.Hand};
-   if(name is not null)b.Name=name+"Reset";b.Style=Application.Current?.TryFindResource("Tool") as Style;b.Click+=(s,e)=>{reset();e.Handled=true;Update();};AutomationProperties.SetName(b,"Reset "+title);SetColumn(b,2);Children.Add(b);this.reset=b;
+   Toggle=Props.AsBareSwitch(toggle);toggle.Margin=new(4,0,key is null?Props.KeyColumn:0,0);AutomationProperties.SetName(toggle,title+" on");tools.Children.Add(toggle);if(key is not null){key.Height=20;AutomationProperties.SetName(key,"Animate "+title+" on");tools.Children.Add(key);}
   }
  }
  internal void Attach(Expander e){owner=e;e.Expanded+=(s,a)=>{if(a.OriginalSource==e)Update();};e.Collapsed+=(s,a)=>{if(a.OriginalSource==e)Update();};Update();}
@@ -123,7 +179,7 @@ static class DragCancel
 }
 sealed class ValueField : Grid
 {
- readonly Bar bar;readonly TextBox box=new(){Visibility=Visibility.Collapsed,TextAlignment=TextAlignment.Center,Padding=new(2,0,2,0),Margin=new(0),MinHeight=22,FontSize=11.5};
+ readonly Bar bar;readonly TextBox box=new(){Visibility=Visibility.Collapsed,TextAlignment=TextAlignment.Center,Padding=new(2,0,2,0),Margin=new(0),MinHeight=Props.RowHeight,FontSize=11.5};
  readonly double min,max,step;readonly int decimals;readonly string unit;double value;bool editing;KeyMark keyState;
  public event Action<double>? ValueChanged;
  // A drag was cancelled (right-click or Esc): the bar shows its value from before the drag again; the token is the drag's DragGesture.
@@ -135,7 +191,7 @@ sealed class ValueField : Grid
  // Animation state shown on the bar (Blender's convention): amber on a key, green while interpolated between keys.
  public KeyMark KeyState{get=>keyState;set{if(keyState==value)return;keyState=value;bar.InvalidateVisual();}}
  public double Value=>value;public bool IsEditing=>editing;
- double? dragUnitsPerPixel;
+ double? dragUnitsPerPixel;bool Slides=>step<=0||(max-min)/step<=2000;
  // Optional scrub rate in displayed units; typing and saved values retain the field's complete range.
  public double? DragUnitsPerPixel{get=>dragUnitsPerPixel;set{if(value is { } rate&&(!double.IsFinite(rate)||rate<=0))throw new ArgumentOutOfRangeException(nameof(value));dragUnitsPerPixel=value;}}
  // A drag's token (one per mouse press) while the bar is being dragged; null for typed values. Scene keys merge one drag into one undo step.
@@ -143,7 +199,7 @@ sealed class ValueField : Grid
  public string? Error {get;private set;}
  public ValueField(string name,double min,double max,double step,int decimals,string unit="")
  {
-  Name=name;this.min=min;this.max=max;this.step=step;this.decimals=decimals;this.unit=unit;Height=22;
+  Name=name;this.min=min;this.max=max;this.step=step;this.decimals=decimals;this.unit=unit;Height=Props.RowHeight;
   bar=new Bar(this);Children.Add(bar);Children.Add(box);box.Name=name+"Value";
   box.PreviewTextInput+=(s,e)=>e.Handled=!CanInsertNumber(e.Text);
   DataObject.AddPastingHandler(box,(s,e)=>{var text=e.DataObject.GetData(DataFormats.UnicodeText) as string??e.DataObject.GetData(DataFormats.Text) as string;if(text is null||!CanInsertNumber(text))e.CancelCommand();});
@@ -193,11 +249,24 @@ sealed class ValueField : Grid
    // Disabled (e.g. Compensation while auto exposure is off): flat, grey fill and dim text, so it reads as unavailable. Animated (Blender's
    // convention): amber on a key, green while interpolated between keys.
    var w=ActualWidth;var h=ActualHeight;var on=owner.IsEnabled;var hover=on&&(IsMouseOver||dragging);
-   var (back,edge,fill)=!on?(0xFF181818u,0xFF262626u,0xFF303438u):owner.keyState switch{KeyMark.OnKey=>(0xFF2A2310u,0xFF8C6A1Eu,hover?0xFF7A5E1Bu:0xFF6A5118u),KeyMark.Between=>(0xFF132219u,0xFF2F6A40u,hover?0xFF33663Fu:0xFF2B5736u),_=>(hover?0xFF1A1A1Au:0xFF121212u,hover?0xFF4A4A4Au:0xFF2E2E2Eu,hover?0xFF2F5B8Cu:0xFF27496Fu)};
-   dc.DrawRoundedRectangle(TimelineInk.B(back),TimelineInk.P(edge,1),new Rect(.5,.5,Math.Max(0,w-1),Math.Max(0,h-1)),3,3);
+   var (back,edge,fill)=!on?(0xFF181818u,0xFF262626u,0xFF303438u):owner.keyState switch{KeyMark.OnKey=>(0xFF2A2310u,0xFF8C6A1Eu,hover?0xFF7A5E1Bu:0xFF6A5118u),KeyMark.Between=>(0xFF132219u,0xFF2F6A40u,hover?0xFF33663Fu:0xFF2B5736u),_=>(hover?0xFF1A1A1Au:0xFF141414u,hover?0xFF505050u:0xFF333333u,hover?0xFF2F659Fu:0xFF28568Au)};
+   dc.DrawRoundedRectangle(TimelineInk.B(back),TimelineInk.P(edge,1),new Rect(.5,.5,Math.Max(0,w-1),Math.Max(0,h-1)),4,4);
+   var text=new FormattedText(owner.Display,CultureInfo.InvariantCulture,FlowDirection.LeftToRight,TimelineInk.Ui,11.5,TimelineInk.B(on?0xFFE6E6E6u:0xFF6E6E6Eu),VisualTreeHelper.GetDpi(this).PixelsPerDip);var textX=Math.Round((w-text.Width)/2);
    var t=owner.max>owner.min?(owner.value-owner.min)/(owner.max-owner.min):0;var zero=owner.min<0&&owner.max>0?-owner.min/(owner.max-owner.min):0;
-   var a=Math.Min(t,zero)*w;var b=Math.Max(t,zero)*w;if(b-a>.5){dc.PushClip(new RectangleGeometry(new Rect(1,1,Math.Max(0,w-2),Math.Max(0,h-2)),2,2));dc.DrawRectangle(TimelineInk.B(fill),null,new Rect(a,1,b-a,h-2));dc.Pop();}
-   var text=new FormattedText(owner.Display,CultureInfo.InvariantCulture,FlowDirection.LeftToRight,TimelineInk.Ui,11.5,TimelineInk.B(on?0xFFE6E6E6u:0xFF6E6E6Eu),VisualTreeHelper.GetDpi(this).PixelsPerDip);dc.DrawText(text,new Point(Math.Round((w-text.Width)/2),Math.Round((h-text.Height)/2)));
+   // A slider shows how far along its range it is and a grip at that place. A plain number (a position, a seed) has no useful range: arrows instead.
+   if(owner.Slides)
+   {
+    var a=Math.Min(t,zero)*w;var b=Math.Max(t,zero)*w;dc.PushClip(new RectangleGeometry(new Rect(1,1,Math.Max(0,w-2),Math.Max(0,h-2)),3,3));if(b-a>.5)dc.DrawRectangle(TimelineInk.B(fill),null,new Rect(a,1,b-a,h-2));
+    if(on)
+    {
+     // Behind the number the grip is only a notch at the top and bottom, so the number stays readable.
+     var grip=TimelineInk.B(owner.keyState switch{KeyMark.OnKey=>0xFFF0A330u,KeyMark.Between=>0xFF5FC27Au,_=>hover?0xFFB9D7FAu:0xFF6FA8E8u});var x=Math.Clamp(t*w-1.5,1,Math.Max(1,w-4));
+     if(x+3<textX-2||x>textX+text.Width+2)dc.DrawRectangle(grip,null,new Rect(x,1,3,h-2));else{dc.DrawRectangle(grip,null,new Rect(x,1,3,4));dc.DrawRectangle(grip,null,new Rect(x,h-5,3,4));}
+    }
+    dc.Pop();
+   }
+   else if(hover){var arrow=TimelineInk.P(0xFF8C8C8Cu,1.2);foreach(var (x,d) in new[]{(8d,-3d),(w-8,3d)}){dc.DrawLine(arrow,new(x-d/2,h/2-3),new(x+d/2,h/2));dc.DrawLine(arrow,new(x+d/2,h/2),new(x-d/2,h/2+3));}}
+   dc.DrawText(text,new Point(textX,Math.Round((h-text.Height)/2)));
   }
   protected override void OnMouseEnter(MouseEventArgs e){base.OnMouseEnter(e);InvalidateVisual();}
   protected override void OnMouseLeave(MouseEventArgs e){base.OnMouseLeave(e);InvalidateVisual();}
@@ -226,8 +295,8 @@ sealed class ValueField : Grid
 // Colour field: swatch + hex. Clicking opens a picker with a saturation/value square, a hue strip, hex entry and a few presets.
 sealed class ColorField : Grid
 {
- readonly Border swatch=new(){Width=34,Height=18,CornerRadius=new(3),BorderThickness=new(1),BorderBrush=TimelineInk.B(0xFF2E2E2E),Margin=new(0,0,6,0)};
- readonly TextBox hex=new(){Margin=new(0),FontSize=11.5,MinHeight=22};readonly Popup popup=new(){StaysOpen=false,AllowsTransparency=true,Placement=PlacementMode.Bottom};
+ readonly Border swatch=new(){Width=34,Height=20,CornerRadius=new(4),BorderThickness=new(1),BorderBrush=TimelineInk.B(0xFF2E2E2E),Margin=new(0,0,6,0)};
+ readonly TextBox hex=new(){Margin=new(0),Padding=new(5,0,5,0),FontSize=11.5,MinHeight=Props.RowHeight};readonly Popup popup=new(){StaysOpen=false,AllowsTransparency=true,Placement=PlacementMode.Bottom};
  readonly HsvSquare square;readonly HueStrip hue;double h,s,v;Color color;bool updating;KeyMark keyState;
  public event Action<Color>? ColorChanged;
  // A picker drag was cancelled (right-click or Esc); the token is the drag's Gesture.
@@ -239,8 +308,8 @@ sealed class ColorField : Grid
  internal object? Gesture=>picking is not null?(object)(Name,picks):null;
  public ColorField(string name,(string Name,Color Color)[] presets)
  {
-  Name=name;Focusable=true;KeyboardNavigation.SetIsTabStop(this,false);ColumnDefinitions.Add(new(){Width=GridLength.Auto});ColumnDefinitions.Add(new());Height=22;
-  var button=new Button{Content=swatch,Padding=new(0),Margin=new(0),Focusable=false,Background=Brushes.Transparent,BorderBrush=Brushes.Transparent,MinHeight=22,ToolTip="Open the colour picker"};Children.Add(button);
+  Name=name;Focusable=true;KeyboardNavigation.SetIsTabStop(this,false);ColumnDefinitions.Add(new(){Width=GridLength.Auto});ColumnDefinitions.Add(new());Height=Props.RowHeight;
+  var button=new Button{Content=swatch,Padding=new(0),Margin=new(0),Focusable=false,Background=Brushes.Transparent,BorderBrush=Brushes.Transparent,MinHeight=20,ToolTip="Open the colour picker"};Children.Add(button);
   hex.Name=name+"Hex";Grid.SetColumn(hex,1);Children.Add(hex);hex.KeyDown+=(o,e)=>{if(e.Key==Key.Enter){if(CommitHex())EndHexEdit();e.Handled=true;}else if(e.Key==Key.Escape){hex.Text=$"#{color.R:X2}{color.G:X2}{color.B:X2}";EndHexEdit();e.Handled=true;}};hex.LostKeyboardFocus+=(o,e)=>CommitHex();
   square=new HsvSquare(this){Width=200,Height=140};hue=new HueStrip(this){Width=200,Height=14,Margin=new(0,8,0,8)};
   var presetRow=new WrapPanel{Width=200};foreach(var p in presets){var c=p.Color;var b=new Button{Width=30,Height=20,Padding=new(0),Margin=new(0,0,4,4),Focusable=false,ToolTip=p.Name,Background=new SolidColorBrush(c),BorderBrush=TimelineInk.B(0xFF111111),Content=null};b.Click+=(o,e)=>SetFromUser(c);presetRow.Children.Add(b);}
@@ -335,26 +404,35 @@ sealed class KeyToggle : FrameworkElement
  }
 }
 
-// Segmented single-choice bar (viewport shading, camera tabs style).
-sealed class Segmented : StackPanel
+// A choice between a few options, all of them visible. The options share the width, each as wide as its name needs.
+sealed class Segmented : Panel
 {
+ const double Inset=2;
+ (double Total,double Height) Natural(){double w=0,h=0;foreach(UIElement c in Children){c.Measure(new(double.PositiveInfinity,double.PositiveInfinity));w+=c.DesiredSize.Width;h=Math.Max(h,c.DesiredSize.Height);}return(w,h);}
+ protected override Size MeasureOverride(Size available){var (w,h)=Natural();w+=Inset*2;return new(double.IsFinite(available.Width)?Math.Min(w,available.Width):w,Math.Max(Props.RowHeight,h+Inset*2));}
+ protected override Size ArrangeOverride(Size size)
+ {
+  var total=Children.Cast<UIElement>().Sum(c=>c.DesiredSize.Width);var room=Math.Max(0,size.Width-Inset*2);var x=Inset;foreach(UIElement c in Children){var w=total<=0?0:room>=total?c.DesiredSize.Width+(room-total)/Children.Count:room*c.DesiredSize.Width/total;c.Arrange(new Rect(x,Inset,w,Math.Max(0,size.Height-Inset*2)));x+=w;}return size;
+ }
+ protected override void OnRender(DrawingContext dc)=>dc.DrawRoundedRectangle(TimelineInk.B(0xFF141414),TimelineInk.P(0xFF333333,1),new Rect(.5,.5,Math.Max(0,ActualWidth-1),Math.Max(0,ActualHeight-1)),4,4);
  readonly List<ToggleButton> buttons=[];int selected=-1;
  public event Action<int>? SelectionChanged;
  public int Selected{get=>selected;set{if(value==selected)return;selected=value;for(var i=0;i<buttons.Count;i++)buttons[i].IsChecked=i==value;}}
  static readonly ControlTemplate Template=(ControlTemplate)System.Windows.Markup.XamlReader.Parse("""
  <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="ToggleButton">
-  <Border x:Name="B" Background="#242424" BorderBrush="#111111" BorderThickness="0,0,1,0" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+  <Border x:Name="B" Background="Transparent" CornerRadius="3" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
   <ControlTemplate.Triggers>
-   <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="#333333"/></Trigger>
-   <Trigger Property="IsChecked" Value="True"><Setter TargetName="B" Property="Background" Value="#1C4A82"/></Trigger>
+   <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="#2A2A2A"/></Trigger>
+   <Trigger Property="IsChecked" Value="True"><Setter TargetName="B" Property="Background" Value="#28568A"/></Trigger>
+   <Trigger Property="IsEnabled" Value="False"><Setter TargetName="B" Property="Opacity" Value="0.45"/></Trigger>
   </ControlTemplate.Triggers>
  </ControlTemplate>
  """);
- public Segmented(string name){Name=name;Orientation=Orientation.Horizontal;}
+ public Segmented(string name){Name=name;}
  public ToggleButton Add(object content,string tip,string? name=null)
  {
-  var index=buttons.Count;var b=new ToggleButton{Content=content,ToolTip=tip,Template=Template,Padding=new(9,3,9,3),Focusable=false,Foreground=Props.Text};if(name is not null)b.Name=name;
-  b.Click+=(s,e)=>{b.IsChecked=index==selected;if(index!=selected){Selected=index;SelectionChanged?.Invoke(index);}};buttons.Add(b);Children.Add(new Border{Child=b,BorderBrush=TimelineInk.B(0xFF111111),BorderThickness=new(index==0?1:0,1,index==0?0:0,1),CornerRadius=new(0)});return b;
+  var index=buttons.Count;var b=new ToggleButton{Content=content,ToolTip=tip,Template=Template,Padding=new(5,1,5,1),FontSize=11.5,Focusable=false,Foreground=Props.Text};if(name is not null)b.Name=name;
+  b.Click+=(s,e)=>{b.IsChecked=index==selected;if(index!=selected){Selected=index;SelectionChanged?.Invoke(index);}};buttons.Add(b);Children.Add(b);return b;
  }
  internal void ClickForChecks(int index){Selected=index;SelectionChanged?.Invoke(index);}
 }

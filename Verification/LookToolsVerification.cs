@@ -254,28 +254,29 @@ static class LookToolsVerification
    Require(!lookBar.Modified&&LookPresets.Load(PresetKind.Look,"Teal night").Contrast==1.5&&win.StatusText=="Preset “Teal night” updated.","Update in the menu writes the current values into the preset");
    var update=(await OpenMenu(lookBar,lookPage)).Single(m=>Header(m)=="Update “Teal night”");var disabledRefused=false;try{Invoker(update).Invoke();}catch(ElementNotEnabledException){disabledRefused=true;}await Idle();
    Require(!update.IsEnabled&&disabledRefused,"Update is disabled, and cannot be invoked, while the values match the preset");
+   static string[] Saved(PresetBar bar)=>[..bar.Names.Where(n=>!n.StartsWith("Built-in / ",StringComparison.Ordinal))];
    var cancelled=await Choose(lookBar,lookPage,"Save as new preset…",prompt:true);
-   Require(cancelled?.Title=="Save look preset"&&cancelled?.Initial=="Teal night copy"&&lookBar.Names.SequenceEqual(["Teal night"])&&lookBar.Active=="Teal night","Save as new preset… opens the studio's name prompt, prefilled “Teal night copy”; Cancel saves nothing");
+   Require(cancelled?.Title=="Save look preset"&&cancelled?.Initial=="Teal night copy"&&Saved(lookBar).SequenceEqual(["Teal night"])&&lookBar.Active=="Teal night","Save as new preset… opens the studio's name prompt, prefilled “Teal night copy”; Cancel saves nothing");
    await Choose(lookBar,lookPage,"Save as new preset…",prompt:true,text:"a/b");
-   Require(lookBar.Names.SequenceEqual(["Teal night"])&&win.StatusText.StartsWith("Preset not changed: Use letters",StringComparison.Ordinal),"A name the preset files cannot hold is refused with a status message; nothing is written");
+   Require(Saved(lookBar).SequenceEqual(["Teal night"])&&win.StatusText.StartsWith("Preset not changed: Use letters",StringComparison.Ordinal),"A name the preset files cannot hold is refused with a status message; nothing is written");
    await Choose(lookBar,lookPage,"Save as new preset…",prompt:true,text:"Bleach",shot:"preset-save-prompt.png");
-   Require(lookBar.Active=="Bleach"&&lookBar.Names.SequenceEqual(["Bleach","Teal night"])&&win.StatusText=="Preset “Bleach” saved.","Save as new preset… saves under the typed name and makes it the active preset");
+   Require(lookBar.Active=="Bleach"&&Saved(lookBar).SequenceEqual(["Bleach","Teal night"])&&win.StatusText=="Preset “Bleach” saved.","Save as new preset… saves under the typed name and makes it the active preset");
    var renamed=await Choose(lookBar,lookPage,"Rename “Bleach”…",prompt:true,text:"Bleach bypass",shot:"preset-rename-prompt.png");
-   Require(renamed?.Title=="Rename preset"&&renamed?.Initial=="Bleach"&&lookBar.Active=="Bleach bypass"&&lookBar.Names.SequenceEqual(["Bleach bypass","Teal night"]),"Rename… asks for the new name, prefilled with the old one, and renames the preset");
+   Require(renamed?.Title=="Rename preset"&&renamed?.Initial=="Bleach"&&lookBar.Active=="Bleach bypass"&&Saved(lookBar).SequenceEqual(["Bleach bypass","Teal night"]),"Rename… asks for the new name, prefilled with the old one, and renames the preset");
    var sure=win.Composition.PresetConfirm;var asked=new List<string>();var confirmAnswer=false;win.Composition.PresetConfirm=q=>{asked.Add(q);return confirmAnswer;};
    try
    {
-    await Choose(lookBar,lookPage,"Delete “Bleach bypass”");Require(asked.SequenceEqual(["Delete the preset “Bleach bypass”?"])&&lookBar.Names.SequenceEqual(["Bleach bypass","Teal night"]),"Delete asks for confirmation; declining keeps the preset");
+    await Choose(lookBar,lookPage,"Delete “Bleach bypass”");Require(asked.SequenceEqual(["Delete the preset “Bleach bypass”?"])&&Saved(lookBar).SequenceEqual(["Bleach bypass","Teal night"]),"Delete asks for confirmation; declining keeps the preset");
     confirmAnswer=true;await Choose(lookBar,lookPage,"Delete “Bleach bypass”");
-    Require(asked.Count==2&&lookBar.Active=="Teal night"&&lookBar.Names.SequenceEqual(["Teal night"])&&!File.Exists(Path.Combine(kindFolder,"Bleach bypass.json")),"Delete removes the preset once confirmed; identical values still show the matching preset");
+    Require(asked.Count==2&&lookBar.Active=="Teal night"&&Saved(lookBar).SequenceEqual(["Teal night"])&&!File.Exists(Path.Combine(kindFolder,"Bleach bypass.json")),"Delete removes the preset once confirmed; identical values still show the matching preset");
    }
    finally{win.Composition.PresetConfirm=sure;}
    var sceneList=Props.Logical(scenePage).OfType<ComboBox>().Single(c=>c.Name=="ScenePresetList");var contrastBefore=RenderSettings.Composition.Contrast;sceneList.SelectedItem="Golden hour";var sceneApplied=RenderSettings.CaptureComposition();
    Require(LookPresets.Same(sceneApplied,scene,PresetKind.Scene)&&sceneApplied.Contrast==contrastBefore&&sceneBar.Active=="Golden hour","Choosing a Scene preset in its list sets sun, fog and air only");
    win.ShowPropertySection("scene");await Settle(1);var sceneSaved=await Choose(sceneBar,scenePage,"Save as new preset…",prompt:true,text:"Dusk haze");
-   Require(sceneSaved?.Title=="Save scene preset"&&sceneBar.Active=="Dusk haze"&&sceneBar.Names.SequenceEqual(["Dusk haze","Golden hour"]),"The Scene page's menu saves a scene preset through the same prompt");
+   Require(sceneSaved?.Title=="Save scene preset"&&sceneBar.Active=="Dusk haze"&&Saved(sceneBar).SequenceEqual(["Dusk haze","Golden hour"]),"The Scene page's menu saves a scene preset through the same prompt");
    await Choose(sceneBar,scenePage,"Use “Dusk haze” for new projects");var sceneDefault=LookPresets.Default(PresetKind.Scene);await Choose(sceneBar,scenePage,"Delete “Dusk haze”");
-   Require(sceneDefault=="Dusk haze"&&LookPresets.Default(PresetKind.Scene) is null&&sceneBar.Names.SequenceEqual(["Golden hour"]),"The Scene menu sets the default scene, and deleting that preset (studio confirmation) clears the default");
+   Require(sceneDefault=="Dusk haze"&&LookPresets.Default(PresetKind.Scene) is null&&Saved(sceneBar).SequenceEqual(["Golden hour"]),"The Scene menu sets the default scene, and deleting that preset (studio confirmation) clears the default");
    win.ShowPropertySection("look");await Settle(1);await Choose(lookBar,lookPage,"Use “Teal night” for new projects");
    var ticked=(await OpenMenu(lookBar,lookPage)).Single(m=>Header(m)=="Use “Teal night” for new projects").IsChecked;
    Require(LookPresets.Default(PresetKind.Look)=="Teal night"&&ticked&&win.StatusText=="New projects start with “Teal night”.","Use for new projects in the menu makes the preset the default and shows it ticked");
@@ -283,8 +284,8 @@ static class LookToolsVerification
    Require(fromMenuLook is not null&&LookPresets.Same(fromMenuLook,LookPresets.Load(PresetKind.Look,"Teal night"),PresetKind.Look),"A new project then starts with the look chosen in the menu");
    // Another project opening (Restore) forgets the active preset; with a default set, the menu then offers to stop using it.
    win.Composition.Restore(d with{Contrast=.7});var customMenu=await OpenMenu(lookBar,lookPage);SaveVisual(lookBar.MenuForChecks,Path.Combine(shots,"preset-menu-custom.png"));
-   Require(lookBar.Active is null&&customMenu.Select(Header).SequenceEqual(["Save as new preset…","Update preset","Rename…","Delete","Use for new projects","Stop using “Teal night” for new projects"])&&customMenu.Select(m=>m.IsEnabled).SequenceEqual([true,false,false,false,false,true])&&Brightest(customMenu[3])<Brightest(customMenu[0])-40,
-    $"With no preset active the menu offers only Save as and Stop using the current default; the rest are disabled and drawn dimmed ({Brightest(customMenu[3]):0} vs {Brightest(customMenu[0]):0} levels)");
+   Require(lookBar.Active is null&&customMenu.Select(Header).SequenceEqual(["Reload selected preset","Save as new preset…","Update preset","Rename…","Delete","Use for new projects","Stop using “Teal night” for new projects"])&&customMenu.Select(m=>m.IsEnabled).SequenceEqual([false,true,false,false,false,false,true])&&Brightest(customMenu[4])<Brightest(customMenu[1])-40,
+    $"With no preset active the menu offers only Save as and Stop using the current default; the rest are disabled and drawn dimmed ({Brightest(customMenu[4]):0} vs {Brightest(customMenu[1]):0} levels)");
    await Choose(lookBar,lookPage,"Stop using “Teal night” for new projects");
    Require(LookPresets.Default(PresetKind.Look) is null&&win.StatusText=="New projects start without a look preset.","Stop using clears the default look for new projects");
    stats["PresetPrompts"]=prompts;stats["PresetMenuOpensOffscreen"]=new{Look=lookBar.OffscreenMenuOpens,Scene=sceneBar.OffscreenMenuOpens};

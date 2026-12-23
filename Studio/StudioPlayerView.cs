@@ -6,7 +6,7 @@ namespace ValorantMvm;
 // and renders all use.
 sealed partial class StudioWindow
 {
- readonly PlayerViewCamera outsideCamera=new();readonly Segmented playerViewChoice=new("PlayerCameraView");readonly StackPanel playerViewHost=new(){Name="PlayerViewHost",Margin=new(0,6,8,0)},playerViewRows=new();
+ readonly PlayerViewCamera outsideCamera=new();readonly Segmented playerViewChoice=new("PlayerCameraView");readonly StackPanel playerViewHost=new(){Name="PlayerViewHost",Margin=new(12,6,6,0)},playerViewRows=new();
  readonly ValueField viewDistance=new("PlayerViewDistance",.6,15,.05,2," m"),viewHeight=new("PlayerViewHeight",-1,6,.05,2," m"),viewSide=new("PlayerViewSide",-3,3,.05,2," m"),viewAngle=new("PlayerViewAngle",-180,180,1,0,"°");
  CinePlayerView PlayerViewSettings=>project.PlayerView??new();
  PlayerView PlayerCameraView=>PlayerViewSettings.View;

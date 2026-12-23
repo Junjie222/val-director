@@ -12,7 +12,7 @@ namespace ValorantMvm;
 sealed class LookShaderPanel:StackPanel
 {
  const string None="None";readonly Func<CineLookShader?> get;readonly Action<CineLookShader?,object?> change;readonly Action<object> cancel;
- readonly ComboBox picker=new(){Name="LookShaderPicker",Focusable=false};readonly TextBlock error=new(){Name="LookShaderError",Foreground=TimelineInk.B(0xFFF05262),FontSize=10.5,TextWrapping=TextWrapping.Wrap,Margin=new(Props.LabelWidth,0,6,6),Visibility=Visibility.Collapsed,FontFamily=new FontFamily("Consolas")};
+ readonly ComboBox picker=new(){Name="LookShaderPicker",Focusable=false};readonly TextBlock error=new(){Name="LookShaderError",Foreground=TimelineInk.B(0xFFF05262),FontSize=10.5,TextWrapping=TextWrapping.Wrap,Margin=new(Props.LabelWidth,0,Props.KeyColumn,6),Visibility=Visibility.Collapsed,FontFamily=new FontFamily("Consolas")};
  readonly StackPanel fields=new(){Name="LookShaderFields"};readonly List<Action> refreshFields=[];string signature="";bool syncing;
  internal LookShaderPanel(Func<CineLookShader?> get,Action<CineLookShader?,object?> change,Action<object> cancel)
  {

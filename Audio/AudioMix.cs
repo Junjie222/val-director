@@ -41,18 +41,19 @@ sealed class AudioMixPanel : System.Windows.Controls.StackPanel
  object? lastGesture;internal object? Gesture=>fields.FirstOrDefault(f=>f?.DragGesture is not null)?.DragGesture;
  public AudioMixPanel()
  {
-  Name="AudioMixPanel";Margin=new(0,2,0,2);
+  Name="AudioMixPanel";
   for(var i=0;i<3;i++)
   {
-   var index=i;var row=new System.Windows.Controls.Grid{Margin=new(0,1,0,1),MinHeight=24};row.ColumnDefinitions.Add(new(){Width=new System.Windows.GridLength(Props.LabelWidth+38)});row.ColumnDefinitions.Add(new());
-   var box=new System.Windows.Controls.CheckBox{Name=Names_[i],Content=Labels[i],Focusable=false,VerticalAlignment=System.Windows.VerticalAlignment.Center,Margin=new(10,0,6,0),ToolTip=Tips[i]};row.Children.Add(box);
-   var field=new ValueField(Names_[i]+"Volume",0,EffectSwitch.MaxStrength*100,1,0,"%"){ToolTip=Tips[i]};System.Windows.Controls.Grid.SetColumn(field,1);row.Children.Add(field);
-   box.Checked+=(s,e)=>Edit(index,true,null);box.Unchecked+=(s,e)=>Edit(index,false,null);field.ValueChanged+=v=>Edit(index,null,v/100);boxes[i]=box;fields[i]=field;Children.Add(row);
+   var index=i;var box=new System.Windows.Controls.CheckBox{Name=Names_[i],ToolTip=Tips[i]};
+   var field=new ValueField(Names_[i]+"Volume",0,EffectSwitch.MaxStrength*100,1,0,"%"){ToolTip=Tips[i]};Props.SwitchField(this,Labels[i],box,null,field,null,Tips[i]);
+   box.Checked+=(s,e)=>Edit(index,true,null);box.Unchecked+=(s,e)=>Edit(index,false,null);field.ValueChanged+=v=>Edit(index,null,v/100);boxes[i]=box;fields[i]=field;
    field.DragCancelled+=token=>GestureCancelled?.Invoke(token);
   }
-  var reset=Props.Command("Reset volumes","AudioResetVolumes",()=>{if(!mix.IsDefault){Set(AudioMix.Default);Changed?.Invoke(mix);}},"Weapons 100 %, agents 50 %, abilities 70 %");reset.HorizontalAlignment=System.Windows.HorizontalAlignment.Right;reset.Margin=new(0,4,0,2);Children.Add(reset);
   Set(mix);
  }
+ // Weapons 100 %, agents 50 %, abilities 70 %.
+ internal void Reset(){if(!mix.IsDefault){Set(AudioMix.Default);Changed?.Invoke(mix);}}
+ internal bool Modified=>!mix.IsDefault;
  static EffectSwitch At(AudioMix m,int i)=>i switch{0=>m.Weapons,1=>m.Agents,_=>m.Abilities};
  void Edit(int i,bool? enabled,double? volume)
  {

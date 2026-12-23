@@ -248,10 +248,10 @@ static class SceneKeysVerification
    w.SetFreePoseForChecks(startPose);w.ShowPropertySection("scene");w.SeekTo(tm);w.Timeline.Fit(t0-2000,t1+3000);ShowLanes(true);await Shot("studio-timeline-scene-lanes");
    // ---- resets act on the Scene/Look values and never add keys; keys behind a switch a reset turns off are dimmed and say why
    void Click(DependencyObject panel,string name)=>Find<Button>(panel).Single(x=>x.Name==name).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-   var resetKeys=SceneKeyTracks.Signature(w.SceneKeys.Tracks);Click(scene,"SceneFogReset");var fogToggle=scene.Keys.ToggleForChecks("fog.density");
+   var resetKeys=SceneKeyTracks.Signature(w.SceneKeys.Tracks);Click(scene,"SceneFogSectionReset");var fogToggle=scene.Keys.ToggleForChecks("fog.density");
    Require(SceneKeyTracks.Signature(w.SceneKeys.Tracks)==resetKeys&&!RenderSettings.Composition.CustomFog&&fogToggle.Gated&&(fogToggle.ToolTip as string??"").Contains("Custom fog is off",StringComparison.Ordinal)&&w.Timeline.SceneLaneGatedForChecks("fog.density"),
     "Reset fog returns to the map's own fog without adding keys; the fog keys stay, dimmed on the timeline, and ◇ says why");
-   Click(scene,"SceneSunReset");Click(look,"CompositionReset");
+   Click(scene,"SceneSunSectionReset");Click(look,"CompositionReset");
    Require(SceneKeyTracks.Signature(w.SceneKeys.Tracks)==resetKeys&&!RenderSettings.Composition.CustomLighting&&w.Timeline.SceneLaneGatedForChecks("sun.elevation")&&!w.Timeline.SceneLaneGatedForChecks("look.exposure"),"Reset sun and Reset look add no keys either; the sun keys wait behind the custom sun switch");
    // ---- combined undo: each history keeps 100 steps; entries whose step was dropped are skipped, so Undo reaches the other history at once
    w.SeekTo(t0+400);var undoCampath=w.Editor.Active.Keys.Count;w.AddKey();for(var i=0;i<SceneKeyEditor.UndoLimit+20;i++)w.SceneKeys.Put([("look.vignette",[(i%50)/100d])],t0+(i%2)*3000);

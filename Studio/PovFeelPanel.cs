@@ -22,8 +22,8 @@ sealed class PovFeelPanel
  internal event Action? PivotMarkerChanged;
  internal bool ShowPivot=>showPivot.IsChecked==true;internal WeaponClass SelectedClass=>(WeaponClass)Math.Max(0,pivotClass.SelectedIndex);internal int BobTab=>bobTabs.Selected;
  internal string MotionReadoutText=>motionReadout.Text;internal string WeaponReadoutText=>weaponReadout.Text;internal string ViewmodelReadoutText=>viewmodelReadout.Text;
- static TextBlock Readout(string name){var t=Props.Label("",true,10.5);t.Name=name;t.TextWrapping=TextWrapping.Wrap;t.TextTrimming=TextTrimming.None;t.Margin=new(Props.LabelWidth,0,4,4);return t;}
- static TextBlock Group(string text)=>new(){Text=text.ToUpperInvariant(),FontSize=10,FontWeight=FontWeights.SemiBold,Foreground=Props.Muted,Margin=new(10,8,0,2)};
+ static TextBlock Readout(string name){var t=Props.Label("",true,10.5);t.Name=name;t.Visibility=Visibility.Collapsed;return t;}// shown in the folded section's header
+ readonly List<(Button Button,Func<PovFeelSettings,PovFeelSettings> Reset)> groupResets=[];
  internal PovFeelPanel(Panel page,Func<PovFeelSettings> get,Action<Func<PovFeelSettings,PovFeelSettings>,string> edit,string toggleKey):this(page,get,edit,toggleKey,null,null){}
  internal PovFeelPanel(Panel page,Func<PovFeelSettings> get,Action<Func<PovFeelSettings,PovFeelSettings>,string> edit,string toggleKey,SceneKeyRows? keys,Action<Func<PovFeelSettings,PovFeelSettings>,string,object?>? keyedEdit)
  {
@@ -40,30 +40,31 @@ sealed class PovFeelPanel
    f.ValueChanged+=v=>{if(!updating){PovFeelSettings Change(PovFeelSettings s)=>s.With(index,p.Stepped?Math.Round(v/scale):Math.Round(v/scale,6));if(keyedEdit is null)edit(Change,$"{label}: {f.Display}");else keyedEdit(Change,$"{label}: {f.Display}",f.DragGesture);}};
    if(keys is not null)f.DragCancelled+=token=>{keys.CancelGesture(token);Sync();};return f;
   }
-  Button Reset(string label,string name,int first,int last)=>Props.Command(label,name,()=>edit(s=>s.ResetRange(first,last),label+": native defaults"),"Back to the native defaults for this group");
+  // A group's reset shows only while the group differs from the game's own values, like a section's.
+  Button Reset(string what,string name,Func<PovFeelSettings,PovFeelSettings> reset){var b=Props.ResetIcon(name,what,()=>edit(reset,char.ToUpperInvariant(what[0])+what[1..]+": native defaults"));groupResets.Add((b,reset));return b;}
+  StackPanel Part(string title,string name,Func<string> summary,Func<PovFeelSettings,PovFeelSettings> reset)=>Props.Section(page,title,false,name,summary,()=>edit(reset,title+": native defaults"),()=>!reset(get()).Equals(get()));
   // ---- Motion: handheld camera (drift layer)
-  var motion=Props.Section(page,"Motion",false,"PovMotionSection",()=>string.IsNullOrWhiteSpace(motionReadout.Text)?"Native":motionReadout.Text);
+  var motion=Part("Motion","PovMotionSection",()=>string.IsNullOrWhiteSpace(motionReadout.Text)?"Native":motionReadout.Text,s=>s.ResetRange(PovFeelSettings.HAmount,PovFeelSettings.HWeaponFollows));
   sections.Add((Expander)page.Children[^1]);
   enabled=Props.ToggleKey(motion,"POV feel on","PovFeelEnabled",b=>keys?.Add(MovementKeyCatalog.PovId(PovFeelSettings.Enable),b,_=>{}),v=>Toggle(PovFeelSettings.Enable,v,v?"POV feel on":"POV feel bypassed: the Player camera shows the native look"),"Bypass every Motion, Weapon and Viewmodel setting at once without losing them ("+toggleKey+")");
-  motion.Children.Add(Group("Handheld camera"));
+  Props.Group(motion,"Handheld camera");
   Field(motion,"Amount","PovHandheldAmount",PovFeelSettings.HAmount,100,0,"%","How strongly the Player camera moves like a hand-held camera (0 = off)");
   Field(motion,"Frequency","PovHandheldFrequency",PovFeelSettings.HFrequency,1,2,"Hz","Main drift rate; the sway and tremble layers run at 2.2x and 4.7x");
   Field(motion,"Rotation mix","PovHandheldRotation",PovFeelSettings.HRotation,100,0,"%","Share of the motion that rotates the camera; the rest moves it (position)");
   Field(motion,"Seed","PovHandheldSeed",PovFeelSettings.HSeed,1,0,"","Picks another, equally deterministic, hand-held take");
   follows=Props.ToggleKey(motion,"Weapon follows camera","PovWeaponFollows",b=>keys?.Add(MovementKeyCatalog.PovId(PovFeelSettings.HWeaponFollows),b,_=>{}),v=>Toggle(PovFeelSettings.HWeaponFollows,v,v?"The weapon follows the hand-held camera":"The weapon stays on the steady view and moves with the world"),"On: the weapon stays fixed on screen like in game. Off: it stays on the steady view, so the hand-held motion moves it with the world");dimmed.Add(follows);
-  Props.Buttons(motion,Reset("Reset handheld","PovResetHandheld",PovFeelSettings.HAmount,PovFeelSettings.HWeaponFollows));motion.Children.Add(motionReadout);
+  motion.Children.Add(motionReadout);
   // ---- Weapon: recoil (scaled reconstructed kick + authored kick) and bob (walk | look)
-  var weapon=Props.Section(page,"Weapon",false,"PovWeaponSection",()=>string.IsNullOrWhiteSpace(weaponReadout.Text)?"Native":weaponReadout.Text);
+  var weapon=Part("Weapon","PovWeaponSection",()=>string.IsNullOrWhiteSpace(weaponReadout.Text)?"Native":weaponReadout.Text,s=>s.ResetRange(PovFeelSettings.RView,PovFeelSettings.RRecovery).ResetRange(PovFeelSettings.WAmount,PovFeelSettings.LInertia));
   sections.Add((Expander)page.Children[^1]);
-  weapon.Children.Add(Group("Recoil"));
+  Props.Group(weapon,"Recoil",Reset("recoil","PovResetRecoil",s=>s.ResetRange(PovFeelSettings.RView,PovFeelSettings.RRecovery)));
   Field(weapon,"View kick","PovViewKick",PovFeelSettings.RView,100,0,"%","Scales the camera kick reconstructed from the recorded shots and the weapon's native pop values (100% = native)");
   Field(weapon,"Viewmodel kick","PovViewmodelKick",PovFeelSettings.RViewmodel,100,0,"%","Scales the weapon punch reconstructed from the recorded shots and the weapon's native punch values (100% = native)");
   Field(weapon,"Extra kick","PovExtraKick",PovFeelSettings.RExtra,100,0,"%","Authored: an added spring kick on every recorded shot (0 = off)");
   Field(weapon,"Camera share","PovCameraShare",PovFeelSettings.RShare,100,0,"%","How much of the extra kick the camera also receives");
   Field(weapon,"Recovery","PovKickRecovery",PovFeelSettings.RRecovery,100,0,"%","Speed of the extra kick's spring return (higher = snappier)");
-  Props.Buttons(weapon,Reset("Reset recoil","PovResetRecoil",PovFeelSettings.RView,PovFeelSettings.RRecovery));
-  weapon.Children.Add(Group("Weapon bob"));
-  bobTabs.Add("Walk","Walk bob: from the recorded movement speed on the reconstructed (inferred) stride","PovBobWalkTab");bobTabs.Add("Look","Look sway: the weapon lags the recorded aim through a spring","PovBobLookTab");bobTabs.Selected=0;bobTabs.Margin=new(Props.LabelWidth,2,0,4);bobTabs.HorizontalAlignment=HorizontalAlignment.Left;weapon.Children.Add(bobTabs);
+  Props.Group(weapon,"Weapon bob",Reset("bob","PovResetBob",s=>s.ResetRange(PovFeelSettings.WAmount,PovFeelSettings.LInertia)));
+  bobTabs.Add("Walk","Walk bob: from the recorded movement speed on the reconstructed (inferred) stride","PovBobWalkTab");bobTabs.Add("Look","Look sway: the weapon lags the recorded aim through a spring","PovBobLookTab");bobTabs.Selected=0;Props.Row(weapon,"While",bobTabs);
   bobTabs.SelectionChanged+=i=>{walkPage.Visibility=i==0?Visibility.Visible:Visibility.Collapsed;lookPage.Visibility=i==1?Visibility.Visible:Visibility.Collapsed;};
   Field(walkPage,"Amount","PovWalkAmount",PovFeelSettings.WAmount,100,0,"%","Walk bob strength (0 = off); it scales with the recorded speed and stops when the player stands still");
   Field(walkPage,"Sway","PovWalkSway",PovFeelSettings.WSway,100,0,"%","Position part of the bob (side to side, step dip)");
@@ -76,24 +77,22 @@ sealed class PovFeelPanel
   Field(lookPage,"Response","PovLookResponse",PovFeelSettings.LResponse,1,1,"Hz","Spring frequency: higher catches up with the aim sooner");
   Field(lookPage,"Inertia","PovLookInertia",PovFeelSettings.LInertia,100,0,"%","Overshoot: higher swings past the aim and settles (lower damping)");
   lookPage.Visibility=Visibility.Collapsed;weapon.Children.Add(walkPage);weapon.Children.Add(lookPage);
-  Props.Buttons(weapon,Reset("Reset bob","PovResetBob",PovFeelSettings.WAmount,PovFeelSettings.LInertia));weapon.Children.Add(weaponReadout);
+  weapon.Children.Add(weaponReadout);
   // ---- Viewmodel: weapon FOV, handedness, per-class pivot
-  var view=Props.Section(page,"Viewmodel",false,"PovViewmodelSection",()=>string.IsNullOrWhiteSpace(viewmodelReadout.Text)?"Native":viewmodelReadout.Text);
+  var view=Part("Viewmodel","PovViewmodelSection",()=>string.IsNullOrWhiteSpace(viewmodelReadout.Text)?"Native":viewmodelReadout.Text,s=>s.ResetRange(PovFeelSettings.VFov,PovFeelSettings.Enable-1));
   sections.Add((Expander)page.Children[^1]);
   Field(view,"Weapon FOV","PovWeaponFov",PovFeelSettings.VFov,1,1,"°","Adjusts the weapon and hands on top of camera FOV (70° = native at camera 103°; scope zoom keeps its recorded ratio)");
-  hand.Add("Right","Right-handed (native)","PovHandRight");hand.Add("Left","Left-handed: the weapon and hands are mirrored","PovHandLeft");hand.HorizontalAlignment=HorizontalAlignment.Left;Props.KeyRow(view,"Hand",hand,keys?.Add(MovementKeyCatalog.PovId(PovFeelSettings.VHand),hand,_=>{}),"Which hand holds the weapon");dimmed.Add(hand);
+  hand.Add("Right","Right-handed (native)","PovHandRight");hand.Add("Left","Left-handed: the weapon and hands are mirrored","PovHandLeft");Props.KeyRow(view,"Hand",hand,keys?.Add(MovementKeyCatalog.PovId(PovFeelSettings.VHand),hand,_=>{}),"Which hand holds the weapon");dimmed.Add(hand);
   hand.SelectionChanged+=i=>{if(updating)return;var message=i==1?"Left-handed viewmodel (mirrored)":"Right-handed viewmodel (native)";if(keyedEdit is null)edit(s=>s.With(PovFeelSettings.VHand,i),message);else keyedEdit(s=>s.With(PovFeelSettings.VHand,i),message,null);};
-  view.Children.Add(Group("Pivot offset"));
+  Props.Group(view,"Pivot offset",Reset("this class's pivot","PovResetClass",s=>s.ResetClass(SelectedClass)));
   pivotClass=Props.Choice("PovPivotClass",PovFeelSettings.Classes.Select(PovFeel.Label).ToArray(),i=>{if(updating)return;SetFollow(false);SyncPivot();PivotMarkerChanged?.Invoke();});Props.Row(view,"Weapon class",pivotClass,"Each VALORANT weapon class keeps its own pivot offset");
   followHeld=Props.Toggle(view,"Follow held weapon","PovFollowHeld",v=>{if(updating)return;followClass=v;PivotMarkerChanged?.Invoke();},"The class list follows the weapon the player holds; picking a class turns this off");
   string[] axes=["Forward","Right","Up"];
   for(var a=0;a<3;a++){var axis=a;var f=new ValueField("PovPivot"+axes[a],-30,30,.1,1,"cm");pivotKeys[a]=keys?.Add(MovementKeyCatalog.PovId(PovFeelSettings.OffsetIndex(WeaponClass.Rifle,a)),f,m=>f.KeyState=m);Props.KeyRow(view,axes[a],f,pivotKeys[a],$"Moves the {axes[a].ToLowerInvariant()} position of the selected class's weapon pivot (0 = native)");dimmed.Add(f);pivot[a]=f;
    f.ValueChanged+=v=>{if(!updating){var c=SelectedClass;PovFeelSettings Change(PovFeelSettings s)=>s.With(PovFeelSettings.OffsetIndex(c,axis),Math.Round(v,3));var message=$"{PovFeel.Label(c)} pivot {axes[axis].ToLowerInvariant()}: {f.Display}";if(keyedEdit is null)edit(Change,message);else keyedEdit(Change,message,f.DragGesture);}};
    if(keys is not null)f.DragCancelled+=token=>{keys.CancelGesture(token);Sync();};}
-  Props.Buttons(view,Props.Command("Reset class","PovResetClass",()=>{var c=SelectedClass;edit(s=>s.ResetClass(c),PovFeel.Label(c)+" pivot: native");},"The selected class's pivot back to native (0)"),
-   Props.Command("Reset all","PovResetAllClasses",()=>edit(s=>s.ResetRange(PovFeelSettings.VOffsets,PovFeelSettings.Enable-1),"Every class pivot: native"),"Every class's pivot back to native"));
   showPivot=Props.Toggle(view,"Show pivot marker","PovShowPivot",v=>PivotMarkerChanged?.Invoke(),"Viewport only: marks the pivot the bob, sway and kick rotate about (never rendered)");
-  Props.Buttons(view,Reset("Reset viewmodel","PovResetViewmodel",PovFeelSettings.VFov,PovFeelSettings.Enable-1));view.Children.Add(viewmodelReadout);
+  view.Children.Add(viewmodelReadout);
   pivotClass.SelectedIndex=(int)WeaponClass.Rifle;SetFollow(true);Sync();
  }
  void SetFollow(bool on){followClass=on;var was=updating;updating=true;try{followHeld.IsChecked=on;}finally{updating=was;}}
@@ -105,11 +104,11 @@ sealed class PovFeelPanel
   try
   {
    foreach(var (f,i,scale) in fields)f.SetValue(s[i]*scale);enabled.IsChecked=s.Enabled;follows.IsChecked=s.WeaponFollows;hand.Selected=s.LeftHanded?1:0;SyncPivot();
-   foreach(var c in dimmed){c.IsEnabled=s.Enabled;c.Opacity=s.Enabled?1:.45;}
+   foreach(var c in dimmed)c.IsEnabled=s.Enabled;
   }
   finally{updating=was;}keys?.Refresh();
  }
- void SyncPivot(){var s=get();var o=s.Offset(SelectedClass);var was=updating;updating=true;try{pivot[0].SetValue(o.X);pivot[1].SetValue(o.Y);pivot[2].SetValue(o.Z);for(var a=0;a<3;a++)if(pivotKeys[a] is { } key)keys!.Rebind(key,MovementKeyCatalog.PovId(PovFeelSettings.OffsetIndex(SelectedClass,a)));}finally{updating=was;}}
+ void SyncPivot(){var s=get();var o=s.Offset(SelectedClass);var was=updating;updating=true;try{pivot[0].SetValue(o.X);pivot[1].SetValue(o.Y);pivot[2].SetValue(o.Z);foreach(var (button,reset) in groupResets)button.Visibility=reset(s).Equals(s)?Visibility.Hidden:Visibility.Visible;for(var a=0;a<3;a++)if(pivotKeys[a] is { } key)keys!.Rebind(key,MovementKeyCatalog.PovId(PovFeelSettings.OffsetIndex(SelectedClass,a)));}finally{updating=was;}}
  internal FrameworkElement? RevealKey(string id)
  {
   if(MovementKeyCatalog.PovIndex(id) is not { } index)return null;

@@ -119,7 +119,7 @@ internal sealed class MovementPresetBar:Grid
 {
  readonly Func<MovementPresetValues> get;readonly Action<MovementPresetValues> apply;readonly Func<string,string,string?> prompt;readonly Func<string,bool> confirm;
  readonly ComboBox list;readonly TextBlock custom=new(){Text="Custom",IsHitTestVisible=false,VerticalAlignment=VerticalAlignment.Center,Margin=new(8,0,0,0),FontStyle=FontStyles.Italic};
- readonly TextBlock dot=new(){Text="●",FontSize=10,Margin=new(6,0,2,0),VerticalAlignment=VerticalAlignment.Center,Visibility=Visibility.Hidden,ToolTip="Changed since the preset was applied or saved"};
+ readonly TextBlock dot=new(){Text="●",FontSize=8,Margin=new(4,0,0,0),VerticalAlignment=VerticalAlignment.Center,Visibility=Visibility.Hidden,ToolTip="Changed since the preset was applied or saved"};
  readonly TextBlock description=new(){FontSize=11,Margin=new(0,5,0,0),TextTrimming=TextTrimming.CharacterEllipsis,Visibility=Visibility.Collapsed};
  readonly ContextMenu menu=new();bool updating;string? active;
  public event Action<string>? Message;
@@ -129,8 +129,8 @@ internal sealed class MovementPresetBar:Grid
   this.get=get;this.apply=apply;this.prompt=prompt;this.confirm=confirm??(_=>true);Name=name;
   RowDefinitions.Add(new(){Height=GridLength.Auto});RowDefinitions.Add(new(){Height=GridLength.Auto});ColumnDefinitions.Add(new());ColumnDefinitions.Add(new(){Width=GridLength.Auto});ColumnDefinitions.Add(new(){Width=GridLength.Auto});ColumnDefinitions.Add(new(){Width=GridLength.Auto});
   list=new ComboBox{Name=name+"List",Focusable=false,MinWidth=80,ToolTip="Movement presets for the Player camera",ItemTemplate=PresetLabels.Template(MovementPresets.DisplayName)};list.SelectionChanged+=(s,e)=>{if(!updating&&list.SelectedItem is string chosen)ApplyPreset(chosen);};
-  custom.Foreground=Props.Muted;dot.Foreground=TimelineInk.B(0xFFE8A33D);Children.Add(list);Children.Add(custom);SetColumn(dot,1);Children.Add(dot);
-  var save=Props.Command("Save…",name+"Save",()=>Run(SaveNew),"Save the current Player camera motion as a new preset");save.Margin=new(4,0,0,0);save.Padding=new(6,2,6,2);SetColumn(save,2);Children.Add(save);
+  custom.Foreground=Props.Muted;dot.Foreground=TimelineInk.B(0xFFE8A33D);Children.Add(list);Children.Add(custom);dot.HorizontalAlignment=HorizontalAlignment.Right;dot.Margin=new(0,0,24,0);dot.IsHitTestVisible=false;Children.Add(dot);
+  var save=Props.Command("Save…",name+"Save",()=>Run(SaveNew),"Save the current Player camera motion as a new preset");save.Margin=new(4,0,0,0);save.Padding=new(8,2,8,2);save.FontSize=11.5;save.MinHeight=Props.RowHeight;SetColumn(save,2);Children.Add(save);
   Button? more=null;more=StudioChrome.Icon("","Movement preset options",()=>OpenMenu(more!),name+"Menu");more.Margin=new(2,0,0,0);SetColumn(more,3);Children.Add(more);
   description.Foreground=Props.Muted;SetRow(description,1);SetColumnSpan(description,4);Children.Add(description);Refresh();
  }

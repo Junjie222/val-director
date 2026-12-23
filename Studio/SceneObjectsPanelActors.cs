@@ -145,7 +145,7 @@ sealed partial class SceneObjectsPanel
    events.Text=shots+(v.Actions?.Count??0)==0?"Nothing yet":$"{shots} shots · {reloads} reloads · {equips} equips"+(jumps>0?$" · {jumps} jumps":"")+(death is null?"":death.TimeMs<=t?" · dead":" · dies at "+TimelineInk.Clock(death.TimeMs))+(next.Name is null?"":$" · next {next.Name} in {(next.Time-t)/1000d:0.00} s");
   });
   // Every shot, burst and action in time order: choosing one moves the playhead to it, and Remove takes that one out.
-  var list=new ListBox{Name="ActorEventList",MaxHeight=132,FontSize=11,Margin=new(Props.LabelWidth,0,0,4)};var listed="";detail.Children.Add(list);
+  var list=new ListBox{Name="ActorEventList",MaxHeight=132,FontSize=11,Margin=new(Props.LabelWidth,0,Props.KeyColumn,4)};var listed="";detail.Children.Add(list);
   ActorChosenAction=null;list.SelectionChanged+=(s,e)=>{if(updating||list.SelectedItem is not SceneActors.Event chosen)return;ActorChosenAction=chosen.Action;binding.Seek(chosen.TimeMs);ActionChosen?.Invoke();};
   refresh.Add(()=>{if(Shown?.Actor is not { } v)return;var items=SceneActors.Events(v);var sig=string.Join("|",items.Select(i=>i.ToString()));if(sig==listed)return;listed=sig;var keep=ActorChosenAction?.TimeMs??(list.SelectedItem as SceneActors.Event)?.TimeMs;list.ItemsSource=items;list.SelectedItem=items.FirstOrDefault(i=>i.TimeMs==keep);list.Visibility=items.Count>0?Visibility.Visible:Visibility.Collapsed;});
   Props.Buttons(detail,Props.Command("Remove selected","ActorRemoveEvent",()=>{if(list.SelectedItem is SceneActors.Event chosen)ActorRemove(chosen);else Message?.Invoke("Choose a shot or an action in the list first.");},"Remove the shot, burst or action chosen in the list."));

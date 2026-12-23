@@ -320,7 +320,7 @@ static class PovFeelVerification
   try
   {
    for(var i=0;i<400&&w.Gpu.RenderCallbacks<2;i++)await Task.Delay(50);Require(w.Gpu.RenderCallbacks>=2,"Studio presents GPU frames off-screen");
-   w.ShowPropertySection("camera");w.UpdateLayout();foreach(var folded in Find<Expander>(w).Where(e=>e.Name.StartsWith("Pov",StringComparison.Ordinal)).ToArray())folded.IsExpanded=true;// the page opens with these folded
+   w.SelectTab(1);w.ShowPropertySection("camera");w.UpdateLayout();foreach(var folded in Find<Expander>(w).Where(e=>e.Name.StartsWith("Pov",StringComparison.Ordinal)).ToArray())folded.IsExpanded=true;// the page opens with these folded
    w.UpdateLayout();var named=Find<FrameworkElement>(w).ToArray();
    string[] sections=["PovMotionSection","PovWeaponSection","PovViewmodelSection"];string[] fieldNames=["PovHandheldAmount","PovHandheldFrequency","PovHandheldRotation","PovHandheldSeed","PovViewKick","PovViewmodelKick","PovExtraKick","PovCameraShare","PovKickRecovery","PovWalkAmount","PovWalkSway","PovWalkTilt","PovWalkCadence","PovWalkStepSync","PovLookAmount","PovLookSway","PovLookTilt","PovLookResponse","PovLookInertia","PovWeaponFov","PovPivotForward","PovPivotRight","PovPivotUp"];
    var expanders=named.OfType<Expander>().ToArray();var fieldSet=named.OfType<ValueField>().Select(f=>f.Name).ToHashSet();
