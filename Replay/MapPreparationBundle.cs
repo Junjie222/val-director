@@ -13,7 +13,7 @@ sealed record MapPreparationSelection(string InstallRoot, string? MappingsFile, 
 // pipeline's own checks on that run decide whether the finished map is accepted.
 sealed class MapPreparationBundle : IDisposable
 {
- internal static readonly string[] RequiredTools = ["mappings", "mapkit", "package_map", "build_scan", "archive_sample", "compatibility", "export", "guard", "census", "builtdata", "environment", "scene_check", "texture", "atlas_check", "characters", "character_export", "animation_export"];
+ internal static readonly string[] RequiredTools = ["mappings", "mapkit", "package_map", "build_scan", "archive_sample", "compatibility", "export", "guard", "census", "builtdata", "environment", "scene_check", "texture", "atlas_check", "characters", "character_export", "animation_export", "sound_export"];
  readonly List<FileStream> leases = [];
  readonly HashSet<string> pinned = new(StringComparer.OrdinalIgnoreCase);
  JsonElement supported;
@@ -76,7 +76,7 @@ sealed class MapPreparationBundle : IDisposable
     if (!Directory.Exists(directory) || !bundle.pinned.Any(p => p.StartsWith(directory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))) throw new InvalidDataException("Missing pinned map-tools " + key + ".");
     bundle.Environment[name] = directory;
    }
-   foreach (var pair in new[] { ("MVM_AGENT_EXPORT", "export"), ("MVM_RUN_LOCKED", "guard"), ("MVM_MAP_CENSUS", "census"), ("MVM_MAP_BUILTDATA", "builtdata"), ("MVM_MAP_ENV", "environment"), ("MVM_SCENECHECK", "scene_check"), ("MVM_TEXTOOL", "texture"), ("MVM_ATLAS_CHECK", "atlas_check"), ("MVM_CHARACTER_EXPORT", "character_export"), ("MVM_ANIMATION_EXPORT", "animation_export") }) bundle.Environment[pair.Item1] = bundle.Tools[pair.Item2];
+   foreach (var pair in new[] { ("MVM_AGENT_EXPORT", "export"), ("MVM_RUN_LOCKED", "guard"), ("MVM_MAP_CENSUS", "census"), ("MVM_MAP_BUILTDATA", "builtdata"), ("MVM_MAP_ENV", "environment"), ("MVM_SCENECHECK", "scene_check"), ("MVM_TEXTOOL", "texture"), ("MVM_ATLAS_CHECK", "atlas_check"), ("MVM_CHARACTER_EXPORT", "character_export"), ("MVM_ANIMATION_EXPORT", "animation_export"), ("MVM_SOUND_EXPORT", "sound_export") }) bundle.Environment[pair.Item1] = bundle.Tools[pair.Item2];
    bundle.supported = manifest.GetProperty("supported_inputs").Clone();
    if (bundle.supported.ValueKind != JsonValueKind.Array || bundle.supported.GetArrayLength() > 128) throw new InvalidDataException("Map-tools has an invalid list of tested game versions.");
    return bundle;

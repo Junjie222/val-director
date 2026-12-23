@@ -15,7 +15,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 $pin='7afcbb323c9fd9445d5452856b18b1d732d2dccd';$aclPin='414689d5cff4286a7898487a46dc5e48005d38da';$rtmPin='d7982f2b2524feeb322f424b29cf43df30b5d5b7'
-$all='mapkit/AgentAssetExport','mapkit/MapCensus','mapkit/MapBuiltData','mapkit/MapEnv','mapkit/SceneCheck','mapkit/TexTool','mapkit/AtlasCheck','agentkit/CharacterAssetExport','animkit/AnimationAssetExport','mappings/Mappings'
+$all='mapkit/AgentAssetExport','mapkit/MapCensus','mapkit/MapBuiltData','mapkit/MapEnv','mapkit/SceneCheck','mapkit/TexTool','mapkit/AtlasCheck','agentkit/CharacterAssetExport','animkit/AnimationAssetExport','audiokit/SoundAssetExport','mappings/Mappings'
 $Only=@($Only|ForEach-Object{$_ -split ','}|Where-Object{$_});$unknown=@($Only|Where-Object{$_ -notin @($all|Split-Path -Leaf)});if($unknown.Count){throw "Unknown tool: $($unknown -join ', ')"}
 $tools=$PSScriptRoot;$repo=Split-Path $tools -Parent;$recipe=Join-Path $tools 'dependencies'
 $out=[IO.Path]::GetFullPath($OutputDirectory);if(Test-Path -LiteralPath $out){throw 'The output folder must be new.'}
@@ -36,7 +36,7 @@ function Checkout([string]$What,[string]$From,[string]$To,[string]$Commit)
  Run "Check out $What" 'git' @('-C',$To,'checkout','--detach',$Commit)
  if((& git -C $To rev-parse HEAD) -ne $Commit){throw "$What is not at the pinned commit."}
 }
-function Sources([string]$Root){@(@(Get-ChildItem -LiteralPath $Root -Recurse -File|Where-Object{$_.FullName -notmatch '[\\/](bin|obj)[\\/]' -and $_.Extension -in '.cs','.csproj','.config'}|Sort-Object FullName)+@(Get-ChildItem -LiteralPath (Join-Path $tools 'mapkit') -File -Filter *.cs)|ForEach-Object{[ordered]@{path=$_.FullName.Substring($repo.Length+1).Replace('\','/');sha256=Sha $_.FullName}})}
+function Sources([string]$Root){@(@(Get-ChildItem -LiteralPath $Root -Recurse -File|Where-Object{$_.FullName -notmatch '[\\/](bin|obj)[\\/]' -and $_.Extension -in '.cs','.csproj','.config','.bin'}|Sort-Object FullName)+@(Get-ChildItem -LiteralPath (Join-Path $tools 'mapkit') -File -Filter *.cs)|ForEach-Object{[ordered]@{path=$_.FullName.Substring($repo.Length+1).Replace('\','/');sha256=Sha $_.FullName}})}
 $receipt=[ordered]@{schema='director-exporters-build-1';sdk=(& dotnet --version);dependencies=$null;exporters=@()}
 
 if($Dependencies)

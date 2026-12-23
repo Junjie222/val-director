@@ -8,7 +8,7 @@ Builds an agent pack from your own installation: the agent's default third-perso
 
 - One agent per run, named by its native folder under `ShooterGame/Content/Characters` (for example `Wraith`, `Phoenix`, `Killjoy`).
 - The two default meshes, at fixed paths: `Characters/<Code>/S0/3P/Models/TP_<Code>_S0_Skelmesh` and `Characters/<Code>/S0/1P/Models/FP_<Code>_S0_Skelmesh`, plus the agent's display metadata.
-- Not covered: animation clips, weapons, skins, abilities and audio. Third-person motion comes from the shared animation library sampled by bone name, which this kit does not generate.
+- Not covered: animation clips, weapons, skins and abilities. The gun and footstep sounds come from `../audiokit`. Third-person motion comes from the shared animation library sampled by bone name, which this kit does not generate.
 
 ## Build
 

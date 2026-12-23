@@ -17,7 +17,7 @@ await Refuses("Missing bundle stops before reading selected install",async()=>{u
 var tools=Directory.CreateDirectory(Path.Combine(app,"map-tools")).FullName;
 var pins=new List<object>();
 string Add(string relative,string content){var path=Path.Combine(tools,relative);Directory.CreateDirectory(Path.GetDirectoryName(path)!);File.WriteAllText(path,content);pins.Add(new{path=relative,sha256=Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(path))),bytes=new FileInfo(path).Length});return path;}
-var roles=MapPreparationBundle.RequiredTools.ToDictionary(x=>x,x=>"tools/"+x+(x is "mappings" or "export" or "census" or "builtdata" or "environment" or "scene_check" or "texture" or "atlas_check" or "character_export" or "animation_export"?".exe":x=="guard"?".ps1":".py"));
+var roles=MapPreparationBundle.RequiredTools.ToDictionary(x=>x,x=>"tools/"+x+(x is "mappings" or "export" or "census" or "builtdata" or "environment" or "scene_check" or "texture" or "atlas_check" or "character_export" or "animation_export" or "sound_export"?".exe":x=="guard"?".ps1":".py"));
 foreach(var r in roles)Add(r.Value,"synthetic "+r.Key);
 Add("python/python.exe","synthetic python");Add("dependencies/parser.dll","synthetic dependency");Add("renderer/renderer.dll","synthetic renderer");
 var exe=Path.Combine(selection.InstallRoot,"ShooterGame","Binaries","Win64","VALORANT-Win64-Shipping.exe");Directory.CreateDirectory(Path.GetDirectoryName(exe)!);File.WriteAllText(exe,"synthetic game identity");Directory.CreateDirectory(Path.Combine(selection.InstallRoot,"ShooterGame","Content","Paks"));File.WriteAllText(selection.MappingsFile!,"synthetic mappings");

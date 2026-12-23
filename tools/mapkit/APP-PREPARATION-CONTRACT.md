@@ -18,12 +18,12 @@ The user needs no .NET SDK and no Python. The tools run on the .NET 10 Desktop R
 `map-tools/preparation-tools.json` (schema `mvm-map-preparation-tools-1`) describes the folder:
 
 - `version`: SHA-256 over the program files. Test receipts name it.
-- `python`: the bundled `python.exe`. `tools`: one relative path for each of `mappings`, `mapkit`, `package_map`, `build_scan`, `archive_sample`, `compatibility`, `export`, `guard`, `census`, `builtdata`, `environment`, `scene_check`, `texture`, `atlas_check`, `characters`, `character_export`, `animation_export`.
+- `python`: the bundled `python.exe`. `tools`: one relative path for each of `mappings`, `mapkit`, `package_map`, `build_scan`, `archive_sample`, `compatibility`, `export`, `guard`, `census`, `builtdata`, `environment`, `scene_check`, `texture`, `atlas_check`, `characters`, `character_export`, `animation_export`, `sound_export`.
 - `dependency_root` and `renderer_root`: the exporters' libraries, and the folder AtlasCheck loads its OpenGL binding from.
 - `files`: `{path, sha256, bytes}` for every file in the folder except this one. A missing, changed or added file stops the run before anything is read.
 - `supported_inputs`: the tested game versions. It may be empty.
 
-Paths the exporters rely on: the kits in `scripts` (`mapkit`, `agentkit`, `animkit`, `povkit`) and `scripts/replaykit` stay side by side, the three version scripts stay together in `scripts`, and each exporter stays two folders below the top (`tools/<name>/<name>.exe`), because it looks for a private runtime in `../../dotnet`.
+Paths the exporters rely on: the kits in `scripts` (`mapkit`, `agentkit`, `animkit`, `povkit`, `audiokit`) and `scripts/replaykit` stay side by side, the three version scripts stay together in `scripts`, and each exporter stays two folders below the top (`tools/<name>/<name>.exe`), because it looks for a private runtime in `../../dotnet`.
 
 ## Tested and not tested
 

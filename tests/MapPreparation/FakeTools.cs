@@ -29,7 +29,7 @@ static class FakeTools
    case "archive_sample" or "compatibility":File.WriteAllText(Value("--output"),"{}");return 0;
    case "package_map":Pack(Value("--out"));return 0;
    case "characters":
-    if(Path.GetFileName(Environment.GetEnvironmentVariable("MVM_CHARACTER_EXPORT"))!="character_export.exe"||Path.GetFileName(Environment.GetEnvironmentVariable("MVM_ANIMATION_EXPORT"))!="animation_export.exe"||!File.ReadAllText(Value("--build-scan")).Contains("release-13.10")){Console.Error.WriteLine("The run did not pass its tools or game version on.");return 1;}
+    if(Path.GetFileName(Environment.GetEnvironmentVariable("MVM_CHARACTER_EXPORT"))!="character_export.exe"||Path.GetFileName(Environment.GetEnvironmentVariable("MVM_ANIMATION_EXPORT"))!="animation_export.exe"||Path.GetFileName(Environment.GetEnvironmentVariable("MVM_SOUND_EXPORT"))!="sound_export.exe"||!File.ReadAllText(Value("--build-scan")).Contains("release-13.10")){Console.Error.WriteLine("The run did not pass its tools or game version on.");return 1;}
     if(File.Exists("busy-here")){File.Delete("busy-here");Console.Error.WriteLine("The PC has too little free memory.");return 75;}
     Console.WriteLine("PROGRESS Exporting agent 2 of 3");Directory.CreateDirectory(Value("--out"));Directory.CreateDirectory(Value("--pack"));File.WriteAllText(Path.Combine(Value("--pack"),"characters-manifest.json"),"made");return 0;
    default:return 9;

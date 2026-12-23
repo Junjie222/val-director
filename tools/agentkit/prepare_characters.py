@@ -3,22 +3,23 @@
   prepare_characters.py --out <work folder> --pack <new pack folder> --build-scan <build-scan.json>
 
 One listing of the installed packages, then the animation kit (body/), the first-person kit (guns/) and the agent kit (agents/<Code>/),
-each through the map kit's guard: one export at a time, with its limits on memory and time. The finished pack holds the three parts and
+each through the map kit's guard: one export at a time, with its limits on memory and time. The gun and footstep sounds (sounds/) come
+last, when the sound exporter is given. The finished pack holds these parts and
 characters-manifest.json (mvm-characters-1), which names every file with its size and SHA-256.
 
 The run goes on where it was stopped: a finished part stays, an unfinished one is renamed to <name>.incomplete-<n> and made again. Exit 75:
 something outside the run was in the way (the game was started, too little memory), the same command goes on later. An agent whose files
-cannot be exported is left out and named in the manifest, and so is the weapon sight (guns/sights/); without the body library, the weapons or any agent there is no pack.
+cannot be exported is left out and named in the manifest, and so are the weapon sight (guns/sights/) and the sounds; without the body library, the weapons or any agent there is no pack.
 
 Reads the map kit's environment variables (MVM_PAKS, MVM_USMAP, MVM_BUNDLE, MVM_RUN_LOCKED, MVM_TASK5) and MVM_CHARACTER_EXPORT,
-MVM_ANIMATION_EXPORT, MVM_TEXTOOL. It does not launch the game, use the network or write inside the installation. The pack is game-derived
+MVM_ANIMATION_EXPORT, MVM_TEXTOOL, MVM_SOUND_EXPORT. It does not launch the game, use the network or write inside the installation. The pack is game-derived
 data for this PC only."""
 import argparse, json, os, re, shutil, subprocess, sys, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-for kit in ('agentkit', 'animkit', 'povkit', 'mapkit'): sys.path.insert(0, str(HERE.parent / kit))
-import agentkit, animkit, povkit
+for kit in ('agentkit', 'animkit', 'povkit', 'audiokit', 'mapkit'): sys.path.insert(0, str(HERE.parent / kit))
+import agentkit, animkit, povkit, prepare_sounds
 from mk_common import Stopped, log, long_path, plain_path, progress, read_json, run_native, sha256, write_json
 
 SCHEMA = 'mvm-characters-1'
@@ -101,7 +102,7 @@ def game_version(scan):
     return found[0]
 
 
-def prepare(run, pack, version, character, animation):
+def prepare(run, pack, version, character, animation, sound=None):
     out = run.out
     progress('Listing the agents and guns of the installed game')
     run.need(animation, run.job(out / 'listing.job.json', animkit.listing_job()), out / 'listing', 'The game files could not be listed')
@@ -135,13 +136,19 @@ def prepare(run, pack, version, character, animation):
     done = [code for code in codes if code not in {row['code'] for row in left_out}]
     if not done: raise SystemExit('No agent could be exported: ' + left_out[0]['reason'])
 
+    quiet = 'This copy has no tool for them.'  # the agents and guns are kept without sounds
+    if sound:
+        try: prepare_sounds.make(run, out / 'sounds', out / 'sounds' / 'library', sound, version); quiet = None
+        except Stopped: raise
+        except (SystemExit, Exception) as problem: quiet = last_words([str(problem)], out); log(f'gun sounds left out: {quiet}')
+
     progress('Putting the agents and guns together')
     move_aside(pack); pack.mkdir(parents=True)
-    for source, name in ((body / 'library', 'body'), (guns / 'library', 'guns'), *((out / 'agents' / code / 'pack', 'agents/' + code) for code in done)):
+    for source, name in ((body / 'library', 'body'), (guns / 'library', 'guns'), *(() if quiet else ((out / 'sounds' / 'library', 'sounds'),)), *((out / 'agents' / code / 'pack', 'agents/' + code) for code in done)):
         shutil.copytree(source, pack / name, copy_function=link)
     files = [{'path': path.relative_to(pack).as_posix(), 'bytes': path.stat().st_size, 'sha256': sha256(path)} for path in sorted(pack.rglob('*')) if path.is_file()]
-    write_json(pack / 'characters-manifest.json', {'schema': SCHEMA, 'game_version': version, 'agents': done, 'left_out': left_out, 'guns_left_out': [{'part': 'weapon sight', 'reason': sight}] if sight else [], 'files': files,
-               'scope': "Default bodies, first-person arms and guns with their animations. No skins, abilities or audio. Which clip plays when is inferred by the app."})
+    write_json(pack / 'characters-manifest.json', {'schema': SCHEMA, 'game_version': version, 'agents': done, 'left_out': left_out, 'guns_left_out': [{'part': part, 'reason': reason} for part, reason in (('weapon sight', sight), ('gun sounds', quiet)) if reason], 'files': files,
+               'scope': "Default bodies, first-person arms and guns with their animations. No skins or abilities. Sounds: shots, reloads, drawn guns and footsteps. Which clip plays when is inferred by the app."})
     log(json.dumps({'agents': len(done), 'left_out': [row['code'] for row in left_out], 'files': len(files), 'bytes': sum(row['bytes'] for row in files)}))
 
 
@@ -175,7 +182,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--out', required=True); parser.add_argument('--pack', required=True); parser.add_argument('--build-scan', required=True)
     args = parser.parse_args(argv)
-    try: prepare(Run(args.out), long_path(args.pack), game_version(args.build_scan), tool('MVM_CHARACTER_EXPORT'), tool('MVM_ANIMATION_EXPORT'))
+    try: prepare(Run(args.out), long_path(args.pack), game_version(args.build_scan), tool('MVM_CHARACTER_EXPORT'), tool('MVM_ANIMATION_EXPORT'), tool('MVM_SOUND_EXPORT') if os.environ.get('MVM_SOUND_EXPORT') else None)
     except Stopped as stop: print(stop, file=sys.stderr, flush=True); return 75
     except (ValueError, OSError) as error: raise SystemExit(plain_path(error))
     return 0

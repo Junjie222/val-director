@@ -36,16 +36,16 @@ class PrepareCharactersTests(unittest.TestCase):
             (folder / 'pov-validation.json').write_text(json.dumps({'sight': {'left_out': None if made else 'its files could not be exported'}}), encoding='utf-8')
         return 0, 'done'
 
-    def run_kit(self):
+    def run_kit(self, *sound):
         run = kit.Run(self.root / 'work', self.native); run.script = self.script
-        kit.prepare(run, self.root / 'pack', VERSION, 'character', 'animation')
+        kit.prepare(run, self.root / 'pack', VERSION, 'character', 'animation', *sound)
         return json.loads((self.root / 'pack' / 'characters-manifest.json').read_text(encoding='utf-8'))
 
     def test_a_whole_run_lists_every_file(self):
         manifest = self.run_kit(); pack = self.root / 'pack'
         self.assertEqual((manifest['schema'], manifest['game_version'], manifest['agents'], manifest['left_out']), ('mvm-characters-1', VERSION, ['Alpha', 'Beta'], []))
         self.assertEqual([row['path'] for row in manifest['files']], ['agents/Alpha/made.json', 'agents/Beta/made.json', 'body/made.json', 'guns/made.json', 'guns/pov-validation.json', 'guns/sights/library/a.png', 'guns/sights/sight-manifest.json'])
-        self.assertEqual(manifest['guns_left_out'], [])
+        self.assertEqual(manifest['guns_left_out'], [{'part': 'gun sounds', 'reason': 'This copy has no tool for them.'}])
         for row in manifest['files']: self.assertEqual((row['bytes'], row['sha256']), ((pack / row['path']).stat().st_size, kit.sha256(pack / row['path'])))
 
     def test_clip_jobs_use_the_animation_exporter_and_agents_the_character_exporter(self):
@@ -61,9 +61,24 @@ class PrepareCharactersTests(unittest.TestCase):
     def test_the_guns_are_made_without_a_sight_that_cannot_be_exported(self):
         self.fail = {'guns/sight': 'No such package'}
         manifest = self.run_kit()
-        self.assertEqual((manifest['agents'], manifest['guns_left_out']), (['Alpha', 'Beta'], [{'part': 'weapon sight', 'reason': 'No such package'}]))
+        self.assertEqual((manifest['agents'], manifest['guns_left_out']), (['Alpha', 'Beta'], [{'part': 'weapon sight', 'reason': 'No such package'}, {'part': 'gun sounds', 'reason': 'This copy has no tool for them.'}]))
         self.assertIn('guns/made.json', [row['path'] for row in manifest['files']]); self.assertFalse((self.root / 'pack' / 'guns' / 'sights').exists())
         self.assertNotIn(('animation', 'guns/sight-clips'), self.calls)
+
+    def test_the_sounds_are_a_part_of_the_pack_and_never_stop_it(self):
+        def made(run, folder, library, tool, version, key=None):
+            self.assertEqual((tool, version, key), ('sound', VERSION, None)); library.mkdir(parents=True); (library / 'catalog.json').write_text('{}', encoding='utf-8')
+        with mock.patch.object(kit.prepare_sounds, 'make', made): manifest = self.run_kit('sound')
+        self.assertEqual(manifest['guns_left_out'], []); self.assertIn('sounds/catalog.json', [row['path'] for row in manifest['files']])
+        for problem in (SystemExit('No gun sound could be read'), ValueError('No gun sound could be read'), KeyError('No gun sound could be read')):
+            with self.subTest(problem=type(problem)), tempfile.TemporaryDirectory() as folder, mock.patch.object(kit.prepare_sounds, 'make', side_effect=problem):
+                self.root = Path(folder); manifest = self.run_kit('sound')
+                self.assertEqual([row['part'] for row in manifest['guns_left_out']], ['gun sounds']); self.assertIn('No gun sound could be read', manifest['guns_left_out'][0]['reason'])
+                self.assertFalse((self.root / 'pack' / 'sounds').exists()); self.assertEqual(manifest['agents'], ['Alpha', 'Beta'])
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(kit.prepare_sounds, 'make', side_effect=kit.Stopped('VALORANT was started.')):
+            self.root = Path(folder)
+            with self.assertRaises(kit.Stopped): self.run_kit('sound')
+            self.assertFalse((self.root / 'pack').exists())
 
     def test_a_reason_names_the_cause_and_not_the_run_folder(self):
         folder = Path('C:/runs') / ('long' * 80); inside = str(folder / 'agents' / 'Beta' / 'body.glb')

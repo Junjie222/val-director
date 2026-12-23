@@ -59,6 +59,8 @@ static class PreparedCharacters
   Check(Path.Combine(root, "body", "library-manifest.json"), "mvm-body-library-1").Dispose(); Check(Path.Combine(root, "guns", "pov-manifest.json"), "mvm-pov-rigs-1").Dispose();
   // The weapon sight is optional; a set without it names it under guns_left_out.
   var sights = Path.Combine(root, "guns", "sights", "sight-manifest.json"); if (File.Exists(sights)) Check(sights, "mvm-pov-sights-1").Dispose();
+  // So are the sounds.
+  var sounds = Path.Combine(root, "sounds", "catalog.json"); if (File.Exists(sounds)) Check(sounds, "mvm-weapon-audio/1").Dispose();
   var agents = m.GetProperty("agents").EnumerateArray().Select(a => a.GetString() ?? "").ToArray(); if (agents.Length == 0) throw new InvalidDataException("No agent was prepared.");
   foreach (var agent in agents)
   {
