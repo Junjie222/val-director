@@ -118,6 +118,11 @@ static class PlayerScreenVerification
   check(Worn(0,0,SkinMatch.StandardColours,SkinMatch.OtherLevel,SkinMatch.OtherColours)is[{Mark:GapMark.BestGuess,Text:"3 skins in another version"}]&&MatchGaps.Line(Worn(0,0,SkinMatch.Exact,SkinMatch.OtherLevel))is null,"A near version of a skin is a best guess, not missing");
   check(MatchGaps.Line(Worn(3,1,SkinMatch.Missing,SkinMatch.Exact,SkinMatch.PlainGun,SkinMatch.DefaultKnife))=="Missing for this match: 1 skin, 1 knife in first person, 2 gun buddies"&&Worn(2,2)is[{Mark:GapMark.BestGuess,Text:"2 gun buddies"}],"Only the skins, knives and buddies that are really missing are counted");
   check(MatchGaps.ForAbilities(true,true,["Wushu"]).ToArray()is[{Mark:GapMark.BestGuess},{Mark:GapMark.Missing,Text:"abilities of 1 agent"} named]&&named.Note.StartsWith("Jett",StringComparison.Ordinal)&&MatchGaps.ForAbilities(true,false,[]).Single().Text=="ability effects"&&MatchGaps.ForAbilities(true,true,[]).Count()==1,"An agent without prepared abilities is named");
+  // The map names a door whose state no replay tells, and a shield this replay does name.
+  var known=Match(Array.Empty<int>(),new object[]{new{actor_name="WindowShieldA",start_ms=0,end_ms=100_000,breaks=new object[]{new object?[]{10,null}}}},Array.Empty<int>());
+  var silent=MapObjectAssets.Read(Json(new{schema=MapObjectAssets.Schema,codename="Test",objects=Array.Empty<int>(),not_read=new[]{"TimedDoor_1","WindowShieldA"}}),"","test");
+  File.WriteAllText(Path.Combine(sample.Root,"objects.json"),"{}");var heard=For(Pack(m=>{m["preparation"]=Receipt();m["layers"]!["map_objects"]=new JsonObject{["file"]="objects.json",["sha256"]=Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData("{}"u8))};}),null,objects:known,assets:silent);
+  check(heard.Single(r=>r.Kind==MatchGaps.Doors)is{Mark:GapMark.Missing,Text:"1 moving door"}&&heard.Single(r=>r.Kind==MatchGaps.Walls)is{Mark:GapMark.Missing,Text:"1 breakable wall"},"A door whose state no replay tells is named as missing once");
   // Rows any part may add: one per kind and mark, the latest wins.
   const string kind="Check";var changes=0;void Count()=>changes++;MatchGaps.Changed+=Count;
   try

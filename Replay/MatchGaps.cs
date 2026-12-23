@@ -59,7 +59,9 @@ static class MatchGaps
   yield return pack.WeaponState is null?new(Sights,"reloads and zoom",missing):new(Sights,"reloads and zoom",exact);
   yield return pack.Inspections is not null?new(Inspections,"gun inspections",exact):NothingHappened(pack,"inspections")?new(Inspections,"none in this match",exact):new(Inspections,"gun inspections",missing);
   foreach(var row in ForAbilities(pack.Abilities is not null,effects,withoutEffects??[]))yield return row;
-  yield return pack.Deaths is not null?new(Deaths,"death animations",exact):match.Kills.Count==0&&NothingHappened(pack,"deaths")?new(Deaths,"none in this match",exact):new(Deaths,"death animations",guess,"Not recorded, so a common fall is used.");
+  var unwitnessed=match.Deaths.Count(d=>d.Killer<0);
+  if(pack.Deaths is not null&&unwitnessed>0)yield return new(Deaths,Count(unwitnessed,"death")+" without a killer",guess,"How they fell is not recorded, so a common fall is used.");
+  yield return pack.Deaths is not null?new(Deaths,"death animations",exact):match.Deaths.Count==0&&NothingHappened(pack,"deaths")?new(Deaths,"none in this match",exact):new(Deaths,"death animations",guess,"Not recorded, so a common fall is used.");
   yield return pack.DroppedWeapons is not null?new(Dropped,"dropped guns",exact):NothingHappened(pack,"dropped_weapons")?new(Dropped,"none in this match",exact):new(Dropped,"dropped guns",missing);
   if(pack.Blinds is null&&NothingHappened(pack,"blinds"))yield return new(Blinds,"none in this match",exact);
   else if(pack.Blinds is null||blinds.Problem is not null)yield return new(Blinds,"flashes",missing,blinds.Problem??"");
@@ -76,11 +78,11 @@ static class MatchGaps
   }
   else
   {
-   var without=objects.Unprepared(assets,drawn);
+   var without=objects.Unprepared(assets,drawn);var unread=assets.NotRead.Count(n=>objects.Rows.All(o=>o.Name!=n));
    foreach(var (kind,name,one,many) in new[]{(MapObjectKind.Orb,Orbs,"ultimate orb","ultimate orbs"),(MapObjectKind.Wall,Walls,"breakable wall","breakable walls"),(MapObjectKind.Door,Doors,"moving door","moving doors")})
    {
-    var all=objects.Rows.Count(o=>o.Kind==kind&&!o.OfTheMap);var gone=without.GetValueOrDefault(kind);
-    if(gone>0)yield return new(name,Count(gone,one,many),missing,"The times are recorded, but the look is not prepared.");
+    var hidden=kind==MapObjectKind.Door?unread:0;var all=objects.Rows.Count(o=>o.Kind==kind&&!o.OfTheMap)+hidden;var gone=without.GetValueOrDefault(kind)+hidden;
+    if(gone>0)yield return new(name,Count(gone,one,many),missing,hidden>0?"Open or closed is not read from the replay yet, so they are left out.":"The times are recorded, but the look is not prepared.");
     if(all>gone)yield return new(name,Count(all-gone,one,many),kind==MapObjectKind.Orb?guess:exact,kind==MapObjectKind.Orb?"Recorded places and times; the glow is redrawn by this app.":"");
    }
   }

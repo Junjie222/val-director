@@ -7,8 +7,8 @@ namespace ValorantMvm;
 
 // Stills of the spike in a recorded match, for looking at them: on a carrier's back, in the hands, flying, lying, being planted, planted, being
 // defused and defused, blowing up, and hands that hold nothing or a totem; from outside, close up and from the player's own eyes, with the traced frames
-// beside them when samples are given. The moments are found in the replay's own record. It saves frames and what was asked for; it judges nothing.
-// --capture-spike <replay.vrf> <new-dir> [traced samples]
+// beside them when samples are given and the match has its real map with its light. The moments are found in the replay's own record. It saves frames and what was asked for; it judges nothing.
+// --capture-spike <replay.vrf> <new-dir> [traced samples]; MVM_CAPTURE_SPIKE_ONLY = only the stills whose name starts with this
 static class SpikeStillCapture
 {
  // Player is -1 for a spike that no player holds; Creature then names one that carries, plants or defuses. Side: where the camera stands from the player, in degrees from its front.
@@ -38,7 +38,7 @@ static class SpikeStillCapture
   if(spike.Plants.FirstOrDefault(p=>p.CreatureGuid is not null) is { } sent)
   {if(spike.Carried.FirstOrDefault(c=>c.CreatureGuid==sent.CreatureGuid) is { } taken&&sent.StartMs-taken.StartMs>700)shots.Add(new("creature-runs",(taken.StartMs+sent.StartMs)/2,-1,60,true,sent.CreatureGuid));foreach(var into in new[]{900L,2200,3700})if(into<sent.EndMs-sent.StartMs)shots.Add(new($"creature-plants-{into}",sent.StartMs+into,-1,60,into==2200,sent.CreatureGuid));}
   if(spike.Defuses.FirstOrDefault(d=>d.CreatureGuid is not null&&d.EndMs-d.StartMs>2500) is { } helped)shots.Add(new("creature-defuses",helped.StartMs+2500,-1,60,false,helped.CreatureGuid));
-  if(spike.Exploded.FirstOrDefault() is { } blast)foreach(var after in new[]{250L,900,2200})shots.Add(new($"explodes-{after}",blast.TimeMs+after,-1,30,after==900,null,blast.At));
+  if(spike.Exploded.FirstOrDefault() is { } blast)foreach(var after in new[]{250L,900,1600,2600,5000})shots.Add(new($"explodes-{after}",blast.TimeMs+after,-1,30,after is 900 or 2600,null,blast.At));
   Take("empty",Moments((p,t)=>Held(p,t)=="Equippable_Unarmed",700),1,0);
   foreach(var name in Enumerable.Range(0,match.Players.Count).SelectMany(p=>Moments((q,t)=>q==p&&Held(q,t).Contains("Totem",StringComparison.Ordinal),1200).Select(m=>Held(m.Player,m.TimeMs))).Distinct().Order().Take(3))Take(name,Moments((p,t)=>Held(p,t)==name,1200),1,0);
   return shots.OrderBy(s=>s.TimeMs).ToArray();
@@ -49,9 +49,9 @@ static class SpikeStillCapture
   if(!NativePlacement.Available)throw new InvalidOperationException("Set MVM_OFFSCREEN=1.");Environment.SetEnvironmentVariable("MVM_GL_46","1");
   var pack=ReplayPacks.ForSha(ProjectSession.Hash(replay))??throw new InvalidDataException("Unknown replay.");ReplayPacks.Activate(pack);
   var map=ReplayPacks.MapFor(pack)??throw new InvalidDataException("Replay has no map pack.");var clip=ReplayClip.MatchOnly(map,replay);var scene=await ReplayViewerLauncher.LoadMapSceneAsync(map);WorldRays.Bind(scene);
-  var match=MatchData.LoadBundled();var spike=SpikeData.LoadBundled();var library=SpikeLibrary.Load();var light=library?.Light??new SpikeLight(45,[],[]);var plan=Plan(spike,match);var stills=new List<object>();
-  void Report(string? gpu)=>File.WriteAllText(Path.Combine(root,"spike.json"),JsonSerializer.Serialize(new{Prepared=library is not null,Note=SpikePresentation.Note(),Carried=spike.Carried.Count,Dropped=spike.Dropped.Count,Plants=spike.Plants.Count,Defuses=spike.Defuses.Count,Exploded=spike.Exploded.Count,spike.LeftOut,Stills=stills,Gpu=gpu,Scope="Fast 960x540 stills; the moments come from the replay's record."},new JsonSerializerOptions{WriteIndented=true}));
-  if(plan.Count==0){Report(null);return;}
+  var match=MatchData.LoadBundled();var spike=SpikeData.LoadBundled();var library=SpikeLibrary.Load();var light=library?.Light??new SpikeLight(45,[],[]);var only=Environment.GetEnvironmentVariable("MVM_CAPTURE_SPIKE_ONLY")??"";var plan=Plan(spike,match).Where(s=>s.Name.StartsWith(only,StringComparison.Ordinal)).ToArray();var stills=new List<object>();if(map is not {BuiltIn:true} and not {HasSourceLighting:true})samples=0;
+  void Report(string? gpu)=>File.WriteAllText(Path.Combine(root,"spike.json"),JsonSerializer.Serialize(new{Prepared=library is not null,Note=SpikePresentation.Note(),Carried=spike.Carried.Count,Dropped=spike.Dropped.Count,Plants=spike.Plants.Count,Defuses=spike.Defuses.Count,Exploded=spike.Exploded.Count,spike.LeftOut,Stills=stills,Gpu=gpu,TracedSamples=samples,Scope="Fast 960x540 stills; the moments come from the replay's record."},new JsonSerializerOptions{WriteIndented=true}));
+  if(plan.Length==0){Report(null);return;}
   var gpu=new GpuReplayViewport(scene);var viewer=new Window{Content=gpu,ShowActivated=false,ShowInTaskbar=false,WindowStartupLocation=WindowStartupLocation.Manual,Left=NativePlacement.Left,Top=NativePlacement.Top,Width=960,Height=540};
   gpu.SetReplayFrame(clip.SeekWorld(plan[0].TimeMs));viewer.Show();for(var tries=0;tries<200&&gpu.RenderCallbacks<2;tries++)await Task.Delay(50);
   if(gpu.SurfaceMaskUnit!=3)throw new InvalidDataException("The glow and metal pictures of held objects are not read from their own place.");
@@ -80,7 +80,13 @@ static class SpikeStillCapture
      var (reach,d)=new[]{0d,35,-35,70,-70,120,-120,180}.Take(shot.Blast is null?5:8).Select(turn=>{var a=(-yaw+shot.Side+turn)*Math.PI/180;var dir=new Vector3D(Math.Cos(a),Math.Sin(a),0);return(Math.Min(distance,(WorldRays.Current!.Hit(aim+new Vector3D(0,0,lift),dir,distance+30)?.Distance??distance+30)-15),dir);}).OrderByDescending(x=>x.Item1).First();
      return ThirdPersonAdsVerification.LookAt(aim+d*Math.Max(40,reach)+new Vector3D(0,0,lift),aim,fov);
     }
-    if(shot.Blast is not null){await Draw(shot.Name+"-wide",world with{Camera=View(1400,350,75),FirstPersonWeapon=false},false,shot.Traced);stills.Add(new{shot.Name,TimeMs=t});Report(gpu.GpuName);continue;}
+    if(shot.Blast is not null)
+    {
+     // From the ground and from above the whole blast, which is some 35 metres to each side. A set that has the effect must also draw it.
+     var near=world with{Camera=View(1400,350,75),FirstPersonWeapon=false};await Draw(shot.Name+"-wide",near,false,shot.Traced);await Draw(shot.Name+"-far",world with{Camera=ThirdPersonAdsVerification.LookAt(aim+new Vector3D(-5200,-3000,5200),aim,60),FirstPersonWeapon=false},false,shot.Traced);
+     var parts=NativeVfxScene.RasterWorld(near).Where(p=>p.Source.StartsWith(NativeVfxScene.SpikeDetonation,StringComparison.Ordinal)).GroupBy(p=>p.Source.Split(" / ")[^1]).ToDictionary(g=>g.Key,g=>g.Count());
+     stills.Add(new{shot.Name,TimeMs=t,Effect=parts});Report(gpu.GpuName);if(parts.Count==0&&NativeVfxScene.Enabled&&NativeVfx.LoadBundled().ActorFor(NativeVfxScene.SpikeDetonation) is not null)throw new InvalidDataException("The explosion is in the effect set and is not drawn.");continue;
+    }
     await Draw(shot.Name+"-wide",world with{Camera=View(shot.Player<0?260:300,shot.Player<0?110:60,55),FirstPersonWeapon=false},false,false);
     await Draw(shot.Name+"-close",world with{Camera=View(shot.Creature is not null?170:shot.Player<0?90:150,shot.Player<0?45:25,shot.Player<0?50:62),FirstPersonWeapon=false},false,shot.Traced);
     PovRigAnimation.PoseInfo? pose=null;var own=false;

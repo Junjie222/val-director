@@ -11,6 +11,7 @@ sealed record MapPreparationRunEnd(DateTime Utc, string State, string Stage, str
 // The folder of one map being prepared. It remembers which steps finished. A run that was stopped (cancelled, game started, PC switched off,
 // out of memory) goes on in the same folder at the next start: finished steps stay, the step that was under way runs again.
 // A run that failed twice in the same way is left alone and the next start uses a new folder.
+// After an update of the tools a stopped map goes on too: every step runs again, and mapkit keeps the parts that the new tools would make the same way.
 sealed class MapPreparationAttempt : IDisposable
 {
  sealed record State(string Schema, MapPreparationInputs Inputs, List<string> Steps, List<MapPreparationRunEnd> Runs);
@@ -22,14 +23,15 @@ sealed class MapPreparationAttempt : IDisposable
  internal int Run => state.Runs.Count + 1;
  MapPreparationAttempt(string folder, State state, FileStream hold) { Folder = folder; this.state = state; this.hold = hold; }
 
- internal static MapPreparationAttempt Open(string workspace, string work, MapPreparationInputs inputs)
+ internal static MapPreparationAttempt Open(string workspace, string work, MapPreparationInputs inputs, bool keepsParts = false)
  {
-  foreach (var folder in new DirectoryInfo(work).EnumerateDirectories().Where(d => d.Name.Length == 32 && d.Name.All(Uri.IsHexDigit) && (d.Attributes & FileAttributes.ReparsePoint) == 0).OrderByDescending(d => d.LastWriteTimeUtc).Take(64))
-   if (Continue(PreparationStorage.Output(workspace, folder.FullName), inputs) is { } earlier) return earlier;
+  var folders = new DirectoryInfo(work).EnumerateDirectories().Where(d => d.Name.Length == 32 && d.Name.All(Uri.IsHexDigit) && (d.Attributes & FileAttributes.ReparsePoint) == 0).OrderByDescending(d => d.LastWriteTimeUtc).Take(64).ToArray();
+  foreach (var olderTools in keepsParts ? new[] { false, true } : [false])
+   foreach (var folder in folders) if (Continue(PreparationStorage.Output(workspace, folder.FullName), inputs, olderTools) is { } earlier) return earlier;
   var fresh = PreparationStorage.Output(workspace, MapPreparationFiles.Inside(work, Guid.NewGuid().ToString("N"))); PreparationStorage.EnsureDirectory(workspace, fresh);
   var attempt = new MapPreparationAttempt(fresh, new(Schema, inputs, [], []), Hold(fresh)); attempt.Save(); return attempt;
  }
- static MapPreparationAttempt? Continue(string folder, MapPreparationInputs inputs)
+ static MapPreparationAttempt? Continue(string folder, MapPreparationInputs inputs, bool olderTools)
  {
   FileStream? hold = null;
   try
@@ -37,10 +39,12 @@ sealed class MapPreparationAttempt : IDisposable
    var file = Path.Combine(folder, Name); if (!File.Exists(file) || new FileInfo(file).Length > 1 << 20) return null;
    hold = Hold(folder); // refused while another Director works in it
    var state = JsonSerializer.Deserialize<State>(File.ReadAllBytes(file));
-   if (state is not { Schema: Schema, Steps: not null, Runs: not null } || state.Inputs != inputs || state.Runs.LastOrDefault()?.State == "completed" ||
-    state.Runs is [.., var before, var last] && last.State == "failed" && before with { Utc = last.Utc } == last) { hold.Dispose(); return null; }
+   if (state is not { Schema: Schema, Inputs: not null, Steps: not null, Runs: not null } || (state.Inputs.ToolVersion != inputs.ToolVersion) != olderTools || state.Inputs with { ToolVersion = inputs.ToolVersion } != inputs || state.Runs.LastOrDefault()?.State == "completed" ||
+    !olderTools && state.Runs is [.., var before, var last] && last.State == "failed" && before with { Utc = last.Utc } == last) { hold.Dispose(); return null; }
    // Without an end the program was closed or the PC was switched off.
    if (File.Exists(Path.Combine(folder, "running"))) state.Runs.Add(new(DateTime.UtcNow, "interrupted", "", ""));
+   // The entry also keeps a failure of the older tools from counting against the new ones.
+   if (olderTools) { state.Runs.Add(new(DateTime.UtcNow, "tools updated", "", "")); state = state with { Inputs = inputs, Steps = [] }; }
    return new(folder, state, hold);
   }
   catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or NotSupportedException) { hold?.Dispose(); return null; }

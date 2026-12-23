@@ -18,7 +18,7 @@ public static class MatchNeedsVerification
   {
    Environment.SetEnvironmentVariable("MVM_DATA_ROOTS",Path.Combine(root,"packs"));Environment.SetEnvironmentVariable("MVM_WORKSPACE_ROOT",Path.Combine(root,"workspace"));
    Guns();Put("packs/characters/generated-1/body/library-manifest.json",new{});var effects=Put("packs/effects/generated-1/Alpha/native-vfx.json",new{});
-   Put("packs/effects/generated-1/"+EffectSets.Manifest,new{schema=EffectSets.Schema,game_version=Installed,replay_builds=new[]{Installed},agents=new[]{new{code="Alpha",manifest="Alpha/native-vfx.json",sha256=Sha(effects),bytes=new FileInfo(effects).Length}},left_out=new[]{new{agent="Beta",@class=(string?)null,reason="no picture"}}});
+   Put("packs/effects/generated-1/"+EffectSets.Manifest,new{schema=EffectSets.Schema,kit=EffectSets.Kit,game_version=Installed,replay_builds=new[]{Installed},agents=new[]{"Alpha","Gamma"}.Select(code=>new{code,manifest=code+"/native-vfx.json",sha256=Sha(effects),bytes=new FileInfo(effects).Length}),left_out=new[]{new{agent="Beta",@class=(string?)null,reason="no picture"},new{agent="Gamma",@class=(string?)EffectSets.Animations,reason="too little memory"}}});Directory.CreateDirectory(Path.Combine(root,"packs/effects/generated-1/Gamma"));File.Copy(effects,Path.Combine(root,"packs/effects/generated-1/Gamma/native-vfx.json"));
    Put("packs/cosmetics/list-1.json",new{schema="mvm-cosmetics-1",game_version=Installed,kit=PreparedCosmetics.Kit,made=Array.Empty<string>(),left_out=new[]{new{part="aa1",reason="no mesh"}}});
    ReplayPacks.RediscoverInventory();
    var worn=Layer(Put("cosmetic-data.json",new{asset_tuples=new[]{new{key="aa1",skin="Gun_One_PrimaryAsset",level="L",chroma="C"},new{key="bb2",skin="Gun_Two_PrimaryAsset",level="L",chroma="C"}}}));
@@ -30,6 +30,7 @@ public static class MatchNeedsVerification
    var both=Match(Installed,["Beta"],null,"Alpha","Beta");var partly=Needs(both);
    Require(partly is{AgentsReady:false,EffectsReady:false}&&Why(partly,bodies)=="Without Beta. Too little memory."&&Why(partly,abilities)=="Without Beta. No picture.","A finished set that lacks an agent of this match is not ready and says why");
    Require(Needs(Match(Installed,[],null,"Alpha")) is{AgentsReady:true,EffectsReady:true,Obstacles.Count:0},"An agent of no concern to this match does not matter");
+   Require(Needs(Match(Installed,[],null,"Alpha","Gamma")) is{EffectsReady:false} still&&Why(still,abilities)=="Without Gamma. Too little memory."&&still.Obstacles[abilities.Word].CanTryAgain,"An agent whose ability animations could not be made can be tried again");
    Require(Needs(both,"++Ares-Core+release-99.02") is{AgentsReady:false,EffectsReady:false,Obstacles.Count:0},"After a game update the missing agents can be made again");
    Require(Needs(Match("++Ares-Core+release-99.00",[],null,"Alpha")).EffectsReady&&Needs(Match("++Ares-Core+release-98.01",[],null,"Alpha")) is{EffectsReady:false} old&&old.Obstacles[abilities.Word] is{CanTryAgain:false,Text:"Abilities of game version 99.01 do not fit this match (98.01)."},"Abilities of the installed game count for a match of the same release line, for another one they cannot be made");
    Require(partly.Skins is[{Key:"bb2"}]&&partly.Unmade is[{Skin.Key:"aa1",Reason:"no mesh"}],"Skins still to make are apart from those the game could not give");

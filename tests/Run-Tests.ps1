@@ -58,6 +58,7 @@ $runners=@(
  @{Name='ProjectCheckpoints';Runs=@(,@(,(Out-Path 'project-checkpoints')))},
  # The parser is built from source for this platform, as Build-ReplayDecoder.ps1 does, so its lock files stay as they are.
  @{Name='ReplayDecoder';Assembly='Replay.Valorant.Tests';Properties=@('-p:RuntimeIdentifier=win-x64','-p:SelfContained=false');Runs=@(,@(,(Out-Path 'replay-decoder')))},
+ @{Name='SoundExport';Runs=@(,@(,(Out-Path 'sound-export')))},
  @{Name='ReleaseReadiness';Runs=@(,@(,(Out-Path 'release-readiness')))})
 New-Item -ItemType Directory (Out-Path 'bone')|Out-Null
 foreach($runner in $runners)

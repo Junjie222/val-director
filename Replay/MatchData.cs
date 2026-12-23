@@ -25,7 +25,7 @@ public sealed record MatchLeftOut(int Kills=0,int Shots=0,int Hits=0,int Deaths=
  internal static MatchLeftOut Read(IReadOnlyDictionary<string,int> counts,int kills,int deaths,IReadOnlyList<string> agents)
  {
   int N(params string[] names)=>names.Sum(n=>counts.GetValueOrDefault(n));
-  return new(kills,N("shot_without_one_active_shooter","shot_effect_of_another_player","shot_from_an_unknown_gun","shot_without_usable_values"),N("hit_with_another_origin","hit_without_usable_values"),
+  return new(kills,N("shot_without_one_active_shooter","shot_effect_of_another_player","shot_from_an_unknown_gun","shot_without_usable_values","shot_with_a_used_number"),N("hit_with_another_origin","hit_without_usable_values"),
    deaths+N("death_of_an_unknown_player"),N("ultimate_without_known_player"),N("plant_without_known_player"),N("defuse_without_known_player")){Agents=agents};
  }
 }

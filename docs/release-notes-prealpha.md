@@ -19,9 +19,9 @@ No game files, maps, agents, sounds or replays are in the download. The app make
 1. Unzip the whole folder to a place you can write to. [TO CONFIRM, package: file name ___, size ___, SHA-256 ___]
 2. Open `Start Valorant Director.cmd`. If the .NET 10 Desktop Runtime is missing, it offers to get it from Microsoft. [TO CONFIRM, package: still true, or the runtime is in the download]
 3. Windows may warn about an unknown publisher, because the app is not signed. [TO CONFIRM, package: exact message on a clean PC]
-4. Close VALORANT, choose **Prepare map** and pick the map of your replay. [TO CONFIRM, maps: a map took ___ on ___]
-5. [TO CONFIRM, replay: how agents, weapons and animations are prepared, and how long it takes]
-6. Choose your replay on the start screen, create a project and render.
+4. Choose your replay on the start screen. Director reads the match. [TO CONFIRM, coordinator: a match took ___ on ___]
+5. Close VALORANT and choose **Prepare this match**. It makes the map, the agents and guns, the skins, the abilities and the sounds this PC still lacks. [TO CONFIRM, coordinator: each part took ___ on ___]
+6. Open the match, create a project and render.
 
 ## What was tested
 
@@ -31,10 +31,9 @@ No game files, maps, agents, sounds or replays are in the download. The app make
 
 ## What does not work yet
 
-- [TO CONFIRM, replay: remove this line if it is solved] Agent bodies, arms, weapons and animations cannot be prepared in the app, so a replay on a new PC does not open.
 - After a game update, replays from the new patch do not open until the decoder is updated.
-- Only matches with ten players can be prepared.
-- There is no game sound. You can add your own audio file.
+- Matches with more than ten players and deathmatch cannot be prepared.
+- Shots, reloads, drawn guns and footsteps have sounds. Skins, abilities, voices and the announcer have none. You can add your own audio file.
 - Many agent abilities are missing or simplified. [TO CONFIRM, coordinator: the ones people will notice first]
 - How players move between recorded positions is partly guessed: run cycles, some reloads and some weapon states.
 - Materials and light come close to the game but do not match it.

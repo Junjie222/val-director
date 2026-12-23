@@ -34,7 +34,7 @@ static class MatchNeeds
   bool MadeFor(MapPreparationAssets assets) => MapPreparationAssetFiles.Sets(assets, roots).Any(s => build is null || s.Version == build);
   bool Complete(MapPreparationAssets assets, IReadOnlyCollection<string> without)
   {
-   if (MapPreparationMatch.WhyNot(without, [.. MapPreparationAssetFiles.Sets(assets, roots).Where(s => s.Version == build)], AgentDisplayNames.Name) is { } why) obstacles[assets.Word] = why;
+   if (MapPreparationMatch.WhyNot(without, [.. MapPreparationAssetFiles.Sets(assets, roots).Where(s => s.Version == build && (assets != MapPreparationAssets.Effects || s.Kit >= EffectSets.Kit))], code => code == EffectSets.Common ? "the effects of guns and the spike" : AgentDisplayNames.Name(code)) is { } why) obstacles[assets.Word] = why;
    return without.Count == 0;
   }
  }

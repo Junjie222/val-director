@@ -44,7 +44,10 @@ static class WorldEffectsVerification
  {
   using var match=new Opened("AB",["Vampire","Wushu"],[Thing(1,Orb,"world_object",100,200,50,1000,4000)]);
   require(AbilityPresentation.Available&&!AbilityPresentation.IsoAssets,"Recorded abilities are shown without Iso's private files");
-  var world=AbilityPresentation.LoadBundled();require(world.RealmParts==0&&world.Sample(At(2000,0,0,0)) is [{Pose:"reyna_soul_orb_reconstructed",Root:{X:100,Y:-200,Z:50}}]&&world.Sample(At(4000,0,0,0)).Count==0,"Reyna's soul orb is shown at its recorded place for its recorded time");
+  var world=AbilityPresentation.LoadBundled();require(world.RealmParts==0&&world.Sample(At(2000,0,0,0)).Count==0,"Reyna's soul orb without its prepared effect is left out, not shown as a ball");
+  var off=Environment.GetEnvironmentVariable("MVM_NATIVE_VFX_OFF");Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_OFF","1");
+  try{require(world.Sample(At(2000,0,0,0)) is [{Pose:"reyna_soul_orb_reconstructed",Root:{X:100,Y:-200,Z:50}}]&&world.Sample(At(4000,0,0,0)).Count==0,"With the game's own effects switched off the orb is a ball at its recorded place for its recorded time");}
+  finally{Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_OFF",off);}
  }
  // Two arenas stand for the whole match; both ultimates of the match are fought in the first one.
  const string Ult="/Game/Characters/Sequoia/S0/Ability_X/",ArenaClass=Ult+"Actor_Sequoia_X_StandardArena";
@@ -159,8 +162,8 @@ static class WorldEffectsVerification
    require(looks.Of(body,room).Count==0&&looks.Of(Shot(5000,3,"Classic",[new(1,0,0)]),room).Count==0,"A bullet that hit somebody makes no hole in the wall behind, and a gun without data none at all");
    require(looks.Of(shot,WorldRays.Of("tin",[(Panel(1000),"Metal_M0_MI",true)])) is [{Surface:"Concrete"}],"A surface whose effect cannot be drawn is shown as stone, and another map is looked at anew");
    IReadOnlyList<NativeVfxScene.Part> At_(long time)=>NativeVfxScene.WallHits(At(time,0,0,0),looks,room,[shot]);var seen=At_(5100);var wood=seen.Where(p=>p.Source.Contains("PS_Wood",StringComparison.Ordinal)).ToArray();var stone=seen.Where(p=>p.Source.Contains("PS_Stone",StringComparison.Ordinal)).ToArray();
-   static double Wide(NativeVfxScene.Part p)=>p.Vertices.Where((_,i)=>i%12==1).Max()-p.Vertices.Where((_,i)=>i%12==1).Min();
-   require(seen.Count==2&&wood is [{ } chips]&&stone is [{ } dust]&&Math.Abs(chips.Vertices[0]-1000)<5&&Math.Abs(dust.Vertices[0]+1000)<5&&Wide(chips)>.1&&Math.Abs(Wide(dust)/Wide(chips)-3)<.05,"The hits are drawn on their walls, as large as the game makes them at that distance, without the crack this app cannot draw");
+   static double Tall(NativeVfxScene.Part p)=>p.Vertices.Where((_,i)=>i%12==2).Max()-p.Vertices.Where((_,i)=>i%12==2).Min();
+   require(seen.Count==2&&wood is [{ } chips]&&stone is [{ } dust]&&Math.Abs(chips.Vertices[0]-1000)<5&&Math.Abs(dust.Vertices[0]+1000)<5&&Tall(chips)>.1&&Math.Abs(Tall(dust)/Tall(chips)-3)<.05,"The hits are drawn on their walls, as large as the game makes them at that distance, without the crack this app cannot draw");
    require(At_(4999).Count==0&&At_(5500).Count==0&&NativeVfxScene.WallHits(At(5100,0,0,0)).Count==0,"They are there from the shot until they end, and only on the real map of the match");
    require(NativeVfxScene.Joined([],seen).Count==2&&NativeVfxScene.Joined(seen,[]).Count==2&&NativeVfxScene.Joined(seen,seen).Count==4,"They are drawn together with the abilities");
   }

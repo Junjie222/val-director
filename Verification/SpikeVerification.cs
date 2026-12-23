@@ -25,7 +25,7 @@ internal static class SpikeVerification
  {
   var checks=new List<string>();void Check(bool value,string name){if(!value)throw new InvalidDataException("Spike check failed: "+name);checks.Add(name);}
   bool Refused(Action action){try{action();return false;}catch(InvalidDataException){return true;}}
-  Record(Check,Refused);Light(Check);Hands(Check);Creature(Check);Prepared(Check,Refused);return checks;
+  Record(Check,Refused);Effects(Check);Light(Check);Hands(Check);Creature(Check);Prepared(Check,Refused);return checks;
  }
  static void Record(Action<bool,string> check,Func<Action,bool> refused)
  {
@@ -51,6 +51,38 @@ internal static class SpikeVerification
   var unseen=Data("""{"schema":"mvm-spike-1","plants":[{"player":1,"start_ms":null,"end_ms":9000,"completed":true,"x":1,"y":2,"z":3},{"player":1,"start_ms":null,"end_ms":9500,"completed":false}]}""");check(unseen is {LeftOut:1,World.Count:1}&&StandingAt(unseen,9000) is {State:"planted",Yaw:0},"a plant whose start is not recorded still stands from its end");
   check(refused(()=>Data("""{"schema":"mvm-spike-2"}"""))&&refused(()=>Data("{"))&&refused(()=>Data("""{"schema":"mvm-spike-1","source_replay_sha256":"cc"}""")),"another format, a cut file and another replay's record are refused");
   check(Data("""{"schema":"mvm-spike-1","carried":[{"player":9,"start_ms":1,"end_ms":2},{"player":0,"start_ms":5,"end_ms":5},{"player":0,"start_ms":"x","end_ms":5},7],"dropped":null}""") is {Any:false,LeftOut:4},"a player outside the match, an empty span and rows of another kind are left out");
+ }
+ // A made-up effect set that has the explosion as one dot and does not have the finished defuse.
+ static void Effects(Action<bool,string> check)
+ {
+  var folder=Path.Combine(Path.GetTempPath(),"mvm-spike-effects-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
+  try
+  {
+   var set=Encoding.UTF8.GetBytes("""
+   {"schema":"mvm-native-vfx-1","materials":{"/Test/M_Dot":{"blend":"EBlendMode::BLEND_Translucent","shading":"EMaterialShadingModel::MSM_Unlit","textures":{}},"/Test/Radianite_Explosion_Dome":{"blend":"EBlendMode::BLEND_Translucent","shading":"EMaterialShadingModel::MSM_Unlit","textures":{}}},"meshes":{},
+    "particles":{"/Test/Dot":{"emitters":[SHELL,{"emitter":"Dot","required":{"type":"ParticleModuleRequired","properties":{"Material":{"ObjectPath":"/Test/M_Dot.0"},"bUseLocalSpace":true,"EmitterDuration":4.0,"EmitterLoops":1}},
+     "spawn":{"type":"ParticleModuleSpawn","properties":{"Rate":{"Table":{"Values":[0],"Op":1,"EntryCount":1,"EntryStride":1}},"BurstList":[{"Count":1,"CountLow":-1,"Time":0.0}]}},"typedata":null,
+     "modules":[{"type":"ParticleModuleLifetime","properties":{"Lifetime":{"Table":{"Values":[2],"Op":1,"EntryCount":1,"EntryStride":1}}}}]}]}},
+    "actors":{"DETONATION":{"components":[{"name":"Blast","type":"ParticleSystemComponent","particle":"/Test/Dot"}],"scalars":{"InitialLifeSpan":10}}}}
+   """.Replace("SHELL","""
+   {"emitter":"Shell","required":{"type":"ParticleModuleRequired","properties":{"Material":{"ObjectPath":"/Test/Radianite_Explosion_Dome.0"},"bUseLocalSpace":true,"EmitterDuration":4.0,"EmitterLoops":1}},
+     "spawn":{"type":"ParticleModuleSpawn","properties":{"Rate":{"Table":{"Values":[0],"Op":1,"EntryCount":1,"EntryStride":1}},"BurstList":[{"Count":1,"CountLow":-1,"Time":0.0}]}},"typedata":null,
+     "modules":[{"type":"ParticleModuleLifetime","properties":{"Lifetime":{"Table":{"Values":[1],"Op":1,"EntryCount":1,"EntryStride":1}}}},
+      {"type":"ParticleModuleColorOverLife","properties":{"ColorOverLife":{"Table":{"Values":[1,1,1],"Op":1,"EntryCount":1,"EntryStride":3}},"AlphaOverLife":{"Table":{"TimeScale":1,"Values":[1,0],"Op":1,"EntryCount":2,"EntryStride":1}}}},
+      {"type":"ParticleModuleParameterDynamic","properties":{"DynamicParams":[{"ValueMethod":"EEmitterDynamicParameterValue::EDPV_UserSet","ParamValue":{"Table":{"TimeScale":1,"Values":[-2,1],"Op":1,"EntryCount":2,"EntryStride":1}}}]}}]}
+   """).Replace("DETONATION",NativeVfxScene.SpikeDetonation));
+   File.WriteAllBytes(Path.Combine(folder,"native-vfx.json"),set);File.WriteAllText(Path.Combine(folder,"manifest.json"),JsonSerializer.Serialize(new Dictionary<string,string>{["native-vfx.json"]=Convert.ToHexStringLower(SHA256.HashData(set))}));
+   NativeVfxScene.SpikeForChecks=(Data(Match),new NativeVfx(folder));
+   foreach(var (view,parts) in new (string,Func<ReplayFrame,IReadOnlyList<NativeVfxScene.Part>>)[]{("raster",NativeVfxScene.RasterWorld),("traced",f=>NativeVfxScene.World(f))})
+   {
+    IReadOnlyList<NativeVfxScene.Part> At(long time)=>parts(new(time,new CameraPose(-300,0,0,0,0,0,90),0,0,false,false,"spike-check"));var seen=At(166_500);
+    double Middle(int axis){var v=seen[0].Vertices;var n=0;var sum=0d;for(var i=axis;i<v.Length;i+=12){sum+=v[i];n++;}return sum/n;}
+    check(seen.Count==1&&seen[0].Source.StartsWith(NativeVfxScene.SpikeDetonation,StringComparison.Ordinal)&&Math.Abs(Middle(0)-1)<.01&&Math.Abs(Middle(1)+2)<.01&&Math.Abs(Middle(2)-3)<.01&&At(164_900).Count==0&&At(168_000).Count==0&&At(67_100).Count==0,"the explosion is drawn at its recorded place and time in the "+view+" view, and an effect the set does not have is not");
+    float Shell(long time)=>At(time).SingleOrDefault(p=>p.Source.EndsWith(" / Shell",StringComparison.Ordinal))?.Alpha??0;
+    check(Shell(165_300)==0&&Math.Abs(Shell(165_500)-.5f)<.001f&&Math.Abs(Shell(165_900)-1)<.001f,"the blast's shell comes up with its own parameter and does not fade by the module's default in the "+view+" view");
+   }
+  }
+  finally{NativeVfxScene.SpikeForChecks=null;Directory.Delete(folder,true);}
  }
  static void Light(Action<bool,string> check)
  {

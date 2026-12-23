@@ -1,5 +1,5 @@
 """CPU checks for the ability-effects run with a stand-in for the exporters and made-up packages. They read no game files."""
-import hashlib, json, shutil, struct, tempfile, unittest, zlib
+import hashlib, json, re, shutil, struct, tempfile, unittest, zlib
 from array import array
 from pathlib import Path
 from unittest import mock
@@ -313,10 +313,19 @@ class PrepareEffectsTests(unittest.TestCase):
         values = array('f'); values.frombytes((self.root / 'pack/Alpha/creatures/creatures.bin').read_bytes()); self.assertEqual(len(values), 2 * 3 * 2 * 12)
         for got, want in zip(values[:24], (1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0) * 2): self.assertAlmostEqual(got, want, 4)
 
+    def test_a_creature_plays_the_clips_its_class_or_its_graph_names(self):
+        q, pet = A + 'Ability_Q/', self.game[A + 'Ability_Q/Pawn_Alpha_Q_Pet']['Objects'][-1]['Data']['Properties']; states = lambda: {k: v['clip'] for k, v in self.bundle('creatures/creatures.json')['rigs'][0]['clips'].items()}
+        for name in ('ABTP_Alpha_S0_Q_Pet_Big_Idle', 'ABTP_Alpha_S0_Q_Pet_Big_Walk', 'ABTP_Alpha_S0_Q_Pet_Odd'): self.game[q + '3P/Anims/' + name] = clip(name, q + '3P/Models/Pet_Skeleton')
+        blend, graph = q + '3P/Anims/ABTP_Alpha_S0_Q_Pet_NavSet', q + '3P/Models/Pet_AnimGraph'; self.game[blend] = {**simple('animation', 'BlendSpace', 'ABTP_Alpha_S0_Q_Pet_NavSet'), 'Facts': {'Name': 'ABTP_Alpha_S0_Q_Pet_NavSet', 'Samples': [{'Animation': q + '3P/Anims/ABTP_Alpha_S0_Q_Pet_Big_Walk.0', 'SampleValue': [0, 100, 0]}]}}
+        self.game[graph] = {**blueprint('Pet_AnimGraph', defaults={'AnimGraphNode_SequencePlayer': {'Sequence': ref('AnimSequence', q + '3P/Anims/ABTP_Alpha_S0_Q_Pet_Big_Idle')}, 'AnimGraphNode_BlendSpacePlayer': {'BlendSpace': ref('BlendSpace', blend)}}), 'Kind': 'animgraph'}
+        pet['AnimClass'] = ref('AnimBlueprintGeneratedClass', graph); pet['AnimationData'] = {'AnimToPlay': ref('AnimSequence', q + '3P/Anims/ABTP_Alpha_S0_Q_Pet_Odd')}; self.run_kit(); self.assertEqual(states(), {**dict.fromkeys(('run', 'walk'), 'ABTP_Alpha_S0_Q_Pet_Big_Walk'), 'idle': 'ABTP_Alpha_S0_Q_Pet_Big_Idle'})
+        pet['AnimationMode'] = 'EAnimationMode::AnimationSingleNode'; shutil.rmtree(self.root / 'work'); self.run_kit(); self.assertEqual(states(), dict.fromkeys(('run', 'idle'), 'ABTP_Alpha_S0_Q_Pet_Odd'))
+
     def test_state_names_are_not_mixed_up(self):
         names = [f'ABTP_X_S0_4_Pet_{s}' for s in ('Attack_Intro', 'Attack_Loop', 'Idle_Loop', 'Activate_Intro', 'Intro', 'Run_N', 'Run_NE')]
         self.assertEqual(states_of(names), {'run': names[5], 'idle': names[2], 'intro': names[4], 'attack_intro': names[0], 'attack': names[1]})
         names = [f'ABTP_X_S0_E_Orb_{s}' for s in ('Non_Active', 'Active', 'Fire')]; self.assertEqual(states_of(names), {'idle': names[1], 'attack': names[2]})
+        names = [f'ABTP_X_S0_Q_Wolf_{s}' for s in ('Jump_Loop', 'Jump_Land_to_Idle', 'Run_N', 'Idle')]; self.assertEqual(states_of(names, graph=names[:2]), {'fall': names[0], 'run': names[2], 'idle': names[3]})
 
     def test_an_agent_that_cannot_be_exported_is_left_out_with_its_reason(self):
         self.failing = {'Beta/classes': 'No such folder'}; manifest = self.run_kit('Beta,Alpha,Gamma')
@@ -328,6 +337,9 @@ class PrepareEffectsTests(unittest.TestCase):
         row, = [r for r in manifest['agents'] if r['code'] == 'Alpha']; self.assertEqual((manifest['made'], row['first_person'], row['creatures']), (['Alpha', '_Common'], 0, 0))
         reasons = {r['class']: r['reason'] for r in manifest['left_out'] if r['agent'] == 'Alpha' and 'animations' in r['reason']}
         self.assertEqual(reasons, {'animations': 'its animations could not be exported: out of memory', 'Ability_Alpha_Q': 'its animations could not be exported', 'AB_Alpha_S0_Q_Pet_Skelmesh': 'its animations could not be exported'})
+
+    def test_the_set_has_the_kit_number_the_app_asks_for(self):
+        text = (Path(__file__).resolve().parents[2] / 'Effects/EffectSets.cs').read_text(encoding='utf-8-sig'); self.assertEqual((int(re.search(r'const int Kit=(\d+);', text)[1]), self.run_kit()['kit']), (kit.KIT, kit.KIT))
 
     def test_animations_that_failed_are_tried_again(self):
         self.failing = {'Alpha/clips': ['out of memory']}; manifest = self.run_kit('Alpha,Beta'); names = [name for _, name in self.calls]  # once more in the same run, after the others
