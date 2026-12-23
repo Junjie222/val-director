@@ -15,6 +15,7 @@ from ability_arms import DEFAULT_ATTACH, Clips, attach_point, by_direction, comp
 from effect_source import game_path, leaf, package_file, package_of, reference  # noqa: E402
 
 SCHEMA, FOLDER, PREFIX, BODY = 'mvm-ability-pov-supplement-1', 'ability-3p', 'ab3p:', '/Game/Characters/_Core/3P/Models/Core_Skeleton'
+OTHER = 'moves something the ability placed, not the body'
 ABILITY = re.compile(r'(Ability|Equippable|Gun)_')
 UPPER = {'idle': ('IdleBaseUpperBody3P', 'IdleUpperBody3P'), 'walk': ('WalkUpperBody3P', 'RunUpperBody3P'), 'run': ('RunUpperBody3P',), 'crouch_idle': ('CrouchUpperBody3P',), 'crouch_walk': ('CrouchWalkUpperBody3P',)}
 LOWER = {'idle': ('IdleLowerBody3P',), 'walk': ('WalkLowerBody3P', 'RunLowerBody3P'), 'run': ('RunLowerBody3P',), 'crouch_idle': ('CrouchLowerBody3P',), 'crouch_walk': ('CrouchWalkLowerBody3P',)}
@@ -84,7 +85,7 @@ def refused(source):
     def why(path, target):
         if '/1P/' in path or '/3P/' not in path or 'FP_' in leaf(path): return 'not a third-person animation'
         facts = source.facts(path)
-        if target == 'body' and facts and facts.get('SkeletonPath') and not {'Spine1', 'R_Hand', 'L_Hand'} <= {b['Name'] for b in (source.facts(facts['SkeletonPath']) or {}).get('Bones') or []}: return 'made for another skeleton than the body\'s'
+        if target == 'body' and facts and facts.get('SkeletonPath') and not {'Spine1', 'R_Hand', 'L_Hand'} <= {b['Name'] for b in (source.facts(facts['SkeletonPath']) or {}).get('Bones') or []}: return OTHER
         return None
     return why
 
@@ -95,6 +96,11 @@ def pose(clips, path, role):
     if 'Samples' not in facts: return [(package_of(path), 1.0)] if clips.s.clip(path) else []
     ahead = sorted((s['SampleValue'][1], package_of(s['Animation']), s.get('RateScale') or 1.0) for s in facts['Samples'] if s.get('Animation') and abs(s['SampleValue'][0]) < 1 and s['SampleValue'][1] > 0)
     return [ahead[-1 if role in ('run', 'crouch_walk') else 0][1:]] if ahead else []
+
+
+def named_in(source, path):
+    """The clips a montage names, or the clip itself."""
+    return [source.name(package_of(s['Animation'])) for slot in (source.facts(path) or {}).get('Slots') or [] for s in slot['Segments'] if s.get('Animation')] or [source.name(path)]
 
 
 def compact(clips, used):
@@ -119,7 +125,9 @@ def stage(source, exported, found, files):
     code = found['code']; clips = Clips(exported, named_for(code), refused(exported)); left = []; body, held_model, bases, rigs = [], [], [], []; skeletons = {}; done = set()
     for r in found['casts']:
         records = montages(clips, r['montage'], r['target'], r['equipment_class'] or '')
-        if not records: left.append({'class': leaf(r['fxc']), 'reason': 'third-person movement not readable: ' + leaf(r['montage'])}); continue
+        if not records:
+            if (reasons := {clips.missing[c] for c in named_in(clips.s, r['montage']) if c in clips.missing}) != {OTHER}: left.append({'class': leaf(r['fxc']), 'reason': f"third-person movement not readable: {leaf(r['montage'])} ({', '.join(sorted(reasons)) or 'not exported'})"})
+            continue
         for record in records:
             route = {**record, **{k: r[k] for k in ('fxc', 'component', 'target', 'stop_with_effect', 'play_rate', 'pitch_variant_degrees', 'motion_direction_degrees', 'equipment_class') if k in r}, 'native_slot': record['slots'][0], 'start_time': 0, 'agent': code, 'bone_filter': [], 'source_montage_path': r['montage'], 'evidence': 'Effect container class; its slot, sections, angles and rates'}
             key = (route['fxc'], route['target'], route['native_slot'], route.get('pitch_variant_degrees'), route.get('motion_direction_degrees'), route['montage'], route['equipment_class'])

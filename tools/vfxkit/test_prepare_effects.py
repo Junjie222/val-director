@@ -255,6 +255,11 @@ class PrepareEffectsTests(unittest.TestCase):
         self.game[A + 'Ability_Q/FXC_Alpha_Q_Dash']['Objects'][1]['Data']['Properties']['AnimationMontages3P'][1]['Value'] = ref('AnimMontage', A + 'Ability_Q/1P/Anims/FP_Alpha_DashNW_Montage'); self.game[A + 'Ability_Q/1P/Anims/FP_Alpha_DashNW_Montage'] = montage('FP_Alpha_DashNW_Montage', {'Arms': A + 'Ability_Q/1P/Anims/FP_Alpha_Q_Cast'})
         manifest = self.run_kit(); self.assertFalse([c for c in self.supplement()['clips'] if '/1P/' in c['source_path']]); self.assertIn('clip: not a third-person animation', [row['reason'] for row in manifest['left_out'] if row['class'] == 'FP_Alpha_Q_Cast'])
 
+    def test_what_an_ability_placed_moves_no_body(self):
+        q = A + 'Ability_Q/'; self.game[q + 'FXC_Alpha_Q_PetBite'] = blueprint('FXC_Alpha_Q_PetBite', objects=[('Play', 'Comp_FXC_PlayAnimation_ShooterCharacter_C', {'3P_Animation': ref('AnimSequence', q + '3P/Anims/ABTP_Alpha_S0_Q_Pet_Run')}), ('Gone', 'Comp_FXC_PlayAnimation_ShooterCharacter_C', {'3P_Animation': ref('AnimSequence', q + '3P/Anims/TP_Gone')})])
+        manifest = self.run_kit(); self.assertFalse([r for r in self.supplement()['third_person'] if r['fxc'].endswith('_PetBite')])
+        self.assertEqual({row['class']: row['reason'] for row in manifest['left_out'] if row['class'] in ('FXC_Alpha_Q_PetBite', 'ABTP_Alpha_S0_Q_Pet_Run')}, {'FXC_Alpha_Q_PetBite': 'third-person movement not readable: TP_Gone (not in the export)', 'ABTP_Alpha_S0_Q_Pet_Run': 'clip: moves something the ability placed, not the body'})
+
     def test_a_creature_is_named_by_its_class_and_moves_on_its_own_skeleton(self):
         self.run_kit(); rig, = self.bundle('creatures/creatures.json')['rigs']
         self.assertEqual((rig['classes'], {k: v['clip'] for k, v in rig['clips'].items()}, rig['joints']), ([A + 'Ability_Q/Pawn_Alpha_Q_Pet'], {'run': 'ABTP_Alpha_S0_Q_Pet_Run', 'idle': 'ABTP_Alpha_S0_Q_Pet_Idle'}, 2))
