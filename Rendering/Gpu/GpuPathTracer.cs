@@ -1213,7 +1213,7 @@ sealed partial class GpuWorldRenderer
  public TraceSettings LoadTraceSettings()
  {
   if(sourceTraceSettings is { } cached)return cached with{SunAngleDeg=TraceSunAngle()};
-  if(mapPack?.Layer("sun","sun") is not { } sunLayer||mapPack.Layer("sun","sky") is not { } skyLayer)throw new InvalidOperationException("Path tracing needs the map's recovered lighting (sun, sky and lightmaps); this map's pack has none yet. Use the raster renderer.");
+  if(mapPack?.Layer("sun","sun") is not { } sunLayer||mapPack.Layer("sun","sky") is not { } skyLayer)throw new InvalidOperationException(RenderSettings.TracingProblemOf(mapPack)??"Path tracing needs the light of the map.");
   var sunPath=sunLayer.Path;var skyPath=skyLayer.Path;
   if(ProjectSession.Hash(sunPath)!=sunLayer.Sha256||ProjectSession.Hash(skyPath)!=skyLayer.Sha256)throw new InvalidDataException("Recovered source lighting changed.");
   using var sun=JsonDocument.Parse(File.ReadAllText(sunPath));using var sky=JsonDocument.Parse(File.ReadAllText(skyPath));var sp=sun.RootElement.GetProperty("Properties");var kp=sky.RootElement.GetProperty("Properties");
@@ -1275,7 +1275,7 @@ sealed partial class GpuWorldRenderer
    if(TraceConverged)return true;
   // A fixed render has no dependency on the adaptive estimator/reduction programs.
   if(traceAdaptiveSampling&&traceStatisticsProgram==0)traceStatisticsProgram=Program(TraceStatisticsShader);
-  var settings=LoadTraceSettings();var light=sourceLight??throw new InvalidOperationException(scene.SourceSha256==ReplayClip.ExpectedSceneSha256?"Path tracing needs the recovered source sun.":"Path tracing needs the map's recovered lighting (sun, sky and lightmaps); this map's pack has none yet. Use the raster renderer.");
+  var settings=LoadTraceSettings();var light=sourceLight??throw new InvalidOperationException(scene.SourceSha256==ReplayClip.ExpectedSceneSha256?"Path tracing needs the recovered source sun.":RenderSettings.TracingProblemOf(mapPack)??"Path tracing needs the light of the map.");
   var inRealm=RealmLit(frame);traceInRealm=inRealm;
   var atmosphere=sourceLight is not null&&Environment.GetEnvironmentVariable("MVM_ATMOSPHERE_OFF")!="1"?AtmosphereModel.Frame(lens,frame.TimeMs,sourceLight.SunDirectionNative,inRealm):AtmosphereFrame.Off;
   var shaft=inRealm?0f:(float)(Env("MVM_TRACE_SHAFTS",2e-5)*lens.ShaftAmount*(lens.CustomFog?(lens.FogEnabled?lens.FogDensity:0):1));var dust=inRealm?0f:(float)lens.DustAmount;

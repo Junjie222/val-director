@@ -81,6 +81,12 @@ static class ReplayRosterVerification
     effects=Enumerable.Range(0,players).Select(i=>new{time_ms=1000+i,character_guid=100+i,player=i,kind="play",effect_id=i+1,path="/Game/Characters/Hunter/S0/Ability_E/FXC_Test",path_basis="recorded",stop_ms=(long?)null}),resources=Array.Empty<int>()});
    var path=Path.Combine(Root,"recorded-effects-"+players+".json");File.WriteAllBytes(path,bytes);return new(path,Sha(bytes),JsonSerializer.SerializeToElement(new{effects=players,resources=0}));
   }
+  // A match on its own flat map: no PC has a map of that name, so none takes its place.
+  internal ReplayPack ReadFlat()=>Read(m=>
+  {
+   m["map"]=new JsonObject{["codename"]="Nowhere",["name"]="Nowhere",["package"]="/Game/Maps/Nowhere/Nowhere"};
+   m["preparation"]=new JsonObject{["schema"]="mvm-replay-preparation-receipt-1",["map_inventory"]=null,["version_tested"]=false,["stand_ins"]=new JsonObject{["map"]=FlatMap("Nowhere"),["agents"]=new JsonArray()}};
+  });
   internal MatchData Load(){var pack=Read();return MatchData.Load(pack.MatchDirectory,pack);}
   internal JsonObject FlatMap(string codename="Jam",bool placeholder=true)
   {
@@ -192,6 +198,17 @@ static class ReplayRosterVerification
   using(var wrong=new Sample("AB",[(0,1)]))
   {
    wrong.Match["kills"]![0]!["killer"]=2;wrong.Match["events"]![1]!["player"]=2;Refused(()=>wrong.Load(),"A kill by a player outside the roster is refused");
+  }
+  using(var flat=new Sample("AB",[]))
+  {
+   var before=ReplayPacks.Active;var chosen=RenderSettings.ChosenQuality;
+   try
+   {
+    RenderSettings.Quality=2;ReplayPacks.Activate(flat.ReadFlat());
+    Require(RenderSettings.TracingProblem is not null&&!RenderSettings.PathTraced&&RenderSettings.Quality==0&&RenderSettings.ChosenQuality==2,"On a flat map a render is a Fast one instead of a failed one, and the chosen quality is kept");
+   }
+   finally{ReplayPacks.Activate(before);RenderSettings.Quality=chosen;}
+   Require(RenderSettings.TracingProblemOf(ReplayPacks.Pitt) is null&&RenderSettings.TracingProblemOf(null) is null,"A map with its light keeps every quality");
   }
   using(var header=new Sample("AB",[])){header.Tracks[12]=3;Refused(()=>header.Load(),"A track file for another number of players is refused");}
   using(var flat=new Sample("AB",[]))

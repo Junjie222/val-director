@@ -40,8 +40,9 @@ static partial class StudioCapture
   var seconds=length is null?2:double.Parse(length,System.Globalization.CultureInfo.InvariantCulture);if(seconds is not(>0 and <=30))throw new ArgumentException("A test movie is up to 30 seconds long.");
   var source=w.ClipSource();if(source.Kills.Count==0){report.Add(new{Kind="movie",Files=Array.Empty<string>(),Note="No kill in this match."});return;}
   var kill=source.Kills.OrderBy(k=>Math.Abs(k.StartMs-at)).First();var plan=ClipPlanner.Build([kill],seconds*.7,seconds*.3,source.FirstMs,source.LastMs,source.Life);
-  var watch=Stopwatch.StartNew();var files=await w.RenderClipsAsync(new ClipsDialog.Request(plan,PlayerView.FirstPerson,true,null,false,new("Full quality",1920,1080,"30","h264",Quality:2)));
-  report.Add(new{Kind="movie",Files=files.Select(Path.GetFileName),Bytes=files.Select(f=>new FileInfo(f).Length),ClipSeconds=Math.Round(plan.Sum(p=>p.Seconds),2),Quality=RenderSettings.Qualities[2].Label,RenderSeconds=Math.Round(watch.Elapsed.TotalSeconds,1),kill.StartMs,Player=kill.Player,Status=w.StatusText,Memory=MemoryMb()});
+  // The flat stand-in map can only be rendered Fast (RenderSettings.TracingProblem); the report names the quality that was really used.
+  var quality=RenderSettings.TracingProblem is null?2:0;var watch=Stopwatch.StartNew();var files=await w.RenderClipsAsync(new ClipsDialog.Request(plan,PlayerView.FirstPerson,true,null,false,new("Full quality",1920,1080,"30","h264",Quality:2)));
+  report.Add(new{Kind="movie",Files=files.Select(Path.GetFileName),Bytes=files.Select(f=>new FileInfo(f).Length),ClipSeconds=Math.Round(plan.Sum(p=>p.Seconds),2),Quality=RenderSettings.Qualities[quality].Label,RenderSeconds=Math.Round(watch.Elapsed.TotalSeconds,1),kill.StartMs,Player=kill.Player,Status=w.StatusText,Memory=MemoryMb()});
   if(files.Count!=plan.Length)throw new InvalidDataException("The clip was not rendered: "+w.StatusText);
  }
 }
