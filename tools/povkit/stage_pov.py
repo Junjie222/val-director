@@ -311,7 +311,7 @@ class Stage:
         candidates = [path[:-len('.uasset')] for path in row['classes'] if 'CharacterAnims1P' in ((self.classes.default_object(path[:-len('.uasset')]) or {}).get('Properties') or {})]
         if not self.check('one_weapon_class_with_animation_slots', len(candidates) == 1, name): return None, None
         class_name = candidates[0]
-        record = dict(code=code, **self.rig(root, mesh, f'weapons/{code}.glb')); record['attachments'] = []
+        record = dict(code=code, class_path='/Game/' + class_name, **self.rig(root, mesh, f'weapons/{code}.glb')); record['attachments'] = []  # class_path: how a replay names a gun on the ground
         self.check('weapon_has_a_textured_material', bool(record['materials']), name)
         parts = {path[:-len('.uasset')] for path in row['parts']}; static_magazine = False
         nodes = {(node.get('Properties') or {}).get('InternalVariableName'): node['Properties'] for owner in self.classes.chain(class_name) for node in self.classes.objects(owner) if node.get('Type') == 'SCS_Node'}

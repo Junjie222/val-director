@@ -292,7 +292,7 @@ class StageTests(unittest.TestCase):
             self.assertEqual(bindings['states']['arms']['fire']['basis'], 'class effect FXC_Test_Fire')
             self.assertEqual(bindings['states']['arms']['reload']['basis'], 'named beside the idle pose; the class names no effect clip')
             self.assertEqual(bindings['states']['gun']['idle']['basis'], 'first frame of the fire clip; the weapon has no idle pose')
-            weapon = manifest['weapons'][0]
+            weapon = manifest['weapons'][0]; self.assertEqual(weapon['class_path'], '/Game/' + bindings['class'])
             self.assertEqual([material['name'] for material in weapon['materials']], ['Test_MI']); self.assertTrue(weapon['materials'][0]['double_sided'])
             self.assertEqual(weapon['omitted_materials'], [{'slot': 'Glow_MI', 'reason': 'no base-colour texture parameter'}])
             magazine = weapon['attachments'][0]
