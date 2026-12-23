@@ -21,12 +21,12 @@ public static class HeldThingsVerification
  // A match with kills but no recorded fall is not a match without deaths.
  static void Falls(Action<bool,string> require)
  {
-  MatchGap Row((int,int)[] kills)
+  MatchGap Row((int,int)[] kills,int alone=-1)
   {
-   using var sample=new ReplayRosterVerification.Sample("AAB",kills);var pack=sample.Read(m=>m["absent_layers"]=new JsonObject{["deaths"]="No kill with a recorded death animation was found in this replay."});
+   using var sample=new ReplayRosterVerification.Sample("AAB",kills);if(alone>=0)sample.Fall(alone,8000);var pack=sample.Read(m=>m["absent_layers"]=new JsonObject{["deaths"]="No kill with a recorded death animation was found in this replay."});
    return MatchGaps.For(pack,null,sample.Load(),0,0,false,PlayerBlinds.LoadFor(pack),MatchMapObjects.LoadFor(pack,[]),MapObjectAssets.None).Single(r=>r.Kind==MatchGaps.Deaths);
   }
-  require(Row([(0,2)])is{Mark:GapMark.BestGuess,Text:"death animations"}&&Row([])is{Mark:GapMark.Exact,Text:"none in this match"},"Falls that were not recorded are a best guess, not a match without deaths");
+  require(Row([(0,2)])is{Mark:GapMark.BestGuess,Text:"death animations"}&&Row([],1)is{Mark:GapMark.BestGuess,Text:"death animations"}&&Row([])is{Mark:GapMark.Exact,Text:"none in this match"},"Falls that were not recorded are a best guess, not a match without deaths");
  }
  // Every player of the made-up match holds a rifle the app does not know; another match had a new pistol.
  static void NewGuns(Action<bool,string> require)

@@ -24,7 +24,7 @@ static class ColourWaves
   if(!(c.ColourWave||TestOnly)||FlowerBloom.Disabled||!RecordedPlayers.Available)return [];var cfg=c.ColourWave?c:c with{ColourWave=true};
   MatchData match;RecordedPlayers players;try{match=MatchData.LoadBundled();players=RecordedPlayers.LoadBundled();}catch(InvalidDataException){return [];}
   var life=(long)Math.Ceiling(LifeS(cfg)*1000);var result=new List<Wave>();
-  foreach(var k in match.Kills.Where(k=>k.TimeMs<=timeMs&&timeMs<k.TimeMs+life).OrderByDescending(k=>k.TimeMs).ThenBy(k=>k.Victim))
+  foreach(var k in match.Deaths.Where(k=>k.TimeMs<=timeMs&&timeMs<k.TimeMs+life).OrderByDescending(k=>k.TimeMs).ThenBy(k=>k.Victim))
   {
    // Centred on the fallen body (presentation pelvis after it settles, as flower bloom), else the last recorded position.
    Point3D? centre=players.BoneFrameAt(k.Victim,k.TimeMs+900,"Pelvis")?.Origin??match.Sample(k.Victim,k.TimeMs-50)?.NativeRootCm;if(centre is not { } c0)continue;
