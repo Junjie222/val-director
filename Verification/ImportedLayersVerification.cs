@@ -24,26 +24,24 @@ static class ImportedLayersVerification
  static void Motion(Action<bool,string> require,Action<Action,string> refused)
  {
   object Track(int guid,string path,string source,params double[][] rows)=>new{actor_guid=guid,class_path=path,source,rows};
-  byte[] File_(params object[] tracks)=>Bytes(new{schema=HavenSovaMotion.CompactSchema,source_replay_sha256=Replay,duration_ms=Duration,tracks});
+  byte[] File_(params object[] tracks)=>Bytes(new{schema="mvm-ability-motion-2",source_replay_sha256=Replay,duration_ms=Duration,tracks});
   HavenSovaMotion.Data Read(byte[] bytes,int tracks,int samples)=>HavenSovaMotion.Read(bytes,Sha(bytes),Replay,Duration,tracks,samples);
   AbilityData.Object Actor(int guid,string path,string kind)=>new(guid,path,path,kind,1000,3000,true,new(10,-20,30),45,0,-15);
-  var data=Read(File_(Track(5,Creature,"movement",[1000,0,0,50,10,80],[1100,100,0,50,20,80],[1500,100,0,50,20,80],[1600,200,0,50,20,80]),Track(6,Thrown,"replicated_movement",[1200,500,600,700,90,30])),2,5);
-  require(data.Tracks.Count==2&&data.Classes[5]==Creature&&data.Flights.SetEquals([6]),"Creatures of any class and projectiles are read from one file");
-  var path=HavenSovaMotion.Path(Actor(5,Creature,"ability_pawn"),data)!;var middle=path(.05);var rest=path(.3);
+  var data=Read(File_(Track(5,Creature,"movement",[1000,0,0,50,10,80],[1100,100,0,50,20,80],[1500,100,0,50,20,80],[1600,200,0,50,20,80]),Track(6,Thrown,"replicated_movement",[1000,400,600,700,90,30],[1200,500,600,700,90,30])),2,6);
+  require(data.Tracks.Count==2&&data.Classes[5]==Creature&&data.Classes[6]==Thrown,"Creatures of any class and projectiles are read from one file");
+  var path=HavenSovaMotion.PathIn(data,Actor(5,Creature,"ability_pawn"))!;var middle=path(.05);var rest=path(.3);
   require(Math.Abs(middle.OffsetX-50)<1e-9&&Math.Abs(rest.OffsetX-100)<1e-9&&Math.Abs(path(9).OffsetX-200)<1e-9,"A creature moves between its recorded rows, rests, and stays at its last one");
   require(middle.M13==0&&middle.M33==1&&Math.Abs(middle.M11-Math.Cos(Math.PI/12))<1e-9,"A creature turns with its yaw and never tilts with its view");
-  require(HavenSovaMotion.Path(Actor(5,Thrown,"ability_pawn"),data)is null&&HavenSovaMotion.Path(Actor(7,Creature,"ability_pawn"),data)is null&&HavenSovaMotion.Path(Actor(5,Creature,"ability_pawn")with{StartMs=5000,EndMsExclusive=6000},data)is null,"Another class, another actor and another time get no path");
-  var flight=HavenSovaMotion.Flight(Actor(6,Thrown,"projectile"),data)!;
-  require(flight.Count==2&&flight[0]is{TimeMs:1000,YawDeg:45,ViewPitchDeg:-15}&&flight[0].Position==new System.Windows.Media.Media3D.Point3D(10,20,30)&&flight[1].Position.X==500,"A projectile starts at its spawn and goes on through its recorded positions");
-  require(HavenSovaMotion.Flight(Actor(5,Creature,"ability_pawn"),data)is null&&HavenSovaMotion.Path(Actor(6,Thrown,"ability_pawn"),data)is null,"Creatures and projectiles are never mixed up");
+  require(HavenSovaMotion.PathIn(data,Actor(5,Thrown,"ability_pawn"))is null&&HavenSovaMotion.PathIn(data,Actor(7,Creature,"ability_pawn"))is null&&HavenSovaMotion.PathIn(data,Actor(5,Creature,"ability_pawn")with{StartMs=5000,EndMsExclusive=6000})is null,"Another class, another actor and another time get no path");
+  var flight=HavenSovaMotion.PathIn(data,Actor(6,Thrown,"projectile"))!(.1);
+  require(Math.Abs(flight.OffsetX-450)<1e-9&&flight.M13>.4,"A projectile flies through its recorded positions and points where it was recorded to");
   double[][] ok=[[1000,0,0,0,0,0]];
   refused(()=>Read(File_(Track(5,Creature,"movement",ok)),1,2),"A wrong number of rows is refused");
   refused(()=>Read(File_(Track(5,Creature,"movement",ok),Track(5,Creature,"movement",ok)),2,2),"The same actor twice is refused");
-  refused(()=>Read(File_(Track(5,Creature,"guessed",ok)),1,1),"A track without a recorded source is refused");
   refused(()=>Read(File_(Track(5,"C:/elsewhere","movement",ok)),1,1),"A class outside the game is refused");
   refused(()=>Read(File_(Track(5,Creature,"movement",[1000,0,0,0,0,0],[1000,1,0,0,0,0])),1,2),"Rows out of order are refused");
   refused(()=>Read(File_(Track(5,Creature,"movement",[Duration+1,0,0,0,0,0])),1,1),"Rows after the end of the match are refused");
-  refused(()=>Read(File_(Track(5,Creature,"movement",[1000,0,0,0,0])),1,1),"A short row is refused");
+  refused(()=>Read(File_(Track(5,Creature,"movement",[1000,0,0])),1,1),"A short row is refused");
  }
  static void Inspections(Action<bool,string> require,Action<Action,string> refused)
  {

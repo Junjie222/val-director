@@ -40,6 +40,8 @@ internal static partial class NativeVfxScene
  internal static bool ScopedEnabled=>AbilityData.Available&&NativeVfx.ScopedClaimActive;
  // Verification only (--verify-native-vfx): extra parts (synthetic, no assets) appended to the world parts of every frame.
  internal static Func<ReplayFrame,IEnumerable<Part>>? CheckParts;
+ // Health check only: told which recorded world actor, or which part of it, is left out and why (actor, class, reason, asset). Null in the app.
+ [ThreadStatic] internal static Action<int,string,string,string?>? DropSink;
  const long TailMs=3000;
  internal static bool DrawsOwnerCameraEffects(string container)=>OwnerEffectContainers.Contains(container)||container is IsoSuppressed||container.StartsWith(IsoX+"FXC_Sequoia_X_Teleport",StringComparison.Ordinal);
  static Point3D Ue(Point3D native)=>new(native.X,-native.Y,native.Z);
@@ -74,7 +76,7 @@ internal static partial class NativeVfxScene
  internal static IReadOnlyList<Part> World(ReplayFrame frame,ICollection<string>? notes=null)
  {
   var parts=new List<Part>();
-  if(Enabled)AddSharedWorld(parts,frame,notes,null);else AddUnsharedWorld(parts,frame,ReplayPacks.Active,notes);
+  if(Enabled)AddVersionedWorld(parts,frame,ReplayPacks.Active,notes,null);else AddUnsharedWorld(parts,frame,ReplayPacks.Active,notes);
   return Sorted(parts);
  }
  // World actors when the shared bundle does not cover the replay's build as a whole: first the classes the pinned per-build pack
@@ -83,6 +85,13 @@ internal static partial class NativeVfxScene
  {
   var pinned=AddPinnedWorldActors(parts,frame,pack,notes);
   if(ScopedEnabled)AddSharedWorld(parts,frame,notes,null,true,null,pinned is null?null:path=>pinned.ActorFor(path) is not null);
+ }
+ // The match's effect sets as a whole. When any of them was made from another game version, the classes the pinned pack of the match's own
+ // version carries are drawn from that pack and only the others from the sets.
+ static void AddVersionedWorld(List<Part> parts,ReplayFrame frame,ReplayPack pack,ICollection<string>? notes,HashSet<RecordedComponent>? claimed)
+ {
+  var pinned=EffectSets.Current.NearBuild is null?null:AddPinnedWorldActors(parts,frame,pack,notes);
+  AddSharedWorld(parts,frame,notes,claimed,false,null,pinned is null?null:path=>pinned.ActorFor(path) is not null);
  }
  // The bundle the world pass is drawing from on this thread (the shared one unless a pinned pack is being drawn).
  [ThreadStatic] static NativeVfx? activeBundle;
@@ -104,28 +113,32 @@ internal static partial class NativeVfxScene
    // Only world actors: equipment objects are held abilities (their 1P/3P weapon meshes follow the owner, not a world point); the
    // Iso arena/orbs/shields/covers keep their dedicated native presentation.
    if(o.Kind is not("world_object" or "projectile" or "ability_pawn")||t<o.StartMs||t>=o.EndMsExclusive+TailMs)continue;
-   if(skipClass?.Invoke(o.ClassPath)==true||scoped&&bundle is null&&!NativeVfx.IsClassPatchCompatible(o.ClassPath))continue;
+   if(skipClass?.Invoke(o.ClassPath)==true)continue;if(scoped&&bundle is null&&!NativeVfx.IsClassPatchCompatible(o.ClassPath)){DropSink?.Invoke(o.ActorGuid,o.ClassPath,"not_cleared_for_version",null);continue;}
    if(frame.Hidden is not null&&frame.HidesPlayer(PlayerVisibility.OwnerOf(o)))continue;// Player visibility: ability actors leave with their owner
-   if(vfx.ActorFor(o.ClassPath) is not { } actor||actor.Components.Length==0&&!HasWorldFx(vfx,o,actor))continue;var active=t<o.EndMsExclusive;
+   if(vfx.ActorFor(o.ClassPath) is not { } actor){DropSink?.Invoke(o.ActorGuid,o.ClassPath,"not_bundled",null);continue;}if(actor.Components.Length==0&&!HasWorldFx(vfx,o,actor)){DropSink?.Invoke(o.ActorGuid,o.ClassPath,"no_components",null);continue;}var active=t<o.EndMsExclusive;
    Func<double,Matrix3D> at;string basis;var age=(t-o.StartMs)/1000d;var stop=(o.EndMsExclusive-o.StartMs)/1000d;
-   if(o.Kind=="projectile")
+   if(RecordedPath(vfx,o) is { } path)
    {
-    if(ImpactFor(data,o) is not { } impact){if(StraightFlight(vfx,o) is not { } straight)continue;at=straight;basis="inferred straight flight (native ProjectileSpeed, gravity 0) from the recorded launch for the recorded life";}
+    // What it turned into takes over where it lands; without that it stays where it came to rest until the recorded end.
+    at=path;basis="recorded movement of the actor";if(o.Kind=="projectile"&&ImpactFor(data,o) is { } landed){if(t>=landed.StartMs+TailMs)continue;if(t>=landed.StartMs)active=false;stop=Math.Min(stop,(landed.StartMs-o.StartMs)/1000d);}
+   }
+   else if(o.Kind=="projectile")
+   {
+    if(ImpactFor(data,o) is not { } impact){if(StraightFlight(vfx,o) is not { } straight){DropSink?.Invoke(o.ActorGuid,o.ClassPath,"no_flight_path",null);continue;}at=straight;basis="inferred straight flight (native ProjectileSpeed, gravity 0) from the recorded launch for the recorded life";}
     else
     {
      if(t>=impact.StartMs+TailMs)continue;if(t>=impact.StartMs)active=false;stop=Math.Min(stop,(impact.StartMs-o.StartMs)/1000d);
      at=s=>{var f=Flight(o,impact,s);return Trs((Vector3D)f.Position,f.Rotation,new(1,1,1));};basis=Flight(o,impact,age).Basis;
     }
    }
-   else if(PawnPath(vfx,o) is { } path){at=path;basis="recorded pawn movement track";}
    else{var m=Trs((Vector3D)Ue(o.LocationCm),new(o.PitchDeg,o.YawDeg,o.RollDeg),new(1,1,1));at=_=>m;basis=o.OrientationEvidence=="recorded rotation"?"recorded spawn transform":"recorded spawn location/lifecycle; "+o.OrientationEvidence;}
    var ally=Ally(o,frame);
    if(TryAddOmenSmokeZone(parts,vfx,actor,o,age,eye,ally,notes))continue;
    notes?.Add($"{o.ClassPath} #{o.ActorGuid}: {basis}; viewer {(ally is null?"relation unknown (CDO materials)":ally.Value?"ally":"enemy")}");
-   relation=InAuditScope(o.ClassPath)?ally:null;killOnDeactivate=InAuditScope(o.ClassPath)&&o.Kind=="projectile";using var auditScope=NativeVfx.EnterAudit(InAuditScope(o.ClassPath));
+   var zone=IsSmokeZone(actor);var audited=InAuditScope(o.ClassPath);relation=audited?ally:null;killOnDeactivate=audited&&o.Kind=="projectile";using var auditScope=NativeVfx.EnterAudit(audited);
    AddActor(parts,vfx,actor,new(at,age,stop,o.ActorGuid,o.ClassPath),active,view,false,ally);
-   if(InAuditScope(o.ClassPath))AddWorldFx(parts,vfx,actor,o,at,age,stop,ally,eye,notes);
-   if(NativeVfx.SmokesOn&&(SmokeOnly==0||SmokeOnly==o.ActorGuid)){if(o.Kind=="projectile")AddProjectileEffects(parts,vfx,actor,at,age,stop,o.ActorGuid,o.ClassPath,eye,ally);else if(IsSmokeZone(actor))AddSmokeZone(parts,vfx,actor,o,age,eye,ally,notes);}
+   if(audited&&!zone)AddWorldFx(parts,vfx,actor,o,at,age,stop,ally,eye,notes);
+   if(NativeVfx.SmokesOn&&(SmokeOnly==0||SmokeOnly==o.ActorGuid)){if(o.Kind=="projectile")AddProjectileEffects(parts,vfx,actor,at,age,stop,o.ActorGuid,o.ClassPath,eye,ally);else if(zone)AddSmokeZone(parts,vfx,actor,o,age,eye,ally,notes);}
    relation=null;killOnDeactivate=false;
   }
   // Owner effect containers on recorded ability windows (Reyna's kit: NativeVfxReyna.cs), as seen in the world.
@@ -181,7 +194,7 @@ internal static partial class NativeVfxScene
  // glTF metres (x forward, y up, z right) -> UE centimetres (x forward, y right, z up), row-vector matrices.
  static Matrix3D Ue(System.Numerics.Matrix4x4 m)=>new(m.M11,m.M13,m.M12,0,m.M31,m.M33,m.M32,0,m.M21,m.M23,m.M22,0,m.M41*100,m.M43*100,m.M42*100,1);
  // Viewer relation to an actor's owner: the owner is the actor's effect-context character, else the only player of that agent;
- // the viewer is the POV player, else the recording player. Null when either is unknown.
+ // the viewer is the POV player, else the recording player. The ally look when either is unknown (ViewerSide).
  // Audited actors resolve their owner through AuditOwner (recorded equipment intervals and actor chains when two players play the agent).
  internal static int OwnerOf(AbilityData.Object o)
  {
@@ -192,12 +205,7 @@ internal static partial class NativeVfxScene
  }
  // Verification only: when set, every recorded actor is drawn for that viewer relation (true ally, false enemy) whoever is viewing.
  internal static bool? ViewerAllyOverride;
- static bool? Ally(AbilityData.Object o,ReplayFrame frame)
- {
-  if(ViewerAllyOverride is { } forced)return forced;var match=MatchData.LoadBundled();var owner=OwnerOf(o);
-  var viewer=frame.PovCharacterGuid>0?match.IndexOfGuid(frame.PovCharacterGuid):match.Players.FirstOrDefault(p=>p.IsRecordingPlayer)?.Index??-1;
-  return match.SameTeam(owner,viewer);
- }
+ static bool? Ally(AbilityData.Object o,ReplayFrame frame)=>ViewerAllyOverride??ViewerSide.Ally(MatchData.LoadBundled(),frame,OwnerOf(o));
  // Team material variants a blueprint swaps in by viewer relation (the CDO holds the enemy one): *_Enemy_NoHit_* -> *_Ally_* for allies.
  static string? TeamVariant(NativeVfx vfx,string? material,bool? ally)
  {
@@ -218,14 +226,14 @@ internal static partial class NativeVfxScene
    if(c.Mesh?.StartsWith("/Game/TEMPASSETS/",StringComparison.Ordinal)==true)continue;
    if(c.Type=="ParticleSystemComponent"&&vfx.System(TeamTemplate(vfx,actor,c,ally)??c.Particle) is { } system)
    {AddSystem(parts,vfx,system,new(s=>{var m=local;m.Append(owner.At(s));return m;},owner.Age,owner.StopAge,owner.Seed*7919+c.Name.Length,owner.Source+" / "+c.Name),view,pov,ally);continue;}
-   if(!active||c.Mesh is null||vfx.Mesh(c.Mesh) is not { } mesh)continue;if(c.Type=="SkeletalMeshComponent")mesh=AbilityCreatures.Pose(mesh,owner.At,owner.Age,owner.StopAge,owner.Seed,owner.Source);
+   if(!active||c.Mesh is null)continue;if(vfx.Mesh(c.Mesh) is not { } mesh){DropSink?.Invoke(owner.Seed,owner.Source,"mesh_missing",c.Mesh);continue;}if(DropSink is not null&&c.Type=="SkeletalMeshComponent"&&!AbilityCreatures.Has(c.Mesh))DropSink(owner.Seed,owner.Source,"bind_pose_mesh",c.Mesh);if(c.Type=="SkeletalMeshComponent")mesh=AbilityCreatures.Pose(mesh,owner.At,owner.Age,owner.StopAge,owner.Seed,owner.Source);
    var world=local;
    if(SonarScale(actor,c,mesh,owner.Age) is { } radiusScale){var s=new Matrix3D();s.Scale(radiusScale);s.Append(world);world=s;}
    world.Append(owner.At(owner.Age));
    foreach(var section in mesh.Sections)
    {
     var own=section.Slot<mesh.Slots.Length?mesh.Slots[section.Slot]:null;var material=section.Slot<c.Materials.Length&&c.Materials[section.Slot] is { } over&&!(own is not null&&OverlayOverride(over))?over:own;
-    if(vfx.SurfaceFor(TeamVariant(vfx,material,ally)) is not { } surface)continue;
+    if(vfx.SurfaceFor(TeamVariant(vfx,material,ally)) is not { } surface){DropSink?.Invoke(owner.Seed,owner.Source,"surface_missing",material);continue;}
     AddMesh(parts,section,world,surface,1,1,1,1,owner.Source+" / "+c.Name,view.Eye,pov,"component");
    }
   }

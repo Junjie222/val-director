@@ -34,10 +34,10 @@ internal sealed partial class NativeVfx
  {
   if(file is null)return null;
   foreach(var section in new[]{"textures","texture_params"})if(Field(material,section) is {ValueKind:JsonValueKind.Object} list)foreach(var t in list.EnumerateObject())
-   if(Text(t.Value,"file") is { } f&&Path.Combine(directory,f)==file&&Field(t.Value,"srgb") is {ValueKind:JsonValueKind.True or JsonValueKind.False} srgb)return srgb.ValueKind==JsonValueKind.True&&!RawFormats.Contains(Text(t.Value,"compression")??"TC_Default");
+   if(Text(t.Value,"file") is { } f&&TextureFile(f)==file&&Field(t.Value,"srgb") is {ValueKind:JsonValueKind.True or JsonValueKind.False} srgb)return srgb.ValueKind==JsonValueKind.True&&!RawFormats.Contains(Text(t.Value,"compression")??"TC_Default");
   return null;
  }
- internal static readonly string[] SmokeFamilyNames=["","Clove cover layer","Clove stripes","Miks exterior shell","Miks interior","Miks sound lines","Miks wipe","Jett TextureA/B/C layer","fresnel rim outline"];
+ internal static readonly string[] SmokeFamilyNames=["","Clove cover layer","Clove stripes","Miks exterior shell","Miks interior","Miks sound lines","Miks wipe","Jett TextureA/B/C layer","fresnel rim outline","plain ball"];internal const int PlainSmokeFamily=9;
  readonly Dictionary<string,SmokeLook?> smokeLooks=new(StringComparer.Ordinal);bool? smokeLooksRim;
  internal SmokeLook? SmokeLookFor(string? material)
  {

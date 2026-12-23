@@ -1313,7 +1313,7 @@ sealed partial class StudioWindow : Window
   if(!EffectSwitches.AbilitiesOn||Environment.GetEnvironmentVariable("MVM_ABILITIES_OFF")=="1")lines.Add("Ability presentation is turned off.");
   else
   {
-   if(world is not null&&!NativeVfx.Available)lines.Add(NativeVfx.ScopedClaimActive?"The shared native effect bundle covers only its verified ability classes for this replay's patch.":"The shared native effect bundle is unavailable for this replay.");
+   if(world is not null)lines.AddRange(EffectCoverage.Notes(replay.Build,EffectSets.Current,AbilityInfoData(()=>EffectCoverage.Current()!)));
    if(!replay.BuiltIn&&facts is {Effects.Count:>0})
    {
     var (status,bindings)=NativeVfxScene.RecordedWorldStatus(replay);
@@ -1350,7 +1350,7 @@ sealed partial class StudioWindow : Window
     var map=ReplayPacks.MapFor(replay);var rec=match.RecordingPlayer>=0?match.Players[match.RecordingPlayer]:null;
     tail=(map is { Placeholder: false } m?(m.HasSourceLighting?$"The map is {m.Name} ({m.Codename}) with the recovered lighting layers its map pack holds; paired native footage is still needed to assess visual parity."+(m.Note.IndexOf("Not reproduced:",StringComparison.Ordinal) is var nr and >=0?" "+m.Note[nr..].TrimEnd():""):$"The map is {m.Name} ({m.Codename}) without recovered lighting (base colour, flat shading)."):map is {Flat:true}?$"{replay.MapName} is not prepared on this PC: the ground is a flat map made from the players' recorded paths, not the real map.":$"{replay.MapName} ({replay.MapCodename}) is not built yet: the ground is a placeholder footprint from recorded player positions, not map geometry.")+
      " No owned first-person clip exists for this replay; first-person arms are reconstructed for every player."+(rec is null?" No recording player is named for this replay.":$" Recording player: {rec.Label} ({replay.RecordingBasis.TrimEnd('.')}).")+
-     (PresentationBindings.SkinsTold() is { } skins?" "+skins:"")+string.Concat(new[]{"inspections","movement_state","muzzle"}.Where(replay.Absent.ContainsKey).Select(k=>$" Off for this replay: {k.Replace('_',' ')} ({replay.AbsentReason(k)})."));
+     (PresentationBindings.SkinsTold() is { } skins?" "+skins:"")+(PresentationBindings.AimNote() is { } aim?" "+aim:"")+string.Concat(new[]{"inspections","movement_state","muzzle"}.Where(k=>replay.Absent.ContainsKey(k)&&(k!="muzzle"||!NativeMuzzlePresentation.Available)).Select(k=>$" Off for this replay: {k.Replace('_',' ')} ({replay.AbsentReason(k)})."));
    }
    var teamless=match.Players.Count(p=>!MatchTeams.Known(p.Team));var friendly=match.SameTeamKills;
    string[] apart=[..new[]{self>0?"a recorded self-kill":"",friendly>0?Count(friendly,"team kill"):""}.Where(x=>x.Length>0)];

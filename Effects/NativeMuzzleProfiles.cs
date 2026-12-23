@@ -30,7 +30,8 @@ internal sealed class NativeMuzzleProfiles
  internal sealed record Profile(string WeaponCode,string? CosmeticKey,string StateName,string FireFxc,string BaseFireFxc,bool CosmeticOverride,bool SourceForcedSilencer,bool HasDecodedFxc,IReadOnlyList<Effect> Effects,string Fidelity);
  sealed record State(string Name,string Fire,string Base,bool Override);
  sealed record Variant(string Key,string Code,State[] States,bool Silencer);
- sealed record Shot(int Effect,long Time,int Weapon,string Key,string Mode,string StateName,int StateGuid,int StateOuter);
+ // Base = the gun's own flash stands in: the skin of this shot is not in the data or not recorded.
+ sealed record Shot(int Effect,long Time,int Weapon,string Key,string Mode,string StateName,int StateGuid,int StateOuter,bool Base=false);
  readonly Dictionary<string,Variant> variants;
  readonly Dictionary<int,Shot> shots;
  readonly Dictionary<string,JsonElement> components;
@@ -38,13 +39,29 @@ internal sealed class NativeMuzzleProfiles
  static readonly ReplayCache<NativeMuzzleProfiles> bundled=new();
  internal static string DataDirectory=>Path.Combine(AppContext.BaseDirectory,"source-effects");
  // Content (materials-manifest, textures) stays in source-effects; the recorded per-shot profile file is per replay (ReplayPack.Muzzle).
- internal static bool Available=>ReplayPacks.Active.Muzzle is { } layer&&File.Exists(layer.Path);
+ static bool OwnLayer(ReplayPack pack)=>pack.Muzzle is { } layer&&File.Exists(layer.Path);
+ internal static bool Available=>OwnLayer(ReplayPacks.Active)||Guns() is not null;
+ // The folder of the flashes for the open match: beside its own per-shot file, else by gun and skin from the prepared effects
+ // (muzzle/) or the app's own data of the same release line.
+ internal static string SourceDirectory=>OwnLayer(ReplayPacks.Active)?DataDirectory:GunFolder()??DataDirectory;
+ const string FileName="native-muzzle-profiles.json",SetFolder="muzzle";
+ static string? GunFolder()=>EffectSets.FolderOf(SetFolder+"/"+FileName) is { } set?Path.Combine(set,SetFolder):
+  File.Exists(Path.Combine(DataDirectory,FileName))&&EffectSets.ChooseBuild(ReplayPacks.Active.Build,[ReplayPacks.Pearl.Build],EffectSets.ExactOnly) is not null?DataDirectory:null;
+ sealed record Prepared(NativeMuzzleProfiles? Value);static readonly ReplayCache<Prepared> guns=new();
+ // null = nothing prepared, or data this version cannot read: shots then keep the plain flash.
+ static NativeMuzzleProfiles? Guns()=>guns.Get(p=>
+ {
+  if(GunFolder() is not { } folder||!File.Exists(Path.Combine(folder,"materials-manifest.json"))||!ShotEvents.Available)return new(null);
+  try{return new(LoadGuns(Path.Combine(folder,FileName),ShotEvents.LoadBundled().All,CosmeticData.Available?CosmeticData.LoadBundled():null,RecordedWeaponState.Available?RecordedWeaponState.LoadBundled():null));}
+  catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException or ArgumentException)
+  {global::System.Diagnostics.Trace.TraceWarning("Prepared muzzle flashes ignored: {0}",error.Message);return new(null);}
+ }).Value;
  internal int RecordedShotCount=>shots.Count;
  internal int ParticleCount=>particles.Count;
  internal int CosmeticTupleCount=>variants.Count;
  internal IReadOnlyCollection<Particle> Particles=>particles.Values;
  NativeMuzzleProfiles(Dictionary<string,Variant> v,Dictionary<int,Shot> s,Dictionary<string,JsonElement> c,Dictionary<string,Particle> p){variants=v;shots=s;components=c;particles=p;}
- internal static NativeMuzzleProfiles LoadBundled()=>bundled.Get(p=>p.BuiltIn?Load(DataDirectory):Load(p.Muzzle??throw new InvalidDataException("This replay has no native muzzle profiles: "+p.AbsentReason("muzzle")),p));
+ internal static NativeMuzzleProfiles LoadBundled()=>bundled.Get(p=>p.BuiltIn?Load(DataDirectory):!OwnLayer(p)&&Guns() is { } prepared?prepared:Load(p.Muzzle??throw new InvalidDataException("This replay has no native muzzle profiles: "+p.AbsentReason("muzzle")),p));
  static void Need(bool ok,string message){if(!ok)throw new InvalidDataException("Native muzzle source is inconsistent: "+message);}
  static string? Text(JsonElement e,string name)=>e.TryGetProperty(name,out var p)&&p.ValueKind==JsonValueKind.String?p.GetString():null;
  static double? Number(JsonElement e,string name)=>e.TryGetProperty(name,out var p)&&p.ValueKind==JsonValueKind.Number?p.GetDouble():null;
@@ -57,6 +74,29 @@ internal sealed class NativeMuzzleProfiles
  {
   var bytes=File.ReadAllBytes(layer.Path);Need(bytes.Length is >2 and <(32<<20)&&Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()==layer.Sha256,"hash");var builtIn=pack.BuiltIn;
   using var doc=JsonDocument.Parse(bytes);var root=doc.RootElement;Need(Text(root,"schema")=="mvm-native-muzzle-profiles-1"&&Text(root,"source_replay_sha256")==pack.ReplaySha256,"replay identity");
+  var (variants,components,particles)=Source(root);
+  var shots=root.GetProperty("shots").EnumerateArray().Select(s=>new Shot(s.GetProperty("effect_id").GetInt32(),s.GetProperty("time_ms").GetInt64(),s.GetProperty("weapon_guid").GetInt32(),s.GetProperty("asset_tuple_key").GetString()!,s.GetProperty("fire_mode").GetString()!,s.GetProperty("state_template_name").GetString()!,s.GetProperty("firing_state_guid").GetInt32(),s.GetProperty("firing_state_outer_guid").GetInt32())).ToDictionary(s=>s.Effect);
+  Need((builtIn?shots.Count==1265:shots.Count==layer.Count("shots"))&&shots.Values.All(s=>s.Time>=0&&s.Weapon>0&&s.StateGuid>0&&s.StateOuter==s.Weapon&&variants.ContainsKey(s.Key)&&variants[s.Key].States.Any(x=>x.Name==s.StateName))&&shots.Values.Select(s=>variants[s.Key].Code).Distinct().Count()==(builtIn?13:shots.Values.Select(s=>variants[s.Key].Code).Distinct().Count()),"recorded shot, native firing state and owning weapon");
+  return new(variants,shots,components,particles);
+ }
+ // Any match: the flash follows the gun, its recorded skin and the firing mode of each recorded shot. A gun or skin the data does not
+ // hold falls back to the gun's own flash, then (Covers) to the plain one.
+ internal static NativeMuzzleProfiles LoadGuns(string path,IReadOnlyList<ShotEvents.Shot> recorded,CosmeticData? cosmetics,RecordedWeaponState? weaponStates)
+ {
+  var info=new FileInfo(path);Need(info.Length is >2 and <(64<<20),"size");using var doc=JsonDocument.Parse(File.ReadAllBytes(path));Need(Text(doc.RootElement,"schema")=="mvm-native-muzzle-profiles-1","format");
+  var (variants,components,particles)=Source(doc.RootElement);var result=new NativeMuzzleProfiles(variants,[],components,particles);
+  var plain=variants.Values.GroupBy(v=>v.Code,StringComparer.Ordinal).ToDictionary(g=>g.Key,g=>g.OrderBy(v=>v.States.Count(s=>s.Override)).ThenBy(v=>v.Key,StringComparer.Ordinal).First(),StringComparer.Ordinal);
+  foreach(var shot in recorded)
+  {
+   if(GeneralPovWeapon.EquipmentCode(shot.Weapon) is not { } code)continue;var look=shot.Shooter<(cosmetics?.CharacterGuids.Count??0)?cosmetics!.At(shot.Shooter,shot.TimeMs):null;
+   var own=look is {AssetTuple:{ } tuple}&&look.ActorGuid==shot.WeaponGuid&&variants.TryGetValue(tuple.Key,out var skin)&&skin.Code==code?skin:null;if((own??plain.GetValueOrDefault(code)) is not { } variant)continue;
+   var zoomed=weaponStates is not null&&(RecordedAim.Fraction(weaponStates,shot.Shooter,shot.TimeMs)??0)>=.5;if(result.Select(variant,shot.FireMode,zoomed) is not { } state)continue;
+   result.shots.TryAdd(shot.EffectId,new(shot.EffectId,shot.TimeMs,shot.WeaponGuid,variant.Key,shot.FireMode,state.Name,1,shot.WeaponGuid,own is null));
+  }
+  return result;
+ }
+ static (Dictionary<string,Variant> Variants,Dictionary<string,JsonElement> Components,Dictionary<string,Particle> Particles) Source(JsonElement root)
+ {
   var variants=new Dictionary<string,Variant>(StringComparer.Ordinal);
   foreach(var v in root.GetProperty("variants").EnumerateArray())
   {
@@ -64,8 +104,6 @@ internal sealed class NativeMuzzleProfiles
    var states=v.GetProperty("states").EnumerateArray().Select(s=>new State(s.GetProperty("state").GetString()!,s.GetProperty("fire_fxc").GetString()!,s.GetProperty("base_fire_fxc").GetString()!,s.GetProperty("cosmetic_override").GetBoolean())).ToArray();
    variants.Add(key,new(key,code,states,v.GetProperty("source_forced_silencer").GetBoolean()));
   }
-  var shots=root.GetProperty("shots").EnumerateArray().Select(s=>new Shot(s.GetProperty("effect_id").GetInt32(),s.GetProperty("time_ms").GetInt64(),s.GetProperty("weapon_guid").GetInt32(),s.GetProperty("asset_tuple_key").GetString()!,s.GetProperty("fire_mode").GetString()!,s.GetProperty("state_template_name").GetString()!,s.GetProperty("firing_state_guid").GetInt32(),s.GetProperty("firing_state_outer_guid").GetInt32())).ToDictionary(s=>s.Effect);
-  Need((builtIn?shots.Count==1265:shots.Count==layer.Count("shots"))&&shots.Values.All(s=>s.Time>=0&&s.Weapon>0&&s.StateGuid>0&&s.StateOuter==s.Weapon&&variants.ContainsKey(s.Key)&&variants[s.Key].States.Any(x=>x.Name==s.StateName))&&shots.Values.Select(s=>variants[s.Key].Code).Distinct().Count()==(builtIn?13:shots.Values.Select(s=>variants[s.Key].Code).Distinct().Count()),"recorded shot/native state/owning-weapon identity and thirteen firing classes");
   var components=root.GetProperty("components").EnumerateArray().ToDictionary(c=>c.GetProperty("fxc").GetString()!,c=>c.Clone(),StringComparer.Ordinal);
   var particles=new Dictionary<string,Particle>(StringComparer.Ordinal);
   foreach(var p in root.GetProperty("particles").EnumerateArray())
@@ -79,7 +117,7 @@ internal sealed class NativeMuzzleProfiles
    }).ToArray();
    Need(emitters.All(e=>e.LifetimeSeconds is null||e.LifetimeSeconds.Min>=0&&e.LifetimeSeconds.Max>=e.LifetimeSeconds.Min),"particle lifetime bounds");particles.Add(path,new(path,emitters,p.Clone()));
   }
-  Need(particles.Count>=54&&components.Count>=19,"native source coverage");return new(variants,shots,components,particles);
+  return(variants,components,particles);
  }
  State? Select(Variant variant,string mode,bool zoomed)
  {
@@ -102,9 +140,11 @@ internal sealed class NativeMuzzleProfiles
   var fidelity=baseFallback?"Explicit base-class fallback; does not reproduce an unresolved cosmetic Fire FXC.":decoded?"Native source FXC/PS bindings; no claim of engine graph simulation or recorded accuracy input.":"Exact source cosmetic Fire FXC candidate is preserved but its native component is not decoded; no base flash silently substituted.";
   return new(variant.Code,baseFallback?null:variant.Key,state.Name,fxc,state.Base,!baseFallback&&state.Override,variant.Silencer,decoded,effects,fidelity);
  }
+ // Whether this data draws the flash of a recorded shot at all.
+ internal bool Covers(int effectId)=>shots.TryGetValue(effectId,out var shot)&&variants[shot.Key].States.First(x=>x.Name==shot.StateName) is var state&&(components.ContainsKey(state.Fire)||components.ContainsKey(state.Base));
  internal Profile? ForShot(int effectId,int weaponGuid,long shotTimeMs,Perspective perspective)
  {
-  if(!shots.TryGetValue(effectId,out var shot))return null;Need(shot.Weapon==weaponGuid&&shot.Time==shotTimeMs,"effect/weapon/time mismatch");var variant=variants[shot.Key];var state=variant.States.Single(x=>x.Name==shot.StateName);return Make(variant,state,perspective,false);
+  if(!shots.TryGetValue(effectId,out var shot))return null;Need(shot.Weapon==weaponGuid&&shot.Time==shotTimeMs,"effect/weapon/time mismatch");var variant=variants[shot.Key];var state=variant.States.Single(x=>x.Name==shot.StateName);return Make(variant,state,perspective,shot.Base);
  }
  internal Profile? BaseForShot(int effectId,int weaponGuid,long shotTimeMs,Perspective perspective)
  {

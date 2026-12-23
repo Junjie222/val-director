@@ -22,12 +22,14 @@ public sealed class RecordedWeaponState
  sealed record Ammo(long Time,string Role,int Value);
  sealed record Weapon(long SpawnMs,long CloseMs,State[] Main,State[] ZoomStates,Zoom[] Projection,Reload[] Reloads,Ammo[] Ammo,string? ClassPath);
  readonly Equip[][] equipment;readonly Dictionary<int,Weapon> weapons;readonly RecordedInspections? inspections;readonly long durationMs;
+ // Whether this replay's data holds the native zoom lens. Without it the zoom state edges say when a player aims (RecordedAim).
+ public bool HasProjection{get;}
  public static string DataDirectory=>Path.Combine(AppContext.BaseDirectory,"source-weapon-state");
  // Per replay (ReplayPack.WeaponState); a replay without the layer has no recorded weapon state (fail-soft).
  public static bool Available=>ReplayPacks.Active.WeaponState is { } layer&&File.Exists(layer.Path);
  static readonly ReplayCache<RecordedWeaponState> bundled=new();
  public static RecordedWeaponState LoadBundled()=>bundled.Get(p=>p.BuiltIn?Load(DataDirectory):Load(p.WeaponState??throw new InvalidDataException("This replay has no recorded weapon state: "+p.AbsentReason("weapon_state")),p));
- RecordedWeaponState(Equip[][] e,Dictionary<int,Weapon> w,RecordedInspections? i,long duration){equipment=e;weapons=w;inspections=i;durationMs=duration;}
+ RecordedWeaponState(Equip[][] e,Dictionary<int,Weapon> w,RecordedInspections? i,long duration){equipment=e;weapons=w;inspections=i;durationMs=duration;HasProjection=w.Values.Any(x=>x.Projection.Length>0);}
  static void Need(bool v,string m){if(!v)throw new InvalidDataException("Recorded weapon state is inconsistent: "+m);}
  static double? Number(JsonElement e,string n)=>e.TryGetProperty(n,out var p)&&p.ValueKind==JsonValueKind.Number?p.GetDouble():null;
  static int? Integer(JsonElement e,string n)=>e.TryGetProperty(n,out var p)&&p.ValueKind==JsonValueKind.Number?p.GetInt32():null;

@@ -36,17 +36,23 @@ internal static partial class NativeVfxScene
  {
   var phases=SmokePhases(vfx,actor,o,ally,out var truncated);if(phases.Count==0)return;var m0=Trs((Vector3D)Ue(o.LocationCm),new(o.PitchDeg,o.YawDeg,o.RollDeg),new(1,1,1));
   notes?.Add($"{o.ClassPath} #{o.ActorGuid}: smoke zone, recorded life {(o.EndMsExclusive-o.StartMs)/1000d:0.000} s{(truncated?" (shorter than the native timeline: loop stops at the recorded end)":"")}; phases "+string.Join(", ",phases.Select(p=>$"{p.Key}@{p.Start:0.##}s"))+" (order inferred)");
+  var plain=PlainSmokeFor(vfx,actor,phases);
+  if(plain is not null&&phases.FirstOrDefault(p=>p.Key=="FXC_SmokeIntroLoop") is { } loop)
+  {
+   notes?.Add($"{o.ClassPath} #{o.ActorGuid}: smoke materials not translated; plain ball of {plain.RadiusCm:0} cm ({plain.RadiusBasis})");
+   AddPlainSmoke(parts,plain,m0.Transform(new Point3D()),plain.RadiusCm*PlainSmokeSize(actor,age,loop.Stop+loop.Start),eye,o.ClassPath+" / "+PlainSmokeMaterial);
+  }
   for(var i=0;i<phases.Count;i++)
   {
    var ph=phases[i];var local=age-ph.Start;if(local<0||age>=ph.End||vfx.ActorFor(ph.Fxc) is not { } fxc)continue;var seed=o.ActorGuid*17+i+1;
    foreach(var s in fxc.Spawners??[])
    {
-    var path=ally==false?s.Enemy??s.Ally:s.Ally??s.Enemy;if(vfx.System(path) is not { } system)continue;var m=Trs(s.Offset,s.RotationDeg,s.Scale);m.Append(m0);
+    var path=ally==false?s.Enemy??s.Ally:s.Ally??s.Enemy;if(vfx.System(path) is not { } system)continue;if(plain is not null)system=WithoutMeshes(system);var m=Trs(s.Offset,s.RotationDeg,s.Scale);m.Append(m0);
     AddSystem(parts,vfx,system,new(_=>m,local,ph.Stop,seed,o.ClassPath+" / "+ph.Key+" / "+s.Component),eye,false,ally,true);
    }
    foreach(var c in fxc.Components.Where(c=>c.Visible&&c.Type=="ParticleSystemComponent"))
    {
-    if(vfx.System(c.Particle) is not { } system)continue;var m=Trs(c.Location,c.RotationDeg,c.Scale);m.Append(m0);
+    if(vfx.System(c.Particle) is not { } system)continue;if(plain is not null)system=WithoutMeshes(system);var m=Trs(c.Location,c.RotationDeg,c.Scale);m.Append(m0);
     AddSystem(parts,vfx,system,new(_=>m,local,ph.Stop,seed*7919+c.Name.Length,o.ClassPath+" / "+ph.Key+" / "+c.Name),eye,false,ally,true);
    }
   }

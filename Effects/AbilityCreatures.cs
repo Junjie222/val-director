@@ -24,8 +24,10 @@ static class AbilityCreatures
   {
    lock(gate)
    {
-    var folder=Path.Combine(NativeVfx.DataDirectory,"creatures");if(folder==loadedFrom)return rigs;loadedFrom=folder;if(!File.Exists(Path.Combine(folder,"creatures.json"))&&PreparedCharacters.Creatures is { } prepared)folder=prepared;rigs=new(StringComparer.Ordinal);plans.Clear();posed.Clear();var manifest=Path.Combine(folder,"creatures.json");if(!File.Exists(manifest))return rigs;
-    try{rigs=Load(folder,manifest);}catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException){System.Diagnostics.Trace.TraceWarning("Creature animations are unavailable: {0}",error.Message);}
+    // Every set of the match can hold creatures; a mesh takes the first set's animations, then those made with the agents.
+    IReadOnlyList<string> folders=EffectSets.FoldersOf("creatures/creatures.json");if(PreparedCharacters.Creatures is { } prepared)folders=[..folders,Path.GetDirectoryName(prepared)!];var key=string.Join('|',folders);if(key==loadedFrom)return rigs;loadedFrom=key;rigs=new(StringComparer.Ordinal);plans.Clear();posed.Clear();
+    foreach(var root in folders)
+     try{var folder=Path.Combine(root,"creatures");foreach(var (mesh,rig) in Load(folder,Path.Combine(folder,"creatures.json")))rigs.TryAdd(mesh,rig);}catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException){System.Diagnostics.Trace.TraceWarning("Creature animations are unavailable: {0}",error.Message);}
     return rigs;
    }
   }
@@ -38,7 +40,7 @@ static class AbilityCreatures
   var data=new float[bytes.Length/4];Buffer.BlockCopy(bytes,0,data,0,bytes.Length);if(data.Any(v=>!float.IsFinite(v)||Math.Abs(v)>1000))throw new InvalidDataException("A creature pose is out of range.");var found=new Dictionary<string,Rig>(StringComparer.Ordinal);
   foreach(var r in root.GetProperty("rigs").EnumerateArray())
   {
-   if(r.TryGetProperty("mesh_file",out var made)&&!File.Exists(Path.Combine(NativeVfx.DataDirectory,"meshes",Path.GetFileName(made.GetString()!))))continue;
+   if(r.TryGetProperty("mesh_file",out var made)&&EffectSets.FolderOf("meshes/"+Path.GetFileName(made.GetString()!)) is null)continue;
    var joints=r.GetProperty("joints").GetInt32();if(joints is <1 or >256)throw new InvalidDataException("A creature has an invalid skeleton.");var clips=new Dictionary<string,Clip>(StringComparer.Ordinal);
    foreach(var c in r.GetProperty("clips").EnumerateObject())
    {
@@ -46,7 +48,7 @@ static class AbilityCreatures
    }
    // lower_cm: how far the feet of a standing clip end above the floor its recorded path implies.
    var lower=r.TryGetProperty("lower_cm",out var l)?l.GetDouble():0;if(lower is not(>=0 and <=30))throw new InvalidDataException("A creature stands too far off its path.");
-   if(!clips.ContainsKey("run"))throw new InvalidDataException("A creature has no run clip.");found.Add(r.GetProperty("mesh").GetString()!,new(r.GetProperty("id").GetString()!,joints,clips,data,lower));
+   if(!clips.ContainsKey("run")&&!clips.ContainsKey("idle"))throw new InvalidDataException("A creature has no run or idle clip.");found.Add(r.GetProperty("mesh").GetString()!,new(r.GetProperty("id").GetString()!,joints,clips,data,lower));
   }
   return found;
  }
@@ -57,7 +59,8 @@ static class AbilityCreatures
   life=Math.Clamp(life,0,120);var n=(int)Math.Ceiling(life/Step)+1;var speed=new double[n];for(var i=0;i<n;i++){var a=Math.Max(0,i*Step-.04);var b=Math.Min(life,i*Step+.04);speed[i]=b-a<.01?0:(at(b)-at(a)).Length/(b-a);}
   var typical=speed.Where(v=>v is >Moving and <Lunge).Order().ToArray();var pace=typical.Length==0?600:typical[typical.Length/2];var steps=new double[n];for(var i=1;i<n;i++)steps[i]=steps[i-1]+(speed[i]>Moving?Step*Math.Clamp(speed[i]/pace,.4,1.7):0);
   var spans=new List<Span>();var intro=rig.Clips.TryGetValue("intro",out var unpack)?Math.Min(life,unpack.Length):0;if(intro>0)spans.Add(new("intro",0,intro));
-  if(typical.Length*Step<.3){spans.Add(new(rig.Clips.ContainsKey("idle")?"idle":"run",intro,life+1));return new([..spans],steps);}
+  // A creature that never walks (a turret, a drone) has only an idle clip and keeps playing it on its way.
+  if(typical.Length*Step<.3||!rig.Clips.ContainsKey("run")){spans.Add(new(rig.Clips.ContainsKey("idle")?"idle":"run",intro,life+1));return new([..spans],steps);}
   string Kind(int i)=>speed[i]>=Lunge&&rig.Clips.ContainsKey("attack")&&!rig.Clips.ContainsKey("attack_intro")?"attack":speed[i]>Moving?"run":"still";
   for(var i=(int)Math.Round(intro/Step);i<n;)
   {

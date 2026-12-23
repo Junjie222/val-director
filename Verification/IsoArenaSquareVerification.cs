@@ -17,7 +17,7 @@ static class IsoArenaSquareVerification
   try
   {
    Environment.SetEnvironmentVariable("MVM_VFX_UNTRANSLATED_ON",null);
-   Check(ReplayPacks.Active.ReplaySha256==HavenIsoPresentation.ReplaySha256,"Actual Haven replay identity");
+   Check(ReplayPacks.Active.ReplaySha256==HavenIsoPresentationVerification.HavenReplaySha256,"Actual Haven replay identity");
    var vfx=NativeVfx.LoadBundled();var data=AbilityData.LoadBundled();var match=MatchData.LoadBundled();
    Check(data.RealmIntervals.Count==0&&NativeVfxScene.IsoUlt(vfx,data,match) is null,"No recorded realm intervals: the dedicated Iso layer stands down and the generic recorded kit owns the X containers");
    var windows=NativeVfxScene.RecordedKitWindows.Where(w=>w.Effect.Path==NativeVfxScene.IsoSuppressed).Select(w=>(w.Effect.Player,w.Effect.TimeMs,w.Effect.StopMs)).ToArray();evidence["SuppressionWindows"]=windows.Select(w=>new{w.Player,w.TimeMs,w.StopMs}).ToArray();

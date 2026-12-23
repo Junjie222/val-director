@@ -253,7 +253,7 @@ static class ReplayPacks
  internal static void RediscoverInventory()=>RediscoverPacks(retryOnly:true);
  static void RediscoverPacks(bool retryOnly)
  {
-  lock(gate){discovered=null;maps=null;agents=null;pittReceiptPins.Clear();errors.Clear();}PreparedCharacters.Rediscover();PreparedCosmetics.Rediscover();
+  lock(gate){discovered=null;maps=null;agents=null;pittReceiptPins.Clear();errors.Clear();}PreparedCharacters.Rediscover();PreparedCosmetics.Rediscover();EffectSets.Rediscover();
   NativeVfxScene.RediscoverRecordedWorld(retryOnly);
  }
  internal static IEnumerable<string> AssetRoots(string appRoot)
@@ -297,7 +297,7 @@ static class ReplayPacks
    try
    {
     foreach(var path in Directory.EnumerateFiles(root,"*-manifest.json",options).Order(StringComparer.OrdinalIgnoreCase))
-     if(Path.GetFileName(path).ToLowerInvariant() is "map-manifest.json" or "replay-manifest.json" or "agents-manifest.json" or PreparedCharacters.Manifest &&!LinkPaths.HasLink(path,root)&&
+     if(Path.GetFileName(path).ToLowerInvariant() is "map-manifest.json" or "replay-manifest.json" or "agents-manifest.json" or PreparedCharacters.Manifest or EffectSets.Manifest &&!LinkPaths.HasLink(path,root)&&
         !AutomaticReplayImport.IsCached(path)&&paths.Add(path))stamps.Add(StampInstalledFile(path));
    }
    catch(Exception error)when(error is IOException or UnauthorizedAccessException){/* A pack root may disappear between scans. */}

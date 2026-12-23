@@ -58,6 +58,7 @@ internal sealed partial class PovRigAnimation
  sealed record SightLayer(Rig Rig,string Bone,Matrix4x4 Offset);
  sealed record SightModel(Rig Rig,Clip Open,Clip Idle,string Socket,double Threshold,SightLayer[] Layers);
  readonly Dictionary<string,JsonElement> zoomSights=new(StringComparer.Ordinal);readonly Dictionary<string,string> zoomSightByVariant=new(StringComparer.Ordinal),zoomSightByWeapon=new(StringComparer.Ordinal);readonly Dictionary<string,SightModel?> zoomSightModels=new(StringComparer.Ordinal);readonly string zoomSightRoot;
+ readonly Dictionary<string,RecordedAim.Lens[]> zoomLevels=new(StringComparer.Ordinal);internal RecordedAim.Lens[] ZoomLevels(string code)=>zoomLevels.GetValueOrDefault(code)??[];internal bool HasZoomLevels=>zoomLevels.Values.Any(l=>l.Length>0);
  internal static bool ZoomSightsEnabled=>Environment.GetEnvironmentVariable("MVM_POV_SIGHTS_OFF")!="1";
  // A skin outside the library (a custom pack, a newer patch) keeps the gun's own default sight.
  SightModel? ZoomSight(string code,string? cosmetic)
@@ -262,10 +263,10 @@ internal sealed partial class PovRigAnimation
     }
   }
   void ClassOf(JsonElement g){if(g.TryGetProperty("class_path",out var path)&&path.ValueKind==JsonValueKind.String&&path.GetString() is {Length:>0} named)weaponClassPaths.TryAdd(named,g.GetProperty("code").GetString()!);}
-  foreach(var g in m.GetProperty("weapons").EnumerateArray()){var code=g.GetProperty("code").GetString()!;guns.Add(code,ReadRig(code,g));ClassOf(g);}
-  if(added is not null)foreach(var g in added.RootElement.GetProperty("weapons").EnumerateArray()){var code=g.GetProperty("code").GetString()!;ClassOf(g);if(!guns.ContainsKey(code))guns.Add(code,ReadRig(code,g,localRoot));}
+  foreach(var g in m.GetProperty("weapons").EnumerateArray()){var code=g.GetProperty("code").GetString()!;guns.Add(code,ReadRig(code,g));ClassOf(g);zoomLevels[code]=RecordedAim.ReadLevels(g);}
+  if(added is not null)foreach(var g in added.RootElement.GetProperty("weapons").EnumerateArray()){var code=g.GetProperty("code").GetString()!;ClassOf(g);if(!guns.ContainsKey(code))guns.Add(code,ReadRig(code,g,localRoot));if(zoomLevels.GetValueOrDefault(code) is not {Length:>0})zoomLevels[code]=RecordedAim.ReadLevels(g);}
   // An ability rig whose geometry or materials cannot be read is left out (its ability keeps arms-only montages) instead of failing the library.
-  if(ability is not null)foreach(var g in AbilityViewmodels.Rigs(ability)){var code=g.GetProperty("code").GetString()!;try{abilityRigs.Add(code,ReadRig(code,g,AbilityViewmodels.DataDirectory,true));}catch(Exception error)when(error is InvalidDataException or IOException or FormatException or KeyNotFoundException or NotSupportedException){AbilityRigFailures[code]=error.Message;}}
+  if(ability is not null)foreach(var g in AbilityViewmodels.Rigs(ability)){var code=g.GetProperty("code").GetString()!;try{abilityRigs.Add(code,ReadRig(code,g,ability.Folders[code],true));}catch(Exception error)when(error is InvalidDataException or IOException or FormatException or KeyNotFoundException or NotSupportedException){AbilityRigFailures[code]=error.Message;}}
   if(match.Players.Any(p=>!agents.ContainsKey(p.AgentCodename)))throw new InvalidDataException("A replay player has no matching first-person arms.");
  }
  static float[] F(JsonElement e)=>e.EnumerateArray().Select(x=>x.GetSingle()).ToArray();

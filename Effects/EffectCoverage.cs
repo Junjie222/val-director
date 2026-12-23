@@ -1,0 +1,65 @@
+namespace ValorantMvm;
+
+// What of a match's recorded ability objects is drawn and what is not, with the reason and the class name, for the replay information, the
+// match health check and the coverage report.
+static class EffectCoverage
+{
+ internal const string AgentNotPrepared="agent_not_prepared",LeftOut="left_out",NotInData="not_bundled",NothingToDraw="no_components",NoFlightPath="no_flight_path";
+ // Kind of the recorded object, how many of them, why (one of the codes above) and what the set's own list says about the class.
+ internal sealed record Missing(string ClassPath,string Agent,string Kind,int Count,string Reason,string? Detail);
+ internal sealed record Report(int Actors,int Drawn,IReadOnlyList<Missing> Left);
+ static readonly ReplayCache<Report> cache=new();
+ internal static bool Counts(AbilityData.Object o)=>o.Kind is "world_object" or "projectile" or "ability_pawn"&&!o.PresentationAnchorOnly;
+ // Of the open match; null when it has no recorded abilities or no effects are prepared for it.
+ internal static Report? Current(){if(!AbilityData.Available||!NativeVfx.Available)return null;return cache.Get(_=>Of(NativeVfx.LoadBundled(),AbilityData.LoadBundled(),EffectSets.Current));}
+ internal static Report Of(NativeVfx vfx,AbilityData data,EffectSets.Choice sets)
+ {
+  var actors=0;var drawn=0;var left=new Dictionary<(string Class,string Reason),Missing>();var agents=vfx.ActorPaths.Select(EffectSets.CodeOf).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+  var listed=new Dictionary<string,string>(StringComparer.Ordinal);foreach(var l in sets.Left)listed.TryAdd(NativeVfx.Package(l.Class)??l.Class,l.Reason);
+  foreach(var o in data.PresentationWorldObjects.Where(Counts))
+  {
+   actors++;if(NativeVfxScene.WhyNotDrawn(vfx,data,o) is not { } reason){drawn++;continue;}
+   var path=NativeVfx.Package(o.ClassPath)??o.ClassPath;var agent=EffectSets.CodeOf(path)??"";string? detail=null;
+   if(reason==NotInData){if(listed.TryGetValue(path,out var why)){reason=LeftOut;detail=why;}else if(agent.Length>0&&!agents.Contains(agent)){reason=AgentNotPrepared;detail=sets.Refused.GetValueOrDefault(agent);}}
+   left[(path,reason)]=left.TryGetValue((path,reason),out var m)?m with{Count=m.Count+1}:new(path,agent,o.Kind,1,reason,detail);
+  }
+  return new(actors,drawn,[..left.Values.OrderBy(m=>m.ClassPath,StringComparer.Ordinal)]);
+ }
+ // "TripWire SecondWire" of ".../GameObject_Gumshoe_4_TripWire_SecondWire".
+ internal static string ShortName(string classPath)
+ {
+  var words=classPath.Split('/')[^1].Split('_').ToList();var agent=EffectSets.CodeOf(classPath)??"";
+  words.RemoveAll(w=>w.Length<2||w is "GameObject" or "Projectile" or "Pawn" or "Patch" or "Zone" or "Production" or "ProductionNEW" or "PDS" or "V2"||w.Equals(agent,StringComparison.OrdinalIgnoreCase));return words.Count==0?classPath.Split('/')[^1]:string.Join(' ',words);
+ }
+ // Plain lines for the user: where the effects come from and what is missing. Empty = everything is drawn from the match's own version.
+ internal static IReadOnlyList<string> Notes(string build,EffectSets.Choice sets,Report? report)
+ {
+  var lines=new List<string>();if(sets.Sources.Count==0){lines.Add("No ability effects are prepared for this match.");return lines;}
+  if(sets.NearBuild is { } near)lines.Add($"Ability effects come from game version {EffectSets.VersionName(near)}; this match is {EffectSets.VersionName(build)}.");
+  foreach(var (agent,why) in sets.Refused.OrderBy(r=>r.Key,StringComparer.Ordinal))lines.Add($"{Name(agent)}: {why}.");
+  if(report is null)return lines;
+  var absent=report.Left.Where(m=>m.Reason==AgentNotPrepared&&!sets.Refused.ContainsKey(m.Agent)).Select(m=>Name(m.Agent)).Distinct().Order(StringComparer.Ordinal).ToArray();if(absent.Length>0)lines.Add($"Ability effects are not prepared for {string.Join(", ",absent)}.");
+  var parts=report.Left.Where(m=>m.Reason!=AgentNotPrepared).GroupBy(m=>m.Agent).OrderBy(g=>Name(g.Key),StringComparer.Ordinal).Select(g=>$"{Name(g.Key)} ({string.Join(", ",g.Select(m=>ShortName(m.ClassPath)).Distinct())})").ToArray();if(parts.Length>0)lines.Add($"Not shown: {string.Join("; ",parts)}.");
+  return lines;
+ }
+ static string Name(string code)=>AgentDisplayNames.Name(code);
+}
+internal static partial class NativeVfxScene
+{
+ // null = something of this recorded actor is drawn from this data at some time; else the reason code. The same rules as AddSharedWorld.
+ internal static string? WhyNotDrawn(NativeVfx vfx,AbilityData data,AbilityData.Object o)
+ {
+  if(vfx.ActorFor(o.ClassPath) is not { } actor)return EffectCoverage.NotInData;if(actor.Components.Length==0&&!HasWorldFx(vfx,o,actor))return EffectCoverage.NothingToDraw;
+  if(o.Kind=="projectile"&&RecordedPath(vfx,o) is null&&ImpactFor(data,o) is null&&StraightFlight(vfx,o) is null)return EffectCoverage.NoFlightPath;
+  return Drawable(vfx,actor,o)?null:EffectCoverage.NothingToDraw;
+ }
+ static bool Drawable(NativeVfx vfx,NativeVfx.Actor actor,AbilityData.Object o)
+ {
+  bool Draws(string? path)=>vfx.System(path) is { } system&&Translatable(system) is {Emitters.Length:>0};
+  if(NativeVfx.SmokesOn&&(IsOmenSmokeZone(actor)||IsSmokeZone(actor)))return true;
+  if(actor.Components.Any(c=>c.Visible&&!FirstPersonOnly(actor,c)&&!OwnerIndicator(c)&&c.Mesh?.StartsWith("/Game/TEMPASSETS/",StringComparison.Ordinal)!=true&&(c.Type=="ParticleSystemComponent"&&Draws(c.Particle)||vfx.HasMesh(c.Mesh))))return true;
+  if(NativeVfx.SmokesOn&&o.Kind=="projectile"&&actor.Fxc?.Any(f=>f.Key.StartsWith("EffectClass:",StringComparison.Ordinal)&&vfx.ActorFor(f.Value) is { } fxc&&fxc.Components.Any(c=>c.Type=="ParticleSystemComponent"&&c.Visible&&Draws(c.Particle)))==true)return true;
+  if(!InAuditScope(o.ClassPath))return false;
+  return AttachedTemplates.Any(k=>actor.Templates.TryGetValue(k,out var t)&&Draws(t))||vfx.ActorFxc(actor.Path).Any(f=>When(f.Property)!=FxcWhen.None&&vfx.Fxc(f.Fxc)?.Spawners.Any(s=>Draws(s.Ally)||Draws(s.Enemy))==true);
+ }
+}

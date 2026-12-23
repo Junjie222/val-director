@@ -23,12 +23,13 @@ public static class AbilityCreaturesVerification
    }
    Dictionary<string,AbilityCreatures.Rig> Open(string folder)=>AbilityCreatures.Load(folder,Path.Combine(folder,"creatures.json"));bool Refused(string folder){try{Open(folder);return false;}catch(InvalidDataException){return true;}}
    var rig=Open(Write("good",[..data],clips))["/Test/Mesh"];Require(rig.Joints==1&&rig.Clips.Count==6,"A creature file opens");
-   Require(Refused(Write("schema",[..data],clips,"other"))&&Refused(Write("hash",[..data],clips,hash:new string('0',64)))&&Refused(Write("short",[..data.Take(24)],clips))&&Refused(Write("nan",[..data.Skip(1).Prepend(float.NaN)],clips))&&Refused(Write("no-run",[..data],new Dictionary<string,object>{["intro"]=clips["intro"]})),"Files with another format, a wrong hash, missing frames, broken numbers or no run are refused");
+   Require(Refused(Write("schema",[..data],clips,"other"))&&Refused(Write("hash",[..data],clips,hash:new string('0',64)))&&Refused(Write("short",[..data.Take(24)],clips))&&Refused(Write("nan",[..data.Skip(1).Prepend(float.NaN)],clips))&&Refused(Write("no-run",[..data],new Dictionary<string,object>{["intro"]=clips["intro"]})),"Files with another format, a wrong hash, missing frames, broken numbers or neither run nor idle are refused");
+   var hover=Open(Write("idle-only",[..data],new Dictionary<string,object>{["idle"]=clips["run"]}))["/Test/Mesh"];
    Require(Open(Write("other-mesh",[..data],clips,meshFile:"meshes/"+Guid.NewGuid().ToString("N")+".glb")).Count==0,"Animations made for a mesh file this copy does not have are left aside");
    static string States(AbilityCreatures.Plan p)=>string.Join(" ",p.Spans.Select(s=>s.State));
    // Runs 600 cm/s until `stop`, then stands.
    static Func<double,Point3D> Path_(double stop)=>t=>new(Math.Min(t,stop)*600,0,0);
-   var run=AbilityCreatures.PlanFor(rig,Path_(9),3);Require(States(run)=="intro run","It unpacks and runs");
+   var run=AbilityCreatures.PlanFor(rig,Path_(9),3);Require(States(run)=="intro run","It unpacks and runs");Require(States(AbilityCreatures.PlanFor(hover,Path_(9),3))=="idle","A creature that only hovers keeps its one movement on its way");
    Require(States(AbilityCreatures.PlanFor(rig,Path_(2),3))=="intro run attack_intro attack","A short stop at the end is an attack");
    Require(States(AbilityCreatures.PlanFor(rig,Path_(2),5.5))=="intro run plant","A longer stop is a plant");
    Require(States(AbilityCreatures.PlanFor(rig,Path_(2),10))=="intro run defuse","The longest stop is a defuse");

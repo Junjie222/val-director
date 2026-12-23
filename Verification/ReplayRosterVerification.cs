@@ -86,6 +86,7 @@ static class ReplayRosterVerification
   {
    var match=three.Load();var strip=new PlayersStrip();var seq=new SequencerTimeline();
    Require(match.Players.Count==3&&match.TrackSamples==6&&match.SameTeam(0,1)==true&&match.SameTeam(0,2)==false&&match.RecordingPlayer==-1,"A 2 v 1 match loads with its recorded teams");
+   Require(ViewerSide.Ally(match,0,1)&&!ViewerSide.Ally(match,0,2)&&ViewerSide.Ally(match,0,-1)&&ViewerSide.Ally(match,-1,2),"Effects are shown from the viewed player's side; an unknown owner or viewer has the ally look");
    Require(match.Sample(2,0)is{Alive:true}&&!match.IsAlive(2,5000)&&match.IsAlive(0,Duration),"Every player of a small match has their own track and life");
    TimelineFeed.Show(match,seq,strip,1,true);strip.Measure(new Size(900,60));strip.Arrange(new Rect(0,0,900,60));seq.Measure(new Size(900,240));seq.Arrange(new Rect(0,0,900,240));
    var chips=Enumerable.Range(0,4).Select(i=>strip.ChipRectForChecks(i)).ToArray();

@@ -10,24 +10,22 @@ namespace ValorantMvm;
 // is a static subset: native formation, eye tracking, particles and material graphs are not evaluated.
 internal static class HavenChamberWorld
 {
- static readonly object gate=new();static IReadOnlyDictionary<string,RecordedPlayers.Part[]>? cached;
- internal static string DataDirectory=>Path.Combine(NativeVfx.DataDirectory,"chamber-world");
- internal static bool Available=>AbilityData.Available&&NativeVfx.AbilityPatchCompatible&&File.Exists(Path.Combine(DataDirectory,"world-manifest.json"))&&Environment.GetEnvironmentVariable("MVM_CHAMBER_ACTORS_OFF")!="1";
+ static readonly object gate=new();static IReadOnlyDictionary<string,RecordedPlayers.Part[]>? cached;static string? cachedFrom;const string ListFile="chamber-world/world-manifest.json";
+ internal static string DataDirectory=>Path.Combine(EffectSets.FolderOf(ListFile)??NativeVfx.DataDirectory,"chamber-world");
+ internal static bool Available=>AbilityData.Available&&EffectSets.FolderOf(ListFile) is not null&&Environment.GetEnvironmentVariable("MVM_CHAMBER_ACTORS_OFF")!="1";
  internal static string? LoadFailure{get;private set;}
  static IReadOnlyDictionary<string,RecordedPlayers.Part[]> Load()
  {
   lock(gate)
   {
-   if(cached is not null)return cached;
-   var pins=new Dictionary<string,string>(StringComparer.Ordinal);
-   using(var manifest=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(NativeVfx.DataDirectory,"manifest.json"))))
-    foreach(var f in manifest.RootElement.GetProperty("files").EnumerateArray())pins.TryAdd(f.GetProperty("file").GetString()!,f.GetProperty("sha256").GetString()!);
+   var set=EffectSets.FolderOf(ListFile)??throw new InvalidDataException("No effect set of this match holds Chamber's placed models.");
+   if(cached is not null&&cachedFrom==set)return cached;cached=null;cachedFrom=set;var pins=EffectSets.Pins(set);
    string FilePath(string relative)
    {
     var path=Path.GetFullPath(Path.Combine(DataDirectory,relative));
     if(Path.IsPathRooted(relative)||!path.StartsWith(Path.GetFullPath(DataDirectory)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Chamber world source path escaped its bundle.");
     var key="chamber-world/"+relative.Replace('\\','/');
-    if(!pins.TryGetValue(key,out var hash)||!File.Exists(path)||ProjectSession.Hash(path)!=hash)throw new InvalidDataException("Chamber world source changed: "+relative);
+    if(!File.Exists(path)||!pins(key,ProjectSession.Hash(path)))throw new InvalidDataException("Chamber world source changed: "+relative);
     return path;
    }
    using var doc=JsonDocument.Parse(File.ReadAllBytes(FilePath("world-manifest.json")));var root=doc.RootElement;

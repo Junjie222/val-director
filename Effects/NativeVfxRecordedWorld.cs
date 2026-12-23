@@ -205,7 +205,7 @@ internal static partial class NativeVfxScene
   var parts=SampleRecordedWorld(frame,pack,shared,out var claimed);
   if(ReplayPacks.ActiveSelection.Version!=version)return [];
   // Append to the same buffer so the two routes share the primitive group order.
-  if(shared)AddSharedWorld(parts,frame,null,claimed);
+  if(shared)AddVersionedWorld(parts,frame,pack,null,claimed);
   else AddUnsharedWorld(parts,frame,pack);
   return ReplayPacks.ActiveSelection.Version==version?Sorted(parts):[];
  }

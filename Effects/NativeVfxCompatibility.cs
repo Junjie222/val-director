@@ -7,49 +7,19 @@ namespace ValorantMvm;
 internal sealed partial class NativeVfx
 {
  static readonly object compatibilityGate=new();
- static string? compatibilityDirectory;
- static string[]? compatibleBuilds;
- static IReadOnlyDictionary<string,HashSet<string>> scopedClasses=new Dictionary<string,HashSet<string>>();
+ static readonly Dictionary<string,(string[]? Builds,IReadOnlyDictionary<string,HashSet<string>> Scoped)> claims=new(StringComparer.OrdinalIgnoreCase);
  const string ScopedEvidenceSchema="mvm-ability-bundle-patch-evidence-1";
 
- // The shared bundle stays fixed while a replay is active. Cache its claim, then check the active patch on every use.
- internal static bool AbilityPatchCompatible=>IsAbilityPatchCompatible(DataDirectory);
- internal static bool IsAbilityPatchCompatible(string directory)
- {
-  var build=ReplayPacks.Active.Build;
-  lock(compatibilityGate)
-  {
-   ReadClaims(directory);
-   return compatibleBuilds is null?build==ReplayPacks.Pearl.Build:compatibleBuilds.Contains(build,StringComparer.Ordinal);
-  }
- }
-
- // First-person ability viewmodels only: a bundle built for another patch of the same release line (13.08 under a 13.09 replay) is
- // used as it is. Nothing was compared for that patch, so the frame's evidence names the bundle's build. World actors keep the
- // exact and scoped gates below. MVM_ABILITY_POV_NEAR_PATCH_OFF=1 keeps the viewmodels off on every build but the bundle's own.
- internal static bool AbilityPovPatchUsable=>IsAbilityPovPatchUsable(DataDirectory);
- internal static bool IsAbilityPovPatchUsable(string directory)=>IsAbilityPatchCompatible(directory)||NearPatchBuild(directory) is not null;
- internal static string? NearPatchBuild(string directory)
- {
-  if(Environment.GetEnvironmentVariable("MVM_ABILITY_POV_NEAR_PATCH_OFF")=="1")return null;
-  var build=ReplayPacks.Active.Build;var line=ReleaseLine(build);if(line is null)return null;
-  lock(compatibilityGate)
-  {
-   ReadClaims(directory);
-   var builds=compatibleBuilds??[ReplayPacks.Pearl.Build];
-   return builds.Contains(build,StringComparer.Ordinal)?null:builds.FirstOrDefault(b=>ReleaseLine(b)==line);
-  }
- }
- // "13" of "++Ares-Core+release-13.09".
- static string? ReleaseLine(string? build)
- {
-  const string marker="release-";if(build is null)return null;var at=build.LastIndexOf(marker,StringComparison.Ordinal);if(at<0)return null;
-  var rest=build[(at+marker.Length)..];var dot=rest.IndexOf('.');return dot>0&&rest[..dot].All(char.IsAsciiDigit)?rest[..dot]:null;
- }
+ // Whether the active match has ability effects to draw from: a set of its own game version, or of the nearest one of its release line
+ // (EffectSets.Choose). Nothing was compared for another version, so the match's effect note and the frame's evidence name it.
+ internal static bool AbilityPatchCompatible=>EffectSets.Current.Sources.Count>0;
+ // The other game version this folder's data was made from; null = the match's own version, or data this match does not use.
+ internal static string? NearPatchBuild(string directory)=>EffectSets.Owner(EffectSets.Current,directory) is {Exact:false} other?other.Build:null;
+ internal static string[]? ClaimedBuilds(string directory){lock(compatibilityGate)return Claims(directory).Builds;}
 
  // Scoped claims (manifest scoped_replay_builds): classes whose bundle entries were rebuilt from another replay build's install and
- // found equal, each pinned to an evidence file inside the bundle. They admit only those classes' shared world actors on that build;
- // first-person ability viewmodels, ability animations and every other class stay off. MVM_SCOPED_ABILITY_CLAIMS_OFF=1 ignores them.
+ // found equal, each pinned to an evidence file inside the bundle. Where the bundle is not used as a whole (another release line, or
+ // exact versions only) they admit just those classes' shared world actors. MVM_SCOPED_ABILITY_CLAIMS_OFF=1 ignores them.
  static bool ScopedClaimsOn=>Environment.GetEnvironmentVariable("MVM_SCOPED_ABILITY_CLAIMS_OFF")!="1";
  internal static bool ScopedClaimActive=>BundleAvailable&&ScopedClaimsOn&&ScopedFor(DataDirectory) is {Count:>0};
  // The bundle may be read for drawing: wholly compatible, or through a scoped claim for the active build.
@@ -57,28 +27,18 @@ internal sealed partial class NativeVfx
  internal static bool IsClassPatchCompatible(string classPath)
  {
   if(!BundleAvailable)return false;
-  var directory=DataDirectory;
-  if(IsAbilityPatchCompatible(directory))return true;
-  return ScopedClaimsOn&&ScopedFor(directory) is { } classes&&classes.Contains(Package(classPath)??classPath);
+  if(AbilityPatchCompatible)return true;
+  return ScopedClaimsOn&&ScopedFor(DataDirectory) is { } classes&&classes.Contains(Package(classPath)??classPath);
  }
- // The active build's scoped classes; null when the bundle already covers that build as a whole or lists none for it.
+ // The active build's scoped classes; null when the match already uses the data as a whole or the bundle lists none for it.
  static HashSet<string>? ScopedFor(string directory)
  {
-  var build=ReplayPacks.Active.Build;
-  lock(compatibilityGate)
-  {
-   ReadClaims(directory);
-   if(compatibleBuilds is null?build==ReplayPacks.Pearl.Build:compatibleBuilds.Contains(build,StringComparer.Ordinal))return null;
-   return scopedClasses.TryGetValue(build,out var classes)?classes:null;
-  }
+  if(AbilityPatchCompatible)return null;var build=ReplayPacks.Active.Build;
+  lock(compatibilityGate)return Claims(directory).Scoped.TryGetValue(build,out var classes)?classes:null;
  }
 
- static void ReadClaims(string directory)
- {
-  if(string.Equals(compatibilityDirectory,directory,StringComparison.OrdinalIgnoreCase))return;
-  (compatibleBuilds,scopedClasses)=ReadCompatibleBuilds(directory);
-  compatibilityDirectory=directory;
- }
+ static (string[]? Builds,IReadOnlyDictionary<string,HashSet<string>> Scoped) Claims(string directory)
+ {if(!claims.TryGetValue(directory,out var known))claims[directory]=known=ReadCompatibleBuilds(directory);return known;}
 
  // Legacy manifests cover the bundled replay's build. An unreadable or invalid manifest allows no builds.
  static (string[]? Builds,IReadOnlyDictionary<string,HashSet<string>> Scoped) ReadCompatibleBuilds(string directory)
