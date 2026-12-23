@@ -11,6 +11,7 @@ public sealed class BombCombatReportComponentDescriptor : ExportGroupDescriptor<
     public override string Path => "/Game/GameModes/Bomb/Bomb_CombatReportComponent.Bomb_CombatReportComponent_C";
     public override ExportCategory Categories => ExportCategory.GameState | ExportCategory.Gunplay;
     public override ExportGroupKind Kind => ExportGroupKind.Component;
+    public override bool Optional => true;
 
     public CombatReportArrayUpdate<CombatRoundReportUpdate>? Rounds { get; set; }
     public int RoundNum { get; set; }

@@ -3,9 +3,11 @@
 This is the source-built bounded offline decoder used by the preparation worker.
 It vendors the required parser library projects from
 `michel-giehl/ValorantReplayParser` at commit
-`df428f6ca4ce050589f77ff0cbb545787440f341`, plus two patches in `patches`:
-`record-effect-container-packages.patch` (recorded effect packages) and
-`stand-in-payload-transform.patch` (the `as=` option below). No prebuilt parser DLL
+`df428f6ca4ce050589f77ff0cbb545787440f341`, plus three patches in `patches`:
+`record-effect-container-packages.patch` (recorded effect packages),
+`stand-in-payload-transform.patch` (the `as=` option below) and
+`team-state-and-optional-fields.patch` (teams, round results of every round mode,
+knife skins, gun attachments and the optional fields below). No prebuilt parser DLL
 folder is needed. The bounded wrapper and JSON stream exporters match the
 maintained preparation decoder; the wrapper's write boundary is now explicit.
 
@@ -45,6 +47,15 @@ read, and only a complete read without diagnostics writes a manifest. The run
 result names the version used in `stand_in_version`; callers must mark such a
 match as not tested. `test_versions.py` checks this with edited copies of a
 small 13.01 replay.
+
+Some fields are optional: the game state, player states, team states, combat
+reports, guns and knives. Such a field that cannot be read is left out from that
+moment on and listed in the manifest as `dropped_optional_fields` with its export
+group, name, message and time; the export still completes. Treat a listed field
+as not recorded, also where earlier rows carry a value. The link from a player to
+its character stays required, and so does every other field: those still end the
+export. A stand-in version is only accepted when nothing was left out.
+`tests/ReplayDecoder` checks this with made-up payloads.
 
 Limits follow the size of the replay: 800 MiB plus twice the input for the
 working set, 10 minutes plus 30 seconds per MiB elapsed, and 1 GiB or 24 times

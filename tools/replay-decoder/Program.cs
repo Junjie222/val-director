@@ -8,6 +8,7 @@ using Replay.Encoding.Archives;
 using Replay.Encoding.PayloadEncryption;
 using Replay.Models.Events;
 using Replay.Valorant;
+using Replay.Valorant.Descriptors;
 using Replay.Valorant.Events;
 using Replay.Valorant.Events.Movement;
 
@@ -151,7 +152,7 @@ try
                 usesStandIn = standIn is not null && !UntestedVersions.Known.Contains(info.ReplayVersion.Branch);
             }
             var events = new ValorantEventEnricher(new BoundedSink(sink, limits, durationMs));
-            var reader = new ValorantReplayReader(NullLoggerFactory.Instance, events, selected.ParseProfile, SwiftplayCharacterStateDescriptor.CreateCatalog());
+            var reader = new ValorantReplayReader(NullLoggerFactory.Instance, events, selected.ParseProfile, ValorantDescriptors.CreateCatalog());
             result = reader.Read(archive);
             events.Complete();
             limits.Check();
@@ -159,6 +160,9 @@ try
         finally { sink.Dispose(); }
         if (!string.Equals(result.Status.ToString(), "Completed", StringComparison.OrdinalIgnoreCase) || result.TotalDiagnosticCount != 0)
             throw new InvalidDataException($"Parser did not complete cleanly: {result.Status}; diagnostics={result.TotalDiagnosticCount}");
+        // A stand-in transform is only accepted when nothing at all speaks against it.
+        if (usesStandIn && result.DroppedFields.Count != 0)
+            throw new InvalidDataException($"The stand-in version left {result.DroppedFields.Count} optional fields unreadable");
         using (var verify = File.OpenRead(source))
         {
             if (verify.Length != sourceBytes || Convert.ToHexString(SHA256.HashData(verify)).ToLowerInvariant() != sourceHash)
@@ -215,8 +219,8 @@ internal static class UntestedVersions
 internal sealed class BoundedSink(ReplayExportSink inner, BudgetGuard budget, uint durationMs) : IReplayEventSink, IRemoteCharacterMovementSink
 {
     private int _percent = -1;
-    public void Emit(ReplayEvent value) { budget.CheckFast(); Report(value.TimeSeconds); inner.Emit(value); }
-    public void EmitRemoteCharacterMovement(RemoteCharacterMovementReceived value) { budget.CheckFast(); Report(value.TimeSeconds); inner.EmitRemoteCharacterMovement(value); }
+    public void Emit(ReplayEvent value) { budget.CheckFast(); Report(value.TimeSeconds); inner.Emit(ReplayEventTime.Within(value, durationMs)); }
+    public void EmitRemoteCharacterMovement(RemoteCharacterMovementReceived value) { budget.CheckFast(); Report(value.TimeSeconds); inner.EmitRemoteCharacterMovement(ReplayEventTime.Within(value, durationMs)); }
     private void Report(float timeSeconds)
     {
         if (durationMs == 0 || !float.IsFinite(timeSeconds)) return;

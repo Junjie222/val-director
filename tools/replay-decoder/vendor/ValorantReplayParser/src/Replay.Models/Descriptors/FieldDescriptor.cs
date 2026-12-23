@@ -35,4 +35,10 @@ public sealed class FieldDescriptor
 
     /// <summary>Property name reported by <c>HasDecoded</c> when <see cref="Assigner"/> runs.</summary>
     public string? DecodedMarker { get; init; }
+
+    /// <summary>
+    /// False: a value that cannot be read ends the traversal even in an optional group. Null: the group decides,
+    /// see <see cref="ExportGroupDescriptor.Optional"/>.
+    /// </summary>
+    public bool? Optional { get; init; }
 }

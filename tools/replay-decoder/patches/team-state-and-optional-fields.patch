@@ -1,0 +1,769 @@
+diff --git a/src/Replay.Models/Descriptors/ClassNetCacheDescriptor.cs b/src/Replay.Models/Descriptors/ClassNetCacheDescriptor.cs
+index c4e8f78..4125390 100644
+--- a/src/Replay.Models/Descriptors/ClassNetCacheDescriptor.cs
++++ b/src/Replay.Models/Descriptors/ClassNetCacheDescriptor.cs
+@@ -27,6 +27,9 @@ public class ClassNetCacheDescriptor
+ 
+     public FieldStreamGrammar Grammar => _grammar;
+ 
++    /// <summary>A function of an optional table that cannot be read is dropped and listed instead of ending the traversal.</summary>
++    public virtual bool Optional => false;
++
+     public virtual IReadOnlyList<RpcDescriptor> FunctionFields => _functionFields ?? [];
+ }
+ 
+diff --git a/src/Replay.Models/Descriptors/ExportGroupDescriptor.cs b/src/Replay.Models/Descriptors/ExportGroupDescriptor.cs
+index 27679d4..19ba091 100644
+--- a/src/Replay.Models/Descriptors/ExportGroupDescriptor.cs
++++ b/src/Replay.Models/Descriptors/ExportGroupDescriptor.cs
+@@ -46,6 +46,12 @@ public class ExportGroupDescriptor : IDecodedPayload
+ 
+     public virtual FieldStreamGrammar Grammar => _grammar;
+ 
++    /// <summary>
++    /// A field of an optional group that cannot be read is dropped and listed in the read result instead of ending the
++    /// traversal. The framing around it stays mandatory.
++    /// </summary>
++    public virtual bool Optional => false;
++
+     public virtual string? BasePath => _basePath;
+ 
+     public virtual ExportGroupDescriptor? BaseDescriptor => _baseDescriptor;
+diff --git a/src/Replay.Models/Descriptors/FieldDescriptor.cs b/src/Replay.Models/Descriptors/FieldDescriptor.cs
+index ffa3430..2b9c072 100644
+--- a/src/Replay.Models/Descriptors/FieldDescriptor.cs
++++ b/src/Replay.Models/Descriptors/FieldDescriptor.cs
+@@ -35,4 +35,10 @@ public sealed class FieldDescriptor
+ 
+     /// <summary>Property name reported by <c>HasDecoded</c> when <see cref="Assigner"/> runs.</summary>
+     public string? DecodedMarker { get; init; }
++
++    /// <summary>
++    /// False: a value that cannot be read ends the traversal even in an optional group. Null: the group decides,
++    /// see <see cref="ExportGroupDescriptor.Optional"/>.
++    /// </summary>
++    public bool? Optional { get; init; }
+ }
+diff --git a/src/Replay.Models/Descriptors/FieldDescriptorBuilder.cs b/src/Replay.Models/Descriptors/FieldDescriptorBuilder.cs
+index 7b5192d..6a9877b 100644
+--- a/src/Replay.Models/Descriptors/FieldDescriptorBuilder.cs
++++ b/src/Replay.Models/Descriptors/FieldDescriptorBuilder.cs
+@@ -42,6 +42,15 @@ public sealed class FieldDescriptorBuilder
+ 
+     private string? DecodedMarker { get; set; }
+ 
++    private bool? Optional { get; set; }
++
++    /// <summary>Keeps this field mandatory in an optional group; see <see cref="FieldDescriptor.Optional"/>.</summary>
++    public FieldDescriptorBuilder Required()
++    {
++        Optional = false;
++        return this;
++    }
++
+     /// <summary>Binds the field by a resolver over the replay export table; see <see cref="FieldDescriptor.HandleResolver"/>.</summary>
+     public FieldDescriptorBuilder ResolveHandle(Func<NetFieldExportGroup, uint?> resolver)
+     {
+@@ -99,5 +108,6 @@ public sealed class FieldDescriptorBuilder
+         Assigner = Assigner,
+         BindingStateResolver = BindingStateResolver,
+         DecodedMarker = DecodedMarker,
++        Optional = Optional,
+     };
+ }
+diff --git a/src/Replay.Models/Diagnostics/DroppedReplayField.cs b/src/Replay.Models/Diagnostics/DroppedReplayField.cs
+new file mode 100644
+index 0000000..416379d
+--- /dev/null
++++ b/src/Replay.Models/Diagnostics/DroppedReplayField.cs
+@@ -0,0 +1,8 @@
++namespace Replay.Models.Diagnostics;
++
++/// <summary>An optional field or function left out of the results because a value of it could not be read.</summary>
++/// <param name="ExportGroupPath">Export group or class the field belongs to.</param>
++/// <param name="FieldName">Field or function name.</param>
++/// <param name="Message">Why the first value could not be read.</param>
++/// <param name="TimeSeconds">Replay time of that value.</param>
++public sealed record DroppedReplayField(string ExportGroupPath, string FieldName, string Message, float TimeSeconds);
+diff --git a/src/Replay.Unreal/Parsing/BoundRpcFunction.cs b/src/Replay.Unreal/Parsing/BoundRpcFunction.cs
+index 390575c..035037e 100644
+--- a/src/Replay.Unreal/Parsing/BoundRpcFunction.cs
++++ b/src/Replay.Unreal/Parsing/BoundRpcFunction.cs
+@@ -11,4 +11,5 @@ public sealed class BoundRpcFunction
+     public bool CaptureDiagnosticFields { get; init; }
+     public BoundExportGroup? FunctionGroup { get; set; }
+     public IRpcDecoder? Decoder { get; init; }
++    public bool Optional { get; init; }
+ }
+\ No newline at end of file
+diff --git a/src/Replay.Unreal/Parsing/FieldBinding.cs b/src/Replay.Unreal/Parsing/FieldBinding.cs
+index d3b1f7d..aa36736 100644
+--- a/src/Replay.Unreal/Parsing/FieldBinding.cs
++++ b/src/Replay.Unreal/Parsing/FieldBinding.cs
+@@ -14,4 +14,5 @@ public struct FieldBinding
+     public Action<object, DecodedFieldValue, object?>? Assigner;
+     public object? AssignerState;
+     public string? DecodedMarker;
++    public bool Optional;
+ }
+diff --git a/src/Replay.Unreal/Parsing/FieldPayloadParser.cs b/src/Replay.Unreal/Parsing/FieldPayloadParser.cs
+index 6660986..fe6e9e9 100644
+--- a/src/Replay.Unreal/Parsing/FieldPayloadParser.cs
++++ b/src/Replay.Unreal/Parsing/FieldPayloadParser.cs
+@@ -158,7 +158,13 @@ public class FieldPayloadParser
+             DecodedPayloadResult result;
+             var wasDecoded = true;
+ 
+-            if (rpcFunction.Decoder is not null)
++            if (rpcFunction.Optional && (rpcFunction.Decoder is not null || rpcFunction.FunctionGroup is { Enabled: true }))
++            {
++                if (DecodeOptionalRpc(rpcPayload, rpcFunction, handle, ref context) is not { } optional)
++                    continue;
++                result = optional;
++            }
++            else if (rpcFunction.Decoder is not null)
+             {
+                 result = rpcFunction.Decoder.Decode(ref context, rpcPayload);
+                 EnsureRpcPayloadConsumed(rpcPayload, rpcFunction.Name, handle);
+@@ -195,6 +201,41 @@ public class FieldPayloadParser
+         return invocations;
+     }
+ 
++    private DecodedPayloadResult? DecodeOptionalRpc(
++        FBitArchive payload,
++        BoundRpcFunction function,
++        int handle,
++        ref FieldDecodeContext context)
++    {
++        var (path, categories, capture) = (context.ExportGroupPath, context.Categories, context.CaptureDiagnosticFields);
++        if (context.Diagnostics?.IsDropped(path, function.Name) == true) return null;
++        var outer = context.Diagnostics?.BeginOptional() ?? default;
++        DecodedPayloadResult? result = null;
++        string? failure = null;
++        try
++        {
++            result = function.Decoder is { } decoder
++                ? decoder.Decode(ref context, payload)
++                : ParseRepLayoutProperties(payload, function.FunctionGroup!, ref context, readPropertyChecksum: true);
++            EnsureRpcPayloadConsumed(payload, function.Name, handle);
++        }
++        catch (Exception exception) when (IsUnreadable(exception))
++        {
++            failure = exception.Message;
++        }
++
++        var warning = context.Diagnostics?.EndOptional(outer);
++        failure ??= warning;
++        if (failure is null) return result;
++        context.Diagnostics?.Drop(path, function.Name, failure, context.CurrentTimeSeconds);
++        (context.FieldName, context.Categories, context.CaptureDiagnosticFields) = (function.Name, categories, capture);
++        return null;
++    }
++
++    // What a wrong layout guess can raise. Limits of the caller and faults of this parser still end the traversal.
++    private static bool IsUnreadable(Exception exception) =>
++        exception is ArchiveReadException or OverflowException or InvalidOperationException or InvalidReplayDataException;
++
+     private bool ParseProperty(
+         FBitArchive payload,
+         BoundExportGroup boundGroup,
+@@ -232,16 +273,26 @@ public class FieldPayloadParser
+             return false;
+         }
+ 
++        if (fieldBinding.Optional && context.Diagnostics?.IsDropped(context.ExportGroupPath, context.FieldName) == true)
++        {
++            payload.SkipBits(payloadBits);
++            return false;
++        }
++
+         var fieldPayload = payload.ReadSubArchive((int)payloadBits);
+-        var decodedValue = fieldBinding.Decoder.Decode(ref context, fieldPayload);
+-        if (!fieldPayload.AtEnd)
++        DecodedFieldValue decodedValue;
++        if (fieldBinding.Optional)
+         {
+-            fieldPayload.EnsureFullyConsumed($"field '{fieldBinding.Name}' (handle {handle})");
++            if (!TryDecodeOptional(fieldPayload, fieldBinding, handle, payloadObject, ref context, out decodedValue))
++                return false;
++        }
++        else
++        {
++            decodedValue = DecodeField(fieldPayload, fieldBinding, handle, payloadObject, ref context);
+         }
+ 
+         if (decodedValue.HasValue)
+         {
+-            DecodedValueAssigner.Assign(payloadObject, fieldBinding, decodedValue);
+             decodedFieldCount++;
+             diagnosticFields?.Add(new DecodedReplayField(
+                 handle,
+@@ -254,6 +305,54 @@ public class FieldPayloadParser
+         return false;
+     }
+ 
++    private static DecodedFieldValue DecodeField(
++        FBitArchive fieldPayload,
++        in FieldBinding fieldBinding,
++        int handle,
++        object payloadObject,
++        ref FieldDecodeContext context)
++    {
++        var decodedValue = fieldBinding.Decoder!.Decode(ref context, fieldPayload);
++        if (!fieldPayload.AtEnd)
++        {
++            fieldPayload.EnsureFullyConsumed($"field '{fieldBinding.Name}' (handle {handle})");
++        }
++
++        if (decodedValue.HasValue && context.Diagnostics?.OptionalFailed != true)
++            DecodedValueAssigner.Assign(payloadObject, fieldBinding, decodedValue);
++        return decodedValue;
++    }
++
++    private static bool TryDecodeOptional(
++        FBitArchive fieldPayload,
++        in FieldBinding fieldBinding,
++        int handle,
++        object payloadObject,
++        ref FieldDecodeContext context,
++        out DecodedFieldValue decodedValue)
++    {
++        // A nested layout moves these two while it reads, and does not restore them when it fails.
++        var (name, categories) = (context.FieldName, context.Categories);
++        var outer = context.Diagnostics?.BeginOptional() ?? default;
++        string? failure = null;
++        decodedValue = default;
++        try
++        {
++            decodedValue = DecodeField(fieldPayload, fieldBinding, handle, payloadObject, ref context);
++        }
++        catch (Exception exception) when (IsUnreadable(exception))
++        {
++            failure = exception.Message;
++        }
++
++        var warning = context.Diagnostics?.EndOptional(outer);
++        failure ??= warning;
++        if (failure is null) return true;
++        context.Diagnostics?.Drop(context.ExportGroupPath, name, failure, context.CurrentTimeSeconds);
++        (context.FieldName, context.Categories) = (name, categories);
++        return false;
++    }
++
+     private static FieldBinding GetBinding(int handle, BoundExportGroup boundGroup)
+     {
+         if ((uint)handle < (uint)boundGroup.FieldsByHandle.Length)
+diff --git a/src/Replay.Unreal/Parsing/IExportGroupAwareFieldDecoder.cs b/src/Replay.Unreal/Parsing/IExportGroupAwareFieldDecoder.cs
+new file mode 100644
+index 0000000..b5b1348
+--- /dev/null
++++ b/src/Replay.Unreal/Parsing/IExportGroupAwareFieldDecoder.cs
+@@ -0,0 +1,9 @@
++using Replay.Models.Net;
++
++namespace Replay.Unreal.Parsing;
++
++/// <summary>A decoder of a nested layout that takes its handles from the replay's own field table.</summary>
++internal interface IExportGroupAwareFieldDecoder
++{
++    IFieldDecoder ResolveForGroup(NetFieldExportGroup group, uint handle);
++}
+diff --git a/src/Replay.Unreal/Parsing/ReplayExportBinder.cs b/src/Replay.Unreal/Parsing/ReplayExportBinder.cs
+index 8934b29..b948a0b 100644
+--- a/src/Replay.Unreal/Parsing/ReplayExportBinder.cs
++++ b/src/Replay.Unreal/Parsing/ReplayExportBinder.cs
+@@ -46,6 +46,9 @@ internal sealed class ReplayExportBinder
+             var binding = FieldBindingCompiler.Compile(
+                 fieldDesc, descriptor.Categories, _releaseVersion, replayGroup.NetFieldExports[h]?.Name);
+             binding.AssignerState = fieldDesc.BindingStateResolver?.Invoke(replayGroup);
++            binding.Optional = fieldDesc.Optional ?? descriptor.Optional;
++            if (binding.Decoder is IExportGroupAwareFieldDecoder groupAware)
++                binding.Decoder = groupAware.ResolveForGroup(replayGroup, h);
+             ApplySelection(ref binding, descriptor.Path, groupEnabled);
+             fields[h] = binding;
+         }
+@@ -108,6 +111,7 @@ internal sealed class ReplayExportBinder
+                 CaptureDiagnosticFields = _parseProfile.CaptureDiagnosticFields,
+                 FunctionGroup = functionGroup,
+                 Decoder = enabled ? decoder : null,
++                Optional = descriptor.Optional,
+             };
+ 
+             functions[handle.Value] = function;
+diff --git a/src/Replay.Unreal/Readers/ReplayDiagnosticCollector.cs b/src/Replay.Unreal/Readers/ReplayDiagnosticCollector.cs
+index d77aa71..477921b 100644
+--- a/src/Replay.Unreal/Readers/ReplayDiagnosticCollector.cs
++++ b/src/Replay.Unreal/Readers/ReplayDiagnosticCollector.cs
+@@ -7,6 +7,9 @@ internal sealed class ReplayDiagnosticCollector
+     public const int MaxRetainedDiagnostics = 1_000;
+ 
+     private readonly List<ReplayDiagnostic> _diagnostics = [];
++    private readonly Dictionary<(string Path, string Field), DroppedReplayField> _dropped = [];
++    private bool _optional;
++    private string? _optionalFailure;
+ 
+     public IReadOnlyList<ReplayDiagnostic> Diagnostics => _diagnostics;
+ 
+@@ -18,9 +21,41 @@ internal sealed class ReplayDiagnosticCollector
+         ? ReplayReadStatus.Completed
+         : ReplayReadStatus.CompletedWithWarnings;
+ 
++    public IReadOnlyCollection<DroppedReplayField> DroppedFields => _dropped.Values;
++
++    public bool IsDropped(string? path, string? field) =>
++        _dropped.Count != 0 && _dropped.ContainsKey((path ?? string.Empty, field ?? string.Empty));
++
++    public void Drop(string? path, string? field, string message, float timeSeconds) =>
++        _dropped.TryAdd((path ?? string.Empty, field ?? string.Empty), new(path ?? string.Empty, field ?? string.Empty, message, timeSeconds));
++
++    /// <summary>Until <see cref="EndOptional"/>, a warning marks the optional value as unreadable instead of the replay.</summary>
++    public (bool Optional, string? Failure) BeginOptional()
++    {
++        var outer = (_optional, _optionalFailure);
++        (_optional, _optionalFailure) = (true, null);
++        return outer;
++    }
++
++    /// <summary>The optional value being read already raised a warning.</summary>
++    public bool OptionalFailed => _optional && _optionalFailure is not null;
++
++    public string? EndOptional((bool Optional, string? Failure) outer)
++    {
++        var failure = _optionalFailure;
++        (_optional, _optionalFailure) = outer;
++        return failure;
++    }
++
+     public void Add(ReplayDiagnostic diagnostic)
+     {
+         ArgumentNullException.ThrowIfNull(diagnostic);
++        if (_optional)
++        {
++            _optionalFailure ??= diagnostic.Message;
++            return;
++        }
++
+         TotalDiagnosticCount = checked(TotalDiagnosticCount + 1);
+         if (_diagnostics.Count < MaxRetainedDiagnostics)
+         {
+diff --git a/src/Replay.Unreal/Readers/ReplayReaderContext.cs b/src/Replay.Unreal/Readers/ReplayReaderContext.cs
+index b0fcd8e..2684d00 100644
+--- a/src/Replay.Unreal/Readers/ReplayReaderContext.cs
++++ b/src/Replay.Unreal/Readers/ReplayReaderContext.cs
+@@ -65,6 +65,7 @@ internal sealed class ReplayReaderContext : IDisposable
+     internal ReplayDiagnosticCollector Diagnostics { get; }
+     internal ReplayReadStatus ReadStatus => Diagnostics.Status;
+     internal IReadOnlyList<ReplayDiagnostic> ReadDiagnostics => Diagnostics.Diagnostics;
++    internal IReadOnlyCollection<DroppedReplayField> DroppedFields => Diagnostics.DroppedFields;
+     internal long TotalDiagnosticCount => Diagnostics.TotalDiagnosticCount;
+     internal long SuppressedDiagnosticCount => Diagnostics.SuppressedDiagnosticCount;
+ 
+diff --git a/src/Replay.Valorant/Descriptors/ObjectReferenceArrayDecoder.cs b/src/Replay.Valorant/Descriptors/ObjectReferenceArrayDecoder.cs
+new file mode 100644
+index 0000000..8e87196
+--- /dev/null
++++ b/src/Replay.Valorant/Descriptors/ObjectReferenceArrayDecoder.cs
+@@ -0,0 +1,37 @@
++using Replay.Encoding.Archives;
++using Replay.Models.Descriptors;
++using Replay.Models.Net;
++using Replay.Models.Replay;
++using Replay.Unreal.Parsing;
++
++namespace Replay.Valorant.Descriptors;
++
++/// <summary>
++/// A replicated array of object references. RepLayout numbers the element directly after its array, so the element
++/// handle follows from the handle the replay gives the array.
++/// </summary>
++internal sealed class ObjectReferenceArrayDecoder : IFieldDecoder, IExportGroupAwareFieldDecoder
++{
++    private readonly IFieldDecoder? _array;
++
++    public ObjectReferenceArrayDecoder()
++    {
++    }
++
++    private ObjectReferenceArrayDecoder(uint elementHandle) =>
++        _array = RepLayoutArrayDecoders.DynamicArray(
++            new VersionedDefinition<ReplicatedObjectReference>(new(elementHandle, "Element")));
++
++    public IFieldDecoder ResolveForGroup(NetFieldExportGroup group, uint handle) =>
++        new ObjectReferenceArrayDecoder(handle + 1);
++
++    public DecodedFieldValue Decode(ref FieldDecodeContext context, FBitArchive archive)
++    {
++        var value = (_array ?? throw new InvalidOperationException("The array has no field table yet.")).Decode(ref context, archive);
++        // An element without a reference means the numbering is not the expected one.
++        if (((ReplicatedObjectReference?[])value.ObjectValue!).Any(element => element is { NetGuid: null }))
++            throw new ArchiveReadException(ArchiveErrorCode.InvalidData, nameof(ObjectReferenceArrayDecoder),
++                archive.Position, archive.Length, 0, "An array element carries no object reference.");
++        return value;
++    }
++}
+diff --git a/src/Replay.Valorant/Descriptors/ValorantDescriptors.cs b/src/Replay.Valorant/Descriptors/ValorantDescriptors.cs
+index 020141f..7f03fd2 100644
+--- a/src/Replay.Valorant/Descriptors/ValorantDescriptors.cs
++++ b/src/Replay.Valorant/Descriptors/ValorantDescriptors.cs
+@@ -58,6 +58,7 @@ public static class ValorantDescriptors
+         catalog.AddSubobjectClassPath("LocationalEffectManager", "/Script/ShooterGame.LocationalEffectManagerComponent");
+         catalog.AddSubobjectClassPath("DamageHandlerComponent", "/Script/ShooterGame.DamageableComponent");
+         catalog.AddSubobjectClassPath("ForceModuleManager", "/Script/ShooterGame.ForceModuleManagerComponent");
++        catalog.AddSubobjectClassPath("PlayerScoreComponent", "/Script/ShooterGame.PlayerScoreComponent");
+         catalog.AddSubobjectClassPath("Comp_BombEvents", "/Game/GameModes/Components/Comp_BombEvents.Comp_BombEvents_C");
+         catalog.AddSubobjectClassPath("InventoryComponent", "/Script/ShooterGame.AresInventory");
+         catalog.AddSubobjectClassPath("MoneyManagementComponent", "/Script/ShooterGame.MoneyManagementComponent");
+@@ -194,11 +195,14 @@ public static class ValorantDescriptors
+         catalog.Add(new MultiItemSlotDescriptor());
+         catalog.Add(new PurchasedItemComponentDescriptor());
+         foreach (var gun in GunActorDescriptor.ClassPaths) catalog.Add(new GunActorDescriptor(gun));
++        catalog.Add(new MeleeActorDescriptor());
+         catalog.Add(new MoneyManagementComponentDescriptor());
+         catalog.Add(new GunRequestComponentClassNetCacheDescriptor());
+         catalog.Add(new AttachedDamageSectionComponentDescriptor());
+         catalog.Add(new BombCombatReportComponentDescriptor());
+         catalog.Add(new BombGameStateDescriptor());
++        catalog.Add(new BaseTeamStateDescriptor());
++        catalog.Add(new PlayerScoreComponentDescriptor());
+         catalog.Add(new TimedBombDescriptor());
+         catalog.Add(new BombPlayerStateDescriptor());
+         catalog.Add(new ChildDamageSectionComponentDescriptor());
+diff --git a/src/Replay.Valorant/Descriptors/ValorantPathAliasProvider.cs b/src/Replay.Valorant/Descriptors/ValorantPathAliasProvider.cs
+index 422a017..aa13a8a 100644
+--- a/src/Replay.Valorant/Descriptors/ValorantPathAliasProvider.cs
++++ b/src/Replay.Valorant/Descriptors/ValorantPathAliasProvider.cs
+@@ -1,10 +1,14 @@
+ using Replay.Models.Descriptors;
+ using Replay.Valorant.Descriptors.Agents.Sequoia;
++using Replay.Valorant.GameState;
+ 
+ namespace Replay.Valorant.Descriptors;
+ 
+ internal sealed class ValorantPathAliasProvider : IReplayPathAliasProvider
+ {
++    private static readonly string BombGameStatePath = new BombGameStateDescriptor().Path;
++    private static readonly string BombPlayerStatePath = new BombPlayerStateDescriptor().Path;
++
+     public static ValorantPathAliasProvider Instance { get; } = new();
+ 
+     private ValorantPathAliasProvider()
+@@ -25,6 +29,16 @@ internal sealed class ValorantPathAliasProvider : IReplayPathAliasProvider
+             return isCache ? SequoiaDescriptors.ArenaCoverPath + cacheSuffix : SequoiaDescriptors.ArenaCoverPath;
+         }
+ 
++        // Every round mode has its own game and player state class over the same native fields. Fields bind by name.
++        const string gameModesRoot = "/Game/GameModes/";
++        if (classPath.StartsWith(gameModesRoot, StringComparison.Ordinal) && !classPath.Contains(':'))
++        {
++            var statePath = classPath.EndsWith("GameState_C", StringComparison.Ordinal) ? BombGameStatePath
++                : classPath.EndsWith("PlayerState_C", StringComparison.Ordinal) ? BombPlayerStatePath
++                : null;
++            if (statePath is not null) return isCache ? statePath + cacheSuffix : statePath;
++        }
++
+         const string coreSegment = "/_Core/";
+         const string charactersRoot = "/Game/Characters/";
+ 
+diff --git a/src/Replay.Valorant/GameState/AresRoundResults.cs b/src/Replay.Valorant/GameState/AresRoundResults.cs
+index 25375b9..558c567 100644
+--- a/src/Replay.Valorant/GameState/AresRoundResults.cs
++++ b/src/Replay.Valorant/GameState/AresRoundResults.cs
+@@ -1,6 +1,7 @@
+ using Replay.Encoding.Archives;
+ using Replay.Models.Descriptors;
+ using Replay.Models.Diagnostics;
++using Replay.Models.Net;
+ using Replay.Unreal.Parsing;
+ using Replay.Valorant.Descriptors;
+ 
+@@ -199,7 +200,7 @@ internal sealed class AresRoundResultsDecoder : IFieldDecoder
+             message);
+ }
+ 
+-internal sealed class CompatibleAresRoundResultsDecoder : IFieldDecoder
++internal sealed class CompatibleAresRoundResultsDecoder : IFieldDecoder, IExportGroupAwareFieldDecoder
+ {
+     private readonly AresRoundResultHandles _handles;
+     private readonly AresRoundResultsDecoder _decoder;
+@@ -210,6 +211,11 @@ internal sealed class CompatibleAresRoundResultsDecoder : IFieldDecoder
+         _decoder = new AresRoundResultsDecoder(handles);
+     }
+ 
++    public IFieldDecoder ResolveForGroup(NetFieldExportGroup group, uint handle) =>
++        AresRoundResultHandles.FromFieldTable(group, handle) is { } handles && handles != _handles
++            ? new CompatibleAresRoundResultsDecoder(handles)
++            : this;
++
+     public DecodedFieldValue Decode(ref FieldDecodeContext context, FBitArchive archive)
+     {
+         string? fallbackReason;
+@@ -257,6 +263,29 @@ internal readonly record struct AresRoundResultHandles(
+     public static AresRoundResultHandles Release1305 { get; } = new("13.05", 82, 83, 84, 85);
+     public static AresRoundResultHandles Release1309 { get; } =
+         new("13.09", 83, 84, 91, 92, WinningTeamMode: 82, TeamResults: 85);
++
++    // The struct is flattened behind its array in the field table. The span only has to end before unrelated fields.
++    private const uint StructSpan = 24;
++
++    /// <summary>
++    /// The handles this replay itself gives the struct members, so a patch that moves them still reads. A member the
++    /// replay never sent has no name in the table and gets no handle. Null when no member is named.
++    /// </summary>
++    public static AresRoundResultHandles? FromFieldTable(NetFieldExportGroup group, uint roundResults)
++    {
++        uint? Handle(string name)
++        {
++            for (var i = roundResults + 1; i <= roundResults + StructSpan && i < group.NetFieldExportsLength; i++)
++                if (group.NetFieldExports[i]?.Name == name) return i;
++            return null;
++        }
++
++        const uint None = uint.MaxValue - 1;
++        return Handle("WinningTeam") is null && Handle("RoundResult") is null
++            ? null
++            : new("replay field table", Handle("WinningTeam") ?? None, Handle("WinningTeamRole") ?? None, Handle("RoundResult") ?? None,
++                Handle("EliminatedTeams") ?? None, Handle("WinningTeamMode"), Handle("TeamResults"));
++    }
+ }
+ 
+ internal sealed class UnsupportedRoundResultsLayoutException(uint handle)
+diff --git a/src/Replay.Valorant/GameState/BaseTeamStateDescriptor.cs b/src/Replay.Valorant/GameState/BaseTeamStateDescriptor.cs
+new file mode 100644
+index 0000000..d7d8e7b
+--- /dev/null
++++ b/src/Replay.Valorant/GameState/BaseTeamStateDescriptor.cs
+@@ -0,0 +1,35 @@
++using Replay.Models.Descriptors;
++using Replay.Models.Net;
++using Replay.Unreal.Parsing;
++using Replay.Valorant.Descriptors;
++
++namespace Replay.Valorant.GameState;
++
++/// <summary>One team of the match. <c>AShooterPlayerState.AssignedTeamState</c> names this actor for each player.</summary>
++public sealed class BaseTeamStateDescriptor : ExportGroupDescriptor<BaseTeamStateDescriptor>
++{
++    public override string Path => "/Script/ShooterGame.BaseTeamState";
++    public override ExportCategory Categories => ExportCategory.GameState;
++    public override ExportGroupKind Kind => ExportGroupKind.Actor;
++    public override bool Optional => true;
++
++    /// <summary>Sparse player states of this team; an element that did not change is null.</summary>
++    public ReplicatedObjectReference?[]? TeamPlayerStates { get; set; }
++
++    /// <summary>Component that round and match results name as the winner. Its object name is the team name.</summary>
++    public NetObjectReference TeamComponent { get; set; }
++    public AresTeamRole InitialRole { get; set; }
++    public AresTeamRole TeamRole { get; set; }
++    public int Wins { get; set; }
++    public int Points { get; set; }
++
++    protected override void Configure()
++    {
++        AddProperty(x => x.TeamPlayerStates).Decode(new ObjectReferenceArrayDecoder());
++        AddProperty(x => x.TeamComponent).ObjectNetGuid();
++        AddProperty(x => x.InitialRole).EnumRemainingBits();
++        AddProperty(x => x.TeamRole).EnumRemainingBits();
++        AddProperty(x => x.Wins).Int32();
++        AddProperty(x => x.Points).Int32();
++    }
++}
+diff --git a/src/Replay.Valorant/GameState/BombCombatReportComponentDescriptor.cs b/src/Replay.Valorant/GameState/BombCombatReportComponentDescriptor.cs
+index 38e1a46..eaa901e 100644
+--- a/src/Replay.Valorant/GameState/BombCombatReportComponentDescriptor.cs
++++ b/src/Replay.Valorant/GameState/BombCombatReportComponentDescriptor.cs
+@@ -11,6 +11,7 @@ public sealed class BombCombatReportComponentDescriptor : ExportGroupDescriptor<
+     public override string Path => "/Game/GameModes/Bomb/Bomb_CombatReportComponent.Bomb_CombatReportComponent_C";
+     public override ExportCategory Categories => ExportCategory.GameState | ExportCategory.Gunplay;
+     public override ExportGroupKind Kind => ExportGroupKind.Component;
++    public override bool Optional => true;
+ 
+     public CombatReportArrayUpdate<CombatRoundReportUpdate>? Rounds { get; set; }
+     public int RoundNum { get; set; }
+diff --git a/src/Replay.Valorant/GameState/BombGameStateClassNetCacheDescriptor.cs b/src/Replay.Valorant/GameState/BombGameStateClassNetCacheDescriptor.cs
+index b024e55..9b3a64f 100644
+--- a/src/Replay.Valorant/GameState/BombGameStateClassNetCacheDescriptor.cs
++++ b/src/Replay.Valorant/GameState/BombGameStateClassNetCacheDescriptor.cs
+@@ -8,6 +8,7 @@ namespace Replay.Valorant.GameState;
+ public sealed class BombGameStateClassNetCacheDescriptor : ClassNetCacheDescriptor<BombGameStateClassNetCacheDescriptor>
+ {
+     public override string Path => "/Game/GameModes/Bomb/BombGameState.BombGameState_C_ClassNetCache";
++    public override bool Optional => true;
+ 
+     protected override void Configure()
+     {
+diff --git a/src/Replay.Valorant/GameState/BombGameStateDescriptor.cs b/src/Replay.Valorant/GameState/BombGameStateDescriptor.cs
+index 4287de1..8750acd 100644
+--- a/src/Replay.Valorant/GameState/BombGameStateDescriptor.cs
++++ b/src/Replay.Valorant/GameState/BombGameStateDescriptor.cs
+@@ -11,6 +11,7 @@ public sealed class BombGameStateDescriptor : ExportGroupDescriptor<BombGameStat
+     public override string Path => "/Game/GameModes/Bomb/BombGameState.BombGameState_C";
+     public override ExportCategory Categories => ExportCategory.GameState | ExportCategory.Economy;
+     public override ExportGroupKind Kind => ExportGroupKind.Actor;
++    public override bool Optional => true;
+ 
+     public double ReplicatedWorldTimeSecondsDouble { get; set; }
+     public string? MatchState { get; set; }
+diff --git a/src/Replay.Valorant/GameState/BombPlayerStateDescriptor.cs b/src/Replay.Valorant/GameState/BombPlayerStateDescriptor.cs
+index eab103b..34b479b 100644
+--- a/src/Replay.Valorant/GameState/BombPlayerStateDescriptor.cs
++++ b/src/Replay.Valorant/GameState/BombPlayerStateDescriptor.cs
+@@ -11,6 +11,7 @@ public sealed class BombPlayerStateDescriptor : ExportGroupDescriptor<BombPlayer
+     public override string Path => "/Game/GameModes/Bomb/BombPlayerState.BombPlayerState_C";
+     public override ExportCategory Categories => ExportCategory.GameState | ExportCategory.Gunplay | ExportCategory.Inventory | ExportCategory.Economy;
+     public override ExportGroupKind Kind => ExportGroupKind.Actor;
++    public override bool Optional => true;
+ 
+     public int PlayerId { get; set; }
+     public RiotUniqueNetId? UniqueId { get; set; }
+@@ -18,7 +19,9 @@ public sealed class BombPlayerStateDescriptor : ExportGroupDescriptor<BombPlayer
+     public int CompetitiveTier { get; set; }
+     public string? Subject { get; set; }
+     public NetObjectReference SpectatedPlayer { get; set; }
++    public NetObjectReference AssignedTeamState { get; set; }
+     public NetObjectReference PlayerInfo { get; set; }
++    public NetObjectReference PlayerScoreComponent { get; set; }
+     public NetObjectReference SpawnedCharacter { get; set; }
+     public NetObjectReference PossessedCharacter { get; set; }
+     public bool UltimateActive { get; set; }
+@@ -40,9 +43,12 @@ public sealed class BombPlayerStateDescriptor : ExportGroupDescriptor<BombPlayer
+         AddProperty(x => x.CompetitiveTier, ExportCategory.GameState).Int32();
+         AddProperty(x => x.Subject, ExportCategory.GameState | ExportCategory.Inventory | ExportCategory.Economy).FString();
+         AddProperty(x => x.SpectatedPlayer, ExportCategory.GameState).ObjectNetGuid();
++        AddProperty(x => x.AssignedTeamState, ExportCategory.GameState).ObjectNetGuid();
+         AddProperty(x => x.PlayerInfo, ExportCategory.GameState | ExportCategory.Economy).ObjectNetGuid();
+-        AddProperty(x => x.SpawnedCharacter, ExportCategory.GameState | ExportCategory.Gunplay | ExportCategory.Inventory).ObjectNetGuid();
+-        AddProperty(x => x.PossessedCharacter, ExportCategory.GameState | ExportCategory.Gunplay | ExportCategory.Inventory).ObjectNetGuid();
++        AddProperty(x => x.PlayerScoreComponent, ExportCategory.GameState).ObjectNetGuid();
++        // Without these two no player can be joined to a character, so a replay that hides them is not readable.
++        AddProperty(x => x.SpawnedCharacter, ExportCategory.GameState | ExportCategory.Gunplay | ExportCategory.Inventory).ObjectNetGuid().Required();
++        AddProperty(x => x.PossessedCharacter, ExportCategory.GameState | ExportCategory.Gunplay | ExportCategory.Inventory).ObjectNetGuid().Required();
+         AddProperty("bUltimateActive", x => x.UltimateActive, ExportCategory.GameState).Bool();
+         AddProperty(x => x.NumUltimatePoints, ExportCategory.GameState).Int32();
+         AddProperty(x => x.TotalAcquiredUltimatePoints, ExportCategory.GameState).Int32();
+diff --git a/src/Replay.Valorant/GameState/PlayerScoreComponentDescriptor.cs b/src/Replay.Valorant/GameState/PlayerScoreComponentDescriptor.cs
+new file mode 100644
+index 0000000..d2bfb41
+--- /dev/null
++++ b/src/Replay.Valorant/GameState/PlayerScoreComponentDescriptor.cs
+@@ -0,0 +1,17 @@
++using Replay.Models.Descriptors;
++using Replay.Unreal.Parsing;
++
++namespace Replay.Valorant.GameState;
++
++/// <summary>Combat score of one player. <c>AShooterPlayerState.PlayerScoreComponent</c> names this component.</summary>
++public sealed class PlayerScoreComponentDescriptor : ExportGroupDescriptor<PlayerScoreComponentDescriptor>
++{
++    public override string Path => "/Script/ShooterGame.PlayerScoreComponent";
++    public override ExportCategory Categories => ExportCategory.GameState;
++    public override ExportGroupKind Kind => ExportGroupKind.Component;
++    public override bool Optional => true;
++
++    public int Score { get; set; }
++
++    protected override void Configure() => AddProperty(x => x.Score).Int32();
++}
+diff --git a/src/Replay.Valorant/Inventory/GunActorDescriptor.cs b/src/Replay.Valorant/Inventory/GunActorDescriptor.cs
+index 4269f7e..39c7181 100644
+--- a/src/Replay.Valorant/Inventory/GunActorDescriptor.cs
++++ b/src/Replay.Valorant/Inventory/GunActorDescriptor.cs
+@@ -1,6 +1,7 @@
+ using Replay.Models.Descriptors;
+ using Replay.Models.Net;
+ using Replay.Unreal.Parsing;
++using Replay.Valorant.Descriptors;
+ 
+ namespace Replay.Valorant.Inventory;
+ 
+@@ -39,12 +40,14 @@ public sealed class GunActorDescriptor(string path) : ExportGroupDescriptor<GunA
+     public override string Path => path;
+     public override ExportCategory Categories => ExportCategory.Inventory;
+     public override ExportGroupKind Kind => ExportGroupKind.Actor;
++    public override bool Optional => true;
+     public override object CreatePayloadInstance() => new GunActorDescriptor(path);
+ 
+     public NetObjectReference? Owner { get; set; }
+     public NetObjectReference? OwningPrimaryDataAsset { get; set; }
+     public NetObjectReference? SkinDataAsset { get; set; }
+     public NetObjectReference? SkinLevelDataAsset { get; set; }
++    public ReplicatedObjectReference?[]? AttachmentDataAssets { get; set; }
+     public NetObjectReference? ChromaDataAsset { get; set; }
+     public NetObjectReference? CharmDataAsset { get; set; }
+     public NetObjectReference? CharmLevelDataAsset { get; set; }
+@@ -56,6 +59,7 @@ public sealed class GunActorDescriptor(string path) : ExportGroupDescriptor<GunA
+         AddProperty(x => x.OwningPrimaryDataAsset).ObjectNetGuid();
+         AddProperty(x => x.SkinDataAsset).ObjectNetGuid();
+         AddProperty(x => x.SkinLevelDataAsset).ObjectNetGuid();
++        AddProperty(x => x.AttachmentDataAssets).Decode(new ObjectReferenceArrayDecoder());
+         AddProperty(x => x.ChromaDataAsset).ObjectNetGuid();
+         AddProperty(x => x.CharmDataAsset).ObjectNetGuid();
+         AddProperty(x => x.CharmLevelDataAsset).ObjectNetGuid();
+diff --git a/src/Replay.Valorant/Inventory/MeleeActorDescriptor.cs b/src/Replay.Valorant/Inventory/MeleeActorDescriptor.cs
+new file mode 100644
+index 0000000..f485eea
+--- /dev/null
++++ b/src/Replay.Valorant/Inventory/MeleeActorDescriptor.cs
+@@ -0,0 +1,29 @@
++using Replay.Models.Descriptors;
++using Replay.Models.Net;
++using Replay.Unreal.Parsing;
++
++namespace Replay.Valorant.Inventory;
++
++/// <summary>Cosmetic and ownership fields of the knife. Every knife skin uses this one actor class; it has no buddy.</summary>
++public sealed class MeleeActorDescriptor : ExportGroupDescriptor<MeleeActorDescriptor>
++{
++    public override string Path => "/Game/Equippables/Melee/Ability_Melee_Base.Ability_Melee_Base_C";
++    public override ExportCategory Categories => ExportCategory.Inventory;
++    public override ExportGroupKind Kind => ExportGroupKind.Actor;
++    public override bool Optional => true;
++
++    public NetObjectReference? Owner { get; set; }
++    public NetObjectReference? OwningPrimaryDataAsset { get; set; }
++    public NetObjectReference? SkinDataAsset { get; set; }
++    public NetObjectReference? SkinLevelDataAsset { get; set; }
++    public NetObjectReference? ChromaDataAsset { get; set; }
++
++    protected override void Configure()
++    {
++        AddProperty(x => x.Owner).ObjectNetGuid();
++        AddProperty(x => x.OwningPrimaryDataAsset).ObjectNetGuid();
++        AddProperty(x => x.SkinDataAsset).ObjectNetGuid();
++        AddProperty(x => x.SkinLevelDataAsset).ObjectNetGuid();
++        AddProperty(x => x.ChromaDataAsset).ObjectNetGuid();
++    }
++}
+diff --git a/src/Replay.Valorant/ValorantReplayReadResult.cs b/src/Replay.Valorant/ValorantReplayReadResult.cs
+index 6e17835..f14c09b 100644
+--- a/src/Replay.Valorant/ValorantReplayReadResult.cs
++++ b/src/Replay.Valorant/ValorantReplayReadResult.cs
+@@ -27,4 +27,8 @@ public sealed record ValorantReplayReadResult(
+     IReadOnlyList<ReplayDiagnostic> Diagnostics,
+     long TotalDiagnosticCount,
+     long SuppressedDiagnosticCount,
+-    IReadOnlyList<ReplayExportGroupSummary> ExportGroups);
++    IReadOnlyList<ReplayExportGroupSummary> ExportGroups)
++{
++    /// <summary>Optional fields and functions left out because a value could not be read; consumers must not trust their earlier rows.</summary>
++    public IReadOnlyList<DroppedReplayField> DroppedFields { get; init; } = [];
++}
+diff --git a/src/Replay.Valorant/ValorantReplayReader.cs b/src/Replay.Valorant/ValorantReplayReader.cs
+index 0ae8728..0e8d474 100644
+--- a/src/Replay.Valorant/ValorantReplayReader.cs
++++ b/src/Replay.Valorant/ValorantReplayReader.cs
+@@ -314,7 +314,13 @@ public sealed class ValorantReplayReader
+             Array.AsReadOnly(context.ReadDiagnostics.ToArray()),
+             context.TotalDiagnosticCount,
+             context.SuppressedDiagnosticCount,
+-            Array.AsReadOnly(groups));
++            Array.AsReadOnly(groups))
++        {
++            DroppedFields = Array.AsReadOnly(context.DroppedFields
++                .OrderBy(field => field.ExportGroupPath, StringComparer.Ordinal)
++                .ThenBy(field => field.FieldName, StringComparer.Ordinal)
++                .ToArray()),
++        };
+     }
+ 
+     private static ReplayPacketStatistics Snapshot(Unreal.Packets.RawPacketStats stats) => new(
