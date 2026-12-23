@@ -11,7 +11,7 @@ ability that has one."""
 import hashlib, json, re, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ability_arms import DEFAULT_ATTACH, Clips, attach_point, by_direction, components, containers, equipment, materials, montages, owner, replaced, rotator, slot_map, vector, with_defaults  # noqa: E402
+from ability_arms import DEFAULT_ATTACH, Clips, attach_point, by_direction, components, containers, equipment, materials, montages, on_model, owner, replaced, rotator, slot_map, vector, with_defaults  # noqa: E402
 from effect_source import game_path, leaf, package_file, package_of, reference  # noqa: E402
 
 SCHEMA, FOLDER, PREFIX, BODY = 'mvm-ability-pov-supplement-1', 'ability-3p', 'ab3p:', '/Game/Characters/_Core/3P/Models/Core_Skeleton'
@@ -83,10 +83,8 @@ def named_for(code):
 
 def refused(source):
     def why(path, target):
-        if '/1P/' in path or '/3P/' not in path or 'FP_' in leaf(path): return 'not a third-person animation'
-        facts = source.facts(path)
-        if target == 'body' and facts and facts.get('SkeletonPath') and not {'Spine1', 'R_Hand', 'L_Hand'} <= {b['Name'] for b in (source.facts(facts['SkeletonPath']) or {}).get('Bones') or []}: return OTHER
-        return None
+        facts = source.facts(path); other = target == 'body' and facts and facts.get('SkeletonPath') and not {'Spine1', 'R_Hand', 'L_Hand'} <= {b['Name'] for b in (source.facts(facts['SkeletonPath']) or {}).get('Bones') or []}
+        return 'not a third-person animation' if 'FP_' in leaf(path) or not other and ('/1P/' in path or '/3P/' not in path) else OTHER if other else None
     return why
 
 
@@ -120,13 +118,18 @@ def compact(clips, used):
     return bytes(data), records
 
 
+def needs_own(source, found):
+    """Whether a held model sits on a point of the body that the shared skeleton does not have."""
+    facts = source.facts(BODY) or {}; return any(a['mesh'] and a['attach'] and not attach_point(facts, a['attach'], '') for a in found['abilities'])
+
+
 def stage(source, exported, found, files):
     """Writes ability-3p/ through files. Returns ({routes, held, models}, what was left out and why)."""
     code = found['code']; clips = Clips(exported, named_for(code), refused(exported)); left = []; body, held_model, bases, rigs = [], [], [], []; skeletons = {}; done = set()
     for r in found['casts']:
         records = montages(clips, r['montage'], r['target'], r['equipment_class'] or '')
         if not records:
-            if (reasons := {clips.missing[c] for c in named_in(clips.s, r['montage']) if c in clips.missing}) != {OTHER}: left.append({'class': leaf(r['fxc']), 'reason': f"third-person movement not readable: {leaf(r['montage'])} ({', '.join(sorted(reasons)) or 'not exported'})"})
+            if (reasons := {clips.missing[c] for c in named_in(clips.s, r['montage']) if c in clips.missing}) != {OTHER}: left.append({'class': leaf(r['fxc']), 'reason': f"third-person movement not readable: {leaf(r['montage'])} ({', '.join(sorted(reasons)) or ('it names no animation' if clips.s.has(r['montage']) else 'not exported')})"})
             continue
         for record in records:
             route = {**record, **{k: r[k] for k in ('fxc', 'component', 'target', 'stop_with_effect', 'play_rate', 'pitch_variant_degrees', 'motion_direction_degrees', 'equipment_class') if k in r}, 'native_slot': record['slots'][0], 'start_time': 0, 'agent': code, 'bone_filter': [], 'source_montage_path': r['montage'], 'evidence': 'Effect container class; its slot, sections, angles and rates'}
@@ -142,7 +145,7 @@ def stage(source, exported, found, files):
                     if record and not record['additive']: slots[part][role] = {'clip': record['name'], 'rate_scale': record['rate_scale'] * chosen[1], 'loop': True}; break
         if slots['upper']: bases.append({'agent': code, 'equipment_class': a['class'], 'upper_slots': slots['upper'], 'lower_slots': slots['lower'], 'loop': True, 'source_property': 'CharacterAnimsUpperBody3P / CharacterAnimsLowerBody3P', 'source_cdo': a['package'], 'evidence': 'Class animation slots; walk and run are the samples straight ahead of its movement blend (best guess)'})
         if not a['mesh']: continue
-        facts = source.facts(a['mesh']); socket = a['attach'] or DEFAULT_ATTACH; on = attach_point(source.facts(BODY) or {}, socket, 'Class attach point' if a['attach'] else 'Class attach point not stated (best guess)')
+        facts = source.facts(a['mesh']); socket = a['attach'] or DEFAULT_ATTACH; on = on_model(exported, source.facts(BODY) or {}, code, '3P', socket, 'Class attach point' if a['attach'] else 'Class attach point not stated (best guess)')
         if not facts or not source.file(a['mesh'], '.glb') or not on: left.append({'class': a['class'], 'reason': 'its third-person model has no known place on the body: ' + socket if facts else 'its third-person model was not exported'}); continue
         own = a['component']; relative = lambda r: {'rotation_ue_quat': rotator(r.get('rotation')), 'translation_ue_cm': vector(r.get('location'), (0, 0, 0)), 'scale': vector(r.get('scale'), (1, 1, 1))}
 

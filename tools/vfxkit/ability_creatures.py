@@ -15,7 +15,7 @@ from effect_source import game_path, leaf, package_file, package_of  # noqa: E40
 
 SCHEMA, ROW, MAX_BINARY = 'mvm-ability-creatures-1', 12, 64 << 20
 # State -> clip name endings, best first. A clip name is <kind>_<agent>_S0_<slot>_<creature>_<state>.
-STATES = {'run': ('Run', 'Run_N', 'Run_Loop', 'Run_Loop_A', 'Walk_N', 'Walk', 'Fly', 'Fly_Loop', 'Attack_Loop', 'N', 'Loop'), 'idle': ('Idle', 'Idle_Loop', 'Alert_Idle', 'Activate_Idle'), 'intro': ('Intro', 'Spawn', 'Deploy', 'Reactivate'),
+STATES = {'run': ('Run', 'Run_N', 'Run_Loop', 'Run_Loop_A', 'Walk_N', 'Walk', 'Fly', 'Fly_Loop', 'Attack_Loop', 'N', 'Loop'), 'idle': ('Idle', 'Idle_Loop', 'Alert_Idle', 'Activate_Idle', 'Active'), 'intro': ('Intro', 'Spawn', 'Deploy', 'Reactivate'),
           'attack_intro': ('Attack_Aggro_Intro', 'Attack_Intro', 'Explode_Jump_Intro'), 'attack': ('Attack_Aggro_Loop', 'Attack_Loop', 'Attack', 'Explode_Jump', 'Detonate', 'Fire'), 'plant': ('Bomb_Activate',),
           'defuse_intro': ('Bomb_DeActivate_Intro',), 'defuse': ('Bomb_DeActivate_Loop',), 'jump': ('Jump',), 'fall': ('Fall', 'Jump_Loop'), 'land': ('Land', 'Jump_Land'), 'death': ('Death', 'Deactivate', 'Explode_Jump_Death'),
           'walk': ('Walk_N', 'Walk'), 'turn_left': ('Turn_L', 'L_Turn', 'TurnW_90', 'Turn_W_90'), 'turn_right': ('Turn_R', 'R_Turn', 'TurnE_90', 'Turn_E_90')}
@@ -34,7 +34,7 @@ def states_of(names, body=''):
     found = {}; own = subject(re.sub(r'_Skelmesh$', '', body, flags=re.I))
     for state, endings in STATES.items():
         for ending in endings:
-            fits = [n for n in names if n.lower().endswith('_' + ending.lower()) and not (state == 'intro' and re.search(r'(attack|activate|jump)_intro$', n, re.I)) and not (ending == 'Attack_Loop' and state == 'run')]
+            fits = [n for n in names if n.lower().endswith('_' + ending.lower()) and not (state == 'intro' and re.search(r'(attack|activate|jump)_intro$', n, re.I)) and not (ending == 'Attack_Loop' and state == 'run') and not n.lower().endswith('_non_' + ending.lower())]
             if fits: found[state] = min(fits, key=lambda n: (not subject(n).startswith(own), len(n), n)); break
     return found
 
