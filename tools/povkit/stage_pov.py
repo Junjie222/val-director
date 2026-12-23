@@ -221,6 +221,21 @@ class Stage:
         if omitted: record['omitted_materials'] = omitted
         return record
 
+    def scope_picture(self, root, name, relative):
+        """{'picture', 'mask', 'clip'} of the flat card a player looks through while the zoom of a scoped weapon is complete, or None. The
+        card's material is cut out: the blue channel of its AEM picture says where it is solid."""
+        source = root / 'export' / (CONTENT + name + '.glb')
+        if not source.is_file(): return None
+        definitions = {path.stem: path for path in (root / 'export').rglob('*.json')}
+        for material in glb_document(source).get('materials', []):
+            path = definitions.get(material.get('name', '')); definition = load(path) if path else {}; textures = definition.get('Textures') or {}; parameters = definition.get('Parameters') or {}
+            files = [root / 'export' / (CONTENT + key + '.png') if key else None for key in (package(textures.get(role)) for role in ('Albedo', 'AEM'))]
+            if parameters.get('BlendMode') != 1 or not all(file and file.is_file() for file in files): continue
+            clip = ((parameters.get('Properties') or {}).get('BasePropertyOverrides') or {}).get('OpacityMaskClipValue')
+            return {'picture': self.copy(files[0], relative + '.png'), 'mask': self.copy(files[1], relative + '-mask.png'), 'clip': clip if isinstance(clip, (int, float)) and 0 < clip < 1 else 1 / 3,
+                    'source_package': CONTENT + name}
+        return None
+
     # ---- clips -------------------------------------------------------------------------------------------------------------
     def pack(self, target, key):
         """Appends one sequence's frames to the binary once and returns its record."""
@@ -329,6 +344,8 @@ class Stage:
         record = dict(code=code, class_path='/Game/' + class_name, **self.rig(root, mesh, f'weapons/{code}.glb')); record['attachments'] = []  # class_path: how a replay names a gun on the ground
         record.update(self.zoom(class_name))
         self.check('weapon_has_a_textured_material', bool(record['materials']), name)
+        for card in row.get('scope_pictures') or []:
+            if picture := self.scope_picture(root, card[:-len('.uasset')], f'attachments/{code}-scope'): record['scope_picture'] = picture
         parts = {path[:-len('.uasset')] for path in row['parts']}; static_magazine = False
         nodes = {(node.get('Properties') or {}).get('InternalVariableName'): node['Properties'] for owner in self.classes.chain(class_name) for node in self.classes.objects(owner) if node.get('Type') == 'SCS_Node'}
         for component in ('Magazine_1P', 'SecondaryMagazine_1P'):
