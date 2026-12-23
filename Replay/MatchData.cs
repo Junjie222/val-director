@@ -91,7 +91,7 @@ public sealed partial class MatchData
  // the eye offset / POV FOV convention from its manifest when the match data leaves them null (labelled inferred in the manifest).
  internal static MatchData Load(string directory,ReplayPack pack)
  {
-  var json=ReadPinned(Path.Combine(directory,"match-data.json"),pack.MatchDataSha256,8<<20);var bin=ReadPinned(Path.Combine(directory,"player-tracks.bin"),pack.TracksSha256,64<<20);
+  var json=ReadPinned(Path.Combine(directory,"match-data.json"),pack.MatchDataSha256,8<<20);var bin=ReadPinned(Path.Combine(directory,"player-tracks.bin"),pack.TracksSha256,256<<20);
   ReadPinned(Path.Combine(directory,"gunfire.json"),pack.GunfireSha256,16<<20);
   using(var manifest=JsonDocument.Parse(ReadPinned(Path.Combine(directory,"manifest.json"),pack.ManifestSha256,1<<20)))
   {var o=manifest.RootElement.GetProperty("outputs");Require(o.GetProperty("match-data.json").GetProperty("sha256").GetString()==pack.MatchDataSha256&&o.GetProperty("player-tracks.bin").GetProperty("sha256").GetString()==pack.TracksSha256&&o.GetProperty("gunfire.json").GetProperty("sha256").GetString()==pack.GunfireSha256,"manifest outputs");}
