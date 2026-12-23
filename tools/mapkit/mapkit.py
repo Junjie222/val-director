@@ -123,6 +123,9 @@ def main(argv=None):
         write_json(manifest, dict(schema='mapkit-map/1', map=args.map, code=code))
     from mk_plan import plan
     from mk_export import export
+    if args.stage == 'run':
+        from mk_resume import keep_what_still_fits
+        keep_what_still_fits(out)
     if args.stage in ('census', 'run'):
         progress('Listing what the map is made of')
         census(out, args.map)

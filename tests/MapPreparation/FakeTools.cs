@@ -103,6 +103,15 @@ static class FakeTools
   stopAt="Step 2 of 7";full=false;stopped=await Start();full=false;stopAt=null;foreach(var name in new[]{"busy-here","guard-busy"})File.WriteAllText(Path.Combine(stopped.DetailsDirectory!,name),"");
   var starved=await Start();var waited=await Start();var after=await Start();
   check("A busy PC stops the run without counting as a failure",starved.Message=="The PC has too little free memory. Prepare the same map again to go on from here."&&waited.Message.StartsWith("Another map tool or a render is still working on this PC. Prepare")&&after.Completed&&new[]{starved,waited,after}.All(r=>r.DetailsDirectory==stopped.DetailsDirectory));
+  Directory.Delete(secondFailure.DetailsDirectory!,true);
+  // Updated tools: a stopped map goes on in its folder with every step run again; two failures of the older tools do not count against the new ones.
+  var list=Path.Combine(tools,"preparation-tools.json");var first=File.ReadAllText(list);void Update(string version)=>File.WriteAllText(list,first.Replace("\"stand-in\"","\""+version+"\""));
+  stopAt="Step 4 of 7";full=false;stopped=await Start();full=false;stopAt=null;Directory.CreateDirectory(Path.Combine(stopped.DetailsDirectory!,"primary-asset"));File.WriteAllText(Path.Combine(stopped.DetailsDirectory!,"pass","kept.bin"),"exported before");
+  Update("second");again.Clear();File.WriteAllText(Path.Combine(stopped.DetailsDirectory!,"fail-here"),"");var updated=await Start();
+  check("A stopped map goes on after a tools update, from the first step",updated.DetailsDirectory==stopped.DetailsDirectory&&again.Any(p=>p.Message.StartsWith("Going on"))&&again.First(p=>p.State=="preparing").Message.StartsWith("Step 1 of 7")&&File.Exists(Path.Combine(stopped.DetailsDirectory!,"game.usmap.earlier-1"))&&File.ReadAllText(Path.Combine(stopped.DetailsDirectory!,"pass","kept.bin"))=="exported before");
+  await Start();Update("third");var third=await Start();File.Delete(Path.Combine(stopped.DetailsDirectory!,"fail-here"));var fixedRun=await Start();
+  check("Failures of the older tools do not count against the new ones",!third.Completed&&third.DetailsDirectory==stopped.DetailsDirectory&&fixedRun.Completed&&fixedRun.DetailsDirectory==stopped.DetailsDirectory);
+  again.Clear();Update("fourth");var whole=await Start();check("A finished map is not continued after a tools update",whole.Completed&&whole.DetailsDirectory!=stopped.DetailsDirectory);File.WriteAllText(list,first);
   await CharactersAsync(app,work,selection with{NativePackage=MapPreparationPlan.Characters,DisplayName=MapPreparationPlan.CharactersName},check);
   await AssetsAsync(app,work,install,check);await MatchAsync(app,Path.Combine(root,"match-work"),install,check);
   File.WriteAllText(exe,"unreadable program");var unknown=await Service().RunAsync(selection,_=>{},CancellationToken.None);check("A tool's own message reaches the user",!unknown.Completed&&unknown.Message.StartsWith("Read the game's data layout: The data layout of this game version is unknown. (exit 4)"));
@@ -122,6 +131,8 @@ static class FakeTools
   var before=Directory.GetDirectories(Path.Combine(work,"packs","characters")).Length;refuse=true;var refused=await Service().RunAsync(selection,_=>{},CancellationToken.None);
   check("Agents that fail the check are not added",!refused.Completed&&refused.Message.Contains("A prepared file differs.")&&Directory.GetDirectories(Path.Combine(work,"packs","characters")).Length==before);
   refuse=false;File.WriteAllText(Path.Combine(refused.DetailsDirectory!,"unused"),"");var again=await Service().RunAsync(selection,_=>{},CancellationToken.None);check("They are added from the same run once they pass",again.Completed&&again.DetailsDirectory==refused.DetailsDirectory);
+  refuse=true;refused=await Service().RunAsync(selection,_=>{},CancellationToken.None);refuse=false;var list=Path.Combine(app,"map-tools","preparation-tools.json");var first=File.ReadAllText(list);File.WriteAllText(list,first.Replace("\"stand-in\"","\"second\""));
+  var newer=await Service().RunAsync(selection,_=>{},CancellationToken.None);File.WriteAllText(list,first);check("Agents of older tools are not mixed with newer ones",newer.Completed&&newer.DetailsDirectory!=refused.DetailsDirectory);
  }
  // Abilities, sounds and skins: one way in, each with its own folder, and the general check of the finished files.
  static async Task AssetsAsync(string app,string work,string install,Action<string,bool> check)
