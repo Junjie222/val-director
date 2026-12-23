@@ -770,6 +770,7 @@ sealed partial class RecordedPlayers
   }
    return(fallback,null,missingBinding);
  }
+  internal bool GunRecordedDropped(int player,long time)=>AnimationAt(player,time) is {IsDead:true} state&&HiddenAfterRecordedDrop(state,time);
   bool HiddenAfterRecordedDrop(AnimationState state,long time)
   {
    if(!state.IsDead||droppedWeapons is null)return false;

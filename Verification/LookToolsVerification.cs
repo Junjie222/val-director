@@ -247,8 +247,8 @@ static class LookToolsVerification
    Require(LookPresets.Same(applied,look,PresetKind.Look)&&applied.FocusDistanceCm==730&&!applied.AutoFocus&&applied.SunAzimuth==d.SunAzimuth&&lookBar.Active=="Teal night"&&!lookBar.Modified&&win.Dirty,"Choosing a Look preset in its list sets its fields only and keeps the shot's focus and the scene");
    win.Composition.FieldForChecks("CompositionContrast").TypeForChecks("1.5");Require(RenderSettings.Composition.Contrast==1.5&&lookBar.Modified&&lookBar.Display=="Teal night (modified)","Changing a value marks the preset as modified");
    win.ShowPropertySection("look");await Settle(1);var lookMenu=await OpenMenu(lookBar,lookPage);
-   Require(lookMenu.Select(Header).SequenceEqual(["Save as new preset…","Update “Teal night”","Rename “Teal night”…","Delete “Teal night”","Use “Teal night” for new projects"])&&lookMenu.All(m=>m.IsEnabled)&&lookMenu[^1].IsCheckable&&!lookMenu[^1].IsChecked,
-    "The ⋯ button opens the preset menu: save as, update (enabled while modified), rename, delete and use for new projects (unticked)");
+   Require(lookMenu.Select(Header).SequenceEqual(["Reload selected preset","Save as new preset…","Update “Teal night”","Rename “Teal night”…","Delete “Teal night”","Use “Teal night” for new projects"])&&lookMenu.All(m=>m.IsEnabled)&&lookMenu[^1].IsCheckable&&!lookMenu[^1].IsChecked,
+    "The ⋯ button opens the preset menu: reload, save as, update (enabled while modified), rename, delete and use for new projects (unticked)");
    await CaptureMenu(lookBar,lookPage,"studio-look-preset-menu.png");SaveVisual(lookBar.MenuForChecks,Path.Combine(shots,"preset-menu-look.png"));
    await Choose(lookBar,lookPage,"Update “Teal night”");
    Require(!lookBar.Modified&&LookPresets.Load(PresetKind.Look,"Teal night").Contrast==1.5&&win.StatusText=="Preset “Teal night” updated.","Update in the menu writes the current values into the preset");
