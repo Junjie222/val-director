@@ -41,8 +41,12 @@ internal static partial class NativeVfxScene
  // radial_anim is the smoke's body sprite at the dome's centre: hidden by the dome from outside, it fills the view from inside. Its
  // translated emissive scale made that view pale lilac; it takes the same colour without the scale, so the inside is dark like the dome.
  static bool OmenDomeMaterial(string material)=>material.Contains("/Wraith/S0/VFX/Materials/Dome_",StringComparison.Ordinal)||material.EndsWith("/Wraith/S0/VFX/Materials/radial_anim",StringComparison.Ordinal);
+ // Dome_Overlay is a see-through layer of wisps on a mesh of its own, a dome with a tall neck. How it fades is only in its graph; drawn
+ // solid it turned the round smoke into a vase, so it is left out.
+ internal static bool OmenLayerLeftOut(string material)=>material.EndsWith("/Wraith/S0/VFX/Materials/Dome_Overlay",StringComparison.Ordinal);
  static void TintOmenDome(List<Part> parts,int first,NativeVfx vfx,NativeVfx.ParticleSystemData system)
  {
+  for(var i=parts.Count-1;i>=first;i--)if(OmenLayerLeftOut(parts[i].Surface.Material))parts.RemoveAt(i);
   if(Environment.GetEnvironmentVariable("MVM_OMEN_DOME_TINT_OFF")=="1")return;
   var body=system.Emitters.Where(e=>e.Material?.Contains("/radial_anim",StringComparison.Ordinal)==true).Select(NativeVfx.ConstantColour).FirstOrDefault(c=>c is not null);
   for(var i=first;i<parts.Count;i++)
