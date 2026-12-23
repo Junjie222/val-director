@@ -108,7 +108,7 @@ static class MatchHealthParity
     {
      if(!who.TryGetValue(Guid(e,"actor_net_guid"),out var victim)||!load.TryGetProperty("DamagedBone",out var b)||b.GetString() is not {Length:>0} bone)break;
      // Only bullets: the prepared match lists hits of recorded shots, not of abilities.
-     var bullet=impacts.Contains((time,victim,bone));var gun=shots.All.Any(s=>s.TimeMs<=time&&time-s.TimeMs<=60&&Guid(load,"DamageCauser")==s.WeaponGuid);if(!bullet&&!gun)break;hits.Add(bullet,time);
+     var bullet=impacts.Contains((time,victim,bone));var gun=shots.All.Any(s=>s.TimeMs<=time&&time-s.TimeMs<=60&&Guid(load,"EquippableUsed")==s.WeaponGuid);if(!bullet&&!gun)break;hits.Add(bullet,time);
      if(bodies is null||!load.TryGetProperty("DamageImpactBoneRelativeLocation",out var rel)||!load.TryGetProperty("DamageImpactLocation",out var hit)||rel.ValueKind!=JsonValueKind.Object||hit.ValueKind!=JsonValueKind.Object)break;
      var killed=load.TryGetProperty("DamageKilledTarget",out var dead)&&dead.ValueKind==JsonValueKind.True;if(bodies.BoneFrameUe(victim,killed?time-1:time,bone) is not { } frame)break;
      // The game gives the hit in the bone's own space: the drawn bone has to carry that point to the recorded place.

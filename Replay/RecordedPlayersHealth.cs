@@ -54,7 +54,7 @@ internal sealed partial class RecordedPlayers
    var hand=Array.IndexOf(rig.Names,"R_Hand");var left=Array.IndexOf(rig.Names,"L_Hand");
    if(state.Weapon!="Melee"&&Matrix4x4.Invert(socket,out var intoGun))
    {
-    var box=GunBox(gun);if(hand>=0&&!box.IsEmpty)right=HealthRules.ToBox((Point3D)Native(NVector3.Transform(global[hand].Translation,intoGun),100),box);
+    var box=GunBox(gun);if(hand>=0&&!box.IsEmpty){var wrist=Native(NVector3.Transform(global[hand].Translation,intoGun),100);right=HealthRules.ToBox(new(wrist.X,wrist.Y,wrist.Z),box);}
     if(measured&&left>=0&&HoldRelationFor(state.Weapon) is { } hold)support=NVector3.Distance(global[left].Translation,(hold.LeftInGun*socket).Translation)*100;
    }
   }

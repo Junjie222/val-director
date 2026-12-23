@@ -137,6 +137,20 @@ sealed class FloorWatch(HealthLog log)
  }
  static string Place(Point3D p)=>$"x {p.X:0} y {p.Y:0} z {p.Z:0}";
  static HealthFault Row(Flag f,string severity,string evidence)=>new(f.Rule,severity,"exact",f.At.TimeMs,f.At.TimeMs,f.At.Player,f.At.Agent,f.Rule=="no-floor"?"no floor below":f.Rule=="floating"?"feet above the floor":"feet below the floor",f.At.GapCm,f.Rule=="no-floor"?HealthLimits.FloorRangeCm:f.Rule=="floating"?HealthLimits.FloorGapCm:-HealthLimits.FloorGapCm,1,f.At.TimeMs,evidence+" at "+Place(f.At.Feet));
+ // Flags of one kind in touching cells are one place, so a hole on a cell border is not two holes.
+ IEnumerable<Flag[]> Places()
+ {
+  foreach(var kind in flags.GroupBy(f=>f.Rule))
+  {
+   var cells=kind.GroupBy(f=>Cell(f.At.Feet,HealthLimits.FloorCellCm)).ToDictionary(g=>g.Key,g=>g.ToArray());var open=new HashSet<(int X,int Y)>(cells.Keys);
+   foreach(var start in cells.Keys)
+   {
+    if(!open.Remove(start))continue;var place=new List<Flag>();var next=new Queue<(int X,int Y)>([start]);
+    while(next.TryDequeue(out var c)){place.AddRange(cells[c]);for(var x=-1;x<=1;x++)for(var y=-1;y<=1;y++)if(open.Remove((c.X+x,c.Y+y)))next.Enqueue((c.X+x,c.Y+y));}
+    yield return[..place];
+   }
+  }
+ }
  // flat = the app shows a plain ground instead of the real map, so its floor proves nothing.
  internal void Finish(bool flat)
  {
@@ -157,11 +171,11 @@ sealed class FloorWatch(HealthLog log)
   if(!flat)
   {
    log.Checked("map-floor",walked.Count);
-   foreach(var g in flags.GroupBy(f=>(Cell(f.At.Feet,HealthLimits.FloorCellCm),f.Rule)))
+   foreach(var g in Places())
    {
     if(g.Select(f=>(f.At.Player,f.At.LifeStartMs)).Distinct().Count()<2)continue;
     foreach(var f in g)used.Add(f);var worst=g.OrderByDescending(f=>Math.Abs(f.At.GapCm??HealthLimits.FloorRangeCm)).First();
-    log.Add(new("map-floor","wrong",follows.Length>0?"follows from map-fit":"exact",g.Min(f=>f.At.TimeMs),g.Max(f=>f.At.TimeMs),-1,"",$"{(g.Key.Rule=="no-floor"?"no floor":g.Key.Rule=="floating"?"floor too low":"floor too high")} near {Place(worst.At.Feet)}",worst.At.GapCm,HealthLimits.FloorGapCm,g.Count(),worst.At.TimeMs,$"{g.Select(f=>(f.At.Player,f.At.LifeStartMs)).Distinct().Count()} separate lives have the same problem here{follows}"));
+    log.Add(new("map-floor","wrong",follows.Length>0?"follows from map-fit":"exact",g.Min(f=>f.At.TimeMs),g.Max(f=>f.At.TimeMs),-1,"",$"{(g[0].Rule=="no-floor"?"no floor":g[0].Rule=="floating"?"floor too low":"floor too high")} near {Place(worst.At.Feet)}",worst.At.GapCm,HealthLimits.FloorGapCm,g.Count(),worst.At.TimeMs,$"{g.Select(f=>(f.At.Player,f.At.LifeStartMs)).Distinct().Count()} separate lives have the same problem here{follows}"));
    }
   }
   foreach(var f in flags)if(!used.Contains(f))log.Add(Row(f,flat||follows.Length>0?"needs eyes":"wrong",(flat?"on the flat stand-in map":"measured down from the recorded place")+follows));
@@ -233,7 +247,7 @@ sealed class SightWatch(HealthLog log)
  {
   if(ads<HealthLimits.AdsFull||inspecting){open.Remove(player);return;}
   log.Checked("sight");if(sightParts>0){open.Remove(player);return;}
-  var run=open.TryGetValue(player,out var old)&&old.Gun==gun&&time-old.Last<=HealthLimits.MergeGapMs?old with{Last=time}:(gun,time,time);open[player]=run;
+  (string Gun,long Start,long Last) run=open.TryGetValue(player,out var old)&&old.Gun==gun&&time-old.Last<=HealthLimits.MergeGapMs?(gun,old.Start,time):(gun,time,time);open[player]=run;
   if(time-run.Start<HealthLimits.AdsRunMs||!told.Add(gun))return;
   log.Once(new("sight",expected?"missing":"needs eyes",expected?"exact":"unknown",run.Start,time,player,agent,gun,0,1,1,time,expected?"aiming without the sight this gun has":"no separate sight part; iron sights may be all this gun has"));
  }
@@ -332,5 +346,89 @@ static class PictureRules
    log.Checked("picture-hands");var share=Share(p,3);if(share<HealthLimits.PictureHandsShare)Bad("picture-hands","missing","no hands or gun",share,HealthLimits.PictureHandsShare,"first person while a gun is held");
    log.Checked("picture-lens");if(share>HealthLimits.PictureLensShare)Bad("picture-lens","wrong","gun fills the view",share,HealthLimits.PictureLensShare,"own hands or gun cover the picture");
   }
+ }
+}
+
+// Walks a match at even steps. A walk that would take longer than allowed looks at every second moment instead (never at fewer recorded
+// events), and says so. A moment that cannot be computed is a fault of its own and does not stop the walk.
+static class HealthWalk
+{
+ internal sealed record Result(int Moments,int StepMs,double Seconds);
+ internal static bool Try(HealthLog log,string what,long time,Action look)
+ {
+  log.Checked("error");
+  try{look();return true;}
+  catch(Exception e)when(e is not OutOfMemoryException)
+  {
+   log.Once(new("error","missing","exact",time,time,-1,"",$"{what}: {e.GetType().Name}",null,null,1,time,Plain(e.Message)+(e.StackTrace?.Split('\n').FirstOrDefault(l=>l.Contains("ValorantMvm",StringComparison.Ordinal))?.Trim() is { } line?" ["+Plain(line)+"]":"")));return false;
+  }
+ }
+ // Folders and long numbers (which could be ids) stay out of the report.
+ internal static string Plain(string text)
+ {
+  var kept=System.Text.RegularExpressions.Regex.Replace(text,@"[A-Za-z]:\\(?:[^\\\r\n:'""]+\\)*","");kept=System.Text.RegularExpressions.Regex.Replace(kept,@"[0-9a-fA-F]{12,}","#");
+  return kept.Length>240?kept[..240]+"...":kept;
+ }
+ internal static Result Run(string what,long first,long last,int stepMs,int largestStepMs,double budgetSeconds,Func<double> seconds,Action<long> visit,HealthLog log,ICollection<string> cut)
+ {
+  var began=seconds();var done=0;var step=stepMs;
+  for(var t=first;t<=last;t+=step)
+  {
+   Try(log,what,t,()=>visit(t));done++;if(done%20!=0||step*2>largestStepMs)continue;
+   var spent=seconds()-began;if(spent+spent/done*((last-t)/step)<=budgetSeconds)continue;
+   step*=2;cut.Add($"{what}: every {step} ms instead of {step/2} ms from {HealthRules.Clock(t)} on, to stay within {budgetSeconds:0} s");
+  }
+  return new(done,step,seconds()-began);
+ }
+}
+
+// The floor under a point, from the shown map's own triangles (vertical lines only). Cells are filled when something first stands there.
+sealed class FloorMap(IEnumerable<System.Windows.Media.Media3D.MeshGeometry3D> meshes)
+{
+ const double Cell=100;internal const double CapsuleCm=25,StepCm=60,HeadCm=170;const int Block=8;
+ readonly (Rect3D Bounds,MeshGeometry3D Mesh)[] leaves=[..meshes.Where(m=>m.TriangleIndices.Count>=3).Select(m=>(m.Bounds,m))];
+ readonly record struct Tri(float Ax,float Ay,float Az,float Bx,float By,float Bz,float Cx,float Cy,float Cz);
+ readonly Dictionary<(int,int),Tri[]?> cells=[];readonly HashSet<(int,int)> blocks=[];readonly Dictionary<MeshGeometry3D,(Point3D[] P,int[] I)> open=new(ReferenceEqualityComparer.Instance);
+ internal int Triangles {get;private set;}
+ static int Index(double v)=>(int)Math.Floor(v/Cell);
+ void Fill(int bx,int by)
+ {
+  if(!blocks.Add((bx,by)))return;double x0=bx*Block*Cell,y0=by*Block*Cell,x1=x0+Block*Cell,y1=y0+Block*Cell;var bins=new List<Tri>?[Block*Block];if(open.Count>400)open.Clear();
+  foreach(var (b,mesh) in leaves)
+  {
+   if(b.X>x1||b.X+b.SizeX<x0||b.Y>y1||b.Y+b.SizeY<y0)continue;
+   if(!open.TryGetValue(mesh,out var data)){var p=new Point3D[mesh.Positions.Count];mesh.Positions.CopyTo(p,0);var n=new int[mesh.TriangleIndices.Count];mesh.TriangleIndices.CopyTo(n,0);open[mesh]=data=(p,n);}
+   for(var k=0;k+2<data.I.Length;k+=3)
+   {
+    var a=data.P[data.I[k]];var c=data.P[data.I[k+1]];var d=data.P[data.I[k+2]];
+    double lx=Math.Min(a.X,Math.Min(c.X,d.X)),hx=Math.Max(a.X,Math.Max(c.X,d.X)),ly=Math.Min(a.Y,Math.Min(c.Y,d.Y)),hy=Math.Max(a.Y,Math.Max(c.Y,d.Y));if(lx>x1||hx<x0||ly>y1||hy<y0)continue;
+    // Walls have no floor area and never carry a body.
+    if(Math.Abs((c.X-a.X)*(d.Y-a.Y)-(d.X-a.X)*(c.Y-a.Y))<1e-3)continue;
+    var tri=new Tri((float)a.X,(float)a.Y,(float)a.Z,(float)c.X,(float)c.Y,(float)c.Z,(float)d.X,(float)d.Y,(float)d.Z);
+    for(var x=Math.Max(0,Index(lx)-bx*Block);x<=Math.Min(Block-1,Index(hx)-bx*Block);x++)for(var y=Math.Max(0,Index(ly)-by*Block);y<=Math.Min(Block-1,Index(hy)-by*Block);y++)(bins[y*Block+x]??=[]).Add(tri);
+   }
+  }
+  for(var i=0;i<bins.Length;i++)if(bins[i] is { } list){cells[(bx*Block+i%Block,by*Block+i/Block)]=[..list];Triangles+=list.Count;}
+ }
+ // The highest surface on the vertical line through (x,y) between two heights, or null.
+ internal double? Highest(double x,double y,double top,double bottom)
+ {
+  int cx=Index(x),cy=Index(y);Fill((int)Math.Floor(cx/(double)Block),(int)Math.Floor(cy/(double)Block));if(!cells.TryGetValue((cx,cy),out var list)||list is null)return null;double? best=null;
+  foreach(var t in list)
+  {
+   double v0x=t.Bx-t.Ax,v0y=t.By-t.Ay,v1x=t.Cx-t.Ax,v1y=t.Cy-t.Ay,px=x-t.Ax,py=y-t.Ay,det=v0x*v1y-v1x*v0y;var u=(px*v1y-v1x*py)/det;var v=(v0x*py-px*v0y)/det;if(u<-1e-6||v<-1e-6||u+v>1+1e-6)continue;
+   var z=t.Az+u*((double)t.Bz-t.Az)+v*((double)t.Cz-t.Az);if(z<=top&&z>=bottom&&(best is null||z>best))best=z;
+  }
+  return best;
+ }
+ // How far the feet are above the floor (negative: below it), taking the best of five lines through the body's width; null = no floor at all.
+ internal double? Gap(Point3D feet)
+ {
+  double? best=null;var around=new[]{(0d,0d),(CapsuleCm,0),(-CapsuleCm,0),(0,CapsuleCm),(0,-CapsuleCm)};
+  foreach(var (x,y) in around)if(Highest(feet.X+x,feet.Y+y,feet.Z+StepCm,feet.Z-HealthLimits.FloorRangeCm) is { } z&&(best is null||Math.Abs(feet.Z-z)<Math.Abs(best.Value)))best=feet.Z-z;
+  if(best is { } good&&Math.Abs(good)<=HealthLimits.FloorGapCm)return best;
+  // Deeper in the ground than a step: a surface between the knees and the head, on all lines, is the floor the body is under.
+  double? above=null;var found=0;foreach(var (x,y) in around)if(Highest(feet.X+x,feet.Y+y,feet.Z+HeadCm,feet.Z+StepCm) is { } z){found++;if(above is null||z<above)above=z;}
+  return found==around.Length&&(best is null||best>HealthLimits.FloorGapCm)?feet.Z-above:best;
  }
 }

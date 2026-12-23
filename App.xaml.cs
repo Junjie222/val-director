@@ -298,6 +298,9 @@ public partial class App : Application
   {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await AbilityCloseups.RunAsync(e.Args[1],e.Args[2],e.Args.Length==4?e.Args[3]:null);Shutdown(0);}catch(Exception error){File.WriteAllText(Path.TrimEndingDirectorySeparator(e.Args[2])+".error.txt",error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==3&&e.Args[0]=="--audit-abilities")
   {try{AbilityCoverageAudit.Write(e.Args[1],e.Args[2]);Shutdown(0);}catch(Exception error){File.WriteAllText(e.Args[2]+".error.txt",error.ToString());Shutdown(1);}return;}
+  if(e.Args.FirstOrDefault()=="--audit-match"){ShutdownMode=ShutdownMode.OnExplicitShutdown;Shutdown(await MatchHealthAudit.RunAsync(e.Args));return;}
+  if(e.Args.Length==2&&e.Args[0]=="--verify-match-health")
+  {try{MatchHealthVerification.Write(e.Args[1]);Shutdown(0);}catch(Exception error){File.WriteAllText(e.Args[1]+".error.txt",error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==2&&e.Args[0]=="--audit-native-vfx")
   {try{NativeVfxAudit.Write(e.Args[1]);Shutdown(0);}catch(Exception error){File.WriteAllText(e.Args[1]+".error.txt",error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==2&&e.Args[0]=="--verify-native-audit")
