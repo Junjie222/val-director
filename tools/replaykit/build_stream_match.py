@@ -273,6 +273,17 @@ def correlate_death_evidence(env_deaths,kill_rpc,damage,idx,ps):
     return sorted(relations,key=lambda r:(r['time_ms'],r['evidence']['envelope']['index']))
 
 
+def unread_fields(manifest):
+    return {(x.get('export_group_path'),x.get('field_name')) for x in manifest.get('dropped_optional_fields') or ()}
+
+def recorded_payload(row,unread):
+    """Payload of one row. What the decoder could not read in this replay counts as not recorded, also where an earlier value was read."""
+    payload=row.get('payload') or {}
+    if not unread:return payload
+    if (row.get('class_path'),row.get('function_name')) in unread:return {}
+    return {k:v for k,v in payload.items() if (row.get('export_group_path'),k) not in unread}
+
+
 def life_restored(payload):
     """True when a recorded life change says the pawn is alive on the server with life above zero."""
     return payload.get('AliveOnServer') is True and any(
@@ -561,9 +572,9 @@ def main():
     spawned={};opens=collections.defaultdict(list);closed=collections.defaultdict(list);pc={};crouch=collections.defaultdict(list);poss=collections.defaultdict(list);state_spawns=collections.defaultdict(set);state_spawn_rows=collections.defaultdict(list);state_poss_rows=collections.defaultdict(list);inv=collections.defaultdict(list)
     instig={};phases_by_actor=collections.defaultdict(list);kill_rpc=[];damage=[];bomb=[];shots=[];shot_context={};recorded=RecordedTeams()
     rpcs={'ClientGamePhaseBegin','MulticastNotifyKilledEnemy','MulticastNotifyDamage_Point','MulticastNotifyDamage_Base','BombPlantedRPC','BombDefusedRPC',*SPIKE_RPCS,'ReplayPlayContinuousEffectAtLocation','MulticastSectionLifeChange'}
-    alive_again=collections.defaultdict(list)
+    alive_again=collections.defaultdict(list);unread=unread_fields(man)
     for r in stream(source_stream(export,'events.ndjson'),inputs.setdefault('events',{}),budget):
-        kind=r['type'];t=r['time_ms'];g=r.get('actor_net_guid');p=r.get('payload') or {}
+        kind=r['type'];t=r['time_ms'];g=r.get('actor_net_guid');p=recorded_payload(r,unread)
         if kind=='export_group_received':recorded.read(r,t,g,p)
         if man['schema_version']==9: p=payload_guids(p)
         if kind=='actor_spawned':
@@ -828,7 +839,7 @@ def main():
     if unowned:doc['spike_events_without_player']=unowned
     write(out/'match-data.json',doc);write(out/'gunfire.json',gdoc);outputs={n:{'sha256':sha(out/n),'bytes':(out/n).stat().st_size} for n in ('match-data.json','player-tracks.bin','gunfire.json')}
     inputs.update(manifest={'path':str(export/'manifest.json'),'sha256':sha(export/'manifest.json'),'bytes':(export/'manifest.json').stat().st_size},replay={'path':str(pathlib.Path(a.vrf).resolve()),'sha256':replay_sha,'bytes':pathlib.Path(a.vrf).stat().st_size})
-    report={'schema':'mvm-source-match-manifest-1','builder':'tools/replaykit/build_stream_match.py','builder_sha256':sha(__file__),'parser_version':man['parser_version'],'parser_schema_version':man['schema_version'],'inputs':inputs,'outputs':outputs,'counts':counts,'checks':['Source replay SHA256 equals export manifest','%d source-joined PlayerStates with corroborated primary pawn possession'%len(players),'Phase3 sequence agrees with envelope roundStarted','Every kill has matching fatal damage credit and envelope pawn pair/time','Movement samples retain exact position hundredths and raw16bit angles without downsampling','Cut flags preserve gaps, tick regressions, round starts, teleports and primary pawn replacement','No recording owner,cosmetics,bone pose or first-person weapon inferred','Teams %s; %d of %d rounds have a winner'%(teams['evidence']['status'],sum(r['winner'] is not None for r in rounds),len(rounds))],'movement_cuts':dict(cuts),'teleports':teleports,'unmatched_point_damage':unmatched_point,'shots_without_effect_context':unlinked_shot_context,'elapsed_seconds':round(time.monotonic()-start,3),'peak_working_set_bytes':budget.peak,'limitations':['No native rendering/runtime parity test performed',*(['No decoded recording owner'] if teams['evidence']['status']!='unavailable' else ['Teams unknown: '+teams['evidence']['reason'],'No decoded recording owner']),'No measured eye height/FOV or first-person weapon clip','Unmatched point damage is retained as evidence only; no fabricated shot linkage','Alive/camera coverage are explicit derived intervals, not a decoded alive-state channel']}
+    report={'schema':'mvm-source-match-manifest-1','builder':'tools/replaykit/build_stream_match.py','builder_sha256':sha(__file__),'parser_version':man['parser_version'],'parser_schema_version':man['schema_version'],'inputs':inputs,'outputs':outputs,'counts':counts,'unread_optional_fields':sorted('%s %s'%x for x in unread),'checks':['Source replay SHA256 equals export manifest','%d source-joined PlayerStates with corroborated primary pawn possession'%len(players),'Phase3 sequence agrees with envelope roundStarted','Every kill has matching fatal damage credit and envelope pawn pair/time','Movement samples retain exact position hundredths and raw16bit angles without downsampling','Cut flags preserve gaps, tick regressions, round starts, teleports and primary pawn replacement','No recording owner,cosmetics,bone pose or first-person weapon inferred','Teams %s; %d of %d rounds have a winner'%(teams['evidence']['status'],sum(r['winner'] is not None for r in rounds),len(rounds))],'movement_cuts':dict(cuts),'teleports':teleports,'unmatched_point_damage':unmatched_point,'shots_without_effect_context':unlinked_shot_context,'elapsed_seconds':round(time.monotonic()-start,3),'peak_working_set_bytes':budget.peak,'limitations':['No native rendering/runtime parity test performed',*(['No decoded recording owner'] if teams['evidence']['status']!='unavailable' else ['Teams unknown: '+teams['evidence']['reason'],'No decoded recording owner']),'No measured eye height/FOV or first-person weapon clip','Unmatched point damage is retained as evidence only; no fabricated shot linkage','Alive/camera coverage are explicit derived intervals, not a decoded alive-state channel']}
     write(out/'manifest.json',report);print(json.dumps({'out':str(out),'counts':counts,'outputs':outputs,'movement_cuts':dict(cuts),'unmatched_point_damage':len(unmatched_point),'seconds':report['elapsed_seconds'],'peak_working_set_bytes':budget.peak},indent=1))
 
 if __name__=='__main__':main()

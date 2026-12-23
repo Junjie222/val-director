@@ -5,7 +5,7 @@ from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parent))
 
 import argparse, array, bisect, collections, gzip, hashlib, json, math, pathlib, struct
-from build_stream_match import MAX_PLAYERS, SPIKE_ROLES, SPIKE_RPCS, RecordedTeams, match_teams, payload_guids, pc_class
+from build_stream_match import MAX_PLAYERS, SPIKE_ROLES, SPIKE_RPCS, RecordedTeams, match_teams, payload_guids, pc_class, recorded_payload, unread_fields
 
 WORKSPACE = None
 
@@ -189,8 +189,9 @@ def validate_source_evidence(d,mf,gf,require,recorded):
     replacement_states={players[g]['player_state_guid'] for g in generations}
     source_shots=[];shot_context={}
     equipment_by_pawn={g:{} for g in generations}
+    unread=unread_fields(source)
     for event_count,row in enumerate(source_rows(event_path),1):
-        kind=row['type'];t=row['time_ms'];g=row.get('actor_net_guid');payload=row.get('payload') or {}
+        kind=row['type'];t=row['time_ms'];g=row.get('actor_net_guid');payload=recorded_payload(row,unread)
         if kind=='export_group_received':recorded.read(row,t,g,payload)
         if source['schema_version']==9: payload=payload_guids(payload)
         require(type(t) is int and 0<=t<=d['duration_ms'],'source event time bounds')

@@ -34,7 +34,7 @@ class MadeUpMatch:
         self.rows.append(dict(type='export_group_received', time_ms=t, actor_net_guid=actor, object_net_guid=actor, export_group_path=path, payload=payload))
 
     def rpc(self, t, name, payload, actor=90):
-        self.rows.append(dict(type='rpc_received', time_ms=t, packet_id=t, actor_net_guid=actor, function_name=name, payload=payload))
+        self.rows.append(dict(type='rpc_received', time_ms=t, packet_id=t, actor_net_guid=actor, class_path='/Game/Made/Bomb', function_name=name, payload=payload))
 
     def kill(self, round_number, second, killer, victim, weapon=GUN):
         t = self.at(round_number, second)
@@ -119,7 +119,7 @@ class MadeUpMatch:
         for name, rows in (('events.ndjson', events), ('movement.ndjson', movement)): (export / name).write_text(''.join(json.dumps(r) + '\n' for r in rows))
         source = self.base / 'envelope.ndjson'; source.write_text(''.join(json.dumps(r) + '\n' for r in sorted(envelope, key=lambda r: r['time_ms'])))
         (export / 'manifest.json').write_text(json.dumps(dict(schema_version=schema, parse_status='completed', total_diagnostic_count=0, source_sha256=hashlib.sha256(vrf.read_bytes()).hexdigest(),
-            duration_ms=self.start[-1] + ROUND_MS - 1, replay_build='made-up', parser_version='made-up', counts=dict(events=len(events), movement=len(movement)))))
+            duration_ms=self.start[-1] + ROUND_MS - 1, replay_build='made-up', parser_version='made-up', counts=dict(events=len(events), movement=len(movement)), dropped_optional_fields=self.dropped)))
         out = self.base / 'match'
         with patch.object(sys, 'argv', ['build_stream_match.py', '--export', str(export), '--vrf', str(vrf), '--envelope-events', str(source), '--out', str(out)]), contextlib.redirect_stdout(io.StringIO()):
             builder.main()
@@ -250,6 +250,17 @@ class MatchTeamTests(unittest.TestCase):
                               ('state and reports', lambda m: (m.states(side=swapped), m.reports()))):
             with self.subTest(name):
                 made = self.played(); prepare(made); self.assert_unknown(made.build(), 'disagree about the teams')
+
+    def test_fields_the_decoder_could_not_read_count_as_not_recorded(self):
+        swapped = lambda player: 'red' if player in (0, 1, 2, 3, 9) else 'blue'
+        made = self.played(); made.states(side=swapped)
+        made.dropped = [dict(export_group_path=path, field_name=name, message='made up', time_seconds=1) for path, name in
+                        (('/Game/GameModes/Made/MadePlayerState.MadePlayerState_C', 'AssignedTeamState'), ('/Game/Made/Bomb', 'BombPickedUpRPC'))]
+        match = made.build(); evidence = match['team_evidence']
+        self.assertEqual((teams(match), evidence['status'], evidence['sources'][0]['result'], evidence['conflicts']), ('AAAAABBBBB', 'inferred', 'no answer', []))
+        self.assertEqual((sum(e['kind'] == 'SpikePickup' for e in match['events']), match['spike_events_without_player']), (0, 1))
+        manifest = json.loads((made.base / 'match/manifest.json').read_text())
+        self.assertEqual(manifest['unread_optional_fields'], ['/Game/GameModes/Made/MadePlayerState.MadePlayerState_C AssignedTeamState', '/Game/Made/Bomb BombPickedUpRPC'])
 
     def test_a_player_with_two_recorded_teams_stays_unknown(self):
         made = self.played(); made.states(t=1); made.group(made.at(2, 10), 2009, '/Game/GameModes/Made/MadePlayerState.MadePlayerState_C', dict(AssignedTeamState=ref(50)))
