@@ -27,11 +27,11 @@ static class HealthLimits
   MapFitMedianCm=L("map_fit_median",5,"cm","half of all standing samples further than this from the floor: the map does not sit where the match was played"),
   MapFitShare=L("map_fit_share",.95,"share","standing samples within the floor gap"),
   MapHoleCellCm=L("map_hole_cell",100,"cm","grid in which walked places without any floor are counted"),
-  MisplacedCm=L("misplaced",60,"cm","hips this far sideways from the recorded place"),
+  MisplacedCm=L("misplaced",90,"cm","hips this far sideways from the recorded place; a dash leans up to 75 cm"),
   CorpseFloorCm=L("corpse_floor",45,"cm","a body lying 3 s after its death has its hips within this height of the floor"),
   CorpsePushCm=L("corpse_push",165,"cm","the placement solver may move a body 170 cm; at its end it found no room"),
   BindTurnDeg=L("bind_turn",5,"degrees","every arm and leg joint within this of the model's built-in pose"),
-  FrozenTurnDeg=L("frozen_turn",.5,"degrees","largest joint turn within 140 ms while running"),
+  FrozenTurnDeg=L("frozen_turn",.5,"degrees","largest joint turn within 280 ms while running"),
   FrozenSpeed=L("frozen_speed",100,"cm/s","slower than this a body may hold still"),
   ScaleLeast=L("joint_scale_least",.5,"factor","a joint shrunk below this tears the mesh"),ScaleMost=L("joint_scale_most",1.5,"factor","a joint grown above this tears the mesh"),
   HitCm=L("hit",45,"cm","one recorded bullet hit this far from the drawn bone the game named"),
@@ -41,12 +41,12 @@ static class HealthLimits
   HitOffsetCm=L("hit_offset",20,"cm","length of the median offset when all hits lie to the same side"),
   RightHandCm=L("right_hand",12,"cm","wrist of the holding hand to the gun's box"),SupportHandCm=L("support_hand",5,"cm","support hand from the place the gun's own hold gives it"),
   BarrelDeg=L("barrel",25,"degrees","third-person barrel from the recorded aim while standing still or firing"),
-  MuzzleCm=L("muzzle",60,"cm","third-person muzzle beside the recorded line of fire, however long the gun is"),
+  MuzzleCm=L("muzzle",95,"cm","third-person muzzle beside the recorded line of fire, however long the gun is; machine guns are held at the hip, 81 cm below the eye"),
   PovAxisDeg=L("pov_axis",70,"degrees","first-person gun this far off the view centre is not on screen"),PovHandCm=L("pov_hand",12,"cm","first-person holding wrist to the gun's box"),
   AdsFull=L("ads_full",.95,"share","fully aimed"),AdsRunMs=L("ads_run",250,"ms","aiming this long without a sight is seen"),AdsBody=L("ads_body",.9,"share","third-person raised hold while the replay says fully aimed"),
   ActorFarCm=L("actor_far",100,"cm","a drawn ability object this far from its recorded place"),ActorFloatingCm=L("actor_floating",40,"cm","a placed ability object above the floor"),ActorBuriedCm=L("actor_buried",10,"cm","surfaces on all six sides within this"),PathThroughCm=L("path_through",50,"cm","a projectile path that crosses a wall this long before its end"),
   PictureHoleShare=L("picture_hole",.005,"share of picture","one connected patch without map below the horizon"),PictureHorizonDeg=L("picture_horizon",-3,"degrees","pixels above this may be sky"),
-  PictureBlackShare=L("picture_black",.02,"share of picture","one connected black patch on a surface with a valid direction"),PictureBlackLevel=L("picture_black_level",4,"of 255","all three colours at or below this"),
+  PictureBlackShare=L("picture_black",.02,"share of picture","one connected black patch on a surface with a valid direction"),PictureSquares=L("picture_squares",4,"squares","separate dark squares; particles without their picture look like this"),PictureSquarePixels=L("picture_square_size",60,"pixels","smaller dark squares are not counted"),PictureSquareLevel=L("picture_square_level",50,"of 255","all three colours at or below this"),PictureBlackLevel=L("picture_black_level",4,"of 255","all three colours at or below this"),
   PictureNormalShare=L("picture_normals",.01,"share of picture","surface pixels without a valid direction"),PictureBodyShare=L("picture_body",.005,"share of picture","players when one stands in clear view"),
   PictureHandsShare=L("picture_hands",.01,"share of picture","own hands or gun in first person"),PictureLensShare=L("picture_lens",.6,"share of picture","own hands or gun filling the view");
 }
@@ -112,6 +112,16 @@ static class HealthRules
  internal static string Clock(long ms)=>$"{ms/60000}:{ms/1000%60:00}.{ms%1000:000}";
  internal static double Median(IEnumerable<double> values){var v=values.Order().ToArray();return v.Length==0?double.NaN:v.Length%2==1?v[v.Length/2]:(v[v.Length/2-1]+v[v.Length/2])/2;}
  internal static double Percentile(IEnumerable<double> values,double share){var v=values.Order().ToArray();return v.Length==0?double.NaN:v[Math.Clamp((int)Math.Ceiling(share*v.Length)-1,0,v.Length-1)];}
+ // Why the effect code left something out, in plain words; a reason without a line here is shown as it is.
+ internal static string WhyNot(string reason)=>reason switch
+ {
+  "not_bundled"=>"not in the installed ability effects","not_cleared_for_version"=>"the installed ability effects are from another game version","no_components"=>"the installed ability effects do not say what it looks like",
+  "no_flight_path"=>"the replay names no landing place, so its flight is unknown","mesh_missing"=>"model missing","surface_missing"=>"surface missing","bind_pose_mesh"=>"stands still, its movements are not installed",
+  "native FXC components are not staged"=>"not in the installed effects",
+  _ when reason.StartsWith("no natively active, supported third-person particle components",StringComparison.Ordinal)=>"only a screen effect or a kind of beam the app does not draw",
+  _ when reason.StartsWith("recorded continuous stop absent",StringComparison.Ordinal)=>"the replay does not say when it ended, so it is not shown",
+  _ when reason.Contains("not invented",StringComparison.Ordinal)=>"its end is not known, so it is not shown",_=>reason.Replace('_',' ')
+ };
  // How far a muzzle lies along the recorded line of fire (which starts at the eye) and beside it.
  internal static (double Along,double Beside) FromLine(Point3D p,Point3D start,Vector3D along){along.Normalize();var d=p-start;var a=Vector3D.DotProduct(d,along);return(a,(d-along*a).Length);}
  // A flight that goes through a surface well before it ends: the distance left at the first crossing. The first stretch leaves the hand and is not judged.
@@ -244,10 +254,12 @@ sealed class PoseWatch(HealthLog log)
  }
  // Two moments of one stride. Looked at half a second apart, a runner is back in the same step, so the second moment has to come much sooner.
  internal const int StrideMs=140;
- internal void Stride(Sample first,Sample then)
+ // An ability movement can hold its last frame for a moment, so the legs have to stay still for a second such time as well.
+ internal void Stride(Sample first,Sample then,Func<Sample?> later)
  {
   if(first.Air||then.Air||first.SpeedCmPerS<=HealthLimits.FrozenSpeed||then.SpeedCmPerS<=HealthLimits.FrozenSpeed||first.LimbAngles.Length==0||first.LimbAngles.Length!=then.LimbAngles.Length)return;
   var moved=first.LimbAngles.Zip(then.LimbAngles,(a,b)=>Math.Abs(a-b)).Max();log.Look("frozen",moved);
+  if(moved>=HealthLimits.FrozenTurnDeg||later() is not { } last||last.Air||last.SpeedCmPerS<=HealthLimits.FrozenSpeed||last.LimbAngles.Length!=first.LimbAngles.Length)return;moved=Math.Max(moved,first.LimbAngles.Zip(last.LimbAngles,(a,b)=>Math.Abs(a-b)).Max());then=last;
   if(moved<HealthLimits.FrozenTurnDeg)log.Add(new("frozen","wrong","exact",first.TimeMs,then.TimeMs,first.Player,first.Agent,"running without leg movement",moved,HealthLimits.FrozenTurnDeg,1,first.TimeMs,$"moving at {first.SpeedCmPerS:0} cm/s, no joint turned more than {moved:0.00} degrees in {then.TimeMs-first.TimeMs} ms"));
  }
 }
@@ -310,7 +322,11 @@ static class PictureRules
  // The largest connected area for which the test holds.
  internal static Patch? Largest(int w,int h,Func<int,bool> test)
  {
-  var seen=new bool[w*h];var stack=new Stack<int>();Patch? best=null;
+  Patch? best=null;foreach(var patch in Patches(w,h,test))if(best is null||patch.Pixels>best.Pixels)best=patch;return best;
+ }
+ internal static IEnumerable<Patch> Patches(int w,int h,Func<int,bool> test)
+ {
+  var seen=new bool[w*h];var stack=new Stack<int>();
   for(var i=0;i<seen.Length;i++)
   {
    if(seen[i]||!test(i))continue;seen[i]=true;stack.Push(i);int n=0,left=w,top=h,right=0,bottom=0;long sx=0,sy=0;
@@ -320,9 +336,8 @@ static class PictureRules
     void Go(int q){if(!seen[q]&&test(q)){seen[q]=true;stack.Push(q);}}
     if(x>0)Go(p-1);if(x<w-1)Go(p+1);if(y>0)Go(p-w);if(y<h-1)Go(p+w);
    }
-   if(best is null||n>best.Pixels)best=new(n,(int)(sx/n),(int)(sy/n),left,top,right,bottom);
+   yield return new(n,(int)(sx/n),(int)(sy/n),left,top,right,bottom);
   }
-  return best;
  }
  // How far a picture row looks up (positive) or down, at the picture's centre column.
  internal static double RowPitch(HealthPicture p,int y){var f=Math.Tan(p.VerticalFov*Math.PI/360);return p.PitchDeg+Math.Atan(f*(1-2*(y+.5)/p.Height))*180/Math.PI;}
@@ -340,6 +355,12 @@ static class PictureRules
   var best=Largest(p.Width,p.Height,i=>p.Group[i]==1&&p.Depth[i]>0&&p.Bgra[i*4]<=level&&p.Bgra[i*4+1]<=level&&p.Bgra[i*4+2]<=level&&Valid(p,i));
   return best is not null&&best.Pixels>HealthLimits.PictureBlackShare*p.Width*p.Height?best:null;
  }
+ // Dark squares that stand apart: particles drawn without their picture or shape. The players and the gun can be dark in truth.
+ internal static Patch[] BlackSquares(HealthPicture p)
+ {
+  var level=HealthLimits.PictureSquareLevel;var found=Patches(p.Width,p.Height,i=>p.Group[i]is not(2 or 3)&&p.Bgra[i*4]<=level&&p.Bgra[i*4+1]<=level&&p.Bgra[i*4+2]<=level).Where(q=>{double x=q.Right-q.Left+1,y=q.Bottom-q.Top+1;return q.Pixels>=HealthLimits.PictureSquarePixels&&q.Pixels>=.7*x*y&&x/y is >.6 and <1.7;}).ToArray();
+  return found.Length>=HealthLimits.PictureSquares?found:[];
+ }
  internal static double BadNormals(HealthPicture p){var surface=0;var bad=0;for(var i=0;i<p.Group.Length;i++)if(p.Group[i]==1&&p.Depth[i]>0){surface++;if(!Valid(p,i))bad++;}return surface==0?0:bad/(double)p.Group.Length;}
  internal static double Share(HealthPicture p,int group)=>p.Group.Count(g=>g==group)/(double)p.Group.Length;
  internal sealed record Expect(string Name,long TimeMs,int Player,string Agent,bool ClearPlayer,bool OwnHands,Func<int,int,bool> Ground,bool FlatMap,string? File);
@@ -347,13 +368,14 @@ static class PictureRules
  {
   void Bad(string rule,string severity,string subject,double value,double limit,string evidence)=>log.Add(new(rule,severity,"exact",e.TimeMs,e.TimeMs,e.Player,e.Agent,subject+" ("+e.Name+")",value,limit,1,e.TimeMs,evidence,e.File));
   double all=p.Width*p.Height;string Where(Patch q)=>$"around {q.X*100/p.Width}% from the left, {q.Y*100/p.Height}% from the top";
-  if(e.FlatMap)foreach(var rule in new[]{"picture-hole","picture-black","picture-normals"})log.Skip(rule,"the flat stand-in map is shown");
+  if(e.FlatMap)foreach(var rule in new[]{"picture-hole","picture-normals"})log.Skip(rule,"the flat stand-in map is shown");
   else
   {
    log.Checked("picture-hole");if(Hole(p,e.Ground) is { } hole)Bad("picture-hole","wrong","hole in the map",hole.Pixels/all,HealthLimits.PictureHoleShare,"no map below the horizon inside the played area, "+Where(hole));
-   log.Checked("picture-black");if(Black(p) is { } black)Bad("picture-black","needs eyes","black patch",black.Pixels/all,HealthLimits.PictureBlackShare,"completely black surface "+Where(black));
    log.Checked("picture-normals");var broken=BadNormals(p);if(broken>HealthLimits.PictureNormalShare)Bad("picture-normals","wrong","broken shading",broken,HealthLimits.PictureNormalShare,"map surfaces without a valid direction");
   }
+  log.Checked("picture-black");if(Black(p) is { } black)Bad("picture-black","needs eyes","black patch",black.Pixels/all,HealthLimits.PictureBlackShare,"completely black surface "+Where(black));
+  if(BlackSquares(p) is {Length:>0} squares)Bad("picture-black","needs eyes","dark squares",squares.Length,HealthLimits.PictureSquares,$"{squares.Length} separate dark squares, perhaps particles without their picture; the first "+Where(squares[0]));
   if(e.ClearPlayer){log.Checked("picture-body");var share=Share(p,2);if(share<HealthLimits.PictureBodyShare)Bad("picture-body","missing","player not in the picture",share,HealthLimits.PictureBodyShare,"a living player stands in clear view of this camera");}
   if(e.OwnHands)
   {
