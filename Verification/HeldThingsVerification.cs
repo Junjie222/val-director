@@ -14,7 +14,7 @@ public static class HeldThingsVerification
   var folder=Path.Combine(Path.GetTempPath(),"mvm-held-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
   try{Hands(folder,Require);}
   finally{Directory.Delete(folder,true);}
-  Falls(Require);
+  Falls(Require);NewGuns(Require);
   return lines;
  }
  // A match with kills but no recorded fall is not a match without deaths.
@@ -26,6 +26,13 @@ public static class HeldThingsVerification
    return MatchGaps.For(pack,null,sample.Load(),0,0,false,PlayerBlinds.LoadFor(pack),MatchMapObjects.LoadFor(pack,[]),MapObjectAssets.None).Single(r=>r.Kind==MatchGaps.Deaths);
   }
   require(Row([(0,2)])is{Mark:GapMark.BestGuess,Text:"death animations"}&&Row([])is{Mark:GapMark.Exact,Text:"none in this match"},"Falls that were not recorded are a best guess, not a match without deaths");
+ }
+ // Every player of the made-up match holds a rifle the app does not know; another match had a new pistol.
+ static void NewGuns(Action<bool,string> require)
+ {
+  using var sample=new ReplayRosterVerification.Sample("AAB",[]);var match=sample.Load();GeneralPovWeapon.RegisterGun("OtherMatchPistol","/Game/Equippables/Guns/Sidearms/OtherMatchPistol/OtherMatchPistol");
+  require(match.EquipmentNames.SetEquals(["NewRifle"])&&MatchGaps.ForNewGuns(match.EquipmentNames,GeneralPovWeapon.StandInGuns).ToArray()is[{Kind:MatchGaps.Skins,Mark:GapMark.Missing,Text:"1 new gun",Note:"NewRifle: shown as the Vandal."}],"A gun this app does not know is named with the gun shown for it, only in its own match");
+  require(!MatchGaps.ForNewGuns(["Vandal","Knife"],GeneralPovWeapon.StandInGuns).Any(),"Known guns need no row");
  }
  // Four abilities: a thing that could not be made, a thing with its model, a thing whose files cannot be read, and a cast with bare hands.
  static void Hands(string folder,Action<bool,string> require)

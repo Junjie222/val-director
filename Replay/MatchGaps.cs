@@ -103,6 +103,19 @@ static class MatchGaps
  }
  // problem null = it is drawn.
  internal static MatchGap ForSpike(string? problem)=>problem is null?new(Spike,"spike",GapMark.BestGuess,"Who carries it, where it lies and its times are recorded; the look is the game's own model."):new(Spike,"spike",GapMark.Missing,problem);
+ // Guns newer than this app are drawn as the usual gun of their kind. standIns: name to weapon code, of every match opened so far.
+ internal static IEnumerable<MatchGap> ForNewGuns(IEnumerable<string> held,IReadOnlyDictionary<string,string> standIns)
+ {
+  var guns=held.Where(standIns.ContainsKey).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Select(name=>$"{name}: shown as the {CinematicSkins.WeaponName(standIns[name])}").ToArray();
+  if(guns.Length>0)yield return new(Skins,Count(guns.Length,"new gun"),GapMark.Missing,string.Join(", ",guns)+".");
+ }
+ // The rows about what players hold and send out. A part that cannot be read does not take the others' rows away.
+ static MatchGap[] WithHeld(MatchGap[] found,MatchData match)
+ {
+  var all=found.ToList();void Try(Func<IEnumerable<MatchGap>> rows){try{all.AddRange(rows().ToArray());}catch(Exception e)when(LayerRows.Unreadable(e)){}}
+  Try(()=>ForNewGuns(match.EquipmentNames,GeneralPovWeapon.StandInGuns));
+  return [..all];
+ }
  // Rows for one kind the open match alone can tell, in place of what was said before.
  internal static void Set(string kind,IEnumerable<MatchGap> now){Clear(kind);foreach(var r in now)Add(r.Kind,r.Text,r.Mark,r.Note);}
  // Fills the rows of the open match. Rows other parts added for kinds not listed here stay.
@@ -114,6 +127,7 @@ static class MatchGaps
    catch(Exception e)when(LayerRows.Unreadable(e)){}
   var found=For(pack,map,match,skins,plain,NativeVfx.Available,PlayerBlinds.LoadBundled(),MatchMapObjects.LoadBundled(),MapObjectAssets.LoadFor(map),NativeVfxScene.DrawsMapObject,NativeVfx.Available?EffectSets.Current.Without:null).ToArray();
   if(!SpikeLibrary.Off&&(SpikeData.LoadBundled().Any||SpikeData.Problem is not null))found=[..found,ForSpike(SpikePresentation.Note())];
+  found=WithHeld(found,match);
   lock(gate){Own();if(version!=opened)return;foreach(var kind in found.Select(r=>r.Kind).Distinct())rows.RemoveAll(r=>r.Kind==kind);rows.AddRange(found);}
   Changed?.Invoke();
  }
