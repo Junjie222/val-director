@@ -16,6 +16,7 @@ public partial class App : Application
    try{var window=new Window{Width=80,Height=60,Left=-4000,WindowStartupLocation=WindowStartupLocation.Manual,ShowInTaskbar=false,ShowActivated=false};window.Show();window.Close();await Task.Delay(500);throw new InvalidOperationException("expected");}
    catch(InvalidOperationException){Shutdown(1);}return;
   }
+  if(e.Args.FirstOrDefault()=="--prepare-map"){ShutdownMode=ShutdownMode.OnExplicitShutdown;Shutdown(await Task.Run(()=>MapPreparationCommand.RunAsync(e.Args)));return;}
   if(e.Args.Length is 5 or 8&&e.Args[0]=="--export-photographic-scene")
   {
    ShutdownMode=ShutdownMode.OnExplicitShutdown;try

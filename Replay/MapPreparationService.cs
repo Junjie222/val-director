@@ -10,14 +10,20 @@ sealed class MapPreparationOptions
 {
  internal required string AppRoot { get; init; }
  internal string? WorkspaceRoot { get; init; }
+ // Must pass before the run starts; RunningGate is the lower limit that ends a run already under way.
  internal required Func<MapPreparationGate> ResourceGate { get; init; }
+ internal Func<MapPreparationGate>? RunningGate { get; init; }
  internal required Func<bool> GameRunning { get; init; }
  internal required Func<string, string, string, CancellationToken, Task> ValidateInventoryAsync { get; init; }
  internal Action InventoryChanged { get; init; } = () => { };
  internal TimeSpan Timeout { get; init; } = TimeSpan.FromHours(4);
+ // The last lighting check loads the finished atlas in a hidden graphics window. Off: that check is recorded as skipped.
+ internal bool GraphicsCheck { get; init; } = true;
+ // The exported game files a map was made from take several times its size. They go once the map is added; receipts and logs stay.
+ internal bool KeepWorkFiles { get; init; }
 }
 
-// One explicit preparation at a time. No automatic retries, discovery, downloads, game launch,
+// One explicit preparation at a time. A stopped one goes on where it was at the next start. No automatic retries, downloads, game launch,
 // partial layer publication, or modifications to an open project's active map.
 sealed class MapPreparationService(MapPreparationOptions options)
 {
@@ -25,72 +31,93 @@ sealed class MapPreparationService(MapPreparationOptions options)
  internal async Task<MapPreparationResult> RunAsync(MapPreparationSelection selection, Action<MapPreparationProgress> progress, CancellationToken cancellationToken)
  {
   if (!serial.Wait(0)) return new(false, "Another map preparation is already running. Cancel it or wait for it to finish.", null, null);
-  string? attempt = null; var stage = "Check prerequisites";
+  MapPreparationAttempt? owned = null; string? attempt = null; var stage = "Check prerequisites"; var support = ""; var tested = false;
   using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken); timeout.CancelAfter(options.Timeout);
   var token = timeout.Token;
   try
   {
-   token.ThrowIfCancellationRequested(); CheckResources(); progress(new("checking", stage, "Checking local tools and exact install/mappings qualification."));
+   token.ThrowIfCancellationRequested(); CheckResources(); progress(new("checking", stage, "Checking the map tools and the installed game."));
    var workspace = PreparationStorage.ResolveRoot(options.AppRoot, options.WorkspaceRoot);
    PreparationStorage.Disjoint(workspace, selection.InstallRoot);
-   PreparationStorage.Disjoint(workspace, selection.MappingsFile);
+   if (!string.IsNullOrWhiteSpace(selection.MappingsFile)) PreparationStorage.Disjoint(workspace, selection.MappingsFile);
    // Preflight both destinations before creating an attempt or writing failure receipts.
    PreparationStorage.ToolOutput(options.AppRoot, workspace, ".map-preparation");
    PreparationStorage.ToolOutput(options.AppRoot, workspace, "packs/maps");
    using var bundle = await MapPreparationBundle.OpenAsync(options.AppRoot, selection, token).ConfigureAwait(false);
-   CheckResources(); token.ThrowIfCancellationRequested();
+   if (!options.GraphicsCheck) bundle.Environment.Remove("MVM_ATLAS_CHECK");
+   CheckRunning(); token.ThrowIfCancellationRequested();
    var work = PreparationStorage.ToolOutput(options.AppRoot, workspace, ".map-preparation"); PreparationStorage.EnsureDirectory(workspace, work);
-   var ownedAttempt = PreparationStorage.Output(workspace, MapPreparationFiles.Inside(work, Guid.NewGuid().ToString("N")));
-   PreparationStorage.EnsureDirectory(workspace, ownedAttempt); attempt = ownedAttempt;
+   owned = MapPreparationAttempt.Open(workspace, work, new(MapPreparationFiles.LocalPath(selection.InstallRoot), selection.NativePackage, selection.DisplayName, bundle.Version, bundle.ExecutableSha256, bundle.NeedsMappings ? null : bundle.MappingsSha256, options.GraphicsCheck));
+   attempt = owned.Folder; var run = owned.Run; owned.Begin();
    PreparationStorage.EnsureDirectory(workspace, Path.Combine(attempt, "tmp"));
+   if (run > 1) progress(new("checking", stage, "Going on with the run that was stopped.", attempt));
+   var index = 0; var count = bundle.NeedsMappings ? 7 : 6;
+   if (bundle.NeedsMappings)
+   {
+    await Step(MapPreparationPlan.Mappings(bundle, attempt)).ConfigureAwait(false);
+    await bundle.UseMappingsAsync(MapPreparationPlan.MappingsFile(attempt), token).ConfigureAwait(false);
+   }
+   support = bundle.Support; tested = bundle.Tested;
    await File.WriteAllTextAsync(Path.Combine(attempt, "request.json"), JsonSerializer.Serialize(new
    {
     schema = "mvm-map-preparation-request-1", selection.InstallRoot, selection.MappingsFile, selection.NativePackage, selection.DisplayName,
     tool_version = bundle.Version, executable_sha256 = bundle.ExecutableSha256, mappings_sha256 = bundle.MappingsSha256,
-    replay_build = bundle.ReplayBuild, qualification_receipt = bundle.QualificationReceipt, started_utc = DateTime.UtcNow
+    tested = bundle.Tested, support, graphics_check = options.GraphicsCheck, qualification_receipt = bundle.QualificationReceipt, started_utc = DateTime.UtcNow
    }, new JsonSerializerOptions { WriteIndented = true }), token).ConfigureAwait(false);
    await File.WriteAllTextAsync(Path.Combine(attempt, "primary-asset-job.json"), MapPreparationPlan.MetadataJob(selection), token).ConfigureAwait(false);
    var steps = MapPreparationPlan.Create(bundle, selection, attempt);
-   for (var i = 0; i < steps.Count; i++)
-   {
-    CheckResources(); token.ThrowIfCancellationRequested(); stage = steps[i].Name;
-    progress(new("preparing", stage, $"Step {i + 1} of {steps.Count}: {stage}. Closing this window cancels preparation and keeps its receipts.", attempt));
-    await MapPreparationProcess.RunAsync(steps[i], bundle.Environment, attempt, i + 1, CheckResources, token).ConfigureAwait(false);
-   }
+   await Step(steps[0]).ConfigureAwait(false);
+   await bundle.UseBuildScanAsync(MapPreparationPlan.BuildScanFile(attempt), token).ConfigureAwait(false);
+   foreach (var step in steps.Skip(1)) await Step(step).ConfigureAwait(false);
    stage = "Validate completed pack";
-   progress(new("checking", stage, "Checking the packaged layers and exact native build before adding the map to inventory.", attempt));
+   progress(new("checking", stage, "Checking the finished map before it is added.", attempt));
    var staged = MapPreparationPlan.PackDirectory(attempt); var manifest = Path.Combine(staged, "map-manifest.json");
    await MapPreparationPublication.ValidateAsync(manifest, selection.NativePackage, bundle.ReplayBuild, token).ConfigureAwait(false);
    await options.ValidateInventoryAsync(manifest, selection.NativePackage, bundle.ReplayBuild, token).ConfigureAwait(false);
-   CheckResources(); token.ThrowIfCancellationRequested();
+   CheckRunning(); token.ThrowIfCancellationRequested();
    var published = MapPreparationPublication.Publish(options.AppRoot, workspace, attempt, staged);
-   Receipt("completed", "All generated layers were packaged and registered for " + bundle.ReplayBuild + ". Native visual parity remains unverified.", published);
+   var done = "Map added for game version " + bundle.ReplayBuild[(bundle.ReplayBuild.LastIndexOf('-') + 1)..] + ". " + support + (bundle.Tested ? "" : " It passed its own checks; look it over before you use it.");
+   Receipt("completed", done + " All generated layers were packaged for " + bundle.ReplayBuild + ". Native visual parity remains unverified.", published);
+   if (!options.KeepWorkFiles) MapPreparationAttempt.Discard(MapPreparationPlan.WorkFolder(attempt), Path.Combine(attempt, "tmp"));
    try { options.InventoryChanged(); }
    catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
-   { return new(true, "Map installed, but inventory refresh failed: " + error.Message + ". Restart Studio to rescan it. Native visual parity remains unverified.", published, attempt); }
-   return new(true, "Map added for " + bundle.ReplayBuild + ". Native visual parity remains unverified.", published, attempt);
+   { return new(true, done + " Restart Director to see it in the list (" + error.Message + ").", published, attempt); }
+   return new(true, done, published, attempt);
+
+   async Task Step(MapPreparationStep step)
+   {
+    stage = step.Name; index++; if (owned!.Finished(step.Name)) return;
+    CheckRunning(); token.ThrowIfCancellationRequested(); MapPreparationAttempt.MoveAside(step.Outputs);
+    void Show(string text) => progress(new("preparing", step.Name, $"Step {index} of {count}: {text}." + (support.Length == 0 ? "" : " " + support), attempt));
+    Show(stage);
+    await MapPreparationProcess.RunAsync(step, bundle.Environment, attempt, $"stage-{index:00}" + (run > 1 ? "-run-" + run : ""), CheckRunning, token, Show).ConfigureAwait(false);
+    owned.Finish(step.Name);
+   }
   }
   catch (OperationCanceledException)
   {
-   var reason = cancellationToken.IsCancellationRequested ? "Map preparation cancelled. Partial outputs and receipts were kept; no partial map was installed." : "Map preparation reached its time limit. Partial outputs and receipts were kept; no partial map was installed.";
+   var reason = cancellationToken.IsCancellationRequested ? "Stopped. No map was added. Prepare the same map again to go on from here." : "This took longer than the time limit. No map was added. Prepare the same map again to go on from here.";
    Receipt("cancelled", reason); return new(false, reason, null, attempt);
   }
+  catch (MapPreparationStopped error) { Receipt("stopped", error.Message); return new(false, error.Message + (attempt is null ? "" : " Prepare the same map again to go on from here."), null, attempt); }
   catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or InvalidOperationException or ArgumentException or KeyNotFoundException or System.ComponentModel.Win32Exception or NotSupportedException or FormatException)
   {
    Receipt("failed", error.Message); return new(false, stage + ": " + error.Message, null, attempt);
   }
-  finally { serial.Release(); }
+  finally { owned?.Dispose(); serial.Release(); }
 
-  void CheckResources()
+  void CheckRunning() => Check(options.RunningGate ?? options.ResourceGate);
+  void CheckResources() => Check(options.ResourceGate);
+  void Check(Func<MapPreparationGate> resources)
   {
-   if (options.GameRunning()) throw new InvalidOperationException("VALORANT is running. Close the game before preparing map assets. The game was not stopped or launched.");
-   var gate = options.ResourceGate(); if (!gate.Allowed) throw new InvalidOperationException(gate.Reason);
+   if (options.GameRunning()) throw new MapPreparationStopped("VALORANT is running. Close the game first.");
+   var gate = resources(); if (!gate.Allowed) throw new MapPreparationStopped(gate.Reason);
   }
   void Receipt(string state, string message, string? manifest = null)
   {
    if (attempt is null) return;
    // Writing the final receipt must not hide the original failure. All stage logs remain at their fixed paths.
-   try { File.WriteAllText(PreparationStorage.ToolOutput(options.AppRoot, PreparationStorage.ResolveRoot(options.AppRoot, options.WorkspaceRoot), Path.Combine(attempt, "receipt.json")), JsonSerializer.Serialize(new { schema = "mvm-map-preparation-receipt-1", state, stage, message, manifest, finished_utc = DateTime.UtcNow }, new JsonSerializerOptions { WriteIndented = true })); }
+   try { owned?.End(state, stage, message); File.WriteAllText(PreparationStorage.ToolOutput(options.AppRoot, PreparationStorage.ResolveRoot(options.AppRoot, options.WorkspaceRoot), Path.Combine(attempt, "receipt.json")), JsonSerializer.Serialize(new { schema = "mvm-map-preparation-receipt-1", state, stage, message, tested, support, manifest, finished_utc = DateTime.UtcNow }, new JsonSerializerOptions { WriteIndented = true })); }
    catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException or NotSupportedException or JsonException or InvalidOperationException) { }
   }
  }

@@ -17,9 +17,20 @@ def configured_path(setting):
     return Path(value) if value and value.strip() else None
 
 
+def long_path(path):
+    """Exported assets keep their game folders and names, which can pass Windows' 259-character limit. This form has no limit."""
+    text = os.path.abspath(path)
+    return Path(text if os.name != 'nt' or text.startswith('\\\\') else '\\\\?\\' + text)
+
+
+def plain_path(value):
+    """The usual form of long_path, for programs that handle long names themselves."""
+    return str(value).removeprefix('\\\\?\\')
+
+
 HERE = Path(__file__).resolve().parent
 WORKSPACE = HERE.parent.parent  # source checkout or extracted package root; no private marker required
-TASK5 = Path(os.environ.get('MVM_TASK5') or WORKSPACE / '.local' / 'mapkit')
+TASK5 = long_path(os.environ.get('MVM_TASK5') or WORKSPACE / '.local' / 'mapkit')
 PAKS = configured_path('MVM_PAKS')
 USMAP = configured_path('MVM_USMAP')
 BUNDLE = Path(os.environ.get('MVM_BUNDLE') or HERE / 'dependencies')
@@ -32,6 +43,11 @@ SCENECHECK = Path(os.environ.get('MVM_SCENECHECK', str(HERE / 'SceneCheck' / 'bi
 
 def log(*parts):
     print(*parts, flush=True)
+
+
+def progress(text):
+    """One line for the person waiting; the Studio shows what follows the word."""
+    log('PROGRESS', text)
 
 
 def sha256(path):
@@ -87,18 +103,28 @@ def valorant_named_processes():
     return sorted({r.split('","')[0].strip('"') for r in rows if r.split('","')[0].strip('"').upper() in ('VALORANT.EXE', 'VALORANT-WIN64-SHIPPING.EXE')})
 
 
+class Stopped(SystemExit):
+    """Something outside the run ended it: the game was started, the PC is full or busy. The same command goes on later."""
+
+
+# What the guard says when it did not start a program or ended it, and what that means to the person waiting.
+OUTSIDE = (('VALORANT game', 'VALORANT is running. Close the game first.'), ('physical RAM', 'The PC has too little free memory.'),
+           ('offline/GPU mutex', 'Another map tool or a render is still working on this PC.'), ('free disk space', 'The drive has too little free space.'))
+
+
 def run_locked(exe, arguments, timeout_minutes=60):
-    """Runs exe under run-locked.ps1 (machine-wide mutex shared with the GPU checks). Returns (exit code, output lines)."""
+    """Runs exe under run-locked.ps1 (machine-wide mutex shared with the GPU checks). Returns (exit code, output lines);
+    raises Stopped when the guard ended or refused it for a reason outside the run."""
     if not RUN_LOCKED.is_file():
         raise SystemExit(f'MVM_RUN_LOCKED must point to an existing run-locked.ps1 file: {RUN_LOCKED}')
     if not Path(exe).is_file():
         raise SystemExit(f'MapKit executable does not exist: {exe}')
     if valorant_running():
-        raise SystemExit('VALORANT is running: refusing (run-locked.ps1 would wait/refuse too)')
-    quote = lambda s: "'" + str(s).replace("'", "''") + "'"
+        raise Stopped(OUTSIDE[0][1])
+    quote = lambda s: "'" + plain_path(s).replace("'", "''") + "'"
     command = f"& {quote(RUN_LOCKED)} -Exe {quote(exe)} -Arguments @({','.join(quote(a) for a in arguments)}) -TimeoutMinutes {int(timeout_minutes)}"
     result = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command],
-                            capture_output=True, text=True, timeout=timeout_minutes * 60 + 600)
+                            capture_output=True, text=True, timeout=timeout_minutes * 60 + 2400)  # the guard may first wait for memory and for its turn
     lines = (result.stdout or '').splitlines() + (result.stderr or '').splitlines()
     code = None
     for line in lines:
@@ -106,6 +132,10 @@ def run_locked(exe, arguments, timeout_minutes=60):
         if m:
             code = int(m.group(1))
             break
+    said = next((line for line in lines if line.startswith('GUARD: ')), '') if code in (97, 98) else ''
+    for text, reason in OUTSIDE:
+        if text in said:
+            raise Stopped(reason)
     return code, lines  # None: run-locked.ps1 printed no exit code (read the tool's own provenance instead)
 
 

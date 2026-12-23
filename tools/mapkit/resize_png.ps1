@@ -5,7 +5,7 @@
 # The report lists source/output sizes, the alpha minimum and the output SHA-256 for each item.
 param([Parameter(Mandatory)][string]$List,[Parameter(Mandatory)][string]$Report)
 $ErrorActionPreference='Stop'
-if(Test-Path $Report){throw "report exists: $Report"}
+if(Test-Path -LiteralPath $Report){throw "report exists: $Report"}
 Add-Type -ReferencedAssemblies PresentationCore,WindowsBase,System.Xaml -TypeDefinition @'
 using System;using System.IO;using System.Security.Cryptography;using System.Windows.Media;using System.Windows.Media.Imaging;
 public static class MapkitResize{
@@ -24,9 +24,9 @@ public static class MapkitResize{
  }
 }
 '@
-$items=Get-Content $List -Raw|ConvertFrom-Json;$rows=New-Object System.Collections.Generic.List[object];$n=0
+$items=Get-Content -LiteralPath $List -Raw|ConvertFrom-Json;$rows=New-Object System.Collections.Generic.List[object];$n=0
 foreach($it in $items){
- $n++;try{New-Item -ItemType Directory -Force (Split-Path $it.dst)|Out-Null;$r=[MapkitResize]::Run($it.src,$it.dst,[int]$it.max).Split(' ')
+ $n++;try{$null=[IO.Directory]::CreateDirectory($it.dst.Substring(0,$it.dst.LastIndexOf('\')));$r=[MapkitResize]::Run($it.src,$it.dst,[int]$it.max).Split(' ')
   $rows.Add([ordered]@{src=$it.src;dst=$it.dst;max=[int]$it.max;src_w=[int]$r[0];src_h=[int]$r[1];w=[int]$r[2];h=[int]$r[3];alpha_min=[int]$r[4];sha256=$r[5]})}
  catch{$rows.Add([ordered]@{src=$it.src;dst=$it.dst;max=[int]$it.max;error=$_.Exception.GetBaseException().Message})}
  if($n%200 -eq 0){"resized $n/$($items.Count)"}

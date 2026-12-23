@@ -62,7 +62,7 @@ sealed class RefusedException(string message):Exception(message);
 
 static class Env
 {
- static readonly string[] Containers={"global.utoc","pakchunk0-WindowsClient.utoc","pakchunk1-WindowsClient.utoc","pakchunk10-WindowsClient.utoc"};
+ static readonly string[] Containers={"global.utoc","pakchunk0-WindowsClient.utoc","pakchunk1-WindowsClient.utoc","pakchunk2-WindowsClient.utoc","pakchunk10-WindowsClient.utoc"};
  const BindingFlags Any=BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic;
  const long ByteBudget=256L<<20;// all written files together (Pearl: about 4 MiB of JSON plus a 192 KiB cubemap)
  static long written;
@@ -166,17 +166,18 @@ static class Env
    indexed=provider.Files.Count;
    for(var li=0;li<levels.Length;li++)
    {
-    var level=levels[li];var levelStem=Path.GetFileNameWithoutExtension(level);var levelWatch=Stopwatch.StartNew();
+    var level=levels[li];var levelStem=Path.GetFileNameWithoutExtension(level);var levelWatch=Stopwatch.StartNew();PackageExports.Trim();
     var found=new List<object>();var classes=new SortedDictionary<string,int>(StringComparer.Ordinal);string? levelError=null;
     if(provider.TryGetGameFile(level,out var levelFile))
     {
      try
      {
-      var index=0;
-      foreach(var obj in provider.LoadPackage(levelFile).GetExports())
+      var pkg=provider.LoadPackage(levelFile);
+      for(var exportIndex=0;exportIndex<pkg.ExportMapLength;exportIndex++)
       {
-       var type=obj.ExportType;classes[type]=classes.GetValueOrDefault(type)+1;var exportIndex=index++;
+       var type=PackageExports.ClassName(pkg,exportIndex)??PackageExports.Read(pkg,exportIndex).ExportType;classes[type]=classes.GetValueOrDefault(type)+1;
        if(!EnvClass(type))continue;
+       var obj=PackageExports.Read(pkg,exportIndex);
        string? owner=null;UObject? ownerObj=null;try{owner=obj.Outer?.Name.ToString();ownerObj=obj.Outer?.Load();}catch{}
        object? transform=null;string? transformError=null;
        if(obj is USceneComponent sc)

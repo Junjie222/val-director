@@ -17,7 +17,7 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from mk_common import SCENECHECK, log, map_identity, object_name, read_json, sha256, short_level, write_json
+from mk_common import SCENECHECK, log, map_identity, object_name, plain_path, read_json, sha256, short_level, write_json
 from mk_glb import Glb, apply, det3, gltf_node_to_ue, png_info, ue_to_gltf_node
 from mk_assemble import (APP_GLB_BYTES, APP_JSON_BYTES, APP_PIXELS, app_pixels, baked_affine_values, mesh_origin,
                          mesh_placement_matrix, placement_matrix, shear_linear, translation_only)
@@ -252,10 +252,12 @@ def verify(out, map_path, probe_census=None, binding_census_path=None, *, far_vi
         check(results, 'SceneCheck (app importer rules, SharpGLTF Strict): no refusal', not sc.get('Refusals'), sc.get('Refusals'))
         check(results, 'SceneCheck world leaves equal the assembler leaf count (the app leaf pin for this scene)',
               sc.get('WorldLeaves') == evidence['summary']['leaves'], dict(scenecheck=sc.get('WorldLeaves'), assembler=evidence['summary']['leaves']))
-    sky_path = scene / f'{code.lower()}-sky.glb'
-    sky_check = run_scenecheck(sky_path, scene) if sky_path.exists() else None
-    if sky_check is not None:
-        check(results, 'sky GLB: SceneCheck (app importer rules) no refusal', not sky_check['report'].get('Refusals'), sky_check['report'].get('Refusals'))
+    sky_check = None
+    for sky_path in sorted(scene.glob(f'{code.lower()}-sky*.glb'), key=lambda path: path.stem):  # the dome, then sky-part-001 ...
+        found = run_scenecheck(sky_path, scene)
+        sky_check = sky_check or found
+        if found is not None:
+            check(results, f'{sky_path.stem[len(code) + 1:]} GLB: SceneCheck (app importer rules) no refusal', not found['report'].get('Refusals'), found['report'].get('Refusals'))
     summary = dict(schema='mapkit-verification/1', map=map_path, glb=str(glb_path), sha256=sha256(glb_path), bytes=len(data),
                    app_triangle_cap_needed=cap if triangles > DEFAULT_SCENE_TRIANGLE_CAP else None,
                    triangle_budget=triangle_budget, scenecheck=scenecheck, sky_scenecheck=sky_check,
@@ -281,7 +283,7 @@ def run_scenecheck(glb_path, folder):
     while (folder / f'scenecheck-{glb_path.stem}-r{n}.json').exists():
         n += 1
     report = folder / f'scenecheck-{glb_path.stem}-r{n}.json'
-    result = subprocess.run([str(exe), str(glb_path), str(report)], capture_output=True, text=True, timeout=3600)
+    result = subprocess.run([str(exe), plain_path(glb_path), plain_path(report)], capture_output=True, text=True, timeout=3600)
     if not report.exists():
         raise SystemExit('SceneCheck wrote no report: ' + (result.stdout + result.stderr)[-1500:])
     info = exe.parent / 'BUILD-INFO.json'
@@ -505,7 +507,7 @@ def make_sample(out, map_path, reference, count=32):
         if not path.exists():
             write_json(path, dict(schema='agent-asset-export-job/1', name=name, labels=dict(map=code, tool='mapkit', kind='sample-' + kind),
                                   purpose=f'mapkit pipeline validation on {map_path}: re-export a small sample of meshes/materials already in the app scene '
-                                          'and compare geometry. Private, offline, read-only; user-requested 2026-10-19.', items=rows))
+                                          'and compare geometry. Private, offline, read-only.', items=rows))
         jobs.append(name)
     write_json(out / 'compare' / 'sample-selection.json', dict(reference=str(reference), selection=chosen, jobs=jobs), overwrite=True)
     log(f'sample: {len(sel)} placements, {len(mesh_items)} meshes, {len(mat_items)} materials; jobs {jobs}')

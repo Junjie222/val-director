@@ -24,7 +24,7 @@ from collections import Counter, OrderedDict
 from pathlib import Path
 from types import SimpleNamespace
 
-from mk_common import ENGINE_SHAPE_LIBRARY, HERE, game_ref_to_logical, log, logical, map_identity, object_name, read_json, sha256, write_json
+from mk_common import ENGINE_SHAPE_LIBRARY, HERE, game_ref_to_logical, log, logical, map_identity, object_name, plain_path, read_json, sha256, write_json
 from mk_engine import library_entries
 from mk_export import index_exports
 from mk_glb import Glb, GlbWriter, apply, det3, matmul, png_info, quat_matrix, transpose, ue_to_gltf_node
@@ -175,7 +175,7 @@ def resize_images(jobs, cache_dir):
         lst, rep = cache_dir / f'resize-list-{n}.json', cache_dir / f'resize-report-{n}.json'
         lst.write_text(json.dumps(todo), encoding='utf-8')
         result = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(HERE / 'resize_png.ps1'),
-                                 '-List', str(lst), '-Report', str(rep)], capture_output=True, text=True, timeout=3600)
+                                 '-List', plain_path(lst), '-Report', plain_path(rep)], capture_output=True, text=True, timeout=3600)
         if not rep.exists():
             raise SystemExit('image resize failed: ' + (result.stdout + result.stderr)[-2000:])
         rows = json.loads(rep.read_text(encoding='utf-8-sig'))
@@ -747,13 +747,25 @@ def assemble_sample(out, map_path, keys, cap_max=384):
     return build_scene(out, code, map_path, 'sample', rows, census, variants, index, cap_max, None, sha256(census_path), sha256(plan_path))
 
 
-def sky_products(rows, dome_owner=None):
-    """Partition explicit native placements without guessing a dome or losing sky objects."""
+def sky_size(row, meshes):
+    """Half diagonal (cm) of a placement's bounding box in the map; 0 when the census has no bounds."""
+    extent, basis = (meshes.get(row['mesh']) or {}).get('BoundsExtentUECm'), row.get('basis')
+    if not extent or not basis:
+        return 0.0
+    return math.hypot(*(math.dist(basis[0], basis[axis + 1]) / 100 * extent[axis] for axis in range(3)))
+
+
+def sky_products(rows, dome_owner=None, meshes=None):
+    """One product per native sky placement: the dome first, then the rest (sun discs, cloud shells). Without an owner the
+    largest placement is the dome. The Studio draws all parts with their own depth, so the choice only sets the order."""
     if dome_owner is None:
-        return [('sky', rows)] if rows else []
-    selected = [row for row in rows if row['owner'] == dome_owner]
-    if len(selected) != 1:
-        raise ValueError('--sky-dome-owner must identify exactly one native sky placement')
+        if len(rows) < 2:
+            return [('sky', rows)] if rows else []
+        selected = [max(rows, key=lambda row: sky_size(row, meshes or {}))]
+    else:
+        selected = [row for row in rows if row['owner'] == dome_owner]
+        if len(selected) != 1:
+            raise ValueError('--sky-dome-owner must identify exactly one native sky placement')
     additional = [row for row in rows if row is not selected[0]]
     if len(additional) > 16:
         raise ValueError('Sky supports at most 16 additional native placements')
@@ -776,7 +788,9 @@ def assemble(out, map_path, cap_max=384, display=None, engine_shapes=None, sky_d
     census_sha, plan_sha = sha256(census_path), sha256(plan_path)
     results = {}
     products = [('world', [p for p in placements if p['cls'] == 'art' and p['include']])]
-    products += sky_products([p for p in placements if p['cls'] == 'sky'], sky_dome_owner)
+    products += sky_products([p for p in placements if p['cls'] == 'sky'], sky_dome_owner, census['Meshes'])
+    for product, rows in products[1:]:
+        log(f'{product}:', ', '.join(f'{p["owner"]} ({sky_size(p, census["Meshes"]) / 100:.0f} m)' for p in rows))
     for product, rows in products:
         if rows:
             results[product] = build_scene(out, code, map_path, product, rows, census, variants, index, cap_max, display, census_sha, plan_sha)

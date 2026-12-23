@@ -6,7 +6,7 @@ import json
 import time
 from pathlib import Path
 
-from mk_common import AGENT_EXPORT, log, read_json, run_native, valorant_named_processes, valorant_running, write_json
+from mk_common import AGENT_EXPORT, Stopped, log, progress, read_json, run_native, valorant_named_processes, valorant_running, write_json
 
 
 def read_provenance(folder):
@@ -38,7 +38,7 @@ def export(out, only=None, max_jobs=None, timeout_minutes=90, refusal_retries=6)
     status_path = out / 'export' / 'export-status.json'
     status = read_json(status_path) if status_path.exists() else {}
     prefix = '-'.join(jobs[0].stem.split('-')[:2]) + '-' if jobs else ''
-    for job in jobs:
+    for number, job in enumerate(jobs, 1):
         folder = target / job.stem
         items = read_json(job)['items']
         prov = read_provenance(folder)
@@ -60,9 +60,21 @@ def export(out, only=None, max_jobs=None, timeout_minutes=90, refusal_retries=6)
                 n += 1
             folder.rename(target / f'{job.stem}.incomplete-{n}')
             log('preserved failed or interrupted output in', f'{job.stem}.incomplete-{n}')
+        progress(f'Exporting part {number} of {len(jobs)}')
         for attempt in range(refusal_retries + 1):
             started = time.time()
-            code, lines = run_native(AGENT_EXPORT, [job, folder, folder.parent.resolve()], timeout_minutes)
+            try:
+                code, lines = run_native(AGENT_EXPORT, [job, folder, folder.parent.resolve()], timeout_minutes)
+            except Stopped as stop:
+                if 'memory' not in str(stop) or attempt >= min(refusal_retries, 3):
+                    raise
+                if folder.exists():
+                    n = 1
+                    while (target / f'{job.stem}.incomplete-{n}').exists():
+                        n += 1
+                    folder.rename(target / f'{job.stem}.incomplete-{n}')
+                log(f'{job.stem}: {stop} Trying again.')  # the guard waits for free memory before it starts
+                continue
             tail = [l for l in lines if l.startswith('items ') or l.startswith('FAIL') or 'REFUSED' in l or 'TIMEOUT' in l][-12:]
             log(f'{job.stem}: exit {code} in {time.time() - started:.0f} s', *tail[-3:])
             refused = any('REFUSED' in l for l in lines)

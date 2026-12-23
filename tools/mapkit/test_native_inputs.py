@@ -39,12 +39,12 @@ class NativeInputTests(unittest.TestCase):
         self.assertIsNone(config.PAKS)
         self.assertIsNone(config.USMAP)
         for path in (config.TASK5, config.BUNDLE, config.RUN_LOCKED, config.AGENT_EXPORT):
-            self.assertTrue(path.is_relative_to(config.WORKSPACE), path)
+            self.assertTrue(Path(config.plain_path(path)).is_relative_to(config.WORKSPACE), path)
         overrides = {key: str(self.root / key) for key in keys}
         with patch.dict(os.environ, overrides):
             spec.loader.exec_module(config)
         for key, path in overrides.items():
-            self.assertEqual(getattr(config, key.removeprefix('MVM_')), Path(path))
+            self.assertEqual(Path(config.plain_path(getattr(config, key.removeprefix('MVM_')))), Path(path))
 
     def test_census_rejects_wrong_input_kinds_before_launch(self):
         wrong_paks = self.root / 'not-a-directory'

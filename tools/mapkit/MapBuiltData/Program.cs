@@ -56,7 +56,7 @@ sealed class RefusedException(string message):Exception(message);
 
 static class Dump
 {
- static readonly string[] Containers={"global.utoc","pakchunk0-WindowsClient.utoc","pakchunk1-WindowsClient.utoc","pakchunk10-WindowsClient.utoc"};
+ static readonly string[] Containers={"global.utoc","pakchunk0-WindowsClient.utoc","pakchunk1-WindowsClient.utoc","pakchunk2-WindowsClient.utoc","pakchunk10-WindowsClient.utoc"};
  const BindingFlags Any=BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic;
  const long ByteBudget=3L<<30;// all written files together (Corrode's BuiltData bulk is about 242 MiB)
  static long written;
@@ -75,6 +75,24 @@ static class Dump
   Directory.CreateDirectory(Path.GetDirectoryName(path)!);File.WriteAllBytes(path,data);return new{File=rel,Bytes=data.LongLength,Sha256=Sha(data)};
  }
  static object WriteText(string rel,string text)=>Write(rel,new UTF8Encoding(false).GetBytes(text));
+ // A registry can be hundreds of MB as text: written and read back as a stream.
+ static object WriteJson(string rel,object obj)
+ {
+  var path=Path.Combine(Output,rel.Replace('/',Path.DirectorySeparatorChar));Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+  using(var writer=new StreamWriter(new FileStream(path,FileMode.CreateNew,FileAccess.Write),new UTF8Encoding(false)))
+   Newtonsoft.Json.JsonSerializer.Create(new Newtonsoft.Json.JsonSerializerSettings{ReferenceLoopHandling=Newtonsoft.Json.ReferenceLoopHandling.Ignore}).Serialize(writer,obj);
+  var bytes=new FileInfo(path).Length;written+=bytes;if(written>ByteBudget)throw new IOException("Output byte budget exceeded");return new{File=rel,Bytes=bytes,Sha256=Sha(path)};
+ }
+ // Entries of every top-level object of a registry file, in file order, and the light volume samples.
+ static(Dictionary<string,int> Counts,int Samples)Shape(string rel)
+ {
+  var counts=new Dictionary<string,int>(StringComparer.Ordinal);var samples=0;string top="",field="";
+  using var reader=new Newtonsoft.Json.JsonTextReader(new StreamReader(Path.Combine(Output,rel.Replace('/',Path.DirectorySeparatorChar)))){DateParseHandling=Newtonsoft.Json.DateParseHandling.None};
+  while(reader.Read())
+   if(reader.TokenType==Newtonsoft.Json.JsonToken.PropertyName){if(reader.Depth==1)counts[top=(string)reader.Value!]=0;else if(reader.Depth==2)counts[top]++;else if(reader.Depth==3)field=(string)reader.Value!;}
+   else if(reader.Depth==4&&top=="LevelPrecomputedLightVolumeBuildData"&&field=="HighQualitySamples"&&reader.TokenType==Newtonsoft.Json.JsonToken.StartObject)samples++;
+  return(counts,samples);
+ }
  static string Json(object obj)=>Newtonsoft.Json.JsonConvert.SerializeObject(obj,Newtonsoft.Json.Formatting.None,new Newtonsoft.Json.JsonSerializerSettings{ReferenceLoopHandling=Newtonsoft.Json.ReferenceLoopHandling.Ignore});
  // Raw serialized mips of a texture export (UTexture2D / LightMapTexture2D / ShadowMapTexture2D): PlatformData.Mips[m].BulkData.Data.
  static object? Texture(UObject obj,string stem)
@@ -138,24 +156,22 @@ static class Dump
    indexed=provider.Files.Count;
    for(var li=0;li<levels.Length;li++)
    {
-    var level=levels[li];var levelStem=Path.GetFileNameWithoutExtension(level);var built=level[..^5]+"_BuiltData.uasset";var levelWatch=Stopwatch.StartNew();
+    var level=levels[li];var levelStem=Path.GetFileNameWithoutExtension(level);var built=level[..^5]+"_BuiltData.uasset";var levelWatch=Stopwatch.StartNew();PackageExports.Trim();
     object? registry=null;var textureRows=new List<object>();var lightRows=new List<object>();var exportTypes=new SortedDictionary<string,int>(StringComparer.Ordinal);string? builtError=null,levelError=null;bool builtExists=provider.TryGetGameFile(built,out var builtFile);
     if(builtExists)
     {
      try
      {
-      var exports=provider.LoadPackage(builtFile!).GetExports().ToArray();
-      foreach(var obj in exports)
+      var pkg=provider.LoadPackage(builtFile!);
+      for(var index=0;index<pkg.ExportMapLength;index++,PackageExports.Release(pkg,index-1))// one registry can hold hundreds of textures
       {
-       exportTypes[obj.ExportType]=exportTypes.GetValueOrDefault(obj.ExportType)+1;
+       if(index%16==0)PackageExports.Trim();var obj=PackageExports.Read(pkg,index);exportTypes[obj.ExportType]=exportTypes.GetValueOrDefault(obj.ExportType)+1;
        if(obj.ExportType=="MapBuildDataRegistry")
        {
         if(registry is not null)throw new InvalidDataException("Two MapBuildDataRegistry exports");
-        var text=Json(obj);var parsed=Newtonsoft.Json.Linq.JObject.Parse(text);
-        int Count(string key)=>(parsed[key] as Newtonsoft.Json.Linq.JObject)?.Count??0;
-        var hq=(parsed["LevelPrecomputedLightVolumeBuildData"] as Newtonsoft.Json.Linq.JObject)?.Properties().Sum(p=>(p.Value["HighQualitySamples"] as Newtonsoft.Json.Linq.JArray)?.Count??0)??0;
-        registry=new{Export=obj.Name,MeshBuildData=Count("MeshBuildData"),LevelPrecomputedLightVolumeBuildData=Count("LevelPrecomputedLightVolumeBuildData"),HighQualityVolumeSamples=hq,LightBuildData=Count("LightBuildData"),
-         Keys=parsed.Properties().Select(p=>p.Name).ToArray(),Written=WriteText($"registry/{levelStem}_BuiltData.json",text)};registries++;
+        var file=$"registry/{levelStem}_BuiltData.json";var saved=WriteJson(file,obj);var(counts,samples)=Shape(file);
+        registry=new{Export=obj.Name,MeshBuildData=counts.GetValueOrDefault("MeshBuildData"),LevelPrecomputedLightVolumeBuildData=counts.GetValueOrDefault("LevelPrecomputedLightVolumeBuildData"),HighQualityVolumeSamples=samples,LightBuildData=counts.GetValueOrDefault("LightBuildData"),
+         Keys=counts.Keys.ToArray(),Written=saved};registries++;
         continue;
        }
        var t=Texture(obj,$"{levelStem}_BuiltData-{Safe(obj.Name)}");if(t is not null){textureRows.Add(t);textures++;}
@@ -168,9 +184,11 @@ static class Dump
     {
      try
      {
-      foreach(var obj in provider.LoadPackage(levelFile).GetExports())
+      var pkg=provider.LoadPackage(levelFile);
+      for(var index=0;index<pkg.ExportMapLength;index++)
       {
-       if(!obj.ExportType.EndsWith("LightComponent",StringComparison.Ordinal))continue;
+       if(PackageExports.ClassName(pkg,index)?.EndsWith("LightComponent",StringComparison.Ordinal)==false)continue;
+       var obj=PackageExports.Read(pkg,index);if(!obj.ExportType.EndsWith("LightComponent",StringComparison.Ordinal))continue;
        string? owner=null;try{owner=obj.Outer?.Name.ToString();}catch{}
        var w=WriteText($"lights/{levelStem}--{Safe(owner??"none")}--{Safe(obj.Name)}.json",Newtonsoft.Json.JsonConvert.SerializeObject(obj,Newtonsoft.Json.Formatting.Indented));
        lightRows.Add(new{Class=obj.ExportType,Owner=owner,Component=obj.Name,Written=w});lights++;
@@ -180,7 +198,7 @@ static class Dump
     }
     else{levelError="level package not in mounted containers";errors.Add(new{Level=level,Error=levelError});}
     rows.Add(new{Level=level,BuiltData=built,BuiltDataExists=builtExists,BuiltDataExportClasses=exportTypes,Registry=registry,Textures=textureRows,Lights=lightRows,BuiltDataError=builtError,LevelError=levelError,Seconds=Math.Round(levelWatch.Elapsed.TotalSeconds,2)});
-    Console.WriteLine($"level {li+1}/{levels.Length} {levelStem}: builtdata {(builtExists?"yes":"no")}, {textureRows.Count} textures, {lightRows.Count} lights{(builtError is null?"":" ERROR "+builtError)}");
+    Console.WriteLine($"level {li+1}/{levels.Length} {levelStem}: builtdata {(builtExists?"yes":"no")}, {textureRows.Count} textures, {lightRows.Count} lights, {Environment.WorkingSet>>20} MB in use{(builtError is null?"":" ERROR "+builtError)}");
    }
   }
   catch(RefusedException e){refused=e.Message;exit=6;Console.Error.WriteLine("REFUSED: "+e.Message);}

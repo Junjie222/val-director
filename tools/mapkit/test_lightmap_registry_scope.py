@@ -50,6 +50,19 @@ class LightmapRegistryScopeTests(unittest.TestCase):
         self.write_dump({LEVEL_A: {}, LEVEL_B: {GUID: self.lightmap(LEVEL_B, 2)}})
         self.assertIsNone(Sources(self.out).lookup(LEVEL_A, GUID)[0])
 
+    def test_loaded_lighting_scenario_serves_every_level(self):
+        self.write_dump({LEVEL_A: {GUID: self.lightmap(LEVEL_A, 1)}, LEVEL_B: {GUID: self.lightmap(LEVEL_B, 2)}})
+        plan = self.out / 'plan'
+        plan.mkdir()
+        rows = [dict(package=LEVEL_A, include=True, lighting_scenario=False), dict(package=LEVEL_B, include=True, lighting_scenario=True)]
+        (plan / 'levels.json').write_text(json.dumps(rows), encoding='utf-8')
+        entry, how = Sources(self.out).lookup(LEVEL_A, GUID)
+        self.assertEqual((entry['LightMap']['ScaleVectors'][0]['X'], how), (2, 'lighting scenario registry'))
+        self.assertEqual(Sources(self.out).lookup(LEVEL_A, 'ABSENT'), (None, 'not in the lighting scenario registry'))
+        rows[1]['include'] = False  # a scenario of another light setup is not loaded
+        (plan / 'levels.json').write_text(json.dumps(rows), encoding='utf-8')
+        self.assertEqual(Sources(self.out).lookup(LEVEL_A, GUID)[1], 'own level registry')
+
     def test_legacy_compare_policy_can_still_find_unique_guid(self):
         own_b = self.lightmap(LEVEL_B, 2)
         self.write_dump({LEVEL_B: {GUID: own_b}})

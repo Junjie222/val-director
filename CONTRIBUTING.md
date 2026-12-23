@@ -75,6 +75,15 @@ Prepare the decoder from `tools/replay-decoder` and the worker/runtime bundle as
 ./tools/Build-Prealpha.ps1 -OutputDirectory "$PWD/.local/prealpha/candidate-1" -PreparationBundle "<prepared portable replay-tools folder>" -DecoderBuildReceipt "<decoder-build-receipt.json>"
 ```
 
+To let that build prepare maps, make the map tools first and add `-MapTools "<folder>"`:
+
+```powershell
+./tools/Build-Exporters.ps1 -OutputDirectory "<new folder A>"
+./tools/Build-MapTools.ps1 -OutputDirectory "<new folder B>" -Exporters "<new folder A>" -Python "<unpacked CPython 3.12 embeddable package>"
+```
+
+`tools/mapkit/APP-PREPARATION-CONTRACT.md` describes that folder and what "tested" means. A self-contained build needs map tools made with `-SelfContained`. After changing these scripts, run `./tests/BuildPrealpha/MapTools.Tests.ps1`, `./tests/BuildPrealpha/RecordTestedMap.Tests.ps1` and the Python tests in `tools/mapkit`.
+
 The resulting `build-info.json` records source revision, dirty state, tool version and file hashes; `source-files.json` records the exact source file hashes. Its validation state remains `not_run` and `release_ready` remains false. Compilation and a portable runtime are not evidence that maps, agent assets or every replay layer can be generated on another PC. Verify the actual candidate from a fresh data directory with named builds, maps and demos before release.
 Candidate builds require a decoder build receipt with source and published-file SHA-256 pins, so an old decoder cannot silently accompany newer source. Use `-ValidateOnly` to check bundle/source/receipt consistency without building. A receipt records provenance; it is not a claim of clean-room or rendering success.
 

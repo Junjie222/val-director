@@ -35,7 +35,9 @@ def need(condition, message):
 
 def safe_path(value):
     """Reject symlinks and Windows junctions before resolving their targets."""
-    path = Path(os.path.abspath(value))
+    text = os.path.abspath(value)
+    # Exported assets keep their game folders and names; without this prefix Windows refuses paths over 259 characters.
+    path = Path(text if os.name != 'nt' or text.startswith('\\\\') else '\\\\?\\' + text)
     for part in [path, *path.parents]:
         if os.path.lexists(part):
             info = part.lstat()

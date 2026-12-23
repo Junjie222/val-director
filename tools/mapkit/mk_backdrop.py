@@ -59,7 +59,7 @@ def run_job(out, code, items):
         return folder
     job = dict(schema='agent-asset-export-job/1', name=name, labels=dict(map=code, tool='mapkit', kind='backdrop'),
                purpose=f'mapkit backdrop inventory for {code}: sky-dome and VFX vista meshes (LOD0 geometry) and their materials (parameter JSON and '
-                       'textures), to state the renderer change they need. Private, offline, read-only; user-requested 2026-10-19.', items=items)
+                       'textures), to state the renderer change they need. Private, offline, read-only.', items=items)
     job_path = target / 'jobs' / f'{name}.json'
     if not job_path.exists():
         write_json(job_path, job)
