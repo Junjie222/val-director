@@ -58,7 +58,7 @@ sealed partial class SceneEnvironmentPanel
   var type=new Segmented("SceneWeatherType");type.Add("Off","No precipitation, dry ground","SceneWeatherOff");type.Add("Rain","Rain streaks, splashes and a wet map with puddles","SceneWeatherRain");
   type.SelectionChanged+=i=>Change(v=>v with{Weather=i},0);Props.KeyRow(body,"Weather",type,keys.Add("weather.on",type,_=>{}),"The precipitation and the ground it leaves");refresh.Add(s=>type.Selected=s.Weather);
   var looks=new Button[AtmosphereModel.WeatherLooks.Length];for(var i=0;i<looks.Length;i++){var k=i;looks[i]=Props.Command(AtmosphereModel.WeatherLooks[i],"SceneWeather"+AtmosphereModel.WeatherLooks[i],()=>ChangeAtmosphereGroup("WeatherLook",s=>AtmosphereModel.WeatherLook(s,k)),k switch{0=>"Light rain, damp ground, a few puddles",1=>"Steady rain, wet ground and puddles",_=>"Heavy wind-driven rain, standing water and lightning"});}
-  var presets=new StackPanel();Props.Buttons(presets,0,looks);
+  var presets=new StackPanel();Props.Buttons(presets,0,looks).Margin=new(0,2,0,4);
   Props.KeyRow(body,"Preset",presets,keys.AddGroup("WeatherLook","Weather look",presets,
    ["weather.on","rain.intensity","rain.wind","rain.wetness","rain.puddles","rain.ripples","rain.splashes","weather.lightning-on","rain.lightning-interval","rain.lightning","clouds.on","clouds.coverage"]));
   CompositionSettings Rain(CompositionSettings s)=>s with{Weather=1};

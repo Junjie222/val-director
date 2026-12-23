@@ -218,7 +218,7 @@ sealed class PresetBar : Grid
    if(active is null)foreach(var n in names){try{if(LookPresets.Same(LookPresets.Load(kind,n),current,kind)){active=n;break;}}catch(Exception error)when(error is InvalidDataException or IOException or JsonException){}}
    var modified=false;if(active is not null){try{modified=!LookPresets.Same(LookPresets.Load(kind,active),current,kind);}catch(Exception error)when(error is InvalidDataException or IOException or JsonException){active=null;}}
    if(!Names.SequenceEqual(names))list.ItemsSource=names;list.SelectedItem=active;custom.Visibility=active is null?Visibility.Visible:Visibility.Collapsed;custom.Text=names.Count==0?"No presets yet":"Custom";
-   dot.Visibility=modified?Visibility.Visible:Visibility.Hidden;var detail=LookPresets.Description(kind,active);description.Text=detail??"";description.ToolTip=detail;description.Visibility=detail is null?Visibility.Collapsed:Visibility.Visible;
+   dot.Visibility=modified?Visibility.Visible:Visibility.Hidden;var detail=LookPresets.Description(kind,active);description.Text=detail??"";list.ToolTip=detail??"Presets";
    var shown=active is null?null:LookPresets.DisplayName(kind,active);list.ToolTip=active is null?"Choose a preset":modified?$"“{shown}” — changed since applied or saved":detail??$"“{shown}”";
   }
   finally{updating=false;}

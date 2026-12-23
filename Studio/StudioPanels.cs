@@ -7,16 +7,17 @@ using System.Windows.Input;
 
 namespace ValorantMvm;
 
-// The right-hand Properties editor: a row of named tabs (Camera, Look, World, Objects, Skins, Overlays), one page at a time, a fixed header.
+// The right-hand Properties editor: a column of named categories (Camera, Look, World, Objects, Skins, Overlays, Sound) beside one page at a
+// time. Clicking the open category folds the page away, so only the column stays and the viewer gets the room.
 // Pages keep their own state when hidden; nothing is re-created on selection.
 sealed class PropertiesHost : DockPanel
 {
  static readonly ControlTemplate TabTemplate=(ControlTemplate)XamlReader.Parse("""
  <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" TargetType="ToggleButton">
   <Grid Background="Transparent">
-   <Border x:Name="B" Background="Transparent" CornerRadius="3" Margin="1,4,1,4"/>
-   <Border x:Name="Bar" Height="2" VerticalAlignment="Bottom" Background="#0E70E0" Visibility="Collapsed" Margin="6,0,6,0"/>
-   <ContentPresenter x:Name="C" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="7,0,7,0" Opacity=".7"/>
+   <Border x:Name="B" Background="Transparent" CornerRadius="4" Margin="4,2,4,2"/>
+   <Border x:Name="Bar" Width="2" HorizontalAlignment="Left" Background="#0E70E0" Visibility="Collapsed" Margin="0,8,0,8"/>
+   <ContentPresenter x:Name="C" HorizontalAlignment="Center" VerticalAlignment="Center" Opacity=".62"/>
   </Grid>
   <ControlTemplate.Triggers>
    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="#2A2A2A"/><Setter TargetName="C" Property="Opacity" Value="1"/></Trigger>
@@ -24,23 +25,27 @@ sealed class PropertiesHost : DockPanel
   </ControlTemplate.Triggers>
  </ControlTemplate>
  """);
- readonly DockPanel strip=new(){Height=32,LastChildFill=false};readonly ScrollViewer scroller=new(){VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Name="PropertiesScroller"};
+ internal const double RailWidth=62;readonly StackPanel strip=new(){Width=RailWidth};readonly TextBlock pageTitle=new(){FontSize=13,FontWeight=FontWeights.SemiBold,Foreground=Props.Text,VerticalAlignment=VerticalAlignment.Center,Margin=new(12,0,8,0)};readonly Border header;bool folded;readonly ScrollViewer scroller=new(){VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,Name="PropertiesScroller"};
  readonly List<(string Id,ToggleButton Tab,UIElement Page,string Title)> pages=[];string selected="";
- public event Action<string>? SelectionChanged;
+ public event Action<string>? SelectionChanged;public event Action? CollapsedChanged;
+ // Raised before a search result is shown, so a setting that belongs to the other camera can be brought up first.
+ internal event Action<FrameworkElement>? Revealing;
+ // Only the category column shows.
+ public bool Collapsed{get=>folded;set{if(folded==value)return;folded=value;header.Visibility=scroller.Visibility=value?Visibility.Collapsed:Visibility.Visible;foreach(var p in pages)p.Tab.IsChecked=!value&&p.Id==selected;CollapsedChanged?.Invoke();}}
  public string Selected=>selected;public string[] Ids=>[..pages.Select(p=>p.Id)];
  public PropertiesHost()
  {
   Name="PropertiesPanel";Focusable=true;KeyboardNavigation.SetIsTabStop(this,false);Background=Props.Ink("Panel",0xFF1C1C1C);
-  var stripBorder=new Border{Child=strip,Background=TimelineInk.B(0xFF181818),Padding=new(4,0,4,0),BorderBrush=Props.Ink("Divider",0xFF0A0A0A),BorderThickness=new(0,0,0,1)};DockPanel.SetDock(stripBorder,Dock.Top);Children.Add(stripBorder);
-  var bar=BuildSearch();
-  var header=new Border{Height=30,Background=Props.Ink("PanelHeader",0xFF262626),BorderBrush=Props.Ink("Divider",0xFF0A0A0A),BorderThickness=new(0,0,0,1),Child=bar};DockPanel.SetDock(header,Dock.Top);Children.Add(header);
+  var stripBorder=new Border{Child=strip,Background=TimelineInk.B(0xFF181818),Padding=new(0,4,0,4),BorderBrush=Props.Ink("Divider",0xFF0A0A0A),BorderThickness=new(1,0,0,0)};DockPanel.SetDock(stripBorder,Dock.Right);Children.Add(stripBorder);
+  var find=BuildSearch();find.Width=150;DockPanel.SetDock(find,Dock.Right);var bar=new DockPanel{Children={find,pageTitle}};
+  header=new Border{Height=34,Background=Props.Ink("PanelHeader",0xFF262626),BorderBrush=Props.Ink("Divider",0xFF0A0A0A),BorderThickness=new(0,0,0,1),Child=bar};DockPanel.SetDock(header,Dock.Top);Children.Add(header);
   Children.Add(scroller);
  }
  // ---- search: type part of any property, section or command name; Up/Down pick, Enter (or a click) jumps there.
  internal sealed record SearchHit(string PageId,string PageTitle,string Section,string Label,FrameworkElement Target,Expander[] Sections)
  {public string Path=>Section.Length>0?PageTitle+" › "+Section:PageTitle;public override string ToString()=>Label+"  —  "+Path;}
  readonly TextBox search=new(){Name="PropertiesSearch",BorderThickness=new(0),Background=Brushes.Transparent,FontSize=11.5,Padding=new(0),VerticalContentAlignment=VerticalAlignment.Center,MinHeight=0};
- readonly TextBlock placeholder=new(){Text="Search properties",FontSize=11.5,IsHitTestVisible=false,VerticalAlignment=VerticalAlignment.Center};
+ readonly TextBlock placeholder=new(){Text="Find a setting",FontSize=11.5,IsHitTestVisible=false,VerticalAlignment=VerticalAlignment.Center};
  readonly ListBox results=new(){Name="PropertiesSearchResults",MaxHeight=320,BorderThickness=new(0),Background=Brushes.Transparent,Focusable=false};readonly Popup popup=new(){StaysOpen=false,AllowsTransparency=true,Placement=PlacementMode.Bottom};
  internal IReadOnlyList<SearchHit> LastResults {get;private set;}=[];internal SearchHit? LastJump {get;private set;}
  FrameworkElement BuildSearch()
@@ -93,7 +98,7 @@ sealed class PropertiesHost : DockPanel
  // Shows the page, opens the sections around the hit, scrolls it into view and outlines it for a moment.
  internal void Jump(SearchHit hit)
  {
-  popup.IsOpen=false;Select(hit.PageId);foreach(var e in hit.Sections)e.IsExpanded=true;if(hit.Target is Expander own)own.IsExpanded=true;
+  popup.IsOpen=false;Revealing?.Invoke(hit.Target);Collapsed=false;Select(hit.PageId);foreach(var e in hit.Sections)e.IsExpanded=true;if(hit.Target is Expander own)own.IsExpanded=true;
   UpdateLayout();hit.Target.BringIntoView();UpdateLayout();
   if(scroller.IsAncestorOf(hit.Target)){var top=hit.Target.TransformToAncestor(scroller).Transform(new Point(0,0)).Y;scroller.ScrollToVerticalOffset(Math.Max(0,scroller.VerticalOffset+top-scroller.ViewportHeight*.3));UpdateLayout();}
   LastJump=hit;Dispatcher.BeginInvoke(()=>Props.Flash(hit.Target),System.Windows.Threading.DispatcherPriority.Loaded);EndSearch();
@@ -105,17 +110,18 @@ sealed class PropertiesHost : DockPanel
  }
  internal void RefreshHeaders(){foreach(var p in pages)Props.RefreshHeaders(p.Page);}
  internal TextBox SearchBox=>search;
- internal void FocusSearch(){search.Focus();Keyboard.Focus(search);search.SelectAll();if(search.Text.Length>0)Search(search.Text);}
- public void Add(string id,string pageTitle,FrameworkElement page,string tip)
+ internal void FocusSearch(){Collapsed=false;search.Focus();Keyboard.Focus(search);search.SelectAll();if(search.Text.Length>0)Search(search.Text);}
+ static string Glyph(string id)=>id switch{"camera"=>"\uE722","look"=>"\uE790","scene"=>"\uE706","objects"=>"\uE7B8","skins"=>"\uE771","overlays"=>"\uE81E","sound"=>"\uE767",_=>"\uE713"};
+ public void Add(string id,string title,FrameworkElement page,string tip)
  {
-  var name=new TextBlock{Text=pageTitle,FontSize=12,Foreground=Props.Text};
-  var tab=new ToggleButton{Name="PropertiesTab"+id,Content=name,Template=TabTemplate,ToolTip=tip,Focusable=false};tab.Click+=(s,e)=>Select(id);
-  System.Windows.Automation.AutomationProperties.SetName(tab,pageTitle);DockPanel.SetDock(tab,Dock.Left);strip.Children.Add(tab);pages.Add((id,tab,page,pageTitle));if(selected.Length==0)Select(id);
+  var name=new StackPanel{Children={new TextBlock{Text=Glyph(id),FontFamily=new("Segoe MDL2 Assets"),FontSize=17,Foreground=Props.Text,HorizontalAlignment=HorizontalAlignment.Center},new TextBlock{Text=title,FontSize=10.5,Foreground=Props.Text,HorizontalAlignment=HorizontalAlignment.Center,Margin=new(0,4,0,0)}}};
+  var tab=new ToggleButton{Name="PropertiesTab"+id,Content=name,Template=TabTemplate,ToolTip=tip,Focusable=false,Height=54,Cursor=Cursors.Hand};tab.Click+=(s,e)=>{if(id==selected&&!folded)Collapsed=true;else Select(id);tab.IsChecked=!folded&&id==selected;};
+  System.Windows.Automation.AutomationProperties.SetName(tab,title);strip.Children.Add(tab);pages.Add((id,tab,page,title));if(selected.Length==0)Select(id);
  }
  public void Select(string id)
  {
-  var page=pages.FirstOrDefault(p=>p.Id==id);if(page.Page is null)return;foreach(var p in pages)p.Tab.IsChecked=p.Id==id;if(selected==id)return;
-  selected=id;scroller.Content=page.Page;scroller.ScrollToTop();SelectionChanged?.Invoke(id);
+  var page=pages.FirstOrDefault(p=>p.Id==id);if(page.Page is null)return;Collapsed=false;foreach(var p in pages)p.Tab.IsChecked=p.Id==id;if(selected==id)return;
+  selected=id;pageTitle.Text=page.Title;scroller.Content=page.Page;scroller.ScrollToTop();SelectionChanged?.Invoke(id);
  }
  internal UIElement Page(string id)=>pages.First(p=>p.Id==id).Page;
 }

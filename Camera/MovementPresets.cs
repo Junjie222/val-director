@@ -167,7 +167,7 @@ internal sealed class MovementPresetBar:Grid
    if(active is null)foreach(var n in names){try{if(MovementPresets.Same(MovementPresets.Load(n),current)){active=n;break;}}catch(Exception error)when(error is InvalidDataException or IOException or UnauthorizedAccessException or JsonException){}}
    var modified=false;if(active is not null){try{modified=!MovementPresets.Same(MovementPresets.Load(active),current);}catch(Exception error)when(error is InvalidDataException or IOException or UnauthorizedAccessException or JsonException){active=null;}}
    if(!Names.SequenceEqual(names))list.ItemsSource=names;list.SelectedItem=active;custom.Visibility=active is null?Visibility.Visible:Visibility.Collapsed;dot.Visibility=modified?Visibility.Visible:Visibility.Hidden;
-   description.Text=active is null?"":MovementPresets.Description(active)??"Your saved Player camera movement";description.ToolTip=description.Text;description.Visibility=active is null?Visibility.Collapsed:Visibility.Visible;
+   description.Text=active is null?"":MovementPresets.Description(active)??"Your saved Player camera movement";list.ToolTip=description.Text.Length>0?description.Text:"Movement presets for the Player camera";
    list.ToolTip=active is null?"Choose movement for the Player camera":(MovementPresets.Description(active)??$"Movement preset “{active}”")+(modified?" Changed since applied or saved.":"");
   }
   catch(Exception error)when(error is InvalidDataException or IOException or UnauthorizedAccessException or JsonException){Say("Movement presets could not be read: "+error.Message);}

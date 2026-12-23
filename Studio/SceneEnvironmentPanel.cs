@@ -75,7 +75,7 @@ sealed partial class SceneEnvironmentPanel : StackPanel
   Name="SceneEnvironment";Margin=new(0,0,0,8);keys=new(this.get,this.set);keys.Edited+=()=>{Refresh();SettingsChanged?.Invoke(this,EventArgs.Empty);};
   var top=new StackPanel{Margin=new(0,6,8,4)};presets=new PresetBar(PresetKind.Scene,"ScenePreset",Capture,ApplyPresetValues,(t,v)=>PresetPrompt(t,v),m=>PresetConfirm(m));presets.Message+=m=>Message?.Invoke(m);Props.Row(top,"Preset",presets,"Load an environment or save your own: sun, sky, fog, air and weather. Existing animation keys stay in place.");Children.Add(top);
   // ---- Scene keys. Every row's ◇ animates that property; the timeline shows the keys.
-  var animation=Props.Section(this,"Scene keys",true,"SceneKeysSection",()=>keys.Summary());
+  var animation=Props.Section(this,"Scene keys",false,"SceneKeysSection",()=>keys.Summary());
   keyStatus=Props.Label("",true,11);keyStatus.Name="SceneKeysStatus";Props.Row(animation,"Animated",keyStatus);
   Props.Buttons(animation,Props.Command("Key all","SceneKeysKeyAll",()=>{if(!keys.KeyAll())NoteNothingAnimated();},"Key every animated Scene and Look property at the playhead"),Props.Command("Remove all","SceneKeysRemoveAll",RemoveAllKeys,"Stop animating every property (undo restores them)"));
   var looks=new System.Windows.Controls.Primitives.UniformGrid{Rows=1};foreach(var look in SceneKeyCatalog.Looks){var name=look;var b=Props.Command(name,"SceneKeysLook"+name,()=>keys.KeyLook(name),$"Key a {name.ToLowerInvariant()} look at the playhead: sun, sky, fog, exposure and saturation");b.Margin=new(0,0,3,0);b.Padding=new(0,3,0,3);b.FontSize=11;looks.Children.Add(b);}
@@ -100,7 +100,7 @@ sealed partial class SceneEnvironmentPanel : StackPanel
   // ---- Fog
   var useFog=new CheckBox{Name="SceneFogEnabled",Focusable=false,ToolTip="Enable fog. Off removes the map fog too."};
   useFog.Checked+=(s,e)=>Change(v=>FogOn(v),1);useFog.Unchecked+=(s,e)=>Change(v=>v with{CustomFog=true,FogEnabled=false},1);
-  var fog=Props.Section(this,"Fog",true,"SceneFogSection",()=>{var s=Shown();return !s.CustomFog?"Map fog":!s.FogEnabled?"Off":"density "+N(s.FogDensity,"0.00")+$" · #{(int)Math.Round(s.FogRed*255):X2}{(int)Math.Round(s.FogGreen*255):X2}{(int)Math.Round(s.FogBlue*255):X2}";},()=>ChangeValues(SceneEnvironmentEdits.ResetFog,1),()=>{var s=Capture();return SceneEnvironmentEdits.ResetFog(s)!=s;},useFog,keys.Add("fog.on",useFog,_=>{}));fogSection=(Expander)Children[^1];
+  var fog=Props.Section(this,"Fog",false,"SceneFogSection",()=>{var s=Shown();return !s.CustomFog?"Map fog":!s.FogEnabled?"Off":"density "+N(s.FogDensity,"0.00")+$" · #{(int)Math.Round(s.FogRed*255):X2}{(int)Math.Round(s.FogGreen*255):X2}{(int)Math.Round(s.FogBlue*255):X2}";},()=>ChangeValues(SceneEnvironmentEdits.ResetFog,1),()=>{var s=Capture();return SceneEnvironmentEdits.ResetFog(s)!=s;},useFog,keys.Add("fog.on",useFog,_=>{}));fogSection=(Expander)Children[^1];
   refresh.Add(s=>useFog.IsChecked=!s.CustomFog||s.FogEnabled);
   Props.Buttons(fog,Props.Command("Haze","SceneFogPreset0",()=>Change(v=>SceneEnvironmentEdits.FogPreset(v,0),1)),Props.Command("Mist","SceneFogPreset1",()=>Change(v=>SceneEnvironmentEdits.FogPreset(v,1),1)),Props.Command("Heavy","SceneFogPreset2",()=>Change(v=>SceneEnvironmentEdits.FogPreset(v,2),1)),Props.Command("Clear","SceneFogPreset3",()=>Change(v=>SceneEnvironmentEdits.FogPreset(v,3),1)));
   (string,Color)[] palette=[("Pearl",Color.FromRgb(184,193,195)),("Blue",Color.FromRgb(138,176,207)),("Warm",Color.FromRgb(218,191,150)),("White",Color.FromRgb(226,230,229)),("Teal",Color.FromRgb(124,180,181)),("Violet",Color.FromRgb(164,156,192))];
@@ -110,7 +110,7 @@ sealed partial class SceneEnvironmentPanel : StackPanel
   Field(fog,"Start","SceneFogStart",0,1000,.1,1,"m",s=>s.FogStartCm/100,(s,v)=>FogOn(s) with{FogStartCm=v*100},1,"Clear distance in front of the camera. Drag in 0.1 m steps; click to type up to 1000 m.","fog.start").DragUnitsPerPixel=.1;
   Field(fog,"Height","SceneFogHeight",-1000,1000,.5,1,"m",s=>s.FogHeightCm/100,(s,v)=>FogOn(s) with{FogHeightCm=v*100},1,"World height of the fog layer","fog.height");
   Field(fog,"Falloff","SceneFogFalloff",0,4,.05,2,"",s=>s.FogHeightFalloff,(s,v)=>FogOn(s) with{FogHeightFalloff=v},1,"Higher keeps fog close to its layer","fog.falloff");
-  Props.Buttons(fog,Props.Command("Layer at camera","SceneFogAtCamera",()=>Change(v=>SceneEnvironmentEdits.FogAtCamera(v,camera()),1),"Move the fog layer to the camera's height"),Props.Command("Reset fog","SceneFogReset",()=>ChangeValues(SceneEnvironmentEdits.ResetFog,1),"Back to the map's own fog"));
+  Props.Buttons(fog,Props.Command("At camera","SceneFogAtCamera",()=>Change(v=>SceneEnvironmentEdits.FogAtCamera(v,camera()),1),"Move the fog layer to the camera's height"),Props.Command("Reset fog","SceneFogReset",()=>ChangeValues(SceneEnvironmentEdits.ResetFog,1),"Back to the map's own fog"));
   // ---- Air: quick depth-based Lit preview and sampled final tracing.
   var useShafts=new CheckBox{Name="SceneShaftsEnabled",Focusable=false,ToolTip="Light shafts on or off (off sets Amount to 0; on brings the last amount back)"};
   useShafts.Checked+=(s,e)=>Change(v=>v.ShaftAmount>0?v:v with{ShaftAmount=lastShafts},2);useShafts.Unchecked+=(s,e)=>Change(v=>{if(v.ShaftAmount>0)lastShafts=v.ShaftAmount;return v with{ShaftAmount=0};},2);

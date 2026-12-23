@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 namespace ValorantMvm;
 
 // Draft fields commit together as one undoable campath edit. Playback refreshes never overwrite a draft.
@@ -18,13 +19,16 @@ sealed class BoneCameraPanel : StackPanel
   Name="BoneCameraPanel";this.targets=targets;this.names=names;this.apply=apply;actors.ItemsSource=targets;
   Props.Row(this,"Character",actors,"Character whose evaluated body rig supplies the attachment");Props.Row(this,"Bone / body part",bones,"Actual bones in this character's rig; type to search the list");
   actors.SelectionChanged+=(s,e)=>{if(!syncing)LoadBones(null);};
-  string[] labels=["X (cm)","Y (cm)","Z (cm)","Yaw (deg)","Pitch (deg)","Roll (deg)"];
-  for(var i=0;i<6;i++){var box=new TextBox{Name="BoneCameraOffset"+i,Text="0",MinWidth=60,ToolTip="Finite local offset; Apply commits all six fields"};offsets[i]=box;Props.Row(this,labels[i],box);}
+  string[] labels=["X (cm)","Y (cm)","Z (cm)","Yaw (degrees)","Pitch (degrees)","Roll (degrees)"];
+  for(var r=0;r<2;r++)
+  {
+   var fields=new UniformGrid{Rows=1};for(var i=r*3;i<r*3+3;i++){var box=new TextBox{Name="BoneCameraOffset"+i,Text="0",MinWidth=0,Margin=new(0,0,i%3==2?0:3,0),ToolTip=labels[i]+". Attach uses all six fields."};offsets[i]=box;fields.Children.Add(box);}
+   Props.Row(this,r==0?"Offset":"Rotation",fields,r==0?"X, Y and Z in centimetres along the body part's own axes. Move the lens outside the body with it.":"Yaw, pitch and roll in degrees. With Follow bone rotation off, the camera keys turn the camera.");
+  }
   Children.Add(rotation);
   var buttons=new StackPanel{Orientation=Orientation.Horizontal,Margin=new(8,4,8,2)};
-  var attach=new Button{Name="ApplyBoneCamera",Content="Apply / follow",Padding=new(8,3,8,3)};attach.Click+=(s,e)=>Commit();buttons.Children.Add(attach);
+  var attach=new Button{Name="ApplyBoneCamera",Content="Attach",Padding=new(8,3,8,3)};attach.Click+=(s,e)=>Commit();buttons.Children.Add(attach);
   var detach=new Button{Name="DetachBoneCamera",Content="Detach",Padding=new(8,3,8,3),Margin=new(6,0,0,0)};detach.Click+=(s,e)=>apply(null);buttons.Children.Add(detach);Children.Add(buttons);Children.Add(status);
-  Children.Add(new TextBlock{Text="Offsets use the selected bone's local axes. Move the lens outside the body with a position offset. With rotation off, camera keys supply the orientation. Follow campath previews the attachment; flying takes over.",TextWrapping=TextWrapping.Wrap,FontSize=10.5,Margin=new(8,2,8,6)});
  }
  Target? FindTarget(BoneCameraAttachment a)=>a.ActorId is not null?targets.FirstOrDefault(t=>t.ActorId==a.ActorId):targets.FirstOrDefault(t=>t.ActorId is null&&t.Index==a.PlayerIndex);
  internal void SetTargets(IReadOnlyList<Target> next)
@@ -52,7 +56,7 @@ sealed class BoneCameraPanel : StackPanel
  {
   available=[];bones.ItemsSource=null;
   if(actors.SelectedItem is not Target target)return;
-  try{available=names(target).ToArray();bones.ItemsSource=available;if(wanted is not null&&available.Contains(wanted,StringComparer.Ordinal))bones.SelectedItem=wanted;else bones.SelectedItem=available.FirstOrDefault(n=>n.Equals("Head",StringComparison.OrdinalIgnoreCase))??available.FirstOrDefault();status.Text=available.Length==0?"No rig bones are available for this character.":wanted is not null&&!available.Contains(wanted,StringComparer.Ordinal)?$"Saved bone '{wanted}' is unavailable. Select a replacement and Apply.":"Choose offsets, then Apply / follow.";}
+  try{available=names(target).ToArray();bones.ItemsSource=available;if(wanted is not null&&available.Contains(wanted,StringComparer.Ordinal))bones.SelectedItem=wanted;else bones.SelectedItem=available.FirstOrDefault(n=>n.Equals("Head",StringComparison.OrdinalIgnoreCase))??available.FirstOrDefault();status.Text=available.Length==0?"No rig bones are available for this character.":wanted is not null&&!available.Contains(wanted,StringComparer.Ordinal)?$"Saved bone '{wanted}' is unavailable. Choose another and press Attach.":"";}
   catch(Exception error){status.Text="Bone list unavailable: "+error.Message;}
  }
  internal void Sync(BoneCameraAttachment? attachment,bool following,bool resolved,bool locked)

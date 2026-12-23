@@ -27,7 +27,7 @@ sealed class CinematicSkinPanel : StackPanel
   <Border x:Name="B" Background="Transparent" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center"/></Border>
   <ControlTemplate.Triggers>
    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="#2A2A2A"/></Trigger>
-   <Trigger Property="IsChecked" Value="True"><Setter TargetName="B" Property="Background" Value="#1C4A82"/></Trigger>
+   <Trigger Property="IsChecked" Value="True"><Setter TargetName="B" Property="Background" Value="{Binding BorderBrush,RelativeSource={RelativeSource TemplatedParent}}"/></Trigger>
   </ControlTemplate.Triggers>
  </ControlTemplate>
  """);
@@ -46,7 +46,7 @@ sealed class CinematicSkinPanel : StackPanel
   Props.Row(body,"Variant",variant,"Available recovered upgrade levels and color variants of the selected skin.");
   note=Props.Note("");note.Name="CinematicSkinStatus";body.Children.Add(note);
   Props.Buttons(body,Props.Command("Use recorded","CinematicSkinRecorded",()=>{Leave();set(focus,null);},"Restore this player's recorded appearance for the weapon shown above."),Props.Command("Reset player","CinematicSkinResetPlayer",()=>{Leave();reset();},"Restore recorded appearances for all this player's weapons."));
-  var hint=Props.Note("Applies in POV and to this player's held weapon in world views. A skin without a third-person model keeps the recorded look in world views. Dropped weapons, sounds and effects stay recorded.");hint.Name="CinematicSkinHint";body.Children.Add(hint);
+  var hint=Props.Note("Applies in POV and to this player's held weapon in world views. A skin without a third-person model keeps the recorded look in world views. Dropped weapons, sounds and effects stay recorded.");hint.Name="CinematicSkinHint";hint.Visibility=Visibility.Collapsed;scroll.ToolTip=hint.Text;body.Children.Add(hint);
   var catalog=CinematicSkinCatalog.All;
   weapon.ItemsSource=new[]{new WeaponChoice(AllWeapons,$"All weapons ({catalog.Count})")}.Concat(catalog.GroupBy(s=>s.Weapon).Select(g=>new WeaponChoice(g.Key,$"{CinematicSkins.WeaponName(g.Key)} ({g.Count()})")).OrderBy(w=>w.Label,StringComparer.OrdinalIgnoreCase)).ToArray();
   weapon.SelectedIndex=0;
@@ -72,7 +72,7 @@ sealed class CinematicSkinPanel : StackPanel
    Rebuild(selections,selectedPlayer,filter,query);
    var options=CinematicSkinCatalog.All.Where(c=>c.Weapon==focus).ToArray();var selected=selections?.FirstOrDefault(s=>s.Player==selectedPlayer&&s.Weapon==focus);var selectedKey=focus=="Melee"?CinematicSkinCatalog.CanonicalKey(selected?.CosmeticKey):selected?.CosmeticKey;var current=options.FirstOrDefault(c=>c.Key==selectedKey);
    variant.ItemsSource=current is null?Array.Empty<CinematicSkin>():options.Where(c=>c.Name==current.Name).ToArray();variant.SelectedItem=current;variant.IsEnabled=current is not null&&variant.Items.Count>1;
-   note.Text=playerLabel()+" · "+CinematicSkins.WeaponName(focus)+" · "+(current is not null?current.Name+" · "+current.Variant+(current.ThirdPerson?"":"\nNo third-person model for this skin: world views show the recorded look."):selected is not null?"Saved skin unavailable; showing the recorded skin.":"Using the recorded skin.");
+   note.Text=CinematicSkins.WeaponName(focus)+": "+(current is not null?current.Name+" · "+current.Variant+(current.ThirdPerson?"":"\nNo third-person model for this skin: world views show the recorded look."):selected is not null?"saved skin unavailable; showing the recorded skin.":"the skin from the match.");
    if(CinematicSkinCatalog.LoadFailure is { } failure)note.Text+="\n"+failure;
    Props.RefreshHeaders(this);
   }
@@ -108,7 +108,7 @@ sealed class CinematicSkinPanel : StackPanel
   if(row.Applied){var mark=Props.Label("",false,10);mark.FontFamily=new("Segoe MDL2 Assets");grid.Children.Add(mark);}
   var name=Props.Label(row.Name);if(row.Applied)name.FontWeight=FontWeights.SemiBold;name.ToolTip=row.Name;Grid.SetColumn(name,1);grid.Children.Add(name);
   if(RowDetail(row) is {Length:>0} detail){var text=Props.Label(detail,true,10.5);text.Margin=new(8,0,0,0);Grid.SetColumn(text,2);grid.Children.Add(text);}
-  var b=new ToggleButton{Content=grid,Template=RowTemplate,Tag=row,IsChecked=row.Applied,Focusable=false,Padding=new(6,2,6,2),MinHeight=20,HorizontalContentAlignment=HorizontalAlignment.Stretch,Foreground=Props.Text};
+  var b=new ToggleButton{Content=grid,Template=RowTemplate,BorderBrush=TimelineInk.B(row.Name==Recorded?0xFF242424:0xFF1C4A82),Tag=row,IsChecked=row.Applied,Focusable=false,Padding=new(6,2,6,2),MinHeight=20,HorizontalContentAlignment=HorizontalAlignment.Stretch,Foreground=Props.Text};
   AutomationProperties.SetName(b,row.Name);b.Click+=(s,e)=>Choose(b,row);return b;
  }
  internal static string RowDetail(SkinRow row)=>row.Variants==0?"":(row.ThirdPerson?"":PovOnly+" · ")+(row.Variants==1?"1 variant":row.Variants+" variants");

@@ -17,7 +17,7 @@ sealed class LookShaderPanel:StackPanel
  internal LookShaderPanel(Func<CineLookShader?> get,Action<CineLookShader?,object?> change,Action<object> cancel)
  {
   this.get=get;this.change=change;this.cancel=cancel;Name="LookShaderPanel";
-  var section=Props.Section(this,"Shader",true,"LookShaderSection",()=>LookShaders.Active is not { } a?"None":LookShaders.Error is null?a:a+" · error",()=>{if(get() is { } look)change(look with{Values=null},null);},()=>get()?.Values is not null);
+  var section=Props.Section(this,"Shader",false,"LookShaderSection",()=>LookShaders.Active is not { } a?"None":LookShaders.Error is null?a:a+" · error",()=>{if(get() is { } look)change(look with{Values=null},null);},()=>get()?.Values is not null);
   picker.SelectionChanged+=(s,e)=>{if(!syncing&&picker.SelectedItem is string chosen)Choose(chosen==None?null:chosen);};picker.DropDownOpened+=(s,e)=>Sync();
   Props.Row(section,"Shader",picker,"A .glsl file from your Shaders folder. Saving it in an editor updates the viewport; renders use it too.");
   Props.Buttons(section,Props.Command("Edit","LookShaderEdit",()=>Try(()=>{if(LookShaders.Active is { } name)OpenInEditor(LookShaders.PathOf(name));else New();}),"Open the shader in your editor"),Props.Command("New","LookShaderNew",()=>Try(New),"Start a new file from this shader, or from the template"),Props.Command("Folder","LookShaderFolder",()=>Try(OpenFolder),"Open the Shaders folder"));

@@ -42,7 +42,7 @@ sealed class PovFeelPanel
   }
   Button Reset(string label,string name,int first,int last)=>Props.Command(label,name,()=>edit(s=>s.ResetRange(first,last),label+": native defaults"),"Back to the native defaults for this group");
   // ---- Motion: handheld camera (drift layer)
-  var motion=Props.Section(page,"Motion",true,"PovMotionSection",()=>string.IsNullOrWhiteSpace(motionReadout.Text)?"Native":motionReadout.Text);
+  var motion=Props.Section(page,"Motion",false,"PovMotionSection",()=>string.IsNullOrWhiteSpace(motionReadout.Text)?"Native":motionReadout.Text);
   sections.Add((Expander)page.Children[^1]);
   enabled=Props.ToggleKey(motion,"POV feel on","PovFeelEnabled",b=>keys?.Add(MovementKeyCatalog.PovId(PovFeelSettings.Enable),b,_=>{}),v=>Toggle(PovFeelSettings.Enable,v,v?"POV feel on":"POV feel bypassed: the Player camera shows the native look"),"Bypass every Motion, Weapon and Viewmodel setting at once without losing them ("+toggleKey+")");
   motion.Children.Add(Group("Handheld camera"));
@@ -53,7 +53,7 @@ sealed class PovFeelPanel
   follows=Props.ToggleKey(motion,"Weapon follows camera","PovWeaponFollows",b=>keys?.Add(MovementKeyCatalog.PovId(PovFeelSettings.HWeaponFollows),b,_=>{}),v=>Toggle(PovFeelSettings.HWeaponFollows,v,v?"The weapon follows the hand-held camera":"The weapon stays on the steady view and moves with the world"),"On: the weapon stays fixed on screen like in game. Off: it stays on the steady view, so the hand-held motion moves it with the world");dimmed.Add(follows);
   Props.Buttons(motion,Reset("Reset handheld","PovResetHandheld",PovFeelSettings.HAmount,PovFeelSettings.HWeaponFollows));motion.Children.Add(motionReadout);
   // ---- Weapon: recoil (scaled reconstructed kick + authored kick) and bob (walk | look)
-  var weapon=Props.Section(page,"Weapon",true,"PovWeaponSection",()=>string.IsNullOrWhiteSpace(weaponReadout.Text)?"Native":weaponReadout.Text);
+  var weapon=Props.Section(page,"Weapon",false,"PovWeaponSection",()=>string.IsNullOrWhiteSpace(weaponReadout.Text)?"Native":weaponReadout.Text);
   sections.Add((Expander)page.Children[^1]);
   weapon.Children.Add(Group("Recoil"));
   Field(weapon,"View kick","PovViewKick",PovFeelSettings.RView,100,0,"%","Scales the camera kick reconstructed from the recorded shots and the weapon's native pop values (100% = native)");
@@ -78,7 +78,7 @@ sealed class PovFeelPanel
   lookPage.Visibility=Visibility.Collapsed;weapon.Children.Add(walkPage);weapon.Children.Add(lookPage);
   Props.Buttons(weapon,Reset("Reset bob","PovResetBob",PovFeelSettings.WAmount,PovFeelSettings.LInertia));weapon.Children.Add(weaponReadout);
   // ---- Viewmodel: weapon FOV, handedness, per-class pivot
-  var view=Props.Section(page,"Viewmodel",true,"PovViewmodelSection",()=>string.IsNullOrWhiteSpace(viewmodelReadout.Text)?"Native":viewmodelReadout.Text);
+  var view=Props.Section(page,"Viewmodel",false,"PovViewmodelSection",()=>string.IsNullOrWhiteSpace(viewmodelReadout.Text)?"Native":viewmodelReadout.Text);
   sections.Add((Expander)page.Children[^1]);
   Field(view,"Weapon FOV","PovWeaponFov",PovFeelSettings.VFov,1,1,"°","Adjusts the weapon and hands on top of camera FOV (70° = native at camera 103°; scope zoom keeps its recorded ratio)");
   hand.Add("Right","Right-handed (native)","PovHandRight");hand.Add("Left","Left-handed: the weapon and hands are mirrored","PovHandLeft");hand.HorizontalAlignment=HorizontalAlignment.Left;Props.KeyRow(view,"Hand",hand,keys?.Add(MovementKeyCatalog.PovId(PovFeelSettings.VHand),hand,_=>{}),"Which hand holds the weapon");dimmed.Add(hand);

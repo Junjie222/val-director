@@ -37,7 +37,18 @@ static class StudioCapture
    {
     await Shot("studio-default");
     foreach(var section in w.PropertySectionsForChecks){w.ShowPropertySection(section);await Shot("studio-"+section);}
+    w.ShowPropertySection("camera");w.SelectTab(1);await Shot("player-camera");w.Properties.Collapsed=true;await Shot("player-folded");w.SelectTab(0);await Shot("shot-folded");w.Properties.Collapsed=false;
    }
+   IEnumerable<T> Find<T>(DependencyObject d) where T:DependencyObject{for(var i=0;i<VisualTreeHelper.GetChildrenCount(d);i++){var c=VisualTreeHelper.GetChild(d,i);if(c is T t)yield return t;foreach(var deeper in Find<T>(c))yield return deeper;}}
+   if(mode=="open")
+    foreach(var (cameraTab,section) in new[]{(1,"camera"),(0,"camera"),(1,"look"),(1,"scene"),(1,"objects"),(1,"skins"),(1,"overlays"),(1,"sound")})
+    {
+     w.SelectTab(cameraTab);w.ShowPropertySection(section);w.UpdateLayout();foreach(var e in Find<System.Windows.Controls.Expander>(w.Properties))e.IsExpanded=true;w.UpdateLayout();await Settle();
+     var page=(FrameworkElement)Find<System.Windows.Controls.ScrollViewer>(w.Properties).First(s=>s.Name=="PropertiesScroller").Content;var width=(int)Math.Ceiling(page.ActualWidth);var height=(int)Math.Ceiling(page.ActualHeight);
+     var ground=new DrawingVisual();using(var dc=ground.RenderOpen()){dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(28,28,28)),null,new(0,0,width,height));dc.DrawRectangle(new VisualBrush(page){Stretch=Stretch.None,AlignmentX=AlignmentX.Left,AlignmentY=AlignmentY.Top},null,new(0,0,width,height));}
+     var image=new RenderTargetBitmap(width*2,height*2,192,192,PixelFormats.Pbgra32);image.Render(ground);var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(image));using(var file=new FileStream(Path.Combine(root,$"open-{(cameraTab==0?"shot-":"")}{section}.png"),FileMode.CreateNew))png.Save(file);
+     if(cameraTab==1&&section is "camera" or "look")await Shot("window-open-"+section);
+    }
    if(mode=="photographic-production")await PhotographicAcceptance.RunAsync(w,session.Project,root,timeMs,report);
    if(mode=="timeline")await TimelineKeys(w,root,Settle,report);
    var parts=mode.Split(',');
