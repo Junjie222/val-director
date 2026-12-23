@@ -78,5 +78,8 @@ public static class HeldThingsVerification
   MatchGap[] Rows((string,string)[] all,string? problem=null)=>[..MatchGaps.ForHands(all,Shown,problem)];
   require(Rows(held)is[{Mark:GapMark.BestGuess},{Mark:GapMark.Missing,Text:"hands of 1 ability",Note:"Jett, Sova: not shown in first person while the ability is held."}]&&Rows([..held,("Hunter","Broken")])[1].Text=="hands of 2 abilities","Abilities without their hands are counted once and their agents named");
   require(Rows([("Wushu","NoHandsInTheGame")]).Length==0&&Rows([],"made up")is[{Mark:GapMark.Missing,Note:"Their files cannot be read. made up"}],"A class without hands in the game is not missing, a file that cannot be read is told");
+  // Hunter's animations failed in one set and Wushu's too, but another set has Wushu's.
+  EffectSets.LeftOut[] left=[new("Hunter","animations","made up"),new("Hunter","Lost","made up"),new("Wushu","animations","made up"),new("Thorne","PS_Dust","made up")];var still=MatchGaps.WithoutMovements(["Hunter","Hunter","Wushu","Thorne"],left,["Wushu"]);
+  require(still is["Hunter"]&&MatchGaps.ForMovements(still).Single()is{Mark:GapMark.Missing,Text:"ability movements of 1 agent",Note:"Sova: could not be prepared, so ability hands, casts and creatures are missing."}&&!MatchGaps.ForMovements([]).Any(),"An agent whose ability animations failed is named once");
  }
 }

@@ -118,11 +118,22 @@ static class MatchGaps
   if(gone.Length>0)yield return new(Abilities,"hands of "+Count(gone.Select(h=>h.Class).Distinct(StringComparer.Ordinal).Count(),"ability","abilities"),GapMark.Missing,string.Join(", ",gone.Select(h=>AgentDisplayNames.Name(h.Agent)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))+": not shown in first person while the ability is held.");
   if(problem is not null)yield return new(Abilities,(all.Any(h=>h.Shown==true)?"some ":"")+"ability hands",GapMark.Missing,"Their files cannot be read. "+problem);
  }
+ // Agents whose ability animations could not be exported: without = their hands, casts and creatures at once, so these are not counted one by one.
+ internal static IEnumerable<MatchGap> ForMovements(IReadOnlyCollection<string> without)
+ {
+  if(without.Count>0)yield return new(Abilities,"ability movements of "+Count(without.Count,"agent"),GapMark.Missing,string.Join(", ",without.Select(AgentDisplayNames.Name).Order(StringComparer.Ordinal))+": could not be prepared, so ability hands, casts and creatures are missing.");
+ }
+ // The agents of the match a set names under "animations" and that no other set has the hands of.
+ internal static string[] WithoutMovements(IEnumerable<string> agents,IEnumerable<EffectSets.LeftOut> left,IEnumerable<string> prepared)
+ {
+  var failed=left.Where(l=>l.Class=="animations").Select(l=>l.Agent).ToHashSet(StringComparer.OrdinalIgnoreCase);failed.ExceptWith(prepared);return [..agents.Distinct(StringComparer.OrdinalIgnoreCase).Where(failed.Contains)];
+ }
  static IEnumerable<MatchGap> Hands(MatchData match)
  {
   var held=AbilityData.LoadBundled().EquipmentIntervals.Where(e=>e.Player>=0&&e.Player<match.Players.Count).Select(e=>(match.Players[e.Player].AgentCodename,e.ClassName));
-  var library=AbilityViewmodels.Enabled?AbilityViewmodels.Load():null;var empty=PovRigAnimation.Available?PovRigAnimation.LoadBundled().Itemless:null;var left=EffectSets.Current.Left.Select(l=>l.Class).ToHashSet(StringComparer.Ordinal);
-  return ForHands(held,name=>library is not null&&library.Abilities.TryGetValue(name,out var ability)?empty?.Contains(ability.Library)!=true:left.Contains(name)?(bool?)false:null,AbilityViewmodels.Enabled&&AbilityViewmodels.Available?AbilityViewmodels.LoadFailure:null);
+  var library=AbilityViewmodels.Enabled?AbilityViewmodels.Load():null;var empty=PovRigAnimation.Available?PovRigAnimation.LoadBundled().Itemless:null;var sets=EffectSets.Current.Left;var left=sets.Select(l=>l.Class).ToHashSet(StringComparer.Ordinal);
+  var still=WithoutMovements(match.Players.Select(p=>p.AgentCodename),sets,library?.Abilities.Values.Select(a=>a.Agent)??[]);
+  return ForMovements(still).Concat(ForHands(held.Where(h=>!still.Contains(h.AgentCodename)),name=>library is not null&&library.Abilities.TryGetValue(name,out var ability)?empty?.Contains(ability.Library)!=true:left.Contains(name)?(bool?)false:null,AbilityViewmodels.Enabled&&AbilityViewmodels.Available?AbilityViewmodels.LoadFailure:null));
  }
  // Recorded creatures whose bodies are left out because their movements could not be prepared, by class.
  internal static IEnumerable<MatchGap> ForCreatures(IEnumerable<string> classes)
