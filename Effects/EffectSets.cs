@@ -205,13 +205,15 @@ static class EffectSets
   foreach(var f in manifest.RootElement.GetProperty("files").EnumerateArray())if(NativeVfx.Text(f,"file") is { } file&&NativeVfx.Text(f,"sha256") is { } sha)pins.Add((file.Replace('\\','/'),sha.ToLowerInvariant()));
   return(relative,hash)=>pins.Contains((relative.Replace('\\','/'),hash));
  }
- // The list of ability-arm supplements of a set or bundle ("ability_supplements"); null = the folder names none.
- internal static JsonElement? Supplements(string root)
+ // The files of held and cast abilities of a set or bundle ("ability_supplements"); null = the folder names none. A row that names its agent is
+ // only given for an agent of the match: all of them together are large.
+ internal static JsonElement[]? Supplements(string root,IReadOnlySet<string>? roster=null)
  {
   foreach(var name in new[]{Manifest,"manifest.json"})
   {
    var path=Path.Combine(root,name);if(!File.Exists(path))continue;using var doc=JsonDocument.Parse(File.ReadAllBytes(path));
-   if(doc.RootElement.ValueKind==JsonValueKind.Object&&doc.RootElement.TryGetProperty("ability_supplements",out var list)&&list.ValueKind==JsonValueKind.Array)return list.Clone();
+   if(doc.RootElement.ValueKind==JsonValueKind.Object&&doc.RootElement.TryGetProperty("ability_supplements",out var list)&&list.ValueKind==JsonValueKind.Array)
+    return [..list.EnumerateArray().Where(row=>roster is null||NativeVfx.Text(row,"agent") is not {Length:>0} agent||roster.Contains(agent)).Select(row=>row.Clone())];
   }
   return null;
  }
