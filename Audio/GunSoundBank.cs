@@ -44,7 +44,8 @@ static class GunSoundBank
  static bool Expected(Exception e)=>e is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or KeyNotFoundException or InvalidOperationException or ArgumentException or FormatException or OverflowException;
  internal sealed record Sounds(NativeReplayAudioSession? Session,GunSoundCoverage? Guns,string? VoiceProblem,string? GunText);
  // Voice lines when they were prepared, and gun fire on every replay with recorded shots. Neither stops the other, and neither stops the Studio.
- internal static Sounds Load(Func<NativeReplayAudioSession>? voices,string replaySha,string build,long durationMs,string gunfirePath,Func<string?> bank)
+ // `more` adds reloads and footsteps; each is on its own too, and says how many of them have a sound.
+ internal static Sounds Load(Func<NativeReplayAudioSession>? voices,string replaySha,string build,long durationMs,string gunfirePath,Func<string?> bank,params Func<NativeReplayAudioSession,string,IEnumerable<ActionCoverage>>[] more)
  {
   NativeReplayAudioSession? session=null;string? voiceProblem=null;
   if(voices is not null)try{session=voices();}catch(Exception error)when(Expected(error)){voiceProblem=error.Message;}
@@ -53,7 +54,9 @@ static class GunSoundBank
    if(!File.Exists(gunfirePath))return new(session,null,voiceProblem,null);
    if(bank() is not { } folder)return new(session,null,voiceProblem,NotPrepared);
    var target=session??NativeReplayAudioSession.ForShots(replaySha,build,durationMs);var guns=target.AddWeaponShots(folder,gunfirePath);
-   return new(target.PlayableEventCount>0?target:session,guns,voiceProblem,guns.ToString());
+   var text=new List<string>{guns.ToString()};
+   foreach(var add in more)try{text.AddRange(add(target,folder).Where(c=>c.Total>0).Select(c=>c.ToString()));}catch(Exception error)when(Expected(error)){text.Add(error.Message);}
+   return new(target.PlayableEventCount>0?target:session,guns,voiceProblem,string.Join("\n",text));
   }
   catch(Exception error)when(Expected(error)){return new(session,null,voiceProblem,"Gun sounds could not be used: "+error.Message);}
  }

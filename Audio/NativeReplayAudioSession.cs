@@ -125,7 +125,7 @@ sealed partial class NativeReplayAudioSession
  internal JsonElement CapturedSource {get;}
 
  sealed record Member(string NativePath,string Language,HashSet<uint> Media,HashSet<uint> Decoded,HashSet<uint> SoundBanks,HashSet<uint> RecordedGuids);
- sealed record AudioEvent(string Id,PcmClip Clip,long Start,long? Stop,long Offset,bool Loop,double Left,double Right,double Pitch,NativeAudioAudibility.Route Route,AudioFamily Family=AudioFamily.Agents,bool Distance=false);
+ sealed record AudioEvent(string Id,PcmClip Clip,long Start,long? Stop,long Offset,bool Loop,double Left,double Right,double Pitch,NativeAudioAudibility.Route Route,AudioFamily Family=AudioFamily.Agents,double FarCm=0);
  sealed class PcmClip
  {
   readonly float[] samples;
@@ -262,7 +262,7 @@ sealed partial class NativeReplayAudioSession
     if(!audibility.Audible){if(audibility.Diagnostic is {} reason)resampling.Add(new(e.Id,reason));continue;}
    }
    var mixGain=plan.Mix?.Gain(e.Family)??1;if(mixGain<=0)continue;
-   var (left,right)=e.Distance&&plan.Listener is {} hearing?WeaponPlacement(hearing,e,startMs):(1,1);
+   var (left,right)=e.FarCm>0&&plan.Listener is {} hearing?WeaponPlacement(hearing,e,startMs):(1,1);
    left*=e.Left*mixGain;right*=e.Right*mixGain;if(left>0||right>0)heard.Add((e,left,right));
   }
   // More sounds at once than one block may mix: the loudest ones stay.

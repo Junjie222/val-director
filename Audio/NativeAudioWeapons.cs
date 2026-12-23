@@ -15,8 +15,8 @@ sealed partial class NativeReplayAudioSession
  static (double Left,double Right) WeaponPlacement(NativeAudioListenerContext context,AudioEvent e,double startMs)
  {
   if(context.ListenerAtMs(startMs) is not {} at||context.EmitterAtMs(e.Route.SpeakerActorGuid,startMs) is not {} from)return default;
-  var x=from.X-at.X;var y=from.Y-at.Y;var z=from.Z-at.Z;var d=Math.Sqrt(x*x+y*y+z*z);if(!double.IsFinite(d)||d>=WeaponFarCm)return default;
-  var fade=1-Math.Clamp((d-WeaponFarCm*.5)/(WeaponFarCm*.5),0,1);var gain=WeaponNearCm/(WeaponNearCm+d)*fade;var flat=Math.Sqrt(x*x+y*y);if(!double.IsFinite(at.YawDeg)||flat<1e-6)return(gain,gain);
+  var x=from.X-at.X;var y=from.Y-at.Y;var z=from.Z-at.Z;var d=Math.Sqrt(x*x+y*y+z*z);if(!double.IsFinite(d)||d>=e.FarCm)return default;
+  var fade=1-Math.Clamp((d-e.FarCm*.5)/(e.FarCm*.5),0,1);var gain=WeaponNearCm/(WeaponNearCm+d)*fade;var flat=Math.Sqrt(x*x+y*y);if(!double.IsFinite(at.YawDeg)||flat<1e-6)return(gain,gain);
   // The camera's right is (cos yaw, -sin yaw), see NativeStage.CameraBasis. Equal power: the middle keeps both sides at 1.
   var yaw=at.YawDeg*Math.PI/180;var side=(x*Math.Cos(yaw)-y*Math.Sin(yaw))/d*PanWidth*(flat/(flat+PanNearCm));var angle=(side+1)*Math.PI/4;
   return(gain*Math.Sqrt(2)*Math.Cos(angle),gain*Math.Sqrt(2)*Math.Sin(angle));
@@ -47,6 +47,39 @@ sealed partial class NativeReplayAudioSession
   return new(samples,rate,channels);
  }
  sealed record GunClips(PcmClip[] First,PcmClip[] Third,double Gain,bool Burst);
+ // The prepared bank: its list, and the clips that were asked for, each read once.
+ sealed class Bank(string folder,JsonElement catalog,string sha256)
+ {
+  readonly Dictionary<string,GunClips?> found=new(StringComparer.Ordinal);readonly Dictionary<string,PcmClip> read=new(StringComparer.OrdinalIgnoreCase);long pcm;
+  internal string Folder=>folder;internal string Sha256=>sha256;internal JsonElement Catalog=>catalog;
+  // The clips at a place of the list, for example weapons, Vandal, modes, alternate. Null when there are none or they cannot be read.
+  internal GunClips? Find(params string[] place)
+  {
+   var key=string.Join('\n',place);if(!found.TryGetValue(key,out var clips))found[key]=clips=Load(place);return clips;
+  }
+  GunClips? Load(string[] place)
+  {
+   try
+   {
+    var from=catalog;foreach(var name in place)if(from.ValueKind!=JsonValueKind.Object||!from.TryGetProperty(name,out from))return null;if(from.ValueKind!=JsonValueKind.Object)return null;
+    var gain=from.TryGetProperty("gain",out var g)?g.GetDouble():1;if(!double.IsFinite(gain)||gain is <0 or >16)throw Bad("Weapon clip gain is invalid.");
+    var clips=new GunClips(Clips(from,"first"),Clips(from,"third"),gain,from.TryGetProperty("burst",out var burst)&&burst.GetBoolean());return clips.First.Length+clips.Third.Length>0?clips:null;
+   }
+   catch(Exception e)when(e is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or FormatException or ArgumentException or OverflowException){return null;}
+  }
+  PcmClip[] Clips(JsonElement from,string side)=>from.TryGetProperty(side,out var list)?[..list.EnumerateArray().Select(c=>Clip(c.GetString()??""))]:[];
+  PcmClip Clip(string path)
+  {
+   var full=Inside(folder,path);if(read.TryGetValue(full,out var known))return known;
+   var clip=ReadWeaponClip(full);pcm+=clip.Frames*clip.Channels*4;if(pcm>MaxWeaponPcmBytes)throw Bad("The gun sounds are too large.");return read[full]=clip;
+  }
+ }
+ Bank? opened;
+ Bank OpenBank(string folder)
+ {
+  if(opened?.Folder==folder)return opened;var bytes=ReadBytes(Path.Combine(folder,GunSoundBank.Catalog),MaxJsonBytes,default);var catalog=Json(bytes);if(Text(catalog,"schema")!=GunSoundBank.Schema)throw Bad("Unknown weapon audio bank.");
+  if(catalog.GetProperty("weapons").ValueKind!=JsonValueKind.Object)throw Bad("The gun sounds have no list of guns.");return opened=new(folder,catalog,Hash(bytes));
+ }
  // Adds one first-person and one third-person event per recorded shot of a gun the bank has, and replaces the partial source-component gun rows the
  // replay's own session carries. Only the guns that fire are read; one whose clips are missing or damaged is named instead of stopping the rest.
  // A weapon may hold "modes": clips for a fire effect class or a fire mode. A mode marked "burst" has the whole burst in one clip.
@@ -57,27 +90,8 @@ sealed partial class NativeReplayAudioSession
  }
  GunSoundCoverage AddWeaponShotsCore(string bankFolder,string gunfirePath)
  {
-  var catalogBytes=ReadBytes(Path.Combine(bankFolder,GunSoundBank.Catalog),MaxJsonBytes,default);var catalog=Json(catalogBytes);if(Text(catalog,"schema")!=GunSoundBank.Schema)throw Bad("Unknown weapon audio bank.");
-  var gunfireBytes=ReadBytes(gunfirePath,MaxGunfireBytes,default);using var fire=JsonDocument.Parse(gunfireBytes);var weapons=catalog.GetProperty("weapons");
-  var bank=new Dictionary<(string Gun,string Mode),GunClips?>();var read=new Dictionary<string,PcmClip>(StringComparer.OrdinalIgnoreCase);long pcm=0;
-  PcmClip Clip(string path)
-  {
-   var full=Inside(bankFolder,path);if(read.TryGetValue(full,out var known))return known;
-   var clip=ReadWeaponClip(full);pcm+=clip.Frames*clip.Channels*4;if(pcm>MaxWeaponPcmBytes)throw Bad("The gun sounds are too large.");return read[full]=clip;
-  }
-  PcmClip[] Clips(JsonElement from,string side)=>from.TryGetProperty(side,out var list)?[..list.EnumerateArray().Select(c=>Clip(c.GetString()??""))]:[];
-  GunClips? Load(string gun,string mode)
-  {
-   if(!weapons.TryGetProperty(gun,out var weapon))return null;
-   try
-   {
-    var from=weapon;if(mode.Length>0&&(!weapon.TryGetProperty("modes",out var modes)||!modes.TryGetProperty(mode,out from)))return null;
-    var gain=from.TryGetProperty("gain",out var g)?g.GetDouble():1;if(!double.IsFinite(gain)||gain is <0 or >16)throw Bad("Weapon clip gain is invalid.");
-    var clips=new GunClips(Clips(from,"first"),Clips(from,"third"),gain,from.TryGetProperty("burst",out var burst)&&burst.GetBoolean());return clips.First.Length+clips.Third.Length>0?clips:null;
-   }
-   catch(Exception e)when(e is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or FormatException or ArgumentException or OverflowException){return null;}
-  }
-  GunClips? Find(string gun,string mode){if(!bank.TryGetValue((gun,mode),out var clips))bank[(gun,mode)]=clips=Load(gun,mode);return clips;}
+  var sounds=OpenBank(bankFolder);var gunfireBytes=ReadBytes(gunfirePath,MaxGunfireBytes,default);using var fire=JsonDocument.Parse(gunfireBytes);
+  GunClips? Find(string gun,string mode)=>mode.Length>0?sounds.Find("weapons",gun,"modes",mode):sounds.Find("weapons",gun);
   static string Field(JsonElement shot,string name)=>shot.TryGetProperty(name,out var v)&&v.ValueKind==JsonValueKind.String?v.GetString()??"":"";
   var added=new List<AudioEvent>();var missing=new Dictionary<string,int>(StringComparer.Ordinal);var bursts=new Dictionary<(int Shooter,string Gun),long>();int total=0,sounded=0,unplaced=0;
   foreach(var shot in fire.RootElement.GetProperty("events").EnumerateArray())
@@ -89,9 +103,9 @@ sealed partial class NativeReplayAudioSession
    sounded++;
    if(clips.Burst){var again=bursts.TryGetValue((guid,gun),out var last)&&ms-last is >=0 and <BurstGapMs;bursts[(guid,gun)]=ms;if(again)continue;}
    if(clips.First.Length>0)added.Add(new("weapon-first-"+total,clips.First[total%clips.First.Length],start,null,0,false,clips.Gain,clips.Gain,1,new(guid,true,null,null,null,null),AudioFamily.Weapons));
-   if(clips.Third.Length>0)added.Add(new("weapon-third-"+total,clips.Third[total%clips.Third.Length],start,null,0,false,clips.Gain,clips.Gain,1,new(guid,false,null,null,null,null,ThirdPersonOnly:true),AudioFamily.Weapons,true));
+   if(clips.Third.Length>0)added.Add(new("weapon-third-"+total,clips.Third[total%clips.Third.Length],start,null,0,false,clips.Gain,clips.Gain,1,new(guid,false,null,null,null,null,ThirdPersonOnly:true),AudioFamily.Weapons,WeaponFarCm));
   }
-  if(added.Count>0){SetEvents(events.Where(e=>e.Family!=AudioFamily.Weapons).Concat(added));WeaponBankSha256=Hash(catalogBytes);GunfireSha256=Hash(gunfireBytes);if(ResolutionPolicyId==ShotsPolicyId){BankSha256=WeaponBankSha256;CapturedEventsSha256=GunfireSha256;}}
+  if(added.Count>0){SetEvents(events.Where(e=>e.Family!=AudioFamily.Weapons).Concat(added));WeaponBankSha256=sounds.Sha256;GunfireSha256=Hash(gunfireBytes);if(ResolutionPolicyId==ShotsPolicyId){BankSha256=WeaponBankSha256;CapturedEventsSha256=GunfireSha256;}}
   return new(total,sounded,unplaced,[..missing.OrderByDescending(m=>m.Value).ThenBy(m=>m.Key,StringComparer.Ordinal).Select(m=>(m.Key,m.Value))]);
  }
 }
