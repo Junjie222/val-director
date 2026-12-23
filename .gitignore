@@ -36,3 +36,4 @@ scene-fixtures/
 diagnostic-fixtures/
 playback-data/
 media/ffmpeg*.exe
+__pycache__/
