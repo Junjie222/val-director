@@ -1,5 +1,5 @@
 """CPU checks for the ability-effects run with a stand-in for the exporters and made-up packages. They read no game files."""
-import hashlib, json, shutil, struct, tempfile, unittest, zlib
+import hashlib, json, re, shutil, struct, tempfile, unittest, zlib
 from array import array
 from pathlib import Path
 from unittest import mock
@@ -337,6 +337,9 @@ class PrepareEffectsTests(unittest.TestCase):
         row, = [r for r in manifest['agents'] if r['code'] == 'Alpha']; self.assertEqual((manifest['made'], row['first_person'], row['creatures']), (['Alpha', '_Common'], 0, 0))
         reasons = {r['class']: r['reason'] for r in manifest['left_out'] if r['agent'] == 'Alpha' and 'animations' in r['reason']}
         self.assertEqual(reasons, {'animations': 'its animations could not be exported: out of memory', 'Ability_Alpha_Q': 'its animations could not be exported', 'AB_Alpha_S0_Q_Pet_Skelmesh': 'its animations could not be exported'})
+
+    def test_the_set_has_the_kit_number_the_app_asks_for(self):
+        text = (Path(__file__).resolve().parents[2] / 'Effects/EffectSets.cs').read_text(encoding='utf-8-sig'); self.assertEqual((int(re.search(r'const int Kit=(\d+);', text)[1]), self.run_kit()['kit']), (kit.KIT, kit.KIT))
 
     def test_animations_that_failed_are_tried_again(self):
         self.failing = {'Alpha/clips': ['out of memory']}; manifest = self.run_kit('Alpha,Beta'); names = [name for _, name in self.calls]  # once more in the same run, after the others

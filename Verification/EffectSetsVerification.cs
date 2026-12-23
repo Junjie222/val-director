@@ -18,11 +18,11 @@ public static class EffectSetsVerification
  static readonly JsonElement bareDot=Json(dot.GetRawText().Replace("M_Dot","M_Unknown",StringComparison.Ordinal));
  static object Puffs(string name="Puff")=>new{components=new[]{new{name,type="ParticleSystemComponent",particle=Puff}}};
  static byte[] Effects(params (string Class,object Row)[] actors)=>JsonSerializer.SerializeToUtf8Bytes(new{schema="mvm-native-vfx-1",materials=new Dictionary<string,object>{["/Game/Characters/Testagent/S0/Effects/M_Dot"]=new{blend="EBlendMode::BLEND_Translucent",shading="EMaterialShadingModel::MSM_Unlit",textures=new{}}},meshes=new{},particles=new Dictionary<string,object>{[Puff]=new{emitters=dot},[Bare]=new{emitters=bareDot}},actors=actors.ToDictionary(a=>a.Class,a=>a.Row)});
- static string Write(string packs,string id,string[] builds,DateTime made,(string Code,byte[] Json)[] agents,object[]? left=null,object[]? files=null,string schema=EffectSets.Schema)
+ static string Write(string packs,string id,string[] builds,DateTime made,(string Code,byte[] Json)[] agents,object[]? left=null,object[]? files=null,string schema=EffectSets.Schema,int kit=EffectSets.Kit)
  {
   var root=Path.Combine(packs,EffectSets.Folder,id);
   foreach(var (code,json) in agents){Directory.CreateDirectory(Path.Combine(root,code));File.WriteAllBytes(Path.Combine(root,code,"native-vfx.json"),json);}
-  var list=Path.Combine(root,EffectSets.Manifest);File.WriteAllText(list,JsonSerializer.Serialize(new{schema,replay_builds=builds,agents=agents.Select(a=>new{code=a.Code,manifest=a.Code+"/native-vfx.json",sha256=Sha(a.Json),bytes=a.Json.Length,classes_in_game=3,classes_exported=2}),left_out=left??[],files=files??[]}));File.SetLastWriteTimeUtc(list,made);return root;
+  var list=Path.Combine(root,EffectSets.Manifest);File.WriteAllText(list,JsonSerializer.Serialize(new{schema,kit,replay_builds=builds,agents=agents.Select(a=>new{code=a.Code,manifest=a.Code+"/native-vfx.json",sha256=Sha(a.Json),bytes=a.Json.Length,classes_in_game=3,classes_exported=2}),left_out=left??[],files=files??[]}));File.SetLastWriteTimeUtc(list,made);return root;
  }
  public static IReadOnlyList<string> Run()
  {
@@ -53,6 +53,8 @@ public static class EffectSetsVerification
    string Lacks(string build,string? installed,params EffectSets.Set[] here)=>string.Join(' ',EffectSets.Lacking(build,roster,here,installed));EffectSets.Set[] made13=[..sets.Where(s=>s.Builds![0]==made)];
    Require(Lacks(made,made,made13)=="Third"&&Lacks(made,near,[..sets])==""&&Lacks(near,made,made13)=="Third"&&Lacks(near,null,made13)=="Third"&&Lacks(made,made)=="Second Testagent Third","An agent of the match without effects is named although a set of this version is there");
    Require(EffectSets.Choose(made,roster,[whole]).Without.SequenceEqual(["Second","Testagent"])&&Lacks(made,made,[..made13,whole])==""&&Lacks(near,made,whole)=="Second Testagent"&&EffectSets.Choose(made,null,[whole]).Without.Count==0,"A whole bundle stands only for the agents it has effects of");
+   var lone=new HashSet<string>(["Third"],StringComparer.OrdinalIgnoreCase);string Still(string id,object[] left,int kit=EffectSets.Kit)=>string.Join(' ',EffectSets.Lacking(made,lone,[EffectSets.ReadSet(Write(Path.Combine(folder,"other"),id,[made],day,[("Third",Effects((third,Puffs())))],left,kit:kit))!],made));
+   Require(Still("a",[])==""&&Still("b",[new{agent="Third",@class="Small",reason="a part"}])==""&&Still("c",[new{agent="Third",@class=EffectSets.Animations,reason="too little memory"}])=="Third"&&Still("d",[new{agent=EffectSets.Common,@class=(string?)null,reason="too little memory"}])==EffectSets.Common&&Still("e",[],EffectSets.Kit-1)=="Third","An agent without its animations, the effects of the guns and a set of an older kit are made again");
    Require(Lacks(made,other,[..sets])=="Third"&&!EffectSets.Fits(made,other)&&EffectSets.Fits(near,made),"Effects of another release line do not count for a match");
    var vfx=new NativeVfx(choice.Sources);Require(vfx.ActorFor(zone)!.Components[0].Name=="Puff"&&vfx.ActorFor(second)!.Components[0].Name=="Kept"&&vfx.ActorFor(third) is not null&&vfx.ActorFor(Class("Fourth","GameObject_Fourth")) is null&&vfx.System(Puff) is not null,"The effects of several files are one, and the better file wins");
 

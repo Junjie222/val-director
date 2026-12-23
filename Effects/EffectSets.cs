@@ -10,10 +10,14 @@ namespace ValorantMvm;
 static class EffectSets
 {
  internal const string Manifest="effects-manifest.json",Schema="mvm-effects-set-1",Folder="effects";
+ // The same number as KIT in tools/vfxkit/prepare_effects.py. A set of an older kit is still used, and Prepare this match makes a new one.
+ internal const int Kit=1;
+ // What a set names as left out when an agent is in it without its animations, and the agent folder that holds the effects of guns, spike and orbs.
+ internal const string Animations="animations",Common="_Common";
  internal sealed record Agent(string Code,string File,string Sha256,long Bytes,int InGame,int Exported);
  internal sealed record LeftOut(string Agent,string Class,string Reason);
  // Agents null = one whole bundle folder (native-vfx.json and manifest.json). Files = the optional pins of the set's shared files.
- internal sealed record Set(string Root,string[]? Builds,DateTime Made,Agent[]? Agents,LeftOut[] Left,IReadOnlyDictionary<string,string> Files);
+ internal sealed record Set(string Root,string[]? Builds,DateTime Made,Agent[]? Agents,LeftOut[] Left,IReadOnlyDictionary<string,string> Files,int Kit=0);
  internal sealed record Usable(Set Set,string Build,bool Exact);
  // One native-vfx.json to load. Sha256 null = a whole bundle, checked against its own manifest.json.
  internal sealed record Source(string Folder,string File,string? Sha256,string? Agent,string Build);
@@ -134,8 +138,15 @@ static class EffectSets
  }
  internal static IReadOnlyCollection<string> Lacking(string build,IReadOnlySet<string> roster,IReadOnlyList<Set> all,string? installed)
  {
-  var without=Choose(build,roster,all,installed is not null).Without;
-  return without.Count==0||installed is null||installed==build||!Fits(build,installed)?without:Choose(installed,without.ToHashSet(StringComparer.OrdinalIgnoreCase),all,true).Without;
+  all=[..all.Where(s=>s.Agents is null||s.Kit>=Kit)];var without=Incomplete(Choose(build,roster,all,installed is not null));
+  return without.Count==0||installed is null||installed==build||!Fits(build,installed)?without:Incomplete(Choose(installed,without.ToHashSet(StringComparer.OrdinalIgnoreCase),all,true));
+ }
+ // The agents no set holds, those it holds without their animations, and Common when the best set says it could not be made.
+ static IReadOnlyCollection<string> Incomplete(Choice choice)
+ {
+  bool Lost(Usable set,string agent,string part)=>set.Set.Left.Any(l=>l.Class==part&&string.Equals(l.Agent,agent,StringComparison.OrdinalIgnoreCase));
+  var still=choice.Sources.Where(s=>s.Agent is { } agent&&choice.Sets.Any(u=>u.Set.Root==s.Folder&&Lost(u,agent,Animations))).Select(s=>s.Agent!);
+  return [..choice.Without.Concat(still).Concat(choice.Sets is [var best,..]&&Lost(best,Common,"")?[Common]:[]).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal)];
  }
  // Whether effects made from this game version are used for a match.
  internal static bool Fits(string build,string made)=>ChooseBuild(build,[made]) is not null;
@@ -213,7 +224,7 @@ static class EffectSets
   if(agents.Count==0)throw new InvalidDataException("The prepared effects hold no agent.");
   var left=m.TryGetProperty("left_out",out var l)&&l.ValueKind==JsonValueKind.Array?l.EnumerateArray().Select(x=>new LeftOut(NativeVfx.Text(x,"agent")??"",NativeVfx.Text(x,"class")??"",NativeVfx.Text(x,"reason")??"")).ToArray():[];
   var files=new Dictionary<string,string>(StringComparer.Ordinal);if(m.TryGetProperty("files",out var f)&&f.ValueKind==JsonValueKind.Array)foreach(var x in f.EnumerateArray())if((NativeVfx.Text(x,"file")??NativeVfx.Text(x,"path")) is { } name&&NativeVfx.Text(x,"sha256") is { } sha)files[name.Replace('\\','/')]=sha.ToLowerInvariant();
-  return new(Path.GetFullPath(root),builds,info.LastWriteTimeUtc,[..agents],left,files);
+  return new(Path.GetFullPath(root),builds,info.LastWriteTimeUtc,[..agents],left,files,(int)NativeVfx.Num(m,"kit",0));
  }
  // The pin of a file beside the effects (ability-pov/ability-pov.json), from effects-manifest.json or from the manifest.json of a whole
  // bundle or an agent's folder. A set made on this PC may leave it out: its files were checked when the set was added.
