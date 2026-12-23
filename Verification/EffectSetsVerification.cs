@@ -142,6 +142,13 @@ public static class EffectSetsVerification
   AbilityData.Object Zone(string path)=>new(1,path,"Default__X","world_object",0,12100,true,default,0,0);NativeVfxScene.PlainSmoke? Ball(string path)=>NativeVfxScene.PlainSmokeFor(vfx,vfx.ActorFor(path)!,NativeVfxScene.SmokePhases(vfx,vfx.ActorFor(path)!,Zone(path),true,out _));
   require(Ball(zone) is{RadiusCm:450}&&Ball(bare) is{RadiusCm:NativeVfxScene.PlainSmokeRadiusCm},"An unknown smoke is a plain ball of its own size, else of the usual one");
   var actor=vfx.ActorFor(zone)!;double Size(double age)=>NativeVfxScene.PlainSmokeSize(actor,age,11);require(Size(.9)==0&&Size(1.25) is >.5 and <1&&Size(5)==1&&Size(11.5) is >0 and <1&&Size(12)==0,"It waits, opens, holds and closes with the smoke's own times");
+  // Without a set for the match a plain smoke is still drawn: a traced frame must not ask the missing set about it.
+  var off=Environment.GetEnvironmentVariable("MVM_NATIVE_VFX_OFF");Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_OFF","1");
+  try
+  {
+   var part=new NativeVfxScene.Part(new float[36],[0,1,2],new("made up","made up","BLEND_Translucent","MSM_Unlit",1,1,[90,86,84,255],0,1,new(1,1,1),false,""),new(5,5,5),1,false,false,"particle","/Game/Characters/Vampire/Made/Up",0);
+   require(!GpuWorldRenderer.RasterOnly(part)&&!GpuWorldRenderer.UsesHdrCoverage(part),"A traced frame of a match without an effect set asks for none");
+  }finally{Environment.SetEnvironmentVariable("MVM_NATIVE_VFX_OFF",off);}
   // The game renamed the property of the lasting effect, and a smoke can have another structure than the shared one.
   string renamed=Class("Newagent","GameObject_Newagent_Q_NewSmoke"),unlike=Class("Newagent","GameObject_Newagent_4_Smoke"),omen="/Game/Characters/Wraith/S0/Ability_4/Zone_Wraith_4_Smoke";
   var later=Effects((renamed,new{scalars=times,fxc=new{FXC_SmokeLoop=loop}}),(unlike,Puffs()),(omen,new{scalars=times,fxc=new{FXC_SmokeLoop=loop}}),(loop,new{spawners}));File.WriteAllBytes(Path.Combine(at,"later.json"),later);

@@ -29,8 +29,10 @@ sealed partial class GpuWorldRenderer
  internal const int FxHdrCoverage=5;
  internal static bool HdrCoverageScope(NativeVfxScene.Part part)=>part.Source.StartsWith("/Game/Characters/Vampire/",StringComparison.Ordinal)||part.Source.Contains("/Wushu_X_Trail",StringComparison.Ordinal)||Environment.GetEnvironmentVariable("MVM_VFX_HDR_COVERAGE_ALL")=="1";
  static bool HdrCoverage(NativeVfxScene.Part part)=>Math.Max(part.Emission.X,Math.Max(part.Emission.Y,part.Emission.Z))>1&&HdrCoverageScope(part)&&Environment.GetEnvironmentVariable("MVM_VFX_HDR_COVERAGE_OFF")!="1";
+ // The effect set of the match. A plain smoke, the spike and pinned skin effects are drawn without one, so there may be none.
+ static NativeVfx? MatchEffects=>NativeVfx.Available?NativeVfx.LoadBundled():null;
  // the parts NativeVfxMaterial draws in FX mode 5 (not lit meshes, screen buffs or stamp-scroll translations)
- internal static bool UsesHdrCoverage(NativeVfxScene.Part part)=>part.RecordedAssetPin is null&&!part.Lit&&HdrCoverage(part)&&NativeVfx.LoadBundled() is var v&&v.ScreenBuff(part.Surface.Material) is null&&v.Trail(part.Surface.Material) is null;
+ internal static bool UsesHdrCoverage(NativeVfxScene.Part part)=>part.RecordedAssetPin is null&&!part.Lit&&HdrCoverage(part)&&MatchEffects is { } v&&v.ScreenBuff(part.Surface.Material) is null&&v.Trail(part.Surface.Material) is null;
  // traced: the tracer has no stamp-scroll kind; tar parts keep their generic surface there (unchanged traced look).
  GpuMaterial NativeVfxMaterial(NativeVfxScene.Part part,bool traced=false)
  {
@@ -38,9 +40,8 @@ sealed partial class GpuWorldRenderer
   if(!nativeVfxTextures.TryGetValue(key,out var texture)){GL.ActiveTexture(TextureUnit.Texture0);texture=UploadBgra(s.Width,s.Height,s.Bgra);nativeVfxTextures.Add(key,texture);ResetDrawState();}
   if(part.Lit)return new(texture,(float)s.Tint.X,(float)s.Tint.Y,(float)s.Tint.Z,1,false,true,false,false,false){OpaqueAlpha=true};
   if(part.Smoke is { } smoke)return new(texture,1,1,1,part.Alpha,true,true,false,true,false){FxMode=4,Smoke=smoke};
-  if(part.RecordedAssetPin is null)
+  if(part.RecordedAssetPin is null&&MatchEffects is { } bundle)
   {
-   var bundle=NativeVfx.LoadBundled();
    if(bundle.ScreenBuff(s.Material) is not null)return new(texture,1,1,1,part.Alpha,true,true,false,true,false){FxMode=2,FxMaterial=s.Material};
    if(bundle.Trail(s.Material) is {Tar:var tar}&&!(traced&&tar))return new(texture,part.ParticleColor.X,part.ParticleColor.Y,part.ParticleColor.Z,part.Alpha,true,true,false,true,false){FxMode=6,FxMaterial=s.Material};
   }
@@ -115,6 +116,10 @@ sealed partial class GpuWorldRenderer
   }
   return parts;
  }
+ // Raster-only translations (Reyna's Dismiss HUD trails and the Vampire_Q_Hud_TarGlide sprite): the tracer has no matching material
+ // kind, and their generic surfaces draw as flat dark cards, so traced frames leave them out. The intro swirls keep their generic
+ // traced surface (a bright stamp), which reads as the effect.
+ internal static bool RasterOnly(NativeVfxScene.Part part)=>part.Smoke is null&&MatchEffects is { } v&&(v.Trail(part.Surface.Material) is {ScrollU:false,Tar:false}||v.ScreenBuff(part.Surface.Material) is not null&&v.IsHudTarGlide(part.Surface.Material));
  List<(float[],int[],GpuMaterial,bool)> NativeVfxTraceParts(ReplayFrame frame)
  {
   var parts=new List<(float[],int[],GpuMaterial,bool)>();var hits=WallHitParts(frame);var abilities=NativeVfxScene.WorldActorsPossible&&EffectSwitches.AbilitiesOn;if(!abilities&&hits.Count==0)return parts;var basis=NativeStage.CameraBasis(frame.Camera);var right=Vector3D.CrossProduct(basis.Forward,basis.Up);right.Normalize();
@@ -129,10 +134,6 @@ sealed partial class GpuWorldRenderer
    }
    parts.Add((v,part.Indices,NativeVfxMaterial(part,true),true));
   }
-  // Raster-only translations (Reyna's Dismiss HUD trails and the Vampire_Q_Hud_TarGlide sprite): the tracer has no matching material
-  // kind, and their generic surfaces draw as flat dark cards, so traced frames leave them out. The intro swirls keep their generic
-  // traced surface (a bright stamp), which reads as the effect.
-  bool RasterOnly(NativeVfxScene.Part part)=>NativeVfx.LoadBundled() is var v&&(v.Trail(part.Surface.Material) is {ScrollU:false,Tar:false}||v.ScreenBuff(part.Surface.Material) is not null&&v.IsHudTarGlide(part.Surface.Material));
   foreach(var part in hits)Add(part,false);if(!abilities)return parts;
   foreach(var part in SwitchedVfx(NativeVfxScene.World(frame)))if(!RasterOnly(part))Add(part,false);foreach(var part in SwitchedVfx(NativeVfxScene.Pov(frame)))if(!RasterOnly(part))Add(part,true);return parts;
  }

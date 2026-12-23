@@ -48,7 +48,7 @@ public static class AimViewVerification
   // ---- a gun an ability gives: its own aiming point, zoom and aimed hands
   using(var given=System.Text.Json.JsonDocument.Parse("""{"rig":{"code":"MadeGun","sight":{"bone":"Rail","translation_ue_cm":[-5,1,4]}},"bare":{"code":"Bow"},"broken":{"sight":{"bone":"Rail","translation_ue_cm":[1,2]}},"zoom_levels":[{"world_fov":41.2,"first_person_fov":5}]}"""))
   {
-   var root=given.RootElement;Require(PovRigAnimation.OwnSight(root.GetProperty("rig")) is{Bone:"Rail",Point:{X:-.05f,Y:.04f,Z:.01f}}&&PovRigAnimation.OwnSight(root.GetProperty("bare")) is null&&PovRigAnimation.OwnSight(root.GetProperty("broken")) is null,"The gun of an ability names its aiming point; a bow and an incomplete entry have none");
+   var root=given.RootElement;Require(PovRigAnimation.OwnSight(root.GetProperty("rig")) is{Bone:"Rail"} own&&Vector3.Distance(own.Point,new(-.05f,.04f,.01f))<1e-6&&PovRigAnimation.OwnSight(root.GetProperty("bare")) is null&&PovRigAnimation.OwnSight(root.GetProperty("broken")) is null,"The gun of an ability names its aiming point; a bow and an incomplete entry have none");
    Require(RecordedAim.ReadLevels(root) is[var step]&&step==new RecordedAim.Lens(41.2,5)&&RecordedAim.ReadLevels(root.GetProperty("bare")).Length==0,"and how far it zooms");
   }
   AbilityViewmodels.Pose held=new("ref","idle",0,null,null,null,null,0,true,null,[],[],"idle","made up");var aimed=AbilityViewmodels.WithAim(held,new Dictionary<string,string>{["arms_reference"]="ref",["arms_aim"]="up",["arms_aim_walk"]="up_walk"});
