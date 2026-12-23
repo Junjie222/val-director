@@ -17,7 +17,7 @@ HERE = Path(__file__).resolve().parent
 for kit in ('vfxkit', 'mapkit'): sys.path.insert(0, str(HERE.parent / kit))
 import ability_arms, ability_bodies, ability_creatures, gun_effects  # noqa: E402
 from effect_bundle import Bundle, Files, finish  # noqa: E402
-from effect_source import Source, leaf  # noqa: E402
+from effect_source import Source, leaf, package_file  # noqa: E402
 from mk_common import log, long_path, read_json, sha256, write_json  # noqa: E402
 
 JOB, SUPPLEMENT = 'effect-export-job/1', 'ability-3p/supplement.json'
@@ -30,7 +30,8 @@ def load(classes_export, listing):
 
 def plan(code, classes_export, listing, job):
     source, classes, paths = load(classes_export, listing); bundle = Bundle(source); bundle.build(classes)
-    wanted = ability_arms.clip_packages(ability_arms.find(source, classes)) + ability_bodies.clip_packages(ability_bodies.find(source, classes, paths)) + ability_creatures.clip_packages(ability_creatures.find(source, bundle, classes, paths))
+    arms = ability_arms.find(source, classes); bodies = ability_bodies.find(source, classes, paths); wanted = ability_arms.clip_packages(arms) + ability_bodies.clip_packages(bodies) + ability_creatures.clip_packages(ability_creatures.find(source, bundle, classes, paths))
+    wanted += [package_file(p) for side, needed in (('1P', ability_arms.needs_own(source, arms)), ('3P', ability_bodies.needs_own(source, bodies))) if needed and (p := ability_arms.own_model(code, side, paths))]
     write_json(job, {'schema': JOB, 'roots': sorted(set(wanted)), 'follow': False}); log(f'{code}: {len(set(wanted))} animations')
 
 

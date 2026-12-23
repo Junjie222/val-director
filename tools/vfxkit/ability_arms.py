@@ -11,7 +11,7 @@ import json, math, re, struct, sys
 from array import array
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from effect_source import leaf, package_file, package_of, reference  # noqa: E402
+from effect_source import game_path, leaf, package_file, package_of, reference  # noqa: E402
 
 PREFIX, HUNTER = 'ab1p:', '/Game/Characters/Hunter/S0/'  # supplementary clip names never collide with the main hand library
 ARMS = '/Game/Characters/_Core/1P/Models/FP_Core_Skeleton'
@@ -279,6 +279,42 @@ def materials(source, files, mesh, overrides=(), sub='ability-pov'):
     return rows
 
 
+def own_model(code, side, paths):
+    """The package of an agent's own hands (1P) or body (3P): some abilities sit on a point only that model has."""
+    prefix = 'FP' if side == '1P' else 'TP'; folder = f'/Game/Characters/{code}/S0/{side}/Models/'.lower(); fits = [p for p in map(game_path, paths) if p.lower().startswith(folder) and re.fullmatch(rf'{prefix}_{code}(_New)?_S0_Skelmesh\d?', leaf(p), re.I)]
+    return next((p for p in fits if leaf(p).lower() == f'{prefix}_{code}_S0_Skelmesh'.lower()), fits[0] if len(fits) == 1 else None)
+
+
+def turned(q, v):
+    x, y, z, w = q; a = [2 * (y * v[2] - z * v[1]), 2 * (z * v[0] - x * v[2]), 2 * (x * v[1] - y * v[0])]
+    return [v[0] + w * a[0] + y * a[2] - z * a[1], v[1] + w * a[1] + z * a[0] - x * a[2], v[2] + w * a[2] + x * a[1] - y * a[0]]
+
+
+def joined(p, q):
+    (a, b, c, d), (x, y, z, w) = p, q; return [d * x + a * w + b * z - c * y, d * y - a * z + b * w + c * x, d * z + a * y - b * x + c * w, d * w - a * x - b * y - c * z]
+
+
+def own_point(own, shared, name, note):
+    """A point of the agent's own model, told from the nearest bone the shared skeleton has too, as the parts between them do not move."""
+    at = attach_point(own or {}, name, note)
+    if not at: return None
+    bones = own['Bones']; index = {b['Name']: i for i, b in enumerate(bones)}; known = {b['Name'] for b in shared.get('Bones') or []}; i = index.get(at['bone'], -1); q, t, s = at['rotation_ue_quat'], at['translation_ue_cm'], at['scale']
+    while i >= 0 and bones[i]['Name'] not in known:
+        b = bones[i]; t = [o + r for o, r in zip(b['TranslationUECm'], turned(b['RotationUEQuat'], [k * v for k, v in zip(b['Scale3D'], t)]))]; q = joined(b['RotationUEQuat'], q); s = [k * v for k, v in zip(b['Scale3D'], s)]; i = b['ParentIndex']
+    return {**at, 'bone': bones[i]['Name'], 'rotation_ue_quat': q, 'translation_ue_cm': t, 'scale': s, 'evidence': at['evidence'] + ", on the agent's own model"} if i >= 0 else None
+
+
+def on_model(exported, shared, code, side, name, note):
+    """A point on the shared skeleton, or on the agent's own model when only that has it (and the second export holds it)."""
+    at = attach_point(shared, name, note); own = None if at or not name else own_model(code, side, exported.rows); return at or (own_point(exported.facts(own), shared, name, note) if own else None)
+
+
+def needs_own(source, abilities):
+    """Whether an ability names a point on the hands that the shared skeleton does not have."""
+    facts = source.facts(ARMS) or {}; names = {a['attach'] for a in abilities if a['mesh']} | {p.get('attach') for a in abilities for p in a['particles'] if not p.get('camera') and p.get('target') != 'gun' and not p.get('runtime')}
+    return any(n and n != 'None' and not attach_point(facts, n, '') for n in names)
+
+
 def attach_point(facts, name, note):
     """A socket or bone name on a skeleton as {bone, transform}; None when neither exists."""
     if not name or name == 'None': return None
@@ -321,7 +357,7 @@ def stage(source, exported, abilities, files):
             if graph:
                 filters = {s: [f['BoneName'] for layer in (graph.get(node) or {}).get('LayerSetup') or [] for f in layer.get('BranchFilters') or []] for s, node in special['filters'].items()}
                 for m in montages: m['bone_filter'] = sorted({b for s in m['slots'] for b in filters[s]}) if m['target'] == 'gun' and all(s in filters for s in m['slots']) else []
-            at = attach_point(arms_facts, a['attach'], 'Class attach point' + (' (best guess)' if a['attach_inferred'] else ''))
+            at = on_model(exported, arms_facts, a['agent'], '1P', a['attach'], 'Class attach point' + (' (best guess)' if a['attach_inferred'] else ''))
             if at:
                 stored = files.add(source.file(a['mesh'], '.glb'), 'ability-pov'); rig = {'code': name, 'rig': {'file': stored.split('/', 1)[1], 'sha256': files.rows[stored]}, 'materials': materials(source, files, a['mesh'], a['overrides']), 'source_package': package_file(a['mesh'])[:-7], 'skeleton': rig_facts.get('SkeletonPath'),
                        'attach_socket': {'socket': a['attach'], **{k: at[k] for k in ('bone', 'rotation_ue_quat', 'translation_ue_cm', 'scale', 'evidence')}}, 'attachments': []}
@@ -342,7 +378,8 @@ def stage(source, exported, abilities, files):
             if p.get('runtime'): left.append({'class': name, 'particle': system, 'reason': 'its place is chosen by script at run time'}); continue
             on = None; target = 'camera' if p.get('camera') else p.get('target')
             if target != 'camera' and (target == 'gun' or p['kind'] == 'effect') and record.get('rig'): on = attach_point(rig_facts, p['attach'], 'Attach point on the equipment mesh'); target = 'gun' if on else target
-            if target not in ('camera', 'gun') : target = 'arms'; on = attach_point(arms_facts, p['attach'] or ('Root' if p['kind'] == 'spawn' else None), 'Attach point on the hands')
+            if target == 'gun' and not on and not a['mesh'] and p['attach'] and p['attach'] != 'Root': on = on_model(exported, arms_facts, a['agent'], '1P', p['attach'], 'Attach point on the hands, as the ability holds nothing (best guess)'); target = 'arms' if on else target
+            elif target not in ('camera', 'gun'): target = 'arms'; on = on_model(exported, arms_facts, a['agent'], '1P', p['attach'] or ('Root' if p['kind'] == 'spawn' else None), 'Attach point on the hands')
             if target != 'camera' and on is None: left.append({'class': name, 'particle': system, 'reason': f"attach point {p['attach']!r} was not found" if p['attach'] else 'the class does not say where it sits'}); continue
             if p['kind'] == 'spawn': relative = {'rotation_ue_quat': rotator(p['rotation']), 'translation_ue_cm': vector(p['offset'], (0, 0, 0)), 'scale': vector(p['scale'], (1, 1, 1))}
             else: t = p['transform']; q = t.get('Rotation') or {}; relative = {'rotation_ue_quat': [q.get('X', 0), q.get('Y', 0), q.get('Z', 0), q.get('W', 1)], 'translation_ue_cm': vector(t.get('Translation'), (0, 0, 0)), 'scale': vector(t.get('Scale3D'), (1, 1, 1))}

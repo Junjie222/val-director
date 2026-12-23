@@ -264,6 +264,15 @@ class PrepareEffectsTests(unittest.TestCase):
         part, = rig['attachments']; self.assertEqual((part['component'], part['socket_bone'], part['component_relative']['translation_ue_cm'], part['materials'][0]['source_material']), ('Part_3P', 'Arm', [4.0, 0, 0], A + 'VFX/MI_Glow'))
         self.assertEqual(rig['materials'], [{'name': 'MI_Glow', 'source_material': '/Game/VFX/Materials/2_Clear_MI', 'missing': 'the class makes this part see-through'}])
 
+    def test_a_point_only_the_agents_own_model_has_is_found_on_it(self):
+        turn = [0, 0, .5 ** .5, .5 ** .5]; ring = {'Index': 2, 'Name': 'Ring', 'ParentIndex': 1, 'RotationUEQuat': turn, 'TranslationUECm': [0, 0, 100], 'Scale3D': [1, 1, 1]}; own = lambda name: {**self.game[A + 'Ability_Q/3P/Models/AB_Alpha_S0_Q_Pet_Skelmesh'], 'Facts': {'Name': name, 'MaterialSlots': [], 'Bones': [*BONES, ring], 'Sockets': [{**SOCKET, 'Name': 'RingPoint', 'Bone': 'Ring', 'RelativeLocationUECm': [1, 0, 0], 'RelativeRotationUEDeg': {}}]}}
+        ability = self.game[A + 'Ability_Q/Ability_Alpha_Q']['Objects'][1]['Data']['Properties']; spawn = self.game[A + 'Ability_Q/FXC_Alpha_Q_Cast']['Objects'][-1]['Data']['Properties']
+        ability['EquippableAttachPoint1P'] = 'RingPoint'; ability['EquippableAttachPoint3P'] = 'RingPoint'; spawn['AttachPoint1P'] = 'Ring'; self.assertIn('no known place', str(self.run_kit()['left_out']))
+        for side, prefix in (('1P', 'FP'), ('3P', 'TP')): self.game[f'{A}{side}/Models/{prefix}_Alpha_S0_Skelmesh'] = own(f'{prefix}_Alpha_S0_Skelmesh')
+        shutil.rmtree(self.root / 'work'); manifest = self.run_kit(); self.assertNotIn('no known place', str(manifest['left_out'])); rig, = self.bundle('ability-pov/ability-pov.json')['rigs']; at = rig['attach_socket']; held, = self.supplement()['third_person_rigs']
+        self.assertEqual((at['bone'], [round(v, 4) for v in at['translation_ue_cm']], [round(v, 4) for v in at['rotation_ue_quat']]), ('Arm', [0, 1, 100], [round(v, 4) for v in turn])); self.assertEqual(held['attach_socket']['bone'], 'Root')
+        particle, = [p for p in self.bundle('ability-pov/ability-pov.json')['abilities'][0]['particles'] if p['fxc'].endswith('_Cast')]; self.assertEqual((particle['target'], particle['socket']['bone'], particle['socket']['translation_ue_cm']), ('arms', 'Arm', [0, 0, 100]))
+
     def test_first_person_clips_never_reach_a_body(self):
         self.game[A + 'Ability_Q/FXC_Alpha_Q_Dash']['Objects'][1]['Data']['Properties']['AnimationMontages3P'][1]['Value'] = ref('AnimMontage', A + 'Ability_Q/1P/Anims/FP_Alpha_DashNW_Montage'); self.game[A + 'Ability_Q/1P/Anims/FP_Alpha_DashNW_Montage'] = montage('FP_Alpha_DashNW_Montage', {'Arms': A + 'Ability_Q/1P/Anims/FP_Alpha_Q_Cast'})
         manifest = self.run_kit(); self.assertFalse([c for c in self.supplement()['clips'] if '/1P/' in c['source_path']]); self.assertIn('clip: not a third-person animation', [row['reason'] for row in manifest['left_out'] if row['class'] == 'FP_Alpha_Q_Cast'])
