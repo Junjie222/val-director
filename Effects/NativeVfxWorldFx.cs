@@ -201,8 +201,56 @@ internal sealed partial class NativeVfx
  });
  // A material-side flipbook whose layout lives in the unexported graph: the particle feeds a "Flipbook" phase (dynamic parameter) but the
  // material names no Rows/Columns and the emitter no sub-images (Clove's decay burst SMO_Q_Impact_TFX, a 3 x 2 sheet, and its smoke shell).
- // Drawn, the whole sheet showed on one plane; it is not drawn.
- internal bool GraphFlipbook(Emitter e,Surface? s)=>s is {FlipColumns:0}&&Num(e.Required,"SubImages_Horizontal",1)*Num(e.Required,"SubImages_Vertical",1)<=1&&EmitterDynamicNames(e).Any(n=>n.Equals("Flipbook",StringComparison.OrdinalIgnoreCase));
+ // Drawn, the whole sheet showed on one plane; it is not drawn. The same for a sheet on a mesh (the smoke cones of Gekko's Mosh Pit), and for a
+ // sheet that holds a different picture in each colour channel, the particle picking the channel ("RandomChannel": the energy flares of
+ // Deadlock's devices, which came out as rows of red and green flares).
+ internal bool GraphFlipbook(Emitter e,Surface? s)
+ {
+  if(s is null||Num(e.Required,"SubImages_Horizontal",1)*Num(e.Required,"SubImages_Vertical",1)>1)return false;var names=EmitterDynamicNames(e);
+  return names.Contains("RandomChannel",StringComparer.Ordinal)||s.FlipColumns==0&&(names.Any(n=>n.Equals("Flipbook",StringComparison.OrdinalIgnoreCase))||e.Kind=="mesh"&&names.Any(IsPhase)&&s.TextureParameter.Contains("Flipbook",StringComparison.OrdinalIgnoreCase));
+ }
+ // The grid the emitters of a material cut its picture into; null when none of them does.
+ (int Columns,int Rows)? SheetCut(string material)=>(sheetCuts??=systems.Values.SelectMany(s=>s.Emitters).Where(e=>e.Kind=="sprite"&&e.Material is not null).Select(e=>(e.Material,Cut:((int)Num(e.Required,"SubImages_Horizontal",1),(int)Num(e.Required,"SubImages_Vertical",1)))).Where(e=>e.Cut.Item1*e.Cut.Item2>1).GroupBy(e=>e.Material!,StringComparer.Ordinal).ToDictionary(g=>g.Key,g=>g.First().Cut,StringComparer.Ordinal)).TryGetValue(material,out var cut)?cut:null;
+ Dictionary<string,(int Columns,int Rows)>? sheetCuts;
+ // A picture that is cut into a grid is the sheet of that grid (SmokePoof_4x4), not the even noise or soft square the graph lays over it: with
+ // that one, Brimstone's smoke opened in overlapping squares. Null keeps the picked picture; an opacity sheet already does its work.
+ internal static string? SheetPicture(string picked,IEnumerable<(string Name,string Picture)> pictures,int columns,int rows)
+ {
+  bool Sheet(string picture)=>global::System.Text.RegularExpressions.Regex.IsMatch(picture,$"_{columns}x{rows}([^0-9]|$)")||picture.EndsWith("FB",StringComparison.Ordinal);var all=pictures.ToArray();var now=all.FirstOrDefault(p=>p.Name==picked).Picture??"";
+  if(global::System.Text.RegularExpressions.Regex.IsMatch(now,"[0-9]x[0-9]|FB|[Ss]heet|[Ff]lipbook")||all.Any(p=>(p.Name.Contains("Alpha",StringComparison.OrdinalIgnoreCase)||p.Name.Contains("Opacity",StringComparison.OrdinalIgnoreCase))&&Sheet(p.Picture)))return null;
+  return all.Where(p=>Sheet(p.Picture)).Select(p=>p.Name).FirstOrDefault();
+ }
+ // A card whose picture has no shape (a cloud or noise tile, bright up to all four edges) gets its shape from the graph, which is not exported.
+ // Drawn as it is, it is a hard square in the air; it fades out towards the inscribed circle instead (a guess, like the glow of a material
+ // without a picture). Not for screen effects, cut-out materials and picture sheets.
+ readonly Dictionary<string,Surface> softCards=new(StringComparer.Ordinal);
+ internal Surface SoftCard(Surface s)
+ {
+  if(s.Opaque||s.Blend.EndsWith("BLEND_Masked",StringComparison.Ordinal)||s.FlipColumns>1||s.Flipbook is not null)return s;var key=s.Material+"|"+s.Key;lock(softCards)if(softCards.TryGetValue(key,out var cached))return cached;
+  var card=Shapeless(s)?Rounded(s):s;lock(softCards)softCards[key]=card;return card;
+ }
+ internal static bool Shapeless(Surface s)
+ {
+  if(s.Width<8||s.Height<8)return s.Key!="white"&&Enumerable.Range(0,s.Width*s.Height).All(i=>Seen(s,i%s.Width,i/s.Width)>.2);int w=s.Width,h=s.Height;double whole=0;var count=0;
+  for(var y=0;y<h;y+=Math.Max(1,h/64))for(var x=0;x<w;x+=Math.Max(1,w/64)){whole+=Seen(s,x,y);count++;}whole/=count;
+  double Side(Func<int,(int X,int Y)> at,int n){double sum=0;for(var i=0;i<n;i++){var (x,y)=at(i);sum+=Seen(s,x,y);}return sum/n;}
+  var side=new[]{Side(i=>(i,0),w),Side(i=>(i,h-1),w),Side(i=>(0,i),h),Side(i=>(w-1,i),h)}.Min();return side>.2&&side>.6*whole;
+ }
+ // How much of a texel shows: its coverage, on an additive material times its light.
+ static double Seen(Surface s,int x,int y){var i=(y*s.Width+x)*4;var a=s.Bgra[i+3]/255d;return s.Additive?a*Math.Max(s.Bgra[i],Math.Max(s.Bgra[i+1],s.Bgra[i+2]))/255d:a;}
+ static Surface Rounded(Surface s)
+ {
+  int w=Math.Clamp(s.Width,64,256),h=Math.Clamp(s.Height,64,256);var px=new byte[w*h*4];
+  for(var y=0;y<h;y++)for(var x=0;x<w;x++)
+  {
+   var from=(y*s.Height/h*s.Width+x*s.Width/w)*4;var i=(y*w+x)*4;var dx=(x+.5)/w-.5;var dy=(y+.5)/h-.5;var f=Math.Clamp((.5-Math.Sqrt(dx*dx+dy*dy))/.3,0,1);f=f*f*(3-2*f);
+   for(var c=0;c<3;c++)px[i+c]=s.Additive?(byte)Math.Round(s.Bgra[from+c]*f):s.Bgra[from+c];px[i+3]=(byte)Math.Round(s.Bgra[from+3]*f);
+  }
+  return s with{Key=s.Key+"+soft",Width=w,Height=h,Bgra=px};
+ }
+ // The names the game's materials use for how far a picture sheet has played (0 to 1).
+ internal static readonly string[] PhaseNames=["AnimPhase","Anim Phase","AnimationPhase","Animation Phase","FlipBook Phase"];
+ internal static bool IsPhase(string? name)=>PhaseNames.Contains(name,StringComparer.OrdinalIgnoreCase);
 }
 
 internal static partial class NativeVfxScene
@@ -260,7 +308,8 @@ internal static partial class NativeVfxScene
  static double NearFactor(NativeVfx.Surface s,Point3D center,Point3D eye,double cameraOffset)=>Math.Clamp(((center-eye).Length-cameraOffset-s.NearOffset)/Math.Max(1,s.NearFade),0,1);
  // A sprite whose colour is a flipbook sheet the material lays out itself (texture named *Flipbook*, no Rows/Columns parameters and no
  // Cascade sub-images): the layout is in the unexported graph, so drawing it would show the whole sheet (Gekko's reclaim-orb goo splash).
- static bool UnlaidFlipbook(NativeVfx.Particle p)=>p.Columns*p.Rows==1&&p.Surface is {FlipColumns:0} s&&s.TextureParameter.Contains("Flipbook",StringComparison.OrdinalIgnoreCase);
+ // A sheet can also carry its layout in its name (Smoke_4x4): it is one when the particle feeds a phase.
+ internal static bool UnlaidFlipbook(NativeVfx.Particle p)=>p.Columns*p.Rows==1&&p.Surface is {FlipColumns:0} s&&(s.TextureParameter.Contains("Flipbook",StringComparison.OrdinalIgnoreCase)||p.NamedDynamic?.Any(d=>NativeVfx.IsPhase(d.Name))==true&&System.Text.RegularExpressions.Regex.IsMatch(s.TextureParameter,"_[2-9]x[2-9](_|$)"));
  // A particle's dynamic parameter by name: the module's ParamName, else the material graph's name for the same slot (a module whose four
  // ParamNames are None feeds the material's DynamicParameter slots by index, as the engine does; Sova's AOE_Sphere: Fresnel, FadeDist).
  internal static double? AuditDynamic(NativeVfx vfx,NativeVfx.Particle p,params string[] names)
@@ -273,9 +322,9 @@ internal static partial class NativeVfxScene
  // A sprite on a material-side flipbook (Rows and Columns/Column material scalars, no Cascade sub-images) whose particle carries an
  // "Animation Phase" dynamic parameter (Miks' glyph sheet IRIS_Energy-05_FB on IRIS_MeshFlipbook_MAT, 4 x 4): the frame is phase x frames,
  // row-major, as the AnimPhase rule of the evaluator. Without it the whole 16-glyph sheet was drawn on one quad. Inferred from the names.
- static NativeVfx.Particle AuditFlipbook(NativeVfx vfx,NativeVfx.Particle p)
+ internal static NativeVfx.Particle AuditFlipbook(NativeVfx vfx,NativeVfx.Particle p)
  {
-  if(p.Emitter.Kind=="mesh"||p.Columns*p.Rows!=1||p.Surface is not {FlipColumns:>1,FlipRows:>0} s||AuditDynamic(vfx,p,"Animation Phase","AnimPhase") is not { } phase)return p;
+  if(p.Emitter.Kind=="mesh"||p.Columns*p.Rows!=1||p.Surface is not {FlipColumns:>1,FlipRows:>0} s||AuditDynamic(vfx,p,NativeVfx.PhaseNames) is not { } phase)return p;
   var frames=s.FlipColumns*s.FlipRows;var fi=Math.Clamp((int)Math.Floor(Math.Clamp(phase,0,.9999)*frames),0,frames-1);return p with{Columns=s.FlipColumns,Rows=s.FlipRows,Frame=fi,Next=fi,FrameBlend=0};
  }
  // A textureless translucent material on a flat mesh particle (Clove's SMO_CircleParticle_* circle cards on Simple_Plane, whose only
