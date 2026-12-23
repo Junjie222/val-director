@@ -418,7 +418,7 @@ internal static partial class NativeVfxScene
  // container's spawners: the ally or enemy template by viewer relation (enemy when unknown) at the spawner's Offset/Rotation/Scale; with a
  // ParticleSystemBaseRadius class default and an actor Radius the system scales by Radius/BaseRadius (inferred: Clove's decay explosion
  // 400/600). Mesh spawners (Sage's slow-orb mesh in its patch-spawn container) are animated by the container's script and are not drawn.
- internal enum FxcWhen{None,Spawn,Lifetime,End,Windup}
+ internal enum FxcWhen{None,Spawn,Lifetime,End,Windup,Explode}
  internal static FxcWhen When(string property)
  {
   var p=property.Replace(" ","",StringComparison.Ordinal).Replace("_","",StringComparison.Ordinal).ToLowerInvariant();
@@ -427,6 +427,7 @@ internal static partial class NativeVfxScene
   // and a GrenadePlayEffectContainer's effect type (the projectile's detonation burst) plays where the projectile's recorded life ended
   if(p.Contains('.',StringComparison.Ordinal))return p.Contains("untiltrigger",StringComparison.Ordinal)?FxcWhen.Lifetime:p.StartsWith("grenadeplayeffectcontainer.",StringComparison.Ordinal)?FxcWhen.End:FxcWhen.None;
   if(p.Contains("windup",StringComparison.Ordinal))return p.Contains("projectile",StringComparison.Ordinal)?FxcWhen.None:FxcWhen.Windup;
+  if(p.StartsWith("explode",StringComparison.Ordinal))return FxcWhen.Explode;// at the class's own ExplodeTimer (Hush's pull: 0.8 s, then 0.5 s of pull)
   if(p.Contains("destroyed",StringComparison.Ordinal)||p.Contains("timedout",StringComparison.Ordinal))return FxcWhen.End;
   if(p.Contains("loop",StringComparison.Ordinal)||p.Contains("active",StringComparison.Ordinal)||p.Contains("timer",StringComparison.Ordinal)||p.Contains("untiltrigger",StringComparison.Ordinal))return FxcWhen.Lifetime;
   if(p.Contains("landing",StringComparison.Ordinal)||p.Contains("deploy",StringComparison.Ordinal)||p.Contains("spawn",StringComparison.Ordinal)||p.Contains("exposion",StringComparison.Ordinal)||p.Contains("explosion",StringComparison.Ordinal))return FxcWhen.Spawn;
@@ -451,7 +452,7 @@ internal static partial class NativeVfxScene
    var when=When(property);if(when==FxcWhen.None||vfx.Fxc(fxcPath) is not { } fxc||!fxc.Spawners.Any(s=>s.Ally is not null||s.Enemy is not null))continue;
    if(when==FxcWhen.End){if(!o.EndRecorded||endPlayed)continue;endPlayed=true;}
    var life=fxc.Scalars.TryGetValue("InitialLifeSpan",out var l)&&l>0?l:0;
-   List<(double Start,double Length)> windows=when switch{FxcWhen.Spawn=>[(0d,life>0?life:stop)],FxcWhen.Lifetime=>[(0d,stop)],FxcWhen.End=>[(stop,life>0?life:1d)],FxcWhen.Windup=>WindupWindows(actor,stop),_=>new List<(double,double)>()};
+   List<(double Start,double Length)> windows=when switch{FxcWhen.Spawn=>[(0d,life>0?life:stop)],FxcWhen.Lifetime=>[(0d,stop)],FxcWhen.End=>[(stop,life>0?life:1d)],FxcWhen.Windup=>WindupWindows(actor,stop),FxcWhen.Explode=>ExplodeAt(actor,stop) is { } fuse?[(fuse,life>0?life:1d)]:[],_=>new List<(double,double)>()};
    var scale=fxc.Scalars.TryGetValue("ParticleSystemBaseRadius",out var baseRadius)&&baseRadius>0&&actor.Scalars.TryGetValue("Radius",out var radius)&&radius>0?radius/baseRadius:1;var k=0;
    foreach(var (start,length) in windows)
    {
@@ -466,9 +467,11 @@ internal static partial class NativeVfxScene
    }
   }
  }
+ static double? ExplodeAt(NativeVfx.Actor actor,double stop)=>actor.Scalars.TryGetValue("ExplodeTimer",out var fuse)&&fuse>0&&fuse<=stop+1e-6?fuse:null;
  static List<(double Start,double Length)> WindupWindows(NativeVfx.Actor actor,double stop)
  {
-  var list=new List<(double,double)>();if(!actor.Scalars.TryGetValue("WindupDuration",out var w)||!actor.Scalars.TryGetValue("ThumpDuration",out var d)||w<=0||d<=0)return list;
+  var list=new List<(double,double)>();if(!actor.Scalars.ContainsKey("WindupDuration")&&ExplodeAt(actor,stop) is { } fuse){list.Add((0,fuse));return list;}
+  if(!actor.Scalars.TryGetValue("WindupDuration",out var w)||!actor.Scalars.TryGetValue("ThumpDuration",out var d)||w<=0||d<=0)return list;
   for(var slam=w;slam<=stop+1e-6&&list.Count<64;slam+=d)list.Add((slam-w,w));return list;
  }
 }

@@ -3,7 +3,7 @@ namespace ValorantMvm;
 
 // How much of each match's recorded ability objects this build draws, for the check runner: MVM_COVERAGE_REPLAYS is a folder with replay
 // packs. One line per match with the reason codes of EffectCoverage, then one line per class that is not drawn. Names only the map.
-// MVM_COVERAGE_SAMPLE=1 also places up to three objects of every drawn class at seven moments of their life and names the classes that put
+// MVM_COVERAGE_SAMPLE=1 also places up to three objects of every drawn class at seven moments of their life and just after it and names the classes that put
 // nothing into the scene.
 public static class EffectCoverageMeasurement
 {
@@ -33,10 +33,10 @@ public static class EffectCoverageMeasurement
   foreach(var group in data.PresentationWorldObjects.Where(o=>EffectCoverage.Counts(o)&&NativeVfxScene.WhyNotDrawn(vfx,data,o) is null).GroupBy(o=>o.ClassPath).OrderBy(g=>g.Key,StringComparer.Ordinal))
   {
    classes++;var parts=0;var triangles=0L;
-   foreach(var o in group.OrderByDescending(o=>o.EndMsExclusive-o.StartMs).Take(3))foreach(var share in new[]{.02,.1,.3,.5,.7,.9,.99})
+   foreach(var o in group.OrderByDescending(o=>o.EndMsExclusive-o.StartMs).Take(3))foreach(var share in new[]{.02,.1,.3,.5,.7,.9,.99,-1})
    {
     var pose=new CameraPose(o.LocationCm.X+500,o.LocationCm.Y,o.LocationCm.Z+150,0,0,0,90);frames++;
-    foreach(var p in NativeVfxScene.World(new ReplayFrame(o.StartMs+(long)((o.EndMsExclusive-o.StartMs)*share),pose,0,0,false,false,"coverage")))if(p.Source.StartsWith(o.ClassPath,StringComparison.Ordinal)){parts++;triangles+=p.Indices.Length/3;}
+    foreach(var p in NativeVfxScene.World(new ReplayFrame(share<0?o.EndMsExclusive+200:o.StartMs+(long)((o.EndMsExclusive-o.StartMs)*share),pose,0,0,false,false,"coverage")))if(p.Source.StartsWith(o.ClassPath,StringComparison.Ordinal)){parts++;triangles+=p.Indices.Length/3;}
    }
    if(parts==0)empty.Add($"  {map} nothing placed: {group.Count()} x {group.Key}");else if(Environment.GetEnvironmentVariable("MVM_COVERAGE_VERBOSE")=="1")empty.Add($"  {map} placed {group.Key}: {parts} parts, {triangles} triangles");
   }

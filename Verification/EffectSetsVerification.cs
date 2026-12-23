@@ -7,15 +7,17 @@ namespace ValorantMvm;
 // first-person arms put together from several agents, a plain ball for an untranslated smoke, and what is named as not shown. Made-up agents and files.
 public static class EffectSetsVerification
 {
- const string Puff="/Game/Characters/Testagent/S0/Effects/PS_Puff",Replay="cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+ const string Puff="/Game/Characters/Testagent/S0/Effects/PS_Puff",Bare="/Game/Characters/Testagent/S0/Effects/PS_Bare",Replay="cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
  static string Version(string number)=>"++Ares-Core+release-"+number;
  static string Sha(byte[] bytes)=>Convert.ToHexStringLower(SHA256.HashData(bytes));
  static string Class(string agent,string name)=>$"/Game/Characters/{agent}/S0/Ability_Q/{name}";
  static JsonElement Json(string json)=>JsonDocument.Parse(json).RootElement.Clone();
  // One dot that lives two seconds.
- static readonly JsonElement dot=Json("""[{"emitter":"Dot","required":{"type":"ParticleModuleRequired","properties":{"bUseLocalSpace":true,"EmitterDuration":4.0,"EmitterLoops":1}},"spawn":{"type":"ParticleModuleSpawn","properties":{"Rate":{"Table":{"Values":[0],"Op":1,"EntryCount":1,"EntryStride":1}},"BurstList":[{"Count":1,"CountLow":-1,"Time":0.0}]}},"typedata":null,"modules":[{"type":"ParticleModuleLifetime","properties":{"Lifetime":{"Table":{"Values":[2],"Op":1,"EntryCount":1,"EntryStride":1}}}}]}]""");
+ static readonly JsonElement dot=Json("""[{"emitter":"Dot","required":{"type":"ParticleModuleRequired","properties":{"Material":{"ObjectName":"Material'M_Dot'","ObjectPath":"/Game/Characters/Testagent/S0/Effects/M_Dot.0"},"bUseLocalSpace":true,"EmitterDuration":4.0,"EmitterLoops":1}},"spawn":{"type":"ParticleModuleSpawn","properties":{"Rate":{"Table":{"Values":[0],"Op":1,"EntryCount":1,"EntryStride":1}},"BurstList":[{"Count":1,"CountLow":-1,"Time":0.0}]}},"typedata":null,"modules":[{"type":"ParticleModuleLifetime","properties":{"Lifetime":{"Table":{"Values":[2],"Op":1,"EntryCount":1,"EntryStride":1}}}}]}]""");
+ // The same with a material the data does not have.
+ static readonly JsonElement bareDot=Json(dot.GetRawText().Replace("M_Dot","M_Unknown",StringComparison.Ordinal));
  static object Puffs(string name="Puff")=>new{components=new[]{new{name,type="ParticleSystemComponent",particle=Puff}}};
- static byte[] Effects(params (string Class,object Row)[] actors)=>JsonSerializer.SerializeToUtf8Bytes(new{schema="mvm-native-vfx-1",materials=new{},meshes=new{},particles=new Dictionary<string,object>{[Puff]=new{emitters=dot}},actors=actors.ToDictionary(a=>a.Class,a=>a.Row)});
+ static byte[] Effects(params (string Class,object Row)[] actors)=>JsonSerializer.SerializeToUtf8Bytes(new{schema="mvm-native-vfx-1",materials=new Dictionary<string,object>{["/Game/Characters/Testagent/S0/Effects/M_Dot"]=new{blend="EBlendMode::BLEND_Translucent",shading="EMaterialShadingModel::MSM_Unlit",textures=new{}}},meshes=new{},particles=new Dictionary<string,object>{[Puff]=new{emitters=dot},[Bare]=new{emitters=bareDot}},actors=actors.ToDictionary(a=>a.Class,a=>a.Row)});
  static string Write(string packs,string id,string[] builds,DateTime made,(string Code,byte[] Json)[] agents,object[]? left=null,object[]? files=null,string schema=EffectSets.Schema)
  {
   var root=Path.Combine(packs,EffectSets.Folder,id);
@@ -55,6 +57,8 @@ public static class EffectSetsVerification
    var pack=new ReplayPack{Id="synthetic",Title="synthetic",ReplaySha256=Replay,ReplayBytes=1,Build=made,DurationMs=60000,MapCodename="Jam",MapName="Jam",ReplayPath="",BuiltIn=false,MatchDirectory="",MatchDataSha256="",TracksSha256="",GunfireSha256="",ManifestSha256="",Counts=new(10,1,0,0,0,0,0,0,new Dictionary<string,int>())};
    var data=AbilityData.Load(new PackLayer(file,Sha(bytes),Json("""{"objects":8,"equipment":0,"realms":0,"kinds":{"world_object":6,"projectile":1,"equipment":1}}""")),pack);
    Require(data.WorldObjects[0].OrientationEvidence=="rotation omitted: zero"&&data.WorldObjects[1].OrientationEvidence=="recorded rotation","A rotation the network left out is zero and is marked as such");
+   var fuse=new NativeVfx([new EffectSets.Source(folder,"fuse.json",Fuse(folder,out var pull,out var ring,out var patch),"Testagent",made)]);string? Left(string path,long life=1305)=>NativeVfxScene.WhyNotDrawn(fuse,data,data.WorldObjects[0] with{ClassPath=path,StartMs=0,EndMsExclusive=life});
+   Require(Left(pull) is null&&Left(pull,500)=="not_translated"&&Left(ring)=="not_translated"&&Left(patch)=="not_translated","What the class shows but this app cannot draw is told apart from a class that shows nothing");
    var report=EffectCoverage.Of(vfx,data,choice);string Why(string path)=>report.Left.SingleOrDefault(m=>m.ClassPath==path) is { } m?m.Reason+m.Count:"drawn";
    Require(report is{Actors:7,Drawn:1}&&Why(zone)=="drawn"&&Why(gone)=="left_out2"&&Why(absent)=="not_bundled1"&&Why(empty)=="no_components1"&&Why(thrown)=="no_flight_path1"&&Why(Class("Fifth","GameObject_Fifth_Q_Wall"))=="agent_not_prepared1","Everything that is not drawn is counted with its reason");
    Require(report.Left.Single(m=>m.ClassPath==gone).Detail=="no picture","A class the preparation left out keeps the reason it gave");
@@ -63,9 +67,11 @@ public static class EffectSetsVerification
    Require(NativeVfxScene.InAuditScope(zone)&&NativeVfxScene.InAuditScope(Class("Newagent","GameObject_Newagent"))&&!NativeVfxScene.InAuditScope("/Game/Characters/Vampire/S0/Ability_Q/GameObject_Vampire_Q")&&!NativeVfxScene.InAuditScope("/Game/Maps/Jam/Door"),"An agent no code knows gets the general presentation, one with its own keeps it");
 
    // Files beside the effects: at the set's root or in an agent's own folder.
-   void Put(string path){Directory.CreateDirectory(Path.GetDirectoryName(path)!);File.WriteAllText(path,"{}");}
+   var nothing=Path.Combine(folder,"nothing");void Put(string path){Directory.CreateDirectory(Path.GetDirectoryName(path)!);File.WriteAllText(path,"{}");}
    Put(Path.Combine(previous,"creatures","creatures.json"));Put(Path.Combine(newest,"Testagent","creatures","creatures.json"));Put(Path.Combine(nearSet,"Fourth","creatures","creatures.json"));
    Require(EffectSets.FoldersOf(choice,"creatures/creatures.json").Select(f=>Path.GetRelativePath(packs,f).Replace('\\','/')).SequenceEqual(["effects/generated-3/Testagent","effects/generated-2"])&&EffectSets.Owner(choice,Path.Combine(nearSet,"Third")) is{Exact:false,Build:var build}&&build==near,"Creatures and arms are found beside the list and in the folders of this match's agents");
+   var casts=Path.Combine(folder,"casts");Directory.CreateDirectory(casts);File.WriteAllText(Path.Combine(casts,"manifest.json"),"""{"ability_supplements":[{"agent":"Testagent","file":"a"},{"agent":"Outsider","file":"b"},{"file":"c"}]}""");
+   Require(EffectSets.Supplements(casts,roster) is{Length:2} mine&&mine[1].GetProperty("file").GetString()=="c"&&EffectSets.Supplements(casts) is{Length:3}&&EffectSets.Supplements(nothing) is null,"Held and cast abilities are read for the match's agents only");
    Arms(folder,newest,previous,Require);Smoke(folder,data,Require);
    Require(ReplayAbilityPresentation.AllowedPolicy(zone,"rotation omitted: zero",false)&&ReplayAbilityPresentation.AllowedPolicy(zone,"rotation omitted by the network: zero",false)&&!ReplayAbilityPresentation.AllowedPolicy(zone,"rotation omitted: zero",true)&&!ReplayAbilityPresentation.AllowedPolicy(zone,"inferred neutral radial local frame",false)&&ReplayAbilityPresentation.AllowedPolicy("/Game/Characters/Wushu/S0/Ability_4/GameObject_Wushu_4_SmokeZone","inferred neutral radial local frame",false),"A rotation left out by the network is accepted for every class, the older wording for its classes only");
    Func<double,System.Windows.Media.Media3D.Matrix3D> flight=s=>new(1,0,0,0,0,1,0,0,0,0,1,0,1000*s,0,0,1);AbilityData.Object At(int id,long start,double x)=>new(id,zone,"Default__X",id==1?"projectile":"world_object",start,start+2000,true,new(x,0,0),0,0);
@@ -74,6 +80,14 @@ public static class EffectSetsVerification
   }
   finally{Directory.Delete(folder,true);}
   return lines;
+ }
+ // A pull that explodes after its own time, a ring whose material is unknown and a ground patch that is only described by its cells.
+ static string Fuse(string folder,out string pull,out string ring,out string patch)
+ {
+  pull=Class("Testagent","GameObject_Testagent_Q_Pull");ring=Class("Testagent","GameObject_Testagent_Q_Ring");patch=Class("Testagent","Patch_Testagent_Q_Fire");string windup=Class("Testagent","FXC_Testagent_Windup"),explode=Class("Testagent","FXC_Testagent_Explode");
+  var row=new Dictionary<string,object>{[pull]=new{scalars=new{ExplodeTimer=.8},fxc=new{WindupFXC=windup,ExplodeFXC=explode}},[ring]=new{components=new[]{new{name="Ring",type="ParticleSystemComponent",particle=Bare}}},[patch]=new{templates=new{FriendlyPatchEffectTemplate=Puff}}};
+  var root=System.Text.Json.Nodes.JsonNode.Parse(Effects([..row.Select(r=>(r.Key,r.Value))]))!.AsObject();var spawners=new[]{new{component="Puff",type="ParticleSystemComponent",ally=Puff,enemy=Puff}};
+  root["fxc_spawns"]=JsonSerializer.SerializeToNode(new Dictionary<string,object>{[windup]=new{spawners},[explode]=new{spawners}});var json=JsonSerializer.SerializeToUtf8Bytes(root);File.WriteAllBytes(Path.Combine(folder,"fuse.json"),json);return Sha(json);
  }
  // Two agents with one ability each. Every clip is two frames of one bone, filled with the ability's own number.
  static void Arms(string folder,string set,string plainSet,Action<bool,string> require)
@@ -105,6 +119,12 @@ public static class EffectSetsVerification
   AbilityData.Object Zone(string path)=>new(1,path,"Default__X","world_object",0,12100,true,default,0,0);NativeVfxScene.PlainSmoke? Ball(string path)=>NativeVfxScene.PlainSmokeFor(vfx,vfx.ActorFor(path)!,NativeVfxScene.SmokePhases(vfx,vfx.ActorFor(path)!,Zone(path),true,out _));
   require(Ball(zone) is{RadiusCm:450}&&Ball(bare) is{RadiusCm:NativeVfxScene.PlainSmokeRadiusCm},"An unknown smoke is a plain ball of its own size, else of the usual one");
   var actor=vfx.ActorFor(zone)!;double Size(double age)=>NativeVfxScene.PlainSmokeSize(actor,age,11);require(Size(.9)==0&&Size(1.25) is >.5 and <1&&Size(5)==1&&Size(11.5) is >0 and <1&&Size(12)==0,"It waits, opens, holds and closes with the smoke's own times");
+  // The game renamed the property of the lasting effect, and a smoke can have another structure than the shared one.
+  string renamed=Class("Newagent","GameObject_Newagent_Q_NewSmoke"),unlike=Class("Newagent","GameObject_Newagent_4_Smoke"),omen="/Game/Characters/Wraith/S0/Ability_4/Zone_Wraith_4_Smoke";
+  var later=Effects((renamed,new{scalars=times,fxc=new{FXC_SmokeLoop=loop}}),(unlike,Puffs()),(omen,new{scalars=times,fxc=new{FXC_SmokeLoop=loop}}),(loop,new{spawners}));File.WriteAllBytes(Path.Combine(at,"later.json"),later);
+  var now=new NativeVfx([new EffectSets.Source(at,"later.json",Sha(later),"Newagent",Version("13.11"))]);bool Zoned(string path)=>NativeVfxScene.SmokePhases(now,now.ActorFor(path)!,Zone(path),true,out _) is [{Key:"FXC_SmokeIntroLoop",Start:1},..]&&!NativeVfxScene.NeedsBall(now,Zone(path));
+  require(Zoned(renamed)&&Zoned(omen)&&!NativeVfxScene.IsOmenSmokeZone(now.ActorFor(omen)!),"A smoke keeps its phases when the game renames the property of its lasting effect");
+  require(NativeVfxScene.NeedsBall(now,Zone(unlike))&&NativeVfxScene.ShownPlain(now,Zone(unlike))&&NativeVfxScene.WhyNotDrawn(now,data,Zone(unlike)) is null&&!NativeVfxScene.NeedsBall(null,Zone("/Game/Characters/Global/Smoke/GameObject_Zone_Smoke_ApplyBuffsOnCameraEnter")),"A smoke with an unknown structure is a ball, a helper object of the game is not");
   var called="/Game/Characters/Other/S0/Ability_MapTargetSmoke/GameObject_Other_4_Smoke_ProductionNEW";AbilityData.Object Named(string leaf,string kind="world_object")=>Zone(Class("Other",leaf)) with{Kind=kind};
   require(NativeVfxScene.IsSmokeByName(Zone(called))&&NativeVfxScene.IsSmokeByName(Named("Zone_Other_4_Smoke"))&&NativeVfxScene.IsSmokeByName(Named("GameObject_Other_NewSmoke_PDS"))&&!NativeVfxScene.IsSmokeByName(Named("GameObject_Other_4_SmokeManager_Production"))&&!NativeVfxScene.IsSmokeByName(Named("Projectile_Other_4_Smoke","projectile"))&&!NativeVfxScene.IsSmokeByName(Named("Ability_Other_4_Smoke","equipment")),"A smoke is told by its class name, its manager, throw and held ability are not smokes");
   double Later(string path,double age)=>NativeVfxScene.SmokeSizeByName(Zone(path),age);require(NativeVfxScene.WhyNotDrawn(vfx,data,Zone(called)) is null&&NativeVfxScene.ShownPlain(vfx,Zone(called))&&Later(called,.9)==0&&Later(called,6)==1&&Later(called,11.8) is >0 and <1&&Later(called,12.1)<1e-9&&Later(Class("Other","Zone_Other_4_Smoke"),.6)==1,"A smoke outside the prepared effects is still a ball for its recorded life");

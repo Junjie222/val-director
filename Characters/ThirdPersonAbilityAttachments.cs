@@ -47,10 +47,10 @@ internal static class ThirdPersonAbilityAttachments
   var file=descriptor.GetProperty("file").GetString()!;var path=ReplayPacks.Inside(directory,file);var info=new FileInfo(path);
   if(!info.Exists||info.Length<1||info.Length>maximum||ProjectSession.Hash(path)!=descriptor.GetProperty("sha256").GetString())throw new InvalidDataException("TP attachment asset missing, changed or exceeds bound: "+file);return path;
  }
- internal static Library ReadDirectory(string directory)
+ internal static Library ReadDirectory(string directory,IReadOnlySet<string>? roster=null)
  {
-  var result=new Library();if(EffectSets.Supplements(directory) is not { } supplements)return result;
-  foreach(var item in supplements.EnumerateArray())
+  var result=new Library();if(EffectSets.Supplements(directory,roster) is not { } supplements)return result;
+  foreach(var item in supplements)
   {
    try{var path=Pin(directory,item,16<<20);using var json=JsonDocument.Parse(File.ReadAllBytes(path));ReadSupplement(result,Path.GetDirectoryName(path)!,json.RootElement);}
    catch(Exception error)when(Recoverable(error)){Note("TP attachment supplement: "+error.Message);}
@@ -64,7 +64,7 @@ internal static class ThirdPersonAbilityAttachments
   foreach(var s in EffectSets.Current.Sets)
    try
    {
-    var from=ReadDirectory(s.Set.Root);if(from.Entries.Count==0)continue;if(result is null){result=from;continue;}
+    var from=ReadDirectory(s.Set.Root,EffectSets.Current.Roster);if(from.Entries.Count==0)continue;if(result is null){result=from;continue;}
     var held=result.Entries.Values.Select(e=>e.Agent).ToHashSet(StringComparer.Ordinal);foreach(var (key,entry) in from.Entries)if(!held.Contains(entry.Agent))result.Entries.Add(key,entry);
     foreach(var (name,rate) in from.RateScales)result.RateScales.TryAdd(name,rate);foreach(var (name,clip) in from.Animation.Clips)result.Animation.Clips.TryAdd(name,clip);
     result.Animation.Routes.AddRange(from.Animation.Routes.Where(r=>!held.Contains(r.Agent)));ThirdPersonAbilityAnimations.Index(result.Animation);

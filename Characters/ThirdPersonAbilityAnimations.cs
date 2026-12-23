@@ -52,7 +52,7 @@ internal static class ThirdPersonAbilityAnimations
    var key=EffectSets.Current.Key;if(loaded==key)return cached!;loaded=key;var result=cached=new();
    // An agent's third-person holds and casts come from the first set of the match that has them.
    foreach(var s in EffectSets.Current.Sets)
-    try{Merge(result,ReadDirectory(s.Set.Root));}catch(Exception error)when(error is IOException or InvalidDataException or JsonException or KeyNotFoundException or InvalidOperationException or OverflowException){Note(error.Message);}
+    try{Merge(result,ReadDirectory(s.Set.Root,EffectSets.Current.Roster));}catch(Exception error)when(error is IOException or InvalidDataException or JsonException or KeyNotFoundException or InvalidOperationException or OverflowException){Note(error.Message);}
    Index(result);return result;
   }
  }
@@ -73,10 +73,10 @@ internal static class ThirdPersonAbilityAnimations
   var info=new FileInfo(path);if(!info.Exists||info.Length<2||info.Length>maximum)throw new InvalidDataException("TP asset missing or exceeds bounded size: "+relative);
   var bytes=File.ReadAllBytes(path);if(Convert.ToHexStringLower(SHA256.HashData(bytes))!=descriptor.GetProperty("sha256").GetString())throw new InvalidDataException("TP asset hash changed: "+relative);return bytes;
  }
- internal static Data ReadDirectory(string directory)
+ internal static Data ReadDirectory(string directory,IReadOnlySet<string>? roster=null)
  {
-  var result=new Data();if(EffectSets.Supplements(directory) is not { } supplements)return result;
-  foreach(var item in supplements.EnumerateArray())
+  var result=new Data();if(EffectSets.Supplements(directory,roster) is not { } supplements)return result;
+  foreach(var item in supplements)
   {
    try
    {

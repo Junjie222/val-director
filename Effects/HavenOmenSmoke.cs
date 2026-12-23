@@ -52,7 +52,7 @@ internal static partial class NativeVfxScene
   }
  }
  internal const string OmenSmokeZone="/Game/Characters/Wraith/S0/Ability_4/Zone_Wraith_4_Smoke";
- internal static bool IsOmenSmokeZone(NativeVfx.Actor actor)=>actor.Path==OmenSmokeZone;
+ internal static bool IsOmenSmokeZone(NativeVfx.Actor actor)=>actor.Path==OmenSmokeZone&&!IsSmokeZone(actor);
  // The exported SCS attaches this component to native TheScene; that source
  // scene component and its parent CDO carry identity defaults. The translator
  // omits identity SceneComponents. Fail soft if a future bundle names another
