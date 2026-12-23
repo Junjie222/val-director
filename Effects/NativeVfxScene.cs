@@ -323,7 +323,7 @@ internal static partial class NativeVfxScene
    if(particleSurface is null)continue;
    var tf=TeamFactor(e,particleSurface);if(vfx.GooColour(e) is {LengthSquared:>0} goo)p=p with{R=Math.Max(p.R,goo.X),G=Math.Max(p.G,goo.Y),B=Math.Max(p.B,goo.Z)};
    var emission=new System.Numerics.Vector3((float)(p.R*particleSurface.Emissive*particleSurface.Tint.X*tf.X),(float)(p.G*particleSurface.Emissive*particleSurface.Tint.Y*tf.Y),(float)(p.B*particleSurface.Emissive*particleSurface.Tint.Z*tf.Z));var alpha=(float)Math.Clamp(p.A*particleSurface.Opacity,0,1);
-   var quad=Sprite(p,m,center,view,scale);if(quad is null)continue;if(particleSurface.NearFade>0){alpha*=(float)NearFactor(particleSurface,center,eye,p.CameraOffset);if(alpha<=.001)continue;}var spriteSurface=particleSurface.Blend.EndsWith("BLEND_Masked",StringComparison.Ordinal)&&p.Param("Erode") is { } erode?vfx.ErodedSurface(particleSurface,erode):particleSurface;
+   var quad=Sprite(p,m,center,view,scale);if(quad is null)continue;if(particleSurface.NearFade>0){alpha*=(float)NearFactor(particleSurface,center,eye,p.CameraOffset);if(alpha<=.001)continue;}var spriteSurface=particleSurface.Blend.EndsWith("BLEND_Masked",StringComparison.Ordinal)&&p.Param("Erode") is { } erode?vfx.ErodedSurface(particleSurface,erode):NativeVfx.InAuditContext&&!pov&&omitMaterial is null&&p.Columns*p.Rows==1?vfx.SoftCard(particleSurface):particleSurface;
    parts.Add(new(Native(quad.Value.Vertices),[0,1,2,0,2,3],spriteSurface,emission,alpha,spriteSurface.Additive,false,"sprite",owner.Source+" / "+system.Path+" / "+e.Name,(center-eye).Length){Order=e.Index});
   }
   var head=now.Transform(new Point3D());var active=owner.Age<owner.StopAge;
