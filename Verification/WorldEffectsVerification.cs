@@ -36,7 +36,7 @@ static class WorldEffectsVerification
  public static IReadOnlyList<string> Run()
  {
   var lines=new List<string>();void Require(bool ok,string name){if(!ok)throw new InvalidDataException(name);lines.Add(name);}
-  WithoutIsoFiles(Require);EveryUltimate(Require);IsoFromPrepared(Require);
+  WithoutIsoFiles(Require);EveryUltimate(Require);IsoFromPrepared(Require);ShotsOnWalls(Require);
   return lines;
  }
  // Reyna's orb has nothing to do with Iso's private files, which no downloaded copy holds.
@@ -127,4 +127,44 @@ static class WorldEffectsVerification
   require(MatchGaps.ForIso(["iso_arena","iso_shield","iso_orb"],["iso_orb"]).ToArray() is [{Kind:MatchGaps.Iso,Mark:GapMark.BestGuess,Text:"Iso's arena, shield"},{Mark:GapMark.Missing,Text:"Iso's orb"}]&&!MatchGaps.ForIso([],[]).Any(),"The match's list says what of Iso is shown and what is missing");
  }
  const string IsoShield="/Game/Characters/Sequoia/S0/Ability_E/GameObject_Sequoia_E_Shield";
+ // Shots in a made-up room: a crate behind a window on one side, a thing whose name says nothing on the other.
+ static MeshGeometry3D Panel(double x){var m=new MeshGeometry3D{Positions=[new(x,-900,-900),new(x,900,-900),new(x,900,900),new(x,-900,900)],TriangleIndices=[0,1,2,0,2,3]};m.Freeze();return m;}
+ static void PrepareHits(string root)
+ {
+  Prepare(root);var agent=Path.Combine(root,"Sequoia");var file=Path.Combine(agent,"native-vfx.json");var set=JsonNode.Parse(File.ReadAllBytes(file))!.AsObject();
+  static JsonObject Once(string material){var e=Emitter("Burst",material);var p=e["required"]!["properties"]!;p["EmitterLoops"]=1;p["EmitterDuration"]=.1;e["modules"]![0]!["properties"]!["Lifetime"]!["Table"]!["Values"]=new JsonArray(.5);return e;}
+  foreach(var (name,emitters) in new (string,JsonObject[])[]{("Wood",[Once("/Game/T/Dot")]),("Stone",[Once("/Game/T/Dot"),Once("/Game/VFX/Materials/HotCrack_RDF")]),("Splash",[Once("/Game/T/Dot")]),("Crack",[Once("/Game/VFX/Materials/HotCrack_RDF")])})set["particles"]!["/Game/T/PS_"+name]=new JsonObject{["emitters"]=new JsonArray([..emitters])};
+  set["materials"]!["/Game/VFX/Materials/HotCrack_RDF"]=Paint("Translucent","Color",1,1,1,"Texture","dot.png");var bytes=JsonSerializer.SerializeToUtf8Bytes(set);File.WriteAllBytes(file,bytes);
+  Directory.CreateDirectory(Path.Combine(agent,"impacts"));static object Fx(string name,string? curve=null)=>new{particle="/Game/T/PS_"+name,distance_curve=curve,orientation="EAresHitImpactParticleOrientation::Normal"};
+  File.WriteAllBytes(Path.Combine(agent,WallImpacts.FileName),JsonSerializer.SerializeToUtf8Bytes(new{schema=WallImpacts.Schema,replay_builds=new[]{Build},surface_names=new Dictionary<string,string>(),
+   classes=new Dictionary<string,object>{["/Game/T/Through"]=new{particles=new{Concrete=Fx("Splash")}},["/Game/T/Stop"]=new{particles=new{Default=Fx("Splash"),Concrete=Fx("Stone","/Game/T/Far"),Wood=Fx("Wood"),Metal=Fx("Crack")}}},
+   curves=new Dictionary<string,object>{["/Game/T/Far"]=new{Keys=new[]{new{Time=0,Value=1,InterpMode="RCIM_Linear"},new{Time=1000,Value=3,InterpMode="RCIM_Linear"}}}},
+   bullets=new Dictionary<string,object>{["/Game/T/Bullet"]=new{entry="/Game/T/Through",stop="/Game/T/Stop"}},guns=new Dictionary<string,object>{["AK"]=new{FiringState_GEN_VARIABLE="/Game/T/Bullet"}}}));
+  var manifest=JsonNode.Parse(File.ReadAllBytes(Path.Combine(root,EffectSets.Manifest)))!;var row=manifest["agents"]![0]!;row["sha256"]=Sha(bytes);row["bytes"]=bytes.Length;File.WriteAllText(Path.Combine(root,EffectSets.Manifest),manifest.ToJsonString());
+ }
+ static void ShotsOnWalls(Action<bool,string> require)
+ {
+  require(WallImpacts.SurfaceOf("Sand_M3_CobbleStoneSand_MI")=="Sand"&&WallImpacts.SurfaceOf("Box_7_M0_RebelMetalCrates_MI")=="Metal"&&WallImpacts.SurfaceOf("Crate_1_M0_Wood_MI")=="Wood"&&WallImpacts.SurfaceOf("Adobe_M0_AdobeFlatWall_MI")=="Concrete"&&WallImpacts.SurfaceOf("Moped_0_M0_A_MI") is null&&WallImpacts.SurfaceOf(null) is null,"The kind of a wall is read from the name of its material");
+  require(!WallImpacts.Stops("Vista_2_M0_MoutainsA_MI",false)&&!WallImpacts.Stops("Decal_1_GraffitiB_M1",false)&&!WallImpacts.Stops("Foliage_0_M0_MI",true)&&WallImpacts.Stops("Foliage_0_M0_MI",false)&&WallImpacts.Stops("Fence_0_M0_MI",true)&&WallImpacts.Stops(null,true),"The far backdrop, pictures on walls and cut-out leaves do not stop a bullet");
+  JsonObject[] orb=[Thing(1,Orb,"world_object",100,200,50,1000,4000)];using(var bare=new Opened("AB",["Sequoia","Wushu"],orb))require(WallImpacts.Current is null,"Without prepared effects shots leave the walls as they are");
+  var folder=Path.Combine(Path.GetTempPath(),"mvm-wall-hits-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
+  try
+  {
+   PrepareHits(folder);using var match=new Opened("AB",["Sequoia","Wushu"],orb,prepared:folder);
+   var looks=WallImpacts.Current;if(looks is null)throw new InvalidDataException("The hit effects of the prepared set are read");require(looks.LongestMs==500&&looks.Guns.SequenceEqual(["AK"]),"The hit effects of the prepared set are read by gun");
+   var room=WorldRays.Of("room",[(Panel(500),"Glass_M0_MI",false),(Panel(1000),"Crate_1_M0_Wood_MI",true),(Panel(-1000),"Moped_0_M0_A_MI",true)]);
+   static ShotEvents.Shot Shot(long time,int id,string gun,Vector3D[] bullets,params ShotEvents.Impact[] hits)=>new(time,id,0,100,gun,300,"primary",10,null,null,new(0,0,0),0,0,new(1,0,0),bullets,hits);
+   var shot=Shot(5000,1,"Vandal",[new(1,0,0),new(-1,0,0),new(0,1,0)]);var body=Shot(5000,2,"Vandal",[new(1,0,0)],new ShotEvents.Impact(new(300,0,0),new(-1,0,0),101,1,"Head","headshot",100,false,false,300,0));
+   require(looks.Of(shot,room) is [{Projectile:0,Surface:"Wood",At.X:>999.9 and<1000.1,Normal.X:<-.99},{Projectile:1,Surface:"Concrete",At.X:<-999.9 and>-1000.1,Normal.X:>.99}],"Every bullet hits the first wall in its way, past the window; a wall that does not tell is stone, never the splash for the unknown");
+   require(looks.Of(body,room).Count==0&&looks.Of(Shot(5000,3,"Classic",[new(1,0,0)]),room).Count==0,"A bullet that hit somebody makes no hole in the wall behind, and a gun without data none at all");
+   require(looks.Of(shot,WorldRays.Of("tin",[(Panel(1000),"Metal_M0_MI",true)])) is [{Surface:"Concrete"}],"A surface whose effect cannot be drawn is shown as stone, and another map is looked at anew");
+   IReadOnlyList<NativeVfxScene.Part> At_(long time)=>NativeVfxScene.WallHits(At(time,0,0,0),looks,room,[shot]);var seen=At_(5100);var wood=seen.Where(p=>p.Source.Contains("PS_Wood",StringComparison.Ordinal)).ToArray();var stone=seen.Where(p=>p.Source.Contains("PS_Stone",StringComparison.Ordinal)).ToArray();
+   static double Wide(NativeVfxScene.Part p)=>p.Vertices.Where((_,i)=>i%12==1).Max()-p.Vertices.Where((_,i)=>i%12==1).Min();
+   require(seen.Count==2&&wood is [{ } chips]&&stone is [{ } dust]&&Math.Abs(chips.Vertices[0]-1000)<5&&Math.Abs(dust.Vertices[0]+1000)<5&&Wide(chips)>.1&&Math.Abs(Wide(dust)/Wide(chips)-3)<.05,"The hits are drawn on their walls, as large as the game makes them at that distance, without the crack this app cannot draw");
+   require(At_(4999).Count==0&&At_(5500).Count==0&&NativeVfxScene.WallHits(At(5100,0,0,0)).Count==0,"They are there from the shot until they end, and only on the real map of the match");
+   require(NativeVfxScene.Joined([],seen).Count==2&&NativeVfxScene.Joined(seen,[]).Count==2&&NativeVfxScene.Joined(seen,seen).Count==4,"They are drawn together with the abilities");
+  }
+  finally{Directory.Delete(folder,true);}
+  require(MatchGaps.ForWallHits(true,true).ToArray() is [{Kind:MatchGaps.WallHits,Mark:GapMark.BestGuess},{Mark:GapMark.Missing,Text:"bullet holes"}]&&MatchGaps.ForWallHits(true,false).ToArray() is [{Mark:GapMark.Missing}]&&MatchGaps.ForWallHits(false,true).ToArray() is [{Mark:GapMark.Missing}],"The match's list says that hits on walls are guessed and bullet holes are missing");
+ }
 }
