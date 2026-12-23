@@ -173,6 +173,7 @@ static class ProExportVerification
  // ---------- MVM_MOVIE_LEGACY=1: the earlier H.264 movie byte for byte. The hashes are the movies the a19fb4b build (DLL 079f6508…8a4b)
  // wrote for the unchanged --verify-video suite; the same suite on the legacy path must match.
  static readonly (string File,string Sha256)[] LegacyMovies=[("rational-motion.mp4","2d488af6b65c1d1f4dfd63a2ee97feed90affe6b6d6f1f3a88b4e4f2cfd4d853"),("slow-three-frames.mp4","15842d604e891a8430a08e68474bfc053a2524210dc512652c6340b42dade38f"),("with-audio.mp4","9043d29d41793eb135d133e575a58edeeef455f77af1c3a440ddf647190933eb"),("padded-audio.mp4","c6d0fb96202b145f2e945bf42e1328400e59df77c43e29702d270d96f046d41f")];
+ static readonly (string File,string Sha256)[] LegacyVideoStreams=[("with-audio.mp4","a1b65eeaaab1c37791dea4733f36a024808821e2264546c7e33fc9fe166fdd97"),("padded-audio.mp4","767c3497d6fc1a915cf86eda334e8ebc4bba57068241b5aa1ae98810a750d1c9")];
  // The a19fb4b build's Studio work-area MP4 proof fields, in order.
  const string LegacyProofKeys="Complete,Kind,SourceReplaySha256,SceneSha256,StartMs,EndMs,EndExclusive,Fps,FrameTimesMs,Camera,Player,Width,Height,AudioSource,Composition,Renderer,Samples,TraceMetrics,MovieSha256";
  static async Task LegacyChecksAsync(string folder,Log log)
@@ -185,8 +186,11 @@ static class ProExportVerification
    log.Check(full.Legacy&&full.EffectiveRange==VideoRange.Limited&&string.Join(' ',full.CodecArguments())=="-c:v libx264 -preset veryfast -crf 18 -pix_fmt yuv420p -threads 2"&&!h265.Legacy&&h265.CodecArguments().Contains("zscale=matrixin=gbr:rangein=full:primariesin=709:transferin=709:matrix=709:primaries=709:transfer=709:range=limited,format=yuv420p10le,setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709"),
     "MVM_MOVIE_LEGACY applies to H.264 only: the earlier libx264 arguments, always limited range; H.265/ProRes keep the Rec.709 path");
    var passed=await VideoExportVerification.RunAsync(folder);
-   var got=LegacyMovies.Select(m=>new{m.File,Expected=m.Sha256,Actual=File.Exists(Path.Combine(folder,m.File))?ProjectSession.Hash(Path.Combine(folder,m.File)):"missing"}).ToArray();
-   log.Check(passed&&got.All(g=>g.Expected==g.Actual),"MVM_MOVIE_LEGACY=1 reproduces the a19fb4b build's H.264 movies byte for byte (the established --verify-video suite: plain, slow-writer and AAC-muxed)",got);
+   var got=new List<(string File,string Expected,string Actual)>();
+   foreach(var m in LegacyMovies){var path=Path.Combine(folder,m.File);var actual=!File.Exists(path)?"missing":ProjectSession.Hash(path);got.Add((m.File,m.Sha256,actual));}
+   // The AAC encoder's floating-point result depends on the processor, so a movie with sound may instead match in every video packet.
+   foreach(var (file,video) in LegacyVideoStreams){var i=got.FindIndex(g=>g.File==file);if(got[i].Actual is "missing"||got[i].Actual==got[i].Expected)continue;var hash=await Run(Ffmpeg,["-v","error","-i",Path.Combine(folder,file),"-map","0:v","-c","copy","-f","streamhash","-hash","sha256","-"]);got[i]=(file+" (video stream)",video,System.Text.Encoding.ASCII.GetString(hash.Output).Trim().Split('=').Last().ToLowerInvariant());}
+   log.Check(passed&&got.All(g=>g.Expected==g.Actual),"MVM_MOVIE_LEGACY=1 reproduces the a19fb4b build's H.264 movies (the established --verify-video suite): plain and slow-writer byte for byte, AAC-muxed byte for byte or in every video packet",got.Select(g=>new{g.File,g.Expected,g.Actual}).ToArray());
    var probe=await ProbeVideo(Path.Combine(folder,"rational-motion.mp4"));
    log.Check(S(probe,"pix_fmt")=="yuv420p"&&S(probe,"color_space")==""&&S(probe,"color_primaries")==""&&S(probe,"color_transfer")=="","The legacy H.264 movie carries no colour tags, as before",new{Space=S(probe,"color_space"),Primaries=S(probe,"color_primaries"),Transfer=S(probe,"color_transfer"),Range=S(probe,"color_range")});
   }
