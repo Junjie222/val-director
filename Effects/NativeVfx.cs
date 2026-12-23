@@ -62,7 +62,7 @@ internal sealed partial class NativeVfx
  internal sealed record Spawner(string Component,string? Ally,string? Enemy,Vector3D Scale,bool StopOnEffectStop,string? StopBehavior)
  {internal Vector3D Offset{get;init;}internal Vector3D RotationDeg{get;init;}}
  // Colors: the mesh's COLOR_0 as stored (UNORM, no sRGB decode, as UE's VertexColor reads FColor); null when the mesh has no colour stream.
- internal sealed record MeshSection(Point3D[] Positions,Vector3D[] Normals,System.Windows.Point[] Uvs,int[] Indices,int Slot,Vector4[]? Colors=null);
+ internal sealed record MeshSection(Point3D[] Positions,Vector3D[] Normals,System.Windows.Point[] Uvs,int[] Indices,int Slot,Vector4[]? Colors=null,int[]? Joints=null,float[]? Weights=null);
  internal sealed record MeshData(string Path,MeshSection[] Sections,string?[] Slots,Rect3D Bounds);
  // Position is emitter-local (centimetres, UE axes) without the acceleration drift; Drift is the acceleration term, in the same space.
  internal sealed record Particle(Emitter Emitter,Surface? Surface,Point3D Position,Vector3D Drift,Vector3D Velocity,Vector3D Size,double R,double G,double B,double A,double Rotation,int Columns,int Rows,int Frame,int Next,double FrameBlend,Vector3D MeshRotationDeg,string Alignment,string AxisLock,double CameraOffset,double PivotU,double PivotV,double Age,double Life,long Id,(string Name,double Value)[]? NamedDynamic=null,double[]? Dynamic=null,Vector4 Team=default,bool FlipU=false,bool FlipV=false)
@@ -920,7 +920,7 @@ internal sealed partial class NativeVfx
   }
  }
  // Static/skeletal mesh sections in UE space and centimetres (glTF x,y,z = UE X,Z,Y in metres; bind pose; LOD0 as exported).
- // Skin weights are not used. Vertex colours: an all-zero COLOR_0 is CUE4Parse's placeholder for a mesh without a colour stream (all
+ // Skin weights are read only for creatures with their own animations (AbilityCreatures.cs). Vertex colours: an all-zero COLOR_0 is CUE4Parse's placeholder for a mesh without a colour stream (all
  // 194 exported skeletal mesh-info files agree: bHasVertexColors matches non-zero COLOR_0; for static meshes this is inferred from the
  // same exporter path); UE then binds its white null colour buffer, so the stream is treated as absent (null = white).
  internal MeshData? Mesh(string? path)
@@ -935,7 +935,7 @@ internal sealed partial class NativeVfx
     using var stream=File.OpenRead(LegacyAssetPath(entry.File,"mesh"));
     model=ModelRoot.ReadGLB(stream,new ReadSettings{Validation=SharpGLTF.Validation.ValidationMode.Skip});
    }
-   var sections=new List<MeshSection>();var min=new Point3D(double.MaxValue,double.MaxValue,double.MaxValue);var max=new Point3D(double.MinValue,double.MinValue,double.MinValue);
+   var creature=AbilityCreatures.Has(path);var sections=new List<MeshSection>();var min=new Point3D(double.MaxValue,double.MaxValue,double.MaxValue);var max=new Point3D(double.MinValue,double.MinValue,double.MinValue);
    foreach(var node in model.LogicalNodes.Where(n=>n.Mesh is not null))
    {
     var world=node.WorldMatrix;Matrix4x4.Invert(world,out var inverse);var normalMatrix=Matrix4x4.Transpose(inverse);
@@ -952,7 +952,8 @@ internal sealed partial class NativeVfx
       min=new(Math.Min(min.X,pts[i].X),Math.Min(min.Y,pts[i].Y),Math.Min(min.Z,pts[i].Z));max=new(Math.Max(max.X,pts[i].X),Math.Max(max.Y,pts[i].Y),Math.Max(max.Z,pts[i].Z));
      }
      var indices=primitive.GetIndices()?.Select(x=>(int)x).ToArray()??Enumerable.Range(0,positions.Count).ToArray();
-     sections.Add(new(pts,ns,uv,indices,primitive.Material?.LogicalIndex??0,colors));
+     var joints=creature?primitive.GetVertexAccessor("JOINTS_0")?.AsVector4Array().SelectMany(j=>new[]{(int)j.X,(int)j.Y,(int)j.Z,(int)j.W}).ToArray():null;var weights=creature?primitive.GetVertexAccessor("WEIGHTS_0")?.AsVector4Array().SelectMany(w=>new[]{w.X,w.Y,w.Z,w.W}).ToArray():null;
+     sections.Add(new(pts,ns,uv,indices,primitive.Material?.LogicalIndex??0,colors,joints,weights));
     }
    }
    if(sections.All(s=>s.Colors is null||s.Colors.All(c=>c==Vector4.Zero)))sections=sections.Select(s=>s with{Colors=null}).ToList();

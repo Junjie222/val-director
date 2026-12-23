@@ -218,7 +218,7 @@ internal static partial class NativeVfxScene
    if(c.Mesh?.StartsWith("/Game/TEMPASSETS/",StringComparison.Ordinal)==true)continue;
    if(c.Type=="ParticleSystemComponent"&&vfx.System(TeamTemplate(vfx,actor,c,ally)??c.Particle) is { } system)
    {AddSystem(parts,vfx,system,new(s=>{var m=local;m.Append(owner.At(s));return m;},owner.Age,owner.StopAge,owner.Seed*7919+c.Name.Length,owner.Source+" / "+c.Name),view,pov,ally);continue;}
-   if(!active||c.Mesh is null||vfx.Mesh(c.Mesh) is not { } mesh)continue;
+   if(!active||c.Mesh is null||vfx.Mesh(c.Mesh) is not { } mesh)continue;if(c.Type=="SkeletalMeshComponent")mesh=AbilityCreatures.Pose(mesh,owner.At,owner.Age,owner.StopAge,owner.Seed,owner.Source);
    var world=local;
    if(SonarScale(actor,c,mesh,owner.Age) is { } radiusScale){var s=new Matrix3D();s.Scale(radiusScale);s.Append(world);world=s;}
    world.Append(owner.At(owner.Age));
