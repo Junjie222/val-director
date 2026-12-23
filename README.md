@@ -69,7 +69,7 @@ Everything happens in one window. Campaths and scene objects sit on the left, th
 - **Moment effects.** Optional authored effects tied to recorded kills and deaths, such as colour waves and flower blooms.
 - **Time.** Speed ramps from 0.01× to 4× for slow motion, and frozen moments that hold the replay still while the camera orbits.
 - **Rendering.** A fast OpenGL raster preview, and a GPU path tracer with adaptive sampling and denoising for final frames, also live in the viewport.
-- **Export.** PNG (8/16-bit) and half-float OpenEXR sequences; MP4 (H.264 out of the box; H.265 10-bit with FFmpeg) and QuickTime ProRes (with FFmpeg), with an attached audio file, and game sound only where a prepared replay already has it; render passes (beauty, depth, normal, matte per layer); camera data as CSV plus Blender and After Effects scripts. Up to 3840 × 2160 and 1–1000 fps.
+- **Export.** PNG (8/16-bit) and half-float OpenEXR sequences; MP4 (H.264 out of the box; H.265 10-bit with FFmpeg) and QuickTime ProRes (with FFmpeg), with an attached audio file, and the gun and footstep sounds of the match once they are prepared; render passes (beauty, depth, normal, matte per layer); camera data as CSV plus Blender and After Effects scripts. Up to 3840 × 2160 and 1–1000 fps.
 
 ## What you need
 
@@ -108,7 +108,7 @@ On a new PC a replay stops at the last step with "Agent assets needed". [What do
 - Agent bodies, first-person arms, weapons and animations have no preparation in the app. The command-line tools in `tools/agentkit`, `tools/animkit` and `tools/povkit` cover parts of it. Until this is done, a replay on a new PC does not open in the Studio.
 - Replays are read up to patch 13.11. After a game update, replays from the new patch stay unsupported until the decoder is updated. Not every older patch has been tried with a whole match.
 - Only matches with ten players can be prepared. Deathmatch and custom games with fewer players cannot.
-- Game sound is not produced from your replay.
+- Shots, reloads, drawn guns and footsteps get the sounds of the default guns and agents, made on your PC. Skins, abilities, voices and the announcer have none, and the mix is close to the game's, not the same.
 - Many agent abilities are missing or simplified. Materials and light come close to the game but do not match it.
 - Player names are not read. Players are shown by agent.
 
