@@ -124,6 +124,16 @@ static class MatchGaps
   var library=AbilityViewmodels.Enabled?AbilityViewmodels.Load():null;var empty=PovRigAnimation.Available?PovRigAnimation.LoadBundled().Itemless:null;var left=EffectSets.Current.Left.Select(l=>l.Class).ToHashSet(StringComparer.Ordinal);
   return ForHands(held,name=>library is not null&&library.Abilities.TryGetValue(name,out var ability)?empty?.Contains(ability.Library)!=true:left.Contains(name)?(bool?)false:null,AbilityViewmodels.Enabled&&AbilityViewmodels.Available?AbilityViewmodels.LoadFailure:null);
  }
+ // Recorded creatures whose bodies are left out because their movements could not be prepared, by class.
+ internal static IEnumerable<MatchGap> ForCreatures(IEnumerable<string> classes)
+ {
+  var names=classes.Distinct(StringComparer.Ordinal).Select(c=>$"{AgentDisplayNames.Name(EffectSets.CodeOf(c)??"")} ({EffectCoverage.ShortName(c)})").Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+  if(names.Length>0)yield return new(Abilities,Count(names.Length,"creature"),GapMark.Missing,string.Join(", ",names)+": not shown, because the movements could not be prepared.");
+ }
+ static IEnumerable<MatchGap> Creatures()
+ {
+  var vfx=NativeVfx.LoadBundled();var sets=EffectSets.Current;return ForCreatures(AbilityData.LoadBundled().PresentationWorldObjects.Where(o=>NativeVfxScene.LeavesBodyOut(vfx,o,sets)).Select(o=>o.ClassPath));
+ }
  static IEnumerable<MatchGap> SpikeHands()
  {
   if(PovRigAnimation.Available&&SpikeData.LoadBundled().Any&&SpikeLibrary.Load() is { } spike&&spike.FirstPerson.Values.Any(h=>h.Rig is { } rig&&PovRigAnimation.LoadBundled().Itemless.Contains(rig)))
@@ -134,7 +144,7 @@ static class MatchGaps
  {
   var all=found.ToList();void Try(Func<IEnumerable<MatchGap>> rows){try{all.AddRange(rows().ToArray());}catch(Exception e)when(LayerRows.Unreadable(e)){}}
   Try(()=>ForNewGuns(match.EquipmentNames,GeneralPovWeapon.StandInGuns));
-  if(NativeVfx.Available&&AbilityData.Available)Try(()=>Hands(match));
+  if(NativeVfx.Available&&AbilityData.Available){Try(()=>Hands(match));Try(Creatures);}
   Try(SpikeHands);
   return [..all];
  }

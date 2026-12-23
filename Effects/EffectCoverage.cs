@@ -19,7 +19,7 @@ static class EffectCoverage
   var listed=new Dictionary<string,string>(StringComparer.Ordinal);foreach(var l in sets.Left)listed.TryAdd(NativeVfx.Package(l.Class)??l.Class,l.Reason);
   foreach(var o in data.PresentationWorldObjects.Where(Counts))
   {
-   actors++;if(NativeVfxScene.WhyNotDrawn(vfx,data,o) is not { } reason){drawn++;if(NativeVfxScene.ShownPlain(vfx,o)&&EffectSets.CodeOf(o.ClassPath) is { } smoker)plain[smoker]=plain.GetValueOrDefault(smoker)+1;continue;}
+   actors++;if((NativeVfxScene.LeavesBodyOut(vfx,o,sets)?NativeVfxScene.NotAnimated:NativeVfxScene.WhyNotDrawn(vfx,data,o)) is not { } reason){drawn++;if(NativeVfxScene.ShownPlain(vfx,o)&&EffectSets.CodeOf(o.ClassPath) is { } smoker)plain[smoker]=plain.GetValueOrDefault(smoker)+1;continue;}
    var path=NativeVfx.Package(o.ClassPath)??o.ClassPath;var agent=EffectSets.CodeOf(path)??"";string? detail=null;
    if(reason==NotInData){if(listed.TryGetValue(path,out var why)){reason=LeftOut;detail=why;}else if(agent.Length>0&&!agents.Contains(agent)){reason=AgentNotPrepared;detail=sets.Refused.GetValueOrDefault(agent);}}
    left[(path,reason)]=left.TryGetValue((path,reason),out var m)?m with{Count=m.Count+1}:new(path,agent,o.Kind,1,reason,detail);

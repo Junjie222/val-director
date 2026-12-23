@@ -120,6 +120,7 @@ internal static partial class NativeVfxScene
    if(skipClass?.Invoke(o.ClassPath)==true)continue;if(scoped&&bundle is null&&!NativeVfx.IsClassPatchCompatible(o.ClassPath)){DropSink?.Invoke(o.ActorGuid,o.ClassPath,"not_cleared_for_version",null);continue;}
    if(frame.Hidden is not null&&frame.HidesPlayer(PlayerVisibility.OwnerOf(o)))continue;// Player visibility: ability actors leave with their owner
    if(vfx.ActorFor(o.ClassPath) is not { } actor){DropSink?.Invoke(o.ActorGuid,o.ClassPath,"not_bundled",null);continue;}if(actor.Components.Length==0&&!HasWorldFx(vfx,o,actor)){DropSink?.Invoke(o.ActorGuid,o.ClassPath,"no_components",null);continue;}var active=t<o.EndMsExclusive;
+   actor=WithoutStiffBodies(vfx,o,actor);
    Func<double,Matrix3D> at;string basis;var age=(t-o.StartMs)/1000d;var stop=(o.EndMsExclusive-o.StartMs)/1000d;
    if(RecordedPath(vfx,o) is { } path)
    {

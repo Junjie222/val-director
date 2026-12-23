@@ -2,6 +2,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Windows.Media.Media3D;
 namespace ValorantMvm;
 
 // What players hold and send out, and what "What this match shows" says about it: hands around a thing that is not there, creatures
@@ -14,7 +15,7 @@ public static class HeldThingsVerification
   var folder=Path.Combine(Path.GetTempPath(),"mvm-held-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
   try{Hands(folder,Require);}
   finally{Directory.Delete(folder,true);}
-  Falls(Require);NewGuns(Require);
+  Falls(Require);NewGuns(Require);Creatures(Require);
   return lines;
  }
  // A match with kills but no recorded fall is not a match without deaths.
@@ -33,6 +34,21 @@ public static class HeldThingsVerification
   using var sample=new ReplayRosterVerification.Sample("AAB",[]);var match=sample.Load();GeneralPovWeapon.RegisterGun("OtherMatchPistol","/Game/Equippables/Guns/Sidearms/OtherMatchPistol/OtherMatchPistol");
   require(match.EquipmentNames.SetEquals(["NewRifle"])&&MatchGaps.ForNewGuns(match.EquipmentNames,GeneralPovWeapon.StandInGuns).ToArray()is[{Kind:MatchGaps.Skins,Mark:GapMark.Missing,Text:"1 new gun",Note:"NewRifle: shown as the Vandal."}],"A gun this app does not know is named with the gun shown for it, only in its own match");
   require(!MatchGaps.ForNewGuns(["Vandal","Knife"],GeneralPovWeapon.StandInGuns).Any(),"Known guns need no row");
+ }
+ // A made-up creature with a body, a second body that has its movements and a light on the first one.
+ static void Creatures(Action<bool,string> require)
+ {
+  const string at="/Game/Characters/Hunter/S0/Ability_Q/",body="AB_Hunter_Q_Pet_Skelmesh",other="AB_Hunter_Q_Rider_Skelmesh";
+  static NativeVfx.Component Part(string name,string type,string? mesh,string? parent=null)=>new(name,type,parent,null,default,default,new(1,1,1),true,mesh is null?at+"PS_Light":null,mesh is null?null:at+mesh,[]);
+  var actor=new NativeVfx.Actor(at+"Pawn_Hunter_Q_Pet",[Part("Body","SkeletalMeshComponent",body),Part("Rider","SkeletalMeshComponent",other),Part("Light","ParticleSystemComponent",null,"Body"),Part("Box","StaticMeshComponent",body)],new Dictionary<string,double>(),default,[],new Dictionary<string,string>());
+  AbilityData.Object Recorded(string kind="ability_pawn")=>new(1,actor.Path,"Default__X",kind,1000,11000,true,default,0,0);EffectSets.LeftOut[] left=[new("Hunter",body,"no clip"),new("Hunter",other,"attack: no clip")];
+  string[] Stiff(Func<double,Matrix3D>? path,AbilityData.Object? o=null,IReadOnlyList<EffectSets.LeftOut>? listed=null)=>NativeVfxScene.StiffBodies(o??Recorded(),actor,path,mesh=>mesh==at+other,listed??left);
+  static Matrix3D Place(double x,double z=0)=>new(1,0,0,0,0,1,0,0,0,0,1,0,x,0,z,1);
+  Matrix3D Walks(double s)=>Place(200*s);
+  require(Stiff(Walks)is["Body"]&&Stiff(Walks,listed:[new("Hunter","AB_Other_Skelmesh","no clip")]).Length==0,"Only the body without movements that the set names is left out of a creature that travels");
+  require(Stiff(_=>Place(500)).Length==0&&Stiff(s=>Place(Math.Min(s,1)*800,-Math.Min(s,1)*300)).Length==0&&Stiff(s=>Place(0,-100*s)).Length==0&&Stiff(null).Length==0&&Stiff(Walks,Recorded("world_object")).Length==0,"A trap, a turret that was thrown and lies still, and a thing without a recorded way stay as they are");
+  var drawn=NativeVfxScene.Hide(actor,["Body"]);require(drawn.Components.Select(c=>c.Visible).SequenceEqual([false,true,true,true])&&actor.Components[0].Visible&&drawn.Components[2].Parent=="Body","Its effects keep their place");
+  require(MatchGaps.ForCreatures([actor.Path,actor.Path])is var rows&&rows.ToArray()is[{Mark:GapMark.Missing,Text:"1 creature",Note:"Sova (Pet): not shown, because the movements could not be prepared."}]&&!MatchGaps.ForCreatures([]).Any(),"The match names the creature it does not show");
  }
  // Four abilities: a thing that could not be made, a thing with its model, a thing whose files cannot be read, and a cast with bare hands.
  static void Hands(string folder,Action<bool,string> require)
