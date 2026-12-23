@@ -770,7 +770,7 @@ sealed partial class StudioWindow : Window
   if(!pathPlayback&&!seq.IsScrubbing&&activeLoop is { } loop&&PlaybackLoop.Advance(time,t,loop) is var wrapped&&wrapped!=t){RestartPlayClock(wrapped);LoopWraps++;SetTime(wrapped);UpdateAudioPreview(true,wrapped,speed,forceSeek:true);return;}
   var end=pathPlayback&&editor.Active.Keys.Count>=2?editor.Active.Keys[^1].TimeMs:recorded?.EndMs??match.DurationMs;if(t>=end){SetTime(end);var path=pathPlayback;StopPlayback();if(path)status.Text="Campath finished. "+Keybinds.Describe(KeyAction.Stop)+" gives the free camera back.";return;}SetTime(t);
  }
- void SetSpeed(double v){speed=v;if(playing)RestartPlayClock(time,keepRun:true);UpdateAudioPreview(playing&&!rendering,time,speed,forceSeek:true,resetListenerEpoch:false);double[] all=[.25,.5,1,2,4];for(var i=0;i<speedButtons.Length;i++)speedButtons[i].FontWeight=Math.Abs(all[i]-v)<1e-9?FontWeights.Bold:FontWeights.Normal;customSpeed.Text=ReplaySpeed.Number(v);speedLabel.Text=$"{v:0.##}x ▾";UpdateReadouts();}
+ internal void SetSpeed(double v){speed=v;if(playing)RestartPlayClock(time,keepRun:true);UpdateAudioPreview(playing&&!rendering,time,speed,forceSeek:true,resetListenerEpoch:false);double[] all=[.25,.5,1,2,4];for(var i=0;i<speedButtons.Length;i++)speedButtons[i].FontWeight=Math.Abs(all[i]-v)<1e-9?FontWeights.Bold:FontWeights.Normal;customSpeed.Text=ReplaySpeed.Number(v);speedLabel.Text=$"{v:0.##}x ▾";UpdateReadouts();}
  internal void PlayCinematic()
  {
   if(rendering)return;if(editor.Active.Keys.Count<2&&editor.Active.BoneAttachment is null){status.Text="A campath needs at least 2 keys to play: fly and press "+Keybinds.Describe(KeyAction.AddKey)+" at two moments.";return;}

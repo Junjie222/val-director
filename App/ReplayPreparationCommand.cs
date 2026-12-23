@@ -5,8 +5,9 @@ using System.Windows;
 namespace ValorantMvm;
 
 // Prepares one replay without the start screen, through the same service, tools and checks, for long runs from a console and for checks:
-//   Valorant-Director.exe --prepare-replay <new result.json> <replay.vrf> [--wait-minutes <n>] [--open <new folder>] [--at <ms>]
-// Progress lines go to <result.json>.log. --open then opens the match and saves pictures of it (needs MVM_OFFSCREEN=1).
+//   Valorant-Director.exe --prepare-replay <new result.json> <replay.vrf> [--wait-minutes <n>] [--open <new folder>] [--at <ms>] [--show <parts>]
+// Progress lines go to <result.json>.log. --open then opens the match and saves pictures of it (needs MVM_OFFSCREEN=1);
+// --show names the parts of StudioCapture to run there instead of the roster, for example roster,play,movie=2.
 // Exit 0: the match is ready (and opened); 1: it is not, with the reason in the result; 2: wrong use.
 static class ReplayPreparationCommand
 {
@@ -14,7 +15,7 @@ static class ReplayPreparationCommand
  {
   if (args.Length < 3) return 2;
   var output = Path.GetFullPath(args[1]); var log = output + ".log"; if (File.Exists(output) || File.Exists(log)) return 2;
-  var source = Path.GetFullPath(args[2]); var wait = TimeSpan.FromMinutes(60); string? open = null; long? at = null;
+  var source = Path.GetFullPath(args[2]); var wait = TimeSpan.FromMinutes(60); string? open = null; long? at = null; var show = "roster";
   Directory.CreateDirectory(Path.GetDirectoryName(output)!);
   void Say(string line) => File.AppendAllText(log, $"{DateTime.UtcNow:u} {line}{Environment.NewLine}");
   for (var i = 3; i < args.Length; i++)
@@ -22,6 +23,7 @@ static class ReplayPreparationCommand
    {
     case "--wait-minutes" when i + 1 < args.Length && double.TryParse(args[i + 1], System.Globalization.CultureInfo.InvariantCulture, out var minutes) && minutes is > 0 and <= 1440: wait = TimeSpan.FromMinutes(minutes); i++; break;
     case "--at" when i + 1 < args.Length && long.TryParse(args[i + 1], System.Globalization.CultureInfo.InvariantCulture, out var ms) && ms >= 0: at = ms; i++; break;
+    case "--show" when i + 1 < args.Length: show = args[++i]; break;
     case "--open" when i + 1 < args.Length: open = Path.GetFullPath(args[++i]); break;
     default: Say("Unknown argument: " + args[i]); return 2;
    }
@@ -42,7 +44,7 @@ static class ReplayPreparationCommand
    var prepared = clock.Elapsed.TotalSeconds; if (pack is null) failure = item?.Message ?? AutomaticReplayImport.Details(source);
    else if (open is not null)
    {
-    Say("Opening the match."); await StudioCapture.RunAsync(open, at ?? pack.DurationMs / 3, "roster", pack.ReplayPath); opened = true; openSeconds = clock.Elapsed.TotalSeconds - prepared;
+    Say("Opening the match."); await StudioCapture.RunAsync(open, at ?? pack.DurationMs / 3, show, pack.ReplayPath); opened = true; openSeconds = clock.Elapsed.TotalSeconds - prepared;
    }
    var card = pack is null ? null : StudioLauncher.Card(pack, source);
    await File.WriteAllTextAsync(output, JsonSerializer.Serialize(new { Ready = pack is not null, Opened = opened, State = item?.State.ToString(), Message = failure ?? item?.Message, item?.ErrorDetail, item?.DetailsDirectory, PrepareSeconds = Math.Round(prepared, 1), OpenSeconds = openSeconds is { } s ? Math.Round(s, 1) : (double?)null,
