@@ -1,0 +1,209 @@
+"""Weapon, knife and buddy skins of one or more replays, made from the installed game.
+
+  prepare_cosmetics.py --out <work folder> --pack <cosmetics folder> --build-scan <build-scan.json> [--limit <n>] [--minutes <n>] <cosmetic-data.json>...
+
+Reads which skins the replays recorded, looks up what each is made of (skinkit.py), exports only that from the installed game, and writes
+one folder per skin: <pack>/<key>/ with skin.json (stage_skin.py). A skin that is already there for this game version is kept, so a second
+replay only adds what it has more. A part the game does not give is named in skin.json; a skin that cannot be made is named in
+<pack>/cosmetics-report.json, and never stops the others.
+
+The run goes on where it was stopped: finished exports and finished skins stay, an unfinished one is renamed to <name>.incomplete-<n> and
+made again. Exit 75: something outside the run was in the way (the game was started, too little memory) or --minutes is over; the same
+command goes on later. Exit 0 also when single skins were left out; 1 when none could be made.
+
+Reads the map kit's environment variables (MVM_PAKS, MVM_USMAP, MVM_BUNDLE, MVM_RUN_LOCKED, MVM_TASK5) and MVM_CHARACTER_EXPORT,
+MVM_ANIMATION_EXPORT. It does not launch the game, use the network or write inside the installation. The folders are game-derived data
+for this PC only."""
+import argparse, json, os, shutil, sys, time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+for kit in ('agentkit', 'skinkit'):
+    if str(HERE.parent / kit) not in sys.path: sys.path.insert(0, str(HERE.parent / kit))
+import prepare_characters as base
+import skinkit, stage_skin
+from mk_common import Stopped, log, long_path, plain_path, progress, read_json, run_native, sha256, write_json
+
+SCHEMA = 'mvm-cosmetics-report-1'
+CLASSES_PER_JOB, ASSETS_PER_JOB, CLIPS_PER_JOB = 256, 40, 1500  # the metadata exporter takes 256; the others keep one export short
+ROUNDS = 24
+CONTENT = skinkit.kit.CONTENT
+# Read in the first round of every run: the classes all skins derive from, so that fewer rounds are needed.
+SHARED = ('Personalization/PersonalizationComponents/Weapon_Skin_Base', 'Personalization/PersonalizationComponents/Melee_Skin_Base', 'Equippables/Guns/_Core/Gun', 'Equippables/Guns/_Core/Gun_Zoomable',
+          'Equippables/Guns/_Core/Gun_Sniper', skinkit.MELEE_CLASS, 'Equippables/Guns/Attachments/RedDot/Attachment_Base_Reflex_RedDot', 'Equippables/Guns/Attachments/_Core/Reflex/Attachment_Base_Reflex')
+
+
+def said(error):
+    """The reader's message as a reason for the person who reads the report."""
+    text = str(error or '').strip()
+    return 'the installed game does not contain it' if 'no game file' in text.lower() or 'not found' in text.lower() else text[:200] or 'it could not be read'
+
+
+class SkinRun(base.Run):
+    def __init__(self, out, native=run_native, minutes=None):
+        super().__init__(out, native); self.until = time.monotonic() + minutes * 60 if minutes else None; self.seconds = {}
+
+    def attempt(self, tool, job, folder, minutes=30):
+        """One guarded export whose items may fail one by one: None when its results are there, else what the tool said."""
+        if (folder / 'finished').is_file(): return None
+        if self.until and time.monotonic() > self.until: raise Stopped('The time for this run is over; the same command goes on.')
+        for attempt in range(base.MEMORY_TRIES):
+            base.move_aside(folder); began = time.monotonic()
+            try: code, lines = self.native(tool, [job, folder, self.out], minutes)
+            except Stopped as stop:
+                if 'memory' not in str(stop) or attempt == base.MEMORY_TRIES - 1: raise
+                time.sleep(20); continue
+            if code in (0, 1) and (folder / 'export-results.json').is_file():
+                self.seconds[folder.name] = round(time.monotonic() - began, 1); write_json(folder / 'seconds.json', self.seconds[folder.name], overwrite=True)
+                (folder / 'finished').write_text('', encoding='ascii'); return None
+            return base.last_words(lines, self.out)
+
+    def split(self, tool, job, folder, document, minutes=30):
+        """`attempt`; a job the exporter does not live through is halved until the package at fault is alone. Returns {package: reason}."""
+        problem = self.attempt(tool, self.job(job, document), folder, minutes)
+        if problem is None: return {}
+        items = document['items']
+        if len(items) == 1: return {items[0]['path']: said(problem)}
+        failed = {}
+        for name, half in (('a', items[:len(items) // 2]), ('b', items[len(items) // 2:])):
+            stem = job.name[:-len('.job.json')] + name
+            failed.update(self.split(tool, job.with_name(stem + '.job.json'), folder.with_name(folder.name + name), dict(document, items=half), minutes))
+        return failed
+
+
+def package_file(name): return f'{CONTENT}{name}.uasset'
+def package_name(path): return path[len(CONTENT):-len('.uasset')]
+def finished(folder, prefix): return sorted(path for path in folder.glob(prefix + '*') if path.is_dir() and (path / 'finished').is_file())
+
+
+def resolve(run, skins, buddies, character):
+    """Reads classes round by round until every skin's plan names all it needs. Returns {key: plan} and the packages the game did not give."""
+    folder = run.out / 'classes'; folder.mkdir(exist_ok=True); lost = folder / 'not-read.json'; failed = read_json(lost) if lost.is_file() else {}
+    for number in range(1, ROUNDS + 1):
+        packages = skinkit.Packages(finished(folder, 'round-'), failed); resolver = skinkit.Resolver(packages)
+        for name in SHARED: packages.objects(name)
+        plans = {row['key']: resolver.plan(row) for row in skins}; plans.update((row['key'], resolver.buddy(row)) for row in buddies)
+        names = sorted(packages.missing.values(), key=str.lower)
+        if not names: return plans, failed
+        for part in range(0, len(names), CLASSES_PER_JOB):
+            progress(f'Looking up the skins, step {number}'); items = [{'path': package_file(name), 'kind': 'metadata'} for name in names[part:part + CLASSES_PER_JOB]]
+            at = len(list(folder.glob('round-*.job.json'))) + 1
+            while (folder / f'round-{at:03}').exists(): at += 1
+            document = {'schema': 'agent-asset-export-job/1', 'name': 'Skin classes (metadata)', 'items': items}
+            for known in sorted(folder.glob('round-*.job.json')):  # the job this run was stopped in
+                if read_json(known) == document: at = int(known.name.split('-')[1].split('.')[0][:3]); break
+            job, target = folder / f'round-{at:03}.job.json', folder / f'round-{at:03}'
+            failed.update((package_name(path), reason) for path, reason in run.split(character, job, target, document, 20).items())
+            for results in finished(folder, target.name):
+                failed.update((package_name(row['Path']), said(row['Error'])) for row in read_json(results / 'export-results.json')['Results'] if row.get('Error'))
+            write_json(lost, failed, overwrite=True)
+    raise SystemExit(f'The skins refer to more classes than {ROUNDS} steps read.')
+
+
+def export_assets(run, plans, character):
+    """Meshes and materials of the plans, each once. Returns {package: reason} for those the game did not give."""
+    folder = run.out / 'assets'; folder.mkdir(exist_ok=True); lost = folder / 'not-read.json'; failed = read_json(lost) if lost.is_file() else {}
+    done = {path.lower() for root in finished(folder, 'batch-') for row in read_json(root / 'export-results.json')['Results'] for path in [package_name(row['Path'])]} | {name.lower() for name in failed}
+    names = {}
+    for plan in plans:
+        meshes, materials = skinkit.assets(plan)
+        for name in [*meshes, *materials]: names.setdefault(name.lower(), name)
+    batch(run, folder, 'batch-', [name for key, name in names.items() if key not in done], ASSETS_PER_JOB, failed, lost, character, 'meshes and materials',
+          lambda part: {'schema': 'agent-asset-export-job/1', 'name': 'Skin meshes and materials', 'items': [{'path': package_file(name), 'kind': 'export'} for name in part]}, 'Results')
+    return failed
+
+
+def export_clips(run, plans, animation):
+    """The animations of the plans, one export per skeleton. Returns {package: reason} for those the game did not give."""
+    folder = run.out / 'clips'; folder.mkdir(exist_ok=True); lost = folder / 'not-read.json'; failed = read_json(lost) if lost.is_file() else {}; wanted = {}
+    for plan in plans:
+        for skeleton, sequences in skinkit.animations(plan).items():
+            for name in sequences: wanted.setdefault(skeleton.lower(), (skeleton, {}))[1].setdefault(name.lower(), name)
+    for skeleton, names in wanted.values():
+        prefix = stage_skin.clip_prefix(skeleton)
+        done = {package_name(row['Path']).lower() for root in finished(folder, prefix) for row in read_json(root / 'export-results.json')['Items']} | {name.lower() for name in failed}
+        batch(run, folder, prefix, [name for key, name in sorted(names.items()) if key not in done], CLIPS_PER_JOB, failed, lost, animation, 'animations',
+              lambda part: {'schema': 'animation-export-job/1', 'skeleton': package_file(skeleton), 'items': [{'path': package_file(name), 'tag': 'skin'} for name in part]}, 'Items')
+    return failed
+
+
+def batch(run, folder, prefix, names, size, failed, lost, tool, what, document, results):
+    count = (len(names) + size - 1) // size
+    for part in range(count):
+        progress(f'Exporting the skins\' {what}, part {part + 1} of {count}'); at = 1 + sum(1 for path in folder.glob(prefix + '???.job.json'))
+        job, target = folder / f'{prefix}{at:03}.job.json', folder / f'{prefix}{at:03}'; wanted = document(names[part * size:(part + 1) * size])
+        for known in sorted(folder.glob(prefix + '???.job.json')):  # stopped in this one
+            if read_json(known) == wanted: job, target = known, folder / known.name[:-len('.job.json')]
+        failed.update((package_name(path), reason) for path, reason in run.split(tool, job, target, wanted).items())
+        for root in finished(folder, target.name):
+            failed.update((package_name(row['Path']), said(row['Error'])) for row in read_json(root / 'export-results.json')[results] if row.get('Error'))
+        write_json(lost, failed, overwrite=True)
+
+
+def prepare(run, pack, version, skins, buddies, character, animation):
+    """Makes every wanted skin and buddy that is not in the pack yet. Returns the report."""
+    began = time.monotonic(); kept, open_skins, open_buddies = [], [], []
+    for rows, still, folder in ((skins, open_skins, pack), (buddies, open_buddies, pack / 'buddies')):
+        for row in rows: (kept if stage_skin.ready(folder / row['key'], version) else still).append(row)
+    log(f'{len(open_skins)} skins and {len(open_buddies)} buddies to make, {len(kept)} already here')
+    report = {'schema': SCHEMA, 'game_version': version, 'kept': [row['key'] for row in kept], 'made': [], 'default': [], 'left_out': []}
+    if open_skins or open_buddies:
+        plans, _ = resolve(run, open_skins, open_buddies, character)
+        write_json(run.out / 'plans.json', plans, overwrite=True)
+        useful = [plan for plan in plans.values() if plan['status'] in ('skin', 'buddy')]
+        for plan in plans.values():
+            if plan['status'] == 'default':
+                target = pack / plan['key']; before = set_aside(target); stage_skin.stage_default(plan, target, version); report['default'].append(plan['key'])
+                if before: shutil.rmtree(long_path(before))
+            elif plan['status'] == 'unreadable': report['left_out'].append({'key': plan['key'], 'asset': skinkit.leaf((plan.get('source_tuple') or plan.get('source') or {}).get('skin') or (plan.get('source') or {}).get('charm')), 'reason': plan['reason']})
+        lost = {**export_assets(run, useful, character), **export_clips(run, useful, animation)}
+        store = stage_skin.Store(finished(run.out / 'assets', 'batch-'), finished(run.out / 'clips', 'clips-'), pack / 'library', lost)
+        for number, plan in enumerate(useful, 1):
+            progress(f'Putting the skins together, {number} of {len(useful)}'); target = (pack / 'buddies' if plan['status'] == 'buddy' else pack) / plan['key']; at = time.monotonic()
+            before = set_aside(target)
+            try: record = stage_skin.stage(plan, store, target, version)
+            except (ValueError, KeyError, IndexError, TypeError, OSError) as error:
+                base.move_aside(target); before and before.rename(target); reason = str(error) if isinstance(error, ValueError) else f'its files have an unknown form ({type(error).__name__}: {error})'
+                report['left_out'].append({'key': plan['key'], 'asset': skinkit.leaf((plan.get('source_tuple') or {}).get('skin') or (plan.get('source') or {}).get('charm')), 'reason': plain_path(reason)[:300]}); log(f'{plan["key"]} left out: {reason}'); continue
+            if before: shutil.rmtree(long_path(before))
+            report['made'].append({'key': plan['key'], 'name': record['name'], 'megabytes': round(sum(row['bytes'] for row in record['files']) / 1e6, 1), 'seconds': round(time.monotonic() - at, 1), 'left_out': record['left_out']})
+        # Only this run writes the library, so what no finished skin holds is left over from an older one or from a skin that failed.
+        if made_links(pack): stage_skin.sweep(pack / 'library')
+    report['seconds'] = round(time.monotonic() - began, 1); write_json(pack / 'cosmetics-report.json', report, overwrite=True)
+    log(json.dumps({'made': len(report['made']), 'kept': len(report['kept']), 'default': len(report['default']), 'left_out': len(report['left_out']), 'seconds': report['seconds']}))
+    return report
+
+
+def set_aside(target):
+    """Makes room for a new folder. A finished one (of another game version) waits as <key>.before and is returned; an unfinished one is only renamed."""
+    before = target.with_name(target.name + '.before')
+    if (target / 'skin.json').is_file():
+        if before.exists(): shutil.rmtree(long_path(before))
+        target.rename(before)
+    else: base.move_aside(target)
+    return before if before.exists() else None
+
+
+def made_links(pack):
+    """True when this drive links the skins' files to the library, so that a file with one name is one nobody uses."""
+    record = next((path for path in pack.glob('*/library/*') if path.is_file() and len(path.parent.parent.name) == 20), None)
+    return record is not None and record.stat().st_nlink > 1
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--out', required=True); parser.add_argument('--pack', required=True); parser.add_argument('--build-scan', required=True)
+    parser.add_argument('--limit', type=int, help='only the first n skins and buddies (most used first)'); parser.add_argument('--minutes', type=float, help='start no further export after this time')
+    parser.add_argument('replays', nargs='+', help='the cosmetic-data.json of each replay')
+    args = parser.parse_args(argv)
+    try:
+        skins, buddies = skinkit.wanted(read_json(path) for path in args.replays)
+        if args.limit is not None: skins, buddies = skins[:args.limit], buddies[:args.limit]
+        report = prepare(SkinRun(args.out, minutes=args.minutes), long_path(args.pack), base.game_version(args.build_scan), skins, buddies, base.tool('MVM_CHARACTER_EXPORT'), base.tool('MVM_ANIMATION_EXPORT'))
+    except Stopped as stop: print(stop, file=sys.stderr, flush=True); return 75
+    except (ValueError, OSError) as error: raise SystemExit(plain_path(error))
+    return 1 if report['left_out'] and not (report['made'] or report['kept'] or report['default']) else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
