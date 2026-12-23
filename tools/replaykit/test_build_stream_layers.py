@@ -141,4 +141,39 @@ class MotionTests(LayerCase):
         with self.assertRaisesRegex(ValueError, 'different replays'): self.build()
 
 
+class DeathTests(LayerCase):
+    def hit(self, time, victim, montage='/Game/Characters/_Core/Death/3P/Anims/TP_Fixture.TP_Fixture', **fields):
+        return self.x.rpc(time, victim, 'MulticastNotifyDamage_Point', {'Character': ref(victim), 'DamageKilledTarget': True,
+            'DamageDirection': v(0, 1, 0), 'DamageImpactLocation': v(5, 6, 7), 'DamageImpactNormal': v(0, 0, 1), 'DamagedBone': 'Head',
+            'DeathAnimMontage': ref(77 if montage else 0, montage), 'RegionalDamage': 'regional_damage__headshot', 'NetTimestamp': 1.5} | fields)
+
+    def kill(self, time, killer, victim, line=None):
+        self.x.match['kills'].append({'time_ms': time, 'killer': killer, 'victim': victim, 'evidence': {'fatal_damage': {'event_line': line}}})
+
+    def test_the_fatal_call_gives_montage_direction_and_impact(self):
+        self.hit(4990, 101)
+        self.kill(5000, 0, 1)
+        data = self.build()['deaths']
+        self.assertEqual(data['count'], 1)
+        row = data['records'][0]
+        self.assertEqual({key: row[key] for key in ('kill_index', 'time_ms', 'fatal_rpc_time_ms', 'victim_guid', 'killer_guid', 'montage_guid', 'regional', 'exact_native_asset_match')},
+                         {'kill_index': 0, 'time_ms': 5000, 'fatal_rpc_time_ms': 4990, 'victim_guid': 101, 'killer_guid': 100, 'montage_guid': 77, 'regional': 'headshot', 'exact_native_asset_match': True})
+        self.assertEqual((row['damage_direction_ue'], row['damage_impact_cm_ue']), ([0, 1, 0], [5, 6, 7]))
+        self.assertIn('match_data_sha256', data)
+
+    def test_a_kill_without_its_call_or_with_two_is_counted_not_guessed(self):
+        self.hit(4000, 101); self.kill(5000, 0, 1)
+        self.hit(8000, 101); self.hit(8050, 101); self.kill(8020, 0, 1)
+        self.hit(9000, 101); self.kill(9000, None, 1)
+        self.hit(9500, 100, montage=None); self.hit(9500, 100); self.kill(9500, 1, 0, line=5)
+        data = self.build()['deaths']
+        self.assertEqual([(row['kill_index'], row['montage_object_path'], row['exact_native_asset_match']) for row in data['records']], [(3, None, False)])
+        self.assertEqual(data['left_out'], {'kill_without_a_known_killer': 1, 'more_than_one_fatal_damage_call': 1, 'no_fatal_damage_call_recorded': 1})
+
+    def test_a_player_with_a_new_body_keeps_the_first_id_in_the_row(self):
+        self.x.match['players'][1]['actor_generations'] = [{'character_guid': 101, 'start_ms': 0, 'end_ms': 999}, {'character_guid': 151, 'start_ms': 1000, 'end_ms': 60_000}]
+        self.hit(5000, 151); self.kill(5000, 0, 1)
+        self.assertEqual(self.build()['deaths']['records'][0]['victim_guid'], 101)
+
+
 if __name__ == "__main__": unittest.main()

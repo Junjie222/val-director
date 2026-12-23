@@ -253,7 +253,62 @@ class AbilityMotion(Layer):
                 {'tracks': len(tracks), 'samples': sum(len(track['rows']) for track in tracks)})
 
 
-LAYERS = (AbilityMotion,)
+class Deaths(Layer):
+    """The animation and impact the game itself chose for each kill."""
+    name, file, schema = 'deaths', 'death-data.json', 'mvm-death-data-1'
+    basis = 'Each row is the fatal damage call of one kill in the match data, found by its own line or, failing that, alone within 100 ms.'
+    MATCH_KEY = 'match_data_sha256'
+    NEEDLES = (b'"DamageKilledTarget":true',)
+    REACH_MS = 100
+
+    def __init__(self, world):
+        super().__init__(world)
+        self.fatal = collections.defaultdict(list)
+
+    def observe(self, row, line):
+        payload = row['payload']
+        victim = guid(payload.get('Character')) or guid(row['actor_net_guid'])
+        if victim in self.world.native:
+            self.fatal[self.world.native[victim].player].append((row['time_ms'], line, row['packet_id'], payload))
+
+    @staticmethod
+    def vector(value):
+        try: return list(xyz(value))
+        except ODD: return None
+
+    def record(self, index, kill, time, packet, payload):
+        montage, regional = payload.get('DeathAnimMontage') or {}, payload.get('RegionalDamage')
+        path, stamp = montage.get('path'), payload.get('NetTimestamp')
+        path = path if isinstance(path, str) and path.startswith('/Game/') else None
+        return {'kill_index': index, 'time_ms': kill['time_ms'], 'victim_player': kill['victim'], 'killer_player': kill['killer'],
+                'victim_guid': self.world.primary[kill['victim']], 'killer_guid': self.world.primary[kill['killer']],
+                'fatal_rpc_time_ms': time, 'packet_id': packet, 'montage_guid': guid(montage), 'montage_object_path': path,
+                'regional': str(regional or '').removeprefix('regional_damage__') or None, 'bone': payload.get('DamagedBone'),
+                'native_net_timestamp': stamp if type(stamp) in (int, float) else None,
+                'damage_direction_ue': self.vector(payload.get('DamageDirection')),
+                'damage_impact_cm_ue': self.vector(payload.get('DamageImpactLocation')),
+                'damage_impact_normal_ue': self.vector(payload.get('DamageImpactNormal')),
+                'exact_native_asset_match': bool(path and guid(montage)), 'provenance': {'status': 'recorded', 'candidate_count': 1}}
+
+    def reduce(self):
+        records, seen = [], set()
+        for index, kill in enumerate(self.world.match['kills']):
+            victim, killer, time = kill.get('victim'), kill.get('killer'), kill['time_ms']
+            if victim not in self.world.primary or killer not in self.world.primary:
+                self.lost['kill_without_a_known_killer'] += 1
+                continue
+            known = ((kill.get('evidence') or {}).get('fatal_damage') or {}).get('event_line')
+            near = [row for row in self.fatal[victim] if abs(row[0] - time) <= self.REACH_MS]
+            found = [row for row in near if row[1] == known] or near
+            if len(found) != 1 or (victim, time) in seen:
+                self.lost['no_fatal_damage_call_recorded' if not found else 'more_than_one_fatal_damage_call'] += 1
+                continue
+            seen.add((victim, time))
+            records.append(self.record(index, kill, found[0][0], found[0][2], found[0][3]))
+        return {'count': len(records), 'records': records}, {'recorded': len(records)}
+
+
+LAYERS = (AbilityMotion, Deaths)
 
 
 def lines(path, expected, statistics, budget):
