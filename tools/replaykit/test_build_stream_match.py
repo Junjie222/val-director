@@ -29,7 +29,7 @@ class PhaseControllerTests(unittest.TestCase):
         self.envelope = self.base / 'envelope.ndjson'
         self.envelope.write_text(json.dumps({'time_ms': 0, 'group': 'roundStarted', 'observed_uint32_words': [0]}) + '\n')
 
-    def build(self, controllers=(99,), omit_phase=None, identity_case=None, phase_case=None, lifecycle_case=None, death_case=None, schema=8, players=10, idle=(), idle_acts=False, bomb=None, odd_death=False, world_deaths=(), envelope_rows=(), late_ms=0, shots=()):
+    def build(self, controllers=(99,), omit_phase=None, identity_case=None, phase_case=None, lifecycle_case=None, death_case=None, schema=8, players=10, idle=(), idle_acts=False, bomb=None, odd_death=False, world_deaths=(), envelope_rows=(), late_ms=0, shots=(), fatal_ms=0):
         events, movement = [], []
         for i in range(players):
             guid, state = 1000 + i, 2000 + i
@@ -134,12 +134,12 @@ class PhaseControllerTests(unittest.TestCase):
                                    'payload': {'NewPhase': phase}})
         if death_case:
             with self.envelope.open('a') as stream:
-                stream.write(json.dumps(dict(time_ms=92,group='characterDeath',observed_uint32_words=[1000,1001],source_chunk_offset=999))+'\n')
-            events.append(dict(type='rpc_received',time_ms=100,packet_id=55,actor_net_guid=1001,function_name='MulticastNotifyDamage_Point',
+                stream.write(json.dumps(dict(time_ms=92+fatal_ms,group='characterDeath',observed_uint32_words=[1000,1001],source_chunk_offset=999))+'\n')
+            events.append(dict(type='rpc_received',time_ms=100+fatal_ms,packet_id=55,actor_net_guid=1001,function_name='MulticastNotifyDamage_Point',
                 payload=dict(DamageKilledTarget=True,KillCreditPlayerState=2000,DamagerPlayerState=2000,
                     RegionalDamage='regional_damage__headshot',DamagedBone='Head',EquippableUsed={'NetGuid':0})))
             if death_case=='rpc':
-                events.append(dict(type='rpc_received',time_ms=101,packet_id=56,actor_net_guid=1000,function_name='MulticastNotifyKilledEnemy',
+                events.append(dict(type='rpc_received',time_ms=101+fatal_ms,packet_id=56,actor_net_guid=1000,function_name='MulticastNotifyKilledEnemy',
                     payload=dict(KillerCharacter=1000,KilledCharacter=1001,MultikillLevel=1)))
             if death_case.startswith('two_deaths'):
                 # Another player brings pawn 1001 back: no possession change, only the pawn's own life change.
@@ -247,7 +247,7 @@ class PhaseControllerTests(unittest.TestCase):
         reader = (root / 'Replay/MatchData.cs').read_text(encoding='utf-8').split('internal static MatchLeftOut Read(')[1].split('Agents=agents')[0]
         names = re.findall(r'"([a-z_]+)"', reader)
         written = Path(build_stream_match.__file__).read_text(encoding='utf-8')
-        self.assertEqual(len(names), 10)
+        self.assertEqual(len(names), 11)
         self.assertEqual([name for name in names if f"'{name}'" not in written], [])
 
     def test_player_without_movement_but_with_recorded_actions_is_never_dropped(self):

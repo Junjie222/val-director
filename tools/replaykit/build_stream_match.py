@@ -737,8 +737,8 @@ def main():
     named={*idx,*(p['character_guid'] for p in left_out)};odd['death_of_an_unknown_player']+=sum(len(x['words'])!=2 or x['words'][1] not in named for x in odd_deaths)
     for relation in relations:
         t,k,v=relation['time_ms'],relation['killer_guid'],relation['victim_guid'];p=relation['rpc_payload'] or {}
-        need(all(available(g,t) and (g not in lifecycle or t<lifecycle[g]['destroyed_ms']) for g in (k,v)),
-             'unsupported replay layout: correlated kill after terminal Destroyed')
+        # The killer may be gone already: a fire or trap still kills after its owner left the match.
+        need(available(v,t) and (v not in lifecycle or t<lifecycle[v]['destroyed_ms']),'unsupported replay layout: correlated kill after terminal Destroyed')
         dt,_,d,dk=relation['fatal_damage']
         e=d.get('EquippableUsed');wg=e.get('NetGuid') if isinstance(e,dict) else e;wc,wn,ws=equip(wg);reg=(d.get('RegionalDamage') or '').replace('regional_damage__','')
         kills.append({'time_ms':t,'killer':idx[k],'victim':idx[v],'killer_guid':k,'victim_guid':v,'weapon':wn,'weapon_class':wc,'weapon_guid':wg,'weapon_name_source':ws,'headshot':reg=='headshot','regional':reg,'bone':d.get('DamagedBone'),'wallbang':bool(d.get('IsWallPenetration')),'multikill_level':p.get('MultikillLevel'),'round':round_of(t)['number'],'fatal_damage_rpc':dk,'fatal_damage_dt_ms':dt-t,'vrf_character_death_ms':relation['envelope']['time_ms'],'evidence':relation['evidence']})
@@ -799,7 +799,7 @@ def main():
                 wc,wn,ws=equip(wg);row=[t,wg,wn,wc,ws,field]
                 if pawn in generations:row.append(pawn)
                 equipment[g].append(row);previous=wg
-    gun=[];nongun=0;unlinked_shot_context=0;damage_by=collections.defaultdict(list);used=set();unusable=set();unmatched_point=[]
+    gun=[];nongun=0;unlinked_shot_context=0;damage_by=collections.defaultdict(list);used=set();numbers=set();unusable=set();unmatched_point=[]
     for i,(t,v,p,kind) in enumerate(damage):
         if kind=='point':damage_by[(t,p.get('DamagerPlayerState'))].append((i,v,p))
     for t,pk,s in sorted(shots,key=lambda x:(x[0],x[2].get('effect_id') or 0)):
@@ -812,6 +812,8 @@ def main():
         elif ctx!=g:odd['shot_effect_of_another_player']+=1;continue
         fault=shot_fault(s,t,duration)
         if fault:odd[fault]+=1;continue
+        if s['effect_id'] in numbers:odd['shot_with_a_used_number']+=1;continue  # Everything of a shot is found by its number.
+        numbers.add(s['effect_id'])
         e=s.get('equippable') or {};loc=[s['location'][k] for k in 'xyz'];dirs=[[v[k] for k in 'xyz'] for v in s['attack_vectors']];imp=[]
         for di,v,p in damage_by.get((t,fps),[]):
             if di in used:continue

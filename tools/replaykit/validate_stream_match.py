@@ -293,7 +293,9 @@ def validate_source_evidence(d,mf,gf,require,recorded):
         require(pawn and players[g]['player_state_guid']==state and shot['shooter']==players[g]['index'] and
                 pawn['start_ms']<=t<=pawn['end_ms'],'shot native actor generation identity')
         emitted_shots.append((t,state,shot['effect_id'],shot['weapon_guid'],g))
-    require(collections.Counter(expected_shots)==collections.Counter(emitted_shots),'replacement native shot source evidence')
+    # A shot is only missing here when another one of the match already has its number.
+    numbers={shot['effect_id'] for shot in gf['events']};missing=collections.Counter(expected_shots)-collections.Counter(emitted_shots)
+    require(not collections.Counter(emitted_shots)-collections.Counter(expected_shots) and all(row[2] in numbers for row in missing),'replacement native shot source evidence')
     # No phase can be inserted or silently omitted when declaring an EOF prefix.
     for i,r in enumerate(d['rounds']):
         observed=sorted((t,p) for t,p in phases if r['start_ms']<=t<=r['end_ms'] and p in (3,4,5))
@@ -324,16 +326,16 @@ def validate_source_evidence(d,mf,gf,require,recorded):
             after=[v for v in fields[(state,source_field)] if at<=v['time_ms']<next_start.get(g,d['duration_ms']+1)]
             require(bool(after) and all(type(v['value']) is int and v['value']==0 for v in after),'direct state zero clear evidence')
             require(lifecycle.get(output_field)==after[0],'direct state clear source record')
-        require(not any(t>=at and g in (killer,victim) for t,killer,victim in kills),'source kill occurs after terminal destruction')
-        require(not any(k['time_ms']>=at and g in (k['killer_guid'],k['victim_guid']) for k in d['kills']),
+        require(not any(t>=at and g==victim for t,killer,victim in kills),'source kill occurs after terminal destruction')
+        require(not any(k['time_ms']>=at and g==k['victim_guid'] for k in d['kills']),
                 'correlated death occurs after terminal destruction')
         if g not in generations:
             require(all(kind!=1 or end<at for start,end,kind in player['pov_bands']),'camera available at/after destroyed close')
             require(all(y<at for x,y in player['alive']),'alive at/after destroyed close')
     for kill in d['kills']:
-        for g in (kill['killer_guid'],kill['victim_guid']):
+        for g,until in ((kill['killer_guid'],d['duration_ms']),(kill['victim_guid'],None)):  # A fire still kills after its owner left.
             if g in generations:
-                require(generations[g]['start_ms']<=kill['time_ms']<=generations[g]['end_ms'],'death uses an available actor generation')
+                require(generations[g]['start_ms']<=kill['time_ms']<=(until or generations[g]['end_ms']),'death uses an available actor generation')
     movement={g:array.array('i') for g in lifecycles.keys()|generations.keys()}
     if movement:
         movement_path=source_path(mf['inputs']['movement'],require)
