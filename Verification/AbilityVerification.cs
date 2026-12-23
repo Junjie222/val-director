@@ -18,7 +18,7 @@ internal static class AbilityVerification
   Check(d.InRealm(9,525654)&&!d.InRealm(8,525654)&&d.RealmAnchorAt(2,526000)?.X==-50000,"Only the recorded participants are assigned to the recorded arena");
   Check(d.EquippedAt(2,512043)?.ClassName=="Ability_X_Sequoia_ArenaLineCapture"&&d.EquippedAt(2,521436)?.ClassName=="Equippable_Sequoia_X_ArenaTeleport"&&d.EquippedAt(2,523435) is null,"Ability equipment ends exactly when the recorded gun returns");
   Check(d.WorldObjects.Where(x=>!x.EndRecorded).All(x=>x.EndMsExclusive==d.DurationMs+1),"Unclosed actors are bounded by replay end, not invented destruction");
-  var presentation=AbilityPresentation.LoadBundled();Check(presentation.RealmParts==16&&presentation.RealmTriangles==8980,"All sixteen source CDO realm component meshes decode as the source's 8980 triangles with their pinned manifest");
+  var presentation=AbilityPresentation.LoadBundled();Check(AbilityPresentation.IsoAssets&&presentation.RealmParts==16&&presentation.RealmTriangles==8980,"All sixteen source CDO realm component meshes decode as the source's 8980 triangles with their pinned manifest");
   Check(d.WorldObjects.Count(x=>x.Kind=="iso_cover")==6&&presentation.CoverParts==1&&presentation.CoverTriangles==2704,"Six recorded cover actors bind the actual 2704-triangle Seq_C_Wall mesh, not collision cubes");
   var orbFrame=new ReplayFrame(248900,new(5865.9,3100,770.1,180,0,0,103),-1,-1,false,false,"CPU source ability geometry",FirstPersonWeapon:false,Pov:PovKind.None);
   var instance=presentation.Sample(orbFrame).Single(x=>x.Pose.StartsWith("iso_orb_",StringComparison.Ordinal));

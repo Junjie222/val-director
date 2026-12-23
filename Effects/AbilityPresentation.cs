@@ -11,19 +11,21 @@ internal sealed class AbilityPresentation
 {
  internal const string ManifestSha256="dcaa11f6525661ebbb312e4209af5b48af870debaf532b051c690617695aa9c6";
  internal const string Fidelity="Recorded lifecycle/transforms; native arena CDO, orb frame, shield FrameAll and cover mesh. Cover/floor use recovered native packed patterns, LUTs and HDR parameters with a reconstructed static shader translation. Cover phase is inferred; full material graphs/animation, native realm lighting and exact FXC attachment remain unreproduced.";
- readonly AbilityData data;readonly RecordedPlayers.Part[] realm,shield;readonly RecordedPlayers.Part orb;
+ // Iso's private meshes; empty when this copy does not have them. Everything else sampled here comes from the match and the prepared sets.
+ readonly AbilityData data;readonly RecordedPlayers.Part[] realm=[],shield=[];readonly RecordedPlayers.Part? orb;
  readonly IsoCoverPresentation? covers;
  static readonly ReplayCache<AbilityPresentation> bundled=new();
- internal static bool Available=>AbilityData.Available&&File.Exists(Path.Combine(AbilityData.DirectoryPath,"assets-manifest.json"));
+ internal static bool Available=>AbilityData.Available;
+ internal static bool IsoAssets=>AbilityData.Available&&File.Exists(Path.Combine(AbilityData.DirectoryPath,"assets-manifest.json"));
  internal AbilityData Data=>data;
  internal int RealmParts=>realm.Length;
  internal int RealmTriangles=>realm.Sum(x=>x.Indices.Length/3);
  internal int CoverParts=>covers?.Parts??0;
  internal int CoverTriangles=>covers?.Triangles??0;
- internal static AbilityPresentation LoadBundled()=>bundled.Get(_=>new(AbilityData.DirectoryPath,AbilityData.LoadBundled()));
- internal AbilityPresentation(string directory,AbilityData source)
+ internal static AbilityPresentation LoadBundled()=>bundled.Get(_=>new(IsoAssets?AbilityData.DirectoryPath:null,AbilityData.LoadBundled()));
+ internal AbilityPresentation(string? directory,AbilityData source)
  {
-  data=source;var bytes=File.ReadAllBytes(Path.Combine(directory,"assets-manifest.json"));
+  data=source;if(directory is null)return;var bytes=File.ReadAllBytes(Path.Combine(directory,"assets-manifest.json"));
   if(bytes.Length>1<<20||Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()!=ManifestSha256)throw new InvalidDataException("Ability resource manifest changed.");
   using var doc=JsonDocument.Parse(bytes);var root=doc.RootElement;if(root.GetProperty("schema").GetString()!="mvm-ability-assets-1")throw new InvalidDataException("Ability resource schema is unsupported.");
   var assets=new Dictionary<string,RecordedPlayers.Part[]>(StringComparer.Ordinal);var share=new GltfScene.TextureShare();
@@ -53,9 +55,9 @@ internal sealed class AbilityPresentation
  internal IReadOnlyList<RecordedPlayers.Instance> Sample(ReplayFrame frame)
  {
   if(frame.TimeMs<0||frame.TimeMs>data.DurationMs)return [];var result=new List<RecordedPlayers.Instance>();
-  if(Environment.GetEnvironmentVariable("MVM_ABILITY_REALM_OFF")!="1"&&data.ArenaForCamera(frame.Camera) is { } arena&&arena.Active(frame.TimeMs))
+  if(realm.Length>0&&Environment.GetEnvironmentVariable("MVM_ABILITY_REALM_OFF")!="1"&&data.ArenaForCamera(frame.Camera) is { } arena&&arena.Active(frame.TimeMs))
   {result.Add(new(arena.ActorGuid,-1,arena.LocationCm,arena.YawDeg,realm,realm.Length,0,arena.ClassPath,"iso_arena_native_static_subset"));if(covers is not null)result.AddRange(covers.Sample(data,arena,frame.TimeMs));}
-  if(Environment.GetEnvironmentVariable("MVM_ABILITY_ORBS_OFF")!="1")
+  if(orb is not null&&Environment.GetEnvironmentVariable("MVM_ABILITY_ORBS_OFF")!="1")
   {
    var basis=NativeStage.CameraBasis(frame.Camera);var forward=basis.Forward;var up=basis.Up;var right=Vector3D.CrossProduct(forward,up);right.Normalize();up.Normalize();forward.Normalize();
    foreach(var source in data.At(frame.TimeMs).Where(x=>x.Kind=="iso_orb"))
@@ -69,7 +71,7 @@ internal sealed class AbilityPresentation
   }
   result.AddRange(AgentKitStates.WorldActors(data,frame.TimeMs));
   result.AddRange(HavenChamberWorld.Sample(data,frame.TimeMs));result.AddRange(HavenJettKnives.Sample(frame.TimeMs));
-  if(Environment.GetEnvironmentVariable("MVM_ABILITY_SHIELDS_OFF")!="1")
+  if(shield.Length>0&&Environment.GetEnvironmentVariable("MVM_ABILITY_SHIELDS_OFF")!="1")
   {
    var match=MatchData.LoadBundled();foreach(var source in data.At(frame.TimeMs).Where(x=>x.Kind=="iso_shield"&&x.ContextCharacterGuid!=frame.PovCharacterGuid))
    {
