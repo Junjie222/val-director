@@ -116,7 +116,7 @@ internal static class GeneralPovWeapon
    var recorded=frame.RecordedPovCamera??frame.Camera;frame=frame with{RecordedPovCamera=recorded,Camera=ApplyCameraMotion(frame,recorded)};if(WorldFovSelector?.Invoke(frame) is{} fov)frame=frame with{Camera=frame.Camera with{Fov=Math.Clamp(fov,1,175)}};
    var ability=AbilitySelector?.Invoke(frame);var hasCosmetic=PovRigAnimation.Available&&PovRigAnimation.LoadBundled().HasCosmetic(CosmeticKey(frame));if(ability is null&&!Supports(frame.Equipment)||ability is null&&!hasCosmetic&&frame.FirstPersonWeapon&&UsesOriginalRecorderRig(frame)&&frame.AnimationRule!=Rule)return frame;
   if(!PovRigAnimation.Available)return frame with{FirstPersonWeapon=false};
-   var rig=PovRigAnimation.LoadBundled();var agent=rig.ResolveAgent(frame);var code=EquipmentCode(frame.Equipment);if(agent is null||ability is null&&(code is null||!rig.Supports(agent,code)))return frame with{FirstPersonWeapon=false};
+   var rig=PovRigAnimation.LoadBundled();var agent=rig.ResolveAgent(frame);var code=EquipmentCode(frame.Equipment);if(agent is null||ability is null&&(code is null||!rig.Supports(agent,code)||RecordedAim.ThroughScope(NativeViewmodelFov(frame))))return frame with{FirstPersonWeapon=false};
    return frame with{FirstPersonWeapon=true,AnimationRule=Rule,AnimationConfidence="source_rig_inferred_phase",
     MotionEvidence=frame.AnimationRule==Rule?frame.MotionEvidence:frame.MotionEvidence+"; reconstructed matching-agent 1P arms and matching recorded weapon class; decoded asset animation, inferred selection/phase and resolved cosmetic provenance"};
  }

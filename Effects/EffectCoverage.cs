@@ -30,7 +30,7 @@ static class EffectCoverage
  internal static string ShortName(string classPath)
  {
   var words=classPath.Split('/')[^1].Split('_').ToList();var agent=EffectSets.CodeOf(classPath)??"";
-  words.RemoveAll(w=>w.Length<2||w is "GameObject" or "Projectile" or "Pawn" or "Patch" or "Zone" or "Production" or "ProductionNEW" or "PDS" or "V2"||w.Equals(agent,StringComparison.OrdinalIgnoreCase));return words.Count==0?classPath.Split('/')[^1]:string.Join(' ',words);
+  words.RemoveAll(w=>w.Length<2||w is "GameObject" or "Projectile" or "Pawn" or "Patch" or "Zone" or "Production" or "ProductionNEW" or "PDS" or "V2"||w.Equals(agent,StringComparison.OrdinalIgnoreCase));return words.Count==0?classPath.Split('/')[^1]:string.Join(' ',words.Select(w=>w.Length>7&&w.EndsWith("Manager",StringComparison.Ordinal)?w[..^7]:w));
  }
  // Plain lines for the user: where the effects come from and what is missing. Empty = everything is drawn from the match's own version.
  internal static IReadOnlyList<string> Notes(string build,EffectSets.Choice sets,Report? report)
@@ -56,7 +56,8 @@ internal static partial class NativeVfxScene
   return Drawable(vfx,actor,o)?null:Shows(vfx,actor)?EffectCoverage.NotTranslated:EffectCoverage.NothingToDraw;
  }
  // The class has something to see in the game (a visible part, a ground patch, an effect it plays), whether or not it is drawn here.
- static bool Shows(NativeVfx vfx,NativeVfx.Actor actor)=>
+ // A ground patch, a wall or a trail is put together at run time from cells or segments, so its class names no part.
+ internal static bool Shows(NativeVfx vfx,NativeVfx.Actor actor)=>actor.Other.Any(o=>o.Type is "GroundVolumeComponent" or "WallMesh")||actor.Path[(actor.Path.LastIndexOf('/')+1)..].StartsWith("Path_",StringComparison.Ordinal)||
   actor.Components.Any(c=>c.Visible&&!FirstPersonOnly(actor,c)&&!OwnerIndicator(c)&&c.Mesh?.StartsWith("/Game/TEMPASSETS/",StringComparison.Ordinal)!=true&&(c.Particle is not null||vfx.HasMesh(c.Mesh)))||actor.Templates.Count>0||
   vfx.ActorFxc(actor.Path).Any(f=>!f.Property.Contains('.',StringComparison.Ordinal)&&!f.Property.Contains(':',StringComparison.Ordinal)&&vfx.Fxc(f.Fxc)?.Spawners.Any(s=>s.Ally is not null||s.Enemy is not null)==true);
  static bool Drawable(NativeVfx vfx,NativeVfx.Actor actor,AbilityData.Object o)

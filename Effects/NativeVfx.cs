@@ -135,7 +135,7 @@ internal sealed partial class NativeVfx
   var document=JsonDocument.Parse(bytes);documents.Add(document);var root=document.RootElement;if(Text(root,"schema")!="mvm-native-vfx-1")throw new InvalidDataException("Native VFX schema changed.");
   foreach(var m in root.GetProperty("materials").EnumerateObject())materials.TryAdd(m.Name,m.Value);
   foreach(var m in root.GetProperty("meshes").EnumerateObject())if(Text(m.Value,"file") is { } f)meshFiles.TryAdd(m.Name,(f,Field(m.Value,"slots").ValueKind==JsonValueKind.Array?m.Value.GetProperty("slots").EnumerateArray().Select(x=>x.ValueKind==JsonValueKind.String?x.GetString():null).ToArray():[]));
-  foreach(var s in root.GetProperty("particles").EnumerateObject())if(!systems.ContainsKey(s.Name))systems[s.Name]=ParseSystem(s.Name,s.Value.GetProperty("emitters"),meshFiles.ContainsKey,Field(s.Value,"named_slots"));
+  foreach(var s in root.GetProperty("particles").EnumerateObject())if(!systems.ContainsKey(s.Name)&&!Misassigned(s.Value.GetProperty("emitters")))systems[s.Name]=ParseSystem(s.Name,s.Value.GetProperty("emitters"),meshFiles.ContainsKey,Field(s.Value,"named_slots"));
   foreach(var a in root.GetProperty("actors").EnumerateObject())
   {
    if(actors.ContainsKey(a.Name))continue;var comps=new List<Component>();
@@ -244,6 +244,15 @@ internal sealed partial class NativeVfx
   return false;
  }
  internal static bool AuthoredProjectedDecal(JsonElement typeData)=>Text(typeData,"type")=="ParticleModuleTypeDataMesh"&&Bool(Props(typeData),"bIsDecal");
+ // A system whose emitters hold each other's parts: an export that numbered the objects of the file differently put a size module where the
+ // spawn module belongs, or a LOD level or a mesh type into a module list. Drawn, Fade's thrown eye was a grey band across the view, so
+ // such a system counts as not in the data; another set with the right one is used instead.
+ internal static bool Misassigned(JsonElement emitters)
+ {
+  static bool Wrong(JsonElement part,string role)=>Text(part,"type") is { } type&&!type.Contains(role,StringComparison.Ordinal);
+  return emitters.EnumerateArray().Any(e=>Wrong(Field(e,"spawn"),"Spawn")||Wrong(Field(e,"required"),"Required")||Wrong(Field(e,"typedata"),"TypeData")||
+   Field(e,"modules").ValueKind==JsonValueKind.Array&&e.GetProperty("modules").EnumerateArray().Any(m=>Text(m,"type") is { } type&&(type is "ParticleLODLevel" or "ParticleModuleRequired"||type.StartsWith("ParticleModuleTypeData",StringComparison.Ordinal))));
+ }
  static ParticleSystemData ParseSystem(string path,JsonElement emitters,Func<string,bool> meshKnown,JsonElement namedSlots=default)
  {
    var list=new List<Emitter>();var i=0;var disabled=0;
