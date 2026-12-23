@@ -46,9 +46,10 @@ CLASSES = {
     spikekit.PLANTED: [default(spikekit.PLANTED, {'FirstBombTickSpeedUpTimeRemaining': 20.0, 'SecondBombTickSpeedUpTimeRemaining': 10.0, 'ThirdBombTickSpeedUpTimeRemaining': 5.0, 'DetonationBombTickSpeedUpTimeRemaining': 1.0}, 'GameModes/Bomb/PlantedBomb')],
 }
 WING = spikekit.CREATURE + '_Skeleton'
-MESHES = {spikekit.CREATURE: (WING, ['Shell_MI']), BOMB + 'Spike': (SPIKE, ['Shell_MI', 'Lamp_MI', 'Core_MI']), BOMB + 'Defuser': (SPIKE, ['Shell_MI', 'Odd_MI']), TOY + 'Toy': (TOYS, ['Shell_MI'])}
+MESHES = {spikekit.CREATURE: (WING, ['Shell_MI']), BOMB + 'Spike': (SPIKE, ['Shell_MI', 'Lamp_MI', 'Core_MI']), BOMB + 'Defuser': (SPIKE, ['Shell_MI', 'Odd_MI']), TOY + 'Toy': (TOYS, ['Shell_MI', 'Rose_MI'])}
 TRITIUM = {'Tritium Color': {'R': .75, 'G': 9, 'B': 15, 'A': 0}}
 MATERIALS = {'Shell_MI': {'Textures': {'Albedo': f'/Game/{BOMB}Shell_DF.Shell_DF', 'Weird': f'/Game/{BOMB}Weird.Weird'}, 'Parameters': {'Properties': {'BasePropertyOverrides': {'TwoSided': True}}}},
+             'Rose_MI': {'Textures': {'Base': f'/Game/{BOMB}Shell_DF.Shell_DF'}, 'Parameters': {}},
              'Lamp_MI': {'Textures': {}, 'Parameters': {'Colors': TRITIUM, 'Scalars': {'EmissivePower': 0.0}}}, 'Core_MI': {'Textures': {}, 'Parameters': {'Colors': TRITIUM, 'Scalars': {'EmissivePower': 1.0}}}, 'Odd_MI': {'Textures': {}, 'Parameters': {}}}
 # package: (skeleton, additive reference or None)
 CLIPS = {spikekit.RESTING: (ARMS, None), ONE + 'Hold': (ARMS, None), ONE + 'HoldAdd': (ARMS, ONE + 'Hold'), ONE + 'Draw': (ARMS, None), ONE + 'Plant': (ARMS, None), ONE + 'Defuse': (ARMS, None), 'Equippables/Totems/Idle': (ARMS, None), TOY + 'Wave': (ARMS, None),
@@ -170,6 +171,7 @@ class SpikeKitTests(unittest.TestCase):
         self.assertEqual((emission(rigs['BombEquippable']['Lamp_MI']), emission(rigs['BombEquippable']['Core_MI']), emission(rigs['BombEquippableLit']['Lamp_MI'])), (0, 15, 15))
         self.assertEqual(manifest['world']['lamps'], [{'name': 'Lamp_MI', 'colour': [.75, 9, 15]}])
         shell = rigs['BombEquippable']['Shell_MI']; self.assertEqual((sorted(shell['textures']), shell['double_sided']), (['Albedo'], True)); self.assertEqual(shell['base_color'], shell['textures']['Albedo'])
+        self.assertEqual(rigs['Equippable_Toy']['Rose_MI']['base_color'], shell['base_color'])  # a surface picture that is only called its base
         self.assertEqual(next(row for row in manifest['rigs'] if row['code'] == 'Bomb_Defuser')['omitted_materials'], ['Odd_MI'])
 
     def test_the_spike_is_made_without_totems_that_fail(self):
