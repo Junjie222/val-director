@@ -314,6 +314,7 @@ internal static partial class NativeVfxScene
      var mf=TeamFactor(e,surface);if(NativeVfx.InAuditContext){if(vfx.AuditGradientOnly(surface.Material) is not null)continue;surface=AuditPlane(vfx,AuditFresnel(vfx,surface,p),mesh);}
      if(smoke&&DeferredDecal(surface))continue;
      if(smoke&&vfx.SmokeLookFor(named??(overrideMaterial?e.Material:slot??e.Material)) is { } look){AddSmokeMesh(parts,section,world,look,p,surface,center,p.Size.X*scale*MeshRadius(mesh),eye,owner.Source+" / "+system.Path+" / "+e.Name);continue;}
+     if(smoke&&vfx.SmokeLayerLeftOut(named??(overrideMaterial?e.Material:slot??e.Material)))continue;
      AddMesh(parts,section,world,surface,p.R*mf.X,p.G*mf.Y,p.B*mf.Z,p.A,owner.Source+" / "+system.Path+" / "+e.Name,eye,pov,"mesh-particle",vfx.Trail(surface.Material) is not null&&p.NamedDynamic is {Length:>0} dynamic?dynamic[0].Value:null);
     }
     Tag(meshFrom,e.Index);continue;
