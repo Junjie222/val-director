@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import mk_backdrop  # noqa: E402
 import mk_objects  # noqa: E402
 from mk_common import sha256  # noqa: E402
 from mk_glb import Glb, GlbWriter  # noqa: E402
@@ -109,6 +110,20 @@ class MapObjectTests(unittest.TestCase):
         folder = Path(handoff['copy_into_pack']['map-objects'])
         self.assertEqual({'map-objects/' + p.name: sha256(p) for p in folder.iterdir()}, {k: v['sha256'] for k, v in handoff['files'].items()})
         self.assertEqual(handoff['layers']['objects']['sha256'], handoff['files']['map-objects/objects.json']['sha256'])
+
+    def test_exporter_is_called_with_its_output_folder(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out, calls = Path(folder), []
+
+            def run(exe, arguments, timeout):
+                calls.append(arguments)
+                arguments[1].mkdir()
+                (arguments[1] / 'provenance.json').write_text('{}')
+                return 0, ['exit=0']
+            with mock.patch.object(mk_backdrop, 'run_native', run):
+                made = mk_backdrop.run_job(out, 'Canyon', [dict(kind='static_mesh', path=GLASS + '.uasset')], 'objects', 'Test')
+                self.assertEqual(mk_backdrop.run_job(out, 'Canyon', [dict(kind='static_mesh', path=GLASS + '.uasset')], 'objects', 'Test'), made)  # a finished one is reused
+            self.assertEqual([(a[0].parent.name, a[1], a[2]) for a in calls], [('jobs', made, made.parent.resolve())])
 
     def test_missing_mesh_leaves_only_that_object_out(self):
         _, report, _ = self.run_stage(missing=(DOOR,))

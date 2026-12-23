@@ -70,7 +70,7 @@ def run_job(out, code, items, stage='backdrop', purpose=None):
         folder.rename(folder.parent / f'{name}.incomplete-{n}')
     folder.parent.mkdir(parents=True, exist_ok=True)
     for attempt in range(7):
-        code_, lines = run_native(AGENT_EXPORT, [job_path, folder], 30)
+        code_, lines = run_native(AGENT_EXPORT, [job_path, folder, folder.parent.resolve()], 30)
         (target / f'export-run-{attempt + 1}.log').write_text('\n'.join(lines), encoding='utf-8')
         if not any('REFUSED' in l for l in lines) or valorant_running():
             break
