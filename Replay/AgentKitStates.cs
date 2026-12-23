@@ -155,15 +155,18 @@ static class AgentKitStates
   return null;
  }
  static float ScreenAlpha((Color Tint,float Center,float Edge) e,double nx,double ny){var r=Math.Sqrt(nx*nx+ny*ny)/Math.Sqrt(2);var t=Math.Clamp((r-.25)/.75,0,1);t=t*t*(3-2*t);return (float)(e.Center+(e.Edge-e.Center)*t);}
- // Same formula as the GPU pass, for traced frames (top-down BGRA, in place).
- internal static void ApplyBgra(byte[] pixels,int width,int height,ReplayFrame frame)
+ // Everything laid over the finished picture of a player's own view, in order: the agent state tint, then a recorded flash.
+ internal static (Color Tint,float Center,float Edge)[] ScreenLayers(ReplayFrame frame)
  {
-  ApplyScreen(pixels,width,height,Screen(frame));
+  using var effects=EffectSwitches.ForFrame(frame.TimeMs);var tint=Screen(frame);var blind=PlayerBlinds.View(frame);
+  return tint is null&&!blind.HasFlash?[]:[..tint is { } t?new[]{t}:[],..blind.HasFlash?new[]{(blind.Flash,blind.FlashCover,blind.FlashCover)}:[]];
  }
+ // Same formula as the GPU pass, for traced frames (top-down BGRA, in place).
+ internal static void ApplyBgra(byte[] pixels,int width,int height,ReplayFrame frame)=>ApplyScreen(pixels,width,height,ScreenLayers(frame));
+ internal static void ApplyScreen(byte[] pixels,int width,int height,(Color Tint,float Center,float Edge)[] layers){foreach(var layer in layers)ApplyScreen(pixels,width,height,layer);}
  // The tint itself; `Screen` is evaluated by the caller (the Rendered viewport runs this on a worker thread).
- internal static void ApplyScreen(byte[] pixels,int width,int height,(Color Tint,float Center,float Edge)? screen)
+ static void ApplyScreen(byte[] pixels,int width,int height,(Color Tint,float Center,float Edge) e)
  {
-  if(screen is not { } e)return;
   Parallel.For(0,height,y=>{var ny=(y+.5)*2/height-1;for(var x=0;x<width;x++){var a=ScreenAlpha(e,(x+.5)*2/width-1,ny);var i=(y*width+x)*4;pixels[i]=(byte)Math.Round(pixels[i]*(1-a)+e.Tint.B*a);pixels[i+1]=(byte)Math.Round(pixels[i+1]*(1-a)+e.Tint.G*a);pixels[i+2]=(byte)Math.Round(pixels[i+2]*(1-a)+e.Tint.R*a);}});
  }
  // Recorded Reyna world actors drawn as glowing spheres: soul orbs (Devour/Dismiss pickups) and Leer eyes.

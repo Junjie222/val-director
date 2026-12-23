@@ -23,7 +23,7 @@ sealed partial class GpuReplayViewport
   renderer.Draw(frame,w,h,composition);
   renderer.DrawShotEffects(frame);renderer.DrawNativeVfx(frame);renderer.ApplyLookWorld(w,h,frame,supersample);
   // The lens and air passes of the ordinary export (depth of field, light shafts, dust): a pass render's main picture used to lack them.
-  var settings=composition??RenderSettings.CompositionAt(frame.TimeMs);renderer.ApplyRasterLens(w,h,frame.Camera,settings,frame.TimeMs,forExport:true);var sun=renderer.ProbeWorldSun(frame.Camera,settings,w,h);LastExportWorldSun=sun;
+  var settings=composition??RenderSettings.CompositionAt(frame.TimeMs);renderer.ApplyRasterLens(w,h,frame.Camera,settings,frame.TimeMs,forExport:true);renderer.ApplyNearsight(frame,w,h);var sun=renderer.ProbeWorldSun(frame.Camera,settings,w,h);LastExportWorldSun=sun;
   var gunDrawn=firstPerson&&(frame.FirstPersonWeapon||inspection)&&renderer.DrawViewmodel(viewmodel,viewmodelFov,w,h,frame.Camera);if(gunDrawn)sun=renderer.SunPastViewmodel(sun,w,h);LastExportSun=sun;
   if(firstPerson&&frame.FirstPersonWeapon&&!inspection)renderer.DrawPovShotEffects(frame,viewmodelFov,w,h,viewmodel);
   if(firstPerson&&frame.FirstPersonWeapon&&!inspection)renderer.DrawPovHandVfx(frame,viewmodelFov,w,h,viewmodel);

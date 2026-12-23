@@ -25,7 +25,7 @@ sealed partial class StudioWindow
  {
   for(DependencyObject? at=target;at is not null;at=LogicalTreeHelper.GetParent(at))
    if(at is Expander{Name:{ } name}&&ShotSections.Contains(name)){SetTab(0);return;}
-   else if(at is FrameworkElement{Name:"SmoothViewSection" or "PovMotionSection" or "PovWeaponSection" or "PovViewmodelSection" or "MovementPresetHost"} or FrameworkElement{Name:"PlayerViewHost"}){SetTab(1);return;}
+   else if(at is FrameworkElement{Name:"SmoothViewSection" or "PovMotionSection" or "PovWeaponSection" or "PovViewmodelSection" or "MovementPresetHost" or "BlindsRow"} or FrameworkElement{Name:"PlayerViewHost"}){SetTab(1);return;}
  }
  // Cheap; runs with the readouts.
  void SyncWhatShows()
