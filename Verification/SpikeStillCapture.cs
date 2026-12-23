@@ -7,7 +7,7 @@ namespace ValorantMvm;
 
 // Stills of the spike in a recorded match, for looking at them: on a carrier's back, in the hands, flying, lying, being planted, planted, being
 // defused and defused, blowing up, and hands that hold nothing or a totem; from outside, close up and from the player's own eyes, with the traced frames
-// beside them when samples are given. The moments are found in the replay's own record. It saves frames and what was asked for; it judges nothing.
+// beside them when samples are given and the match has its real map with its light. The moments are found in the replay's own record. It saves frames and what was asked for; it judges nothing.
 // --capture-spike <replay.vrf> <new-dir> [traced samples]
 static class SpikeStillCapture
 {
@@ -49,8 +49,8 @@ static class SpikeStillCapture
   if(!NativePlacement.Available)throw new InvalidOperationException("Set MVM_OFFSCREEN=1.");Environment.SetEnvironmentVariable("MVM_GL_46","1");
   var pack=ReplayPacks.ForSha(ProjectSession.Hash(replay))??throw new InvalidDataException("Unknown replay.");ReplayPacks.Activate(pack);
   var map=ReplayPacks.MapFor(pack)??throw new InvalidDataException("Replay has no map pack.");var clip=ReplayClip.MatchOnly(map,replay);var scene=await ReplayViewerLauncher.LoadMapSceneAsync(map);WorldRays.Bind(scene);
-  var match=MatchData.LoadBundled();var spike=SpikeData.LoadBundled();var library=SpikeLibrary.Load();var light=library?.Light??new SpikeLight(45,[],[]);var plan=Plan(spike,match);var stills=new List<object>();
-  void Report(string? gpu)=>File.WriteAllText(Path.Combine(root,"spike.json"),JsonSerializer.Serialize(new{Prepared=library is not null,Note=SpikePresentation.Note(),Carried=spike.Carried.Count,Dropped=spike.Dropped.Count,Plants=spike.Plants.Count,Defuses=spike.Defuses.Count,Exploded=spike.Exploded.Count,spike.LeftOut,Stills=stills,Gpu=gpu,Scope="Fast 960x540 stills; the moments come from the replay's record."},new JsonSerializerOptions{WriteIndented=true}));
+  var match=MatchData.LoadBundled();var spike=SpikeData.LoadBundled();var library=SpikeLibrary.Load();var light=library?.Light??new SpikeLight(45,[],[]);var plan=Plan(spike,match);var stills=new List<object>();if(map is not {BuiltIn:true} and not {HasSourceLighting:true})samples=0;
+  void Report(string? gpu)=>File.WriteAllText(Path.Combine(root,"spike.json"),JsonSerializer.Serialize(new{Prepared=library is not null,Note=SpikePresentation.Note(),Carried=spike.Carried.Count,Dropped=spike.Dropped.Count,Plants=spike.Plants.Count,Defuses=spike.Defuses.Count,Exploded=spike.Exploded.Count,spike.LeftOut,Stills=stills,Gpu=gpu,TracedSamples=samples,Scope="Fast 960x540 stills; the moments come from the replay's record."},new JsonSerializerOptions{WriteIndented=true}));
   if(plan.Count==0){Report(null);return;}
   var gpu=new GpuReplayViewport(scene);var viewer=new Window{Content=gpu,ShowActivated=false,ShowInTaskbar=false,WindowStartupLocation=WindowStartupLocation.Manual,Left=NativePlacement.Left,Top=NativePlacement.Top,Width=960,Height=540};
   gpu.SetReplayFrame(clip.SeekWorld(plan[0].TimeMs));viewer.Show();for(var tries=0;tries<200&&gpu.RenderCallbacks<2;tries++)await Task.Delay(50);
