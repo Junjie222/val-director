@@ -235,10 +235,11 @@ def montages(clips, path, target, library):
                                            'segments': [{'clip': single['name'], 'start_pos': 0., 'anim_start': 0., 'anim_end': single['length'], 'rate': 1., 'loops': 1}]}]
     props = data.get('Properties') or {}; slots = []
 
-    def blend(key): v = props.get(key); return float(v['BlendTime']) if isinstance(v, dict) and 'BlendTime' in v else BLEND
+    def blend(key): v = props.get(key); return max(float(v['BlendTime']), 0.0) if isinstance(v, dict) and 'BlendTime' in v else BLEND  # some state a time below zero, which the engine plays as none
     for slot in facts['Slots']:
         segments = []
         for s in slot['Segments']:
+            if s.get('Animation') and not (s['AnimPlayRate'] > 0 and 0 <= s['AnimStartTime'] <= s['AnimEndTime']): clips.missing[clips.s.name(path)] = 'played backwards, which the program does not show'; continue
             clip = clips.add(package_of(s['Animation']), target, library) if s.get('Animation') else None
             if clip: segments.append({'clip': clip['name'], 'start_pos': s['StartPos'], 'anim_start': s['AnimStartTime'], 'anim_end': s['AnimEndTime'], 'rate': s['AnimPlayRate'], 'loops': s['LoopingCount']})
         if segments: slots.append((slot['Slot'], segments))
