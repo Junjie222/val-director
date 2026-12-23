@@ -9,8 +9,8 @@ sealed record MatchGap(string Kind,string Text,GapMark Mark,string Note="");
 static class MatchGaps
 {
  internal const string Map="Map",Light="Light",Version="Game version",Movement="Players",Teams="Teams",Animation="Animation",Agents="Agents",Skins="Gun skins",Sights="Reload and zoom",Inspections="Inspections",
-  Abilities="Abilities",Blinds="Flash and nearsight",Deaths="Deaths",Dropped="Dropped guns",Orbs="Ultimate orbs",Walls="Breakable walls",Doors="Moving doors",Sounds="Sounds";
- static readonly string[] order=[Map,Light,Version,Agents,Skins,Sounds,Abilities,Blinds,Walls,Doors,Orbs,Dropped,Deaths,Sights,Inspections,Animation,Movement,Teams];
+  Abilities="Abilities",Blinds="Flash and nearsight",Deaths="Deaths",Dropped="Dropped guns",Orbs="Ultimate orbs",Walls="Breakable walls",Doors="Moving doors",Spike="Spike",GunSounds="Gun sounds",Sounds="Other sounds";
+ static readonly string[] order=[Map,Light,Version,Agents,Skins,GunSounds,Sounds,Spike,Abilities,Blinds,Walls,Doors,Orbs,Dropped,Deaths,Sights,Inspections,Animation,Movement,Teams];
  static readonly object gate=new();static readonly List<MatchGap> rows=[];static long version=-1;
  internal static event Action? Changed;
  // Rows of another replay are gone as soon as this one is asked for.
@@ -24,7 +24,7 @@ static class MatchGaps
  internal static void Clear(string kind){lock(gate){Own();if(rows.RemoveAll(r=>r.Kind==kind)==0)return;}Changed?.Invoke();}
  internal static IReadOnlyList<MatchGap> Rows{get{lock(gate){Own();return [..rows.OrderBy(r=>Array.IndexOf(order,r.Kind) is var i&&i<0?order.Length:i).ThenBy(r=>r.Kind,StringComparer.Ordinal).ThenBy(r=>r.Mark)];}}}
  internal static string Label(GapMark mark)=>mark switch{GapMark.Exact=>"Exact",GapMark.BestGuess=>"Best guess",_=>"Missing"};
- // "Missing for this match: Haven map, 2 skins, game sounds"; null when nothing is missing.
+ // "Missing for this match: Haven map, 2 skins, gun sounds"; null when nothing is missing.
  internal static string? Line(IEnumerable<MatchGap> all,int most=5)
  {
   var missing=all.Where(r=>r.Mark==GapMark.Missing).Select(r=>r.Text).ToArray();if(missing.Length==0)return null;
@@ -34,7 +34,7 @@ static class MatchGaps
  // A layer that is not in the pack because nothing of its kind happened ("No dropped weapon was recorded in this replay.") is not missing.
  internal static bool NothingHappened(ReplayPack pack,string layer)=>pack.Absent.TryGetValue(layer,out var why)&&why.StartsWith("No",StringComparison.Ordinal)&&why.EndsWith(" in this replay.",StringComparison.Ordinal);
  internal static string Count(int n,string one,string? many=null)=>n.ToString(System.Globalization.CultureInfo.InvariantCulture)+" "+(n==1?one:many??one+"s");
- internal static IEnumerable<MatchGap> For(ReplayPack pack,MapPack? map,MatchData match,int skins,int plainSkins,bool effects,PlayerBlinds blinds,MatchMapObjects objects,MapObjectAssets assets,Func<MatchMapObject,bool>? drawn=null)
+ internal static IEnumerable<MatchGap> For(ReplayPack pack,MapPack? map,MatchData match,int skins,int plainSkins,bool effects,PlayerBlinds blinds,MatchMapObjects objects,MapObjectAssets assets,Func<MatchMapObject,bool>? drawn=null,IReadOnlyCollection<string>? withoutEffects=null)
  {
   const GapMark exact=GapMark.Exact,guess=GapMark.BestGuess,missing=GapMark.Missing;
   if(map is not {Placeholder:false})yield return new(Map,pack.MapName+" map",missing,map is {Flat:true}?"The ground is a flat stand-in made from the players' paths.":"");
@@ -58,7 +58,7 @@ static class MatchGaps
   }
   yield return pack.WeaponState is null?new(Sights,"reloads and zoom",missing):new(Sights,"reloads and zoom",exact);
   yield return pack.Inspections is not null?new(Inspections,"gun inspections",exact):NothingHappened(pack,"inspections")?new(Inspections,"none in this match",exact):new(Inspections,"gun inspections",missing);
-  yield return pack.Abilities is null?new(Abilities,"abilities",missing):effects?new(Abilities,"abilities",guess,"Recorded times and places with the game's own effects, redrawn by this app."):new(Abilities,"ability effects",missing);
+  foreach(var row in ForAbilities(pack.Abilities is not null,effects,withoutEffects??[]))yield return row;
   yield return pack.Deaths is not null?new(Deaths,"death animations",exact):NothingHappened(pack,"deaths")?new(Deaths,"none in this match",exact):new(Deaths,"death animations",guess,"Not recorded, so a common fall is used.");
   yield return pack.DroppedWeapons is not null?new(Dropped,"dropped guns",exact):NothingHappened(pack,"dropped_weapons")?new(Dropped,"none in this match",exact):new(Dropped,"dropped guns",missing);
   if(pack.Blinds is null&&NothingHappened(pack,"blinds"))yield return new(Blinds,"none in this match",exact);
@@ -84,8 +84,27 @@ static class MatchGaps
     if(all>gone)yield return new(name,Count(all-gone,one,many),kind==MapObjectKind.Orb?guess:exact,kind==MapObjectKind.Orb?"Recorded places and times; the glow is redrawn by this app.":"");
    }
   }
-  yield return pack.NativeAudio is null?new(Sounds,"game sounds",missing):new(Sounds,"game sounds",guess,"The game's own sound files at their recorded times.");
+  yield return pack.NativeAudio is null?new(Sounds,"voices and ability sounds",missing):new(Sounds,"voices and ability sounds",guess,"The game's own sound files at their recorded times.");
  }
+ // without: the agents of the match whose ability effects are not prepared.
+ internal static IEnumerable<MatchGap> ForAbilities(bool recorded,bool effects,IReadOnlyCollection<string> without)
+ {
+  if(!recorded||!effects){yield return new(Abilities,recorded?"ability effects":"abilities",GapMark.Missing);yield break;}
+  yield return new(Abilities,"abilities",GapMark.BestGuess,"Recorded times and places with the game's own effects, redrawn by this app.");
+  if(without.Count>0)yield return new(Abilities,"abilities of "+Count(without.Count,"agent"),GapMark.Missing,string.Join(", ",without.Select(AgentDisplayNames.Name))+": their effects are not prepared.");
+ }
+ // Gun shots, reloads and footsteps come from the sounds prepared on this PC. text null = the replay holds no shots to play.
+ internal static IEnumerable<MatchGap> ForGuns(GunSoundCoverage? guns,string? text)
+ {
+  if(text is null)yield break;
+  if(guns is null||guns.Shots>0&&guns.Sounded==0){yield return new(GunSounds,"gun sounds",GapMark.Missing,text);yield break;}
+  yield return new(GunSounds,"gun sounds",GapMark.BestGuess,"The game's own sounds at the recorded times.\n"+text);
+  if(guns.Missing.Count>0)yield return new(GunSounds,"sounds of "+Count(guns.Missing.Count,"gun"),GapMark.Missing,string.Join(", ",guns.Missing.Select(g=>g.Gun)));
+ }
+ // problem null = it is drawn.
+ internal static MatchGap ForSpike(string? problem)=>problem is null?new(Spike,"spike",GapMark.BestGuess,"Who carries it, where it lies and its times are recorded; the look is the game's own model."):new(Spike,"spike",GapMark.Missing,problem);
+ // Rows for one kind the open match alone can tell, in place of what was said before.
+ internal static void Set(string kind,IEnumerable<MatchGap> now){Clear(kind);foreach(var r in now)Add(r.Kind,r.Text,r.Mark,r.Note);}
  // Fills the rows of the open match. Rows other parts added for kinds not listed here stay.
  internal static void Collect(MatchData match)
  {
@@ -93,7 +112,8 @@ static class MatchGaps
   if(CosmeticData.Available)
    try{var keys=CosmeticData.LoadBundled().TupleKeysByFirstUse();skins=keys.Count;plain=PovRigAnimation.Available&&PovRigAnimation.LoadBundled() is { } rigs?keys.Count(k=>!rigs.HasCosmetic(k)):skins;}
    catch(Exception e)when(LayerRows.Unreadable(e)){}
-  var found=For(pack,map,match,skins,plain,NativeVfx.Available,PlayerBlinds.LoadBundled(),MatchMapObjects.LoadBundled(),MapObjectAssets.LoadFor(map),NativeVfxScene.DrawsMapObject).ToArray();
+  var found=For(pack,map,match,skins,plain,NativeVfx.Available,PlayerBlinds.LoadBundled(),MatchMapObjects.LoadBundled(),MapObjectAssets.LoadFor(map),NativeVfxScene.DrawsMapObject,NativeVfx.Available?EffectSets.Current.Without:null).ToArray();
+  if(!SpikeLibrary.Off&&(SpikeData.LoadBundled().Any||SpikeData.Problem is not null))found=[..found,ForSpike(SpikePresentation.Note())];
   lock(gate){Own();if(version!=opened)return;foreach(var kind in found.Select(r=>r.Kind).Distinct())rows.RemoveAll(r=>r.Kind==kind);rows.AddRange(found);}
   Changed?.Invoke();
  }

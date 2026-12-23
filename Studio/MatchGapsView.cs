@@ -4,7 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 namespace ValorantMvm;
 
-// The one line about what this match lacks ("Missing for this match: Haven map, 2 skins, game sounds"), in the Studio, Render and Render
+// The one line about what this match lacks ("Missing for this match: Haven map, 2 skins, gun sounds"), in the Studio, Render and Render
 // clips windows. It is not there when nothing is missing. A flat stand-in map turns it amber. MatchGaps.cs holds the rows.
 sealed class MatchGapsLine:Border
 {
@@ -28,12 +28,11 @@ sealed class MatchGapsLine:Border
   var line=MatchGaps.Line(MatchGaps.Rows);FlatMap=ReplayPacks.MapFor(ReplayPacks.Active) is {Placeholder:true};text.Text=line??"";text.ToolTip=line;AutomationProperties.SetName(this,line??"");
   text.Foreground=FlatMap?Amber:Props.Text;Visibility=line is null||!shown||closable&&dismissed.Contains(ReplayPacks.ActiveSelection.Version)?Visibility.Collapsed:Visibility.Visible;
  }
- // Prepare opens on the map when the map is missing, else on the agents and guns.
+ // The same window as on the start page: everything this match still needs from the installed game.
  internal static void Prepare(Window owner)
  {
-  var window=new MapPreparationWindow(owner);window.Select(PrepareTarget(MatchGaps.Rows,ReplayPacks.Active));window.ShowDialog();
+  var pack=ReplayPacks.Active;new MatchPreparationWindow(owner,pack.Title,(game,build)=>MatchNeeds.Read(pack.ReplaySha256,null,false,game?.Folder??"",build,game is not null)).ShowDialog();
  }
- internal static (string Name,string Package) PrepareTarget(IEnumerable<MatchGap> rows,ReplayPack pack)=>rows.Any(r=>r.Kind==MatchGaps.Map&&r.Mark!=GapMark.Exact)?(pack.MapName,$"/Game/Maps/{pack.MapCodename}/{pack.MapCodename}"):(MapPreparationPlan.CharactersName,MapPreparationPlan.Characters);
 }
 // "What this match shows": every feature with its mark.
 sealed class MatchGapsWindow:Window

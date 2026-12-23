@@ -25,6 +25,8 @@ static class EffectSets
   internal required string Key{get;init;}
   // The agents of the match by codename; null = not known.
   internal IReadOnlySet<string>? Roster{get;init;}
+  // The agents of the match no set here holds. A whole bundle does not say which agents it is for.
+  internal IReadOnlyCollection<string> Without=>Roster is null||Sources.Any(s=>s.Agent is null)?[]:[..Roster.Where(r=>!Sources.Any(s=>r.Equals(s.Agent,StringComparison.OrdinalIgnoreCase))).Order(StringComparer.Ordinal)];
   internal IReadOnlyList<LeftOut> Left=>[..Sets.SelectMany(s=>s.Set.Left)];
   // The other game version some of these effects were made from; null = all of them are from the match's own version.
   internal string? NearBuild=>Sources.Select(s=>s.Build).FirstOrDefault(b=>Sets.Any(s=>s.Build==b&&!s.Exact));

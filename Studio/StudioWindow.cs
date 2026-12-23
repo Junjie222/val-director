@@ -27,7 +27,7 @@ sealed partial class StudioWindow : Window
  readonly ReplayClip clip;readonly MatchData match;readonly GpuReplayViewport gpu;readonly ReplayPack replay=ReplayPacks.Active;readonly CineProjectStore store;CineProjectSession? session;CineProject project;CinematicShotEditor editor;
  readonly CompositionPanel composition;readonly SceneEnvironmentPanel sceneEnvironment;readonly SceneKeyRows movementKeys;readonly MovementKeyCache movementKeyCache=new();readonly SequencerTimeline seq=new();readonly PlayersStrip strip=new();readonly CameraTabs tabs=new();readonly CrosshairOverlay crosshair=new();readonly PlayerTagsOverlay tags=new();readonly RenderProgressOverlay progressOverlay=new();
  LookPreviewController? lookPreview;
- readonly ReplayAudioPreview audioPreview=new();readonly NativeAudioPreviewCoordinator nativeAudioPreview;NativeReplayAudioSession? nativeAudioSession;string? nativeAudioProblem,lastNativeAudioProblem,gunSoundText;MenuItem? nativeAudioMenu;readonly TextBlock shadingLabel=new(),speedLabel=new(){Text="1x ▾"};Button? cinematicButton;StackPanel objectsOutliner=null!;DockPanel interpRow=null!;readonly PropertiesHost properties=new();readonly TextBlock traceChip=new();Border traceBadge=null!;UIElement[] outlinerParts=[],propertyParts=[];bool outlinerShown=true,propertiesShown=true;
+ readonly ReplayAudioPreview audioPreview=new();readonly NativeAudioPreviewCoordinator nativeAudioPreview;NativeReplayAudioSession? nativeAudioSession;string? nativeAudioProblem,lastNativeAudioProblem,gunSoundText;GunSoundCoverage? gunSounds;MenuItem? nativeAudioMenu;readonly TextBlock shadingLabel=new(),speedLabel=new(){Text="1x ▾"};Button? cinematicButton;StackPanel objectsOutliner=null!;DockPanel interpRow=null!;readonly PropertiesHost properties=new();readonly TextBlock traceChip=new();Border traceBadge=null!;UIElement[] outlinerParts=[],propertyParts=[];bool outlinerShown=true,propertiesShown=true;
  // A render callback must not invalidate layout and schedule itself ahead of queued keyboard input.
  // One bounded Input-priority tick drives both clocks alongside queued key events; Background can starve during rendering.
  readonly System.Windows.Threading.DispatcherTimer presentationTimer=new(System.Windows.Threading.DispatcherPriority.Input){Interval=TimeSpan.FromMilliseconds(16)};
@@ -127,7 +127,7 @@ sealed partial class StudioWindow : Window
   // ---- top bar: menu, camera switch, search, view and Render in one row
   var toolbar=new DockPanel{Background=Res("PanelHeader",38,38,38),LastChildFill=false};var toolbarBorder=new Border{Child=toolbar,BorderBrush=Res("Divider",10,10,10),BorderThickness=new(0,1,0,1),Padding=new(6,3,6,3)};
   // Under the bar: what this match lacks, in one line. A scene without a match has nothing to say.
-  if(replay.SourceMap is null)MatchGaps.Collect(match);gapsLine=new(this,true);var top=new StackPanel{Children={toolbarBorder,gapsLine}};Grid.SetRow(top,1);root.Children.Add(top);
+  if(replay.SourceMap is null){MatchGaps.Collect(match);MatchGaps.Set(MatchGaps.GunSounds,MatchGaps.ForGuns(gunSounds,gunSoundText));}gapsLine=new(this,true);var top=new StackPanel{Children={toolbarBorder,gapsLine}};Grid.SetRow(top,1);root.Children.Add(top);
   var left=new StackPanel{Orientation=Orientation.Horizontal};DockPanel.SetDock(left,Dock.Left);toolbar.Children.Add(left);var right=new StackPanel{Orientation=Orientation.Horizontal};DockPanel.SetDock(right,Dock.Right);toolbar.Children.Add(right);left.Children.Add(menu);
   tabs.Focusable=false;tabs.Selected=tab;tabs.SelectionChanged+=i=>{if(!updating)Act(()=>SetTab(i));};tabs.SetToolTip(0,"Your own free camera: fly with RMB + WASD (or Tab for fly mode); "+G(KeyAction.AddKey)+" drops a key while the replay keeps playing");tabs.SetToolTip(1,"The selected player's recorded view");left.Children.Add(tabs);
   Button Tool(object content,string tip,Action action,string? style="Tool"){var b=new Button{Content=content,ToolTip=tip,Margin=new(2,0,0,0),Focusable=false};if(style is not null)b.Style=TryFindResource(style) as Style;b.Click+=(s,e)=>Act(action);return b;}
@@ -1411,7 +1411,7 @@ sealed partial class StudioWindow : Window
   };
   var sounds=GunSoundBank.Load(voices,replay.ReplaySha256,replay.Build,match.DurationMs,Path.Combine(MatchData.DataDirectory,"gunfire.json"),()=>GunSoundBank.Find(ReplayPacks.AssetRoots(AppContext.BaseDirectory),AppContext.BaseDirectory),
    (s,bank)=>RecordedWeaponState.Available?s.AddGunActions(bank,NativeReplayAudioSession.GunActions(match,RecordedWeaponState.LoadBundled())):[],(s,bank)=>replay.MovementSounds is { } steps&&File.Exists(steps.Path)?[s.AddSteps(bank,steps,[..match.Players.Select(p=>p.CharacterGuid)])]:[]);
-  nativeAudioSession=sounds.Session;nativeAudioProblem=sounds.VoiceProblem;gunSoundText=sounds.GunText;audioMixPanel.Status=gunSoundText;
+  nativeAudioSession=sounds.Session;nativeAudioProblem=sounds.VoiceProblem;gunSoundText=sounds.GunText;gunSounds=sounds.Guns;audioMixPanel.Status=gunSoundText;
  }
  MenuItem NativeAudioMenuItem()
  {
