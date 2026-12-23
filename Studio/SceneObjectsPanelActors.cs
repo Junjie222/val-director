@@ -3,14 +3,14 @@ using System.Windows.Controls;
 using System.Windows.Media.Media3D;
 namespace ValorantMvm;
 
-// Actors in Properties > Scene > Scene objects: the Add button and the selected actor's rows (agent, weapon, place and facing, aim,
+// Actors in Properties > Objects: the Add button and the selected actor's rows (agent, weapon, place and facing, aim,
 // crouch, movement helpers, and the shots, reloads and equips set at the playhead). SceneActors.cs holds the model.
 sealed partial class SceneObjectsPanel
 {
  internal const double ActorWalkSpeed=240,ActorRunSpeed=540;
  internal static int ActorBurstCount {get;set;}=5;
  static RecordedPlayers? Bodies=>RecordedPlayers.Available?RecordedPlayers.LoadBundled():null;
- void AddActorButtons(Panel body)=>Props.Buttons(body,Props.Command("Actor","ObjectAddActor",()=>AddActor(),"Stand an agent holding a gun on the floor in front of the camera, facing you. Key its position to make it walk or run; add shots and reloads at the playhead."));
+ void AddActorButtons(Panel body)=>Props.Buttons(body,"Actor",Props.Command("Add actor","ObjectAddActor",()=>AddActor(),"Stand an agent holding a gun on the floor in front of the camera, facing you. Key its position to make it walk or run; add shots and reloads at the playhead."));
  // The floor under a point (render geometry), or the point itself where there is none within reach.
  static Point3D OnFloor(Point3D p)=>WorldRays.Current?.Hit(p+new Vector3D(0,0,60),new(0,0,-1),2000) is { } floor?new(p.X,p.Y,p.Z+60-floor.Distance):p;
  // Where the camera looks: the first surface along its view, stepped off a wall and dropped to the floor.
@@ -145,7 +145,7 @@ sealed partial class SceneObjectsPanel
    events.Text=shots+(v.Actions?.Count??0)==0?"Nothing yet":$"{shots} shots · {reloads} reloads · {equips} equips"+(jumps>0?$" · {jumps} jumps":"")+(death is null?"":death.TimeMs<=t?" · dead":" · dies at "+TimelineInk.Clock(death.TimeMs))+(next.Name is null?"":$" · next {next.Name} in {(next.Time-t)/1000d:0.00} s");
   });
   // Every shot, burst and action in time order: choosing one moves the playhead to it, and Remove takes that one out.
-  var list=new ListBox{Name="ActorEventList",MaxHeight=132,FontSize=11,Margin=new(Props.LabelWidth,0,0,4)};var listed="";detail.Children.Add(list);
+  var list=new ListBox{Name="ActorEventList",MaxHeight=132,FontSize=11,Margin=new(Props.LabelWidth,0,Props.KeyColumn,4)};var listed="";detail.Children.Add(list);
   ActorChosenAction=null;list.SelectionChanged+=(s,e)=>{if(updating||list.SelectedItem is not SceneActors.Event chosen)return;ActorChosenAction=chosen.Action;binding.Seek(chosen.TimeMs);ActionChosen?.Invoke();};
   refresh.Add(()=>{if(Shown?.Actor is not { } v)return;var items=SceneActors.Events(v);var sig=string.Join("|",items.Select(i=>i.ToString()));if(sig==listed)return;listed=sig;var keep=ActorChosenAction?.TimeMs??(list.SelectedItem as SceneActors.Event)?.TimeMs;list.ItemsSource=items;list.SelectedItem=items.FirstOrDefault(i=>i.TimeMs==keep);list.Visibility=items.Count>0?Visibility.Visible:Visibility.Collapsed;});
   Props.Buttons(detail,Props.Command("Remove selected","ActorRemoveEvent",()=>{if(list.SelectedItem is SceneActors.Event chosen)ActorRemove(chosen);else Message?.Invoke("Choose a shot or an action in the list first.");},"Remove the shot, burst or action chosen in the list."));

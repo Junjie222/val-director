@@ -164,6 +164,16 @@ internal sealed partial class NativeVfx
  internal bool GraphColour(Emitter e)=>InAuditContext&&graphColour.GetValue(e,x=>new(GraphColourOf(x))).Value;
  readonly ConditionalWeakTable<Emitter,StrongBox<bool>> graphColour=new();
  bool GraphColourOf(Emitter e)=>SurfaceFor(e.Material) is { } s&&s.Key.Contains("+audit-matcap:",StringComparison.Ordinal)&&Math.Abs(s.Tint.X-s.Tint.Y)<1e-6&&Math.Abs(s.Tint.Y-s.Tint.Z)<1e-6&&DynamicNames(e.Material)?.Contains("ColorSwitch",StringComparer.Ordinal)==true&&NeutralColour(e);
+ // The packed goo mask's burst colour (its first ColorOverLife entry) is a flash that fades to black within a quarter of the life while the
+ // goo itself stays opaque: the goo keeps a third of that colour under the flash. The share is inferred; the graph is not exported.
+ internal Vector3D GooColour(Emitter e)=>gooColour.GetValue(e,x=>new(GooColourOf(x))).Value;
+ readonly ConditionalWeakTable<Emitter,StrongBox<Vector3D>> gooColour=new();
+ Vector3D GooColourOf(Emitter e)
+ {
+  if(SurfaceFor(e.Material) is not { } s||!s.Key.Contains("+goo-mask:",StringComparison.Ordinal))return default;
+  foreach(var m in e.Modules)if(ModuleKind(m)=="ParticleModuleColorOverLife"&&Field(Field(Field(Props(m),"ColorOverLife"),"Table"),"Values") is {ValueKind:JsonValueKind.Array} v&&v.GetArrayLength()>=6)return new Vector3D(v[0].GetDouble(),v[1].GetDouble(),v[2].GetDouble())/3;
+  return default;
+ }
  // ParticleModuleTeamColor (Riot): the TeamColor material parameter it writes per particle, BaseColor for the owner's team and
  // DefaultEnemyColor for the other team (colour-blind variants are not applied).
  internal sealed record TeamColors(Vector3D Ally,Vector3D Enemy);

@@ -168,7 +168,7 @@ static class LoopMomentsVerification
    Require(!momentsSection.IsExpanded&&!w.Timeline.MomentsVisible&&w.Timeline.LaneForChecks("Moments") is null,"The Studio starts with the Moments section collapsed and its optional timeline lane hidden");
    momentsSection.IsExpanded=true;w.Timeline.MomentsVisible=true;w.UpdateLayout();
    var named=Find<FrameworkElement>(w).ToArray();var panel=w.MomentsOutliner;
-   Require(named.Any(e=>e.Name=="Outliner")&&named.Any(e=>e.Name=="CampathList")&&named.Any(e=>e.Name=="MomentsPanel")&&named.Any(e=>e.Name=="MomentsList")&&named.OfType<Button>().Any(b=>b.Name=="LoopToggle")&&named.OfType<Button>().Any(b=>b.Name=="LoopMenu"),"The Outliner has Campaths, Keys and Moments; the transport has the loop toggle and Loop menu");
+   Require(named.Any(e=>e.Name=="Outliner")&&named.Any(e=>e.Name=="CampathList")&&named.Any(e=>e.Name=="MomentsPanel")&&named.Any(e=>e.Name=="MomentsList")&&named.OfType<Button>().Any(b=>b.Name=="LoopToggle")&&named.OfType<Button>().Any(b=>b.Name=="TimelineOptions"),"The Outliner has Campaths, Keys and Moments; the transport has the loop toggle and the timeline options");
    Require(panel.RowCount==moments.Count&&w.Timeline.MomentsForChecks.Count==moments.Count&&w.Moments.Count==moments.Count,$"All {moments.Count} moments are listed in the Outliner and on the timeline");
    Require(w.Project.Loop is null&&!w.Timeline.LoopEnabled,"A new project has no loop");
    var timelineScroller=Find<ScrollViewer>(w).First(x=>x.Name=="TimelineScroller");

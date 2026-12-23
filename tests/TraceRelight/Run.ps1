@@ -6,7 +6,7 @@ param(
 $ErrorActionPreference='Stop'
 $sourceRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $repository=$sourceRoot
-while($repository -and -not (Test-Path -LiteralPath (Join-Path $repository 'AGENTS.md'))){$repository=Split-Path $repository -Parent}
+while($repository -and -not (Test-Path -LiteralPath (Join-Path $repository 'ValorantDirector.csproj'))){$repository=Split-Path $repository -Parent}
 if(-not $repository){throw 'Cannot find the repository workspace boundary.'}
 $outputRoot=[IO.Path]::GetFullPath($Output)
 if(-not $outputRoot.StartsWith($repository.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Output must stay inside the repository.'}

@@ -12,7 +12,7 @@
     <PackageReference Include="OpenTK.GLWpfControl" Version="4.3.6" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Remove="tests\**;assets\**;tools\**" /><None Remove="tests\**;assets\**" /><Page Remove="tests\**" />
+    <Compile Remove="tests\**;test-results\**;assets\**;tools\**" /><None Remove="tests\**;assets\**" /><Page Remove="tests\**" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="tools\*.py" Exclude="tools\test_*.py" CopyToOutputDirectory="PreserveNewest" /><Content Include="Start Valorant Director.cmd" CopyToOutputDirectory="PreserveNewest" />

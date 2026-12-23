@@ -233,7 +233,7 @@ static class ActorVerification
    w.SeekTo(t0+3000);var here=RenderSettings.CompositionAt(t0+3000).Objects!.Single(x=>x.Id==o.Id);var eyeZ=here.Z+RecordedSecondActor.CapsuleHalfHeightCm+MatchData.LoadBundled().EyeOffsetCm;
    panel.ActorAimAt(new Point3D(here.X,here.Y+500,eyeZ+500));var aimed=RenderSettings.CompositionAt(t0+3000).Objects!.Single(x=>x.Id==o.Id);stats["AimYaw"]=aimed.Yaw;stats["AimPitch"]=aimed.Actor!.AimPitch;
    Check(Math.Abs(aimed.Yaw-90)<.01&&Math.Abs(aimed.Actor.AimPitch-45)<.01&&RenderSettings.SceneKeys.Span(Key("yaw")) is (t0,t0+3000),"Aim at a point turns the actor to it and tilts its aim");
-   w.ShowPropertySection("scene");panel.OpenEditor();await Settle();await DollyVerification.CaptureAsync(w,System.IO.Path.Combine(root,"studio-window.png"));
+   w.ShowPropertySection("objects");panel.OpenEditor();await Settle();await DollyVerification.CaptureAsync(w,System.IO.Path.Combine(root,"studio-window.png"));
    // Save, reopen.
    Check(w.SaveProject()&&store.Open(session.PathName).Project is {SceneObjects:[{Kind:"actor",Actor:{Weapon:"Luger",Shots:[t0]} saved}],SceneKeys:{Count:4}}&&saved.Agent==other&&Math.Abs(saved.AimPitch-45)<.01,"The actor, its shots and its keys save with the project and reopen");
    panel.Select(o.Id);panel.Delete();Check(Actor() is null&&!RenderSettings.SceneKeys.Has(Key("x")),"Deleting the actor removes it and its keys");

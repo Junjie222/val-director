@@ -409,6 +409,8 @@ public partial class App : Application
   {try{await MatchDataVerification.RenderTagCheckAsync(e.Args[1],e.Args.Length==3?long.Parse(e.Args[2],System.Globalization.CultureInfo.InvariantCulture):462000);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"tag-check-error.txt"),error.ToString());Shutdown(1);}return;}
   if(e.Args.Length is 4 or 6 or 7&&e.Args[0]=="--render-pov")
   {try{var inv=System.Globalization.CultureInfo.InvariantCulture;await MatchDataVerification.RenderPovAsync(e.Args[1],int.Parse(e.Args[2],inv),long.Parse(e.Args[3],inv),e.Args.Length>=6?int.Parse(e.Args[4],inv):1280,e.Args.Length>=6?int.Parse(e.Args[5],inv):720,e.Args.Length==7?int.Parse(e.Args[6],inv):0);Shutdown(0);}catch(Exception error){if(!File.Exists(e.Args[1]+".error.txt"))File.WriteAllText(e.Args[1]+".error.txt",error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length is 2 or 3&&e.Args[0]=="--verify-zoom-sights")
+  {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await ZoomSightVerification.RunAsync(e.Args[1],e.Args.Length==3?e.Args[2]:null);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"zoom-sights-error.txt"),error.ToString());Shutdown(1);}return;}
   if(e.Args.Length is 2 or 3&&e.Args[0]=="--verify-timeline")
   {try{TimelineVerification.Run(e.Args[1],e.Args.Length>2?e.Args[2]:null);Shutdown(0);}catch(Exception error){Directory.CreateDirectory(e.Args[1]);File.WriteAllText(Path.Combine(e.Args[1],"timeline-error.txt"),error.ToString());Shutdown(1);}return;}
   if(e.Args.Length is 2 or 3&&e.Args[0]=="--verify-overlays")

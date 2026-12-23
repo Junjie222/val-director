@@ -1,0 +1,16 @@
+name: Idea
+description: Something you would like Valorant Director to do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like to do
+      description: Describe the shot or the task, and what stops you today.
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Example
+      description: A link to a clip or a picture helps. Please do not attach replays or game files.

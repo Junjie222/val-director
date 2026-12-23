@@ -320,12 +320,13 @@ static class PovFeelVerification
   try
   {
    for(var i=0;i<400&&w.Gpu.RenderCallbacks<2;i++)await Task.Delay(50);Require(w.Gpu.RenderCallbacks>=2,"Studio presents GPU frames off-screen");
-   w.ShowPropertySection("camera");w.UpdateLayout();var named=Find<FrameworkElement>(w).ToArray();
+   w.SelectTab(1);w.ShowPropertySection("camera");w.UpdateLayout();foreach(var folded in Find<Expander>(w).Where(e=>e.Name.StartsWith("Pov",StringComparison.Ordinal)).ToArray())folded.IsExpanded=true;// the page opens with these folded
+   w.UpdateLayout();var named=Find<FrameworkElement>(w).ToArray();
    string[] sections=["PovMotionSection","PovWeaponSection","PovViewmodelSection"];string[] fieldNames=["PovHandheldAmount","PovHandheldFrequency","PovHandheldRotation","PovHandheldSeed","PovViewKick","PovViewmodelKick","PovExtraKick","PovCameraShare","PovKickRecovery","PovWalkAmount","PovWalkSway","PovWalkTilt","PovWalkCadence","PovWalkStepSync","PovLookAmount","PovLookSway","PovLookTilt","PovLookResponse","PovLookInertia","PovWeaponFov","PovPivotForward","PovPivotRight","PovPivotUp"];
    var expanders=named.OfType<Expander>().ToArray();var fieldSet=named.OfType<ValueField>().Select(f=>f.Name).ToHashSet();
    Require(sections.All(s=>expanders.Any(e=>e.Name==s))&&expanders.Single(e=>e.Name=="PovMotionSection").Header?.ToString()=="Motion"&&expanders.Single(e=>e.Name=="PovWeaponSection").Header?.ToString()=="Weapon"&&expanders.Single(e=>e.Name=="PovViewmodelSection").Header?.ToString()=="Viewmodel"&&fieldNames.All(fieldSet.Contains)&&named.Any(e=>e.Name=="PovBobTabs")&&named.Any(e=>e.Name=="PovHand")&&named.Any(e=>e.Name=="PovPivotClass")&&named.Any(e=>e.Name=="PovShowPivot"),
     $"The Camera page has Motion, Weapon (Recoil; Weapon bob with Walk | Look tabs) and Viewmodel (weapon FOV, hand, per-class pivot) sections with {fieldNames.Length} value fields");
-   Require(w.Properties.Ids.SequenceEqual(new[]{"camera","scene","look","overlays"}),"Properties keeps its Camera, Scene, Look and Overlays pages");
+   Require(w.Properties.Ids.SequenceEqual(new[]{"camera","look","scene","objects","skins","overlays","sound"}),"Properties keeps its Camera, Look, World, Objects, Skins, Overlays and Sound pages");
    Require(w.Project.PovFeel is null&&w.FeelSettings.IsDefault,"A new project starts with POV feel at the native defaults (no project field)");
    var (sp,st,_)=picks[0];w.SelectTab(1);w.SelectPlayer(sp);w.SeekTo(st);await Settle();
    var native=w.Current!;Require(native.Feel is null&&w.FeelPanel.MotionReadoutText=="Handheld off"&&w.FeelPanel.WeaponReadoutText.StartsWith("Reconstructed kick 100%",StringComparison.Ordinal)&&w.FeelPanel.ViewmodelReadoutText.Contains("Holding Rifle",StringComparison.Ordinal),$"Defaults: the Player camera frame has no feel layer and the readouts say so ({w.FeelPanel.ViewmodelReadoutText})");

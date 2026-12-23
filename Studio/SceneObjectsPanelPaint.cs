@@ -29,8 +29,8 @@ sealed partial class SceneObjectsPanel
  internal bool Stroking=>stroke is not null;
  void PaintSection()
  {
-  var body=Props.Section(this,"Paint",true,"PaintSection",()=>Tool==PaintTool.Off?"Tool off":Tool.ToString());
-  toolChoice=Props.Choice("PaintToolChoice",["Off","Spray","Eraser","Image","Text"],i=>{if(!updating)SetPaintTool((PaintTool)i);});
+  var body=Props.Section(this,"Paint",false,"PaintSection",()=>Tool==PaintTool.Off?"Tool off":Tool.ToString());
+  toolChoice=Props.Choice("PaintToolChoice",["Off","Spray","Eraser","Image","Text"],i=>{if(!updating)SetPaintTool((PaintTool)i);});var wasUpdating=updating;updating=true;toolChoice.SelectedIndex=(int)Tool;updating=wasUpdating;
   Props.Row(body,"Tool",toolChoice,$"{Keybinds.Describe(KeyAction.PaintTool)} turns the tool on and off. Left-drag in the Shot camera to spray or erase, or click a surface to place the image or the typed text; right-drag still flies.");
   var colour=new ColorField("PaintColour",[("Pink",Color.FromRgb(245,46,133)),("Red",Color.FromRgb(220,30,30)),("Yellow",Color.FromRgb(250,210,30)),("Teal",Color.FromRgb(20,200,180)),("Black",Color.FromRgb(15,15,15)),("White",Colors.White)]);
   colour.SetValue(Color.FromRgb((byte)Math.Round(Brush.Red*255),(byte)Math.Round(Brush.Green*255),(byte)Math.Round(Brush.Blue*255)));colour.ColorChanged+=c=>Brush=Brush with{Red=c.R/255d,Green=c.G/255d,Blue=c.B/255d};Props.Row(body,"Colour",colour);

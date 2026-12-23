@@ -49,7 +49,7 @@ sealed partial class StudioWindow
  internal void TogglePaintTool()
  {
   if(tab!=0){status.Text="The Paint tool works in the Shot camera.";return;}
-  properties.Select("scene");objectPanel?.TogglePaintTool();
+  properties.Select("objects");objectPanel?.TogglePaintTool();
  }
 }
 

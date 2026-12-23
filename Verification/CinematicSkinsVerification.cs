@@ -101,6 +101,14 @@ static class CinematicSkinsVerification
   // CPU-only native pose checks. They evaluate the same skinned models drawn by raster and traced POV rendering.
   PresentationBindings.Configure();var match=MatchData.LoadBundled();var rig=PovRigAnimation.LoadBundled();
   var poseFrame=frame with{PovCharacterGuid=match.Players[0].CharacterGuid};var poseRows=new List<object>();
+  // Every skin on every agent's arms: a pose that leaves its bounds would stop the picture for that player.
+  var broken=new List<string>();var seenArms=new HashSet<string>(StringComparer.Ordinal);
+  foreach(var who in match.Players)
+  {
+   if(!seenArms.Add(who.AgentCodename))continue;
+   foreach(var s in catalog){try{foreach(var second in new[]{0d,.4,.9})_=rig.Sample(CinematicSkins.Apply(poseFrame with{PovCharacterGuid=who.CharacterGuid,Equipment=s.Weapon},who.Index,[new(who.Index,s.Weapon,s.Key)]),"idle",second,true);}catch(InvalidDataException error){broken.Add($"{who.AgentCodename} {s.Weapon} {s.Name} {s.Variant} {s.Key}: {error.Message[..Math.Min(110,error.Message.Length)]}");}rig.ClearPoseCacheForChecks();}
+  }
+  File.WriteAllLines(output+".poses.txt",broken);Check(broken.Count==0,$"Every skin poses on every agent's arms ({broken.Count} fail: {string.Join(" | ",broken.Take(6))})");
   foreach(var choice in catalog.Where(s=>s.Weapon=="Melee").Concat(catalog.Where(s=>s.Weapon=="AK").Take(2)))
   {
    var source=poseFrame with{Equipment=choice.Weapon};var selected=CinematicSkins.Apply(source,0,[new(0,choice.Weapon,choice.Key)]);

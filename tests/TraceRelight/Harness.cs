@@ -11,6 +11,7 @@ internal static partial class RelightProduction
  internal static float max(float a,float b)=>MathF.Max(a,b);
  internal static Vector3 max(Vector3 a,Vector3 b)=>Vector3.Max(a,b);
  internal static float min(float a,float b)=>MathF.Min(a,b);
+ internal static float smoothstep(float a,float b,float x){var t=Math.Clamp((x-a)/(b-a),0,1);return t*t*(3-2*t);}
  internal static float clamp(float x,float lo,float hi)=>Math.Clamp(x,lo,hi);
 }
 
@@ -21,14 +22,14 @@ internal static class Program
  static Vector3 Old(Vector3 lm,float sun,float vis)
  {
   var lum=Vector3.Dot(lm,new(.2126f,.7152f,.0722f));
-  return lm*(lum>1e-5f?Math.Clamp((lum-sun*vis)/lum,0,1):0);
+  return lm*(lum>1e-5f?Math.Clamp((lum-Vector3.Dot(new(sun),new(.2126f,.7152f,.0722f))*vis)/lum,0,1):0);
  }
  public static int Main(string[] args)
  {
   var checks=new List<object>();var failed=0;
   void Check(string name,bool passed,object? details=null){checks.Add(new{Name=name,Passed=passed,Details=details});if(!passed){failed++;Console.WriteLine("FAIL: "+name);}}
   float V(float lum,float ambient,float sun,float live,float low,float high,float reach)=>RelightProduction.traceRelightVisibility(lum,ambient,sun,live,low,high,reach);
-  Vector3 R(Vector3 lm,Vector3 ambient,float sun,float vis)=>RelightProduction.traceBakedRemainder(lm,ambient,sun,vis);
+  Vector3 R(Vector3 lm,Vector3 ambient,float sun,float vis)=>RelightProduction.traceBakedRemainder(lm,ambient,new(sun),1,vis);
   var edge=R(new(.4f),new(.12f),.8f,1);
   Check("Baked-shadow/live-sun mismatch retains ambient rather than a black outline",Near(edge,new(.12f)),new{Actual=edge.X,Expected=.12f});
   var floor=R(new(.5f,.3f,.2f),new(.2f,.16f,.12f),1,1);
@@ -76,6 +77,27 @@ internal static class Program
   }
   Check("Ten thousand finite fixtures keep visibility valid and lighting finite",finite);
   Check("Ten thousand fixtures retain ambient and bounded contact illumination",preserves);
+  // The sky share: a surface keeps the sky's light, the sun leaves with its own colour, and a texel too dim for sun and sky together was never sunlit.
+  RelightProduction.uRelightSeam=4;var Y=new Vector3(.2126f,.7152f,.0722f);var warm=new Vector3(1.25f,.95f,.8f);var unit=Vector3.Dot(warm,Y);
+  Vector3 Sky(Vector3 lm,float facing,float vis=1)=>RelightProduction.traceBakedRemainder(lm,Vector3.Zero,warm*facing,facing,vis);
+  float Share(Vector3 lm,Vector3 rest)=>Vector3.Dot(rest,Y)/Vector3.Dot(lm,Y);
+  var sunlit=warm+new Vector3(.35f,.55f,.52f);var faced=Sky(sunlit,1);
+  Check("A sunlit surface that faced the sun is left with its own sky light",Near(Vector3.Dot(faced,Y),Vector3.Dot(sunlit,Y)-unit,2e-3f),new{Left=Vector3.Dot(faced,Y)});
+  Check("What stays has the colour of the shade, not of the sun",Near(faced.Z/faced.X,.52f/.35f,.02f),new{faced.X,faced.Y,faced.Z});
+  Check("A wall as bright as the grazing sun alone keeps nearly all of its light",Share(new(.38f),Sky(new(.38f),.35f))>.85f,new{Share=Share(new(.38f),Sky(new(.38f),.35f))});
+  Check("Shade darker than the sky's light is untouched",Near(Sky(new(.2f,.3f,.3f),.35f),new(.2f,.3f,.3f)));
+  Check("Nothing changes where no sun reached",Near(Sky(sunlit,1,0),sunlit));
+  var steps=true;var before=Vector3.Dot(Sky(new(.01f),.35f),Y);for(var v=.02f;v<2;v+=.01f){var now=Vector3.Dot(Sky(new(v),.35f),Y);steps&=now>=before-1e-5f&&now-before<.0101f;before=now;}
+  Check("No jump at any brightness",steps);
+  RelightProduction.uRelightSeam=4;var jump=0f;var last=V(.3f,0,.35f,1,.3f,.3f,1);for(var v=.301f;v<.6f;v+=.001f){var now=V(v,0,.35f,1,v,v,1);jump=MathF.Max(jump,MathF.Abs(now-last));last=now;}
+  Check("The visibility removed has no step where an even wall passes the sun's brightness",jump<.02f,new{Jump=jump});
+  var bounded=true;
+  for(var i=0;i<10000;i++)
+  {
+   var lm=new Vector3((float)random.NextDouble()*3+1e-4f,(float)random.NextDouble()*3+1e-4f,(float)random.NextDouble()*3+1e-4f);var facing=(float)random.NextDouble();var r=RelightProduction.traceBakedRemainder(lm,Vector3.Zero,warm*(facing*2),facing,(float)random.NextDouble());
+   bounded&=r.X<=lm.X*1.0001f&&r.Y<=lm.Y*1.0001f&&r.Z<=lm.Z*1.0001f&&r.X>=0&&r.Y>=0&&r.Z>=0&&Vector3.Dot(r,Y)>=Vector3.Dot(lm,Y)*.2999f;
+  }
+  Check("Ten thousand coloured fixtures never gain light and keep the sky share",bounded);
   var source=File.ReadAllText(args[1]);
   // These are call-site checks in addition to numerical production-body tests:
   // both hybrid integrations must use the same corrected remainder arithmetic.

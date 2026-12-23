@@ -54,7 +54,7 @@ class CheckReleaseTests(unittest.TestCase):
                 self.refused('notes.txt', data, word='content is')
 
     def test_data_folders_and_packs(self):
-        for name in ('source-match/match.json', 'packs/x/a.txt', 'playback-data/a.txt', 'play/a.dll', 'world-manifest.json', 'match.json'):
+        for name in ('source-match/match.json', 'packs/x/a.txt', 'playback-data/a.txt', 'play/a.dll', 'source-pov/sights/a.txt', 'source-vfx/creatures/a.txt', 'world-manifest.json', 'match.json'):
             with self.subTest(name):
                 self.refused(name)
 

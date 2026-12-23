@@ -46,7 +46,7 @@ sealed partial class StudioWindow
  }
  void ApplySpeed(TimeCurvePoint[]? curve,FreezePoint[]? freezes)
  {
-  RenderSettings.TimeCurve=curve;RenderSettings.Freezes=freezes;seq.TimeCurve=curve;seq.Freezes=freezes;dirty=true;if(playing)RestartPlayClock(time);SyncRampButton();SyncMusic();UpdateReadouts();
+  RenderSettings.TimeCurve=curve;RenderSettings.Freezes=freezes;seq.TimeCurve=curve;seq.Freezes=freezes;dirty=true;if(playing)RestartPlayClock(time);SyncRampButton();UpdateReadouts();
  }
  void UndoSpeed(){if(speedUndo.Count==0)return;speedRedo.Add((RenderSettings.TimeCurve,RenderSettings.Freezes));var back=speedUndo[^1];speedUndo.RemoveAt(speedUndo.Count-1);ApplySpeed(back.Curve,back.Freezes);Note("Speed edit undone.");}
  void RedoSpeed(){if(speedRedo.Count==0)return;speedUndo.Add((RenderSettings.TimeCurve,RenderSettings.Freezes));var next=speedRedo[^1];speedRedo.RemoveAt(speedRedo.Count-1);ApplySpeed(next.Curve,next.Freezes);Note("Speed edit restored.");}

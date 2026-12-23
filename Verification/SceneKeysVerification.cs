@@ -34,12 +34,15 @@ static class SceneKeysVerification
   {
    // ================= CPU: sampling (endpoint holds and SceneKeyframeMath interpolation)
    var b=new CompositionSettings();
-   Require(SceneKeyCatalog.All.Length==95+MovementKeyCatalog.All.Length&&SceneKeyCatalog.All.Select(c=>c.Id).Distinct().Count()==SceneKeyCatalog.All.Length,"Scene key catalog contains 95 Scene/Look properties plus movement channels, each with a unique id");
-   bool Accepted(CompositionSettings s){try{s.Validate();return true;}catch(InvalidDataException){return false;}}
-   var rangeMisses=SceneKeyCatalog.All.Where(c=>!c.Id.StartsWith("pov.",StringComparison.Ordinal)&&!c.Id.StartsWith("smooth.",StringComparison.Ordinal)&&c.Kind!=SceneKeyKind.Switch).Where(c=>!new[]{c.Min,c.Max}.All(v=>{var arr=Enumerable.Repeat(v,c.Components).ToArray();var s=c.Write(b,arr);return Accepted(s)&&c.Same(c.Read(s),arr);})||new[]{c.Min-Math.Max(1e-9,Math.Abs(c.Min)*1e-9),c.Max+Math.Max(1e-9,Math.Abs(c.Max)*1e-9)}.Any(v=>Accepted(c.Write(b,Enumerable.Repeat(v,c.Components).ToArray())))).Select(c=>c.Id).ToArray();
-   var switches=SceneKeyCatalog.All.Where(c=>c.Kind==SceneKeyKind.Switch).ToArray();var switchMisses=switches.Where(c=>!new[]{0d,1d}.All(v=>{var s=c.Write(c.Write(b,[1-v]),[v]);return Accepted(s)&&c.Read(s)[0]==v;})).Select(c=>c.Id).ToArray();stats["SwitchMisses"]=switchMisses;
-   Require(switches.Length==15&&switchMisses.Length==0,"The 15 on/off switches are channels of their own: each writes and reads both states and leaves valid settings");
-   stats["RangeMisses"]=rangeMisses;Require(rangeMisses.Length==0,"Every property's range is exactly the range CompositionSettings accepts: both ends are accepted and round-trip, and a value just past either end is refused");
+   Require(SceneKeyCatalog.All.Length-MovementKeyCatalog.All.Length-EffectKeyCatalog.All.Length is 123&&SceneKeyCatalog.All.Select(c=>c.Id).Distinct().Count()==SceneKeyCatalog.All.Length,$"Scene key catalog contains 123 Scene/Look properties plus movement and effect channels, each with a unique id (found {SceneKeyCatalog.All.Length-MovementKeyCatalog.All.Length-EffectKeyCatalog.All.Length})");
+   bool Accepted(CompositionSettings s){try{s.Validate();s.EffectKeys?.Validate();return true;}catch(InvalidDataException){return false;}}
+   var full=MovementKeyCatalog.Attach(b,SmoothViewSettings.Default,PovFeelSettings.Default) with{EffectKeys=EffectSwitches.Current};
+   // Just outside a range: the next whole number where a property counts, except that a letterbox below 1 is off and an actor number has no upper end.
+   IEnumerable<double> Past(SceneKeyChannel c){var whole=c.Kind==SceneKeyKind.Choice;if(c.Id!="look.letterbox")yield return c.Min-(whole?1:Math.Max(1e-9,Math.Abs(c.Min)*1e-9));if(c.Max<int.MaxValue)yield return c.Max+(whole?1:Math.Max(1e-9,Math.Abs(c.Max)*1e-9));}
+   var rangeMisses=SceneKeyCatalog.All.Where(c=>!c.Id.StartsWith("pov.",StringComparison.Ordinal)&&!c.Id.StartsWith("smooth.",StringComparison.Ordinal)&&c.Kind!=SceneKeyKind.Switch).Where(c=>!new[]{c.Min,c.Max}.All(v=>{var arr=Enumerable.Repeat(v,c.Components).ToArray();var s=c.Write(full,arr);return Accepted(s)&&c.Same(c.Read(s),arr);})||Past(c).Any(v=>Accepted(c.Write(full,Enumerable.Repeat(v,c.Components).ToArray())))).Select(c=>c.Id).ToArray();
+   var switches=SceneKeyCatalog.All.Where(c=>c.Kind==SceneKeyKind.Switch).ToArray();var switchMisses=switches.Where(c=>!new[]{0d,1d}.All(v=>{var s=c.Write(c.Write(full,[1-v]),[v]);return Accepted(s)&&c.Read(s)[0]==v;})).Select(c=>c.Id).ToArray();stats["SwitchMisses"]=switchMisses;
+   Require(switches.Count(c=>!MovementKeyCatalog.IsMovement(c.Id)&&!EffectKeyCatalog.IsEffect(c.Id))==17&&switchMisses.Length==0,"The on/off switches are channels of their own: each writes and reads both states and leaves valid settings"+(switchMisses.Length==0?"":" (not "+string.Join(", ",switchMisses)+")"));
+   stats["RangeMisses"]=rangeMisses;Require(rangeMisses.Length==0,"Every property's range is exactly the range CompositionSettings accepts: both ends are accepted and round-trip, and a value just past either end is refused"+(rangeMisses.Length==0?"":" (not "+string.Join(", ",rangeMisses)+")"));
    var lin=A("look.exposure",K(1000,0),K(3000,2));
    Require(ReferenceEquals(SceneKeyAnimation.Empty.Sample(b,5),b)&&lin.Sample(b with{ExposureEv=-3},999).ExposureEv==0&&lin.Sample(b,3001).ExposureEv==2,"An unanimated property keeps its baseline; animated properties hold the first value before the keys and the last value after them");
    Require(lin.Sample(b,1000).ExposureEv==0&&Near(lin.Sample(b,2000).ExposureEv,1)&&lin.Sample(b,3000).ExposureEv==2&&Near(lin.Sample(b,2500.5).ExposureEv,1.5005),"Linear keys interpolate exactly, inclusive of both end keys");
@@ -114,7 +117,10 @@ static class SceneKeysVerification
    var match=MatchData.LoadBundled();var scene=w.SceneEnvironment;var look=w.Composition;
    // ---- key toggles on every animatable row
    var sceneToggles=Find<KeyToggle>(scene).ToArray();var lookToggles=Find<KeyToggle>(look).ToArray();
-   Require(sceneToggles.Length==61&&lookToggles.Length==34&&sceneToggles.Concat(lookToggles).All(t=>(t.Parent is Grid g&&Grid.GetColumn(t)==2&&g.ColumnDefinitions.Count==3||t.Parent is StackPanel{Parent:SectionHeader})),$"Every Scene (61) and Look (34) animatable property has a key toggle, in its row's right-hand column or beside its section's header switch (found {sceneToggles.Length} and {lookToggles.Length}; {sceneToggles.Concat(lookToggles).Count(t=>!((t.Parent is Grid g&&Grid.GetColumn(t)==2&&g.ColumnDefinitions.Count==3||t.Parent is StackPanel{Parent:SectionHeader})))} outside the key column)");
+   var shown=scene.Keys.TogglesForChecks.Concat(look.Keys.TogglesForChecks).Where(t=>sceneToggles.Contains(t.Toggle)||lookToggles.Contains(t.Toggle)).Select(t=>t.Id).ToArray();var animatable=SceneKeyCatalog.All.Select(c=>c.Id).Where(id=>!MovementKeyCatalog.IsMovement(id)&&!EffectKeyCatalog.IsEffect(id)).ToArray();
+   var unshown=animatable.Except(shown).ToArray();var twice=shown.GroupBy(id=>id).Where(g=>g.Count()>1).Select(g=>g.Key).ToArray();
+   var astray=sceneToggles.Concat(lookToggles).Count(t=>!(t.Parent is Grid g&&Grid.GetColumn(t)==2&&g.ColumnDefinitions.Count==3||t.Parent is StackPanel{Parent:SectionHeader}));
+   Require(unshown.Length==0&&twice.Length==0&&astray==0,$"Every animatable Scene and Look property has one key toggle, in its row's right-hand column or beside its section's header switch (none: {string.Join(", ",unshown)}; twice: {string.Join(", ",twice)}; {astray} outside the key column)");
    Require(sceneToggles.Concat(lookToggles).All(t=>t.Mark==KeyMark.None)&&w.Timeline.SceneLaneCountForChecks==0&&!w.Dirty,"A new project has nothing animated and no Scene keys lane");
    Require(Find<FrameworkElement>(scene).Any(e=>e.Name=="SceneKeysSection")&&!Find<TextBlock>(scene).Any(t=>t.Text.Length>140),"The Scene page opens with a compact Scene keys section (status, Key all, Remove all, Time of day) and no help-text block");
    var scroller=Find<ScrollViewer>(w).FirstOrDefault(s=>s.Name=="TimelineScroller");
@@ -248,10 +254,10 @@ static class SceneKeysVerification
    w.SetFreePoseForChecks(startPose);w.ShowPropertySection("scene");w.SeekTo(tm);w.Timeline.Fit(t0-2000,t1+3000);ShowLanes(true);await Shot("studio-timeline-scene-lanes");
    // ---- resets act on the Scene/Look values and never add keys; keys behind a switch a reset turns off are dimmed and say why
    void Click(DependencyObject panel,string name)=>Find<Button>(panel).Single(x=>x.Name==name).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-   var resetKeys=SceneKeyTracks.Signature(w.SceneKeys.Tracks);Click(scene,"SceneFogReset");var fogToggle=scene.Keys.ToggleForChecks("fog.density");
+   var resetKeys=SceneKeyTracks.Signature(w.SceneKeys.Tracks);Click(scene,"SceneFogSectionReset");var fogToggle=scene.Keys.ToggleForChecks("fog.density");
    Require(SceneKeyTracks.Signature(w.SceneKeys.Tracks)==resetKeys&&!RenderSettings.Composition.CustomFog&&fogToggle.Gated&&(fogToggle.ToolTip as string??"").Contains("Custom fog is off",StringComparison.Ordinal)&&w.Timeline.SceneLaneGatedForChecks("fog.density"),
     "Reset fog returns to the map's own fog without adding keys; the fog keys stay, dimmed on the timeline, and ◇ says why");
-   Click(scene,"SceneSunReset");Click(look,"CompositionReset");
+   Click(scene,"SceneSunSectionReset");Click(look,"CompositionReset");
    Require(SceneKeyTracks.Signature(w.SceneKeys.Tracks)==resetKeys&&!RenderSettings.Composition.CustomLighting&&w.Timeline.SceneLaneGatedForChecks("sun.elevation")&&!w.Timeline.SceneLaneGatedForChecks("look.exposure"),"Reset sun and Reset look add no keys either; the sun keys wait behind the custom sun switch");
    // ---- combined undo: each history keeps 100 steps; entries whose step was dropped are skipped, so Undo reaches the other history at once
    w.SeekTo(t0+400);var undoCampath=w.Editor.Active.Keys.Count;w.AddKey();for(var i=0;i<SceneKeyEditor.UndoLimit+20;i++)w.SceneKeys.Put([("look.vignette",[(i%50)/100d])],t0+(i%2)*3000);

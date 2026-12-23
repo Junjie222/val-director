@@ -168,7 +168,8 @@ internal sealed class PovFeel
   WeaponClass.Sidearm=>new(54.5,-17.5,-15.5),WeaponClass.Smg=>new(35,-13,-20.5),WeaponClass.Shotgun=>new(27,-13.5,-19),WeaponClass.Rifle=>new(27,-13.5,-19),WeaponClass.Sniper=>new(24,-14.5,-18.5),
   WeaponClass.Heavy=>new(24.5,-8,-17.5),WeaponClass.Melee=>new(58,-23.5,-21),_=>new(36.5,-20,-12.5)
  };
- static readonly (string Equipment,Point3D Grip)[] abilityHinges=[("Ability_Hunter_Q_RevealBolt_Signature",new(36.5,-20,-12.5)),("Ability_Aggrobot_X_RollyExplosion",new(71,-27.5,-13.5)),("Ability_X_Sequoia_ArenaLineCapture",new(50.5,-18.5,-13.5))];
+ static readonly (string Equipment,Point3D Grip)[] abilityHinges=[("Ability_Hunter_Q_RevealBolt_Signature",new(36.5,-20,-12.5)),("Ability_Aggrobot_X_RollyExplosion",new(71,-27.5,-13.5)),("Ability_X_Sequoia_ArenaLineCapture",new(50.5,-18.5,-13.5)),
+  ("Ability_Wushu_X_Dagger_Production",new(50.5,-17,-15)),("Ability_Smonk_E_MapTargetSmokeV2",new(58,-29.5,-20.5)),("Ability_E_Aggrobot_DiscTurret",new(68.5,-21.5,-3)),("Ability_Iris_E_MT_Smoke_Production",new(17,0,-35))];
  internal static Point3D Hinge(ReplayFrame f)=>Hinge(ClassOf(f),f.Equipment);
  internal static Point3D Hinge(WeaponClass c,string? equipment)
  {
