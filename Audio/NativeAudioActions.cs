@@ -49,7 +49,7 @@ sealed partial class NativeReplayAudioSession
   }
   Replace(AudioFamily.Handling,added,sounds);return(IReadOnlyList<ActionCoverage>)[new("Reloads",total[0],sounded[0]),new("Drawn guns",total[1],sounded[1])];
  });
- // The layer of recorded footsteps (tools/replaykit/build_stream_movement_sounds.py). guids: the character of each player, in the order of the match.
+ // The layer of recorded footsteps (MovementSounds in tools/replaykit/build_stream_layers.py). guids: the character of each player, in the order of the match.
  internal ActionCoverage AddSteps(string bankFolder,PackLayer layer,IReadOnlyList<int> guids)=>Guard(()=>
  {
   var sounds=OpenBank(bankFolder);var bytes=ReadBytes(layer.Path,MaxJsonBytes,default);var hash=Hash(bytes);if(!string.Equals(hash,layer.Sha256,StringComparison.OrdinalIgnoreCase))throw Bad("The recorded footsteps changed since they were prepared.");

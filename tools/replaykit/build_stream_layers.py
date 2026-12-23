@@ -761,7 +761,42 @@ class MapObjects(Layer):
         return {'coordinates': 'ue_source_cm', 'orbs': orbs, 'walls': walls, 'doors': doors}
 
 
-LAYERS = (AbilityMotion, Deaths, DroppedWeapons, Inspections, Spike, Blinds, WorldEffects, MapObjects)
+class MovementSounds(Layer):
+    """Footsteps, jumps and landings the replay itself carries."""
+    name, file, schema = 'movement_sounds', 'movement-sounds.json', 'mvm-recorded-movement-sounds-1'
+    pack = 'source-movement-sounds/movement-sounds.json'
+    basis = ('Every row is one recorded sound event: time, player, kind, place in Unreal centimetres and the surface number, -1 when absent. '
+             'Nothing comes from the movement track. The replay does not name the surfaces.')
+    MATCH_KEY = 'match_data_sha256'
+    LIMIT = (8 << 20) - 1
+    NEEDLES = (b'"valorant_footstep_received"',)
+    KINDS = ('footstep', 'jump_launch', 'jump_land')
+    MAX_ROWS = 60_000
+
+    def __init__(self, world):
+        super().__init__(world)
+        self.rows = set()
+
+    def observe(self, row, line):
+        owner, surface = self.world.native.get(guid(row.get('character_net_guid'))), row.get('surface')
+        if owner is None: self.lost['no_player'] += 1
+        elif not owner.contains(row['time_ms']): self.lost['outside_life'] += 1
+        else:
+            sound = (row['time_ms'], owner.player, self.KINDS.index(row['kind']), surface if type(surface) is int and 0 <= surface < 256 else -1, *map(round, xyz(row['location'])))
+            if sound in self.rows: self.lost['repeated'] += 1
+            need(len(self.rows) < self.MAX_ROWS, 'more recorded footsteps than one layer holds')
+            self.rows.add(sound)
+
+    @classmethod
+    def count(cls, data):
+        need(data['kinds'] == list(cls.KINDS) and data['rows'] == sorted(data['rows']), 'footstep rows')
+        return {kind: sum(row[2] == index for row in data['rows']) for index, kind in enumerate(cls.KINDS)}
+
+    def reduce(self):
+        return {'kinds': list(self.KINDS), 'columns': ['time_ms', 'player', 'kind', 'surface', 'x', 'y', 'z'], 'rows': sorted(map(list, self.rows))}
+
+
+LAYERS = (AbilityMotion, Deaths, DroppedWeapons, Inspections, Spike, Blinds, WorldEffects, MapObjects, MovementSounds)
 
 
 def lines(path, expected, statistics, budget):

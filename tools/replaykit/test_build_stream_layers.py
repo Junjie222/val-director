@@ -24,7 +24,7 @@ class Export:
                       'rounds': [{'number': 1, 'start_ms': 0, 'end_ms': 29_999}, {'number': 2, 'start_ms': 30_000, 'end_ms': duration}],
                       'players': [{'index': i, 'character_guid': 100 + i, 'possessing_other_pawn': []} for i in range(players)]}
 
-    def row(self, kind, time, actor, **fields):
+    def row(self, kind, time, actor, /, **fields):
         row = {'type': kind, 'time_ms': time, 'packet_id': time, 'actor_net_guid': actor, 'object_net_guid': (actor or 0) + 5000, 'channel': 7} | fields
         self.events.append(row)
         return row
@@ -423,6 +423,36 @@ class MapObjectTests(LayerCase):
         self.assertEqual([(row['actor_guid'], row['changes']) for row in self.build()['map_objects']['doors']], [(701, [{'time_ms': 5000, 'part': 'Door', 'values': {'IsOpen': True}}])])
 
 
+class MovementSoundTests(LayerCase):
+    def step(self, time, actor, kind='footstep', surface=1, **more):
+        return self.x.row('valorant_footstep_received', time, None, **{'character_net_guid': actor, 'kind': kind, 'surface': surface, 'location': v(10.4, -20.6, 3)} | more)
+
+    def test_rows_are_recorded_events_in_time_order(self):
+        self.step(500, 101); self.step(20, 100, 'jump_launch', 6); self.step(300, 100, 'jump_land', 6)
+        layer = self.build()['movement_sounds']
+        self.assertEqual(layer['rows'], [[20, 0, 1, 6, 10, -21, 3], [300, 0, 2, 6, 10, -21, 3], [500, 1, 0, 1, 10, -21, 3]])
+        self.assertEqual(self.receipt['layers']['movement_sounds']['counts'], {'footstep': 1, 'jump_launch': 1, 'jump_land': 1})
+
+    def test_later_pawn_belongs_to_its_player_only_while_it_lives(self):
+        self.x.match['players'][0]['actor_generations'] = [{'character_guid': 100, 'start_ms': 0, 'end_ms': 400}, {'character_guid': 900, 'start_ms': 600, 'end_ms': 60_000}]
+        self.step(700, 900); self.step(500, 900)
+        layer = self.build()['movement_sounds']
+        self.assertEqual([row[:3] for row in layer['rows']], [[700, 0, 0]]); self.assertEqual(layer['left_out'], {'outside_life': 1})
+
+    def test_damaged_repeated_and_foreign_rows_cost_only_themselves(self):
+        self.step(500, 101); self.step(500, 101); self.step(510, 7777); self.step(520, 101, location=None); self.step(530, 101, 'swim'); self.step(540, 101, surface=None)
+        layer = self.build()['movement_sounds']
+        self.assertEqual([(row[0], row[3]) for row in layer['rows']], [(500, 1), (540, -1)])
+        self.assertEqual(layer['left_out'], {'no_player': 1, 'repeated': 1, 'row_not_readable': 2})
+
+    def test_a_replay_without_steps_has_no_layer_and_a_shuffled_one_is_refused(self):
+        self.build(); self.assertNotIn('file', self.receipt['layers']['movement_sounds'])
+        self.x = Export(); self.step(500, 101); self.step(20, 100); self.folder = tempfile.TemporaryDirectory(); self.addCleanup(self.folder.cleanup); self.build()
+        path, match = Path(self.folder.name) / 'out/movement-sounds.json', self.x.match
+        path.write_text(json.dumps(self.data['movement_sounds'] | {'rows': self.data['movement_sounds']['rows'][::-1]}))
+        with self.assertRaises(ValueError): layers.validate_layer('movement_sounds', path, match, layers.sha(Path(self.folder.name) / 'match-data.json'))
+
+
 class ValidationTests(LayerCase):
     def test_a_written_layer_counts_the_same_and_belongs_to_its_match(self):
         self.x.spawn(5000, 500, MapObjectTests.ORB, v(1, 2, 3))
@@ -437,7 +467,7 @@ class ValidationTests(LayerCase):
 
     def test_every_layer_has_its_own_name_and_place(self):
         for field in ('name', 'file', 'pack', 'schema'):
-            self.assertEqual(len({getattr(layer, field) for layer in layers.LAYERS}), 8, field)
+            self.assertEqual(len({getattr(layer, field) for layer in layers.LAYERS}), 9, field)
 
 
 if __name__ == "__main__": unittest.main()
