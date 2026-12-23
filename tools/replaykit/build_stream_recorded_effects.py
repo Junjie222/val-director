@@ -31,11 +31,12 @@ STOP = "MulticastStopContinuousEffect"
 RPCS = {PLAY, ONESHOT, STOP}
 LIFETIME = {"actor_spawned", "actor_closed"}
 ATTACHMENT_FIELDS = {"AttachParent", "AttachComponent", "LocationOffset", "RotationOffset", "RelativeScale3D", "Owner", "Instigator"}
-NEEDLES = tuple(name.encode("ascii") for name in RPCS | LIFETIME | ATTACHMENT_FIELDS)
+RESOURCE = "/Script/ShooterGame.BlueprintResourceVisualizationComponent"
+NEEDLES = tuple(name.encode("ascii") for name in RPCS | LIFETIME | ATTACHMENT_FIELDS | {RESOURCE})
 PACKAGE = re.compile(r"/Game/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+")
 LAYER_LIMIT = 16 << 20
 STREAM_LIMIT = 8 << 30
-MAX_OWNER_ROWS = 100_000
+MAX_OWNER_ROWS = 400_000
 MAX_CONTEXT_ACTORS = 4096
 MAX_CONTEXT_OBSERVATIONS = 16384
 CONTEXT_SCHEMA = "mvm-recorded-effect-context-attachment-1"
@@ -307,6 +308,28 @@ class ContextAttachments:
         return [joined[key] for key in sorted(joined)]
 
 
+class AbilityResources:
+    """The count an ability shows on its own model (Jett's knives), as recorded on the ability actor."""
+    def __init__(self, duration, counts):
+        self.duration, self.counts, self.abilities, self.last, self.rows = duration, counts, set(), {}, []
+
+    def observe(self, row):
+        actor, time = uint(row.get("actor_net_guid"), 31, 1), row.get("time_ms")
+        if row.get("type") == "actor_spawned" and "/Characters/" in (row.get("replication_class_path") or ""):
+            self.abilities.add(actor)
+        payload = row.get("payload")
+        if row.get("export_group_path") != RESOURCE or actor not in self.abilities or not isinstance(payload, dict):
+            return
+        values = [uint(payload[name], 31) if name in payload else previous
+                  for name, previous in zip(("Ammo", "MaxAmmo"), self.last.get(actor, (None, None)))]
+        if (type(time) is not int or not 0 <= time <= self.duration or
+                any(name in payload and uint(payload[name], 31) is None for name in ("Ammo", "MaxAmmo"))):
+            self.counts["invalid_resource_rows"] += 1
+        elif tuple(values) != self.last.get(actor, (None, None)):
+            self.last[actor] = tuple(values)
+            self.rows.append({"time_ms": time, "actor_guid": actor, "ammo": values[0], "max_ammo": values[1]})
+
+
 def reduce_recorded_effects(rows, match, *, match_sha256=None):
     """Return (optional desktop layer, reduction receipt fields)."""
     version, owners, native = roster_owners(match)
@@ -314,7 +337,7 @@ def reduce_recorded_effects(rows, match, *, match_sha256=None):
     if version == EFFECTS_V2:
         need(valid_pin(match_sha256), "recorded-effects v2 requires the exact match pin")
     counts = Counter()
-    contexts = ContextAttachments(duration, counts)
+    contexts, resources = ContextAttachments(duration, counts), AbilityResources(duration, counts)
 
     def withheld(reason):
         return None, {"status": "withheld", "reason": reason, "counts": dict(counts)}
@@ -325,6 +348,7 @@ def reduce_recorded_effects(rows, match, *, match_sha256=None):
     effects = []
     for row in rows:
         contexts.observe(row)
+        resources.observe(row)
         actor = uint(row.get("actor_net_guid"), 31, 1)
         owner = native.get(actor)
         if owner is None:
@@ -334,7 +358,9 @@ def reduce_recorded_effects(rows, match, *, match_sha256=None):
         if kind not in LIFETIME and (kind != "rpc_received" or function not in RPCS):
             continue
         time = row.get("time_ms")
-        need(type(time) is int and 0 <= time <= duration, "recorded-effect timestamp outside the replay")
+        if type(time) is not int or not 0 <= time <= duration:
+            counts["outside_replay_time"] += 1
+            continue
         channel = uint(row.get("channel"), 31)
         if kind == "actor_spawned":
             if actor in seen or channel is None:
@@ -410,9 +436,10 @@ def reduce_recorded_effects(rows, match, *, match_sha256=None):
         effects.append(effect)
     effects = sorted((effect for effect in effects if effect is not None), key=lambda effect: effect["time_ms"])
     counts["effects"] = len(effects)
-    counts["resources"] = 0
+    counts["resources"] = len(resources.rows)
     counts["continuous_without_stop"] = sum(e["kind"] == "play" and e["stop_ms"] is None for e in effects)
     if not effects:
+        counts["resources"] = 0
         return withheld("No exact replay-owned FXC play survived identity and lifecycle checks.")
     layer = {
         "schema": version,
@@ -421,7 +448,7 @@ def reduce_recorded_effects(rows, match, *, match_sha256=None):
         "participants": [{"character_guid": actor, "player": player}
                          for actor, player in sorted(owners.items(), key=lambda item: item[1])],
         "effects": effects,
-        "resources": [],
+        "resources": sorted(resources.rows, key=lambda row: row["time_ms"]),
     }
     if version == EFFECTS_V2:
         layer["source_match_sha256"] = match_sha256
@@ -613,7 +640,7 @@ def build(export, match_path, out):
                   limitations=["Only exact owner FXC identities with observed actor lifetimes are included.",
                                "Unpaired plays carry no invented stop or native montage phase.",
                                "Context attachments retain ordered raw observations; particle activation and unobserved component transforms remain unverified.",
-                               "Resource observations require separately validated ability-equipment ownership."])
+                               "Resource counts are the recorded number on the ability actor; which model part each one hides is a presentation rule."])
     if layer is not None:
         data = (json.dumps(layer, ensure_ascii=True, separators=(",", ":"), allow_nan=False) + "\n").encode("ascii")
         need(len(data) < LAYER_LIMIT, "recorded-effects layer exceeds desktop size bound")

@@ -238,7 +238,7 @@ def prepared_recorded_effects(directory, pins, match, exported):
     need(output.get('file') == 'recorded-effects.json' and output.get('sha256') == pin['sha256'] and
          output.get('bytes') == pin['bytes'], 'recorded-effects receipt output pin mismatch')
     actual = validate_recorded_effects(layer_path, match, match_sha256=pins['match/match-data.json']['sha256'])
-    need(all(counts.get(key) == n for key, n in actual.items()) and actual['resources'] == 0,
+    need(all(counts.get(key) == n for key, n in actual.items()),
          'recorded-effects checkpoint counts mismatch')
     return receipt
 
