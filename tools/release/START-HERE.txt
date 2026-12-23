@@ -21,15 +21,17 @@ WHAT YOU NEED
 - Windows 10 or 11, 64-bit.
 - A graphics card with OpenGL 4.6 and a current driver from NVIDIA, AMD or
   Intel. Home tells you if yours cannot draw replays.
-- VALORANT installed on this PC, to build maps from. Close the game first.
+- VALORANT installed on this PC, to build maps and agents from. Close
+  the game first.
 - 16 GB of memory and 15 GB of free disk space for building a map.
 
 
 FROM A REPLAY TO A CLIP
 
 1. In VALORANT, download a match replay. Director's Home lists it under Demos.
-2. Home > Prepare map: choose the map of that replay. This happens once per map
-   and can take hours. You can stop it; it goes on where it was.
+2. Home > Prepare map: choose "Agents and guns" first, then the map of that
+   replay. Agents and guns are made once, a map once per map. Each can take
+   hours. You can stop it; it goes on where it was.
 3. Director prepares the replay by itself. Its card on Home says when it is
    ready, or what is still missing.
 4. Home > New project: choose the replay.

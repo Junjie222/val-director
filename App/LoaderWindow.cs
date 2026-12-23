@@ -690,7 +690,7 @@ sealed partial class LoaderWindow : Window
   {
    var codes=(demo.UnsupportedReason??"").Split(':')[^1].Split(',',StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries);
    var names=codes.Select(AgentDisplayNames.Name);
-   return("The match is read. The models of these agents are not on this PC yet: "+string.Join(", ",names)+".",null);
+   return("The match is read. The models of these agents are not on this PC yet: "+string.Join(", ",names)+". Prepare map makes all agents and guns in one run.",(MapPreparationPlan.CharactersName,MapPreparationPlan.Characters));
   }
   var words=(demo.UnsupportedReason??"").Split([' ','.',',',';',':'],StringSplitOptions.RemoveEmptyEntries);
   foreach(var map in MapPreparationPlan.Maps)if(words.Contains(map.Package[(map.Package.LastIndexOf('/')+1)..],StringComparer.OrdinalIgnoreCase))return($"The match is read. It was played on {map.Name}, which has to be prepared once from your game.",map);
