@@ -13,7 +13,8 @@ Valorant Director is a pre-alpha source preview. Entries describe what changed a
 - **Render clips.** Render > Render clips (also from Moments) writes every chosen kill or moment as its own file, slowed down if you want, from the player's own view, from behind or wide, and joined into one movie if asked.
 - **Follow and Wide player views.** The Player camera can sit behind the player's shoulder or further back; it keeps out of walls, and the player's body, gun and dropped weapons are drawn.
 - **Speed ramps and frozen moments.** A Speed lane on the timeline slows, speeds up or freezes the movie; playback, frame steps and sound follow it. *Slow motion on kills* sets ramps around the chosen player's kills.
-- **Several campath keys at once.** Move, copy and paste a selection of keys; keys and work-area ends snap to the playhead, kills, rounds, markers and beats.
+- **Several campath keys at once.** Move, copy and paste a selection of keys; keys and work-area ends snap to the playhead, kills, rounds and markers.
+- **Sights and creatures.** First-person guns show their zoom sight while aiming, and Gekko's Wingman and Thrash run, attack and plant with their own animations, when that data was prepared from an installation. A replay does not record which animation a creature plays: it is inferred from how it moves.
 - **Find a command.** Ctrl+Shift+P reaches every menu command, property, player, round and campath by name.
 - **Focus on a player.** Depth of field can follow a player or an actor, with a focus pull between keyed targets.
 - **Picture sizes and export presets.** Vertical, square, portrait, ultrawide and custom sizes, shown as a frame in the viewport.
