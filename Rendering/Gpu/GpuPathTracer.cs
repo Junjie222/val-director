@@ -394,16 +394,20 @@ sealed partial class GpuWorldRenderer
   float traceRelightVisibility(float lum,float ambient,float sun,float live,float lmin,float lmax,float reach){
    if(!GATE_RELIGHT||uRelightSeam==0||sun<=1e-5)return live;
    float floorVis=clamp((lum-ambient)/sun,0.0,1.0);
-   float hi=min(floorVis,lmin<sun?clamp((lum-lmin)/sun,0.0,1.0):1.0),lo=lmax>=sun?clamp((lum-lmax+sun)/sun,0.0,1.0):0.0;
+   float above=clamp((lum-lmin)/sun,0.0,1.0);if(uRelightSeam>=4)above=above+(1.0-above)*smoothstep(1.0,1.35,lmin/sun);else if(lmin>=sun)above=1.0;
+   float hi=min(floorVis,above),lo=lmax>=sun?clamp((lum-lmax+sun)/sun,0.0,1.0):0.0;if(uRelightSeam>=4)lo*=smoothstep(1.0,1.35,lmax/sun);
    if(uRelightSeam>=2)lo=min(lo,reach);
    float vis=clamp(live,min(lo,hi),max(lo,hi));
    if(uRelightSeam>=3&&lmax>sun){float floorLight=min(lum,0.9*(lmax-sun));vis=min(vis,max(lum-floorLight,0.0)/sun);}
    return vis;
   }
-  vec3 traceBakedRemainder(vec3 lm,vec3 ambientFloor,float sunLuminance,float visibility){
-   float lum=dot(lm,vec3(0.2126,0.7152,0.0722));float floorShare=GATE_RELIGHT&&uRelightSeam>=3?0.3:0.0;
-   float keep=lum>1e-5?clamp((lum-sunLuminance*visibility)/lum,floorShare,1.0):0.0;
-   vec3 rest=lm*keep;return GATE_RELIGHT&&uRelightSeam>0?max(rest,ambientFloor):rest;
+  // The same share and colour as the raster relightRemainder; sun = the recorded sun on this surface, facing = its cosine.
+  vec3 traceBakedRemainder(vec3 lm,vec3 ambientFloor,vec3 sun,float facing,float visibility){
+   const vec3 Y=vec3(0.2126,0.7152,0.0722);float lum=dot(lm,Y),sunLuminance=dot(sun,Y);float floorShare=0.0;
+   if(GATE_RELIGHT&&uRelightSeam>=3)floorShare=0.3;if(GATE_RELIGHT&&uRelightSeam>=4&&lum>1e-5&&facing>1e-4)floorShare=max(floorShare,min(1.0,0.35*sunLuminance/(facing*lum)));
+   float keep=lum>1e-5?clamp((lum-sunLuminance*visibility)/lum,floorShare,1.0):0.0;vec3 rest=lm*keep;
+   if(GATE_RELIGHT&&uRelightSeam>=4&&keep<1.0&&lum>1e-5&&sunLuminance>1e-6){vec3 shade=max(lm-sun*(lum*(1.0-keep)/sunLuminance),rest*0.5);rest=shade*(lum*keep/max(dot(shade,Y),1e-6));}
+   return GATE_RELIGHT&&uRelightSeam>0?max(rest,ambientFloor):rest;
   }
   float traceLightmapLum(vec2 uv,float halfHeight,vec3 n,vec4 s0,vec4 s1,vec4 a0,vec4 a1){
    vec4 l0=textureLod(uLightmapAtlas,uv,0.0),l1=textureLod(uLightmapAtlas,uv+vec2(0.0,halfHeight),0.0);
@@ -657,7 +661,7 @@ sealed partial class GpuWorldRenderer
      // Preserve the baked diffuse/bounce contribution used by the normal hybrid path.
      if(uHybrid&&lmHit){vec3 ambientFloor;vec3 lm=baked(tr,bc,n,ambientFloor);vec3 ls=-normalize(uRelight?uNativeSunDir:uSunDir);vec3 su=(uRelight?uNativeSunRadiance:uSunRadiance)*max(dot(n,ls),0.0)/3.14159265;
       float visible;if(uRelight){vec3 vn=dot(n,ls)>0.0&&dot(ng,ls)>0.0?transmit(po,ls,1e30):vec3(0.0);visible=max(vn.r,max(vn.g,vn.b))>0.0?1.0:0.0;}else visible=max(sunVis.r,max(sunVis.g,sunVis.b))>0.0?1.0:0.0;
-      float ly=dot(lm,vec3(0.2126,0.7152,0.0722)),sy=dot(su,vec3(0.2126,0.7152,0.0722));visible=traceRelightSunVisibility(tr,bc,n,ng,po,d,ly,dot(ambientFloor,vec3(0.2126,0.7152,0.0722)),sy,visible);vec3 rest=traceBakedRemainder(lm,ambientFloor,sy,visible);
+      float ly=dot(lm,vec3(0.2126,0.7152,0.0722)),sy=dot(su,vec3(0.2126,0.7152,0.0722));visible=traceRelightSunVisibility(tr,bc,n,ng,po,d,ly,dot(ambientFloor,vec3(0.2126,0.7152,0.0722)),sy,visible);vec3 rest=traceBakedRemainder(lm,ambientFloor,su,dot(n,ls),visible);
       if(uAtmNight>0.0){vec3 lamp=atmLampShare(p,rest);float bakedLamps=GATE_NIGHTLAMPS?uBakeKeep*(1.0-uAtmNight):mix(uBakeKeep,1.0,uAtmNight);radiance+=through*base*(1.0-metal)*ao*uBakeTint*((rest-lamp)*uBakeKeep+lamp*bakedLamps);}
       else radiance+=through*base*(1.0-metal)*ao*rest*uBakeTint*(uRelight?uBakeKeep:1.0);}
      whiteWorldBase=radiance;radiance=vec3(0.0);
@@ -679,7 +683,7 @@ sealed partial class GpuWorldRenderer
      float vOpaque;// the bake did not tint sunlight through glass
      if(GATE_RELIGHT){vec3 vn=dot(n,Ls0)>0.0&&dot(ng,Ls0)>0.0?transmit(po,Ls0,1e30):vec3(0.0);vOpaque=max(vn.r,max(vn.g,vn.b))>0.0?1.0:0.0;}else vOpaque=max(sunVis.r,max(sunVis.g,sunVis.b))>0.0?1.0:0.0;
      // Remove the bake's sun share by luminance (keeps the bake's own colour; per-channel subtraction left tint artifacts).
-     const vec3 Y=vec3(0.2126,0.7152,0.0722);float lumLM=dot(LMp,Y),sunLum=dot(sunU,Y);vOpaque=traceRelightSunVisibility(tr,bc,n,ng,po,d,lumLM,dot(ambientFloor,Y),sunLum,vOpaque);vec3 rest=traceBakedRemainder(LMp,ambientFloor,sunLum,vOpaque);
+     const vec3 Y=vec3(0.2126,0.7152,0.0722);float lumLM=dot(LMp,Y),sunLum=dot(sunU,Y);vOpaque=traceRelightSunVisibility(tr,bc,n,ng,po,d,lumLM,dot(ambientFloor,Y),sunLum,vOpaque);vec3 rest=traceBakedRemainder(LMp,ambientFloor,sunU,dot(n,Ls0),vOpaque);
      if(GATE_NIGHT){vec3 lamp=atmLampShare(p,rest);float bakedLamps=GATE_NIGHTLAMPS?uBakeKeep*(1.0-uAtmNight):mix(uBakeKeep,1.0,uAtmNight);radiance+=through*base*(1.0-metal)*ao*uBakeTint*((rest-lamp)*uBakeKeep+lamp*bakedLamps);}
      else radiance+=through*base*(1.0-metal)*ao*rest*uBakeTint*(GATE_RELIGHT?uBakeKeep:1.0);
      vec3 F0h=mix(vec3(0.04),base,metal);float psh=clamp(max(F0h.r,max(F0h.g,F0h.b))*(1.0-rough*0.5)+0.1*metal,0.05,0.9);psh=max(psh,max(atmWater.y*0.75,atmWater.x*0.3));
@@ -1319,7 +1323,7 @@ sealed partial class GpuWorldRenderer
   GL.ActiveTexture(TextureUnit.Texture5);GL.BindTexture(TextureTarget.Texture2D,lightmapAtlas);GL.ActiveTexture(TextureUnit.Texture6);GL.BindTexture(TextureTarget.Texture2D,lightmapCoef);GL.ActiveTexture(TextureUnit.Texture0);
   // Relight: a custom sun keeps the hybrid bake (bounce, sky, lamps) minus the recorded sun's own share. MVM_RELIGHT_OFF=1 = old pure path.
   var gi=Environment.GetEnvironmentVariable("MVM_TRACE_GI");GL.Uniform1(U("uHybrid"),!inRealm&&(!lens.CustomLighting||relight)&&(gi is null or "" or "hybrid")?1:0);GL.Uniform1(U("uRelight"),relight?1:0);GL.Uniform1(U("uBakeKeep"),(float)lens.BakedBounce);
-  GL.Uniform1(U("uRelightSeam"),Environment.GetEnvironmentVariable("MVM_RELIGHT_SEAM_OFF")=="1"?0:Environment.GetEnvironmentVariable("MVM_RELIGHT_SEAM_REACH_OFF")=="1"?1:Environment.GetEnvironmentVariable("MVM_RELIGHT_DIP_OFF")=="1"?2:3);
+  GL.Uniform1(U("uRelightSeam"),Environment.GetEnvironmentVariable("MVM_RELIGHT_SEAM_OFF")=="1"?0:Environment.GetEnvironmentVariable("MVM_RELIGHT_SEAM_REACH_OFF")=="1"?1:Environment.GetEnvironmentVariable("MVM_RELIGHT_DIP_OFF")=="1"?2:Environment.GetEnvironmentVariable("MVM_RELIGHT_SKY_OFF")=="1"?3:4);
   GL.Uniform1(U("uGlassShadows"),Environment.GetEnvironmentVariable("MVM_TRACE_GLASS_SHADOWS")=="1"?1:0);
   GL.Uniform1(U("uBakedOnly"),!inRealm&&!lens.CustomLighting&&Environment.GetEnvironmentVariable("MVM_TRACE_GI")=="baked-only"?1:0);
   GL.Uniform3(U("uBakeTint"),(float)skyT.R,(float)skyT.G,(float)skyT.B);GL.Uniform1(U("uDynRoot"),WideActive?dynWideRoot:dynRoot);

@@ -1069,6 +1069,7 @@ internal sealed partial class NativeVfx
    }
    if(color is { } c&&Text(c.Value,"file") is { } file)
    {
+    string? Named(string part)=>all.Where(t=>t.Name.Contains(part,StringComparison.OrdinalIgnoreCase)).Select(t=>Text(t.Value,"file")).FirstOrDefault();
     var (w,h,px)=Decode(file);var opaqueAlpha=true;for(var i=3;i<px.Length&&opaqueAlpha;i+=4)if(px[i]<217)opaqueAlpha=false;var key=file;
     if(gradientMask is not null)auditRibbonMasks[material]=RibbonProfile(gradientMask,w,h,px);
     // audit: a coverage alpha vanishes at a sprite's border. A colour texture whose border is black yet whose alpha there is substantial
@@ -1136,6 +1137,19 @@ internal sealed partial class NativeVfx
     {
      var (lw,lh,lpx)=Decode(lutFile);
      if(lh<=8&&lw>=8){var row=lh/2;for(var i=0;i<px.Length;i+=4){var g=Math.Max(px[i],Math.Max(px[i+1],px[i+2]))/255.0*(lw-1);var x0=(int)g;var x1=Math.Min(lw-1,x0+1);var f=g-x0;var a0=(row*lw+x0)*4;var a1=(row*lw+x1)*4;for(var ch=0;ch<3;ch++)px[i+ch]=(byte)Math.Round(lpx[a0+ch]*(1-f)+lpx[a1+ch]*f);}key+="+audit-lut:"+lutFile;}
+    }
+    // A packed goo mask shaded by a matcap (Mosh Pit's burst: red the goo, green its lit part, blue the thin film): the mask gives coverage
+    // and the normal map looks the matcap up. The graph is not exported; the wiring is inferred from the texture names and channels.
+    else if(c.Name.EndsWith("_S",StringComparison.Ordinal)&&opaqueAlpha&&Named("matcap") is { } gooCap&&Named("Normal") is { } gooNormal)
+    {
+     var (mw,mh,mpx)=Decode(gooCap);var (nw,nh,npx)=Decode(gooNormal);
+     for(var y=0;y<h;y++)for(var x=0;x<w;x++)
+     {
+      var i=(y*w+x)*4;var j=(y*nh/h*nw+x*nw/w)*4;double red=px[i+2]/255d,green=px[i+1]/255d,blue=px[i]/255d;
+      var cap=mpx[(Math.Min(mh-1,npx[j+1]*mh/256)*mw+Math.Min(mw-1,npx[j+2]*mw/256))*4]/255d;
+      var cover=Math.Clamp(Math.Max(red,green)+.35*blue,0,1);px[i]=px[i+1]=px[i+2]=cover<=.004?(byte)0:(byte)Math.Round(255*Math.Clamp(.45+.25*green+cap,0,1));px[i+3]=(byte)Math.Round(255*cover);
+     }
+     opaqueAlpha=false;key+="+goo-mask:"+gooCap;
     }
     // audit: a greyscale silhouette whose material shades it with a matcap (Gekko's goo flipbooks: *_matCap_* textures) takes the matcap's
     // mean over its sphere disc - the average shading of a rounded blob; the normal-mapped per-pixel lookup is not reproduced. Inferred from

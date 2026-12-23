@@ -287,7 +287,7 @@ SourceLighting.Light? sourceLight;
   uniform int uRelightSeam;
   // Where the recorded sun is taken out, at least this share of the bake stays: sky and bounce light never leave a sunlit surface
   // black. Without it the new sun's shadows on walls the recorded sun had lit came out pure black (uRelightSeam<3 = no floor).
-  const float RELIGHT_SHADE=0.3;
+  const float RELIGHT_SHADE=0.3,RELIGHT_SKY=0.35;
   float relightSunVisibility(vec3 n,float lum,vec3 ambientFloor){
    vec2 gx=dFdx(vLightmap.xy),gy=dFdy(vLightmap.xy);vec3 px=dFdx(vWorldPosition),py=dFdy(vWorldPosition);
    float v=nativeSunVisibility(n);if(uRelightSeam==0)return v;
@@ -297,7 +297,8 @@ SourceLighting.Light? sourceLight;
    vec2 size=vec2(textureSize(uLightmapAtlas,0));vec2 texel=clamp(max(length(gx*size),length(gy*size)),1.0,3.0)/size;vec3 un=vec3(n.x,-n.y,n.z);
    float lmin=lum,lmax=lum;const vec2 dirs[8]=vec2[8](vec2(1,0),vec2(-1,0),vec2(0,1),vec2(0,-1),vec2(0.7071,0.7071),vec2(-0.7071,0.7071),vec2(0.7071,-0.7071),vec2(-0.7071,-0.7071));
    for(int i=0;i<16;i++){float l=lightmapLumAt(vLightmap.xy+dirs[i&7]*(i<8?2.0:5.0)*texel,un,gx,gy,c0,c1,k0,k1);lmin=min(lmin,l);lmax=max(lmax,l);}
-   float hi=min(floorVis,lmin<S?clamp((lum-lmin)/S,0.0,1.0):1.0),lo=lmax>=S?clamp((lum-lmax+S)/S,0.0,1.0):0.0;
+   float above=clamp((lum-lmin)/S,0.0,1.0);if(uRelightSeam>=4)above=mix(above,1.0,smoothstep(1.0,1.35,lmin/S));else if(lmin>=S)above=1.0;
+   float hi=min(floorVis,above),lo=lmax>=S?clamp((lum-lmax+S)/S,0.0,1.0):0.0;if(uRelightSeam>=4)lo*=smoothstep(1.0,1.35,lmax/S);
    // The lower bound reads "a nearby texel holds a full sun" from brightness alone. Bounce light at least as bright as the recorded sun
    // at this angle (interiors, walls the sun grazes) passed it and lost its bake where the map says shadow: near-black patches on walls
    // the sun never reaches. A seam needs a shadow edge, so the bound is now capped by the brightest the live map gets within the same
@@ -316,15 +317,26 @@ SourceLighting.Light? sourceLight;
   // MVM_LIGHTMAP_DEBUG=3 (relight only, raw output): R = bake luminance / recorded sun (x0.5), G = live-map visibility, B = the visibility subtracted.
   vec3 relightDebug(vec3 n){vec3 f;vec3 l=lightmapDiffuse(n,f);float lum=dot(l,vec3(0.2126,0.7152,0.0722));float S=dot(uNativeSunLm,vec3(0.2126,0.7152,0.0722))*max(dot(n,-uNativeShadowForward),0.0);
    return vec3(clamp(lum/max(S,1e-6)*0.5,0.0,1.0),nativeSunVisibility(n),relightSunVisibility(n,lum,f));}
+  // What stays of the bake once the recorded sun is out. A surface the sun reached holds its light and the sky's: a texel with less than
+  // both was never fully in the sun, whatever the map says. Without that a wall whose shade is as bright as the grazing sun alone lost
+  // all of it on one side of that brightness and nothing on the other, a dark patch with a ragged edge. So the sky's light (RELIGHT_SKY of
+  // a sun facing the surface) always stays, up to the texel's own. The sun also takes its own colour with it, so
+  // the rest has the blue of the shade beside it; at most half of any channel goes that way and the brightness is not changed by it.
+  // uRelightSeam==3 (MVM_RELIGHT_SKY_OFF=1) = one share, and the bake's sunlit colour.
+  vec3 relightRemainder(vec3 n,vec3 lm,vec3 ambientFloor){
+   const vec3 Y=vec3(0.2126,0.7152,0.0722);float lum=dot(lm,Y),facing=max(dot(n,-uNativeShadowForward),0.0);vec3 s0=uNativeSunLm*facing*relightSunVisibility(n,lum,ambientFloor);
+   float least=uRelightSeam>=3?RELIGHT_SHADE:0.0;if(uRelightSeam>=4&&lum>1e-5)least=max(least,min(1.0,RELIGHT_SKY*dot(uNativeSunLm,Y)/lum));
+   float keep=lum>1e-5?clamp((lum-dot(s0,Y))/lum,least,1.0):0.0;vec3 rest=lm*keep;
+   if(uRelightSeam>=4&&keep<1.0&&lum>1e-5){vec3 shade=max(lm-uNativeSunLm*(lum*(1.0-keep)/max(dot(uNativeSunLm,Y),1e-6)),rest*0.5);rest=shade*(lum*keep/max(dot(shade,Y),1e-6));}
+   return max(rest,ambientFloor);
+  }
   vec3 relightLm(vec3 n,vec3 lm,vec3 ambientFloor){
-   const vec3 Y=vec3(0.2126,0.7152,0.0722);float lum=dot(lm,Y);vec3 s0=uNativeSunLm*max(dot(n,-uNativeShadowForward),0.0)*relightSunVisibility(n,lum,ambientFloor);
-   float keep=lum>1e-5?clamp((lum-dot(s0,Y))/lum,uRelightSeam>=3?RELIGHT_SHADE:0.0,1.0):0.0;
-   return max(lm*keep,ambientFloor)*uBakeKeep+uRelightSunLm*max(dot(n,-normalize(uLightDirection)),0.0)*sunVisibility(n);
+   vec3 rest=relightRemainder(n,lm,ambientFloor);
+   return rest*uBakeKeep+uRelightSunLm*max(dot(n,-normalize(uLightDirection)),0.0)*sunVisibility(n);
   }
   vec3 atmRelightLm(vec3 n,vec3 lm,vec3 ambientFloor){
-   const vec3 Y=vec3(0.2126,0.7152,0.0722);float lum=dot(lm,Y);vec3 s0=uNativeSunLm*max(dot(n,-uNativeShadowForward),0.0)*relightSunVisibility(n,lum,ambientFloor);
-   float keep=lum>1e-5?clamp((lum-dot(s0,Y))/lum,uRelightSeam>=3?RELIGHT_SHADE:0.0,1.0):0.0;
-   vec3 rest=max(lm*keep,ambientFloor);vec3 lamp=uAtmNight>0.0?atmLampShare(vWorldPosition,rest):vec3(0.0);
+   vec3 rest=relightRemainder(n,lm,ambientFloor);
+   vec3 lamp=uAtmNight>0.0?atmLampShare(vWorldPosition,rest):vec3(0.0);
    return (rest-lamp)*uBakeKeep+lamp*mix(uBakeKeep,1.0,uAtmNight)+uRelightSunLm*max(dot(n,-normalize(uLightDirection)),0.0)*atmSunVisibility(n);
   }
   vec3 atmLightmapShade(vec3 albedo,vec2 uv){
@@ -508,7 +520,7 @@ SourceLighting.Light? sourceLight;
   RelightEnabled=on;GL.UseProgram(program);GL.Uniform1(mRelightLoc,on?1:0);if(!on)return;
   // Seam guard (relightSunVisibility): 2 = on, its lower bound capped by the live map's nearby visibility; MVM_RELIGHT_SEAM_REACH_OFF=1 =
   // the previous guard without that cap (1); MVM_RELIGHT_SEAM_OFF=1 = the live map alone (0).
-  GL.Uniform1(mRelightSeamLoc,Environment.GetEnvironmentVariable("MVM_RELIGHT_SEAM_OFF")=="1"?0:Environment.GetEnvironmentVariable("MVM_RELIGHT_SEAM_REACH_OFF")=="1"?1:Environment.GetEnvironmentVariable("MVM_RELIGHT_DIP_OFF")=="1"?2:3);
+  GL.Uniform1(mRelightSeamLoc,Environment.GetEnvironmentVariable("MVM_RELIGHT_SEAM_OFF")=="1"?0:Environment.GetEnvironmentVariable("MVM_RELIGHT_SEAM_REACH_OFF")=="1"?1:Environment.GetEnvironmentVariable("MVM_RELIGHT_DIP_OFF")=="1"?2:Environment.GetEnvironmentVariable("MVM_RELIGHT_SKY_OFF")=="1"?3:4);
   var t=LoadTraceSettings();var tint=EnvironmentSunTint(environment);var k=t.SunIntensity/Math.PI;var strength=environment.CustomLighting?environment.SunIntensity:1;
   GL.Uniform3(mNativeSunLmLoc,(float)(k*t.SunColor.R),(float)(k*t.SunColor.G),(float)(k*t.SunColor.B));GL.Uniform3(mRelightSunLmLoc,(float)(k*t.SunColor.R*tint.R*strength),(float)(k*t.SunColor.G*tint.G*strength),(float)(k*t.SunColor.B*tint.B*strength));GL.Uniform1(mBakeKeepLoc,(float)(environment.CustomLighting?environment.BakedBounce:1));
   if(SourceShadowsEnabled){EnsureNativeShadowMap();DrawShadowMap(frame,sourceLight!.SunDirectionNative,true);}
@@ -752,7 +764,7 @@ SourceLighting.Light? sourceLight;
   fogLoc=F("uFog");fogCollapsedLoc=F("uFogCollapsed");fogDensityLoc=F("uFogDensity");fogFalloffLoc=F("uFogFalloff");fogStartLoc=F("uFogStart");fogHeightLoc=F("uFogHeight");fogMinOpacityLoc=F("uFogMinOpacity");fogColorLoc=F("uFogColor");fogDirColorLoc=F("uFogDirColor");
   sourceMeleeSurfaceLoc=F("uSourceMeleeSurface");sourceMeleeMaskLoc=F("uSourceMeleeMask");nativeUniformEmissionLoc=F("uNativeUniformEmission");nativeEmissionLoc=F("uNativeEmission");nativeParticleLoc=F("uNativeParticle");nativeSubUvLoc=F("uNativeSubUv");nativeVertexColorLoc=F("uNativeVertexColor");InitNativeFx();
   GL.UseProgram(program);GL.Uniform1(fogLoc,0);
-  Mark("lighting/mra/fog/ibl/lightmaps/volume");InitProfile.Mark("renderer lighting uploaded");BuildWorld();Mark("world built (materials+batches)");InitProfile.Mark("renderer world uploaded");
+  Mark("lighting/mra/fog/ibl/lightmaps/volume");InitProfile.Mark("renderer lighting uploaded");BuildWorld();MarkFarScenery();Mark("world built (materials+batches)");InitProfile.Mark("renderer world uploaded");
   foreach(var model in scene.ReplayBoltModel.Children.OfType<GeometryModel3D>())bolt.Add(Upload(model));
   // Actor 968 uploads here when its meshes are ready (legacy: always, loaded synchronously); otherwise on the first
   // frame inside its window, which waits for them (EnsureActor), so previews and exports never omit the body.
@@ -989,6 +1001,24 @@ SourceLighting.Light? sourceLight;
  {
   var item=new DrawItem(mesh,first,count);items.Add(item);
   if(farVista&&!mesh.Material.Blend&&!mesh.Material.SourceTranslucent)farVistaItems.Add(item);
+ }
+ // Scenery that reaches past the world's far plane was cut off there, so slices of it slid over the sky as the camera turned (Pearl's hills
+ // outside the dome). Every opaque item with a leaf that far from the middle of the map now also takes part in the far pass, beside the
+ // placements a map pack names itself. The reach is shorter than the far plane because a camera can stand anywhere on the map.
+ // MVM_FAR_SCENERY_OFF=1 = the named placements only.
+ const double FarSceneryReachCm=35_000;
+ void MarkFarScenery()
+ {
+  if(Environment.GetEnvironmentVariable("MVM_FAR_SCENERY_OFF")=="1")return;
+  var placed=world.Where(m=>!m.Bounds.Empty).Select(m=>m.Bounds).ToArray();if(placed.Length==0)return;
+  double Middle(Func<GpuBounds,double> axis){var all=placed.Select(axis).Order().ToArray();return all[all.Length/2];}
+  var x=Middle(b=>b.X);var y=Middle(b=>b.Y);var z=Middle(b=>b.Z);var named=farVistaItems.ToHashSet();
+  bool Reaches(GpuBounds b){if(b.Empty)return false;var dx=Math.Abs(b.X-x)+b.ExtentX;var dy=Math.Abs(b.Y-y)+b.ExtentY;var dz=Math.Abs(b.Z-z)+b.ExtentZ;return dx*dx+dy*dy+dz*dz>FarSceneryReachCm*FarSceneryReachCm;}
+  foreach(var item in items)
+  {
+   if(item.Mesh.Material.Blend||item.Mesh.Material.SourceTranslucent||named.Contains(item))continue;
+   for(var k=item.First;k<item.First+item.Count;k++)if(Reaches(world[k].Bounds)){farVistaItems.Add(item);break;}
+  }
  }
  // Bundled maps can reuse prefetched leaves for both world and shadow batches. Imported maps only stage one
  // world batch at a time and reuse those GPU meshes for shadows.
