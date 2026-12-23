@@ -9,10 +9,11 @@ namespace ValorantMvm;
 // What a match still needs on this PC, looked up in the installed packs.
 static class MatchNeeds
 {
- internal static MatchFacts Read(string? sha, (string Name, string Package)? map, bool agentsMissing, string install, string? build, bool gameFound)
+ internal static MatchFacts Read(string? sha, (string Name, string Package)? map, bool agentsMissing, string install, string? build, bool gameFound) => Of(sha is null ? null : ReplayPacks.ForSha(sha), map, agentsMissing, install, build, gameFound);
+ internal static MatchFacts Of(ReplayPack? pack, (string Name, string Package)? map, bool agentsMissing, string install, string? build, bool gameFound)
  {
-  var pack = sha is null ? null : ReplayPacks.ForSha(sha); var roots = ReplayPacks.AssetRoots(AppContext.BaseDirectory).ToArray(); bool mapReady = agentsMissing, agentsReady = MadeFor(MapPreparationAssets.Characters) || pack is null && !agentsMissing && (PreparedCharacters.Body is not null || RecordedPlayers.Available);
-  var effectsReady = File.Exists(Path.Combine(NativeVfx.DataDirectory, "native-vfx.json")) || MadeFor(MapPreparationAssets.Effects); var obstacles = new Dictionary<string, MatchObstacle>(StringComparer.Ordinal);
+  var roots = ReplayPacks.AssetRoots(AppContext.BaseDirectory).ToArray(); bool mapReady = agentsMissing, agentsReady = MadeFor(MapPreparationAssets.Characters) || pack is null && !agentsMissing && (PreparedCharacters.Body is not null || RecordedPlayers.Available);
+  bool? effectsReady = null; var obstacles = new Dictionary<string, MatchObstacle>(StringComparer.Ordinal);
   if (pack is not null)
   {
    var known = MapPreparationPlan.Maps.FirstOrDefault(m => m.Package.EndsWith("/" + pack.MapCodename, StringComparison.OrdinalIgnoreCase)); if (known.Package is not null) map = known;
@@ -23,12 +24,13 @@ static class MatchNeeds
    if (Roster(pack) is { } roster)
    {
     var without = EffectSets.Lacking(pack, roster, build); effectsReady = without.Count == 0;
-    if (!effectsReady && build is not null && !EffectSets.Fits(pack.Build, build)) obstacles[MapPreparationAssets.Effects.Word] = new($"Abilities of game version {EffectSets.VersionName(build)} do not fit this match ({EffectSets.VersionName(pack.Build)}).", false);
+    if (without.Count > 0 && build is not null && !EffectSets.Fits(pack.Build, build)) obstacles[MapPreparationAssets.Effects.Word] = new($"Abilities of game version {EffectSets.VersionName(build)} do not fit this match ({EffectSets.VersionName(pack.Build)}).", false);
     else Complete(MapPreparationAssets.Effects, without);
    }
   }
-  var app = AppContext.BaseDirectory; var skins = pack?.Cosmetics is { } layer ? Skins(layer.Path, roots, build) : null;
-  return new(install, map, mapReady, agentsReady, skins?.Wanted, effectsReady, GunSoundBank.Find([], app) is not null || MadeFor(MapPreparationAssets.Sounds), MapPreparationAssetFiles.Tools(app), gameFound) { Obstacles = obstacles, Unmade = skins?.Unmade ?? [] };
+  // Without the match's list of players only that there are some can be said.
+  effectsReady ??= File.Exists(Path.Combine(NativeVfx.DataDirectory, "native-vfx.json")) || MadeFor(MapPreparationAssets.Effects); var app = AppContext.BaseDirectory; var skins = pack?.Cosmetics is { } layer ? Skins(layer.Path, roots, build) : null;
+  return new(install, map, mapReady, agentsReady, skins?.Wanted, effectsReady.Value, GunSoundBank.Find([], app) is not null || MadeFor(MapPreparationAssets.Sounds), MapPreparationAssetFiles.Tools(app), gameFound) { Obstacles = obstacles, Unmade = skins?.Unmade ?? [] };
   bool MadeFor(MapPreparationAssets assets) => MapPreparationAssetFiles.Sets(assets, roots).Any(s => build is null || s.Version == build);
   bool Complete(MapPreparationAssets assets, IReadOnlyCollection<string> without)
   {
