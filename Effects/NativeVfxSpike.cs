@@ -24,6 +24,22 @@ static partial class NativeVfxScene
   var spawned=Trs((Vector3D)Ue(o.LocationCm),new(o.PitchDeg,o.YawDeg,o.RollDeg),new(1,1,1));
   return new(body.Mesh!,PawnPath(vfx,o)??(_=>spawned),place,(timeMs-o.StartMs)/1000d,(o.EndMsExclusive-o.StartMs)/1000d,guid,o.ClassPath);
  }
+ // The blast's shells are three emitters of one size that take over from each other (grow, stand, shrink) while their first own parameter runs
+ // from -2 up to 1, stays there and falls to -3. That parameter is their strength here: from nothing at -1 to full at 0. Their colour module
+ // only holds Cascade's own fading alpha for a new module, which would dim and jump at each hand-over, so it is left out. Best guess: the
+ // material's graph is not exported; the picture, the sizes, the times and the parameter are the game's.
+ static bool IsShell(NativeVfx.Emitter e)=>e.Material?.EndsWith("/Radianite_Explosion_Dome",StringComparison.Ordinal)==true;
+ internal static double ShellStrength(double parameter)=>Math.Clamp(1+parameter,0,1);
+ static readonly System.Runtime.CompilerServices.ConditionalWeakTable<NativeVfx.ParticleSystemData,NativeVfx.ParticleSystemData[]> steadyShells=new();
+ static void AddShells(List<Part> parts,NativeVfx vfx,NativeVfx.ParticleSystemData system,NativeVfx.Component component,Matrix3D place,double age,double life,int seed,string name,View view)
+ {
+  // The whole system without that alpha, and its shells alone.
+  var steady=steadyShells.GetValue(system,s=>{var all=s.Emitters.Select(e=>IsShell(e)?e with{Modules=[..e.Modules.Where(m=>NativeVfx.Text(m,"type")!="ParticleModuleColorOverLife")]}:e).ToArray();return [s with{Emitters=all},s with{Emitters=[..all.Where(IsShell)]}];});
+  var at=Trs(component.Location,component.RotationDeg,component.Scale);at.Append(place);var first=parts.Count;AddSystem(parts,vfx,steady[0],new(_=>at,age,life,seed,name+" / "+component.Name),view,false);
+  var strength=new Dictionary<string,double>(StringComparer.Ordinal);foreach(var p in vfx.Evaluate(steady[1],age,seed,life))strength[p.Emitter.Name]=ShellStrength(p.Dynamic is {Length:>0} own?own[0]:1);
+  for(var i=parts.Count-1;i>=first;i--)if(parts[i].Surface.Material.EndsWith("/Radianite_Explosion_Dome",StringComparison.Ordinal))
+  {var alpha=parts[i].Alpha*(float)strength.GetValueOrDefault(parts[i].Source.Split(" / ")[^1],0);if(alpha<=.001f)parts.RemoveAt(i);else parts[i]=parts[i] with{Alpha=alpha};}
+ }
  // Checks only: a made-up record and effect set in place of the open match's.
  internal static (SpikeData Spike,NativeVfx Effects)? SpikeForChecks;
  // Both the raster view (RasterWorld) and the traced one (World) add these.
@@ -34,7 +50,9 @@ static partial class NativeVfxScene
   foreach(var (name,at,start) in running)
   {
    if(vfx.ActorFor(name) is not { } actor)continue;var age=(frame.TimeMs-start)/1000d;var life=actor.Scalars.GetValueOrDefault("InitialLifeSpan",10);if(age>=life+TailMs/1000d)continue;
-   var place=Trs((Vector3D)at,default,new(1,1,1));notes?.Add($"{name}: recorded place and time");AddActor(parts,vfx,actor,new(_=>place,age,life,(int)(start%1000003),name),age<life,view,false);
+   var place=Trs((Vector3D)at,default,new(1,1,1));notes?.Add($"{name}: recorded place and time");var seed=(int)(start%1000003);
+   var shells=actor.Components.Where(c=>c.Visible&&c.Type=="ParticleSystemComponent"&&vfx.System(c.Particle) is { } s&&s.Emitters.Any(IsShell)).ToArray();
+   AddActor(parts,vfx,shells.Length==0?actor:actor with{Components=[..actor.Components.Except(shells)]},new(_=>place,age,life,seed,name),age<life,view,false);foreach(var c in shells)AddShells(parts,vfx,vfx.System(c.Particle)!,c,place,age,life,seed,name,view);
   }
  }
 }

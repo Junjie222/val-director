@@ -995,7 +995,7 @@ internal sealed partial class NativeVfx
  // Iso's loser-kill burst (SEQ_X_FlatLayers_MAT): the instance names only its dissolve inputs (DissolveMask/DissolveOverlay); the graph's
  // own default SEQ_X_FlatLayers_TFX, named after the material, is the hexaflower burst it shows (inferred from the names; the generic rank
  // drew the triangle erosion mask as a full square). Its EdgeMult dissolve is not applied.
- static readonly (string Parent,string Texture)[] TextureRoles=[("/ReverseDepthTest_v2","T_Mask_Ramp_Bar_Vertical_Thin_Middle"),("/SEQ_X_SkyPattern_MAT","SEQ_X_Gear_TFX"),("/SEQ_X_FlatLayers_MAT","SEQ_X_FlatLayers_TFX")];
+ static readonly (string Parent,string Texture)[] TextureRoles=[("/ReverseDepthTest_v2","T_Mask_Ramp_Bar_Vertical_Thin_Middle"),("/SEQ_X_SkyPattern_MAT","SEQ_X_Gear_TFX"),("/SEQ_X_FlatLayers_MAT","SEQ_X_FlatLayers_TFX"),("/Radianite_Explosion_Dome","ball_dieoff")];
  // Materials without texture inputs drawn on meshes whose COLOR_0 alpha is an authored fade (inferred role, listed): Iso's return-marker
  // light pillar (additive, SEQ_X_MarkerLightPillar_SM: alpha 255 at the base, 0 at the top) fades along its height.
  static readonly string[] VertexAlphaRoles=["/SEQ_X_LightPillar_MAT"];
