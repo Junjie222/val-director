@@ -162,11 +162,19 @@ internal sealed class PovFeel
  // Hinge of the authored rotations (viewmodel cm): the median right-hand weapon grip (R_WeaponPoint) of the native rigs in idle, unfired,
  // unscoped frames of this recording, rounded to 0.5 cm (--verify-pov-feel re-measures it). The recording has no shotgun frames, so Shotgun
  // uses the Rifle grip (inferred); Heavy rests on one measured frame. Sidearms, knives and ability hands are held out at arm's length.
+ // Every ability is held differently, so the measured ones have their own point; the others use the ability median (inferred for them).
  internal static Point3D Hinge(WeaponClass c)=>c switch
  {
   WeaponClass.Sidearm=>new(54.5,-17.5,-15.5),WeaponClass.Smg=>new(35,-13,-20.5),WeaponClass.Shotgun=>new(27,-13.5,-19),WeaponClass.Rifle=>new(27,-13.5,-19),WeaponClass.Sniper=>new(24,-14.5,-18.5),
-  WeaponClass.Heavy=>new(24.5,-8,-17.5),WeaponClass.Melee=>new(58,-23.5,-21),_=>new(50.5,-18.5,-13.5)
+  WeaponClass.Heavy=>new(24.5,-8,-17.5),WeaponClass.Melee=>new(58,-23.5,-21),_=>new(36.5,-20,-12.5)
  };
+ static readonly (string Equipment,Point3D Grip)[] abilityHinges=[("Ability_Hunter_Q_RevealBolt_Signature",new(36.5,-20,-12.5)),("Ability_Aggrobot_X_RollyExplosion",new(71,-27.5,-13.5)),("Ability_X_Sequoia_ArenaLineCapture",new(50.5,-18.5,-13.5))];
+ internal static Point3D Hinge(ReplayFrame f)=>Hinge(ClassOf(f),f.Equipment);
+ internal static Point3D Hinge(WeaponClass c,string? equipment)
+ {
+  if(c==WeaponClass.Ability&&equipment is not null)foreach(var (name,grip) in abilityHinges)if(equipment.StartsWith(name,StringComparison.Ordinal))return grip;
+  return Hinge(c);
+ }
  // Authored extra-kick strength per class (Melee and abilities never fire a recorded gun shot).
  static double KickScale(WeaponClass c)=>c switch{WeaponClass.Sidearm=>.75,WeaponClass.Smg=>.55,WeaponClass.Shotgun=>1.5,WeaponClass.Sniper=>1.8,WeaponClass.Heavy=>.9,WeaponClass.Melee or WeaponClass.Ability=>0,_=>1};
  // ---- closed-form noise (1D gradient noise, quintic fade, C2), deterministic for a seed
@@ -281,7 +289,7 @@ internal sealed class PovFeel
    }
   }
   // intrinsic (weapon-space) transform: walk bob + authored kick about the class hinge, then the class pivot offset
-  var hinge=Hinge(c);var off=s.Offset(c);var offsetVm=new Vector3D(off.X,-off.Y,off.Z);
+  var hinge=Hinge(c,f.Equipment);var off=s.Offset(c);var offsetVm=new Vector3D(off.X,-off.Y,off.Z);
   double sinP=Math.Sin(phase),dip=(1-Math.Cos(2*phase))/2;
   var bobT=new Vector3D(-.15*dip*env*s.WalkSway,-.55*sinP*env*s.WalkSway,-.40*dip*env*s.WalkSway);
   var bobYaw=-.6*Math.Sin(phase-.5)*env*s.WalkTilt;var bobPitch=.5*Math.Sin(2*phase)*env*s.WalkTilt;var bobRoll=1.4*sinP*env*s.WalkTilt;

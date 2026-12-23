@@ -8,6 +8,14 @@ public partial class App : Application
  protected override async void OnStartup(StartupEventArgs e)
  {
   base.OnStartup(e);LaunchDefaults.Apply(e.Args);
+  // A failing check closes its window first, which would end the app with code 0 before the failure is reported.
+  if(e.Args.Length>0&&e.Args[0].StartsWith("--verify",StringComparison.Ordinal))ShutdownMode=ShutdownMode.OnExplicitShutdown;
+  // Tests exactly that: a window opens and closes, and the failure comes later. The exit code must be 1.
+  if(e.Args is ["--verify-failure-exit-code"])
+  {
+   try{var window=new Window{Width=80,Height=60,Left=-4000,WindowStartupLocation=WindowStartupLocation.Manual,ShowInTaskbar=false,ShowActivated=false};window.Show();window.Close();await Task.Delay(500);throw new InvalidOperationException("expected");}
+   catch(InvalidOperationException){Shutdown(1);}return;
+  }
   if(e.Args.Length is 5 or 8&&e.Args[0]=="--export-photographic-scene")
   {
    ShutdownMode=ShutdownMode.OnExplicitShutdown;try

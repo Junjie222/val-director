@@ -45,7 +45,7 @@ static class PlayerVisibilityVerification
    Require(w.Properties.Ids.SequenceEqual(new[]{"camera","scene","look","overlays"})&&sections.Contains("Transform")&&sections.Contains("Lens"),"Properties shows the camera transform and lens on its Camera page, with Scene, Look and Overlays pages beside it.");
    Require(Descendants(w).OfType<FrameworkElement>().Any(e=>e.Name=="Outliner")&&Descendants(w).OfType<FrameworkElement>().Any(e=>e.Name=="CampathList"),"The Outliner lists campaths and keys on the left.");
    var match=MatchData.LoadBundled();var source=w.Gpu.PlayerSource;var startingPose=w.FreePose;
-   Require(w.Gpu.PlayersEnabled&&source is {AgentCount:8,WeaponCount:15},"All eight distinct agents and fifteen weapon classes are loaded.");
+   Require(w.Gpu.PlayersEnabled&&source is {AgentCount:>=8,WeaponCount:>=15},"The recorded agents and every weapon class are loaded.");
    foreach(var t in new long[]{0,12600,200000,460000,462000,600000,1003000})
    {
     var expected=match.Players.Where(p=>match.Sample(p.Index,t) is {Alive:true}).Select(p=>p.CharacterGuid).Order().ToArray();

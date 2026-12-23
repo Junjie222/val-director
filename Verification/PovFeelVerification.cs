@@ -138,7 +138,7 @@ static class PovFeelVerification
    var posOnly=D.With("Handheld.Amount",2).With("Handheld.Rotation",0).With("Handheld.WeaponFollows",0);double posErr=0,posMoved=0;var posFrames=0;
    foreach(var (p,_,f) in samples.Take(150))
    {
-    var r=feel.Apply(f,p,posOnly);if(r.Feel is not { } pf||r.Camera==f.Camera)continue;posFrames++;posMoved=Math.Max(posMoved,(new Point3D(r.Camera.X,r.Camera.Y,r.Camera.Z)-new Point3D(f.Camera.X,f.Camera.Y,f.Camera.Z)).Length);var g=PovFeel.Hinge(PovFeel.ClassOf(f));
+    var r=feel.Apply(f,p,posOnly);if(r.Feel is not { } pf||r.Camera==f.Camera)continue;posFrames++;posMoved=Math.Max(posMoved,(new Point3D(r.Camera.X,r.Camera.Y,r.Camera.Z)-new Point3D(f.Camera.X,f.Camera.Y,f.Camera.Z)).Length);var g=PovFeel.Hinge(f);
     foreach(var v in new[]{g,g+new Vector3D(25,0,0),new Point3D(60,0,0)})posErr=Math.Max(posErr,(Place(r.Camera,pf.Viewmodel.Apply(v))-Place(f.Camera,v)).Length);
    }
    stats["WeaponFollowsOff"]=new{BetweenMaxErrorCm=betweenErr,PositionOnly=new{Frames=posFrames,MaxCameraMoveCm=posMoved,MaxWeaponErrorCm=posErr}};
@@ -154,7 +154,7 @@ static class PovFeelVerification
     var onR=feel.Apply(f,p,rotOn);var offR=feel.Apply(f,p,rotOff);if(onR.Feel is not { } fon||offR.Feel is not { } foff||onR.Camera!=offR.Camera||offR.Camera==f.Camera)continue;rotFrames++;
     var held=f.Camera;var cam=offR.Camera;var fov=GeneralPovWeapon.ViewmodelFov(offR);var tv=Math.Tan(fov*Math.PI/360);var pinnedVm=PovFeel.Between(held,cam);
     // probes: the screen centre (kind 0), a ring at 30% of the half-frame (kind 1), the class grip and a point 25 cm ahead of it (kind 2)
-    var points=new List<(Point3D V,int Kind)>{(new(60,0,0),0)};for(var q=0;q<8;q++){var ang=q*Math.PI/4;points.Add((new(60,-Math.Cos(ang)*.3*60*tv,Math.Sin(ang)*.3*60*tv*SH/SW),1));}var g=PovFeel.Hinge(PovFeel.ClassOf(f));points.Add((g,2));points.Add((g+new Vector3D(25,0,0),2));
+    var points=new List<(Point3D V,int Kind)>{(new(60,0,0),0)};for(var q=0;q<8;q++){var ang=q*Math.PI/4;points.Add((new(60,-Math.Cos(ang)*.3*60*tv,Math.Sin(ang)*.3*60*tv*SH/SW),1));}var g=PovFeel.Hinge(f);points.Add((g,2));points.Add((g+new Vector3D(25,0,0),2));
     foreach(var (v0,kind) in points)
     {
      var v=fon.Viewmodel.Apply(v0);var s0=VmScreen(v,fov);var world=WorldScreen(cam,Ray(held,s0,1000))-s0;var shown=VmScreen(foff.Viewmodel.Apply(v0),fov)-s0;var pinned=VmScreen(pinnedVm.Apply(v),fov)-s0;
@@ -189,7 +189,7 @@ static class PovFeelVerification
     if(plan.SpeedCmPerSecond>400&&e.Ads<.01){running++;if(e.BobEnvelope>.3)runningBob++;if(Math.Abs(e.BobPhase-2*Math.PI*plan.Cycle)<1e-9)syncExact++;}
    }
    var run=samples.FirstOrDefault(x=>motion.Sample(x.P,x.T).SpeedCmPerSecond>500);
-   if(run.F is not null){VmTransform? last=null;for(var t=run.T-300;t<=run.T+300;t++){var f=Frame(run.P,t);if(!f.FirstPersonWeapon)continue;var e=feel.Evaluate(f,run.P,walk);var tip=PovFeel.Hinge(e.Class)+new Vector3D(25,0,0);if(last is { } l)bobStep=Math.Max(bobStep,(e.Intrinsic.Apply(tip)-l.Apply(tip)).Length);last=e.Intrinsic;}}
+   if(run.F is not null){VmTransform? last=null;for(var t=run.T-300;t<=run.T+300;t++){var f=Frame(run.P,t);if(!f.FirstPersonWeapon)continue;var e=feel.Evaluate(f,run.P,walk);var tip=PovFeel.Hinge(f)+new Vector3D(25,0,0);if(last is { } l)bobStep=Math.Max(bobStep,(e.Intrinsic.Apply(tip)-l.Apply(tip)).Length);last=e.Intrinsic;}}
    stats["WalkBob"]=new{StandingFrames=standing,StandingIdentity=standingIdentity,RunningFrames=running,RunningWithBob=runningBob,StepSyncExact=syncExact,MaxTranslationStepCmPerMs=bobStep};
    Require(standing>20&&standingIdentity==standing,$"Walk bob is exactly zero when the recording stands still ({standing} frames)");
    Require(running>20&&runningBob==running&&syncExact==running&&bobStep<.15,$"Running frames ({running}) bob from the recorded speed, exactly on PovMotion's reconstructed (inferred) stride phase at step sync 100%, continuously (a point 25 cm ahead of the grip moves at most {bobStep:0.000} cm per ms)");
@@ -263,19 +263,30 @@ static class PovFeelVerification
     foreach(var (p,t,f) in samples)
     {
      if(pts.Count>=40)break;if(PovFeel.ClassOf(f)!=c||motion.Sample(p,t).IdleWeight<.95||(GeneralPovWeapon.AdsSelector?.Invoke(f)??0)>0||shots.LastForPlayer(p,t,1500) is not null)continue;
+     // Iso's ultimate plays one source clip without layered poses; its grip is measured with the single abilities below.
+     if(c==WeaponClass.Ability&&GeneralPovWeapon.AbilitySelector?.Invoke(f) is not {Layered:not null})continue;
      if(GeneralPovWeapon.Sample(f) is not { } m||rig.ArmBoneUe(m,"R_WeaponPoint") is not { } bone)continue;pts.Add(new(bone.OffsetX,-bone.OffsetY,bone.OffsetZ));
      if(c==WeaponClass.Ability)
      {
-      var request=GeneralPovWeapon.AbilitySelector?.Invoke(f);var wrapped=PovFeelModels.TryUnwrap(m,out _,out _);abilityNativeOnly&=!wrapped&&request is not null;
+      var request=GeneralPovWeapon.AbilitySelector?.Invoke(f);var wrapped=PovFeelModels.TryUnwrap(m,out _,out _);abilityNativeOnly&=!wrapped&&request is {Layered:not null};
       abilityGripSamples.Add(new{Player=p,TimeMs=t,f.Equipment,request?.LibraryWeapon,request?.State,request?.Evidence,Pose=GeneralPovWeapon.PoseInfo(f),Wrapped=wrapped,GripCm=new[]{bone.OffsetX,-bone.OffsetY,bone.OffsetZ}});
      }
     }
-    var h=PovFeel.Hinge(c);var med=pts.Count==0?(Point3D?)null:new Point3D(Median(pts.Select(x=>x.X)),Median(pts.Select(x=>x.Y)),Median(pts.Select(x=>x.Z)));var dist=med is { } q?(q-h).Length:double.NaN;if(c!=WeaponClass.Ability&&pts.Count>=5&&dist>4)hingeOk=false;
+    var h=PovFeel.Hinge(c);var med=pts.Count==0?(Point3D?)null:new Point3D(Median(pts.Select(x=>x.X)),Median(pts.Select(x=>x.Y)),Median(pts.Select(x=>x.Z)));var dist=med is { } q?(q-h).Length:double.NaN;if(pts.Count>=5&&dist>4)hingeOk=false;
     hinges.Add(new{Class=PovFeel.Label(c),Frames=pts.Count,MeasuredCm=med is { } r?new[]{r.X,r.Y,r.Z}:null,UsedCm=new[]{h.X,h.Y,h.Z},DistanceCm=double.IsNaN(dist)?(double?)null:dist});
    }
    stats["Hinges"]=hinges;stats["AbilityGripSamples"]=abilityGripSamples;
    Require(abilityGripSamples.Count==40&&abilityNativeOnly,"Ability hinge calibration uses 40 recorded native EqP idle grips before any POV-feel wrapper transform");
-   Require(hingeOk,"Each gun class's and the knife's rotation hinge sits within 4 cm of the measured median R_WeaponPoint (right-hand weapon grip) of its idle native frames; abilities share one point, because each is held differently");
+   var single=new Dictionary<string,List<(bool Idle,Point3D Grip)>>(StringComparer.Ordinal);
+   foreach(var (p,t,f) in samples)
+   {
+    if(PovFeel.ClassOf(f)!=WeaponClass.Ability||f.Equipment is not { } held||motion.Sample(p,t).IdleWeight<.95)continue;if(!single.TryGetValue(held,out var grips))single[held]=grips=[];if(grips.Count>=80)continue;
+    if(GeneralPovWeapon.Sample(f) is not { } m||rig.ArmBoneUe(m,"R_WeaponPoint") is not { } bone)continue;grips.Add((GeneralPovWeapon.AbilitySelector?.Invoke(f)?.State=="idle",new(bone.OffsetX,-bone.OffsetY,bone.OffsetZ)));
+   }
+   var singleRows=single.Where(x=>x.Value.Count>0).Select(x=>{var idle=x.Value.Where(g=>g.Idle).ToList();var use=(idle.Count>=3?idle:x.Value).Select(g=>g.Grip).ToList();var m=new Point3D(Median(use.Select(g=>g.X)),Median(use.Select(g=>g.Y)),Median(use.Select(g=>g.Z)));var h=PovFeel.Hinge(WeaponClass.Ability,x.Key);return new{Equipment=x.Key,Frames=use.Count,Idle=idle.Count>=3,MeasuredCm=new[]{m.X,m.Y,m.Z},UsedCm=new[]{h.X,h.Y,h.Z},DistanceCm=(m-h).Length};}).ToList();
+   stats["AbilityHinges"]=singleRows;
+   Require(singleRows.Count>0&&singleRows.Where(x=>x.Frames>=3).All(x=>x.DistanceCm<=4),"Each recorded ability with three or more measured frames turns about a point within 4 cm of its own grip ("+string.Join(", ",singleRows.Where(x=>x.Frames>=3).Select(x=>$"{x.Equipment.Split(' ')[0]} {x.DistanceCm:0.0} cm"))+")");
+   Require(hingeOk,"Each class's rotation hinge sits within 4 cm of the measured median R_WeaponPoint (right-hand weapon grip) of its idle native frames");
    // ---- the showcase moment: mid-strafe, turning, a rifle, not scoped, inside the recovered map
    var candidates=new List<(int P,long T,double Score)>();
    for(var p=0;p<match.Players.Count;p++)foreach(var sp in sv.Spans(p))for(var t=sp.Start+800;t<sp.End-800;t+=100)
