@@ -1,0 +1,369 @@
+"""Turns one agent's EffectAssetExport into the effect bundle the program reads (schema mvm-native-vfx-1): every ability class with
+its inherited components, every effect container, the Cascade particle systems they use, material parameters with their parent
+defaults, pictures and meshes. Values are the game's own; nothing is invented. What is missing is listed with its reason."""
+import json, os, re, sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'mapkit'))
+from mk_common import long_path, sha256  # noqa: E402
+from effect_source import inner_name, leaf, package_of, png_size, reference  # noqa: E402
+
+DRAWN = ('StaticMeshComponent', 'ParticleSystemComponent', 'SkeletalMeshComponent', 'InstancedStaticMeshComponent')
+# Property that carries each component field, so a child's template overrides only what it states itself.
+FIELDS = {'location': ('RelativeLocation',), 'rotation': ('RelativeRotation',), 'scale': ('RelativeScale3D',), 'visible': ('bVisible',), 'hidden': ('bHiddenInGame',), 'auto_activate': ('bAutoActivate',),
+          'particle': ('Template',), 'mesh': ('StaticMesh', 'SkeletalMesh'), 'materials': ('OverrideMaterials',), 'warmup': ('WarmupTime',)}
+PERSPECTIVE = {'HUD_Particle_Template': 'HUD', 'EmitterTemplate1P': '1P', 'EmitterTemplate3P': '3P', 'ParticleTemplate': 'HUD', 'Template': 'component', 'EnemyTemplate': 'team-enemy', 'AllyTemplate': 'team-ally'}
+ATTACH = {'1P': ('AttachPoint1P', 'EmitterOffset1P', 'EmitterRotation1P', 'EmitterScale1P'), '3P': ('AttachPoint3P', 'EmitterOffset3P', 'EmitterRotation3P', 'EmitterScale3P')}
+SPAWNERS = {'Comp_FXC_SpawnParticle_Team': ('AllyTemplate', 'EnemyTemplate'), 'EffectParticlesComponent': ('AllyTemplate3P', 'EnemyTemplate3P')}
+ALLIANCE = ('SetupAllianceParticles', 'SetupParticleAlliance', 'UpdateParticlePerspective', 'UpdateAllyEnemyFresnel')
+COMPONENTS = '/Game/Characters/Components/'
+SKELETONS = ('/Game/Characters/_Core/1P/Models/FP_Core_Skeleton', '/Game/Characters/_Core/3P/Models/Core_Skeleton')
+MAX_PICTURE, MAX_SIDE, MAX_MESH = 32 << 20, 4096, 64 << 20  # what the program accepts
+
+
+def number(value): return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def graph_switches(cached):
+    """{name: value} of a graph's static switches: the parameter names of kind 7 beside their values."""
+    names = [p.get('Name') for p in (cached.get('RuntimeEntries[7]') or {}).get('ParameterInfoSet') or []]; values = cached.get('StaticSwitchValues') or []
+    return dict(zip(names, values)) if len(names) == len(values) else {}
+
+
+class Bundle:
+    def __init__(self, source):
+        self.s = source; self.materials = {}; self.particles = {}; self.meshes = {}; self.actors = {}; self.fxc_spawns = {}; self.missing = {}; self.visiting = set(); self.hud = {}
+
+    def need(self, path, kind):
+        path = package_of(path)
+        if path and path.startswith(('/Game/', '/Engine/')) and '/Console/' not in path: self.missing.setdefault(path, (kind, self.s.error(path) or ('not a flat picture' if kind == 'texture' else '')))
+
+    def parent(self, path):
+        found = self.s.name(self.s.parent(path)); return found if found and found.startswith('/Game/') and found != path else None  # a native parent is not part of a bundle
+
+    def picture(self, path): return self.s.kind(path) == 'texture' and self.s.file(path, '.png') is not None
+    def model(self, path): return self.s.kind(path) == 'mesh' and self.s.file(path, '.glb') is not None
+
+    # ---- materials: the instance chain's own values first, then the root graph's defaults
+    def material(self, ref):
+        path = reference(ref) if isinstance(ref, dict) else package_of(ref)
+        if not path: return None
+        path = self.s.name(path)
+        if path in self.materials: return path
+        chain = []; at = path; textures = {}; named = {}; described = {}; scalars = {}; vectors = {}; switches = {}; low = ({}, {}, {}); blend = shading = clip = two_sided = dynamic = expression = None; graph = {}
+        for _ in range(10):
+            data = self.s.main(at) if self.s.kind(at) == 'material' else None
+            if data is None: self.need(at, 'material'); chain.append({'path': at, 'missing': True}); break
+            props = data.get('Properties') or {}; kind = data.get('Type'); over = props.get('BasePropertyOverrides') or {}; chain.append({'path': at, 'type': kind}); root = kind == 'Material'
+            for p in props.get('ScalarParameterValues') or []: scalars.setdefault(p['ParameterInfo']['Name'], p['ParameterValue'])
+            for p in props.get('VectorParameterValues') or []: vectors.setdefault(p['ParameterInfo']['Name'], p['ParameterValue'])
+            for p in props.get('TextureParameterValues') or []:
+                found = reference(p.get('ParameterValue'))
+                if found: textures.setdefault(p['ParameterInfo']['Name'], self.s.name(found)); named.setdefault(p['ParameterInfo']['Name'], self.s.name(found))
+            for p in (props.get('StaticParametersRuntime') or props.get('StaticParameters') or {}).get('StaticSwitchParameters') or []: switches.setdefault((p.get('ParameterInfo') or {}).get('Name'), p.get('Value'))
+            about = self.s.description(at); values = about.get('Parameters') or {}
+            for into, key in zip(low, ('Scalars', 'Colors', 'Switches')):
+                for name, value in (values.get(key) or {}).items(): into.setdefault(name, value)
+            for name, value in (about.get('Textures') or {}).items():
+                found = package_of(value) if isinstance(value, str) else None
+                if found and name != leaf(found) and not (name.startswith('PM_') and found.startswith('/Engine/')): described.setdefault(name, self.s.name(found))
+            # An instance's override counts only when its flag is set; a set flag without a value means the engine's default.
+            if root:
+                if clip is None: clip = props.get('OpacityMaskClipValue', 0.3333)
+                if two_sided is None: two_sided = bool(props.get('TwoSided', False))
+                blend = blend or props.get('BlendMode') or 'EBlendMode::BLEND_Opaque'; shading = shading or props.get('ShadingModel') or 'EMaterialShadingModel::MSM_DefaultLit'
+                for texture in data.get('ReferencedTextures') or []:
+                    found = reference(texture)
+                    if found and not found.startswith('/Engine/'): textures.setdefault('__referenced__' + leaf(found), self.s.name(found))  # the engine's own grids and test pictures only fill unused inputs
+                cached = data.get('CachedExpressionData') or {}; graph = graph_switches(cached)
+                if isinstance(cached.get('DynamicParameterNames'), list): dynamic = [str(x) for x in cached['DynamicParameterNames']]
+                if cached.get('DynamicParameterNames') or cached.get('FunctionInfos'):
+                    expression = {'dynamic_parameters': list(cached.get('DynamicParameterNames') or []), 'functions': sorted({reference((f or {}).get('Function')) for f in cached.get('FunctionInfos') or []} - {None})}
+                break
+            if clip is None and over.get('bOverride_OpacityMaskClipValue'): clip = over.get('OpacityMaskClipValue', 0.3333)
+            if two_sided is None and over.get('bOverride_TwoSided'): two_sided = bool(over.get('TwoSided', False))
+            if blend is None and over.get('bOverride_BlendMode'): blend = over.get('BlendMode') or 'EBlendMode::BLEND_Opaque'
+            if shading is None and over.get('bOverride_ShadingModel'): shading = over.get('ShadingModel') or 'EMaterialShadingModel::MSM_DefaultLit'
+            parent = reference(props.get('Parent'))
+            if not parent: break
+            at = self.s.name(parent)
+        for into, found in zip((scalars, vectors, switches), low):
+            for name, value in found.items(): into.setdefault(name, value)
+        for name, found in described.items(): named.setdefault(name, found)
+        for found in {*textures.values(), *named.values()}:
+            if not self.picture(found): self.need(found, 'texture')
+        result = {'chain': chain, 'blend': blend or 'EBlendMode::BLEND_Opaque', 'shading': shading or 'EMaterialShadingModel::MSM_DefaultLit', 'scalars': scalars, 'vectors': vectors,
+                  'textures': {k: v for k, v in textures.items() if self.picture(v)}, 'switches': switches, 'clip': clip, 'two_sided': two_sided, 'texture_params': {k: v for k, v in named.items() if self.picture(v)}}
+        if graph: result['switch_defaults'] = graph  # what the graph uses for a switch no instance states
+        if expression: result['expression'] = expression
+        if dynamic is not None: result['dynamic_names'] = dynamic
+        self.materials[path] = result; return path
+
+    # ---- particle systems: every emitter's first detail level, modules verbatim
+    def particle(self, ref):
+        path = reference(ref) if isinstance(ref, dict) else package_of(ref)
+        if not path: return None
+        path = self.s.name(path)
+        if path in self.particles: return path
+        system = self.s.main(path) if self.s.kind(path) == 'particle' else None
+        if system is None: self.need(path, 'particle'); return path
+        props = system.get('Properties') or {}; emitters = []
+
+        def baked(value):
+            # A distribution the cook left without a lookup table is evaluated from its own object, kept beside it as 'Resolved'.
+            if isinstance(value, list): return [baked(x) for x in value]
+            if not isinstance(value, dict): return value
+            out = {k: baked(x) for k, x in value.items()}; source = value.get('Distribution'); table = value.get('Table') or {}
+            if isinstance(source, dict) and source.get('ObjectPath') and not (table.get('Values') and table.get('EntryCount', 1) != 0):
+                found = self.s.resolve(path, source)
+                if found: out['Resolved'] = {'Type': found.get('Type'), 'Properties': found.get('Properties') or {}}
+            return out
+
+        def module(ref):
+            found = self.s.resolve(path, ref) if ref else None
+            return {'type': found.get('Type'), 'name': found.get('Name'), 'properties': baked(found.get('Properties') or {})} if found else None
+
+        for item in props.get('Emitters') or []:
+            emitter = self.s.resolve(path, item)
+            if not emitter: continue
+            own = emitter.get('Properties') or {}; levels = own.get('LODLevels') or []; level = self.s.resolve(path, levels[0]) if levels else None
+            if not level: continue
+            level = level.get('Properties') or {}; required, spawn, typedata = (module(level.get(k)) for k in ('RequiredModule', 'SpawnModule', 'TypeDataModule')); modules = [m for m in map(module, level.get('Modules') or []) if m]
+            material = self.material(((required or {}).get('properties') or {}).get('Material')) if ((required or {}).get('properties') or {}).get('Material') else None
+            if typedata and typedata['type'] == 'ParticleModuleTypeDataMesh': self.mesh(typedata['properties'].get('Mesh'))
+            for m in modules:
+                for override in m['properties'].get('MeshMaterials') or []: self.material(override)
+            emitters.append({'name': emitter.get('Name'), 'type': emitter.get('Type'), 'enabled': level.get('bEnabled', True), 'emitter': own.get('EmitterName'), 'required': required, 'spawn': spawn, 'typedata': typedata, 'modules': modules, 'material': material})
+        slots = {x['Name']: self.material(x['Material']) for x in props.get('NamedMaterialSlots') or [] if isinstance(x, dict) and x.get('Name') and isinstance(x.get('Material'), dict)}
+        self.particles[path] = {'emitters': emitters, 'named_slots': slots, 'system': {k: props[k] for k in ('SystemUpdateMode', 'UpdateTime_FPS', 'WarmupTime', 'Delay', 'bOrientZAxisTowardCamera', 'FixedRelativeBoundingBox') if k in props}}
+        return path
+
+    def mesh(self, ref):
+        path = reference(ref) if isinstance(ref, dict) else package_of(ref)
+        if not path: return None
+        path = self.s.name(path)
+        if path in self.meshes: return path
+        if not self.model(path): self.need(path, 'mesh'); return path
+        slots = [package_of(slot.get('Material')) for slot in (self.s.facts(path) or {}).get('MaterialSlots') or []]; self.meshes[path] = {'glb': True, 'slots': [self.material(slot) if slot else None for slot in slots]}
+        return path
+
+    # ---- classes
+    def fxc_reference(self, value):
+        found = reference(value, 'BlueprintGeneratedClass'); return self.s.name(found) if found and inner_name(value.get('ObjectName')).startswith('FXC_') else None
+
+    def curve(self, value):
+        path = reference(value, 'CurveFloat')
+        if not path: return None
+        data = self.s.main(path)
+        if data is None: self.need(path, 'curve'); return None
+        return {'path': path, 'keys': [{'time': k.get('Time'), 'value': k.get('Value'), 'interp': k.get('InterpMode')} for k in ((data.get('Properties') or {}).get('FloatCurve') or {}).get('Keys') or []]}
+
+    def actor(self, path):
+        path = self.s.name(path)
+        if not path or path in self.actors or path in self.visiting: return
+        if not self.s.objects(path): self.need(path, 'class'); self.actors[path] = {'missing': True}; return
+        self.visiting.add(path); objects = [(item['Name'], item.get('Data') or {}) for item in self.s.objects(path)]; nodes = {}; components = []; other = []; spawners = []; states = []
+        for name, data in objects:
+            if name.startswith('SCS_Node'):
+                node = data.get('Properties') or {}; nodes[name] = (inner_name((node.get('ComponentTemplate') or {}).get('ObjectName')), [inner_name(c.get('ObjectName')) for c in node.get('ChildNodes') or []])
+        above = {nodes[child][0]: template for template, children in nodes.values() for child in children if child in nodes}
+        for name, data in objects:
+            kind = data.get('Type') or ''; props = data.get('Properties') or {}
+            if kind in DRAWN:
+                c = {'name': name, 'type': kind, 'parent': above.get(name), 'location': props.get('RelativeLocation'), 'rotation': props.get('RelativeRotation'), 'scale': props.get('RelativeScale3D'), 'visible': props.get('bVisible', True),
+                     'hidden': props.get('bHiddenInGame', False), 'auto_activate': props.get('bAutoActivate', True), 'warmup': props.get('WarmupTime'), '_keys': set(props)}
+                if kind == 'ParticleSystemComponent': c['particle'] = self.particle(props.get('Template')) if props.get('Template') else None
+                else: c['mesh'] = self.mesh(props.get('StaticMesh') or props.get('SkeletalMesh')); c['materials'] = [self.material(m) if m else None for m in props.get('OverrideMaterials') or []]
+                components.append(c)
+            elif name.endswith('_GEN_VARIABLE') and kind != 'SceneComponent':
+                # Sound, montage, state and movement components are not drawn; their names tell a silent container from a missing one.
+                entry = {'name': name, 'type': kind, 'assets': sorted({leaf(v['ObjectPath']) for v in props.values() if isinstance(v, dict) and isinstance(v.get('ObjectPath'), str) and v['ObjectPath'].startswith('/Game/')})}
+                fxc = {k: v for k, v in ((k, self.fxc_reference(v)) for k, v in props.items()) if v}; move = {k: props[k] for k in ('ProjectileSpeed', 'ProjectileGravityScale', 'InitialSpeed', 'MaxSpeed') if number(props.get(k))}
+                if fxc: entry['fxc'] = fxc
+                if move and 'Movement' in kind: entry['movement'] = move
+                other.append(entry)
+            if 'TimerLength' in props:
+                states.append({'name': name, 'type': kind, 'timer': props.get('TimerLength'), 'effects': [reference(((e or {}).get('Effect') or {}).get('EffectType')) for e in props.get('StateEffects') or []],
+                               'buffs': [reference((b or {}).get('BuffClass')) for b in props.get('StateBuffs') or []]})
+        defaults = self.s.defaults(path); scalars = {k: v for k, v in defaults.items() if number(v)}; flags = {k: v for k, v in defaults.items() if isinstance(v, bool)}
+        templates = {k: self.particle(v) for k, v in defaults.items() if reference(v, 'ParticleSystem')}
+        curves = {name: data.get('Properties') or {} for name, data in objects if name.startswith('CurveFloat') or name.endswith('_Template') and data.get('Type') == 'TimelineTemplate'}
+        fxc = {k: v for k, v in ((k, self.fxc_reference(v)) for k, v in defaults.items()) if v}; curve_refs = {k: v for k, v in ((k, self.curve(v)) for k, v in defaults.items()) if v}
+        for name, data in objects:
+            if name.startswith('Default__'): continue
+            props = data.get('Properties') or {}
+            for key in ('AppliedFXC', 'EffectClass'):
+                if self.fxc_reference(props.get(key)): fxc[f'{key}:{name}'] = self.fxc_reference(props[key])
+            if any(reference(props.get(k), 'ParticleSystem') for k in ('EnemyTemplate', 'AllyTemplate')):
+                spawners.append({'component': name, 'type': data.get('Type'), 'ally': self.particle(props.get('AllyTemplate') or {}), 'enemy': self.particle(props.get('EnemyTemplate') or {}), 'scale': props.get('Scale'), 'offset': props.get('Offset'),
+                                 'rotation': props.get('Rotation'), 'stop_on_effect_stop': props.get('StopEmitterOnEffectStop'), 'stop_behavior': props.get('StopEffectBehavior')})
+        for found in list(fxc.values()): self.actor(found)
+        duration = ((defaults.get('DurationMagnitude') or {}).get('ScalableFloatMagnitude') or {}).get('Value')
+        if number(duration): scalars['DurationMagnitude'] = duration
+        parent = self.parent(path)
+        if parent:
+            self.actor(parent); base = self.actors.get(parent) or {'missing': True}
+            if not base.get('missing'):
+                own = {c['name']: c for c in components}; merged = []
+                for c in base['components']:
+                    c = {**c, 'inherited_from': parent}; mine = own.pop(c['name'], None)
+                    if mine: c.update({k: mine[k] for k, keys in FIELDS.items() if k in mine and any(x in mine['_keys'] for x in keys)})
+                    merged.append(c)
+                components = merged + list(own.values()); mine = {o['name'] for o in other}; other = [o for o in base['other_components'] if o['name'] not in mine] + other
+                scalars, flags, curves, templates, fxc, curve_refs = ({**(base.get(k) or {}), **v} for k, v in (('scalars', scalars), ('flags', flags), ('curves', curves), ('templates', templates), ('fxc', fxc), ('curve_refs', curve_refs)))
+                mine = {x['component'] for x in spawners}; spawners = [x for x in base.get('spawners') or [] if x['component'] not in mine] + spawners
+        self.actors[path] = result = {'components': components, 'scalars': scalars, 'flags': flags, 'curves': curves, 'templates': templates, 'parent': parent, 'other_components': other}
+        for key, value in (('fxc', fxc), ('spawners', spawners), ('curve_refs', curve_refs), ('states', states), ('alliance', sorted(name for name, _ in objects if name in ALLIANCE))):
+            if value: result[key] = value
+        self.visiting.discard(path)
+
+    # ---- effect containers: particles on a player or the screen
+    def container_particles(self, path):
+        if path in self.hud: return self.hud[path]
+        self.hud[path] = []; own = []; raw = {}
+        for item in self.s.objects(path):
+            props = (item.get('Data') or {}).get('Properties') or {}; raw[item['Name']] = props
+            for key, perspective in PERSPECTIVE.items():
+                if not reference(props.get(key), 'ParticleSystem'): continue
+                attach, offset, rotation, scale = ATTACH.get(perspective, (None,) * 4)
+                own.append({'component': item['Name'], 'particle': self.particle(props[key]), 'offset': props.get('ParticleOffset'), 'socket': props.get('AttachSocket'), 'attach_camera': props.get('Attach1PEffectToCamera', key.startswith('HUD')), 'key': key,
+                            'perspective': perspective, 'attach_point': props.get(attach) if attach else None, 'emitter_offset': props.get(offset) if offset else None, 'emitter_rotation': props.get(rotation) if rotation else None,
+                            'emitter_scale': props.get(scale) if scale else None, 'duration': props.get('ParticleDuration'), 'type': item['Type'], 'start_active': props.get('StartActive', True), 'cosmetic_mesh': props.get('AttachToCosmeticMesh', False)})
+        parent = (self.actors.get(path) or {}).get('parent'); inherited = []
+        if parent and parent in self.actors and leaf(parent).startswith('FXC_'):
+            mine = {(h['component'], h['key']) for h in own}
+            for h in self.container_particles(parent):
+                if (h['component'], h['key']) in mine: continue
+                h = {**h, 'inherited_from': h.get('inherited_from') or parent}; props = raw.get(h['component']) or {}
+                if 'ParticleDuration' in props: h['duration'] = props['ParticleDuration']
+                if 'ParticleOffset' in props: h['offset'] = props['ParticleOffset']
+                inherited.append(h)
+        self.hud[path] = inherited + own; return self.hud[path]
+
+    # ---- effect containers a world actor plays
+    def container_spawns(self, path, depth=0):
+        path = self.s.name(path)
+        if path in self.fxc_spawns: return self.fxc_spawns[path]
+        self.fxc_spawns[path] = None
+        if not self.s.objects(path): self.need(path, 'class'); return None
+        parent = self.parent(path); base = self.container_spawns(parent, depth + 1) if parent and depth < 8 else None
+        entries = {e['component']: dict(e) for e in (base or {}).get('spawners', [])}
+        for item in self.s.objects(path):
+            name = item['Name']; kind = item['Type'] or ''; props = (item.get('Data') or {}).get('Properties') or {}; spawner = next((k for k in SPAWNERS if kind.startswith(k)), None)
+            if spawner is None and kind not in DRAWN[:3]: continue
+            e = entries.get(name) or {'component': name, 'type': spawner or kind}
+            if spawner:
+                for key, field in zip(SPAWNERS[spawner], ('ally', 'enemy')):
+                    if reference(props.get(key), 'ParticleSystem'): e[field] = self.particle(props[key])
+                copy = (('Offset', 'location'), ('Rotation', 'rotation'), ('Scale', 'scale'), ('StopEmitterOnEffectStop', 'stop_on_effect_stop'), ('bAutoStart', 'auto_start'), ('bShowIn1P', 'show_in_1p'))
+            else:
+                if kind == 'ParticleSystemComponent' and isinstance(props.get('Template'), dict): e['ally'] = e['enemy'] = self.particle(props['Template'])
+                if isinstance(props.get('StaticMesh') or props.get('SkeletalMesh'), dict): e['mesh'] = self.mesh(props.get('StaticMesh') or props.get('SkeletalMesh'))
+                copy = (('RelativeLocation', 'location'), ('RelativeRotation', 'rotation'), ('RelativeScale3D', 'scale'), ('bAutoActivate', 'auto_start'), ('bVisible', 'visible'))
+            for key, field in copy:
+                if key in props: e[field] = props[key]
+            e['from'] = path; entries[name] = e
+        # A component <X> with a sibling <X>_Foe is one spawner in two colours; the pairing is read from the names.
+        for name in [n for n in entries if entries[n].get('type') == 'ParticleSystemComponent']:
+            stem = name.replace('_GEN_VARIABLE', '').lower()
+            if stem.endswith('_foe') or name not in entries: continue
+            foe = next((n for n in entries if n != name and entries[n].get('type') == 'ParticleSystemComponent' and n.replace('_GEN_VARIABLE', '').lower() == stem + '_foe'), None)
+            if foe and entries[foe].get('ally'): entries[name]['enemy'] = entries[foe]['ally']; entries[name]['foe_component'] = foe; del entries[foe]
+        scalars = {**(base or {}).get('scalars', {}), **{k: v for k, v in self.s.defaults(path).items() if number(v)}}
+        self.fxc_spawns[path] = {'spawners': [e for e in entries.values() if e.get('ally') or e.get('enemy') or e.get('mesh')], 'scalars': scalars, 'super': parent}
+        return self.fxc_spawns[path]
+
+    def foe_sibling(self, path):
+        """The enemy-coloured system beside this one (<name>_FOE, or <name>_FOE_VFX for <name>_VFX); which one shows is decided in script, so the pairing comes from the names."""
+        folder, stem = path.rsplit('/', 1)
+        for name in [stem + '_FOE'] + ([stem[:-4] + '_FOE_VFX'] if stem.lower().endswith('_vfx') else []):
+            if self.s.has(f'{folder}/{name}') and self.s.kind(f'{folder}/{name}') == 'particle': return self.particle(f'{folder}/{name}')
+        return None
+
+    def build(self, classes, extra_particles=()):
+        for path in classes: self.actor(path)
+        for path in [p for p in self.actors if leaf(p).startswith('FXC_')]:
+            if not self.actors[path].get('missing'): self.actors[path]['hud'] = self.container_particles(path)
+        for path in list(self.actors):
+            if self.actors[path].get('missing') or leaf(path).startswith('FXC_'): continue
+            chain = []; at = path
+            while at and at in self.actors and at not in chain and len(chain) < 12: chain.append(at); at = self.actors[at].get('parent')
+            fxc = {k: found for c in reversed(chain) for k, found in ((k, self.fxc_reference(v)) for k, v in self.s.defaults(c).items()) if found}
+            for o in self.actors[path].get('other_components') or []:
+                for k, v in (o.get('fxc') or {}).items(): fxc[o['name'].replace('_GEN_VARIABLE', '') + '.' + k] = v
+            if fxc:
+                self.actors[path]['fxc'] = {**self.actors[path].get('fxc', {}), **fxc}
+                for found in fxc.values(): self.container_spawns(found)
+        for path in extra_particles: self.particle(path)
+        for actor in list(self.actors.values()):
+            foe = {c['name']: f for c in actor.get('components') or [] if c.get('particle') in self.particles for f in [self.foe_sibling(c['particle'])] if f and f in self.particles}
+            if foe: actor['foe_variants'] = foe
+            for c in actor.get('components') or []: c.pop('_keys', None)
+
+    def component_classes(self):
+        return {path: self.s.defaults(path) for path in sorted(self.s.rows) if path.startswith(COMPONENTS) and leaf(path).startswith('Comp_FXC_') and self.s.has(path)}
+
+    def sockets(self):
+        found = {}
+        for path in SKELETONS:
+            rows = {}
+            for item in self.s.objects(path):
+                p = (item.get('Data') or {}).get('Properties') or {}
+                if item['Type'] == 'SkeletalMeshSocket' and p.get('SocketName') and p.get('BoneName'): rows[p['SocketName']] = {'bone': p['BoneName'], 'location': p.get('RelativeLocation'), 'rotation': p.get('RelativeRotation'), 'scale': p.get('RelativeScale')}
+            if rows: found[path] = rows
+            else: self.need(path, 'skeleton')
+        return found
+
+
+class Files:
+    """The binary files of a bundle folder, stored once under their hash. A file another agent already has is the same file on disk."""
+    def __init__(self, folder, shared=None): self.folder = Path(folder); self.shared = shared if shared is not None else {}; self.rows = {}; self.hashes = {}
+
+    def add(self, source, sub):
+        source = Path(source); key = str(source); digest = self.hashes.get(key) or sha256(long_path(source)); self.hashes[key] = digest; name = f'{sub}/{digest}{source.suffix.lower()}'
+        if name not in self.rows:
+            target = self.folder / name
+            if not target.exists(): link(self.shared.get(digest) or source, target)
+            self.shared.setdefault(digest, target); self.rows[name] = digest
+        return name
+
+    def write(self, name, data):
+        target = self.folder / name; target.parent.mkdir(parents=True, exist_ok=True); target.write_bytes(data); self.rows[name] = sha256(target); return name
+
+
+def link(source, target):
+    target = Path(target); target.parent.mkdir(parents=True, exist_ok=True)
+    try: os.link(long_path(source), long_path(target))
+    except OSError:
+        import shutil; shutil.copyfile(long_path(source), long_path(target))
+
+
+def accepted(path):
+    """Why the program would refuse this file, or None."""
+    size = long_path(path).stat().st_size
+    if Path(path).suffix.lower() == '.glb': return None if size <= MAX_MESH else 'the mesh is larger than the program accepts'
+    side = png_size(path)
+    return 'the picture is not readable' if side is None else 'the picture is larger than the program accepts' if size > MAX_PICTURE or max(side) > MAX_SIDE else None
+
+
+def finish(bundle, files, tag, extra=None):
+    """Writes the pictures, meshes and native-vfx.json of a built bundle; returns the document's counts."""
+    s = bundle.s; used = {}
+
+    def picture(path):
+        if path not in used:
+            source = s.file(path, '.png'); why = accepted(source); facts = s.facts(path) or {}
+            if why: bundle.missing[path] = ('texture', why)
+            used[path] = None if why else {'path': path, 'file': files.add(source, 'textures'), 'srgb': bool(facts.get('SRGB', True)), 'compression': (facts.get('Compression') or 'TC_Default').split('::')[-1]}
+        return used[path]
+    for m in bundle.materials.values():
+        for key in ('textures', 'texture_params'): m[key] = {k: found for k, found in ((k, picture(v)) for k, v in m[key].items()) if found}
+    for path, mesh in bundle.meshes.items():
+        source = s.file(path, '.glb'); why = accepted(source)
+        if why: bundle.missing[path] = ('mesh', why)
+        mesh['file'] = None if why else files.add(source, 'meshes')
+    document = {'schema': 'mvm-native-vfx-1', 'tag': tag, 'component_classes': bundle.component_classes(), 'skeleton_sockets': bundle.sockets(), 'actors': bundle.actors, 'fxc_spawns': {k: v for k, v in bundle.fxc_spawns.items() if v},
+                'particles': bundle.particles, 'materials': bundle.materials, 'meshes': bundle.meshes, **(extra or {}),
+                'evidence': 'Read from the installed game: class descriptions, parameters, pictures and meshes. The program translates the particle systems and material graphs.'}
+    files.write('native-vfx.json', json.dumps(document, separators=(',', ':'), ensure_ascii=False).encode('utf-8'))
+    return {'actors': len(bundle.actors), 'fxc_spawns': len(document['fxc_spawns']), 'particles': len(bundle.particles), 'emitters': sum(len(p['emitters']) for p in bundle.particles.values()), 'materials': len(bundle.materials),
+            'meshes': len(bundle.meshes), 'pictures': len([v for v in used.values() if v]), 'missing': len(bundle.missing)}

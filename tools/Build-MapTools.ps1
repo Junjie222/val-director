@@ -21,7 +21,7 @@ $libraries=Join-Path $exports 'dependencies';$record=Join-Path $libraries 'depen
 if((Sha $record) -ne $built.dependencies.sha256){throw 'The library folder is not the one the exporters were built with.'}
 Add-File $record 'dependencies/dependencies.json' $built.dependencies.sha256
 if(!(Json $record).animation_decoder){throw 'The exporters were built without the animation decoder. Run Build-Exporters.ps1 again with -Animation.'}
-$programs='AgentAssetExport','CharacterAssetExport','AnimationAssetExport','MapCensus','MapBuiltData','MapEnv','SceneCheck','TexTool','AtlasCheck','Mappings'
+$programs='AgentAssetExport','CharacterAssetExport','AnimationAssetExport','EffectAssetExport','MapCensus','MapBuiltData','MapEnv','SceneCheck','TexTool','AtlasCheck','Mappings'
 foreach($file in (Json $record).files){Add-File (Join-Path $libraries $file.path) "dependencies/$($file.path)" $file.sha256}
 foreach($name in $programs)
 {
@@ -34,7 +34,7 @@ Add-File (Join-Path $tools 'mappings/LICENSE.txt') 'tools/Mappings/LICENSE.txt'
 
 # Scripts. The kits and replaykit stay side by side, and the three version scripts stay together: they import each other by place.
 Get-ChildItem -LiteralPath (Join-Path $tools 'mapkit') -File|Where-Object{($_.Extension -eq '.py' -and $_.Name -notlike 'test_*') -or $_.Name -in 'run-locked.ps1','resize_png.ps1'}|ForEach-Object{Add-File $_.FullName "scripts/mapkit/$($_.Name)"}
-foreach($kit in @('agentkit','animkit','povkit')+@('vfxkit','skinkit','audiokit'|Where-Object{Test-Path (Join-Path $tools $_)})){Get-ChildItem -LiteralPath (Join-Path $tools $kit) -File -Filter *.py|Where-Object{$_.Name -notlike 'test_*'}|ForEach-Object{Add-File $_.FullName "scripts/$kit/$($_.Name)"}}
+foreach($kit in @('agentkit','animkit','povkit','vfxkit')+@('skinkit','audiokit'|Where-Object{Test-Path (Join-Path $tools $_)})){Get-ChildItem -LiteralPath (Join-Path $tools $kit) -File -Filter *.py|Where-Object{$_.Name -notlike 'test_*'}|ForEach-Object{Add-File $_.FullName "scripts/$kit/$($_.Name)"}}
 Add-File (Join-Path $tools 'replaykit/make_map_pack.py') 'scripts/replaykit/make_map_pack.py'
 foreach($name in 'installed_native_build_scan.py','native_archive_sample.py','map_compatibility_evidence.py'){Add-File (Join-Path $tools $name) "scripts/$name"}
 
@@ -64,7 +64,7 @@ function Copy-Pinned([string]$source,[string]$target)
 }
 $roles=[ordered]@{mappings='tools/Mappings/Mappings.exe';mapkit='scripts/mapkit/mapkit.py';package_map='scripts/mapkit/package_generated_map.py';build_scan='scripts/installed_native_build_scan.py';archive_sample='scripts/native_archive_sample.py';compatibility='scripts/map_compatibility_evidence.py'
   export='tools/AgentAssetExport/AgentAssetExport.exe';guard='scripts/mapkit/run-locked.ps1';census='tools/MapCensus/MapCensus.exe';builtdata='tools/MapBuiltData/MapBuiltData.exe';environment='tools/MapEnv/MapEnv.exe';scene_check='tools/SceneCheck/SceneCheck.exe';texture='tools/TexTool/TexTool.exe';atlas_check='tools/AtlasCheck/AtlasCheck.exe'
-  characters='scripts/agentkit/prepare_characters.py';character_export='tools/CharacterAssetExport/CharacterAssetExport.exe';animation_export='tools/AnimationAssetExport/AnimationAssetExport.exe'}
+  characters='scripts/agentkit/prepare_characters.py';character_export='tools/CharacterAssetExport/CharacterAssetExport.exe';animation_export='tools/AnimationAssetExport/AnimationAssetExport.exe';effect_export='tools/EffectAssetExport/EffectAssetExport.exe'}
 # Abilities, skins and sounds: named only when this checkout has them. The Studio switches the ones that are not named off.
 foreach($extra in @('effects','vfxkit/prepare_effects.py'),@('cosmetics','skinkit/prepare_cosmetics.py'),@('sounds','audiokit/prepare_sounds.py')){if(Test-Path -LiteralPath (Join-Path $tools $extra[1])){$roles[$extra[0]]="scripts/$($extra[1])"}}
 $files=@($copies|Sort-Object target|ForEach-Object{Copy-Pinned $_.source $_.target})
