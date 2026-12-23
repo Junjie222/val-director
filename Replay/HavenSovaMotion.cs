@@ -4,8 +4,9 @@ using System.Text.Json;
 using System.Windows.Media.Media3D;
 namespace ValorantMvm;
 
-// Exact per-replay drone root observations. View pitch remains evidence only:
-// the native metadata does not establish that the drone body tilts with it.
+// Exact per-replay root observations of ability actors: Sova's drone (with the view pitch its camera needs) and, where the match import wrote
+// them, every other moving actor as rows [time_ms,x,y,z,yaw,pitch] in cm and degrees (yaw and pitch may be null: the heading then follows the
+// movement). View pitch remains evidence only: the native metadata does not establish that a pawn's body tilts with it.
 // Position/yaw interpolate only across gaps <=250 ms; larger gaps cut at the
 // next observation. No velocity extrapolation or synthetic samples are stored.
 internal static class HavenSovaMotion
@@ -14,28 +15,32 @@ internal static class HavenSovaMotion
  internal const long MaximumInterpolationGapMs=250;
  internal const string PovCameraBasis="Recorded possessed-drone root, yaw and view pitch; zero eye-offset reconstruction (native camera-manager offset is not exported); hidden native PawnMesh1P, no held weapon";
  internal const string PovCameraRule="possessed_drone_camera_reconstructed";
- internal sealed record Sample(long TimeMs,Point3D Position,double YawDeg,double? ViewPitchDeg);
- internal sealed record Data(IReadOnlyDictionary<int,Sample[]> Tracks);
+ internal sealed record Sample(long TimeMs,Point3D Position,double YawDeg,double? ViewPitchDeg){internal double PitchDeg{get;init;}}
+ internal sealed record Data(IReadOnlyDictionary<int,Sample[]> Tracks){internal IReadOnlyDictionary<int,string> Classes{get;init;}=new Dictionary<int,string>();}
  static readonly ReplayCache<Data> bundled=new();static readonly Data empty=new(new Dictionary<int,Sample[]>());
  internal static string? LoadFailure {get;private set;}
  static Data Load()=>bundled.Get(pack=>
  {
   LoadFailure=null;if(pack.AbilityMotion is not { } layer)return empty;
-  try{Need(new FileInfo(layer.Path).Length is >0 and <(8<<20),"file bounds");return Read(File.ReadAllBytes(layer.Path),layer.Sha256,pack.ReplaySha256,pack.DurationMs,layer.Count("tracks"),layer.Count("samples"));}
+  try{Need(new FileInfo(layer.Path).Length is >0 and <(64<<20),"file bounds");return Read(File.ReadAllBytes(layer.Path),layer.Sha256,pack.ReplaySha256,pack.DurationMs,layer.Count("tracks"),layer.Count("samples"));}
   catch(Exception error)when(error is IOException or InvalidDataException or JsonException or InvalidOperationException or KeyNotFoundException or FormatException or OverflowException){LoadFailure=error.Message;return empty;}
  });
- static void Need(bool condition,string reason){if(!condition)throw new InvalidDataException("Recorded drone motion is inconsistent: "+reason);}
+ static void Need(bool condition,string reason){if(!condition)throw new InvalidDataException("Recorded ability movement is inconsistent: "+reason);}
  internal static Data Read(byte[] bytes,string hash,string replay,long duration,int tracks,int samples)
  {
-  Need(bytes.Length is >0 and <(8<<20)&&Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()==hash,"file hash or bounds");
+  Need(bytes.Length is >0 and <(64<<20)&&Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()==hash,"file hash or bounds");
   using var doc=JsonDocument.Parse(bytes);var root=doc.RootElement;
-  Need(root.GetProperty("schema").GetString()=="mvm-ability-motion-1"&&root.GetProperty("source_replay_sha256").GetString()==replay&&root.GetProperty("duration_ms").GetInt64()==duration,"source replay identity");
-  Need(tracks is >0 and <=64&&samples is >0 and <=200000,"manifest counts");
-  var result=new Dictionary<int,Sample[]>();var observed=0;
+  Need(root.GetProperty("schema").GetString() is "mvm-ability-motion-1" or "mvm-ability-motion-2"&&root.GetProperty("source_replay_sha256").GetString()==replay&&root.GetProperty("duration_ms").GetInt64()==duration,"source replay identity");
+  Need(tracks is >0 and <=8192&&samples is >0 and <=2000000,"manifest counts");
+  var result=new Dictionary<int,Sample[]>();var classes=new Dictionary<int,string>();var observed=0;
   foreach(var item in root.GetProperty("tracks").EnumerateArray())
   {
-   var guid=item.GetProperty("actor_guid").GetInt32();Need(guid>0&&item.GetProperty("class_path").GetString()==DroneClass,"actor identity");
-   var rows=item.GetProperty("samples");Need(rows.GetArrayLength() is >0 and <=10000,"track bounds");var values=new List<Sample>();long previous=-1;
+   var guid=item.GetProperty("actor_guid").GetInt32();var kind=item.GetProperty("class_path").GetString()??"";Need(guid>0&&kind.StartsWith("/Game/",StringComparison.Ordinal),"actor identity");
+   var rows=item.TryGetProperty("samples",out var listed)?listed:item.GetProperty("rows");Need(rows.GetArrayLength() is >0 and <=100000,"track bounds");var values=new List<Sample>();long previous=-1;
+   if(rows[0].ValueKind==JsonValueKind.Array)
+   {
+    var read=rows.EnumerateArray().Select(Row).ToArray();observed+=read.Length;Need(read.All(r=>r.Time<=duration)&&read.Zip(read.Skip(1)).All(x=>x.First.Time<x.Second.Time)&&observed<=2000000&&result.TryAdd(guid,Faced(read,kind==DroneClass)),"sample clock, duplicate actor or sample limit");classes[guid]=kind;continue;
+   }
    foreach(var row in rows.EnumerateArray())
    {
     var t=row.GetProperty("time_ms").GetInt64();var location=row.GetProperty("location_source_cm");Need(location.GetArrayLength()==3,"position dimensions");
@@ -44,10 +49,29 @@ internal static class HavenSovaMotion
     Need(t>previous&&t<=duration&&double.IsFinite(p.X)&&double.IsFinite(p.Y)&&double.IsFinite(p.Z)&&Math.Max(Math.Abs(p.X),Math.Max(Math.Abs(p.Y),Math.Abs(p.Z)))<1e7&&double.IsFinite(yaw)&&(pitch is null||double.IsFinite(pitch.Value)),"sample clock or finite source transform");
     previous=t;values.Add(new(t,p,yaw,pitch));
    }
-   observed+=values.Count;Need(observed<=200000&&result.TryAdd(guid,values.ToArray()),"duplicate actor or sample limit");
+   observed+=values.Count;Need(observed<=2000000&&result.TryAdd(guid,values.ToArray()),"duplicate actor or sample limit");classes[guid]=kind;
   }
-  Need(result.Count==tracks&&observed==samples,"rederived manifest counts");return new(result);
+  Need(result.Count==tracks&&observed==samples,"rederived manifest counts");return new(result){Classes=classes};
  }
+ // [time_ms,x,y,z,yaw,pitch]; a missing or null angle is not recorded.
+ static (long Time,Point3D At,double? Yaw,double? Pitch) Row(JsonElement row)
+ {
+  var n=row.ValueKind==JsonValueKind.Array?row.GetArrayLength():0;Need(n is >=4 and <=8,"row layout");double? Angle(int i)=>i<n&&row[i].ValueKind==JsonValueKind.Number?row[i].GetDouble():null;
+  var value=(Time:(long)Math.Round(row[0].GetDouble()),At:new Point3D(row[1].GetDouble(),row[2].GetDouble(),row[3].GetDouble()),Yaw:Angle(4),Pitch:Angle(5));
+  Need(value.Time>=0&&double.IsFinite(value.At.X)&&double.IsFinite(value.At.Y)&&double.IsFinite(value.At.Z)&&Math.Max(Math.Abs(value.At.X),Math.Max(Math.Abs(value.At.Y),Math.Abs(value.At.Z)))<1e7&&double.IsFinite(value.Yaw??0)&&double.IsFinite(value.Pitch??0),"finite source transform");return value;
+ }
+ // Where no angle is recorded the actor looks where it goes, keeping its last heading while it stands.
+ static Sample[] Faced((long Time,Point3D At,double? Yaw,double? Pitch)[] rows,bool drone)
+ {
+  var result=new Sample[rows.Length];double yaw=0,pitch=0;for(var i=0;i<rows.Length;i++)if(rows[i].Yaw is { } first){yaw=first;break;}else if(i>0&&Heading(rows[0].At,rows[i].At) is { } way){(yaw,pitch)=way;break;}
+  for(var i=0;i<rows.Length;i++)
+  {
+   var r=rows[i];if((r.Yaw is null||r.Pitch is null)&&i+1<rows.Length&&Heading(r.At,rows[i+1].At) is { } way){yaw=way.Yaw;pitch=way.Pitch;}yaw=r.Yaw??yaw;var tilt=r.Pitch is { } p?(p%360+540)%360-180:r.Yaw is null?pitch:0;
+   result[i]=new(r.Time,r.At,yaw,drone?r.Pitch:null){PitchDeg=tilt};
+  }
+  return result;
+ }
+ static (double Yaw,double Pitch)? Heading(Point3D a,Point3D b){var d=b-a;return d.Length<1?null:(Math.Atan2(d.Y,d.X)*180/Math.PI,Math.Atan2(d.Z,Math.Sqrt(d.X*d.X+d.Y*d.Y))*180/Math.PI);}
  internal static Sample At(Sample[] track,double timeMs)
  {
   if(track.Length==0||!double.IsFinite(timeMs))throw new ArgumentOutOfRangeException(nameof(timeMs));
@@ -56,7 +80,13 @@ internal static class HavenSovaMotion
   var a=track[low];var b=track[high];if(timeMs==a.TimeMs||b.TimeMs-a.TimeMs>MaximumInterpolationGapMs)return a;
   var weight=Math.Clamp((timeMs-a.TimeMs)/(b.TimeMs-a.TimeMs),0,1);
   static double Angle(double from,double to,double w)=>from+(((to-from)%360+540)%360-180)*w;
-  return new((long)Math.Round(timeMs),a.Position+(b.Position-a.Position)*weight,Angle(a.YawDeg,b.YawDeg,weight),a.ViewPitchDeg is { } ap&&b.ViewPitchDeg is { } bp?Angle(ap,bp,weight):a.ViewPitchDeg);
+  return new((long)Math.Round(timeMs),a.Position+(b.Position-a.Position)*weight,Angle(a.YawDeg,b.YawDeg,weight),a.ViewPitchDeg is { } ap&&b.ViewPitchDeg is { } bp?Angle(ap,bp,weight):a.ViewPitchDeg){PitchDeg=Angle(a.PitchDeg,b.PitchDeg,weight)};
+ }
+ // Yaw and pitch, as a flying actor points; a pawn (Transform) only turns.
+ internal static Matrix3D Aimed(Sample sample)
+ {
+  var a=sample.YawDeg*Math.PI/180;var b=sample.PitchDeg*Math.PI/180;double c=Math.Cos(a),s=Math.Sin(a),cp=Math.Cos(b),sp=Math.Sin(b);var p=sample.Position;
+  return new(cp*c,cp*s,sp,0,-s,c,0,0,-sp*c,-sp*s,cp,0,p.X,p.Y,p.Z,1);
  }
  internal static Matrix3D Transform(Sample sample)
  {
@@ -97,10 +127,15 @@ internal static class HavenSovaMotion
  // views and all other drones retain their existing world presentation.
  internal static bool HideOwnDrone(ReplayFrame frame,AbilityData.Object actor,int? currentPossessedPawnGuid)
   =>IsDronePov(frame)&&actor.ActorGuid>0&&currentPossessedPawnGuid==actor.ActorGuid&&actor.Kind=="ability_pawn"&&actor.ClassPath==DroneClass;
- internal static Func<double,Matrix3D>? Path(AbilityData.Object actor)
+ internal static Func<double,Matrix3D>? Path(AbilityData.Object actor)=>ReplayPacks.Active.BuiltIn?null:PathIn(Load(),actor);
+ internal static int RecordedTracks=>ReplayPacks.Active.BuiltIn?0:Load().Tracks.Count;
+ // A track moves only the actor it names, of the class it names.
+ internal static Func<double,Matrix3D>? PathIn(Data motion,AbilityData.Object actor)
  {
-  if(ReplayPacks.Active.BuiltIn||actor.Kind!="ability_pawn"||actor.ClassPath!=DroneClass||!Load().Tracks.TryGetValue(actor.ActorGuid,out var track))return null;
+  if(!motion.Tracks.TryGetValue(actor.ActorGuid,out var track)||motion.Classes.GetValueOrDefault(actor.ActorGuid)!=actor.ClassPath)return null;
+  // One observation of a flying or placed actor is its spawn, which the ability data already has.
+  var pawn=actor.Kind=="ability_pawn";if(!pawn&&track.Length<2)return null;
   if(track[0].TimeMs<actor.StartMs-250||track[^1].TimeMs>actor.EndMsExclusive+250)return null;
-  return seconds=>Transform(At(track,actor.StartMs+seconds*1000));
+  return pawn?seconds=>Transform(At(track,actor.StartMs+seconds*1000)):seconds=>Aimed(At(track,actor.StartMs+seconds*1000));
  }
 }
