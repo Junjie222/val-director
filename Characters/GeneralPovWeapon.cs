@@ -50,6 +50,8 @@ internal static class GeneralPovWeapon
   if(equipment is null)return null;var end=equipment.IndexOf(" (",StringComparison.Ordinal);if(end>=0)equipment=equipment[..end];
   var code=EquipmentClass(equipment);return restoredGunsOff&&code is "HMG" or "DoubleSniper" or "AutoPistol" or "Vector" or "PumpShotgun" or "AutoShotgun"?null:code;
  }
+ // This app's spelling of a gun code in a prepared set, which older sets take from the game's folder names (Doublesniper = DoubleSniper).
+ internal static string SetCode(string code)=>EquipmentClass(code) is { } own&&own.Equals(code,StringComparison.OrdinalIgnoreCase)?own:code;
  static string? EquipmentClass(string equipment)
  {
   return equipment switch

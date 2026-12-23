@@ -100,7 +100,7 @@ internal sealed class NativeMuzzleProfiles
   var variants=new Dictionary<string,Variant>(StringComparer.Ordinal);
   foreach(var v in root.GetProperty("variants").EnumerateArray())
   {
-   var key=v.GetProperty("asset_tuple_key").GetString()!;var code=v.GetProperty("weapon_code").GetString()!;
+   var key=v.GetProperty("asset_tuple_key").GetString()!;var code=GeneralPovWeapon.SetCode(v.GetProperty("weapon_code").GetString()!);
    var states=v.GetProperty("states").EnumerateArray().Select(s=>new State(s.GetProperty("state").GetString()!,s.GetProperty("fire_fxc").GetString()!,s.GetProperty("base_fire_fxc").GetString()!,s.GetProperty("cosmetic_override").GetBoolean())).ToArray();
    variants.Add(key,new(key,code,states,v.GetProperty("source_forced_silencer").GetBoolean()));
   }
@@ -125,6 +125,8 @@ internal sealed class NativeMuzzleProfiles
   var state=variant.States.FirstOrDefault(x=>x.Name==desired);
   if(state is null&&mode=="alternate")state=variant.States.FirstOrDefault(x=>x.Name=="FiringStateBurst_GEN_VARIABLE")??variant.States.FirstOrDefault(x=>x.Name=="ZoomedFiringState_GEN_VARIABLE");
   if(state is null&&mode=="alternate")return null;
+  // The Outlaw's scoped shot has a state name of its own (ZoomedFiringState_FXC_Selector).
+  if(state is null&&zoomed)state=variant.States.FirstOrDefault(x=>x.Name.StartsWith("ZoomedFiringState",StringComparison.Ordinal));
   return state??variant.States.FirstOrDefault(x=>x.Name=="FiringState_GEN_VARIABLE");
  }
  Profile Make(Variant variant,State state,Perspective perspective,bool baseFallback)

@@ -20,6 +20,7 @@ from effect_source import leaf, package_of, reference
 from mk_common import long_path, sha256, write_json
 
 GUNS = 'ShooterGame/Content/Equippables/Guns/'
+CODES = {'Doublesniper': 'DoubleSniper'}  # folder name -> the app's weapon code, where they differ (as in povkit/stage_pov.py)
 FOLDERS = ['ShooterGame/Content/Blueprints/Weapons/', 'ShooterGame/Content/Characters/Global/']
 BASE = re.compile(re.escape(GUNS) + r'(?:HvyMachineGuns|Rifles|Shotguns|Sidearms|SniperRifles|SubMachineGuns)/([^/_][^/]*)/([^/]+)\.uasset$')
 OTHER = re.compile(r'Reload|Equip|Inspect|ModelViewer|Purchas|DmgType|Anim|Skeleton|Curve|Buff|UI|Strings|PrimaryAsset|Emote|Cycle|Prototype|Flagged|Stability|Subtract', re.I)
@@ -95,7 +96,7 @@ def variants(source, classes):
         m = re.match(r'/Game/Equippables/Guns/[^/_]+/([^/]+)/[^/]+$', path)
         if not m or leaf(path).startswith('FXC_') or not any(at.startswith(GUN) and leaf(at) == 'Gun' for at in source.chain(path)): continue
         rows = states(source, path)
-        if rows and m[1] not in found: found[m[1]] = {'asset_tuple_key': 'base:' + m[1], 'weapon_code': m[1], 'weapon_class': path, 'states': rows, 'source_forced_silencer': any('Silenced' in leaf(s['fire_fxc']) for s in rows), 'silencer_attachments': [], 'fire_override_chain': []}
+        if rows and m[1] not in found: found[m[1]] = {'asset_tuple_key': 'base:' + m[1], 'weapon_code': CODES.get(m[1], m[1]), 'weapon_class': path, 'states': rows, 'source_forced_silencer': any('Silenced' in leaf(s['fire_fxc']) for s in rows), 'silencer_attachments': [], 'fire_override_chain': []}
     return list(found.values())
 
 
