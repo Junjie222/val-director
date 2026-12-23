@@ -22,7 +22,7 @@ static partial class NativeVfxScene
   var vfx=NativeVfx.LoadBundled();if(vfx.ActorFor(o.ClassPath) is not { } actor||actor.Components.FirstOrDefault(c=>c.Visible&&c.Type=="SkeletalMeshComponent"&&c.Mesh is not null&&AbilityCreatures.Has(c.Mesh)) is not { } body)return null;
   var place=Matrix3D.Identity;var part=body;for(var depth=0;part is not null&&depth<9;depth++){place.Append(Trs(part.Location,part.RotationDeg,part.Scale));var parent=part.Parent;part=parent is null?null:actor.Components.FirstOrDefault(c=>c.Name==parent);}
   var spawned=Trs((Vector3D)Ue(o.LocationCm),new(o.PitchDeg,o.YawDeg,o.RollDeg),new(1,1,1));
-  return new(body.Mesh!,PawnPath(vfx,o)??(_=>spawned),place,(timeMs-o.StartMs)/1000d,(o.EndMsExclusive-o.StartMs)/1000d,guid,o.ClassPath);
+  return new(body.Mesh!,RecordedPath(vfx,o)??(_=>spawned),place,(timeMs-o.StartMs)/1000d,(o.EndMsExclusive-o.StartMs)/1000d,guid,o.ClassPath);
  }
  static void AddSpikeEffects(List<Part> parts,ReplayFrame frame,ICollection<string>? notes)
  {
