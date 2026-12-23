@@ -112,7 +112,7 @@ sealed partial class RecordedPlayers
   void AddBody(string directory,JsonElement entry)
   {
    var code=entry.GetProperty("code").GetString()!;
-   rigs.Add(code,ReadRig(code,Pin(directory,entry.GetProperty("rig")),Pin(directory,entry.GetProperty("appearance")),Pin(directory,entry.GetProperty("skeleton")),textureShare));
+   bodyRoots[code]=directory;rigs.Add(code,ReadRig(code,Pin(directory,entry.GetProperty("rig")),Pin(directory,entry.GetProperty("appearance")),Pin(directory,entry.GetProperty("skeleton")),textureShare));
   }
   if(replay.AgentSelection is { } prepared)
   {
