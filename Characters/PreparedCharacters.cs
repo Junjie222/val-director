@@ -56,7 +56,9 @@ static class PreparedCharacters
     throw new InvalidDataException("A prepared file is listed twice or differs from its list: " + Path.GetFileName(target));
   }
   if (MapPreparationFiles.Tree(root).FirstOrDefault(f => !named.Contains(f)) is { } extra) throw new InvalidDataException("A prepared file is missing from its list: " + Path.GetFileName(extra));
-  Check(Path.Combine(root, "body", "library-manifest.json"), "mvm-body-library-1"); Check(Path.Combine(root, "guns", "pov-manifest.json"), "mvm-pov-rigs-1");
+  Check(Path.Combine(root, "body", "library-manifest.json"), "mvm-body-library-1").Dispose(); Check(Path.Combine(root, "guns", "pov-manifest.json"), "mvm-pov-rigs-1").Dispose();
+  // The weapon sight is optional; a set without it names it under guns_left_out.
+  var sights = Path.Combine(root, "guns", "sights", "sight-manifest.json"); if (File.Exists(sights)) Check(sights, "mvm-pov-sights-1").Dispose();
   var agents = m.GetProperty("agents").EnumerateArray().Select(a => a.GetString() ?? "").ToArray(); if (agents.Length == 0) throw new InvalidDataException("No agent was prepared.");
   foreach (var agent in agents)
   {
@@ -64,7 +66,8 @@ static class PreparedCharacters
    ReplayPacks.ValidateAgentEntries(pack.RootElement, folder);
    if (pack.RootElement.GetProperty("players").GetArrayLength() != 1 || pack.RootElement.GetProperty("pov").GetArrayLength() != 1) throw new InvalidDataException("A prepared agent lacks its body or its arms: " + agent);
   }
-  return (agents.Length, [.. m.GetProperty("left_out").EnumerateArray().Select(a => a.GetProperty("code").GetString() ?? "")]);
+  var parts = m.TryGetProperty("guns_left_out", out var left) ? left.EnumerateArray().Select(p => p.GetProperty("part").GetString() ?? "").ToArray() : [];
+  return (agents.Length, [.. m.GetProperty("left_out").EnumerateArray().Select(a => a.GetProperty("code").GetString() ?? ""), .. parts]);
   static JsonDocument Check(string file, string schema)
   {
    var read = JsonDocument.Parse(File.ReadAllBytes(file)); if (read.RootElement.GetProperty("schema").GetString() == schema) return read;

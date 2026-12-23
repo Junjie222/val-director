@@ -8,7 +8,7 @@ characters-manifest.json (mvm-characters-1), which names every file with its siz
 
 The run goes on where it was stopped: a finished part stays, an unfinished one is renamed to <name>.incomplete-<n> and made again. Exit 75:
 something outside the run was in the way (the game was started, too little memory), the same command goes on later. An agent whose files
-cannot be exported is left out and named in the manifest; without the body library, the weapons or any agent there is no pack.
+cannot be exported is left out and named in the manifest, and so is the weapon sight (guns/sights/); without the body library, the weapons or any agent there is no pack.
 
 Reads the map kit's environment variables (MVM_PAKS, MVM_USMAP, MVM_BUNDLE, MVM_RUN_LOCKED, MVM_TASK5) and MVM_CHARACTER_EXPORT,
 MVM_ANIMATION_EXPORT, MVM_TEXTOOL. It does not launch the game, use the network or write inside the installation. The pack is game-derived
@@ -117,10 +117,16 @@ def prepare(run, pack, version, character, animation):
     guns, documents = out / 'guns', povkit.job_documents([path for path in paths if path.startswith(tuple(povkit.LISTING_PREFIXES))])
     jobs = [name for name in documents if name.endswith('.job.json')]
     for name, document in documents.items(): run.job(guns / 'jobs' / name, document)
+    sight = None
     for n, name in enumerate(jobs, 1):
         progress(f'Exporting the guns, part {n} of {len(jobs)}')
+        if name in povkit.SIGHT_JOBS:  # the guns are made without it
+            if not sight and not (guns / 'library.finished').is_file(): sight = run.export(animation if name.endswith('-clips.job.json') else character, guns / 'jobs' / name, guns / name[:-len('.job.json')])
+            continue
         run.need(animation if name.endswith('-clips.job.json') else character, guns / 'jobs' / name, guns / name[:-len('.job.json')], f'The guns could not be exported ({name[:-len(".job.json")]})')
     run.build(HERE.parent / 'povkit' / 'stage_pov.py', [guns, guns / 'library'], guns / 'library', 'The guns did not pass their checks')
+    left = read_json(guns / 'library' / 'pov-validation.json')['sight']['left_out']; sight = left and (sight or left)
+    if sight: log(f'weapon sight left out: {sight}')
 
     left_out = []
     for n, (code, meshes) in enumerate(codes.items(), 1):
@@ -134,7 +140,7 @@ def prepare(run, pack, version, character, animation):
     for source, name in ((body / 'library', 'body'), (guns / 'library', 'guns'), *((out / 'agents' / code / 'pack', 'agents/' + code) for code in done)):
         shutil.copytree(source, pack / name, copy_function=link)
     files = [{'path': path.relative_to(pack).as_posix(), 'bytes': path.stat().st_size, 'sha256': sha256(path)} for path in sorted(pack.rglob('*')) if path.is_file()]
-    write_json(pack / 'characters-manifest.json', {'schema': SCHEMA, 'game_version': version, 'agents': done, 'left_out': left_out, 'files': files,
+    write_json(pack / 'characters-manifest.json', {'schema': SCHEMA, 'game_version': version, 'agents': done, 'left_out': left_out, 'guns_left_out': [{'part': 'weapon sight', 'reason': sight}] if sight else [], 'files': files,
                'scope': "Default bodies, first-person arms and guns with their animations. No skins, abilities or audio. Which clip plays when is inferred by the app."})
     log(json.dumps({'agents': len(done), 'left_out': [row['code'] for row in left_out], 'files': len(files), 'bytes': sum(row['bytes'] for row in files)}))
 

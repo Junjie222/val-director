@@ -1,7 +1,8 @@
 """Stages the first-person weapon library from a finished povkit run. Standard library only; reads no game files.
 
 Usage: stage_pov.py <run-dir> <new-library-dir>
-<run-dir> holds jobs/weapons.json and the finished exports (classes-N, meshes-<Weapon>, arms-clips, gun-clips).
+<run-dir> holds jobs/weapons.json and the finished exports (classes-N, meshes-<Weapon>, arms-clips, gun-clips), and for the zoom sight
+jobs/sight.json with its two exports (sight, sight-clips).
 
 Writes into the new folder:
   pov-manifest.json     the library index the app reads (weapons, their attachments, clips by weapon/target/state); pins every file
@@ -9,6 +10,7 @@ Writes into the new folder:
   state-bindings.json   for each weapon: its class, the animation slots read from it and where each state's clip came from
   pov-validation.json   what was checked, and every problem found
   weapons/, attachments/  meshes (glTF), mesh facts and source base-colour textures
+  sights/               the default zoom sight (stage_sight.py); without it pov-validation.json says why it was left out
 
 Which clip a weapon plays in a state is read from the weapon's own class: its animation slot tables (idle, movement, aim-down-
 sights) and the effects its readying, firing and reload states start (the montage each plays on the arms and on the weapon). Where
@@ -159,6 +161,7 @@ class Stage:
         asset_roots, self.meshes, clip_roots = [], {}, {}
         for results in sorted(self.run.glob('*/export-results.json')):
             document = load(results); root = results.parent
+            if root.name in ('sight', 'sight-clips') or '.incomplete-' in root.name: continue  # stage_sight.py reads the sight's; the other is an export that was made again
             self.sources[root.name] = {'results_sha256': sha(results), 'mapping_sha256': document.get('MappingSha256')}
             if document.get('Failed') or document.get('NetworkEnabled') or document.get('GameLaunched'): raise ValueError(f'{root.name} is not a clean finished export.')
             if document.get('Schema') == 'mvm-bounded-job-export-1':
@@ -405,11 +408,15 @@ class Stage:
         dump = lambda document: (json.dumps(document, indent=1) + '\n').encode('utf-8')
         manifest['bindings'] = write('state-bindings.json', dump(bindings))
         manifest['animation_binary'] = dict(write('pov-animations.bin', bytes(self.blob)), bytes=len(self.blob))
+        if str(Path(__file__).resolve().parent) not in sys.path: sys.path.insert(0, str(Path(__file__).resolve().parent))  # an embedded Python does not add a script's own folder
+        import stage_sight
+        shown, left_out = stage_sight.stage(self.run, self.out / 'sights', self.weapons, self.classes) if (self.run / 'jobs' / 'sight.json').is_file() else ([], 'this run did not ask for it')
         manifest['sources'] = self.sources; manifest['stager_sha256'] = sha(Path(__file__))
         failed = sorted(name for name, (total, passed) in self.totals.items() if passed != total)
         summary = {'weapons': len(manifest['weapons']), 'clips': len(self.rows), 'sequences': len(self.packed), 'animation_bytes': len(self.blob),
                    'attachments': sum(len(weapon['attachments']) for weapon in manifest['weapons'])}
-        write('pov-validation.json', dump({'schema': 'mvm-pov-validation-1', 'passed': not failed, 'summary': summary,
+        summary['weapons_with_sight'] = len(shown)
+        write('pov-validation.json', dump({'schema': 'mvm-pov-validation-1', 'passed': not failed, 'summary': summary, 'sight': {'weapons': shown, 'left_out': left_out},
                                            'checks': {name: {'checked': total, 'passed': passed} for name, (total, passed) in sorted(self.totals.items())}, 'problems': self.problems}))
         if not failed: write('pov-manifest.json', dump(manifest))
         return failed, summary

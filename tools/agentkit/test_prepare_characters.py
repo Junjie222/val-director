@@ -7,7 +7,7 @@ import prepare_characters as kit
 
 VERSION = '++Ares-Core+release-13.10'
 LISTED = [f'ShooterGame/Content/Characters/{code}/S0/{view}/Models/{short}_{code}_S0_Skelmesh.uasset' for code in ('Alpha', 'Beta') for view, short in (('3P', 'TP'), ('1P', 'FP'))] + [f'ShooterGame/Content/Characters/{code}/{code}_UIData.uasset' for code in ('Alpha', 'Beta', 'Draft')]
-JOBS = {'rigs.job.json': {'items': 1}, 'idle-clips.job.json': {'items': 2}, 'classes.json': {'x': 1}}
+JOBS = {'rigs.job.json': {'items': 1}, 'idle-clips.job.json': {'items': 2}, 'classes.json': {'x': 1}, 'sight.job.json': {'items': 3}, 'sight-clips.job.json': {'items': 4}}
 
 
 class PrepareCharactersTests(unittest.TestCase):
@@ -30,6 +30,10 @@ class PrepareCharactersTests(unittest.TestCase):
         folder = Path(arguments[-1]); name = '/'.join(folder.parts[-2:]); self.calls.append((Path(path).name, name))
         if self.fail.get(name): return 1, self.fail[name]
         folder.mkdir(parents=True); (folder / 'made.json').write_text(json.dumps(name), encoding='utf-8')
+        if name == 'guns/library':
+            made = all((folder.parent / part / 'finished').is_file() for part in ('sight', 'sight-clips'))
+            if made: (folder / 'sights' / 'library').mkdir(parents=True); (folder / 'sights' / 'sight-manifest.json').write_text('{}', encoding='utf-8'); (folder / 'sights' / 'library' / 'a.png').write_bytes(b'a')
+            (folder / 'pov-validation.json').write_text(json.dumps({'sight': {'left_out': None if made else 'its files could not be exported'}}), encoding='utf-8')
         return 0, 'done'
 
     def run_kit(self):
@@ -40,7 +44,8 @@ class PrepareCharactersTests(unittest.TestCase):
     def test_a_whole_run_lists_every_file(self):
         manifest = self.run_kit(); pack = self.root / 'pack'
         self.assertEqual((manifest['schema'], manifest['game_version'], manifest['agents'], manifest['left_out']), ('mvm-characters-1', VERSION, ['Alpha', 'Beta'], []))
-        self.assertEqual([row['path'] for row in manifest['files']], ['agents/Alpha/made.json', 'agents/Beta/made.json', 'body/made.json', 'guns/made.json'])
+        self.assertEqual([row['path'] for row in manifest['files']], ['agents/Alpha/made.json', 'agents/Beta/made.json', 'body/made.json', 'guns/made.json', 'guns/pov-validation.json', 'guns/sights/library/a.png', 'guns/sights/sight-manifest.json'])
+        self.assertEqual(manifest['guns_left_out'], [])
         for row in manifest['files']: self.assertEqual((row['bytes'], row['sha256']), ((pack / row['path']).stat().st_size, kit.sha256(pack / row['path'])))
 
     def test_clip_jobs_use_the_animation_exporter_and_agents_the_character_exporter(self):
@@ -52,6 +57,13 @@ class PrepareCharactersTests(unittest.TestCase):
         manifest = self.run_kit()
         self.assertEqual((manifest['agents'], manifest['left_out']), (['Alpha'], [{'code': 'Beta', 'reason': 'Still no skeleton'}]))
         self.assertFalse((self.root / 'pack' / 'agents' / 'Beta').exists())
+
+    def test_the_guns_are_made_without_a_sight_that_cannot_be_exported(self):
+        self.fail = {'guns/sight': 'No such package'}
+        manifest = self.run_kit()
+        self.assertEqual((manifest['agents'], manifest['guns_left_out']), (['Alpha', 'Beta'], [{'part': 'weapon sight', 'reason': 'No such package'}]))
+        self.assertIn('guns/made.json', [row['path'] for row in manifest['files']]); self.assertFalse((self.root / 'pack' / 'guns' / 'sights').exists())
+        self.assertNotIn(('animation', 'guns/sight-clips'), self.calls)
 
     def test_a_reason_names_the_cause_and_not_the_run_folder(self):
         folder = Path('C:/runs') / ('long' * 80); inside = str(folder / 'agents' / 'Beta' / 'body.glb')
