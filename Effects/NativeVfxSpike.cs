@@ -14,6 +14,16 @@ static partial class NativeVfxScene
   foreach(var e in spike.Exploded)if(Runs(e.TimeMs))yield return(SpikeDetonation,new(e.At.X,e.At.Y,e.At.Z),e.TimeMs);
   foreach(var p in spike.World)if(p.DefusedMs is { } done&&Runs(done))yield return(SpikeDefused,new(p.At.X,p.At.Y,p.At.Z),done);
  }
+ // A recorded creature with animations of its own, as the world pass places it: its mesh, its way and the mesh's place on it.
+ internal sealed record Creature(string Mesh,Func<double,Matrix3D> At,Matrix3D Component,double Age,double Life,int Guid,string Class);
+ internal static Creature? CreatureAt(int guid,long timeMs)
+ {
+  if(!Enabled||AbilityData.LoadBundled().PresentationWorldObjects.FirstOrDefault(o=>o.ActorGuid==guid&&o.Kind=="ability_pawn"&&timeMs>=o.StartMs&&timeMs<o.EndMsExclusive) is not { } o)return null;
+  var vfx=NativeVfx.LoadBundled();if(vfx.ActorFor(o.ClassPath) is not { } actor||actor.Components.FirstOrDefault(c=>c.Visible&&c.Type=="SkeletalMeshComponent"&&c.Mesh is not null&&AbilityCreatures.Has(c.Mesh)) is not { } body)return null;
+  var place=Matrix3D.Identity;var part=body;for(var depth=0;part is not null&&depth<9;depth++){place.Append(Trs(part.Location,part.RotationDeg,part.Scale));var parent=part.Parent;part=parent is null?null:actor.Components.FirstOrDefault(c=>c.Name==parent);}
+  var spawned=Trs((Vector3D)Ue(o.LocationCm),new(o.PitchDeg,o.YawDeg,o.RollDeg),new(1,1,1));
+  return new(body.Mesh!,PawnPath(vfx,o)??(_=>spawned),place,(timeMs-o.StartMs)/1000d,(o.EndMsExclusive-o.StartMs)/1000d,guid,o.ClassPath);
+ }
  static void AddSpikeEffects(List<Part> parts,ReplayFrame frame,ICollection<string>? notes)
  {
   if(!Enabled||SpikeLibrary.Off||!SpikeData.Available)return;var running=SpikeEffects(SpikeData.LoadBundled(),frame.TimeMs,13_000).ToArray();if(running.Length==0)return;

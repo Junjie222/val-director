@@ -25,7 +25,7 @@ internal static class SpikeVerification
  {
   var checks=new List<string>();void Check(bool value,string name){if(!value)throw new InvalidDataException("Spike check failed: "+name);checks.Add(name);}
   bool Refused(Action action){try{action();return false;}catch(InvalidDataException){return true;}}
-  Record(Check,Refused);Light(Check);Hands(Check);Prepared(Check,Refused);return checks;
+  Record(Check,Refused);Light(Check);Hands(Check);Creature(Check);Prepared(Check,Refused);return checks;
  }
  static void Record(Action<bool,string> check,Func<Action,bool> refused)
  {
@@ -81,6 +81,23 @@ internal static class SpikeVerification
   var body=new SpikeLibrary.Hands("E",null,new Dictionary<string,string>{["upper_idle"]="HoldUpper"},new("E","","",new Dictionary<string,string>(),[Montage("plant","upper","PlantUpper",4),Montage("plant","lower","PlantLower",4)],null,[],[]));
   var pose=SpikePresentation.BodyPoseAt(body,29_500,data,1,32_000);check(pose.Count==3&&pose[0] is {Clip:"HoldUpper",Upper:true,Loop:true,Weight:1}&&pose.Any(l=>l is {Clip:"PlantLower",Upper:false,Loop:false})&&pose.Any(l=>l is {Clip:"PlantUpper",Upper:true}),"a planting body moves its upper and lower half over its hold");
  }
+ // Every clip of the made-up creature lifts its one joint to a height of its own; the run with the spike has its own matrices.
+ static void Creature(Action<bool,string> check)
+ {
+  float[] Lift(float height)=>[1,0,0,0,1,0,0,0,1,0,0,height,1,0,0,0,1,0,0,0,1,0,0,height];string[] names=["intro","run","attack","plant","defuse_intro","defuse"];
+  var rig=new AbilityCreatures.Rig("made up",1,names.Select((n,i)=>(n,i)).ToDictionary(x=>x.n,x=>new AbilityCreatures.Clip(2,1,x.i*24)),names.SelectMany((_,i)=>Lift(i*10)).ToArray());var held=new AbilityCreatures.Clip(2,1,0,Lift(90));
+  AbilityCreatures.Plan Guessed(params (string State,double From,double To)[] spans)=>new(spans.Select(s=>new AbilityCreatures.Span(s.State,s.From,s.To)).ToArray(),Enumerable.Range(0,400).Select(i=>i*.05).ToArray());
+  static string Spans(AbilityCreatures.Plan p)=>string.Join(" ",p.Spans.Select(s=>FormattableString.Invariant($"{s.State}:{s.From:0.##}-{s.To:0.##}")));
+  var data=Data(Match);var times=SpikeCreature.TimesOf(data,77,109_000,12);check(times.Carry==(1,11)&&times.Plants.Single()==(7,11)&&times.Defuses.Count==0&&!SpikeCreature.TimesOf(data,78,109_000,12).Any,"a creature's recorded spike is read in seconds of its own life");
+  var guess=Guessed(("intro",0,.4),("run",.4,6.5),("defuse",6.5,13));var (own,plan)=SpikeCreature.Recorded(rig,guess,times,held);
+  check(Spans(plan)=="intro:0-0.4 run:0.4-1 run_spike:1-7 plant:7-13","it runs with the spike held up and plants at the recorded time instead of the guessed move, then holds its last pose");
+  check(AbilityCreatures.Matrices(own,plan,5)[11]==90&&AbilityCreatures.Matrices(own,plan,.8)[11]==10&&AbilityCreatures.Matrices(own,plan,9)[11]==30,"the run with the spike has frames of its own");
+  check(Spans(SpikeCreature.Recorded(rig,guess,times,null).Plan)=="intro:0-0.4 run:0.4-7 plant:7-13","without that run it runs as always");
+  check(Spans(SpikeCreature.Recorded(rig,Guessed(("run",0,2),("plant",2,9)),new(null,[],[(2.5,4),(5,8.5)]),null).Plan)=="run:0-2.5 defuse_intro:2.5-3.5 defuse:3.5-5 defuse_intro:5-6 defuse:6-9","each recorded try to defuse starts anew");
+  var same=SpikeCreature.Recorded(rig,guess,new(null,[],[]),held);check(ReferenceEquals(same.Plan,guess)&&ReferenceEquals(same.Rig,rig),"a creature without the spike moves as before");
+  var turned=Matrix4x4.CreateFromYawPitchRoll(.3f,.5f,-.2f)*Matrix4x4.CreateTranslation(1,2,3);var unreal=SpikeCreature.Unreal(turned);var back=SpikeCreature.Gltf(unreal);
+  check(unreal[9]==100&&unreal[10]==300&&unreal[11]==200&&(back.Translation-turned.Translation).Length()<1e-5&&Math.Abs(back.M12-turned.M12)+Math.Abs(back.M31-turned.M31)<1e-6,"a place on the creature survives the way to the game's axes and back");
+ }
  // One triangle on one bone, with one material.
  static byte[] Glb()
  {
@@ -109,7 +126,8 @@ internal static class SpikeVerification
    {
     schema=SpikeLibrary.Schema,animation_binary=changed??animation,clips=new[]{Clip("Idle","arms"),Clip("Draw","arms"),Clip("Open","object")},rigs=new[]{new{code="Spike",rig,materials=new[]{glow}}},objects=new[]{new{id="spike",rig,materials=new[]{glow}}},
     first_person=new[]{new{equipment_class="E",rig="Spike",slots=new{arms_reference="Idle"},montages=new[]{Play("equip","arms","Draw")}}},
-    third_person=new{held=new[]{new{equipment_class="E",@object="spike",bone="Hand",socket=new{translation_ue_cm=new[]{0,0,100}},montages=new[]{Play("plant","object","Open")}}},back=new{@object="spike",bone="Spine",socket=new{translation_ue_cm=new[]{0,50,0}}},bodies=new[]{new{equipment_class="E",slots=new{upper_idle="Hold"},montages=new[]{Play("plant","upper","P")}}}},
+    third_person=new{held=new[]{new{equipment_class="E",@object="spike",bone="Hand",socket=new{translation_ue_cm=new[]{0,0,100}},montages=new[]{Play("plant","object","Open")}}},back=new{@object="spike",bone="Spine",socket=new{translation_ue_cm=new[]{0,50,0}}},bodies=new[]{new{equipment_class="E",slots=new{upper_idle="Hold"},montages=new[]{Play("plant","upper","P")}}},
+     creatures=new[]{new{mesh="/Test/Creature",rig,run="Open",@object="spike",bone="Root",socket=new{translation_ue_cm=new[]{0,0,5}}}}},
     effects=new{first_person=new[]{Play("FXC_UseOrb","arms","Draw")},body=new[]{Play("FXC_UseOrb","upper","Body")},@object=new[]{Play("FXC_UseOrb","object","Open")}},
     world=new{lamps=new[]{new{name="Lamp",colour=new[]{4,0,0}}},light=new{fuse_seconds=45,beeps=new[]{new[]{45,1}},plant_power=new[]{new[]{0,0},new[]{1,0},new[]{2,1}}},poses=new{dropped=new{@object="spike"},planted=new{@object="spike",clip="Open",at="end"}}}
    };
@@ -125,6 +143,7 @@ internal static class SpikeVerification
    var tilted=SpikePresentation.WorldParts(library,new(new(),0,"dropped",0,false,90));check(Math.Abs(tilted[0].Vertices[12]-dropped[0].Vertices[12]*0)<1e-3&&Math.Abs(tilted[0].Vertices[14]-dropped[0].Vertices[12])<1e-3,"a thrown spike tilts nose up with a positive pitch");
    IReadOnlyList<RecordedPlayers.Part> Held(long time)=>SpikePresentation.Mounted(library,library.Held["E"],bone=>bone=="Hand"?Matrix4x4.Identity:null,time,[("plant",1000,null)],[]);
    check(Shine(Held(1700)[0]).X==0&&Shine(Held(3500)[0]).X==4&&Math.Abs(Held(1700)[0].Vertices[2]-(100+20*.7f))<.1,"a planted spike in a body's hands plays its clip and lights up");
+   var carrier=library.Carrier("/Test/Creature");check(carrier is{Joints:1,Joint:0,RunClip:{Frames:2,Own:{ } moved}}&&carrier.Hold==Matrix4x4.Identity&&Math.Abs(moved[23]-20)<1e-4&&moved[11]==0&&library.Carrier("/Test/Other") is null&&Math.Abs(library.Creatures["/Test/Creature"].Relative.M42-.05f)<1e-6,"a creature that carries the spike is read with its bone and its run");
    Write(Manifest(new{file="a.bin",sha256=new string('0',64)}));check(refused(()=>SpikeLibrary.Read(folder)),"a changed file is refused");
    Write(new{schema="other"});check(refused(()=>SpikeLibrary.Read(folder)),"another format is refused");
   }

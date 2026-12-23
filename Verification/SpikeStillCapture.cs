@@ -11,8 +11,8 @@ namespace ValorantMvm;
 // --capture-spike <replay.vrf> <new-dir> [traced samples]
 static class SpikeStillCapture
 {
- // Player is -1 for a spike that nobody holds. Side: where the camera stands from the player, in degrees from its front.
- internal sealed record Shot(string Name,long TimeMs,int Player,double Side,bool Traced=false);
+ // Player is -1 for a spike that no player holds; Creature then names one that carries, plants or defuses. Side: where the camera stands from the player, in degrees from its front.
+ internal sealed record Shot(string Name,long TimeMs,int Player,double Side,bool Traced=false,int? Creature=null);
  internal static IReadOnlyList<Shot> Plan(SpikeData spike,MatchData match)
  {
   var shots=new List<Shot>();string Held(int player,long time)=>match.EquipmentAt(player,time)??"";
@@ -35,7 +35,9 @@ static class SpikeStillCapture
   {foreach(var into in new[]{400L,1900,5200})if(into<defuse.EndMs-defuse.StartMs)shots.Add(new($"defuse-{n}-{into}",defuse.StartMs+into,defuse.Player,20,n==1&&into==1900));if(defuse.Completed)shots.Add(new($"defused-{n}",defuse.EndMs+900,-1,30));}
   if(spike.Dropped.Where(d=>!d.Flies(d.EndMs-1)).OrderByDescending(d=>d.EndMs-d.StartMs).FirstOrDefault() is { } lies)shots.Add(new("dropped",(Math.Max(lies.StartMs,lies.Flight.Count>0?lies.Flight[^1].TimeMs:0)+lies.EndMs)/2,-1,30,true));
   if(spike.Dropped.Where(d=>d.Flight.Count>2).MaxBy(d=>d.Flight[^1].TimeMs-d.Flight[0].TimeMs) is { } flies)shots.Add(new("thrown",(flies.Flight[0].TimeMs+flies.Flight[^1].TimeMs)/2,-1,30));
-  if(spike.Carried.FirstOrDefault(c=>c.CreatureGuid is not null) is { } creature)shots.Add(new("creature",(creature.StartMs+creature.EndMs)/2,-1,30));
+  if(spike.Plants.FirstOrDefault(p=>p.CreatureGuid is not null) is { } sent)
+  {if(spike.Carried.FirstOrDefault(c=>c.CreatureGuid==sent.CreatureGuid) is { } taken&&sent.StartMs-taken.StartMs>700)shots.Add(new("creature-runs",(taken.StartMs+sent.StartMs)/2,-1,60,true,sent.CreatureGuid));foreach(var into in new[]{900L,2200,3700})if(into<sent.EndMs-sent.StartMs)shots.Add(new($"creature-plants-{into}",sent.StartMs+into,-1,60,into==2200,sent.CreatureGuid));}
+  if(spike.Defuses.FirstOrDefault(d=>d.CreatureGuid is not null&&d.EndMs-d.StartMs>2500) is { } helped)shots.Add(new("creature-defuses",helped.StartMs+2500,-1,60,false,helped.CreatureGuid));
   Take("empty",Moments((p,t)=>Held(p,t)=="Equippable_Unarmed",700),1,0);
   foreach(var name in Enumerable.Range(0,match.Players.Count).SelectMany(p=>Moments((q,t)=>q==p&&Held(q,t).Contains("Totem",StringComparison.Ordinal),1200).Select(m=>Held(m.Player,m.TimeMs))).Distinct().Order().Take(3))Take(name,Moments((p,t)=>Held(p,t)==name,1200),1,0);
   return shots.OrderBy(s=>s.TimeMs).ToArray();
@@ -65,6 +67,8 @@ static class SpikeStillCapture
    {
     var t=shot.TimeMs;var world=clip.SeekWorld(t);Point3D aim;double yaw;
     if(shot.Player>=0){if(match.Sample(shot.Player,t) is not {Alive:true} at){stills.Add(new{shot.Name,TimeMs=t,Skipped="The player is not alive."});continue;}aim=at.NativeRootCm+new Vector3D(0,0,at.Crouched?0:20);yaw=at.ViewYawDeg;}
+    else if(shot.Creature is { } guid)
+    {if(NativeVfxScene.CreatureAt(guid,t) is not { } creature){stills.Add(new{shot.Name,TimeMs=t,Skipped="The creature is not in the effect set."});continue;}var place=creature.At(creature.Age);aim=new(place.OffsetX,-place.OffsetY,place.OffsetZ+15);yaw=Math.Atan2(place.M12,place.M11)*180/Math.PI;}
     else if(SpikePresentation.StandingAt(spike,t,light) is { } stands){aim=stands.Root+new Vector3D(0,0,12);yaw=stands.Yaw;}
     else{stills.Add(new{shot.Name,TimeMs=t,Skipped="The spike is not in the world by itself."});continue;}
     CameraPose View(double distance,double lift,double fov)
@@ -74,7 +78,7 @@ static class SpikeStillCapture
      return ThirdPersonAdsVerification.LookAt(aim+d*Math.Max(40,reach)+new Vector3D(0,0,lift),aim,fov);
     }
     await Draw(shot.Name+"-wide",world with{Camera=View(shot.Player<0?260:300,shot.Player<0?110:60,55),FirstPersonWeapon=false},false,false);
-    await Draw(shot.Name+"-close",world with{Camera=View(shot.Player<0?90:130,shot.Player<0?45:25,shot.Player<0?50:52),FirstPersonWeapon=false},false,shot.Traced);
+    await Draw(shot.Name+"-close",world with{Camera=View(shot.Creature is not null?170:shot.Player<0?90:130,shot.Player<0?45:25,shot.Player<0?50:52),FirstPersonWeapon=false},false,shot.Traced);
     PovRigAnimation.PoseInfo? pose=null;var own=false;
     if(shot.Player>=0)
     {
