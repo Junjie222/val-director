@@ -346,4 +346,28 @@ class BlindTests(LayerCase):
         self.assertNotIn('not-for-the-file', json.dumps(data))
 
 
+class WorldEffectTests(LayerCase):
+    BOOM = '/Game/Characters/Fixture/S0/Ability_Q/FXC_Fixture_Boom'
+
+    def test_plays_carry_place_owner_and_end_and_players_are_not_repeated(self):
+        self.x.spawn(1000, 500, SKILL + 'Projectile_A', v(100, 0, 0)); self.x.export(1000, 500, 'X', {'Instigator': ref(101)})
+        self.x.flies(1500, 500, v(3, 0, 0))
+        self.x.rpc(1500, 500, 'MulticastPlayOneShotEffect', play(self.BOOM, Translation=ZERO, AllianceFilter='alliance_ally'))
+        self.x.rpc(1500, 500, 'MulticastPlayContinuousEffect', play(self.BOOM, effect=3, Translation=v(0, 0, 20)))
+        self.x.rpc(1700, 500, 'MulticastStopContinuousEffect', {'EffectId': 3, 'SourceId': 'S'})
+        self.x.rpc(1500, 500, 'MulticastPlayContinuousEffect', play(self.BOOM, effect=4))
+        self.x.rpc(1600, 100, 'MulticastPlayOneShotEffect', play(self.BOOM))
+        self.x.rpc(1800, 500, 'MulticastStopProjectile', None)
+        self.x.close(1900, 500)
+        self.x.rpc(1950, 555, 'MulticastPlayOneShotEffect', play(self.BOOM))
+        data = self.build()['world_effects']
+        shown = [{key: row.get(key) for key in ('play', 'start_ms', 'end_ms', 'stopped', 'x', 'position_basis', 'player', 'offset_cm', 'alliance')} for row in data['effects']]
+        base = {'start_ms': 1500, 'x': 300, 'position_basis': 'recorded_motion', 'player': 1, 'offset_cm': None, 'alliance': None}
+        self.assertEqual(shown, [base | {'play': 'one_shot', 'end_ms': None, 'stopped': False, 'alliance': 'alliance_ally'},
+                                 base | {'play': 'continuous', 'end_ms': 1700, 'stopped': True, 'offset_cm': [0, 0, 20]},
+                                 base | {'play': 'continuous', 'end_ms': 1900, 'stopped': False}])
+        self.assertEqual(data['projectile_stops'], [{'actor_guid': 500, 'class_path': SKILL + 'Projectile_A', 'time_ms': 1800, 'x': 300, 'y': 0, 'z': 0, 'position_basis': 'recorded_motion'}])
+        self.assertEqual(data['left_out'], {'actor_not_recorded': 1})
+
+
 if __name__ == "__main__": unittest.main()

@@ -592,7 +592,61 @@ class Blinds(Layer):
         return {'blinds': rows}, {kind: sum(row['kind'] == kind for row in rows) for kind in ('flash', 'nearsight')}
 
 
-LAYERS = (AbilityMotion, Deaths, DroppedWeapons, Inspections, Spike, Blinds)
+class WorldEffects(Layer):
+    """Effects the game played on something other than a player's own character, and where projectiles stopped."""
+    name, file, schema = 'world_effects', 'world-effects.json', 'mvm-world-effects-1'
+    basis = ('Recorded effect plays and stops on projectiles, zones, creatures, pickups and the spike. x, y, z is where the actor was then, with '
+             'position_basis; offset_cm is the recorded translation. end_ms is the recorded stop or, when stopped is false, the end of the actor.')
+    NEEDLES = (b'EffectManagerComponent', b'"MulticastStopProjectile"')
+    MAX_ROWS = 100_000
+
+    def __init__(self, world):
+        super().__init__(world)
+        self.effects, self.open, self.stops = [], {}, []
+
+    def observe(self, row, line):
+        call, actor, payload = row.get('function_name'), guid(row['actor_net_guid']), row.get('payload') or {}
+        if row['type'] != 'rpc_received' or actor in self.world.native or not actor: return
+        if call == 'MulticastStopProjectile': self.stops.append((row['time_ms'], actor))
+        if call not in EFFECT_RPCS: return
+        key = actor, guid(row['object_net_guid']), payload.get('EffectId'), payload.get('SourceId')
+        if call == 'MulticastStopContinuousEffect':
+            effect = self.open.pop(key, None)
+            if effect: effect['end_ms'], effect['stopped'] = row['time_ms'], True
+            return
+        package, reason = recorded_package(payload)
+        if not package:
+            self.lost[reason] += 1
+            return
+        need(len(self.effects) < self.MAX_ROWS, 'more recorded effects than one layer holds')
+        once, offset = call == 'MulticastPlayOneShotEffect', payload.get('Translation')
+        effect = {'actor_guid': actor, 'effect': package, 'play': 'one_shot' if once else 'continuous', 'start_ms': row['time_ms'], 'end_ms': None, 'stopped': False}
+        if offset and any(offset.values()): effect['offset_cm'] = cm(xyz(offset))
+        if payload.get('AllianceFilter') not in (None, 'alliance_any'): effect['alliance'] = payload['AllianceFilter']
+        self.effects.append(effect)
+        if not once: self.open[key] = effect
+
+    def place(self, actor, time):
+        point, basis = self.world.position(actor, time)
+        return at(point) | {'position_basis': basis}
+
+    def reduce(self):
+        world, rows = self.world, []
+        for effect in self.effects:
+            actor = world.actor(effect['actor_guid'], effect['start_ms'])
+            if not actor or leaf(actor.path) == 'BaseReplayController':
+                self.lost['actor_not_recorded'] += not actor
+                continue
+            if effect['play'] == 'continuous' and not effect['stopped']: effect['end_ms'] = actor.end(world.duration)
+            effect |= {'class_path': actor.path, 'player': world.player_of(actor.guid, effect['start_ms'])[0]}
+            rows.append(effect | self.place(actor.guid, effect['start_ms']))
+        stops = [{'actor_guid': actor, 'class_path': world.path(actor, time), 'time_ms': time} | self.place(actor, time) for time, actor in self.stops]
+        self.lost += collections.Counter()
+        return ({'coordinates': 'ue_source_cm', 'effects': rows, 'projectile_stops': stops},
+                {'one_shots': sum(row['play'] == 'one_shot' for row in rows), 'continuous': sum(row['play'] == 'continuous' for row in rows), 'projectile_stops': len(stops)})
+
+
+LAYERS = (AbilityMotion, Deaths, DroppedWeapons, Inspections, Spike, Blinds, WorldEffects)
 
 
 def lines(path, expected, statistics, budget):
