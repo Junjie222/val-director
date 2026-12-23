@@ -16,6 +16,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -37,6 +38,29 @@ APP_JSON_BYTES = 16 * 1024 * 1024
 BASE_KEYS = ('PM_Diffuse', 'Diffuse', 'Albedo', 'BaseColor', 'Base Color', 'Base_Color', 'DiffuseTexture', 'Color', 'Texture')
 COLOUR_KEYS = ('DiffuseColor', 'BaseColor', 'Base Color', 'Color', 'Tint', 'TintColor')
 BLEND_NUM = {0: 'BLEND_Opaque', 1: 'BLEND_Masked', 2: 'BLEND_Translucent', 3: 'BLEND_Additive', 4: 'BLEND_Modulate'}
+
+
+def words(name):
+    """'Tile_M6_MoroccanDamagedA_MI' -> {'tile', 'moroccan', 'damaged'}"""
+    found = re.findall(r'[A-Z]?[a-z]+|[A-Z]+(?![a-z])', name)
+    return {w.lower().rstrip('s') for w in found if len(w) > 2} - {'diff', 'blend', 'uber', 'low', 'blank', 'flat'}
+
+
+def blend_layer(name, textures, key):
+    """A material that blends two layers by painted vertices is drawn with one of them. The game names a stand-in picture (PM_Diffuse); when
+    that is layer B's and only layer A's has to do with the material's name (a tile material whose stand-in is loose sand), layer A is
+    drawn. Returns (texture key, 'A' / 'B' / None for a material without layers)."""
+    base = textures.get(key)
+    same = lambda layer: base is not None and base in (textures.get(f'Diffuse {layer}'), textures.get(f'Diffuse {layer} Low'))
+    if same('A'):
+        return key, 'A'
+    if not same('B'):
+        return key, None
+    first = textures.get('Diffuse A')
+    own = words(name)
+    if key == 'PM_Diffuse' and first and own & words(first.rsplit('.', 1)[-1]) and not own & words(base.rsplit('.', 1)[-1]):
+        return 'Diffuse A', 'A'
+    return key, 'B'
 
 
 def enum_tail(value, default):
@@ -137,7 +161,14 @@ class Materials:
                 if isinstance(v, str) and any(object_name(v.split('.')[0] + '.x').upper().endswith(s) for s in ('_DF', '_D', '_BC', '_ALBEDO', '_DIFFUSE', '_BASECOLOR')):
                     ref, key = v, k
                     break
+        layer = None
         if ref:
+            chosen, layer = blend_layer(row['name'], textures, key)
+            if chosen != key and self.index['png'].get(game_ref_to_logical(textures[chosen]).lower()):
+                ref, key = textures[chosen], chosen
+                row['notes'].append('two blended layers: layer A is drawn, chosen by its name (inferred)')
+            elif chosen != key:
+                layer = 'B'
             tex_stem = game_ref_to_logical(ref)
             png = self.index['png'].get(tex_stem.lower())
             if png:
@@ -145,7 +176,7 @@ class Materials:
             else:
                 row['notes'].append(f'base texture {tex_stem} not exported')
         colours = params.get('Colors') or {}
-        c = colours.get('DiffuseColor') if row['texture'] else next((colours[k] for k in COLOUR_KEYS if k in colours), None)
+        c = next((colours[k] for k in ('DiffuseColor', *((f'Layer {layer} Tint', f'Diffuse {layer} Tint') if layer else ())) if k in colours), None) if row['texture'] else next((colours[k] for k in COLOUR_KEYS if k in colours), None)
         if c:
             row['colour'] = [max(0.0, min(1.0, float(c.get(ch, 1)))) for ch in ('R', 'G', 'B')]
         elif not row['texture']:
