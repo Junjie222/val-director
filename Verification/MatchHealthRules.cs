@@ -419,12 +419,13 @@ static class HealthWalk
  }
  internal static Result Run(string what,long first,long last,int stepMs,int largestStepMs,double budgetSeconds,Func<double> seconds,Action<long> visit,HealthLog log,ICollection<string> cut)
  {
-  var began=seconds();var done=0;var step=stepMs;
+  var began=seconds();var done=0;var step=stepMs;var mark=began;var slow=0;
   for(var t=first;t<=last;t+=step)
   {
    Try(log,what,t,()=>visit(t));done++;if(done%20!=0||step*2>largestStepMs)continue;
-   var spent=seconds()-began;if(spent+spent/done*((last-t)/step)<=budgetSeconds)continue;
-   step*=2;cut.Add($"{what}: every {step} ms instead of {step/2} ms from {HealthRules.Clock(t)} on, to stay within {budgetSeconds:0} s");
+   // The first moments also load what the match needs, and one hiccup is no pace: only two slow stretches after the first one count.
+   var now=seconds();var pace=(now-mark)/20;mark=now;slow=done>20&&now-began+pace*((last-t)/step)>budgetSeconds?slow+1:0;if(slow<2)continue;
+   step*=2;slow=0;t=first+(t-first)/step*step;cut.Add($"{what}: every {step} ms instead of {step/2} ms from {HealthRules.Clock(t)} on, to stay within {budgetSeconds:0} s");
   }
   return new(done,step,seconds()-began);
  }
