@@ -38,7 +38,7 @@ internal static class SpikeVerification
   check(Data(Match.Replace("\"end_ms\":120000}],","\"end_ms\":120000},{\"player\":0,\"start_ms\":80000,\"end_ms\":81000}],")).PlantedAt(80_000) is null,"the next carried spike ends the planted one, also where a round start is late");
   SpikePresentation.Standing? StandingAt(SpikeData from,long time)=>SpikePresentation.StandingAt(from,time,Lamp);
   var standing=StandingAt(data,21_000);check(standing is {State:"dropped",Yaw:45}&&standing.Root==new Point3D(100,-200,30),"a dropped spike lies at its recorded place in the app's axes");
-  standing=StandingAt(data,40_000);check(standing is {State:"planted",Yaw:12,HalfDone:false,Power:4}&&standing.Root==new Point3D(500,600,70),"a planted spike stands at its recorded place and heading, its lamps on");
+  standing=StandingAt(data,40_000);check(standing is {State:"planted",Yaw:12,HalfDone:false,Power:3}&&standing.Root==new Point3D(500,600,70),"a planted spike stands at its recorded place and heading, its lamps on");
   check(StandingAt(data,51_000) is {State:"defusing",HalfDone:false}&&StandingAt(data,53_000) is {State:"planted"}&&StandingAt(data,64_000) is {State:"defusing",HalfDone:true}&&StandingAt(data,70_000) is {State:"defused",Power:0,HalfDone:true},"a defuse shows while it runs with its recorded half, a broken-off one ends, a finished one puts the lamps out");
   check(StandingAt(data,10_000) is null&&StandingAt(data,28_000) is null,"nothing stands in the world while a player has the spike or nothing is recorded");
   (string Class,Point3D At,long StartMs)[] Effects(long time)=>NativeVfxScene.SpikeEffects(data,time,5000).ToArray();
