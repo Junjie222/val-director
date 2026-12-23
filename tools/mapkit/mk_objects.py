@@ -33,7 +33,11 @@ def level_actors(census, code):
     """({(level, actor): [its visible parts]}, {class of an actor whose state is not read: count})."""
     actors, unread = {}, {}
     world = {level['Package'] for level, row in zip(census['Levels'], classify_levels(census, code)) if row[2]}
+    # A map also carries its old block-out levels, with the same walls at the same places; the game does not load those.
+    loaded = {level['Package'] for level in census['Levels'] if level.get('StreamingClass') in (None, 'LevelStreamingAlwaysLoaded')}
     for c in census['Components']:
+        if c['Level'] not in loaded:
+            continue
         cls = c.get('OwnerClass') or ''
         if UNREAD.search(cls):
             unread.setdefault(cls, set()).add(c['Owner'])
