@@ -22,7 +22,7 @@ static class MatchNeeds
   }
   var app = AppContext.BaseDirectory;
   return new(install, map, mapReady, agentsReady, pack?.Cosmetics is { } layer ? Skins(layer.Path, roots, build) : null, File.Exists(Path.Combine(NativeVfx.DataDirectory, "native-vfx.json")) || MadeFor(MapPreparationAssets.Effects),
-   File.Exists(Path.Combine(app, "source-weapon-audio", "manifest.json")) || MadeFor(MapPreparationAssets.Sounds), MapPreparationAssetFiles.Tools(app), gameFound);
+   GunSoundBank.Find([], app) is not null || MadeFor(MapPreparationAssets.Sounds), MapPreparationAssetFiles.Tools(app), gameFound);
   bool MadeFor(MapPreparationAssets assets) => MapPreparationAssetFiles.Versions(assets, roots).Any(v => build is null || v == build);
  }
  // The skins the replay names, without the default ones, those already here and those this game version could not give.
