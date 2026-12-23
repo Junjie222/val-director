@@ -142,20 +142,25 @@ def roster(match):
     return pawns, primary, possessions
 
 
-def read_tracks(path, players):
-    """player-tracks.bin as {player index: (times, x, y, z)} with positions in 1/100 cm."""
-    raw = Path(path).read_bytes()
-    need(raw[:8] == b'MVMTRK1\0' and struct.unpack_from('<II', raw, 8) == (1, players), 'player track header')
-    tracks = {}
-    for index in range(players):
-        _, count, offset = struct.unpack_from('<iiq', raw, 16 + index * 16)
-        need(count >= 0 and 16 + players * 16 <= offset and offset + count * 20 <= len(raw), 'player track bounds')
-        columns = [array.array('i') for _ in range(5)]
-        for column, values in enumerate(columns):
-            values.frombytes(raw[offset + column * count * 4:offset + (column + 1) * count * 4])
-            if sys.byteorder == 'big':
-                values.byteswap()
-        tracks[index] = (columns[0], *columns[2:])
+def read_tracks(path, players, wanted):
+    """The wanted players of player-tracks.bin as {index: (times, x, y, z)} with positions in 1/100 cm."""
+    tracks, size = {}, Path(path).stat().st_size
+    with Path(path).open('rb') as stream:
+        header = stream.read(16 + players * 16)
+        need(len(header) == 16 + players * 16 and header[:8] == b'MVMTRK1\0' and
+             struct.unpack_from('<II', header, 8) == (1, players), 'player track header')
+        for index in wanted:
+            _, count, offset = struct.unpack_from('<iiq', header, 16 + index * 16)
+            need(count >= 0 and len(header) <= offset and offset + count * 20 <= size, 'player track bounds')
+            columns = []
+            for column in (0, 2, 3, 4):
+                values = array.array('i')
+                stream.seek(offset + column * count * 4)
+                values.fromfile(stream, count)
+                if sys.byteorder == 'big':
+                    values.byteswap()
+                columns.append(values)
+            tracks[index] = columns
     return tracks
 
 
@@ -342,7 +347,7 @@ def reduce_abilities(found, match, match_bytes, tracks, *, events_sha256, manife
     refuse(objects or equipment, 'No recorded ability actor lifecycle or ability equipment interval was decoded.')
 
     arenas = [row for row in objects if row['kind'] == 'iso_arena']
-    realms, unplaced = realm_intervals(arenas, found['arena_plays'], tracks(), primary) if arenas and found['arena_plays'] else ([], [])
+    realms, unplaced = realm_intervals(arenas, found['arena_plays'], tracks({player for _, player in found['arena_plays']}), primary) if arenas and found['arena_plays'] else ([], [])
     empty_arenas = len({row['actor_guid'] for row in arenas} - {row['arena_guid'] for row in realms})
     limits = ['Actor close is a recorded lifecycle boundary, not a destruction cause.',
               'World positions and rotations are recorded spawn transforms only; no continuous ability motion or native particle simulation is reconstructed.',
@@ -600,7 +605,7 @@ def build(export, match_path, out):
     refused = (ValueError, KeyError, TypeError, AttributeError)
     try:
         files = reduce_abilities(found, match, match_bytes,
-                                 lambda: read_tracks(match_path.with_name('player-tracks.bin'), len(match['players'])), events_sha256=statistics['uncompressed_sha256'],
+                                 lambda wanted: read_tracks(match_path.with_name('player-tracks.bin'), len(match['players']), wanted), events_sha256=statistics['uncompressed_sha256'],
                                  manifest_sha256=digest(manifest_bytes), generator_sha256=report['producer_sha256'])
     except Withheld as error:
         report.update(status='withheld', reason=reason('', error))

@@ -608,9 +608,6 @@ def verify_pack(path, request, *, with_manifest_sha256=False, contents=True):
             pins['source-match/match-data.json']['sha256'])), 'cached ability presentation counts mismatch')
         need(all(staged_ability_file(name) in pins for name in ABILITY_PRESENTATION_FILES),
              'cached ability presentation witness pins missing')
-    for name,maximum,strict in [('match-data.json',8*MIB,False),('player-tracks.bin',64*MIB,False),('gunfire.json',16*MIB,True),('manifest.json',MIB,False)]:
-        size=(path.parent/'source-match'/name).stat().st_size
-        need(2<=size and (size<maximum if strict else size<=maximum),'cached desktop byte limit exceeded: '+name)
     return (manifest, hashlib.sha256(raw).hexdigest()) if with_manifest_sha256 else manifest
 
 

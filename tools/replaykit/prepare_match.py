@@ -59,6 +59,11 @@ def decode_memory(source_bytes):
     return 800*MIB + 2*source_bytes
 
 
+def reducer_memory(source_bytes):
+    """The safety stop of one reducer: 350 MiB up to about 25 minutes, then in step with the replay."""
+    return 350*MIB*max(1, source_bytes/(40*MIB))
+
+
 def output_limit(source_bytes):
     return max(OUTPUT_LIMIT, 24*source_bytes)
 
@@ -190,12 +195,13 @@ def map_identity(metadata):
 
 
 def verify_desktop_sizes(match, weapon=None):
-    for name, maximum, strict in [('match-data.json', 8*MIB, False), ('player-tracks.bin', 64*MIB, False),
+    # Ten players at 128 samples a second need about 128 MiB for 70 minutes.
+    for name, maximum, strict in [('match-data.json', 8*MIB, False), ('player-tracks.bin', 256*MIB, False),
                                   ('gunfire.json', 16*MIB, True), ('manifest.json', MIB, False)]:
         size = (match / name).stat().st_size
         need(size >= 2 and (size < maximum if strict else size <= maximum), 'desktop byte limit exceeded: ' + name)
     if weapon is not None:
-        need(2 <= weapon.stat().st_size < 32*MIB, 'desktop byte limit exceeded: weapon-state-data.json')
+        need(2 <= weapon.stat().st_size < 128*MIB, 'desktop byte limit exceeded: weapon-state-data.json')
 
 def prepared_recorded_effects(directory, pins, match, exported):
     fxc_pins = {name for name in pins if name.startswith('recorded-effects/')}
@@ -517,11 +523,12 @@ def save_prepared(work, destination, codes, request, recipe):
 def build_checkpoint(runner, prepared, root, bundle, decoder, python, request, recipe, result):
     work = runner.work
 
-    def script(stage, name, arguments, timeout=120):
-        return runner.run(stage, [python, '-B', '-E', '-S', '-X',
-                                  'pycache_prefix=' + str(work/'tmp'), bundle/name, *arguments], timeout=timeout)
-
     size = request['source_bytes']
+
+    def script(stage, name, arguments, timeout=120):
+        return runner.run(stage, [python, '-B', '-E', '-S', '-X', 'pycache_prefix=' + str(work/'tmp'), bundle/name, *arguments],
+                          timeout=timeout, memory=reducer_memory(size))
+
     disk = output_limit(size) + 128*MIB
     need(shutil.disk_usage(root).free >= disk, 'waiting_for_resources: this replay needs ' + str(disk//MIB) + ' MiB of free disk space')
     runner.run('metadata', [decoder, 'metadata', request['source_file'], work/'metadata', 'default'], memory=decode_memory(size))

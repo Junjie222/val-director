@@ -238,6 +238,20 @@ class AbilityLayerTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'realm membership'):
                     producer.validate_layer(path, self.match, self.match_sha)
 
+    def test_a_seventy_minute_track_is_read_one_player_at_a_time(self):
+        samples, path = 70 * 60 * 128, self.root / 'long-tracks.bin'
+        with path.open('wb') as stream:
+            stream.write(b'MVMTRK1\0' + struct.pack('<II', 1, 10) + b''.join(
+                struct.pack('<iiq', 100 + index, samples, 176 + index * samples * 25) for index in range(10)))
+            stream.seek(176 + 9 * samples * 25 + (samples - 1) * 4)
+            stream.write(struct.pack('<i', 4_199_992))
+            stream.truncate(176 + 10 * samples * 25)
+        self.assertGreater(path.stat().st_size, 128 << 20)
+        tracks = producer.read_tracks(path, 10, {9})
+        self.assertEqual((list(tracks), len(tracks[9][0]), tracks[9][0][-1], tracks[9][3][-1]), ([9], samples, 4_199_992, 0))
+        with self.assertRaisesRegex(ValueError, 'track header'):
+            producer.read_tracks(path, 9, {1})
+
     def test_a_players_own_character_is_not_an_ability_object(self):
         self.match['players'][2]['actor_generations'] = [dict(character_guid=102, start_ms=0, end_ms=400), dict(character_guid=152, start_ms=500, end_ms=1000)]
         body = '/Game/Characters/Fixture/Fixture_NewBody'

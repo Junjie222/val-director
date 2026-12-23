@@ -412,6 +412,19 @@ class PreparationTests(unittest.TestCase):
             (match/name).write_bytes(b'{}')
         weapon = self.root/'weapon.json'
         weapon.write_bytes(b'{}')
+        # A made-up match of 70 minutes: ten players, 128 samples a second, 25 bytes a sample.
+        for path, size in ((match/'player-tracks.bin', 70*60*128*10*25), (weapon, 40<<20)):
+            with path.open('r+b') as stream:
+                stream.truncate(size)
+        self.worker.verify_desktop_sizes(match, weapon)
+        with (match/'player-tracks.bin').open('r+b') as stream:
+            stream.truncate((256<<20)+1)
+        with self.assertRaisesRegex(ValueError, 'desktop byte limit exceeded: player-tracks'):
+            self.worker.verify_desktop_sizes(match, weapon)
+        with (match/'player-tracks.bin').open('r+b') as stream:
+            stream.truncate(2)
+        reducer_memory = sys.modules['prepare_match'].reducer_memory
+        self.assertEqual((reducer_memory(20<<20), reducer_memory(120<<20)), (350<<20, 1050<<20))
         with (match/'gunfire.json').open('r+b') as stream:
             stream.truncate(16<<20)
         with self.assertRaisesRegex(ValueError, 'desktop byte limit exceeded: gunfire'):
