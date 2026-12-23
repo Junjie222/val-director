@@ -45,10 +45,6 @@ internal static class RecordedAim
  {["AK"]=[1.25],["Carbine"]=[1.25],["Burst"]=[1.25],["DMR"]=[1.5],["BattleRifle"]=[2],["MP5"]=[1.15],["Vector"]=[1.15],["HMG"]=[1.15],["LMG"]=[1.15],["Leversniper"]=[3.5],["DoubleSniper"]=[3.5],["Boltsniper"]=[2.5,5],[HavenChamber.Headhunter]=[1.5],[HavenChamber.TourDeForce]=[2.5]};
  internal static double? HandsFov(double? worldFov)
   =>worldFov is not >0?null:(103/worldFov.Value) switch{>.99 and <1.01=>70,>1.14 and <1.16=>60,>1.24 and <1.26=>55.2,>1.49 and <1.51=>25,>1.99 and <2.01=>15,>2.49 and <10=>5,_=>null};
- // The lens for hands and gun goes from 70 to 15 or 5 degrees where the game looks through the scope (Warden, Marshal, Outlaw, Operator, Tour
- // de Force). Drawn with it, the back of the scope's glass filled the view; the scope's own frame is a screen picture no set holds. So the
- // gun leaves the view near the end of the zoom, and the enlarged view stays clear (best guess: at 20 degrees).
- internal static bool ThroughScope(double handsFov)=>handsFov<20;
  internal static Lens[] Usual(string code)=>zooms.TryGetValue(code,out var steps)?[..steps.Select(z=>new Lens(103/z,HandsFov(103/z)))]:[];
  // Where the replay holds no lens: every gun a player looked down the sights of, by weapon code.
  internal static IEnumerable<string> AimedGuns(RecordedWeaponState states,MatchData match)

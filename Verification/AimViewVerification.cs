@@ -15,7 +15,7 @@ public static class AimViewVerification
   var beside=new AimView.Line(new Point3D(20,.5,0),false,"made up");Require(beside.Off(90) is>.0124 and<.0126&&beside.Off(15) is>.09&&new AimView.Line(new Point3D(20,0,0),false,"").Off(70)==0&&new AimView.Line(null,false,"").Off(70) is null&&new AimView.Line(new Point3D(-3,0,0),false,"").Off(70) is null,"How far a sight is off counts more through a narrow lens; a gun without an aiming point has no number");
   // ---- which guns have a scope, and from when
   Require(new[]{"BattleRifle","Leversniper","DoubleSniper","Boltsniper",HavenChamber.TourDeForce}.All(AimView.IsScoped)&&!new[]{"AK","Carbine","Burst","DMR","MP5","Vector","LMG","HMG","BasePistol",HavenChamber.Headhunter,"",null}.Any(AimView.IsScoped),"Five guns have a scope; the others keep their sight in view");
-  Require(!AimView.Scoped("Boltsniper",.8)&&AimView.Scoped("Boltsniper",.9)&&AimView.Scoped("BattleRifle",.8)&&!AimView.Scoped("BattleRifle",.7)&&!AimView.Scoped("AK",1),"The scope picture comes late in the zoom, and only for those guns");
+  Require(!AimView.Scoped("Boltsniper",.8)&&AimView.Scoped("Boltsniper",.9)&&AimView.Scoped("BattleRifle",.8)&&!AimView.Scoped("BattleRifle",.7)&&!AimView.Scoped("AK",1)&&AimView.Scoped("NewRifle",.6,.6)&&!AimView.Scoped("BattleRifle",.8,.85),"The scope picture comes late in the zoom, and only for those guns");
   // ---- the scope picture
   foreach(var fov in new[]{5d,15,41.2,70})
   {

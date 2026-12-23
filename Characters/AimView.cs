@@ -12,7 +12,8 @@ internal static class AimView
  // with a zoom keeps its folded sight.
  internal static double? ScopeFrom(string? gun)=>gun switch{"Boltsniper" or HavenChamber.TourDeForce=>.85,"BattleRifle" or "Leversniper" or "DoubleSniper"=>.75,_=>null};
  internal static bool IsScoped(string? gun)=>ScopeFrom(gun) is not null;
- internal static bool Scoped(string? gun,double ads)=>ScopeFrom(gun) is { } from&&ads>=from;
+ // prepared: what the gun's own class says, from the prepared library.
+ internal static bool Scoped(string? gun,double ads,double? prepared=null)=>(prepared??ScopeFrom(gun)) is { } from&&ads>=from;
  // True where the first-person picture of this frame is a scope picture.
  internal static bool Scoped(ReplayFrame frame)=>frame.FirstPersonWeapon&&GeneralPovWeapon.PoseInfo(frame)?.Aim is {GunHidden:true};
  // Sight: the point of the sight in the picture's own space, centimetres (x forward, y sideways, z up). Basis: where the sight line comes from.
