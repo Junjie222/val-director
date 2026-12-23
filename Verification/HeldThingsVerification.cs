@@ -1,0 +1,29 @@
+using System.IO;
+using System.Security.Cryptography;
+using System.Text.Json;
+namespace ValorantMvm;
+
+// What players hold and send out, and what "What this match shows" says about it: hands around a thing that is not there, creatures
+// without movements, guns newer than the app, falls, aiming and effect times. Made-up agents, guns and files.
+public static class HeldThingsVerification
+{
+ public static IReadOnlyList<string> Run()
+ {
+  var lines=new List<string>();void Require(bool ok,string name){if(!ok)throw new InvalidDataException(name);lines.Add(name);}
+  var folder=Path.Combine(Path.GetTempPath(),"mvm-held-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
+  try{Hands(folder,Require);}
+  finally{Directory.Delete(folder,true);}
+  return lines;
+ }
+ // Four abilities: a thing that could not be made, a thing with its model, a thing whose files cannot be read, and a cast with bare hands.
+ static void Hands(string folder,Action<bool,string> require)
+ {
+  var at=Path.Combine(folder,"ability-pov");Directory.CreateDirectory(at);var clips=new byte[16+80];"MVMPOV01"u8.CopyTo(clips);File.WriteAllBytes(Path.Combine(at,"ability-pov.bin"),clips);
+  object Ability(string name,string? rig,bool lost=false)=>lost?new{equipment_class=name,agent="Testagent",library=name,slots=new{arms_reference="pose"},montages=Array.Empty<object>(),rig,mesh_missing=true}:new{equipment_class=name,agent="Testagent",library=name,slots=new{arms_reference="pose"},montages=Array.Empty<object>(),rig};
+  File.WriteAllBytes(Path.Combine(at,"ability-pov.json"),JsonSerializer.SerializeToUtf8Bytes(new{schema="mvm-ability-pov-2",animation_binary=new{file="ability-pov.bin",sha256=Convert.ToHexStringLower(SHA256.HashData(clips))},abilities=new[]{Ability("Lost",null,true),Ability("Whole","Whole"),Ability("Broken","Broken"),Ability("Bare",null)},
+   clips=new[]{new{name="pose",target="arms",weapon="Lost",byte_offset=16,frames=2,bones=new[]{"Root"}}},rigs=new[]{"Whole","Broken"}.Select(code=>new{code,attachments=Array.Empty<object>()}).ToArray(),recorded_effects=Array.Empty<object>()}));
+  var library=new PovLibrary(new HashSet<string>(["Testagent"],StringComparer.OrdinalIgnoreCase));library.Add(folder);var data=AbilityViewmodels.Read(library);using var document=data.Document;
+  require(data.Abilities["Lost"].ThingMissing&&!data.Abilities["Whole"].ThingMissing&&!data.Abilities["Bare"].ThingMissing,"An ability whose thing could not be made is read as that");
+  require(AbilityViewmodels.Itemless(data.Abilities.Values,code=>code=="Whole",["Broken","Spike"]).SetEquals(["Lost","Broken","Spike"]),"Hands around a thing that is not there are not shown; bare hands of a cast stay");
+ }
+}

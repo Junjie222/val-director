@@ -26,7 +26,11 @@ internal static class AbilityViewmodels
  internal sealed record Segment(string Clip,double StartPos,double AnimStart,double AnimEnd,double Rate);
  internal sealed record Section(string Name,string Next,double Time);
  internal sealed record Montage(string Fxc,string Target,string Name,double Length,double RateScale,double PlayRate,double BlendIn,double BlendOut,bool AutoBlendOut,bool StopWithEffect,Segment[] Segments,Section[] Sections,string[] BoneFilter){internal double StartTime{get;init;}internal double[] MotionDirections{get;init;}=[];}
- internal sealed record Ability(string EquipmentClass,string Agent,string Library,IReadOnlyDictionary<string,string> Slots,Montage[] Montages,string? Rig,(string Component,string Fxc)[] Hides,Particle[] Particles);
+ internal sealed record Ability(string EquipmentClass,string Agent,string Library,IReadOnlyDictionary<string,string> Slots,Montage[] Montages,string? Rig,(string Component,string Fxc)[] Hides,Particle[] Particles)
+ {
+  // The set says that this ability holds a thing it could not make.
+  internal bool ThingMissing{get;init;}
+ }
  // A 1P particle component: its system, the socket it rides (arms, 1P mesh or camera) and its relative transform, in UE terms.
  internal sealed record Particle(string Fxc,string Component,string System,string Target,string? Bone,double[] SocketQ,double[] SocketT,double[] SocketS,double[] RelQ,double[] RelT,double[] RelS);
  internal sealed record HandEffect(Particle Spec,long PlayMs,long? StopMs,bool Continuous);
@@ -65,7 +69,7 @@ internal static class AbilityViewmodels
    try{return bundled=Read(library);}catch(Exception error)when(error is InvalidDataException or IOException or JsonException or KeyNotFoundException or InvalidOperationException){LoadFailure=error.Message;return null;}
   }
  }
- static Data Read(PovLibrary library)
+ internal static Data Read(PovLibrary library)
  {
   {
    var (doc,bin)=library.Build();var root=doc.RootElement;
@@ -85,7 +89,7 @@ internal static class AbilityViewmodels
      return new Particle(p.GetProperty("fxc").GetString()!,p.GetProperty("component").GetString()!,p.GetProperty("particle").GetString()!,p.GetProperty("target").GetString()!,sk.ValueKind==JsonValueKind.Object?sk.GetProperty("bone").GetString():null,
       D(sk,"rotation_ue_quat",0,0,0,1),D(sk,"translation_ue_cm",0,0,0),D(sk,"scale",1,1,1),D(rel,"rotation_ue_quat",0,0,0,1),D(rel,"translation_ue_cm",0,0,0),D(rel,"scale",1,1,1));}).ToArray():[];
     if(particles.Any(p=>p.Target is not("arms" or "gun" or "camera")||p.Target!="camera"&&p.Bone is null||p.Target=="gun"&&rig is null))throw new InvalidDataException("Ability viewmodel particle attachment is invalid.");
-    var ability=new Ability(a.GetProperty("equipment_class").GetString()!,a.GetProperty("agent").GetString()!,a.GetProperty("library").GetString()!,a.GetProperty("slots").EnumerateObject().ToDictionary(p=>p.Name,p=>p.Value.GetString()!,StringComparer.Ordinal),montages,rig,hides.ToArray(),particles);
+    var ability=new Ability(a.GetProperty("equipment_class").GetString()!,a.GetProperty("agent").GetString()!,a.GetProperty("library").GetString()!,a.GetProperty("slots").EnumerateObject().ToDictionary(p=>p.Name,p=>p.Value.GetString()!,StringComparer.Ordinal),montages,rig,hides.ToArray(),particles){ThingMissing=a.TryGetProperty("mesh_missing",out var lost)&&lost.ValueKind==JsonValueKind.True};
     if(montages.Any(m=>m.Length<=0||m.Segments.Length==0||m.Sections.Length==0)||!ability.Slots.ContainsKey("arms_reference"))throw new InvalidDataException("Ability viewmodel montage data is incomplete: "+ability.EquipmentClass);abilities.Add(ability.EquipmentClass,ability);
    }
    var effects=(root.TryGetProperty("recorded_effects",out var recorded)&&recorded.ValueKind==JsonValueKind.Array?recorded.EnumerateArray():default).Select(e=>new Effect(e.GetProperty("character_guid").GetInt32(),e.GetProperty("fxc").GetString()!,e.GetProperty("play_ms").GetInt64(),e.GetProperty("stop_ms").ValueKind==JsonValueKind.Number?e.GetProperty("stop_ms").GetInt64():null,e.GetProperty("continuous").GetBoolean())).OrderBy(e=>e.PlayMs).ToArray();
@@ -93,6 +97,10 @@ internal static class AbilityViewmodels
    return new Data{Document=doc,Animation=bin,Abilities=abilities,Effects=effects,RateScales=rates,Folders=library.Rigs,OtherVersion=library.OtherVersion};
   }
  }
+ // The held things that cannot be drawn, by the library code of their hands: not made, or their files cannot be read. An ability that
+ // holds nothing (an arms-only cast) is not one of them.
+ internal static HashSet<string> Itemless(IEnumerable<Ability> abilities,Func<string,bool> loaded,IEnumerable<string> failed)
+  =>[..abilities.Where(a=>a.ThingMissing||a.Rig is { } rig&&!loaded(rig)).Select(a=>a.Library),..failed.Where(code=>!loaded(code))];
  internal static bool Supports(string equipmentClass)=>Enabled&&Load() is { } d&&d.Abilities.ContainsKey(equipmentClass);
  // Native clips are replay-independent, but FXC play/stop observations are not.
  // The original bundle embeds Pearl's edges; another replay must provide its own
