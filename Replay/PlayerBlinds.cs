@@ -76,9 +76,11 @@ sealed class PlayerBlinds
  }
  // Whether this frame is a player's own first-person picture.
  internal static bool Applies(ReplayFrame frame)=>frame.Pov!=PovKind.None&&frame.ActorView is null&&(frame.PovCharacterGuid>0||frame.Player>=0);
+ // Verification only (--verify-render-passes): made-up blinds in place of the replay's.
+ internal static PlayerBlinds? CheckRows;
  internal static BlindView View(ReplayFrame frame)
  {
-  if(!Available||!EffectSwitches.BlindsOn||!Applies(frame))return default;var player=PresentationBindings.Player(frame);if(player<0)return default;
-  return BlindLook.View(LoadBundled().At(player,frame.SampleTimeMs),frame.SampleTimeMs,EffectSwitches.Drawn.Blinds.Strength);
+  if(CheckRows is null&&!Available||!EffectSwitches.BlindsOn||!Applies(frame))return default;var player=PresentationBindings.Player(frame);if(player<0)return default;
+  return BlindLook.View((CheckRows??LoadBundled()).At(player,frame.SampleTimeMs),frame.SampleTimeMs,EffectSwitches.Drawn.Blinds.Strength);
  }
 }
