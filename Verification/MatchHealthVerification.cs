@@ -137,7 +137,8 @@ static class MatchHealthVerification
  {
   var log=new HealthLog();var cut=new List<string>();var clock=0d;var seen=new List<long>();var quick=HealthWalk.Run("walk",0,100000,500,1000,60,()=>clock,t=>{seen.Add(t);clock+=.01;},log,cut);
   check(quick is{Moments:201,StepMs:500}&&cut.Count==0&&seen[^1]==100000,"A quick walk looks at every half second to the end");
-  clock=0;seen.Clear();var slow=HealthWalk.Run("walk",0,100000,500,1000,60,()=>clock,t=>{seen.Add(t);clock+=.5;},log,cut);check(slow.StepMs==1000&&cut.Count==1&&seen[^1] is >=99000&&seen.Count<130,"A slow walk doubles its step once, says so, and still reaches the end");
+  clock=0;seen.Clear();var slow=HealthWalk.Run("walk",0,100000,500,1000,60,()=>clock,t=>{seen.Add(t);clock+=.5;},log,cut);check(slow.StepMs==1000&&cut.Count==1&&seen[^1]==100000&&seen.Count<140&&seen.Skip(70).All(t=>t%1000==0),"A slow walk doubles its step once, says so, stays on whole seconds and still reaches the end");
+  clock=0;seen.Clear();cut.Clear();var warm=HealthWalk.Run("walk",0,100000,500,1000,60,()=>clock,t=>{seen.Add(t);clock+=seen.Count<=20?1:seen.Count is >60 and <=80?.4:.01;},log,cut);check(warm is{Moments:201,StepMs:500}&&cut.Count==0,"A slow start and one slow stretch do not make the walk coarser");
   log=new();var done=0;HealthWalk.Run("walk",0,5000,500,1000,60,()=>0,t=>{if(t==2000)throw new InvalidDataException(@"bad file D:\someone\x.json");done++;},log,cut);
   check(done==10&&Of(log,"error") is [{StartMs:2000} fault]&&!fault.Evidence.Contains("someone",StringComparison.Ordinal),"One moment that fails is one fault without folder names, and the walk goes on");
  }
