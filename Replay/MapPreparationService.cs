@@ -1,11 +1,17 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 
 namespace ValorantMvm;
 
 sealed record MapPreparationGate(bool Allowed, string Reason = "");
 sealed record MapPreparationProgress(string State, string Stage, string Message, string? DetailsDirectory = null);
-sealed record MapPreparationResult(bool Completed, string Message, string? ManifestPath, string? DetailsDirectory);
+sealed record MapPreparationResult(bool Completed, string Message, string? ManifestPath, string? DetailsDirectory)
+{
+ // Something outside the run was in the way or the user stopped it; the same request goes on later.
+ internal bool Stopped { get; init; }
+}
 sealed class MapPreparationOptions
 {
  internal required string AppRoot { get; init; }
@@ -15,8 +21,8 @@ sealed class MapPreparationOptions
  internal Func<MapPreparationGate>? RunningGate { get; init; }
  internal required Func<bool> GameRunning { get; init; }
  internal required Func<string, string, string, CancellationToken, Task> ValidateInventoryAsync { get; init; }
- // The same for the agents and guns: folder and game version in, one sentence about what was made out. Null: this caller prepares maps only.
- internal Func<string, string, CancellationToken, Task<string>>? ValidateCharactersAsync { get; init; }
+ // The same for agents, abilities, skins and sounds: kind, folder and game version in, one sentence about what was made out. Null: this caller prepares maps only.
+ internal Func<MapPreparationAssets, string, string, CancellationToken, Task<string>>? ValidateAssetsAsync { get; init; }
  internal Action InventoryChanged { get; init; } = () => { };
  internal TimeSpan Timeout { get; init; } = TimeSpan.FromHours(4);
  // The last lighting check loads the finished atlas in a hidden graphics window. Off: that check is recorded as skipped.
@@ -34,7 +40,7 @@ sealed class MapPreparationService(MapPreparationOptions options)
  {
   if (!serial.Wait(0)) return new(false, "Another map preparation is already running. Cancel it or wait for it to finish.", null, null);
   MapPreparationAttempt? owned = null; string? attempt = null; var stage = "Check prerequisites"; var support = ""; var tested = false;
-  var characters = selection.IsCharacters; var folder = characters ? "packs/characters" : "packs/maps"; var none = characters ? "Nothing was added. " : "No map was added. ";
+  var assets = selection.Assets; var folder = "packs/" + (assets?.Folder ?? "maps"); var none = assets is null ? "No map was added. " : "Nothing was added. ";
   using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken); timeout.CancelAfter(options.Timeout);
   var token = timeout.Token;
   try
@@ -46,16 +52,18 @@ sealed class MapPreparationService(MapPreparationOptions options)
    // Preflight both destinations before creating an attempt or writing failure receipts.
    PreparationStorage.ToolOutput(options.AppRoot, workspace, ".map-preparation");
    PreparationStorage.ToolOutput(options.AppRoot, workspace, folder);
-   if (characters && options.ValidateCharactersAsync is null) throw new InvalidOperationException("Agents and guns cannot be prepared here.");
+   if (assets is not null && options.ValidateAssetsAsync is null) throw new InvalidOperationException(assets.Name + " cannot be prepared here.");
+   if (assets?.ByList == true && string.IsNullOrEmpty(selection.List)) throw new InvalidOperationException("Choose the match whose skins are wanted.");
    using var bundle = await MapPreparationBundle.OpenAsync(options.AppRoot, selection, token).ConfigureAwait(false);
    if (!options.GraphicsCheck) bundle.Environment.Remove("MVM_ATLAS_CHECK");
    CheckRunning(); token.ThrowIfCancellationRequested();
    var work = PreparationStorage.ToolOutput(options.AppRoot, workspace, ".map-preparation"); PreparationStorage.EnsureDirectory(workspace, work);
-   owned = MapPreparationAttempt.Open(workspace, work, new(MapPreparationFiles.LocalPath(selection.InstallRoot), selection.NativePackage, selection.DisplayName, bundle.Version, bundle.ExecutableSha256, bundle.NeedsMappings ? null : bundle.MappingsSha256, options.GraphicsCheck));
+   owned = MapPreparationAttempt.Open(workspace, work, new(MapPreparationFiles.LocalPath(selection.InstallRoot), selection.NativePackage, selection.DisplayName, bundle.Version, bundle.ExecutableSha256, bundle.NeedsMappings ? null : bundle.MappingsSha256, options.GraphicsCheck,
+    selection.List is null ? null : Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(selection.List)))));
    attempt = owned.Folder; var run = owned.Run; owned.Begin();
    PreparationStorage.EnsureDirectory(workspace, Path.Combine(attempt, "tmp"));
    if (run > 1) progress(new("checking", stage, "Going on with the run that was stopped.", attempt));
-   var index = 0; var count = (characters ? 2 : 6) + (bundle.NeedsMappings ? 1 : 0);
+   var index = 0; var count = (assets is null ? 6 : 2) + (bundle.NeedsMappings ? 1 : 0);
    if (bundle.NeedsMappings)
    {
     await Step(MapPreparationPlan.Mappings(bundle, attempt)).ConfigureAwait(false);
@@ -68,15 +76,18 @@ sealed class MapPreparationService(MapPreparationOptions options)
     tool_version = bundle.Version, executable_sha256 = bundle.ExecutableSha256, mappings_sha256 = bundle.MappingsSha256,
     tested = bundle.Tested, support, graphics_check = options.GraphicsCheck, qualification_receipt = bundle.QualificationReceipt, started_utc = DateTime.UtcNow
    }, new JsonSerializerOptions { WriteIndented = true }), token).ConfigureAwait(false);
-   if (!characters) await File.WriteAllTextAsync(Path.Combine(attempt, "primary-asset-job.json"), MapPreparationPlan.MetadataJob(selection), token).ConfigureAwait(false);
-   var steps = MapPreparationPlan.Create(bundle, selection, attempt);
+   if (assets?.ByList == true) await File.WriteAllTextAsync(MapPreparationPlan.ListFile(attempt), selection.List, token).ConfigureAwait(false);
+   if (assets is null) await File.WriteAllTextAsync(Path.Combine(attempt, "primary-asset-job.json"), MapPreparationPlan.MetadataJob(selection), token).ConfigureAwait(false);
+   // The app's effects bundle holds the meshes of ability creatures; their animations are made only for those.
+   var effects = Path.Combine(options.AppRoot, "source-vfx"); if (assets != MapPreparationAssets.Characters || !File.Exists(Path.Combine(effects, "native-vfx.json"))) effects = null;
+   var steps = MapPreparationPlan.Create(bundle, selection, attempt, effects);
    await Step(steps[0]).ConfigureAwait(false);
    await bundle.UseBuildScanAsync(MapPreparationPlan.BuildScanFile(attempt), token).ConfigureAwait(false);
    foreach (var step in steps.Skip(1)) await Step(step).ConfigureAwait(false);
    stage = "Validate completed pack";
-   progress(new("checking", stage, characters ? "Checking the finished agents and guns before they are added." : "Checking the finished map before it is added.", attempt));
-   var staged = MapPreparationPlan.PackDirectory(attempt, characters); var made = "Map";
-   if (characters) made = await options.ValidateCharactersAsync!(staged, bundle.ReplayBuild, token).ConfigureAwait(false);
+   progress(new("checking", stage, assets is null ? "Checking the finished map before it is added." : "Checking the finished files before they are added.", attempt));
+   var staged = MapPreparationPlan.PackDirectory(attempt, assets); var made = "Map";
+   if (assets is not null) made = await options.ValidateAssetsAsync!(assets, staged, bundle.ReplayBuild, token).ConfigureAwait(false);
    else
    {
     var manifest = Path.Combine(staged, "map-manifest.json");
@@ -84,9 +95,9 @@ sealed class MapPreparationService(MapPreparationOptions options)
     await options.ValidateInventoryAsync(manifest, selection.NativePackage, bundle.ReplayBuild, token).ConfigureAwait(false);
    }
    CheckRunning(); token.ThrowIfCancellationRequested();
-   var published = MapPreparationPublication.Publish(options.AppRoot, workspace, attempt, staged, characters);
-   var done = made + " added for game version " + bundle.ReplayBuild[(bundle.ReplayBuild.LastIndexOf('-') + 1)..] + ". " + support + (bundle.Tested ? "" : characters ? " They passed their own checks; look them over before you use them." : " It passed its own checks; look it over before you use it.");
-   Receipt("completed", done + (characters ? "" : " All generated layers were packaged for " + bundle.ReplayBuild + ".") + " Native visual parity remains unverified.", published);
+   var published = MapPreparationPublication.Publish(options.AppRoot, workspace, attempt, staged, assets);
+   var done = made + " added for game version " + bundle.ReplayBuild[(bundle.ReplayBuild.LastIndexOf('-') + 1)..] + ". " + support + (bundle.Tested ? "" : assets is null ? " It passed its own checks; look it over before you use it." : " They passed their own checks; look them over before you use them.");
+   Receipt("completed", done + (assets is not null ? "" : " All generated layers were packaged for " + bundle.ReplayBuild + ".") + " Native visual parity remains unverified.", published);
    if (!options.KeepWorkFiles) MapPreparationAttempt.Discard(MapPreparationPlan.WorkFolder(attempt), Path.Combine(attempt, "tmp"));
    try { options.InventoryChanged(); }
    catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
@@ -106,16 +117,16 @@ sealed class MapPreparationService(MapPreparationOptions options)
   catch (OperationCanceledException)
   {
    var reason = cancellationToken.IsCancellationRequested ? "Stopped. " + none + Resume() : "This took longer than the time limit. " + none + Resume();
-   Receipt("cancelled", reason); return new(false, reason, null, attempt);
+   Receipt("cancelled", reason); return new(false, reason, null, attempt) { Stopped = true };
   }
-  catch (MapPreparationStopped error) { Receipt("stopped", error.Message); return new(false, error.Message + (attempt is null ? "" : " " + Resume()), null, attempt); }
+  catch (MapPreparationStopped error) { Receipt("stopped", error.Message); return new(false, error.Message + (attempt is null ? "" : " " + Resume()), null, attempt) { Stopped = true }; }
   catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or InvalidOperationException or ArgumentException or KeyNotFoundException or System.ComponentModel.Win32Exception or NotSupportedException or FormatException)
   {
    Receipt("failed", error.Message); return new(false, stage + ": " + error.Message, null, attempt);
   }
   finally { owned?.Dispose(); serial.Release(); }
 
-  string Resume() => characters ? "Prepare them again to go on from here." : "Prepare the same map again to go on from here.";
+  string Resume() => assets is null ? "Prepare the same map again to go on from here." : "Prepare them again to go on from here.";
   void CheckRunning() => Check(options.RunningGate ?? options.ResourceGate);
   void CheckResources() => Check(options.ResourceGate);
   void Check(Func<MapPreparationGate> resources)
@@ -135,19 +146,28 @@ sealed class MapPreparationService(MapPreparationOptions options)
 
 static class MapPreparationPublication
 {
- internal static string Publish(string appRoot, string workspace, string attempt, string staged, bool characters = false)
+ internal static string Publish(string appRoot, string workspace, string attempt, string staged, MapPreparationAssets? assets = null)
  {
   PreparationStorage.Disjoint(workspace, appRoot);
   var attempts = PreparationStorage.ToolOutput(appRoot, workspace, ".map-preparation");
   attempt = MapPreparationFiles.Inside(attempts, attempt);
   var id = Path.GetFileName(attempt);
   if (!string.Equals(Path.GetDirectoryName(attempt), attempts, StringComparison.OrdinalIgnoreCase) || id.Length != 32 || !id.All(Uri.IsHexDigit) ||
-      !string.Equals(MapPreparationFiles.LocalPath(staged), MapPreparationPlan.PackDirectory(attempt, characters), StringComparison.OrdinalIgnoreCase))
+      !string.Equals(MapPreparationFiles.LocalPath(staged), MapPreparationPlan.PackDirectory(attempt, assets), StringComparison.OrdinalIgnoreCase))
    throw new InvalidDataException("Map publication requires this owned attempt's exact staged pack.");
-  var maps = PreparationStorage.ToolOutput(appRoot, workspace, characters ? "packs/characters" : "packs/maps"); PreparationStorage.EnsureDirectory(workspace, maps);
+  var maps = PreparationStorage.ToolOutput(appRoot, workspace, "packs/" + (assets?.Folder ?? "maps")); PreparationStorage.EnsureDirectory(workspace, maps);
+  if (assets?.ByList == true)
+  {
+   // One folder per skin. A skin another match already brought stays as it is.
+   var made = MapPreparationAssetFiles.Keys(staged).Order(StringComparer.Ordinal).ToArray(); if (made.Length == 0) throw new InvalidDataException("Nothing could be prepared.");
+   foreach (var key in made) { var target = MapPreparationFiles.Inside(maps, key); if (!Directory.Exists(target)) Directory.Move(Path.Combine(staged, key), target); }
+   // What the run could not make is remembered, so it is not asked for again with the same game version.
+   File.Move(Path.Combine(staged, assets.Manifest), MapPreparationFiles.Inside(maps, "list-" + id + ".json"));
+   return Path.Combine(maps, made[0], "cosmetic-manifest.json");
+  }
   var destination = MapPreparationFiles.Inside(maps, "generated-" + id);
   // The packager detached its hardlinks. Same-volume rename publishes the complete validated pack.
-  Directory.Move(staged, destination); return Path.Combine(destination, characters ? "characters-manifest.json" : "map-manifest.json");
+  Directory.Move(staged, destination); return Path.Combine(destination, assets?.Manifest ?? "map-manifest.json");
  }
  internal static async Task ValidateAsync(string manifestPath, string package, string build, CancellationToken token)
  {

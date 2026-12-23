@@ -161,7 +161,7 @@ static class ReplayRosterVerification
    var pack=flat.Read(m=>m["preparation"]=Receipt(flat.FlatMap(),"Phoenix","NewAgent"));
    Require(pack is{MapName:"Lotus",MapPin:null,VersionTested:false,StandIns:{FlatMap:{Flat:true,Placeholder:true,Name:"Lotus"},Agents.Count:2}},"A match prepared without its map reads its own flat map and the missing agents");
    var note=StudioLauncher.StandInNote(pack,pack.StandIns!.FlatMap!)!;
-   Require(note.Contains("Not tested with this game version.",StringComparison.Ordinal)&&note.Contains("Lotus is not prepared on this PC",StringComparison.Ordinal)&&note.Contains("Prepare map",StringComparison.Ordinal)&&note.Contains("NewAgent",StringComparison.Ordinal),"The card says what stands in and what to do");
+   Require(note.Contains("Not tested with this game version.",StringComparison.Ordinal)&&note.Contains("Lotus is not prepared on this PC",StringComparison.Ordinal)&&note.Contains("Prepare this match",StringComparison.Ordinal)&&note.Contains("NewAgent",StringComparison.Ordinal),"The card says what stands in and what to do");
    Refused(()=>flat.Read(m=>m["preparation"]=Receipt(null,"Phoenix")),"A receipt without a map and without a flat map is refused");
    Refused(()=>flat.Read(m=>m["preparation"]=Receipt(flat.FlatMap("Triad"))),"A flat map of another map is refused");
    Refused(()=>flat.Read(m=>m["preparation"]=Receipt(flat.FlatMap(placeholder:false))),"A flat map that claims to be the real map is refused");

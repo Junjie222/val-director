@@ -93,7 +93,7 @@ On a new PC a replay stops at the last step with "Agent assets needed". [What do
 
 ## Maps
 
-**Prepare map** offers Abyss, Ascent, Bind, Breeze, Corrode, Fracture, Haven, Icebox, Lotus, Pearl, Split and Sunset. The app marks a map as not tested when nobody has recorded a complete run for your version of the game. It still builds it, and adds it only if the map's own checks pass.
+**Prepare map** offers Abyss, Ascent, Bind, Breeze, Corrode, Fracture, Haven, Icebox, Lotus, Pearl, Split, Summit and Sunset. The app marks a map as not tested when nobody has recorded a complete run for your version of the game. It still builds it, and adds it only if the map's own checks pass.
 
 ## Status
 

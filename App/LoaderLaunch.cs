@@ -13,8 +13,6 @@ sealed record DemoInfo(string Path,string Title,string Subtitle,IReadOnlyList<(s
  public IReadOnlyList<(string Label,bool Present)> Layers {get;init;}=[];
  // What stands in for something this PC does not have, and what to do about it.
  public string? Note {get;init;}
- // The match is ready but shows a stand-in: preparing its map or agents replaces it.
- public bool CanPrepareMore {get;init;}
  // An installed pack made by an older version, with its replay at hand.
  public bool CanPrepareAgain {get;init;}
  // The replay itself is fine; only its map or agents are not on this PC.

@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace ValorantMvm;
 
 // What a run was asked to do. Two runs with the same inputs make the same map, so a stopped one can be continued.
-sealed record MapPreparationInputs(string InstallRoot, string NativePackage, string DisplayName, string ToolVersion, string ExecutableSha256, string? MappingsSha256, bool GraphicsCheck);
+sealed record MapPreparationInputs(string InstallRoot, string NativePackage, string DisplayName, string ToolVersion, string ExecutableSha256, string? MappingsSha256, bool GraphicsCheck, string? ListSha256 = null);
 // The run ended because of something outside it: the game was started, a render was started, the PC was full.
 sealed class MapPreparationStopped(string reason) : InvalidOperationException(reason);
 sealed record MapPreparationRunEnd(DateTime Utc, string State, string Stage, string Message);

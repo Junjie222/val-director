@@ -2125,15 +2125,15 @@ static class StudioLauncher
    map is null||map.Placeholder&&!map.Flat?$"The {pack.MapName} map ({pack.MapCodename}) needs its real map assets.":
    !File.Exists(map.ScenePath)?$"The {pack.MapName} map scene is missing from its map pack.":null;
   var older=reason is null?AutomaticReplayImport.Older(pack):(null,false);var note=reason is null?string.Join(" ",new[]{StandInNote(pack,map!),older.Note}.OfType<string>()):"";
-  return new DemoInfo(path,title,pack.BuiltIn?"Owned replay · build 13.08":$"{(automatic?"Automatically prepared":pack.Title)} · build {BuildLabel(pack.Build)}",[("Length",$"{minutes}:{seconds:00}"),("Rounds",c.Rounds.ToString(System.Globalization.CultureInfo.InvariantCulture)),("Players",c.Players.ToString(System.Globalization.CultureInfo.InvariantCulture)),("Kills",c.Kills.ToString(System.Globalization.CultureInfo.InvariantCulture)),("File",$"{size/1048576d:0.0} MB")],reason is null,reason){DurationMs=pack.BuiltIn?0:pack.DurationMs,Sha256=pack.ReplaySha256,PreparationState=automatic?ReplayPreparationState.Ready:null,Layers=reason is null?layers:[],Note=note.Length>0?note:null,CanPrepareAgain=older.CanPrepare,NeedsAssets=exists&&reason is not null,CanPrepareMore=reason is null&&pack.StandIns is not null};
+  return new DemoInfo(path,title,pack.BuiltIn?"Owned replay · build 13.08":$"{(automatic?"Automatically prepared":pack.Title)} · build {BuildLabel(pack.Build)}",[("Length",$"{minutes}:{seconds:00}"),("Rounds",c.Rounds.ToString(System.Globalization.CultureInfo.InvariantCulture)),("Players",c.Players.ToString(System.Globalization.CultureInfo.InvariantCulture)),("Kills",c.Kills.ToString(System.Globalization.CultureInfo.InvariantCulture)),("File",$"{size/1048576d:0.0} MB")],reason is null,reason){DurationMs=pack.BuiltIn?0:pack.DurationMs,Sha256=pack.ReplaySha256,PreparationState=automatic?ReplayPreparationState.Ready:null,Layers=reason is null?layers:[],Note=note.Length>0?note:null,CanPrepareAgain=older.CanPrepare,NeedsAssets=exists&&reason is not null};
  }
  // One short line per thing that is not the real one in this match, with what to do about it.
  internal static string? StandInNote(ReplayPack pack,MapPack map)
  {
   var notes=new List<string>();
   if(!pack.VersionTested)notes.Add("Not tested with this game version.");
-  if(map.Flat)notes.Add($"{pack.MapName} is not prepared on this PC, so the match opens on a flat map. Choose Prepare map to make the real one.");
-  else if(pack.StandIns?.FlatMap is not null&&!ReplayPacks.MapSupports(map,pack.Build))notes.Add($"{map.Name} is shown from another game version. Choose Prepare map to make the one for this replay.");
+  if(map.Flat)notes.Add($"{pack.MapName} is not prepared on this PC, so the match opens on a flat map. Choose Prepare this match to make the real one.");
+  else if(pack.StandIns?.FlatMap is not null&&!ReplayPacks.MapSupports(map,pack.Build))notes.Add($"{map.Name} is shown from another game version. Choose Prepare this match to make the one for this replay.");
   if(pack.StandIns?.Agents is {Count:>0} agents)notes.Add($"Not prepared for this game version: {string.Join(", ",agents.Select(AgentDisplayNames.Name))}. Shown with an older look or a plain grey one.");
   return notes.Count==0?null:string.Join(" ",notes);
  }
