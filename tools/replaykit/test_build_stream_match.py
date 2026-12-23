@@ -28,7 +28,7 @@ class PhaseControllerTests(unittest.TestCase):
         self.envelope = self.base / 'envelope.ndjson'
         self.envelope.write_text(json.dumps({'time_ms': 0, 'group': 'roundStarted', 'observed_uint32_words': [0]}) + '\n')
 
-    def build(self, controllers=(99,), omit_phase=None, identity_case=None, phase_case=None, lifecycle_case=None, death_case=None, schema=8, players=10, idle=(), idle_acts=False, bomb=None, odd_death=False, world_deaths=()):
+    def build(self, controllers=(99,), omit_phase=None, identity_case=None, phase_case=None, lifecycle_case=None, death_case=None, schema=8, players=10, idle=(), idle_acts=False, bomb=None, odd_death=False, world_deaths=(), envelope_rows=()):
         events, movement = [], []
         for i in range(players):
             guid, state = 1000 + i, 2000 + i
@@ -156,6 +156,9 @@ class PhaseControllerTests(unittest.TestCase):
                 stream.write(json.dumps(dict(time_ms=time_ms,group='characterDeath',observed_uint32_words=[1800,victim],source_chunk_offset=time_ms))+'\n')
             events.append(dict(type='rpc_received',time_ms=time_ms+3,packet_id=time_ms,actor_net_guid=victim,function_name='MulticastNotifyDamage_Base',
                 payload=dict(DamageKilledTarget=True,KillCreditPlayerState=0,DamagerPlayerState=0,RegionalDamage='',DamageDealt=2000)))
+        if envelope_rows:
+            with self.envelope.open('a') as stream:
+                for time_ms,group,words in envelope_rows:stream.write(json.dumps(dict(time_ms=time_ms,group=group,observed_uint32_words=words))+'\n')
         if bomb:
             # A creature the player sent out (pawn 1700) plants or defuses in place of the player.
             events.append(dict(type='actor_spawned',time_ms=60,actor_net_guid=1700,replication_class_path='/Game/Characters/Agent2/S0/Ability_Q/Pawn_Creature.Pawn_Creature_C',location=dict(x=0,y=0,z=0)))

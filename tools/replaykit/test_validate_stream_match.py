@@ -203,6 +203,36 @@ class SourceLifecycleValidationTests(unittest.TestCase):
         data['deaths_without_kill']=[];self.write('match-data.json',data);self.repin()
         with self.assertRaisesRegex(ValueError,'envelope death count'):self.run_validator()
 
+    def built(self,**options):
+        self.fixture=fixtures.PhaseControllerTests();self.fixture.setUp();self.addCleanup(self.fixture.doCleanups)
+        self.fixture.build(**options);self.root=self.fixture.base/'match';report=self.run_validator()
+        self.assertEqual(report['status'],'passed');return self.read('match-data.json')
+
+    def test_spike_deaths_go_through_builder_and_validator(self):
+        exploded=[(600,'spikeExploded',[])]
+        data=self.built(world_deaths=[(603,1003),(603,1004)],envelope_rows=exploded,death_case='rpc')
+        self.assertEqual(([k['victim'] for k in data['kills']],[(k['time_ms'],k['victim']) for k in data['deaths_without_kill']]),([1],[(603,3),(603,4)]))
+        self.assertEqual([data['players'][i]['alive'] for i in (1,3,4)],[[[1,100]],[[1,602]],[[1,602]]])
+        data=self.built(players=1,world_deaths=[(603,1000)],envelope_rows=exploded)
+        self.assertEqual((data['kills'],data['players'][0]['alive'],[e['kind'] for e in data['events']]),([],[[1,602]],['RoundStart','SpikeExplode']))
+        data['deaths_without_kill']=[];self.write('match-data.json',data);self.repin()
+        with self.assertRaisesRegex(ValueError,'envelope death count'):self.run_validator()
+
+    def test_a_recorded_death_that_names_no_player_of_the_match_is_left_out_and_counted(self):
+        for rows in ([(300,'characterDeath',[1000,1700])],[(300,'characterDeath',[])],[(300,'characterDeath',[1700])]):
+            for options in (dict(),dict(death_case='rpc')):
+                with self.subTest(rows=rows,**options):
+                    data=self.built(envelope_rows=rows,**options)
+                    self.assertNotIn('deaths_without_kill',data);self.assertEqual(len(data['kills']),len(options))
+                    self.assertEqual(self.read('manifest.json')['left_out'],{'deaths_without_a_matching_fatal_hit':1})
+
+    def test_a_death_recorded_twice_is_one_death(self):
+        for time_ms in (92,100,101,102):
+            with self.subTest(time_ms=time_ms):
+                data=self.built(death_case='rpc',envelope_rows=[(time_ms,'characterDeath',[1800,1001]),(400,'characterDeath',[1800,1002]),(400,'characterDeath',[1801,1002])])
+                self.assertEqual(([k['time_ms'] for k in data['kills']],[k['time_ms'] for k in data['deaths_without_kill']]),([101],[400]))
+                self.assertEqual([data['players'][i]['alive'] for i in (1,2)],[[[1,100]],[[1,399]]])
+
     def test_replacement_validation_rejects_wrong_native_shooter(self):
         self.replacement();data=self.read('gunfire.json')
         data['events'][0]['native_shooter_guid']=1000

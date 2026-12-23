@@ -20,6 +20,7 @@ GAP_MS = 250
 TELEPORT_CM = 1000
 ULT_BURST_MS = 3000
 ENOUGH_DEATHS = 10
+SAME_DEATH_MS = 50
 
 def need(condition, message):
     if not condition: raise ValueError(message)
@@ -278,6 +279,15 @@ def correlate_death_evidence(env_deaths,kill_rpc,damage,idx,ps,odd=None):
             odd.append(dict(envelope_index=index,time_ms=envelope['time_ms'],words=list(envelope.get('words') or []),reason=str(error).split(': ',1)[-1]))
     need(odd is not None or len(used_rpc)==len(kill_rpc),'unsupported replay layout: native kill RPC lacks an identity-matching death envelope')
     return sorted(relations,key=lambda r:(r['time_ms'],r['evidence']['envelope']['index']))
+
+def deaths_without_kill(odd,known,players):
+    """The odd deaths of a known player, in time order; known = [(time, victim)] of the kills. A second record of a death already told is left out."""
+    told=list(known);out=[]
+    for row in sorted(odd,key=lambda x:(x['time_ms'],x['envelope_index'])):
+        words=row['words']
+        if len(words)!=2 or words[1] not in players or any(v==words[1] and abs(t-row['time_ms'])<=SAME_DEATH_MS for t,v in told):continue
+        told.append((row['time_ms'],words[1]));out.append(row)
+    return out
 
 
 def unread_fields(manifest):
@@ -701,7 +711,7 @@ def main():
     # A changed replay format breaks nearly every death; a few falls or spike deaths in a short match do not mean that.
     need(len(vdeath)<ENOUGH_DEATHS or len(odd_deaths)*2<=len(vdeath),'unsupported replay layout: most deaths have no matching fatal hit')
     # The victim is dead all the same; who did it and with what is not claimed.
-    unmatched_deaths=[dict(time_ms=x['time_ms'],victim=idx[x['words'][-1]],victim_guid=x['words'][-1],envelope_index=x['envelope_index'],reason=x['reason']) for x in odd_deaths if len(x['words'])==2 and x['words'][-1] in idx]
+    unmatched_deaths=[dict(time_ms=x['time_ms'],victim=idx[x['words'][-1]],victim_guid=x['words'][-1],envelope_index=x['envelope_index'],reason=x['reason']) for x in deaths_without_kill(odd_deaths,[(r['time_ms'],r['victim_guid']) for r in relations],idx)]
     odd['deaths_without_a_matching_fatal_hit']+=len(odd_deaths)
     for relation in relations:
         t,k,v=relation['time_ms'],relation['killer_guid'],relation['victim_guid'];p=relation['rpc_payload'] or {}

@@ -5,7 +5,7 @@ from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parent))
 
 import argparse, array, bisect, collections, gzip, hashlib, json, math, pathlib, struct
-from build_stream_match import MAX_PLAYERS, SPIKE_ROLES, SPIKE_RPCS, RecordedTeams, match_teams, payload_guids, pc_class, recorded_payload, unread_fields
+from build_stream_match import MAX_PLAYERS, SPIKE_ROLES, SPIKE_RPCS, RecordedTeams, deaths_without_kill, match_teams, payload_guids, pc_class, recorded_payload, unread_fields
 
 WORKSPACE = None
 
@@ -87,7 +87,7 @@ def validate_death_bridge(d,mf,players,fields,forward_states,spawned,rpc_rows,fa
         index=death.get('envelope_index');require(type(index) is int and 0<=index<len(envelope) and index not in used_envelope,'unmatched death consumed once')
         used_envelope.add(index);native=envelope[index];words=native.get('observed_uint32_words') or []
         require(len(words)==2 and death['victim_guid']==words[1] and players[words[1]]['index']==death['victim'] and death['time_ms']==native['time_ms'],'unmatched death differs from pinned source')
-    require(len(envelope)-len(used_envelope)==len(d['kills'])+sum(len(row.get('observed_uint32_words') or [])!=2 or row['observed_uint32_words'][1] not in players for row in envelope),'envelope death count must be consumed exactly')
+    unmatched=set(used_envelope)
     for kill in d['kills']:
         evidence=kill.get('evidence')
         require(isinstance(evidence,dict),'death source evidence required')
@@ -146,7 +146,9 @@ def validate_death_bridge(d,mf,players,fields,forward_states,spawned,rpc_rows,fa
         if 'wallbang' in kill:require(kill['wallbang']==fatal['wall_penetration'],'native fatal wall penetration evidence')
         if 'vrf_character_death_ms' in kill:require(kill['vrf_character_death_ms']==time,'native envelope death time')
         if 'fatal_damage_dt_ms' in kill:require(kill['fatal_damage_dt_ms']==fatal['time_ms']-canonical,'native fatal/RPC delivery delta')
-    require(len(used_envelope)==len(envelope),'all envelope deaths consumed')
+    # Every other recorded death names no player of this match, or repeats one that is told already.
+    odd=[dict(envelope_index=i,time_ms=row['time_ms'],words=row.get('observed_uint32_words') or []) for i,row in enumerate(envelope) if i in unmatched or i not in used_envelope]
+    require({row['envelope_index'] for row in deaths_without_kill(odd,[(kill['time_ms'],kill['victim_guid']) for kill in d['kills']],players)}==unmatched,'envelope death count must be consumed exactly')
     require(used_rpc<={row['event_line'] for row in rpc_rows} and len(rpc_rows)-len(used_rpc)==d.get('kill_calls_left_out',0),'all native kill RPCs consumed without fabrication')
 
 def validate_source_evidence(d,mf,gf,require,recorded):
@@ -300,7 +302,7 @@ def validate_source_evidence(d,mf,gf,require,recorded):
         codes=[p for _,p in observed]
         require(codes==[3,4,5] if r.get('phase_completeness','complete')=='complete' else
                 i==len(d['rounds'])-1 and codes in ([3],[3,4]),'source phase prefix ordering')
-    if death_evidence:
+    if death_evidence or not d['kills']:  # A match can hold deaths and no kill at all.
         validate_death_bridge(d,mf,players,fields,forward_states,spawned,rpc_rows,fatal_rows,require)
     else:
         expected_kills=collections.Counter((k['time_ms'],k['killer_guid'],k['victim_guid']) for k in d['kills'])
