@@ -497,8 +497,10 @@ def recorded_tiers(recorded,states,starts):
     team,reason=label_teams({i:v for i,v in labels.items() if v},TIER_REPORT)
     return [state,(TIER_REPORT,team,reason,{i for i,v in labels.items() if len(v)>1},{team[i]:next(iter(labels[i])) for i in team},{})]
 
-def match_teams(recorded,rounds,players,kills,events,switches):
-    """Fill attackers, winner, reason and score into the rounds; return the team of every player and the evidence for all of it."""
+def match_teams(recorded,rounds,players,kills,events,switches,deaths=()):
+    """Fill attackers, winner, reason and score into the rounds; return the team of every player and the evidence for all of it.
+
+    deaths = those without a kill: they empty a side like any other death."""
     starts=[r['start_ms'] for r in rounds];count=len(players)
     def at(t):return bisect.bisect_right(starts,t)-1
     spawn=spawn_teams({i:spawn_places(p['times'],p['xs'],p['ys'],starts) for i,p in enumerate(players)},[(k['killer'],k['victim'],'/Equippables/' in (k.get('weapon_class') or '')) for k in kills])
@@ -540,7 +542,7 @@ def match_teams(recorded,rounds,players,kills,events,switches):
             if k in unclear:conflicts.append({'what':'side','round':k+1,'reason':'the spike and the starting places disagree'})
         here=[e for e in events if r['start_ms']<=e['time_ms']<=r['end_ms']];when={kind:min((e['time_ms'] for e in here if e['kind']==kind),default=None) for kind in ('SpikePlant','SpikeDefuse','SpikeExplode')}
         present={i for i,p in enumerate(players) if (n:=bisect.bisect_left(p['times'],r['start_ms']))<len(p['times']) and p['times'][n]<=r['end_ms']}
-        winner,why,unknown=rule_winner(sides[k][0],present,team,[(x['time_ms'],x['victim']) for x in kills if r['start_ms']<=x['time_ms']<=until],[(t,i) for i,p in enumerate(players) for t in p['revivals'] if r['start_ms']<=t<=until],when['SpikePlant'],when['SpikeDefuse'],when['SpikeExplode']) if team else (None,None,'teams are unknown')
+        winner,why,unknown=rule_winner(sides[k][0],present,team,[(x['time_ms'],x['victim']) for x in (*kills,*deaths) if r['start_ms']<=x['time_ms']<=until],[(t,i) for i,p in enumerate(players) for t in p['revivals'] if r['start_ms']<=t<=until],when['SpikePlant'],when['SpikeDefuse'],when['SpikeExplode']) if team else (None,None,'teams are unknown')
         row=results.get(k,{});said=names.get(row.get('WinningTeam'));role=row.get('WinningTeamRole')
         if said is None and sides[k][0] is not None and role in ('attacker','defender'):said=sides[k][0] if role=='attacker' else 1-sides[k][0]
         cause=WIN_REASONS.get(str(row.get('RoundResult')).lower().replace('_',''))
@@ -832,7 +834,7 @@ def main():
     for t in [e['time_ms'] for e in env if e['group']=='spikeExploded']:
         laid=[x for x in plants if x['time_ms']<=t and round_of(x['time_ms']) is round_of(t)]
         events.append({'time_ms':t,'kind':'SpikeExplode','player':laid[-1]['player'] if laid else -1,'other_player':-1,'label':'Spike exploded'+(', planted by '+short(chars[laid[-1]['player']]) if laid else ''),'source':'vrf spikeExploded'})
-    teams=match_teams(recorded,rounds,[{'state':ps[g],'times':tracks[g]['t'],'xs':tracks[g]['x'],'ys':tracks[g]['y'],'revivals':sorted(t for pawn in by_slot[g] for t in res[pawn])} for g in chars],kills,events,switches=[t for t,p in phases if p==6])
+    teams=match_teams(recorded,rounds,[{'state':ps[g],'times':tracks[g]['t'],'xs':tracks[g]['x'],'ys':tracks[g]['y'],'revivals':sorted(t for pawn in by_slot[g] for t in res[pawn])} for g in chars],kills,events,switches=[t for t,p in phases if p==6],deaths=unmatched_deaths)
     groups=[];last={}
     for t,g in sorted(ults):
         group=last.get(g)

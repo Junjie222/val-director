@@ -59,7 +59,7 @@ def validate_teams(d,recorded,tracks,require):
         if role and r and r['attackers'] and team!='?':require((team==r['attackers'])==(role=='attack'),'spike actions fit the attacking side')
     if recorded is None:return
     again=[{k:v for k,v in r.items() if k not in ('attackers','attackers_source','winner','win_reason','winner_source','score','rule_winner','winner_unknown_because')} for r in rounds]
-    result=match_teams(recorded,again,[{'state':p['player_state_guid'],'times':t,'xs':x,'ys':y,'revivals':sorted(p['resurrections_ms'])} for p,(t,x,y) in zip(players,tracks)],d['kills'],d['events'],switches=d['side_switch_phase_ms'])
+    result=match_teams(recorded,again,[{'state':p['player_state_guid'],'times':t,'xs':x,'ys':y,'revivals':sorted(p['resurrections_ms'])} for p,(t,x,y) in zip(players,tracks)],d['kills'],d['events'],switches=d['side_switch_phase_ms'],deaths=d.get('deaths_without_kill',()))
     require([{k:p[k] for k in ('team','team_inferred','team_source')} for p in players]==result['players'],'player teams differ from the pinned evidence')
     require(json.loads(json.dumps(result['evidence']))==evidence,'team evidence differs from the pinned evidence')
     require(json.loads(json.dumps(again))==rounds,'sides, winners or score differ from the pinned evidence')
