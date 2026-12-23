@@ -108,11 +108,11 @@ class Resolver:
                 else: merged[key] = value
         return merged
 
-    def label(self, name):
-        """The name the game shows for a record, from its UIData."""
+    def label(self, name, short=False):
+        """The name the game shows for a record, from its UIData. `short`: without the explanation some levels carry in the lines below the name."""
         text = self.properties(kit.package(self.properties(name).get('UIData'))).get('DisplayName')
         found = [text[key] for key in ('LocalizedString', 'SourceString', 'CultureInvariantString') if isinstance(text.get(key), str)] if isinstance(text, dict) else [text] if isinstance(text, str) else []
-        return next((' '.join(value.split()) for value in found if value.strip()), None)
+        return next((' '.join((value.strip().splitlines()[0] if short else value).split()) for value in found if value.strip()), None)
 
     # ---- animations --------------------------------------------------------------------------------------------------------
     def animation(self, name):
@@ -195,6 +195,18 @@ class Resolver:
         arrays = [[kit.package(entry) for entry in array or []] for array in arrays]
         return [next((array[index] for array in arrays if index < len(array) and array[index]), None) for index in range(max(map(len, arrays), default=0))]
 
+    def effect_meshes(self, entries, colours):
+        """The still meshes a skin wears on top of its own (panels, glass, drawn outlines): [{mesh, overrides, socket, placement}]. `socket` "None": the weapon's own origin."""
+        rows = []; colours = [kit.package(entry) for entry in colours or []]
+        for index, entry in enumerate(entries or []):
+            def field(name): return next((value for key, value in entry.items() if key.split('_')[0] == name), None)
+            mesh = kit.package(field('Mesh')); offset, scale = field('Offset') or {}, field('Scale') or {}
+            if mesh is None: continue
+            material = next((name for name in (colours[index] if index < len(colours) else None, kit.package(field('Material'))) if name), None)
+            rows.append({'component': 'Effect', 'mesh': mesh, 'overrides': [material] if material else [], 'socket': field('AttachSocket') or 'None', 'translation_ue_cm': [offset.get(key, 0) for key in 'XYZ'],
+                         'rotation_ue_quat': kit.rotator_quaternion(field('Rotation') or {}), 'scale': [scale.get(key, 1) for key in 'XYZ']})
+        return rows
+
     def sights(self, code, primary, *tables):
         """The attachments the gun always carries, as the skin replaces them: [{kind, attachment, base, socket, scale, mesh, overrides, outside: {mesh, overrides}}].
         `kind`: 'silencer' and 'scope' are always there; a 'sight' has a lens effect and folds open while aiming."""
@@ -250,7 +262,7 @@ class Resolver:
 
     def opening(self, effect):
         """The animation a sight's opening effect plays on the sight itself."""
-        for name, rate in self.effect(effect):
+        for name, rate in [*((name, 1) for name in [kit.package(self.properties(effect).get('RedDot_Montage'))] if name), *self.effect(effect)]:
             if (animation := self.animation(name)) and SKELETONS.get((animation['skeleton'] or '').lower()) is None: return dict(animation, component_rate=rate)
         return None
 
@@ -263,7 +275,7 @@ class Resolver:
         record = self.properties(skin)
         if not self.packages.has(skin): return dict(plan, status='unreadable', reason=self.why(skin))
         used, look = self.attachment_class(record, level); variant = self.properties(chroma); colour = self.properties(kit.package(variant.get('EquippableSkinChroma')))
-        plan['names'] = {name: self.label(package) for name, package in (('skin', skin), ('level', level), ('chroma', chroma))}
+        plan['names'] = {name: self.label(package, name == 'level') for name, package in (('skin', skin), ('level', level), ('chroma', chroma))}
         if look is None: return dict(plan, status='default') if self.packages.has(level) else dict(plan, status='unreadable', reason=self.why(level))
         if not self.packages.has(look): return dict(plan, status='unreadable', reason=self.why(look))
         values = self.properties(look); plan.update(status='skin', skin_class=look, chroma_class=kit.package(variant.get('EquippableSkinChroma')), used_level=used, chromas=[kit.package(entry) for entry in record.get('Chromas') or []], default_chroma=kit.package(record.get('DefaultChroma')))
@@ -295,9 +307,10 @@ class Resolver:
         if melee and (offhand := kit.package(values.get('Offhand Weapon'))): plan['offhand'] = {'mesh': offhand, 'overrides': self.overrides(colour.get('Offhand MaterialOverrides'), values.get('Offhand MaterialOverrides'))}
         mount = {'mesh': kit.package(values.get('BuddyMount')), 'overrides': self.overrides([colour.get('BuddyMountMaterial') or values.get('BuddyMountMaterial')])}
         plan['buddy_mount'] = mount if mount['mesh'] else None
-        if values.get('VFX Meshes'): left('moving effect meshes', 'the app does not show them yet')
+        plan['effect_meshes'] = self.effect_meshes(values.get('VFX Meshes'), colour.get('VFX Spawned Mesh Material Override'))
         plan['states'] = self.states(class_name, values, colour, melee, left)
-        if plan['first']['mesh'] is None: return dict(plan, status='unreadable', reason='its class names no first-person mesh')
+        # A class without a model of its own leaves the weapon as it comes, like the plain knife.
+        if plan['first']['mesh'] is None: return dict(plan, status='default') if values and class_name else dict(plan, status='unreadable', reason='its class names no first-person mesh')
         return plan
 
     def why(self, name): return self.packages.failed.get((name or '').lower()) or f'{leaf(name) or "a class"} was not read'
@@ -377,7 +390,7 @@ def assets(plan):
         add(entry.get('outside'))
     for part in ('first', 'core', 'third', 'offhand', 'buddy_mount', 'zoom_sight'): add(plan.get(part))
     for entry in (plan.get('zoom_sight') or {}).get('lens') or []: add(entry)
-    for part in ('magazines', 'third_magazines', 'attachments', 'parts'):
+    for part in ('magazines', 'third_magazines', 'attachments', 'effect_meshes', 'parts'):
         for entry in plan.get(part) or []: add(entry)
     return list(meshes.values()), list(materials.values())
 

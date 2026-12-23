@@ -283,7 +283,7 @@ class Skin:
                 if reference:
                     held, raw = reference; content = (held['name'], hashlib.sha256(raw).hexdigest()); name = name_for(target, held['name'], content)
                     if not any(entry['name'] == name and entry['target'] == target for entry in rows):
-                        rows.append({**{key: held[key] for key in ('bones', 'keyed', 'reliable', 'additive', 'additive_type', 'reference_frame', 'skeleton')}, **self.frames(raw), 'name': name, 'target': target, 'weapon': self.plan['weapon_code'], 'state': 'reference',
+                        rows.append({**{key: held[key] for key in ('bones', 'keyed', 'reliable', 'reference_frame', 'skeleton')}, 'additive': False, 'additive_type': None, **self.frames(raw), 'name': name, 'target': target, 'weapon': self.plan['weapon_code'], 'state': 'reference',
                                      'source_path': held['source_path'], 'byte_offset': 0, 'frames': held['frames'], 'length': held['length'], 'rate': held['rate'], 'reference': None})
                     row['reference'] = name
                 else: row['reference'] = None
@@ -301,6 +301,8 @@ class Skin:
         attachments = [row for part in plan['magazines'] for row in [self.part(part, 'magazine', **placed(part))] if row]
         for part in plan['attachments']:
             if row := self.part(part, part['kind'], **fixed(part)): attachments.append(row)
+        for part in plan.get('effect_meshes') or []:
+            if row := self.part(part, f'effect mesh {leaf(part["mesh"])}', **placed(part)): attachments.append(row)
         if offhand := self.part(plan.get('offhand'), 'second-hand model', socket='L_WeaponPoint', attach_to='arms', root_bone='Root', component='Offhand'): attachments.append(offhand)
         entry['attachments'] = attachments
         if third := self.part(plan['third'], 'third-person model'):

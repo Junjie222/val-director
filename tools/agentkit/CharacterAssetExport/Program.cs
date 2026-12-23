@@ -75,22 +75,24 @@ var items = job.RootElement.GetProperty("items").EnumerateArray().Select(item =>
     return (Kind: kind, Path: path, UseSiblingSkeleton: useSiblingSkeleton);
 }).ToArray();
 if (items.Length is < 1 or > 256) throw new InvalidDataException("Job must contain 1..256 explicit items.");
-var containers = new[] { "global.utoc", "pakchunk0-WindowsClient.utoc", "pakchunk1-WindowsClient.utoc", "pakchunk2-WindowsClient.utoc", "pakchunk10-WindowsClient.utoc" };
 var sourceHashes = new Dictionary<string, string>();
 string Sha(string path)
 {
     using var stream = File.OpenRead(path);
     return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
 }
-foreach (var name in containers)
+// Every unencrypted container in the folder is mounted: some skins, buddies and agents are kept in a small container of their own.
+// Encrypted ones are never opened further and are listed in the results.
+var encrypted = new List<string>();
+foreach (var path in Directory.GetFiles(paks, "*.utoc").OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
 {
-    var path = Path.Combine(paks, name);
     using var stream = File.OpenRead(path);
     stream.Position = 80;
     var flags = stream.ReadByte();
-    if (flags < 0 || (flags & 2) != 0) throw new InvalidDataException("Encrypted or invalid archive refused: " + name);
-    sourceHashes[path] = Sha(path);
+    if (flags < 0) throw new InvalidDataException("Invalid archive refused: " + Path.GetFileName(path));
+    if ((flags & 2) != 0) encrypted.Add(Path.GetFileName(path)); else sourceHashes[path] = Sha(path);
 }
+if (!sourceHashes.Keys.Any(p => Path.GetFileName(p).Equals("global.utoc", StringComparison.OrdinalIgnoreCase))) throw new InvalidDataException("The archive folder has no readable global container.");
 Directory.CreateDirectory(output);
 var empty = Path.Combine(output, "empty-provider-root");
 Directory.CreateDirectory(empty);
@@ -100,7 +102,7 @@ provider.CustomEncryption = null;
 provider.UseLazyPackageSerialization = false;
 provider.MappingsContainer = new FileUsmapTypeMappingsProvider(mapping);
 provider.Initialize();
-foreach (var name in containers) provider.RegisterVfs(Path.Combine(paks, name));
+foreach (var path in sourceHashes.Keys) provider.RegisterVfs(path);
 var mounted = provider.Mount();
 if (provider.Keys.Count != 0 || provider.RequiredKeys.Count != 0 || provider.GlobalData is null)
     throw new InvalidDataException("Unexpected archive keys or missing global metadata.");
@@ -217,7 +219,7 @@ var unchanged = sourceHashes.All(source => Sha(source.Key) == source.Value);
 File.WriteAllText(Path.Combine(output, "export-results.json"), JsonSerializer.Serialize(new
 {
     Schema = "mvm-bounded-job-export-1", Job = jobPath, JobSha256 = Sha(jobPath), MappingSha256 = Sha(mapping),
-    MountedContainers = mounted, ContainerUtocSha256 = sourceHashes, ContainersUnchanged = unchanged,
+    MountedContainers = mounted, ContainerUtocSha256 = sourceHashes, EncryptedContainersNotRead = encrypted, ContainersUnchanged = unchanged,
     ExplicitItems = items.Length, ProviderPaths = provider.Files.Count, Results = rows, Failed = failed,
     NetworkEnabled = false, AdditionalDownloads = 0, GameLaunched = false,
     TextureDecoder = "AssetRipper (CUE4Parse UseAssetRipperTextureDecoder=true)"

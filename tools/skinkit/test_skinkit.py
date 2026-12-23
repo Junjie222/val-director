@@ -107,7 +107,7 @@ def made_up_game():
     game.mesh(f'{GUN}/Models/GN_AK_Magazine', [material('Mag')], static=True); game.mesh(f'{SKINS}/Models/GN_AK_Gold_Magazine', [material('Mag')], static=True)
     game.mesh(f'{SKINS}/Models/GN_Silencer', [material('Muzzle')], skeleton=SIGHT + '/Silencer_Skeleton'); game.mesh(f'{SKINS}/Models/GN_Silencer_Static', [material('Muzzle')], static=True)
     game.mesh(f'{SKINS}/Models/GN_Sight', [material('SightGold'), material('Marks')], ((0, 2), (1, 1)), skeleton=SIGHT + '/Sight_Skeleton'); game.mesh(f'{SKINS}/Models/LensPlane', [material('Lens')], static=True)
-    game.mesh('Personalization/Buddies/Star/Star_Mesh', [material('Charm')], static=True)
+    game.mesh('Personalization/Buddies/Star/Star_Mesh', [material('Charm')], static=True); game.mesh(f'{SKINS}/Models/Outline', [material('Trim')], static=True)
 
     a = GUN + '/Anims/'
     for name in ('FP_IdlePose', 'FP_Walk_Ref', 'FP_Fire'): game.clip(a + name, ARMS)
@@ -134,7 +134,7 @@ def made_up_game():
     objects[SKINS + '/Sight_Gold'] = [default('Sight_Gold', SIGHT + '/Attachment_Base_Reflex_RedDot', **{'1pReflexMesh': soft(SKINS + '/Models/GN_Sight'), 'Red Dot VFX': ref(SKINS + '/FXC_Lens'), 'Red Dot Open': ref(SKINS + '/FXC_Open')})]
     objects[SKINS + '/Silencer_Gold'] = [default('Silencer_Gold', SIGHT + '/Silencer_Base', **{'1p Mesh': ref(SKINS + '/Models/GN_Silencer'), '3p Mesh': ref(SKINS + '/Models/GN_Silencer_Static', 2)})]
     objects[SKINS + '/Silencer_Blue'] = [default('Silencer_Blue', SKINS + '/Silencer_Gold', **{'1p MaterialOverrides': [ref(material('MuzzleBlue'))]})]
-    objects[SKINS + '/FXC_Open'] = [default('FXC_Open'), play('Sight', SKINS + '/Anims/Sight_Open')]
+    objects[SKINS + '/FXC_Open'] = [default('FXC_Open', RedDot_Montage=ref(SKINS + '/Anims/Sight_Open'))]
     objects[SKINS + '/FXC_Lens'] = [default('FXC_Lens'), {'Type': 'Particles', 'Name': 'Particle_GEN_VARIABLE', 'Properties': {'Weapon Particle Info': [{'Particle_2_X': ref(SKINS + '/PS_Lens', 0), 'VFXAttachPoint_3_X': 'Lens', 'ParticleSpawnLocationOffset_4_X': {'X': 0, 'Y': 0, 'Z': 2}}]}}]
     objects[SKINS + '/PS_Lens'] = [{'Type': 'ParticleSystem', 'Name': 'PS_Lens', 'Properties': {'Emitters': [ref(SKINS + '/PS_Lens', 1)], 'NamedMaterialSlots': []}}, {'Type': 'Emitter', 'Name': 'E', 'Properties': {'LODLevels': [ref(SKINS + '/PS_Lens', 2)]}},
                                    {'Type': 'Level', 'Name': 'L', 'Properties': {'RequiredModule': ref(SKINS + '/PS_Lens', 3), 'Modules': [ref(SKINS + '/PS_Lens', 4)], 'TypeDataModule': ref(SKINS + '/PS_Lens', 5)}}, {'Type': 'Required', 'Name': 'R', 'Properties': {'Material': ref(material('Lens'))}},
@@ -142,12 +142,16 @@ def made_up_game():
 
     objects[SKINS + '/Skin_Gold'] = [default('Skin_Gold', **{'Weapon 1P Cosmetic': ref(SKINS + '/Models/GN_AK_Gold_Cosmetic'), 'Weapon 1P': ref(SKINS + '/Models/GN_AK_Gold_Core'), 'Weapon 3P': ref(SKINS + '/Models/TP_AK_Gold'), 'Magazine 1P': ref(SKINS + '/Models/GN_AK_Gold_Magazine', 2),
                                       'Character 1P AnimationOverridesMap': [slot('RunAnimSlot1P', None)], 'Cosmetic Gun 1P Animation Overrides Map': [slot('IdleAnimSlotGun1P', SKINS + '/Anims/GN_Gold_IdleAdd')],
+                                      'VFX Meshes': [{'Mesh_2_X': ref(SKINS + '/Models/Outline', 2), 'AttachSocket_6_X': 'None', 'Material_9_X': None, 'Offset_17_X': {'X': 0, 'Y': 0, 'Z': 3}, 'Rotation_18_X': {'Pitch': 0, 'Yaw': 0, 'Roll': 0}, 'Scale_21_X': {'X': 2, 'Y': 2, 'Z': 2}}],
                                       'EffectContainerOverrides': [{'Key': record(GUN + '/FXC_Reload') + '_C', 'Value': ref(SKINS + '/FXC_Reload_Gold')}]})]
-    objects[SKINS + '/Chroma_Blue'] = [default('Chroma_Blue', MaterialOverrides=[None, None, ref(material('GoldBlue'))], **{'3p Material Overrides': [ref(material('GoldBlue'))]})]
+    objects['Equippables/Melee/Ability_Melee_Base'] = [default('Ability_Melee_Base')]; knife = 'Equippables/Melee/_Core/'
+    objects[knife + 'Plain_PrimaryAsset'] = [default('Plain_PrimaryAsset', Levels=[soft(knife + 'Plain_Lv1_PrimaryAsset')])]; objects[knife + 'Plain_Lv1_PrimaryAsset'] = [default('Plain_Lv1_PrimaryAsset', SkinAttachment=soft(knife + 'Plain_Skin'))]
+    objects[knife + 'Plain_Skin'] = [default('Plain_Skin', Socket='Root')]; objects[knife + 'Plain_Standard'] = [default('Plain_Standard')]
+    objects[SKINS + '/Chroma_Blue'] = [default('Chroma_Blue', MaterialOverrides=[None, None, ref(material('GoldBlue'))], **{'VFX Spawned Mesh Material Override': [ref(material('GoldBlue'))], '3p Material Overrides': [ref(material('GoldBlue'))]})]
     objects[SKINS + '/Gold_UI'] = [default('Gold_UI', DisplayName={'LocalizedString': 'Gold\nRifle '})]; skins, levels = SKINS + '/Gold_PrimaryAsset', [SKINS + f'/Levels/Gold_Lv{n}_PrimaryAsset' for n in (1, 2, 3)]
     objects[skins] = [default('Gold_PrimaryAsset', UIData=ref(SKINS + '/Gold_UI'), Levels=[soft(level) for level in levels], Chromas=[soft(SKINS + '/Gold_Standard'), soft(SKINS + '/Gold_Blue')], DefaultChroma=soft(SKINS + '/Gold_Standard'),
                               AttachmentOverrides=[{'Key': record(SIGHT + '/Attachment_Base_Reflex_RedDot') + '_C', 'Value': soft(SKINS + '/Sight_Gold')}, {'Key': record(SIGHT + '/Silencer_Base') + '_C', 'Value': soft(SKINS + '/Silencer_Gold')}])]
-    objects[levels[0]] = [default('Gold_Lv1_PrimaryAsset')]; objects[levels[1]] = [default('Gold_Lv2_PrimaryAsset', SkinAttachment=soft(SKINS + '/Skin_Gold'))]; objects[levels[2]] = [default('Gold_Lv3_PrimaryAsset')]
+    objects[levels[0]] = [default('Gold_Lv1_PrimaryAsset')]; objects[levels[1]] = [default('Gold_Lv2_PrimaryAsset', SkinAttachment=soft(SKINS + '/Skin_Gold'), UIData=ref(SKINS + '/Gold_Lv2_UI'))]; objects[SKINS + '/Gold_Lv2_UI'] = [default('Gold_Lv2_UI', DisplayName={'LocalizedString': 'Gold Rifle Level 2\nGlows for the leader'})]; objects[levels[2]] = [default('Gold_Lv3_PrimaryAsset')]
     objects[SKINS + '/Gold_Standard'] = [default('Gold_Standard')]
     objects[SKINS + '/Gold_Blue'] = [default('Gold_Blue', EquippableSkinChroma=soft(SKINS + '/Chroma_Blue'), AttachmentOverrides=[{'Key': record(SIGHT + '/Silencer_Base') + '_C', 'Value': soft(SKINS + '/Silencer_Blue')}])]
     star = 'Personalization/Buddies/Star/'
@@ -179,6 +183,14 @@ class PlanTests(unittest.TestCase):
         self.assertEqual((plan['first']['mesh'], plan['core']['mesh'], plan['third']['mesh']), tuple(SKINS + '/Models/' + name for name in ('GN_AK_Gold_Cosmetic', 'GN_AK_Gold_Core', 'TP_AK_Gold')))
         self.assertEqual(plan['first']['overrides'], [None, None, SKINS + '/Materials/GoldBlue']); self.assertEqual(self.plan(chroma='Gold_Standard')['first']['overrides'], [])
         self.assertEqual([(row['mesh'], row['socket'], row['translation_ue_cm']) for row in plan['magazines']], [(SKINS + '/Models/GN_AK_Gold_Magazine', 'Magazine_Main', [0, 1, 0])])
+
+    def test_meshes_worn_on_top(self):
+        worn, = self.plan()['effect_meshes']; self.assertEqual((worn['mesh'], worn['socket'], worn['overrides'], worn['translation_ue_cm'], worn['scale']), (SKINS + '/Models/Outline', 'None', [SKINS + '/Materials/GoldBlue'], [0, 0, 3], [2, 2, 2]))
+        self.assertEqual(self.plan(chroma='Gold_Standard')['effect_meshes'][0]['overrides'], []); self.assertEqual(self.plan()['names']['level'], 'Gold Rifle Level 2')
+
+    def test_a_plain_knife_is_no_skin(self):
+        knife = 'Equippables/Melee/_Core/Plain'; names = {'skin': record(knife + '_PrimaryAsset'), 'level': record(knife + '_Lv1_PrimaryAsset'), 'chroma': record(knife + '_Standard')}
+        self.assertEqual(self.resolver.plan(dict(names, key=skinkit.tuple_key(**names)))['status'], 'default')
 
     def test_a_level_without_a_look_uses_the_one_below(self):
         plan = self.plan(3); self.assertEqual(plan['used_level'], SKINS + '/Levels/Gold_Lv2_PrimaryAsset'); self.assertIn('level_note', plan)
@@ -234,7 +246,7 @@ class RunTests(unittest.TestCase):
         # The parts are drawn in the mesh's order; the same material in two slots gets two names, and the blue colours only replace the third slot.
         self.assertEqual([row['name'] for row in document_['materials']], ['GoldBlue', 'Body', 'Trim']); self.assertNotIn('images', document_); self.assertEqual({row['name']: row['slot_indices'] for row in entry['materials']}, {'GoldBlue': [2], 'Body': [0], 'Trim': [1]})
         self.assertIn('MRS', entry['materials'][0]['textures']); self.assertIn('base_color', entry['materials'][0])
-        self.assertEqual([(row['component'], row['socket']) for row in entry['attachments']], [('Magazine_1P_GEN_VARIABLE', 'Magazine_Main'), ('Silencer', 'Barrel')]); self.assertEqual([entry['attachments'][1][key] for key in ('mount', 'translation_ue_cm', 'rotation_ue_quat', 'scale')], ['component', [0, 0, 0], [0, 0, 0, 1], [1.5] * 3])  # the app reads a size only beside a rotation
+        self.assertEqual([(row['component'], row['socket']) for row in entry['attachments']], [('Magazine_1P_GEN_VARIABLE', 'Magazine_Main'), ('Silencer', 'Barrel'), ('Effect', 'None')]); self.assertEqual([entry['attachments'][1][key] for key in ('mount', 'translation_ue_cm', 'rotation_ue_quat', 'scale')], ['component', [0, 0, 0], [0, 0, 0, 1], [1.5] * 3])  # the app reads a size only beside a rotation
         self.assertEqual([row['component'] for row in entry['third_person']['attachments']], ['Magazine_1P_GEN_VARIABLE', 'Silencer']); self.assertEqual(entry['third_person']['materials'][0]['name'], 'GoldBlue')
 
     def test_clips_and_cuts(self):
@@ -243,6 +255,11 @@ class RunTests(unittest.TestCase):
         walk = rows['arms', 'FP_WalkAdd']; self.assertTrue(walk['additive']); self.assertEqual(walk['reference'], 'FP_Walk_Ref'); self.assertIn(('arms', 'FP_Walk_Ref'), rows)
         two = rows['gun_core', 'GN_Reload_Montage']; self.assertAlmostEqual(two['length'], .75)  # half a second, then the same again at double speed
         values = struct.unpack(f'<{two["frames"] * 10}f', (skin / two['file']).read_bytes()); self.assertEqual((values[4], values[-6]), (0.0, 2.0)); self.assertEqual(clips['states']['idle_loop'], {'gun': 'GN_Gold_IdleAdd'})
+
+    def test_a_clip_measured_from_its_own_frame(self):
+        self.game.clip(SKINS + '/Anims/GN_Gold_IdleAdd', OWN, additive=SKINS + '/Anims/GN_Gold_IdleAdd'); document = layer(2); report = self.prepare(document); self.assertEqual([row['left_out'] for row in report['made']], [[], []])
+        clips = json.loads((self.folder_of(document['asset_tuples'][0]) / 'skin-clips.json').read_text(encoding='utf-8')); rows = {(row['target'], row['name']): row for row in clips['clips']}
+        idle = rows['gun', clips['states']['idle_loop']['gun']]; base = rows['gun', idle['reference']]; self.assertTrue(idle['additive']); self.assertEqual((base['state'], base['additive'], base['file']), ('reference', False, idle['file']))
 
     def test_the_sight_has_its_own_manifest(self):
         document = layer(2); self.prepare(document); skin = self.folder_of(document['asset_tuples'][0]); manifest = json.loads((skin / 'sight-manifest.json').read_text(encoding='utf-8')); sight, = manifest['sights']; data = (skin / 'sight-animations.bin').read_bytes()
