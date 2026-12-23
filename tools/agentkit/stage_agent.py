@@ -91,10 +91,31 @@ def cue_mra_png(path):
         return output.getvalue()
 
 
+def slot_material(root, slots, name):
+    """The game path of one exported material: by its own name, then by the name of its slot. A slot the exporter read without a material keeps
+    the one it wrote into the mesh, found by its exported definition; None: the mesh has none there."""
+    named = [slot for slot in slots if slot.get('Material')]
+    for paths in ({slot['Material'] for slot in named if slot['Material'].split('.', 1)[0].rsplit('/', 1)[-1] == name},
+                  {slot['Material'] for slot in named if slot.get('Slot') == name}):
+        if paths:
+            assert len(paths) == 1, (name, 'More than one source material', sorted(paths))
+            return paths.pop()
+    assert len(named) < len(slots), (name, 'No material slot')
+    if name == 'None':
+        return None
+    content = root / 'export' / 'ShooterGame' / 'Content'
+    found = list(content.rglob(name + '.json'))
+    assert len(found) == 1, (name, 'No single exported definition', len(found))
+    return '/Game/' + found[0].relative_to(content).with_suffix('').as_posix() + '.' + name
+
+
 def native_view(root, code, view, packed_mask_layout=None):
     assert packed_mask_layout in (None, 'cue-mra'), packed_mask_layout
     prefix = {'3P': 'TP', '1P': 'FP'}[view]
-    package = Path(f'ShooterGame/Content/Characters/{code}/S0/{view}/Models/{prefix}_{code}_S0_Skelmesh')
+    models = Path(f'ShooterGame/Content/Characters/{code}/S0/{view}/Models')
+    found = [p.name.removesuffix('.mesh-info.json') for p in (root / 'info' / models).glob(f'{prefix}_{code}_*Skelmesh*.mesh-info.json')]
+    assert len(found) == 1, (code, view, 'The export holds not exactly one mesh', found)
+    package = models / found[0]
     path = root / 'export' / package.with_suffix('.glb')
     info = root / 'info' / package.with_suffix('.mesh-info.json')
     mesh = load(info)
@@ -148,10 +169,10 @@ def native_view(root, code, view, packed_mask_layout=None):
     materials, omitted = [], []
     for i, material in enumerate(doc['materials']):
         name = material['name']
-        paths = {slot['Material'] for slot in mesh['MaterialSlots'] if slot.get('Material') and
-                 (slot['Material'].split('.', 1)[0].rsplit('/', 1)[-1] == name or slot.get('Slot') == name)}
-        assert len(paths) == 1, (path, name, paths)
-        material_path = paths.pop()
+        material_path = slot_material(root, mesh['MaterialSlots'], name)
+        if material_path is None:
+            omitted.append({'view': view, 'slot': name, 'source_material': None, 'reason': 'The mesh names no material for this part'})
+            continue
         definition = export_file(root, material_path, '.json')
         verify(definition)
         properties = load(definition)

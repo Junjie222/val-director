@@ -6,7 +6,7 @@ from unittest import mock
 import prepare_characters as kit
 
 VERSION = '++Ares-Core+release-13.10'
-LISTED = [f'ShooterGame/Content/Characters/{code}/S0/{view}/Models/{short}_{code}_S0_Skelmesh.uasset' for code in ('Alpha', 'Beta') for view, short in (('3P', 'TP'), ('1P', 'FP'))]
+LISTED = [f'ShooterGame/Content/Characters/{code}/S0/{view}/Models/{short}_{code}_S0_Skelmesh.uasset' for code in ('Alpha', 'Beta') for view, short in (('3P', 'TP'), ('1P', 'FP'))] + [f'ShooterGame/Content/Characters/{code}/{code}_UIData.uasset' for code in ('Alpha', 'Beta', 'Draft')]
 JOBS = {'rigs.job.json': {'items': 1}, 'idle-clips.job.json': {'items': 2}, 'classes.json': {'x': 1}}
 
 
@@ -76,6 +76,17 @@ class PrepareCharactersTests(unittest.TestCase):
         half = self.root / 'work' / 'guns' / 'rigs'; half.mkdir(parents=True); (half / 'half.bin').write_bytes(b'1')
         self.run_kit()
         self.assertTrue((half.parent / 'rigs.incomplete-1' / 'half.bin').is_file()); self.assertFalse((half / 'half.bin').exists())
+
+    def test_remodelled_agents_are_found_and_unknown_ones_are_named(self):
+        models = 'ShooterGame/Content/Characters/{0}/S0/{1}/Models/{2}.uasset'.format
+        paths = LISTED + [f'ShooterGame/Content/Characters/{code}/{code}_UIData.uasset' for code in ('Bow', 'Odd')] + [
+            models('Bow', '3P', 'TP_Bow_New_S0_Skelmesh1'), models('Bow', '3P', 'TP_Bow_S0_Skeleton'), models('Bow', '1P', 'FP_Bow_S0_Skelmesh'), models('Bow', '1P', 'FP_Bow_New_S0_Skelmesh'),
+            models('Odd', '3P', 'TP_Odd_S0_Skelmesh'), models('Odd', '1P', 'Arms')]
+        found = kit.agents(paths)
+        self.assertEqual(sorted(found), ['Alpha', 'Beta', 'Bow', 'Odd'])
+        self.assertEqual((found['Bow'], found['Odd']), ({'3P': 'TP_Bow_New_S0_Skelmesh1', '1P': 'FP_Bow_S0_Skelmesh'}, None))
+        jobs = kit.agentkit.job_documents('Bow', False, found['Bow'])
+        self.assertEqual(jobs['body.job.json']['items'][0]['path'], models('Bow', '3P', 'TP_Bow_New_S0_Skelmesh1'))
 
     def test_the_version_comes_from_one_clear_scan(self):
         scan = self.root / 'scan.json'

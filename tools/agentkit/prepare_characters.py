@@ -22,15 +22,17 @@ import agentkit, animkit, povkit
 from mk_common import Stopped, log, long_path, plain_path, progress, read_json, run_native, sha256, write_json
 
 SCHEMA = 'mvm-characters-1'
-BODY = re.compile(r'ShooterGame/Content/Characters/([A-Za-z0-9]{1,32})/S0/3P/Models/TP_\1_S0_Skelmesh\.uasset\Z')
+AGENT = re.compile(r'ShooterGame/Content/Characters/([A-Za-z0-9]{1,32})/\1_UIData\.uasset\Z')
 MEMORY_TRIES = 3
 
 
-def agent_codes(paths):
-    """The agents whose default body and first-person arms are both in the listing, by folder name."""
-    held = set(paths)
-    codes = {match.group(1) for match in map(BODY.match, paths) if match}
-    return sorted(code for code in codes if f'ShooterGame/Content/Characters/{code}/S0/1P/Models/FP_{code}_S0_Skelmesh.uasset' in held)
+def agents(paths):
+    """Every agent with models in the listing, by folder name, with the names of its default body and arms; None: they were not recognised."""
+    own = {match.group(1): [] for match in map(AGENT.match, paths) if match}
+    for path in paths:
+        part = path.split('/')
+        if len(part) > 7 and part[3] in own and part[4] == 'S0' and part[6] == 'Models': own[part[3]].append(path)
+    return {code: agentkit.mesh_names(code, held) for code, held in sorted(own.items()) if held}
 
 
 def move_aside(folder):
@@ -100,8 +102,8 @@ def prepare(run, pack, version, character, animation):
     progress('Listing the agents and guns of the installed game')
     run.need(animation, run.job(out / 'listing.job.json', animkit.listing_job()), out / 'listing', 'The game files could not be listed')
     paths = read_json(out / 'listing' / 'listing.json')['Paths']
-    codes = agent_codes(paths)
-    if not codes: raise SystemExit('The installed game holds no agent this tool knows how to read.')
+    codes = agents(paths)
+    if not any(codes.values()): raise SystemExit('The installed game holds no agent this tool knows how to read.')
 
     progress('Exporting the body animations')
     body = out / 'body'
@@ -117,9 +119,9 @@ def prepare(run, pack, version, character, animation):
     run.build(HERE.parent / 'povkit' / 'stage_pov.py', [guns, guns / 'library'], guns / 'library', 'The guns did not pass their checks')
 
     left_out = []
-    for n, code in enumerate(codes, 1):
+    for n, (code, meshes) in enumerate(codes.items(), 1):
         progress(f'Exporting agent {n} of {len(codes)}')
-        if problem := agent(run, code, character): left_out.append({'code': code, 'reason': problem}); log(f'agent {code} left out: {problem}')
+        if problem := agent(run, code, meshes, character) if meshes else 'Its default body and arms were not found under a known name': left_out.append({'code': code, 'reason': problem}); log(f'agent {code} left out: {problem}')
     done = [code for code in codes if code not in {row['code'] for row in left_out}]
     if not done: raise SystemExit('No agent could be exported: ' + left_out[0]['reason'])
 
@@ -139,12 +141,12 @@ def link(source, target):
     except OSError: shutil.copyfile(source, target)
 
 
-def agent(run, code, character):
+def agent(run, code, meshes, character):
     """Exports and stages one agent; returns None, or why it could not be made."""
     folder = run.out / 'agents' / code
     if (folder / 'finished').is_file(): return None
     for sibling in (False, True):  # some meshes do not name their skeleton; it is then the package beside them
-        jobs, problem = agentkit.job_documents(code, sibling), None
+        jobs, problem = agentkit.job_documents(code, sibling, meshes), None
         for view in ('body', 'arms'):
             name = view + ('-sibling' if sibling else '')
             problem = run.export(character, run.job(folder / f'{name}.job.json', jobs[f'{view}.job.json']), folder / f'export-{name}', 30)
