@@ -486,7 +486,7 @@ class PipelineTests(unittest.TestCase):
             source_sha256=self.worker.sha(self.fixture.vrf), source_bytes=self.fixture.vrf.stat().st_size,
             tool_version='fixture', app_root=str(self.root), attempt_root=str(self.root/'attempt'),
             publish_root=str(self.root/'cache/packs'), inventory=self.inventory())
-        self.mode = ''
+        self.mode, self.stopped_stage, self.stop_text = '', None, 'build: child failed; see fixture.log'
         self.candidates, self.readable_as, self.tried = [], None, []
         owner = self
         real_runner = self.worker.Runner
@@ -497,6 +497,9 @@ class PipelineTests(unittest.TestCase):
                         log=self.work/'build_match.log'
                         log.write_text('ValueError: unsupported replay layout: fixture unimplemented lifecycle\n')
                         raise owner.worker.child_failure(stage,log)
+                    if stage == owner.stopped_stage:
+                        (self.work/'movement').mkdir(exist_ok=True)
+                        raise ValueError(owner.stop_text)
                     if stage == 'validate_match' and owner.mode == 'validator_failure':
                         raise ValueError('fixture validator refused')
                     return super().run(stage, command, timeout, memory)
@@ -628,6 +631,26 @@ class PipelineTests(unittest.TestCase):
         restart = self.prepare('-diagnostic-restart')
         self.assertTrue(restart['cache_reused'], restart)
         self.assertEqual(restart['stages'], [])
+
+    def test_a_layer_whose_builder_stops_is_missing_and_the_match_still_opens(self):
+        self.record_abilities()
+        layers = dict(build_recorded_effects=('recorded-effects', 'recorded_effects'), build_movement_state=('movement', 'movement_state'),
+                      build_typed_abilities=('typed-abilities', None), build_ability_layer=('ability-layer', 'abilities'))
+        for index, (stage, (folder, layer)) in enumerate(layers.items()):
+            with self.subTest(stage=stage):
+                self.stopped_stage = stage
+                self.request['publish_root'] = str(self.root/f'cache-{index}/packs')
+                result = self.prepare('-' + stage)
+                self.assertEqual(result['status'], 'ready', result)
+                receipt = Path(result['prepared_manifest_path']).parent/folder/'manifest.json'
+                self.assertEqual((self.worker.load(receipt)['schema'], [p.name for p in receipt.parent.iterdir()]), ('mvm-absent-layer-1', ['manifest.json']))
+                if layer:
+                    self.assertIn('could not be built', self.worker.load(result['published_manifest_path'])['absent_layers'][layer])
+                self.stopped_stage = None
+                self.assertTrue(self.prepare('-again-' + stage)['cache_reused'])
+        self.stopped_stage, self.stop_text = 'build_movement_state', 'waiting_for_resources: this PC is almost out of memory'
+        self.request['publish_root'] = str(self.root/'cache-resources/packs')
+        self.assertEqual(self.prepare('-resources')['status'], 'waiting_for_resources')
 
     def test_typed_diagnostic_repin_cannot_claim_render_support(self):
         result = self.prepare()
