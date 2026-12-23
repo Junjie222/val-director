@@ -30,7 +30,7 @@ internal sealed partial class PovRigAnimation
     if(json.RootElement.GetProperty("schema").GetString()!="mvm-cosmetic-rigs-1"||rows.GetArrayLength()!=1||rows[0].GetProperty("key").GetString()!=key||rows[0].GetProperty("weapon_code").GetString()!=skin.Weapon||rows[0].GetProperty("rig").ValueKind!=JsonValueKind.Object)throw new InvalidDataException("The prepared skin's model list has another form.");
     preparedSkins[key]=skin;cosmeticGuns[key]=(skin.Weapon,rows[0].Clone(),skin.Directory,"Skin prepared on this PC from the installed game; animation phase reconstructed");return true;
    }
-   catch(Exception error)when(Unreadable(error)){PreparedFailures[key]=error.Message;return false;}
+   catch(Exception error)when(Unreadable(error)){PreparedFailures[key]=error.Message;shown.Clear();return false;}
   }
  }
  // Takes a prepared skin out of use for this session; what is shown for it is chosen again without it.
