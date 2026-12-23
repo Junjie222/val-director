@@ -202,13 +202,13 @@ static class MatchGaps
   Try(()=>ForNewGuns(match.EquipmentNames,GeneralPovWeapon.StandInGuns));
   if(NativeVfx.Available&&AbilityData.Available){Try(()=>Hands(match));Try(Creatures);Try(()=>ForEffectTimes(pack.WorldEffects));}
   Try(SpikeHands);Try(()=>Chamber(match));
-  string? aim=null;try{aim=PresentationBindings.AimNote();}catch(Exception e)when(LayerRows.Unreadable(e)){}
-  return [..WithAim(all,aim)];
+  string? aim=null;var pictures=false;try{aim=PresentationBindings.AimNote();pictures=PovRigAnimation.LoadBundled().HasScopePictures;}catch(Exception e)when(LayerRows.Unreadable(e)){}
+  return [..WithAim(all,aim,pictures)];
  }
- // What aiming shows. note: why the zoom itself is a best guess; null where the replay holds the lens.
- internal static IEnumerable<MatchGap> WithAim(IEnumerable<MatchGap> all,string? note)
+ // What aiming shows. note: why the zoom itself is a best guess; null where the replay holds the lens. pictures: the prepared guns bring their scope pictures.
+ internal static IEnumerable<MatchGap> WithAim(IEnumerable<MatchGap> all,string? note,bool pictures=false)
  {
-  const string look="A gun's sight sits on the crosshair. Through a scope the view is a plain dark ring with a dot, not the game's own picture.";
+  var look="A gun's sight sits on the crosshair. "+(pictures?"Through a scope the view shows the gun's own scope picture, without its skin; how large it is in the view is a best guess.":"Through a scope the view is a plain dark ring with a dot, not the game's own picture.");
   foreach(var r in all)
   {
    if(r is not{Kind:Sights,Mark:GapMark.Exact}){yield return r;continue;}

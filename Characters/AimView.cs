@@ -27,10 +27,13 @@ internal static class AimView
  // ---- the scope picture
  internal const double RingDistance=20,RingRadius=.45;// radius: part of a 16:9 picture's height
  static readonly Material rim=Plain(26,27,29),dark=Plain(3,3,4);static Material Plain(byte r,byte g,byte b){var brush=new SolidColorBrush(Color.FromRgb(r,g,b));brush.Freeze();var material=new DiffuseMaterial(brush);material.Freeze();return material;}
- // A dark ring around the zoomed view and nothing over it, for a lens of this many horizontal degrees. It reaches past every picture shape.
- internal static Model3DGroup Ring(double fov)
+ // How wide the open middle of a scope is at RingDistance, for a lens of this many horizontal degrees.
+ internal static double OpenRadius(double fov)=>RingDistance*Math.Tan(Math.Clamp(fov,1,175)*Math.PI/360)*2*RingRadius*9/16;
+ // The plain stand-in where the game's own picture is not prepared: a dark ring around the zoomed view and nothing over it, for a lens of this many horizontal degrees. It reaches past every picture shape.
+ // surround: false for a gun whose scope has no housing in the game (Chamber's rifle, a hologram): only the thin ring.
+ internal static Model3DGroup Ring(double fov,bool surround=true)
  {
-  var radius=RingDistance*Math.Tan(Math.Clamp(fov,1,175)*Math.PI/360)*2*RingRadius*9/16;var model=new Model3DGroup();const int parts=128;
+  var radius=OpenRadius(fov);var model=new Model3DGroup();const int parts=128;
   void Band(double from,double to,Material colour)
   {
    var mesh=new MeshGeometry3D();
@@ -38,7 +41,7 @@ internal static class AimView
    for(var i=0;i<parts;i++)foreach(var n in new[]{0,2,1,1,2,3})mesh.TriangleIndices.Add(i*2+n);
    mesh.Freeze();var part=new GeometryModel3D(mesh,colour){BackMaterial=colour};part.Freeze();model.Children.Add(part);
   }
-  Band(radius,radius*1.02,rim);Band(radius*1.02,radius*40,dark);model.Freeze();return model;
+  Band(radius,radius*(surround?1.02:1.008),rim);if(surround)Band(radius*1.02,radius*40,dark);model.Freeze();return model;
  }
  // ---- what covers the middle of the picture
  internal sealed record Cover(int Rays,int Covered,double? NearestCm);
