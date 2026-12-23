@@ -113,7 +113,8 @@ $receipt.dependencies=[ordered]@{path='dependencies';sha256=Sha (Join-Path $bund
 # The programs look for a runtime in ../../dotnet first (Build-MapTools.ps1 -SelfContained puts one there), then for the installed one.
 # Only publish writes that into the program, and it reads the list of places from the environment: on the command line the ';' would end the value.
 $env:AppHostDotNetSearch='AppRelative;Global';$env:AppHostRelativeDotNet='../../dotnet'
-$common=@('-c','Release','--disable-build-servers','-m:1','--nologo','-v:minimal','-p:UseSharedCompilation=false','-p:DebugType=None','-p:DebugSymbols=false',"-p:MvmBundle=$bundle")+$sources
+# No commit name in a program: unchanged source gives the same file, so a map run stopped before an update keeps what the program exported.
+$common=@('-c','Release','--disable-build-servers','-m:1','--nologo','-v:minimal','-p:UseSharedCompilation=false','-p:DebugType=None','-p:DebugSymbols=false','-p:IncludeSourceRevisionInInformationalVersion=false',"-p:MvmBundle=$bundle")+$sources
 foreach($project in $all)
 {
  $name=Split-Path $project -Leaf;if($Only.Count -and $Only -notcontains $name){continue}

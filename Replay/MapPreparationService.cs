@@ -59,7 +59,7 @@ sealed class MapPreparationService(MapPreparationOptions options)
    CheckRunning(); token.ThrowIfCancellationRequested();
    var work = PreparationStorage.ToolOutput(options.AppRoot, workspace, ".map-preparation"); PreparationStorage.EnsureDirectory(workspace, work);
    owned = MapPreparationAttempt.Open(workspace, work, new(MapPreparationFiles.LocalPath(selection.InstallRoot), selection.NativePackage, selection.DisplayName, bundle.Version, bundle.ExecutableSha256, bundle.NeedsMappings ? null : bundle.MappingsSha256, options.GraphicsCheck,
-    selection.List is null ? null : Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(selection.List)))));
+    selection.List is null ? null : Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(selection.List)))), assets is null);
    attempt = owned.Folder; var run = owned.Run; owned.Begin();
    PreparationStorage.EnsureDirectory(workspace, Path.Combine(attempt, "tmp"));
    if (run > 1) progress(new("checking", stage, "Going on with the run that was stopped.", attempt));
