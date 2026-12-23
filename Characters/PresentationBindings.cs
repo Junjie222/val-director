@@ -66,8 +66,6 @@ internal static class PresentationBindings
   }
   configured=true;
  }
- // For the replay information: what aiming cannot show here. Null = nothing is missing.
- internal static string? AimNote()=>RecordedWeaponState.Available&&!RecordedWeaponState.LoadBundled().HasProjection?"Aiming zooms in by each gun's usual zoom: this replay was prepared without the recorded one.":null;
  internal static double MapLens(double authoredFov,double nativeFov)
  {
   if(!double.IsFinite(authoredFov)||!double.IsFinite(nativeFov)||authoredFov<=0||authoredFov>=180||nativeFov<=0||nativeFov>=180)throw new InvalidDataException("Native zoom lens is outside its projection bounds.");

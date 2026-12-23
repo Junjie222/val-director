@@ -46,5 +46,7 @@ internal static class RecordedAim
  internal static double? HandsFov(double? worldFov)
   =>worldFov is not >0?null:(103/worldFov.Value) switch{>.99 and <1.01=>70,>1.14 and <1.16=>60,>1.24 and <1.26=>55.2,>1.49 and <1.51=>25,>1.99 and <2.01=>15,>2.49 and <10=>5,_=>null};
  internal static Lens[] Usual(string code)=>zooms.TryGetValue(code,out var steps)?[..steps.Select(z=>new Lens(103/z,HandsFov(103/z)))]:[];
+ // For the replay information. Null = nothing is guessed.
+ internal static string? Note()=>RecordedWeaponState.Available&&!RecordedWeaponState.LoadBundled().HasProjection?"Aiming zooms in by each gun's usual zoom: this replay was prepared without the recorded one.":null;
  internal static double Toward(double from,double to,double fraction)=>from+(to-from)*Math.Clamp(fraction,0,1);
 }

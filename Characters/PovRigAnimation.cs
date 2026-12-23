@@ -258,10 +258,11 @@ internal sealed class PovRigAnimation
      agents.Add(code,new(){Name=code,Names=like.Names,Parents=like.Parents,Joints=like.Joints,Bind=like.Bind,InverseBind=like.InverseBind,OmittedMaterialSlots=like.OmittedMaterialSlots,Parts=like.Parts.Select(p=>p with{Material=ReplayStandInRig.Grey}).ToArray()});
     }
   }
-  foreach(var g in m.GetProperty("weapons").EnumerateArray()){var code=g.GetProperty("code").GetString()!;guns.Add(code,ReadRig(code,g));zoomLevels[code]=RecordedAim.ReadLevels(g);}
-  if(added is not null)foreach(var g in added.RootElement.GetProperty("weapons").EnumerateArray()){var code=g.GetProperty("code").GetString()!;if(!guns.ContainsKey(code))guns.Add(code,ReadRig(code,g,localRoot));if(zoomLevels.GetValueOrDefault(code) is not {Length:>0})zoomLevels[code]=RecordedAim.ReadLevels(g);}
+  foreach(var g in m.GetProperty("weapons").EnumerateArray()){var code=g.GetProperty("code").GetString()!;guns.Add(code,ReadRig(code,g));}
+  if(added is not null)foreach(var g in added.RootElement.GetProperty("weapons").EnumerateArray()){var code=g.GetProperty("code").GetString()!;if(!guns.ContainsKey(code))guns.Add(code,ReadRig(code,g,localRoot));}
   // An ability rig whose geometry or materials cannot be read is left out (its ability keeps arms-only montages) instead of failing the library.
   if(ability is not null)foreach(var g in AbilityViewmodels.Rigs(ability)){var code=g.GetProperty("code").GetString()!;try{abilityRigs.Add(code,ReadRig(code,g,ability.Folders[code],true));}catch(Exception error)when(error is InvalidDataException or IOException or FormatException or KeyNotFoundException or NotSupportedException){AbilityRigFailures[code]=error.Message;}}
+  foreach(var library in new[]{m,added?.RootElement??m})foreach(var g in library.GetProperty("weapons").EnumerateArray()){var code=g.GetProperty("code").GetString()!;if(zoomLevels.GetValueOrDefault(code) is not {Length:>0})zoomLevels[code]=RecordedAim.ReadLevels(g);}
   if(match.Players.Any(p=>!agents.ContainsKey(p.AgentCodename)))throw new InvalidDataException("A replay player has no matching first-person arms.");
  }
  static float[] F(JsonElement e)=>e.EnumerateArray().Select(x=>x.GetSingle()).ToArray();

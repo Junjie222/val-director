@@ -1309,6 +1309,7 @@ sealed partial class StudioWindow : Window
   else
   {
    if(world is not null)lines.AddRange(EffectCoverage.Notes(replay.Build,EffectSets.Current,AbilityInfoData(()=>EffectCoverage.Current()!)));
+   if(AbilityInfoData(()=>RecordedAim.Note()??"") is {Length:>0} aim)lines.Add(aim);
    if(!replay.BuiltIn&&facts is {Effects.Count:>0})
    {
     var (status,bindings)=NativeVfxScene.RecordedWorldStatus(replay);
@@ -1345,7 +1346,7 @@ sealed partial class StudioWindow : Window
     var map=ReplayPacks.MapFor(replay);var rec=match.RecordingPlayer>=0?match.Players[match.RecordingPlayer]:null;
     tail=(map is { Placeholder: false } m?(m.HasSourceLighting?$"The map is {m.Name} ({m.Codename}) with the recovered lighting layers its map pack holds; paired native footage is still needed to assess visual parity."+(m.Note.IndexOf("Not reproduced:",StringComparison.Ordinal) is var nr and >=0?" "+m.Note[nr..].TrimEnd():""):$"The map is {m.Name} ({m.Codename}) without recovered lighting (base colour, flat shading)."):map is {Flat:true}?$"{replay.MapName} is not prepared on this PC: the ground is a flat map made from the players' recorded paths, not the real map.":$"{replay.MapName} ({replay.MapCodename}) is not built yet: the ground is a placeholder footprint from recorded player positions, not map geometry.")+
      " No owned first-person clip exists for this replay; first-person arms are reconstructed for every player."+(rec is null?" No recording player is named for this replay.":$" Recording player: {rec.Label} ({replay.RecordingBasis.TrimEnd('.')}).")+
-     " Weapon skins not exported yet use the class default look."+(PresentationBindings.AimNote() is { } aim?" "+aim:"")+string.Concat(new[]{"inspections","movement_state","muzzle"}.Where(k=>replay.Absent.ContainsKey(k)&&(k!="muzzle"||!NativeMuzzlePresentation.Available)).Select(k=>$" Off for this replay: {k.Replace('_',' ')} ({replay.AbsentReason(k)})."));
+     " Weapon skins not exported yet use the class default look."+string.Concat(new[]{"inspections","movement_state","muzzle"}.Where(k=>replay.Absent.ContainsKey(k)&&(k!="muzzle"||!NativeMuzzlePresentation.Available)).Select(k=>$" Off for this replay: {k.Replace('_',' ')} ({replay.AbsentReason(k)})."));
    }
    var teams=!match.Players.All(p=>MatchTeams.Known(p.Team))?" Teams were not decoded for this replay; no ally/enemy assignment is inferred.":match.Players.Any(p=>p.TeamInferred)?" Teams are inferred from spawn side and agree with every kill"+(self>0?" other than a recorded self-kill":"")+".":" Teams are recorded in this replay's decoded data.";
    return $"Recorded data, whole match (0:00–{Clock(match.DurationMs)}): {Count(match.Rounds.Count,"round")}, {Count(match.Players.Count,"player")}, {Count(match.Kills.Count,"kill")}{(self>0?$" ({Count(self,"self-kill")})":"")}.\n\n"+

@@ -166,6 +166,7 @@ internal static partial class NativeVfxScene
 
  internal static void RediscoverRecordedWorld(bool retryOnly=false)
  {
+  EffectSets.Rediscover();
   lock(recordedWorldGate)
   {
    // Inventory changes invalidate selection discovery and any in-flight publication, even with a warm bundle.
