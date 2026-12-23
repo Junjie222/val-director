@@ -107,7 +107,7 @@ def resolve(run, skins, buddies, character):
 def export_assets(run, plans, character):
     """Meshes and materials of the plans, each once. Returns {package: reason} for those the game did not give."""
     folder = run.out / 'assets'; folder.mkdir(exist_ok=True); lost = folder / 'not-read.json'; failed = read_json(lost) if lost.is_file() else {}
-    done = {path.lower() for root in finished(folder, 'batch-') for row in read_json(root / 'export-results.json')['Results'] for path in [package_name(row['Path'])]} | {name.lower() for name in failed}
+    done = {package_name(row['Path']).lower() for root in finished(folder, 'batch-') for row in read_json(root / 'export-results.json')['Results'] if not row.get('Error')} | {name.lower() for name in failed}
     names = {}
     for plan in plans:
         meshes, materials = skinkit.assets(plan)

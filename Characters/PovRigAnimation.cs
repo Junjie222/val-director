@@ -1122,16 +1122,20 @@ internal sealed partial class PovRigAnimation
    if(gun is not null&&gunLocal is not null)
    {
    var gunPose=World(gun,gunLocal);var gunReference=Pose(gun,gunBasis,gunBasis,0);var rootRegistration=gun.PrimaryComponent is not null&&gun.AttachBone is not null?Inverse(Bone(gun,World(gun,gun.Bind),"Root")):Matrix4x4.Identity;var attach=gun.AttachBone is{} attachBone?rootRegistration*gun.AttachSocket*Bone(arm,armPose,attachBone)*invCamera*procedural.Weapon:Inverse(Bone(gun,gunReference,"Root"))*Bone(arm,armPose,"R_WeaponPoint")*invCamera*procedural.Weapon;heldPose=gunPose;heldOuter=attach;var rigidSight=sightCompat&&rigidSightEnabled&&inspectionSamples.Count+outgoingSamples.Count==0?gun.HipSightTriangles:null;sightRigidOmitted=rigidSight?.Count??0;sightOmitted=Skin(model,gun,gunPose,attach,sightCompat?["Ironsight_L","Ironsight_R","Reflex"]:null,rigidSight);gunParts=gun.Parts.Length;
-   if(gun.CoreRig is{} core&&coreLocal is not null){var corePose=World(core,coreLocal);var coreReference=Pose(core,coreBasis,coreBasis,0);var coreAttach=Inverse(Bone(core,coreReference,"Root"))*Bone(arm,armPose,"R_WeaponPoint")*invCamera*procedural.Weapon;Skin(model,core,corePose,coreAttach);gunParts+=core.Parts.Length;}
+   Matrix4x4[]? coreShown=null;var corePlace=Matrix4x4.Identity;
+   if(gun.CoreRig is{} core&&coreLocal is not null){var corePose=World(core,coreLocal);var coreReference=Pose(core,coreBasis,coreBasis,0);var coreAttach=Inverse(Bone(core,coreReference,"Root"))*Bone(arm,armPose,"R_WeaponPoint")*invCamera*procedural.Weapon;Skin(model,core,corePose,coreAttach);gunParts+=core.Parts.Length;coreShown=corePose;corePlace=coreAttach;}
    foreach(var child in gun.Attachments)
    {
     if(!child.ToArms&&SourceParksAttachment(gunSelected,child.Socket)){parkedAttachments.Add(child.Socket);continue;}
     if(child.Component is not null&&layered?.HiddenComponents.Contains(child.Component,StringComparer.Ordinal)==true){parkedAttachments.Add(child.Component);continue;}
-    var parent=child.ToArms?arm:gun;var socket=Array.IndexOf(parent.Names,child.Socket);if(socket<0)continue;var parentPose=child.ToArms?armPose:gunPose;var parentAttach=child.ToArms?invCamera*procedural.Weapon:attach;var motion=attachmentPoses?.GetValueOrDefault(child.Rig);
+    var parent=child.ToArms?arm:gun;var socket=Array.IndexOf(parent.Names,child.Socket);var parentPose=child.ToArms?armPose:gunPose;var parentAttach=child.ToArms?invCamera*procedural.Weapon:attach;
+    // A prepared part can sit on a bone only the weapon under the skin has, or on the weapon's own origin.
+    if(socket<0&&child.ByOrigin&&!child.ToArms&&coreShown is not null&&Array.IndexOf(gun.CoreRig!.Names,child.Socket) is>=0 and var onCore){socket=onCore;parentPose=coreShown;parentAttach=corePlace;}
+    if(socket<0&&!(child.ByOrigin&&child.Socket=="None"))continue;var motion=attachmentPoses?.GetValueOrDefault(child.Rig);
     var childPose=motion is null?World(child.Rig,child.Rig.Bind):World(child.Rig,motion.Local);
     var reference=motion is null?childPose:World(child.Rig,Absolute(child.Rig,motion.Basis));
     var childRoot=Seat(child,reference);
-    if(code=="Melee"&&child.ToArms){handheldParts.AddRange(Enumerable.Range(model.Children.Count,child.Rig.Parts.Length));handheldVertices+=child.Rig.Parts.Sum(p=>p.P.Length);}Skin(model,child.Rig,childPose,Inverse(childRoot)*child.SocketTransform*parentPose[socket]*parentAttach);attachmentParts+=child.Rig.Parts.Length;
+    if(code=="Melee"&&child.ToArms){handheldParts.AddRange(Enumerable.Range(model.Children.Count,child.Rig.Parts.Length));handheldVertices+=child.Rig.Parts.Sum(p=>p.P.Length);}Skin(model,child.Rig,childPose,Inverse(childRoot)*child.SocketTransform*(socket<0?Matrix4x4.Identity:parentPose[socket])*parentAttach);attachmentParts+=child.Rig.Parts.Length;
    }
    if(buddy is not null&&Array.IndexOf(gun.Names,BuddyBone) is>=0 and var hook)attachmentParts+=AddBuddy(model,buddy,cosmetic,gunPose[hook]*attach);
    var zoomSight=ability is null&&ads>.25?ZoomSight(code,cosmetic):null;

@@ -140,6 +140,8 @@ internal static class NativeCosmeticMaterials
   internal string? AemFile{get;init;}internal Vector3 GlowLinear{get;init;}internal bool GlowTimesBase{get;init;}
   // A glow without a texture, even over the whole part: alone (UniformGlow) or on top of the lit base colour (CoreGlow).
   internal bool UniformGlow{get;init;}internal bool CoreGlow{get;init;}
+  // Made on this PC: a match can show sixty of them, so the brush holds a small picture for the WPF view and the renderers take the whole one from its file.
+  internal bool Prepared{get;init;}
  }
  internal sealed record UnsupportedMaterial(string Name,string Reason);
  static readonly ConditionalWeakTable<Material,Binding> bindings=new();
@@ -285,11 +287,24 @@ internal static class NativeCosmeticMaterials
   var u=Math.Clamp((x+.5f)*w/width-.5f,0,w-1);var v=Math.Clamp((y+.5f)*h/height-.5f,0,h-1);int x0=(int)u,y0=(int)v,x1=Math.Min(x0+1,w-1),y1=Math.Min(y0+1,h-1);float a=u-x0,b=v-y0;
   float At(int px,int py)=>source[(py*w+px)*4+lane];return (byte)Math.Round((At(x0,y0)*(1-a)+At(x1,y0)*a)*(1-b)+(At(x0,y1)*(1-a)+At(x1,y1)*a)*b);
  }
- static Brush Texture(string path,int blend,float clip)
+ // Preserve straight RGB under data alpha. Never request an RGBA resample.
+ internal static void Cut(byte[] pixels,int blend,float clip){for(var i=3;i<pixels.Length;i+=4)if(blend==0)pixels[i]=255;else if(blend==1)pixels[i]=pixels[i]/255f>=clip?(byte)255:(byte)0;}
+ // The picture at half its size, each channel by itself: the mean of two by two pixels.
+ internal static (byte[] Bgra,int Width,int Height) Halved(byte[] source,int width,int height)
  {
-  var (pixels,width,height)=Pixels(path);
-  // Preserve straight RGB under data alpha. Never request an RGBA resample.
-  for(var i=3;i<pixels.Length;i+=4)if(blend==0)pixels[i]=255;else if(blend==1)pixels[i]=pixels[i]/255f>=clip?(byte)255:(byte)0;
+  int w=Math.Max(1,width/2),h=Math.Max(1,height/2);var half=new byte[w*h*4];
+  void Row(int y)
+  {
+   int a=Math.Min(y*2,height-1)*width*4,b=Math.Min(y*2+1,height-1)*width*4,to=y*w*4;
+   for(var x=0;x<w;x++){int l=Math.Min(x*2,width-1)*4,r=Math.Min(x*2+1,width-1)*4;for(var c=0;c<4;c++)half[to++]=(byte)((source[a+l+c]+source[a+r+c]+source[b+l+c]+source[b+r+c]+2)>>2);}
+  }
+  if(h>=128)System.Threading.Tasks.Parallel.For(0,h,Row);else for(var y=0;y<h;y++)Row(y);
+  return(half,w,h);
+ }
+ static Brush Texture(string path,int blend,float clip,bool small=false)
+ {
+  var (pixels,width,height)=Pixels(path);Cut(pixels,blend,clip);
+  while(small&&Math.Max(width,height)>512)(pixels,width,height)=Halved(pixels,width,height);
   var image=BitmapSource.Create(width,height,96,96,PixelFormats.Bgra32,null,pixels,width*4);image.Freeze();
   var brush=new ImageBrush(image){TileMode=TileMode.Tile,Viewport=new Rect(0,0,1,1),ViewportUnits=BrushMappingMode.Absolute};brush.Freeze();return brush;
  }
@@ -297,8 +312,8 @@ internal static class NativeCosmeticMaterials
  {
   if(!Has(descriptor,"native_parameters",out _))return null;
   var identity=Path.GetFullPath(directory)+"\n"+descriptor.GetRawText();lock(materialCache)if(materialCache.TryGetValue(identity,out var kept)&&kept.TryGetTarget(out var existing))return existing;
-  var binding=Describe(descriptor,directory);var p=Child(descriptor,"native_parameters");var colours=Child(p,"Colors");Brush? brush=null;var emissive=false;
-  if(binding.BaseColourFile is{} path)brush=Texture(path,binding.BlendMode,binding.Clip);
+  var binding=Describe(descriptor,directory)with{Prepared=File.Exists(Path.Combine(directory,PreparedCosmetics.Record))};var p=Child(descriptor,"native_parameters");var colours=Child(p,"Colors");Brush? brush=null;var emissive=false;
+  if(binding.BaseColourFile is{} path)brush=Texture(path,binding.BlendMode,binding.Clip,binding.Prepared);
   else if(binding.BlendMode!=1&&Colour(colours,"DiffuseColor","Base Color","BaseColor")is{} constant)
   {brush=Solid(constant,binding.BlendMode==0?1:binding.Opacity);binding=binding with{ConstantBaseColourLinear=constant,TintLinear=Vector3.One};}
   // Glowing parts and gems have no surface picture; what they are is told by the parameters they carry.

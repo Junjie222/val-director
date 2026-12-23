@@ -258,7 +258,7 @@ class Resolver:
         if self.packages.failed.get(row['attachment'].lower()): left('zoom sight', self.why(row['attachment'])); return None
         if row['open'] is None: left('zoom sight', 'its class names no opening animation'); return None
         try: return dict(row, lens=self.lens(row['lens_effect']))
-        except (ValueError, KeyError, IndexError, TypeError, AttributeError) as error: left('zoom sight', str(error) if isinstance(error, ValueError) else f'its lens effect has an unknown form ({type(error).__name__})'); return None
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError) as error: left('lit frame of the zoom sight', str(error) if isinstance(error, ValueError) else f'its lens effect has an unknown form ({type(error).__name__})'); return dict(row, lens=[])
 
     def opening(self, effect):
         """The animation a sight's opening effect plays on the sight itself."""

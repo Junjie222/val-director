@@ -25,7 +25,7 @@ static class SkinStillCapture
   var asked=which=="all"?null:which.Split(',').ToHashSet(StringComparer.Ordinal);var moments=Moments(match,bodies,cosmetics);var hung=new HashSet<string>(StringComparer.Ordinal);
   var gpu=new GpuReplayViewport(scene);var viewer=new Window{Content=gpu,ShowActivated=false,ShowInTaskbar=false,WindowStartupLocation=WindowStartupLocation.Manual,Left=NativePlacement.Left,Top=NativePlacement.Top,Width=W,Height=H};
   gpu.SetReplayFrame(clip.SeekWorld(0));viewer.Show();for(var tries=0;tries<200&&gpu.RenderCallbacks<2;tries++)await Task.Delay(50);
-  var rows=new List<Row>();var report=new List<object>();var sheets=0;
+  var rows=new List<Row>();var report=new List<object>();var sheets=0;var known=new HashSet<string>(StringComparer.Ordinal);
   try
   {
    RenderSettings.Quality=0;var plain=new CompositionSettings{AdaptiveSampling=false};
@@ -56,8 +56,10 @@ static class SkinStillCapture
      var far=Math.Min(pick.Size*1.5,room-12);if(far<25)continue;var fov=Math.Clamp(2*Math.Atan(pick.Size*.62/far)*180/Math.PI,12,95);
      views[index]=await Shoot(clip.SeekWorld(t) with{Camera=ThirdPersonAdsVerification.LookAt(pick.Centre+pick.Side*(sign*far)+new Vector3D(0,0,far*.12),pick.Centre,fov),FirstPersonWeapon=false},name+(index==1?"-right":"-left"),traced);
     }
+    // The surfaces of this skin the app has no rule for; they are left out of the picture.
+    var undrawn=NativeCosmeticMaterials.Unsupported.Where(m=>known.Add(m.Name)).Select(m=>m.Name+": "+m.Reason).ToArray();
     var buddy=PreparedCosmetics.FindBuddy(pick.At.Buddy);rows.Add(new($"{rows.Count+1}. {weapon}: {title}",shown.Match+(made?.LeftOut is {Count:>0} left?" · without "+string.Join(", ",left):"")+(pick.At.Buddy is null?"":" · buddy "+(buddy?.Name??"not prepared")),views));
-    report.Add(new{tuple.Key,Title=title,Shown=shown.Key,Match=shown.Match.ToString(),shown.Note,Weapon=weapon,pick.At.Player,pick.At.TimeMs,Buddy=buddy?.Name??pick.At.Buddy,ThirdPerson=bodies.CosmeticForChecks(pick.At.Player,t).Status,
+    report.Add(new{tuple.Key,Title=title,Shown=shown.Key,Match=shown.Match.ToString(),shown.Note,Weapon=weapon,pick.At.Player,pick.At.TimeMs,Buddy=buddy?.Name??pick.At.Buddy,ThirdPerson=bodies.CosmeticForChecks(pick.At.Player,t).Status,LeftOut=made?.LeftOut,Undrawn=undrawn,
      FirstPerson=pose is null?null:new{pose.State,pose.ArmClip,pose.GunClip,pose.GunParts,pose.CosmeticKey,pose.NativeGunClipRoute}});
     if(rows.Count==PerSheet){Sheet(rows,Path.Combine(root,$"sheet-{++sheets:00}.png"));rows.Clear();}
    }
