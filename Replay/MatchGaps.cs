@@ -59,7 +59,7 @@ static class MatchGaps
   yield return pack.WeaponState is null?new(Sights,"reloads and zoom",missing):new(Sights,"reloads and zoom",exact);
   yield return pack.Inspections is not null?new(Inspections,"gun inspections",exact):NothingHappened(pack,"inspections")?new(Inspections,"none in this match",exact):new(Inspections,"gun inspections",missing);
   foreach(var row in ForAbilities(pack.Abilities is not null,effects,withoutEffects??[]))yield return row;
-  yield return pack.Deaths is not null?new(Deaths,"death animations",exact):NothingHappened(pack,"deaths")?new(Deaths,"none in this match",exact):new(Deaths,"death animations",guess,"Not recorded, so a common fall is used.");
+  yield return pack.Deaths is not null?new(Deaths,"death animations",exact):match.Kills.Count==0&&NothingHappened(pack,"deaths")?new(Deaths,"none in this match",exact):new(Deaths,"death animations",guess,"Not recorded, so a common fall is used.");
   yield return pack.DroppedWeapons is not null?new(Dropped,"dropped guns",exact):NothingHappened(pack,"dropped_weapons")?new(Dropped,"none in this match",exact):new(Dropped,"dropped guns",missing);
   if(pack.Blinds is null&&NothingHappened(pack,"blinds"))yield return new(Blinds,"none in this match",exact);
   else if(pack.Blinds is null||blinds.Problem is not null)yield return new(Blinds,"flashes",missing,blinds.Problem??"");

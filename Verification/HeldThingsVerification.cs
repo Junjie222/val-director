@@ -1,6 +1,7 @@
 using System.IO;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 namespace ValorantMvm;
 
 // What players hold and send out, and what "What this match shows" says about it: hands around a thing that is not there, creatures
@@ -13,7 +14,18 @@ public static class HeldThingsVerification
   var folder=Path.Combine(Path.GetTempPath(),"mvm-held-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
   try{Hands(folder,Require);}
   finally{Directory.Delete(folder,true);}
+  Falls(Require);
   return lines;
+ }
+ // A match with kills but no recorded fall is not a match without deaths.
+ static void Falls(Action<bool,string> require)
+ {
+  MatchGap Row((int,int)[] kills)
+  {
+   using var sample=new ReplayRosterVerification.Sample("AAB",kills);var pack=sample.Read(m=>m["absent_layers"]=new JsonObject{["deaths"]="No kill with a recorded death animation was found in this replay."});
+   return MatchGaps.For(pack,null,sample.Load(),0,0,false,PlayerBlinds.LoadFor(pack),MatchMapObjects.LoadFor(pack,[]),MapObjectAssets.None).Single(r=>r.Kind==MatchGaps.Deaths);
+  }
+  require(Row([(0,2)])is{Mark:GapMark.BestGuess,Text:"death animations"}&&Row([])is{Mark:GapMark.Exact,Text:"none in this match"},"Falls that were not recorded are a best guess, not a match without deaths");
  }
  // Four abilities: a thing that could not be made, a thing with its model, a thing whose files cannot be read, and a cast with bare hands.
  static void Hands(string folder,Action<bool,string> require)
