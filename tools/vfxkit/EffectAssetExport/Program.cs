@@ -101,6 +101,7 @@ sealed record Job(string[] Folders, Regex[] Exclude, string[] Roots, bool Follow
     }
     public static string Leaf(string package) { var name = package[(package.LastIndexOf('/') + 1)..]; return name.EndsWith(".uasset", StringComparison.OrdinalIgnoreCase) ? name[..^7] : name; }
     public bool Excluded(string package) => Exclude.Any(x => x.IsMatch(package));
+    public static bool Draws(string kind) => kind is "particle" or "material" or "mesh";
 
     /// <summary>What a reference inside an object asks for: the kind of asset, or null when it is not part of an effect.</summary>
     public static string? Wanted(string className, string package) => className switch
@@ -135,7 +136,7 @@ sealed record Job(string[] Folders, Regex[] Exclude, string[] Roots, bool Follow
         static void Check(bool ok, string what) { if (!ok) throw new InvalidOperationException("self test: " + what); }
         static bool Refuses(string text) { try { Read(text); return false; } catch (Exception e) when (e is InvalidDataException or KeyNotFoundException) { return true; } }
         var job = Read("{\"schema\":\"effect-export-job/1\",\"folders\":[\"ShooterGame/Content/Characters/Test/\"],\"exclude\":[\"/Console/\"]}");
-        Check(job.Follow && job.Roots.Length == 0 && job.Excluded("ShooterGame/Content/Characters/Test/Console/A.uasset") && !job.Excluded("ShooterGame/Content/Characters/Test/A.uasset"), "folders and exclusions");
+        Check(job.Follow && job.Roots.Length == 0 && job.Excluded("ShooterGame/Content/Characters/Test/Console/A.uasset") && !job.Excluded("ShooterGame/Content/Characters/Test/A.uasset"), "folders and exclusions"); Check(Draws("material") && !Draws("class") && !Draws(""), "what draws");
         foreach (var bad in new[] { "{\"schema\":\"other\"}", "{\"schema\":\"effect-export-job/1\"}", "{\"schema\":\"effect-export-job/1\",\"folders\":[\"ShooterGame/Content/../x/\"]}", "{\"schema\":\"effect-export-job/1\",\"roots\":[\"C:/x.uasset\"]}" }) Check(Refuses(bad), "refused job " + bad);
         Check(PackageOf("/Game/A/B.12") == "ShooterGame/Content/A/B.uasset" && PackageOf("/Engine/A/B.B") == "Engine/Content/A/B.uasset" && PackageOf("/Script/Engine.Actor") is null && PackageOf("/Game/A/../B.B") is null, "package names");
         Check(Game("ShooterGame/Content/A/B.uasset") == "/Game/A/B" && Game("Engine/Content/A/B") == "/Engine/A/B", "game names");
@@ -198,7 +199,8 @@ static class Exporter
         try { kind = Provider.Files.ContainsKey(package) ? Kind(Provider.LoadPackage(package)) : "missing"; } catch { kind = "unreadable"; }
         return Known[package] = kind;
     }
-    static void Ask(string package, string via) { if (!Work.Excluded(package) && Queued.Add(package)) Queue.Enqueue((package, via)); }
+    // What an effect, a material or a mesh draws with is read wherever it lies; the exclusions are about classes and what they name.
+    static void Ask(string package, string via) { if ((Job.Draws(via.Length > 0 ? KindOf(via) : "") || !Work.Excluded(package)) && Queued.Add(package)) Queue.Enqueue((package, via)); }
 
     static object[] Bones(FReferenceSkeleton reference) => reference.FinalRefBoneInfo.Select((bone, i) =>
     { var pose = reference.FinalRefBonePose[i]; return (object)new { Index = i, Name = bone.Name.Text, bone.ParentIndex, RotationUEQuat = Q(pose.Rotation), TranslationUECm = V(pose.Translation), Scale3D = V(pose.Scale3D) }; }).ToArray();

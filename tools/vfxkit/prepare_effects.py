@@ -28,7 +28,8 @@ from prepare_characters import AGENT, Run, game_version, link, move_aside, tool 
 
 SCHEMA, JOB, CHARACTERS = 'mvm-effects-set-1', 'effect-export-job/1', 'ShooterGame/Content/Characters/'
 # Not part of an ability in a match: other platforms, menus, the agent's own body class and its body and arms (made with the characters).
-EXCLUDE = [r'/Console/', r'_Console\.uasset$', r'/CharSelect/', r'/(PS_)?AgentSelect/', r'/FXC_CharacterSelect_', r'/UI(Assets)?/', r'/LiveNarrative/', r'/NPE/', r'_(PC|PCharacter)\.uasset$', r'/S0/[13]P/Models/[^/]*_S0_(\w+_)?Skelmesh\.uasset$', r'/_Core/[13]P/Models/[^/]*_Skelmesh\.uasset$']
+# What an effect, a material or a mesh draws with is read all the same.
+EXCLUDE = [r'/Console/', r'_Console\.uasset$', r'/CharSelect/', r'/(PS_)?AgentSelect/', r'/FXC_CharacterSelect_', r'/UI(Assets)?/', r'/LiveNarrative/', r'/NPE/', r'_(PC|PCharacter)\.uasset$', r'/Characters/\w+/S0/[13]P/Models/[^/]*_S0_(\w+_)?Skelmesh\.uasset$', r'/_Core/[13]P/Models/[^/]*_Skelmesh\.uasset$']
 # The packages outside the agents' folders that gun_effects.py looks for.
 LISTED = [CHARACTERS, gun_effects.GUNS, *(f'ShooterGame/Content/{folder}/' for folder in ('Environment/PhysicalMaterials', 'Equippables/Bomb', 'GameModes/Bomb', 'GameObjects/CollectibleOrbs', 'Blueprints/Environment', 'Gear'))]
 FOE = re.compile(r'_FOE(?=(_VFX)?\.uasset$)', re.I)  # the enemy-coloured twin of an effect; scripts choose it, so no exported property names it
