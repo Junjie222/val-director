@@ -69,7 +69,7 @@ class Stage(kit.Stage):
             return {'name': name, 'source_material': '/Game/' + source, 'textures': {}, 'native_parameters': {'BlendMode': 0, 'Colors': {'Base Color': DARK}, 'Scalars': {}, 'Properties': {}}}
         textures = {}
         for key, texture in (definition.get('Textures') or {}).items():
-            key = 'MRS' if key.startswith('MRS') else key; picture = self.exported(kit.package(texture), '.png') if key in TEXTURES else None
+            key = 'MRS' if key.startswith('MRS') else 'Albedo' if key == 'Base' else key; picture = self.exported(kit.package(texture), '.png') if key in TEXTURES else None
             if picture: textures[key] = self.put(picture.read_bytes(), 'png')
         base = textures.get('Albedo') or textures.get('PM_Diffuse')
         if base is None and not any(key in colours for key in ('DiffuseColor', 'Base Color', 'BaseColor', 'Glass Tint')): return None
