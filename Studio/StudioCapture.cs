@@ -4,7 +4,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 namespace ValorantMvm;
-// --capture-studio <new-dir> [replay-ms] [ui|lighting|all|timeline|speed|focus|shapes|views|clips|shader[=name]|editing|titles|tour|play|movie[=seconds], or several with commas]: opens the studio editor off-screen in a sandboxed project and saves
+// --capture-studio <new-dir> [replay-ms] [ui|lighting|all|timeline|speed|focus|shapes|views|clips|shader[=name]|editing|titles|tour|play|aim[=gun+gun]|movie[=seconds], or several with commas]: opens the studio editor off-screen in a sandboxed project and saves
 // full-window screenshots (GPU viewport included) of each properties page, and/or same-camera lighting comparisons (live raster and
 // path-traced) for the map sun, the old sun-only custom lighting, the relit custom sun and the sunbeam/dust preset. Never touches the
 // user's projects, keybinds or layout.
@@ -64,6 +64,7 @@ static partial class StudioCapture
    if(parts.Contains("editing"))await KeyEditing(w,Shot,timeMs,report);
    if(parts.Contains("clips"))await RenderedClips(w,root,timeMs,report);
    if(parts.Contains("play"))await WholeMatch(w,Shot,report);
+   if(parts.FirstOrDefault(p=>p=="aim"||p.StartsWith("aim="))is { } aim)await Aimed(w,root,aim.Split('=').ElementAtOrDefault(1),report);
    if(parts.FirstOrDefault(p=>p=="movie"||p.StartsWith("movie="))is { } movie)await Movie(w,timeMs,movie.Split('=').ElementAtOrDefault(1),report);
    if(parts.FirstOrDefault(p=>p=="tour"||p.StartsWith("tour="))is { } tour)await StudioTour.RunAsync(w,root,timeMs,tour.Split('=').ElementAtOrDefault(1),report);
    if(mode=="photographic-finish")
