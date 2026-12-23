@@ -28,7 +28,7 @@ class PhaseControllerTests(unittest.TestCase):
         self.envelope = self.base / 'envelope.ndjson'
         self.envelope.write_text(json.dumps({'time_ms': 0, 'group': 'roundStarted', 'observed_uint32_words': [0]}) + '\n')
 
-    def build(self, controllers=(99,), omit_phase=None, identity_case=None, phase_case=None, lifecycle_case=None, death_case=None, schema=8, players=10, idle=(), idle_acts=False):
+    def build(self, controllers=(99,), omit_phase=None, identity_case=None, phase_case=None, lifecycle_case=None, death_case=None, schema=8, players=10, idle=(), idle_acts=False, bomb=None):
         events, movement = [], []
         for i in range(players):
             guid, state = 1000 + i, 2000 + i
@@ -149,6 +149,16 @@ class PhaseControllerTests(unittest.TestCase):
                     events.append(dict(type='rpc_received',time_ms=400,packet_id=57,actor_net_guid=1002 if death_case=='two_deaths_other_pawn' else 1001,
                         function_name='MulticastSectionLifeChange',payload=dict(AliveOnServer=death_case!='two_deaths_still_dead',
                             LifeChanges=[dict(AliveAfterChange=True,ChangedComponent={'net_guid':950,'path':'HealthDamageSection'},DeltaLife=-100,LifeResult=100)])))
+        if bomb:
+            # A creature the player sent out (pawn 1700) plants or defuses in place of the player.
+            events.append(dict(type='actor_spawned',time_ms=60,actor_net_guid=1700,replication_class_path='/Game/Characters/Agent2/S0/Ability_Q/Pawn_Creature.Pawn_Creature_C',location=dict(x=0,y=0,z=0)))
+            if bomb!='no_instigator':
+                events.append(dict(type='export_group_received',time_ms=60,actor_net_guid=1700,object_net_guid=1700,is_actor=True,
+                    export_group_path='/Game/Characters/Agent2/S0/Ability_Q/Pawn_Creature.Pawn_Creature_C',payload=dict(Instigator=1002)))
+            events.append(dict(type='rpc_received',time_ms=120,actor_net_guid=90,function_name='BombPlantedRPC',payload=dict(BombPlanter=1003,PlantLocation=dict(x=1,y=2,z=3),PlantSite=1)))
+            events.append(dict(type='rpc_received',time_ms=300,actor_net_guid=90,function_name='BombDefusedRPC',payload=dict(DefusingCharacter=1700)))
+            with self.envelope.open('a') as stream:
+                for time_ms,group in ((120,'spikePlanted'),(300,'spikeDefused')):stream.write(json.dumps(dict(time_ms=time_ms,group=group,observed_uint32_words=[]))+'\n')
         if schema==9:
             for event in events:
                 for key in ('PlayerState','SpawnedCharacter','PossessedCharacter','CurrentEquippable','KillCreditPlayerState','DamagerPlayerState'):
@@ -395,6 +405,15 @@ class PhaseControllerTests(unittest.TestCase):
             with self.subTest(case=case):
                 self.setUp()
                 with self.assertRaisesRegex(ValueError,'second death lacks corroborated resurrection'):self.build(death_case=case)
+
+    def test_defuse_by_a_creature_counts_for_the_player_who_sent_it(self):
+        match=self.build(bomb='creature')
+        defuse=[e for e in match['events'] if e['kind']=='SpikeDefuse']
+        self.assertEqual([(e['time_ms'],e['player']) for e in defuse],[(300,2)])
+        self.assertEqual(match['spike_defuses'][0]['defuser_guid'],1700)
+
+    def test_defuse_by_an_unowned_pawn_is_refused_instead_of_guessed(self):
+        with self.assertRaisesRegex(ValueError,'defuser missing direct instigator identity'):self.build(bomb='no_instigator')
 
 
 if __name__ == '__main__':

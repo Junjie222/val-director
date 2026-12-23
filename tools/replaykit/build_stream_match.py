@@ -515,7 +515,7 @@ def main():
         if fn=='BombPlantedRPC':
             who=p['BombPlanter'];owner=who if who in idx else instig.get(who);need(owner in idx,'planter missing direct instigator identity');events.append({'time_ms':t,'kind':'SpikePlant','player':idx[owner],'other_player':-1,'label':'Spike planted by '+short(owner)});plants.append({'time_ms':t,'planter_guid':who,'player':idx[owner],'location_cm':[p['PlantLocation'][k] for k in 'xyz'],'plant_site_field':p.get('PlantSite')})
         else:
-            who=p['DefusingCharacter'];need(who in idx,'defuser unknown');events.append({'time_ms':t,'kind':'SpikeDefuse','player':idx[who],'other_player':-1,'label':'Spike defused by '+short(who)});defuses.append({'time_ms':t,'player':idx[who]})
+            who=p['DefusingCharacter'];owner=who if who in idx else instig.get(who);need(owner in idx,'defuser missing direct instigator identity');events.append({'time_ms':t,'kind':'SpikeDefuse','player':idx[owner],'other_player':-1,'label':'Spike defused by '+short(owner)});defuses.append({'time_ms':t,'defuser_guid':who,'player':idx[owner]})
     need(len(plants)==sum(e['group']=='spikePlanted' for e in env) and len(defuses)==sum(e['group']=='spikeDefused' for e in env),'bomb RPC/envelope count mismatch')
     groups=[];last={}
     for t,g in sorted(ults):
