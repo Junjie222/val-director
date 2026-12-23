@@ -475,7 +475,9 @@ sealed partial class SequencerTimeline : FrameworkElement
   foreach(var m in spikes){var x=X(m.TimeMs);if(x<HeaderWidth-8||x>w+8)continue;if(m.Kind==MatchEventKind.SpikePlant)Spike(dc,x,row.Top+row.Height/2,1);else DefuseMark(dc,x,row.Top+row.Height/2,1);}
  }
  int Emphasis(in KillMark k)=>selectedPlayer<0?0:k.Killer==selectedPlayer?1:k.Victim==selectedPlayer?2:0;
- string SelectedLabel(in KillMark k)=>Emphasis(k)==1?$"Kill: {Short(k.Victim)}":$"Death: {Short(k.Killer)}";
+ // A recorded death whose killer is not known (a fall, the spike, no matching hit).
+ static bool Alone(TimelineMarker m)=>m.Kind==MatchEventKind.Death&&m.OtherPlayer<0;
+ string SelectedLabel(in KillMark k)=>Emphasis(k)==1?$"Kill: {Short(k.Victim)}":Alone(k.Marker)?"Death: unknown":$"Death: {Short(k.Killer)}";
  void DrawKills(DrawingContext dc,Row row,double w)
  {
   var top=row.Top;var visible=kills.Where(k=>Emphasis(k)!=0&&X(k.Marker.TimeMs)>=HeaderWidth-4&&X(k.Marker.TimeMs)<=w+4).ToArray();
@@ -656,11 +658,12 @@ sealed partial class SequencerTimeline : FrameworkElement
  (int Killer,int Victim) Pair(TimelineMarker m)=>m.Kind==MatchEventKind.Death?(m.OtherPlayer,m.Player):(m.Player,m.OtherPlayer);
  string Head(TimelineMarker m)=>m.Kind switch
  {
+  MatchEventKind.Death when Alone(m)=>$"{PlayerName(m.Player)} died · killer unknown",
   MatchEventKind.Kill or MatchEventKind.Death=>$"{PlayerName(Pair(m).Killer)}  ›  {PlayerName(Pair(m).Victim)}",
   MatchEventKind.SpikePlant=>m.Player>=0?$"Spike planted · {PlayerName(m.Player)}":"Spike planted",MatchEventKind.SpikeDefuse=>m.Player>=0?$"Spike defused · {PlayerName(m.Player)}":"Spike defused",
   MatchEventKind.Ultimate=>$"Ultimate · {PlayerName(m.Player)}",_=>m.Kind.ToString()
  };
- string SelectedHead(TimelineMarker m){var (killer,victim)=Pair(m);return killer==selectedPlayer?$"{Short(selectedPlayer)} killed {PlayerName(victim)}":$"{Short(selectedPlayer)} died to {PlayerName(killer)}";}
+ string SelectedHead(TimelineMarker m){var (killer,victim)=Pair(m);return killer==selectedPlayer?$"{Short(selectedPlayer)} killed {PlayerName(victim)}":Alone(m)?$"{Short(selectedPlayer)} died · killer unknown":$"{Short(selectedPlayer)} died to {PlayerName(killer)}";}
  string When(long ms)=>$"{TimelineInk.Clock(ms)}  ·  {TimelineInk.Sec(ms)}{RoundSuffix(ms)}";
  IEnumerable<TimelinePlayer> Involved(TimelineMarker m)=>new[]{m.Player,m.OtherPlayer}.Where(i=>i>=0&&i<players.Count).Distinct().Select(i=>players[i]);
  string Detail(TimelineMarker m)=>TimelineInk.SplitFlag(m.Label).Text;
@@ -681,7 +684,7 @@ sealed partial class SequencerTimeline : FrameworkElement
    Lane.Moments=>[..new[]{"Moments",$"{moments.Length} highlights from the recorded kills, ultimates and spike events","Multi-kills, first bloods, clutches (derived), ult + kill (derived), headshot streaks, plants and defuses",selectedPlayer>=0?"Dimmed: other players' moments":"","Click a label to jump 2 s before it"}.Where(x=>x.Length>0)],
    Lane.Rounds=>["Rounds",$"{rounds.Count} rounds from recorded game-phase changes (phase meanings inferred)","Amber: spike planted · green: defused",..(rounds.Any(r=>r.WinnerArgb!=0)?new[]{"Bar colour: team that won the round"}:[])],
    Lane.Kills=>[SelectedHeaderForChecks,"Only this player's kills and deaths","Teal: kill · red: death",..(selectedPlayer>=0&&selectedPlayer<players.Count&&TimelineInk.Basis([players[selectedPlayer]]) is { } basis?new[]{basis,"Person names are not decoded"}:[])],
-   Lane.MatchEvents=>["Match events",$"All {kills.Length} recorded kills; separate from the selected player's events","Tick colour = killer's team"],
+   Lane.MatchEvents=>["Match events",$"All {kills.Count(k=>k.Marker.Kind==MatchEventKind.Kill)} recorded kills; separate from the selected player's events","Tick colour = killer's team"],
    Lane.Player=>[players[row.Player].Label,$"{players[row.Player].Kills} kills · {players[row.Player].Deaths} deaths (whole match)",TimelineInk.AgentNote(players[row.Player]),TimelineInk.TeamNote(players[row.Player]),"Person names are not decoded","Click to select this player"],
    Lane.Coverage=>[coverageLabel??"","Solid: POV + weapon (first-person weapon rebuilt)","Hatched: POV camera only (weapon not rebuilt)","Empty: no POV (dead / between rounds)",PovBasis],
    Lane.Keys=>[$"{cameraLabel} · {keys.Count} keys","Click a key to select it · double-click to go to it · drag to retime · right-click for options"],

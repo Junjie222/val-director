@@ -48,9 +48,9 @@ static class MatchMoments
   string N(int i)=>Name(m,i);
   foreach(var r in m.Rounds)
   {
-   var deaths=m.Kills.Where(k=>k.TimeMs>=r.StartMs&&k.TimeMs<=r.EndMs).OrderBy(k=>k.TimeMs).ToArray();if(deaths.Length==0)continue;
-   // Self-kills remain deaths for alive/clutch analysis, but are not offensive highlights.
-   var kills=deaths.Where(k=>k.Killer!=k.Victim).ToArray();
+   var deaths=m.Deaths.Where(k=>k.TimeMs>=r.StartMs&&k.TimeMs<=r.EndMs).OrderBy(k=>k.TimeMs).ToArray();if(deaths.Length==0)continue;
+   // Self-kills and deaths without a known killer remain deaths for alive/clutch analysis, but are not offensive highlights.
+   var kills=deaths.Where(k=>k.Killer>=0&&k.Killer!=k.Victim).ToArray();
    if(kills.Length>0){var fb=kills[0];Add(MomentKind.FirstBlood,fb.TimeMs,fb.TimeMs,fb.Killer,r.Number,1,"FB",$"{N(fb.Killer)} · first blood",$"First kill of round {r.Number}: {N(fb.Killer)} › {N(fb.Victim)} · {fb.Weapon}{(fb.Headshot?" · headshot":"")}",$"Recorded kill, the first of its round ({RoundBasis})",false,2);}
    foreach(var g in kills.GroupBy(k=>k.Killer).Where(g=>g.Count()>=2))
    {
@@ -108,10 +108,10 @@ static class MatchMoments
   }
   return [..found.OrderBy(x=>x.StartMs).ThenByDescending(x=>x.Priority).ThenBy(x=>x.Player).Select((x,i)=>x with{Id=i})];
  }
- // Navigation targets (Next / Previous kill or event): the selected player's kills, or every kill, spike plant / defuse and shown
+ // Navigation targets (Next / Previous kill or event): the selected player's kills, or every kill and death, spike plant / defuse and shown
  // ultimate marker. The playhead goes LeadMs before the event, like a marker click.
  public static long[] KillTimes(MatchData m,int player)=>[..m.Kills.Where(k=>k.Killer==player).Select(k=>k.TimeMs).Distinct().Order()];
- public static long[] EventTimes(MatchData m)=>[..m.Kills.Select(k=>k.TimeMs).Concat(m.TimelineEvents.Where(e=>e.Kind is MatchEventKind.SpikePlant or MatchEventKind.SpikeDefuse or MatchEventKind.Ultimate).Select(e=>e.TimeMs)).Distinct().Order()];
+ public static long[] EventTimes(MatchData m)=>[..m.Deaths.Select(k=>k.TimeMs).Concat(m.TimelineEvents.Where(e=>e.Kind is MatchEventKind.SpikePlant or MatchEventKind.SpikeDefuse or MatchEventKind.Ultimate).Select(e=>e.TimeMs)).Distinct().Order()];
  // The event whose jump target (event - lead, never before 0) is the next one after (direction > 0) or before (< 0) the playhead.
  public static long? Step(IReadOnlyList<long> eventTimes,long now,int direction,long lead=MatchMoment.LeadMs)
  {

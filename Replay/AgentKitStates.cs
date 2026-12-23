@@ -101,7 +101,7 @@ static class AgentKitStates
  // inclusive; kit windows are end-exclusive. Independent world-orb tails (player -1) retain their native lifetime.
  internal static long OwnerEndMs(MatchData match,int player,long startMs,long endMs)
  {
-  if(player<0)return endMs;var death=match.Kills.Where(k=>k.Victim==player&&k.TimeMs>=startMs).Select(k=>k.TimeMs).DefaultIfEmpty(long.MaxValue).Min();
+  if(player<0)return endMs;var death=match.Deaths.Where(k=>k.Victim==player&&k.TimeMs>=startMs).Select(k=>k.TimeMs).DefaultIfEmpty(long.MaxValue).Min();
   var round=match.RoundAt(startMs)?.EndMs??long.MaxValue;var roundEnd=round==long.MaxValue?round:round+1;return Math.Max(startMs,Math.Min(endMs,Math.Min(death,roundEnd)));
  }
  // The soul orb a Devour cast consumed: alive before the cast, closing within OrbHealWindowMs of it, not taken by a Dismiss.

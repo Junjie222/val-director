@@ -18,6 +18,17 @@ public sealed record MatchRound(int Number,long StartMs,long EndMs)
 }
 // Wallbang = the fatal damage RPC's recorded bIsWallPenetration flag (match-data "wallbang").
 public sealed record MatchKill(long TimeMs,int Killer,int Victim,string Weapon,bool Headshot){public bool Wallbang {get;init;}}
+// What the preparation could not use and left out of the lists of a match. The panel "What this match shows" tells it (MatchGaps.ForRecorded).
+public sealed record MatchLeftOut(int Kills=0,int Shots=0,int Hits=0,int Deaths=0,int Ultimates=0,int Plants=0,int Defuses=0)
+{
+ public IReadOnlyList<string> Agents {get;init;}=[];
+ internal static MatchLeftOut Read(IReadOnlyDictionary<string,int> counts,int kills,int deaths,IReadOnlyList<string> agents)
+ {
+  int N(params string[] names)=>names.Sum(n=>counts.GetValueOrDefault(n));
+  return new(kills,N("shot_without_one_active_shooter","shot_effect_of_another_player","shot_from_an_unknown_gun","shot_without_usable_values"),N("hit_with_another_origin","hit_without_usable_values"),
+   deaths+N("death_of_an_unknown_player"),N("ultimate_without_known_player"),N("plant_without_known_player"),N("defuse_without_known_player")){Agents=agents};
+ }
+}
 public sealed record MatchEvent(long TimeMs,MatchEventKind Kind,int Player,int OtherPlayer,string Label);
 public sealed record PovBand(long StartMs,long EndMs,PovKind Kind);
 internal readonly record struct RecordedPawnSpan(int CharacterGuid,long StartMs,long EndMs)
@@ -52,6 +63,8 @@ public sealed partial class MatchData
  }
  readonly PlayerData[] data;readonly double eyeOffsetCm;readonly ReplayPack pack;
  public long DurationMs {get;}public IReadOnlyList<MatchPlayer> Players {get;}public IReadOnlyList<MatchRound> Rounds {get;}public IReadOnlyList<MatchKill> Kills {get;}
+ // Every recorded death in time order: the kills, and the deaths whose killer is not known (Killer -1 and no weapon; the spike, a fall).
+ public IReadOnlyList<MatchKill> Deaths {get;private set;}public MatchLeftOut LeftOut {get;private set;}=new();
  public IReadOnlyList<MatchEvent> Events {get;}public int RecordingPlayer {get;}
  // Events for timeline markers: the raw list, except that one player's recorded characterUltimateUsed events less than 3 s apart share one marker
  // (the first, labelled with their count; Jett #866 has 4 within 0.516 s), and spike pickups, plant starts and defuse starts are left out. Events keeps every raw event.
@@ -70,7 +83,7 @@ public sealed partial class MatchData
   var done=Rounds.LastOrDefault(r=>(r.EndPhaseMs>=0?r.EndPhaseMs:r.EndMs+1)<=timeMs);return done is null?(0,0):done.Score;
  }
  MatchData(ReplayPack pack,PlayerData[] d,double eye,double fov,long duration,MatchPlayer[] players,MatchRound[] rounds,MatchKill[] kills,MatchEvent[] events,MatchEvent[] timeline,ReplaySegment[] windows)
- {this.pack=pack;data=d;eyeOffsetCm=eye;PovHorizontalFov=fov;DurationMs=duration;Players=players;Rounds=rounds;Kills=kills;Events=events;TimelineEvents=timeline;WeaponWindows=windows;RecordingPlayer=Array.FindIndex(players,p=>p.IsRecordingPlayer);TrackSamples=d.Sum(p=>p.Track.T.Length);}
+ {this.pack=pack;data=d;eyeOffsetCm=eye;PovHorizontalFov=fov;DurationMs=duration;Players=players;Rounds=rounds;Kills=Deaths=kills;Events=events;TimelineEvents=timeline;WeaponWindows=windows;RecordingPlayer=Array.FindIndex(players,p=>p.IsRecordingPlayer);TrackSamples=d.Sum(p=>p.Track.T.Length);}
  static readonly ReplayCache<MatchData> bundled=new();
  // Cached per active replay after the first successful hash-checked load (about 26 MB for Pearl); a failed load is not cached.
  public static MatchData LoadBundled()=>bundled.Get(p=>p.SourceMatch??Load(p.MatchDirectory,p));
@@ -93,8 +106,10 @@ public sealed partial class MatchData
  {
   var json=ReadPinned(Path.Combine(directory,"match-data.json"),pack.MatchDataSha256,8<<20);var bin=ReadPinned(Path.Combine(directory,"player-tracks.bin"),pack.TracksSha256,256<<20);
   ReadPinned(Path.Combine(directory,"gunfire.json"),pack.GunfireSha256,16<<20);
+  var leftOut=new Dictionary<string,int>(StringComparer.Ordinal);
   using(var manifest=JsonDocument.Parse(ReadPinned(Path.Combine(directory,"manifest.json"),pack.ManifestSha256,1<<20)))
-  {var o=manifest.RootElement.GetProperty("outputs");Require(o.GetProperty("match-data.json").GetProperty("sha256").GetString()==pack.MatchDataSha256&&o.GetProperty("player-tracks.bin").GetProperty("sha256").GetString()==pack.TracksSha256&&o.GetProperty("gunfire.json").GetProperty("sha256").GetString()==pack.GunfireSha256,"manifest outputs");}
+  {var o=manifest.RootElement.GetProperty("outputs");Require(o.GetProperty("match-data.json").GetProperty("sha256").GetString()==pack.MatchDataSha256&&o.GetProperty("player-tracks.bin").GetProperty("sha256").GetString()==pack.TracksSha256&&o.GetProperty("gunfire.json").GetProperty("sha256").GetString()==pack.GunfireSha256,"manifest outputs");
+   if(manifest.RootElement.TryGetProperty("left_out",out var counted)&&counted.ValueKind==JsonValueKind.Object)foreach(var c in counted.EnumerateObject())if(c.Value.ValueKind==JsonValueKind.Number&&c.Value.TryGetInt32(out var n)&&n>0)leftOut[c.Name]=n;}
   using var doc=JsonDocument.Parse(json);var d=doc.RootElement;var builtIn=pack.BuiltIn;var cn=pack.Counts;
   int? recordedGuid=d.GetProperty("recording_player_guid").ValueKind==JsonValueKind.Number?d.GetProperty("recording_player_guid").GetInt32():null;
   Require(d.GetProperty("schema").GetString()=="mvm-match-data-1"&&d.GetProperty("source_replay_sha256").GetString()==pack.ReplaySha256&&d.GetProperty("duration_ms").GetInt64()==pack.DurationMs&&(builtIn?recordedGuid==RecordingCharacterGuid:recordedGuid==pack.RecordingGuid),"identity");
@@ -177,6 +192,13 @@ public sealed partial class MatchData
   var match=new MatchData(pack,result,eye,fov,duration,players,rounds,kills,events,timeline,windows){SourceMatchSha256=pack.MatchDataSha256,teamNames=names,TeamsUnknownReason=EvidenceText("reason")??""};
   Require(match.TrackSamples==cn.TrackSamples&&d.GetProperty("counts").GetProperty("track_samples").GetInt32()==cn.TrackSamples,"track sample count");
   foreach(var k in kills)Require(match.IsAlive(k.Victim,k.TimeMs-1)&&!match.IsAlive(k.Victim,k.TimeMs),"victim alive until its kill");
+  // Deaths without a known killer are a list of their own, read after every count above: kills and events stay what they were.
+  JsonElement[] Optional(string name)=>d.TryGetProperty(name,out var rows)&&rows.ValueKind==JsonValueKind.Array?[..rows.EnumerateArray()]:[];
+  var alone=Optional("deaths_without_kill").Select(k=>new MatchKill(k.GetProperty("time_ms").GetInt64(),-1,k.GetProperty("victim").GetInt32(),"",false)).ToArray();
+  Require(alone.All(k=>Index(k.Victim)&&k.TimeMs>=0&&k.TimeMs<=duration&&!match.IsAlive(k.Victim,k.TimeMs)),"deaths without a known killer");
+  var told=alone.Where(k=>match.IsAlive(k.Victim,k.TimeMs-1)).ToArray();match.Deaths=[..kills.Concat(told).OrderBy(k=>k.TimeMs)];
+  match.LeftOut=MatchLeftOut.Read(leftOut,d.TryGetProperty("kill_calls_left_out",out var calls)&&calls.ValueKind==JsonValueKind.Number?Math.Max(0,calls.GetInt32()):0,alone.Length-told.Length,
+   [..Optional("players_left_out").Select(p=>p.TryGetProperty("agent_codename",out var agent)&&agent.ValueKind==JsonValueKind.String?agent.GetString()!:"")]);
   return match;
  }
  PlayerData P(int player)=>player>=0&&player<data.Length?data[player]:throw new ArgumentOutOfRangeException(nameof(player),"This match has no player with that index.");

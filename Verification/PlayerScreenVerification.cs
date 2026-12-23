@@ -99,6 +99,14 @@ static class PlayerScreenVerification
   var flat=For(pack,pack.StandIns!.FlatMap);
   check(flat.Single(r=>r.Kind==MatchGaps.Map)is{Mark:GapMark.Missing,Text:"Lotus map"} map&&map.Note.Contains("flat",StringComparison.Ordinal)&&MatchGaps.Line(flat)!.StartsWith("Missing for this match: Lotus map, 1 agent",StringComparison.Ordinal),"A match on its flat map says so first");
   check(flat.Where(r=>r.Kind==MatchGaps.Agents).Select(r=>r.Mark).ToHashSet().SetEquals([GapMark.Missing,GapMark.Exact])&&Mark(flat,MatchGaps.Teams)==GapMark.Exact&&Mark(flat,MatchGaps.Skins)==GapMark.Missing&&Mark(flat,MatchGaps.Sounds)==GapMark.Missing&&Mark(flat,MatchGaps.Blinds)==GapMark.Missing&&Mark(flat,MatchGaps.Version)==GapMark.BestGuess,"Agents, teams, skins, sounds, flashes and an untested game version are listed");
+  check(flat.Single(r=>r.Kind==MatchGaps.Movement)is{Mark:GapMark.Exact,Note:""},"With nothing left out, positions, shots and kills are exact");
+  using(var torn=new ReplayRosterVerification.Sample("AAB",[(0,2)]).Fall(1,8000))
+  {
+   torn.Match["kill_calls_left_out"]=2;torn.LeftOut=new(){["shot_without_one_active_shooter"]=3,["hit_without_usable_values"]=1};
+   check(MatchGaps.ForRecorded(torn.Load()).ToArray()is[{Mark:GapMark.BestGuess,Text:"positions, aim, shots and kills",Note:"1 death without a known killer. Left out: 2 kills, 3 shots, 1 hit."}],"Left-out kills and shots and deaths without a killer are told with their number");
+   torn.LeftOut=null;torn.Match["kill_calls_left_out"]=0;torn.Match["players_left_out"]=new JsonArray(new JsonObject{["agent_codename"]="Wushu"},new JsonObject());var rows=MatchGaps.ForRecorded(torn.Load()).ToArray();
+   check(rows is[{Mark:GapMark.BestGuess,Note:"1 death without a known killer."},{Mark:GapMark.Missing,Text:"2 players",Note:"Jett: no movement was recorded."}]&&MatchGaps.Line(rows)=="Missing for this match: 2 players","A left-out player is named as missing");
+  }
   var quiet=Pack(m=>{m["preparation"]=Receipt();m["absent_layers"]=new JsonObject{["blinds"]="Nobody was flashed or nearsighted in this replay.",["map_objects"]="No ultimate orb, breakable wall or moving door was recorded in this replay.",["dropped_weapons"]="This layer could not be built for this replay; the rest of the match is complete."};});
   var calm=For(quiet,null);check(Mark(calm,MatchGaps.Blinds)==GapMark.Exact&&Mark(calm,MatchGaps.Orbs)==GapMark.Exact&&Mark(calm,MatchGaps.Dropped)==GapMark.Missing&&Mark(calm,MatchGaps.Map)==GapMark.Missing,"Nothing recorded is not the same as missing");
   // What only the open match can tell: gun sounds, the spike and the agents without prepared abilities.

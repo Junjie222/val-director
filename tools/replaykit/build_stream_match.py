@@ -19,6 +19,8 @@ MEMORY_LIMIT = 350 << 20
 GAP_MS = 250
 TELEPORT_CM = 1000
 ULT_BURST_MS = 3000
+ENOUGH_DEATHS = 10
+SAME_DEATH_MS = 50
 
 def need(condition, message):
     if not condition: raise ValueError(message)
@@ -106,6 +108,25 @@ def source_xyz(raw):
     need(all(type(value) in (int,float) and math.isfinite(value) for value in values),'invalid decoded source vector')
     return values
 
+def unit(v): return abs(sum(x*x for x in v)-1)<.002
+
+def shot_fault(shot,t,duration):
+    """Why one recorded shot cannot be kept, as the name of its counter, or None. The match and its other shots stay."""
+    gun=(shot.get('equippable') or {}).get('net_guid')
+    if type(gun) is not int or gun<=0:return 'shot_from_an_unknown_gun'
+    try:
+        dirs=[source_xyz(v) for v in shot['attack_vectors']];source_xyz(shot['location']);turn=[shot['rotation'][k] for k in ('pitch','yaw')]
+        sound=0<=t<=duration and type(shot['effect_id']) is int and 0<shot['effect_id']<2**31 and 1<=len(dirs)<=32 and len(dirs)==shot['num_projectiles'] and all(map(unit,dirs)) and all(math.isfinite(a) for a in turn)
+    except (KeyError,TypeError,ValueError):sound=False
+    return None if sound else 'shot_without_usable_values'
+
+def hit_vectors(hit,schema):
+    """(point, origin, normal) of one damage row, or None when one of them was not recorded or cannot be read."""
+    try:
+        if schema==9:return tuple(source_xyz(hit[k]) for k in ('DamageImpactLocation','DamageOrigin','DamageImpactNormal'))
+        return qvec(hit['DamageImpactLocation'],1),qvec(hit['DamageOrigin'],100),nvec(hit['DamageImpactNormal'])
+    except (KeyError,TypeError,ValueError,IndexError,struct.error):return None
+
 def intervals_intersect(a,b):
     out=[];i=j=0
     while i<len(a) and j<len(b):
@@ -124,7 +145,7 @@ def select_phase_controller(phases_by_actor,env,duration):
     the last round can be a recorded prefix ending at the source replay EOF.
     """
     vr=[e for e in env if e['group']=='roundStarted']
-    if not vr:raise ReplayRefused('Deathmatch replays are not supported yet.')
+    if not vr:raise ReplayRefused('No rounds were recorded in this replay. Deathmatch is not supported yet.')
     need([e['words'] for e in vr]==[[i] for i in range(len(vr))],
          'unsupported replay layout: envelope rounds must be consecutive from zero')
     candidates=[]
@@ -277,6 +298,15 @@ def correlate_death_evidence(env_deaths,kill_rpc,damage,idx,ps,odd=None):
             odd.append(dict(envelope_index=index,time_ms=envelope['time_ms'],words=list(envelope.get('words') or []),reason=str(error).split(': ',1)[-1]))
     need(odd is not None or len(used_rpc)==len(kill_rpc),'unsupported replay layout: native kill RPC lacks an identity-matching death envelope')
     return sorted(relations,key=lambda r:(r['time_ms'],r['evidence']['envelope']['index']))
+
+def deaths_without_kill(odd,known,players):
+    """The odd deaths of a known player, in time order; known = [(time, victim)] of the kills. A second record of a death already told is left out."""
+    told=list(known);out=[]
+    for row in sorted(odd,key=lambda x:(x['time_ms'],x['envelope_index'])):
+        words=row['words']
+        if len(words)!=2 or words[1] not in players or any(v==words[1] and abs(t-row['time_ms'])<=SAME_DEATH_MS for t,v in told):continue
+        told.append((row['time_ms'],words[1]));out.append(row)
+    return out
 
 
 def unread_fields(manifest):
@@ -486,8 +516,10 @@ def recorded_tiers(recorded,states,starts):
     team,reason=label_teams({i:v for i,v in labels.items() if v},TIER_REPORT)
     return [state,(TIER_REPORT,team,reason,{i for i,v in labels.items() if len(v)>1},{team[i]:next(iter(labels[i])) for i in team},{})]
 
-def match_teams(recorded,rounds,players,kills,events,switches):
-    """Fill attackers, winner, reason and score into the rounds; return the team of every player and the evidence for all of it."""
+def match_teams(recorded,rounds,players,kills,events,switches,deaths=()):
+    """Fill attackers, winner, reason and score into the rounds; return the team of every player and the evidence for all of it.
+
+    deaths = those without a kill: they empty a side like any other death."""
     starts=[r['start_ms'] for r in rounds];count=len(players)
     def at(t):return bisect.bisect_right(starts,t)-1
     spawn=spawn_teams({i:spawn_places(p['times'],p['xs'],p['ys'],starts) for i,p in enumerate(players)},[(k['killer'],k['victim'],'/Equippables/' in (k.get('weapon_class') or '')) for k in kills])
@@ -529,7 +561,7 @@ def match_teams(recorded,rounds,players,kills,events,switches):
             if k in unclear:conflicts.append({'what':'side','round':k+1,'reason':'the spike and the starting places disagree'})
         here=[e for e in events if r['start_ms']<=e['time_ms']<=r['end_ms']];when={kind:min((e['time_ms'] for e in here if e['kind']==kind),default=None) for kind in ('SpikePlant','SpikeDefuse','SpikeExplode')}
         present={i for i,p in enumerate(players) if (n:=bisect.bisect_left(p['times'],r['start_ms']))<len(p['times']) and p['times'][n]<=r['end_ms']}
-        winner,why,unknown=rule_winner(sides[k][0],present,team,[(x['time_ms'],x['victim']) for x in kills if r['start_ms']<=x['time_ms']<=until],[(t,i) for i,p in enumerate(players) for t in p['revivals'] if r['start_ms']<=t<=until],when['SpikePlant'],when['SpikeDefuse'],when['SpikeExplode']) if team else (None,None,'teams are unknown')
+        winner,why,unknown=rule_winner(sides[k][0],present,team,[(x['time_ms'],x['victim']) for x in (*kills,*deaths) if r['start_ms']<=x['time_ms']<=until],[(t,i) for i,p in enumerate(players) for t in p['revivals'] if r['start_ms']<=t<=until],when['SpikePlant'],when['SpikeDefuse'],when['SpikeExplode']) if team else (None,None,'teams are unknown')
         row=results.get(k,{});said=names.get(row.get('WinningTeam'));role=row.get('WinningTeamRole')
         if said is None and sides[k][0] is not None and role in ('attacker','defender'):said=sides[k][0] if role=='attacker' else 1-sides[k][0]
         cause=WIN_REASONS.get(str(row.get('RoundResult')).lower().replace('_',''))
@@ -697,10 +729,12 @@ def main():
         sp=spawned.get(g) or {};c=sp.get('cls') or (sp.get('arch') or '').replace('Default__','');c=c.split('.')[0]
         return c,class_names.get(c) or c.rsplit('/',1)[-1] or ('#%s'%g),'parser equippable name' if c in class_names else 'recorded class short name' if c else 'numeric GUID only'
     vdeath=[e for e in env if e['group']=='characterDeath'];odd_deaths=[];relations=correlate_death_evidence(vdeath,kill_rpc,damage,idx,ps,odd_deaths);kills=[]
-    need(len(odd_deaths)*2<=len(vdeath),'unsupported replay layout: most deaths have no matching fatal hit')
+    # A changed replay format breaks nearly every death; a few falls or spike deaths in a short match do not mean that.
+    need(len(vdeath)<ENOUGH_DEATHS or len(odd_deaths)*2<=len(vdeath),'unsupported replay layout: most deaths have no matching fatal hit')
     # The victim is dead all the same; who did it and with what is not claimed.
-    unmatched_deaths=[dict(time_ms=x['time_ms'],victim=idx[x['words'][-1]],victim_guid=x['words'][-1],envelope_index=x['envelope_index'],reason=x['reason']) for x in odd_deaths if len(x['words'])==2 and x['words'][-1] in idx]
+    unmatched_deaths=[dict(time_ms=x['time_ms'],victim=idx[x['words'][-1]],victim_guid=x['words'][-1],envelope_index=x['envelope_index'],reason=x['reason']) for x in deaths_without_kill(odd_deaths,[(r['time_ms'],r['victim_guid']) for r in relations],idx)]
     odd['deaths_without_a_matching_fatal_hit']+=len(odd_deaths)
+    named={*idx,*(p['character_guid'] for p in left_out)};odd['death_of_an_unknown_player']+=sum(len(x['words'])!=2 or x['words'][1] not in named for x in odd_deaths)
     for relation in relations:
         t,k,v=relation['time_ms'],relation['killer_guid'],relation['victim_guid'];p=relation['rpc_payload'] or {}
         need(all(available(g,t) and (g not in lifecycle or t<lifecycle[g]['destroyed_ms']) for g in (k,v)),
@@ -734,6 +768,8 @@ def main():
             if current is not None:alive[g].append([current,r['end_ms']])
         if g in generations:
             alive[g]=intervals_intersect(alive[g],[[generations[g]['start_ms'],generations[g]['end_ms']]])
+        else:  # Not there yet, or gone for good: nobody is alive without their body.
+            alive[g]=intervals_intersect(alive[g],[[opens[g][0]['time_ms'],lifecycle[g]['available_until_ms'] if g in lifecycle else duration]])
     alive_by_slot={root:[interval for g in pawns for interval in alive[g]] for root,pawns in by_slot.items()}
     bands={};equipment={}
     for g,d in tracks.items():
@@ -763,34 +799,37 @@ def main():
                 wc,wn,ws=equip(wg);row=[t,wg,wn,wc,ws,field]
                 if pawn in generations:row.append(pawn)
                 equipment[g].append(row);previous=wg
-    gun=[];nongun=0;unlinked_shot_context=0;damage_by=collections.defaultdict(list);used=set();unmatched_point=[]
+    gun=[];nongun=0;unlinked_shot_context=0;damage_by=collections.defaultdict(list);used=set();unusable=set();unmatched_point=[]
     for i,(t,v,p,kind) in enumerate(damage):
         if kind=='point':damage_by[(t,p.get('DamagerPlayerState'))].append((i,v,p))
-    for t,pk,s in sorted(shots,key=lambda x:(x[0],x[2]['effect_id'])):
+    for t,pk,s in sorted(shots,key=lambda x:(x[0],x[2].get('effect_id') or 0)):
         fps=s.get('firing_player_state')
         if fps is None:nongun+=1;continue
         candidates=[g for g in groups.get(fps,()) if available(g,t)]
         if len(candidates)!=1:odd['shot_without_one_active_shooter']+=1;continue
-        g=candidates[0];ctx=shot_context.get((pk,s['effect_id']))
+        g=candidates[0];ctx=shot_context.get((pk,s.get('effect_id')))
         if ctx is None:unlinked_shot_context+=1
         elif ctx!=g:odd['shot_effect_of_another_player']+=1;continue
+        fault=shot_fault(s,t,duration)
+        if fault:odd[fault]+=1;continue
         e=s.get('equippable') or {};loc=[s['location'][k] for k in 'xyz'];dirs=[[v[k] for k in 'xyz'] for v in s['attack_vectors']];imp=[]
         for di,v,p in damage_by.get((t,fps),[]):
             if di in used:continue
-            if man['schema_version']==9:
-                point,origin,normal=(source_xyz(p[k]) for k in ('DamageImpactLocation','DamageOrigin','DamageImpactNormal'))
-            else:
-                point=qvec(p['DamageImpactLocation'],1);origin=qvec(p['DamageOrigin'],100);normal=nvec(p['DamageImpactNormal'])
-            best=None
+            vectors=hit_vectors(p,man['schema_version']);best=None
+            if vectors is None:unusable.add(di);continue
+            point,origin,normal=vectors
             for direction in dirs:
                 delta=[point[k]-loc[k] for k in range(3)];along=sum(delta[k]*direction[k] for k in range(3));perp=math.dist(point,[loc[k]+direction[k]*along for k in range(3)])
                 if best is None or perp<best[0]:best=(perp,along)
-            if best is None or best[0]>1:continue
+            if best[0]>1:continue
             if math.dist(origin,loc)>0.02:odd['hit_with_another_origin']+=1;continue
+            dealt=p.get('DamageDealt')
+            if type(dealt) not in (int,float) or not 0<=dealt<math.inf or not unit(normal) or round(best[1],3)<=0:unusable.add(di);continue
             used.add(di)
-            imp.append({'point_cm':point,'normal':[round(v,6) for v in normal],'victim_guid':v,'victim_player':idx.get(v,-1),'victim_class':(spawned.get(v) or {}).get('cls'),'bone':p.get('DamagedBone'),'regional':(p.get('RegionalDamage') or '').replace('regional_damage__',''),'damage':p.get('DamageDealt'),'killed':bool(p.get('DamageKilledTarget')),'wall_penetration':bool(p.get('IsWallPenetration')),'along_ray_cm':round(best[1],3),'perp_to_ray_cm':round(best[0],4)})
-        gun.append({'t_ms':t,'effect_id':s['effect_id'],'effect_class':shot_class.get((pk,s['effect_id'])),'shooter':idx[g],'shooter_guid':slot[g],'shooter_player_state':fps,'weapon_guid':e.get('net_guid'),'weapon':e.get('name'),'weapon_class':e.get('class_path'),'fire_mode':s.get('fire_mode'),'ammo_after':s.get('ammo_remaining'),'num_projectiles':s.get('num_projectiles'),'burst_index':s.get('burst_shot_number'),'tracer_option':s.get('tracer_option'),'origin_cm':loc,'aim_rot_deg':{'pitch':s['rotation']['pitch'],'yaw':s['rotation']['yaw']},'bullet_dirs':dirs,'impacts':imp})
+            imp.append({'point_cm':point,'normal':[round(v,6) for v in normal],'victim_guid':v,'victim_player':idx.get(v,-1),'victim_class':(spawned.get(v) or {}).get('cls'),'bone':p.get('DamagedBone'),'regional':(p.get('RegionalDamage') or '').replace('regional_damage__',''),'damage':dealt,'killed':bool(p.get('DamageKilledTarget')),'wall_penetration':bool(p.get('IsWallPenetration')),'along_ray_cm':round(best[1],3),'perp_to_ray_cm':round(best[0],4)})
+        gun.append({'t_ms':t,'effect_id':s['effect_id'],'effect_class':effect if (effect:=shot_class.get((pk,s['effect_id'])) or '').startswith('/Game/') else None,'shooter':idx[g],'shooter_guid':slot[g],'shooter_player_state':fps,'weapon_guid':e.get('net_guid'),'weapon':e.get('name'),'weapon_class':e.get('class_path'),'fire_mode':s.get('fire_mode'),'ammo_after':s.get('ammo_remaining'),'num_projectiles':s.get('num_projectiles'),'burst_index':s.get('burst_shot_number'),'tracer_option':s.get('tracer_option'),'origin_cm':loc,'aim_rot_deg':{'pitch':s['rotation']['pitch'],'yaw':s['rotation']['yaw']},'bullet_dirs':dirs,'impacts':imp})
         if g in generations:gun[-1]['native_shooter_guid']=g
+    odd['hit_without_usable_values']+=len(unusable-used)
     for i,(t,v,p,kind) in enumerate(damage):
         if kind=='point' and i not in used:unmatched_point.append({'time_ms':t,'victim_guid':v,'damager_player_state':p.get('DamagerPlayerState'),'killed':bool(p.get('DamageKilledTarget'))})
     def code(g):return spawned[g]['cls'].split('/')[3]
@@ -818,7 +857,7 @@ def main():
     for t in [e['time_ms'] for e in env if e['group']=='spikeExploded']:
         laid=[x for x in plants if x['time_ms']<=t and round_of(x['time_ms']) is round_of(t)]
         events.append({'time_ms':t,'kind':'SpikeExplode','player':laid[-1]['player'] if laid else -1,'other_player':-1,'label':'Spike exploded'+(', planted by '+short(chars[laid[-1]['player']]) if laid else ''),'source':'vrf spikeExploded'})
-    teams=match_teams(recorded,rounds,[{'state':ps[g],'times':tracks[g]['t'],'xs':tracks[g]['x'],'ys':tracks[g]['y'],'revivals':sorted(t for pawn in by_slot[g] for t in res[pawn])} for g in chars],kills,events,switches=[t for t,p in phases if p==6])
+    teams=match_teams(recorded,rounds,[{'state':ps[g],'times':tracks[g]['t'],'xs':tracks[g]['x'],'ys':tracks[g]['y'],'revivals':sorted(t for pawn in by_slot[g] for t in res[pawn])} for g in chars],kills,events,switches=[t for t,p in phases if p==6],deaths=unmatched_deaths)
     groups=[];last={}
     for t,g in sorted(ults):
         group=last.get(g)

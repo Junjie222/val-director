@@ -42,6 +42,11 @@ class MadeUpMatch:
         self.rpc(t, 'MulticastNotifyDamage_Point', dict(DamageKilledTarget=True, KillCreditPlayerState=ref(2000 + killer), DamagerPlayerState=ref(2000 + killer),
                  RegionalDamage='regional_damage__headshot', DamagedBone='Head', EquippableUsed=ref(weapon)), 1000 + victim)
 
+    def fall(self, round_number, second, victim):
+        """A death nobody is credited with: the spike or a long drop."""
+        t = self.at(round_number, second)
+        self.envelope.append(dict(time_ms=t, group='characterDeath', observed_uint32_words=[90, 1000 + victim], source_chunk_offset=t))
+
     def eliminate(self, round_number, side, second=6, spare=0):
         losers = [p for p in range(self.count) if self.side(p) == side and not self.gone(p, round_number)]
         killer = next(p for p in range(self.count) if self.side(p) != side)
@@ -170,6 +175,14 @@ class MatchTeamTests(unittest.TestCase):
                 evidence = match['team_evidence']
                 self.assertEqual((evidence['status'], evidence['names'], evidence['unresolved_players'], evidence['same_team_kills']), ('inferred', {}, [], 0))
                 self.assertEqual([r['split'] for r in evidence['round_starts']], [[red, blue]] * 2 + [[red, blue]] * 2)
+
+    def test_a_side_whose_last_player_dies_without_a_killer_has_lost(self):
+        made = self.match(); made.pickup(1, 0)
+        for number in range(1, 5): made.eliminate(number, 'red' if number % 2 else 'blue', spare=1)
+        for number in range(1, 5): made.fall(number, 8, 4 if number % 2 else 9)
+        match = made.build()
+        self.assertEqual((winners(match), len(match['kills']), len(match['deaths_without_kill'])), ('BABA', 16, 4))
+        self.assertEqual({r['win_reason'] for r in match['rounds']}, {'elimination'})
 
     def assert_unknown(self, match, reason):
         self.assertEqual(set(teams(match)), {'?'})

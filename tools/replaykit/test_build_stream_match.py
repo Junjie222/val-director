@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import re
 import struct
 import sys
 import tempfile
@@ -28,7 +29,7 @@ class PhaseControllerTests(unittest.TestCase):
         self.envelope = self.base / 'envelope.ndjson'
         self.envelope.write_text(json.dumps({'time_ms': 0, 'group': 'roundStarted', 'observed_uint32_words': [0]}) + '\n')
 
-    def build(self, controllers=(99,), omit_phase=None, identity_case=None, phase_case=None, lifecycle_case=None, death_case=None, schema=8, players=10, idle=(), idle_acts=False, bomb=None, odd_death=False):
+    def build(self, controllers=(99,), omit_phase=None, identity_case=None, phase_case=None, lifecycle_case=None, death_case=None, schema=8, players=10, idle=(), idle_acts=False, bomb=None, odd_death=False, world_deaths=(), envelope_rows=(), late_ms=0, shots=()):
         events, movement = [], []
         for i in range(players):
             guid, state = 1000 + i, 2000 + i
@@ -46,7 +47,7 @@ class PhaseControllerTests(unittest.TestCase):
             if identity_case == 'component_possession_only' and i == 0:
                 state_payload.pop('PossessedCharacter')
             events.extend([
-                {'type': 'actor_spawned', 'time_ms': 0, 'actor_net_guid': guid,
+                {'type': 'actor_spawned', 'time_ms': 0 if i else late_ms, 'actor_net_guid': guid,
                  'replication_class_path': path, 'location': {'x': 0, 'y': 0, 'z': 100}},
                 {'type': 'export_group_received', 'time_ms': 0, 'actor_net_guid': guid,
                  'object_net_guid': guid, 'export_group_path': path,
@@ -122,8 +123,8 @@ class PhaseControllerTests(unittest.TestCase):
                 movement.insert(1,dict(movement[0],time_ms=150,timestamp=2))
                 movement[2]['timestamp']=3
                 movement.extend(dict(movement[0],shooter_character_net_guid=1010,time_ms=t,timestamp=i) for i,t in enumerate((300,350),4))
-        sequence=((1,3),) if phase_case=='final_buy' else ((1,3),(50,4)) if phase_case=='final_combat' else ((1,3),(50,4),(500,3),(550,4),(900,5)) if phase_case=='missing_mid_end' else ((1,3),(50,4),(900,5))
-        if phase_case=='missing_mid_end':
+        sequence=((1,3),) if phase_case=='final_buy' else ((1,3),(50,4)) if phase_case=='final_combat' else ((1,3),(50,4),(500,3),(550,4),(900,5)) if phase_case=='missing_mid_end' else ((1,3),(50,4),(400,5),(500,3),(550,4),(900,5)) if phase_case=='two_rounds' else ((1,3),(50,4),(900,5))
+        if phase_case in ('missing_mid_end','two_rounds'):
             self.envelope.write_text(''.join(json.dumps({'time_ms':t,'group':'roundStarted','observed_uint32_words':[i]})+'\n' for i,t in enumerate((0,500))))
         for controller in controllers:
             for time_ms, phase in sequence:
@@ -150,6 +151,23 @@ class PhaseControllerTests(unittest.TestCase):
                         function_name='MulticastSectionLifeChange',payload=dict(AliveOnServer=death_case!='two_deaths_still_dead',
                             LifeChanges=[dict(AliveAfterChange=True,ChangedComponent={'net_guid':950,'path':'HealthDamageSection'},DeltaLife=-100,LifeResult=100)])))
         if odd_death:events[-1 if death_case=='one' else max(i for i,e in enumerate(events) if e.get('function_name')=='MulticastNotifyDamage_Point')]['payload']['KillCreditPlayerState']=2005
+        # Nobody killed these players: the spike (actor 1800) or a fall did, so no hit credits a killer.
+        for time_ms,victim in world_deaths:
+            with self.envelope.open('a') as stream:
+                stream.write(json.dumps(dict(time_ms=time_ms,group='characterDeath',observed_uint32_words=[1800,victim],source_chunk_offset=time_ms))+'\n')
+            events.append(dict(type='rpc_received',time_ms=time_ms+3,packet_id=time_ms,actor_net_guid=victim,function_name='MulticastNotifyDamage_Base',
+                payload=dict(DamageKilledTarget=True,KillCreditPlayerState=0,DamagerPlayerState=0,RegionalDamage='',DamageDealt=2000)))
+        for number,(shot,hit) in enumerate(shots,50):
+            # Player 0 fires along x at player 1; None as a value takes the field away.
+            made=dict(effect_id=number,num_projectiles=1,firing_player_state=2000,equippable=dict(net_guid=4000,name='Made',class_path='/Game/Equippables/Guns/Made/Made.Made_C'),fire_mode='primary',
+                location=dict(x=0,y=0,z=0),rotation=dict(pitch=0,yaw=0),attack_vectors=[dict(x=1,y=0,z=0)])
+            events.append(dict(type='valorant_shot_received',time_ms=300+number,packet_id=number,shot={k:v for k,v in (made|shot).items() if v is not None}))
+            if hit is not None:
+                made=dict(DamagerPlayerState=2000,DamageDealt=45,DamageImpactLocation=dict(x=100,y=0,z=0),DamageOrigin=dict(x=0,y=0,z=0),DamageImpactNormal=dict(x=-1,y=0,z=0))
+                events.append(dict(type='rpc_received',time_ms=300+number,packet_id=number,actor_net_guid=1001,function_name='MulticastNotifyDamage_Point',payload={k:v for k,v in (made|hit).items() if v is not None}))
+        if envelope_rows:
+            with self.envelope.open('a') as stream:
+                for time_ms,group,words in envelope_rows:stream.write(json.dumps(dict(time_ms=time_ms,group=group,observed_uint32_words=words))+'\n')
         if bomb:
             # A creature the player sent out (pawn 1700) plants or defuses in place of the player.
             events.append(dict(type='actor_spawned',time_ms=60,actor_net_guid=1700,replication_class_path='/Game/Characters/Agent2/S0/Ability_Q/Pawn_Creature.Pawn_Creature_C',location=dict(x=0,y=0,z=0)))
@@ -206,7 +224,7 @@ class PhaseControllerTests(unittest.TestCase):
 
     def test_a_replay_without_rounds_or_players_is_refused_in_one_sentence(self):
         self.envelope.write_text('')
-        with self.assertRaisesRegex(build_stream_match.ReplayRefused, 'Deathmatch replays are not supported yet'):
+        with self.assertRaisesRegex(build_stream_match.ReplayRefused, '^No rounds were recorded in this replay. Deathmatch is not supported yet.$'):
             self.build(players=12)
         self.setUp()
         with self.assertRaisesRegex(build_stream_match.ReplayRefused, 'no player with recorded movement'):
@@ -223,6 +241,14 @@ class PhaseControllerTests(unittest.TestCase):
         self.assertEqual(match['players_left_out'], [dict(character_guid=1003, player_state_guid=2003, agent_codename='Agent3', reason='no recorded movement')])
         self.assertEqual((match['kills'][0]['killer'], match['kills'][0]['victim']), (0, 1))
         self.assertEqual(self.tracks_header()[2], 9)
+
+    def test_the_app_reads_the_counters_under_the_names_they_are_written(self):
+        root = Path(__file__).resolve().parents[2]
+        reader = (root / 'Replay/MatchData.cs').read_text(encoding='utf-8').split('internal static MatchLeftOut Read(')[1].split('Agents=agents')[0]
+        names = re.findall(r'"([a-z_]+)"', reader)
+        written = Path(build_stream_match.__file__).read_text(encoding='utf-8')
+        self.assertEqual(len(names), 10)
+        self.assertEqual([name for name in names if f"'{name}'" not in written], [])
 
     def test_player_without_movement_but_with_recorded_actions_is_never_dropped(self):
         with self.assertRaisesRegex(ValueError, 'recorded actions but no movement'):
@@ -324,7 +350,7 @@ class PhaseControllerTests(unittest.TestCase):
         self.assertEqual(player['actor_lifecycle']['available_until_ms'],199)
         self.assertTrue(all(kind==0 or end<200 for start,end,kind in player['pov_bands']))
         self.assertEqual(player['track_samples'],2)
-        self.assertEqual(player['deaths'],0)
+        self.assertEqual((player['deaths'],player['alive']),(0,[[1,199]]))
         self.assertEqual(match['kills'],[])
 
     def test_primary_close_without_direct_clear_is_unsupported(self):
@@ -420,7 +446,15 @@ class PhaseControllerTests(unittest.TestCase):
         self.assertEqual(self.left_out()['deaths_without_a_matching_fatal_hit'],1)
 
     def test_a_match_whose_deaths_mostly_do_not_join_is_refused(self):
-        with self.assertRaisesRegex(ValueError,'most deaths have no matching fatal hit'):self.build(death_case='one',odd_death=True)
+        with self.assertRaisesRegex(ValueError,'most deaths have no matching fatal hit'):self.build(world_deaths=[(300+i,1000+i) for i in range(10)])
+
+    def test_a_few_deaths_without_a_killer_never_refuse_a_short_match(self):
+        for players,deaths in ((1,[(300,1000)]),(3,[(300,1001),(400,1002)]),(10,[(300+i,1000+i) for i in range(9)])):
+            with self.subTest(players=players):
+                self.setUp();match=self.build(players=players,world_deaths=deaths)
+                self.assertEqual((match['kills'],[(d['time_ms'],d['victim_guid']) for d in match['deaths_without_kill']]),([],deaths))
+                self.assertEqual([match['players'][d['victim']]['alive'] for d in match['deaths_without_kill']],[[[1,time-1]] for time,_ in deaths])
+                self.assertEqual(self.left_out(),{'deaths_without_a_matching_fatal_hit':len(deaths)})
 
     def test_defuse_by_a_creature_counts_for_the_player_who_sent_it(self):
         match=self.build(bomb='creature')

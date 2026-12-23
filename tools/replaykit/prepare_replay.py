@@ -33,7 +33,7 @@ from prepare_match import (COSMETICS_LAYER, COSMETICS_RECEIPT, EXTRA_FILES, LAYE
                            TESTED_VERSIONS, VersionRefused,
                            atomic_json, bounded, build_checkpoint, cache_write_lock, decode_seconds, load, map_identity,
                            need, output_limit, prepared_recipe, recipe_digest, relative_file, sha, stage_scale, verify_desktop_sizes,
-                           verify_export, verify_prepared, verify_source)
+                           verify_export, verify_prepared, verify_source, was_tested)
 
 
 PREPARATION_RECEIPT_SCHEMA = 'mvm-replay-preparation-receipt-1'
@@ -1156,7 +1156,7 @@ def prepare(request, tools_path, status_path, result_path):
                 if published_sha is None:
                     result.update(status='needs_map_assets', map_codename=code, map_package=package)
                 else:
-                    result.update(status='ready', cache_reused=True, version_tested=preparation.get('version_tested') is not False, parser_completed=True, parser_diagnostics=0,
+                    result.update(status='ready', cache_reused=True, version_tested=was_tested(build, preparation), parser_completed=True, parser_diagnostics=0,
                         map_codename=code, map_package=package, counts=cached['counts'], coverage=preparation['coverage'],
                         unavailable_layers=cached['absent_layers'], published_manifest_path=str(manifest_path),
                         published_manifest_sha256=published_sha)
@@ -1180,7 +1180,7 @@ def prepare(request, tools_path, status_path, result_path):
             verify_source(request)
             need(hashlib.sha256(pack_manifest_bytes(manifest_path)).hexdigest() == cached_sha, 'cached replay manifest changed during validation')
             result.update(status='ready', cache_reused=True, match_prepared=True, parser_completed=True, parser_diagnostics=0,
-                version_tested=preparation.get('version_tested') is not False, map_codename=code, map_package=package, replay_build=build,
+                version_tested=was_tested(build, preparation), map_codename=code, map_package=package, replay_build=build,
                 stand_ins=preparation['stand_ins'], counts=cached['counts'], coverage=preparation['coverage'],
                 unavailable_layers=cached['absent_layers'], published_manifest_path=str(manifest_path), published_manifest_sha256=cached_sha)
             status('ready', 'Validated cached replay' + ('' if result['version_tested'] else '. ' + NOT_TESTED))

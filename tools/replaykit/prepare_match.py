@@ -140,8 +140,14 @@ def verify_source(request):
 
 
 # Versions whose real replays went through this whole preparation. Any other version may run too and is marked as not tested.
-TESTED_VERSIONS = frozenset('++Ares-Core+release-' + version for version in ('12.08', '12.10', '12.11', '13.00', '13.01', '13.08', '13.09'))
+# The same list is in Projects/DataPacks.cs (ReplayPack.TestedVersions).
+TESTED_VERSIONS = frozenset('++Ares-Core+release-' + version for version in ('12.08', '12.10', '12.11', '13.00', '13.01', '13.08', '13.09', '13.11'))
 NOT_TESTED = 'Not tested with this game version.'
+
+
+def was_tested(build, preparation):
+    """The same question for a pack made earlier: its version may have been tested since."""
+    return build in TESTED_VERSIONS or preparation.get('version_tested') is not False
 
 
 class VersionRefused(ValueError):
