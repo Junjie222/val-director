@@ -59,6 +59,10 @@ From the weapon's own class, down its chain of parent classes:
   weapon in third person, else the clip of that name in the weapon's third-person folder. These move the magazine out of
   the weapon, down to the hand and back, in step with the body's reload clip.
 
+How far a weapon zooms comes from its class too: `zoom_levels` holds the field of view of the world and of the arms and weapon for
+each zoom step, and `scope_from` says how far the zoom has come when the picture of a scope takes the weapon's place (only for
+weapons with a real scope). A weapon that cannot aim has neither.
+
 When in a clip the game starts a state, and how clips blend, is not in this data; the app infers it.
 
 ## The zoom sight

@@ -28,6 +28,8 @@ IDENTITY = (0.0, 0.0, 0.0, 1.0)
 CODES = {'Doublesniper': 'DoubleSniper'}  # folder name -> the app's weapon code, where they differ
 ARMS_SKELETON = 'Characters/_Core/1P/Models/FP_Core_Skeleton'
 GUN_SKELETON = 'Equippables/Guns/_Core/Models/GN_Core_Skeleton'
+SCOPED = 'Equippables/Guns/_Core/Gun_Sniper'  # weapons derived from it show the picture of a scope towards the end of the aim
+HIP_FOV = 103.0  # the game's horizontal field of view from the hip; a zoom divides it
 MOVE_SLOTS = ('RunAnimSlot1P', 'CrouchWalkAnimSlot1P', 'WalkAnimSlot1P')
 GUN_MOVE_SLOTS = ('RunAnimSlotGun1P', 'CrouchWalkAnimSlotGun1P', 'WalkAnimSlotGun1P')
 STATE_NAMES = {'equip': ('Equip',), 'fire': ('Fire', 'FireAdd', 'Attack1'), 'reload': ('Reload',)}
@@ -306,6 +308,18 @@ class Stage:
                 if rows: result[state] = effects(rows[0]['Properties'], key); break
         return result
 
+    def zoom(self, class_name):
+        """{'zoom_levels': [{'world_fov', 'first_person_fov'}], 'scope_from'} from a weapon's zoom component, nearest class first; {} for a
+        weapon that cannot aim. scope_from (0 to 1) is how far the zoom has come when the picture of a scope takes the weapon's place."""
+        layers = self.classes.named(class_name, 'ZoomMultiplier_GEN_VARIABLE'); number = lambda value: isinstance(value, (int, float)) and not isinstance(value, bool)
+        steps = next((layer['ZoomLevelInfo'] for layer in layers if layer.get('ZoomLevelInfo')), None) or []
+        if not steps or not all(isinstance(step, dict) and number(step.get('Multiplier')) and 1 <= step['Multiplier'] <= 50 for step in steps): return {}
+        found = {'zoom_levels': [dict(world_fov=HIP_FOV / step['Multiplier'], **({'first_person_fov': float(step['Fov1P'])} if number(step.get('Fov1P')) and step['Fov1P'] > 1 and not step.get('bUseDefaultFov1P') else {})) for step in steps]}
+        if SCOPED in self.classes.chain(class_name):
+            share = next((settings['CosmeticZoomInTriggerPercent'] for settings in (layer.get('ZoomTransitionSettings') or {} for layer in layers) if number(settings.get('CosmeticZoomInTriggerPercent'))), None)
+            if share is not None and 0 < share <= 1: found['scope_from'] = float(share)
+        return found
+
     def weapon(self, name, row):
         code = CODES.get(name, name); mesh = row['mesh'][:-len('.uasset')]; root = self.meshes.get(name)
         if not self.check('weapon_mesh_exported', root is not None and (root / 'export' / (CONTENT + mesh + '.glb')).is_file(), name): return None, None
@@ -313,6 +327,7 @@ class Stage:
         if not self.check('one_weapon_class_with_animation_slots', len(candidates) == 1, name): return None, None
         class_name = candidates[0]
         record = dict(code=code, class_path='/Game/' + class_name, **self.rig(root, mesh, f'weapons/{code}.glb')); record['attachments'] = []  # class_path: how a replay names a gun on the ground
+        record.update(self.zoom(class_name))
         self.check('weapon_has_a_textured_material', bool(record['materials']), name)
         parts = {path[:-len('.uasset')] for path in row['parts']}; static_magazine = False
         nodes = {(node.get('Properties') or {}).get('InternalVariableName'): node['Properties'] for owner in self.classes.chain(class_name) for node in self.classes.objects(owner) if node.get('Type') == 'SCS_Node'}

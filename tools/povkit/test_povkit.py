@@ -308,6 +308,25 @@ class StageTests(unittest.TestCase):
                 self.assertEqual(sha((out / pin['file']).read_bytes()), pin['sha256'])
             self.assertTrue(json.loads((out / 'pov-validation.json').read_text(encoding='utf-8'))['passed'])
 
+    def zoomed(self, levels, scoped, settings=None):
+        """The weapon row of a made-up run whose class zooms in these steps; scoped puts the shared scoped class between it and the shared weapon class."""
+        with tempfile.TemporaryDirectory() as folder:
+            run, out = Path(folder) / 'run', Path(folder) / 'library'; made_up_run(run); meta = run / 'classes-1/metadata' / C
+            write(meta / (GUN + '/TestGun--0003--ZoomMultiplier_GEN_VARIABLE.json'), {'Type': 'ZoomMultiplierComponent', 'Name': 'ZoomMultiplier_GEN_VARIABLE', 'Properties': {'ZoomLevelInfo': levels, 'ZoomTransitionSettings': settings or {'ZoomInInitialTimeDuration': .1}}})
+            if scoped:
+                path = meta / (GUN + '/TestGun--0000--Default__TestGun_C.json'); path.write_text(path.read_text().replace('_Core/Gun.3', '_Core/Gun_Sniper.0'))
+                write(meta / 'Equippables/Guns/_Core/Gun_Sniper--0000--Default__Gun_Sniper_C.json', {'Type': 'Gun_Sniper_C', 'Name': 'Default__Gun_Sniper_C', 'Flags': 'RF_ClassDefaultObject', 'Template': {'ObjectPath': '/Game/Equippables/Guns/_Core/Gun.0'}, 'Properties': {}})
+                write(meta / 'Equippables/Guns/_Core/Gun_Sniper--0001--ZoomMultiplier_GEN_VARIABLE.json', {'Type': 'ZoomMultiplierComponent', 'Name': 'ZoomMultiplier_GEN_VARIABLE', 'Properties': {'ZoomTransitionSettings': {'CosmeticZoomInTriggerPercent': .85}}})
+            failed, _ = stage_pov.Stage(run, out).build(); self.assertEqual(failed, [])
+            weapon, = json.loads((out / 'pov-manifest.json').read_text(encoding='utf-8'))['weapons']; return weapon.get('zoom_levels'), weapon.get('scope_from')
+
+    def test_zoom_steps_come_from_the_class(self):
+        step = lambda zoom, hands, usual=False: {'Multiplier': zoom, 'bUseDefaultFov1P': usual, 'Fov1P': hands}
+        self.assertEqual(self.zoomed([step(1.25, 55)], False), ([{'world_fov': 82.4, 'first_person_fov': 55.0}], None))
+        self.assertEqual(self.zoomed([step(2, 5), step(4, 7, True)], True), ([{'world_fov': 51.5, 'first_person_fov': 5.0}, {'world_fov': 25.75}], .85))
+        self.assertEqual(self.zoomed([step(2, 5)], True, {'CosmeticZoomInTriggerPercent': .75})[1], .75)  # the weapon's own setting comes first
+        for unknown in ([], [step(0, 5)], [step('2', 5)], [None]): self.assertEqual(self.zoomed(unknown, True), (None, None))
+
     def test_changed_frame_file_fails_the_library(self):
         with tempfile.TemporaryDirectory() as folder:
             run, out = Path(folder) / 'run', Path(folder) / 'library'; made_up_run(run)
