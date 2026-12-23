@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -1446,11 +1447,33 @@ a.out.mkdir(); (a.out/'cosmetic-data.json').write_bytes(raw)
         self.assertFalse(Path(self.request['publish_root']).exists())
 
     def test_known_but_never_tested_version_is_marked_and_a_tested_one_is_not(self):
-        self.assertIs(self.prepare()['version_tested'], True)
+        for version, tested in (('13.08', True), ('13.11', True), ('13.10', False)):
+            with self.subTest(version=version):
+                self.set_build(version)
+                self.request['publish_root'] = str(self.root/('cache-'+version)/'packs')
+                result = self.prepare('-'+version)
+                self.assertEqual((result['status'], result['version_tested']), ('ready', tested), result)
+                self.assertEqual(result['message'].endswith('Not tested with this game version.'), not tested)
+
+    def test_a_match_prepared_before_its_version_was_tested_is_no_longer_marked(self):
         self.set_build('13.11')
-        self.request['publish_root'] = str(self.root/'cache-13-11/packs')
-        result = self.prepare('-13-11')
-        self.assertEqual((result['status'], result['version_tested']), ('ready', False), result)
+        real = self.request['inventory']
+        for name, inventory in (('map', real), ('flat-map', self.stand_in_inventory(maps=[]))):
+            with self.subTest(name=name):
+                self.request.update(inventory=inventory, publish_root=str(self.root/('cache-'+name)/'packs'))
+                with patch.object(self.worker, 'TESTED_VERSIONS', frozenset()):
+                    first = self.prepare('-'+name)
+                    self.assertEqual((first['status'], first['version_tested']), ('ready', False), first)
+                self.assertIs(self.worker.load(first['published_manifest_path'])['preparation']['version_tested'], False)
+                again = self.prepare('-again-'+name)
+                self.assertEqual((again['status'], again['version_tested'], again['stages']), ('ready', True, []), again)
+                self.assertNotIn('Not tested', again['message'])
+
+    def test_the_app_lists_the_same_tested_versions(self):
+        text = (ROOT / 'Projects/DataPacks.cs').read_text(encoding='utf-8')
+        listed = re.search(r'TestedVersions=\[([^\]]*)\];', text).group(1)
+        self.assertEqual({'++Ares-Core+release-' + version for version in json.loads('[' + listed + ']')},
+                         self.worker.TESTED_VERSIONS)
 
     def test_partial_parser_never_runs_builders_or_publishes(self):
         self.mode = 'partial_parser'

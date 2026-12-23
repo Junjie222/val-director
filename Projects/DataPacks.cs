@@ -38,6 +38,10 @@ sealed class ReplayPack
  internal IReadOnlyDictionary<string,string> Absent {get;init;}=new Dictionary<string,string>();
  // Only the built-in replay has the owned first-person clip (16 validated weapon windows, POV viewmodel layers).
  internal bool HasFirstPersonClip=>BuiltIn;
+ // Game versions whose real replays went through the whole preparation (the list in tools/replaykit/prepare_match.py). Asked when a pack is read, so a
+ // match prepared before its version was tested is not called untested for ever.
+ static readonly string[] TestedVersions=["12.08","12.10","12.11","13.00","13.01","13.08","13.09","13.11"];
+ internal static bool IsTested(string build)=>TestedVersions.Any(v=>build=="++Ares-Core+release-"+v);
  internal string AbsentReason(string layer)=>Absent.TryGetValue(layer,out var r)?r:"not staged for this replay";
  public override string ToString()=>$"{MapName} · {Id}";
 }
@@ -428,7 +432,7 @@ static class ReplayPacks
   {
    Id=m.GetProperty("id").GetString()!,Title=m.TryGetProperty("title",out var t)&&t.GetString() is { Length: >0 } title?title:"Owned replay",ReplaySha256=sha,ReplayBytes=m.GetProperty("replay_bytes").GetInt64(),Build=build,
    DurationMs=duration,MapCodename=map.GetProperty("codename").GetString()!,MapName=PublicMapName(map.GetProperty("codename").GetString()!,map.GetProperty("name").GetString()!),MapPin=ReadMapPin(m,map,build),
-   StandIns=ReadStandIns(root,m,map.GetProperty("codename").GetString()!),VersionTested=!(m.TryGetProperty("preparation",out var prepared)&&prepared.TryGetProperty("version_tested",out var tested)&&tested.ValueKind==JsonValueKind.False),
+   StandIns=ReadStandIns(root,m,map.GetProperty("codename").GetString()!),VersionTested=ReplayPack.IsTested(build)||!(m.TryGetProperty("preparation",out var prepared)&&prepared.TryGetProperty("version_tested",out var tested)&&tested.ValueKind==JsonValueKind.False),
    AgentSelection=PreparedAgentSelection.Read(m),ReplayPath=Inside(root,replay.GetProperty("file").GetString()!),BuiltIn=false,Root=root,
    ToolVersion=m.TryGetProperty("tool_version",out var tool)&&tool.ValueKind==JsonValueKind.String?tool.GetString():null,
    CachedManifestSha256=AutomaticReplayImport.IsCached(file)?Convert.ToHexStringLower(SHA256.HashData(bytes)):null,
