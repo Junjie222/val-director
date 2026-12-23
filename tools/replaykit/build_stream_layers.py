@@ -387,7 +387,55 @@ class DroppedWeapons(Layer):
                 'counts': counts, 'actors': actors, 'chains': chains, 'orphans': []}, counts
 
 
-LAYERS = (AbilityMotion, Deaths, DroppedWeapons)
+class Inspections(Layer):
+    """When a player inspected which weapon, from the inspect effects the game played on them."""
+    name, file, schema = 'inspections', 'weapon-inspections.json', 'mvm-recorded-inspection-1'
+    basis = 'Recorded play and stop of effects named _Inspect on a player; the weapon is the one that player held at the start.'
+    NEEDLES = (b'_Inspect', b'"MulticastStopContinuousEffect"')
+
+    def __init__(self, world):
+        super().__init__(world)
+        self.open, self.done = {}, []
+
+    def observe(self, row, line):
+        call, payload, pawn = row.get('function_name'), row.get('payload') or {}, guid(row['actor_net_guid'])
+        if pawn not in self.world.native or call not in ('MulticastPlayContinuousEffect', 'MulticastStopContinuousEffect'): return
+        key = pawn, guid(row['object_net_guid']), payload['EffectId'], payload.get('SourceId') or ''
+        if call == 'MulticastStopContinuousEffect':
+            start = self.open.pop(key, None)
+            if start: self.done.append((key, start, (row['time_ms'], row['packet_id'], line, payload.get('StopMovementTime'))))
+            return
+        package, reason = recorded_package(payload)
+        if '_Inspect' not in (package or ''):
+            self.open.pop(key, None)
+            return
+        if key in self.open: self.lost['never_stopped'] += 1
+        self.open[key] = (row['time_ms'], row['packet_id'], line, payload.get('StartMovementTime'), package)
+
+    def reduce(self):
+        effects, seen = [], set()
+        self.lost['never_stopped'] += len(self.open)
+        for (pawn, component, effect, source), start, stop in sorted(self.done, key=lambda item: item[1][2]):
+            weapon = self.world.holding(pawn, start[0])
+            path, owner = self.world.path(weapon, start[0]) if weapon else '', self.world.native[pawn]
+            if stop[0] <= start[0] or not path.startswith('/Game/'):
+                self.lost['stopped_at_once' if path else 'held_weapon_not_recorded'] += 1
+                continue
+            if (pawn, component, effect, source, start[0]) in seen:
+                self.lost['started_twice_at_once'] += 1
+                continue
+            seen.add((pawn, component, effect, source, start[0]))
+            effects.append({'effectId': effect, 'player': owner.player, 'characterGuid': owner.stable_guid, 'weaponActor': weapon, 'weaponClass': path,
+                            'startReplayMs': start[0], 'stopReplayMs': stop[0], 'classPath': start[4] + '.' + leaf(start[4]) + '_C', 'package': start[4],
+                            'startMovementTime': start[3], 'stopMovementTime': stop[3], 'nativeGroupActor': pawn, 'nativeGroupObject': component,
+                            'sourceId': source, 'startPacket': start[1], 'stopPacket': stop[1], 'playEventLine': start[2], 'stopEventLine': stop[2]})
+        groups, classes = {(row['player'], row['weaponActor'], row['startReplayMs']) for row in effects}, {row['package'] for row in effects}
+        self.lost += collections.Counter()
+        return ({'effect_count': len(effects), 'distinct_start_group_count': len(groups), 'native_class_count': len(classes), 'effects': effects},
+                {'effects': len(effects), 'start_groups': len(groups), 'classes': len(classes)})
+
+
+LAYERS = (AbilityMotion, Deaths, DroppedWeapons, Inspections)
 
 
 def lines(path, expected, statistics, budget):

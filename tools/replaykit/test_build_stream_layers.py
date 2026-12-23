@@ -216,4 +216,43 @@ class DropTests(LayerCase):
         self.assertEqual(len({row['id'] for row in actors}), 2)
 
 
+FXC = '/Game/Equippables/Guns/Rifles/Fixture/FXC/FXC_Fixture_Inspect'
+
+
+def play(package, effect=9, **fields):
+    return {'EffectContainer': ref(60, f'{package}.{package.rsplit("/", 1)[-1]}_C'), 'EffectContainerPackagePath': package, 'EffectId': effect, 'SourceId': 'S'} | fields
+
+
+class InspectionTests(LayerCase):
+    GUN = '/Game/Equippables/Guns/Rifles/Fixture/FixtureRifle'
+
+    def hold(self, time, pawn, gun, path=None):
+        if path: self.x.spawn(time, gun, path)
+        self.x.export(time, pawn, '/Script/ShooterGame.AresInventory', {'CurrentEquippable': ref(gun)}, is_actor=False)
+
+    def start(self, time, pawn=100, package=FXC, **fields): self.x.rpc(time, pawn, 'MulticastPlayContinuousEffect', play(package, **fields))
+    def stop(self, time, pawn=100, effect=9): self.x.rpc(time, pawn, 'MulticastStopContinuousEffect', {'EffectId': effect, 'SourceId': 'S', 'StopMovementTime': 2.5})
+
+    def test_play_and_stop_make_one_inspection_of_the_held_gun(self):
+        self.hold(500, 100, 700, self.GUN)
+        self.start(1000, StartMovementTime=0.5); self.stop(2000); self.stop(2100)
+        self.hold(2500, 100, 701, self.GUN + 'Other')
+        data = self.build()['inspections']
+        self.assertEqual((data['effect_count'], data['distinct_start_group_count'], data['native_class_count']), (1, 1, 1))
+        row = data['effects'][0]
+        self.assertEqual({key: row[key] for key in ('player', 'characterGuid', 'weaponActor', 'weaponClass', 'startReplayMs', 'stopReplayMs', 'package')},
+                         {'player': 0, 'characterGuid': 100, 'weaponActor': 700, 'weaponClass': self.GUN, 'startReplayMs': 1000, 'stopReplayMs': 2000, 'package': FXC})
+        self.assertLess(row['playEventLine'], row['stopEventLine'])
+
+    def test_other_effects_unfinished_ones_and_unknown_guns_are_left_out(self):
+        self.start(900); self.stop(950)                       # nothing held yet
+        self.hold(960, 100, 700, self.GUN)
+        self.start(1000, package=FXC.replace('Inspect', 'Reload')); self.stop(1100)
+        self.start(1200); self.stop(1200)                     # no duration
+        self.start(1300)                                      # never stopped
+        self.build()
+        self.assertEqual(self.receipt['layers']['inspections']['status'], 'empty')
+        self.assertEqual(self.receipt['layers']['inspections']['left_out'], {'held_weapon_not_recorded': 1, 'never_stopped': 1, 'stopped_at_once': 1})
+
+
 if __name__ == "__main__": unittest.main()
