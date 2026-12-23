@@ -5,13 +5,13 @@ their animations for an effect bundle that holds their meshes.
   stage(source, clips, creatures, files)   creatures/creatures.json (mvm-ability-creatures-1) and creatures.bin
 
 creatures.bin holds one finished skinning matrix per frame and joint (little-endian float32, UE axes, cm, row vectors: 3x3, then the
-offset), made for the exact mesh file it names. Which clip belongs to which state is a best guess from the clip's name: the choice
-itself is made by animation graphs, which are code. The class-to-creature table is exact."""
+offset), made for the exact mesh file it names. The class-to-creature table is exact, and so is a clip a class plays on its own. An
+animation graph names the clips it plays; which of them belongs to which state is code, so that is a best guess from the clips' names."""
 import hashlib, json, math, re, struct, sys
 from array import array
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from effect_source import game_path, leaf, package_file, package_of  # noqa: E402
+from effect_source import game_path, leaf, package_file, package_of, reference  # noqa: E402
 
 SCHEMA, ROW, MAX_BINARY = 'mvm-ability-creatures-1', 12, 64 << 20
 # State -> clip name endings, best first. A clip name is <kind>_<agent>_S0_<slot>_<creature>_<state>.
@@ -20,6 +20,7 @@ STATES = {'run': ('Run', 'Run_N', 'Run_Loop', 'Run_Loop_A', 'Walk_N', 'Walk', 'F
           'defuse_intro': ('Bomb_DeActivate_Intro',), 'defuse': ('Bomb_DeActivate_Loop',), 'jump': ('Jump',), 'fall': ('Fall', 'Jump_Loop'), 'land': ('Land', 'Jump_Land'), 'death': ('Death', 'Deactivate', 'Explode_Jump_Death'),
           'walk': ('Walk_N', 'Walk'), 'turn_left': ('Turn_L', 'L_Turn', 'TurnW_90', 'Turn_W_90'), 'turn_right': ('Turn_R', 'R_Turn', 'TurnE_90', 'Turn_E_90')}
 SKIP = re.compile(r'(Montage(_TEMP)?|Blend_?Space\w*|Aim_?Offset\w*|_Pose|_Add|_AdditivePose|_NavSet|Aims?_\w+)$', re.I)
+BLEND = re.compile(r'(Blend_?Space\w*|_NavSet)$', re.I)
 # A recorded path runs this far above the floor for these bodies while the mesh hangs lower (measured on Gekko's Wingman); others are not moved.
 LOWER = {'AB_AggroBot_S0_Q_Spikebot_Skelmesh': 7.4}
 
@@ -28,15 +29,41 @@ def subject(name):  # 'ABTP_AggroBot_S0_Q_Spikebot_Run' or its mesh -> 'aggrobot
     return re.sub(r'^(ABTP|ABCS|AB|TP|FP)_', '', name, flags=re.I).lower()
 
 
-def states_of(names, body=''):
-    """{state: clip name} for the clips of one creature, by their endings; a state nothing is named after is left out. Another body of
-    the same skeleton can lie in the same folder, so clips named after this one (body, its mesh) come first."""
-    found = {}; own = subject(re.sub(r'_Skelmesh$', '', body, flags=re.I))
-    for state, endings in STATES.items():
-        for ending in endings:
-            fits = [n for n in names if n.lower().endswith('_' + ending.lower()) and not (state == 'intro' and re.search(r'(attack|activate|jump)_intro$', n, re.I)) and not (ending == 'Attack_Loop' and state == 'run') and not n.lower().endswith('_non_' + ending.lower())]
-            if fits: found[state] = min(fits, key=lambda n: (not subject(n).startswith(own), len(n), n)); break
+def states_of(names, body='', graph=()):
+    """{state: clip name} for the clips of one creature, by their endings; a state nothing is named after is left out. The clips its
+    animation graph plays come first. Another body of the same skeleton can lie in the same folder, so then clips named after this one
+    (body, its mesh)."""
+    found = {}; own = subject(re.sub(r'_Skelmesh$', '', body, flags=re.I)); played = [n for n in names if n in graph]
+    for pool in (played, names):
+        moves = {'run', 'idle'} & set(found)  # a graph that has one of the two has no other
+        for state, endings in STATES.items():
+            for ending in endings if state not in found and not (moves and state in ('run', 'idle')) else ():
+                fits = [n for n in pool if n.lower().endswith('_' + ending.lower()) and not (state == 'intro' and re.search(r'(attack|activate|jump)_intro$', n, re.I)) and not (ending == 'Attack_Loop' and state == 'run') and not n.lower().endswith('_non_' + ending.lower())]
+                if fits: found[state] = min(fits, key=lambda n: (not subject(n).startswith(own), len(n), n)); break
     return found
+
+
+def played(source, path, component):
+    """(the animation graph of a class's body, the one clip it plays instead of a graph)."""
+    own = {}
+    for c in reversed(source.chain(path)): own.update((source.named(c, component) or {}).get('Properties') or {})
+    graph = reference(own.get('AnimClass')); alone = str(own.get('AnimationMode') or '').endswith('AnimationSingleNode') or not graph
+    return None if alone else graph, reference((own.get('AnimationData') or {}).get('AnimToPlay'), 'AnimSequence') if alone else None
+
+
+def named_by(clips, graph):
+    """The names of the clips an animation graph plays, also through its movement blends."""
+    found = set()
+
+    def walk(value):
+        if isinstance(value, list):
+            for x in value: walk(x)
+        elif isinstance(value, dict):
+            path = reference(value, 'AnimSequence', 'BlendSpace', 'BlendSpace1D')
+            if path: found.update(leaf(package_of(s['Animation'])) for s in samples if s.get('Animation')) if (samples := (clips.facts(path) or {}).get('Samples')) is not None else found.add(leaf(path))
+            for x in value.values():
+                if isinstance(x, (dict, list)): walk(x)
+    walk(clips.defaults(graph)); return found
 
 
 def find(source, bundle, classes, listing):
@@ -47,15 +74,17 @@ def find(source, bundle, classes, listing):
         for c in (bundle.actors.get(source.name(path)) or {}).get('components') or []:
             mesh = c.get('mesh')
             if c['type'] != 'SkeletalMeshComponent' or not mesh or mesh not in bundle.meshes or re.search(r'/S0/[13]P/Models/|/_Core/', mesh): continue
-            row = found.setdefault(mesh, {'mesh': mesh, 'classes': [], 'component': c['name'], 'skeleton': package_of((source.facts(mesh) or {}).get('SkeletonPath'))}); row['classes'].append(source.name(path))
+            row = found.setdefault(mesh, {'mesh': mesh, 'classes': [], 'component': c['name'], 'skeleton': package_of((source.facts(mesh) or {}).get('SkeletonPath')), 'graphs': [], 'alone': []}); row['classes'].append(source.name(path)); graph, alone = played(source, path, c['name'])
+            if graph and graph not in row['graphs']: row['graphs'].append(graph)
+            if alone and alone not in row['alone']: row['alone'].append(alone)
     creatures = []
     for mesh, row in sorted(found.items()):
-        folder = mesh.split('/1P/')[0].split('/3P/')[0].rsplit('/Models/', 1)[0] + '/'; clips = [p for p in map(game_path, (p for p in listing if '/Anims/' in p and game_path(p).lower().startswith(folder.lower()))) if not SKIP.search(leaf(p)) and re.match(r'(ABTP|ABCS|AB)_', leaf(p), re.I)]
-        if clips: creatures.append({**row, 'id': leaf(mesh).lower().removesuffix('_skelmesh'), 'candidates': sorted(clips)})
+        folder = mesh.split('/1P/')[0].split('/3P/')[0].rsplit('/Models/', 1)[0] + '/'; near = [p for p in map(game_path, (p for p in listing if '/Anims/' in p and game_path(p).lower().startswith(folder.lower()))) if re.match(r'(ABTP|ABCS|AB)_', leaf(p), re.I)]; clips = {p for p in near if not SKIP.search(leaf(p))} | set(row['alone'])
+        if clips: creatures.append({**row, 'id': leaf(mesh).lower().removesuffix('_skelmesh'), 'candidates': sorted(clips), 'blends': [p for p in near if BLEND.search(leaf(p))]})
     return creatures
 
 
-def clip_packages(creatures): return sorted({package_file(p) for c in creatures for p in c['candidates']})
+def clip_packages(creatures): return sorted({package_file(p) for c in creatures for p in (*c['candidates'], *c['blends'], *c['graphs'])})
 
 
 def product(a, b): return [[sum(a[r][k] * b[k][c] for k in range(4)) for c in range(4)] for r in range(4)]
@@ -119,7 +148,8 @@ def stage(source, clips, creatures, files):
         begin = len(data); states = {}
         try:
             own = [p for p in c['candidates'] if clips.clip(p) and package_of(clips.clip(p)[0]['SkeletonPath']) == c['skeleton'] and clips.clip(p)[0]['NumFrames'] >= 2]
-            named = {leaf(p): p for p in own}; chosen = states_of(named, leaf(c['mesh']))
+            named = {leaf(p): p for p in own}; chosen = states_of(named, leaf(c['mesh']), {n for g in c['graphs'] for n in named_by(clips, g)}); alone = next((leaf(p) for p in c['alone'] if p in own), None)
+            if alone and not c['graphs']: chosen = {'idle': alone, 'run': alone}  # the class plays this one, over and over
             if 'run' not in chosen and 'idle' in chosen: chosen['run'] = chosen['idle']  # it stands or hovers: the same clip while it moves
             if 'run' not in chosen: raise ValueError('no clip for standing or moving was found for this body')
             path = source.file(c['mesh'], '.glb'); mesh = Mesh(path.read_bytes()); stored = files.add(path, 'meshes'); offsets = {}
