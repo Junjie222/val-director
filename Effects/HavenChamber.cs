@@ -25,6 +25,11 @@ internal static class HavenChamber
  static readonly ReplayCache<IReadOnlyList<AbilityViewmodels.Effect>> combinedEffects=new();
  internal static bool InferredReadyEnabled=>Environment.GetEnvironmentVariable("MVM_CHAMBER_INFERRED_EQUIP_OFF")!="1";
  internal static string? GunClass(string? path)=>path switch{HeadhunterPath=>Headhunter,TourDeForcePath=>TourDeForce,_=>null};
+ // Every one of his own guns that somebody holds in this match.
+ internal static IEnumerable<string> Held(MatchData match,RecordedWeaponState states)
+ {
+  for(var player=0;player<match.Players.Count;player++)if(match.Players[player].AgentCodename==Agent)foreach(var held in states.EquippedIntervals(player))if(GunClass(held.ClassPath) is { } gun)yield return gun;
+ }
  internal static AbilityData.Equipment? GunEquipment(MatchData match,RecordedWeaponState states,int player,long timeMs)
  {
   if(player<0||player>=match.Players.Count||match.Players[player].AgentCodename!=Agent)return null;
