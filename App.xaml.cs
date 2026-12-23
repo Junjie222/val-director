@@ -98,6 +98,8 @@ public partial class App : Application
   }
   if(e.Args.Length==5&&e.Args[0]=="--capture-player")
   {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await PlayerStillCapture.RunAsync(e.Args[1],e.Args[2],int.Parse(e.Args[3]),e.Args[4].Split(',').Select(x=>long.Parse(x,System.Globalization.CultureInfo.InvariantCulture)).ToArray());Shutdown(0);}catch(Exception error){File.WriteAllText(Path.TrimEndingDirectorySeparator(e.Args[2])+".error.txt",error.ToString());Shutdown(1);}return;}
+  if(e.Args.Length is 3 or 4&&e.Args[0]=="--capture-spike")
+  {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await SpikeStillCapture.RunAsync(e.Args[1],e.Args[2],e.Args.Length==4?int.Parse(e.Args[3],System.Globalization.CultureInfo.InvariantCulture):0);Shutdown(0);}catch(Exception error){File.WriteAllText(Path.TrimEndingDirectorySeparator(e.Args[2])+".error.txt",error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==3&&e.Args[0]=="--verify-tp-ads-gpu")
   {ShutdownMode=ShutdownMode.OnExplicitShutdown;try{await ThirdPersonAdsVerification.RunGpuAsync(e.Args[1],e.Args[2]);Shutdown(0);}catch(Exception error){File.WriteAllText(Path.TrimEndingDirectorySeparator(e.Args[2])+".error.txt",error.ToString());Shutdown(1);}return;}
   if(e.Args.Length==2&&e.Args[0]=="--verify-actors-studio")
