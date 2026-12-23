@@ -34,7 +34,7 @@ CLASSES = {
     TOY + 'Equippable_Toy': [default(TOY + 'Equippable_Toy', {}, spikekit.TOTEM_BASE), part('WeaponMesh1P', 'SkeletalMeshComponent', SkeletalMesh=game(TOY + 'Toy'), RelativeRotation={'Yaw': 90})],
     'Equippables/Totems/Bare/Equippable_Bare': [default('Equippables/Totems/Bare/Equippable_Bare', {}, spikekit.TOTEM_BASE)],
     'Equippables/Totems/Other/Equippable_Other': [default('Equippables/Totems/Other/Equippable_Other', {})],
-    spikekit.EQUIP: [plays(HANDS, _1P=ONE + 'Draw_Montage', _3P=THREE + 'TP_Draw_Montage')],
+    spikekit.EQUIP: [plays(HANDS, _1P=ONE + 'Draw_Montage', _3P=THREE + 'TP_Draw_Montage'), {**plays(OBJECT, _1P=ONE + 'EQ_Draw_Montage'), 'Name': 'Object_GEN_VARIABLE'}],
     spikekit.PLANT: [plays(HANDS, _1P=ONE + 'Plant_Montage', _3P=THREE + 'TP_Plant_Montage'), {**plays(OBJECT, _1P=ONE + 'EQ_Plant_Montage', _3P=THREE + 'EQTP_Plant_Montage'), 'Name': 'Object_GEN_VARIABLE'},
                      part('CurveFloat_0', 'CurveFloat', FloatCurve={'Keys': [{'Time': 0}, {'Time': 2.1, 'Value': 0}, {'Time': 2.13, 'Value': 5}]})],
     spikekit.DEFUSE: [plays(HANDS, _1P=ONE + 'Defuse_Montage')],
@@ -52,8 +52,8 @@ MATERIALS = {'Shell_MI': {'Textures': {'Albedo': f'/Game/{BOMB}Shell_DF.Shell_DF
              'Lamp_MI': {'Textures': {}, 'Parameters': {'Colors': TRITIUM, 'Scalars': {'EmissivePower': 0.0}}}, 'Core_MI': {'Textures': {}, 'Parameters': {'Colors': TRITIUM, 'Scalars': {'EmissivePower': 1.0}}}, 'Odd_MI': {'Textures': {}, 'Parameters': {}}}
 # package: (skeleton, additive reference or None)
 CLIPS = {spikekit.RESTING: (ARMS, None), ONE + 'Hold': (ARMS, None), ONE + 'HoldAdd': (ARMS, ONE + 'Hold'), ONE + 'Draw': (ARMS, None), ONE + 'Plant': (ARMS, None), ONE + 'Defuse': (ARMS, None), 'Equippables/Totems/Idle': (ARMS, None), TOY + 'Wave': (ARMS, None),
-         ONE + 'EQ_Plant': (SPIKE, None), THREE + 'EQTP_Plant': (SPIKE, None), THREE + 'EQTP_Idle': (SPIKE, None), THREE + 'EQTP_Plant_Idle': (SPIKE, None), THREE + 'EQTP_Defuse01_Idle': (SPIKE, None), THREE + 'EQTP_Defuse02_Idle': (SPIKE, None), spikekit.CREATURE_RUN: (WING, None), TOY + 'Toy_Wave': (TOYS, None)}
-MONTAGES = {name + '_Montage': name for name in (ONE + 'Draw', ONE + 'Plant', ONE + 'Defuse', TOY + 'Wave', ONE + 'EQ_Plant', THREE + 'EQTP_Plant', TOY + 'Toy_Wave')}
+         ONE + 'EQ_Draw': (SPIKE, None), ONE + 'EQ_Plant': (SPIKE, None), THREE + 'EQTP_Plant': (SPIKE, None), THREE + 'EQTP_Idle': (SPIKE, None), THREE + 'EQTP_Plant_Idle': (SPIKE, None), THREE + 'EQTP_Defuse01_Idle': (SPIKE, None), THREE + 'EQTP_Defuse02_Idle': (SPIKE, None), spikekit.CREATURE_RUN: (WING, None), TOY + 'Toy_Wave': (TOYS, None)}
+MONTAGES = {name + '_Montage': name for name in (ONE + 'Draw', ONE + 'Plant', ONE + 'Defuse', TOY + 'Wave', ONE + 'EQ_Draw', ONE + 'EQ_Plant', THREE + 'EQTP_Plant', TOY + 'Toy_Wave')}
 LISTING = [f'{C}{path}.uasset' for path in (*CLASSES, *CLIPS, *MONTAGES, spikekit.CREATURE, 'Characters/Other/S0/Ability_1/FXC_Other_Cast', TOY + 'FXC_Toy_ModeViewer')]
 SOCKETS = [{'Name': name, 'Bone': bone, 'RelativeLocationUECm': [0, 0, 0], 'RelativeRotationUEDeg': {'Pitch': 90, 'Yaw': 0, 'Roll': -90}, 'RelativeScale': [1, 1, 1]} for name, bone in (('R_WeaponPointSocket', 'R_WeaponPoint'), ('L_WeaponMasterSocket', 'L_WeaponMaster'), ('Bomb', 'Spine3'))]
 
@@ -129,7 +129,7 @@ class SpikeKitTests(unittest.TestCase):
         self.assertNotIn('Characters/Other/S0/Ability_1/FXC_Other_Cast', self.packages('classes-1.job.json')); self.assertIn(ORBS + 'FXC_UseOrb', self.packages('classes-1.job.json'))
         self.assertEqual((self.packages('models-spike.job.json'), self.packages('models-totems.job.json')), ([BOMB + 'Spike', BOMB + 'Defuser'], [TOY + 'Toy']))
         self.assertCountEqual(self.packages('arms-clips.job.json'), [spikekit.RESTING, ONE + 'Hold', ONE + 'HoldAdd', ONE + 'Defuse_Montage', ONE + 'Draw_Montage', ONE + 'Plant_Montage'])
-        self.assertCountEqual(self.packages('object-Spike_Skeleton-clips.job.json'), [ONE + 'EQ_Plant_Montage', THREE + 'EQTP_Plant_Montage', THREE + 'EQTP_Plant_Idle', THREE + 'EQTP_Defuse01_Idle', THREE + 'EQTP_Defuse02_Idle', THREE + 'EQTP_Idle'])
+        self.assertCountEqual(self.packages('object-Spike_Skeleton-clips.job.json'), [ONE + 'EQ_Draw_Montage', ONE + 'EQ_Plant_Montage', THREE + 'EQTP_Plant_Montage', THREE + 'EQTP_Plant_Idle', THREE + 'EQTP_Defuse01_Idle', THREE + 'EQTP_Defuse02_Idle', THREE + 'EQTP_Idle'])
 
     def test_many_classes_are_read_in_parts(self):
         jobs = spikekit.class_jobs(LISTING + [f'{C}{TOY}FXC_Extra{n}.uasset' for n in range(300)]); self.assertEqual(len(jobs['classes-1.job.json']['items']), 256); self.assertEqual(len(jobs), 2)
@@ -139,9 +139,9 @@ class SpikeKitTests(unittest.TestCase):
         self.prepare(); manifest = self.stage(); library = self.root / 'made'
         first = {row['equipment_class']: row for row in manifest['first_person']}; spike = first['BombEquippable']
         self.assertEqual(sorted(first), ['BombEquippable', 'Bomb_Defuser', 'Equippable_Bare', 'Equippable_Toy', 'Equippable_Unarmed'])  # not the one that is no totem
-        self.assertEqual((spike['rig'], spike['rig_lit'], spike['slots']), ('BombEquippable', 'BombEquippableLit', {'arms_reference': 'Hold', 'arms_idle': 'HoldAdd'}))
+        self.assertEqual((spike['rig'], spike['rig_lit'], spike['slots']), ('BombEquippable', 'BombEquippableLit', {'arms_reference': 'Hold', 'arms_idle': 'HoldAdd', 'gun_idle': 'EQ_Draw_End'}))
         self.assertEqual([(row['action'], row['target'], [part['start_pos'] for part in row['segments']], row['blend_in'], row['blend_out']) for row in spike['montages']],
-                         [('equip', 'arms', [0, 1.0], .25, .1), ('plant', 'arms', [0, 1.0], .25, .1), ('plant', 'gun', [0, 1.0], .25, .1)])  # a repeat is a segment of its own; no blend named = the engine's default
+                         [('equip', 'arms', [0, 1.0], .25, .1), ('equip', 'gun', [0, 1.0], .25, .1), ('plant', 'arms', [0, 1.0], .25, .1), ('plant', 'gun', [0, 1.0], .25, .1)])  # a repeat is a segment of its own; no blend named = the engine's default
         self.assertEqual((first['Equippable_Unarmed']['rig'], first['Equippable_Unarmed']['slots']), (None, {'arms_reference': 'FP_Core_NullBase'})); self.assertIsNone(first['Equippable_Bare']['rig'])
         self.assertEqual({row['action'] for row in first['Bomb_Defuser']['montages']}, {'defuse'})
         held = {row['equipment_class']: row for row in manifest['third_person']['held']}; self.assertEqual((held['BombEquippable']['bone'], held['BombEquippable']['clip'], held['Equippable_Toy']['bone']), ('L_WeaponMaster', 'EQTP_Idle', 'R_WeaponPoint'))
@@ -157,6 +157,12 @@ class SpikeKitTests(unittest.TestCase):
             if path.is_file() and path.parent.name == 'library': self.assertEqual(path.stem, sha(path.read_bytes()))
         binary = (library / 'spike-animations.bin').read_bytes(); self.assertEqual((binary[:8], manifest['animation_binary']['sha256']), (b'MVMPOV01', sha(binary)))
         for row in manifest['clips']: self.assertLessEqual(row['byte_offset'] + row['frames'] * len(row['bones']) * 40, len(binary))
+
+    def test_a_held_object_stays_as_its_drawing_leaves_it(self):
+        self.prepare(); manifest = self.stage(); clips = {(row['target'], row['name']): row for row in manifest['clips']}; whole, rest = clips['gun', 'EQ_Draw'], clips['gun', 'EQ_Draw_End']
+        self.assertEqual((rest['frames'], rest['byte_offset'] - whole['byte_offset']), (1, 2 * 2 * 40)); binary = (self.root / 'made' / 'spike-animations.bin').read_bytes()
+        self.assertEqual(struct.unpack_from('<10f', binary, rest['byte_offset'])[4:6], (2, 0))  # the third of three frames, its first bone
+        self.assertNotIn('gun_idle', next(row for row in manifest['first_person'] if row['equipment_class'] == 'Bomb_Defuser')['slots'])
 
     def test_the_lamps_are_dark_until_a_plant(self):
         self.prepare(); manifest = self.stage(); rigs = {row['code']: {material['name']: material for material in row['materials']} for row in manifest['rigs']}
