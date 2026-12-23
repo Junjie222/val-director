@@ -5,7 +5,7 @@ from pathlib import Path as _Path
 _sys.path.insert(0, str(_Path(__file__).resolve().parent))
 
 import argparse, array, bisect, collections, gzip, hashlib, json, math, pathlib, struct
-from build_stream_match import MAX_PLAYERS, SPIKE_ROLES, SPIKE_RPCS, RecordedTeams, deaths_without_kill, match_teams, payload_guids, pc_class, recorded_payload, unread_fields
+from build_stream_match import MAX_PLAYERS, SPIKE_ROLES, SPIKE_RPCS, RecordedTeams, deaths_without_kill, match_teams, payload_guids, pc_class, recorded_payload, shot_fault, unread_fields
 
 WORKSPACE = None
 
@@ -239,7 +239,7 @@ def validate_source_evidence(d,mf,gf,require,recorded):
                         break
         elif kind=='valorant_shot_received':
             shot=row['shot'];state=payload_guids(shot.get('firing_player_state')) if source['schema_version']==9 else shot.get('firing_player_state')
-            if state in replacement_states:
+            if state in replacement_states and shot_fault(shot,t,d['duration_ms']) is None:
                 source_shots.append((t,state,shot['effect_id'],(shot.get('equippable') or {}).get('net_guid'),row.get('packet_id')))
     require(event_count==source['counts']['events'],'source event count evidence')
     require(spike_rpcs==sum(e['kind'] in ('SpikePickup','SpikePlantStart','SpikeDefuseStart') for e in d['events'])+d.get('spike_events_without_player',0),'every recorded spike action is kept or counted')

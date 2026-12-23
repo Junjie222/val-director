@@ -28,7 +28,7 @@ class PhaseControllerTests(unittest.TestCase):
         self.envelope = self.base / 'envelope.ndjson'
         self.envelope.write_text(json.dumps({'time_ms': 0, 'group': 'roundStarted', 'observed_uint32_words': [0]}) + '\n')
 
-    def build(self, controllers=(99,), omit_phase=None, identity_case=None, phase_case=None, lifecycle_case=None, death_case=None, schema=8, players=10, idle=(), idle_acts=False, bomb=None, odd_death=False, world_deaths=(), envelope_rows=(), late_ms=0):
+    def build(self, controllers=(99,), omit_phase=None, identity_case=None, phase_case=None, lifecycle_case=None, death_case=None, schema=8, players=10, idle=(), idle_acts=False, bomb=None, odd_death=False, world_deaths=(), envelope_rows=(), late_ms=0, shots=()):
         events, movement = [], []
         for i in range(players):
             guid, state = 1000 + i, 2000 + i
@@ -156,6 +156,14 @@ class PhaseControllerTests(unittest.TestCase):
                 stream.write(json.dumps(dict(time_ms=time_ms,group='characterDeath',observed_uint32_words=[1800,victim],source_chunk_offset=time_ms))+'\n')
             events.append(dict(type='rpc_received',time_ms=time_ms+3,packet_id=time_ms,actor_net_guid=victim,function_name='MulticastNotifyDamage_Base',
                 payload=dict(DamageKilledTarget=True,KillCreditPlayerState=0,DamagerPlayerState=0,RegionalDamage='',DamageDealt=2000)))
+        for number,(shot,hit) in enumerate(shots,50):
+            # Player 0 fires along x at player 1; None as a value takes the field away.
+            made=dict(effect_id=number,num_projectiles=1,firing_player_state=2000,equippable=dict(net_guid=4000,name='Made',class_path='/Game/Equippables/Guns/Made/Made.Made_C'),fire_mode='primary',
+                location=dict(x=0,y=0,z=0),rotation=dict(pitch=0,yaw=0),attack_vectors=[dict(x=1,y=0,z=0)])
+            events.append(dict(type='valorant_shot_received',time_ms=300+number,packet_id=number,shot={k:v for k,v in (made|shot).items() if v is not None}))
+            if hit is not None:
+                made=dict(DamagerPlayerState=2000,DamageDealt=45,DamageImpactLocation=dict(x=100,y=0,z=0),DamageOrigin=dict(x=0,y=0,z=0),DamageImpactNormal=dict(x=-1,y=0,z=0))
+                events.append(dict(type='rpc_received',time_ms=300+number,packet_id=number,actor_net_guid=1001,function_name='MulticastNotifyDamage_Point',payload={k:v for k,v in (made|hit).items() if v is not None}))
         if envelope_rows:
             with self.envelope.open('a') as stream:
                 for time_ms,group,words in envelope_rows:stream.write(json.dumps(dict(time_ms=time_ms,group=group,observed_uint32_words=words))+'\n')

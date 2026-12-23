@@ -229,6 +229,29 @@ class SourceLifecycleValidationTests(unittest.TestCase):
         data['deaths_without_kill']=[];self.write('match-data.json',data);self.repin()
         with self.assertRaisesRegex(ValueError,'envelope death count'):self.run_validator()
 
+    def test_a_shot_that_cannot_be_used_is_left_out_and_counted(self):
+        unusable=[dict(num_projectiles=2),dict(num_projectiles=None),dict(attack_vectors=[]),dict(attack_vectors=[dict(x=0,y=0,z=0)]),dict(location=None),dict(rotation=None),dict(effect_id=None)]
+        for faults,counter in (([dict(equippable=None),dict(equippable=dict(net_guid=0))],'shot_from_an_unknown_gun'),(unusable,'shot_without_usable_values')):
+            for options in (dict(schema=8),dict(schema=9),dict(schema=9,lifecycle_case='replacement')):
+                with self.subTest(counter=counter,**options):
+                    data=self.built(shots=[({},None),*((fault,None) for fault in faults)],**options);kept=self.read('gunfire.json')['events']
+                    self.assertEqual(([s['effect_id'] for s in kept if s['effect_id']>=50],data['counts']['gunfire']),([50],len(kept)))
+                    self.assertEqual(self.read('manifest.json')['left_out'],{counter:len(faults)})
+
+    def test_a_hit_that_cannot_be_used_is_left_out_and_its_shot_stays(self):
+        faults=[dict(DamageDealt=None),dict(DamageDealt=-1),dict(DamageImpactLocation=None),dict(DamageOrigin=None),dict(DamageImpactNormal=dict(x=0,y=0,z=0)),dict(DamageImpactLocation=dict(x=-100,y=0,z=0))]
+        data=self.built(schema=9,shots=[({},{}),*(({},fault) for fault in faults)])
+        self.assertEqual([len(s['impacts']) for s in self.read('gunfire.json')['events']],[1]+[0]*len(faults))
+        self.assertEqual((data['counts']['impacts'],self.read('manifest.json')['left_out']),(1,{'hit_without_usable_values':len(faults)}))
+
+    def test_every_number_of_players_goes_through_builder_and_validator(self):
+        for players in range(1,11):
+            with self.subTest(players=players):
+                data=self.built(players=players,schema=9,world_deaths=[(603,1000)],envelope_rows=[(600,'spikeExploded',[])],shots=[({},None),(dict(equippable=None),None)])
+                self.assertEqual((data['counts']['players'],data['counts']['gunfire'],len(data['deaths_without_kill'])),(players,1,1))
+                data=self.built(players=players,lifecycle_case='terminal',phase_case='two_rounds')
+                self.assertEqual([len(p['alive']) for p in data['players']],[1]+[2]*(players-1))
+
     def test_a_recorded_death_that_names_no_player_of_the_match_is_left_out_and_counted(self):
         for rows in ([(300,'characterDeath',[1000,1700])],[(300,'characterDeath',[])],[(300,'characterDeath',[1700])]):
             for options in (dict(),dict(death_case='rpc')):

@@ -108,6 +108,25 @@ def source_xyz(raw):
     need(all(type(value) in (int,float) and math.isfinite(value) for value in values),'invalid decoded source vector')
     return values
 
+def unit(v): return abs(sum(x*x for x in v)-1)<.002
+
+def shot_fault(shot,t,duration):
+    """Why one recorded shot cannot be kept, as the name of its counter, or None. The match and its other shots stay."""
+    gun=(shot.get('equippable') or {}).get('net_guid')
+    if type(gun) is not int or gun<=0:return 'shot_from_an_unknown_gun'
+    try:
+        dirs=[source_xyz(v) for v in shot['attack_vectors']];source_xyz(shot['location']);turn=[shot['rotation'][k] for k in ('pitch','yaw')]
+        sound=0<=t<=duration and type(shot['effect_id']) is int and 0<shot['effect_id']<2**31 and 1<=len(dirs)<=32 and len(dirs)==shot['num_projectiles'] and all(map(unit,dirs)) and all(math.isfinite(a) for a in turn)
+    except (KeyError,TypeError,ValueError):sound=False
+    return None if sound else 'shot_without_usable_values'
+
+def hit_vectors(hit,schema):
+    """(point, origin, normal) of one damage row, or None when one of them was not recorded or cannot be read."""
+    try:
+        if schema==9:return tuple(source_xyz(hit[k]) for k in ('DamageImpactLocation','DamageOrigin','DamageImpactNormal'))
+        return qvec(hit['DamageImpactLocation'],1),qvec(hit['DamageOrigin'],100),nvec(hit['DamageImpactNormal'])
+    except (KeyError,TypeError,ValueError,IndexError,struct.error):return None
+
 def intervals_intersect(a,b):
     out=[];i=j=0
     while i<len(a) and j<len(b):
@@ -779,34 +798,37 @@ def main():
                 wc,wn,ws=equip(wg);row=[t,wg,wn,wc,ws,field]
                 if pawn in generations:row.append(pawn)
                 equipment[g].append(row);previous=wg
-    gun=[];nongun=0;unlinked_shot_context=0;damage_by=collections.defaultdict(list);used=set();unmatched_point=[]
+    gun=[];nongun=0;unlinked_shot_context=0;damage_by=collections.defaultdict(list);used=set();unusable=set();unmatched_point=[]
     for i,(t,v,p,kind) in enumerate(damage):
         if kind=='point':damage_by[(t,p.get('DamagerPlayerState'))].append((i,v,p))
-    for t,pk,s in sorted(shots,key=lambda x:(x[0],x[2]['effect_id'])):
+    for t,pk,s in sorted(shots,key=lambda x:(x[0],x[2].get('effect_id') or 0)):
         fps=s.get('firing_player_state')
         if fps is None:nongun+=1;continue
         candidates=[g for g in groups.get(fps,()) if available(g,t)]
         if len(candidates)!=1:odd['shot_without_one_active_shooter']+=1;continue
-        g=candidates[0];ctx=shot_context.get((pk,s['effect_id']))
+        g=candidates[0];ctx=shot_context.get((pk,s.get('effect_id')))
         if ctx is None:unlinked_shot_context+=1
         elif ctx!=g:odd['shot_effect_of_another_player']+=1;continue
+        fault=shot_fault(s,t,duration)
+        if fault:odd[fault]+=1;continue
         e=s.get('equippable') or {};loc=[s['location'][k] for k in 'xyz'];dirs=[[v[k] for k in 'xyz'] for v in s['attack_vectors']];imp=[]
         for di,v,p in damage_by.get((t,fps),[]):
             if di in used:continue
-            if man['schema_version']==9:
-                point,origin,normal=(source_xyz(p[k]) for k in ('DamageImpactLocation','DamageOrigin','DamageImpactNormal'))
-            else:
-                point=qvec(p['DamageImpactLocation'],1);origin=qvec(p['DamageOrigin'],100);normal=nvec(p['DamageImpactNormal'])
-            best=None
+            vectors=hit_vectors(p,man['schema_version']);best=None
+            if vectors is None:unusable.add(di);continue
+            point,origin,normal=vectors
             for direction in dirs:
                 delta=[point[k]-loc[k] for k in range(3)];along=sum(delta[k]*direction[k] for k in range(3));perp=math.dist(point,[loc[k]+direction[k]*along for k in range(3)])
                 if best is None or perp<best[0]:best=(perp,along)
-            if best is None or best[0]>1:continue
+            if best[0]>1:continue
             if math.dist(origin,loc)>0.02:odd['hit_with_another_origin']+=1;continue
+            dealt=p.get('DamageDealt')
+            if type(dealt) not in (int,float) or not 0<=dealt<math.inf or not unit(normal) or round(best[1],3)<=0:unusable.add(di);continue
             used.add(di)
-            imp.append({'point_cm':point,'normal':[round(v,6) for v in normal],'victim_guid':v,'victim_player':idx.get(v,-1),'victim_class':(spawned.get(v) or {}).get('cls'),'bone':p.get('DamagedBone'),'regional':(p.get('RegionalDamage') or '').replace('regional_damage__',''),'damage':p.get('DamageDealt'),'killed':bool(p.get('DamageKilledTarget')),'wall_penetration':bool(p.get('IsWallPenetration')),'along_ray_cm':round(best[1],3),'perp_to_ray_cm':round(best[0],4)})
-        gun.append({'t_ms':t,'effect_id':s['effect_id'],'effect_class':shot_class.get((pk,s['effect_id'])),'shooter':idx[g],'shooter_guid':slot[g],'shooter_player_state':fps,'weapon_guid':e.get('net_guid'),'weapon':e.get('name'),'weapon_class':e.get('class_path'),'fire_mode':s.get('fire_mode'),'ammo_after':s.get('ammo_remaining'),'num_projectiles':s.get('num_projectiles'),'burst_index':s.get('burst_shot_number'),'tracer_option':s.get('tracer_option'),'origin_cm':loc,'aim_rot_deg':{'pitch':s['rotation']['pitch'],'yaw':s['rotation']['yaw']},'bullet_dirs':dirs,'impacts':imp})
+            imp.append({'point_cm':point,'normal':[round(v,6) for v in normal],'victim_guid':v,'victim_player':idx.get(v,-1),'victim_class':(spawned.get(v) or {}).get('cls'),'bone':p.get('DamagedBone'),'regional':(p.get('RegionalDamage') or '').replace('regional_damage__',''),'damage':dealt,'killed':bool(p.get('DamageKilledTarget')),'wall_penetration':bool(p.get('IsWallPenetration')),'along_ray_cm':round(best[1],3),'perp_to_ray_cm':round(best[0],4)})
+        gun.append({'t_ms':t,'effect_id':s['effect_id'],'effect_class':effect if (effect:=shot_class.get((pk,s['effect_id'])) or '').startswith('/Game/') else None,'shooter':idx[g],'shooter_guid':slot[g],'shooter_player_state':fps,'weapon_guid':e.get('net_guid'),'weapon':e.get('name'),'weapon_class':e.get('class_path'),'fire_mode':s.get('fire_mode'),'ammo_after':s.get('ammo_remaining'),'num_projectiles':s.get('num_projectiles'),'burst_index':s.get('burst_shot_number'),'tracer_option':s.get('tracer_option'),'origin_cm':loc,'aim_rot_deg':{'pitch':s['rotation']['pitch'],'yaw':s['rotation']['yaw']},'bullet_dirs':dirs,'impacts':imp})
         if g in generations:gun[-1]['native_shooter_guid']=g
+    odd['hit_without_usable_values']+=len(unusable-used)
     for i,(t,v,p,kind) in enumerate(damage):
         if kind=='point' and i not in used:unmatched_point.append({'time_ms':t,'victim_guid':v,'damager_player_state':p.get('DamagerPlayerState'),'killed':bool(p.get('DamageKilledTarget'))})
     def code(g):return spawned[g]['cls'].split('/')[3]
