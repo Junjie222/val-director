@@ -22,6 +22,8 @@ static class PreparedCharacters
  // The folder with the body library (library-manifest.json) and with the first-person weapon library (pov-manifest.json); null = none made here.
  internal static string? Body => Part("body", "library-manifest.json");
  internal static string? Guns => Part("guns", "pov-manifest.json");
+ // The spike, the defuser and what empty hands do (spike-manifest.json); null = this set was made without them.
+ internal static string? Spike => Part("spike", SpikeLibrary.ManifestFile);
  static string? Part(string name, string file) => Root is { } root && File.Exists(Path.Combine(root, name, file)) ? Path.Combine(root, name) : null;
  internal static void Rediscover() { lock (gate) newest = default; }
  internal static string? Find(IEnumerable<string> packRoots)
@@ -59,6 +61,8 @@ static class PreparedCharacters
   Check(Path.Combine(root, "body", "library-manifest.json"), "mvm-body-library-1").Dispose(); Check(Path.Combine(root, "guns", "pov-manifest.json"), "mvm-pov-rigs-1").Dispose();
   // The weapon sight is optional; a set without it names it under guns_left_out.
   var sights = Path.Combine(root, "guns", "sights", "sight-manifest.json"); if (File.Exists(sights)) Check(sights, "mvm-pov-sights-1").Dispose();
+  // So is the spike: a set without it names it in the same list.
+  if (Directory.Exists(Path.Combine(root, "spike"))) { Check(Path.Combine(root, "spike", SpikeLibrary.ManifestFile), SpikeLibrary.Schema).Dispose(); SpikeLibrary.Read(Path.Combine(root, "spike")).Document.Dispose(); }
   var agents = m.GetProperty("agents").EnumerateArray().Select(a => a.GetString() ?? "").ToArray(); if (agents.Length == 0) throw new InvalidDataException("No agent was prepared.");
   foreach (var agent in agents)
   {
