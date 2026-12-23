@@ -63,9 +63,13 @@ internal static partial class NativeVfxScene
  {
   if(NativeVfx.SmokesOn&&NeedsBall(vfx,o))return null;if(vfx.ActorFor(o.ClassPath) is not { } actor)return EffectCoverage.NotInData;if(actor.Components.Length==0&&!HasWorldFx(vfx,o,actor))return Shows(vfx,actor)?EffectCoverage.NotTranslated:EffectCoverage.NothingToDraw;
   if(o.Kind=="projectile"&&RecordedPath(vfx,o) is null&&ImpactFor(data,o) is null&&StraightFlight(vfx,o) is null)return EffectCoverage.NoFlightPath;
+  if(o.Kind!="projectile"&&Parked(o)&&RecordedPath(vfx,o) is null)return Shows(vfx,actor)?EffectCoverage.NotTranslated:EffectCoverage.NothingToDraw;
   // Of a ground patch only its burst can be drawn; the patch itself (its cells are worked out at run time) is what counts.
   return Drawable(vfx,actor,o)&&!Patch(actor)?null:Shows(vfx,actor)?EffectCoverage.NotTranslated:EffectCoverage.NothingToDraw;
  }
+ // Kept on the world's own axis, a hundred metres or more under the map: the game bends such an object along a line it works out itself (the
+ // warning along the way of Deadlock's Annihilation), and the replay does not hold that line. Drawn where it is kept it is a tube in the void.
+ internal static bool Parked(AbilityData.Object o)=>o.LocationCm is{X:0,Y:0,Z:<=-9000};
  // The class has something to see in the game (a visible part, a ground patch, an effect it plays), whether or not it is drawn here.
  // A ground patch, a wall or a trail is put together at run time from cells or segments, so its class names no part. A thrown thing that
  // plays an effect of its own all the way is seen by it, also when the set could not say what the effect looks like.

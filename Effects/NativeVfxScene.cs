@@ -134,6 +134,7 @@ internal static partial class NativeVfxScene
      at=s=>{var f=Flight(o,impact,s);return Trs((Vector3D)f.Position,f.Rotation,new(1,1,1));};basis=Flight(o,impact,age).Basis;
     }
    }
+   else if(Parked(o)){DropSink?.Invoke(o.ActorGuid,o.ClassPath,"parked_under_the_map",null);continue;}
    else{var m=Trs((Vector3D)Ue(o.LocationCm),new(o.PitchDeg,o.YawDeg,o.RollDeg),new(1,1,1));at=_=>m;basis=o.OrientationEvidence=="recorded rotation"?"recorded spawn transform":"recorded spawn location/lifecycle; "+o.OrientationEvidence;}
    var ally=Ally(o,frame);
    if(TryAddOmenSmokeZone(parts,vfx,actor,o,age,eye,ally,notes))continue;
