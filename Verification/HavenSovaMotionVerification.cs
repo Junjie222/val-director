@@ -62,12 +62,13 @@ internal static class HavenSovaMotionVerification
   AbilityData.Object Actor(string classPath,string kind)=>new(5874,classPath,classPath,kind,1000,1500,true,new(10,20,30),170,0);
   var other=Load(Motion([Row(1000),Row(1100)],Knife),2);
   Check(HavenSovaMotion.PathIn(other,Actor(HavenSovaMotion.DroneClass,"ability_pawn")) is null&&HavenSovaMotion.PathIn(other,Actor(Knife,"projectile")) is not null,"motion_is_not_bound_to_another_native_class");
-  object Rows(object[] rows)=>new{schema="mvm-ability-motion-2",source_replay_sha256=replay,duration_ms=2000,tracks=new[]{new{actor_guid=5874,class_path=Knife,samples=rows}}};
+  object Rows(object[] rows)=>new{schema=HavenSovaMotion.CompactSchema,source_replay_sha256=replay,duration_ms=2000,tracks=new[]{new{actor_guid=5874,class_path=Knife,source="replicated_movement",rows}}};
   var flight=Load(Rows([new object?[]{1000,0,0,100,90,45},new object?[]{1100,0,100,200,90,45}]),2);var half=HavenSovaMotion.PathIn(flight,Actor(Knife,"projectile"))!(.05);
   Check(Math.Abs(half.OffsetY-50)<1e-9&&Math.Abs(half.OffsetZ-150)<1e-9&&Math.Abs(half.M12-Math.Sqrt(.5))<1e-9&&Math.Abs(half.M13-Math.Sqrt(.5))<1e-9,"a_recorded_projectile_flies_and_points_as_recorded");
   var plain=Load(Rows([new object?[]{1000,0,0,0,null,null},new object?[]{1100,-100,0,0,null,null},new object?[]{1200,-100,0,0,null,null}]),3).Tracks[5874];
   Check(plain.All(s=>Math.Abs(Math.Abs(s.YawDeg)-180)<1e-9&&s.ViewPitchDeg is null),"without_a_recorded_angle_an_actor_looks_where_it_goes");
   Check(HavenSovaMotion.PathIn(Load(Rows([new object?[]{1000,0,0,0,0,0}]),1),Actor(Knife,"projectile")) is null,"a_single_observation_is_no_flight");
+  var late=Load(Rows([new object?[]{1100,110,20,30,0,0},new object?[]{1200,210,20,30,0,0}]),2);Check(HavenSovaMotion.Flight(Actor(Knife,"projectile") with{LocationCm=new(10,-20,30)},late) is [{TimeMs:1000},{TimeMs:1100},_]&&Math.Abs(HavenSovaMotion.PathIn(late,Actor(Knife,"projectile") with{LocationCm=new(10,-20,30)})!(.05).OffsetX-60)<1e-9&&HavenSovaMotion.Path(Actor(Knife,"projectile"),late) is null,"a_flight_starts_at_the_spawn_when_the_first_row_comes_later");
   Check(Reject(Bytes(Rows([new object?[]{1100,0,0,0,0,0},new object?[]{1000,0,0,0,0,0}])))&&Reject(Bytes(Rows([new object?[]{1000,0,0},new object?[]{1100,0,0}]))),"unordered_or_short_movement_rows_are_rejected");
   const string motionHash="e7999a44501fe034321ee5aede47abe01efa6c04d8799235ec4ad5b991fcabe9";
   var fixture=Environment.GetEnvironmentVariable("MVM_SOVA_MOTION_FIXTURE");var fixtureSource=fixture is null?"not requested":"explicit fixture";
