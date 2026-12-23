@@ -553,7 +553,7 @@ class Blinds(Layer):
 
     def __init__(self, world):
         super().__init__(world)
-        self.flashes, self.nearsights, self.ends, self.active = [], [], {}, collections.defaultdict(list)
+        self.flashes, self.nearsights, self.ended, self.ends, self.active = [], [], [], {}, collections.defaultdict(list)
 
     def observe(self, row, line):
         kind = row['type']
@@ -565,11 +565,16 @@ class Blinds(Layer):
                                     row.get('nearsight_kind'), row.get('effect_id'), row.get('configured_duration_seconds')))
         elif kind == 'valorant_nearsight_player_effect_ended':
             self.ends[row['effect_id'], row['applied_time_ms'], guid(row['target_character_net_guid'])] = row['time_ms']
+            self.ended.append((row['applied_time_ms'], guid(row['target_character_net_guid']), guid(row['nearsight_actor_net_guid']),
+                               row.get('nearsight_kind'), row['effect_id'], None))
         elif kind == 'export_group_received' and 'BlindManagerComponent' in (row.get('export_group_path') or '') and 'ActiveBlinds' in (row.get('payload') or {}):
             self.active[guid(row['actor_net_guid'])].append((row['time_ms'], {blind.get('BlindId') for blind in row['payload']['ActiveBlinds'] or []}))
 
     def reduce(self):
         world, rows = self.world, []
+        # An end names its own start, so a nearsight whose hit is not in the replay still counts.
+        hit = {(row[0], row[1], row[4]) for row in self.nearsights}
+        self.nearsights += [row for row in self.ended if (row[0], row[1], row[4]) not in hit]
         for kind, hits in (('flash', self.flashes), ('nearsight', self.nearsights)):
             for time, target, cause, source, key, seconds in hits:
                 if target not in world.native: continue  # a creature or decoy was hit
@@ -651,12 +656,14 @@ class MapObjects(Layer):
     name, file, schema = 'map_objects', 'map-objects.json', 'mvm-map-objects-1'
     basis = ('Recorded map actors. An orb goes when it is picked up, when the spike is planted and when the round is decided; picked_up_ms '
              'is the recorded call or, with pickup_basis orb_gone_during_round, its end away from those moments. broken_ms is set by the same rule. A door is listed only when the replay holds changes for it.')
-    NEEDLES = (b'"OrbPickedUpRPC"', b'"export_group_received"')
+    NEEDLES = (b'"OrbPickedUpRPC"', b'"export_group_received"', b'"MulticastNotifyDamage_', b'"MulticastNotifyHeal"', b'"MulticastPlayContinuousEffect"', b'"MulticastStopContinuousEffect"')
     MAX_CHANGES = 20_000
+    # A wall or door of the level itself has no class or position in the replay, only its name; `breaks` holds [broken_ms, whole_again_ms or null]
+    # from its recorded life, and `moves` holds [start_ms, stop_ms or null] of the effect a door plays while it moves.
 
     def __init__(self, world):
         super().__init__(world)
-        self.taken, self.changes = {}, collections.defaultdict(list)
+        self.taken, self.changes, self.life, self.moves = {}, collections.defaultdict(list), {}, {}
 
     @staticmethod
     def is_door(actor): return actor.static and 'Door' in leaf(actor.path)
@@ -664,17 +671,36 @@ class MapObjects(Layer):
     def observe(self, row, line):
         if row.get('function_name') == 'OrbPickedUpRPC':
             self.taken[guid(row['payload']['CollectableOrb'])] = (row['time_ms'], guid(row['payload'].get('OrbGatherer')))
-        elif row.get('payload'):
-            actor = self.world.actor(guid(row['actor_net_guid']))
-            if actor and self.is_door(actor):
+            return
+        actor, payload, call = self.world.actor(guid(row['actor_net_guid'])), row.get('payload'), row.get('function_name') or ''
+        if payload and actor and actor.static:
+            if call.startswith(('MulticastNotifyDamage_', 'MulticastNotifyHeal')): self.hurt(actor.guid, row['time_ms'], payload)
+            elif call == 'MulticastPlayContinuousEffect':
+                package = recorded_package(payload)[0] or ''
+                if self.is_door(actor) or 'Door' in package:
+                    self.moves.setdefault(actor.guid, []).append([row['time_ms'], None, payload['EffectId']])
+            elif call == 'MulticastStopContinuousEffect':
+                move = next((move for move in self.moves.get(actor.guid, []) if move[1] is None and move[2] == payload['EffectId']), None)
+                if move: move[1] = row['time_ms']
+            elif not call and self.is_door(actor):
                 values = {key: value for key, value in row['payload'].items() if type(value) in (bool, int, float, str)}
                 need(len(self.changes[actor.guid]) < self.MAX_CHANGES, 'more recorded door changes than one layer holds')
                 if values: self.changes[actor.guid].append({'time_ms': row['time_ms'], 'part': leaf(row.get('export_group_path') or ''), 'values': values})
 
+    def hurt(self, actor, time, payload):
+        for change in payload.get('LifeChangeEvents') or payload.get('LifeChanges') or []:
+            delta, left = number(change.get('DeltaLife') or 0), number(change.get('LifeResult') or 0)
+            if not delta: continue  # something hit that has no life
+            level, _, part = ((change.get('ChangedComponent') or {}).get('path') or '').partition(':')
+            wall = self.life.setdefault(actor, {'level': level.split('.')[0] if part else None, 'breaks': []})
+            broken = bool(wall['breaks']) and wall['breaks'][-1][1] is None
+            if delta < 0 and left <= 0 and not broken: wall['breaks'].append([time, None])
+            elif left > 0 and broken: wall['breaks'][-1][1] = time
+
     def reduce(self):
         world, orbs, walls, doors = self.world, [], [], []
         for life in sorted((life for lives in world.actors.values() for life in lives), key=lambda life: life.line):
-            base = {'actor_guid': life.guid, 'class_path': life.path} | at(life.location) | {'start_ms': life.time, 'end_ms': life.end(world.duration)}
+            base = {'actor_guid': life.guid, 'class_path': None if life.static else life.path, 'actor_name': leaf(life.path) if life.static else None} | at(life.location) | {'start_ms': life.time, 'end_ms': life.end(world.duration)}
             if leaf(life.path) == 'UltPointOrb':
                 time, who = self.taken.get(life.guid, (None, 0))
                 if time is not None and not life.time <= time <= base['end_ms'] + 1000: time, who = None, 0
@@ -682,16 +708,18 @@ class MapObjects(Layer):
                 if time is None and life.close and not world.cleared(life.close[0], world.duration, *world.planted):
                     time, basis = life.close[0], 'orb_gone_during_round'
                 orbs.append(base | {'picked_up_ms': time, 'pickup_basis': basis, 'player': world.player_of(who, time)[0] if who else None})
+            elif life.guid in self.life and life.static:
+                walls.append(base | {'yaw': None, 'pitch': None, 'roll': None, 'scale': None, 'broken_ms': None} | self.life[life.guid])
             elif 'Breakable' in life.path and '/Characters/' not in life.path:
                 yaw, pitch = turn(life.rotation)
                 broken = life.close[0] if life.close and not world.cleared(life.close[0], world.duration) else None
                 walls.append(base | {'yaw': yaw, 'pitch': pitch, 'roll': angle((life.rotation or {}).get('roll') or 0),
-                                     'scale': list(xyz(life.scale)) if life.scale else [1, 1, 1], 'broken_ms': broken})
-            elif self.is_door(life) and self.changes.get(life.guid):
-                doors.append(base | {'changes': self.changes[life.guid]})
+                                     'scale': list(xyz(life.scale)) if life.scale else [1, 1, 1], 'broken_ms': broken, 'level': None, 'breaks': [[broken, None]] if broken is not None else []})
+            elif self.changes.get(life.guid) or self.moves.get(life.guid):
+                doors.append(base | {'changes': self.changes.get(life.guid, []), 'moves': [move[:2] for move in self.moves.get(life.guid, [])]})
         return ({'coordinates': 'ue_source_cm', 'orbs': orbs, 'walls': walls, 'doors': doors},
                 {'orbs': len(orbs), 'orbs_picked_up': sum(row['picked_up_ms'] is not None for row in orbs), 'walls': len(walls),
-                 'walls_broken': sum(row['broken_ms'] is not None for row in walls), 'doors': len(doors)})
+                 'walls_broken': sum(bool(row['breaks']) for row in walls), 'doors': len(doors)})
 
 
 LAYERS = (AbilityMotion, Deaths, DroppedWeapons, Inspections, Spike, Blinds, WorldEffects, MapObjects)

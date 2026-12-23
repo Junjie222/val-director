@@ -336,12 +336,13 @@ class BlindTests(LayerCase):
         self.flash(1000, 100, 1); blinds(1000, 1); blinds(2000, 2); blinds(2500)
         self.flash(5000, 100, 7, 2)
         self.flash(5000, 502, 8)
-        self.near(6000, 101, 40); self.x.row('valorant_nearsight_player_effect_ended', 6700, None, effect_id=40, applied_time_ms=6000, target_character_net_guid=101)
+        self.near(6000, 101, 40); self.x.row('valorant_nearsight_player_effect_ended', 6700, None, effect_id=40, applied_time_ms=6000, target_character_net_guid=101, nearsight_actor_net_guid=501)
         self.near(7000, 101, 41); self.x.close(7400, 501)
+        self.x.row('valorant_nearsight_player_effect_ended', 8500, None, effect_id=42, applied_time_ms=8000, target_character_net_guid=101, nearsight_actor_net_guid=501)
         data = self.build()['blinds']
         self.assertEqual([(row['player'], row['start_ms'], row['end_ms'], row['kind'], row['end_basis'], row['by_player']) for row in data['blinds']], [
             (0, 1000, 2000, 'flash', 'recorded_end', 1), (0, 5000, 7000, 'flash', 'recorded_duration', 1),
-            (1, 6000, 6700, 'nearsight', 'recorded_end', None), (1, 7000, 7400, 'nearsight', 'causing_actor_closed', None)])
+            (1, 6000, 6700, 'nearsight', 'recorded_end', None), (1, 7000, 7400, 'nearsight', 'causing_actor_closed', None), (1, 8000, 8500, 'nearsight', 'recorded_end', None)])
         self.assertEqual(data['blinds'][0]['actor_class'], SKILL + 'Projectile_Flash')
         self.assertNotIn('not-for-the-file', json.dumps(data))
 
@@ -391,6 +392,29 @@ class MapObjectTests(LayerCase):
             if end: self.x.close(end, actor)
         walls = self.build()['map_objects']['walls']
         self.assertEqual([(row['broken_ms'], row['end_ms'], row['yaw']) for row in walls], [(10_000, 10_000, 90), (None, 30_000, 90), (None, 60_000, 90)])
+
+    def level(self, actor, name): self.x.spawn(100, actor, None, None)['actor_path'] = name
+
+    def test_a_wall_of_the_level_breaks_and_is_whole_again(self):
+        self.level(610, 'FixtureWall_2'); self.level(611, 'FixtureBox_1')
+        def life(time, call, key, delta, left, actor=610):
+            self.x.rpc(time, actor, call, {key: [{'DeltaLife': delta, 'LifeResult': left, 'ChangedComponent': ref(5, '/Game/Maps/Fixture/Fixture_Play.Fixture_Play:PersistentLevel.X.Health')}]})
+        life(1000, 'MulticastNotifyDamage_Point', 'LifeChangeEvents', -40, 80)
+        life(2000, 'MulticastNotifyDamage_Base', 'LifeChangeEvents', -80, 0)
+        life(2100, 'MulticastNotifyDamage_Base', 'LifeChangeEvents', -1, 0)
+        life(2200, 'MulticastNotifyDamage_Point', 'LifeChangeEvents', 0, 0, actor=611)
+        life(30_000, 'MulticastNotifyHeal', 'LifeChanges', 120, 120)
+        life(40_000, 'MulticastNotifyDamage_Point', 'LifeChangeEvents', -120, 0)
+        walls = self.build()['map_objects']['walls']
+        self.assertEqual([{key: row[key] for key in ('actor_guid', 'actor_name', 'level', 'breaks', 'x', 'class_path')} for row in walls],
+                         [{'actor_guid': 610, 'actor_name': 'FixtureWall_2', 'level': '/Game/Maps/Fixture/Fixture_Play', 'breaks': [[2000, 30_000], [40_000, None]], 'x': None, 'class_path': None}])
+
+    def test_a_moving_door_is_known_by_its_effect(self):
+        self.level(620, 'FixtureLift_1')
+        for time, effect in ((1000, 3), (5000, 4)): self.x.rpc(time, 620, 'MulticastPlayContinuousEffect', play('/Game/Environment/Fixture/SlidingDoor/FXC_Lift_Movement', effect=effect))
+        self.x.rpc(2500, 620, 'MulticastStopContinuousEffect', {'EffectId': 3, 'SourceId': 'S'})
+        self.x.rpc(6000, 620, 'MulticastPlayContinuousEffect', play('/Game/Environment/Fixture/FXC_Lamp', effect=5))
+        self.assertEqual([(row['actor_name'], row['moves']) for row in self.build()['map_objects']['doors']], [('FixtureLift_1', [[1000, 2500], [5000, None]])])
 
     def test_a_door_is_listed_only_with_recorded_changes(self):
         for actor in (700, 701): self.x.spawn(100, actor, None)['actor_path'] = f'TimedDoor_{actor}'
