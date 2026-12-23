@@ -47,7 +47,8 @@ static class MatchHealthAudit
   finally{if(empty is not null){AutomaticReplayImport.Stop();try{empty.Delete();}catch(Exception e)when(e is IOException or UnauthorizedAccessException){}}}
  }
  internal static bool PreparedByApp(string sha,IEnumerable<string>? roots=null)=>(roots??PreparationStorage.RecoveryRoots(AppContext.BaseDirectory)).Any(root=>File.Exists(Path.Combine(root,"packs",sha,"replay-manifest.json")));
- static double? MemoryWatchdogFree()=>HostMemory.Read() is { } m?m.Available/1073741824d:null;
+ // What this program already holds (the lists of the installed packs) is part of what the check needs.
+ static double? MemoryWatchdogFree(){if(HostMemory.Read() is not { } m)return null;using var me=System.Diagnostics.Process.GetCurrentProcess();return(m.Available+(ulong)me.WorkingSet64)/1073741824d;}
 
  // What a missing data layer means for the picture, in plain words.
  static readonly (string Name,Func<ReplayPack,PackLayer?> Get,string Lost)[] layers=
