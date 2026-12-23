@@ -236,7 +236,13 @@ class PrepareEffectsTests(unittest.TestCase):
         self.assertEqual(len({c['name'] for c in document['clips']}), len(document['clips']))
         for c in document['clips']:
             skeleton = (folder / c['source_skeleton']['file']).read_bytes(); self.assertEqual(hashlib.sha256(skeleton).hexdigest(), c['source_skeleton']['sha256'])
-            self.assertEqual(c['bones'], [b['Name'] for b in json.loads(skeleton)['Bones']]); self.assertIn('/3P/', c['source_path'])
+            self.assertLessEqual(set(c['bones']), {b['Name'] for b in json.loads(skeleton)['Bones']}); self.assertIn('/3P/', c['source_path'])
+
+    def test_a_body_clip_carries_only_the_bones_it_moves(self):
+        name = A + 'Ability_Q/3P/Anims/TP_Alpha_Q_Cast_UB'; self.game[name]['Facts']['Keyed'] = '0101'; row = array('f', [*FRAME[:10], *(0, 0, 0, 1, 7, 0, 0, 1, 1, 1), *FRAME[10:], *(0, 0, 0, 1, 9, 0, 0, 1, 1, 1)]).tobytes(); self.game[name]['_frames'] = row * 3
+        self.run_kit(); document = self.supplement(); found = next(c for c in document['clips'] if c['name'] == 'ab3p:TP_Alpha_Q_Cast_UB'); raw = (self.root / 'pack/Alpha/ability-3p/ability-3p.bin').read_bytes()
+        values = array('f'); values.frombytes(raw[found['byte_offset']:found['byte_offset'] + 3 * 2 * 40]); self.assertEqual((found['bones'], found['keyed'], found['reliable'], [values[i] for i in range(4, 60, 10)]), (['Spine1', 'L_Hand'], '11', '11', [7, 9] * 3))
+        self.assertNotIn('ab3p:TP_Alpha_Q_Lean_Add', [c['name'] for c in document['clips']])  # nothing plays it
 
     def test_a_held_ability_has_its_poses_and_its_model_on_the_hand(self):
         self.run_kit(); document = self.supplement(); held, = document['third_person_bases']; rig, = document['third_person_rigs']

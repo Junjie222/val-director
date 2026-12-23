@@ -342,7 +342,7 @@ def stage(source, exported, abilities, files):
             on = None; target = 'camera' if p.get('camera') else p.get('target')
             if target != 'camera' and (target == 'gun' or p['kind'] == 'effect') and record.get('rig'): on = attach_point(rig_facts, p['attach'], 'Attach point on the equipment mesh'); target = 'gun' if on else target
             if target not in ('camera', 'gun') : target = 'arms'; on = attach_point(arms_facts, p['attach'] or ('Root' if p['kind'] == 'spawn' else None), 'Attach point on the hands')
-            if target != 'camera' and on is None: left.append({'class': name, 'particle': system, 'reason': f"attach point {p['attach']!r} was not found"}); continue
+            if target != 'camera' and on is None: left.append({'class': name, 'particle': system, 'reason': f"attach point {p['attach']!r} was not found" if p['attach'] else 'the class does not say where it sits'}); continue
             if p['kind'] == 'spawn': relative = {'rotation_ue_quat': rotator(p['rotation']), 'translation_ue_cm': vector(p['offset'], (0, 0, 0)), 'scale': vector(p['scale'], (1, 1, 1))}
             else: t = p['transform']; q = t.get('Rotation') or {}; relative = {'rotation_ue_quat': [q.get('X', 0), q.get('Y', 0), q.get('Z', 0), q.get('W', 1)], 'translation_ue_cm': vector(t.get('Translation'), (0, 0, 0)), 'scale': vector(t.get('Scale3D'), (1, 1, 1))}
             parts.append({'fxc': p['fxc'], 'component': p['component'], 'component_type': p['component_type'], 'particle': system, 'target': target, 'socket': on, 'relative': relative, 'stop_behavior': p.get('stop_behavior')}); systems.add(system)

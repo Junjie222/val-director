@@ -97,6 +97,23 @@ def pose(clips, path, role):
     return [ahead[-1 if role in ('run', 'crouch_walk') else 0][1:]] if ahead else []
 
 
+def compact(clips, used):
+    """(binary, records) of the clips something plays, each with only the bones it moves: the reader leaves the others alone, and they
+    are more than half of the data. An additive clip and the pose it is made on stay whole."""
+    rows = list(clips.rows.values()); added = [c for c in rows if c['additive'] and c['name'] in used]; whole = {c['name'] for c in added} | {c['reference'] for c in added}; data = bytearray(clips.data[:16]); records = []
+    with memoryview(clips.data) as old:
+        for c in rows:
+            if c['name'] not in used and c['name'] not in whole: continue
+            keep = list(range(len(c['bones']))) if c['name'] in whole else [i for i, k in enumerate(c['keyed']) if k == '1'] or [0]; runs = []; offset = len(data)
+            for i in keep:
+                if runs and runs[-1][1] == i: runs[-1][1] = i + 1
+                else: runs.append([i, i + 1])
+            for start in range(c['byte_offset'], c['byte_offset'] + c['frames'] * len(c['bones']) * 40, len(c['bones']) * 40):
+                for a, b in runs: data += old[start + 40 * a:start + 40 * b]
+            records.append({**c, 'byte_offset': offset, 'bones': [c['bones'][i] for i in keep], **{k: ''.join(c[k][i] for i in keep) for k in ('keyed', 'reliable')}})
+    return bytes(data), records
+
+
 def stage(source, exported, found, files):
     """Writes ability-3p/ through files. Returns ({routes, held, models}, what was left out and why)."""
     code = found['code']; clips = Clips(exported, named_for(code), refused(exported)); left = []; body, held_model, bases, rigs = [], [], [], []; skeletons = {}; done = set()
@@ -140,7 +157,8 @@ def stage(source, exported, found, files):
             data = json.dumps({'SourcePackage': path, 'Bones': [{k: b[k] for k in ('Name', 'ParentIndex', 'RotationUEQuat', 'TranslationUECm', 'Scale3D')} for b in exported.facts(path)['Bones']]}, separators=(',', ':')).encode('utf-8')
             stored = files.write(f'{FOLDER}/{hashlib.sha256(data).hexdigest()}.json', data); skeletons[path] = {'file': stored.split('/', 1)[1], 'sha256': files.rows[stored]}
         return skeletons[path]
-    binary = files.write(f'{FOLDER}/ability-3p.bin', bytes(clips.data))
-    document = {'schema': SCHEMA, 'agent': code, 'animation_binary': {'file': 'ability-3p.bin', 'sha256': files.rows[binary]}, 'clips': [{**c, 'source_skeleton': skeleton(c['skeleton'])} for c in clips.rows.values()], 'third_person': body, 'third_person_equippable': held_model, 'third_person_bases': bases, 'third_person_rigs': rigs, 'limits': LIMITS}
+    used = {s['clip'] for r in body + held_model for s in r['segments']} | {v['clip'] for b in bases for part in ('upper_slots', 'lower_slots') for v in b[part].values()} | {r['third_person_slots']['gun_idle'] for r in rigs if 'third_person_slots' in r}
+    data, records = compact(clips, used); binary = files.write(f'{FOLDER}/ability-3p.bin', data)
+    document = {'schema': SCHEMA, 'agent': code, 'animation_binary': {'file': 'ability-3p.bin', 'sha256': files.rows[binary]}, 'clips': [{**c, 'source_skeleton': skeleton(c['skeleton'])} for c in records], 'third_person': body, 'third_person_equippable': held_model, 'third_person_bases': bases, 'third_person_rigs': rigs, 'limits': LIMITS}
     files.write(f'{FOLDER}/supplement.json', json.dumps(document, separators=(',', ':'), ensure_ascii=False).encode('utf-8'))
     return {'routes': len(body) + len(held_model), 'held': len(bases), 'models': len(rigs)}, left
