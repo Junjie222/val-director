@@ -12,7 +12,7 @@ namespace ValorantMvm;
 
 // The meshes and local bone samples are decoded owned assets. Replay equipment, movement and shot times
 // select them deterministically; animation state, cycle phase and default cosmetics remain inferred.
-internal sealed class PovRigAnimation
+internal sealed partial class PovRigAnimation
 {
  internal const string ManifestSha256="a93b92cfb222801b99e176f086772ed6b9762a2f355a12b45e2e09a687549f18";
  internal const int PoseCacheLimit=64;
@@ -322,7 +322,7 @@ internal sealed class PovRigAnimation
  }
   Rig ReadRig(string code,JsonElement entry,string? directory=null,bool allowEmpty=false,bool allowUnpinnedLocal=false,bool melee=false)
  {
-   using var file=new Glb(PinOrLocal(entry.GetProperty("rig"),directory,allowUnpinnedLocal,".glb"));var d=file.Root;var nodes=d.GetProperty("nodes").EnumerateArray().ToArray();var names=nodes.Select(n=>n.TryGetProperty("name",out var name)?name.GetString()!:"").ToArray();var parents=Enumerable.Repeat(-1,nodes.Length).ToArray();for(var i=0;i<nodes.Length;i++)if(nodes[i].TryGetProperty("children",out var children))foreach(var c in children.EnumerateArray())parents[c.GetInt32()]=i;
+   if(directory is not null)rigRoots[code]=directory;using var file=new Glb(PinOrLocal(entry.GetProperty("rig"),directory,allowUnpinnedLocal,".glb"));var d=file.Root;var nodes=d.GetProperty("nodes").EnumerateArray().ToArray();var names=nodes.Select(n=>n.TryGetProperty("name",out var name)?name.GetString()!:"").ToArray();var parents=Enumerable.Repeat(-1,nodes.Length).ToArray();for(var i=0;i<nodes.Length;i++)if(nodes[i].TryGetProperty("children",out var children))foreach(var c in children.EnumerateArray())parents[c.GetInt32()]=i;
   var skinned=d.TryGetProperty("skins",out var skins)&&skins.GetArrayLength()>0;var skin=skinned?skins[0]:default;var joints=skinned?skin.GetProperty("joints").EnumerateArray().Select(x=>x.GetInt32()).ToArray():[0];var ib=skinned?file.Access(skin.GetProperty("inverseBindMatrices").GetInt32()).Select(x=>new Matrix4x4(x[0],x[1],x[2],x[3],x[4],x[5],x[6],x[7],x[8],x[9],x[10],x[11],x[12],x[13],x[14],x[15])).ToArray():[Matrix4x4.Identity];
   var materials=new Dictionary<string,(Material Material,bool Double)>(StringComparer.Ordinal);
   melee|=allowUnpinnedLocal||code=="Melee";
