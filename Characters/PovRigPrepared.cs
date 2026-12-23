@@ -134,6 +134,10 @@ internal sealed partial class PovRigAnimation
  readonly System.Collections.Concurrent.ConcurrentDictionary<string,ShownSkin> shown=new(StringComparer.Ordinal);int shownRevision=-1;
  internal ShownSkin Shown(CosmeticAssetTuple tuple)
  {
+  var said=ShownAs(tuple);return said.Key is { } key&&(preparedSkins.ContainsKey(key)||!cosmeticGuns.ContainsKey(key))&&PreparedCosmetics.Find(key) is { } made?SkinChoice.Honest(said,made):said;
+ }
+ ShownSkin ShownAs(CosmeticAssetTuple tuple)
+ {
   var revision=PreparedCosmetics.Revision;if(shownRevision!=revision){shown.Clear();shownRevision=revision;}
   return shown.GetOrAdd(tuple.Key,_=>
   {
