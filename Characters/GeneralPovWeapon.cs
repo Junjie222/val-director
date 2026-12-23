@@ -66,7 +66,7 @@ internal static class GeneralPovWeapon
   };
  }
  // A gun this app does not know (a newer patch) is drawn as the default gun of its recorded class folder; its recorded name stays as it is.
- static readonly System.Collections.Concurrent.ConcurrentDictionary<string,string> standInGuns=new(StringComparer.Ordinal);
+ static readonly System.Collections.Concurrent.ConcurrentDictionary<string,string> standInGuns=new(StringComparer.Ordinal);internal static IReadOnlyDictionary<string,string> StandInGuns=>standInGuns;
  internal static void RegisterGun(string name,string classPath)
  {
   const string guns="/Game/Equippables/Guns/";if(!classPath.StartsWith(guns,StringComparison.Ordinal)||name.Length==0||EquipmentClass(name) is not null)return;
