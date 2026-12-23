@@ -249,6 +249,8 @@ def validate_source_evidence(d,mf,gf,require,recorded):
         state=player['player_state_guid'];pawns=player.get('actor_generations')
         native_spawns={v['value'] for v in fields[(state,'SpawnedCharacter')] if v['value']}
         if not pawns:
+            opened=spawned[player['character_guid']]
+            require(bool(opened) and all(opened[0]['time_ms']<=x for x,y in player['alive']),'alive before the actor opens')
             require(not native_spawns or native_spawns=={player['character_guid']},'source PlayerState replacement requires generation records')
             continue
         require(native_spawns=={p['character_guid'] for p in pawns},'actor generation SpawnedCharacter list differs from source')
@@ -327,6 +329,7 @@ def validate_source_evidence(d,mf,gf,require,recorded):
                 'correlated death occurs after terminal destruction')
         if g not in generations:
             require(all(kind!=1 or end<at for start,end,kind in player['pov_bands']),'camera available at/after destroyed close')
+            require(all(y<at for x,y in player['alive']),'alive at/after destroyed close')
     for kill in d['kills']:
         for g in (kill['killer_guid'],kill['victim_guid']):
             if g in generations:

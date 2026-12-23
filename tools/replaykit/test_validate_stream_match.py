@@ -68,7 +68,7 @@ class SourceLifecycleValidationTests(unittest.TestCase):
         player['actor_lifecycle']=dict(destroyed_ms=200,close=dict(time_ms=200,reason='destroyed',channel=77,event_line=close_line),
             spawned_clear=dict(time_ms=250,value=0,event_line=clear_line),possessed_clear=dict(time_ms=250,value=0,event_line=clear_line),
             available_until_ms=199,basis='Recorded terminal Destroyed plus direct state zero clears; no death event inferred.')
-        player['pov_bands']=[[0,1000,0]]
+        player['pov_bands']=[[0,1000,0]];player['alive']=[[1,199]]
         binary=self.root/'player-tracks.bin';raw=bytearray(binary.read_bytes());guid,n,offset=struct.unpack_from('<iiq',raw,16)
         raw[offset+24*n+n-1]|=2;binary.write_bytes(raw)
         self.write('match-data.json',data);self.repin()
@@ -207,6 +207,17 @@ class SourceLifecycleValidationTests(unittest.TestCase):
         self.fixture=fixtures.PhaseControllerTests();self.fixture.setUp();self.addCleanup(self.fixture.doCleanups)
         self.fixture.build(**options);self.root=self.fixture.base/'match';report=self.run_validator()
         self.assertEqual(report['status'],'passed');return self.read('match-data.json')
+
+    def test_a_player_who_leaves_for_good_is_alive_only_until_then(self):
+        data=self.built(lifecycle_case='terminal',phase_case='two_rounds')
+        self.assertEqual(([len(p['alive']) for p in data['players']],data['players'][0]['alive']),([1]+[2]*9,[[1,199]]))
+        data['players'][0]['alive']=[[1,199],[500,1000]];self.write('match-data.json',data);self.repin()
+        with self.assertRaisesRegex(ValueError,'alive at/after destroyed close'):self.run_validator()
+
+    def test_a_player_who_joins_late_is_not_alive_before(self):
+        data=self.built(late_ms=60);self.assertEqual([p['alive'] for p in data['players'][:2]],[[[60,1000]],[[1,1000]]])
+        data['players'][0]['alive']=[[1,1000]];self.write('match-data.json',data);self.repin()
+        with self.assertRaisesRegex(ValueError,'alive before the actor opens'):self.run_validator()
 
     def test_spike_deaths_go_through_builder_and_validator(self):
         exploded=[(600,'spikeExploded',[])]

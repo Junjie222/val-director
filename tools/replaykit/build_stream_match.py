@@ -746,6 +746,8 @@ def main():
             if current is not None:alive[g].append([current,r['end_ms']])
         if g in generations:
             alive[g]=intervals_intersect(alive[g],[[generations[g]['start_ms'],generations[g]['end_ms']]])
+        else:  # Not there yet, or gone for good: nobody is alive without their body.
+            alive[g]=intervals_intersect(alive[g],[[opens[g][0]['time_ms'],lifecycle[g]['available_until_ms'] if g in lifecycle else duration]])
     alive_by_slot={root:[interval for g in pawns for interval in alive[g]] for root,pawns in by_slot.items()}
     bands={};equipment={}
     for g,d in tracks.items():

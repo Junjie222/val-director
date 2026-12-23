@@ -28,7 +28,7 @@ class PhaseControllerTests(unittest.TestCase):
         self.envelope = self.base / 'envelope.ndjson'
         self.envelope.write_text(json.dumps({'time_ms': 0, 'group': 'roundStarted', 'observed_uint32_words': [0]}) + '\n')
 
-    def build(self, controllers=(99,), omit_phase=None, identity_case=None, phase_case=None, lifecycle_case=None, death_case=None, schema=8, players=10, idle=(), idle_acts=False, bomb=None, odd_death=False, world_deaths=(), envelope_rows=()):
+    def build(self, controllers=(99,), omit_phase=None, identity_case=None, phase_case=None, lifecycle_case=None, death_case=None, schema=8, players=10, idle=(), idle_acts=False, bomb=None, odd_death=False, world_deaths=(), envelope_rows=(), late_ms=0):
         events, movement = [], []
         for i in range(players):
             guid, state = 1000 + i, 2000 + i
@@ -46,7 +46,7 @@ class PhaseControllerTests(unittest.TestCase):
             if identity_case == 'component_possession_only' and i == 0:
                 state_payload.pop('PossessedCharacter')
             events.extend([
-                {'type': 'actor_spawned', 'time_ms': 0, 'actor_net_guid': guid,
+                {'type': 'actor_spawned', 'time_ms': 0 if i else late_ms, 'actor_net_guid': guid,
                  'replication_class_path': path, 'location': {'x': 0, 'y': 0, 'z': 100}},
                 {'type': 'export_group_received', 'time_ms': 0, 'actor_net_guid': guid,
                  'object_net_guid': guid, 'export_group_path': path,
@@ -122,8 +122,8 @@ class PhaseControllerTests(unittest.TestCase):
                 movement.insert(1,dict(movement[0],time_ms=150,timestamp=2))
                 movement[2]['timestamp']=3
                 movement.extend(dict(movement[0],shooter_character_net_guid=1010,time_ms=t,timestamp=i) for i,t in enumerate((300,350),4))
-        sequence=((1,3),) if phase_case=='final_buy' else ((1,3),(50,4)) if phase_case=='final_combat' else ((1,3),(50,4),(500,3),(550,4),(900,5)) if phase_case=='missing_mid_end' else ((1,3),(50,4),(900,5))
-        if phase_case=='missing_mid_end':
+        sequence=((1,3),) if phase_case=='final_buy' else ((1,3),(50,4)) if phase_case=='final_combat' else ((1,3),(50,4),(500,3),(550,4),(900,5)) if phase_case=='missing_mid_end' else ((1,3),(50,4),(400,5),(500,3),(550,4),(900,5)) if phase_case=='two_rounds' else ((1,3),(50,4),(900,5))
+        if phase_case in ('missing_mid_end','two_rounds'):
             self.envelope.write_text(''.join(json.dumps({'time_ms':t,'group':'roundStarted','observed_uint32_words':[i]})+'\n' for i,t in enumerate((0,500))))
         for controller in controllers:
             for time_ms, phase in sequence:
@@ -333,7 +333,7 @@ class PhaseControllerTests(unittest.TestCase):
         self.assertEqual(player['actor_lifecycle']['available_until_ms'],199)
         self.assertTrue(all(kind==0 or end<200 for start,end,kind in player['pov_bands']))
         self.assertEqual(player['track_samples'],2)
-        self.assertEqual(player['deaths'],0)
+        self.assertEqual((player['deaths'],player['alive']),(0,[[1,199]]))
         self.assertEqual(match['kills'],[])
 
     def test_primary_close_without_direct_clear_is_unsupported(self):
