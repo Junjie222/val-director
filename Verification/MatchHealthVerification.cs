@@ -31,7 +31,17 @@ static class MatchHealthVerification
  public static IReadOnlyList<string> Run()
  {
   var checks=new List<string>();void Check(bool ok,string name){if(!ok)throw new InvalidOperationException(name);checks.Add(name);}
-  Lists(Check);Floors(Check);Hits(Check);Poses(Check);Events(Check);Sights(Check);Pictures(Check);Walks(Check);Sweeps(Check);Parity(Check);return checks;
+  Lists(Check);Floors(Check);Hits(Check);Poses(Check);Events(Check);Sights(Check);Pictures(Check);Walks(Check);Sweeps(Check);Parity(Check);Prepared(Check);return checks;
+ }
+ static void Prepared(Action<bool,string> check)
+ {
+  var folder=Directory.CreateTempSubdirectory("mvm-health-made-up-");var sha=new string('b',64);string[] roots=[Path.Combine(folder.FullName,"missing"),folder.FullName];
+  try
+  {
+   var before=MatchHealthAudit.PreparedByApp(sha,roots);var pack=Directory.CreateDirectory(Path.Combine(folder.FullName,"packs",sha));var empty=MatchHealthAudit.PreparedByApp(sha,roots);File.WriteAllText(Path.Combine(pack.FullName,"replay-manifest.json"),"{}");
+   check(!before&&!empty&&MatchHealthAudit.PreparedByApp(sha,roots)&&!MatchHealthAudit.PreparedByApp(new('c',64),roots),"A match the app prepared itself is found by its own copy; without one nothing is prepared");
+  }
+  finally{folder.Delete(true);}
  }
  static HealthFault Fault(string rule,long time,double value=50,double limit=45,int player=0,string subject="a",string severity="wrong")=>new(rule,severity,"exact",time,time,player,"Agent",subject,value,limit,1,time,"made up");
  static void Lists(Action<bool,string> check)

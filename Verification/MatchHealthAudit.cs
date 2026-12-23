@@ -25,16 +25,28 @@ static class MatchHealthAudit
  internal static async Task<int> RunAsync(string[] args)
  {
   if(Parse(args) is not { } o||Directory.Exists(o.Output)||File.Exists(o.Output))return 2;
+  DirectoryInfo? empty=null;
   try
   {
    if(!File.Exists(o.Replay))throw new FileNotFoundException("The replay file is not there.");
-   var pack=ReplayPacks.ForSha(ProjectSession.Hash(o.Replay))??throw new InvalidDataException("This replay is not prepared on this PC yet. Prepare it first, then check it.");
+   var sha=ProjectSession.Hash(o.Replay);var pack=ReplayPacks.ForSha(sha);
+   // A match the app prepared by itself can only be used after this run has checked its copy, as on the start screen. The service watches an
+   // empty folder, so it takes up nothing new, and what else it finds to do waits until this check is over.
+   if(pack is null&&PreparedByApp(sha))
+   {
+    empty=Directory.CreateTempSubdirectory("mvm-audit-match-");AutomaticReplayImport.Start(Application.Current,empty.FullName);
+    if(await AutomaticReplayImport.ResolveSavedReplayAsync(sha,null,null,CancellationToken.None) is not null)pack=ReplayPacks.ForSha(sha);
+   }
+   if(pack is null)throw new InvalidDataException(empty is null?"This replay is not prepared on this PC yet. Prepare it first, then check it.":"The prepared copy of this replay could not be used. Open the match once in the app, then check it.");
+   using var rest=empty is null?null:AutomaticReplayImport.PauseForRender();
    ReplayPacks.Activate(pack);var map=ReplayPacks.MapFor(pack);var need=o.NoMap||map is null||map.Flat?2.4:4.5;
    if(MemoryWatchdogFree() is { } free&&free<need){Directory.CreateDirectory(o.Output);File.WriteAllText(Path.Combine(o.Output,"health-error.txt"),string.Create(CultureInfo.InvariantCulture,$"Not started: {free:0.0} GB of memory is free, this match needs {need:0.0} GB."));return 2;}
    Directory.CreateDirectory(o.Output);var run=new Audit(o,pack,map);await run.RunAsync();return 0;
   }
   catch(Exception e){Directory.CreateDirectory(o.Output);File.WriteAllText(Path.Combine(o.Output,"health-error.txt"),HealthWalk.Plain(e.Message)+Environment.NewLine+Environment.NewLine+e);return 1;}
+  finally{if(empty is not null){AutomaticReplayImport.Stop();try{empty.Delete();}catch(Exception e)when(e is IOException or UnauthorizedAccessException){}}}
  }
+ internal static bool PreparedByApp(string sha,IEnumerable<string>? roots=null)=>(roots??PreparationStorage.RecoveryRoots(AppContext.BaseDirectory)).Any(root=>File.Exists(Path.Combine(root,"packs",sha,"replay-manifest.json")));
  static double? MemoryWatchdogFree()=>HostMemory.Read() is { } m?m.Available/1073741824d:null;
 
  // What a missing data layer means for the picture, in plain words.
