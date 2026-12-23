@@ -11,7 +11,7 @@ import re
 
 STATE = '/Script/ShooterGame.EquippableStateMachineComponent'
 ROLES = {'EquippableStateMachine': 'main_states', 'ZoomStateMachine': 'zoom_states'}
-MAX_ROWS = 100_000
+MAX_ROWS = 400_000
 STATE_BASIS = ('Decoded CurrentState references on exact owner-matched EquippableStateMachine or '
                'ZoomStateMachine components; replay intervals use observation edges. '
                'AuthStartWorldTime stays in its native clock; no native animation playhead is recovered.')
