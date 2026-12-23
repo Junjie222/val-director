@@ -27,7 +27,8 @@ from build_stream_recorded_effects import validate_layer as validate_recorded_ef
 from build_stream_movement_state import validate_layer as validate_movement
 from build_stream_abilities_layer import validate_layer as validate_abilities, validate_presentation as validate_ability_presentation
 from prepare_match import (ABILITY_LAYER, ABILITY_LAYER_RECEIPT, ABILITY_PRESENTATION, ABILITY_PRESENTATION_FILES,
-                           MOVEMENT_LAYER, MOVEMENT_RECEIPT, FXC_PREPARED_LAYER, FXC_RECEIPT, MIB, OUTPUT_LIMIT, PRODUCER_SCRIPTS,
+                           MOVEMENT_LAYER, MOVEMENT_RECEIPT, FXC_PREPARED_LAYER, FXC_RECEIPT, MIB, NOT_TESTED, OUTPUT_LIMIT, PRODUCER_SCRIPTS,
+                           TESTED_VERSIONS, VersionRefused,
                            atomic_json, bounded, build_checkpoint, cache_write_lock, decode_seconds, load, map_identity,
                            need, output_limit, prepared_recipe, recipe_digest, relative_file, sha, stage_scale, verify_desktop_sizes,
                            verify_export, verify_prepared, verify_source)
@@ -797,6 +798,7 @@ class UnsupportedReplayLayout(ValueError):
 
 class ReplayRefused(UnsupportedReplayLayout):
     """A builder's own sentence for the user (build_stream_match.ReplayRefused); shown as it is."""
+    for_user = True
 
 
 REPORT = 'Choose Retry, and if it stops again use Copy details to report it.'
@@ -805,7 +807,7 @@ REPORT = 'Choose Retry, and if it stops again use Copy details to report it.'
 def user_message(error, stage):
     """One clear sentence on why this replay cannot open, then what to do. The technical text stays in error_detail and the logs."""
     text = str(error)
-    if isinstance(error, ReplayRefused):
+    if isinstance(error, (ReplayRefused, VersionRefused)):
         return text
     if isinstance(error, UnsupportedReplayLayout):
         return 'Valorant Director cannot read how this match was recorded. Use Copy details to report it.'
@@ -1057,7 +1059,7 @@ def prepare(request, tools_path, status_path, result_path):
                 if published_sha is None:
                     result.update(status='needs_map_assets', map_codename=code, map_package=package)
                 else:
-                    result.update(status='ready', cache_reused=True, parser_completed=True, parser_diagnostics=0,
+                    result.update(status='ready', cache_reused=True, version_tested=preparation.get('version_tested') is not False, parser_completed=True, parser_diagnostics=0,
                         map_codename=code, map_package=package, counts=cached['counts'], coverage=preparation['coverage'],
                         unavailable_layers=cached['absent_layers'], published_manifest_path=str(manifest_path),
                         published_manifest_sha256=published_sha)
@@ -1065,6 +1067,8 @@ def prepare(request, tools_path, status_path, result_path):
                 message = 'Rebound cached replay to verified map'
             else:
                 message = 'Updated cached replay agent receipt' if agents_changed else 'Validated cached replay'
+            if result.get('version_tested') is False:
+                message += '. ' + NOT_TESTED
             status(result['status'], message if result['status']=='ready' else 'Required real assets are unavailable')
             return result
         python = tools['python']['path']
@@ -1084,6 +1088,8 @@ def prepare(request, tools_path, status_path, result_path):
         result.update(match_prepared=True,parser_completed=True,parser_diagnostics=0,
             prepared_manifest_path=str(prepared/'prepared-match.json'),prepared_manifest_sha256=receipt['manifest_sha256'])
         metadata,codes=receipt['metadata'],receipt['agent_codes']
+        version_tested=metadata['replay_build'] in TESTED_VERSIONS
+        result['version_tested']=version_tested
         checkpoint_pins = {pin['path']: pin for pin in receipt['files']}
         fxc_pins = {name: pin for name, pin in checkpoint_pins.items() if name.startswith('recorded-effects/')}
         unavailable=dict(UNAVAILABLE)
@@ -1194,7 +1200,7 @@ def prepare(request, tools_path, status_path, result_path):
             preparation=dict(schema=PREPARATION_RECEIPT_SCHEMA, agent_codes=codes, coverage=coverage,
                 tool_manifest_sha256=sha(tools_path), stages=runner.stages, map_inventory=selected,
                 prepared_manifest_sha256=receipt['manifest_sha256'],
-                source_file_name=Path(request['source_file']).name))
+                source_file_name=Path(request['source_file']).name, version_tested=version_tested))
         if agent_inventory is not None:
             pack['preparation']['agent_inventory'] = agent_inventory
         pack['files'] = [dict(path=str(p.relative_to(work/'pack')).replace('\\', '/'), sha256=sha(p), bytes=p.stat().st_size)
@@ -1226,7 +1232,7 @@ def prepare(request, tools_path, status_path, result_path):
         publish_pack(work/'pack', destination, request, previous_state=previous_state)
         result.update(status='ready', counts=pack['counts'], coverage=coverage,
             published_manifest_path=str(destination/'replay-manifest.json'), published_manifest_sha256=sha(destination/'replay-manifest.json'))
-        status('ready', 'Replay prepared and validated')
+        status('ready', 'Replay prepared and validated' + ('' if version_tested else '. ' + NOT_TESTED))
     except KeyboardInterrupt:
         runner.stop()
         result['status'] = 'cancelled'
@@ -1249,7 +1255,11 @@ def prepare(request, tools_path, status_path, result_path):
             result['status']='unsupported_version'
             result['error_code']='unsupported_replay_layout'
             result['retry_needed']=False
-        if result.get('stage') == 'build_match':
+        if isinstance(error,VersionRefused):
+            result['status']='unsupported_version'
+            result['error_code']='unsupported_replay_version'
+            result['retry_needed']=False
+        elif result.get('stage') == 'build_match':
             result['error_code'] = 'unsupported_replay_layout'
             result['retry_needed'] = False
         if 'desktop byte limit' in str(error):

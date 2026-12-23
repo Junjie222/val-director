@@ -463,6 +463,7 @@ class PipelineTests(unittest.TestCase):
             tool_version='fixture', app_root=str(self.root), attempt_root=str(self.root/'attempt'),
             publish_root=str(self.root/'cache/packs'), inventory=self.inventory())
         self.mode = ''
+        self.candidates, self.readable_as, self.tried = [], None, []
         owner = self
         real_runner = self.worker.Runner
         class NativeBoundaryFixture(real_runner):
@@ -484,11 +485,18 @@ class PipelineTests(unittest.TestCase):
                     target.mkdir()
                     (target/'metadata.json').write_text(json.dumps(dict(source_sha256=owner.request['source_sha256'],
                         source_size_bytes=owner.request['source_bytes'], replay_build=owner.build,
-                        full_parse_support_status='UnsupportedVersion' if owner.mode == 'unsupported' else 'Supported',
+                        full_parse_support_status='UnsupportedVersion' if owner.mode == 'unsupported' or owner.candidates else 'Supported',
                         full_parse_unsupported_reason='Fixture unsupported version',
+                        untested_candidates=owner.candidates, newest_version='++Ares-Core+release-13.11',
                         levels=[dict(package='/Game/Maps/FixtureMap/FixtureMap')])) )
                 elif stage == 'decode':
                     target = self.work/'export'
+                    stand_in = next((str(v)[3:] for v in command if str(v).startswith('as=')), None)
+                    owner.tried.append(stand_in)
+                    if stand_in is not None and stand_in != owner.readable_as:
+                        target.mkdir()
+                        (target/'events.ndjson.gz').write_bytes(b'partial')
+                        raise owner.worker.child_failure(stage, log)
                     shutil.copytree(owner.fixture.export, target)
                     manifest = json.loads((target/'manifest.json').read_text())
                     manifest['source_size_bytes'] = owner.request['source_bytes']
@@ -519,7 +527,8 @@ class PipelineTests(unittest.TestCase):
                     if owner.mode == 'partial_parser':
                         manifest['parse_status'] = 'partial'
                     (target/'manifest.json').write_text(json.dumps(manifest))
-                    (target/'run-result.json').write_text(json.dumps(dict(status='completed', source_sha256=owner.request['source_sha256'])))
+                    (target/'run-result.json').write_text(json.dumps(dict(status='completed', source_sha256=owner.request['source_sha256'],
+                        detail=dict(stand_in_version=stand_in))))
                     if owner.mode == 'source_mutation':
                         owner.fixture.vrf.write_bytes(b'source changed during decoder')
                 else:
@@ -1281,6 +1290,53 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(result['status'], 'unsupported_version')
         self.assertEqual([s['stage'] for s in result['stages']], ['metadata'])
         self.assertNotIn('published_manifest_path', result)
+
+    def set_build(self, version):
+        self.build = '++Ares-Core+release-' + version
+        path = self.fixture.export / 'manifest.json'
+        path.write_text(json.dumps(self.worker.load(path) | {'replay_build': self.build}))
+        self.request['inventory']['maps'][0]['replay_builds'] = [self.build]
+
+    def test_newer_version_without_a_working_transform_is_refused_in_one_sentence(self):
+        self.set_build('13.12')
+        self.candidates = ['++Ares-Core+release-13.11']
+        result = self.prepare()
+        self.assertEqual((result['status'], result['error_code']), ('unsupported_version', 'unsupported_replay_version'))
+        self.assertEqual(result['message'], 'This replay is from VALORANT 13.12, which is newer than this Valorant Director can read. '
+                         'Get a newer Valorant Director, then choose Retry.')
+        self.assertEqual([s['stage'] for s in result['stages']], ['metadata', 'decode'])
+        self.assertFalse(Path(self.request['publish_root']).exists())
+
+    def test_unknown_version_that_reads_cleanly_is_ready_and_marked_not_tested(self):
+        self.set_build('13.07')
+        self.candidates = ['++Ares-Core+release-13.06', '++Ares-Core+release-13.08']
+        self.readable_as = '++Ares-Core+release-13.08'
+        result = self.prepare()
+        self.assertEqual(result['status'], 'ready', result)
+        self.assertEqual(self.tried, self.candidates)
+        self.assertIs(result['version_tested'], False)
+        self.assertTrue(result['message'].endswith('Not tested with this game version.'))
+        pack = self.worker.load(result['published_manifest_path'])
+        self.assertEqual((pack['build'], pack['preparation']['version_tested']), (self.build, False))
+        reused = self.prepare('-again')
+        self.assertEqual((reused['status'], reused['version_tested'], reused['stages']), ('ready', False, []))
+        self.assertIn('Not tested with this game version.', reused['message'])
+
+    def test_unknown_version_whose_match_fails_validation_names_the_version(self):
+        self.set_build('13.12')
+        self.candidates = [self.build.replace('13.12', '13.11')]
+        self.readable_as, self.mode = self.candidates[0], 'validator_failure'
+        result = self.prepare()
+        self.assertEqual(result['error_code'], 'unsupported_replay_version')
+        self.assertIn('VALORANT 13.12', result['message'])
+        self.assertFalse(Path(self.request['publish_root']).exists())
+
+    def test_known_but_never_tested_version_is_marked_and_a_tested_one_is_not(self):
+        self.assertIs(self.prepare()['version_tested'], True)
+        self.set_build('13.11')
+        self.request['publish_root'] = str(self.root/'cache-13-11/packs')
+        result = self.prepare('-13-11')
+        self.assertEqual((result['status'], result['version_tested']), ('ready', False), result)
 
     def test_partial_parser_never_runs_builders_or_publishes(self):
         self.mode = 'partial_parser'
