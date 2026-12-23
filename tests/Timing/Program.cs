@@ -2424,6 +2424,7 @@ static class Program
         matchType.GetField("<Players>k__BackingField", All)!.SetValue(match, players);
         matchType.GetField("<Rounds>k__BackingField", All)!.SetValue(match, Array.CreateInstance(type("MatchRound"), 0));
         matchType.GetField("<Kills>k__BackingField", All)!.SetValue(match, Array.CreateInstance(type("MatchKill"), 0));
+        matchType.GetField("<Deaths>k__BackingField", All)!.SetValue(match, Array.CreateInstance(type("MatchKill"), 0));
         object? catalog = null;
         Exception? failure = null;
         var matchCache = matchType.GetField("bundled", All)!.GetValue(null)!;
