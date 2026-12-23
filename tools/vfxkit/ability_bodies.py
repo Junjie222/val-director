@@ -99,8 +99,8 @@ def pose(clips, path, role):
 
 
 def named_in(source, path):
-    """The clips a montage names, or the clip itself."""
-    return [source.name(package_of(s['Animation'])) for slot in (source.facts(path) or {}).get('Slots') or [] for s in slot['Segments'] if s.get('Animation')] or [source.name(path)]
+    """A montage or clip, with the clips the montage names."""
+    return [source.name(package_of(s['Animation'])) for slot in (source.facts(path) or {}).get('Slots') or [] for s in slot['Segments'] if s.get('Animation')] + [source.name(path)]
 
 
 def compact(clips, used):

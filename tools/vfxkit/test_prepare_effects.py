@@ -237,6 +237,12 @@ class PrepareEffectsTests(unittest.TestCase):
         listed, = manifest['ability_supplements']; raw = (self.root / 'pack' / listed['file']).read_bytes(); self.assertEqual((listed['agent'], listed['sha256']), ('Alpha', hashlib.sha256(raw).hexdigest()))
         self.assertEqual(self.bundle('manifest.json')['ability_supplements'], [{'agent': 'Alpha', 'file': 'ability-3p/supplement.json', 'sha256': listed['sha256']}])
 
+    def test_a_montage_is_written_so_that_the_program_can_play_it(self):
+        name = next(n for n, d in self.game.items() if n.rsplit('/', 1)[1] == 'TP_Alpha_Dash_North_Montage'); cast = next(n for n, d in self.game.items() if n.rsplit('/', 1)[1] == 'TP_Alpha_Dash_NorthWest_Montage')
+        self.game[name]['Objects'][0]['Data']['Properties']['BlendOut'] = {'BlendTime': -.2}; self.game[cast]['Facts']['Slots'][0]['Segments'][0]['AnimPlayRate'] = -1.0; manifest = self.run_kit()
+        route, = [r for r in self.supplement()['third_person'] if r['fxc'].endswith('_Dash')]; self.assertEqual((route['montage'], route['blend_out']), ('TP_Alpha_Dash_North_Montage', 0.0))
+        self.assertIn('third-person movement not readable: TP_Alpha_Dash_NorthWest_Montage (played backwards, which the program does not show)', [r['reason'] for r in manifest['left_out']])
+
     def test_every_third_person_clip_lies_on_its_skeleton_inside_the_file(self):
         self.run_kit(); document = self.supplement(); folder = self.root / 'pack/Alpha/ability-3p'; raw = (folder / document['animation_binary']['file']).read_bytes()
         self.assertEqual((raw[:8], hashlib.sha256(raw).hexdigest()), (b'MVMPOV01', document['animation_binary']['sha256'])); self.assertEqual(sum(c['frames'] * len(c['bones']) * 40 for c in document['clips']) + 16, len(raw))
