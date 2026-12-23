@@ -24,6 +24,7 @@ sealed class ReplayPack
  internal required string Id {get;init;}internal required string Title {get;init;}internal required string ReplaySha256 {get;init;}internal required long ReplayBytes {get;init;}
  internal required string Build {get;init;}internal required long DurationMs {get;init;}internal required string MapCodename {get;init;}internal required string MapName {get;init;}
  internal PreparedMapPin? MapPin {get;init;}
+ internal ReplayStandIns? StandIns {get;init;}internal bool VersionTested {get;init;}=true;
  internal PreparedAgentSelection? AgentSelection {get;init;}
  internal string? CachedManifestSha256 {get;init;}
  internal required string ReplayPath {get;init;}internal required bool BuiltIn {get;init;}internal string? Root {get;init;}
@@ -38,6 +39,8 @@ sealed class ReplayPack
  internal string AbsentReason(string layer)=>Absent.TryGetValue(layer,out var r)?r:"not staged for this replay";
  public override string ToString()=>$"{MapName} · {Id}";
 }
+// What the preparation could not find on this PC: the match's own flat map, and agents without assets for its game version.
+sealed record ReplayStandIns(MapPack? FlatMap,IReadOnlyList<string> Agents);
 sealed class MapPack
 {
  internal required string Codename {get;init;}internal required string Name {get;init;}internal required bool BuiltIn {get;init;}internal required bool Placeholder {get;init;}
@@ -87,7 +90,9 @@ sealed class MapPack
   ["lamps"]=new{file="source-lights/pitt-lights.bin",sha256=GpuWorldRenderer.LampsSha256},
   ["emissive"]=new{file="source-emissive/emissive.json",sha256=GpuWorldRenderer.EmissiveSha256}
  });
- internal string Describe=>Placeholder?$"{Name} · placeholder footprint, map not built yet":Name;
+ // A flat map made from the match's own player paths. It can be opened; other placeholders cannot.
+ internal bool Flat {get;init;}
+ internal string Describe=>Flat?Name+" · flat map":Placeholder?$"{Name} · placeholder footprint, map not built yet":Name;
 }
 sealed record AgentPack(string Root,IReadOnlyList<JsonElement> Players,IReadOnlyList<JsonElement> Pov,string[]? ReplayBuilds=null)
 {internal IEnumerable<string> PlayerCodes=>Players.Select(p=>p.GetProperty("code").GetString()!);internal IEnumerable<string> PovCodes=>Pov.Select(p=>p.GetProperty("code").GetString()!);}
@@ -195,6 +200,10 @@ static class ReplayPacks
  {
   if(pack.SourceMap is not null)return pack.SourceMap;
   if(pack.BuiltIn)return Pitt;
+  // Without a map prepared for its version, a match uses the same map from another version, then its own flat map.
+  if(pack.StandIns?.FlatMap is { } flat)
+   return Maps.Where(m=>!m.Placeholder&&string.Equals(m.Codename,pack.MapCodename,StringComparison.OrdinalIgnoreCase)&&File.Exists(m.ScenePath))
+    .OrderByDescending(m=>MapSupports(m,pack.Build)).ThenBy(m=>m.BuiltIn).FirstOrDefault()??flat;
   if(pack.MapPin is not { } pin)
   {
    return Maps.Where(m=>string.Equals(m.Codename,pack.MapCodename,StringComparison.OrdinalIgnoreCase)&&
@@ -210,6 +219,9 @@ static class ReplayPacks
   if(location is not null&&!PittReceiptPaths.Contains(location,StringComparer.OrdinalIgnoreCase))return null;
   return PittReceiptMatches(pin.ManifestSha256,location)?Pitt:null;
  }
+ internal static bool MapSupports(MapPack map,string build)=>map.BuiltIn?build==Pearl.Build:SupportsMap(map.NativeCompatibility,$"/Game/Maps/{map.Codename}/{map.Codename}",build);
+ // Agent packs made for other game versions: only a match with named stand-in agents may use them.
+ internal static IEnumerable<AgentPack> AgentsForOtherBuilds(string build)=>Agents.Where(pack=>pack.ReplayBuilds is { } builds&&!builds.Contains(build,StringComparer.Ordinal));
  static IEnumerable<string> PittReceiptPaths=>PreparationStorage.PittReceiptPaths(AppContext.BaseDirectory);
  static bool PittReceiptMatches(string pin,string? location)
  {
@@ -366,6 +378,7 @@ static class ReplayPacks
   if(!replay.TryGetProperty("preparation",out var receipt))return null;
   if(receipt.GetProperty("schema").GetString()!="mvm-replay-preparation-receipt-1")throw new InvalidDataException("Unknown prepared replay receipt.");
   var code=map.GetProperty("codename").GetString();var package=map.GetProperty("package").GetString();var pin=receipt.GetProperty("map_inventory");
+  if(pin.ValueKind==JsonValueKind.Null&&receipt.TryGetProperty("stand_ins",out var standIns)&&standIns.GetProperty("map").ValueKind==JsonValueKind.Object)return null;
   if(string.IsNullOrEmpty(code)||code.Length>64||!code.All(c=>char.IsAsciiLetterOrDigit(c)||c=='_')||package!=$"/Game/Maps/{code}/{code}"||
    string.IsNullOrEmpty(build)||pin.GetProperty("codename").GetString()!=code||(pin.TryGetProperty("placeholder",out var placeholder)&&placeholder.GetBoolean())||
    !SupportsMap(pin,package,build,legacyScalarBuild:true))throw new InvalidDataException("Prepared replay map receipt differs from the replay's native map and build.");
@@ -379,6 +392,21 @@ static class ReplayPacks
   }
   return new(package,Hex(pin.GetProperty("manifest_sha256")),location);
  }
+ internal static ReplayStandIns? ReadStandIns(string root,JsonElement replay,string code)
+ {
+  if(!replay.TryGetProperty("preparation",out var receipt)||!receipt.TryGetProperty("stand_ins",out var value))return null;
+  var agents=value.GetProperty("agents").EnumerateArray().Select(a=>a.GetString()??"").ToArray();var flat=value.GetProperty("map");
+  if(agents.Length>MatchTeams.MaxPlayers||agents.Distinct(StringComparer.Ordinal).Count()!=agents.Length||agents.Any(a=>a.Length is 0 or >64||!a.All(c=>char.IsAsciiLetterOrDigit(c)||c=='_'))||
+   (flat.ValueKind==JsonValueKind.Null)!=(receipt.GetProperty("map_inventory").ValueKind!=JsonValueKind.Null)||flat.ValueKind==JsonValueKind.Null&&agents.Length==0)throw new InvalidDataException("Prepared replay stand-ins are malformed.");
+  if(flat.ValueKind==JsonValueKind.Null)return new(null,agents);
+  if(flat.GetProperty("file").GetString()!=FlatMapFile)throw new InvalidDataException("Prepared replay flat map path changed.");
+  var map=ReadMapFile(Inside(root,FlatMapFile),true);
+  if(map.ManifestSha256!=Hex(flat.GetProperty("sha256"))||!map.Placeholder||map.Codename!=code||map.Has("sun"))throw new InvalidDataException("Prepared replay flat map differs from its receipt.");
+  return new(map,agents);
+ }
+ internal const string FlatMapFile="flat-map/flat-map.json";
+ // Older or automatic packs may only know the map's codename.
+ static string PublicMapName(string code,string name)=>name!=code?name:MapPreparationPlan.Maps.FirstOrDefault(m=>m.Package==$"/Game/Maps/{code}/{code}").Name??name;
  internal static ReplayPack ReadReplay(string file)=>ReadReplayBytes(file,ReadManifestBytes(file));
  internal static ReplayPack ReadReplayBytes(string file,byte[] bytes)
  {
@@ -396,7 +424,9 @@ static class ReplayPacks
   return new()
   {
    Id=m.GetProperty("id").GetString()!,Title=m.TryGetProperty("title",out var t)&&t.GetString() is { Length: >0 } title?title:"Owned replay",ReplaySha256=sha,ReplayBytes=m.GetProperty("replay_bytes").GetInt64(),Build=build,
-   DurationMs=duration,MapCodename=map.GetProperty("codename").GetString()!,MapName=map.GetProperty("name").GetString()!,MapPin=ReadMapPin(m,map,build),AgentSelection=PreparedAgentSelection.Read(m),ReplayPath=Inside(root,replay.GetProperty("file").GetString()!),BuiltIn=false,Root=root,
+   DurationMs=duration,MapCodename=map.GetProperty("codename").GetString()!,MapName=PublicMapName(map.GetProperty("codename").GetString()!,map.GetProperty("name").GetString()!),MapPin=ReadMapPin(m,map,build),
+   StandIns=ReadStandIns(root,m,map.GetProperty("codename").GetString()!),VersionTested=!(m.TryGetProperty("preparation",out var prepared)&&prepared.TryGetProperty("version_tested",out var tested)&&tested.ValueKind==JsonValueKind.False),
+   AgentSelection=PreparedAgentSelection.Read(m),ReplayPath=Inside(root,replay.GetProperty("file").GetString()!),BuiltIn=false,Root=root,
    CachedManifestSha256=AutomaticReplayImport.IsCached(file)?Convert.ToHexStringLower(SHA256.HashData(bytes)):null,
    RecordingGuid=rec.GetProperty("character_guid").ValueKind==JsonValueKind.Number?rec.GetProperty("character_guid").GetInt32():null,RecordingBasis=rec.TryGetProperty("basis",out var b)?b.GetString()??"":"",
    EyeOffsetCm=conv.ValueKind==JsonValueKind.Object&&conv.GetProperty("eye_offset_cm").ValueKind==JsonValueKind.Number?conv.GetProperty("eye_offset_cm").GetDouble():null,
@@ -407,13 +437,14 @@ static class ReplayPacks
    Abilities=Layer("abilities"),Cosmetics=Layer("cosmetics"),WeaponState=Layer("weapon_state"),Inspections=Layer("inspections"),MovementState=Layer("movement_state"),Muzzle=Layer("muzzle"),Deaths=Layer("deaths"),DroppedWeapons=Layer("dropped_weapons"),NativeAudio=Layer("native_audio"),RecordedEffects=Layer("recorded_effects"),AbilityPresentation=Layer("ability_presentation"),AbilityMotion=Layer("ability_motion"),Absent=absent
   };
  }
- internal static MapPack ReadMap(string file)
+ internal static MapPack ReadMap(string file)=>ReadMapFile(file,false);
+ static MapPack ReadMapFile(string file,bool flat)
  {
   var root=Path.GetDirectoryName(Path.GetFullPath(file))!;var bytes=ReadManifestBytes(file);var m=Parse(bytes);if(m.GetProperty("schema").GetString()!="mvm-map-pack-1")throw new InvalidDataException("unsupported map pack schema");
   var scene=m.GetProperty("scene");
   var placeholder=m.TryGetProperty("placeholder",out var p)&&p.GetBoolean();var farVistas=MapFarVista.Read(scene);
   if(placeholder&&farVistas.Count!=0)throw new InvalidDataException("Placeholder maps cannot declare far vistas.");
-  return new(){Codename=m.GetProperty("codename").GetString()!,Name=m.GetProperty("name").GetString()!,BuiltIn=false,Placeholder=placeholder,FarVistas=farVistas,
+  return new(){Codename=m.GetProperty("codename").GetString()!,Name=flat?PublicMapName(m.GetProperty("codename").GetString()!,m.GetProperty("name").GetString()!):m.GetProperty("name").GetString()!,Flat=flat,BuiltIn=false,Placeholder=placeholder,FarVistas=farVistas,
    ScenePath=Inside(root,scene.GetProperty("file").GetString()!),SceneSha256=Hex(scene.GetProperty("sha256")),Leaves=scene.TryGetProperty("leaves",out var l)&&l.ValueKind==JsonValueKind.Number?l.GetInt32():null,Root=root,
    ManifestSha256=Convert.ToHexStringLower(SHA256.HashData(bytes)),ManifestPath=Path.GetFullPath(file),NativeCompatibility=m.TryGetProperty("native_compatibility",out var native)?native:default,
    Note=m.TryGetProperty("note",out var n)?n.GetString()??"":"",Layers=m.TryGetProperty("layers",out var y)?y.Clone():default,PlayArea=m.TryGetProperty("play_area",out var a)&&a.ValueKind==JsonValueKind.Object?Box(a):null,

@@ -11,14 +11,14 @@ namespace ValorantMvm;
 static class StudioCapture
 {
  static void Save(byte[] bgra,int w,int h,string file){var b=BitmapSource.Create(w,h,96,96,PixelFormats.Bgra32,null,bgra,w*4);b.Freeze();var e=new PngBitmapEncoder();e.Frames.Add(BitmapFrame.Create(b));using var s=new FileStream(file,FileMode.CreateNew);e.Save(s);}
- public static async Task RunAsync(string root,long timeMs,string mode="ui")
+ public static async Task RunAsync(string root,long timeMs,string mode="ui",string? replayPath=null)
  {
   if(Directory.Exists(root)||File.Exists(root))throw new IOException("Studio capture output must be new.");if(!NativePlacement.Offscreen)throw new InvalidOperationException("Run with MVM_OFFSCREEN=1.");
   if(mode=="photographic-production")PhotographicAcceptance.Validate(root);
   Directory.CreateDirectory(root);var sandbox=Path.Combine(root,"sandbox");var store=new CineProjectStore(Path.Combine(sandbox,"Projects"),Path.Combine(sandbox,"recent-projects.json"));Keybinds.StorageFolder=Path.Combine(sandbox,"keybinds");
   RenderSettings.OutputFolder=Path.Combine(sandbox,"renders");RenderSettings.OpenFolderWhenDone=false;
   if(mode=="photographic-production")ScreenMedia.CacheFolder=Path.Combine(sandbox,"screen-cache");
-  var replay=ReplayViewerLauncher.BundledReplay;CineProjectSession session;
+  var replay=replayPath??ReplayViewerLauncher.BundledReplay;CineProjectSession session;
   if(mode is "photographic-finish" or "photographic-production")
   {
    var project=Environment.GetEnvironmentVariable("MVM_PHOTOGRAPHIC_NATIVE_PROJECT")??throw new InvalidOperationException("Native finish check needs a project snapshot.");replay=Environment.GetEnvironmentVariable("MVM_PHOTOGRAPHIC_NATIVE_REPLAY")??throw new InvalidOperationException("Native finish check needs the replay.");Directory.CreateDirectory(store.ProjectsFolder);var copy=Path.Combine(store.ProjectsFolder,"photographic-check.mvmcine");File.Copy(project,copy);session=store.Open(copy);
@@ -44,6 +44,7 @@ static class StudioCapture
    if(parts.Contains("shapes"))await Shapes(w,root,Shot,timeMs,report);
    if(parts.Contains("speed"))await SpeedPlayback(w,Shot,timeMs,report);
    if(parts.Contains("focus"))await FocusFollows(w,Shot,timeMs,report);
+   if(parts.Contains("roster"))await Roster(w,Shot,timeMs,report);
    if(parts.Contains("views"))await PlayerViews(w,root,Shot,timeMs,report);
    if(parts.FirstOrDefault(p=>p=="shader"||p.StartsWith("shader="))is { } looks)await Shaders(w,root,Shot,Settle,timeMs,looks.Split('=').ElementAtOrDefault(1),report);
    if(parts.Contains("titles"))await Titles(w,root,Shot,report);
@@ -145,6 +146,20 @@ static class StudioCapture
   dialog.Show();try{await Task.Delay(300);SaveWindow(dialog,Path.Combine(root,"shape-render-dialog.png"));}finally{dialog.Close();}w.SetFrameShape(0);
  }
  // The Player camera outside the body: Follow, Follow from the front and Wide of the player whose kill is nearest to the asked time.
+ // Every player of the open match through their own camera, then the shot camera beside one of them: roster, strip, bodies, arms and map.
+ static async Task Roster(StudioWindow w,Func<string,Task> shot,long at,List<object> report)
+ {
+  var match=w.MatchForChecks;var map=ReplayPacks.MapFor(w.Replay)!;
+  report.Add(new{Kind="match",Players=match.Players.Count,Rounds=match.Rounds.Count,Kills=match.Kills.Count,w.Replay.MapName,FlatMap=map.Flat,MissingAgents=w.Replay.StandIns?.Agents,w.Replay.VersionTested,Note=StudioLauncher.StandInNote(w.Replay,map)});
+  foreach(var player in match.Players)
+  {
+   var alive=match.AliveIntervals(player.Index).Where(a=>a.End-a.Start>2000).OrderBy(a=>Math.Abs((a.Start+a.End)/2-at)).FirstOrDefault();if(alive.End==0){report.Add(new{Kind="roster",player.Index,player.AgentCodename,Seen=false});continue;}
+   w.SelectTab(1);w.SelectPlayer(player.Index);w.SeekTo((alive.Start+alive.End)/2);await shot($"player-{player.Index}");
+   report.Add(new{Kind="roster",player.Index,player.AgentCodename,player.Team,Seen=true,w.TimeMs,Equipment=match.EquipmentAt(player.Index,w.TimeMs),Strip=w.Strip.ChipRectForChecks(player.Index) is not null,Frame=w.Current is not null});
+  }
+  var kill=match.Kills.OrderBy(k=>Math.Abs(k.TimeMs-at)).FirstOrDefault();if(kill is null)return;
+  w.SelectTab(1);w.SelectPlayer(kill.Victim);w.SeekTo(kill.TimeMs-1500);w.SetPlayerView(PlayerView.Follow);await shot("follow-victim");w.SelectPlayer(kill.Killer);w.SeekTo(kill.TimeMs-300);await shot("follow-killer");
+ }
  static async Task PlayerViews(StudioWindow w,string root,Func<string,Task> shot,long at,List<object> report)
  {
   var kill=w.ClipSource().Kills.OrderBy(k=>Math.Abs(k.StartMs-at)).First();w.SelectTab(1);w.SelectPlayer(kill.Player);w.SeekTo(kill.StartMs-120);w.ShowPropertySection("camera");

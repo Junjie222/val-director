@@ -698,6 +698,11 @@ sealed partial class LoaderWindow : Window
    var why=new DockPanel{Margin=new(0,12,0,0)};var g=Glyph("\uE7BA",12,MutedB);g.Margin=new(0,2,9,0);g.VerticalAlignment=VerticalAlignment.Top;why.Children.Add(g);
    why.Children.Add(Txt(demo.UnsupportedReason??"This demo cannot be loaded by this build.",12.5,MutedB,null,double.PositiveInfinity,true));middle.Children.Add(why);
   }
+  if(ok&&demo.Note is { } note)
+  {
+   var line=new DockPanel{Margin=new(0,12,0,0)};var g=Glyph("\uE946",12,MutedB);g.Margin=new(0,2,9,0);g.VerticalAlignment=VerticalAlignment.Top;line.Children.Add(g);
+   line.Children.Add(Txt(note,12.5,MutedB,null,double.PositiveInfinity,true));middle.Children.Add(line);
+  }
   if(ok&&demo.Layers.Count>0)
   {
    var layers=new WrapPanel{Margin=new(0,12,0,0)};

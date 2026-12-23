@@ -33,7 +33,7 @@ public sealed class RecordedMovementState
   if(root.GetProperty("schema").GetString()=="mvm-recorded-movement-modes-2"&&!builtIn)return LoadGenerations(root,layer,pack,roster);
   if(root.GetProperty("schema").GetString()!="mvm-recorded-movement-modes-1"||root.GetProperty("source_replay_sha256").GetString()!=(builtIn?CosmeticData.ReplaySha256:pack.ReplaySha256)||root.GetProperty("mode_packing_validated").GetBoolean())throw new InvalidDataException("Recorded movement-state identity changed.");
   var rows=root.GetProperty("raw_fields").EnumerateArray().Select(x=>new{Guid=x.GetProperty("actor").GetInt32(),Time=x.GetProperty("time_ms").GetInt64(),Mode=x.GetProperty("mode_raw").GetInt32(),Packet=x.GetProperty("packet").GetInt32(),Line=x.GetProperty("line").GetInt32()}).ToArray();
-  if((builtIn?rows.Length!=582:rows.Length!=layer.Count("rows"))||rows.Any(r=>r.Mode is not(1 or 3))||rows.Select(r=>r.Guid).Distinct().Count()!=10)throw new InvalidDataException("Recorded movement-state coverage changed.");
+  if((builtIn?rows.Length!=582:rows.Length!=layer.Count("rows"))||rows.Any(r=>r.Mode is not(1 or 3))||(builtIn?rows.Select(r=>r.Guid).Distinct().Count()!=10:rows.Length==0||rows.Any(r=>!roster.Contains(r.Guid))))throw new InvalidDataException("Recorded movement-state coverage changed.");
   var result=new Dictionary<int,Observation[]>();
   foreach(var group in rows.GroupBy(r=>r.Guid))
   {
@@ -66,10 +66,10 @@ public sealed class RecordedMovementState
   using var canonical=JsonDocument.Parse(bytes);
   var players=canonical.RootElement.GetProperty("players").EnumerateArray().ToArray();
   var mapped=root.GetProperty("players").EnumerateArray().ToArray();
-  Require(players.Length==10&&mapped.Length==10&&roster.Length==10&&roster.Distinct().Count()==10,"generation roster");
+  Require(roster.Length is >=1 and <=10&&players.Length==roster.Length&&mapped.Length==roster.Length&&roster.Distinct().Count()==roster.Length,"generation roster");
   var ownership=new Dictionary<int,(int Root,Pawn Span)>();
   var playerSpans=new Dictionary<int,Pawn[]>();
-  for(var i=0;i<10;i++)
+  for(var i=0;i<roster.Length;i++)
   {
    var p=players[i];var m=mapped[i];var primary=roster[i];
    Require(p.GetProperty("index").GetInt32()==i&&m.GetProperty("index").GetInt32()==i&&

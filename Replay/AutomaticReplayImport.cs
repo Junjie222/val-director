@@ -23,7 +23,7 @@ static class AutomaticReplayImport
   return Revision;
  }
  internal static string CacheRoot=>PreparationStorage.CacheRoot(AppContext.BaseDirectory);
- internal static void Start(Application application)
+ internal static void Start(Application application,string? sourceFolder=null)
  {
   if(service is not null)return;
   var bundle=Path.Combine(AppContext.BaseDirectory,"replay-tools","preparation-tools.json");
@@ -32,7 +32,7 @@ static class AutomaticReplayImport
   {
    var worker=new ReplayPreparationService(new ReplayPreparationOptions
    {
-    AppRoot=AppContext.BaseDirectory,WorkspaceRoot=PreparationStorage.ResolveRoot(AppContext.BaseDirectory),SourceFolder=DemoDiscovery.DefaultFolder,CacheRoot=CacheRoot,BundleManifestPath=bundle,
+    AppRoot=AppContext.BaseDirectory,WorkspaceRoot=PreparationStorage.ResolveRoot(AppContext.BaseDirectory),SourceFolder=sourceFolder??DemoDiscovery.DefaultFolder,CacheRoot=CacheRoot,BundleManifestPath=bundle,
     InventoryProvider=()=>AutomaticReplayInventory.Create(AppContext.BaseDirectory),
     ValidatePublishedPackAsync=ValidatePackBytesAsync,
     IsInstalledReplaySha=sha=>ReplayPacks.ForSha(sha) is { } pack&&(pack.BuiltIn||pack.Root is { } root&&!IsCached(root)),
@@ -216,6 +216,7 @@ static class AutomaticReplayImport
   return new(path,Path.GetFileName(path),"VALORANT replay",[("SHA-256",sha[..12]+"…")],false,item?.Message??unavailable??"Waiting for automatic replay preparation.")
    {Sha256=sha,PreparationState=item?.State??(service is null?null:ReplayPreparationState.Queued)};
  }
+ internal static bool Running=>service is not null;
  internal static string Badge(ReplayPreparationState state)=>state switch
  {
   ReplayPreparationState.WaitingForFile=>"Waiting for file",ReplayPreparationState.Queued=>"Queued",
@@ -232,6 +233,7 @@ static class AutomaticReplayImport
   var lines=new List<string>{Path.GetFileName(path),Badge(item.State),item.Stage,item.Message};
   if(item.Sha256 is { } sha)lines.Add("Replay SHA-256: "+sha);
   if(item.MatchPrepared)lines.Add("Match data is prepared. Assets are checked separately.");
+  if(item.ErrorDetail is { } detail)lines.Add("Technical detail: "+detail);
   if(item.DetailsDirectory is { } directory)lines.Add("Preparation folder: "+directory);
   if(item.LogPaths is { } logs)lines.AddRange(logs.Select(log=>"Log: "+log));
   if(item.UnavailableLayers is { } layers)lines.AddRange(layers.Select(layer=>"Unavailable: "+layer));

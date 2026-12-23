@@ -10,7 +10,9 @@ namespace ValorantMvm;
 sealed record DemoInfo(string Path,string Title,string Subtitle,IReadOnlyList<(string Label,string Value)> Facts,bool Supported,string? UnsupportedReason)
 {public long DurationMs {get;init;} public string? Sha256 {get;init;} public bool InspectionPending {get;init;} public ReplayPreparationState? PreparationState {get;init;}
  // What a ready replay brings: movement, shots, abilities, deaths, sounds.
- public IReadOnlyList<(string Label,bool Present)> Layers {get;init;}=[];}
+ public IReadOnlyList<(string Label,bool Present)> Layers {get;init;}=[];
+ // What stands in for something this PC does not have, and what to do about it.
+ public string? Note {get;init;}}
 // ProjectPath set = open that project; NewProjectName+NewProjectFolder set = create it (StudioStartup.CreateProject writes it before the demo loads).
 sealed record LoaderChoice(string DemoPath,string? ProjectPath,string? NewProjectName,string? NewProjectFolder);
 // One loading step: expected seconds (its weight in the bar) and the InitProfile marks that complete it.

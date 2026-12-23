@@ -61,8 +61,17 @@ internal static class GeneralPovWeapon
    "Bucky" or "PumpShotgun"=>"PumpShotgun","Judge" or "AutoShotgun" or "AutomaticShotgun"=>"AutoShotgun",
    "DMR" or "Guardian"=>"DMR","Ghost" or "Luger" or "LugerPistol"=>"Luger","Sheriff" or "Revolver" or "RevolverPistol"=>"Revolver",
    "Shorty" or "Slim" or "SawedOffShotgun"=>"Slim","Operator" or "Boltsniper" or "BoltSniper"=>"Boltsniper","Marshal" or "Leversniper" or "LeverSniperRifle"=>"Leversniper",
-   "Spectre" or "MP5" or "SubMachineGun_MP5"=>"MP5","Ability_Melee_Base" or "Melee"=>"Melee",_=>null
+   "Spectre" or "MP5" or "SubMachineGun_MP5"=>"MP5","Ability_Melee_Base" or "Melee"=>"Melee",_=>standInGuns.GetValueOrDefault(equipment)
   };
+ }
+ // A gun this app does not know (a newer patch) is drawn as the default gun of its recorded class folder; its recorded name stays as it is.
+ static readonly System.Collections.Concurrent.ConcurrentDictionary<string,string> standInGuns=new(StringComparer.Ordinal);
+ internal static void RegisterGun(string name,string classPath)
+ {
+  const string guns="/Game/Equippables/Guns/";if(!classPath.StartsWith(guns,StringComparison.Ordinal)||name.Length==0||EquipmentClass(name) is not null)return;
+  var family=classPath[guns.Length..].Split('/')[0];
+  var code=family switch{"Rifles"=>"AK","Sidearms"=>"BasePistol","SubMachineGuns"=>"MP5","Shotguns"=>"PumpShotgun","SniperRifles"=>"Boltsniper","HvyMachineGuns"=>"LMG",_=>null};
+  if(code is not null)standInGuns.TryAdd(name,code);
  }
  static IReadOnlyDictionary<string,Asset> LoadAssets()
  {
