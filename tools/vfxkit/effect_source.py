@@ -45,11 +45,11 @@ def reference(value, *classes):
 
 class Source:
     def __init__(self, folders, keep=96):
-        self.keep = keep; self.cache = OrderedDict(); self.rows = {}; self.classes = []; self.unreadable = []; self.names = {}
+        self.keep = keep; self.cache = OrderedDict(); self.rows = {}; self.classes = []; self.unreadable = []; self.names = {}; self.enums = {}
         for folder in folders:
             folder = Path(folder); results = json.loads(long_path(folder / 'export-results.json').read_text(encoding='utf-8'))
             if results.get('Schema') != 'mvm-effect-export-1' or results.get('Failed'): raise ValueError('This is not a finished effect export: ' + folder.name)
-            self.classes += [x for x in results['Classes'] if x not in self.classes]; self.unreadable += results.get('Unreadable') or []
+            self.classes += [x for x in results['Classes'] if x not in self.classes]; self.unreadable += results.get('Unreadable') or []; self.enums.update(results.get('Enums') or {})
             for row in results['Packages']:
                 name = row['Package']
                 if name not in self.rows or (self.rows[name][1].get('Error') and not row.get('Error')): self.rows[name] = (folder, row)

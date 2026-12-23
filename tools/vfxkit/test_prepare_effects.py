@@ -42,8 +42,8 @@ def simple(kind, type_, name, props=None, facts=None, file=None, **extra):
     return {'Kind': kind, 'Objects': [{'Ordinal': 0, 'Name': name, 'Type': type_, 'Data': {'Type': type_, 'Name': name, 'Properties': props or {}, **extra}}], **({'Facts': facts} if facts else {}), **({'_file': file} if file else {})}
 
 
-def particle(name, material):
-    own = f'{A}VFX/{name}'; rows = [(name, 'ParticleSystem', {'Emitters': [ref('ParticleSpriteEmitter', own + '.1', 'E')]}), ('E', 'ParticleSpriteEmitter', {'EmitterName': 'Glow', 'LODLevels': [ref('ParticleLODLevel', own + '.2', 'L')]}),
+def particle(name, material, folder=A + 'VFX/'):
+    own = folder + name; rows = [(name, 'ParticleSystem', {'Emitters': [ref('ParticleSpriteEmitter', own + '.1', 'E')]}), ('E', 'ParticleSpriteEmitter', {'EmitterName': 'Glow', 'LODLevels': [ref('ParticleLODLevel', own + '.2', 'L')]}),
             ('L', 'ParticleLODLevel', {'RequiredModule': ref('ParticleModuleRequired', own + '.3', 'R'), 'SpawnModule': ref('ParticleModuleSpawn', own + '.4', 'P'), 'Modules': []}),
             ('R', 'ParticleModuleRequired', {'Material': ref('MaterialInstanceConstant', material)}), ('P', 'ParticleModuleSpawn', {'Rate': {'Distribution': ref('DistributionFloatConstant', own + '.5', 'D'), 'Table': {}}}), ('D', 'DistributionFloatConstant', {'Constant': 12.5})]
     return {'Kind': 'particle', 'Objects': [{'Ordinal': i, 'Name': n, 'Type': t, 'Data': {'Type': t, 'Name': n, 'Properties': p}} for i, (n, t, p) in enumerate(rows)]}
@@ -83,12 +83,35 @@ def game():
     }
 
 
+def guns():
+    """What belongs to no agent in the made-up installation: a gun with its flash, its bullet, a wall impact and a character hit."""
+    core, gun, wall = '/Game/Equippables/Guns/_Core/', '/Game/Equippables/Guns/Rifles/Toy/', '/Game/Blueprints/Weapons/'; tag = lambda name: name + '_7_' + 'A0' * 16
+    hit = lambda system: {tag(key): {'ParticleSystem': ref('ParticleSystem', system), 'ScaleDistance': ref('CurveFloat', '/Game/VFX/Curves/Size_CURVE'), 'Orientation': 'Out'} for key in ('HeadDamage', 'BodyDamage', 'LegDamage', 'HeadKill', 'BodyKill', 'LegKill')}
+    flash_material = {**simple('material', 'MaterialInstanceConstant', 'MI_Flash', {'Parent': ref('Material', gun + 'S0/VFX/M_Flash'), 'TextureParameterValues': [{'ParameterInfo': {'Name': 'Emissive Color'}, 'ParameterValue': ref('Texture2D', gun + 'S0/VFX/T_Flash')}]})}
+    return {
+        core + 'Gun': blueprint('Gun', objects=[('FiringState_GEN_VARIABLE', 'FiringStateComponent', {'FiringRate': 1.0, 'ProjectileTuning': {'ProjectilesPerShot': 2}})]),
+        gun + 'ToyRifle': blueprint('ToyRifle', core + 'Gun', objects=[('FiringState_GEN_VARIABLE', 'FiringStateComponent', {'FiringRate': 9.5, 'ProjectileTuning': {'ProjectileFired': ref('BlueprintGeneratedClass', gun + 'Projectile_Toy.0', 'Projectile_Toy_C')}, 'StateEffects': [{'Effect': {'EffectType': ref('BlueprintGeneratedClass', gun + 'FXC_Toy_Silenced_Fire.0', 'FXC_Toy_Silenced_Fire_C')}}]})]),
+        gun + 'FXC_Toy_Silenced_Fire': blueprint('FXC_Toy_Silenced_Fire', objects=[('Flash_GEN_VARIABLE', 'Comp_FXC_Gun_Firing_VFX_C', {'FiringParticleFrequency': 'Once', 'FXs1P': [{tag('FX'): {'AssetPathName': gun + 'S0/VFX/MFlash_Toy.MFlash_Toy'}, tag('AttachPointName'): 'MuzzlePoint', tag('ErrorType'): 'E0'}]})]),
+        core + 'Projectile_Gun': blueprint('Projectile_Gun', objects=[('WallPenetrationComponent_GEN_VARIABLE', 'WallPenetrationComponent', {'ImpactEffects': {'ImpactEffects': ref('BlueprintGeneratedClass', wall + 'FXC_Impact_Toy.0', 'FXC_Impact_Toy_C'), 'ImpactEffects[1]': ref('BlueprintGeneratedClass', wall + 'FXC_Impact_Toy_NoPen.0', 'FXC_Impact_Toy_NoPen_C')}})]),
+        gun + 'Projectile_Toy': blueprint('Projectile_Toy', core + 'Projectile_Gun'),
+        wall + 'FXC_Impact_Toy': blueprint('FXC_Impact_Toy', defaults={'ImpactParticleMap': [{'Key': 'EAresSurfaceType::Toy_Wood', 'Value': {'ParticleSystem': ref('ParticleSystem', gun + 'S0/VFX/MFlash_Toy'), 'ScaleDistance': ref('CurveFloat', '/Game/VFX/Curves/Size_CURVE'), 'Orientation': 'Out'}}], 'ImpactDecalMap': [{'Key': 'EAresSurfaceType::Toy_Wood', 'Value': {'DecalMaterial': ref('MaterialInstanceConstant', gun + 'S0/VFX/MI_Flash'), 'DecalSize': 4.0}}]}),
+        wall + 'FXC_Impact_Toy_NoPen': blueprint('FXC_Impact_Toy_NoPen', wall + 'FXC_Impact_Toy'),
+        CORE + 'FXC_CharacterImpact_Base': blueprint('FXC_CharacterImpact_Base', defaults={'Non Blood Particles': hit(gun + 'S0/VFX/MFlash_Toy'), 'Non-Blood 3P Particles': hit(A + 'VFX/PS_Glow')}),
+        '/Game/VFX/Curves/Size_CURVE': simple('curve', 'CurveFloat', 'Size_CURVE', {'FloatCurve': {'Keys': [{'Time': 0.0, 'Value': 1.0}]}}),
+        '/Game/Environment/PhysicalMaterials/M_ToyWood': simple('', 'PhysicalMaterial', 'M_ToyWood', {'SurfaceType': 'EPhysicalSurface::SurfaceType6'}),
+        gun + 'S0/VFX/MFlash_Toy': particle('MFlash_Toy', gun + 'S0/VFX/MI_Flash', gun + 'S0/VFX/'),
+        gun + 'S0/VFX/MI_Flash': flash_material, gun + 'S0/VFX/T_Flash': simple('texture', 'Texture2D', 'T_Flash', facts={'Name': 'T_Flash', 'SRGB': True, 'Compression': 'TC_Default'}, file=('.png', png(colour=90))),
+        gun + 'S0/VFX/M_Flash': simple('material', 'Material', 'M_Flash', ReferencedTextures=[ref('Texture2D', '/Engine/EngineMaterials/DefaultDiffuse')], CachedExpressionData={'RuntimeEntries' + (f'[{i}]' if i else ''): {'ParameterInfoSet': [{'Name': 'Use Alpha Channel'}] if i == 7 else []} for i in range(8)} | {'StaticSwitchValues': [True]}),
+        '/Game/Equippables/Bomb/FXC_Toy_Plant': blueprint('FXC_Toy_Plant', objects=[('Fx_GEN_VARIABLE', 'ParticleSystemComponent', {'Template': ref('ParticleSystem', A + 'VFX/PS_Glow')})]),
+    }
+
+
 def file_name(path): return S + path[6:] + '.uasset'
 
 
 class PrepareEffectsTests(unittest.TestCase):
     def setUp(self):
-        folder = tempfile.TemporaryDirectory(); self.addCleanup(folder.cleanup); self.root = Path(folder.name); self.calls = []; self.failing = {}; self.stop_at = None; self.game = game(); self.agents = ('Alpha', 'Beta')
+        folder = tempfile.TemporaryDirectory(); self.addCleanup(folder.cleanup); self.root = Path(folder.name); self.calls = []; self.failing = {}; self.stop_at = None; self.enums = {'EAresSurfaceType': {'0': 'EAresSurfaceType::Default', '6': 'EAresSurfaceType::Toy_Wood', '7': 'EAresSurfaceType::EAresSurfaceType_MAX'}}; self.game = game() | guns(); self.agents = ('Alpha', 'Beta')
         for name in ('progress', 'log'): patch = mock.patch.object(kit, name, lambda text: None); patch.start(); self.addCleanup(patch.stop)
 
     def native(self, tool, arguments, minutes):
@@ -110,7 +133,7 @@ class PrepareEffectsTests(unittest.TestCase):
             target = folder / 'packages' / (stem + '.json'); target.parent.mkdir(parents=True, exist_ok=True)
             if not error: target.write_text(json.dumps({'Package': path, **document}), encoding='utf-8')
             rows.append({'Package': path, 'Kind': document['Kind'], 'File': None if error else f'packages/{stem}.json', 'Files': files, 'Error': error})
-        (folder / 'export-results.json').write_text(json.dumps({'Schema': 'mvm-effect-export-1', 'Failed': False, 'Classes': classes, 'Unreadable': [], 'Packages': rows}), encoding='utf-8'); return 0, ['exit=0']
+        (folder / 'export-results.json').write_text(json.dumps({'Schema': 'mvm-effect-export-1', 'Failed': False, 'Classes': classes, 'Unreadable': [], 'Enums': self.enums, 'Packages': rows}), encoding='utf-8'); return 0, ['exit=0']
 
     def run_kit(self, wanted='Alpha'):
         kit.prepare(kit.Run(self.root / 'work', self.native), self.root / 'pack', VERSION, 'animation', 'effect', wanted)
@@ -174,6 +197,42 @@ class PrepareEffectsTests(unittest.TestCase):
     def test_without_animations_the_effects_are_still_made(self):
         self.failing = {'Alpha/clips': 'out of memory'}; self.run_kit(); self.assertFalse((self.root / 'pack/Alpha/ability-pov').exists()); self.assertTrue(self.bundle()['particles'])
 
+    def common(self, name): return json.loads((self.root / 'pack/Common' / name).read_text(encoding='utf-8'))
+
+    def test_guns_spike_and_orbs_are_one_shared_bundle(self):
+        row, = self.run_kit()['shared']; folder = self.root / 'pack'
+        self.assertEqual((row['code'], row['manifest'], row['guns'], row['muzzle'], row['hits'], row['impacts']), ('Common', 'Common/native-vfx.json', 1, 'Common/muzzle/native-muzzle-profiles.json', 'Common/hits/native-vfx.json', 'Common/impacts/world-impacts.json'))
+        self.assertIn('/Game/Equippables/Bomb/FXC_Toy_Plant', self.common('native-vfx.json')['actors']); pinned = self.common('manifest.json')
+        self.assertEqual(sorted(f['file'] for f in pinned['files']), sorted(p.relative_to(folder / 'Common').as_posix() for p in (folder / 'Common').rglob('*') if p.is_file() and p.relative_to(folder / 'Common').as_posix() not in ('manifest.json', 'native-vfx.json')))
+        self.assertEqual(kit.common_job([file_name(p) for p in self.game])['roots'], sorted({*kit.SKELETONS, *(file_name(p) for p in self.game if p.startswith(('/Game/Equippables/Guns/Rifles/Toy/')) and '/S0/' not in p or p.startswith(('/Game/Environment/', '/Game/Equippables/Bomb/')) or p.rsplit('/', 1)[-1] == 'FXC_CharacterImpact_Base')}))
+
+    def test_a_gun_fires_its_own_effect_with_the_parents_other_values(self):
+        self.run_kit(); document = self.common('muzzle/native-muzzle-profiles.json'); gun, = document['variants']; state, = gun['states']; toy = '/Game/Equippables/Guns/Rifles/Toy/'
+        self.assertEqual((gun['weapon_code'], gun['source_forced_silencer'], state['fire_fxc'], state['firing_rate'], state['projectiles_per_shot'], state['projectile'], document['shots']), ('Toy', True, toy + 'FXC_Toy_Silenced_Fire', 9.5, 2, toy + 'Projectile_Toy', []))
+        binding, = document['components'][0]['bindings']; self.assertEqual((binding['perspective'], binding['particle'], binding['attach_point'], binding['error_type']), ('FXs1P', toy + 'S0/VFX/MFlash_Toy', 'MuzzlePoint', 'E0'))
+        picture, = self.common('muzzle/materials-manifest.json')['materials']; self.assertEqual((picture['native_texture_path'], picture['switches'], picture['alpha_basis'].startswith('best guess')), (toy + 'S0/VFX/T_Flash', {'Use Alpha Channel': True}, False))
+
+    def test_hits_and_impacts_keep_the_games_tables(self):
+        self.run_kit(); toy = '/Game/Equippables/Guns/Rifles/Toy/'; tables = self.common('hits/confirmed-character-selector.json')
+        self.assertEqual((sorted(self.common('hits/native-vfx.json')['particles']), tables['selection_tables']['Non Blood Particles']['HeadKill']['orientation'], list(tables['curves'])), ([A + 'VFX/PS_Glow', toy + 'S0/VFX/MFlash_Toy'], 'Out', ['/Game/VFX/Curves/Size_CURVE']))
+        impacts = self.common('impacts/world-impacts.json'); wall = '/Game/Blueprints/Weapons/FXC_Impact_Toy'
+        self.assertEqual((impacts['surface_names'], impacts['physical_materials']), ({'0': 'Default', '6': 'Toy_Wood'}, {'/Game/Environment/PhysicalMaterials/M_ToyWood': 6}))
+        self.assertEqual((impacts['bullets'], impacts['guns']), ({toy + 'Projectile_Toy': {'entry': wall, 'stop': wall + '_NoPen'}}, {'Toy': {'FiringState_GEN_VARIABLE': toy + 'Projectile_Toy'}}))
+        self.assertEqual((impacts['classes'][wall + '_NoPen']['particles']['Toy_Wood']['particle'], impacts['classes'][wall]['marks']['Toy_Wood']), (toy + 'S0/VFX/MFlash_Toy', {'materials': [toy + 'S0/VFX/MI_Flash'], 'distance_curve': None, 'DecalSize': 4.0}))
+
+    def test_surfaces_without_the_games_list_are_named_by_their_materials(self):
+        self.enums = {}; self.run_kit(); self.assertEqual(self.common('impacts/world-impacts.json')['surface_names'], {'6': 'Toy_Wood'})
+
+    def test_without_the_guns_the_agents_are_still_made(self):
+        self.failing = {'Common/classes': 'Broken'}; manifest = self.run_kit(); self.assertEqual((len(manifest['agents']), manifest['shared']), (1, [])); self.assertIn({'agent': 'Common', 'class': None, 'reason': 'Broken'}, manifest['left_out'])
+
+    def test_the_engines_own_pictures_are_not_part_of_a_material(self):
+        self.run_kit(); material = self.common('native-vfx.json')['materials']['/Game/Equippables/Guns/Rifles/Toy/S0/VFX/MI_Flash']
+        self.assertEqual((list(material['textures']), material['switches'], material['switch_defaults']), (['Emissive Color'], {}, {'Use Alpha Channel': True})); self.assertFalse([r for r in kit.read_json(self.root / 'pack/effects-manifest.json')['left_out'] if '/Engine/' in (r['class'] or '')])
+
+    def test_a_class_of_the_engine_is_no_parent(self):
+        self.run_kit(); actor = self.bundle()['actors'][A + 'Ability_Q/Projectile_Alpha_Base']; self.assertIsNone(actor.get('parent')); self.assertEqual(self.bundle()['actors'][A + 'Ability_Q/Projectile_Alpha_Q']['parent'], A + 'Ability_Q/Projectile_Alpha_Base')
+
     def test_no_agent_is_no_pack(self):
         self.failing = {'Alpha/classes': 'Broken', 'Beta/classes': 'Broken'}
         with self.assertRaises(SystemExit): self.run_kit(None)
@@ -182,7 +241,7 @@ class PrepareEffectsTests(unittest.TestCase):
     def test_a_stopped_run_goes_on_without_repeating_finished_parts(self):
         self.stop_at = 'Alpha/clips'
         with self.assertRaises(kit.Stopped): self.run_kit()
-        self.stop_at = None; before = len(self.calls); self.run_kit(); self.assertEqual([name for _, name in self.calls[before:]], ['Alpha/clips'])
+        self.stop_at = None; before = len(self.calls); self.run_kit(); self.assertEqual([name for _, name in self.calls[before:]], ['Alpha/clips', 'Common/classes'])
         before = len(self.calls); self.run_kit(); self.assertEqual(self.calls[before:], []); self.assertTrue((self.root / 'pack.incomplete-1').is_dir())
 
     def test_classes_are_listed_from_the_game_and_other_platforms_are_left_out(self):
