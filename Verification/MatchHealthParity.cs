@@ -80,7 +80,7 @@ static class MatchHealthParity
    if(n%40==0&&s.Alive&&bodies?.AnimationAt(p,t) is {IsDead:false} state){var root=RecordedPlayers.PresentationRoot(state);drawn.Add((root-new Point3D(at.X,at.Y,at.Z-RecordedSecondActor.CapsuleHalfHeightCm+RecordedPlayers.CrouchCapsuleReductionCm*state.Motion.CapsuleWeight)).Length,t);}
   }
   place.Note=$"{withheld} single samples at round changes left out; {others} rows belong to controlled creatures and other pawns";
-  var kills=new Row("Kills (time, killer, victim)","",raw);var seenKills=0;var plants=new Row("Spike plants and defuses","",raw);var phases=new Dictionary<int,List<long>>();var held=new Dictionary<(int Player,long Time),int>();var hits=new Row("Bullet hits on players (time, victim, bone)","",raw);var fire=new Row("Shots (time, effect, origin)","cm",raw,.01);var tools=0;
+  var kills=new Row("Kills (time, killer, victim)","",raw);var seenKills=0;var plants=new Row("Spike plants and defuses","",raw);var phases=new Dictionary<int,List<long>>();var held=new Dictionary<(int Player,long Time),int>();var hits=new Row("Bullet hits on players (time, victim, bone)","",raw);var fire=new Row("Shots (time, effect, origin)","cm",raw,.01);var tools=0;var wonBy=new SortedDictionary<int,string>();var teamWins=new Dictionary<int,int>();
   var bones=new Row("Recorded hit points against the drawn bone","cm",raw,15);var byEffect=shots.All.ToLookup(s=>(s.TimeMs,s.EffectId));var matched=0;
   var impacts=shots.All.SelectMany(s=>s.Impacts.Where(i=>i.VictimPlayer>=0).Select(i=>(s.TimeMs,i.VictimPlayer,i.Bone))).ToHashSet();
   foreach(var line in Lines(folder,"events.ndjson"))
@@ -92,6 +92,12 @@ static class MatchHealthParity
    }
    if(Is(line,"export_group_received"))
    {
+    if(line.Contains("\"RoundResults\"",StringComparison.Ordinal)||line.Contains("\"/Script/ShooterGame.BaseTeamState\"",StringComparison.Ordinal))
+    {
+     using var state=JsonDocument.Parse(line);var row=state.RootElement;if(Guid(row,"actor_net_guid")!=Guid(row,"object_net_guid")||!row.TryGetProperty("payload",out var team)||team.ValueKind!=JsonValueKind.Object)continue;
+     if(team.TryGetProperty("RoundResults",out var results)&&results.ValueKind==JsonValueKind.Object&&results.TryGetProperty("Updates",out var updates)&&updates.ValueKind==JsonValueKind.Array)foreach(var u in updates.EnumerateArray())if(u.ValueKind==JsonValueKind.Object&&u.TryGetProperty("RoundNumber",out var number)&&number.ValueKind==JsonValueKind.Number&&u.TryGetProperty("WinningTeam",out var side)&&side.ValueKind==JsonValueKind.String&&side.GetString() is {Length:>0} won)wonBy[number.GetInt32()]=won;
+     if(team.TryGetProperty("Wins",out var wins)&&wins.ValueKind==JsonValueKind.Number)teamWins[Guid(row,"actor_net_guid")]=wins.GetInt32();continue;
+    }
     if(!line.Contains("/Script/ShooterGame.AresInventory",StringComparison.Ordinal)||!line.Contains("CurrentEquippable",StringComparison.Ordinal))continue;using var doc=JsonDocument.Parse(line);var r=doc.RootElement;if(r.GetProperty("export_group_path").GetString()!="/Script/ShooterGame.AresInventory"||!r.TryGetProperty("payload",out var p)||p.ValueKind!=JsonValueKind.Object)continue;
     var name=p.TryGetProperty("CurrentEquippable",out _)?"CurrentEquippable":p.TryGetProperty("NewCurrentEquippable",out _)?"NewCurrentEquippable":null;if(name is null)continue;var owner=Guid(p,"Character");if(owner==0)owner=Guid(r,"actor_net_guid");
     if(who.TryGetValue(owner,out var player))held[(player,r.GetProperty("time_ms").GetInt64())]=Guid(p,name);continue;
@@ -121,7 +127,13 @@ static class MatchHealthParity
   var rounds=new Row("Round starts","",raw);var starts=phases.Values.OrderByDescending(l=>l.Count).ThenByDescending(l=>l.Count(t=>match.Rounds.Any(r=>r.StartMs==t))).FirstOrDefault()??[];foreach(var t in starts)rounds.Add(match.Rounds.Any(r=>r.StartMs==t),t);if(starts.Count!=match.Rounds.Count)rounds.Note=$"the decode has {starts.Count} round starts, the app {match.Rounds.Count}";
   var items=new Row("Held item at every change (exact object)","",raw);if(weapons is null)items.Note="no recorded weapon state in this match";
   else foreach(var ((player,t),guid) in held)if(guid>0)items.Add(weapons.EquippedIntervals(player).Any(i=>i.WeaponGuid==guid&&t>=i.StartMs&&t<i.EndMsExclusive),t);
+  // The replay calls the teams by colour and the app by letter: one colour has to be one letter in every round.
+  var winners=new Row("Round winners","",raw);var letters=wonBy.Where(w=>w.Key>=0&&w.Key<match.Rounds.Count).GroupBy(w=>w.Value).ToDictionary(g=>g.Key,g=>g.Select(w=>MatchData.WinnerOf(match.Rounds[w.Key])).GroupBy(l=>l).MaxBy(l=>l.Count())!.Key);var clash=letters.Values.Distinct().Count()<letters.Count;
+  foreach(var (number,name) in wonBy)winners.Add(!clash&&number>=0&&number<match.Rounds.Count&&letters[name]!='?'&&MatchData.WinnerOf(match.Rounds[number])==letters[name],number>=0&&number<match.Rounds.Count?match.Rounds[number].StartMs:-1);
+  if(wonBy.Count==0)winners.Note="this decode holds no round results";else if(wonBy.Count!=match.Rounds.Count)winners.Note=$"the decode holds {wonBy.Count} results, the app {match.Rounds.Count} rounds";
+  var score=new Row("Final score","",raw);if(teamWins.Count==0)score.Note="this decode holds no team score";
+  else{var app=match.Rounds.Select(MatchData.WinnerOf).Where(l=>l!='?').GroupBy(l=>l).Select(g=>g.Count()).OrderDescending().ToArray();var game=teamWins.Values.Where(v=>v>0).OrderDescending().ToArray();score.Add(app.SequenceEqual(game),match.DurationMs);score.Note=$"replay {string.Join(" : ",game)}, app {string.Join(" : ",app)}";}
   if(bones.Values.Count>0)bones.Note=$"median {HealthRules.Median(bones.Values):0.0} cm, 9 of 10 within {HealthRules.Percentile(bones.Values,.9):0.0} cm; equal means within 15 cm";else bones.Note=bodies is null?"no agent bodies were loaded":"no hit with a drawn bone";
-  return[..new[]{place,drawn,aim,items,kills,fire,hits,bones,rounds,plants}.Select(r=>r.Done())];
+  return[..new[]{place,drawn,aim,items,kills,fire,hits,bones,rounds,winners,score,plants}.Select(r=>r.Done())];
  }
 }

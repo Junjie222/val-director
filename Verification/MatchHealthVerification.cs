@@ -151,6 +151,8 @@ static class MatchHealthVerification
   check(Row(raw,"Player positions") is{Checked:>0} rawPlace&&rawPlace.Equal==rawPlace.Checked&&Row(raw,"Kills") is{Checked:2,Equal:2}&&Row(raw,"Round starts") is{Checked:1,Equal:1},"A match that shows what the replay holds has no difference");
   folder=sample.Decode(shift:30,kill:7);raw=MatchHealthParity.Raw(folder,pack,match,null,null,shots);
   check(Row(raw,"Player positions") is{LargestDifference:>29.9 and <30.1,Equal:0}&&Row(raw,"Kills") is{Checked:2,Equal:0},"A place 30 cm off and a kill at another time are found");
+  check(Row(raw,"Round winners") is{Checked:0,Note.Length:>0}&&Row(MatchHealthParity.Raw(sample.Decode(won:"Red"),pack,match,null,null,shots),"Round winners") is{Checked:1,Equal:0},"A recorded round winner the app does not know is a difference; a decode without results says so");
+  using(var known=new Sample()){var other=known.Read("A");var rows=MatchHealthParity.Raw(known.Decode(won:"Red"),other,MatchData.Load(other.MatchDirectory,other),null,null,shots);check(Row(rows,"Round winners") is{Checked:1,Equal:1}&&Row(rows,"Final score") is{Checked:1,Equal:1},"The round winner and the final score equal the replay when one colour is one side");}
   var refused=false;try{MatchHealthParity.Raw(sample.Decode(sha:new string('b',64)),pack,match,null,null,shots);}catch(InvalidDataException){refused=true;}check(refused,"The decode of another replay is refused");
  }
  // A made-up match of two players: ten samples, two kills, one round.
@@ -160,7 +162,7 @@ static class MatchHealthVerification
   static string Sha(byte[] bytes)=>Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
   static int T(int i)=>i*2000;static (int X,int Y,int Z) At(int p,int i)=>(p*100000+i*500,i*300,20000);static ushort Yaw(int i)=>(ushort)(i*1000);
   static readonly (long Time,int Killer,int Victim)[] kills=[(5000,0,1),(9000,1,0)];
-  internal ReplayPack Read()
+  internal ReplayPack Read(string? winner=null)
   {
    var folder=Path.Combine(root,"source-match");Directory.CreateDirectory(folder);using var bin=new MemoryStream();using(var w=new BinaryWriter(bin,Encoding.UTF8,true))
    {
@@ -177,7 +179,7 @@ static class MatchHealthVerification
    var events=new JsonArray(new JsonObject{["time_ms"]=0,["kind"]="RoundStart",["player"]=-1,["other_player"]=-1,["label"]="RoundStart"});
    foreach(var k in kills){events.Add(new JsonObject{["time_ms"]=k.Time,["kind"]="Kill",["player"]=k.Killer,["other_player"]=k.Victim,["label"]="Kill"});events.Add(new JsonObject{["time_ms"]=k.Time,["kind"]="Death",["player"]=k.Victim,["other_player"]=k.Killer,["label"]="Death"});}
    var data=new JsonObject{["schema"]="mvm-match-data-1",["source_replay_sha256"]=ReplaySha,["duration_ms"]=Duration,["recording_player_guid"]=null,["eye_offset_cm"]=null,["pov_horizontal_fov"]=null,["supported_segments"]=new JsonArray(),["players"]=players,
-    ["rounds"]=new JsonArray(new JsonObject{["number"]=1,["start_ms"]=0,["end_ms"]=Duration}),["events"]=events,["counts"]=new JsonObject{["track_samples"]=2*Samples},
+    ["rounds"]=new JsonArray(new JsonObject{["number"]=1,["start_ms"]=0,["end_ms"]=Duration,["winner_inferred"]=winner}),["events"]=events,["counts"]=new JsonObject{["track_samples"]=2*Samples},
     ["kills"]=new JsonArray([..kills.Select(k=>(JsonNode)new JsonObject{["time_ms"]=k.Time,["killer"]=k.Killer,["victim"]=k.Victim,["weapon"]="Vandal",["headshot"]=false})])};
    JsonObject File_(string name,byte[] bytes){File.WriteAllBytes(Path.Combine(folder,name),bytes);return new(){["file"]="source-match/"+name,["sha256"]=Sha(bytes)};}
    var layer=new JsonObject{["match-data.json"]=File_("match-data.json",JsonSerializer.SerializeToUtf8Bytes(data)),["player-tracks.bin"]=File_("player-tracks.bin",bin.ToArray()),["gunfire.json"]=File_("gunfire.json",JsonSerializer.SerializeToUtf8Bytes(new{schema="mvm-gunfire-1",source_replay_sha256=ReplaySha,count=0,events=Array.Empty<int>()}))};
@@ -188,13 +190,14 @@ static class MatchHealthVerification
    return ReplayPacks.ReadReplayBytes(Path.Combine(root,"replay-manifest.json"),JsonSerializer.SerializeToUtf8Bytes(manifest));
   }
   // The same match as a decode of the replay would hold it, with an optional shift of every place and of every kill time.
-  internal string Decode(double shift=0,int kill=0,string? sha=null)
+  internal string Decode(double shift=0,int kill=0,string? sha=null,string? won=null)
   {
    var folder=Path.Combine(root,"decode"+decodes++);Directory.CreateDirectory(folder);File.WriteAllText(Path.Combine(folder,"manifest.json"),JsonSerializer.Serialize(new{source_sha256=sha??ReplaySha}));
    void Lines(string name,IEnumerable<string> lines){using var zip=new GZipStream(File.Create(Path.Combine(folder,name+".gz")),CompressionLevel.Fastest);using var w=new StreamWriter(zip);foreach(var l in lines)w.WriteLine(l);}
    Lines("movement.ndjson",Enumerable.Range(0,Samples).SelectMany(i=>Enumerable.Range(0,2).Select(p=>JsonSerializer.Serialize(new{type="remote_character_movement",time_ms=T(i),shooter_character_net_guid=100+p,position=new{x=At(p,i).X/100d+shift,y=At(p,i).Y/100d,z=At(p,i).Z/100d},yaw=Yaw(i)*360d/65536,pitch=0d}))));
    Lines("events.ndjson",kills.Select(k=>JsonSerializer.Serialize(new{type="rpc_received",time_ms=k.Time+kill,actor_net_guid=100+k.Killer,function_name="MulticastNotifyKilledEnemy",payload=new{KillerCharacter=new{net_guid=100+k.Killer},KilledCharacter=new{net_guid=100+k.Victim}}}))
-    .Append(JsonSerializer.Serialize(new{type="rpc_received",time_ms=0,actor_net_guid=900,function_name="ClientGamePhaseBegin",payload=new{NewPhase=3}})));
+    .Append(JsonSerializer.Serialize(new{type="rpc_received",time_ms=0,actor_net_guid=900,function_name="ClientGamePhaseBegin",payload=new{NewPhase=3}}))
+    .Concat(won is null?[]:[JsonSerializer.Serialize(new{type="export_group_received",time_ms=9500,actor_net_guid=901,object_net_guid=901,export_group_path="/Game/GameState",payload=new{RoundResults=new{Updates=new object?[]{new{RoundNumber=0,WinningTeam=won}}}}}),JsonSerializer.Serialize(new{type="export_group_received",time_ms=9600,actor_net_guid=902,object_net_guid=902,export_group_path="/Script/ShooterGame.BaseTeamState",payload=new{Wins=1}})]));
    return folder;
   }
   public void Dispose(){try{Directory.Delete(root,true);}catch(IOException){}}
