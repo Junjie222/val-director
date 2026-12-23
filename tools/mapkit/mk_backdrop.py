@@ -49,16 +49,16 @@ def select(out, map_path):
     return rows
 
 
-def run_job(out, code, items):
+def run_job(out, code, items, stage='backdrop', purpose=None):
     """One AgentAssetExport job for the items not exported yet; resumable (a finished folder is reused)."""
-    target = out / 'backdrop'
+    target = out / stage
     text = json.dumps(items, sort_keys=True)
-    name = f'map-{code.lower()}-backdrop-000-{hashlib.sha256(text.encode()).hexdigest()[:8]}'
+    name = f'map-{code.lower()}-{stage}-000-{hashlib.sha256(text.encode()).hexdigest()[:8]}'
     folder = target / 'export' / name
     if (folder / 'provenance.json').exists():
         return folder
-    job = dict(schema='agent-asset-export-job/1', name=name, labels=dict(map=code, tool='mapkit', kind='backdrop'),
-               purpose=f'mapkit backdrop inventory for {code}: sky-dome and VFX vista meshes (LOD0 geometry) and their materials (parameter JSON and '
+    job = dict(schema='agent-asset-export-job/1', name=name, labels=dict(map=code, tool='mapkit', kind=stage),
+               purpose=purpose or f'mapkit backdrop inventory for {code}: sky-dome and VFX vista meshes (LOD0 geometry) and their materials (parameter JSON and '
                        'textures), to state the renderer change they need. Private, offline, read-only.', items=items)
     job_path = target / 'jobs' / f'{name}.json'
     if not job_path.exists():
@@ -80,9 +80,9 @@ def run_job(out, code, items):
         while valorant_named_processes() and not valorant_running() and waited < 1800:
             time.sleep(30)
             waited += 30
-        log(f'backdrop export refused by a non-game VALORANT* process; waited {waited} s, retrying')
+        log(f'{stage} export refused by a non-game VALORANT* process; waited {waited} s, retrying')
     if not (folder / 'provenance.json').exists():
-        raise SystemExit(f'backdrop export failed (exit {code_}); see {target}')
+        raise SystemExit(f'{stage} export failed (exit {code_}); see {target}')
     return folder
 
 
