@@ -15,7 +15,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 $pin='7afcbb323c9fd9445d5452856b18b1d732d2dccd';$aclPin='414689d5cff4286a7898487a46dc5e48005d38da';$rtmPin='d7982f2b2524feeb322f424b29cf43df30b5d5b7'
-$all='mapkit/AgentAssetExport','mapkit/MapCensus','mapkit/MapBuiltData','mapkit/MapEnv','mapkit/SceneCheck','mapkit/TexTool','mapkit/AtlasCheck','agentkit/CharacterAssetExport','animkit/AnimationAssetExport','mappings/Mappings'
+$all='mapkit/AgentAssetExport','mapkit/MapCensus','mapkit/MapBuiltData','mapkit/MapEnv','mapkit/SceneCheck','mapkit/TexTool','mapkit/AtlasCheck','agentkit/CharacterAssetExport','animkit/AnimationAssetExport','vfxkit/EffectAssetExport','mappings/Mappings'
 $Only=@($Only|ForEach-Object{$_ -split ','}|Where-Object{$_});$unknown=@($Only|Where-Object{$_ -notin @($all|Split-Path -Leaf)});if($unknown.Count){throw "Unknown tool: $($unknown -join ', ')"}
 $tools=$PSScriptRoot;$repo=Split-Path $tools -Parent;$recipe=Join-Path $tools 'dependencies'
 $out=[IO.Path]::GetFullPath($OutputDirectory);if(Test-Path -LiteralPath $out){throw 'The output folder must be new.'}
