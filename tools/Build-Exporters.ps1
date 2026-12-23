@@ -51,6 +51,14 @@ else
 {
  $checkout=Join-Path $work 'CUE4Parse';Checkout 'CUE4Parse' $Source $checkout $pin
  $patch=Join-Path $recipe 'cue4parse-valorant.patch';Run 'Apply the VALORANT build patch' 'git' @('-C',$checkout,'apply','--whitespace=nowarn',$patch)
+ # The source holds archive keys of other games. No key belongs in a release, and these tools read VALORANT only.
+ $blanked=0
+ foreach($file in Get-ChildItem -LiteralPath (Join-Path $checkout 'CUE4Parse'),(Join-Path $checkout 'CUE4Parse-Conversion') -Recurse -File -Filter *.cs)
+ {
+  $text=[IO.File]::ReadAllText($file.FullName);$keys=[regex]::Matches($text,'new FAesKey\("0x[0-9A-Fa-f]{64}"\)').Count
+  if($keys){[IO.File]::WriteAllText($file.FullName,[regex]::Replace($text,'new FAesKey\("0x[0-9A-Fa-f]{64}"\)','new FAesKey(new byte[32])'));$blanked+=$keys}
+ }
+ if($blanked -ne 4){throw "Expected 4 archive keys of other games in the pinned source, found $blanked."}
  foreach($name in 'CUE4Parse','CUE4Parse-Conversion'){Copy-Item -LiteralPath (Join-Path $recipe "$name.packages.lock.json") -Destination (Join-Path $checkout "$name/packages.lock.json")}
  $project=Join-Path $checkout 'CUE4Parse-Conversion/CUE4Parse-Conversion.csproj'
  Run 'Restore locked packages' 'dotnet' (@('restore',$project,'--locked-mode','-p:RestorePackagesWithLockFile=true','--disable-build-servers')+$sources)
@@ -64,7 +72,7 @@ else
  foreach($name in 'LICENSE','NOTICE'){Copy-Item -LiteralPath (Join-Path $checkout $name) -Destination (Join-Path $licenses 'CUE4Parse')}
  Copy-Item -LiteralPath $patch -Destination (Join-Path $licenses 'CUE4Parse/CHANGES.patch')
  $components=New-Object System.Collections.Generic.List[object]
- $components.Add([ordered]@{name='CUE4Parse, CUE4Parse-Conversion';version=$pin;licence='Apache-2.0';copyright='Copyright (c) 2026 FabianFG';project='https://github.com/FabianFG/CUE4Parse';changes='CHANGES.patch in licenses/CUE4Parse'})
+ $components.Add([ordered]@{name='CUE4Parse, CUE4Parse-Conversion';version=$pin;licence='Apache-2.0';copyright='Copyright (c) 2026 FabianFG';project='https://github.com/FabianFG/CUE4Parse';changes='CHANGES.patch in licenses/CUE4Parse; archive keys of other games replaced with zeros'})
  $lock=Get-Content -LiteralPath (Join-Path $recipe 'CUE4Parse-Conversion.packages.lock.json') -Raw|ConvertFrom-Json
  # Packages whose package file names only a licence address.
  $known=@{'K4os.Compression.LZ4'='MIT';'K4os.Compression.LZ4.Streams'='MIT';'K4os.Hash.xxHash'='MIT';'VGAudio'='MIT'};$holders=@{'OodleSharp'='Copyright (c) 2026 NotOfficer';'OggVorbisEncoder'='Steve Lillis';'Serilog.Sinks.Console'='Copyright (c) Serilog Contributors';'Fmod5Sharp'='Copyright (c) 2021 Sam Byass'}

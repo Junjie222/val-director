@@ -152,7 +152,7 @@ The exporters under `tools/mapkit`, `tools/agentkit` and `tools/animkit` use the
 
 | Component | Version | Licence | Copyright | Project |
 | --- | --- | --- | --- | --- |
-| CUE4Parse, CUE4Parse-Conversion, changed by `tools/dependencies/cue4parse-valorant.patch` | commit `7afcbb323c9fd9445d5452856b18b1d732d2dccd` | Apache-2.0 | Copyright (c) 2026 FabianFG; see its `NOTICE` for the code it contains | https://github.com/FabianFG/CUE4Parse |
+| CUE4Parse, CUE4Parse-Conversion, changed by `tools/dependencies/cue4parse-valorant.patch`, with the archive keys of other games replaced with zeros | commit `7afcbb323c9fd9445d5452856b18b1d732d2dccd` | Apache-2.0 | Copyright (c) 2026 FabianFG; see its `NOTICE` for the code it contains | https://github.com/FabianFG/CUE4Parse |
 | Its NuGet packages | see `licenses/README.txt` in the built folder | MIT, Apache-2.0 or BSD-2-Clause | listed there per package | listed there per package |
 | SkiaSharp and `libSkiaSharp.dll` | 2.88.9 | MIT; Skia and its parts under the terms in `licenses/skiasharp.nativeassets.win32` | Microsoft Corporation; Google Inc. and the Skia authors | https://github.com/mono/SkiaSharp |
 | ACL and RTM (only in builds with animation export) | commits `414689d5cff4286a7898487a46dc5e48005d38da`, `d7982f2b2524feeb322f424b29cf43df30b5d5b7` | MIT | Copyright (c) Nicholas Frechette and contributors | https://github.com/nfrechette/acl |
