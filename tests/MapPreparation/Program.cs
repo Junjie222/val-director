@@ -44,7 +44,8 @@ Manifest();
 using(var agents=await MapPreparationBundle.OpenAsync(app,selection with{NativePackage=MapPreparationPlan.Characters},CancellationToken.None))
 {
  var attempt=Path.Combine(root,"attempt");var stages=MapPreparationPlan.Create(agents,selection with{NativePackage=MapPreparationPlan.Characters},attempt);
- Check("Agents and guns run their own kit after the version is read",stages.Count==2&&stages[0].Arguments.Contains(agents.Tools["build_scan"])&&stages[1].Arguments.Contains(agents.Tools["characters"])&&stages[1].Arguments.Contains(Path.Combine(attempt,"packs","characters","candidate"))&&!agents.Tested&&agents.Support=="Not tested with this game version.");
+ Check("Agents and guns run their own kit after the version is read",stages.Count==2&&stages[0].Arguments.Contains(agents.Tools["build_scan"])&&stages[1].Arguments.Contains(agents.Tools["characters"])&&stages[1].Arguments.Contains(Path.Combine(attempt,"packs","characters","candidate"))&&!stages[1].Arguments.Contains("--effects")&&!agents.Tested&&agents.Support=="Not tested with this game version.");
+ Check("The effects bundle is named when the app has one",MapPreparationPlan.Create(agents,selection with{NativePackage=MapPreparationPlan.Characters},attempt,"effects")[1].Arguments.TakeLast(2).SequenceEqual(["--effects","effects"]));
 }
 using(var other=await MapPreparationBundle.OpenAsync(app,selection with{NativePackage="/Game/Maps/Duality/Duality"},CancellationToken.None))Check("A tested version may prepare a map that was not tested",!other.Tested&&other.Support=="This map was not tested with this game version."&&!other.NeedsMappings);
 foreach(var listed in new[]{true,false})

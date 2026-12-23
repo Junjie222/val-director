@@ -36,9 +36,9 @@ class PrepareCharactersTests(unittest.TestCase):
             (folder / 'pov-validation.json').write_text(json.dumps({'sight': {'left_out': None if made else 'its files could not be exported'}}), encoding='utf-8')
         return 0, 'done'
 
-    def run_kit(self):
+    def run_kit(self, effects=None):
         run = kit.Run(self.root / 'work', self.native); run.script = self.script
-        kit.prepare(run, self.root / 'pack', VERSION, 'character', 'animation')
+        kit.prepare(run, self.root / 'pack', VERSION, 'character', 'animation', effects)
         return json.loads((self.root / 'pack' / 'characters-manifest.json').read_text(encoding='utf-8'))
 
     def test_a_whole_run_lists_every_file(self):
@@ -64,6 +64,23 @@ class PrepareCharactersTests(unittest.TestCase):
         self.assertEqual((manifest['agents'], manifest['guns_left_out']), (['Alpha', 'Beta'], [{'part': 'weapon sight', 'reason': 'No such package'}]))
         self.assertIn('guns/made.json', [row['path'] for row in manifest['files']]); self.assertFalse((self.root / 'pack' / 'guns' / 'sights').exists())
         self.assertNotIn(('animation', 'guns/sight-clips'), self.calls)
+
+    def test_creature_animations_are_made_only_for_meshes_the_effects_bundle_holds(self):
+        def stage(exports, effects, found, out):
+            out.mkdir(parents=True); (out / 'creatures.json').write_text('{}', encoding='utf-8'); return [{'part': 'wingman intro', 'reason': 'Intro was not found'}]
+        rig = kit.stage_creatures.RIGS[0]; listed = [kit.stage_creatures.package(rig['mesh'] + '_Skeleton'), *(kit.stage_creatures.package(rig['clips_in'] + clip) for clip in rig['clips'].values())]
+        with mock.patch.object(kit.stage_creatures, 'bundled_meshes', lambda effects: {'wingman': 'meshes/a.glb'}), mock.patch.object(kit.stage_creatures, 'stage', stage), mock.patch(f'{__name__}.LISTED', LISTED + listed):
+            manifest = self.run_kit('effects')
+        self.assertEqual(manifest['creatures']['made'], ['wingman']); self.assertEqual([row['part'] for row in manifest['creatures']['left_out']], ['thrash', 'wingman intro'])
+        self.assertIn('creatures/creatures.json', [row['path'] for row in manifest['files']]); self.assertIn(('animation', 'creatures/wingman'), self.calls)
+
+    def test_without_an_effects_bundle_or_the_clips_the_rest_is_still_made(self):
+        manifest = self.run_kit()
+        self.assertEqual((manifest['agents'], manifest['creatures']['made'], [row['part'] for row in manifest['creatures']['left_out']]), (['Alpha', 'Beta'], [], ['wingman', 'thrash']))
+        self.assertFalse((self.root / 'pack' / 'creatures').exists()); self.assertFalse([name for _, name in self.calls if name.startswith('creatures')])
+        run = kit.Run(self.root / 'other', self.native)
+        with mock.patch.object(kit.stage_creatures, 'bundled_meshes', lambda effects: {'wingman': 'meshes/a.glb'}): made, left = kit.creatures(run, LISTED, 'animation', 'effects')
+        self.assertEqual((made, [row['part'] for row in left]), ([], ['thrash', 'wingman'])); self.assertIn('run clip', left[1]['reason'])
 
     def test_a_reason_names_the_cause_and_not_the_run_folder(self):
         folder = Path('C:/runs') / ('long' * 80); inside = str(folder / 'agents' / 'Beta' / 'body.glb')

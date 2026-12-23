@@ -69,7 +69,9 @@ sealed class MapPreparationService(MapPreparationOptions options)
     tested = bundle.Tested, support, graphics_check = options.GraphicsCheck, qualification_receipt = bundle.QualificationReceipt, started_utc = DateTime.UtcNow
    }, new JsonSerializerOptions { WriteIndented = true }), token).ConfigureAwait(false);
    if (!characters) await File.WriteAllTextAsync(Path.Combine(attempt, "primary-asset-job.json"), MapPreparationPlan.MetadataJob(selection), token).ConfigureAwait(false);
-   var steps = MapPreparationPlan.Create(bundle, selection, attempt);
+   // The app's effects bundle holds the meshes of ability creatures; their animations are made only for those.
+   var effects = Path.Combine(options.AppRoot, "source-vfx"); if (!File.Exists(Path.Combine(effects, "native-vfx.json"))) effects = null;
+   var steps = MapPreparationPlan.Create(bundle, selection, attempt, effects);
    await Step(steps[0]).ConfigureAwait(false);
    await bundle.UseBuildScanAsync(MapPreparationPlan.BuildScanFile(attempt), token).ConfigureAwait(false);
    foreach (var step in steps.Skip(1)) await Step(step).ConfigureAwait(false);

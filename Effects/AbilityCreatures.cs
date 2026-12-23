@@ -8,6 +8,7 @@ namespace ValorantMvm;
 // source-vfx/creatures/creatures.json names a mesh's clips; creatures.bin holds one finished skinning matrix per frame and joint (UE axes, cm).
 // Which clip plays is INFERRED from the recorded movement: the blueprint's state is not in the replay. A creature unpacks, runs while it moves
 // (steps follow its speed) and, standing still, attacks, or plants or defuses when it stays longer. Without the file the bind pose remains.
+// A copy without that folder uses the animations prepared on this PC (PreparedCharacters), each only for the very mesh file it was made for.
 static class AbilityCreatures
 {
  internal sealed record Clip(int Frames,double Length,int Start);
@@ -23,7 +24,7 @@ static class AbilityCreatures
   {
    lock(gate)
    {
-    var folder=Path.Combine(NativeVfx.DataDirectory,"creatures");if(folder==loadedFrom)return rigs;loadedFrom=folder;rigs=new(StringComparer.Ordinal);plans.Clear();posed.Clear();var manifest=Path.Combine(folder,"creatures.json");if(!File.Exists(manifest))return rigs;
+    var folder=Path.Combine(NativeVfx.DataDirectory,"creatures");if(folder==loadedFrom)return rigs;loadedFrom=folder;if(!File.Exists(Path.Combine(folder,"creatures.json"))&&PreparedCharacters.Creatures is { } prepared)folder=prepared;rigs=new(StringComparer.Ordinal);plans.Clear();posed.Clear();var manifest=Path.Combine(folder,"creatures.json");if(!File.Exists(manifest))return rigs;
     try{rigs=Load(folder,manifest);}catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException){System.Diagnostics.Trace.TraceWarning("Creature animations are unavailable: {0}",error.Message);}
     return rigs;
    }
@@ -37,6 +38,7 @@ static class AbilityCreatures
   var data=new float[bytes.Length/4];Buffer.BlockCopy(bytes,0,data,0,bytes.Length);if(data.Any(v=>!float.IsFinite(v)||Math.Abs(v)>1000))throw new InvalidDataException("A creature pose is out of range.");var found=new Dictionary<string,Rig>(StringComparer.Ordinal);
   foreach(var r in root.GetProperty("rigs").EnumerateArray())
   {
+   if(r.TryGetProperty("mesh_file",out var made)&&!File.Exists(Path.Combine(NativeVfx.DataDirectory,"meshes",Path.GetFileName(made.GetString()!))))continue;
    var joints=r.GetProperty("joints").GetInt32();if(joints is <1 or >256)throw new InvalidDataException("A creature has an invalid skeleton.");var clips=new Dictionary<string,Clip>(StringComparer.Ordinal);
    foreach(var c in r.GetProperty("clips").EnumerateObject())
    {

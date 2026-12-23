@@ -19,9 +19,11 @@ static class PreparedCharacters
    lock (gate) { if (!newest.Read) newest = (Find(ReplayPacks.AssetRoots(AppContext.BaseDirectory)), true); return newest.Root; }
   }
  }
- // The folder with the body library (library-manifest.json) and with the first-person weapon library (pov-manifest.json); null = none made here.
+ // The folder with the body library (library-manifest.json) and with the first-person weapon library (pov-manifest.json), and the
+ // animations of ability creatures (creatures.json); null = none made here.
  internal static string? Body => Part("body", "library-manifest.json");
  internal static string? Guns => Part("guns", "pov-manifest.json");
+ internal static string? Creatures => Part("creatures", "creatures.json");
  static string? Part(string name, string file) => Root is { } root && File.Exists(Path.Combine(root, name, file)) ? Path.Combine(root, name) : null;
  internal static void Rediscover() { lock (gate) newest = default; }
  internal static string? Find(IEnumerable<string> packRoots)
@@ -59,6 +61,8 @@ static class PreparedCharacters
   Check(Path.Combine(root, "body", "library-manifest.json"), "mvm-body-library-1").Dispose(); Check(Path.Combine(root, "guns", "pov-manifest.json"), "mvm-pov-rigs-1").Dispose();
   // The weapon sight is optional; a set without it names it under guns_left_out.
   var sights = Path.Combine(root, "guns", "sights", "sight-manifest.json"); if (File.Exists(sights)) Check(sights, "mvm-pov-sights-1").Dispose();
+  // So are the animations of ability creatures, which need the meshes of the app's effects bundle; the manifest's "creatures" says what was made.
+  var creatures = Path.Combine(root, "creatures", "creatures.json"); if (File.Exists(creatures)) AbilityCreatures.Load(Path.GetDirectoryName(creatures)!, creatures);
   var agents = m.GetProperty("agents").EnumerateArray().Select(a => a.GetString() ?? "").ToArray(); if (agents.Length == 0) throw new InvalidDataException("No agent was prepared.");
   foreach (var agent in agents)
   {

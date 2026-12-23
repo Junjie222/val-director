@@ -21,7 +21,7 @@ static class MapPreparationPlan
  internal static string MappingsFile(string attempt) => Path.Combine(attempt, "game.usmap");
  internal static string WorkFolder(string attempt) => Path.Combine(attempt, "pass");
  internal static string BuildScanFile(string attempt) => Path.Combine(attempt, "build-scan.json");
- internal static IReadOnlyList<MapPreparationStep> Create(MapPreparationBundle bundle, MapPreparationSelection selection, string attempt)
+ internal static IReadOnlyList<MapPreparationStep> Create(MapPreparationBundle bundle, MapPreparationSelection selection, string attempt, string? effects = null)
  {
   attempt = MapPreparationFiles.LocalPath(attempt);
   var pass = WorkFolder(attempt); var evidence = Path.Combine(attempt, "native-compatibility.json");
@@ -30,7 +30,7 @@ static class MapPreparationPlan
   MapPreparationStep Python(string stage, string role, string? output, params string[] arguments) => new(stage, bundle.Python, ["-B", "-E", "-s", bundle.Tools[role], .. arguments], attempt, output is null ? [] : [output]);
   // First, because every later file is recorded against the installed game version it names.
   var version = Python("Read the installed game version", "build_scan", scan, "--executable", bundle.Executable, "--output", scan);
-  if (selection.IsCharacters) return [version, Python("Export and pack the agents and guns", "characters", null, "--out", pass, "--pack", PackDirectory(attempt, true), "--build-scan", scan)];
+  if (selection.IsCharacters) return [version, Python("Export and pack the agents and guns", "characters", null, ["--out", pass, "--pack", PackDirectory(attempt, true), "--build-scan", scan, .. (effects is null ? Array.Empty<string>() : new[] { "--effects", effects })])];
   // PowerShell's -File cannot receive a native string[] correctly. Single-quote every value
   // and escape embedded quotes; no user text is evaluated as PowerShell syntax.
   static string Quote(string value) => "'" + value.Replace("'", "''", StringComparison.Ordinal) + "'";

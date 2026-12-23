@@ -47,9 +47,17 @@ The steps can be run one at a time: `animkit.py listing-job <new-file>`, `animki
 Additive clips are stored as absolute poses (the additive accumulated onto its reference frame), not as deltas. Which clip plays
 when, its phase and its blend weights are not in the game files this kit reads; the app infers them.
 
+## Ability creatures
+
+`stage_creatures.py` makes the animations of Gekko's Wingman and Thrash (`creatures.json` + `creatures.bin`) from the same exporter.
+`../agentkit/prepare_characters.py --effects <effects bundle>` runs it when that bundle holds their meshes. A clip the installed game
+lacks is named in the run's `characters-manifest.json`; without its run clip a creature is left out. Which clip plays is inferred by
+the app. From exports of a 13.11 install the result equals the set the app used before to within float rounding.
+
 ## Checks
 
-`python test_animkit.py` covers the folder rules and the packer on synthetic data; it reads no game files.
+`python test_animkit.py` covers the folder rules and the packer, `python test_stage_creatures.py` the creatures, both on synthetic
+data; they read no game files.
 
 Status 2026-11-11: one complete `run` on a 13.10 install exported 1,792 of 1,928 chosen packages with no failures (136 skipped:
 105 on another skeleton, 31 without an animation) and packed 1,510 clips, 121 blend spaces and 164 montages (159 MB) in under a

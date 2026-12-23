@@ -16,14 +16,15 @@ public static class AbilityCreaturesVerification
    // One joint; every clip holds the joint at its own height, and "run" moves from 0 to 10 cm along x.
    var names=new[]{"intro","run","attack_intro","attack","plant","defuse"};var data=new List<float>();var clips=new Dictionary<string,object>();
    for(var c=0;c<names.Length;c++){clips[names[c]]=new{frames=3,length=names[c]=="intro"?.4:.6,offset=data.Count*4};for(var f=0;f<3;f++)data.AddRange([1,0,0,0,1,0,0,0,1,names[c]=="run"?f*5:0,0,c*10]);}
-   string Write(string name,float[] values,object clipList,string schema="mvm-ability-creatures-1",string? hash=null)
+   string Write(string name,float[] values,object clipList,string schema="mvm-ability-creatures-1",string? hash=null,string? meshFile=null)
    {
     var folder=Path.Combine(root,name);Directory.CreateDirectory(folder);var bytes=new byte[values.Length*4];Buffer.BlockCopy(values,0,bytes,0,bytes.Length);File.WriteAllBytes(Path.Combine(folder,"creatures.bin"),bytes);
-    File.WriteAllText(Path.Combine(folder,"creatures.json"),JsonSerializer.Serialize(new{schema,binary=new{file="creatures.bin",sha256=hash??Convert.ToHexString(SHA256.HashData(bytes))},rigs=new[]{new{mesh="/Test/Mesh",id="test",joints=1,clips=clipList}}}));return folder;
+    File.WriteAllText(Path.Combine(folder,"creatures.json"),JsonSerializer.Serialize(new{schema,binary=new{file="creatures.bin",sha256=hash??Convert.ToHexString(SHA256.HashData(bytes))},rigs=new[]{meshFile is null?(object)new{mesh="/Test/Mesh",id="test",joints=1,clips=clipList}:new{mesh="/Test/Mesh",mesh_file=meshFile,id="test",joints=1,clips=clipList}}}));return folder;
    }
    Dictionary<string,AbilityCreatures.Rig> Open(string folder)=>AbilityCreatures.Load(folder,Path.Combine(folder,"creatures.json"));bool Refused(string folder){try{Open(folder);return false;}catch(InvalidDataException){return true;}}
    var rig=Open(Write("good",[..data],clips))["/Test/Mesh"];Require(rig.Joints==1&&rig.Clips.Count==6,"A creature file opens");
    Require(Refused(Write("schema",[..data],clips,"other"))&&Refused(Write("hash",[..data],clips,hash:new string('0',64)))&&Refused(Write("short",[..data.Take(24)],clips))&&Refused(Write("nan",[..data.Skip(1).Prepend(float.NaN)],clips))&&Refused(Write("no-run",[..data],new Dictionary<string,object>{["intro"]=clips["intro"]})),"Files with another format, a wrong hash, missing frames, broken numbers or no run are refused");
+   Require(Open(Write("other-mesh",[..data],clips,meshFile:"meshes/"+Guid.NewGuid().ToString("N")+".glb")).Count==0,"Animations made for a mesh file this copy does not have are left aside");
    static string States(AbilityCreatures.Plan p)=>string.Join(" ",p.Spans.Select(s=>s.State));
    // Runs 600 cm/s until `stop`, then stands.
    static Func<double,Point3D> Path_(double stop)=>t=>new(Math.Min(t,stop)*600,0,0);

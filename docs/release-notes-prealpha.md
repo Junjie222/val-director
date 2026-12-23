@@ -25,7 +25,7 @@ No game files, maps, agents, sounds or replays are in the download. The app make
 
 ## What was tested
 
-- Maps built from an installed game and opened in the Studio: [TO CONFIRM, maps: list each map with the game patch]. **Prepare map** offers twelve maps. Any map not in this list is marked as not tested in the app.
+- Maps built from an installed game and opened in the Studio: [TO CONFIRM, maps: list each map with the game patch]. **Prepare map** offers thirteen maps. Any map not in this list is marked as not tested in the app.
 - Replays: [TO CONFIRM, replay: list each patch that was prepared and opened, with the number of matches]. The decoder knows patches up to 13.11.
 - A whole run on a PC that never had the project on it, from the download to a finished clip: [TO CONFIRM, package: yes or no, on what PC].
 
