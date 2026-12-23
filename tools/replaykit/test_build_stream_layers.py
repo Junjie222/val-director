@@ -423,4 +423,21 @@ class MapObjectTests(LayerCase):
         self.assertEqual([(row['actor_guid'], row['changes']) for row in self.build()['map_objects']['doors']], [(701, [{'time_ms': 5000, 'part': 'Door', 'values': {'IsOpen': True}}])])
 
 
+class ValidationTests(LayerCase):
+    def test_a_written_layer_counts_the_same_and_belongs_to_its_match(self):
+        self.x.spawn(5000, 500, MapObjectTests.ORB, v(1, 2, 3))
+        self.build()
+        path, match = Path(self.folder.name) / 'out/map-objects.json', self.x.match
+        key = self.receipt['source_match_sha256']
+        self.assertEqual(layers.validate_layer('map_objects', path, match, key), self.receipt['layers']['map_objects']['counts'])
+        for other, sha in ((match | {'duration_ms': 1}, key), (match, 'c' * 64)):
+            with self.assertRaisesRegex(ValueError, 'another match'): layers.validate_layer('map_objects', path, other, sha)
+        path.write_text(json.dumps(self.data['map_objects'] | {'orbs': []}))
+        with self.assertRaisesRegex(ValueError, 'empty'): layers.validate_layer('map_objects', path, match, key)
+
+    def test_every_layer_has_its_own_name_and_place(self):
+        for field in ('name', 'file', 'pack', 'schema'):
+            self.assertEqual(len({getattr(layer, field) for layer in layers.LAYERS}), 8, field)
+
+
 if __name__ == "__main__": unittest.main()

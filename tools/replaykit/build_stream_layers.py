@@ -25,7 +25,6 @@ from build_stream_recorded_effects import recorded_package, roster_owners
 
 MANIFEST_SCHEMA = 'mvm-replay-layers-manifest-1'
 STREAM_LIMIT = 8 << 30
-LAYER_LIMIT = 32 << 20
 REDUCED, EMPTY, WITHHELD = 'reduced', 'empty', 'withheld'
 ODD = (KeyError, TypeError, ValueError, AttributeError, IndexError, OverflowError)
 EFFECT_RPCS = ('MulticastPlayContinuousEffect', 'MulticastPlayOneShotEffect', 'MulticastStopContinuousEffect')
@@ -157,8 +156,9 @@ class World:
 
 class Layer:
     """A layer sees the rows its needles name. `lost` counts what it had to leave out, by reason."""
-    name = file = schema = basis = ''
+    name = file = pack = schema = basis = ''  # `pack` is the file's place in a replay pack
     MATCH_KEY = 'source_match_sha256'
+    LIMIT = (16 << 20) - 1  # what the app reads of one file
     NEEDLES = ()
 
     def __init__(self, world):
@@ -167,19 +167,23 @@ class Layer:
     def observe(self, row, line): pass
     def reduce(self): raise NotImplementedError
 
+    @staticmethod
+    def count(data): raise NotImplementedError  # all zero: the replay holds nothing for this layer
+
     def finish(self):
-        """(data without the identity keys, counts); counts of zero mean the replay holds nothing for it."""
-        body, counts = self.reduce()
+        body = self.reduce()
         return {'schema': self.schema, 'source_replay_sha256': self.world.replay, 'duration_ms': self.world.duration,
-                'basis': self.basis} | body | {'left_out': dict(sorted(self.lost.items()))}, counts
+                'basis': self.basis} | body | {'left_out': dict(sorted(self.lost.items()))}
 
 
 class AbilityMotion(Layer):
     """Positions of every recorded creature and projectile, one row per change."""
     name, file, schema = 'ability_motion', 'ability-motion.json', 'mvm-ability-motion-2'
+    pack = 'source-ability-motion/ability-motion.json'
     basis = ('Rows are [time_ms, x, y, z, yaw, pitch] in the replay\'s centimetres and degrees. Creatures come from their movement '
              'updates, projectiles from ReplicatedMovement after their spawn; the unit of the latter is checked against the spawn.')
     NEEDLES = (b'"ReplicatedMovement"',)
+    LIMIT = (32 << 20) - 1
     MAX_ROWS, SLACK_CM = 1_000_000, 300
 
     def __init__(self, world):
@@ -231,6 +235,10 @@ class AbilityMotion(Layer):
         return [row for index, row in enumerate(rows) if not 0 < index < len(rows) - 1 or
                 row[1:] != rows[index - 1][1:] or row[1:] != rows[index + 1][1:]]
 
+    @staticmethod
+    def count(data):
+        return {'tracks': len(data['tracks']), 'samples': sum(len(track['rows']) for track in data['tracks'])}
+
     def reduce(self):
         scales, tracks, units = self.scales(), [], collections.Counter()
         for actor in sorted(self.moved.keys() | self.replicated.keys()):
@@ -251,13 +259,13 @@ class AbilityMotion(Layer):
                     rows.insert(0, (spawn.time, *cm(spawn.location), *turn(spawn.rotation)))
             self.world.tracks[actor] = rows = self.thin(rows)
             tracks.append({'actor_guid': actor, 'class_path': spawn.path, 'source': source, 'rows': rows})
-        return ({'coordinates': 'ue_source_cm', 'units': {str(scale): count for scale, count in sorted(units.items())}, 'tracks': tracks},
-                {'tracks': len(tracks), 'samples': sum(len(track['rows']) for track in tracks)})
+        return {'coordinates': 'ue_source_cm', 'units': {str(scale): count for scale, count in sorted(units.items())}, 'tracks': tracks}
 
 
 class Deaths(Layer):
     """The animation and impact the game itself chose for each kill."""
     name, file, schema = 'deaths', 'death-data.json', 'mvm-death-data-1'
+    pack = 'source-deaths/death-data.json'
     basis = 'Each row is the fatal damage call of one kill in the match data, found by its own line or, failing that, alone within 100 ms.'
     MATCH_KEY = 'match_data_sha256'
     NEEDLES = (b'"DamageKilledTarget":true',)
@@ -292,6 +300,10 @@ class Deaths(Layer):
                 'damage_impact_normal_ue': self.vector(payload.get('DamageImpactNormal')),
                 'exact_native_asset_match': bool(path and guid(montage)), 'provenance': {'status': 'recorded', 'candidate_count': 1}}
 
+    @staticmethod
+    def count(data):
+        return {'recorded': len(data['records'])}
+
     def reduce(self):
         records, seen = [], set()
         for index, kill in enumerate(self.world.match['kills']):
@@ -307,12 +319,13 @@ class Deaths(Layer):
                 continue
             seen.add((victim, time))
             records.append(self.record(index, kill, found[0][0], found[0][2], found[0][3]))
-        return {'count': len(records), 'records': records}, {'recorded': len(records)}
+        return {'count': len(records), 'records': records}
 
 
 class DroppedWeapons(Layer):
     """Guns on the ground or thrown: where, how long, and who held them last."""
     name, file, schema = 'dropped_weapons', 'dropped-weapons.json', 'mvm-dropped-weapons-1'
+    pack = 'source-dropped-weapons/dropped-weapons.json'
     basis = 'Recorded pickup actors: spawn, ReplicatedMovement, the gun they hold and the last owner. The spike is in its own layer.'
     NEEDLES = (b'/WeaponPickups/Equippable',)
     KINDS = {'EquippableGroundPickup': 'ground', 'EquippablePickupProjectile': 'projectile'}
@@ -365,6 +378,10 @@ class DroppedWeapons(Layer):
                 'appearance': {'status': 'default_class_mesh_exact_cosmetic_unavailable', 'asset_tuple': None, 'appearance_observation': None,
                                'sample_time_ms': life.time, 'sample_packet_id': life.packet, 'sampling_basis': 'actor_spawn_clock'}}
 
+    @staticmethod
+    def count(data):
+        return {'actors': len(data['actors']), 'chains': len(data['chains']), 'movement_samples': sum(len(row['samples']) - 1 for row in data['actors'])}
+
     def reduce(self):
         duration, actors = self.world.duration, []
         for lives in self.world.actors.values():
@@ -382,16 +399,16 @@ class DroppedWeapons(Layer):
                 owner = next((item['guid'] for item in ground['last_owner_updates'] if item['guid']), None)
                 chains.append({'projectile_actor_id': thrown['id'], 'ground_actor_id': ground['id'], 'equippable_guid': held(thrown),
                                'last_owner_guid': owner, 'transition_time_ms': ground['spawn']['time_ms']})
-        counts = {'actors': len(actors), 'chains': len(chains), 'movement_samples': sum(len(row['samples']) - 1 for row in actors)}
         return {'extraction': {'complete': True, 'coverage_end_ms': duration, 'outcome': 'traversal_completed'},
                 'coordinates': {'spawn_location_scale_to_cm': 1, 'replicated_movement_location_scale_to_cm': 100,
                                 'linear_velocity_scale_to_cm_s': 1, 'movement_location_scale_validated': True},
-                'counts': counts, 'actors': actors, 'chains': chains, 'orphans': []}, counts
+                'counts': self.count({'actors': actors, 'chains': chains}), 'actors': actors, 'chains': chains, 'orphans': []}
 
 
 class Inspections(Layer):
     """When a player inspected which weapon, from the inspect effects the game played on them."""
     name, file, schema = 'inspections', 'weapon-inspections.json', 'mvm-recorded-inspection-1'
+    pack = 'source-weapon-state/weapon-inspections.json'
     basis = 'Recorded play and stop of effects named _Inspect on a player; the weapon is the one that player held at the start.'
     NEEDLES = (b'_Inspect', b'"MulticastStopContinuousEffect"')
 
@@ -414,6 +431,11 @@ class Inspections(Layer):
         if key in self.open: self.lost['never_stopped'] += 1
         self.open[key] = (row['time_ms'], row['packet_id'], line, payload.get('StartMovementTime'), package)
 
+    @staticmethod
+    def count(data):
+        return {'effects': len(data['effects']), 'classes': len({row['package'] for row in data['effects']}),
+                'start_groups': len({(row['player'], row['weaponActor'], row['startReplayMs']) for row in data['effects']})}
+
     def reduce(self):
         effects, seen = [], set()
         self.lost['never_stopped'] += len(self.open)
@@ -431,15 +453,15 @@ class Inspections(Layer):
                             'startReplayMs': start[0], 'stopReplayMs': stop[0], 'classPath': start[4] + '.' + leaf(start[4]) + '_C', 'package': start[4],
                             'startMovementTime': start[3], 'stopMovementTime': stop[3], 'nativeGroupActor': pawn, 'nativeGroupObject': component,
                             'sourceId': source, 'startPacket': start[1], 'stopPacket': stop[1], 'playEventLine': start[2], 'stopEventLine': stop[2]})
-        groups, classes = {(row['player'], row['weaponActor'], row['startReplayMs']) for row in effects}, {row['package'] for row in effects}
         self.lost += collections.Counter()
-        return ({'effect_count': len(effects), 'distinct_start_group_count': len(groups), 'native_class_count': len(classes), 'effects': effects},
-                {'effects': len(effects), 'start_groups': len(groups), 'classes': len(classes)})
+        counts = self.count({'effects': effects})
+        return {'effect_count': counts['effects'], 'distinct_start_group_count': counts['start_groups'], 'native_class_count': counts['classes'], 'effects': effects}
 
 
 class Spike(Layer):
     """The spike's whole story: carried, on the ground, planted, defused, exploded."""
     name, file, schema = 'spike', 'spike.json', 'mvm-spike-1'
+    pack = 'source-spike/spike.json'
     basis = ('Recorded spike calls, pickup actors and the planted spike. Positions are the replay\'s centimetres. A creature_guid is set when '
              'the player acted through another pawn. A plant that was not completed has no recorded spot.')
     NEEDLES = (b'Comp_BombEvents', b'/WeaponPickups/Equippable')
@@ -491,6 +513,10 @@ class Spike(Layer):
         if player is None: self.lost['player_not_known'] += 1
         return {'player': player, 'creature_guid': creature}
 
+    @staticmethod
+    def count(data):
+        return {name: len(data[name]) for name in ('carried', 'dropped', 'plants', 'defuses', 'exploded')}
+
     def reduce(self):
         world, dropped = self.world, self.ground()
         events = self.calls + [(life.close[0], life.close[2], 'SpikeGone', {}) for life in self.lives('BombEquippable') if life.close]
@@ -539,13 +565,13 @@ class Spike(Layer):
         for kind, rows in (('carry', carried), ('plant', plants), ('defuse', defuses)):
             finish(kind, rows, world.duration, **({} if kind == 'carry' else {'completed': False}))
         self.lost += collections.Counter()
-        body = {'carried': carried, 'dropped': dropped, 'plants': plants, 'defuses': defuses, 'exploded': exploded}
-        return {'coordinates': 'ue_source_cm'} | body, {name: len(rows) for name, rows in body.items()}
+        return {'coordinates': 'ue_source_cm', 'carried': carried, 'dropped': dropped, 'plants': plants, 'defuses': defuses, 'exploded': exploded}
 
 
 class Blinds(Layer):
     """Who could not see, when, and through what."""
     name, file, schema = 'blinds', 'blinds.json', 'mvm-blinds-1'
+    pack = 'source-blinds/blinds.json'
     basis = ('Recorded flash and nearsight hits on players. end_basis says whether the end itself was recorded or is the recorded duration '
              'added to the start.')
     NEEDLES = (b'BlindManagerComponent', b'"valorant_flash_player_hit"', b'"valorant_nearsight_player_')
@@ -569,6 +595,10 @@ class Blinds(Layer):
                                row.get('nearsight_kind'), row['effect_id'], None))
         elif kind == 'export_group_received' and 'BlindManagerComponent' in (row.get('export_group_path') or '') and 'ActiveBlinds' in (row.get('payload') or {}):
             self.active[guid(row['actor_net_guid'])].append((row['time_ms'], {blind.get('BlindId') for blind in row['payload']['ActiveBlinds'] or []}))
+
+    @staticmethod
+    def count(data):
+        return {kind: sum(row['kind'] == kind for row in data['blinds']) for kind in ('flash', 'nearsight')}
 
     def reduce(self):
         world, rows = self.world, []
@@ -594,12 +624,13 @@ class Blinds(Layer):
                 rows.append({'player': world.native[target].player, 'start_ms': time, 'end_ms': min(end, world.duration), 'kind': kind, 'end_basis': basis,
                              'cause': source if isinstance(source, str) else None, 'actor_guid': cause or None, 'actor_class': actor.path if actor else None, 'by_player': owner})
         rows.sort(key=lambda row: (row['start_ms'], row['player']))
-        return {'blinds': rows}, {kind: sum(row['kind'] == kind for row in rows) for kind in ('flash', 'nearsight')}
+        return {'blinds': rows}
 
 
 class WorldEffects(Layer):
     """Effects the game played on something other than a player's own character, and where projectiles stopped."""
     name, file, schema = 'world_effects', 'world-effects.json', 'mvm-world-effects-1'
+    pack = 'source-world-effects/world-effects.json'
     basis = ('Recorded effect plays and stops on projectiles, zones, creatures, pickups and the spike. x, y, z is where the actor was then, with '
              'position_basis; offset_cm is the recorded translation. end_ms is the recorded stop or, when stopped is false, the end of the actor.')
     NEEDLES = (b'EffectManagerComponent', b'"MulticastStopProjectile"')
@@ -635,6 +666,11 @@ class WorldEffects(Layer):
         point, basis = self.world.position(actor, time)
         return at(point) | {'position_basis': basis}
 
+    @staticmethod
+    def count(data):
+        return {'one_shots': sum(row['play'] == 'one_shot' for row in data['effects']), 'continuous': sum(row['play'] == 'continuous' for row in data['effects']),
+                'projectile_stops': len(data['projectile_stops'])}
+
     def reduce(self):
         world, rows = self.world, []
         for effect in self.effects:
@@ -647,13 +683,13 @@ class WorldEffects(Layer):
             rows.append(effect | self.place(actor.guid, effect['start_ms']))
         stops = [{'actor_guid': actor, 'class_path': world.path(actor, time), 'time_ms': time} | self.place(actor, time) for time, actor in self.stops]
         self.lost += collections.Counter()
-        return ({'coordinates': 'ue_source_cm', 'effects': rows, 'projectile_stops': stops},
-                {'one_shots': sum(row['play'] == 'one_shot' for row in rows), 'continuous': sum(row['play'] == 'continuous' for row in rows), 'projectile_stops': len(stops)})
+        return {'coordinates': 'ue_source_cm', 'effects': rows, 'projectile_stops': stops}
 
 
 class MapObjects(Layer):
     """Things that belong to the map and change during a match: ultimate orbs, breakable walls, doors."""
     name, file, schema = 'map_objects', 'map-objects.json', 'mvm-map-objects-1'
+    pack = 'source-map-objects/map-objects.json'
     basis = ('Recorded map actors. An orb goes when it is picked up, when the spike is planted and when the round is decided; picked_up_ms '
              'is the recorded call or, with pickup_basis orb_gone_during_round, its end away from those moments. broken_ms is set by the same rule. A door is listed only when the replay holds changes for it.')
     NEEDLES = (b'"OrbPickedUpRPC"', b'"export_group_received"', b'"MulticastNotifyDamage_', b'"MulticastNotifyHeal"', b'"MulticastPlayContinuousEffect"', b'"MulticastStopContinuousEffect"')
@@ -697,6 +733,11 @@ class MapObjects(Layer):
             if delta < 0 and left <= 0 and not broken: wall['breaks'].append([time, None])
             elif left > 0 and broken: wall['breaks'][-1][1] = time
 
+    @staticmethod
+    def count(data):
+        return {'orbs': len(data['orbs']), 'orbs_picked_up': sum(row['picked_up_ms'] is not None for row in data['orbs']),
+                'walls': len(data['walls']), 'walls_broken': sum(bool(row['breaks']) for row in data['walls']), 'doors': len(data['doors'])}
+
     def reduce(self):
         world, orbs, walls, doors = self.world, [], [], []
         for life in sorted((life for lives in world.actors.values() for life in lives), key=lambda life: life.line):
@@ -717,9 +758,7 @@ class MapObjects(Layer):
                                      'scale': list(xyz(life.scale)) if life.scale else [1, 1, 1], 'broken_ms': broken, 'level': None, 'breaks': [[broken, None]] if broken is not None else []})
             elif self.changes.get(life.guid) or self.moves.get(life.guid):
                 doors.append(base | {'changes': self.changes.get(life.guid, []), 'moves': [move[:2] for move in self.moves.get(life.guid, [])]})
-        return ({'coordinates': 'ue_source_cm', 'orbs': orbs, 'walls': walls, 'doors': doors},
-                {'orbs': len(orbs), 'orbs_picked_up': sum(row['picked_up_ms'] is not None for row in orbs), 'walls': len(walls),
-                 'walls_broken': sum(bool(row['breaks']) for row in walls), 'doors': len(doors)})
+        return {'coordinates': 'ue_source_cm', 'orbs': orbs, 'walls': walls, 'doors': doors}
 
 
 LAYERS = (AbilityMotion, Deaths, DroppedWeapons, Inspections, Spike, Blinds, WorldEffects, MapObjects)
@@ -775,12 +814,24 @@ def reduce_export(export, match, statistics):
         if type(row.get('time_ms')) is int and 0 <= row['time_ms'] <= world.duration: feed(motion, motion.move, row)
     for layer in layers:
         if layer.name in results: continue
-        try: data, counts = layer.finish()
+        try: data = layer.finish()
         except ODD as error: results[layer.name] = (WITHHELD, str(error) or type(error).__name__, {})
-        else: results[layer.name] = (REDUCED if any(counts.values()) else EMPTY, data, counts)
+        else: results[layer.name] = (REDUCED if any(layer.count(data).values()) else EMPTY, data, layer.count(data))
     budget.check()
     statistics['peak_working_set_bytes'] = budget.peak
     return results
+
+
+def validate_layer(name, path, match, match_sha256):
+    """Check one written layer against its match and count it again."""
+    layer = next(layer for layer in LAYERS if layer.name == name)
+    need(2 <= Path(path).stat().st_size <= layer.LIMIT, name + ' layer byte limit')
+    data = load(path)
+    need(data.get('schema') == layer.schema and data.get('source_replay_sha256') == match['source_replay_sha256'] and
+         data.get('duration_ms') == match['duration_ms'] and data.get(layer.MATCH_KEY) == match_sha256, name + ' layer belongs to another match')
+    counts = layer.count(data)
+    need(any(counts.values()), name + ' layer is empty')
+    return counts
 
 
 def build(export, match_path, out):
@@ -797,7 +848,7 @@ def build(export, match_path, out):
         else: entry |= {'counts': counts, 'left_out': data['left_out']}
         if status == REDUCED:
             raw = (json.dumps(data | {layer.MATCH_KEY: match_sha}, separators=(',', ':'), allow_nan=False) + '\n').encode('ascii')
-            if len(raw) > LAYER_LIMIT: entry = {'status': WITHHELD, 'reason': 'more recorded data than one layer holds'}
+            if len(raw) > layer.LIMIT: entry = {'status': WITHHELD, 'reason': 'more recorded data than one layer holds'}
             else:
                 (out / layer.file).write_bytes(raw)
                 entry |= {'file': layer.file, 'bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest()}
