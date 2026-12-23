@@ -2,6 +2,7 @@
 import hashlib
 import importlib.util
 import json
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -48,6 +49,20 @@ class BundleTests(unittest.TestCase):
         for row in first['files']:
             self.assertEqual(row['sha256'], hashlib.sha256((self.base / 'one' / row['path']).read_bytes()).hexdigest())
         self.assertEqual(first, json.loads((self.base / 'one' / 'preparation-tools.json').read_text()))
+
+    def test_every_script_the_import_runs_is_in_the_package(self):
+        # A builder that is only packed "when it is there" leaves its part of the match out without anybody noticing.
+        named = {name for worker in ('prepare_replay.py', 'prepare_match.py')
+                 for name in re.findall(r"'([a-z_]+\.py)'", (HERE / worker).read_text(encoding='utf-8')) if (HERE / name).is_file()}
+        self.assertIn('build_stream_cosmetics.py', named)
+        self.assertEqual(named - set(self.module.SCRIPTS), set())
+
+    def test_a_missing_script_never_publishes_a_bundle(self):
+        self.package(self.base / 'valid')
+        (self.scripts / 'build_stream_cosmetics.py').unlink()
+        with self.assertRaisesRegex(ValueError, 'build_stream_cosmetics'):
+            self.module.package(self.base / 'broken', self.decoder, Path(sys.executable), self.scripts)
+        self.assertFalse((self.base / 'broken').exists())
 
     def test_missing_runtime_dependency_never_publishes_bundle(self):
         self.package(self.base / 'valid')

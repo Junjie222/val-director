@@ -16,11 +16,9 @@ import uuid
 
 SCRIPTS = (
     'prepare_replay.py', 'prepare_match.py', 'build_stream_match.py', 'validate_stream_match.py',
-    'build_stream_weapon_state.py', 'build_stream_recorded_effects.py', 'build_stream_movement_state.py', 'native_weapon_states.py', 'build_stream_abilities.py', 'build_stream_abilities_layer.py', 'build_stream_layers.py', 'stage_replay_pack.py',
+    'build_stream_weapon_state.py', 'build_stream_recorded_effects.py', 'build_stream_movement_state.py', 'native_weapon_states.py', 'build_stream_abilities.py', 'build_stream_abilities_layer.py', 'build_stream_layers.py', 'build_stream_cosmetics.py', 'stage_replay_pack.py',
     'build_flat_map.py', 'envelope_events.py', 'demo_inventory.py',
 )
-# Packed when the source folder has them.
-OPTIONAL_SCRIPTS = ('build_stream_cosmetics.py',)
 DECODER_REQUIRED = (
     'BoundedReplayDecoder.exe', 'BoundedReplayDecoder.dll',
     'BoundedReplayDecoder.deps.json', 'BoundedReplayDecoder.runtimeconfig.json',
@@ -82,7 +80,7 @@ def package(out, decoder_dir, python, scripts_dir=None, *, python_dir=None, work
         if any(line.strip() and not line.lstrip().startswith('#') and line.strip() not in ('python312.zip', '.') for line in paths):
             raise ValueError('embedded Python search path must be isolated; no site packages or external paths')
 
-    for name in (*SCRIPTS, *(name for name in OPTIONAL_SCRIPTS if (scripts_dir / name).is_file())):
+    for name in SCRIPTS:
         path = within(root, scripts_dir / name)
         if not path.is_file():
             raise ValueError('missing preparation script: ' + name)
