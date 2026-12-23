@@ -206,7 +206,7 @@ class PhaseControllerTests(unittest.TestCase):
 
     def test_a_replay_without_rounds_or_players_is_refused_in_one_sentence(self):
         self.envelope.write_text('')
-        with self.assertRaisesRegex(build_stream_match.ReplayRefused, 'Deathmatch replays are not supported yet'):
+        with self.assertRaisesRegex(build_stream_match.ReplayRefused, '^No rounds were recorded in this replay. Deathmatch is not supported yet.$'):
             self.build(players=12)
         self.setUp()
         with self.assertRaisesRegex(build_stream_match.ReplayRefused, 'no player with recorded movement'):

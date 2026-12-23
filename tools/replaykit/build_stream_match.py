@@ -124,7 +124,7 @@ def select_phase_controller(phases_by_actor,env,duration):
     the last round can be a recorded prefix ending at the source replay EOF.
     """
     vr=[e for e in env if e['group']=='roundStarted']
-    if not vr:raise ReplayRefused('Deathmatch replays are not supported yet.')
+    if not vr:raise ReplayRefused('No rounds were recorded in this replay. Deathmatch is not supported yet.')
     need([e['words'] for e in vr]==[[i] for i in range(len(vr))],
          'unsupported replay layout: envelope rounds must be consecutive from zero')
     candidates=[]
