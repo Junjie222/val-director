@@ -93,7 +93,8 @@ class World:
         self.primary = {player['index']: player['character_guid'] for player in match['players']}
         self.possessed = [(begin, end, pawn, player['index']) for player in match['players']
                           for begin, end, pawn, *_ in player.get('possessing_other_pawn') or []]
-        self.rounds = sorted(row['start_ms'] for row in match.get('rounds') or [])
+        self.turns = [row[key] for row in match.get('rounds') or [] for key in ('start_ms', 'end_phase_ms') if row.get(key) is not None]
+        self.planted = [row['time_ms'] for row in match.get('spike_plants') or []]
         self.actors, self.instigators, self.held = {}, {}, collections.defaultdict(list)
         self.tracks = {}
 
@@ -149,8 +150,9 @@ class World:
         found = self.actor(key, time)
         return (found.location, 'recorded_spawn') if found and found.location else (None, 'not_recorded')
 
-    def new_round(self, time, reach=1500):
-        return any(abs(time - start) <= reach for start in self.rounds)
+    def cleared(self, time, *others, reach=250):
+        """Whether the game itself clears the map then: a round starts or is decided, or one of the other moments."""
+        return any(abs(time - turn) <= reach for turn in (*self.turns, *others))
 
 
 class Layer:
@@ -435,7 +437,113 @@ class Inspections(Layer):
                 {'effects': len(effects), 'start_groups': len(groups), 'classes': len(classes)})
 
 
-LAYERS = (AbilityMotion, Deaths, DroppedWeapons, Inspections)
+class Spike(Layer):
+    """The spike's whole story: carried, on the ground, planted, defused, exploded."""
+    name, file, schema = 'spike', 'spike.json', 'mvm-spike-1'
+    basis = ('Recorded spike calls, pickup actors and the planted spike. Positions are the replay\'s centimetres. A creature_guid is set when '
+             'the player acted through another pawn. A plant that was not completed has no recorded spot.')
+    NEEDLES = (b'Comp_BombEvents', b'/WeaponPickups/Equippable')
+    SITES = {0: 'A', 1: 'B', 2: 'C'}
+
+    def __init__(self, world):
+        super().__init__(world)
+        self.calls, self.pickups = [], collections.defaultdict(list)
+
+    def observe(self, row, line):
+        if row['type'] == 'rpc_received' and 'Comp_BombEvents' in (row.get('class_path') or ''):
+            self.calls.append((row['time_ms'], line, row['function_name'], row.get('payload') or {}))
+        elif row['type'] == 'export_group_received' and row.get('is_actor') and row.get('payload'):
+            self.pickups[guid(row['actor_net_guid'])].append((row['time_ms'], line, row['payload']))
+
+    def lives(self, name):
+        return sorted((life for lives in self.world.actors.values() for life in lives if leaf(life.path) == name), key=lambda life: life.line)
+
+    def ground(self):
+        """Every stay of the spike on the ground; a throw is joined to the spot where it landed."""
+        rows, flights = [], {}
+        for life in sorted((life for name in DroppedWeapons.KINDS for life in self.lives(name)), key=lambda life: life.line):
+            updates = [row for row in self.pickups[life.guid] if life.line < row[1] < (life.close[2] if life.close else math.inf)]
+            held = next((guid(row[2]['MyEquippable']) for row in updates if guid(row[2].get('MyEquippable'))), 0)
+            if not held or leaf(self.world.path(held, life.time)) != 'BombEquippable': continue
+            if not life.location:
+                self.lost['dropped_without_a_position'] += 1
+                continue
+            yaw, pitch = turn(life.rotation)
+            path = [[life.time, *cm(life.location), yaw, pitch]]
+            for time, _, payload in updates:
+                movement = payload.get('ReplicatedMovement')
+                if movement and movement.get('location') and time > path[-1][0]:
+                    path.append([time, *cm(xyz(movement['location'], 100)), *turn(movement.get('rotation'))])
+            end = life.end(self.world.duration)
+            if leaf(life.path) == 'EquippablePickupProjectile':
+                last = path[-1]
+                row = {'start_ms': end, 'end_ms': end, 'x': last[1], 'y': last[2], 'z': last[3], 'yaw': last[4], 'thrown_ms': life.time, 'landed': False, 'flight': path}
+                flights[held, end] = row
+            else:
+                row = flights.get((held, life.time)) or {'thrown_ms': None, 'flight': []}
+                row |= {'start_ms': life.time, 'end_ms': end, 'landed': True, 'yaw': yaw} | at(life.location)
+                if row['flight']: continue
+            rows.append(row)
+        return sorted(rows, key=lambda row: row['start_ms'])
+
+    def person(self, payload, field, time):
+        player, creature = self.world.player_of(guid(payload.get(field)), time)
+        if player is None: self.lost['player_not_known'] += 1
+        return {'player': player, 'creature_guid': creature}
+
+    def reduce(self):
+        world, dropped = self.world, self.ground()
+        events = self.calls + [(life.close[0], life.close[2], 'SpikeGone', {}) for life in self.lives('BombEquippable') if life.close]
+        planted, blasts = self.lives('TimedBomb'), self.lives('BombDetonationActor_TwoStage')
+        carried, plants, defuses, exploded, open_, spot = [], [], [], [], {}, None
+
+        def finish(kind, rows, time, **fields):
+            row = open_.pop(kind, None)
+            if row and row['player'] is not None and time > row['start_ms']: rows.append(row | {'end_ms': time} | fields)
+            return row
+
+        for time, _, name, payload in sorted(events, key=lambda row: (row[0], row[2] == 'SpikeGone', row[1])):
+            site = self.SITES.get(payload.get('PlantSite', 0))
+            if name == 'BombPickedUpRPC':
+                finish('carry', carried, time)
+                open_['carry'] = {'player': self.person(payload, 'NewBombHolder', time)['player'], 'start_ms': time}
+            elif name in ('BombDroppedRPC', 'BombCarrierKilledRPC', 'SpikeGone'):
+                finish('carry', carried, time)
+                if name == 'BombCarrierKilledRPC': finish('plant', plants, time, completed=False)
+            elif name == 'BombPlantStartRPC':
+                finish('plant', plants, time, completed=False)
+                open_['plant'] = self.person(payload, 'Planter', time) | {'start_ms': time, 'site': site} | at(None) | {'yaw': None}
+            elif name == 'BombPlantCancelRPC': finish('plant', plants, time, completed=False)
+            elif name == 'BombPlantedRPC':
+                spot = xyz(payload['PlantLocation']) if payload.get('PlantLocation') else None
+                bomb = next((life for life in planted if abs(life.time - time) <= 500), None)
+                spot = spot or (bomb.location if bomb else None)
+                where = at(spot) | {'yaw': turn(bomb.rotation)[0] if bomb else None, 'site': site, 'completed': True}
+                if not finish('plant', plants, time, **where):
+                    who = self.person(payload, 'BombPlanter', time)
+                    if who['player'] is not None: plants.append(who | {'start_ms': None, 'end_ms': time} | where)
+                finish('carry', carried, time)
+            elif name == 'BombDefuseStartRPC':
+                finish('defuse', defuses, time, completed=False)
+                open_['defuse'] = self.person(payload, 'Defuser', time) | {'start_ms': time, 'half_ms': None}
+            elif name == 'BombDefuseCheckpointReachedRPC' and 'defuse' in open_: open_['defuse']['half_ms'] = time
+            elif name == 'BombDefusedRPC':
+                if not finish('defuse', defuses, time, completed=True):
+                    who = self.person(payload, 'DefusingCharacter', time)
+                    if who['player'] is not None: defuses.append(who | {'start_ms': None, 'half_ms': None, 'end_ms': time, 'completed': True})
+            elif name == 'BombDefuseStopRPC': finish('defuse', defuses, time, completed=False)
+            elif name == 'BombExplodedRPC':
+                finish('defuse', defuses, time, completed=False)
+                blast = next((life for life in blasts if abs(life.time - time) <= 500), None)
+                exploded.append({'time_ms': time} | at(blast.location if blast and blast.location else spot))
+        for kind, rows in (('carry', carried), ('plant', plants), ('defuse', defuses)):
+            finish(kind, rows, world.duration, **({} if kind == 'carry' else {'completed': False}))
+        self.lost += collections.Counter()
+        body = {'carried': carried, 'dropped': dropped, 'plants': plants, 'defuses': defuses, 'exploded': exploded}
+        return {'coordinates': 'ue_source_cm'} | body, {name: len(rows) for name, rows in body.items()}
+
+
+LAYERS = (AbilityMotion, Deaths, DroppedWeapons, Inspections, Spike)
 
 
 def lines(path, expected, statistics, budget):

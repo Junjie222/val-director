@@ -25,7 +25,7 @@ class Export:
                       'players': [{'index': i, 'character_guid': 100 + i, 'possessing_other_pawn': []} for i in range(players)]}
 
     def row(self, kind, time, actor, **fields):
-        row = {'type': kind, 'time_ms': time, 'packet_id': time, 'actor_net_guid': actor, 'object_net_guid': actor + 5000, 'channel': 7} | fields
+        row = {'type': kind, 'time_ms': time, 'packet_id': time, 'actor_net_guid': actor, 'object_net_guid': (actor or 0) + 5000, 'channel': 7} | fields
         self.events.append(row)
         return row
 
@@ -38,7 +38,7 @@ class Export:
     def export(self, time, actor, group, payload, is_actor=True):
         return self.row('export_group_received', time, actor, export_group_path=group, class_path=group, is_actor=is_actor, payload=payload)
 
-    def rpc(self, time, actor, name, payload, cls='/Script/Fixture'):
+    def rpc(self, time, actor, name, payload, cls='/Script/ShooterGame.EffectManagerComponent'):
         return self.row('rpc_received', time, actor, class_path=cls, function_name=name, payload=payload)
 
     def flies(self, time, actor, location, velocity=ZERO, rotation=None):
@@ -253,6 +253,70 @@ class InspectionTests(LayerCase):
         self.build()
         self.assertEqual(self.receipt['layers']['inspections']['status'], 'empty')
         self.assertEqual(self.receipt['layers']['inspections']['left_out'], {'held_weapon_not_recorded': 1, 'never_stopped': 1, 'stopped_at_once': 1})
+
+
+class SpikeTests(LayerCase):
+    BOMB, CALLS = '/Game/GameModes/Bomb/BombEquippable', '/Game/GameModes/Components/Comp_BombEvents.Comp_BombEvents_C'
+
+    def call(self, time, name, **payload): self.x.rpc(time, 36, name, payload or None, cls=self.CALLS)
+
+    def pickup(self, time, actor, kind, location, **payload):
+        self.x.spawn(time, actor, '/Game/Weapons/WeaponPickups/' + kind, location, {'pitch': 0, 'yaw': 90, 'roll': 0})
+        self.x.export(time, actor, '/Game/Weapons/WeaponPickups/' + kind, {'MyEquippable': ref(700)} | payload)
+
+    def spike(self): return self.build()['spike']
+
+    def test_carried_thrown_landed_and_taken_again(self):
+        self.x.spawn(10, 700, self.BOMB)
+        self.call(1000, 'BombPickedUpRPC', NewBombHolder=ref(100))
+        self.call(2000, 'BombDroppedRPC', OldBombHolder=ref(100))
+        self.pickup(2000, 800, 'EquippablePickupProjectile', v(0, 0, 100))
+        self.x.export(2500, 800, '/Game/Weapons/WeaponPickups/EquippablePickupProjectile', {'ReplicatedMovement': {'location': v(1, 0, .5), 'rotation': None, 'linear_velocity': ZERO}})
+        self.x.close(3000, 800)
+        self.pickup(3000, 801, 'EquippableGroundPickup', v(200, 0, 0))
+        self.x.close(4000, 801)
+        self.call(4000, 'BombPickedUpRPC', NewBombHolder=ref(101))
+        self.call(5000, 'BombCarrierKilledRPC', OldCarrier=ref(101))
+        data = self.spike()
+        self.assertEqual(data['carried'], [{'player': 0, 'start_ms': 1000, 'end_ms': 2000}, {'player': 1, 'start_ms': 4000, 'end_ms': 5000}])
+        self.assertEqual(len(data['dropped']), 1)
+        row = data['dropped'][0]
+        self.assertEqual([row[key] for key in ('thrown_ms', 'start_ms', 'end_ms', 'landed', 'x', 'y', 'z', 'yaw')], [2000, 3000, 4000, True, 200, 0, 0, 90])
+        self.assertEqual(row['flight'], [[2000, 0, 0, 100, 90, 0], [2500, 100, 0, 50, 0, 0]])
+
+    def test_plant_cancelled_then_completed_and_defused_on_the_second_try(self):
+        self.x.spawn(10, 700, self.BOMB)
+        self.call(1000, 'BombPickedUpRPC', NewBombHolder=ref(100))
+        self.call(5000, 'BombPlantStartRPC', Planter=ref(100))
+        self.call(6000, 'BombPlantCancelRPC')
+        self.call(7000, 'BombPlantStartRPC', Planter=ref(100), PlantSite=1)
+        self.x.close(11_000, 700)      # the carried spike goes in the same millisecond, before the call
+        self.call(11_000, 'BombPlantedRPC', BombPlanter=ref(100), PlantLocation=v(1, 2, 3), PlantSite=1)
+        self.x.spawn(11_000, 900, '/Game/GameModes/Bomb/TimedBomb', v(1, 2, 3), {'pitch': 0, 'yaw': 45, 'roll': 0})
+        self.call(12_000, 'BombDefuseStartRPC', Defuser=ref(101))
+        self.call(15_500, 'BombDefuseCheckpointReachedRPC', CheckpointNumber=1)
+        self.call(16_000, 'BombDefuseStopRPC')
+        self.call(17_000, 'BombDefuseStartRPC', Defuser=ref(101))
+        self.call(20_500, 'BombDefusedRPC', DefusingCharacter=ref(101))
+        self.call(20_500, 'BombDefuseStopRPC')
+        data = self.spike()
+        self.assertEqual([(row['start_ms'], row['end_ms'], row['site'], row['completed'], row['x'], row['yaw']) for row in data['plants']],
+                         [(5000, 6000, 'A', False, None, None), (7000, 11_000, 'B', True, 1, 45)])
+        self.assertEqual(data['defuses'], [{'player': 1, 'creature_guid': None, 'start_ms': 12_000, 'half_ms': 15_500, 'end_ms': 16_000, 'completed': False},
+                                           {'player': 1, 'creature_guid': None, 'start_ms': 17_000, 'half_ms': None, 'end_ms': 20_500, 'completed': True}])
+        self.assertEqual(data['carried'], [{'player': 0, 'start_ms': 1000, 'end_ms': 11_000}])
+
+    def test_a_creature_that_defuses_counts_for_its_player_and_an_explosion_has_its_place(self):
+        self.x.spawn(100, 500, SKILL + 'Pawn_Helper')
+        self.x.export(100, 500, 'X', {'Instigator': ref(101)})
+        self.call(2000, 'BombPlantedRPC', BombPlanter=ref(100), PlantLocation=v(1, 2, 3), PlantSite=2)
+        self.call(3000, 'BombDefuseStartRPC', Defuser=ref(500))
+        self.call(4000, 'BombExplodedRPC', PlantSite=2)
+        self.x.spawn(4005, 901, '/Game/GameModes/Bomb/BombDetonationActor_TwoStage', v(1, 2, 13))
+        data = self.spike()
+        self.assertEqual([(row['player'], row['creature_guid'], row['completed'], row['end_ms']) for row in data['defuses']], [(1, 500, False, 4000)])
+        self.assertEqual((data['plants'][0]['start_ms'], data['plants'][0]['site']), (None, 'C'))
+        self.assertEqual(data['exploded'], [{'time_ms': 4000, 'x': 1, 'y': 2, 'z': 13}])
 
 
 if __name__ == "__main__": unittest.main()
