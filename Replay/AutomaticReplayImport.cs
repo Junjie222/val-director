@@ -35,7 +35,7 @@ static class AutomaticReplayImport
     AppRoot=AppContext.BaseDirectory,WorkspaceRoot=PreparationStorage.ResolveRoot(AppContext.BaseDirectory),SourceFolder=sourceFolder??DemoDiscovery.DefaultFolder,CacheRoot=CacheRoot,BundleManifestPath=bundle,
     InventoryProvider=()=>AutomaticReplayInventory.Create(AppContext.BaseDirectory),
     ValidatePublishedPackAsync=ValidatePackBytesAsync,
-    IsInstalledReplaySha=sha=>ReplayPacks.ForSha(sha) is { } pack&&(pack.BuiltIn||pack.Root is { } root&&!IsCached(root)),
+    IsInstalledReplaySha=sha=>ReplayPacks.ForSha(sha) is { } pack&&(pack.BuiltIn||pack.Root is { } root&&!IsCached(root)&&!PreparedByThisVersion(sha)),
     ResourceGate=Resources
    });
    worker.Changed+=_=>
@@ -226,6 +226,23 @@ static class AutomaticReplayImport
   ReplayPreparationState.Cancelled=>"Cancelled",_=>"Ready"
  };
  internal static void Retry(string path){service?.Retry(path);Interlocked.Increment(ref revision);}
+ // A replay prepared again keeps its receipt, so the next start goes back to it instead of the older installed pack.
+ static bool PreparedByThisVersion(string sha)=>service is { } worker&&ReplayPreparationPaths.IsSha(sha)&&File.Exists(Path.Combine(CacheRoot,"records",sha+"-"+worker.ToolVersion+".json"));
+ // Replays in the preparation cache are prepared again by themselves after an update; an installed pack is only offered it.
+ internal static (string? Note,bool CanPrepare) Older(ReplayPack pack)
+ {
+  if(service is not { } worker||pack.BuiltIn||pack.Root is not { } root||IsCached(root)||pack.ToolVersion==worker.ToolVersion)return(null,false);
+  var item=worker.Snapshot.Items.FirstOrDefault(x=>string.Equals(x.Sha256,pack.ReplaySha256,StringComparison.OrdinalIgnoreCase)&&x.Stage!="installed");
+  return OlderNote(item?.State,item?.Message);
+ }
+ internal static (string? Note,bool CanPrepare) OlderNote(ReplayPreparationState? state,string? message)=>state switch
+ {
+  null or ReplayPreparationState.WaitingForFile or ReplayPreparationState.Cancelled=>("Prepared by an older Valorant Director. Prepare it again to add what is new.",true),
+  ReplayPreparationState.Queued or ReplayPreparationState.Preparing or ReplayPreparationState.WaitingForResources=>("Being prepared again. You can keep using it meanwhile.",false),
+  ReplayPreparationState.Ready=>(null,false),
+  _=>("It could not be prepared again, so the older data stays in use. "+message,true)
+ };
+ internal static void PrepareAgain(string path,string sha){service?.PrepareAgain(path,sha);Interlocked.Increment(ref revision);}
  internal static void Cancel(string path){service?.Cancel(path);Interlocked.Increment(ref revision);}
  internal static string Details(string path)
  {

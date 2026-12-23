@@ -481,7 +481,7 @@ sealed partial class LoaderWindow : Window
   Grid.SetColumn(scroll,2);root.Children.Add(scroll);
   return root;
  }
- string DemoCount(){var ready=demos.Count(d=>d.Supported);var pending=demos.Count(d=>d.InspectionPending);var unsupported=demos.Count-ready-pending;return demos.Count==0?"":$"{ready} ready"+(pending>0?$"  ·  {pending} checking":"")+(unsupported>0?$"  ·  {unsupported} not supported":"");}
+ string DemoCount()=>DemoInfo.Count(demos);
  // The faint diagonal "cut" shapes behind the rail, Loading and Error pages.
  static FrameworkElement Slashes(HorizontalAlignment side,double opacity=1)
  {
@@ -747,6 +747,7 @@ sealed partial class LoaderWindow : Window
    var details=Link("Copy details",null,"prepare-details-"+index);details.Click+=()=>{try{Clipboard.SetText(AutomaticReplayImport.Details(demo.Path));}catch(System.Runtime.InteropServices.ExternalException){}};right.Children.Add(details);
    if(ok&&demo.CanPrepareMore){var more=Link("Prepare map","\uE707","prepare-more-"+index);more.Click+=()=>new MapPreparationWindow(this).ShowDialog();right.Children.Add(more);}
   }
+  if(ok&&demo.CanPrepareAgain&&demo.Sha256 is { } again){var redo=Link("Prepare again","\uE72C","prepare-again-"+index);redo.Margin=new(0,10,0,0);redo.Click+=()=>AutomaticReplayImport.PrepareAgain(demo.Path,again);right.Children.Add(redo);}
   if(ok){var go=Label("New project",10,TextB,0.22);var arrowShift=new TranslateTransform();var arrow=Glyph("\uE72A",10,TextB);arrow.Margin=new(8,0,0,0);arrow.RenderTransform=arrowShift;
    var row=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new(0,34,0,0),Opacity=0.7,Children={go,arrow}};right.Children.Add(row);
    var under=Underline(2,AccentB);var bar=new Rectangle{Width=2,Fill=AccentB,HorizontalAlignment=HorizontalAlignment.Left,Opacity=isSelected?1:0,Margin=new(-1,-1,0,-1)};

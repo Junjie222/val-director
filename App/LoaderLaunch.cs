@@ -14,7 +14,24 @@ sealed record DemoInfo(string Path,string Title,string Subtitle,IReadOnlyList<(s
  // What stands in for something this PC does not have, and what to do about it.
  public string? Note {get;init;}
  // The match is ready but shows a stand-in: preparing its map or agents replaces it.
- public bool CanPrepareMore {get;init;}}
+ public bool CanPrepareMore {get;init;}
+ // An installed pack made by an older version, with its replay at hand.
+ public bool CanPrepareAgain {get;init;}
+ // The replay itself is fine; only its map or agents are not on this PC.
+ public bool NeedsAssets {get;init;}
+ internal static string Count(IReadOnlyCollection<DemoInfo> demos)
+ {
+  if(demos.Count==0)return"";
+  static string Kind(DemoInfo d)=>d.Supported?"ready":d.InspectionPending?"checking":d.NeedsAssets?"map":d.PreparationState switch
+  {
+   ReplayPreparationState.NeedsMapAssets or ReplayPreparationState.NeedsAgentAssets=>"map",
+   ReplayPreparationState.WaitingForFile or ReplayPreparationState.Queued or ReplayPreparationState.Preparing or ReplayPreparationState.WaitingForResources=>"preparing",
+   ReplayPreparationState.Failed=>"failed",ReplayPreparationState.Cancelled=>"cancelled",_=>"not supported"
+  };
+  var kinds=demos.CountBy(Kind).ToDictionary();int Of(string kind)=>kinds.GetValueOrDefault(kind);
+  (string Kind,string Text)[] rest=[("checking","checking"),("preparing","preparing"),("map",Of("map")==1?"needs its map":"need their map"),("failed","failed"),("cancelled","cancelled"),("not supported","not supported")];
+  return string.Join("  ·  ",rest.Where(r=>Of(r.Kind)>0).Select(r=>$"{Of(r.Kind)} {r.Text}").Prepend($"{Of("ready")} ready"));
+ }}
 // ProjectPath set = open that project; NewProjectName+NewProjectFolder set = create it (StudioStartup.CreateProject writes it before the demo loads).
 sealed record LoaderChoice(string DemoPath,string? ProjectPath,string? NewProjectName,string? NewProjectFolder);
 // One loading step: expected seconds (its weight in the bar) and the InitProfile marks that complete it.

@@ -27,6 +27,7 @@ sealed class ReplayPack
  internal ReplayStandIns? StandIns {get;init;}internal bool VersionTested {get;init;}=true;
  internal PreparedAgentSelection? AgentSelection {get;init;}
  internal string? CachedManifestSha256 {get;init;}
+ internal string? ToolVersion {get;init;}
  internal required string ReplayPath {get;init;}internal required bool BuiltIn {get;init;}internal string? Root {get;init;}
  internal int? RecordingGuid {get;init;}internal string RecordingBasis {get;init;}="";internal double? EyeOffsetCm {get;init;}internal double? PovFov {get;init;}internal string ConventionBasis {get;init;}="";
  internal required string MatchDirectory {get;init;}internal required string MatchDataSha256 {get;init;}internal required string TracksSha256 {get;init;}internal required string GunfireSha256 {get;init;}internal required string ManifestSha256 {get;init;}
@@ -339,7 +340,7 @@ static class ReplayPacks
      var cached=AutomaticReplayImport.IsCached(file);
      var bytes=cached?AutomaticReplayImport.ReadAcceptedPublication(file):null;
      if(cached&&bytes is null)continue;
-    try{var p=bytes is null?ReadReplay(file):ReadReplayBytes(file,bytes);if(p.ReplaySha256==Pearl.ReplaySha256||replays.Any(x=>x.ReplaySha256==p.ReplaySha256)){if(cached)continue;throw new InvalidDataException("duplicate replay pack");}replays.Add(p);}catch(Exception e)when(PackReadFailure(e)){errors.Add(file+": "+e.Message);}
+    try{var p=bytes is null?ReadReplay(file):ReadReplayBytes(file,bytes);var same=replays.FindIndex(x=>x.ReplaySha256==p.ReplaySha256);if(same>=0&&cached&&!AutomaticReplayImport.IsCached(replays[same].Root!)&&replays[same].ToolVersion!=p.ToolVersion){replays[same]=p;continue;}/* prepared again by this version */if(p.ReplaySha256==Pearl.ReplaySha256||same>=0){if(cached)continue;throw new InvalidDataException("duplicate replay pack");}replays.Add(p);}catch(Exception e)when(PackReadFailure(e)){errors.Add(file+": "+e.Message);}
     }
     foreach(var file in Directory.EnumerateFiles(root,"map-manifest.json",options).Order(StringComparer.OrdinalIgnoreCase))
     {try{var m=ReadMap(file);if(!mapList.Any(x=>string.Equals(x.ManifestPath,m.ManifestPath,StringComparison.OrdinalIgnoreCase)))mapList.Add(m);}catch(Exception e)when(PackReadFailure(e)){errors.Add(file+": "+e.Message);}}
@@ -429,6 +430,7 @@ static class ReplayPacks
    StandIns=ReadStandIns(root,m,map.GetProperty("codename").GetString()!),VersionTested=!(m.TryGetProperty("preparation",out var prepared)&&prepared.TryGetProperty("version_tested",out var tested)&&tested.ValueKind==JsonValueKind.False),
    AgentSelection=PreparedAgentSelection.Read(m),ReplayPath=Inside(root,replay.GetProperty("file").GetString()!),BuiltIn=false,Root=root,
    CachedManifestSha256=AutomaticReplayImport.IsCached(file)?Convert.ToHexStringLower(SHA256.HashData(bytes)):null,
+   ToolVersion=m.TryGetProperty("tool_version",out var tool)&&tool.ValueKind==JsonValueKind.String?tool.GetString():null,
    RecordingGuid=rec.GetProperty("character_guid").ValueKind==JsonValueKind.Number?rec.GetProperty("character_guid").GetInt32():null,RecordingBasis=rec.TryGetProperty("basis",out var b)?b.GetString()??"":"",
    EyeOffsetCm=conv.ValueKind==JsonValueKind.Object&&conv.GetProperty("eye_offset_cm").ValueKind==JsonValueKind.Number?conv.GetProperty("eye_offset_cm").GetDouble():null,
    PovFov=conv.ValueKind==JsonValueKind.Object&&conv.GetProperty("pov_horizontal_fov").ValueKind==JsonValueKind.Number?conv.GetProperty("pov_horizontal_fov").GetDouble():null,
