@@ -1,6 +1,6 @@
 # Photographic quality: rendering architecture and interchange contracts
 
-This document describes the implementation introduced in `6570a77` on 2026-11-17. Its purpose is to make the accepted still-rendering approach reproducible in another project without losing the original project's camera, animation, effects or authored look. Numerical details below describe this implementation; they are not universal physically calibrated values.
+This document describes the implementation introduced on 2026-11-17. Its purpose is to make the accepted still-rendering approach reproducible in another project without losing the original project's camera, animation, effects or authored look. Numerical details below describe this implementation; they are not universal physically calibrated values.
 
 Start with the [Photographic guide](README.md) for operation and [material treatment](MATERIALS.md) for the surface recipe. The authoritative implementation is the linked source. A future change to a format, pass order or shader must update this document and its regression checks together.
 

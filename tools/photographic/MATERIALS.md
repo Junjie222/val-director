@@ -1,6 +1,6 @@
 # Photographic materials and visual style
 
-This reference describes the implemented treatment at source commit `6570a77` (17 November 2026). It is a recipe for preserving a recognizable game scene while giving its surfaces more plausible photographic responses. It documents the current constants and limitations, not a promise that every asset will look photorealistic. Start with the [Photographic overview](README.md) for the render workflow.
+This reference describes the implemented treatment as of 17 November 2026. It is a recipe for preserving a recognizable game scene while giving its surfaces more plausible photographic responses. It documents the current constants and limitations, not a promise that every asset will look photorealistic. Start with the [Photographic overview](README.md) for the render workflow.
 
 The implementation lives in [render_scene.py](render_scene.py), particularly `material_family`, `_character_material`, `_world_material`, and `_weapon_material`. Values below are shader implementation values unless explicitly identified as artist guidance. Most are currently code constants; they are not exposed as sliders in MVM.
 
