@@ -42,7 +42,7 @@ There are no `recorded_*` keys. A replay's own effect times, paths and owners be
 
 - **Exact**: which classes exist, their parents, components, particle modules, material values and switches, pictures, meshes, sockets, clips and montage sections; which effect, bullet and impact a gun uses, and the hit and surface tables. These are copied from the installed files.
 - **Best guess**: which animation a creature plays in which state (read from the clip names), and which effect of a first-person ability belongs to which hand clip when only the folder ties them together, the same for the body, the walk and run poses of a held ability (the samples straight ahead of its movement blend) and the clip a held model shows while nothing happens (by its name). All are marked `best guess` in the files. The sprite picture of a flash material is its colour picture; where no switch says so, its opacity is the red channel.
-- **Missing**: what a script decides at run time (which variant plays, timers, curves driven by code), the material graph itself (only its parameters are readable), third-person cloth and hair movements, aim offsets, turns and the second mode of an ability, skins, sounds.
+- **Missing**: what a script decides at run time (which variant plays, timers, curves driven by code), the material graph itself (only its parameters are readable), third-person cloth and hair movements, walk and run poses that are only added on top of another pose (the held pose is then kept while walking), aim offsets, turns and the second mode of an ability, skins, sounds.
 
 ## Build
 
@@ -58,7 +58,7 @@ python -B tools/vfxkit/prepare_effects.py --out <work folder> --pack <new pack f
 
 `--agents` takes the game's folder names (the ones in a replay's class paths); without it every agent of the installed game is made. The run lists the packages once, then makes one agent at a time: its classes and all they draw, the animations it needs, its bundle; `_Common` comes last. Each export goes through the map kit's guard: one heavy job at a time, memory and time limits, never while the game runs.
 
-A stopped run goes on with the same command: finished agents stay, an unfinished part is kept as `<name>.incomplete-<n>` and made again. Exit code 75 means something outside was in the way (the game was started, too little memory). An agent that cannot be read is left out and named in `left_out`; the others are still made. The pack is written only at the end.
+A stopped run goes on with the same command: finished agents stay, an unfinished part is kept as `<name>.incomplete-<n>` and made again. A work folder of an older version of these scripts is put together again from its exports; a new exporter, or another list of what an agent needs, makes the exports again too. Exit code 75 means something outside was in the way (the game was started, too little memory). An agent that cannot be read is left out and named in `left_out`; the others are still made. The pack is written only at the end.
 
 Single steps for a developer: `build_effects.py` (plan and stage one agent), `effect_source.py <export> <package>` (print one exported package).
 
