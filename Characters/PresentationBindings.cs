@@ -46,12 +46,28 @@ internal static class PresentationBindings
    GeneralPovWeapon.RecordedReloadStartSelector=frame=>At(frame)?.Reload?.StartMs;
    GeneralPovWeapon.RecordedReloadSelector=frame=>At(frame)?.Reload is { } r?new("reload",r.StartMs,r.EndMsExclusive,r.Source+"; exact recorded end/cancel bound; native montage phase remains reconstructed"):null;
    GeneralPovWeapon.WeaponStateSelector=frame=>At(frame)?.MainState is {Name:{ } name} s?new(name,s.StartMs,s.EndMsExclusive,"Recorded native owning-weapon state edge; world clock and montage phase remain separate"):null;
-   GeneralPovWeapon.ViewmodelFovSelector=frame=>At(frame)?.Projection is { } z?ProjectionAt(z,frame.TimeMs).FirstPersonFov:null;
-   GeneralPovWeapon.AdsSelector=frame=>At(frame)?.Projection is { } z?ProjectionAt(z,frame.TimeMs).AdsFraction:null;
-   GeneralPovWeapon.WorldFovSelector=frame=>At(frame)?.Projection is { } z&&ProjectionAt(z,frame.TimeMs).NativeWorldFov is { } native?MapLens((frame.RecordedPovCamera??frame.Camera).Fov,native):null;
+   if(states.HasProjection)
+   {
+    GeneralPovWeapon.ViewmodelFovSelector=frame=>At(frame)?.Projection is { } z?ProjectionAt(z,frame.TimeMs).FirstPersonFov:null;
+    GeneralPovWeapon.AdsSelector=frame=>At(frame)?.Projection is { } z?ProjectionAt(z,frame.TimeMs).AdsFraction:null;
+    GeneralPovWeapon.WorldFovSelector=frame=>At(frame)?.Projection is { } z&&ProjectionAt(z,frame.TimeMs).NativeWorldFov is { } native?MapLens((frame.RecordedPovCamera??frame.Camera).Fov,native):null;
+   }
+   else
+   {
+    // This replay names the zoom steps but not the lens: the sights open with the recorded steps, and the view zooms only with a gun
+    // whose prepared data gives its zoom steps.
+    double? Aim(ReplayFrame frame)=>RecordedAim.Fraction(states,Player(frame),frame.TimeMs);
+    (RecordedAim.Lens Lens,double Aim)? Lens(ReplayFrame frame)=>PovRigAnimation.Available&&GeneralPovWeapon.EquipmentCode(frame.Equipment) is { } code&&PovRigAnimation.LoadBundled().ZoomLevels(code) is {Length:>0} levels&&
+     Aim(frame) is >0 and var aim&&RecordedAim.Level(t=>states.At(Player(frame),t),frame.TimeMs) is >0 and var level?(levels[Math.Min(level,levels.Length)-1],aim):null;
+    GeneralPovWeapon.AdsSelector=Aim;
+    GeneralPovWeapon.ViewmodelFovSelector=frame=>Lens(frame) is {Lens.FirstPersonFov:{ } hands} l?RecordedAim.Toward(70,hands,l.Aim):null;
+    GeneralPovWeapon.WorldFovSelector=frame=>Lens(frame) is { } l?MapLens((frame.RecordedPovCamera??frame.Camera).Fov,RecordedAim.Toward(103,l.Lens.WorldFov,l.Aim)):null;
+   }
   }
   configured=true;
  }
+ // For the replay information: what aiming cannot show here. Null = nothing is missing.
+ internal static string? AimNote()=>RecordedWeaponState.Available&&!RecordedWeaponState.LoadBundled().HasProjection&&!(PovRigAnimation.Available&&PovRigAnimation.LoadBundled().HasZoomLevels)?"Aiming opens the sights, but the view does not zoom in: the prepared guns hold no zoom values.":null;
  internal static double MapLens(double authoredFov,double nativeFov)
  {
   if(!double.IsFinite(authoredFov)||!double.IsFinite(nativeFov)||authoredFov<=0||authoredFov>=180||nativeFov<=0||nativeFov>=180)throw new InvalidDataException("Native zoom lens is outside its projection bounds.");
