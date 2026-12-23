@@ -15,7 +15,7 @@ public static class HeldThingsVerification
   var folder=Path.Combine(Path.GetTempPath(),"mvm-held-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
   try{Hands(folder,Require);}
   finally{Directory.Delete(folder,true);}
-  Falls(Require);NewGuns(Require);Creatures(Require);
+  Falls(Require);NewGuns(Require);Creatures(Require);EffectTimes(Require);
   return lines;
  }
  // A match with kills but no recorded fall is not a match without deaths.
@@ -49,6 +49,11 @@ public static class HeldThingsVerification
   require(Stiff(_=>Place(500)).Length==0&&Stiff(s=>Place(Math.Min(s,1)*800,-Math.Min(s,1)*300)).Length==0&&Stiff(s=>Place(0,-100*s)).Length==0&&Stiff(null).Length==0&&Stiff(Walks,Recorded("world_object")).Length==0,"A trap, a turret that was thrown and lies still, and a thing without a recorded way stay as they are");
   var drawn=NativeVfxScene.Hide(actor,["Body"]);require(drawn.Components.Select(c=>c.Visible).SequenceEqual([false,true,true,true])&&actor.Components[0].Visible&&drawn.Components[2].Parent=="Body","Its effects keep their place");
   require(MatchGaps.ForCreatures([actor.Path,actor.Path])is var rows&&rows.ToArray()is[{Mark:GapMark.Missing,Text:"1 creature",Note:"Sova (Pet): not shown, because the movements could not be prepared."}]&&!MatchGaps.ForCreatures([]).Any(),"The match names the creature it does not show");
+ }
+ static void EffectTimes(Action<bool,string> require)
+ {
+  static MatchGap[] Rows(string counts){using var d=JsonDocument.Parse(counts);return[..MatchGaps.ForEffectTimes(new("world-effects.json","",d.RootElement.Clone()))];}
+  require(Rows("""{"one_shots":0,"continuous":2,"projectile_stops":0}""")is[{Kind:MatchGaps.Abilities,Mark:GapMark.BestGuess,Text:"effect times"}]&&Rows("""{"one_shots":0,"continuous":0,"projectile_stops":0}""").Length==0&&!MatchGaps.ForEffectTimes(null).Any(),"Recorded effect times that are not used yet are told, an empty list is not");
  }
  // Four abilities: a thing that could not be made, a thing with its model, a thing whose files cannot be read, and a cast with bare hands.
  static void Hands(string folder,Action<bool,string> require)

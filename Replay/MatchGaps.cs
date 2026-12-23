@@ -134,17 +134,23 @@ static class MatchGaps
  {
   var vfx=NativeVfx.LoadBundled();var sets=EffectSets.Current;return ForCreatures(AbilityData.LoadBundled().PresentationWorldObjects.Where(o=>NativeVfxScene.LeavesBodyOut(vfx,o,sets)).Select(o=>o.ClassPath));
  }
+ // The replay also records when each effect on a thrown or placed thing began and ended; so far those follow the thing itself.
+ internal static IEnumerable<MatchGap> ForEffectTimes(PackLayer? recorded)
+ {
+  if(recorded is not null&&new[]{"one_shots","continuous","projectile_stops"}.Sum(name=>recorded.Count(name,0))>0)
+   yield return new(Abilities,"effect times",GapMark.BestGuess,"Effects on thrown and placed things follow when the thing appears and ends. Their own recorded times are not used yet.");
+ }
  static IEnumerable<MatchGap> SpikeHands()
  {
   if(PovRigAnimation.Available&&SpikeData.LoadBundled().Any&&SpikeLibrary.Load() is { } spike&&spike.FirstPerson.Values.Any(h=>h.Rig is { } rig&&PovRigAnimation.LoadBundled().Itemless.Contains(rig)))
    yield return new(Spike,"spike in the hands",GapMark.Missing,"Its model cannot be read, so no hands are shown in first person while it is held.");
  }
  // The rows about what players hold and send out. A part that cannot be read does not take the others' rows away.
- static MatchGap[] WithHeld(MatchGap[] found,MatchData match)
+ static MatchGap[] WithHeld(MatchGap[] found,MatchData match,ReplayPack pack)
  {
   var all=found.ToList();void Try(Func<IEnumerable<MatchGap>> rows){try{all.AddRange(rows().ToArray());}catch(Exception e)when(LayerRows.Unreadable(e)){}}
   Try(()=>ForNewGuns(match.EquipmentNames,GeneralPovWeapon.StandInGuns));
-  if(NativeVfx.Available&&AbilityData.Available){Try(()=>Hands(match));Try(Creatures);}
+  if(NativeVfx.Available&&AbilityData.Available){Try(()=>Hands(match));Try(Creatures);Try(()=>ForEffectTimes(pack.WorldEffects));}
   Try(SpikeHands);
   return [..all];
  }
@@ -159,7 +165,7 @@ static class MatchGaps
    catch(Exception e)when(LayerRows.Unreadable(e)){}
   var found=For(pack,map,match,skins,plain,NativeVfx.Available,PlayerBlinds.LoadBundled(),MatchMapObjects.LoadBundled(),MapObjectAssets.LoadFor(map),NativeVfxScene.DrawsMapObject,NativeVfx.Available?EffectSets.Current.Without:null).ToArray();
   if(!SpikeLibrary.Off&&(SpikeData.LoadBundled().Any||SpikeData.Problem is not null))found=[..found,ForSpike(SpikePresentation.Note())];
-  found=WithHeld(found,match);
+  found=WithHeld(found,match,pack);
   lock(gate){Own();if(version!=opened)return;foreach(var kind in found.Select(r=>r.Kind).Distinct())rows.RemoveAll(r=>r.Kind==kind);rows.AddRange(found);}
   Changed?.Invoke();
  }
