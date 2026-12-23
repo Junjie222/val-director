@@ -4,6 +4,7 @@
   "patch": "patches/record-effect-container-packages.patch",
   "modifications": [
     "Recorded effect canonical package paths",
+    "Stand-in payload transform for a replay version without its own (patches/stand-in-payload-transform.patch)",
     "Build metadata and pinned dependency lock files"
   ],
   "files": [
@@ -96,7 +97,7 @@
       "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/IPayloadTransform.cs"
     },
     {
-      "sha256": "b68b4753deb26f25f8a1cb3c24aed1e56fad93bcc14804984b822da2045ce6ba",
+      "sha256": "23cb1af98b64436c2998dbcb69625e920c84818925dcc7fc0f94c5e67eb53577",
       "path": "vendor/ValorantReplayParser/src/Replay.Encoding/PayloadEncryption/PayloadTransformRegistry.cs"
     },
     {
