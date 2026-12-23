@@ -298,6 +298,14 @@ class PrepareEffectsTests(unittest.TestCase):
         self.assertEqual((at['bone'], [round(v, 4) for v in at['translation_ue_cm']], [round(v, 4) for v in at['rotation_ue_quat']]), ('Arm', [0, 1, 100], [round(v, 4) for v in turn])); self.assertEqual(held['attach_socket']['bone'], 'Root')
         particle, = [p for p in self.bundle('ability-pov/ability-pov.json')['abilities'][0]['particles'] if p['fxc'].endswith('_Cast')]; self.assertEqual((particle['target'], particle['socket']['bone'], particle['socket']['translation_ue_cm']), ('arms', 'Arm', [0, 0, 100]))
 
+    def test_an_effect_without_a_point_sits_at_the_origin_of_the_held_model(self):
+        held = self.game[A + 'Ability_Q/3P/Models/AB_Alpha_S0_Q_Pet_Skelmesh']['Facts']; held['Bones'] = [{**held['Bones'][0], 'RotationUEQuat': [0, 0, .5 ** .5, .5 ** .5], 'TranslationUECm': [2, 0, 0]}, *held['Bones'][1:]]
+        glow = lambda **at: {'Template1P': ref('ParticleSystem', A + 'VFX/PS_Glow'), 'Attach1P': {**at, 'RelativeTransform': {}}}; self.game[A + 'Ability_Q/FXC_Alpha_Q_Equip'] = blueprint('FXC_Alpha_Q_Equip', objects=[('Core_GEN_VARIABLE', 'EffectParticlesComponent', glow(Bone='None')), ('Unsaid_GEN_VARIABLE', 'EffectParticlesComponent', glow()),
+            *((name, 'Comp_FXC_SpawnParticle_Equippable_C', {'EmitterTemplate1P': ref('ParticleSystem', A + 'VFX/PS_Glow'), **at}) for name, at in (('Plain_GEN_VARIABLE', {}), ('Gone_GEN_VARIABLE', {'AttachPoint1P': 'MuzzlePoint'})))])
+        manifest = self.run_kit(); found = [p for p in self.bundle('ability-pov/ability-pov.json')['abilities'][0]['particles'] if p['fxc'].endswith('_Equip')]
+        self.assertEqual({(p['component'].split('_')[0], p['target'], p['socket']['bone'], *(round(v, 4) for v in p['socket']['rotation_ue_quat'] + p['socket']['translation_ue_cm']), 'best guess' in p['socket']['evidence']) for p in found}, {(name, 'gun', 'Root', 0, 0, -.7071, .7071, 0, 2, 0, guess) for name, guess in (('Core', False), ('Plain', False), ('Gone', True))})
+        self.assertEqual([r['reason'] for r in manifest['left_out'] if 'sits' in r['reason']], ['the class does not say where it sits (PS_Glow)'])
+
     def test_first_person_clips_never_reach_a_body(self):
         self.game[A + 'Ability_Q/FXC_Alpha_Q_Dash']['Objects'][1]['Data']['Properties']['AnimationMontages3P'][1]['Value'] = ref('AnimMontage', A + 'Ability_Q/1P/Anims/FP_Alpha_DashNW_Montage'); self.game[A + 'Ability_Q/1P/Anims/FP_Alpha_DashNW_Montage'] = montage('FP_Alpha_DashNW_Montage', {'Arms': A + 'Ability_Q/1P/Anims/FP_Alpha_Q_Cast'})
         manifest = self.run_kit(); self.assertFalse([c for c in self.supplement()['clips'] if '/1P/' in c['source_path']]); self.assertIn('clip: not a third-person animation', [row['reason'] for row in manifest['left_out'] if row['class'] == 'FP_Alpha_Q_Cast'])
