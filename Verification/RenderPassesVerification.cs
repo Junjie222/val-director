@@ -328,6 +328,26 @@ static class RenderPassesVerification
     Environment.SetEnvironmentVariable("MVM_SHOT_EFFECTS_OFF","1");try{panel.Refresh();var forced=await View();Require(forced.T==0&&forced.M==0&&!panel.Box(2).IsEnabled,"MVM_SHOT_EFFECTS_OFF=1 still forces shot effects off, and the panel shows it");}finally{Environment.SetEnvironmentVariable("MVM_SHOT_EFFECTS_OFF",null);panel.Refresh();}
    }
    {
+    // a made-up flash and nearsight on a recorded player's own view: over the whole picture, never see-through, gone with the switch, and
+    // not in the free camera
+    var t=chosen.TimeMs+20;void Blind(string kind,long left)=>PlayerBlinds.CheckRows=PlayerBlinds.Read(JsonSerializer.SerializeToUtf8Bytes(new{schema=PlayerBlinds.Schema,source_replay_sha256=ReplayPacks.Active.ReplaySha256,blinds=new[]{new{player=chosen.Shooter,start_ms=t-1000,end_ms=t+left,kind,actor_class="/Game/Test/Blind"}}}),ReplayPacks.Active.ReplaySha256,ReplayPacks.Active.DurationMs,match.Players.Count);
+    static int SeeThrough(byte[] px,byte[] plain){var n=0;for(var i=3;i<px.Length;i+=4)if(px[i]<plain[i])n++;return n;}
+    static int Darker(byte[] px,byte[] plain){var n=0;for(var i=0;i<px.Length;i++)if(i%4!=3&&px[i]+2<plain[i])n++;return n;}
+    try
+    {
+     w.SelectPlayer(chosen.Shooter);w.SelectTab(1);w.SeekTo(t);var plain=await View();var plainFrame=await w.Gpu.CaptureExportFrameAsync(w.Current!,W,H,CancellationToken.None,true,null,look);
+     Blind("flash",150);var flash=await View();var flashFrame=await w.Gpu.CaptureExportFrameAsync(w.Current!,W,H,CancellationToken.None,true,null,look);var covered=Diff(flash.Px,plain.Px,6).Pixels;
+     Require(covered>flash.W*flash.H/2&&Darker(flash.Px,plain.Px)==0&&Darker(flashFrame,plainFrame)<=W*H/1000,"A flash brightens the player's whole view, in the viewport and in a rendered frame");
+     Require(SeeThrough(flash.Px,plain.Px)==0&&SeeThrough(flashFrame,plainFrame)==0,"A half faded flash leaves the picture as solid as it was");
+     Blind("nearsight",2000);var near=await View();Require(w.Gpu.LastNearsightDrawn&&Diff(near.Px,plain.Px,6).Pixels>near.W*near.H/20&&SeeThrough(near.Px,plain.Px)==0,"A nearsight darkens what is far away in the player's view");
+     Png(flash.Px,flash.W,flash.H,Path.Combine(root,"switch-flash.png"));Png(near.Px,near.W,near.H,Path.Combine(root,"switch-nearsight.png"));
+     panel.SetForChecks(EffectSwitches.BlindsIndex,false,1);var off=await View();Require(off.Px.AsSpan().SequenceEqual(plain.Px),"The switch takes flash and nearsight off the player's view");panel.SetForChecks(EffectSwitches.BlindsIndex,true,1);
+     w.SelectTab(0);var free=await View();PlayerBlinds.CheckRows=null;var freePlain=await View();Require(free.Px.AsSpan().SequenceEqual(freePlain.Px),"The free camera is never blinded");
+     stats["Blinds"]=new{TimeMs=t,FlashPixels=covered,Pixels=flash.W*flash.H};
+    }
+    finally{PlayerBlinds.CheckRows=null;panel.SetForChecks(EffectSwitches.BlindsIndex,true,1);w.SelectTab(0);}
+   }
+   {
     // Sova's recon bolt in flight: native ability VFX
     var data=AbilityData.LoadBundled();var proj=data.WorldObjects.Where(o=>o.ClassPath.EndsWith("Projectile_Hunter_Q_RevealBolt",StringComparison.Ordinal)).OrderBy(o=>o.StartMs).First(o=>NativeVfxScene.ImpactFor(data,o) is not null);var impact=NativeVfxScene.ImpactFor(data,proj)!;
     var t=(proj.StartMs+impact.StartMs)/2;var at=NativeVfxScene.Flight(proj,impact,(t-proj.StartMs)/1000d);var arrow=new Point3D(at.Position.X,-at.Position.Y,at.Position.Z);w.SeekTo(t);w.SetFreePoseForChecks(ReynaKitVerification.LookAt(arrow+new Vector3D(-160,120,60),arrow,70));

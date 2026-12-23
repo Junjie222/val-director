@@ -195,7 +195,7 @@ sealed partial class GpuReplayViewport : Grid
  internal int LastShotMuzzlesDrawn=>renderer.LastShotMuzzlesDrawn;
  internal int LastNativeVfxParts=>renderer.LastNativeVfxParts;internal int LastPovNativeVfxParts=>renderer.LastPovNativeVfxParts;internal int LastHandNativeVfxParts=>renderer.LastHandNativeVfxParts;internal int LastPovHandVfxParts=>renderer.LastPovHandVfxParts;internal IReadOnlyList<string> LastNativeVfxSources=>renderer.LastNativeVfxSources;
  internal (int Linear,int BackdropCopies,int Plain) LastSmokeDraws=>(renderer.LastSmokeLinearDraws,renderer.LastSmokeBackdropCopies,renderer.LastSmokePlainDraws);
- internal int LastShotTracersDrawn=>renderer.LastShotTracersDrawn;
+ internal int LastShotTracersDrawn=>renderer.LastShotTracersDrawn;internal bool LastNearsightDrawn=>renderer.LastNearsightDrawn;
  internal int LastShotImpactsDrawn=>renderer.LastShotImpactsDrawn;
  internal int LastPovShotMuzzlesDrawn=>renderer.LastPovShotMuzzlesDrawn;
  internal void SetCampaths(IReadOnlyList<CameraShot> shots,string activeShotId,int selectedKeyIndex){if(renderer.SetCampaths(shots,activeShotId,selectedKeyIndex))Invalidate();}

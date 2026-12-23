@@ -216,6 +216,9 @@ class Materials:
         scalars = params.get('Scalars') or {}
         if 'Opacity' in scalars:
             row['opacity'] = max(0.0, min(1.0, float(scalars['Opacity'])))
+        elif not row['texture'] and row['blend'].startswith('BLEND_Translucent') and 'Opacity_Near' in scalars:
+            # Map glass gets denser with distance; one value stands for all of it (best guess: the most it reaches close by).
+            row['opacity'] = max(0.0, min(1.0, float(scalars.get('Opacity_Near_Max', scalars['Opacity_Near']))))
         self.cache[package] = row
         return row
 

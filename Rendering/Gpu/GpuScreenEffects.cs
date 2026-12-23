@@ -28,7 +28,8 @@ sealed partial class GpuWorldRenderer
   GL.GetInteger(GetPName.CurrentProgram,out var oldProgram);GL.GetInteger(GetPName.VertexArrayBinding,out var oldVao);var depth=GL.IsEnabled(EnableCap.DepthTest);var blend=GL.IsEnabled(EnableCap.Blend);
   try
   {
-   GL.Disable(EnableCap.DepthTest);GL.Enable(EnableCap.Blend);GL.BlendFunc(BlendingFactor.SrcAlpha,BlendingFactor.OneMinusSrcAlpha);GL.Viewport(0,0,width,height);GL.UseProgram(screenProgram);GL.BindVertexArray(screenVao);
+   // The picture's own coverage stays as it was: a half faded flash must not make a saved still see-through.
+   GL.Disable(EnableCap.DepthTest);GL.Enable(EnableCap.Blend);GL.BlendFuncSeparate(BlendingFactorSrc.SrcAlpha,BlendingFactorDest.OneMinusSrcAlpha,BlendingFactorSrc.Zero,BlendingFactorDest.One);GL.Viewport(0,0,width,height);GL.UseProgram(screenProgram);GL.BindVertexArray(screenVao);
    // sRGB tint blended in display space, matching the CPU path on 8-bit frames
    foreach(var e in layers)
    {
