@@ -1,0 +1,103 @@
+"""Ability effects of the installed game in one run: every ability class and effect container of the agents asked for.
+
+  prepare_effects.py --out <work folder> --pack <new pack folder> --build-scan <build-scan.json> [--agents Smonk,Hunter]
+
+One listing of the installed packages; then for each agent two exports through the map kit's guard (its classes with everything they
+draw, then the animations of its first-person abilities and creatures) and its bundle <Code>/ (mvm-native-vfx-1). Classes come from the
+installed game's own package list, never from a replay, so no bundle holds recorded data. effects-manifest.json (mvm-effects-set-1)
+names the game version, every agent with its file and hash, and what was left out and why.
+
+The run goes on where it was stopped: a finished agent stays, an unfinished part is renamed to <name>.incomplete-<n> and made again.
+Exit 75: something outside the run was in the way (the game was started, too little memory), the same command goes on later. An agent
+that cannot be read is left out and named; without any agent there is no pack. Without --agents every agent of the game is made.
+
+Reads the map kit's environment variables (MVM_PAKS, MVM_USMAP, MVM_BUNDLE, MVM_RUN_LOCKED, MVM_TASK5) and MVM_ANIMATION_EXPORT (for the
+listing) and MVM_EFFECT_EXPORT. It does not launch the game, use the network or write inside the installation. The pack is game-derived
+data for this PC only."""
+import argparse, json, re, shutil, sys, time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+for kit in ('vfxkit', 'agentkit', 'mapkit'): sys.path.insert(0, str(HERE.parent / kit))
+from mk_common import Stopped, log, long_path, plain_path, progress, read_json, sha256, write_json  # noqa: E402
+from prepare_characters import AGENT, Run, game_version, link, move_aside, tool  # noqa: E402
+
+SCHEMA, JOB, CHARACTERS = 'mvm-effects-set-1', 'effect-export-job/1', 'ShooterGame/Content/Characters/'
+# Not part of an ability in a match: other platforms, menus, the agent's own body class and its body and arms (made with the characters).
+EXCLUDE = [r'/Console/', r'_Console\.uasset$', r'/CharSelect/', r'/(PS_)?AgentSelect/', r'/FXC_CharacterSelect_', r'/UI(Assets)?/', r'/LiveNarrative/', r'/NPE/', r'_(PC|PCharacter)\.uasset$', r'/S0/[13]P/Models/[^/]*_S0_(\w+_)?Skelmesh\.uasset$', r'/_Core/[13]P/Models/[^/]*_Skelmesh\.uasset$']
+SKELETONS = [CHARACTERS + '_Core/1P/Models/FP_Core_Skeleton.uasset', CHARACTERS + '_Core/3P/Models/Core_Skeleton.uasset']
+
+
+def agent_codes(paths): return sorted({match.group(1) for match in map(AGENT.match, paths) if match})
+
+
+def chosen(codes, wanted):
+    """The agents to make, in the order asked for, and the names the installed game does not have."""
+    if not wanted: return codes, []
+    known = {code.lower(): code for code in codes}; names = list(dict.fromkeys(name.strip() for name in wanted.split(',') if name.strip()))
+    return list(dict.fromkeys(known[n.lower()] for n in names if n.lower() in known)), [n for n in names if n.lower() not in known]
+
+
+def listing_job(): return {'schema': 'animation-listing-job/1', 'prefixes': [CHARACTERS]}
+
+
+def classes_job(code): return {'schema': JOB, 'folders': [f'{CHARACTERS}{code}/'], 'exclude': EXCLUDE, 'roots': SKELETONS, 'follow': True}
+
+
+def agent(run, code, version, effect):
+    """Exports and builds one agent; returns None, or why it could not be made."""
+    folder = run.out / 'agents' / code; listing = run.out / 'listing' / 'listing.json'
+    if (folder / 'finished').is_file(): return None
+    if problem := run.export(effect, run.job(folder / 'classes.job.json', classes_job(code)), folder / 'classes', 90): return problem
+    clips = folder / 'clips.job.json'
+    if not clips.is_file():
+        code_, said = run.script(HERE / 'build_effects.py', ['plan', code, folder / 'classes', listing, clips])
+        if code_ != 0: return said
+    export = '-'
+    if read_json(clips)['roots']:
+        problem = run.export(effect, clips, folder / 'clips', 60)
+        if problem: log(f'agent {code}: its animations are left out: {problem}')
+        else: export = folder / 'clips'
+    move_aside(folder / 'bundle')
+    code_, said = run.script(HERE / 'build_effects.py', ['stage', code, folder / 'classes', export, listing, folder / 'bundle', version, run.out / 'agents'])
+    if code_ != 0: return said
+    log(said); (folder / 'finished').write_text('', encoding='ascii'); return None
+
+
+def prepare(run, pack, version, animation, effect, wanted=None):
+    out = run.out
+    progress('Listing the abilities of the installed game')
+    run.need(animation, run.job(out / 'listing.job.json', listing_job()), out / 'listing', 'The game files could not be listed')
+    codes, unknown = chosen(agent_codes(read_json(out / 'listing' / 'listing.json')['Paths']), wanted); left = [{'agent': name, 'class': None, 'reason': 'The installed game has no agent of this name'} for name in unknown]
+    if not codes: raise SystemExit('The installed game holds no agent this tool knows how to read.')
+    done = []
+    for n, code in enumerate(codes, 1):
+        progress(f'Preparing the abilities, agent {n} of {len(codes)}'); started = time.monotonic()
+        if problem := agent(run, code, version, effect): left.append({'agent': code, 'class': None, 'reason': problem}); log(f'agent {code} left out: {problem}')
+        else: done.append(code); log(f'agent {code}: {time.monotonic() - started:.0f} s')
+    if not done: raise SystemExit('No agent could be made: ' + left[0]['reason'])
+
+    progress('Putting the ability effects together')
+    move_aside(pack); pack.mkdir(parents=True); rows = []
+    for code in done:
+        folder = out / 'agents' / code; shutil.copytree(folder / 'bundle', pack / code, copy_function=link); report = read_json(folder / 'bundle.report.json')
+        rows.append({'code': code, 'manifest': f'{code}/native-vfx.json', **report['native-vfx.json'], 'files_manifest_sha256': sha256(pack / code / 'manifest.json'), 'classes_in_game': report['classes_in_game'], 'classes_exported': report['classes_exported'],
+                     'total_bytes': report['bytes'], 'first_person': len(report['first_person']), 'creatures': len(report['creatures'])})
+        left += [{'agent': code, 'class': row['class'], 'reason': row['reason'] + (f" ({row['particle'].rsplit('/', 1)[-1]})" if row.get('particle') else '')} for row in report['left_out']]
+    write_json(pack / 'effects-manifest.json', {'schema': SCHEMA, 'replay_builds': [version], 'agents': rows, 'left_out': left,
+               'scope': 'Ability classes and effect containers of the default agents: particle systems, material parameters, pictures, meshes, first-person ability animations and creatures. No skins, sounds or recorded data. Script choices (which variant plays when) are not in these files.'})
+    log(json.dumps({'agents': len(done), 'left_out': len(left), 'bytes': sum(row['total_bytes'] for row in rows)}))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--out', required=True); parser.add_argument('--pack', required=True); parser.add_argument('--build-scan', required=True); parser.add_argument('--agents')
+    args = parser.parse_args(argv)
+    if args.agents and not re.fullmatch(r'[A-Za-z0-9_, ]{1,1000}', args.agents): raise SystemExit('--agents takes agent folder names with commas between them.')
+    try: prepare(Run(args.out), long_path(args.pack), game_version(args.build_scan), tool('MVM_ANIMATION_EXPORT'), tool('MVM_EFFECT_EXPORT'), args.agents)
+    except Stopped as stop: print(stop, file=sys.stderr, flush=True); return 75
+    except (ValueError, OSError) as error: raise SystemExit(plain_path(error))
+    return 0
+
+
+if __name__ == '__main__': sys.exit(main())
