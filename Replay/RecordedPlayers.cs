@@ -138,7 +138,9 @@ sealed partial class RecordedPlayers
    if(replay.StandIns is not null)foreach(var code in match.Players.Select(p=>p.AgentCodename).Distinct(StringComparer.Ordinal).Where(c=>!rigs.ContainsKey(c)).ToArray())
     if(!ReplayPacks.AgentsForOtherBuilds(replay.Build).Any(pack=>pack.Players.Any(a=>a.GetProperty("code").GetString()==code&&TryBody(pack.Root,a))))
     {
-     var like=rigs[ReplayStandInRig.Code];
+     if(rigs.ContainsKey(code))continue;
+     var like=rigs.GetValueOrDefault(ReplayStandInRig.Code)??ReplayStandInRig.Shapes(replay.Build,pack=>pack.Players).Where(s=>rigs.ContainsKey(s.Code)||TryBody(s.Root,s.Entry)).Select(s=>rigs[s.Code]).FirstOrDefault()??throw new InvalidDataException(ReplayStandInRig.None);
+     if(rigs.ContainsKey(code))continue;
      rigs.Add(code,new(){Code=code,Names=like.Names,Parents=like.Parents,Joints=like.Joints,Core=like.Core,Bind=like.Bind,BindMatrices=like.BindMatrices,InverseBind=like.InverseBind,Modes=like.Modes,Face=like.Face,
       Primitives=like.Primitives.Where(p=>!p.Appearance.Blend||p.Appearance.OpaqueAlpha).Select(p=>p with{Appearance=new(ReplayStandInRig.Grey,p.Appearance.DoubleSided,false,false)}).ToArray()});
     }

@@ -722,6 +722,7 @@ sealed partial class LoaderWindow : Window
    action.Click+=()=>{if(terminal)AutomaticReplayImport.Retry(demo.Path);else AutomaticReplayImport.Cancel(demo.Path);};right.Children.Add(action);
    }
    var details=Link("Copy details",null,"prepare-details-"+index);details.Click+=()=>{try{Clipboard.SetText(AutomaticReplayImport.Details(demo.Path));}catch(System.Runtime.InteropServices.ExternalException){}};right.Children.Add(details);
+   if(ok&&demo.CanPrepareMore){var more=Link("Prepare map","\uE707","prepare-more-"+index);more.Click+=()=>new MapPreparationWindow(this).ShowDialog();right.Children.Add(more);}
   }
   if(ok){var go=Label("New project",10,TextB,0.22);var arrowShift=new TranslateTransform();var arrow=Glyph("\uE72A",10,TextB);arrow.Margin=new(8,0,0,0);arrow.RenderTransform=arrowShift;
    var row=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new(0,34,0,0),Opacity=0.7,Children={go,arrow}};right.Children.Add(row);

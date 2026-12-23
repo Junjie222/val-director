@@ -225,7 +225,9 @@ internal sealed class PovRigAnimation
    if(replay.StandIns is not null)foreach(var code in match.Players.Select(p=>p.AgentCodename).Distinct(StringComparer.Ordinal).Where(c=>!agents.ContainsKey(c)).ToArray())
     if(!ReplayPacks.AgentsForOtherBuilds(replay.Build).Any(pack=>pack.Pov.Any(a=>a.GetProperty("code").GetString()==code&&TryArms(code,pack.Root,a))))
     {
-     var like=agents[ReplayStandInRig.Code];
+     if(agents.ContainsKey(code))continue;
+     var like=agents.GetValueOrDefault(ReplayStandInRig.Code)??ReplayStandInRig.Shapes(replay.Build,pack=>pack.Pov).Where(s=>agents.ContainsKey(s.Code)||TryArms(s.Code,s.Root,s.Entry)).Select(s=>agents[s.Code]).FirstOrDefault()??throw new InvalidDataException(ReplayStandInRig.None);
+     if(agents.ContainsKey(code))continue;
      agents.Add(code,new(){Name=code,Names=like.Names,Parents=like.Parents,Joints=like.Joints,Bind=like.Bind,InverseBind=like.InverseBind,OmittedMaterialSlots=like.OmittedMaterialSlots,Parts=like.Parts.Select(p=>p with{Material=ReplayStandInRig.Grey}).ToArray()});
     }
   }
