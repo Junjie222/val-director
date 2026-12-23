@@ -1384,6 +1384,111 @@ class PipelineTests(unittest.TestCase):
         self.assertTrue(retry['prepared_match_reused'])
         self.assertNotIn('decode', [s['stage'] for s in retry['stages']])
 
+    def stand_in_inventory(self, **changes):
+        return self.request['inventory'] | dict(agent_selection='desktop-order-1', stand_ins=True) | changes
+
+    def test_stand_ins_open_a_match_without_its_map_and_the_map_takes_over_when_prepared(self):
+        inventory = self.stand_in_inventory()
+        self.request['inventory'] = inventory | {'maps': []}
+        result = self.prepare()
+        self.assertEqual(result['status'], 'ready', result)
+        pack = self.worker.load(result['published_manifest_path'])
+        folder = Path(result['published_manifest_path']).parent
+        flat = pack['preparation']['stand_ins']['map']
+        self.assertEqual(pack['preparation']['stand_ins'], dict(map=flat, agents=[]))
+        self.assertEqual(result['stand_ins'], pack['preparation']['stand_ins'])
+        self.assertIsNone(pack['preparation']['map_inventory'])
+        self.assertIn('agent_inventory', pack['preparation'])
+        scene = self.worker.load(folder/flat['file'])
+        self.assertTrue(scene['placeholder'])
+        self.assertEqual(scene['scene']['sha256'], self.worker.sha(folder/'flat-map'/scene['scene']['file']))
+        self.assertEqual((folder/'flat-map/flat-map.glb').read_bytes()[:4], b'glTF')
+        again = self.prepare('-same')
+        self.assertTrue(again['cache_reused'], again)
+        self.assertEqual((again['stages'], again['published_manifest_sha256'], again['stand_ins']),
+                         ([], result['published_manifest_sha256'], result['stand_ins']))
+        self.request['inventory'] = inventory
+        real = self.prepare('-map')
+        self.assertEqual(real['status'], 'ready', real)
+        self.assertEqual([stage['stage'] for stage in real['stages']], ['stage_pack'])
+        self.assertNotIn('stand_ins', real)
+        pack = self.worker.load(real['published_manifest_path'])
+        self.assertNotIn('stand_ins', pack['preparation'])
+        self.assertEqual(pack['preparation']['map_inventory']['codename'], 'FixtureMap')
+        self.assertFalse((folder/'flat-map').exists())
+        self.assertTrue(self.prepare('-map-same')['cache_reused'])
+        self.request['inventory'] = inventory | {'maps': []}
+        gone = self.prepare('-map-removed')
+        self.assertEqual((gone['status'], [stage['stage'] for stage in gone['stages']]), ('ready', ['stage_pack', 'flat_map']), gone)
+        self.assertIsNotNone(gone['stand_ins']['map'])
+
+    def test_stand_ins_name_missing_agents_and_keep_the_others(self):
+        inventory = self.stand_in_inventory()
+        arms = Path(inventory['agents'][1]['manifest_path'])
+        original = arms.read_text()
+        value = json.loads(original)
+        value['agents'] = [row for row in value['agents'] if row['code'] not in ('Agent3', 'Agent7')]
+        arms.write_text(json.dumps(value))
+        inventory['agents'][1] = inventory['agents'][1] | dict(manifest_sha256=self.worker.sha(arms))
+        self.request['inventory'] = inventory
+        result = self.prepare()
+        self.assertEqual((result['status'], result['stand_ins']), ('ready', dict(map=None, agents=['Agent3', 'Agent7'])), result)
+        pack = self.worker.load(result['published_manifest_path'])
+        self.assertNotIn('agent_inventory', pack['preparation'])
+        self.assertEqual(pack['preparation']['map_inventory']['codename'], 'FixtureMap')
+        self.assertTrue(self.prepare('-same')['cache_reused'])
+        arms.write_text(original)
+        inventory['agents'][1] = inventory['agents'][1] | dict(manifest_sha256=self.worker.sha(arms))
+        whole = self.prepare('-whole')
+        self.assertEqual(whole['status'], 'ready', whole)
+        self.assertNotIn('stand_ins', whole)
+        self.assertIn('agent_inventory', self.worker.load(whole['published_manifest_path'])['preparation'])
+
+    def test_stand_ins_replace_a_damaged_map_or_added_agent_but_not_a_damaged_app(self):
+        inventory = self.stand_in_inventory()
+        broken = self.root/'broken'
+        broken.mkdir()
+        (broken/'asset.bin').write_bytes(b'damaged')
+        pin = dict(file='asset.bin', sha256='0'*64)
+        (broken/'map.json').write_text(json.dumps(dict(schema='mvm-map-pack-1', codename='FixtureMap', name='Fixture', scene=pin)))
+        added = dict(schema='mvm-agent-pack-1', replay_builds=[self.build], players=[dict(code='Agent2', rig=pin, appearance=pin, skeleton=pin)], pov=[])
+        (broken/'agents.json').write_text(json.dumps(added))
+        (broken/'unreadable.json').write_text('[]')
+        def entry(name):
+            return dict(manifest_path=str(broken/name), manifest_sha256=self.worker.sha(broken/name))
+        bundled = inventory['agents']
+        self.request['inventory'] = inventory | dict(maps=[inventory['maps'][0] | entry('map.json')],
+                                                     agents=[entry('unreadable.json'), entry('agents.json'), *bundled])
+        result = self.prepare()
+        self.assertEqual((result['status'], result['stand_ins']['agents']), ('ready', []), result)
+        self.assertIsNotNone(result['stand_ins']['map'])
+        (self.root/'assets/asset.bin').write_bytes(b'the app itself is damaged')
+        blocked = self.prepare('-damaged-app')
+        self.assertEqual(blocked['status'], 'needs_agent_assets', blocked)
+
+    def test_stand_in_receipt_cannot_hide_what_is_missing(self):
+        self.request['inventory'] = self.stand_in_inventory(maps=[])
+        result = self.prepare()
+        path = Path(result['published_manifest_path'])
+        original = json.loads(path.read_text())
+        def refused(reason, change):
+            pack = json.loads(json.dumps(original))
+            change(pack['preparation'])
+            path.write_text(json.dumps(pack))
+            with self.assertRaisesRegex(ValueError, reason):
+                self.worker.verify_pack(path, self.request)
+        refused('differs from the map inventory', lambda p: p['stand_ins'].update(map=None))
+        refused('flat map pin', lambda p: p['stand_ins']['map'].update(sha256='0'*64))
+        refused('differ from the roster', lambda p: p['stand_ins'].update(agents=['Nobody']))
+        refused('differ from the roster', lambda p: p['stand_ins'].update(agents=['Agent1']))
+        refused('malformed', lambda p: p['stand_ins'].pop('agents'))
+        path.write_text(json.dumps(original))
+        self.worker.verify_pack(path, self.request)
+
+    def test_unknown_stand_in_mode_is_refused(self):
+        self.request['inventory'] = self.stand_in_inventory(stand_ins='yes')
+        self.assertEqual(self.prepare()['status'], 'failed')
+
     def test_missing_real_agent_arms_cannot_be_ready(self):
         arms = self.request['inventory']['agents'].pop()
         result = self.prepare()

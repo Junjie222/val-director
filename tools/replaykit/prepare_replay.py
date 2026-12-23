@@ -36,7 +36,8 @@ from prepare_match import (ABILITY_LAYER, ABILITY_LAYER_RECEIPT, ABILITY_PRESENT
 
 PREPARATION_RECEIPT_SCHEMA = 'mvm-replay-preparation-receipt-1'
 AGENT_SELECTION_SCHEMA = 'mvm-prepared-agent-selection-1'
-SCRIPT_NAMES = PRODUCER_SCRIPTS + ('stage_replay_pack.py',)
+SCRIPT_NAMES = PRODUCER_SCRIPTS + ('stage_replay_pack.py', 'build_flat_map.py')
+FLAT_MAP = 'flat-map/flat-map.json'
 FXC_PACK_LAYER = 'source-recorded-effects/recorded-effects.json'
 ABILITY_PACK_LAYER = 'source-abilities/ability-data.json'
 ABILITY_PACK_PRESENTATION = 'source-abilities/ability_presentation/ability-presentation.json'
@@ -323,9 +324,14 @@ def agent_candidate(entry, root, replay_build):
     return rank, path, entry, players, pov
 
 
-def agent_candidates(inventory, root, replay_build):
+def agent_candidates(inventory, root, replay_build, skip_damaged=False):
     for entry in inventory.get('agents', []):
-        candidate = agent_candidate(entry, root, replay_build)
+        try:
+            candidate = agent_candidate(entry, root, replay_build)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            if not skip_damaged:
+                raise
+            continue
         if candidate is not None:
             yield candidate
 
@@ -351,10 +357,10 @@ def verify_agent_asset(player, directory, role, report_asset_block):
         raise
 
 
-def select_agent_assets(inventory, codes, root, replay_build=None, *, report_asset_block=False):
+def select_agent_assets(inventory, codes, root, replay_build=None, *, report_asset_block=False, skip_damaged=False):
     strict = 'agent_selection' in inventory
     need(not strict or inventory['agent_selection'] == 'desktop-order-1', 'unsupported agent selection mode')
-    candidates = agent_candidates(inventory, root, replay_build)
+    candidates = agent_candidates(inventory, root, replay_build, skip_damaged)
     if strict:
         # Stable sorting preserves the desktop's discovery order within a
         # priority group. Each body and POV role selects its first source row.
@@ -376,7 +382,13 @@ def select_agent_assets(inventory, codes, root, replay_build=None, *, report_ass
                 if (allowed is not None and code not in allowed) or (strict and code in selected):
                     continue
                 need(not strict or isinstance(code, str) and code, 'agent ' + role + ' code is missing')
-                verify_agent_asset(row, path.parent, 'body' if role == 'body' else 'POV arms', report_asset_block)
+                try:
+                    verify_agent_asset(row, path.parent, 'body' if role == 'body' else 'POV arms', report_asset_block)
+                except (OSError, ValueError, KeyError, TypeError):
+                    # A damaged added agent only costs that agent. The bundled ones are what a stand-in is made from.
+                    if not skip_damaged or rank == BUNDLED_AGENT:
+                        raise
+                    continue
                 selected.add(code)
                 if strict:
                     pins.append(dict(role=role, code=code, scope=agent_scope(rank), row_index=index,
@@ -466,6 +478,35 @@ def resolve_agent_inventory(inventory, selection, root, replay_build, *, allow_r
     return selection | {'roles':resolved}
 
 
+def stand_ins_wanted(inventory):
+    """The app asks for a flat map and neutral players instead of a refusal when real assets are not prepared."""
+    value = inventory.get('stand_ins', False)
+    need(isinstance(value, bool), 'unsupported stand-in mode')
+    return value
+
+
+def available_assets(inventory, package, code, codes, root, build):
+    """Whatever is installed for this replay now; a missing or damaged map or added agent is left to its stand-in."""
+    try:
+        selected = select_map(inventory, package, code, root, build, report_asset_block=True)
+    except AssetBlocked:
+        selected = None
+    missing, agents = select_agent_assets(inventory, codes, root, build, report_asset_block=True, skip_damaged=True)
+    return selected, missing, agents
+
+
+def validate_stand_ins(preparation, pins):
+    stand_ins = preparation['stand_ins']
+    need(isinstance(stand_ins, dict) and set(stand_ins) == {'map', 'agents'}, 'stand-in receipt is malformed')
+    flat, agents = stand_ins['map'], stand_ins['agents']
+    need((preparation.get('map_inventory') is None) == (flat is not None), 'stand-in map receipt differs from the map inventory')
+    if flat is not None:
+        asset_reference(flat, 'flat map')
+        need(flat['file'] == FLAT_MAP and FLAT_MAP in pins and pins[FLAT_MAP]['sha256'] == flat['sha256'], 'flat map pin missing or different')
+    need(isinstance(agents, list) and agents == sorted(set(agents)) and set(agents) <= set(preparation['agent_codes']) and
+         (flat is not None or agents) and not (agents and 'agent_inventory' in preparation), 'stand-in agents differ from the roster')
+
+
 def pack_manifest_bytes(path):
     with Path(path).open('rb') as stream:
         raw = stream.read(MIB + 1)
@@ -513,6 +554,8 @@ def verify_pack(path, request, *, with_manifest_sha256=False):
          match.get('duration_ms')==manifest.get('duration_ms') and len(match.get('players',[]))==players and
          len(match.get('rounds',[]))==counts['rounds'] and match.get('counts',{}).get('track_samples')==counts['track_samples'], 'cached match structure/identity mismatch')
     preparation = manifest.get('preparation')
+    if isinstance(preparation, dict) and 'stand_ins' in preparation:
+        validate_stand_ins(preparation, pins)
     if isinstance(preparation, dict) and 'agent_inventory' in preparation:
         codes = sorted({player['agent_codename'] for player in match['players']})
         if preparation.get('agent_codes') != codes:
@@ -841,7 +884,7 @@ def child_failure(stage,log):
 STAGE_LABELS = dict(metadata='Reading the replay header', decode='Reading the match', envelope='Reading rounds and kills',
     build_match='Building player movement', validate_match='Checking player movement', build_weapon_state='Building weapons and shots',
     build_recorded_effects='Building recorded effects', build_movement_state='Building jumps and crouches',
-    build_typed_abilities='Reading abilities', build_ability_layer='Building abilities', stage_pack='Finishing the match')
+    build_typed_abilities='Reading abilities', build_ability_layer='Building abilities', stage_pack='Finishing the match', flat_map='Building a flat map')
 
 
 class Runner:
@@ -994,18 +1037,22 @@ def prepare(request, tools_path, status_path, result_path):
         destination = publish / request['source_sha256']
         manifest_path = destination / 'replay-manifest.json'
         previous_state = publication_state(manifest_path)
+        stand_ins = stand_ins_wanted(request.get('inventory', {}))
         prepared = publish.parent/'prepared-matches'/request['source_sha256']/('prep-v2-' + recipe_digest(recipe))
         prior, prior_sha = None, None
         try:
             cached, cached_sha = verify_pack(manifest_path, request, with_manifest_sha256=True)
         except InvalidAgentReceipt:
             # A declared pin must never silently degrade into an unpinned cold selection.
-            raise
+            if not stand_ins:
+                raise
+            cached = None
         except (OSError, ValueError, KeyError, TypeError):
             cached = None
-            prior, prior_sha = prior_version_pack(manifest_path, request)
+            if not stand_ins:
+                prior, prior_sha = prior_version_pack(manifest_path, request)
             need(prior_sha is None or prior_sha == previous_state, 'previous replay publication changed during verification')
-        if cached is not None:
+        def reopen():
             result.update(match_prepared=True,parser_completed=True,parser_diagnostics=0)
             package, code = cached['map']['package'], cached['map']['codename']
             build = cached.get('build')
@@ -1040,6 +1087,8 @@ def prepare(request, tools_path, status_path, result_path):
                     missing, agent_inventory = select_agent_assets(request['inventory'], preparation['agent_codes'], root, build,
                                                                     report_asset_block=True)
             agents_changed = agent_inventory != previous_agents
+            if stand_ins and (selected is None or missing):
+                return None
             if selected is None:
                 result.update(status='needs_map_assets', map_codename=code, map_package=package)
             elif missing:
@@ -1056,6 +1105,8 @@ def prepare(request, tools_path, status_path, result_path):
                                       prepared_manifest_sha256=checkpoint)
                     published_sha = rebind_cached_map(manifest_path, cached_sha, cached, selected, request, root,
                                                       agent_inventory=agent_inventory)
+                if published_sha is None and stand_ins:
+                    return None
                 if published_sha is None:
                     result.update(status='needs_map_assets', map_codename=code, map_package=package)
                 else:
@@ -1071,6 +1122,33 @@ def prepare(request, tools_path, status_path, result_path):
                 message += '. ' + NOT_TESTED
             status(result['status'], message if result['status']=='ready' else 'Required real assets are unavailable')
             return result
+        def reopen_with_stand_ins():
+            """The same pack, or None when a map or an agent was prepared, changed or removed since."""
+            preparation = cached['preparation']
+            package, code, build = cached['map']['package'], cached['map']['codename'], cached['build']
+            selected, missing, agents = available_assets(request['inventory'], package, code, preparation['agent_codes'], root, build)
+            if (selected != preparation['map_inventory'] or missing != preparation['stand_ins']['agents'] or
+                    agents != preparation.get('agent_inventory')):
+                return None
+            verify_source(request)
+            need(hashlib.sha256(pack_manifest_bytes(manifest_path)).hexdigest() == cached_sha, 'cached replay manifest changed during validation')
+            result.update(status='ready', cache_reused=True, match_prepared=True, parser_completed=True, parser_diagnostics=0,
+                version_tested=preparation.get('version_tested') is not False, map_codename=code, map_package=package, replay_build=build,
+                stand_ins=preparation['stand_ins'], counts=cached['counts'], coverage=preparation['coverage'],
+                unavailable_layers=cached['absent_layers'], published_manifest_path=str(manifest_path), published_manifest_sha256=cached_sha)
+            status('ready', 'Validated cached replay' + ('' if result['version_tested'] else '. ' + NOT_TESTED))
+            return result
+        if cached is not None:
+            try:
+                reopened = (reopen_with_stand_ins if stand_ins and 'stand_ins' in (cached.get('preparation') or {}) else reopen)()
+            except AssetBlocked:
+                if not stand_ins:
+                    raise
+                reopened = None
+            if reopened is not None:
+                return reopened
+            # The match itself is unchanged; publish it again with what is installed now.
+            cached = None
         python = tools['python']['path']
         def script(stage, name, arguments, timeout=120):
             return runner.run(stage, [python, '-B', bundle / name, *arguments], timeout=timeout)
@@ -1126,7 +1204,11 @@ def prepare(request, tools_path, status_path, result_path):
         else:
             previous_map = None
         previous_map_matches = map_supports(previous_map, package, code, build)
-        if previous_map_matches:
+        if stand_ins:
+            # Whatever fits this replay now. An earlier choice is kept by the cached path above, never by failing here.
+            previous_map_matches, previous_agents = False, None
+            selected, missing, agent_inventory = available_assets(request['inventory'], package, code, codes, root, build)
+        elif previous_map_matches:
             old_pin = previous_map.get('manifest_sha256')
             need(isinstance(old_pin, str) and re.fullmatch('[0-9a-f]{64}', old_pin), 'previous map inventory pin is malformed')
             old_location = previous_map.get('manifest_path')
@@ -1138,21 +1220,23 @@ def prepare(request, tools_path, status_path, result_path):
         else:
             selected = select_map(request['inventory'], package, code, root, build,
                                   require_native_evidence=previous_agents is not None, report_asset_block=True)
-        if selected is None:
+        if selected is None and not stand_ins:
             result['status']='needs_map_assets'
             status('needs_map_assets','Match prepared; real map assets are required for '+code)
             return result
-        if previous_agents is not None:
+        if stand_ins:
+            pass
+        elif previous_agents is not None:
             missing = []
             agent_inventory = resolve_agent_inventory(request['inventory'], previous_agents, root, build)
         else:
             missing, agent_inventory = select_agent_assets(request['inventory'], codes, root, build, report_asset_block=True)
-        if missing:
+        if missing and not stand_ins:
             result.update(status='needs_agent_assets', missing_agents=missing)
             status('needs_agent_assets', 'Real agent assets are required: ' + ', '.join(missing))
             return result
         stage_args = [work/'pack', '--replay', request['source_file'], '--match', prepared/'match', '--map-codename', code,
-            '--map-name', selected['name'], '--map-package', package, '--weapon-state', prepared/'weapon/weapon-state-data.json',
+            '--map-name', selected['name'] if selected else code, '--map-package', package, '--weapon-state', prepared/'weapon/weapon-state-data.json',
             '--eye-offset-cm', '67.1285', '--pov-fov', '103', '--convention-basis',
             'Inferred presentation convention: 67.1285 cm eye height and 103 degree horizontal FOV; not decoded camera or recording-owner evidence.']
         if FXC_PREPARED_LAYER in fxc_pins:
@@ -1203,6 +1287,12 @@ def prepare(request, tools_path, status_path, result_path):
                 source_file_name=Path(request['source_file']).name, version_tested=version_tested))
         if agent_inventory is not None:
             pack['preparation']['agent_inventory'] = agent_inventory
+        if stand_ins and (selected is None or missing):
+            flat = None
+            if selected is None:
+                script('flat_map', 'build_flat_map.py', [prepared/'match', work/'pack'/Path(FLAT_MAP).parent, '--codename', code, '--name', code])
+                flat = dict(file=FLAT_MAP, sha256=sha(work/'pack'/FLAT_MAP))
+            pack['preparation']['stand_ins'] = result['stand_ins'] = dict(map=flat, agents=missing)
         pack['files'] = [dict(path=str(p.relative_to(work/'pack')).replace('\\', '/'), sha256=sha(p), bytes=p.stat().st_size)
                          for p in sorted((work/'pack').rglob('*')) if p.is_file() and p.name != 'replay-manifest.json']
         staged_pins = {pin['path']: pin for pin in pack['files']}
@@ -1220,7 +1310,7 @@ def prepare(request, tools_path, status_path, result_path):
         status('validating', 'Verifying complete pack and exact source identity')
         need(publication_state(prepared/'prepared-match.json') == receipt['manifest_sha256'],
              'prepared match receipt changed during publication')
-        if prior_sha is not None:
+        if prior_sha is not None and not stand_ins:
             require_native = (selected['manifest_sha256'] != previous_map['manifest_sha256']
                               if previous_map_matches else previous_agents is not None)
             if select_map({'maps': [selected]}, package, code, root, build,
