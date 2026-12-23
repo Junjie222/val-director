@@ -176,4 +176,44 @@ class DeathTests(LayerCase):
         self.assertEqual(self.build()['deaths']['records'][0]['victim_guid'], 101)
 
 
+class DropTests(LayerCase):
+    PICKUPS, GUN = '/Game/Weapons/WeaponPickups/', '/Game/Equippables/Guns/Rifles/Fixture/FixtureRifle'
+
+    def thrown(self, held=700, landed=True):
+        self.x.spawn(100, 700, self.GUN)
+        self.x.spawn(1000, 800, self.PICKUPS + 'EquippablePickupProjectile', v(100, 200, 300), {'pitch': 0, 'yaw': 45, 'roll': 0})
+        self.x.export(1000, 800, self.PICKUPS + 'EquippablePickup', {'MyEquippable': ref(held), 'ReplicatedMovement': {'location': v(1.5, 2, 3), 'rotation': None, 'linear_velocity': v(500, 0, 0)}})
+        self.x.close(1500, 800)
+        if landed:
+            self.x.spawn(1500, 801, self.PICKUPS + 'EquippableGroundPickup', v(400, 200, 250))
+            self.x.export(1500, 801, self.PICKUPS + 'EquippablePickup', {'MyEquippable': ref(held), 'LastOwner': ref(100)})
+
+    def test_a_thrown_gun_lands_as_one_chain_with_its_last_owner(self):
+        self.thrown()
+        data = self.build()['dropped_weapons']
+        self.assertEqual(data['counts'], {'actors': 2, 'chains': 1, 'movement_samples': 1})
+        flight, ground = data['actors']
+        self.assertEqual((flight['kind'], flight['weapon_class_path'], flight['lifecycle_complete'], ground['lifecycle_complete']), ('projectile', self.GUN, True, False))
+        self.assertEqual(flight['samples'][1]['location_cm'], v(150, 200, 300))
+        self.assertEqual(ground['spawn']['rotation_deg'], {'pitch': 0, 'yaw': 0, 'roll': 0})
+        self.assertEqual({key: data['chains'][0][key] for key in ('equippable_guid', 'last_owner_guid', 'transition_time_ms')},
+                         {'equippable_guid': 700, 'last_owner_guid': 100, 'transition_time_ms': 1500})
+
+    def test_the_spike_and_an_unknown_weapon_are_not_dropped_guns(self):
+        self.x.spawn(50, 710, '/Game/GameModes/Bomb/BombEquippable')
+        self.thrown(held=710)
+        self.x.spawn(2000, 802, self.PICKUPS + 'EquippableGroundPickup', v(0, 0, 0))
+        self.x.export(2000, 802, self.PICKUPS + 'EquippablePickup', {'MyEquippable': ref(999)})
+        self.build()
+        self.assertEqual(self.receipt['layers']['dropped_weapons'], {'status': 'empty', 'counts': {'actors': 0, 'chains': 0, 'movement_samples': 0}, 'left_out': {'pickup_without_a_known_weapon': 1}})
+
+    def test_an_actor_id_used_again_keeps_both_lifetimes(self):
+        self.thrown(landed=False)
+        self.x.spawn(3000, 800, self.PICKUPS + 'EquippableGroundPickup', v(1, 2, 3))
+        self.x.export(3000, 800, self.PICKUPS + 'EquippablePickup', {'MyEquippable': ref(700)})
+        actors = self.build()['dropped_weapons']['actors']
+        self.assertEqual([(row['kind'], len(row['samples'])) for row in actors], [('projectile', 2), ('ground', 1)])
+        self.assertEqual(len({row['id'] for row in actors}), 2)
+
+
 if __name__ == "__main__": unittest.main()

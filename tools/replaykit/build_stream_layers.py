@@ -308,7 +308,86 @@ class Deaths(Layer):
         return {'count': len(records), 'records': records}, {'recorded': len(records)}
 
 
-LAYERS = (AbilityMotion, Deaths)
+class DroppedWeapons(Layer):
+    """Guns on the ground or thrown: where, how long, and who held them last."""
+    name, file, schema = 'dropped_weapons', 'dropped-weapons.json', 'mvm-dropped-weapons-1'
+    basis = 'Recorded pickup actors: spawn, ReplicatedMovement, the gun they hold and the last owner. The spike is in its own layer.'
+    NEEDLES = (b'/WeaponPickups/Equippable',)
+    KINDS = {'EquippableGroundPickup': 'ground', 'EquippablePickupProjectile': 'projectile'}
+    ROTATION = ('pitch', 'yaw', 'roll')
+
+    def __init__(self, world):
+        super().__init__(world)
+        self.rows = collections.defaultdict(list)
+
+    def observe(self, row, line):
+        if row['type'] == 'export_group_received' and row.get('is_actor') and row.get('payload'):
+            self.rows[guid(row['actor_net_guid'])].append((row['time_ms'], row['packet_id'], line, row['payload']))
+
+    @staticmethod
+    def stamp(time, packet, line): return {'time_ms': time, 'packet_id': packet, 'source_index': line}
+
+    def rotation(self, value): return {axis: number(value[axis]) for axis in self.ROTATION} if value else dict.fromkeys(self.ROTATION, 0)
+
+    def sample(self, kind, stamp, location, scale, rotation, velocity):
+        return {'kind': kind, 'location_raw': dict(zip('xyz', location)), 'location_scale_to_cm': scale,
+                'location_cm': {axis: value * scale for axis, value in zip('xyz', location)}, 'rotation_deg': self.rotation(rotation),
+                'linear_velocity_cm_s': dict(zip('xyz', xyz(velocity))) if velocity else None, 'angular_velocity': None, 'scale': None} | stamp
+
+    def describe(self, life, last):
+        """One pickup actor, or None when it holds the spike or nothing known."""
+        start, end = self.stamp(life.time, life.packet, life.line), self.stamp(*life.close) if life.close else None
+        rows = [row for row in self.rows[life.guid] if life.line < row[2] < (life.close[2] if life.close else math.inf)]
+        updates = {name: [self.stamp(*row[:3]) | {'guid': guid(row[3][name])} for row in rows if name in row[3]] for name in ('MyEquippable', 'LastOwner')}
+        held = next((row['guid'] for row in updates['MyEquippable'] if row['guid']), 0)
+        path = self.world.path(held, life.time) if held else ''
+        if not path.startswith('/Game/'):
+            self.lost['pickup_without_a_known_weapon'] += 1
+            return None
+        if leaf(path) == 'BombEquippable': return None
+        samples = [self.sample('spawn', start, life.location, 1, life.rotation, life.velocity)]
+        for row in rows:
+            movement = row[3].get('ReplicatedMovement')
+            if movement and movement.get('location'):
+                samples.append(self.sample('replicated_movement', self.stamp(*row[:3]), xyz(movement['location']), 100, movement.get('rotation'), movement.get('linear_velocity')))
+        # One hundredth is checked, not assumed: a gun lands within its throw of the spawn.
+        if len(samples) > 1 and math.dist(samples[1]['location_cm'].values(), life.location) > 300 + 3 * max(samples[1]['time_ms'] - life.time, 0):
+            self.lost['position_does_not_fit_the_spawn'] += 1
+            return None
+        kind = self.KINDS[leaf(life.path)]
+        return {'id': f'{life.guid}:{life.packet}:{life.channel}:{life.line}', 'actor_guid': life.guid, 'kind': kind, 'channel': life.channel,
+                'spawn': start | {'location_cm': samples[0]['location_cm'], 'rotation_deg': samples[0]['rotation_deg']}, 'close': end,
+                'coverage_end_ms': last, 'lifecycle_complete': end is not None, 'coverage_censored': end is None, 'first_observation': start,
+                'samples': samples, 'equippable_updates': updates['MyEquippable'], 'last_owner_updates': updates['LastOwner'], 'unresolved_observations': [],
+                'weapon_class_path': path, 'render_pose_evidence_complete': kind == 'ground' or len(samples) > 1,
+                'appearance': {'status': 'default_class_mesh_exact_cosmetic_unavailable', 'asset_tuple': None, 'appearance_observation': None,
+                               'sample_time_ms': life.time, 'sample_packet_id': life.packet, 'sampling_basis': 'actor_spawn_clock'}}
+
+    def reduce(self):
+        duration, actors = self.world.duration, []
+        for lives in self.world.actors.values():
+            for life in lives:
+                if leaf(life.path) not in self.KINDS: continue
+                if not life.location: self.lost['pickup_without_a_position'] += 1
+                elif row := self.describe(life, duration): actors.append(row)
+        actors.sort(key=lambda row: row['spawn']['source_index'])
+        held = lambda row: next(item['guid'] for item in row['equippable_updates'] if item['guid'])
+        landed = {(held(row), row['spawn']['time_ms']): row for row in actors if row['kind'] == 'ground'}
+        chains = []
+        for thrown in actors:
+            ground = landed.get((held(thrown), thrown['close']['time_ms'])) if thrown['kind'] == 'projectile' and thrown['close'] else None
+            if ground:
+                owner = next((item['guid'] for item in ground['last_owner_updates'] if item['guid']), None)
+                chains.append({'projectile_actor_id': thrown['id'], 'ground_actor_id': ground['id'], 'equippable_guid': held(thrown),
+                               'last_owner_guid': owner, 'transition_time_ms': ground['spawn']['time_ms']})
+        counts = {'actors': len(actors), 'chains': len(chains), 'movement_samples': sum(len(row['samples']) - 1 for row in actors)}
+        return {'extraction': {'complete': True, 'coverage_end_ms': duration, 'outcome': 'traversal_completed'},
+                'coordinates': {'spawn_location_scale_to_cm': 1, 'replicated_movement_location_scale_to_cm': 100,
+                                'linear_velocity_scale_to_cm_s': 1, 'movement_location_scale_validated': True},
+                'counts': counts, 'actors': actors, 'chains': chains, 'orphans': []}, counts
+
+
+LAYERS = (AbilityMotion, Deaths, DroppedWeapons)
 
 
 def lines(path, expected, statistics, budget):
