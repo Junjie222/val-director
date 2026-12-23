@@ -23,10 +23,13 @@ at any time; the same command goes on where it was. `--minutes <n>` ends it by i
 
 ## Result
 
-One folder per recorded combination of skin, upgrade level and colours: `<packs>\cosmetics\<key>\`, and `<packs>\cosmetics\buddies\<key>\`
-for a buddy. `skin.json` names the skin as the game does, lists every file with its hash, and lists the parts that were left out with the
+One folder per recorded combination of skin, upgrade level and colours, and one per buddy: `<packs>\cosmetics\<key>\`. `skin.json` names the skin as the game does, lists every file with its hash, and lists the parts that were left out with the
 reason. Files that skins share (textures above all) are stored once in `<packs>\cosmetics\library\` on drives with hard links. A skin the
-game itself shows as the plain gun gets a record without files. `cosmetics-report.json` sums up the last run.
+game itself shows as the plain gun gets a record without models. `cosmetics-report.json` sums up the last run.
+
+The app calls it with `--tuples <list.json>` in place of replays: `{"schema": "mvm-cosmetic-tuples-1", "tuples": [{"key", "skin", "level",
+"chroma"}]}`, a buddy as a row with its charm under `skin` and an empty `chroma`. The folder then ends with `cosmetics-manifest.json`
+(`mvm-cosmetics-1`: `made`, `left_out`, `files`) and holds nothing but the finished skins.
 
 A skin that cannot be made is left out and named; it never stops the others. The app then shows the closest prepared one of the same
 skin, or the plain gun, and says so.

@@ -1,11 +1,15 @@
 """Weapon, knife and buddy skins of one or more replays, made from the installed game.
 
   prepare_cosmetics.py --out <work folder> --pack <cosmetics folder> --build-scan <build-scan.json> [--limit <n>] [--minutes <n>] <cosmetic-data.json>...
+  prepare_cosmetics.py --out <work folder> --pack <new folder> --build-scan <build-scan.json> --tuples <list.json>
 
 Reads which skins the replays recorded, looks up what each is made of (skinkit.py), exports only that from the installed game, and writes
 one folder per skin: <pack>/<key>/ with skin.json (stage_skin.py). A skin that is already there for this game version is kept, so a second
 replay only adds what it has more. A part the game does not give is named in skin.json; a skin that cannot be made is named in
 <pack>/cosmetics-report.json, and never stops the others.
+
+With --tuples (how the app calls it) the wanted skins come from a list of names, and the finished folder is closed with
+<pack>/cosmetics-manifest.json: every file with its hash, what was made, and what was not with the reason.
 
 The run goes on where it was stopped: finished exports and finished skins stay, an unfinished one is renamed to <name>.incomplete-<n> and
 made again. Exit 75: something outside the run was in the way (the game was started, too little memory) or --minutes is over; the same
@@ -143,8 +147,8 @@ def batch(run, folder, prefix, names, size, failed, lost, tool, what, document, 
 def prepare(run, pack, version, skins, buddies, character, animation):
     """Makes every wanted skin and buddy that is not in the pack yet. Returns the report."""
     began = time.monotonic(); kept, open_skins, open_buddies = [], [], []
-    for rows, still, folder in ((skins, open_skins, pack), (buddies, open_buddies, pack / 'buddies')):
-        for row in rows: (kept if stage_skin.ready(folder / row['key'], version) else still).append(row)
+    for rows, still in ((skins, open_skins), (buddies, open_buddies)):
+        for row in rows: (kept if stage_skin.ready(pack / row['key'], version) else still).append(row)
     log(f'{len(open_skins)} skins and {len(open_buddies)} buddies to make, {len(kept)} already here')
     report = {'schema': SCHEMA, 'game_version': version, 'kept': [row['key'] for row in kept], 'made': [], 'default': [], 'left_out': []}
     if open_skins or open_buddies:
@@ -159,7 +163,7 @@ def prepare(run, pack, version, skins, buddies, character, animation):
         lost = {**export_assets(run, useful, character), **export_clips(run, useful, animation)}
         store = stage_skin.Store(finished(run.out / 'assets', 'batch-'), finished(run.out / 'clips', 'clips-'), pack / 'library', lost)
         for number, plan in enumerate(useful, 1):
-            progress(f'Putting the skins together, {number} of {len(useful)}'); target = (pack / 'buddies' if plan['status'] == 'buddy' else pack) / plan['key']; at = time.monotonic()
+            progress(f'Putting the skins together, {number} of {len(useful)}'); target = pack / plan['key']; at = time.monotonic()
             before = set_aside(target)
             try: record = stage_skin.stage(plan, store, target, version)
             except (ValueError, KeyError, IndexError, TypeError, OSError) as error:
@@ -172,6 +176,18 @@ def prepare(run, pack, version, skins, buddies, character, animation):
     report['seconds'] = round(time.monotonic() - began, 1); write_json(pack / 'cosmetics-report.json', report, overwrite=True)
     log(json.dumps({'made': len(report['made']), 'kept': len(report['kept']), 'default': len(report['default']), 'left_out': len(report['left_out']), 'seconds': report['seconds']}))
     return report
+
+
+def close(pack, version, wanted, report):
+    """Ends a folder made for one list: only the finished skins stay in it, and cosmetics-manifest.json names all their files. The app checks it and moves them."""
+    left = {row['key']: row for row in report['left_out']}; made = sorted({row['key'] for row in wanted if stage_skin.ready(pack / row['key'], version)})
+    for entry in list(pack.iterdir()):
+        if entry.name in made or entry.name == 'cosmetics-manifest.json': continue
+        shutil.rmtree(long_path(entry)) if entry.is_dir() else entry.unlink()
+    files = [{'path': f'{key}/{row["path"]}', 'bytes': row['bytes'], 'sha256': row['sha256']} for key in made for row in read_json(pack / key / 'skin.json')['files']]
+    files += [{'path': f'{key}/skin.json', 'bytes': (pack / key / 'skin.json').stat().st_size, 'sha256': sha256(pack / key / 'skin.json')} for key in made]
+    write_json(pack / 'cosmetics-manifest.json', {'schema': 'mvm-cosmetics-1', 'game_version': version, 'made': made, 'files': sorted(files, key=lambda row: row['path']),
+                                                  'left_out': [{'part': row['key'], 'asset': (left.get(row['key']) or {}).get('asset'), 'reason': (left.get(row['key']) or {}).get('reason', 'it could not be made')} for row in wanted if row['key'] not in made]}, overwrite=True)
 
 
 def set_aside(target):
@@ -194,12 +210,14 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--out', required=True); parser.add_argument('--pack', required=True); parser.add_argument('--build-scan', required=True)
     parser.add_argument('--limit', type=int, help='only the first n skins and buddies (most used first)'); parser.add_argument('--minutes', type=float, help='start no further export after this time')
-    parser.add_argument('replays', nargs='+', help='the cosmetic-data.json of each replay')
+    parser.add_argument('--tuples', help='a list of skins (mvm-cosmetic-tuples-1) in place of replays'); parser.add_argument('replays', nargs='*', help='the cosmetic-data.json of each replay')
     args = parser.parse_args(argv)
+    if bool(args.tuples) == bool(args.replays): parser.error('name either the replays or a list')
     try:
-        skins, buddies = skinkit.wanted(read_json(path) for path in args.replays)
+        skins, buddies = skinkit.wanted(read_json(path) for path in ([args.tuples] if args.tuples else args.replays))
         if args.limit is not None: skins, buddies = skins[:args.limit], buddies[:args.limit]
         report = prepare(SkinRun(args.out, minutes=args.minutes), long_path(args.pack), base.game_version(args.build_scan), skins, buddies, base.tool('MVM_CHARACTER_EXPORT'), base.tool('MVM_ANIMATION_EXPORT'))
+        if args.tuples: close(long_path(args.pack), base.game_version(args.build_scan), skins + buddies, report)
     except Stopped as stop: print(stop, file=sys.stderr, flush=True); return 75
     except (ValueError, OSError) as error: raise SystemExit(plain_path(error))
     return 1 if report['left_out'] and not (report['made'] or report['kept'] or report['default']) else 0

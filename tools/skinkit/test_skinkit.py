@@ -234,7 +234,7 @@ class RunTests(unittest.TestCase):
         # The parts are drawn in the mesh's order; the same material in two slots gets two names, and the blue colours only replace the third slot.
         self.assertEqual([row['name'] for row in document_['materials']], ['GoldBlue', 'Body', 'Trim']); self.assertNotIn('images', document_); self.assertEqual({row['name']: row['slot_indices'] for row in entry['materials']}, {'GoldBlue': [2], 'Body': [0], 'Trim': [1]})
         self.assertIn('MRS', entry['materials'][0]['textures']); self.assertIn('base_color', entry['materials'][0])
-        self.assertEqual([(row['component'], row['socket']) for row in entry['attachments']], [('Magazine_1P_GEN_VARIABLE', 'Magazine_Main'), ('Silencer', 'Barrel')]); self.assertEqual(entry['attachments'][1]['root_bone'], 'Root')
+        self.assertEqual([(row['component'], row['socket']) for row in entry['attachments']], [('Magazine_1P_GEN_VARIABLE', 'Magazine_Main'), ('Silencer', 'Barrel')]); self.assertEqual([entry['attachments'][1][key] for key in ('mount', 'translation_ue_cm', 'rotation_ue_quat', 'scale')], ['component', [0, 0, 0], [0, 0, 0, 1], [1.5] * 3])  # the app reads a size only beside a rotation
         self.assertEqual([row['component'] for row in entry['third_person']['attachments']], ['Magazine_1P_GEN_VARIABLE', 'Silencer']); self.assertEqual(entry['third_person']['materials'][0]['name'], 'GoldBlue')
 
     def test_clips_and_cuts(self):
@@ -264,11 +264,23 @@ class RunTests(unittest.TestCase):
 
     def test_one_failing_skin_does_not_stop_the_others(self):
         good, bad = layer(2), layer(2, chroma='Gold_Standard', charm=False); self.game.meshes['Personalization/Buddies/Star/Star_Mesh'] = (glb(['material'], [7]), None)  # not what its record says
-        report = self.prepare(good, bad); self.assertEqual(len(report['made']), 2); row, = report['left_out']; self.assertIn('do not match', row['reason']); self.assertFalse((self.root / 'pack/buddies' / row['key']).exists())
+        report = self.prepare(good, bad); self.assertEqual(len(report['made']), 2); row, = report['left_out']; self.assertIn('do not match', row['reason']); self.assertFalse((self.root / 'pack' / row['key']).exists())
 
     def test_a_package_the_exporter_dies_on_is_found_and_left_out(self):
         self.game.dies_on = {SKINS + '/Materials/GoldBlue'}; document = layer(2); report = self.prepare(document); self.assertEqual(len(report['made']), 2); row = next(row for row in report['made'] if row['name'] == 'Gold Rifle')
         self.assertEqual([part['part'] for part in row['left_out']], ['material GoldBlue']); self.assertIn('the exporter stopped', row['left_out'][0]['reason'])
+
+    def test_a_list_from_the_app_ends_in_one_manifest(self):
+        document = layer(2, 1); _, (buddy,) = skinkit.wanted([document]); rows = [{key: row[key] for key in ('key', 'skin', 'level', 'chroma')} for row in document['asset_tuples']]
+        gone = {'key': '0' * 20, 'skin': '/Game/Gone/Gone_PrimaryAsset', 'level': '/Game/Gone/Level', 'chroma': '/Game/Gone/Chroma'}; wanted = {'schema': 'mvm-cosmetic-tuples-1', 'tuples': [*rows, gone, {'key': buddy['key'], 'skin': buddy['charm'], 'level': buddy['level'], 'chroma': ''}]}
+        skins, buddies = skinkit.wanted([wanted]); self.assertEqual(buddies, [buddy]); self.assertEqual(len(skins), 3); pack = self.root / 'pack'
+        with contextlib.redirect_stdout(io.StringIO()): report = prepare_cosmetics.prepare(prepare_cosmetics.SkinRun(self.root / 'work', self.game.native), pack, 'release-1', skins, buddies, 'character', 'animation')
+        (pack / 'half').mkdir(); prepare_cosmetics.close(pack, 'release-1', skins + buddies, report); manifest = json.loads((pack / 'cosmetics-manifest.json').read_text(encoding='utf-8'))
+        self.assertEqual((manifest['schema'], manifest['game_version'], manifest['made']), ('mvm-cosmetics-1', 'release-1', sorted([row['key'] for row in rows] + [buddy['key']]))); row, = manifest['left_out']; self.assertEqual(row['part'], gone['key']); self.assertTrue(row['reason'])
+        self.assertEqual({row['path'] for row in manifest['files']} | {'cosmetics-manifest.json'}, {path.relative_to(pack).as_posix() for path in pack.rglob('*') if path.is_file()})
+        for row in manifest['files']: self.assertEqual(hashlib.sha256((pack / row['path']).read_bytes()).hexdigest(), row['sha256'])
+        for key in manifest['made']: self.assertTrue((pack / key / 'cosmetic-manifest.json').is_file())
+        self.assertEqual({path.name for path in pack.iterdir()}, {*manifest['made'], 'cosmetics-manifest.json'})
 
     def test_a_folder_is_only_ready_when_its_files_are(self):
         document = layer(2); self.prepare(document); skin = self.folder_of(document['asset_tuples'][0]); self.assertTrue(stage_skin.ready(skin, 'release-1')); self.assertFalse(stage_skin.ready(skin, 'release-2'))

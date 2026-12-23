@@ -300,13 +300,13 @@ class Skin:
         if core := self.part(plan['core'], 'weapon rig'): entry['core_rig'] = core
         attachments = [row for part in plan['magazines'] for row in [self.part(part, 'magazine', **placed(part))] if row]
         for part in plan['attachments']:
-            if row := self.part(part, part['kind'], socket=part['socket'], component=part['kind'].title(), scale=part['scale']): attachments.append(dict(row, **scope_root(self.store, part['mesh'])))
+            if row := self.part(part, part['kind'], **fixed(part)): attachments.append(row)
         if offhand := self.part(plan.get('offhand'), 'second-hand model', socket='L_WeaponPoint', attach_to='arms', root_bone='Root', component='Offhand'): attachments.append(offhand)
         entry['attachments'] = attachments
         if third := self.part(plan['third'], 'third-person model'):
             entry['third_person'] = dict(third, attachments=[row for part in plan['third_magazines'] for row in [self.part(part, 'third-person magazine', **placed(part))] if row])
             for part in plan['attachments']:
-                if row := self.part(part['outside'], 'third-person ' + part['kind'], socket=part['socket'], component=part['kind'].title(), scale=part['scale']): entry['third_person']['attachments'].append(dict(row, **scope_root(self.store, part['outside']['mesh'])))
+                if row := self.part(part['outside'], 'third-person ' + part['kind'], **fixed(part)): entry['third_person']['attachments'].append(row)
         if mount := self.part(plan.get('buddy_mount'), 'buddy mount'): entry['buddy_mount'] = mount
         self.folder.write('cosmetic-manifest.json', {'schema': 'mvm-cosmetic-rigs-1', 'variants': [entry], 'units': 'glTF metres Y-up; sockets UE centimetres, left-handed Z-up, quaternion X,Y,Z,W'})
         if plan['zoom_sight']:
@@ -329,17 +329,16 @@ class Skin:
     def build_buddy(self, version):
         parts = [row for part in self.plan['parts'] for row in [self.part(part, 'buddy', component=part['component'], **{key: part[key] for key in ('translation_ue_cm', 'rotation_ue_quat', 'scale')})] if row]
         if not parts: raise ValueError(next((row['reason'] for row in self.left_out if row['part'] == 'buddy'), 'it has no model'))
-        self.folder.write('buddy-manifest.json', {'schema': 'mvm-buddy-1', 'key': self.plan['key'], 'parts': parts})
+        self.folder.write('cosmetic-manifest.json', {'schema': 'mvm-buddy-1', 'key': self.plan['key'], 'parts': parts})
         return self.finish(version, {'kind': 'buddy', 'source': self.plan['source'], 'name': self.plan.get('name') or readable(self.plan['source']['charm'])})
 
 
-def placed(part): return {key: part[key] for key in ('socket', 'component', 'translation_ue_cm', 'rotation_ue_quat', 'scale')}
+def placed(part): return {**{key: part[key] for key in ('socket', 'component', 'translation_ue_cm', 'rotation_ue_quat', 'scale')}, 'mount': 'component'}
 
 
-def scope_root(store, mesh):
-    """The bone of a scope that sits on the weapon's socket; without one the scope's own origin does."""
-    info = store.file(mesh, '.mesh-info.json', 'info'); names = [bone['Name'] for bone in kit.load(info)['Bones']] if info else []
-    return {'root_bone': next((name for name in ('ScopeRoot', 'Root') if name in names), names[0])} if names else {}
+def fixed(part):
+    """A silencer or scope: straight on its socket by its own origin, only its size differs."""
+    return {'socket': part['socket'], 'component': part['kind'].title(), 'translation_ue_cm': [0, 0, 0], 'rotation_ue_quat': [0, 0, 0, 1], 'scale': part['scale'], 'mount': 'component'}
 
 
 def readable(package):
@@ -354,10 +353,12 @@ def stage(plan, store, folder, version):
 
 
 def stage_default(plan, folder, version):
-    """The record of a skin the game itself shows as the plain gun: no files, so that the app knows it is not missing."""
+    """The record of a skin the game itself shows as the plain gun: no models, so that the app knows it is not missing."""
     folder = Path(folder); folder.mkdir(parents=True); tuple_ = plan['source_tuple']
     record = {'schema': SCHEMA, 'kit': KIT, 'game_version': version, 'key': plan['key'], 'kind': 'default', 'weapon_code': plan['weapon_code'], 'source_tuple': tuple_, 'name': plan['names'].get('skin') or readable(tuple_['skin']), 'names': plan['names'],
               'third_person': False, 'left_out': [], 'files': []}
+    # An empty list of models: every finished folder holds this file, so that whoever moves the folders finds this one too.
+    data = b'{"schema": "mvm-cosmetic-rigs-1", "variants": []}\n'; (folder / 'cosmetic-manifest.json').write_bytes(data); record['files'].append({'path': 'cosmetic-manifest.json', 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()})
     partial = folder / 'skin.json.partial'; partial.write_text(json.dumps(record, indent=1, ensure_ascii=False) + '\n', encoding='utf-8'); os.replace(partial, folder / 'skin.json'); return record
 
 
