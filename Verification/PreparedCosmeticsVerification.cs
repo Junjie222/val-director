@@ -1,0 +1,94 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+
+namespace ValorantMvm;
+
+// Skins prepared on this PC, with made-up folders: what counts as finished, what is shown when the recorded combination is not there, and what the
+// skin list offers. No game files.
+public static class PreparedCosmeticsVerification
+{
+ public static IReadOnlyList<string> Run()
+ {
+  var passed=new List<string>();void Check(bool ok,string name){if(!ok)throw new InvalidDataException(name);passed.Add(name);}
+  const string gun="/Game/Equippables/Guns/Rifles/AK/Test/";string Asset(string name)=>gun+name+"/"+name+"_PrimaryAsset."+name+"_PrimaryAsset";
+  CosmeticAssetTuple Tuple(string skin,int level,string chroma){var s=Asset("AK_"+skin);var l=$"{gun}{skin}/Levels/AK_{skin}_Lv{level}_PrimaryAsset";var c=$"{gun}{skin}/Chromas/{chroma}/AK_{skin}_{chroma}_PrimaryAsset";return new(PreparedCosmetics.Key(s,l,c),s,l,c);}
+  var root=Directory.CreateTempSubdirectory("valorant-director-skins-").FullName;var packs=Path.Combine(root,"cosmetics");
+  try
+  {
+   string Write(string folder,string key,object facts,params (string Name,string Text)[] files)
+   {
+    var at=Directory.CreateDirectory(Path.Combine(folder,key)).FullName;var rows=new List<object>();
+    foreach(var (name,text) in files){var bytes=Encoding.UTF8.GetBytes(text);File.WriteAllBytes(Path.Combine(at,name),bytes);rows.Add(new{path=name,bytes=bytes.Length,sha256=Convert.ToHexStringLower(SHA256.HashData(bytes))});}
+    var record=JsonSerializer.SerializeToNode(facts)!.AsObject();record["schema"]=PreparedCosmetics.Schema;record["kit"]=PreparedCosmetics.Kit;record["game_version"]="1.0";record["key"]=key;record["files"]=JsonSerializer.SerializeToNode(rows);File.WriteAllText(Path.Combine(at,PreparedCosmetics.Record),record.ToJsonString());return at;
+   }
+   object Facts(CosmeticAssetTuple t,string kind="skin",string weapon="AK",string name="Made-up Vandal")=>new{kind,weapon_code=weapon,source_tuple=new{skin=t.Skin,level=t.Level,chroma=t.Chroma},name,names=new{skin=name,chroma="Made-up Vandal (Red)"},default_chroma=t.Chroma[6..].Replace("_Red_","_Standard_").Replace("/Red/","/Standard/"),third_person=true,left_out=new[]{new{part="magazine",reason="made up"}}};
+   var exact=Tuple("Glow",4,"Red");var standard=Tuple("Glow",4,"Standard");var low=Tuple("Glow",2,"Standard");var plain=Tuple("Standard",1,"Standard");var rigs=(PreparedCosmetics.Rigs,"{}");
+   var first=Write(packs,exact.Key,Facts(exact),rigs);Write(packs,low.Key,Facts(low),rigs);Write(packs,plain.Key,Facts(plain,"default"));
+   Write(packs,standard.Key,new{kind="skin"},rigs);Write(packs,"0123456789abcdef0123",Facts(exact),rigs);Directory.CreateDirectory(Path.Combine(packs,"library"));Directory.CreateDirectory(Path.Combine(packs,Tuple("Glow",3,"Red").Key));
+   var charm="/Game/Equippables/Buddies/Test/Buddy_Test_PrimaryAsset";var charmLevel="/Game/Equippables/Buddies/Test/Buddy_Test_Lv1_PrimaryAsset";var hung=PreparedCosmetics.BuddyKey(charm,charmLevel);Write(packs,hung,new{kind="buddy",source=new{charm,level=charmLevel},name="Made-up buddy"},rigs);
+   var (skins,buddies)=PreparedCosmetics.Scan([Path.Combine(root,"missing"),packs]);
+   Check(skins.Keys.ToHashSet().SetEquals([exact.Key,low.Key,plain.Key]),"Only finished folders whose name fits their record are taken");
+   Check(skins[exact.Key] is {Kind:"skin",Weapon:"AK",Name:"Made-up Vandal",Variant:"Made-up Vandal (Red)",DefaultVariant:false,ThirdPerson:true} s&&s.LeftOut.SequenceEqual(["magazine"])&&skins[low.Key].DefaultVariant&&skins[plain.Key].Kind=="default","Name, colours and the parts left out are read from the record");
+   Check(buddies.Keys.SequenceEqual([hung])&&buddies[hung].Name=="Made-up buddy","Buddies are found by buddy and level");
+   PreparedCosmetics.ValidateAsync(first,default).GetAwaiter().GetResult();passed.Add("A finished folder is accepted before it is added");
+   bool Refused(){try{PreparedCosmetics.ValidateAsync(first,default).GetAwaiter().GetResult();return false;}catch(InvalidDataException){return true;}}
+   File.WriteAllText(Path.Combine(first,"extra.png"),"x");Check(Refused(),"A file that is not listed is refused");File.Delete(Path.Combine(first,"extra.png"));File.WriteAllText(Path.Combine(first,PreparedCosmetics.Rigs),"[]");Check(Refused(),"A changed file is refused");
+
+   SkinChoice.Candidate Of(CosmeticAssetTuple t,bool colours)=>new(t.Key,t,colours);var other=Tuple("Other",4,"Red");
+   Check(SkinChoice.Choose(exact,false,[Of(exact,false),Of(standard,true)]) is {Match:SkinMatch.Exact} a&&a.Key==exact.Key&&a.Note is null,"The recorded combination is shown where it is there");
+   Check(SkinChoice.Choose(exact,false,[Of(low,true),Of(standard,true)]) is {Match:SkinMatch.StandardColours,Note:not null} b&&b.Key==standard.Key,"Then the same level in the standard colours, and it is said");
+   Check(SkinChoice.Choose(exact,false,[Of(low,true),Of(Tuple("Glow",3,"Red"),false),Of(other,false)]) is {Match:SkinMatch.OtherLevel,Note:not null} c&&c.Key==Tuple("Glow",3,"Red").Key,"Then the highest level of the same skin");
+   Check(SkinChoice.Choose(exact,false,[Of(Tuple("Glow",4,"Blue"),false)]) is {Match:SkinMatch.OtherColours},"Other colours of the same level are called that");
+   Check(SkinChoice.Choose(exact,false,[Of(other,false)]) is {Key:null,Match:SkinMatch.Missing,Note:not null},"Another skin is never shown in its place");
+   Check(SkinChoice.Choose(plain,false,[]) is {Key:null,Match:SkinMatch.PlainGun,Note:null}&&SkinChoice.Choose(exact,true,[]) is {Match:SkinMatch.PlainGun},"A plain gun is not a missing skin");
+   ShownSkin[] all=[new(exact.Key,SkinMatch.Exact),new(low.Key,SkinMatch.OtherLevel),new(null,SkinMatch.Missing),new(null,SkinMatch.PlainGun)];
+   Check(SkinChoice.Told(all)=="3 weapon skins in this match: 1 shown as recorded, 1 in another version of the same skin, 1 as the plain gun, because it is not prepared on this PC."&&SkinChoice.Told([all[0]])=="1 weapon skin in this match: 1 shown as recorded."&&SkinChoice.Told([all[3]])is null,"The match says how its skins are shown");
+   Check(PreparedCosmetics.LevelNumber("/Game/A/AK_FallenLv4_PrimaryAsset")==4&&PreparedCosmetics.LevelNumber("/Game/A/AK_Lv12_PrimaryAsset")==12&&PreparedCosmetics.LevelNumber("/Game/A/AK_PrimaryAsset")==0,"Both ways the game writes a level are read");
+
+   var rows=new List<CinematicSkin>{new(low.Key,"AK","Brought by the app","Level 2","Default variant")};CinematicSkinCatalog.Prepared(skins.Values,rows);
+   Check(rows.Count==2&&rows[0].Name=="Brought by the app"&&rows[1] is {Name:"Made-up Vandal",Level:"Level 4",Chroma:"Made-up Vandal (Red)",ThirdPerson:true},"The skin list offers prepared skins once and keeps the app's own entries");
+  }
+  finally{Directory.Delete(root,true);}
+  Materials(Check);
+  Check(CircleHipSightCompatibility.Find("another mesh",[],[],[],[],[],[]) is null,"The Circle sight rule applies to its own mesh only");
+  foreach(var (name,code) in new[]{("AssaultRifle_AK","AK"),("AssaultRifle_ACR","Carbine"),("AssaultRifle_Burst","Burst"),("DS_Gun","DoubleSniper"),("LeverSniperRifle","Leversniper"),("SawedOffShotgun","Slim"),("SubMachineGun_MP5","MP5"),("Ability_Melee_Base","Melee")})
+   Check(GeneralPovWeapon.EquipmentCode(name)==code,"A dropped weapon is known by its class: "+name);
+  return passed;
+ }
+ // Weapon surfaces from made-up pictures: what glows, how strongly, and what stays dark.
+ static void Materials(Action<bool,string> check)
+ {
+  NativeCosmeticMaterials.VerifyConstantRules();check(true,"The rules for surfaces without a picture hold");
+  var root=Directory.CreateTempSubdirectory("valorant-director-materials-").FullName;
+  try
+  {
+   object Picture(string name,int size,Func<int,int,(byte R,byte G,byte B)> at)
+   {
+    var pixels=new byte[size*size*4];for(var y=0;y<size;y++)for(var x=0;x<size;x++){var i=(y*size+x)*4;var (r,g,b)=at(x,y);(pixels[i],pixels[i+1],pixels[i+2],pixels[i+3])=(b,g,r,255);}
+    var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(size,size,96,96,PixelFormats.Bgra32,null,pixels,size*4)));using(var file=File.Create(Path.Combine(root,name)))encoder.Save(file);
+    return new{file=name,sha256=Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(Path.Combine(root,name))))};
+   }
+   var albedo=Picture("albedo.png",4,(_,_)=>(100,110,120));var mrs=Picture("mrs.png",4,(_,_)=>(10,20,30));var marks=Picture("aem.png",4,(x,_)=>(200,(byte)(x<2?0:255),90));var small=Picture("small.png",2,(x,_)=>(200,(byte)(x<1?0:255),0));
+   NativeCosmeticMaterials.Binding? Of(string name,object textures,object scalars,object? switches=null,object? colours=null)
+   {
+    var row=JsonSerializer.SerializeToElement(new{name,textures,native_parameters=new{BlendMode=0,Scalars=scalars,Switches=switches??new{},Colors=colours??new Dictionary<string,object>{["Emissive Color"]=new{R=0,G=.5,B=1}}}});
+    return NativeCosmeticMaterials.Create(row,root) is { } made&&NativeCosmeticMaterials.TryGet(made,out var b)?b:null;
+   }
+   var strength=new Dictionary<string,object>{["Emissive Intensity"]=4};var glowing=Of("made-up glow",new{Albedo=albedo,MRS=mrs,AEM=marks},strength,new{UseDiffuseEmissive=true});
+   check(glowing is{GlowLinear:{X:0,Y:2,Z:4},GlowTimesBase:true,AemFile:not null,Unlit:false},"A weapon surface glows with its colour times its strength");
+   check(Of("made-up plain",new{Albedo=albedo,MRS=mrs,AEM=marks},new{}) is { } still&&still.GlowLinear==System.Numerics.Vector3.Zero,"Without a strength of its own it does not glow");
+   check(Of("made-up dark part",new{AEM=marks},strength) is{GlowTimesBase:false,BaseColourFile:null} part&&part.ConstantBaseColourLinear==System.Numerics.Vector3.Zero&&part.GlowLinear.Z==4,"A part with only a glow picture is dark where it does not glow");
+   var (pixels,width,height)=NativeCosmeticMaterials.SurfaceMasks(Path.Combine(root,"mrs.png"),Path.Combine(root,"aem.png"));
+   check(width==4&&height==4&&pixels[2]==10&&pixels[1]==20&&pixels[0]==200&&pixels[3]==0&&pixels[4*2+3]==255,"Metal, roughness, occlusion and glow share one picture");
+   var (scaled,_,_)=NativeCosmeticMaterials.SurfaceMasks(Path.Combine(root,"mrs.png"),Path.Combine(root,"small.png"));check(scaled[3]==0&&scaled[4*3+3]==255&&scaled[4+3] is >0 and <128,"A smaller glow picture is stretched over the surface");
+   var (bare,_,_)=NativeCosmeticMaterials.SurfaceMasks(null,Path.Combine(root,"aem.png"));check(bare[2]==0&&bare[1]>100&&bare[4*3+3]==255,"Without a metal picture the surface is plain and still glows");
+   var (dull,_,_)=NativeCosmeticMaterials.SurfaceMasks(Path.Combine(root,"mrs.png"),null);check(dull[0]==255&&dull[3]==0,"Without a glow picture nothing glows and nothing is shaded");
+   var table=Picture("table.png",4,(_,y)=>y==1?((byte)255,(byte)0,(byte)0):((byte)0,(byte)0,(byte)255));
+   check(Of("made-up table",new{LUTs=table},new Dictionary<string,object>{["Emissive Intensity Light"]=3,["LUT_Variant"]=1,["Number of Luts"]=4},null,new{}) is{UniformGlow:true} lit&&(lit.EmissionLinear-new System.Numerics.Vector3(3,0,0)).Length()<1e-3,"A glow from a colour table takes the look's own row");
+  }
+  finally{Directory.Delete(root,true);}
+ }
+}

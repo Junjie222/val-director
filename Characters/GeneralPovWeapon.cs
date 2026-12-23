@@ -11,6 +11,7 @@ internal static class GeneralPovWeapon
  internal static Func<ReplayFrame,PovRigAnimation.AbilityRequest?>? AbilitySelector{get;set;}
  internal static Func<ReplayFrame,string?>? CosmeticKeySelector{get;set;}
  internal static Func<ReplayFrame,string?>? CosmeticIdentitySelector{get;set;}
+ internal static Func<ReplayFrame,string?>? BuddySelector{get;set;}// the recorded buddy on the held gun (PreparedCosmetics.BuddyKey)
  internal static string? CosmeticKey(ReplayFrame frame)
  {
   var key=frame.AuthoredCosmeticKey??CosmeticKeySelector?.Invoke(frame);

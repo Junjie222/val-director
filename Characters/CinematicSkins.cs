@@ -61,9 +61,11 @@ static class CinematicSkinCatalog
  static readonly Lazy<Pack?> custom=new(ReadCustom,true);
  internal static Pack? CustomPack=>custom.Value;
  internal sealed record Index(IReadOnlyList<CinematicSkin> Rows,Dictionary<string,CinematicSkin> ByKey,Dictionary<string,string> Aliases,Dictionary<string,string> ThirdPersonFallbacks);
- static readonly Lazy<Index> index=new(Load,true);
+ // Read once, and again after skins were prepared on this PC.
+ static Lazy<Index> index=new(Load,true);
+ internal static void Rediscover()=>Volatile.Write(ref index,new(Load,true));
  internal static IReadOnlyList<CinematicSkin> All=>index.Value.Rows;
- internal static bool IsActive(IReadOnlyList<CinematicSkin> catalog)=>index.IsValueCreated&&ReferenceEquals(index.Value.Rows,catalog);
+ internal static bool IsActive(IReadOnlyList<CinematicSkin> catalog)=>index is {IsValueCreated:true} read&&ReferenceEquals(read.Value.Rows,catalog);
  internal static string? CanonicalKey(string? key)=>key is null?null:index.Value.Aliases.GetValueOrDefault(key,key);
  internal static string? ResolveKey(string weapon,string key)
  {
@@ -137,6 +139,7 @@ static class CinematicSkinCatalog
   var result=new List<CinematicSkin>();var primary=Path.Combine(CosmeticData.DataDirectory,"cosmetic-manifest.json");
   if(File.Exists(primary))Read(ActorFixtureCatalog.ReadVerified(primary,PresentationBindings.CosmeticManifestSha256,16<<20),result);
   if(CustomPack is { } pack)Read(ReadPinned(pack.Directory,pack.Manifest),result);
+  Prepared(PreparedCosmetics.All.Values,result);
   var sourceKnives=new (string Key,string Name)[]{
    ("7ae00386ab8d5b8c01f1","Tactical Knife"),("e5b60d43e432a568ddf0","RGX 11z Pro Firefly"),
    ("781a4e183cc70cf4f24b","Black.Market Butterfly Knife"),("1d7c8108816d69088d5c","Recon Balisong"),
@@ -171,6 +174,17 @@ static class CinematicSkinCatalog
   catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or KeyNotFoundException)
   {LoadFailure="Additional knives unavailable: "+e.Message;}
   return IndexRows(result);
+ }
+ // The skins prepared on this PC; one the app brings under the same key keeps its own entry.
+ internal static void Prepared(IEnumerable<PreparedCosmetics.Skin> skins,List<CinematicSkin> result)
+ {
+  var there=result.Select(s=>s.Key).ToHashSet(StringComparer.Ordinal);
+  foreach(var skin in skins.Where(s=>s is {Kind:"skin",Tuple:not null}).OrderBy(s=>s.Key,StringComparer.Ordinal))
+  {
+   if(!there.Add(skin.Key))continue;var level=PreparedCosmetics.LevelNumber(skin.Tuple!.Level);var colours=skin.DefaultVariant?"Default variant":skin.Variant??skin.Tuple.Chroma.Split('/') switch{{Length:>=2} parts=>parts[^2],_=>"Recorded variant"};
+   (string,string,string)? knife=skin.Weapon=="Melee"&&new[]{skin.Tuple.Skin,skin.Tuple.Level,skin.Tuple.Chroma}.All(p=>p.StartsWith("/Game/Equippables/Melee/",StringComparison.OrdinalIgnoreCase))?(skin.Tuple.Skin.ToUpperInvariant(),skin.Tuple.Level.ToUpperInvariant(),skin.Tuple.Chroma.ToUpperInvariant()):null;
+   result.Add(new(skin.Key,skin.Weapon,skin.Name,level>0?"Level "+level.ToString(System.Globalization.CultureInfo.InvariantCulture):"Default level",colours,skin.ThirdPerson){NativeMeleeTuple=knife});
+  }
  }
  static void Read(byte[] bytes,List<CinematicSkin> result)
  {

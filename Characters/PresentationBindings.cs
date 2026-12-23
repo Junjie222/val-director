@@ -13,7 +13,7 @@ internal static class PresentationBindings
  // MaterialFactory/MaterialObserver are content-level and stay.
  internal static void Reset()
  {
-  GeneralPovWeapon.AbilitySelector=null;GeneralPovWeapon.CosmeticKeySelector=null;GeneralPovWeapon.CosmeticIdentitySelector=null;GeneralPovWeapon.RecordedReloadStartSelector=null;GeneralPovWeapon.RecordedReloadSelector=null;
+  GeneralPovWeapon.AbilitySelector=null;GeneralPovWeapon.CosmeticKeySelector=null;GeneralPovWeapon.CosmeticIdentitySelector=null;GeneralPovWeapon.BuddySelector=null;GeneralPovWeapon.RecordedReloadStartSelector=null;GeneralPovWeapon.RecordedReloadSelector=null;
   GeneralPovWeapon.WeaponStateSelector=null;GeneralPovWeapon.ViewmodelFovSelector=null;GeneralPovWeapon.AdsSelector=null;GeneralPovWeapon.WorldFovSelector=null;configured=false;
   RecordedPlayers.AbilityPartsSelector=null;
   RecordedPlayers.AbilityReplacesWeaponSelector=null;
@@ -31,9 +31,9 @@ internal static class PresentationBindings
   if(CosmeticData.Available)
   {
    var cosmetics=CosmeticData.LoadBundled();
-   GeneralPovWeapon.CosmeticKeySelector=frame=>Player(frame) is var p&&p>=0&&cosmetics.At(p,frame.TimeMs) is {HasResolvedAppearance:true} c?c.AssetTuple!.Key:null;
+   GeneralPovWeapon.CosmeticKeySelector=frame=>Player(frame) is var p&&p>=0&&cosmetics.At(p,frame.TimeMs) is {HasResolvedAppearance:true} c?ShownKey(c.AssetTuple!):null;
    GeneralPovWeapon.CosmeticIdentitySelector=frame=>Player(frame) is var p&&p>=0?cosmetics.At(p,frame.TimeMs)?.IdentityKey:null;
-
+   GeneralPovWeapon.BuddySelector=frame=>Player(frame) is var p&&p>=0&&cosmetics.At(p,frame.TimeMs) is { } c?BuddyKey(c):null;
   }
   if(PovRigAnimation.Available)
   {
@@ -54,6 +54,12 @@ internal static class PresentationBindings
   }
   configured=true;
  }
+ // The key whose files are drawn for a recorded skin: its own, or the nearest prepared one (PovRigAnimation.Shown). The recorded key where there is none.
+ internal static string ShownKey(CosmeticAssetTuple tuple)=>(PovRigAnimation.Available?PovRigAnimation.LoadBundled().Shown(tuple).Key:null)??tuple.Key;
+ // The key of the buddy a recorded gun wears; null without one.
+ internal static string? BuddyKey(CosmeticBinding binding)=>binding is{Charm.Path:{ } charm,CharmLevel.Path:{ } level}?PreparedCosmetics.BuddyKey(charm,level):null;
+ // One sentence about the skins of the opened match, for its details.
+ internal static string? SkinsTold()=>CosmeticData.Available&&PovRigAnimation.Available&&PovRigAnimation.LoadBundled() is var library?SkinChoice.Told([..CosmeticData.LoadBundled().TuplesByFirstUse().Select(library.Shown)]):null;
  internal static double MapLens(double authoredFov,double nativeFov)
  {
   if(!double.IsFinite(authoredFov)||!double.IsFinite(nativeFov)||authoredFov<=0||authoredFov>=180||nativeFov<=0||nativeFov>=180)throw new InvalidDataException("Native zoom lens is outside its projection bounds.");
@@ -77,8 +83,10 @@ internal static class PresentationBindings
  }
  internal static string EquipmentLabel(ReplayFrame frame)
  {
-  var label=frame.Equipment;var key=GeneralPovWeapon.CosmeticKey(frame);
-  return key is not null&&PovRigAnimation.Available&&PovRigAnimation.LoadBundled().HasCosmetic(key)?label.Replace(" (cosmetic unverified)","",StringComparison.Ordinal):label;
+  var label=frame.Equipment;var key=GeneralPovWeapon.CosmeticKey(frame);if(!PovRigAnimation.Available)return label;var library=PovRigAnimation.LoadBundled();
+  if(key is not null&&library.HasCosmetic(key))label=label.Replace(" (cosmetic unverified)","",StringComparison.Ordinal);
+  if(frame.AuthoredCosmeticKey is not null||!CosmeticData.Available||Player(frame) is not (>=0 and var player)||CosmeticData.LoadBundled().At(player,frame.TimeMs)?.AssetTuple is not { } tuple)return label;
+  return library.Shown(tuple).Note is { } note?label.Replace(" (cosmetic unverified)","",StringComparison.Ordinal)+" · "+note:label;
  }
  // Iso (codename Sequoia) is identified by the recorded roster, not by the first replay's pawn #1204 (the same player there).
  static bool IsIso(int characterGuid){var match=MatchData.LoadBundled();var i=match.IndexOfGuid(characterGuid);return i>=0&&match.Players[i].AgentCodename=="Sequoia";}
