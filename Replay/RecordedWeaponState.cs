@@ -39,7 +39,7 @@ public sealed class RecordedWeaponState
  // the pack holds that layer.
  internal static RecordedWeaponState Load(PackLayer layer,ReplayPack pack,string? pearlDirectory=null)
  {
-  var bytes=File.ReadAllBytes(layer.Path);Need(bytes.Length>2&&bytes.Length<(32<<20)&&Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()==layer.Sha256,"hash");
+  var bytes=File.ReadAllBytes(layer.Path);Need(bytes.Length>2&&bytes.Length<(128<<20)&&Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()==layer.Sha256,"hash");
   using var doc=JsonDocument.Parse(bytes);var root=doc.RootElement;var builtIn=pack.BuiltIn;var duration=builtIn?1016006:pack.DurationMs;
   Need(root.GetProperty("schema").GetString()=="mvm-recorded-weapon-state-1"&&root.GetProperty("source_replay_sha256").GetString()==(builtIn?CosmeticData.ReplaySha256:pack.ReplaySha256)&&root.GetProperty("duration_ms").GetInt64()==duration,"source identity");
   var ps=root.GetProperty("players").EnumerateArray().ToArray();var count=builtIn?10:pack.Counts.Players;Need(MatchTeams.CountValid(count)&&ps.Length==count,"players");var eq=new Equip[count][];

@@ -29,6 +29,9 @@ public static class RecordedAimVerification
   static RecordedAim.Lens[] Levels(string json){using var d=JsonDocument.Parse(json);return RecordedAim.ReadLevels(d.RootElement);}
   Require(Levels("""{"zoom_levels":[{"world_fov":72,"first_person_fov":40},{"world_fov":28}]}""") is [{WorldFov:72,FirstPersonFov:40},{WorldFov:28,FirstPersonFov:null}],"A gun's own zoom steps are read");
   Require(Levels("{}").Length==0&&Levels("""{"zoom_levels":[{"world_fov":0}]}""").Length==0&&Levels("""{"zoom_levels":"x"}""").Length==0&&Near(RecordedAim.Toward(103,72,.5),87.5),"A gun without usable steps stays unzoomed");
+  Require(RecordedAim.Usual("AK") is [{FirstPersonFov:55.2}]&&Near(RecordedAim.Usual("AK")[0].WorldFov,82.4)&&RecordedAim.Usual("Boltsniper") is [{FirstPersonFov:5},{FirstPersonFov:5}]&&RecordedAim.Usual("BasePistol").Length==0&&RecordedAim.HandsFov(60) is null,"A gun's usual zoom is used where nothing better is known");
+  var lens=new RecordedWeaponState.Zoom(103,51.5,null,null,-1,0,.1,0,1000,1000,null,null,"made-up");var opening=PresentationBindings.ProjectionAt(lens,1050);var open=PresentationBindings.ProjectionAt(lens with{TransitionStateRaw=2},1200);
+  Require(Near(opening.NativeWorldFov!.Value,77.25)&&Near(opening.FirstPersonFov!.Value,42.5)&&opening.AdsFraction==.5&&open is{NativeWorldFov:51.5,FirstPersonFov:15,AdsFraction:1}&&PresentationBindings.ProjectionAt(lens with{SourceFov1P=70,TargetFov1P=30},1200).FirstPersonFov==30,"A recorded world lens brings the lens for hands and gun with it; a recorded one stays");
   var folder=Path.Combine(Path.GetTempPath(),"mvm-aim-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
   try{Flashes(folder,Require);Hits(Path.Combine(folder,"hits"),Require);}finally{Directory.Delete(folder,true);}
   return lines;

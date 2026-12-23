@@ -39,5 +39,12 @@ internal static class RecordedAim
   var levels=rows.EnumerateArray().Select(r=>Degrees(r,"world_fov") is { } world?new Lens(world,Degrees(r,"first_person_fov")):null).ToArray();
   return levels.Length is >0 and <=8&&levels.All(l=>l is not null)?levels.OfType<Lens>().ToArray():[];
  }
+ // What guns do where the replay holds the lens: the view is 103 degrees divided by the zoom, and the lens for hands and gun belongs to the zoom,
+ // whatever the gun. Best guess where this replay or the prepared gun does not say it. A gun that was never seen aiming is not listed.
+ static readonly Dictionary<string,double[]> zooms=new(StringComparer.Ordinal)
+ {["AK"]=[1.25],["Carbine"]=[1.25],["Burst"]=[1.25],["DMR"]=[1.5],["BattleRifle"]=[2],["MP5"]=[1.15],["Vector"]=[1.15],["HMG"]=[1.15],["Leversniper"]=[3.5],["DoubleSniper"]=[3.5],["Boltsniper"]=[2.5,5]};
+ internal static double? HandsFov(double? worldFov)
+  =>worldFov is not >0?null:(103/worldFov.Value) switch{>.99 and <1.01=>70,>1.14 and <1.16=>60,>1.24 and <1.26=>55.2,>1.49 and <1.51=>25,>1.99 and <2.01=>15,>2.49 and <10=>5,_=>null};
+ internal static Lens[] Usual(string code)=>zooms.TryGetValue(code,out var steps)?[..steps.Select(z=>new Lens(103/z,HandsFov(103/z)))]:[];
  internal static double Toward(double from,double to,double fraction)=>from+(to-from)*Math.Clamp(fraction,0,1);
 }

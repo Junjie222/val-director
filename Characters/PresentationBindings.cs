@@ -54,10 +54,10 @@ internal static class PresentationBindings
    }
    else
    {
-    // This replay names the zoom steps but not the lens: the sights open with the recorded steps, and the view zooms only with a gun
-    // whose prepared data gives its zoom steps.
+    // This replay names the zoom steps but not the lens: the sights open with the recorded steps, and the view zooms by the prepared gun's
+    // own steps, else by the ones the gun has in replays that hold them.
     double? Aim(ReplayFrame frame)=>RecordedAim.Fraction(states,Player(frame),frame.TimeMs);
-    (RecordedAim.Lens Lens,double Aim)? Lens(ReplayFrame frame)=>PovRigAnimation.Available&&GeneralPovWeapon.EquipmentCode(frame.Equipment) is { } code&&PovRigAnimation.LoadBundled().ZoomLevels(code) is {Length:>0} levels&&
+    (RecordedAim.Lens Lens,double Aim)? Lens(ReplayFrame frame)=>PovRigAnimation.Available&&GeneralPovWeapon.EquipmentCode(frame.Equipment) is { } code&&(PovRigAnimation.LoadBundled().ZoomLevels(code) is {Length:>0} own?own:RecordedAim.Usual(code)) is {Length:>0} levels&&
      Aim(frame) is >0 and var aim&&RecordedAim.Level(t=>states.At(Player(frame),t),frame.TimeMs) is >0 and var level?(levels[Math.Min(level,levels.Length)-1],aim):null;
     GeneralPovWeapon.AdsSelector=Aim;
     GeneralPovWeapon.ViewmodelFovSelector=frame=>Lens(frame) is {Lens.FirstPersonFov:{ } hands} l?RecordedAim.Toward(70,hands,l.Aim):null;
@@ -67,7 +67,7 @@ internal static class PresentationBindings
   configured=true;
  }
  // For the replay information: what aiming cannot show here. Null = nothing is missing.
- internal static string? AimNote()=>RecordedWeaponState.Available&&!RecordedWeaponState.LoadBundled().HasProjection&&!(PovRigAnimation.Available&&PovRigAnimation.LoadBundled().HasZoomLevels)?"Aiming opens the sights, but the view does not zoom in: the prepared guns hold no zoom values.":null;
+ internal static string? AimNote()=>RecordedWeaponState.Available&&!RecordedWeaponState.LoadBundled().HasProjection?"Aiming zooms in by each gun's usual zoom: this replay was prepared without the recorded one.":null;
  internal static double MapLens(double authoredFov,double nativeFov)
  {
   if(!double.IsFinite(authoredFov)||!double.IsFinite(nativeFov)||authoredFov<=0||authoredFov>=180||nativeFov<=0||nativeFov>=180)throw new InvalidDataException("Native zoom lens is outside its projection bounds.");
@@ -78,7 +78,9 @@ internal static class PresentationBindings
   var duration=zoom.DurationSeconds;var alpha=zoom.TransitionStateRaw is 1 or 2?1d:duration is >0?Math.Clamp((timeMs-zoom.TransitionStartMs)/(duration.Value*1000),0,1):0;
   double? Blend(double? source,double? target,double? endpoint)
   {if(source is { } a&&target is { } b)return a==b?b:a+(b-a)*alpha;return endpoint;}
-  var world=Blend(zoom.SourceFov,zoom.TargetFov,zoom.WorldFov);var fp=Blend(zoom.SourceFov1P,zoom.TargetFov1P,zoom.FirstPersonFov);
+  // A match import records the world lens only; the lens for hands and gun is then the one that goes with it.
+  var hands=zoom.SourceFov1P is null&&zoom.TargetFov1P is null&&zoom.FirstPersonFov is null;
+  var world=Blend(zoom.SourceFov,zoom.TargetFov,zoom.WorldFov);var fp=hands?Blend(RecordedAim.HandsFov(zoom.SourceFov),RecordedAim.HandsFov(zoom.TargetFov),null):Blend(zoom.SourceFov1P,zoom.TargetFov1P,zoom.FirstPersonFov);
   // Native observed zoom -1 is unzoomed; 0 is the first ADS level, not hip fire.
   double? ads=null;
   if(zoom.SourceZoomLevel is { } sourceLevel&&zoom.TargetZoomLevel is { } targetLevel)
