@@ -1444,6 +1444,23 @@ class PipelineTests(unittest.TestCase):
         self.assertNotIn('stand_ins', whole)
         self.assertIn('agent_inventory', self.worker.load(whole['published_manifest_path'])['preparation'])
 
+    def test_without_any_prepared_agent_the_match_names_them_instead_of_opening_empty(self):
+        inventory = self.stand_in_inventory(maps=[])
+        codes = inventory['agents'][0]['codes']
+        # As the app sends them: the bodies and the arms are separate entries.
+        inventory['agents'] = [inventory['agents'][0] | dict(body_codes=codes, pov_codes=[]), inventory['agents'][1] | dict(body_codes=[], pov_codes=codes)]
+        for left in ([], inventory['agents'][:1], inventory['agents'][1:2]):
+            with self.subTest(agents=len(left)):
+                self.request['inventory'] = inventory | {'agents': left}
+                result = self.prepare('-none-' + str(len(left)) + str(inventory['agents'].index(left[0]) if left else ''))
+                self.assertEqual((result['status'], len(result['missing_agents'])), ('needs_agent_assets', 10), result)
+                self.assertTrue(result['match_prepared'])
+        self.request['inventory'] = inventory
+        ready = self.prepare('-prepared')
+        self.assertEqual((ready['status'], ready['stand_ins']['agents']), ('ready', []), ready)
+        self.assertNotIn('decode', [stage['stage'] for stage in ready['stages']])
+        self.assertFalse(self.worker.characters_available({'agents': [{'body_codes': 'Iso'}, {}, None]}))
+
     def test_stand_ins_replace_a_damaged_map_or_added_agent_but_not_a_damaged_app(self):
         inventory = self.stand_in_inventory()
         broken = self.root/'broken'

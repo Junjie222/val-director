@@ -495,6 +495,19 @@ def available_assets(inventory, package, code, codes, root, build):
     return selected, missing, agents
 
 
+def characters_available(inventory):
+    """A neutral player is drawn with some agent's shape. False = this PC has no body or no arms, for any game version."""
+    found = set()
+    for entry in inventory.get('agents', []):
+        for role in ('body_codes', 'pov_codes'):
+            try:
+                if agent_inventory_codes(entry, role):
+                    found.add(role)
+            except (ValueError, TypeError, AttributeError):
+                continue
+    return len(found) == 2
+
+
 def validate_stand_ins(preparation, pins):
     stand_ins = preparation['stand_ins']
     need(isinstance(stand_ins, dict) and set(stand_ins) == {'map', 'agents'}, 'stand-in receipt is malformed')
@@ -1127,7 +1140,8 @@ def prepare(request, tools_path, status_path, result_path):
             preparation = cached['preparation']
             package, code, build = cached['map']['package'], cached['map']['codename'], cached['build']
             selected, missing, agents = available_assets(request['inventory'], package, code, preparation['agent_codes'], root, build)
-            if (selected != preparation['map_inventory'] or missing != preparation['stand_ins']['agents'] or
+            if (missing and not characters_available(request['inventory']) or
+                    selected != preparation['map_inventory'] or missing != preparation['stand_ins']['agents'] or
                     agents != preparation.get('agent_inventory')):
                 return None
             verify_source(request)
@@ -1231,7 +1245,7 @@ def prepare(request, tools_path, status_path, result_path):
             agent_inventory = resolve_agent_inventory(request['inventory'], previous_agents, root, build)
         else:
             missing, agent_inventory = select_agent_assets(request['inventory'], codes, root, build, report_asset_block=True)
-        if missing and not stand_ins:
+        if missing and not (stand_ins and characters_available(request['inventory'])):
             result.update(status='needs_agent_assets', missing_agents=missing)
             status('needs_agent_assets', 'Real agent assets are required: ' + ', '.join(missing))
             return result
