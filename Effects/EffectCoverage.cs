@@ -61,9 +61,9 @@ internal static partial class NativeVfxScene
   vfx.ActorFxc(actor.Path).Any(f=>!f.Property.Contains('.',StringComparison.Ordinal)&&!f.Property.Contains(':',StringComparison.Ordinal)&&vfx.Fxc(f.Fxc)?.Spawners.Any(s=>s.Ally is not null||s.Enemy is not null)==true);
  static bool Drawable(NativeVfx vfx,NativeVfx.Actor actor,AbilityData.Object o)
  {
-  var audit=InAuditScope(o.ClassPath);bool Draws(string? path)=>vfx.System(path) is { } system&&Translatable(system) is { } drawn&&drawn.Emitters.Any(e=>MeshMaterials(vfx,e).Any(m=>vfx.HasSurface(m,audit)));
+  var audit=InAuditScope(o.ClassPath);bool Draws(string? path)=>vfx.System(path) is { } system&&Translatable(system) is { } drawn&&drawn.Emitters.Any(e=>vfx.HasSurface(e.Material,audit));
   if(NativeVfx.SmokesOn&&(IsOmenSmokeZone(actor)||IsSmokeZone(actor)))return true;
-  if(actor.Components.Any(c=>c.Visible&&!FirstPersonOnly(actor,c)&&!OwnerIndicator(c)&&c.Mesh?.StartsWith("/Game/TEMPASSETS/",StringComparison.Ordinal)!=true&&(c.Type=="ParticleSystemComponent"&&Draws(c.Particle)||vfx.HasMesh(c.Mesh)&&(c.Materials.Length>0?c.Materials:vfx.MeshSlots(c.Mesh)).Concat(vfx.MeshSlots(c.Mesh)).Any(m=>vfx.HasSurface(m,audit)))))return true;
+  if(actor.Components.Any(c=>(c.Visible||HiddenBody(actor,c,AbilityCreatures.Has))&&!FirstPersonOnly(actor,c)&&!OwnerIndicator(c)&&c.Mesh?.StartsWith("/Game/TEMPASSETS/",StringComparison.Ordinal)!=true&&(c.Type=="ParticleSystemComponent"&&Draws(c.Particle)||vfx.HasMesh(c.Mesh)&&(c.Materials.Length>0?c.Materials:vfx.MeshSlots(c.Mesh)).Concat(vfx.MeshSlots(c.Mesh)).Any(m=>vfx.HasSurface(m,audit)))))return true;
   if(NativeVfx.SmokesOn&&o.Kind=="projectile"&&actor.Fxc?.Any(f=>f.Key.StartsWith("EffectClass:",StringComparison.Ordinal)&&vfx.ActorFor(f.Value) is { } fxc&&fxc.Components.Any(c=>c.Type=="ParticleSystemComponent"&&c.Visible&&Draws(c.Particle)))==true)return true;
   if(!audit)return false;var stop=(o.EndMsExclusive-o.StartMs)/1000d;
   return AttachedTemplates.Any(k=>actor.Templates.TryGetValue(k,out var t)&&Draws(t))||vfx.ActorFxc(actor.Path).Any(f=>When(f.Property) switch{FxcWhen.None=>false,FxcWhen.Windup=>WindupWindows(actor,stop).Count>0,FxcWhen.Explode=>ExplodeAt(actor,stop) is not null,FxcWhen.End=>o.EndRecorded,_=>true}&&vfx.Fxc(f.Fxc)?.Spawners.Any(s=>Draws(s.Ally)||Draws(s.Enemy))==true);
