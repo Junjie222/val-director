@@ -336,6 +336,14 @@ class PrepareEffectsTests(unittest.TestCase):
         self.stop_at = None; before = len(self.calls); self.run_kit(); self.assertEqual([name for _, name in self.calls[before:]], ['Alpha/clips', '_Common/classes'])
         before = len(self.calls); self.run_kit(); self.assertEqual(self.calls[before:], []); self.assertTrue((self.root / 'pack.incomplete-1').is_dir())
 
+    def test_what_another_version_of_the_tool_made_is_made_again(self):
+        self.run_kit(); before = len(self.calls); folder = self.root / 'work/agents/Alpha'
+        with mock.patch.object(kit, 'scripts', lambda: 'newer'): self.run_kit()
+        self.assertEqual(self.calls[before:], []); self.assertTrue((folder / 'bundle.incomplete-1').is_dir()); self.assertEqual((folder / 'finished').read_text(), 'newer')  # same exports, new bundle
+        write = lambda text: ((self.root / 'EffectAssetExport.exe').write_text(text), kit.prepare(kit.Run(self.root / 'work', self.native), self.root / 'pack', VERSION, 'animation', self.root / 'EffectAssetExport.exe', 'Alpha'))
+        write('one'); self.assertEqual([name for _, name in self.calls[before:]], ['Alpha/classes', 'Alpha/clips', '_Common/classes']); before = len(self.calls); write('one'); self.assertEqual(self.calls[before:], [])
+        job = json.loads((folder / 'clips.job.json').read_text(encoding='utf-8')); job['roots'].pop(); (folder / 'clips.job.json').write_text(json.dumps(job), encoding='utf-8'); (folder / 'finished').unlink(); write('one'); self.assertEqual([name for _, name in self.calls[before:]], ['Alpha/clips'])
+
     def test_classes_are_listed_from_the_game_and_other_platforms_are_left_out(self):
         import re
         job = kit.classes_job('Alpha'); self.assertEqual(job['folders'], ['ShooterGame/Content/Characters/Alpha/']); out = lambda path: any(re.search(x, path, re.I) for x in job['exclude'])

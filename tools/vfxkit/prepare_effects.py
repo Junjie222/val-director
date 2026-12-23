@@ -9,13 +9,15 @@ package list, never from a replay, so no bundle holds recorded data. effects-man
 every bundle with its hash, every file, and what was left out and why.
 
 The run goes on where it was stopped: a finished agent stays, an unfinished part is renamed to <name>.incomplete-<n> and made again.
+What another version of this tool made is not reused: after new scripts the bundles are put together again from the exports that still
+fit, after a new exporter the exports are made again too.
 Exit 75: something outside the run was in the way (the game was started, too little memory), the same command goes on later. An agent
 that cannot be read is left out and named; without any agent there is no pack. Without --agents every agent of the game is made.
 
 Reads the map kit's environment variables (MVM_PAKS, MVM_USMAP, MVM_BUNDLE, MVM_RUN_LOCKED, MVM_TASK5) and MVM_ANIMATION_EXPORT (for the
 listing) and MVM_EFFECT_EXPORT (without it: the exporter beside these scripts in a copy of the map tools). It does not launch the game, use the network or write inside the installation. The pack is game-derived
 data for this PC only."""
-import argparse, json, os, re, shutil, sys, time
+import argparse, hashlib, json, os, re, shutil, sys, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -54,35 +56,51 @@ def classes_job(code): return {'schema': JOB, 'folders': [f'{CHARACTERS}{code}/'
 def common_job(paths): return {'schema': JOB, 'folders': gun_effects.FOLDERS, 'exclude': gun_effects.EXCLUDE, 'roots': sorted({*gun_effects.roots(paths), *SKELETONS}), 'follow': True}
 
 
+def scripts():
+    """The version of the scripts that put a bundle together."""
+    return hashlib.sha256(b''.join(path.name.encode() + path.read_bytes() for path in sorted(HERE.glob('*.py')) if not path.name.startswith('test_'))).hexdigest()
+
+
+def current(mark, stamp): return mark.is_file() and mark.read_text(encoding='ascii') == stamp
+
+
+def export(run, effect, document, folder, minutes):
+    """An export of this job by this exporter; one of another job or another exporter is set aside, and what was built from it
+    is no longer finished. None, or what the tool said."""
+    job, mark, exe = folder.with_name(folder.name + '.job.json'), folder.with_name(folder.name + '.exporter'), Path(effect); program = next((p for p in (exe.with_suffix('.dll'), exe) if p.is_file()), None); stamp = sha256(program) if program else ''
+    if job.is_file() and (read_json(job) != document or not current(mark, stamp)): move_aside(folder); job.unlink()
+    if not (folder / 'finished').is_file(): (folder.parent / 'finished').unlink(missing_ok=True)
+    mark.parent.mkdir(parents=True, exist_ok=True); mark.write_text(stamp, encoding='ascii'); return run.export(effect, run.job(job, document), folder, minutes)
+
+
 def common(run, version, effect):
     """Exports and builds what belongs to no agent; returns None, or why it could not be made."""
-    folder = run.out / 'shared' / COMMON
-    if (folder / 'finished').is_file(): return None
-    if problem := run.export(effect, run.job(folder / 'classes.job.json', common_job(read_json(run.out / 'listing' / 'listing.json')['Paths'])), folder / 'classes', 90): return problem
+    folder = run.out / 'shared' / COMMON; stamp = scripts()
+    if problem := export(run, effect, common_job(read_json(run.out / 'listing' / 'listing.json')['Paths']), folder / 'classes', 90): return problem
+    if current(folder / 'finished', stamp): return None
     move_aside(folder / 'bundle')
     code, said = run.script(HERE / 'build_effects.py', ['common', folder / 'classes', folder / 'bundle', version, run.out])
     if code != 0: return said
-    log(said); (folder / 'finished').write_text('', encoding='ascii'); return None
+    log(said); (folder / 'finished').write_text(stamp, encoding='ascii'); return None
 
 
 def agent(run, code, version, effect):
     """Exports and builds one agent; returns None, or why it could not be made."""
-    folder = run.out / 'agents' / code; listing = run.out / 'listing' / 'listing.json'
-    if (folder / 'finished').is_file(): return None
-    if problem := run.export(effect, run.job(folder / 'classes.job.json', classes_job(code)), folder / 'classes', 90): return problem
-    clips = folder / 'clips.job.json'
-    if not clips.is_file():
-        code_, said = run.script(HERE / 'build_effects.py', ['plan', code, folder / 'classes', listing, clips])
-        if code_ != 0: return said
-    export = '-'
-    if read_json(clips)['roots']:
-        problem = run.export(effect, clips, folder / 'clips', 60)
-        if problem: log(f'agent {code}: its animations are left out: {problem}')
-        else: export = folder / 'clips'
-    move_aside(folder / 'bundle')
-    code_, said = run.script(HERE / 'build_effects.py', ['stage', code, folder / 'classes', export, listing, folder / 'bundle', version, run.out])
+    folder = run.out / 'agents' / code; listing = run.out / 'listing' / 'listing.json'; stamp = scripts()
+    if problem := export(run, effect, classes_job(code), folder / 'classes', 90): return problem
+    if current(folder / 'finished', stamp): return None
+    plan = folder / 'clips.plan.json'; plan.unlink(missing_ok=True)
+    code_, said = run.script(HERE / 'build_effects.py', ['plan', code, folder / 'classes', listing, plan])
     if code_ != 0: return said
-    log(said); (folder / 'finished').write_text('', encoding='ascii'); return None
+    clips = '-'
+    if read_json(plan)['roots']:
+        problem = export(run, effect, read_json(plan), folder / 'clips', 60)
+        if problem: log(f'agent {code}: its animations are left out: {problem}')
+        else: clips = folder / 'clips'
+    move_aside(folder / 'bundle')
+    code_, said = run.script(HERE / 'build_effects.py', ['stage', code, folder / 'classes', clips, listing, folder / 'bundle', version, run.out])
+    if code_ != 0: return said
+    log(said); (folder / 'finished').write_text(stamp, encoding='ascii'); return None
 
 
 def prepare(run, pack, version, animation, effect, wanted=None):
