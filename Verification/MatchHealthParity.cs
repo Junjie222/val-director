@@ -55,8 +55,8 @@ static class MatchHealthParity
   }
   var rounds=new Row("Round starts","",file);foreach(var r in d.GetProperty("rounds").EnumerateArray())rounds.Add(match.Rounds.FirstOrDefault(x=>x.Number==r.GetProperty("number").GetInt32())?.StartMs==r.GetProperty("start_ms").GetInt64(),r.GetProperty("start_ms").GetInt64());
   var spike=new Row("Spike plants and defuses","",file);foreach(var (name,kind) in new[]{("spike_plants",MatchEventKind.SpikePlant),("spike_defuses",MatchEventKind.SpikeDefuse)})if(d.TryGetProperty(name,out var list))foreach(var e in list.EnumerateArray()){var t=e.GetProperty("time_ms").GetInt64();spike.Add(match.Events.Any(x=>x.Kind==kind&&x.TimeMs==t&&(!e.TryGetProperty("player",out var who)||who.ValueKind!=JsonValueKind.Number||x.Player==who.GetInt32())),t);}
-  var score=new Row("Rounds with a known winner","","match file");foreach(var r in match.Rounds)score.Add(r.WinnerInferred!='?',r.StartMs);
-  if(match.Rounds.All(r=>r.WinnerInferred=='?'))score.Note="no round winner is in this match data, so no score can be shown";
+  var score=new Row("Rounds with a known winner","","match file");foreach(var r in match.Rounds)score.Add(MatchData.WinnerOf(r)!='?',r.StartMs);
+  if(match.Rounds.All(r=>MatchData.WinnerOf(r)=='?'))score.Note="no round winner is in this match data, so no score can be shown";
   return[..new[]{place,drawn,aim,guns,kills,fallen,fire,rounds,spike,score}.Select(r=>r.Done())];
  }
  static int Guid(JsonElement p,string name)=>!p.TryGetProperty(name,out var v)?0:v.ValueKind==JsonValueKind.Number?v.GetInt32():v.ValueKind==JsonValueKind.Object&&v.TryGetProperty("net_guid",out var g)?g.GetInt32():0;
