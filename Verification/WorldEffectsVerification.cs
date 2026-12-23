@@ -159,8 +159,8 @@ static class WorldEffectsVerification
    require(looks.Of(body,room).Count==0&&looks.Of(Shot(5000,3,"Classic",[new(1,0,0)]),room).Count==0,"A bullet that hit somebody makes no hole in the wall behind, and a gun without data none at all");
    require(looks.Of(shot,WorldRays.Of("tin",[(Panel(1000),"Metal_M0_MI",true)])) is [{Surface:"Concrete"}],"A surface whose effect cannot be drawn is shown as stone, and another map is looked at anew");
    IReadOnlyList<NativeVfxScene.Part> At_(long time)=>NativeVfxScene.WallHits(At(time,0,0,0),looks,room,[shot]);var seen=At_(5100);var wood=seen.Where(p=>p.Source.Contains("PS_Wood",StringComparison.Ordinal)).ToArray();var stone=seen.Where(p=>p.Source.Contains("PS_Stone",StringComparison.Ordinal)).ToArray();
-   static double Wide(NativeVfxScene.Part p)=>p.Vertices.Where((_,i)=>i%12==1).Max()-p.Vertices.Where((_,i)=>i%12==1).Min();
-   require(seen.Count==2&&wood is [{ } chips]&&stone is [{ } dust]&&Math.Abs(chips.Vertices[0]-1000)<5&&Math.Abs(dust.Vertices[0]+1000)<5&&Wide(chips)>.1&&Math.Abs(Wide(dust)/Wide(chips)-3)<.05,"The hits are drawn on their walls, as large as the game makes them at that distance, without the crack this app cannot draw");
+   static double Tall(NativeVfxScene.Part p)=>p.Vertices.Where((_,i)=>i%12==2).Max()-p.Vertices.Where((_,i)=>i%12==2).Min();
+   require(seen.Count==2&&wood is [{ } chips]&&stone is [{ } dust]&&Math.Abs(chips.Vertices[0]-1000)<5&&Math.Abs(dust.Vertices[0]+1000)<5&&Tall(chips)>.1&&Math.Abs(Tall(dust)/Tall(chips)-3)<.05,"The hits are drawn on their walls, as large as the game makes them at that distance, without the crack this app cannot draw");
    require(At_(4999).Count==0&&At_(5500).Count==0&&NativeVfxScene.WallHits(At(5100,0,0,0)).Count==0,"They are there from the shot until they end, and only on the real map of the match");
    require(NativeVfxScene.Joined([],seen).Count==2&&NativeVfxScene.Joined(seen,[]).Count==2&&NativeVfxScene.Joined(seen,seen).Count==4,"They are drawn together with the abilities");
   }
