@@ -140,7 +140,7 @@ sealed class MapPreparationWindow : Window
  internal static MapPreparationOptions Options(bool graphicsCheck = true, bool keepWorkFiles = false) => new()
  {
   AppRoot = AppContext.BaseDirectory, ResourceGate = HostResources, RunningGate = RunningResources(), GameRunning = GameRunning, GraphicsCheck = graphicsCheck, KeepWorkFiles = keepWorkFiles,
-  ValidateInventoryAsync = ValidateInventoryAsync, ValidateAssetsAsync = ValidateAssetsAsync, InventoryChanged = () => { ReplayPacks.RediscoverInventory(); AutomaticReplayImport.PollInstalledPacks(() => true); }
+  ValidateInventoryAsync = ValidateInventoryAsync, ValidateAssetsAsync = ValidateAssetsAsync, AcceptsSkin = folder => PreparedCosmetics.Open(folder) is not null, InventoryChanged = () => { ReplayPacks.RediscoverInventory(); AutomaticReplayImport.PollInstalledPacks(() => true); }
  };
  void ClosingWindow(object? sender, CancelEventArgs args)
  {

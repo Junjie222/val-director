@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace ValorantMvm;
 
@@ -23,6 +24,8 @@ sealed class MapPreparationOptions
  internal required Func<string, string, string, CancellationToken, Task> ValidateInventoryAsync { get; init; }
  // The same for agents, abilities, skins and sounds: kind, folder and game version in, one sentence about what was made out. Null: this caller prepares maps only.
  internal Func<MapPreparationAssets, string, string, CancellationToken, Task<string>>? ValidateAssetsAsync { get; init; }
+ // Whether this version of the app can show the skin in a folder. Null: every finished one is taken, and one that is already here stays.
+ internal Func<string, bool>? AcceptsSkin { get; init; }
  internal Action InventoryChanged { get; init; } = () => { };
  internal TimeSpan Timeout { get; init; } = TimeSpan.FromHours(4);
  // The last lighting check loads the finished atlas in a hidden graphics window. Off: that check is recorded as skipped.
@@ -95,7 +98,14 @@ sealed class MapPreparationService(MapPreparationOptions options)
     await options.ValidateInventoryAsync(manifest, selection.NativePackage, bundle.ReplayBuild, token).ConfigureAwait(false);
    }
    CheckRunning(); token.ThrowIfCancellationRequested();
-   var published = MapPreparationPublication.Publish(options.AppRoot, workspace, attempt, staged, assets);
+   var published = MapPreparationPublication.Publish(options.AppRoot, workspace, attempt, staged, assets, options.AcceptsSkin);
+   if (published is null)
+   {
+    // Finished all the same: another try starts anew instead of looking at the same files again.
+    var nothing = "None of them could be made: " + MapPreparationAssetFiles.FirstReason(Path.Combine(PreparationStorage.ToolOutput(options.AppRoot, workspace, folder), "list-" + Path.GetFileName(attempt) + ".json"));
+    Receipt("completed", nothing); if (!options.KeepWorkFiles) MapPreparationAttempt.Discard(MapPreparationPlan.WorkFolder(attempt), Path.Combine(attempt, "tmp"));
+    return new(false, nothing, null, attempt);
+   }
    var done = made + " added for game version " + bundle.ReplayBuild[(bundle.ReplayBuild.LastIndexOf('-') + 1)..] + ". " + support + (bundle.Tested ? "" : assets is null ? " It passed its own checks; look it over before you use it." : " They passed their own checks; look them over before you use them.");
    Receipt("completed", done + (assets is not null ? "" : " All generated layers were packaged for " + bundle.ReplayBuild + ".") + " Native visual parity remains unverified.", published);
    if (!options.KeepWorkFiles) MapPreparationAttempt.Discard(MapPreparationPlan.WorkFolder(attempt), Path.Combine(attempt, "tmp"));
@@ -146,7 +156,8 @@ sealed class MapPreparationService(MapPreparationOptions options)
 
 static class MapPreparationPublication
 {
- internal static string Publish(string appRoot, string workspace, string attempt, string staged, MapPreparationAssets? assets = null)
+ // The manifest of what was added; null when there was no skin to add and only the reasons were kept.
+ internal static string? Publish(string appRoot, string workspace, string attempt, string staged, MapPreparationAssets? assets = null, Func<string, bool>? accepts = null)
  {
   PreparationStorage.Disjoint(workspace, appRoot);
   var attempts = PreparationStorage.ToolOutput(appRoot, workspace, ".map-preparation");
@@ -158,16 +169,34 @@ static class MapPreparationPublication
   var maps = PreparationStorage.ToolOutput(appRoot, workspace, "packs/" + (assets?.Folder ?? "maps")); PreparationStorage.EnsureDirectory(workspace, maps);
   if (assets?.ByList == true)
   {
-   // One folder per skin. A skin another match already brought stays as it is.
-   var made = MapPreparationAssetFiles.Keys(staged).Order(StringComparer.Ordinal).ToArray(); if (made.Length == 0) throw new InvalidDataException("Nothing could be prepared.");
-   foreach (var key in made) { var target = MapPreparationFiles.Inside(maps, key); if (!Directory.Exists(target)) Directory.Move(Path.Combine(staged, key), target); }
-   // What the run could not make is remembered, so it is not asked for again with the same game version.
-   File.Move(Path.Combine(staged, assets.Manifest), MapPreparationFiles.Inside(maps, "list-" + id + ".json"));
-   return Path.Combine(maps, made[0], "cosmetic-manifest.json");
+   // One folder per skin. A skin another match already brought stays as it is, unless this version of the app cannot show it (an older kit made it).
+   var list = Path.Combine(staged, assets.Manifest); var strange = accepts is null ? [] : MapPreparationAssetFiles.Keys(staged).Where(key => !accepts(Path.Combine(staged, key))).ToArray(); if (strange.Length > 0) LeaveOut(list, strange);
+   var made = MapPreparationAssetFiles.Keys(staged).Except(strange).Order(StringComparer.Ordinal).ToArray();
+   foreach (var key in made)
+   {
+    string from = Path.Combine(staged, key), target = MapPreparationFiles.Inside(maps, key);
+    if (!Directory.Exists(target)) Directory.Move(from, target); else if (accepts?.Invoke(target) == false) Replace(from, target);
+   }
+   // What the run could not make is remembered with its reason, so it is not asked for again with the same game version unless the user wants to.
+   File.Move(list, MapPreparationFiles.Inside(maps, "list-" + id + ".json"));
+   return made.Length == 0 ? null : Path.Combine(maps, made[0], "cosmetic-manifest.json");
   }
   var destination = MapPreparationFiles.Inside(maps, "generated-" + id);
   // The packager detached its hardlinks. Same-volume rename publishes the complete validated pack.
   Directory.Move(staged, destination); return Path.Combine(destination, assets?.Manifest ?? "map-manifest.json");
+ }
+ // The folder in the way keeps its files until the new one is in its place. Its other name is no skin's, so nothing reads it if a part of it cannot be deleted.
+ static void Replace(string from, string target)
+ {
+  var before = target + ".before-" + Guid.NewGuid().ToString("N")[..8]; Directory.Move(target, before);
+  try { Directory.Move(from, target); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Directory.Move(before, target); throw; }
+  MapPreparationAttempt.Discard(before);
+ }
+ static void LeaveOut(string list, IEnumerable<string> keys)
+ {
+  var root = JsonNode.Parse(File.ReadAllBytes(list))!.AsObject(); if (root["left_out"] is not JsonArray left) root["left_out"] = left = new JsonArray();
+  foreach (var key in keys) left.Add((JsonNode)new JsonObject { ["part"] = key, ["reason"] = "this version of Director cannot show it" });
+  File.WriteAllText(list, root.ToJsonString());
  }
  internal static async Task ValidateAsync(string manifestPath, string package, string build, CancellationToken token)
  {

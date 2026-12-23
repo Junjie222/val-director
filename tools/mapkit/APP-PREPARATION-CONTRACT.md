@@ -87,18 +87,19 @@ These use the same service, limits, receipts and resume rules. After the mapping
 | `sounds` | `prepare_sounds.py` with the same arguments, `packs/audio/candidate` | `packs/audio/generated-<id>` | `sounds-manifest.json`, schema `mvm-sounds-1` |
 | `skins` | `prepare_cosmetics.py` with the same arguments, `packs/cosmetics/candidate`, and `--tuples <run>/wanted.json` | one folder per skin: `packs/cosmetics/<key>` | `cosmetics-manifest.json`, schema `mvm-cosmetics-1` |
 
-`wanted.json` (schema `mvm-cosmetic-tuples-1`) lists the skins a match needs: `tuples: [{key, skin, level, chroma}]`, taken from `asset_tuples` in the replay's cosmetics layer. Default skins, skins that are already here and skins this game version could not give are not in it. A key has letters and digits only, 64 at most.
+`wanted.json` (schema `mvm-cosmetic-tuples-1`) lists the skins a match needs: `tuples: [{key, skin, level, chroma, class_path, primary}]`, taken from `asset_tuples` in the replay's cosmetics layer. `class_path` and `primary` name the weapon the skin was on; without them it gets no magazine, silencer, scope or sight and only its own animations. A gun buddy is a row with its charm under `skin` and an empty `chroma`. Plain guns are in the list too, because their silencer or scope comes this way, unless the app has guns of its own. Skins that are already here and skins this game version could not give are not in it. A key has letters and digits only, 64 at most.
 
 The list in the finished folder has:
 
 - `schema`, and `game_version`: the version named in `build-scan.json`.
-- `made`: the names of what was made. For skins these are the keys, and each has a folder `<key>/cosmetic-manifest.json`. An empty list means the run failed.
+- `made`: the names of what was made. For skins these are the keys, and each has a folder `<key>/cosmetic-manifest.json`. An empty list means the run failed; for skins the list is still kept when `left_out` says why.
+- `kit` (skins): the number of the skin kit. A list of another kit is not looked at, and a skin of another kit is made again.
 - `left_out`: `[{part, reason}]`. For skins `part` is the key. The reason is one plain sentence.
 - `files`: `{path, bytes, sha256}` for every file in the folder except the list itself, with forward slashes. A missing, changed or added file refuses the set.
 
 A line `PROGRESS Exporting part 2 of 9` on the output is shown to the user and moves the bar. Exit code 75 means that something outside the run was in the way; the same command goes on later. Any other code is a failure, and the last line on the error output is shown. The variables are the ones `prepare_characters.py` reads (`MVM_PAKS`, `MVM_USMAP`, `MVM_BUNDLE`, `MVM_RUN_LOCKED`, `MVM_CHARACTER_EXPORT`, `MVM_ANIMATION_EXPORT`, `MVM_TEXTOOL`).
 
-Skins that an earlier match brought stay as they are. The list of each run is kept as `packs/cosmetics/list-<id>.json`.
+Skins that an earlier match brought stay as they are, unless this version of Director cannot read them; then the new one takes their place. The list of each run is kept as `packs/cosmetics/list-<id>.json`.
 
 ## Prepare this match
 

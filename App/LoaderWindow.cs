@@ -1160,7 +1160,7 @@ sealed partial class LoaderWindow : Window
  // Invented facts: a map under way, agents that are ready, skins still to make and no tools for the rest.
  internal void CaptureMatchPreparation(string path)
  {
-  var facts=new MatchFacts("",MapPreparationPlan.Maps[0],false,true,[new("a1","Gun_One_PrimaryAsset","",""),new("b2","Gun_Two_PrimaryAsset","","")],false,false,new HashSet<string>(["mapkit","characters","cosmetics"]));var steps=MapPreparationMatch.Steps(facts);
+  var facts=new MatchFacts("",MapPreparationPlan.Maps[0],false,true,[new("a1","Gun_One_PrimaryAsset","L","C"),new("b2","Gun_Two_PrimaryAsset","L","C")],false,false,new HashSet<string>(["mapkit","characters","cosmetics"]));var steps=MapPreparationMatch.Steps(facts);
   var window=new MatchPreparationWindow(this,"A match on Abyss",(_,_)=>facts);window.Show([..steps.Select(s=>s.Key=="map"?s with{State=MatchStepState.Working,Progress=0.4,Text="Step 3 of 7: Exporting part 20 of 69."}:s)]);MapPreparationWindow.Capture(window,path);
  }
  internal void Capture(string path)

@@ -36,6 +36,7 @@ public static class PreparedCosmeticsVerification
    PreparedCosmetics.ValidateAsync(first,default).GetAwaiter().GetResult();passed.Add("A finished folder is accepted before it is added");
    bool Refused(){try{PreparedCosmetics.ValidateAsync(first,default).GetAwaiter().GetResult();return false;}catch(InvalidDataException){return true;}}
    File.WriteAllText(Path.Combine(first,"extra.png"),"x");Check(Refused(),"A file that is not listed is refused");File.Delete(Path.Combine(first,"extra.png"));File.WriteAllText(Path.Combine(first,PreparedCosmetics.Rigs),"[]");Check(Refused(),"A changed file is refused");
+   var written=File.ReadAllText(Path.Combine(first,PreparedCosmetics.Record));File.WriteAllText(Path.Combine(first,PreparedCosmetics.Record),written.Replace($"\"kit\":{PreparedCosmetics.Kit}",$"\"kit\":{PreparedCosmetics.Kit-1}"));Check(PreparedCosmetics.Open(first) is null&&!PreparedCosmetics.Scan([packs]).Skins.ContainsKey(exact.Key),"A skin of an older kit does not count as here");File.WriteAllText(Path.Combine(first,PreparedCosmetics.Record),written);
 
    SkinChoice.Candidate Of(CosmeticAssetTuple t,bool colours)=>new(t.Key,t,colours);var other=Tuple("Other",4,"Red");
    Check(SkinChoice.Choose(exact,false,[Of(exact,false),Of(standard,true)]) is {Match:SkinMatch.Exact} a&&a.Key==exact.Key&&a.Note is null,"The recorded combination is shown where it is there");
@@ -44,6 +45,7 @@ public static class PreparedCosmeticsVerification
    Check(SkinChoice.Choose(exact,false,[Of(Tuple("Glow",4,"Blue"),false)]) is {Match:SkinMatch.OtherColours},"Other colours of the same level are called that");
    Check(SkinChoice.Choose(exact,false,[Of(other,false)]) is {Key:null,Match:SkinMatch.Missing,Note:not null},"Another skin is never shown in its place");
    Check(SkinChoice.Choose(plain,false,[]) is {Key:null,Match:SkinMatch.PlainGun,Note:null}&&SkinChoice.Choose(exact,true,[]) is {Match:SkinMatch.PlainGun},"A plain gun is not a missing skin");
+   Check(SkinChoice.Choose(plain,false,[new(plain.Key,plain,true)]) is {Match:SkinMatch.PlainGun,Note:null} own&&own.Key==plain.Key,"A plain gun prepared with its silencer is shown and stays a plain gun");
    ShownSkin[] all=[new(exact.Key,SkinMatch.Exact),new(low.Key,SkinMatch.OtherLevel),new(null,SkinMatch.Missing),new(null,SkinMatch.PlainGun)];
    Check(SkinChoice.Told(all)=="3 weapon skins in this match: 1 shown as recorded, 1 in another version of the same skin, 1 as the plain gun, because it is not prepared on this PC."&&SkinChoice.Told([all[0]])=="1 weapon skin in this match: 1 shown as recorded."&&SkinChoice.Told([all[3]])is null,"The match says how its skins are shown");
    Check(PreparedCosmetics.LevelNumber("/Game/A/AK_FallenLv4_PrimaryAsset")==4&&PreparedCosmetics.LevelNumber("/Game/A/AK_Lv12_PrimaryAsset")==12&&PreparedCosmetics.LevelNumber("/Game/A/AK_PrimaryAsset")==0,"Both ways the game writes a level are read");

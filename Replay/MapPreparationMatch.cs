@@ -20,13 +20,18 @@ static class MapPreparationMatch
    facts.Map is { } map ? Step("map", map.Name, facts.MapReady, "mapkit", "This copy of Director has no map tools.", MapSize, map.Package) : new("map", "Map", facts.MapReady ? MatchStepState.Ready : MatchStepState.Unavailable, facts.MapReady ? "Ready" : "The map of this match is not known to this version."),
    Assets(MapPreparationAssets.Characters, facts.AgentsReady, AgentsSize),
    facts.Skins is not { } skins ? new(MapPreparationAssets.Skins.Word, MapPreparationAssets.Skins.Name, MatchStepState.Unavailable, "The skins of this replay were not read.")
-    : Assets(MapPreparationAssets.Skins, skins.Count == 0, SkinSize * skins.Count, PreparationSkin.List(skins)) is var step && step.State == MatchStepState.Needed ? step with { Name = skins.Count == 1 ? "1 skin" : skins.Count + " skins" } : step,
+    : Assets(MapPreparationAssets.Skins, skins.Count == 0, SkinSize * skins.Count, PreparationSkin.List(skins)) is var step && step.State == MatchStepState.Needed ? Named(step, skins) : step,
    Assets(MapPreparationAssets.Effects, facts.EffectsReady, EffectsSize), Assets(MapPreparationAssets.Sounds, facts.SoundsReady, null)
   ];
   MatchStep Assets(MapPreparationAssets assets, bool ready, int? size, string? list = null) => Step(assets.Word, assets.Name, ready, assets.Role, assets.Missing, size, assets.Package, list);
   MatchStep Step(string key, string name, bool ready, string tool, string missing, int? size, string package, string? list = null) =>
    ready ? new(key, name, MatchStepState.Ready, "Ready") : !facts.Tools.Contains(tool) ? new(key, name, MatchStepState.Unavailable, missing) : !facts.GameFound ? new(key, name, MatchStepState.Unavailable, "VALORANT was not found on this PC.") :
    new(key, name, MatchStepState.Needed, size is { } mb ? "About " + SizeText(mb) : "Size not known yet", size, new(facts.InstallRoot, null, package, name, list));
+ }
+ // "3 skins", and what else is made with them: "About 63 MB, with 2 gun buddies and 2 plain guns".
+ static MatchStep Named(MatchStep step, IReadOnlyList<PreparationSkin> skins)
+ {
+  var worn = skins.Where(s => !s.IsBuddy && !s.IsDefault).ToArray(); var rest = skins.Except(worn).ToArray(); return worn.Length == 0 ? step with { Name = PreparationSkin.Count(skins) } : step with { Name = PreparationSkin.Count(worn), Text = step.Text + (rest.Length == 0 ? "" : ", with " + PreparationSkin.Count(rest)) };
  }
  internal static string SizeText(int megabytes) => megabytes >= 1000 ? (megabytes / 1000d).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " GB" : megabytes + " MB";
  internal static string Summary(IReadOnlyList<MatchStep> steps)

@@ -28,8 +28,11 @@ reason. Files that skins share (textures above all) are stored once in `<packs>\
 game itself shows as the plain gun gets a record without models. `cosmetics-report.json` sums up the last run.
 
 The app calls it with `--tuples <list.json>` in place of replays: `{"schema": "mvm-cosmetic-tuples-1", "tuples": [{"key", "skin", "level",
-"chroma"}]}`, a buddy as a row with its charm under `skin` and an empty `chroma`. The folder then ends with `cosmetics-manifest.json`
-(`mvm-cosmetics-1`: `made`, `left_out`, `files`) and holds nothing but the finished skins.
+"chroma", "class_path", "primary"}]}`, a buddy as a row with its charm under `skin` and an empty `chroma`. `class_path` and `primary` name the
+weapon; the magazine, the silencer, the scope and most animations come from it. The folder then ends with `cosmetics-manifest.json`
+(`mvm-cosmetics-1`: `kit`, `made`, `left_out`, `files`) and holds nothing but the finished skins.
+
+`KIT` in `stage_skin.py` and `Kit` in `Characters/PreparedCosmetics.cs` are one number. Raise both when older skins have to be made again.
 
 A skin that cannot be made is left out and named; it never stops the others. The app then shows the closest prepared one of the same
 skin, or the plain gun, and says so.

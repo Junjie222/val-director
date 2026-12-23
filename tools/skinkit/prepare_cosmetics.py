@@ -9,11 +9,11 @@ replay only adds what it has more. A part the game does not give is named in ski
 <pack>/cosmetics-report.json, and never stops the others.
 
 With --tuples (how the app calls it) the wanted skins come from a list of names, and the finished folder is closed with
-<pack>/cosmetics-manifest.json: every file with its hash, what was made, and what was not with the reason.
+<pack>/cosmetics-manifest.json: every file with its hash, the kit's number, what was made, and what was not with the reason.
 
 The run goes on where it was stopped: finished exports and finished skins stay, an unfinished one is renamed to <name>.incomplete-<n> and
 made again. Exit 75: something outside the run was in the way (the game was started, too little memory) or --minutes is over; the same
-command goes on later. Exit 0 also when single skins were left out; 1 when none could be made.
+command goes on later. Exit 0 also when single skins were left out; 1 when none could be made (with --tuples the list says that).
 
 Reads the map kit's environment variables (MVM_PAKS, MVM_USMAP, MVM_BUNDLE, MVM_RUN_LOCKED, MVM_TASK5) and MVM_CHARACTER_EXPORT,
 MVM_ANIMATION_EXPORT. It does not launch the game, use the network or write inside the installation. The folders are game-derived data
@@ -186,7 +186,7 @@ def close(pack, version, wanted, report):
         shutil.rmtree(long_path(entry)) if entry.is_dir() else entry.unlink()
     files = [{'path': f'{key}/{row["path"]}', 'bytes': row['bytes'], 'sha256': row['sha256']} for key in made for row in read_json(pack / key / 'skin.json')['files']]
     files += [{'path': f'{key}/skin.json', 'bytes': (pack / key / 'skin.json').stat().st_size, 'sha256': sha256(pack / key / 'skin.json')} for key in made]
-    write_json(pack / 'cosmetics-manifest.json', {'schema': 'mvm-cosmetics-1', 'game_version': version, 'made': made, 'files': sorted(files, key=lambda row: row['path']),
+    write_json(pack / 'cosmetics-manifest.json', {'schema': 'mvm-cosmetics-1', 'game_version': version, 'kit': stage_skin.KIT, 'made': made, 'files': sorted(files, key=lambda row: row['path']),
                                                   'left_out': [{'part': row['key'], 'asset': (left.get(row['key']) or {}).get('asset'), 'reason': (left.get(row['key']) or {}).get('reason', 'it could not be made')} for row in wanted if row['key'] not in made]}, overwrite=True)
 
 
@@ -220,7 +220,8 @@ def main(argv=None):
         if args.tuples: close(long_path(args.pack), base.game_version(args.build_scan), skins + buddies, report)
     except Stopped as stop: print(stop, file=sys.stderr, flush=True); return 75
     except (ValueError, OSError) as error: raise SystemExit(plain_path(error))
-    return 1 if report['left_out'] and not (report['made'] or report['kept'] or report['default']) else 0
+    # The app reads from its list what was made and why the rest was not.
+    return 1 if not args.tuples and report['left_out'] and not (report['made'] or report['kept'] or report['default']) else 0
 
 
 if __name__ == '__main__':

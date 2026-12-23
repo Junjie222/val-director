@@ -18,14 +18,33 @@ sealed record MapPreparationAssets(string Word, string Package, string Name, str
  internal bool ByList => this == Skins;
 }
 
-// One skin as a replay names it (asset_tuples in its cosmetic-data.json).
-sealed record PreparationSkin(string Key, string Skin, string Level, string Chroma)
+// One skin as a replay names it (asset_tuples in its cosmetic-data.json), or one gun buddy: Skin and Level are then its two names and Chroma is empty.
+// ClassPath, Primary: the weapon it was recorded on. The skin's magazine, silencer, scope and most of its animations are found through them.
+sealed record PreparationSkin(string Key, string Skin, string Level, string Chroma, string? ClassPath = null, string? Primary = null)
 {
- // The gun or knife everyone has; it comes with the agents and guns.
+ // The gun or knife everyone has. The gun itself comes with the agents and guns; its silencer or scope only comes when it is prepared like a skin.
  internal bool IsDefault => Skin.EndsWith("_Standard_PrimaryAsset", StringComparison.Ordinal);
- internal static string List(IEnumerable<PreparationSkin> skins) => JsonSerializer.Serialize(new { schema = "mvm-cosmetic-tuples-1", tuples = skins.OrderBy(s => s.Key, StringComparer.Ordinal).Select(s => new { key = s.Key, skin = s.Skin, level = s.Level, chroma = s.Chroma }) });
- internal static PreparationSkin[] Read(JsonElement cosmetics) => [.. cosmetics.GetProperty("asset_tuples").EnumerateArray().Select(t => new PreparationSkin(Text(t, "key"), Text(t, "skin"), Text(t, "level"), Text(t, "chroma"))).Where(s => IsKey(s.Key))];
+ internal bool IsPlainGun => IsDefault && !Skin.Contains("/Melee/", StringComparison.OrdinalIgnoreCase);
+ internal bool IsBuddy => Chroma.Length == 0;
+ internal static string List(IEnumerable<PreparationSkin> skins) => JsonSerializer.Serialize(new { schema = "mvm-cosmetic-tuples-1", tuples = skins.OrderBy(s => s.Key, StringComparer.Ordinal).Select(s => new { key = s.Key, skin = s.Skin, level = s.Level, chroma = s.Chroma, class_path = s.ClassPath, primary = s.Primary }) });
+ // Every skin first, then every buddy that hung on a gun, each once.
+ internal static PreparationSkin[] Read(JsonElement cosmetics) =>
+ [
+  .. cosmetics.GetProperty("asset_tuples").EnumerateArray().Select(t => new PreparationSkin(Text(t, "key"), Text(t, "skin"), Text(t, "level"), Text(t, "chroma"), Named(t, "class_path"), Named(t, "primary"))).Where(s => IsKey(s.Key) && s.Skin.Length > 0 && s.Level.Length > 0 && s.Chroma.Length > 0),
+  .. (cosmetics.TryGetProperty("weapons", out var weapons) ? weapons.EnumerateArray().SelectMany(w => w.GetProperty("appearance_states").EnumerateArray()).Select(Buddy).OfType<PreparationSkin>() : []).DistinctBy(s => s.Key, StringComparer.Ordinal)
+ ];
  internal static bool IsKey(string key) => key.Length is > 0 and <= 64 && key.All(char.IsAsciiLetterOrDigit);
+ internal static string BuddyKey(string charm, string level) => Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("buddy\n" + charm + "\n" + level)))[..20];
+ // "3 skins, 2 gun buddies and 1 plain gun".
+ internal static string Count(IReadOnlyCollection<PreparationSkin> skins)
+ {
+  int buddies = skins.Count(s => s.IsBuddy), plain = skins.Count(s => !s.IsBuddy && s.IsDefault), worn = skins.Count - buddies - plain; var parts = new[] { Of(worn, "skin", "skins"), Of(buddies, "gun buddy", "gun buddies"), Of(plain, "plain gun", "plain guns") }.OfType<string>().ToArray();
+  return parts.Length < 2 ? string.Concat(parts) : string.Join(", ", parts[..^1]) + " and " + parts[^1];
+  static string? Of(int n, string one, string more) => n == 0 ? null : n == 1 ? "1 " + one : n + " " + more;
+ }
+ static PreparationSkin? Buddy(JsonElement state) => state.TryGetProperty("fields", out var fields) && Asset(fields, "charm") is { } charm && Asset(fields, "charm_level") is { } level ? new(BuddyKey(charm, level), charm, level, "") : null;
+ static string? Asset(JsonElement fields, string name) => fields.TryGetProperty(name, out var asset) && asset.ValueKind == JsonValueKind.Object ? Named(asset, "path") : null;
+ static string? Named(JsonElement t, string name) => t.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String && v.GetString() is { Length: > 0 } text ? text : null;
  static string Text(JsonElement t, string name) => t.GetProperty(name).GetString() ?? "";
 }
 
@@ -59,44 +78,56 @@ static class MapPreparationAssetFiles
  internal static async Task<string> ValidateAsync(MapPreparationAssets assets, string root, string build, CancellationToken token)
  {
   using var document = await OpenAsync(root, assets.Manifest, assets.Schema, build, token).ConfigureAwait(false); var m = document.RootElement;
-  var made = m.GetProperty("made").EnumerateArray().Select(v => v.GetString() ?? "").ToArray(); if (made.Length == 0) throw new InvalidDataException("Nothing could be prepared.");
+  var made = m.GetProperty("made").EnumerateArray().Select(v => v.GetString() ?? "").ToArray(); var missing = m.TryGetProperty("left_out", out var left) ? left.GetArrayLength() : 0;
+  // A list of skins of which none could be made is still kept: it holds the reasons.
+  if (made.Length == 0 && !(assets.ByList && missing > 0)) throw new InvalidDataException("Nothing could be prepared.");
   if (assets.ByList && !made.Order(StringComparer.Ordinal).SequenceEqual(Keys(root).Order(StringComparer.Ordinal))) throw new InvalidDataException("The prepared skins differ from their list.");
-  var missing = m.TryGetProperty("left_out", out var left) ? left.GetArrayLength() : 0;
   return (assets.ByList ? made.Length + (made.Length == 1 ? " skin" : " skins") : assets.Name) + (missing == 0 ? "" : missing == 1 ? " (1 part left out)" : $" ({missing} parts left out)");
  }
  internal static IEnumerable<string> Keys(string folder) => !Directory.Exists(folder) ? [] : new DirectoryInfo(folder).EnumerateDirectories().Where(d => (d.Attributes & FileAttributes.ReparsePoint) == 0 && PreparationSkin.IsKey(d.Name) && File.Exists(Path.Combine(d.FullName, "cosmetic-manifest.json"))).Select(d => d.Name);
- // The skins earlier runs could not make from this game version.
- internal static HashSet<string> LeftOut(string cosmetics, string? build)
+ // The skins that runs of this kit could not make from this game version, each with the reason the last run gave. A list of an older kit says nothing about this one.
+ internal static Dictionary<string, string> LeftOut(string cosmetics, string? build, int kit)
  {
-  var keys = new HashSet<string>(StringComparer.Ordinal); if (build is null || !Directory.Exists(cosmetics)) return keys;
-  foreach (var file in Directory.EnumerateFiles(cosmetics, "list-*.json"))
+  var reasons = new Dictionary<string, string>(StringComparer.Ordinal); if (build is null || !Directory.Exists(cosmetics)) return reasons;
+  foreach (var file in new DirectoryInfo(cosmetics).EnumerateFiles("list-*.json").OrderBy(f => f.LastWriteTimeUtc).ThenBy(f => f.Name, StringComparer.Ordinal))
    try
    {
-    if (new FileInfo(file).Length > Limit) continue;
-    using var document = JsonDocument.Parse(File.ReadAllBytes(file)); var m = document.RootElement;
-    if (m.GetProperty("schema").GetString() == MapPreparationAssets.Skins.Schema && m.GetProperty("game_version").GetString() == build && m.TryGetProperty("left_out", out var left)) foreach (var row in left.EnumerateArray()) keys.Add(row.GetProperty("part").GetString() ?? "");
+    if (file.Length > Limit) continue;
+    using var document = JsonDocument.Parse(File.ReadAllBytes(file.FullName)); var m = document.RootElement;
+    if (m.GetProperty("schema").GetString() != MapPreparationAssets.Skins.Schema || m.GetProperty("game_version").GetString() != build || !m.TryGetProperty("kit", out var made) || made.ValueKind != JsonValueKind.Number || made.GetInt32() != kit || !m.TryGetProperty("left_out", out var left)) continue;
+    foreach (var row in left.EnumerateArray()) reasons[row.GetProperty("part").GetString() ?? ""] = Reason(row);
    }
-   catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException) { }
-  return keys;
+   catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException) { }
+  return reasons;
  }
- // The game versions the sets in <pack root>/<folder>/generated-* were made for.
- internal static IEnumerable<string> Versions(MapPreparationAssets assets, IEnumerable<string> packRoots)
+ internal static string FirstReason(string list) { using var document = JsonDocument.Parse(File.ReadAllBytes(list)); return Reason(document.RootElement.GetProperty("left_out")[0]); }
+ static string Reason(JsonElement row) => row.TryGetProperty("reason", out var reason) && reason.ValueKind == JsonValueKind.String && reason.GetString() is { Length: > 0 } said ? said : "it could not be made";
+ // One finished set of agents and guns or of abilities. Made: the agents in it. Unmade: the agents and shared parts this run could not make, with
+ // the reason; a class of an agent that is missing alone is not one of them.
+ internal sealed record PreparedSet(string Version, DateTime Written, IReadOnlySet<string> Made, IReadOnlyDictionary<string, string> Unmade);
+ // The sets in <pack root>/<folder>/generated-*, the newest first. One that cannot be read counts as not there.
+ internal static IReadOnlyList<PreparedSet> Sets(MapPreparationAssets assets, IEnumerable<string> packRoots)
  {
+  var found = new List<PreparedSet>();
   foreach (var root in packRoots)
   {
    DirectoryInfo[] sets; try { var folder = new DirectoryInfo(Path.Combine(root, assets.Folder)); sets = folder.Exists ? folder.GetDirectories() : []; } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { continue; }
    foreach (var set in sets)
-   {
-    string? version = null;
     try
     {
      var file = new FileInfo(Path.Combine(set.FullName, assets.Manifest)); if (!file.Exists || file.Length > Limit) continue;
-     using var document = JsonDocument.Parse(File.ReadAllBytes(file.FullName)); if (document.RootElement.GetProperty("schema").GetString() == assets.Schema) version = document.RootElement.GetProperty("game_version").GetString();
+     using var document = JsonDocument.Parse(File.ReadAllBytes(file.FullName)); var m = document.RootElement; if (m.GetProperty("schema").GetString() != assets.Schema || m.GetProperty("game_version").GetString() is not { } version) continue;
+     var made = new HashSet<string>(StringComparer.OrdinalIgnoreCase); var unmade = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+     foreach (var agent in Rows(m, "agents")) if ((agent.ValueKind == JsonValueKind.String ? agent.GetString() : Word(agent, "code")) is { } code) made.Add(code);
+     foreach (var row in Rows(m, "left_out")) if (!(row.TryGetProperty("class", out var part) && part.ValueKind == JsonValueKind.String) && (Word(row, "code") ?? Word(row, "agent")) is { } code) unmade[code] = Reason(row);
+     foreach (var row in Rows(m, "guns_left_out")) if (Word(row, "part") is { } part) unmade[part] = Reason(row);
+     found.Add(new(version, file.LastWriteTimeUtc, made, unmade));
     }
     catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException) { }
-    if (version is not null) yield return version;
-   }
   }
+  return [.. found.OrderByDescending(s => s.Written)];
+  static IEnumerable<JsonElement> Rows(JsonElement m, string name) => m.TryGetProperty(name, out var rows) && rows.ValueKind == JsonValueKind.Array ? rows.EnumerateArray().AsEnumerable() : [];
+  static string? Word(JsonElement row, string name) => row.ValueKind == JsonValueKind.Object && row.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
  }
  // Which of the tools this copy has, from its own list; the run itself checks every byte.
  internal static HashSet<string> Tools(string appRoot)

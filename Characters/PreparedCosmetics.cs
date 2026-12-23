@@ -12,7 +12,8 @@ static partial class PreparedCosmetics
 {
  internal const string Record = "skin.json", Schema = "mvm-prepared-skin-1", Folder = "cosmetics";
  internal const string Rigs = "cosmetic-manifest.json", Clips = "skin-clips.json", Sights = "sight-manifest.json";
- internal const int Kit = 1;
+ // The same number as KIT in tools/skinkit/stage_skin.py. A folder of another kit is not read, and Prepare this match makes it again.
+ internal const int Kit = 2;
  // Kind: "skin", "default" (the game itself shows the plain gun for this record) or "buddy". Hashes: the pinned lists inside the folder.
  internal sealed record Skin(string Key, string Directory, string Kind, string Weapon, CosmeticAssetTuple? Tuple, string Name, string? Level, string? Variant, bool DefaultVariant,
   bool ThirdPerson, string GameVersion, IReadOnlyList<string> LeftOut, IReadOnlyDictionary<string, string> Hashes);
@@ -21,7 +22,7 @@ static partial class PreparedCosmetics
  internal static int Revision => Volatile.Read(ref revision);
  internal static void Rediscover() { lock (gate) { skins = buddies = null; revision++; } CinematicSkinCatalog.Rediscover(); }
  internal static string Key(string skin, string level, string chroma) => Short(skin + "\n" + level + "\n" + chroma);
- internal static string BuddyKey(string charm, string level) => Short("buddy\n" + charm + "\n" + level);
+ internal static string BuddyKey(string charm, string level) => PreparationSkin.BuddyKey(charm, level);
  static string Short(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..20];
  [GeneratedRegex(@"\A[0-9a-f]{20}\z")] private static partial Regex KeyForm();
  [GeneratedRegex(@"Lv([0-9]{1,2})_PrimaryAsset\z", RegexOptions.IgnoreCase)] private static partial Regex LevelForm();
@@ -121,12 +122,14 @@ static class SkinChoice
   var parts = new List<string>(); if (exact > 0) parts.Add(exact + " shown as recorded"); if (near > 0) parts.Add(near + " in another version of the same skin"); if (missing > 0) parts.Add(missing + " as the plain gun, because " + (missing == 1 ? "it is" : "they are") + " not prepared on this PC");
   return $"{Skins(exact + near + missing)} in this match: {string.Join(", ", parts)}.";
  }
+ // The recorded look itself is there. The plain gun can be prepared like a skin (its silencer or scope comes with it) and stays a plain gun.
+ internal static ShownSkin Itself(CosmeticAssetTuple wanted) => new(wanted.Key, PreparedCosmetics.IsPlainGun(wanted) ? SkinMatch.PlainGun : SkinMatch.Exact);
  internal sealed record Candidate(string Key, CosmeticAssetTuple Tuple, bool StandardColours);
  // The recorded combination, else the same skin and level in its standard colours, else the highest level of the same skin that is there
  // (standard colours first), else the plain gun. Never another skin, and never another colour while the standard one is there.
  internal static ShownSkin Choose(CosmeticAssetTuple wanted, bool plain, IReadOnlyCollection<Candidate> sameSkin)
  {
-  if (sameSkin.Any(c => c.Key == wanted.Key)) return new(wanted.Key, SkinMatch.Exact);
+  if (sameSkin.Any(c => c.Key == wanted.Key)) return Itself(wanted);
   if (plain || PreparedCosmetics.IsPlainGun(wanted)) return new(null, SkinMatch.PlainGun);
   var family = sameSkin.Where(c => PreparedCosmetics.SamePackage(c.Tuple.Skin, wanted.Skin)).ToArray();
   if (family.Where(c => c.StandardColours && PreparedCosmetics.SamePackage(c.Tuple.Level, wanted.Level)).OrderBy(c => c.Key, StringComparer.Ordinal).FirstOrDefault() is { } standard) return new(standard.Key, SkinMatch.StandardColours);

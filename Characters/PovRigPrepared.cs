@@ -137,7 +137,7 @@ internal sealed partial class PovRigAnimation
   var revision=PreparedCosmetics.Revision;if(shownRevision!=revision){shown.Clear();shownRevision=revision;}
   return shown.GetOrAdd(tuple.Key,_=>
   {
-   if(cosmeticGuns.ContainsKey(tuple.Key))return new(tuple.Key,SkinMatch.Exact);var there=new List<SkinChoice.Candidate>();
+   if(cosmeticGuns.ContainsKey(tuple.Key))return SkinChoice.Itself(tuple);var there=new List<SkinChoice.Candidate>();
    foreach(var (key,row) in cosmeticGuns)if(!preparedSkins.ContainsKey(key)&&!sourceMeleeKeys.Contains(key)&&Tuple(key,row.Entry) is { } own)there.Add(new(key,own,own.Chroma.EndsWith("_Standard_PrimaryAsset",StringComparison.OrdinalIgnoreCase)));
    foreach(var (key,skin) in PreparedCosmetics.All)if(skin is {Kind:"skin",Tuple:{ } own}&&!PreparedFailures.ContainsKey(key)&&!there.Any(c=>c.Key==key))there.Add(new(key,own,skin.DefaultVariant));
    return SkinChoice.Choose(tuple,PreparedCosmetics.Find(tuple.Key) is {Kind:"default"},there);

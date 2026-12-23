@@ -23,17 +23,19 @@ static class MatchNeeds
   var app = AppContext.BaseDirectory;
   return new(install, map, mapReady, agentsReady, pack?.Cosmetics is { } layer ? Skins(layer.Path, roots, build) : null, File.Exists(Path.Combine(NativeVfx.DataDirectory, "native-vfx.json")) || MadeFor(MapPreparationAssets.Effects),
    GunSoundBank.Find([], app) is not null || MadeFor(MapPreparationAssets.Sounds), MapPreparationAssetFiles.Tools(app), gameFound);
-  bool MadeFor(MapPreparationAssets assets) => MapPreparationAssetFiles.Versions(assets, roots).Any(v => build is null || v == build);
+  bool MadeFor(MapPreparationAssets assets) => MapPreparationAssetFiles.Sets(assets, roots).Any(s => build is null || s.Version == build);
  }
- // The skins the replay names, without the default ones, those already here and those this game version could not give.
+ // The skins and buddies the replay names, without those already here and those this game version could not give. A folder this version of the app
+ // cannot read (an older kit made it) is not here. A plain gun brings its silencer or scope this way where the app has no guns of its own.
  static PreparationSkin[]? Skins(string file, IEnumerable<string> roots, string? build)
  {
   try
   {
    using var json = JsonDocument.Parse(File.ReadAllBytes(file)); var here = new HashSet<string>(StringComparer.Ordinal); var own = Path.Combine(CosmeticData.DataDirectory, "cosmetic-manifest.json");
    if (File.Exists(own)) { using var library = JsonDocument.Parse(File.ReadAllBytes(own)); foreach (var v in library.RootElement.GetProperty("variants").EnumerateArray()) here.Add(v.GetProperty("key").GetString() ?? ""); }
-   foreach (var folder in roots.Select(r => Path.Combine(r, MapPreparationAssets.Skins.Folder))) { here.UnionWith(MapPreparationAssetFiles.Keys(folder)); here.UnionWith(MapPreparationAssetFiles.LeftOut(folder, build)); }
-   return [.. PreparationSkin.Read(json.RootElement).Where(s => !s.IsDefault && !here.Contains(s.Key))];
+   var folders = roots.Select(r => Path.Combine(r, MapPreparationAssets.Skins.Folder)).ToArray(); foreach (var folder in folders) here.UnionWith(MapPreparationAssetFiles.LeftOut(folder, build, PreparedCosmetics.Kit).Keys);
+   var (skins, buddies) = PreparedCosmetics.Scan(folders); here.UnionWith(skins.Keys); here.UnionWith(buddies.Keys); var guns = File.Exists(Path.Combine(PovRigAnimation.DataDirectory, "pov-manifest.json"));
+   return [.. PreparationSkin.Read(json.RootElement).Where(s => (s.IsPlainGun ? !guns : !s.IsDefault) && !here.Contains(s.Key))];
   }
   catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException) { return null; }
  }
