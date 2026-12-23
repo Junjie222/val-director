@@ -62,6 +62,8 @@ sealed partial class GpuWorldRenderer
   if(frame.Hidden is not null)selected=selected.Where(p=>!frame.HidesPlayer(p.Player)).ToArray();
   // Authored actors (Scene objects > Actor) are drawn, shadowed and traced exactly as the recorded bodies.
   if(ActorsAt(frame) is {Count:>0} actors)selected=[..selected,..actors.Select(a=>a.Instance).Where(p=>frame.PovBodyGuid>0||!CameraInsidePlayer(p,frame.Camera))];
+  // So is the spike where it lies or stands.
+  if(SpikePresentation.World(frame) is { } spike)selected=[..selected,spike];
   // Offscreen acceptance can isolate a specific corpse from nearby living actors.
   return int.TryParse(Environment.GetEnvironmentVariable("MVM_PLAYERS_ONLY_GUID"),out var only)?selected.Where(p=>p.Guid==only).ToArray():selected;
  }
