@@ -1,5 +1,5 @@
 """CPU checks for the ability-effects run with a stand-in for the exporters and made-up packages. They read no game files."""
-import hashlib, json, struct, tempfile, unittest, zlib
+import hashlib, json, shutil, struct, tempfile, unittest, zlib
 from array import array
 from pathlib import Path
 from unittest import mock
@@ -214,6 +214,15 @@ class PrepareEffectsTests(unittest.TestCase):
         self.assertEqual((ability['equipment_class'], ability['slots'], [m['montage'] for m in ability['montages']], ability['montages'][0]['blend_in']), ('Ability_Alpha_Q', {'arms_reference': 'ab1p:FP_Alpha_Q_Idle'}, ['FP_Alpha_Q_Cast_Montage', 'FP_Alpha_DashN_Montage'], .1))
         self.assertEqual((ability['particles'][0]['target'], ability['particles'][0]['socket']['bone'], ability['attach_inferred'], pov['rigs'][0]['attach_socket']['translation_ue_cm']), ('arms', 'Arm', True, [1, 2, 3]))
         self.assertEqual(raw[:8], b'MVMPOV01'); self.assertEqual(sum(c['frames'] * len(c['bones']) * 40 for c in pov['clips']) + 16, len(raw))
+
+    def test_an_ability_whose_held_thing_is_not_there_says_so(self):
+        ability = A + 'Ability_Q/Ability_Alpha_Q'; row = lambda manifest: [r['reason'] for r in manifest['left_out'] if r['class'] == 'Ability_Alpha_Q']; pov = lambda: self.bundle('ability-pov/ability-pov.json')
+        self.assertEqual(row(self.run_kit()), []); self.assertNotIn('mesh_missing', pov()['abilities'][0])
+        for change, reason in (({'WeaponMesh1P': {'SkeletalMesh': ref('SkeletalMesh', A + 'Ability_Q/1P/Models/Gone')}}, 'Equipment mesh not exported: Gone'), ({'Default__Ability_Alpha_Q_C': {'EquippableAttachPoint1P': 'Nowhere'}}, 'The equipment mesh has no known place on the hands: Nowhere')):
+            self.game = game(); made = self.game[ability]['Objects']; self.assertTrue(set(change) <= {o['Name'] for o in made})
+            for item in made: item['Data']['Properties'] = {**item['Data'].get('Properties', {}), **change.get(item['Name'], {})}
+            shutil.rmtree(self.root / 'work'); manifest = self.run_kit(); made, = pov()['abilities']
+            self.assertEqual((row(manifest), made['mesh_missing'], 'rig' in made, pov()['rigs']), ([reason], True, False, []))
 
     def test_a_dash_plays_the_hands_of_its_direction(self):
         self.run_kit(); dash = self.bundle('ability-pov/ability-pov.json')['abilities'][0]['montages'][-1]

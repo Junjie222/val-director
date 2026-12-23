@@ -21,7 +21,7 @@ Builds the effects of every agent's abilities from your own installation: partic
 | `native-vfx.json` | `mvm-native-vfx-1`: `actors` (ability classes with the components they inherit), `fxc_spawns` and `hud` (what an effect container spawns in the world and on the screen), `particles`, `materials`, `meshes`, `component_classes`, `skeleton_sockets` |
 | `manifest.json` | the hash of `native-vfx.json`, `replay_builds`, and `{file, sha256}` for every other file |
 | `textures/`, `meshes/` | PNG and GLB files named by their hash |
-| `ability-pov/` | `ability-pov.json` (`mvm-ability-pov-2`) and its clips: the first-person hands and things of each ability. A montage chosen by movement direction has `motion_directions_degrees` (0 ahead, 90 right) |
+| `ability-pov/` | `ability-pov.json` (`mvm-ability-pov-2`) and its clips: the first-person hands and things of each ability. A montage chosen by movement direction has `motion_directions_degrees` (0 ahead, 90 right). `mesh_missing` on an ability: it holds a thing that could not be made, so its hands must not be shown with nothing in them (also in `left_out`) |
 | `ability-3p/` | `supplement.json` (`mvm-ability-pov-supplement-1`) and its clips, what other players see: `third_person` (what the body plays with an effect container, one entry per montage slot, view angle and movement direction), `third_person_bases` (held poses), `third_person_rigs` (held models with their place on the body), `third_person_equippable` (what a held model plays) |
 | `creatures/` | `creatures.json` (`mvm-ability-creatures-1`) and its clips: every creature or machine an ability sends out, with a class-to-rig table |
 

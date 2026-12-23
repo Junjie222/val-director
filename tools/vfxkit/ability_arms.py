@@ -290,6 +290,8 @@ def attach_point(facts, name, note):
 def stage(source, exported, abilities, files):
     """Writes ability-pov/ through files. Returns (classes staged, what was left out and why)."""
     clips = Clips(exported); arms_facts = clips.skeleton(ARMS); rows = []; rigs = []; systems = set(); left = []
+
+    def itemless(record, why): record['mesh_missing'] = True; record['notes'].append(why); left.append({'class': record['library'], 'reason': why})  # the app draws no hands that hold nothing
     for a in abilities:
         name = a['class']; notes = []; slots = {}; special = SPECIAL.get(name, {})
 
@@ -333,8 +335,8 @@ def stage(source, exported, abilities, files):
                     if part['variable'] in special.get('hide', {}): entry['hide_from_fxc'] = special['hide'][part['variable']]; entry['hide_note'] = 'Best guess: hidden from the recorded shot until the ability is put away'
                     rig['attachments'].append(entry)
                 rigs.append(rig); record['rig'] = name
-            else: notes.append('The equipment mesh has no known place on the hands: ' + a['attach'])
-        elif a['mesh']: notes.append('Equipment mesh not exported: ' + leaf(a['mesh']))
+            else: itemless(record, 'The equipment mesh has no known place on the hands: ' + a['attach'])
+        elif a['mesh']: itemless(record, 'Equipment mesh not exported: ' + leaf(a['mesh']))
         parts = []
         for p in a['particles']:
             system = source.name(p['particle'])
